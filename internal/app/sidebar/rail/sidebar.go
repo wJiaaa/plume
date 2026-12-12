@@ -89,7 +89,7 @@ func (a *view) openLooseNewChat() {
 		return
 	}
 	if a.Prefs.SelectedProjectID != "" {
-		a.Prefs.SelectedProjectID = ""
+		a.SelectDraftProject("")
 		a.SavePreferences()
 	}
 	if a.host.OpenSession != nil {
@@ -141,11 +141,8 @@ func (a *view) settingsFooterRow(keyPrefix string) {
 			})
 		})
 		row.OnClick(func() {
-			a.CloseTransientPopovers()
-			a.Overlays.CmdK.Open = false
-			a.SkinStudio.DialogOpen = false
-			a.Settings.SettingsOpen = true
-			a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings, kit.DomainSidebar)
+			a.OpenSettings("")
+			a.Signals.Notify(kit.DomainSidebar)
 		})
 
 		ui.Show(func() bool {

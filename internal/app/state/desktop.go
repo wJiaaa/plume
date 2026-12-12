@@ -591,3 +591,32 @@ func (a *App) SetPopoutWindowFocused(key any, focused bool) {
 func (a *App) HasFocusedPopoutAtomic() bool {
 	return a != nil && a.RT != nil && a.RT.UI != nil && a.RT.UI.PopoutFocus.HasFocused()
 }
+
+// OpenSettings 打开设置并同步互斥浮层；空分组保留上次浏览位置。
+func (a *App) OpenSettings(section SettingsSectionID) {
+	a.CloseTransientPopovers()
+	a.Overlays.CmdK.Open = false
+	a.SkinStudio.DialogOpen = false
+	if section != "" {
+		a.Settings.SettingsSection = section
+		a.Settings.ColorPickerKey = ""
+		a.Settings.StorageDatePickerOpen = false
+		if a.Settings.SettingsScroll != nil {
+			a.Settings.SettingsScroll.ScrollTo(0, 0)
+		}
+	}
+	a.Settings.SettingsOpen = true
+	a.SyncSettingsSignals()
+	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+}
+
+// CloseSettings 关闭设置及其模型菜单，同步细粒度信号和浮层可见性。
+func (a *App) CloseSettings() {
+	if !a.Settings.SettingsOpen {
+		return
+	}
+	a.Overlays.ModelMenu.Open = false
+	a.Settings.SettingsOpen = false
+	a.SyncSettingsSignals()
+	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+}

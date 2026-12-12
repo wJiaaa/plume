@@ -8,6 +8,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -88,7 +89,7 @@ var baselineAppMainThreadFields = map[string]bool{
 	"Projects":            true,
 	"Views":               true,
 	"Draft":               true,
-	"Drafts":              true,
+	"drafts":              true,
 	"CurrentID":           true,
 	"History":             true,
 	"HistoryIdx":          true,
@@ -118,7 +119,8 @@ var baselineAppMainThreadMethods = map[string]bool{
 	"EnqueueToast":               true,
 	"SavePreferences":            true,
 	"WorkspaceCacheEntryFor":     true,
-	"SessionUIEntryFor":          true,
+	"EnsureSessionPanel":         true,
+	"CommitActiveSession":        true,
 	"ReduceMotion":               true,
 	"ChatMaxWidth":               true,
 	"AnyRunning":                 true,
@@ -146,7 +148,7 @@ var knownUISubstatePtrTypes = map[string]bool{
 	"ChatPane":                  true,
 	"ComposerAutocompleteState": true,
 	"WorkspaceCacheEntry":       true,
-	"SessionUIEntry":            true,
+	"SessionPanelState":         true,
 	"ProjectMenuState":          true,
 	"RevertModalState":          true,
 }
@@ -210,6 +212,7 @@ type checker struct {
 	// 从 internal/app/state 动态提取的主线程字段与方法
 	appMainFields     map[string]bool
 	appMainMethods    map[string]bool
+	currentIDField    token.Pos
 	sessionViewFields map[string]bool
 	sessionViewMeths  map[string]bool
 
@@ -437,6 +440,7 @@ func (c *checker) run() {
 	}
 	c.computeStructClosures()
 	c.collectTrustedFuncParams()
+	c.checkCurrentIDWrites()
 
 	// Rule 5a 命中校验：internal/app/state 必须声明 type App struct（不写死文件名）
 	if c.hasStatePkg {
@@ -557,6 +561,9 @@ func (c *checker) inspectStateAppStruct(pf *parsedFile, st *ast.StructType) {
 			continue
 		}
 		for _, name := range f.Names {
+			if name.Name == "CurrentID" {
+				c.currentIDField = name.Pos()
+			}
 			if name.Name != "RT" {
 				c.appMainFields[name.Name] = true
 			}
@@ -1102,6 +1109,92 @@ func (c *checker) checkNoBusType(pf *parsedFile) {
 		for _, spec := range gd.Specs {
 			if ts, ok := spec.(*ast.TypeSpec); ok && ts.Name.Name == "Bus" {
 				c.addErr(ts.Pos(), pf.rel, "internal/app/state 禁止重新声明全局总线 type Bus")
+			}
+		}
+	}
+}
+
+type appImports struct {
+	fset    *token.FileSet
+	sources map[string][]*ast.File
+	cache   map[string]*types.Package
+}
+
+func (imp appImports) Import(path string) (*types.Package, error) {
+	dir := strings.TrimPrefix(path, "plume/")
+	files := imp.sources[dir]
+	if len(files) == 0 {
+		return nil, fmt.Errorf("不在 internal/app 扫描范围内: %s", path)
+	}
+	if pkg := imp.cache[dir]; pkg != nil {
+		return pkg, nil
+	}
+	pkg := types.NewPackage(dir, files[0].Name.Name)
+	imp.cache[dir] = pkg
+	config := types.Config{Importer: imp, IgnoreFuncBodies: true, Error: func(error) {}}
+	types.NewChecker(&config, imp.fset, pkg, nil).Files(files)
+	return pkg, nil
+}
+
+func (pf *parsedFile) currentIDTargets() []*ast.Ident {
+	var targets []*ast.Ident
+	record := func(expr ast.Expr) {
+		if field, ok := stripParens(expr).(*ast.SelectorExpr); ok && field.Sel.Name == "CurrentID" {
+			targets = append(targets, field.Sel)
+		}
+	}
+	ast.Inspect(pf.file, func(node ast.Node) bool {
+		switch stmt := node.(type) {
+		case *ast.FuncDecl:
+			if pf.pkgDir == "internal/app/state" && stmt.Name.Name == "CommitActiveSession" && receiverTypeName(stmt.Recv) == "App" {
+				_, pointer := stripParens(stmt.Recv.List[0].Type).(*ast.StarExpr)
+				return !pointer
+			}
+		case *ast.AssignStmt:
+			for _, lhs := range stmt.Lhs {
+				record(lhs)
+			}
+		case *ast.RangeStmt:
+			record(stmt.Key)
+			record(stmt.Value)
+		case *ast.UnaryExpr:
+			if stmt.Op == token.AND {
+				record(stmt.X)
+			}
+		case *ast.KeyValueExpr:
+			if key, ok := stmt.Key.(*ast.Ident); ok && key.Name == "CurrentID" {
+				targets = append(targets, key)
+			}
+		}
+		return true
+	})
+	return targets
+}
+
+func (c *checker) checkCurrentIDWrites() {
+	if !c.currentIDField.IsValid() {
+		return
+	}
+	imports := appImports{fset: c.fset, sources: map[string][]*ast.File{}, cache: map[string]*types.Package{}}
+	targets := map[string][]*ast.Ident{}
+	for dir, files := range c.filesByPkg {
+		for _, file := range files {
+			imports.sources[dir] = append(imports.sources[dir], file.file)
+			if writes := file.currentIDTargets(); len(writes) != 0 {
+				targets[dir] = append(targets[dir], writes...)
+			}
+		}
+	}
+	config := types.Config{Importer: imports, Error: func(error) {}}
+	for dir, writes := range targets {
+		info := &types.Info{Uses: make(map[*ast.Ident]types.Object)}
+		config.Check(dir, c.fset, imports.sources[dir], info)
+		for _, target := range writes {
+			field := info.Uses[target]
+			if field == nil {
+				c.addErr(target.Pos(), "", "无法确认 CurrentID 写入目标，请检查接收者类型与导入路径")
+			} else if field.Pos() == c.currentIDField {
+				c.addErr(target.Pos(), "", "state.App.CurrentID 只能在 (*App).CommitActiveSession 中写入，禁止直接赋值、初始化或取址")
 			}
 		}
 	}
@@ -1799,7 +1892,7 @@ func (c *checker) evalExprKind(pf *parsedFile, sc *lexScope, expr ast.Expr) (val
 				switch sel.Sel.Name {
 				case "CurrentView":
 					return kindSessionView, ""
-				case "WorkspaceCacheEntryFor", "SessionUIEntryFor":
+				case "WorkspaceCacheEntryFor", "EnsureSessionPanel":
 					return kindUISubstatePtr, ""
 				}
 			}

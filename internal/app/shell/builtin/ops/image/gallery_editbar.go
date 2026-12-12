@@ -340,37 +340,5 @@ func (p *Plugin) prepareGalleryEditAttachment(m locales.Messages, entry domain.G
 }
 
 func (p *Plugin) sessionHasNonEmptyDraft(sid string) bool {
-	if p.app == nil || sid == "" {
-		return false
-	}
-	if p.app.Panels.SessionWindows != nil {
-		if sw := p.app.Panels.SessionWindows[sid]; sw != nil && !sw.Closing && sw.Pane != nil {
-			d := &sw.Pane.Composer.ComposerDraftState
-			if strings.TrimSpace(d.Input) != "" || len(d.Attachments) > 0 || len(d.Quotes) > 0 {
-				return true
-			}
-		}
-	}
-	for _, vp := range p.app.VisiblePanes() {
-		if vp == nil || strings.TrimSpace(vp.SessionID) != sid {
-			continue
-		}
-		d := &vp.EnsureComposer().ComposerDraftState
-		if strings.TrimSpace(d.Input) != "" || len(d.Attachments) > 0 || len(d.Quotes) > 0 {
-			return true
-		}
-	}
-	if sid == strings.TrimSpace(p.app.CurrentID) {
-		if strings.TrimSpace(p.app.Composer.Input) != "" || len(p.app.Composer.Attachments) > 0 || len(p.app.Composer.Quotes) > 0 {
-			return true
-		}
-	}
-	if p.app.Drafts != nil {
-		if d, ok := p.app.Drafts[sid]; ok {
-			if strings.TrimSpace(d.Text) != "" || len(d.Attachments) > 0 || len(d.Quotes) > 0 {
-				return true
-			}
-		}
-	}
-	return false
+	return p.app != nil && sid != "" && (p.app.SnapshotSessionDraft(sid).HasContent() || p.app.HasSessionDraft(sid))
 }

@@ -13,6 +13,7 @@ import (
 
 // Host 定义换肤工坊所需的最小跨大域回调契约。
 type Host struct {
+	AppendComposerPrompt func(prompt string)
 	HasModalBackdropOpen func() bool
 	NotifyPopoutWindows  func()
 	ResolvedDarkTarget   func() bool

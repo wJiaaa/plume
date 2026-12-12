@@ -24,7 +24,11 @@ func (s *Controller) AddAttachmentsFromDialogFor(cp *state.ChatPane) {
 	if a.Host.OpenFileDialog == nil {
 		return
 	}
-	target := cp
+	if cp == nil {
+		cp = a.ActivePane()
+	}
+	target := a.DraftTarget(cp.SessionID)
+	origin := a.ViewForPane(cp)
 	openDlg, rt := a.Host.OpenFileDialog, a.RT
 	go func() {
 		paths, err := openDlg(mygo.OpenDialogOptions{
@@ -48,7 +52,22 @@ func (s *Controller) AddAttachmentsFromDialogFor(cp *state.ChatPane) {
 		if err != nil || len(paths) == 0 {
 			return
 		}
-		rt.Dispatch(func() { s.AttachFilePathsFor(target, paths) })
+		rt.Dispatch(func() {
+			if origin != nil && origin.Disposed && target.SessionID != "" {
+				return
+			}
+			if cp.IsPopout() || cp.IsChild() {
+				if a.DraftTarget(cp.SessionID) == target {
+					s.AttachFilePathsFor(cp, paths)
+				}
+				return
+			}
+			if a.ActivePane() == cp && a.DraftTarget(cp.SessionID) == target {
+				s.AttachFilePathsFor(cp, paths)
+				return
+			}
+			s.applyComposerDraft(target, "", true, paths)
+		})
 	}()
 }
 
@@ -59,20 +78,17 @@ func (s *Controller) AttachFilePaths(paths []string) {
 
 // AttachFilePathsFor 把拖拽或选中的本地路径加载为指定窗格待发附件，并在光标处同步插入内联芯片。
 func (s *Controller) AttachFilePathsFor(cp *state.ChatPane, paths []string) {
+	s.attachFilePaths(cp, paths, true)
+}
+
+func (s *Controller) attachFilePaths(cp *state.ChatPane, paths []string, focus bool) {
 	a := s.App
 	if cp == nil {
 		cp = a.ActivePane()
 	}
-	if len(paths) > kit.MaxAttachmentBatchCount {
-		a.PushToast(ui.Toast{
-			Title: locales.ChatAttachmentTooManyToast(kit.MaxAttachmentBatchCount, len(paths)-kit.MaxAttachmentBatchCount),
-			Type:  "warning",
-		})
-		paths = paths[:kit.MaxAttachmentBatchCount]
-	}
 	var added []state.PendingAttachment
 	var asyncImgFiles []struct{ id, path string }
-	for _, p := range paths {
+	for _, p := range s.limitAttachmentBatch(paths) {
 		if a.RT.HasDispatch() && deskmedia.ShouldAttachImageFileAsync(p) {
 			ph := deskmedia.PreparePendingImagePlaceholder(a, "", p)
 			added = append(added, ph)
@@ -87,25 +103,34 @@ func (s *Controller) AttachFilePathsFor(cp *state.ChatPane, paths []string) {
 		added = append(added, att)
 	}
 	if len(added) > 0 {
-		if cp != nil {
+		if focus {
 			cp.EnsureComposer().PendingFocus = true
-		} else {
-			a.Composer.PendingFocus = true
 		}
 		chatcomposer.AttachPendingAttachmentsFor(a, s.ChatComposer, cp, added, "")
 		if cp != nil && (cp.IsChild() || cp.IsPopout()) {
 			deskwin.NotifyPopoutWindows(a)
 		}
 	}
+	target := a.DraftTarget(cp.SessionID)
 	for _, item := range asyncImgFiles {
-		targetPane := cp
 		deskmedia.StartAsyncImageFile(a, item.id, item.path, func(res deskmedia.AsyncImageResult) {
-			s.finishAsyncImageAttachment(targetPane, res)
+			s.finishAsyncImageAttachment(cp, target, res)
 		})
 	}
 }
 
-func (s *Controller) finishAsyncImageAttachment(cp *state.ChatPane, res deskmedia.AsyncImageResult) {
+func (s *Controller) limitAttachmentBatch(paths []string) []string {
+	if len(paths) <= kit.MaxAttachmentBatchCount {
+		return paths
+	}
+	s.App.PushToast(ui.Toast{
+		Title: locales.ChatAttachmentTooManyToast(kit.MaxAttachmentBatchCount, len(paths)-kit.MaxAttachmentBatchCount),
+		Type:  "warning",
+	})
+	return paths[:kit.MaxAttachmentBatchCount]
+}
+
+func (s *Controller) finishAsyncImageAttachment(cp *state.ChatPane, target state.DraftTarget, res deskmedia.AsyncImageResult) {
 	a := s.App
 	updateSlice := func(list []state.PendingAttachment) ([]state.PendingAttachment, bool) {
 		for i := range list {
@@ -125,30 +150,42 @@ func (s *Controller) finishAsyncImageAttachment(cp *state.ChatPane, res deskmedi
 		return list, false
 	}
 	changed := false
-	if cp != nil {
-		comp := cp.EnsureComposer()
-		comp.Attachments, changed = updateSlice(comp.Attachments)
-	} else {
-		a.Composer.Attachments, changed = updateSlice(a.Composer.Attachments)
+	updatePane := func(editor *state.ChatPane) {
+		if editor == nil || a.DraftTarget(editor.SessionID) != target {
+			return
+		}
+		composer := editor.EnsureComposer()
+		if next, found := updateSlice(composer.Attachments); found {
+			composer.Attachments = next
+			composer.AttachmentChips.Version++
+			changed = true
+		}
+	}
+	if cp.IsChild() {
+		updatePane(cp)
+	}
+	for _, editor := range a.VisiblePanes() {
+		updatePane(editor)
+	}
+	window := a.Panels.SessionWindows[target.SessionID]
+	if window != nil && !window.Closing {
+		updatePane(window.Pane)
+	}
+	draft := a.SavedDraft(target)
+	if next, found := updateSlice(draft.Attachments); found {
+		draft.Attachments = next
+		a.SaveDraft(target, draft)
+		changed = true
 	}
 	if !changed {
-		for sid, d := range a.Drafts {
-			if next, ok := updateSlice(d.Attachments); ok {
-				d.Attachments = next
-				a.Drafts[sid] = d
-				changed = true
-				break
-			}
-		}
+		return
 	}
 	if res.Err != nil {
 		a.PushToast(ui.Toast{Title: res.Err.Error(), Type: "error"})
 	}
-	if changed {
-		a.Signals.Notify(kit.DomainComposer)
-		if cp != nil && (cp.IsChild() || cp.IsPopout()) {
-			deskwin.NotifyPopoutWindows(a)
-		}
+	a.Signals.Notify(kit.DomainComposer, kit.DomainSidebar)
+	if cp.IsChild() || window != nil {
+		deskwin.NotifyPopoutWindows(a)
 	}
 }
 
@@ -183,9 +220,9 @@ func (s *Controller) TryPasteClipboardImageFor(cp *state.ChatPane) bool {
 		if cp != nil && (cp.IsChild() || cp.IsPopout()) {
 			deskwin.NotifyPopoutWindows(a)
 		}
-		targetPane := cp
+		target := a.DraftTarget(cp.SessionID)
 		deskmedia.StartAsyncImageBytes(a, ph.Id, "", raw, "", func(res deskmedia.AsyncImageResult) {
-			s.finishAsyncImageAttachment(targetPane, res)
+			s.finishAsyncImageAttachment(cp, target, res)
 		})
 		return true
 	}

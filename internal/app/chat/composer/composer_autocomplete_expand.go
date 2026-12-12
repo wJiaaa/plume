@@ -302,7 +302,7 @@ func (a *view) applySessionProjectForClear(sessionID string) {
 		targetProjID = proj.ID
 	}
 	if a.Prefs.SelectedProjectID != targetProjID {
-		a.Prefs.SelectedProjectID = targetProjID
+		a.SelectDraftProject(targetProjID)
 		a.SavePreferences()
 	}
 }
@@ -319,10 +319,6 @@ func (a *view) executeBuiltinClear(rest string, setText func(string)) bool {
 	}
 	a.applySessionProjectForClear(a.CurrentID)
 	a.clearComposerDraft(setText)
-	delete(a.Drafts, "")
-	if entry := a.Composer.SessionUIStore[""]; entry != nil {
-		entry.Draft = state.SessionDraft{}
-	}
 	if a.host.DisposeSessionView != nil {
 		a.host.DisposeSessionView(a.Draft)
 	}

@@ -29,7 +29,14 @@ func TestDispatchFileDropHitsTargetPaneRect(t *testing.T) {
 		HasSkinStudioDialog:        func() bool { return false },
 		HasMainGitDialog:           func() bool { return false },
 		HasSettingsCommandsOverlay: func() bool { return false },
-		AttachFilePaths: func(_ *state.ChatPane, paths []string) {
+		FocusPane: func(target *state.ChatPane) {
+			a.Composer.Panes.SetActive(target.ID)
+			a.CommitActiveSession(target.SessionID)
+		},
+		AttachFilePaths: func(target *state.ChatPane, paths []string) {
+			if target != right || a.CurrentID != target.SessionID {
+				t.Fatal("添加附件前应先激活落点会话")
+			}
 			attached = append(attached, paths...)
 		},
 	}

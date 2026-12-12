@@ -46,7 +46,7 @@ func (p *Plugin) OpenScheduledPage() {
 		return
 	}
 	if p.app != nil {
-		p.app.Settings.SettingsOpen = false
+		p.app.CloseSettings()
 		p.app.Overlays.CmdK.Open = false
 		p.app.Overlays.Popovers.NotifyOpen = false
 		p.app.CloseTransientPopovers()

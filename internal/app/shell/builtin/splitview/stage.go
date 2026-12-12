@@ -121,7 +121,7 @@ func (p *Plugin) BuildStageBody(
 		return false
 	}
 	p.setRecordedStageW(width)
-	p.syncPanesFromController()
+	p.syncPanesFromController(p.app.CurrentID)
 
 	r := theme.Reader()
 	palRed := theme.ReducedOf(r)

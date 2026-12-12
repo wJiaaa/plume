@@ -273,31 +273,13 @@ func (p *Plugin) DraftInParentComposer(parentID, text, toast string) {
 	}
 	a := p.app
 	targetID := cmp.Or(strings.TrimSpace(parentID), a.ActiveSessionID())
-	if a.Drafts == nil {
-		a.Drafts = map[string]state.SessionDraft{}
-	}
-	d := a.Drafts[targetID]
-	d.Text = text
-	a.Drafts[targetID] = d
-	a.SessionUIEntryFor(targetID).Draft.Text = text
-
-	if mgr := a.EnsurePanes(); mgr != nil {
-		if pane := mgr.PaneForSession(targetID); pane != nil {
-			pane.Composer.Input, pane.Composer.PendingDraft = text, text
-			pane.Composer.PendingDraftSet, pane.Composer.PendingFocus, pane.Composer.PendingFocusEnd = true, true, true
-		}
-	}
-	if a.CurrentID == targetID || targetID == "" {
-		a.Composer.Input, a.Composer.PendingDraft = text, text
-		a.Composer.PendingDraftSet, a.Composer.PendingFocus, a.Composer.PendingFocusEnd = true, true, true
-	}
-	if p.shellHost.PushDraftToSessionWindow != nil && targetID != "" {
-		p.shellHost.PushDraftToSessionWindow(targetID, text)
-	}
+	draft := a.SnapshotSessionDraft(targetID)
+	draft.Text = text
+	a.UpdateSessionDraft(targetID, draft)
 	if toast != "" {
 		p.notifyToast(toast, false)
 	}
-	p.bumpUI(kit.DomainComposer, kit.DomainPanel)
+	p.bumpUI(kit.DomainPanel)
 }
 
 func (p *Plugin) hookStoreTruncation() {

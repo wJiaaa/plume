@@ -1,4 +1,4 @@
-// chat_question_nav.go 负责对话时间分割线与左侧历史提问快速跳转导航条。
+// chat_question_nav.go 负责对话时间分割线、历史提问导航和回到最新消息的入口。
 package transcript
 
 import (
@@ -11,11 +11,13 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -384,6 +386,100 @@ func (a *view) buildQuestionNavFor(
 						})
 					})
 				})
+			})
+		})
+	})
+}
+
+func (a *view) buildBackToLatestButton(
+	cp *pane.ChatPane,
+	vp *state.TranscriptViewport,
+	listEl *ui.ListElement[state.TranscriptItem, string],
+	scrollSt *ui.ScrollState,
+	readSnap func() transcriptSnap,
+	bumpWindow func(),
+	readRed func() bool,
+	readMsgs func() locales.Messages,
+	pal ui.Reader[theme.Palette],
+	readDockW func() float32,
+	bottom s.Attr,
+) {
+	boundSID := paneSessionID(cp, nil)
+	away := func() bool {
+		a.watchDomains(kit.DomainOverlays, kit.DomainPlugins)
+		if paneSessionID(cp, nil) != boundSID {
+			return false
+		}
+		if chattools.ApprovalBannerSuppressesInlineCard(a.App, cp) {
+			return false
+		}
+		if readSnap().hasLater {
+			return true
+		}
+		return !listEl.AtEnd() && scrollSt.MaxY()-scrollSt.Y() > backToLatestThreshold && !vp.Returning
+	}
+	ui.Row().Key(paneScopedKey(cp, "scroll-bottom-wrap")).Style(
+		s.Position(s.Absolute),
+		s.Left(0),
+		s.Right(func() s.Length { return s.Px(safeDockWidth(readDockW)) }),
+		bottom,
+		s.Height(32),
+		s.Justify(s.Center),
+		s.ZIndex(30),
+	).PassThrough(true).Children(func() {
+		ui.Show(away, func() {
+			hasUnread := func() bool {
+				a.watchDomains(kit.DomainChat)
+				return vp.UnreadWhileAway > 0
+			}
+			tip := func() string {
+				if hasUnread() {
+					return readMsgs().ChatScrollNewContent()
+				}
+				return readMsgs().ChatScrollLatest()
+			}
+			goToLatest := func() {
+				if ui.Untrack(readSnap).hasLater {
+					vp.ResetToLatest()
+				} else {
+					vp.UnreadWhileAway = 0
+					vp.PendingJumpMsgID = 0
+					vp.PendingAnchorKey = ""
+					vp.Window.Latest()
+					a.returnToBottom(vp, ui.Current().Now(), ui.Untrack(readRed))
+				}
+				bumpWindow()
+			}
+			primitive.ClickableBox(primitive.ClickableBoxSpec{
+				Key:          paneScopedKey(cp, "scroll-bottom"),
+				Label:        func() string { return readMsgs().ChatScrollBottomLabel() },
+				Tooltip:      tip,
+				Tone:         primitive.ToneBare,
+				Width:        32,
+				Height:       32,
+				CustomRadius: 16,
+				Justify:      s.Center,
+				OnClick:      goToLatest,
+				ExtraStyle: []s.Attr{
+					s.BorderWidth(1),
+					s.Shadow(s.BoxShadow{Y: 20, Blur: 25, Spread: -5, Color: s.RGBA(0, 0, 0, 0.05)}, s.BoxShadow{Y: 8, Blur: 10, Spread: -6, Color: s.RGBA(0, 0, 0, 0.05)}),
+					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Background(cur.Float), s.BorderColor(cur.LineSoft), s.Hover(s.BorderColor(cur.Ink.Alpha(0.15))))
+					}),
+					theme.MotionAttr(anim.BackToLatestTransition()),
+				},
+				Children: func(button primitive.InteractiveState) {
+					ui.Icon(icons.ArrowDown).Style(s.Width(14), s.Height(14), theme.HoverOf(pal), s.TextColor(func() s.Color {
+						cur := pal.Get()
+						if button.Hovered() {
+							return cur.Ink
+						}
+						return cur.InkMuted
+					}))
+					ui.Show(hasUnread, func() {
+						ui.Box().Style(s.Position(s.Absolute), s.Top(5), s.Right(5), s.Width(6), s.Height(6), s.Radius(3), s.Background(palAccent(pal))).IgnoreInput(true)
+					})
+				},
 			})
 		})
 	})

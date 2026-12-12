@@ -99,7 +99,6 @@ func newPanelHarness(t *testing.T) *panelHarness {
 			DataDir: dir,
 			Prefs:   state.DefaultPreferences(),
 			Views:   map[string]*state.SessionView{},
-			Drafts:  map[string]state.SessionDraft{},
 			Panels: state.PanelHostState{
 				SessionPanels:  map[string]*state.SessionPanelState{},
 				SessionWindows: map[string]*state.SessionPopoutWindow{},

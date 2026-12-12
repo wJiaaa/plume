@@ -87,11 +87,7 @@ func (a *view) updateProgressRatio() float32 {
 }
 
 func (a *view) openAboutAndCheckUpdates() {
-	a.CloseTransientPopovers()
-	a.Overlays.CmdK.Open = false
-	a.Settings.SettingsSection = state.SecAbout
-	a.Settings.SettingsOpen = true
-	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	a.OpenSettings(state.SecAbout)
 	a.checkForUpdates(true)
 }
 

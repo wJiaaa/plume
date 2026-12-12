@@ -37,7 +37,7 @@ func (p *Plugin) OpenSplit(sessionID string) bool {
 	a.CloseTransientPopovers()
 	switch res.Action {
 	case splitdomain.ActionFocus:
-		p.syncPanesFromController()
+		p.syncPanesFromController(p.app.CurrentID)
 		p.bumpUI()
 		return true
 	case splitdomain.ActionSwapFocus:
@@ -61,7 +61,7 @@ func (p *Plugin) OpenSplit(sessionID string) bool {
 			p.switchFocusedSession(res.NextCurrentID, res.State.FocusedSide, false, "")
 		} else {
 			snap := p.captureDraftSnapshot()
-			p.syncPanesFromController()
+			p.syncPanesFromController(p.app.CurrentID)
 			p.restoreDraftsAfterTransition(snap)
 			p.bumpUI()
 		}
@@ -83,7 +83,7 @@ func (p *Plugin) FocusPane(paneID string) bool {
 	}
 	st := p.ctrl.State()
 	if targetSide == st.FocusedSide {
-		p.syncPanesFromController()
+		p.syncPanesFromController(p.app.CurrentID)
 		return false
 	}
 
@@ -157,7 +157,6 @@ func (p *Plugin) switchFocusedSession(nextSessionID string, focusedSide splitdom
 	prevPanelOpen := a.Panels.PanelOpen
 	deskwin.SaveCurrentSessionPanelState(a)
 
-	a.CurrentID = nextSessionID
 	if collapse {
 		a.ChatSplit.Share = p.ctrl.Share()
 		mgr := a.EnsurePanes()
@@ -169,8 +168,9 @@ func (p *Plugin) switchFocusedSession(nextSessionID string, focusedSide splitdom
 			mgr.ActiveID = mgr.Primary.ID
 		}
 	} else {
-		p.syncPanesFromController()
+		p.syncPanesFromController(nextSessionID)
 	}
+	a.CommitActiveSession(nextSessionID)
 
 	if p.shellHost.ShowSession != nil {
 		p.shellHost.ShowSession(nextSessionID)
@@ -213,7 +213,7 @@ func (p *Plugin) switchFocusedSession(nextSessionID string, focusedSide splitdom
 	p.bumpUI()
 }
 
-func (p *Plugin) syncPanesFromController() {
+func (p *Plugin) syncPanesFromController(focusedID string) {
 	a := p.app
 	if a == nil {
 		return
@@ -232,7 +232,7 @@ func (p *Plugin) syncPanesFromController() {
 			}
 		}
 		if mgr.Primary != nil {
-			mgr.Primary.SessionID = a.CurrentID
+			mgr.Primary.SessionID = focusedID
 			mgr.ActiveID = mgr.Primary.ID
 		}
 		return
@@ -246,10 +246,10 @@ func (p *Plugin) syncPanesFromController() {
 	}
 	if st.OtherSide == splitdomain.SideLeft {
 		mgr.Primary.SessionID = st.OtherSessionID
-		mgr.Secondary.SessionID = a.CurrentID
+		mgr.Secondary.SessionID = focusedID
 		mgr.SetActive(pane.SecondaryID)
 	} else {
-		mgr.Primary.SessionID = a.CurrentID
+		mgr.Primary.SessionID = focusedID
 		mgr.Secondary.SessionID = st.OtherSessionID
 		mgr.SetActive(pane.PrimaryID)
 	}
@@ -257,12 +257,11 @@ func (p *Plugin) syncPanesFromController() {
 
 type splitDraftSnapshot struct {
 	wasSplit        bool
-	prevCurrentID   string
 	prevPrimaryID   string
 	prevSecondaryID string
 }
 
-// captureDraftSnapshot 在单/双屏形态切换前把当前可见窗格草稿落入 a.Drafts，防止形态转换丢草稿或串回旧草稿。
+// captureDraftSnapshot 在单/双屏形态切换前把当前可见窗格草稿存入对应会话，防止形态转换丢草稿或串回旧草稿。
 func (p *Plugin) captureDraftSnapshot() splitDraftSnapshot {
 	a := p.app
 	if a == nil {
@@ -270,16 +269,15 @@ func (p *Plugin) captureDraftSnapshot() splitDraftSnapshot {
 	}
 	mgr := a.EnsurePanes()
 	snap := splitDraftSnapshot{
-		wasSplit:      mgr.IsSplit(),
-		prevCurrentID: a.CurrentID,
+		wasSplit: mgr.IsSplit(),
 	}
 	if mgr.Primary != nil {
 		snap.prevPrimaryID = mgr.Primary.SessionID
-		saveDraftState(a, mgr.Primary.SessionID, &mgr.Primary.EnsureComposer().ComposerDraftState)
+		a.SavePaneDraft(mgr.Primary)
 	}
 	if mgr.Secondary != nil {
 		snap.prevSecondaryID = mgr.Secondary.SessionID
-		saveDraftState(a, mgr.Secondary.SessionID, &mgr.Secondary.EnsureComposer().ComposerDraftState)
+		a.SavePaneDraft(mgr.Secondary)
 	}
 	return snap
 }
@@ -293,72 +291,14 @@ func (p *Plugin) restoreDraftsAfterTransition(snap splitDraftSnapshot) {
 	mgr := a.EnsurePanes()
 	if !mgr.IsSplit() {
 		if a.CurrentID != snap.prevPrimaryID {
-			if p.shellHost.RestoreDraft != nil {
-				p.shellHost.RestoreDraft(a.CurrentID)
-			} else if mgr.Primary != nil {
-				comp := mgr.Primary.EnsureComposer()
-				loadDraftState(a, a.CurrentID, &comp.ComposerDraftState, &comp.InputHistoryCursor)
-			}
+			a.RestorePaneDraft(mgr.Primary)
 		}
 		return
 	}
-	if mgr.Primary != nil && mgr.Primary.SessionID != snap.prevPrimaryID {
-		comp := mgr.Primary.EnsureComposer()
-		loadDraftState(a, mgr.Primary.SessionID, &comp.ComposerDraftState, &comp.InputHistoryCursor)
+	if mgr.Primary.SessionID != snap.prevPrimaryID {
+		a.RestorePaneDraft(mgr.Primary)
 	}
-	if mgr.Secondary != nil && (!snap.wasSplit || mgr.Secondary.SessionID != snap.prevSecondaryID) {
-		comp := mgr.Secondary.EnsureComposer()
-		loadDraftState(a, mgr.Secondary.SessionID, &comp.ComposerDraftState, &comp.InputHistoryCursor)
+	if !snap.wasSplit || mgr.Secondary.SessionID != snap.prevSecondaryID {
+		a.RestorePaneDraft(mgr.Secondary)
 	}
-}
-
-func saveDraftState(a *state.App, sid string, src *pane.ComposerDraftState) {
-	if a == nil || src == nil {
-		return
-	}
-	if a.Drafts == nil {
-		a.Drafts = map[string]state.SessionDraft{}
-	}
-	if src.Input == "" && len(src.Attachments) == 0 && len(src.Quotes) == 0 {
-		delete(a.Drafts, sid)
-		if entry := a.Composer.SessionUIStore[sid]; entry != nil {
-			entry.Draft = state.SessionDraft{}
-		}
-		return
-	}
-	draft := state.SessionDraft{
-		Text:        src.Input,
-		Attachments: append([]state.PendingAttachment(nil), src.Attachments...),
-		Quotes:      append([]state.DraftQuote(nil), src.Quotes...),
-	}
-	a.Drafts[sid] = draft
-	a.SessionUIEntryFor(sid).Draft = draft
-}
-
-func loadDraftState(a *state.App, sid string, dst *pane.ComposerDraftState, histCursor *int) {
-	if a == nil || dst == nil {
-		return
-	}
-	if histCursor != nil {
-		*histCursor = -1
-	}
-	dst.InputHistoryBackup = ""
-	dst.QuotePreviewID = ""
-	dst.AttachmentChips.Reset()
-	dst.QuoteChips.Reset()
-	d, ok := a.Drafts[sid]
-	if !ok && a.Composer.SessionUIStore != nil {
-		if entry := a.Composer.SessionUIStore[sid]; entry != nil &&
-			(entry.Draft.Text != "" || len(entry.Draft.Attachments) > 0 || len(entry.Draft.Quotes) > 0) {
-			d = entry.Draft
-			ok = true
-		}
-	}
-	if ok {
-		dst.Input = d.Text
-		dst.Attachments = append([]state.PendingAttachment(nil), d.Attachments...)
-		dst.Quotes = append([]state.DraftQuote(nil), d.Quotes...)
-		return
-	}
-	dst.Input, dst.Attachments, dst.Quotes = "", nil, nil
 }

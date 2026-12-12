@@ -19,15 +19,10 @@ func (a *view) executeSessionWindowClear(sw *state.SessionPopoutWindow, rest str
 	}
 	a.clearSessionWindowInput(sw, setText)
 	a.host.ApplySessionProjectForClear(sw.SessionID)
-	delete(a.Drafts, "")
-	if entry := a.Composer.SessionUIStore[""]; entry != nil {
-		entry.Draft = state.SessionDraft{}
-	}
 	a.host.DisposeSessionView(a.Draft)
 	a.Draft = nil
 	a.SyncKeepAwake()
 	if a.CurrentID == "" {
-		a.host.ClearComposerDraft(nil)
 		a.host.ShowSession("")
 		a.host.OnWorkspaceChanged()
 	} else {

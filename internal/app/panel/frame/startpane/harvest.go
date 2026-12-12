@@ -33,7 +33,7 @@ type sessionMessageHarvest struct {
 
 func sessionScratchRoot(a *state.App, sid string) string {
 	sid = strings.TrimSpace(sid)
-	if a == nil || sid == "" || strings.ContainsAny(sid, `/\`) || sid == "." || sid == ".." {
+	if sid == "" || strings.ContainsAny(sid, `/\`) || sid == "." || sid == ".." {
 		return ""
 	}
 	if a.RT != nil && a.RT.Data != nil && a.RT.Data.ScratchMgr != nil {
@@ -51,11 +51,10 @@ func sessionScratchRoot(a *state.App, sid string) string {
 	return filepath.Clean(filepath.Join(dataDir, "scratch", sid))
 }
 
-func harvestSessionCached(a *state.App, sid, cwd, scratchRoot string) *sessionMessageHarvest {
-	if a == nil || sid == "" || a.Views == nil {
+func harvestSessionCached(cache *state.StartPaneState, sv *state.SessionView, sid, cwd, scratchRoot string) *sessionMessageHarvest {
+	if sid == "" {
 		return &sessionMessageHarvest{}
 	}
-	sv := a.Views[sid]
 	if sv == nil || len(sv.Messages) == 0 {
 		return &sessionMessageHarvest{}
 	}
@@ -65,16 +64,16 @@ func harvestSessionCached(a *state.App, sid, cwd, scratchRoot string) *sessionMe
 		lastSig = last.Seq*31 + len(last.Text) + len(last.ToolCalls)*7 + len(last.Images)*3 + len(last.FileRefs)*5
 	}
 	sig := fmt.Sprintf("m:%d:l:%d:t:%d:c:%s:s:%s", len(sv.Messages), lastSig, len(sv.TouchedFiles), cwd, scratchRoot)
-	if a.Panels.StartPane.CacheSessionID == sid && a.Panels.StartPane.CacheSignature == sig {
-		if cached, ok := a.Panels.StartPane.CacheData.(*sessionMessageHarvest); ok && cached != nil {
+	if cache.CacheSessionID == sid && cache.CacheSignature == sig {
+		if cached, ok := cache.CacheData.(*sessionMessageHarvest); ok && cached != nil {
 			return cached
 		}
 	}
 
 	out := harvestSessionMessages(sv, cwd, scratchRoot)
-	a.Panels.StartPane.CacheSessionID = sid
-	a.Panels.StartPane.CacheSignature = sig
-	a.Panels.StartPane.CacheData = out
+	cache.CacheSessionID = sid
+	cache.CacheSignature = sig
+	cache.CacheData = out
 	return out
 }
 

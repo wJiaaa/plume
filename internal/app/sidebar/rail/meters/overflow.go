@@ -18,10 +18,10 @@ import (
 )
 
 func (a *view) buildTopRightMeterOverflowButton(r ui.Reader[theme.Palette], keyPrefix string, hidden []state.RailMeterItem) ui.Element {
-	rm := &a.SessionList.RailMeter
+	rm := a.meter
 	hiddenLen := len(hidden)
 	isActive := func() bool {
-		_ = a.Signals.Watch(kit.DomainOverlays)
+		_ = a.signals.Watch(kit.DomainOverlays)
 		return rm.ShownID == OverflowID
 	}
 
@@ -76,15 +76,15 @@ func (a *view) buildTopRightMeterOverflowButton(r ui.Reader[theme.Palette], keyP
 			rm.Suppressed = OverflowID
 			rm.HoverSince = time.Time{}
 			rm.LeaveSince = time.Time{}
-			a.Signals.Notify(kit.DomainOverlays)
+			a.signals.Notify(kit.DomainOverlays)
 			return
 		}
-		a.CloseTransientPopovers()
+		a.closePopovers()
 		rm.Suppressed = ""
 		rm.ShownID = OverflowID
 		rm.HoverSince = time.Time{}
 		rm.LeaveSince = time.Time{}
-		a.Signals.Notify(kit.DomainOverlays)
+		a.signals.Notify(kit.DomainOverlays)
 	})
 	return btn
 }
@@ -121,7 +121,7 @@ func (a *view) buildRailMeterOverflowPopover(
 	placement kit.PopoverPlacement,
 	align kit.PopoverAlign,
 ) {
-	rm := &a.SessionList.RailMeter
+	rm := a.meter
 	start := rm.VisibleCount
 	if start < 0 || start >= len(items) {
 		return
@@ -139,7 +139,7 @@ func (a *view) buildRailMeterOverflowPopover(
 		rm.ShownID = ""
 		rm.HoverSince = time.Time{}
 		rm.LeaveSince = time.Time{}
-		a.Signals.Notify(kit.DomainOverlays)
+		a.signals.Notify(kit.DomainOverlays)
 	}
 
 	kit.Popover(kit.PopoverSpec{
@@ -283,14 +283,7 @@ func (a *view) buildOverflowMeterRow(r ui.Reader[theme.Palette], item state.Rail
 			})
 		})
 		mainBtn.OnClick(func() {
-			a.CloseTransientPopovers()
-			a.SessionList.RailMeter.Suppressed = OverflowID
-			a.Overlays.CmdK.Open = false
-			a.SkinStudio.DialogOpen = false
-			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
-			if a.host.OpenPluginSettings != nil && item.PluginID != "" {
-				a.host.OpenPluginSettings(item.PluginID)
-			}
+			a.openSettings(OverflowID, item.PluginID)
 		})
 
 		if item.OnRefresh != nil {

@@ -102,7 +102,7 @@ func (a *view) indexSettingsHost() searchset.IndexHost {
 	h := searchset.IndexHost{
 		WorkspaceRoot: a.CurrentSessionCWD(), Projects: projects, Reduced: a.ReduceMotion(),
 		OnOpenFileAtLine: func(filePath string, line int) {
-			a.Settings.SettingsOpen = false
+			a.CloseSettings()
 			a.AgentRuntime.LeaveExtensions()
 			a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 			if a.host.OpenFilePreviewAtLine != nil {
@@ -259,7 +259,6 @@ func (a *view) pluginsState() *pluginsview.State {
 }
 
 func (a *view) openPluginSettings(pluginID string) {
-	a.Settings.SettingsOpen, a.Settings.SettingsSection = true, state.SecPlugins
 	kit.EnsureScroll(&a.Settings.SettingsScroll).ScrollTo(0, 0)
 	a.AgentRuntime.SettingsPluginsActive = true
 	st := a.pluginsState()
@@ -269,9 +268,8 @@ func (a *view) openPluginSettings(pluginID string) {
 		st.OpenDetail(id)
 	}
 	st.Notify()
-	a.SyncSettingsSignals()
+	a.OpenSettings(state.SecPlugins)
 	a.NotifySettingsPluginDetail()
-	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 }
 
 func (a *view) closePluginDetail() {

@@ -118,7 +118,6 @@ func TestHasFocusedPopoutWindow_ConcurrentLifecycleZeroRace(t *testing.T) {
 	h := &Host{
 		SessionPopoutHost: SessionPopoutHost{
 			ShowSession:      func(string) {},
-			SaveCurrentDraft: func() {},
 			SessionTitleByID: func(id string) string { return id },
 		},
 		PanelPopoutMetaHost: PanelPopoutMetaHost{

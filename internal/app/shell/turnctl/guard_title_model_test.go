@@ -45,7 +45,6 @@ func newTurnCtlHarness(t *testing.T) (*state.App, *session.Store, *sessionctl.Co
 		NewModel: func(magpie.Gateway, string) agent.Model { return noopModel{} },
 		Prefs:    state.DefaultPreferences(),
 		Views:    map[string]*state.SessionView{},
-		Drafts:   map[string]state.SessionDraft{},
 		History:  []string{""},
 	}
 	sc := sessionctl.New(a)

@@ -25,7 +25,7 @@ func TestRollbackRevertedDraftProtectsModifiedAttachmentsAndQuotes(t *testing.T)
 	}
 
 	// 1. 当前激活会话：仅附件被用户改过（正文未变）-> 不得回滚覆盖新附件。
-	a1 := &state.App{CurrentID: "s1", Drafts: map[string]state.SessionDraft{}}
+	a1 := &state.App{CurrentID: "s1"}
 	a1.Composer.Input = restored.Text
 	a1.Composer.Attachments = []state.PendingAttachment{{Id: "user-new-a", Name: "new.png", IsImage: true}}
 	a1.Composer.Quotes = append([]state.DraftQuote(nil), restored.Quotes...)
@@ -35,7 +35,7 @@ func TestRollbackRevertedDraftProtectsModifiedAttachmentsAndQuotes(t *testing.T)
 	}
 
 	// 2. 当前激活会话：仅引用被用户改过（正文未变）-> 不得回滚覆盖新引用。
-	a2 := &state.App{CurrentID: "s1", Drafts: map[string]state.SessionDraft{}}
+	a2 := &state.App{CurrentID: "s1"}
 	a2.Composer.Input = restored.Text
 	a2.Composer.Attachments = append([]state.PendingAttachment(nil), restored.Attachments...)
 	a2.Composer.Quotes = []state.DraftQuote{{Id: "user-new-q", Text: "new quote", From: "user"}}
@@ -45,7 +45,7 @@ func TestRollbackRevertedDraftProtectsModifiedAttachmentsAndQuotes(t *testing.T)
 	}
 
 	// 3. 当前激活会话：正文、附件、引用均未改 -> 安全回滚至 prev（含 Quotes）。
-	a3 := &state.App{CurrentID: "s1", Drafts: map[string]state.SessionDraft{}}
+	a3 := &state.App{CurrentID: "s1"}
 	a3.Composer.Input = restored.Text
 	a3.Composer.Attachments = append([]state.PendingAttachment(nil), restored.Attachments...)
 	a3.Composer.Quotes = append([]state.DraftQuote(nil), restored.Quotes...)
@@ -77,9 +77,6 @@ func TestRollbackRevertedDraftProtectsModifiedAttachmentsAndQuotes(t *testing.T)
 	a4 := &state.App{
 		RT:        rt,
 		CurrentID: "other-active",
-		Drafts: map[string]state.SessionDraft{
-			s2.ID: prev,
-		},
 		Views: map[string]*state.SessionView{
 			s2.ID: {
 				Id:       s2.ID,
@@ -87,6 +84,7 @@ func TestRollbackRevertedDraftProtectsModifiedAttachmentsAndQuotes(t *testing.T)
 			},
 		},
 	}
+	a4.SaveSessionDraft(s2.ID, prev)
 	chatSig := a4.Signals.Signal(kit.DomainChat)
 	overlaySig := a4.Signals.Signal(kit.DomainOverlays)
 	beforeChat, beforeOverlay := chatSig.Peek(), overlaySig.Peek()
@@ -97,9 +95,9 @@ func TestRollbackRevertedDraftProtectsModifiedAttachmentsAndQuotes(t *testing.T)
 	}
 
 	// 在异步写库失败回流前，用户修改了 s2 的草稿引用（正文仍为 msg-to-revert）。
-	d := a4.Drafts[s2.ID]
+	d := a4.SavedSessionDraft(s2.ID)
 	d.Quotes = []state.DraftQuote{{Id: "edited-q", Text: "fresh quote", From: "user"}}
-	a4.Drafts[s2.ID] = d
+	a4.SaveSessionDraft(s2.ID, d)
 
 	select {
 	case apply := <-uiCh:
@@ -107,8 +105,8 @@ func TestRollbackRevertedDraftProtectsModifiedAttachmentsAndQuotes(t *testing.T)
 	case <-time.After(3 * time.Second):
 		t.Fatal("等待撤回失败回流超时")
 	}
-	if len(a4.Drafts[s2.ID].Quotes) != 1 || a4.Drafts[s2.ID].Quotes[0].Id != "edited-q" {
-		t.Fatalf("非激活会话撤回失败时不得覆盖已修改的引用：got=%+v", a4.Drafts[s2.ID])
+	if len(a4.SavedSessionDraft(s2.ID).Quotes) != 1 || a4.SavedSessionDraft(s2.ID).Quotes[0].Id != "edited-q" {
+		t.Fatalf("非激活会话撤回失败时不得覆盖已修改的引用：got=%+v", a4.SavedSessionDraft(s2.ID))
 	}
 }
 
@@ -118,7 +116,7 @@ func TestRollbackRevertedDraftQuoteComparisonContracts(t *testing.T) {
 	prev := state.SessionDraft{Text: "prev-text", Quotes: []state.DraftQuote{q1}}
 
 	// 1. nil 与空切片等价：允许安全回滚到 prev。
-	aNil := &state.App{CurrentID: "s1", Drafts: map[string]state.SessionDraft{}}
+	aNil := &state.App{CurrentID: "s1"}
 	aNil.Composer.Input = "restored"
 	aNil.Composer.Quotes = []state.DraftQuote{}
 	rollbackRevertedDraft(aNil, "s1", state.SessionDraft{Text: "restored", Quotes: nil}, prev)
@@ -128,7 +126,7 @@ func TestRollbackRevertedDraftQuoteComparisonContracts(t *testing.T) {
 
 	// 2. 多元素顺序互换：不得回滚覆盖。
 	restoredMulti := state.SessionDraft{Text: "restored", Quotes: []state.DraftQuote{q1, q2}}
-	aOrder := &state.App{CurrentID: "s1", Drafts: map[string]state.SessionDraft{}}
+	aOrder := &state.App{CurrentID: "s1"}
 	aOrder.Composer.Input = restoredMulti.Text
 	aOrder.Composer.Quotes = []state.DraftQuote{q2, q1}
 	rollbackRevertedDraft(aOrder, "s1", restoredMulti, prev)
@@ -139,23 +137,19 @@ func TestRollbackRevertedDraftQuoteComparisonContracts(t *testing.T) {
 	// 3. 非激活会话：仅 From 字段改变 -> 不得回滚覆盖；仅瞬态 PendingInsert 改变 -> 安全回滚。
 	aFrom := &state.App{
 		CurrentID: "other",
-		Drafts: map[string]state.SessionDraft{
-			"s2": {Text: restoredMulti.Text, Quotes: []state.DraftQuote{{Id: q1.Id, Text: q1.Text, From: "user"}, q2}},
-		},
 	}
+	aFrom.SaveSessionDraft("s2", state.SessionDraft{Text: restoredMulti.Text, Quotes: []state.DraftQuote{{Id: q1.Id, Text: q1.Text, From: "user"}, q2}})
 	rollbackRevertedDraft(aFrom, "s2", restoredMulti, prev)
-	if aFrom.Drafts["s2"].Text != restoredMulti.Text || aFrom.Drafts["s2"].Quotes[0].From != "user" {
-		t.Fatalf("非激活会话仅 From 变更时不得被回滚覆盖：got=%+v", aFrom.Drafts["s2"])
+	if aFrom.SavedSessionDraft("s2").Text != restoredMulti.Text || aFrom.SavedSessionDraft("s2").Quotes[0].From != "user" {
+		t.Fatalf("非激活会话仅 From 变更时不得被回滚覆盖：got=%+v", aFrom.SavedSessionDraft("s2"))
 	}
 
 	aTransient := &state.App{
 		CurrentID: "other",
-		Drafts: map[string]state.SessionDraft{
-			"s2": {Text: restoredMulti.Text, Quotes: []state.DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, PendingInsert: true}, q2}},
-		},
 	}
+	aTransient.SaveSessionDraft("s2", state.SessionDraft{Text: restoredMulti.Text, Quotes: []state.DraftQuote{{Id: q1.Id, Text: q1.Text, From: q1.From, PendingInsert: true}, q2}})
 	rollbackRevertedDraft(aTransient, "s2", restoredMulti, prev)
-	if aTransient.Drafts["s2"].Text != prev.Text || !state.DraftQuotesEqual(aTransient.Drafts["s2"].Quotes, prev.Quotes) {
-		t.Fatalf("非激活会话仅瞬态字段不同时应判定未改动并回滚：got=%+v", aTransient.Drafts["s2"])
+	if aTransient.SavedSessionDraft("s2").Text != prev.Text || !state.DraftQuotesEqual(aTransient.SavedSessionDraft("s2").Quotes, prev.Quotes) {
+		t.Fatalf("非激活会话仅瞬态字段不同时应判定未改动并回滚：got=%+v", aTransient.SavedSessionDraft("s2"))
 	}
 }

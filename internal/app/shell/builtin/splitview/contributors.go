@@ -86,7 +86,7 @@ func (p *Plugin) handleSessionRemoval(removedID string, archived bool) {
 		snap := p.captureDraftSnapshot()
 		p.drag.reset()
 		a.ChatSplit.Share = p.ctrl.Share()
-		p.syncPanesFromController()
+		p.syncPanesFromController(p.app.CurrentID)
 		p.restoreDraftsAfterTransition(snap)
 		p.bumpUI()
 	case splitdomain.ActionClearFocused:
@@ -106,7 +106,7 @@ func (p *Plugin) syncOnExternalFocusOrOpen(sessionID string) {
 	}
 	st := p.ctrl.State()
 	if sessionID != st.OtherSessionID {
-		p.syncPanesFromController()
+		p.syncPanesFromController(p.app.CurrentID)
 		p.bumpUI()
 		return
 	}
@@ -114,7 +114,7 @@ func (p *Plugin) syncOnExternalFocusOrOpen(sessionID string) {
 	snap := p.captureDraftSnapshot()
 	prevFocused := p.otherPaneSessionFromApp(sessionID)
 	p.ctrl.SelectSession(prevFocused, sessionID)
-	p.syncPanesFromController()
+	p.syncPanesFromController(p.app.CurrentID)
 	p.restoreDraftsAfterTransition(snap)
 	p.bumpUI()
 }

@@ -255,7 +255,8 @@ func BuildPlanSessionLauncher(
 			if h != nil && h.OpenSession != nil {
 				h.OpenSession(created.ID)
 			} else {
-				a.CurrentID = created.ID
+				a.ActivePane().SessionID = created.ID
+				a.CommitActiveSession(created.ID)
 			}
 			view.Loading = false
 			a.RT.Collab.SpawnedReports().RegisterSibling(src.ID, created.ID, created.Title)

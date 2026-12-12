@@ -18,7 +18,7 @@
 2. **禁止白名单外私加锁**：覆盖全 `internal/app/**`（含 `state` 子包与 `shell/builtin`），主线程状态收敛在 `state.App`（**零互斥锁**），并发状态收敛在 `state.Runtime`；严禁白名单外私加 `sync.Mutex`/`sync.RWMutex`（含类型别名、多字段同声明、`new(sync.Mutex)`）、严禁 `uiMu`/`prefsMu`/`syncersMu` 或新增包级锁。
 3. **禁止 `sync.Cond`**：严禁声明 `sync.Cond` 值/指针或调用 `sync.NewCond`；异步队列与串行化统一使用 `internal/infra/storage/actor`。
 4. **后台协程严禁越界碰 UI 状态**：后台 `go func`、`Spawn`、`AfterFunc` 沿调用链（含局部闭包、同包函数与方法接收者）严禁在受控 UI 调度器回调（`Window.Update` / `c.Post`）之外读写 `*state.App`、`*state.SessionView` 等 UI 字段或调用 `Prefs().Load`/`Save`；慢 I/O 放后台，状态变更统一经 `c.Post` 或 `Window.Update` 回到主线程。
-5. **`state.App` 形状与去 Bus 红线**：`state.App` 严禁匿名嵌入；严禁回添 `Bus` 文件或类型。
+5. **`state.App` 形状与写入边界**：严禁匿名嵌入及回添 `Bus` 文件或类型。生产代码只允许 `(*App).CommitActiveSession` 写 `App.CurrentID`，禁止在其他位置直接赋值、字面量初始化或取址；测试夹具不受限。调用方先绑定目标窗格，再提交会话；后台只读 `Runtime.CurrentSessionID()`。同 ID 不重复通知插件，定向更新草稿不得切焦。
 6. **禁止回添已退役桥接符号**：生产与测试严禁回添 `ensureBus`、`EnsureCollabRuntime`、`RenderPopout`。
 7. **禁止回添旧测试壳**：严禁回添 `shell/compat_*_test.go`、`compat_bridge_*`、`compat_state_*` 文件及 `shell/*_test.go` 裸 `&app{}`。
 8. **`DispatchFn()` 必须逐点判空**：调用 `DispatchFn()` 前必须在当前作用域与控制流上显式判空，严禁直接链调 `DispatchFn()()` 或用 `HasDispatch`/同名遮蔽掩盖。

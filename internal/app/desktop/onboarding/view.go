@@ -11,7 +11,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/assets"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/backdrop/liquidglass"
@@ -76,7 +75,7 @@ func (v *view) buildRoot() {
 		return liquidglass.ResolvePalette(palReader.Get())
 	})
 	reducedMemo := ui.NewMemo(func() bool {
-		return v.WatchReduceMotion() || theme.ReducedOf(palReader)()
+		return v.reduceMotion() || theme.ReducedOf(palReader)()
 	})
 	initReduced := ui.Untrack(reducedMemo.Get)
 	now := c.Now()
@@ -348,19 +347,15 @@ func (v *view) startWaveAndComplete(c *ui.Context, origin ui.Point) {
 	if v.st.Wave.Active {
 		return
 	}
-	if !v.Prefs.OnboardingCompleted {
-		v.Prefs.OnboardingCompleted = true
-		v.SavePreferences()
-	}
+	v.complete()
 	sz := c.Size().Peek()
 	if origin.X <= 0 && origin.Y <= 0 {
 		origin = ui.Point{X: sz.Width * 0.5, Y: sz.Height * 0.56}
 	}
 	v.st.Phase = PhaseWave
 	v.st.Wave.Start(origin, c.Now(), func() {
-		v.Overlays.OnboardingOpen = false
 		v.st.Phase = PhaseLaunch
-		v.Signals.Notify(kit.DomainOverlays)
+		v.close()
 		if v.host.SetGlobalShortcutsSuspended != nil {
 			v.host.SetGlobalShortcutsSuspended(false)
 		}

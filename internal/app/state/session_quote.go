@@ -405,8 +405,5 @@ func (a *App) HasSessionDraft(sessionID string) bool {
 	if a == nil || sessionID == "" {
 		return false
 	}
-	if d, ok := a.Drafts[sessionID]; ok {
-		return d.HasContent()
-	}
-	return a.Composer.SessionUIStore[sessionID] != nil && a.Composer.SessionUIStore[sessionID].Draft.HasContent()
+	return a.drafts[a.DraftTarget(sessionID)].HasContent()
 }

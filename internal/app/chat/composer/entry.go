@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/modelmenu"
+	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
@@ -24,69 +25,84 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// ChromeHost 封装输入框嵌入的子域宿主、顶底栏扩展槽与设置入口回调（10 字段）。
+type ChromeHost struct {
+	ModelMenu                   *modelmenu.Host
+	Running                     *chatrun.Host
+	Tools                       *chattools.Host
+	Cards                       *cards.Host
+	BuildSetupStatusBar         func()
+	BuildComposerExtWidgets     func()
+	BuildComposerWorkspaceBar   func()
+	EffectivePermissionLabelFor func(m locales.Messages, cwd string) string
+	OpenCommandsSettings        func()
+	SelectSettingsProvider      func(id string)
+}
+
+// MediaHost 封装输入框附件、剪贴板贴图、引文移除与补全数据源回调（8 字段）。
+type MediaHost struct {
+	AddAttachmentsFromDialog func(cp *pane.ChatPane)
+	TryPasteClipboardImage   func(cp *pane.ChatPane) bool
+	RemoveQuote              func(id string)
+	MediaThumbBitmapState    func(path string, maxSide int) (*ui.Bitmap, bool)
+	OpenFilePreview          func(path string)
+	CopyImageToClipboard     func(path string) error
+	CurrentScopeRoots        func() []string
+	EngineSlashCommands      func(agentID, cwd string) []commands.Entry
+}
+
+// SessionSyncHost 封装输入框跨窗口草稿同步、会话跳转、计划模式与快捷键转发回调。
+type SessionSyncHost struct {
+	NotifyPopoutWindows      func()
+	ShowSession              func(id string)
+	OpenSession              func(id string)
+	FocusPane                func(target *state.ChatPane)
+	DisposeSessionView       func(v *state.SessionView)
+	SyncSessionWindowDraft   func(sessionID string)
+	PushDraftToSessionWindow func(sessionID, text string)
+	TogglePlanMode           func(cp *pane.ChatPane)
+	HandleGlobalKey          func(mods ui.Modifiers, key ui.Key) bool
+}
+
+// TurnQueueHost 封装输入框消息提交、停机控制与待发队列重排操作回调（10 字段）。
+type TurnQueueHost struct {
+	SubmitComposer                func(raw string, later bool, setText func(string))
+	SubmitPopoutComposer          func(sessionID, raw string, later bool, setText func(string))
+	SendMessageToViewWithDelivery func(
+		v *state.SessionView, allowCreate bool, raw string,
+		atts []state.PendingAttachment, qs []state.DraftQuote,
+		deliver commands.Delivery, later bool,
+	)
+	StopCurrent             func()
+	StopSession             func(sessionID string)
+	MoveQueueItem           func(v *state.SessionView, itemID string, delta int)
+	PromoteQueueItemToSteer func(v *state.SessionView, itemID string)
+	SendQueueItemNow        func(v *state.SessionView, itemID string)
+	RemoveQueueItem         func(v *state.SessionView, itemID string)
+	EditQueueItem           func(v *state.SessionView, itemID string)
+}
+
+// Host 组合 composer 包所需的四个正交跨业务域子契约。
+type Host struct {
+	ChromeHost
+	MediaHost
+	SessionSyncHost
+	TurnQueueHost
+}
+
+func (h *Host) orEmpty() *Host {
+	if h == nil {
+		return &Host{}
+	}
+	return h
+}
+
 type view struct {
 	*state.App
 	host *Host
 }
 
 func newView(a *state.App, h *Host) *view { return &view{App: a, host: h.orEmpty()} }
-
-// paneComposer 统一绑定单个聊天窗格的输入草稿、补全态与元素引用视图。
-type paneComposer struct {
-	app                     *state.App
-	cp                      *pane.ChatPane
-	draft                   *pane.ComposerDraftState
-	ac                      *pane.ComposerAutocompleteState
-	histCursor              *int
-	paneEl, compEl, inputEl *ui.Element
-}
-
-func (pc paneComposer) sid() string {
-	if pc.cp != nil && pc.cp.SessionID != "" {
-		return pc.cp.SessionID
-	}
-	if pc.cp != nil && pc.cp.IsPrimary() && pc.app != nil && !pc.app.Composer.Panes.IsSplit() {
-		return pc.app.CurrentID
-	}
-	return ""
-}
-func (pc paneComposer) cwd() string {
-	if pc.app == nil {
-		return ""
-	}
-	return pc.app.SessionCWD(pc.sid())
-}
-func (pc paneComposer) scoped(name string) string {
-	if pc.cp != nil {
-		return pc.cp.ScopedKey(name)
-	}
-	return name
-}
-func composerLivePlaceholderFor(m locales.Messages, running bool, cp *pane.ChatPane, cardW float32) string {
-	if running && (cp == nil || !cp.Child.SteerMode) && cardW > 0 && cardW < 460 {
-		return "正在生成…（Enter 插话 · Esc 停止）"
-	}
-	return composerPlaceholderFor(m, running, cp)
-}
-func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {
-	if cp == nil {
-		cp = a.ActivePane()
-	}
-	if cp == nil {
-		cp = pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
-	}
-	comp := cp.EnsureComposer()
-	return paneComposer{
-		app:        a.App,
-		cp:         cp,
-		draft:      &comp.ComposerDraftState,
-		ac:         &comp.Ac,
-		histCursor: &comp.InputHistoryCursor,
-		paneEl:     &cp.PaneHandle,
-		compEl:     &comp.ComposerHandle,
-		inputEl:    &comp.InputHandle,
-	}
-}
 
 // syncDraftCrossWindow 根据窗格归属执行主窗与独立会话窗的双向草稿同步。
 func (a *view) syncDraftCrossWindow(pc paneComposer) {
@@ -141,9 +157,8 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 		return
 	}
 	if !pc.cp.IsChild() {
-		if a.Composer.Panes.IsSplit() && pc.cp != nil && a.Composer.Panes.ActiveID != pc.cp.ID {
-			a.Composer.Panes.SetActive(pc.cp.ID)
-			a.CurrentID = pc.cp.SessionID
+		if a.host.FocusPane != nil {
+			a.host.FocusPane(pc.cp)
 		}
 		if a.host.SubmitComposer != nil {
 			if pc.draft.ComposerLastCentered && (strings.TrimSpace(pc.draft.Input) != "" || len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0) {

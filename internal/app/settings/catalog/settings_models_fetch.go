@@ -7,7 +7,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
@@ -22,14 +21,14 @@ import (
 
 func (a *view) buildFetchModelsDialog(m locales.Messages) {
 	ui.DynamicOn(func() *state.FetchModelsModalState {
-		_ = a.Signals.Watch(kit.DomainSettings)
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		return a.Settings.SettingsModels.FetchModal
+		_ = a.signals.Watch(kit.DomainSettings)
+		_ = a.signals.Watch(kit.DomainOverlays)
+		return a.models.FetchModal
 	}, func(d *state.FetchModelsModalState) {
 		if d == nil {
 			return
 		}
-		prov := setproviders.FindDisplayProvider(a.App, d.ProviderID)
+		prov := a.findProvider(d.ProviderID)
 		if prov == nil {
 			return
 		}
@@ -39,8 +38,8 @@ func (a *view) buildFetchModelsDialog(m locales.Messages) {
 
 func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseURL string, m locales.Messages) {
 	closeModal := func() {
-		a.Settings.SettingsModels.FetchModal = nil
-		a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+		a.models.FetchModal = nil
+		a.signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 	}
 	searchSig := ui.NewSignal(d.Search)
 	listRev := ui.NewSignal(uint64(0))
@@ -62,7 +61,7 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 
 	computeRows := func() FetchSyncRows {
 		var configured []llm.ProviderModel
-		if cur := setproviders.FindDisplayProvider(a.App, d.ProviderID); cur != nil {
+		if cur := a.findProvider(d.ProviderID); cur != nil {
 			configured = cur.Models
 		}
 		return BuildFetchSyncRows(d.Listed, configured, d.Custom)
@@ -163,7 +162,7 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 						}
 						ui.DynamicOn(func() fetchListKey {
 							_ = listRev.Get()
-							_ = a.Signals.Watch(kit.DomainSettings)
+							_ = a.signals.Watch(kit.DomainSettings)
 							return fetchListKey{
 								query:   searchSig.Get(),
 								rowsSig: fetchSyncRowsSignature(computeRows(), d.Unchecked),
@@ -221,14 +220,14 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 				}
 				ui.DynamicOn(func() fetchFooterKey {
 					_ = listRev.Get()
-					_ = a.Signals.Watch(kit.DomainSettings)
+					_ = a.signals.Watch(kit.DomainSettings)
 					toAdd, toRemove := FetchChangeOf(computeRows(), d.Unchecked)
 					return fetchFooterKey{toAdd: len(toAdd), toRemove: len(toRemove)}
 				}, func(fk fetchFooterKey) {
 					edits := fk.toAdd + fk.toRemove
 					apply := func() {
 						toAdd, toRemove := FetchChangeOf(computeRows(), d.Unchecked)
-						setproviders.ApplyFetchedModels(a.App, a.host.Providers, d.ProviderID, toAdd, toRemove)
+						a.applyFetched(d.ProviderID, toAdd, toRemove)
 						closeModal()
 					}
 

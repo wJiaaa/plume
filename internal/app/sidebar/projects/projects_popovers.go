@@ -376,7 +376,7 @@ func (a *view) buildProjectMenu() {
 			})
 			sessions.SessionMenuItem(a.App, "pmenu-files", icons.FileCode, locales.ProjectMenuOpenFiles(), false, 0, func() {
 				closeMenu()
-				a.Prefs.SelectedProjectID = projCopy.ID
+				a.SelectDraftProject(projCopy.ID)
 				if a.host.OpenFilesPanelFor != nil {
 					a.host.OpenFilesPanelFor(projCopy.Path, projCopy.ExtraFolders())
 				}

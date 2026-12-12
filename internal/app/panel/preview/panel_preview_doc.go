@@ -114,14 +114,7 @@ func (a *view) openMemoryDocumentPreview(sessionID, docID, name string, data []b
 
 	// 后台非当前激活会话：写入 SessionPanels[targetSID]，绝不弹出覆盖当前激活会话面板。
 	if a.shouldRouteMemoryDocToSessionPanel(targetSID) {
-		if a.Panels.SessionPanels == nil {
-			a.Panels.SessionPanels = map[string]*state.SessionPanelState{}
-		}
-		sp := a.Panels.SessionPanels[targetSID]
-		if sp == nil {
-			sp = &state.SessionPanelState{}
-			a.Panels.SessionPanels[targetSID] = sp
-		}
+		sp := a.EnsureSessionPanel(targetSID)
 		sp.Open = true
 		for _, tab := range sp.Tabs {
 			if tab != nil && tab.Kind == state.PanelPreview && tab.Preview != nil &&

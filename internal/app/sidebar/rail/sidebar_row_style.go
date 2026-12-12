@@ -449,9 +449,7 @@ func (a *view) buildFooterUpdateButton(r ui.Reader[theme.Palette], keyPrefix str
 			a.Signals.Notify(kit.DomainOverlays)
 			return
 		}
-		a.Settings.SettingsSection = state.SecAbout
-		a.Settings.SettingsOpen = true
-		a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
+		a.OpenSettings(state.SecAbout)
 	})
 }
 

@@ -50,8 +50,50 @@ func (h *Host) orEmpty() *Host {
 }
 
 type view struct {
-	*state.App
-	host *Host
+	meter         *state.RailMeterPopoverState
+	signals       *kit.UISignals
+	host          *Host
+	items         func() []state.RailMeterItem
+	blocked       func() bool
+	closePopovers func()
+}
+
+func newView(a *state.App, host *Host) *view {
+	host = host.orEmpty()
+	return &view{
+		meter:         &a.SessionList.RailMeter,
+		signals:       &a.Signals,
+		host:          host,
+		closePopovers: a.CloseTransientPopovers,
+		items: func() []state.RailMeterItem {
+			if a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
+				return nil
+			}
+			return a.RT.Ext.Plugins.RailMeters()
+		},
+		blocked: func() bool {
+			if host.HasModalBackdropOpen != nil && host.HasModalBackdropOpen() {
+				return true
+			}
+			if a.Host.IsWindowFocused != nil && !a.Host.IsWindowFocused() {
+				return true
+			}
+			return a.Settings.SettingsOpen || a.SkinStudio.DialogOpen || a.Overlays.CmdK.Open ||
+				a.Overlays.Lightbox.Active != nil || a.Overlays.Popovers.NotifyOpen || a.SessionList.Menu != nil ||
+				a.Workspace.ProjectMenu != nil || a.SessionList.ProjectSortMenuOpen ||
+				a.Overlays.Popovers.PermOpen || a.Overlays.ModelMenu.Open ||
+				a.Overlays.Popovers.ThinkingOpen || a.Overlays.Popovers.ContextOpen || a.Panels.PanelAddMenuOpen
+		},
+	}
+}
+
+func (a *view) openSettings(meterID, pluginID string) {
+	a.closePopovers()
+	a.meter.Suppressed = meterID
+	a.signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
+	if a.host.OpenPluginSettings != nil && pluginID != "" {
+		a.host.OpenPluginSettings(pluginID)
+	}
 }
 
 const (
@@ -67,31 +109,31 @@ const (
 
 // BuildRailMeters 在兼容竖条活动栏底部垂直渲染插件环形配额指示器。
 func BuildRailMeters(a *state.App, h *Host) {
-	(&view{App: a, host: h.orEmpty()}).buildRailMeters()
+	newView(a, h).buildRailMeters()
 }
 
 // TopRightReservedWidth 返回顶栏右上角用量环组（含可选分隔线）需要额外预留的横向宽度。
 func TopRightReservedWidth(a *state.App, winW float32, withSeparator bool) float32 {
-	return (&view{App: a}).topRightMetersReservedWidth(winW, withSeparator)
+	return newView(a, nil).topRightMetersReservedWidth(winW, withSeparator)
 }
 
 // BuildTopRight 在 macOS 浮动顶栏右上角（右侧面板切换钮左侧）渲染紧凑用量环组与溢出 `···` 按钮。
 func BuildTopRight(a *state.App, h *Host, topBarH, right, winW float32, withSeparator bool) {
-	(&view{App: a, host: h.orEmpty()}).buildTopRightMeters(topBarH, right, winW, withSeparator)
+	newView(a, h).buildTopRightMeters(topBarH, right, winW, withSeparator)
 }
 
 // BuildTopRightInline 在 Windows/Linux 顶带右侧内联渲染紧凑用量环组。
 func BuildTopRightInline(a *state.App, h *Host, winW float32, withSeparator bool) {
-	(&view{App: a, host: h.orEmpty()}).buildTopRightMetersInline(winW, withSeparator)
+	newView(a, h).buildTopRightMetersInline(winW, withSeparator)
 }
 
 // BuildPopover 渲染环形配额指示器的悬停详情浮层（顶栏模式向下右对齐，兼容竖条模式向右弹出）。
 func BuildPopover(a *state.App, h *Host) {
-	(&view{App: a, host: h.orEmpty()}).buildRailMeterPopover()
+	newView(a, h).buildRailMeterPopover()
 }
 
 func (a *view) resetRailMeterState() {
-	rm := &a.SessionList.RailMeter
+	rm := a.meter
 	rm.HoveredID = ""
 	rm.ShownID = ""
 	rm.HoverSince = time.Time{}
@@ -100,10 +142,7 @@ func (a *view) resetRailMeterState() {
 }
 
 func (a *view) visibleRailMeters() []state.RailMeterItem {
-	if a.RT == nil || a.RT.Ext == nil || a.RT.Ext.Plugins == nil {
-		return nil
-	}
-	items := a.RT.Ext.Plugins.RailMeters()
+	items := a.items()
 	if len(items) > railMeterMaxVisible {
 		return items[:railMeterMaxVisible]
 	}
@@ -129,7 +168,7 @@ func meterItemsSnapshotSig(items []state.RailMeterItem, visibleCount int, hasOve
 func (a *view) buildRailMeters() {
 	r := theme.Reader()
 	snapMemo := ui.NewMemo(func() string {
-		_ = a.Signals.Watch(kit.DomainPlugins)
+		_ = a.signals.Watch(kit.DomainPlugins)
 		items := a.visibleRailMeters()
 		return meterItemsSnapshotSig(items, len(items), false, false)
 	})
@@ -139,7 +178,7 @@ func (a *view) buildRailMeters() {
 			a.resetRailMeterState()
 			return
 		}
-		rm := &a.SessionList.RailMeter
+		rm := a.meter
 		rm.TopRight = false
 		rm.VisibleCount = len(items)
 		if rm.Handles == nil {
@@ -209,7 +248,7 @@ func (a *view) topRightMetersReservedWidth(winW float32, withSeparator bool) flo
 func (a *view) buildTopRightMeters(topBarH, right, winW float32, withSeparator bool) {
 	r := theme.Reader()
 	snapMemo := ui.NewMemo(func() string {
-		_ = a.Signals.Watch(kit.DomainPlugins)
+		_ = a.signals.Watch(kit.DomainPlugins)
 		items := a.visibleRailMeters()
 		vis, ovf := computeTopRightMeterLayout(len(items), winW)
 		return meterItemsSnapshotSig(items, vis, ovf, withSeparator)
@@ -233,7 +272,7 @@ func (a *view) buildTopRightMeters(topBarH, right, winW float32, withSeparator b
 func (a *view) buildTopRightMetersInline(winW float32, withSeparator bool) {
 	r := theme.Reader()
 	snapMemo := ui.NewMemo(func() string {
-		_ = a.Signals.Watch(kit.DomainPlugins)
+		_ = a.signals.Watch(kit.DomainPlugins)
 		items := a.visibleRailMeters()
 		vis, ovf := computeTopRightMeterLayout(len(items), winW)
 		return meterItemsSnapshotSig(items, vis, ovf, withSeparator)
@@ -249,7 +288,7 @@ func (a *view) buildTopRightMetersInline(winW float32, withSeparator bool) {
 }
 
 func (a *view) buildTopRightMetersContent(r ui.Reader[theme.Palette], keyPrefix string, items []state.RailMeterItem, winW float32, withSeparator bool) {
-	rm := &a.SessionList.RailMeter
+	rm := a.meter
 	visibleCount, hasOverflow := computeTopRightMeterLayout(len(items), winW)
 	rm.TopRight = true
 	rm.VisibleCount = visibleCount
@@ -296,9 +335,9 @@ func (a *view) buildRailMeterButton(r ui.Reader[theme.Palette], item state.RailM
 		s.Width(size), s.Height(size), s.Radius(radius), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true),
 		s.Cursor(s.CursorPointer),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			_ = a.Signals.Watch(kit.DomainOverlays)
+			_ = a.signals.Watch(kit.DomainOverlays)
 			bg := s.Transparent
-			if a.SessionList.RailMeter.ShownID == item.ID {
+			if a.meter.ShownID == item.ID {
 				bg = cur.CardHover
 			}
 			return s.Of(
@@ -344,14 +383,7 @@ func (a *view) buildRailMeterButton(r ui.Reader[theme.Palette], item state.RailM
 	})
 
 	btn.OnClick(func() {
-		a.CloseTransientPopovers()
-		a.SessionList.RailMeter.Suppressed = item.ID
-		a.Overlays.CmdK.Open = false
-		a.SkinStudio.DialogOpen = false
-		a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
-		if a.host.OpenPluginSettings != nil && item.PluginID != "" {
-			a.host.OpenPluginSettings(item.PluginID)
-		}
+		a.openSettings(item.ID, item.PluginID)
 	})
 	return btn
 }

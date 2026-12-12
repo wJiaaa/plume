@@ -18,7 +18,6 @@ import (
 
 	"plume/internal/app/chat/composer"
 	chattools "plume/internal/app/chat/tools"
-	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
@@ -417,28 +416,32 @@ func TestApprovalExitNoDropAcrossAllFloatingCardKindsAndReducedMotion(t *testing
 	})
 
 	t.Run("frozen_bottom_ignores_dock_surge_during_exit", func(t *testing.T) {
-		// 1. 直接验证 SmoothFloatingDockBottomWithFreeze：退场冻结期间即使 dockH 暴涨 +300px，Bottom 绝对静止 0.0px 偏移；解冻后瞬切对齐。
+		// 1. 退场冻结期间即使 dockH 暴涨 +300px，Bottom 绝对静止 0.0px 偏移；解冻后瞬切对齐。
 		p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
-		dockSig, floatSig, frozenSig := ui.NewSignal[float32](110), ui.NewSignal[float32](296), ui.NewSignal(false)
+		target := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
+		target.SetComposerDockH(110)
+		target.SetApprovalFloatH(296)
 		var bottom ui.Reader[float32]
 		bt := ui.NewTester(func() {
 			theme.ApplyContextWithFont(p, "")
-			bottom = cards.SmoothFloatingDockBottomWithFreeze(dockSig, floatSig, frozenSig, 8, func() bool { return false })
+			bottom = smoothApprovalBottom(target, func() bool { return false })
 			ui.Box().Style(s.Width(100), s.Height(func() s.Length { return s.Px(bottom.Get()) }))
 		}, 400, 600)
 		advanceFrames(bt, 4, 16*time.Millisecond)
+		target.CompleteDockSnap(110)
+		bt.Frame()
 		if got := bottom.Peek(); got != 118 {
 			t.Fatalf("稳态 Bottom 应为 118，got=%.1f", got)
 		}
-		frozenSig.Set(true)
-		dockSig.Set(420) // 模拟退场期下方待办/容器暴涨 +310px
+		target.SetApprovalExiting(true)
+		target.SetComposerDockH(420) // 模拟退场期下方待办/容器暴涨 +310px
 		for frame := 0; frame < 8; frame++ {
 			bt.Frame()
 			if got := bottom.Peek(); got != 118 {
 				t.Fatalf("退场冻结第 %d 帧 Bottom 不得随 dockH 反拉上移：got=%.1f (want 118)", frame, got)
 			}
 		}
-		frozenSig.Set(false)
+		target.SetApprovalExiting(false)
 		bt.Frame()
 		if got := bottom.Peek(); got != 428 {
 			t.Fatalf("退场解冻后 Bottom 应瞬切对齐最新 dockH+8=428，got=%.1f", got)
@@ -525,16 +528,21 @@ func TestApprovalExitNoDropAcrossAllFloatingCardKindsAndReducedMotion(t *testing
 // TestEffectiveFloatingDockHeightSingleSourceNoDoubleCharge 单元测试联合高度平滑源与单向防压盖策略。
 func TestEffectiveFloatingDockHeightSingleSourceNoDoubleCharge(t *testing.T) {
 	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
-	dockH := ui.NewSignal[float32](110)
-	floatH := ui.NewSignal[float32](296)
+	target := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
+	dockH := target.EnsureComposerDockH()
+	floatH := target.EnsureApprovalFloatH()
+	dockH.Set(110)
+	floatH.Set(296)
 	var eff ui.Reader[float32]
 
 	tt := ui.NewTester(func() {
 		theme.ApplyContextWithFont(p, "")
-		eff = cards.SmoothEffectiveFloatingDockHeight(true, dockH, floatH, func() bool { return false }, nil)
+		eff = smoothDockHeight(target, true, func() bool { return false })
 		ui.Box().Style(s.Width(100), s.Height(func() s.Length { return s.Px(eff.Get()) }))
 	}, 400, 600)
 	advanceFrames(tt, 4, 16*time.Millisecond)
+	target.CompleteDockSnap(110)
+	tt.Frame()
 
 	if got := eff.Peek(); math.Abs(float64(got-414)) > 1 {
 		t.Fatalf("初始联合高度应为 110+296+8=414，got=%.1f", got)
@@ -574,6 +582,12 @@ func TestEffectiveFloatingDockHeightSingleSourceNoDoubleCharge(t *testing.T) {
 	advanceFrames(tt, 16, 16*time.Millisecond)
 	if got := eff.Peek(); math.Abs(float64(got-110)) > 1 {
 		t.Fatalf("回落终态应归位 110，got=%.1f", got)
+	}
+	target.BumpSessionEpoch()
+	dockH.Set(70)
+	tt.Frame()
+	if got := eff.Peek(); got != 70 {
+		t.Fatalf("跨会话首次测量应直接归位，不得继承上一会话的回落动画：got=%.1f", got)
 	}
 	assertCleanReactive(t, tt)
 }

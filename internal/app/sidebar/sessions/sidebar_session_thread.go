@@ -210,43 +210,25 @@ func (a *view) collectDirectTreeIDs(rootID string) []string {
 	return ids
 }
 
-// cleanupDeletedSessionLocal 在 UI 线程同步停止视图、清空审批与协作运行态、修剪历史并广播删除事件。
-func (a *view) cleanupDeletedSessionLocal(cid string) {
-	if cid == "" {
+func (a *view) cleanupDeletedSessions(ids []string, settled map[string]bool) {
+	if a.host.CleanupDeletedSessions != nil {
+		a.host.CleanupDeletedSessions(ids, settled)
 		return
 	}
-	if v := a.Views[cid]; v != nil {
-		if a.host.DisposeSessionView != nil {
-			a.host.DisposeSessionView(v)
-		} else if v.Cancel != nil {
-			v.Cancel()
-			v.Cancel = nil
-		}
-		delete(a.Views, cid)
+	removed := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		removed[id] = true
+		a.notifySessionArchivedOrDeleted(id, true, false)
+		a.SaveSessionDraft(id, state.SessionDraft{})
 	}
-	a.DismissApprovalsForSession(cid)
-	a.AgentRuntime.Workflow.CleanupSession(cid, "")
-	if a.RT != nil {
-		a.RT.OnSessionDeleted(cid)
-	}
-	delete(a.Drafts, cid)
-	delete(a.Composer.SessionUIStore, cid)
-	a.removeCollapsedThread(cid)
-	a.setSessionActivity(cid, state.ActivityNone)
-	if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == cid {
-		a.CloseSessionMenu()
-	}
-	if a.Overlays.Confirms.Revert != nil && a.Overlays.Confirms.Revert.SessionID == cid {
-		a.Overlays.Confirms.Revert = nil
-	}
-	a.notifySessionArchivedOrDeleted(cid, true, false)
-	a.pruneHistorySession(cid)
+	a.removeDeletedSessions(ids, removed)
 }
 
-func (a *view) removeSessionsFromSlice(removed map[string]bool) {
-	if len(removed) == 0 {
-		return
-	}
+func (a *view) removeDeletedSessions(ids []string, removed map[string]bool) {
+	a.host.clearMutationGens(ids)
+	a.DismissSidebarHoverCard()
+	a.removeCollapsedThread(ids...)
+	a.pruneDeletedHistory(removed)
 	filtered := a.Sessions[:0]
 	for _, sum := range a.Sessions {
 		if !removed[sum.ID] {
@@ -264,13 +246,6 @@ func (a *view) applyArchivedLocalForIDs(ids []string, wasArchived bool) map[stri
 			continue
 		}
 		notified[cid] = true
-		a.setSessionActivity(cid, state.ActivityNone)
-		if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == cid {
-			a.CloseSessionMenu()
-		}
-		if a.Overlays.Confirms.Revert != nil && a.Overlays.Confirms.Revert.SessionID == cid {
-			a.Overlays.Confirms.Revert = nil
-		}
 		if !wasArchived && a.RT != nil {
 			a.RT.OnSessionArchived(cid)
 		}
@@ -325,13 +300,19 @@ func (a *view) persistArchiveWithChildrenAsync(id string, archived, wasArchived 
 }
 
 // deleteSessionTreeAsync 异步查询全部直接子会话、先结清协作运行态再调用 Store.DeleteTree 并清理全部临时目录。
-func (a *view) deleteSessionTreeAsync(id string, initialIDs []string, cleaned map[string]bool) {
+func (a *view) deleteSessionTreeAsync(id string, initialIDs []string) {
 	rt, store := a.RT, a.RT.Data.Store
 	run := func(async bool) {
+		cleaned := make(map[string]bool, len(initialIDs))
+		for _, sessionID := range initialIDs {
+			cleaned[sessionID] = true
+		}
+		settled := map[string]bool{}
 		if listed, lErr := store.ListWithChildren(context.Background(), id); lErr == nil {
 			for _, item := range listed {
 				if !cleaned[item.ID] {
 					rt.OnSessionDeleted(item.ID)
+					settled[item.ID] = true
 				}
 			}
 		}
@@ -344,23 +325,17 @@ func (a *view) deleteSessionTreeAsync(id string, initialIDs []string, cleaned ma
 				}
 				return
 			}
-			allIDs := append([]string(nil), initialIDs...)
-			extra := map[string]bool{}
+			var extra []string
 			for _, cid := range deletedIDs {
 				if !cleaned[cid] {
-					cleaned[cid] = true
-					extra[cid] = true
-					allIDs = append(allIDs, cid)
-					a.cleanupDeletedSessionLocal(cid)
+					extra = append(extra, cid)
 				}
 			}
 			if len(extra) > 0 {
-				a.removeSessionsFromSlice(extra)
-				a.SyncKeepAwake()
-				a.Signals.Notify(kit.DomainSidebar)
+				a.cleanupDeletedSessions(extra, settled)
 			}
 			if a.host.ForgetSessionScratchAsync != nil {
-				a.host.ForgetSessionScratchAsync(allIDs...)
+				a.host.ForgetSessionScratchAsync(append(initialIDs, extra...)...)
 			}
 			if a.host.GarbageCollectMediaAsync != nil {
 				a.host.GarbageCollectMediaAsync()

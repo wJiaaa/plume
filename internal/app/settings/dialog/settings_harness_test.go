@@ -79,7 +79,6 @@ func newSettingsApp(t *testing.T, dataDir string, pref state.Preferences, dispat
 			DataDir: dataDir,
 			Prefs:   pref,
 			Views:   map[string]*state.SessionView{},
-			Drafts:  map[string]state.SessionDraft{},
 			Settings: state.SettingsUIState{
 				SettingsSection:  state.SecGeneral,
 				ArchivedSelected: map[string]bool{},

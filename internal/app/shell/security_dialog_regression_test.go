@@ -284,17 +284,17 @@ func TestPhase1ReviewToastGroupingSidebarAnchorsAndStores(t *testing.T) {
 	}
 	h.app.Workspace.ProjectFoldersModal = ""
 
-	// 4. 独立会话窗口与主窗口草稿双向同步 + sessionUIStore 同步写入。
+	// 4. 独立会话窗口与主窗口草稿双向同步。
 	h.app.CurrentID = s.ID
 	h.app.Composer.Input = "主窗草稿"
 	h.app.sessions.SaveCurrentDraft()
-	if entry := h.app.Composer.SessionUIStore[s.ID]; entry == nil || entry.Draft.Text != "主窗草稿" {
-		t.Fatalf("saveCurrentDraft 应同步写入 sessionUIStore：%+v", entry)
+	if entry := h.app.SavedSessionDraft(s.ID); entry.Text != "主窗草稿" {
+		t.Fatalf("saveCurrentDraft 应同步保存主窗草稿：%+v", entry)
 	}
 	sw := &state.SessionPopoutWindow{SessionID: s.ID}
 	sw.EnsurePane().Composer.Input = "独立窗更新草稿"
 	deskwin.SyncSessionWindowDraft(&h.app.App, sw)
-	if h.app.Composer.Input != "独立窗更新草稿" || h.app.Drafts[s.ID].Text != "独立窗更新草稿" {
-		t.Fatalf("独立会话窗草稿更新应同步回主窗与 drafts：input=%q draft=%q", h.app.Composer.Input, h.app.Drafts[s.ID].Text)
+	if h.app.Composer.Input != "独立窗更新草稿" || h.app.SavedSessionDraft(s.ID).Text != "独立窗更新草稿" {
+		t.Fatalf("独立会话窗草稿更新应同步回主窗与 drafts：input=%q draft=%q", h.app.Composer.Input, h.app.SavedSessionDraft(s.ID).Text)
 	}
 }

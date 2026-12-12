@@ -72,8 +72,8 @@ func TestComposerClearInheritsProjectManagePreservesAttachmentsAndAsyncAbort(t *
 	if len(h.app.Composer.Attachments) != 1 || len(h.app.Composer.Quotes) != 1 {
 		t.Fatalf("/commands 不应丢弃附件或引文：atts=%d quotes=%d", len(h.app.Composer.Attachments), len(h.app.Composer.Quotes))
 	}
-	if d, ok := h.app.Drafts[sB.ID]; !ok || d.Text != "" || len(d.Attachments) != 1 || len(d.Quotes) != 1 {
-		t.Fatalf("/commands 后草稿应置空文本并保留附件引文：ok=%v draft=%+v", ok, d)
+	if d := h.app.SavedSessionDraft(sB.ID); d.Text != "" || len(d.Attachments) != 1 || len(d.Quotes) != 1 {
+		t.Fatalf("/commands 后草稿应置空文本并保留附件引文：draft=%+v", d)
 	}
 	if setdialog.CommandsState(&h.app.App).HasChildOverlay() || setdialog.CommandsState(&h.app.App).CreateBusy || setdialog.CommandsState(&h.app.App).CreateName != "" || setdialog.CommandsState(&h.app.App).CreateError != "" {
 		t.Fatalf("openCommandsSettings 应清零命令设置页子弹窗状态：%+v", setdialog.CommandsState(&h.app.App))
@@ -83,8 +83,13 @@ func TestComposerClearInheritsProjectManagePreservesAttachmentsAndAsyncAbort(t *
 	h.app.Composer.Quotes = nil
 
 	// 2. Finding #9：在非默认项目会话 sB 执行 /clear，新对话继承 projB；在无项目会话 sLoose 执行 /clear，新对话无项目归属。
+	h.app.Prefs.SelectedProjectID = projB.ID
+	h.app.SaveSessionDraft("", state.SessionDraft{Text: "项目 B 未发送"})
 	h.app.Prefs.SelectedProjectID = projA.ID
 	h.app.turns.SubmitComposer("/clear", false, nil)
+	if h.app.Composer.Input != "项目 B 未发送" || h.app.HasSessionDraft(sB.ID) {
+		t.Fatal("/clear 应只清空来源会话，恢复项目空白页草稿")
+	}
 	if h.app.CurrentID != "" || h.app.Prefs.SelectedProjectID != projB.ID || h.app.CurrentSessionCWD() != projB.Path {
 		t.Fatalf("sB 执行 /clear 应继承 projB：cur=%q selected=%q cwd=%q", h.app.CurrentID, h.app.Prefs.SelectedProjectID, h.app.CurrentSessionCWD())
 	}
@@ -346,6 +351,16 @@ func TestPopoutSessionWindowSlashCommands(t *testing.T) {
 	deskwin.SubmitSessionWindowComposer(&h.app.App, &h.app.desktop.windows, sw, swDraft.Input, false, nil)
 	if h.app.CurrentID != "" || h.app.Prefs.SelectedProjectID != projB.ID || h.app.CurrentSessionCWD() != projB.Path || swDraft.Input != "" || mainFocused <= prevFocus {
 		t.Fatalf("独立窗 /clear 应清输入、继承 sB 项目归属并聚焦主窗开新对话：cur=%q selected=%q cwd=%q input=%q", h.app.CurrentID, h.app.Prefs.SelectedProjectID, h.app.CurrentSessionCWD(), swDraft.Input)
+	}
+
+	h.app.Composer.Input = "项目 B 主窗草稿"
+	h.app.SelectDraftProject(projA.ID)
+	projectDraft := h.app.DraftTarget("")
+	h.app.Composer.Input = "项目 A 主窗草稿"
+	swDraft.Input = "/clear"
+	deskwin.SubmitSessionWindowComposer(&h.app.App, &h.app.desktop.windows, sw, swDraft.Input, false, nil)
+	if h.app.Composer.Input != "项目 B 主窗草稿" || h.app.SavedDraft(projectDraft).Text != "项目 A 主窗草稿" {
+		t.Fatal("独立窗 /clear 不得覆盖任一项目的空白页草稿")
 	}
 
 	// 2. 独立窗按 sB 工作区自动加载命令缓存，且输入框内不渲染多余灰色参数提示行。

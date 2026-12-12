@@ -9,10 +9,8 @@ import (
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskmedia "plume/internal/app/desktop/media"
-	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -77,125 +75,29 @@ func viewContainsMessage(view *state.SessionView, msg *state.ChatMessage) bool {
 	return false
 }
 
-// SnapshotSessionDraft 捕获指定会话当前的草稿正文、附件与引用快照，供撤回失败回滚使用。
-func SnapshotSessionDraft(a *state.App, sessionID string) state.SessionDraft {
-	if a == nil {
-		return state.SessionDraft{}
-	}
-	if mgr := a.EnsurePanes(); mgr != nil {
-		var target *state.ChatPane
-		if sessionID != "" {
-			target = mgr.PaneForSession(sessionID)
-		} else if !mgr.IsSplit() {
-			target = mgr.Primary
-		}
-		if target != nil {
-			comp := target.EnsureComposer()
-			return state.SessionDraft{
-				Text:        comp.Input,
-				Attachments: append([]state.PendingAttachment(nil), comp.Attachments...),
-				Quotes:      append([]state.DraftQuote(nil), comp.Quotes...),
-			}
-		}
-	}
-	if a.Drafts != nil {
-		if d, ok := a.Drafts[sessionID]; ok {
-			return state.SessionDraft{
-				Text:        d.Text,
-				Attachments: append([]state.PendingAttachment(nil), d.Attachments...),
-				Quotes:      append([]state.DraftQuote(nil), d.Quotes...),
-			}
-		}
-	}
-	if a.Composer.SessionUIStore != nil {
-		if e := a.Composer.SessionUIStore[sessionID]; e != nil {
-			return state.SessionDraft{
-				Text:        e.Draft.Text,
-				Attachments: append([]state.PendingAttachment(nil), e.Draft.Attachments...),
-				Quotes:      append([]state.DraftQuote(nil), e.Draft.Quotes...),
-			}
-		}
-	}
-	return state.SessionDraft{}
-}
-
-// RestoreSessionDraft 将撤回/编辑排队恢复出的草稿精准写回目标会话：
-// 命中当前激活会话时同步写入主输入框，否则仅写入该会话专属 Drafts/SessionUIStore 与独立会话窗，不污染激活会话。
+// RestoreSessionDraft 将撤回或编辑排队恢复出的草稿写回目标会话，仅允许当前窗格获得焦点。
 func RestoreSessionDraft(a *state.App, sessionID, text string, atts []state.PendingAttachment, focus bool) {
 	if a == nil {
 		return
 	}
-	clonedAtts := append([]state.PendingAttachment(nil), atts...)
-	prev := SnapshotSessionDraft(a, sessionID)
-	saveSessionDraftStore(a, sessionID, state.SessionDraft{
-		Text:        text,
-		Attachments: clonedAtts,
-		Quotes:      prev.Quotes,
-	})
-	if mgr := a.EnsurePanes(); mgr != nil {
-		var target *state.ChatPane
-		if sessionID != "" {
-			target = mgr.PaneForSession(sessionID)
-		} else if !mgr.IsSplit() {
-			target = mgr.Primary
-		}
-		if target != nil {
-			comp := target.EnsureComposer()
-			applyDraftState(&comp.ComposerDraftState, &comp.InputHistoryCursor, text, clonedAtts, focus)
-		}
-	}
-	if sessionID != "" {
-		for _, cp := range a.Composer.VisibleChildPanes {
-			if cp != nil && cp.SessionID == sessionID {
-				comp := cp.EnsureComposer()
-				applyDraftState(&comp.ComposerDraftState, &comp.InputHistoryCursor, text, clonedAtts, focus)
+	draft := a.SnapshotSessionDraft(sessionID)
+	draft.Text = text
+	draft.Attachments = atts
+	a.UpdateSessionDraft(sessionID, draft)
+	if target := a.MainDraftPane(sessionID); target != nil {
+		composer := target.EnsureComposer()
+		composer.InputHistoryCursor = -1
+		composer.InputHistoryBackup = ""
+		composer.AttachmentChips.Reset()
+		composer.QuoteChips.Reset()
+		if focus && a.IsActivePane(target) {
+			if composer.InputHandle != (ui.Element{}) {
+				composer.InputHandle.Focus()
+			} else {
+				composer.PendingFocus = true
 			}
 		}
-		deskwin.PushDraftToSessionWindow(a, sessionID, text)
 	}
-	a.Signals.Notify(kit.DomainComposer)
-}
-
-func applyDraftState(draft *pane.ComposerDraftState, historyCursor *int, text string, atts []state.PendingAttachment, focus bool) {
-	if draft == nil {
-		return
-	}
-	if historyCursor != nil {
-		*historyCursor = -1
-	}
-	draft.InputHistoryBackup = ""
-	draft.Input = text
-	draft.PendingDraft = text
-	draft.PendingDraftSet = true
-	draft.PendingFocusEnd = true
-	draft.AttachmentChips.Reset()
-	draft.QuoteChips.Reset()
-	draft.Attachments = append([]state.PendingAttachment(nil), atts...)
-	if focus {
-		if draft.InputHandle != (ui.Element{}) {
-			draft.InputHandle.Focus()
-		} else {
-			draft.PendingFocus = true
-		}
-	}
-}
-
-func saveSessionDraftStore(a *state.App, sessionID string, draft state.SessionDraft) {
-	if a == nil {
-		return
-	}
-	if a.Drafts == nil {
-		a.Drafts = map[string]state.SessionDraft{}
-	}
-	if draft.Text == "" && len(draft.Attachments) == 0 && len(draft.Quotes) == 0 {
-		delete(a.Drafts, sessionID)
-		if entry := a.Composer.SessionUIStore[sessionID]; entry != nil {
-			entry.Draft = state.SessionDraft{}
-		}
-		return
-	}
-	a.Drafts[sessionID] = draft
-	a.SessionUIEntryFor(sessionID).Draft = draft
 }
 
 // ContinueSession 接着指定会话中断或失败的回复继续生成（供主窗、分屏与独立会话窗复用）。

@@ -186,7 +186,7 @@ func (h *capextHost) SteerSession(ctx context.Context, sid, text string) error {
 	})
 }
 func (h *capextHost) DraftSession(ctx context.Context, sid, text string) error {
-	return h.runUI(ctx, func() { h.app.applyComposerDraft(sid, text, false, nil) })
+	return h.runUI(ctx, func() { h.app.sessions.ApplyComposerDraft(sid, text, false, nil) })
 }
 func (h *capextHost) SendSession(ctx context.Context, sid, text string) (turnID string, err error) {
 	return turnID, h.ui(ctx, func() error {
@@ -420,7 +420,7 @@ func (a *app) handleDraftInSessionHostAction(sid, text string, act uischema.Host
 			}
 		}
 	}
-	a.applyComposerDraft(sid, text, act.Payload["append"] == true, attachPaths)
+	a.sessions.ApplyComposerDraft(sid, text, act.Payload["append"] == true, attachPaths)
 	if win := a.mainWin.Load(); act.Payload["focusWindow"] == true && win != nil {
 		win.Show()
 		win.Focus()
@@ -440,7 +440,7 @@ func (b *externalCommandMentionBridge) executeExternalCommand(sessionID, fullNam
 			if err != nil {
 				b.app.PushToast(ui.Toast{Title: fmt.Sprintf("%s: %v", fullName, err), Type: "error"})
 			} else if p := strings.TrimSpace(resp.Prompt); p != "" {
-				b.app.applyComposerDraft(sid, p, false, nil)
+				b.app.sessions.ApplyComposerDraft(sid, p, false, nil)
 			}
 			if err == nil && strings.TrimSpace(resp.Output) != "" {
 				b.app.PushToast(ui.Toast{Title: strings.TrimSpace(resp.Output), Type: "info"})

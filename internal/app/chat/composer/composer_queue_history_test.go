@@ -55,15 +55,16 @@ func (p *stubQueuePlugin) QueueActions(req stateplugins.QueueActionReq, _ locale
 func TestComposerBusyPlaceholderAndBlankDraftProjectIsolation(t *testing.T) {
 	a := &state.App{
 		Prefs: state.Preferences{SelectedProjectID: "proj-a"},
-		Drafts: map[string]state.SessionDraft{
-			"blank:proj-a": {Text: "A 草稿"},
-			"blank:proj-b": {Text: "B 草稿"},
-		},
 		Views: map[string]*state.SessionView{
 			"s1": {Id: "s1", Cancel: func() {}},
 		},
 		CurrentID: "s1",
 	}
+	a.SaveSessionDraft("", state.SessionDraft{Text: "A 草稿"})
+	a.SelectDraftProject("proj-b")
+	other := a.DraftTarget("")
+	a.SaveDraft(other, state.SessionDraft{Text: "B 草稿"})
+	a.SelectDraftProject("proj-a")
 	v := newView(a, nil)
 	p := kit.PlumePalette(false, s.Hex("#3b82f6"), 0)
 	cp := a.EnsurePanes().Primary
@@ -79,14 +80,14 @@ func TestComposerBusyPlaceholderAndBlankDraftProjectIsolation(t *testing.T) {
 		t.Fatalf("忙碌占位文案未更新为插话/排下一轮提示，got=%q", got)
 	}
 
-	// 空白页清空草稿仅清理当前项目的 blank:<projectID>，不影响其他项目草稿。
+	// 空白页清空草稿仅清理当前项目，不影响其他项目草稿。
 	a.CurrentID = ""
 	a.Composer.Input = "A 草稿"
 	v.clearComposerTextOnly(func(s string) { a.Composer.Input = s })
-	if _, ok := a.Drafts["blank:proj-a"]; ok {
+	if a.SavedSessionDraft("").HasContent() || a.SavedDraftCount() != 1 {
 		t.Fatalf("当前项目空白页草稿应被清理")
 	}
-	if got := a.Drafts["blank:proj-b"].Text; got != "B 草稿" {
+	if got := a.SavedDraft(other).Text; got != "B 草稿" {
 		t.Fatalf("其他项目空白页草稿被误清空：got=%q", got)
 	}
 }

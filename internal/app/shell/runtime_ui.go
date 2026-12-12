@@ -15,7 +15,6 @@ import (
 
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskbridge "plume/internal/app/desktop/bridge"
-	deskmedia "plume/internal/app/desktop/media"
 	deskupdater "plume/internal/app/desktop/updater"
 	deskwin "plume/internal/app/desktop/windows"
 	panelframe "plume/internal/app/panel/frame"
@@ -29,7 +28,6 @@ import (
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
-	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/providers/magpie"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -237,106 +235,6 @@ func (a *app) defaultOpenExternalURL(rawURL, _ string, _ bool) error {
 }
 func (a *app) hasAnyWindowFocused() bool {
 	return (a.Host.IsWindowFocused != nil && a.Host.IsWindowFocused()) || a.HasFocusedPopoutAtomic()
-}
-func mergeComposerDraftText(existing, incoming string, appendMode bool) string {
-	if incoming == "" {
-		return existing
-	}
-	if !appendMode || strings.TrimSpace(existing) == "" {
-		return incoming
-	}
-	if strings.HasSuffix(existing, "\n") || strings.HasPrefix(incoming, "\n") {
-		return existing + incoming
-	}
-	return existing + "\n" + incoming
-}
-
-// applyComposerDraft 精准定位目标会话的主屏、双分屏副屏、独立会话窗或离线草稿槽，写入文本与附件并聚焦输入框。
-func (a *app) applyComposerDraft(sessionID, text string, appendMode bool, attachPaths []string) {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		sid = strings.TrimSpace(a.ActiveSessionID())
-	}
-	shouldSetText := !(text == "" && (appendMode || len(attachPaths) > 0))
-	applyText := func(dst *pane.ComposerDraftState) {
-		if shouldSetText {
-			next := mergeComposerDraftText(dst.Input, text, appendMode)
-			dst.Input, dst.PendingDraft, dst.PendingDraftSet = next, next, true
-		}
-	}
-	notifyComposer := func() {
-		if a.RT != nil && a.RT.HasDispatch() {
-			a.RT.Dispatch(func() { a.Signals.Notify(kit.DomainComposer, kit.DomainSidebar) })
-		} else {
-			a.Signals.Notify(kit.DomainComposer, kit.DomainSidebar)
-		}
-	}
-	if sid != "" && a.Panels.SessionWindows != nil {
-		if sw := a.Panels.SessionWindows[sid]; sw != nil && !sw.Closing {
-			cp := sw.EnsurePane()
-			applyText(&cp.Composer.ComposerDraftState)
-			cp.Composer.PendingFocus, cp.Composer.PendingFocusEnd, sw.InputDirty = true, true, true
-			if len(attachPaths) > 0 {
-				a.sessions.AttachFilePathsFor(cp, attachPaths)
-			}
-			deskwin.SyncSessionWindowDraftByID(&a.App, sid)
-			notifyComposer()
-			if sw.Win != nil {
-				sw.Win.Focus()
-				sw.Win.Update(func() {})
-			}
-			return
-		}
-	}
-	var targetPane *state.ChatPane
-	for _, vp := range a.VisiblePanes() {
-		if vp != nil && strings.TrimSpace(vp.SessionID) == sid {
-			targetPane = vp
-			break
-		}
-	}
-	if targetPane == nil && sid == strings.TrimSpace(a.CurrentID) {
-		if active := a.ActivePane(); active != nil && (!a.Composer.Panes.IsSplit() || strings.TrimSpace(active.SessionID) == sid) {
-			targetPane = active
-		}
-	}
-	if targetPane != nil {
-		dst := &targetPane.EnsureComposer().ComposerDraftState
-		applyText(dst)
-		dst.PendingFocus, dst.PendingFocusEnd = true, true
-		if len(attachPaths) > 0 {
-			a.sessions.AttachFilePathsFor(targetPane, attachPaths)
-		}
-		if a.Composer.Panes.IsSplit() {
-			a.Composer.Panes.SetActive(targetPane.ID)
-		}
-		if sid != "" {
-			if a.Drafts == nil {
-				a.Drafts = map[string]state.SessionDraft{}
-			}
-			snap := state.SessionDraft{Text: dst.Input, Attachments: append([]state.PendingAttachment(nil), dst.Attachments...), Quotes: append([]state.DraftQuote(nil), dst.Quotes...)}
-			a.Drafts[sid], a.SessionUIEntryFor(sid).Draft = snap, snap
-		}
-		notifyComposer()
-		return
-	}
-	if a.Drafts == nil {
-		a.Drafts = map[string]state.SessionDraft{}
-	}
-	d := a.Drafts[sid]
-	if shouldSetText {
-		d.Text = mergeComposerDraftText(d.Text, text, appendMode)
-	}
-	for _, p := range attachPaths {
-		att, err := deskmedia.LoadFileAttachment(&a.App, p)
-		if err != nil {
-			a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-			continue
-		}
-		d.Attachments = append(d.Attachments, att)
-	}
-	a.Drafts[sid], a.SessionUIEntryFor(sid).Draft = d, d
-	notifyComposer()
 }
 
 func (a *app) renderBackdropLayer(scope string) {

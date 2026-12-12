@@ -236,7 +236,7 @@ func (a *view) appendCmdKPlaceAndProjectEntries(col *cmdKEntryCollector, m local
 	col.add(CmdKEntry{
 		ID: "place-extensions", Group: placesGroup, Title: "扩展", Subtitle: "技能、连接器与插件市场", Icon: icons.Puzzle,
 		Run: func() {
-			a.Settings.SettingsOpen = false
+			a.CloseSettings()
 			a.LeavePluginRailPage()
 			a.CloseTransientPopovers()
 			// 使用无类型常量字面量 "extensions"，遵守 overlays 不导入 state/extensions 的分层白名单。
@@ -288,10 +288,7 @@ func (a *view) appendCmdKPlaceAndProjectEntries(col *cmdKEntryCollector, m local
 	col.add(CmdKEntry{
 		ID: "place-settings", Group: placesGroup, Title: m.SettingsTitle(), Subtitle: kit.ShortcutLabel(","), Icon: icons.Settings,
 		Run: func() {
-			a.CloseTransientPopovers()
-			a.SkinStudio.DialogOpen = false
-			a.Settings.SettingsOpen = true
-			a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			a.OpenSettings("")
 		},
 	}, "settings", "preferences", "设置")
 	col.add(CmdKEntry{
@@ -377,10 +374,7 @@ func (a *view) appendCmdKThemeAndSettingsEntries(col *cmdKEntryCollector, m loca
 			col.add(CmdKEntry{
 				ID: "set-" + string(sec.ID), Group: m.CmdKGroupSettings(), Title: m.CmdKSettingsPrefix(sec.Label(m)), Icon: sec.Icon,
 				Run: func() {
-					a.SkinStudio.DialogOpen = false
-					a.Settings.SettingsSection = sec.ID
-					a.Settings.SettingsOpen = true
-					a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+					a.OpenSettings(sec.ID)
 				},
 			}, "settings")
 		}
@@ -391,10 +385,7 @@ func (a *view) appendCmdKThemeAndSettingsEntries(col *cmdKEntryCollector, m loca
 			col.add(CmdKEntry{
 				ID: "set-" + entry.SectionID, Group: m.CmdKGroupSettings(), Title: m.CmdKSettingsPrefix(entry.Title), Icon: entry.Icon,
 				Run: func() {
-					a.SkinStudio.DialogOpen = false
-					a.Settings.SettingsSection = state.SettingsSectionID(entry.SectionID)
-					a.Settings.SettingsOpen = true
-					a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+					a.OpenSettings(state.SettingsSectionID(entry.SectionID))
 				},
 			}, "settings", entry.PluginID, entry.Title)
 		}

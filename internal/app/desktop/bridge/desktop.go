@@ -178,7 +178,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 					showMain()
 					return
 				}
-				a.Settings.SettingsOpen = false
+				a.CloseSettings()
 				a.Overlays.CmdK.Open = false
 				a.CloseTransientPopovers()
 				a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
@@ -217,7 +217,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 					showMain()
 					return
 				}
-				a.Settings.SettingsOpen = false
+				a.CloseSettings()
 				a.Overlays.CmdK.Open = false
 				a.CloseTransientPopovers()
 				a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)

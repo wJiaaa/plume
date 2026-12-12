@@ -130,7 +130,8 @@ func (a *app) registerGlobalShortcuts() {
 	ui.Shortcut(ui.Cmd, ui.KeyN, func() {
 		if modalOpen() {
 			if canLeaveSettingsModal() {
-				a.Settings.SettingsOpen, a.Overlays.CmdK.Open = false, false
+				a.CloseSettings()
+				a.Overlays.CmdK.Open = false
 				a.CloseTransientPopovers()
 				leaveStandalonePages()
 				a.sessions.OpenLooseNewChat()
@@ -145,9 +146,7 @@ func (a *app) registerGlobalShortcuts() {
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyComma, func() {
 		if !modalOpen() {
-			a.CloseTransientPopovers()
-			a.Overlays.CmdK.Open, a.SkinStudio.DialogOpen, a.Settings.SettingsOpen = false, false, true
-			a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			a.OpenSettings("")
 		}
 	})
 	ui.Shortcut(ui.Cmd, ui.KeyB, a.triggerToggleSidebarShortcut)
@@ -247,8 +246,7 @@ func (a *app) triggerCmdKShortcut() {
 		if a.Overlays.CmdK.Open {
 			deskoverlays.ToggleCmdK(&a.App)
 		} else if a.Settings.SettingsOpen && !deskbridge.HasBlockingNavModal(&a.App, &a.desktop.bridge, true, true) {
-			a.Settings.SettingsOpen = false
-			a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			a.CloseSettings()
 			deskoverlays.ToggleCmdK(&a.App)
 		}
 		return

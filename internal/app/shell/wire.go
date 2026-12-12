@@ -104,7 +104,7 @@ func (a *app) wireHosts() {
 	a.wireSidebarHosts()
 	a.sessions.SyncOpenPanels = func(force bool) { panelframe.SyncOpenPanelsWorkspace(s, &a.panels.frame, force) }
 	a.sessions.SyncStageGeometry = a.syncStageGeometryForCurrentSession
-	a.sessions.OnSessionChanged = a.onActiveSessionChanged
+	s.Host.OnSessionChanged = a.onActiveSessionChanged
 	a.wireDesktopHosts()
 	a.wireChatHosts()
 	a.wireRuntimeHosts()
@@ -244,14 +244,13 @@ func (a *app) buildBuiltinHost() shellbuiltin.Host {
 			OpenSession:           a.sessions.OpenSession,
 			OpenSessionWindow:     func(sid string) { deskwin.OpenSessionWindow(s, &a.desktop.windows, sid) },
 			ReplaceSessionSummary: bind1(s, sidebarsess.ReplaceSessionSummary),
-			RestoreDraft:          a.sessions.RestoreDraft,
 			SessionTitleByID:      a.sessions.SessionTitleByID,
 			SetSessionActivity:    bind2(s, sidebarsess.SetSessionActivity),
 			SetSessionArchived:    func(id string, archived bool) { sidebarsess.SetSessionArchived(s, &a.sidebar.sessions, id, archived) },
 			ShowSession:           a.sessions.ShowSession,
 		},
 		TurnOps: shellbuiltin.TurnOps{
-			ApplyComposerDraft:            a.applyComposerDraft,
+			ApplyComposerDraft:            a.sessions.ApplyComposerDraft,
 			AttachFilePaths:               a.sessions.AttachFilePaths,
 			HasPendingApprovalForSession:  bind1R(s, chattools.HasPendingApprovalForSession),
 			ModelForSession:               bind1HR2(s, &a.chat.modelmenu, chatmodelmenu.ModelForSession),
@@ -283,7 +282,6 @@ func (a *app) buildBuiltinHost() shellbuiltin.Host {
 			MediaBitmapState:         bind1R2(s, deskmedia.MediaBitmapState),
 			MediaThumbBitmapState:    bind2R2(s, deskmedia.MediaThumbBitmapState),
 			OpenAnnotateWithCallback: bind3H(s, &a.desktop.annotate, deskannotate.OpenWithCallback),
-			PushDraftToSessionWindow: bind2(s, deskwin.PushDraftToSessionWindow),
 		},
 		ExtensionOps: shellbuiltin.ExtensionOps{
 			AllDisplayProviders: bind0R(s, setproviders.AllDisplayProviders),
@@ -297,7 +295,7 @@ func (a *app) buildBuiltinHost() shellbuiltin.Host {
 func (a *app) wireDesktopHosts() {
 	s := &a.App
 	a.desktop.annotate = deskannotate.Host{
-		ApplyComposerDraft: a.applyComposerDraft,
+		ApplyComposerDraft: a.sessions.ApplyComposerDraft,
 	}
 	a.desktop.onboarding = deskonboarding.Host{
 		SetGlobalShortcutsSuspended: func(suspended bool) {
@@ -319,6 +317,7 @@ func (a *app) wireDesktopHosts() {
 func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 	s := &a.App
 	return deskbridge.Host{
+		FocusPane:                  a.sessions.FocusPane,
 		AttachFilePaths:            a.sessions.AttachFilePathsFor,
 		CloseAllSessionTerminals:   func() { deskwin.CloseAllSessionTerminals(s, &a.desktop.windows) },
 		HandleFilesDropCopy:        bind2HR(s, &a.panels.files, panelfiles.HandleFilesDropCopy),
@@ -436,11 +435,9 @@ func (a *app) buildDesktopWindowsHost() deskwin.Host {
 			ShowSession:                      a.sessions.ShowSession,
 			SessionTitleByID:                 a.sessions.SessionTitleByID,
 			DisposeSessionView:               a.sessions.DisposeSessionView,
-			SaveCurrentDraft:                 a.sessions.SaveCurrentDraft,
 		},
 		SessionTurnHost: deskwin.SessionTurnHost{
 			ApplySessionProjectForClear: bind1(s, chatcomposer.ApplySessionProjectForClear),
-			ClearComposerDraft:          func(fn func(string)) { chatcomposer.ClearComposerDraft(s, &a.chat.composer, fn) },
 			ExecuteCompactForSession:    a.turns.ExecuteCompactForSession,
 			ExpandComposerForSessionAsync: func(sid, raw string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
 				return chatcomposer.ExpandComposerForSessionAsync(s, sid, raw, onDone)

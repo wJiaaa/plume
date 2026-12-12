@@ -57,7 +57,6 @@ func (d *dividerDragState) reset() {
 // Host 定义双会话分屏插件对主壳层的显式回调依赖。
 type Host struct {
 	OnWorkspaceChanged                func()
-	RestoreDraft                      func(sessionID string)
 	RestoreSessionPanelState          func(sessionID string)
 	SessionTitleByID                  func(id string) string
 	SetSessionActivity                func(sessionID string, activity state.SessionActivity)

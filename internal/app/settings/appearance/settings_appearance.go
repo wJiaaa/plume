@@ -58,7 +58,7 @@ func (a *view) buildSkinBanner(m locales.Messages, k skinBannerKey) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	openStudio := func() {
-		a.Settings.SettingsOpen = false
+		a.CloseSettings()
 		if a.host.OpenSkinStudio != nil {
 			a.host.OpenSkinStudio()
 		}

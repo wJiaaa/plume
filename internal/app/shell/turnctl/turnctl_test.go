@@ -29,7 +29,6 @@ func newTestTurnController(t *testing.T) (*Controller, *state.App, *session.Stor
 		RT:      rt,
 		DataDir: dir,
 		Views:   map[string]*state.SessionView{},
-		Drafts:  map[string]state.SessionDraft{},
 		History: []string{""},
 	}
 	sc := sessionctl.New(a)
@@ -76,7 +75,7 @@ func TestAdoptDraftPersistsPendingQueueAndReplacesHistory(t *testing.T) {
 	tc.AdoptDraft(view, sum)
 	a.RT.FlushDB()
 
-	if a.CurrentID != sum.ID || a.Views[sum.ID] != view || a.Draft != nil {
+	if a.CurrentID != sum.ID || a.RT.CurrentSessionID() != sum.ID || a.ActiveSessionID() != sum.ID || a.Views[sum.ID] != view || a.Draft != nil {
 		t.Fatalf("AdoptDraft 未正确切换当前会话与视图: cur=%q draft=%v", a.CurrentID, a.Draft)
 	}
 	if a.History[0] != sum.ID {

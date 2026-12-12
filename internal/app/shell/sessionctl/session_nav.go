@@ -60,21 +60,19 @@ func (s *Controller) otherSplitPaneFor(sessionID string) *pane.ChatPane {
 	return other
 }
 
-// focusOtherSplitPane 在双分屏下将焦点原地切到已打开目标会话的另一窗格，同步面板状态并发布 pane.focus_changed 事件。
-func (s *Controller) focusOtherSplitPane(target *pane.ChatPane, sessionID string) {
+// FocusPane 在双分屏下将焦点原地切到已打开目标会话的另一窗格，同步面板状态并发布 pane.focus_changed 事件。
+func (s *Controller) FocusPane(target *pane.ChatPane) {
 	a := s.App
+	if target == nil || !a.Composer.Panes.IsSplit() || a.IsActivePane(target) || a.Composer.Panes.PaneByID(target.ID) != target {
+		return
+	}
+	sessionID := target.SessionID
 	keepFocus := a.Overlays.ComposerFocusedLast
 	prevPanelOpen := a.Panels.PanelOpen
 	s.SaveCurrentDraft()
 	deskwin.SaveCurrentSessionPanelState(a)
 	a.Composer.Panes.SetActive(target.ID)
-	a.CurrentID = sessionID
-	if a.RT != nil {
-		a.RT.SetCurrentSessionID(sessionID)
-	}
-	if s.OnSessionChanged != nil {
-		s.OnSessionChanged(sessionID)
-	}
+	a.CommitActiveSession(sessionID)
 	deskwin.RestoreSessionPanelState(a, s.DeskWin, sessionID)
 	deskwin.PreserveSplitPanelOpenState(a, prevPanelOpen, false)
 	if s.SyncStageGeometry != nil {
@@ -98,23 +96,11 @@ func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus boo
 	inSplit := a.Composer.Panes.IsSplit()
 	s.SaveCurrentDraft()
 	deskwin.SaveCurrentSessionPanelState(a)
-	a.CurrentID = sessionID
-	if a.RT != nil {
-		a.RT.SetCurrentSessionID(sessionID)
-	}
-	if s.OnSessionChanged != nil {
-		s.OnSessionChanged(sessionID)
-	}
-	if inSplit {
-		if ap := a.Composer.Panes.Active(); ap != nil {
-			ap.SessionID = sessionID
-			ap.BumpSessionEpoch()
-		}
-	} else if ap := a.ActivePane(); ap != nil {
-		ap.SessionID = sessionID
-		ap.BumpSessionEpoch()
-	}
-	s.RestoreDraft(sessionID)
+	active := a.ActivePane()
+	active.SessionID = sessionID
+	active.BumpSessionEpoch()
+	a.CommitActiveSession(sessionID)
+	s.RestoreDraft()
 	deskwin.RestoreSessionPanelState(a, s.DeskWin, sessionID)
 	if inSplit {
 		deskwin.PreserveSplitPanelOpenState(a, prevPanelOpen, false)
@@ -123,8 +109,7 @@ func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus boo
 		s.SyncStageGeometry()
 	}
 	if keepFocus {
-		dst, _ := s.ActiveDraftStorage()
-		dst.PendingFocus = true
+		active.EnsureComposer().PendingFocus = true
 	}
 	s.ShowSession(sessionID)
 	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(a, s.ChatModelMenu)
@@ -143,29 +128,17 @@ func (s *Controller) OpenLooseNewChat() {
 		s.OpenSession("")
 		return
 	}
-	if a.CurrentID == "" {
-		s.SaveCurrentDraft()
-	}
-	a.Prefs.SelectedProjectID = ""
+	a.SelectDraftProject("")
 	a.SavePreferences()
-	if a.CurrentID != "" {
-		if a.Draft != nil {
-			s.DisposeSessionView(a.Draft)
-			a.Draft = nil
-		}
-		s.OpenSession("")
-		return
-	}
-	s.PrepareSessionSwitch("")
 	if a.Draft != nil {
 		s.DisposeSessionView(a.Draft)
 		a.Draft = nil
 	}
-	s.RestoreDraft("")
-	if ap := a.ActivePane(); ap != nil {
-		ap.SessionID = ""
-		ap.BumpSessionEpoch()
+	if a.CurrentID != "" {
+		s.OpenSession("")
+		return
 	}
+	s.PrepareSessionSwitch("")
 	s.ShowSession("")
 	sidebarproj.OnWorkspaceChanged(a, s.SidebarProj)
 	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar, kit.DomainLayout)
@@ -185,13 +158,12 @@ func (s *Controller) OpenSession(sessionID string) {
 	}
 	if a.CurrentID == sessionID {
 		if sessionID == "" {
-			dst, _ := s.ActiveDraftStorage()
-			dst.PendingFocus = true
+			a.ActivePane().EnsureComposer().PendingFocus = true
 		}
 		return
 	}
 	if other := s.otherSplitPaneFor(sessionID); other != nil {
-		s.focusOtherSplitPane(other, sessionID)
+		s.FocusPane(other)
 		return
 	}
 	// 当前激活分屏为空白页且切往两屏之外的会话时，先保存当前空白草稿再自动收起分屏回到单屏打开。
@@ -224,7 +196,7 @@ func (s *Controller) StepHistory(delta int) {
 		sidebarsess.MarkSessionViewed(a, s.SidebarSess, targetID)
 	}
 	if other := s.otherSplitPaneFor(targetID); other != nil {
-		s.focusOtherSplitPane(other, targetID)
+		s.FocusPane(other)
 		return
 	}
 	s.commitSessionSwitch(a.CurrentID, targetID, targetID == "" || a.Overlays.ComposerFocusedLast)
@@ -236,7 +208,7 @@ func (s *Controller) ShowSession(sessionID string) {
 	if sessionID == "" {
 		a.Composer.WelcomeShown++
 		a.Composer.WelcomeScroll = nil
-		a.Composer.PendingFocus = true
+		a.ActivePane().EnsureComposer().PendingFocus = true
 		a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
 		return
 	}

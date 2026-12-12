@@ -103,7 +103,7 @@ func (a *view) removeProject(projectID string) {
 	name := a.Projects[idx].Name
 	a.Projects = append(a.Projects[:idx], a.Projects[idx+1:]...)
 	if a.Prefs.SelectedProjectID == projectID {
-		a.Prefs.SelectedProjectID = ""
+		a.SelectDraftProject("")
 		a.SavePreferences()
 	}
 	if a.Workspace.ProjectFoldersModal == projectID {
@@ -124,7 +124,7 @@ func (a *view) newChatInProject(projectID string) {
 	}
 	changed := a.Prefs.SelectedProjectID != projectID
 	if changed {
-		a.Prefs.SelectedProjectID = projectID
+		a.SelectDraftProject(projectID)
 		a.SavePreferences()
 	}
 	if changed && a.CurrentID == "" && a.Draft != nil {
@@ -147,7 +147,7 @@ func (a *view) disposeDraft() {
 // 不改动已有会话的归属（移动已有会话由会话菜单「移到项目」负责）。
 func (a *view) selectWorkspaceProject(projectID string) {
 	if a.Prefs.SelectedProjectID != projectID {
-		a.Prefs.SelectedProjectID = projectID
+		a.SelectDraftProject(projectID)
 		a.SavePreferences()
 	}
 	if a.CurrentID != "" {

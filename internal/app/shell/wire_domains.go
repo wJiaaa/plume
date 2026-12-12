@@ -89,37 +89,18 @@ func (a *app) wireSettingsHosts() {
 		AppVersionString:          bind0R(s, deskupdater.AppVersionString),
 		CancelPendingUpdate:       bind0(s, deskupdater.CancelPendingUpdate),
 		CheckForUpdates:           bind1(s, deskupdater.CheckForUpdates),
-		DisposeSessionView:        a.sessions.DisposeSessionView,
+		CleanupDeletedSessions:    func(ids []string) { a.sessions.CleanupDeletedSessions(ids, nil) },
 		ExportAllSQLite:           a.sessions.ExportAllSQLite,
 		ForgetSessionScratchAsync: bindVar1(s, sessionops.ForgetSessionScratchAsync),
 		GarbageCollectMediaAsync:  bind0(s, deskmedia.GarbageCollectMediaAsync),
 		InstallPendingUpdate:      bind0(s, deskupdater.InstallPendingUpdate),
 		LocalizedUpdateNotes:      deskupdater.SelectLocalizedNotes,
-		OnSessionArchivedOrDeleted: func(sid string, deleted, wasArchived bool) {
-			if deleted {
-				turnhost.OnSessionDeletedUI(s, sid)
-				a.turns.SyncBarrier().ForgetSessionOnUI(sid)
-				s.RT.OnSessionDeleted(sid)
-			} else if !wasArchived {
-				turnhost.OnSessionArchivedRuntime(s, sid)
-				s.RT.OnSessionArchived(sid)
-			}
-			deskwin.OnSessionArchivedOrDeleted(s, &a.desktop.windows, sid, deleted, wasArchived)
-			shellbuiltin.PublishSessionArchiveOrDelete(s, sid, deleted, wasArchived)
-		},
-		OnWorkspaceChanged:                func() { sidebarproj.OnWorkspaceChanged(s, &a.sidebar.projects) },
-		PausePendingUpdate:                bind0(s, deskupdater.PausePendingUpdate),
-		PruneHistorySession:               bind1(s, sidebarsess.PruneHistorySession),
-		RelaunchForUpdate:                 bind0(s, deskupdater.RelaunchForUpdate),
-		ReloadSessions:                    a.sessions.ReloadSessions,
-		RemoveCollapsedThread:             bindVar1(s, sidebarsess.RemoveCollapsedThread),
-		RestoreDraft:                      a.sessions.RestoreDraft,
-		RestoreSessionPanelState:          func(sid string) { deskwin.RestoreSessionPanelState(s, &a.desktop.windows, sid) },
-		ResumePendingUpdate:               bind0(s, deskupdater.ResumePendingUpdate),
-		SetSessionActivity:                bind2(s, sidebarsess.SetSessionActivity),
-		SetUpdateChannel:                  bind1(s, deskupdater.SetUpdateChannel),
-		SyncSessionModelAndEffortOnSwitch: syncModelEffort,
-		UpdateProgressRatio:               bind0R(s, deskupdater.UpdateProgressRatio),
+		PausePendingUpdate:        bind0(s, deskupdater.PausePendingUpdate),
+		RelaunchForUpdate:         bind0(s, deskupdater.RelaunchForUpdate),
+		ReloadSessions:            a.sessions.ReloadSessions,
+		ResumePendingUpdate:       bind0(s, deskupdater.ResumePendingUpdate),
+		SetUpdateChannel:          bind1(s, deskupdater.SetUpdateChannel),
+		UpdateProgressRatio:       bind0R(s, deskupdater.UpdateProgressRatio),
 	}
 	a.settings.dialog = setdialog.Host{
 		Appearance:                   &a.settings.appearance,
@@ -195,6 +176,7 @@ func (a *app) wirePanelHosts() {
 		SyncCurrentSessionPanelPersistence: syncPanelPersist,
 	}
 	a.panels.git = panelgit.Host{
+		AppendComposerPrompt: a.sessions.AppendComposerPrompt,
 		CreateAndSwitchGitBranch: func(cwd, target string) {
 			sidebarproj.CreateAndSwitchGitBranch(s, &a.sidebar.projects, cwd, target)
 		},
@@ -234,6 +216,7 @@ func (a *app) wirePanelHosts() {
 		ToggleTerminalPanel:                func() { panelframe.TogglePanelKindShortcut(s, &a.panels.frame, state.PanelTerminal) },
 	}
 	a.panels.skinstudio = panelskinstudio.Host{
+		AppendComposerPrompt: a.sessions.AppendComposerPrompt,
 		HasModalBackdropOpen: func() bool { return deskbridge.HasModalBackdropOpen(s, &a.desktop.bridge) },
 		NotifyPopoutWindows:  notifyPopout,
 		ResolvedDarkTarget:   a.resolvedDarkTarget,
@@ -266,27 +249,33 @@ func (a *app) wireSidebarHosts() {
 	syncOpenPanels := a.makeSyncOpenPanelsWithBarrier()
 	syncModelEffort := func() { chatmodelmenu.SyncSessionModelAndEffortOnSwitch(s, &a.chat.modelmenu) }
 	a.sidebar.sessions = sidebarsess.Host{
-		AllDisplayProviders:               bind0R(s, setproviders.AllDisplayProviders),
-		DisposeSessionView:                a.sessions.DisposeSessionView,
-		ExportSessionMarkdown:             a.sessions.ExportSessionMarkdown,
-		ExportSessionSQLite:               a.sessions.ExportSessionSQLite,
-		ForgetSessionScratchAsync:         bindVar1(s, sessionops.ForgetSessionScratchAsync),
-		GarbageCollectMediaAsync:          bind0(s, deskmedia.GarbageCollectMediaAsync),
-		HasAnyOverlayOpen:                 a.hasAnyOverlayOpen,
-		HasPendingApprovalForSession:      bind1R(s, chattools.HasPendingApprovalForSession),
-		MoveSessionToProject:              func(sid, pid string) { sidebarproj.MoveSessionToProject(s, &a.sidebar.projects, sid, pid) },
-		OnSessionArchivedOrDeleted:        a.settings.storage.OnSessionArchivedOrDeleted,
-		OnWorkspaceChanged:                func() { sidebarproj.OnWorkspaceChanged(s, &a.sidebar.projects) },
-		OpenSessionWindow:                 func(sid string) { deskwin.OpenSessionWindow(s, &a.desktop.windows, sid) },
-		OpenTracePanel:                    func(sid string) { panelframe.OpenTracePanel(s, &a.panels.frame, sid) },
-		ReloadSessions:                    a.sessions.ReloadSessions,
-		RestoreDraft:                      a.sessions.RestoreDraft,
-		RestoreSessionPanelState:          func(sid string) { deskwin.RestoreSessionPanelState(s, &a.desktop.windows, sid) },
-		SessionDescendants:                bind1R(s, chatmodelmenu.SessionDescendants),
-		SetAllProjectsCollapsed:           bind1(s, sidebarproj.SetAllProjectsCollapsed),
-		SetGlobalProjectSortMode:          bind1(s, sidebarproj.SetGlobalProjectSortMode),
-		SyncSessionModelAndEffortOnSwitch: syncModelEffort,
-		WorktreeDeleteWarning:             func(sid string) ([]string, int, string, bool) { return shellbuiltin.WorktreeDeleteWarning(s, sid) },
+		AllDisplayProviders:          bind0R(s, setproviders.AllDisplayProviders),
+		CleanupDeletedSessions:       a.sessions.CleanupDeletedSessions,
+		ExportSessionMarkdown:        a.sessions.ExportSessionMarkdown,
+		ExportSessionSQLite:          a.sessions.ExportSessionSQLite,
+		ForgetSessionScratchAsync:    bindVar1(s, sessionops.ForgetSessionScratchAsync),
+		GarbageCollectMediaAsync:     bind0(s, deskmedia.GarbageCollectMediaAsync),
+		HasAnyOverlayOpen:            a.hasAnyOverlayOpen,
+		HasPendingApprovalForSession: bind1R(s, chattools.HasPendingApprovalForSession),
+		MoveSessionToProject:         func(sid, pid string) { sidebarproj.MoveSessionToProject(s, &a.sidebar.projects, sid, pid) },
+		OnSessionArchivedOrDeleted: func(sid string, deleted, wasArchived bool) {
+			if deleted {
+				turnhost.OnSessionDeletedUI(s, sid)
+				a.turns.SyncBarrier().ForgetSessionOnUI(sid)
+			} else if !wasArchived {
+				turnhost.OnSessionArchivedRuntime(s, sid)
+			}
+			deskwin.OnSessionArchivedOrDeleted(s, &a.desktop.windows, sid, deleted, wasArchived)
+			shellbuiltin.PublishSessionArchiveOrDelete(s, sid, deleted, wasArchived)
+		},
+		OpenSessionWindow:        func(sid string) { deskwin.OpenSessionWindow(s, &a.desktop.windows, sid) },
+		OpenTracePanel:           func(sid string) { panelframe.OpenTracePanel(s, &a.panels.frame, sid) },
+		ReloadSessions:           a.sessions.ReloadSessions,
+		ResetActiveSession:       a.sessions.ResetActiveSession,
+		SessionDescendants:       bind1R(s, chatmodelmenu.SessionDescendants),
+		SetAllProjectsCollapsed:  bind1(s, sidebarproj.SetAllProjectsCollapsed),
+		SetGlobalProjectSortMode: bind1(s, sidebarproj.SetGlobalProjectSortMode),
+		WorktreeDeleteWarning:    func(sid string) ([]string, int, string, bool) { return shellbuiltin.WorktreeDeleteWarning(s, sid) },
 	}
 	a.sidebar.projects = sidebarproj.Host{
 		Sessions: &a.sidebar.sessions,

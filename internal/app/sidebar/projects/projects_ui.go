@@ -212,14 +212,14 @@ func (a *view) createProject(name string, folders []string) *project.Project {
 		}
 	}
 	if existing, _ := a.FindProjectByPath(created.Path); existing != nil {
-		a.Prefs.SelectedProjectID = existing.ID
+		a.SelectDraftProject(existing.ID)
 		a.SavePreferences()
 		a.onWorkspaceChanged()
 		a.PushToast(ui.Toast{Title: locales.ProjectAlreadyExistsToast(existing.Name)})
 		return existing
 	}
 	a.Projects = append(a.Projects, created)
-	a.Prefs.SelectedProjectID = created.ID
+	a.SelectDraftProject(created.ID)
 	a.saveProjects()
 	a.SavePreferences()
 	a.onWorkspaceChanged()

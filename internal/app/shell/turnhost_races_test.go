@@ -321,15 +321,15 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 		t.Fatalf("SubmitInlineEditFor 应使用 sB 的模型 company/b 而非 sA 的模型，got=%q", gotModel)
 	}
 
-	// 2. 对非激活会话 sB 的排队项调用 editQueueItem：恢复到 sB 的 Drafts，绝不覆写 sA 输入框。
+	// 2. 对非激活会话 sB 的排队项调用 editQueueItem：恢复到 sB 的草稿槽，绝不覆写 sA 输入框。
 	h.app.turns.EnqueueToView(h.app.Views[sB.ID], "B 的排队内容", nil)
 	qid := h.app.Views[sB.ID].Queue[0].ID
 	h.app.turns.EditQueueItem(h.app.Views[sB.ID], qid)
 	if h.app.Composer.Input != "A 的活跃草稿" || h.app.Composer.PendingDraftSet {
 		t.Fatalf("编辑非激活会话 sB 排队项不得污染 sA 输入框：input=%q pendingSet=%v", h.app.Composer.Input, h.app.Composer.PendingDraftSet)
 	}
-	if h.app.Drafts[sB.ID].Text != "B 的排队内容" {
-		t.Fatalf("编辑 sB 排队项应写入 sB 专属草稿：got=%+v", h.app.Drafts[sB.ID])
+	if h.app.SavedSessionDraft(sB.ID).Text != "B 的排队内容" {
+		t.Fatalf("编辑 sB 排队项应写入 sB 专属草稿：got=%+v", h.app.SavedSessionDraft(sB.ID))
 	}
 
 	// 3. 非激活会话 sB 调用 RetryLastTurnFor 同样精准命中 sB 及其模型 company/b，不污染 sA。
@@ -357,8 +357,8 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 	if h.app.Composer.Input != "A 的活跃草稿" || h.app.Composer.PendingDraftSet {
 		t.Fatalf("撤回非激活会话 sB 不得污染 sA 输入框：input=%q pendingSet=%v", h.app.Composer.Input, h.app.Composer.PendingDraftSet)
 	}
-	if h.app.Drafts[sB.ID].Text != "B 的编辑问题" {
-		t.Fatalf("撤回 sB 后草稿应恢复到 sB 专属 Drafts：got=%+v", h.app.Drafts[sB.ID])
+	if h.app.SavedSessionDraft(sB.ID).Text != "B 的编辑问题" {
+		t.Fatalf("撤回 sB 后草稿应恢复到 sB 专属草稿槽：got=%+v", h.app.SavedSessionDraft(sB.ID))
 	}
 	if len(h.app.Views[sA.ID].Messages) != 1 {
 		t.Fatalf("撤回 sB 不得影响 sA 消息列表：len=%d", len(h.app.Views[sA.ID].Messages))

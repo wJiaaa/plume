@@ -350,8 +350,7 @@ func (a *view) buildModelMenuCard(
 				Key: "model-menu-add-provider", Icon: icons.Plus, Title: ui.Untrack(readMsgs).ModelSettingsAddProvider(),
 				OnClick: func() {
 					a.closeModelMenu()
-					a.Settings.SettingsSection = state.SecModels
-					a.Settings.SettingsOpen = true
+					a.OpenSettings(state.SecModels)
 					a.Settings.SettingsModels.OpenAddModal()
 					a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 				},

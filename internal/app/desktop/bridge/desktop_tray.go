@@ -108,7 +108,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 						if v.hasBlockingNavModal(true, true) {
 							return
 						}
-						b.App.Settings.SettingsOpen = false
+						b.App.CloseSettings()
 						b.App.Overlays.CmdK.Open = false
 						b.App.CloseTransientPopovers()
 						b.App.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
@@ -136,7 +136,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 					if v.hasBlockingNavModal(true, true) {
 						return
 					}
-					b.App.Settings.SettingsOpen = false
+					b.App.CloseSettings()
 					b.App.Overlays.CmdK.Open = false
 					b.App.CloseTransientPopovers()
 					b.App.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
@@ -163,7 +163,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 					if v.hasBlockingNavModal(true, false) {
 						return
 					}
-					b.App.Settings.SettingsOpen = false
+					b.App.CloseSettings()
 					b.App.CloseTransientPopovers()
 					b.App.Overlays.CmdK.Open = true
 					b.App.Overlays.CmdK.Query = ""
@@ -181,10 +181,7 @@ func (b *DesktopBridge) BuildTrayMenuFor(m locales.Messages, showMain func()) *m
 					if v.hasBlockingNavModal(true, true) {
 						return
 					}
-					b.App.Overlays.CmdK.Open = false
-					b.App.CloseTransientPopovers()
-					b.App.Settings.SettingsOpen = true
-					b.App.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+					b.App.OpenSettings("")
 				})
 			},
 		},

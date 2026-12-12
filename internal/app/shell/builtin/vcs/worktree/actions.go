@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"plume/internal/app/state"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/infra/locales"
 )
@@ -286,85 +285,22 @@ func (p *Plugin) refreshGitAndManaged(sessionID string, activeSnap map[string]bo
 	p.refreshManagedListWithSnapshot(activeSnap)
 }
 
-func paneHasDraft(cp *state.ChatPane) bool {
-	if cp == nil {
-		return false
-	}
-	return strings.TrimSpace(cp.Composer.Input) != "" || (cp.Composer.PendingDraftSet && strings.TrimSpace(cp.Composer.PendingDraft) != "")
-}
-
-func appendDraftToPane(cp *state.ChatPane, text string) {
-	merged := text
-	if c := strings.TrimSpace(cp.Composer.Input); c != "" {
-		merged = c + "\n\n" + text
-	}
-	cp.Composer.Input = merged
-	cp.Composer.PendingDraft = merged
-	cp.Composer.PendingDraftSet = true
-	cp.Composer.PendingFocusEnd = true
-	cp.Composer.PendingFocus = true
-}
-
 func (p *Plugin) hasExistingDraftOnUI(sid string) bool {
-	a := p.app
-	if a == nil {
-		return false
-	}
-	if sid != "" {
-		if sw := a.Panels.SessionWindows[sid]; sw != nil && paneHasDraft(sw.Pane) {
-			return true
-		}
-		for _, cp := range []*state.ChatPane{a.Composer.Panes.Primary, a.Composer.Panes.Secondary} {
-			if cp != nil && cp.SessionID == sid && paneHasDraft(cp) {
-				return true
-			}
-		}
-		if sid != a.CurrentID {
-			d, ok := a.Drafts[sid]
-			return ok && strings.TrimSpace(d.Text) != ""
-		}
-	}
-	return strings.TrimSpace(a.Composer.Input) != "" || (a.Composer.PendingDraftSet && strings.TrimSpace(a.Composer.PendingDraft) != "")
+	return p.app != nil && p.app.SnapshotSessionDraft(sid).HasContent()
 }
 
 func (p *Plugin) applyDraftOnUI(sid, text string) {
-	a := p.app
-	if a == nil {
+	if p.app == nil {
 		return
 	}
 	if p.shellHost.ApplyComposerDraft != nil {
 		p.shellHost.ApplyComposerDraft(sid, text, true, nil)
 		return
 	}
-	if sid != "" {
-		if sw := a.Panels.SessionWindows[sid]; sw != nil && sw.Pane != nil {
-			appendDraftToPane(sw.Pane, text)
-			return
-		}
-		for _, cp := range []*state.ChatPane{a.Composer.Panes.Primary, a.Composer.Panes.Secondary} {
-			if cp != nil && cp.SessionID == sid && sid != a.CurrentID {
-				appendDraftToPane(cp, text)
-				return
-			}
-		}
-		if sid != a.CurrentID {
-			if a.Drafts == nil {
-				a.Drafts = map[string]state.SessionDraft{}
-			}
-			d := a.Drafts[sid]
-			if c := strings.TrimSpace(d.Text); c != "" {
-				d.Text = c + "\n\n" + text
-			} else {
-				d.Text = text
-			}
-			a.Drafts[sid] = d
-			return
-		}
+	draft := p.app.SnapshotSessionDraft(sid)
+	if current := strings.TrimSpace(draft.Text); current != "" {
+		text = current + "\n\n" + text
 	}
-	merged := text
-	if c := strings.TrimSpace(a.Composer.Input); c != "" {
-		merged = c + "\n\n" + text
-	}
-	a.Composer.Input, a.Composer.PendingDraft = merged, merged
-	a.Composer.PendingDraftSet, a.Composer.PendingFocusEnd, a.Composer.PendingFocus = true, true, true
+	draft.Text = text
+	p.app.UpdateSessionDraft(sid, draft)
 }

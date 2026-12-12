@@ -54,7 +54,6 @@ func newSplitTestHarness(t *testing.T) *splitTestHarness {
 			"s2": {Id: "s2"},
 			"s3": {Id: "s3"},
 		},
-		Drafts: map[string]state.SessionDraft{},
 		Panels: state.PanelHostState{
 			SessionPanels: map[string]*state.SessionPanelState{},
 		},

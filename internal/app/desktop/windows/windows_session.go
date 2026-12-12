@@ -122,8 +122,8 @@ func (a *view) openSessionWindow(sessionID string) {
 		return
 	}
 	a.host.ShowSession(sessionID)
-	if sessionID == a.CurrentID {
-		a.host.SaveCurrentDraft()
+	if target := a.MainDraftPane(sessionID); target != nil {
+		a.SavePaneDraft(target)
 	}
 	sw := &state.SessionPopoutWindow{
 		SessionID: sessionID,
@@ -131,15 +131,7 @@ func (a *view) openSessionWindow(sessionID string) {
 	}
 	cp := sw.EnsurePane()
 	cp.Composer.PendingFocus = true
-	if d, ok := a.Drafts[sessionID]; ok {
-		cp.Composer.Input = d.Text
-		cp.Composer.Attachments = append([]state.PendingAttachment(nil), d.Attachments...)
-		cp.Composer.Quotes = append([]state.DraftQuote(nil), d.Quotes...)
-	} else if e := a.Composer.SessionUIStore[sessionID]; e != nil {
-		cp.Composer.Input = e.Draft.Text
-		cp.Composer.Attachments = append([]state.PendingAttachment(nil), e.Draft.Attachments...)
-		cp.Composer.Quotes = append([]state.DraftQuote(nil), e.Draft.Quotes...)
-	}
+	a.RestorePaneDraft(cp)
 
 	opts := mygo.WindowOptions{
 		Title:          a.host.SessionTitleByID(sessionID) + " — Plume",
@@ -307,7 +299,7 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 					return
 				}
 				sid := sw.SessionID
-				a.Settings.SettingsOpen = false
+				a.CloseSettings()
 				a.Overlays.CmdK.Open = false
 				a.CloseTransientPopovers()
 				a.closeSessionWindow(sid)

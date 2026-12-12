@@ -300,6 +300,13 @@ func (a *view) publishSessionLifecycleEvent(kind stateplugins.SessionEventKind, 
 }
 
 func (a *view) notifySessionArchivedOrDeleted(id string, deleted, wasArchived bool) {
+	a.setSessionActivity(id, state.ActivityNone)
+	if menu := a.SessionList.Menu; menu != nil && menu.SessionID == id {
+		a.CloseSessionMenu()
+	}
+	if revert := a.Overlays.Confirms.Revert; revert != nil && revert.SessionID == id {
+		a.Overlays.Confirms.Revert = nil
+	}
 	if a.host.OnSessionArchivedOrDeleted != nil {
 		a.host.OnSessionArchivedOrDeleted(id, deleted, wasArchived)
 		return
@@ -319,6 +326,7 @@ func (a *view) notifySessionUnarchivedIfUnwired(id string) {
 func (a *view) clearActivePaneIfMatch(id string) {
 	if ap := a.Composer.Panes.Active(); ap != nil && ap.SessionID == id {
 		ap.SessionID = ""
+		ap.BumpSessionEpoch()
 	}
 }
 

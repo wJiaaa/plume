@@ -106,7 +106,6 @@ func newUITestHarness(t *testing.T) *uiTestHarness {
 				},
 			},
 		},
-		Drafts: map[string]state.SessionDraft{},
 		RT: func() *state.Runtime {
 			rt := state.NewRuntime(state.RuntimeOptions{DataDir: t.TempDir()})
 			rt.Ext.Plugins = reg

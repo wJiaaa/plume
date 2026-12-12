@@ -304,11 +304,11 @@ func (a *view) openToastTroubleshootDraft(t ui.Toast) {
 	draft := "请帮我排查以下错误：\n\n" + summary
 	if proj := a.CurrentProject(); proj != nil && proj.ID != "" {
 		if a.Prefs.SelectedProjectID != proj.ID {
-			a.Prefs.SelectedProjectID = proj.ID
+			a.SelectDraftProject(proj.ID)
 			a.SavePreferences()
 		}
 	}
-	a.Settings.SettingsOpen = false
+	a.CloseSettings()
 	a.Overlays.CmdK.Open = false
 	a.CloseTransientPopovers()
 	a.LeavePluginRailPage()
@@ -316,21 +316,15 @@ func (a *view) openToastTroubleshootDraft(t ui.Toast) {
 	if a.host.OpenSession != nil {
 		a.host.OpenSession("")
 	} else {
-		a.CurrentID = ""
+		a.ActivePane().SessionID = ""
+		a.CommitActiveSession("")
 	}
-	a.Composer.Input = draft
-	if a.Drafts == nil {
-		a.Drafts = map[string]state.SessionDraft{}
-	}
-	a.Drafts[""] = state.SessionDraft{Text: draft}
-	a.SessionUIEntryFor("").Draft = state.SessionDraft{Text: draft}
-	if a.Composer.Panes.IsSplit() {
-		if ap := a.Composer.Panes.Active(); ap != nil {
-			ap.Composer.Input = draft
-		}
-	}
-	if a.Composer.InputHandle.Valid() {
-		a.Composer.InputHandle.Focus()
+	active := a.ActivePane()
+	composer := active.EnsureComposer()
+	composer.Input = draft
+	a.SavePaneDraft(active)
+	if composer.InputHandle.Valid() {
+		composer.InputHandle.Focus()
 	}
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings, kit.DomainComposer, kit.DomainLayout)
 	if a.Host.FocusMainWindow != nil {

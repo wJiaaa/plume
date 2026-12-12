@@ -47,8 +47,8 @@ func (a *view) dispatchAttachToPane(target *state.ChatPane, paths []string) {
 	if target != nil && !target.IsChild() && !target.IsPopout() {
 		a.Overlays.Confirms.TargetPaneID = target.ID
 		a.Overlays.Confirms.TargetSessionID = target.SessionID
-		if a.Composer.Panes.PaneByID(target.ID) != nil {
-			a.Composer.Panes.SetActive(target.ID)
+		if a.host.FocusPane != nil {
+			a.host.FocusPane(target)
 		}
 		a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 	}

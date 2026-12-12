@@ -26,6 +26,7 @@ import (
 
 // Host 定义 Git 面板与环境卡片提交弹窗所需的最小跨大域回调契约。
 type Host struct {
+	AppendComposerPrompt        func(prompt string)
 	CreateAndSwitchGitBranch    func(cwd, target string)
 	CreateTurnModel             func(model state.ComposerModel) agent.Model
 	LoadBranchesFor             func(cwd string)

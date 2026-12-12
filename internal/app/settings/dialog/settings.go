@@ -96,15 +96,7 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 		})
 	}
 
-	closeSettings := func() {
-		if !a.Settings.SettingsOpen {
-			return
-		}
-		a.Overlays.ModelMenu.Open = false
-		a.Settings.SettingsOpen = false
-		a.SyncSettingsSignals()
-		a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
-	}
+	closeSettings := a.CloseSettings
 
 	ui.Overlay(func() {
 		backdrop := ui.Box().Key("settings-backdrop").Style(
@@ -202,9 +194,7 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 						if !canRunNavShortcut() {
 							return
 						}
-						a.Settings.SettingsOpen = false
-						a.SyncSettingsSignals()
-						a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+						a.CloseSettings()
 						if a.host.ToggleCmdK != nil {
 							a.host.ToggleCmdK()
 						}
@@ -213,7 +203,7 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 						if !canRunNavShortcut() {
 							return
 						}
-						a.Settings.SettingsOpen = false
+						a.CloseSettings()
 						a.Overlays.CmdK.Open = false
 						a.CloseTransientPopovers()
 						a.SyncSettingsSignals()

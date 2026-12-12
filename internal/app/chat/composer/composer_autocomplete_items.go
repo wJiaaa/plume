@@ -349,23 +349,7 @@ func (a *view) clearComposerTextOnly(setText func(string)) {
 	}
 	pc.draft.Input, pc.ac.Open, pc.ac.Items, pc.ac.SlashWasActive = "", false, nil, false
 	*pc.histCursor, pc.draft.InputHistoryBackup = -1, ""
-	draftKey := a.CurrentID
-	if draftKey == "" {
-		draftKey = "blank:" + a.Prefs.SelectedProjectID
-	}
-	if len(pc.draft.Attachments) > 0 || len(pc.draft.Quotes) > 0 {
-		if a.Drafts == nil {
-			a.Drafts = map[string]state.SessionDraft{}
-		}
-		draft := state.SessionDraft{Attachments: append([]state.PendingAttachment(nil), pc.draft.Attachments...), Quotes: append([]state.DraftQuote(nil), pc.draft.Quotes...)}
-		a.Drafts[draftKey] = draft
-		a.SessionUIEntryFor(draftKey).Draft = draft
-	} else {
-		delete(a.Drafts, draftKey)
-		if entry := a.Composer.SessionUIStore[draftKey]; entry != nil {
-			entry.Draft = state.SessionDraft{}
-		}
-	}
+	a.SavePaneDraft(pc.cp)
 	if a.CurrentID != "" && a.host.PushDraftToSessionWindow != nil {
 		a.host.PushDraftToSessionWindow(a.CurrentID, "")
 	}

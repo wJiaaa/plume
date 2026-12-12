@@ -42,36 +42,10 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 			{ID: "s-a", Title: "会话 A", MessageCount: 1, UpdatedAt: now.Add(-5 * time.Minute).UnixMilli()},
 			{ID: "s-b", Title: "会话 B", MessageCount: 1, UpdatedAt: now.Add(-2 * time.Hour).UnixMilli()},
 		},
-		Drafts: map[string]state.SessionDraft{
-			"s-a": {Text: "当前会话已恢复草稿"},
-		},
-		Composer: state.ComposerUIState{
-			SessionUIStore: map[string]*state.SessionUIEntry{},
-		},
 		SessionList: sidebarsess.NewSessionListState(),
 	}
+	a.SaveSessionDraft("s-a", state.SessionDraft{Text: "当前会话已恢复草稿"})
 	a.Composer.Input = "当前会话已恢复草稿"
-
-	saveDraft := func() {
-		if a.Composer.Input == "" && len(a.Composer.Attachments) == 0 && len(a.Composer.Quotes) == 0 {
-			delete(a.Drafts, a.CurrentID)
-			return
-		}
-		a.Drafts[a.CurrentID] = state.SessionDraft{
-			Text:        a.Composer.Input,
-			Attachments: append([]state.PendingAttachment(nil), a.Composer.Attachments...),
-			Quotes:      append([]state.DraftQuote(nil), a.Composer.Quotes...),
-		}
-	}
-	restoreDraft := func(sid string) {
-		if d, ok := a.Drafts[sid]; ok {
-			a.Composer.Input = d.Text
-			a.Composer.Attachments = append([]state.PendingAttachment(nil), d.Attachments...)
-			a.Composer.Quotes = append([]state.DraftQuote(nil), d.Quotes...)
-			return
-		}
-		a.Composer.Input, a.Composer.Attachments, a.Composer.Quotes = "", nil, nil
-	}
 
 	h := &Host{
 		Sessions: &sidebarsess.Host{
@@ -83,9 +57,9 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 			if a.CurrentID == sid {
 				return
 			}
-			saveDraft()
-			a.CurrentID = sid
-			restoreDraft(sid)
+			a.SavePaneDraft(a.ActivePane())
+			a.CommitActiveSession(sid)
+			a.RestorePaneDraft(a.ActivePane())
 		},
 	}
 
@@ -109,7 +83,7 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 	ageA := kit.SessionAgeFor(m, now.Add(-5*time.Minute), now)
 	ageB := kit.SessionAgeFor(m, now.Add(-2*time.Hour), now)
 
-	// 1. 当前选中会话 A 即使 Drafts 中存有草稿也不展示草稿图标，并保留相对时间。
+	// 1. 当前选中会话 A 即使存有草稿也不展示草稿图标，并保留相对时间。
 	if _, ok := tester.Find(draftLabel); ok {
 		t.Fatal("仅当前选中会话持有草稿时，侧栏不应渲染草稿图标")
 	}
@@ -118,7 +92,7 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 	}
 
 	// 2. 仅空白字符草稿不展示图标，保留相对时间。
-	a.Drafts["s-b"] = state.SessionDraft{Text: "  \t\n "}
+	a.SaveSessionDraft("s-b", state.SessionDraft{Text: "  \t\n "})
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
 	tester.Frame()
 	if _, ok := tester.Find(draftLabel); ok {
@@ -137,7 +111,7 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 		{"引用草稿", state.SessionDraft{Quotes: []state.DraftQuote{{Id: "q-1", Text: "引用片段"}}}},
 		{"文本草稿", state.SessionDraft{Text: "未发送文本"}},
 	} {
-		a.Drafts["s-b"] = tc.draft
+		a.SaveSessionDraft("s-b", tc.draft)
 		a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
 		tester.Frame()
 		assertDraftInRowRight(t, tester, draftLabel, "会话 B")
@@ -190,7 +164,7 @@ func TestSidebarDraftIndicatorRenderHoverSwitchAndClear(t *testing.T) {
 	}
 
 	// 6. 清空会话 A 草稿后，草稿图标消失并恢复相对时间。
-	delete(a.Drafts, "s-a")
+	a.SaveSessionDraft("s-a", state.SessionDraft{})
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
 	tester.Frame()
 	if _, ok := tester.Find(draftLabel); ok {

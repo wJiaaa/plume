@@ -12,16 +12,10 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/chat/modelmenu"
-	chatrun "plume/internal/app/chat/running"
-	chattools "plume/internal/app/chat/tools"
-	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
-	"plume/internal/app/state/kit/pane"
-	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/nativeui"
@@ -29,77 +23,6 @@ import (
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
-
-// ChromeHost 封装输入框嵌入的子域宿主、顶底栏扩展槽与设置入口回调（10 字段）。
-type ChromeHost struct {
-	ModelMenu                   *modelmenu.Host
-	Running                     *chatrun.Host
-	Tools                       *chattools.Host
-	Cards                       *cards.Host
-	BuildSetupStatusBar         func()
-	BuildComposerExtWidgets     func()
-	BuildComposerWorkspaceBar   func()
-	EffectivePermissionLabelFor func(m locales.Messages, cwd string) string
-	OpenCommandsSettings        func()
-	SelectSettingsProvider      func(id string)
-}
-
-// MediaHost 封装输入框附件、剪贴板贴图、引文移除与补全数据源回调（8 字段）。
-type MediaHost struct {
-	AddAttachmentsFromDialog func(cp *pane.ChatPane)
-	TryPasteClipboardImage   func(cp *pane.ChatPane) bool
-	RemoveQuote              func(id string)
-	MediaThumbBitmapState    func(path string, maxSide int) (*ui.Bitmap, bool)
-	OpenFilePreview          func(path string)
-	CopyImageToClipboard     func(path string) error
-	CurrentScopeRoots        func() []string
-	EngineSlashCommands      func(agentID, cwd string) []commands.Entry
-}
-
-// SessionSyncHost 封装输入框跨窗口草稿同步、会话跳转、计划模式与快捷键转发回调（8 字段）。
-type SessionSyncHost struct {
-	NotifyPopoutWindows      func()
-	ShowSession              func(id string)
-	OpenSession              func(id string)
-	DisposeSessionView       func(v *state.SessionView)
-	SyncSessionWindowDraft   func(sessionID string)
-	PushDraftToSessionWindow func(sessionID, text string)
-	TogglePlanMode           func(cp *pane.ChatPane)
-	HandleGlobalKey          func(mods ui.Modifiers, key ui.Key) bool
-}
-
-// TurnQueueHost 封装输入框消息提交、停机控制与待发队列重排操作回调（10 字段）。
-type TurnQueueHost struct {
-	SubmitComposer                func(raw string, later bool, setText func(string))
-	SubmitPopoutComposer          func(sessionID, raw string, later bool, setText func(string))
-	SendMessageToViewWithDelivery func(
-		v *state.SessionView, allowCreate bool, raw string,
-		atts []state.PendingAttachment, qs []state.DraftQuote,
-		deliver commands.Delivery, later bool,
-	)
-	StopCurrent             func()
-	StopSession             func(sessionID string)
-	MoveQueueItem           func(v *state.SessionView, itemID string, delta int)
-	PromoteQueueItemToSteer func(v *state.SessionView, itemID string)
-	SendQueueItemNow        func(v *state.SessionView, itemID string)
-	RemoveQueueItem         func(v *state.SessionView, itemID string)
-	EditQueueItem           func(v *state.SessionView, itemID string)
-}
-
-// Host 组合 composer 包所需的四个正交跨业务域子契约，取代隐式 state.Bus 访问。
-type Host struct {
-	ChromeHost
-	MediaHost
-	SessionSyncHost
-	TurnQueueHost
-}
-
-func (h *Host) orEmpty() *Host {
-	if h == nil {
-		return &Host{}
-	}
-	return h
-}
 
 type queueRowSnap struct {
 	exists, steered, sortable, running bool

@@ -50,7 +50,7 @@ func (t *Controller) SubmitComposer(raw string, later bool, setText func(string)
 	view := a.CurrentView()
 	loading := view != nil && view.Loading
 	_, hasModel := a.ActiveModel()
-	draft, _ := t.Sessions.ActiveDraftStorage()
+	draft := &a.ActivePane().EnsureComposer().ComposerDraftState
 	if loading || !hasModel || a.RT == nil || a.RT.Agent == nil || draft.HasLoadingAttachments() || (trimmed == "" && len(draft.Attachments) == 0 && len(draft.Quotes) == 0) {
 		return
 	}
@@ -102,11 +102,12 @@ func (t *Controller) SendFromComposerCore(text string, later bool, setText func(
 		t.ExecuteBuiltinCompact(note, setText)
 		return
 	}
-	ac := t.Sessions.ActiveAc()
+	composer := a.ActivePane().EnsureComposer()
+	ac := &composer.Ac
 	if ac.Expanding {
 		return
 	}
-	draft, _ := t.Sessions.ActiveDraftStorage()
+	draft := &composer.ComposerDraftState
 	if draft.HasLoadingAttachments() {
 		return
 	}

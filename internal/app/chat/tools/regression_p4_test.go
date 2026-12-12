@@ -58,13 +58,18 @@ func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 		},
 	}
 
-	// 外层兜底哨兵：若 ask_user 未通过 ui.Show 卸载 ui.Shortcut，则会拦截 Key1 导致哨兵收不到事件（同时在真实 IME 中截断输入）。
+	// 外层哨兵：
+	// - MyGo v1.0.0-beta.11（#3263）起，FocusTakesText() 时所有无修饰字母/数字 ui.Shortcut 会自动让路给输入框，
+	//   因此输入态按 Key1 既不应被 ask_user 消费、也不应触发外层 sentinelKey1；
+	// - 用同组 ui.Show(canConsumeMemo) 内的非输入键 KeyEscape 验证 ask_user 确实在输入框获焦时整组卸载了快捷键。
 	sentinelKey1 := 0
+	sentinelEsc := 0
 	extVal := ui.NewSignal("")
 	var neutralBtn ui.Element
 	tt := ui.NewTester(func() {
 		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 		ui.Shortcut(0, ui.Key1, func() { sentinelKey1++ })
+		ui.Shortcut(0, ui.KeyEscape, func() { sentinelEsc++ })
 		theme.With(p, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 				neutralBtn = ui.ButtonBase().Key("neutral-btn").Label("空白区域").Style(s.Width(80), s.Height(24)).Children(func() {
@@ -77,7 +82,7 @@ func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 	}, 640, 480)
 	defer tt.Close()
 
-	// 1. 聚焦提问卡自带的自定义输入框：按 Key1 必须卸载快捷键不截断 IME，且应能正常输入数字 123。
+	// 1. 聚焦提问卡自带的自定义输入框：按 Key1 必须让路给输入框（不截断 IME），且应能正常输入数字 123。
 	if err := tt.Click("其他"); err != nil {
 		t.Fatalf("点击 ask_user 自定义行失败: %v", err)
 	}
@@ -86,32 +91,36 @@ func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 		t.Fatalf("点击「其他」后自定义输入框应处于文本输入激活态")
 	}
 	tt.Key(0, ui.Key1)
-	if sentinelKey1 != 1 {
-		t.Fatalf("聚焦自定义输入框时 ask_user 应卸载 Key1 快捷键（不应拦截按键），实际 sentinelKey1=%d", sentinelKey1)
+	if sentinelKey1 != 0 || resolvedCount != 0 {
+		t.Fatalf("聚焦自定义输入框时 Key1 应让路给输入框而不触发窗口快捷键，sentinelKey1=%d resolvedCount=%d", sentinelKey1, resolvedCount)
 	}
 	tt.Type("123")
 	if got := tt.TextInputState().Text; got != "123" {
 		t.Fatalf("自定义输入框应正常写入数字 123，实际 TextInputState.Text=%q", got)
 	}
 
-	// 2. 聚焦同窗格主输入框：按 Key1 同样必须卸载快捷键不拦截，且可正常写入数字 9。
+	// 2. 聚焦同窗格主输入框：按 Key1 让路给输入框，按 KeyEscape 穿透到外层哨兵以验证 ask_user 已整组卸载快捷键，且可正常写入数字 9。
 	if err := tt.Focus("主输入框"); err != nil {
 		t.Fatalf("聚焦主输入框失败: %v", err)
 	}
 	tt.Key(0, ui.Key1)
-	if sentinelKey1 != 2 {
-		t.Fatalf("聚焦主输入框时 ask_user 应卸载 Key1 快捷键，实际 sentinelKey1=%d", sentinelKey1)
+	if sentinelKey1 != 0 {
+		t.Fatalf("聚焦主输入框时 Key1 应让路给输入框而不触发窗口快捷键，实际 sentinelKey1=%d", sentinelKey1)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if sentinelEsc != 1 || resolvedCount != 0 {
+		t.Fatalf("聚焦主输入框时 ask_user 应整组卸载快捷键（KeyEscape 应穿透到外层哨兵且不关闭提问卡），sentinelEsc=%d resolvedCount=%d", sentinelEsc, resolvedCount)
 	}
 	tt.Type("9")
 	if got := extVal.Peek(); got != "9" {
 		t.Fatalf("主输入框应收到输入 9，实际=%q", got)
 	}
 
-	// 3. 将焦点移回非输入控件后：按 Key1 应由 ask_user 消费选中选项 1，按 Enter 提交。
+	// 3. 将焦点移回非输入控件后：按 Key1 应由 ask_user 消费选中选项 1（不穿透到外层哨兵），按 Enter 提交。
 	neutralBtn.Focus()
 	tt.Frame()
 	tt.Key(0, ui.Key1)
-	if sentinelKey1 != 2 {
+	if sentinelKey1 != 0 {
 		t.Fatalf("非输入态按 Key1 应由 ask_user 消费，不应穿透到外层哨兵，实际 sentinelKey1=%d", sentinelKey1)
 	}
 	tt.Key(0, ui.KeyEnter)

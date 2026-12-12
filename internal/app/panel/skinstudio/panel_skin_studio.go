@@ -34,7 +34,7 @@ func (a *view) openSkinStudio() {
 	a.ClosePanelAddMenu()
 	a.SkinStudio.DismissQuickPopover()
 	a.Overlays.CmdK.Open = false
-	a.Settings.SettingsOpen = false
+	a.CloseSettings()
 	a.SkinStudio.DialogOpen = true
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
 }

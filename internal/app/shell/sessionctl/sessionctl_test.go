@@ -1,9 +1,13 @@
 package sessionctl
 
 import (
+	"errors"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
+
+	"plume/internal/app/desktop/media"
 	"plume/internal/app/state"
 	"plume/internal/core/session"
 )
@@ -12,11 +16,7 @@ func TestDraftIsolationBySessionAndProject(t *testing.T) {
 	rt := state.NewRuntime(state.RuntimeOptions{})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
-		RT:     rt,
-		Drafts: map[string]state.SessionDraft{},
-		Composer: state.ComposerUIState{
-			SessionUIStore: map[string]*state.SessionUIEntry{},
-		},
+		RT: rt,
 	}
 	a.Composer.InitDefaults()
 	ctrl := New(a)
@@ -26,7 +26,7 @@ func TestDraftIsolationBySessionAndProject(t *testing.T) {
 	ctrl.SaveCurrentDraft()
 
 	a.Prefs.SelectedProjectID = "proj-b"
-	ctrl.RestoreDraft("")
+	ctrl.RestoreDraft()
 	if a.Composer.Input != "" {
 		t.Fatalf("切到项目 B 空白页不应串读项目 A 草稿，got=%q", a.Composer.Input)
 	}
@@ -34,9 +34,80 @@ func TestDraftIsolationBySessionAndProject(t *testing.T) {
 	ctrl.SaveCurrentDraft()
 
 	a.Prefs.SelectedProjectID = "proj-a"
-	ctrl.RestoreDraft("")
+	ctrl.RestoreDraft()
 	if a.Composer.Input != "项目 A 草稿" {
 		t.Fatalf("切回项目 A 应恢复原草稿，got=%q", a.Composer.Input)
+	}
+}
+
+func TestApplyComposerDraftAppendsToSameSourceAsSnapshot(t *testing.T) {
+	app := &state.App{CurrentID: "shared"}
+	app.Composer.Input = "正在编辑"
+	app.Composer.Quotes = []state.DraftQuote{{Id: "quote"}}
+	window := &state.SessionPopoutWindow{SessionID: "shared"}
+	app.Panels.SessionWindows = map[string]*state.SessionPopoutWindow{"shared": window}
+	popout := window.EnsurePane().EnsureComposer()
+	popout.Input = "旧副本"
+	before := app.SnapshotSessionDraft("shared")
+	New(app).ApplyComposerDraft("", "追加", true, nil)
+	want := before.Text + "\n追加"
+	if app.Composer.Input != want || popout.Input != want || app.SavedSessionDraft("shared").Text != want {
+		t.Fatal("追加必须基于读取草稿的同一来源，且同步到两个窗口和快照")
+	}
+	if !state.DraftQuotesEqual(popout.Quotes, before.Quotes) || popout.PendingFocus || app.Composer.PendingFocus {
+		t.Fatal("追加不得丢失引用或抢焦点")
+	}
+}
+
+func TestFileDialogStaysWithOriginalProject(t *testing.T) {
+	callbacks := make(chan func(), 1)
+	runtime := state.NewRuntime(state.RuntimeOptions{Dispatch: func(callback func()) { callbacks <- callback }})
+	t.Cleanup(func() { runtime.Close(time.Second, nil, nil) })
+	app := &state.App{RT: runtime}
+	folder := t.TempDir()
+	app.Host.OpenFileDialog = func(mygo.OpenDialogOptions) ([]string, error) { return []string{folder}, nil }
+	app.SelectDraftProject("source")
+	target := app.DraftTarget("")
+	New(app).AddAttachmentsFromDialog()
+	app.SelectDraftProject("other")
+	select {
+	case apply := <-callbacks:
+		apply()
+	case <-time.After(3 * time.Second):
+		t.Fatal("未收到选择附件的回调")
+	}
+	draft := app.SavedDraft(target)
+	if len(draft.Attachments) != 1 || draft.Attachments[0].SourcePath != folder || len(app.Composer.Attachments) != 0 || app.Composer.PendingFocus {
+		t.Fatal("文件选择回调不得把附件或焦点交给后来打开的项目")
+	}
+}
+
+func TestAsyncImageFollowsProjectDraft(t *testing.T) {
+	app := &state.App{}
+	controller := New(app)
+	app.SelectDraftProject("source")
+	source := app.ActivePane()
+	target := app.DraftTarget("")
+	source.Composer.Attachments = []state.PendingAttachment{{Id: "first", Loading: true}, {Id: "second", Loading: true}}
+	app.SelectDraftProject("other")
+	app.Composer.Input = "另一个项目"
+	controller.finishAsyncImageAttachment(source, target, media.AsyncImageResult{AttachmentID: "first", MediaPath: "image.png"})
+	if app.Composer.Input != "另一个项目" || len(app.Composer.Attachments) != 0 {
+		t.Fatal("后台完成的附件不得改写当前项目")
+	}
+	app.SelectDraftProject("source")
+	if len(app.Composer.Attachments) != 2 || app.Composer.Attachments[0].Loading || app.Composer.Attachments[0].MediaPath != "image.png" {
+		t.Fatal("切回原项目应恢复加载成功的附件")
+	}
+	controller.finishAsyncImageAttachment(source, target, media.AsyncImageResult{AttachmentID: "second", Err: errors.New("decode failed")})
+	if len(app.Composer.Attachments) != 1 || len(app.SavedSessionDraft("").Attachments) != 1 {
+		t.Fatal("加载失败只应移除对应占位，并同步快照")
+	}
+	app.Composer.Attachments = nil
+	controller.SaveCurrentDraft()
+	controller.finishAsyncImageAttachment(source, target, media.AsyncImageResult{AttachmentID: "second", MediaPath: "late.png"})
+	if app.SavedSessionDraft("").HasContent() || len(app.Composer.Attachments) != 0 {
+		t.Fatal("迟到回调不得重新创建已清空的草稿")
 	}
 }
 
@@ -182,10 +253,6 @@ func TestOpenSessionDraftIndicatorLifecycle(t *testing.T) {
 		Views: map[string]*state.SessionView{
 			"s-1": {Id: "s-1"},
 			"s-2": {Id: "s-2"},
-		},
-		Drafts: map[string]state.SessionDraft{},
-		Composer: state.ComposerUIState{
-			SessionUIStore: map[string]*state.SessionUIEntry{},
 		},
 	}
 	a.Composer.InitDefaults()

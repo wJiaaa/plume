@@ -13,7 +13,7 @@ import (
 )
 
 func (a *view) requestPurgeSessionsOlderThan(days int) {
-	if (a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil) || a.Settings.StoragePurgeBusy || days <= 0 {
+	if !a.canPurgeSessions() || a.Settings.StoragePurgeBusy || days <= 0 {
 		return
 	}
 	a.Overlays.Confirms.StoragePurge = &state.StoragePurgeConfirmState{Days: days}
@@ -21,7 +21,7 @@ func (a *view) requestPurgeSessionsOlderThan(days int) {
 }
 
 func (a *view) requestPurgeSessionsInDateRange() {
-	if (a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil) || a.Settings.StorageRangeBusy {
+	if !a.canPurgeSessions() || a.Settings.StorageRangeBusy {
 		return
 	}
 	if _, _, ok := form.ParseDateRange(a.Settings.StorageDateStart, a.Settings.StorageDateEnd); !ok {
@@ -38,18 +38,18 @@ func (a *view) requestPurgeSessionsInDateRange() {
 }
 
 func (a *view) confirmBatchDeleteArchivedSessions(ids []string) {
-	if len(ids) == 0 {
+	if len(ids) == 0 || a.host.CleanupDeletedSessions == nil {
 		return
 	}
 	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
-		a.cleanupDeletedSessions(ids)
+		a.host.CleanupDeletedSessions(ids)
 		clear(a.Settings.ArchivedSelected)
 		a.Settings.ArchivedSelectMode = false
 		return
 	}
 	store, update := a.RT.Data.Store, a.RT.DispatchFn()
 	copied := append([]string(nil), ids...)
-	a.cleanupDeletedSessions(copied)
+	a.host.CleanupDeletedSessions(copied)
 	clear(a.Settings.ArchivedSelected)
 	a.Settings.ArchivedSelectMode = false
 	go func() {

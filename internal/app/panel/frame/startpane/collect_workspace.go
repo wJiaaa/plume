@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/ui/tokens/icons"
@@ -90,7 +91,7 @@ func collectArtifactsSection(cwd, scratchRoot string, plug state.StartPanePlugin
 	}
 }
 
-func collectLinksSection(a *state.App, sid, cwd string, browserLinks []state.StartPaneLinkItem, msgLinks []string, cb CollectCallbacks) SectionSnapshot {
+func collectLinksSection(shiftHeld func() bool, sid, cwd string, browserLinks []state.StartPaneLinkItem, msgLinks []string, cb CollectCallbacks) SectionSnapshot {
 	seen := map[string]struct{}{}
 	var items []SectionItem
 	addLink := func(title, rawURL string) {
@@ -112,7 +113,7 @@ func collectLinksSection(a *state.App, sid, cwd string, browserLinks []state.Sta
 			SearchText: title + " " + target,
 			Icon:       icons.Globe,
 			OnClick: func() {
-				shift := a != nil && a.Overlays.ShiftHeld
+				shift := shiftHeld()
 				if cb.OpenURL != nil {
 					_ = cb.OpenURL(target, sid, shift)
 					return
@@ -136,7 +137,10 @@ func collectLinksSection(a *state.App, sid, cwd string, browserLinks []state.Sta
 	}
 }
 
-func collectModifiedFilesSection(a *state.App, sid, cwd, scratchRoot string, editedPaths []string, cb CollectCallbacks) SectionSnapshot {
+func collectModifiedFilesSection(
+	delivery *workflow.DeliveryCache, workspace *state.WorkspaceUIState,
+	sid, cwd, scratchRoot string, editedPaths []string, cb CollectCallbacks,
+) SectionSnapshot {
 	seen := map[string]struct{}{}
 	var items []SectionItem
 	addMod := func(absPath, tag string, tone ItemTone) {
@@ -151,8 +155,8 @@ func collectModifiedFilesSection(a *state.App, sid, cwd, scratchRoot string, edi
 		items = append(items, BuildFileItemWithScratch("mod", abs, cwd, scratchRoot, tag, tone, cb.OpenFilePreview))
 	}
 
-	if a != nil && a.AgentRuntime.Workflow.Delivery != nil && sid != "" {
-		for _, ent := range a.AgentRuntime.Workflow.Delivery.Entries {
+	if delivery != nil && sid != "" {
+		for _, ent := range delivery.Entries {
 			if ent == nil || ent.SessionID != sid {
 				continue
 			}
@@ -173,14 +177,14 @@ func collectModifiedFilesSection(a *state.App, sid, cwd, scratchRoot string, edi
 	}
 
 	var gitChanges []gitutil.FileChange
-	if a != nil && cwd != "" {
-		if a.Workspace.WorkspaceCache != nil {
-			if ent := a.Workspace.WorkspaceCache[cwd]; ent != nil && ent.GitStatus.IsRepo {
+	if cwd != "" {
+		if workspace.WorkspaceCache != nil {
+			if ent := workspace.WorkspaceCache[cwd]; ent != nil && ent.GitStatus.IsRepo {
 				gitChanges = ent.GitStatus.Changes
 			}
 		}
-		if len(gitChanges) == 0 && a.Workspace.GitStatus != nil && a.Workspace.GitStatus.IsRepo && a.Workspace.GitStatusPath == cwd {
-			gitChanges = a.Workspace.GitStatus.Changes
+		if len(gitChanges) == 0 && workspace.GitStatus != nil && workspace.GitStatus.IsRepo && workspace.GitStatusPath == cwd {
+			gitChanges = workspace.GitStatus.Changes
 		}
 	}
 	for _, ch := range gitChanges {
@@ -267,18 +271,15 @@ func collectUploadsSection(cwd, scratchRoot string, images []llm.Content, files 
 	}
 }
 
-func collectSkillsUsedSection(a *state.App, skillNames []string, cb CollectCallbacks) SectionSnapshot {
+func collectSkillsUsedSection(skills []state.LocalSkill, skillNames []string, cb CollectCallbacks) SectionSnapshot {
 	if len(skillNames) == 0 {
 		return SectionSnapshot{ID: SectionSkillsUsed}
 	}
-	metaByName := map[string]state.LocalSkill{}
-	if a != nil {
-		metaByName = make(map[string]state.LocalSkill, len(a.Composer.Ac.Skills))
-		for _, sk := range a.Composer.Ac.Skills {
-			key := strings.ToLower(strings.TrimSpace(sk.Name))
-			if key != "" {
-				metaByName[key] = sk
-			}
+	metaByName := make(map[string]state.LocalSkill, len(skills))
+	for _, skill := range skills {
+		key := strings.ToLower(strings.TrimSpace(skill.Name))
+		if key != "" {
+			metaByName[key] = skill
 		}
 	}
 	items := make([]SectionItem, 0, len(skillNames))

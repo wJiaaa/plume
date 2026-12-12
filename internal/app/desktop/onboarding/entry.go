@@ -27,9 +27,11 @@ func (h *Host) orEmpty() *Host {
 }
 
 type view struct {
-	*state.App
-	host *Host
-	st   *State
+	reduceMotion func() bool
+	complete     func()
+	close        func()
+	host         *Host
+	st           *State
 }
 
 // ShouldAutoShow 判定桌面进程启动时是否应自动展示液态玻璃开始页。
@@ -59,7 +61,7 @@ func Open(a *state.App, st *State, now time.Time) {
 		return
 	}
 	a.CloseTransientPopovers()
-	a.Settings.SettingsOpen = false
+	a.CloseSettings()
 	a.Overlays.CmdK.Open = false
 	a.Overlays.OnboardingOpen = true
 	st.Reset(now)
@@ -84,6 +86,17 @@ func BuildOnboardingLayer(a *state.App, h *Host, st *State) {
 		a.Signals.Watch(kit.DomainOverlays)
 		return IsActive(a, st)
 	}, func() {
-		(&view{App: a, host: host, st: st}).buildRoot()
+		(&view{host: host, st: st, reduceMotion: a.WatchReduceMotion,
+			complete: func() {
+				if !a.Prefs.OnboardingCompleted {
+					a.Prefs.OnboardingCompleted = true
+					a.SavePreferences()
+				}
+			},
+			close: func() {
+				a.Overlays.OnboardingOpen = false
+				a.Signals.Notify(kit.DomainOverlays)
+			},
+		}).buildRoot()
 	})
 }

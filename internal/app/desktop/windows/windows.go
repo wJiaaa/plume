@@ -87,23 +87,11 @@ func (a *view) panelStateForSave(open bool, width float32, tabs []*state.PanelTa
 
 func (a *view) syncCurrentSessionPanelPersistence() {
 	sid := a.CurrentID
-	if a.Panels.SessionPanels == nil {
-		a.Panels.SessionPanels = map[string]*state.SessionPanelState{}
-	}
-	st := a.Panels.SessionPanels[sid]
-	if st == nil {
-		var savedW float32
-		if a.Prefs.PanelSessions != nil {
-			savedW = a.Prefs.PanelSessions[sid].Width
-		}
-		st = &state.SessionPanelState{Width: savedW}
-		a.Panels.SessionPanels[sid] = st
-	}
+	st := a.EnsureSessionPanel(sid)
 	st.Open = a.Panels.PanelOpen
 	st.Maximized = a.Panels.PanelHeader.Maximized
 	st.Tabs = a.Panels.PanelTabs
 	st.ActiveTabID = a.Panels.ActivePanelTabID
-	a.SessionUIEntryFor(sid).Panel = st
 	saved := a.panelStateForSave(a.Panels.PanelOpen, st.Width, a.Panels.PanelTabs, a.Panels.ActivePanelTabID)
 	if a.Prefs.PanelSessions == nil {
 		a.Prefs.PanelSessions = map[string]state.SavedPanelState{}
@@ -245,17 +233,10 @@ func (a *view) restoreSessionPanelState(sessionID string) {
 	a.Panels.PanelTabs = restored
 	a.Panels.ActivePanelTabID = activeID
 	a.Panels.PanelOpen = saved.Open && len(restored) > 0
-	if a.Panels.SessionPanels == nil {
-		a.Panels.SessionPanels = map[string]*state.SessionPanelState{}
-	}
-	st := &state.SessionPanelState{
-		Open:        a.Panels.PanelOpen,
-		Width:       saved.Width,
-		Tabs:        a.Panels.PanelTabs,
-		ActiveTabID: a.Panels.ActivePanelTabID,
-	}
-	a.Panels.SessionPanels[sessionID] = st
-	a.SessionUIEntryFor(sessionID).Panel = st
+	st := a.EnsureSessionPanel(sessionID)
+	st.Open = a.Panels.PanelOpen
+	st.Tabs = restored
+	st.ActiveTabID = activeID
 }
 
 func (a *view) migrateDraftPanelState(newSessionID string) {
@@ -265,13 +246,7 @@ func (a *view) migrateDraftPanelState(newSessionID string) {
 	if a.Panels.SessionPanels != nil {
 		if st, ok := a.Panels.SessionPanels[""]; ok {
 			a.Panels.SessionPanels[newSessionID] = st
-			a.SessionUIEntryFor(newSessionID).Panel = st
 			delete(a.Panels.SessionPanels, "")
-		}
-	}
-	if a.Composer.SessionUIStore != nil {
-		if e, ok := a.Composer.SessionUIStore[""]; ok {
-			e.Panel = nil
 		}
 	}
 	for _, pw := range a.Panels.PanelWindows {
@@ -295,11 +270,6 @@ func (a *view) cleanupSessionPanels(sessionID string) {
 				a.host.CleanupPanelTab(tab)
 			}
 			delete(a.Panels.SessionPanels, sessionID)
-		}
-	}
-	if a.Composer.SessionUIStore != nil {
-		if e := a.Composer.SessionUIStore[sessionID]; e != nil {
-			e.Panel = nil
 		}
 	}
 	if a.CurrentID == sessionID {

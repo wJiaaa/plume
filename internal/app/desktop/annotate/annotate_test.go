@@ -279,8 +279,8 @@ func TestOpenWithCallbackDeliversPNGWithoutTouchingComposer(t *testing.T) {
 	if HasOpen(h) {
 		t.Fatal("expected annotate modal closed after callback commit")
 	}
-	if draftCalls != 0 || len(app.Composer.Attachments) != 0 || len(app.Drafts) != 0 {
-		t.Fatalf("expected composer attachments untouched, draftCalls=%d attachments=%d drafts=%d", draftCalls, len(app.Composer.Attachments), len(app.Drafts))
+	if draftCalls != 0 || len(app.Composer.Attachments) != 0 || app.SavedDraftCount() != 0 {
+		t.Fatalf("expected composer attachments untouched, draftCalls=%d attachments=%d drafts=%d", draftCalls, len(app.Composer.Attachments), app.SavedDraftCount())
 	}
 	if len(app.PendingToasts) != 0 {
 		t.Fatalf("expected no composer-insert toast pushed, got %+v", app.PendingToasts)

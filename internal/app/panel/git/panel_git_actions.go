@@ -276,16 +276,7 @@ func (a *view) initGitRepoInPanel(st *state.GitPanelState) {
 }
 
 func (a *view) draftGitPrompt(prompt string) {
-	if cur := strings.TrimSpace(a.Composer.Input); cur == "" {
-		a.Composer.Input = prompt
-	} else {
-		a.Composer.Input = cur + "\n\n" + prompt
-	}
-	a.Composer.PendingDraft = a.Composer.Input
-	a.Composer.PendingDraftSet = true
-	a.Composer.PendingFocusEnd = true
-	a.Composer.PendingFocus = true
-	a.Signals.Notify(kit.DomainComposer)
+	a.host.AppendComposerPrompt(prompt)
 }
 
 func (a *view) runEnvGitCommitFlow(cwd string, pushAfter bool) {

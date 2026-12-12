@@ -25,9 +25,7 @@ func TestSubmitSessionWindowComposerExpandingOrderPreventsDeadlock(t *testing.T)
 	sw.EnsurePane().Composer.Input = "/hello"
 
 	h := &Host{
-		SessionPopoutHost: SessionPopoutHost{
-			SaveCurrentDraft: func() {},
-		},
+		SessionPopoutHost: SessionPopoutHost{},
 		SessionTurnHost: SessionTurnHost{
 			ModelForSession: func(string) (state.ComposerModel, bool) {
 				return state.ComposerModel{Id: "m1"}, true
@@ -190,15 +188,8 @@ func TestSubmitSessionWindowComposerAsyncAbortsOnAttachmentOrQuoteChange(t *test
 func TestClearSessionWindowInputClearsMediaAndPushSyncsSameLengthReplacement(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s-shared",
-		Drafts: map[string]state.SessionDraft{
-			"s-shared": {
-				Text:        "hello",
-				Attachments: []state.PendingAttachment{{Id: "att-old", Name: "old.png", IsImage: true}},
-				Quotes:      []state.DraftQuote{{Id: "q-old", Text: "old quote", From: "assistant"}},
-			},
-		},
-		RT:    &state.Runtime{Agent: &agent.Kernel{}},
-		Views: map[string]*state.SessionView{"s-shared": {Id: "s-shared"}},
+		RT:        &state.Runtime{Agent: &agent.Kernel{}},
+		Views:     map[string]*state.SessionView{"s-shared": {Id: "s-shared"}},
 		Panels: state.PanelHostState{
 			SessionWindows: map[string]*state.SessionPopoutWindow{},
 		},
@@ -206,6 +197,7 @@ func TestClearSessionWindowInputClearsMediaAndPushSyncsSameLengthReplacement(t *
 	a.Composer.Input = "hello"
 	a.Composer.Attachments = []state.PendingAttachment{{Id: "att-old", Name: "old.png", IsImage: true}}
 	a.Composer.Quotes = []state.DraftQuote{{Id: "q-old", Text: "old quote", From: "assistant"}}
+	a.SavePaneDraft(a.ActivePane())
 
 	sw := &state.SessionPopoutWindow{SessionID: "s-shared"}
 	cp := sw.EnsurePane()
@@ -226,8 +218,8 @@ func TestClearSessionWindowInputClearsMediaAndPushSyncsSameLengthReplacement(t *
 		},
 	}
 	SubmitSessionWindowComposer(a, h, sw, "hello", false, nil)
-	if _, exists := a.Drafts["s-shared"]; exists {
-		t.Fatalf("独立窗发送清空后 a.Drafts 不得保留已发送附件或引文：got=%+v", a.Drafts["s-shared"])
+	if a.SavedDraftCount() != 0 {
+		t.Fatalf("独立窗发送清空后草稿不得保留已发送附件或引文：got=%+v", a.SavedSessionDraft("s-shared"))
 	}
 	if len(a.Composer.Attachments) != 0 || len(a.Composer.Quotes) != 0 {
 		t.Fatalf("主窗正显示同一会话时，独立窗发送后必须同步清空主窗已发附件与引文：atts=%+v quotes=%+v", a.Composer.Attachments, a.Composer.Quotes)
@@ -258,7 +250,6 @@ func TestSessionWindowDraftSyncAndSubmitQuoteComparisonContracts(t *testing.T) {
 
 	a := &state.App{
 		CurrentID: "s-sync",
-		Drafts:    map[string]state.SessionDraft{},
 		RT:        &state.Runtime{Agent: &agent.Kernel{}},
 		Views:     map[string]*state.SessionView{"s-sync": {Id: "s-sync"}},
 		Panels: state.PanelHostState{

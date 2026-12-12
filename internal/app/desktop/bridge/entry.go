@@ -7,6 +7,7 @@ import (
 
 // Host 定义桌面原生桥接（菜单、托盘、拖放、窗口按钮与模态门控）所需的最小跨大域回调契约。
 type Host struct {
+	FocusPane                    func(target *state.ChatPane)
 	AttachFilePaths              func(cp *state.ChatPane, paths []string)
 	CloseAllSessionTerminals     func()
 	HandleFilesDropCopy          func(st *state.FilesPanelState, paths []string) bool

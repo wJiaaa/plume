@@ -25,7 +25,7 @@ type WindowChromeHost struct {
 	SyncStageGeometry    func()
 }
 
-// SessionPopoutHost 封装独立会话弹出窗的视图构建、选区观察与会话生命周期回调（10 字段）。
+// SessionPopoutHost 封装独立会话弹出窗的视图构建、选区观察与会话生命周期回调（9 字段）。
 type SessionPopoutHost struct {
 	BuildChatPaneFor                 func(cp *state.ChatPane)
 	BuildChatTitleControlFor         func(sessionID string, cp *state.ChatPane)
@@ -36,13 +36,11 @@ type SessionPopoutHost struct {
 	ShowSession                      func(sessionID string)
 	SessionTitleByID                 func(id string) string
 	DisposeSessionView               func(view *state.SessionView)
-	SaveCurrentDraft                 func()
 }
 
-// SessionTurnHost 封装独立会话弹出窗的草稿清理、命令展开、压缩、模型解析与提交发送回调（7 字段）。
+// SessionTurnHost 封装独立会话弹出窗的项目选择、命令展开、压缩、模型解析与提交发送回调（6 字段）。
 type SessionTurnHost struct {
 	ApplySessionProjectForClear   func(sessionID string)
-	ClearComposerDraft            func(setText func(string))
 	ExecuteCompactForSession      func(sessionID, note string, clearDraft func(), pushToast func(ui.Toast))
 	ExpandComposerForSessionAsync func(
 		sessionID, raw string,

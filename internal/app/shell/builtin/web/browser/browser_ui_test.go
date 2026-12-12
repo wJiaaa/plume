@@ -31,7 +31,6 @@ func newTestAppAndPlugin(t *testing.T) (*state.App, *Plugin, *[]string) {
 		RT:        state.NewRuntime(state.RuntimeOptions{DataDir: dir}),
 		CurrentID: "sess-ui-1",
 		Prefs:     state.DefaultPreferences(),
-		Drafts:    map[string]state.SessionDraft{},
 		Views:     map[string]*state.SessionView{"sess-ui-1": {Id: "sess-ui-1"}},
 		OpenExternalURL: func(u string) error {
 			externalOpened = append(externalOpened, u)
@@ -242,12 +241,15 @@ func TestBrowserHeadlessPanelInspectDraftAndSettingsRender(t *testing.T) {
 	assertCleanBrowserSignals(t, tester2)
 
 	p.SendInspectToDraft("sess-ui-1", capItem, fakeScreenshotHandle{}, "ok")
-	draft := a.Drafts["sess-ui-1"]
+	draft := a.SavedSessionDraft("sess-ui-1")
 	if !strings.Contains(draft.Text, "main > button.submit") || !strings.Contains(draft.Text, "https://example.com/app") {
 		t.Fatalf("expected element context written to draft, got %q", draft.Text)
 	}
 	if len(draft.Attachments) != 1 || !draft.Attachments[0].IsImage {
 		t.Fatalf("expected screenshot attachment in draft, got %+v", draft.Attachments)
+	}
+	if len(a.Composer.Attachments) != 1 || a.Composer.Attachments[0].Id != draft.Attachments[0].Id {
+		t.Fatal("截图应只插入一次，主输入框与已保存草稿必须一致")
 	}
 
 	// 3. 设置页 + Overlay 无头渲染零 panic。

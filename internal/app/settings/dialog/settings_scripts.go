@@ -32,10 +32,6 @@ func (a *view) deactivateScriptsSettings() {
 }
 
 func (a *view) openScriptsSettings(projectID string) {
-	a.CloseTransientPopovers()
-	a.Overlays.CmdK.Open = false
-	a.Settings.SettingsOpen = true
-	a.Settings.SettingsSection = state.SecScripts
 	if pid := strings.TrimSpace(projectID); pid != "" {
 		a.AgentRuntime.ScriptsSettings.SelectProject(pid)
 	} else if pr := a.ProjectForSession(a.CurrentID); pr != nil {
@@ -44,7 +40,7 @@ func (a *view) openScriptsSettings(projectID string) {
 		a.AgentRuntime.ScriptsSettings.SelectGlobal()
 	}
 	scriptssettings.Notify(&a.AgentRuntime.ScriptsSettings)
-	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	a.OpenSettings(state.SecScripts)
 }
 
 func (a *view) openScriptEditor(projectID, scriptID string) {

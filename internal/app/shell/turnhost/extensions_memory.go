@@ -16,7 +16,6 @@ import (
 	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
@@ -432,8 +431,7 @@ func buildPluginHubOps(s *state.App, th *Host, mktDeps marketops.Deps, notify fu
 				th.OpenPluginSettings(pluginID)
 				return
 			}
-			s.Settings.SettingsSection, s.Settings.SettingsOpen = state.SecPlugins, true
-			notifyDomains(s, kit.DomainSettings, kit.DomainOverlays)
+			s.OpenSettings(state.SecPlugins)
 			notify()
 		},
 		BuildPluginInlineSettings: func(pluginID string) bool {

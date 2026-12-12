@@ -159,7 +159,6 @@ func newReviewTestHarness(t *testing.T) *reviewTestHarness {
 			"s1":     {Id: "s1"},
 			"s-side": {Id: "s-side"},
 		},
-		Drafts: map[string]state.SessionDraft{},
 	}
 	a.Prefs.ReduceMotion = "on"
 

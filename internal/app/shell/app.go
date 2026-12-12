@@ -165,7 +165,6 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		NewModel:    anthropicModel,
 		Prefs:       pref,
 		Views:       map[string]*state.SessionView{},
-		Drafts:      map[string]state.SessionDraft{},
 		History:     []string{""},
 		SidebarOpen: true,
 		SessionList: sidebarsess.NewSessionListState(),
@@ -187,15 +186,11 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		},
 		Panels: state.PanelHostState{
 			NewTerminal:    terminal.New,
-			SessionPanels:  map[string]*state.SessionPanelState{},
 			SessionWindows: map[string]*state.SessionPopoutWindow{},
 		},
 		Settings: state.SettingsUIState{
 			SettingsSection:  state.SecGeneral,
 			ArchivedSelected: map[string]bool{},
-		},
-		Composer: state.ComposerUIState{
-			SessionUIStore: map[string]*state.SessionUIEntry{},
 		},
 		Overlays: state.OverlayUIState{
 			ModelMenu: state.ModelMenuUIState{

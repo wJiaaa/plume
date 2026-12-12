@@ -50,16 +50,11 @@ func (a *view) switchSettingsSection(id state.SettingsSectionID) {
 }
 
 func (a *view) openCommandsSettings() {
-	a.CloseTransientPopovers()
-	a.Overlays.CmdK.Open = false
 	st := a.commandsState()
 	st.ResetOverlays()
 	a.Settings.SettingsCommandsActive = false
-	a.Settings.SettingsSection = state.SecCommands
-	a.Settings.SettingsOpen = true
 	st.Notify()
-	a.SyncSettingsSignals()
-	a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	a.OpenSettings(state.SecCommands)
 }
 
 func (a *view) commandsSettingsProjects() []commandsview.ProjectChoice {

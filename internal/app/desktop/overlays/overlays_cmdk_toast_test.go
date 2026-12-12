@@ -125,7 +125,6 @@ func TestToastIconButtonsAndErrorTroubleshootDraft(t *testing.T) {
 		Prefs:     state.Preferences{ReduceMotion: "on"},
 		Projects:  []project.Project{{ID: "proj-1", Name: "当前项目", Path: "/tmp/proj1"}},
 		Sessions:  []session.Summary{{ID: "s-cur", Title: "会话", ProjectID: "proj-1", CWD: "/tmp/proj1"}},
-		Drafts:    map[string]state.SessionDraft{},
 	}
 	h := &Host{
 		SessionActionsHost: SessionActionsHost{

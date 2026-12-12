@@ -192,18 +192,7 @@ func (a *view) activeDraftMediaKeepSet() map[string]bool {
 			}
 		}
 	}
-	for _, att := range a.Composer.Attachments {
-		if att.MediaPath != "" {
-			addPath(att.MediaPath)
-		}
-	}
-	for _, d := range a.Drafts {
-		for _, att := range d.Attachments {
-			if att.MediaPath != "" {
-				addPath(att.MediaPath)
-			}
-		}
-	}
+	a.VisitDraftMediaPaths(addPath)
 	addView(a.Draft)
 	for _, v := range a.Views {
 		addView(v)

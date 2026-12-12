@@ -13,27 +13,24 @@ import (
 
 // Host 定义侧栏会话列表与操作菜单所需的最小跨大域回调契约。
 type Host struct {
-	AllDisplayProviders               func() []llm.ProviderConfig
-	DisposeSessionView                func(view *state.SessionView)
-	ExportSessionMarkdown             func(sessionID string)
-	ExportSessionSQLite               func(sessionID string)
-	ForgetSessionScratchAsync         func(ids ...string)
-	GarbageCollectMediaAsync          func()
-	HasAnyOverlayOpen                 func() bool
-	HasPendingApprovalForSession      func(sessionID string) bool
-	MoveSessionToProject              func(sessionID, projectID string)
-	OnSessionArchivedOrDeleted        func(sessionID string, deleted, wasArchived bool)
-	OnWorkspaceChanged                func()
-	OpenSessionWindow                 func(sessionID string)
-	OpenTracePanel                    func(sessionID string)
-	ReloadSessions                    func()
-	RestoreDraft                      func(sessionID string)
-	RestoreSessionPanelState          func(sessionID string)
-	SessionDescendants                func(rootID string) []string
-	SetAllProjectsCollapsed           func(collapsed bool)
-	SetGlobalProjectSortMode          func(mode string)
-	SyncSessionModelAndEffortOnSwitch func()
-	WorktreeDeleteWarning             func(sessionID string) (uncommitted []string, unmerged int, branch string, ok bool)
+	AllDisplayProviders          func() []llm.ProviderConfig
+	CleanupDeletedSessions       func(ids []string, settled map[string]bool)
+	ExportSessionMarkdown        func(sessionID string)
+	ExportSessionSQLite          func(sessionID string)
+	ForgetSessionScratchAsync    func(ids ...string)
+	GarbageCollectMediaAsync     func()
+	HasAnyOverlayOpen            func() bool
+	HasPendingApprovalForSession func(sessionID string) bool
+	MoveSessionToProject         func(sessionID, projectID string)
+	OnSessionArchivedOrDeleted   func(sessionID string, deleted, wasArchived bool)
+	OpenSessionWindow            func(sessionID string)
+	OpenTracePanel               func(sessionID string)
+	ReloadSessions               func()
+	ResetActiveSession           func()
+	SessionDescendants           func(rootID string) []string
+	SetAllProjectsCollapsed      func(collapsed bool)
+	SetGlobalProjectSortMode     func(mode string)
+	WorktreeDeleteWarning        func(sessionID string) (uncommitted []string, unmerged int, branch string, ok bool)
 
 	pinnedGen        map[string]uint64
 	unreadGen        map[string]uint64
@@ -237,12 +234,12 @@ func ProjectNameForSession(a *state.App, sum session.Summary) string {
 	return (&view{App: a}).projectNameForSession(sum)
 }
 
-func PruneHistorySession(a *state.App, deletedID string) {
-	(&view{App: a}).pruneHistorySession(deletedID)
+func RemoveDeletedSessions(a *state.App, h *Host, ids []string, removed map[string]bool) {
+	(&view{App: a, host: h.orEmpty()}).removeDeletedSessions(ids, removed)
 }
 
-func RemoveCollapsedThread(a *state.App, ids ...string) {
-	(&view{App: a}).removeCollapsedThread(ids...)
+func NotifySessionDeleted(a *state.App, h *Host, id string) {
+	(&view{App: a, host: h.orEmpty()}).notifySessionArchivedOrDeleted(id, true, false)
 }
 
 func ReplaceSessionSummary(a *state.App, updated session.Summary) {

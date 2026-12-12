@@ -4,6 +4,7 @@ package transcript
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +16,31 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 )
+
+// SessionTranscriptItemsCached 返回按签名缓存的对话流虚拟化条目列表。
+func SessionTranscriptItemsCached(v *state.SessionView, running, showThinking bool) []state.TranscriptItem {
+	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, transcriptAppFlags{})
+}
+
+// 只比较列表结构，避免无关信号重置 ui.List 的离屏行高估算。
+func transcriptItemsEqual(left, right []state.TranscriptItem) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		first, second := &left[index], &right[index]
+		if first.Kind != second.Kind || first.Key != second.Key || first.TopGap != second.TopGap ||
+			first.Turn != second.Turn || first.RoundIdx != second.RoundIdx ||
+			first.WindowHiddenCount != second.WindowHiddenCount || first.WindowStepCount != second.WindowStepCount ||
+			first.Msg != second.Msg || first.ReplyDoc != second.ReplyDoc || first.ReplyChunkIdx != second.ReplyChunkIdx ||
+			first.ShowTimeSep != second.ShowTimeSep || first.GroupKey != second.GroupKey ||
+			first.Compaction != second.Compaction || first.FromModel != second.FromModel || first.ToModel != second.ToModel ||
+			!slices.Equal(first.TurnMessages, second.TurnMessages) {
+			return false
+		}
+	}
+	return true
+}
 
 type transcriptBuildOpts struct {
 	Running, ShowThinking, HasStopTail, BlockingBg, HasIncompleteTodos, HideIncompleteTodos, StripFollowup bool
@@ -408,6 +434,41 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 		}
 	}
 	return appendTranscriptTailIfNeeded(b.items, messages, opts.Running, opts.HasStopTail, opts.HasIncompleteTodos)
+}
+
+type (
+	replyRowMeta struct {
+		showActions, isLastRound, isTurnTail, running bool
+		userSeq                                       int
+		stats                                         *state.TurnFooterStats
+	}
+	replyActionSig struct {
+		show, last, run, hasStats bool
+		userSeq                   int
+		stats                     state.TurnFooterStats
+	}
+)
+
+func replyActionSigOf(rm replyRowMeta) replyActionSig {
+	sig := replyActionSig{show: rm.showActions, last: rm.isLastRound, run: rm.running, userSeq: rm.userSeq}
+	if rm.stats != nil {
+		sig.hasStats, sig.stats = true, *rm.stats
+	}
+	return sig
+}
+
+func snapReplyMeta(sn transcriptSnap, key string) replyRowMeta {
+	item, _ := snapItemByKey(sn, key)
+	return replyRowMeta{item.ShowActions, item.IsLastRound, item.IsTurnTail, sn.tail.running, item.UserSeq, item.TurnStats}
+}
+
+func snapItemByKey(sn transcriptSnap, key string) (state.TranscriptItem, bool) {
+	for index := len(sn.items) - 1; index >= 0; index-- {
+		if sn.items[index].Key == key {
+			return sn.items[index], true
+		}
+	}
+	return state.TranscriptItem{}, false
 }
 
 func makeReplyRevealCallback(readSnap func() transcriptSnap, rowKey string, msg *state.ChatMessage, lastReplyRevealed *ui.Signal[bool]) func(bool) {

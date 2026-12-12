@@ -184,7 +184,7 @@ func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
 		}
 		return
 	}
-	a.Settings.SettingsOpen = false
+	a.CloseSettings()
 	a.Overlays.CmdK.Open = false
 	a.CloseTransientPopovers()
 	pw.Docking = true
@@ -206,14 +206,7 @@ func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
 				tab.Preview.AudioPlayer.Pause()
 			}
 		}
-		if a.Panels.SessionPanels == nil {
-			a.Panels.SessionPanels = map[string]*state.SessionPanelState{}
-		}
-		st := a.Panels.SessionPanels[""]
-		if st == nil {
-			st = &state.SessionPanelState{Width: a.Prefs.PanelSessions[""].Width}
-			a.Panels.SessionPanels[""] = st
-		}
+		st := a.EnsureSessionPanel("")
 		st.Open = true
 		st.Tabs = a.dedupeSingletonPanelTabs(st.Tabs, tab)
 		replacedStart := false
@@ -227,7 +220,6 @@ func (a *view) dockPanelWindow(pw *state.PanelPopoutWindow) {
 			st.Tabs = append(st.Tabs, tab)
 		}
 		st.ActiveTabID = tab.Id
-		a.SessionUIEntryFor("").Panel = st
 		if a.Prefs.PanelSessions == nil {
 			a.Prefs.PanelSessions = map[string]state.SavedPanelState{}
 		}

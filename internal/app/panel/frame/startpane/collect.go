@@ -8,7 +8,9 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/ui/tokens/icons"
 )
 
@@ -36,28 +38,42 @@ func CollectAllSections(
 	plug state.StartPanePluginSnapshot,
 	cb CollectCallbacks,
 ) []SectionSnapshot {
+	if a == nil {
+		a = &state.App{}
+	}
 	scratchRoot := sessionScratchRoot(a, sid)
-	h := harvestSessionCached(a, sid, cwd, scratchRoot)
+	h := harvestSessionCached(&a.Panels.StartPane, a.Views[sid], sid, cwd, scratchRoot)
+	var jobs []bgjobs.JobSnapshot
+	var scheduled []wakeups.Entry
+	if sid != "" && a.RT != nil && a.RT.Ext != nil {
+		if a.RT.Ext.BgJobs != nil {
+			jobs = a.RT.Ext.BgJobs.List(sid)
+		}
+		if a.RT.Ext.Wakeups != nil {
+			scheduled = a.RT.Ext.Wakeups.List(sid)
+		}
+	}
+	loading := func(id string) bool { return a.Views[id] != nil && a.Views[id].Loading }
 	return []SectionSnapshot{
 		BuildPRSection(plug.PullRequests, cb.OpenPullRequest, func() {
 			if cb.OpenPullRequest != nil {
 				cb.OpenPullRequest("")
 			}
 		}),
-		collectSubagentsSection(a, sid, plug.Subagents, cb),
-		collectSideQuestionsSection(a, sid, cb),
-		collectBgTasksSection(a, sid, cb),
-		collectGoalsSection(a, sid, h.plans, cb),
+		collectSubagentsSection(a.Sessions, loading, sid, plug.Subagents, cb),
+		collectSideQuestionsSection(a.Sessions, loading, sid, cb),
+		collectBgTasksSection(jobs, a.AgentRuntime.JobsPanel.Endpoints, cb),
+		collectGoalsSection(scheduled, sid, h.plans, cb),
 		collectDocumentsSection(h.docPaths, cwd, scratchRoot, cb),
 		collectArtifactsSection(cwd, scratchRoot, plug, h.artifactPaths, cb),
-		collectLinksSection(a, sid, cwd, plug.BrowserLinks, h.links, cb),
-		collectModifiedFilesSection(a, sid, cwd, scratchRoot, h.modifiedPaths, cb),
+		collectLinksSection(func() bool { return a.Overlays.ShiftHeld }, sid, cwd, plug.BrowserLinks, h.links, cb),
+		collectModifiedFilesSection(a.AgentRuntime.Workflow.Delivery, &a.Workspace, sid, cwd, scratchRoot, h.modifiedPaths, cb),
 		collectUploadsSection(cwd, scratchRoot, h.uploadImages, h.uploadFiles, cb),
-		collectSkillsUsedSection(a, h.skillNames, cb),
+		collectSkillsUsedSection(a.Composer.Ac.Skills, h.skillNames, cb),
 	}
 }
 
-func collectSubagentsSection(a *state.App, sid string, tasks []state.StartPaneSubagentItem, cb CollectCallbacks) SectionSnapshot {
+func collectSubagentsSection(sessions []session.Summary, loading func(string) bool, sid string, tasks []state.StartPaneSubagentItem, cb CollectCallbacks) SectionSnapshot {
 	seen := map[string]struct{}{}
 	var items []SectionItem
 	running := false
@@ -99,8 +115,8 @@ func collectSubagentsSection(a *state.App, sid string, tasks []state.StartPaneSu
 			},
 		})
 	}
-	if a != nil && sid != "" {
-		for _, s := range a.Sessions {
+	if sid != "" {
+		for _, s := range sessions {
 			if s.Archived || s.ParentID() != sid || strings.TrimSpace(s.Owner) != "plume.subagents" {
 				continue
 			}
@@ -112,7 +128,7 @@ func collectSubagentsSection(a *state.App, sid string, tasks []state.StartPaneSu
 			if title == "" {
 				title = s.ID
 			}
-			isRun := a.Views != nil && a.Views[s.ID] != nil && a.Views[s.ID].Loading
+			isRun := loading(s.ID)
 			if isRun {
 				running = true
 			}
@@ -143,13 +159,13 @@ func collectSubagentsSection(a *state.App, sid string, tasks []state.StartPaneSu
 	}
 }
 
-func collectSideQuestionsSection(a *state.App, sid string, cb CollectCallbacks) SectionSnapshot {
-	if a == nil || sid == "" {
+func collectSideQuestionsSection(sessions []session.Summary, loading func(string) bool, sid string, cb CollectCallbacks) SectionSnapshot {
+	if sid == "" {
 		return SectionSnapshot{ID: SectionSideQuestions}
 	}
 	var items []SectionItem
 	running := false
-	for _, raw := range a.Sessions {
+	for _, raw := range sessions {
 		s := raw
 		if s.Archived || s.ParentID() != sid || strings.TrimSpace(s.Owner) != "plume.side-chat" {
 			continue
@@ -158,7 +174,7 @@ func collectSideQuestionsSection(a *state.App, sid string, cb CollectCallbacks) 
 		if title == "" {
 			title = s.ID
 		}
-		isRun := a.Views != nil && a.Views[s.ID] != nil && a.Views[s.ID].Loading
+		isRun := loading(s.ID)
 		if isRun {
 			running = true
 		}
@@ -193,11 +209,7 @@ func collectSideQuestionsSection(a *state.App, sid string, cb CollectCallbacks) 
 	}
 }
 
-func collectBgTasksSection(a *state.App, sid string, cb CollectCallbacks) SectionSnapshot {
-	if a == nil || sid == "" || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.BgJobs == nil {
-		return SectionSnapshot{ID: SectionBackgroundTasks}
-	}
-	jobs := a.RT.Ext.BgJobs.List(sid)
+func collectBgTasksSection(jobs []bgjobs.JobSnapshot, endpoints map[string][]bgjobs.ServiceEndpoint, cb CollectCallbacks) SectionSnapshot {
 	if len(jobs) == 0 {
 		return SectionSnapshot{ID: SectionBackgroundTasks}
 	}
@@ -231,7 +243,7 @@ func collectBgTasksSection(a *state.App, sid string, cb CollectCallbacks) Sectio
 		tone := ToneNeutral
 		if isRun {
 			tone = ToneAccent
-			if eps := a.AgentRuntime.JobsPanel.Endpoints[job.ID]; len(eps) > 0 && eps[0].Port > 0 {
+			if eps := endpoints[job.ID]; len(eps) > 0 && eps[0].Port > 0 {
 				trailing = fmt.Sprintf(":%d", eps[0].Port)
 			} else if len(job.Advertised) > 0 && job.Advertised[0].Port > 0 {
 				trailing = fmt.Sprintf(":%d", job.Advertised[0].Port)
@@ -270,7 +282,7 @@ func collectBgTasksSection(a *state.App, sid string, cb CollectCallbacks) Sectio
 	}
 }
 
-func collectGoalsSection(a *state.App, sid string, plans []harvestPlan, cb CollectCallbacks) SectionSnapshot {
+func collectGoalsSection(scheduled []wakeups.Entry, sid string, plans []harvestPlan, cb CollectCallbacks) SectionSnapshot {
 	var items []SectionItem
 	running := false
 	for i, raw := range plans {
@@ -289,38 +301,35 @@ func collectGoalsSection(a *state.App, sid string, plans []harvestPlan, cb Colle
 			},
 		})
 	}
-	if a != nil && sid != "" && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.Wakeups != nil {
-		for _, raw := range a.RT.Ext.Wakeups.List(sid) {
-			w := raw
-			if w.Running {
-				running = true
-			}
-			title := strings.TrimSpace(w.Reason)
-			if title == "" {
-				title = strings.TrimSpace(w.Prompt)
-			}
-			if title == "" {
-				title = w.ID
-			}
-			trailing := strings.TrimSpace(w.CronExpr)
-			if trailing == "" && !w.NextAt.IsZero() {
-				trailing = w.NextAt.Format("15:04")
-			}
-			items = append(items, SectionItem{
-				Key:        "wake-" + w.ID,
-				Title:      title,
-				Trailing:   trailing,
-				Tooltip:    w.Prompt,
-				SearchText: title + " " + w.Prompt + " " + w.CronExpr,
-				Icon:       icons.AlarmClock,
-				Running:    w.Running,
-				OnClick: func() {
-					if cb.OpenTasksPanel != nil {
-						cb.OpenTasksPanel("")
-					}
-				},
-			})
+	for _, wakeup := range scheduled {
+		if wakeup.Running {
+			running = true
 		}
+		title := strings.TrimSpace(wakeup.Reason)
+		if title == "" {
+			title = strings.TrimSpace(wakeup.Prompt)
+		}
+		if title == "" {
+			title = wakeup.ID
+		}
+		trailing := strings.TrimSpace(wakeup.CronExpr)
+		if trailing == "" && !wakeup.NextAt.IsZero() {
+			trailing = wakeup.NextAt.Format("15:04")
+		}
+		items = append(items, SectionItem{
+			Key:        "wake-" + wakeup.ID,
+			Title:      title,
+			Trailing:   trailing,
+			Tooltip:    wakeup.Prompt,
+			SearchText: title + " " + wakeup.Prompt + " " + wakeup.CronExpr,
+			Icon:       icons.AlarmClock,
+			Running:    wakeup.Running,
+			OnClick: func() {
+				if cb.OpenTasksPanel != nil {
+					cb.OpenTasksPanel("")
+				}
+			},
+		})
 	}
 	return SectionSnapshot{
 		ID:         SectionGoals,

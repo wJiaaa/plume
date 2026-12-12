@@ -195,8 +195,7 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 							return locales.ChatOpenSettingsCheckKey()
 						}
 						a.quietIconButton(paneScopedKey(cp, fmt.Sprintf("fail-settings-%d", tk.msgID)), icons.Settings, locales.ChatGoToSettings, tipFn, func() {
-							a.Settings.SettingsSection, a.Settings.SettingsOpen = state.SecModels, true
-							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+							a.OpenSettings(state.SecModels)
 							a.focusMainIfPopout(cp)
 						})
 					}

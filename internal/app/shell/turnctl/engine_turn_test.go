@@ -169,7 +169,7 @@ func newEngineTestHarness(t *testing.T, runner turnengine.Runner) (*Controller, 
 	a := &state.App{
 		RT: rt, DataDir: dir, NewModel: func(magpie.Gateway, string) agent.Model { return stubTitleModel{} },
 		Prefs: state.DefaultPreferences(), Models: []state.ComposerModel{engModel},
-		Views: map[string]*state.SessionView{}, Drafts: map[string]state.SessionDraft{}, History: []string{""},
+		Views: map[string]*state.SessionView{}, History: []string{""},
 	}
 	sc := sessionctl.New(a)
 	tc := New(a, sc)

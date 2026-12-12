@@ -62,7 +62,6 @@ func TestBrowserAgentLockBannerDisablesToolbarAndStopsOnTakeover(t *testing.T) {
 		RT:        state.NewRuntime(state.RuntimeOptions{DataDir: dir}),
 		CurrentID: "sess-lock-ui",
 		Prefs:     state.DefaultPreferences(),
-		Drafts:    map[string]state.SessionDraft{},
 		Views:     map[string]*state.SessionView{"sess-lock-ui": {Id: "sess-lock-ui"}},
 	}
 	t.Cleanup(func() { a.RT.Close(0, nil, nil) })

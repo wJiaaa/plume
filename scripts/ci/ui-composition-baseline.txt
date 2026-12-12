@@ -30,7 +30,6 @@ U1 internal/app/chat/transcript/chat.go 2
 U1 internal/app/chat/transcript/chat_question_nav.go 2
 U1 internal/app/chat/transcript/chat_reply_blocks.go 1
 U1 internal/app/chat/transcript/chat_selection_quote.go 1
-U1 internal/app/chat/transcript/chat_transcript.go 1
 U1 internal/app/chat/transcript/chat_user_bubble.go 2
 U1 internal/app/desktop/annotate/annotate_modal.go 1
 U1 internal/app/desktop/bridge/desktop_winbuttons.go 1

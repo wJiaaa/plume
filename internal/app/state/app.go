@@ -50,7 +50,7 @@ type App struct {
 	Projects              []project.Project
 	Views                 map[string]*SessionView
 	Draft                 *SessionView
-	Drafts                map[string]SessionDraft
+	drafts                map[DraftTarget]SessionDraft
 	CurrentID             string
 	History               []string
 	HistoryIdx, NextMsgID int
@@ -80,12 +80,6 @@ type App struct {
 	toastOwners *toastOwnershipState
 }
 
-// SessionUIEntry 汇总单个会话在多窗口与双会话分屏间共享的 UI 单一事实源（草稿、面板态、滚动位等）。
-type SessionUIEntry struct {
-	Draft SessionDraft
-	Panel *SessionPanelState
-}
-
 // WorkspaceCacheEntry 缓存单个工作目录的 Git 状态与项目级安全配置快照，避免分屏不同项目时互相覆盖。
 type WorkspaceCacheEntry struct {
 	GitStatus                       gitutil.Status
@@ -101,6 +95,7 @@ type WorkspaceCacheEntry struct {
 
 // HostBridgeState 封装主线程调用的宿主原生桌面回调（零并发原语）。
 type HostBridgeState struct {
+	OnSessionChanged                           func(sessionID string)
 	SetVibrancy, SetFontSmoothing              func(bool)
 	ApplyThemeSource                           func(mygo.ThemeSource)
 	NotifyDesktop                              func(sessionID, title, body string)
@@ -168,16 +163,14 @@ func (a *App) WorkspaceCacheEntryFor(cwd string) *WorkspaceCacheEntry {
 	return e
 }
 
-func (a *App) SessionUIEntryFor(sessionID string) *SessionUIEntry {
-	if a.Composer.SessionUIStore == nil {
-		a.Composer.SessionUIStore = map[string]*SessionUIEntry{}
+// CommitActiveSession 在主线程发布当前会话，通知宿主前先同步后台读取的快照。
+func (a *App) CommitActiveSession(sessionID string) {
+	changed := a.CurrentID != sessionID
+	a.CurrentID = sessionID
+	a.RT.setCurrentSessionID(sessionID)
+	if changed && a.Host.OnSessionChanged != nil {
+		a.Host.OnSessionChanged(sessionID)
 	}
-	e, ok := a.Composer.SessionUIStore[sessionID]
-	if !ok {
-		e = &SessionUIEntry{}
-		a.Composer.SessionUIStore[sessionID] = e
-	}
-	return e
 }
 
 // SavePreferences 在主线程上同步只读配置快照并拍下当前偏好 JSON，交由后台顺序写入器落盘。

@@ -20,7 +20,6 @@ import (
 
 	"plume/internal/app/desktop/media"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/ui/atoms/action"
@@ -359,26 +358,10 @@ func attachToTargetSession(a *state.App, sessionID string, att state.PendingAtta
 		return
 	}
 	sid := strings.TrimSpace(sessionID)
-	if sid != "" {
-		for _, vp := range a.VisiblePanes() {
-			if vp != nil && strings.TrimSpace(vp.SessionID) == sid {
-				comp := vp.EnsureComposer()
-				comp.Attachments = append(comp.Attachments, att)
-				comp.PendingFocus = true
-				return
-			}
-		}
-		if sid != a.CurrentID {
-			if a.Drafts == nil {
-				a.Drafts = map[string]state.SessionDraft{}
-			}
-			d := a.Drafts[sid]
-			d.Attachments = append(d.Attachments, att)
-			a.Drafts[sid] = d
-			return
-		}
+	if sid == "" {
+		sid = a.ActiveSessionID()
 	}
-	a.Composer.Attachments = append(a.Composer.Attachments, att)
-	a.Composer.PendingFocus = true
-	a.Signals.Notify(kit.DomainComposer)
+	draft := a.SnapshotSessionDraft(sid)
+	draft.Attachments = append(draft.Attachments, att)
+	a.UpdateSessionDraft(sid, draft)
 }

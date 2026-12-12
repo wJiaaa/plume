@@ -3,7 +3,6 @@ package windows
 
 import (
 	"fmt"
-	"slices"
 
 	"github.com/egoist/mygo/ui"
 
@@ -30,94 +29,30 @@ func (a *view) syncSessionWindowDraft(sw *state.SessionPopoutWindow) {
 	a.syncSessionWindowDraftWithMedia(sw, false)
 }
 
+func (a *view) mainDraftWithText(main *state.ChatPane, sessionID, text string) state.SessionDraft {
+	if main != nil {
+		composer := main.EnsureComposer()
+		return state.SessionDraft{Text: text, Attachments: composer.Attachments, Quotes: composer.Quotes}
+	}
+	draft := a.SavedSessionDraft(sessionID)
+	draft.Text = text
+	return draft
+}
+
 func (a *view) syncSessionWindowDraftWithMedia(sw *state.SessionPopoutWindow, syncEmptyMedia bool) {
 	if sw == nil || sw.SessionID == "" {
 		return
 	}
 	sw.InputDirty = false
-	cp := sw.EnsurePane()
-	swDraft := &cp.Composer.ComposerDraftState
-	if a.Drafts == nil {
-		a.Drafts = map[string]state.SessionDraft{}
+	main := a.MainDraftPane(sw.SessionID)
+	source := sw.EnsurePane().EnsureComposer()
+	draft := state.SessionDraft{Text: source.Input, Attachments: source.Attachments, Quotes: source.Quotes}
+	mediaEdited := len(source.AttachmentChips.Detached) > 0 || len(source.QuoteChips.Detached) > 0
+	if !syncEmptyMedia && !mediaEdited && len(source.Attachments) == 0 && len(source.Quotes) == 0 {
+		draft = a.mainDraftWithText(main, sw.SessionID, source.Input)
 	}
-	cur := a.Drafts[sw.SessionID]
-	syncMedia := syncEmptyMedia || len(swDraft.Attachments) > 0 || len(swDraft.Quotes) > 0 || len(swDraft.AttachmentChips.Detached) > 0 || len(swDraft.QuoteChips.Detached) > 0
-	if syncMedia {
-		cur.Attachments = append([]state.PendingAttachment(nil), swDraft.Attachments...)
-		cur.Quotes = append([]state.DraftQuote(nil), swDraft.Quotes...)
-	} else if mgr := a.EnsurePanes(); mgr != nil {
-		if vp := mgr.PaneForSession(sw.SessionID); vp != nil {
-			comp := vp.EnsureComposer()
-			cur.Attachments = append([]state.PendingAttachment(nil), comp.Attachments...)
-			cur.Quotes = append([]state.DraftQuote(nil), comp.Quotes...)
-		}
-	}
-	cur.Text = swDraft.Input
-	if cur.Text == "" && len(cur.Attachments) == 0 && len(cur.Quotes) == 0 {
-		delete(a.Drafts, sw.SessionID)
-		if entry := a.Composer.SessionUIStore[sw.SessionID]; entry != nil {
-			entry.Draft = state.SessionDraft{}
-		}
-	} else {
-		a.Drafts[sw.SessionID] = cur
-		a.SessionUIEntryFor(sw.SessionID).Draft = cur
-	}
-	updatedMain := false
-	for _, vp := range a.VisiblePanes() {
-		if vp == nil || vp.SessionID != sw.SessionID {
-			continue
-		}
-		dst := &vp.EnsureComposer().ComposerDraftState
-		if syncMedia && (!slices.Equal(dst.Attachments, swDraft.Attachments) || !state.DraftQuotesEqual(dst.Quotes, swDraft.Quotes)) {
-			dst.Attachments = append([]state.PendingAttachment(nil), swDraft.Attachments...)
-			dst.Quotes = append([]state.DraftQuote(nil), swDraft.Quotes...)
-			if len(dst.Attachments) == 0 {
-				dst.AttachmentChips.Reset()
-			} else {
-				dst.AttachmentChips.Version++
-			}
-			if len(dst.Quotes) == 0 {
-				dst.QuotePreviewID = ""
-				dst.QuoteChips.Reset()
-			} else {
-				dst.QuoteChips.Version++
-			}
-			updatedMain = true
-		}
-		if dst.Input != swDraft.Input {
-			dst.Input = swDraft.Input
-			dst.PendingDraft = swDraft.Input
-			dst.PendingDraftSet = true
-			dst.PendingDraftFromPopout = true
-			updatedMain = true
-		}
-	}
-	if !updatedMain && !a.Composer.Panes.IsSplit() && a.CurrentID == sw.SessionID {
-		if syncMedia && (!slices.Equal(a.Composer.Attachments, swDraft.Attachments) || !state.DraftQuotesEqual(a.Composer.Quotes, swDraft.Quotes)) {
-			a.Composer.Attachments = append([]state.PendingAttachment(nil), swDraft.Attachments...)
-			a.Composer.Quotes = append([]state.DraftQuote(nil), swDraft.Quotes...)
-			if len(a.Composer.Attachments) == 0 {
-				a.Composer.AttachmentChips.Reset()
-			} else {
-				a.Composer.AttachmentChips.Version++
-			}
-			if len(a.Composer.Quotes) == 0 {
-				a.Composer.QuotePreviewID = ""
-				a.Composer.QuoteChips.Reset()
-			} else {
-				a.Composer.QuoteChips.Version++
-			}
-			updatedMain = true
-		}
-		if a.Composer.Input != swDraft.Input {
-			a.Composer.Input = swDraft.Input
-			a.Composer.PendingDraft = swDraft.Input
-			a.Composer.PendingDraftSet = true
-			a.Composer.PendingDraftFromPopout = true
-			updatedMain = true
-		}
-	}
-	if updatedMain {
+	a.SaveSessionDraft(sw.SessionID, draft)
+	if main != nil && draft.SyncToPane(main) {
 		a.Signals.Notify(kit.DomainComposer)
 		if a.RT.HasDispatch() {
 			a.RT.Dispatch(func() {})
@@ -127,66 +62,11 @@ func (a *view) syncSessionWindowDraftWithMedia(sw *state.SessionPopoutWindow, sy
 
 // pushDraftToSessionWindow 将主窗口对当前会话草稿的编辑或清空实时同步到打开中的独立会话窗。
 func (a *view) pushDraftToSessionWindow(sessionID, text string) {
-	if sessionID == "" || a.Panels.SessionWindows == nil {
-		return
-	}
 	sw := a.Panels.SessionWindows[sessionID]
-	if sw == nil || sw.Closing {
+	if sessionID == "" || sw == nil || sw.Closing {
 		return
 	}
-	cp := sw.EnsurePane()
-	dst := &cp.Composer.ComposerDraftState
-	changed := dst.Input != text
-	if changed {
-		dst.Input = text
-		dst.PendingDraft = text
-		dst.PendingDraftSet = true
-		dst.PendingDraftFromMain = true
-	}
-	var srcAtts []state.PendingAttachment
-	var srcQuotes []state.DraftQuote
-	hasSrcMedia := false
-	for _, vp := range a.VisiblePanes() {
-		if vp == nil || vp.SessionID != sessionID {
-			continue
-		}
-		src := &vp.EnsureComposer().ComposerDraftState
-		srcAtts, srcQuotes, hasSrcMedia = src.Attachments, src.Quotes, true
-		break
-	}
-	if !hasSrcMedia && !a.Composer.Panes.IsSplit() && a.CurrentID == sessionID {
-		srcAtts, srcQuotes, hasSrcMedia = a.Composer.Attachments, a.Composer.Quotes, true
-	}
-	if !hasSrcMedia && a.Drafts != nil {
-		if d, ok := a.Drafts[sessionID]; ok {
-			srcAtts, srcQuotes, hasSrcMedia = d.Attachments, d.Quotes, true
-		}
-	}
-	if hasSrcMedia && (!slices.Equal(srcAtts, dst.Attachments) || !state.DraftQuotesEqual(srcQuotes, dst.Quotes)) {
-		dst.Attachments = append([]state.PendingAttachment(nil), srcAtts...)
-		dst.Quotes = append([]state.DraftQuote(nil), srcQuotes...)
-		if len(dst.Attachments) == 0 {
-			dst.AttachmentChips.Reset()
-		} else {
-			dst.AttachmentChips.Version++
-		}
-		if len(dst.Quotes) == 0 {
-			dst.QuotePreviewID = ""
-			dst.QuoteChips.Reset()
-		} else {
-			dst.QuoteChips.Version++
-		}
-		changed = true
-	}
-	if !changed {
-		return
-	}
-	sw.InputDirty = false
-	// 所有生产调用方均在提交事务边界统一合发 DomainComposer；此处仅唤醒独立窗帧，
-	// 避免在主窗同步回调中提前重入独立窗 ui.Watch 消费 PendingDraftSet 或同帧重复通知。
-	if sw.Win != nil {
-		sw.Win.Update(func() {})
-	}
+	sw.SyncDraft(a.mainDraftWithText(a.MainDraftPane(sessionID), sessionID, text))
 }
 
 func (a *view) cleanupSessionWindowOverlays(sw *state.SessionPopoutWindow) {

@@ -48,6 +48,7 @@ type Host struct {
 	RetryLastTurnFor, OpenHookRunsModal                  func(string)
 	HasModalBackdropOpen, HasAnyOverlayOpen              func() bool
 	ContinueCurrent, StopSteward                         func()
+	FocusPane                                            func(target *state.ChatPane)
 	AttachFilePaths                                      func(cp *pane.ChatPane, paths []string)
 	BuildBackdropLayer                                   func(scope string)
 	BuildEnvironmentCard                                 func(sv *state.SessionView, width float32)

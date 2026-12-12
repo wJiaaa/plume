@@ -10,29 +10,21 @@ import (
 
 // Host 定义存储清理与关于页所需的跨大域回调契约。
 type Host struct {
-	AppVersionString                  func() string
-	CancelPendingUpdate               func()
-	CheckForUpdates                   func(manual bool)
-	DisposeSessionView                func(view *state.SessionView)
-	ExportAllSQLite                   func()
-	ForgetSessionScratchAsync         func(ids ...string)
-	GarbageCollectMediaAsync          func()
-	InstallPendingUpdate              func()
-	LocalizedUpdateNotes              func(raw, locale string) string
-	OnSessionArchivedOrDeleted        func(sessionID string, deleted bool, wasArchived bool)
-	OnWorkspaceChanged                func()
-	PausePendingUpdate                func()
-	PruneHistorySession               func(deletedID string)
-	RelaunchForUpdate                 func()
-	ReloadSessions                    func()
-	RemoveCollapsedThread             func(ids ...string)
-	RestoreDraft                      func(sessionID string)
-	RestoreSessionPanelState          func(sessionID string)
-	ResumePendingUpdate               func()
-	SetSessionActivity                func(id string, mark state.SessionActivity)
-	SetUpdateChannel                  func(channel string)
-	SyncSessionModelAndEffortOnSwitch func()
-	UpdateProgressRatio               func() float32
+	AppVersionString          func() string
+	CancelPendingUpdate       func()
+	CheckForUpdates           func(manual bool)
+	CleanupDeletedSessions    func(ids []string)
+	ExportAllSQLite           func()
+	ForgetSessionScratchAsync func(ids ...string)
+	GarbageCollectMediaAsync  func()
+	InstallPendingUpdate      func()
+	LocalizedUpdateNotes      func(raw, locale string) string
+	PausePendingUpdate        func()
+	RelaunchForUpdate         func()
+	ReloadSessions            func()
+	ResumePendingUpdate       func()
+	SetUpdateChannel          func(channel string)
+	UpdateProgressRatio       func() float32
 }
 
 func (h *Host) orEmpty() *Host {

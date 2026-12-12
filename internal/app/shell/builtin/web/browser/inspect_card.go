@@ -330,10 +330,7 @@ func (p *Plugin) applyInspectDraft(sessionID string, cap *InspectCapture, pngByt
 			att = &saved
 		}
 	}
-	if a.Drafts == nil {
-		a.Drafts = map[string]state.SessionDraft{}
-	}
-	d := a.Drafts[sid]
+	d := a.SnapshotSessionDraft(sid)
 	if strings.TrimSpace(d.Text) != "" {
 		d.Text = strings.TrimRight(d.Text, "\n") + "\n\n" + promptText
 	} else {
@@ -342,30 +339,10 @@ func (p *Plugin) applyInspectDraft(sessionID string, cap *InspectCapture, pngByt
 	if att != nil {
 		d.Attachments = append(d.Attachments, *att)
 	}
-	a.Drafts[sid] = d
-	a.SessionUIEntryFor(sid).Draft = d
-	if mgr := a.EnsurePanes(); mgr != nil {
-		if pane := mgr.PaneForSession(sid); pane != nil {
-			pane.Composer.Input, pane.Composer.PendingDraft, pane.Composer.PendingDraftSet = d.Text, d.Text, true
-			pane.Composer.PendingFocus, pane.Composer.PendingFocusEnd = true, true
-			if att != nil {
-				pane.Composer.Attachments = append(pane.Composer.Attachments, *att)
-			}
-		}
-	}
-	if a.CurrentID == sid || sid == "" {
-		a.Composer.Input, a.Composer.PendingDraft, a.Composer.PendingDraftSet = d.Text, d.Text, true
-		a.Composer.PendingFocus, a.Composer.PendingFocusEnd = true, true
-		if att != nil {
-			a.Composer.Attachments = append(a.Composer.Attachments, *att)
-		}
-	}
-	if p.shellHost.PushDraftToSessionWindow != nil && sid != "" {
-		p.shellHost.PushDraftToSessionWindow(sid, d.Text)
-	}
+	a.UpdateSessionDraft(sid, d)
 	p.inspectCard = nil
 	p.inspectActive = false
-	a.Signals.Notify(kit.DomainComposer, kit.DomainPanel, kit.DomainOverlays)
+	a.Signals.Notify(kit.DomainPanel, kit.DomainOverlays)
 	p.bumpInspect()
 	if toast != "" {
 		p.notifyToast(toast, false)

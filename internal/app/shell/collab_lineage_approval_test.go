@@ -494,7 +494,6 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 			"sess-parent": {Id: "sess-parent", GroupExpanded: map[string]bool{}},
 			"sess-child":  {Id: "sess-child", GroupExpanded: map[string]bool{}},
 		},
-		Drafts: map[string]state.SessionDraft{},
 	}
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = "sess-parent"
@@ -613,8 +612,7 @@ func TestCollabM2ChatCardContributorAndCollabRowsHeadless(t *testing.T) {
 			{ID: "sess-peer", Title: "架构会话", MessageCount: 2},
 			{ID: "sess-worker", Title: "后台调研", MessageCount: 1},
 		},
-		Views:  map[string]*state.SessionView{},
-		Drafts: map[string]state.SessionDraft{},
+		Views: map[string]*state.SessionView{},
 	}
 	plugin := &m2CollabTestPlugin{
 		id:         "plume.m2-cards",

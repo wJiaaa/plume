@@ -39,7 +39,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// SessionOps 封装内置插件访问会话导航、子会话窗格与会话元数据的显式回调（11 字段）。
+// SessionOps 封装内置插件访问会话导航、子会话窗格与会话元数据的显式回调（10 字段）。
 type SessionOps struct {
 	ChildChat             *childchat.Host
 	ContinueSession       func(sessionID string)
@@ -47,7 +47,6 @@ type SessionOps struct {
 	OpenSession           func(sessionID string)
 	OpenSessionWindow     func(sessionID string)
 	ReplaceSessionSummary func(sum session.Summary)
-	RestoreDraft          func(sessionID string)
 	SessionTitleByID      func(id string) string
 	SetSessionActivity    func(sessionID string, activity state.SessionActivity)
 	SetSessionArchived    func(sessionID string, archived bool)
@@ -87,7 +86,7 @@ type WorkspaceOps struct {
 	TogglePanelKindShortcut            func(kind state.PanelTabKind)
 }
 
-// OverlayOps 封装内置插件访问窗口焦点、图片标注与媒体缩略图的显式回调（8 字段）。
+// OverlayOps 封装内置插件访问窗口焦点、图片标注与媒体缩略图的显式回调（7 字段）。
 type OverlayOps struct {
 	CopyImageToClipboard     func(path string) error
 	HasAnyWindowFocused      func() bool
@@ -96,7 +95,6 @@ type OverlayOps struct {
 	MediaBitmapState         func(path string) (*ui.Bitmap, bool)
 	MediaThumbBitmapState    func(path string, maxSide int) (*ui.Bitmap, bool)
 	OpenAnnotateWithCallback func(srcPath, sessionID string, onAttach func(rawPNG []byte))
-	PushDraftToSessionWindow func(sessionID, text string)
 }
 
 // ExtensionOps 封装内置插件访问供应商清单、外链与编辑器主题的显式回调（4 字段）。
@@ -148,7 +146,6 @@ func defaultBuiltinPlugins(a *state.App, h *Host) []stateplugins.BuiltinPlugin {
 	return []stateplugins.BuiltinPlugin{
 		splitview.New(a, &splitview.Host{
 			OnWorkspaceChanged:                sh.OnWorkspaceChanged,
-			RestoreDraft:                      sh.RestoreDraft,
 			RestoreSessionPanelState:          sh.RestoreSessionPanelState,
 			SessionTitleByID:                  sh.SessionTitleByID,
 			SetSessionActivity:                sh.SetSessionActivity,
@@ -160,7 +157,6 @@ func defaultBuiltinPlugins(a *state.App, h *Host) []stateplugins.BuiltinPlugin {
 			ChildChat:                          sh.ChildChat,
 			HasPendingApprovalForSession:       sh.HasPendingApprovalForSession,
 			ModelForSession:                    sh.ModelForSession,
-			PushDraftToSessionWindow:           sh.PushDraftToSessionWindow,
 			StartTurn:                          startTurn,
 			StopSession:                        sh.StopSession,
 			SyncCurrentSessionPanelPersistence: sh.SyncCurrentSessionPanelPersistence,
@@ -222,7 +218,6 @@ func defaultBuiltinPlugins(a *state.App, h *Host) []stateplugins.BuiltinPlugin {
 		webbrowser.New(a, &webbrowser.Host{
 			MainWindow:                         sh.MainWindow,
 			OpenExternal:                       sh.OpenExternal,
-			PushDraftToSessionWindow:           sh.PushDraftToSessionWindow,
 			StopSession:                        sh.StopSession,
 			SyncCurrentSessionPanelPersistence: sh.SyncCurrentSessionPanelPersistence,
 		}),

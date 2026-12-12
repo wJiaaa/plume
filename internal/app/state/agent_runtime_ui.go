@@ -193,8 +193,7 @@ func (r *Runtime) RetryPolicy() llm.RetryPolicy {
 	return r.Config().RetryPolicy
 }
 
-// SetCurrentSessionID 由主线程在打开或切换会话时原子发布当前活跃会话 ID，供后台协程无锁安全读取。
-func (r *Runtime) SetCurrentSessionID(id string) {
+func (r *Runtime) setCurrentSessionID(id string) {
 	if r == nil {
 		return
 	}

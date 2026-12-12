@@ -478,7 +478,6 @@ func TestGalleryEditBarAnnotateSendDraftProtectionAwaitEditAndStop(t *testing.T)
 		DataDir:  dir,
 		Sessions: []session.Summary{{ID: "s1", Title: "海报迭代"}},
 		Views:    map[string]*state.SessionView{"s1": view},
-		Drafts:   map[string]state.SessionDraft{},
 		Overlays: state.OverlayUIState{ActivePluginRailPage: galleryRailPageID},
 	}
 	plg := newGalleryTestPlugin(t, app, &Host{
@@ -577,7 +576,7 @@ func TestGalleryEditBarAnnotateSendDraftProtectionAwaitEditAndStop(t *testing.T)
 
 	// 3. 目标会话已有草稿时，保护原草稿，走 ApplyComposerDraft(..., appendMode=true) 不直接发出。
 	sentText = ""
-	app.Drafts["s1"] = state.SessionDraft{Text: "用户正在写的草稿"}
+	app.SaveSessionDraft("s1", state.SessionDraft{Text: "用户正在写的草稿"})
 	writeTestMediaPNG(t, dir, "edited.png", 128, 128, color.NRGBA{R: 50, G: 200, B: 120, A: 255})
 	plg.setEditDraft("再加一点暖光")
 	tester.Frame()

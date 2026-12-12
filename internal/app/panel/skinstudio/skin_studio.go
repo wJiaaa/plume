@@ -250,15 +250,7 @@ func (a *view) copySkinStudioJSON(m locales.Messages, skin skinstudio.StudioSkin
 }
 
 func (a *view) draftAISkinDesign(m locales.Messages) {
-	if cur := strings.TrimSpace(a.Composer.Input); cur == "" {
-		a.Composer.Input = aiSkinDesignPrompt
-	} else {
-		a.Composer.Input = cur + "\n\n" + aiSkinDesignPrompt
-	}
-	a.Composer.PendingDraft = a.Composer.Input
-	a.Composer.PendingDraftSet = true
-	a.Composer.PendingFocusEnd = true
-	a.Composer.PendingFocus = true
+	a.host.AppendComposerPrompt(aiSkinDesignPrompt)
 	a.SkinStudio.DialogOpen = false
 	a.AgentRuntime.LeaveExtensions()
 	a.LeavePluginRailPage()

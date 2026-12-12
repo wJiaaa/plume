@@ -210,10 +210,7 @@ func (a *view) handleTerminalOnKey(tab *state.PanelTab, mods ui.Modifiers, key u
 				if a.host.HasBlockingNavModal != nil && a.host.HasBlockingNavModal(true, true) {
 					return
 				}
-				a.CloseTransientPopovers()
-				a.Overlays.CmdK.Open = false
-				a.Settings.SettingsOpen = true
-				a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+				a.OpenSettings("")
 			})
 		}
 		return true

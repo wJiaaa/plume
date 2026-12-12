@@ -12,6 +12,7 @@ import (
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
+	"slices"
 	"time"
 )
 
@@ -198,6 +199,188 @@ type SessionDraft struct {
 	Text        string
 	Attachments []PendingAttachment
 	Quotes      []DraftQuote
+}
+
+func (draft SessionDraft) clone() SessionDraft {
+	draft.Attachments = slices.Clone(draft.Attachments)
+	draft.Quotes = slices.Clone(draft.Quotes)
+	return draft
+}
+
+// SelectDraftProject 切换新对话项目；留在空白页时先按旧项目保存，再按新项目恢复。
+func (a *App) SelectDraftProject(projectID string) {
+	if a.Prefs.SelectedProjectID == projectID {
+		return
+	}
+	if a.CurrentID != "" {
+		a.Prefs.SelectedProjectID = projectID
+		return
+	}
+	active := a.ActivePane()
+	a.SavePaneDraft(active)
+	a.Prefs.SelectedProjectID = projectID
+	active.BumpSessionEpoch()
+	a.RestorePaneDraft(active)
+	a.Signals.Notify(kit.DomainComposer, kit.DomainSidebar, kit.DomainChat)
+}
+
+// DraftTarget 固定草稿所属的会话或项目空白页，异步回调不再依赖当前选择。
+type DraftTarget struct {
+	SessionID string
+	projectID string
+}
+
+// DraftTarget 将空会话 ID 绑定到当前项目，非空 ID 与项目无关。
+func (a *App) DraftTarget(sessionID string) DraftTarget {
+	if sessionID == "" {
+		return DraftTarget{projectID: a.Prefs.SelectedProjectID}
+	}
+	return DraftTarget{SessionID: sessionID}
+}
+
+// SaveSessionDraft 保存指定会话或当前项目空白页的快照。
+func (a *App) SaveSessionDraft(sessionID string, draft SessionDraft) {
+	a.SaveDraft(a.DraftTarget(sessionID), draft)
+}
+
+// SaveDraft 保存已定位目标的独立快照，空草稿释放对应的存储槽。
+func (a *App) SaveDraft(target DraftTarget, draft SessionDraft) {
+	if draft.Text == "" && len(draft.Attachments) == 0 && len(draft.Quotes) == 0 {
+		delete(a.drafts, target)
+		return
+	}
+	if a.drafts == nil {
+		a.drafts = make(map[DraftTarget]SessionDraft)
+	}
+	a.drafts[target] = draft.clone()
+}
+
+// SavedSessionDraft 返回上次保存的草稿，供窗格重新绑定时恢复。
+func (a *App) SavedSessionDraft(sessionID string) SessionDraft {
+	return a.SavedDraft(a.DraftTarget(sessionID))
+}
+
+// SavedDraft 返回已定位目标的独立快照。
+func (a *App) SavedDraft(target DraftTarget) SessionDraft {
+	return a.drafts[target].clone()
+}
+
+// SavedDraftCount 返回已保存的草稿数，供侧栏缓存使用。
+func (a *App) SavedDraftCount() int {
+	return len(a.drafts)
+}
+
+// SavePaneDraft 在窗格重新绑定前保存正在编辑的内容。
+func (a *App) SavePaneDraft(target *ChatPane) {
+	composer := target.EnsureComposer()
+	a.SaveSessionDraft(target.SessionID, SessionDraft{Text: composer.Input, Attachments: composer.Attachments, Quotes: composer.Quotes})
+}
+
+// RestorePaneDraft 恢复窗格绑定的会话，丢弃上一会话尚未消费的编辑器指令。
+func (a *App) RestorePaneDraft(target *ChatPane) {
+	draft := a.SavedSessionDraft(target.SessionID)
+	composer := target.EnsureComposer()
+	composer.InputHistoryCursor = -1
+	composer.InputHistoryBackup = ""
+	composer.QuotePreviewID = ""
+	composer.AttachmentChips.Reset()
+	composer.QuoteChips.Reset()
+	composer.PendingDraft = ""
+	composer.PendingDraftSet = false
+	composer.PendingDraftFromPopout = false
+	composer.PendingDraftFromMain = false
+	composer.PendingFocusEnd = false
+	composer.Input = draft.Text
+	composer.Attachments = draft.Attachments
+	composer.Quotes = draft.Quotes
+}
+
+// MainDraftPane 定位主窗口内的编辑窗格；空白页仅匹配当前空白窗格。
+func (a *App) MainDraftPane(sessionID string) *ChatPane {
+	if active := a.ActivePane(); active.SessionID == sessionID {
+		return active
+	}
+	if sessionID == "" {
+		return nil
+	}
+	if target := a.Composer.Panes.PaneForSession(sessionID); target != nil {
+		return target
+	}
+	for _, child := range a.Composer.VisibleChildPanes {
+		if child != nil && child.SessionID == sessionID {
+			return child
+		}
+	}
+	return nil
+}
+
+// DraftPane 让读取与追加使用同一编辑源，主窗不可见时才取独立窗。
+func (a *App) DraftPane(target DraftTarget) *ChatPane {
+	if target != a.DraftTarget(target.SessionID) {
+		return nil
+	}
+	if main := a.MainDraftPane(target.SessionID); main != nil {
+		return main
+	}
+	if window := a.Panels.SessionWindows[target.SessionID]; window != nil && !window.Closing {
+		return window.EnsurePane()
+	}
+	return nil
+}
+
+// SnapshotSessionDraft 优先读取正在编辑的窗格，否则读取已保存的快照。
+func (a *App) SnapshotSessionDraft(sessionID string) SessionDraft {
+	target := a.DraftTarget(sessionID)
+	editor := a.DraftPane(target)
+	if editor == nil {
+		return a.SavedDraft(target)
+	}
+	composer := editor.EnsureComposer()
+	return SessionDraft{Text: composer.Input, Attachments: composer.Attachments, Quotes: composer.Quotes}.clone()
+}
+
+// UpdateSessionDraft 提交定向写入，同步快照、主窗和独立窗后再通知，不切换焦点。
+func (a *App) UpdateSessionDraft(sessionID string, draft SessionDraft) {
+	a.SaveSessionDraft(sessionID, draft)
+	if target := a.MainDraftPane(sessionID); target != nil {
+		composer := target.EnsureComposer()
+		composer.Input = draft.Text
+		composer.PendingDraft = draft.Text
+		composer.PendingDraftSet = true
+		composer.PendingDraftFromPopout = false
+		composer.PendingFocusEnd = true
+		composer.Attachments = slices.Clone(draft.Attachments)
+		composer.Quotes = slices.Clone(draft.Quotes)
+	}
+	a.Panels.SessionWindows[sessionID].SyncDraft(draft)
+	a.Signals.Notify(kit.DomainComposer, kit.DomainSidebar)
+}
+
+// VisitDraftMediaPaths 在主线程收集所有草稿持有的媒体，避免后台回收仍在编辑的原图。
+func (a *App) VisitDraftMediaPaths(visit func(string)) {
+	collect := func(attachments []PendingAttachment) {
+		for _, attachment := range attachments {
+			if attachment.MediaPath != "" {
+				visit(attachment.MediaPath)
+			}
+		}
+	}
+	for _, draft := range a.drafts {
+		collect(draft.Attachments)
+	}
+	for _, target := range a.VisiblePanes() {
+		collect(target.EnsureComposer().Attachments)
+	}
+	for _, child := range a.Composer.VisibleChildPanes {
+		if child != nil {
+			collect(child.EnsureComposer().Attachments)
+		}
+	}
+	for _, window := range a.Panels.SessionWindows {
+		if window != nil && !window.Closing && window.Pane != nil {
+			collect(window.Pane.EnsureComposer().Attachments)
+		}
+	}
 }
 
 // DraftQuotesEqual 按顺序比较两份草稿引用切片的语义内容（Id、Text、From）是否完全一致。

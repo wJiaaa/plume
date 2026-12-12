@@ -412,7 +412,7 @@ func TestRevertAndEditResendForNonActiveSessionIsolation(t *testing.T) {
 	a.Views[sB.ID].Messages = a.Views[sB.ID].Messages[:2]
 
 	// 2. 对非激活会话 sB 发起连文件撤回并执行（Update==nil 同步路径）：
-	//    磁盘回滚 v1，sB 消息清空，草稿恢复到 sB 的 Drafts/SessionUIStore，激活会话 sA 丝毫不受污染。
+	//    磁盘回滚 v1，sB 消息清空，草稿恢复到 sB 的 草稿存储，激活会话 sA 丝毫不受污染。
 	RequestRevertWithFilesFor(a, sB.ID, msgB, true, nil)
 	if a.AgentRuntime.Workflow.RevertModal == nil || a.AgentRuntime.Workflow.RevertModal.SessionID != sB.ID {
 		t.Fatalf("RevertModal 应绑定到非激活会话 sB，actual=%+v", a.AgentRuntime.Workflow.RevertModal)
@@ -426,8 +426,8 @@ func TestRevertAndEditResendForNonActiveSessionIsolation(t *testing.T) {
 	if len(a.Views[sB.ID].Messages) != 0 {
 		t.Fatalf("sB 消息应已截断清空，剩余=%d", len(a.Views[sB.ID].Messages))
 	}
-	if a.Drafts[sB.ID].Text != "修改 B 的代码" || a.Composer.SessionUIStore[sB.ID].Draft.Text != "修改 B 的代码" {
-		t.Fatalf("sB 撤回草稿应精准恢复到 sB 专属草稿存储，draft=%+v ui=%+v", a.Drafts[sB.ID], a.Composer.SessionUIStore[sB.ID])
+	if a.SavedSessionDraft(sB.ID).Text != "修改 B 的代码" {
+		t.Fatalf("sB 撤回草稿应精准恢复到 sB 专属草稿存储，draft=%+v", a.SavedSessionDraft(sB.ID))
 	}
 	if a.Composer.Input != "正在输入的 A 草稿" || a.Composer.PendingDraftSet || len(a.Composer.Attachments) != 1 || a.Composer.Attachments[0].Id != "att-a" {
 		t.Fatalf("撤回非激活会话 sB 不得污染激活会话 sA 的输入框与附件：input=%q pendingSet=%v atts=%+v", a.Composer.Input, a.Composer.PendingDraftSet, a.Composer.Attachments)
@@ -440,10 +440,8 @@ func TestRevertAndEditResendForNonActiveSessionIsolation(t *testing.T) {
 func TestSessionHasDraftAttachmentsIsolation(t *testing.T) {
 	a := &state.App{
 		CurrentID: "sess-a",
-		Drafts: map[string]state.SessionDraft{
-			"sess-c": {Attachments: []state.PendingAttachment{{Id: "att-c", Name: "c.txt"}}},
-		},
 	}
+	a.SaveSessionDraft("sess-c", state.SessionDraft{Attachments: []state.PendingAttachment{{Id: "att-c", Name: "c.txt"}}})
 	a.Composer.Attachments = []state.PendingAttachment{{Id: "att-a", Name: "a.txt"}}
 
 	if !sessionops.SessionHasDraftAttachments(a, "sess-a") {

@@ -225,7 +225,7 @@ func TestPhase5EndToEndWiring_Wave4BScriptsArchiveAndWorktree(t *testing.T) {
 	if _, _, err := h.app.RT.Ext.Wakeups.ScheduleWakeup(sid, "call-arch-1", 120, "归档前唤醒", "检查"); err != nil {
 		t.Fatalf("注册归档测试唤醒失败: %v", err)
 	}
-	h.app.settings.storage.OnSessionArchivedOrDeleted(sid, false, false)
+	h.app.sidebar.sessions.OnSessionArchivedOrDeleted(sid, false, false)
 	if !slices.Contains(stubExec.closedTags, corescripts.StopOnArchiveTag) {
 		t.Fatalf("归档会话必须经 CloseByTagImmediate 关闭 StopOnArchiveTag 终端: %v", stubExec.closedTags)
 	}

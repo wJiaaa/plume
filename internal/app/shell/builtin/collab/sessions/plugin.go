@@ -354,7 +354,7 @@ func (p *Plugin) openTargetSession(sessionID string) {
 	if p.app.Composer.Panes.IsSplit() {
 		if other := p.app.Composer.Panes.PaneForSession(sid); other != nil {
 			p.app.Composer.Panes.SetActive(other.ID)
-			p.app.CurrentID = sid
+			p.app.CommitActiveSession(sid)
 		}
 	}
 }

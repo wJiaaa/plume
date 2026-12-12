@@ -24,9 +24,10 @@ func TestDefaultPreferencesAndCaches(t *testing.T) {
 	if ws == nil || a.WorkspaceCacheEntryFor("/tmp/demo") != ws {
 		t.Fatal("WorkspaceCacheEntryFor 应稳定复用目录条目")
 	}
-	su := a.SessionUIEntryFor("s1")
-	if su == nil || a.SessionUIEntryFor("s1") != su {
-		t.Fatal("SessionUIEntryFor 应稳定复用会话条目")
+	a.Prefs.PanelSessions = map[string]SavedPanelState{"s1": {Width: 321}}
+	su := a.EnsureSessionPanel("s1")
+	if su == nil || su.Width != 321 || a.EnsureSessionPanel("s1") != su {
+		t.Fatal("EnsureSessionPanel 应加载偏好宽度并稳定复用会话面板")
 	}
 
 	// 单屏模式下 EnsurePanes / ActivePane 应与 CurrentID 保持同步。
@@ -148,6 +149,47 @@ func TestPopoutFocusAtomicStateConcurrent(t *testing.T) {
 	}
 }
 
+func TestUpdateSessionDraftMirrorsPopoutWithoutTakingFocus(t *testing.T) {
+	app := &App{CurrentID: "main"}
+	app.Composer.Input = "主窗内容"
+	window := &SessionPopoutWindow{SessionID: "other"}
+	app.Panels.SessionWindows = map[string]*SessionPopoutWindow{"other": window}
+	composer := window.EnsurePane().EnsureComposer()
+	draft := SessionDraft{
+		Text:        "后台更新",
+		Attachments: []PendingAttachment{{Id: "attachment"}},
+		Quotes:      []DraftQuote{{Id: "quote"}},
+	}
+	app.UpdateSessionDraft("other", draft)
+	if composer.Input != draft.Text || !composer.PendingDraftSet || composer.PendingDraft != draft.Text || composer.PendingFocus {
+		t.Fatal("定向更新应同步独立窗输入框，不改变焦点")
+	}
+	if app.ActiveSessionID() != "main" || app.Composer.Input != "主窗内容" || app.Composer.PendingDraftSet {
+		t.Fatal("后台更新不得触碰当前会话")
+	}
+	composer.Attachments[0].Id = "edited"
+	composer.Quotes[0].Id = "edited"
+	saved := app.SavedSessionDraft("other")
+	if saved.Attachments[0].Id != "attachment" || saved.Quotes[0].Id != "quote" || draft.Quotes[0].Id != "quote" {
+		t.Fatal("独立窗和草稿快照不得共享切片")
+	}
+	window.Closing = true
+	app.UpdateSessionDraft("other", SessionDraft{Text: "关闭后"})
+	if composer.Input != draft.Text || app.SnapshotSessionDraft("other").Text != "关闭后" {
+		t.Fatal("关闭中的独立窗不得再参与草稿读写")
+	}
+}
+
+func TestBlankDraftDoesNotAliasSessionID(t *testing.T) {
+	app := &App{}
+	app.SelectDraftProject("project")
+	app.SaveSessionDraft("", SessionDraft{Text: "空白页"})
+	app.SaveSessionDraft("blank:project", SessionDraft{Text: "会话"})
+	if app.SavedSessionDraft("").Text != "空白页" || app.SavedSessionDraft("blank:project").Text != "会话" {
+		t.Fatal("项目草稿和会话 ID 必须独立寻址")
+	}
+}
+
 func TestSessionDraftHasContentAndAppLookup(t *testing.T) {
 	if (SessionDraft{}).HasContent() {
 		t.Fatal("空草稿不应判定为有内容")
@@ -170,41 +212,63 @@ func TestSessionDraftHasContentAndAppLookup(t *testing.T) {
 		t.Fatal("nil App 不应报告存在草稿")
 	}
 
-	a := &App{
-		Drafts: map[string]SessionDraft{
-			"s-text":       {Text: "未发送内容"},
-			"s-ws":         {Text: "   \n\t"},
-			"s-att":        {Attachments: []PendingAttachment{{Name: "a.png", IsImage: true}}},
-			"s-quote":      {Quotes: []DraftQuote{{Id: "q-1", Text: "ref"}}},
-			"s-empty-over": {},
-		},
-		Composer: ComposerUIState{
-			SessionUIStore: map[string]*SessionUIEntry{
-				"s-store-only": {Draft: SessionDraft{Text: "来自 SessionUIStore 的草稿"}},
-				"s-store-ws":   {Draft: SessionDraft{Text: "   "}},
-				"s-store-nil":  nil,
-				"s-empty-over": {Draft: SessionDraft{Text: "旧存储残留"}},
-			},
-		},
+	appDraft := SessionDraft{Attachments: []PendingAttachment{{Name: "a.png"}}, Quotes: []DraftQuote{{Id: "q-1"}}}
+	a := &App{}
+	a.SaveSessionDraft("s-text", SessionDraft{Text: "未发送内容"})
+	a.SaveSessionDraft("s-ws", SessionDraft{Text: "   \n\t"})
+	a.SaveSessionDraft("s-att", SessionDraft{Attachments: appDraft.Attachments})
+	a.SaveSessionDraft("s-quote", SessionDraft{Quotes: appDraft.Quotes})
+	a.SaveSessionDraft("", appDraft)
+	appDraft.Attachments[0].Name = "changed"
+	appDraft.Quotes[0].Id = "changed"
+	saved := a.SavedSessionDraft("")
+	if saved.Attachments[0].Name != "a.png" || saved.Quotes[0].Id != "q-1" {
+		t.Fatal("保存草稿不能共享输入切片")
 	}
-
+	saved.Attachments[0].Name = "changed"
+	saved.Quotes[0].Id = "changed"
+	again := a.SavedSessionDraft("")
+	if again.Attachments[0].Name != "a.png" || again.Quotes[0].Id != "q-1" {
+		t.Fatal("读取草稿不能暴露内部切片")
+	}
 	if a.HasSessionDraft("") {
 		t.Fatal("空 sessionID 不应报告存在草稿")
 	}
 	if !a.HasSessionDraft("s-text") || !a.HasSessionDraft("s-att") || !a.HasSessionDraft("s-quote") {
-		t.Fatal("Drafts 中含文本/附件/引用的会话应返回 true")
+		t.Fatal("已保存的草稿中含文本/附件/引用的会话应返回 true")
 	}
 	if a.HasSessionDraft("s-ws") {
-		t.Fatal("Drafts 中仅含空白字符的会话应返回 false")
+		t.Fatal("已保存的草稿中仅含空白字符的会话应返回 false")
 	}
-	if !a.HasSessionDraft("s-store-only") {
-		t.Fatal("Drafts 未命中时应回落检查 SessionUIStore")
+	if a.SavedSessionDraft("s-ws").Text != "   \n\t" || a.HasSessionDraft("s-missing") {
+		t.Fatal("必须保留空白文本并区分不存在的草稿")
 	}
-	if a.HasSessionDraft("s-store-ws") || a.HasSessionDraft("s-store-nil") || a.HasSessionDraft("s-missing") {
-		t.Fatal("SessionUIStore 空白/nil/缺失条目应返回 false")
+	a.SaveSessionDraft("s-text", SessionDraft{})
+	if a.HasSessionDraft("s-text") || a.SavedDraftCount() != 4 {
+		t.Fatal("清空后应移除对应的存储槽")
 	}
-	if a.HasSessionDraft("s-empty-over") {
-		t.Fatal("Drafts 已显式存在空条目时应以其为准，不再回落 SessionUIStore")
+}
+
+func TestDraftMediaIncludesEveryEditingSurface(t *testing.T) {
+	app := &App{CurrentID: "main"}
+	window := &SessionPopoutWindow{SessionID: "popout"}
+	app.Panels.SessionWindows = map[string]*SessionPopoutWindow{"popout": window}
+	child := NewChatPane("child", pane.ModeChild)
+	app.RegisterVisibleChildPane(child)
+	secondary, ok := app.EnsurePanes().OpenSecondary("other")
+	if !ok {
+		t.Fatal("未能开启副窗格")
+	}
+	for path, target := range map[string]*ChatPane{"main": app.PrimaryPane(), "other": secondary, "popout": window.EnsurePane(), "child": child} {
+		target.EnsureComposer().Attachments = []PendingAttachment{{MediaPath: path}}
+	}
+	app.SaveSessionDraft("offline", SessionDraft{Attachments: []PendingAttachment{{MediaPath: "saved"}}})
+	seen := map[string]bool{}
+	app.VisitDraftMediaPaths(func(path string) { seen[path] = true })
+	for _, path := range []string{"main", "other", "popout", "child", "saved"} {
+		if !seen[path] {
+			t.Errorf("媒体回收遗漏了草稿引用：%s", path)
+		}
 	}
 }
 

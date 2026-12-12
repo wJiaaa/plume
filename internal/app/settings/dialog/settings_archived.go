@@ -370,8 +370,7 @@ func (a *view) buildArchivedSessionRow(sess session.Summary, ap archivedPalette,
 				a.toggleArchivedSelected(sess.ID)
 				return
 			}
-			a.Settings.SettingsOpen = false
-			a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+			a.CloseSettings()
 			if a.host.OpenSession != nil {
 				a.host.OpenSession(sess.ID)
 			}

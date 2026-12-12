@@ -121,11 +121,12 @@ func TestSessionMoveKeepsCWDBlocksRunningArchiveKeepsRunningAndDeleteDescendants
 	if h.app.SessionList.ConfirmDelete == nil || len(h.app.SessionList.ConfirmDelete.Descendants) != 2 {
 		t.Fatalf("应识别 2 条后续派生会话，got=%+v", h.app.SessionList.ConfirmDelete)
 	}
-	h.app.SessionUIEntryFor(sA.ID)
+	h.app.SaveSessionDraft(sA.ID, state.SessionDraft{Text: "待删除"})
+	h.app.EnsureSessionPanel(sA.ID)
 	sidebarsess.ToggleParentSessionCollapsed(&h.app.App, sA.ID)
 	sidebarsess.DeleteSession(&h.app.App, &h.app.sidebar.sessions, sA.ID)
-	if _, exists := h.app.Composer.SessionUIStore[sA.ID]; exists {
-		t.Fatal("删除会话应清理 sessionUIStore")
+	if h.app.HasSessionDraft(sA.ID) || h.app.Panels.SessionPanels[sA.ID] != nil {
+		t.Fatal("删除会话应清理草稿与面板")
 	}
 	if sidebarsess.IsParentSessionCollapsed(&h.app.App, sA.ID) {
 		t.Fatal("删除会话应清理 CollapsedThreads")

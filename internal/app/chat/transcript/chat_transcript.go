@@ -3,6 +3,7 @@ package transcript
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -11,7 +12,6 @@ import (
 
 	chatmd "plume/internal/app/chat/markdown"
 	chatrun "plume/internal/app/chat/running"
-	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
@@ -20,7 +20,6 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/engines/markdown"
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -162,7 +161,7 @@ func (a *view) buildTranscriptFloatEnvCard(view *state.SessionView, cp *pane.Cha
 	envState := a.EnvCardStateFor(cp)
 	ui.Box().Key(paneScopedKey(cp, "transcript-float-cards")).Style(
 		s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0),
-		cards.FloatingDockBottomAttr(floatingComposer, dockHSig, 0, 0), s.ZIndex(25),
+		floatingDockBottom(floatingComposer, dockHSig, 0, 0), s.ZIndex(25),
 	).PassThrough(true).Children(func() {
 		ui.DynamicOn(func() [3]bool {
 			a.watchDomains(kit.DomainLayout, kit.DomainOverlays)
@@ -257,9 +256,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	listW := ui.NewSignal(a.paneInitialWidth(cp, c.Size().Peek().Width))
 	stageWSig := cp.EnsureStageW()
 	dockHSig := cp.EnsureComposerDockH()
-	effDockH := cards.SmoothEffectiveFloatingDockHeightWithEpoch(
-		floatingComposer, dockHSig, cp.EnsureApprovalFloatH(), readRed, cp.EnsureApprovalExpandFloor(), cp.EnsureSessionEpoch(), cp.EnsureDockSnapDone(), cp.EnsureApprovalExiting(),
-	)
+	effDockH := smoothDockHeight(cp, floatingComposer, readRed)
 	initEff := ui.Untrack(effDockH.Get)
 	if cp.EffDockHSig == nil {
 		cp.EffDockHSig = ui.NewSignal(initEff)
@@ -282,7 +279,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 		if w <= 0 {
 			w = listW.Get()
 		}
-		pl, pr, bw := kit.ComputeTranscriptColumnMetrics(w, cards.SafeDockWidth(readDockW), maxWMemo.Get(), isChild)
+		pl, pr, bw := kit.ComputeTranscriptColumnMetrics(w, safeDockWidth(readDockW), maxWMemo.Get(), isChild)
 		return transcriptColMetrics{pl, pr, bw}
 	})
 	wrap := ui.Box().Key(paneScopedKey(cp, "transcript-wrap")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
@@ -315,7 +312,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				initialMsgIDs: initialMsgIDs, arriveTracker: arriveTracker, tailHandoff: tailHandoff, chipCopyMap: chipCopyMap, bumpWindow: bumpWindow,
 			}
 			selectHost := ui.Box().Key(paneScopedKey(cp, "transcript-sel-"+sessionKey)).Style(s.Width(s.Fill), s.Height(s.Fill)).Selectable()
-			listItemsMemo := ui.NewMemoFunc(func() []state.TranscriptItem { return snapMemo.Get().listItems }, cards.TranscriptItemsEqual)
+			listItemsMemo := ui.NewMemoFunc(func() []state.TranscriptItem { return snapMemo.Get().listItems }, transcriptItemsEqual)
 			selectHost.Children(func() {
 				listEl = ui.List(listItemsMemo.Get, func(it state.TranscriptItem) string { return it.Key }, func(it state.TranscriptItem, r ui.ListRow) {
 					resizeAnchor.TrackRow(r.Index, r.Element())
@@ -354,9 +351,8 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 						kit.SetSignalIfChanged(listW, w)
 					}
 				}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(func() s.Edges {
-					dockH := max(effDockH.Get(), dockHSig.Get())
-					rawInset := cards.TranscriptBottomInsetWithDock(a.App, cp.Mode == pane.ModeChild, view.Id, floatingComposer, dockH, transcriptBottomInset, 34, 0)
-					return s.Pad(20, 0, cards.ClampTranscriptBottomInset(rawInset, dockHSig.Get(), wrapSize.Get().Height), 0)
+					inset := transcriptBottomPadding(floatingComposer, effDockH.Get(), dockHSig.Get(), wrapSize.Get().Height)
+					return s.Pad(20, 0, inset, 0)
 				}))
 			})
 			listEl.HoldRow(func() (int, float32, bool) {
@@ -398,13 +394,14 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				userDragging, followReleasedSig, focusedFrom, quoteTick, chipCopyMap, readRed, readMsgs,
 				bumpWindow, stopHoldTimer, setHoldTimer, setFollowAnim, sid, sessionKey,
 			)
-			cards.WatchTranscriptDockGrowth(effDockH, listEl, scrollSt, func() bool {
+			watchTranscriptDockGrowth(effDockH, listEl, scrollSt, func() bool {
 				return followReleasedSig.Peek() || vp.Returning || userDragging.Peek() || c.Now().Before(vp.HoldUntil) || vp.Slack > 0 || ui.Untrack(snapMemo.Get).hasLater
 			})
-			cards.BuildTranscriptEdgeFadesWithDock(paneScopedKey(cp, "transcript"), listEl, scrollSt, cards.FloatingDockReader(floatingComposer, dockHSig))
+			buildTranscriptEdgeFades(paneScopedKey(cp, "transcript"), listEl, scrollSt, floatingComposer, dockHSig)
 			a.buildSelectionQuoteHostFor(view, cp, selectHost, listEl, scrollSt, focusedRowRect, focusedFrom, quoteTick, chipCopyMap, pal)
 			a.buildQuestionNavFor(view, cp, snapMemo.Get, listW.Get, scrollSt, bumpWindow)
-			a.buildBackToLatestButton(cp, vp, listEl, scrollSt, snapMemo.Get, bumpWindow, readRed, readMsgs, pal, readDockW, floatingComposer, dockHSig)
+			bottom := floatingDockBottom(floatingComposer, dockHSig, 12, 16)
+			a.buildBackToLatestButton(cp, vp, listEl, scrollSt, snapMemo.Get, bumpWindow, readRed, readMsgs, pal, readDockW, bottom)
 			if !isChild {
 				a.buildTranscriptFloatEnvCard(view, cp, floatingComposer, dockHSig, listW)
 			}
@@ -549,89 +546,63 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it state.TranscriptItem
 	})
 }
 
-func (a *view) buildBackToLatestButton(
-	cp *pane.ChatPane,
-	vp *state.TranscriptViewport,
-	listEl *ui.ListElement[state.TranscriptItem, string],
-	scrollSt *ui.ScrollState,
-	readSnap func() transcriptSnap,
-	bumpWindow func(),
-	readRed func() bool,
-	readMsgs func() locales.Messages,
-	pal ui.Reader[theme.Palette],
-	readDockW func() float32,
-	floatingComposer bool,
-	dockHSig *ui.Signal[float32],
-) {
-	boundSID := paneSessionID(cp, nil)
-	away := func() bool {
-		a.watchDomains(kit.DomainOverlays, kit.DomainPlugins)
-		if paneSessionID(cp, nil) != boundSID {
-			return false
+// 用 GPU 渐变代替整层遮罩；输入框下方补实底，避免消息从圆角底缝漏出。
+func buildTranscriptEdgeFades(keyPrefix string, list *ui.ListElement[state.TranscriptItem, string], scroll *ui.ScrollState, floating bool, dock *ui.Signal[float32]) {
+	pal := theme.Reader()
+	topHeight := ui.NewMemo(func() float32 {
+		offset := scroll.Y()
+		if offset <= 0.5 {
+			return 0
 		}
-		if chattools.ApprovalBannerSuppressesInlineCard(a.App, cp) {
-			return false
-		}
-		if readSnap().hasLater {
-			return true
-		}
-		return !listEl.AtEnd() && scrollSt.MaxY()-scrollSt.Y() > backToLatestThreshold && !vp.Returning
-	}
-	ui.Row().Key(paneScopedKey(cp, "scroll-bottom-wrap")).Style(
-		s.Position(s.Absolute),
-		s.Left(0),
-		s.Right(func() s.Length { return s.Px(cards.SafeDockWidth(readDockW)) }),
-		cards.FloatingDockBottomAttr(floatingComposer, dockHSig, 12, 16),
-		s.Height(32),
-		s.Justify(s.Center),
-		s.ZIndex(30),
-	).PassThrough(true).Children(func() {
-		ui.Show(away, func() {
-			hovered := ui.NewSignal(false)
-			tip := func() string {
-				if a.watchDomains(kit.DomainChat); vp.UnreadWhileAway > 0 {
-					return readMsgs().ChatScrollNewContent()
-				}
-				return readMsgs().ChatScrollLatest()
-			}
-			ui.ButtonBase().Key(paneScopedKey(cp, "scroll-bottom")).Style(
-				s.Width(32), s.Height(32), s.Radius(16), s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer), s.BorderWidth(1),
-				s.Shadow(s.BoxShadow{Y: 20, Blur: 25, Spread: -5, Color: s.RGBA(0, 0, 0, 0.05)}, s.BoxShadow{Y: 8, Blur: 10, Spread: -6, Color: s.RGBA(0, 0, 0, 0.05)}),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-					borderCol := cur.LineSoft
-					if hovered.Get() {
-						borderCol = cur.Ink.Alpha(0.15)
-					}
-					return s.Of(s.Background(cur.Float), s.BorderColor(borderCol))
-				}),
-				theme.MotionAttr(anim.BackToLatestTransition()),
-			).Label(func() string { return readMsgs().ChatScrollBottomLabel() }).Tooltip(tip).OnHover(hovered.Set).OnClick(func() {
-				if ui.Untrack(readSnap).hasLater {
-					vp.ResetToLatest()
-				} else {
-					vp.UnreadWhileAway = 0
-					vp.PendingJumpMsgID = 0
-					vp.PendingAnchorKey = ""
-					vp.Window.Latest()
-					a.returnToBottom(vp, ui.Current().Now(), ui.Untrack(readRed))
-				}
-				bumpWindow()
-			}).Children(func() {
-				ui.Icon(icons.ArrowDown).Style(s.Width(14), s.Height(14), theme.HoverOf(pal), s.TextColor(func() s.Color {
-					cur := pal.Get()
-					if hovered.Get() {
-						return cur.Ink
-					}
-					return cur.InkMuted
-				}))
-				hasUnread := func() bool {
-					a.watchDomains(kit.DomainChat)
-					return vp.UnreadWhileAway > 0
-				}
-				ui.Show(hasUnread, func() {
-					ui.Box().Style(s.Position(s.Absolute), s.Top(5), s.Right(5), s.Width(6), s.Height(6), s.Radius(3), s.Background(palAccent(pal))).IgnoreInput(true)
-				})
-			})
+		return float32(math.Round(float64(min(20, offset))))
+	})
+	ui.Show(func() bool { return topHeight.Get() > 0.5 }, func() {
+		topBox := ui.Box().Key(keyPrefix+"-edge-fade-top").Style(
+			s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.ZIndex(10),
+			s.Height(func() s.Length { return s.Px(topHeight.Get()) }),
+		).IgnoreInput(true)
+		topBox.Draw(func(painter *ui.Painter, rect ui.Rect) {
+			painter.FillGradient(rect, anim.PlumeEdgeFadeGradient(pal.Peek().Shell, 180), 0)
 		})
+		theme.RepaintOn(topBox, pal)
+	})
+
+	type bottomEdge struct{ fade, solid float32 }
+	bottom := ui.NewMemo(func() bottomEdge {
+		distance := max(0, scroll.MaxY()-scroll.Y())
+		away := !list.AtEnd() && distance > 1
+		var edge bottomEdge
+		if floating && dock.Get() > 24 {
+			edge.solid = float32(math.Round(float64(dock.Get() - 6)))
+			edge.fade = 12
+			if away {
+				edge.fade = float32(math.Round(float64(min(72, 24+distance*0.75))))
+			}
+		} else if away {
+			edge.fade = float32(math.Round(float64(min(26, distance))))
+		}
+		return edge
+	})
+	bottomHeight := func() float32 {
+		edge := bottom.Get()
+		return edge.fade + edge.solid
+	}
+	ui.Show(func() bool { return bottomHeight() > 0.5 }, func() {
+		bottomBox := ui.Box().Key(keyPrefix+"-edge-fade-bot").Style(
+			s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.ZIndex(10),
+			s.Height(func() s.Length { return s.Px(bottomHeight()) }),
+		).IgnoreInput(true)
+		bottomBox.Draw(func(painter *ui.Painter, rect ui.Rect) {
+			shell := pal.Peek().Shell
+			fadeHeight := min(rect.H, bottom.Peek().fade)
+			if fadeHeight > 0.5 {
+				painter.FillGradient(ui.Rect{X: rect.X, Y: rect.Y, W: rect.W, H: fadeHeight}, anim.PlumeEdgeFadeGradient(shell, 0), 0)
+			}
+			if solidHeight := rect.H - fadeHeight; solidHeight > 0.5 {
+				painter.Fill(ui.Rect{X: rect.X, Y: rect.Y + fadeHeight, W: rect.W, H: solidHeight}, shell, 0)
+			}
+		})
+		ui.Watch(bottom.Get, func(_, _ bottomEdge) { bottomBox.Repaint() })
+		theme.RepaintOn(bottomBox, pal)
 	})
 }

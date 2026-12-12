@@ -18,7 +18,6 @@ type Controller struct {
 	SyncOpenPanels    func(force bool)
 	SyncStageGeometry func()
 	OnSessionLoaded   func(sessionID string)
-	OnSessionChanged  func(sessionID string)
 	SidebarProj       *sidebarproj.Host
 	SidebarSess       *sidebarsess.Host
 	DeskWin           *deskwin.Host

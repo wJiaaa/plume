@@ -136,13 +136,8 @@ func (t *Controller) adoptDraft(view *state.SessionView, summary session.Summary
 	}
 	if a.CurrentID == "" {
 		deskwin.MigrateDraftPanelState(a, summary.ID)
-		a.CurrentID = summary.ID
-		if a.RT != nil {
-			a.RT.SetCurrentSessionID(summary.ID)
-		}
-		if t.Sessions != nil && t.Sessions.OnSessionChanged != nil {
-			t.Sessions.OnSessionChanged(summary.ID)
-		}
+		a.ActivePane().SessionID = summary.ID
+		a.CommitActiveSession(summary.ID)
 		a.History[a.HistoryIdx] = summary.ID
 	}
 	shellbuiltin.PublishSessionOpened(a, summary.ID)

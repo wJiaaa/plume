@@ -170,6 +170,7 @@ func (a *app) wireChatHosts() {
 	}
 	a.chat.composer = a.buildComposerHost(notifyPopout, openFilePreview, mediaThumb, paneSID)
 	a.chat.transcript = chattranscript.Host{
+		FocusPane:              a.sessions.FocusPane,
 		Composer:               &a.chat.composer,
 		Markdown:               &a.chat.markdown,
 		Running:                &a.chat.running,
@@ -271,6 +272,7 @@ func (a *app) buildComposerHost(
 			EngineSlashCommands: a.engineSlashCommands,
 		},
 		SessionSyncHost: chatcomposer.SessionSyncHost{
+			FocusPane:                a.sessions.FocusPane,
 			NotifyPopoutWindows:      notifyPopout,
 			ShowSession:              a.sessions.ShowSession,
 			OpenSession:              a.sessions.OpenSession,

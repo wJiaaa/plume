@@ -149,8 +149,7 @@ func (p *Plugin) openHostingSettings() {
 	if p.app == nil {
 		return
 	}
-	p.app.Settings.SettingsOpen = true
-	p.app.Settings.SettingsSection = state.SecHosting
+	p.app.OpenSettings(state.SecHosting)
 	p.app.Settings.SettingsScroll = nil
 	p.syncPageVisibleFromUI()
 	p.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)

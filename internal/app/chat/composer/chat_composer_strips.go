@@ -350,8 +350,7 @@ func (a *view) buildConnectMagpieButtonFor(pc paneComposer) {
 		if a.Gateway.Connected && a.host.SelectSettingsProvider != nil {
 			a.host.SelectSettingsProvider(state.MagpieVirtualProviderID)
 		}
-		a.Settings.SettingsSection, a.Settings.SettingsOpen = state.SecModels, true
-		a.Signals.Notify(kit.DomainSettings)
+		a.OpenSettings(state.SecModels)
 		if pc.cp.IsPopout() {
 			if a.RT.HasDispatch() {
 				a.RT.Dispatch(func() {})

@@ -20,6 +20,63 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+// paneComposer 统一绑定单个聊天窗格的输入草稿、补全态与元素引用视图。
+type paneComposer struct {
+	app                     *state.App
+	cp                      *pane.ChatPane
+	draft                   *pane.ComposerDraftState
+	ac                      *pane.ComposerAutocompleteState
+	histCursor              *int
+	paneEl, compEl, inputEl *ui.Element
+}
+
+func (pc paneComposer) sid() string {
+	if pc.cp != nil && pc.cp.SessionID != "" {
+		return pc.cp.SessionID
+	}
+	if pc.cp != nil && pc.cp.IsPrimary() && pc.app != nil && !pc.app.Composer.Panes.IsSplit() {
+		return pc.app.CurrentID
+	}
+	return ""
+}
+func (pc paneComposer) cwd() string {
+	if pc.app == nil {
+		return ""
+	}
+	return pc.app.SessionCWD(pc.sid())
+}
+func (pc paneComposer) scoped(name string) string {
+	if pc.cp != nil {
+		return pc.cp.ScopedKey(name)
+	}
+	return name
+}
+func composerLivePlaceholderFor(m locales.Messages, running bool, cp *pane.ChatPane, cardW float32) string {
+	if running && (cp == nil || !cp.Child.SteerMode) && cardW > 0 && cardW < 460 {
+		return "正在生成…（Enter 插话 · Esc 停止）"
+	}
+	return composerPlaceholderFor(m, running, cp)
+}
+func (a *view) composerBinding(cp *pane.ChatPane) paneComposer {
+	if cp == nil {
+		cp = a.ActivePane()
+	}
+	if cp == nil {
+		cp = pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
+	}
+	comp := cp.EnsureComposer()
+	return paneComposer{
+		app:        a.App,
+		cp:         cp,
+		draft:      &comp.ComposerDraftState,
+		ac:         &comp.Ac,
+		histCursor: &comp.InputHistoryCursor,
+		paneEl:     &cp.PaneHandle,
+		compEl:     &comp.ComposerHandle,
+		inputEl:    &comp.InputHandle,
+	}
+}
+
 func (a *view) watchDomains(ds ...kit.UIDomain) {
 	for _, d := range ds {
 		_ = a.Signals.Watch(d)

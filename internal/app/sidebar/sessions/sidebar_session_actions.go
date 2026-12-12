@@ -185,6 +185,9 @@ func (a *view) setSessionArchived(id string, archived bool) {
 	var archivedNotified map[string]bool
 	if archived {
 		a.DismissSidebarHoverCard()
+		if !wasArchived && a.CurrentID == id {
+			a.SavePaneDraft(a.ActivePane())
+		}
 		// 归档不取消正在运行的当前轮（允许后台轮次自然收尾落库），仅对父会话及直接子会话结清未读来信与广播归档事件。
 		archivedNotified = a.applyArchivedLocalForIDs(a.collectDirectTreeIDs(id), wasArchived)
 		if !wasArchived && projID != "" && a.Prefs.CollapseProjectOnArchive {
@@ -204,13 +207,17 @@ func (a *view) setSessionArchived(id string, archived bool) {
 		}
 		// 刚从未归档变成归档且正停在它上面：切回新对话（对齐旧 Plume sessions.ts）。
 		if !wasArchived && a.CurrentID == id {
-			a.CurrentID = ""
-			a.clearActivePaneIfMatch(id)
-			a.Composer.WelcomeShown++
 			if a.HistoryIdx >= 0 && a.HistoryIdx < len(a.History) && a.History[a.HistoryIdx] == id {
 				a.History[a.HistoryIdx] = ""
 			}
-			a.resetActiveSessionHooks()
+			if a.host.ResetActiveSession != nil {
+				a.host.ResetActiveSession()
+			} else {
+				a.clearActivePaneIfMatch(id)
+				a.CommitActiveSession("")
+				a.RestorePaneDraft(a.ActivePane())
+				a.Composer.WelcomeShown++
+			}
 		}
 	} else if wasArchived {
 		a.notifySessionUnarchivedIfUnwired(id)
@@ -224,21 +231,6 @@ func (a *view) setSessionArchived(id string, archived bool) {
 	}
 	gen := nextMutationGen(&a.host.archivedGen, id)
 	a.persistArchiveWithChildrenAsync(id, archived, wasArchived, archivedNotified, gen)
-}
-
-func (a *view) resetActiveSessionHooks() {
-	if a.host.RestoreDraft != nil {
-		a.host.RestoreDraft("")
-	}
-	if a.host.RestoreSessionPanelState != nil {
-		a.host.RestoreSessionPanelState("")
-	}
-	if a.host.OnWorkspaceChanged != nil {
-		a.host.OnWorkspaceChanged()
-	}
-	if a.host.SyncSessionModelAndEffortOnSwitch != nil {
-		a.host.SyncSessionModelAndEffortOnSwitch()
-	}
 }
 
 func (a *view) submitSessionRename() {
@@ -296,6 +288,9 @@ func (a *view) deleteSession(id string) {
 
 func (a *view) deleteSessionWithOptions(id string, removeChatWorkspace bool) {
 	ids := a.collectDirectTreeIDs(id)
+	if len(ids) == 0 {
+		return
+	}
 	var chatDirs []string
 	seenDirs := map[string]bool{}
 	for _, cid := range ids {
@@ -305,52 +300,24 @@ func (a *view) deleteSessionWithOptions(id string, removeChatWorkspace bool) {
 		}
 	}
 	chatRootSnap, dataDirSnap := a.Prefs.ChatWorkspaceRoot, a.DataDir
-	cleaned := make(map[string]bool, len(ids))
-	for _, cid := range ids {
-		cleaned[cid] = true
-		a.cleanupDeletedSessionLocal(cid)
-	}
+	a.cleanupDeletedSessions(ids, nil)
 	if len(chatDirs) > 0 {
 		go state.CleanupChatWorkspaces(chatRootSnap, dataDirSnap, chatDirs, removeChatWorkspace)
 	}
-	a.host.clearMutationGens(ids)
-	a.DismissSidebarHoverCard()
-	a.removeSessionsFromSlice(cleaned)
-	a.SyncKeepAwake()
-	if cleaned[a.CurrentID] {
-		curID := a.CurrentID
-		a.CurrentID = ""
-		a.clearActivePaneIfMatch(curID)
-		a.Composer.WelcomeShown++
-		a.Overlays.EnvCard.ResetForSession("", "")
-		if len(a.History) == 0 || a.History[a.HistoryIdx] != "" {
-			if a.HistoryIdx < len(a.History)-1 {
-				a.History = a.History[:a.HistoryIdx+1]
-			}
-			a.History = append(a.History, "")
-			a.HistoryIdx = len(a.History) - 1
-		}
-		a.resetActiveSessionHooks()
-	}
-	if a.Host.RefreshTray != nil {
-		a.Host.RefreshTray()
-	}
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainOverlays)
-
 	if a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
 		if a.host.ForgetSessionScratchAsync != nil {
 			a.host.ForgetSessionScratchAsync(ids...)
 		}
 		return
 	}
-	a.deleteSessionTreeAsync(id, ids, cleaned)
+	a.deleteSessionTreeAsync(id, ids)
 }
 
-func (a *view) pruneHistorySession(deletedID string) {
+func (a *view) pruneDeletedHistory(removed map[string]bool) {
 	cleaned := make([]string, 0, len(a.History))
 	newIdx := 0
 	for i, id := range a.History {
-		if id == deletedID {
+		if removed[id] {
 			continue
 		}
 		if len(cleaned) > 0 && cleaned[len(cleaned)-1] == id {

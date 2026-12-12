@@ -7,91 +7,86 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	deskmedia "plume/internal/app/desktop/media"
 	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/app/state/kit/pane"
 )
 
-// ActiveDraftStorage 返回当前激活主舞台窗格的输入草稿与历史游标指针（三窗格统一经 ChatPane 访问）。
-func (s *Controller) ActiveDraftStorage() (*pane.ComposerDraftState, *int) {
-	if ap := s.App.ActivePane(); ap != nil {
-		comp := ap.EnsureComposer()
-		return &comp.ComposerDraftState, &comp.InputHistoryCursor
-	}
-	return &s.App.Composer.ComposerDraftState, &s.App.Composer.InputHistoryCursor
-}
-
-// ActiveAc 返回当前激活主舞台窗格的自动补全状态。
-func (s *Controller) ActiveAc() *state.ComposerAutocompleteState {
-	if ap := s.App.ActivePane(); ap != nil {
-		return &ap.EnsureComposer().Ac
-	}
-	return &s.App.Composer.Ac
-}
-
-// DraftStorageKey 返回草稿存储键：有会话 ID 用 sessionID，空白页按当前选中项目隔离。
-func (s *Controller) DraftStorageKey(sessionID string) string {
-	if sessionID != "" {
-		return sessionID
-	}
-	return "blank:" + s.App.Prefs.SelectedProjectID
-}
-
-// SaveCurrentDraft 保存当前输入框文本、附件与引用到当前会话或项目草稿槽。
+// SaveCurrentDraft 保存当前窗格的草稿并刷新侧栏标记。
 func (s *Controller) SaveCurrentDraft() {
-	a := s.App
-	if a.Drafts == nil {
-		a.Drafts = map[string]state.SessionDraft{}
-	}
-	key := s.DraftStorageKey(a.CurrentID)
-	src, _ := s.ActiveDraftStorage()
-	if src.Input == "" && len(src.Attachments) == 0 && len(src.Quotes) == 0 {
-		delete(a.Drafts, key)
-		if entry := a.Composer.SessionUIStore[key]; entry != nil {
-			entry.Draft = state.SessionDraft{}
-		}
-		a.Signals.Notify(kit.DomainSidebar)
-		return
-	}
-	draft := state.SessionDraft{
-		Text:        src.Input,
-		Attachments: append([]state.PendingAttachment(nil), src.Attachments...),
-		Quotes:      append([]state.DraftQuote(nil), src.Quotes...),
-	}
-	a.Drafts[key] = draft
-	a.SessionUIEntryFor(key).Draft = draft
-	a.Signals.Notify(kit.DomainSidebar)
+	s.App.SavePaneDraft(s.App.ActivePane())
+	s.App.Signals.Notify(kit.DomainSidebar)
 }
 
-// RestoreDraft 恢复目标会话或项目空白页之前保存的输入草稿。
-func (s *Controller) RestoreDraft(sessionID string) {
-	a := s.App
-	dst, histCursor := s.ActiveDraftStorage()
-	*histCursor = -1
-	dst.InputHistoryBackup = ""
-	dst.QuotePreviewID = ""
-	dst.AttachmentChips.Reset()
-	dst.QuoteChips.Reset()
-	key := s.DraftStorageKey(sessionID)
-	d, ok := a.Drafts[key]
-	if !ok && a.Composer.SessionUIStore != nil {
-		if entry := a.Composer.SessionUIStore[key]; entry != nil &&
-			(entry.Draft.Text != "" || len(entry.Draft.Attachments) > 0 || len(entry.Draft.Quotes) > 0) {
-			d = entry.Draft
-			ok = true
-		}
+// RestoreDraft 将已保存草稿恢复到刚切换的窗格。
+func (s *Controller) RestoreDraft() {
+	s.App.RestorePaneDraft(s.App.ActivePane())
+	s.App.Signals.Notify(kit.DomainComposer)
+}
+
+func mergeComposerDraftText(existing, incoming string, appendMode bool) string {
+	if incoming == "" {
+		return existing
 	}
-	if ok {
-		dst.Input = d.Text
-		dst.Attachments = append([]state.PendingAttachment(nil), d.Attachments...)
-		dst.Quotes = append([]state.DraftQuote(nil), d.Quotes...)
-		a.Signals.Notify(kit.DomainComposer)
+	if !appendMode || strings.TrimSpace(existing) == "" {
+		return incoming
+	}
+	if strings.HasSuffix(existing, "\n") || strings.HasPrefix(incoming, "\n") {
+		return existing + incoming
+	}
+	return existing + "\n" + incoming
+}
+
+// ApplyComposerDraft 定向更新输入内容，空 ID 在调用时解析为活跃会话，不改变焦点。
+func (s *Controller) ApplyComposerDraft(sessionID, text string, appendMode bool, attachPaths []string) {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		sessionID = s.App.ActiveSessionID()
+	}
+	s.applyComposerDraft(s.App.DraftTarget(sessionID), text, appendMode, attachPaths)
+}
+
+func (s *Controller) applyComposerDraft(target state.DraftTarget, text string, appendMode bool, attachPaths []string) {
+	app := s.App
+	if editor := app.DraftPane(target); editor != nil {
+		composer := editor.EnsureComposer()
+		merged := mergeComposerDraftText(composer.Input, text, appendMode)
+		if len(attachPaths) > 0 {
+			s.attachFilePaths(editor, attachPaths, false)
+		}
+		if text == "" && (appendMode || len(attachPaths) > 0) {
+			app.SavePaneDraft(editor)
+			app.Signals.Notify(kit.DomainSidebar)
+			return
+		}
+		app.UpdateSessionDraft(target.SessionID, state.SessionDraft{Text: merged, Attachments: composer.Attachments, Quotes: composer.Quotes})
 		return
 	}
-	dst.Input, dst.Attachments, dst.Quotes = "", nil, nil
-	a.Signals.Notify(kit.DomainComposer)
+	draft := app.SavedDraft(target)
+	draft.Text = mergeComposerDraftText(draft.Text, text, appendMode)
+	for _, path := range s.limitAttachmentBatch(attachPaths) {
+		attachment, err := deskmedia.LoadFileAttachment(app, path)
+		if err != nil {
+			app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+			continue
+		}
+		draft.Attachments = append(draft.Attachments, attachment)
+	}
+	app.SaveDraft(target, draft)
+	app.Signals.Notify(kit.DomainComposer, kit.DomainSidebar)
+}
+
+// AppendComposerPrompt 将面板操作产生的提示词追加到当前窗格并聚焦输入框。
+func (s *Controller) AppendComposerPrompt(prompt string) {
+	target := s.App.ActivePane()
+	composer := target.EnsureComposer()
+	if current := strings.TrimSpace(composer.Input); current != "" {
+		prompt = current + "\n\n" + prompt
+	}
+	composer.PendingFocus = true
+	s.ApplyComposerDraft(target.SessionID, prompt, false, nil)
 }
 
 // DisposeSessionView 标记会话视图已废弃，清空待续发/排队队列并取消在途请求与自动标题，防止回调在孤儿视图上重启新轮。

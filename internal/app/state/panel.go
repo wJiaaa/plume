@@ -396,3 +396,16 @@ func (a *App) OpenImageLightboxFor(paneID string, images []LightboxImage, index 
 	a.Overlays.Lightbox.Active = &ImageLightboxState{PaneID: paneID, Images: cp, Index: index, Scale: 1}
 	a.Signals.Notify(kit.DomainOverlays)
 }
+
+// EnsureSessionPanel 返回会话唯一的运行态面板槽，仅在首次创建时读取偏好宽度。
+func (a *App) EnsureSessionPanel(sessionID string) *SessionPanelState {
+	if panel := a.Panels.SessionPanels[sessionID]; panel != nil {
+		return panel
+	}
+	if a.Panels.SessionPanels == nil {
+		a.Panels.SessionPanels = make(map[string]*SessionPanelState)
+	}
+	panel := &SessionPanelState{Width: a.Prefs.PanelSessions[sessionID].Width}
+	a.Panels.SessionPanels[sessionID] = panel
+	return panel
+}

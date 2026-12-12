@@ -10,7 +10,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/form"
@@ -40,77 +39,12 @@ func (a *view) refreshStorageInfo() {
 	}()
 }
 
-// cleanupDeletedSessions 统一清理已被批量删除的会话状态（停任务、关独立窗与面板、清缓存并同步当前会话）。
-func (a *view) cleanupDeletedSessions(ids []string) {
-	if len(ids) == 0 {
-		return
-	}
-	idSet := make(map[string]bool, len(ids))
-	currentRemoved := false
-	for _, id := range ids {
-		idSet[id] = true
-		if v := a.Views[id]; v != nil {
-			if a.host.DisposeSessionView != nil {
-				a.host.DisposeSessionView(v)
-			}
-			delete(a.Views, id)
-		}
-		delete(a.Drafts, id)
-		delete(a.Composer.SessionUIStore, id)
-		if a.host.SetSessionActivity != nil {
-			a.host.SetSessionActivity(id, state.ActivityNone)
-		}
-		if a.SessionList.Menu != nil && a.SessionList.Menu.SessionID == id {
-			a.CloseSessionMenu()
-		}
-		if a.Overlays.Confirms.Revert != nil && a.Overlays.Confirms.Revert.SessionID == id {
-			a.Overlays.Confirms.Revert = nil
-		}
-		if a.host.OnSessionArchivedOrDeleted != nil {
-			a.host.OnSessionArchivedOrDeleted(id, true, false)
-		}
-		if a.host.PruneHistorySession != nil {
-			a.host.PruneHistorySession(id)
-		}
-		if a.CurrentID == id {
-			currentRemoved = true
-		}
-	}
-	if a.host.RemoveCollapsedThread != nil {
-		a.host.RemoveCollapsedThread(ids...)
-	}
-	kept := a.Sessions[:0]
-	for _, item := range a.Sessions {
-		if !idSet[item.ID] {
-			kept = append(kept, item)
-		}
-	}
-	a.Sessions = kept
-	if currentRemoved {
-		a.CurrentID = ""
-		a.Composer.WelcomeShown++
-		if a.host.RestoreDraft != nil {
-			a.host.RestoreDraft("")
-		}
-		if a.host.RestoreSessionPanelState != nil {
-			a.host.RestoreSessionPanelState("")
-		}
-		if a.host.OnWorkspaceChanged != nil {
-			a.host.OnWorkspaceChanged()
-		}
-		if a.host.SyncSessionModelAndEffortOnSwitch != nil {
-			a.host.SyncSessionModelAndEffortOnSwitch()
-		}
-	}
-	a.SyncKeepAwake()
-	if a.Host.RefreshTray != nil {
-		a.Host.RefreshTray()
-	}
-	a.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainSettings, kit.DomainOverlays)
+func (a *view) canPurgeSessions() bool {
+	return a.host.CleanupDeletedSessions != nil && a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil
 }
 
 func (a *view) purgeSessionsOlderThan(days int) {
-	if (a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil) || a.Settings.StoragePurgeBusy {
+	if !a.canPurgeSessions() || a.Settings.StoragePurgeBusy {
 		return
 	}
 	a.Settings.StoragePurgeBusy = true
@@ -126,7 +60,7 @@ func (a *view) purgeSessionsOlderThan(days int) {
 				a.Signals.Notify(kit.DomainSettings)
 				return
 			}
-			a.cleanupDeletedSessions(ids)
+			a.host.CleanupDeletedSessions(ids)
 			if a.host.ForgetSessionScratchAsync != nil {
 				a.host.ForgetSessionScratchAsync(ids...)
 			}
@@ -147,7 +81,7 @@ func (a *view) purgeSessionsOlderThan(days int) {
 }
 
 func (a *view) deleteAllArchivedSessions() {
-	if (a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil) || a.Settings.ArchivedClearBusy {
+	if !a.canPurgeSessions() || a.Settings.ArchivedClearBusy {
 		return
 	}
 	a.Settings.ArchivedClearBusy = true
@@ -169,7 +103,7 @@ func (a *view) deleteAllArchivedSessions() {
 				a.Signals.Notify(kit.DomainSettings)
 				return
 			}
-			a.cleanupDeletedSessions(ids)
+			a.host.CleanupDeletedSessions(ids)
 			if a.host.ForgetSessionScratchAsync != nil {
 				a.host.ForgetSessionScratchAsync(ids...)
 			}
@@ -330,7 +264,7 @@ func (a *view) buildStoragePage(m locales.Messages) {
 }
 
 func (a *view) purgeSessionsInDateRange() {
-	if (a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil) || a.Settings.StorageRangeBusy {
+	if !a.canPurgeSessions() || a.Settings.StorageRangeBusy {
 		return
 	}
 	startMs, endMs, ok := form.ParseDateRange(a.Settings.StorageDateStart, a.Settings.StorageDateEnd)
@@ -352,7 +286,7 @@ func (a *view) purgeSessionsInDateRange() {
 				a.Signals.Notify(kit.DomainSettings)
 				return
 			}
-			a.cleanupDeletedSessions(ids)
+			a.host.CleanupDeletedSessions(ids)
 			if a.host.ForgetSessionScratchAsync != nil {
 				a.host.ForgetSessionScratchAsync(ids...)
 			}

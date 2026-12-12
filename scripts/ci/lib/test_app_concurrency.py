@@ -36,6 +36,8 @@ type ComposerUIState struct{}
 type OverlayUIState struct{}
 type GitPanelState struct{ Busy bool }
 type PanelTab struct{ Id int; Dir string }
+type SessionPanelState struct{ Open bool }
+type AcItemsCacheKey struct{ CurrentID string }
 
 type SessionView struct {
 	Id       string
@@ -56,6 +58,7 @@ type App struct {
 	Overlays      OverlayUIState
 	Draft         *SessionView
 	Views         map[string]*SessionView
+	CurrentID     string
 	PendingToasts []string
 	ErrorText     string
 }
@@ -64,6 +67,8 @@ func (a *App) FindSession(id string) (string, bool) { return "", false }
 func (a *App) PushToast(msg string)                 {}
 func (a *App) CurrentView() *SessionView            { return a.Draft }
 func (a *App) SavePreferences()                     {}
+func (a *App) CommitActiveSession(id string)        { a.CurrentID = id }
+func (a *App) EnsureSessionPanel(id string) *SessionPanelState { return nil }
 """,
     )
     write_file(
@@ -109,7 +114,8 @@ type app struct {
 import "testing"
 
 func TestGood(t *testing.T) {
-	_ = &app{ok: true}
+	host := &app{ok: true}
+	host.CurrentID = "fixture"
 }
 """,
     )
@@ -123,6 +129,8 @@ import (
 	"plume/internal/app/state"
 )
 
+type View struct{ *state.App }
+
 // 正例：包级函数值内的局部 map 不是包级外挂状态，不得误报
 var helperFn = func() {
 	local := map[*state.SessionView]int{}
@@ -131,6 +139,15 @@ var helperFn = func() {
 
 type deps struct {
 	Update func(func())
+}
+
+func goodCurrentID(host *state.App) {
+	key := state.AcItemsCacheKey{CurrentID: host.CurrentID}
+	key.CurrentID = host.CurrentID
+	_ = &key.CurrentID
+	view := struct { *state.App; CurrentID string }{App: host}
+	view.CurrentID = key.CurrentID
+	host.CommitActiveSession(key.CurrentID)
 }
 
 func goodAsync(a *state.App) {
@@ -879,7 +896,34 @@ func bad(h hostCtx) {
             "internal/app/shell/builtin/collab/spawnsession/bad_prefs_var.go:6:",
             False,
         ),
-        # Rule 5: state.App 非 app.go 匿名嵌入 + 独立拆分 bus.go 与 type Bus
+        (
+            "R4l-goroutine-ensured-panel",
+            "internal/app/panel/frame/bad_ensure.go",
+            """package frame
+import "plume/internal/app/state"
+func bad(host *state.App) {
+	panel := host.EnsureSessionPanel("id")
+	go func() { panel.Open = true }()
+}
+""",
+            "直接读写主线程 UI 状态字段 .Open",
+            "internal/app/panel/frame/bad_ensure.go:5:",
+            False,
+        ),
+        (
+            "R4m-goroutine-panel-param",
+            "internal/app/panel/frame/bad_panel.go",
+            """package frame
+import "plume/internal/app/state"
+func bad(panel *state.SessionPanelState) {
+	go func() { panel.Open = true }()
+}
+""",
+            "直接读写主线程 UI 状态字段 .Open",
+            "internal/app/panel/frame/bad_panel.go:4:",
+            False,
+        ),
+        # Rule 5: state.App 非 app.go 匿名嵌入、总线回流与 CurrentID 单写入口
         (
             "R5a-state-app-anonymous-embed-any-file",
             "internal/app/state/app_types.go",
@@ -911,6 +955,64 @@ type Bus struct{}
 """,
             "internal/app/state 禁止重新声明全局总线 type Bus",
             "internal/app/state/other_bus.go:2:",
+            False,
+        ),
+        (
+            "R5d-current-id-state-receiver",
+            "internal/app/state/bad_current.go",
+            """package state
+func (host *App) bad() { host.CurrentID = "id" }
+""",
+            "state.App.CurrentID 只能在 (*App).CommitActiveSession 中写入",
+            "internal/app/state/bad_current.go:2:",
+            False,
+        ),
+        (
+            "R5e-current-id-imported-view",
+            "internal/app/shell/bad_view.go",
+            """package shell
+import "plume/internal/app/sidebar/projects"
+func bad(view *projects.View) { view.CurrentID = "id" }
+""",
+            "state.App.CurrentID 只能在 (*App).CommitActiveSession 中写入",
+            "internal/app/shell/bad_view.go:3:",
+            False,
+        ),
+        *[
+            (
+                f"R5f-current-id-{case}",
+                "internal/app/shell/bad_current.go",
+                f"""package shell
+import st "plume/internal/app/state"
+type plugin struct {{ host *st.App }}
+type appAlias = st.App
+{declaration}
+""",
+                "state.App.CurrentID 只能在 (*App).CommitActiveSession 中写入",
+                "internal/app/shell/bad_current.go:5:",
+                False,
+            )
+            for case, declaration in [
+                ("embedded", 'func (host *app) bad() { host.CurrentID = "id" }'),
+                ("explicit", 'func bad(host *app) { host.App.CurrentID = "id" }'),
+                ("alias", 'func bad(host *st.App) { local := host; local.CurrentID = "id" }'),
+                ("dereference", 'func bad(host *appAlias) { (*host).CurrentID += "id" }'),
+                ("multi", 'func bad(p *plugin) { _, p.host.CurrentID = 0, "id" }'),
+                ("range", 'func bad(host *st.App) { for _, host.CurrentID = range []string{} {} }'),
+                ("address", 'func bad(host *st.App) { _ = &(host.CurrentID) }'),
+                ("literal", 'var bad = &st.App{CurrentID: "id"}'),
+                ("new-local", 'func bad() { local := &st.App{}; local.CurrentID = "id" }'),
+                ("wrong-owner", 'func (host *app) CommitActiveSession(id string) { host.CurrentID = id }'),
+            ]
+        ],
+        (
+            "R5g-current-id-unresolved",
+            "internal/app/shell/bad_target.go",
+            """package shell
+func bad() { unknownHost().CurrentID = "id" }
+""",
+            "无法确认 CurrentID 写入目标",
+            "internal/app/shell/bad_target.go:2:",
             False,
         ),
         # Rule 6: 旧符号拆分单责

@@ -2,6 +2,7 @@
 package state
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -17,7 +18,6 @@ type ComposerUIState struct {
 	pane.SharedComposerCaches
 	pane.ComposerUIState
 
-	SessionUIStore    map[string]*SessionUIEntry
 	Panes             pane.Manager
 	VisibleChildPanes []*ChatPane
 }
@@ -261,7 +261,7 @@ func (a *App) OpenPluginRailPage(pageID string) {
 		a.Signals.Notify(kit.DomainOverlays, kit.DomainLayout, kit.DomainSidebar)
 		return
 	}
-	a.Settings.SettingsOpen = false
+	a.CloseSettings()
 	a.Overlays.CmdK.Open = false
 	a.CloseTransientPopovers()
 	a.AgentRuntime.LeaveExtensions()
@@ -293,6 +293,47 @@ func (sw *SessionPopoutWindow) EnsurePane() *ChatPane {
 	sw.Pane.SessionID = sw.SessionID
 	sw.Pane.EnsureComposer()
 	return sw.Pane
+}
+
+// SyncToPane 仅同步另一窗口实际变更的内容，保留本地输入与芯片的瞬态状态。
+func (draft SessionDraft) SyncToPane(target *ChatPane) bool {
+	composer := target.EnsureComposer()
+	changed := composer.Input != draft.Text
+	if changed {
+		composer.Input = draft.Text
+		composer.PendingDraft = draft.Text
+		composer.PendingDraftSet = true
+		composer.PendingDraftFromMain = target.IsPopout()
+		composer.PendingDraftFromPopout = !target.IsPopout()
+	}
+	if slices.Equal(composer.Attachments, draft.Attachments) && DraftQuotesEqual(composer.Quotes, draft.Quotes) {
+		return changed
+	}
+	composer.Attachments = slices.Clone(draft.Attachments)
+	composer.Quotes = slices.Clone(draft.Quotes)
+	if len(composer.Attachments) == 0 {
+		composer.AttachmentChips.Reset()
+	} else {
+		composer.AttachmentChips.Version++
+	}
+	if len(composer.Quotes) == 0 {
+		composer.QuotePreviewID = ""
+		composer.QuoteChips.Reset()
+	} else {
+		composer.QuoteChips.Version++
+	}
+	return true
+}
+
+// SyncDraft 只唤醒有变化的独立窗，输入域通知由本次写入的发起方合发。
+func (sw *SessionPopoutWindow) SyncDraft(draft SessionDraft) {
+	if sw == nil || sw.Closing || !draft.SyncToPane(sw.EnsurePane()) {
+		return
+	}
+	sw.InputDirty = false
+	if sw.Win != nil {
+		sw.Win.Update(func() {})
+	}
 }
 
 // IsPopoutPaneID 判断窗格 ID 是否归属任意独立会话弹出窗口。

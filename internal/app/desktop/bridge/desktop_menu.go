@@ -34,10 +34,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 								showMain()
 								return
 							}
-							a.Overlays.CmdK.Open = false
-							a.CloseTransientPopovers()
-							a.Settings.SettingsOpen = true
-							a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+							a.OpenSettings("")
 							showMain()
 						})
 					},
@@ -64,7 +61,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 								showMain()
 								return
 							}
-							a.Settings.SettingsOpen = false
+							a.CloseSettings()
 							a.Overlays.CmdK.Open = false
 							a.CloseTransientPopovers()
 							a.AgentRuntime.LeaveExtensions()
@@ -92,7 +89,7 @@ func BuildApplicationMenuFor(m locales.Messages, window *mygo.Window, a *state.A
 								showMain()
 								return
 							}
-							a.Settings.SettingsOpen = false
+							a.CloseSettings()
 							a.CloseTransientPopovers()
 							a.Overlays.CmdK.Open = true
 							a.Overlays.CmdK.Query = ""

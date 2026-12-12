@@ -73,21 +73,8 @@ func SessionHasDraftAttachments(a *state.App, sessionID string) bool {
 	if a == nil {
 		return false
 	}
-	if sessionID == a.CurrentID {
-		return len(a.Composer.Attachments) > 0 || len(a.Composer.Quotes) > 0
-	}
-	if a.Drafts != nil {
-		if d, ok := a.Drafts[sessionID]; ok && (len(d.Attachments) > 0 || len(d.Quotes) > 0) {
-			return true
-		}
-	}
-	if a.Composer.SessionUIStore != nil {
-		if entry := a.Composer.SessionUIStore[sessionID]; entry != nil &&
-			(len(entry.Draft.Attachments) > 0 || len(entry.Draft.Quotes) > 0) {
-			return true
-		}
-	}
-	return false
+	draft := a.SnapshotSessionDraft(sessionID)
+	return len(draft.Attachments) > 0 || len(draft.Quotes) > 0
 }
 
 // RecordTouchedFile 将本轮工具读写涉及的文件规范路径记入目标会话视图，供文件签快路径识别。

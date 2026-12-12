@@ -272,18 +272,7 @@ func (a *view) sessionPanelPreferredWidth(sid string, windowWidth float32, split
 }
 
 func (a *view) ensureSessionPanelWidthSlot(sid string) *state.SessionPanelState {
-	if a.Panels.SessionPanels == nil {
-		a.Panels.SessionPanels = map[string]*state.SessionPanelState{}
-	}
-	st := a.Panels.SessionPanels[sid]
-	if st == nil {
-		var savedW float32
-		if a.Prefs.PanelSessions != nil {
-			savedW = a.Prefs.PanelSessions[sid].Width
-		}
-		st = &state.SessionPanelState{Width: savedW, VerticalShare: paneDefaultShare}
-		a.Panels.SessionPanels[sid] = st
-	}
+	st := a.EnsureSessionPanel(sid)
 	if st.VerticalShare <= 0 {
 		st.VerticalShare = paneDefaultShare
 	}

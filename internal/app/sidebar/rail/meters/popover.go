@@ -18,27 +18,13 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) hasRailMeterPopoverBlocker() bool {
-	if a.host != nil && a.host.HasModalBackdropOpen != nil && a.host.HasModalBackdropOpen() {
-		return true
-	}
-	if a.Host.IsWindowFocused != nil && !a.Host.IsWindowFocused() {
-		return true
-	}
-	return a.Settings.SettingsOpen || a.SkinStudio.DialogOpen || a.Overlays.CmdK.Open ||
-		a.Overlays.Lightbox.Active != nil || a.Overlays.Popovers.NotifyOpen || a.SessionList.Menu != nil ||
-		a.Workspace.ProjectMenu != nil || a.SessionList.ProjectSortMenuOpen ||
-		a.Overlays.Popovers.PermOpen || a.Overlays.ModelMenu.Open ||
-		a.Overlays.Popovers.ThinkingOpen || a.Overlays.Popovers.ContextOpen || a.Panels.PanelAddMenuOpen
-}
-
 func (a *view) enterRailMeterHover(id string) {
-	rm := &a.SessionList.RailMeter
+	rm := a.meter
 	rm.HoveredID = id
 	if rm.Suppressed != "" && rm.Suppressed != id {
 		rm.Suppressed = ""
 	}
-	if a.hasRailMeterPopoverBlocker() || id == rm.Suppressed {
+	if a.blocked() || id == rm.Suppressed {
 		rm.HoverSince = time.Time{}
 		return
 	}
@@ -47,7 +33,7 @@ func (a *view) enterRailMeterHover(id string) {
 		rm.LeaveSince = time.Time{}
 		if rm.ShownID != id {
 			rm.ShownID = id
-			a.Signals.Notify(kit.DomainOverlays)
+			a.signals.Notify(kit.DomainOverlays)
 		}
 		return
 	}
@@ -58,23 +44,23 @@ func (a *view) enterRailMeterHover(id string) {
 	a.host.cancelOpen()
 	a.host.openCancel = c.After(railMeterPopoverOpenDelay, func() {
 		a.host.openCancel = nil
-		cur := &a.SessionList.RailMeter
+		cur := a.meter
 		if cur.HoveredID != expectedID || !cur.HoverSince.Equal(expectedSince) || cur.Suppressed == expectedID {
 			return
 		}
-		if a.hasRailMeterPopoverBlocker() {
+		if a.blocked() {
 			cur.HoverSince = time.Time{}
 			return
 		}
-		a.CloseTransientPopovers()
+		a.closePopovers()
 		cur.ShownID = expectedID
 		cur.LeaveSince = time.Time{}
-		a.Signals.Notify(kit.DomainOverlays)
+		a.signals.Notify(kit.DomainOverlays)
 	})
 }
 
 func (a *view) leaveRailMeterHover(id string) {
-	rm := &a.SessionList.RailMeter
+	rm := a.meter
 	if rm.HoveredID == id {
 		a.host.cancelOpen()
 		rm.HoveredID = ""
@@ -89,7 +75,7 @@ func (a *view) leaveRailMeterHover(id string) {
 }
 
 func (a *view) scheduleRailMeterClose() {
-	rm := &a.SessionList.RailMeter
+	rm := a.meter
 	if rm.ShownID == "" || rm.HoveredID != "" {
 		return
 	}
@@ -100,13 +86,13 @@ func (a *view) scheduleRailMeterClose() {
 	a.host.cancelClose()
 	a.host.closeCancel = c.After(railMeterPopoverCloseDelay, func() {
 		a.host.closeCancel = nil
-		cur := &a.SessionList.RailMeter
+		cur := a.meter
 		if cur.HoveredID != "" || cur.LeaveSince.IsZero() || !cur.LeaveSince.Equal(expectedSince) {
 			return
 		}
 		cur.ShownID = ""
 		cur.LeaveSince = time.Time{}
-		a.Signals.Notify(kit.DomainOverlays)
+		a.signals.Notify(kit.DomainOverlays)
 	})
 }
 
@@ -114,10 +100,10 @@ func (a *view) buildRailMeterPopover() {
 	r := theme.Reader()
 	ui.OnCleanup(a.host.cancelTimers)
 	kit.PopoverHostKeyed(func() string {
-		_ = a.Signals.Watch(kit.DomainOverlays)
-		ver := a.Signals.Watch(kit.DomainPlugins)
-		rm := &a.SessionList.RailMeter
-		if a.hasRailMeterPopoverBlocker() || rm.ShownID == "" {
+		_ = a.signals.Watch(kit.DomainOverlays)
+		ver := a.signals.Watch(kit.DomainPlugins)
+		rm := a.meter
+		if a.blocked() || rm.ShownID == "" {
 			return ""
 		}
 		return fmt.Sprintf("%s#%d", rm.ShownID, ver)
@@ -126,7 +112,7 @@ func (a *view) buildRailMeterPopover() {
 		if shownID == "" {
 			return
 		}
-		rm := &a.SessionList.RailMeter
+		rm := a.meter
 		items := a.visibleRailMeters()
 		if len(items) == 0 {
 			return
@@ -161,7 +147,7 @@ func (a *view) buildRailMeterPopover() {
 			}
 			rm.ShownID = ""
 			rm.HoverSince, rm.LeaveSince = time.Time{}, time.Time{}
-			a.Signals.Notify(kit.DomainOverlays)
+			a.signals.Notify(kit.DomainOverlays)
 		}
 
 		kit.Popover(kit.PopoverSpec{
@@ -225,14 +211,8 @@ func (a *view) buildRailMeterPopoverHeader(r ui.Reader[theme.Palette], item stat
 			a.buildRailMeterHeaderIconBtn(r, "rail-meter-refresh-"+item.ID, locales.RailMeterRefresh, icons.RefreshCw, item.OnRefresh)
 		}
 		if a.host.OpenPluginSettings != nil && item.PluginID != "" {
-			pluginID := item.PluginID
 			a.buildRailMeterHeaderIconBtn(r, "rail-meter-settings-"+item.ID, locales.RailMeterOpenSettings, icons.Settings, func() {
-				a.CloseTransientPopovers()
-				a.SessionList.RailMeter.Suppressed = item.ID
-				a.Overlays.CmdK.Open = false
-				a.SkinStudio.DialogOpen = false
-				a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
-				a.host.OpenPluginSettings(pluginID)
+				a.openSettings(item.ID, item.PluginID)
 			})
 		}
 	})

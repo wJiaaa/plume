@@ -66,7 +66,7 @@ func (a *view) sidebarGroups() *state.SidebarGroupsCache {
 			sig = kit.FnvMixString(sig, "stage:"+id)
 		}
 	}
-	sig = kit.FnvMixUint64(sig, uint64(len(a.Drafts)))
+	sig = kit.FnvMixUint64(sig, uint64(a.SavedDraftCount()))
 	for _, item := range a.Sessions {
 		if a.sessionIsActivelyRunningOrWaiting(item.ID) {
 			sig = kit.FnvMixString(sig, "run:"+item.ID)

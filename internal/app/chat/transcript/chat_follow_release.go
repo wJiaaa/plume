@@ -1,4 +1,4 @@
-// chat_follow_release.go 让正在输出的回复按「释放层 + 第一级弹簧」长高，列表跟底弹簧当第二级，两级串起来抹平单行台阶。
+// chat_follow_release.go 协调流式回复增长、悬浮输入区占高与列表跟底，避免内容和底栏同时变化时跳滚。
 package transcript
 
 import (
@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/tools"
-	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
@@ -391,46 +390,201 @@ func syncTranscriptWindowTrim(
 	return false
 }
 
-type (
-	replyRowMeta struct {
-		showActions, isLastRound, isTurnTail, running bool
-		userSeq                                       int
-		stats                                         *state.TurnFooterStats
-	}
-	replyActionSig struct {
-		show, last, run, hasStats bool
-		userSeq                   int
-		stats                     state.TurnFooterStats
-	}
+const (
+	initialDockHeight = 128
+	approvalDockGap   = 8
 )
 
-func replyActionSigOf(rm replyRowMeta) replyActionSig {
-	sig := replyActionSig{show: rm.showActions, last: rm.isLastRound, run: rm.running, userSeq: rm.userSeq}
-	if rm.stats != nil {
-		sig.hasStats, sig.stats = true, *rm.stats
+func safeDockWidth(readWidth func() float32) float32 {
+	if readWidth == nil {
+		return 0
 	}
-	return sig
+	return max(0, readWidth())
 }
-func snapReplyMeta(sn transcriptSnap, key string) replyRowMeta {
-	for i := len(sn.items) - 1; i >= 0; i-- {
-		if it := sn.items[i]; it.Key == key {
-			return replyRowMeta{it.ShowActions, it.IsLastRound, it.IsTurnTail, sn.tail.running, it.UserSeq, it.TurnStats}
-		}
+
+func floatingDockBottom(floating bool, height *ui.Signal[float32], extra, fallback float32) s.Attr {
+	if !floating {
+		return s.Bottom(fallback)
 	}
-	return replyRowMeta{running: sn.tail.running}
+	return s.Bottom(func() s.Length { return s.Px(max(0, height.Get()) + extra) })
 }
-func snapItemByKey(sn transcriptSnap, key string) (state.TranscriptItem, bool) {
-	for i := len(sn.items) - 1; i >= 0; i-- {
-		if sn.items[i].Key == key {
-			return sn.items[i], true
+
+func transcriptBottomPadding(floating bool, effective, measured, viewport float32) float32 {
+	inset := transcriptBottomInset
+	if floating {
+		height := max(effective, measured)
+		if height <= 0.5 {
+			height = initialDockHeight
 		}
+		inset = height + 34
 	}
-	return state.TranscriptItem{}, false
+	if viewport > 0 && inset > viewport-72 {
+		return max(measured, viewport-72)
+	}
+	return inset
+}
+
+func watchTranscriptDockGrowth(height ui.Reader[float32], list *ui.ListElement[state.TranscriptItem, string], scroll *ui.ScrollState, blocked func() bool) {
+	ui.Watch(height.Get, func(next, prev float32) {
+		grew := (prev > 0.5 && next > prev+0.5) || (prev <= 0.5 && next > initialDockHeight+0.5)
+		if !grew || blocked() {
+			return
+		}
+		if list.AtEnd() || (scroll.MaxY() > 0 && scroll.MaxY()-scroll.Y() <= max(next-prev, next-initialDockHeight)+16) {
+			list.ScrollToEnd()
+		}
+	})
+}
+
+// 首次 Watch 回调只报告挂载时的计数；切换会话后两条动效都要等新窗格完成测量才能恢复插值。
+func watchDockMeasurement(cp *pane.ChatPane, reset, complete func()) {
+	firstEpoch, firstDone := true, true
+	ui.Watch(cp.EnsureSessionEpoch().Get, func(_, _ uint64) {
+		if firstEpoch {
+			firstEpoch = false
+			return
+		}
+		reset()
+	})
+	ui.Watch(cp.EnsureDockSnapDone().Get, func(_, _ uint64) {
+		if firstDone {
+			firstDone = false
+			return
+		}
+		complete()
+	})
+}
+
+func combinedDockHeight(dock, card float32) float32 {
+	if card > 0.5 {
+		return max(0, dock) + card + approvalDockGap
+	}
+	return max(0, dock)
+}
+
+// 同帧合并输入区和审批卡的测量，避免把退场中的卡与恢复的待办重复计入高度。
+func smoothDockHeight(cp *pane.ChatPane, floating bool, reduced func() bool) ui.Reader[float32] {
+	if !floating {
+		return ui.NewSignal(float32(0))
+	}
+	dock, card := cp.EnsureComposerDockH(), cp.EnsureApprovalFloatH()
+	floor, exiting := cp.EnsureApprovalExpandFloor(), cp.EnsureApprovalExiting()
+	frozen := float32(0)
+	readHeight := func() float32 {
+		if exiting.Peek() {
+			return max(dock.Peek(), frozen)
+		}
+		return combinedDockHeight(dock.Peek(), max(card.Peek(), floor.Peek()))
+	}
+	shrink := ui.Animation{Duration: 180 * time.Millisecond, Ease: anim.EasePlumeOut, NonMotion: true}
+	smooth := ui.NewAnimated(readHeight(), shrink)
+	snapping, measured := true, false
+	watchDockMeasurement(cp, func() {
+		frozen = 0
+		snapping, measured = true, false
+	}, func() {
+		if snapping {
+			snapping = false
+			if height := readHeight(); height > 0 {
+				measured = true
+				smooth.Jump(height)
+			}
+		}
+	})
+	context := ui.Current()
+	pending, alive := false, true
+	ui.OnCleanup(func() { alive = false })
+	schedule := func() {
+		if pending {
+			return
+		}
+		pending = true
+		context.Post(func() {
+			pending = false
+			if !alive {
+				return
+			}
+			target := readHeight()
+			instant := snapping || !measured || target >= smooth.Peek()-0.5 || reduced()
+			if !snapping && target > 0 {
+				measured = true
+			}
+			anim.JumpOrAnimate(smooth, target, shrink, instant)
+		})
+	}
+	ui.Watch(exiting.Get, func(active, _ bool) {
+		if active {
+			frozen = max(smooth.Peek(), combinedDockHeight(dock.Peek(), card.Peek()))
+			return
+		}
+		frozen = 0
+		schedule()
+	})
+	ui.Watch(floor.Get, func(height, _ float32) {
+		if target := readHeight(); height > 0.5 && target > smooth.Peek()+0.5 {
+			measured = true
+			smooth.Jump(target)
+		}
+	})
+	first := true
+	ui.Watch(func() [2]float32 { return [2]float32{dock.Get(), card.Get()} }, func(_, _ [2]float32) {
+		if first {
+			first = false
+			return
+		}
+		if snapping {
+			if height := readHeight(); height > 0 {
+				smooth.Jump(height)
+			}
+			return
+		}
+		schedule()
+	})
+	return smooth
+}
+
+func smoothApprovalBottom(cp *pane.ChatPane, reduced func() bool) ui.Reader[float32] {
+	dock, card := cp.EnsureComposerDockH(), cp.EnsureApprovalFloatH()
+	exiting := cp.EnsureApprovalExiting()
+	move := ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}
+	smooth := ui.NewAnimated(max(0, dock.Peek()), move)
+	snapping, measured := true, false
+	watchDockMeasurement(cp, func() {
+		snapping, measured = true, false
+	}, func() {
+		if snapping {
+			snapping = false
+			if height := dock.Peek(); height > 0 {
+				measured = true
+				smooth.Jump(height)
+			}
+		}
+	})
+	ui.Watch(exiting.Get, func(active, wasActive bool) {
+		if active {
+			smooth.Jump(smooth.Peek())
+		} else if wasActive {
+			height := max(0, dock.Peek())
+			measured = measured || height > 0
+			smooth.Jump(height)
+		}
+	})
+	ui.Watch(dock.Get, func(next, _ float32) {
+		if exiting.Peek() {
+			return
+		}
+		target := max(0, next)
+		instant := snapping || !measured || target <= 0 || card.Peek() <= 0.5 || reduced()
+		if target > 0 && !snapping {
+			measured = true
+		}
+		anim.JumpOrAnimate(smooth, target, move, instant)
+	})
+	return ui.NewMemo(func() float32 { return max(0, smooth.Get()) + approvalDockGap })
 }
 
 // buildFloatingApprovalOverlay 常驻挂载审批/问答浮动宿主，退场期冻结 Bottom 与槽高防下坠和反向拽飞。
 func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() float32) {
-	dockHSig := cp.EnsureComposerDockH()
 	floatHSig := cp.EnsureApprovalFloatH()
 	exitingSig := cp.EnsureApprovalExiting()
 	toolsHost := a.host.Tools
@@ -443,10 +597,10 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() 
 	if toolsHost == nil && a.host.Composer != nil {
 		toolsHost = a.host.Composer.Tools
 	}
-	bottomReader := cards.SmoothFloatingDockBottomWithEpoch(dockHSig, floatHSig, exitingSig, cp.EnsureSessionEpoch(), cp.EnsureDockSnapDone(), 8, a.reducedReader(theme.Reader()))
+	bottomReader := smoothApprovalBottom(cp, a.reducedReader(theme.Reader()))
 	ui.Row().Key(paneScopedKey(cp, "approval-float-slot")).Style(
 		s.Position(s.Absolute), s.Left(0), s.ZIndex(35), s.Justify(s.Center),
-		s.Right(func() s.Length { return s.Px(cards.SafeDockWidth(readDockW)) }),
+		s.Right(func() s.Length { return s.Px(safeDockWidth(readDockW)) }),
 		s.Bottom(func() s.Length { return s.Px(bottomReader.Get()) }),
 		s.Dynamic(func() s.Attr {
 			a.watchDomains(kit.DomainLayout)
@@ -463,7 +617,14 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() 
 			s.MaxWidth(func() s.Length { return s.Px(maxWMemo.Get()) }),
 		).PassThrough(true)
 		colSize := cardCol.Size()
-		minH := cards.FrozenFloatMinHeight(exitingSig, colSize, floatHSig)
+		minH := ui.NewSignal(float32(0))
+		ui.Watch(exitingSig.Get, func(exiting, _ bool) {
+			if exiting {
+				minH.Set(max(0, floatHSig.Peek(), colSize.Peek().Height))
+			} else {
+				minH.Set(0)
+			}
+		})
 		cardCol.Style(s.MinHeight(func() s.Length { return s.Px(minH.Get()) })).Children(func() { tools.BuildApprovalBannerFor(a.App, toolsHost, cp) })
 		ui.Watch(colSize.Get, func(sz, _ ui.Size) { cp.SetApprovalFloatH(sz.Height) })
 		ui.OnCleanup(func() {
@@ -471,9 +632,4 @@ func (a *view) buildFloatingApprovalOverlay(cp *pane.ChatPane, readDockW func() 
 			cp.SetApprovalExiting(false)
 		})
 	})
-}
-
-// SessionTranscriptItemsCached 返回按签名缓存的对话流虚拟化条目列表。
-func SessionTranscriptItemsCached(v *state.SessionView, running, showThinking bool) []state.TranscriptItem {
-	return sessionTranscriptItemsCachedWithBg(v, running, showThinking, transcriptAppFlags{})
 }

@@ -11,7 +11,6 @@ import (
 func TestSessionPopoutCloseDoesNotClobberMainDraft(t *testing.T) {
 	a := &state.App{
 		CurrentID: "s-draft-guard",
-		Drafts:    map[string]state.SessionDraft{},
 		Panels: state.PanelHostState{
 			SessionWindows: map[string]*state.SessionPopoutWindow{},
 		},
@@ -40,7 +39,7 @@ func TestSessionPopoutCloseDoesNotClobberMainDraft(t *testing.T) {
 	if a.Composer.Input != "独立窗修改后的草稿" {
 		t.Fatalf("独立窗编辑应同步到主窗，实际 %q", a.Composer.Input)
 	}
-	d := a.Drafts[sid]
+	d := a.SavedSessionDraft(sid)
 	if len(d.Attachments) != 1 || len(d.Quotes) != 1 {
 		t.Fatalf("独立窗同步草稿不应丢失主窗附件或引用：atts=%d quotes=%d", len(d.Attachments), len(d.Quotes))
 	}

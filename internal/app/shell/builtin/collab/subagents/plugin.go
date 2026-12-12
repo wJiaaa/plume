@@ -45,7 +45,6 @@ type Host struct {
 	ChildChat                          *childchat.Host
 	HasPendingApprovalForSession       func(sessionID string) bool
 	ModelForSession                    func(sessionID string) (state.ComposerModel, bool)
-	PushDraftToSessionWindow           func(sessionID, text string)
 	StartTurn                          func(v *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment)
 	StopSession                        func(sessionID string)
 	SyncCurrentSessionPanelPersistence func()

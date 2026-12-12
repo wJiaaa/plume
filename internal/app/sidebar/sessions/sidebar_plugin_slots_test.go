@@ -204,7 +204,6 @@ func TestArchiveAndDeleteFallbackPublishEventsWithoutDoubleEmit(t *testing.T) {
 		},
 		CurrentID:   "s1",
 		Views:       map[string]*state.SessionView{},
-		Drafts:      map[string]state.SessionDraft{},
 		SessionList: NewSessionListState(),
 		RT:          &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}},
 	}
@@ -232,5 +231,45 @@ func TestArchiveAndDeleteFallbackPublishEventsWithoutDoubleEmit(t *testing.T) {
 	stub.mu.Unlock()
 	if busCalls != 1 || afterLen != 2 {
 		t.Fatalf("接线后应仅委托 Bus 而零重复发布：busCalls=%d events=%d", busCalls, afterLen)
+	}
+}
+
+func TestArchiveClearsCurrentSessionWithoutStoppingTurn(t *testing.T) {
+	app := &state.App{
+		RT:         &state.Runtime{},
+		CurrentID:  "active",
+		Sessions:   []session.Summary{{ID: "active"}},
+		History:    []string{"previous", "active"},
+		HistoryIdx: 1,
+	}
+	app.CommitActiveSession(app.CurrentID)
+	active := app.ActivePane()
+	active.Composer.Input = "归档前的输入"
+	app.SaveSessionDraft("", state.SessionDraft{Text: "新对话输入"})
+	app.Views = map[string]*state.SessionView{
+		"active": {Id: "active", Cancel: func() { t.Error("归档不应取消活跃轮次") }},
+	}
+	SetSessionArchived(app, nil, "active", true)
+	if app.CurrentID != "" || active.SessionID != "" || app.RT.CurrentSessionID() != "" || app.History[app.HistoryIdx] != "" {
+		t.Fatal("归档当前会话后，主窗口、窗格、运行时与历史应同时切回新对话")
+	}
+	if app.Views["active"] == nil || app.Views["active"].Disposed {
+		t.Fatal("归档不应释放视图")
+	}
+	if app.SavedSessionDraft("active").Text != "归档前的输入" || active.Composer.Input != "新对话输入" {
+		t.Fatal("归档应保留来源草稿，恢复新对话输入")
+	}
+}
+
+func TestDeleteDiscardsDraftRestoredByWindowClose(t *testing.T) {
+	app := &state.App{
+		Sessions: []session.Summary{{ID: "deleted"}},
+	}
+	host := &Host{OnSessionArchivedOrDeleted: func(id string, deleted, wasArchived bool) {
+		app.SaveSessionDraft(id, state.SessionDraft{Text: "关窗写回"})
+	}}
+	DeleteSession(app, host, "deleted")
+	if app.HasSessionDraft("deleted") {
+		t.Fatal("关窗写回的草稿不应在删除后残留")
 	}
 }

@@ -251,14 +251,7 @@ func (e *Executor) openManagedTab(ctx context.Context, opts bgjobs.TerminalRunOp
 			a.Signals.Notify(kit.DomainPanel)
 			return
 		}
-		if a.Panels.SessionPanels == nil {
-			a.Panels.SessionPanels = map[string]*state.SessionPanelState{}
-		}
-		sp := a.Panels.SessionPanels[opts.SessionID]
-		if sp == nil {
-			sp = &state.SessionPanelState{}
-			a.Panels.SessionPanels[opts.SessionID] = sp
-		}
+		sp := a.EnsureSessionPanel(opts.SessionID)
 		sp.Tabs = append(sp.Tabs, pt)
 		if opts.Reveal {
 			sp.Open = true

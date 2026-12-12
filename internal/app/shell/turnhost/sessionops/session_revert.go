@@ -77,7 +77,7 @@ func ConfirmRevertMessage(a *state.App) {
 	}
 	view.Truncating = true
 	prevMessages := append([]*state.ChatMessage(nil), view.Messages...)
-	prevDraft := SnapshotSessionDraft(a, st.SessionID)
+	prevDraft := a.SnapshotSessionDraft(st.SessionID)
 	kept := make([]*state.ChatMessage, 0, len(view.Messages))
 	var targetMsg *state.ChatMessage
 	for _, m := range view.Messages {
@@ -130,7 +130,7 @@ func ConfirmRevertMessage(a *state.App) {
 			if err != nil {
 				view.Messages = prevMessages
 				rollbackRevertedDraft(a, sid, restoredSnap, prevDraft)
-				a.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+				a.Signals.Notify(kit.DomainChat)
 				deskwin.NotifyPopoutWindows(a)
 				a.PushToast(ui.Toast{Title: locales.AppRevertFailedToast(err.Error()), Type: "error"})
 				return
@@ -156,35 +156,18 @@ func ConfirmRevertMessage(a *state.App) {
 }
 
 func rollbackRevertedDraft(a *state.App, sid string, restored, prev state.SessionDraft) {
-	if mgr := a.EnsurePanes(); mgr != nil {
-		var target *state.ChatPane
-		if sid != "" {
-			target = mgr.PaneForSession(sid)
-		} else if !mgr.IsSplit() {
-			target = mgr.Primary
-		}
-		if target != nil {
-			comp := target.EnsureComposer()
-			textUnchanged := (comp.PendingDraftSet && comp.PendingDraft == restored.Text) || (!comp.PendingDraftSet && comp.Input == restored.Text)
-			if textUnchanged && slices.Equal(comp.Attachments, restored.Attachments) && state.DraftQuotesEqual(comp.Quotes, restored.Quotes) {
-				saveSessionDraftStore(a, sid, prev)
-				comp.Input = prev.Text
-				comp.PendingDraft = prev.Text
-				comp.PendingDraftSet = true
-				comp.PendingDraftFromPopout = false
-				comp.AttachmentChips.Reset()
-				comp.QuoteChips.Reset()
-				comp.Attachments = append([]state.PendingAttachment(nil), prev.Attachments...)
-				comp.Quotes = append([]state.DraftQuote(nil), prev.Quotes...)
-				deskwin.PushDraftToSessionWindow(a, sid, prev.Text)
-			}
-			return
-		}
+	cur := a.SnapshotSessionDraft(sid)
+	target := a.MainDraftPane(sid)
+	if target != nil && target.Composer.PendingDraftSet {
+		cur.Text = target.Composer.PendingDraft
 	}
-	cur := SnapshotSessionDraft(a, sid)
-	if cur.Text == restored.Text && slices.Equal(cur.Attachments, restored.Attachments) && state.DraftQuotesEqual(cur.Quotes, restored.Quotes) {
-		saveSessionDraftStore(a, sid, prev)
-		deskwin.PushDraftToSessionWindow(a, sid, prev.Text)
+	if cur.Text != restored.Text || !slices.Equal(cur.Attachments, restored.Attachments) || !state.DraftQuotesEqual(cur.Quotes, restored.Quotes) {
+		return
+	}
+	a.UpdateSessionDraft(sid, prev)
+	if target != nil {
+		target.Composer.AttachmentChips.Reset()
+		target.Composer.QuoteChips.Reset()
 	}
 }
 
