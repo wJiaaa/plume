@@ -13,18 +13,19 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
 // 对齐 Plume ModelMenu.tsx + Popover.tsx + theme.css 的常量。
 const (
-	modelMenuWideWidth          = kit.PopoverWidthWide // MENU_WIDTH.wide
-	modelMenuRailWidth  float32 = 380                  // MODEL_MENU_RAIL_WIDTH
-	modelMenuMaxHeight  float32 = 420                  // MODEL_MENU_MAX_HEIGHT
-	modelMenuSearchFrom         = 8                    // SEARCH_FROM
-	modelMenuShortcuts          = 4                    // SHORTCUTS
-	modelMenuInset              = kit.PopoverMenuInset
-	modelMenuRowHeight          = kit.PopoverMenuRowH
+	modelMenuWideWidth          = overlay.PopoverWidthWide // MENU_WIDTH.wide
+	modelMenuRailWidth  float32 = 380                      // MODEL_MENU_RAIL_WIDTH
+	modelMenuMaxHeight  float32 = 420                      // MODEL_MENU_MAX_HEIGHT
+	modelMenuSearchFrom         = 8                        // SEARCH_FROM
+	modelMenuShortcuts          = 4                        // SHORTCUTS
+	modelMenuInset              = overlay.PopoverMenuInset
+	modelMenuRowHeight          = overlay.PopoverMenuRowH
 )
 
 // modelMenuSection 是菜单里画出来的一块：收藏列表，或一个供应商。
@@ -53,15 +54,16 @@ func (a *view) toggleModelStar(id string) {
 // filterModelGroups 对齐 Plume model-grouping.ts filterGroups：
 // 不分大小写、忽略空格/下划线/连字符；供应商名命中保留整组，否则匹配模型显示名或 modelID。
 func (a *view) filterModelGroups(groups []state.ModelGroup, query string) []state.ModelGroup {
-	needle := normalizeModelSearch(query)
+	needle := kit.NormalizeModelSearch(query)
 	if needle == "" {
 		return groups
 	}
+	search := a.ensureModelMenuCache().Search
 	var out []state.ModelGroup
 	for _, g := range groups {
 		normProv := g.NormProvider
 		if normProv == "" && g.Provider != "" {
-			normProv = normalizeModelSearch(g.Provider)
+			normProv = kit.NormalizeModelSearch(g.Provider)
 		}
 		if strings.Contains(normProv, needle) {
 			out = append(out, g)
@@ -69,16 +71,8 @@ func (a *view) filterModelGroups(groups []state.ModelGroup, query string) []stat
 		}
 		var matched []int
 		for _, idx := range g.Models {
-			m := a.Models[idx]
-			normName := m.NormName
-			if normName == "" && m.Name != "" {
-				normName = normalizeModelSearch(m.Name)
-			}
-			normID := m.NormModelID
-			if normID == "" && m.ModelID != "" {
-				normID = normalizeModelSearch(m.ModelID)
-			}
-			if strings.Contains(normName, needle) || strings.Contains(normID, needle) {
+			entry := search[idx]
+			if strings.Contains(entry.NormName, needle) || strings.Contains(entry.NormModelID, needle) {
 				matched = append(matched, idx)
 			}
 		}
@@ -145,7 +139,7 @@ func (a *view) composerModelTriggerLabelFor(cp *state.ChatPane) (state.ComposerM
 		model = a.CurrentComposerModel(a.ModelIdx)
 	}
 	label := model.Name
-	if cache.Clashes[modelLowerName(model)] {
+	if cache.Clashes[strings.ToLower(strings.TrimSpace(model.Name))] {
 		label = model.Provider + " · " + model.Name
 	}
 	return model, label
@@ -201,7 +195,7 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 		_ = a.Signals.Watch(kit.DomainComposer)
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		model, label := a.composerModelTriggerLabelFor(cp)
-		return triggerModelSnap{id: model.Id, label: label, brand: modelBrandOf(model)}
+		return triggerModelSnap{id: model.Id, label: label, brand: kit.BrandOfModel(model.ModelID, model.Name)}
 	})
 	tipMemo := ui.NewMemo(func() string {
 		_ = a.Signals.Watch(kit.DomainComposer)
@@ -371,7 +365,7 @@ func (a *view) buildReadOnlyModelBadgeFor(cp *state.ChatPane, tip string) {
 		}
 		return readOnlyBadgeSnap{
 			label:      label,
-			brand:      modelBrandOf(model),
+			brand:      kit.BrandOfModel(model.ModelID, model.Name),
 			tip:        t,
 			thinkLabel: thinkLabel,
 			disabled:   cp != nil && cp.Child.ComposerDisabled,

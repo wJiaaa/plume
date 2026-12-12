@@ -9,7 +9,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/chat/modelmenu"
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -95,7 +94,7 @@ func (a *view) contextUsageForSession(sessionID string) (state.ContextUsageInfo,
 // contextTargetModel 始终以「下一轮将发送的目标模型」窗口作分母，换小窗口模型时立刻反映真实压力。
 func (a *view) contextTargetModel(sessionID string) (state.ComposerModel, bool) {
 	if sessionID != "" {
-		if m, ok := modelmenu.ModelForSession(a.App, a.host.ModelMenu, sessionID); ok {
+		if m, ok := a.ModelForSession(sessionID); ok {
 			return m, true
 		}
 	}

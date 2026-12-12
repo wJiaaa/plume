@@ -336,12 +336,17 @@ func TestPerSessionPanelPersistence(t *testing.T) {
 	}) {
 		t.Fatalf("preferences.json 应保存会话 A 的面板标签：prefs=%+v err=%v", reloadedPrefs.PanelSessions, reloadErr)
 	}
-	app2 := newApp(h.app.DataDir, h.store, reloadedPrefs, func(fn func()) { fn() })
+	app2 := newApp(h.app.DataDir, h.store, reloadedPrefs, func(fn func()) { h.updates <- fn })
+	t.Cleanup(app2.close)
 	app2.Sessions = h.app.Sessions
 	app2.sessions.OpenSession(sA.ID)
 	if !app2.Panels.PanelOpen || len(app2.Panels.PanelTabs) != 1 || app2.Panels.PanelTabs[0].Kind != state.PanelPreview {
 		t.Fatalf("重启后切回会话 A 应恢复文件预览面板：open=%v tabs=%d", app2.Panels.PanelOpen, len(app2.Panels.PanelTabs))
 	}
+	h.applyUntil("重启后加载会话和预览", func() bool {
+		preview := app2.Panels.PanelTabs[0].Preview
+		return !app2.CurrentView().Loading && preview != nil && !preview.Loading
+	})
 }
 
 // --- 会话独立窗口与面板独立窗口 ---

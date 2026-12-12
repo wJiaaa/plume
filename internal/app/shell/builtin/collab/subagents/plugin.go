@@ -59,20 +59,20 @@ type uiMount struct {
 
 // Plugin 是 plume.subagents 内置插件的 L3 原生宿主适配器。
 type Plugin struct {
-	app          *state.App
-	shellHost    *Host
-	mu           sync.RWMutex
-	host         stateplugins.HostContext
-	uiMounts     []*uiMount
-	store        *domain.Store
-	reg          *domain.Registry
-	childPane    *childchat.ChildPane
-	enabled      atomic.Bool
-	selectedTask map[string]string
-	ui           *panelUIState
-	manualClosed map[string]bool
-	truncHooked  bool
-	settings     *settingsUIState
+	app              *state.App
+	shellHost        *Host
+	mu               sync.RWMutex
+	host             stateplugins.HostContext
+	uiMounts         []*uiMount
+	store            *domain.Store
+	reg              *domain.Registry
+	childPane        *childchat.ChildPane
+	enabled          atomic.Bool
+	selectedTask     map[string]string
+	ui               *panelUIState
+	manualClosed     map[string]bool
+	cancelTruncation func()
+	settings         *settingsUIState
 }
 
 // New 构造绑定指定应用状态内核的子智能体内置插件实例。
@@ -195,6 +195,10 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	host, reg := p.host, p.reg
 	p.host = nil
 	p.mu.Unlock()
+	if p.cancelTruncation != nil {
+		p.cancelTruncation()
+		p.cancelTruncation = nil
+	}
 	if reg != nil {
 		reg.SetOnChange(nil)
 		reg.StopAll()

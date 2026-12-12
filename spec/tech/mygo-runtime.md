@@ -43,7 +43,7 @@
 - **Overlay、Tooltip、Modal、三层快捷键与 Toast 防误关**：
   - `ui.ToastViewportBase` 位于 `coreOverlay` 内部，Toast 卡片内严禁调用 `.Tooltip(...)`。
   - 全屏暗幕模态弹窗已有 `backdrop.OnPress` 时严禁叠写 `card.OnPressOutside` / `PressedOutside`（防点击上层 Toast 误关弹窗）。
-  - `Modal()` 会使底层整棵树 inert 并屏蔽无障碍与 Hover：预热帧/退场不可见态绝不可挂 `.Modal()` 且须挂载透明离屏效果；常驻可复开大弹窗使用双层 Overlay（`theme.MountModalGuardLayer` + `theme.DialogReopenGen`）保证关闭后焦点归还底层输入框。
+  - `Modal()` 会使底层整棵树 inert 并屏蔽无障碍与 Hover：预热帧/退场不可见态绝不可挂 `.Modal()` 且须挂载透明离屏效果；常驻可复开大弹窗统一使用 `overlay.BindDialogHost`、`DialogHost.Build` 与 `BindCard`，由同一宿主处理首绘、退场、重开和键鼠焦点归还。
   - MyGo 1.0 `Tooltip` 带 `layerEscape` 且依赖稳定 `nodeID`，交互开关按钮不得在点击后通过 `ui.Dynamic` 销毁重建；内嵌于模态窗的浮层统一使用 `overlay.Popover`。
   - 生产 UI 严禁使用 `.OnShortcut(0, ui.KeyEscape, ...)`，按三层消费模型分别使用控件 `OnKey` → 浮层 `.OverlayShortcut(0, ui.KeyEscape, ...)` → `ui.Show` 门控的 `ui.Shortcut`。
 - **拖拽与托盘契约**：

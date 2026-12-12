@@ -18,6 +18,7 @@ import (
 	domain "plume/internal/plugin/builtin/ops/ssh"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/edgefade"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -146,7 +147,7 @@ func (p *Plugin) BuildRailPageSidebar(m locales.Messages, req stateplugins.PageS
 		return out
 	}, slices.Equal)
 
-	anim.NativeScroll(kp+"ssh-hosts-scroll", scroll, anim.NativeScrollOptions{
+	layout.NativeScroll(kp+"ssh-hosts-scroll", scroll, layout.NativeScrollOptions{
 		TopInset:    4,
 		BottomInset: 4,
 		OnScrollElement: func(sc ui.Element) {

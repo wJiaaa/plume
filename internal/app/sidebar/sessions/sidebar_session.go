@@ -14,6 +14,7 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -49,13 +50,13 @@ type SessionRollupStatus struct {
 }
 
 const (
-	SessionMenuWidth                 = kit.PopoverWidthCompact // MENU_WIDTH.compact
-	sessionMenuInset                 = kit.PopoverMenuInset    // --plume-menu-inset
-	sessionMenuRowHeight             = kit.PopoverMenuRowH     // --plume-menu-row
-	SessionRenameDialogW     float32 = 420                     // RENAME_DIALOG_WIDTH
-	SessionDeleteDialogW     float32 = 400                     // CONFIRM_WIDTH
-	SessionTimeRefreshStep           = 30 * time.Second        // TimeAgo TICK_MS
-	sessionSubmenuLeaveDelay         = 160 * time.Millisecond  // 对齐旧 Plume SessionMenu.tsx：离开后留 160ms 宽限，斜移进子菜单不误关
+	SessionMenuWidth                 = overlay.PopoverWidthCompact // MENU_WIDTH.compact
+	sessionMenuInset                 = overlay.PopoverMenuInset    // --plume-menu-inset
+	sessionMenuRowHeight             = overlay.PopoverMenuRowH     // --plume-menu-row
+	SessionRenameDialogW     float32 = 420                         // RENAME_DIALOG_WIDTH
+	SessionDeleteDialogW     float32 = 400                         // CONFIRM_WIDTH
+	SessionTimeRefreshStep           = 30 * time.Second            // TimeAgo TICK_MS
+	sessionSubmenuLeaveDelay         = 160 * time.Millisecond      // 对齐旧 Plume SessionMenu.tsx：离开后留 160ms 宽限，斜移进子菜单不误关
 )
 
 func NewSessionListState() state.SessionListState {
@@ -181,23 +182,14 @@ func (a *view) sessionIsActivelyRunningOrWaiting(id string) bool {
 
 // rootTopLevelParent 沿 ParentID 向上解析隐藏子会话归属的最近顶层祖先会话 ID（带环保护）。
 func (a *view) rootTopLevelParent(s session.Summary) string {
-	cur := s
-	visited := map[string]bool{s.ID: true}
-	for {
-		pid := strings.TrimSpace(cur.ParentID())
-		if pid == "" || visited[pid] {
-			return ""
+	ancestor, _ := s.TopLevelAncestor(func(id string) (session.Summary, bool) {
+		parent, found := a.FindSession(id)
+		if !found {
+			return session.Summary{ID: id}, true
 		}
-		visited[pid] = true
-		parent, ok := a.FindSession(pid)
-		if !ok {
-			return pid
-		}
-		if !IsHiddenSubsession(parent) {
-			return parent.ID
-		}
-		cur = parent
-	}
+		return parent, true
+	})
+	return ancestor.ID
 }
 
 // sessionStatusRollup 汇总目标会话及其全部未归档隐藏子会话的状态并按 waiting > running(真实推演) > failed > done 定级。

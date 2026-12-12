@@ -6,9 +6,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -94,7 +94,7 @@ func (a *view) buildModelRail(
 		s.Width(39), s.NoShrink(true), s.Height(s.Fill),
 		s.BorderWidth(0, 1, 0, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat })),
 	).Children(func() {
-		anim.NativeScroll("model-rail-scroll", nil, anim.NativeScrollOptions{
+		layout.NativeScroll("model-rail-scroll", nil, layout.NativeScrollOptions{
 			HideScrollbar: true,
 		}, func() {
 			ui.Column().Style(s.Padding(6), s.Gap(2), s.Align(s.Center)).Children(func() {

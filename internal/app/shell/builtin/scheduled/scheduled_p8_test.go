@@ -8,10 +8,54 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/scheduled"
 	"plume/internal/ui/tokens/theme"
 )
+
+func TestScheduledKeepsBatchedDomainVersions(t *testing.T) {
+	for _, target := range []string{"已挂载卡片", "已移除任务"} {
+		t.Run(target, func(t *testing.T) {
+			h := newUIHarness(t)
+			p := h.plugin
+			task, err := p.Store().Create(domain.Task{
+				Name: "巡检", Prompt: "检查构建", Kind: domain.ScheduleDaily,
+				DailyTime: "09:00", IntervalMinutes: 60,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.ensureUISignals()
+			p.uiRev.Set(2)
+			h.app.Signals.Signal(kit.DomainPlugins).Set(4)
+			var c *ui.Context
+			tester := ui.NewTester(func() {
+				c = ui.Current()
+				theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
+					p.BuildRailPage(locales.In("zh-Hans"), domain.RailPageID, 900, 720)
+				})
+			}, 900, 720)
+			t.Cleanup(tester.Close)
+			tester.Frame()
+			focus, wantLit := task.ID, task.ID
+			if target == "已移除任务" {
+				focus, wantLit = "removed", ""
+			}
+			c.Post(func() {
+				p.focusTaskID = focus
+				p.notifyUI()
+				p.notifyUI()
+				h.app.Signals.Notify(kit.DomainPlugins)
+			})
+			tester.Frame()
+			if p.focusTaskID != "" || p.litTaskID != wantLit {
+				t.Fatalf("合批通知后应消费跳转请求并只高亮存在的任务，focus=%q lit=%q want=%q", p.focusTaskID, p.litTaskID, wantLit)
+			}
+			assertCleanScheduledSignals(t, tester)
+		})
+	}
+}
 
 func TestScheduledP8ListForPreservesFocusAndReactiveThemeLocale(t *testing.T) {
 	h := newUIHarness(t)

@@ -90,7 +90,7 @@ func (p *Plugin) BuildRailPage(m locales.Messages, pageID string, width, _ float
 			p.focusTaskID = ""
 		}
 	}
-	ui.Watch(p.watchUI, func(_, _ uint64) {
+	ui.Watch(p.watchUI, func(_, _ [2]uint64) {
 		if p.focusTaskID != "" {
 			if _, ok := st.Get(p.focusTaskID); !ok {
 				p.focusTaskID = ""

@@ -9,9 +9,11 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -93,7 +95,8 @@ func (a *view) buildSkinStudioOverlay() {
 		return a.SkinStudio.DialogOpen
 	}
 	track := &a.host.dialogTrack
-	mounted, animating := theme.BindDialogMotion(track, openReader, reducedFn)
+	dialog := overlay.BindDialogHost(track, openReader, reducedFn)
+	mounted := dialog.Mounted
 	firstOpen := true
 	ui.Watch(openReader, func(open, _ bool) {
 		if firstOpen {
@@ -122,13 +125,10 @@ func (a *view) buildSkinStudioOverlay() {
 	})
 
 	ui.Show(mounted.Get, func() {
-		leavingReader := func() bool { return !openReader() }
 
-		ui.Overlay(func() {
-			backdrop := ui.Box().Key("skin-studio-backdrop").Style(
-				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-			).IgnoreInput(leavingReader).AccessHidden(leavingReader)
-			backdrop.OnPress(func(down bool) {
+		dialog.Build(overlay.DialogHostSpec{
+			BackdropKey: "skin-studio-backdrop", HostKey: "skin-studio-host",
+			OnBackdropPress: func(down bool) {
 				if !down {
 					a.SkinStudio.SuppressBackdropPress = false
 					return
@@ -141,21 +141,8 @@ func (a *view) buildSkinStudioOverlay() {
 					a.SkinStudio.DialogOpen = false
 					a.Signals.Notify(kit.DomainOverlays)
 				}
-			})
-			backdrop.Draw(func(painter *ui.Painter, r ui.Rect) {
-				cur, moving, _ := track.Sample(painter.Now())
-				if moving {
-					painter.RepaintNext()
-				}
-				if cur <= kit.DialogOverlayEpsilon {
-					return
-				}
-				scrimAlpha := kit.LerpFloat32(0.40, 0.50, pal.Peek().DarkMix)
-				painter.Fill(r, s.RGBA(0, 0, 0, scrimAlpha*cur), 0)
-			})
-			theme.RepaintOn(backdrop, pal)
-			theme.BindDialogBackdropRepaint(backdrop, openReader, animating)
-
+			},
+		}, func() {
 			card := ui.Column().Key("skin-studio-dialog").Style(
 				s.Position(s.Absolute),
 				s.Left(func() s.Length {
@@ -182,17 +169,8 @@ func (a *view) buildSkinStudioOverlay() {
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 					return s.Of(s.Radius(cur.RDialog), s.Background(cur.Shell), s.BorderColor(cur.LineSoft), theme.DialogShadowAttr(cur.DarkMix))
 				}),
-			).Role(ui.RoleDialog).Label(locales.SkinStudioTitle).
-				IgnoreInput(leavingReader).AccessHidden(leavingReader)
-			theme.BindDialogModalGate(leavingReader, backdrop, card)
-
-			ui.Effect(func() {
-				if animating.Get() || !openReader() {
-					card.Effect(theme.DialogScaleFadeEffect(track, theme.DialogEffectMargin))
-				} else {
-					card.Effect(nil)
-				}
-			})
+			).Role(ui.RoleDialog).Label(locales.SkinStudioTitle)
+			dialog.BindCard(card)
 
 			// backdrop 覆盖整屏拦截卡片外点击；不用 card.OnPressOutside，避免点击浮在更上层的 Toast 时误关弹窗。
 			ui.Show(openReader, func() {
@@ -221,14 +199,14 @@ func (a *view) buildSkinStudioOverlay() {
 					)
 					ui.Spacer()
 					closeTipFn := locales.SettingsCloseTooltip
-					kit.IconButton(kit.IconButtonSpec{
+					action.IconButton(action.IconSpec{
 						Key:      "skin-studio-close",
 						Icon:     icons.Close,
 						Label:    closeTipFn,
 						Tooltip:  closeTipFn,
 						Size:     30,
 						IconSize: 15,
-						Tone:     kit.IconToneMuted,
+						Tone:     action.IconToneMuted,
 						OnClick: func() {
 							if !a.SkinStudio.DialogOpen {
 								return
@@ -256,7 +234,7 @@ func (a *view) buildSkinStudioBody(winSize ui.Reader[ui.Size]) {
 	msgsFn := func() locales.Messages { return locales.In(c.Locale()) }
 
 	var scrollSize ui.Reader[ui.Size]
-	anim.NativeScroll("skin-studio-scroll", kit.EnsureScroll(&a.SkinStudio.Scroll), anim.NativeScrollOptions{
+	layout.NativeScroll("skin-studio-scroll", kit.EnsureScroll(&a.SkinStudio.Scroll), layout.NativeScrollOptions{
 		TopInset: 6, BottomInset: 6,
 		OnScrollElement: func(sc ui.Element) { scrollSize = sc.Size() },
 	}, func() {
@@ -336,25 +314,25 @@ func (a *view) buildSkinStudioHead(msgsFn func() locales.Messages, selMemo *ui.M
 		ui.Row().Style(s.Align(s.Center), s.Gap(2), s.NoShrink(true)).Children(func() {
 			cardRadius := theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RCard) })
 			aiTip := func() string { return msgsFn().SkinStudioAi() }
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:      "skin-act-ai",
 				Icon:     icons.Paintbrush,
 				Label:    aiTip,
 				Tooltip:  aiTip,
 				Size:     theme.HeightMD,
 				IconSize: 15,
-				Tone:     kit.IconToneAccent,
+				Tone:     action.IconToneAccent,
 				OnClick:  func() { a.draftAISkinDesign(msgsFn()) },
 			}).Style(cardRadius)
 			impTip := func() string { return msgsFn().SkinStudioImport() }
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:      "skin-act-import",
 				Icon:     icons.ClipboardPaste,
 				Label:    impTip,
 				Tooltip:  impTip,
 				Size:     theme.HeightMD,
 				IconSize: 15,
-				Tone:     kit.IconToneAccent,
+				Tone:     action.IconToneAccent,
 				Disabled: func() bool { return !selMemo.Get().ready },
 				OnClick: func() {
 					a.SkinStudio.ActionErr = nil
@@ -365,14 +343,14 @@ func (a *view) buildSkinStudioHead(msgsFn func() locales.Messages, selMemo *ui.M
 				},
 			}).Style(cardRadius)
 			restTip := func() string { return msgsFn().SkinStudioRestore() }
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:      "skin-act-restore",
 				Icon:     icons.RotateCcw,
 				Label:    restTip,
 				Tooltip:  restTip,
 				Size:     theme.HeightMD,
 				IconSize: 15,
-				Tone:     kit.IconToneAccent,
+				Tone:     action.IconToneAccent,
 				Disabled: func() bool {
 					sel := selMemo.Get()
 					return !sel.ready || !sel.hasActive

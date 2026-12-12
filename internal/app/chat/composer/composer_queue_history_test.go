@@ -81,7 +81,8 @@ func TestComposerBusyPlaceholderAndBlankDraftProjectIsolation(t *testing.T) {
 	}
 
 	// 空白页清空草稿仅清理当前项目，不影响其他项目草稿。
-	a.CurrentID = ""
+	cp.SessionID = ""
+	a.CommitActiveSession("")
 	a.Composer.Input = "A 草稿"
 	v.clearComposerTextOnly(func(s string) { a.Composer.Input = s })
 	if a.SavedSessionDraft("").HasContent() || a.SavedDraftCount() != 1 {

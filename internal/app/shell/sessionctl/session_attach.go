@@ -134,7 +134,7 @@ func (s *Controller) finishAsyncImageAttachment(cp *state.ChatPane, target state
 	a := s.App
 	updateSlice := func(list []state.PendingAttachment) ([]state.PendingAttachment, bool) {
 		for i := range list {
-			if list[i].Id != res.AttachmentID {
+			if list[i].Id != res.AttachmentID || !list[i].Loading {
 				continue
 			}
 			if res.Err != nil {
@@ -149,7 +149,7 @@ func (s *Controller) finishAsyncImageAttachment(cp *state.ChatPane, target state
 		}
 		return list, false
 	}
-	changed := false
+	changed, notifyWindows := false, false
 	updatePane := func(editor *state.ChatPane) {
 		if editor == nil || a.DraftTarget(editor.SessionID) != target {
 			return
@@ -159,17 +159,15 @@ func (s *Controller) finishAsyncImageAttachment(cp *state.ChatPane, target state
 			composer.Attachments = next
 			composer.AttachmentChips.Version++
 			changed = true
+			notifyWindows = notifyWindows || editor.IsChild() || editor.IsPopout()
 		}
 	}
 	if cp.IsChild() {
 		updatePane(cp)
 	}
-	for _, editor := range a.VisiblePanes() {
+	// 同一目标可能同时持有多份占位符，逐一回填且不碰后来重新绑定的会话。
+	for _, editor := range a.DraftPanes() {
 		updatePane(editor)
-	}
-	window := a.Panels.SessionWindows[target.SessionID]
-	if window != nil && !window.Closing {
-		updatePane(window.Pane)
 	}
 	draft := a.SavedDraft(target)
 	if next, found := updateSlice(draft.Attachments); found {
@@ -184,7 +182,7 @@ func (s *Controller) finishAsyncImageAttachment(cp *state.ChatPane, target state
 		a.PushToast(ui.Toast{Title: res.Err.Error(), Type: "error"})
 	}
 	a.Signals.Notify(kit.DomainComposer, kit.DomainSidebar)
-	if cp.IsChild() || window != nil {
+	if notifyWindows {
 		deskwin.NotifyPopoutWindows(a)
 	}
 }

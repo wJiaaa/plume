@@ -61,7 +61,7 @@ func TestThinkingTriggerSessionSwitchUpdatesInstantlyWithoutRoll(t *testing.T) {
 	// 1. 切换到不同思考档位的另一会话：当帧应直接显示新档位并像素一步落定，不播放退场与翻落。
 	a.CurrentID = "s-high"
 	a.Composer.Panes.Primary.SessionID = "s-high"
-	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(a, nil)
+	a.SyncSessionModelAndEffortOnSwitch()
 	tester.Frame()
 
 	highTexts := tester.Texts()

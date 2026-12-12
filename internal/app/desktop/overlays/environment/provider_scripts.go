@@ -13,6 +13,7 @@ import (
 	"plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/theme"
@@ -105,10 +106,10 @@ func renderScriptsEntry(ctx ProviderContext) {
 		if targetURL != "" {
 			tip = ctx.Messages.EnvRegOpenPortTip(targetURL)
 			onClick = func() { ctx.openURL(targetURL) }
-		} else if run.JobID != "" && ctx.OnOpenJob != nil {
+		} else if run.JobID != "" && ctx.Jobs.OnOpen != nil {
 			sid := ctx.Host.SessionID
 			jid := run.JobID
-			onClick = func() { ctx.OnOpenJob(sid, jid) }
+			onClick = func() { ctx.Jobs.OnOpen(sid, jid) }
 		}
 		var onStop func()
 		actionLabel := ""
@@ -272,7 +273,10 @@ func renderScriptMenuRow(key string, sc scripts.ProjectScript, ctx ProviderConte
 		}),
 	)
 	row.Children(func() {
-		runBtn := ui.ButtonBase().Key(key+"-run").Style(
+		runBtn := primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key: key + "-run", Label: func() string { return sc.Name },
+			Tone: primitive.ToneBare, Radius: primitive.RadiusNone,
+		}).Style(
 			s.Grow(1),
 			s.MinWidth(0),
 			s.Height(s.Fill),

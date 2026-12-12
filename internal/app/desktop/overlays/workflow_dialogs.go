@@ -265,26 +265,21 @@ func (a *view) buildRevertConfirmDialog() {
 
 // buildRetryConfirmDialog 对齐旧 Plume ResumeRow.tsx 的「重新生成这次回答？」确认框，避免误丢长回合工作。
 func (a *view) buildRetryConfirmDialog() {
-	if !a.Overlays.Confirms.Retry {
+	if a.Overlays.Confirms.Retry == nil {
 		return
 	}
 	kit.ConfirmDialog(kit.ConfirmDialogSpec{
 		BackdropKey: "retry-backdrop", DialogKey: "retry-dialog", Width: 420, EstHeight: 190,
 		Title: ui.Untrack(locales.RetryConfirmTitle), Detail: ui.Untrack(locales.RetryConfirmDetail),
 		CancelKey: "retry-cancel", ConfirmKey: "retry-ok", ConfirmLabel: ui.Untrack(locales.RetryConfirmButton), ConfirmTone: kit.DialogToneDanger,
-		OnCancel: func() {
-			a.Overlays.Confirms.Retry = false
-			a.ClearConfirmTarget()
-			a.SyncConfirmDialogSignals()
-		},
+		OnCancel: a.CloseRetryConfirmation,
 		OnConfirm: func() {
-			targetSID := a.Overlays.Confirms.TargetSessionID
-			if targetSID == "" {
-				targetSID = a.ActiveSessionID()
+			request := a.Overlays.Confirms.Retry
+			if request == nil {
+				return
 			}
-			a.Overlays.Confirms.Retry = false
-			a.ClearConfirmTarget()
-			a.SyncConfirmDialogSignals()
+			targetSID := request.SessionID
+			a.CloseRetryConfirmation()
 			if a.host.RetryLastTurn != nil {
 				a.host.RetryLastTurn(targetSID)
 			}

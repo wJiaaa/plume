@@ -11,7 +11,9 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -264,7 +266,7 @@ func (a *view) buildPanelHeaderControlsLive(compactFn func() bool, inCardHeader 
 		})
 
 		addLabelFn := locales.PanelAddLabel
-		kit.IconButton(kit.IconButtonSpec{
+		action.IconButton(action.IconSpec{
 			Key:              "panel-add-tab",
 			Icon:             icons.Plus,
 			Label:            addLabelFn,
@@ -299,7 +301,7 @@ func (a *view) buildPanelHeaderControlsLive(compactFn func() bool, inCardHeader 
 		ui.Row().Key("panel-top-actions").Style(s.NoShrink(true), s.Align(s.Center), s.Gap(2)).Children(func() {
 			ui.Show(showPopout, func() {
 				popLabelFn := locales.PanelPopoutLabel
-				kit.IconButton(kit.IconButtonSpec{
+				action.IconButton(action.IconSpec{
 					Key:              "panel-popout-tab",
 					Icon:             icons.ExternalLink,
 					Label:            popLabelFn,
@@ -323,19 +325,15 @@ func (a *view) buildPanelHeaderControlsLive(compactFn func() bool, inCardHeader 
 					return locales.PanelFullScreenLabel()
 				}
 				hoverSig := ui.NewSignal(false)
-				btn := ui.ButtonBase().Key("panel-maximize-tab").Label(fullLabelFn).Style(
-					s.Width(20), s.Height(20), s.NoShrink(true),
-					s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-						return s.Of(
-							s.Radius(cur.RSM), s.Background(s.Transparent), s.TextColor(cur.Icon),
-							s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
-							s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
-							theme.HoverAttr(cur.Animating),
-						)
-					}),
-				)
-				theme.AttachTooltipWithHover(btn, fullLabelFn, theme.TooltipBottom, hoverSig.Set)
+				btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
+					Key: "panel-maximize-tab", Label: fullLabelFn, Tooltip: fullLabelFn,
+					TooltipPlacement: theme.TooltipBottom, Tone: primitive.ToneGhost, Radius: primitive.RadiusSM,
+					Width: 20, Height: 20, Justify: s.Center,
+					OnHover: hoverSig.Set, OnClick: func() { a.togglePanelMaximized() },
+					ExtraStyle: []s.Attr{theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+						return s.Of(s.TextColor(cur.Icon), s.Hover(s.TextColor(cur.Ink)), s.Pressed(s.TextColor(cur.Ink)))
+					})},
+				})
 				btn.Children(func() {
 					ui.Show(maximizedMemo, func() {
 						kit.AnimatedIcon("panel-max-ico-min", icons.Minimize2, 12, s.Color{}, hoverSig)
@@ -343,7 +341,6 @@ func (a *view) buildPanelHeaderControlsLive(compactFn func() bool, inCardHeader 
 						kit.AnimatedIcon("panel-max-ico-max", icons.Maximize2, 12, s.Color{}, hoverSig)
 					})
 				})
-				btn.OnClick(func() { a.togglePanelMaximized() })
 			})
 		})
 	})

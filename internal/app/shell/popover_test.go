@@ -13,9 +13,9 @@ import (
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
-	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
+	"plume/internal/ui/molecules/overlay"
 )
 
 func assertNear(t *testing.T, name string, got, want float32) {
@@ -80,9 +80,9 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 	if !ok {
 		t.Fatal("点击权限按钮后未弹出权限菜单")
 	}
-	assertNear(t, "权限菜单宽度", permCard.W, kit.PopoverWidthWide)
+	assertNear(t, "权限菜单宽度", permCard.W, overlay.PopoverWidthWide)
 	assertNear(t, "权限菜单右对齐触发器", permCard.X+permCard.W, permBtn.X+permBtn.W)
-	assertNear(t, "权限菜单底边与触发器顶边间距", permCard.Y+permCard.H, permBtn.Y-kit.PopoverGap)
+	assertNear(t, "权限菜单底边与触发器顶边间距", permCard.Y+permCard.H, permBtn.Y-overlay.PopoverGap)
 
 	// 再点一次触发按钮应直接关闭，不能被 PressedOutside 抢关后又重新打开。
 	if err := h.tester.Click("权限模式：请求批准"); err != nil {
@@ -114,8 +114,8 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 	if !ok {
 		t.Fatal("未弹出推理强度弹层")
 	}
-	assertNear(t, "推理强度弹层宽度", thinkCard.W, kit.PopoverWidthDefault)
-	assertNear(t, "推理强度底边与触发器顶边间距", thinkCard.Y+thinkCard.H, thinkBtn.Y-kit.PopoverGap)
+	assertNear(t, "推理强度弹层宽度", thinkCard.W, overlay.PopoverWidthDefault)
+	assertNear(t, "推理强度底边与触发器顶边间距", thinkCard.Y+thinkCard.H, thinkBtn.Y-overlay.PopoverGap)
 
 	// 5. 上下文用量弹层。
 	ctxBtn, ok := h.tester.Find("上下文用量")
@@ -130,8 +130,8 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 	if !ok {
 		t.Fatal("未弹出上下文窗口用量弹层")
 	}
-	assertNear(t, "上下文弹层宽度", ctxCard.W, kit.PopoverWidthPanel)
-	assertNear(t, "上下文弹层底边与触发器顶边间距", ctxCard.Y+ctxCard.H, ctxBtn.Y-kit.PopoverGap)
+	assertNear(t, "上下文弹层宽度", ctxCard.W, overlay.PopoverWidthPanel)
+	assertNear(t, "上下文弹层底边与触发器顶边间距", ctxCard.Y+ctxCard.H, ctxBtn.Y-overlay.PopoverGap)
 
 	// 6. 模型菜单：输入框向上弹出（底边距 28px 高的模型按钮顶边 8px；模型按钮与权限按钮同处底栏同行）。
 	modelText, ok := h.tester.Find(testGateway.Models[0].Name)
@@ -146,8 +146,8 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 	if !ok {
 		t.Fatal("点击模型按钮后未弹出模型菜单")
 	}
-	assertNear(t, "模型菜单宽度", modelCard.W, kit.PopoverWidthWide)
-	assertNear(t, "模型菜单底边与模型按钮顶边间距", modelCard.Y+modelCard.H, permBtn.Y-kit.PopoverGap)
+	assertNear(t, "模型菜单宽度", modelCard.W, overlay.PopoverWidthWide)
+	assertNear(t, "模型菜单底边与模型按钮顶边间距", modelCard.Y+modelCard.H, permBtn.Y-overlay.PopoverGap)
 	if modelCard.Y+modelCard.H >= modelText.Y {
 		t.Fatalf("模型菜单不应遮挡模型按钮文字：card=%v text=%v", modelCard, modelText)
 	}
@@ -189,7 +189,7 @@ func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 	if notifyCard.Y+notifyCard.H > notifyBtn.Y+1 {
 		t.Fatalf("底栏通知菜单应位于按钮上方：card=%v btn=%v", notifyCard, notifyBtn)
 	}
-	if notifyCard.Y < kit.PopoverEdgeMargin-1 || notifyCard.Y+notifyCard.H > 760-kit.PopoverEdgeMargin+1 {
+	if notifyCard.Y < overlay.PopoverEdgeMargin-1 || notifyCard.Y+notifyCard.H > 760-overlay.PopoverEdgeMargin+1 {
 		t.Fatalf("通知菜单越出窗口上下边界：card=%v", notifyCard)
 	}
 	h.tester.Key(0, ui.KeyEscape)
@@ -210,9 +210,9 @@ func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 	if !ok {
 		t.Fatal("点击顶行会话操作按钮未弹出会话菜单")
 	}
-	assertNear(t, "顶行会话菜单宽度", titleMenu.W, kit.PopoverWidthCompact)
+	assertNear(t, "顶行会话菜单宽度", titleMenu.W, overlay.PopoverWidthCompact)
 	assertNear(t, "顶行会话菜单左对齐操作按钮", titleMenu.X, titleBtn.X)
-	assertNear(t, "顶行会话菜单顶边距按钮底边间距", titleMenu.Y, titleBtn.Y+titleBtn.H+kit.PopoverGap)
+	assertNear(t, "顶行会话菜单顶边距按钮底边间距", titleMenu.Y, titleBtn.Y+titleBtn.H+overlay.PopoverGap)
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 
@@ -232,8 +232,8 @@ func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 	if !ok {
 		t.Fatal("点击「⋯」后未弹出会话菜单")
 	}
-	assertNear(t, "侧栏会话菜单宽度", sideMenu.W, kit.PopoverWidthCompact)
-	assertNear(t, "侧栏会话菜单贴在触发器右侧 8px", sideMenu.X, moreBtn.X+moreBtn.W+kit.PopoverGap)
+	assertNear(t, "侧栏会话菜单宽度", sideMenu.W, overlay.PopoverWidthCompact)
+	assertNear(t, "侧栏会话菜单贴在触发器右侧 8px", sideMenu.X, moreBtn.X+moreBtn.W+overlay.PopoverGap)
 
 	// 4. 侧栏项目行「⋯」菜单：贴在「⋯」按钮右侧 8px，宽度 190px。
 	projRow, ok := h.tester.Find("项目 side-proj")
@@ -254,8 +254,8 @@ func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 	if !ok {
 		t.Fatal("点击项目「⋯」未弹出项目操作菜单")
 	}
-	assertNear(t, "项目操作菜单宽度", projMenu.W, kit.PopoverWidthCompact)
-	assertNear(t, "项目操作菜单贴在触发器右侧 8px", projMenu.X, projMore.X+projMore.W+kit.PopoverGap)
+	assertNear(t, "项目操作菜单宽度", projMenu.W, overlay.PopoverWidthCompact)
+	assertNear(t, "项目操作菜单贴在触发器右侧 8px", projMenu.X, projMore.X+projMore.W+overlay.PopoverGap)
 
 	// 5. 收起侧栏使锚点元素消失时，项目操作菜单应自动关闭而不是跳去左上角。
 	h.app.SidebarOpen = false
@@ -277,7 +277,7 @@ func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 	if !ok {
 		t.Fatal("右键点锚点未弹出会话菜单")
 	}
-	if ctxMenu.Y < kit.PopoverEdgeMargin-1 || ctxMenu.Y+ctxMenu.H > 760-kit.PopoverEdgeMargin+1 {
+	if ctxMenu.Y < overlay.PopoverEdgeMargin-1 || ctxMenu.Y+ctxMenu.H > 760-overlay.PopoverEdgeMargin+1 {
 		t.Fatalf("窗口底部右键菜单应完整落在窗口内：menu=%v", ctxMenu)
 	}
 	if ctxMenu.Y+ctxMenu.H > 740+1 {
@@ -294,12 +294,12 @@ func TestPopoverFlipAndColumnBounds(t *testing.T) {
 			ui.ButtonBase().Key("top-trigger").Style(s.Width(100), s.Height(28)).Label("顶部按钮").Ref(&anchor)
 		})
 		ui.Show(open, func() {
-			kit.Popover(kit.PopoverSpec{
+			overlay.Popover(overlay.PopoverSpec{
 				Key:       "flip-test",
 				Anchor:    anchor,
-				Placement: kit.PopoverTop,
-				Align:     kit.PopoverAlignStart,
-				Width:     kit.PopoverWidthDefault,
+				Placement: overlay.PlacementTop,
+				Align:     overlay.AlignStart,
+				Width:     overlay.PopoverWidthDefault,
 				Label:     func() string { return "自动翻边测试" },
 				OnClose:   func() { open.Set(false) },
 				Body: func(_ ui.Element) {
@@ -318,7 +318,7 @@ func TestPopoverFlipAndColumnBounds(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到自动翻边测试弹层")
 	}
-	assertNear(t, "顶部空间不足时应翻到按钮下方 8px", cardRect.Y, triggerRect.Y+triggerRect.H+kit.PopoverGap)
+	assertNear(t, "顶部空间不足时应翻到按钮下方 8px", cardRect.Y, triggerRect.Y+triggerRect.H+overlay.PopoverGap)
 
 	// 2. 右侧边面板打开时，输入框弹层应受主对话列边界约束，不溢进右侧面板。
 	h := newHarness(t)
@@ -532,7 +532,7 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 	if flippedNewWin.X+flippedNewWin.W > openInRow.X {
 		t.Fatalf("右侧空间不足时子菜单应翻到触发行左侧：sub=%v row=%v", flippedNewWin, openInRow)
 	}
-	if flippedNewWin.X < kit.PopoverEdgeMargin-1 {
+	if flippedNewWin.X < overlay.PopoverEdgeMargin-1 {
 		t.Fatalf("翻到左侧后的子菜单不应越过窗口左边界：sub=%v", flippedNewWin)
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -23,7 +24,7 @@ import (
 // 保证开合零位移原位缩放、关闭完整内容淡出，以及主菜单与「移动到项目」原地无缝切页。
 func (a *view) buildSessionMenu() {
 	c := ui.Current()
-	kit.PopoverHostKeyed(func() string {
+	overlay.PopoverHostKeyed(func() string {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		menu := a.SessionList.Menu
@@ -35,7 +36,7 @@ func (a *view) buildSessionMenu() {
 			return fmt.Sprintf("pending:%p:%s", menu, menu.SessionID)
 		}
 		return fmt.Sprintf("ready:%p:%s:%t:%s", menu, menu.SessionID, menu.BelowAnchor, c.Locale())
-	}, kit.PopoverHostOptions{}, func(activeKey string) {
+	}, overlay.PopoverHostOptions{}, func(activeKey string) {
 		menu := a.SessionList.Menu
 		if menu == nil {
 			return
@@ -116,10 +117,10 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 		}
 		return m.SessionMenuLabel()
 	}
-	spec := kit.PopoverSpec{
+	spec := overlay.PopoverSpec{
 		Key:       "session-menu-" + summary.ID,
-		Placement: kit.PopoverRight,
-		Align:     kit.PopoverAlignStart,
+		Placement: overlay.PlacementRight,
+		Align:     overlay.AlignStart,
 		Width:     SessionMenuWidth,
 		Role:      ui.RoleMenu,
 		Label:     menuLabelFn,
@@ -129,12 +130,12 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 	case menu.FromPoint:
 		spec.FromPoint = true
 		spec.Point = menu.Point
-		spec.Placement = kit.PopoverBottom
+		spec.Placement = overlay.PlacementBottom
 	case menu.BelowAnchor:
 		anchorHandle, colHandle := a.resolveSessionMenuAnchor(menu)
 		spec.Anchor = anchorHandle
 		spec.Column = colHandle
-		spec.Placement = kit.PopoverBottom
+		spec.Placement = overlay.PlacementBottom
 		spec.HandleEscape = true
 		spec.OnCard = func(card ui.Element) {
 			card.OverlayShortcut(0, ui.KeyEscape, func() {
@@ -189,12 +190,12 @@ func (a *view) renderActiveSessionMenu(menu *state.SessionMenuState, anchor ui.E
 			a.renderSessionMenuMainItems(mainCtx)
 		})
 	}
-	kit.Popover(spec)
+	overlay.Popover(spec)
 
-	kit.PopoverHost(func() bool {
+	overlay.PopoverHost(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.SessionList.Menu == menu && menu.Mode == "" && menu.OpenInSubmenu
-	}, kit.PopoverHostOptions{}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		a.buildSessionOpenInSubmenu(menu, summary, openInPluginItems, func(in bool) {
 			if disposed {
 				return
@@ -264,8 +265,8 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
 		})
 	}
 
-	kit.PopoverMenuSeparator()
-	kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+	overlay.MenuSeparator()
+	overlay.MenuItem(overlay.MenuItemSpec{
 		Key:      "smenu-project",
 		Icon:     icons.Folder,
 		IconSize: 13,
@@ -278,7 +279,7 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
 			a.Signals.Notify(kit.DomainOverlays)
 		},
 	})
-	openInBtn := kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+	openInBtn := overlay.MenuItem(overlay.MenuItemSpec{
 		Key:          "smenu-open-in",
 		Icon:         icons.ExternalLink,
 		IconSize:     13,
@@ -326,11 +327,11 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
 		scheduleSubmenuLeave()
 	})
 	if len(mainPluginItems) > 0 {
-		kit.PopoverMenuSeparator()
+		overlay.MenuSeparator()
 		a.renderSidebarPluginMenuItems("smenu-main-plugin", mainPluginItems)
 	}
 
-	kit.PopoverMenuSeparator()
+	overlay.MenuSeparator()
 	if cwd := a.SessionCWD(summary.ID); cwd != "" {
 		dir := cwd
 		a.sessionMenuItem("smenu-reveal-cwd", icons.CornerUpRight, m.SettingsRevealInFinder(), false, 0, func() {
@@ -375,14 +376,14 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
 		a.PushToast(ui.Toast{Title: locales.SessionMenuCopiedIDToast(), Type: "success"})
 	})
 
-	kit.PopoverMenuSeparator()
+	overlay.MenuSeparator()
 	a.sessionMenuItem("smenu-delete", icons.Trash2, m.CommonDelete(), true, 0, func() {
 		a.openSessionDeleteConfirmFor(summary, popoutPaneID)
 	})
 }
 
 func (a *view) sessionMenuItem(key string, icon *ui.SVG, label string, danger bool, _ float32, onClick func()) {
-	kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+	overlay.MenuItem(overlay.MenuItemSpec{
 		Key:      key,
 		Icon:     icon,
 		IconSize: 13,

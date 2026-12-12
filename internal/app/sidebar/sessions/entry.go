@@ -27,7 +27,6 @@ type Host struct {
 	OpenTracePanel               func(sessionID string)
 	ReloadSessions               func()
 	ResetActiveSession           func()
-	SessionDescendants           func(rootID string) []string
 	SetAllProjectsCollapsed      func(collapsed bool)
 	SetGlobalProjectSortMode     func(mode string)
 	WorktreeDeleteWarning        func(sessionID string) (uncommitted []string, unmerged int, branch string, ok bool)
@@ -244,6 +243,16 @@ func NotifySessionDeleted(a *state.App, h *Host, id string) {
 
 func ReplaceSessionSummary(a *state.App, updated session.Summary) {
 	(&view{App: a}).replaceSessionSummary(updated)
+}
+
+// ApplyAutoTitle 仅应用自动标题字段，保留异步回包之后的模型选择和手动命名。
+func ApplyAutoTitle(a *state.App, updated session.Summary) {
+	(&view{App: a}).patchSessionSummary(updated.ID, func(cur *session.Summary) {
+		// 自动标题写库后，用户仍可能在主线程完成改名，晚到的回包须尊重当前手动标记。
+		if !cur.TitleEdited {
+			cur.Title = updated.Title
+		}
+	})
 }
 
 func ResolveComposerModelPricing(a *state.App, h *Host, model state.ComposerModel) *llm.ModelPricing {

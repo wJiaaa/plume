@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
+	uiaction "plume/internal/ui/atoms/action"
 )
 
 // GitChangeDiffKey 构造暂存/未暂存作用域下的唯一 Diff 缓存键。
@@ -265,11 +266,11 @@ func (a *view) hasMainGitDialog() bool {
 
 // gitSmallPillButton 保留给审批条等已有调用方复用的紧凑卡片按钮。
 func (a *view) gitSmallPillButton(key, label string, disabled bool, onClick func()) {
-	kit.ActionButton(kit.ActionButtonSpec{
+	uiaction.Button(uiaction.ButtonSpec{
 		Key:      key,
 		Label:    func() string { return label },
-		Tone:     kit.ActionToneCard,
-		Size:     kit.ActionSizeXS,
+		Tone:     uiaction.ToneCard,
+		Size:     uiaction.SizeXS,
 		Disabled: func() bool { return disabled },
 		OnClick:  onClick,
 	})

@@ -42,7 +42,7 @@ func (p *Plugin) BuildSettingsBody(_ locales.Messages) {
 	fetchSig := ui.NewSignal(cfg.FetchFirst)
 	autoCleanSig := ui.NewSignal(cfg.AutoClean)
 
-	ui.Watch(p.watchSettings, func(_, _ uint64) {
+	ui.Watch(p.watchSettings, func(_, _ [2]uint64) {
 		cur := p.currentConfig()
 		if !p.settings.rootFocused {
 			p.settings.rootDraft = cur.RootDir

@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -51,7 +52,7 @@ import (
 
 func (a *app) wireSettingsHosts() {
 	s := &a.App
-	syncModelEffort := func() { chatmodelmenu.SyncSessionModelAndEffortOnSwitch(s, &a.chat.modelmenu) }
+	syncModelEffort := s.SyncSessionModelAndEffortOnSwitch
 	a.settings.providers = setproviders.Host{
 		EffectiveProjectImageModel:        func(cwd string) string { return sidebarproj.EffectiveProjectConfigFor(s, cwd).Effective.ImageModel },
 		NotifyPopoutWindows:               bind0(s, deskwin.NotifyPopoutWindows),
@@ -247,7 +248,7 @@ func (a *app) wirePanelHosts() {
 func (a *app) wireSidebarHosts() {
 	s := &a.App
 	syncOpenPanels := a.makeSyncOpenPanelsWithBarrier()
-	syncModelEffort := func() { chatmodelmenu.SyncSessionModelAndEffortOnSwitch(s, &a.chat.modelmenu) }
+	syncModelEffort := s.SyncSessionModelAndEffortOnSwitch
 	a.sidebar.sessions = sidebarsess.Host{
 		AllDisplayProviders:          bind0R(s, setproviders.AllDisplayProviders),
 		CleanupDeletedSessions:       a.sessions.CleanupDeletedSessions,
@@ -272,7 +273,6 @@ func (a *app) wireSidebarHosts() {
 		OpenTracePanel:           func(sid string) { panelframe.OpenTracePanel(s, &a.panels.frame, sid) },
 		ReloadSessions:           a.sessions.ReloadSessions,
 		ResetActiveSession:       a.sessions.ResetActiveSession,
-		SessionDescendants:       bind1R(s, chatmodelmenu.SessionDescendants),
 		SetAllProjectsCollapsed:  bind1(s, sidebarproj.SetAllProjectsCollapsed),
 		SetGlobalProjectSortMode: bind1(s, sidebarproj.SetGlobalProjectSortMode),
 		WorktreeDeleteWarning:    func(sid string) ([]string, int, string, bool) { return shellbuiltin.WorktreeDeleteWarning(s, sid) },
@@ -324,7 +324,6 @@ func (a *app) wireSidebarHosts() {
 	a.sessions.SidebarProj = &a.sidebar.projects
 	a.sessions.SidebarSess = &a.sidebar.sessions
 	a.turns.SidebarSess = &a.sidebar.sessions
-	a.wireSessionSyncBarrier()
 }
 
 func (a *app) runOneshotText(ctx context.Context, model state.ComposerModel, sessionID, cwd, systemPrompt, userPrompt string) (string, pluginapi.EngineTurnUsage, error) {
@@ -396,4 +395,44 @@ func (a *app) bindAgentRegistryModels(reg *extproviders.AgentRegistry, catalogVe
 	reg.OnChanged(func(_ string) {
 		rt.Dispatch(func() { setproviders.OnExternalEnginesChanged(&a.App, &a.settings.providers) })
 	})
+}
+
+func (a *app) makeSyncOpenPanelsWithBarrier() func(bool) {
+	s := &a.App
+	lastBranch := map[string]string{}
+	return func(force bool) {
+		panelframe.SyncOpenPanelsWorkspace(s, &a.panels.frame, force)
+		cwd := s.CurrentSessionCWD()
+		if cur := s.Workspace.BranchCache[cwd].Current; cwd != "" && cur != "" {
+			if prev, seen := lastBranch[cwd]; seen && prev != cur {
+				a.notifyBranchWorkspaceMutated(cwd)
+			}
+			lastBranch[cwd] = cur
+		}
+		turnhost.OnWorkspaceOrSessionChanged(s, s.CurrentID, cwd)
+	}
+}
+
+func (a *app) executeDeliveryUndoWithBarrier() { turnhost.ExecuteDeliveryUndo(&a.App, &a.turnHost) }
+func (a *app) executeRevertWithFilesWithBarrier(undoFiles bool) {
+	turnhost.ExecuteRevertWithFiles(&a.App, &a.turnHost, undoFiles, a.turns.StartTurn)
+}
+func (a *app) notifyWorkspaceMutated(cwd string, paths ...string) {
+	if a != nil && a.turns != nil && strings.TrimSpace(cwd) != "" {
+		a.turns.SyncBarrier().OnWorkspaceMutated(cwd, paths...)
+	}
+}
+func (a *app) notifyBranchWorkspaceMutated(cwd string) { a.notifyWorkspaceMutated(cwd, ".git/HEAD") }
+func (a *app) wirePlanPanelCallbacks(h *panelplan.Host, openPreview func(string)) {
+	s, carryOn := &a.App, func(sid, p string) {
+		if a.turns != nil {
+			a.turns.CarryOnSession(sid, p)
+		}
+	}
+	h.OnOpenFile = func(path string) { openPreview(panelplan.ResolveFilePath(s, path)) }
+	h.OnRetryStep = func(id string) { turnhost.TriggerPlanStepAction(s, panelplan.ResolveSessionID(s), id, false, carryOn) }
+	h.OnSkipStep = func(id string) { turnhost.TriggerPlanStepAction(s, panelplan.ResolveSessionID(s), id, true, carryOn) }
+	h.OnKeepPlanning = func() { turnhost.TriggerPlanDecision(s, panelplan.ResolveSessionID(s), false) }
+	h.OnApprovePlan = func() { turnhost.TriggerPlanDecision(s, panelplan.ResolveSessionID(s), true) }
+	h.OnOpenSubagent = func(id string) { shellbuiltin.OpenSubagentTask(s, panelplan.ResolveSessionID(s), id) }
 }

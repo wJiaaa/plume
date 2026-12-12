@@ -60,7 +60,7 @@ func (p *Plugin) OpenSplit(sessionID string) bool {
 		if res.NextCurrentID != a.CurrentID {
 			p.switchFocusedSession(res.NextCurrentID, res.State.FocusedSide, false, "")
 		} else {
-			snap := p.captureDraftSnapshot()
+			snap := p.captureDraftSnapshot("")
 			p.syncPanesFromController(p.app.CurrentID)
 			p.restoreDraftsAfterTransition(snap)
 			p.bumpUI()
@@ -130,7 +130,7 @@ func (p *Plugin) CloseScreen(sessionID string) bool {
 		return true
 	}
 
-	snap := p.captureDraftSnapshot()
+	snap := p.captureDraftSnapshot("")
 	mgr := a.EnsurePanes()
 	if mgr != nil && mgr.IsSplit() {
 		mgr.ClosePane(closedPane)
@@ -153,7 +153,7 @@ func (p *Plugin) switchFocusedSession(nextSessionID string, focusedSide splitdom
 	if a == nil {
 		return
 	}
-	snap := p.captureDraftSnapshot()
+	snap := p.captureDraftSnapshot("")
 	prevPanelOpen := a.Panels.PanelOpen
 	deskwin.SaveCurrentSessionPanelState(a)
 
@@ -261,8 +261,8 @@ type splitDraftSnapshot struct {
 	prevSecondaryID string
 }
 
-// captureDraftSnapshot 在单/双屏形态切换前把当前可见窗格草稿存入对应会话，防止形态转换丢草稿或串回旧草稿。
-func (p *Plugin) captureDraftSnapshot() splitDraftSnapshot {
+// captureDraftSnapshot 在单/双屏形态切换前保存可见窗格草稿，discardSessionID 指定已删除且必须放弃的会话。
+func (p *Plugin) captureDraftSnapshot(discardSessionID string) splitDraftSnapshot {
 	a := p.app
 	if a == nil {
 		return splitDraftSnapshot{}
@@ -273,11 +273,15 @@ func (p *Plugin) captureDraftSnapshot() splitDraftSnapshot {
 	}
 	if mgr.Primary != nil {
 		snap.prevPrimaryID = mgr.Primary.SessionID
-		a.SavePaneDraft(mgr.Primary)
 	}
 	if mgr.Secondary != nil {
 		snap.prevSecondaryID = mgr.Secondary.SessionID
-		a.SavePaneDraft(mgr.Secondary)
+	}
+	for _, cp := range []*state.ChatPane{mgr.Primary, mgr.Secondary} {
+		if cp == nil || (discardSessionID != "" && cp.SessionID == discardSessionID) {
+			continue
+		}
+		a.SavePaneDraft(cp)
 	}
 	return snap
 }

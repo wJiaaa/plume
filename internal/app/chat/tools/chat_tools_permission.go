@@ -14,6 +14,8 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
+	uiaction "plume/internal/ui/atoms/action"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -174,20 +176,20 @@ func (a *view) buildPermissionMenu() {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return a.Overlays.Popovers.PermOpen
 	}
-	kit.PopoverHost(permMenuOpen, kit.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(permMenuOpen, overlay.PopoverHostOptions{}, func() {
 		c := ui.Current()
 		sid := state.AnchorSessionID(a.App)
 		eff, tightened, warnings := a.effectivePermissionForCWD(a.SessionCWD(sid))
 		globalMode, anchorPaneID := a.Prefs.ResolvedPermissionMode(), a.Overlays.Popovers.AnchorPaneID
 		opts := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
 		anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.PermBtnHandle }, a.Overlays.Popovers.PermBtnHandle)
-		kit.Popover(kit.PopoverSpec{
+		overlay.Popover(overlay.PopoverSpec{
 			Key:       "permission-menu",
 			Anchor:    anchorBtn,
 			Column:    state.AnchorPaneHandle(a.App),
-			Placement: kit.PopoverTop,
-			Align:     kit.PopoverAlignEnd,
-			Width:     kit.PopoverWidthWide,
+			Placement: overlay.PlacementTop,
+			Align:     overlay.AlignEnd,
+			Width:     overlay.PopoverWidthWide,
 			Role:      ui.RoleMenu,
 			Label:     locales.PermMenuLabel,
 			OnClose: func() {
@@ -197,11 +199,11 @@ func (a *view) buildPermissionMenu() {
 			},
 			Body: func(_ ui.Element) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-					kit.PopoverMenuSectionLabel("", locales.PermSectionTitle, 4)
+					overlay.MenuSection("", locales.PermSectionTitle, 4)
 					if tightened {
 						ui.Row().Style(
 							s.Width(s.Fill), s.Padding(6, 10), s.Gap(6), s.Align(s.Start),
-							s.Radius(kit.PopoverRowRadius()),
+							s.Radius(overlay.PopoverRowRadius()),
 							s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Card })),
 						).Children(func() {
 							muted := palMuted(pal)
@@ -216,7 +218,7 @@ func (a *view) buildPermissionMenu() {
 						m := locales.In(loc)
 						for _, opt := range opts {
 							mode := opt
-							kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+							overlay.MenuItem(overlay.MenuItemSpec{
 								Key:               "perm-opt-" + string(mode),
 								Icon:              permissionMenuIcon(mode),
 								IconSize:          14,
@@ -406,14 +408,14 @@ func buildAskActionURLRow(cp *state.ChatPane, a *view, pa *state.PendingApproval
 			ui.Icon(icons.Globe).Style(s.Width(14), s.Height(14), s.TextColor(muted), s.NoShrink(true))
 			ui.Text(displayHost).Style(s.FontSize(12.5), s.TextColor(muted), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
 		})
-		kit.ActionButton(kit.ActionButtonSpec{
+		uiaction.Button(uiaction.ButtonSpec{
 			Key:        paneScopedKey(cp, "ask-action-btn-"+reqID),
 			Label:      func() string { return formatAskActionLabel(pa.AskPayload.ActionLabel) },
 			Tooltip:    func() string { return displayHost },
 			Icon:       icons.ExternalLink,
 			IconSize:   13,
-			Tone:       kit.ActionToneSecondary,
-			Size:       kit.ActionSizeMD,
+			Tone:       uiaction.ToneSecondary,
+			Size:       uiaction.SizeMD,
 			FontWeight: 500,
 			Disabled:   func() bool { return pa.Answering },
 			OnClick: func() {

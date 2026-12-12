@@ -19,6 +19,7 @@ import (
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/codeview"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -449,8 +450,8 @@ func (a *view) buildPlanHandoffModelMenu(st *planCardState) {
 		},
 		Options:            func() []modelpicker.Option { return opts },
 		FollowDefaultLabel: func() string { return st.readMsgs().PlanHandoffSameModel() },
-		Placement:          kit.PopoverTop,
-		Align:              kit.PopoverAlignEnd,
+		Placement:          overlay.PlacementTop,
+		Align:              overlay.AlignEnd,
 		Reduced:            st.reduced,
 		OnSelect: func(modelID string) {
 			st.rev.HandoffModel = strings.TrimSpace(modelID)

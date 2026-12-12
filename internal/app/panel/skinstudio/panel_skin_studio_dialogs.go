@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/skinstudio"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -133,18 +134,18 @@ func (a *view) buildSkinStudioSaveDialog() {
 				})
 
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
-					kit.ActionButton(kit.ActionButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key:     "skin-save-cancel",
 						Label:   locales.CommonCancel,
-						Tone:    kit.ActionToneSecondary,
-						Size:    kit.ActionSizeXL,
+						Tone:    action.ToneSecondary,
+						Size:    action.SizeXL,
 						OnClick: closeDialog,
 					})
-					kit.ActionButton(kit.ActionButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key:      "skin-save-submit",
 						Label:    locales.SkinStudioSaveButton,
-						Tone:     kit.ActionTonePrimary,
-						Size:     kit.ActionSizeXL,
+						Tone:     action.TonePrimary,
+						Size:     action.SizeXL,
 						Disabled: saveDisabled.Get,
 						OnClick:  submit,
 					})
@@ -292,18 +293,18 @@ func (a *view) buildSkinStudioImportDialog() {
 				})
 
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(8), s.Padding(4, 0, 0, 0)).Children(func() {
-					kit.ActionButton(kit.ActionButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key:     "skin-import-cancel",
 						Label:   locales.CommonCancel,
-						Tone:    kit.ActionToneSecondary,
-						Size:    kit.ActionSizeXL,
+						Tone:    action.ToneSecondary,
+						Size:    action.SizeXL,
 						OnClick: closeDialog,
 					})
-					kit.ActionButton(kit.ActionButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key:      "skin-import-submit",
 						Label:    locales.SkinStudioImportApply,
-						Tone:     kit.ActionTonePrimary,
-						Size:     kit.ActionSizeXL,
+						Tone:     action.TonePrimary,
+						Size:     action.SizeXL,
 						Disabled: importDisabled.Get,
 						OnClick:  submit,
 					})

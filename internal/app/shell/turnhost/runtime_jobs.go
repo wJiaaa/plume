@@ -14,7 +14,7 @@ import (
 
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
-	envreg "plume/internal/app/state/environment/registry"
+	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
@@ -83,9 +83,8 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 	s.RT.Ext.TermExec = termExec
 	s.RT.Ext.WorktreeInit = &corescripts.DefaultWorktreeInitRunner{Store: scriptStore, Executor: termExec}
 	s.AgentRuntime.SetupBar.OnOpenTerminal = func(sessionID, tabID string) { RevealProjectScript(s, sessionID, tabID) }
-	s.RT.Ext.EnvRegistry = envreg.NewDefaultRegistry()
 	if s.AgentRuntime.RunningScripts == nil {
-		s.AgentRuntime.RunningScripts = map[string]*envreg.RunningScriptInfo{}
+		s.AgentRuntime.RunningScripts = map[string]*envview.RunningScriptInfo{}
 	}
 
 	if reg != nil {
@@ -99,8 +98,8 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 		}
 	}
 
-	if s.RT.Data.Store != nil {
-		s.RT.Data.Store.OnDeleted(func(sessionID string) {
+	if store := s.RT.Data.Store; store != nil {
+		s.RT.OnClose(store.OnDeleted(func(sessionID string) {
 			bgMgr.TerminateSession(sessionID)
 			wakeMgr.CancelSession(sessionID)
 			if diagStore != nil {
@@ -109,8 +108,8 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 				}
 			}
 			termExec.CloseByTag(sessionID, corescripts.StopOnArchiveTag)
-		})
-		s.RT.Data.Store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
+		}))
+		s.RT.OnClose(store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
 			if len(removedToolCallIDs) > 0 {
 				idSet := make(map[string]bool, len(removedToolCallIDs))
 				for _, id := range removedToolCallIDs {
@@ -123,7 +122,7 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 			}
 			if diagStore != nil {
 				var cutoffMs int64
-				if msgs, err := s.RT.Data.Store.Messages(context.Background(), sessionID); err == nil && len(msgs) > 0 {
+				if msgs, err := store.Messages(context.Background(), sessionID); err == nil && len(msgs) > 0 {
 					last := msgs[len(msgs)-1]
 					if last.FinishedAt > 0 {
 						cutoffMs = last.FinishedAt + 1
@@ -135,7 +134,7 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 					log.Printf("plume: truncate diagnostics for session %q failed: %v", sessionID, err)
 				}
 			}
-		})
+		}))
 	}
 }
 
@@ -297,9 +296,9 @@ func RunProjectScript(s *state.App, sessionID, projectID, cwd, scriptID string) 
 		log.Printf("plume: record last run script failed: %v", err)
 	}
 	if s.AgentRuntime.RunningScripts == nil {
-		s.AgentRuntime.RunningScripts = map[string]*envreg.RunningScriptInfo{}
+		s.AgentRuntime.RunningScripts = map[string]*envview.RunningScriptInfo{}
 	}
-	s.AgentRuntime.RunningScripts[sessionID] = &envreg.RunningScriptInfo{
+	s.AgentRuntime.RunningScripts[sessionID] = &envview.RunningScriptInfo{
 		ScriptID: target.ID, Name: target.Name, JobID: res.TabID, URL: target.PreviewURL,
 	}
 	notifyDomains(s, kit.DomainPanel, kit.DomainComposer, kit.DomainOverlays)

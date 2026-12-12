@@ -12,6 +12,40 @@ import (
 	"plume/internal/core/session"
 )
 
+func TestAsyncImageUpdatesSavedDraftAndLiveWindow(t *testing.T) {
+	a := &state.App{CurrentID: "s1"}
+	ctrl := New(a)
+	popout := &state.SessionPopoutWindow{SessionID: "s1"}
+	a.Panels.SessionWindows = map[string]*state.SessionPopoutWindow{"s1": popout}
+	image := media.PreparePendingImagePlaceholder(a, "one.png", "one.png")
+	a.Composer.Attachments = []state.PendingAttachment{image}
+	popout.EnsurePane().Composer.Attachments = []state.PendingAttachment{image}
+	ctrl.SaveCurrentDraft()
+	ctrl.finishAsyncImageAttachment(a.PrimaryPane(), a.DraftTarget("s1"), media.AsyncImageResult{AttachmentID: image.Id, MediaPath: "ready.png"})
+	if got := popout.Pane.Composer.Attachments[0]; got.Loading || got.MediaPath != "ready.png" {
+		t.Errorf("独立窗仍持有占位符 %+v", got)
+	}
+	ctrl.RestoreDraft()
+	if got := a.Composer.Attachments[0]; got.Loading || got.MediaPath != "ready.png" {
+		t.Errorf("恢复后仍持有占位符 %+v", got)
+	}
+	late := media.PreparePendingImagePlaceholder(a, "late.png", "late.png")
+	a.Composer.Attachments = []state.PendingAttachment{late}
+	ctrl.SaveCurrentDraft()
+	a.CurrentID = "s2"
+	ctrl.RestoreDraft()
+	a.Composer.Input = "新会话"
+	ctrl.finishAsyncImageAttachment(a.PrimaryPane(), a.DraftTarget("s1"), media.AsyncImageResult{AttachmentID: late.Id, MediaPath: "late.png"})
+	if len(a.Composer.Attachments) != 0 || a.Composer.Input != "新会话" {
+		t.Fatal("晚到的图片覆盖了新会话输入")
+	}
+	a.CurrentID = "s1"
+	ctrl.RestoreDraft()
+	if got := a.Composer.Attachments[0]; got.Loading || got.MediaPath != "late.png" {
+		t.Errorf("切回后未恢复晚到的图片 %+v", got)
+	}
+}
+
 func TestDraftIsolationBySessionAndProject(t *testing.T) {
 	rt := state.NewRuntime(state.RuntimeOptions{})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })

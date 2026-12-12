@@ -13,6 +13,8 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -179,11 +181,11 @@ func (a *view) buildThinkingTriggerFor(iconOnly bool, cp *state.ChatPane) {
 
 // buildThinkingMenu 画点开推理强度按钮后的点阵滑杆弹层。
 func (a *view) buildThinkingMenu() {
-	kit.PopoverHost(func() bool {
+	overlay.PopoverHost(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSettings)
 		return a.Overlays.Popovers.ThinkingOpen
-	}, kit.PopoverHostOptions{}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		if len(a.Models) == 0 {
 			a.Overlays.Popovers.ThinkingOpen = false
 			return
@@ -200,7 +202,7 @@ func (a *view) buildThinkingMenu() {
 		maxIdx := len(options) - 1
 
 		roll := anim.VerticalRollTransition()
-		const contentW float32 = kit.PopoverWidthDefault - 2 - 24
+		const contentW float32 = overlay.PopoverWidthDefault - 2 - 24
 		singleLineH := c.ShapeText("Ag", s.FontSize(13), 0).Height
 		if singleLineH <= 0 {
 			singleLineH = 13
@@ -227,15 +229,15 @@ func (a *view) buildThinkingMenu() {
 		})
 
 		anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.ThinkingBtnHandle }, a.Overlays.Popovers.ThinkingBtnHandle)
-		kit.Popover(kit.PopoverSpec{
+		overlay.Popover(overlay.PopoverSpec{
 			Key:         "thinking-menu",
 			Anchor:      anchorBtn,
 			Column:      state.AnchorPaneHandle(a.App),
-			Placement:   kit.PopoverTop,
-			Align:       kit.PopoverAlignCenter,
-			Width:       kit.PopoverWidthDefault,
-			Surface:     kit.PopoverSurfacePanel,
-			ClosePolicy: kit.PopoverKeepOpen,
+			Placement:   overlay.PlacementTop,
+			Align:       overlay.AlignCenter,
+			Width:       overlay.PopoverWidthDefault,
+			Surface:     overlay.SurfacePanel,
+			ClosePolicy: overlay.KeepOpen,
 			Role:        ui.RoleGroup,
 			Label:       func() string { return initMsgs.EffortTitle() },
 			OnClose: func() {
@@ -266,7 +268,7 @@ func (a *view) buildThinkingMenu() {
 							})
 						})
 						ui.Spacer()
-						kit.IconButton(kit.IconButtonSpec{
+						action.IconButton(action.IconSpec{
 							Key:      "effort-help-btn",
 							Icon:     icons.CircleHelp,
 							Label:    locales.EffortHelpButton,

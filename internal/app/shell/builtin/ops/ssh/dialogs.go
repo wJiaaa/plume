@@ -9,12 +9,12 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/ssh"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -118,7 +118,7 @@ func (p *Plugin) buildImportModal(m locales.Messages) {
 								return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.LineSoft))
 							}),
 						).Children(func() {
-							anim.NativeScroll("ssh-import-scroll", kit.EnsureScroll(&d.Scroll), anim.NativeScrollOptions{}, func() {
+							layout.NativeScroll("ssh-import-scroll", kit.EnsureScroll(&d.Scroll), layout.NativeScrollOptions{}, func() {
 								ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space6), s.Gap(theme.Space4)).Children(func() {
 									for i := range d.Preview.Rows {
 										p.buildImportPreviewRow(i, &d.Preview.Rows[i], selRev)
@@ -357,7 +357,7 @@ func (p *Plugin) buildBatchStageSnapshot(d *batchExecModal) {
 			return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.LineSoft))
 		}),
 	).Children(func() {
-		anim.NativeScroll("ssh-batch-scroll", kit.EnsureScroll(&d.Scroll), anim.NativeScrollOptions{}, func() {
+		layout.NativeScroll("ssh-batch-scroll", kit.EnsureScroll(&d.Scroll), layout.NativeScrollOptions{}, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space8), s.Gap(theme.Space6)).Children(func() {
 				ui.Text("$ "+d.Snapshot.Command).Style(
 					s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightSemibold),

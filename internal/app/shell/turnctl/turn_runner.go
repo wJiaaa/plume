@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatcomposer "plume/internal/app/chat/composer"
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
 	setproviders "plume/internal/app/settings/providers"
@@ -62,7 +61,6 @@ type turnLaunchSnapshot struct {
 	wantAutoTitle       bool
 	wantEngineAutoTitle bool
 	titleText           string
-	chosenFullModelID   string
 	chosenEffortSnap    string
 	newProjectID        string
 	newCWD              string
@@ -228,7 +226,7 @@ func (t *Controller) captureTurnLaunchSnapshot(
 	a, rt := t.App, t.App.RT
 	sessionID := view.Id
 	rt.PublishConfig(state.RuntimeConfig{RetryPolicy: a.Prefs.ResolvedRetryPolicy()})
-	activeEffort := chatmodelmenu.ThinkingEffortForSession(a, t.ChatModelMenu, sessionID)
+	activeEffort := a.ThinkingEffortForSession(sessionID)
 	titleText := text
 	if displayText != "" {
 		titleText = displayText
@@ -264,7 +262,6 @@ func (t *Controller) captureTurnLaunchSnapshot(
 		modelPricingSnap:  sidebarsess.ResolveComposerModelPricing(a, t.SidebarSess, model),
 		streamOpts:        t.buildTurnStreamOptionsOnUI(model, activeEffort),
 		titleText:         titleText,
-		chosenFullModelID: model.Id,
 		chosenEffortSnap:  string(activeEffort),
 		newProjectID:      newProjectID,
 		newCWD:            newCWD,
@@ -315,7 +312,13 @@ func (t *Controller) ensureTurnSessionAndWorktree(
 	store, turnAgent := snap.rt.Data.Store, snap.rt.Agent
 	sessionID := snap.sessionID
 	if sessionID == "" {
-		summary, err := store.CreateInProject(ctx, snap.newProjectID, snap.newCWD)
+		summary, err := store.CreateWithOptions(ctx, session.CreateOptions{
+			ProjectID:      snap.newProjectID,
+			CWD:            snap.newCWD,
+			Model:          snap.modelSnap.Id,
+			HarnessID:      enginecaps.HarnessID(snap.modelSnap),
+			ThinkingEffort: snap.chosenEffortSnap,
+		})
 		if err != nil {
 			snap.UpdateAndNotify(func() { t.FinishReply(snap.view, curReply, agent.TurnResult{}, err) })
 			return "", false
@@ -327,9 +330,6 @@ func (t *Controller) ensureTurnSessionAndWorktree(
 				t.Sessions.ReloadSessions()
 			})
 			return "", false
-		}
-		if updated, mErr := store.SetModelAndThinking(ctx, summary.ID, snap.chosenFullModelID, snap.chosenEffortSnap); mErr == nil {
-			summary = updated
 		}
 		sessionID = summary.ID
 		if wtCWD := sessionops.PrepareTurnWorktree(snap.prepareWorktree, snap.restoreWorktree, sessionID, snap.newProjectID, snap.newCWD, true, &snap.scopeSnap.CWD); wtCWD != "" {
@@ -533,7 +533,7 @@ func (t *Controller) ScheduleIdleCompactionForView(view *state.SessionView) {
 	if view == nil || view.Id == "" || view.Disposed || view.Cancel != nil || view.Compacting || len(view.Queue) > 0 || len(view.Messages) <= 6 || a.RT == nil || a.RT.Agent == nil {
 		return
 	}
-	mdl, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, view.Id)
+	mdl, ok := a.ModelForSession(view.Id)
 	if !ok || !enginecaps.SupportsIdleCompaction(mdl) {
 		return
 	}

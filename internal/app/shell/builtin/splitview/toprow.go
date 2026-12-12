@@ -6,9 +6,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	splitdomain "plume/internal/plugin/builtin/splitview"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -165,7 +165,7 @@ func (p *Plugin) buildFallbackTopTitle(
 	)
 	ui.Spacer().Style(s.MinWidth(4))
 	closeTipFn := func() string { return readMsgs().SplitClosePane() }
-	kit.IconButton(kit.IconButtonSpec{
+	action.IconButton(action.IconSpec{
 		Key:        "split-close-" + slot.PaneID,
 		Icon:       icons.Close,
 		Label:      closeTipFn,

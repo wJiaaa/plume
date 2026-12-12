@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskmedia "plume/internal/app/desktop/media"
 	turnengine "plume/internal/app/shell/turnctl/engine"
 	"plume/internal/app/shell/turnhost"
@@ -208,7 +207,7 @@ func (t *Controller) SendQueueItemNow(view *state.SessionView, itemID string) {
 	if view == nil || view.Loading || view.Truncating || view.Compacting || view.PendingSendNow != nil {
 		return
 	}
-	model, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, view.Id)
+	model, ok := a.ModelForSession(view.Id)
 	if !ok || a.RT == nil || a.RT.Agent == nil {
 		return
 	}

@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -104,7 +105,7 @@ func (a *view) buildArchivedPage(m locales.Messages) {
 				})
 				listEl.Key("arch-groups-list").Style(s.Width(s.Fill), s.Shrink(1), s.MinHeight(0))
 				listEl.TrackScroll(scrollSt).Scrollbars(false)
-				anim.AttachNativeListPhysics("arch-groups-list", archWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{TopInset: 4, BottomInset: 4})
+				layout.AttachNativeListPhysics("arch-groups-list", archWrap, listEl.Element, scrollSt, layout.NativeScrollOptions{TopInset: 4, BottomInset: 4})
 			})
 		})
 	})

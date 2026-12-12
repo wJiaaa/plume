@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"plume/internal/core/llm"
 )
@@ -144,5 +145,83 @@ func TestStoreLifecycleHooksOnTruncatedAndDeleted(t *testing.T) {
 	}
 	if !reflect.DeepEqual(deletedIDs, []string{sess.ID}) {
 		t.Fatalf("OnDeleted 回调异常：got=%v want=[%s]", deletedIDs, sess.ID)
+	}
+}
+
+func TestStoreLifecycleHooksCancelAndRelease(t *testing.T) {
+	ctx := context.Background()
+	store, err := Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	summary, err := store.Create(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, summary.ID, llm.Message{Role: llm.RoleUser}); err != nil {
+		t.Fatal(err)
+	}
+	var canceledCalls, deletedCalls, truncatedCalls int
+	cancelDeleted := store.OnDeleted(func(string) { canceledCalls++ })
+	cancelTruncated := store.OnTruncated(func(string, []string) { canceledCalls++ })
+	deleted, truncated := store.onDeleted[0], store.onTruncated[0]
+	store.OnDeleted(func(string) { deletedCalls++ })
+	store.OnTruncated(func(string, []string) { truncatedCalls++ })
+	cancelDeleted()
+	cancelDeleted()
+	cancelTruncated()
+	cancelTruncated()
+	if deleted.fn != nil || truncated.fn != nil || len(store.onDeleted) != 1 || len(store.onTruncated) != 1 {
+		t.Fatal("取消订阅后应移除对应条目并清空其捕获，保留其他订阅者")
+	}
+	if _, err := store.TruncateFrom(ctx, summary.ID, 0); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Delete(ctx, summary.ID); err != nil {
+		t.Fatal(err)
+	}
+	if canceledCalls != 0 || deletedCalls != 1 || truncatedCalls != 1 {
+		t.Fatalf("取消后通知异常：已取消=%d，其他删除=%d，其他截断=%d", canceledCalls, deletedCalls, truncatedCalls)
+	}
+}
+
+func TestStoreLifecycleCancelSkipsPendingNotification(t *testing.T) {
+	store, err := Open(context.Background(), filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	summary, err := store.Create(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	store.OnDeleted(func(string) {
+		close(started)
+		<-release
+	})
+	var canceledCalls int
+	cancel := store.OnDeleted(func(string) { canceledCalls++ })
+	done := make(chan error, 1)
+	go func() { done <- store.Delete(context.Background(), summary.ID) }()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		close(release)
+		t.Fatal("首个删除订阅未开始执行")
+	}
+	cancel()
+	close(release)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("取消删除订阅时死锁")
+	}
+	if canceledCalls != 0 {
+		t.Fatalf("已复制但尚未开始的订阅应能取消，调用次数=%d", canceledCalls)
 	}
 }

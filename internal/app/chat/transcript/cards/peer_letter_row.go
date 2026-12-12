@@ -13,8 +13,8 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -172,7 +172,7 @@ func BuildPeerLetterRow(_ locales.Messages, spec PeerLetterSpec) {
 
 			if spec.OnOpenSource != nil && strings.TrimSpace(spec.FromSessionID) != "" {
 				targetID, curP := strings.TrimSpace(spec.FromSessionID), pal.Peek()
-				kit.IconButton(kit.IconButtonSpec{
+				action.IconButton(action.IconSpec{
 					Key:      rowKey + "-jump",
 					Icon:     icons.ArrowUpRight,
 					Label:    openTipFn,

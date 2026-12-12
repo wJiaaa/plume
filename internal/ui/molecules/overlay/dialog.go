@@ -1,8 +1,10 @@
-// dialog.go 提供零 *app 耦合的模态弹窗（ModalDialog）与标准确认弹窗（ConfirmDialog）。
+// dialog.go 提供零业务耦合的常驻模态宿主、标准模态弹窗与确认弹窗。
 // 遵循 Satin 弹窗规范：只在必须打断用户做决定时使用，主动作按钮固定在右下角最右侧。
 package overlay
 
 import (
+	"time"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -309,5 +311,219 @@ func DialogActionButton[L ui.StringValue](key string, label L, tone DialogAction
 		Size:     action.SizeXL,
 		Disabled: func() bool { return disabled },
 		OnClick:  onClick,
+	})
+}
+
+const dialogHostEpsilon float32 = 0.001
+
+// DialogHost 统一常驻模态窗的挂载、遮罩、退场效果和焦点生命周期。
+// Track 由窗口宿主持有，重挂载时继续原轨迹。
+type DialogHost struct {
+	Track     *theme.DialogMotionTrack
+	Open      func() bool
+	Mounted   ui.Reader[bool]
+	Animating ui.Reader[bool]
+}
+
+// DialogHostSpec 描述业务遮罩策略及设置页的不可交互预热分支。
+type DialogHostSpec struct {
+	BackdropKey     string
+	HostKey         string
+	Prewarm         bool
+	OnBackdropPress func(bool)
+	DrawBackdrop    func(*ui.Painter, ui.Rect, float32)
+}
+
+// BindDialogHost 将持久化动效轨迹绑定到当前窗口作用域。
+func BindDialogHost(track *theme.DialogMotionTrack, open, reduced func() bool) *DialogHost {
+	if track == nil {
+		track = &theme.DialogMotionTrack{}
+	}
+	mounted, animating := bindDialogMotion(track, open, reduced)
+	return &DialogHost{Track: track, Open: open, Mounted: mounted, Animating: animating}
+}
+
+// Build 在当前挂载分支创建整屏遮罩和非裁切内容宿主。
+// 预热分支保持透明与可穿透，焦点门控只覆盖实际打开态。
+func (d *DialogHost) Build(spec DialogHostSpec, body func()) {
+	pal := theme.Reader()
+	leaving := func() bool { return !d.Open() }
+	ui.Overlay(func() {
+		backdrop := ui.Box().Key(spec.BackdropKey).Style(
+			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+		).IgnoreInput(leaving).AccessHidden(leaving)
+		if spec.OnBackdropPress != nil {
+			backdrop.OnPress(spec.OnBackdropPress)
+		}
+		backdrop.Draw(func(p *ui.Painter, rect ui.Rect) {
+			progress, moving, _ := d.Track.Sample(p.Now())
+			if moving {
+				p.RepaintNext()
+			}
+			if progress <= dialogHostEpsilon {
+				return
+			}
+			if spec.DrawBackdrop != nil {
+				spec.DrawBackdrop(p, rect, progress)
+				return
+			}
+			alpha := theme.Lerp(0.40, 0.50, pal.Peek().DarkMix)
+			p.Fill(rect, s.RGBA(0, 0, 0, alpha*progress), 0)
+		})
+		theme.RepaintOn(backdrop, pal)
+		bindDialogBackdropRepaint(backdrop, d.Open, d.Animating)
+		host := ui.Box().Key(spec.HostKey).Style(
+			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
+			s.Align(s.Center), s.Justify(s.Center),
+		).PassThrough(true).IgnoreInput(leaving).AccessHidden(leaving)
+		if !spec.Prewarm {
+			bindDialogModalGate(leaving, backdrop, host)
+		}
+		host.Children(body)
+	})
+}
+
+// BindCard 将卡片输入、无障碍可见性和微缩淡变效果绑定到宿主。
+func (d *DialogHost) BindCard(card ui.Element) {
+	leaving := func() bool { return !d.Open() }
+	card.IgnoreInput(leaving).AccessHidden(leaving)
+	ui.Effect(func() {
+		if d.Animating.Get() || !d.Open() {
+			card.Effect(theme.DialogScaleFadeEffect(d.Track, theme.DialogEffectMargin))
+		} else {
+			card.Effect(nil)
+		}
+	})
+}
+
+// bindDialogMotion 将常驻模态浮层的持久化 theme.DialogMotionTrack 绑定到当前作用域，
+// 每次开关边沿实时读取 reduced，并在主题重挂载时延续原轨迹进度避免已开弹窗闪隐；
+// 定时器仅做非破坏性 Status 查询，首帧绘制锚定起点后自动顺延，绝不提前腰斩 animating。
+func bindDialogMotion(track *theme.DialogMotionTrack, open, reduced func() bool) (mounted ui.Reader[bool], animating ui.Reader[bool]) {
+	if track == nil {
+		track = &theme.DialogMotionTrack{}
+	}
+	c := ui.Current()
+	readReduced := func() bool { return reduced != nil && reduced() }
+	initOpen := ui.Untrack(open)
+	prog, moving, rem := track.Sync(c.Now(), initOpen, ui.Untrack(readReduced))
+	initMounted := initOpen || moving || prog > dialogHostEpsilon
+	mountedSig := ui.NewSignal(initMounted)
+	animatingSig := ui.NewSignal(initMounted && (moving || prog < 1-dialogHostEpsilon))
+	curOpen := initOpen
+	var cancel func()
+	stopTimer := func() {
+		if cancel != nil {
+			cancel()
+			cancel = nil
+		}
+	}
+	ui.OnCleanup(stopTimer)
+	var scheduleTimer func(d time.Duration)
+	scheduleTimer = func(d time.Duration) {
+		stopTimer()
+		if d <= 0 {
+			d = 16 * time.Millisecond
+		}
+		cancel = c.After(d, func() {
+			cancel = nil
+			now := c.Now()
+			pNow, stillMoving, nextRem, pending := track.Status(now)
+			if pending {
+				if track.AwaitingFirstPaint(now) {
+					scheduleTimer(32 * time.Millisecond)
+					return
+				}
+				pNow, stillMoving, nextRem = track.Sample(now)
+			}
+			if stillMoving {
+				scheduleTimer(nextRem)
+				return
+			}
+			animatingSig.Set(curOpen && pNow < 1-dialogHostEpsilon)
+			if !curOpen && pNow <= dialogHostEpsilon {
+				mountedSig.Set(false)
+			}
+		})
+	}
+	if moving {
+		scheduleTimer(rem)
+	}
+	ui.Watch(open, func(nextOpen, _ bool) {
+		curOpen = nextOpen
+		stopTimer()
+		pNow, isMoving, nextRem := track.Sync(c.Now(), nextOpen, ui.Untrack(readReduced))
+		if !nextOpen && !isMoving && pNow <= dialogHostEpsilon {
+			mountedSig.Set(false)
+			animatingSig.Set(false)
+			return
+		}
+		mountedSig.Set(true)
+		animatingSig.Set(isMoving || pNow < 1-dialogHostEpsilon)
+		if isMoving {
+			scheduleTimer(nextRem)
+		}
+	})
+	return mountedSig, animatingSig
+}
+
+// bindDialogBackdropRepaint 监听常驻模态遮罩的开关与动画态变化，
+// 在进入退场、半途折返或动画落定时唤醒 backdrop.Repaint()，稳态与减弱动效期间零空转。
+func bindDialogBackdropRepaint(backdrop ui.Element, open func() bool, animating ui.Reader[bool]) {
+	if !backdrop.Valid() || (open == nil && animating == nil) {
+		return
+	}
+	type watchState struct{ open, animating bool }
+	ui.Watch(func() watchState {
+		var st watchState
+		if open != nil {
+			st.open = open()
+		}
+		if animating != nil {
+			st.animating = animating.Get()
+		}
+		return st
+	}, func(_, _ watchState) {
+		if backdrop.Valid() {
+			backdrop.Repaint()
+		}
+	})
+}
+
+// bindDialogModalGate 托管常驻模态 Overlay 的模态锁：
+// 打开期保持 layerModal 拦截底层交互，进入退场（leaving=true）瞬间释放 layerModal 让底层界面立即可点；
+// 仅在键盘触发关闭时借零尺寸焦点锚点保留卸载后的焦点归还，避免指针点击关闭污染 focusVisible。
+func bindDialogModalGate(leaving func() bool, surfaces ...ui.Element) {
+	c := ui.Current()
+	ui.Box().Style(s.Position(s.Absolute), s.Width(0), s.Height(0)).
+		Hidden(leaving).PassThrough(true).IgnoreInput(true).AccessHidden(true).Modal()
+	anchor := ui.Box().Style(s.Position(s.Absolute), s.Width(0), s.Height(0)).
+		Hidden(func() bool { return !leaving() }).PassThrough(true).AccessHidden(true).Focusable().FocusRing(false)
+	pointerClose := false
+	for _, el := range surfaces {
+		if !el.Valid() {
+			continue
+		}
+		el.ObserveInput(func(ev ui.InputEvent) {
+			switch ev.Kind {
+			case ui.InputPointerDown:
+				pointerClose = true
+			case ui.InputKeyDown:
+				pointerClose = false
+			}
+		})
+	}
+	ui.Watch(leaving, func(isLeaving, prev bool) {
+		if !isLeaving {
+			pointerClose = false
+			return
+		}
+		if !prev && !pointerClose {
+			c.Post(func() {
+				if anchor.Valid() && ui.Untrack(leaving) {
+					anchor.Focus()
+				}
+			})
+		}
 	})
 }

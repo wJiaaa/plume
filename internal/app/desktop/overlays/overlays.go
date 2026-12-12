@@ -57,23 +57,10 @@ func (a *view) resolveNotificationTarget(s session.Summary) (session.Summary, bo
 	if !isHiddenSubsessionSummary(s) {
 		return s, true
 	}
-	cur := s
-	visited := map[string]bool{s.ID: true}
-	for {
-		pid := strings.TrimSpace(cur.ParentID())
-		if pid == "" || visited[pid] {
-			return session.Summary{}, false
-		}
-		visited[pid] = true
-		parent, ok := a.FindSession(pid)
-		if !ok || parent.Archived {
-			return session.Summary{}, false
-		}
-		if !isHiddenSubsessionSummary(parent) {
-			return parent, true
-		}
-		cur = parent
-	}
+	return s.TopLevelAncestor(func(id string) (session.Summary, bool) {
+		parent, found := a.FindSession(id)
+		return parent, found && !parent.Archived
+	})
 }
 
 type cmdKViewSnap struct {

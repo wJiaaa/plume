@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -19,7 +20,7 @@ func BuildPopover(st *State, spec Spec) {
 		return
 	}
 	st.ensureSignals()
-	kit.PopoverHost(st.openSig.Get, kit.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(st.openSig.Get, overlay.PopoverHostOptions{}, func() {
 		buildPopoverOpen(st, spec)
 	})
 }
@@ -53,7 +54,7 @@ func buildPopoverOpen(st *State, spec Spec) {
 	catalogMemo := ui.NewMemoFunc(func() pickerCatalog {
 		return buildCatalog(readOptions(), selectedMemo.Get())
 	}, nil)
-	pointerGate := kit.NewPointerHoverGate()
+	pointerGate := overlay.NewPointerHoverGate()
 
 	// 外部直接修改 QuerySignal 时自动同步字段并重置列表游标与滚动位置。
 	ui.Watch(st.querySig.Get, func(next, _ string) {
@@ -86,7 +87,7 @@ func buildPopoverCard(
 	mode popoverMode,
 	selectedMemo *ui.Memo[string],
 	catalogMemo *ui.Memo[pickerCatalog],
-	pointerGate *kit.PointerHoverGate,
+	pointerGate *overlay.PointerHoverGate,
 	readFollowHint func() string,
 ) {
 	c := ui.Current()
@@ -126,13 +127,13 @@ func buildPopoverCard(
 			baseGroups = cat.byHouse[kit.ModelBrand(pick)]
 		}
 		shownGroups := filterGroups(cat.options, baseGroups, query)
-		needle := normalizeSearch(query)
+		needle := kit.NormalizeModelSearch(query)
 		followLabel := readFollowLabel()
 		showFollow := followLabel != "" && pick == railPickAll &&
-			(needle == "" || strings.Contains(normalizeSearch(followLabel), needle))
+			(needle == "" || strings.Contains(kit.NormalizeModelSearch(followLabel), needle))
 		selID := selectedMemo.Get()
 		showOrphan := selID != "" && !cat.matchedSaved && pick == railPickAll &&
-			(needle == "" || strings.Contains(normalizeSearch(selID), needle))
+			(needle == "" || strings.Contains(kit.NormalizeModelSearch(selID), needle))
 
 		opened := func(g pickerGroup) bool {
 			return query != "" || !st.IsCollapsed(g.provider)
@@ -214,11 +215,11 @@ func buildPopoverCard(
 	}
 	placement := spec.Placement
 	if placement == 0 {
-		placement = kit.PopoverBottom
+		placement = overlay.PlacementBottom
 	}
 	align := spec.Align
 	if align == 0 {
-		align = kit.PopoverAlignEnd
+		align = overlay.AlignEnd
 	}
 	popKey := strings.TrimSpace(spec.Key)
 	if popKey == "" {
@@ -256,14 +257,14 @@ func buildPopoverCard(
 		},
 	}
 
-	popSpec := kit.PopoverSpec{
+	popSpec := overlay.PopoverSpec{
 		Key:          popKey,
 		Anchor:       anchor,
 		Column:       spec.ColumnHandle,
 		Placement:    placement,
 		Align:        align,
 		Width:        menuW,
-		Surface:      kit.PopoverSurfaceMenu,
+		Surface:      overlay.SurfaceMenu,
 		Role:         ui.RoleMenu,
 		Label:        readSpecLabel,
 		ScrollState:  scroll,
@@ -314,7 +315,7 @@ func buildPopoverCard(
 		ui.Show(func() bool {
 			return len(layoutMemo.Get().layout.items) == 0
 		}, func() {
-			kit.PopoverMenuEmpty(locales.ModelMenuEmpty())
+			overlay.MenuEmpty(locales.ModelMenuEmpty())
 		}, func() {
 			ui.Box().Key(popKey+"-vspacer-top").Style(
 				s.Width(s.Fill),
@@ -329,7 +330,7 @@ func buildPopoverCard(
 				case itemFollowDefault, itemOrphanSaved:
 					buildSpecialRow(rc, row)
 				case itemSeparator:
-					kit.PopoverMenuSeparator()
+					overlay.MenuSeparator()
 				case itemSectionHead:
 					buildSectionHead(rc, row)
 				case itemModelRow:
@@ -343,5 +344,5 @@ func buildPopoverCard(
 		})
 	}
 
-	kit.Popover(popSpec)
+	overlay.Popover(popSpec)
 }

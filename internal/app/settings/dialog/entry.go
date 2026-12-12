@@ -140,6 +140,13 @@ func RefreshSettingsCommands(a *state.App, force bool) {
 	(&view{App: a}).refreshSettingsCommands(force)
 }
 
+// OpenProviderSettings 从空模型目录进入供应商编辑，复用设置页的离页清理和滚动复位。
+func OpenProviderSettings(a *state.App) {
+	a.Settings.SettingsOpen = true
+	a.Settings.SettingsModels.OpenAddModal()
+	SwitchSettingsSection(a, state.SecModels)
+}
+
 // SwitchSettingsSection 切换设置弹窗的当前分组并清理上一分组的临时子浮层。
 func SwitchSettingsSection(a *state.App, id state.SettingsSectionID) {
 	(&view{App: a}).switchSettingsSection(id)

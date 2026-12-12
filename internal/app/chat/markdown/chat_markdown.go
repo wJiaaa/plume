@@ -13,8 +13,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/markdown/diagram"
 	"plume/internal/ui/tokens/codetheme"
@@ -337,7 +337,7 @@ func buildCenteredHScroll(key string, marginV, padV, padH float32, child func())
 		attrs = append(attrs, s.Margin(marginV, 0))
 	}
 	sc.Style(attrs...)
-	overX := anim.AttachNativeHorizontalPhysics(sc, nil, anim.NativeScrollHorizontalOptions{})
+	overX := layout.AttachNativeHorizontalPhysics(sc, nil, layout.NativeScrollHorizontalOptions{})
 	sc.Children(func() {
 		ui.Row().Style(
 			s.MinWidth(s.Percent(100)), s.Justify(s.Center), s.Align(s.Center),

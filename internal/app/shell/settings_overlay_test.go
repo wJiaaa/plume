@@ -555,3 +555,42 @@ func TestSettingsNavLucideAnimatedHoverAndUnifiedLinearIcons(t *testing.T) {
 		}
 	}
 }
+
+func TestModelMenuProviderEntryClearsPreviousSettings(t *testing.T) {
+	h := newHarness(t)
+	h.app.setGateway(testGateway)
+	h.notifyAll()
+	h.settle()
+	if err := h.tester.Click("模型 B"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	h.app.Models = nil
+	h.app.Overlays.ModelMenu.Gen++
+	h.app.Settings.ColorPickerKey = "accent"
+	h.app.Settings.StorageDatePickerOpen = true
+	h.app.SyncModelMenuSignals()
+	h.notifyAll()
+	h.settle()
+	if err := h.tester.Click("添加供应商"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+	st := &h.app.Settings
+	if h.app.Overlays.ModelMenu.Open || !st.SettingsOpen || st.SettingsSection != state.SecModels || st.SettingsModels.AddModal == nil {
+		t.Fatal("菜单未打开模型设置和添加弹窗")
+	}
+	if st.ColorPickerKey != "" || st.StorageDatePickerOpen {
+		t.Error("上个设置页的子浮层未清理")
+	}
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
+	if !st.SettingsOpen || st.SettingsModels.AddModal != nil {
+		t.Fatal("首次 Escape 应只关添加弹窗")
+	}
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
+	if st.SettingsOpen {
+		t.Fatal("第二次 Escape 未关闭设置")
+	}
+}

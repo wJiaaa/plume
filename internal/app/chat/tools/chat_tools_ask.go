@@ -14,6 +14,8 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -106,7 +108,7 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 				ui.Box().Style(s.Width(s.Fill), s.Padding(2, 16, 4, 16)).Children(func() { buildAskActionURLRow(cp, a, pa) })
 			}
 			if len(ap.Options) > 0 {
-				anim.NativeScroll(paneScopedKey(cp, "ask-scroll-"+reqID), st.scroll, anim.NativeScrollOptions{MaxHeight: 240, GuardNested: true, TopInset: 2, BottomInset: 2}, func() {
+				layout.NativeScroll(paneScopedKey(cp, "ask-scroll-"+reqID), st.scroll, layout.NativeScrollOptions{MaxHeight: 240, GuardNested: true, TopInset: 2, BottomInset: 2}, func() {
 					ui.Column().Style(s.Width(s.Fill), s.Padding(2, 8), s.Gap(2)).Children(func() {
 						for idx, opt := range ap.Options {
 							a.buildAskOptionRow(cp, reqID, idx, opt, isMulti, st, pal)
@@ -213,7 +215,7 @@ func (a *view) buildAskHeader(
 			tBtn.Children(func() { anim.RotatingChevron(openReader, 13, caretCol.Get, 0, a.ReduceMotion()) })
 			tBtn.OnClick(toggleCollapse)
 			dismissFn := func() string { return readMsgs().AskUserDismissButton() }
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:      paneScopedKey(cp, "ask-decline-"+reqID),
 				Icon:     icons.Close,
 				Label:    dismissFn,
@@ -405,10 +407,10 @@ func (a *view) buildAskFooter(
 			ui.Spacer()
 		}
 		if ap.AllowSkip {
-			kit.ActionButton(kit.ActionButtonSpec{Key: paneScopedKey(cp, "ask-skip-"+reqID),
+			action.Button(action.ButtonSpec{Key: paneScopedKey(cp, "ask-skip-"+reqID),
 				Label:      locales.AskUserSkipButton,
-				Tone:       kit.ActionToneGhost,
-				Size:       kit.ActionSizeMD,
+				Tone:       action.ToneGhost,
+				Size:       action.SizeMD,
 				Pill:       true,
 				FontWeight: theme.WeightMedium,
 				Disabled:   func() bool { return pa.Answering },
@@ -418,7 +420,7 @@ func (a *view) buildAskFooter(
 					}
 				}})
 		}
-		kit.ActionButton(kit.ActionButtonSpec{Key: paneScopedKey(cp, "ask-submit-"+reqID),
+		action.Button(action.ButtonSpec{Key: paneScopedKey(cp, "ask-submit-"+reqID),
 			TrailingIcon: icons.CornerDownLeft,
 			IconSize:     12.5,
 			Label: func() string {
@@ -427,8 +429,8 @@ func (a *view) buildAskFooter(
 				}
 				return locales.AskUserSubmitButton()
 			},
-			Tone:       kit.ActionTonePrimary,
-			Size:       kit.ActionSizeMD,
+			Tone:       action.TonePrimary,
+			Size:       action.SizeMD,
 			Pill:       true,
 			FontWeight: theme.WeightMedium,
 			Disabled:   func() bool { return pa.Answering || !canSubmit.Get() },

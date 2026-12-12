@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	envreg "plume/internal/app/state/environment/registry"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
@@ -474,7 +473,6 @@ type ExtensionHub struct {
 	Scripts            *corescripts.Store
 	WorktreeInit       corescripts.WorktreeInitRunner
 	TermExec           bgjobs.TerminalExecutor
-	EnvRegistry        *envreg.Registry
 	ExtBundle          *toolsext.Bundle
 	MarketClient       *market.Client
 	MarketStore        *market.Store
@@ -525,7 +523,12 @@ type Runtime struct {
 	turnWG           sync.WaitGroup
 	uiOnce           sync.Once
 	closeOnce        sync.Once
+	// 关闭回调归 Runtime 所有，与 UI 封闭共用 UI.dispatchMu，回调始终在锁外执行。
+	closing        bool
+	closeCallbacks []*runtimeCloseCallback
 }
+
+type runtimeCloseCallback struct{ fn func() }
 
 func (r *Runtime) ensureUI() *UIDispatcher {
 	if r == nil {
@@ -584,7 +587,7 @@ func NewRuntime(opts RuntimeOptions) *Runtime {
 }
 
 // Close 按固定四步优雅关停序幂等回收后台运行时：
-//  1. 封闭 UIDispatcher 并立即唤醒所有阻塞中的 CallUI 返回 false（根除主线程停泵后 AB-BA 死锁）；
+//  1. 封闭 UIDispatcher 并唤醒所有阻塞中的 CallUI，随后在锁外同步释放运行时订阅；
 //  2. 取消 LifeCtx、执行 onBeforeWait 并限时等待活跃 Turn 协程收敛；
 //  3. 执行 onAfterWait，关停 Collab 协作协调器与 Ext 外部/内置插件宿主进程树及后台任务；
 //  4. 按依赖逆序排空并关闭 Data 的 MediaGC / DBWriter / ProjectWriter / PrefsWriter / Diagnostics / Sessions 草稿队列。
@@ -593,10 +596,11 @@ func (r *Runtime) Close(waitTimeout time.Duration, onBeforeWait func(), onAfterW
 		return
 	}
 	r.closeOnce.Do(func() {
-		// Step 1: 封闭 UI 派发器并立刻唤醒全部阻塞 CallUI。
+		// Step 1: 先唤醒全部阻塞 CallUI，再释放订阅，避免解绑等待已停泵的 UI。
 		if r.UI != nil {
 			r.UI.Close()
 		}
+		r.releaseCloseCallbacks()
 
 		// Step 2: 取消全局生命周期上下文并限时等待活跃 Turn 收敛。
 		if r.LifeCancel != nil {

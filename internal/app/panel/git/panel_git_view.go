@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -226,7 +227,7 @@ func (a *view) buildGitHeader(tabID int, st *state.GitPanelState) {
 				} else if silentRunning {
 					fetchTip, fetchIcon = m.GitP8CancelSilentFetch(), icons.Close
 				}
-				kit.IconButton(kit.IconButtonSpec{
+				action.IconButton(action.IconSpec{
 					Key:        fmt.Sprintf("git-refresh-%d", tabID),
 					Icon:       fetchIcon,
 					Label:      func() string { return fetchTip },
@@ -307,7 +308,7 @@ func (a *view) buildGitViewNav(tabID int, st *state.GitPanelState) {
 					if item.hasCnt {
 						badgeFn = changeCountMemo.Get
 					}
-					kit.IconButton(kit.IconButtonSpec{
+					action.IconButton(action.IconSpec{
 						Key:        fmt.Sprintf("git-nav-%s-%d", item.key, tabID),
 						Icon:       item.icon,
 						Label:      labelFn,
@@ -383,7 +384,7 @@ func (a *view) buildGitSyncControl(spec gitSyncControlSpec) {
 		if !spec.running && spec.state.HasCount {
 			badge = spec.state.Count
 		}
-		kit.IconButton(kit.IconButtonSpec{
+		action.IconButton(action.IconSpec{
 			Key:        spec.key,
 			Icon:       ic,
 			Label:      func() string { return tip },

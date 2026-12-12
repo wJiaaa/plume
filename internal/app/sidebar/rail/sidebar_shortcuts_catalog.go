@@ -90,7 +90,7 @@ func (a *view) buildShortcutCatalog(m locales.Messages) []sidebarShortcutItem {
 		items = append(items, sidebarShortcutItem{
 			ID:             id,
 			Title:          title,
-			Description:    shortcutDescriptionFor(id, title, tip),
+			Description:    shortcutDescriptionFor(m, id, title, tip),
 			Tooltip:        tip,
 			Icon:           ic,
 			BadgeCount:     spec.BadgeCount,
@@ -102,21 +102,21 @@ func (a *view) buildShortcutCatalog(m locales.Messages) []sidebarShortcutItem {
 	return items
 }
 
-func shortcutDescriptionFor(id, title, tip string) string {
+func shortcutDescriptionFor(m locales.Messages, id, title, tip string) string {
 	switch id {
 	case state.SidebarShortcutScheduled:
-		return "定时自动化任务与执行记录"
+		return m.SidebarNavScheduledDesc()
 	case state.SidebarShortcutGallery:
-		return "AI 生图作品相册与改图"
+		return m.SidebarNavGalleryDesc()
 	case "pull-requests", "pullrequests":
-		return "代码托管 PR 列表与审查"
+		return m.SidebarNavPullRequestsDesc()
 	case "ssh":
-		return "远程服务器监控与终端会话"
+		return m.SidebarNavSSHDesc()
 	default:
 		if tip != "" && tip != title {
 			return tip
 		}
-		return "插件独立工作台页面"
+		return m.SidebarNavPluginDesc()
 	}
 }
 

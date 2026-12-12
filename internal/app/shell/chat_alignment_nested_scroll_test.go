@@ -12,8 +12,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -162,7 +162,7 @@ func TestToolNestedScrollWaitsForSecondActiveScroll(t *testing.T) {
 					}
 					ui.Dynamic(func() {
 						if !showEditor.Get() {
-							anim.NativeScroll("inner-nested-scroll", innerScroll, anim.NativeScrollOptions{
+							layout.NativeScroll("inner-nested-scroll", innerScroll, layout.NativeScrollOptions{
 								MaxHeight:   200,
 								GuardNested: true,
 								TopInset:    2,
@@ -193,7 +193,7 @@ func TestToolNestedScrollWaitsForSecondActiveScroll(t *testing.T) {
 		t.Fatalf("外层滚动余量不足：maxY=%.1f", outerScroll.MaxY())
 	}
 
-	// 1. 内层 anim.NativeScroll（GuardNested: true）：同一波连续 Scroll 滑到底并继续推，外层不能跟着滚。
+	// 1. 内层 layout.NativeScroll（GuardNested: true）：同一波连续 Scroll 滑到底并继续推，外层不能跟着滚。
 	outRect, ok := tester.Find(longOut)
 	if !ok {
 		t.Fatalf("找不到内层滚动文本区域，画面上是 %q", tester.Texts())

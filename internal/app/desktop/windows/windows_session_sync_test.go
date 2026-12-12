@@ -183,6 +183,13 @@ func TestSubmitSessionWindowComposerAsyncAbortsOnAttachmentOrQuoteChange(t *test
 	if sw.Expanding || len(sent) != 0 || len(cp.Composer.Quotes) != 1 || cp.Composer.Quotes[0].Id != "q2" {
 		t.Fatalf("独立窗异步展开期间引用被改后应中止发送并保留新引用：expanding=%v sent=%v quotes=%+v", sw.Expanding, sent, cp.Composer.Quotes)
 	}
+
+	SubmitSessionWindowComposer(a, h, sw, "/cmd", false, nil)
+	h.ModelForSession = func(string) (state.ComposerModel, bool) { return state.ComposerModel{}, false }
+	pendingDone("expanded", "", "")
+	if sw.Expanding || len(sent) != 0 || cp.Composer.Input != "/cmd" || len(cp.Composer.Attachments) != 1 || len(cp.Composer.Quotes) != 1 {
+		t.Fatal("独立窗异步展开期间模型失效，应保留原始命令、附件和引用")
+	}
 }
 
 func TestClearSessionWindowInputClearsMediaAndPushSyncsSameLengthReplacement(t *testing.T) {

@@ -235,18 +235,16 @@ func (t *DialogMotionTrack) anchorStart(now time.Time) {
 	}
 }
 
-func (t *DialogMotionTrack) pendingAge(now time.Time) time.Duration {
-	if t == nil || !t.startPending || !now.After(t.openAt) {
-		return 0
+// AwaitingFirstPaint 报告轨迹是否仍应等待首绘锚定起点，供模态宿主定时器非破坏性查询。
+func (t *DialogMotionTrack) AwaitingFirstPaint(now time.Time) bool {
+	if t == nil || !t.startPending {
+		return false
 	}
-	return now.Sub(t.openAt)
-}
-
-func (t *DialogMotionTrack) maxPendingDefer() time.Duration {
-	if t != nil && t.to <= t.from && t.duration > 0 {
-		return t.duration
+	limit := dialogMaxPendingDefer
+	if t.to <= t.from && t.duration > 0 {
+		limit = t.duration
 	}
-	return dialogMaxPendingDefer
+	return !now.After(t.openAt) || now.Sub(t.openAt) < limit
 }
 
 func (t *DialogMotionTrack) evalAt(now time.Time) (progress float32, moving bool, remaining time.Duration) {

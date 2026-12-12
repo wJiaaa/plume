@@ -34,3 +34,18 @@ func TestClosedSettingsDoesNotLockMainModalBackdrop(t *testing.T) {
 		t.Fatal("关闭终端确认框后 hasModalBackdropOpen 应回落为 false")
 	}
 }
+
+func TestRetryBackdropAndNavigationFollowWindowOwner(t *testing.T) {
+	a := &state.App{}
+	a.RequestRetryConfirmation("popout:session", "session")
+	if deskbridge.HasModalBackdropOpen(a, nil) || deskbridge.HasBlockingNavModal(a, nil, false, false) {
+		t.Fatal("独立窗的重试确认应仅阻塞所属窗，主窗应保持导航和标题按钮可用")
+	}
+	if !a.HasPopoutModalOpen("popout:session") || a.HasPopoutModalOpen("popout:other") {
+		t.Fatal("独立窗的模态遮挡应与重试归属匹配")
+	}
+	a.RequestRetryConfirmation("primary", "main-session")
+	if !deskbridge.HasModalBackdropOpen(a, nil) || !deskbridge.HasBlockingNavModal(a, nil, false, false) {
+		t.Fatal("主窗的重试确认应压暗标题按钮并阻塞主窗导航")
+	}
+}

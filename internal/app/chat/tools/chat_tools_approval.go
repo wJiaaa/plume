@@ -20,6 +20,8 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -203,11 +205,11 @@ func (a *view) buildApprovalBannerFor(cp *state.ChatPane) {
 						}
 						return locales.ApprovalOtherSessionBanner(title, other.Req.Title)
 					}).Style(s.FontSize(13), s.TextColor(palInk(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
-					kit.ActionButton(kit.ActionButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key:   paneScopedKey(cp, "approval-jump"),
 						Label: locales.ApprovalJumpButton,
-						Tone:  kit.ActionToneCard,
-						Size:  kit.ActionSizeXS,
+						Tone:  action.ToneCard,
+						Size:  action.SizeXS,
 						OnClick: func() {
 							if a.host.OpenSession != nil {
 								a.host.OpenSession(jumpSID)
@@ -344,7 +346,7 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 
 func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApproval, sid string, pal ui.Reader[theme.Palette]) {
 	req, reqID, mutedCol := pa.Req, pa.Req.ID, palMuted(pal)
-	anim.NativeScroll(paneScopedKey(cp, "approval-body-scroll-"+req.ID), nil, anim.NativeScrollOptions{MaxHeight: 220, GuardNested: true, TopInset: 2, BottomInset: 2}, func() {
+	layout.NativeScroll(paneScopedKey(cp, "approval-body-scroll-"+req.ID), nil, layout.NativeScrollOptions{MaxHeight: 220, GuardNested: true, TopInset: 2, BottomInset: 2}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(2, 16, 6, 16), s.Gap(6)).Children(func() {
 			if sum := strings.TrimSpace(req.Summary); sum != "" && sum != strings.TrimSpace(req.Title) && sum != strings.TrimSpace(req.Reason) && !strings.Contains(req.Reason, sum) {
 				ui.Text(sum).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(mutedCol))
@@ -403,7 +405,7 @@ func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApprov
 	ui.Row().Style(s.Width(s.Fill), s.Padding(4, 16, 10, 16), s.Gap(6), s.Align(s.Center)).Children(func() {
 		a.approvalButton(
 			paneScopedKey(cp, "approve-deny-"+reqID), icons.Close, nil,
-			locales.ApprovalDeny, nil, kit.ActionToneSoft, pa.Answering,
+			locales.ApprovalDeny, nil, action.ToneSoft, pa.Answering,
 			func() { decide(agent.DecisionDeny) },
 		)
 		ui.Spacer()
@@ -419,14 +421,14 @@ func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApprov
 			}, func() {
 				a.approvalButton(
 					paneScopedKey(cp, "approve-always-"+reqID), icons.ShieldCheck, nil,
-					locales.ApprovalAllowAlways, alwaysTipFn, kit.ActionToneOutline, pa.Answering,
+					locales.ApprovalAllowAlways, alwaysTipFn, action.ToneOutline, pa.Answering,
 					func() { decide(agent.DecisionAlwaysAllow) },
 				)
 			})
 		}
 		a.approvalButton(
 			paneScopedKey(cp, "approve-once-"+reqID), icons.Check, nil,
-			locales.ApprovalAllowOnce, nil, kit.ActionTonePrimary, pa.Answering,
+			locales.ApprovalAllowOnce, nil, action.TonePrimary, pa.Answering,
 			func() { decide(agent.DecisionAllowOnce) },
 		)
 	})
@@ -465,11 +467,11 @@ func (a *view) approvalButton(
 	key string,
 	icon, trailing *ui.SVG,
 	label, tip func() string,
-	tone kit.ActionButtonTone,
+	tone action.ButtonTone,
 	disabled bool,
 	onClick func(),
 ) {
-	kit.ActionButton(kit.ActionButtonSpec{
+	action.Button(action.ButtonSpec{
 		Key:          key,
 		Label:        label,
 		Tooltip:      tip,
@@ -477,7 +479,7 @@ func (a *view) approvalButton(
 		TrailingIcon: trailing,
 		IconSize:     12.5,
 		Tone:         tone,
-		Size:         kit.ActionSizeMD,
+		Size:         action.SizeMD,
 		Pill:         true,
 		FontWeight:   theme.WeightMedium,
 		Disabled:     func() bool { return disabled },

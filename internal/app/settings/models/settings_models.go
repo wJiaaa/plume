@@ -6,7 +6,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
@@ -14,6 +13,7 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -179,7 +179,7 @@ func (a *view) buildProviderListPane(narrow bool, m locales.Messages) {
 	}
 	scrollSt := kit.EnsureScroll(&a.Settings.SettingsModels.ProviderListScroll)
 	ui.Column().Key("models-provider-pane").Style(paneAttrs...).Children(func() {
-		anim.NativeScroll("models-provider-scroll", scrollSt, anim.NativeScrollOptions{
+		layout.NativeScroll("models-provider-scroll", scrollSt, layout.NativeScrollOptions{
 			TopInset:    4,
 			BottomInset: 4,
 		}, func() {

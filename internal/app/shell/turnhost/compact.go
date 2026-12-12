@@ -9,7 +9,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
@@ -117,7 +116,7 @@ func ExecuteCompactForSession(
 	var runCompact CompactFn
 	windowTokens := 128_000
 	if view != nil && view.Id != "" {
-		mdl, ok := chatmodelmenu.ModelForSession(a, h.orEmpty().ModelMenu, view.Id)
+		mdl, ok := a.ModelForSession(view.Id)
 		if ok && mdl.ContextTokens > 0 {
 			windowTokens = mdl.ContextTokens
 		}
@@ -125,18 +124,16 @@ func ExecuteCompactForSession(
 			runCompact = buildCompact(view.Id, mdl)
 		}
 	}
-	hasAtt := view != nil && sessionops.SessionHasDraftAttachments(a, view.Id)
 	RunManualCompaction(ManualCompactDeps{
-		App:            a,
-		View:           view,
-		Agent:          a.RT.Agent,
-		RunCompact:     runCompact,
-		WindowTokens:   windowTokens,
-		Note:           note,
-		HasAttachments: hasAtt,
-		ClearDraft:     clearDraft,
-		PushToast:      pushToast,
-		Update:         a.RT.DispatchFn(),
+		App:          a,
+		View:         view,
+		Agent:        a.RT.Agent,
+		RunCompact:   runCompact,
+		WindowTokens: windowTokens,
+		Note:         note,
+		ClearDraft:   clearDraft,
+		PushToast:    pushToast,
+		Update:       a.RT.DispatchFn(),
 	})
 }
 

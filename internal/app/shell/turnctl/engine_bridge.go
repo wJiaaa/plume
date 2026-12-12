@@ -347,7 +347,7 @@ func (t *Controller) ApplyEngineSessionTitle(
 				if view != nil && (view.Disposed || (a.Views != nil && a.Views[sid] != view)) {
 					return
 				}
-				sidebarsess.ReplaceSessionSummary(a, updated)
+				sidebarsess.ApplyAutoTitle(a, updated)
 			})
 		}
 	}
@@ -358,4 +358,26 @@ func (t *Controller) applyStreamedEngineSessionTitle(ctx context.Context, store 
 	if _, _, err := t.ApplyEngineSessionTitle(ctx, store, nil, sid, rawTitle, nil); err != nil && (ctx == nil || ctx.Err() == nil) {
 		log.Printf("plume: apply streamed engine session title failed for %q: %v", sid, err)
 	}
+}
+
+// BindSessionSync 幂等注册当前应用的截断、分叉及删除回调，并在运行时关闭时解绑。
+func (t *Controller) BindSessionSync() {
+	s := t.App
+	if s == nil || s.RT == nil {
+		return
+	}
+	t.sessionSyncOnce.Do(func() {
+		rt := s.RT
+		lifeCtx := cmp.Or(rt.LifeCtx, context.Background())
+		barrier := t.SyncBarrier()
+		rt.Ext.OnSessionTruncated = func(sid string) { barrier.OnSessionTruncated(lifeCtx, sid) }
+		rt.Ext.OnSessionForked = func(src, dst string) { barrier.OnSessionForked(lifeCtx, src, dst) }
+		if rt.Data.Store != nil {
+			rt.OnClose(rt.Data.Store.OnDeleted(func(sid string) { barrier.OnSessionDeleted(lifeCtx, sid) }))
+		}
+		rt.OnClose(func() {
+			rt.Ext.OnSessionTruncated = nil
+			rt.Ext.OnSessionForked = nil
+		})
+	})
 }

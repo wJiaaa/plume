@@ -12,7 +12,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatcomposer "plume/internal/app/chat/composer"
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/sessionctl"
 	turnengine "plume/internal/app/shell/turnctl/engine"
@@ -40,7 +39,6 @@ type Controller struct {
 	Sessions                         *sessionctl.Controller
 	SidebarSess                      *sidebarsess.Host
 	ChatComposer                     *chatcomposer.Host
-	ChatModelMenu                    *chatmodelmenu.Host
 	TurnHost                         *turnhost.Host
 	PrepareSessionWorktreeBeforeSend func(sessionID, projectID, fallbackCWD string) (string, error)
 	RestoreSessionWorktreeIfNeeded   func(sessionID string) (string, error)
@@ -49,9 +47,10 @@ type Controller struct {
 	EngineRunner                     turnengine.Runner
 	activeEngines                    sync.Map
 
-	engineOnce sync.Once
-	resets     *turnengine.ResetTracker
-	barrier    *turnengine.SessionSyncBarrier
+	engineOnce      sync.Once
+	sessionSyncOnce sync.Once
+	resets          *turnengine.ResetTracker
+	barrier         *turnengine.SessionSyncBarrier
 }
 
 // New 构造轮次控制器。
@@ -218,12 +217,12 @@ func (t *Controller) ContinueCurrent() {
 
 // ContinueSession 接着指定会话中断或失败的回复继续生成。
 func (t *Controller) ContinueSession(sessionID string) {
-	sessionops.ContinueSession(t.App, t.ChatModelMenu, sessionID, t.StartTurn)
+	sessionops.ContinueSession(t.App, sessionID, t.StartTurn)
 }
 
 // CarryOnSession 以界面合成续跑指令接着指定会话继续执行，不画成用户气泡。
 func (t *Controller) CarryOnSession(sessionID, prompt string) {
-	sessionops.CarryOnSession(t.App, t.ChatModelMenu, sessionID, prompt, t.StartTurn)
+	sessionops.CarryOnSession(t.App, sessionID, prompt, t.StartTurn)
 }
 
 // RetryLastTurn 从当前会话最近一条用户消息重新发出。
@@ -233,7 +232,7 @@ func (t *Controller) RetryLastTurn() {
 
 // RetryLastTurnFor 从指定会话最近一条用户消息重新发出。
 func (t *Controller) RetryLastTurnFor(sessionID string) {
-	sessionops.RetryLastTurnFor(t.App, t.ChatModelMenu, sessionID, t.TruncateAndRunTurn)
+	sessionops.RetryLastTurnFor(t.App, sessionID, t.TruncateAndRunTurn)
 }
 
 func (t *Controller) buildTurnPermRecomputer(

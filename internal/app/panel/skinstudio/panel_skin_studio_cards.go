@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/skinstudio"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -137,7 +138,7 @@ func (a *view) buildSkinStudioCard(msgsFn func() locales.Messages, skin skinstud
 			theme.HoverOf(pal),
 		)
 		actionsWrap.Children(func() {
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:        "skin-copy-" + skinID,
 				Icon:       icons.Copy,
 				Label:      func() string { return msgsFn().SkinStudioCopyNamed(nameFn()) },
@@ -145,13 +146,13 @@ func (a *view) buildSkinStudioCard(msgsFn func() locales.Messages, skin skinstud
 				Size:       20,
 				IconSize:   11,
 				Radius:     10,
-				Tone:       kit.IconToneSubtle,
+				Tone:       action.IconToneSubtle,
 				ShrinkZero: true,
 				OnClick:    func() { a.copySkinStudioJSON(msgsFn(), skin) },
 			})
 			if !skin.IsReadOnly() {
 				target := skin.Clone()
-				kit.IconButton(kit.IconButtonSpec{
+				action.IconButton(action.IconSpec{
 					Key:        "skin-del-" + skinID,
 					Icon:       icons.Trash2,
 					Label:      func() string { return msgsFn().SkinStudioRemoveNamed(nameFn()) },
@@ -159,7 +160,7 @@ func (a *view) buildSkinStudioCard(msgsFn func() locales.Messages, skin skinstud
 					Size:       20,
 					IconSize:   11,
 					Radius:     10,
-					Tone:       kit.IconToneSubtle,
+					Tone:       action.IconToneSubtle,
 					ShrinkZero: true,
 					OnClick: func() {
 						a.SkinStudio.RemoveConfirm = &target

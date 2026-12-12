@@ -288,3 +288,43 @@ func TestPanelMaximizeButtonHoverTriggersIconAnimationAndTooltip(t *testing.T) {
 			fullLabel, countExactText(animTester, fullLabel), animTester.Texts())
 	}
 }
+
+func TestPanelHeaderKeyboardActionsAndLocaleSwitch(t *testing.T) {
+	tester, a, _ := newPanelHeaderHoverTester(false, true)
+	defer tester.Close()
+	defer tester.SetLocale("")
+	tester.SetLocale("en")
+	tester.Frame()
+	m := locales.In("en")
+	label := m.PanelFullScreenLabel()
+	if err := tester.Focus(label); err != nil {
+		t.Fatal(err)
+	}
+	tester.Key(0, ui.KeySpace)
+	tester.Frame()
+	if !a.Panels.PanelHeader.Maximized {
+		t.Fatal("键盘 Space 未切换最大化")
+	}
+	if !tester.Focused(m.PanelExitFullScreenLabel()) {
+		t.Fatal("最大化切换后焦点丢失")
+	}
+	tester.Key(0, ui.KeyEnter)
+	tester.Frame()
+	if a.Panels.PanelHeader.Maximized {
+		t.Fatal("键盘 Enter 未退出最大化")
+	}
+	closeLabel := m.PanelCloseTabLabel(PanelTabLabelFor(a.Panels.PanelTabs[1], m))
+	if err := tester.Focus(closeLabel); err != nil {
+		t.Fatal(err)
+	}
+	tester.Key(0, ui.KeyEnter)
+	tester.Frame()
+	if len(a.Panels.PanelTabs) != 1 || a.Panels.PanelTabs[0].Id != 1 {
+		t.Fatalf("键盘关闭错误目标 %+v", a.Panels.PanelTabs)
+	}
+	for name, values := range map[string][]string{"Untracked": tester.Untracked(), "StaticEffects": tester.StaticEffects(), "OwnedWrites": tester.OwnedWrites()} {
+		if len(values) > 0 {
+			t.Errorf("%s=%v", name, values)
+		}
+	}
+}

@@ -18,6 +18,7 @@ import (
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/icons"
@@ -234,11 +235,11 @@ func (a *view) openPreviewExternally(st *state.PreviewPanelState) {
 
 func (a *view) buildPreviewOpenRevealActions(keyPrefix string, filePath string, useExternalHelper bool, st *state.PreviewPanelState) {
 	ui.Row().Style(s.Gap(8)).Children(func() {
-		kit.ActionButton(kit.ActionButtonSpec{
+		action.Button(action.ButtonSpec{
 			Key:   keyPrefix + "-open",
 			Label: locales.PreviewOpenDefault,
-			Tone:  kit.ActionToneCard,
-			Size:  kit.ActionSizeMD,
+			Tone:  action.ToneCard,
+			Size:  action.SizeMD,
 			OnClick: func() {
 				if useExternalHelper && st != nil {
 					a.openPreviewExternally(st)
@@ -249,11 +250,11 @@ func (a *view) buildPreviewOpenRevealActions(keyPrefix string, filePath string, 
 				}
 			},
 		})
-		kit.ActionButton(kit.ActionButtonSpec{
+		action.Button(action.ButtonSpec{
 			Key:     keyPrefix + "-show",
 			Label:   locales.SettingsRevealInFinder,
-			Tone:    kit.ActionToneCard,
-			Size:    kit.ActionSizeMD,
+			Tone:    action.ToneCard,
+			Size:    action.SizeMD,
 			OnClick: func() { mygo.Shell.ShowItemInFolder(filePath) },
 		})
 	})

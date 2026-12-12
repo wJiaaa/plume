@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -98,7 +99,7 @@ func (a *view) buildTerminalSearchBar(tab *state.PanelTab, panelRev *ui.Signal[u
 			)
 		})
 
-		kit.IconButton(kit.IconButtonSpec{
+		action.IconButton(action.IconSpec{
 			Key:      fmt.Sprintf("term-search-prev-%d", tab.Id),
 			Icon:     icons.ChevronUp,
 			Label:    locales.PanelTerminalSearchPrev,
@@ -111,7 +112,7 @@ func (a *view) buildTerminalSearchBar(tab *state.PanelTab, panelRev *ui.Signal[u
 				}
 			},
 		})
-		kit.IconButton(kit.IconButtonSpec{
+		action.IconButton(action.IconSpec{
 			Key:      fmt.Sprintf("term-search-next-%d", tab.Id),
 			Icon:     icons.ChevronDown,
 			Label:    locales.PanelTerminalSearchNext,
@@ -124,7 +125,7 @@ func (a *view) buildTerminalSearchBar(tab *state.PanelTab, panelRev *ui.Signal[u
 				}
 			},
 		})
-		kit.IconButton(kit.IconButtonSpec{
+		action.IconButton(action.IconSpec{
 			Key:      fmt.Sprintf("term-search-close-%d", tab.Id),
 			Icon:     icons.Close,
 			Label:    locales.PanelTerminalSearchClose,

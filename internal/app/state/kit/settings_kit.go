@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/theme"
 )
@@ -38,22 +39,22 @@ func SettingsSwitch[L ui.StringValue](key string, label L, checked *ui.Signal[bo
 
 // SettingsButton 渲染设置页常规轮廓按钮。
 func SettingsButton(key, label string, onClick func()) {
-	ActionButton(ActionButtonSpec{
+	action.Button(action.ButtonSpec{
 		Key:     key,
 		Label:   func() string { return label },
-		Tone:    ActionToneOutline,
-		Size:    ActionSizeMD,
+		Tone:    action.ToneOutline,
+		Size:    action.SizeMD,
 		OnClick: onClick,
 	})
 }
 
 // SettingsDangerButton 渲染设置页危险操作轮廓按钮。
 func SettingsDangerButton(key, label string, onClick func()) {
-	ActionButton(ActionButtonSpec{
+	action.Button(action.ButtonSpec{
 		Key:     key,
 		Label:   func() string { return label },
-		Tone:    ActionToneDangerOutline,
-		Size:    ActionSizeMD,
+		Tone:    action.ToneDangerOutline,
+		Size:    action.SizeMD,
 		OnClick: onClick,
 	})
 }

@@ -14,6 +14,8 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -271,10 +273,10 @@ func (a *view) buildPreviewPane(tab *state.PanelTab) {
 			}
 		})
 	})
-	kit.PopoverHost(func() bool {
+	overlay.PopoverHost(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return st.TreePopoverOpen && st.TreeState != nil && a.host.BuildPreviewFileTree != nil && a.host.PreparePreviewFileTree != nil
-	}, kit.PopoverHostOptions{}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		a.buildPreviewFileTreePopover(tab, st)
 	})
 }
@@ -368,10 +370,10 @@ func (a *view) buildLargeTextBanner(tab *state.PanelTab, st *state.PreviewPanelS
 			s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 			s.FontFeatures("tnum"), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 		)
-		kit.ActionButton(kit.ActionButtonSpec{
+		action.Button(action.ButtonSpec{
 			Key:  fmt.Sprintf("prev-large-slice-%d", tab.Id),
-			Tone: kit.ActionToneCard,
-			Size: kit.ActionSizeXS,
+			Tone: action.ToneCard,
+			Size: action.SizeXS,
 			Label: func() string {
 				if st.TextSlice == state.PreviewSliceTail {
 					return locales.PreviewLargeTextShowHead()
@@ -386,11 +388,11 @@ func (a *view) buildLargeTextBanner(tab *state.PanelTab, st *state.PreviewPanelS
 			},
 		})
 		if st.SizeBytes <= state.MaxPreviewForceFullTextBytes {
-			kit.ActionButton(kit.ActionButtonSpec{
+			action.Button(action.ButtonSpec{
 				Key:   fmt.Sprintf("prev-large-full-%d", tab.Id),
 				Label: locales.PreviewLargeTextLoadFull,
-				Tone:  kit.ActionToneCard,
-				Size:  kit.ActionSizeXS,
+				Tone:  action.ToneCard,
+				Size:  action.SizeXS,
 				OnClick: func() {
 					st.TextSlice, st.TextForceFull, st.PendingScrollY = state.PreviewSliceFull, true, 0
 					kit.EnsureScroll(&st.ScrollState).ScrollTo(0, 0)

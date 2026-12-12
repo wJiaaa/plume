@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -113,7 +114,7 @@ func (a *view) buildFilesTreeList(tab *state.PanelTab, st *state.FilesPanelState
 			st.TreeScrollTo = nil
 			cancelDragHoverTimer(st)
 		})
-		anim.AttachNativeListPhysics(fmt.Sprintf("files-tree-list-%d", tab.Id), treeWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
+		layout.AttachNativeListPhysics(fmt.Sprintf("files-tree-list-%d", tab.Id), treeWrap, listEl.Element, scrollSt, layout.NativeScrollOptions{
 			TopInset:    4,
 			BottomInset: 4,
 		})

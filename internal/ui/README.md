@@ -8,11 +8,11 @@
 
 > **完整设计系统与七大子系统封装蓝图**：五层单向拓扑、原语底座、双轨 SVG 与部件微动效、五级弹窗、Satin 表单与三级输入控件、双轨表格、流式 Markdown 与双声明式 UI 协议、Canvas 与纯 GPU 着色器管线的完整架构规范详见 [docs/features/ui-ux-design-system.md](../../docs/features/ui-ux-design-system.md)。
 
-`internal/ui/` 下严格划分为 **4 个递增层级**，共 **33** 个原子包（`244` 个手写生产文件、`147` 个单测文件；单包均 ≤ 12 生产文件、单文件均 ≤ 650 行）：
+`internal/ui/` 下严格划分为 **4 个递增层级**，共 **33** 个原子包（`243` 个手写生产文件、`149` 个单测文件；单包均 ≤ 12 生产文件、单文件均 ≤ 650 行）：
 
 | 层级 | 包路径 | 定位与职责 | 核心导出组件 |
 | :--- | :--- | :--- | :--- |
-| **L2-0 Tokens** | `tokens/theme/` | 唯一色彩/圆角/字阶/间距/高度令牌源、Hex 色彩工具、零重建窗口主题绑定、Oklab 插值与常驻模态门控 | `Palette`、`Compute`、`Mix`、`ParseHex`/`ParseHexOr`、`Bind`、`Reader`、`Peek`、`With`、`ThemedBox`、`Color`/`ColorOf`、`Style`/`StyleOf`、`Reduced`/`ReducedOf`、`HoverOf`、`RepaintOn`、`BindDialogMotion`、`BindDialogModalGate`、`AnimateToOrJump`、`AnimatePoseOrInstant` |
+| **L2-0 Tokens** | `tokens/theme/` | 唯一色彩/圆角/字阶/间距/高度令牌源、Hex 色彩工具、零重建窗口主题绑定、Oklab 插值与模态渲染效果 | `Palette`、`Compute`、`Mix`、`ParseHex`/`ParseHexOr`、`Bind`、`Reader`、`Peek`、`With`、`ThemedBox`、`Color`/`ColorOf`、`Style`/`StyleOf`、`Reduced`/`ReducedOf`、`HoverOf`、`RepaintOn`、`DialogMotionTrack`、`DialogScaleFadeEffect`、`AnimateToOrJump`、`AnimatePoseOrInstant` |
 | **L2-0 Tokens** | `tokens/motion/` | 标准动效时长、Satin 缓动与弹簧规格、浮层锚点微缩、双沿差速轨迹与共享元素飞行解算 | `EdgeTrack`、`ComputeSeenPart`、`InterpolateFlightPose`、`InteractiveTransition`、`OverlayMenu`、`OverlayDialog`、`FieldFocusSpec` 等 |
 | **L2-0 Tokens** | `tokens/icons/` | 统一 24×24 Lucide 单色线形 SVG 图标库（218 枚，stroke-width 1.85）、双主题多色品牌徽标（26 枚）与文件视觉映射 | `ArrowLeft`、`Search`、`Settings`、`BrandBadge`、`ResolveColoredToolBadge`、`FileLookFor` 等 |
 | **L2-0 Tokens** | `tokens/codetheme/` | 19 款浅/深代码高亮主题与 WCAG AA 行内代码对比度引擎 | `SyntaxColors`、`SingleModeTheme`、`ReadableInk`、`ResolveInlineColors` |
@@ -24,7 +24,7 @@
 | **L2-1 Atoms** | `atoms/edgefade/` | 纯 GPU Kage `ColorEffect` 四边预乘 Alpha 边缘渐隐与吸顶透明挖空原语（零 `ClipMask`） | `Spec`、`New`、`Attach`、`AttachVerticalScroll` |
 | **L2-1 Atoms** | `atoms/mascot/` | Arc 四大家族（Pebble / Ghost / Cube / Pixel）× 7 连续表情态纯 GPU 矢量骨骼角色引擎（终态 `0fps` 停钟） | `View`、`Variant`、`State`、`Options`、`ResolveColors`、`BlendPose` |
 | **L2-2 Molecules** | `molecules/form/` | Satin 零弹窗内联校验字段容器、单行输入、搜索框、草稿隔离数字框、液态分段器、开关、滑杆、下拉、颜色与日期区间选择 | `Field`、`TextField`、`SearchBox`、`PopoverSearchBar`、`NumberField`、`Switch`、`Segmented`、`Slider`、`Select`、`ColorField`、`DateRangePicker` |
-| **L2-2 Molecules** | `molecules/overlay/` (+`lightbox`) | 三层零蒙版锚点浮层套件、上下拉/右键/命令补全菜单、模态与确认框，以及单层共享元素飞入看图灯箱（2 包） | `Popover`、`PopoverHost`、`PointerHoverGate`、`Dropdown`、`MenuItem`、`ContextMenu`、`CommandMenu`、`ModalDialog`、`ConfirmDialog`、`lightbox.View` |
+| **L2-2 Molecules** | `molecules/overlay/` (+`lightbox`) | 三层零蒙版锚点浮层套件、上下拉/右键/命令补全菜单、模态与确认框，以及单层共享元素飞入看图灯箱（2 包） | `Popover`、`PopoverHost`、`PointerHoverGate`、`Dropdown`、`MenuItem`、`ContextMenu`、`CommandMenu`、`BindDialogHost`、`ModalDialog`、`ConfirmDialog`、`lightbox.View` |
 | **L2-2 Molecules** | `molecules/table/` | 设置分组块、设置行、环境卡片行、0 竖线 + `tnum` + `ui.For` 零重建重排数据表格与横向滚动滑块 | `SectionBlock`、`SettingRow`、`EnvironmentRow`、`EnvironmentSplitRow`、`Table`、`HorizontalScrollThumb` |
 | **L2-2 Molecules** | `molecules/docgrid/` | 百万格双向虚拟化只读办公文档与数据库网格（Excel/ODS/SQLite 多表标签切换、列宽缓存与截断统计条） | `Build`、`NewState`、`State`、`TableData`、`ComputeColumnWidths` |
 | **L2-2 Molecules** | `molecules/codeview/` | 零内部滚动条的命令行执行卡片、工具输出卡片与代码框（紧凑截断预览 + 一键原地展开） | `ExecCard`、`OutputCard`、`CodeBox`、`ClipSpansForPreview`、`BuildExpandToggleBar` |

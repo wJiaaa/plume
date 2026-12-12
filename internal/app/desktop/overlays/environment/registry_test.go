@@ -31,7 +31,7 @@ func TestRegistryJobsAttentionExcludesDevServerAndIncludesMonitor(t *testing.T) 
 				Prefs:     func() environment.Prefs { return environment.Prefs{Open: false} },
 			},
 		},
-		Jobs: []bgjobs.JobSnapshot{
+		Jobs: JobsContext{Items: []bgjobs.JobSnapshot{
 			{
 				ID:          "job-dev",
 				Kind:        bgjobs.KindCommand,
@@ -42,7 +42,7 @@ func TestRegistryJobsAttentionExcludesDevServerAndIncludesMonitor(t *testing.T) 
 				StartedAt:   now.Add(-time.Minute),
 				Advertised:  []bgjobs.AdvertisedURL{{Host: "127.0.0.1", Port: 5173, URL: "http://127.0.0.1:5173/"}},
 			},
-		},
+		}},
 	}
 	if att := reg.CollectAttention(ctxDevOnly); len(att) != 0 {
 		t.Fatalf("普通 dev server 过程服务绝不应点亮 attention，got=%v", att)
@@ -50,7 +50,7 @@ func TestRegistryJobsAttentionExcludesDevServerAndIncludesMonitor(t *testing.T) 
 
 	// 场景 2：加入 1 个运行中监视器与 1 条待触发检查——两者均应按顺序点亮 attention。
 	ctxWithMon := ctxDevOnly
-	ctxWithMon.Jobs = append(ctxWithMon.Jobs, bgjobs.JobSnapshot{
+	ctxWithMon.Jobs.Items = append(ctxWithMon.Jobs.Items, bgjobs.JobSnapshot{
 		ID:        "mon-1",
 		Kind:      bgjobs.KindMonitor,
 		Command:   "tail -f app.log",
@@ -125,7 +125,7 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 	now := time.Date(2026, 12, 4, 16, 0, 0, 0, time.UTC)
 
 	envSt := &environment.State{}
-	rt := &RuntimeState{}
+	rt := &environment.RuntimeState{}
 	prefsSig := ui.NewSignalFunc(environment.Prefs{Open: true}, nil)
 	ctxRev := ui.NewSignal(uint64(0))
 	var openedURL, ranScriptID, editedScriptID string
@@ -158,7 +158,7 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 		OnRunScript:  func(sc scripts.ProjectScript) { ranScriptID = sc.ID },
 		OnEditScript: func(sc scripts.ProjectScript) { editedScriptID = sc.ID },
 		OnOpenTrace:  func(string) { traceOpened = true },
-		Jobs: []bgjobs.JobSnapshot{
+		Jobs: JobsContext{Items: []bgjobs.JobSnapshot{
 			{
 				ID:          "job-1",
 				Kind:        bgjobs.KindCommand,
@@ -168,9 +168,9 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 				StartedAt:   now.Add(-time.Minute),
 			},
 		},
-		Endpoints: map[string][]bgjobs.ServiceEndpoint{
-			"job-1": {{Host: "127.0.0.1", Port: 5173, URL: "http://127.0.0.1:5173/", IsHTTP: true}},
-		},
+			Endpoints: map[string][]bgjobs.ServiceEndpoint{
+				"job-1": {{Host: "127.0.0.1", Port: 5173, URL: "http://127.0.0.1:5173/", IsHTTP: true}},
+			}},
 		Wakeups: []wakeups.Entry{
 			{ID: "wake-1", Kind: wakeups.KindWakeup, Reason: "检查 CI", CreatedAt: now.Add(-time.Minute), NextAt: now.Add(30 * time.Second)},
 		},
@@ -229,7 +229,7 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 	}
 
 	// 3. scripts 运行中 + 端口态：点击经 URLOpener 打开预览地址。
-	ctx.RunningScript = &RunningScriptInfo{
+	ctx.RunningScript = &environment.RunningScriptInfo{
 		ScriptID: "dev",
 		Name:     "启动开发",
 		Port:     5173,
@@ -275,7 +275,7 @@ func TestWakeupsSectionLiveTimerTicksAndCleansUpOnUnmount(t *testing.T) {
 	p.Reduced = true
 
 	envSt := &environment.State{}
-	rt := &RuntimeState{}
+	rt := &environment.RuntimeState{}
 	prefsSig := ui.NewSignalFunc(environment.Prefs{Open: true}, nil)
 	baseNow := time.Unix(1_000_000, 0)
 

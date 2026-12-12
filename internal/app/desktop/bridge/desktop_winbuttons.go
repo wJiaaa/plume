@@ -21,7 +21,7 @@ func (a *view) hasModalBackdropOpen() bool {
 		a.Overlays.EnvCard.GitWork.ConfirmDefault != nil ||
 		(a.Settings.SettingsOpen && a.Settings.SettingsSection == state.SecModels && a.HasSettingsModelsOverlay()) ||
 		callBool(a.host.HasSettingsCommandsOverlay) ||
-		a.Overlays.Confirms.FullAccess || a.Overlays.Confirms.Revert != nil || a.Overlays.Confirms.Retry ||
+		a.Overlays.Confirms.FullAccess || a.Overlays.Confirms.Revert != nil || a.RetryConfirmationInWindow(a.Overlays.Confirms.Retry, "") ||
 		a.AgentRuntime.Workflow.RevertModal != nil || a.AgentRuntime.Workflow.UndoConfirm != nil ||
 		a.Settings.ArchivedClearConfirm || a.Overlays.Confirms.StoragePurge != nil || len(a.Overlays.Confirms.ArchivedBatchDeleteIDs) > 0 ||
 		a.Overlays.Confirms.TerminalClose != nil || a.Overlays.Confirms.TerminalRename != nil ||
@@ -42,7 +42,7 @@ func (a *view) hasBlockingNavModal(allowSettings, allowCmdK bool) bool {
 	}
 	if a.Overlays.Lightbox.Active != nil || a.HasSessionDialog() || a.HasProjectDialog() || callBool(a.host.HasSkinStudioDialog) || callBool(a.host.HasMainGitDialog) ||
 		a.Overlays.EnvCard.GitWork.ConfirmDefault != nil ||
-		a.Overlays.Confirms.FullAccess || a.Overlays.Confirms.Revert != nil || a.Overlays.Confirms.Retry ||
+		a.Overlays.Confirms.FullAccess || a.Overlays.Confirms.Revert != nil || a.RetryConfirmationInWindow(a.Overlays.Confirms.Retry, "") ||
 		a.AgentRuntime.Workflow.RevertModal != nil || a.AgentRuntime.Workflow.UndoConfirm != nil ||
 		a.Settings.ArchivedClearConfirm || a.Overlays.Confirms.StoragePurge != nil || len(a.Overlays.Confirms.ArchivedBatchDeleteIDs) > 0 ||
 		a.Overlays.Confirms.TerminalClose != nil || a.Overlays.Confirms.TerminalRename != nil ||

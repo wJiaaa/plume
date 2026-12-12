@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 )
 
@@ -54,7 +55,7 @@ func TestSkinStudioQuickPopoverHoverSwitchAndClickModal(t *testing.T) {
 					s.Width(48), s.NoShrink(true), s.Height(s.Fill),
 					s.Align(s.Center), s.Justify(s.End), s.Padding(0, 0, 48, 0),
 				).Children(func() {
-					btn := kit.IconButton(kit.IconButtonSpec{
+					btn := action.IconButton(action.IconSpec{
 						Key:       "rail-skin-studio",
 						Icon:      icons.Palette,
 						Label:     func() string { return m.SkinStudioTitle() },
@@ -62,7 +63,7 @@ func TestSkinStudioQuickPopoverHoverSwitchAndClickModal(t *testing.T) {
 						Size:      32,
 						IconSize:  17,
 						Radius:    p.RBtn,
-						Tone:      kit.IconToneMuted,
+						Tone:      action.IconToneMuted,
 						Active:    func() bool { return app.SkinStudio.DialogOpen || app.SkinStudio.QuickPopoverOpen },
 						OnClick:   func() { OpenSkinStudio(app, h) },
 					})

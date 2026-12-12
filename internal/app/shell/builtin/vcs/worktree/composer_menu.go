@@ -50,7 +50,7 @@ func (p *Plugin) buildWorktreeMenuPopover(r ui.Reader[theme.Palette], slotKey, s
 	}
 
 	type menuBodyKey struct {
-		cRev uint64
+		cRev [2]uint64
 		mRev uint64
 		loc  string
 	}

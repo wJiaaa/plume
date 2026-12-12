@@ -9,27 +9,28 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 )
 
 func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 	st := &a.Settings.SettingsModels
 
-	kit.PopoverHost(func() bool {
+	overlay.PopoverHost(func() bool {
 		_ = a.Signals.Watch(kit.DomainSettings)
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		return st.TransferMenuOpen
-	}, kit.PopoverHostOptions{}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		closeTransfer := func() {
 			st.TransferMenuOpen = false
 			a.Signals.Notify(kit.DomainOverlays)
 		}
-		kit.Popover(kit.PopoverSpec{
+		overlay.Popover(overlay.PopoverSpec{
 			Key:       "models-transfer-menu",
 			Anchor:    st.TransferBtnH,
-			Placement: kit.PopoverBottom,
-			Align:     kit.PopoverAlignEnd,
-			Width:     kit.PopoverWidthCompact,
+			Placement: overlay.PlacementBottom,
+			Align:     overlay.AlignEnd,
+			Width:     overlay.PopoverWidthCompact,
 			Role:      ui.RoleMenu,
 			Label:     func() string { return m.CommonMore() },
 			OnClose:   closeTransfer,
@@ -41,7 +42,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 				if st.ChatgptAuthorizing {
 					chatGPTTitle = m.ProviderChatGPTConnecting()
 				}
-				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "models-connect-chatgpt",
 					Icon:     icons.Sparkles,
 					Title:    chatGPTTitle,
@@ -51,8 +52,8 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 						setproviders.StartChatGPTOAuth(a.App, a.host.Providers)
 					},
 				})
-				kit.PopoverMenuSeparator()
-				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+				overlay.MenuSeparator()
+				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:   "models-import",
 					Icon:  icons.Download,
 					Title: m.ProviderTransferImport(),
@@ -61,7 +62,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 						setproviders.OpenProviderImportPicker(a.App)
 					},
 				})
-				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "models-export",
 					Icon:     icons.ArrowUpRight,
 					Title:    m.ProviderTransferExport(),
@@ -76,14 +77,14 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 		})
 	})
 
-	kit.PopoverHostKeyed(func() string {
+	overlay.PopoverHostKeyed(func() string {
 		_ = a.Signals.Watch(kit.DomainSettings)
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		if st.RowMenuModelID == "" || st.RowMenuProviderID == "" {
 			return ""
 		}
 		return st.RowMenuProviderID + "/" + st.RowMenuModelID
-	}, kit.PopoverHostOptions{}, func(string) {
+	}, overlay.PopoverHostOptions{}, func(string) {
 		providerID := st.RowMenuProviderID
 		modelID := st.RowMenuModelID
 		prov := setproviders.FindDisplayProvider(a.App, providerID)
@@ -111,17 +112,17 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 			a.Signals.Notify(kit.DomainOverlays)
 		}
 
-		kit.Popover(kit.PopoverSpec{
+		overlay.Popover(overlay.PopoverSpec{
 			Key:       "provider-model-row-menu",
 			Anchor:    *st.RowMenuHandleFor(providerID, modelID),
-			Placement: kit.PopoverBottom,
-			Align:     kit.PopoverAlignEnd,
-			Width:     kit.PopoverWidthCompact,
+			Placement: overlay.PlacementBottom,
+			Align:     overlay.AlignEnd,
+			Width:     overlay.PopoverWidthCompact,
 			Role:      ui.RoleMenu,
 			Label:     func() string { return mod.ModelID },
 			OnClose:   closeMenu,
 			Body: func(_ ui.Element) {
-				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      "pm-menu-default",
 					Icon:     icons.Check,
 					Title:    m.ProviderModelsMakeDefault(),
@@ -140,7 +141,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 				if isStarred {
 					starLbl, starIc = m.ModelMenuUnfavoriteTooltip(), icons.StarFilled
 				}
-				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:              "pm-menu-star",
 					Icon:             starIc,
 					Title:            starLbl,
@@ -154,7 +155,7 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 						a.Signals.Notify(kit.DomainSettings)
 					},
 				})
-				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:   "pm-menu-edit",
 					Icon:  icons.Pencil,
 					Title: m.ProviderModelsEdit(),
@@ -165,8 +166,8 @@ func (a *view) buildSettingsModelsPopovers(m locales.Messages) {
 						a.Signals.Notify(kit.DomainOverlays)
 					},
 				})
-				kit.PopoverMenuSeparator()
-				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+				overlay.MenuSeparator()
+				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:    "pm-menu-del",
 					Icon:   icons.Trash2,
 					Title:  m.ProviderModelsDelete(),

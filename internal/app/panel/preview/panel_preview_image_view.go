@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -246,7 +247,7 @@ func (a *view) buildImageControlBar(
 		s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
 		ctrlBtn := func(suffix string, ic *ui.SVG, labelFn func() string, onClick func()) {
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:        fmt.Sprintf("prev-img-%s-%d", suffix, tab.Id),
 				Icon:       ic,
 				Label:      labelFn,

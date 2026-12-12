@@ -22,6 +22,35 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
+func TestPRDiffKeepsBatchedDomainVersions(t *testing.T) {
+	a := &state.App{Prefs: state.DefaultPreferences()}
+	p := New(a, nil)
+	ds := &editor.DiffState{Old: editor.NewBuffer("旧行"), New: editor.NewBuffer("新行"), FitContent: true}
+	var c *ui.Context
+	tester := ui.NewTester(func() {
+		c = ui.Current()
+		theme.With(theme.Compute(false, theme.AccentBlue, 0.5), func() {
+			p.buildPRDiffFileBody(theme.Reader(), "pr-file", forge.DiffFile{Status: 'M'}, ds, true)
+		})
+	}, 900, 480)
+	t.Cleanup(tester.Close)
+	tester.Frame()
+	if !ds.Wrap {
+		t.Fatal("初次挂载应开启换行")
+	}
+	c.Post(func() {
+		p.diffWrap, p.diffSplit = false, true
+		p.bumpPage()
+		p.bumpPage()
+		a.Signals.Notify(kit.DomainSettings)
+	})
+	tester.Frame()
+	if ds.Wrap || ds.Layout != editor.DiffSplit {
+		t.Fatal("代码页与设置合批后未同步分栏和换行")
+	}
+	assertCleanPRSignals(t, tester)
+}
+
 func TestP8PRDiffUsesAcquireDiffStateZeroBlindCloneAndSyncsClones(t *testing.T) {
 	a := &state.App{DataDir: t.TempDir()}
 	var themeCalls atomic.Int32

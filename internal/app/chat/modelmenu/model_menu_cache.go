@@ -2,8 +2,6 @@
 package modelmenu
 
 import (
-	"strings"
-
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/ui/atoms/layout/viewport"
@@ -16,7 +14,7 @@ const (
 	modelMenuOverscan          float32 = 56
 )
 
-// ensureModelMenuCache 校验并在模型目录变化时重建派生元数据，同时回填 composerModel 的品牌与归一化索引字段。
+// ensureModelMenuCache 校验并在模型目录变化时重建派生元数据，由索引持有品牌与搜索词。
 // 除 modelsGen 外还核对切片首址、长度与首尾 id，确保单测直接改写 a.models 时也会自动失效重建。
 func (a *view) ensureModelMenuCache() *state.ModelMenuCache {
 	var ptr *state.ComposerModel
@@ -48,13 +46,15 @@ func (a *view) ensureModelMenuCache() *state.ModelMenuCache {
 	hasOther := false
 	indexMap := make(map[string]int, n)
 
-	for i := range a.Models {
-		m := &a.Models[i]
-		m.Brand = kit.BrandOfModel(m.ModelID, m.Name)
-		m.LowerName = strings.ToLower(strings.TrimSpace(m.Name))
-		m.NormName = normalizeModelSearch(m.Name)
-		m.NormModelID = normalizeModelSearch(m.ModelID)
-
+	c.Search = make([]state.ModelSearchEntry, n)
+	for i, m := range a.Models {
+		brand := kit.BrandOfModel(m.ModelID, m.Name)
+		c.Search[i] = state.ModelSearchEntry{
+			Brand:       brand,
+			LowerName:   kit.TrackModelName(seenName, clashes, m.Name, m.Provider),
+			NormName:    kit.NormalizeModelSearch(m.Name),
+			NormModelID: kit.NormalizeModelSearch(m.ModelID),
+		}
 		indexMap[m.Id] = i
 
 		if gi, ok := byProvider[m.Provider]; ok {
@@ -63,23 +63,17 @@ func (a *view) ensureModelMenuCache() *state.ModelMenuCache {
 			byProvider[m.Provider] = len(groups)
 			groups = append(groups, state.ModelGroup{
 				Provider:     m.Provider,
-				NormProvider: normalizeModelSearch(m.Provider),
+				NormProvider: kit.NormalizeModelSearch(m.Provider),
 				Models:       []int{i},
 			})
 		}
 
-		if owner, ok := seenName[m.LowerName]; !ok {
-			seenName[m.LowerName] = m.Provider
-		} else if owner != m.Provider {
-			clashes[m.LowerName] = true
-		}
-
-		if !seenHouse[m.Brand] {
-			seenHouse[m.Brand] = true
-			if m.Brand == kit.BrandOther {
+		if !seenHouse[brand] {
+			seenHouse[brand] = true
+			if brand == kit.BrandOther {
 				hasOther = true
 			} else {
-				houses = append(houses, m.Brand)
+				houses = append(houses, brand)
 			}
 		}
 	}
@@ -93,7 +87,7 @@ func (a *view) ensureModelMenuCache() *state.ModelMenuCache {
 		for _, g := range groups {
 			var matched []int
 			for _, idx := range g.Models {
-				if a.Models[idx].Brand == h {
+				if c.Search[idx].Brand == h {
 					matched = append(matched, idx)
 				}
 			}
@@ -128,33 +122,6 @@ func favouriteIndicesFromMap(indexMap map[string]int, starred []string) []int {
 		}
 	}
 	return rows
-}
-
-func modelBrandOf(m state.ComposerModel) kit.ModelBrand {
-	if m.Brand != "" {
-		return m.Brand
-	}
-	return kit.BrandOfModel(m.ModelID, m.Name)
-}
-
-func modelLowerName(m state.ComposerModel) string {
-	if m.LowerName != "" {
-		return m.LowerName
-	}
-	return strings.ToLower(strings.TrimSpace(m.Name))
-}
-
-func normalizeModelSearch(str string) string {
-	str = strings.ToLower(strings.TrimSpace(str))
-	var b strings.Builder
-	b.Grow(len(str))
-	for _, r := range str {
-		if r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '_' || r == '-' {
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }
 
 func clampModelMenuActive(active, count int) int {

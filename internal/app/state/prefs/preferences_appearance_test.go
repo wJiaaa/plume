@@ -100,3 +100,29 @@ func TestPreferencesCustomBaseColorsUseSetStyleColors(t *testing.T) {
 		t.Fatalf("CustomBaseColors 颜色解析或 IsSet 标记异常：%+v", base)
 	}
 }
+
+func TestPreferencesColorNormalizationMatchesHistoricalInputs(t *testing.T) {
+	for _, tc := range []struct{ raw, want string }{
+		{" #aBc ", "#AABBCC"}, {"fFaA09", "#FFAA09"}, {"#12", ""}, {"#ggg", ""}, {"", ""},
+	} {
+		t.Run(tc.raw, func(t *testing.T) {
+			p := Preferences{LightAccentColor: tc.raw, DarkAccentColor: tc.raw, LightBackground: tc.raw, DarkBackground: tc.raw,
+				LightForeground: tc.raw, DarkForeground: tc.raw, InlineCodeLightBg: tc.raw, InlineCodeLightFg: tc.raw,
+				InlineCodeDarkBg: tc.raw, InlineCodeDarkFg: tc.raw}
+			defaults := Preferences{}
+			got := []string{p.AccentHexFor(false), p.AccentHexFor(true), p.LightBgHex(), p.LightFgHex(), p.DarkBgHex(), p.DarkFgHex(),
+				p.ResolvedInlineCodeLightBg(), p.ResolvedInlineCodeLightFg(), p.ResolvedInlineCodeDarkBg(), p.ResolvedInlineCodeDarkFg()}
+			fallback := []string{defaults.AccentHexFor(false), defaults.AccentHexFor(true), defaults.LightBgHex(), defaults.LightFgHex(), defaults.DarkBgHex(), defaults.DarkFgHex(),
+				defaults.ResolvedInlineCodeLightBg(), defaults.ResolvedInlineCodeLightFg(), defaults.ResolvedInlineCodeDarkBg(), defaults.ResolvedInlineCodeDarkFg()}
+			for i, value := range got {
+				want := tc.want
+				if want == "" {
+					want = fallback[i]
+				}
+				if value != want {
+					t.Errorf("字段 %d got=%q want=%q", i, value, want)
+				}
+			}
+		})
+	}
+}

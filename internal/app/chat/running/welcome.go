@@ -19,6 +19,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -219,7 +220,7 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 		return draft.WelcomeLastH
 	})
 
-	anim.NativeScroll(paneScopedKey(cp, screenKey), welcomeScroll, anim.NativeScrollOptions{
+	layout.NativeScroll(paneScopedKey(cp, screenKey), welcomeScroll, layout.NativeScrollOptions{
 		TopInset:        6,
 		BottomInset:     6,
 		OnScrollElement: func(sc ui.Element) { scSize = sc.Size() },

@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/edgefade"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -257,18 +258,20 @@ func (a *view) buildPanelTabChip(
 	attachMiddleClose(chip)
 
 	chip.Children(func() {
-		sel := ui.ButtonBase().Key(fmt.Sprintf("panel-tab-sel-%d", tabID)).
-			Role(ui.RoleTab).AccessSelected(isCurrent).Label(labelFn).Style(
-			s.Height(s.Fill), s.Padding(0, 4, 0, 8), s.Align(s.Center), s.Cursor(s.CursorPointer),
-			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				fg := cur.Icon
-				if isCurrent() {
-					fg = cur.Ink
-				}
-				return s.Of(s.TextColor(fg), s.GroupHover(s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))
-			}),
-		)
-		theme.AttachTooltip(sel, tooltipFn, theme.TooltipBottom)
+		sel := primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key: fmt.Sprintf("panel-tab-sel-%d", tabID), Role: ui.RoleTab, Label: labelFn,
+			Tooltip: tooltipFn, TooltipPlacement: theme.TooltipBottom, Tone: primitive.ToneBare,
+			OnClick: func() { a.selectPanelTab(tabID) }, ExtraStyle: []s.Attr{
+				s.Height(s.Fill), s.Padding(0, 4, 0, 8), s.Align(s.Center), s.Cursor(s.CursorPointer),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					fg := cur.Icon
+					if isCurrent() {
+						fg = cur.Ink
+					}
+					return s.Of(s.TextColor(fg), s.GroupHover(s.TextColor(cur.Ink)), theme.HoverAttr(cur.Animating))
+				}),
+			},
+		}).AccessSelected(isCurrent)
 		sel.Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 				a.buildPanelTabIconWithBadge(tab, s.Color{}, unreadFn, chipHoverSig)
@@ -284,7 +287,6 @@ func (a *view) buildPanelTabChip(
 				)
 			})
 		})
-		sel.OnClick(func() { a.selectPanelTab(tabID) })
 		attachMiddleClose(sel)
 		if tab.Kind == state.PanelTerminal {
 			termTab := tab
@@ -297,34 +299,37 @@ func (a *view) buildPanelTabChip(
 
 		closeLabelFn := func() string { return locales.PanelCloseTabLabel(labelFn()) }
 		closeHoverSig := ui.NewSignal(false)
-		closeBtn := ui.ButtonBase().Key(fmt.Sprintf("panel-tab-close-%d", tabID)).Label(closeLabelFn).Style(
-			s.Width(16), s.Height(16), s.NoShrink(true),
-			s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
-			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				ch := closeHoverSig.Get()
-				bgCol := s.Transparent
-				if ch {
-					bgCol = cur.Elevated
-				}
-				fg := cur.Icon
-				if isCurrent() {
-					fg = cur.Ink
-				}
-				opacity := float32(0)
-				switch {
-				case ch:
-					opacity = 1
-				case isCurrent() || chipHoverSig.Get():
-					opacity = 0.60
-				}
-				return s.Of(s.Radius(cur.RSM), s.Background(bgCol), s.TextColor(fg), s.Opacity(opacity), theme.HoverAttr(cur.Animating))
-			}),
-		)
-		theme.AttachTooltipWithHover(closeBtn, closeLabelFn, theme.TooltipBottom, closeHoverSig.Set)
+		closeBtn := primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key: fmt.Sprintf("panel-tab-close-%d", tabID), Label: closeLabelFn, Tooltip: closeLabelFn,
+			TooltipPlacement: theme.TooltipBottom, Tone: primitive.ToneBare,
+			OnHover: closeHoverSig.Set, OnClick: func() { a.closePanelTab(tabID) },
+			ExtraStyle: []s.Attr{
+				s.Width(16), s.Height(16), s.NoShrink(true),
+				s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+					ch := closeHoverSig.Get()
+					bgCol := s.Transparent
+					if ch {
+						bgCol = cur.Elevated
+					}
+					fg := cur.Icon
+					if isCurrent() {
+						fg = cur.Ink
+					}
+					opacity := float32(0)
+					switch {
+					case ch:
+						opacity = 1
+					case isCurrent() || chipHoverSig.Get():
+						opacity = 0.60
+					}
+					return s.Of(s.Radius(cur.RSM), s.Background(bgCol), s.TextColor(fg), s.Opacity(opacity), theme.HoverAttr(cur.Animating))
+				}),
+			},
+		})
 		closeBtn.Children(func() {
 			kit.AnimatedIcon(fmt.Sprintf("panel-tab-close-ico-%d", tabID), icons.Close, 11, s.Color{}, closeHoverSig)
 		})
-		closeBtn.OnClick(func() { a.closePanelTab(tabID) })
 		attachMiddleClose(closeBtn)
 	})
 }

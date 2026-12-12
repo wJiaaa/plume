@@ -1,4 +1,4 @@
-// session.go 定义会话视图 SessionView、聊天消息 ChatMessage、草稿、重试与转录项视图模型。
+// session.go 定义会话视图与转录项，按目标会话解析模型、引擎和思考档位。
 package state
 
 import (
@@ -7,12 +7,13 @@ import (
 	"github.com/egoist/mygo/ui"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/enginecaps"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
-	"slices"
+	"strings"
 	"time"
 )
 
@@ -109,7 +110,7 @@ type ChatMessage struct {
 	FileChanges *llm.FileChangeRef
 	// done 为假时回复还在流，用 markdown.Stream 画；Stream 承载单条消息的高频流式信号。
 	Done   bool
-	Stream *kit.StreamSignals
+	Stream *StreamSignals
 	// pace 是这条回复每个字的放出时间线（对齐旧 Plume stream-pace.ts），换会话、重挂后接着原时间线演。
 	Pace *anim.StreamPace
 	// streamed 标记回复经历过流式输出；replyRevealedOnce 在末尾完全淡入后置真，
@@ -194,208 +195,161 @@ type RetryEntry struct {
 	Expanded bool
 }
 
-// SessionDraft 保存某个会话输入框里未发出的草稿状态，切换会话不丢。
-type SessionDraft struct {
-	Text        string
-	Attachments []PendingAttachment
-	Quotes      []DraftQuote
+// ProjectModelOverride 是模型菜单所需的最小项目级模型配置投影，避免反向依赖 workspace/project。
+type ProjectModelOverride struct {
+	DefaultModel      string
+	Thinking          string
+	FavoriteModels    []string
+	HasFavoriteModels bool
 }
 
-func (draft SessionDraft) clone() SessionDraft {
-	draft.Attachments = slices.Clone(draft.Attachments)
-	draft.Quotes = slices.Clone(draft.Quotes)
-	return draft
+// ExplicitSessionModelIDFor 返回会话自身、子会话父链、空白页草稿或项目配置显式指定的模型 ID；未显式指定返回空串。
+func (a *App) ExplicitSessionModelIDFor(sessionID string) string {
+	return a.explicitSessionModelIDDepth(sessionID, 0)
 }
 
-// SelectDraftProject 切换新对话项目；留在空白页时先按旧项目保存，再按新项目恢复。
-func (a *App) SelectDraftProject(projectID string) {
-	if a.Prefs.SelectedProjectID == projectID {
-		return
-	}
-	if a.CurrentID != "" {
-		a.Prefs.SelectedProjectID = projectID
-		return
-	}
-	active := a.ActivePane()
-	a.SavePaneDraft(active)
-	a.Prefs.SelectedProjectID = projectID
-	active.BumpSessionEpoch()
-	a.RestorePaneDraft(active)
-	a.Signals.Notify(kit.DomainComposer, kit.DomainSidebar, kit.DomainChat)
-}
-
-// DraftTarget 固定草稿所属的会话或项目空白页，异步回调不再依赖当前选择。
-type DraftTarget struct {
-	SessionID string
-	projectID string
-}
-
-// DraftTarget 将空会话 ID 绑定到当前项目，非空 ID 与项目无关。
-func (a *App) DraftTarget(sessionID string) DraftTarget {
-	if sessionID == "" {
-		return DraftTarget{projectID: a.Prefs.SelectedProjectID}
-	}
-	return DraftTarget{SessionID: sessionID}
-}
-
-// SaveSessionDraft 保存指定会话或当前项目空白页的快照。
-func (a *App) SaveSessionDraft(sessionID string, draft SessionDraft) {
-	a.SaveDraft(a.DraftTarget(sessionID), draft)
-}
-
-// SaveDraft 保存已定位目标的独立快照，空草稿释放对应的存储槽。
-func (a *App) SaveDraft(target DraftTarget, draft SessionDraft) {
-	if draft.Text == "" && len(draft.Attachments) == 0 && len(draft.Quotes) == 0 {
-		delete(a.drafts, target)
-		return
-	}
-	if a.drafts == nil {
-		a.drafts = make(map[DraftTarget]SessionDraft)
-	}
-	a.drafts[target] = draft.clone()
-}
-
-// SavedSessionDraft 返回上次保存的草稿，供窗格重新绑定时恢复。
-func (a *App) SavedSessionDraft(sessionID string) SessionDraft {
-	return a.SavedDraft(a.DraftTarget(sessionID))
-}
-
-// SavedDraft 返回已定位目标的独立快照。
-func (a *App) SavedDraft(target DraftTarget) SessionDraft {
-	return a.drafts[target].clone()
-}
-
-// SavedDraftCount 返回已保存的草稿数，供侧栏缓存使用。
-func (a *App) SavedDraftCount() int {
-	return len(a.drafts)
-}
-
-// SavePaneDraft 在窗格重新绑定前保存正在编辑的内容。
-func (a *App) SavePaneDraft(target *ChatPane) {
-	composer := target.EnsureComposer()
-	a.SaveSessionDraft(target.SessionID, SessionDraft{Text: composer.Input, Attachments: composer.Attachments, Quotes: composer.Quotes})
-}
-
-// RestorePaneDraft 恢复窗格绑定的会话，丢弃上一会话尚未消费的编辑器指令。
-func (a *App) RestorePaneDraft(target *ChatPane) {
-	draft := a.SavedSessionDraft(target.SessionID)
-	composer := target.EnsureComposer()
-	composer.InputHistoryCursor = -1
-	composer.InputHistoryBackup = ""
-	composer.QuotePreviewID = ""
-	composer.AttachmentChips.Reset()
-	composer.QuoteChips.Reset()
-	composer.PendingDraft = ""
-	composer.PendingDraftSet = false
-	composer.PendingDraftFromPopout = false
-	composer.PendingDraftFromMain = false
-	composer.PendingFocusEnd = false
-	composer.Input = draft.Text
-	composer.Attachments = draft.Attachments
-	composer.Quotes = draft.Quotes
-}
-
-// MainDraftPane 定位主窗口内的编辑窗格；空白页仅匹配当前空白窗格。
-func (a *App) MainDraftPane(sessionID string) *ChatPane {
-	if active := a.ActivePane(); active.SessionID == sessionID {
-		return active
-	}
-	if sessionID == "" {
-		return nil
-	}
-	if target := a.Composer.Panes.PaneForSession(sessionID); target != nil {
-		return target
-	}
-	for _, child := range a.Composer.VisibleChildPanes {
-		if child != nil && child.SessionID == sessionID {
-			return child
+func (a *App) explicitSessionModelIDDepth(sessionID string, depth int) string {
+	if sessionID != "" {
+		if s, ok := a.FindSession(sessionID); ok {
+			if s.Model != "" {
+				return s.Model
+			}
+			if pid := s.ParentID(); pid != "" && pid != sessionID && depth < 4 {
+				if pm := a.explicitSessionModelIDDepth(pid, depth+1); pm != "" {
+					return pm
+				}
+			}
 		}
+	} else if a.Composer.DraftModelID != "" {
+		return a.Composer.DraftModelID
 	}
-	return nil
-}
-
-// DraftPane 让读取与追加使用同一编辑源，主窗不可见时才取独立窗。
-func (a *App) DraftPane(target DraftTarget) *ChatPane {
-	if target != a.DraftTarget(target.SessionID) {
-		return nil
-	}
-	if main := a.MainDraftPane(target.SessionID); main != nil {
-		return main
-	}
-	if window := a.Panels.SessionWindows[target.SessionID]; window != nil && !window.Closing {
-		return window.EnsurePane()
-	}
-	return nil
-}
-
-// SnapshotSessionDraft 优先读取正在编辑的窗格，否则读取已保存的快照。
-func (a *App) SnapshotSessionDraft(sessionID string) SessionDraft {
-	target := a.DraftTarget(sessionID)
-	editor := a.DraftPane(target)
-	if editor == nil {
-		return a.SavedDraft(target)
-	}
-	composer := editor.EnsureComposer()
-	return SessionDraft{Text: composer.Input, Attachments: composer.Attachments, Quotes: composer.Quotes}.clone()
-}
-
-// UpdateSessionDraft 提交定向写入，同步快照、主窗和独立窗后再通知，不切换焦点。
-func (a *App) UpdateSessionDraft(sessionID string, draft SessionDraft) {
-	a.SaveSessionDraft(sessionID, draft)
-	if target := a.MainDraftPane(sessionID); target != nil {
-		composer := target.EnsureComposer()
-		composer.Input = draft.Text
-		composer.PendingDraft = draft.Text
-		composer.PendingDraftSet = true
-		composer.PendingDraftFromPopout = false
-		composer.PendingFocusEnd = true
-		composer.Attachments = slices.Clone(draft.Attachments)
-		composer.Quotes = slices.Clone(draft.Quotes)
-	}
-	a.Panels.SessionWindows[sessionID].SyncDraft(draft)
-	a.Signals.Notify(kit.DomainComposer, kit.DomainSidebar)
-}
-
-// VisitDraftMediaPaths 在主线程收集所有草稿持有的媒体，避免后台回收仍在编辑的原图。
-func (a *App) VisitDraftMediaPaths(visit func(string)) {
-	collect := func(attachments []PendingAttachment) {
-		for _, attachment := range attachments {
-			if attachment.MediaPath != "" {
-				visit(attachment.MediaPath)
+	if a.ProjectModelOverrideFor != nil {
+		if cwd := a.SessionCWD(sessionID); cwd != "" {
+			if pm := strings.TrimSpace(a.ProjectModelOverrideFor(cwd).DefaultModel); pm != "" {
+				return pm
 			}
 		}
 	}
-	for _, draft := range a.drafts {
-		collect(draft.Attachments)
-	}
-	for _, target := range a.VisiblePanes() {
-		collect(target.EnsureComposer().Attachments)
-	}
-	for _, child := range a.Composer.VisibleChildPanes {
-		if child != nil {
-			collect(child.EnsureComposer().Attachments)
-		}
-	}
-	for _, window := range a.Panels.SessionWindows {
-		if window != nil && !window.Closing && window.Pane != nil {
-			collect(window.Pane.EnsureComposer().Attachments)
-		}
-	}
+	return ""
 }
 
-// DraftQuotesEqual 按顺序比较两份草稿引用切片的语义内容（Id、Text、From）是否完全一致。
-// 仅比较草稿持久化与跨窗同步关心的业务字段，刻意忽略运行期 UI 句柄 Handle 与待插入标记 PendingInsert；
-// nil 切片与长度为 0 的空切片均表示无引用，视为相等。
-func DraftQuotesEqual(a, b []DraftQuote) bool {
-	if len(a) != len(b) {
-		return false
+func (a *App) sessionModelIDFor(sessionID string) string {
+	if id := a.ExplicitSessionModelIDFor(sessionID); id != "" {
+		return id
 	}
-	for i := range a {
-		if a[i].Id != b[i].Id || a[i].Text != b[i].Text || a[i].From != b[i].From {
-			return false
+	return a.Prefs.Model
+}
+
+// defaultModelIndexForSession 按「会话独立记忆 -> 项目默认 -> 全局偏好 -> 网关默认 -> 首项」确定性解析模型下标，绝不读取全局 a.ModelIdx。
+func (a *App) defaultModelIndexForSession(sessionID string) int {
+	if len(a.Models) == 0 {
+		return -1
+	}
+	if idx := a.ModelIndexByID(a.sessionModelIDFor(sessionID)); idx >= 0 {
+		return idx
+	}
+	if idx := a.ModelIndexByID(a.Prefs.Model); idx >= 0 {
+		return idx
+	}
+	if idx := a.ModelIndexByID("magpie/" + a.Gateway.DefaultModel); idx >= 0 {
+		return idx
+	}
+	return 0
+}
+
+// ModelIndexForSession 解析目标会话应使用的模型下标：
+// 显式指定了会话/草稿/项目模型时严格命中；非激活会话走确定性默认链防止跨屏串台；未显式指定模型的激活会话尊重当前 a.ModelIdx。
+func (a *App) ModelIndexForSession(sessionID string) int {
+	if len(a.Models) == 0 {
+		return -1
+	}
+	if idx := a.ModelIndexByID(a.ExplicitSessionModelIDFor(sessionID)); idx >= 0 {
+		return idx
+	}
+	if sessionID == a.ActiveSessionID() && a.ModelIdx >= 0 && a.ModelIdx < len(a.Models) {
+		return a.ModelIdx
+	}
+	return a.defaultModelIndexForSession(sessionID)
+}
+
+// ThinkingEffortForSession 按目标会话、父级、项目与偏好解析思考档位。
+func (a *App) ThinkingEffortForSession(sessionID string) llm.ThinkingEffort {
+	return a.thinkingEffortForSessionDepth(sessionID, 0)
+}
+
+func (a *App) thinkingEffortForSessionDepth(sessionID string, depth int) llm.ThinkingEffort {
+	if sessionID != "" {
+		if s, ok := a.FindSession(sessionID); ok {
+			if s.ThinkingEffort != "" {
+				return parseThinkingEffort(s.ThinkingEffort, a.Prefs.ResolvedThinkingEffort())
+			}
+			if pid := s.ParentID(); pid != "" && pid != sessionID && depth < 4 {
+				return a.thinkingEffortForSessionDepth(pid, depth+1)
+			}
+		}
+	} else if a.Composer.DraftThinkingEffort != "" {
+		return parseThinkingEffort(a.Composer.DraftThinkingEffort, a.Prefs.ResolvedThinkingEffort())
+	}
+	if a.ProjectModelOverrideFor != nil {
+		if cwd := a.SessionCWD(sessionID); cwd != "" {
+			if pt := strings.TrimSpace(a.ProjectModelOverrideFor(cwd).Thinking); pt != "" {
+				return parseThinkingEffort(pt, a.Prefs.ResolvedThinkingEffort())
+			}
 		}
 	}
-	return true
+	return a.Prefs.ResolvedThinkingEffort()
+}
+
+func parseThinkingEffort(raw string, fallback llm.ThinkingEffort) llm.ThinkingEffort {
+	if normalized := llm.NormalizeThinkingEffort(llm.ThinkingEffort(raw)); normalized != "" {
+		return normalized
+	}
+	return fallback
+}
+
+// SyncSessionModelAndEffortOnSwitch 在切换会话或刷新网关后同步激活会话的模型下标与思考滑杆，不污染全局默认偏好。
+func (a *App) SyncSessionModelAndEffortOnSwitch() {
+	if idx := a.defaultModelIndexForSession(a.CurrentID); idx >= 0 {
+		a.ModelIdx = idx
+	}
+	curEffort := a.ThinkingEffortForSession(a.CurrentID)
+	options := kit.ThinkingOptions
+	if len(a.Models) > 0 {
+		m := a.CurrentComposerModel(a.ModelIdx)
+		options = kit.ThinkingOptionsForModel(m.SupportsThinking, m.ThinkingOptions)
+	}
+	a.Overlays.Popovers.ThinkingSliderVal = float64(kit.ThinkingOptionIndex(curEffort, options))
+	a.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+}
+
+// ResolveSessionModel 解析可执行模型，已绑定的外部引擎不得静默回退到其他供应商。
+func (a *App) ResolveSessionModel(id string) (ComposerModel, error) {
+	idx := a.ModelIndexForSession(id)
+	if id != "" {
+		if summary, ok := a.FindSession(id); ok {
+			return enginecaps.ResolveBoundModel(a.Models, idx, summary.HarnessID, summary.Model, summary.Owner)
+		}
+	}
+	if idx < 0 {
+		return ComposerModel{}, nil
+	}
+	return a.Models[idx], nil
+}
+
+// ModelForSession 供队列、续跑与重试在消费输入前检查目标模型。
+func (a *App) ModelForSession(id string) (ComposerModel, bool) {
+	model, err := a.ResolveSessionModel(id)
+	return model, err == nil && model.Id != ""
+}
+
+// CanSubmitToSession 在输入框清空草稿前核对目标，用户主动发送时提示失效的引擎绑定。
+func (a *App) CanSubmitToSession(id string) bool {
+	model, err := a.ResolveSessionModel(id)
+	if err != nil {
+		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		return false
+	}
+	return model.Id != ""
 }
 
 // pendingModelResend 保存连接中/重试期间确认切换模型后的原位截断重发载荷，避免误入队列或丢失图片附件。

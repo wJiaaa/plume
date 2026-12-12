@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"plume/internal/core/llm"
-	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestLoadPreferencesUpgradesAllFiveLegacyGroupsAndRewritesCleanJSON(t *testing.T) {
@@ -103,7 +103,7 @@ func TestUpgradeRawPreferencesAccentIndexAndDisabledRetryAndPreservesExplicitNew
 	if err != nil || !upgraded {
 		t.Fatalf("期望触发升级: upgraded=%v err=%v", upgraded, err)
 	}
-	emeraldHex := form.ColorToHex(AccentPresets[2].Color)
+	emeraldHex := theme.ColorToHex(AccentPresets[2].Color)
 	if p.AccentHexFor(false) != "#123456" || p.AccentHexFor(true) != emeraldHex {
 		t.Fatalf("accent 升级应保留显式 light 并补齐 dark: light=%q dark=%q wantDark=%q",
 			p.AccentHexFor(false), p.AccentHexFor(true), emeraldHex)
@@ -126,8 +126,8 @@ func TestUpgradeRawPreferencesAccentIndexAndDisabledRetryAndPreservesExplicitNew
 }
 
 func TestLoadPreferencesUpgradesAccentFallbacks(t *testing.T) {
-	emeraldHex := form.ColorToHex(AccentPresets[2].Color)
-	defaultHex := form.ColorToHex(AccentPresets[0].Color)
+	emeraldHex := theme.ColorToHex(AccentPresets[2].Color)
+	defaultHex := theme.ColorToHex(AccentPresets[0].Color)
 	cases := []struct {
 		name        string
 		raw         string
@@ -172,8 +172,8 @@ func TestLoadPreferencesUpgradesAccentFallbacks(t *testing.T) {
 				t.Fatalf("升级后强调色回退错误: light=%q dark=%q want=%q/%q",
 					got.AccentHexFor(false), got.AccentHexFor(true), tc.light, tc.dark)
 			}
-			if form.ColorToHex(got.ResolvedAccentColorFor(false)) != tc.light ||
-				form.ColorToHex(got.ResolvedAccentColorFor(true)) != tc.dark {
+			if theme.ColorToHex(got.ResolvedAccentColorFor(false)) != tc.light ||
+				theme.ColorToHex(got.ResolvedAccentColorFor(true)) != tc.dark {
 				t.Fatalf("实际主题强调色与迁移预期不符: want=%q/%q", tc.light, tc.dark)
 			}
 			reloaded, err := LoadPreferences(dir)

@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -118,8 +119,8 @@ func overflowMeterAlertColor(items []state.RailMeterItem, p theme.Palette) (s.Co
 func (a *view) buildRailMeterOverflowPopover(
 	r ui.Reader[theme.Palette],
 	items []state.RailMeterItem,
-	placement kit.PopoverPlacement,
-	align kit.PopoverAlign,
+	placement overlay.PopoverPlacement,
+	align overlay.PopoverAlign,
 ) {
 	rm := a.meter
 	start := rm.VisibleCount
@@ -142,14 +143,14 @@ func (a *view) buildRailMeterOverflowPopover(
 		a.signals.Notify(kit.DomainOverlays)
 	}
 
-	kit.Popover(kit.PopoverSpec{
+	overlay.Popover(overlay.PopoverSpec{
 		Key:       "rail-meter-popover-overflow",
 		Anchor:    handle,
 		Placement: placement,
 		Align:     align,
 		Width:     288,
 		MaxHeight: 420,
-		Surface:   kit.PopoverSurfacePanel,
+		Surface:   overlay.SurfacePanel,
 		NoScroll:  true,
 		Role:      ui.RoleDialog,
 		Label:     locales.RailMeterMoreStatus,
@@ -225,7 +226,7 @@ func (a *view) buildOverflowMeterRow(r ui.Reader[theme.Palette], item state.Rail
 
 	ui.Row().Key(key).Style(
 		s.Width(s.Fill), s.Padding(6, 6, 6, 8), s.Align(s.Center), s.Gap(6),
-		s.Radius(kit.PopoverRowRadius()),
+		s.Radius(overlay.PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			return s.Of(
 				s.Background(s.Transparent),

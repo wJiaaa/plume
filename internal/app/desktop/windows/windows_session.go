@@ -190,6 +190,7 @@ func (a *view) openSessionWindow(sessionID string) {
 
 func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 	a.BindWindowPopout(sw)
+	a.BindOverlaysDomainBridge()
 	c := ui.Current()
 	anim.BindWindowScrollClaim(c)
 	anim.BindWindowLightboxOwnership(c)

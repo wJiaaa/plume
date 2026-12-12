@@ -43,6 +43,7 @@ type App struct {
 	OpenExternalURL                                       func(string) error
 	NewProviderModel                                      func(ComposerModel) agent.Model
 	Models                                                []ComposerModel
+	ProjectModelOverrideFor                               func(cwd string) ProjectModelOverride
 	ModelIdx                                              int
 
 	// 会话列表、视图缓存与导航历史
@@ -201,9 +202,9 @@ type CodeAppearanceSnap = prefs.CodeAppearanceSnap
 func (a *App) WatchSettingsDomainBridge() {
 	_ = a.SettingsSignals()
 	firstSync := true
-	ui.Watch(func() uint64 {
-		return a.Signals.Watch(kit.DomainSettings) ^ (a.Signals.Watch(kit.DomainOverlays) << 1)
-	}, func(_, _ uint64) {
+	ui.Watch(func() [2]uint64 {
+		return [2]uint64{a.Signals.Watch(kit.DomainSettings), a.Signals.Watch(kit.DomainOverlays)}
+	}, func(_, _ [2]uint64) {
 		if firstSync {
 			firstSync = false
 			return

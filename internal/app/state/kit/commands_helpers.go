@@ -1,4 +1,4 @@
-// commands_helpers.go 提供跨对话输入框、设置命令页与独立会话窗口复用的无状态斜杠命令展示与参数提示辅助。
+// commands_helpers.go 提供跨对话输入框、设置命令页与独立会话窗口复用的无状态斜杠命令展示、参数提示及流式 JSON 提取。
 package kit
 
 import (
@@ -301,6 +301,41 @@ func MatchComposerCommandTokens(
 // ContextSegmentColor 返回上下文用量多色分段条、图例与缓存复用条共享的主题语义色（委托给 theme 唯一事实源）。
 func ContextSegmentColor(key string, p theme.Palette) s.Color {
 	return theme.ContextSegmentColor(key, p)
+}
+
+// ExtractStreamedJSONString 在不完整流式 JSON 中轻量提取指定 key 的已闭合字符串值，正确解码 \uXXXX（含代理对）并安全裁掉尾部残缺转义。
+func ExtractStreamedJSONString(partial, key string) string {
+	return extractJSONStringField(partial, key, true)
+}
+
+// ExtractPartialJSONString 在不完整流式 JSON 中提取指定 key 的已写出字符串前缀（未闭合时同样解码 \uXXXX 并安全截断残缺转义）。
+func ExtractPartialJSONString(partial, key string) string {
+	return extractJSONStringField(partial, key, false)
+}
+
+func precededByOddBackslashes(s string, pos int) bool {
+	n := 0
+	for i := pos - 1; i >= 0 && s[i] == '\\'; i-- {
+		n++
+	}
+	return n%2 == 1
+}
+
+func trimTrailingIncompleteJSONEscape(s string) string {
+	if idx := strings.LastIndex(s, `\u`); idx >= 0 && len(s)-idx < 6 && !precededByOddBackslashes(s, idx) {
+		if _, err := strconv.ParseUint(s[idx+2:], 16, 16); err == nil || idx+2 == len(s) {
+			s = s[:idx]
+		}
+	}
+	if len(s) > 0 && s[len(s)-1] == '\\' && !precededByOddBackslashes(s, len(s)-1) {
+		s = s[:len(s)-1]
+	}
+	if len(s) >= 6 && s[len(s)-6] == '\\' && s[len(s)-5] == 'u' && !precededByOddBackslashes(s, len(s)-6) {
+		if v, err := strconv.ParseUint(s[len(s)-4:], 16, 16); err == nil && v >= 0xD800 && v <= 0xDBFF {
+			s = s[:len(s)-6]
+		}
+	}
+	return s
 }
 
 func extractJSONStringField(raw, key string, requireClosed bool) string {

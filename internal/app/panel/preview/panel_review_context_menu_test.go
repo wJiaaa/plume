@@ -7,13 +7,60 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
+
+func TestReviewDiffUpdatesForBatchWidthAndTheme(t *testing.T) {
+	v := &view{App: &state.App{}, host: &Host{PlumeEditorTheme: func(_ theme.Palette, bg s.Color) *editor.Theme {
+		return &editor.Theme{Background: bg}
+	}}}
+	v.Prefs.DiffSplit = true
+	st := &statewf.ReviewPanelState{DiffStates: map[string]*editor.DiffState{}}
+	before, after := "旧行", "新行"
+	file := filechanges.ChangedFile{Path: "sample.txt", Before: &before, After: &after}
+	wide := ui.NewSignal(true)
+	pal := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
+	var c *ui.Context
+	tester := ui.NewTester(func() {
+		c = ui.Current()
+		theme.Bind(pal)
+		v.buildReviewDiffBody(1, st, file, "review-row", ui.NewMemo(wide.Get))
+	}, 900, 480)
+	t.Cleanup(tester.Close)
+	tester.Frame()
+	ds := st.DiffStates[file.Path]
+	if ds.Layout != editor.DiffSplit || ds.Wrap {
+		t.Fatal("初次挂载应分栏且不换行")
+	}
+	c.Post(func() {
+		wrap := true
+		v.Prefs.DiffWrap = &wrap
+		v.Signals.Notify(kit.DomainPanel, kit.DomainPanel, kit.DomainSettings)
+	})
+	tester.Frame()
+	if !ds.Wrap {
+		t.Error("面板与设置合批后换行未生效")
+	}
+	wide.Set(false)
+	tester.Frame()
+	if ds.Layout != editor.DiffUnified {
+		t.Error("变窄后应切为统一视图")
+	}
+	dark := theme.Compute(true, theme.AccentBlue, 0.5)
+	pal.Set(dark)
+	tester.Frame()
+	if ds.Theme.Background != dark.Shell {
+		t.Error("仅切换主题后编辑器仍为旧色")
+	}
+	assertPreviewSignalHygiene(t, tester)
+}
 
 func TestReviewPaneFileItemRightClickOpensContextMenu(t *testing.T) {
 	dir := t.TempDir()

@@ -8,6 +8,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -52,14 +53,14 @@ func (a *view) dispatchPanelWindowShortcuts(pw *state.PanelPopoutWindow) {
 
 // popoutHeaderButton 渲染独立弹出窗顶栏单态纯图标按钮（文案、Tooltip 与色板全响应式零重建）。
 func (a *view) popoutHeaderButton(key string, tipFn func() string, icon *ui.SVG, palReader ui.Reader[theme.Palette], onClick func()) {
-	kit.IconButton(kit.IconButtonSpec{
+	action.IconButton(action.IconSpec{
 		Key:      key,
 		Icon:     icon,
 		Label:    tipFn,
 		Tooltip:  tipFn,
 		Size:     26,
 		IconSize: 13.5,
-		Tone:     kit.IconToneActiveAccent,
+		Tone:     action.IconToneActiveAccent,
 		OnClick:  onClick,
 	})
 }

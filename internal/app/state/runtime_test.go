@@ -3,12 +3,48 @@ package state
 import (
 	"context"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 )
+
+func TestRuntimeCloseReleasesSubscriptionsExactlyOnce(t *testing.T) {
+	rt := NewRuntime(RuntimeOptions{DataDir: t.TempDir()})
+	unregister := rt.OnClose(func() { t.Error("已注销的解绑动作仍执行") })
+	callback := rt.closeCallbacks[0]
+	unregister()
+	unregister()
+	if callback.fn != nil || len(rt.closeCallbacks) != 0 {
+		t.Fatal("注销后应移除关闭回调并释放捕获")
+	}
+	var calls atomic.Int32
+	var registrations sync.WaitGroup
+	start := make(chan struct{})
+	for range 32 {
+		registrations.Go(func() {
+			<-start
+			rt.OnClose(func() { calls.Add(1) })
+		})
+	}
+	close(start)
+	rt.Close(time.Second, nil, nil)
+	registrations.Wait()
+	rt.Close(time.Second, nil, nil)
+	rt.OnClose(func() {
+		calls.Add(1)
+		rt.OnClose(func() { calls.Add(1) })
+	})
+	if got := calls.Load(); got != 34 {
+		t.Fatalf("关闭及并发注册的解绑动作应各执行一次，实际=%d", got)
+	}
+	if len(rt.closeCallbacks) != 0 {
+		t.Error("关闭后 Runtime 仍持有订阅清理闭包")
+	}
+}
 
 func TestNewRuntimeInitializesAllServicesEagerly(t *testing.T) {
 	rt := NewRuntime(RuntimeOptions{

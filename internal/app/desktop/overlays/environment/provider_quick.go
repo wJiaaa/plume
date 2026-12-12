@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state/environment"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -99,7 +100,10 @@ func renderQuickPanelRow(
 	onClick func(),
 ) {
 	r := theme.Reader()
-	btn := ui.ButtonBase().Key(key).Group().Label(title).Style(
+	btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key: key, Label: func() string { return title },
+		Tone: primitive.ToneGhost, Radius: primitive.RadiusBtn,
+	}).Group().Style(
 		s.Width(s.Fill), s.Height(quickPanelRowHeight),
 		s.Padding(0, theme.Space10), s.Align(s.Center), s.Justify(s.Start),
 		s.Cursor(s.CursorPointer), s.Background(s.Transparent),

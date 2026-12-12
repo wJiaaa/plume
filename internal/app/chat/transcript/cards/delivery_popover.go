@@ -17,6 +17,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
+	uiaction "plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -234,7 +235,7 @@ func buildDeliveryDiffPopover(
 	}
 
 	ui.AttachTo(*anchor, ui.Placement{
-		Side: ui.SideTop, Align: s.Start, Offset: 6, EdgeMargin: kit.PopoverEdgeMargin,
+		Side: ui.SideTop, Align: s.Start, Offset: 6, EdgeMargin: overlay.PopoverEdgeMargin,
 	}, func(panel ui.Element) {
 		panel.OnHover(ctrl.setPopHover)
 		panel.OverlayShortcut(0, ui.KeyEscape, func() { ctrl.dismissEscape(f.Path) })
@@ -242,7 +243,7 @@ func buildDeliveryDiffPopover(
 
 		motionWrap := theme.ApplyMotion(
 			ui.Column().Key("delivery-pop-motion-"+entry.TurnKey).Style(s.Width(popW), s.MaxHeight(420), s.Overflow(s.Visible)),
-			kit.PopoverMotion(kit.PopoverTop),
+			overlay.PopoverMotion(overlay.PlacementTop),
 		)
 		motionWrap.Children(func() {
 			pop := ui.Column().Key("delivery-pop-"+entry.TurnKey).Style(
@@ -265,7 +266,7 @@ func buildDeliveryDiffPopover(
 							}
 							return locales.DeliveryUndoFileTip()
 						}
-						kit.IconButton(kit.IconButtonSpec{
+						uiaction.IconButton(uiaction.IconSpec{
 							Key:      "delivery-pop-undo-" + entry.TurnKey,
 							Icon:     icons.Undo2,
 							Label:    locales.DeliveryUndoButton,
@@ -308,7 +309,7 @@ func buildDeliveryDiffPopover(
 
 func buildDeliveryContextMenu(h *Host, ctrl *deliveryHoverCtrl, cacheKey string, st deliveryCtxMenuState, m locales.Messages) {
 	addItem := func(key string, icon *ui.SVG, label string, action func()) {
-		kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+		overlay.MenuItem(overlay.MenuItemSpec{
 			Key:   key,
 			Icon:  icon,
 			Title: label,
@@ -332,7 +333,7 @@ func buildDeliveryContextMenu(h *Host, ctrl *deliveryHoverCtrl, cacheKey string,
 					mygo.Shell.ShowItemInFolder(st.Path)
 				})
 			}
-			kit.PopoverMenuSeparator()
+			overlay.MenuSeparator()
 			addItem("dctx-copy-rel", icons.Copy, m.MdContextCopyRelPath(), func() {
 				ui.Current().WriteClipboard(st.DisplayPath)
 			})

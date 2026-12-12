@@ -14,6 +14,8 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -92,7 +94,7 @@ func (a *view) buildProjectFoldersDialog() {
 						})
 					})
 				})
-				anim.NativeScroll("pfolders-scroll", nil, anim.NativeScrollOptions{
+				layout.NativeScroll("pfolders-scroll", nil, layout.NativeScrollOptions{
 					MaxHeight: 240, TopInset: 4, BottomInset: 4,
 				}, func() {
 					ui.DynamicOn(func() string {
@@ -137,16 +139,16 @@ func (a *view) buildProjectFoldersDialog() {
 										ui.Text(kit.ShortenHomePath(d)).Style(s.FontSize(11.5), s.TextColor(inkFaint), s.SingleLine(true))
 									})
 									if !isPrimary {
-										kit.ActionButton(kit.ActionButtonSpec{
+										action.Button(action.ButtonSpec{
 											Key:     fmt.Sprintf("pfolder-pri-%d", i),
 											Label:   func() string { return locales.ProjectFoldersSetPrimary() },
-											Tone:    kit.ActionToneGhost,
-											Size:    kit.ActionSizeSM,
+											Tone:    action.ToneGhost,
+											Size:    action.SizeSM,
 											OnClick: func() { a.setPrimaryFolder(projID, d) },
 										})
 									}
 									if len(folders) > 1 {
-										kit.IconButton(kit.IconButtonSpec{
+										action.IconButton(action.IconSpec{
 											Key:      fmt.Sprintf("pfolder-rm-%d", i),
 											Icon:     icons.Close,
 											Label:    func() string { return locales.ProjectFoldersRemoveLabel(filepath.Base(d)) },
@@ -154,7 +156,7 @@ func (a *view) buildProjectFoldersDialog() {
 											Size:     24,
 											IconSize: 12,
 											Radius:   r.Peek().RSM,
-											Tone:     kit.IconToneDangerHover,
+											Tone:     action.IconToneDangerHover,
 											OnClick:  func() { a.removeFolderFromProject(projID, d) },
 										})
 									}
@@ -253,7 +255,7 @@ func (a *view) buildProjectCreateDialog() {
 					ui.Text(locales.ProjectCreateTitle).
 						Style(s.FontSize(14), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 				})
-				anim.NativeScroll("pcreate-scroll", nil, anim.NativeScrollOptions{
+				layout.NativeScroll("pcreate-scroll", nil, layout.NativeScrollOptions{
 					MaxHeight: min(float32(420), max(float32(220), winH*0.5)),
 					TopInset:  4, BottomInset: 4,
 				}, func() {
@@ -307,13 +309,13 @@ func (a *view) buildProjectCreateDialog() {
 								if len(st.Folders) == 0 {
 									ui.Column().Style(s.Width(s.Fill), s.Padding(28, 16), s.Gap(12), s.Align(s.Center)).Children(func() {
 										ui.Text(locales.ProjectCreateAddFolderTitle()).Style(s.FontSize(14), s.TextColor(inkMuted), s.SingleLine(true))
-										kit.ActionButton(kit.ActionButtonSpec{
+										action.Button(action.ButtonSpec{
 											Key:      "pcreate-add-first",
 											Label:    func() string { return locales.CommonAdd() },
 											Icon:     icons.FolderPlus,
 											IconSize: 14,
-											Tone:     kit.ActionToneSecondary,
-											Size:     kit.ActionSizeXL,
+											Tone:     action.ToneSecondary,
+											Size:     action.SizeXL,
 											OnClick:  a.pickProjectCreateFolder,
 										})
 									})
@@ -345,18 +347,18 @@ func (a *view) buildProjectCreateDialog() {
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Padding(20), s.Gap(8), s.Align(s.Center)).Children(func() {
 					ui.Spacer()
-					kit.ActionButton(kit.ActionButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key:     "pcreate-cancel",
 						Label:   locales.CommonCancel,
-						Tone:    kit.ActionToneSecondary,
-						Size:    kit.ActionSizeXL,
+						Tone:    action.ToneSecondary,
+						Size:    action.SizeXL,
 						OnClick: closeDialog,
 					})
-					kit.ActionButton(kit.ActionButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key:   "pcreate-submit",
 						Label: locales.ProjectCreateTitle,
-						Tone:  kit.ActionTonePrimary,
-						Size:  kit.ActionSizeXL,
+						Tone:  action.TonePrimary,
+						Size:  action.SizeXL,
 						Disabled: func() bool {
 							_ = a.Signals.Watch(kit.DomainOverlays)
 							return len(st.Folders) == 0
@@ -397,12 +399,12 @@ func (a *view) buildProjectCreateFolderRow(r ui.Reader[theme.Palette], st *state
 				s.NoShrink(true), ui.LiveOpacity(alpha),
 			).IgnoreInput(func() bool { return !rowHovered.Get() })
 			reveal.Children(func() {
-				kit.ActionButton(kit.ActionButtonSpec{
+				action.Button(action.ButtonSpec{
 					Key:     "pcreate-make-main-" + folder,
 					Label:   func() string { return locales.ProjectCreateSetPrimary() },
 					Tooltip: func() string { return locales.ProjectCreateSetPrimaryTooltip(name) },
-					Tone:    kit.ActionToneGhost,
-					Size:    kit.ActionSizeXS,
+					Tone:    action.ToneGhost,
+					Size:    action.SizeXS,
 					OnClick: func() {
 						rest := slices.DeleteFunc(slices.Clone(st.Folders), func(entry string) bool { return entry == folder })
 						st.Folders = append([]string{folder}, rest...)

@@ -426,8 +426,10 @@ func TestRevertAndEditResendForNonActiveSessionIsolation(t *testing.T) {
 	if len(a.Views[sB.ID].Messages) != 0 {
 		t.Fatalf("sB 消息应已截断清空，剩余=%d", len(a.Views[sB.ID].Messages))
 	}
-	if a.SavedSessionDraft(sB.ID).Text != "修改 B 的代码" {
-		t.Fatalf("sB 撤回草稿应精准恢复到 sB 专属草稿存储，draft=%+v", a.SavedSessionDraft(sB.ID))
+	restored := &state.SessionPopoutWindow{SessionID: sB.ID}
+	a.RestorePaneDraft(restored.EnsurePane())
+	if a.SavedSessionDraft(sB.ID).Text != "修改 B 的代码" || restored.Pane.Composer.Input != "修改 B 的代码" {
+		t.Fatalf("撤回后未恢复目标会话草稿 %+v", a.SavedSessionDraft(sB.ID))
 	}
 	if a.Composer.Input != "正在输入的 A 草稿" || a.Composer.PendingDraftSet || len(a.Composer.Attachments) != 1 || a.Composer.Attachments[0].Id != "att-a" {
 		t.Fatalf("撤回非激活会话 sB 不得污染激活会话 sA 的输入框与附件：input=%q pendingSet=%v atts=%+v", a.Composer.Input, a.Composer.PendingDraftSet, a.Composer.Attachments)
@@ -452,5 +454,19 @@ func TestSessionHasDraftAttachmentsIsolation(t *testing.T) {
 	}
 	if !sessionops.SessionHasDraftAttachments(a, "sess-c") {
 		t.Fatal("非激活会话 sess-c 自身草稿带有附件时应返回 true")
+	}
+	secondary, ok := a.EnsurePanes().OpenSecondary("sess-b")
+	if !ok {
+		t.Fatal("打开副分屏失败")
+	}
+	secondary.EnsureComposer().Quotes = []state.DraftQuote{{}}
+	if !sessionops.SessionHasDraftAttachments(a, "sess-b") {
+		t.Fatal("副分屏正在编辑的引文应阻止手动压缩")
+	}
+	secondary.Composer.Quotes = nil
+	a.SaveSessionDraft("sess-b", state.SessionDraft{Attachments: []state.PendingAttachment{{Id: "old"}}})
+	a.CurrentID = "sess-b"
+	if sessionops.SessionHasDraftAttachments(a, "sess-b") || !sessionops.SessionHasDraftAttachments(a, "sess-a") {
+		t.Fatal("聚焦副分屏后应读取各自的活输入，已移除的附件不能从旧快照复活")
 	}
 }

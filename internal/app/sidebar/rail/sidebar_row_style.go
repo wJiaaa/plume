@@ -18,6 +18,8 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -424,19 +426,22 @@ func (a *view) buildFooterUpdateButton(r ui.Reader[theme.Palette], keyPrefix str
 			return locales.SettingsAboutStatusAvailable(ver)
 		}
 	}
-	btn := ui.ButtonBase().Key(keyPrefix+"footer-update").Group().Style(
-		s.Width(28), s.Height(28), s.Radius(14), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true),
-		s.Cursor(s.CursorPointer), s.BorderWidth(1),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			st, _, _ := readUpd()
-			col := statusCol(cur, st)
-			return s.Of(
-				s.Background(col.Alpha(0.14)), s.BorderColor(col.Alpha(0.42)), s.TextColor(col),
-				s.Hover(s.Background(col.Alpha(0.24))), theme.HoverAttr(cur.Animating),
-			)
-		}),
-	).Label(locales.RailUpdateLabel)
-	theme.AttachTooltip(btn, tipFn, theme.TooltipTop)
+	btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key: keyPrefix + "footer-update", Label: locales.RailUpdateLabel, Tooltip: tipFn,
+		TooltipPlacement: theme.TooltipTop, Tone: primitive.ToneBare,
+		ExtraStyle: []s.Attr{
+			s.Width(28), s.Height(28), s.Radius(14), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true),
+			s.Cursor(s.CursorPointer), s.BorderWidth(1),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				st, _, _ := readUpd()
+				col := statusCol(cur, st)
+				return s.Of(
+					s.Background(col.Alpha(0.14)), s.BorderColor(col.Alpha(0.42)), s.TextColor(col),
+					s.Hover(s.Background(col.Alpha(0.24))), theme.HoverAttr(cur.Animating),
+				)
+			}),
+		},
+	})
 	theme.ApplyPressMotion(btn)
 	btn.Children(func() {
 		kit.AnimatedIconGroup(keyPrefix+"footer-update-icon", icons.Download, 13.5, s.Color{})
@@ -455,7 +460,7 @@ func (a *view) buildFooterUpdateButton(r ui.Reader[theme.Palette], keyPrefix str
 
 func (a *view) buildProjectSortAction(keyPrefix string) {
 	sortOpen := func() bool { return a.SessionList.ProjectSortMenuOpen }
-	sortBtn := kit.IconButton(kit.IconButtonSpec{
+	sortBtn := action.IconButton(action.IconSpec{
 		Key:         keyPrefix + "sec-projects-sort",
 		Icon:        icons.ListFilter,
 		Label:       locales.SidebarProjectListSettings,

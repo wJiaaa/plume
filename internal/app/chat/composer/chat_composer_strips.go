@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/richinput"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
@@ -137,10 +138,10 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
 		loading, imgLoad bool
 		bmp              *ui.Bitmap
 	}
-	anim.NativeScrollHorizontal(
+	layout.NativeScrollHorizontal(
 		pc.scoped("composer-attachments-scroll"),
 		pc.draft.AttachmentChips.EnsureStripScroll(),
-		anim.NativeScrollHorizontalOptions{},
+		layout.NativeScrollHorizontalOptions{},
 		func(sc ui.Element) { sc.Style(s.Width(s.Fill)) },
 		func() {
 			ui.Row().Key(pc.scoped("composer-attachments")).Style(s.Padding(10, 16, 0, 16), s.Gap(8), s.Align(s.Center)).Children(func() {

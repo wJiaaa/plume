@@ -26,11 +26,11 @@ func (p *Plugin) ensureUISignals() {
 	p.uiMounted.Store(true)
 }
 
-func (p *Plugin) watchComposer() uint64 {
+func (p *Plugin) watchComposer() [2]uint64 {
 	p.ensureUISignals()
-	v := p.uiRev.Get()
+	v := [2]uint64{p.uiRev.Get(), 0}
 	if p.app != nil {
-		v ^= p.app.Signals.Watch(kit.DomainPlugins) << 1
+		v[1] = p.app.Signals.Watch(kit.DomainPlugins)
 	}
 	return v
 }
@@ -40,11 +40,11 @@ func (p *Plugin) watchComposerMenu() uint64 {
 	return p.menuRev.Get()
 }
 
-func (p *Plugin) watchSettings() uint64 {
+func (p *Plugin) watchSettings() [2]uint64 {
 	p.ensureUISignals()
-	v := p.settingsRev.Get()
+	v := [2]uint64{p.settingsRev.Get(), 0}
 	if p.app != nil {
-		v ^= p.app.Signals.Watch(kit.DomainSettings) << 1
+		v[1] = p.app.Signals.Watch(kit.DomainSettings)
 	}
 	return v
 }

@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -389,29 +390,29 @@ func (a *view) buildGitCommitDialog(tabID int, st *state.GitPanelState) {
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Padding(20), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Spacer()
-				kit.ActionButton(kit.ActionButtonSpec{
+				action.Button(action.ButtonSpec{
 					Key:      fmt.Sprintf("git-cm-cancel-%d", tabID),
 					Label:    locales.CommonCancel,
-					Tone:     kit.ActionToneSecondary,
-					Size:     kit.ActionSizeXL,
+					Tone:     action.ToneSecondary,
+					Size:     action.SizeXL,
 					Disabled: disabledMemo.Get,
 					OnClick:  closeDialog,
 				})
 				ui.Show(hasChangesMemo.Get, func() {
 					ui.Show(func() bool { return snapMemo.Get().canPush }, func() {
-						kit.ActionButton(kit.ActionButtonSpec{
+						action.Button(action.ButtonSpec{
 							Key:      fmt.Sprintf("git-cm-push-%d", tabID),
 							Label:    locales.GitCommitAndPush,
-							Tone:     kit.ActionToneSecondary,
-							Size:     kit.ActionSizeXL,
+							Tone:     action.ToneSecondary,
+							Size:     action.SizeXL,
 							Disabled: commitDisabledMemo.Get,
 							OnClick:  func() { a.submitGitCommitDialog(st, true) },
 						})
 					})
-					kit.ActionButton(kit.ActionButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key:      fmt.Sprintf("git-cm-ok-%d", tabID),
-						Tone:     kit.ActionTonePrimary,
-						Size:     kit.ActionSizeXL,
+						Tone:     action.TonePrimary,
+						Size:     action.SizeXL,
 						Disabled: commitDisabledMemo.Get,
 						Label: func() string {
 							if generatingMemo.Get() {
@@ -423,11 +424,11 @@ func (a *view) buildGitCommitDialog(tabID int, st *state.GitPanelState) {
 					})
 				})
 				ui.Show(func() bool { return !hasChangesMemo.Get() }, func() {
-					kit.ActionButton(kit.ActionButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key:      fmt.Sprintf("git-push-only-%d", tabID),
 						Label:    func() string { return snapMemo.Get().pushLabel },
-						Tone:     kit.ActionTonePrimary,
-						Size:     kit.ActionSizeXL,
+						Tone:     action.TonePrimary,
+						Size:     action.SizeXL,
 						Disabled: pushOnlyDisabledMemo.Get,
 						OnClick: func() {
 							st.CommitDialogOpen = false

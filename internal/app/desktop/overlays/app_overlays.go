@@ -10,13 +10,14 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskannotate "plume/internal/app/desktop/annotate"
+	envreg "plume/internal/app/desktop/overlays/environment"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	envreg "plume/internal/app/state/environment/registry"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -48,7 +49,7 @@ func (a *view) showPopoverOverlay(fn func(), cond func() bool, domains ...kit.UI
 	if fn == nil {
 		return
 	}
-	kit.PopoverHost(func() bool {
+	overlay.PopoverHost(func() bool {
 		if len(domains) == 0 {
 			a.Signals.Watch(kit.DomainOverlays)
 		} else {
@@ -57,7 +58,7 @@ func (a *view) showPopoverOverlay(fn func(), cond func() bool, domains ...kit.UI
 			}
 		}
 		return cond()
-	}, kit.PopoverHostOptions{}, fn)
+	}, overlay.PopoverHostOptions{}, fn)
 }
 
 func (a *view) showOverlay(fn func(), cond func() bool, domains ...kit.UIDomain) {
@@ -80,7 +81,7 @@ func (a *view) showPopoverByCond(fn func(), cond func() bool) {
 	if fn == nil {
 		return
 	}
-	kit.PopoverHost(cond, kit.PopoverHostOptions{}, fn)
+	overlay.PopoverHost(cond, overlay.PopoverHostOptions{}, fn)
 }
 
 func (a *view) showByCond(fn func(), cond func() bool) {
@@ -98,7 +99,7 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	// 常驻 Overlay 节点以保证退场动画播完；同时挂载唯一粗→细差量桥接避免旧路径漏同步。
 	ui.Overlay(func() {})
 	ovSig := a.OverlaySignals()
-	a.WatchOverlaysDomainBridge()
+	a.BindOverlaysDomainBridge()
 	host := a.host.orEmpty()
 	b := host.Builders
 	if b == nil {
@@ -216,7 +217,7 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 		return ovSig.WorkflowUndoOpen.Get() && !targetInPopoutSig()
 	})
 	a.showByCond(a.buildRetryConfirmDialog, func() bool {
-		return ovSig.RetryConfirm.Get() && !targetInPopoutSig()
+		return a.RetryConfirmationInWindow(ovSig.RetryConfirm.Get(), "")
 	})
 	a.showOverlay(a.buildArchivedClearDialog, func() bool {
 		return a.Settings.ArchivedClearConfirm
@@ -260,7 +261,7 @@ func (a *view) buildSessionWindowOverlays(cp *state.ChatPane) {
 		return
 	}
 	ovSig := a.OverlaySignals()
-	a.WatchOverlaysDomainBridge()
+	a.BindOverlaysDomainBridge()
 	host := a.host.orEmpty()
 	b := host.Builders
 	if b == nil {
@@ -297,7 +298,7 @@ func (a *view) buildSessionWindowOverlays(cp *state.ChatPane) {
 	a.showPopoverByCond(b.BuildModelMenu, func() bool {
 		return ovSig.ModelMenuAnchorPane.Get() == cp.ID && ovSig.ModelMenuOpen.Get()
 	})
-	kit.PopoverHost(func() bool {
+	overlay.PopoverHost(func() bool {
 		sw := a.PopoutWindowForPane(cp.ID)
 		if sw == nil {
 			return false
@@ -305,7 +306,7 @@ func (a *view) buildSessionWindowOverlays(cp *state.ChatPane) {
 		_ = sw.EnvCard.Version()
 		_ = sw.EnvRuntime.Version()
 		return sw.EnvCard.HasOpenOverlay() || sw.EnvRuntime.HasOpenMenu()
-	}, kit.PopoverHostOptions{}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		a.buildEnvironmentOverlaysFor(cp)
 	})
 	a.showPopoverOverlay(b.BuildFileCandidatesPopover, func() bool {
@@ -324,7 +325,7 @@ func (a *view) buildSessionWindowOverlays(cp *state.ChatPane) {
 		return isTargetSig() && ovSig.WorkflowUndoOpen.Get()
 	})
 	a.showByCond(a.buildRetryConfirmDialog, func() bool {
-		return isTargetSig() && ovSig.RetryConfirm.Get()
+		return a.RetryConfirmationInWindow(ovSig.RetryConfirm.Get(), cp.ID)
 	})
 	a.showOverlay(b.BuildSessionRenameDialog, func() bool {
 		return isTarget() && a.SessionList.Rename != nil
@@ -441,7 +442,7 @@ func mixGitStatusSig(h uint64, st *gitutil.Status) uint64 {
 	return kit.FnvMixBool(h, st.Upstream != "")
 }
 
-func (a *view) watchEnvBandQuickSig(c *ui.Context, cwd string, envRt *envreg.RuntimeState) uint64 {
+func (a *view) watchEnvBandQuickSig(c *ui.Context, cwd string, envRt *envview.RuntimeState) uint64 {
 	for _, d := range []kit.UIDomain{kit.DomainChat, kit.DomainComposer, kit.DomainSettings, kit.DomainSidebar, kit.DomainPanel, kit.DomainPlugins, kit.DomainOverlays} {
 		_ = a.Signals.Watch(d)
 	}
@@ -459,7 +460,7 @@ func (a *view) watchEnvBandQuickSig(c *ui.Context, cwd string, envRt *envreg.Run
 	return h
 }
 
-func (a *view) watchEnvBandHeadSig(c *ui.Context, sid, cwd string, envState *envview.State, envRt *envreg.RuntimeState) uint64 {
+func (a *view) watchEnvBandHeadSig(c *ui.Context, sid, cwd string, envState *envview.State, envRt *envview.RuntimeState) uint64 {
 	for _, d := range []kit.UIDomain{kit.DomainSettings, kit.DomainSidebar, kit.DomainChat, kit.DomainOverlays} {
 		_ = a.Signals.Watch(d)
 	}
@@ -518,7 +519,7 @@ func (a *view) watchEnvBandVCSSig(c *ui.Context, cwd string, envState *envview.S
 
 // watchEnvBandBodySig 仅聚合影响动态业务区的会话事实（子代理、侧边提问、后台任务、定时唤醒、引用、技能、计划与插件节），
 // 绝不使用裸 len(sv.Messages)，避免普通对话流式输出时反复整区重建。
-func (a *view) watchEnvBandBodySig(c *ui.Context, sid string, sv *state.SessionView, envState *envview.State, envRt *envreg.RuntimeState) uint64 {
+func (a *view) watchEnvBandBodySig(c *ui.Context, sid string, sv *state.SessionView, envState *envview.State, envRt *envview.RuntimeState) uint64 {
 	for _, d := range []kit.UIDomain{kit.DomainChat, kit.DomainSettings, kit.DomainSidebar, kit.DomainPlugins, kit.DomainOverlays} {
 		_ = a.Signals.Watch(d)
 	}
@@ -604,7 +605,7 @@ func (a *view) watchEnvBandFootSig(c *ui.Context, sv *state.SessionView) uint64 
 
 // watchEnvCardSig 订阅窄屏悬浮环境卡片主体结构变化的渲染域并返回内容签名（不含折叠/隐藏偏好），
 // 宽屏模式拒绝在悬浮槽位重复渲染，确保 Git 探测与引用变更实时刷新且不打断分组折叠动画。
-func (a *view) watchEnvCardSig(c *ui.Context, sid string, sv *state.SessionView, envState *envview.State, envRt *envreg.RuntimeState, dockSlot, hasPaneHost bool) uint64 {
+func (a *view) watchEnvCardSig(c *ui.Context, sid string, sv *state.SessionView, envState *envview.State, envRt *envview.RuntimeState, dockSlot, hasPaneHost bool) uint64 {
 	for _, d := range []kit.UIDomain{kit.DomainComposer, kit.DomainChat, kit.DomainSettings, kit.DomainSidebar, kit.DomainPanel, kit.DomainPlugins} {
 		_ = a.Signals.Watch(d)
 	}

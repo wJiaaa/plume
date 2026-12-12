@@ -19,12 +19,7 @@ import (
 const CopyFeedbackDuration = action.CopyFeedbackDuration
 
 type (
-	IconButtonTone   = action.IconTone
-	IconButtonSpec   = action.IconSpec
 	TooltipPlacement = theme.TooltipPlacement
-	ActionButtonTone = action.ButtonTone
-	ActionButtonSize = action.ButtonSize
-	ActionButtonSpec = action.ButtonSpec
 	CopyButtonSpec   = action.CopySpec
 	EdgeResizerState = layout.EdgeResizerState
 	EdgeResizerSpec  = layout.EdgeResizerSpec
@@ -33,38 +28,11 @@ type (
 )
 
 const (
-	IconToneGhost        = action.IconToneGhost
-	IconToneMuted        = action.IconToneMuted
-	IconToneActiveAccent = action.IconToneActiveAccent
-	IconToneDangerHover  = action.IconToneDangerHover
-	IconToneAccent       = action.IconToneAccent
-	IconToneSubtle       = action.IconToneSubtle
-
-	ActionToneOutline       = action.ToneOutline
-	ActionToneCard          = action.ToneCard
-	ActionToneSoft          = action.ToneSoft
-	ActionToneSecondary     = action.ToneSecondary
-	ActionTonePrimary       = action.TonePrimary
-	ActionToneDanger        = action.ToneDanger
-	ActionToneDangerOutline = action.ToneDangerOutline
-	ActionToneGhost         = action.ToneGhost
-
-	ActionSizeMD = action.SizeMD
-	ActionSizeXS = action.SizeXS
-	ActionSizeSM = action.SizeSM
-	ActionSizeLG = action.SizeLG
-	ActionSizeXL = action.SizeXL
-
 	TooltipTop    = theme.TooltipTop
 	TooltipBottom = theme.TooltipBottom
 	TooltipRight  = theme.TooltipRight
 	TooltipLeft   = theme.TooltipLeft
 )
-
-// IconButton 渲染标准图标按钮。
-func IconButton(spec IconButtonSpec) ui.Element {
-	return action.IconButton(spec)
-}
 
 // AnimatedIcon 渲染支持 Lucide Animated 风格悬停微动效的矢量图标。
 func AnimatedIcon[H ui.BoolValue](key string, icon *ui.SVG, size float32, fg s.Color, hovered H) {
@@ -74,11 +42,6 @@ func AnimatedIcon[H ui.BoolValue](key string, icon *ui.SVG, size float32, fg s.C
 // AnimatedIconGroup 渲染跟随外层 .Group() 悬停态的 Lucide Animated 矢量图标。
 func AnimatedIconGroup(key string, icon *ui.SVG, size float32, fg s.Color) {
 	action.AnimatedIconGroup(key, icon, size, fg)
-}
-
-// ActionButton 渲染标准文字/图标操作按钮。
-func ActionButton(spec ActionButtonSpec) ui.Element {
-	return action.Button(spec)
 }
 
 // CopyIconButton 渲染带复制成功短暂打勾反馈的图标按钮（自动填充默认本地化标签），返回元素与反馈态信号。
@@ -155,69 +118,6 @@ func MarkNumber(n int) ui.Element {
 	return display.MarkNumber(n)
 }
 
-// UIDomain 标识主窗口中可独立订阅的细粒度渲染域，状态变更仅触发对应域的保留模式子树更新。
-type UIDomain uint8
-
-const (
-	DomainTheme UIDomain = iota
-	DomainLayout
-	DomainSidebar
-	DomainChat
-	DomainComposer
-	DomainPanel
-	DomainSettings
-	DomainOverlays
-	DomainPlugins
-	DomainEditors
-	domainCount
-)
-
-// UISignals 是主线程独占的分域版本号信号表（零锁、零值可用、按域惰性分配）。
-// 各大物理区域仅订阅自身域信号，实现流式输出与局部交互时的零无关重绘。
-type UISignals struct {
-	sigs [domainCount]*ui.Signal[uint64]
-}
-
-// Signal 返回指定渲染域的单调递增版本号信号（首次读取时惰性创建）。
-func (u *UISignals) Signal(d UIDomain) *ui.Signal[uint64] {
-	if u == nil || d >= domainCount {
-		return nil
-	}
-	if u.sigs[d] == nil {
-		u.sigs[d] = ui.NewSignal[uint64](0)
-	}
-	return u.sigs[d]
-}
-
-// Watch 在当前响应式上下文中读取目标渲染域版本号以建立细粒度依赖，返回当前修订号。
-func (u *UISignals) Watch(d UIDomain) uint64 {
-	if sig := u.Signal(d); sig != nil {
-		return sig.Get()
-	}
-	return 0
-}
-
-// Notify 递增目标渲染域修订号；空参数时唤醒全部已订阅域。
-func (u *UISignals) Notify(domains ...UIDomain) {
-	if u == nil {
-		return
-	}
-	if len(domains) == 0 {
-		for i := UIDomain(0); i < domainCount; i++ {
-			if sig := u.sigs[i]; sig != nil {
-				sig.Set(sig.Peek() + 1)
-			}
-		}
-		return
-	}
-	for _, d := range domains {
-		if d < domainCount {
-			sig := u.Signal(d)
-			sig.Set(sig.Peek() + 1)
-		}
-	}
-}
-
 // WallNow 返回用于与持久化 Unix 时间戳做日历/相对时长比对的当前墙钟时间：
 // 真机或显式设置了墙钟起点的测试直接返回 c.Now()；无头 ui.NewTester 默认 1970 虚拟单调时钟下回退 time.Now()。
 func WallNow(c *ui.Context) time.Time {
@@ -227,44 +127,6 @@ func WallNow(c *ui.Context) time.Time {
 		}
 	}
 	return time.Now()
-}
-
-// StreamSignals 承载单条流式助手消息的高频热路径细粒度信号，
-// 使模型逐 token 输出仅重绘当前 Markdown/Thinking 视图，不影响侧栏、面板与历史消息。
-type StreamSignals struct {
-	Text     *ui.Signal[string]
-	Thinking *ui.Signal[string]
-	Done     *ui.Signal[bool]
-	Progress *ui.Signal[uint64]
-}
-
-// NewStreamSignals 按当前快照初始化单条消息的流式响应式信号组。
-func NewStreamSignals(text, thinking string, done bool) *StreamSignals {
-	return &StreamSignals{
-		Text:     ui.NewSignal(text),
-		Thinking: ui.NewSignal(thinking),
-		Done:     ui.NewSignal(done),
-		Progress: ui.NewSignal[uint64](0),
-	}
-}
-
-// Sync 将文本、思考与完成态增量同步到信号，并按需递增局部进度修订号。
-func (st *StreamSignals) Sync(text, thinking string, done bool, bumpProgress bool) {
-	if st == nil {
-		return
-	}
-	if st.Text != nil && st.Text.Peek() != text {
-		st.Text.Set(text)
-	}
-	if st.Thinking != nil && st.Thinking.Peek() != thinking {
-		st.Thinking.Set(thinking)
-	}
-	if st.Done != nil && st.Done.Peek() != done {
-		st.Done.Set(done)
-	}
-	if bumpProgress && st.Progress != nil {
-		st.Progress.Set(st.Progress.Peek() + 1)
-	}
 }
 
 // SetSignalIfChanged 仅在新值与当前信号值不同时写入，避免无意义触发下游响应式更新。

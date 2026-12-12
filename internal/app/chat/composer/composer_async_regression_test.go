@@ -6,7 +6,28 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/core/commands"
+	"plume/internal/core/session"
 )
+
+func TestAsyncExpansionKeepsInputWhenBoundEngineDisappears(t *testing.T) {
+	a := &state.App{
+		CurrentID: "s1",
+		Sessions:  []session.Summary{{ID: "s1", Model: "removed/model", HarnessID: "removed"}},
+		Models:    []state.ComposerModel{{Id: "native/other"}},
+		Views:     map[string]*state.SessionView{"s1": {Id: "s1"}},
+	}
+	a.Composer.Input = "/cmd"
+	a.Composer.Ac.Expanding = true
+	h := &Host{TurnQueueHost: TurnQueueHost{
+		SendMessageToViewWithDelivery: func(*state.SessionView, bool, string, []state.PendingAttachment, []state.DraftQuote, commands.Delivery, bool) {
+			t.Error("展开结束时引擎已卸载，仍发出了消息")
+		},
+	}}
+	FinishAsyncComposerSend(a, h, &a.Composer.Ac, "k", "s1", a.Views["s1"], "/cmd", nil, nil, false, ComposerExpandResult{Text: "expanded"})
+	if a.Composer.Ac.Expanding || a.Composer.Input != "/cmd" {
+		t.Fatal("展开完成应解除忙碌并保留原始命令")
+	}
+}
 
 func TestFinishAsyncComposerSendSingleToSplitToSingleUnlocksOriginAc(t *testing.T) {
 	a := &state.App{
@@ -65,6 +86,7 @@ func TestFinishAsyncComposerSendAbortsWhenAttachmentsOrQuotesChanged(t *testing.
 		var sent []string
 		a := &state.App{
 			CurrentID: "s1",
+			Models:    []state.ComposerModel{{Id: "native/current"}},
 			Views:     map[string]*state.SessionView{"s1": {Id: "s1"}},
 		}
 		a.EnsurePanes()

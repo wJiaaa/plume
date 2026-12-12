@@ -27,17 +27,11 @@ func PlumeSubtleScrollbarStyle(p theme.Palette, trackWidth float32) ui.Scrollbar
 	return layout.SubtleScrollbarStyle(p, trackWidth)
 }
 
-// NativeScrollOptions 透传 L2 原子层原生滚动与独立 Overlay 滚动块配置。
-type NativeScrollOptions = layout.NativeScrollOptions
-
 // ResizeScrollAnchor 透传 L2 原子层虚拟列表宽度拖拽重排阅读锚点锁定器。
 type ResizeScrollAnchor = layout.ResizeScrollAnchor
 
 // NewResizeScrollAnchor 创建用于虚拟列表宽度拖拽重排的阅读锚点锁定器。
 func NewResizeScrollAnchor() *ResizeScrollAnchor { return layout.NewResizeScrollAnchor() }
-
-// NativeScrollHorizontalOptions 透传 L2 原子层横向原生滚动配置。
-type NativeScrollHorizontalOptions = layout.NativeScrollHorizontalOptions
 
 // ScrollPhase 与 ScrollGestureInfo 透传 L2 原子层滚动手势阶段类型与常量，供壳层桥接平台监听器。
 type (
@@ -64,34 +58,6 @@ func SetScrollGestureResolver(fn ScrollGestureResolver) func() {
 // BindWindowScrollClaim 在窗口根作用域登记并托管当前窗口的滚动认领条目，窗口卸载时自动释放。
 func BindWindowScrollClaim(c *ui.Context) {
 	layout.BindWindowScrollClaim(c)
-}
-
-// OverlayScrollbarSpec 透传独立 Overlay 滚动条外观与联动配置。
-type OverlayScrollbarSpec = layout.OverlayScrollbarSpec
-
-// NativeScroll 构建带 macOS 原生滚动物理与独立统一 Overlay 滚动条的竖向滚动容器。
-func NativeScroll(key string, st *ui.ScrollState, opts NativeScrollOptions, children func()) ui.Element {
-	return layout.NativeScroll(key, st, opts, children)
-}
-
-// AttachNativeHorizontalPhysics 为横向滚动容器挂载「触控板橡皮筋回弹 + 鼠标滚轮零回弹」物理，返回水平越界位移 Reader。
-func AttachNativeHorizontalPhysics(sc ui.Element, st *ui.ScrollState, opts NativeScrollHorizontalOptions) ui.Reader[float32] {
-	return layout.AttachNativeHorizontalPhysics(sc, st, opts)
-}
-
-// NativeScrollHorizontal 构建带横向原生滚动物理的水平滚动容器。
-func NativeScrollHorizontal(key string, st *ui.ScrollState, opts NativeScrollHorizontalOptions, configure func(sc ui.Element), children func()) ui.Element {
-	return layout.NativeScrollHorizontal(key, st, opts, configure, children)
-}
-
-// AttachNativeListPhysics 为虚拟列表（ui.List）挂载纯 GPU 橡皮筋弹性回弹、平滑滚轮与独立 Overlay 滚动条。
-func AttachNativeListPhysics(key string, wrap, listEl ui.Element, st *ui.ScrollState, opts NativeScrollOptions) ui.Reader[float32] {
-	return layout.AttachNativeListPhysics(key, wrap, listEl, st, opts)
-}
-
-// OverlayScrollbar 独立绘制全端统一 Overlay 滚动条与滚动块。
-func OverlayScrollbar(spec OverlayScrollbarSpec) {
-	layout.OverlayScrollbar(spec)
 }
 
 // PlumeScrollThumb 委托绘制统一竖向 Overlay 滚动滑块。

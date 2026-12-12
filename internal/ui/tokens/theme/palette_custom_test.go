@@ -108,3 +108,24 @@ func TestParseHexAndUnifiedPresetTokens(t *testing.T) {
 		}
 	}
 }
+
+func TestSkinAccentForegroundPreservesReadableOverride(t *testing.T) {
+	base := Compute(false, AccentBlue, 0.5)
+	for _, tc := range []struct {
+		background, preferred s.Color
+		keep                  bool
+	}{
+		{s.RGB(255, 255, 255), s.RGB(20, 30, 40), true},
+		{s.RGB(0, 0, 0), s.RGB(230, 240, 250), true},
+		{AccentBlue, s.RGB(255, 255, 255), false},
+		{AccentBlue, AccentBlue, false},
+	} {
+		p := ApplySkin(base, SkinOverride{Accent: tc.background, OnAccent: tc.preferred})
+		if ratio := ContrastRatio(p.Accent, p.OnAccent); ratio < 4.5 {
+			t.Errorf("皮肤对比度 %.3f", ratio)
+		}
+		if tc.keep && p.OnAccent != tc.preferred {
+			t.Errorf("可读皮肤前景应保留 got=%v want=%v", p.OnAccent, tc.preferred)
+		}
+	}
+}

@@ -88,11 +88,11 @@ func (a *view) sessionEngineLockFor(sessionID string) sessionEngineLock {
 	if !a.sessionHasStarted(sessionID) {
 		return sessionEngineLock{}
 	}
-	if explicitID := a.explicitSessionModelIDFor(sessionID); explicitID != "" && a.ModelIndexByID(explicitID) < 0 {
+	if explicitID := a.ExplicitSessionModelIDFor(sessionID); explicitID != "" && a.ModelIndexByID(explicitID) < 0 {
 		// 原绑定模型已下线或对应插件已卸载，不按回退默认模型施加锁定，允许用户显式改选。
 		return sessionEngineLock{}
 	}
-	curIdx := a.modelIndexForSession(sessionID)
+	curIdx := a.ModelIndexForSession(sessionID)
 	if curIdx < 0 || curIdx >= len(a.Models) {
 		return sessionEngineLock{}
 	}
@@ -153,7 +153,7 @@ func (a *view) scopeModelMenuForLock(cache *state.ModelMenuCache, lock sessionEn
 			}
 			matched = append(matched, idx)
 			allowedCount++
-			brand := modelBrandOf(m)
+			brand := cache.Search[idx].Brand
 			if !seenHouse[brand] {
 				seenHouse[brand] = true
 				if brand == kit.BrandOther {
@@ -181,7 +181,7 @@ func (a *view) scopeModelMenuForLock(cache *state.ModelMenuCache, lock sessionEn
 		for _, g := range groups {
 			var matched []int
 			for _, idx := range g.Models {
-				if modelBrandOf(a.Models[idx]) == h {
+				if cache.Search[idx].Brand == h {
 					matched = append(matched, idx)
 				}
 			}

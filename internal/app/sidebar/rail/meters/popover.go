@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -99,7 +100,7 @@ func (a *view) scheduleRailMeterClose() {
 func (a *view) buildRailMeterPopover() {
 	r := theme.Reader()
 	ui.OnCleanup(a.host.cancelTimers)
-	kit.PopoverHostKeyed(func() string {
+	overlay.PopoverHostKeyed(func() string {
 		_ = a.signals.Watch(kit.DomainOverlays)
 		ver := a.signals.Watch(kit.DomainPlugins)
 		rm := a.meter
@@ -107,7 +108,7 @@ func (a *view) buildRailMeterPopover() {
 			return ""
 		}
 		return fmt.Sprintf("%s#%d", rm.ShownID, ver)
-	}, kit.PopoverHostOptions{}, func(activeKey string) {
+	}, overlay.PopoverHostOptions{}, func(activeKey string) {
 		shownID, _, _ := strings.Cut(activeKey, "#")
 		if shownID == "" {
 			return
@@ -117,9 +118,9 @@ func (a *view) buildRailMeterPopover() {
 		if len(items) == 0 {
 			return
 		}
-		placement, align := kit.PopoverRight, kit.PopoverAlignEnd
+		placement, align := overlay.PlacementRight, overlay.AlignEnd
 		if rm.TopRight {
-			placement, align = kit.PopoverBottom, kit.PopoverAlignEnd
+			placement, align = overlay.PlacementBottom, overlay.AlignEnd
 		}
 		if shownID == OverflowID {
 			a.buildRailMeterOverflowPopover(r, items, placement, align)
@@ -150,14 +151,14 @@ func (a *view) buildRailMeterPopover() {
 			a.signals.Notify(kit.DomainOverlays)
 		}
 
-		kit.Popover(kit.PopoverSpec{
+		overlay.Popover(overlay.PopoverSpec{
 			Key:       "rail-meter-popover-" + active.ID,
 			Anchor:    handle,
 			Placement: placement,
 			Align:     align,
 			Width:     280,
 			MaxHeight: 420,
-			Surface:   kit.PopoverSurfacePanel,
+			Surface:   overlay.SurfacePanel,
 			NoScroll:  true,
 			Role:      ui.RoleDialog,
 			Label:     func() string { return active.Title },

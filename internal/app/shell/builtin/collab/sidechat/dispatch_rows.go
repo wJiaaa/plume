@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -295,8 +296,8 @@ func (p *Plugin) buildModelPickerPopover(
 			return opts
 		},
 		FollowDefaultLabel: followLabelFn,
-		Placement:          kit.PopoverBottom,
-		Align:              kit.PopoverAlignEnd,
+		Placement:          overlay.PlacementBottom,
+		Align:              overlay.AlignEnd,
 		Reduced:            !theme.IsBound() && p.app != nil && p.app.ReduceMotion(),
 		OnSelect:           onPick,
 		OnClose:            onClose,

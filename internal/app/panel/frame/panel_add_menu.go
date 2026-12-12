@@ -8,6 +8,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -103,14 +104,14 @@ func (a *view) buildPanelAddMenuPopover(m locales.Messages) {
 	}
 
 	pal := theme.Reader()
-	kit.Popover(kit.PopoverSpec{
+	overlay.Popover(overlay.PopoverSpec{
 		Key:          "panel-add-menu",
 		Anchor:       a.Panels.PanelAddBtnHandle,
-		Placement:    kit.PopoverBottom,
-		Align:        kit.PopoverAlignStart,
-		Width:        kit.PopoverWidthDefault,
-		MaxHeight:    kit.PopoverMaxHeight,
-		Surface:      kit.PopoverSurfaceMenu,
+		Placement:    overlay.PlacementBottom,
+		Align:        overlay.AlignStart,
+		Width:        overlay.PopoverWidthDefault,
+		MaxHeight:    overlay.PopoverMaxHeight,
+		Surface:      overlay.SurfaceMenu,
 		Role:         ui.RoleMenu,
 		Label:        func() string { return m.PanelAddMenuLabel() },
 		HandleEscape: true,
@@ -154,7 +155,7 @@ func (a *view) buildPanelAddMenuPopover(m locales.Messages) {
 				entry := item
 				idx := i
 				isEnabled := enabled[i]
-				el := kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+				el := overlay.MenuItem(overlay.MenuItemSpec{
 					Key:          "panel-add-item-" + string(entry.kind),
 					Icon:         entry.icon,
 					Title:        entry.title,

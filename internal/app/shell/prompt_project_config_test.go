@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
@@ -99,10 +98,10 @@ func TestPhase3AProjectConfigFullOverridesAndNoticeDedup(t *testing.T) {
 	}
 
 	// 2. 验证 7 类覆写：模型、思考深度、权限收紧、个性化深合并、重试策略。
-	if gotModel, ok := chatmodelmenu.ModelForSession(&h.app.App, &h.app.chat.modelmenu, ""); !ok || gotModel.Id != "p/proj-model" {
+	if gotModel, ok := h.app.ModelForSession(""); !ok || gotModel.Id != "p/proj-model" {
 		t.Fatalf("空白会话应采用项目 defaultModel=p/proj-model，got=%+v ok=%v", gotModel, ok)
 	}
-	if gotEffort := chatmodelmenu.ThinkingEffortForSession(&h.app.App, &h.app.chat.modelmenu, ""); gotEffort != llm.ThinkingHigh {
+	if gotEffort := h.app.ThinkingEffortForSession(""); gotEffort != llm.ThinkingHigh {
 		t.Fatalf("空白会话应采用项目 thinking=high，got=%q", gotEffort)
 	}
 	effPerm, promptCfg, retrySrc := h.app.turns.ResolveTurnProjectConfig(

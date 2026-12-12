@@ -14,6 +14,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	sidechatdomain "plume/internal/plugin/builtin/collab/sidechat"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -163,10 +164,10 @@ func (p *Plugin) buildPendingDispatchCard(
 		st.bump()
 	})
 
-	kit.PopoverHost(func() bool {
+	overlay.PopoverHost(func() bool {
 		_ = stRev.Get()
 		return st.EffortMenuOpen
-	}, kit.PopoverHostOptions{}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		p.buildEffortPickerPopover(readM, cardKey+"-effort-pop", st.effortAnchor, st.ThinkingEffort, ui.Untrack(readTr).DispatchEffortInherit(), func(eff string) {
 			st.ThinkingEffort = eff
 			st.EffortMenuOpen = false

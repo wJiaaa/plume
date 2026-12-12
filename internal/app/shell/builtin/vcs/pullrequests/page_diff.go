@@ -280,19 +280,22 @@ func (p *Plugin) buildPRDiffFileBody(
 			mountedDS := kit.AcquireDiffState(paneKey, ds)
 			kit.SyncDiffClones(ds)
 			firstSync := true
-			ui.Watch(func() uint64 {
-				cur := r.Get()
-				var sv uint64
+			type prDiffKey struct {
+				page, settings uint64
+				palette        theme.Palette
+			}
+			ui.Watch(func() prDiffKey {
+				key := prDiffKey{page: p.pageRev.Get(), palette: r.Get()}
 				if p.app != nil {
-					sv = p.app.Signals.Watch(kit.DomainSettings)
+					key.settings = p.app.Signals.Watch(kit.DomainSettings)
 				}
-				return p.pageRev.Get() ^ (sv << 1) ^ (cur.Epoch << 8) ^ uint64(cur.DarkMix*1000)
-			}, func(_, _ uint64) {
+				return key
+			}, func(cur, _ prDiffKey) {
 				if firstSync {
 					firstSync = false
 					return
 				}
-				applyDS(r.Peek())
+				applyDS(cur.palette)
 				ds.Refresh()
 				kit.SyncDiffClones(ds)
 			})

@@ -283,12 +283,11 @@ func (p *Plugin) DraftInParentComposer(parentID, text, toast string) {
 }
 
 func (p *Plugin) hookStoreTruncation() {
-	if p == nil || p.app == nil || p.app.RT.Data.Store == nil || p.truncHooked {
+	if p == nil || p.app == nil || p.app.RT.Data.Store == nil || p.cancelTruncation != nil {
 		return
 	}
-	p.truncHooked = true
 	store := p.app.RT.Data.Store
-	store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
+	cancel := store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
 		reg := p.Registry()
 		if !p.enabled.Load() || strings.TrimSpace(sessionID) == "" || reg == nil {
 			return
@@ -301,6 +300,11 @@ func (p *Plugin) hookStoreTruncation() {
 			p.requestRepaint()
 		}
 	})
+	unregister := p.app.RT.OnClose(cancel)
+	p.cancelTruncation = func() {
+		unregister()
+		cancel()
+	}
 }
 
 func (p *Plugin) lookupTaskForCard(parentID, callID, taskID string) (domain.TaskRecord, bool) {

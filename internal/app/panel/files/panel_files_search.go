@@ -15,10 +15,10 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -325,7 +325,7 @@ func (a *view) buildFilesSearchResults(tab *state.PanelTab, st *state.FilesPanel
 				listEl.TrackScroll(scrollSt).Scrollbars(false)
 				st.SearchScrollTo = func(i int) { listEl.ScrollTo(i, s.Center) }
 				ui.OnCleanup(func() { st.SearchScrollTo = nil })
-				anim.AttachNativeListPhysics(fmt.Sprintf("files-search-list-%d", tab.Id), searchWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
+				layout.AttachNativeListPhysics(fmt.Sprintf("files-search-list-%d", tab.Id), searchWrap, listEl.Element, scrollSt, layout.NativeScrollOptions{
 					TopInset:    4,
 					BottomInset: 4,
 				})

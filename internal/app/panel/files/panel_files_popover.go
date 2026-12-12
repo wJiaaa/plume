@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -307,7 +308,7 @@ func (a *view) buildPreviewFileTree(keyPrefix string, st *state.FilesPanelState,
 				listEl.Key(keyPrefix + "-list")
 				listEl.Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(4, 6, 8, 6), s.Gap(1))
 				listEl.TrackScroll(scrollSt).Scrollbars(false).Role(ui.RoleTree)
-				anim.AttachNativeListPhysics(keyPrefix+"-list", popTreeWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
+				layout.AttachNativeListPhysics(keyPrefix+"-list", popTreeWrap, listEl.Element, scrollSt, layout.NativeScrollOptions{
 					TopInset:    4,
 					BottomInset: 4,
 				})
@@ -383,7 +384,7 @@ func (a *view) buildEmbeddedFileSearchResults(
 				listEl.Key(keyPrefix + "-search-list")
 				listEl.Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(4, 6, 8, 6), s.Gap(1))
 				listEl.TrackScroll(scrollSt).Scrollbars(false)
-				anim.AttachNativeListPhysics(keyPrefix+"-search-list", popSearchWrap, listEl.Element, scrollSt, anim.NativeScrollOptions{
+				layout.AttachNativeListPhysics(keyPrefix+"-search-list", popSearchWrap, listEl.Element, scrollSt, layout.NativeScrollOptions{
 					TopInset:    4,
 					BottomInset: 4,
 				})

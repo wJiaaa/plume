@@ -258,7 +258,7 @@ func (s *Store) recoverDrafts(ctx context.Context) error {
 				summary.UpdatedAt = draftUpdated
 			}
 			summary.MessageCount = count + 1
-			summaryJSON, err := json.Marshal(summary)
+			update, err := updateSummaryStatement(sid, summary)
 			if err != nil {
 				return err
 			}
@@ -267,21 +267,7 @@ func (s *Store) recoverDrafts(ctx context.Context) error {
 					SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
 					Args: []any{sid, nextSeq, string(msgJSON)},
 				},
-				{
-					SQL: `UPDATE sessions
-						  SET updated_at = ?, summary = ?, parent_id = ?, project_id = ?, owner = ?, archived = ?, pinned = ?
-						  WHERE id = ?`,
-					Args: []any{
-						summary.UpdatedAt,
-						string(summaryJSON),
-						storedParentID(summary),
-						storedProjectID(summary),
-						storedOwner(summary),
-						boolToInt(summary.Archived),
-						boolToInt(summary.Pinned),
-						sid,
-					},
-				},
+				update,
 				{
 					SQL:  "DELETE FROM drafts WHERE session_id = ?",
 					Args: []any{sid},

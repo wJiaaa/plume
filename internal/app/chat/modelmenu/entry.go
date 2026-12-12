@@ -7,21 +7,11 @@ import (
 	"plume/internal/core/session"
 )
 
-// ProjectModelOverride 是模型菜单所需的最小项目级模型配置投影，避免反向依赖 workspace/project。
-type ProjectModelOverride struct {
-	DefaultModel      string
-	Thinking          string
-	FavoriteModels    []string
-	HasFavoriteModels bool
-}
-
 // Host 定义模型选择菜单与切换重发所需的最小跨大域回调契约。
 type Host struct {
-	NotifyPopoutWindows     func()
-	ProjectModelOverrideFor func(cwd string) ProjectModelOverride
-	ReloadSessions          func()
-	ReplaceSessionSummary   func(updated session.Summary)
-	StartTurn               func(view *state.SessionView, text string, images []llm.Content, isContinue bool, model state.ComposerModel, fileRefs ...llm.FileAttachment)
+	SaveSelection        func(sessionID string, change session.ModelChange) bool
+	Resend               func(view *state.SessionView, req *state.PendingModelResend)
+	OpenProviderSettings func()
 }
 
 func (h *Host) orEmpty() *Host {
@@ -37,7 +27,7 @@ type view struct {
 }
 
 func ActiveThinkingEffort(a *state.App, h *Host) llm.ThinkingEffort {
-	return (&view{App: a, host: h.orEmpty()}).activeThinkingEffort()
+	return a.ThinkingEffortForSession(a.CurrentID)
 }
 
 func BuildModelMenu(a *state.App, h *Host) {
@@ -97,34 +87,9 @@ func EnsureModelMenuCache(a *state.App) *state.ModelMenuCache {
 	return (&view{App: a}).ensureModelMenuCache()
 }
 
-func ExecuteModelResend(a *state.App, h *Host, sv *state.SessionView, req *state.PendingModelResend) {
-	(&view{App: a, host: h.orEmpty()}).executeModelResend(sv, req)
-}
-
-func ModelForSession(a *state.App, h *Host, sessionID string) (state.ComposerModel, bool) {
-	return (&view{App: a, host: h.orEmpty()}).modelForSession(sessionID)
-}
-
-// ValidateSessionEngineAvailable 校验目标会话已绑定的外部执行引擎是否仍可用，防止卸载后静默偷换默认模型。
-func ValidateSessionEngineAvailable(a *state.App, sessionID string) error {
-	return (&view{App: a}).validateSessionEngineAvailable(sessionID)
-}
-
 // ModelForPane 返回指定 ChatPane 当前生效的模型。
 func ModelForPane(a *state.App, h *Host, cp *state.ChatPane) (state.ComposerModel, bool) {
 	return (&view{App: a, host: h.orEmpty()}).modelForPane(cp)
-}
-
-func SessionDescendants(a *state.App, rootID string) []string {
-	return (&view{App: a}).sessionDescendants(rootID)
-}
-
-func SyncSessionModelAndEffortOnSwitch(a *state.App, h *Host) {
-	(&view{App: a, host: h.orEmpty()}).syncSessionModelAndEffortOnSwitch()
-}
-
-func ThinkingEffortForSession(a *state.App, h *Host, sessionID string) llm.ThinkingEffort {
-	return (&view{App: a, host: h.orEmpty()}).thinkingEffortForSession(sessionID)
 }
 
 // ThinkingEffortForPane 返回指定 ChatPane 当前生效的思考档位。

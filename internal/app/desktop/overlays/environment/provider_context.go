@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/app/state/environment"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -302,7 +303,10 @@ func renderContextItemRow(spec contextItemRowSpec) {
 		})
 	}
 	if interactive {
-		btn := ui.ButtonBase().Key(spec.key).Group().Label(spec.title).Style(
+		btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key: spec.key, Label: func() string { return spec.title },
+			Tone: primitive.ToneGhost, Radius: primitive.RadiusSM,
+		}).Group().Style(
 			s.Width(s.Fill), s.Height(contextRowHeight),
 			s.Padding(0, theme.Space10), s.Align(s.Center), s.Justify(s.Start),
 			s.Cursor(s.CursorPointer), s.Background(s.Transparent),
@@ -334,7 +338,10 @@ func renderContextItemRow(spec contextItemRowSpec) {
 
 func renderEnvViewAllLink(key, label string, onClick func()) {
 	r := theme.Reader()
-	btn := ui.ButtonBase().Key(key).Label(label).Style(
+	btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key: key, Label: func() string { return label },
+		Tone: primitive.ToneGhost, Radius: primitive.RadiusSM,
+	}).Style(
 		s.Height(24), s.Padding(0, theme.Space10), s.Cursor(s.CursorPointer),
 		s.Align(s.Center), s.Background(s.Transparent),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {

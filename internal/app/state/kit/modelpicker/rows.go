@@ -11,6 +11,8 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -30,7 +32,7 @@ type pickerRenderCtx struct {
 	moveActive    func(delta int)
 	commitActive  func()
 	closeMenu     func()
-	pointerGate   *kit.PointerHoverGate
+	pointerGate   *overlay.PointerHoverGate
 	onRowHover    func(flatIdx int)
 }
 
@@ -101,7 +103,7 @@ func buildBrandRail(rc *pickerRenderCtx, housesMemo *ui.Memo[[]kit.ModelBrand], 
 		s.Width(38), s.NoShrink(true), s.Height(s.Fill),
 		s.BorderWidth(0, 1, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })),
 	).Children(func() {
-		anim.NativeScroll(rc.popKey+"-rail-scroll", nil, anim.NativeScrollOptions{
+		layout.NativeScroll(rc.popKey+"-rail-scroll", nil, layout.NativeScrollOptions{
 			HideScrollbar: true,
 			GuardNested:   true,
 		}, func() {
@@ -166,7 +168,7 @@ func buildSectionHead(rc *pickerRenderCtx, row visibleRow) {
 		s.Width(s.Fill), s.Height(pickerSectionHeadH),
 		s.Padding(0, 8), s.Gap(6), s.Align(s.Center),
 		s.Cursor(s.CursorPointer), s.Background(s.Transparent),
-		s.Radius(kit.PopoverRowRadius()),
+		s.Radius(overlay.PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			return s.Of(s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
 		}),
@@ -231,7 +233,7 @@ func buildSpecialRow(rc *pickerRenderCtx, row visibleRow) {
 	attrs := []s.Attr{
 		s.Width(s.Fill), s.Height(pickerRowHeight),
 		s.Padding(0, 10, 0, 8), s.Align(s.Center), s.Cursor(s.CursorPointer),
-		s.Radius(kit.PopoverRowRadius()),
+		s.Radius(overlay.PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			useAct := rc.searchable || st.keyedSig.Get()
 			return s.Of(
@@ -303,7 +305,7 @@ func buildModelRow(rc *pickerRenderCtx, row visibleRow) {
 	attrs := []s.Attr{
 		s.Width(s.Fill), s.Height(pickerRowHeight),
 		s.Align(s.Center), s.Cursor(s.CursorPointer),
-		s.Radius(kit.PopoverRowRadius()),
+		s.Radius(overlay.PopoverRowRadius()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			useAct := rc.searchable || st.keyedSig.Get()
 			return s.Of(

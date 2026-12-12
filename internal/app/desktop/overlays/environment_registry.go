@@ -7,9 +7,9 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	envreg "plume/internal/app/desktop/overlays/environment"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	envreg "plume/internal/app/state/environment/registry"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/runtime/bgjobs"
@@ -20,13 +20,10 @@ import (
 )
 
 func (a *view) ensureEnvRegistry() *envreg.Registry {
-	if a.RT == nil || a.RT.Ext == nil {
-		return envreg.NewDefaultRegistry()
+	if a.host.envRegistry == nil {
+		a.host.envRegistry = envreg.NewDefaultRegistry()
 	}
-	if a.RT.Ext.EnvRegistry == nil {
-		a.RT.Ext.EnvRegistry = envreg.NewDefaultRegistry()
-	}
-	return a.RT.Ext.EnvRegistry
+	return a.host.envRegistry
 }
 
 func (a *view) environmentProviderCtx(
@@ -34,7 +31,7 @@ func (a *view) environmentProviderCtx(
 	m locales.Messages,
 	host envview.Host,
 	envState *envview.State,
-	envRt *envreg.RuntimeState,
+	envRt *envview.RuntimeState,
 	includeDetails bool,
 ) envreg.ProviderContext {
 	if envState == nil {
@@ -54,7 +51,7 @@ func (a *view) environmentProviderCtx(
 		wakes   []wakeups.Entry
 		scList  []corescripts.ProjectScript
 		primary *corescripts.ProjectScript
-		runInfo *envreg.RunningScriptInfo
+		runInfo *envview.RunningScriptInfo
 	)
 	if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.BgJobs != nil && sid != "" {
 		jobs = a.RT.Ext.BgJobs.List(sid)
@@ -110,7 +107,8 @@ func (a *view) environmentProviderCtx(
 		Messages: m,
 		EnvState: envState, Runtime: envRt, Host: host, ProjectID: projectID,
 		Scripts: scList, PrimaryScript: primary, ImportableScripts: importable, RunningScript: runInfo,
-		Jobs: jobs, Endpoints: a.AgentRuntime.JobsPanel.Endpoints, Wakeups: wakes, CompactionCount: compCount,
+		Jobs:    envreg.JobsContext{Items: jobs, Endpoints: a.AgentRuntime.JobsPanel.Endpoints},
+		Wakeups: wakes, CompactionCount: compCount,
 		Opener: envreg.URLOpenerFunc{Open: openRouted, OpenExternalFn: openExt},
 	}
 	if !includeDetails {
@@ -126,7 +124,7 @@ func (a *view) environmentProviderCtx(
 			a.host.RunProjectScript(sid, projectID, host.CWD, sc.ID)
 		}
 	}
-	ctx.OnStopScript = func(info envreg.RunningScriptInfo) {
+	ctx.OnStopScript = func(info envview.RunningScriptInfo) {
 		if a.host.StopProjectScript != nil {
 			a.host.StopProjectScript(sid, info.JobID)
 		}
@@ -160,7 +158,7 @@ func (a *view) environmentProviderCtx(
 			}
 		}
 	}
-	ctx.OnOpenJob = func(targetSID, jobID string) {
+	ctx.Jobs.OnOpen = func(targetSID, jobID string) {
 		if runInfo != nil && runInfo.JobID != "" && runInfo.JobID == jobID {
 			if a.host.RevealProjectScript != nil {
 				a.host.RevealProjectScript(targetSID, jobID)
@@ -172,7 +170,7 @@ func (a *view) environmentProviderCtx(
 			a.focusMainWindowIf(fromPopout)
 		}
 	}
-	ctx.OnStopJob = func(_, jobID string) {
+	ctx.Jobs.OnStop = func(_, jobID string) {
 		if a.RT != nil && a.RT.Ext != nil && a.RT.Ext.BgJobs != nil {
 			if err := a.RT.Ext.BgJobs.Kill(jobID, false); err != nil {
 				a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
@@ -478,7 +476,7 @@ func (a *view) buildEnvironmentToggleForPane(cp *state.ChatPane) {
 	}
 }
 
-func (a *view) buildEnvironmentToggleWithState(sessionID, keyPrefix string, focused bool, envState *envview.State, envRt *envreg.RuntimeState) {
+func (a *view) buildEnvironmentToggleWithState(sessionID, keyPrefix string, focused bool, envState *envview.State, envRt *envview.RuntimeState) {
 	if sessionID == "" {
 		return
 	}

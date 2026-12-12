@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 )
 
@@ -38,11 +39,11 @@ func (a *view) resolveSessionMenuAnchor(menu *state.SessionMenuState) (anchor, c
 
 // buildProjectSortMenu 通过统一 PopoverHost 托管「项目」标题右侧的列表排序与展开/收起菜单。
 func (a *view) buildProjectSortMenu() {
-	kit.PopoverHost(func() bool {
+	overlay.PopoverHost(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		return a.SessionList.ProjectSortMenuOpen && a.SessionList.ProjectSortBtnHandle.Valid()
-	}, kit.PopoverHostOptions{}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		anchor := a.SessionList.ProjectSortBtnHandle
 		if !anchor.Valid() {
 			return
@@ -51,12 +52,12 @@ func (a *view) buildProjectSortMenu() {
 			a.SessionList.ProjectSortMenuOpen = false
 			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 		}
-		kit.Popover(kit.PopoverSpec{
+		overlay.Popover(overlay.PopoverSpec{
 			Key:       "project-sort-menu",
 			Anchor:    anchor,
-			Placement: kit.PopoverBottom,
-			Align:     kit.PopoverAlignEnd,
-			Width:     kit.PopoverWidthCompact,
+			Placement: overlay.PlacementBottom,
+			Align:     overlay.AlignEnd,
+			Width:     overlay.PopoverWidthCompact,
 			Role:      ui.RoleMenu,
 			Label:     locales.ProjectSortMenuLabel,
 			OnClose:   closeMenu,
@@ -86,7 +87,7 @@ func (a *view) buildProjectSortMenu() {
 					}
 				}, func(sk sortBodyKey) {
 					curM := locales.In(sk.locale)
-					kit.PopoverMenuSectionLabel("psort-label", curM.ProjectSortBy(), 4)
+					overlay.MenuSection("psort-label", curM.ProjectSortBy(), 4)
 					sortOpts := []struct {
 						mode, label string
 						icon        *ui.SVG
@@ -97,7 +98,7 @@ func (a *view) buildProjectSortMenu() {
 					}
 					for _, opt := range sortOpts {
 						mode := opt.mode
-						kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+						overlay.MenuItem(overlay.MenuItemSpec{
 							Key:      "psort-" + mode,
 							Icon:     opt.icon,
 							IconSize: 14,
@@ -112,7 +113,7 @@ func (a *view) buildProjectSortMenu() {
 						})
 					}
 					if sk.projCount > 0 {
-						kit.PopoverMenuSeparator()
+						overlay.MenuSeparator()
 						foldKey := "psort-collapse-all"
 						foldIcon := icons.ChevronsDownUp
 						foldTitle := curM.ProjectCollapseAll()
@@ -123,7 +124,7 @@ func (a *view) buildProjectSortMenu() {
 							foldTitle = curM.ProjectExpandAll()
 							nextCollapsed = false
 						}
-						kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+						overlay.MenuItem(overlay.MenuItemSpec{
 							Key: foldKey, Icon: foldIcon, IconSize: 14, Title: foldTitle,
 							OnClick: func() {
 								closeMenu()
@@ -148,7 +149,7 @@ func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summar
 		a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 	}
 
-	kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+	overlay.MenuItem(overlay.MenuItemSpec{
 		Key:      "smenu-proj-back",
 		Icon:     icons.FolderInput,
 		IconSize: 13,
@@ -158,7 +159,7 @@ func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summar
 			a.Signals.Notify(kit.DomainOverlays)
 		},
 	})
-	kit.PopoverMenuSeparator()
+	overlay.MenuSeparator()
 
 	for _, proj := range a.Projects {
 		prj := proj
@@ -167,7 +168,7 @@ func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summar
 		if isCurrent {
 			trailing = locales.SessionMenuCurrentProject()
 		}
-		kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+		overlay.MenuItem(overlay.MenuItemSpec{
 			Key:          "smenu-proj-" + prj.ID,
 			Icon:         icons.Folder,
 			IconSize:     13,
@@ -188,8 +189,8 @@ func (a *view) buildSessionMenuProjectsPage(menu *state.SessionMenuState, summar
 		if curProj != nil && curProj.Name != "" {
 			removeName = curProj.Name
 		}
-		kit.PopoverMenuSeparator()
-		kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+		overlay.MenuSeparator()
+		overlay.MenuItem(overlay.MenuItemSpec{
 			Key:      "smenu-proj-remove",
 			Icon:     icons.FolderInput,
 			IconSize: 13,
@@ -216,7 +217,7 @@ func (a *view) renderSidebarPluginMenuItems(keyPrefix string, items []stateplugi
 			key = fmt.Sprintf("%d", idx)
 		}
 		onClick := item.OnClick
-		kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+		overlay.MenuItem(overlay.MenuItemSpec{
 			Key:          keyPrefix + "-" + key,
 			Icon:         item.Icon,
 			IconSize:     13,
@@ -245,13 +246,13 @@ func (a *view) buildSessionOpenInSubmenu(
 	if a.SessionList.Menu != menu || menu.Mode != "" || !menu.OpenInSubmenu {
 		return
 	}
-	kit.Popover(kit.PopoverSpec{
+	overlay.Popover(overlay.PopoverSpec{
 		Key:       "session-openin-submenu-" + summary.ID,
 		Anchor:    menu.OpenInAnchorHandle,
-		Placement: kit.PopoverRight,
-		Align:     kit.PopoverAlignStart,
+		Placement: overlay.PlacementRight,
+		Align:     overlay.AlignStart,
 		Width:     SessionMenuWidth,
-		MaxHeight: kit.PopoverMaxHeight,
+		MaxHeight: overlay.PopoverMaxHeight,
 		Role:      ui.RoleMenu,
 		Label:     locales.SessionMenuOpenIn,
 		OnClose: func() {
@@ -266,7 +267,7 @@ func (a *view) buildSessionOpenInSubmenu(
 			}
 		},
 		Body: func(_ ui.Element) {
-			kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+			overlay.MenuItem(overlay.MenuItemSpec{
 				Key:      "smenu-open-window",
 				Icon:     icons.ExternalLink,
 				IconSize: 13,

@@ -18,7 +18,9 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/engines/nativeui"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -457,7 +459,7 @@ func (a *view) buildQueueRowActions(
 		})
 		actionBtn("qdel-", icons.Trash2, locales.Messages.ChatQueueDeleteItem, true, a.host.RemoveQueueItem)
 		ui.Show(hasPluginActs, func() {
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:      pc.scoped("qmore-" + itemID),
 				Icon:     icons.MoreHorizontal,
 				Label:    moreLabel,
@@ -472,12 +474,12 @@ func (a *view) buildQueueRowActions(
 	})
 
 	ui.Show(hasPluginActs, func() {
-		kit.Popover(kit.PopoverSpec{
+		overlay.Popover(overlay.PopoverSpec{
 			Key:       pc.scoped("qmore-pop-" + itemID),
 			Open:      moreOpen.Get,
 			Anchor:    moreEl,
-			Placement: kit.PopoverTop,
-			Align:     kit.PopoverAlignEnd,
+			Placement: overlay.PlacementTop,
+			Align:     overlay.AlignEnd,
 			Width:     180,
 			Role:      ui.RoleMenu,
 			Label:     moreLabel,
@@ -490,7 +492,7 @@ func (a *view) buildQueueRowActions(
 					}
 				}, func(k queueMoreMenuKey) {
 					editLabel := locales.In(k.locale).ChatEditMessageLabel()
-					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:   pc.scoped("qmore-edit-" + itemID),
 						Icon:  icons.Pencil,
 						Title: editLabel,
@@ -502,7 +504,7 @@ func (a *view) buildQueueRowActions(
 					})
 					for _, item := range pluginActsMemo.Peek() {
 						act := item
-						kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+						overlay.MenuItem(overlay.MenuItemSpec{
 							Key:      pc.scoped("qplug-" + itemID + "-" + act.Key),
 							Icon:     act.Icon,
 							Title:    act.Label,
@@ -523,11 +525,11 @@ func (a *view) buildQueueRowActions(
 }
 
 func (a *view) queueIconButton(key string, icon *ui.SVG, label, tip func() string, danger bool, onClick func()) {
-	tone := kit.IconToneGhost
+	tone := action.IconToneGhost
 	if danger {
-		tone = kit.IconToneDangerHover
+		tone = action.IconToneDangerHover
 	}
-	kit.IconButton(kit.IconButtonSpec{
+	action.IconButton(action.IconSpec{
 		Key:      key,
 		Icon:     icon,
 		Label:    label,

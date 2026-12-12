@@ -8,12 +8,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarext "plume/internal/app/sidebar/extensions"
-	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
@@ -137,7 +135,7 @@ func RequestEditResendWithFilesFor(
 		msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
 	}
-	model, ok := chatmodelmenu.ModelForSession(a, h.orEmpty().ModelMenu, view.Id)
+	model, ok := a.ModelForSession(view.Id)
 	if !ok {
 		return
 	}
@@ -313,10 +311,7 @@ func ExecuteRevertWithFiles(
 				}
 			}
 			view.Messages = kept
-			view.CompactionRuns = ctxRec.Runs
-			view.ContextEstimate = ctxRec.Estimate
-			view.LastStop = updated.Stop
-			sidebarsess.ReplaceSessionSummary(a, updated)
+			sessionops.ApplyTruncatedHistory(a, view, updated, ctxRec)
 			a.AgentRuntime.Workflow.EnsureInit()
 			a.AgentRuntime.Workflow.Delivery.Bump()
 			if undoFiles {
@@ -326,7 +321,7 @@ func ExecuteRevertWithFiles(
 				refreshAfterDiskChange(a, h, cwd)
 			}
 			if isEdit {
-				if model, ok := chatmodelmenu.ModelForSession(a, h.orEmpty().ModelMenu, sid); ok && startTurn != nil && view.Cancel == nil {
+				if model, ok := a.ModelForSession(sid); ok && startTurn != nil && view.Cancel == nil {
 					startTurn(view, editedText, editedImages, false, model, editedFileRefs...)
 				}
 			} else {

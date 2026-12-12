@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -67,21 +68,21 @@ func (a *view) buildProjectPickerPopover() {
 		scrollSt := kit.EnsureScroll(&a.Workspace.ProjectPickerScroll)
 
 		anchorHandle := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.ProjectPickerHandle }, a.Workspace.ProjectPickerHandle)
-		placement := kit.PopoverTop
+		placement := overlay.PlacementTop
 		if anchorHandle != (ui.Element{}) {
 			if b := anchorHandle.Bounds(); b.H > 0 && b.Y < 160 {
-				placement = kit.PopoverBottom
+				placement = overlay.PlacementBottom
 			}
 		}
 
-		kit.Popover(kit.PopoverSpec{
+		overlay.Popover(overlay.PopoverSpec{
 			Key:          "project-picker-popover",
 			Anchor:       anchorHandle,
 			Column:       state.AnchorPaneHandle(a.App),
 			Placement:    placement,
-			Align:        kit.PopoverAlignStart,
-			Width:        kit.PopoverWidthWide,
-			MaxHeight:    kit.PopoverMaxHeight,
+			Align:        overlay.AlignStart,
+			Width:        overlay.PopoverWidthWide,
+			MaxHeight:    overlay.PopoverMaxHeight,
 			Role:         ui.RoleMenu,
 			Label:        locales.ProjectPickerLabel,
 			ScrollState:  scrollSt,
@@ -127,12 +128,12 @@ func (a *view) buildProjectPickerPopover() {
 							if len(a.Projects) > 0 && k.needle != "" {
 								emptyText = curM.ProjectPickerNoMatch()
 							}
-							kit.PopoverMenuEmpty(emptyText)
+							overlay.MenuEmpty(emptyText)
 							return
 						}
 						for _, item := range listed {
 							proj := item
-							kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+							overlay.MenuItem(overlay.MenuItemSpec{
 								Key:           "ppick-" + proj.ID,
 								Icon:          icons.Folder,
 								IconSize:      13,
@@ -150,7 +151,7 @@ func (a *view) buildProjectPickerPopover() {
 				})
 			},
 			Footer: func() {
-				ui.Column().Style(s.Width(s.Fill), s.Padding(kit.PopoverMenuInset), s.Gap(2)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(overlay.PopoverMenuInset), s.Gap(2)).Children(func() {
 					sessions.SessionMenuItem(a.App, "ppick-add", icons.Plus, locales.SidebarNewProject(), false, 0, func() {
 						a.closeProjectPicker()
 						a.addProjectFromDialog()
@@ -188,14 +189,14 @@ func (a *view) buildBranchMenuPopover() {
 		ui.Watch(querySig.Get, func(v, _ string) { a.Workspace.BranchMenuQuery = v })
 		scrollSt := kit.EnsureScroll(&a.Workspace.BranchMenuScroll)
 
-		kit.Popover(kit.PopoverSpec{
+		overlay.Popover(overlay.PopoverSpec{
 			Key:          "branch-menu-popover",
 			Column:       state.AnchorPaneHandle(a.App),
 			Anchor:       state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.BranchChipHandle }, a.Workspace.BranchChipHandle),
-			Placement:    kit.PopoverTop,
-			Align:        kit.PopoverAlignStart,
-			Width:        kit.PopoverWidthWide,
-			MaxHeight:    kit.PopoverMaxHeight,
+			Placement:    overlay.PlacementTop,
+			Align:        overlay.AlignStart,
+			Width:        overlay.PopoverWidthWide,
+			MaxHeight:    overlay.PopoverMaxHeight,
 			Role:         ui.RoleMenu,
 			Label:        locales.BranchMenuLabel,
 			ScrollState:  scrollSt,
@@ -269,12 +270,12 @@ func (a *view) buildBranchMenuPopover() {
 							if len(list.Local) == 0 && len(list.Remote) == 0 {
 								emptyText = curM.BranchMenuNotGitRepo()
 							}
-							kit.PopoverMenuEmpty(emptyText)
+							overlay.MenuEmpty(emptyText)
 							return
 						}
 						if canCreate {
 							targetNew := k.rawQuery
-							kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+							overlay.MenuItem(overlay.MenuItemSpec{
 								Key: "branch-create-" + targetNew, Icon: icons.Plus, IconSize: 13, IconSlotWidth: -1,
 								Title: curM.BranchMenuCreateAndSwitch(targetNew), TitleSize: 13, Tooltip: targetNew,
 								OnClick: func() {
@@ -283,7 +284,7 @@ func (a *view) buildBranchMenuPopover() {
 								},
 							})
 							if len(local) > 0 || len(remote) > 0 {
-								kit.PopoverMenuSeparator()
+								overlay.MenuSeparator()
 							}
 						}
 						renderBranchRow := func(prefix, name string, isCurrent bool) {
@@ -300,7 +301,7 @@ func (a *view) buildBranchMenuPopover() {
 									title += "  " + strings.Join(syncParts, " ")
 								}
 							}
-							kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+							overlay.MenuItem(overlay.MenuItemSpec{
 								Key:           prefix + name,
 								Icon:          icons.GitBranch,
 								IconSize:      13,
@@ -323,7 +324,7 @@ func (a *view) buildBranchMenuPopover() {
 							renderBranchRow("branch-local-", name, name == k.cur)
 						}
 						if len(remote) > 0 {
-							kit.PopoverMenuSectionLabel("", curM.BranchMenuRemoteSection(), 6)
+							overlay.MenuSection("", curM.BranchMenuRemoteSection(), 6)
 							for _, name := range remote {
 								renderBranchRow("branch-remote-", name, false)
 							}
@@ -355,17 +356,17 @@ func (a *view) buildProjectMenu() {
 			a.Workspace.ProjectMenu = nil
 			a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 		}
-		spec := kit.PopoverSpec{
+		spec := overlay.PopoverSpec{
 			Key:       "project-menu-" + projCopy.ID,
-			Placement: kit.PopoverRight,
-			Align:     kit.PopoverAlignStart,
-			Width:     kit.PopoverWidthCompact,
+			Placement: overlay.PlacementRight,
+			Align:     overlay.AlignStart,
+			Width:     overlay.PopoverWidthCompact,
 			Role:      ui.RoleMenu,
 			Label:     locales.SidebarProjectActions,
 			OnClose:   closeMenu,
 		}
 		if menu.FromPoint {
-			spec.FromPoint, spec.Point, spec.Placement = true, menu.Point, kit.PopoverBottom
+			spec.FromPoint, spec.Point, spec.Placement = true, menu.Point, overlay.PlacementBottom
 		} else {
 			spec.Anchor = a.Workspace.ProjectMenuAnchorHandle
 		}
@@ -387,7 +388,7 @@ func (a *view) buildProjectMenu() {
 					a.host.OpenGitPanel(projCopy.Path)
 				}
 			})
-			kit.PopoverMenuSeparator()
+			overlay.MenuSeparator()
 			sessions.SessionMenuItem(a.App, "pmenu-add-folder", icons.FolderPlus, locales.ProjectMenuAddFolder(), false, 0, func() {
 				closeMenu()
 				a.addFolderToProjectFromDialog(projCopy.ID)
@@ -402,7 +403,7 @@ func (a *view) buildProjectMenu() {
 				closeMenu()
 				mygo.Shell.ShowItemInFolder(projCopy.Path)
 			})
-			kit.PopoverMenuSeparator()
+			overlay.MenuSeparator()
 			unarchivedCount := 0
 			for _, sum := range a.Sessions {
 				if !sum.Archived && sum.ProjectID == projCopy.ID {
@@ -426,6 +427,6 @@ func (a *view) buildProjectMenu() {
 				a.Signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 			})
 		}
-		kit.Popover(spec)
+		overlay.Popover(spec)
 	})
 }

@@ -2,7 +2,6 @@
 package sessionctl
 
 import (
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskwin "plume/internal/app/desktop/windows"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -64,5 +63,5 @@ func (s *Controller) ResetActiveSession() {
 	s.RestoreDraft()
 	deskwin.RestoreSessionPanelState(app, s.DeskWin, "")
 	sidebarproj.OnWorkspaceChanged(app, s.SidebarProj)
-	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(app, s.ChatModelMenu)
+	app.SyncSessionModelAndEffortOnSwitch()
 }

@@ -82,14 +82,14 @@ type Plugin struct {
 	childPane *childchat.ChildPane
 
 	// 以下字段跨主线程与 store.OnTruncated / AgentHooks / ChildTasks 后台回调共享，由 mu 保护。
-	mu          sync.RWMutex
-	host        stateplugins.HostContext
-	uiMounts    kit.UIMountHub
-	bindings    *sidechatdomain.BindingStore
-	marks       *sidechatdomain.MarkStore
-	changes     *sidechatdomain.ChangeTracker
-	truncHooked bool
-	enabled     atomic.Bool
+	mu               sync.RWMutex
+	host             stateplugins.HostContext
+	uiMounts         kit.UIMountHub
+	bindings         *sidechatdomain.BindingStore
+	marks            *sidechatdomain.MarkStore
+	changes          *sidechatdomain.ChangeTracker
+	cancelTruncation func()
+	enabled          atomic.Bool
 
 	// 以下均为 UI 主线程独占状态（零锁）。
 	prefs            PluginPrefs
@@ -196,9 +196,13 @@ func (p *Plugin) Deactivate(_ context.Context) error {
 	p.closeConfirm = nil
 	clear(p.panelTabBindings)
 	p.mu.Lock()
-	host := p.host
+	host, cancelTruncation := p.host, p.cancelTruncation
 	p.host = nil
+	p.cancelTruncation = nil
 	p.mu.Unlock()
+	if cancelTruncation != nil {
+		cancelTruncation()
+	}
 
 	p.pruneOwnPanelTabs()
 	p.notifyDomains(kit.DomainPanel, kit.DomainLayout, kit.DomainOverlays, kit.DomainPlugins)

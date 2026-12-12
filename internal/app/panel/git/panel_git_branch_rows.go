@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -115,7 +116,7 @@ func (a *view) buildGitBranchRow(tabID int, st *state.GitPanelState, name string
 		ui.Show(hovered, func() {
 			ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(2)).Children(func() {
 				if headBranch != "" && headBranch != name {
-					kit.IconButton(kit.IconButtonSpec{
+					action.IconButton(action.IconSpec{
 						Key:        rowKey + "-cmp",
 						Icon:       icons.GitCompare,
 						Label:      func() string { return m.GitBranchesCompare() },
@@ -128,7 +129,7 @@ func (a *view) buildGitBranchRow(tabID int, st *state.GitPanelState, name string
 					})
 				}
 				if !remote {
-					kit.IconButton(kit.IconButtonSpec{
+					action.IconButton(action.IconSpec{
 						Key:        rowKey + "-del",
 						Icon:       icons.Trash2,
 						Label:      func() string { return m.GitBranchesDelete() },
@@ -136,7 +137,7 @@ func (a *view) buildGitBranchRow(tabID int, st *state.GitPanelState, name string
 						Size:       22,
 						IconSize:   12,
 						Radius:     pal.Peek().RBtn,
-						Tone:       kit.IconToneDangerHover,
+						Tone:       action.IconToneDangerHover,
 						Disabled:   busyFn,
 						ShrinkZero: true,
 						OnClick:    a.onOverlayAction(func() { st.DeleteBranchConfirm = name }),
@@ -146,7 +147,7 @@ func (a *view) buildGitBranchRow(tabID int, st *state.GitPanelState, name string
 				if remote {
 					swIcon, swTip = icons.GitPullRequestArrow, m.GitBranchesCheckoutRemote()
 				}
-				kit.IconButton(kit.IconButtonSpec{
+				action.IconButton(action.IconSpec{
 					Key:        rowKey + "-sw",
 					Icon:       swIcon,
 					Label:      func() string { return swTip },
@@ -198,7 +199,7 @@ func (a *view) buildGitCommitTargetBranchRow(tabID int, st *state.GitPanelState,
 						s.Grow(1), s.MinWidth(0), s.FontSize(13),
 						theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.TextColor(cur.Ink), s.PlaceholderColor(cur.InkFaint)) }),
 					).Label(locales.GitCommitNewBranch).Disabled(disabled).AutoFocus().Ref(&st.CommitNewBranchInput)
-					kit.IconButton(kit.IconButtonSpec{
+					action.IconButton(action.IconSpec{
 						Key:      fmt.Sprintf("git-new-br-cancel-%d", tabID),
 						Icon:     icons.Close,
 						Label:    locales.CommonCancel,

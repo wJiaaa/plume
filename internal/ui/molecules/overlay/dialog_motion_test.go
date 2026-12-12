@@ -1,5 +1,5 @@
 // dialog_motion_test.go 回归验证弹窗双向动效（打开首帧柔和起步、重首帧抗腰斩、停稳零空转）与全局克制圆角规范（#019）。
-package theme
+package overlay
 
 import (
 	"fmt"
@@ -9,6 +9,7 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"plume/internal/ui/tokens/theme"
 )
 
 func formatTrackSeries(xs []float32) string {
@@ -25,15 +26,15 @@ func formatTrackSeries(xs []float32) string {
 // TestDialogMotionOpenSmoothStartAndHeavyFirstFrameNoPrematureCutoff 验证：
 // 1. 打开首帧不再返回 cur=0 白顿一帧，而是轻柔起步在 (0.04, 0.18) 且全程单调平滑、单帧最大步进 <= 0.25；
 // 2. 模拟主线程构建耗时 80ms 的重首帧场景，t0+200ms 旧定时器时刻 animating 绝不被提前腰斩；
-// 3. 模拟极端冷启动慢首帧 220ms（超过 DialogEnterDuration）场景，定时器绝不误消费 startPending 吞掉整段入场动画；
+// 3. 模拟极端冷启动慢首帧 220ms（超过 theme.DialogEnterDuration）场景，定时器绝不误消费 startPending 吞掉整段入场动画；
 // 4. 动画完整落定后 animating 自动归 false 且 FrameRequested()==false 零空转。
 func TestDialogMotionOpenSmoothStartAndHeavyFirstFrameNoPrematureCutoff(t *testing.T) {
 	t.Run("normal-open-14-frames", func(t *testing.T) {
-		var tr DialogMotionTrack
+		var tr theme.DialogMotionTrack
 		t0 := time.Unix(6000, 0)
 		tr.Sync(t0, false, false)
 
-		if p, moving, rem := tr.Sync(t0, true, false); p != 0 || !moving || rem != DialogEnterDuration {
+		if p, moving, rem := tr.Sync(t0, true, false); p != 0 || !moving || rem != theme.DialogEnterDuration {
 			t.Fatalf("Sync 打开瞬态应等待首帧：p=%v moving=%v rem=%v", p, moving, rem)
 		}
 
@@ -63,7 +64,7 @@ func TestDialogMotionOpenSmoothStartAndHeavyFirstFrameNoPrematureCutoff(t *testi
 	})
 
 	t.Run("heavy-80ms-first-frame-no-cutoff", func(t *testing.T) {
-		var tr DialogMotionTrack
+		var tr theme.DialogMotionTrack
 		openSig := ui.NewSignal(false)
 		reducedSig := ui.NewSignal(false)
 		var animating ui.Reader[bool]
@@ -73,7 +74,7 @@ func TestDialogMotionOpenSmoothStartAndHeavyFirstFrameNoPrematureCutoff(t *testi
 		var samples []float32
 
 		tt := ui.NewTesterWith(func() {
-			mounted, animating = BindDialogMotion(&tr, openSig.Get, reducedSig.Peek)
+			mounted, animating = bindDialogMotion(&tr, openSig.Get, reducedSig.Peek)
 			ui.Show(mounted.Get, func() {
 				box = ui.Box().Key("heavy-dlg").Style(s.Width(64), s.Height(64))
 				box.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -86,7 +87,7 @@ func TestDialogMotionOpenSmoothStartAndHeavyFirstFrameNoPrematureCutoff(t *testi
 						p.RepaintNext()
 					}
 				})
-				BindDialogBackdropRepaint(box, openSig.Get, animating)
+				bindDialogBackdropRepaint(box, openSig.Get, animating)
 			})
 		}, 64, 64, ui.TesterOptions{Now: time.Unix(7000, 0)})
 
@@ -142,7 +143,7 @@ func TestDialogMotionOpenSmoothStartAndHeavyFirstFrameNoPrematureCutoff(t *testi
 	})
 
 	t.Run("extreme-220ms-slow-first-frame-does-not-swallow-animation", func(t *testing.T) {
-		var tr DialogMotionTrack
+		var tr theme.DialogMotionTrack
 		openSig := ui.NewSignal(false)
 		reducedSig := ui.NewSignal(false)
 		var animating ui.Reader[bool]
@@ -151,7 +152,7 @@ func TestDialogMotionOpenSmoothStartAndHeavyFirstFrameNoPrematureCutoff(t *testi
 		var samples []float32
 
 		tt := ui.NewTesterWith(func() {
-			mounted, anim := BindDialogMotion(&tr, openSig.Get, reducedSig.Peek)
+			mounted, anim := bindDialogMotion(&tr, openSig.Get, reducedSig.Peek)
 			animating = anim
 			ui.Show(mounted.Get, func() {
 				box = ui.Box().Key("extreme-dlg").Style(s.Width(64), s.Height(64))
@@ -165,13 +166,13 @@ func TestDialogMotionOpenSmoothStartAndHeavyFirstFrameNoPrematureCutoff(t *testi
 						p.RepaintNext()
 					}
 				})
-				BindDialogBackdropRepaint(box, openSig.Get, animating)
+				bindDialogBackdropRepaint(box, openSig.Get, animating)
 			})
 		}, 64, 64, ui.TesterOptions{Now: time.Unix(8000, 0)})
 
 		tt.Frame()
 		openSig.Set(true)
-		// 模拟极端冷启动首帧阻塞 220ms（超过 DialogEnterDuration=200ms），旧定时器会先醒来！
+		// 模拟极端冷启动首帧阻塞 220ms（超过 theme.DialogEnterDuration=200ms），旧定时器会先醒来！
 		tt.Advance(204 * time.Millisecond)
 		if !animating.Peek() {
 			t.Fatalf("首帧尚未绘制前，200ms 定时器绝不可误消费 startPending 提前关闭 animating 吞掉整段动画")
@@ -200,34 +201,13 @@ func TestDialogMotionOpenSmoothStartAndHeavyFirstFrameNoPrematureCutoff(t *testi
 	})
 }
 
-func TestGlobalRestrainedRadiusScale(t *testing.T) {
-	for _, dark := range []bool{false, true} {
-		p := Compute(dark, AccentBlue, 0.5)
-		if p.RXS != 6 || p.RSM != 8 || p.RBtn != 10 {
-			t.Fatalf("dark=%v 基础圆角令牌异常：RXS=%v RSM=%v RBtn=%v", dark, p.RXS, p.RSM, p.RBtn)
-		}
-		if p.RCard < 12 || p.RCard > 14 {
-			t.Fatalf("dark=%v 内嵌业务卡片圆角 RCard 应收紧在 [12, 14]，got=%v", dark, p.RCard)
-		}
-		if p.RDialog < 18 || p.RDialog > 20 {
-			t.Fatalf("dark=%v 大弹窗/主输入框圆角 RDialog 应收紧在 [18, 20]，got=%v", dark, p.RDialog)
-		}
-		if !(p.RXS < p.RSM && p.RSM < p.RBtn && p.RBtn < p.RCard && p.RCard < p.RDialog && p.RDialog < p.RPill) {
-			t.Fatalf("dark=%v 全局圆角阶梯必须严格单调递增：%+v", dark, []float32{p.RXS, p.RSM, p.RBtn, p.RCard, p.RDialog, p.RPill})
-		}
-		if p.RBubble > p.RDialog {
-			t.Fatalf("dark=%v 用户气泡圆角 RBubble(%v) 不应大于 RDialog(%v)", dark, p.RBubble, p.RDialog)
-		}
-	}
-}
-
 // TestDialogHeavyFirstFrameCardEffectAndBackdropSyncPixels 用真实 GPU 离屏缩放效果 + 毛玻璃遮罩
 // 端到端验证主线程 80ms 重首帧打开场景：
 // 1. t0+80ms 首帧立刻柔和现身（无 0.000 白顿）；
 // 2. t0+200ms 越过旧定时器到期点时，card 绝不被提前卸载 Effect(nil) 硬切至 1.000 满亮度；
 // 3. 打开 14 帧与关闭 14 帧的 backdrop 与 card 像素曲线双向单调丝滑、高度同频、零末帧断崖、停稳零空转。
 func TestDialogHeavyFirstFrameCardEffectAndBackdropSyncPixels(t *testing.T) {
-	var tr DialogMotionTrack
+	var tr theme.DialogMotionTrack
 	openSig := ui.NewSignal(false)
 	reducedSig := ui.NewSignal(false)
 	paintReady := ui.NewSignal(false)
@@ -235,7 +215,7 @@ func TestDialogHeavyFirstFrameCardEffectAndBackdropSyncPixels(t *testing.T) {
 
 	tt := ui.NewTesterWith(func() {
 		ui.Current().Root().Style(s.Background(s.RGB(20, 40, 80)))
-		mounted, anim := BindDialogMotion(&tr, openSig.Get, reducedSig.Peek)
+		mounted, anim := bindDialogMotion(&tr, openSig.Get, reducedSig.Peek)
 		animating = anim
 		// paintReady 模拟主线程耗时 80ms 同步构建 DOM 后，backdrop 与 card 才同帧首次进入绘制。
 		ui.Show(func() bool { return mounted.Get() && paintReady.Get() }, func() {
@@ -247,13 +227,13 @@ func TestDialogHeavyFirstFrameCardEffectAndBackdropSyncPixels(t *testing.T) {
 				if moving {
 					p.RepaintNext()
 				}
-				if cur <= dialogEffectEpsilon {
+				if cur <= dialogHostEpsilon {
 					return
 				}
 				tint := s.RGBA(255, 255, 255, 0.60)
-				DrawFrostedSurfaceOpacity(p, r, 4, tint, tint, 0, cur)
+				theme.DrawFrostedSurfaceOpacity(p, r, 4, tint, tint, 0, cur)
 			})
-			BindDialogBackdropRepaint(backdrop, openSig.Get, animating)
+			bindDialogBackdropRepaint(backdrop, openSig.Get, animating)
 
 			card := ui.Box().Key("sync-card").Style(
 				s.Position(s.Absolute), s.Left(70), s.Top(70), s.Width(120), s.Height(120),
@@ -261,7 +241,7 @@ func TestDialogHeavyFirstFrameCardEffectAndBackdropSyncPixels(t *testing.T) {
 			)
 			ui.Effect(func() {
 				if animating.Get() || !openSig.Get() {
-					card.Effect(DialogScaleFadeEffect(&tr, ui.Point{X: 16, Y: 16}))
+					card.Effect(theme.DialogScaleFadeEffect(&tr, ui.Point{X: 16, Y: 16}))
 				} else {
 					card.Effect(nil)
 				}
@@ -342,6 +322,103 @@ func TestDialogHeavyFirstFrameCardEffectAndBackdropSyncPixels(t *testing.T) {
 	if tt.FrameRequested() {
 		t.Fatalf("关闭停稳后不应继续请求帧")
 	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("Untracked=%v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("OwnedWrites=%v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("StaticEffects=%v", se)
+	}
+}
+func TestDialogBackdropRepaintLifecycle(t *testing.T) {
+	var track theme.DialogMotionTrack
+	openSig := ui.NewSignal(false)
+	unrelatedSig := ui.NewSignal(0)
+	reducedSig := ui.NewSignal(false)
+	drawCount := 0
+	var lastCur float32
+
+	tt := ui.NewTesterWith(func() {
+		openReader := func() bool {
+			_ = unrelatedSig.Get()
+			return openSig.Get()
+		}
+		mounted, animating := bindDialogMotion(&track, openReader, reducedSig.Peek)
+		ui.Show(mounted.Get, func() {
+			backdrop := ui.Box().Key("test-backdrop").Style(s.Width(64), s.Height(64))
+			backdrop.Draw(func(p *ui.Painter, r ui.Rect) {
+				drawCount++
+				cur, moving, _ := track.Sample(p.Now())
+				lastCur = cur
+				if moving {
+					p.RepaintNext()
+				}
+				if cur > dialogHostEpsilon {
+					p.Fill(r, s.RGBA(0, 0, 0, 0.5*cur), 0)
+				}
+			})
+			bindDialogBackdropRepaint(backdrop, openReader, animating)
+		})
+	}, 64, 64, ui.TesterOptions{Now: time.Unix(5000, 0)})
+
+	tt.Frame()
+	if drawCount != 0 {
+		t.Fatalf("关闭初始态不应绘制遮罩，got=%d", drawCount)
+	}
+
+	// 1. 打开并落定稳态：之后无关信号更新不得唤醒 backdrop 重绘（稳态零开销）。
+	openSig.Set(true)
+	tt.Frame()
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+	if lastCur != 1 || tt.FrameRequested() {
+		t.Fatalf("入场落定后应为 1 且停稳：lastCur=%v frameReq=%v", lastCur, tt.FrameRequested())
+	}
+	steadyDraws := drawCount
+	unrelatedSig.Set(1)
+	tt.Frame()
+	unrelatedSig.Set(2)
+	tt.Frame()
+	if drawCount != steadyDraws {
+		t.Fatalf("稳态打开期间无关信号变化不应触发 backdrop 重绘：before=%d after=%d", steadyDraws, drawCount)
+	}
+
+	// 2. 触发关闭：立刻唤醒 backdrop 逐帧淡出直至卸载，且停稳零空转。
+	openSig.Set(false)
+	tt.Frame()
+	if drawCount <= steadyDraws {
+		t.Fatalf("关闭退场应立即唤醒 backdrop 重绘：before=%d after=%d", steadyDraws, drawCount)
+	}
+	tt.Frame()
+	tt.Frame()
+	if lastCur >= 0.90 || lastCur <= 0.05 {
+		t.Fatalf("关闭退场第 3 帧应处于平滑中段衰减，got=%.3f", lastCur)
+	}
+
+	// 3. 半途折返重新打开：立即唤醒并从当前进度回升至 1。
+	midCur := lastCur
+	openSig.Set(true)
+	tt.Frame()
+	tt.Frame()
+	if lastCur <= midCur {
+		t.Fatalf("半途折返后遮罩进度应回升：mid=%.3f after=%.3f", midCur, lastCur)
+	}
+	tt.Advance(260 * time.Millisecond)
+	tt.Frame()
+	if lastCur != 1 || tt.FrameRequested() {
+		t.Fatalf("折返落定后应回到 1 且零空转：lastCur=%v frameReq=%v", lastCur, tt.FrameRequested())
+	}
+
+	// 4. ReduceMotion=true 单帧瞬切卸载，零空转。
+	reducedSig.Set(true)
+	openSig.Set(false)
+	tt.Frame()
+	if tt.FrameRequested() {
+		t.Fatalf("ReduceMotion=true 关闭后不应继续请求帧")
+	}
+
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Fatalf("Untracked=%v", u)
 	}

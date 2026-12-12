@@ -12,6 +12,8 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
@@ -117,7 +119,7 @@ func buildMarkdownTableGrid(ctx mdTableGridCtx, hscroll *ui.ScrollState, headRow
 	sc := ui.ScrollView().Key("mdtbl-sc-"+ctx.tableKey).Style(
 		s.Direction(s.Horizontal), s.Overflow(s.ScrollX), s.Width(s.Fill),
 	).TrackScroll(hscroll).Scrollbars(false)
-	overX := anim.AttachNativeHorizontalPhysics(sc, hscroll, anim.NativeScrollHorizontalOptions{})
+	overX := layout.AttachNativeHorizontalPhysics(sc, hscroll, layout.NativeScrollHorizontalOptions{})
 
 	sc.Children(func() {
 		grid := ui.Column().Key("mdtbl-grid-"+ctx.tableKey).Role(ui.RoleTable).Style(
@@ -271,13 +273,13 @@ func (a *view) buildMarkdownTableWrapOverlay(
 			if wrapped {
 				ic = icons.MoveHorizontal
 			}
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:      "mdtbl-wrapbtn-" + tableKey,
 				Icon:     ic,
 				Label:    tipFn,
 				Size:     24,
 				IconSize: 13,
-				Tone:     kit.IconToneMuted,
+				Tone:     action.IconToneMuted,
 				Active:   func() bool { return wrapped },
 				OnClick: func() {
 					next := !wrappedSig.Peek()

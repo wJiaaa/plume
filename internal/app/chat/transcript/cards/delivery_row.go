@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -252,7 +253,7 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 
 			if onJump != nil {
 				curP := pal.Peek()
-				kit.IconButton(kit.IconButtonSpec{
+				action.IconButton(action.IconSpec{
 					Key:      rowKey + "-jump",
 					Icon:     icons.ArrowUpRight,
 					Label:    openTipFn,

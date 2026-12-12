@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -159,7 +160,7 @@ func (a *view) buildPlanToolbar(
 						ShrinkZero: true,
 						OnClick:    func() { a.openPlanFileExternal(snapMemo.Peek().filePath) },
 					}).Style(btnRadius)
-					kit.IconButton(kit.IconButtonSpec{
+					action.IconButton(action.IconSpec{
 						Key:   fmt.Sprintf("plan-ext-menu-%d", tabID),
 						Icon:  icons.ChevronDown,
 						Label: func() string { return msgsFn().PlanSwitchExternalAppTip() },
@@ -226,12 +227,12 @@ func (a *view) buildPlanPickerPopover(
 		plansSig     uint64
 		locale       string
 	}
-	kit.Popover(kit.PopoverSpec{
+	overlay.Popover(overlay.PopoverSpec{
 		Key:       fmt.Sprintf("plan-picker-%d", tabID),
 		Anchor:    st.PickerBtnHandle,
-		Placement: kit.PopoverBottom,
-		Align:     kit.PopoverAlignStart,
-		Width:     kit.PopoverWidthWide,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignStart,
+		Width:     overlay.PopoverWidthWide,
 		Label:     locales.PlanPanelTab,
 		OnClose: func() {
 			st.PickerOpen = false
@@ -265,7 +266,7 @@ func (a *view) buildPlanPickerPopover(
 					if strings.TrimSpace(label) == "" {
 						label = m.PlanPanelTab()
 					}
-					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:   fmt.Sprintf("plan-pick-pending-%d", tabID),
 						Icon:  icons.FileText,
 						Title: label,
@@ -288,7 +289,7 @@ func (a *view) buildPlanPickerPopover(
 				}
 				for idx, item := range st.Plans {
 					pl := item
-					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:   fmt.Sprintf("plan-pick-%d-%d", tabID, idx),
 						Icon:  icons.FileText,
 						Title: pl.Title,
@@ -340,11 +341,11 @@ func (a *view) buildPlanExternalAppMenu(
 	if anchor != nil {
 		anchorEl = *anchor
 	}
-	kit.Popover(kit.PopoverSpec{
+	overlay.Popover(overlay.PopoverSpec{
 		Key:       fmt.Sprintf("plan-ext-pop-%d", tabID),
 		Anchor:    anchorEl,
-		Placement: kit.PopoverBottom,
-		Align:     kit.PopoverAlignEnd,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignEnd,
 		Width:     200,
 		Role:      ui.RoleMenu,
 		Label:     locales.PlanSwitchExternalAppTip,
@@ -362,7 +363,7 @@ func (a *view) buildPlanExternalAppMenu(
 				pref := strings.TrimSpace(a.Prefs.PreferredEditor)
 				for _, item := range editors {
 					ed := item
-					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:      fmt.Sprintf("plan-ext-ed-%d-%s", tabID, ed.ID),
 						Icon:     icons.ExternalLink,
 						Title:    ed.Name,
@@ -377,7 +378,7 @@ func (a *view) buildPlanExternalAppMenu(
 						},
 					})
 				}
-				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:      fmt.Sprintf("plan-ext-sys-%d", tabID),
 					Icon:     icons.FileText,
 					Title:    m.PreviewOpenDefault(),
@@ -389,7 +390,7 @@ func (a *view) buildPlanExternalAppMenu(
 						}
 					},
 				})
-				kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+				overlay.MenuItem(overlay.MenuItemSpec{
 					Key:   fmt.Sprintf("plan-ext-reveal-%d", tabID),
 					Icon:  icons.FolderOpen,
 					Title: kit.PreferredEditorRevealLabel(m),

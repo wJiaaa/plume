@@ -9,6 +9,7 @@ import (
 	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
+	"plume/internal/ui/molecules/overlay"
 )
 
 func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
@@ -39,8 +40,8 @@ func TestEffortTriggerOrderSliderHelpAndPersistence(t *testing.T) {
 	if !ok {
 		t.Fatalf("未打开推理强度弹层，画面上是 %q", h.tester.Texts())
 	}
-	if math.Abs(float64(cardRect.W-kit.PopoverWidthDefault)) > 2 {
-		t.Fatalf("推理强度弹层宽度应为 %v，实际 %v", kit.PopoverWidthDefault, cardRect.W)
+	if math.Abs(float64(cardRect.W-overlay.PopoverWidthDefault)) > 2 {
+		t.Fatalf("推理强度弹层宽度应为 %v，实际 %v", overlay.PopoverWidthDefault, cardRect.W)
 	}
 	for _, want := range []string{"更快", "更聪明", "不推理，直接作答。最快。"} {
 		if !h.tester.HasText(want) {

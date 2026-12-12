@@ -388,14 +388,20 @@ func buildShortcutBadgePill(key string, count int, danger bool) {
 		}
 		return cur.Accent
 	})
-	onAccent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.OnAccent })
+	foreground := theme.ColorOf(r, func(cur theme.Palette) s.Color {
+		background := cur.Accent
+		if danger {
+			background = cur.Danger
+		}
+		return theme.ReadableInk(background, cur.OnAccent)
+	})
 	ui.Box().Key(key).Style(
 		s.MinWidth(16), s.Height(16), s.Padding(0, 4), s.Radius(8),
 		s.Background(bg), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true),
 	).IgnoreInput(true).Children(func() {
 		ui.Text(label).Style(
 			s.Font("monospace"), s.FontSize(9.5), s.FontWeight(theme.WeightSemibold),
-			s.LineHeight(1), s.FontFeatures("tnum"), s.TextColor(onAccent), s.SingleLine(true),
+			s.LineHeight(1), s.FontFeatures("tnum"), s.TextColor(foreground), s.SingleLine(true),
 		)
 	})
 }

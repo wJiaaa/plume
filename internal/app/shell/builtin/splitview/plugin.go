@@ -183,7 +183,7 @@ func (p *Plugin) collapseToActiveSinglePane() {
 	if mgr == nil {
 		return
 	}
-	snap := p.captureDraftSnapshot()
+	snap := p.captureDraftSnapshot("")
 	if mgr.IsSplit() {
 		if mgr.ActiveID == pane.SecondaryID {
 			mgr.ClosePane(pane.PrimaryID)

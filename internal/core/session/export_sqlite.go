@@ -115,25 +115,12 @@ func writeSingleSessionSQLite(
 		return e
 	}
 
-	summaryBody, err := json.Marshal(summary)
+	insert, err := insertSummaryStatement(summary, nil)
 	if err != nil {
 		return failOut(err)
 	}
 	stmts := make([]sqlitedb.Statement, 0, 1+len(records)+len(queue)+len(spends)+len(uiStates)+4)
-	stmts = append(stmts, sqlitedb.Statement{
-		SQL: `INSERT INTO sessions (id, updated_at, summary, parent_id, project_id, owner, archived, pinned)
-			  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		Args: []any{
-			summary.ID,
-			summary.UpdatedAt,
-			string(summaryBody),
-			storedParentID(summary),
-			storedProjectID(summary),
-			storedOwner(summary),
-			boolToInt(summary.Archived),
-			boolToInt(summary.Pinned),
-		},
-	})
+	stmts = append(stmts, insert)
 	for _, r := range records {
 		msgBody, merr := marshalRecordBody(r)
 		if merr != nil {

@@ -116,8 +116,8 @@ func TestModelMenuCacheInvalidationAndBrandPrecompute(t *testing.T) {
 	if !c1.Clashes["shared model"] {
 		t.Fatalf("跨供应商同名模型应记入 clashes，实际=%v", c1.Clashes)
 	}
-	if a.Models[0].Brand != kit.BrandClaude || a.Models[1].Brand != kit.BrandOpenAI || a.Models[2].Brand != kit.BrandDeepSeek {
-		t.Fatalf("品牌预计算异常：got=[%s %s %s]", a.Models[0].Brand, a.Models[1].Brand, a.Models[2].Brand)
+	if c1.Search[0].Brand != kit.BrandClaude || c1.Search[1].Brand != kit.BrandOpenAI || c1.Search[2].Brand != kit.BrandDeepSeek {
+		t.Fatalf("品牌预计算异常：got=[%s %s %s]", c1.Search[0].Brand, c1.Search[1].Brand, c1.Search[2].Brand)
 	}
 	if len(c1.ByHouse[kit.BrandClaude]) != 1 || len(c1.ByHouse[kit.BrandOpenAI]) != 1 || len(c1.ByHouse[kit.BrandDeepSeek]) != 1 {
 		t.Fatalf("按厂商分组缓存异常：%+v", c1.ByHouse)
@@ -146,8 +146,8 @@ func TestModelMenuCacheInvalidationAndBrandPrecompute(t *testing.T) {
 		{Id: "x/qwen-max", ProviderID: "x", ModelID: "qwen-max", Name: "Qwen Max", Provider: "X", Window: "128k"},
 	}
 	c4 := chatmodelmenu.EnsureModelMenuCache(&a.App)
-	if len(c4.Groups) != 1 || a.Models[0].Brand != kit.BrandQwen || c4.Clashes["shared model"] {
-		t.Fatalf("直接替换 a.models 后缓存未刷新：groups=%d brand=%s clashes=%v", len(c4.Groups), a.Models[0].Brand, c4.Clashes)
+	if len(c4.Groups) != 1 || c4.Search[0].Brand != kit.BrandQwen || c4.Clashes["shared model"] {
+		t.Fatalf("直接替换 a.models 后缓存未刷新：groups=%d brand=%s clashes=%v", len(c4.Groups), c4.Search[0].Brand, c4.Clashes)
 	}
 }
 

@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -197,14 +198,14 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 	})
 
 	var lastCtxMenu deliveryCtxMenuState
-	kit.PopoverHostKeyed(func() string {
+	overlay.PopoverHostKeyed(func() string {
 		st := ctrl.ctxMenuSig.Get()
 		if !st.Open {
 			return ""
 		}
 		lastCtxMenu = st
 		return fmt.Sprintf("%s@%.0f,%.0f", st.Path, st.Point.X, st.Point.Y)
-	}, kit.PopoverHostOptions{}, func(string) {
+	}, overlay.PopoverHostOptions{}, func(string) {
 		buildDeliveryContextMenu(host, ctrl, cacheKey, lastCtxMenu, ui.Untrack(ctx.readMsgs))
 	})
 }

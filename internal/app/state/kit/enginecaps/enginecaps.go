@@ -2,6 +2,8 @@
 package enginecaps
 
 import (
+	"cmp"
+	"fmt"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -184,4 +186,41 @@ func MissingNativeTools(m pane.ComposerModel) []string {
 		}
 	}
 	return missing
+}
+
+// HarnessID 返回外部模型的持久化引擎标识，原生模型使用空串。
+func HarnessID(m pane.ComposerModel) string {
+	if !IsExternalEngine(m) {
+		return ""
+	}
+	return cmp.Or(strings.TrimSpace(m.AgentID), strings.TrimSpace(m.PluginID), strings.TrimSpace(m.ProviderID))
+}
+
+// ResolveBoundModel 校验解析出的候选本身，防止同一引擎的其他模型仍在目录时误用全局默认。
+func ResolveBoundModel(models []pane.ComposerModel, index int, harnessID, modelID, owner string) (pane.ComposerModel, error) {
+	var selected pane.ComposerModel
+	if index >= 0 && index < len(models) {
+		selected = models[index]
+	}
+	harnessID = strings.TrimSpace(harnessID)
+	if harnessID == "plume.default-harness" {
+		harnessID = ""
+	}
+	modelID = strings.TrimSpace(modelID)
+	sideChat := strings.TrimSpace(owner) == "plume.side-chat" && modelID != ""
+	if harnessID == "" && !sideChat {
+		return selected, nil
+	}
+	if (harnessID == "" || HarnessID(selected) == harnessID) && (!sideChat || selected.Id == modelID) {
+		return selected, nil
+	}
+	for _, m := range models {
+		if (harnessID == "" || HarnessID(m) == harnessID) && modelID != "" && (m.Id == modelID || m.ModelID == modelID) {
+			return m, nil
+		}
+	}
+	if harnessID != "" {
+		return pane.ComposerModel{}, fmt.Errorf("bound external engine %q is unavailable; refusing silent fallback", harnessID)
+	}
+	return pane.ComposerModel{}, fmt.Errorf("sidechat bound model/engine %q is unavailable; refusing silent fallback", modelID)
 }

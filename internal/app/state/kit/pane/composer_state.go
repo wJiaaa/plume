@@ -101,21 +101,20 @@ func SwapInteractiveState(a, b *ComposerUIState) {
 // SharedComposerCaches 汇总同一窗口内各聊天窗格共享的媒体位图缓存、Markdown 主题缓存、
 // 多槽文件引用解析缓存与媒体垃圾回收协调态，避免被按窗格重复实例化。
 type SharedComposerCaches struct {
-	MediaBitmaps           MediaBitmapCache
-	MarkdownImages         MarkdownImageCache
-	MdTheme                *markdown.Theme
-	BubbleMDTheme          *markdown.Theme
-	ThinkingMDTheme        *markdown.Theme
-	MdThemeKey             MdThemeKey
-	MdAnimPalKey           MdAnimPaletteKey
-	MdAnimPal              theme.Palette
-	MdAnimPalValid         bool
-	MdTableWrap            map[string]bool
-	FileExistCache         map[string]WorkspacePathKind
-	FileExistCWD           string
-	FileRefCache           WorkspaceFileRefCache
-	ExtFileExistCache      map[string]WorkspacePathKind
-	SessionModelPersistGen map[string]int
+	MediaBitmaps      MediaBitmapCache
+	MarkdownImages    MarkdownImageCache
+	MdTheme           *markdown.Theme
+	BubbleMDTheme     *markdown.Theme
+	ThinkingMDTheme   *markdown.Theme
+	MdThemeKey        MdThemeKey
+	MdAnimPalKey      MdAnimPaletteKey
+	MdAnimPal         theme.Palette
+	MdAnimPalValid    bool
+	MdTableWrap       map[string]bool
+	FileExistCache    map[string]WorkspacePathKind
+	FileExistCWD      string
+	FileRefCache      WorkspaceFileRefCache
+	ExtFileExistCache map[string]WorkspacePathKind
 }
 
 // PendingAttachment 是输入框上挂着、尚未发出的附件（图片、文档、文本、文件夹或仅传名/路径的 bodiless 文件）。

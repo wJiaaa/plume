@@ -102,6 +102,7 @@ func (a *app) wireHosts() {
 	a.wireSettingsHosts()
 	a.wirePanelHosts()
 	a.wireSidebarHosts()
+	a.turns.BindSessionSync()
 	a.sessions.SyncOpenPanels = func(force bool) { panelframe.SyncOpenPanelsWorkspace(s, &a.panels.frame, force) }
 	a.sessions.SyncStageGeometry = a.syncStageGeometryForCurrentSession
 	s.Host.OnSessionChanged = a.onActiveSessionChanged
@@ -196,7 +197,6 @@ func (a *app) buildTurnHost() turnhost.Host {
 	return turnhost.Host{
 		SessionOps: turnhost.SessionOps{
 			FileLink:                     &a.chat.filelink,
-			ModelMenu:                    &a.chat.modelmenu,
 			ApplyCompactionProgress:      chattranscript.ApplyCompactionProgressToView,
 			InvalidateAutocompleteCaches: bind0(s, chatcomposer.InvalidateAutocompleteCaches),
 			OpenMemoryDocumentPreview: func(sessionID, docID, name string, raw []byte) error {
@@ -239,7 +239,7 @@ func (a *app) buildBuiltinHost() shellbuiltin.Host {
 	return shellbuiltin.Host{
 		SessionOps: shellbuiltin.SessionOps{
 			ChildChat:             &a.chat.transcript,
-			ContinueSession:       func(sid string) { sessionops.ContinueSession(s, &a.chat.modelmenu, sid, a.turns.StartTurn) },
+			ContinueSession:       a.turns.ContinueSession,
 			NewChatInProject:      func(pid string) { sidebarproj.NewChatInProject(s, &a.sidebar.projects, pid) },
 			OpenSession:           a.sessions.OpenSession,
 			OpenSessionWindow:     func(sid string) { deskwin.OpenSessionWindow(s, &a.desktop.windows, sid) },
@@ -253,7 +253,7 @@ func (a *app) buildBuiltinHost() shellbuiltin.Host {
 			ApplyComposerDraft:            a.sessions.ApplyComposerDraft,
 			AttachFilePaths:               a.sessions.AttachFilePaths,
 			HasPendingApprovalForSession:  bind1R(s, chattools.HasPendingApprovalForSession),
-			ModelForSession:               bind1HR2(s, &a.chat.modelmenu, chatmodelmenu.ModelForSession),
+			ModelForSession:               s.ModelForSession,
 			PumpIdleQueueHead:             a.turns.PumpIdleQueueHead,
 			RemoveQueueItem:               a.turns.RemoveQueueItem,
 			SendMessageToViewWithDelivery: a.turns.SendMessageToViewWithDelivery,
@@ -271,7 +271,7 @@ func (a *app) buildBuiltinHost() shellbuiltin.Host {
 			RunWorktreeInit:                    bind2R2(s, turnhost.RunWorktreeInitForSession),
 			SyncCurrentSessionPanelPersistence: bind0(s, deskwin.SyncCurrentSessionPanelPersistence),
 			SyncOpenPanelsWorkspace:            a.sidebar.projects.SyncOpenPanelsWorkspace,
-			SyncSessionModelAndEffortOnSwitch:  func() { chatmodelmenu.SyncSessionModelAndEffortOnSwitch(s, &a.chat.modelmenu) },
+			SyncSessionModelAndEffortOnSwitch:  s.SyncSessionModelAndEffortOnSwitch,
 			TogglePanelKindShortcut:            bind1H(s, &a.panels.frame, panelframe.TogglePanelKindShortcut),
 		},
 		OverlayOps: shellbuiltin.OverlayOps{
@@ -375,7 +375,7 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 				if sid == "" {
 					sid = s.ActiveSessionID()
 				}
-				sessionops.RetryLastTurnFor(s, &a.chat.modelmenu, sid, a.turns.TruncateAndRunTurn)
+				sessionops.RetryLastTurnFor(s, sid, a.turns.TruncateAndRunTurn)
 			},
 		},
 		SessionMetaHost: deskoverlays.SessionMetaHost{
@@ -442,7 +442,7 @@ func (a *app) buildDesktopWindowsHost() deskwin.Host {
 			ExpandComposerForSessionAsync: func(sid, raw string, onDone func(string, commands.Delivery, string)) (string, commands.Delivery, string, bool) {
 				return chatcomposer.ExpandComposerForSessionAsync(s, sid, raw, onDone)
 			},
-			ModelForSession:               bind1HR2(s, &a.chat.modelmenu, chatmodelmenu.ModelForSession),
+			ModelForSession:               s.ModelForSession,
 			SendMessageToViewWithDelivery: a.turns.SendMessageToViewWithDelivery,
 			TogglePlanModeFor:             bind1(s, turnhost.TogglePlanModeFor),
 		},

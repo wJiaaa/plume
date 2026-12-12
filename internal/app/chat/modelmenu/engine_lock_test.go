@@ -38,15 +38,15 @@ func TestEmptySessionAllowsAnyEngineOrNativeSwitch(t *testing.T) {
 
 	// 空会话可自由切到 Antigravity，再切到 Codex，再切回原生 API。
 	ChooseModel(a, nil, 2)
-	if got, _ := ModelForSession(a, nil, "s-empty"); got.Id != a.Models[2].Id {
+	if got, _ := a.ModelForSession("s-empty"); got.Id != a.Models[2].Id {
 		t.Fatalf("空会话应允许切到 Antigravity，got=%q", got.Id)
 	}
 	ChooseModel(a, nil, 4)
-	if got, _ := ModelForSession(a, nil, "s-empty"); got.Id != a.Models[4].Id {
+	if got, _ := a.ModelForSession("s-empty"); got.Id != a.Models[4].Id {
 		t.Fatalf("空会话应允许切到 Codex，got=%q", got.Id)
 	}
 	ChooseModel(a, nil, 1)
-	if got, _ := ModelForSession(a, nil, "s-empty"); got.Id != a.Models[1].Id {
+	if got, _ := a.ModelForSession("s-empty"); got.Id != a.Models[1].Id {
 		t.Fatalf("空会话应允许切回原生模型，got=%q", got.Id)
 	}
 }
@@ -63,14 +63,14 @@ func TestStartedPluginEngineSessionLocksToSameEngineOnly(t *testing.T) {
 
 	// 1. 允许同一引擎内切换（Antigravity Gemini 4 -> Antigravity Claude Opus）。
 	ChooseModel(a, nil, 3)
-	if got, _ := ModelForSession(a, nil, "s-agy"); got.Id != a.Models[3].Id {
+	if got, _ := a.ModelForSession("s-agy"); got.Id != a.Models[3].Id {
 		t.Fatalf("同引擎内切换模型应成功，got=%q want=%q", got.Id, a.Models[3].Id)
 	}
 
 	// 2. 禁止切到另一个外部引擎（Codex）或原生模型（Magpie）。
 	ChooseModel(a, nil, 4)
 	ChooseModel(a, nil, 0)
-	if got, _ := ModelForSession(a, nil, "s-agy"); got.Id != a.Models[3].Id || a.ModelIdx != 3 {
+	if got, _ := a.ModelForSession("s-agy"); got.Id != a.Models[3].Id || a.ModelIdx != 3 {
 		t.Fatalf("已有外部引擎会话不应允许跨引擎或切回原生模型，got=%q ModelIdx=%d", got.Id, a.ModelIdx)
 	}
 
@@ -81,7 +81,7 @@ func TestStartedPluginEngineSessionLocksToSameEngineOnly(t *testing.T) {
 		ModelIdx:  4,
 	}
 	ConfirmModelSwitchAndResend(a, nil)
-	if got, _ := ModelForSession(a, nil, "s-agy"); got.Id != a.Models[3].Id {
+	if got, _ := a.ModelForSession("s-agy"); got.Id != a.Models[3].Id {
 		t.Fatalf("确认重发路径也必须拦截跨引擎切换，got=%q", got.Id)
 	}
 
@@ -107,13 +107,13 @@ func TestStartedPluginEngineSessionLocksToSameEngineOnly(t *testing.T) {
 	// 5. 切到另一会话 s-codex，其自身应独立锁定在 Codex CLI 引擎内。
 	a.CurrentID = "s-codex"
 	a.Composer.Panes.Primary.SessionID = "s-codex"
-	SyncSessionModelAndEffortOnSwitch(a, nil)
+	a.SyncSessionModelAndEffortOnSwitch()
 	ChooseModel(a, nil, 5)
-	if got, _ := ModelForSession(a, nil, "s-codex"); got.Id != a.Models[5].Id {
+	if got, _ := a.ModelForSession("s-codex"); got.Id != a.Models[5].Id {
 		t.Fatalf("Codex 会话同引擎切模型应成功，got=%q", got.Id)
 	}
 	ChooseModel(a, nil, 2)
-	if got, _ := ModelForSession(a, nil, "s-codex"); got.Id != a.Models[5].Id {
+	if got, _ := a.ModelForSession("s-codex"); got.Id != a.Models[5].Id {
 		t.Fatalf("Codex 会话不应切到 Antigravity，got=%q", got.Id)
 	}
 }
@@ -127,14 +127,14 @@ func TestStartedNativeSessionAllowsNativeSwitchButBlocksExternalEngines(t *testi
 
 	// 原生模型之间照常自由切换。
 	ChooseModel(a, nil, 1)
-	if got, _ := ModelForSession(a, nil, "s-native"); got.Id != a.Models[1].Id {
+	if got, _ := a.ModelForSession("s-native"); got.Id != a.Models[1].Id {
 		t.Fatalf("已有原生会话应允许切到另一原生模型，got=%q", got.Id)
 	}
 
 	// 禁止中途切入外部引擎（Antigravity / Codex）。
 	ChooseModel(a, nil, 2)
 	ChooseModel(a, nil, 4)
-	if got, _ := ModelForSession(a, nil, "s-native"); got.Id != a.Models[1].Id || a.ModelIdx != 1 {
+	if got, _ := a.ModelForSession("s-native"); got.Id != a.Models[1].Id || a.ModelIdx != 1 {
 		t.Fatalf("已有原生会话不应允许切入外部引擎，got=%q ModelIdx=%d", got.Id, a.ModelIdx)
 	}
 
@@ -166,7 +166,7 @@ func TestStartedSessionWithUninstalledEngineDoesNotDeadlock(t *testing.T) {
 
 	// 原绑定模型已不存在，不应按回退默认模型锁定，仍可切到任意可用模型（含其他引擎）。
 	ChooseModel(a, nil, 4)
-	if got, _ := ModelForSession(a, nil, "s-orphan"); got.Id != a.Models[4].Id {
+	if got, _ := a.ModelForSession("s-orphan"); got.Id != a.Models[4].Id {
 		t.Fatalf("原引擎卸载后应允许切到可用模型，got=%q", got.Id)
 	}
 }
@@ -194,12 +194,12 @@ func TestExternalEngineWithoutSessionLockRemainsUnlocked(t *testing.T) {
 		t.Fatalf("未声明 SessionLock 的外部引擎不应锁定会话，got=%+v", lock)
 	}
 	ChooseModel(a, nil, 0)
-	if got, _ := ModelForSession(a, nil, "s-free"); got.Id != a.Models[0].Id {
+	if got, _ := a.ModelForSession("s-free"); got.Id != a.Models[0].Id {
 		t.Fatalf("无锁外部引擎会话应允许切回原生模型，got=%q", got.Id)
 	}
 	// 已有原生会话也允许切入无锁外部引擎，但仍拦截声明了 SessionLock 的引擎。
 	ChooseModel(a, nil, statelessIdx)
-	if got, _ := ModelForSession(a, nil, "s-free"); got.Id != a.Models[statelessIdx].Id {
+	if got, _ := a.ModelForSession("s-free"); got.Id != a.Models[statelessIdx].Id {
 		t.Fatalf("已有原生会话应允许切入未声明 SessionLock 的外部引擎，got=%q", got.Id)
 	}
 }
@@ -225,12 +225,12 @@ func TestStartedPluginEngineSeparatesDistinctAgentsUnderSamePlugin(t *testing.T)
 
 	// 同一 PluginID（com.plumeai.acp）下不同 AgentID（antigravity vs claude）必须隔离锁定。
 	ChooseModel(a, nil, claudeIdx)
-	if got, _ := ModelForSession(a, nil, "s-agy-agent"); got.Id != a.Models[2].Id {
+	if got, _ := a.ModelForSession("s-agy-agent"); got.Id != a.Models[2].Id {
 		t.Fatalf("同插件不同 AgentID 不得跨引擎切换，got=%q", got.Id)
 	}
 	// 同 PluginID 且同 AgentID 允许切换。
 	ChooseModel(a, nil, 3)
-	if got, _ := ModelForSession(a, nil, "s-agy-agent"); got.Id != a.Models[3].Id {
+	if got, _ := a.ModelForSession("s-agy-agent"); got.Id != a.Models[3].Id {
 		t.Fatalf("同插件同 AgentID 应允许切换模型，got=%q", got.Id)
 	}
 }
@@ -249,7 +249,7 @@ func TestStartedSessionAutoUnlocksAfterPluginUninstall(t *testing.T) {
 
 	// 模拟卸载 Codex 插件：将其模型从候选目录移除，并刷新主会话下标。
 	a.Models = a.Models[:4]
-	SyncSessionModelAndEffortOnSwitch(a, nil)
+	a.SyncSessionModelAndEffortOnSwitch()
 
 	lockAfter := v.sessionEngineLockFor("s-codex-live")
 	if lockAfter.Locked {
@@ -257,7 +257,7 @@ func TestStartedSessionAutoUnlocksAfterPluginUninstall(t *testing.T) {
 	}
 	// 解锁后用户可显式改选其他可用引擎（Antigravity）或原生模型。
 	ChooseModel(a, nil, 2)
-	if got, _ := ModelForSession(a, nil, "s-codex-live"); got.Id != a.Models[2].Id || a.ModelIdx != 2 {
+	if got, _ := a.ModelForSession("s-codex-live"); got.Id != a.Models[2].Id || a.ModelIdx != 2 {
 		t.Fatalf("卸载解锁后应允许显式改选 Antigravity，got=%q ModelIdx=%d", got.Id, a.ModelIdx)
 	}
 }

@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskupdater "plume/internal/app/desktop/updater"
 	deskwin "plume/internal/app/desktop/windows"
@@ -124,11 +123,11 @@ func (a *app) setGateway(gateway magpie.Gateway) {
 		if wasMagpieModel {
 			setproviders.RestorePreMagpieModel(&a.App, &a.settings.providers)
 		}
-		chatmodelmenu.SyncSessionModelAndEffortOnSwitch(&a.App, &a.chat.modelmenu)
+		a.SyncSessionModelAndEffortOnSwitch()
 		return
 	}
 	setproviders.RebuildModels(&a.App, &a.settings.providers)
-	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(&a.App, &a.chat.modelmenu)
+	a.SyncSessionModelAndEffortOnSwitch()
 	a.Signals.Notify(kit.DomainComposer, kit.DomainSettings, kit.DomainChat)
 }
 

@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chatcomposer "plume/internal/app/chat/composer"
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
@@ -49,9 +48,8 @@ func (t *Controller) SubmitComposer(raw string, later bool, setText func(string)
 	}
 	view := a.CurrentView()
 	loading := view != nil && view.Loading
-	_, hasModel := a.ActiveModel()
 	draft := &a.ActivePane().EnsureComposer().ComposerDraftState
-	if loading || !hasModel || a.RT == nil || a.RT.Agent == nil || draft.HasLoadingAttachments() || (trimmed == "" && len(draft.Attachments) == 0 && len(draft.Quotes) == 0) {
+	if loading || a.RT == nil || a.RT.Agent == nil || draft.HasLoadingAttachments() || (trimmed == "" && len(draft.Attachments) == 0 && len(draft.Quotes) == 0) {
 		return
 	}
 	t.SendFromComposerCore(raw, later, setText)
@@ -108,7 +106,7 @@ func (t *Controller) SendFromComposerCore(text string, later bool, setText func(
 		return
 	}
 	draft := &composer.ComposerDraftState
-	if draft.HasLoadingAttachments() {
+	if draft.HasLoadingAttachments() || !a.CanSubmitToSession(a.CurrentID) {
 		return
 	}
 	atts := make([]state.PendingAttachment, len(draft.Attachments))
@@ -230,10 +228,7 @@ func (t *Controller) OnBackgroundNoticesReady(sessionID string) {
 	if len(v.Queue) > 0 {
 		return
 	}
-	if err := chatmodelmenu.ValidateSessionEngineAvailable(a, sid); err != nil {
-		return
-	}
-	if _, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, sid); !ok {
+	if _, ok := a.ModelForSession(sid); !ok {
 		return
 	}
 	notices := bus.DrainBackgroundNotices(sid)
@@ -294,10 +289,7 @@ func (t *Controller) PumpIdleQueueHead(view *state.SessionView) (string, bool) {
 	if view == nil || view.Cancel != nil || view.Loading || view.Truncating || view.Compacting || view.PendingSendNow != nil || len(view.Queue) == 0 {
 		return "", false
 	}
-	if err := chatmodelmenu.ValidateSessionEngineAvailable(a, view.Id); err != nil {
-		return "", false
-	}
-	model, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, view.Id)
+	model, ok := a.ModelForSession(view.Id)
 	if !ok || a.RT == nil || a.RT.Agent == nil {
 		return "", false
 	}
@@ -356,12 +348,12 @@ func (t *Controller) sendMessageToViewWithDeliveryCore(
 	if view != nil {
 		targetSessionID = view.Id
 	}
-	if err := chatmodelmenu.ValidateSessionEngineAvailable(a, targetSessionID); err != nil {
+	model, err := a.ResolveSessionModel(targetSessionID)
+	if err != nil {
 		a.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
 		return
 	}
-	model, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, targetSessionID)
-	if !ok || a.RT == nil || a.RT.Agent == nil {
+	if model.Id == "" || a.RT == nil || a.RT.Agent == nil {
 		return
 	}
 	if view == nil {

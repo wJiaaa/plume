@@ -12,16 +12,17 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 func (a *view) buildNotifyMenu() {
 	r := theme.Reader()
-	kit.PopoverHost(func() bool {
+	overlay.PopoverHost(func() bool {
 		a.Signals.Watch(kit.DomainOverlays)
 		return a.Overlays.Popovers.NotifyOpen
-	}, kit.PopoverHostOptions{}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		c := ui.Current()
 		type notifySnap struct {
 			entries []NotificationEntry
@@ -47,13 +48,13 @@ func (a *view) buildNotifyMenu() {
 		inkMutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 		inkFaintCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
-		spec := kit.PopoverSpec{
+		spec := overlay.PopoverSpec{
 			Key:       "notify-menu",
 			Anchor:    a.Overlays.Popovers.NotifyBtnHandle,
-			Placement: kit.PopoverTop,
-			Align:     kit.PopoverAlignStart,
-			Width:     kit.PopoverWidthPanel,
-			MaxHeight: kit.PopoverMaxHeight,
+			Placement: overlay.PlacementTop,
+			Align:     overlay.AlignStart,
+			Width:     overlay.PopoverWidthPanel,
+			MaxHeight: overlay.PopoverMaxHeight,
 			Role:      ui.RoleMenu,
 			Label:     func() string { return ui.Untrack(locales.RailNotifications) },
 			OnClose: func() {
@@ -66,7 +67,7 @@ func (a *view) buildNotifyMenu() {
 			spec.Anchor = ui.Element{}
 			spec.FromPoint = true
 			spec.Point = ui.Point{X: 16, Y: kit.MainToolbarHeight + 8}
-			spec.Placement = kit.PopoverBottom
+			spec.Placement = overlay.PlacementBottom
 		}
 		spec.Body = func(_ ui.Element) {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
@@ -92,7 +93,7 @@ func (a *view) buildNotifyMenu() {
 					}
 					row := ui.ButtonBase().Key(rowKey).Style(
 						s.Width(s.Fill), s.Padding(8, 8), s.Cursor(s.CursorPointer),
-						s.Radius(kit.PopoverRowRadius()),
+						s.Radius(overlay.PopoverRowRadius()),
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 							return s.Of(s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
 						}),
@@ -136,21 +137,21 @@ func (a *view) buildNotifyMenu() {
 				})
 			})
 		}
-		kit.Popover(spec)
+		overlay.Popover(spec)
 	})
 }
 
 // buildQuotePreviewPopover 点开行内引文芯片后在其正上方弹出 6 行完整引文及右上角移除图标按钮。
 func (a *view) buildQuotePreviewPopover() {
 	r := theme.Reader()
-	kit.PopoverHostKeyed(func() string {
+	overlay.PopoverHostKeyed(func() string {
 		a.Signals.Watch(kit.DomainOverlays)
 		a.Signals.Watch(kit.DomainComposer)
 		if cp := state.AnchorPane(a.App); cp != nil {
 			return cp.EnsureComposer().QuotePreviewID
 		}
 		return a.Composer.QuotePreviewID
-	}, kit.PopoverHostOptions{}, func(quoteID string) {
+	}, overlay.PopoverHostOptions{}, func(quoteID string) {
 		draft := &a.Composer.ComposerDraftState
 		if cp := state.AnchorPane(a.App); cp != nil {
 			draft = &cp.EnsureComposer().ComposerDraftState
@@ -163,16 +164,16 @@ func (a *view) buildQuotePreviewPopover() {
 			return
 		}
 		anchorRect := draft.QuoteChipRect(current.Id)
-		kit.Popover(kit.PopoverSpec{
+		overlay.Popover(overlay.PopoverSpec{
 			Key:        "quote-preview-popover",
 			Anchor:     current.Handle,
 			AnchorRect: func() ui.Rect { return anchorRect },
 			Column:     state.AnchorPaneHandle(a.App),
-			Placement:  kit.PopoverTop,
-			Align:      kit.PopoverAlignStart,
-			Width:      kit.PopoverWidthPanel,
+			Placement:  overlay.PlacementTop,
+			Align:      overlay.AlignStart,
+			Width:      overlay.PopoverWidthPanel,
 			MaxHeight:  360,
-			Surface:    kit.PopoverSurfacePanel,
+			Surface:    overlay.SurfacePanel,
 			Role:       ui.RoleDialog,
 			Label:      func() string { return ui.Untrack(locales.QuotePopoverLabel) },
 			OnClose: func() {

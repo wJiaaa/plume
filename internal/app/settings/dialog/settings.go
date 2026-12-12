@@ -11,11 +11,13 @@ import (
 	"plume/internal/app/settings/models"
 	"plume/internal/app/settings/storage"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -40,7 +42,8 @@ func (a *view) buildSettingsOverlay() {
 		return a.WatchReduceMotion()
 	}
 	track := &a.host.overlayTrack
-	mounted, animating := theme.BindDialogMotion(track, openReader, reducedFn)
+	dialog := overlay.BindDialogHost(track, openReader, reducedFn)
+	mounted := dialog.Mounted
 	prewarm := useSettingsPrewarm(openReader, func() bool { return a.Settings.SettingsOpen }, &a.host.prewarmDone, func() {
 		a.SyncSettingsSignals()
 		a.Signals.Notify(kit.DomainSettings)
@@ -65,18 +68,18 @@ func (a *view) buildSettingsOverlay() {
 	// 空闲预热帧与真实打开态分离挂载，避免预热期触发 Modal 截断底层 Hover/无障碍树或漏挂透明离屏效果导致闪屏。
 	realMounted := func() bool { return openReader() || mounted.Get() }
 	ui.Show(realMounted, func() {
-		a.buildSettingsOverlayBody(track, openReader, animating, false)
+		a.buildSettingsOverlayBody(dialog, false)
 	})
 	ui.Show(func() bool { return !realMounted() && prewarm.Get() }, func() {
-		a.buildSettingsOverlayBody(track, openReader, animating, true)
+		a.buildSettingsOverlayBody(dialog, true)
 	})
 }
 
-func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openReader func() bool, animating ui.Reader[bool], prewarmOnly bool) {
+func (a *view) buildSettingsOverlayBody(dialog *overlay.DialogHost, prewarmOnly bool) {
+	openReader := dialog.Open
 	c := ui.Current()
 	winSize := c.Size()
 	r := theme.Reader()
-	leavingReader := func() bool { return !openReader() }
 
 	ss := a.SettingsSignals()
 	type sectionState struct {
@@ -98,12 +101,10 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 
 	closeSettings := a.CloseSettings
 
-	ui.Overlay(func() {
-		backdrop := ui.Box().Key("settings-backdrop").Style(
-			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-		).IgnoreInput(leavingReader).AccessHidden(leavingReader)
-		// 整屏磨砂遮罩拦截卡片外点击；严禁叠写 card.OnPressOutside，避免点击上层 Toast 时误关设置。
-		backdrop.OnPress(func(down bool) {
+	dialog.Build(overlay.DialogHostSpec{
+		BackdropKey: "settings-backdrop", HostKey: "settings-host", Prewarm: prewarmOnly,
+		// 锁存子弹窗按下，避免同次手势关闭子层后继续关闭设置。
+		OnBackdropPress: func(down bool) {
 			if !down {
 				a.Settings.SettingsOverlay.SuppressBackdropPress = false
 				return
@@ -118,107 +119,78 @@ func (a *view) buildSettingsOverlayBody(track *theme.DialogMotionTrack, openRead
 			if !a.Settings.SettingsOverlay.SuppressBackdropPress {
 				closeSettings()
 			}
-		})
-		backdrop.Draw(func(painter *ui.Painter, rect ui.Rect) {
-			cur, moving, _ := track.Sample(painter.Now())
-			if moving {
-				painter.RepaintNext()
-			}
-			if cur <= settingsOverlayEpsilon {
-				return
-			}
+		},
+		DrawBackdrop: func(painter *ui.Painter, rect ui.Rect, cur float32) {
 			curP := r.Peek()
 			tint := curP.Shell.Alpha(kit.LerpFloat32(0.60, 0.64, curP.DarkMix))
 			kit.DrawFrostedSurfaceOpacity(painter, rect, 4, tint, tint, 0, cur) // 恒定模糊半径 4 + 连续 Opacity(cur)，零 Metal 整数阶跃
+		},
+	}, func() {
+		// 名称显式订阅所属窗口语言，避免仅依赖全局 i18n 通知的去重状态。
+		card := ui.Row().Key("settings-card").Style(
+			s.Width(func() s.Length {
+				sz := winSize.Get()
+				w, _ := settingsDialogBounds(sz.Width, sz.Height)
+				return s.Px(w)
+			}),
+			s.Height(func() s.Length {
+				sz := winSize.Get()
+				_, h := settingsDialogBounds(sz.Width, sz.Height)
+				return s.Px(h)
+			}),
+			s.Align(s.Stretch), s.BorderWidth(1), s.Overflow(s.Clip),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RDialog), s.Background(cur.Shell), s.BorderColor(cur.LineSoft), theme.DialogShadowAttr(cur.DarkMix))
+			}),
+		).Role(ui.RoleDialog).Label(func() string {
+			return locales.In(c.Locale()).SettingsTitle()
 		})
-		theme.RepaintOn(backdrop, r)
-		theme.BindDialogBackdropRepaint(backdrop, openReader, animating)
+		dialog.BindCard(card)
 
-		host := ui.Box().Key("settings-host").Style(
-			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-			s.Align(s.Center), s.Justify(s.Center),
-		).PassThrough(true).IgnoreInput(leavingReader).AccessHidden(leavingReader)
 		if !prewarmOnly {
-			theme.BindDialogModalGate(leavingReader, backdrop, host)
+			ui.Show(openReader, func() {
+				card.OverlayShortcut(0, ui.KeyEscape, func() {
+					if !a.Settings.SettingsOpen || a.hasSettingsChildOverlay() {
+						return
+					}
+					if a.Settings.SettingsSection == state.SecPlugins && a.pluginsState().InDetail() {
+						a.closePluginDetail()
+						return
+					}
+					closeSettings()
+				})
+				canRunNavShortcut := func() bool {
+					return a.Settings.SettingsOpen && !a.hasSettingsChildOverlay() &&
+						(a.host.HasBlockingNavModal == nil || !a.host.HasBlockingNavModal(true, true))
+				}
+				card.OverlayShortcut(ui.Cmd, ui.KeyK, func() {
+					if !canRunNavShortcut() {
+						return
+					}
+					a.CloseSettings()
+					if a.host.ToggleCmdK != nil {
+						a.host.ToggleCmdK()
+					}
+				})
+				card.OverlayShortcut(ui.Cmd, ui.KeyN, func() {
+					if !canRunNavShortcut() {
+						return
+					}
+					a.CloseSettings()
+					a.Overlays.CmdK.Open = false
+					a.CloseTransientPopovers()
+					a.SyncSettingsSignals()
+					a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+					if a.host.OpenSession != nil {
+						a.host.OpenSession("")
+					}
+				})
+			})
 		}
 
-		host.Children(func() {
-			// 名称显式订阅所属窗口语言，避免仅依赖全局 i18n 通知的去重状态。
-			card := ui.Row().Key("settings-card").Style(
-				s.Width(func() s.Length {
-					sz := winSize.Get()
-					w, _ := settingsDialogBounds(sz.Width, sz.Height)
-					return s.Px(w)
-				}),
-				s.Height(func() s.Length {
-					sz := winSize.Get()
-					_, h := settingsDialogBounds(sz.Width, sz.Height)
-					return s.Px(h)
-				}),
-				s.Align(s.Stretch), s.BorderWidth(1), s.Overflow(s.Clip),
-				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-					return s.Of(s.Radius(cur.RDialog), s.Background(cur.Shell), s.BorderColor(cur.LineSoft), theme.DialogShadowAttr(cur.DarkMix))
-				}),
-			).Role(ui.RoleDialog).Label(func() string {
-				return locales.In(c.Locale()).SettingsTitle()
-			}).IgnoreInput(leavingReader).AccessHidden(leavingReader)
-			if !prewarmOnly {
-				ui.Effect(func() {
-					if animating.Get() || !openReader() {
-						card.Effect(theme.DialogScaleFadeEffect(track, theme.DialogEffectMargin))
-					} else {
-						card.Effect(nil)
-					}
-				})
-			} else {
-				card.Effect(theme.DialogScaleFadeEffect(track, theme.DialogEffectMargin))
-			}
-
-			if !prewarmOnly {
-				ui.Show(openReader, func() {
-					card.OverlayShortcut(0, ui.KeyEscape, func() {
-						if !a.Settings.SettingsOpen || a.hasSettingsChildOverlay() {
-							return
-						}
-						if a.Settings.SettingsSection == state.SecPlugins && a.pluginsState().InDetail() {
-							a.closePluginDetail()
-							return
-						}
-						closeSettings()
-					})
-					canRunNavShortcut := func() bool {
-						return a.Settings.SettingsOpen && !a.hasSettingsChildOverlay() &&
-							(a.host.HasBlockingNavModal == nil || !a.host.HasBlockingNavModal(true, true))
-					}
-					card.OverlayShortcut(ui.Cmd, ui.KeyK, func() {
-						if !canRunNavShortcut() {
-							return
-						}
-						a.CloseSettings()
-						if a.host.ToggleCmdK != nil {
-							a.host.ToggleCmdK()
-						}
-					})
-					card.OverlayShortcut(ui.Cmd, ui.KeyN, func() {
-						if !canRunNavShortcut() {
-							return
-						}
-						a.CloseSettings()
-						a.Overlays.CmdK.Open = false
-						a.CloseTransientPopovers()
-						a.SyncSettingsSignals()
-						a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
-						if a.host.OpenSession != nil {
-							a.host.OpenSession("")
-						}
-					})
-				})
-			}
-
-			card.Children(func() {
-				a.buildSettingsNav(winSize)
-				a.buildSettingsRightPane(winSize, closeSettings)
-			})
+		card.Children(func() {
+			a.buildSettingsNav(winSize)
+			a.buildSettingsRightPane(winSize, closeSettings)
 		})
 	})
 }
@@ -238,7 +210,7 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 		header.Children(func() {
 			a.buildSettingsBreadcrumb()
 			ui.Spacer()
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:      "settings-close",
 				Icon:     icons.Close,
 				Label:    locales.SettingsCloseLabel,
@@ -246,7 +218,7 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 				Size:     30,
 				IconSize: 15,
 				Radius:   r.Peek().RBtn,
-				Tone:     kit.IconToneMuted,
+				Tone:     action.IconToneMuted,
 				OnClick:  closeSettings,
 			})
 		})
@@ -288,7 +260,7 @@ func (a *view) buildSettingsRightPane(winSize ui.Reader[ui.Size], closeSettings 
 				})
 			default:
 				scrollSt := kit.EnsureScroll(&a.Settings.SettingsScroll)
-				anim.NativeScroll("settings-scroll", scrollSt, anim.NativeScrollOptions{
+				layout.NativeScroll("settings-scroll", scrollSt, layout.NativeScrollOptions{
 					TopInset:    6,
 					BottomInset: 6,
 				}, func() {

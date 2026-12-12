@@ -350,7 +350,7 @@ func TestRegressionSmokeModelResendTruncatesAfterSeqBackfill(t *testing.T) {
 	view.Cancel = nil
 	req := view.PendingResend
 	view.PendingResend = nil
-	chatmodelmenu.ExecuteModelResend(&h.app.App, &h.app.chat.modelmenu, view, req)
+	h.app.turns.ExecuteModelResend(view, req)
 	h.applyUntil("切模型重发完成截断并发出新轮", func() bool {
 		return !view.Truncating && view.Cancel != nil
 	})

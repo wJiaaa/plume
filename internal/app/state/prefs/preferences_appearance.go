@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/infra/locales"
-	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/theme"
 )
@@ -118,28 +117,28 @@ func (p Preferences) ResolvedInlineCodeMode() string {
 }
 
 func (p Preferences) ResolvedInlineCodeLightBg() string {
-	if norm, ok := form.CanonicalHex(p.InlineCodeLightBg); ok {
+	if norm, ok := theme.CanonicalHex(p.InlineCodeLightBg); ok {
 		return norm
 	}
 	return codetheme.DefaultInlineLightBg
 }
 
 func (p Preferences) ResolvedInlineCodeLightFg() string {
-	if norm, ok := form.CanonicalHex(p.InlineCodeLightFg); ok {
+	if norm, ok := theme.CanonicalHex(p.InlineCodeLightFg); ok {
 		return norm
 	}
 	return codetheme.DefaultInlineLightFg
 }
 
 func (p Preferences) ResolvedInlineCodeDarkBg() string {
-	if norm, ok := form.CanonicalHex(p.InlineCodeDarkBg); ok {
+	if norm, ok := theme.CanonicalHex(p.InlineCodeDarkBg); ok {
 		return norm
 	}
 	return codetheme.DefaultInlineDarkBg
 }
 
 func (p Preferences) ResolvedInlineCodeDarkFg() string {
-	if norm, ok := form.CanonicalHex(p.InlineCodeDarkFg); ok {
+	if norm, ok := theme.CanonicalHex(p.InlineCodeDarkFg); ok {
 		return norm
 	}
 	return codetheme.DefaultInlineDarkFg
@@ -198,40 +197,40 @@ func (p Preferences) ResolvedAccentColorFor(dark bool) style.Color {
 // AccentHexFor 返回指定明暗模式下规范化后的 #RRGGBB 强调色。
 func (p Preferences) AccentHexFor(dark bool) string {
 	if dark {
-		if norm, ok := form.CanonicalHex(p.DarkAccentColor); ok {
+		if norm, ok := theme.CanonicalHex(p.DarkAccentColor); ok {
 			return norm
 		}
 	} else {
-		if norm, ok := form.CanonicalHex(p.LightAccentColor); ok {
+		if norm, ok := theme.CanonicalHex(p.LightAccentColor); ok {
 			return norm
 		}
 	}
-	return form.ColorToHex(AccentPresets[0].Color)
+	return theme.ColorToHex(AccentPresets[0].Color)
 }
 
 func (p Preferences) LightBgHex() string {
-	if norm, ok := form.CanonicalHex(p.LightBackground); ok {
+	if norm, ok := theme.CanonicalHex(p.LightBackground); ok {
 		return norm
 	}
 	return DefaultLightBgHex
 }
 
 func (p Preferences) LightFgHex() string {
-	if norm, ok := form.CanonicalHex(p.LightForeground); ok {
+	if norm, ok := theme.CanonicalHex(p.LightForeground); ok {
 		return norm
 	}
 	return DefaultLightFgHex
 }
 
 func (p Preferences) DarkBgHex() string {
-	if norm, ok := form.CanonicalHex(p.DarkBackground); ok {
+	if norm, ok := theme.CanonicalHex(p.DarkBackground); ok {
 		return norm
 	}
 	return DefaultDarkBgHex
 }
 
 func (p Preferences) DarkFgHex() string {
-	if norm, ok := form.CanonicalHex(p.DarkForeground); ok {
+	if norm, ok := theme.CanonicalHex(p.DarkForeground); ok {
 		return norm
 	}
 	return DefaultDarkFgHex

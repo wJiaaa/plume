@@ -70,26 +70,21 @@ func extractMediaPaths(msg llm.Message) []string {
 	return out
 }
 
-func rebuildSessionMediaRefsOn(ctx context.Context, rw *sqlitedb.DB, sessionID string) error {
-	rows, err := rw.Query(ctx, "SELECT body FROM records WHERE session_id = ?", sessionID)
-	if err != nil {
-		return err
-	}
+func appendMediaRefRebuild(stmts []sqlitedb.Statement, sessionID string, kept []Record) []sqlitedb.Statement {
+	stmts = append(stmts, sqlitedb.Statement{SQL: "DELETE FROM media_refs WHERE session_id = ?", Args: []any{sessionID}})
 	seen := map[string]bool{}
-	for _, r := range rows.Values {
-		var msg llm.Message
-		if json.Unmarshal([]byte(sqlitedb.RowOf(r).String(0)), &msg) == nil {
-			for _, p := range extractMediaPaths(msg) {
-				seen[p] = true
+	for _, record := range kept {
+		for _, path := range extractMediaPaths(record.Message) {
+			if !seen[path] {
+				seen[path] = true
+				stmts = append(stmts, sqlitedb.Statement{
+					SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
+					Args: []any{sessionID, path},
+				})
 			}
 		}
 	}
-	stmts := []sqlitedb.Statement{{SQL: "DELETE FROM media_refs WHERE session_id = ?", Args: []any{sessionID}}}
-	for p := range seen {
-		stmts = append(stmts, sqlitedb.Statement{SQL: "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)", Args: []any{sessionID, p}})
-	}
-	_, err = rw.Transaction(ctx, stmts)
-	return err
+	return stmts
 }
 
 // ReferencedMediaPaths 经无锁只读 WAL 句柄返回当前仍被任意会话（records 与 queue）引用的媒体文件名集合。
@@ -237,32 +232,59 @@ func (s *Store) GarbageCollectMediaWithGrace(ctx context.Context, mediaDir strin
 	return removed, nil
 }
 
-// OnDeleted 注册会话被删除后的生命周期回调。
-func (s *Store) OnDeleted(fn func(sessionID string)) {
-	if s == nil || fn == nil {
-		return
-	}
-	s.hookMu.Lock()
-	s.onDeleted = append(s.onDeleted, fn)
-	s.hookMu.Unlock()
+type deletedHook struct {
+	fn func(sessionID string)
 }
 
-// OnTruncated 注册会话截断成功后的生命周期回调，接收被截断记录内全部 tool_use 的 CallID 列表。
-func (s *Store) OnTruncated(fn func(sessionID string, removedToolCallIDs []string)) {
+type truncatedHook struct {
+	fn func(sessionID string, removedToolCallIDs []string)
+}
+
+// OnDeleted 注册会话删除回调，返回幂等取消函数。已开始执行的回调可继续完成。
+func (s *Store) OnDeleted(fn func(sessionID string)) func() {
 	if s == nil || fn == nil {
-		return
+		return func() {}
 	}
+	hook := &deletedHook{fn: fn}
 	s.hookMu.Lock()
-	s.onTruncated = append(s.onTruncated, fn)
+	s.onDeleted = append(s.onDeleted, hook)
 	s.hookMu.Unlock()
+	return func() {
+		s.hookMu.Lock()
+		hook.fn = nil
+		s.onDeleted = slices.DeleteFunc(s.onDeleted, func(item *deletedHook) bool { return item == hook })
+		s.hookMu.Unlock()
+	}
+}
+
+// OnTruncated 注册截断成功回调并返回幂等取消函数，传入被移除 tool_use 的 CallID 副本。已开始的回调可继续完成。
+func (s *Store) OnTruncated(fn func(sessionID string, removedToolCallIDs []string)) func() {
+	if s == nil || fn == nil {
+		return func() {}
+	}
+	hook := &truncatedHook{fn: fn}
+	s.hookMu.Lock()
+	s.onTruncated = append(s.onTruncated, hook)
+	s.hookMu.Unlock()
+	return func() {
+		s.hookMu.Lock()
+		hook.fn = nil
+		s.onTruncated = slices.DeleteFunc(s.onTruncated, func(item *truncatedHook) bool { return item == hook })
+		s.hookMu.Unlock()
+	}
 }
 
 func (s *Store) fireDeleted(sessionID string) {
 	s.hookMu.RLock()
 	hooks := slices.Clone(s.onDeleted)
 	s.hookMu.RUnlock()
-	for _, fn := range hooks {
-		fn(sessionID)
+	for _, hook := range hooks {
+		s.hookMu.RLock()
+		fn := hook.fn
+		s.hookMu.RUnlock()
+		if fn != nil {
+			fn(sessionID)
+		}
 	}
 }
 
@@ -270,8 +292,13 @@ func (s *Store) fireTruncated(sessionID string, removedCallIDs []string) {
 	s.hookMu.RLock()
 	hooks := slices.Clone(s.onTruncated)
 	s.hookMu.RUnlock()
-	for _, fn := range hooks {
-		fn(sessionID, slices.Clone(removedCallIDs))
+	for _, hook := range hooks {
+		s.hookMu.RLock()
+		fn := hook.fn
+		s.hookMu.RUnlock()
+		if fn != nil {
+			fn(sessionID, slices.Clone(removedCallIDs))
+		}
 	}
 }
 

@@ -2,6 +2,12 @@
 package git
 
 import (
+	"bytes"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
+
 	"context"
 	"errors"
 	"path/filepath"
@@ -10,6 +16,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
+	_ "golang.org/x/image/webp"
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -69,8 +76,21 @@ func (a *view) toggleAllGitChanges(st *state.GitPanelState, staged, unstaged []g
 
 const gitDiffImageMaxSide = 1024
 
+// gitDiffImageMaxPixels 限制标准图片解码像素总数上限（64M，防高压缩比解压炸弹 OOM）。
+const gitDiffImageMaxPixels = 64 * 1000 * 1000
+
+// isGitDiffImageDimensionsSafe 检查标准格式图片头部的像素尺寸是否处于安全阈值内。
+func isGitDiffImageDimensionsSafe(raw []byte) bool {
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		// 仅拦截标准解码器可识别但尺寸超限的解压炸弹；WebP/BMP 等交由下游安全解码。
+		return true
+	}
+	return cfg.Width > 0 && cfg.Height > 0 && int64(cfg.Width)*int64(cfg.Height) <= gitDiffImageMaxPixels
+}
+
 func decodeGitDiffBitmap(raw []byte) (bmp *ui.Bitmap, w, h int) {
-	if len(raw) == 0 || !kit.IsImageDimensionsSafe(raw) {
+	if len(raw) == 0 || !isGitDiffImageDimensionsSafe(raw) {
 		return nil, 0, 0
 	}
 	b, err := ui.DecodeBitmapScaled(raw, gitDiffImageMaxSide)

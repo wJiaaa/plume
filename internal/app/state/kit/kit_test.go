@@ -10,6 +10,7 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -121,13 +122,14 @@ func TestKitRetainedWidgetsAndOverlaysCleanSignals(t *testing.T) {
 
 	tt := ui.NewTester(func() {
 		var track *theme.DialogMotionTrack
-		track, dlgMounted, dlgAnimating = DialogOverlayMotion(openDlgSig)
+		dialog := overlay.BindDialogHost(nil, openDlgSig.Get, theme.Reduced())
+		track, dlgMounted, dlgAnimating = dialog.Track, dialog.Mounted, dialog.Animating
 		ui.Column().Style(s.Width(420), s.Height(320), s.Gap(6)).Children(func() {
 			ui.Show(dlgMounted.Get, func() {
 				card := ui.Box().Key("dlg-card").Style(s.Width(120), s.Height(60), s.Background(p.Float))
 				ui.Effect(func() {
 					if dlgAnimating.Get() {
-						card.Effect(DialogOverlayEffect(track, 0, true))
+						card.Effect(theme.DialogScaleFadeEffect(track, theme.DialogEffectMargin))
 					} else {
 						card.Effect(nil)
 					}
@@ -225,9 +227,35 @@ func TestUISignalsAndScrollHelpers(t *testing.T) {
 		t.Fatalf("空参全量通知应唤醒所有已订阅域：chat=%d side=%d", chatSig.Peek(), sideSig.Peek())
 	}
 
-	ss := NewStreamSignals("hi", "", false)
-	ss.Sync("hi!", "plan", true, true)
-	if ss.Text.Peek() != "hi!" || ss.Thinking.Peek() != "plan" || !ss.Done.Peek() || ss.Progress.Peek() != 1 {
-		t.Fatalf("StreamSignals.Sync 状态不匹配")
+}
+
+// TestDialogBindingSlowFirstPaintPreservesStart 固定旧 kit 绑定在首绘前消费轨迹的问题。
+func TestDialogBindingSlowFirstPaintPreservesStart(t *testing.T) {
+	open := ui.NewSignal(false)
+	var track *theme.DialogMotionTrack
+	var card ui.Element
+	allowPaint := false
+	var samples []float32
+	tt := ui.NewTester(func() {
+		var mounted ui.Reader[bool]
+		dialog := overlay.BindDialogHost(nil, open.Get, theme.Reduced())
+		track, mounted = dialog.Track, dialog.Mounted
+		ui.Show(mounted.Get, func() {
+			card = ui.Box().Style(s.Width(64), s.Height(64)).Draw(func(p *ui.Painter, _ ui.Rect) {
+				if allowPaint {
+					progress, _, _ := track.Sample(p.Now())
+					samples = append(samples, progress)
+				}
+			})
+		})
+	}, 64, 64)
+	defer tt.Close()
+	open.Set(true)
+	tt.Advance(220 * time.Millisecond)
+	allowPaint = true
+	card.Repaint()
+	tt.Frame()
+	if len(samples) == 0 || samples[0] <= 0.04 || samples[0] >= 0.18 {
+		t.Fatalf("慢首绘仍应从柔和起点开始，got=%v", samples)
 	}
 }

@@ -327,7 +327,7 @@ func (p *Plugin) buildTaskCard(r ui.Reader[theme.Palette], readText func() uiTex
 	}
 
 	// 同步外部存储变更（如调度器更新、聚焦跳转、或外部测试直接改字段）。
-	ui.Watch(p.watchUI, func(_, _ uint64) {
+	ui.Watch(p.watchUI, func(_, _ [2]uint64) {
 		st := p.Store()
 		if st == nil {
 			return

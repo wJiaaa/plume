@@ -21,6 +21,7 @@ import (
 	llmops "plume/internal/core/llm/ops"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -189,7 +190,7 @@ func (a *view) buildGitBranchCompareView(tabID int, st *state.GitPanelState, can
 			s.Width(s.Fill), s.Padding(6, 4, 8, 4), s.Gap(6), s.Margin(0, 0, 4, 0), s.Align(s.Center), s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 		).Children(func() {
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:        fmt.Sprintf("git-cmp-back-%d", tabID),
 				Icon:       icons.ArrowLeft,
 				Label:      func() string { return m.GitBranchesBack() },
@@ -322,14 +323,14 @@ func (a *view) buildGitBranchListView(tabID int, st *state.GitPanelState) {
 					theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.TextColor(cur.Ink), s.PlaceholderColor(cur.InkFaint)) }),
 				).Label(locales.GitBranchesNew).AutoFocus().Ref(&st.NewBranchInput)
 			})
-			kit.ActionButton(kit.ActionButtonSpec{
+			action.Button(action.ButtonSpec{
 				Key:      fmt.Sprintf("git-br-new-ok-%d", tabID),
 				Label:    locales.GitBranchesCreateAndSwitch,
 				Tooltip:  func() string { return locales.GitBranchesCreateAndSwitch() },
 				Icon:     icons.GitBranchPlus,
 				IconSize: 13.5,
-				Tone:     kit.ActionTonePrimary,
-				Size:     kit.ActionSizeSM,
+				Tone:     action.TonePrimary,
+				Size:     action.SizeSM,
 				Disabled: func() bool { return busyFn() || blankMemo.Get() },
 				OnClick: func() {
 					st.NewBranchName = nameSig.Peek()

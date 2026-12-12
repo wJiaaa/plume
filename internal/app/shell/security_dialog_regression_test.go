@@ -292,6 +292,10 @@ func TestPhase1ReviewToastGroupingSidebarAnchorsAndStores(t *testing.T) {
 		t.Fatalf("saveCurrentDraft 应同步保存主窗草稿：%+v", entry)
 	}
 	sw := &state.SessionPopoutWindow{SessionID: s.ID}
+	h.app.RestorePaneDraft(sw.EnsurePane())
+	if sw.Pane.Composer.Input != "主窗草稿" {
+		t.Fatal("独立窗未恢复主窗输入")
+	}
 	sw.EnsurePane().Composer.Input = "独立窗更新草稿"
 	deskwin.SyncSessionWindowDraft(&h.app.App, sw)
 	if h.app.Composer.Input != "独立窗更新草稿" || h.app.SavedSessionDraft(s.ID).Text != "独立窗更新草稿" {

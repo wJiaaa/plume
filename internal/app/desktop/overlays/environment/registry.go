@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/environment"
-	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
@@ -24,15 +23,6 @@ type SectionProvider interface {
 	Title(ctx ProviderContext) string
 	Build(ctx ProviderContext) environment.SectionSnapshot
 	Attention(ctx ProviderContext) string
-}
-
-// RunningScriptInfo 描述环境卡片中某个正在运行的项目脚本及其已发现端口（用于 scripts 三态入口）。
-type RunningScriptInfo struct {
-	ScriptID string
-	Name     string
-	JobID    string
-	Port     int
-	URL      string
 }
 
 // PluginMenuEntry 描述「插件 >」子菜单中的单条扩展面板或独立插件页。
@@ -69,70 +59,12 @@ type SkillItem struct {
 	DisplayPath string // 相对工作区或短路径，供 Tooltip 安全展示绝不裸露长临时路径
 }
 
-// RuntimeState 维护注册制新增分节的瞬态 UI 元素引用与防抖态（如脚本/插件下拉菜单锚点与停止/取消中标识）。
-type RuntimeState struct {
-	ScriptsMenuOpen bool
-	ScriptsAnchor   ui.Element
-	PluginsMenuOpen bool
-	PluginsAnchor   ui.Element
-	BusyJobID       string
-	BusyWakeupID    string
-	BusyScriptID    string
-
-	rev *ui.Signal[uint64]
-}
-
-// RevSignal 返回内部瞬态修订号信号（惰性初始化），供 1.0 Retained 视图响应脚本菜单开关变化。
-func (r *RuntimeState) RevSignal() *ui.Signal[uint64] {
-	if r == nil {
-		return nil
-	}
-	if r.rev == nil {
-		r.rev = ui.NewSignal(uint64(0))
-	}
-	return r.rev
-}
-
-// Version 读取并订阅注册制新增分节的瞬态状态修订号。
-func (r *RuntimeState) Version() uint64 {
-	if r == nil {
-		return 0
-	}
-	return r.RevSignal().Get()
-}
-
-// Touch 通知订阅了 RuntimeState 的 1.0 响应式视图更新。
-func (r *RuntimeState) Touch() {
-	if r != nil {
-		sig := r.RevSignal()
-		sig.Set(sig.Peek() + 1)
-	}
-}
-
-// HasOpenMenu 报告注册制环境卡片是否有任意扩展子菜单（脚本或插件）处于打开态。
-func (r *RuntimeState) HasOpenMenu() bool {
-	return r != nil && (r.ScriptsMenuOpen || r.PluginsMenuOpen)
-}
-
-// CloseMenus 关闭新增分节打开的全部下拉菜单。
-func (r *RuntimeState) CloseMenus() {
-	if r == nil {
-		return
-	}
-	changed := r.ScriptsMenuOpen || r.PluginsMenuOpen
-	r.ScriptsMenuOpen = false
-	r.PluginsMenuOpen = false
-	if changed && r.rev != nil {
-		r.Touch()
-	}
-}
-
 // ProviderContext 汇聚当前会话环境卡片渲染与 attention 计算所需的全部只读快照与宿主回调。
 type ProviderContext struct {
 	Messages locales.Messages
 	Icons    Icons
 	EnvState *environment.State
-	Runtime  *RuntimeState
+	Runtime  *environment.RuntimeState
 	Host     environment.Host
 	Now      time.Time
 	Opener   URLOpener
@@ -160,19 +92,15 @@ type ProviderContext struct {
 	Scripts           []scripts.ProjectScript
 	PrimaryScript     *scripts.ProjectScript
 	ImportableScripts []scripts.ProjectScript
-	RunningScript     *RunningScriptInfo
+	RunningScript     *environment.RunningScriptInfo
 	OnRunScript       func(script scripts.ProjectScript)
-	OnStopScript      func(info RunningScriptInfo)
+	OnStopScript      func(info environment.RunningScriptInfo)
 	OnEditScript      func(script scripts.ProjectScript)
 	OnAddScript       func()
 	OnImportScript    func(candidate scripts.ProjectScript)
 
-	// 后台任务与监视（jobs 分节）
-	Jobs      []bgjobs.JobSnapshot
-	Endpoints map[string][]bgjobs.ServiceEndpoint
-	JobsError string
-	OnOpenJob func(sessionID, jobID string)
-	OnStopJob func(sessionID, jobID string)
+	// 后台任务独立投影，仅向提供器开放任务数据和动作。
+	Jobs JobsContext
 
 	// 定时/检查/轮询唤醒（wakeups 分节）
 	Wakeups        []wakeups.Entry

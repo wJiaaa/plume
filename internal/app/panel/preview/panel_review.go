@@ -19,6 +19,7 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/diffstream"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -118,7 +119,7 @@ func (a *view) buildReviewPane(tab *state.PanelTab) {
 		})
 	})
 
-	kit.PopoverHost(func() bool { return ctxMenu.Get() != nil }, kit.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(func() bool { return ctxMenu.Get() != nil }, overlay.PopoverHostOptions{}, func() {
 		if st := tab.Review; st != nil {
 			a.buildReviewContextMenu(tab.Id, st, ctxMenu)
 		}
@@ -313,14 +314,14 @@ func (a *view) buildReviewContextMenu(tabID int, st *statewf.ReviewPanelState, c
 		return
 	}
 	closeMenu := func() { ctxMenu.Set(nil) }
-	kit.Popover(kit.PopoverSpec{
+	overlay.Popover(overlay.PopoverSpec{
 		Key:       fmt.Sprintf("review-ctx-%d", tabID),
 		FromPoint: true,
 		Point:     menu.Point,
-		Placement: kit.PopoverBottom,
-		Align:     kit.PopoverAlignStart,
-		Width:     kit.PopoverWidthCompact,
-		MaxHeight: kit.PopoverMaxHeight,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignStart,
+		Width:     overlay.PopoverWidthCompact,
+		MaxHeight: overlay.PopoverMaxHeight,
 		Role:      ui.RoleMenu,
 		Label:     func() string { return menu.DisplayPath },
 		OnClose:   closeMenu,
@@ -328,7 +329,7 @@ func (a *view) buildReviewContextMenu(tabID int, st *statewf.ReviewPanelState, c
 			ui.DynamicOn(ui.Current().Locale, func(loc string) {
 				m := locales.In(loc)
 				addItem := func(key string, icon *ui.SVG, title string, run func()) {
-					kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:   key,
 						Icon:  icon,
 						Title: title,
@@ -351,7 +352,7 @@ func (a *view) buildReviewContextMenu(tabID int, st *statewf.ReviewPanelState, c
 						addItem("rctx-reveal", icons.FolderOpen, m.SettingsRevealInFinder(), func() {
 							mygo.Shell.ShowItemInFolder(menu.Path)
 						})
-						kit.PopoverMenuSeparator()
+						overlay.MenuSeparator()
 					}
 					addItem("rctx-copy-rel", icons.Copy, m.MdContextCopyRelPath(), func() {
 						ui.Current().WriteClipboard(menu.DisplayPath)
@@ -360,7 +361,7 @@ func (a *view) buildReviewContextMenu(tabID int, st *statewf.ReviewPanelState, c
 						ui.Current().WriteClipboard(menu.Path)
 					})
 					if menu.CanUndo && a.host.RequestDeliveryUndo != nil && !st.Undoing {
-						kit.PopoverMenuSeparator()
+						overlay.MenuSeparator()
 						addItem("rctx-undo", icons.Undo, m.DeliveryUndoButton(), func() {
 							a.host.RequestDeliveryUndo(st.SessionID, st.CWD, st.TurnKey, menu.DisplayPath, menu.ChangeIDs)
 						})
@@ -432,16 +433,19 @@ func (a *view) buildReviewDiffBody(tabID int, st *statewf.ReviewPanelState, f fi
 	applyDS(pal.Peek(), canSplitMemo.Peek())
 	mountedDS := kit.AcquireDiffState(fmt.Sprintf("win-%p-review-%d-%s", c, tabID, f.Path), ds)
 	panelRev, settingsRev, firstSync := a.Signals.Signal(kit.DomainPanel), a.Signals.Signal(kit.DomainSettings), true
-	ui.Watch(func() uint64 {
-		_ = pal.Get()
-		_ = canSplitMemo.Get()
-		return panelRev.Get() ^ (settingsRev.Get() << 1)
-	}, func(_, _ uint64) {
+	type reviewDiffKey struct {
+		panel, settings uint64
+		palette         theme.Palette
+		canSplit        bool
+	}
+	ui.Watch(func() reviewDiffKey {
+		return reviewDiffKey{panelRev.Get(), settingsRev.Get(), pal.Get(), canSplitMemo.Get()}
+	}, func(cur, _ reviewDiffKey) {
 		if firstSync {
 			firstSync = false
 			return
 		}
-		applyDS(pal.Peek(), canSplitMemo.Peek())
+		applyDS(cur.palette, cur.canSplit)
 		ds.Refresh()
 		kit.SyncDiffClones(ds)
 	})

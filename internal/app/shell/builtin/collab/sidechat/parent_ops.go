@@ -357,14 +357,12 @@ func (p *Plugin) hookStoreTruncation() {
 		return
 	}
 	p.mu.Lock()
-	if p.truncHooked {
+	if p.cancelTruncation != nil {
 		p.mu.Unlock()
 		return
 	}
-	p.truncHooked = true
-	p.mu.Unlock()
 	store := p.app.RT.Data.Store
-	store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
+	cancel := store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
 		sum, err := store.Get(context.Background(), sessionID)
 		if err != nil {
 			return
@@ -386,4 +384,10 @@ func (p *Plugin) hookStoreTruncation() {
 		}
 		p.cancelInFlightTasksOnParentTruncated(sessionID)
 	})
+	unregister := p.app.RT.OnClose(cancel)
+	p.cancelTruncation = func() {
+		unregister()
+		cancel()
+	}
+	p.mu.Unlock()
 }

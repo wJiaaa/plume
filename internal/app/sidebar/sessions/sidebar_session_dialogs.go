@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
@@ -127,19 +128,19 @@ func (a *view) buildSessionRenameDialog() {
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Padding(20), s.Gap(8), s.Align(s.Center)).Children(func() {
 					ui.Spacer()
-					kit.ActionButton(kit.ActionButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key:      "rename-cancel",
 						Label:    locales.CommonCancel,
-						Tone:     kit.ActionToneSecondary,
-						Size:     kit.ActionSizeXL,
+						Tone:     action.ToneSecondary,
+						Size:     action.SizeXL,
 						Disabled: savingFn,
 						OnClick:  closeDialog,
 					})
-					kit.ActionButton(kit.ActionButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key:   "rename-save",
 						Label: locales.CommonSave,
-						Tone:  kit.ActionTonePrimary,
-						Size:  kit.ActionSizeXL,
+						Tone:  action.TonePrimary,
+						Size:  action.SizeXL,
 						Disabled: func() bool {
 							return savingFn() || strings.TrimSpace(draftSig.Get()) == ""
 						},
@@ -214,11 +215,11 @@ func (a *view) buildSessionDeleteDialog() {
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Padding(12, 20, 20, 20), s.Gap(8), s.Align(s.Center)).Children(func() {
 					// 危险删除确认框默认聚焦安全取消钮，避免 Modal 首焦落到带 Tooltip 的辅助图标钮弹出气泡吞掉首次 Escape。
-					kit.ActionButton(kit.ActionButtonSpec{
+					action.Button(action.ButtonSpec{
 						Key:     "delete-cancel",
 						Label:   locales.CommonCancel,
-						Tone:    kit.ActionToneSecondary,
-						Size:    kit.ActionSizeXL,
+						Tone:    action.ToneSecondary,
+						Size:    action.SizeXL,
 						OnClick: closeDialog,
 					}).AutoFocus()
 					ui.Spacer()

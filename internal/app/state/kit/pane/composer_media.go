@@ -195,8 +195,10 @@ type ComposerModel struct {
 	EngineCaps      pluginapi.EngineCapabilities
 	EngineIcon      string
 	NativeTools     []string
+}
 
-	// 以下字段由 ensureModelMenuCache 按模型目录版本预计算，避免渲染热路径重复跑正则与归一化。
+// ModelSearchEntry 保存菜单目录版本内的搜索词与品牌，模型配置本身只提供输入。
+type ModelSearchEntry struct {
 	Brand       kit.ModelBrand
 	LowerName   string
 	NormName    string
@@ -220,6 +222,7 @@ type ModelGroup struct {
 
 // ModelMenuCache 缓存只随模型列表变化的派生结果，避免每帧重复跑 11 条品牌正则和重建分组/冲突 map。
 type ModelMenuCache struct {
+	Search  []ModelSearchEntry
 	Valid   bool
 	Gen     uint64
 	Ptr     *ComposerModel

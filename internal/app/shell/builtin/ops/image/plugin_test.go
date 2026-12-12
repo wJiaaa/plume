@@ -177,13 +177,12 @@ func TestImagePluginResolveModelAndSessionMetaZeroRace(t *testing.T) {
 
 	go func() {
 		defer close(uiDone)
-		for i := 0; ; i++ {
+		for {
 			select {
 			case <-stopUI:
 				return
 			case fn := <-uiQueue:
-				fn()
-			default:
+				// 即使激活和查询连续入队，首个回调也必须看到完整配置。每次读取前都在 UI 线程替换快照。
 				app.Prefs.ImageModel = "openai/gpt-image-1"
 				app.Providers = []llm.ProviderConfig{{
 					ID: "openai", Enabled: true, BaseURL: "https://api.example.com/v1", APIKey: "sk-test",
@@ -192,13 +191,7 @@ func TestImagePluginResolveModelAndSessionMetaZeroRace(t *testing.T) {
 				app.ChatgptProviders = nil
 				app.Gateway.BaseURL = "https://gw.example.com"
 				app.Sessions = []session.Summary{{ID: "s-img", Title: "海报设计"}}
-				select {
-				case fn := <-uiQueue:
-					fn()
-				case <-stopUI:
-					return
-				case <-time.After(time.Millisecond):
-				}
+				fn()
 			}
 		}
 	}()

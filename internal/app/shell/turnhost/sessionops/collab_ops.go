@@ -182,27 +182,6 @@ func IsHiddenSubsession(s session.Summary) bool {
 	return s.SessionKind() != session.SessionKindTop
 }
 
-// resolveTopLevelAncestor 沿 ParentID 向上解析隐藏子会话归属的最近顶层会话（带环保护）。
-func resolveTopLevelAncestor(a *state.App, s session.Summary) (session.Summary, bool) {
-	cur := s
-	visited := map[string]bool{s.ID: true}
-	for {
-		pid := strings.TrimSpace(cur.ParentID())
-		if pid == "" || visited[pid] {
-			return session.Summary{}, false
-		}
-		visited[pid] = true
-		parent, ok := a.FindSession(pid)
-		if !ok {
-			return session.Summary{}, false
-		}
-		if !IsHiddenSubsession(parent) {
-			return parent, true
-		}
-		cur = parent
-	}
-}
-
 // ResolveMainStageSessionID 将主舞台待打开的会话 ID 规整为顶层会话：隐藏子会话自动折回父会话，无有效父会话时返回 false 阻止劫持主舞台。
 func ResolveMainStageSessionID(a *state.App, sessionID string) (string, bool) {
 	if sessionID == "" || a == nil {
@@ -212,7 +191,7 @@ func ResolveMainStageSessionID(a *state.App, sessionID string) (string, bool) {
 	if !ok || !IsHiddenSubsession(s) {
 		return sessionID, true
 	}
-	parent, ok := resolveTopLevelAncestor(a, s)
+	parent, ok := s.TopLevelAncestor(a.FindSession)
 	if !ok {
 		return "", false
 	}
@@ -230,7 +209,7 @@ func ResolveDesktopNotifyTarget(a *state.App, sessionID string) (session.Summary
 	}
 	target := s
 	if IsHiddenSubsession(s) {
-		parent, found := resolveTopLevelAncestor(a, s)
+		parent, found := s.TopLevelAncestor(a.FindSession)
 		if !found {
 			return session.Summary{}, false
 		}

@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/edgefade"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -106,23 +107,22 @@ func (a *view) settingsFooterRow(keyPrefix string) {
 			_ = a.Signals.Watch(kit.DomainSettings)
 			return a.Settings.SettingsOpen
 		}
-		row := ui.ButtonBase().Key(keyPrefix+"btn-settings").Group().Style(
-			s.Grow(1), s.MinWidth(0), s.Height(32), s.Align(s.Center), s.Padding(0, 10), s.Cursor(s.CursorPointer),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				bg, fg := s.Transparent, cur.InkMuted
-				if isActive() {
-					bg, fg = cur.CardHover, cur.Ink
-				}
-				return s.Of(
-					s.Radius(cur.RBtn), s.Background(bg), s.TextColor(fg),
-					s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
-					s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
-					theme.HoverAttr(cur.Animating),
-				)
-			}),
-		).Label(locales.SettingsTitle)
-		theme.AttachTooltip(row, func() string { return locales.RailSettingsTooltip(kit.ShortcutLabel(",")) }, theme.TooltipRight)
-		theme.ApplyPressMotion(row)
+		row := primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key: keyPrefix + "btn-settings", Label: locales.SettingsTitle,
+			Tooltip:          func() string { return locales.RailSettingsTooltip(kit.ShortcutLabel(",")) },
+			TooltipPlacement: theme.TooltipRight, Tone: primitive.ToneGhost, Radius: primitive.RadiusBtn,
+			Height: 32, Padding: s.Padding(0, 10), Active: isActive, PressScale: theme.PressScaleDown,
+			ExtraStyle: []s.Attr{
+				s.Grow(1), s.MinWidth(0),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					fg := cur.InkMuted
+					if isActive() {
+						fg = cur.Ink
+					}
+					return s.Of(s.TextColor(fg), s.Hover(s.TextColor(cur.Ink)), s.Pressed(s.TextColor(cur.Ink)))
+				}),
+			},
+		})
 		row.Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.Box().Style(
@@ -156,21 +156,17 @@ func (a *view) settingsFooterRow(keyPrefix string) {
 }
 
 func (a *view) buildFooterIconButton(r ui.Reader[theme.Palette], key string, label func() string, activeFn func() bool, ref *ui.Element) ui.Element {
-	return ui.ButtonBase().Key(key).Group().Style(
-		s.Width(30), s.Height(30), s.Justify(s.Center), s.Align(s.Center), s.NoShrink(true), s.Cursor(s.CursorPointer),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			bg, fg := s.Transparent, cur.Icon
+	return primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key: key, Label: label, Tone: primitive.ToneGhost, Radius: primitive.RadiusBtn,
+		Width: 30, Height: 30, Justify: s.Center, Active: activeFn, Ref: ref,
+		ExtraStyle: []s.Attr{theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			fg := cur.Icon
 			if activeFn() {
-				bg, fg = cur.CardHover, cur.Ink
+				fg = cur.Ink
 			}
-			return s.Of(
-				s.Radius(cur.RBtn), s.Background(bg), s.TextColor(fg),
-				s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
-				s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
-				theme.HoverAttr(cur.Animating),
-			)
-		}),
-	).Label(label).Ref(ref)
+			return s.Of(s.TextColor(fg), s.Hover(s.TextColor(cur.Ink)), s.Pressed(s.TextColor(cur.Ink)))
+		})},
+	})
 }
 
 func (a *view) buildFooterSkinButton(r ui.Reader[theme.Palette], keyPrefix string) {

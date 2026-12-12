@@ -65,10 +65,7 @@ func (a *view) openSessionDeleteConfirmFor(sum session.Summary, popoutPaneID str
 	if v := a.Views[sum.ID]; v != nil && len(v.Messages) > count {
 		count = len(v.Messages)
 	}
-	var descendants []string
-	if a.host.SessionDescendants != nil {
-		descendants = a.host.SessionDescendants(sum.ID)
-	}
+	descendants := session.DescendantIDs(a.Sessions, sum.ID)
 	delState := &state.SessionDeleteState{SessionID: sum.ID, Title: title, Messages: count, Descendants: descendants}
 	if a.host.WorktreeDeleteWarning != nil {
 		if files, unmerged, branch, ok := a.host.WorktreeDeleteWarning(sum.ID); ok {

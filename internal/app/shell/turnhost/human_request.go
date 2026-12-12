@@ -12,7 +12,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
@@ -72,7 +71,7 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 			if kind == statewf.RequestKindPlan && planPayload != nil {
 				a.AgentRuntime.Workflow.PlanReviews[reqCopy.ID] = &statewf.PlanReviewState{SessionID: reqCopy.SessionID, RequestID: reqCopy.ID}
 				mName, pID := "", ""
-				if mdl, ok := chatmodelmenu.ModelForSession(a, h.orEmpty().ModelMenu, reqCopy.SessionID); ok {
+				if mdl, ok := a.ModelForSession(reqCopy.SessionID); ok {
 					mName, pID = mdl.Name, mdl.ProviderID
 				} else if mdl, ok := a.ActiveModel(); ok {
 					mName, pID = mdl.Name, mdl.ProviderID
@@ -265,7 +264,7 @@ func SendChoiceCardMessageFor(a *state.App, h *Host, sessionID, cardKey, text st
 	if targetSID == "" {
 		targetSID = view.Id
 	}
-	if _, ok := chatmodelmenu.ModelForSession(a, h.ModelMenu, targetSID); !ok {
+	if _, ok := a.ModelForSession(targetSID); !ok {
 		delete(a.AgentRuntime.Workflow.ChoicePicking, cardKey)
 		a.AgentRuntime.Workflow.ChoiceError[cardKey] = locales.ChoiceCardNoModel()
 		notifyDomains(a, kit.DomainChat)
@@ -338,7 +337,7 @@ func SendNativeUIMessage(a *state.App, h *Host, sessionID, _ string, displayText
 	if targetSID == "" {
 		targetSID = view.Id
 	}
-	if _, ok := chatmodelmenu.ModelForSession(a, host.ModelMenu, targetSID); !ok {
+	if _, ok := a.ModelForSession(targetSID); !ok {
 		a.PushToast(ui.Toast{Title: locales.ChoiceCardNoModel(), Type: "warning"})
 		return false
 	}

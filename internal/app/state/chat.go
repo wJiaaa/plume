@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	envview "plume/internal/app/state/environment"
-	envreg "plume/internal/app/state/environment/registry"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 )
@@ -52,6 +51,7 @@ type (
 	ComposerModel              = pane.ComposerModel
 	ModelRailPick              = pane.ModelRailPick
 	ModelGroup                 = pane.ModelGroup
+	ModelSearchEntry           = pane.ModelSearchEntry
 	ModelMenuCache             = pane.ModelMenuCache
 )
 
@@ -86,6 +86,17 @@ const (
 
 // NewChatPane 转导出 state/kit/pane.NewChatPane，便于各垂直域与单测统一构造非空 ChatPane。
 var NewChatPane = pane.NewChatPane
+
+// DraftPanes 返回持有活输入的舞台、子会话和独立窗格，供附件回填和媒体回收使用。
+func (a *App) DraftPanes() []*ChatPane {
+	panes := append(a.VisiblePanes(), a.Composer.VisibleChildPanes...)
+	for _, sw := range a.Panels.SessionWindows {
+		if sw != nil && !sw.Closing && sw.Pane != nil {
+			panes = append(panes, sw.Pane)
+		}
+	}
+	return panes
+}
 
 // EnsurePanes 惰性初始化窗格管理器，将主槽（PanePrimary）永久绑定到 App 唯一输入框容器并在单屏下同步 CurrentID/Stage 尺寸。
 func (a *App) EnsurePanes() *pane.Manager {
@@ -379,7 +390,7 @@ func (a *App) EnvCardStateFor(cp *ChatPane) *envview.State {
 }
 
 // EnvRuntimeStateFor 返回目标窗格对应的环境卡片分节瞬态（脚本菜单开关与锚点句柄），避免多窗口互串。
-func (a *App) EnvRuntimeStateFor(cp *ChatPane) *envreg.RuntimeState {
+func (a *App) EnvRuntimeStateFor(cp *ChatPane) *envview.RuntimeState {
 	if a == nil {
 		return nil
 	}
@@ -399,10 +410,44 @@ func (a *App) HasPopoutModalOpen(paneID string) bool {
 	if a.Overlays.Lightbox.Active != nil && a.Overlays.Lightbox.Active.PaneID == paneID {
 		return true
 	}
+	if a.RetryConfirmationInWindow(a.Overlays.Confirms.Retry, paneID) {
+		return true
+	}
 	cf := &a.Overlays.Confirms
-	return cf.TargetPaneID == paneID && (cf.FullAccess || cf.Retry || cf.Revert != nil ||
+	return cf.TargetPaneID == paneID && (cf.FullAccess || cf.Revert != nil ||
 		a.AgentRuntime.Workflow.RevertModal != nil || a.AgentRuntime.Workflow.UndoConfirm != nil ||
 		a.SessionList.Rename != nil || a.SessionList.ConfirmDelete != nil)
+}
+
+// RequestRetryConfirmation 一次提交目标窗格与会话，后续导航不改变确认请求的目标。
+func (a *App) RequestRetryConfirmation(paneID, sessionID string) {
+	if a == nil {
+		return
+	}
+	if sessionID == "" {
+		sessionID = a.ActiveSessionID()
+	}
+	a.Overlays.Confirms.Retry = &RetryConfirmState{PaneID: paneID, SessionID: sessionID}
+	a.SyncConfirmDialogSignals()
+	a.Signals.Notify(kit.DomainOverlays)
+}
+
+// CloseRetryConfirmation 关闭重试请求并立即同步该请求的细粒度信号。
+func (a *App) CloseRetryConfirmation() {
+	a.Overlays.Confirms.Retry = nil
+	a.SyncConfirmDialogSignals()
+	a.Signals.Notify(kit.DomainOverlays)
+}
+
+// RetryConfirmationInWindow 统一主窗和独立会话窗对重试请求的归属判断。
+func (a *App) RetryConfirmationInWindow(request *RetryConfirmState, paneID string) bool {
+	if request == nil {
+		return false
+	}
+	if paneID != "" {
+		return request.PaneID == paneID
+	}
+	return !a.IsPopoutPaneID(request.PaneID)
 }
 func (a *App) closePopoutTransientPopovers() {
 	if a == nil {

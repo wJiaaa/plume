@@ -83,7 +83,11 @@ func (p *Plugin) handleSessionRemoval(removedID string, archived bool) {
 	res := p.ctrl.OnSessionRemoved(curID, removedID, archived, false)
 	switch res.Action {
 	case splitdomain.ActionCollapse:
-		snap := p.captureDraftSnapshot()
+		discardSessionID := removedID
+		if archived {
+			discardSessionID = ""
+		}
+		snap := p.captureDraftSnapshot(discardSessionID)
 		p.drag.reset()
 		a.ChatSplit.Share = p.ctrl.Share()
 		p.syncPanesFromController(p.app.CurrentID)
@@ -111,7 +115,7 @@ func (p *Plugin) syncOnExternalFocusOrOpen(sessionID string) {
 		return
 	}
 	// 宿主（如 openSession）直接切到了另一屏会话：从另一窗格读取原焦点会话并原子同步控制器，幂等防重复对调。
-	snap := p.captureDraftSnapshot()
+	snap := p.captureDraftSnapshot("")
 	prevFocused := p.otherPaneSessionFromApp(sessionID)
 	p.ctrl.SelectSession(prevFocused, sessionID)
 	p.syncPanesFromController(p.app.CurrentID)

@@ -4,7 +4,6 @@ package sessionctl
 
 import (
 	chatcomposer "plume/internal/app/chat/composer"
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskwin "plume/internal/app/desktop/windows"
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -22,7 +21,9 @@ type Controller struct {
 	SidebarSess       *sidebarsess.Host
 	DeskWin           *deskwin.Host
 	ChatComposer      *chatcomposer.Host
-	ChatModelMenu     *chatmodelmenu.Host
+	selectionWrites   map[selectionKey]*selectionWrites
+	selectionRevision uint64
+	reloadGeneration  uint64
 
 	lastTitleSID map[string]string
 }

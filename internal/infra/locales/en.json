@@ -3588,5 +3588,113 @@
   "toolVerbBrowserViewportRunning": "Adjusting viewport",
   "toolVerbBrowserScreenshot": "Captured screenshot",
   "toolVerbBrowserScreenshotting": "Capturing screenshot",
-  "toolGroupBrowserOps": "{count, plural, one{1 browser step} other{{count} browser steps}}"
+  "toolGroupBrowserOps": "{count, plural, one{1 browser step} other{{count} browser steps}}",
+  "sidebarNavCustomize": "Customize sidebar navigation",
+  "sidebarNavReset": "Restore defaults",
+  "sidebarNavTopTitle": "Top navigation",
+  "sidebarNavTopHint": "Always visible",
+  "sidebarNavListTitle": "Shortcuts",
+  "sidebarNavListHint": "Below New chat",
+  "sidebarNavEmpty": "No pinned shortcuts",
+  "sidebarNavAvailable": "Available features",
+  "sidebarNavAvailableHint": "Choose a location",
+  "sidebarNavFixed": "Fixed",
+  "sidebarNavMoveUp": "Move up {title}",
+  "@sidebarNavMoveUp": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavMoveDown": "Move down {title}",
+  "@sidebarNavMoveDown": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavMoveTop": "Move to top navigation",
+  "sidebarNavMoveList": "Move to shortcuts",
+  "sidebarNavMoveTopItem": "Move to top navigation {title}",
+  "@sidebarNavMoveTopItem": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavMoveListItem": "Move to shortcuts {title}",
+  "@sidebarNavMoveListItem": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavTopOnly": "Top only",
+  "sidebarNavListOnly": "Shortcuts only",
+  "sidebarNavRemoveTop": "Remove from top navigation",
+  "sidebarNavRemoveList": "Remove from sidebar",
+  "sidebarNavRemoveTopItem": "Remove from top navigation {title}",
+  "@sidebarNavRemoveTopItem": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavRemoveListItem": "Remove from sidebar {title}",
+  "@sidebarNavRemoveListItem": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavAddTop": "Add {title} to top navigation",
+  "@sidebarNavAddTop": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavAddList": "Add {title} to shortcuts",
+  "@sidebarNavAddList": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavTopShort": "Top",
+  "sidebarNavListShort": "Shortcuts",
+  "sidebarNavMenu": "Shortcut menu",
+  "sidebarNavMoreTop": "More top navigation",
+  "sidebarNavMoreList": "More shortcuts",
+  "sidebarNavMoreTooltip": "More navigation",
+  "sidebarNavMoreActiveTooltip": "More navigation · Current {title}",
+  "@sidebarNavMoreActiveTooltip": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavMore": "More",
+  "sidebarNavMoreActive": "More · {title}",
+  "@sidebarNavMoreActive": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavScheduledDesc": "Scheduled automation and run history",
+  "sidebarNavGalleryDesc": "Generated images and editing",
+  "sidebarNavPullRequestsDesc": "Pull requests and reviews",
+  "sidebarNavSSHDesc": "Remote monitoring and terminals",
+  "sidebarNavPluginDesc": "Plugin workspace"
 }

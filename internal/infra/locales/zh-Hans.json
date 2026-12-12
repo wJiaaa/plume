@@ -8783,5 +8783,113 @@
         "example": "4"
       }
     }
-  }
+  },
+  "sidebarNavCustomize": "自定义侧栏导航",
+  "sidebarNavReset": "恢复默认",
+  "sidebarNavTopTitle": "顶部导航栏",
+  "sidebarNavTopHint": "常驻横向胶囊",
+  "sidebarNavListTitle": "快捷列表",
+  "sidebarNavListHint": "新对话下方",
+  "sidebarNavEmpty": "暂无固定快捷项",
+  "sidebarNavAvailable": "未固定功能",
+  "sidebarNavAvailableHint": "点击添加到对应位置",
+  "sidebarNavFixed": "常驻",
+  "sidebarNavMoveUp": "上移 {title}",
+  "@sidebarNavMoveUp": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavMoveDown": "下移 {title}",
+  "@sidebarNavMoveDown": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavMoveTop": "移至顶部导航",
+  "sidebarNavMoveList": "移至快捷列表",
+  "sidebarNavMoveTopItem": "移至顶部导航 {title}",
+  "@sidebarNavMoveTopItem": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavMoveListItem": "移至快捷列表 {title}",
+  "@sidebarNavMoveListItem": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavTopOnly": "仅顶栏",
+  "sidebarNavListOnly": "仅快捷",
+  "sidebarNavRemoveTop": "从顶部导航移出",
+  "sidebarNavRemoveList": "从侧栏移出",
+  "sidebarNavRemoveTopItem": "从顶部导航移出 {title}",
+  "@sidebarNavRemoveTopItem": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavRemoveListItem": "从侧栏移出 {title}",
+  "@sidebarNavRemoveListItem": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavAddTop": "{title} · 加入顶部导航",
+  "@sidebarNavAddTop": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavAddList": "{title} · 加入快捷列表",
+  "@sidebarNavAddList": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavTopShort": "顶栏",
+  "sidebarNavListShort": "快捷",
+  "sidebarNavMenu": "快捷功能菜单",
+  "sidebarNavMoreTop": "更多顶部导航",
+  "sidebarNavMoreList": "更多快捷功能",
+  "sidebarNavMoreTooltip": "更多导航入口",
+  "sidebarNavMoreActiveTooltip": "更多导航入口 · 当前：{title}",
+  "@sidebarNavMoreActiveTooltip": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavMore": "更多",
+  "sidebarNavMoreActive": "更多 · {title}",
+  "@sidebarNavMoreActive": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarNavScheduledDesc": "定时自动化任务与执行记录",
+  "sidebarNavGalleryDesc": "AI 生图作品相册与改图",
+  "sidebarNavPullRequestsDesc": "代码托管 PR 列表与审查",
+  "sidebarNavSSHDesc": "远程服务器监控与终端会话",
+  "sidebarNavPluginDesc": "插件独立工作台页面"
 }

@@ -19,6 +19,8 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -136,7 +138,9 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 			s.Padding(10, planCardMainPadX, 12, planCardMainPadX), s.Gap(10),
 		).Children(func() {
 			ui.Show(func() bool { return vpMemo.Get().compact }, func() {
-				anim.NativeScroll(paneScopedKey(cp, "plan-body-"+reqID), nil, anim.NativeScrollOptions{MaxHeight: 260, Shrink: true, GuardNested: true, TopInset: 2, BottomInset: 2}, func() {
+				layout.NativeScroll(paneScopedKey(cp, "plan-body-"+reqID), nil, layout.NativeScrollOptions{
+					MaxHeight: 260, Shrink: true, GuardNested: true, TopInset: 2, BottomInset: 2,
+				}, func() {
 					docDir := ""
 					if pp.File != "" {
 						docDir = filepath.Dir(pp.File)
@@ -250,8 +254,8 @@ func (a *view) buildPlanCardHeader(st *planCardState) {
 }
 
 func (a *view) buildPlanCommentsList(st *planCardState) {
-	scrollOpts := anim.NativeScrollOptions{MaxHeight: 240, Shrink: true, GuardNested: true, TopInset: 2, BottomInset: 2}
-	anim.NativeScroll(paneScopedKey(st.cp, "plan-comments-"+st.reqID), nil, scrollOpts, func() {
+	scrollOpts := layout.NativeScrollOptions{MaxHeight: 240, Shrink: true, GuardNested: true, TopInset: 2, BottomInset: 2}
+	layout.NativeScroll(paneScopedKey(st.cp, "plan-comments-"+st.reqID), nil, scrollOpts, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 			idsMemo := ui.NewMemoFunc(func() []string {
 				_, _ = st.revTick.Get(), a.Signals.Watch(kit.DomainOverlays)
@@ -286,7 +290,7 @@ func (a *view) buildPlanCommentsList(st *planCardState) {
 							return initCm.Note
 						}).Style(s.FontSize(theme.FontControl), s.LineHeight(1.45), s.TextColor(palInk(st.pal)))
 					})
-					kit.IconButton(kit.IconButtonSpec{
+					action.IconButton(action.IconSpec{
 						Key:      paneScopedKey(st.cp, "plan-cm-rm-"+st.reqID+"-"+cmKey),
 						Icon:     icons.Close,
 						Label:    delTip,
@@ -338,7 +342,7 @@ func (a *view) buildPlanReviseInput(st *planCardState) {
 
 type planActionBtnFunc func(
 	key, label, tip, keyKind string,
-	tone kit.ActionButtonTone,
+	tone action.ButtonTone,
 	disabled bool,
 	onClick func(),
 ) ui.Element
@@ -363,13 +367,13 @@ func (a *view) buildPlanActions(st *planCardState) {
 	).Children(func() {
 		ui.DynamicOn(actionsMemo.Get, func(ak planActionsKey) {
 			m, rs := locales.In(ak.locale), ak.rs
-			planBtn := func(key, label, tip, keyKind string, tone kit.ActionButtonTone, disabled bool, onClick func()) ui.Element {
-				return kit.ActionButton(kit.ActionButtonSpec{
+			planBtn := func(key, label, tip, keyKind string, tone action.ButtonTone, disabled bool, onClick func()) ui.Element {
+				return action.Button(action.ButtonSpec{
 					Key:        paneScopedKey(st.cp, key),
 					Label:      func() string { return label },
 					Tooltip:    func() string { return tip },
 					Tone:       tone,
-					Size:       kit.ActionSizeMD,
+					Size:       action.SizeMD,
 					Pill:       true,
 					FontWeight: theme.WeightMedium,
 					Keycaps:    kit.ShortcutKeycaps(ak.showKeys, keyKind),
@@ -379,12 +383,12 @@ func (a *view) buildPlanActions(st *planCardState) {
 			}
 			ui.Row().Style(s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(func() {
 				if rs.editing && ak.commentCount == 0 {
-					planBtn("plan-cancel-revise-"+st.reqID, m.CommonCancel(), "", "esc", kit.ActionToneOutline, ak.answering, func() { a.setPlanRevising(st, false) })
+					planBtn("plan-cancel-revise-"+st.reqID, m.CommonCancel(), "", "esc", action.ToneOutline, ak.answering, func() { a.setPlanRevising(st, false) })
 				} else {
-					planBtn("plan-decline-"+st.reqID, m.PlanDeclineButton(), "", "", kit.ActionToneOutline, ak.answering, func() { a.resolvePlan(st, statewf.PlanReply{Declined: true}) })
+					planBtn("plan-decline-"+st.reqID, m.PlanDeclineButton(), "", "", action.ToneOutline, ak.answering, func() { a.resolvePlan(st, statewf.PlanReply{Declined: true}) })
 				}
 				if !rs.editing {
-					planBtn("plan-revise-"+st.reqID, m.PlanReviseButton(), "", "esc", kit.ActionToneOutline, ak.answering, func() { a.setPlanRevising(st, true) })
+					planBtn("plan-revise-"+st.reqID, m.PlanReviseButton(), "", "esc", action.ToneOutline, ak.answering, func() { a.setPlanRevising(st, true) })
 				}
 			})
 			ui.Spacer().Style(s.MinWidth(0))
@@ -397,12 +401,12 @@ func (a *view) buildPlanActions(st *planCardState) {
 					}
 					planBtn(
 						"plan-accept-"+st.reqID, m.PlanAcceptButton(), notesTip, "",
-						kit.ActionToneOutline, ak.answering,
+						action.ToneOutline, ak.answering,
 						func() { a.acceptPlanApproval(st, false, false) },
 					)
 					planBtn(
 						"plan-send-revision-"+st.reqID, m.PlanSendRevisionButton(), "", "cmd-enter",
-						kit.ActionTonePrimary, ak.answering || !rs.hasFeedback,
+						action.TonePrimary, ak.answering || !rs.hasFeedback,
 						func() { a.submitPlanRevision(st) },
 					)
 					return
@@ -410,13 +414,13 @@ func (a *view) buildPlanActions(st *planCardState) {
 				if ak.autoAllowed {
 					planBtn(
 						"plan-accept-auto-"+st.reqID, m.PlanAcceptAutoButton(), "", "shift-cmd-enter",
-						kit.ActionToneOutline, ak.answering,
+						action.ToneOutline, ak.answering,
 						func() { a.acceptPlanApproval(st, true, false) },
 					)
 				}
 				planBtn(
 					"plan-accept-"+st.reqID, m.PlanAcceptButton(), "", "cmd-enter",
-					kit.ActionTonePrimary, ak.answering,
+					action.TonePrimary, ak.answering,
 					func() { a.acceptPlanApproval(st, false, false) },
 				)
 			})
@@ -434,7 +438,7 @@ func (a *view) buildPlanHandoffSplit(st *planCardState, m locales.Messages, plan
 		}
 	}
 	ui.Row().Key(paneScopedKey(st.cp, "plan-handoff-wrap-"+st.reqID)).Style(s.NoShrink(true), s.MaxWidth(s.Percent(100)), s.Gap(2), s.Align(s.Center)).Children(func() {
-		planBtn("plan-handoff-"+st.reqID, handoffLabel, m.PlanHandoffTip(), "", kit.ActionToneOutline, st.pa.Answering, func() { a.acceptPlanApproval(st, false, true) }).Style(
+		planBtn("plan-handoff-"+st.reqID, handoffLabel, m.PlanHandoffTip(), "", action.ToneOutline, st.pa.Answering, func() { a.acceptPlanApproval(st, false, true) }).Style(
 			s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip), s.Dynamic(func() s.Attr {
 				if aw := st.metricsMemo.Get().actionsW; aw > 0 {
 					return s.MaxWidth(max(float32(140), aw-34))

@@ -11,12 +11,12 @@ import (
 	setcatalog "plume/internal/app/settings/catalog"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/feedback"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -154,7 +154,7 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m loca
 				})
 				// 这是一张表单：正文在随窗口高度响应的上限里滚动，标题和按钮一直看得见。
 				ui.Column().Style(s.Width(s.Fill), s.MaxHeight(maxScrollH), s.Overflow(s.Clip)).Children(func() {
-					anim.NativeScroll("medit-body-scroll", scrollSt, anim.NativeScrollOptions{
+					layout.NativeScroll("medit-body-scroll", scrollSt, layout.NativeScrollOptions{
 						FitContent:      true,
 						TopInset:        4,
 						BottomInset:     4,

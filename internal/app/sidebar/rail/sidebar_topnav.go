@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -23,6 +24,7 @@ var (
 )
 
 type topNavSnap struct {
+	font            ui.Font
 	visible         []sidebarShortcutItem
 	overflow        []sidebarShortcutItem
 	visibleIDs      []string
@@ -32,11 +34,11 @@ type topNavSnap struct {
 	canDragAny      bool
 }
 
-func (a *view) computeTopNavSnap(m locales.Messages, availW float32) *topNavSnap {
+func (a *view) computeTopNavSnap(m locales.Messages, availW float32, font ui.Font) *topNavSnap {
 	st := &a.SessionList.Shortcuts
 	items, _ := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
 	displayActiveID := a.activeTopNavID()
-	visible, overflow := partitionTopNavItems(items, displayActiveID, availW, state.SidebarTopNavMaxVisible, false)
+	visible, overflow := partitionTopNavItems(items, availW, state.SidebarTopNavMaxVisible, font)
 	visibleIDs := make([]string, 0, len(visible))
 	visibleIdx := make(map[string]int, len(visible))
 	for i, it := range visible {
@@ -50,7 +52,7 @@ func (a *view) computeTopNavSnap(m locales.Messages, availW float32) *topNavSnap
 		}
 	}
 	return &topNavSnap{
-		visible: visible, overflow: overflow, visibleIDs: visibleIDs, visibleIdx: visibleIdx,
+		font: font, visible: visible, overflow: overflow, visibleIDs: visibleIDs, visibleIdx: visibleIdx,
 		visibleSig: strings.Join(visibleIDs, "\x00"), displayActiveID: displayActiveID,
 		canDragAny: len(visible) > 2,
 	}
@@ -78,7 +80,7 @@ func (a *view) buildSidebarTopNavBar(r ui.Reader[theme.Palette], keyPrefix strin
 		if availW != nil {
 			w = availW()
 		}
-		next := a.computeTopNavSnap(locales.In(c.Locale()), w)
+		next := a.computeTopNavSnap(locales.In(c.Locale()), w, ui.Font{Family: c.Theme().Font, Size: 13, Weight: int(theme.WeightMedium), Lang: c.Locale()})
 		if prevSnap != nil && topNavSnapEquivalent(prevSnap, next) {
 			return prevSnap
 		}
@@ -116,6 +118,7 @@ func (a *view) buildTopNavCapsuleItem(
 		}
 		return initItem
 	}
+	labelWrapWidth := ui.NewMemo(func() float32 { return topNavLabelWrapWidth(liveItem().Title, snapMemo.Get().font) })
 	reducedFn := func() bool { return a.ReduceMotion() || r.Get().Reduced }
 	activeFn := func() bool { return snapMemo.Get().displayActiveID == itemID }
 	canDragFn := func() bool { return snapMemo.Get().canDragAny && !initItem.Locked }
@@ -168,7 +171,7 @@ func (a *view) buildTopNavCapsuleItem(
 	slot = ui.Box().Key(itemKey).Style(
 		s.Height(topNavItemHeight), s.Radius(radius), s.NoShrink(true),
 		s.Width(func() s.Length {
-			expW := topNavExpandedWidth(liveItem().Title)
+			expW := min(topNavExpandedMaxW, max(topNavExpandedMinW, float32(9)+16+labelWrapWidth.Get()))
 			return s.Px(topNavIconWidth + (expW-topNavIconWidth)*clamp01(expand.Get()))
 		}),
 		s.Background(bgAnim.Get),
@@ -247,11 +250,13 @@ func (a *view) buildTopNavCapsuleItem(
 						return hoveredSig.Get() && !isDragging()
 					})
 				})
-				ui.Show(func() bool { return topNavLabelWrapWidth(liveItem().Title)*clamp01(expand.Get()) > 1 }, func() {
+				ui.Show(func() bool {
+					return labelWrapWidth.Get()*clamp01(expand.Get()) > 1
+				}, func() {
 					ui.Row().Key(itemKey+"-label-wrap").Style(
 						s.Height(topNavItemHeight), s.Padding(0, 10, 0, 5), s.Align(s.Center), s.Overflow(s.Clip),
 						s.Width(func() s.Length {
-							return s.Px(max(float32(0), topNavLabelWrapWidth(liveItem().Title)*clamp01(expand.Get())))
+							return s.Px(max(float32(0), labelWrapWidth.Get()*clamp01(expand.Get())))
 						}),
 						ui.LiveOpacity(func() float32 { return clamp01((clamp01(expand.Get()) - 0.22) / 0.78) }),
 						ui.LivePose(func() s.Transform {
@@ -306,9 +311,9 @@ func (a *view) buildTopNavMoreButton(r ui.Reader[theme.Palette], keyPrefix strin
 	}
 	tipFn := func() string {
 		if activeTitle, _, _ := moreState(); activeTitle != "" {
-			return "更多导航入口 · 当前：" + activeTitle
+			return locales.SidebarNavMoreActiveTooltip(activeTitle)
 		}
-		return "更多导航入口"
+		return locales.SidebarNavMoreTooltip()
 	}
 
 	var shell ui.Element
@@ -324,18 +329,21 @@ func (a *view) buildTopNavMoreButton(r ui.Reader[theme.Palette], keyPrefix strin
 	).Ref(&st.TopMoreHandle)
 
 	shell.Children(func() {
-		btn := ui.ButtonBase().Key(btnKey+"-btn").Group().Style(
-			s.Width(s.Fill), s.Height(s.Fill), s.Radius(radius), s.Cursor(s.CursorPointer),
-			s.Justify(s.Center), s.Align(s.Center),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				fg := cur.Icon
-				if _, _, act := moreState(); act {
-					fg = cur.Ink
-				}
-				return s.Of(s.TextColor(fg), s.Hover(s.TextColor(cur.Ink)), s.Pressed(s.TextColor(cur.Ink)))
-			}),
-		).Label("更多顶部导航")
-		theme.AttachTooltip(btn, tipFn, theme.TooltipBottom)
+		btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key: btnKey + "-btn", Label: locales.SidebarNavMoreTop, Tooltip: tipFn,
+			TooltipPlacement: theme.TooltipBottom, Tone: primitive.ToneBare,
+			ExtraStyle: []s.Attr{
+				s.Width(s.Fill), s.Height(s.Fill), s.Radius(radius), s.Cursor(s.CursorPointer),
+				s.Justify(s.Center), s.Align(s.Center),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					fg := cur.Icon
+					if _, _, act := moreState(); act {
+						fg = cur.Ink
+					}
+					return s.Of(s.TextColor(fg), s.Hover(s.TextColor(cur.Ink)), s.Pressed(s.TextColor(cur.Ink)))
+				}),
+			},
+		})
 		theme.ApplyPressMotion(btn)
 		btn.Children(func() { kit.AnimatedIconGroup(btnKey+"-ic", icons.MoreHorizontal, 15.5, s.Color{}) })
 		btn.OnPointer(func(ev ui.PointerEvent) {
@@ -381,7 +389,7 @@ func topNavItemsEqual(a, b []sidebarShortcutItem) bool {
 }
 
 func topNavSnapEquivalent(a, b *topNavSnap) bool {
-	return a.visibleSig == b.visibleSig && a.displayActiveID == b.displayActiveID && a.canDragAny == b.canDragAny &&
+	return a.font == b.font && a.visibleSig == b.visibleSig && a.displayActiveID == b.displayActiveID && a.canDragAny == b.canDragAny &&
 		topNavItemsEqual(a.visible, b.visible) && topNavItemsEqual(a.overflow, b.overflow)
 }
 

@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	setproviders "plume/internal/app/settings/providers"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers/magpie"
@@ -17,6 +16,7 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -32,7 +32,7 @@ func (a *view) buildMagpieManagedEditor(m locales.Messages) {
 	scrollSt := kit.EnsureScroll(&st.EditorScroll)
 	winSize := ui.Current().Size()
 
-	anim.NativeScroll("provider-editor-magpie", scrollSt, anim.NativeScrollOptions{
+	layout.NativeScroll("provider-editor-magpie", scrollSt, layout.NativeScrollOptions{
 		TopInset:    6,
 		BottomInset: 6,
 	}, func() {

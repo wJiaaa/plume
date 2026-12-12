@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout/viewport"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -82,12 +83,13 @@ type menuRenderCtx struct {
 	snapMemo    *ui.Memo[menuSnapshot]
 	windowMemo  *ui.Memo[visibleMenuWindow]
 	activeSel   *ui.Selector[int]
-	pointerGate *kit.PointerHoverGate
+	pointerGate *overlay.PointerHoverGate
 	onRowHover  func(flatIdx int)
 	chooseModel func(modelIndex int)
 }
 
 func buildVisibleMenuWindow(a *view, snap menuSnapshot, searchable bool, scrollY, viewH float32) visibleMenuWindow {
+	search := a.ensureModelMenuCache().Search
 	items := snap.layout.items
 	if len(items) == 0 {
 		return visibleMenuWindow{}
@@ -136,7 +138,7 @@ func buildVisibleMenuWindow(a *view, snap menuSnapshot, searchable bool, scrollY
 		}
 		model := a.Models[item.modelIndex]
 		displayLabel := model.Name
-		if snap.clashes[modelLowerName(model)] {
+		if snap.clashes[search[item.modelIndex].LowerName] {
 			displayLabel = model.Name + " · " + model.Provider
 		}
 		key := fmt.Sprintf("model-row-%s-%d", sec.key, item.modelIndex)
@@ -150,7 +152,7 @@ func buildVisibleMenuWindow(a *view, snap menuSnapshot, searchable bool, scrollY
 			modelName:    model.Name,
 			displayLabel: displayLabel,
 			window:       model.Window,
-			brand:        modelBrandOf(model),
+			brand:        search[item.modelIndex].Brand,
 			flatIdx:      item.flatIdx,
 			topGap:       topGap,
 			shortcut:     shortcut,
@@ -193,7 +195,7 @@ func buildModelSectionHead(rc *menuRenderCtx, ref visibleRowRef) {
 		s.Width(s.Fill), s.Height(modelMenuSectionHeadHeight), s.Padding(0, 8), s.Gap(6),
 		s.Align(s.Center), s.Cursor(s.CursorPointer), s.Background(s.Transparent),
 		theme.HoverOf(pal),
-		s.Radius(kit.PopoverRowRadius()),
+		s.Radius(overlay.PopoverRowRadius()),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Hover(s.Background(cur.CardHover))
 		}),
@@ -266,7 +268,7 @@ func buildModelMenuRow(rc *menuRenderCtx, ref visibleRowRef) {
 		s.Width(s.Fill), s.Height(modelMenuRowHeight),
 		s.Align(s.Center), s.Cursor(s.CursorPointer),
 		theme.HoverOf(pal),
-		s.Radius(kit.PopoverRowRadius()),
+		s.Radius(overlay.PopoverRowRadius()),
 		s.Background(func() s.Color {
 			cur := pal.Get()
 			useAct := rc.searchable || rc.keyedSig.Get()

@@ -8,11 +8,11 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	domain "plume/internal/plugin/builtin/ops/ssh"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -186,7 +186,7 @@ func (p *Plugin) buildSFTPDrawer(m locales.Messages, totalH float32) {
 		})
 
 		// 2. 文件列表（ui.For 按路径保活，选行与改名零全列表重建）
-		anim.NativeScroll("ssh-sftp-scroll", kit.EnsureScroll(&p.sftpScroll), anim.NativeScrollOptions{}, func() {
+		layout.NativeScroll("ssh-sftp-scroll", kit.EnsureScroll(&p.sftpScroll), layout.NativeScrollOptions{}, func() {
 			ui.Column().Key("ssh-sftp-list").Style(s.Width(s.Fill), s.Padding(theme.Space6, theme.Space10), s.Gap(theme.Space2)).Children(func() {
 				ui.Show(func() bool {
 					_ = p.watchSFTP()

@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -177,7 +178,7 @@ func (a *view) bindAcCardEscape(pc paneComposer, ac *state.ComposerAutocompleteS
 }
 
 func (a *view) buildComposerAutocompletePopover() {
-	kit.PopoverHostKeyed(func() string {
+	overlay.PopoverHostKeyed(func() string {
 		a.watchDomains(kit.DomainOverlays, kit.DomainComposer)
 		pc := a.resolveAcPopoverPane()
 		if !pc.ac.Open {
@@ -194,7 +195,7 @@ func (a *view) buildComposerAutocompletePopover() {
 			return paneID + ":dollar"
 		}
 		return paneID + ":at"
-	}, kit.PopoverHostOptions{MotionPreset: kit.PopoverMotionCrisp}, func(kindKey string) {
+	}, overlay.PopoverHostOptions{MotionPreset: overlay.MotionCrisp}, func(kindKey string) {
 		kind := state.TriggerAt
 		if strings.HasSuffix(kindKey, ":slash") {
 			kind = state.TriggerSlash
@@ -205,7 +206,7 @@ func (a *view) buildComposerAutocompletePopover() {
 	})
 }
 
-func syncAcPointerGate(gate *kit.PointerHoverGate, ac *state.ComposerAutocompleteState, lastTrig *state.ComposerTrigger, trigInit *bool) {
+func syncAcPointerGate(gate *overlay.PointerHoverGate, ac *state.ComposerAutocompleteState, lastTrig *state.ComposerTrigger, trigInit *bool) {
 	if !*trigInit || *lastTrig != ac.Trigger {
 		*trigInit, *lastTrig = true, ac.Trigger
 		gate.LockKeyboard()
@@ -290,7 +291,7 @@ func commandMenuItemsEqual(a, b []kit.CommandMenuItem) bool {
 // 统一服务 `/`、`@`、`$` 三类补全；Hover 与 ↑/↓ 仅原地更新 activeSig，彻底杜绝滚轮弹顶与闪烁。
 func (a *view) buildAutocompleteMenuPopover(kind state.ComposerTriggerKind) {
 	c, r, pc := ui.Current(), theme.Reader(), a.resolveAcPopoverPane()
-	ac, pointerGate, trigInit := pc.ac, kit.NewPointerHoverGate(), false
+	ac, pointerGate, trigInit := pc.ac, overlay.NewPointerHoverGate(), false
 	var lastTrig state.ComposerTrigger
 	syncAcPointerGate(pointerGate, ac, &lastTrig, &trigInit)
 
@@ -324,7 +325,7 @@ func (a *view) buildAutocompleteMenuPopover(kind state.ComposerTriggerKind) {
 		Key:       pc.scoped("composer-autocomplete"),
 		Anchor:    a.resolveAcAnchorEl(pc),
 		Column:    state.AnchorPaneHandle(a.App),
-		WidthMode: kit.PopoverWidthMatchAnchor,
+		WidthMode: overlay.WidthMatchAnchor,
 		MaxHeight: kit.CommandMenuMaxHeight,
 		Label: func() string {
 			lbl, _ := acMenuMeta(locales.In(c.Locale()), a.resolveAcPopoverPane().ac, kind)

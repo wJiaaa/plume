@@ -22,8 +22,8 @@ const (
 	ToneSecondary                    // CardHover 实底（次操作钮）
 	ToneOutline                      // 透明底 + Line 描边
 	TonePrimary                      // Ink 实底 + Shell 字（主按钮）
-	ToneAccent                       // Accent 实底 + OnAccent 白字
-	ToneDanger                       // Danger 实底 + OnAccent 白字
+	ToneAccent                       // Accent 实底 + 可读强调前景
+	ToneDanger                       // Danger 实底 + 独立可读前景
 	ToneDangerGhost                  // 透明底 + Danger 字 → Hover Danger 柔和浅底（危险菜单项）
 	ToneDangerOutline                // 透明底 + Danger 描边
 	ToneSubtle                       // 透明底 → Active Elevated（侧栏/工具条切换项）
@@ -88,15 +88,9 @@ func ResolveBoxColors(p theme.Palette, tone BoxTone, active, selected, disabled 
 			Fg: p.Shell, HoverFg: p.Shell, PressFg: p.Shell,
 		}
 	case ToneAccent:
-		return BoxColors{
-			Bg: p.Accent, HoverBg: p.Accent.Alpha(0.90), PressBg: p.Accent.Alpha(0.80),
-			Fg: p.OnAccent, HoverFg: p.OnAccent, PressFg: p.OnAccent,
-		}
+		return filledBoxColors(p, p.Accent, p.OnAccent)
 	case ToneDanger:
-		return BoxColors{
-			Bg: p.Danger, HoverBg: p.Danger.Alpha(0.90), PressBg: p.Danger.Alpha(0.80),
-			Fg: p.OnAccent, HoverFg: p.OnAccent, PressFg: p.OnAccent,
-		}
+		return filledBoxColors(p, p.Danger, s.Color{})
 	case ToneDangerGhost:
 		hoverBg := p.Danger.Alpha(theme.Lerp(0.10, 0.16, p.DarkMix))
 		pressBg := p.Danger.Alpha(theme.Lerp(0.16, 0.24, p.DarkMix))
@@ -199,6 +193,22 @@ func ResolveBoxColors(p theme.Palette, tone BoxTone, active, selected, disabled 
 			Bg: bg, HoverBg: p.CardHover, PressBg: p.Elevated,
 			Fg: p.Ink, HoverFg: p.Ink, PressFg: p.Ink,
 		}
+	}
+}
+
+// filledBoxColors 将各态实底固定合成到 Shell，避免半透明底因宿主表面变化失去小字对比度。
+func filledBoxColors(p theme.Palette, background, preferred s.Color) BoxColors {
+	bg := p.Shell.Mix(background, float32(background.A)/255)
+	bg.A = 255
+	fg := theme.ReadableInk(bg, preferred)
+	// 交互底色始终向提高现有前景对比度的一端变化，避免悬停时黑白字互换的插值中间态失去可读性。
+	target := s.RGB(255, 255, 255)
+	if theme.ContrastRatio(fg, s.RGB(0, 0, 0)) > theme.ContrastRatio(fg, target) {
+		target = s.RGB(0, 0, 0)
+	}
+	return BoxColors{
+		Bg: bg, HoverBg: bg.Mix(target, 0.10), PressBg: bg.Mix(target, 0.20),
+		Fg: fg, HoverFg: fg, PressFg: fg,
 	}
 }
 

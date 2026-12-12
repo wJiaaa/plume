@@ -33,6 +33,8 @@ func TestSessionPopoutCloseDoesNotClobberMainDraft(t *testing.T) {
 	}
 
 	// 一旦在独立窗确实编辑了文本，同步应保留主窗的附件与引用。
+	sw = &state.SessionPopoutWindow{SessionID: sid}
+	a.Panels.SessionWindows[sid] = sw
 	sw.EnsurePane().Composer.Input = "独立窗修改后的草稿"
 	sw.InputDirty = true
 	deskwin.SyncSessionWindowDraft(a, sw)

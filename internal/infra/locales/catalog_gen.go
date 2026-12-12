@@ -43560,3 +43560,459 @@ func ToolGroupBrowserOps(count int) string {
 func (msgs Messages) ToolGroupBrowserOps(count int) string {
 	return Catalog.Format(msgs.locale, "toolGroupBrowserOps", map[string]any{"count": count})
 }
+
+// SidebarNavCustomize says "自定义侧栏导航"
+// in the language the app shows.
+func SidebarNavCustomize() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavCustomize() })
+}
+
+// SidebarNavCustomize says "自定义侧栏导航"
+// in the language of msgs.
+func (msgs Messages) SidebarNavCustomize() string {
+	return Catalog.Format(msgs.locale, "sidebarNavCustomize", nil)
+}
+
+// SidebarNavReset says "恢复默认"
+// in the language the app shows.
+func SidebarNavReset() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavReset() })
+}
+
+// SidebarNavReset says "恢复默认"
+// in the language of msgs.
+func (msgs Messages) SidebarNavReset() string {
+	return Catalog.Format(msgs.locale, "sidebarNavReset", nil)
+}
+
+// SidebarNavTopTitle says "顶部导航栏"
+// in the language the app shows.
+func SidebarNavTopTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavTopTitle() })
+}
+
+// SidebarNavTopTitle says "顶部导航栏"
+// in the language of msgs.
+func (msgs Messages) SidebarNavTopTitle() string {
+	return Catalog.Format(msgs.locale, "sidebarNavTopTitle", nil)
+}
+
+// SidebarNavTopHint says "常驻横向胶囊"
+// in the language the app shows.
+func SidebarNavTopHint() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavTopHint() })
+}
+
+// SidebarNavTopHint says "常驻横向胶囊"
+// in the language of msgs.
+func (msgs Messages) SidebarNavTopHint() string {
+	return Catalog.Format(msgs.locale, "sidebarNavTopHint", nil)
+}
+
+// SidebarNavListTitle says "快捷列表"
+// in the language the app shows.
+func SidebarNavListTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavListTitle() })
+}
+
+// SidebarNavListTitle says "快捷列表"
+// in the language of msgs.
+func (msgs Messages) SidebarNavListTitle() string {
+	return Catalog.Format(msgs.locale, "sidebarNavListTitle", nil)
+}
+
+// SidebarNavListHint says "新对话下方"
+// in the language the app shows.
+func SidebarNavListHint() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavListHint() })
+}
+
+// SidebarNavListHint says "新对话下方"
+// in the language of msgs.
+func (msgs Messages) SidebarNavListHint() string {
+	return Catalog.Format(msgs.locale, "sidebarNavListHint", nil)
+}
+
+// SidebarNavEmpty says "暂无固定快捷项"
+// in the language the app shows.
+func SidebarNavEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavEmpty() })
+}
+
+// SidebarNavEmpty says "暂无固定快捷项"
+// in the language of msgs.
+func (msgs Messages) SidebarNavEmpty() string {
+	return Catalog.Format(msgs.locale, "sidebarNavEmpty", nil)
+}
+
+// SidebarNavAvailable says "未固定功能"
+// in the language the app shows.
+func SidebarNavAvailable() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavAvailable() })
+}
+
+// SidebarNavAvailable says "未固定功能"
+// in the language of msgs.
+func (msgs Messages) SidebarNavAvailable() string {
+	return Catalog.Format(msgs.locale, "sidebarNavAvailable", nil)
+}
+
+// SidebarNavAvailableHint says "点击添加到对应位置"
+// in the language the app shows.
+func SidebarNavAvailableHint() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavAvailableHint() })
+}
+
+// SidebarNavAvailableHint says "点击添加到对应位置"
+// in the language of msgs.
+func (msgs Messages) SidebarNavAvailableHint() string {
+	return Catalog.Format(msgs.locale, "sidebarNavAvailableHint", nil)
+}
+
+// SidebarNavFixed says "常驻"
+// in the language the app shows.
+func SidebarNavFixed() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavFixed() })
+}
+
+// SidebarNavFixed says "常驻"
+// in the language of msgs.
+func (msgs Messages) SidebarNavFixed() string {
+	return Catalog.Format(msgs.locale, "sidebarNavFixed", nil)
+}
+
+// SidebarNavMoveUp says "上移 {title}"
+// in the language the app shows.
+func SidebarNavMoveUp(title string) string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavMoveUp(title) })
+}
+
+// SidebarNavMoveUp says "上移 {title}"
+// in the language of msgs.
+func (msgs Messages) SidebarNavMoveUp(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarNavMoveUp", map[string]any{"title": title})
+}
+
+// SidebarNavMoveDown says "下移 {title}"
+// in the language the app shows.
+func SidebarNavMoveDown(title string) string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavMoveDown(title) })
+}
+
+// SidebarNavMoveDown says "下移 {title}"
+// in the language of msgs.
+func (msgs Messages) SidebarNavMoveDown(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarNavMoveDown", map[string]any{"title": title})
+}
+
+// SidebarNavMoveTop says "移至顶部导航"
+// in the language the app shows.
+func SidebarNavMoveTop() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavMoveTop() })
+}
+
+// SidebarNavMoveTop says "移至顶部导航"
+// in the language of msgs.
+func (msgs Messages) SidebarNavMoveTop() string {
+	return Catalog.Format(msgs.locale, "sidebarNavMoveTop", nil)
+}
+
+// SidebarNavMoveList says "移至快捷列表"
+// in the language the app shows.
+func SidebarNavMoveList() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavMoveList() })
+}
+
+// SidebarNavMoveList says "移至快捷列表"
+// in the language of msgs.
+func (msgs Messages) SidebarNavMoveList() string {
+	return Catalog.Format(msgs.locale, "sidebarNavMoveList", nil)
+}
+
+// SidebarNavMoveTopItem says "移至顶部导航 {title}"
+// in the language the app shows.
+func SidebarNavMoveTopItem(title string) string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavMoveTopItem(title) })
+}
+
+// SidebarNavMoveTopItem says "移至顶部导航 {title}"
+// in the language of msgs.
+func (msgs Messages) SidebarNavMoveTopItem(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarNavMoveTopItem", map[string]any{"title": title})
+}
+
+// SidebarNavMoveListItem says "移至快捷列表 {title}"
+// in the language the app shows.
+func SidebarNavMoveListItem(title string) string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavMoveListItem(title) })
+}
+
+// SidebarNavMoveListItem says "移至快捷列表 {title}"
+// in the language of msgs.
+func (msgs Messages) SidebarNavMoveListItem(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarNavMoveListItem", map[string]any{"title": title})
+}
+
+// SidebarNavTopOnly says "仅顶栏"
+// in the language the app shows.
+func SidebarNavTopOnly() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavTopOnly() })
+}
+
+// SidebarNavTopOnly says "仅顶栏"
+// in the language of msgs.
+func (msgs Messages) SidebarNavTopOnly() string {
+	return Catalog.Format(msgs.locale, "sidebarNavTopOnly", nil)
+}
+
+// SidebarNavListOnly says "仅快捷"
+// in the language the app shows.
+func SidebarNavListOnly() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavListOnly() })
+}
+
+// SidebarNavListOnly says "仅快捷"
+// in the language of msgs.
+func (msgs Messages) SidebarNavListOnly() string {
+	return Catalog.Format(msgs.locale, "sidebarNavListOnly", nil)
+}
+
+// SidebarNavRemoveTop says "从顶部导航移出"
+// in the language the app shows.
+func SidebarNavRemoveTop() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavRemoveTop() })
+}
+
+// SidebarNavRemoveTop says "从顶部导航移出"
+// in the language of msgs.
+func (msgs Messages) SidebarNavRemoveTop() string {
+	return Catalog.Format(msgs.locale, "sidebarNavRemoveTop", nil)
+}
+
+// SidebarNavRemoveList says "从侧栏移出"
+// in the language the app shows.
+func SidebarNavRemoveList() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavRemoveList() })
+}
+
+// SidebarNavRemoveList says "从侧栏移出"
+// in the language of msgs.
+func (msgs Messages) SidebarNavRemoveList() string {
+	return Catalog.Format(msgs.locale, "sidebarNavRemoveList", nil)
+}
+
+// SidebarNavRemoveTopItem says "从顶部导航移出 {title}"
+// in the language the app shows.
+func SidebarNavRemoveTopItem(title string) string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavRemoveTopItem(title) })
+}
+
+// SidebarNavRemoveTopItem says "从顶部导航移出 {title}"
+// in the language of msgs.
+func (msgs Messages) SidebarNavRemoveTopItem(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarNavRemoveTopItem", map[string]any{"title": title})
+}
+
+// SidebarNavRemoveListItem says "从侧栏移出 {title}"
+// in the language the app shows.
+func SidebarNavRemoveListItem(title string) string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavRemoveListItem(title) })
+}
+
+// SidebarNavRemoveListItem says "从侧栏移出 {title}"
+// in the language of msgs.
+func (msgs Messages) SidebarNavRemoveListItem(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarNavRemoveListItem", map[string]any{"title": title})
+}
+
+// SidebarNavAddTop says "{title} · 加入顶部导航"
+// in the language the app shows.
+func SidebarNavAddTop(title string) string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavAddTop(title) })
+}
+
+// SidebarNavAddTop says "{title} · 加入顶部导航"
+// in the language of msgs.
+func (msgs Messages) SidebarNavAddTop(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarNavAddTop", map[string]any{"title": title})
+}
+
+// SidebarNavAddList says "{title} · 加入快捷列表"
+// in the language the app shows.
+func SidebarNavAddList(title string) string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavAddList(title) })
+}
+
+// SidebarNavAddList says "{title} · 加入快捷列表"
+// in the language of msgs.
+func (msgs Messages) SidebarNavAddList(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarNavAddList", map[string]any{"title": title})
+}
+
+// SidebarNavTopShort says "顶栏"
+// in the language the app shows.
+func SidebarNavTopShort() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavTopShort() })
+}
+
+// SidebarNavTopShort says "顶栏"
+// in the language of msgs.
+func (msgs Messages) SidebarNavTopShort() string {
+	return Catalog.Format(msgs.locale, "sidebarNavTopShort", nil)
+}
+
+// SidebarNavListShort says "快捷"
+// in the language the app shows.
+func SidebarNavListShort() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavListShort() })
+}
+
+// SidebarNavListShort says "快捷"
+// in the language of msgs.
+func (msgs Messages) SidebarNavListShort() string {
+	return Catalog.Format(msgs.locale, "sidebarNavListShort", nil)
+}
+
+// SidebarNavMenu says "快捷功能菜单"
+// in the language the app shows.
+func SidebarNavMenu() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavMenu() })
+}
+
+// SidebarNavMenu says "快捷功能菜单"
+// in the language of msgs.
+func (msgs Messages) SidebarNavMenu() string {
+	return Catalog.Format(msgs.locale, "sidebarNavMenu", nil)
+}
+
+// SidebarNavMoreTop says "更多顶部导航"
+// in the language the app shows.
+func SidebarNavMoreTop() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavMoreTop() })
+}
+
+// SidebarNavMoreTop says "更多顶部导航"
+// in the language of msgs.
+func (msgs Messages) SidebarNavMoreTop() string {
+	return Catalog.Format(msgs.locale, "sidebarNavMoreTop", nil)
+}
+
+// SidebarNavMoreList says "更多快捷功能"
+// in the language the app shows.
+func SidebarNavMoreList() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavMoreList() })
+}
+
+// SidebarNavMoreList says "更多快捷功能"
+// in the language of msgs.
+func (msgs Messages) SidebarNavMoreList() string {
+	return Catalog.Format(msgs.locale, "sidebarNavMoreList", nil)
+}
+
+// SidebarNavMoreTooltip says "更多导航入口"
+// in the language the app shows.
+func SidebarNavMoreTooltip() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavMoreTooltip() })
+}
+
+// SidebarNavMoreTooltip says "更多导航入口"
+// in the language of msgs.
+func (msgs Messages) SidebarNavMoreTooltip() string {
+	return Catalog.Format(msgs.locale, "sidebarNavMoreTooltip", nil)
+}
+
+// SidebarNavMoreActiveTooltip says "更多导航入口 · 当前：{title}"
+// in the language the app shows.
+func SidebarNavMoreActiveTooltip(title string) string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavMoreActiveTooltip(title) })
+}
+
+// SidebarNavMoreActiveTooltip says "更多导航入口 · 当前：{title}"
+// in the language of msgs.
+func (msgs Messages) SidebarNavMoreActiveTooltip(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarNavMoreActiveTooltip", map[string]any{"title": title})
+}
+
+// SidebarNavMore says "更多"
+// in the language the app shows.
+func SidebarNavMore() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavMore() })
+}
+
+// SidebarNavMore says "更多"
+// in the language of msgs.
+func (msgs Messages) SidebarNavMore() string {
+	return Catalog.Format(msgs.locale, "sidebarNavMore", nil)
+}
+
+// SidebarNavMoreActive says "更多 · {title}"
+// in the language the app shows.
+func SidebarNavMoreActive(title string) string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavMoreActive(title) })
+}
+
+// SidebarNavMoreActive says "更多 · {title}"
+// in the language of msgs.
+func (msgs Messages) SidebarNavMoreActive(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarNavMoreActive", map[string]any{"title": title})
+}
+
+// SidebarNavScheduledDesc says "定时自动化任务与执行记录"
+// in the language the app shows.
+func SidebarNavScheduledDesc() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavScheduledDesc() })
+}
+
+// SidebarNavScheduledDesc says "定时自动化任务与执行记录"
+// in the language of msgs.
+func (msgs Messages) SidebarNavScheduledDesc() string {
+	return Catalog.Format(msgs.locale, "sidebarNavScheduledDesc", nil)
+}
+
+// SidebarNavGalleryDesc says "AI 生图作品相册与改图"
+// in the language the app shows.
+func SidebarNavGalleryDesc() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavGalleryDesc() })
+}
+
+// SidebarNavGalleryDesc says "AI 生图作品相册与改图"
+// in the language of msgs.
+func (msgs Messages) SidebarNavGalleryDesc() string {
+	return Catalog.Format(msgs.locale, "sidebarNavGalleryDesc", nil)
+}
+
+// SidebarNavPullRequestsDesc says "代码托管 PR 列表与审查"
+// in the language the app shows.
+func SidebarNavPullRequestsDesc() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavPullRequestsDesc() })
+}
+
+// SidebarNavPullRequestsDesc says "代码托管 PR 列表与审查"
+// in the language of msgs.
+func (msgs Messages) SidebarNavPullRequestsDesc() string {
+	return Catalog.Format(msgs.locale, "sidebarNavPullRequestsDesc", nil)
+}
+
+// SidebarNavSSHDesc says "远程服务器监控与终端会话"
+// in the language the app shows.
+func SidebarNavSSHDesc() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavSSHDesc() })
+}
+
+// SidebarNavSSHDesc says "远程服务器监控与终端会话"
+// in the language of msgs.
+func (msgs Messages) SidebarNavSSHDesc() string {
+	return Catalog.Format(msgs.locale, "sidebarNavSSHDesc", nil)
+}
+
+// SidebarNavPluginDesc says "插件独立工作台页面"
+// in the language the app shows.
+func SidebarNavPluginDesc() string {
+	return i18n.Say(func(l string) string { return In(l).SidebarNavPluginDesc() })
+}
+
+// SidebarNavPluginDesc says "插件独立工作台页面"
+// in the language of msgs.
+func (msgs Messages) SidebarNavPluginDesc() string {
+	return Catalog.Format(msgs.locale, "sidebarNavPluginDesc", nil)
+}

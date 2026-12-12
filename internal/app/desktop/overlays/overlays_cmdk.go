@@ -7,9 +7,10 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -22,17 +23,18 @@ func (a *view) buildCmdKOverlay() {
 	reducedFn := func() bool { return a.WatchReduceMotion() || reducedOf() }
 	openReader := ovSig.CmdKOpen.Get
 	track := &a.host.cmdKTrack
-	mounted, animating := theme.BindDialogMotion(track, openReader, reducedFn)
-	ui.Show(mounted.Get, func() {
-		a.buildCmdKOverlayBody(r, track, openReader, animating)
+	dialog := overlay.BindDialogHost(track, openReader, reducedFn)
+	ui.Show(dialog.Mounted.Get, func() {
+		a.buildCmdKOverlayBody(r, dialog)
 	})
 }
 
 func (a *view) buildCmdKOverlayBody(
-	r ui.Reader[theme.Palette], track *theme.DialogMotionTrack,
-	openReader func() bool, animating ui.Reader[bool],
+	r ui.Reader[theme.Palette], dialog *overlay.DialogHost,
 ) {
 	c := ui.Current()
+	openReader := dialog.Open
+	animating := dialog.Animating
 	winSize := c.Size()
 	ovSig := a.OverlaySignals()
 	leavingReader := func() bool { return !openReader() }
@@ -90,7 +92,7 @@ func (a *view) buildCmdKOverlayBody(
 	}
 
 	var searchInput *ui.TextInputElement
-	pointerGate := kit.NewPointerHoverGate()
+	pointerGate := overlay.NewPointerHoverGate()
 	firstOpenWatch := true
 	ui.Watch(openReader, func(nextOpen, _ bool) {
 		if firstOpenWatch {
@@ -115,154 +117,125 @@ func (a *view) buildCmdKOverlayBody(
 		})
 	})
 
-	ui.Overlay(func() {
-		backdrop := ui.Box().Key("cmdk-backdrop").Style(
-			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-		).IgnoreInput(leavingReader).AccessHidden(leavingReader)
-		backdrop.OnPress(func(down bool) {
+	dialog.Build(overlay.DialogHostSpec{
+		BackdropKey: "cmdk-backdrop", HostKey: "cmdk-host",
+		OnBackdropPress: func(down bool) {
 			if down && a.Overlays.CmdK.Open {
 				closeCmdK()
 			}
+		},
+	}, func() {
+		card := ui.Column().Key("cmdk-card").Style(
+			s.Width(panelWFn), s.MaxHeight(maxCardHFn), s.BorderWidth(1), s.Overflow(s.Clip),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(
+					s.Radius(cur.RDialog), s.Background(cur.Float),
+					s.BorderColor(cur.LineFloat), theme.DialogShadowAttr(cur.DarkMix),
+				)
+			}),
+		).Role(ui.RoleDialog).Label(locales.MenuCommandPalette)
+
+		dialog.BindCard(card)
+		ui.Show(openReader, func() {
+			card.OverlayShortcut(0, ui.KeyEscape, closeCmdK)
+			card.OverlayShortcut(ui.Cmd, ui.KeyK, closeCmdK)
 		})
-		backdrop.Draw(func(painter *ui.Painter, rect ui.Rect) {
-			cur, moving, _ := track.Sample(painter.Now())
-			if moving {
-				painter.RepaintNext()
-			}
-			if cur <= kit.DialogOverlayEpsilon {
+		card.OnPointerMove(func(px, py float32) {
+			if !a.Overlays.CmdK.Open || animating.Peek() {
 				return
 			}
-			scrimAlpha := kit.LerpFloat32(0.40, 0.50, r.Peek().DarkMix)
-			painter.Fill(rect, s.RGBA(0, 0, 0, scrimAlpha*cur), 0)
+			pointerGate.ObserveMove(card, px, py)
 		})
-		theme.RepaintOn(backdrop, r)
-		theme.BindDialogBackdropRepaint(backdrop, openReader, animating)
 
-		host := ui.Box().Key("cmdk-host").Style(
-			s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-			s.Align(s.Center), s.Justify(s.Center),
-		).PassThrough(true).IgnoreInput(leavingReader).AccessHidden(leavingReader)
-		theme.BindDialogModalGate(leavingReader, backdrop, host)
-
-		host.Children(func() {
-			card := ui.Column().Key("cmdk-card").Style(
-				s.Width(panelWFn), s.MaxHeight(maxCardHFn), s.BorderWidth(1), s.Overflow(s.Clip),
-				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-					return s.Of(
-						s.Radius(cur.RDialog), s.Background(cur.Float),
-						s.BorderColor(cur.LineFloat), theme.DialogShadowAttr(cur.DarkMix),
-					)
-				}),
-			).Role(ui.RoleDialog).Label(locales.MenuCommandPalette).IgnoreInput(leavingReader).AccessHidden(leavingReader)
-
-			ui.Effect(func() {
-				if animating.Get() || !openReader() {
-					card.Effect(theme.DialogScaleFadeEffect(track, theme.DialogEffectMargin))
-				} else {
-					card.Effect(nil)
-				}
-			})
-			ui.Show(openReader, func() {
-				card.OverlayShortcut(0, ui.KeyEscape, closeCmdK)
-				card.OverlayShortcut(ui.Cmd, ui.KeyK, closeCmdK)
-			})
-			card.OnPointerMove(func(px, py float32) {
-				if !a.Overlays.CmdK.Open || animating.Peek() {
-					return
-				}
-				pointerGate.ObserveMove(card, px, py)
-			})
-
-			card.Children(func() {
-				ui.Row().Key("cmdk-search-row").Style(
-					s.Width(s.Fill), s.Height(46), s.Padding(0, 14), s.Gap(10), s.Align(s.Center),
-					s.BorderWidth(0, 0, 1, 0),
-					s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
-				).Children(func() {
-					ui.Icon(icons.Search).Style(s.Width(15), s.Height(15), s.TextColor(inkFaintCol), s.NoShrink(true))
-					searchInput = ui.TextInputBase(querySig)
-					searchInput.Placeholder(locales.CmdKSearchPlaceholder)
-					searchInput.Key("cmdk-input").
-						Label(locales.CmdKSearchLabel).
-						Ref(&a.Overlays.CmdK.InputHandle).
-						AutoFocus().
-						Style(s.FontSize(14), s.TextColor(inkCol), s.PlaceholderColor(inkFaintCol), s.Grow(1), s.MinWidth(0))
-					searchInput.OnChange(func() {
-						q := querySig.Peek()
-						a.Overlays.CmdK.Query = q
-						if q != a.Overlays.CmdK.PrevQuery {
-							a.Overlays.CmdK.PrevQuery = q
-							a.Overlays.CmdK.Active = 0
-							activeSig.Set(0)
-							pointerGate.LockKeyboard()
-							scrollSt.ScrollTo(0, 0)
-						}
-					})
-					moveActive := func(entries []CmdKEntry, delta int) {
-						if len(entries) == 0 {
-							return
-						}
-						next := (activeSig.Peek() + delta + len(entries)) % len(entries)
-						a.Overlays.CmdK.Active = next
-						activeSig.Set(next)
+		card.Children(func() {
+			ui.Row().Key("cmdk-search-row").Style(
+				s.Width(s.Fill), s.Height(46), s.Padding(0, 14), s.Gap(10), s.Align(s.Center),
+				s.BorderWidth(0, 0, 1, 0),
+				s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+			).Children(func() {
+				ui.Icon(icons.Search).Style(s.Width(15), s.Height(15), s.TextColor(inkFaintCol), s.NoShrink(true))
+				searchInput = ui.TextInputBase(querySig)
+				searchInput.Placeholder(locales.CmdKSearchPlaceholder)
+				searchInput.Key("cmdk-input").
+					Label(locales.CmdKSearchLabel).
+					Ref(&a.Overlays.CmdK.InputHandle).
+					AutoFocus().
+					Style(s.FontSize(14), s.TextColor(inkCol), s.PlaceholderColor(inkFaintCol), s.Grow(1), s.MinWidth(0))
+				searchInput.OnChange(func() {
+					q := querySig.Peek()
+					a.Overlays.CmdK.Query = q
+					if q != a.Overlays.CmdK.PrevQuery {
+						a.Overlays.CmdK.PrevQuery = q
+						a.Overlays.CmdK.Active = 0
+						activeSig.Set(0)
 						pointerGate.LockKeyboard()
-						scrollActiveIntoView(next)
+						scrollSt.ScrollTo(0, 0)
 					}
-					searchInput.OnTextKey(func(k ui.TextKey) bool {
-						if !a.Overlays.CmdK.Open {
-							return false
-						}
-						entries := snapMemo.Peek().entries
-						switch k.Key {
-						case ui.KeyDown:
-							moveActive(entries, 1)
-							return true
-						case ui.KeyUp:
-							moveActive(entries, -1)
-							return true
-						case ui.KeyEnter:
-							if idx := activeSig.Peek(); idx >= 0 && idx < len(entries) {
-								execEntry(entries[idx])
-							}
-							return true
-						case ui.KeyEscape:
-							closeCmdK()
-							return true
-						}
-						return false
-					})
-					ui.Text("Esc").Style(
-						s.FontSize(11), s.TextColor(inkFaintCol), s.Padding(2, 5), s.BorderWidth(1), s.NoShrink(true),
-						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-							return s.Of(s.Radius(cur.RXS), s.BorderColor(cur.LineSoft))
-						}),
-					)
 				})
+				moveActive := func(entries []CmdKEntry, delta int) {
+					if len(entries) == 0 {
+						return
+					}
+					next := (activeSig.Peek() + delta + len(entries)) % len(entries)
+					a.Overlays.CmdK.Active = next
+					activeSig.Set(next)
+					pointerGate.LockKeyboard()
+					scrollActiveIntoView(next)
+				}
+				searchInput.OnTextKey(func(k ui.TextKey) bool {
+					if !a.Overlays.CmdK.Open {
+						return false
+					}
+					entries := snapMemo.Peek().entries
+					switch k.Key {
+					case ui.KeyDown:
+						moveActive(entries, 1)
+						return true
+					case ui.KeyUp:
+						moveActive(entries, -1)
+						return true
+					case ui.KeyEnter:
+						if idx := activeSig.Peek(); idx >= 0 && idx < len(entries) {
+							execEntry(entries[idx])
+						}
+						return true
+					case ui.KeyEscape:
+						closeCmdK()
+						return true
+					}
+					return false
+				})
+				ui.Text("Esc").Style(
+					s.FontSize(11), s.TextColor(inkFaintCol), s.Padding(2, 5), s.BorderWidth(1), s.NoShrink(true),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RXS), s.BorderColor(cur.LineSoft))
+					}),
+				)
+			})
 
-				ui.Column().Key("cmdk-list-wrap").Style(s.Width(s.Fill), s.Height(maxListHFn)).Children(func() {
-					anim.NativeScroll("cmdk-scroll", scrollSt, anim.NativeScrollOptions{
-						TopInset: 4, BottomInset: 4,
-					}, func() {
-						ui.Column().Style(s.Width(s.Fill), s.Padding(6, 6, 14, 6), s.Gap(2)).Children(func() {
-							ui.Show(func() bool { return len(keysMemo.Get()) == 0 }, func() {
-								ui.Box().Style(s.Width(s.Fill), s.Padding(24, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-									ui.Text(locales.CmdKEmpty).Style(s.FontSize(13), s.TextColor(inkFaintCol))
-								})
-							})
-							ui.For(keysMemo, func(k string) string { return k }, func(rowKey string) {
-								a.buildCmdKRow(rowKey, snapMemo, activeSig, r, inkCol, inkFaintCol, leavingReader, animating, pointerGate, execEntry)
+			ui.Column().Key("cmdk-list-wrap").Style(s.Width(s.Fill), s.Height(maxListHFn)).Children(func() {
+				layout.NativeScroll("cmdk-scroll", scrollSt, layout.NativeScrollOptions{
+					TopInset: 4, BottomInset: 4,
+				}, func() {
+					ui.Column().Style(s.Width(s.Fill), s.Padding(6, 6, 14, 6), s.Gap(2)).Children(func() {
+						ui.Show(func() bool { return len(keysMemo.Get()) == 0 }, func() {
+							ui.Box().Style(s.Width(s.Fill), s.Padding(24, 12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+								ui.Text(locales.CmdKEmpty).Style(s.FontSize(13), s.TextColor(inkFaintCol))
 							})
 						})
-					})
-					ui.Show(func() bool { return scrollSt.MaxY() > 2 && scrollSt.Y() < scrollSt.MaxY()-2 }, func() {
-						fade := ui.Box().Key("cmdk-fade-bottom").Style(
-							s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(22),
-						).PassThrough(true).Draw(func(painter *ui.Painter, rect ui.Rect) {
-							curFloat := r.Peek().Float
-							painter.FillGradient(rect, ui.LinearGradient{From: curFloat.Alpha(0), To: curFloat, Angle: 180}, 0)
+						ui.For(keysMemo, func(k string) string { return k }, func(rowKey string) {
+							a.buildCmdKRow(rowKey, snapMemo, activeSig, r, inkCol, inkFaintCol, leavingReader, animating, pointerGate, execEntry)
 						})
-						theme.RepaintOn(fade, r)
 					})
+				})
+				ui.Show(func() bool { return scrollSt.MaxY() > 2 && scrollSt.Y() < scrollSt.MaxY()-2 }, func() {
+					fade := ui.Box().Key("cmdk-fade-bottom").Style(
+						s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(0), s.Height(22),
+					).PassThrough(true).Draw(func(painter *ui.Painter, rect ui.Rect) {
+						curFloat := r.Peek().Float
+						painter.FillGradient(rect, ui.LinearGradient{From: curFloat.Alpha(0), To: curFloat, Angle: 180}, 0)
+					})
+					theme.RepaintOn(fade, r)
 				})
 			})
 		})
@@ -272,7 +245,7 @@ func (a *view) buildCmdKOverlayBody(
 func (a *view) buildCmdKRow(
 	rowKey string, snapMemo ui.Reader[cmdKViewSnap], activeSig *ui.Signal[int],
 	r ui.Reader[theme.Palette], inkCol, inkFaintCol func() s.Color,
-	leavingReader func() bool, animating ui.Reader[bool], pointerGate *kit.PointerHoverGate,
+	leavingReader func() bool, animating ui.Reader[bool], pointerGate *overlay.PointerHoverGate,
 	execEntry func(CmdKEntry),
 ) {
 	initEntry, _, _ := snapMemo.Peek().lookup(rowKey)

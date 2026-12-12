@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	turnengine "plume/internal/app/shell/turnctl/engine"
 	"slices"
 	"strings"
 	"time"
@@ -16,7 +17,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	chattools "plume/internal/app/chat/tools"
 	panelframe "plume/internal/app/panel/frame"
 	setproviders "plume/internal/app/settings/providers"
@@ -157,19 +157,26 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		return ev.Verb, cmp.Or(ev.Target, ev.Path), ev.Detail, expand, hit
 	})
 	pluginRT.SetHostActionBridge(a.handlePluginHostAction)
+	unsubStore := func() {}
+	unregisterStoreCleanup := func() {}
 	if cr := pluginRT.CapRouter(); store != nil && cr != nil {
-		store.OnDeleted(func(sessionID string) {
+		unsubStore = store.OnDeleted(func(sessionID string) {
 			pluginRT.DeleteSessionMCPBridge(sessionID)
 			if err := cr.DeleteSessionData(sessionID); err != nil {
 				log.Printf("plugin session data cleanup %s warning: %v", sessionID, err)
 			}
 		})
+		if rt != nil {
+			unregisterStoreCleanup = rt.OnClose(unsubStore)
+		}
 	}
 	a.bindPluginExtendedCapabilities(pluginRT, store)
 	return func() {
 		unregUI()
 		unregCmd()
 		unsubObs()
+		unregisterStoreCleanup()
+		unsubStore()
 		chattools.SetToolLineEvaluator(nil)
 	}
 }
@@ -191,7 +198,7 @@ func (a *app) wirePluginProviders(pluginRT *pluginruntime.Runtime) {
 	}
 	pluginRT.BindProviderRegistry(provReg)
 	if a.turns != nil {
-		a.turns.EngineRunner = newPluginEngineRunner(pluginRT)
+		a.turns.EngineRunner = turnengine.NewRuntimeRunner(pluginRT)
 	}
 	setproviders.SyncPluginProviders(&a.App, &a.settings.providers)
 }
@@ -340,7 +347,7 @@ func (a *app) sendToSessionOnUI(sessionID, text string, deliver commands.Deliver
 		v = &state.SessionView{Id: sid, GroupExpanded: map[string]bool{}, QnavHovered: -1}
 		a.Views[sid] = v
 	}
-	if _, ok := chatmodelmenu.ModelForSession(&a.App, &a.chat.modelmenu, sid); !ok {
+	if _, ok := a.ModelForSession(sid); !ok {
 		return "", errors.New("no available model for target session")
 	}
 	a.turns.SendMessageToViewWithDelivery(v, allowCreate, text, nil, nil, deliver, deliver == commands.DeliveryFollowUp)

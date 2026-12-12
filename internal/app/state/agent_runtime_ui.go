@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -15,7 +16,7 @@ import (
 
 	"plume/internal/app/state/anim"
 	statediag "plume/internal/app/state/diagnostics"
-	envreg "plume/internal/app/state/environment/registry"
+	envview "plume/internal/app/state/environment"
 	stateext "plume/internal/app/state/extensions"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/prefs"
@@ -59,8 +60,8 @@ type AgentRuntimeState struct {
 	TracePanel            statediag.TracePanelState
 	ScriptsSettings       statediag.ScriptsSettingsState
 	SetupBar              statediag.SetupStatusBar
-	EnvRuntime            envreg.RuntimeState
-	RunningScripts        map[string]*envreg.RunningScriptInfo
+	EnvRuntime            envview.RuntimeState
+	RunningScripts        map[string]*envview.RunningScriptInfo
 	RepoScriptsCache      RepoScriptsCacheState
 	Steward               StewardBannerState
 	ExtHubCache           any
@@ -167,6 +168,51 @@ func (r *Runtime) Closed() <-chan struct{} {
 		return nil
 	}
 	return r.UI.Closed()
+}
+
+// OnClose 注册资源解绑动作并返回注销函数。关停资源前同步执行，关停后的注册立即执行。
+func (r *Runtime) OnClose(fn func()) func() {
+	if fn == nil {
+		return func() {}
+	}
+	if r == nil {
+		fn()
+		return func() {}
+	}
+	u := r.ensureUI()
+	u.dispatchMu.Lock()
+	if r.closing {
+		u.dispatchMu.Unlock()
+		fn()
+		return func() {}
+	}
+	callback := &runtimeCloseCallback{fn: fn}
+	r.closeCallbacks = append(r.closeCallbacks, callback)
+	u.dispatchMu.Unlock()
+	return func() {
+		u.dispatchMu.Lock()
+		callback.fn = nil
+		r.closeCallbacks = slices.DeleteFunc(r.closeCallbacks, func(item *runtimeCloseCallback) bool { return item == callback })
+		u.dispatchMu.Unlock()
+	}
+}
+
+func (r *Runtime) releaseCloseCallbacks() {
+	u := r.ensureUI()
+	u.dispatchMu.Lock()
+	r.closing = true
+	callbacks := r.closeCallbacks
+	r.closeCallbacks = nil
+	u.dispatchMu.Unlock()
+	for _, callback := range callbacks {
+		u.dispatchMu.Lock()
+		fn := callback.fn
+		callback.fn = nil
+		u.dispatchMu.Unlock()
+		if fn != nil {
+			fn()
+		}
+	}
 }
 
 // PublishConfig 向后台协程单向发布最新的只读运行时配置快照。

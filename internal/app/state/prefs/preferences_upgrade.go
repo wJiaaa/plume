@@ -6,8 +6,8 @@ import (
 	"strings"
 
 	"plume/internal/core/llm"
-	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/codetheme"
+	"plume/internal/ui/tokens/theme"
 )
 
 // legacyPreferencesOverlay 仅在加载反序列化边界短暂承接历史 preferences.json 中的旧字段，
@@ -41,10 +41,10 @@ func UpgradeRawPreferences(raw []byte, prefs *Preferences) (bool, error) {
 		resolvedHex := resolveOldAccentHex(old.Accent, old.AccentColor)
 		if resolvedHex != "" {
 			// 只有可解析的独立色值才覆盖旧强调色，避免回写时丢失有效的旧偏好。
-			if _, ok := form.CanonicalHex(prefs.LightAccentColor); !ok {
+			if _, ok := theme.CanonicalHex(prefs.LightAccentColor); !ok {
 				prefs.LightAccentColor = resolvedHex
 			}
-			if _, ok := form.CanonicalHex(prefs.DarkAccentColor); !ok {
+			if _, ok := theme.CanonicalHex(prefs.DarkAccentColor); !ok {
 				prefs.DarkAccentColor = resolvedHex
 			}
 		}
@@ -106,12 +106,12 @@ func UpgradeRawPreferences(raw []byte, prefs *Preferences) (bool, error) {
 
 func resolveOldAccentHex(accentIdx *int, accentColor *string) string {
 	if accentColor != nil {
-		if norm, ok := form.CanonicalHex(*accentColor); ok {
+		if norm, ok := theme.CanonicalHex(*accentColor); ok {
 			return norm
 		}
 	}
 	if accentIdx != nil && *accentIdx > 0 && *accentIdx < len(AccentPresets) {
-		return form.ColorToHex(AccentPresets[*accentIdx].Color)
+		return theme.ColorToHex(AccentPresets[*accentIdx].Color)
 	}
 	return ""
 }

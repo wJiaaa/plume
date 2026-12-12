@@ -181,11 +181,13 @@ func (a *view) defaultModelsHost(st *defaultmodels.State) defaultmodels.Host {
 func (a *view) watchDefaultModelsHostSync(st *defaultmodels.State) {
 	ss := a.SettingsSignals()
 	first := true
-	ui.Watch(func() uint64 {
-		return ss.DefaultModelsRev.Get() ^
-			(a.Signals.Watch(kit.DomainComposer) << 1) ^
-			(a.Signals.Watch(kit.DomainPlugins) << 2)
-	}, func(_, _ uint64) {
+	ui.Watch(func() [3]uint64 {
+		return [3]uint64{
+			ss.DefaultModelsRev.Get(),
+			a.Signals.Watch(kit.DomainComposer),
+			a.Signals.Watch(kit.DomainPlugins),
+		}
+	}, func(_, _ [3]uint64) {
 		if first {
 			first = false
 			return

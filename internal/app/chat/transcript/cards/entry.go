@@ -26,7 +26,7 @@ type Host struct {
 	PlumeEditorTheme            func(p theme.Palette, bg s.Color) *editor.Theme
 	RequestDeliveryUndo         func(sessionID, cwd, turnKey, singlePath string, changeIDs []string)
 	ResolvePlanApproval         func(id string, reply statewf.PlanReply)
-	RetryTurnFromTodo           func()
+	RetryTurnFromTodo           func(paneID, sessionID string)
 	StopCurrent                 func()
 	StopSession                 func(sessionID string)
 }

@@ -9,10 +9,10 @@ import (
 
 	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/desktop/media"
+	envreg "plume/internal/app/desktop/overlays/environment"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	envview "plume/internal/app/state/environment"
-	envreg "plume/internal/app/state/environment/registry"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -140,6 +140,7 @@ type Host struct {
 	PanelNavigationHost
 	EnvironmentOpsHost
 
+	envRegistry    *envreg.Registry
 	cmdKTrack      theme.DialogMotionTrack
 	lightboxMotion lightboxMotionState
 }
@@ -388,7 +389,7 @@ func (st *lightboxMotionState) setOrigin(idx int, cur state.LightboxImage) {
 	st.sourcePath = cur.Path
 }
 
-func (a *view) buildDockedEnvironmentCardLive(c *ui.Context, cp *state.ChatPane, envState *envview.State, envRt *envreg.RuntimeState) {
+func (a *view) buildDockedEnvironmentCardLive(c *ui.Context, cp *state.ChatPane, envState *envview.State, envRt *envview.RuntimeState) {
 	readSess := func() (string, *state.SessionView) {
 		if cp != nil {
 			if cp.SessionID != "" {

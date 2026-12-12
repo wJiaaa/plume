@@ -15,7 +15,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
@@ -659,13 +658,7 @@ func TestAllTruncateFromPathsResetExternalEngineSession(t *testing.T) {
 		a.Sessions = []session.Summary{sum}
 		a.Views[sum.ID] = view
 
-		mmHost := &chatmodelmenu.Host{
-			ReplaceSessionSummary: func(updated session.Summary) {
-				a.Sessions = []session.Summary{updated}
-			},
-			StartTurn: tc.StartTurn,
-		}
-		chatmodelmenu.ExecuteModelResend(a, mmHost, view, &state.PendingModelResend{
+		tc.ExecuteModelResend(view, &state.PendingModelResend{
 			MsgID:   1,
 			Seq:     seq0,
 			Text:    "重试这个问题",
@@ -755,5 +748,43 @@ func TestSharedSendAndDequeueRefuseFallbackOnRemovedExternalEngine(t *testing.T)
 	}
 	if len(a.PendingToasts) <= beforeToasts {
 		t.Fatal("expected error toast notifying user of unavailable external engine")
+	}
+}
+
+func TestRetryAndContinueRejectRemovedEngineBeforeTruncation(t *testing.T) {
+	_, _, a, _, _, _ := newEngineTestHarness(t, newMockActionResetEngineRunner())
+	a.Sessions = []session.Summary{{ID: "bound", Model: "external/old", HarnessID: "external"}}
+	a.Models = []state.ComposerModel{{Id: "native/other"}}
+	a.Views["bound"] = &state.SessionView{Id: "bound", Messages: []*state.ChatMessage{{Mine: true, Seq: 0, Text: "原始输入"}}}
+	sessionops.RetryLastTurnFor(a, "bound", func(_ *state.SessionView, _ int, _ string, _ []llm.Content, _ state.ComposerModel, _ ...llm.FileAttachment) {
+		t.Error("引擎已移除，仍触发截断")
+	})
+	sessionops.ContinueSession(a, "bound", func(_ *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) {
+		t.Error("引擎已移除，仍触发继续执行")
+	})
+}
+
+func TestRemovedEngineKeepsComposerAndPendingQueue(t *testing.T) {
+	tc, _, a, _, _, _ := newEngineTestHarness(t, newMockActionResetEngineRunner())
+	a.CurrentID = "bound"
+	a.Sessions = []session.Summary{{ID: a.CurrentID, Model: "external/old", HarnessID: "external"}}
+	a.Models = []state.ComposerModel{{Id: "native/other"}}
+	view := &state.SessionView{Id: a.CurrentID}
+	a.Views[view.Id] = view
+	a.Composer.Input = "保留待发送的内容"
+	a.Composer.Quotes = []state.DraftQuote{{Id: "q1", Text: "引用"}}
+	tc.Sessions.SaveCurrentDraft()
+	tc.SubmitComposer(a.Composer.Input, false, nil)
+	if a.Composer.Input != "保留待发送的内容" || len(a.Composer.Quotes) != 1 || !a.HasSessionDraft(view.Id) {
+		t.Error("引擎不可用时主窗清空了输入或草稿")
+	}
+	if len(a.PendingToasts) == 0 || view.Cancel != nil {
+		t.Fatal("引擎不可用时应提示并拒绝启动")
+	}
+	view.Queue = []session.QueueItem{{ID: "head", Text: "等待中"}}
+	view.PendingSendNow = &session.QueueItem{ID: "now", Text: "马上发送"}
+	tc.FinishReply(view, &state.ChatMessage{}, agent.TurnResult{}, nil)
+	if view.Cancel != nil || len(view.Queue) != 2 || view.Queue[0].ID != "now" || view.Queue[1].ID != "head" {
+		t.Fatalf("引擎移除后自动续发应保留队列及插发顺序 %+v", view.Queue)
 	}
 }

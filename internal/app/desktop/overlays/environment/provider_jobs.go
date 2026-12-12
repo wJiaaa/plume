@@ -14,8 +14,48 @@ import (
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/table"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+// JobsContext 描述后台任务分节独立使用的快照、显示策略与目标会话动作。
+// 不持有卡片注册表、脚本、插件或其他分节的可变状态。
+type JobsContext struct {
+	Messages     locales.Messages
+	SessionID    string
+	Items        []bgjobs.JobSnapshot
+	Endpoints    map[string][]bgjobs.ServiceEndpoint
+	Error        string
+	ShowHistory  bool
+	BusyJobID    string
+	TerminalIcon *ui.SVG
+	MonitorIcon  *ui.SVG
+	OnOpen       func(sessionID, jobID string)
+	OnStop       func(sessionID, jobID string)
+	OnOpenURL    func(string)
+}
+
+func (ctx ProviderContext) jobs() JobsContext {
+	jobs := ctx.Jobs
+	jobs.Messages = ctx.Messages
+	jobs.SessionID = ctx.Host.SessionID
+	jobs.ShowHistory = ctx.QuickPanelsEnabled
+	opener := ctx.Opener
+	sessionID := jobs.SessionID
+	jobs.OnOpenURL = func(rawURL string) {
+		url := strings.TrimSpace(rawURL)
+		if url != "" && opener != nil {
+			_ = opener.OpenURL(url, sessionID) // 错误由链接宿主通过 Toast 或日志反馈。
+		}
+	}
+	icons := ctx.icons()
+	jobs.TerminalIcon = icons.Terminal
+	jobs.MonitorIcon = icons.Monitor
+	if ctx.Runtime != nil {
+		jobs.BusyJobID = ctx.Runtime.BusyJobID
+	}
+	return jobs
+}
 
 type jobsProvider struct{}
 
@@ -31,20 +71,31 @@ func (jobsProvider) Title(ctx ProviderContext) string {
 
 // Attention 严格只统计仍在运行的监视器（KindMonitor）；普通后台命令与 dev server（含 Standing/端口）绝不点亮 attention。
 func (jobsProvider) Attention(ctx ProviderContext) string {
+	return jobsAttention(ctx.jobs())
+}
+
+func jobsAttention(ctx JobsContext) string {
 	monitors := 0
-	for _, job := range ctx.Jobs {
+	for _, job := range ctx.Items {
 		if job.FinishedAt == nil && job.Kind == bgjobs.KindMonitor {
 			monitors++
 		}
 	}
-	return jobsAttentionText(ctx.Messages, monitors)
+	if monitors == 0 {
+		return ""
+	}
+	return ctx.Messages.EnvRegJobsAttention(monitors)
 }
 
 func (jobsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
-	running := activeJobs(ctx.Jobs)
+	return buildJobsSection(ctx.jobs())
+}
+
+func buildJobsSection(ctx JobsContext) environment.SectionSnapshot {
+	running := activeJobs(ctx.Items)
 	totalCount := len(running)
-	if ctx.QuickPanelsEnabled && len(ctx.Jobs) > totalCount {
-		totalCount = len(ctx.Jobs)
+	if ctx.ShowHistory && len(ctx.Items) > totalCount {
+		totalCount = len(ctx.Items)
 	}
 	snap := environment.SectionSnapshot{
 		ID:        SectionJobs,
@@ -54,9 +105,9 @@ func (jobsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
 		ShowCount: true,
 		ItemCount: totalCount,
 		Running:   len(running) > 0,
-		Attention: (jobsProvider{}).Attention(ctx),
+		Attention: jobsAttention(ctx),
 	}
-	if totalCount == 0 && strings.TrimSpace(ctx.JobsError) == "" {
+	if totalCount == 0 && strings.TrimSpace(ctx.Error) == "" {
 		return snap
 	}
 	snap.Label = untrackedSay(locales.EnvRegSectionJobs)
@@ -95,13 +146,20 @@ func firstJobEndpoint(job bgjobs.JobSnapshot, epMap map[string][]bgjobs.ServiceE
 	return bgjobs.ServiceEndpoint{}, false
 }
 
-func renderJobsSection(ctx ProviderContext, running []bgjobs.JobSnapshot) {
+func renderJobsSection(ctx JobsContext, running []bgjobs.JobSnapshot) {
 	r := theme.Reader()
-	ic := ctx.icons()
+	terminalIcon := ctx.TerminalIcon
+	if terminalIcon == nil {
+		terminalIcon = icons.SquareTerminal
+	}
+	monitorIcon := ctx.MonitorIcon
+	if monitorIcon == nil {
+		monitorIcon = icons.Eye
+	}
 	ringCol := environment.CardSurfaceColor(r.Peek())
 
 	ui.Column().Key("env-jobs-list").Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
-		if errMsg := strings.TrimSpace(ctx.JobsError); errMsg != "" {
+		if errMsg := strings.TrimSpace(ctx.Error); errMsg != "" {
 			ui.Box().Key("env-jobs-err").Style(s.Width(s.Fill), s.Padding(theme.Space4, theme.Space10)).Children(func() {
 				ui.Text(errMsg).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })))
 			})
@@ -109,9 +167,9 @@ func renderJobsSection(ctx ProviderContext, running []bgjobs.JobSnapshot) {
 		for _, raw := range running {
 			job := raw
 			isMonitor := job.Kind == bgjobs.KindMonitor
-			rowIcon := ic.Terminal
+			rowIcon := terminalIcon
 			if isMonitor {
-				rowIcon = ic.Monitor
+				rowIcon = monitorIcon
 			}
 			title := strings.TrimSpace(job.Description)
 			if title == "" {
@@ -124,23 +182,23 @@ func renderJobsSection(ctx ProviderContext, running []bgjobs.JobSnapshot) {
 				tip = ctx.Messages.EnvRegMonitorTip() + "\n" + job.Command
 			}
 			var onClick func()
-			if ctx.OnOpenJob != nil {
-				sid := ctx.Host.SessionID
+			if ctx.OnOpen != nil {
+				sid := ctx.SessionID
 				jid := job.ID
-				onClick = func() { ctx.OnOpenJob(sid, jid) }
-			} else if hasPort && ep.URL != "" {
+				onClick = func() { ctx.OnOpen(sid, jid) }
+			} else if hasPort && ep.URL != "" && ctx.OnOpenURL != nil {
 				u := ep.URL
-				onClick = func() { ctx.openURL(u) }
+				onClick = func() { ctx.OnOpenURL(u) }
 			}
 			var onStop func()
 			actionLabel := ""
-			if ctx.OnStopJob != nil {
-				sid := ctx.Host.SessionID
+			if ctx.OnStop != nil {
+				sid := ctx.SessionID
 				jid := job.ID
-				onStop = func() { ctx.OnStopJob(sid, jid) }
+				onStop = func() { ctx.OnStop(sid, jid) }
 				actionLabel = locales.EnvRegStopAction()
 			}
-			busy := job.Status == bgjobs.StatusStopping || (ctx.Runtime != nil && ctx.Runtime.BusyJobID == job.ID)
+			busy := job.Status == bgjobs.StatusStopping || ctx.BusyJobID == job.ID
 			table.EnvironmentRow(table.EnvironmentRowSpec{
 				Key:            "env-job-" + job.ID,
 				Icon:           rowIcon,
@@ -155,9 +213,9 @@ func renderJobsSection(ctx ProviderContext, running []bgjobs.JobSnapshot) {
 				OnAction:       onStop,
 			})
 		}
-		if ctx.QuickPanelsEnabled && len(ctx.Jobs) > len(running) {
+		if ctx.ShowHistory && len(ctx.Items) > len(running) {
 			shownHist := 0
-			for _, raw := range ctx.Jobs {
+			for _, raw := range ctx.Items {
 				if raw.FinishedAt == nil {
 					continue
 				}
@@ -171,13 +229,13 @@ func renderJobsSection(ctx ProviderContext, running []bgjobs.JobSnapshot) {
 					title = strings.TrimSpace(job.Command)
 				}
 				var onClick func()
-				if ctx.OnOpenJob != nil {
-					sid, jid := ctx.Host.SessionID, job.ID
-					onClick = func() { ctx.OnOpenJob(sid, jid) }
+				if ctx.OnOpen != nil {
+					sid, jid := ctx.SessionID, job.ID
+					onClick = func() { ctx.OnOpen(sid, jid) }
 				}
-				rowIcon := ic.Terminal
+				rowIcon := terminalIcon
 				if job.Kind == bgjobs.KindMonitor {
-					rowIcon = ic.Monitor
+					rowIcon = monitorIcon
 				}
 				table.EnvironmentRow(table.EnvironmentRowSpec{
 					Key:     "env-job-hist-" + job.ID,
@@ -187,10 +245,10 @@ func renderJobsSection(ctx ProviderContext, running []bgjobs.JobSnapshot) {
 					OnClick: onClick,
 				})
 			}
-			if len(ctx.Jobs) > len(running)+shownHist && ctx.OnOpenJob != nil {
-				sid := ctx.Host.SessionID
+			if len(ctx.Items) > len(running)+shownHist && ctx.OnOpen != nil {
+				sid := ctx.SessionID
 				renderEnvViewAllLink("env-jobs-view-all", locales.EnvRegViewAllAction(), func() {
-					ctx.OnOpenJob(sid, "")
+					ctx.OnOpen(sid, "")
 				})
 			}
 		}

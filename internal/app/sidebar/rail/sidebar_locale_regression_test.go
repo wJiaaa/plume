@@ -1,0 +1,185 @@
+// sidebar_locale_regression_test.go 验证真实侧栏入口的英文二级菜单、无障碍动作和短标题空间。
+package rail
+
+import (
+	"testing"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+func TestSidebarEnglishCustomizerActionsAndLocaleSwitch(t *testing.T) {
+	reg := newShortcutTestRegistry(t)
+	a := &state.App{SidebarOpen: true, RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}}
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, "scheduled", "ssh"})
+	rootBuilds := 0
+	tt := ui.NewTester(func() {
+		rootBuilds++
+		theme.Bind(ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5)))
+		ui.Column().Style(s.Width(248), s.Height(s.Fill)).Children(func() { BuildSidebar(a, nil, 248, 1, 40) })
+		BuildSidebarShortcutsPicker(a, nil)
+	}, 920, 560)
+	defer tt.Close()
+	defer tt.SetLocale("")
+	tt.SetLocale("en")
+	tt.Frame()
+	tt.Frame()
+	home, ok := tt.AccessNamed("Home")
+	if !ok {
+		t.Fatal("缺少 Home 入口")
+	}
+	point := ui.Point{X: home.Bounds.X + home.Bounds.W/2, Y: home.Bounds.Y + home.Bounds.H/2}
+	tt.PressButton(point, 1, 1)
+	tt.ReleaseButton(point, 1)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleMenu, "Shortcut menu"); !ok {
+		t.Fatalf("英文右键菜单缺失 %v", tt.Texts())
+	}
+	if err := tt.Click("Customize sidebar navigation"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleDialog, "Customize sidebar navigation"); !ok {
+		t.Fatalf("英文浮层标题缺失 texts=%v access=%v", tt.Texts(), tt.AccessAll())
+	}
+	for _, name := range []string{"Move down 定时任务", "Move to shortcuts 定时任务", "Remove from top navigation 定时任务"} {
+		if _, ok := tt.AccessNamed(name); !ok {
+			t.Errorf("英文动作读屏名称缺失 %q", name)
+		}
+	}
+	down, _ := tt.AccessNamed("Move down 定时任务")
+	tt.MoveTo(ui.Point{X: down.Bounds.X + down.Bounds.W/2, Y: down.Bounds.Y + down.Bounds.H/2})
+	tt.Advance(time.Second)
+	tt.Frame()
+	tooltipVisible := false
+	for _, access := range tt.AccessAll() {
+		if access.Role == ui.RoleTooltip {
+			tooltipVisible = true
+		}
+	}
+	if !tooltipVisible || !tt.HasText("Move down 定时任务") {
+		t.Fatalf("英文动作提示缺失 %v", tt.Texts())
+	}
+	for _, name := range []string{"Move down 定时任务", "Move to shortcuts 定时任务", "Remove from sidebar 定时任务", "Add 定时任务 to top navigation"} {
+		if err := tt.Click(name); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+	}
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleDialog, "自定义侧栏导航"); !ok {
+		t.Fatalf("挂载浮层语言切换失败 %v", tt.Texts())
+	}
+	if rootBuilds != 1 {
+		t.Errorf("语言切换重建根节点 %d 次", rootBuilds)
+	}
+	if got := tt.Untracked(); len(got) > 0 {
+		t.Errorf("Untracked=%v", got)
+	}
+	if got := tt.StaticEffects(); len(got) > 0 {
+		t.Errorf("StaticEffects=%v", got)
+	}
+	if got := tt.OwnedWrites(); len(got) > 0 {
+		t.Errorf("OwnedWrites=%v", got)
+	}
+
+}
+
+func TestSidebarShortEnglishLabelFitsMeasuredFont(t *testing.T) {
+	for _, family := range []string{"", "Arial", "Menlo"} {
+		var probe ui.Element
+		var width float32
+		tt := ui.NewTester(func() {
+			ui.Row().Children(func() {
+				probe = ui.Text("Home").Style(s.Font(family), s.FontSize(13), s.FontWeight(theme.WeightMedium), s.NoWrap(true))
+				ui.Text(func() string {
+					width = topNavLabelWrapWidth("Home", ui.Font{Family: family, Size: 13, Weight: int(theme.WeightMedium)}) - 15
+					return ""
+				})
+			})
+		}, 920, 560)
+		tt.Frame()
+		measured, _ := probe.MeasureWithin(1000, 100)
+		if width+0.1 < measured {
+			t.Errorf("font=%q Home 固定槽位文字空间 %.2f 小于真实同字体测量 %.2f", family, width, measured)
+		}
+		if got := tt.Untracked(); len(got) > 0 {
+			t.Errorf("Untracked=%v", got)
+		}
+		tt.Close()
+	}
+}
+
+func TestSidebarEnglishOverflowMenusAndCompactDrawer(t *testing.T) {
+	for _, compact := range []bool{false, true} {
+		reg := newExtendedDualNavRegistry(t,
+			&stubShortcutPlugin{id: "plume.notes", specs: []stateplugins.RailPageSpec{{ID: "notes", Title: "Notes", Icon: icons.FileText}}},
+			&stubShortcutPlugin{id: "plume.metrics", specs: []stateplugins.RailPageSpec{{ID: "metrics", Title: "Metrics", Icon: icons.Clock}}},
+			&stubShortcutPlugin{id: "plume.deploy", specs: []stateplugins.RailPageSpec{{ID: "deploy", Title: "Deploy", Icon: icons.Server}}},
+			&stubShortcutPlugin{id: "plume.docs", specs: []stateplugins.RailPageSpec{{ID: "docs", Title: "Docs", Icon: icons.FileText}}},
+			&stubShortcutPlugin{id: "plume.kb", specs: []stateplugins.RailPageSpec{{ID: "kb", Title: "Knowledge", Icon: icons.FileText}}},
+		)
+		a := &state.App{SidebarOpen: true, RT: &state.Runtime{Ext: &state.ExtensionHub{Plugins: reg}}}
+		a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, "scheduled", "ssh", "gallery", "pull-requests", state.SidebarShortcutExtensions})
+		a.Prefs.SetSidebarShortcuts([]string{"notes", "metrics", "deploy", "docs", "kb"})
+		width := float32(920)
+		if compact {
+			width = 600
+		}
+		tt := ui.NewTester(func() {
+			p := theme.Compute(false, theme.AccentBlue, 0.5)
+			p.Reduced = true
+			theme.Bind(ui.NewSignal(p))
+			if compact {
+				BuildSidebarDrawer(a, nil, 40)
+			} else {
+				BuildSidebar(a, nil, 248, 1, 40)
+			}
+			BuildSidebarShortcutsPicker(a, nil)
+		}, width, 660)
+		tt.SetLocale("en")
+		tt.Frame()
+		tt.Advance(500 * time.Millisecond)
+		tt.Frame()
+		for _, label := range []string{"More top navigation", "More shortcuts"} {
+			if err := tt.Click(label); err != nil {
+				tt.Close()
+				t.Fatal(err)
+			}
+			tt.Frame()
+			tt.Advance(300 * time.Millisecond)
+			tt.Frame()
+			if _, ok := tt.AccessByRole(ui.RoleMenu, label); !ok {
+				tt.Close()
+				t.Fatalf("compact=%v 英文更多菜单缺失 %q", compact, label)
+			}
+			if !tt.HasText("Customize sidebar navigation") {
+				tt.Close()
+				t.Fatalf("compact=%v 自定义入口缺失", compact)
+			}
+			tt.Key(0, ui.KeyEscape)
+			tt.Frame()
+			tt.Advance(300 * time.Millisecond)
+			tt.Frame()
+		}
+		if got := tt.Untracked(); len(got) > 0 {
+			t.Errorf("compact=%v Untracked=%v", compact, got)
+		}
+		if got := tt.StaticEffects(); len(got) > 0 {
+			t.Errorf("compact=%v StaticEffects=%v", compact, got)
+		}
+		tt.SetLocale("")
+		tt.Close()
+	}
+}

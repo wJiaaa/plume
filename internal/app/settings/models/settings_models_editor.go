@@ -10,12 +10,12 @@ import (
 	setcatalog "plume/internal/app/settings/catalog"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/feedback"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -72,7 +72,7 @@ func (a *view) buildProviderEditor(providerID string, m locales.Messages) {
 	scrollSt := kit.EnsureScroll(&st.EditorScroll)
 	winSize := ui.Current().Size()
 
-	anim.NativeScroll("provider-editor-scroll-"+providerID, scrollSt, anim.NativeScrollOptions{
+	layout.NativeScroll("provider-editor-scroll-"+providerID, scrollSt, layout.NativeScrollOptions{
 		TopInset:    6,
 		BottomInset: 6,
 	}, func() {

@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -59,7 +60,7 @@ func TestSkinStudioP6ExitFadeUnmountsModalAndRailHoverAvoidsGlobalBroadcast(t *t
 
 		ui.Row().Key("p6-skin-root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Key("p6-skin-rail").Style(s.Width(56), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.End), s.Padding(0, 0, 48, 0)).Children(func() {
-				btn := kit.IconButton(kit.IconButtonSpec{
+				btn := action.IconButton(action.IconSpec{
 					Key:       "p6-rail-skin",
 					Icon:      icons.Palette,
 					Label:     func() string { return m.SkinStudioTitle() },

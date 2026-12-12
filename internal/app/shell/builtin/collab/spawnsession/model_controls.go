@@ -170,9 +170,9 @@ func (p *Plugin) buildCompactModelControls(
 		draft.bump()
 	})
 
-	popPlace, ovPlace := kit.PopoverBottom, overlay.PlacementBottom
+	popPlace, ovPlace := overlay.PlacementBottom, overlay.PlacementBottom
 	if preferTop {
-		popPlace, ovPlace = kit.PopoverTop, overlay.PlacementTop
+		popPlace, ovPlace = overlay.PlacementTop, overlay.PlacementTop
 	}
 
 	modelpicker.BuildPopover(&draft.mp, modelpicker.Spec{
@@ -186,7 +186,7 @@ func (p *Plugin) buildCompactModelControls(
 		},
 		Options:   p.spawnModelPickerOptions,
 		Placement: popPlace,
-		Align:     kit.PopoverAlignStart,
+		Align:     overlay.AlignStart,
 		Reduced:   appReduced,
 		OnSelect: func(chosenID string) {
 			draft.modelID = strings.TrimSpace(chosenID)

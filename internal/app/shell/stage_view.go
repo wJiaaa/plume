@@ -1,12 +1,9 @@
-// stage_view.go 负责主窗口对话舞台宽度计算、多窗格分屏顶栏/内容渲染器及壳层外部引擎运行器。
+// stage_view.go 负责主窗口对话舞台宽度计算、多窗格分屏顶栏/内容渲染器。
 package shell
 
 import (
-	"cmp"
-	"context"
 	"math"
 	"runtime"
-	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -14,16 +11,12 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	panelframe "plume/internal/app/panel/frame"
-	panelplan "plume/internal/app/panel/plan"
-	shellbuiltin "plume/internal/app/shell/builtin"
-	turnengine "plume/internal/app/shell/turnctl/engine"
-	"plume/internal/app/shell/turnhost"
 	sidebarrail "plume/internal/app/sidebar/rail"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
-	pluginruntime "plume/internal/plugin/runtime"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -395,7 +388,7 @@ func (a *app) buildStagePaneTitleControls(palRes ui.Reader[theme.Palette], req s
 		deskoverlays.BuildEnvironmentToggleFor(&a.App, &a.desktop.overlays, req.SessionID, "split-"+keySuffix+"-", req.Focused)
 	}
 	if req.Split && req.OnClose != nil {
-		kit.IconButton(kit.IconButtonSpec{
+		action.IconButton(action.IconSpec{
 			Key:        "split-close-" + keySuffix,
 			Icon:       icons.Close,
 			Label:      req.CloseTip,
@@ -480,62 +473,4 @@ func (a *app) makeStagePaneRenderer(palRes ui.Reader[theme.Palette], rightPad fl
 			})
 		})
 	}
-}
-
-func newPluginEngineRunner(rt *pluginruntime.Runtime) turnengine.Runner {
-	return turnengine.NewRuntimeRunner(rt)
-}
-
-func (a *app) wireSessionSyncBarrier() {
-	s := &a.App
-	if s.RT == nil || a.turns == nil {
-		return
-	}
-	lifeCtx := cmp.Or(s.RT.LifeCtx, context.Background())
-	barrier := a.turns.SyncBarrier()
-	s.RT.Ext.OnSessionTruncated = func(sid string) { barrier.OnSessionTruncated(lifeCtx, sid) }
-	s.RT.Ext.OnSessionForked = func(src, dst string) { barrier.OnSessionForked(lifeCtx, src, dst) }
-	if s.RT.Data.Store != nil {
-		s.RT.Data.Store.OnDeleted(func(sid string) { barrier.OnSessionDeleted(lifeCtx, sid) })
-	}
-}
-
-func (a *app) makeSyncOpenPanelsWithBarrier() func(bool) {
-	s := &a.App
-	lastBranch := map[string]string{}
-	return func(force bool) {
-		panelframe.SyncOpenPanelsWorkspace(s, &a.panels.frame, force)
-		cwd := s.CurrentSessionCWD()
-		if cur := s.Workspace.BranchCache[cwd].Current; cwd != "" && cur != "" {
-			if prev, seen := lastBranch[cwd]; seen && prev != cur {
-				a.notifyBranchWorkspaceMutated(cwd)
-			}
-			lastBranch[cwd] = cur
-		}
-		turnhost.OnWorkspaceOrSessionChanged(s, s.CurrentID, cwd)
-	}
-}
-
-func (a *app) executeDeliveryUndoWithBarrier() { turnhost.ExecuteDeliveryUndo(&a.App, &a.turnHost) }
-func (a *app) executeRevertWithFilesWithBarrier(undoFiles bool) {
-	turnhost.ExecuteRevertWithFiles(&a.App, &a.turnHost, undoFiles, a.turns.StartTurn)
-}
-func (a *app) notifyWorkspaceMutated(cwd string, paths ...string) {
-	if a != nil && a.turns != nil && strings.TrimSpace(cwd) != "" {
-		a.turns.SyncBarrier().OnWorkspaceMutated(cwd, paths...)
-	}
-}
-func (a *app) notifyBranchWorkspaceMutated(cwd string) { a.notifyWorkspaceMutated(cwd, ".git/HEAD") }
-func (a *app) wirePlanPanelCallbacks(h *panelplan.Host, openPreview func(string)) {
-	s, carryOn := &a.App, func(sid, p string) {
-		if a.turns != nil {
-			a.turns.CarryOnSession(sid, p)
-		}
-	}
-	h.OnOpenFile = func(path string) { openPreview(panelplan.ResolveFilePath(s, path)) }
-	h.OnRetryStep = func(id string) { turnhost.TriggerPlanStepAction(s, panelplan.ResolveSessionID(s), id, false, carryOn) }
-	h.OnSkipStep = func(id string) { turnhost.TriggerPlanStepAction(s, panelplan.ResolveSessionID(s), id, true, carryOn) }
-	h.OnKeepPlanning = func() { turnhost.TriggerPlanDecision(s, panelplan.ResolveSessionID(s), false) }
-	h.OnApprovePlan = func() { turnhost.TriggerPlanDecision(s, panelplan.ResolveSessionID(s), true) }
-	h.OnOpenSubagent = func(id string) { shellbuiltin.OpenSubagentTask(s, panelplan.ResolveSessionID(s), id) }
 }

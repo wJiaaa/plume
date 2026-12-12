@@ -3,7 +3,6 @@ package composer
 
 import (
 	"math"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -190,22 +189,16 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 	if targetView == nil || targetView.Loading || targetView.Compacting || targetView.Disposed || targetView.Truncating {
 		return
 	}
-	hasModel := len(a.Models) > 0
-	if !hasModel && sid != "" {
-		_, hasModel = modelmenu.ModelForSession(a.App, a.host.ModelMenu, sid)
-	}
-	if !hasModel || (pc.cp.Child.SteerMode && targetView.Cancel == nil) {
+	if (pc.cp.Child.SteerMode && targetView.Cancel == nil) || a.host.SendMessageToViewWithDelivery == nil || !a.CanSubmitToSession(sid) {
 		return
 	}
 	atts, qs := append([]state.PendingAttachment(nil), pc.draft.Attachments...), append([]state.DraftQuote(nil), pc.draft.Quotes...)
 	clearDraft()
-	if a.host.SendMessageToViewWithDelivery != nil {
-		deliver := commands.Delivery("")
-		if pc.cp.Child.SteerMode {
-			deliver, later = commands.DeliverySteer, false
-		}
-		a.host.SendMessageToViewWithDelivery(targetView, false, raw, atts, qs, deliver, later)
+	deliver := commands.Delivery("")
+	if pc.cp.Child.SteerMode {
+		deliver, later = commands.DeliverySteer, false
 	}
+	a.host.SendMessageToViewWithDelivery(targetView, false, raw, atts, qs, deliver, later)
 }
 
 // ApplyScannedLocalExtensions 将后台扫描得到的本地命令与技能写回当前上下文缓存。
@@ -258,28 +251,6 @@ func ContextUsageForSession(a *state.App, h *Host, sessionID string) (state.Cont
 }
 func EnsureLocalExtensionsLoaded(a *state.App, h *Host) { newView(a, h).ensureLocalExtensionsLoaded() }
 func EnsureWorkspaceFilesLoaded(a *state.App, h *Host)  { newView(a, h).ensureWorkspaceFilesLoaded() }
-
-// ExecuteBuiltinClear 处理内置 /clear 命令（新建空白会话并继承当前项目）。
-func ExecuteBuiltinClear(a *state.App, h *Host, rest string, setText func(string)) bool {
-	return newView(a, h).executeBuiltinClear(rest, setText)
-}
-
-// ExecuteBuiltinManage 处理内置 /commands 命令（打开设置 › 命令管理页）。
-func ExecuteBuiltinManage(a *state.App, h *Host, rest string, setText func(string)) bool {
-	return newView(a, h).executeBuiltinManage(rest, setText)
-}
-
-// ExpandComposerForSessionAsync 为指定会话异步（或无 I/O 时同步）现读展开斜杠命令与引用。
-func ExpandComposerForSessionAsync(
-	a *state.App,
-	sessionID, raw string,
-	onDone func(text string, deliver commands.Delivery, errMsg string),
-) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool) {
-	return newView(a, nil).expandComposerForSessionAsync(sessionID, raw, onDone)
-}
-func ExpandComposerText(a *state.App, h *Host, raw string) (expanded string, handled bool) {
-	return newView(a, h).expandComposerText(raw)
-}
 
 // FinishAsyncComposerSend 在主窗口异步命令展开完成后精准解除发起端 Expanding 并校验完整草稿后发送。
 func FinishAsyncComposerSend(
@@ -385,43 +356,12 @@ func (a *view) composerSessionRole(pc paneComposer) (isSubsession, isSidechat bo
 	return false, false
 }
 
-func (a *view) isPathInWorkspaceFor(sid, target string) bool {
-	if target == "" {
-		return false
-	}
-	if cwd := a.SessionCWD(sid); cwd != "" && pathWithinDir(target, cwd) {
-		return true
-	}
-	if proj := a.ProjectForSession(sid); proj != nil {
-		for _, extra := range proj.ExtraFolders() {
-			if pathWithinDir(target, extra) {
-				return true
-			}
-		}
-	}
-	return false
-}
 func composerDraftMatches(d *pane.ComposerDraftState, wantText string, wantAtts []state.PendingAttachment, wantQuotes []state.DraftQuote) bool {
 	curText := d.Input
 	if d.PendingDraftSet {
 		curText = d.PendingDraft
 	}
 	return curText == wantText && slices.Equal(d.Attachments, wantAtts) && state.DraftQuotesEqual(d.Quotes, wantQuotes)
-}
-func pathWithinDir(target, dir string) bool {
-	absDir, err1 := filepath.Abs(dir)
-	absTarget, err2 := filepath.Abs(target)
-	if err1 != nil || err2 != nil {
-		return false
-	}
-	if real, err := filepath.EvalSymlinks(absDir); err == nil && real != "" {
-		absDir = real
-	}
-	if real, err := filepath.EvalSymlinks(absTarget); err == nil && real != "" {
-		absTarget = real
-	}
-	rel, err := filepath.Rel(filepath.Clean(absDir), filepath.Clean(absTarget))
-	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
 }
 
 const (

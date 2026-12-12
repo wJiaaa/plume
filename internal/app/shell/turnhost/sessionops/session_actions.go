@@ -7,7 +7,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -101,12 +100,12 @@ func RestoreSessionDraft(a *state.App, sessionID, text string, atts []state.Pend
 }
 
 // ContinueSession 接着指定会话中断或失败的回复继续生成（供主窗、分屏与独立会话窗复用）。
-func ContinueSession(a *state.App, modelMenu *chatmodelmenu.Host, sessionID string, startTurn StartTurnFn) {
-	CarryOnSession(a, modelMenu, sessionID, "", startTurn)
+func ContinueSession(a *state.App, sessionID string, startTurn StartTurnFn) {
+	CarryOnSession(a, sessionID, "", startTurn)
 }
 
 // CarryOnSession 以界面合成续跑指令接着指定会话继续执行，不画成用户气泡（对齐 Electron carryOn）。
-func CarryOnSession(a *state.App, modelMenu *chatmodelmenu.Host, sessionID, prompt string, startTurn StartTurnFn) {
+func CarryOnSession(a *state.App, sessionID, prompt string, startTurn StartTurnFn) {
 	if a == nil || a.RT.Agent == nil || startTurn == nil {
 		return
 	}
@@ -114,7 +113,7 @@ func CarryOnSession(a *state.App, modelMenu *chatmodelmenu.Host, sessionID, prom
 	if view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Loading || view.Truncating || view.Compacting {
 		return
 	}
-	model, ok := chatmodelmenu.ModelForSession(a, modelMenu, view.Id)
+	model, ok := a.ModelForSession(view.Id)
 	if !ok {
 		return
 	}
@@ -122,7 +121,7 @@ func CarryOnSession(a *state.App, modelMenu *chatmodelmenu.Host, sessionID, prom
 }
 
 // RetryLastTurnFor 从指定会话最近一条用户消息重新发出。
-func RetryLastTurnFor(a *state.App, modelMenu *chatmodelmenu.Host, sessionID string, truncateAndRun TruncateAndRunFn) {
+func RetryLastTurnFor(a *state.App, sessionID string, truncateAndRun TruncateAndRunFn) {
 	if a == nil || a.RT.Agent == nil || truncateAndRun == nil {
 		return
 	}
@@ -130,7 +129,7 @@ func RetryLastTurnFor(a *state.App, modelMenu *chatmodelmenu.Host, sessionID str
 	if view == nil || view.Disposed || view.Id == "" || view.Cancel != nil || view.Loading || view.Truncating || view.Compacting {
 		return
 	}
-	model, ok := chatmodelmenu.ModelForSession(a, modelMenu, view.Id)
+	model, ok := a.ModelForSession(view.Id)
 	if !ok {
 		return
 	}
@@ -180,7 +179,7 @@ func CancelInlineEdit(msg *state.ChatMessage) {
 // SubmitInlineEditFor 提交指定会话的用户气泡原地编辑，使用目标会话模型截断重发或弹出连文件撤回确认。
 func SubmitInlineEditFor(
 	a *state.App,
-	modelMenu *chatmodelmenu.Host,
+
 	sessionID string,
 	msg *state.ChatMessage,
 	requestEditResend RequestEditResendFn,
@@ -193,7 +192,7 @@ func SubmitInlineEditFor(
 		msg == nil || !msg.Mine || msg.Seq < 0 {
 		return
 	}
-	if _, ok := chatmodelmenu.ModelForSession(a, modelMenu, view.Id); !ok {
+	if _, ok := a.ModelForSession(view.Id); !ok {
 		return
 	}
 	edited := strings.TrimSpace(msg.InlineEditDraft)

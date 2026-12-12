@@ -139,6 +139,51 @@ func (s Summary) ParentID() string {
 	return strings.TrimSpace(s.ForkedFrom)
 }
 
+// TopLevelAncestor 沿来源关系查找最近的顶层祖先，遇到缺失节点或环即停止。
+func (s Summary) TopLevelAncestor(lookup func(string) (Summary, bool)) (Summary, bool) {
+	visited := map[string]bool{s.ID: true}
+	for parentID := s.ParentID(); parentID != "" && !visited[parentID]; parentID = s.ParentID() {
+		visited[parentID] = true
+		parent, found := lookup(parentID)
+		if !found {
+			break
+		}
+		if parent.SessionKind() == SessionKindTop {
+			return parent, true
+		}
+		s = parent
+	}
+	return Summary{}, false
+}
+
+// DescendantIDs 按输入中的兄弟顺序深度优先列出所有后代，包含顶层分叉和派生会话。
+func DescendantIDs(sessions []Summary, rootID string) []string {
+	if rootID == "" {
+		return nil
+	}
+	children := make(map[string][]string)
+	for _, item := range sessions {
+		if parentID := item.ParentID(); parentID != "" && item.ID != "" {
+			children[parentID] = append(children[parentID], item.ID)
+		}
+	}
+	visited := map[string]bool{rootID: true}
+	var result []string
+	var visit func(string)
+	visit = func(id string) {
+		for _, childID := range children[id] {
+			if visited[childID] {
+				continue
+			}
+			visited[childID] = true
+			result = append(result, childID)
+			visit(childID)
+		}
+	}
+	visit(rootID)
+	return result
+}
+
 // IsSubsession 仅对真子会话（IsChild()）返回 true，不再把顶层 SpawnedFrom 派生会话误判为子会话。
 func (s Summary) IsSubsession() bool {
 	return s.IsChild()
@@ -220,8 +265,8 @@ type Store struct {
 	path        string
 	drafts      *draftManager
 	hookMu      sync.RWMutex
-	onDeleted   []func(sessionID string)
-	onTruncated []func(sessionID string, removedToolCallIDs []string)
+	onDeleted   []*deletedHook
+	onTruncated []*truncatedHook
 }
 
 // Path 返回当前会话库的文件路径。
@@ -357,23 +402,11 @@ func (s *Store) CreateWithOptions(ctx context.Context, opts CreateOptions) (Summ
 			CreatedAt:       now,
 			UpdatedAt:       now,
 		}
-		body, err := json.Marshal(summary)
+		insert, err := insertSummaryStatement(summary, nil)
 		if err != nil {
 			return err
 		}
-		_, err = rw.Execute(
-			ctx,
-			`INSERT INTO sessions (id, updated_at, summary, parent_id, project_id, owner, archived, pinned)
-			 VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-			summary.ID,
-			now,
-			string(body),
-			storedParentID(summary),
-			storedProjectID(summary),
-			storedOwner(summary),
-			boolToInt(summary.Archived),
-			boolToInt(summary.Pinned),
-		)
+		_, err = rw.Execute(ctx, insert.SQL, insert.Args...)
 		if err != nil {
 			return locales.Wrap(locales.SessionErrCreate(err.Error()), err)
 		}
@@ -426,6 +459,41 @@ func readSummaryOn(ctx context.Context, db *sqlitedb.DB, sessionID string) (Summ
 	return summary, count, nil
 }
 
+func summaryValues(summary Summary) ([]any, error) {
+	body, err := json.Marshal(summary)
+	if err != nil {
+		return nil, err
+	}
+	return []any{
+		summary.UpdatedAt, string(body), storedParentID(summary), storedProjectID(summary),
+		storedOwner(summary), boolToInt(summary.Archived), boolToInt(summary.Pinned),
+	}, nil
+}
+
+func insertSummaryStatement(summary Summary, contextJSON any) (sqlitedb.Statement, error) {
+	values, err := summaryValues(summary)
+	if err != nil {
+		return sqlitedb.Statement{}, err
+	}
+	return sqlitedb.Statement{
+		SQL: `INSERT INTO sessions (updated_at, summary, parent_id, project_id, owner, archived, pinned, id, context)
+		      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		Args: append(values, summary.ID, contextJSON),
+	}, nil
+}
+
+func updateSummaryStatement(sessionID string, summary Summary) (sqlitedb.Statement, error) {
+	values, err := summaryValues(summary)
+	if err != nil {
+		return sqlitedb.Statement{}, err
+	}
+	return sqlitedb.Statement{
+		SQL: `UPDATE sessions SET updated_at = ?, summary = ?, parent_id = ?, project_id = ?,
+		      owner = ?, archived = ?, pinned = ? WHERE id = ?`,
+		Args: append(values, sessionID),
+	}, nil
+}
+
 func (s *Store) updateSummary(ctx context.Context, sessionID string, mutate func(*Summary)) (Summary, error) {
 	var updated Summary
 	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
@@ -435,24 +503,11 @@ func (s *Store) updateSummary(ctx context.Context, sessionID string, mutate func
 		}
 		mutate(&summary)
 		summary.MessageCount = count
-		body, err := json.Marshal(summary)
+		update, err := updateSummaryStatement(sessionID, summary)
 		if err != nil {
 			return err
 		}
-		if _, err := rw.Execute(
-			ctx,
-			`UPDATE sessions
-			 SET updated_at = ?, summary = ?, parent_id = ?, project_id = ?, owner = ?, archived = ?, pinned = ?
-			 WHERE id = ?`,
-			summary.UpdatedAt,
-			string(body),
-			storedParentID(summary),
-			storedProjectID(summary),
-			storedOwner(summary),
-			boolToInt(summary.Archived),
-			boolToInt(summary.Pinned),
-			sessionID,
-		); err != nil {
+		if _, err := rw.Execute(ctx, update.SQL, update.Args...); err != nil {
 			return locales.Wrap(locales.SessionErrUpdate(sessionID, err.Error()), err)
 		}
 		updated = summary

@@ -59,6 +59,7 @@ func (vs *shellViewState) narrowDrawer() bool     { return vs.layoutMemo.Get().n
 
 func (a *app) view() {
 	c := ui.Current()
+	a.BindOverlaysDomainBridge()
 	anim.BindWindowScrollClaim(c)
 	anim.BindWindowLightboxOwnership(c)
 	palRes := panelskinstudio.NewThemeResolver(&a.App, &a.panels.skinstudio)

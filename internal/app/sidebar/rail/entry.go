@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -98,14 +99,14 @@ func (a *view) buildRail(topSpacerH float32) {
 			s.NoShrink(true), s.Width(s.Fill), s.Align(s.Center), s.Padding(6, 0, 8, 0), s.Gap(6),
 		).Children(func() {
 			railmeters.BuildRailMeters(a.App, a.host.metersHost())
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:      "rail-search",
 				Icon:     icons.Search,
 				Label:    locales.RailSearch,
 				Size:     32,
 				IconSize: 17,
 				Radius:   r.Peek().RBtn,
-				Tone:     kit.IconToneMuted,
+				Tone:     action.IconToneMuted,
 				Active:   a.isCmdKOpenLive,
 				OnClick: func() {
 					if a.host.ToggleCmdK != nil {
@@ -290,7 +291,7 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 			return !sidebarsess.CanStepHistory(a.App, delta)
 		}
 	}
-	kit.IconButton(kit.IconButtonSpec{
+	action.IconButton(action.IconSpec{
 		Key:              "nav-back",
 		Icon:             icons.ArrowLeft,
 		Label:            locales.ToolbarBack,
@@ -302,7 +303,7 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 		Disabled:         canStep(-1),
 		OnClick:          func() { stepNav(-1) },
 	})
-	kit.IconButton(kit.IconButtonSpec{
+	action.IconButton(action.IconSpec{
 		Key:              "nav-forward",
 		Icon:             icons.ArrowRight,
 		Label:            locales.ToolbarForward,
@@ -314,7 +315,7 @@ func (a *view) buildTopToolbarControlsForPage(showSidebarToggle bool, pageToolba
 		Disabled:         canStep(1),
 		OnClick:          func() { stepNav(1) },
 	})
-	kit.IconButton(kit.IconButtonSpec{
+	action.IconButton(action.IconSpec{
 		Key:              "top-search",
 		Icon:             icons.Search,
 		Label:            locales.RailSearch,
@@ -359,29 +360,23 @@ func (a *view) buildSidebarToggleButton() {
 	})
 }
 
-// estimateTopNavLabelWidth 按中英文字符宽度精准估算顶部胶囊文字净宽，4 字中文完整展示且长标题克制封顶。
-func estimateTopNavLabelWidth(title string) float32 {
-	var w float32
-	for _, r := range title {
-		if r > 0x7f {
-			w += 13.2
-		} else {
-			w += 7.6
-		}
+// topNavLabelWrapWidth 使用与标签一致的系统字体整形宽度，保留左右内边距与长标题上限。
+func topNavLabelWrapWidth(title string, font ui.Font) float32 {
+	var width float32
+	for _, glyph := range ui.Shape(title, font) {
+		width = max(width, glyph.X+glyph.Advance)
 	}
-	return min(float32(58), max(float32(28), w+4))
+	return min(float32(58), max(float32(28), width+2)) + 15
 }
 
-func topNavLabelWrapWidth(title string) float32 { return estimateTopNavLabelWidth(title) + 15 }
-
-func topNavExpandedWidth(title string) float32 {
-	return min(topNavExpandedMaxW, max(topNavExpandedMinW, float32(9)+16+topNavLabelWrapWidth(title)))
+func topNavExpandedWidth(title string, font ui.Font) float32 {
+	return min(topNavExpandedMaxW, max(topNavExpandedMinW, float32(9)+16+topNavLabelWrapWidth(title, font)))
 }
 
 // partitionTopNavItems 按「恒定可见槽位不变量」切分顶部横向胶囊栏的直出项与溢出项：
 // 预算计算仅依赖可见前缀中最宽可能展开胶囊宽，与当前激活项 activeID 彻底解耦，
 // 保证点击任意已可见图标时 visible 集合 100% 恒定，绝不挤走左边/相邻项或自身，且零重建打断弹簧动画。
-func partitionTopNavItems(items []sidebarShortcutItem, _ string, availW float32, maxVisible int, _ bool) (visible, overflow []sidebarShortcutItem) {
+func partitionTopNavItems(items []sidebarShortcutItem, availW float32, maxVisible int, font ui.Font) (visible, overflow []sidebarShortcutItem) {
 	if len(items) == 0 {
 		return nil, nil
 	}
@@ -398,7 +393,7 @@ func partitionTopNavItems(items []sidebarShortcutItem, _ string, availW float32,
 		}
 		var maxExp float32
 		for _, it := range prefix {
-			if w := topNavExpandedWidth(it.Title); w > maxExp {
+			if w := topNavExpandedWidth(it.Title, font); w > maxExp {
 				maxExp = w
 			}
 		}

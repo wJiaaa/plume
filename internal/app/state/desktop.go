@@ -2,13 +2,13 @@
 package state
 
 import (
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	envview "plume/internal/app/state/environment"
-	envreg "plume/internal/app/state/environment/registry"
 	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 )
@@ -45,7 +45,7 @@ type CmdKUIState struct {
 // ConfirmDialogsUIState 聚合主窗及独立窗格的全部二次确认弹窗、重命名弹窗及目标窗格归属（主线程独占）。
 type ConfirmDialogsUIState struct {
 	Revert                 *RevertConfirmState
-	Retry                  bool
+	Retry                  *RetryConfirmState
 	FullAccess             bool
 	TerminalClose          *TerminalCloseConfirmState
 	TerminalRename         *TerminalRenameState
@@ -57,6 +57,12 @@ type ConfirmDialogsUIState struct {
 	TargetPaneID           string
 	TargetSessionID        string
 	ForkingSession         bool
+}
+
+// RetryConfirmState 是重试确认请求的不可变目标，nil 请求表示关闭。
+type RetryConfirmState struct {
+	PaneID    string
+	SessionID string
 }
 
 // LightboxUIState 封装全屏图片看图器当前展示状态（主线程独占）。
@@ -107,6 +113,8 @@ type OverlayUIState struct {
 	ToastCountGen        map[string]int
 
 	Reactive *OverlayReactiveSignals
+
+	domainBridgeOwners []*ui.Context
 }
 
 // OverlayReactiveSignals 提供浮层域各热路径子域的独立主线程细粒度信号，避免移动高亮、输入过滤或悬停切卡引发无关浮层重建。
@@ -127,7 +135,7 @@ type OverlayReactiveSignals struct {
 	ConfirmTargetPane    *ui.Signal[string]
 	FullAccessConfirm    *ui.Signal[bool]
 	RevertConfirm        *ui.Signal[*RevertConfirmState]
-	RetryConfirm         *ui.Signal[bool]
+	RetryConfirm         *ui.Signal[*RetryConfirmState]
 	StorageConfirmOpen   *ui.Signal[bool]
 	TerminalCloseConfirm *ui.Signal[*TerminalCloseConfirmState]
 	TerminalRename       *ui.Signal[*TerminalRenameState]
@@ -426,16 +434,52 @@ func (s *OverlayReactiveSignals) WatchAllOverlaySignals() {
 	_ = s.EnvCardOverlayOpen.Get()
 }
 
-// WatchOverlaysDomainBridge 挂载粗粒度 DomainOverlays/DomainSettings/DomainPanel 到浮层细粒度信号的唯一差量桥接。
-// 使用首帧守卫跳过 ui.Watch 挂载初帧，保证零 OwnedWrites 与零 StaticEffects。
+// BindOverlaysDomainBridge 在窗口常驻根绑定共享桥接，须早于该窗口的浮层消费者调用。
+// 独立挂载的组件仍可通过 WatchOverlaysDomainBridge 订阅自身生命周期。
+func (a *App) BindOverlaysDomainBridge() {
+	c := ui.Current()
+	if a.hasOverlaysDomainBridge(c) {
+		return
+	}
+	a.Overlays.domainBridgeOwners = append(a.Overlays.domainBridgeOwners, c)
+	ui.OnCleanup(func() {
+		for i, owner := range a.Overlays.domainBridgeOwners {
+			if owner == c {
+				a.Overlays.domainBridgeOwners = slices.Delete(a.Overlays.domainBridgeOwners, i, i+1)
+				return
+			}
+		}
+	})
+	a.watchOverlaysDomainBridge()
+}
+
+func (a *App) hasOverlaysDomainBridge(c *ui.Context) bool {
+	for _, owner := range a.Overlays.domainBridgeOwners {
+		if owner == c {
+			return true
+		}
+	}
+	return false
+}
+
+// WatchOverlaysDomainBridge 复用当前窗口的常驻桥，独立挂载时建立随组件释放的差量桥。
 func (a *App) WatchOverlaysDomainBridge() {
+	if !a.hasOverlaysDomainBridge(ui.Current()) {
+		a.watchOverlaysDomainBridge()
+	}
+}
+
+func (a *App) watchOverlaysDomainBridge() {
 	_ = a.OverlaySignals()
 	firstSync := true
-	ui.Watch(func() uint64 {
-		return a.Signals.Watch(kit.DomainOverlays) ^
-			(a.Signals.Watch(kit.DomainSettings) << 1) ^
-			(a.Signals.Watch(kit.DomainPanel) << 2)
-	}, func(_, _ uint64) {
+	ui.Watch(func() [3]uint64 {
+		return [3]uint64{
+			a.Signals.Watch(kit.DomainOverlays),
+			a.Signals.Watch(kit.DomainSettings),
+			a.Signals.Watch(kit.DomainPanel),
+		}
+	}, func(_, _ [3]uint64) {
+		// 因为 ui.Watch 挂载时同步执行 apply，初值已由 OverlaySignals 创建，所以跳过首帧写入。
 		if firstSync {
 			firstSync = false
 			return
@@ -480,17 +524,6 @@ type PopoutWindow interface {
 // PopoutWindowFactory 构造独立弹出窗口句柄的工厂函数类型。
 type PopoutWindowFactory func(opts mygo.WindowOptions) PopoutWindow
 
-// SessionPanelState 在内存中保留每个会话的常驻面板（终端/文件树/预览/Git），切会话或分屏切焦时不重建，
-// 右侧单面板在切焦时直接按当前聚焦会话恢复其展开态、宽度、堆叠比例与标签页列表。
-type SessionPanelState struct {
-	Open, Maximized                bool
-	Width, VerticalShare           float32
-	Tabs                           []*PanelTab
-	ActiveTabID                    int
-	VertDragActive                 bool
-	VertDragStartH, VertDragDeltaY float32
-}
-
 // SessionPopoutWindow 表示通过「在新窗口中打开」弹出的独立会话窗口。
 type SessionPopoutWindow struct {
 	SessionID                      string
@@ -499,21 +532,10 @@ type SessionPopoutWindow struct {
 	AlwaysOnTop                    bool
 	Viewport                       TranscriptViewport
 	EnvCard                        envview.State
-	EnvRuntime                     envreg.RuntimeState
+	EnvRuntime                     envview.RuntimeState
 	Pane                           *ChatPane
 	InputDirty, Expanding, Closing bool
 	PendingToasts                  []ui.Toast
-}
-
-// PanelPopoutWindow 表示从主窗口面板区弹出的独立面板窗口（如终端、文件预览、Git）。
-type PanelPopoutWindow struct {
-	Id               int
-	OwnerSessionID   string
-	Tab              *PanelTab
-	Win              PopoutWindow
-	AlwaysOnTop      bool
-	Docking, Closing bool
-	PendingToasts    []ui.Toast
 }
 
 // 透明转导出 state/prefs 偏好模型与辅助入口，确保各垂直包统一通过 state 引用。

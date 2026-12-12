@@ -105,19 +105,29 @@ func (s *Store) SetModelAndThinking(ctx context.Context, sessionID, model, effor
 	return s.SetModelThinkingAndHarness(ctx, sessionID, model, effort, "", false)
 }
 
-// SetModelThinkingAndHarness 原子持久化会话的模型 ID、思考档位以及（在 updateHarness 为 true 时）绑定的执行引擎 ID。
+// ModelChange 描述一次模型或思考档位选择。切回原生模型时执行引擎可显式清空。
+type ModelChange struct {
+	Model, ThinkingEffort, HarnessID string
+	UpdateHarness                    bool
+}
+
+// Apply 只修改这次选择涉及的字段，供内存预览与数据库事务共用。
+func (change ModelChange) Apply(summary *Summary) {
+	if change.Model != "" {
+		summary.Model = change.Model
+	}
+	if change.ThinkingEffort != "" {
+		summary.ThinkingEffort = change.ThinkingEffort
+	}
+	if change.UpdateHarness {
+		summary.HarnessID = strings.TrimSpace(change.HarnessID)
+	}
+}
+
+// SetModelThinkingAndHarness 原子持久化会话模型、思考档位和可选的执行引擎绑定。
 func (s *Store) SetModelThinkingAndHarness(ctx context.Context, sessionID, model, effort, harnessID string, updateHarness bool) (Summary, error) {
-	return s.updateSummary(ctx, sessionID, func(summary *Summary) {
-		if model != "" {
-			summary.Model = model
-		}
-		if effort != "" {
-			summary.ThinkingEffort = effort
-		}
-		if updateHarness {
-			summary.HarnessID = strings.TrimSpace(harnessID)
-		}
-	})
+	change := ModelChange{Model: model, ThinkingEffort: effort, HarnessID: harnessID, UpdateHarness: updateHarness}
+	return s.updateSummary(ctx, sessionID, change.Apply)
 }
 
 // SetHarnessID 持久化会话绑定的执行引擎插件 ID（不改变 updatedAt）。

@@ -61,8 +61,7 @@ func triggerTodoCarryOn(a *state.App, h *Host, sessionID string, st todoStepStat
 		return
 	}
 	if st.Failed && customPrompt == "" && host.RetryTurnFromTodo != nil {
-		markConfirmTargetForPane(a, a.WindowPopoutPane(), sessionID)
-		host.RetryTurnFromTodo()
+		host.RetryTurnFromTodo(a.WindowPopoutPaneID(), sessionID)
 		return
 	}
 	if sessionID != "" && host.ContinueSession != nil {

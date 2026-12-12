@@ -157,25 +157,11 @@ func (s *Store) AppendRecords(ctx context.Context, sessionID string, recs []Reco
 		}
 		summary.UpdatedAt = time.Now().UnixMilli()
 		summary.MessageCount = count + len(recs)
-		summaryBody, err := json.Marshal(summary)
+		update, err := updateSummaryStatement(sessionID, summary)
 		if err != nil {
 			return err
 		}
-		stmts = append(stmts, sqlitedb.Statement{
-			SQL: `UPDATE sessions
-				  SET updated_at = ?, summary = ?, parent_id = ?, project_id = ?, owner = ?, archived = ?, pinned = ?
-				  WHERE id = ?`,
-			Args: []any{
-				summary.UpdatedAt,
-				string(summaryBody),
-				storedParentID(summary),
-				storedProjectID(summary),
-				storedOwner(summary),
-				boolToInt(summary.Archived),
-				boolToInt(summary.Pinned),
-				sessionID,
-			},
-		})
+		stmts = append(stmts, update)
 		if hasAssistant {
 			stmts = append(stmts, sqlitedb.Statement{SQL: "DELETE FROM drafts WHERE session_id = ?", Args: []any{sessionID}})
 		}
@@ -227,7 +213,7 @@ func updateRecordEntryOn(ctx context.Context, rw *sqlitedb.DB, sessionID string,
 	}
 	summary.UpdatedAt = time.Now().UnixMilli()
 	summary.MessageCount = count
-	summaryBody, err := json.Marshal(summary)
+	update, err := updateSummaryStatement(sessionID, summary)
 	if err != nil {
 		return err
 	}
@@ -237,21 +223,7 @@ func updateRecordEntryOn(ctx context.Context, rw *sqlitedb.DB, sessionID string,
 	}
 	stmts := []sqlitedb.Statement{
 		{SQL: "UPDATE records SET body = ? WHERE session_id = ? AND seq = ?", Args: []any{string(messageBody), sessionID, rec.Seq}},
-		{
-			SQL: `UPDATE sessions
-				  SET updated_at = ?, summary = ?, parent_id = ?, project_id = ?, owner = ?, archived = ?, pinned = ?
-				  WHERE id = ?`,
-			Args: []any{
-				summary.UpdatedAt,
-				string(summaryBody),
-				storedParentID(summary),
-				storedProjectID(summary),
-				storedOwner(summary),
-				boolToInt(summary.Archived),
-				boolToInt(summary.Pinned),
-				sessionID,
-			},
-		},
+		update,
 	}
 	for _, media := range extractMediaPaths(rec.Message) {
 		stmts = append(stmts, sqlitedb.Statement{SQL: "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)", Args: []any{sessionID, media}})
@@ -279,50 +251,34 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 		if err != nil {
 			return locales.Wrap(locales.SessionErrTruncate(sessionID, err.Error()), err)
 		}
-		remainRows, err := rw.Query(ctx, "SELECT COUNT(*) FROM records WHERE session_id = ? AND seq < ?", sessionID, fromSeq)
+		remainRows, err := rw.Query(ctx, "SELECT seq, body FROM records WHERE session_id = ? AND seq < ? ORDER BY seq", sessionID, fromSeq)
 		if err != nil {
 			return locales.Wrap(locales.SessionErrTruncate(sessionID, err.Error()), err)
 		}
-		remain := 0
-		if len(remainRows.Values) > 0 {
-			remain = sqlitedb.RowOf(remainRows.Values[0]).Int(0)
-		}
+		kept := decodeRecordRows(remainRows.Values)
 		summary.UpdatedAt = time.Now().UnixMilli()
-		summary.MessageCount = remain
+		summary.MessageCount = len(kept)
 		summary.Stop = nil
-		body, err := json.Marshal(summary)
+		update, err := updateSummaryStatement(sessionID, summary)
 		if err != nil {
 			return err
 		}
-		ctxArg := keptContextArgOn(ctx, rw, sessionID, fromSeq, remain)
-		_, err = rw.Transaction(ctx, []sqlitedb.Statement{
+		ctxArg, err := keptContextArgOn(ctx, rw, sessionID, kept)
+		if err != nil {
+			return locales.Wrap(locales.SessionErrTruncate(sessionID, err.Error()), err)
+		}
+		statements := []sqlitedb.Statement{
 			{SQL: "DELETE FROM records WHERE session_id = ? AND seq >= ?", Args: []any{sessionID, fromSeq}},
 			{SQL: "DELETE FROM drafts WHERE session_id = ?", Args: []any{sessionID}},
-			{
-				SQL: `UPDATE sessions
-					  SET updated_at = ?, summary = ?, context = ?, parent_id = ?, project_id = ?, owner = ?, archived = ?, pinned = ?
-					  WHERE id = ?`,
-				Args: []any{
-					summary.UpdatedAt,
-					string(body),
-					ctxArg,
-					storedParentID(summary),
-					storedProjectID(summary),
-					storedOwner(summary),
-					boolToInt(summary.Archived),
-					boolToInt(summary.Pinned),
-					sessionID,
-				},
-			},
-		})
-		if err != nil {
+			update,
+			{SQL: "UPDATE sessions SET context = ? WHERE id = ?", Args: []any{ctxArg, sessionID}},
+		}
+		statements = appendMediaRefRebuild(statements, sessionID, kept)
+		if _, err := rw.Transaction(ctx, statements); err != nil {
 			return locales.Wrap(locales.SessionErrUpdateTruncated(sessionID, err.Error()), err)
 		}
 		if s.drafts != nil {
 			s.drafts.dropMem(sessionID)
-		}
-		if err := rebuildSessionMediaRefsOn(ctx, rw, sessionID); err != nil {
-			return locales.Wrap(locales.SessionErrUpdateTruncated(sessionID, err.Error()), err)
 		}
 		updated = summary
 		return nil
@@ -334,33 +290,20 @@ func (s *Store) TruncateFrom(ctx context.Context, sessionID string, fromSeq int)
 	return updated, nil
 }
 
-func keptContextArgOn(ctx context.Context, rw *sqlitedb.DB, sessionID string, fromSeq, remain int) any {
+func keptContextArgOn(ctx context.Context, rw *sqlitedb.DB, sessionID string, kept []Record) (any, error) {
 	rawCtx, err := readContextRawOn(ctx, rw, sessionID)
 	if err != nil || strings.TrimSpace(rawCtx) == "" {
-		return nil
+		return nil, err
 	}
-	var keptRecs []Record
-	if remain > 0 {
-		recs, err := recordsOn(ctx, rw, sessionID)
-		if err != nil {
-			return nil
-		}
-		keptRecs = make([]Record, 0, remain)
-		for _, r := range recs {
-			if r.Seq < fromSeq {
-				keptRecs = append(keptRecs, r)
-			}
-		}
-	}
-	keptRec := KeptContextRecordForRecords(parseContextRecord(rawCtx), keptRecs, false)
+	keptRec := KeptContextRecordForRecords(parseContextRecord(rawCtx), kept, false)
 	if keptRec.IsEmpty() {
-		return nil
+		return nil, nil
 	}
-	b, err := json.Marshal(keptRec)
+	body, err := json.Marshal(keptRec)
 	if err != nil {
-		return nil
+		return nil, err
 	}
-	return string(b)
+	return string(body), nil
 }
 
 // Fork 复制会话截至 throughSeq（含）的全部消息到一个新会话。
@@ -407,10 +350,6 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 			CreatedAt:      now,
 			UpdatedAt:      now,
 		}
-		summaryBody, err := json.Marshal(forkSummary)
-		if err != nil {
-			return err
-		}
 		var forkCtxArg any
 		if rawCtx, rErr := readContextRawOn(ctx, rw, sessionID); rErr == nil && strings.TrimSpace(rawCtx) != "" {
 			keptRec := KeptContextRecordForRecords(parseContextRecord(rawCtx), copiedRecs, true)
@@ -423,22 +362,12 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 				}
 			}
 		}
+		insert, err := insertSummaryStatement(forkSummary, forkCtxArg)
+		if err != nil {
+			return err
+		}
 		stmts := make([]sqlitedb.Statement, 0, len(copied)+1)
-		stmts = append(stmts, sqlitedb.Statement{
-			SQL: `INSERT INTO sessions (id, updated_at, summary, context, parent_id, project_id, owner, archived, pinned)
-				  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			Args: []any{
-				forkSummary.ID,
-				now,
-				string(summaryBody),
-				forkCtxArg,
-				storedParentID(forkSummary),
-				storedProjectID(forkSummary),
-				storedOwner(forkSummary),
-				boolToInt(forkSummary.Archived),
-				boolToInt(forkSummary.Pinned),
-			},
-		})
+		stmts = append(stmts, insert)
 		for i, rec := range copiedRecs {
 			msgBody, err := marshalRecordBody(rec)
 			if err != nil {

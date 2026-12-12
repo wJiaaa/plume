@@ -113,9 +113,9 @@ func InitExtensionsRuntime(s *state.App, h *Host, reg *agent.Registry) {
 		toolsext.BindAgentLifecycle(s.RT.Agent, bundle)
 	}
 	if s.RT.Data.Store != nil {
-		s.RT.Data.Store.OnDeleted(func(sessionID string) {
+		s.RT.OnClose(s.RT.Data.Store.OnDeleted(func(sessionID string) {
 			bundle.OnSessionDeleted(sessionID)
-		})
+		}))
 	}
 	cwd := s.CurrentSessionCWD()
 	if cwd != "" && s.CurrentID != "" {

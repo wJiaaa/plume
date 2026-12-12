@@ -29,9 +29,7 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
-	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
@@ -47,8 +45,8 @@ func (a *app) wireChatHosts() {
 	}
 	mediaThumb := bind2R2(s, deskmedia.MediaThumbBitmapState)
 	hasModalBackdrop := func() bool { return deskbridge.HasModalBackdropOpen(s, &a.desktop.bridge) }
-	continueCurrent := func() { sessionops.ContinueSession(s, &a.chat.modelmenu, s.CurrentID, a.turns.StartTurn) }
-	continueSession := func(sid string) { sessionops.ContinueSession(s, &a.chat.modelmenu, sid, a.turns.StartTurn) }
+	continueCurrent := a.turns.ContinueCurrent
+	continueSession := a.turns.ContinueSession
 	reqEditResend := func(app *state.App, sid string, msg *state.ChatMessage, edited string, fb sessionops.TruncateAndRunFn) {
 		turnhost.RequestEditResendWithFilesFor(app, &a.turnHost, sid, msg, edited, fb)
 	}
@@ -71,20 +69,17 @@ func (a *app) wireChatHosts() {
 		OpenURL:               a.openURL,
 		PreviewRelPath:        bind1R(s, panelpreview.PreviewRelPath),
 	}
+	s.ProjectModelOverrideFor = func(cwd string) state.ProjectModelOverride {
+		cfg := sidebarproj.EffectiveProjectConfigFor(s, cwd).Effective
+		return state.ProjectModelOverride{
+			DefaultModel: cfg.DefaultModel, Thinking: cfg.Thinking,
+			FavoriteModels: cfg.FavoriteModels, HasFavoriteModels: cfg.HasFavoriteModels,
+		}
+	}
 	a.chat.modelmenu = chatmodelmenu.Host{
-		NotifyPopoutWindows: notifyPopout,
-		ProjectModelOverrideFor: func(cwd string) chatmodelmenu.ProjectModelOverride {
-			cfg := sidebarproj.EffectiveProjectConfigFor(s, cwd)
-			return chatmodelmenu.ProjectModelOverride{
-				DefaultModel:      cfg.Effective.DefaultModel,
-				Thinking:          cfg.Effective.Thinking,
-				FavoriteModels:    cfg.Effective.FavoriteModels,
-				HasFavoriteModels: cfg.Effective.HasFavoriteModels,
-			}
-		},
-		ReloadSessions:        a.sessions.ReloadSessions,
-		ReplaceSessionSummary: bind1(s, sidebarsess.ReplaceSessionSummary),
-		StartTurn:             a.turns.StartTurn,
+		SaveSelection:        a.sessions.SaveSelection,
+		Resend:               a.turns.ExecuteModelResend,
+		OpenProviderSettings: func() { setdialog.OpenProviderSettings(s) },
 	}
 	a.chat.markdown = chatmd.Host{
 		FileLink:                  &a.chat.filelink,
@@ -136,12 +131,9 @@ func (a *app) wireChatHosts() {
 			turnhost.RequestDeliveryUndo(s, sid, cwd, turnKey, singlePath, changeIDs)
 		},
 		ResolvePlanApproval: func(id string, reply statewf.PlanReply) { turnhost.ResolvePlanApproval(s, id, reply) },
-		RetryTurnFromTodo: func() {
-			a.Overlays.Confirms.Retry = true
-			a.Signals.Notify(kit.DomainOverlays)
-		},
-		StopCurrent: a.turns.StopCurrent,
-		StopSession: a.turns.StopSession,
+		RetryTurnFromTodo:   s.RequestRetryConfirmation,
+		StopCurrent:         a.turns.StopCurrent,
+		StopSession:         a.turns.StopSession,
 	}
 	a.chat.tools = chattools.Host{
 		Markdown: &a.chat.markdown,
@@ -189,7 +181,7 @@ func (a *app) wireChatHosts() {
 		ContinueSession: continueSession,
 		ContinueCurrent: continueCurrent,
 		RetryLastTurnFor: func(sid string) {
-			sessionops.RetryLastTurnFor(s, &a.chat.modelmenu, sid, a.turns.TruncateAndRunTurn)
+			sessionops.RetryLastTurnFor(s, sid, a.turns.TruncateAndRunTurn)
 		},
 		RequestRevertMessage: func(cp *state.ChatPane, msg *state.ChatMessage, isLastUser bool) {
 			reqRevertFor(paneSID(cp), msg, isLastUser)
@@ -203,7 +195,7 @@ func (a *app) wireChatHosts() {
 		OpenHookRunsModal:     bind1(s, turnhost.OpenHookRunsModal),
 		MediaThumbBitmapState: mediaThumb,
 		SubmitInlineEdit: func(cp *state.ChatPane, msg *state.ChatMessage) {
-			sessionops.SubmitInlineEditFor(s, &a.chat.modelmenu, paneSID(cp), msg, reqEditResend, a.turns.TruncateAndRunTurn)
+			sessionops.SubmitInlineEditFor(s, paneSID(cp), msg, reqEditResend, a.turns.TruncateAndRunTurn)
 		},
 		CancelInlineEdit: sessionops.CancelInlineEdit,
 		StopSteward: func() {
@@ -214,9 +206,7 @@ func (a *app) wireChatHosts() {
 		SyncVisiblePluginCards: a.syncVisiblePluginCards,
 	}
 	a.sessions.ChatComposer = &a.chat.composer
-	a.sessions.ChatModelMenu = &a.chat.modelmenu
 	a.turns.ChatComposer = &a.chat.composer
-	a.turns.ChatModelMenu = &a.chat.modelmenu
 	a.turns.TurnHost = &a.turnHost
 	shellbuiltin.BindNativeSubagentMetaResolver(func() *extproviders.AgentRegistry {
 		if rt := a.pluginRT.Load(); rt != nil {

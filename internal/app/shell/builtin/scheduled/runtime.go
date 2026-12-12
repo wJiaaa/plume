@@ -115,11 +115,11 @@ func (p *Plugin) ensureUISignals() {
 	}
 }
 
-func (p *Plugin) watchUI() uint64 {
+func (p *Plugin) watchUI() [2]uint64 {
 	p.ensureUISignals()
-	v := p.uiRev.Get()
+	v := [2]uint64{p.uiRev.Get(), 0}
 	if p.app != nil {
-		v ^= p.app.Signals.Watch(kit.DomainPlugins) << 1
+		v[1] = p.app.Signals.Watch(kit.DomainPlugins)
 	}
 	return v
 }

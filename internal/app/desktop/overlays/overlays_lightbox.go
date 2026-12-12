@@ -138,8 +138,8 @@ func (a *view) buildImageLightboxFor(match func(*state.ImageLightboxState) bool)
 		Scale:   ctrl.scaleSig.Get,
 		OffsetX: ctrl.offXSig.Get,
 		OffsetY: ctrl.offYSig.Get,
-		RenderRevision: func() uint64 {
-			return a.Signals.Watch(kit.DomainOverlays) ^ (a.Composer.MediaBitmaps.EnsureVersion().Get() << 1)
+		RenderRevision: func() [2]uint64 {
+			return [2]uint64{a.Signals.Watch(kit.DomainOverlays), a.Composer.MediaBitmaps.EnsureVersion().Get()}
 		},
 		ResolveSource: func(idx int) (ui.ImageSource, bool, string) {
 			cur := ctrl.imageAt(idx)

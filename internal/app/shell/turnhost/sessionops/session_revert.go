@@ -10,7 +10,6 @@ import (
 
 	deskmedia "plume/internal/app/desktop/media"
 	deskwin "plume/internal/app/desktop/windows"
-	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
@@ -101,58 +100,14 @@ func ConfirmRevertMessage(a *state.App) {
 		Quotes:      append([]state.DraftQuote(nil), prevDraft.Quotes...),
 	}
 
-	if a.RT.Agent != nil && st.SessionID != "" {
-		// 撤回前立刻抢占取消在途后台空闲压缩，防止过期压缩结果脏写覆盖。
-		a.RT.Agent.DeliveryBus().CancelIdle(st.SessionID)
-	}
-	rt, store, sid, seq := a.RT, a.RT.Data.Store, st.SessionID, st.Seq
-	presets, lifeCtx, onTruncated := rt.Data.PromptPresets, rt.LifeCtx, rt.Ext.OnSessionTruncated
-	run := func(async bool) {
-		if lifeCtx != nil && lifeCtx.Err() != nil {
-			return
-		}
-		updated, err := store.TruncateFrom(context.Background(), sid, seq)
-		var ctxRec session.ContextRecord
-		if err == nil {
-			if onTruncated != nil && sid != "" {
-				onTruncated(sid)
-			}
-			ctxRec, _ = store.Context(context.Background(), sid)
-			if updated.MessageCount == 0 && presets != nil {
-				presets.Forget(sid)
-			}
-		}
-		apply := func() {
-			view.Truncating = false
-			if view.Disposed || a.Views[sid] != view {
-				return
-			}
-			if err != nil {
-				view.Messages = prevMessages
-				rollbackRevertedDraft(a, sid, restoredSnap, prevDraft)
-				a.Signals.Notify(kit.DomainChat)
-				deskwin.NotifyPopoutWindows(a)
-				a.PushToast(ui.Toast{Title: locales.AppRevertFailedToast(err.Error()), Type: "error"})
-				return
-			}
-			view.CompactionRuns = ctxRec.Runs
-			view.ContextEstimate = ctxRec.Estimate
-			view.LastStop = updated.Stop
-			sidebarsess.ReplaceSessionSummary(a, updated)
-			a.Signals.Notify(kit.DomainChat)
-			deskwin.NotifyPopoutWindows(a)
-		}
-		if async {
-			rt.Dispatch(apply)
-			return
-		}
-		apply()
-	}
-	if !rt.HasDispatch() {
-		run(false)
-		return
-	}
-	rt.Spawn(func() { run(true) })
+	truncateHistory(a, view, st.Seq, historyEdit{
+		rollback: func() {
+			view.Messages = prevMessages
+			rollbackRevertedDraft(a, st.SessionID, restoredSnap, prevDraft)
+			a.Signals.Notify(kit.DomainComposer)
+		},
+		failureMessage: locales.AppRevertFailedToast,
+	})
 }
 
 func rollbackRevertedDraft(a *state.App, sid string, restored, prev state.SessionDraft) {
@@ -210,13 +165,64 @@ func TruncateAndRunTurnWithHook(
 	}
 	view.Messages = kept
 	a.Signals.Notify(kit.DomainChat)
+	truncateHistory(a, view, fromSeq, historyEdit{
+		onTruncated: onTruncated,
+		rollback:    func() { view.Messages = prevMessages },
+		afterCommit: func() {
+			if startTurn != nil {
+				startTurn(view, text, images, false, model, fileRefs...)
+			}
+		},
+		failureMessage: locales.AppHistoryUpdateFailedToast,
+	})
+}
+
+// TruncateForResend 在模型选择写入之后截断历史，成功后才允许裁剪内存和重发。
+func TruncateForResend(a *state.App, view *state.SessionView, seq int, success func()) {
+	view.Truncating = true
+	truncateHistory(a, view, seq, historyEdit{afterCommit: success, failureMessage: locales.AppHistoryUpdateFailedToast})
+}
+
+// ApplyTruncatedHistory 在主线程合并截断实际改变的字段，保留等待期间的新标题、模型及侧栏属性。
+func ApplyTruncatedHistory(a *state.App, view *state.SessionView, updated session.Summary, ctxRec session.ContextRecord) {
+	view.CompactionRuns = ctxRec.Runs
+	view.ContextEstimate = ctxRec.Estimate
+	view.LastStop = updated.Stop
+	for i := range a.Sessions {
+		row := &a.Sessions[i]
+		if row.ID == updated.ID {
+			row.MessageCount, row.Stop, row.UpdatedAt = updated.MessageCount, updated.Stop, updated.UpdatedAt
+			break
+		}
+	}
+}
+
+// historyEdit 区分普通撤回、立即重试和切模型重发各自的回滚与提交动作。
+type historyEdit struct {
+	onTruncated    func(string)
+	rollback       func()
+	afterCommit    func()
+	failureMessage func(string) string
+}
+
+func truncateHistory(a *state.App, view *state.SessionView, fromSeq int, edit historyEdit) {
 	if a.RT.Agent != nil && view.Id != "" {
 		a.RT.Agent.DeliveryBus().CancelIdle(view.Id)
 	}
 	rt, store, sid := a.RT, a.RT.Data.Store, view.Id
 	presets, lifeCtx := rt.Data.PromptPresets, rt.LifeCtx
+	onTruncated := edit.onTruncated
 	if onTruncated == nil && rt.Ext != nil {
 		onTruncated = rt.Ext.OnSessionTruncated
+	}
+	fail := func(err error) {
+		view.Truncating = false
+		if edit.rollback != nil {
+			edit.rollback()
+		}
+		a.Signals.Notify(kit.DomainChat)
+		deskwin.NotifyPopoutWindows(a)
+		a.PushToast(ui.Toast{Title: edit.failureMessage(err.Error()), Type: "error"})
 	}
 	run := func(async bool) {
 		if lifeCtx != nil && lifeCtx.Err() != nil {
@@ -239,31 +245,28 @@ func TruncateAndRunTurnWithHook(
 				return
 			}
 			if err != nil {
-				view.Messages = prevMessages
-				a.Signals.Notify(kit.DomainChat)
-				deskwin.NotifyPopoutWindows(a)
-				a.PushToast(ui.Toast{Title: locales.AppHistoryUpdateFailedToast(err.Error()), Type: "error"})
+				fail(err)
 				return
 			}
-			view.CompactionRuns = ctxRec.Runs
-			view.ContextEstimate = ctxRec.Estimate
-			view.LastStop = updated.Stop
-			sidebarsess.ReplaceSessionSummary(a, updated)
-			a.Signals.Notify(kit.DomainChat)
-			if view.Cancel != nil || startTurn == nil {
-				return
+			ApplyTruncatedHistory(a, view, updated, ctxRec)
+			if view.Cancel == nil && edit.afterCommit != nil {
+				edit.afterCommit()
 			}
-			startTurn(view, text, images, false, model, fileRefs...)
+			a.Signals.Notify(kit.DomainChat, kit.DomainSidebar)
+			deskwin.NotifyPopoutWindows(a)
 		}
 		if async {
 			rt.Dispatch(apply)
-			return
+		} else {
+			apply()
 		}
-		apply()
 	}
 	if !rt.HasDispatch() {
+		rt.FlushDB()
 		run(false)
 		return
 	}
-	rt.Spawn(func() { run(true) })
+	if !rt.Data.DBWriter.Submit(func() { run(true) }) {
+		fail(context.Canceled)
+	}
 }

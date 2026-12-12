@@ -24,7 +24,7 @@ func TestRegistryLocaleRoundTrip(t *testing.T) {
 	reg := NewDefaultRegistry()
 	now := time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC)
 	envSt := &environment.State{}
-	rt := &RuntimeState{}
+	rt := &environment.RuntimeState{}
 	ctx := ProviderContext{
 		Messages: zh,
 		Now:      now,
@@ -39,9 +39,9 @@ func TestRegistryLocaleRoundTrip(t *testing.T) {
 				Prefs:      func() environment.Prefs { return environment.Prefs{Open: true} },
 			},
 		},
-		Jobs: []bgjobs.JobSnapshot{
+		Jobs: JobsContext{Items: []bgjobs.JobSnapshot{
 			{ID: "j1", Kind: bgjobs.KindCommand, Command: "pnpm dev", Status: bgjobs.StatusRunning, StartedAt: now.Add(-time.Minute)},
-		},
+		}},
 		Wakeups: []wakeups.Entry{
 			{ID: "w1", Kind: wakeups.KindWakeup, Reason: "health check", CreatedAt: now.Add(-time.Minute), NextAt: now.Add(2 * time.Minute)},
 		},

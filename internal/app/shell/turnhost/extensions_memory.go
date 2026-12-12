@@ -11,7 +11,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	chatfilelink "plume/internal/app/chat/filelink"
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	"plume/internal/app/shell/turnhost/marketops"
 	sidebarext "plume/internal/app/sidebar/extensions"
 	"plume/internal/app/state"
@@ -38,7 +37,6 @@ type InstalledPluginMeta = stateext.InstalledPluginMeta
 // SessionOps 封装 turnhost 对会话导航、压缩进度与记忆/计划面板入口的回调依赖（7 字段）。
 type SessionOps struct {
 	FileLink                *chatfilelink.Host
-	ModelMenu               *chatmodelmenu.Host
 	ApplyCompactionProgress func(
 		sv *state.SessionView,
 		stage string,

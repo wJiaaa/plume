@@ -18,6 +18,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/tokens/icons"
@@ -294,7 +295,7 @@ func (a *view) buildGitDiffToolbar(tabID, files, added, removed int, expanded, c
 			if a.Prefs.DiffTreeView {
 				treeTip, treeIcon = m.GitDiffFlatView(), icons.List
 			}
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:        fmt.Sprintf("git-diff-tree-%d", tabID),
 				Icon:       treeIcon,
 				Label:      func() string { return treeTip },
@@ -344,7 +345,7 @@ func (a *view) buildGitChangeSection(spec gitChangeSectionSpec) {
 
 	buildGitSectionBar(fmt.Sprintf("git-sec-%s-%d", scopeKey, tabID), spec.title, len(spec.items), spec.added, spec.removed, func() {
 		if staged {
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:        fmt.Sprintf("git-unstage-all-%d", tabID),
 				Icon:       icons.Minus,
 				Label:      func() string { return m.GitUnstageAll() },
@@ -360,7 +361,7 @@ func (a *view) buildGitChangeSection(spec gitChangeSectionSpec) {
 			})
 			return
 		}
-		kit.IconButton(kit.IconButtonSpec{
+		action.IconButton(action.IconSpec{
 			Key:        fmt.Sprintf("git-stage-all-%d", tabID),
 			Icon:       icons.Plus,
 			Label:      func() string { return m.GitStageAll() },
@@ -395,7 +396,7 @@ func (a *view) buildGitChangeSection(spec gitChangeSectionSpec) {
 		rowKey := fmt.Sprintf("git-ch-%d-%s-%s", tabID, scopeKey, item.Path)
 		if st.Status.Root != "" && item.Status != 'D' && !strings.HasSuffix(item.Path, "/") {
 			full := filepath.Join(st.Status.Root, filepath.FromSlash(item.Path))
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:        rowKey + "-preview",
 				Icon:       icons.FileSearch,
 				Label:      func() string { return m.GitDiffPreviewLabel() },
@@ -412,7 +413,7 @@ func (a *view) buildGitChangeSection(spec gitChangeSectionSpec) {
 			})
 		}
 		if staged {
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:        rowKey + "-unstage",
 				Icon:       icons.Minus,
 				Label:      func() string { return m.GitUnstage() },
@@ -428,7 +429,7 @@ func (a *view) buildGitChangeSection(spec gitChangeSectionSpec) {
 			})
 			return
 		}
-		kit.IconButton(kit.IconButtonSpec{
+		action.IconButton(action.IconSpec{
 			Key:        rowKey + "-discard",
 			Icon:       icons.RotateCcw,
 			Label:      func() string { return m.GitDiscardChange() },
@@ -436,7 +437,7 @@ func (a *view) buildGitChangeSection(spec gitChangeSectionSpec) {
 			Size:       22,
 			IconSize:   12,
 			Radius:     pal.Peek().RBtn,
-			Tone:       kit.IconToneDangerHover,
+			Tone:       action.IconToneDangerHover,
 			Disabled:   busyFn,
 			ShrinkZero: true,
 			OnClick: a.onOverlayAction(func() {
@@ -444,7 +445,7 @@ func (a *view) buildGitChangeSection(spec gitChangeSectionSpec) {
 				st.DiscardConfirm = &cp
 			}),
 		})
-		kit.IconButton(kit.IconButtonSpec{
+		action.IconButton(action.IconSpec{
 			Key:        rowKey + "-stage",
 			Icon:       icons.Plus,
 			Label:      func() string { return m.GitStage() },

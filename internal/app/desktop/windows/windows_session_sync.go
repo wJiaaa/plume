@@ -40,7 +40,7 @@ func (a *view) mainDraftWithText(main *state.ChatPane, sessionID, text string) s
 }
 
 func (a *view) syncSessionWindowDraftWithMedia(sw *state.SessionPopoutWindow, syncEmptyMedia bool) {
-	if sw == nil || sw.SessionID == "" {
+	if sw == nil || sw.Closing || sw.SessionID == "" {
 		return
 	}
 	sw.InputDirty = false
@@ -87,9 +87,11 @@ func (a *view) cleanupSessionWindowOverlays(sw *state.SessionPopoutWindow) {
 		a.CloseTransientPopovers()
 		a.ClearAnchorPane()
 	}
+	if a.RetryConfirmationInWindow(a.Overlays.Confirms.Retry, id) {
+		a.CloseRetryConfirmation()
+	}
 	if a.Overlays.Confirms.TargetPaneID == id {
 		a.Overlays.Confirms.FullAccess = false
-		a.Overlays.Confirms.Retry = false
 		a.Overlays.Confirms.Revert = nil
 		a.AgentRuntime.Workflow.RevertModal = nil
 		a.AgentRuntime.Workflow.UndoConfirm = nil
@@ -233,6 +235,10 @@ func (a *view) onSessionArchivedOrDeleted(sessionID string, deleted bool, wasArc
 		return
 	}
 	if sw := a.Panels.SessionWindows[sessionID]; sw != nil && (deleted || !wasArchived) {
+		if deleted {
+			// 删除不保留未发送草稿，关闭及 OnClosed 回调都必须放弃副窗尚未提交的输入。
+			sw.InputDirty = false
+		}
 		a.closeSessionWindow(sessionID)
 	}
 	if deleted {

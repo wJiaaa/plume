@@ -5,7 +5,6 @@ import (
 	"context"
 	"log"
 
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	chattools "plume/internal/app/chat/tools"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/sessionops"
@@ -24,9 +23,43 @@ func (s *Controller) PrepareSessionSwitch(sessionID string) {
 	sessionops.PrepareSessionSwitch(s.App, sessionID)
 }
 
-// ReloadSessions 从 SQLite 重读侧栏会话列表。
+// ReloadSessions 按选择写入顺序重读侧栏列表，过期回包在最新选择提交后重新读取。
 func (s *Controller) ReloadSessions() {
-	sessionops.ReloadSessions(s.App)
+	a := s.App
+	if a == nil || a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
+		return
+	}
+	s.reloadGeneration++
+	generation, revision := s.reloadGeneration, s.selectionRevision
+	rt, store := a.RT, a.RT.Data.Store
+	// 列表和选择共用串行队列，重读时必须已包含此前接收的模型与档位写入结果。
+	if !rt.Data.DBWriter.Submit(func() {
+		list, err := store.List(context.Background())
+		rt.Dispatch(func() {
+			if generation != s.reloadGeneration {
+				return
+			}
+			if revision != s.selectionRevision {
+				// 读取后仍可能发生新选择，丢弃旧快照并重读完整列表，保留其他属性和增删变化。
+				s.ReloadSessions()
+				return
+			}
+			if err != nil {
+				a.ErrorText = err.Error()
+				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+				return
+			}
+			a.Sessions = list
+			a.Signals.Notify(kit.DomainSidebar)
+			if a.Host.RefreshTray != nil {
+				a.Host.RefreshTray()
+			}
+			deskwin.NotifyPopoutWindows(a)
+		})
+	}) {
+		a.ErrorText = context.Canceled.Error()
+		a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
+	}
 }
 
 func (s *Controller) publishSessionMetaEvent(kind stateplugins.SessionEventKind, sessionID, paneID string) {
@@ -84,7 +117,7 @@ func (s *Controller) FocusPane(target *pane.ChatPane) {
 	if keepFocus {
 		target.Composer.PendingFocus = true
 	}
-	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(a, s.ChatModelMenu)
+	a.SyncSessionModelAndEffortOnSwitch()
 	sidebarproj.OnWorkspaceChanged(a, s.SidebarProj)
 	s.publishSessionMetaEvent(stateplugins.EventPaneFocusChanged, sessionID, target.ID)
 	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar, kit.DomainLayout, kit.DomainPanel)
@@ -112,7 +145,7 @@ func (s *Controller) commitSessionSwitch(prevID, sessionID string, keepFocus boo
 		active.EnsureComposer().PendingFocus = true
 	}
 	s.ShowSession(sessionID)
-	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(a, s.ChatModelMenu)
+	a.SyncSessionModelAndEffortOnSwitch()
 	sidebarproj.OnWorkspaceChanged(a, s.SidebarProj)
 	if prevID != sessionID {
 		s.publishSessionMetaEvent(stateplugins.EventSessionClosed, prevID, "")

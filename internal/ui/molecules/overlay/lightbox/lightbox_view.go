@@ -49,8 +49,8 @@ type ViewSpec struct {
 	OffsetX func() float32
 	OffsetY func() float32
 
-	// RenderRevision 可选额外版本号读取器（如位图异步解码完成或覆盖层信号变化），触发主图区域重算。
-	RenderRevision func() uint64
+	// RenderRevision 保留内容与资源两条额外版本（如覆盖层变化与位图完成），触发主图区域重算。
+	RenderRevision func() [2]uint64
 
 	// ResolveSource 返回当前图片源与是否正在异步加载，以及当前图片用于回退提示的标题。
 	ResolveSource func(index int) (src ui.ImageSource, loading bool, title string)
@@ -395,12 +395,12 @@ func buildLightboxStageMedia(
 	spec ViewSpec,
 ) {
 	type stageKey struct {
-		rev             uint64
+		rev             [2]uint64
 		idx             int
 		dpr, maxW, maxH float32
 	}
 	ui.DynamicOn(func() stageKey {
-		var rev uint64
+		var rev [2]uint64
 		if spec.RenderRevision != nil {
 			rev = spec.RenderRevision()
 		}

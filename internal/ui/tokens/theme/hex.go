@@ -3,7 +3,7 @@ package theme
 
 import (
 	"fmt"
-	"strconv"
+	"math"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -58,22 +58,41 @@ func ParseHexOr(raw string, fallback s.Color) s.Color {
 	return fallback
 }
 
-// ContrastingHexInk 根据色块相对亮度在深灰与纯白中择优返回可读前景色。
+// RelativeLuminance 按 WCAG 的 sRGB 线性化公式计算不透明色的相对亮度。
+func RelativeLuminance(col s.Color) float64 {
+	linear := func(v uint8) float64 {
+		x := float64(v) / 255
+		if x <= 0.04045 {
+			return x / 12.92
+		}
+		return math.Pow((x+0.055)/1.055, 2.4)
+	}
+	return 0.2126*linear(col.R) + 0.7152*linear(col.G) + 0.0722*linear(col.B)
+}
+
+// ContrastRatio 返回两个不透明色按 WCAG 定义的对比度。
+func ContrastRatio(a, b s.Color) float64 {
+	x, y := RelativeLuminance(a), RelativeLuminance(b)
+	return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+}
+
+// ReadableInk 优先保留达到 4.5∶1 的皮肤前景，否则从黑白两色中选择对比度较高者。
+func ReadableInk(background, preferred s.Color) s.Color {
+	if preferred.A == 255 && ContrastRatio(background, preferred) >= 4.5 {
+		return preferred
+	}
+	black, white := s.RGB(0, 0, 0), s.RGB(255, 255, 255)
+	if ContrastRatio(background, black) >= ContrastRatio(background, white) {
+		return black
+	}
+	return white
+}
+
+// ContrastingHexInk 根据色块的 WCAG 相对亮度选择可读前景色。
 func ContrastingHexInk(hex string) s.Color {
-	norm, ok := CanonicalHex(hex)
+	col, ok := ParseHex(hex)
 	if !ok {
 		return s.Hex("#1a1c1f")
 	}
-	v, err := strconv.ParseUint(norm[1:], 16, 32)
-	if err != nil {
-		return s.Hex("#1a1c1f")
-	}
-	r := float64((v >> 16) & 0xff)
-	g := float64((v >> 8) & 0xff)
-	b := float64(v & 0xff)
-	lum := (0.2126*r + 0.7152*g + 0.0722*b) / 255.0
-	if lum > 0.60 {
-		return s.Hex("#1a1c1f")
-	}
-	return s.Hex("#ffffff")
+	return ReadableInk(col, s.Hex("#1a1c1f"))
 }

@@ -14,7 +14,10 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/edgefade"
+	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -73,7 +76,7 @@ func (a *view) buildSidebarDefaultChatBody(m locales.Messages, keyPrefix string,
 	})
 
 	ui.Box().Key(keyPrefix+"sidebar-scroll-host").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).Children(func() {
-		anim.NativeScroll(keyPrefix+"sidebar-scroll", scroll, anim.NativeScrollOptions{
+		layout.NativeScroll(keyPrefix+"sidebar-scroll", scroll, layout.NativeScrollOptions{
 			TopInset: 4, BottomInset: 4,
 			OnScrollElement: func(sc ui.Element) {
 				sticky.AttachScroll(sc)
@@ -414,12 +417,11 @@ func (a *view) sectionHeader(
 				})
 			}
 			if collapsible {
-				header := ui.ButtonBase().Key(key).Style(
-					s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 8),
-					s.Radius(func() float32 { return r.Get().RBtn }), s.Cursor(s.CursorPointer),
-				).Label(title)
-				header.Children(renderContent)
-				header.OnClick(onToggle)
+				primitive.ClickableBox(primitive.ClickableBoxSpec{
+					Key: key, Label: title, Tone: primitive.ToneBare,
+					FillWidth: true, Padding: s.Padding(0, 8), Radius: primitive.RadiusBtn,
+					ExtraStyle: []s.Attr{s.Height(s.Fill)}, OnClick: onToggle,
+				}).Children(renderContent)
 			} else {
 				ui.Row().Key(key).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, 8), s.Align(s.Center)).Children(renderContent)
 			}
@@ -438,7 +440,7 @@ func (a *view) sectionHeader(
 							extraActions()
 						}
 						if onAction != nil {
-							kit.IconButton(kit.IconButtonSpec{
+							action.IconButton(action.IconSpec{
 								Key:      key + "-add",
 								Icon:     icons.Plus,
 								Label:    actionLabel,

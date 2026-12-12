@@ -11,14 +11,15 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/molecules/overlay"
 )
 
 const (
-	pickerWideWidth        = kit.PopoverWidthWide // 272px
-	pickerRailWidth        = float32(380)         // 带左侧厂商轨宽度，对齐会话窗
-	pickerMaxHeight        = float32(420)         // 固定高度防搜索时卡片跳动
-	pickerSearchFrom       = 8                    // 模型数 >= 8 时启用顶部搜索条
-	pickerRowHeight        = kit.PopoverMenuRowH  // 28px
+	pickerWideWidth        = overlay.PopoverWidthWide // 272px
+	pickerRailWidth        = float32(380)             // 带左侧厂商轨宽度，对齐会话窗
+	pickerMaxHeight        = float32(420)             // 固定高度防搜索时卡片跳动
+	pickerSearchFrom       = 8                        // 模型数 >= 8 时启用顶部搜索条
+	pickerRowHeight        = overlay.PopoverMenuRowH  // 28px
 	pickerSectionHeadH     = float32(24)
 	pickerRowGap           = float32(2)
 	pickerSeparatorH       = float32(9)
@@ -295,8 +296,8 @@ type Spec struct {
 	Options            func() []Option // 候选模型列表读取器（nil 视为空列表）
 	FollowDefaultLabel func() string   // 可选：跟随默认项展示文案读取器（nil 或空串时不展示该项）
 	FollowDefaultHint  func() string   // 可选：跟随默认项右侧附带的实际继承模型名提示读取器
-	Placement          kit.PopoverPlacement
-	Align              kit.PopoverAlign
+	Placement          overlay.PopoverPlacement
+	Align              overlay.PopoverAlign
 	Reduced            bool
 	OnSelect           func(modelID string)
 	OnClose            func()

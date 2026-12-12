@@ -11,12 +11,12 @@ import (
 
 	"plume/internal/app/settings/storage"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -263,7 +263,7 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 				return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.Line))
 			}),
 		).Children(func() {
-			anim.NativeScroll("settings-nav-scroll", nil, anim.NativeScrollOptions{
+			layout.NativeScroll("settings-nav-scroll", nil, layout.NativeScrollOptions{
 				TopInset: 4, BottomInset: 4,
 			}, func() {
 				ui.Column().Style(s.Padding(padTop, padX, theme.Space16, padX), s.Gap(theme.Space8)).Children(func() {
@@ -302,7 +302,7 @@ func (a *view) hasSettingsChildOverlay() bool {
 		a.HasSessionDialog() || a.HasProjectDialog() || (a.host.HasSkinStudioDialog != nil && a.host.HasSkinStudioDialog()) ||
 		a.Settings.ArchivedClearConfirm || cf.StoragePurge != nil || len(cf.ArchivedBatchDeleteIDs) > 0 ||
 		cf.TerminalClose != nil || cf.TerminalRename != nil || cf.FileDelete != nil || cf.FileConflict != nil ||
-		cf.ModelSwitch != nil || cf.FullAccess || cf.Revert != nil || cf.Retry || ov.Lightbox.Active != nil ||
+		cf.ModelSwitch != nil || cf.FullAccess || cf.Revert != nil || a.RetryConfirmationInWindow(cf.Retry, "") || ov.Lightbox.Active != nil ||
 		a.Settings.ColorPickerKey != "" || a.Settings.StorageDatePickerOpen
 }
 

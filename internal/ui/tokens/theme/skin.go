@@ -91,7 +91,7 @@ func ApplySkin(base Palette, skin SkinOverride) Palette {
 	out.IconMuted = out.Shell.Mix(out.Ink, 0.64)
 	out.Accent = pickColor(skin.Accent, out.Accent)
 	out.AccentDim = pickColor(skin.AccentDim, out.AccentDim)
-	out.OnAccent = pickColor(skin.OnAccent, out.OnAccent)
+	out.OnAccent = ReadableInk(out.Accent, pickColor(skin.OnAccent, out.OnAccent))
 	out.Violet = pickColor(skin.Violet, out.Violet)
 	out.Ok = pickColor(skin.Ok, out.Ok)
 	out.Warning = pickColor(skin.Warning, out.Warning)

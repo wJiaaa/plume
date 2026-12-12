@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
+	uiaction "plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -48,13 +49,13 @@ func (a *view) buildGitBrokenRepoEmpty(tabID int, st *state.GitPanelState) {
 					}).Style(s.BorderWidth(1), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 						return s.Of(s.Radius(cur.RSM), s.Background(cur.Card), s.BorderColor(cur.Line))
 					}))
-					kit.ActionButton(kit.ActionButtonSpec{
+					uiaction.Button(uiaction.ButtonSpec{
 						Key:      fmt.Sprintf("git-diagnose-%d", tabID),
 						Label:    locales.GitDiagnose,
 						Icon:     icons.Sparkles,
 						IconSize: 13,
-						Tone:     kit.ActionTonePrimary,
-						Size:     kit.ActionSizeSM,
+						Tone:     uiaction.TonePrimary,
+						Size:     uiaction.SizeSM,
 						Disabled: a.gitBusyReader(st),
 						OnClick:  func() { a.draftGitPrompt(locales.GitBrokenRepoPrompt(st.ErrText)) },
 					})
@@ -114,23 +115,23 @@ func (a *view) buildGitNoRepoEmpty(tabID int, st *state.GitPanelState) {
 						})
 					}
 					ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-						kit.ActionButton(kit.ActionButtonSpec{
+						uiaction.Button(uiaction.ButtonSpec{
 							Key:      fmt.Sprintf("git-init-%d", tabID),
 							Label:    locales.GitInitRepo,
 							Icon:     icons.GitBranch,
 							IconSize: 13,
-							Tone:     kit.ActionTonePrimary,
-							Size:     kit.ActionSizeSM,
+							Tone:     uiaction.TonePrimary,
+							Size:     uiaction.SizeSM,
 							Disabled: busyFn,
 							OnClick:  func() { a.initGitRepoInPanel(st) },
 						})
-						kit.ActionButton(kit.ActionButtonSpec{
+						uiaction.Button(uiaction.ButtonSpec{
 							Key:      fmt.Sprintf("git-let-agent-%d", tabID),
 							Label:    locales.GitLetAgent,
 							Icon:     icons.Sparkles,
 							IconSize: 13,
-							Tone:     kit.ActionToneOutline,
-							Size:     kit.ActionSizeSM,
+							Tone:     uiaction.ToneOutline,
+							Size:     uiaction.SizeSM,
 							Disabled: busyFn,
 							OnClick:  func() { a.draftGitPrompt(locales.GitNoRepoPrompt(st.Cwd)) },
 						})

@@ -172,9 +172,7 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 		}
 		if !tk.aborted {
 			retryAction = func() {
-				a.SetConfirmTarget(paneID(cp), sid)
-				a.Overlays.Confirms.Retry = true
-				a.Signals.Notify(kit.DomainOverlays)
+				a.RequestRetryConfirmation(paneID(cp), sid)
 			}
 		}
 		if tk.mode == 2 {
@@ -342,7 +340,7 @@ func (a *view) buildResumeRowFor(
 }
 
 func (a *view) quietIconButton(key string, icon *ui.SVG, labelFn, tipFn func() string, onClick func()) {
-	kit.IconButton(kit.IconButtonSpec{
+	action.IconButton(action.IconSpec{
 		Key:      key,
 		Icon:     icon,
 		Label:    labelFn,
@@ -402,7 +400,7 @@ func (a *view) buildUserMessageActionsFor(
 					}
 					return locales.ChatEditResendLabel()
 				}
-				kit.IconButton(kit.IconButtonSpec{
+				action.IconButton(action.IconSpec{
 					Key:      paneScopedKey(cp, fmt.Sprintf("revert-%d", m.Id)),
 					Icon:     icons.Undo,
 					Label:    locales.ChatRevertEditLabel,
@@ -418,7 +416,7 @@ func (a *view) buildUserMessageActionsFor(
 						}
 					},
 				})
-				kit.IconButton(kit.IconButtonSpec{
+				action.IconButton(action.IconSpec{
 					Key:      paneScopedKey(cp, fmt.Sprintf("edit-%d", m.Id)),
 					Icon:     icons.Pencil,
 					Label:    locales.ChatEditResendLabel,
@@ -436,7 +434,7 @@ func (a *view) buildUserMessageActionsFor(
 				})
 			})
 			if cp == nil || !cp.IsChild() {
-				kit.IconButton(kit.IconButtonSpec{
+				action.IconButton(action.IconSpec{
 					Key:      paneScopedKey(cp, fmt.Sprintf("fork-user-%d", m.Id)),
 					Icon:     icons.Split,
 					Label:    locales.ChatForkHere,
@@ -520,7 +518,7 @@ func (a *view) buildReplyActionsFor(
 		}
 		if a.host.OpenHookRunsModal != nil && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.ExtBundle != nil && a.RT.Ext.ExtBundle.Hooks != nil &&
 			a.RT.Ext.ExtBundle.Hooks.Records() != nil && len(a.RT.Ext.ExtBundle.Hooks.Records().RecentBySession(hookSID)) > 0 {
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:      paneScopedKey(cp, fmt.Sprintf("hooks-%d", m.Id)),
 				Icon:     icons.Webhook,
 				Label:    locales.SettingsNavHooks,

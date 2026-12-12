@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	"plume/internal/app/shell/sessionctl"
 	"plume/internal/app/shell/turnhost"
 	sidebarsess "plume/internal/app/sidebar/sessions"
@@ -175,7 +174,6 @@ func newEngineTestHarness(t *testing.T, runner turnengine.Runner) (*Controller, 
 	tc := New(a, sc)
 	tc.EngineRunner = runner
 	tc.SidebarSess = &sidebarsess.Host{AllDisplayProviders: func() []llm.ProviderConfig { return a.Providers }}
-	tc.ChatModelMenu = &chatmodelmenu.Host{}
 	tc.TurnHost = &turnhost.Host{
 		TurnOps: turnhost.TurnOps{
 			CreateTurnModel: func(state.ComposerModel) agent.Model { return stubTitleModel{} },

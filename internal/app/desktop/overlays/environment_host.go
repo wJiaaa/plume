@@ -12,9 +12,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/desktop/media"
+	envreg "plume/internal/app/desktop/overlays/environment"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
-	envreg "plume/internal/app/state/environment/registry"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/workflow"
@@ -257,7 +257,7 @@ func (a *view) environmentHostFor(
 	sessionID string,
 	sv *state.SessionView,
 	envState *envview.State,
-	envRt *envreg.RuntimeState,
+	envRt *envview.RuntimeState,
 	includeDetails bool,
 ) envview.Host {
 	if envState == nil {

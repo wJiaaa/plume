@@ -11,9 +11,10 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -302,7 +303,7 @@ func (a *view) buildQuickPopoverBody(pal ui.Reader[theme.Palette], scrollMaxH fl
 				ui.Text(gk.errText).Style(s.FontSize(theme.FontCaption), s.TextColor(func() s.Color { return pal.Get().Danger }))
 				return
 			}
-			anim.NativeScroll("skin-quick-scroll", kit.EnsureScroll(&st.QuickScroll), anim.NativeScrollOptions{
+			layout.NativeScroll("skin-quick-scroll", kit.EnsureScroll(&st.QuickScroll), layout.NativeScrollOptions{
 				MaxHeight: scrollMaxH, Shrink: true, DisableBounce: true,
 				TopInset: 2, BottomInset: 2,
 			}, func() {
@@ -378,17 +379,17 @@ func (a *view) buildSkinStudioQuickPopover() {
 		return ctrl.lastAnchorRect
 	}
 
-	kit.PopoverHost(ctrl.openSig.Get, kit.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(ctrl.openSig.Get, overlay.PopoverHostOptions{}, func() {
 		winH := winSize.Peek().Height
 		scrollMaxH := float32(268)
 		if winH > 0 {
 			scrollMaxH = min(scrollMaxH, max(float32(120), winH-180))
 		}
-		kit.Popover(kit.PopoverSpec{
+		overlay.Popover(overlay.PopoverSpec{
 			Key: "skin-studio-quick-popover", AnchorRect: readAnchorRect,
-			Placement: kit.PopoverRight, Align: kit.PopoverAlignEnd,
-			Width: kit.PopoverWidthPanel, MaxHeight: 420,
-			Surface: kit.PopoverSurfacePanel, NoScroll: true, Role: ui.RoleDialog,
+			Placement: overlay.PlacementRight, Align: overlay.AlignEnd,
+			Width: overlay.PopoverWidthPanel, MaxHeight: 420,
+			Surface: overlay.SurfacePanel, NoScroll: true, Role: ui.RoleDialog,
 			Label:   func() string { return ui.Untrack(locales.SkinStudioTitle) },
 			OnClose: ctrl.dismiss,
 			OnCard: func(card ui.Element) {

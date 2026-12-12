@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -180,7 +181,7 @@ func (a *view) buildWorkspaceProjectChip(
 		})
 
 		ui.Show(showClear, func() {
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:      paneScopedKey(cp, "workspace-project-clear"),
 				Icon:     icons.Close,
 				Label:    func() string { return m.WorkspaceNoProject() },
@@ -334,7 +335,7 @@ func (a *view) buildWorkspaceChangesControls(cp *state.ChatPane, cwd string, git
 	cBtn.Children(func() { kit.DiffStat(gitSt.Added, gitSt.Removed, statSize, 6, true, true) })
 	cBtn.OnClick(openGit)
 
-	kit.IconButton(kit.IconButtonSpec{
+	action.IconButton(action.IconSpec{
 		Key:        paneScopedKey(cp, "workspace-git-open"),
 		Icon:       icons.GitCommitVertical,
 		Label:      func() string { return m.WorkspaceOpenGitPanel() },

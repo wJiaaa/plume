@@ -171,7 +171,10 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 			return
 		}
 		v := a.Views[sw.SessionID]
-		if v == nil || v.Disposed || v.Loading || v.Truncating {
+		if v != view || v.Disposed || v.Loading || v.Truncating {
+			return
+		}
+		if _, ok := a.host.ModelForSession(sw.SessionID); !ok {
 			return
 		}
 		a.clearSessionWindowInput(sw, nil)

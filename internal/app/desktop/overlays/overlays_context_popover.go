@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -82,15 +83,15 @@ func (a *view) buildContextPopover() {
 	activeCache := ui.NewSignal("")
 	memoryFilesOpen := ui.NewSignal(false)
 
-	kit.Popover(kit.PopoverSpec{
+	overlay.Popover(overlay.PopoverSpec{
 		Key:       "context-popover",
 		Column:    state.AnchorPaneHandle(a.App),
 		Anchor:    state.AnchorButtonHandle(a.App, func(pane *state.ChatPane) ui.Element { return pane.ContextBtnHandle }, a.Overlays.Popovers.ContextBtnHandle),
-		Placement: kit.PopoverTop,
-		Align:     kit.PopoverAlignCenter,
-		Width:     kit.PopoverWidthPanel,
+		Placement: overlay.PlacementTop,
+		Align:     overlay.AlignCenter,
+		Width:     overlay.PopoverWidthPanel,
 		MaxHeight: 520,
-		Surface:   kit.PopoverSurfacePanel,
+		Surface:   overlay.SurfacePanel,
 		Role:      ui.RoleDialog,
 		Label:     func() string { return ui.Untrack(locales.ContextMenuLabel) },
 		OnClose: func() {

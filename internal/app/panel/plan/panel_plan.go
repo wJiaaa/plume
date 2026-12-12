@@ -16,6 +16,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -275,7 +276,7 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 		})
 	})
 
-	kit.PopoverHost(func() bool {
+	overlay.PopoverHost(func() bool {
 		_ = revTick()
 		st := tab.Plan
 		if st == nil || !st.PickerOpen || modeMemo.Get() != planPaneMarkdown {
@@ -283,14 +284,14 @@ func (a *view) buildPlanPane(tab *state.PanelTab) {
 		}
 		_, _, totalChoices := a.syncPlanMetadata(st)
 		return totalChoices > 0
-	}, kit.PopoverHostOptions{}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		a.buildPlanPickerPopover(tab, revTick, bump)
 	})
 
-	kit.PopoverHost(func() bool {
+	overlay.PopoverHost(func() bool {
 		_ = revTick()
 		return modeMemo.Get() == planPaneMarkdown && extMenuOpen.Get() && tab.Plan != nil && tab.Plan.FilePath != ""
-	}, kit.PopoverHostOptions{}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		a.buildPlanExternalAppMenu(tab.Id, tab.Plan.FilePath, &extMenuEl, extMenuOpen)
 	})
 }

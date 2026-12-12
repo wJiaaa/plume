@@ -17,8 +17,10 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/engines/nativeui"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -74,7 +76,7 @@ type selQuoteGeom struct {
 	visible               bool
 	readyAt               time.Time
 	side                  ui.Side
-	placement             kit.PopoverPlacement
+	placement             overlay.PopoverPlacement
 	anchorWinX, top, h    float32
 	quote, from, pluginID string
 }
@@ -212,9 +214,9 @@ func (a *view) buildSelectionQuoteHostCore(
 		}
 		visTop := max(viewTop, listRect.Y)
 		visBot := max(visTop+1, min(viewBot, listRect.Y+listRect.H))
-		placement, side := kit.PopoverTop, ui.SideTop
+		placement, side := overlay.PlacementTop, ui.SideTop
 		if visTop-selectionQuoteGap-30 < listRect.Y && visBot+selectionQuoteGap+30 <= listRect.Y+listRect.H {
-			placement, side = kit.PopoverBottom, ui.SideBottom
+			placement, side = overlay.PlacementBottom, ui.SideBottom
 		}
 		anchorWinX, halfW := listRect.X+q.AnchorLocalX, q.CardWidth/2
 		if halfW <= 0 {
@@ -229,7 +231,7 @@ func (a *view) buildSelectionQuoteHostCore(
 		if col.W <= 0 && (cp == nil || cp.IsPrimary()) && a.ChatPaneHandle.Valid() {
 			col = a.ChatPaneHandle.Bounds()
 		}
-		minX, maxX := kit.PopoverEdgeMargin+halfW, winSize.Get().Width-kit.PopoverEdgeMargin-halfW
+		minX, maxX := overlay.PopoverEdgeMargin+halfW, winSize.Get().Width-overlay.PopoverEdgeMargin-halfW
 		if col.W > 0 {
 			minX, maxX = max(minX, col.X+8+halfW), min(maxX, col.X+col.W-8-halfW)
 		}
@@ -265,7 +267,7 @@ func (a *view) buildSelectionQuoteHostCore(
 	type barMountKey struct {
 		visible   bool
 		side      ui.Side
-		placement kit.PopoverPlacement
+		placement overlay.PopoverPlacement
 		pluginSig string
 	}
 	mountMemo := ui.NewMemo(func() barMountKey {
@@ -289,10 +291,10 @@ func (a *view) buildSelectionQuoteHostCore(
 				s.Top(func() s.Length { return s.Px(geomMemo.Get().top) }),
 				s.Height(func() s.Length { return s.Px(max(float32(1), geomMemo.Get().h)) }),
 			).IgnoreInput(true)
-			ui.AttachTo(target, ui.Placement{Side: mk.side, Align: s.Center, Offset: selectionQuoteGap, EdgeMargin: kit.PopoverEdgeMargin}, func(panel ui.Element) {
+			ui.AttachTo(target, ui.Placement{Side: mk.side, Align: s.Center, Offset: selectionQuoteGap, EdgeMargin: overlay.PopoverEdgeMargin}, func(panel ui.Element) {
 				motionWrap := theme.ApplyMotion(
 					ui.Box().Key(paneScopedKey(cp, "selection-quote-motion")).Style(s.Overflow(s.Visible)),
-					kit.PopoverMotion(mk.placement),
+					overlay.PopoverMotion(mk.placement),
 				)
 				motionWrap.Children(func() {
 					card := ui.Row().Key(paneScopedKey(cp, "selection-quote-bar")).Style(
@@ -416,7 +418,7 @@ func (a *view) buildArcReplyCoreControlsFor(
 	curP := pal.Peek()
 	if active, total := view.TurnVersionInfo(userSeq); total >= 2 {
 		verBtn := func(key string, icon *ui.SVG, labelFn func() string, disabled bool, delta int) {
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:      key,
 				Icon:     icon,
 				Label:    labelFn,
@@ -444,7 +446,7 @@ func (a *view) buildArcReplyCoreControlsFor(
 	hasTailStopRow := m.Stopped || m.Failed != "" ||
 		(view != nil && view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != session.StopReasonDone)
 	if isLastRound && !sessionRunning && !hasTailStopRow && a.host.RetryLastTurnFor != nil && sid != "" {
-		kit.IconButton(kit.IconButtonSpec{
+		action.IconButton(action.IconSpec{
 			Key:      paneScopedKey(cp, fmt.Sprintf("reply-retry-%d", m.Id)),
 			Icon:     icons.RotateCcw,
 			Label:    func() string { return readMsgs().RetryConfirmButton() },
@@ -462,7 +464,7 @@ func (a *view) buildArcReplyCoreControlsFor(
 			if active {
 				ic = onIcon
 			}
-			btn := kit.IconButton(kit.IconButtonSpec{
+			btn := action.IconButton(action.IconSpec{
 				Key:      paneScopedKey(cp, fmt.Sprintf("reply-%s-%d", suffix, m.Id)),
 				Icon:     ic,
 				Label:    labelFn,

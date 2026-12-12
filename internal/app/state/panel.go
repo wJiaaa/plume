@@ -35,6 +35,28 @@ type PluginPanelMeta struct {
 	Icon  *ui.SVG
 }
 
+// SessionPanelState 在内存中保留每个会话的常驻面板（终端/文件树/预览/Git），切会话或分屏切焦时不重建，
+// 右侧单面板在切焦时直接按当前聚焦会话恢复其展开态、宽度、堆叠比例与标签页列表。
+type SessionPanelState struct {
+	Open, Maximized                bool
+	Width, VerticalShare           float32
+	Tabs                           []*PanelTab
+	ActiveTabID                    int
+	VertDragActive                 bool
+	VertDragStartH, VertDragDeltaY float32
+}
+
+// PanelPopoutWindow 表示从主窗口面板区弹出的独立面板窗口（如终端、文件预览、Git）。
+type PanelPopoutWindow struct {
+	Id               int
+	OwnerSessionID   string
+	Tab              *PanelTab
+	Win              PopoutWindow
+	AlwaysOnTop      bool
+	Docking, Closing bool
+	PendingToasts    []ui.Toast
+}
+
 // panelHostState 封装右侧多标签面板、内嵌终端与独立多窗口（会话窗/面板窗）状态。
 type PanelHostState struct {
 	NewTerminal          TerminalFactory

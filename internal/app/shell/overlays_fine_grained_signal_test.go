@@ -21,10 +21,12 @@ import (
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
 type overlayRebuildProbes struct {
+	ctx                 *ui.Context
 	modelMenuBuilds     int
 	confirmFullAccess   int
 	confirmStorage      int
@@ -127,6 +129,7 @@ func newFineGrainedOverlayProbeTester(t *testing.T) (*app, *ui.Tester, *overlayR
 
 	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
 	tt := ui.NewTester(func() {
+		probes.ctx = ui.Current()
 		theme.With(pal, func() {
 			ovSig := a.OverlaySignals()
 			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
@@ -147,7 +150,7 @@ func newFineGrainedOverlayProbeTester(t *testing.T) (*app, *ui.Tester, *overlayR
 				ui.Show(func() bool { return ovSig.RevertConfirm.Get() != nil }, func() {
 					probes.confirmRevert++
 				})
-				ui.Show(ovSig.RetryConfirm.Get, func() {
+				ui.Show(func() bool { return ovSig.RetryConfirm.Get() != nil }, func() {
 					probes.confirmRetry++
 				})
 				ui.Show(func() bool {
@@ -167,6 +170,76 @@ func newFineGrainedOverlayProbeTester(t *testing.T) (*app, *ui.Tester, *overlayR
 	tt.Frame()
 	assertReactiveCleanForOverlays(t, tt, "初始化首帧")
 	return a, tt, probes
+}
+
+func TestBatchedDomainNotificationsShowRetryDialog(t *testing.T) {
+	for _, scenario := range []struct {
+		name  string
+		extra []kit.UIDomain
+	}{
+		{"单域通知", nil},
+		{"同帧浮层两次和设置一次", []kit.UIDomain{kit.DomainOverlays, kit.DomainSettings}},
+		{"同帧浮层四次和面板一次", []kit.UIDomain{kit.DomainOverlays, kit.DomainOverlays, kit.DomainOverlays, kit.DomainPanel}},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			app, tester, probes := newFineGrainedOverlayProbeTester(t)
+			tester.SetLocale("zh-Hans")
+			t.Cleanup(func() { tester.SetLocale("") })
+			title := locales.In("zh-Hans").RetryConfirmTitle()
+			if probes.confirmRetry != 0 || tester.HasText(title) {
+				t.Fatal("首帧不应挂载重试确认框")
+			}
+
+			probes.ctx.Post(func() {
+				app.chat.cards.RetryTurnFromTodo(app.ActivePane().ID, app.ActiveSessionID())
+				for _, domain := range scenario.extra {
+					app.Signals.Notify(domain)
+				}
+			})
+			tester.Frame()
+			if probes.confirmRetry != 1 || !tester.HasText(title) {
+				t.Fatalf("重试确认框应显示一次，实际挂载 %d 次，信号为 %v", probes.confirmRetry, app.OverlaySignals().RetryConfirm.Peek())
+			}
+			app.Signals.Notify(kit.DomainSidebar)
+			tester.Frame()
+			if probes.confirmRetry != 1 || !tester.HasText(title) {
+				t.Fatal("刷新侧栏不应重建或关闭确认框")
+			}
+			tester.Key(0, ui.KeyEscape)
+			tester.Advance(time.Second)
+			if app.Overlays.Confirms.Retry != nil || app.OverlaySignals().RetryConfirm.Peek() != nil || tester.HasText(title) {
+				t.Fatal("Escape 后重试确认框应关闭")
+			}
+			assertReactiveCleanForOverlays(t, tester, "重试确认框关闭")
+		})
+	}
+}
+
+func TestBatchedDomainNotificationsOpenModelSettings(t *testing.T) {
+	app, tester, probes := newFineGrainedOverlayProbeTester(t)
+	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
+	settings := app.SettingsSignals()
+	if settings.Open.Peek() {
+		t.Fatal("首帧设置应关闭")
+	}
+	probes.ctx.Post(func() {
+		app.Settings.SettingsSection = state.SecModels
+		app.Signals.Notify(kit.DomainSettings)
+		app.Settings.SettingsOpen = true
+		app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+	})
+	tester.Frame()
+	tester.Advance(time.Second)
+	if !settings.Open.Peek() || settings.Section.Peek() != state.SecModels || !tester.Focused("模型设置") {
+		t.Fatalf("设置应打开并聚焦模型页，实际 open=%v section=%q", settings.Open.Peek(), settings.Section.Peek())
+	}
+	tester.Key(0, ui.KeyEscape)
+	tester.Advance(time.Second)
+	if app.Settings.SettingsOpen || settings.Open.Peek() {
+		t.Fatal("Escape 后设置应关闭")
+	}
+	assertReactiveCleanForOverlays(t, tester, "模型设置关闭")
 }
 
 func TestOverlaysFineGrainedModelMenuAndCmdKZeroCrossRebuild(t *testing.T) {

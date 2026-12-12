@@ -57,13 +57,13 @@ func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 		{ID: "pull-requests", Title: "拉取请求"},
 	}
 	for _, availW := range []float32{220, 216, 200, 180} {
-		baseVis, baseOv := partitionTopNavItems(items, stateprefs.SidebarTopNavHome, availW, state.SidebarTopNavMaxVisible, false)
+		baseVis, baseOv := partitionTopNavItems(items, availW, state.SidebarTopNavMaxVisible, ui.Font{Size: 13, Weight: 500})
 		baseIDs := make([]string, len(baseVis))
 		for i, it := range baseVis {
 			baseIDs[i] = it.ID
 		}
 		for _, candidate := range baseVis {
-			vis, ov := partitionTopNavItems(items, candidate.ID, availW, state.SidebarTopNavMaxVisible, false)
+			vis, ov := partitionTopNavItems(items, availW, state.SidebarTopNavMaxVisible, ui.Font{Size: 13, Weight: 500})
 			gotIDs := make([]string, len(vis))
 			for i, it := range vis {
 				gotIDs[i] = it.ID

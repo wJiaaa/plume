@@ -2,7 +2,6 @@
 package sessionops
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -11,7 +10,6 @@ import (
 	"time"
 
 	chattools "plume/internal/app/chat/tools"
-	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
@@ -327,28 +325,4 @@ func FindTurnToolCall(view *state.SessionView, cur *state.ChatMessage, callID st
 		}
 	}
 	return cur, nil
-}
-
-// ReloadSessions 异步重读侧栏会话列表，并在更新后刷新托盘与弹出窗口。
-func ReloadSessions(a *state.App) {
-	if a == nil || a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil {
-		return
-	}
-	rt, store := a.RT, a.RT.Data.Store
-	rt.Spawn(func() {
-		list, err := store.List(context.Background())
-		rt.Dispatch(func() {
-			if err != nil {
-				a.ErrorText = err.Error()
-				a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
-				return
-			}
-			a.Sessions = list
-			a.Signals.Notify(kit.DomainSidebar)
-			if a.Host.RefreshTray != nil {
-				a.Host.RefreshTray()
-			}
-			deskwin.NotifyPopoutWindows(a)
-		})
-	})
 }

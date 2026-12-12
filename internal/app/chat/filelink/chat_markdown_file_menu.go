@@ -15,6 +15,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -348,7 +349,7 @@ func (a *view) renderFileCandidatesPopover(st *state.FileCandidatesMenuState) {
 								rel = a.host.PreviewRelPath(target)
 							}
 							ext := strings.ToLower(filepath.Ext(target))
-							kit.MenuItemShell(kit.MenuItemShellSpec{
+							overlay.MenuItemShell(overlay.MenuItemShellSpec{
 								Key:     "fcand-item-" + target,
 								Label:   func() string { return rel },
 								Height:  30,

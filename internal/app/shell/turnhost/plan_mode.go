@@ -12,7 +12,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
@@ -205,7 +204,7 @@ func BuildPlanSessionLauncher(
 			a.Views[created.ID] = view
 			a.Sessions = append([]session.Summary{created}, a.Sessions...)
 			if !ok {
-				model, ok = chatmodelmenu.ModelForSession(a, h.orEmpty().ModelMenu, created.ID)
+				model, ok = a.ModelForSession(created.ID)
 			}
 			if !ok {
 				model, ok = a.ActiveModel()

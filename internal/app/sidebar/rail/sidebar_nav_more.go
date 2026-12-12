@@ -12,31 +12,35 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 func (a *view) buildTopNavMorePopover() {
 	c := ui.Current()
-	kit.PopoverHost(func() bool {
+	overlay.PopoverHost(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		return a.SessionList.Shortcuts.TopMoreOpen
-	}, kit.PopoverHostOptions{}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		// 溢出项标题来自按语言构建的目录，语言作键随切换重建菜单，body 不再直接读语言。
-		ui.DynamicOn(c.Locale, func(loc string) {
+		ui.DynamicOn(func() ui.Font {
+			return ui.Font{Family: c.Theme().Font, Size: 13, Weight: int(theme.WeightMedium), Lang: c.Locale()}
+		}, func(font ui.Font) {
 			st := &a.SessionList.Shortcuts
-			m := locales.In(loc)
+			m := locales.In(font.Lang)
 			topNav, _ := a.resolveDualNavPinned(a.buildShortcutCatalog(m))
 			availW := max(float32(0), a.resolvedSidebarInnerWidth()-20)
-			_, overflow := partitionTopNavItems(topNav, a.activeTopNavID(), availW, state.SidebarTopNavMaxVisible, st.TopNavEditMode || st.TopNavPickerOpen)
+			_, overflow := partitionTopNavItems(topNav, availW, state.SidebarTopNavMaxVisible, font)
 			if len(overflow) == 0 {
 				st.TopMoreOpen = false
 				return
 			}
 			a.buildNavOverflowMenu(navOverflowSpec{
-				Key: "sidebar-topnav-more-menu", Label: "更多顶部导航", CustomizeTitle: "自定义侧栏导航",
-				Slot: state.SidebarNavSlotTopBar, Anchor: st.TopMoreHandle, Placement: kit.PopoverBottom, Items: overflow,
+				Key: "sidebar-topnav-more-menu", Label: m.SidebarNavMoreTop(), CustomizeTitle: m.SidebarNavCustomize(),
+				Slot: state.SidebarNavSlotTopBar, Anchor: st.TopMoreHandle, Placement: overlay.PlacementBottom, Items: overflow,
 				OnClose: func() {
 					st.TopMoreOpen, st.TopMoreClosedAt = false, ui.Current().Now()
 					a.Signals.Notify(kit.DomainOverlays)
@@ -48,11 +52,11 @@ func (a *view) buildTopNavMorePopover() {
 
 func (a *view) buildShortcutListMorePopover() {
 	c := ui.Current()
-	kit.PopoverHost(func() bool {
+	overlay.PopoverHost(func() bool {
 		_ = a.Signals.Watch(kit.DomainOverlays)
 		_ = a.Signals.Watch(kit.DomainSidebar)
 		return a.SessionList.Shortcuts.ListMoreOpen
-	}, kit.PopoverHostOptions{}, func() {
+	}, overlay.PopoverHostOptions{}, func() {
 		ui.DynamicOn(c.Locale, func(loc string) {
 			st := &a.SessionList.Shortcuts
 			m := locales.In(loc)
@@ -63,8 +67,8 @@ func (a *view) buildShortcutListMorePopover() {
 				return
 			}
 			a.buildNavOverflowMenu(navOverflowSpec{
-				Key: "sidebar-list-more-menu", Label: "更多快捷功能", CustomizeTitle: "自定义侧栏导航",
-				Slot: state.SidebarNavSlotShortcutList, Anchor: st.ListMoreHandle, Placement: kit.PopoverRight, Items: overflow,
+				Key: "sidebar-list-more-menu", Label: m.SidebarNavMoreList(), CustomizeTitle: m.SidebarNavCustomize(),
+				Slot: state.SidebarNavSlotShortcutList, Anchor: st.ListMoreHandle, Placement: overlay.PlacementRight, Items: overflow,
 				OnClose: func() {
 					st.ListMoreOpen, st.ListMoreClosedAt = false, ui.Current().Now()
 					a.Signals.Notify(kit.DomainOverlays)
@@ -77,7 +81,7 @@ func (a *view) buildShortcutListMorePopover() {
 type navOverflowSpec struct {
 	Key, Label, CustomizeTitle, Slot string
 	Anchor                           ui.Element
-	Placement                        kit.PopoverPlacement
+	Placement                        overlay.PopoverPlacement
 	Items                            []sidebarShortcutItem
 	OnClose                          func()
 }
@@ -85,20 +89,20 @@ type navOverflowSpec struct {
 func (a *view) buildNavOverflowMenu(cfg navOverflowSpec) {
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	spec := kit.PopoverSpec{
+	spec := overlay.PopoverSpec{
 		Key:       cfg.Key,
 		Anchor:    cfg.Anchor,
 		Placement: cfg.Placement,
-		Align:     kit.PopoverAlignStart,
-		Width:     kit.PopoverWidthCompact,
-		MaxHeight: kit.PopoverMaxHeight,
-		Surface:   kit.PopoverSurfaceMenu,
+		Align:     overlay.AlignStart,
+		Width:     overlay.PopoverWidthCompact,
+		MaxHeight: overlay.PopoverMaxHeight,
+		Surface:   overlay.SurfaceMenu,
 		Role:      ui.RoleMenu,
 		Label:     func() string { return cfg.Label },
 		OnClose:   cfg.OnClose,
 	}
 	if !cfg.Anchor.Valid() {
-		spec.Anchor, spec.FromPoint, spec.Placement = ui.Element{}, true, kit.PopoverRight
+		spec.Anchor, spec.FromPoint, spec.Placement = ui.Element{}, true, overlay.PlacementRight
 		spec.Point = ui.Point{X: kit.SidebarDefaultWidth + 8, Y: kit.MainToolbarHeight + 44}
 	}
 
@@ -112,22 +116,11 @@ func (a *view) buildNavOverflowMenu(cfg navOverflowSpec) {
 				if active {
 					weight = theme.WeightMedium
 				}
-				row := ui.ButtonBase().Key(rowKey).Group().Style(
-					s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space8), s.Cursor(s.CursorPointer),
-					s.Radius(kit.PopoverRowRadius()),
-					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-						baseBg := s.Transparent
-						if active {
-							baseBg = cur.CardHover
-						}
-						return s.Of(
-							s.Background(baseBg), s.TextColor(cur.Ink),
-							s.Hover(s.Background(cur.CardHover)), s.Pressed(s.Background(cur.Elevated)),
-							theme.HoverAttr(cur.Animating),
-						)
-					}),
-				).Label(it.Title)
-				theme.ApplyPressMotion(row)
+				row := primitive.ClickableBox(primitive.ClickableBoxSpec{
+					Key: rowKey, Label: func() string { return it.Title }, Tone: primitive.ToneGhost, Radius: primitive.RadiusMenuItem,
+					FillWidth: true, Height: theme.HeightForm, Padding: s.Padding(0, theme.Space8),
+					PressScale: theme.PressScaleDown, Active: func() bool { return active },
+				})
 
 				row.Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
@@ -168,8 +161,8 @@ func (a *view) buildNavOverflowMenu(cfg navOverflowSpec) {
 				})
 			}
 
-			kit.PopoverMenuSeparator()
-			kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+			overlay.MenuSeparator()
+			overlay.MenuItem(overlay.MenuItemSpec{
 				Key: cfg.Key + "-customize", Icon: icons.Sliders, Title: cfg.CustomizeTitle,
 				OnClick: func() {
 					cfg.OnClose()
@@ -178,7 +171,7 @@ func (a *view) buildNavOverflowMenu(cfg navOverflowSpec) {
 			})
 		})
 	}
-	kit.Popover(spec)
+	overlay.Popover(spec)
 }
 
 func (a *view) resolvedSidebarInnerWidth() float32 {
@@ -299,10 +292,13 @@ func (a *view) buildShortcutListMoreRow(r ui.Reader[theme.Palette], keyPrefix st
 	}, ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut, NonMotion: true}, func() bool { return a.ReduceMotion() || r.Get().Reduced })
 
 	shell.Children(func() {
-		btn := ui.ButtonBase().Key(rowKey+"-btn").Style(
-			s.Width(s.Fill), s.Height(30), s.Padding(0, 8, 0, 10),
-			s.Radius(func() float32 { return r.Get().RBtn }), s.Cursor(s.CursorPointer),
-		).Label("更多快捷功能").IgnoreInput(func() bool { return !interactiveFn() })
+		btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key: rowKey + "-btn", Label: locales.SidebarNavMoreList, Tone: primitive.ToneBare,
+			ExtraStyle: []s.Attr{
+				s.Width(s.Fill), s.Height(30), s.Padding(0, 8, 0, 10),
+				s.Radius(func() float32 { return r.Get().RBtn }), s.Cursor(s.CursorPointer),
+			},
+		}).IgnoreInput(func() bool { return !interactiveFn() })
 		btn.OnPress(func(down bool) { pressedSig.Set(down) })
 		// 更多快捷菜单锚点禁用按压缩放，防右侧弹层随回弹抖动。
 
@@ -323,9 +319,9 @@ func (a *view) buildShortcutListMoreRow(r ui.Reader[theme.Palette], keyPrefix st
 				})
 				ui.Text(func() string {
 					if activeTitle, _, _, _ := activeState(); activeTitle != "" {
-						return "更多 · " + truncateNavLabel(activeTitle, 6)
+						return locales.SidebarNavMoreActive(truncateNavLabel(activeTitle, 6))
 					}
-					return "更多"
+					return locales.SidebarNavMore()
 				}).Style(
 					s.FontSize(13.5), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 					theme.StyleOf(r, func(cur theme.Palette) s.Attr {

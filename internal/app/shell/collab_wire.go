@@ -16,7 +16,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/shell/turnhost"
 	sidebarproj "plume/internal/app/sidebar/projects"
@@ -89,7 +88,7 @@ func (a *app) wireCollabHub() {
 	}
 	if a.RT.Data.Store != nil {
 		rt := a.RT
-		a.RT.Data.Store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
+		rt.OnClose(rt.Data.Store.OnTruncated(func(sessionID string, removedToolCallIDs []string) {
 			if sessionID == "" {
 				return
 			}
@@ -103,7 +102,7 @@ func (a *app) wireCollabHub() {
 					}
 				}
 			}
-		})
+		}))
 	}
 }
 
@@ -127,7 +126,7 @@ func (a *app) wakeCollabSessionOnUI(sessionID string) {
 	if v != nil && (v.Disposed || v.Loading || v.Truncating || v.Compacting) {
 		return
 	}
-	if _, ok := chatmodelmenu.ModelForSession(&a.App, a.turns.ChatModelMenu, sid); !ok {
+	if _, ok := a.ModelForSession(sid); !ok {
 		return
 	}
 	if v == nil {

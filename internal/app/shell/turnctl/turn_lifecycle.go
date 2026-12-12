@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	deskwin "plume/internal/app/desktop/windows"
 	shellbuiltin "plume/internal/app/shell/builtin"
 	"plume/internal/app/shell/turnhost"
@@ -60,7 +59,7 @@ func (t *Controller) StartAutoTitleAsync(
 				view.TitleCancel = nil
 			}
 			if err == nil && ok && !view.Disposed && a.Views[sid] == view {
-				sidebarsess.ReplaceSessionSummary(a, updated)
+				sidebarsess.ApplyAutoTitle(a, updated)
 				a.Signals.Notify(kit.DomainSidebar, kit.DomainChat)
 			}
 		})
@@ -246,7 +245,7 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		t.UnsteerSessionQueue(view, false)
 		req := view.PendingResend
 		view.PendingResend = nil
-		chatmodelmenu.ExecuteModelResend(a, t.ChatModelMenu, view, req)
+		t.ExecuteModelResend(view, req)
 		return
 	}
 
@@ -254,22 +253,15 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		next := view.PendingSendNow
 		view.PendingSendNow = nil
 		t.UnsteerSessionQueue(view, false)
-		if model, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, view.Id); ok {
+		if model, ok := a.ModelForSession(view.Id); ok {
 			t.startTurnCore(view, next.Text, next.Attachments, false, model, next.Delivery, next.FileRefs...)
-			return
+			if view.Cancel != nil {
+				return
+			}
 		}
 		t.PrependToQueue(view, *next)
-	}
-
-	if !reply.Stopped && err == nil && len(view.Queue) > 0 {
-		if model, ok := chatmodelmenu.ModelForSession(a, t.ChatModelMenu, view.Id); ok {
-			next := view.Queue[0]
-			view.Queue = view.Queue[1:]
-			if a.RT != nil && a.RT.Agent != nil && view.Id != "" {
-				a.RT.Agent.DeliveryBus().RemoveSteered(view.Id, next.ID)
-			}
-			t.RemoveQueueItemDB(view.Id, next.ID)
-			t.startTurnCore(view, next.Text, next.Attachments, false, model, next.Delivery, next.FileRefs...)
+	} else if !reply.Stopped && err == nil && len(view.Queue) > 0 {
+		if _, started := t.PumpIdleQueueHead(view); started {
 			return
 		}
 	}

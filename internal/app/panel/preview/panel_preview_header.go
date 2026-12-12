@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -237,7 +238,7 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 			snap := hdrMemo.Get()
 			return snap.mode == state.PreviewCode || (snap.mode == state.PreviewMarkdown && snap.showSource)
 		}, func() {
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:        fmt.Sprintf("prev-wrap-%d", tab.Id),
 				Icon:       icons.WrapText,
 				Label:      locales.PreviewWrapLabel,
@@ -268,7 +269,7 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 				_ = a.Signals.Watch(kit.DomainEditors)
 				return a.previewExternalOpenTooltip(locales.In(c.Locale()), hdrMemo.Get().mode)
 			}
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:        fmt.Sprintf("prev-open-%d", tab.Id),
 				Icon:       icons.ExternalLink,
 				Label:      openTipFn,
@@ -280,7 +281,7 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 				OnClick:    func() { a.openPreviewExternally(st) },
 			})
 			revealFn := func() string { return kit.PreferredEditorRevealLabel(locales.In(c.Locale())) }
-			kit.IconButton(kit.IconButtonSpec{
+			action.IconButton(action.IconSpec{
 				Key:        fmt.Sprintf("prev-reveal-%d", tab.Id),
 				Icon:       icons.FolderOpen,
 				Label:      revealFn,
@@ -293,7 +294,7 @@ func (a *view) buildPreviewHeader(tab *state.PanelTab, st *state.PreviewPanelSta
 			})
 		})
 
-		kit.IconButton(kit.IconButtonSpec{
+		action.IconButton(action.IconSpec{
 			Key:        fmt.Sprintf("prev-reload-%d", tab.Id),
 			Icon:       icons.RefreshCw,
 			Label:      locales.PreviewReloadLabel,
@@ -353,14 +354,14 @@ func (a *view) buildPreviewFileTreePopover(tab *state.PanelTab, st *state.Previe
 		treeSt.StopSearch()
 		a.Signals.Notify(kit.DomainOverlays)
 	}
-	kit.Popover(kit.PopoverSpec{
+	overlay.Popover(overlay.PopoverSpec{
 		Key:          fmt.Sprintf("prev-tree-pop-%d", tab.Id),
 		Anchor:       st.TreeAnchorHandle,
-		Placement:    kit.PopoverBottom,
-		Align:        kit.PopoverAlignStart,
+		Placement:    overlay.PlacementBottom,
+		Align:        overlay.AlignStart,
 		Width:        320,
 		Height:       340,
-		Surface:      kit.PopoverSurfacePanel,
+		Surface:      overlay.SurfacePanel,
 		NoScroll:     true,
 		Role:         ui.RoleGroup,
 		Label:        locales.MenuProjectFiles,

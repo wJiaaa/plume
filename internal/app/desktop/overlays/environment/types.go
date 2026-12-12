@@ -129,13 +129,6 @@ func untrackedSay(fn func() string) string {
 	return ui.Untrack(fn)
 }
 
-func jobsAttentionText(m locales.Messages, monitors int) string {
-	if monitors <= 0 {
-		return ""
-	}
-	return m.EnvRegJobsAttention(monitors)
-}
-
 func wakeupsAttentionText(m locales.Messages, checkIns, prompts, loops int) string {
 	var parts []string
 	if checkIns > 0 {

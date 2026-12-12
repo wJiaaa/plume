@@ -13,6 +13,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
@@ -338,7 +339,7 @@ func (a *view) buildMediaControlBar(key string, ms mediaControlSpec) {
 		})
 
 		loopLabelFn := locales.PreviewMediaLoop
-		kit.IconButton(kit.IconButtonSpec{
+		action.IconButton(action.IconSpec{
 			Key:      key + "-loop",
 			Icon:     icons.Repeat,
 			Label:    loopLabelFn,

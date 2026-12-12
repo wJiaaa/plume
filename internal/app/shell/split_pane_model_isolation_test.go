@@ -210,12 +210,12 @@ func TestSplitPaneModelForSessionWithoutExplicitModelDoesNotLeakActiveModelIdx(t
 	sB := session.Summary{ID: "sess-b", Model: ""}
 	h.app.Sessions = []session.Summary{sA, sB}
 	h.app.CurrentID = sA.ID
-	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(&h.app.App, &h.app.chat.modelmenu)
+	h.app.SyncSessionModelAndEffortOnSwitch()
 	if h.app.ModelIdx != 1 {
 		t.Fatalf("激活 sA 后 ModelIdx 应为 1，实际=%d", h.app.ModelIdx)
 	}
 
-	got, ok := chatmodelmenu.ModelForSession(&h.app.App, &h.app.chat.modelmenu, sB.ID)
+	got, ok := h.app.ModelForSession(sB.ID)
 	if !ok {
 		t.Fatal("ModelForSession(sB) 应返回有效模型")
 	}
@@ -256,7 +256,7 @@ func TestSplitPaneConfirmModelSwitchResendDoesNotCorruptOtherActivePaneModelIdx(
 
 	// s1 挂起切到 modelB 的确认弹窗后，用户将激活焦点切到 s2（使用 modelA，ModelIdx=0）。
 	h.app.CurrentID = s2.ID
-	chatmodelmenu.SyncSessionModelAndEffortOnSwitch(&h.app.App, &h.app.chat.modelmenu)
+	h.app.SyncSessionModelAndEffortOnSwitch()
 	if h.app.ModelIdx != 0 {
 		t.Fatalf("s2 激活时 ModelIdx 应为 0，实际=%d", h.app.ModelIdx)
 	}
@@ -273,5 +273,34 @@ func TestSplitPaneConfirmModelSwitchResendDoesNotCorruptOtherActivePaneModelIdx(
 	}
 	if h.app.ModelIdx != 0 {
 		t.Fatalf("非激活会话 s1 确认切模型不应污染当前激活会话 s2 的 ModelIdx：got=%d want=0", h.app.ModelIdx)
+	}
+}
+
+func TestModelWriteDoesNotReplaceConcurrentSessionFields(t *testing.T) {
+	h := newSplitE2EHarness(t)
+	a := h.app
+	sum, err := h.store.CreateWithOptions(context.Background(), session.CreateOptions{Model: a.Models[0].Id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.CurrentID = sum.ID
+	a.Sessions = []session.Summary{sum}
+	callbacks := make(chan func(), 32)
+	a.RT.BindDispatch(func(fn func()) { callbacks <- fn })
+	chatmodelmenu.ChooseModel(&a.App, &a.chat.modelmenu, 1)
+	a.RT.FlushDB()
+	a.Sessions[0].Title = "新标题"
+	a.Sessions[0].Pinned = true
+	a.Sessions[0].Unread = true
+	for len(callbacks) > 0 {
+		(<-callbacks)()
+	}
+	if got := a.Sessions[0]; got.Model != a.Models[1].Id || got.Title != "新标题" || !got.Pinned || !got.Unread {
+		t.Fatalf("模型回包覆盖了其他字段 model=%q title=%q pinned=%v unread=%v", got.Model, got.Title, got.Pinned, got.Unread)
+	}
+	a.RT.Data.DBWriter.Close()
+	chatmodelmenu.ChooseModel(&a.App, &a.chat.modelmenu, 0)
+	if a.Sessions[0].Model != a.Models[1].Id || a.ModelIdx != 1 {
+		t.Fatal("写队列拒绝后仍显示未保存的模型")
 	}
 }

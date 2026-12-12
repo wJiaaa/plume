@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -23,16 +24,16 @@ type modelMenuOpenMode struct {
 func (a *view) buildModelMenu() {
 	ovSig := a.OverlaySignals()
 	a.WatchOverlaysDomainBridge()
-	kit.PopoverHost(ovSig.ModelMenuOpen.Get, kit.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(ovSig.ModelMenuOpen.Get, overlay.PopoverHostOptions{}, func() {
 		a.buildModelMenuOpen()
 	})
 }
 
 func (a *view) effectiveStarredFor(targetSID string) []string {
 	starred := a.Prefs.StarredModels
-	if a.host.ProjectModelOverrideFor != nil {
+	if a.ProjectModelOverrideFor != nil {
 		if cwd := a.SessionCWD(targetSID); cwd != "" {
-			if eff := a.host.ProjectModelOverrideFor(cwd); eff.HasFavoriteModels {
+			if eff := a.ProjectModelOverrideFor(cwd); eff.HasFavoriteModels {
 				return eff.FavoriteModels
 			}
 		}
@@ -78,7 +79,7 @@ func (a *view) buildModelMenuOpen() {
 	activeSig := ovSig.ModelMenuActive
 	keyedSig := ovSig.ModelMenuKeyed
 	collapseRev := ui.NewSignal(0)
-	pointerGate := kit.NewPointerHoverGate()
+	pointerGate := overlay.NewPointerHoverGate()
 
 	type scopeBundle struct {
 		scope   modelMenuScope
@@ -135,7 +136,7 @@ func (a *view) buildModelMenuCard(
 	activeSig *ui.Signal[int],
 	keyedSig *ui.Signal[bool],
 	collapseRev *ui.Signal[int],
-	pointerGate *kit.PointerHoverGate,
+	pointerGate *overlay.PointerHoverGate,
 	readBundle func() (modelMenuScope, *state.ModelMenuCache, []string),
 ) {
 	effectivePickMemo := ui.NewMemo(func() state.ModelRailPick {
@@ -263,12 +264,12 @@ func (a *view) buildModelMenuCard(
 
 	initMsgs := ui.Untrack(readMsgs)
 	anchorBtn := state.AnchorButtonHandle(a.App, func(cp *state.ChatPane) ui.Element { return cp.ModelBtnHandle }, a.Overlays.ModelMenu.BtnHandle)
-	spec := kit.PopoverSpec{
+	spec := overlay.PopoverSpec{
 		Key:          "model-pop-card",
 		Anchor:       anchorBtn,
 		Column:       state.AnchorPaneHandle(a.App),
-		Placement:    kit.PopoverTop,
-		Align:        kit.PopoverAlignStart,
+		Placement:    overlay.PlacementTop,
+		Align:        overlay.AlignStart,
 		Width:        menuW,
 		Role:         ui.RoleMenu,
 		Label:        func() string { return initMsgs.ModelMenuTitle() },
@@ -277,7 +278,7 @@ func (a *view) buildModelMenuCard(
 		OnClose:      a.closeModelMenu,
 	}
 	if ui.Untrack(readRed) {
-		spec.MotionPreset = kit.PopoverMotionInstant
+		spec.MotionPreset = overlay.MotionInstant
 	}
 	if mode.searchable {
 		spec.Height = modelMenuMaxHeight
@@ -346,18 +347,16 @@ func (a *view) buildModelMenuCard(
 			_ = a.OverlaySignals().ModelMenuCatalogRev.Get()
 			return len(a.Models) == 0
 		}, func() {
-			kit.PopoverMenuItem(kit.PopoverMenuItemSpec{
+			overlay.MenuItem(overlay.MenuItemSpec{
 				Key: "model-menu-add-provider", Icon: icons.Plus, Title: ui.Untrack(readMsgs).ModelSettingsAddProvider(),
 				OnClick: func() {
 					a.closeModelMenu()
-					a.OpenSettings(state.SecModels)
-					a.Settings.SettingsModels.OpenAddModal()
-					a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+					a.host.OpenProviderSettings()
 				},
 			})
 		}, func() {
 			ui.Show(func() bool { return len(snapMemo.Get().sections) == 0 }, func() {
-				kit.PopoverMenuEmpty(func() string { return readMsgs().ModelMenuEmpty() })
+				overlay.MenuEmpty(func() string { return readMsgs().ModelMenuEmpty() })
 			}, func() {
 				ui.Box().Key("model-vspacer-top").Style(
 					s.Width(s.Fill),
@@ -377,5 +376,5 @@ func (a *view) buildModelMenuCard(
 			})
 		})
 	}
-	kit.Popover(spec)
+	overlay.Popover(spec)
 }

@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -146,7 +147,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 		return isMenuOpen()
 	}
 	actionsLabelFn := locales.SidebarSessionActions
-	kit.IconButton(kit.IconButtonSpec{
+	action.IconButton(action.IconSpec{
 		Key:   btnKey,
 		Icon:  icons.MoreHorizontal,
 		Label: actionsLabelFn,

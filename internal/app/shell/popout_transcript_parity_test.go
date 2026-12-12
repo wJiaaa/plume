@@ -265,8 +265,7 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 
 	// 2. 独立窗内触发重试确认框与图片灯箱，均只渲染于独立窗。
 	h.app.SessionList.Rename = nil
-	h.app.SetConfirmTarget(sw.Pane.ID, sB.ID)
-	h.app.Overlays.Confirms.Retry = true
+	h.app.RequestRetryConfirmation(sw.Pane.ID, sB.ID)
 	h.app.OpenImageLightboxFor(sw.Pane.ID, []state.LightboxImage{{Path: imgPath, Title: "sample.png"}}, 0)
 	h.notifyAll()
 	swTester.Frame()
@@ -282,14 +281,15 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 	}
 
 	// 3. 挂载文件候选菜单与撤回确认后直接关闭独立窗，全部瞬态必须彻底清零。
+	h.app.SetConfirmTarget(sw.Pane.ID, sB.ID)
 	h.app.Overlays.Confirms.Revert = &state.RevertConfirmState{SessionID: sB.ID}
 	h.app.Overlays.Popovers.FileCandidates = &state.FileCandidatesMenuState{PaneID: sw.Pane.ID, Candidates: []string{"README.md"}}
 	deskwin.CloseSessionWindow(&h.app.App, sB.ID)
-	if h.app.Overlays.Confirms.Retry || h.app.Overlays.Confirms.Revert != nil || h.app.Overlays.Lightbox.Active != nil ||
+	if h.app.Overlays.Confirms.Retry != nil || h.app.Overlays.Confirms.Revert != nil || h.app.Overlays.Lightbox.Active != nil ||
 		h.app.Overlays.Popovers.FileCandidates != nil || h.app.SessionList.Menu != nil ||
 		h.app.Overlays.Popovers.AnchorPaneID != "" || h.app.Overlays.Confirms.TargetPaneID != "" {
 		t.Fatalf("关闭独立窗后必须清空所有归属浮层与确认框态：retry=%v revert=%v lb=%v fc=%v menu=%v anchor=%q target=%q",
-			h.app.Overlays.Confirms.Retry, h.app.Overlays.Confirms.Revert != nil, h.app.Overlays.Lightbox.Active != nil,
+			h.app.Overlays.Confirms.Retry != nil, h.app.Overlays.Confirms.Revert != nil, h.app.Overlays.Lightbox.Active != nil,
 			h.app.Overlays.Popovers.FileCandidates != nil, h.app.SessionList.Menu != nil, h.app.Overlays.Popovers.AnchorPaneID, h.app.Overlays.Confirms.TargetPaneID)
 	}
 }

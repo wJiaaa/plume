@@ -1,14 +1,14 @@
 # Plume 原生 UI/UX 设计系统、五层原子封装与全子系统架构规范
 
-本文档是 Plume 原生桌面端（基于 Go 与 MyGo `v1.0.0-beta.8` GPU 渲染引擎）**UI/UX 视觉令牌、动效物理参数、五层单向原子拓扑、组件组合范式与七大核心渲染子系统**的权威工程规格说明书。
+本文档是 Plume 原生桌面端（基于 Go 与 MyGo `v1.0.0-beta.11` GPU 渲染引擎）**UI/UX 视觉令牌、动效物理参数、五层单向原子拓扑、组件组合范式与七大核心渲染子系统**的权威工程规格说明书。
 
 相关单一事实源与执行清单：
-- **本规范配套逐项 TodoList（含总计/完成率仪表盘与更新规程）**：[需求 #015：UI/UX 设计系统落地与 CI 门禁建设 TodoList](../requirements/2026-12-10/015-20261210-1820-ui-ux-design-system-and-ci-governance-todolist.md)（当前进度 **`73 / 73 · 100.0%（已全量落地闭环）`**） · [需求总清单](../requirements/todolist.md)
+- [前后端架构演进 TODO 与分阶段回归记录](ui-architecture-todo.md)
 - 全仓分层与目录硬红线：[ADR-0005](../adr/0005-atomic-modular-architecture.md)
 - 工程协作、CI 门禁与 MyGo 1.0 运行时契约：[AGENTS.md](../../AGENTS.md)
 - L2 `internal/ui/` 包级目录速查：[internal/ui/README.md](../../internal/ui/README.md)
 - 插件 v2 双层 UI 与沙箱边界：[插件市场与 v2 生态](./plugins-and-market.md)
-- 存量架构聚合度与耦合审计收口：[需求 #014](../requirements/2026-12-10/014-20261210-1715-architecture-cohesion-coupling-deep-audit.md)
+- [前后端架构评审与演进方案](ui-architecture-evolution.md)
 
 ---
 
@@ -17,7 +17,7 @@
 Plume 摒弃了传统桌面/Web 前端「业务状态与视图模板强耦合、主题/语言切换重建整棵组件树」的做法，建立在 **五层单向原子拓扑（`L0 MyGo Runtime → L2-0 Tokens → L2-1 Atoms → L2-2 Molecules → L2-3 Engines → L3 App Kit & Host`）** 与 **保留元素树加细粒度信号（Retained + Signals）** 模型之上。
 
 整套 UI/UX 封装围绕三个不可妥协的工程目标展开：
-1. **高聚合、零业务耦合**：`internal/ui/` 下全部 **33 个原子包（244 个手写生产 `.go` 文件、147 个测试文件）** 保持 **零 `*state.App`、零 `internal/core/*`、零 `internal/plugin/host`、零 `pkg/pluginsdk` 依赖**；除 `tokens/codetheme` 读取代码主题词条外，L2 全系零 `infra/locales` 导入，所有可本地化文案均由 `Labels` / `Spec` 结构体或响应式 `func() string` 闭包注入。
+1. **高聚合、零业务耦合**：`internal/ui/` 下全部 **33 个原子包（243 个手写生产 `.go` 文件、149 个测试文件）** 保持 **零 `*state.App`、零 `internal/core/*`、零 `internal/plugin/host`、零 `pkg/pluginsdk` 依赖**；除 `tokens/codetheme` 读取代码主题词条外，L2 全系零 `infra/locales` 导入，所有可本地化文案均由 `Labels` / `Spec` 结构体或响应式 `func() string` 闭包注入。
 2. **零节点树销毁重建**：明暗主题平滑过渡、自定义皮肤切换、中英语言热切换与系统「减弱动态效果（Reduce Motion）」变更全程**不销毁重建任何组件节点**，仅驱动细粒度样式信号求值或画布局部 `el.Repaint()`。
 3. **纯 GPU 120FPS 硬件合成与终态 `0fps` 节电**：严禁触发 CPU 蒙版光栅化（`Element.Mask` / `ClipPath`）与 Metal `waitLast()` 管线停顿；连续动画按物理状态申请帧率，一旦落定立即停止续帧降至 `0fps`。
 
@@ -35,7 +35,7 @@ flowchart TB
     subgraph L3["L3 业务 UI 装配与套件胶水层（internal/app/* · 唯一接触 *state.App 与 infra/locales）"]
         L3Kit["state/kit (+enginecaps/modelpicker/pane)<br/>EditorView(Untrack) · DiffView(唯一Dynamic)<br/>GuardNestedEditorScroll · 多窗格编辑器克隆"]
         L3Anim["state/anim (12文件)<br/>面板折叠编排 · 呼吸点/思考球/转圈器<br/>列表与横向滚动物理包装"]
-        L3Host["desktop/overlays · chat/markdown · settings/dialog · environment/registry<br/>单向注入 Spec/Labels/Hooks · 三级 Escape 路由<br/>多窗口 Toast 归属 · 凭据脱敏 · 5区注册制环境卡片"]
+        L3Host["desktop/overlays · chat/markdown · settings/dialog · desktop/overlays/environment<br/>单向注入 Spec/Labels/Hooks · 三级 Escape 路由<br/>多窗口 Toast 归属 · 凭据脱敏 · 5区注册制环境卡片"]
     end
 
     subgraph L2E["L2-3 自洽渲染引擎层（internal/ui/engines · 12 包 / 107 生产文件 · 跨帧有状态子系统）"]
@@ -63,14 +63,14 @@ flowchart TB
         AGpu["edgefade (1文件) & mascot (10文件)<br/>Kage ColorEffect 四边预乘Alpha渐隐 + TopClear<br/>Pebble/Ghost/Cube/Pixel 四家族 × 7态 0fps停钟"]
     end
 
-    subgraph L2T["L2-0 设计令牌层（internal/ui/tokens · 4 包 / 24 生产文件 · 零组件依赖的视觉与时间常数）"]
-        TTheme["theme (12文件)<br/>11档字阶 · 10档间距 · 7档高度 · 7档圆角<br/>Palette · DarkMix Oklab · BindDialogMotion/ModalGate"]
+    subgraph L2T["L2-0 设计令牌层（internal/ui/tokens · 4 包 / 23 生产文件 · 零组件依赖的视觉与时间常数）"]
+        TTheme["theme (11文件)<br/>11档字阶 · 10档间距 · 7档高度 · 7档圆角<br/>Palette · DarkMix Oklab · DialogMotionTrack · GPU effects"]
         TMotion["motion (7文件)<br/>14档时长 · 11条Satin缓动曲线 · StripColorLag<br/>OverlayMenu/Dialog · EdgeTrack · FlightPose"]
         TIcons["icons (3文件)<br/>218 单色线形 SVG (24×24/1.85px)<br/>26 双主题 BrandBadge · FileLook"]
         TCode["codetheme (2文件)<br/>19 款浅/深语法高亮色板<br/>WCAG AA 行内对比度"]
     end
 
-    subgraph L0["L0 MyGo v1.0.0-beta.8 原生 GPU 渲染与响应式运行时底座"]
+    subgraph L0["L0 MyGo v1.0.0-beta.11 原生 GPU 渲染与响应式运行时底座"]
         MyGo["Retained 保留元素树 · Signals/Memo/Watch · 双遍布局引擎(Pass-1/Pass-2 Placer) · Metal Painter & Kage Shader · 原生无障碍与 IME"]
     end
 
@@ -84,15 +84,15 @@ flowchart TB
 
 ### 1.2 全量 33 个 `internal/ui/` 原子包与文件矩阵（对标最新源码）
 
-全仓共 **223 个生产 Go 包**（根包 `plume` 1 个 + `internal/*` 216 个 + `pkg/*` 6 个），其中 `internal/ui/` 严格遵守「目录扇出 `≤ 7`、单包手写生产文件 `≤ 12`、单文件 `≤ 650` 行」硬红线：
+三平台导入矩阵覆盖 **227 个双模块生产 Go 包**。 `internal/ui/` 严格遵守「目录扇出 `≤ 7`、单包手写生产文件 `≤ 12`、单文件 `≤ 650` 行」硬红线：
 
 | 层级 | 包路径（相对 `internal/ui/`） | 生产 / 测试文件 | 允许的本仓依赖（`check-imports.sh`） | 核心职责与代表导出 |
 | :--- | :--- | :---: | :--- | :--- |
-| **L2-0** | `tokens/theme` | `12 / 8` | `tokens/motion` | 字阶/间距/高度/圆角令牌、`Palette`、`DarkMix` Oklab 混色、`ParseHex`/`ParseHexOr`、窗口 `Bind`/`ThemedBox`、`BindDialogMotion`、`BindDialogModalGate` |
+| **L2-0** | `tokens/theme` | `11 / 7` | `tokens/motion` | 字阶/间距/高度/圆角令牌、`Palette`、`DarkMix` Oklab 混色、`ParseHex`/`ParseHexOr`、窗口 `Bind`/`ThemedBox`、`DialogMotionTrack`、`DialogScaleFadeEffect` |
 | **L2-0** | `tokens/motion` | `7 / 3` | 零本仓依赖 | 14 档时长、11 条 Satin 曲线、`StripColorLag`、`OverlayMenu`/`OverlayDialog`、`InteractiveTransition`、`EdgeTrack`、`FlightPose` |
 | **L2-0** | `tokens/icons` | `3 / 3` | 零本仓依赖 | `218` 枚 `24×24` `1.85px` 单色 `currentColor` SVG、`26` 枚双主题 `BrandBadge`、`ResolveColoredToolBadge`、`FileLookFor` |
 | **L2-0** | `tokens/codetheme` | `2 / 1` | `tokens/theme`, `infra/locales` | 浅/深代码高亮主题、`SyntaxColors`、`SingleModeTheme`、`ResolveInlineColors`、`ContrastRatioHex` |
-| **L2-1** | `atoms/primitive` | `5 / 2` | `tokens/{motion,theme}` | `ClickableBox`（13 `BoxTone` × 8 `RadiusToken` + `HostElement`）、`Surface`、`BackdropBlur`、`ApplyFocusRing`、`Text`（含安全流光扫光） |
+| **L2-1** | `atoms/primitive` | `5 / 3` | `tokens/{motion,theme}` | `ClickableBox`（13 `BoxTone` × 8 `RadiusToken` + `HostElement`）、`Surface`、`BackdropBlur`、`ApplyFocusRing`、`Text`（含安全流光扫光） |
 | **L2-1** | `atoms/action` | `9 / 4` | `atoms/primitive`, `tokens/{icons,theme}` | `Button`（9 色调 × 5 尺寸）、`IconButton`、`Chip`、`CopyButton`/`CopyPillButton`、`DropdownChevron`、`AnimatedIcon`/`AnimatedIconGroup` |
 | **L2-1** | `atoms/display` | `12 / 9` | `atoms/{mascot,primitive}`, `tokens/{motion,theme}` | `Card`、`Badge`、`AgentAvatar`/`AvatarPile`、`MascotPicker`、`DiffStat`、`DividerRow`、`InlineChips`、`SegmentedBar`、`Collapse` |
 | **L2-1** | `atoms/feedback` | `4 / 4` | `atoms/primitive`, `tokens/theme` | `EmptyState`、`NoticeBar`（轻量恢复/状态提示条）、`StatusDot`、`Banner`、`ToastCard` |
@@ -101,7 +101,7 @@ flowchart TB
 | **L2-1** | `atoms/mascot` | `10 / 2` | `tokens/theme` | Pebble / Ghost / Cube / Pixel 四大家族 × 7 连续表情态、`420ms` 融合、视线追踪弹簧、`56px` 紧凑构图、终态 `0fps` 停钟 |
 | **L2-1** | `atoms/edgefade` | `1 / 1` | 零本仓依赖（直调 `mygo/ui/shader`） | Kage `ColorEffect` 四边预乘 Alpha 渐隐 + `TopClear` 吸顶挖空、`Attach`、`AttachVerticalScroll` |
 | **L2-2** | `molecules/form` | `12 / 6` | `atoms/{action,primitive}`, `molecules/overlay`, `tokens/{icons,motion,theme}` | `Field`、`TextField`、`SearchBox`、`PopoverSearchBar`、`NumberField`+`CommitNumberDraft`、`Select`、`Switch`、`Segmented`、`Slider`、`ColorField`、`DateRangePicker` |
-| **L2-2** | `molecules/overlay` | `11 / 11` | `atoms/{action,layout,primitive}`, `tokens/{icons,motion,theme}` | `Popover`、`PopoverHost`、`PointerHoverGate`、`Dropdown`、`MenuItem`/`MenuItemShell`、`ContextMenu`、`CommandMenu`、`ModalDialog`、`ConfirmDialog` |
+| **L2-2** | `molecules/overlay` | `11 / 13` | `atoms/{action,layout,primitive}`, `tokens/{icons,motion,theme}` | `Popover`、`PopoverHost`、`PointerHoverGate`、`Dropdown`、`MenuItem`/`MenuItemShell`、`ContextMenu`、`CommandMenu`、`BindDialogHost`、`ModalDialog`、`ConfirmDialog` |
 | **L2-2** | `molecules/overlay/lightbox` | `3 / 1` | `atoms/primitive`, `tokens/{motion,theme}` | `Trigger`、`CaptureOrigin`、`FlightController`、`View`（单层连续进度共享元素图片灯箱） |
 | **L2-2** | `molecules/table` | `5 / 4` | `atoms/{layout,primitive}`, `tokens/{icons,motion,theme}` | `Table`（0 竖线 + `tnum` + `ui.For` 零重建）、`HorizontalScrollThumb`、`SectionBlock`、`SettingRow`、`EnvironmentRow`/`EnvironmentSplitRow` |
 | **L2-2** | `molecules/docgrid` | `3 / 1` | `atoms/{feedback,layout,primitive}`, `molecules/table`, `tokens/{icons,theme}` | `Build`、`State`、`ComputeColumnWidths`、`VisibleRange`（Excel/ODS/SQLite 多表双向虚拟化只读网格） |
@@ -285,13 +285,15 @@ Plume 遵循 **Satin 去 AI 味视觉纪律**：界面以中性灰阶明度微�
 | `ToneSecondary` | `CardHover` / 无 / `Ink` | `Elevated` / `Elevated` | `Elevated` | `Card` / `InkFaint` | 弹窗次操作钮 |
 | `ToneOutline` | 透明 / `Line` / `Ink` | `CardHover` / `Elevated` | `CardHover` + `LineFloat` | 透明 / `LineSoft` / `InkFaint` | 常规边框次按钮 |
 | `TonePrimary` | `Ink` / 无 / `Shell` | `Ink 88%` / `Ink 78%` | 同常态 | `CardHover` / `InkFaint` | 主操作按钮（单区域至多 1 个） |
-| `ToneAccent` | `Accent` / 无 / `OnAccent` | `Accent 90%` / `80%` | 同常态 | `CardHover` / `InkFaint` | 特定强调动作、插件主按钮 |
-| `ToneDanger` | `Danger` / 无 / `OnAccent` | `Danger 90%` / `80%` | 同常态 | `CardHover` / `InkFaint` | 不可逆危险确认主按钮 |
+| `ToneAccent` | `Accent` / 无 / `ReadableInk` 优先采用 `OnAccent` | 向提高对比度的一端混合 10% / 20% | 同常态 | `CardHover` / `InkFaint` | 特定强调动作、插件主按钮 |
+| `ToneDanger` | `Danger` / 无 / `ReadableInk` 按危险底色选黑或白 | 向提高对比度的一端混合 10% / 20% | 同常态 | `CardHover` / `InkFaint` | 不可逆危险确认主按钮 |
 | `ToneDangerGhost` | 透明 / 无 / `Danger` | `Danger 10%→16%` / `16%→24%` | `HoverBg` | 透明 / `InkFaint` | 危险右键/下拉菜单项 |
 | `ToneDangerOutline` | 透明 / `Danger 42%` / `Danger` | `Danger 8%→14%` / `14%→22%` | `HoverBg` | 透明 / `LineSoft` / `InkFaint` | 危险描边按钮（如重置/清空） |
 | `ToneSubtle` | 透明 / 无 / `InkMuted` | `CardHover` / `Elevated` + `Ink` | `Elevated` + `Ink` | 透明 / `InkFaint` | 侧栏导航项、工具条轻切换钮 |
 | `ToneActiveAccent` | 透明 / 无 / `Ink` | `CardHover` / `Elevated` | `AccentDim` + `Accent` | 透明 / `InkFaint` | 选中态高亮强调项 |
 | `ToneBare` | 透明 / 无 / `Ink` | 无（纯透明零填充） | 无（纯透明） | 透明 / `InkFaint` | 缩略图灯箱触发器、通栏命令项、外层托管悬停底的行内点击热区 |
+
+`ToneAccent` 和 `ToneDanger` 的启用态小字以 **4.5∶1** 为最低对比度。`filledBoxColors` 将带透明度的底色先合成到 `Shell`，在常态、悬停、按下时保持同一前景。强调按钮只采用不透明且达到阈值的皮肤前景，其余情况由 `theme.ReadableInk` 选择对比度更高的黑色或白色。
 
 **关键工程不变量**：
 1. **无障碍选中态避坑**：选中态统一映射到 `btn.Checked(spec.Selected)`，**严禁调用 MyGo `Element.Selected(...)`**（否则框架会强刷系统默认蓝色底色覆盖 Satin 灰阶五态）。
@@ -369,7 +371,7 @@ Plume 将所有脱离常规文档流的弹出界面严格划分为 **5 大类别
 | :--- | :--- | :--- | :--- | :--- |
 | **1. 锚定浮层族**（上下拉/右键/指令面板） | `molecules/overlay`：`Popover`、`PopoverHost` → `Dropdown`、`ContextMenu`、`CommandMenu` | `ui.AttachTo` 锚定触发器或坐标点；`panel -> motionWrap -> card` 三层单链零 `ClipMask` | `MotionStandard` `150ms SatinOpen` (`0.97→1.0`) / `110ms EaseIn` (`1.0→0.985`)；高频补全 `MotionCrisp` `110ms/75ms`；严格 `dx=0, dy=0` | 非模态；`card.OnPressOutside` + `card.OverlayShortcut(Escape)`；`PointerHoverGate` 防首帧假悬停 |
 | **2. 标准轻量模态窗** | `molecules/overlay`：`ModalDialog`、`ConfirmDialog` | 全屏暗幕居中；外层 `host` 无裁剪缩放 + 内层 `card` `RDialog(18)+Clip` | `OverlayDialog` `220ms` (`Scale 0.96→1.0`) / `150ms` (`1.0→0.975`) + `OverlayBackdrop` (`200ms/160ms`) | 挂载期 `.Modal()`；**仅用 `backdrop.OnPress` 点外关闭**（禁叠 `card.OnPressOutside` 防点击上层 Toast 误关） |
-| **3. 常驻重型模态工作台**（设置 / `Cmd+K` / 皮肤工坊） | `tokens/theme`：`BindDialogMotion`、`BindDialogModalGate` + `kit.DialogOverlayMotion` | 常驻保留子树（切 Tab 零延迟）；遮罩恒定整数模糊半径 `radius=4` | 遮罩仅插值整层 `Opacity`（防 Metal `int32(radius)` 截断跳档）；面板微缩淡变（稳态 `Effect(nil)`） | `BindDialogModalGate` 在退场 `leaving=true`（`t=0ms`）瞬间释放 `layerModal` 让底层立即可点，并区分键鼠归还焦点 |
+| **3. 常驻重型模态工作台**（设置 / `Cmd+K` / 皮肤工坊） | `molecules/overlay`：`BindDialogHost` → `DialogHost.Build` / `BindCard` | 业务宿主持有轨迹，打开和退场期保留子树；设置页独立透明预热，磨砂遮罩恒定模糊半径 `radius=4` | 遮罩仅插值整层 `Opacity`（防 Metal `int32(radius)` 截断跳档）；面板微缩淡变（稳态 `Effect(nil)`） | 宿主在退场 `leaving=true`（`t=0ms`）瞬间释放 `layerModal` 让底层立即可点，并区分键鼠归还焦点 |
 | **4. 全屏共享元素灯箱** | `molecules/overlay/lightbox`：`Trigger`、`FlightController`、`View` | `ComputeSeenPart` 实时解算源缩略图在滚动视口中的可见裁切框 | 单层连续 `t∈[0,1]` 飞行：展开 `340ms SatinOpen` / 收起 `260ms SatinBack` / 缩放归位 `220ms SatinInOut` | 支持飞行中途反向打断、`1×` 单击原位回飞关闭、抵达帧同帧恢复源缩略图零白闪 |
 | **5. 非阻塞通知与底部审批坞** | `atoms/feedback.ToastCard` + `desktop/overlays`（`overlays_toast.go` / 审批浮卡） | 顶部居中 `ui.ToastViewportBase`（按多窗口 `WindowID` 归属投递）与输入框上方停靠坞 | `ToastSpec` (`380ms EaseOvershoot` 入 / `200ms EaseIn` 出) + 同 ID 计数合并；审批/追问卡受控延迟卸载播完退场 | 非阻塞底层输入；`infra/redact` 自动脱敏凭据；**Toast 内严禁挂 `.Tooltip()`** 防消失后残留幽灵气泡 |
 
@@ -482,9 +484,10 @@ Plume 将所有脱离常规文档流的弹出界面严格划分为 **5 大类别
 - **单实例原地无缝变形与整卡弹簧收展计划卡（`agentplan.Card`）**：打通计划草案（`Draft`）与执行进度（`Running / Paused / Failed`）为同一常驻保留卡片实例。`morphAnim` 以 `220ms EasePlumeOut` 驱动 `Draft(0) ↔ Exec(1)` 原地 `0.0px` 变形；顶栏左侧热区与右侧独立旋转箭头（`180° ↔ 0°`）控制整卡主体临界阻尼弹簧折叠，与可选 `primitive.ClickableBox` 渲染的「详情」按钮独立热区互不抢点；展开态保持清爽单行步骤列表不叠二级抽屉；顶栏右侧模型名与 `tnum` 计数垂直滚词交叉淡变；Draft 态支持步骤拖拽排序、`Alt+↑↓`、原地编辑与 `+ Add step`；长列表执行 `idx >= 3` 时温和自动滚入活跃/失败步并保留上方 2 行上下文；全步完成后经临界阻尼弹簧平滑收拢为 `0.0px` 自动退场。
 - **多智能体状态灵动岛（`agentplan/status.StatusIsland`）**：置于对话正文下方、操作栏上方，收起态展示运行中置顶 `Mascot` 簇、`3×2` 六点呼吸脉冲点阵与 `tnum` 计时；展开时锚定胶囊正上方弹出极简 `Popover` 列表，主对话文档流高度与上下文位移严格 `0.0px`。
 
-### 11.4 L3 注册制会话环境卡片引擎（`app/state/environment/registry` & `desktop/overlays`）
+### 11.4 L3 注册制会话环境卡片引擎（`desktop/overlays/environment`）
 - **插件化分节注册契约（`SectionProvider`）**：会话右上角环境卡片采用注册制 `Registry` 编排（内置 `QuickPanels`、传统 5 节、`Scripts`、`Subagents`、`SideQuestions`、`Jobs`、`Wakeups`、`Skills`、`Compactions`），按 `PlaceHead → PlaceVCS → PlaceBackground → PlaceOutput → PlaceFoot` 五区与 `Order()` 稳定排序生成 `SectionSnapshot`。
-- **收起态零主体挂载提醒与子浮层托管**：卡片收起时 `BuildToggle` / `CollectAttention` 仅遍历未隐藏分节提取轻量 `Attention` 短语点亮顶栏圆点，无需挂载完整子树；展开态复用 `molecules/table` 的 `EnvironmentRow` / `EnvironmentSplitRow`，脚本与插件扩展子菜单由 `BuildOverlays` 经 `ui.Show` + `RuntimeState.Version()` 按需挂载 `overlay.Popover` 并统一接入 `HasOpenSubMenuFunc` 防误关门控。
+- 注册表与提供器由 `desktop/overlays` 的 `Host` 持有。`state/environment` 保存共享卡片状态和脚本运行摘要，后台 `ExtensionHub` 只保留任务、调度等运行时服务。Jobs 提供器消费独立 `JobsContext`，按目标会话绑定详情、停止和端点打开动作。
+- **收起态零主体挂载提醒与子浮层托管**：卡片收起时 `BuildToggle` / `CollectAttention` 仅遍历未隐藏分节提取轻量 `Attention` 短语点亮顶栏圆点，无需挂载完整子树；展开态复用 `molecules/table` 的 `EnvironmentRow` / `EnvironmentSplitRow`，脚本与插件扩展子菜单由 `BuildOverlays` 经 `ui.Show` + `RuntimeState.Version()` 按需挂载 `overlay.Popover` 并统一接入 `HasOpenSubMenu` 防误关门控。
 
 ---
 
@@ -523,7 +526,7 @@ flowchart LR
 | MyGo 1.0 信号、Draw 禁 `Get`、零重建语言、Toast 禁 Tooltip、三级 Escape | `scripts/ci/check-mygo-pitfalls.sh` → `lib/check_mygo_pitfalls.py` + `go tool mygo vet .` | 源码规则 + 官方 `uivet` 静态分析 | 0 违规已强制 |
 | 主线程 `state.App` 零互斥锁 / 并发态收敛 `state.Runtime` | `scripts/ci/check-app-concurrency.sh` → `lib/app_concurrency_ast.go.tmpl` | Go AST 分析 + `test_app_concurrency.py` 自测 | 已强制 |
 | i18n 词条完整性与占位符一致 | `go tool mygo i18n check` | MyGo 官方 i18n 校验器 | 已强制 |
-| UI 组合铁律（裸 `ButtonBase`/裸 `style.Hex`/裸 `Scroll`/`ClipMask`/Emoji/裸 `Dynamic`） | `scripts/ci/check-ui-composition.sh` → `lib/ui_composition_ast.go.tmpl`（见 §12.3） | Go AST 分析 + 双向棘轮 + `test_ui_composition.py`（39/39 自测） | 已上线强制（基线收紧至 169 条目 / 276 处；L2 U1 及全仓 U2–U7 全零豁免强制） |
+| UI 组合铁律（裸 `ButtonBase`/裸 `style.Hex`/裸 `Scroll`/`ClipMask`/Emoji/裸 `Dynamic`） | `scripts/ci/check-ui-composition.sh` → `lib/ui_composition_ast.go.tmpl`（见 §12.3） | Go AST 分析 + 双向棘轮 + `test_ui_composition.py`（39/39 自测） | 已上线强制（基线收紧至 159 条目 / 259 处；L2 U1 及全仓 U2–U7 全零豁免强制） |
 | `ALLOWED_MATRIX` 过期冗余边防回潮 | `scripts/ci/check-imports.sh` → `lib/check_imports.py`（见 §12.4） | 13 路三端并集反向差集校验（默认强制） | 已强制上线（三端并集 0 过期边） |
 
 ---
@@ -546,7 +549,7 @@ scripts/ci/
 
 | 编号 | 检测规则 | 扫描范围 | 精确白名单（唯一合法例外） | 当前基线状态 |
 | :---: | :--- | :--- | :--- | :--- |
-| **U1** | 严禁新增裸 `ui.ButtonBase(`（必须组合 `primitive.ClickableBox` 或 `action.Button`） | `internal/ui/**`、`internal/app/**` 生产 `.go` | `internal/ui/atoms/primitive/clickable_box.go`、`internal/ui/engines/markdown/image.go`（独立 `markdown.Theme` 零 `tokens/theme` 耦合） | L2 `internal/ui/**` 已 `0` 豁免清零；L3 `internal/app/` `169` 文件/`276` 处入 `ui-composition-baseline.txt` 双向棘轮冻结（只降不升） |
+| **U1** | 严禁新增裸 `ui.ButtonBase(`（必须组合 `primitive.ClickableBox` 或 `action.Button`） | `internal/ui/**`、`internal/app/**` 生产 `.go` | `internal/ui/atoms/primitive/clickable_box.go`、`internal/ui/engines/markdown/image.go`（独立 `markdown.Theme` 零 `tokens/theme` 耦合） | L2 `internal/ui/**` 已 `0` 豁免清零；L3 `internal/app/` `159` 文件/`259` 处入 `ui-composition-baseline.txt` 双向棘轮冻结（只降不升） |
 | **U2** | 严禁裸调 `style.Hex(...)` / `s.Hex(...)`（同时拦截字面量与动态变量；静态色值归 `tokens/theme`，动态解析走 `theme.ParseHex` / `ParseHexOr`） | `internal/ui/**`、`internal/app/**` 生产 `.go` | `internal/ui/tokens/{theme,codetheme,icons}/**`、`internal/ui/atoms/mascot/**`、`internal/ui/engines/markdown/syntax/theme.go`（零本仓依赖离线语法色板） | 存量 `9` 文件已随 `#015 E1` 全量清零，现全仓 `0` 命中零豁免硬拦截 |
 | **U3** | 严禁裸调 `ui.Scroll(`（必须使用 `atoms/layout.NativeScroll`） | `internal/ui/**`、`internal/app/**` 生产 `.go` | `internal/ui/atoms/layout/**` | 全仓 `0` 命中，零豁免硬拦截 |
 | **U4** | 严禁 CPU 蒙版 `.Mask(` / `ClipPath(`（零 `ClipMask` 铁律） | `internal/ui/**`、`internal/app/**` 生产 `.go` | 无（全仓零豁免） | 存量 `ClipPath` 已随 `#015 E2` 改纯矢量半平面裁剪清零，现全仓 `0` 命中零豁免硬拦截 |
@@ -609,8 +612,9 @@ scripts/ci/
 7. **滚动与动画节电**：滚动容器走 `layout.NativeScroll` 及对应物理辅助（嵌套编辑器挂 `kit.GuardNestedEditorScroll`）；对话卡片内禁嵌独立滚动条；连续动画响应 `ReduceMotion` 瞬切并在稳态 `0fps` 停钟。
 8. **独立无头测试**：新增 L2 组件必须附带零外部状态依赖的无头单测（显式携带 `GOWORK=off` 与 `-trimpath=false`），涉及像素/遮罩/暗黑过渡的改动须补逐像素或真渲染回归断言。
 
-### 12.8 存量代码分批收口路线与逐项 TodoList（联动需求 `#014` / `#015` · 已全部收官 `73 / 73`）
-> **逐文件验收记录**已归档至 [需求 #015：UI/UX 设计系统规范落地与 CI 机械门禁建设逐项 TodoList](../requirements/2026-12-10/015-20261210-1820-ui-ux-design-system-and-ci-governance-todolist.md)（`73 / 73 · 100.0%` 全项通过），并已同步标记至 [需求总清单](../requirements/todolist.md)。
+### 12.8 历史收口记录（需求 `#014` / `#015`，共 73 项）
+
+以下数据记录当时的验收结果。本轮组件迁移与回归见 [架构演进 TODO](ui-architecture-todo.md)。
 
 1. **已上线 `check-ui-composition.sh` 双向棘轮门禁（Phase B / `#014 M1`）**：落地 U1–U7 Go AST 门禁（其中 U2 全量拦截字面量与动态变量裸调 `style.Hex(...)`）、`ui-composition-baseline.txt` 与 39 项 `--self-test`（兼容 macOS 默认 Python 3.9+），并接入 `check-fast.sh` / `check.sh` / `Makefile` / GitHub Actions 四级流水线。
 2. **已上线三端并集导入矩阵反向紧致（Phase C / `#014 G3`）**：升级 `check-imports.sh` + `check_imports.py` 为 13 路三端并发并集默认强制校验，一次性清零 42 包 / 123 条历史冗余允许边，永久封死已解耦依赖。

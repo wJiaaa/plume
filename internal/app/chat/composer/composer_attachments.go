@@ -3,6 +3,7 @@ package composer
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo/i18n"
@@ -398,4 +399,36 @@ func fallbackComposerCardW(outerW, maxW float32, centered, narrowPad bool, compE
 	default:
 		return 0
 	}
+}
+
+func (a *view) isPathInWorkspaceFor(sid, target string) bool {
+	if target == "" {
+		return false
+	}
+	if cwd := a.SessionCWD(sid); cwd != "" && pathWithinDir(target, cwd) {
+		return true
+	}
+	if proj := a.ProjectForSession(sid); proj != nil {
+		for _, extra := range proj.ExtraFolders() {
+			if pathWithinDir(target, extra) {
+				return true
+			}
+		}
+	}
+	return false
+}
+func pathWithinDir(target, dir string) bool {
+	absDir, err1 := filepath.Abs(dir)
+	absTarget, err2 := filepath.Abs(target)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	if real, err := filepath.EvalSymlinks(absDir); err == nil && real != "" {
+		absDir = real
+	}
+	if real, err := filepath.EvalSymlinks(absTarget); err == nil && real != "" {
+		absTarget = real
+	}
+	rel, err := filepath.Rel(filepath.Clean(absDir), filepath.Clean(absTarget))
+	return err == nil && (rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))))
 }

@@ -68,13 +68,17 @@ func (a *view) finishAsyncComposerSend(
 	}
 	pc := a.composerBinding(a.ActivePane())
 	sameSession := a.CurrentID == targetID || (targetID == "" && targetView != nil && targetView.Id != "" && a.CurrentID == targetView.Id && a.Views[targetView.Id] == targetView)
-	if !sameSession || !composerDraftMatches(pc.draft, initialInput, atts, qs) {
+	if !sameSession || a.CurrentView() != targetView || !composerDraftMatches(pc.draft, initialInput, atts, qs) {
+		return
+	}
+	if targetView != nil && (targetView.Disposed || targetView.Loading || targetView.Truncating) {
+		return
+	}
+	if a.host.SendMessageToViewWithDelivery == nil || !a.CanSubmitToSession(a.CurrentID) {
 		return
 	}
 	a.clearComposerDraft(nil)
-	if a.host.SendMessageToViewWithDelivery != nil {
-		a.host.SendMessageToViewWithDelivery(a.CurrentView(), true, res.Text, atts, qs, res.Deliver, later)
-	}
+	a.host.SendMessageToViewWithDelivery(targetView, true, res.Text, atts, qs, res.Deliver, later)
 }
 
 func (a *view) captureComposerExpandSnapshotForSession(sessionID, raw string) (ComposerExpandSnapshot, bool) {
@@ -402,4 +406,26 @@ func containsWordToken(text, token string) bool {
 		}
 		idx = abs + len(token)
 	}
+}
+
+// ExecuteBuiltinClear 处理内置 /clear 命令（新建空白会话并继承当前项目）。
+func ExecuteBuiltinClear(a *state.App, h *Host, rest string, setText func(string)) bool {
+	return newView(a, h).executeBuiltinClear(rest, setText)
+}
+
+// ExecuteBuiltinManage 处理内置 /commands 命令（打开设置 › 命令管理页）。
+func ExecuteBuiltinManage(a *state.App, h *Host, rest string, setText func(string)) bool {
+	return newView(a, h).executeBuiltinManage(rest, setText)
+}
+
+// ExpandComposerForSessionAsync 为指定会话异步（或无 I/O 时同步）现读展开斜杠命令与引用。
+func ExpandComposerForSessionAsync(
+	a *state.App,
+	sessionID, raw string,
+	onDone func(text string, deliver commands.Delivery, errMsg string),
+) (syncText string, syncDeliver commands.Delivery, syncErr string, async bool) {
+	return newView(a, nil).expandComposerForSessionAsync(sessionID, raw, onDone)
+}
+func ExpandComposerText(a *state.App, h *Host, raw string) (expanded string, handled bool) {
+	return newView(a, h).expandComposerText(raw)
 }

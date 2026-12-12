@@ -249,6 +249,19 @@ func TestSessionDraftHasContentAndAppLookup(t *testing.T) {
 	}
 }
 
+func TestClearingDraftPreservesSessionPanel(t *testing.T) {
+	a := &App{}
+	panel := a.EnsureSessionPanel("s-panel")
+	if a.HasSessionDraft("s-panel") {
+		t.Fatal("仅有面板的会话不应显示草稿标记")
+	}
+	a.SaveSessionDraft("s-panel", SessionDraft{Text: "草稿"})
+	a.SaveSessionDraft("s-panel", SessionDraft{})
+	if a.HasSessionDraft("s-panel") || a.SavedDraftCount() != 0 || a.Panels.SessionPanels["s-panel"] != panel {
+		t.Fatal("清空草稿后应保留原会话面板")
+	}
+}
+
 func TestDraftMediaIncludesEveryEditingSurface(t *testing.T) {
 	app := &App{CurrentID: "main"}
 	window := &SessionPopoutWindow{SessionID: "popout"}

@@ -45,7 +45,6 @@ func TestSessionDeleteDialogShowsWorktreeWarningAndUnarchiveBroadcasts(t *testin
 		Sessions: []session.Summary{{ID: "s-wt", Title: "Feature", Archived: true, MessageCount: 3}},
 	}
 	host := &Host{
-		SessionDescendants:         func(string) []string { return nil },
 		OnSessionArchivedOrDeleted: func(string, bool, bool) {},
 		WorktreeDeleteWarning: func(sid string) ([]string, int, string, bool) {
 			if sid == "s-wt" {

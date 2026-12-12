@@ -80,6 +80,41 @@ func TestSummaryOrthogonalSemantics(t *testing.T) {
 	}
 }
 
+func TestSessionLineageTraversal(t *testing.T) {
+	sessions := []Summary{
+		{ID: "root", ForkedFrom: "fork"},
+		{ID: "child", Owner: "worker", ParentSessionID: "root"},
+		{ID: "spawn", SpawnedFromMeta: &SpawnedFromInfo{SessionID: "root"}},
+		{ID: "fork", ForkedFrom: "child"},
+		{ID: "fork", ForkedFrom: "child"},
+		{ID: "standalone", Owner: "worker"},
+	}
+	if got := DescendantIDs(sessions, "root"); !slices.Equal(got, []string{"child", "fork", "spawn"}) {
+		t.Fatalf("后代顺序、去重或环处理错误：%v", got)
+	}
+	if got := DescendantIDs(sessions, ""); len(got) != 0 {
+		t.Fatalf("空根不应命中任何会话：%v", got)
+	}
+	lookup := func(id string) (Summary, bool) {
+		for _, item := range sessions {
+			if item.ID == id {
+				return item, true
+			}
+		}
+		return Summary{}, false
+	}
+	if parent, found := sessions[1].TopLevelAncestor(lookup); !found || parent.ID != "root" {
+		t.Fatalf("应停在最近的顶层会话：%+v", parent)
+	}
+	sessions[0].Owner = "worker"
+	sessions[0].ParentSessionID = "child"
+	for _, item := range []Summary{sessions[1], sessions[5], {ID: "lost", ParentSessionID: "missing"}} {
+		if parent, found := item.TopLevelAncestor(lookup); found {
+			t.Fatalf("%s 不应解析出顶层祖先：%+v", item.ID, parent)
+		}
+	}
+}
+
 func TestSchemaV3ToV4MigrationBackupAndBackfill(t *testing.T) {
 	ctx := context.Background()
 	dir := t.TempDir()

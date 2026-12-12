@@ -1,29 +1,22 @@
-// helpers.go 提供跨垂直业务域共享的无状态路径、字号/字节格式化、文件图标、小型按钮、流式 JSON/HTML ASCII 扫描、UI 语言响应式读取与多窗挂载广播辅助。
+// helpers.go 提供跨垂直业务域共享的无状态路径、字号/字节格式化、文件图标、小型按钮、HTML ASCII 扫描与 UI 语言响应式读取辅助。
 package kit
 
 import (
-	"bytes"
 	"fmt"
-	"image"
-	_ "image/gif"
-	_ "image/jpeg"
-	_ "image/png"
 	"math"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
-	_ "golang.org/x/image/webp"
 
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -139,18 +132,18 @@ func FormatByteSize(n int64) string {
 
 // PanelActionButton 渲染右侧面板空态与底部提示条使用的标准卡片操作按钮（文案由响应式读取器提供）。
 func PanelActionButton(key string, label func() string, onClick func()) {
-	ActionButton(ActionButtonSpec{
+	action.Button(action.ButtonSpec{
 		Key:     key,
 		Label:   label,
-		Tone:    ActionToneCard,
-		Size:    ActionSizeMD,
+		Tone:    action.ToneCard,
+		Size:    action.SizeMD,
 		OnClick: onClick,
 	})
 }
 
 // PanelHeaderIconButton 渲染面板次级工具栏使用的 24px 图标按钮（标签与提示由响应式读取器提供）。
 func PanelHeaderIconButton(key string, label, tip func() string, icon *ui.SVG, onClick func()) {
-	IconButton(IconButtonSpec{
+	action.IconButton(action.IconSpec{
 		Key:        key,
 		Icon:       icon,
 		Label:      label,
@@ -168,22 +161,9 @@ func MiniActionButton(key string, icon *ui.SVG, tip func() string, onClick func(
 	MiniActionButtonDisabled(key, icon, tip, tip, false, false, onClick)
 }
 
-// MaxPreviewImagePixel 限制标准图片解码像素总数上限（64M，防高压缩比解压炸弹 OOM）。
-const MaxPreviewImagePixel = 64 * 1000 * 1000
-
-// IsImageDimensionsSafe 检查标准格式图片头部的像素尺寸是否处于安全阈值内。
-func IsImageDimensionsSafe(raw []byte) bool {
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(raw))
-	if err != nil {
-		// 仅拦截标准解码器可识别但尺寸超限的解压炸弹；WebP/BMP 等交由下游安全解码。
-		return true
-	}
-	return cfg.Width > 0 && cfg.Height > 0 && int64(cfg.Width)*int64(cfg.Height) <= MaxPreviewImagePixel
-}
-
 // MiniActionButtonDisabled 渲染支持禁用态与 90° 旋转的 26px 紧凑图标按钮。
 func MiniActionButtonDisabled(key string, icon *ui.SVG, label, tip func() string, disabled, rotate90 bool, onClick func()) {
-	IconButton(IconButtonSpec{
+	action.IconButton(action.IconSpec{
 		Key:      key,
 		Icon:     icon,
 		Label:    label,
@@ -206,7 +186,7 @@ func SidebarSmallIconButton(
 	onClick func(),
 	onRightClick func(ui.Element),
 ) ui.Element {
-	return IconButton(IconButtonSpec{
+	return action.IconButton(action.IconSpec{
 		Key:          key,
 		Icon:         icon,
 		Label:        label,
@@ -229,7 +209,7 @@ func SidebarSmallMenuButton(
 	onClick func(),
 	onRightClick func(ui.Element),
 ) ui.Element {
-	return IconButton(IconButtonSpec{
+	return action.IconButton(action.IconSpec{
 		Key:          key,
 		Icon:         icon,
 		Label:        label,
@@ -349,49 +329,14 @@ func LiveThinkingWordFor(m locales.Messages, elapsed time.Duration) string {
 
 // SmallPillButton 渲染审批条与工具条复用的紧凑卡片胶囊按钮（文案由响应式读取器提供）。
 func SmallPillButton(key string, label func() string, disabled bool, onClick func()) {
-	ActionButton(ActionButtonSpec{
+	action.Button(action.ButtonSpec{
 		Key:      key,
 		Label:    label,
-		Tone:     ActionToneCard,
-		Size:     ActionSizeXS,
+		Tone:     action.ToneCard,
+		Size:     action.SizeXS,
 		Disabled: func() bool { return disabled },
 		OnClick:  onClick,
 	})
-}
-
-// ExtractStreamedJSONString 在不完整流式 JSON 中轻量提取指定 key 的已闭合字符串值，正确解码 \uXXXX（含代理对）并安全裁掉尾部残缺转义。
-func ExtractStreamedJSONString(partial, key string) string {
-	return extractJSONStringField(partial, key, true)
-}
-
-// ExtractPartialJSONString 在不完整流式 JSON 中提取指定 key 的已写出字符串前缀（未闭合时同样解码 \uXXXX 并安全截断残缺转义）。
-func ExtractPartialJSONString(partial, key string) string {
-	return extractJSONStringField(partial, key, false)
-}
-
-func precededByOddBackslashes(s string, pos int) bool {
-	n := 0
-	for i := pos - 1; i >= 0 && s[i] == '\\'; i-- {
-		n++
-	}
-	return n%2 == 1
-}
-
-func trimTrailingIncompleteJSONEscape(s string) string {
-	if idx := strings.LastIndex(s, `\u`); idx >= 0 && len(s)-idx < 6 && !precededByOddBackslashes(s, idx) {
-		if _, err := strconv.ParseUint(s[idx+2:], 16, 16); err == nil || idx+2 == len(s) {
-			s = s[:idx]
-		}
-	}
-	if len(s) > 0 && s[len(s)-1] == '\\' && !precededByOddBackslashes(s, len(s)-1) {
-		s = s[:len(s)-1]
-	}
-	if len(s) >= 6 && s[len(s)-6] == '\\' && s[len(s)-5] == 'u' && !precededByOddBackslashes(s, len(s)-6) {
-		if v, err := strconv.ParseUint(s[len(s)-4:], 16, 16); err == nil && v >= 0xD800 && v <= 0xDBFF {
-			s = s[:len(s)-6]
-		}
-	}
-	return s
 }
 
 // FindTagEndFoldASCII 在 s 中按纯 ASCII 大小写无关扫描查找指定起始标签前缀 lowerTag（调用方须传入全小写 ASCII，如 "<head" 或 "<html"）
@@ -456,68 +401,4 @@ func ReadLocalesForUI(c *ui.Context, fallback locales.Messages) func() locales.M
 		}
 		return fallback
 	}
-}
-
-type uiMountEntry struct {
-	ctx    *ui.Context
-	rev    *ui.Signal[uint64]
-	closed atomic.Bool
-}
-
-// UIMountHub 管理多窗口 UI 视图的响应式修订号订阅与跨线程广播。
-// 零值即可直接使用，内部经 sync.Map 并发安全登记与清理，不引入 sync.Mutex；
-// Mount 在活跃 UI 视图内注册修订信号并绑定 ui.OnCleanup 自动注销，
-// Notify 可在任意协程安全调用，经各已挂载窗口的 ctx.Post 递增对应信号并返回首个有效窗口上下文。
-type UIMountHub struct {
-	mounts sync.Map
-}
-
-func safeCurrentUIContext() (ctx *ui.Context) {
-	defer func() { _ = recover() }()
-	return ui.Current()
-}
-
-// Mount 为当前窗口视图注册一个修订号信号，并在视图卸载时自动注销。
-// 若接收者为 nil 或当前不在活跃 UI 窗口上下文中，仅返回独立零值信号而不登记。
-func (h *UIMountHub) Mount() *ui.Signal[uint64] {
-	rev := ui.NewSignal[uint64](0)
-	c := safeCurrentUIContext()
-	if h == nil || c == nil {
-		return rev
-	}
-	entry := &uiMountEntry{ctx: c, rev: rev}
-	h.mounts.Store(entry, struct{}{})
-	ui.OnCleanup(func() {
-		entry.closed.Store(true)
-		h.mounts.Delete(entry)
-	})
-	return rev
-}
-
-// Notify 线程安全地向所有未卸载的已挂载窗口投递修订号更新，并返回首个有效窗口上下文；
-// 若接收者为 nil 或当前无活跃挂载，返回 nil。
-func (h *UIMountHub) Notify() *ui.Context {
-	if h == nil {
-		return nil
-	}
-	var mounts []*uiMountEntry
-	h.mounts.Range(func(k, _ any) bool {
-		if entry, ok := k.(*uiMountEntry); ok && entry.ctx != nil && !entry.closed.Load() {
-			mounts = append(mounts, entry)
-		}
-		return true
-	})
-	var firstCtx *ui.Context
-	for _, entry := range mounts {
-		m := entry
-		if firstCtx == nil {
-			firstCtx = m.ctx
-		}
-		m.ctx.Post(func() {
-			if !m.closed.Load() {
-				m.rev.Update(func(v uint64) uint64 { return v + 1 })
-			}
-		})
-	}
-	return firstCtx
 }

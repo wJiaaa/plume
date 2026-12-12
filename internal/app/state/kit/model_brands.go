@@ -1,4 +1,4 @@
-// model_brands.go 提供模型厂商识别规则、展示名及内嵌矢量图标渲染。
+// model_brands.go 提供模型厂商识别、图标、搜索与思考档位元数据。
 package kit
 
 import (
@@ -15,6 +15,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/core/llm"
 	"plume/internal/infra/assets"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
@@ -402,4 +403,152 @@ func DrawModelBrandMark[A, H ui.BoolValue](key, modelID, displayName string, siz
 		})
 	})
 	return host
+}
+
+// NormalizeModelSearch 统一处理模型名、标识和提供商搜索中的大小写及分隔符。
+func NormalizeModelSearch(str string) string {
+	str = strings.ToLower(strings.TrimSpace(str))
+	var b strings.Builder
+	b.Grow(len(str))
+	for _, r := range str {
+		if r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '_' || r == '-' {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// TrackModelName 按首次出现的供应商判定跨供应商重名，返回用于展示查找的键。
+func TrackModelName(owners map[string]string, clashes map[string]bool, name, provider string) string {
+	key := strings.ToLower(strings.TrimSpace(name))
+	if owner, ok := owners[key]; !ok {
+		owners[key] = provider
+	} else if owner != provider {
+		clashes[key] = true
+	}
+	return key
+}
+
+// ThinkingOption 描述单个推理强度档位及其标题/说明生成器。
+type ThinkingOption struct {
+	Value  llm.ThinkingEffort
+	Label  func(locales.Messages) string
+	Detail func(locales.Messages) string
+}
+
+func newThinkingOption(
+	value llm.ThinkingEffort,
+	label func(locales.Messages) string,
+	detail func(locales.Messages) string,
+) ThinkingOption {
+	return ThinkingOption{Value: value, Label: label, Detail: detail}
+}
+
+// ThinkingOptions 保持默认四档顺序，避免既有偏好与菜单位置失配。
+var ThinkingOptions = []ThinkingOption{
+	newThinkingOption(llm.ThinkingOff, locales.Messages.SettingsThinkingOff, locales.Messages.EffortOffDetail),
+	newThinkingOption(llm.ThinkingLow, locales.Messages.SettingsThinkingLow, locales.Messages.EffortLowDetail),
+	newThinkingOption(llm.ThinkingMedium, locales.Messages.SettingsThinkingMedium, locales.Messages.EffortMediumDetail),
+	newThinkingOption(llm.ThinkingHigh, locales.Messages.SettingsThinkingHigh, locales.Messages.EffortHighDetail),
+}
+
+var standardThinkingOptions = []ThinkingOption{
+	ThinkingOptions[0],
+	newThinkingOption(llm.ThinkingMinimal, locales.Messages.SettingsThinkingMinimal, locales.Messages.EffortMinimalDetail),
+	ThinkingOptions[1],
+	ThinkingOptions[2],
+	ThinkingOptions[3],
+	newThinkingOption(llm.ThinkingXHigh, locales.Messages.SettingsThinkingXHigh, locales.Messages.EffortXHighDetail),
+	newThinkingOption(llm.ThinkingMax, locales.Messages.SettingsThinkingMax, locales.Messages.EffortMaxDetail),
+	newThinkingOption(llm.ThinkingUltra, locales.Messages.SettingsThinkingUltra, locales.Messages.EffortUltraDetail),
+}
+
+// ThinkingEffortIndex 返回推理强度在默认四档中的下标。
+func ThinkingEffortIndex(e llm.ThinkingEffort) int {
+	norm := llm.NormalizeThinkingEffort(e)
+	for i, opt := range ThinkingOptions {
+		if opt.Value == norm {
+			return i
+		}
+	}
+	return 0
+}
+
+// ThinkingEffortOption 返回推理强度对应的标准选项元信息。
+func ThinkingEffortOption(e llm.ThinkingEffort) ThinkingOption {
+	norm := llm.NormalizeThinkingEffort(e)
+	for _, option := range standardThinkingOptions {
+		if option.Value == norm {
+			return option
+		}
+	}
+	return standardThinkingOptions[0]
+}
+
+// ThinkingOptionIndex 返回推理强度在模型候选档位列表中的最佳匹配下标。
+func ThinkingOptionIndex(e llm.ThinkingEffort, options []ThinkingOption) int {
+	if len(options) == 0 {
+		return 0
+	}
+	e = llm.NormalizeThinkingEffort(e)
+	for i, option := range options {
+		if option.Value == e {
+			return i
+		}
+	}
+	llmOpts := make([]llm.ThinkingOption, len(options))
+	for i, opt := range options {
+		llmOpts[i] = llm.ThinkingOption{ID: opt.Value}
+	}
+	resolved := llm.ResolveThinkingOption(e, llmOpts)
+	for i, option := range options {
+		if option.Value == resolved.ID {
+			return i
+		}
+	}
+	return 0
+}
+
+// ThinkingOptionsForModel 根据模型是否支持思考及其自定义档位列表返回可展示的档位切片。
+func ThinkingOptionsForModel(supportsThinking bool, configured []llm.ThinkingOption) []ThinkingOption {
+	if !supportsThinking {
+		return []ThinkingOption{ThinkingOptions[0]}
+	}
+	if len(configured) == 0 {
+		return standardThinkingOptions
+	}
+	options := make([]ThinkingOption, 0, len(configured))
+	for _, item := range configured {
+		if standard := thinkingOptionByValue(item.ID); standard != nil {
+			options = append(options, *standard)
+			continue
+		}
+		label := item.Label
+		detail := item.Detail
+		if label == "" {
+			label = string(item.ID)
+		}
+		if detail == "" {
+			detail = string(item.ID)
+		}
+		options = append(options, ThinkingOption{
+			Value:  item.ID,
+			Label:  func(locales.Messages) string { return label },
+			Detail: func(locales.Messages) string { return detail },
+		})
+	}
+	if len(options) == 0 {
+		return []ThinkingOption{ThinkingOptions[0]}
+	}
+	return options
+}
+
+func thinkingOptionByValue(value llm.ThinkingEffort) *ThinkingOption {
+	for i := range standardThinkingOptions {
+		if standardThinkingOptions[i].Value == value {
+			return &standardThinkingOptions[i]
+		}
+	}
+	return nil
 }

@@ -22,19 +22,6 @@ func optionTitle(opt Option) string {
 	return strings.TrimSpace(opt.ID)
 }
 
-func normalizeSearch(str string) string {
-	str = strings.ToLower(strings.TrimSpace(str))
-	var b strings.Builder
-	b.Grow(len(str))
-	for _, r := range str {
-		if r == ' ' || r == '\t' || r == '\n' || r == '\r' || r == '_' || r == '-' {
-			continue
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
-}
-
 type pickerGroup struct {
 	provider     string
 	normProvider string
@@ -81,17 +68,12 @@ func buildCatalog(options []Option, selectedID string) pickerCatalog {
 			byProvider[prov] = len(groups)
 			groups = append(groups, pickerGroup{
 				provider:     prov,
-				normProvider: normalizeSearch(prov),
+				normProvider: kit.NormalizeModelSearch(prov),
 				indices:      []int{i},
 			})
 		}
 
-		lower := strings.ToLower(optionTitle(opt))
-		if owner, ok := seenName[lower]; !ok {
-			seenName[lower] = prov
-		} else if owner != prov {
-			clashes[lower] = true
-		}
+		kit.TrackModelName(seenName, clashes, optionTitle(opt), prov)
 
 		if !seenHouse[brand] {
 			seenHouse[brand] = true
@@ -151,7 +133,7 @@ func effectivePick(raw string, railed bool, houses []kit.ModelBrand) string {
 }
 
 func filterGroups(options []Option, groups []pickerGroup, query string) []pickerGroup {
-	needle := normalizeSearch(query)
+	needle := kit.NormalizeModelSearch(query)
 	if needle == "" {
 		return groups
 	}
@@ -164,9 +146,9 @@ func filterGroups(options []Option, groups []pickerGroup, query string) []picker
 		var matched []int
 		for _, idx := range g.indices {
 			opt := options[idx]
-			if strings.Contains(normalizeSearch(optionTitle(opt)), needle) ||
-				strings.Contains(normalizeSearch(opt.ModelID), needle) ||
-				strings.Contains(normalizeSearch(opt.ID), needle) {
+			if strings.Contains(kit.NormalizeModelSearch(optionTitle(opt)), needle) ||
+				strings.Contains(kit.NormalizeModelSearch(opt.ModelID), needle) ||
+				strings.Contains(kit.NormalizeModelSearch(opt.ID), needle) {
 				matched = append(matched, idx)
 			}
 		}
