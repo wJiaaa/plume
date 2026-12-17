@@ -158,6 +158,16 @@ func TestL102_UnconditionalLFSDisableAndWorktreeFullSafeArgs(t *testing.T) {
 		t.Skip("shell script RCE probe is unix-only")
 	}
 	ctx := context.Background()
+	// 模拟 GitHub Runner 等宿主执行过 git lfs install：全局 gitconfig 预置标准 git-lfs 过滤器且 required=true。
+	// 因为夹具准备不能被宿主过滤器劫持，而生产路径在宿主全局 LFS 下同样必须无条件禁用，所以两者都在此环境下验证。
+	hostHome := t.TempDir()
+	hostLFSConfig := "[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n\tprocess = git-lfs filter-process\n\trequired = true\n"
+	if err := os.WriteFile(filepath.Join(hostHome, ".gitconfig"), []byte(hostLFSConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", hostHome)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(hostHome, ".config"))
+
 	repo := t.TempDir()
 	runTestGit(t, repo, "init", "-b", "main")
 	runTestGit(t, repo, "config", "user.name", "Test")

@@ -32,7 +32,9 @@ type asyncUIDriver struct {
 	done chan struct{}
 }
 
-func startAsyncUIDriver(t *testing.T) *asyncUIDriver {
+// startAsyncUIDriver 启动假 UI 主循环；beforeEach 非空时在主循环执行每个投递回调前同步调用，
+// 供用例在确定的调度点卡住 UI 线程，而不是让旁路协程轮询后去抢占。
+func startAsyncUIDriver(t *testing.T, beforeEach func()) *asyncUIDriver {
 	t.Helper()
 	d := &asyncUIDriver{
 		ch:   make(chan func(), 64),
@@ -44,6 +46,9 @@ func startAsyncUIDriver(t *testing.T) *asyncUIDriver {
 		for {
 			select {
 			case fn := <-d.ch:
+				if beforeEach != nil {
+					beforeEach()
+				}
 				if fn != nil {
 					fn()
 				}
@@ -120,7 +125,7 @@ func TestScheduledLaunchCancelRaceDoesNotDeleteStartedSession(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("cancel_concurrent_with_start_turn_keeps_started_session", func(t *testing.T) {
-		driver := startAsyncUIDriver(t)
+		driver := startAsyncUIDriver(t, nil)
 		a, rt, store, projDir := newScheduledTestApp(t, driver)
 
 		runCtx, cancel := context.WithCancel(ctx)
@@ -188,8 +193,36 @@ func TestScheduledLaunchCancelRaceDoesNotDeleteStartedSession(t *testing.T) {
 	})
 
 	t.Run("cancel_before_start_turn_rolls_back_empty_session", func(t *testing.T) {
-		driver := startAsyncUIDriver(t)
+		// 因为「发轮前取消」的窗口只存在于会话已入库、第二次 CallUI 尚未在 UI 线程执行之间，旁路协程轮询 store 再去堵 UI
+		// 会在 CI 抢占下错过窗口（UI 线程先跑完发轮），所以改由假 UI 主循环在执行每个回调前自检：会话一旦入库，
+		// 就在执行下一个回调前卡住 UI 线程。该回调必然先于或就是发轮回调，取消因此确定性地发生在发轮之前。
+		var gateStore atomic.Pointer[session.Store]
+		enteredUIGate := make(chan struct{})
+		releaseUIGate := make(chan struct{})
+		gateTripped := false // 仅由假 UI 主循环协程读写。
+		driver := startAsyncUIDriver(t, func() {
+			st := gateStore.Load()
+			if gateTripped || st == nil {
+				return
+			}
+			if list, err := st.List(ctx); err != nil || len(list) == 0 {
+				return
+			}
+			gateTripped = true
+			close(enteredUIGate)
+			<-releaseUIGate
+		})
+		gateReleased := false
+		releaseGate := func() {
+			if !gateReleased {
+				gateReleased = true
+				close(releaseUIGate)
+			}
+		}
+		// 晚于驱动注册，按 LIFO 先于驱动停机执行，避免失败路径上 UI 主循环永久卡在闸门里。
+		t.Cleanup(releaseGate)
 		a, rt, store, projDir := newScheduledTestApp(t, driver)
+		gateStore.Store(store)
 
 		var startedCalls atomic.Int32
 		sched, err := NewScheduled(ScheduledDeps{
@@ -226,10 +259,8 @@ func TestScheduledLaunchCancelRaceDoesNotDeleteStartedSession(t *testing.T) {
 			t.Fatalf("SaveTask: %v", err)
 		}
 
-		// 利用受控阻塞把第二次 CallUI（真正启动首轮前）卡住，在入 UI 前取消 ctx 验证精确回滚。
+		// 闸门把第二次 CallUI（真正启动首轮前）卡在 UI 线程之外，在其执行前取消 ctx 验证精确回滚。
 		runCtx, cancel := context.WithCancel(ctx)
-		enteredFirstUI := make(chan struct{})
-		releaseFirstUI := make(chan struct{})
 		resultCh := make(chan error, 1)
 
 		go func() {
@@ -237,28 +268,13 @@ func TestScheduledLaunchCancelRaceDoesNotDeleteStartedSession(t *testing.T) {
 			resultCh <- launchErr
 		}()
 
-		// 阻塞 UI 循环的时机点：等第一段 resolve CallUI 执行完、store.CreateWithOptions 期间抢占 UI 线程。
-		go func() {
-			for {
-				list, _ := store.List(ctx)
-				if len(list) > 0 {
-					driver.dispatch(func() {
-						close(enteredFirstUI)
-						<-releaseFirstUI
-					})
-					return
-				}
-				time.Sleep(time.Millisecond)
-			}
-		}()
-
 		select {
-		case <-enteredFirstUI:
+		case <-enteredUIGate:
 		case <-time.After(3 * time.Second):
 			t.Fatal("timed out waiting to block UI before startTurn")
 		}
 		cancel()
-		close(releaseFirstUI)
+		releaseGate()
 
 		select {
 		case launchErr := <-resultCh:
@@ -339,7 +355,7 @@ func TestScheduledLaunchCancelRaceDoesNotDeleteStartedSession(t *testing.T) {
 
 func TestScheduledLifecycleHotDisableTurnFinishAndNotifications(t *testing.T) {
 	ctx := context.Background()
-	driver := startAsyncUIDriver(t)
+	driver := startAsyncUIDriver(t, nil)
 	a, rt, store, projDir := newScheduledTestApp(t, driver)
 	sessCtl := sessionctl.New(a)
 

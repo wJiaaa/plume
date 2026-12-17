@@ -327,6 +327,15 @@ func e2ePrepareManagedNode(t *testing.T, nodeSrcReal string) string {
 	e2eMust(t, err, "copy managed node binary")
 	e2eMust(t, out.Chmod(0o500), "chmod managed node binary")
 	e2eMust(t, out.Close(), "close managed node binary")
+	// 因为生产托管 Node 是官方单文件自包含构建，而宿主 node 可能依赖相对路径 dylib（如 Homebrew 版经 @loader_path/../lib 加载 libnode），
+	// 所以复制后先以空环境探测能否独立启动；不能启动说明宿主不满足本 E2E 前提，按缺少 node 同等跳过，而非误报插件进程退出。
+	probeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	probe := exec.CommandContext(probeCtx, dst, "--version")
+	probe.Env = []string{}
+	if probeOut, err := probe.CombinedOutput(); err != nil {
+		t.Skipf("host node %s is not a relocatable self-contained build, cannot emulate managed node: %v\n%s", nodeSrcReal, err, probeOut)
+	}
 	return dst
 }
 

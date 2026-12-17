@@ -473,7 +473,7 @@ func TestEnvironmentGitSingleFlightAndFrameBudget(t *testing.T) {
 	avgMs := float64(total.Microseconds()) / float64(frames) / 1000.0
 	maxMs := float64(maxD.Microseconds()) / 1000.0
 	t.Logf("ENV_GIT_FRAME_BUDGET avg=%.2fms max=%.2fms (frames=%d)", avgMs, maxMs, frames)
-	if avgMs >= 16.0 || maxMs >= 16.0 {
+	if perfStrictWallClock() && (avgMs >= 16.0 || maxMs >= 16.0) {
 		t.Fatalf("环境卡片 Git 分节稳态单帧构建超出 16ms 预算: avg=%.2fms max=%.2fms", avgMs, maxMs)
 	}
 }

@@ -249,15 +249,21 @@ func TestPerfDragResizePreservesReadingAnchorAndSmoothWrap(t *testing.T) {
 	}
 }
 
+// perfStrictWallClock 报告是否强制 wall-clock 帧耗时硬门禁，是 shell 包全部帧预算测试的唯一开关。
+// 因为并发 make check、-race 与共享 CI Runner 的 CPU 抢占会把个别帧拉长到数十毫秒，
+// 所以仅在独占运行并设置 PLUME_PERF_STRICT=1 时强制；确定性防回归不变量（真实位移、零重建、池上限等）始终校验。
+func perfStrictWallClock() bool {
+	return os.Getenv("PLUME_PERF_STRICT") == "1"
+}
+
 // TestPerf120FPSBudgetsGate 对 3 大高负载场景（160轮超长滚屏 / 60高清图滚屏 / 165KB+50图双分割线拖拽）
 // 始终强制校验确定性 120fps 防回归不变量（真实滚动位移、0 树节点重建、0 缓存淘汰重解、阅读锚点漂移 <= 1 行高度）；
-// 独占运行设置 PLUME_PERF_STRICT=1 时额外强制校验 wall-clock 帧耗时硬门禁（avg<4ms, p95<8.33ms, max<16.6ms），
-// 避免并发 make check / -race / 共享 CI runner 的 CPU 抢占调度噪声导致假红。
+// wall-clock 帧耗时硬门禁（avg<4ms, p95<8.33ms, max<16.6ms）由 perfStrictWallClock 控制。
 func TestPerf120FPSBudgetsGate(t *testing.T) {
 	if testing.Short() {
 		t.Skip("short 模式跳过重负载 120fps 预算门禁")
 	}
-	strict := os.Getenv("PLUME_PERF_STRICT") == "1"
+	strict := perfStrictWallClock()
 
 	scrollStats := runSuperLongContextScroll120(t)
 	t.Logf("SuperLongContextScroll120FPS: avg=%.2fms p50=%.2fms p95=%.2fms max=%.2fms", scrollStats.avgMS, scrollStats.p50MS, scrollStats.p95MS, scrollStats.maxMS)
