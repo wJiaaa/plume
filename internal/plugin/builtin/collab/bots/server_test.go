@@ -1,0 +1,323 @@
+// server_test.go 验证 Bots 插件的清单、新建/修改/删除全链路、目录文件内容、失败回滚与变化通知。
+package bots
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk/plugintest"
+)
+
+type fakeSessions struct {
+	mu        sync.Mutex
+	launches  []pluginapi.SubsessionLaunchRequest
+	writes    []string
+	launchErr error
+}
+
+func (f *fakeSessions) launch(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.launchErr != nil {
+		return pluginapi.CapabilityResult{}, f.launchErr
+	}
+	var in pluginapi.SubsessionLaunchRequest
+	if err := json.Unmarshal(req.Payload, &in); err != nil {
+		return pluginapi.CapabilityResult{}, err
+	}
+	f.launches = append(f.launches, in)
+	raw, _ := json.Marshal(pluginapi.SubsessionLaunchResponse{OK: true, SessionID: "sess-bot-1", CWD: in.CWD})
+	return pluginapi.CapabilityResult{Data: raw}, nil
+}
+
+func (f *fakeSessions) write(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.writes = append(f.writes, req.Action+":"+req.SessionID)
+	return pluginapi.CapabilityResult{Data: json.RawMessage(`{"ok":true}`)}, nil
+}
+
+func newHarness(t *testing.T, homeRoot string, fake *fakeSessions) *plugintest.Harness {
+	t.Helper()
+	srv, _ := NewServer(pluginapi.Identity{ID: PluginID}, Options{HomeRoot: homeRoot})
+	return plugintest.New(t, srv,
+		plugintest.WithAllCapabilities(),
+		plugintest.WithCapabilityHandler(pluginapi.CapSessionsSubsession, fake.launch),
+		plugintest.WithCapabilityHandler(pluginapi.CapSessionsWrite, fake.write),
+	)
+}
+
+func callRPC(t *testing.T, h *plugintest.Harness, surface, method string, args any, out any) error {
+	t.Helper()
+	raw, err := json.Marshal(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := h.CallUIRPC(pluginapi.UIRPCRequest{SurfaceID: surface, Method: method, Args: raw})
+	if err != nil {
+		return err
+	}
+	if out != nil {
+		if err := json.Unmarshal(resp.Result, out); err != nil {
+			t.Fatalf("decode %s result: %v", method, err)
+		}
+	}
+	return nil
+}
+
+func errCode(err error) pluginapi.Code {
+	var apiErr *pluginapi.Error
+	if errors.As(err, &apiErr) {
+		return apiErr.Code
+	}
+	return ""
+}
+
+func readFile(t *testing.T, path string) string {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	return string(raw)
+}
+
+func TestManifestDeclaresPageSidebarAndScopedCapabilities(t *testing.T) {
+	m := buildManifest(normalizeIdentity(pluginapi.Identity{}))
+	if m.ID != PluginID || m.Runtime != pluginapi.RuntimeNativeBin {
+		t.Fatalf("清单身份异常: id=%q runtime=%q", m.ID, m.Runtime)
+	}
+	if len(m.UISlots) != 2 ||
+		m.UISlots[0].Kind != pluginapi.UISlotPage || m.UISlots[0].ID != RailPageID ||
+		m.UISlots[1].Kind != pluginapi.UISlotPageSidebar || m.UISlots[1].ID != SidebarSlotID || m.UISlots[1].PageID != RailPageID {
+		t.Fatalf("槽位声明异常: %+v", m.UISlots)
+	}
+	for _, c := range m.Capabilities {
+		if c.Name == pluginapi.CapSessionsWrite && c.Scope != "owned-lifecycle" {
+			t.Fatalf("sessions.write 必须限定为 owned-lifecycle，got=%q", c.Scope)
+		}
+	}
+}
+
+func TestCreateWritesHomeLaunchesSessionAndStoresRecord(t *testing.T) {
+	root := t.TempDir()
+	fake := &fakeSessions{}
+	h := newHarness(t, root, fake)
+
+	var created struct{ Bot Bot }
+	err := callRPC(t, h, "s1", RPCCreate, map[string]any{
+		"name": "  狐狸 \n", "avatar": "fox", "description": "帮我看代码",
+		"instructions": "回答要简短。\r\n先给结论。", "permission": "ask", "model": "opus",
+	}, &created)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	b := created.Bot
+	if !validBotID(b.ID) || b.Name != "狐狸" || b.SessionID != "sess-bot-1" || b.Instructions != "回答要简短。\n先给结论。" {
+		t.Fatalf("新建记录异常: %+v", b)
+	}
+	if len(fake.launches) != 1 {
+		t.Fatalf("应只建一个私聊会话，got=%d", len(fake.launches))
+	}
+	l := fake.launches[0]
+	home := filepath.Join(root, b.ID)
+	if l.CWD != home || l.Owner != SessionOwnerID || l.Title != "狐狸" || l.Model != "opus" || l.ParentSessionID != "" {
+		t.Fatalf("launch 请求异常: %+v", l)
+	}
+	md := readFile(t, filepath.Join(home, "PLUME.md"))
+	for _, want := range []string{"# 狐狸", "「狐狸」", "> 帮我看代码", "回答要简短。\n先给结论。"} {
+		if !strings.Contains(md, want) {
+			t.Fatalf("PLUME.md 缺少 %q:\n%s", want, md)
+		}
+	}
+	if cfg := readFile(t, filepath.Join(home, ".plume", "config.json")); !strings.Contains(cfg, `"permissionMode": "ask"`) {
+		t.Fatalf("config.json 未写入权限: %s", cfg)
+	}
+
+	var listed struct{ Bots []Bot }
+	if err := callRPC(t, h, "s1", RPCList, map[string]any{}, &listed); err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(listed.Bots) != 1 || listed.Bots[0].ID != b.ID || listed.Bots[0].Instructions != "" {
+		t.Fatalf("列表应含新记录且不带指令正文: %+v", listed.Bots)
+	}
+	var got struct{ Bot Bot }
+	if err := callRPC(t, h, "s1", RPCGet, map[string]string{"id": b.ID}, &got); err != nil || got.Bot.Instructions != b.Instructions {
+		t.Fatalf("get 应返回完整指令: err=%v bot=%+v", err, got.Bot)
+	}
+}
+
+func TestCreateRejectsBadInputAndMissingHome(t *testing.T) {
+	fake := &fakeSessions{}
+	h := newHarness(t, t.TempDir(), fake)
+	for name, args := range map[string]map[string]any{
+		"缺名字":  {"avatar": "fox"},
+		"空名字":  {"name": "  ", "avatar": "fox"},
+		"坏头像":  {"name": "a", "avatar": "../x"},
+		"坏权限":  {"name": "a", "avatar": "fox", "permission": "full"},
+		"名字过长": {"name": strings.Repeat("长", maxNameRunes+1), "avatar": "fox"},
+	} {
+		if err := callRPC(t, h, "s1", RPCCreate, args, nil); errCode(err) != pluginapi.CodeInvalidArgument {
+			t.Fatalf("%s 应返回参数错误，got=%v", name, err)
+		}
+	}
+	noHome := newHarness(t, "", fake)
+	if err := callRPC(t, noHome, "s1", RPCCreate, map[string]any{"name": "a", "avatar": "fox"}, nil); errCode(err) != pluginapi.CodeDependencyMissing {
+		t.Fatalf("未配置目录时应返回 dependency_missing，got=%v", err)
+	}
+	if len(fake.launches) != 0 {
+		t.Fatalf("参数错误时不应建会话，got=%d", len(fake.launches))
+	}
+}
+
+func TestCreateRollsBackHomeWhenLaunchFails(t *testing.T) {
+	root := t.TempDir()
+	fake := &fakeSessions{launchErr: pluginapi.NewError(pluginapi.CodeBusy, "busy")}
+	h := newHarness(t, root, fake)
+	if err := callRPC(t, h, "s1", RPCCreate, map[string]any{"name": "a", "avatar": "fox"}, nil); err == nil {
+		t.Fatal("launch 失败时新建应报错")
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("launch 失败后应删掉刚建的目录: err=%v entries=%d", err, len(entries))
+	}
+	var listed struct{ Bots []Bot }
+	if err := callRPC(t, h, "s1", RPCList, nil, &listed); err != nil || len(listed.Bots) != 0 {
+		t.Fatalf("launch 失败后不应留下记录: err=%v bots=%+v", err, listed.Bots)
+	}
+}
+
+func TestUpdatePatchesFieldsAndRewritesFiles(t *testing.T) {
+	root := t.TempDir()
+	h := newHarness(t, root, &fakeSessions{})
+	var created struct{ Bot Bot }
+	if err := callRPC(t, h, "s1", RPCCreate, map[string]any{
+		"name": "狐狸", "avatar": "fox", "instructions": "保留这段指令", "permission": "ask",
+	}, &created); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	id := created.Bot.ID
+
+	// 只改名字时，指令和权限保持不变。
+	var updated struct{ Bot Bot }
+	if err := callRPC(t, h, "s1", RPCUpdate, map[string]any{"id": id, "name": "小狐"}, &updated); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	if updated.Bot.Name != "小狐" || updated.Bot.Instructions != "保留这段指令" || updated.Bot.Permission != PermissionAsk {
+		t.Fatalf("局部修改不应影响其他字段: %+v", updated.Bot)
+	}
+	md := readFile(t, filepath.Join(root, id, "PLUME.md"))
+	if !strings.Contains(md, "# 小狐") || !strings.Contains(md, "保留这段指令") {
+		t.Fatalf("改名后 PLUME.md 未重写:\n%s", md)
+	}
+
+	// 改回跟随全局时 config.json 不再写 permissionMode。
+	if err := callRPC(t, h, "s1", RPCUpdate, map[string]any{"id": id, "permission": ""}, nil); err != nil {
+		t.Fatalf("permission: %v", err)
+	}
+	if cfg := readFile(t, filepath.Join(root, id, ".plume", "config.json")); strings.Contains(cfg, "permissionMode") {
+		t.Fatalf("跟随全局时不应写 permissionMode: %s", cfg)
+	}
+
+	if err := callRPC(t, h, "s1", RPCUpdate, map[string]any{"id": "b000000000000", "name": "x"}, nil); errCode(err) != pluginapi.CodeNotFound {
+		t.Fatalf("未知智能体应返回 not_found，got=%v", err)
+	}
+	if err := callRPC(t, h, "s1", RPCUpdate, map[string]any{"id": id, "avatar": "Fox!"}, nil); errCode(err) != pluginapi.CodeInvalidArgument {
+		t.Fatalf("坏头像应返回参数错误，got=%v", err)
+	}
+}
+
+func TestDeleteRemovesRecordArchivesSessionAndKeepsHome(t *testing.T) {
+	root := t.TempDir()
+	fake := &fakeSessions{}
+	h := newHarness(t, root, fake)
+	var created struct{ Bot Bot }
+	if err := callRPC(t, h, "s1", RPCCreate, map[string]any{"name": "狐狸", "avatar": "fox"}, &created); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	var res DeleteResult
+	if err := callRPC(t, h, "s1", RPCDelete, map[string]string{"id": created.Bot.ID}, &res); err != nil || !res.OK || !res.Archived {
+		t.Fatalf("delete: err=%v res=%+v", err, res)
+	}
+	if strings.Join(fake.writes, ",") != "stop:sess-bot-1,archive:sess-bot-1" {
+		t.Fatalf("删除应先停止再归档私聊会话: %v", fake.writes)
+	}
+	if _, err := os.Stat(filepath.Join(root, created.Bot.ID, "PLUME.md")); err != nil {
+		t.Fatalf("删除后目录应保留: %v", err)
+	}
+	var listed struct{ Bots []Bot }
+	if err := callRPC(t, h, "s1", RPCList, nil, &listed); err != nil || len(listed.Bots) != 0 {
+		t.Fatalf("删除后列表应为空: err=%v bots=%+v", err, listed.Bots)
+	}
+	if err := callRPC(t, h, "s1", RPCDelete, map[string]string{"id": created.Bot.ID}, nil); errCode(err) != pluginapi.CodeNotFound {
+		t.Fatalf("重复删除应返回 not_found，got=%v", err)
+	}
+}
+
+func TestMutationsNotifyOtherMountedSurfacesOnly(t *testing.T) {
+	h := newHarness(t, t.TempDir(), &fakeSessions{})
+	for _, req := range []pluginapi.UIMountRequest{
+		{SurfaceID: "page", SlotID: RailPageID, Kind: pluginapi.UISlotPage, MountSeq: 1},
+		{SurfaceID: "side", SlotID: SidebarSlotID, Kind: pluginapi.UISlotPageSidebar, MountSeq: 2},
+	} {
+		if err := h.MountUI(req); err != nil {
+			t.Fatalf("mount %s: %v", req.SurfaceID, err)
+		}
+	}
+	if err := callRPC(t, h, "page", RPCCreate, map[string]any{"name": "狐狸", "avatar": "fox"}, nil); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	pubs := waitPublished(t, h, 1)
+	if pubs[0].SurfaceID != "side" || pubs[0].Event != EventChanged || pubs[0].MountSeq != 2 || pubs[0].Revision != 1 {
+		t.Fatalf("应只通知另一个已挂载界面: %+v", pubs)
+	}
+
+	if err := h.UnmountUI(pluginapi.UIUnmountBody{SurfaceID: "side", MountSeq: 2}); err != nil {
+		t.Fatalf("unmount: %v", err)
+	}
+	if err := callRPC(t, h, "page", RPCList, nil, nil); err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := len(h.PublishedUIs()); n != 1 {
+		t.Fatalf("卸载后与只读调用都不应再推送，got=%d", n)
+	}
+}
+
+func waitPublished(t *testing.T, h *plugintest.Harness, n int) []pluginapi.UIPublishBody {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		pubs := h.PublishedUIs()
+		if len(pubs) >= n {
+			return pubs
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("等待 %d 条推送超时，got=%d", n, len(pubs))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestRenderInstructionsFollowsLocaleAndOmitsEmptyParts(t *testing.T) {
+	b := Bot{ID: "b000000000001", Name: "Fox"}
+	en := renderInstructions(b, "en-US")
+	if !strings.Contains(en, "You are \"Fox\"") || strings.Contains(en, "> ") {
+		t.Fatalf("英文模板异常:\n%s", en)
+	}
+	zh := renderInstructions(b, "")
+	if !strings.Contains(zh, "你是「Fox」") {
+		t.Fatalf("默认应使用中文模板:\n%s", zh)
+	}
+	if got := singleLine(" a\n\tb  c "); got != "a b c" {
+		t.Fatalf("singleLine 应折叠空白，got=%q", got)
+	}
+}

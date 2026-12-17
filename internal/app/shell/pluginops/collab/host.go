@@ -84,6 +84,7 @@ type Deps struct {
 	Sessions                   *sessionctl.Controller
 	Turns                      *turnctl.Controller
 	Transcript                 *chattranscript.Host
+	ChooseModelForPane         func(pane *state.ChatPane, modelIndex int)
 	SubagentTabs               *turnhost.SubagentTabBinder
 	WorktreeCoord              *wt.Coordinator
 	PluginRuntime              func() *pluginruntime.Runtime
@@ -114,6 +115,8 @@ type Host struct {
 	sideChatModelGen     atomic.Uint64
 	sideChatModelLatest  atomic.Pointer[string]
 	sideChatModelSyncing atomic.Bool
+	// botAvatars 缓存解码后的 Bots 头像位图，只在 UI 主线程读写。
+	botAvatars map[string]*ui.Bitmap
 }
 
 // New 构造协作宿主，初始化唯一的 RolePolicyStore、TaskProjection 与持久化 Scheduled 定时宿主。

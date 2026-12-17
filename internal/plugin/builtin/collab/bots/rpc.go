@@ -1,0 +1,240 @@
+// rpc.go 处理 Bots 界面 RPC：列出、读取、新建、修改与删除智能体。
+package bots
+
+import (
+	"context"
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
+)
+
+type idArgs struct {
+	ID string `json:"id"`
+}
+
+type createArgs struct {
+	botFields
+	Model          string `json:"model,omitempty"`
+	ThinkingEffort string `json:"thinkingEffort,omitempty"`
+}
+
+type updateArgs struct {
+	ID string `json:"id"`
+	botFields
+}
+
+// DeleteResult 是 bots.delete 的返回值；Archived 为 false 表示记录已删但私聊会话归档失败。
+type DeleteResult struct {
+	OK       bool `json:"ok"`
+	Archived bool `json:"archived"`
+}
+
+func (p *botsPlugin) handleUIRPC(ctx context.Context, req pluginapi.UIRPCRequest, host *pluginsdk.Host) (pluginapi.UIRPCResponse, error) {
+	host = p.bindHost(host)
+	if host == nil {
+		return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	var (
+		out any
+		err error
+	)
+	switch req.Method {
+	case RPCList:
+		out, err = p.rpcList(ctx, host)
+	case RPCGet:
+		out, err = p.rpcGet(ctx, host, req.Args)
+	case RPCCreate:
+		out, err = p.rpcCreate(ctx, host, req.Args)
+	case RPCUpdate:
+		out, err = p.rpcUpdate(ctx, host, req.Args)
+	case RPCDelete:
+		out, err = p.rpcDelete(ctx, host, req.Args)
+	default:
+		return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeNotFound, "unknown ui rpc method")
+	}
+	if err != nil {
+		return pluginapi.UIRPCResponse{}, err
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return pluginapi.UIRPCResponse{}, err
+	}
+	if isMutation(req.Method) {
+		p.notifyChanged(ctx, host, req.SurfaceID)
+	}
+	return pluginapi.UIRPCResponse{Result: raw}, nil
+}
+
+func isMutation(method string) bool {
+	return method == RPCCreate || method == RPCUpdate || method == RPCDelete
+}
+
+func decodeArgs(raw json.RawMessage, dst any) error {
+	if len(raw) == 0 {
+		raw = json.RawMessage(`{}`)
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		return invalid("invalid arguments: " + err.Error())
+	}
+	return nil
+}
+
+// rpcList 返回全部智能体；为控制载荷大小，列表不带指令正文，配置页另经 bots.get 读取。
+func (p *botsPlugin) rpcList(ctx context.Context, host *pluginsdk.Host) (map[string][]Bot, error) {
+	bots, err := loadRecords(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Bot, len(bots))
+	for i, b := range bots {
+		b.Instructions = ""
+		out[i] = b
+	}
+	return map[string][]Bot{"bots": out}, nil
+}
+
+func (p *botsPlugin) rpcGet(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (map[string]Bot, error) {
+	var in idArgs
+	if err := decodeArgs(raw, &in); err != nil {
+		return nil, err
+	}
+	bots, err := loadRecords(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	i := indexOfBot(bots, strings.TrimSpace(in.ID))
+	if i < 0 {
+		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "bot not found")
+	}
+	return map[string]Bot{"bot": bots[i]}, nil
+}
+
+// rpcCreate 依次建目录、写文件、建私聊会话、保存记录；任一步失败都回滚已完成的步骤。
+func (p *botsPlugin) rpcCreate(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (map[string]Bot, error) {
+	var in createArgs
+	if err := decodeArgs(raw, &in); err != nil {
+		return nil, err
+	}
+	if in.Name == nil || in.Avatar == nil {
+		return nil, invalid("name and avatar are required")
+	}
+	if p.homeRoot == "" {
+		return nil, errHomeUnavailable()
+	}
+	id, err := newBotID()
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now().UnixMilli()
+	b := Bot{ID: id, CreatedAt: now, UpdatedAt: now}
+	if err := in.apply(&b); err != nil {
+		return nil, err
+	}
+	home, err := writeHome(p.homeRoot, b, host.Locale())
+	if err != nil {
+		removeHome(p.homeRoot, id)
+		return nil, err
+	}
+	res, err := host.Subsessions().Launch(ctx, pluginapi.SubsessionLaunchRequest{
+		CWD:            home,
+		Owner:          SessionOwnerID,
+		Title:          b.Name,
+		Model:          strings.TrimSpace(in.Model),
+		ThinkingEffort: strings.TrimSpace(in.ThinkingEffort),
+	})
+	if err == nil && strings.TrimSpace(res.SessionID) == "" {
+		err = pluginapi.NewError(pluginapi.CodeInvalidResult, "launch returned empty session id")
+	}
+	if err != nil {
+		removeHome(p.homeRoot, id)
+		return nil, err
+	}
+	b.SessionID = strings.TrimSpace(res.SessionID)
+
+	p.opMu.Lock()
+	bots, err := loadRecords(ctx, host)
+	if err == nil {
+		err = saveRecords(ctx, host, append(bots, b))
+	}
+	p.opMu.Unlock()
+	if err != nil {
+		p.archiveSession(context.WithoutCancel(ctx), host, b.SessionID)
+		removeHome(p.homeRoot, id)
+		return nil, err
+	}
+	return map[string]Bot{"bot": b}, nil
+}
+
+// rpcUpdate 只修改传入的字段，并按新记录重写目录内两份文件，目录缺失时顺带补建。
+func (p *botsPlugin) rpcUpdate(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (map[string]Bot, error) {
+	var in updateArgs
+	if err := decodeArgs(raw, &in); err != nil {
+		return nil, err
+	}
+	p.opMu.Lock()
+	defer p.opMu.Unlock()
+	bots, err := loadRecords(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	i := indexOfBot(bots, strings.TrimSpace(in.ID))
+	if i < 0 {
+		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "bot not found")
+	}
+	b := bots[i]
+	if err := in.apply(&b); err != nil {
+		return nil, err
+	}
+	b.UpdatedAt = time.Now().UnixMilli()
+	if _, err := writeHome(p.homeRoot, b, host.Locale()); err != nil {
+		return nil, err
+	}
+	bots[i] = b
+	if err := saveRecords(ctx, host, bots); err != nil {
+		return nil, err
+	}
+	return map[string]Bot{"bot": b}, nil
+}
+
+// rpcDelete 先删记录再停止并归档私聊会话；目录留在磁盘上，不做硬删。
+func (p *botsPlugin) rpcDelete(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (DeleteResult, error) {
+	var in idArgs
+	if err := decodeArgs(raw, &in); err != nil {
+		return DeleteResult{}, err
+	}
+	p.opMu.Lock()
+	bots, err := loadRecords(ctx, host)
+	var removed Bot
+	if err == nil {
+		i := indexOfBot(bots, strings.TrimSpace(in.ID))
+		if i < 0 {
+			err = pluginapi.NewError(pluginapi.CodeNotFound, "bot not found")
+		} else {
+			removed = bots[i]
+			err = saveRecords(ctx, host, append(bots[:i:i], bots[i+1:]...))
+		}
+	}
+	p.opMu.Unlock()
+	if err != nil {
+		return DeleteResult{}, err
+	}
+	return DeleteResult{OK: true, Archived: p.archiveSession(ctx, host, removed.SessionID)}, nil
+}
+
+// archiveSession 尽力停止并归档智能体自己的私聊会话，返回归档是否成功。
+func (p *botsPlugin) archiveSession(ctx context.Context, host *pluginsdk.Host, sessionID string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return true
+	}
+	payload, err := json.Marshal(map[string]string{"sessionId": sid})
+	if err != nil {
+		return false
+	}
+	_, _ = host.Capability(ctx, pluginapi.CapSessionsWrite, "stop", "", sid, payload)
+	_, err = host.Capability(ctx, pluginapi.CapSessionsWrite, "archive", "", sid, payload)
+	return err == nil
+}

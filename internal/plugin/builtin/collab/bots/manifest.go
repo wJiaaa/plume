@@ -1,0 +1,114 @@
+// manifest.go 定义 plume.bots 导出契约常量、宿主装配参数与 v2.2 清单声明。
+package bots
+
+import (
+	"strings"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+)
+
+// 导出契约常量：插件标识、独立页与左栏槽位、私聊会话归属与界面 RPC/事件名。
+const (
+	// PluginID 为智能体内置纯契约插件保留标识。
+	PluginID = "plume.bots"
+	// RailPageID 为快捷列表 Bots 独立页槽位标识。
+	RailPageID = "bots"
+	// SidebarSlotID 为 Bots 独立页专属左栏槽位标识。
+	SidebarSlotID = "bots-sidebar"
+	// SessionOwnerID 为智能体私聊会话的归属标识。
+	SessionOwnerID = "plume.bots"
+	// DefaultVersion 为未显式传入版本时的默认三段语义化版本号。
+	DefaultVersion = "1.0.0"
+
+	// RPCList 列出全部智能体（不含指令正文）。
+	RPCList = "bots.list"
+	// RPCGet 读取单个智能体的完整记录。
+	RPCGet = "bots.get"
+	// RPCCreate 新建智能体：建目录、写文件、建私聊会话并保存记录。
+	RPCCreate = "bots.create"
+	// RPCUpdate 按字段修改智能体并重写目录内的 PLUME.md 与 .plume/config.json。
+	RPCUpdate = "bots.update"
+	// RPCDelete 删除智能体记录并归档其私聊会话，目录保留在磁盘上。
+	RPCDelete = "bots.delete"
+	// EventChanged 在记录变化后推送给其余已挂载界面，提示重新拉取列表。
+	EventChanged = "bots.changed"
+
+	botsSlotOrder = 45
+	botsIconName  = "messages-square"
+)
+
+// Options 描述宿主装配 plume.bots 时注入的运行参数。
+type Options struct {
+	// HomeRoot 是全部智能体目录的父目录（通常为 <数据目录>/bots）；为空时新建与修改智能体返回错误。
+	HomeRoot string
+}
+
+func normalizeIdentity(id pluginapi.Identity) pluginapi.Identity {
+	id.ID = strings.TrimSpace(id.ID)
+	if id.ID == "" {
+		id.ID = PluginID
+	}
+	id.Version = strings.TrimSpace(id.Version)
+	if id.Version == "" {
+		id.Version = DefaultVersion
+	}
+	if id.API == (pluginapi.VersionRange{}) {
+		id.API = pluginapi.V2_2Range
+	}
+	return id
+}
+
+func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
+	return pluginapi.Manifest{
+		ManifestVersion: pluginapi.ManifestVersion,
+		ID:              id.ID,
+		Version:         id.Version,
+		DisplayName:     "Bots",
+		Description:     "创建带小动物头像的智能体并与之私聊；每个智能体有独立的指令、模型与权限。",
+		API:             id.API,
+		Runtime:         pluginapi.RuntimeNativeBin,
+		Activation: pluginapi.ActivationSpec{
+			Mode:   pluginapi.ActivationOnStartup,
+			Reason: "Serve the Bots page and sidebar from plugin KV records without network calls on startup",
+		},
+		Capabilities: []pluginapi.CapabilityGrant{
+			{
+				Name:   pluginapi.CapStoreRead,
+				Reason: "Read bot records from plugin KV store",
+			},
+			{
+				Name:   pluginapi.CapStoreWrite,
+				Reason: "Persist bot records into plugin KV store",
+			},
+			{
+				Name:   pluginapi.CapSessionsSubsession,
+				Reason: "Launch each bot's standalone private chat session owned by plume.bots in the bot's home directory",
+			},
+			{
+				Name:   pluginapi.CapSessionsWrite,
+				Scope:  "owned-lifecycle",
+				Reason: "Stop and archive a deleted bot's own private chat session",
+			},
+			{
+				Name:   pluginapi.CapUIPublish,
+				Reason: "Notify other mounted Bots views that bot records changed",
+			},
+		},
+		UISlots: []pluginapi.UISlotDecl{
+			{
+				Kind:  pluginapi.UISlotPage,
+				ID:    RailPageID,
+				Title: "Bots",
+				Icon:  botsIconName,
+				Order: botsSlotOrder,
+			},
+			{
+				Kind:   pluginapi.UISlotPageSidebar,
+				ID:     SidebarSlotID,
+				PageID: RailPageID,
+				Title:  "Bots",
+				Icon:   botsIconName,
+			},
+		},
+	}
+}

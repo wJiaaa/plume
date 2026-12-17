@@ -1,4 +1,4 @@
-// wire_builtin_views.go 是全部 27 项内置原生视图（V01–V25，含 V13b 与 V15b）在生产代码中的唯一静态注册位置。
+// wire_builtin_views.go 是全部 29 项内置原生视图（V01–V27，含 V13b 与 V15b）在生产代码中的唯一静态注册位置。
 // 每个槽位只声明 (PluginID, Slot, SlotID) 键并绑定对应宿主包导出的受控依赖工厂与真实渲染函数，不承载任何业务逻辑。
 package shell
 
@@ -9,6 +9,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/pluginui"
+	viewsbots "plume/internal/app/state/extensions/views/collab/bots"
 	viewsreview "plume/internal/app/state/extensions/views/collab/review"
 	viewssessions "plume/internal/app/state/extensions/views/collab/sessions"
 	viewssidechat "plume/internal/app/state/extensions/views/collab/sidechat"
@@ -21,6 +22,7 @@ import (
 	viewspr "plume/internal/app/state/extensions/views/vcs/pullrequests"
 	viewworktree "plume/internal/app/state/extensions/views/vcs/worktree"
 	viewsbrowser "plume/internal/app/state/extensions/views/web/browser"
+	collabbots "plume/internal/plugin/builtin/collab/bots"
 	collabreview "plume/internal/plugin/builtin/collab/review"
 	collabsessions "plume/internal/plugin/builtin/collab/sessions"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
@@ -37,7 +39,7 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 27 项内置插件原生视图入口（V01–V25 + V13b + V15b）。
+// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 29 项内置插件原生视图入口（V01–V27 + V13b + V15b）。
 func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 	if a == nil || mgr == nil {
 		return pluginui.ErrManagerClosed
@@ -130,6 +132,14 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 			viewsssh.BuildPage(v, a.ssh.NativeDeps(v))
 		}),
 		reg(opsssh.PluginID, pluginapi.UISlotPageSidebar, opsssh.SidebarSlotID, viewsssh.BuildSidebar),
+
+		// V26–V27：Bots 主页与智能体左栏
+		reg(collabbots.PluginID, pluginapi.UISlotPage, collabbots.RailPageID, func(v pluginsurface.View) {
+			viewsbots.BuildPage(v, a.collab.NewBotsViewDeps(v))
+		}),
+		reg(collabbots.PluginID, pluginapi.UISlotPageSidebar, collabbots.SidebarSlotID, func(v pluginsurface.View) {
+			viewsbots.BuildSidebar(v, a.collab.NewBotsSidebarDeps())
+		}),
 
 		// V21–V25：网页预览、内置浏览器与使用统计设置页
 		reg(webpreview.PluginID, pluginapi.UISlotToolCard, webpreview.CardSlotID, a.web.BuildPreviewCard),

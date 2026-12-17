@@ -1,0 +1,178 @@
+// sidebar_row.go 渲染 Bots 左栏的单个智能体行与右键菜单。
+// 第一行是头像、名称和时间；第二行按「等你确认 > 回复中 > 出错了 > 最近一句话 > 描述」显示，未读时名称加粗，不用圆点。
+package bots
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/overlay"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+const sidebarAvatarSize = 30
+
+// rowMenu 记录右键菜单的目标与弹出位置；BotID 为空表示关闭。
+type rowMenu struct {
+	BotID string
+	Point ui.Point
+}
+
+func (ctrl *sidebarCtrl) buildRow(id string) {
+	r := theme.Reader()
+	ws, deps := ctrl.ws, ctrl.deps
+	bot := func() botRecord { return ws.readRecord(id) }
+	metaMemo := ui.NewMemoFunc(func() SessionMeta { return deps.meta(bot().SessionID) }, func(a, b SessionMeta) bool { return a == b })
+	active := func() bool { return ws.selected.Get() == id }
+	unread := func() bool { return !active() && ws.unread(id, metaMemo.Get()) }
+	hovered := ui.NewSignal(false)
+
+	row := action.RowSurface(primitive.ClickableBoxSpec{
+		Key:              "bots-row-" + id,
+		Label:            func() string { return bot().Name },
+		Tooltip:          func() string { return bot().Description },
+		TooltipPlacement: theme.TooltipRight,
+		Tone:             primitive.ToneBare,
+		Radius:           primitive.RadiusBtn,
+		Padding:          s.Padding(6, 8, 6, 8),
+		Selected:         active,
+		OnHover:          func(in bool) { hovered.Set(in) },
+		ExtraStyle: []s.Attr{
+			s.Dynamic(func() s.Attr {
+				cur := r.Get()
+				bg := s.Transparent
+				switch hov, act := hovered.Get(), active(); {
+				case act && hov:
+					bg = cur.Ink.Alpha(theme.Lerp(0.085, 0.14, cur.DarkMix))
+				case act:
+					bg = cur.Ink.Alpha(theme.Lerp(0.06, 0.11, cur.DarkMix))
+				case hov:
+					bg = cur.CardHover
+				}
+				return s.Of(s.Radius(cur.RBtn), s.Background(bg))
+			}),
+			theme.HoverOf(r),
+			theme.LivePressMotion(),
+		},
+		OnClick: func() { ws.selectBot(id) },
+		Children: func(primitive.InteractiveState) {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+				buildAvatar("bots-row-av-"+id, deps, func() string { return bot().Avatar }, sidebarAvatarSize)
+				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
+						ui.Text(func() string { return bot().Name }).Style(
+							s.FontSize(13.5), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
+							s.Dynamic(func() s.Attr {
+								w := theme.WeightRegular
+								if unread() || active() {
+									w = theme.WeightSemibold
+								}
+								return s.Of(s.FontWeight(w), s.TextColor(r.Get().Ink))
+							}),
+						)
+						ui.Text(func() string {
+							return formatWhen(lastActivity(bot(), metaMemo.Get()), nowFunc())
+						}).Style(
+							s.FontSize(11), s.NoShrink(true), s.SingleLine(true), s.FontFeatures("tnum"),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+						)
+					})
+					ui.Text(func() string { return secondLine(bot(), metaMemo.Get()) }).Style(
+						s.FontSize(11.5), s.SingleLine(true), s.MinWidth(0),
+						s.Dynamic(func() s.Attr {
+							cur := r.Get()
+							switch statusOf(metaMemo.Get()) {
+							case statusAwaiting:
+								return s.TextColor(cur.Accent)
+							case statusFailed:
+								return s.TextColor(cur.Danger)
+							default:
+								return s.TextColor(cur.InkMuted)
+							}
+						}),
+					)
+				})
+			})
+		},
+	})
+	row.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 1 {
+			ctrl.menu.Set(rowMenu{BotID: id, Point: ev.Window})
+		}
+	})
+	openByKey := func() {
+		b := row.Bounds()
+		ctrl.menu.Set(rowMenu{BotID: id, Point: ui.Point{X: b.X + b.W/2, Y: b.Y + b.H}})
+	}
+	row.OnShortcut(0, ui.KeyContextMenu, openByKey)
+	row.OnShortcut(ui.Shift, ui.KeyF10, openByKey)
+}
+
+// secondLine 返回左栏第二行文字：状态优先，其次最近一句话，最后退回描述。
+func secondLine(b botRecord, m SessionMeta) string {
+	switch statusOf(m) {
+	case statusAwaiting:
+		return locales.BotsStatusAwaiting()
+	case statusReplying:
+		return locales.BotsStatusReplying()
+	case statusFailed:
+		return locales.BotsStatusFailed()
+	}
+	if m.Preview != "" {
+		return m.Preview
+	}
+	return b.Description
+}
+
+// buildRowMenu 托管左栏右键菜单：重命名、删除。
+func (ctrl *sidebarCtrl) buildRowMenu() {
+	ws := ctrl.ws
+	closeMenu := func() { ctrl.menu.Set(rowMenu{}) }
+	ui.DynamicOn(ctrl.menu.Get, func(m rowMenu) {
+		if m.BotID == "" {
+			return
+		}
+		b, ok := ws.botByID(m.BotID)
+		if !ok {
+			return
+		}
+		overlay.Popover(overlay.PopoverSpec{
+			Key:       "bots-row-menu",
+			FromPoint: true,
+			Point:     m.Point,
+			Placement: overlay.PlacementBottom,
+			Align:     overlay.AlignStart,
+			Width:     overlay.PopoverWidthCompact,
+			Surface:   overlay.SurfaceMenu,
+			Role:      ui.RoleMenu,
+			Label:     func() string { return b.Name },
+			OnClose:   closeMenu,
+			Body: func(_ ui.Element) {
+				overlay.MenuItem(overlay.MenuItemSpec{
+					Key:   "bots-row-menu-rename",
+					Title: locales.SessionMenuRename(),
+					Icon:  icons.Pencil,
+					OnClick: func() {
+						closeMenu()
+						ws.requestRename(b.ID)
+					},
+				})
+				overlay.MenuSeparator()
+				overlay.MenuItem(overlay.MenuItemSpec{
+					Key:    "bots-row-menu-delete",
+					Title:  locales.CommonDelete(),
+					Icon:   icons.Trash2,
+					Danger: true,
+					OnClick: func() {
+						closeMenu()
+						ws.deleteTarget.Set(b.ID)
+					},
+				})
+			},
+		})
+	})
+}

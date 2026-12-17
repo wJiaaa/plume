@@ -44,6 +44,7 @@ var builtinPluginMeta = map[string]builtinPluginPresentation{
 	"plume.ssh":                  {category: stateplugins.CategoryWorkspace, icon: icons.Server},
 	"plume.preview":              {category: stateplugins.CategoryWorkspace, icon: icons.LayoutGrid},
 	"plume.browser":              {category: stateplugins.CategoryWorkspace, icon: icons.Globe},
+	"plume.bots":                 {category: stateplugins.CategoryCollaboration, icon: icons.MessagesSquare},
 }
 
 func mapPluginStatus(raw string) stateplugins.PluginStatus {

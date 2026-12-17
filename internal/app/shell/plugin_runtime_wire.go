@@ -1,4 +1,4 @@
-// plugin_runtime_wire.go 负责 14 个纯契约内置插件的静态登记、UI 管理器装配、
+// plugin_runtime_wire.go 负责 15 个纯契约内置插件的静态登记、UI 管理器装配、
 // 单次提交的能力宿主绑定（capabilities.Bind）以及幂等 LIFO 反注册。
 package shell
 
@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"log"
+	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
+	collabbots "plume/internal/plugin/builtin/collab/bots"
 	collabreview "plume/internal/plugin/builtin/collab/review"
 	collabsessions "plume/internal/plugin/builtin/collab/sessions"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
@@ -49,8 +51,9 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// RegisterBuiltinContractPlugins 静态登记 14 个内置契约。桌面启动时先核对完整槽位集合，再一次发布。
-func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui.Manager, seeds capabilities.StartupSeeds) error {
+// RegisterBuiltinContractPlugins 静态登记 15 个内置契约。桌面启动时先核对完整槽位集合，再一次发布。
+// dataDir 为空时 Bots 不落智能体主目录，只能列出不能新建。
+func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui.Manager, seeds capabilities.StartupSeeds, dataDir string) error {
 	var specs []pluginruntime.BuiltinContractSpec
 	register := func(manifest pluginapi.Manifest, run func(context.Context, io.Reader, io.Writer) error) {
 		specs = append(specs, pluginruntime.BuiltinContractSpec{Manifest: manifest, RunStream: run})
@@ -70,6 +73,7 @@ func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui
 	register(opsssh.ContractSpec(pluginapi.Identity{ID: opsssh.PluginID, Version: "1.0.0"}))
 	register(webpreview.ContractSpec(pluginapi.Identity{ID: webpreview.PluginID, Version: "1.0.0"}))
 	register(webbrowser.ContractSpec(pluginapi.Identity{ID: webbrowser.PluginID, Version: "1.0.0"}))
+	register(collabbots.ContractSpec(pluginapi.Identity{ID: collabbots.PluginID, Version: collabbots.DefaultVersion}, collabbots.Options{HomeRoot: botsHomeRoot(dataDir)}))
 
 	if err := validateBuiltinViewBindings(manager, rt, specs); err != nil {
 		return err
@@ -77,7 +81,15 @@ func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui
 	return rt.RegisterBuiltinContractPlugin(specs...)
 }
 
-// initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 27 项内置原生视图并绑定停用卸载回调。
+// botsHomeRoot 返回 Bots 智能体主目录的根，数据目录为空时返回空串。
+func botsHomeRoot(dataDir string) string {
+	if dataDir == "" {
+		return ""
+	}
+	return filepath.Join(dataDir, "bots")
+}
+
+// initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 29 项内置原生视图并绑定停用卸载回调。
 func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir string) error {
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir}
 	a.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{

@@ -49176,3 +49176,435 @@ func SettingsReadingSampleCode() string {
 func (msgs Messages) SettingsReadingSampleCode() string {
 	return Catalog.Format(msgs.locale, "settingsReadingSampleCode", nil)
 }
+
+// BotsTitle says "Bots"
+// in the language the app shows.
+func BotsTitle() string {
+	return i18n.Say(func(l string) string { return In(l).BotsTitle() })
+}
+
+// BotsTitle says "Bots"
+// in the language of msgs.
+func (msgs Messages) BotsTitle() string {
+	return Catalog.Format(msgs.locale, "botsTitle", nil)
+}
+
+// BotsNewAgent says "新建智能体"
+// in the language the app shows.
+func BotsNewAgent() string {
+	return i18n.Say(func(l string) string { return In(l).BotsNewAgent() })
+}
+
+// BotsNewAgent says "新建智能体"
+// in the language of msgs.
+func (msgs Messages) BotsNewAgent() string {
+	return Catalog.Format(msgs.locale, "botsNewAgent", nil)
+}
+
+// BotsSearchPlaceholder says "搜索智能体"
+// in the language the app shows.
+func BotsSearchPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSearchPlaceholder() })
+}
+
+// BotsSearchPlaceholder says "搜索智能体"
+// in the language of msgs.
+func (msgs Messages) BotsSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "botsSearchPlaceholder", nil)
+}
+
+// BotsSectionAgents says "智能体"
+// in the language the app shows.
+func BotsSectionAgents() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSectionAgents() })
+}
+
+// BotsSectionAgents says "智能体"
+// in the language of msgs.
+func (msgs Messages) BotsSectionAgents() string {
+	return Catalog.Format(msgs.locale, "botsSectionAgents", nil)
+}
+
+// BotsNoMatch says "没有匹配的智能体"
+// in the language the app shows.
+func BotsNoMatch() string {
+	return i18n.Say(func(l string) string { return In(l).BotsNoMatch() })
+}
+
+// BotsNoMatch says "没有匹配的智能体"
+// in the language of msgs.
+func (msgs Messages) BotsNoMatch() string {
+	return Catalog.Format(msgs.locale, "botsNoMatch", nil)
+}
+
+// BotsSidebarEmpty says "还没有智能体"
+// in the language the app shows.
+func BotsSidebarEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSidebarEmpty() })
+}
+
+// BotsSidebarEmpty says "还没有智能体"
+// in the language of msgs.
+func (msgs Messages) BotsSidebarEmpty() string {
+	return Catalog.Format(msgs.locale, "botsSidebarEmpty", nil)
+}
+
+// BotsStatusReplying says "回复中…"
+// in the language the app shows.
+func BotsStatusReplying() string {
+	return i18n.Say(func(l string) string { return In(l).BotsStatusReplying() })
+}
+
+// BotsStatusReplying says "回复中…"
+// in the language of msgs.
+func (msgs Messages) BotsStatusReplying() string {
+	return Catalog.Format(msgs.locale, "botsStatusReplying", nil)
+}
+
+// BotsStatusAwaiting says "等你确认"
+// in the language the app shows.
+func BotsStatusAwaiting() string {
+	return i18n.Say(func(l string) string { return In(l).BotsStatusAwaiting() })
+}
+
+// BotsStatusAwaiting says "等你确认"
+// in the language of msgs.
+func (msgs Messages) BotsStatusAwaiting() string {
+	return Catalog.Format(msgs.locale, "botsStatusAwaiting", nil)
+}
+
+// BotsStatusFailed says "出错了"
+// in the language the app shows.
+func BotsStatusFailed() string {
+	return i18n.Say(func(l string) string { return In(l).BotsStatusFailed() })
+}
+
+// BotsStatusFailed says "出错了"
+// in the language of msgs.
+func (msgs Messages) BotsStatusFailed() string {
+	return Catalog.Format(msgs.locale, "botsStatusFailed", nil)
+}
+
+// BotsEmptyTitle says "建一个智能体，和它聊聊"
+// in the language the app shows.
+func BotsEmptyTitle() string {
+	return i18n.Say(func(l string) string { return In(l).BotsEmptyTitle() })
+}
+
+// BotsEmptyTitle says "建一个智能体，和它聊聊"
+// in the language of msgs.
+func (msgs Messages) BotsEmptyTitle() string {
+	return Catalog.Format(msgs.locale, "botsEmptyTitle", nil)
+}
+
+// BotsTabChat says "对话"
+// in the language the app shows.
+func BotsTabChat() string {
+	return i18n.Say(func(l string) string { return In(l).BotsTabChat() })
+}
+
+// BotsTabChat says "对话"
+// in the language of msgs.
+func (msgs Messages) BotsTabChat() string {
+	return Catalog.Format(msgs.locale, "botsTabChat", nil)
+}
+
+// BotsTabConfig says "配置"
+// in the language the app shows.
+func BotsTabConfig() string {
+	return i18n.Say(func(l string) string { return In(l).BotsTabConfig() })
+}
+
+// BotsTabConfig says "配置"
+// in the language of msgs.
+func (msgs Messages) BotsTabConfig() string {
+	return Catalog.Format(msgs.locale, "botsTabConfig", nil)
+}
+
+// BotsDefaultName says "新智能体"
+// in the language the app shows.
+func BotsDefaultName() string {
+	return i18n.Say(func(l string) string { return In(l).BotsDefaultName() })
+}
+
+// BotsDefaultName says "新智能体"
+// in the language of msgs.
+func (msgs Messages) BotsDefaultName() string {
+	return Catalog.Format(msgs.locale, "botsDefaultName", nil)
+}
+
+// BotsNameLabel says "名称"
+// in the language the app shows.
+func BotsNameLabel() string {
+	return i18n.Say(func(l string) string { return In(l).BotsNameLabel() })
+}
+
+// BotsNameLabel says "名称"
+// in the language of msgs.
+func (msgs Messages) BotsNameLabel() string {
+	return Catalog.Format(msgs.locale, "botsNameLabel", nil)
+}
+
+// BotsDescriptionPlaceholder says "一句话描述（可选）"
+// in the language the app shows.
+func BotsDescriptionPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).BotsDescriptionPlaceholder() })
+}
+
+// BotsDescriptionPlaceholder says "一句话描述（可选）"
+// in the language of msgs.
+func (msgs Messages) BotsDescriptionPlaceholder() string {
+	return Catalog.Format(msgs.locale, "botsDescriptionPlaceholder", nil)
+}
+
+// BotsFieldModel says "模型"
+// in the language the app shows.
+func BotsFieldModel() string {
+	return i18n.Say(func(l string) string { return In(l).BotsFieldModel() })
+}
+
+// BotsFieldModel says "模型"
+// in the language of msgs.
+func (msgs Messages) BotsFieldModel() string {
+	return Catalog.Format(msgs.locale, "botsFieldModel", nil)
+}
+
+// BotsModelFollowDefault says "跟随默认模型"
+// in the language the app shows.
+func BotsModelFollowDefault() string {
+	return i18n.Say(func(l string) string { return In(l).BotsModelFollowDefault() })
+}
+
+// BotsModelFollowDefault says "跟随默认模型"
+// in the language of msgs.
+func (msgs Messages) BotsModelFollowDefault() string {
+	return Catalog.Format(msgs.locale, "botsModelFollowDefault", nil)
+}
+
+// BotsFieldInstructions says "指令"
+// in the language the app shows.
+func BotsFieldInstructions() string {
+	return i18n.Say(func(l string) string { return In(l).BotsFieldInstructions() })
+}
+
+// BotsFieldInstructions says "指令"
+// in the language of msgs.
+func (msgs Messages) BotsFieldInstructions() string {
+	return Catalog.Format(msgs.locale, "botsFieldInstructions", nil)
+}
+
+// BotsInstructionsPlaceholder says "告诉它是谁、擅长什么、该怎么回答……"
+// in the language the app shows.
+func BotsInstructionsPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).BotsInstructionsPlaceholder() })
+}
+
+// BotsInstructionsPlaceholder says "告诉它是谁、擅长什么、该怎么回答……"
+// in the language of msgs.
+func (msgs Messages) BotsInstructionsPlaceholder() string {
+	return Catalog.Format(msgs.locale, "botsInstructionsPlaceholder", nil)
+}
+
+// BotsCharCount says "{count} 字"
+// in the language the app shows.
+func BotsCharCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).BotsCharCount(count) })
+}
+
+// BotsCharCount says "{count} 字"
+// in the language of msgs.
+func (msgs Messages) BotsCharCount(count int) string {
+	return Catalog.Format(msgs.locale, "botsCharCount", map[string]any{"count": count})
+}
+
+// BotsFieldPermission says "权限"
+// in the language the app shows.
+func BotsFieldPermission() string {
+	return i18n.Say(func(l string) string { return In(l).BotsFieldPermission() })
+}
+
+// BotsFieldPermission says "权限"
+// in the language of msgs.
+func (msgs Messages) BotsFieldPermission() string {
+	return Catalog.Format(msgs.locale, "botsFieldPermission", nil)
+}
+
+// BotsPermissionFollow says "跟随全局"
+// in the language the app shows.
+func BotsPermissionFollow() string {
+	return i18n.Say(func(l string) string { return In(l).BotsPermissionFollow() })
+}
+
+// BotsPermissionFollow says "跟随全局"
+// in the language of msgs.
+func (msgs Messages) BotsPermissionFollow() string {
+	return Catalog.Format(msgs.locale, "botsPermissionFollow", nil)
+}
+
+// BotsPermissionNoLooser says "全局设置是「请求批准」，这里不能更宽松"
+// in the language the app shows.
+func BotsPermissionNoLooser() string {
+	return i18n.Say(func(l string) string { return In(l).BotsPermissionNoLooser() })
+}
+
+// BotsPermissionNoLooser says "全局设置是「请求批准」，这里不能更宽松"
+// in the language of msgs.
+func (msgs Messages) BotsPermissionNoLooser() string {
+	return Catalog.Format(msgs.locale, "botsPermissionNoLooser", nil)
+}
+
+// BotsUnsavedChanges says "有未保存的更改"
+// in the language the app shows.
+func BotsUnsavedChanges() string {
+	return i18n.Say(func(l string) string { return In(l).BotsUnsavedChanges() })
+}
+
+// BotsUnsavedChanges says "有未保存的更改"
+// in the language of msgs.
+func (msgs Messages) BotsUnsavedChanges() string {
+	return Catalog.Format(msgs.locale, "botsUnsavedChanges", nil)
+}
+
+// BotsSaving says "保存中…"
+// in the language the app shows.
+func BotsSaving() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSaving() })
+}
+
+// BotsSaving says "保存中…"
+// in the language of msgs.
+func (msgs Messages) BotsSaving() string {
+	return Catalog.Format(msgs.locale, "botsSaving", nil)
+}
+
+// BotsSaveFailed says "保存失败"
+// in the language the app shows.
+func BotsSaveFailed() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSaveFailed() })
+}
+
+// BotsSaveFailed says "保存失败"
+// in the language of msgs.
+func (msgs Messages) BotsSaveFailed() string {
+	return Catalog.Format(msgs.locale, "botsSaveFailed", nil)
+}
+
+// BotsCreating says "创建中…"
+// in the language the app shows.
+func BotsCreating() string {
+	return i18n.Say(func(l string) string { return In(l).BotsCreating() })
+}
+
+// BotsCreating says "创建中…"
+// in the language of msgs.
+func (msgs Messages) BotsCreating() string {
+	return Catalog.Format(msgs.locale, "botsCreating", nil)
+}
+
+// BotsCreateFailed says "创建失败"
+// in the language the app shows.
+func BotsCreateFailed() string {
+	return i18n.Say(func(l string) string { return In(l).BotsCreateFailed() })
+}
+
+// BotsCreateFailed says "创建失败"
+// in the language of msgs.
+func (msgs Messages) BotsCreateFailed() string {
+	return Catalog.Format(msgs.locale, "botsCreateFailed", nil)
+}
+
+// BotsDraftHint says "名字和指令都可以先空着，创建后随时能改"
+// in the language the app shows.
+func BotsDraftHint() string {
+	return i18n.Say(func(l string) string { return In(l).BotsDraftHint() })
+}
+
+// BotsDraftHint says "名字和指令都可以先空着，创建后随时能改"
+// in the language of msgs.
+func (msgs Messages) BotsDraftHint() string {
+	return Catalog.Format(msgs.locale, "botsDraftHint", nil)
+}
+
+// BotsChooseAvatar says "选择头像"
+// in the language the app shows.
+func BotsChooseAvatar() string {
+	return i18n.Say(func(l string) string { return In(l).BotsChooseAvatar() })
+}
+
+// BotsChooseAvatar says "选择头像"
+// in the language of msgs.
+func (msgs Messages) BotsChooseAvatar() string {
+	return Catalog.Format(msgs.locale, "botsChooseAvatar", nil)
+}
+
+// BotsDeleteTitle says "删除「{name}」？"
+// in the language the app shows.
+func BotsDeleteTitle(name string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsDeleteTitle(name) })
+}
+
+// BotsDeleteTitle says "删除「{name}」？"
+// in the language of msgs.
+func (msgs Messages) BotsDeleteTitle(name string) string {
+	return Catalog.Format(msgs.locale, "botsDeleteTitle", map[string]any{"name": name})
+}
+
+// BotsDeleteDetail says "它的对话会归档，以后在归档里还能找到。"
+// in the language the app shows.
+func BotsDeleteDetail() string {
+	return i18n.Say(func(l string) string { return In(l).BotsDeleteDetail() })
+}
+
+// BotsDeleteDetail says "它的对话会归档，以后在归档里还能找到。"
+// in the language of msgs.
+func (msgs Messages) BotsDeleteDetail() string {
+	return Catalog.Format(msgs.locale, "botsDeleteDetail", nil)
+}
+
+// BotsDeleteFailed says "删除失败：{error}"
+// in the language the app shows.
+func BotsDeleteFailed(error string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsDeleteFailed(error) })
+}
+
+// BotsDeleteFailed says "删除失败：{error}"
+// in the language of msgs.
+func (msgs Messages) BotsDeleteFailed(error string) string {
+	return Catalog.Format(msgs.locale, "botsDeleteFailed", map[string]any{"error": error})
+}
+
+// BotsChatPlaceholder says "给 {name} 发消息"
+// in the language the app shows.
+func BotsChatPlaceholder(name string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsChatPlaceholder(name) })
+}
+
+// BotsChatPlaceholder says "给 {name} 发消息"
+// in the language of msgs.
+func (msgs Messages) BotsChatPlaceholder(name string) string {
+	return Catalog.Format(msgs.locale, "botsChatPlaceholder", map[string]any{"name": name})
+}
+
+// BotsChatUnavailable says "找不到这个智能体的对话"
+// in the language the app shows.
+func BotsChatUnavailable() string {
+	return i18n.Say(func(l string) string { return In(l).BotsChatUnavailable() })
+}
+
+// BotsChatUnavailable says "找不到这个智能体的对话"
+// in the language of msgs.
+func (msgs Messages) BotsChatUnavailable() string {
+	return Catalog.Format(msgs.locale, "botsChatUnavailable", nil)
+}
+
+// BotsLoadFailed says "智能体列表加载失败：{error}"
+// in the language the app shows.
+func BotsLoadFailed(error string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsLoadFailed(error) })
+}
+
+// BotsLoadFailed says "智能体列表加载失败：{error}"
+// in the language of msgs.
+func (msgs Messages) BotsLoadFailed(error string) string {
+	return Catalog.Format(msgs.locale, "botsLoadFailed", map[string]any{"error": error})
+}

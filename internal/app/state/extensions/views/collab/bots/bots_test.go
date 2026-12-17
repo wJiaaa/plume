@@ -1,0 +1,327 @@
+// bots_test.go 覆盖 Bots 视图的空状态与新建、左栏排序与状态、配置保存与权限收紧、删除与重命名，以及纯函数。
+package bots
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/infra/locales"
+)
+
+func TestEmptyStateThenCreateFromDraft(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(), newFakeHost()
+	e := newBotsEnv(t, bridge, host)
+
+	if !e.tt.HasText(m.BotsEmptyTitle()) || !e.tt.HasText(m.BotsSidebarEmpty()) {
+		t.Fatalf("没有智能体时应显示空状态，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+
+	e.click(m.BotsNewAgent())
+	ws := e.workspace()
+	if ws.selected.Peek() != draftID || ws.draft == nil || ws.draft.Avatar != testAvatarKeys[0] {
+		t.Fatalf("点新建应打开草稿并分到第一只头像，selected=%q draft=%+v", ws.selected.Peek(), ws.draft)
+	}
+	if !e.tt.HasText(m.BotsDraftHint()) || !e.tt.HasText(m.CommonCreate()) {
+		t.Fatalf("草稿底栏应只有说明与「创建」，texts=%q", e.tt.Texts())
+	}
+	if !e.tt.Focused(m.BotsNameLabel()) {
+		t.Fatal("新建后光标应停在名称上")
+	}
+
+	for range len([]rune(m.BotsDefaultName())) {
+		e.tt.Key(0, ui.KeyBackspace)
+	}
+	e.tt.Type("狐狸")
+	e.focusField(m.BotsFieldInstructions())
+	e.tt.Type("你是一只狐狸")
+	e.settle()
+	if ws.draft.Name != "狐狸" || ws.draft.Instructions != "你是一只狐狸" {
+		t.Fatalf("草稿应随输入写回工作区：%+v", ws.draft)
+	}
+
+	e.click(m.CommonCreate())
+	args := bridge.lastArgs(rpcCreate)
+	if args["name"] != "狐狸" || args["avatar"] != testAvatarKeys[0] || args["instructions"] != "你是一只狐狸" {
+		t.Fatalf("创建请求参数不对：%v", args)
+	}
+	if ws.draft != nil || ws.tab.Peek() != tabChat {
+		t.Fatalf("创建后应收掉草稿并切到对话，draft=%+v tab=%d", ws.draft, ws.tab.Peek())
+	}
+	if !e.tt.HasText("chat:s-1") || !e.tt.HasText("狐狸") {
+		t.Fatalf("创建后主区应挂载私聊、左栏应出现新智能体，texts=%q", e.tt.Texts())
+	}
+	e.dark.Set(true)
+	e.settle()
+	e.assertClean()
+}
+
+func TestCreateFailureKeepsDraftAndOffersRetry(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(), newFakeHost()
+	bridge.errs[rpcCreate] = errors.New("boom")
+	e := newBotsEnv(t, bridge, host)
+	e.click(m.BotsNewAgent())
+	e.click(m.CommonCreate())
+	if !e.tt.HasText(m.BotsCreateFailed()) || !e.tt.HasText(m.CommonRetry()) {
+		t.Fatalf("创建失败应显示「创建失败」与「重试」，texts=%q", e.tt.Texts())
+	}
+	if e.workspace().draft == nil {
+		t.Fatal("创建失败不能丢掉草稿")
+	}
+	delete(bridge.errs, rpcCreate)
+	e.click(m.CommonRetry())
+	if e.workspace().draft != nil || bridge.count(rpcCreate) != 2 {
+		t.Fatalf("重试应再次创建并收掉草稿，calls=%v", bridge.calls)
+	}
+	if bridge.lastArgs(rpcCreate)["name"] != m.BotsDefaultName() {
+		t.Fatalf("没改名时应用默认名字创建：%v", bridge.lastArgs(rpcCreate))
+	}
+}
+
+func TestSidebarOrderStatusAndSearch(t *testing.T) {
+	m := locales.In("zh-Hans")
+	base := testNow.Add(-2 * time.Hour).UnixMilli()
+	bridge := newFakeBridge(
+		seedBot("b000000000001", "Alpha", "fox", "s-a", base),
+		seedBot("b000000000002", "Beta", "cat", "s-b", base+1000),
+	)
+	host := newFakeHost()
+	host.setMeta("s-a", SessionMeta{Exists: true, UpdatedAt: testNow.Add(-10 * time.Minute).UnixMilli(), Preview: "最近一句"})
+	host.setMeta("s-b", SessionMeta{Exists: true, UpdatedAt: base + 1000})
+	e := newBotsEnv(t, bridge, host)
+	ws := e.workspace()
+
+	if got := sortedBotIDs(ws.bots, host.deps().meta, ""); strings.Join(got, ",") != "b000000000001,b000000000002" {
+		t.Fatalf("应按最近对话排序：%v", got)
+	}
+	if ws.selected.Peek() != "b000000000001" {
+		t.Fatalf("首次进入应选中最近活跃的智能体，got=%q", ws.selected.Peek())
+	}
+	if !e.tt.HasText("最近一句") || !e.tt.HasText("15:20") {
+		t.Fatalf("左栏应显示最近一句与今天的时分，texts=%q", e.tt.Texts())
+	}
+
+	host.setMeta("s-b", SessionMeta{Exists: true, UpdatedAt: base + 1000, Running: true})
+	e.settle()
+	if !e.tt.HasText(m.BotsStatusReplying()) {
+		t.Fatalf("回复中应显示「回复中…」，texts=%q", e.tt.Texts())
+	}
+	host.setMeta("s-b", SessionMeta{Exists: true, UpdatedAt: base + 1000, Running: true, AwaitingApproval: true})
+	e.settle()
+	if !e.tt.HasText(m.BotsStatusAwaiting()) || e.tt.HasText(m.BotsStatusReplying()) {
+		t.Fatalf("等审批优先于回复中，texts=%q", e.tt.Texts())
+	}
+	host.setMeta("s-b", SessionMeta{Exists: true, UpdatedAt: base + 1000, Failed: true})
+	e.settle()
+	if !e.tt.HasText(m.BotsStatusFailed()) {
+		t.Fatalf("出错应显示「出错了」，texts=%q", e.tt.Texts())
+	}
+
+	// 未读：没在看的智能体有了新进展才算，正在看的随时记为已读。
+	if ws.unread("b000000000002", host.metas["s-b"]) {
+		t.Fatal("初次载入不应整列未读")
+	}
+	host.setMeta("s-b", SessionMeta{Exists: true, UpdatedAt: testNow.UnixMilli()})
+	e.settle()
+	if !ws.unread("b000000000002", host.metas["s-b"]) {
+		t.Fatal("没在看的智能体有新回复应算未读")
+	}
+	host.setMeta("s-a", SessionMeta{Exists: true, UpdatedAt: testNow.UnixMilli() + 5})
+	e.settle()
+	if ws.unread("b000000000001", host.metas["s-a"]) {
+		t.Fatal("正在看的智能体不应算未读")
+	}
+	e.click("Beta")
+	if ws.unread("b000000000002", host.metas["s-b"]) {
+		t.Fatal("点开后应记为已读")
+	}
+
+	ws.query.Set("zzz")
+	e.settle()
+	if !e.tt.HasText(m.BotsNoMatch()) {
+		t.Fatalf("搜索无结果应提示，texts=%q", e.tt.Texts())
+	}
+	if got := sortedBotIDs(ws.bots, host.deps().meta, "ALP"); strings.Join(got, ",") != "b000000000001" {
+		t.Fatalf("搜索只按名称且不区分大小写：%v", got)
+	}
+	e.assertClean()
+}
+
+func TestConfigSaveOnlyChangedFieldsAndClampPermission(t *testing.T) {
+	m := locales.In("zh-Hans")
+	rec := seedBot("b000000000001", "Alpha", "fox", "s-a", testNow.Add(-time.Hour).UnixMilli())
+	rec.Instructions = "旧指令"
+	bridge, host := newFakeBridge(rec), newFakeHost()
+	host.setMeta("s-a", SessionMeta{Exists: true, UpdatedAt: rec.CreatedAt, ModelID: "opus"})
+	e := newBotsEnv(t, bridge, host)
+
+	e.click(m.BotsTabConfig())
+	if e.workspace().tab.Peek() != tabConfig {
+		t.Fatal("应切到配置")
+	}
+	if bridge.count(rpcGet) == 0 {
+		t.Fatal("配置页应拉取带指令全文的记录")
+	}
+	if host.pickerSel["bots-model-b000000000001"] != "opus" {
+		t.Fatalf("模型菜单应显示会话模型：%v", host.pickerSel)
+	}
+	if e.tt.HasText(m.BotsUnsavedChanges()) {
+		t.Fatal("没改动时不应出现底栏")
+	}
+
+	e.focusField(m.BotsFieldInstructions())
+	e.tt.Type("！")
+	e.settle()
+	if !e.tt.HasText(m.BotsUnsavedChanges()) {
+		t.Fatalf("改了指令应出现「有未保存的更改」，texts=%q", e.tt.Texts())
+	}
+	e.tt.Key(0, ui.KeyBackspace)
+	e.settle()
+	if e.tt.HasText(m.BotsUnsavedChanges()) {
+		t.Fatal("改回去后底栏应自动消失")
+	}
+	e.tt.Type("！")
+	e.settle()
+	e.click(m.CommonSave())
+	args := bridge.lastArgs(rpcUpdate)
+	if _, hasName := args["name"]; hasName || !strings.HasSuffix(args["instructions"].(string), "！") {
+		t.Fatalf("保存只应发送改动的字段：%v", args)
+	}
+	if e.tt.HasText(m.BotsUnsavedChanges()) {
+		t.Fatal("保存成功后底栏应消失")
+	}
+
+	// 模型直接改在会话上，不算未保存。
+	host.pickerPick["bots-model-b000000000001"]("sonnet")
+	e.settle()
+	if len(host.modelSets) != 1 || host.modelSets[0] != "s-a=sonnet" || e.tt.HasText(m.BotsUnsavedChanges()) {
+		t.Fatalf("模型应直接改到会话且不算未保存：%v", host.modelSets)
+	}
+
+	// 全局是「请求批准」时，「帮我批准」会弹回，并常驻说明。
+	host.global.Set("ask")
+	e.settle()
+	if !e.tt.HasText(m.BotsPermissionNoLooser()) {
+		t.Fatalf("全局请求批准时应显示说明，texts=%q", e.tt.Texts())
+	}
+	e.click(m.SettingsPermissionAuto())
+	if e.tt.HasText(m.BotsUnsavedChanges()) {
+		t.Fatal("比全局宽松的档位应弹回，不产生改动")
+	}
+	e.click(m.SettingsPermissionAsk())
+	if !e.tt.HasText(m.BotsUnsavedChanges()) {
+		t.Fatal("收紧档位应算改动")
+	}
+	bridge.errs[rpcUpdate] = errors.New("disk full")
+	e.click(m.CommonSave())
+	if !e.tt.HasText(m.BotsSaveFailed()) || !e.tt.HasText(m.CommonRetry()) {
+		t.Fatalf("保存失败应显示「保存失败」与「重试」，texts=%q", e.tt.Texts())
+	}
+	delete(bridge.errs, rpcUpdate)
+	e.click(m.CommonRetry())
+	if bridge.bots[0].Permission != permAsk || e.tt.HasText(m.BotsUnsavedChanges()) {
+		t.Fatalf("重试应保存成功：%+v", bridge.bots[0])
+	}
+	e.assertClean()
+}
+
+func TestDeleteFromRowMenuAndRenameFromHeader(t *testing.T) {
+	m := locales.In("zh-Hans")
+	base := testNow.Add(-3 * time.Hour).UnixMilli()
+	bridge := newFakeBridge(
+		seedBot("b000000000001", "Alpha", "fox", "s-a", base+2000),
+		seedBot("b000000000002", "Beta", "cat", "s-b", base),
+	)
+	host := newFakeHost()
+	e := newBotsEnv(t, bridge, host)
+	ws := e.workspace()
+
+	e.click(m.CommonMoreActions())
+	e.click(m.SessionMenuRename())
+	if ws.tab.Peek() != tabConfig || !e.tt.Focused(m.BotsNameLabel()) {
+		t.Fatalf("重命名应切到配置并聚焦名称，tab=%d", ws.tab.Peek())
+	}
+
+	if err := e.tt.RightClick("Alpha"); err != nil {
+		t.Fatalf("右键失败: %v", err)
+	}
+	e.settle()
+	e.click(m.CommonDelete())
+	if !e.tt.HasText(m.BotsDeleteTitle("Alpha")) || !e.tt.HasText(m.BotsDeleteDetail()) {
+		t.Fatalf("应弹出删除确认，texts=%q", e.tt.Texts())
+	}
+	e.click(m.CommonDelete())
+	if bridge.count(rpcDelete) != 1 || len(ws.bots) != 1 || ws.selected.Peek() != "b000000000002" {
+		t.Fatalf("删除后应移除记录并改选另一个，calls=%v selected=%q", bridge.calls, ws.selected.Peek())
+	}
+	if e.tt.HasText(m.BotsDeleteDetail()) {
+		t.Fatal("删除成功后确认框应关闭")
+	}
+	e.assertClean()
+}
+
+func TestChangedEventReloadsAndCloseReleases(t *testing.T) {
+	bridge, host := newFakeBridge(seedBot("b000000000001", "Alpha", "fox", "s-a", testNow.UnixMilli())), newFakeHost()
+	e := newBotsEnv(t, bridge, host)
+	before := bridge.count(rpcList)
+	bridge.bots = append(bridge.bots, seedBot("b000000000002", "Gamma", "owl", "s-g", testNow.UnixMilli()+1))
+	bridge.emitChanged()
+	e.settle()
+	if bridge.count(rpcList) <= before || !e.tt.HasText("Gamma") {
+		t.Fatalf("收到 bots.changed 应重新拉取列表，texts=%q", e.tt.Texts())
+	}
+	e.tt.Close()
+	if len(botsWorkspaces) != 0 {
+		t.Fatalf("全部卸载后应摘除工作区：%v", botsWorkspaces)
+	}
+	if bridge.unsubbed == 0 {
+		t.Fatal("卸载时应退订插件事件")
+	}
+}
+
+func TestPureHelpers(t *testing.T) {
+	now := time.Date(2026, 12, 17, 15, 30, 0, 0, time.Local)
+	cases := map[int64]string{
+		now.Add(-time.Hour).UnixMilli():                              "14:30",
+		time.Date(2026, 12, 16, 23, 0, 0, 0, time.Local).UnixMilli(): locales.SessionCardYesterday(),
+		time.Date(2026, 12, 12, 9, 0, 0, 0, time.Local).UnixMilli():  locales.SessionCardDaysAgo(5),
+		time.Date(2026, 10, 3, 9, 0, 0, 0, time.Local).UnixMilli():   "10/3",
+		0: "",
+	}
+	for ms, want := range cases {
+		if got := formatWhen(ms, now); got != want {
+			t.Fatalf("formatWhen(%d)=%q want %q", ms, got, want)
+		}
+	}
+	bots := []botRecord{{Avatar: "fox"}, {Avatar: "cat"}}
+	if got := nextAvatar(testAvatarKeys, bots); got != "shiba" {
+		t.Fatalf("应分到第一只没被用过的头像，got=%q", got)
+	}
+	all := make([]botRecord, len(testAvatarKeys)+1)
+	for i := range all {
+		all[i].Avatar = testAvatarKeys[i%len(testAvatarKeys)]
+	}
+	if got := nextAvatar(testAvatarKeys, all); got != testAvatarKeys[1] {
+		t.Fatalf("全部用过后应按数量轮换，got=%q", got)
+	}
+	if permAllowed(permAuto, permAsk) || !permAllowed(permAsk, permAsk) || !permAllowed(permAuto, "full") || !permAllowed(permFollow, permAsk) {
+		t.Fatal("权限只能收紧，不能比全局宽松")
+	}
+	if permValue(permIndex(permAsk)) != permAsk || permValue(9) != permFollow || permIndex("weird") != 0 {
+		t.Fatal("权限档位换算不对")
+	}
+	if statusOf(SessionMeta{Running: true, AwaitingApproval: true, Failed: true}) != statusAwaiting ||
+		statusOf(SessionMeta{Running: true, Failed: true}) != statusReplying ||
+		statusOf(SessionMeta{Failed: true}) != statusFailed {
+		t.Fatal("状态优先级应为 等你确认 > 回复中 > 出错了")
+	}
+	if !validValues(formValues{Name: strings.Repeat("名", maxNameRunes)}) || validValues(formValues{Name: strings.Repeat("名", maxNameRunes+1)}) {
+		t.Fatal("名称长度按字符计")
+	}
+}

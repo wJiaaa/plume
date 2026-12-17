@@ -845,6 +845,7 @@ func TestStartPaneFingerprintChangeNotifiesPanelDomain(t *testing.T) {
 		"plume.pull-requests",
 		"plume.browser",
 		"plume.preview",
+		"plume.bots",
 	}
 	h.applyUntil("全部自启内置插件就绪", func() bool {
 		ready := make(map[string]bool, len(startupBuiltinIDs))
@@ -1054,7 +1055,7 @@ func TestBootstrapBuiltinPluginsAndValidateBindings(t *testing.T) {
 	pluginRT.Attach(h.app.PluginSurfaces.SetSurfaces)
 
 	if err := h.app.bootstrapBuiltinPlugins(pluginRT, h.app.DataDir); err != nil {
-		t.Fatalf("bootstrapBuiltinPlugins 应对全量 26 入口与 14 内置清单校验通过，实际错误: %v", err)
+		t.Fatalf("bootstrapBuiltinPlugins 应对全量 29 入口与 15 内置清单校验通过，实际错误: %v", err)
 	}
 
 	// 反例：注册冗余未知键时，validateBuiltinViewBindings 必须显式报错。

@@ -76,3 +76,41 @@ func TestEmbeddedBrandAssets(t *testing.T) {
 		t.Fatal("PluginIconPNG 必须拦截路径穿越键名")
 	}
 }
+
+func TestEmbeddedAnimalAvatars(t *testing.T) {
+	keys := AnimalAvatarKeys()
+	if len(keys) != 16 {
+		t.Fatalf("应内嵌 16 枚智能体动物头像，got=%d", len(keys))
+	}
+	seen := map[string]bool{}
+	for _, k := range keys {
+		if seen[k] {
+			t.Fatalf("动物头像键重复：%s", k)
+		}
+		seen[k] = true
+		raw, ok := AnimalAvatarPNG(k)
+		if !ok {
+			t.Fatalf("缺少动物头像 PNG：%s", k)
+		}
+		img, err := png.Decode(bytes.NewReader(raw))
+		if err != nil || img.Bounds().Dx() != 192 || img.Bounds().Dy() != 192 {
+			t.Fatalf("动物头像 %s 须为 192×192 合法 PNG：err=%v", k, err)
+		}
+		// 圆形裁切：四角透明、圆心不透明。
+		if _, _, _, a := img.At(0, 0).RGBA(); a != 0 {
+			t.Fatalf("动物头像 %s 左上角应透明", k)
+		}
+		if _, _, _, a := img.At(96, 96).RGBA(); a != 0xffff {
+			t.Fatalf("动物头像 %s 圆心应不透明", k)
+		}
+	}
+	keys[0] = "mutated"
+	if AnimalAvatarKeys()[0] == "mutated" {
+		t.Fatal("AnimalAvatarKeys 必须返回副本")
+	}
+	for _, bad := range []string{"", "../logo", "fox.png", "unknown"} {
+		if _, ok := AnimalAvatarPNG(bad); ok {
+			t.Fatalf("非法或未知动物键 %q 不应命中", bad)
+		}
+	}
+}
