@@ -120,7 +120,7 @@ func (ctrl *sidebarCtrl) buildGroupRow(id string) {
 						s.FontSize(11.5), s.SingleLine(true), s.MinWidth(0),
 						s.Dynamic(func() s.Attr {
 							cur := r.Get()
-							if ctrl.replying(group()) != "" {
+							if st, _ := ctrl.groupStatus(group()); st == statusAwaiting {
 								return s.TextColor(cur.Accent)
 							}
 							return s.TextColor(cur.InkMuted)
@@ -143,19 +143,32 @@ func (ctrl *sidebarCtrl) buildGroupRow(id string) {
 	row.OnShortcut(ui.Shift, ui.KeyF10, openByKey)
 }
 
-// replying 返回群里第一个正在回复的成员名字；群成员会话专属于这个群，所以它在跑就是在群里回复。
-func (ctrl *sidebarCtrl) replying(g groupRecord) string {
+// groupStatus 返回群行的状态：有成员等你审批时是等你确认，否则有人在跑就是回复中，并带上第一个回复者的名字。
+// 群成员会话专属于这个群，所以它在跑就是在群里回复。
+func (ctrl *sidebarCtrl) groupStatus(g groupRecord) (rowStatus, string) {
+	replying := ""
 	for _, m := range g.Members {
-		if ctrl.deps.live(m.SessionID).Running {
-			return ctrl.ws.botName(m.BotID)
+		l := ctrl.deps.live(m.SessionID)
+		if l.AwaitingApproval {
+			return statusAwaiting, ""
+		}
+		if l.Running && replying == "" {
+			replying = ctrl.ws.botName(m.BotID)
 		}
 	}
-	return ""
+	if replying != "" {
+		return statusReplying, replying
+	}
+	return statusIdle, ""
 }
 
-// groupSecondLine 返回群行第二行：有人回复中时显示，否则是最后一条消息，再没有就显示人数。
+// groupSecondLine 返回群行第二行：有成员等你审批时是「等你确认」，有人回复时是谁在回复，
+// 否则是最后一条消息，再没有就显示人数。
 func (ctrl *sidebarCtrl) groupSecondLine(g groupRecord) string {
-	if name := ctrl.replying(g); name != "" {
+	switch st, name := ctrl.groupStatus(g); st {
+	case statusAwaiting:
+		return locales.BotsStatusAwaiting()
+	case statusReplying:
 		return locales.BotsGroupReplying(name)
 	}
 	if g.LastPreview == "" {
@@ -167,5 +180,5 @@ func (ctrl *sidebarCtrl) groupSecondLine(g groupRecord) string {
 			author = locales.BotsFormerMember()
 		}
 	}
-	return locales.BotsGroupPreview(author, g.LastPreview)
+	return locales.BotsGroupPreview(author, plainLine(g.LastPreview))
 }

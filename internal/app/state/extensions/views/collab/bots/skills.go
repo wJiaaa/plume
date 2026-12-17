@@ -13,11 +13,15 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
-	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
-const skillPreviewMaxHeight = 280
+const (
+	skillPreviewMaxHeight = 280
+	// skillCardMinWidth 让技能网格在配置页最宽时排两列，窄到放不下两列时自动变一列。
+	skillCardMinWidth = 240
+)
 
 type skillsSection struct {
 	p     *pageCtrl
@@ -128,7 +132,7 @@ func (k *skillsSection) build() {
 			)
 		})
 		ui.Box().Key("bots-skills-grid-"+k.botID).Style(
-			s.Width(s.Fill), s.Columns(s.Repeat(2, s.Fr(1))), s.Gap(theme.Space8),
+			s.Width(s.Fill), s.Columns(s.RepeatAutoFill(s.Fr(1).Min(skillCardMinWidth))), s.Gap(theme.Space8),
 		).Children(func() {
 			ui.For(func() []string {
 				items := k.skills.Get()
@@ -194,10 +198,6 @@ func (k *skillsSection) buildDraft(r ui.Reader[theme.Palette], d skillDraft) {
 		}),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-			ui.Icon(icons.Sparkles).Style(
-				s.Width(14), s.Height(14), s.NoShrink(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
-			)
 			ui.Text(d.Name).Style(
 				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
@@ -243,7 +243,7 @@ func (k *skillsSection) buildDraft(r ui.Reader[theme.Palette], d skillDraft) {
 		})
 		ui.Show(open, func() {
 			ui.Box().Key(key+"-preview").Style(
-				s.Width(s.Fill), s.BorderWidth(1),
+				s.Width(s.Fill), s.BorderWidth(1), theme.MotionAttr(motion.CollapseSpec()),
 				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.LineSoft))
 				}),

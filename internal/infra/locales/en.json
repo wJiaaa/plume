@@ -4163,7 +4163,7 @@
   "botsNoMatch": "No matching agents",
   "botsSidebarEmpty": "No agents yet",
   "botsStatusReplying": "Replying…",
-  "botsStatusAwaiting": "Needs your approval",
+  "botsStatusAwaiting": "Waiting for you",
   "botsStatusFailed": "Something went wrong",
   "botsEmptyTitle": "Create an agent and chat with it",
   "botsTabChat": "Chat",
@@ -4319,7 +4319,7 @@
   },
   "botsFlowPrevRound": "Previous round",
   "botsFlowNextRound": "Next round",
-  "botsFlowDetail": "{name}'s full run",
+  "botsFlowDetail": "{name}'s full reply",
   "@botsFlowDetail": {
     "placeholders": {
       "name": {
@@ -4329,7 +4329,6 @@
   },
   "botsJobQueued": "Queued",
   "botsJobRunning": "Replying",
-  "botsJobDone": "Replied",
   "botsJobStopped": "Stopped",
   "botsJobFailed": "Failed",
   "botsTokens": "{count} tokens",
@@ -4374,7 +4373,7 @@
   "botsGroupDeleteDetail": "Group messages are deleted too. Each member's private chat stays.",
   "botsGroupDelete": "Delete group",
   "botsMemoryTitle": "Memory",
-  "botsMemoryHint": "What it remembers long term, included in every conversation. It records these itself while chatting, and you can edit them here.",
+  "botsMemoryHint": "Included in every chat. It adds these itself, and you can edit them.",
   "botsMemoryCount": "{count} saved",
   "@botsMemoryCount": {
     "placeholders": {
@@ -4384,15 +4383,15 @@
     }
   },
   "botsMemoryDisabled": "Project memory is off in Settings › Memory, so it won't read or write these.",
-  "botsMemoryShared": "Its folder is inside the Git repository {path}, so it shares memory with conversations there.",
+  "botsMemoryShared": "Shares memory with chats in the Git repository {path}",
   "botsMemoryEmpty": "Nothing remembered yet",
   "botsMemoryAdd": "Add memory",
   "botsMemoryEdit": "Edit",
   "botsMemoryPlaceholder": "Something it should always remember. Press Enter to save",
   "botsMemoryFailed": "Couldn't update memory: {error}",
   "botsSkillsTitle": "Skills",
-  "botsSkillsHint": "Skills only this agent can use, kept in its own folder. Global skills are shared by every conversation and managed in Settings › Skills.",
-  "botsSkillsEmpty": "No skills of its own yet. When it works out an approach worth reusing, it proposes a skill draft for you to review.",
+  "botsSkillsHint": "Skills only this agent uses. Manage global skills in Settings › Skills.",
+  "botsSkillsEmpty": "None yet. It proposes a draft here when it finds something worth reusing.",
   "botsSkillsPending": "To review · {count}",
   "@botsSkillsPending": {
     "placeholders": {

@@ -388,17 +388,24 @@ func TestGroupSidebarRowPreviewMuteAndDelete(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
 	g := seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002")
-	g.LastSeq, g.LastAt, g.LastAuthor, g.LastPreview, g.Muted = 1, testNow.Add(-time.Minute).UnixMilli(), authorUser, "开会", true
+	g.LastSeq, g.LastAt, g.LastAuthor, g.LastPreview, g.Muted = 1, testNow.Add(-time.Minute).UnixMilli(), authorUser, "**开会**", true
 	bridge.groups = newGroupFake(g)
 	e := newBotsEnv(t, bridge, host)
 	if !e.tt.HasText(m.BotsGroupPreview(m.BotsYou(), "开会")) {
-		t.Fatalf("群行第二行应是最后一条消息，texts=%q", e.tt.Texts())
+		t.Fatalf("群行第二行应是去掉 Markdown 标记的最后一条消息，texts=%q", e.tt.Texts())
 	}
 	host.setLive("gs-b000000000001", MemberLive{Running: true})
 	e.settle()
 	if !e.tt.HasText(m.BotsGroupReplying("小狐")) {
 		t.Fatalf("成员回复中时群行应显示「小狐 回复中…」，texts=%q", e.tt.Texts())
 	}
+	host.setLive("gs-b000000000002", MemberLive{Running: true, AwaitingApproval: true})
+	e.settle()
+	if !e.tt.HasText(m.BotsStatusAwaiting()) || e.tt.HasText(m.BotsGroupReplying("小狐")) {
+		t.Fatalf("有成员等审批时群行应显示「等你确认」，texts=%q", e.tt.Texts())
+	}
+	host.setLive("gs-b000000000002", MemberLive{})
+	e.settle()
 	if err := e.tt.RightClick("攻关小组"); err != nil {
 		t.Fatal(err)
 	}

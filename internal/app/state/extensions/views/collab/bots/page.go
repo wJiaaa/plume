@@ -12,6 +12,7 @@ import (
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -43,6 +44,8 @@ type pageCtrl struct {
 	deps     Deps
 	view     pluginsurface.View
 	disposed bool
+	// tabReveal 在「对话 | 配置」切换时淡入下面的内容，由 watchReveals 触发。
+	tabReveal *motion.ContentReveal
 }
 
 // BuildPage 渲染 Bots 主区并托管删除确认。须在 MyGo UI 主线程调用。
@@ -65,8 +68,9 @@ func BuildPage(v pluginsurface.View, deps Deps) {
 	}
 	p.watchSeen(c)
 
+	pageReveal := p.watchReveals()
 	ui.Column().Key("bots-page").Style(
-		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
+		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), pageReveal.OpacityAttr(),
 	).Children(func() {
 		ui.DynamicOn(p.key, func(k pageKey) {
 			switch k.mode {
@@ -87,6 +91,33 @@ func BuildPage(v pluginsurface.View, deps Deps) {
 	p.buildDeleteDialog()
 	p.buildGroupDeleteDialog()
 	p.buildNewGroupDialog()
+}
+
+// watchReveals 让主区切换时淡入，和 Plume 切换会话一致：换智能体或群组时整页淡入，
+// 「对话 | 配置」切换时只淡入顶栏下面的内容；首屏加载出列表时不动。
+func (p *pageCtrl) watchReveals() *motion.ContentReveal {
+	page := motion.NewContentReveal(motion.RevealContent)
+	p.tabReveal = motion.NewContentReveal(motion.RevealContent)
+	reduced := theme.ReducedOf(theme.Reader())
+	type switchKey struct {
+		page pageKey
+		tab  int
+	}
+	ui.Watch(func() switchKey {
+		return switchKey{page: p.key(), tab: p.ws.tab.Get()}
+	}, func(next, prev switchKey) {
+		switch {
+		case prev.page.mode == modeLoading:
+			// 首次运行时 prev 是零值，也就是加载中，和首屏加载完成一样都不动。
+		case next.page != prev.page:
+			page.Trigger(1, ui.Untrack(reduced))
+		case next.tab > prev.tab:
+			p.tabReveal.Trigger(1, ui.Untrack(reduced))
+		default:
+			p.tabReveal.Trigger(-1, ui.Untrack(reduced))
+		}
+	})
+	return page
 }
 
 func (p *pageCtrl) key() pageKey {
@@ -324,7 +355,7 @@ func (p *pageCtrl) buildMoreMenu(id string) {
 func (p *pageCtrl) buildBot(id string) {
 	ws := p.ws
 	p.buildHeader(id)
-	ui.Column().Key("bots-body-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
+	ui.Column().Key("bots-body-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), p.tabReveal.OpacityAttr()).Children(func() {
 		ui.Column().Key("bots-chat-wrap-"+id).
 			Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0)).
 			Hidden(func() bool { return ws.tab.Get() != tabChat }).

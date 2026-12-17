@@ -303,11 +303,10 @@ func (t *timeline) buildLive(j replyJob) {
 					OnClick: func() { ws.stop(t.c.gid, j.BotID) },
 				})
 			})
+			// 还没写出字时正文留空：顶部一行已经显示「回复中」或当前动作。
 			ui.Show(func() bool { return live().Text != "" }, func() {
 				opts := markdownOptions(r, theme.FontBody)
 				markdown.Stream(func() string { return live().Text }, func() bool { return !live().Running }, opts).Key(key + "-md")
-			}, func() {
-				buildTypingDots(key+"-dots", r)
 			})
 		})
 	})
@@ -319,18 +318,6 @@ func (t *timeline) buildQueued(names func() string) {
 		s.FontSize(theme.FontCaption), s.Padding(0, 0, 0, replyAvatarSize+theme.Space10),
 		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 	)
-}
-
-// buildTypingDots 是还没写出字时的三点占位。
-func buildTypingDots(key string, r ui.Reader[theme.Palette]) {
-	ui.Row().Key(key).Style(s.Gap(4), s.Padding(6, 0), s.Align(s.Center)).Children(func() {
-		for i := 0; i < 3; i++ {
-			ui.Box().Style(
-				s.Width(5), s.Height(5), s.Radius(3),
-				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-			)
-		}
-	})
 }
 
 func markdownOptions(r ui.Reader[theme.Palette], size float32) *markdown.Options {

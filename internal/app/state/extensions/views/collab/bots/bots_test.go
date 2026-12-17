@@ -321,6 +321,19 @@ func TestPureHelpers(t *testing.T) {
 		statusOf(SessionMeta{Failed: true}) != statusFailed {
 		t.Fatal("状态优先级应为 等你确认 > 回复中 > 出错了")
 	}
+	for in, want := range map[string]string{
+		"**整体可行**，有两处要补": "整体可行，有两处要补", "## 结论": "结论", "> 引用 `code`": "引用 code",
+		"- 回滚步骤": "回滚步骤", "12. 压测": "压测", "2*3 和 snake_case": "2*3 和 snake_case", "#tag": "#tag",
+	} {
+		if got := plainLine(in); got != want {
+			t.Fatalf("plainLine(%q)=%q，want %q", in, got, want)
+		}
+	}
+	pending := botRecord{PendingSkills: 1}
+	if botStatus(pending, SessionMeta{}) != statusAwaiting || botStatus(pending, SessionMeta{Failed: true}) != statusAwaiting ||
+		botStatus(pending, SessionMeta{Running: true}) != statusReplying || botStatus(botRecord{}, SessionMeta{}) != statusIdle {
+		t.Fatal("有技能草稿待确认时，空闲或出错都应显示等你确认，回复中照旧")
+	}
 	if !validValues(formValues{Name: strings.Repeat("名", maxNameRunes)}) || validValues(formValues{Name: strings.Repeat("名", maxNameRunes+1)}) {
 		t.Fatal("名称长度按字符计")
 	}

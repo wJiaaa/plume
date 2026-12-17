@@ -17,6 +17,7 @@ import (
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -70,6 +71,8 @@ func (f *flowPanel) build() {
 	})
 	ui.Column().Key("bots-flow-"+gid).Style(
 		s.Height(s.Fill), s.MinHeight(0), s.NoShrink(true), s.BorderWidth(0, 0, 0, 1),
+		// 打开、收起时沿横向展开 / 折叠，从右侧滑出；整页刚显示时不动。
+		theme.MotionAttr(motion.CollapseSpec()),
 		s.Dynamic(func() s.Attr {
 			if f.p.narrow() {
 				return s.Of(s.Width(s.Fill), s.Grow(1))
@@ -395,7 +398,12 @@ func (f *flowPanel) buildCardBody(r ui.Reader[theme.Palette], j replyJob, live f
 	ui.Show(func() bool { return text() != "" }, func() {
 		ui.Text(text).Style(
 			s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.MaxLines(2),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+				if j.State == jobRunning && live().AwaitingApproval {
+					return cur.Accent
+				}
+				return cur.InkMuted
+			})),
 		)
 	})
 }
@@ -431,30 +439,22 @@ func (f *flowPanel) elapsed(j replyJob) string {
 	return formatDuration(time.Duration(max(end-j.StartedAt, 0)) * time.Millisecond)
 }
 
+// buildJobState 只给排队、停止和出错写一个词；回复中和已回复不标，正文和用时已经说明了。
 func buildJobState(r ui.Reader[theme.Palette], state string) {
 	label := map[string]func() string{
-		jobQueued: locales.BotsJobQueued, jobRunning: locales.BotsJobRunning, jobDone: locales.BotsJobDone,
-		jobStopped: locales.BotsJobStopped, jobFailed: locales.BotsJobFailed,
+		jobQueued: locales.BotsJobQueued, jobStopped: locales.BotsJobStopped, jobFailed: locales.BotsJobFailed,
 	}[state]
 	if label == nil {
 		return
 	}
 	ui.Text(label).Style(
-		s.FontSize(theme.FontMicro), s.SingleLine(true), s.NoShrink(true), s.Padding(2, 7),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			fg := cur.InkMuted
-			switch state {
-			case jobRunning:
-				fg = cur.Accent
-			case jobDone:
-				fg = cur.Ok
-			case jobFailed:
-				fg = cur.Danger
-			case jobStopped:
-				fg = cur.InkFaint
+		s.FontSize(theme.FontLabel), s.SingleLine(true), s.NoShrink(true),
+		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+			if state == jobFailed {
+				return cur.Danger
 			}
-			return s.Of(s.TextColor(fg), s.Background(fg.Alpha(0.1)), s.Radius(cur.RSM))
-		}),
+			return cur.InkFaint
+		})),
 	)
 }
 
@@ -504,7 +504,7 @@ func firstLine(text string, maxRunes int) string {
 	if i := strings.IndexByte(text, '\n'); i >= 0 {
 		text = text[:i]
 	}
-	return clip(text, maxRunes)
+	return clip(plainLine(text), maxRunes)
 }
 
 func lastLine(text string, maxRunes int) string {
@@ -512,7 +512,7 @@ func lastLine(text string, maxRunes int) string {
 	if i := strings.LastIndexByte(text, '\n'); i >= 0 {
 		text = text[i+1:]
 	}
-	return clip(text, maxRunes)
+	return clip(plainLine(text), maxRunes)
 }
 
 func clip(text string, maxRunes int) string {

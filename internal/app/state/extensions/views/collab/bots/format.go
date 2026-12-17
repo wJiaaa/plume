@@ -38,6 +38,35 @@ func statusOf(m SessionMeta) rowStatus {
 	}
 }
 
+// mdInline 是摘要里要去掉的行内 Markdown 标记；单个 * 和 _ 保留，免得误伤乘号和 snake_case。
+var mdInline = strings.NewReplacer("**", "", "__", "", "~~", "", "`", "")
+
+// plainLine 把一段回复摘成纯文本：去掉行首的标题、引用和列表标记，以及粗体、删除线和行内代码标记。
+// 左栏第二行和执行流程卡片只显示文字，不显示 Markdown 符号。
+func plainLine(text string) string {
+	t := strings.TrimSpace(text)
+	if h := strings.TrimLeft(t, "#"); len(h) < len(t) && strings.HasPrefix(h, " ") {
+		t = h
+	} else if strings.HasPrefix(t, ">") {
+		t = t[1:]
+	} else if len(t) > 2 && strings.ContainsRune("-*+", rune(t[0])) && t[1] == ' ' {
+		t = t[2:]
+	} else if n := len(t) - len(strings.TrimLeft(t, "0123456789")); n > 0 && len(t) > n+1 && (t[n] == '.' || t[n] == ')') && t[n+1] == ' ' {
+		t = t[n+2:]
+	}
+	return strings.TrimSpace(mdInline.Replace(t))
+}
+
+// botStatus 在会话状态之外再看技能草稿：有草稿待确认时，空闲或出错的智能体也显示「等你确认」。
+// 回复中仍显示回复中，回复完再提醒确认。
+func botStatus(b botRecord, m SessionMeta) rowStatus {
+	st := statusOf(m)
+	if b.PendingSkills > 0 && (st == statusIdle || st == statusFailed) {
+		return statusAwaiting
+	}
+	return st
+}
+
 // lastActivity 返回排序用的最近活动时间：会话更新时间，缺失时退回创建时间。
 func lastActivity(b botRecord, m SessionMeta) int64 {
 	return max(m.UpdatedAt, b.CreatedAt)

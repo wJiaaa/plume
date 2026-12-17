@@ -50137,18 +50137,6 @@ func (msgs Messages) BotsJobRunning() string {
 	return Catalog.Format(msgs.locale, "botsJobRunning", nil)
 }
 
-// BotsJobDone says "已回复"
-// in the language the app shows.
-func BotsJobDone() string {
-	return i18n.Say(func(l string) string { return In(l).BotsJobDone() })
-}
-
-// BotsJobDone says "已回复"
-// in the language of msgs.
-func (msgs Messages) BotsJobDone() string {
-	return Catalog.Format(msgs.locale, "botsJobDone", nil)
-}
-
 // BotsJobStopped says "已停止"
 // in the language the app shows.
 func BotsJobStopped() string {
@@ -50341,13 +50329,13 @@ func (msgs Messages) BotsMemoryTitle() string {
 	return Catalog.Format(msgs.locale, "botsMemoryTitle", nil)
 }
 
-// BotsMemoryHint says "它长期记住的事，每次对话都会带上。它会在对话里自己记，你也可以在这里改。"
+// BotsMemoryHint says "每次对话都会带上这些。它会自己记，你也可以改。"
 // in the language the app shows.
 func BotsMemoryHint() string {
 	return i18n.Say(func(l string) string { return In(l).BotsMemoryHint() })
 }
 
-// BotsMemoryHint says "它长期记住的事，每次对话都会带上。它会在对话里自己记，你也可以在这里改。"
+// BotsMemoryHint says "每次对话都会带上这些。它会自己记，你也可以改。"
 // in the language of msgs.
 func (msgs Messages) BotsMemoryHint() string {
 	return Catalog.Format(msgs.locale, "botsMemoryHint", nil)
@@ -50377,13 +50365,13 @@ func (msgs Messages) BotsMemoryDisabled() string {
 	return Catalog.Format(msgs.locale, "botsMemoryDisabled", nil)
 }
 
-// BotsMemoryShared says "它的目录在 Git 仓库 {path} 里，记忆会和这个仓库里的会话共用。"
+// BotsMemoryShared says "和 Git 仓库 {path} 里的会话共用记忆"
 // in the language the app shows.
 func BotsMemoryShared(path string) string {
 	return i18n.Say(func(l string) string { return In(l).BotsMemoryShared(path) })
 }
 
-// BotsMemoryShared says "它的目录在 Git 仓库 {path} 里，记忆会和这个仓库里的会话共用。"
+// BotsMemoryShared says "和 Git 仓库 {path} 里的会话共用记忆"
 // in the language of msgs.
 func (msgs Messages) BotsMemoryShared(path string) string {
 	return Catalog.Format(msgs.locale, "botsMemoryShared", map[string]any{"path": path})
@@ -50461,25 +50449,25 @@ func (msgs Messages) BotsSkillsTitle() string {
 	return Catalog.Format(msgs.locale, "botsSkillsTitle", nil)
 }
 
-// BotsSkillsHint says "这里是只有它能用的技能，放在它自己的目录里。全局技能所有会话共用，在「设置 › …"
+// BotsSkillsHint says "只有它能用的技能。全局技能在「设置 › 技能」里管理。"
 // in the language the app shows.
 func BotsSkillsHint() string {
 	return i18n.Say(func(l string) string { return In(l).BotsSkillsHint() })
 }
 
-// BotsSkillsHint says "这里是只有它能用的技能，放在它自己的目录里。全局技能所有会话共用，在「设置 › …"
+// BotsSkillsHint says "只有它能用的技能。全局技能在「设置 › 技能」里管理。"
 // in the language of msgs.
 func (msgs Messages) BotsSkillsHint() string {
 	return Catalog.Format(msgs.locale, "botsSkillsHint", nil)
 }
 
-// BotsSkillsEmpty says "还没有自己的技能。它摸索出能复用的做法时，会提一份技能草稿给你确认。"
+// BotsSkillsEmpty says "还没有。它发现值得复用的做法时，会在这里提一份草稿。"
 // in the language the app shows.
 func BotsSkillsEmpty() string {
 	return i18n.Say(func(l string) string { return In(l).BotsSkillsEmpty() })
 }
 
-// BotsSkillsEmpty says "还没有自己的技能。它摸索出能复用的做法时，会提一份技能草稿给你确认。"
+// BotsSkillsEmpty says "还没有。它发现值得复用的做法时，会在这里提一份草稿。"
 // in the language of msgs.
 func (msgs Messages) BotsSkillsEmpty() string {
 	return Catalog.Format(msgs.locale, "botsSkillsEmpty", nil)

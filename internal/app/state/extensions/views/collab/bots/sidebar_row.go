@@ -85,7 +85,7 @@ func (ctrl *sidebarCtrl) buildRow(id string) {
 						s.FontSize(11.5), s.SingleLine(true), s.MinWidth(0),
 						s.Dynamic(func() s.Attr {
 							cur := r.Get()
-							switch statusOf(metaMemo.Get()) {
+							switch botStatus(bot(), metaMemo.Get()) {
 							case statusAwaiting:
 								return s.TextColor(cur.Accent)
 							case statusFailed:
@@ -114,7 +114,7 @@ func (ctrl *sidebarCtrl) buildRow(id string) {
 
 // secondLine 返回左栏第二行文字：状态优先，其次最近一句话，最后退回描述。
 func secondLine(b botRecord, m SessionMeta) string {
-	switch statusOf(m) {
+	switch botStatus(b, m) {
 	case statusAwaiting:
 		return locales.BotsStatusAwaiting()
 	case statusReplying:
@@ -123,7 +123,7 @@ func secondLine(b botRecord, m SessionMeta) string {
 		return locales.BotsStatusFailed()
 	}
 	if m.Preview != "" {
-		return m.Preview
+		return plainLine(m.Preview)
 	}
 	return b.Description
 }

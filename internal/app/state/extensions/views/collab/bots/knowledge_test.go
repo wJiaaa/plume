@@ -153,8 +153,8 @@ func TestConfigSkillsDraftAcceptToggleAndRefresh(t *testing.T) {
 	e := newBotsEnv(t, bridge, newFakeHost())
 	e.tt.Resize(1100, 1600) // 配置页很长，加高窗口让技能区不用滚动就能点到
 	e.settle()
-	if !e.tt.HasText("配置 · 1") || bridge.count(rpcSkills) != 0 {
-		t.Fatalf("有待确认草稿时标签应提示，且对话页不读技能: %q", e.tt.Texts())
+	if !e.tt.HasText("配置 · 1") || !e.tt.HasText("等你确认") || bridge.count(rpcSkills) != 0 {
+		t.Fatalf("有待确认草稿时标签和左栏都应提示，且对话页不读技能: %q", e.tt.Texts())
 	}
 	e.click("配置 · 1")
 	if bridge.count(rpcSkills) != 1 || !e.tt.HasText("待确认 · 1") || !e.tt.HasText("weekly-report") || !e.tt.HasText("translate") {
@@ -169,8 +169,8 @@ func TestConfigSkillsDraftAcceptToggleAndRefresh(t *testing.T) {
 	if args := bridge.lastArgs(rpcSkillDraft); args["name"] != "weekly-report" || args["accept"] != true {
 		t.Fatalf("确认草稿的参数异常: %v", args)
 	}
-	if e.tt.HasText("待确认 · 1") || e.tt.HasText("配置 · 1") || !e.tt.HasText("配置") {
-		t.Fatalf("确认后草稿与标签提示应消失: %q", e.tt.Texts())
+	if e.tt.HasText("待确认 · 1") || e.tt.HasText("配置 · 1") || e.tt.HasText("等你确认") || !e.tt.HasText("配置") {
+		t.Fatalf("确认后草稿、标签和左栏的提示都应消失: %q", e.tt.Texts())
 	}
 
 	info, ok := e.tt.AccessByRole(ui.RoleSwitch, "启用「translate」")

@@ -33,7 +33,7 @@ func (p *pageCtrl) buildGroup(id string) {
 		})
 	}
 	p.buildGroupHeader(id, c)
-	ui.Row().Key("bots-group-body-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
+	ui.Row().Key("bots-group-body-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), p.tabReveal.OpacityAttr()).Children(func() {
 		ui.Column().Key("bots-group-chat-"+id).
 			Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).
 			Hidden(func() bool { return ws.tab.Get() != tabChat || (p.flowShown() && p.narrow()) }).
