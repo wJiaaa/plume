@@ -1,4 +1,4 @@
-// server.go 实现 plume.bots 服务端装配（NewServer / ContractSpec）、界面挂载登记与记录变化通知。
+// server.go 实现 plume.bots 服务端装配（NewServer / ContractSpec）、工具注册、界面挂载登记与记录变化通知。
 package bots
 
 import (
@@ -34,6 +34,10 @@ type botsPlugin struct {
 	// logMu 串行化群消息文件的读写，并保护各群已分配的最大序号；持有期间只碰文件系统。
 	logMu  sync.Mutex
 	logSeq map[string]int64
+
+	// toolsMu 串行化 propose_skill 的登记同步，并保护 toolsOn（宿主当前是否已登记这个工具）。
+	toolsMu sync.Mutex
+	toolsOn bool
 }
 
 // NewServer 构造发行身份参数化的 Bots 纯契约插件服务端与对应 v2.2 清单。
@@ -53,6 +57,7 @@ func NewServer(id pluginapi.Identity, opts Options) (*pluginsdk.Server, pluginap
 	_ = srv.OnUIMount(p.handleUIMount)
 	_ = srv.OnUIUnmount(p.handleUIUnmount)
 	_ = srv.OnUIRPC(p.handleUIRPC)
+	_ = srv.Tool(ToolProposeSkill, proposeSkillSchema, p.handleProposeSkill)
 	return srv, manifest
 }
 
@@ -67,12 +72,13 @@ func ContractSpec(id pluginapi.Identity, opts Options) (pluginapi.Manifest, func
 	}
 }
 
-// handleStarted 记下宿主与插件会话的生命周期上下文；后台回复随它取消而结束。
+// handleStarted 记下宿主与插件会话的生命周期上下文（后台回复随它取消而结束），并按现有记录登记工具。
 func (p *botsPlugin) handleStarted(ctx context.Context, host *pluginsdk.Host) {
 	p.bindHost(host)
 	p.mu.Lock()
 	p.life = ctx
 	p.mu.Unlock()
+	p.syncTools(ctx, host)
 }
 
 func (p *botsPlugin) bindHost(host *pluginsdk.Host) *pluginsdk.Host {

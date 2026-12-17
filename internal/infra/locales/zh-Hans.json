@@ -9836,5 +9836,48 @@
     }
   },
   "botsGroupDeleteDetail": "群消息会一起删除，成员各自的私聊不受影响。",
-  "botsGroupDelete": "删除群组"
+  "botsGroupDelete": "删除群组",
+  "botsMemoryTitle": "记忆",
+  "botsMemoryHint": "它长期记住的事，每次对话都会带上。它会在对话里自己记，你也可以在这里改。",
+  "botsMemoryCount": "{count} 条",
+  "@botsMemoryCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsMemoryDisabled": "项目记忆已在「设置 › 记忆」里关闭，它现在不会读写这些记忆。",
+  "botsMemoryShared": "它的目录在 Git 仓库 {path} 里，记忆会和这个仓库里的会话共用。",
+  "botsMemoryEmpty": "还没有记忆",
+  "botsMemoryAdd": "添加记忆",
+  "botsMemoryEdit": "修改",
+  "botsMemoryPlaceholder": "写一条要它长期记住的事，回车保存",
+  "botsMemoryFailed": "记忆读写失败：{error}",
+  "botsSkillsTitle": "技能",
+  "botsSkillsHint": "这里是只有它能用的技能，放在它自己的目录里。全局技能所有会话共用，在「设置 › 技能」里管理。",
+  "botsSkillsEmpty": "还没有自己的技能。它摸索出能复用的做法时，会提一份技能草稿给你确认。",
+  "botsSkillsPending": "待确认 · {count}",
+  "@botsSkillsPending": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsSkillAccept": "启用",
+  "botsSkillReject": "丢弃",
+  "botsSkillReplaces": "确认后会替换同名的现有技能",
+  "botsSkillShowContent": "查看内容",
+  "botsSkillHideContent": "收起内容",
+  "botsSkillToggle": "启用「{name}」",
+  "botsSkillsFailed": "技能操作失败：{error}",
+  "botsTabConfigPending": "配置 · {count}",
+  "@botsTabConfigPending": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

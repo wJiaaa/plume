@@ -260,18 +260,20 @@ type groupEnv struct {
 	h    *plugintest.Harness
 	fake *fakeMembers
 	bots map[string]Bot
+	root string
 }
 
 func newGroupEnv(t *testing.T, names ...string) *groupEnv {
 	t.Helper()
 	fake := newFakeMembers()
-	srv, _ := NewServer(pluginapi.Identity{ID: PluginID}, Options{HomeRoot: t.TempDir()})
+	root := t.TempDir()
+	srv, _ := NewServer(pluginapi.Identity{ID: PluginID}, Options{HomeRoot: root})
 	h := plugintest.New(t, srv,
 		plugintest.WithAllCapabilities(),
 		plugintest.WithCapabilityHandler(pluginapi.CapSessionsSubsession, fake.subsession),
 		plugintest.WithCapabilityHandler(pluginapi.CapSessionsWrite, fake.write),
 	)
-	env := &groupEnv{t: t, h: h, fake: fake, bots: map[string]Bot{}}
+	env := &groupEnv{t: t, h: h, fake: fake, bots: map[string]Bot{}, root: root}
 	for _, n := range names {
 		var res struct{ Bot Bot }
 		if err := callRPC(t, h, "s1", RPCCreate, map[string]any{"name": n, "avatar": "fox"}, &res); err != nil {

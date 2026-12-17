@@ -54,6 +54,15 @@ const (
 	// EventGroupActivity 在群消息或回复调度变化后推送，载荷带 groupId。
 	EventGroupActivity = "bots.group.activity"
 
+	// RPCSkills 列出智能体自己的技能与待确认的技能草稿。
+	RPCSkills = "bots.skills.list"
+	// RPCSkillSet 启用或停用智能体自己的一个技能。
+	RPCSkillSet = "bots.skills.set"
+	// RPCSkillDraft 确认（写进技能目录并启用）或丢弃一份技能草稿。
+	RPCSkillDraft = "bots.skills.draft"
+	// ToolProposeSkill 是智能体在会话里提出技能草稿的工具，至少有一个智能体时才向宿主登记。
+	ToolProposeSkill = "propose_skill"
+
 	botsSlotOrder = 45
 	botsIconName  = "messages-square"
 )
@@ -85,7 +94,7 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		ID:              id.ID,
 		Version:         id.Version,
 		DisplayName:     "Bots",
-		Description:     "创建带小动物头像的智能体，私聊或拉进群里协作；每个智能体有独立的指令、模型与权限。",
+		Description:     "创建带小动物头像的智能体，私聊或拉进群里协作；每个智能体有独立的指令、模型、权限、记忆与技能。",
 		API:             id.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation: pluginapi.ActivationSpec{
@@ -113,6 +122,10 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 			{
 				Name:   pluginapi.CapUIPublish,
 				Reason: "Notify mounted Bots views that bot and group records or group replies changed",
+			},
+			{
+				Name:   pluginapi.CapToolsSync,
+				Reason: "Register propose_skill only while at least one bot exists, so users without bots never see it",
 			},
 		},
 		UISlots: []pluginapi.UISlotDecl{

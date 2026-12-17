@@ -72,7 +72,7 @@ func removeHome(root, id string) {
 	_ = r.RemoveAll(id)
 }
 
-// renderInstructions 生成 PLUME.md：身份行、可选描述与指令正文；文件头提示手改会被覆盖。
+// renderInstructions 生成 PLUME.md：身份行、可选描述、指令正文与记忆和技能的用法；文件头提示手改会被覆盖。
 func renderInstructions(b Bot, locale string) string {
 	var sb strings.Builder
 	if pluginapi.NormalizeLocale(locale) == pluginapi.LocaleEn {
@@ -89,6 +89,15 @@ func renderInstructions(b Bot, locale string) string {
 		sb.WriteString("\n")
 		sb.WriteString(b.Instructions)
 		sb.WriteString("\n")
+	}
+	if pluginapi.NormalizeLocale(locale) == pluginapi.LocaleEn {
+		sb.WriteString("\n## Memory and skills\n\n" +
+			"- Record what is worth remembering long term (the user's preferences, agreements, pitfalls) with the learn tool, one fact per entry.\n" +
+			"- When you work out an approach you will need again, propose it as a skill draft with propose_skill. It takes effect only after the user confirms it.\n")
+	} else {
+		sb.WriteString("\n## 记忆与技能\n\n" +
+			"- 值得长期记住的事（用户的偏好、约定、踩过的坑）用 learn 工具记下来，一条一件事。\n" +
+			"- 摸索出以后还会用到的做法时，用 propose_skill 提成技能草稿；用户确认后才会生效。\n")
 	}
 	return sb.String()
 }

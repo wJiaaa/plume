@@ -1,5 +1,5 @@
-// config.go 渲染智能体配置页（草稿与已创建共用）：头像、名称、描述、模型、指令、权限，
-// 以及拿当前内容和已保存版本比较的底栏。模型直接改在会话上，不算未保存。
+// config.go 渲染智能体配置页（草稿与已创建共用）：头像、名称、描述、模型、指令、权限，已创建的再加记忆与技能，
+// 以及拿当前内容和已保存版本比较的底栏。模型、记忆和技能都即时生效，不算未保存。
 package bots
 
 import (
@@ -166,6 +166,10 @@ func (f *configForm) build() {
 					f.buildModelRow()
 					f.buildInstructions()
 					f.buildPermission()
+					if !f.isDraft() {
+						newMemorySection(f.p, f.botID).build()
+						newSkillsSection(f.p, f.botID).build()
+					}
 				})
 			})
 		})

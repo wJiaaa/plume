@@ -1,4 +1,4 @@
-// rpc.go 处理 Bots 界面 RPC：智能体的列出、读取、新建、修改与删除，并把群组相关方法转给 handleGroupRPC。
+// rpc.go 处理 Bots 界面 RPC：智能体的列出、读取、新建、修改、删除与技能管理，并把群组相关方法转给 handleGroupRPC。
 package bots
 
 import (
@@ -52,6 +52,10 @@ func (p *botsPlugin) handleUIRPC(ctx context.Context, req pluginapi.UIRPCRequest
 		out, err = p.rpcUpdate(ctx, host, req.Args)
 	case RPCDelete:
 		out, err = p.rpcDelete(ctx, host, req.Args)
+	case RPCSkills:
+		out, err = p.rpcSkills(ctx, host, req.Args)
+	case RPCSkillSet, RPCSkillDraft:
+		out, err = p.rpcSkillChange(ctx, host, req.Method, req.Args)
 	default:
 		out, err = p.handleGroupRPC(ctx, host, req)
 	}
@@ -65,6 +69,9 @@ func (p *botsPlugin) handleUIRPC(ctx context.Context, req pluginapi.UIRPCRequest
 	switch {
 	case isMutation(req.Method):
 		p.notifyChanged(ctx, host, req.SurfaceID)
+		if req.Method == RPCCreate || req.Method == RPCDelete {
+			p.syncTools(ctx, host)
+		}
 	case req.Method == RPCGroupSend:
 		var in idArgs
 		_ = json.Unmarshal(req.Args, &in)
@@ -101,7 +108,7 @@ func (p *botsPlugin) handleGroupRPC(ctx context.Context, host *pluginsdk.Host, r
 
 func isMutation(method string) bool {
 	switch method {
-	case RPCCreate, RPCUpdate, RPCDelete, RPCGroupCreate, RPCGroupUpdate, RPCGroupDelete:
+	case RPCCreate, RPCUpdate, RPCDelete, RPCGroupCreate, RPCGroupUpdate, RPCGroupDelete, RPCSkillSet, RPCSkillDraft:
 		return true
 	}
 	return false
@@ -117,18 +124,25 @@ func decodeArgs(raw json.RawMessage, dst any) error {
 	return nil
 }
 
+// botListItem 是 bots.list 的单项：记录本身，加上等用户确认的技能草稿数。
+type botListItem struct {
+	Bot
+	PendingSkills int `json:"pendingSkills,omitempty"`
+}
+
 // rpcList 返回全部智能体；为控制载荷大小，列表不带指令正文，配置页另经 bots.get 读取。
-func (p *botsPlugin) rpcList(ctx context.Context, host *pluginsdk.Host) (map[string][]Bot, error) {
+func (p *botsPlugin) rpcList(ctx context.Context, host *pluginsdk.Host) (map[string][]botListItem, error) {
 	bots, err := loadRecords(ctx, host)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]Bot, len(bots))
+	pending := pendingDrafts(p.homeRoot, bots)
+	out := make([]botListItem, len(bots))
 	for i, b := range bots {
 		b.Instructions = ""
-		out[i] = b
+		out[i] = botListItem{Bot: b, PendingSkills: pending[b.ID]}
 	}
-	return map[string][]Bot{"bots": out}, nil
+	return map[string][]botListItem{"bots": out}, nil
 }
 
 func (p *botsPlugin) rpcGet(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (map[string]Bot, error) {

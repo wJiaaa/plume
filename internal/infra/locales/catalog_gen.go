@@ -50328,3 +50328,267 @@ func BotsGroupDelete() string {
 func (msgs Messages) BotsGroupDelete() string {
 	return Catalog.Format(msgs.locale, "botsGroupDelete", nil)
 }
+
+// BotsMemoryTitle says "记忆"
+// in the language the app shows.
+func BotsMemoryTitle() string {
+	return i18n.Say(func(l string) string { return In(l).BotsMemoryTitle() })
+}
+
+// BotsMemoryTitle says "记忆"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryTitle() string {
+	return Catalog.Format(msgs.locale, "botsMemoryTitle", nil)
+}
+
+// BotsMemoryHint says "它长期记住的事，每次对话都会带上。它会在对话里自己记，你也可以在这里改。"
+// in the language the app shows.
+func BotsMemoryHint() string {
+	return i18n.Say(func(l string) string { return In(l).BotsMemoryHint() })
+}
+
+// BotsMemoryHint says "它长期记住的事，每次对话都会带上。它会在对话里自己记，你也可以在这里改。"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryHint() string {
+	return Catalog.Format(msgs.locale, "botsMemoryHint", nil)
+}
+
+// BotsMemoryCount says "{count} 条"
+// in the language the app shows.
+func BotsMemoryCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).BotsMemoryCount(count) })
+}
+
+// BotsMemoryCount says "{count} 条"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryCount(count int) string {
+	return Catalog.Format(msgs.locale, "botsMemoryCount", map[string]any{"count": count})
+}
+
+// BotsMemoryDisabled says "项目记忆已在「设置 › 记忆」里关闭，它现在不会读写这些记忆。"
+// in the language the app shows.
+func BotsMemoryDisabled() string {
+	return i18n.Say(func(l string) string { return In(l).BotsMemoryDisabled() })
+}
+
+// BotsMemoryDisabled says "项目记忆已在「设置 › 记忆」里关闭，它现在不会读写这些记忆。"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryDisabled() string {
+	return Catalog.Format(msgs.locale, "botsMemoryDisabled", nil)
+}
+
+// BotsMemoryShared says "它的目录在 Git 仓库 {path} 里，记忆会和这个仓库里的会话共用。"
+// in the language the app shows.
+func BotsMemoryShared(path string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsMemoryShared(path) })
+}
+
+// BotsMemoryShared says "它的目录在 Git 仓库 {path} 里，记忆会和这个仓库里的会话共用。"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryShared(path string) string {
+	return Catalog.Format(msgs.locale, "botsMemoryShared", map[string]any{"path": path})
+}
+
+// BotsMemoryEmpty says "还没有记忆"
+// in the language the app shows.
+func BotsMemoryEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).BotsMemoryEmpty() })
+}
+
+// BotsMemoryEmpty says "还没有记忆"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryEmpty() string {
+	return Catalog.Format(msgs.locale, "botsMemoryEmpty", nil)
+}
+
+// BotsMemoryAdd says "添加记忆"
+// in the language the app shows.
+func BotsMemoryAdd() string {
+	return i18n.Say(func(l string) string { return In(l).BotsMemoryAdd() })
+}
+
+// BotsMemoryAdd says "添加记忆"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryAdd() string {
+	return Catalog.Format(msgs.locale, "botsMemoryAdd", nil)
+}
+
+// BotsMemoryEdit says "修改"
+// in the language the app shows.
+func BotsMemoryEdit() string {
+	return i18n.Say(func(l string) string { return In(l).BotsMemoryEdit() })
+}
+
+// BotsMemoryEdit says "修改"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryEdit() string {
+	return Catalog.Format(msgs.locale, "botsMemoryEdit", nil)
+}
+
+// BotsMemoryPlaceholder says "写一条要它长期记住的事，回车保存"
+// in the language the app shows.
+func BotsMemoryPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).BotsMemoryPlaceholder() })
+}
+
+// BotsMemoryPlaceholder says "写一条要它长期记住的事，回车保存"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryPlaceholder() string {
+	return Catalog.Format(msgs.locale, "botsMemoryPlaceholder", nil)
+}
+
+// BotsMemoryFailed says "记忆读写失败：{error}"
+// in the language the app shows.
+func BotsMemoryFailed(error string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsMemoryFailed(error) })
+}
+
+// BotsMemoryFailed says "记忆读写失败：{error}"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryFailed(error string) string {
+	return Catalog.Format(msgs.locale, "botsMemoryFailed", map[string]any{"error": error})
+}
+
+// BotsSkillsTitle says "技能"
+// in the language the app shows.
+func BotsSkillsTitle() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillsTitle() })
+}
+
+// BotsSkillsTitle says "技能"
+// in the language of msgs.
+func (msgs Messages) BotsSkillsTitle() string {
+	return Catalog.Format(msgs.locale, "botsSkillsTitle", nil)
+}
+
+// BotsSkillsHint says "这里是只有它能用的技能，放在它自己的目录里。全局技能所有会话共用，在「设置 › …"
+// in the language the app shows.
+func BotsSkillsHint() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillsHint() })
+}
+
+// BotsSkillsHint says "这里是只有它能用的技能，放在它自己的目录里。全局技能所有会话共用，在「设置 › …"
+// in the language of msgs.
+func (msgs Messages) BotsSkillsHint() string {
+	return Catalog.Format(msgs.locale, "botsSkillsHint", nil)
+}
+
+// BotsSkillsEmpty says "还没有自己的技能。它摸索出能复用的做法时，会提一份技能草稿给你确认。"
+// in the language the app shows.
+func BotsSkillsEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillsEmpty() })
+}
+
+// BotsSkillsEmpty says "还没有自己的技能。它摸索出能复用的做法时，会提一份技能草稿给你确认。"
+// in the language of msgs.
+func (msgs Messages) BotsSkillsEmpty() string {
+	return Catalog.Format(msgs.locale, "botsSkillsEmpty", nil)
+}
+
+// BotsSkillsPending says "待确认 · {count}"
+// in the language the app shows.
+func BotsSkillsPending(count int) string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillsPending(count) })
+}
+
+// BotsSkillsPending says "待确认 · {count}"
+// in the language of msgs.
+func (msgs Messages) BotsSkillsPending(count int) string {
+	return Catalog.Format(msgs.locale, "botsSkillsPending", map[string]any{"count": count})
+}
+
+// BotsSkillAccept says "启用"
+// in the language the app shows.
+func BotsSkillAccept() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillAccept() })
+}
+
+// BotsSkillAccept says "启用"
+// in the language of msgs.
+func (msgs Messages) BotsSkillAccept() string {
+	return Catalog.Format(msgs.locale, "botsSkillAccept", nil)
+}
+
+// BotsSkillReject says "丢弃"
+// in the language the app shows.
+func BotsSkillReject() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillReject() })
+}
+
+// BotsSkillReject says "丢弃"
+// in the language of msgs.
+func (msgs Messages) BotsSkillReject() string {
+	return Catalog.Format(msgs.locale, "botsSkillReject", nil)
+}
+
+// BotsSkillReplaces says "确认后会替换同名的现有技能"
+// in the language the app shows.
+func BotsSkillReplaces() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillReplaces() })
+}
+
+// BotsSkillReplaces says "确认后会替换同名的现有技能"
+// in the language of msgs.
+func (msgs Messages) BotsSkillReplaces() string {
+	return Catalog.Format(msgs.locale, "botsSkillReplaces", nil)
+}
+
+// BotsSkillShowContent says "查看内容"
+// in the language the app shows.
+func BotsSkillShowContent() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillShowContent() })
+}
+
+// BotsSkillShowContent says "查看内容"
+// in the language of msgs.
+func (msgs Messages) BotsSkillShowContent() string {
+	return Catalog.Format(msgs.locale, "botsSkillShowContent", nil)
+}
+
+// BotsSkillHideContent says "收起内容"
+// in the language the app shows.
+func BotsSkillHideContent() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillHideContent() })
+}
+
+// BotsSkillHideContent says "收起内容"
+// in the language of msgs.
+func (msgs Messages) BotsSkillHideContent() string {
+	return Catalog.Format(msgs.locale, "botsSkillHideContent", nil)
+}
+
+// BotsSkillToggle says "启用「{name}」"
+// in the language the app shows.
+func BotsSkillToggle(name string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillToggle(name) })
+}
+
+// BotsSkillToggle says "启用「{name}」"
+// in the language of msgs.
+func (msgs Messages) BotsSkillToggle(name string) string {
+	return Catalog.Format(msgs.locale, "botsSkillToggle", map[string]any{"name": name})
+}
+
+// BotsSkillsFailed says "技能操作失败：{error}"
+// in the language the app shows.
+func BotsSkillsFailed(error string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillsFailed(error) })
+}
+
+// BotsSkillsFailed says "技能操作失败：{error}"
+// in the language of msgs.
+func (msgs Messages) BotsSkillsFailed(error string) string {
+	return Catalog.Format(msgs.locale, "botsSkillsFailed", map[string]any{"error": error})
+}
+
+// BotsTabConfigPending says "配置 · {count}"
+// in the language the app shows.
+func BotsTabConfigPending(count int) string {
+	return i18n.Say(func(l string) string { return In(l).BotsTabConfigPending(count) })
+}
+
+// BotsTabConfigPending says "配置 · {count}"
+// in the language of msgs.
+func (msgs Messages) BotsTabConfigPending(count int) string {
+	return Catalog.Format(msgs.locale, "botsTabConfigPending", map[string]any{"count": count})
+}

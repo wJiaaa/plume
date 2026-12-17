@@ -4372,5 +4372,48 @@
     }
   },
   "botsGroupDeleteDetail": "Group messages are deleted too. Each member's private chat stays.",
-  "botsGroupDelete": "Delete group"
+  "botsGroupDelete": "Delete group",
+  "botsMemoryTitle": "Memory",
+  "botsMemoryHint": "What it remembers long term, included in every conversation. It records these itself while chatting, and you can edit them here.",
+  "botsMemoryCount": "{count} saved",
+  "@botsMemoryCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsMemoryDisabled": "Project memory is off in Settings › Memory, so it won't read or write these.",
+  "botsMemoryShared": "Its folder is inside the Git repository {path}, so it shares memory with conversations there.",
+  "botsMemoryEmpty": "Nothing remembered yet",
+  "botsMemoryAdd": "Add memory",
+  "botsMemoryEdit": "Edit",
+  "botsMemoryPlaceholder": "Something it should always remember. Press Enter to save",
+  "botsMemoryFailed": "Couldn't update memory: {error}",
+  "botsSkillsTitle": "Skills",
+  "botsSkillsHint": "Skills only this agent can use, kept in its own folder. Global skills are shared by every conversation and managed in Settings › Skills.",
+  "botsSkillsEmpty": "No skills of its own yet. When it works out an approach worth reusing, it proposes a skill draft for you to review.",
+  "botsSkillsPending": "To review · {count}",
+  "@botsSkillsPending": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsSkillAccept": "Enable",
+  "botsSkillReject": "Discard",
+  "botsSkillReplaces": "Enabling it replaces the existing skill with the same name",
+  "botsSkillShowContent": "Show content",
+  "botsSkillHideContent": "Hide content",
+  "botsSkillToggle": "Enable {name}",
+  "botsSkillsFailed": "Couldn't update skills: {error}",
+  "botsTabConfigPending": "Configure · {count}",
+  "@botsTabConfigPending": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  }
 }

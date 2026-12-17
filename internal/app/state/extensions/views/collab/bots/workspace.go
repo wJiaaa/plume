@@ -346,27 +346,38 @@ func (ws *botsWorkspace) readRecord(id string) botRecord {
 	return b
 }
 
-// readLoaded 报告首次载入是否完成，并订阅列表变化。
 // readBots 在响应式上下文里读取智能体列表，列表变化时重算。
 func (ws *botsWorkspace) readBots() []botRecord {
 	_ = ws.listRev.Get()
 	return ws.bots
 }
 
+// readLoaded 报告首次载入是否完成，并订阅列表变化。
 func (ws *botsWorkspace) readLoaded() bool {
 	_ = ws.listRev.Get()
 	return ws.loaded
 }
 
-// applyRecord 用 RPC 返回的最新记录替换或追加列表项，不等插件事件回推。
+// applyRecord 用 RPC 返回的最新记录替换或追加列表项，不等插件事件回推；待确认技能数只有列表接口带，沿用旧值。
 func (ws *botsWorkspace) applyRecord(b botRecord) {
 	b.Instructions = ""
 	idx := slices.IndexFunc(ws.bots, func(x botRecord) bool { return x.ID == b.ID })
 	if idx >= 0 {
+		b.PendingSkills = ws.bots[idx].PendingSkills
 		ws.bots[idx] = b
 	} else {
 		ws.bots = append(ws.bots, b)
 	}
+	ws.listRev.Set(ws.listRev.Peek() + 1)
+}
+
+// setPendingSkills 在本窗口确认或丢弃草稿后更新列表里的待确认数；插件只通知其他窗口，这里不等回推。
+func (ws *botsWorkspace) setPendingSkills(id string, n int) {
+	idx := slices.IndexFunc(ws.bots, func(x botRecord) bool { return x.ID == id })
+	if idx < 0 || ws.bots[idx].PendingSkills == n {
+		return
+	}
+	ws.bots[idx].PendingSkills = n
 	ws.listRev.Set(ws.listRev.Peek() + 1)
 }
 

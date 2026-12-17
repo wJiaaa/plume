@@ -1,0 +1,478 @@
+// skills.go 管理智能体自己的技能：<目录>/.plume/skills 下的技能由核心按工作目录自动发现，只对这个智能体生效；
+// 停用的挪到 .plume/skills-off，经 propose_skill 提出的草稿放在 .plume/skill-drafts，等用户在配置页确认。
+package bots
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
+)
+
+const (
+	skillsDir      = configDirName + "/skills"
+	skillsOffDir   = configDirName + "/skills-off"
+	skillDraftsDir = configDirName + "/skill-drafts"
+	skillFileName  = "SKILL.md"
+
+	maxSkillName = 64
+	// maxSkillDescRunes 与核心技能加载器的描述上限一致，超出的技能不会被加载。
+	maxSkillDescRunes = 1024
+	maxSkillContent   = 32 << 10
+	maxSkillFileRead  = 256 << 10
+)
+
+// skillNameRe 与核心技能加载器的命名规则一致：小写字母和数字，用单个连字符连接。
+var skillNameRe = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
+
+// Skill 是智能体目录里的一个技能。
+type Skill struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Enabled     bool   `json:"enabled"`
+}
+
+// SkillDraft 是智能体提出、等用户确认的技能草稿。
+type SkillDraft struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Content     string `json:"content"`
+	ProposedAt  int64  `json:"proposedAt"`
+	// Replaces 表示已有同名技能，确认后会替换它。
+	Replaces bool `json:"replaces,omitempty"`
+}
+
+// SkillsResult 是技能相关 RPC 的返回值：技能按名字排序，草稿新的在前。
+type SkillsResult struct {
+	Skills []Skill      `json:"skills"`
+	Drafts []SkillDraft `json:"drafts"`
+}
+
+type skillArgs struct {
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Enabled bool   `json:"enabled"`
+	Accept  bool   `json:"accept"`
+}
+
+func validSkillName(name string) bool {
+	return len(name) <= maxSkillName && skillNameRe.MatchString(name)
+}
+
+// requireBot 确认智能体记录存在，避免对已删除智能体留在磁盘上的目录做操作。
+func requireBot(ctx context.Context, host *pluginsdk.Host, id string) error {
+	if !validBotID(id) {
+		return invalid("invalid bot id")
+	}
+	bots, err := loadRecords(ctx, host)
+	if err != nil {
+		return err
+	}
+	if indexOfBot(bots, id) < 0 {
+		return pluginapi.NewError(pluginapi.CodeNotFound, "bot not found")
+	}
+	return nil
+}
+
+func (p *botsPlugin) rpcSkills(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (SkillsResult, error) {
+	var in skillArgs
+	if err := decodeArgs(raw, &in); err != nil {
+		return SkillsResult{}, err
+	}
+	if err := requireBot(ctx, host, in.ID); err != nil {
+		return SkillsResult{}, err
+	}
+	p.opMu.Lock()
+	defer p.opMu.Unlock()
+	return listSkills(p.homeRoot, in.ID)
+}
+
+// rpcSkillChange 处理启停与草稿的确认、丢弃，成功后返回最新列表。
+func (p *botsPlugin) rpcSkillChange(ctx context.Context, host *pluginsdk.Host, method string, raw json.RawMessage) (SkillsResult, error) {
+	var in skillArgs
+	if err := decodeArgs(raw, &in); err != nil {
+		return SkillsResult{}, err
+	}
+	if !validSkillName(in.Name) {
+		return SkillsResult{}, invalid("invalid skill name")
+	}
+	if err := requireBot(ctx, host, in.ID); err != nil {
+		return SkillsResult{}, err
+	}
+	p.opMu.Lock()
+	defer p.opMu.Unlock()
+	var err error
+	if method == RPCSkillSet {
+		err = setSkillEnabled(p.homeRoot, in.ID, in.Name, in.Enabled)
+	} else {
+		err = resolveDraft(p.homeRoot, in.ID, in.Name, in.Accept)
+	}
+	if err != nil {
+		return SkillsResult{}, err
+	}
+	return listSkills(p.homeRoot, in.ID)
+}
+
+func openHomeRoot(root string) (*os.Root, error) {
+	root = strings.TrimSpace(root)
+	if root == "" || !filepath.IsAbs(root) {
+		return nil, errHomeUnavailable()
+	}
+	return os.OpenRoot(root)
+}
+
+func listSkills(root, botID string) (SkillsResult, error) {
+	r, err := openHomeRoot(root)
+	if err != nil {
+		return SkillsResult{}, err
+	}
+	defer r.Close()
+	out := SkillsResult{Skills: []Skill{}, Drafts: []SkillDraft{}}
+	seen := map[string]bool{}
+	for _, d := range []struct {
+		rel     string
+		enabled bool
+	}{{skillsDir, true}, {skillsOffDir, false}} {
+		for _, name := range skillDirs(r, botID+"/"+d.rel) {
+			text, _, ok := readSkillFile(r, botID+"/"+d.rel+"/"+name)
+			if !ok || seen[name] {
+				continue
+			}
+			seen[name] = true
+			desc, _ := parseSkill(text)
+			out.Skills = append(out.Skills, Skill{Name: name, Description: desc, Enabled: d.enabled})
+		}
+	}
+	slices.SortFunc(out.Skills, func(a, b Skill) int { return strings.Compare(a.Name, b.Name) })
+	for _, name := range skillDirs(r, botID+"/"+skillDraftsDir) {
+		text, at, ok := readSkillFile(r, botID+"/"+skillDraftsDir+"/"+name)
+		if !ok {
+			continue
+		}
+		desc, content := parseSkill(text)
+		out.Drafts = append(out.Drafts, SkillDraft{Name: name, Description: desc, Content: content, ProposedAt: at, Replaces: seen[name]})
+	}
+	slices.SortFunc(out.Drafts, func(a, b SkillDraft) int {
+		return cmp.Or(cmp.Compare(b.ProposedAt, a.ProposedAt), strings.Compare(a.Name, b.Name))
+	})
+	return out, nil
+}
+
+// pendingDrafts 统计每个智能体待确认的草稿数，供列表在「配置」标签上提示；读不到目录时按 0 计。
+func pendingDrafts(root string, bots []Bot) map[string]int {
+	r, err := openHomeRoot(root)
+	if err != nil {
+		return nil
+	}
+	defer r.Close()
+	out := map[string]int{}
+	for _, b := range bots {
+		for _, name := range skillDirs(r, b.ID+"/"+skillDraftsDir) {
+			if info, err := r.Lstat(b.ID + "/" + skillDraftsDir + "/" + name + "/" + skillFileName); err == nil && info.Mode().IsRegular() {
+				out[b.ID]++
+			}
+		}
+	}
+	return out
+}
+
+// skillDirs 列出目录下名字合法的子目录（不跟随符号链接）；目录不存在时返回空。
+func skillDirs(r *os.Root, rel string) []string {
+	entries, err := fs.ReadDir(r.FS(), rel)
+	if err != nil {
+		return nil
+	}
+	var names []string
+	for _, e := range entries {
+		if e.IsDir() && validSkillName(e.Name()) {
+			names = append(names, e.Name())
+		}
+	}
+	return names
+}
+
+// readSkillFile 读取技能目录里的 SKILL.md：只认有大小上限的普通文件，返回内容与修改时间（Unix 毫秒）。
+func readSkillFile(r *os.Root, dirRel string) (string, int64, bool) {
+	rel := dirRel + "/" + skillFileName
+	info, err := r.Lstat(rel)
+	if err != nil || !info.Mode().IsRegular() || info.Size() > maxSkillFileRead {
+		return "", 0, false
+	}
+	f, err := r.Open(rel)
+	if err != nil {
+		return "", 0, false
+	}
+	defer f.Close()
+	raw, err := io.ReadAll(io.LimitReader(f, maxSkillFileRead))
+	if err != nil {
+		return "", 0, false
+	}
+	return string(raw), info.ModTime().UnixMilli(), true
+}
+
+// parseSkill 从 SKILL.md 取出描述与正文，头部只读单行 description，其余字段忽略。
+func parseSkill(raw string) (desc, body string) {
+	text := strings.ReplaceAll(strings.TrimPrefix(raw, "\uFEFF"), "\r\n", "\n")
+	if !strings.HasPrefix(text, "---\n") {
+		return "", strings.TrimSpace(text)
+	}
+	endRel := strings.Index(text[3:], "\n---")
+	if endRel < 0 {
+		return "", strings.TrimSpace(text)
+	}
+	end := 3 + endRel
+	header := ""
+	if end > 4 {
+		header = text[4:end]
+	}
+	body = text[end+4:]
+	if nl := strings.IndexByte(body, '\n'); nl >= 0 {
+		body = body[nl+1:]
+	} else {
+		body = ""
+	}
+	for _, line := range strings.Split(header, "\n") {
+		if key, val, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(key) == "description" {
+			desc = unquoteScalar(strings.TrimSpace(val))
+		}
+	}
+	return desc, strings.TrimSpace(body)
+}
+
+func unquoteScalar(v string) string {
+	switch {
+	case len(v) >= 2 && v[0] == '\'' && v[len(v)-1] == '\'':
+		return strings.ReplaceAll(v[1:len(v)-1], "''", "'")
+	case len(v) >= 2 && v[0] == '"' && v[len(v)-1] == '"':
+		return strings.NewReplacer(`\"`, `"`, `\\`, `\`).Replace(v[1 : len(v)-1])
+	}
+	return v
+}
+
+// renderSkill 写出核心能加载的 SKILL.md；描述用单引号包住，免得冒号、井号之类的字符破坏头部。
+func renderSkill(name, desc, content string) string {
+	return "---\nname: " + name + "\ndescription: '" + strings.ReplaceAll(desc, "'", "''") + "'\n---\n\n" + content + "\n"
+}
+
+func saveDraft(root, botID, name, desc, content string) error {
+	r, err := openHomeRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	dir := botID + "/" + skillDraftsDir + "/" + name
+	if err := r.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return writeAtomicInRoot(r, dir, skillFileName, renderSkill(name, desc, content))
+}
+
+func setSkillEnabled(root, botID, name string, enabled bool) error {
+	r, err := openHomeRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	from, to := botID+"/"+skillsOffDir+"/"+name, botID+"/"+skillsDir+"/"+name
+	if !enabled {
+		from, to = to, from
+	}
+	if !dirExists(r, from) {
+		if dirExists(r, to) {
+			return nil
+		}
+		return pluginapi.NewError(pluginapi.CodeNotFound, "skill not found")
+	}
+	return moveDir(r, from, to)
+}
+
+// resolveDraft 确认时把草稿挪进技能目录（替换同名技能并清掉停用区里的旧版本），丢弃时删掉草稿。
+func resolveDraft(root, botID, name string, accept bool) error {
+	r, err := openHomeRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	draft := botID + "/" + skillDraftsDir + "/" + name
+	if !dirExists(r, draft) {
+		return pluginapi.NewError(pluginapi.CodeNotFound, "skill draft not found")
+	}
+	if !accept {
+		return r.RemoveAll(draft)
+	}
+	if err := moveDir(r, draft, botID+"/"+skillsDir+"/"+name); err != nil {
+		return err
+	}
+	return r.RemoveAll(botID + "/" + skillsOffDir + "/" + name)
+}
+
+func dirExists(r *os.Root, rel string) bool {
+	info, err := r.Lstat(rel)
+	return err == nil && info.IsDir()
+}
+
+// moveDir 把 from 目录挪到 to。to 已存在时先挪到 .plume 下核心不扫描的临时位置，成功后再删，失败时放回原处。
+func moveDir(r *os.Root, from, to string) error {
+	if err := r.MkdirAll(path.Dir(to), 0o700); err != nil {
+		return err
+	}
+	aside := ""
+	if dirExists(r, to) {
+		var buf [6]byte
+		if _, err := rand.Read(buf[:]); err != nil {
+			return err
+		}
+		botID, _, _ := strings.Cut(to, "/")
+		aside = botID + "/" + configDirName + "/.replaced-" + hex.EncodeToString(buf[:])
+		if err := r.Rename(to, aside); err != nil {
+			return err
+		}
+	}
+	if err := r.Rename(from, to); err != nil {
+		if aside != "" {
+			_ = r.Rename(aside, to)
+		}
+		return err
+	}
+	if aside != "" {
+		_ = r.RemoveAll(aside)
+	}
+	return nil
+}
+
+var proposeSkillSchema = json.RawMessage(`{
+  "type": "object",
+  "properties": {
+    "name": {"type": "string", "description": "Skill name: lowercase letters and digits joined by single hyphens, e.g. weekly-report (at most 64 characters)."},
+    "description": {"type": "string", "description": "One or two sentences on what the skill does and when to use it (at most 1024 characters)."},
+    "content": {"type": "string", "description": "Markdown instructions to follow next time: steps, checks, templates and examples."}
+  },
+  "required": ["name", "description", "content"],
+  "additionalProperties": false
+}`)
+
+// proposeSkillDef 声明 propose_skill。标为只读：它只写一份未生效的草稿，不改工作区，启用与否由用户在配置页决定。
+func proposeSkillDef() pluginapi.ToolDef {
+	return pluginapi.ToolDef{
+		Name:  ToolProposeSkill,
+		Title: "Propose skill",
+		Description: "Save a reusable way of working as a skill draft for yourself. Only works in Plume Bots chats. " +
+			"Use it after you have worked out a procedure the user is likely to need again. The draft stays inactive " +
+			"until the user reviews and enables it on your Configure page; proposing the same name again replaces the draft.",
+		ReadOnly:    true,
+		InputSchema: proposeSkillSchema,
+	}
+}
+
+type proposeSkillInput struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Content     string `json:"content"`
+}
+
+// handleProposeSkill 把智能体提出的技能存成草稿，只接受 Bots 自己的私聊或群成员会话发起的调用。
+func (p *botsPlugin) handleProposeSkill(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+	fail := func(msg string) (pluginapi.ToolResult, error) {
+		return pluginapi.ToolResult{Content: msg, IsError: true}, nil
+	}
+	host := run.Host
+	if host == nil {
+		return fail("host transport is not initialized")
+	}
+	bot, ok, err := botForSession(ctx, host, run.Call.SessionID)
+	if err != nil {
+		return fail("failed to read bot records: " + err.Error())
+	}
+	if !ok {
+		return fail("propose_skill only works in a Plume Bots chat")
+	}
+	var in proposeSkillInput
+	if err := json.Unmarshal(run.Call.Input, &in); err != nil {
+		return fail("invalid input: " + err.Error())
+	}
+	name, desc, content := strings.TrimSpace(in.Name), singleLine(in.Description), strings.TrimSpace(in.Content)
+	switch {
+	case !validSkillName(name):
+		return fail("name must be lowercase letters and digits joined by single hyphens, at most 64 characters")
+	case desc == "" || utf8.RuneCountInString(desc) > maxSkillDescRunes:
+		return fail("description is required and must be at most 1024 characters")
+	case content == "" || len(content) > maxSkillContent:
+		return fail("content is required and must be at most 32 KB")
+	}
+	p.opMu.Lock()
+	err = saveDraft(p.homeRoot, bot.ID, name, desc, content)
+	p.opMu.Unlock()
+	if err != nil {
+		return fail("failed to save the skill draft: " + err.Error())
+	}
+	p.notifyChanged(ctx, cmp.Or(p.bindHost(nil), host), "")
+	return pluginapi.ToolResult{Content: fmt.Sprintf("Saved the skill draft %q. It is not active yet: the user reviews it on your Configure page and enables it there.", name)}, nil
+}
+
+// botForSession 找出会话所属的智能体：它的私聊会话，或它在某个群里的成员会话。
+func botForSession(ctx context.Context, host *pluginsdk.Host, sessionID string) (Bot, bool, error) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return Bot{}, false, nil
+	}
+	bots, err := loadRecords(ctx, host)
+	if err != nil {
+		return Bot{}, false, err
+	}
+	for _, b := range bots {
+		if b.SessionID == sid {
+			return b, true, nil
+		}
+	}
+	groups, err := loadGroups(ctx, host)
+	if err != nil {
+		return Bot{}, false, err
+	}
+	for _, g := range groups {
+		if m, ok := g.memberBySession(sid); ok {
+			if i := indexOfBot(bots, m.BotID); i >= 0 {
+				return bots[i], true, nil
+			}
+		}
+	}
+	return Bot{}, false, nil
+}
+
+// syncTools 按「至少有一个智能体」登记或撤下 propose_skill。toolsMu 串行化整个读记录加同步的过程，
+// 保证最后一次同步反映最新记录；清单里没有静态工具，所以从未登记过时不必发空列表。
+func (p *botsPlugin) syncTools(ctx context.Context, host *pluginsdk.Host) {
+	if host == nil {
+		return
+	}
+	p.toolsMu.Lock()
+	defer p.toolsMu.Unlock()
+	bots, err := loadRecords(ctx, host)
+	if err != nil {
+		return
+	}
+	want := len(bots) > 0
+	if want == p.toolsOn {
+		return
+	}
+	var defs []pluginapi.ToolDef
+	if want {
+		defs = []pluginapi.ToolDef{proposeSkillDef()}
+	}
+	if err := host.SyncTools(ctx, defs); err == nil {
+		p.toolsOn = want
+	}
+}

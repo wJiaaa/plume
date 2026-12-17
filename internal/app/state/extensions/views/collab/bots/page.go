@@ -255,7 +255,12 @@ func (p *pageCtrl) buildHeader(id string) {
 		}
 		form.SegmentedOptions("bots-hdr-tabs-"+id, ws.tab, []form.SegmentedOption{
 			{Label: locales.BotsTabChat},
-			{Label: locales.BotsTabConfig},
+			{Label: func() string {
+				if n := ws.readRecord(id).PendingSkills; n > 0 {
+					return locales.BotsTabConfigPending(n)
+				}
+				return locales.BotsTabConfig()
+			}},
 		}, true)
 		p.buildMoreMenu(id)
 	})
