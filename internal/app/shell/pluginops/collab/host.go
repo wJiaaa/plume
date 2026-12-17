@@ -134,7 +134,7 @@ func New(deps Deps) *Host {
 		turns:        deps.Turns,
 		transcript:   deps.Transcript,
 		subagentTabs: deps.SubagentTabs,
-		roles:        NewRolePolicyStore(),
+		roles:        newPersistentRolePolicyStore(rolePolicyPath(collabDataDir(deps.DataDir, deps.App, rt))),
 		projection:   NewTaskProjection(rt),
 	}
 	if err := h.ConfigureScheduled(capext.ScheduledSchedulerOptions{}, deps.StartTurn); err != nil {
@@ -531,6 +531,7 @@ func (h *Host) Close() {
 	h.releaseHubWiring()
 	if h.roles != nil {
 		h.roles.ClearAll()
+		h.roles.Close()
 	}
 	if h.scheduled != nil {
 		h.scheduled.Close()
