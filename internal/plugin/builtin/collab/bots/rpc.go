@@ -1,4 +1,4 @@
-// rpc.go 处理 Bots 界面 RPC：列出、读取、新建、修改与删除智能体。
+// rpc.go 处理 Bots 界面 RPC：智能体的列出、读取、新建、修改与删除，并把群组相关方法转给 handleGroupRPC。
 package bots
 
 import (
@@ -53,7 +53,7 @@ func (p *botsPlugin) handleUIRPC(ctx context.Context, req pluginapi.UIRPCRequest
 	case RPCDelete:
 		out, err = p.rpcDelete(ctx, host, req.Args)
 	default:
-		return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeNotFound, "unknown ui rpc method")
+		out, err = p.handleGroupRPC(ctx, host, req)
 	}
 	if err != nil {
 		return pluginapi.UIRPCResponse{}, err
@@ -62,14 +62,49 @@ func (p *botsPlugin) handleUIRPC(ctx context.Context, req pluginapi.UIRPCRequest
 	if err != nil {
 		return pluginapi.UIRPCResponse{}, err
 	}
-	if isMutation(req.Method) {
+	switch {
+	case isMutation(req.Method):
 		p.notifyChanged(ctx, host, req.SurfaceID)
+	case req.Method == RPCGroupSend:
+		var in idArgs
+		_ = json.Unmarshal(req.Args, &in)
+		p.notify(ctx, host, "", EventGroupActivity, strings.TrimSpace(in.ID))
 	}
 	return pluginapi.UIRPCResponse{Result: raw}, nil
 }
 
+// handleGroupRPC 分派群组相关的界面 RPC。
+func (p *botsPlugin) handleGroupRPC(ctx context.Context, host *pluginsdk.Host, req pluginapi.UIRPCRequest) (any, error) {
+	switch req.Method {
+	case RPCGroupList:
+		return p.rpcGroupList(ctx, host)
+	case RPCGroupCreate:
+		return p.rpcGroupCreate(ctx, host, req.Args)
+	case RPCGroupUpdate:
+		return p.rpcGroupUpdate(ctx, host, req.Args)
+	case RPCGroupDelete:
+		return p.rpcGroupDelete(ctx, host, req.Args)
+	case RPCGroupMessages:
+		return p.rpcGroupMessages(ctx, host, req.Args)
+	case RPCGroupSend:
+		return p.rpcGroupSend(ctx, host, req.Args)
+	case RPCGroupStop:
+		return p.rpcGroupStop(ctx, host, req.Args)
+	case RPCGroupState:
+		return p.rpcGroupState(ctx, host, req.Args)
+	case RPCGroupRoute:
+		return p.rpcGroupRoute(ctx, host, req.Args)
+	default:
+		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "unknown ui rpc method")
+	}
+}
+
 func isMutation(method string) bool {
-	return method == RPCCreate || method == RPCUpdate || method == RPCDelete
+	switch method {
+	case RPCCreate, RPCUpdate, RPCDelete, RPCGroupCreate, RPCGroupUpdate, RPCGroupDelete:
+		return true
+	}
+	return false
 }
 
 func decodeArgs(raw json.RawMessage, dst any) error {
@@ -221,6 +256,7 @@ func (p *botsPlugin) rpcDelete(ctx context.Context, host *pluginsdk.Host, raw js
 	if err != nil {
 		return DeleteResult{}, err
 	}
+	p.dropBotFromGroups(ctx, host, removed.ID)
 	return DeleteResult{OK: true, Archived: p.archiveSession(ctx, host, removed.SessionID)}, nil
 }
 

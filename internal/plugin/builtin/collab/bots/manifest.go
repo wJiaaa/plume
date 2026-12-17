@@ -30,8 +30,29 @@ const (
 	RPCUpdate = "bots.update"
 	// RPCDelete 删除智能体记录并归档其私聊会话，目录保留在磁盘上。
 	RPCDelete = "bots.delete"
-	// EventChanged 在记录变化后推送给其余已挂载界面，提示重新拉取列表。
+	// EventChanged 在智能体或群组记录变化后推送给其余已挂载界面，提示重新拉取列表。
 	EventChanged = "bots.changed"
+
+	// RPCGroupList 列出全部群组。
+	RPCGroupList = "bots.groups.list"
+	// RPCGroupCreate 新建群组：为每个成员建好群内会话并保存记录。
+	RPCGroupCreate = "bots.groups.create"
+	// RPCGroupUpdate 修改群组名称、成员、默认回复人、并发、置顶与静音。
+	RPCGroupUpdate = "bots.groups.update"
+	// RPCGroupDelete 删除群组与消息文件，并归档成员会话。
+	RPCGroupDelete = "bots.groups.delete"
+	// RPCGroupMessages 读取群消息。
+	RPCGroupMessages = "bots.group.messages"
+	// RPCGroupSend 在群里发一条消息并按 @ 安排回复。
+	RPCGroupSend = "bots.group.send"
+	// RPCGroupStop 停止整个群或某个成员的回复。
+	RPCGroupStop = "bots.group.stop"
+	// RPCGroupState 读取最近若干轮的回复调度，供执行流程面板使用。
+	RPCGroupState = "bots.group.state"
+	// RPCGroupRoute 预览一条草稿会由谁回复。
+	RPCGroupRoute = "bots.group.route"
+	// EventGroupActivity 在群消息或回复调度变化后推送，载荷带 groupId。
+	EventGroupActivity = "bots.group.activity"
 
 	botsSlotOrder = 45
 	botsIconName  = "messages-square"
@@ -64,7 +85,7 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		ID:              id.ID,
 		Version:         id.Version,
 		DisplayName:     "Bots",
-		Description:     "创建带小动物头像的智能体并与之私聊；每个智能体有独立的指令、模型与权限。",
+		Description:     "创建带小动物头像的智能体，私聊或拉进群里协作；每个智能体有独立的指令、模型与权限。",
 		API:             id.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation: pluginapi.ActivationSpec{
@@ -82,16 +103,16 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 			},
 			{
 				Name:   pluginapi.CapSessionsSubsession,
-				Reason: "Launch each bot's standalone private chat session owned by plume.bots in the bot's home directory",
+				Reason: "Launch each bot's standalone private chat and per-group member sessions owned by plume.bots in the bot's home directory, then start, wait for and read their group replies",
 			},
 			{
 				Name:   pluginapi.CapSessionsWrite,
 				Scope:  "owned-lifecycle",
-				Reason: "Stop and archive a deleted bot's own private chat session",
+				Reason: "Stop a member's group reply, and stop and archive sessions of deleted bots and groups",
 			},
 			{
 				Name:   pluginapi.CapUIPublish,
-				Reason: "Notify other mounted Bots views that bot records changed",
+				Reason: "Notify mounted Bots views that bot and group records or group replies changed",
 			},
 		},
 		UISlots: []pluginapi.UISlotDecl{

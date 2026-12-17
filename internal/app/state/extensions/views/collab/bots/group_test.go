@@ -1,0 +1,415 @@
+// group_test.go 覆盖群组视图：新建群组弹窗、输入框 @ 补全与发送、消息流与执行流程面板、群设置，以及左栏群行。
+package bots
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/infra/locales"
+)
+
+// groupFake 是内存版的群组 RPC：@ 名字或「所有人」决定谁回复，否则看默认回复人。
+type groupFake struct {
+	groups  []groupRecord
+	msgs    map[string][]groupMessage
+	rounds  map[string][]replyRound
+	active  map[string]bool
+	nextG   int
+	nextJob int64
+}
+
+func newGroupFake(seed ...groupRecord) *groupFake {
+	return &groupFake{
+		groups: append([]groupRecord(nil), seed...),
+		msgs:   map[string][]groupMessage{}, rounds: map[string][]replyRound{}, active: map[string]bool{},
+	}
+}
+
+func (g *groupFake) find(id string) int {
+	return slices.IndexFunc(g.groups, func(x groupRecord) bool { return x.ID == id })
+}
+
+func (g *groupFake) route(b *fakeBridge, rec groupRecord, text string) []string {
+	var all, hit []string
+	for _, m := range rec.Members {
+		all = append(all, m.BotID)
+		if i := b.find(m.BotID); i >= 0 && strings.Contains(text, "@"+b.bots[i].Name) {
+			hit = append(hit, m.BotID)
+		}
+	}
+	switch {
+	case strings.Contains(text, "@所有人"):
+		return all
+	case len(hit) > 0:
+		return hit
+	case rec.DefaultReply == replyEvery:
+		return all
+	case rec.DefaultReply != "":
+		return []string{rec.DefaultReply}
+	}
+	return []string{}
+}
+
+type groupReq struct {
+	ID      string            `json:"id"`
+	BotID   string            `json:"botId"`
+	Text    string            `json:"text"`
+	After   int64             `json:"after"`
+	Name    string            `json:"name"`
+	Members []string          `json:"members"`
+	Models  map[string]string `json:"models"`
+}
+
+func (g *groupFake) dispatch(b *fakeBridge, method string, raw json.RawMessage) (json.RawMessage, error, bool) {
+	var req groupReq
+	_ = json.Unmarshal(raw, &req)
+	i := g.find(req.ID)
+	switch method {
+	case rpcGroupList:
+		res, err := json.Marshal(groupListResult{Groups: g.groups})
+		return res, err, true
+	case rpcGroupCreate:
+		g.nextG++
+		rec := groupRecord{ID: fmt.Sprintf("g%012x", g.nextG), Name: req.Name, CreatedAt: b.clockMs, UpdatedAt: b.clockMs}
+		for _, id := range req.Members {
+			rec.Members = append(rec.Members, groupMember{BotID: id, SessionID: "gs-" + id})
+		}
+		g.groups = append(g.groups, rec)
+		res, err := json.Marshal(groupResult{Group: rec})
+		return res, err, true
+	case rpcGroupUpdate:
+		var p groupPatch
+		_ = json.Unmarshal(raw, &p)
+		if i < 0 {
+			return nil, errors.New("not found"), true
+		}
+		g.apply(&g.groups[i], p)
+		g.groups[i].UpdatedAt = b.clockMs
+		res, err := json.Marshal(groupResult{Group: g.groups[i]})
+		return res, err, true
+	case rpcGroupDelete:
+		g.groups = slices.DeleteFunc(g.groups, func(x groupRecord) bool { return x.ID == req.ID })
+		return json.RawMessage(`{"ok":true}`), nil, true
+	case rpcGroupMessages:
+		var out []groupMessage
+		for _, m := range g.msgs[req.ID] {
+			if m.Seq > req.After {
+				out = append(out, m)
+			}
+		}
+		res, err := json.Marshal(messagesResult{Messages: out})
+		return res, err, true
+	case rpcGroupSend:
+		return g.send(b, i, req.Text)
+	case rpcGroupStop:
+		g.stop(req.ID, req.BotID)
+		return json.RawMessage(`{"ok":true}`), nil, true
+	case rpcGroupState:
+		res, err := json.Marshal(stateResult{Rounds: g.rounds[req.ID], Active: g.active[req.ID]})
+		return res, err, true
+	case rpcGroupRoute:
+		if i < 0 {
+			return nil, errors.New("not found"), true
+		}
+		res, err := json.Marshal(routeResult{Recipients: g.route(b, g.groups[i], req.Text)})
+		return res, err, true
+	}
+	return nil, nil, false
+}
+
+func (g *groupFake) apply(rec *groupRecord, p groupPatch) {
+	if p.Name != nil {
+		rec.Name = *p.Name
+	}
+	if p.Members != nil {
+		var next []groupMember
+		for _, id := range *p.Members {
+			next = append(next, groupMember{BotID: id, SessionID: "gs-" + id})
+		}
+		rec.Members = next
+	}
+	if p.DefaultReply != nil {
+		rec.DefaultReply = *p.DefaultReply
+	}
+	if p.Concurrency != nil {
+		rec.Concurrency = *p.Concurrency
+	}
+	if p.Pinned != nil {
+		rec.Pinned = *p.Pinned
+	}
+	if p.Muted != nil {
+		rec.Muted = *p.Muted
+	}
+}
+
+func (g *groupFake) send(b *fakeBridge, i int, text string) (json.RawMessage, error, bool) {
+	if i < 0 {
+		return nil, errors.New("not found"), true
+	}
+	rec := &g.groups[i]
+	seq := int64(len(g.msgs[rec.ID]) + 1)
+	msg := groupMessage{Seq: seq, Author: authorUser, Text: text, At: b.clockMs}
+	g.msgs[rec.ID] = append(g.msgs[rec.ID], msg)
+	rec.LastSeq, rec.LastAt, rec.LastAuthor, rec.LastPreview = seq, b.clockMs, authorUser, text
+	ids := g.route(b, *rec, text)
+	round := replyRound{Seq: seq, Goal: text, At: b.clockMs}
+	for _, id := range ids {
+		g.nextJob++
+		round.Jobs = append(round.Jobs, replyJob{
+			ID: g.nextJob, Round: seq, BotID: id, SessionID: "gs-" + id, Trigger: seq, By: authorUser,
+			State: jobRunning, QueuedAt: b.clockMs, StartedAt: b.clockMs,
+		})
+	}
+	if len(ids) > 0 {
+		g.rounds[rec.ID] = append(g.rounds[rec.ID], round)
+		g.active[rec.ID] = true
+	}
+	res, err := json.Marshal(map[string]any{"message": msg, "recipients": ids})
+	return res, err, true
+}
+
+func (g *groupFake) stop(gid, botID string) {
+	live := false
+	for ri := range g.rounds[gid] {
+		for ji := range g.rounds[gid][ri].Jobs {
+			j := &g.rounds[gid][ri].Jobs[ji]
+			if (j.State == jobRunning || j.State == jobQueued) && (botID == "" || j.BotID == botID) {
+				j.State = jobStopped
+			}
+			live = live || j.State == jobRunning || j.State == jobQueued
+		}
+	}
+	g.active[gid] = live
+}
+
+func twoBots() []botRecord {
+	return []botRecord{
+		seedBot("b000000000001", "小狐", "fox", "s-1", testNow.Add(-2*time.Hour).UnixMilli()),
+		seedBot("b000000000002", "小猫", "cat", "s-2", testNow.Add(-time.Hour).UnixMilli()),
+	}
+}
+
+func seedGroup(id, name string, members ...string) groupRecord {
+	g := groupRecord{ID: id, Name: name, CreatedAt: testNow.Add(-30 * time.Minute).UnixMilli()}
+	g.UpdatedAt = g.CreatedAt
+	for _, m := range members {
+		g.Members = append(g.Members, groupMember{BotID: m, SessionID: "gs-" + m})
+	}
+	return g
+}
+
+func (e *botsEnv) clickAccess(role ui.AccessRole, name string) {
+	e.t.Helper()
+	info, ok := e.tt.AccessByRole(role, name)
+	if !ok {
+		e.t.Fatalf("找不到 %v %q", role, name)
+	}
+	e.tt.ClickAt(info.Bounds.Center())
+	e.settle()
+}
+
+func TestNewGroupDialogCreatesAndSelectsGroup(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	bridge.groups = newGroupFake()
+	e := newBotsEnv(t, bridge, host)
+	if !e.tt.HasText(m.BotsSectionGroups()) {
+		t.Fatalf("有 2 个智能体时左栏应显示「群组」分区，texts=%q", e.tt.Texts())
+	}
+	e.click(m.BotsNewGroup())
+	if !e.tt.HasText(m.BotsGroupPickMembers()) {
+		t.Fatalf("应弹出新建群组，texts=%q", e.tt.Texts())
+	}
+	if !e.tt.Focused(m.BotsGroupNameLabel()) {
+		t.Fatal("弹窗打开后光标应在群名称上")
+	}
+	e.tt.Type("攻关小组")
+	e.click(m.CommonCreate())
+	if bridge.count(rpcGroupCreate) != 0 {
+		t.Fatal("少于 2 个成员时「创建」不可用")
+	}
+	e.clickAccess(ui.RoleCheckBox, "小狐")
+	e.clickAccess(ui.RoleCheckBox, "小猫")
+	e.click(m.CommonCreate())
+	args := bridge.lastArgs(rpcGroupCreate)
+	if args["name"] != "攻关小组" || fmt.Sprint(args["members"]) != "[b000000000001 b000000000002]" {
+		t.Fatalf("建群参数不对：%v", args)
+	}
+	ws := e.workspace()
+	if !isGroupID(ws.selected.Peek()) || ws.newGroup.Peek() {
+		t.Fatalf("建群后应关闭弹窗并选中新群，selected=%q", ws.selected.Peek())
+	}
+	if !e.tt.HasText(m.BotsGroupMembers(2)) || !e.tt.HasText(m.BotsGroupEmpty()) {
+		t.Fatalf("主区应显示群头与空消息提示，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}
+
+func TestGroupComposerMentionSendAndStopAll(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	bridge.groups = newGroupFake(seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002"))
+	e := newBotsEnv(t, bridge, host)
+	e.click("攻关小组")
+	e.focusField(m.BotsGroupPlaceholder("攻关小组"))
+	e.tt.Type("@")
+	e.settle()
+	if !e.tt.HasText(m.BotsEveryoneMention()) || !e.tt.HasText(m.BotsEveryoneDesc()) {
+		t.Fatalf("输入 @ 应弹出成员与「所有人」，texts=%q", e.tt.Texts())
+	}
+	e.tt.Key(0, ui.KeyDown)
+	e.tt.Key(0, ui.KeyEnter)
+	e.settle()
+	c := e.workspace().conv("g000000000001")
+	if c.draft.Peek() != "@小猫 " {
+		t.Fatalf("方向键选第二位并回车应插入「@小猫 」，draft=%q", c.draft.Peek())
+	}
+	e.tt.Type("看看这个")
+	e.tt.Advance(time.Second)
+	e.settle()
+	if !e.tt.HasText(m.BotsHintWillReply("小猫")) {
+		t.Fatalf("提示行应说明小猫会回复，texts=%q", e.tt.Texts())
+	}
+	e.tt.Key(0, ui.KeyEnter)
+	e.settle()
+	if got := bridge.lastArgs(rpcGroupSend); got["text"] != "@小猫 看看这个" {
+		t.Fatalf("回车应发送草稿：%v", got)
+	}
+	if c.draft.Peek() != "" || !e.tt.HasText("@小猫 看看这个") {
+		t.Fatalf("发送后应清空草稿并显示消息，draft=%q texts=%q", c.draft.Peek(), e.tt.Texts())
+	}
+	host.setLive("gs-b000000000002", MemberLive{Running: true, Activity: "读取 main.go"})
+	e.settle()
+	if !e.tt.HasText("读取 main.go") || !e.tt.HasText(m.BotsStopAll()) {
+		t.Fatalf("回复中应显示当前动作与「全部停止」，texts=%q", e.tt.Texts())
+	}
+	e.click(m.BotsStopAll())
+	if got := bridge.lastArgs(rpcGroupStop); got["id"] != "g000000000001" || got["botId"] != "" {
+		t.Fatalf("全部停止参数不对：%v", got)
+	}
+	e.assertClean()
+}
+
+func TestGroupTimelineRepliesAndFlowDetail(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002"))
+	at := testNow.Add(-10 * time.Minute).UnixMilli()
+	gf.msgs["g000000000001"] = []groupMessage{
+		{Seq: 1, Author: authorUser, Text: "大家好", At: at},
+		{Seq: 2, Author: "b000000000001", Text: "**收到** @小猫 接着来", At: at + 1000, Round: 1, ReplyTo: 1, By: authorUser},
+		{Seq: 3, Author: "b000000000002", Text: "好的", At: at + 2000, Round: 1, ReplyTo: 2, By: "b000000000001"},
+		{Seq: 4, Author: "b000000000002", At: at + 3000, Round: 1, ReplyTo: 2, By: "b000000000001", Status: jobFailed},
+	}
+	gf.rounds["g000000000001"] = []replyRound{{Seq: 1, Goal: "大家好", At: at, Jobs: []replyJob{
+		{ID: 1, Round: 1, BotID: "b000000000001", SessionID: "gs-b000000000001", By: authorUser, State: jobDone, StartedAt: at, EndedAt: at + 1000, ReplySeq: 2},
+		{ID: 2, Round: 1, BotID: "b000000000002", SessionID: "gs-b000000000002", By: "b000000000001", State: jobDone, StartedAt: at + 1000, EndedAt: at + 2000, ReplySeq: 3},
+	}}}
+	bridge.groups = gf
+	e := newBotsEnv(t, bridge, host)
+	e.click("攻关小组")
+	if !e.tt.HasText(m.BotsRelayFrom("小狐")) || !e.tt.HasText(m.BotsReplyFailed()) || !e.tt.HasText("好的") {
+		t.Fatalf("消息流应显示回复、接力来源与失败，texts=%q", e.tt.Texts())
+	}
+	if !e.tt.HasText(m.BotsFlowProgress(2, 2)) {
+		t.Fatalf("执行流程应显示本轮进度，texts=%q", e.tt.Texts())
+	}
+	if err := e.tt.Hover("好的"); err != nil {
+		t.Fatal(err)
+	}
+	e.settle()
+	e.click(m.BotsReplyTo())
+	if d := e.workspace().conv("g000000000001").draft.Peek(); !strings.HasPrefix(d, "@") || !strings.HasSuffix(d, " ") {
+		t.Fatalf("「回复」应在输入框插入 @名字，draft=%q", d)
+	}
+	e.click(m.BotsFlowDetail("小猫"))
+	if !slices.Contains(host.readOnly, "gs-b000000000002") || !e.tt.HasText(m.CommonBack()) {
+		t.Fatalf("点卡片应只读打开成员会话，readOnly=%v", host.readOnly)
+	}
+	e.click(m.CommonBack())
+	if !e.tt.HasText(m.BotsFlowProgress(2, 2)) {
+		t.Fatalf("返回后应回到卡片列表，texts=%q", e.tt.Texts())
+	}
+	e.click(m.BotsFlowHide())
+	if e.workspace().flowOpen.Peek() || e.tt.HasText(m.BotsFlowProgress(2, 2)) {
+		t.Fatal("收起后执行流程面板应消失")
+	}
+	e.assertClean()
+}
+
+func TestGroupConfigEditsMembersDefaultAndName(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bots := append(twoBots(), seedBot("b000000000003", "小熊", "bear", "s-3", testNow.Add(-3*time.Hour).UnixMilli()))
+	bridge, host := newFakeBridge(bots...), newFakeHost()
+	bridge.groups = newGroupFake(seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002"))
+	e := newBotsEnv(t, bridge, host)
+	e.click("攻关小组")
+	e.click(m.BotsTabConfig())
+	e.click(m.BotsGroupRemoveMember("小狐"))
+	if bridge.count(rpcGroupUpdate) != 0 {
+		t.Fatal("只剩 2 个成员时不能移出")
+	}
+	e.click(m.BotsGroupAddMember())
+	e.click("小熊")
+	got := bridge.lastArgs(rpcGroupUpdate)
+	if fmt.Sprint(got["members"]) != "[b000000000001 b000000000002 b000000000003]" || got["models"] == nil {
+		t.Fatalf("添加成员参数不对：%v", got)
+	}
+	e.click(m.BotsGroupRemoveMember("小熊"))
+	if got := bridge.lastArgs(rpcGroupUpdate); fmt.Sprint(got["members"]) != "[b000000000001 b000000000002]" {
+		t.Fatalf("移出成员参数不对：%v", got)
+	}
+	e.click(m.BotsGroupFieldDefault())
+	e.click(m.BotsGroupDefaultEveryone())
+	if got := bridge.lastArgs(rpcGroupUpdate); got["defaultReply"] != replyEvery {
+		t.Fatalf("默认回复人参数不对：%v", got)
+	}
+	e.focusField(m.BotsGroupNameLabel())
+	for range len([]rune("攻关小组")) {
+		e.tt.Key(0, ui.KeyBackspace)
+	}
+	e.tt.Type("新名字")
+	e.tt.Key(0, ui.KeyEnter)
+	e.settle()
+	if got := bridge.lastArgs(rpcGroupUpdate); got["name"] != "新名字" {
+		t.Fatalf("回车应保存群名：%v", got)
+	}
+	e.assertClean()
+}
+
+func TestGroupSidebarRowPreviewMuteAndDelete(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	g := seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002")
+	g.LastSeq, g.LastAt, g.LastAuthor, g.LastPreview, g.Muted = 1, testNow.Add(-time.Minute).UnixMilli(), authorUser, "开会", true
+	bridge.groups = newGroupFake(g)
+	e := newBotsEnv(t, bridge, host)
+	if !e.tt.HasText(m.BotsGroupPreview(m.BotsYou(), "开会")) {
+		t.Fatalf("群行第二行应是最后一条消息，texts=%q", e.tt.Texts())
+	}
+	host.setLive("gs-b000000000001", MemberLive{Running: true})
+	e.settle()
+	if !e.tt.HasText(m.BotsGroupReplying("小狐")) {
+		t.Fatalf("成员回复中时群行应显示「小狐 回复中…」，texts=%q", e.tt.Texts())
+	}
+	if err := e.tt.RightClick("攻关小组"); err != nil {
+		t.Fatal(err)
+	}
+	e.settle()
+	if !e.tt.HasText(m.BotsMenuUnmute()) {
+		t.Fatalf("静音的群右键菜单应提供「取消静音」，texts=%q", e.tt.Texts())
+	}
+	e.click(m.BotsGroupDelete())
+	e.click(m.CommonDelete())
+	if bridge.count(rpcGroupDelete) != 1 || e.tt.HasText("攻关小组") {
+		t.Fatalf("确认后应删除群组并从左栏移除，calls=%v", bridge.calls)
+	}
+	e.assertClean()
+}

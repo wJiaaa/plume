@@ -1,4 +1,4 @@
-// sidebar.go 提供 Bots 左栏入口 BuildSidebar：顶部「新建智能体」胶囊与名称搜索，下方按最近对话排序的智能体列表。
+// sidebar.go 提供 Bots 左栏入口 BuildSidebar：顶部「新建智能体」胶囊与名称搜索，下方按最近对话排序的智能体列表与群组分区。
 package bots
 
 import (
@@ -39,8 +39,14 @@ func BuildSidebar(v pluginsurface.View, deps Deps) {
 	// 首屏拉取放到 Post 里，避免构建体同步回调写信号。
 	if c != nil {
 		c.Post(func() {
-			if !ctrl.disposed && !ws.loaded {
+			if ctrl.disposed {
+				return
+			}
+			if !ws.loaded {
 				ws.requestLoad()
+			}
+			if !ws.groupsLoaded {
+				ws.requestGroups()
 			}
 		})
 	}
@@ -89,6 +95,7 @@ func BuildSidebar(v pluginsurface.View, deps Deps) {
 				ui.For(idsMemo, func(id string) string { return id }, func(id string) {
 					ctrl.buildRow(id)
 				})
+				ctrl.buildGroupSection()
 			})
 		})
 	})

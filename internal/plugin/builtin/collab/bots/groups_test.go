@@ -1,0 +1,516 @@
+// groups_test.go 验证群聊：@ 解析与路由、消息文件、成员输入、群组增删改，以及回复调度、接力上限与停止。
+package bots
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk/plugintest"
+)
+
+func TestFindMentionsRules(t *testing.T) {
+	targets := []mentionTarget{
+		{ID: "fox", Name: "小狐"}, {ID: "foxx", Name: "小狐狸"}, {ID: "bob", Name: "Bob"},
+		{ID: ReplyEveryone, Name: "所有人"}, {ID: ReplyEveryone, Name: "all"},
+	}
+	cases := []struct {
+		text     string
+		want     []string
+		everyone bool
+	}{
+		{"@小狐狸你看看", []string{"foxx"}, false},
+		{"@小狐 和 @Bob 看看，再 @小狐", []string{"fox", "bob"}, false},
+		{"@bob, @Bobby", []string{"bob"}, false},
+		{"mail me at a@bob.com", nil, false},
+		{"请@小狐看看，再让@Bob来", []string{"fox", "bob"}, false},
+		{"`@Bob` 和\n```\n@小狐\n```\n都不算", nil, false},
+		{"> @Bob 说过\n正文", nil, false},
+		{"他说“@Bob 来”，「@小狐」也不算", nil, false},
+		{"＠所有人 开会", nil, true},
+		{"@ALL 看看", nil, true},
+		{"没有提及", nil, false},
+	}
+	for _, c := range cases {
+		got, everyone := findMentions(c.text, targets)
+		if !slices.Equal(got, c.want) || everyone != c.everyone {
+			t.Errorf("findMentions(%q)=%v,%v want %v,%v", c.text, got, everyone, c.want, c.everyone)
+		}
+	}
+}
+
+func TestRecipientsFollowMentionsThenDefault(t *testing.T) {
+	bots := []Bot{{ID: "ba", Name: "A"}, {ID: "bb", Name: "B"}}
+	g := Group{Members: []GroupMember{{BotID: "ba"}, {BotID: "bb"}}}
+	if got := userRecipients(g, bots, "随便说说"); got != nil {
+		t.Fatalf("默认没人回复，got=%v", got)
+	}
+	g.DefaultReply = "bb"
+	if got := userRecipients(g, bots, "随便说说"); !slices.Equal(got, []string{"bb"}) {
+		t.Fatalf("默认回复人应为 B，got=%v", got)
+	}
+	g.DefaultReply = ReplyEveryone
+	if got := userRecipients(g, bots, "@A 你来"); !slices.Equal(got, []string{"ba"}) {
+		t.Fatalf("有 @ 时以 @ 为准，got=%v", got)
+	}
+	if got := userRecipients(g, bots, "@所有人"); !slices.Equal(got, []string{"ba", "bb"}) {
+		t.Fatalf("@所有人应全员回复，got=%v", got)
+	}
+	if got := relayTargets(g, bots, "ba", "@A @B @所有人"); !slices.Equal(got, []string{"bb"}) {
+		t.Fatalf("接力不能叫醒自己，@所有人不叫醒任何人，got=%v", got)
+	}
+}
+
+func TestTimelineSkipsTornLineAndKeepsSequence(t *testing.T) {
+	root := t.TempDir()
+	p := &botsPlugin{homeRoot: root, logSeq: map[string]int64{}}
+	gid := "g0123456789ab"
+	for i := 1; i <= 2; i++ {
+		m, err := p.appendLog(gid, GroupMessage{Author: AuthorUser, Text: fmt.Sprintf(" 第%d条\r\n", i)})
+		if err != nil || m.Seq != int64(i) {
+			t.Fatalf("append #%d: seq=%d err=%v", i, m.Seq, err)
+		}
+	}
+	path := filepath.Join(root, groupsDirName, gid+".jsonl")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"seq":3,"author":"us`)
+	_ = f.Close()
+	p.logSeq = map[string]int64{} // 模拟重启后按文件续号
+	m, err := p.appendLog(gid, GroupMessage{Author: AuthorUser, Text: "第3条"})
+	if err != nil || m.Seq != 3 {
+		t.Fatalf("断行之后应从合法最大序号续上: seq=%d err=%v", m.Seq, err)
+	}
+	msgs, err := p.readLog(gid, 1, 0)
+	if err != nil || len(msgs) != 2 || msgs[0].Text != "第2条" || msgs[1].Seq != 3 {
+		t.Fatalf("readLog(after=1)=%+v err=%v", msgs, err)
+	}
+	if _, err := p.appendLog("../evil", GroupMessage{Text: "x"}); err == nil {
+		t.Fatal("非法群组 ID 必须拒绝")
+	}
+	p.removeLog(gid)
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("删除群后消息文件应删除: %v", err)
+	}
+}
+
+func TestTurnInputSignsHistoryAndKeepsRecentPart(t *testing.T) {
+	bots := []Bot{{ID: "ba", Name: "A"}, {ID: "bb", Name: "B"}}
+	in := turnInput{
+		group:   Group{Name: "周会", Members: []GroupMember{{BotID: "ba"}, {BotID: "bb"}}},
+		self:    bots[0],
+		bots:    bots,
+		trigger: GroupMessage{Author: "bb", Text: "@A 你来总结"},
+	}
+	for i := 0; i < maxContextMessages+5; i++ {
+		in.history = append(in.history, GroupMessage{Author: AuthorUser, Text: fmt.Sprintf("消息%d", i)})
+	}
+	out := in.render()
+	for _, want := range []string{"[群聊「周会」] 你是「A」", "其他成员：B，还有用户", "（更早的 5 条已省略）", "【用户】消息34", "现在请回复这条消息：\n【B】@A 你来总结"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("输入缺少 %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "【用户】消息4\n") {
+		t.Fatalf("超出条数上限的旧消息不应出现:\n%s", out)
+	}
+	in.locale, in.history = "en", nil
+	if out := in.render(); !strings.Contains(out, "Reply to this message now:\n【B】@A") || strings.Contains(out, "New messages") {
+		t.Fatalf("英文输入异常:\n%s", out)
+	}
+}
+
+// fakeMembers 模拟宿主的成员会话：启动后进入运行，测试调用 finish 交卷或经 stop 打断。
+type fakeMembers struct {
+	mu       sync.Mutex
+	next     int
+	launches []pluginapi.SubsessionLaunchRequest
+	prompts  map[string][]string
+	models   map[string]string
+	count    map[string]int
+	text     map[string]string
+	running  map[string]bool
+	idle     map[string]chan struct{}
+	stops    []string
+	archived []string
+	started  chan string
+}
+
+func newFakeMembers() *fakeMembers {
+	return &fakeMembers{
+		prompts: map[string][]string{}, models: map[string]string{}, count: map[string]int{}, text: map[string]string{},
+		running: map[string]bool{}, idle: map[string]chan struct{}{}, started: make(chan string, 32),
+	}
+}
+
+func (f *fakeMembers) subsession(ctx context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+	var in struct {
+		SessionID string `json:"sessionId"`
+		Prompt    string `json:"prompt"`
+		Model     string `json:"model"`
+		CWD       string `json:"cwd"`
+	}
+	_ = json.Unmarshal(req.Payload, &in)
+	f.mu.Lock()
+	var out any
+	switch req.Action {
+	case "launch":
+		var full pluginapi.SubsessionLaunchRequest
+		_ = json.Unmarshal(req.Payload, &full)
+		f.launches = append(f.launches, full)
+		f.next++
+		out = pluginapi.SubsessionLaunchResponse{OK: true, SessionID: fmt.Sprintf("sess-%d", f.next), CWD: in.CWD}
+	case "start":
+		f.prompts[in.SessionID] = append(f.prompts[in.SessionID], in.Prompt)
+		f.models[in.SessionID] = in.Model
+		f.count[in.SessionID]++
+		f.running[in.SessionID] = true
+		f.idle[in.SessionID] = make(chan struct{})
+		f.started <- in.SessionID
+		out = pluginapi.SubsessionStartResponse{OK: true, SessionID: in.SessionID}
+	case "report":
+		status := "idle"
+		if f.running[in.SessionID] {
+			status = "running"
+		}
+		rep, _ := json.Marshal(map[string]any{"status": status, "messageCount": f.count[in.SessionID]})
+		out = pluginapi.SubsessionReportResponse{SessionID: in.SessionID, ResultText: f.text[in.SessionID], Report: rep}
+	case "wait":
+		ch := f.idle[in.SessionID]
+		f.mu.Unlock()
+		if ch != nil {
+			select {
+			case <-ch:
+			case <-ctx.Done():
+			case <-time.After(5 * time.Second):
+			}
+		}
+		raw, _ := json.Marshal(pluginapi.SubsessionWaitResponse{SessionID: in.SessionID})
+		return pluginapi.CapabilityResult{Data: raw}, nil
+	}
+	f.mu.Unlock()
+	raw, _ := json.Marshal(out)
+	return pluginapi.CapabilityResult{Data: raw}, nil
+}
+
+func (f *fakeMembers) write(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch req.Action {
+	case "stop":
+		f.stops = append(f.stops, req.SessionID)
+		f.endLocked(req.SessionID, "")
+	case "archive":
+		f.archived = append(f.archived, req.SessionID)
+	}
+	return pluginapi.CapabilityResult{Data: json.RawMessage(`{"ok":true}`)}, nil
+}
+
+// finish 让成员这一轮结束；text 为空表示这一轮没写出回复。
+func (f *fakeMembers) finish(sid, text string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.endLocked(sid, text)
+}
+
+func (f *fakeMembers) endLocked(sid, text string) {
+	if !f.running[sid] {
+		return
+	}
+	if text != "" {
+		f.count[sid]++
+		f.text[sid] = text
+	}
+	f.running[sid] = false
+	close(f.idle[sid])
+}
+
+func (f *fakeMembers) awaitStart(t *testing.T) string {
+	t.Helper()
+	select {
+	case sid := <-f.started:
+		return sid
+	case <-time.After(5 * time.Second):
+		t.Fatal("等待成员开始回复超时")
+		return ""
+	}
+}
+
+func (f *fakeMembers) noMoreStarts(t *testing.T) {
+	t.Helper()
+	select {
+	case sid := <-f.started:
+		t.Fatalf("不应再有成员开始回复，got=%s", sid)
+	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+type groupEnv struct {
+	t    *testing.T
+	h    *plugintest.Harness
+	fake *fakeMembers
+	bots map[string]Bot
+}
+
+func newGroupEnv(t *testing.T, names ...string) *groupEnv {
+	t.Helper()
+	fake := newFakeMembers()
+	srv, _ := NewServer(pluginapi.Identity{ID: PluginID}, Options{HomeRoot: t.TempDir()})
+	h := plugintest.New(t, srv,
+		plugintest.WithAllCapabilities(),
+		plugintest.WithCapabilityHandler(pluginapi.CapSessionsSubsession, fake.subsession),
+		plugintest.WithCapabilityHandler(pluginapi.CapSessionsWrite, fake.write),
+	)
+	env := &groupEnv{t: t, h: h, fake: fake, bots: map[string]Bot{}}
+	for _, n := range names {
+		var res struct{ Bot Bot }
+		if err := callRPC(t, h, "s1", RPCCreate, map[string]any{"name": n, "avatar": "fox"}, &res); err != nil {
+			t.Fatalf("create bot %s: %v", n, err)
+		}
+		env.bots[n] = res.Bot
+	}
+	return env
+}
+
+func (e *groupEnv) createGroup(name string, members ...string) Group {
+	e.t.Helper()
+	ids := make([]string, 0, len(members))
+	models := map[string]string{}
+	for _, m := range members {
+		ids = append(ids, e.bots[m].ID)
+		models[e.bots[m].ID] = "model-" + m
+	}
+	var res struct{ Group Group }
+	if err := callRPC(e.t, e.h, "s1", RPCGroupCreate, map[string]any{"name": name, "members": ids, "models": models}, &res); err != nil {
+		e.t.Fatalf("create group: %v", err)
+	}
+	return res.Group
+}
+
+func (e *groupEnv) send(g Group, text string) SendResult {
+	e.t.Helper()
+	var res SendResult
+	if err := callRPC(e.t, e.h, "s1", RPCGroupSend, map[string]any{"id": g.ID, "text": text}, &res); err != nil {
+		e.t.Fatalf("send: %v", err)
+	}
+	return res
+}
+
+func (e *groupEnv) member(g Group, name string) string {
+	m, _ := g.member(e.bots[name].ID)
+	return m.SessionID
+}
+
+// messages 等到群里至少有 n 条消息后返回全部消息。
+func (e *groupEnv) messages(g Group, n int) []GroupMessage {
+	e.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var res struct{ Messages []GroupMessage }
+		if err := callRPC(e.t, e.h, "s1", RPCGroupMessages, map[string]any{"id": g.ID}, &res); err != nil {
+			e.t.Fatalf("messages: %v", err)
+		}
+		if len(res.Messages) >= n || time.Now().After(deadline) {
+			if len(res.Messages) < n {
+				e.t.Fatalf("等待 %d 条群消息超时，got=%+v", n, res.Messages)
+			}
+			return res.Messages
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func (e *groupEnv) state(g Group) StateResult {
+	e.t.Helper()
+	var res StateResult
+	if err := callRPC(e.t, e.h, "s1", RPCGroupState, map[string]any{"id": g.ID}, &res); err != nil {
+		e.t.Fatalf("state: %v", err)
+	}
+	return res
+}
+
+func TestGroupCreateNeedsTwoMembersAndLaunchesMemberSessions(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	err := callRPC(t, env.h, "s1", RPCGroupCreate, map[string]any{"name": "x", "members": []string{env.bots["A"].ID}}, nil)
+	if errCode(err) != pluginapi.CodeInvalidArgument {
+		t.Fatalf("一个成员不能建群，err=%v", err)
+	}
+	g := env.createGroup(" 周会\n ", "A", "B")
+	if g.Name != "周会" || len(g.Members) != 2 || g.concurrency() != defaultConcurrency {
+		t.Fatalf("群记录异常: %+v", g)
+	}
+	launches := env.fake.launches[2:] // 前两次是私聊会话
+	if len(launches) != 2 || launches[0].Title != "周会 · A" || launches[0].Owner != SessionOwnerID ||
+		launches[0].Model != "model-A" || !strings.HasSuffix(launches[0].CWD, env.bots["A"].ID) {
+		t.Fatalf("成员会话应在各自目录、沿用私聊模型: %+v", launches)
+	}
+	var list struct{ Groups []Group }
+	if err := callRPC(t, env.h, "s1", RPCGroupList, struct{}{}, &list); err != nil || len(list.Groups) != 1 {
+		t.Fatalf("list=%+v err=%v", list, err)
+	}
+}
+
+func TestGroupSendRepliesThenRelays(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	g := env.createGroup("周会", "A", "B")
+	res := env.send(g, "@A 先看看")
+	if !slices.Equal(res.Recipients, []string{env.bots["A"].ID}) {
+		t.Fatalf("recipients=%v", res.Recipients)
+	}
+	sa := env.fake.awaitStart(t)
+	if sa != env.member(g, "A") {
+		t.Fatalf("应先唤起 A 的成员会话，got=%s", sa)
+	}
+	env.fake.mu.Lock()
+	prompt := env.fake.prompts[sa][0]
+	env.fake.mu.Unlock()
+	if !strings.Contains(prompt, "现在请回复这条消息：\n【用户】@A 先看看") {
+		t.Fatalf("成员输入缺少触发消息:\n%s", prompt)
+	}
+	env.fake.finish(sa, "看完了，@B 你来补充")
+	sb := env.fake.awaitStart(t)
+	if sb != env.member(g, "B") {
+		t.Fatalf("A 的回复 @B 应接力唤起 B，got=%s", sb)
+	}
+	env.fake.mu.Lock()
+	prompt = env.fake.prompts[sb][0]
+	env.fake.mu.Unlock()
+	if !strings.Contains(prompt, "【用户】@A 先看看") || !strings.Contains(prompt, "【A】看完了，@B 你来补充") {
+		t.Fatalf("B 的输入应带上之前的群聊记录:\n%s", prompt)
+	}
+	env.fake.finish(sb, "补充完毕")
+	msgs := env.messages(g, 3)
+	if msgs[1].Author != env.bots["A"].ID || msgs[1].By != AuthorUser || msgs[1].Round != msgs[0].Seq ||
+		msgs[2].Author != env.bots["B"].ID || msgs[2].By != env.bots["A"].ID || msgs[2].ReplyTo != msgs[1].Seq {
+		t.Fatalf("群消息异常: %+v", msgs)
+	}
+	st := env.state(g)
+	if len(st.Rounds) != 1 || len(st.Rounds[0].Jobs) != 2 || st.Rounds[0].Goal != "@A 先看看" {
+		t.Fatalf("执行流程应记录一轮两个回复: %+v", st)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for env.state(g).Active && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if env.state(g).Active {
+		t.Fatal("全部回复结束后这一轮不应再是进行中")
+	}
+	var list struct{ Groups []Group }
+	_ = callRPC(t, env.h, "s1", RPCGroupList, struct{}{}, &list)
+	if got := list.Groups[0]; got.LastSeq != 3 || got.LastAuthor != env.bots["B"].ID || got.LastPreview != "补充完毕" {
+		t.Fatalf("群记录应记下最新一条: %+v", got)
+	}
+}
+
+func TestRelayLimitsAndNoReplyMeansFailed(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	g := env.createGroup("接力", "A", "B")
+	env.send(g, "@A 开始")
+	// A→B→A→B 共 3 次接力后停止；每个成员一轮最多被叫醒 2 次。
+	sa := env.fake.awaitStart(t)
+	env.fake.finish(sa, "@B 到你")
+	sb := env.fake.awaitStart(t)
+	env.fake.finish(sb, "@A 到你")
+	sa2 := env.fake.awaitStart(t)
+	if sa2 != sa {
+		t.Fatalf("第二次应叫醒 A，got=%s", sa2)
+	}
+	env.fake.finish(sa2, "@B 又到你")
+	sb2 := env.fake.awaitStart(t)
+	env.fake.finish(sb2, "@A 再到你")
+	env.fake.noMoreStarts(t)
+	msgs := env.messages(g, 5)
+	if len(msgs) != 5 {
+		t.Fatalf("应有 1 条用户消息加 4 条回复: %+v", msgs)
+	}
+
+	env.send(g, "@B 这次别说话")
+	sb3 := env.fake.awaitStart(t)
+	env.fake.finish(sb3, "")
+	msgs = env.messages(g, 7)
+	if last := msgs[len(msgs)-1]; last.Status != StatusFailed || last.Text != "" {
+		t.Fatalf("没有新回复时应记为失败: %+v", last)
+	}
+}
+
+func TestConcurrencyQueueAndStopAll(t *testing.T) {
+	env := newGroupEnv(t, "A", "B", "C")
+	g := env.createGroup("并发", "A", "B", "C")
+	one := 1
+	if err := callRPC(t, env.h, "s1", RPCGroupUpdate, map[string]any{"id": g.ID, "concurrency": one}, nil); err != nil {
+		t.Fatal(err)
+	}
+	env.send(g, "@所有人 报个到")
+	first := env.fake.awaitStart(t)
+	env.fake.noMoreStarts(t)
+	if err := callRPC(t, env.h, "s1", RPCGroupStop, map[string]any{"id": g.ID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	msgs := env.messages(g, 2)
+	if msgs[1].Status != StatusStopped || msgs[1].Author != env.bots["A"].ID {
+		t.Fatalf("停止后正在回复的成员应记为已停止: %+v", msgs)
+	}
+	env.fake.noMoreStarts(t)
+	env.fake.mu.Lock()
+	stops := slices.Clone(env.fake.stops)
+	env.fake.mu.Unlock()
+	if !slices.Equal(stops, []string{first}) {
+		t.Fatalf("应只停止正在回复的成员会话: %v", stops)
+	}
+	st := env.state(g)
+	states := []string{}
+	for _, j := range st.Rounds[0].Jobs {
+		states = append(states, j.State)
+	}
+	if !slices.Equal(states, []string{JobStopped, JobStopped, JobStopped}) || st.Active {
+		t.Fatalf("排队中的回复也应撤掉: %v active=%v", states, st.Active)
+	}
+}
+
+func TestDeletingBotLeavesGroupsAndGroupDeleteArchives(t *testing.T) {
+	env := newGroupEnv(t, "A", "B", "C")
+	g := env.createGroup("三人", "A", "B", "C")
+	update := map[string]any{"id": g.ID, "defaultReply": env.bots["C"].ID}
+	if err := callRPC(t, env.h, "s1", RPCGroupUpdate, update, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := callRPC(t, env.h, "s1", RPCDelete, map[string]any{"id": env.bots["C"].ID}, nil); err != nil {
+		t.Fatal(err)
+	}
+	var list struct{ Groups []Group }
+	_ = callRPC(t, env.h, "s1", RPCGroupList, struct{}{}, &list)
+	got := list.Groups[0]
+	if len(got.Members) != 2 || got.DefaultReply != ReplyNobody {
+		t.Fatalf("删掉的智能体应移出群并清掉默认回复人: %+v", got)
+	}
+	env.fake.mu.Lock()
+	archived := slices.Clone(env.fake.archived)
+	env.fake.mu.Unlock()
+	if !slices.Contains(archived, env.member(g, "C")) {
+		t.Fatalf("被删智能体的群内会话应归档: %v", archived)
+	}
+	var del DeleteResult
+	if err := callRPC(t, env.h, "s1", RPCGroupDelete, map[string]any{"id": g.ID}, &del); err != nil || !del.OK || !del.Archived {
+		t.Fatalf("delete=%+v err=%v", del, err)
+	}
+	env.fake.mu.Lock()
+	archived = slices.Clone(env.fake.archived)
+	env.fake.mu.Unlock()
+	if !slices.Contains(archived, env.member(g, "A")) || !slices.Contains(archived, env.member(g, "B")) {
+		t.Fatalf("删群应归档全部成员会话: %v", archived)
+	}
+	err := callRPC(t, env.h, "s1", RPCGroupSend, map[string]any{"id": g.ID, "text": "hi"}, nil)
+	if errCode(err) != pluginapi.CodeNotFound {
+		t.Fatalf("删掉的群不能再发消息: %v", err)
+	}
+}

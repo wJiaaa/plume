@@ -38,6 +38,8 @@ type workspaceSnapshot struct {
 	Tab      int
 	Draft    *botDraft
 	Seen     map[string]int64
+	FlowShut bool
+	Drafts   map[string]string
 }
 
 type mountedView struct {
@@ -72,6 +74,25 @@ type botsWorkspace struct {
 	seenRev      *ui.Signal[uint64]
 	renameReq    *ui.Signal[uint64]
 	deleteTarget *ui.Signal[string]
+
+	groups       []groupRecord
+	groupsLoaded bool
+	gLoading     bool
+	gPending     bool
+	convs        map[string]*groupConv
+	drafts       map[string]string
+	groupsRev    *ui.Signal[uint64]
+	flowOpen     *ui.Signal[bool]
+	newGroup     *ui.Signal[bool]
+	groupDelete  *ui.Signal[string]
+	mentionReq   *ui.Signal[mentionRequest]
+}
+
+// mentionRequest 让群 GID 的输入框在光标处插入「@名字 」；Seq 递增保证同一名字也能重复触发。
+type mentionRequest struct {
+	Seq  uint64
+	GID  string
+	Name string
 }
 
 // newWorkspace 用视图缓存里的快照作为初值新建工作区，信号建好后不再整体替换。
@@ -90,6 +111,16 @@ func newWorkspace(key string, cache *pluginsurface.ViewCache) *botsWorkspace {
 		seenRev:      ui.NewSignal(uint64(0)),
 		renameReq:    ui.NewSignal(uint64(0)),
 		deleteTarget: ui.NewSignal(""),
+		convs:        map[string]*groupConv{},
+		drafts:       map[string]string{},
+		groupsRev:    ui.NewSignal(uint64(0)),
+		flowOpen:     ui.NewSignal(!snap.FlowShut),
+		newGroup:     ui.NewSignal(false),
+		groupDelete:  ui.NewSignal(""),
+		mentionReq:   ui.NewSignal(mentionRequest{}),
+	}
+	for id, text := range snap.Drafts {
+		ws.drafts[id] = text
 	}
 	if snap.Draft != nil {
 		d := *snap.Draft
@@ -140,9 +171,16 @@ func acquireWorkspace(v pluginsurface.View, deps Deps) (*botsWorkspace, func()) 
 	ws.nextToken++
 	mv := mountedView{token: ws.nextToken, view: v}
 	if v.Subscribe != nil {
-		mv.unsub = v.Subscribe(func(topic string, _ json.RawMessage) {
-			if topic == topicChanged && botsWorkspaces[key] == ws {
+		mv.unsub = v.Subscribe(func(topic string, payload json.RawMessage) {
+			if botsWorkspaces[key] != ws {
+				return
+			}
+			switch topic {
+			case topicChanged:
 				ws.requestLoad()
+				ws.requestGroups()
+			case topicGroupActivity:
+				ws.onGroupActivity(payload)
 			}
 		})
 	}
@@ -177,7 +215,20 @@ func (ws *botsWorkspace) saveSnapshot() {
 	if ws.cache == nil || ws.cache.Save == nil {
 		return
 	}
-	snap := workspaceSnapshot{Selected: ws.selected.Peek(), Tab: ws.tab.Peek(), Seen: make(map[string]int64, len(ws.seen))}
+	snap := workspaceSnapshot{
+		Selected: ws.selected.Peek(), Tab: ws.tab.Peek(), Seen: make(map[string]int64, len(ws.seen)),
+		FlowShut: !ws.flowOpen.Peek(), Drafts: map[string]string{},
+	}
+	for id, text := range ws.drafts {
+		if _, open := ws.convs[id]; !open {
+			snap.Drafts[id] = text
+		}
+	}
+	for id, c := range ws.convs {
+		if text := c.draft.Peek(); strings.TrimSpace(text) != "" {
+			snap.Drafts[id] = text
+		}
+	}
 	if ws.draft != nil {
 		d := *ws.draft
 		snap.Draft = &d
@@ -246,7 +297,7 @@ func (ws *botsWorkspace) initSeen() {
 	}
 }
 
-// ensureSelection 在选中项失效时改选最近活跃的智能体；草稿仍在时保留草稿。
+// ensureSelection 在选中项失效时改选最近活跃的智能体；草稿仍在、或群组列表还没载入时保留原选中。
 func (ws *botsWorkspace) ensureSelection() {
 	sel := ws.selected.Peek()
 	if sel == draftID && ws.draft != nil {
@@ -255,9 +306,17 @@ func (ws *botsWorkspace) ensureSelection() {
 	if _, ok := ws.botByID(sel); ok {
 		return
 	}
+	if isGroupID(sel) && !ws.groupsLoaded {
+		return
+	}
+	if _, ok := ws.groupByID(sel); ok {
+		return
+	}
 	next := ""
 	if ids := ui.Untrack(func() []string { return sortedBotIDs(ws.bots, ws.deps.meta, "") }); len(ids) > 0 {
 		next = ids[0]
+	} else if gids := sortedGroupIDs(ws.groups, ""); len(gids) > 0 {
+		next = gids[0]
 	}
 	ws.selected.Set(next)
 	ws.tab.Set(tabChat)
@@ -288,6 +347,12 @@ func (ws *botsWorkspace) readRecord(id string) botRecord {
 }
 
 // readLoaded 报告首次载入是否完成，并订阅列表变化。
+// readBots 在响应式上下文里读取智能体列表，列表变化时重算。
+func (ws *botsWorkspace) readBots() []botRecord {
+	_ = ws.listRev.Get()
+	return ws.bots
+}
+
 func (ws *botsWorkspace) readLoaded() bool {
 	_ = ws.listRev.Get()
 	return ws.loaded

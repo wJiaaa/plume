@@ -21,6 +21,27 @@ const (
 	permFollow = ""
 	permAuto   = "auto"
 	permAsk    = "ask"
+
+	rpcGroupList       = "bots.groups.list"
+	rpcGroupCreate     = "bots.groups.create"
+	rpcGroupUpdate     = "bots.groups.update"
+	rpcGroupDelete     = "bots.groups.delete"
+	rpcGroupMessages   = "bots.group.messages"
+	rpcGroupSend       = "bots.group.send"
+	rpcGroupStop       = "bots.group.stop"
+	rpcGroupState      = "bots.group.state"
+	rpcGroupRoute      = "bots.group.route"
+	topicGroupActivity = "bots.group.activity"
+
+	authorUser  = "user"
+	replyEvery  = "all"
+	jobQueued   = "queued"
+	jobRunning  = "running"
+	jobDone     = "done"
+	jobStopped  = "stopped"
+	jobFailed   = "failed"
+	minMembers  = 2
+	maxParallel = 4
 )
 
 // Deps 是宿主注入 Bots 页面与左栏的受控能力。视图包不直接接触会话存储、文件系统或资源包。
@@ -39,6 +60,24 @@ type Deps struct {
 	SetSessionModel func(sessionID, modelID string)
 	// GlobalPermission 返回全局权限档位（ask / auto / full），在响应式上下文里调用会随设置变化重算。
 	GlobalPermission func() string
+	// MemberLive 读取群成员会话这一轮的实时状态；在响应式上下文里调用会随流式输出重算。
+	MemberLive func(sessionID string) MemberLive
+	// ModelLabel 返回模型的显示名，空串表示默认模型。
+	ModelLabel func(modelID string) string
+}
+
+// MemberLive 是群成员会话这一轮的实时状态。
+type MemberLive struct {
+	Running          bool
+	AwaitingApproval bool
+	// Activity 是正在做的事，例如正在调用的工具。
+	Activity string
+	// Text 是这一轮最新一段回复正文，流式更新。
+	Text string
+	// Tokens 是这一轮已经输出的 token 数。
+	Tokens int
+	// ModelID 是成员会话绑定的模型，空串表示默认模型。
+	ModelID string
 }
 
 // SessionMeta 是智能体私聊会话的状态快照。
@@ -67,6 +106,8 @@ type ChatSpec struct {
 	EmptySlot func()
 	// Unavailable 在会话不存在、已归档或不归 Bots 所有时代替整个窗格显示。
 	Unavailable func()
+	// ReadOnly 为真时只看不写：没有输入框，模型显示为只读徽标（群成员的回复详情）。
+	ReadOnly bool
 }
 
 // ModelPickerOptions 描述配置页里的一个原生模型菜单。
@@ -113,6 +154,97 @@ type botPatch struct {
 	Instructions *string `json:"instructions,omitempty"`
 	Permission   *string `json:"permission,omitempty"`
 	Model        string  `json:"model,omitempty"`
+}
+
+// groupRecord 对应插件 bots.groups.* 返回的群组记录。
+type groupRecord struct {
+	ID           string        `json:"id"`
+	Name         string        `json:"name"`
+	Members      []groupMember `json:"members"`
+	DefaultReply string        `json:"defaultReply,omitempty"`
+	Concurrency  int           `json:"concurrency,omitempty"`
+	Pinned       bool          `json:"pinned,omitempty"`
+	Muted        bool          `json:"muted,omitempty"`
+	CreatedAt    int64         `json:"createdAt"`
+	UpdatedAt    int64         `json:"updatedAt"`
+	LastSeq      int64         `json:"lastSeq,omitempty"`
+	LastAt       int64         `json:"lastAt,omitempty"`
+	LastAuthor   string        `json:"lastAuthor,omitempty"`
+	LastPreview  string        `json:"lastPreview,omitempty"`
+}
+
+type groupMember struct {
+	BotID     string `json:"botId"`
+	SessionID string `json:"sessionId"`
+}
+
+// groupMessage 对应一条群消息。
+type groupMessage struct {
+	Seq       int64  `json:"seq"`
+	Author    string `json:"author"`
+	Text      string `json:"text"`
+	At        int64  `json:"at"`
+	Round     int64  `json:"round,omitempty"`
+	ReplyTo   int64  `json:"replyTo,omitempty"`
+	By        string `json:"by,omitempty"`
+	StartedAt int64  `json:"startedAt,omitempty"`
+	Status    string `json:"status,omitempty"`
+}
+
+// replyJob 对应一次成员回复的调度记录。
+type replyJob struct {
+	ID        int64  `json:"id"`
+	Round     int64  `json:"round"`
+	BotID     string `json:"botId"`
+	SessionID string `json:"sessionId"`
+	Trigger   int64  `json:"trigger"`
+	By        string `json:"by"`
+	State     string `json:"state"`
+	QueuedAt  int64  `json:"queuedAt"`
+	StartedAt int64  `json:"startedAt,omitempty"`
+	EndedAt   int64  `json:"endedAt,omitempty"`
+	ReplySeq  int64  `json:"replySeq,omitempty"`
+}
+
+// replyRound 对应一条用户消息引出的全部回复。
+type replyRound struct {
+	Seq  int64      `json:"seq"`
+	Goal string     `json:"goal"`
+	At   int64      `json:"at"`
+	Jobs []replyJob `json:"jobs"`
+}
+
+type groupListResult struct {
+	Groups []groupRecord `json:"groups"`
+}
+
+type groupResult struct {
+	Group groupRecord `json:"group"`
+}
+
+type messagesResult struct {
+	Messages []groupMessage `json:"messages"`
+}
+
+type stateResult struct {
+	Rounds []replyRound `json:"rounds"`
+	Active bool         `json:"active"`
+}
+
+type routeResult struct {
+	Recipients []string `json:"recipients"`
+}
+
+// groupPatch 是 bots.groups.update 的请求体；指针字段为 nil 表示不改。
+type groupPatch struct {
+	ID           string            `json:"id"`
+	Name         *string           `json:"name,omitempty"`
+	Members      *[]string         `json:"members,omitempty"`
+	DefaultReply *string           `json:"defaultReply,omitempty"`
+	Concurrency  *int              `json:"concurrency,omitempty"`
+	Pinned       *bool             `json:"pinned,omitempty"`
+	Muted        *bool             `json:"muted,omitempty"`
+	Models       map[string]string `json:"models,omitempty"`
 }
 
 var errNoBridge = errors.New("bots: plugin bridge unavailable")
@@ -164,4 +296,18 @@ func (d Deps) globalPermission() string {
 		return ""
 	}
 	return d.GlobalPermission()
+}
+
+func (d Deps) live(sessionID string) MemberLive {
+	if d.MemberLive == nil || sessionID == "" {
+		return MemberLive{}
+	}
+	return d.MemberLive(sessionID)
+}
+
+func (d Deps) modelLabel(modelID string) string {
+	if d.ModelLabel == nil {
+		return modelID
+	}
+	return d.ModelLabel(modelID)
 }

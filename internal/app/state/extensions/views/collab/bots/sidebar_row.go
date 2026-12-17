@@ -16,7 +16,7 @@ import (
 
 const sidebarAvatarSize = 30
 
-// rowMenu 记录右键菜单的目标与弹出位置；BotID 为空表示关闭。
+// rowMenu 记录右键菜单的目标（智能体或群组 ID）与弹出位置；BotID 为空表示关闭。
 type rowMenu struct {
 	BotID string
 	Point ui.Point
@@ -128,12 +128,30 @@ func secondLine(b botRecord, m SessionMeta) string {
 	return b.Description
 }
 
-// buildRowMenu 托管左栏右键菜单：重命名、删除。
+// buildRowMenu 托管左栏右键菜单：智能体是重命名、删除；群组是置顶、静音、重命名、删除。
 func (ctrl *sidebarCtrl) buildRowMenu() {
 	ws := ctrl.ws
 	closeMenu := func() { ctrl.menu.Set(rowMenu{}) }
 	ui.DynamicOn(ctrl.menu.Get, func(m rowMenu) {
 		if m.BotID == "" {
+			return
+		}
+		if g, ok := ws.groupByID(m.BotID); ok {
+			overlay.Popover(overlay.PopoverSpec{
+				Key:       "bots-grow-menu",
+				FromPoint: true,
+				Point:     m.Point,
+				Placement: overlay.PlacementBottom,
+				Align:     overlay.AlignStart,
+				Width:     overlay.PopoverWidthCompact,
+				Surface:   overlay.SurfaceMenu,
+				Role:      ui.RoleMenu,
+				Label:     func() string { return g.Name },
+				OnClose:   closeMenu,
+				Body: func(_ ui.Element) {
+					buildGroupMenuItems(ws, g.ID, "bots-grow-menu", closeMenu)
+				},
+			})
 			return
 		}
 		b, ok := ws.botByID(m.BotID)

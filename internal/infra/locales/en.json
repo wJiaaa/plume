@@ -4191,5 +4191,186 @@
   "botsDeleteFailed": "Couldn't delete: {error}",
   "botsChatPlaceholder": "Message {name}",
   "botsChatUnavailable": "This agent's chat can't be found",
-  "botsLoadFailed": "Couldn't load agents: {error}"
+  "botsLoadFailed": "Couldn't load agents: {error}",
+  "botsSectionGroups": "Groups",
+  "botsNewGroup": "New group",
+  "botsGroupMembers": "{count} members",
+  "@botsGroupMembers": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsGroupReplying": "{name} is replying…",
+  "@botsGroupReplying": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupPreview": "{name}: {text}",
+  "@botsGroupPreview": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "botsYou": "You",
+  "botsMenuPin": "Pin",
+  "botsMenuUnpin": "Unpin",
+  "botsMenuMute": "Mute",
+  "botsMenuUnmute": "Unmute",
+  "botsMuted": "Muted",
+  "botsGroupNameLabel": "Group name",
+  "botsGroupNamePlaceholder": "Defaults to member names",
+  "botsGroupPickMembers": "Pick at least 2 members",
+  "botsGroupNeedTwoBots": "You need at least 2 agents to start a group",
+  "botsGroupCreateFailed": "Couldn't create the group: {error}",
+  "@botsGroupCreateFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "botsFlowTitle": "Activity",
+  "botsFlowShow": "Show activity",
+  "botsFlowHide": "Hide activity",
+  "botsGroupEmpty": "Send a message and @ members to get replies",
+  "botsGroupPlaceholder": "Message {name}, @ to mention members",
+  "@botsGroupPlaceholder": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsHintNobody": "No one will reply · @ a member",
+  "botsHintWillReply": "{names} will reply",
+  "@botsHintWillReply": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "botsHintEveryone": "Everyone will reply",
+  "botsNameSeparator": ", ",
+  "botsEveryoneMention": "everyone",
+  "botsEveryoneDesc": "Ask every member to reply",
+  "botsStopAll": "Stop all",
+  "botsReplyTo": "Reply",
+  "botsQueued": "{names} queued",
+  "@botsQueued": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "botsReplyStopped": "Stopped",
+  "botsReplyFailed": "No reply. Open Activity to see why",
+  "botsRelayFrom": "Relayed from {name}",
+  "@botsRelayFrom": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSendFailed": "Couldn't send: {error}",
+  "@botsSendFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "botsFormerMember": "Former member",
+  "botsFlowEmpty": "Each member's progress shows up here after you send a message",
+  "botsFlowProgress": "{done} of {total} replied",
+  "@botsFlowProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowParallel": "Parallel",
+  "botsFlowRound": "Round {index} of {total}",
+  "@botsFlowRound": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowPrevRound": "Previous round",
+  "botsFlowNextRound": "Next round",
+  "botsFlowDetail": "{name}'s full run",
+  "@botsFlowDetail": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsJobQueued": "Queued",
+  "botsJobRunning": "Replying",
+  "botsJobDone": "Replied",
+  "botsJobStopped": "Stopped",
+  "botsJobFailed": "Failed",
+  "botsTokens": "{count} tokens",
+  "@botsTokens": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsGroupFieldMembers": "Members",
+  "botsGroupAddMember": "Add member",
+  "botsGroupRemoveMember": "Remove {name}",
+  "@botsGroupRemoveMember": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupFieldDefault": "When no one is mentioned",
+  "botsGroupDefaultNobody": "No one replies",
+  "botsGroupDefaultEveryone": "Everyone replies",
+  "botsGroupDefaultMember": "{name} replies",
+  "@botsGroupDefaultMember": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupMinMembers": "A group needs at least 2 members",
+  "botsGroupNoMoreBots": "Every agent is already in this group",
+  "botsGroupDeleteTitle": "Delete group \"{name}\"?",
+  "@botsGroupDeleteTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupDeleteDetail": "Group messages are deleted too. Each member's private chat stays.",
+  "botsGroupDelete": "Delete group"
 }

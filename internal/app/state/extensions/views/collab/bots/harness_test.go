@@ -34,6 +34,7 @@ type fakeBridge struct {
 	errs     map[string]error
 	clockMs  int64
 	unsubbed int
+	groups   *groupFake
 }
 
 func newFakeBridge(seed ...botRecord) *fakeBridge {
@@ -152,6 +153,11 @@ func (b *fakeBridge) dispatch(method string, raw json.RawMessage) (json.RawMessa
 		b.bots = slices.Delete(b.bots, i, i+1)
 		return json.RawMessage(`{"ok":true,"archived":true}`), nil
 	}
+	if b.groups != nil {
+		if res, err, ok := b.groups.dispatch(b, method, raw); ok {
+			return res, err
+		}
+	}
 	return nil, errors.New("unknown method " + method)
 }
 
@@ -178,6 +184,8 @@ type fakeHost struct {
 	pickerSel  map[string]string
 	pickerPick map[string]func(string)
 	bmp        *ui.Bitmap
+	readOnly   []string
+	lives      map[string]MemberLive
 }
 
 func newFakeHost() *fakeHost {
@@ -188,7 +196,13 @@ func newFakeHost() *fakeHost {
 		pickerSel:  map[string]string{},
 		pickerPick: map[string]func(string){},
 		bmp:        ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 8, 8))),
+		lives:      map[string]MemberLive{},
 	}
+}
+
+func (h *fakeHost) setLive(sid string, l MemberLive) {
+	h.lives[sid] = l
+	h.metaRev.Set(h.metaRev.Peek() + 1)
 }
 
 func (h *fakeHost) setMeta(sid string, m SessionMeta) {
@@ -211,6 +225,9 @@ func (h *fakeHost) deps() Deps {
 		},
 		BuildChat: func(spec ChatSpec) {
 			h.chats = append(h.chats, spec.SessionID)
+			if spec.ReadOnly {
+				h.readOnly = append(h.readOnly, spec.SessionID)
+			}
 			ui.Column().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 				ui.Text(func() string { return "chat:" + spec.SessionID })
 				if spec.EmptySlot != nil {
@@ -225,6 +242,11 @@ func (h *fakeHost) deps() Deps {
 		},
 		SetSessionModel:  func(sid, model string) { h.modelSets = append(h.modelSets, sid+"="+model) },
 		GlobalPermission: h.global.Get,
+		MemberLive: func(sid string) MemberLive {
+			_ = h.metaRev.Get()
+			return h.lives[sid]
+		},
+		ModelLabel: func(id string) string { return "label:" + id },
 	}
 }
 

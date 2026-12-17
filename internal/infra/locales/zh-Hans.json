@@ -9655,5 +9655,186 @@
         "type": "String"
       }
     }
-  }
+  },
+  "botsSectionGroups": "群组",
+  "botsNewGroup": "新建群组",
+  "botsGroupMembers": "{count} 位成员",
+  "@botsGroupMembers": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsGroupReplying": "{name} 回复中…",
+  "@botsGroupReplying": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupPreview": "{name}：{text}",
+  "@botsGroupPreview": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "botsYou": "你",
+  "botsMenuPin": "置顶",
+  "botsMenuUnpin": "取消置顶",
+  "botsMenuMute": "静音",
+  "botsMenuUnmute": "取消静音",
+  "botsMuted": "已静音",
+  "botsGroupNameLabel": "群名称",
+  "botsGroupNamePlaceholder": "不填就用成员名字",
+  "botsGroupPickMembers": "选择成员，至少 2 个",
+  "botsGroupNeedTwoBots": "至少要有 2 个智能体才能建群",
+  "botsGroupCreateFailed": "建群失败：{error}",
+  "@botsGroupCreateFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "botsFlowTitle": "执行流程",
+  "botsFlowShow": "显示执行流程",
+  "botsFlowHide": "收起执行流程",
+  "botsGroupEmpty": "发一条消息，@ 成员让他们回复",
+  "botsGroupPlaceholder": "发到「{name}」，用 @ 提及成员",
+  "@botsGroupPlaceholder": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsHintNobody": "没人会回复 · 用 @ 指定成员",
+  "botsHintWillReply": "{names} 会回复",
+  "@botsHintWillReply": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "botsHintEveryone": "所有人都会回复",
+  "botsNameSeparator": "、",
+  "botsEveryoneMention": "所有人",
+  "botsEveryoneDesc": "让所有成员都回复",
+  "botsStopAll": "全部停止",
+  "botsReplyTo": "回复",
+  "botsQueued": "{names} 排队中",
+  "@botsQueued": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "botsReplyStopped": "已停止",
+  "botsReplyFailed": "没有回复，可在执行流程里查看原因",
+  "botsRelayFrom": "接力自 {name}",
+  "@botsRelayFrom": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSendFailed": "发送失败：{error}",
+  "@botsSendFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "botsFormerMember": "已移出的成员",
+  "botsFlowEmpty": "发出消息后，这里会显示每位成员的回复进度",
+  "botsFlowProgress": "已回复 {done} / {total}",
+  "@botsFlowProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowParallel": "并发",
+  "botsFlowRound": "第 {index} / {total} 轮",
+  "@botsFlowRound": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowPrevRound": "上一轮",
+  "botsFlowNextRound": "下一轮",
+  "botsFlowDetail": "{name} 的完整过程",
+  "@botsFlowDetail": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsJobQueued": "排队中",
+  "botsJobRunning": "回复中",
+  "botsJobDone": "已回复",
+  "botsJobStopped": "已停止",
+  "botsJobFailed": "出错了",
+  "botsTokens": "{count} tokens",
+  "@botsTokens": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsGroupFieldMembers": "成员",
+  "botsGroupAddMember": "添加成员",
+  "botsGroupRemoveMember": "移出「{name}」",
+  "@botsGroupRemoveMember": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupFieldDefault": "没人被 @ 时",
+  "botsGroupDefaultNobody": "没人回复",
+  "botsGroupDefaultEveryone": "所有人回复",
+  "botsGroupDefaultMember": "{name} 回复",
+  "@botsGroupDefaultMember": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupMinMembers": "群里至少要留 2 个成员",
+  "botsGroupNoMoreBots": "所有智能体都已在群里",
+  "botsGroupDeleteTitle": "删除群组「{name}」？",
+  "@botsGroupDeleteTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupDeleteDetail": "群消息会一起删除，成员各自的私聊不受影响。",
+  "botsGroupDelete": "删除群组"
 }

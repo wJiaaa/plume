@@ -21,13 +21,19 @@ type botsPlugin struct {
 	homeRoot string
 
 	// mu 只保护下列内存状态，持锁期间绝不调用 host。
-	mu      sync.Mutex
-	host    *pluginsdk.Host
-	mounted map[string]mountedSurface
-	revs    map[string]uint64
+	mu       sync.Mutex
+	host     *pluginsdk.Host
+	life     context.Context
+	mounted  map[string]mountedSurface
+	revs     map[string]uint64
+	runtimes map[string]*groupRuntime
 
 	// opMu 串行化记录的读改写与目录文件重写；持有期间只调用 Store 与文件系统，不与 mu 嵌套。
 	opMu sync.Mutex
+
+	// logMu 串行化群消息文件的读写，并保护各群已分配的最大序号；持有期间只碰文件系统。
+	logMu  sync.Mutex
+	logSeq map[string]int64
 }
 
 // NewServer 构造发行身份参数化的 Bots 纯契约插件服务端与对应 v2.2 清单。
@@ -39,6 +45,8 @@ func NewServer(id pluginapi.Identity, opts Options) (*pluginsdk.Server, pluginap
 		homeRoot: strings.TrimSpace(opts.HomeRoot),
 		mounted:  make(map[string]mountedSurface),
 		revs:     make(map[string]uint64),
+		runtimes: make(map[string]*groupRuntime),
+		logSeq:   make(map[string]int64),
 	}
 	// 在未启动的新 Server 上注册已静态预校验的回调，不会返回注册错误。
 	_ = srv.OnStarted(p.handleStarted)
@@ -59,8 +67,12 @@ func ContractSpec(id pluginapi.Identity, opts Options) (pluginapi.Manifest, func
 	}
 }
 
-func (p *botsPlugin) handleStarted(_ context.Context, host *pluginsdk.Host) {
+// handleStarted 记下宿主与插件会话的生命周期上下文；后台回复随它取消而结束。
+func (p *botsPlugin) handleStarted(ctx context.Context, host *pluginsdk.Host) {
 	p.bindHost(host)
+	p.mu.Lock()
+	p.life = ctx
+	p.mu.Unlock()
 }
 
 func (p *botsPlugin) bindHost(host *pluginsdk.Host) *pluginsdk.Host {
@@ -107,8 +119,19 @@ func (p *botsPlugin) handleUIUnmount(_ context.Context, body pluginapi.UIUnmount
 
 // notifyChanged 向除 excludeSurfaceID 外的已挂载界面推送 bots.changed；推送失败不影响本次操作结果。
 func (p *botsPlugin) notifyChanged(ctx context.Context, host *pluginsdk.Host, excludeSurfaceID string) {
+	p.notify(ctx, host, excludeSurfaceID, EventChanged, "")
+}
+
+// notify 向除 excludeSurfaceID 外的已挂载界面推送事件；groupID 非空时随载荷带上，供界面只刷新这个群。
+func (p *botsPlugin) notify(ctx context.Context, host *pluginsdk.Host, excludeSurfaceID, event, groupID string) {
 	if host == nil {
 		return
+	}
+	payload := json.RawMessage(`{}`)
+	if groupID != "" {
+		if raw, err := json.Marshal(map[string]string{"groupId": groupID}); err == nil {
+			payload = raw
+		}
 	}
 	type target struct {
 		surfaceID string
@@ -133,8 +156,8 @@ func (p *botsPlugin) notifyChanged(ctx context.Context, host *pluginsdk.Host, ex
 			SlotID:    t.slotID,
 			MountSeq:  t.mountSeq,
 			Revision:  t.rev,
-			Event:     EventChanged,
-			Payload:   json.RawMessage(`{}`),
+			Event:     event,
+			Payload:   payload,
 		})
 	}
 }

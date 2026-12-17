@@ -30,6 +30,7 @@ const (
 	modeEmpty
 	modeDraft
 	modeBot
+	modeGroup
 )
 
 type pageKey struct {
@@ -58,6 +59,7 @@ func BuildPage(v pluginsurface.View, deps Deps) {
 		c.Post(func() {
 			if !p.disposed {
 				ws.requestLoad()
+				ws.requestGroups()
 			}
 		})
 	}
@@ -77,22 +79,30 @@ func BuildPage(v pluginsurface.View, deps Deps) {
 				newConfigForm(p, "").build()
 			case modeBot:
 				p.buildBot(k.id)
+			case modeGroup:
+				p.buildGroup(k.id)
 			}
 		})
 	})
 	p.buildDeleteDialog()
+	p.buildGroupDeleteDialog()
+	p.buildNewGroupDialog()
 }
 
 func (p *pageCtrl) key() pageKey {
 	ws := p.ws
 	_ = ws.listRev.Get()
 	_ = ws.draftRev.Get()
+	_ = ws.groupsRev.Get()
 	sel := ws.selected.Get()
 	if sel == draftID && ws.draft != nil {
 		return pageKey{mode: modeDraft, id: draftID}
 	}
 	if b, ok := ws.botByID(sel); ok {
 		return pageKey{mode: modeBot, id: b.ID}
+	}
+	if g, ok := ws.groupByID(sel); ok {
+		return pageKey{mode: modeGroup, id: g.ID}
 	}
 	if ws.loadErr.Get() != "" && !ws.loaded {
 		return pageKey{mode: modeError}
@@ -103,13 +113,16 @@ func (p *pageCtrl) key() pageKey {
 	return pageKey{mode: modeEmpty}
 }
 
-// watchSeen 在页面显示期间把选中智能体的进度记为已读，左栏据此取消加粗。
+// watchSeen 在页面显示期间把选中智能体或群组的进度记为已读，左栏据此取消加粗。
 func (p *pageCtrl) watchSeen(c *ui.Context) {
 	ws := p.ws
 	current := func() seenKey {
 		id := ws.selected.Get()
 		if p.view.Shown != nil && !p.view.Shown.Get() {
 			return seenKey{}
+		}
+		if g := ws.readGroup(id); g.ID != "" {
+			return seenKey{id: id, at: max(g.LastAt, g.CreatedAt)}
 		}
 		b, ok := ws.readBot(id)
 		if !ok {

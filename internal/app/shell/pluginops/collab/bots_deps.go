@@ -1,5 +1,6 @@
 // bots_deps.go 为 Bots（plume.bots）原生页面与左栏装配宿主依赖：动物头像位图、私聊会话状态快照、
-// 只认 Bots 独立会话的私聊窗格、与输入框同一路径的模型切换，以及全局权限档位。
+// 只认 Bots 独立会话的私聊窗格（群成员会话以只读窗格查看）、群成员回复的实时状态、模型显示名、
+// 与输入框同一路径的模型切换，以及全局权限档位。
 package collab
 
 import (
@@ -57,7 +58,68 @@ func (h *Host) NewBotsSidebarDeps() viewsbots.Deps {
 		_ = a.Signals.Signal(kit.DomainSettings).Get()
 		return string(a.Prefs.ResolvedPermissionMode())
 	}
+	deps.MemberLive = func(sessionID string) viewsbots.MemberLive { return botMemberLive(a, sessionID) }
+	deps.ModelLabel = h.botModelLabel
 	return deps
+}
+
+// botModelLabel 返回模型的显示名；空 ID 表示跟随默认，返回当前默认模型的名字。
+func (h *Host) botModelLabel(modelID string) string {
+	a := h.app
+	_ = a.Signals.Signal(kit.DomainSettings).Get()
+	m, ok := a.ActiveModel()
+	if id := strings.TrimSpace(modelID); id != "" {
+		if m, ok = h.FindModelByIDOrModelID(id); !ok {
+			return id
+		}
+	}
+	if !ok {
+		return ""
+	}
+	return cmp.Or(strings.TrimSpace(m.Name), strings.TrimSpace(m.ModelID), m.Id)
+}
+
+// botMemberLive 读取群成员会话此刻的回复：是否在跑、是否等审批、当前动作、最新正文（流式时读流）与本轮输出 tokens。
+// 订阅对话与浮层信号，在响应式上下文里调用会随回复推进重算。
+func botMemberLive(a *state.App, sessionID string) viewsbots.MemberLive {
+	sid := strings.TrimSpace(sessionID)
+	if a == nil || sid == "" {
+		return viewsbots.MemberLive{}
+	}
+	_ = a.Signals.Signal(kit.DomainChat).Get()
+	_ = a.Signals.Signal(kit.DomainOverlays).Get()
+	live := viewsbots.MemberLive{Running: a.IsRunning(sid)}
+	if sum, ok := a.FindSession(sid); ok {
+		live.ModelID = strings.TrimSpace(sum.Model)
+	}
+	var msgs []*state.ChatMessage
+	if view := a.Views[sid]; view != nil {
+		msgs = view.Messages
+	}
+	meta := state.DeriveChildSessionLiveMeta(sid, a.AgentRuntime.Approvals, msgs)
+	live.AwaitingApproval, live.Activity = meta.WaitingApproval, meta.CurrentActivity
+	for i := len(msgs) - 1; i >= 0; i-- {
+		msg := msgs[i]
+		if msg == nil {
+			continue
+		}
+		if msg.Mine {
+			break
+		}
+		live.Tokens += msg.OutputTokens
+		if live.Text == "" {
+			live.Text = strings.TrimSpace(botReplyText(msg))
+		}
+	}
+	return live
+}
+
+// botReplyText 返回一条回复的正文；还在流式输出时读流信号，正文随之逐字更新。
+func botReplyText(msg *state.ChatMessage) string {
+	if !msg.Done && msg.Stream != nil && msg.Stream.Text != nil {
+		return msg.Stream.Text.Get()
+	}
+	return msg.Text
 }
 
 // NewBotsViewDeps 为 Bots 主页构造依赖，私聊窗格随页面卸载回收。须在 UI 主线程的视图构建体内调用。
@@ -69,7 +131,8 @@ func (h *Host) NewBotsViewDeps(v pluginsurface.View) viewsbots.Deps {
 	a := h.app
 	cp := chattranscript.NewChildPane(h.transcript)
 	ui.OnCleanup(cp.ReleaseAll)
-	paneID := "bots-chat|" + cmp.Or(strings.TrimSpace(v.SurfaceID), strings.TrimSpace(v.PaneID), strings.TrimSpace(v.WindowID))
+	surface := cmp.Or(strings.TrimSpace(v.SurfaceID), strings.TrimSpace(v.PaneID), strings.TrimSpace(v.WindowID))
+	paneID, memberPaneID := "bots-chat|"+surface, "bots-member|"+surface
 	deps.BuildChat = func(spec viewsbots.ChatSpec) {
 		sid := strings.TrimSpace(spec.SessionID)
 		ui.DynamicOn(func() bool {
@@ -80,6 +143,13 @@ func (h *Host) NewBotsViewDeps(v pluginsurface.View) viewsbots.Deps {
 				if spec.Unavailable != nil {
 					spec.Unavailable()
 				}
+				return
+			}
+			if spec.ReadOnly {
+				cp.Build(a, chattranscript.ChildPaneOptions{
+					PaneID: memberPaneID, SessionID: sid, Popout: v.Popout, ReadOnly: true, ReadOnlyModelBadge: true,
+					EmptySlot: spec.EmptySlot, ClaimApprovals: true,
+				})
 				return
 			}
 			cp.Build(a, chattranscript.ChildPaneOptions{
