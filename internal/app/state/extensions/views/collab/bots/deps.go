@@ -1,4 +1,4 @@
-// deps.go 定义宿主注入「智能体」视图的依赖、插件记录的传输结构与 RPC 调用辅助。
+// deps.go 定义宿主注入「拍档」视图的依赖、插件记录的传输结构与 RPC 调用辅助。
 package bots
 
 import (
@@ -68,7 +68,7 @@ type (
 	modelMenuSpec = pluginsurface.ModelMenuSpec
 )
 
-// botRecord 对应插件 bots.* RPC 返回的单条智能体记录；列表接口不带指令全文。
+// botRecord 对应插件 bots.* RPC 返回的单条拍档记录；列表接口不带指令全文。
 type botRecord struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
@@ -217,7 +217,7 @@ type groupPatch struct {
 	Muted        *bool     `json:"muted,omitempty"`
 }
 
-// skillItem 对应智能体目录里的一个技能。
+// skillItem 对应拍档目录里的一个技能。
 type skillItem struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -308,7 +308,7 @@ func (d hostKit) live(sessionID string) memberLive {
 	return d.Live(sessionID)
 }
 
-// models 列出智能体能用的文本模型：不含外部智能体引擎，它们不读智能体的指令与工具。
+// models 列出拍档能用的文本模型：不含外部拍档引擎，它们不读拍档的指令与工具。
 func (d hostKit) models() []pluginsurface.ModelInfo {
 	if d.Models == nil {
 		return nil
@@ -323,7 +323,7 @@ func (d hostKit) models() []pluginsurface.ModelInfo {
 	return out
 }
 
-// defaultModel 返回新建智能体时预选的模型：默认模型能用就用它，否则用第一个文本模型。
+// defaultModel 返回新建拍档时预选的模型：默认模型能用就用它，否则用第一个文本模型。
 func (d hostKit) defaultModel() string {
 	models := d.models()
 	if d.DefaultModel != nil {

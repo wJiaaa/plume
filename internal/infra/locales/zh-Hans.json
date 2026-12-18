@@ -9589,19 +9589,19 @@
   "settingsReadingSampleDense": "### 1. 上游 `cdn` 字段兼容校验\n\n在 `chat_markdown.go` 中读取 `Profile` 与 `InlineSurface`，当 `InlineStyle` 为 `none` 时跳过背景绘制，同时保持 `contrastRatio >= 4.5` 与 **加粗语境 `cdnUrl`** 的清晰连贯。\n\n- 合并 `prefs.json` 中的 `inlineCodeMode` 与 `inlineCodeBorder` 到单轨 `markdownStyle`。\n  - 保留 `inlineTintPct: 0`、`inlineRadius: 0` 等边界值，详情见 [排版契约](https://example.com/spec)。",
   "settingsReadingSampleDoc": "## 阅读节奏与层次预览\n\n> 好的排版让视线自然流动，减少密集标记带来的视觉噪音。\n\n---\n\n| 参数项 | 推荐范围 | 说明 |\n| :--- | :--- | :--- |\n| `lineHeight` | `1.60–1.72` | 兼顾长段透气感与一屏密度 |\n| `inlineTint` | `4%–6%` | 暖色画布采用前景同色系微底 |\n| `codeRadius` | `6–10 px` | 与外层卡片形成柔和同心圆角 |",
   "settingsReadingSampleCode": "```python\ndef resolve_profile(params: Parameters) -> Profile:\n    # 自动收敛边界并执行对比度保护\n    return build_profile(params.normalized())\n```\n\n```\nexport GOWORK=off && make check-fast\n```",
-  "botsTitle": "智能体",
-  "botsNewAgent": "新建智能体",
-  "botsSearchPlaceholder": "搜索智能体",
-  "botsSectionAgents": "智能体",
-  "botsNoMatch": "没有匹配的智能体",
-  "botsSidebarEmpty": "还没有智能体",
+  "botsTitle": "拍档",
+  "botsNewAgent": "新建拍档",
+  "botsSearchPlaceholder": "搜索拍档",
+  "botsSectionAgents": "拍档",
+  "botsNoMatch": "没有匹配的拍档",
+  "botsSidebarEmpty": "还没有拍档",
   "botsStatusReplying": "回复中…",
   "botsStatusAwaiting": "等你确认",
   "botsStatusFailed": "出错了",
-  "botsEmptyTitle": "建一个智能体，和它聊聊",
+  "botsEmptyTitle": "建一个拍档，和它聊聊",
   "botsTabChat": "对话",
   "botsTabConfig": "配置",
-  "botsDefaultName": "新智能体",
+  "botsDefaultName": "新拍档",
   "botsNameLabel": "名称",
   "botsDescriptionPlaceholder": "一句话描述（可选）",
   "botsFieldModel": "模型",
@@ -9661,7 +9661,7 @@
       }
     }
   },
-  "botsDeleteAgent": "删除智能体",
+  "botsDeleteAgent": "删除拍档",
   "botsChatPlaceholder": "给 {name} 发消息",
   "@botsChatPlaceholder": {
     "placeholders": {
@@ -9670,8 +9670,8 @@
       }
     }
   },
-  "botsChatUnavailable": "找不到这个智能体的对话",
-  "botsLoadFailed": "智能体列表加载失败：{error}",
+  "botsChatUnavailable": "找不到这个拍档的对话",
+  "botsLoadFailed": "拍档列表加载失败：{error}",
   "@botsLoadFailed": {
     "placeholders": {
       "error": {
@@ -9874,7 +9874,7 @@
     }
   },
   "botsGroupMinMembers": "群里至少要留 2 个成员",
-  "botsGroupNoMoreBots": "所有智能体都已在群里",
+  "botsGroupNoMoreBots": "所有拍档都已在群里",
   "botsGroupDeleteTitle": "删除群组「{name}」？",
   "@botsGroupDeleteTitle": {
     "placeholders": {
@@ -9883,7 +9883,7 @@
       }
     }
   },
-  "botsGroupDeleteDetail": "群里的聊天记录会一起清掉，智能体本身不受影响。",
+  "botsGroupDeleteDetail": "群里的聊天记录会一起清掉，拍档本身不受影响。",
   "botsGroupDelete": "删除群组",
   "botsMemoryTitle": "记忆",
   "botsMemoryHint": "它会记住和你聊过的重要事情，下次聊天还记得。这份记忆只属于它，你也可以在这里改。",

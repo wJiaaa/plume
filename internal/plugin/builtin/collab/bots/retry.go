@@ -116,7 +116,7 @@ func (p *botsPlugin) rpcGroupRetry(ctx context.Context, host *pluginsdk.Host, ra
 	}
 	miss := msgs[i]
 	if _, ok := g.member(miss.Author); !ok {
-		return nil, invalid("agent is no longer in this group")
+		return nil, invalid("partner is no longer in this group")
 	}
 	ok := map[string]bool{"ok": true}
 	if slices.ContainsFunc(msgs[i+1:], func(m GroupMessage) bool { return m.Author == miss.Author && m.ReplyTo == miss.ReplyTo }) {

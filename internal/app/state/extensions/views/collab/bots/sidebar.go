@@ -1,4 +1,4 @@
-// sidebar.go 提供「智能体」左栏入口 BuildSidebar：顶部「新建智能体」胶囊与名称搜索，下方按最近对话排序的智能体列表与群组分区。
+// sidebar.go 提供「拍档」左栏入口 BuildSidebar：顶部「新建拍档」胶囊与名称搜索，下方按最近对话排序的拍档列表与群组分区。
 package bots
 
 import (
@@ -26,7 +26,7 @@ type sidebarCtrl struct {
 	menu     *ui.Signal[rowMenu]
 }
 
-// BuildSidebar 渲染「智能体」左栏。须在 MyGo UI 主线程调用；与 BuildPage 经同窗口共享工作区实时同步。
+// BuildSidebar 渲染「拍档」左栏。须在 MyGo UI 主线程调用；与 BuildPage 经同窗口共享工作区实时同步。
 func BuildSidebar(v pluginsurface.View, host pluginsurface.NativeHost) {
 	c := ui.Current()
 	deps := hostKit{host}

@@ -1,4 +1,4 @@
-// skills.go 渲染智能体自己的技能：配置页里确认或丢弃它提出的草稿、启停、手写添加、修改与删除；
+// skills.go 渲染拍档自己的技能：配置页里确认或丢弃它提出的草稿、启停、手写添加、修改与删除；
 // 私聊输入框上方的草稿卡片让用户不离开对话就能处理最新的一份。全局技能所有会话共用，这里只说明去哪儿管理。
 package bots
 
@@ -28,7 +28,7 @@ const (
 	skillNew = "\x00new"
 )
 
-// callSkills 调用智能体 botID 的技能 RPC；成功时顺带更新列表里的待确认草稿数。
+// callSkills 调用拍档 botID 的技能 RPC；成功时顺带更新列表里的待确认草稿数。
 func (ws *botsWorkspace) callSkills(botID, method string, args skillArgs, done func(skillsResult, error)) {
 	args.ID = botID
 	callRPC(ws.rpcView(), method, args, func(raw json.RawMessage, err error) {
@@ -333,7 +333,7 @@ func buildSkillPreview(r ui.Reader[theme.Palette], key, content string, maxHeigh
 	})
 }
 
-// buildDraftCard 在私聊输入框上方提示智能体刚提出的技能草稿：只放最新的一份，可看内容、启用或丢弃，
+// buildDraftCard 在私聊输入框上方提示拍档刚提出的技能草稿：只放最新的一份，可看内容、启用或丢弃，
 // 其余的在配置页。有待确认的草稿时才读取，列表一变（它又提了一份、或在别处处理过）就重读。
 func (p *pageCtrl) buildDraftCard(id string) {
 	ws := p.ws

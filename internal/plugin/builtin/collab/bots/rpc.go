@@ -1,4 +1,4 @@
-// rpc.go 处理「智能体」界面 RPC：智能体的列出、读取、新建、修改、删除与技能管理，并把群组相关方法转给 handleGroupRPC。
+// rpc.go 处理「拍档」界面 RPC：拍档的列出、读取、新建、修改、删除与技能管理，并把群组相关方法转给 handleGroupRPC。
 package bots
 
 import (
@@ -135,7 +135,7 @@ type botListItem struct {
 	PendingSkills int `json:"pendingSkills,omitempty"`
 }
 
-// rpcList 返回全部智能体；为控制载荷大小，列表不带指令正文，配置页另经 bots.get 读取。
+// rpcList 返回全部拍档；为控制载荷大小，列表不带指令正文，配置页另经 bots.get 读取。
 func (p *botsPlugin) rpcList(ctx context.Context, host *pluginsdk.Host) (map[string][]botListItem, error) {
 	bots, err := p.loadRecords(ctx, host)
 	if err != nil {
@@ -284,7 +284,7 @@ func (p *botsPlugin) rpcDelete(ctx context.Context, host *pluginsdk.Host, raw js
 	return DeleteResult{OK: true, Archived: p.archiveSession(ctx, host, removed.SessionID)}, nil
 }
 
-// archiveSession 尽力停止并归档智能体自己的私聊会话，返回归档是否成功。
+// archiveSession 尽力停止并归档拍档自己的私聊会话，返回归档是否成功。
 func (p *botsPlugin) archiveSession(ctx context.Context, host *pluginsdk.Host, sessionID string) bool {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {

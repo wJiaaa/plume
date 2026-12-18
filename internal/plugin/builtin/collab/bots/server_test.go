@@ -1,4 +1,4 @@
-// server_test.go 验证「智能体」插件的清单、新建/修改/删除全链路、目录文件内容、失败回滚与变化通知。
+// server_test.go 验证「拍档」插件的清单、新建/修改/删除全链路、目录文件内容、失败回滚与变化通知。
 package bots
 
 import (
@@ -242,7 +242,7 @@ func TestUpdatePatchesFieldsAndRewritesFiles(t *testing.T) {
 	}
 
 	if err := callRPC(t, h, "s1", RPCUpdate, map[string]any{"id": "b000000000000", "name": "x"}, nil); errCode(err) != pluginapi.CodeNotFound {
-		t.Fatalf("未知智能体应返回 not_found，got=%v", err)
+		t.Fatalf("未知拍档应返回 not_found，got=%v", err)
 	}
 	if err := callRPC(t, h, "s1", RPCUpdate, map[string]any{"id": id, "avatar": "Fox!"}, nil); errCode(err) != pluginapi.CodeInvalidArgument {
 		t.Fatalf("坏头像应返回参数错误，got=%v", err)
@@ -327,9 +327,16 @@ func TestRenderInstructionsFollowsLocaleAndOmitsEmptyParts(t *testing.T) {
 	if !strings.Contains(en, "You are \"Fox\"") || strings.Contains(en, "> ") {
 		t.Fatalf("英文模板异常:\n%s", en)
 	}
+	// 「智能体」在主干里指子智能体，人设里自称错了，模型会在对话里把自己说成子智能体。
+	if !strings.Contains(en, "a partner the user created in Plume") || strings.Contains(strings.ToLower(en), "agent") {
+		t.Fatalf("英文人设应自称 partner、不出现 agent:\n%s", en)
+	}
 	zh := renderInstructions(b, nil, "")
 	if !strings.Contains(zh, "你是「Fox」") {
 		t.Fatalf("默认应使用中文模板:\n%s", zh)
+	}
+	if !strings.Contains(zh, "创建的拍档") || strings.Contains(zh, "智能体") {
+		t.Fatalf("中文人设应自称拍档、不出现智能体:\n%s", zh)
 	}
 	if got := singleLine(" a\n\tb  c "); got != "a b c" {
 		t.Fatalf("singleLine 应折叠空白，got=%q", got)

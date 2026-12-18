@@ -53,7 +53,7 @@ type Group struct {
 	LastPreview string `json:"lastPreview,omitempty"`
 }
 
-// GroupMember 是群里的一个成员：智能体，加上它在这个群里专用的成员会话。
+// GroupMember 是群里的一个成员：拍档，加上它在这个群里专用的成员会话。
 type GroupMember struct {
 	BotID     string `json:"botId"`
 	SessionID string `json:"sessionId"`
@@ -136,7 +136,7 @@ func groupName(raw string) (string, error) {
 	return name, nil
 }
 
-// memberIDs 去重并校验成员列表：都得是现存的智能体，人数在 2–12 之间。
+// memberIDs 去重并校验成员列表：都得是现存的拍档，人数在 2–12 之间。
 func memberIDs(raw []string, bots []Bot) ([]string, error) {
 	out := make([]string, 0, len(raw))
 	for _, id := range raw {
@@ -213,7 +213,7 @@ func (p *botsPlugin) mutateGroup(ctx context.Context, host *pluginsdk.Host, id s
 	return g, nil
 }
 
-// readGroup 读取单个群组与全部智能体记录，供回复调度使用。
+// readGroup 读取单个群组与全部拍档记录，供回复调度使用。
 func (p *botsPlugin) readGroup(ctx context.Context, host *pluginsdk.Host, id string) (Group, []Bot, error) {
 	groups, err := p.loadGroups(ctx, host)
 	if err != nil {
@@ -480,7 +480,7 @@ func (p *botsPlugin) rpcGroupDelete(ctx context.Context, host *pluginsdk.Host, r
 	return DeleteResult{OK: true, Archived: archived}, nil
 }
 
-// dropBotFromGroups 在删除智能体后把它从所有群里移出，并归档它在各群的成员会话。
+// dropBotFromGroups 在删除拍档后把它从所有群里移出，并归档它在各群的成员会话。
 func (p *botsPlugin) dropBotFromGroups(ctx context.Context, host *pluginsdk.Host, botID string) {
 	var removed []GroupMember
 	var touched []string

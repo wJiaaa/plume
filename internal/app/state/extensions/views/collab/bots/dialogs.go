@@ -1,4 +1,4 @@
-// dialogs.go 托管新建智能体弹窗、删除智能体的确认弹窗（记录移除、会话归档，目录留在磁盘上）与新建群组弹窗，
+// dialogs.go 托管新建拍档弹窗、删除拍档的确认弹窗（记录移除、会话归档，目录留在磁盘上）与新建群组弹窗，
 // 全部用基座的 overlay.ModalDialog / ConfirmDialog，弹出、收起和焦点管理与应用其他弹窗一致。
 package bots
 
@@ -106,7 +106,7 @@ const (
 	newGroupDialogWidth = 440
 )
 
-// buildNewBotDialog 在 ws.newBot 为真时弹出新建智能体：必须选一个文本模型（预选默认模型），
+// buildNewBotDialog 在 ws.newBot 为真时弹出新建拍档：必须选一个文本模型（预选默认模型），
 // 名字空着时用头像上的动物名，描述和指令可以先空着，权限跟随全局，建好后在「配置」里改。
 func (p *pageCtrl) buildNewBotDialog() {
 	ws := p.ws
@@ -151,7 +151,7 @@ func (d *newBotDialog) hasModel() bool {
 	return id != "" && slices.ContainsFunc(d.p.deps.models(), func(m pluginsurface.ModelInfo) bool { return m.ID == id })
 }
 
-// defaultName 是名字空着时用的名字：头像上的动物名，和别的智能体重名时加序号。
+// defaultName 是名字空着时用的名字：头像上的动物名，和别的拍档重名时加序号。
 func (d *newBotDialog) defaultName() string {
 	return uniqueBotName(cmp.Or(d.p.deps.avatarName(d.avatar.Get()), locales.BotsDefaultName()), d.p.ws.readBots())
 }
@@ -214,7 +214,7 @@ func (d *newBotDialog) create() {
 		}
 		ws.newBot.Set(false)
 		if ws.groupDraft != nil {
-			// 从建群弹窗过来的：留在建群流程里，把新智能体勾上。
+			// 从建群弹窗过来的：留在建群流程里，把新拍档勾上。
 			ws.completeCreate(res.Bot, false)
 			ws.resumeGroupDraft(res.Bot.ID)
 			return
@@ -336,7 +336,7 @@ func (d *newBotDialog) buildModel(r ui.Reader[theme.Palette]) {
 }
 
 // buildNewGroupDialog 在 ws.newGroup 为真时弹出新建群组：可选的群名、至少 2 个成员和没人被 @ 时谁回复。
-// 中途去新建智能体时表单先收进 ws.groupDraft，回来时原样恢复。
+// 中途去新建拍档时表单先收进 ws.groupDraft，回来时原样恢复。
 func (p *pageCtrl) buildNewGroupDialog() {
 	ws := p.ws
 	ui.Show(ws.newGroup.Get, func() {
@@ -381,7 +381,7 @@ func (d *newGroupDialog) toggle(id string) {
 	d.picked.Set(cur)
 }
 
-// newAgent 先收起群表单去新建智能体；建好回来时新智能体已勾上，放弃则原样回来。
+// newAgent 先收起群表单去新建拍档；建好回来时新拍档已勾上，放弃则原样回来。
 func (d *newGroupDialog) newAgent() {
 	if d.creating.Peek() {
 		return
@@ -479,7 +479,7 @@ func (d *newGroupDialog) build() {
 	})
 }
 
-// buildNewAgentRow 是成员列表下的「新建智能体」行：智能体不够或想拉新成员时不用离开建群流程。
+// buildNewAgentRow 是成员列表下的「新建拍档」行：拍档不够或想拉新成员时不用离开建群流程。
 func (d *newGroupDialog) buildNewAgentRow(r ui.Reader[theme.Palette]) {
 	action.RowSurface(primitive.ClickableBoxSpec{
 		Key:        "bots-newgroup-newagent",

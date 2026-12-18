@@ -1,4 +1,4 @@
-// config.go 渲染已创建智能体的配置页：头像、名称、描述、模型、指令、权限、记忆与技能。
+// config.go 渲染已创建拍档的配置页：头像、名称、描述、模型、指令、权限、记忆与技能。
 // 改了就自动保存（停手片刻后存，离开时把没存的存掉），失败时底部说明并可重试。
 package bots
 
@@ -193,7 +193,7 @@ func (f *configForm) build() {
 	})
 }
 
-// usedAvatars 返回除 self 以外的智能体正在用的头像键，选择浮层里把它们显示得淡一些。
+// usedAvatars 返回除 self 以外的拍档正在用的头像键，选择浮层里把它们显示得淡一些。
 func usedAvatars(bots []botRecord, self string) map[string]bool {
 	used := map[string]bool{}
 	for _, b := range bots {
@@ -251,12 +251,12 @@ func buildAvatarButton(key string, deps hostKit, avatarKey func() string, size f
 	})
 }
 
-// buildNameInput 渲染就地编辑的名称：回车完成并跳到描述，Esc 恢复聚焦前的名字，清空后离开也会恢复。
+// buildNameInput 渲染就地编辑的名称：回车完成并跳到描述，Esc 恢复聚焦前的名字，清空后离开也会恢复，所以空着时占位显示已保存的名字。
 func (f *configForm) buildNameInput(r ui.Reader[theme.Palette]) {
 	id := f.botID
 	ui.Row().Key("bots-cfg-name-box-" + id).Style(inlineFieldStyle(r, 36)...).Children(func() {
 		in := ui.TextInputBase(f.name).
-			Placeholder(locales.BotsDefaultName).
+			Placeholder(func() string { return f.saved.Get().Name }).
 			OnTextKey(func(k ui.TextKey) bool {
 				if k.Mods != 0 {
 					return false
@@ -523,7 +523,7 @@ func (f *configForm) autoSave() {
 	f.save()
 }
 
-// flush 立刻保存还没来得及存的改动：切去对话、换到别的智能体或配置页卸载时调用。
+// flush 立刻保存还没来得及存的改动：切去对话、换到别的拍档或配置页卸载时调用。
 func (f *configForm) flush() {
 	if f.cancelSave != nil {
 		f.cancelSave()

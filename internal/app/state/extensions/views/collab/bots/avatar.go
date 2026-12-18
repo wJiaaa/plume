@@ -39,7 +39,7 @@ type avatarPickerSpec struct {
 	onPick   func(key string)
 }
 
-// buildAvatarPicker 在 open 为真时弹出 4×4 小动物选择；被其他智能体用了的也能选，只是显示得淡一些。
+// buildAvatarPicker 在 open 为真时弹出 4×4 小动物选择；被其他拍档用了的也能选，只是显示得淡一些。
 func buildAvatarPicker(spec avatarPickerSpec) {
 	r := theme.Reader()
 	keys := spec.deps.AvatarKeys

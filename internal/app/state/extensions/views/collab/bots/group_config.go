@@ -232,7 +232,7 @@ func (gc *groupConfig) buildMemberRow(r ui.Reader[theme.Palette], botID string, 
 	})
 }
 
-// candidates 返回还不在群里的智能体，按左栏顺序。
+// candidates 返回还不在群里的拍档，按左栏顺序。
 func (gc *groupConfig) candidates() []string {
 	ws := gc.p.ws
 	in := gc.memberIDs()
@@ -294,7 +294,7 @@ func (gc *groupConfig) buildAddPopover() {
 	})
 }
 
-// addMember 把智能体加进群；它在群里用的也是自己配置的模型。
+// addMember 把拍档加进群；它在群里用的也是自己配置的模型。
 func (gc *groupConfig) addMember(botID string) {
 	gc.addOpen.Set(false)
 	if _, ok := gc.p.ws.botByID(botID); !ok {

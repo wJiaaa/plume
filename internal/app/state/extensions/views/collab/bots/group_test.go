@@ -243,7 +243,7 @@ func TestNewGroupDialogCreatesAndSelectsGroup(t *testing.T) {
 	bridge.groups = newGroupFake()
 	e := newBotsEnv(t, bridge, host)
 	if !e.tt.HasText(m.BotsSectionGroups()) {
-		t.Fatalf("有 2 个智能体时左栏应显示「群组」分区，texts=%q", e.tt.Texts())
+		t.Fatalf("有 2 个拍档时左栏应显示「群组」分区，texts=%q", e.tt.Texts())
 	}
 	e.click(m.BotsNewGroup())
 	if !e.tt.HasText(m.BotsGroupPickMembers()) {
@@ -292,7 +292,7 @@ func TestNewGroupDialogNewAgentInPlace(t *testing.T) {
 	bridge.groups = newGroupFake()
 	e := newBotsEnv(t, bridge, host)
 	if !e.tt.HasText(m.BotsSectionGroups()) {
-		t.Fatalf("只有 1 个智能体时也应显示「群组」分区，texts=%q", e.tt.Texts())
+		t.Fatalf("只有 1 个拍档时也应显示「群组」分区，texts=%q", e.tt.Texts())
 	}
 	e.click(m.BotsNewGroup())
 	if !e.tt.HasText(m.BotsGroupPickMembers()) {
@@ -303,23 +303,23 @@ func TestNewGroupDialogNewAgentInPlace(t *testing.T) {
 	e.click(m.BotsNewAgent())
 	ws := e.workspace()
 	if ws.newGroup.Peek() || !ws.newBot.Peek() {
-		t.Fatalf("应收起建群、打开新建智能体，newGroup=%v newBot=%v", ws.newGroup.Peek(), ws.newBot.Peek())
+		t.Fatalf("应收起建群、打开新建拍档，newGroup=%v newBot=%v", ws.newGroup.Peek(), ws.newBot.Peek())
 	}
 	e.click(m.CommonCancel())
 	if !ws.newGroup.Peek() || ws.newBot.Peek() {
-		t.Fatalf("放弃新建智能体后应回到建群，newGroup=%v newBot=%v", ws.newGroup.Peek(), ws.newBot.Peek())
+		t.Fatalf("放弃新建拍档后应回到建群，newGroup=%v newBot=%v", ws.newGroup.Peek(), ws.newBot.Peek())
 	}
 	e.click(m.BotsNewAgent())
 	e.tt.Type("小猫")
 	e.click(m.CommonCreate())
 	newID := bridge.bots[len(bridge.bots)-1].ID
 	if bridge.count(rpcCreate) != 1 || ws.newBot.Peek() || !ws.newGroup.Peek() || ws.selected.Peek() == newID {
-		t.Fatalf("建好智能体后应回到建群、不跳去私聊，newGroup=%v selected=%q", ws.newGroup.Peek(), ws.selected.Peek())
+		t.Fatalf("建好拍档后应回到建群、不跳去私聊，newGroup=%v selected=%q", ws.newGroup.Peek(), ws.selected.Peek())
 	}
 	e.click(m.CommonCreate())
 	args := bridge.lastArgs(rpcGroupCreate)
 	if args["name"] != "攻关小组" || fmt.Sprint(args["members"]) != "[b000000000001 "+newID+"]" || args["defaultReply"] != replyEvery {
-		t.Fatalf("回来后表单应保留、新智能体已勾上：%v", args)
+		t.Fatalf("回来后表单应保留、新拍档已勾上：%v", args)
 	}
 	e.assertClean()
 }

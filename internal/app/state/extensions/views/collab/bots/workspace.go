@@ -1,4 +1,4 @@
-// workspace.go 维护同一窗口内 Agents 页面与左栏共享的列表、选中项、标签页、新建弹窗与查看记录。
+// workspace.go 维护同一窗口内拍档页面与左栏共享的列表、选中项、标签页、新建弹窗与查看记录。
 // 只在 MyGo UI 主线程访问；引用计数归零时把轻量快照写回宿主视图缓存，切走再回来时恢复。
 package bots
 
@@ -228,7 +228,7 @@ func (ws *botsWorkspace) rpcView() pluginsurface.View {
 	return pluginsurface.View{}
 }
 
-// requestLoad 拉取智能体列表；拉取中再次请求时合并为结束后补拉一次。
+// requestLoad 拉取拍档列表；拉取中再次请求时合并为结束后补拉一次。
 func (ws *botsWorkspace) requestLoad() {
 	if ws.loading {
 		ws.reloadPending = true
@@ -263,8 +263,8 @@ func (ws *botsWorkspace) requestLoad() {
 	})
 }
 
-// backfillModels 给更新前建的、还没有模型的智能体补上一个：优先它私聊正在用的文本模型，否则用默认模型。
-// 一个文本模型都没有时先不补，配置页会提示去选；同一个智能体同时只补一次，失败了下次载入再补。
+// backfillModels 给更新前建的、还没有模型的拍档补上一个：优先它私聊正在用的文本模型，否则用默认模型。
+// 一个文本模型都没有时先不补，配置页会提示去选；同一个拍档同时只补一次，失败了下次载入再补。
 func (ws *botsWorkspace) backfillModels() {
 	for _, b := range ws.bots {
 		if b.Model != "" || ws.backfilling[b.ID] {
@@ -297,7 +297,7 @@ func (ws *botsWorkspace) patchBot(patch botPatch, done func(error)) {
 	})
 }
 
-// initSeen 把首次见到的智能体记为已读到当前进度，避免启动时整列加粗。
+// initSeen 把首次见到的拍档记为已读到当前进度，避免启动时整列加粗。
 func (ws *botsWorkspace) initSeen() {
 	changed := false
 	for _, b := range ws.bots {
@@ -311,7 +311,7 @@ func (ws *botsWorkspace) initSeen() {
 	}
 }
 
-// ensureSelection 在选中项失效时改选最近活跃的智能体；群组列表还没载入时保留原选中。
+// ensureSelection 在选中项失效时改选最近活跃的拍档；群组列表还没载入时保留原选中。
 func (ws *botsWorkspace) ensureSelection() {
 	sel := ws.selected.Peek()
 	if _, ok := ws.botByID(sel); ok {
@@ -345,7 +345,7 @@ func (ws *botsWorkspace) botByID(id string) (botRecord, bool) {
 	return botRecord{}, false
 }
 
-// readBot 在响应式上下文里按 ID 读取智能体记录，列表变化时重算。
+// readBot 在响应式上下文里按 ID 读取拍档记录，列表变化时重算。
 func (ws *botsWorkspace) readBot(id string) (botRecord, bool) {
 	_ = ws.listRev.Get()
 	return ws.botByID(id)
@@ -357,7 +357,7 @@ func (ws *botsWorkspace) readRecord(id string) botRecord {
 	return b
 }
 
-// readBots 在响应式上下文里读取智能体列表，列表变化时重算。
+// readBots 在响应式上下文里读取拍档列表，列表变化时重算。
 func (ws *botsWorkspace) readBots() []botRecord {
 	_ = ws.listRev.Get()
 	return ws.bots
@@ -402,7 +402,7 @@ func (ws *botsWorkspace) removeRecord(id string) {
 	ws.listRev.Set(ws.listRev.Peek() + 1)
 }
 
-// selectBot 选中智能体并切到对话。
+// selectBot 选中拍档并切到对话。
 func (ws *botsWorkspace) selectBot(id string) {
 	if _, ok := ws.botByID(id); !ok {
 		return
@@ -411,7 +411,7 @@ func (ws *botsWorkspace) selectBot(id string) {
 	ws.tab.Set(tabChat)
 }
 
-// openNewBot 打开「新建智能体」弹窗。
+// openNewBot 打开「新建拍档」弹窗。
 func (ws *botsWorkspace) openNewBot() { ws.newBot.Set(true) }
 
 // completeCreate 把新建成功的记录放进列表；focus 为真时选中它并切到对话。
@@ -424,7 +424,7 @@ func (ws *botsWorkspace) completeCreate(b botRecord, focus bool) {
 	}
 }
 
-// markSeen 记录用户看过该智能体的进度，时间只前进不后退。
+// markSeen 记录用户看过该拍档的进度，时间只前进不后退。
 func (ws *botsWorkspace) markSeen(id string, at int64) {
 	if id == "" {
 		return
@@ -436,7 +436,7 @@ func (ws *botsWorkspace) markSeen(id string, at int64) {
 	ws.seenRev.Set(ws.seenRev.Peek() + 1)
 }
 
-// unread 报告智能体在用户上次查看之后是否有了新进展。
+// unread 报告拍档在用户上次查看之后是否有了新进展。
 func (ws *botsWorkspace) unread(id string, m sessionMeta) bool {
 	_ = ws.seenRev.Get()
 	if b, ok := ws.botByID(id); ok && b.Muted {

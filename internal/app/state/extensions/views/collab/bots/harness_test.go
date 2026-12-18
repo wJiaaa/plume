@@ -1,4 +1,4 @@
-// harness_test.go 提供「智能体」视图无头测试的内存插件桥、假宿主依赖与同窗口页面+左栏测试器。
+// harness_test.go 提供「拍档」视图无头测试的内存插件桥、假宿主依赖与同窗口页面+左栏测试器。
 package bots
 
 import (
@@ -22,7 +22,7 @@ var testAvatarKeys = []string{
 	"penguin", "koala", "deer", "squirrel", "whale", "hedgehog", "duck", "sheep",
 }
 
-// testModels 是假宿主的模型列表：两个文本模型和一个外部引擎（智能体不能选外部引擎）。
+// testModels 是假宿主的模型列表：两个文本模型和一个外部引擎（拍档不能选外部引擎）。
 var testModels = []pluginsurface.ModelInfo{
 	{ID: "opus", ModelID: "claude-opus", Name: "Opus", Provider: "Anthropic"},
 	{ID: "sonnet", ModelID: "claude-sonnet", Name: "Sonnet", Provider: "Anthropic"},
@@ -48,7 +48,7 @@ type fakeBridge struct {
 	unsubbed int
 	groups   *groupFake
 	skills   map[string]*skillsResult
-	// memory 按智能体 ID 存它记住的事。
+	// memory 按拍档 ID 存它记住的事。
 	memory map[string][]string
 }
 

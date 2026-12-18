@@ -733,7 +733,7 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 		{PluginID: "plume.image", Origin: "builtin", DisplayName: "AI 生图与画廊", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery", Title: "画廊", Order: 20}},
 		{PluginID: "plume.ssh", Origin: "builtin", DisplayName: "SSH", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "ssh", Title: "SSH", Order: 30}},
 		{PluginID: "plume.pull-requests", Origin: "builtin", DisplayName: "拉取请求", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "pull-requests", Title: "拉取请求", Order: 40}},
-		{PluginID: "plume.bots", Origin: "builtin", DisplayName: "智能体", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots", Title: "智能体", Order: 45}},
+		{PluginID: "plume.bots", Origin: "builtin", DisplayName: "拍档", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots", Title: "拍档", Order: 45}},
 		{PluginID: "plume.side-chat", Origin: "builtin", DisplayName: "侧边聊天", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "side-chat", Title: "侧边聊天", MultiInstance: true, Order: 10}},
 		{PluginID: "plume.subagents", Origin: "builtin", DisplayName: "子智能体", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "subagents", Title: "子智能体", Order: 20}},
 		{PluginID: "plume.preview", Origin: "builtin", DisplayName: "交互网页预览", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "preview-panel", Title: "交互预览", Order: 30}},
@@ -767,7 +767,7 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 		stateprefs.SidebarShortcutGallery:      "画廊",
 		stateprefs.SidebarShortcutSSH:          "SSH",
 		stateprefs.SidebarShortcutPullRequests: "拉取请求",
-		builtinAgentsRailPage:                  "智能体",
+		builtinAgentsRailPage:                  "拍档",
 	}
 	for _, p := range zhPages {
 		if want := wantZHPage[p.ID]; p.Title != want {
@@ -779,7 +779,7 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 		stateprefs.SidebarShortcutGallery:      en.GalleryPageTitle(),
 		stateprefs.SidebarShortcutSSH:          en.SshRailTitle(),
 		stateprefs.SidebarShortcutPullRequests: en.PrPageTitle(),
-		builtinAgentsRailPage:                  "Agents",
+		builtinAgentsRailPage:                  "Partners",
 	}
 	for _, p := range enPages1 {
 		if want := wantENPage[p.ID]; p.Title != want {

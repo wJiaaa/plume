@@ -212,7 +212,7 @@ func TestConfigSkillsDraftAcceptToggleAndRefresh(t *testing.T) {
 		t.Fatalf("停用技能的参数异常: %v", args)
 	}
 
-	// 智能体在对话里提了新草稿：插件通知后列表与技能区都刷新。
+	// 拍档在对话里提了新草稿：插件通知后列表与技能区都刷新。
 	res := bridge.skills[rec.ID]
 	res.Drafts = append(res.Drafts, skillDraft{Name: "code-review", Description: "按清单审代码", Content: "1. 先看测试"})
 	bridge.bots[0].PendingSkills = 1

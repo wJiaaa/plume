@@ -50,7 +50,7 @@ func TestProposeSkillDraftThenAcceptToggleAndReject(t *testing.T) {
 	e := newGroupEnv(t, "Fox", "Bob")
 	fox := e.bots["Fox"]
 
-	if res := e.propose("someone-else", "weekly-report", "Write the weekly report.", "1. Collect"); !res.IsError || !strings.Contains(res.Content, "agent chat") {
+	if res := e.propose("someone-else", "weekly-report", "Write the weekly report.", "1. Collect"); !res.IsError || !strings.Contains(res.Content, "partner chat") {
 		t.Fatalf("非 Bots 会话应被拒绝: %+v", res)
 	}
 	if res := e.propose(fox.SessionID, "Weekly Report", "x", "y"); !res.IsError {
@@ -131,7 +131,7 @@ func TestProposeSkillDraftThenAcceptToggleAndReject(t *testing.T) {
 		t.Fatalf("草稿不存在应返回 NotFound，got %v", err)
 	}
 	if err := callRPC(t, e.h, "s1", RPCSkills, map[string]any{"id": "b000000000000"}, nil); errCode(err) != pluginapi.CodeNotFound {
-		t.Fatalf("智能体不存在应返回 NotFound，got %v", err)
+		t.Fatalf("拍档不存在应返回 NotFound，got %v", err)
 	}
 }
 
@@ -180,7 +180,7 @@ func TestManualSkillAddEditRenameAndDelete(t *testing.T) {
 func TestProposeSkillToolFollowsBotCount(t *testing.T) {
 	e := newGroupEnv(t)
 	if got := e.h.SyncedTools(); len(got) != 0 {
-		t.Fatalf("没有智能体时不应登记工具: %+v", got)
+		t.Fatalf("没有拍档时不应登记工具: %+v", got)
 	}
 	var res struct{ Bot Bot }
 	if err := callRPC(t, e.h, "s1", RPCCreate, map[string]any{"name": "Fox", "avatar": "fox", "model": "opus"}, &res); err != nil {

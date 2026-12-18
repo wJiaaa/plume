@@ -1,4 +1,4 @@
-// group_sidebar.go 渲染「智能体」左栏的「群组」分区：分区标题带「+」新建群组，每行是叠放头像、群名、时间，
+// group_sidebar.go 渲染「拍档」左栏的「群组」分区：分区标题带「+」新建群组，每行是叠放头像、群名、时间，
 // 第二行优先显示「某某回复中…」，其次是最后一条消息；未读时群名加粗，静音的群带铃铛图标且不加粗。
 package bots
 
@@ -22,7 +22,7 @@ func (ctrl *sidebarCtrl) buildGroupSection() {
 		_ = ws.groupsRev.Get()
 		return sortedGroupIDs(ws.groups, ws.query.Get())
 	}, slices.Equal)
-	// 有群，或者还没搜索且已有智能体时显示分区标题；智能体不够 2 个时可在建群弹窗里直接新建。
+	// 有群，或者还没搜索且已有拍档时显示分区标题；拍档不够 2 个时可在建群弹窗里直接新建。
 	shown := func() bool {
 		_ = ws.groupsRev.Get()
 		if len(ids.Get()) > 0 {

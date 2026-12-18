@@ -1,4 +1,4 @@
-// records.go 定义智能体记录、字段校验规范化与插件 KV 读写。
+// records.go 定义拍档记录、字段校验规范化与插件 KV 读写。
 package bots
 
 import (
@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	// RecordsKVKey 为智能体记录在插件 KV 中的持久键名。
+	// RecordsKVKey 为拍档记录在插件 KV 中的持久键名。
 	RecordsKVKey = "bots.records.v1"
 
 	// PermissionFollow 表示跟随全局权限设置（不写 permissionMode）。
@@ -33,7 +33,7 @@ const (
 	maxModelLen          = 256
 )
 
-// Bot 是单个智能体的持久记录。
+// Bot 是单个拍档的持久记录。
 type Bot struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
@@ -45,7 +45,7 @@ type Bot struct {
 	Model string `json:"model,omitempty"`
 	// MemoryOff 为 true 表示用户关掉了它的记忆：不再记新的事，也不把记得的事写进指令。
 	MemoryOff bool `json:"memoryOff,omitempty"`
-	// Pinned 在左栏置顶；Muted 有新回复也不加粗提醒。两者只影响「智能体」左栏。
+	// Pinned 在左栏置顶；Muted 有新回复也不加粗提醒。两者只影响「拍档」左栏。
 	Pinned    bool   `json:"pinned,omitempty"`
 	Muted     bool   `json:"muted,omitempty"`
 	SessionID string `json:"sessionId"`
@@ -169,7 +169,7 @@ func invalid(msg string) error {
 	return pluginapi.NewError(pluginapi.CodeInvalidArgument, msg)
 }
 
-// newBotID 生成 "b" 加 12 位十六进制的随机标识，同时用作智能体目录名。
+// newBotID 生成 "b" 加 12 位十六进制的随机标识，同时用作拍档目录名。
 func newBotID() (string, error) {
 	var buf [6]byte
 	if _, err := rand.Read(buf[:]); err != nil {

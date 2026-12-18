@@ -1,6 +1,6 @@
-// memory.go 保存每个智能体自己的长期记忆：存在插件 KV 里，只写进它自己目录的 PLUME.md，
-// 不经过核心的项目记忆，所以不受「设置 › 记忆」影响，也不和别的智能体或普通会话共用。
-// 智能体用 remember 工具记下、改掉或忘掉一条；配置页经 bots.memory.* 查看和修改，也能整个关掉。
+// memory.go 保存每个拍档自己的长期记忆：存在插件 KV 里，只写进它自己目录的 PLUME.md，
+// 不经过核心的项目记忆，所以不受「设置 › 记忆」影响，也不和别的拍档或普通会话共用。
+// 拍档用 remember 工具记下、改掉或忘掉一条；配置页经 bots.memory.* 查看和修改，也能整个关掉。
 package bots
 
 import (
@@ -38,7 +38,7 @@ type MemoryState struct {
 }
 
 // memoryArgs 是 bots.memory.set 的请求体。Index 与 Old 一起指定要改或删的那一条，
-// Old 用来确认序号没有因为智能体刚记下新内容而错位。
+// Old 用来确认序号没有因为拍档刚记下新内容而错位。
 type memoryArgs struct {
 	ID    string `json:"id"`
 	Op    string `json:"op"`
@@ -136,7 +136,7 @@ func applyMemoryArgs(entries []string, in memoryArgs) ([]string, error) {
 	return append(next, entries[in.Index+1:]...), nil
 }
 
-// rpcMemory 返回智能体的记忆与开关状态。
+// rpcMemory 返回拍档的记忆与开关状态。
 func (p *botsPlugin) rpcMemory(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (MemoryState, error) {
 	var in idArgs
 	if err := decodeArgs(raw, &in); err != nil {
@@ -197,13 +197,13 @@ var rememberSchema = json.RawMessage(`{
   "additionalProperties": false
 }`)
 
-// rememberDef 声明 remember。标为只读：它只改智能体自己的记忆，不碰工作区。
+// rememberDef 声明 remember。标为只读：它只改拍档自己的记忆，不碰工作区。
 func rememberDef() pluginapi.ToolDef {
 	return pluginapi.ToolDef{
 		Name:  ToolRemember,
 		Title: "Remember",
 		Description: "Keep something in your long-term memory for future chats: the user's preferences, agreements, facts about them " +
-			"or pitfalls worth avoiding, one fact per entry. Only works in Plume agent chats. What you remember is listed in " +
+			"or pitfalls worth avoiding, one fact per entry. Only works in Plume partner chats. What you remember is listed in " +
 			"your instructions from the next turn on. Use replace to update or forget an entry that is wrong or outdated.",
 		ReadOnly:    true,
 		InputSchema: rememberSchema,
@@ -215,7 +215,7 @@ type rememberInput struct {
 	Replace string `json:"replace"`
 }
 
-// handleRemember 记下、更新或忘掉一条记忆，只接受智能体自己的私聊或群成员会话发起的调用。
+// handleRemember 记下、更新或忘掉一条记忆，只接受拍档自己的私聊或群成员会话发起的调用。
 func (p *botsPlugin) handleRemember(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 	fail := func(msg string) (pluginapi.ToolResult, error) {
 		return pluginapi.ToolResult{Content: msg, IsError: true}, nil
@@ -246,16 +246,16 @@ func (p *botsPlugin) handleRemember(ctx context.Context, run pluginsdk.ToolRun) 
 	return pluginapi.ToolResult{Content: msg}, nil
 }
 
-// remember 在 opMu 内找出会话所属的智能体并改它的记忆；返回是否有改动和给模型看的结果。
+// remember 在 opMu 内找出会话所属的拍档并改它的记忆；返回是否有改动和给模型看的结果。
 func (p *botsPlugin) remember(ctx context.Context, host *pluginsdk.Host, sessionID, entry, replace string) (bool, string, error) {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
 	b, ok, err := p.botForSession(ctx, host, sessionID)
 	switch {
 	case err != nil:
-		return false, "", fmt.Errorf("failed to read agent records: %w", err)
+		return false, "", fmt.Errorf("failed to read partner records: %w", err)
 	case !ok:
-		return false, "", errors.New("remember only works in a Plume agent chat")
+		return false, "", errors.New("remember only works in a Plume partner chat")
 	case b.MemoryOff:
 		return false, "", errors.New("the user turned off your memory, so nothing was saved; do not try to remember things across chats")
 	}
@@ -300,7 +300,7 @@ func rememberChange(entries []string, entry, replace string) ([]string, string, 
 	return append(next, entries[i+1:]...), "Updated that entry.", nil
 }
 
-// findBot 读出一个智能体的记录，不存在时返回 NotFound。
+// findBot 读出一个拍档的记录，不存在时返回 NotFound。
 func (p *botsPlugin) findBot(ctx context.Context, host *pluginsdk.Host, id string) (Bot, error) {
 	bots, err := p.loadRecords(ctx, host)
 	if err != nil {
@@ -320,7 +320,7 @@ func nonNil(entries []string) []string {
 	return entries
 }
 
-// rewriteHome 在 opMu 内读出记忆并重写智能体目录，返回目录的绝对路径；调用方不得持有 opMu。
+// rewriteHome 在 opMu 内读出记忆并重写拍档目录，返回目录的绝对路径；调用方不得持有 opMu。
 func (p *botsPlugin) rewriteHome(ctx context.Context, host *pluginsdk.Host, b Bot) (string, error) {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()

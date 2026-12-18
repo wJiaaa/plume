@@ -1,4 +1,4 @@
-// page.go 提供 Agents 主区入口 BuildPage：空状态，或选中智能体的「对话 | 配置」原地切换；新建走弹窗。
+// page.go 提供拍档主区入口 BuildPage：空状态，或选中拍档的「对话 | 配置」原地切换；新建走弹窗。
 package bots
 
 import (
@@ -47,7 +47,7 @@ type pageCtrl struct {
 	tabReveal *motion.ContentReveal
 }
 
-// BuildPage 渲染「智能体」主区并托管删除确认。须在 MyGo UI 主线程调用；host 是宿主给原生视图的通用能力。
+// BuildPage 渲染「拍档」主区并托管删除确认。须在 MyGo UI 主线程调用；host 是宿主给原生视图的通用能力。
 func BuildPage(v pluginsurface.View, host pluginsurface.NativeHost) {
 	c := ui.Current()
 	deps := hostKit{host}
@@ -91,7 +91,7 @@ func BuildPage(v pluginsurface.View, host pluginsurface.NativeHost) {
 	p.buildNewGroupDialog()
 }
 
-// watchReveals 让主区切换时淡入，和 Plume 切换会话一致：换智能体或群组时整页淡入，
+// watchReveals 让主区切换时淡入，和 Plume 切换会话一致：换拍档或群组时整页淡入，
 // 「对话 | 配置」切换时只淡入顶栏下面的内容；首屏加载出列表时不动。
 func (p *pageCtrl) watchReveals() *motion.ContentReveal {
 	page := motion.NewContentReveal(motion.RevealContent)
@@ -138,7 +138,7 @@ func (p *pageCtrl) key() pageKey {
 	return pageKey{mode: modeEmpty}
 }
 
-// watchSeen 在页面显示期间把选中智能体或群组的进度记为已读，左栏据此取消加粗。
+// watchSeen 在页面显示期间把选中拍档或群组的进度记为已读，左栏据此取消加粗。
 func (p *pageCtrl) watchSeen(c *ui.Context) {
 	ws := p.ws
 	current := func() seenKey {
@@ -195,7 +195,7 @@ func (p *pageCtrl) buildLoadError() {
 	})
 }
 
-// buildEmptyState 渲染还没有智能体时的主区：基座空态组件，Agents 图标、一句引导和「新建智能体」按钮。
+// buildEmptyState 渲染还没有拍档时的主区：基座空态组件，拍档图标、一句引导和「新建拍档」按钮。
 func (p *pageCtrl) buildEmptyState() {
 	feedback.EmptyState(feedback.EmptySpec{
 		Key:      "bots-empty",
@@ -256,7 +256,7 @@ func (p *pageCtrl) buildHeader(id string) {
 	})
 }
 
-// buildBot 渲染选中智能体：对话与配置同时挂载、按标签页隐藏，切换时保留聊天滚动位置和配置页的状态。
+// buildBot 渲染选中拍档：对话与配置同时挂载、按标签页隐藏，切换时保留聊天滚动位置和配置页的状态。
 func (p *pageCtrl) buildBot(id string) {
 	ws := p.ws
 	p.buildHeader(id)

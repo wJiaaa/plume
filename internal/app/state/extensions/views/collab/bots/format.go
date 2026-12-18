@@ -1,4 +1,4 @@
-// format.go 提供「智能体」视图的纯函数：左栏排序与过滤、时间格式、状态档位、头像轮换与权限档位换算。
+// format.go 提供「拍档」视图的纯函数：左栏排序与过滤、时间格式、状态档位、头像轮换与权限档位换算。
 package bots
 
 import (
@@ -57,7 +57,7 @@ func plainLine(text string) string {
 	return strings.TrimSpace(mdInline.Replace(t))
 }
 
-// botStatus 在会话状态之外再看技能草稿：有草稿待确认时，空闲或出错的智能体也显示「等你确认」。
+// botStatus 在会话状态之外再看技能草稿：有草稿待确认时，空闲或出错的拍档也显示「等你确认」。
 // 回复中仍显示回复中，回复完再提醒确认。
 func botStatus(b botRecord, m sessionMeta) rowStatus {
 	st := statusOf(m)
@@ -72,7 +72,7 @@ func lastActivity(b botRecord, m sessionMeta) int64 {
 	return max(m.UpdatedAt, b.CreatedAt)
 }
 
-// sortedBotIDs 置顶在前，其余按最近活动时间倒序返回智能体 ID；query 非空时只保留名称包含它的项（不区分大小写）。
+// sortedBotIDs 置顶在前，其余按最近活动时间倒序返回拍档 ID；query 非空时只保留名称包含它的项（不区分大小写）。
 func sortedBotIDs(bots []botRecord, meta func(string) sessionMeta, query string) []string {
 	q := strings.ToLower(strings.TrimSpace(query))
 	type item struct {
@@ -128,7 +128,7 @@ func formatWhen(ms int64, now time.Time) string {
 	}
 }
 
-// nextAvatar 给新智能体分一只还没被用过的小动物；全部用过后按数量轮换。
+// nextAvatar 给新拍档分一只还没被用过的小动物；全部用过后按数量轮换。
 func nextAvatar(keys []string, bots []botRecord) string {
 	if len(keys) == 0 {
 		return ""

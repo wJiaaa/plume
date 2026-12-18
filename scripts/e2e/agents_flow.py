@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""智能体（Agents）完整用户流程的零干扰后台 E2E：新建 → 配置 → 私聊 → 建群 → 群聊 → 出错重试 → 删除。
+"""拍档（Partners）完整用户流程的零干扰后台 E2E：新建 → 配置 → 私聊 → 建群 → 群聊 → 出错重试 → 删除。
 
 复用 bg_driver 的隐藏隔离实例与 builtin_views 的 UIHelper，不碰鼠标焦点、不读用户真实数据。
 本地起一个 OpenAI 兼容的假模型，只回一句「收到：…」；打开出错开关后，带 E2E_FAIL 的请求收到 400，
@@ -105,7 +105,7 @@ class FakeModel:
 
 def seed_home(home: Path, base_url: str) -> None:
     home.mkdir(parents=True, exist_ok=True)
-    # 出厂侧栏不含「智能体」，这里把它放进快捷列表，模拟用户已把入口加到侧栏。
+    # 出厂侧栏不含「拍档」，这里把它放进快捷列表，模拟用户已把入口加到侧栏。
     shortcuts = ["extensions", "ext:plume.bots:bots", "ext:plume.image:gallery"]
     prefs = {
         "onboardingCompleted": True,
@@ -261,7 +261,7 @@ class Flow:
 
     def run(self) -> None:
         ui = self.ui
-        ui.open_rail_page(("智能体", "Agents"), slot_key_contains="bots")
+        ui.open_rail_page(("拍档", "Partners"), slot_key_contains="bots")
         self.key("bots-empty")
         self.snap("01_empty")
 
@@ -271,7 +271,7 @@ class Flow:
         row = self.wait(f"左栏出现「{first}」", lambda n: str(n.get("key") or "").startswith("bots-row-") and first in self.text_of(n))
         agent_a = str(row.get("key") or "").removeprefix("bots-row-").split("-")[0]
         self.note(f"新建成功：{first}（{agent_a}）")
-        self.wait_data("新建的智能体写进插件数据", first)
+        self.wait_data("新建的拍档写进插件数据", first)
 
         # 2. 配置：改描述，不点保存，停手后自动存。
         self.click(self.segment("bots-hdr-tabs-", ("配置", "Config", "Settings")))
@@ -292,7 +292,7 @@ class Flow:
         self.wait_count("私聊回复", "收到：", 1)
         self.snap("03_private_chat")
 
-        # 4. 建群：只有一个智能体时，建群弹窗里直接新建第二个，回来时已经勾上。
+        # 4. 建群：只有一个拍档时，建群弹窗里直接新建第二个，回来时已经勾上。
         self.click(self.key("bots-groups-new"))
         self.key("bots-newgroup")
         self.snap("04_new_group_one_agent")
@@ -332,7 +332,7 @@ class Flow:
         self.wait_count("进度只把成功的算已回复", "已回复 1 / 2，1 位出错", 1)
         self.snap("08_group_retried")
 
-        # 7. 删除：群在设置里删，确认框一句话说清后果；智能体从左栏菜单删。
+        # 7. 删除：群和拍档都在「配置」里删，确认框一句话说清后果。
         self.click(self.segment("bots-ghdr-tabs-", ("配置", "Config", "Settings")))
         self.open_by("bots-gcfg-delete-", "bots-gdelete-confirm")
         self.snap("09_delete_group_confirm")
@@ -382,7 +382,7 @@ def main(argv: Optional[list[str]] = None) -> int:
                     (out / "app.log").write_text(sess.log_path.read_text(errors="replace"), encoding="utf-8")
     finally:
         fake.close()
-    print("智能体完整流程走通。截图与日志在", out)
+    print("拍档完整流程走通。截图与日志在", out)
     return 0
 
 

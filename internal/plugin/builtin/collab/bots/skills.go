@@ -1,4 +1,4 @@
-// skills.go 管理智能体自己的技能：<目录>/.plume/skills 下的技能由核心按工作目录自动发现，只对这个智能体生效；
+// skills.go 管理拍档自己的技能：<目录>/.plume/skills 下的技能由核心按工作目录自动发现，只对这个拍档生效；
 // 停用的挪到 .plume/skills-off，经 propose_skill 提出的草稿放在 .plume/skill-drafts，等用户在配置页确认。
 package bots
 
@@ -39,7 +39,7 @@ const (
 // skillNameRe 与核心技能加载器的命名规则一致：小写字母和数字，用单个连字符连接。
 var skillNameRe = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
-// Skill 是智能体目录里的一个技能，Content 是 SKILL.md 的正文。
+// Skill 是拍档目录里的一个技能，Content 是 SKILL.md 的正文。
 type Skill struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -47,7 +47,7 @@ type Skill struct {
 	Enabled     bool   `json:"enabled"`
 }
 
-// SkillDraft 是智能体提出、等用户确认的技能草稿。
+// SkillDraft 是拍档提出、等用户确认的技能草稿。
 type SkillDraft struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
@@ -78,7 +78,7 @@ func validSkillName(name string) bool {
 	return len(name) <= maxSkillName && skillNameRe.MatchString(name)
 }
 
-// requireBot 确认智能体记录存在，避免对已删除智能体留在磁盘上的目录做操作。
+// requireBot 确认拍档记录存在，避免对已删除拍档留在磁盘上的目录做操作。
 func (p *botsPlugin) requireBot(ctx context.Context, host *pluginsdk.Host, id string) error {
 	if !validBotID(id) {
 		return invalid("invalid bot id")
@@ -256,7 +256,7 @@ func listSkills(root, botID string) (SkillsResult, error) {
 	return out, nil
 }
 
-// pendingDrafts 统计每个智能体待确认的草稿数，供列表在「配置」标签上提示；读不到目录时按 0 计。
+// pendingDrafts 统计每个拍档待确认的草稿数，供列表在「配置」标签上提示；读不到目录时按 0 计。
 func pendingDrafts(root string, bots []Bot) map[string]int {
 	r, err := openHomeRoot(root)
 	if err != nil {
@@ -454,7 +454,7 @@ func proposeSkillDef() pluginapi.ToolDef {
 	return pluginapi.ToolDef{
 		Name:  ToolProposeSkill,
 		Title: "Propose skill",
-		Description: "Save a reusable way of working as a skill draft for yourself. Only works in Plume agent chats. " +
+		Description: "Save a reusable way of working as a skill draft for yourself. Only works in Plume partner chats. " +
 			"Use it after you have worked out a procedure the user is likely to need again. The draft stays inactive " +
 			"until the user enables it (it shows above your chat box and on your Configure page); proposing the same " +
 			"name again replaces the draft.",
@@ -469,7 +469,7 @@ type proposeSkillInput struct {
 	Content     string `json:"content"`
 }
 
-// handleProposeSkill 把智能体提出的技能存成草稿，只接受「智能体」自己的私聊或群成员会话发起的调用。
+// handleProposeSkill 把拍档提出的技能存成草稿，只接受「拍档」自己的私聊或群成员会话发起的调用。
 func (p *botsPlugin) handleProposeSkill(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 	fail := func(msg string) (pluginapi.ToolResult, error) {
 		return pluginapi.ToolResult{Content: msg, IsError: true}, nil
@@ -483,7 +483,7 @@ func (p *botsPlugin) handleProposeSkill(ctx context.Context, run pluginsdk.ToolR
 		return fail("failed to read bot records: " + err.Error())
 	}
 	if !ok {
-		return fail("propose_skill only works in a Plume agent chat")
+		return fail("propose_skill only works in a Plume partner chat")
 	}
 	var in proposeSkillInput
 	if err := json.Unmarshal(run.Call.Input, &in); err != nil {
@@ -507,7 +507,7 @@ func (p *botsPlugin) handleProposeSkill(ctx context.Context, run pluginsdk.ToolR
 	return pluginapi.ToolResult{Content: fmt.Sprintf("Saved the skill draft %q. It is not active yet: the user sees it above your chat box and decides whether to enable it.", name)}, nil
 }
 
-// botForSession 找出会话所属的智能体：它的私聊会话，或它在某个群里的成员会话。
+// botForSession 找出会话所属的拍档：它的私聊会话，或它在某个群里的成员会话。
 func (p *botsPlugin) botForSession(ctx context.Context, host *pluginsdk.Host, sessionID string) (Bot, bool, error) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
@@ -536,7 +536,7 @@ func (p *botsPlugin) botForSession(ctx context.Context, host *pluginsdk.Host, se
 	return Bot{}, false, nil
 }
 
-// syncTools 按「至少有一个智能体」登记或撤下 propose_skill 与 remember。toolsMu 串行化整个读记录加同步的过程，
+// syncTools 按「至少有一个拍档」登记或撤下 propose_skill 与 remember。toolsMu 串行化整个读记录加同步的过程，
 // 保证最后一次同步反映最新记录；清单里没有静态工具，所以从未登记过时不必发空列表。
 func (p *botsPlugin) syncTools(ctx context.Context, host *pluginsdk.Host) {
 	if host == nil {

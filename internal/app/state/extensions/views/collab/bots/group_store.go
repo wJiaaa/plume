@@ -97,7 +97,7 @@ func (ws *botsWorkspace) readGroup(id string) groupRecord {
 	return g
 }
 
-// groupBots 返回群成员对应的智能体记录，按成员顺序；已被删除的智能体跳过。
+// groupBots 返回群成员对应的拍档记录，按成员顺序；已被删除的拍档跳过。
 func (ws *botsWorkspace) groupBots(g groupRecord) []botRecord {
 	_ = ws.listRev.Get()
 	out := make([]botRecord, 0, len(g.Members))
@@ -355,7 +355,7 @@ func (ws *botsWorkspace) createGroup(name string, members []string, reply string
 	})
 }
 
-// groupDraft 是新建群时临时去新建智能体而收起的群表单。
+// groupDraft 是新建群时临时去新建拍档而收起的群表单。
 type groupDraft struct {
 	name, reply string
 	picked      []string
@@ -371,7 +371,7 @@ func (ws *botsWorkspace) takeGroupDraft() groupDraft {
 	return d
 }
 
-// resumeGroupDraft 在新建智能体弹窗关掉后回到收起的建群表单；id 非空时把这个新智能体勾上。
+// resumeGroupDraft 在新建拍档弹窗关掉后回到收起的建群表单；id 非空时把这个新拍档勾上。
 func (ws *botsWorkspace) resumeGroupDraft(id string) {
 	if ws.groupDraft == nil {
 		return

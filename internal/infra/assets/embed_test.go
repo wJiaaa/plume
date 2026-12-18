@@ -80,7 +80,7 @@ func TestEmbeddedBrandAssets(t *testing.T) {
 func TestEmbeddedAnimalAvatars(t *testing.T) {
 	keys := AnimalAvatarKeys()
 	if len(keys) != 16 {
-		t.Fatalf("应内嵌 16 枚智能体动物头像，got=%d", len(keys))
+		t.Fatalf("应内嵌 16 枚拍档动物头像，got=%d", len(keys))
 	}
 	seen := map[string]bool{}
 	for _, k := range keys {

@@ -372,7 +372,7 @@ func TestGroupCreateNeedsTwoMembersAndLaunchesMemberSessions(t *testing.T) {
 	launches := env.fake.launches[2:] // 前两次是私聊会话
 	if len(launches) != 2 || launches[0].Title != "周会 · A" || launches[0].Owner != SessionOwnerID ||
 		launches[0].Model != "model-A" || !strings.HasSuffix(launches[0].CWD, env.bots["A"].ID) {
-		t.Fatalf("成员会话应在各自目录、用智能体自己的模型: %+v", launches)
+		t.Fatalf("成员会话应在各自目录、用拍档自己的模型: %+v", launches)
 	}
 	var list struct{ Groups []Group }
 	if err := callRPC(t, env.h, "s1", RPCGroupList, struct{}{}, &list); err != nil || len(list.Groups) != 1 {
@@ -600,13 +600,13 @@ func TestDeletingBotLeavesGroupsAndGroupDeleteArchives(t *testing.T) {
 	_ = callRPC(t, env.h, "s1", RPCGroupList, struct{}{}, &list)
 	got := list.Groups[0]
 	if len(got.Members) != 2 || got.DefaultReply != ReplyEveryone {
-		t.Fatalf("删掉的智能体应移出群，默认回复改回所有人: %+v", got)
+		t.Fatalf("删掉的拍档应移出群，默认回复改回所有人: %+v", got)
 	}
 	env.fake.mu.Lock()
 	archived := slices.Clone(env.fake.archived)
 	env.fake.mu.Unlock()
 	if !slices.Contains(archived, env.member(g, "C")) {
-		t.Fatalf("被删智能体的群内会话应归档: %v", archived)
+		t.Fatalf("被删拍档的群内会话应归档: %v", archived)
 	}
 	var del DeleteResult
 	if err := callRPC(t, env.h, "s1", RPCGroupDelete, map[string]any{"id": g.ID}, &del); err != nil || !del.OK || !del.Archived {

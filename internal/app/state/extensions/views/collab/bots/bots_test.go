@@ -1,4 +1,4 @@
-// bots_test.go 覆盖「智能体」视图的空状态与新建、模型、左栏排序与状态、配置保存与权限收紧、右键菜单与删除，以及纯函数。
+// bots_test.go 覆盖「拍档」视图的空状态与新建、模型、左栏排序与状态、配置保存与权限收紧、右键菜单与删除，以及纯函数。
 package bots
 
 import (
@@ -20,7 +20,7 @@ func TestEmptyStateThenCreateFromDialog(t *testing.T) {
 	e := newBotsEnv(t, bridge, host)
 
 	if !e.tt.HasText(m.BotsEmptyTitle()) || !e.tt.HasText(m.BotsSidebarEmpty()) {
-		t.Fatalf("没有智能体时应显示空状态，texts=%q", e.tt.Texts())
+		t.Fatalf("没有拍档时应显示空状态，texts=%q", e.tt.Texts())
 	}
 	e.assertClean()
 
@@ -47,16 +47,16 @@ func TestEmptyStateThenCreateFromDialog(t *testing.T) {
 		t.Fatalf("创建请求参数不对：%v", args)
 	}
 	if ws.newBot.Peek() || ws.selected.Peek() == "" || ws.tab.Peek() != tabChat {
-		t.Fatalf("创建后应收起弹窗、选中新智能体并切到对话，newBot=%v selected=%q tab=%d", ws.newBot.Peek(), ws.selected.Peek(), ws.tab.Peek())
+		t.Fatalf("创建后应收起弹窗、选中新拍档并切到对话，newBot=%v selected=%q tab=%d", ws.newBot.Peek(), ws.selected.Peek(), ws.tab.Peek())
 	}
 	if e.tt.HasText(m.BotsDraftHint()) {
 		t.Fatalf("创建后弹窗应收起，texts=%q", e.tt.Texts())
 	}
 	if !e.tt.HasText("chat:s-1") || !e.tt.HasText("狐狸") {
-		t.Fatalf("创建后主区应挂载私聊、左栏应出现新智能体，texts=%q", e.tt.Texts())
+		t.Fatalf("创建后主区应挂载私聊、左栏应出现新拍档，texts=%q", e.tt.Texts())
 	}
 	if spec := host.chatSpecs["s-1"]; !spec.HidePermission || spec.Model == nil || spec.Model() != "opus" {
-		t.Fatalf("私聊应固定在智能体自己的模型上、不放权限开关：%+v", spec)
+		t.Fatalf("私聊应固定在拍档自己的模型上、不放权限开关：%+v", spec)
 	}
 	e.dark.Set(true)
 	e.settle()
@@ -109,12 +109,12 @@ func TestOldAgentsGetAModel(t *testing.T) {
 		}
 	}
 	if len(got) != 2 || got["b000000000001"] != "sonnet" || got["b000000000002"] != "opus" {
-		t.Fatalf("旧智能体应补上模型：私聊在用的文本模型优先，外部引擎换成默认模型；got=%v", got)
+		t.Fatalf("旧拍档应补上模型：私聊在用的文本模型优先，外部引擎换成默认模型；got=%v", got)
 	}
 	bridge.emitChanged()
 	e.settle()
 	if bridge.count(rpcUpdate) != 2 {
-		t.Fatal("补过的智能体不应再补")
+		t.Fatal("补过的拍档不应再补")
 	}
 }
 
@@ -162,7 +162,7 @@ func TestSidebarOrderStatusAndSearch(t *testing.T) {
 		t.Fatalf("应按最近对话排序：%v", got)
 	}
 	if ws.selected.Peek() != "b000000000001" {
-		t.Fatalf("首次进入应选中最近活跃的智能体，got=%q", ws.selected.Peek())
+		t.Fatalf("首次进入应选中最近活跃的拍档，got=%q", ws.selected.Peek())
 	}
 	if !e.tt.HasText("最近一句") || !e.tt.HasText("15:20") {
 		t.Fatalf("左栏应显示最近一句与今天的时分，texts=%q", e.tt.Texts())
@@ -184,19 +184,19 @@ func TestSidebarOrderStatusAndSearch(t *testing.T) {
 		t.Fatalf("出错应显示「出错了」，texts=%q", e.tt.Texts())
 	}
 
-	// 未读：没在看的智能体有了新进展才算，正在看的随时记为已读。
+	// 未读：没在看的拍档有了新进展才算，正在看的随时记为已读。
 	if ws.unread("b000000000002", host.metas["s-b"]) {
 		t.Fatal("初次载入不应整列未读")
 	}
 	host.setMeta("s-b", sessionMeta{Exists: true, UpdatedAt: testNow.UnixMilli()})
 	e.settle()
 	if !ws.unread("b000000000002", host.metas["s-b"]) {
-		t.Fatal("没在看的智能体有新回复应算未读")
+		t.Fatal("没在看的拍档有新回复应算未读")
 	}
 	host.setMeta("s-a", sessionMeta{Exists: true, UpdatedAt: testNow.UnixMilli() + 5})
 	e.settle()
 	if ws.unread("b000000000001", host.metas["s-a"]) {
-		t.Fatal("正在看的智能体不应算未读")
+		t.Fatal("正在看的拍档不应算未读")
 	}
 	e.click("Beta")
 	if ws.unread("b000000000002", host.metas["s-b"]) {
@@ -235,7 +235,7 @@ func TestConfigAutoSavesChangedFieldsAndClampsPermission(t *testing.T) {
 		t.Fatal("配置页应拉取带指令全文的记录")
 	}
 	if host.pickerSel["bots-model-b000000000001"] != "opus" {
-		t.Fatalf("模型菜单应显示智能体自己的模型：%v", host.pickerSel)
+		t.Fatalf("模型菜单应显示拍档自己的模型：%v", host.pickerSel)
 	}
 	if e.tt.HasText(m.CommonSave()) {
 		t.Fatal("配置页即时保存，不应再有保存按钮")
@@ -291,11 +291,11 @@ func TestConfigAutoSavesChangedFieldsAndClampsPermission(t *testing.T) {
 	}
 	e.click(m.BotsTabConfig())
 
-	// 模型选了就存到智能体上。
+	// 模型选了就存到拍档上。
 	host.pickerPick["bots-model-b000000000001"]("sonnet")
 	e.settle()
 	if got := bridge.lastArgs(rpcUpdate); got["model"] != "sonnet" || len(got) != 2 {
-		t.Fatalf("模型应立即保存到智能体：%v", got)
+		t.Fatalf("模型应立即保存到拍档：%v", got)
 	}
 	if e.workspace().readRecord("b000000000001").Model != "sonnet" {
 		t.Fatal("保存后记录里的模型应更新")
@@ -359,7 +359,7 @@ func TestConfigSavesPendingChangeWhenSwitchingAgent(t *testing.T) {
 	e.settle()
 	e.click("Beta")
 	if got := bridge.lastArgs(rpcUpdate); got["id"] != "b000000000001" || got["description"] != "写周报" {
-		t.Fatalf("换到别的智能体时应保存没存的改动：%v", got)
+		t.Fatalf("换到别的拍档时应保存没存的改动：%v", got)
 	}
 	if e.workspace().readRecord("b000000000001").Description != "写周报" {
 		t.Fatal("保存后列表里的记录应更新")
@@ -394,7 +394,7 @@ func TestRowMenuPinMuteAndDelete(t *testing.T) {
 	openMenu("Beta")
 	e.click(m.BotsMenuPin())
 	if got := bridge.lastArgs(rpcUpdate); got["pinned"] != true {
-		t.Fatalf("置顶应写到智能体上：%v", got)
+		t.Fatalf("置顶应写到拍档上：%v", got)
 	}
 	if got := sortedBotIDs(ws.bots, host.kit().meta, ""); got[0] != "b000000000002" {
 		t.Fatalf("置顶的应排在最前：%v", got)
@@ -405,12 +405,12 @@ func TestRowMenuPinMuteAndDelete(t *testing.T) {
 	}
 	e.click(m.BotsMenuMute())
 	if got := bridge.lastArgs(rpcUpdate); got["muted"] != true || !ws.readRecord("b000000000002").Muted {
-		t.Fatalf("静音应写到智能体上：%v", got)
+		t.Fatalf("静音应写到拍档上：%v", got)
 	}
 	host.setMeta("s-b", sessionMeta{Exists: true, UpdatedAt: testNow.UnixMilli()})
 	e.settle()
 	if ws.unread("b000000000002", host.kit().meta("s-b")) {
-		t.Fatal("静音的智能体有新回复也不算未读")
+		t.Fatal("静音的拍档有新回复也不算未读")
 	}
 
 	openMenu("Alpha")
@@ -432,7 +432,7 @@ func TestRowMenuPinMuteAndDelete(t *testing.T) {
 	e.settle()
 	e.click(m.BotsDeleteAgent())
 	if !e.tt.HasText(m.BotsDeleteTitle("Beta")) {
-		t.Fatalf("配置页的「删除智能体」应弹出同一个确认，texts=%q", e.tt.Texts())
+		t.Fatalf("配置页的「删除拍档」应弹出同一个确认，texts=%q", e.tt.Texts())
 	}
 	e.click(m.CommonCancel())
 	e.assertClean()

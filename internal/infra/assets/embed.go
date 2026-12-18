@@ -1,4 +1,4 @@
-// Package assets 统一内嵌 Plume 运行期视觉资产（厂商 SVG、官方插件/技能 PNG 图标、智能体动物头像、品牌 Logo、托盘图标与欢迎页半身像），零 UI 依赖。
+// Package assets 统一内嵌 Plume 运行期视觉资产（厂商 SVG、官方插件/技能 PNG 图标、拍档动物头像、品牌 Logo、托盘图标与欢迎页半身像），零 UI 依赖。
 package assets
 
 import (
@@ -91,7 +91,7 @@ func PluginIconPNG(key string) ([]byte, bool) {
 	return data, true
 }
 
-// AnimalAvatarKeys 返回全部 16 枚智能体动物头像的有序键名副本；顺序即新建智能体时的轮换顺序。
+// AnimalAvatarKeys 返回全部 16 枚拍档动物头像的有序键名副本；顺序即新建拍档时的轮换顺序。
 func AnimalAvatarKeys() []string {
 	out := make([]string, len(animalAvatarKeys))
 	copy(out, animalAvatarKeys)

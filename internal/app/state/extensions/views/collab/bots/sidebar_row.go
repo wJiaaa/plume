@@ -1,4 +1,4 @@
-// sidebar_row.go 渲染「智能体」左栏的单个智能体行与右键菜单（智能体和群组共用）。
+// sidebar_row.go 渲染「拍档」左栏的单个拍档行与右键菜单（拍档和群组共用）。
 // 第一行是头像、名称、静音标记和时间；第二行按「等你确认 > 回复中 > 出错了 > 最近一句话 > 描述」显示，
 // 未读时名称加粗，不用圆点；静音的不加粗。
 package bots
@@ -17,7 +17,7 @@ import (
 
 const sidebarAvatarSize = 30
 
-// rowMenu 记录右键菜单的目标（智能体或群组 ID）与弹出位置；BotID 为空表示关闭。
+// rowMenu 记录右键菜单的目标（拍档或群组 ID）与弹出位置；BotID 为空表示关闭。
 type rowMenu struct {
 	BotID string
 	Point ui.Point
@@ -136,7 +136,7 @@ func secondLine(b botRecord, m sessionMeta) string {
 	return b.Description
 }
 
-// buildRowMenu 托管左栏右键菜单：智能体和群组都是置顶、静音、删除，改名在「配置」里。
+// buildRowMenu 托管左栏右键菜单：拍档和群组都是置顶、静音、删除，改名在「配置」里。
 func (ctrl *sidebarCtrl) buildRowMenu() {
 	ws := ctrl.ws
 	closeMenu := func() { ctrl.menu.Set(rowMenu{}) }
@@ -183,7 +183,7 @@ func (ctrl *sidebarCtrl) buildRowMenu() {
 	})
 }
 
-// rowActions 是左栏行菜单的三个操作，智能体与群组共用。
+// rowActions 是左栏行菜单的三个操作，拍档与群组共用。
 type rowActions struct {
 	pinned, muted       bool
 	setPinned, setMuted func(bool)

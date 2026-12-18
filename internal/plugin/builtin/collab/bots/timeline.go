@@ -1,4 +1,4 @@
-// timeline.go 在 <智能体根目录>/groups/<群组 ID>.jsonl 里按行追加与读取群消息。
+// timeline.go 在 <拍档根目录>/groups/<群组 ID>.jsonl 里按行追加与读取群消息。
 // 每行一条 JSON；末行写到一半（崩溃或断电）时读取会跳过它，下一次追加从合法的最大序号继续。
 package bots
 

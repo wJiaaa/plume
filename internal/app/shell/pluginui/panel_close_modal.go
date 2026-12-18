@@ -451,7 +451,7 @@ func compileRailPageSpecs(list []ExternalSlotEntry) (zhPages, enPages []stateplu
 	return zhPages, slices.Clip(enPages), pageSet
 }
 
-// builtinAgentsRailPage 是内置「智能体」独立页的入口标识，中文叫「智能体」，英文叫 Agents。
+// builtinAgentsRailPage 是内置「拍档」独立页的入口标识，中文叫「拍档」，英文叫 Partners。
 const builtinAgentsRailPage = "ext:plume.bots:bots"
 
 func builtinRailPageCopy(id, fallbackTitle string, m locales.Messages, english bool) (title, tooltip string) {

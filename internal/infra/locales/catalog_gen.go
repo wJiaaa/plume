@@ -49225,73 +49225,73 @@ func (msgs Messages) SettingsReadingSampleCode() string {
 	return Catalog.Format(msgs.locale, "settingsReadingSampleCode", nil)
 }
 
-// BotsTitle says "智能体"
+// BotsTitle says "拍档"
 // in the language the app shows.
 func BotsTitle() string {
 	return i18n.Say(func(l string) string { return In(l).BotsTitle() })
 }
 
-// BotsTitle says "智能体"
+// BotsTitle says "拍档"
 // in the language of msgs.
 func (msgs Messages) BotsTitle() string {
 	return Catalog.Format(msgs.locale, "botsTitle", nil)
 }
 
-// BotsNewAgent says "新建智能体"
+// BotsNewAgent says "新建拍档"
 // in the language the app shows.
 func BotsNewAgent() string {
 	return i18n.Say(func(l string) string { return In(l).BotsNewAgent() })
 }
 
-// BotsNewAgent says "新建智能体"
+// BotsNewAgent says "新建拍档"
 // in the language of msgs.
 func (msgs Messages) BotsNewAgent() string {
 	return Catalog.Format(msgs.locale, "botsNewAgent", nil)
 }
 
-// BotsSearchPlaceholder says "搜索智能体"
+// BotsSearchPlaceholder says "搜索拍档"
 // in the language the app shows.
 func BotsSearchPlaceholder() string {
 	return i18n.Say(func(l string) string { return In(l).BotsSearchPlaceholder() })
 }
 
-// BotsSearchPlaceholder says "搜索智能体"
+// BotsSearchPlaceholder says "搜索拍档"
 // in the language of msgs.
 func (msgs Messages) BotsSearchPlaceholder() string {
 	return Catalog.Format(msgs.locale, "botsSearchPlaceholder", nil)
 }
 
-// BotsSectionAgents says "智能体"
+// BotsSectionAgents says "拍档"
 // in the language the app shows.
 func BotsSectionAgents() string {
 	return i18n.Say(func(l string) string { return In(l).BotsSectionAgents() })
 }
 
-// BotsSectionAgents says "智能体"
+// BotsSectionAgents says "拍档"
 // in the language of msgs.
 func (msgs Messages) BotsSectionAgents() string {
 	return Catalog.Format(msgs.locale, "botsSectionAgents", nil)
 }
 
-// BotsNoMatch says "没有匹配的智能体"
+// BotsNoMatch says "没有匹配的拍档"
 // in the language the app shows.
 func BotsNoMatch() string {
 	return i18n.Say(func(l string) string { return In(l).BotsNoMatch() })
 }
 
-// BotsNoMatch says "没有匹配的智能体"
+// BotsNoMatch says "没有匹配的拍档"
 // in the language of msgs.
 func (msgs Messages) BotsNoMatch() string {
 	return Catalog.Format(msgs.locale, "botsNoMatch", nil)
 }
 
-// BotsSidebarEmpty says "还没有智能体"
+// BotsSidebarEmpty says "还没有拍档"
 // in the language the app shows.
 func BotsSidebarEmpty() string {
 	return i18n.Say(func(l string) string { return In(l).BotsSidebarEmpty() })
 }
 
-// BotsSidebarEmpty says "还没有智能体"
+// BotsSidebarEmpty says "还没有拍档"
 // in the language of msgs.
 func (msgs Messages) BotsSidebarEmpty() string {
 	return Catalog.Format(msgs.locale, "botsSidebarEmpty", nil)
@@ -49333,13 +49333,13 @@ func (msgs Messages) BotsStatusFailed() string {
 	return Catalog.Format(msgs.locale, "botsStatusFailed", nil)
 }
 
-// BotsEmptyTitle says "建一个智能体，和它聊聊"
+// BotsEmptyTitle says "建一个拍档，和它聊聊"
 // in the language the app shows.
 func BotsEmptyTitle() string {
 	return i18n.Say(func(l string) string { return In(l).BotsEmptyTitle() })
 }
 
-// BotsEmptyTitle says "建一个智能体，和它聊聊"
+// BotsEmptyTitle says "建一个拍档，和它聊聊"
 // in the language of msgs.
 func (msgs Messages) BotsEmptyTitle() string {
 	return Catalog.Format(msgs.locale, "botsEmptyTitle", nil)
@@ -49369,13 +49369,13 @@ func (msgs Messages) BotsTabConfig() string {
 	return Catalog.Format(msgs.locale, "botsTabConfig", nil)
 }
 
-// BotsDefaultName says "新智能体"
+// BotsDefaultName says "新拍档"
 // in the language the app shows.
 func BotsDefaultName() string {
 	return i18n.Say(func(l string) string { return In(l).BotsDefaultName() })
 }
 
-// BotsDefaultName says "新智能体"
+// BotsDefaultName says "新拍档"
 // in the language of msgs.
 func (msgs Messages) BotsDefaultName() string {
 	return Catalog.Format(msgs.locale, "botsDefaultName", nil)
@@ -49837,13 +49837,13 @@ func (msgs Messages) BotsDeleteFailed(error string) string {
 	return Catalog.Format(msgs.locale, "botsDeleteFailed", map[string]any{"error": error})
 }
 
-// BotsDeleteAgent says "删除智能体"
+// BotsDeleteAgent says "删除拍档"
 // in the language the app shows.
 func BotsDeleteAgent() string {
 	return i18n.Say(func(l string) string { return In(l).BotsDeleteAgent() })
 }
 
-// BotsDeleteAgent says "删除智能体"
+// BotsDeleteAgent says "删除拍档"
 // in the language of msgs.
 func (msgs Messages) BotsDeleteAgent() string {
 	return Catalog.Format(msgs.locale, "botsDeleteAgent", nil)
@@ -49861,25 +49861,25 @@ func (msgs Messages) BotsChatPlaceholder(name string) string {
 	return Catalog.Format(msgs.locale, "botsChatPlaceholder", map[string]any{"name": name})
 }
 
-// BotsChatUnavailable says "找不到这个智能体的对话"
+// BotsChatUnavailable says "找不到这个拍档的对话"
 // in the language the app shows.
 func BotsChatUnavailable() string {
 	return i18n.Say(func(l string) string { return In(l).BotsChatUnavailable() })
 }
 
-// BotsChatUnavailable says "找不到这个智能体的对话"
+// BotsChatUnavailable says "找不到这个拍档的对话"
 // in the language of msgs.
 func (msgs Messages) BotsChatUnavailable() string {
 	return Catalog.Format(msgs.locale, "botsChatUnavailable", nil)
 }
 
-// BotsLoadFailed says "智能体列表加载失败：{error}"
+// BotsLoadFailed says "拍档列表加载失败：{error}"
 // in the language the app shows.
 func BotsLoadFailed(error string) string {
 	return i18n.Say(func(l string) string { return In(l).BotsLoadFailed(error) })
 }
 
-// BotsLoadFailed says "智能体列表加载失败：{error}"
+// BotsLoadFailed says "拍档列表加载失败：{error}"
 // in the language of msgs.
 func (msgs Messages) BotsLoadFailed(error string) string {
 	return Catalog.Format(msgs.locale, "botsLoadFailed", map[string]any{"error": error})
@@ -50617,13 +50617,13 @@ func (msgs Messages) BotsGroupMinMembers() string {
 	return Catalog.Format(msgs.locale, "botsGroupMinMembers", nil)
 }
 
-// BotsGroupNoMoreBots says "所有智能体都已在群里"
+// BotsGroupNoMoreBots says "所有拍档都已在群里"
 // in the language the app shows.
 func BotsGroupNoMoreBots() string {
 	return i18n.Say(func(l string) string { return In(l).BotsGroupNoMoreBots() })
 }
 
-// BotsGroupNoMoreBots says "所有智能体都已在群里"
+// BotsGroupNoMoreBots says "所有拍档都已在群里"
 // in the language of msgs.
 func (msgs Messages) BotsGroupNoMoreBots() string {
 	return Catalog.Format(msgs.locale, "botsGroupNoMoreBots", nil)
@@ -50641,13 +50641,13 @@ func (msgs Messages) BotsGroupDeleteTitle(name string) string {
 	return Catalog.Format(msgs.locale, "botsGroupDeleteTitle", map[string]any{"name": name})
 }
 
-// BotsGroupDeleteDetail says "群里的聊天记录会一起清掉，智能体本身不受影响。"
+// BotsGroupDeleteDetail says "群里的聊天记录会一起清掉，拍档本身不受影响。"
 // in the language the app shows.
 func BotsGroupDeleteDetail() string {
 	return i18n.Say(func(l string) string { return In(l).BotsGroupDeleteDetail() })
 }
 
-// BotsGroupDeleteDetail says "群里的聊天记录会一起清掉，智能体本身不受影响。"
+// BotsGroupDeleteDetail says "群里的聊天记录会一起清掉，拍档本身不受影响。"
 // in the language of msgs.
 func (msgs Messages) BotsGroupDeleteDetail() string {
 	return Catalog.Format(msgs.locale, "botsGroupDeleteDetail", nil)

@@ -1,4 +1,4 @@
-// memory_test.go 验证智能体自己的记忆：remember 只认智能体的会话、按智能体隔离并重写各自的 PLUME.md，
+// memory_test.go 验证拍档自己的记忆：remember 只认拍档的会话、按拍档隔离并重写各自的 PLUME.md，
 // 配置页的增删改与并发保护、开关关掉后不记也不写进指令，以及会话不再拿到核心的 learn 工具。
 package bots
 
@@ -46,8 +46,8 @@ func TestRememberKeepsMemoryPerAgentAndRewritesItsInstructions(t *testing.T) {
 	e := newGroupEnv(t, "Fox", "Bob")
 	fox, bob := e.bots["Fox"], e.bots["Bob"]
 
-	if res := e.remember("someone-else", "likes tea", ""); !res.IsError || !strings.Contains(res.Content, "agent chat") {
-		t.Fatalf("不是智能体的会话应被拒绝: %+v", res)
+	if res := e.remember("someone-else", "likes tea", ""); !res.IsError || !strings.Contains(res.Content, "partner chat") {
+		t.Fatalf("不是拍档的会话应被拒绝: %+v", res)
 	}
 	if res := e.remember(fox.SessionID, "The user likes short answers.", ""); res.IsError {
 		t.Fatalf("remember 失败: %+v", res)
@@ -70,7 +70,7 @@ func TestRememberKeepsMemoryPerAgentAndRewritesItsInstructions(t *testing.T) {
 
 	g := e.createGroup("Team", "Fox", "Bob")
 	if res := e.remember(e.member(g, "Fox"), "Meetings are on Monday.", ""); res.IsError {
-		t.Fatalf("群里的成员会话也应记到同一个智能体: %+v", res)
+		t.Fatalf("群里的成员会话也应记到同一个拍档: %+v", res)
 	}
 	if res := e.remember(fox.SessionID, "Meetings are on Tuesday.", "meetings are on monday."); res.IsError {
 		t.Fatalf("replace 应改掉旧的一条: %+v", res)
@@ -141,7 +141,7 @@ func TestMemoryEditsFromSettingsAndToggle(t *testing.T) {
 		t.Fatal(err)
 	}
 	if raw, found := e.h.StoreValue(memoryKey(fox.ID)); found {
-		t.Fatalf("删除智能体后应清掉它的记忆: %s", raw)
+		t.Fatalf("删除拍档后应清掉它的记忆: %s", raw)
 	}
 }
 
@@ -156,7 +156,7 @@ func TestAgentSessionsDoNotGetCoreLearnTool(t *testing.T) {
 	}
 	for _, l := range launches {
 		if !slices.Equal(l.ToolDenylist, []string{"learn"}) {
-			t.Fatalf("智能体的会话都应屏蔽 learn: %+v", l)
+			t.Fatalf("拍档的会话都应屏蔽 learn: %+v", l)
 		}
 	}
 }

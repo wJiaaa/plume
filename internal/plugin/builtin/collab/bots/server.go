@@ -43,7 +43,7 @@ type botsPlugin struct {
 	kv kvCache
 }
 
-// NewServer 构造发行身份参数化的「智能体」纯契约插件服务端与对应 v2.2 清单。
+// NewServer 构造发行身份参数化的「拍档」纯契约插件服务端与对应 v2.2 清单。
 func NewServer(id pluginapi.Identity, opts Options) (*pluginsdk.Server, pluginapi.Manifest) {
 	normID := normalizeIdentity(id)
 	manifest := buildManifest(normID)
