@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/codetheme"
@@ -117,6 +118,8 @@ func buildPreviewThemeToggle(m locales.Messages, st *State) {
 	})
 }
 
+const readingPreviewCardHeight float32 = 228
+
 func buildPreviewCanvas(m locales.Messages, st *State) {
 	r := theme.Reader()
 	sampleReader := func() string {
@@ -129,6 +132,17 @@ func buildPreviewCanvas(m locales.Messages, st *State) {
 			return m.SettingsReadingSampleDense()
 		}
 	}
+	// 切换场景时复位预览滚动条到顶部，跳过首帧避免触发 MyGo OwnedWrites。
+	firstScene := true
+	ui.Watch(st.previewSceneSig.Get, func(_, _ previewScene) {
+		if firstScene {
+			firstScene = false
+			return
+		}
+		if st.previewScroll != nil {
+			st.previewScroll.ScrollTo(0, 0)
+		}
+	})
 	opts := &markdown.Options{
 		Theme: func() *markdown.Theme {
 			prof := st.previewProfSig.Get()
@@ -141,13 +155,23 @@ func buildPreviewCanvas(m locales.Messages, st *State) {
 		},
 	}
 
-	ui.Box().Key("reading-preview-card").Style(
-		s.Width(s.Fill), s.Padding(16, 20), s.Radius(12), s.BorderWidth(1),
+	st.previewCardEl = ui.Column().Key("reading-preview-card").Style(
+		s.Width(s.Fill), s.Height(readingPreviewCardHeight), s.Radius(12), s.BorderWidth(1), s.Overflow(s.Clip),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
+			return s.Of(s.Background(cur.Shell), s.BorderColor(cur.SettingsCardBorder))
 		}),
 	).Children(func() {
-		markdown.View(sampleReader, opts).Key("reading-preview-md")
+		layout.NativeScroll("reading-preview-scroll", st.previewScroll, layout.NativeScrollOptions{
+			GuardNested:    true,
+			ShowBarOnHover: true,
+			TopInset:       8,
+			BottomInset:    func() float32 { return 8 },
+			RightInset:     4,
+		}, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Padding(16, 20)).Children(func() {
+				markdown.View(sampleReader, opts).Key("reading-preview-md")
+			})
+		})
 	})
 }
 

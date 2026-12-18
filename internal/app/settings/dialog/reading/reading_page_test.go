@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -269,5 +270,122 @@ func TestReadingPageDumpQASnapshots(t *testing.T) {
 		renderWithPalette(paletteForBuiltinSkin(tc.id), 780, func(tt *ui.Tester, st *State, m locales.Messages) {
 			dumpTesterPNG(t, dir, tc.file, tt)
 		})
+	}
+}
+
+func TestReadingPreviewCardFixedHeightAndNativeScroll(t *testing.T) {
+	saved := prefs.DefaultMarkdownStyle()
+	st := NewState()
+	m := locales.In("zh-Hans")
+	host := Host{
+		ReadPref:  func() prefs.MarkdownStylePref { return saved },
+		SavePref:  func(p prefs.MarkdownStylePref) { saved = p },
+		ResetPref: func() { saved = prefs.DefaultMarkdownStyle() },
+		ReadInlineSpec: func() codetheme.InlineSpec {
+			return codetheme.InlineSpec{
+				Mode:    codetheme.InlineModeApp,
+				LightBg: codetheme.DefaultInlineLightBg,
+				LightFg: codetheme.DefaultInlineLightFg,
+				DarkBg:  codetheme.DefaultInlineDarkBg,
+				DarkFg:  codetheme.DefaultInlineDarkFg,
+			}
+		},
+	}
+	pal := theme.Compute(false, theme.AccentBlue, 0.55)
+	tt := ui.NewTester(func() {
+		palMemo := ui.NewMemo(func() theme.Palette { return pal })
+		theme.Bind(palMemo)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.SettingsBg), s.Padding(20)).Children(func() {
+			BuildPage(m, st, host)
+		})
+	}, 920, 780)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	assertHeight := func(tag string) {
+		t.Helper()
+		if !st.previewCardEl.Valid() {
+			t.Fatalf("[%s] previewCardEl 无效", tag)
+		}
+		got := st.previewCardEl.Bounds().H
+		if got != readingPreviewCardHeight {
+			t.Fatalf("[%s] reading-preview-card 高度漂移：got=%.1f want=%.1f", tag, got, readingPreviewCardHeight)
+		}
+	}
+	assertHeight("init-dense")
+
+	for _, sc := range []previewScene{sceneDense, sceneDoc, sceneCode} {
+		st.previewSceneSig.Set(sc)
+		tt.Frame()
+		assertHeight("scene-" + string(sc))
+	}
+	for _, lh := range []int{145, 195} {
+		st.CommitParam(func(p *markdownstyle.Parameters) { p.LineHeightPct = lh })
+		tt.Frame()
+		assertHeight("lh")
+	}
+	for _, tier := range []int{0, 2} {
+		st.CommitParam(func(p *markdownstyle.Parameters) { markdownstyle.ApplySpacingTier(p, tier) })
+		tt.Frame()
+		assertHeight("spacing")
+	}
+	for _, pid := range markdownstyle.AllPresets {
+		st.SelectPreset(pid)
+		tt.Frame()
+		assertHeight("preset-" + string(pid))
+	}
+	for _, dark := range []bool{true, false} {
+		st.previewDarkSig.Set(dark)
+		tt.Frame()
+		assertHeight("dark-toggle")
+	}
+
+	// 切回默认通透预设后，长文文档溢出时可通过 NativeScroll 正常滚动，切换场景后自动归零。
+	st.SelectPreset(markdownstyle.PresetAiry)
+	st.previewSceneSig.Set(sceneDoc)
+	tt.Frame()
+	tt.Frame()
+	if st.previewScroll == nil || st.previewScroll.MaxY() <= 10 {
+		t.Fatalf("长文文档应超出定高预览卡并支持滚动，maxY=%.1f", st.previewScroll.MaxY())
+	}
+	wantY := min(float32(60), st.previewScroll.MaxY())
+	st.previewScroll.ScrollTo(0, wantY)
+	tt.Frame()
+	if st.previewScroll.Y() < wantY-1 {
+		t.Fatalf("NativeScroll 应响应滚动位移，got y=%.1f want>=%.1f", st.previewScroll.Y(), wantY-1)
+	}
+	if dir := os.Getenv("PLUME_DUMP_QA_DIR"); dir != "" {
+		b := st.previewCardEl.Bounds()
+		tt.MoveTo(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
+		for range 8 {
+			tt.Advance(25 * time.Millisecond)
+			tt.Frame()
+		}
+		dumpTesterPNG(t, dir, "13_reading_doc_scrolled_hover_light.png", tt)
+		st.previewDarkSig.Set(true)
+		tt.Frame()
+		tt.MoveTo(ui.Point{X: b.X + b.W/2, Y: b.Y + b.H/2})
+		for range 8 {
+			tt.Advance(25 * time.Millisecond)
+			tt.Frame()
+		}
+		dumpTesterPNG(t, dir, "14_reading_doc_scrolled_hover_dark.png", tt)
+		st.previewDarkSig.Set(false)
+		tt.Frame()
+	}
+	st.previewSceneSig.Set(sceneDense)
+	tt.Frame()
+	if st.previewScroll.Y() != 0 {
+		t.Fatalf("切换场景后预览滚动条应归零，got y=%.1f", st.previewScroll.Y())
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("Untracked: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("StaticEffects: %v", se)
 	}
 }

@@ -495,3 +495,37 @@ func TestStreamingSettingsPageVisualAndInteractionSnapshots(t *testing.T) {
 
 	assertCleanReactive(t, tt)
 }
+
+func TestStreamingPreviewCardFixedHeight(t *testing.T) {
+	st := NewState()
+	stored := markdown.DefaultStreamTextConfig()
+	host := Host{
+		ReadConfig: func() markdown.StreamTextConfig { return stored },
+		SaveConfig: func(cfg markdown.StreamTextConfig) { stored = cfg },
+		ResetAll:   func() { stored = markdown.DefaultStreamTextConfig() },
+	}
+	m := locales.In("zh-Hans")
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	tt := ui.NewTester(func() {
+		palMemo := ui.NewMemo(func() theme.Palette { return pal })
+		theme.Bind(palMemo)
+		BuildPage(m, st, host)
+	}, 780, 900)
+	tt.Frame()
+
+	checkH := func(tag string) {
+		t.Helper()
+		if got := st.previewCardEl.Bounds().H; got != streamPreviewCardHeight {
+			t.Fatalf("[%s] stream-preview-card 高度漂移：got=%.1f want=%.1f", tag, got, streamPreviewCardHeight)
+		}
+	}
+	checkH("init")
+	advancePreviewFrames(tt, 25, 25*time.Millisecond)
+	checkH("streaming-zh")
+	if err := tt.Click("EN"); err != nil {
+		t.Fatalf("切 EN 失败: %v", err)
+	}
+	advancePreviewFrames(tt, 35, 25*time.Millisecond)
+	checkH("streaming-en")
+	assertCleanReactive(t, tt)
+}

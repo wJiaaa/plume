@@ -414,7 +414,7 @@ func (b *CodeBlockView) buildBodyInner(makeBase func() style.Attr, padTop, padRi
 	})
 	boxWrap := ui.Box().Direction(ui.LeftToRight).Style(style.AlignSelf(style.Stretch), style.Width(style.Fill), style.MinWidth(0))
 	return boxWrap.Children(func() {
-		sc := ui.ScrollView().TrackScroll(scrollSt).Direction(ui.LeftToRight).Style(
+		sc := ui.ScrollView().TrackScroll(scrollSt).Scrollbars(false).Direction(ui.LeftToRight).Style(
 			style.Width(style.Fill), style.Direction(style.Horizontal), style.Overflow(style.ScrollX),
 			style.Dynamic(func() style.Attr {
 				st.watchTheme()

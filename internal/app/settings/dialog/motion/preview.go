@@ -138,7 +138,7 @@ func buildPreviewWorkspaceCard(
 		s.Dynamic(func() s.Attr {
 			switch modeMemo.Get() {
 			case previewModeNarrow:
-				return s.Of(s.MinHeight(248), s.Radius(11))
+				return s.Of(s.Height(248), s.Radius(11))
 			case previewModeCompact:
 				return s.Of(s.Height(228), s.Radius(12))
 			default:
@@ -154,7 +154,7 @@ func buildPreviewWorkspaceCard(
 	workspace.Children(func() {
 		ui.DynamicOn(modeMemo.Get, func(mode previewLayoutMode) {
 			if mode == previewModeNarrow {
-				ui.Column().Key("motion-preview-narrow-layout").Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+				ui.Column().Key("motion-preview-narrow-layout").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 					buildPreviewTopNavCompact(m, st, r)
 					buildPreviewMainPane(m, st, r, mode)
 				})
@@ -340,7 +340,7 @@ func buildPreviewMainPane(m locales.Messages, st *State, r ui.Reader[theme.Palet
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	ui.Column().Key("motion-preview-main").Style(
-		s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(12, padX), s.Gap(8),
+		s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Height(s.Fill), s.Padding(12, padX), s.Gap(8),
 	).Children(func() {
 		// 1. 顶栏：面包屑标题（RevealLabel 零位移） + 右侧更多选项按钮。
 		ui.Row().Key("motion-preview-header").Style(
