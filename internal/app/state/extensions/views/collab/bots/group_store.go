@@ -298,8 +298,8 @@ func (ws *botsWorkspace) patchGroup(patch groupPatch, done func(error)) {
 }
 
 // createGroup 新建群组并选中它。
-func (ws *botsWorkspace) createGroup(name string, members []string, done func(error)) {
-	args := map[string]any{"name": name, "members": members}
+func (ws *botsWorkspace) createGroup(name string, members []string, reply string, done func(error)) {
+	args := map[string]any{"name": name, "members": members, "defaultReply": reply}
 	callRPC(ws.rpcView(), rpcGroupCreate, args, func(raw json.RawMessage, err error) {
 		var res groupResult
 		if err == nil {
@@ -314,6 +314,33 @@ func (ws *botsWorkspace) createGroup(name string, members []string, done func(er
 			done(err)
 		}
 	})
+}
+
+// groupDraft 是新建群时临时去新建智能体而收起的群表单。
+type groupDraft struct {
+	name, reply string
+	picked      []string
+}
+
+// takeGroupDraft 取出并清掉收起的群表单；没有时返回空表单。
+func (ws *botsWorkspace) takeGroupDraft() groupDraft {
+	if ws.groupDraft == nil {
+		return groupDraft{}
+	}
+	d := *ws.groupDraft
+	ws.groupDraft = nil
+	return d
+}
+
+// resumeGroupDraft 在新建智能体弹窗关掉后回到收起的建群表单；id 非空时把这个新智能体勾上。
+func (ws *botsWorkspace) resumeGroupDraft(id string) {
+	if ws.groupDraft == nil {
+		return
+	}
+	if id != "" {
+		ws.groupDraft.picked = append(ws.groupDraft.picked, id)
+	}
+	ws.newGroup.Set(true)
 }
 
 // groupUnread 报告群在用户上次查看之后是否有了新消息；静音的群不加粗。

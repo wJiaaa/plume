@@ -50,8 +50,12 @@ func TestFindMentionsRules(t *testing.T) {
 func TestRecipientsFollowMentionsThenDefault(t *testing.T) {
 	bots := []Bot{{ID: "ba", Name: "A"}, {ID: "bb", Name: "B"}}
 	g := Group{Members: []GroupMember{{BotID: "ba"}, {BotID: "bb"}}}
+	if got := userRecipients(g, bots, "随便说说"); !slices.Equal(got, []string{"ba", "bb"}) {
+		t.Fatalf("没设过默认回复的群按所有人回复，got=%v", got)
+	}
+	g.DefaultReply = ReplyNobody
 	if got := userRecipients(g, bots, "随便说说"); got != nil {
-		t.Fatalf("默认没人回复，got=%v", got)
+		t.Fatalf("选了「没人回复」时不回复，got=%v", got)
 	}
 	g.DefaultReply = "bb"
 	if got := userRecipients(g, bots, "随便说说"); !slices.Equal(got, []string{"bb"}) {
@@ -345,8 +349,12 @@ func TestGroupCreateNeedsTwoMembersAndLaunchesMemberSessions(t *testing.T) {
 	if errCode(err) != pluginapi.CodeInvalidArgument {
 		t.Fatalf("一个成员不能建群，err=%v", err)
 	}
+	bad := map[string]any{"name": "x", "members": []string{env.bots["A"].ID, env.bots["B"].ID}, "defaultReply": "b000000000000"}
+	if err := callRPC(t, env.h, "s1", RPCGroupCreate, bad, nil); errCode(err) != pluginapi.CodeInvalidArgument || len(env.fake.launches) != 2 {
+		t.Fatalf("默认回复人不在群里应拒绝且不建会话，err=%v launches=%d", err, len(env.fake.launches))
+	}
 	g := env.createGroup(" 周会\n ", "A", "B")
-	if g.Name != "周会" || len(g.Members) != 2 || g.concurrency() != defaultConcurrency {
+	if g.Name != "周会" || len(g.Members) != 2 || g.concurrency() != defaultConcurrency || g.DefaultReply != ReplyEveryone {
 		t.Fatalf("群记录异常: %+v", g)
 	}
 	launches := env.fake.launches[2:] // 前两次是私聊会话
@@ -520,8 +528,8 @@ func TestDeletingBotLeavesGroupsAndGroupDeleteArchives(t *testing.T) {
 	var list struct{ Groups []Group }
 	_ = callRPC(t, env.h, "s1", RPCGroupList, struct{}{}, &list)
 	got := list.Groups[0]
-	if len(got.Members) != 2 || got.DefaultReply != ReplyNobody {
-		t.Fatalf("删掉的智能体应移出群并清掉默认回复人: %+v", got)
+	if len(got.Members) != 2 || got.DefaultReply != ReplyEveryone {
+		t.Fatalf("删掉的智能体应移出群，默认回复改回所有人: %+v", got)
 	}
 	env.fake.mu.Lock()
 	archived := slices.Clone(env.fake.archived)

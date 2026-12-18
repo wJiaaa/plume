@@ -22,8 +22,8 @@ const (
 	GroupsKVKey = "bots.groups.v1"
 
 	// ReplyNobody 表示消息里没有 @ 任何人时没人回复。
-	ReplyNobody = ""
-	// ReplyEveryone 表示消息里没有 @ 任何人时所有成员都回复。
+	ReplyNobody = "none"
+	// ReplyEveryone 表示消息里没有 @ 任何人时所有成员都回复；新建的群默认这样。
 	ReplyEveryone = "all"
 
 	minGroupMembers    = 2
@@ -38,7 +38,8 @@ type Group struct {
 	ID      string        `json:"id"`
 	Name    string        `json:"name"`
 	Members []GroupMember `json:"members"`
-	// DefaultReply 决定消息里没有 @ 时谁回复：空串没人，"all" 所有人，否则是某个成员的 botId。
+	// DefaultReply 决定消息里没有 @ 时谁回复："all" 所有人，"none" 没人，否则是某个成员的 botId；
+	// 空串是更早建的群没设过，按所有人处理。
 	DefaultReply string `json:"defaultReply,omitempty"`
 	// Concurrency 是同时回复的成员上限（1–4），0 表示默认 3。
 	Concurrency int    `json:"concurrency,omitempty"`
@@ -76,8 +77,9 @@ type groupPatch struct {
 }
 
 type groupCreateArgs struct {
-	Name    string   `json:"name"`
-	Members []string `json:"members"`
+	Name         string   `json:"name"`
+	Members      []string `json:"members"`
+	DefaultReply string   `json:"defaultReply,omitempty"`
 }
 
 func (g Group) concurrency() int {
@@ -239,7 +241,7 @@ func (p *botsPlugin) rpcGroupList(ctx context.Context, host *pluginsdk.Host) (ma
 	return map[string][]Group{"groups": groups}, nil
 }
 
-// rpcGroupCreate 先为每个成员建好群内会话，再保存记录；任一步失败都归档已建的会话。
+// rpcGroupCreate 先为每个成员建好群内会话，再保存记录；没人被 @ 时默认所有人回复。任一步失败都归档已建的会话。
 func (p *botsPlugin) rpcGroupCreate(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (map[string]Group, error) {
 	var in groupCreateArgs
 	if err := decodeArgs(raw, &in); err != nil {
@@ -257,6 +259,14 @@ func (p *botsPlugin) rpcGroupCreate(ctx context.Context, host *pluginsdk.Host, r
 	if err != nil {
 		return nil, err
 	}
+	draft := Group{Members: make([]GroupMember, 0, len(ids))}
+	for _, id := range ids {
+		draft.Members = append(draft.Members, GroupMember{BotID: id})
+	}
+	reply, err := defaultReply(draft, in.DefaultReply)
+	if err != nil {
+		return nil, err
+	}
 	id, err := newGroupID()
 	if err != nil {
 		return nil, err
@@ -266,7 +276,7 @@ func (p *botsPlugin) rpcGroupCreate(ctx context.Context, host *pluginsdk.Host, r
 		return nil, err
 	}
 	now := time.Now().UnixMilli()
-	g := Group{ID: id, Name: name, Members: members, CreatedAt: now, UpdatedAt: now}
+	g := Group{ID: id, Name: name, Members: members, DefaultReply: reply, CreatedAt: now, UpdatedAt: now}
 	p.opMu.Lock()
 	groups, err := loadGroups(ctx, host)
 	if err == nil {
@@ -370,6 +380,18 @@ func (p *botsPlugin) rpcGroupUpdate(ctx context.Context, host *pluginsdk.Host, r
 	return map[string]Group{"group": g}, nil
 }
 
+// defaultReply 校验「没人被 @ 时谁回复」：所有人、没人或群里的某个成员；空串按所有人。
+func defaultReply(g Group, raw string) (string, error) {
+	v := strings.TrimSpace(raw)
+	if v == "" {
+		return ReplyEveryone, nil
+	}
+	if _, ok := g.member(v); !ok && v != ReplyNobody && v != ReplyEveryone {
+		return "", invalid("invalid default responder")
+	}
+	return v, nil
+}
+
 // apply 校验并写入补丁；成员列表按补丁顺序重排，沿用已有成员的会话与进度。
 func (in groupPatch) apply(g *Group, added []GroupMember, removed *[]GroupMember) error {
 	next := *g
@@ -396,14 +418,16 @@ func (in groupPatch) apply(g *Group, added []GroupMember, removed *[]GroupMember
 			}
 		}
 		next.Members = keep
-		if _, ok := next.member(next.DefaultReply); !ok && next.DefaultReply != ReplyEveryone {
-			next.DefaultReply = ReplyNobody
+		if _, ok := g.member(next.DefaultReply); ok {
+			if _, still := next.member(next.DefaultReply); !still {
+				next.DefaultReply = ReplyEveryone
+			}
 		}
 	}
 	if in.DefaultReply != nil {
-		v := strings.TrimSpace(*in.DefaultReply)
-		if _, ok := next.member(v); !ok && v != ReplyNobody && v != ReplyEveryone {
-			return invalid("invalid default responder")
+		v, err := defaultReply(next, *in.DefaultReply)
+		if err != nil {
+			return err
 		}
 		next.DefaultReply = v
 	}
@@ -470,7 +494,7 @@ func (p *botsPlugin) dropBotFromGroups(ctx context.Context, host *pluginsdk.Host
 				touched = append(touched, g.ID)
 				g.Members = slices.DeleteFunc(g.Members, func(x GroupMember) bool { return x.BotID == botID })
 				if g.DefaultReply == botID {
-					g.DefaultReply = ReplyNobody
+					g.DefaultReply = ReplyEveryone
 				}
 			}
 		}

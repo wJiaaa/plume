@@ -43,14 +43,15 @@ const (
 	rpcMemory    = "bots.memory.get"
 	rpcMemorySet = "bots.memory.set"
 
-	authorUser = "user"
-	replyEvery = "all"
-	jobQueued  = "queued"
-	jobRunning = "running"
-	jobDone    = "done"
-	jobStopped = "stopped"
-	jobFailed  = "failed"
-	minMembers = 2
+	authorUser  = "user"
+	replyEvery  = "all"
+	replyNobody = "none"
+	jobQueued   = "queued"
+	jobRunning  = "running"
+	jobDone     = "done"
+	jobStopped  = "stopped"
+	jobFailed   = "failed"
+	minMembers  = 2
 )
 
 // hostKit 包一层宿主给原生视图的通用能力（会话状态、对话窗格、模型、权限与头像），补上判空与默认值。

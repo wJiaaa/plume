@@ -15,7 +15,7 @@ import (
 	"plume/internal/infra/locales"
 )
 
-// groupFake 是内存版的群组 RPC：@ 名字或「所有人」决定谁回复，否则看默认回复人。
+// groupFake 是内存版的群组 RPC：@ 名字或「所有人」决定谁回复，否则看默认回复（没设过算所有人）。
 type groupFake struct {
 	groups  []groupRecord
 	msgs    map[string][]groupMessage
@@ -49,12 +49,12 @@ func (g *groupFake) route(b *fakeBridge, rec groupRecord, text string) []string 
 		return all
 	case len(hit) > 0:
 		return hit
-	case rec.DefaultReply == replyEvery:
-		return all
-	case rec.DefaultReply != "":
+	case rec.DefaultReply == replyNobody:
+		return []string{}
+	case rec.DefaultReply != "" && rec.DefaultReply != replyEvery:
 		return []string{rec.DefaultReply}
 	}
-	return []string{}
+	return all
 }
 
 type groupReq struct {
@@ -64,6 +64,7 @@ type groupReq struct {
 	After   int64    `json:"after"`
 	Name    string   `json:"name"`
 	Members []string `json:"members"`
+	Reply   string   `json:"defaultReply"`
 }
 
 func (g *groupFake) dispatch(b *fakeBridge, method string, raw json.RawMessage) (json.RawMessage, error, bool) {
@@ -76,7 +77,8 @@ func (g *groupFake) dispatch(b *fakeBridge, method string, raw json.RawMessage) 
 		return res, err, true
 	case rpcGroupCreate:
 		g.nextG++
-		rec := groupRecord{ID: fmt.Sprintf("g%012x", g.nextG), Name: req.Name, CreatedAt: b.clockMs, UpdatedAt: b.clockMs}
+		rec := groupRecord{ID: fmt.Sprintf("g%012x", g.nextG), Name: req.Name, DefaultReply: req.Reply, CreatedAt: b.clockMs}
+		rec.UpdatedAt = rec.CreatedAt
 		for _, id := range req.Members {
 			rec.Members = append(rec.Members, groupMember{BotID: id, SessionID: "gs-" + id})
 		}
@@ -233,9 +235,21 @@ func TestNewGroupDialogCreatesAndSelectsGroup(t *testing.T) {
 	}
 	e.clickAccess(ui.RoleCheckBox, "小狐")
 	e.clickAccess(ui.RoleCheckBox, "小猫")
+	if !e.tt.HasText(m.BotsGroupDefaultEveryone()) {
+		t.Fatalf("新群默认所有人回复，texts=%q", e.tt.Texts())
+	}
+	e.click(m.BotsGroupFieldDefault())
+	e.click(m.BotsGroupDefaultMember("小猫"))
+	e.clickAccess(ui.RoleCheckBox, "小猫")
+	if e.tt.HasText(m.BotsGroupDefaultMember("小猫")) || !e.tt.HasText(m.BotsGroupDefaultEveryone()) {
+		t.Fatalf("取消勾选默认回复的人后应退回所有人回复，texts=%q", e.tt.Texts())
+	}
+	e.clickAccess(ui.RoleCheckBox, "小猫")
+	e.click(m.BotsGroupFieldDefault())
+	e.click(m.BotsGroupDefaultNobody())
 	e.click(m.CommonCreate())
 	args := bridge.lastArgs(rpcGroupCreate)
-	if args["name"] != "攻关小组" || fmt.Sprint(args["members"]) != "[b000000000001 b000000000002]" {
+	if args["name"] != "攻关小组" || fmt.Sprint(args["members"]) != "[b000000000001 b000000000002]" || args["defaultReply"] != replyNobody {
 		t.Fatalf("建群参数不对：%v", args)
 	}
 	ws := e.workspace()
@@ -244,6 +258,47 @@ func TestNewGroupDialogCreatesAndSelectsGroup(t *testing.T) {
 	}
 	if !e.tt.HasText(m.BotsGroupMembers(2)) || !e.tt.HasText(m.BotsGroupEmpty()) {
 		t.Fatalf("主区应显示群头与空消息提示，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}
+
+func TestNewGroupDialogNewAgentInPlace(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(twoBots()[0]), newFakeHost()
+	bridge.groups = newGroupFake()
+	e := newBotsEnv(t, bridge, host)
+	if !e.tt.HasText(m.BotsSectionGroups()) {
+		t.Fatalf("只有 1 个智能体时也应显示「群组」分区，texts=%q", e.tt.Texts())
+	}
+	e.click(m.BotsNewGroup())
+	if !e.tt.HasText(m.BotsGroupNeedTwoBots()) {
+		t.Fatalf("智能体不够 2 个时应说明，texts=%q", e.tt.Texts())
+	}
+	e.tt.Type("攻关小组")
+	e.clickAccess(ui.RoleCheckBox, "小狐")
+	e.click(m.BotsNewAgent())
+	ws := e.workspace()
+	if ws.newGroup.Peek() || !ws.newBot.Peek() {
+		t.Fatalf("应收起建群、打开新建智能体，newGroup=%v newBot=%v", ws.newGroup.Peek(), ws.newBot.Peek())
+	}
+	e.click(m.CommonCancel())
+	if !ws.newGroup.Peek() || ws.newBot.Peek() {
+		t.Fatalf("放弃新建智能体后应回到建群，newGroup=%v newBot=%v", ws.newGroup.Peek(), ws.newBot.Peek())
+	}
+	e.click(m.BotsNewAgent())
+	e.tt.Type("小猫")
+	e.click(m.CommonCreate())
+	newID := bridge.bots[len(bridge.bots)-1].ID
+	if bridge.count(rpcCreate) != 1 || ws.newBot.Peek() || !ws.newGroup.Peek() || ws.selected.Peek() == newID {
+		t.Fatalf("建好智能体后应回到建群、不跳去私聊，newGroup=%v selected=%q", ws.newGroup.Peek(), ws.selected.Peek())
+	}
+	if e.tt.HasText(m.BotsGroupNeedTwoBots()) {
+		t.Fatalf("够 2 个智能体后不再提示，texts=%q", e.tt.Texts())
+	}
+	e.click(m.CommonCreate())
+	args := bridge.lastArgs(rpcGroupCreate)
+	if args["name"] != "攻关小组" || fmt.Sprint(args["members"]) != "[b000000000001 "+newID+"]" || args["defaultReply"] != replyEvery {
+		t.Fatalf("回来后表单应保留、新智能体已勾上：%v", args)
 	}
 	e.assertClean()
 }
@@ -362,10 +417,13 @@ func TestGroupConfigEditsMembersDefaultAndName(t *testing.T) {
 	if got := bridge.lastArgs(rpcGroupUpdate); fmt.Sprint(got["members"]) != "[b000000000001 b000000000002]" {
 		t.Fatalf("移出成员参数不对：%v", got)
 	}
+	if !e.tt.HasText(m.BotsGroupDefaultEveryone()) {
+		t.Fatalf("没设过默认回复的群按所有人回复显示，texts=%q", e.tt.Texts())
+	}
 	e.click(m.BotsGroupFieldDefault())
-	e.click(m.BotsGroupDefaultEveryone())
-	if got := bridge.lastArgs(rpcGroupUpdate); got["defaultReply"] != replyEvery {
-		t.Fatalf("默认回复人参数不对：%v", got)
+	e.click(m.BotsGroupDefaultNobody())
+	if got := bridge.lastArgs(rpcGroupUpdate); got["defaultReply"] != replyNobody {
+		t.Fatalf("默认回复参数不对：%v", got)
 	}
 	e.focusField(m.BotsGroupNameLabel())
 	for range len([]rune("攻关小组")) {

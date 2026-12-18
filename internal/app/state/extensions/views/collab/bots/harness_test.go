@@ -134,6 +134,9 @@ func (b *fakeBridge) dispatch(method string, raw json.RawMessage) (json.RawMessa
 			return nil, err
 		}
 		b.nextID++
+		for b.find(fmt.Sprintf("b%012x", b.nextID)) >= 0 {
+			b.nextID++
+		}
 		rec := botRecord{
 			ID:        fmt.Sprintf("b%012x", b.nextID),
 			SessionID: fmt.Sprintf("s-%d", b.nextID),

@@ -22,13 +22,13 @@ func (ctrl *sidebarCtrl) buildGroupSection() {
 		_ = ws.groupsRev.Get()
 		return sortedGroupIDs(ws.groups, ws.query.Get())
 	}, slices.Equal)
-	// 有群，或者还没搜索且已有 2 个智能体可以建群时，才显示分区标题。
+	// 有群，或者还没搜索且已有智能体时显示分区标题；智能体不够 2 个时可在建群弹窗里直接新建。
 	shown := func() bool {
 		_ = ws.groupsRev.Get()
 		if len(ids.Get()) > 0 {
 			return true
 		}
-		return ws.groupsLoaded && ws.query.Get() == "" && len(ws.readBots()) >= minMembers
+		return ws.groupsLoaded && ws.query.Get() == "" && len(ws.readBots()) > 0
 	}
 	ui.Show(shown, func() {
 		ui.Row().Key("bots-groups-hdr").Style(
@@ -44,7 +44,6 @@ func (ctrl *sidebarCtrl) buildGroupSection() {
 				Label:    locales.BotsNewGroup,
 				Size:     22,
 				IconSize: 13,
-				Disabled: func() bool { return len(ws.readBots()) < minMembers },
 				OnClick:  func() { ws.newGroup.Set(true) },
 			})
 		})

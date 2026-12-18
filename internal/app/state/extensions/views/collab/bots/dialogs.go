@@ -172,9 +172,11 @@ func uniqueBotName(base string, bots []botRecord) string {
 	}
 }
 
+// close 关掉弹窗；是从建群弹窗过来的就回到建群。
 func (d *newBotDialog) close() {
 	if !d.creating.Peek() {
 		d.p.ws.newBot.Set(false)
+		d.p.ws.resumeGroupDraft("")
 	}
 }
 
@@ -211,6 +213,12 @@ func (d *newBotDialog) create() {
 			return
 		}
 		ws.newBot.Set(false)
+		if ws.groupDraft != nil {
+			// 从建群弹窗过来的：留在建群流程里，把新智能体勾上。
+			ws.completeCreate(res.Bot, false)
+			ws.resumeGroupDraft(res.Bot.ID)
+			return
+		}
 		ws.completeCreate(res.Bot, true)
 	})
 }
@@ -325,24 +333,30 @@ func (d *newBotDialog) buildModel(r ui.Reader[theme.Palette]) {
 	})
 }
 
-// buildNewGroupDialog 在 ws.newGroup 为真时弹出新建群组：可选的群名与至少 2 个成员。
+// buildNewGroupDialog 在 ws.newGroup 为真时弹出新建群组：可选的群名、至少 2 个成员和没人被 @ 时谁回复。
+// 中途去新建智能体时表单先收进 ws.groupDraft，回来时原样恢复。
 func (p *pageCtrl) buildNewGroupDialog() {
 	ws := p.ws
 	ui.Show(ws.newGroup.Get, func() {
+		draft := ws.takeGroupDraft()
 		d := &newGroupDialog{
-			p: p, name: ui.NewSignal(""), picked: ui.NewSignalFunc[[]string](nil, slices.Equal),
-			creating: ui.NewSignal(false), errText: ui.NewSignal(""),
+			p:        p,
+			name:     ui.NewSignal(draft.name),
+			picked:   ui.NewSignalFunc(draft.picked, slices.Equal),
+			reply:    ui.NewSignal(normalizeReply(draft.reply)),
+			creating: ui.NewSignal(false),
+			errText:  ui.NewSignal(""),
 		}
 		d.build()
 	})
 }
 
 type newGroupDialog struct {
-	p        *pageCtrl
-	name     *ui.Signal[string]
-	picked   *ui.Signal[[]string]
-	creating *ui.Signal[bool]
-	errText  *ui.Signal[string]
+	p           *pageCtrl
+	name, reply *ui.Signal[string]
+	picked      *ui.Signal[[]string]
+	creating    *ui.Signal[bool]
+	errText     *ui.Signal[string]
 }
 
 func (d *newGroupDialog) close() {
@@ -355,10 +369,25 @@ func (d *newGroupDialog) toggle(id string) {
 	cur := slices.Clone(d.picked.Peek())
 	if i := slices.Index(cur, id); i >= 0 {
 		cur = slices.Delete(cur, i, i+1)
+		// 取消勾选的正是默认回复的人时，退回所有人回复。
+		if d.reply.Peek() == id {
+			d.reply.Set(replyEvery)
+		}
 	} else {
 		cur = append(cur, id)
 	}
 	d.picked.Set(cur)
+}
+
+// newAgent 先收起群表单去新建智能体；建好回来时新智能体已勾上，放弃则原样回来。
+func (d *newGroupDialog) newAgent() {
+	if d.creating.Peek() {
+		return
+	}
+	ws := d.p.ws
+	ws.groupDraft = &groupDraft{name: d.name.Peek(), picked: slices.Clone(d.picked.Peek()), reply: d.reply.Peek()}
+	ws.newGroup.Set(false)
+	ws.openNewBot()
 }
 
 func (d *newGroupDialog) create() {
@@ -367,7 +396,7 @@ func (d *newGroupDialog) create() {
 	}
 	d.creating.Set(true)
 	d.errText.Set("")
-	d.p.ws.createGroup(strings.TrimSpace(d.name.Peek()), d.picked.Peek(), func(err error) {
+	d.p.ws.createGroup(strings.TrimSpace(d.name.Peek()), d.picked.Peek(), d.reply.Peek(), func(err error) {
 		if d.p.disposed {
 			return
 		}
@@ -421,6 +450,17 @@ func (d *newGroupDialog) build() {
 						ui.For(ids, func(id string) string { return id }, func(id string) { d.buildPick(r, id) })
 					})
 				})
+				d.buildNewAgentRow(r)
+				ui.Text(locales.BotsGroupFieldDefault).Style(
+					s.FontSize(theme.FontSmall), s.Padding(theme.Space4, 0, 0, 0),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				)
+				buildReplySelect(ws, replySelectSpec{
+					key:     "bots-newgroup-default",
+					value:   d.reply.Get,
+					members: d.picked.Get,
+					onPick:  d.reply.Set,
+				})
 				ui.Show(func() bool { return d.errText.Get() != "" }, func() {
 					ui.Text(d.errText).Style(
 						s.FontSize(theme.FontCaption),
@@ -439,6 +479,38 @@ func (d *newGroupDialog) build() {
 					OnClick:  d.create,
 				})
 			})
+		},
+	})
+}
+
+// buildNewAgentRow 是成员列表下的「新建智能体」行：智能体不够或想拉新成员时不用离开建群流程。
+func (d *newGroupDialog) buildNewAgentRow(r ui.Reader[theme.Palette]) {
+	action.RowSurface(primitive.ClickableBoxSpec{
+		Key:        "bots-newgroup-newagent",
+		Label:      locales.BotsNewAgent,
+		Tone:       primitive.ToneGhost,
+		Radius:     primitive.RadiusBtn,
+		Padding:    s.Padding(6, 8),
+		Gap:        theme.Space10,
+		Align:      s.Center,
+		ExtraStyle: []s.Attr{theme.HoverOf(r)},
+		Disabled:   d.creating.Get,
+		OnClick:    d.newAgent,
+		Children: func(primitive.InteractiveState) {
+			ui.Box().Style(
+				s.Width(memberAvatarSize), s.Height(memberAvatarSize), s.Radius(memberAvatarSize/2),
+				s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.BorderWidth(1),
+				s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Line })),
+			).Children(func() {
+				ui.Icon(icons.Plus).Style(
+					s.Width(13), s.Height(13),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				)
+			})
+			ui.Text(locales.BotsNewAgent).Style(
+				s.FontSize(theme.FontControl), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			)
 		},
 	})
 }

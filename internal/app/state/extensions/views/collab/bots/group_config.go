@@ -36,8 +36,6 @@ type groupConfig struct {
 	errText  *ui.Signal[string]
 	addOpen  *ui.Signal[bool]
 	addEl    ui.Element
-	defOpen  *ui.Signal[bool]
-	defEl    ui.Element
 	disposed bool
 }
 
@@ -45,7 +43,7 @@ func newGroupConfig(p *pageCtrl, id string) *groupConfig {
 	return &groupConfig{
 		p: p, id: id,
 		name: ui.NewSignal(""), errText: ui.NewSignal(""),
-		addOpen: ui.NewSignal(false), defOpen: ui.NewSignal(false),
+		addOpen: ui.NewSignal(false),
 	}
 }
 
@@ -306,31 +304,44 @@ func (gc *groupConfig) addMember(botID string) {
 	gc.patch(groupPatch{ID: gc.id, Members: &next})
 }
 
-// defaultLabel 是「没人被 @ 时」的当前选项文案。
-func (gc *groupConfig) defaultLabel(v string) string {
-	switch v {
-	case "":
-		return locales.BotsGroupDefaultNobody()
-	case replyEvery:
-		return locales.BotsGroupDefaultEveryone()
-	}
-	return locales.BotsGroupDefaultMember(gc.p.ws.botName(v))
+// buildDefault 渲染「没人被 @ 时」下拉，选了立即保存。
+func (gc *groupConfig) buildDefault() {
+	buildReplySelect(gc.p.ws, replySelectSpec{
+		key:     "bots-gcfg-default-" + gc.id,
+		value:   func() string { return gc.group().DefaultReply },
+		members: gc.memberIDs,
+		onPick: func(v string) {
+			gc.patch(groupPatch{ID: gc.id, DefaultReply: &v})
+		},
+	})
 }
 
-func (gc *groupConfig) buildDefault() {
+// replySelectSpec 描述「没人被 @ 时」下拉，群设置和新建群共用。
+type replySelectSpec struct {
+	key     string
+	value   func() string
+	members func() []string
+	onPick  func(string)
+}
+
+// buildReplySelect 渲染「没人被 @ 时」下拉：所有人回复、某个成员回复或没人回复。
+func buildReplySelect(ws *botsWorkspace, sp replySelectSpec) {
+	open := ui.NewSignal(false)
+	var anchor ui.Element
+	current := func() string { return normalizeReply(sp.value()) }
 	form.Select(form.SelectSpec{
-		Key:     "bots-gcfg-default-" + gc.id,
+		Key:     sp.key,
 		Label:   locales.BotsGroupFieldDefault(),
-		Value:   func() string { return gc.defaultLabel(gc.group().DefaultReply) },
+		Value:   func() string { return replyLabel(ws, current()) },
 		Width:   defaultSelectSize,
-		Open:    gc.defOpen.Get,
-		Ref:     &gc.defEl,
-		OnClick: func() { gc.defOpen.Set(!gc.defOpen.Peek()) },
+		Open:    open.Get,
+		Ref:     &anchor,
+		OnClick: func() { open.Set(!open.Peek()) },
 	})
-	overlay.PopoverHost(gc.defOpen.Get, overlay.PopoverHostOptions{}, func() {
+	overlay.PopoverHost(open.Get, overlay.PopoverHostOptions{}, func() {
 		overlay.Popover(overlay.PopoverSpec{
-			Key:       "bots-gcfg-default-pop-" + gc.id,
-			Anchor:    gc.defEl,
+			Key:       sp.key + "-pop",
+			Anchor:    anchor,
 			Placement: overlay.PlacementBottom,
 			Align:     overlay.AlignStart,
 			WidthMode: overlay.WidthMatchAnchor,
@@ -338,21 +349,21 @@ func (gc *groupConfig) buildDefault() {
 			Surface:   overlay.SurfaceMenu,
 			Role:      ui.RoleMenu,
 			Label:     locales.BotsGroupFieldDefault,
-			OnClose:   func() { gc.defOpen.Set(false) },
+			OnClose:   func() { open.Set(false) },
 			Body: func(_ ui.Element) {
-				// 菜单只在打开期间存在，选项与文案按打开时的群设置生成即可。
-				options := append([]string{"", replyEvery}, ui.Untrack(gc.memberIDs)...)
-				for _, v := range options {
+				// 菜单只在打开期间存在，选项按打开时的成员生成即可。
+				options := append([]string{replyEvery}, ui.Untrack(sp.members)...)
+				for _, v := range append(options, replyNobody) {
 					value := v
 					overlay.MenuItem(overlay.MenuItemSpec{
-						Key:              "bots-gcfg-default-opt-" + gc.id + "-" + value,
-						Title:            ui.Untrack(func() string { return gc.defaultLabel(value) }),
-						Selected:         func() bool { return gc.group().DefaultReply == value },
+						Key:              sp.key + "-opt-" + value,
+						Title:            ui.Untrack(func() string { return replyLabel(ws, value) }),
+						Selected:         func() bool { return current() == value },
 						ReserveCheckSlot: true,
 						OnClick: func() {
-							gc.defOpen.Set(false)
-							if g, ok := gc.p.ws.groupByID(gc.id); ok && value != g.DefaultReply {
-								gc.patch(groupPatch{ID: gc.id, DefaultReply: &value})
+							open.Set(false)
+							if value != ui.Untrack(current) {
+								sp.onPick(value)
 							}
 						},
 					})
@@ -360,4 +371,23 @@ func (gc *groupConfig) buildDefault() {
 			},
 		})
 	})
+}
+
+// normalizeReply 把没设过的默认回复（空串）当作所有人。
+func normalizeReply(v string) string {
+	if v == "" {
+		return replyEvery
+	}
+	return v
+}
+
+// replyLabel 是「没人被 @ 时」某个选项的文案。
+func replyLabel(ws *botsWorkspace, v string) string {
+	switch normalizeReply(v) {
+	case replyEvery:
+		return locales.BotsGroupDefaultEveryone()
+	case replyNobody:
+		return locales.BotsGroupDefaultNobody()
+	}
+	return locales.BotsGroupDefaultMember(ws.botName(v))
 }

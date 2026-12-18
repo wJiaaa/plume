@@ -70,6 +70,7 @@ type botsWorkspace struct {
 	groupsRev    *ui.Signal[uint64]
 	flowOpen     *ui.Signal[bool]
 	newGroup     *ui.Signal[bool]
+	groupDraft   *groupDraft
 	groupDelete  *ui.Signal[string]
 	mentionReq   *ui.Signal[mentionRequest]
 }

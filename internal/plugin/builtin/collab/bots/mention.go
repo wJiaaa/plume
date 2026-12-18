@@ -165,13 +165,13 @@ func userRecipients(g Group, bots []Bot, text string) []string {
 		return all
 	case len(ids) > 0:
 		return ids
-	case g.DefaultReply == ReplyEveryone:
-		return all
+	case g.DefaultReply == ReplyNobody:
+		return nil
 	}
 	if _, ok := g.member(g.DefaultReply); ok {
 		return []string{g.DefaultReply}
 	}
-	return nil
+	return all
 }
 
 // relayTargets 返回成员回复里 @ 到的其他成员；@所有人不叫醒任何人，也不能 @ 自己。
