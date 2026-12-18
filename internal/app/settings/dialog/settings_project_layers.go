@@ -14,10 +14,8 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/agent"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -305,118 +303,6 @@ func (a *view) buildChatWorkspaceRootRow(m locales.Messages) {
 	ui.Show(func() bool { return errSig.Get() != "" }, func() {
 		ui.Row().Key("set-chat-ws-err-row").Style(s.Width(s.Fill), s.Padding(0, 14, 10, 14)).Children(func() {
 			ui.Text(errSig).Style(s.FontSize(12), s.TextColor(danger))
-		})
-	})
-}
-
-func formatAlwaysAllowSubject(m locales.Messages, grant agent.AlwaysAllowGrant) string {
-	if rest, ok := strings.CutPrefix(grant.Subject, "read:"); ok {
-		return m.SettingsAlwaysAllowRead(rest)
-	}
-	if rest, ok := strings.CutPrefix(grant.Subject, "write:"); ok {
-		return m.SettingsAlwaysAllowWrite(rest)
-	}
-	if rest, ok := strings.CutPrefix(grant.Subject, "bash:"); ok {
-		return m.SettingsAlwaysAllowBash(rest)
-	}
-	return grant.Subject
-}
-
-func formatAlwaysAllowOwner(m locales.Messages, plugin string) string {
-	switch plugin {
-	case "":
-		return m.SettingsAlwaysAllowCore()
-	case "plume.tools":
-		return m.SettingsAlwaysAllowTools()
-	default:
-		return plugin
-	}
-}
-
-func alwaysAllowSignature(grants []agent.AlwaysAllowGrant) uint64 {
-	h := uint64(14695981039346656037)
-	h = kit.FnvMixUint64(h, uint64(len(grants)))
-	for _, g := range grants {
-		h = kit.FnvMixString(kit.FnvMixString(h, g.Subject), g.Plugin)
-	}
-	return h
-}
-
-func (a *view) buildAlwaysAllowRow(m locales.Messages) {
-	r := theme.Reader()
-	ss := a.app.SettingsSignals()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	ui.DynamicOn(func() uint64 {
-		_ = ss.AlwaysAllowRev.Get()
-		if a.app.RT != nil && a.app.RT.Data != nil && a.app.RT.Data.AlwaysAllow != nil {
-			return alwaysAllowSignature(a.app.RT.Data.AlwaysAllow.List())
-		}
-		return alwaysAllowSignature(nil)
-	}, func(uint64) {
-		var grants []agent.AlwaysAllowGrant
-		if a.app.RT != nil && a.app.RT.Data != nil && a.app.RT.Data.AlwaysAllow != nil {
-			grants = a.app.RT.Data.AlwaysAllow.List()
-		}
-		detail := m.SettingsAlwaysAllowEmpty()
-		if len(grants) > 0 {
-			detail = m.SettingsAlwaysAllowDetail()
-		}
-		ui.Column().Key("set-always-allow").Style(s.Width(s.Fill), s.Padding(12, 16), s.Gap(10)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(16), s.GapY(8), s.Align(s.Center)).Children(func() {
-				ui.Row().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Align(s.Start), s.Gap(theme.Space12)).Children(func() {
-					ui.Box().Style(s.Width(18), s.Height(18), s.Margin(2, 0, 0, 0), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
-						ui.Icon(icons.Lock).Style(s.Width(16), s.Height(16), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })))
-					})
-					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-						ui.Text(m.SettingsAlwaysAllowTitle()).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-						ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted }))).Selectable()
-					})
-				})
-				if len(grants) > 0 {
-					action.Button(action.ButtonSpec{
-						Key:   "set-always-allow-clear",
-						Label: func() string { return m.SettingsAlwaysAllowClear() },
-						Tone:  action.ToneGhost,
-						Size:  action.SizeSM,
-						OnClick: func() {
-							if err := a.app.RT.Data.AlwaysAllow.Clear(); err != nil {
-								a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-							}
-							a.app.SyncSettingsSignals()
-							a.app.Signals.Notify(kit.DomainSettings)
-						},
-					})
-				}
-			})
-			if len(grants) > 0 {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
-					for idx, item := range grants {
-						grant := item
-						ui.Row().Key(fmt.Sprintf("set-aa-item-%d", idx)).Style(
-							s.Width(s.Fill), s.Wrap(true), s.Padding(8, 0), s.GapX(12), s.GapY(6), s.Align(s.Center),
-						).Children(func() {
-							ui.Column().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(2)).Children(func() {
-								ui.Text(formatAlwaysAllowSubject(m, grant)).Style(s.Font("monospace"), s.FontSize(12), s.TextColor(ink)).Selectable()
-								ui.Text(formatAlwaysAllowOwner(m, grant.Plugin)).Style(s.FontSize(11), s.TextColor(inkFaint))
-							})
-							action.Button(action.ButtonSpec{
-								Key:   fmt.Sprintf("set-aa-revoke-%d", idx),
-								Label: func() string { return m.SettingsAlwaysAllowRevoke() },
-								Tone:  action.ToneGhost,
-								Size:  action.SizeSM,
-								OnClick: func() {
-									if err := a.app.RT.Data.AlwaysAllow.Revoke(grant); err != nil {
-										a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
-									}
-									a.app.SyncSettingsSignals()
-									a.app.Signals.Notify(kit.DomainSettings)
-								},
-							})
-						})
-					}
-				})
-			}
 		})
 	})
 }

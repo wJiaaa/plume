@@ -17905,6 +17905,220 @@ func (msgs Messages) SettingsAlwaysAllowWrite(path string) string {
 	return Catalog.Format(msgs.locale, "settingsAlwaysAllowWrite", map[string]any{"path": path})
 }
 
+// SettingsGeneralPermissionsGroup says "权限"
+// in the language the app shows.
+func SettingsGeneralPermissionsGroup() string {
+	return Catalog.Say("settingsGeneralPermissionsGroup", nil)
+}
+
+// SettingsGeneralPermissionsGroup says "权限"
+// in the language of msgs.
+func (msgs Messages) SettingsGeneralPermissionsGroup() string {
+	return Catalog.Format(msgs.locale, "settingsGeneralPermissionsGroup", nil)
+}
+
+// SettingsAlwaysAllowCount says "已记住 {count} 项授权，遇到这些操作不会再弹出审批。"
+// in the language the app shows.
+//
+// Summary of saved always-allow approvals on the General settings page.
+func SettingsAlwaysAllowCount(count int) string {
+	return Catalog.Say("settingsAlwaysAllowCount", map[string]any{"count": count})
+}
+
+// SettingsAlwaysAllowCount says "已记住 {count} 项授权，遇到这些操作不会再弹出审批。"
+// in the language of msgs.
+//
+// Summary of saved always-allow approvals on the General settings page.
+func (msgs Messages) SettingsAlwaysAllowCount(count int) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowCount", map[string]any{"count": count})
+}
+
+// SettingsAlwaysAllowManage says "管理"
+// in the language the app shows.
+func SettingsAlwaysAllowManage() string {
+	return Catalog.Say("settingsAlwaysAllowManage", nil)
+}
+
+// SettingsAlwaysAllowManage says "管理"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowManage() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowManage", nil)
+}
+
+// SettingsAlwaysAllowSearch says "搜索网站、文件或命令"
+// in the language the app shows.
+func SettingsAlwaysAllowSearch() string {
+	return Catalog.Say("settingsAlwaysAllowSearch", nil)
+}
+
+// SettingsAlwaysAllowSearch says "搜索网站、文件或命令"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowSearch() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowSearch", nil)
+}
+
+// SettingsAlwaysAllowNoMatch says "没有匹配的授权"
+// in the language the app shows.
+func SettingsAlwaysAllowNoMatch() string {
+	return Catalog.Say("settingsAlwaysAllowNoMatch", nil)
+}
+
+// SettingsAlwaysAllowNoMatch says "没有匹配的授权"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowNoMatch() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowNoMatch", nil)
+}
+
+// SettingsAlwaysAllowNone says "已没有记住的授权"
+// in the language the app shows.
+func SettingsAlwaysAllowNone() string {
+	return Catalog.Say("settingsAlwaysAllowNone", nil)
+}
+
+// SettingsAlwaysAllowNone says "已没有记住的授权"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowNone() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowNone", nil)
+}
+
+// SettingsAlwaysAllowGroupSites says "网站"
+// in the language the app shows.
+func SettingsAlwaysAllowGroupSites() string {
+	return Catalog.Say("settingsAlwaysAllowGroupSites", nil)
+}
+
+// SettingsAlwaysAllowGroupSites says "网站"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowGroupSites() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowGroupSites", nil)
+}
+
+// SettingsAlwaysAllowGroupFiles says "文件"
+// in the language the app shows.
+func SettingsAlwaysAllowGroupFiles() string {
+	return Catalog.Say("settingsAlwaysAllowGroupFiles", nil)
+}
+
+// SettingsAlwaysAllowGroupFiles says "文件"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowGroupFiles() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowGroupFiles", nil)
+}
+
+// SettingsAlwaysAllowGroupCommands says "命令"
+// in the language the app shows.
+func SettingsAlwaysAllowGroupCommands() string {
+	return Catalog.Say("settingsAlwaysAllowGroupCommands", nil)
+}
+
+// SettingsAlwaysAllowGroupCommands says "命令"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowGroupCommands() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowGroupCommands", nil)
+}
+
+// SettingsAlwaysAllowGroupOther says "其他"
+// in the language the app shows.
+func SettingsAlwaysAllowGroupOther() string {
+	return Catalog.Say("settingsAlwaysAllowGroupOther", nil)
+}
+
+// SettingsAlwaysAllowGroupOther says "其他"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowGroupOther() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowGroupOther", nil)
+}
+
+// SettingsAlwaysAllowVisit says "访问 {host}"
+// in the language the app shows.
+func SettingsAlwaysAllowVisit(host string) string {
+	return Catalog.Say("settingsAlwaysAllowVisit", map[string]any{"host": host})
+}
+
+// SettingsAlwaysAllowVisit says "访问 {host}"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowVisit(host string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowVisit", map[string]any{"host": host})
+}
+
+// SettingsAlwaysAllowOpen says "打开 {name}"
+// in the language the app shows.
+func SettingsAlwaysAllowOpen(name string) string {
+	return Catalog.Say("settingsAlwaysAllowOpen", map[string]any{"name": name})
+}
+
+// SettingsAlwaysAllowOpen says "打开 {name}"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowOpen(name string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowOpen", map[string]any{"name": name})
+}
+
+// SettingsAlwaysAllowRunScript says "在 {site} 运行网页脚本"
+// in the language the app shows.
+func SettingsAlwaysAllowRunScript(site string) string {
+	return Catalog.Say("settingsAlwaysAllowRunScript", map[string]any{"site": site})
+}
+
+// SettingsAlwaysAllowRunScript says "在 {site} 运行网页脚本"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowRunScript(site string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowRunScript", map[string]any{"site": site})
+}
+
+// SettingsAlwaysAllowMcpTool says "调用 {server} 的 {tool}"
+// in the language the app shows.
+func SettingsAlwaysAllowMcpTool(tool string, server string) string {
+	return Catalog.Say("settingsAlwaysAllowMcpTool", map[string]any{"tool": tool, "server": server})
+}
+
+// SettingsAlwaysAllowMcpTool says "调用 {server} 的 {tool}"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowMcpTool(tool string, server string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowMcpTool", map[string]any{"tool": tool, "server": server})
+}
+
+// SettingsAlwaysAllowMcpOwner says "MCP 服务"
+// in the language the app shows.
+func SettingsAlwaysAllowMcpOwner() string {
+	return Catalog.Say("settingsAlwaysAllowMcpOwner", nil)
+}
+
+// SettingsAlwaysAllowMcpOwner says "MCP 服务"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowMcpOwner() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowMcpOwner", nil)
+}
+
+// SettingsAlwaysAllowClearTitle says "撤销全部 {count} 项授权？"
+// in the language the app shows.
+//
+// Title of the confirmation before revoking every saved always-allow
+// approval.
+func SettingsAlwaysAllowClearTitle(count int) string {
+	return Catalog.Say("settingsAlwaysAllowClearTitle", map[string]any{"count": count})
+}
+
+// SettingsAlwaysAllowClearTitle says "撤销全部 {count} 项授权？"
+// in the language of msgs.
+//
+// Title of the confirmation before revoking every saved always-allow
+// approval.
+func (msgs Messages) SettingsAlwaysAllowClearTitle(count int) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowClearTitle", map[string]any{"count": count})
+}
+
+// SettingsAlwaysAllowClearDetail says "撤销后，这些操作下次都会重新弹出审批。"
+// in the language the app shows.
+func SettingsAlwaysAllowClearDetail() string {
+	return Catalog.Say("settingsAlwaysAllowClearDetail", nil)
+}
+
+// SettingsAlwaysAllowClearDetail says "撤销后，这些操作下次都会重新弹出审批。"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowClearDetail() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowClearDetail", nil)
+}
+
 // SettingsProjectConfigTitle says "项目配置：{name}"
 // in the language the app shows.
 func SettingsProjectConfigTitle(name string) string {
@@ -20663,18 +20877,6 @@ func PlanModeReadOnlyEscalateDenied() string {
 // in the language of msgs.
 func (msgs Messages) PlanModeReadOnlyEscalateDenied() string {
 	return Catalog.Format(msgs.locale, "planModeReadOnlyEscalateDenied", nil)
-}
-
-// SettingsAlwaysAllowBash says "命令 {cmd}"
-// in the language the app shows.
-func SettingsAlwaysAllowBash(cmd string) string {
-	return Catalog.Say("settingsAlwaysAllowBash", map[string]any{"cmd": cmd})
-}
-
-// SettingsAlwaysAllowBash says "命令 {cmd}"
-// in the language of msgs.
-func (msgs Messages) SettingsAlwaysAllowBash(cmd string) string {
-	return Catalog.Format(msgs.locale, "settingsAlwaysAllowBash", map[string]any{"cmd": cmd})
 }
 
 // SettingsAlwaysAllowTools says "内置工具"

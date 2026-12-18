@@ -4339,6 +4339,72 @@
       }
     }
   },
+  "settingsGeneralPermissionsGroup": "权限",
+  "settingsAlwaysAllowCount": "已记住 {count} 项授权，遇到这些操作不会再弹出审批。",
+  "@settingsAlwaysAllowCount": {
+    "description": "Summary of saved always-allow approvals on the General settings page.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "settingsAlwaysAllowManage": "管理",
+  "settingsAlwaysAllowSearch": "搜索网站、文件或命令",
+  "settingsAlwaysAllowNoMatch": "没有匹配的授权",
+  "settingsAlwaysAllowNone": "已没有记住的授权",
+  "settingsAlwaysAllowGroupSites": "网站",
+  "settingsAlwaysAllowGroupFiles": "文件",
+  "settingsAlwaysAllowGroupCommands": "命令",
+  "settingsAlwaysAllowGroupOther": "其他",
+  "settingsAlwaysAllowVisit": "访问 {host}",
+  "@settingsAlwaysAllowVisit": {
+    "placeholders": {
+      "host": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAlwaysAllowOpen": "打开 {name}",
+  "@settingsAlwaysAllowOpen": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAlwaysAllowRunScript": "在 {site} 运行网页脚本",
+  "@settingsAlwaysAllowRunScript": {
+    "placeholders": {
+      "site": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAlwaysAllowMcpTool": "调用 {server} 的 {tool}",
+  "@settingsAlwaysAllowMcpTool": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      },
+      "server": {
+        "type": "String"
+      }
+    }
+  },
+  "settingsAlwaysAllowMcpOwner": "MCP 服务",
+  "settingsAlwaysAllowClearTitle": "撤销全部 {count} 项授权？",
+  "@settingsAlwaysAllowClearTitle": {
+    "description": "Title of the confirmation before revoking every saved always-allow approval.",
+    "placeholders": {
+      "count": {
+        "type": "int",
+        "example": "3"
+      }
+    }
+  },
+  "settingsAlwaysAllowClearDetail": "撤销后，这些操作下次都会重新弹出审批。",
   "settingsProjectConfigTitle": "项目配置：{name}",
   "@settingsProjectConfigTitle": {
     "placeholders": {
@@ -4899,14 +4965,6 @@
   "planModeReadOnlyWriteDenied": "当前处于计划模式（只读），禁止创建或修改文件。请先用 submit_plan 提交计划待用户批准。",
   "planModeReadOnlyBashDenied": "当前处于计划模式（只读），仅允许执行只读探索命令。",
   "planModeReadOnlyEscalateDenied": "当前处于计划模式（只读），禁止申请提权离开沙箱。",
-  "settingsAlwaysAllowBash": "命令 {cmd}",
-  "@settingsAlwaysAllowBash": {
-    "placeholders": {
-      "cmd": {
-        "type": "String"
-      }
-    }
-  },
   "settingsAlwaysAllowTools": "内置工具",
   "fileUndoFailedToast": "文件撤销失败：{reason}",
   "@fileUndoFailedToast": {

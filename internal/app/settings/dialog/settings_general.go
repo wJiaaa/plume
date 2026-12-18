@@ -1,4 +1,4 @@
-// settings_general.go 渲染常规偏好页（界面语言、开机启动、思考深度、权限与「以后不再问」永久授权清单）。
+// settings_general.go 渲染常规偏好页（界面语言、行为、「权限」分组里的默认权限模式与「以后不再问」摘要、桌面集成）。
 package dialog
 
 import (
@@ -53,8 +53,6 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 				a.app.Signals.Notify(kit.DomainSettings)
 			},
 		)
-		a.buildPermissionModeRow(permissionLabels, m)
-		a.buildAlwaysAllowRow(m)
 		a.buildBoolSettingRowIcon(icons.Archive, "set-collapse-archive", m.SettingsCollapseArchiveTitle(), m.SettingsCollapseArchiveDetail(),
 			ss.CollapseProjectOnArchive, func(on bool) {
 				a.app.Prefs.CollapseProjectOnArchive = on
@@ -90,6 +88,11 @@ func (a *view) buildGeneralPage(m locales.Messages) {
 		a.buildPreferredEditorRow(m)
 		a.buildChatWorkspaceRootRow(m)
 		a.buildGeneralPluginSettingsRows(m)
+	})
+
+	kit.SettingsSectionBlock(m.SettingsGeneralPermissionsGroup(), func() {
+		a.buildPermissionModeRow(permissionLabels, m)
+		a.buildAlwaysAllowRow(m)
 	})
 
 	a.buildRetrySettingsSection(m)
