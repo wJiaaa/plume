@@ -441,12 +441,6 @@ func (d *newGroupDialog) build() {
 					s.FontSize(theme.FontSmall),
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 				)
-				ui.Show(func() bool { return len(ids.Get()) < minMembers }, func() {
-					ui.Text(locales.BotsGroupNeedTwoBots).Style(
-						s.FontSize(theme.FontSmall), s.Padding(theme.Space8, 0),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-					)
-				})
 				layout.NativeScroll("bots-newgroup-list", nil, layout.NativeScrollOptions{MaxHeight: 300, FitContent: true}, func() {
 					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 						ui.For(ids, func(id string) string { return id }, func(id string) { d.buildPick(r, id) })

@@ -9717,7 +9717,6 @@
   "botsGroupNameLabel": "群名称",
   "botsGroupNamePlaceholder": "不填就用成员名字",
   "botsGroupPickMembers": "选择成员，至少 2 个",
-  "botsGroupNeedTwoBots": "至少要有 2 个智能体才能建群",
   "botsGroupCreateFailed": "建群失败：{error}",
   "@botsGroupCreateFailed": {
     "placeholders": {
@@ -9810,6 +9809,20 @@
         "type": "int"
       },
       "total": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowProgressFailed": "已回复 {done} / {total}，{failed} 位出错",
+  "@botsFlowProgressFailed": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "failed": {
         "type": "int"
       }
     }

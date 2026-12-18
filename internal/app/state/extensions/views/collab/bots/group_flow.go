@@ -114,7 +114,7 @@ func (f *flowPanel) buildList() {
 	}, func() {
 		jobs := ui.NewMemoFunc(func() []replyJob {
 			rd, _ := f.shown()
-			return rd.Jobs
+			return latestAttempts(rd.Jobs)
 		}, func(a, b []replyJob) bool { return slices.Equal(a, b) })
 		layout.NativeScroll("bots-flow-scroll-"+gid, nil, layout.NativeScrollOptions{ShowBarOnHover: true}, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Padding(theme.Space12)).Children(func() {
@@ -185,17 +185,20 @@ func (f *flowPanel) buildPager(r ui.Reader[theme.Palette]) {
 // buildGoal 是这一轮的目标卡：触发它的那句话、进度和停止。
 func (f *flowPanel) buildGoal(r ui.Reader[theme.Palette], jobs *ui.Memo[[]replyJob]) {
 	ws, gid := f.p.ws, f.c.gid
-	progress := func() (done, total int, live bool) {
+	// 只把回复成功的算作「已回复」，出错的单独说；停止的两边都不算。
+	progress := func() (done, failed, total int, live bool) {
 		for _, j := range jobs.Get() {
 			total++
 			switch j.State {
 			case jobQueued, jobRunning:
 				live = true
-			default:
+			case jobDone:
 				done++
+			case jobFailed:
+				failed++
 			}
 		}
-		return done, total, live
+		return done, failed, total, live
 	}
 	ui.Column().Key("bots-flow-goal-"+gid).Style(
 		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space8), s.BorderWidth(1),
@@ -212,14 +215,17 @@ func (f *flowPanel) buildGoal(r ui.Reader[theme.Palette], jobs *ui.Memo[[]replyJ
 		)
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 			ui.Text(func() string {
-				done, total, _ := progress()
+				done, failed, total, _ := progress()
+				if failed > 0 {
+					return locales.BotsFlowProgressFailed(done, total, failed)
+				}
 				return locales.BotsFlowProgress(done, total)
 			}).Style(
 				s.FontSize(theme.FontLabel), s.Grow(1), s.SingleLine(true), s.FontFeatures("tnum"),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 			)
 			ui.Show(func() bool {
-				_, _, live := progress()
+				_, _, _, live := progress()
 				return live
 			}, func() {
 				action.Button(action.ButtonSpec{
@@ -230,6 +236,27 @@ func (f *flowPanel) buildGoal(r ui.Reader[theme.Palette], jobs *ui.Memo[[]replyJ
 			})
 		})
 	})
+}
+
+// latestAttempts 把同一位成员对同一条消息的几次尝试（出错后重试）合成一张卡：位置不变，显示最后一次。
+// 被 @ 接力叫起的回复对应的是另一条消息，各自成卡。
+func latestAttempts(jobs []replyJob) []replyJob {
+	type attempt struct {
+		bot     string
+		trigger int64
+	}
+	at := map[attempt]int{}
+	out := make([]replyJob, 0, len(jobs))
+	for _, j := range jobs {
+		k := attempt{j.BotID, j.Trigger}
+		if i, ok := at[k]; ok {
+			out[i] = j
+			continue
+		}
+		at[k] = len(out)
+		out = append(out, j)
+	}
+	return out
 }
 
 // watchClock 在有成员排队或回复时每秒走一次，用来刷新卡片上的用时。

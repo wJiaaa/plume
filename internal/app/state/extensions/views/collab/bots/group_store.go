@@ -299,9 +299,7 @@ func (ws *botsWorkspace) canRetry(c *groupConv, m groupMessage) bool {
 	if !slices.ContainsFunc(ws.readGroup(c.gid).Members, func(x groupMember) bool { return x.BotID == m.Author }) {
 		return false
 	}
-	if slices.ContainsFunc(c.msgs, func(x groupMessage) bool {
-		return x.Seq > m.Seq && x.Author == m.Author && x.ReplyTo == m.ReplyTo
-	}) {
+	if superseded(c, m) {
 		return false
 	}
 	for _, r := range c.rounds {
@@ -312,6 +310,14 @@ func (ws *botsWorkspace) canRetry(c *groupConv, m groupMessage) bool {
 		}
 	}
 	return true
+}
+
+// superseded 报告这条失败的回复后来又回过一次（重试过）：之后有同一成员对同一条消息的回复。
+func superseded(c *groupConv, m groupMessage) bool {
+	_ = c.rev.Get()
+	return slices.ContainsFunc(c.msgs, func(x groupMessage) bool {
+		return x.Seq > m.Seq && x.Author == m.Author && x.ReplyTo == m.ReplyTo
+	})
 }
 
 // patchGroup 修改群组；done 在主线程收到结果后回调。

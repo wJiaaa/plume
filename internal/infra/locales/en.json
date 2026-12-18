@@ -4253,7 +4253,6 @@
   "botsGroupNameLabel": "Group name",
   "botsGroupNamePlaceholder": "Defaults to member names",
   "botsGroupPickMembers": "Pick at least 2 members",
-  "botsGroupNeedTwoBots": "You need at least 2 agents to start a group",
   "botsGroupCreateFailed": "Couldn't create the group: {error}",
   "@botsGroupCreateFailed": {
     "placeholders": {
@@ -4346,6 +4345,20 @@
         "type": "int"
       },
       "total": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowProgressFailed": "{done} of {total} replied, {failed} failed",
+  "@botsFlowProgressFailed": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "failed": {
         "type": "int"
       }
     }

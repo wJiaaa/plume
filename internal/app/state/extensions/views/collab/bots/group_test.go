@@ -188,7 +188,11 @@ func (g *groupFake) retry(b *fakeBridge, gid string, seq int64) (json.RawMessage
 		ID: g.nextJob, Round: m.Round, BotID: m.Author, SessionID: "gs-" + m.Author, Trigger: m.ReplyTo, By: m.By,
 		State: jobRunning, QueuedAt: b.clockMs, StartedAt: b.clockMs,
 	}
-	g.rounds[gid] = append(g.rounds[gid], replyRound{Seq: m.Round, At: b.clockMs, Jobs: []replyJob{job}})
+	if ri := slices.IndexFunc(g.rounds[gid], func(r replyRound) bool { return r.Seq == m.Round }); ri >= 0 {
+		g.rounds[gid][ri].Jobs = append(g.rounds[gid][ri].Jobs, job)
+	} else {
+		g.rounds[gid] = append(g.rounds[gid], replyRound{Seq: m.Round, At: b.clockMs, Jobs: []replyJob{job}})
+	}
 	g.active[gid] = true
 	return json.RawMessage(`{"ok":true}`), nil, true
 }
@@ -291,8 +295,8 @@ func TestNewGroupDialogNewAgentInPlace(t *testing.T) {
 		t.Fatalf("只有 1 个智能体时也应显示「群组」分区，texts=%q", e.tt.Texts())
 	}
 	e.click(m.BotsNewGroup())
-	if !e.tt.HasText(m.BotsGroupNeedTwoBots()) {
-		t.Fatalf("智能体不够 2 个时应说明，texts=%q", e.tt.Texts())
+	if !e.tt.HasText(m.BotsGroupPickMembers()) {
+		t.Fatalf("应说明至少选 2 个成员，texts=%q", e.tt.Texts())
 	}
 	e.tt.Type("攻关小组")
 	e.clickAccess(ui.RoleCheckBox, "小狐")
@@ -311,9 +315,6 @@ func TestNewGroupDialogNewAgentInPlace(t *testing.T) {
 	newID := bridge.bots[len(bridge.bots)-1].ID
 	if bridge.count(rpcCreate) != 1 || ws.newBot.Peek() || !ws.newGroup.Peek() || ws.selected.Peek() == newID {
 		t.Fatalf("建好智能体后应回到建群、不跳去私聊，newGroup=%v selected=%q", ws.newGroup.Peek(), ws.selected.Peek())
-	}
-	if e.tt.HasText(m.BotsGroupNeedTwoBots()) {
-		t.Fatalf("够 2 个智能体后不再提示，texts=%q", e.tt.Texts())
 	}
 	e.click(m.CommonCreate())
 	args := bridge.lastArgs(rpcGroupCreate)
@@ -445,6 +446,56 @@ func TestGroupFailedReplyShowsReasonAndRetries(t *testing.T) {
 	}
 	if e.tt.HasText(m.CommonRetry()) || e.tt.HasText(m.BotsRetryFailed("忙")) {
 		t.Fatalf("重新回复中不应再有「重试」和旧的失败说明，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}
+
+func TestGroupFlowCountsFailuresAndMergesRetries(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gid := "g000000000001"
+	gf := newGroupFake(seedGroup(gid, "攻关小组", "b000000000001", "b000000000002"))
+	at := testNow.Add(-10 * time.Minute).UnixMilli()
+	gf.msgs[gid] = []groupMessage{
+		{Seq: 1, Author: authorUser, Text: "大家好", At: at},
+		{Seq: 2, Author: "b000000000001", Text: "收到", At: at + 1000, Round: 1, ReplyTo: 1, By: authorUser},
+		{Seq: 3, Author: "b000000000002", At: at + 2000, Round: 1, ReplyTo: 1, By: authorUser, Status: jobFailed, Reason: failError, Error: "超时"},
+	}
+	gf.rounds[gid] = []replyRound{{Seq: 1, Goal: "大家好", At: at, Jobs: []replyJob{
+		{ID: 1, Round: 1, BotID: "b000000000001", Trigger: 1, By: authorUser, State: jobDone, StartedAt: at, EndedAt: at + 1000, ReplySeq: 2},
+		{ID: 2, Round: 1, BotID: "b000000000002", Trigger: 1, By: authorUser, State: jobFailed, StartedAt: at, EndedAt: at + 2000, ReplySeq: 3},
+	}}}
+	gf.nextJob = 2
+	bridge.groups = gf
+	e := newBotsEnv(t, bridge, host)
+	e.click("攻关小组")
+	if !e.tt.HasText(m.BotsFlowProgressFailed(1, 2, 1)) {
+		t.Fatalf("出错的不算已回复，单独说明，texts=%q", e.tt.Texts())
+	}
+
+	// 重试：同一位成员对同一条消息只留一张卡，显示最新这次。
+	e.click(m.CommonRetry())
+	if !e.tt.HasText(m.BotsFlowProgress(1, 2)) || len(e.workspace().conv(gid).rounds[0].Jobs) != 3 {
+		t.Fatalf("重试中应按两位成员算进度，texts=%q", e.tt.Texts())
+	}
+	if n := len(latestAttempts(e.workspace().conv(gid).rounds[0].Jobs)); n != 2 {
+		t.Fatalf("重试的那次应替换原来的卡片，得到 %d 张", n)
+	}
+	// 重试回来了：旧的失败说明变成历史，不再给「重试」。
+	gf.rounds[gid][0].Jobs[2].State, gf.rounds[gid][0].Jobs[2].ReplySeq = jobDone, 4
+	gf.active[gid] = false
+	gf.msgs[gid] = append(gf.msgs[gid], groupMessage{Seq: 4, Author: "b000000000002", Text: "补上了", At: at + 5000, Round: 1, ReplyTo: 1, By: authorUser})
+	for _, fn := range bridge.subs {
+		if fn != nil {
+			fn(topicGroupActivity, json.RawMessage(`{"groupId":"`+gid+`"}`))
+		}
+	}
+	e.settle()
+	if !e.tt.HasText(m.BotsFlowProgress(2, 2)) || !e.tt.HasText("补上了") || e.tt.HasText(m.CommonRetry()) {
+		t.Fatalf("重试成功后两位都算已回复、不再有「重试」，texts=%q", e.tt.Texts())
+	}
+	if !e.tt.HasText(m.BotsFailError("超时")) {
+		t.Fatalf("旧的失败说明作为历史保留，texts=%q", e.tt.Texts())
 	}
 	e.assertClean()
 }

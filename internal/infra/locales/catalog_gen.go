@@ -50053,18 +50053,6 @@ func (msgs Messages) BotsGroupPickMembers() string {
 	return Catalog.Format(msgs.locale, "botsGroupPickMembers", nil)
 }
 
-// BotsGroupNeedTwoBots says "至少要有 2 个智能体才能建群"
-// in the language the app shows.
-func BotsGroupNeedTwoBots() string {
-	return i18n.Say(func(l string) string { return In(l).BotsGroupNeedTwoBots() })
-}
-
-// BotsGroupNeedTwoBots says "至少要有 2 个智能体才能建群"
-// in the language of msgs.
-func (msgs Messages) BotsGroupNeedTwoBots() string {
-	return Catalog.Format(msgs.locale, "botsGroupNeedTwoBots", nil)
-}
-
 // BotsGroupCreateFailed says "建群失败：{error}"
 // in the language the app shows.
 func BotsGroupCreateFailed(error string) string {
@@ -50423,6 +50411,18 @@ func BotsFlowProgress(done int, total int) string {
 // in the language of msgs.
 func (msgs Messages) BotsFlowProgress(done int, total int) string {
 	return Catalog.Format(msgs.locale, "botsFlowProgress", map[string]any{"done": done, "total": total})
+}
+
+// BotsFlowProgressFailed says "已回复 {done} / {total}，{failed} 位出错"
+// in the language the app shows.
+func BotsFlowProgressFailed(done int, total int, failed int) string {
+	return i18n.Say(func(l string) string { return In(l).BotsFlowProgressFailed(done, total, failed) })
+}
+
+// BotsFlowProgressFailed says "已回复 {done} / {total}，{failed} 位出错"
+// in the language of msgs.
+func (msgs Messages) BotsFlowProgressFailed(done int, total int, failed int) string {
+	return Catalog.Format(msgs.locale, "botsFlowProgressFailed", map[string]any{"done": done, "total": total, "failed": failed})
 }
 
 // BotsFlowRound says "第 {index} / {total} 轮"

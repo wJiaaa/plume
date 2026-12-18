@@ -261,9 +261,16 @@ func (t *timeline) buildStatusNote(key string, m groupMessage) {
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 	ui.Column().Key(key+"-status").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-			ui.Text(func() string { return failText(m) }).Selectable().Style(
-				s.FontSize(theme.FontCaption), s.Grow(1), s.MinWidth(0), s.TextColor(danger),
-			)
+			// 重试成功后这条只是历史：改成淡色，不再像还没解决的错误。
+			ui.DynamicOn(func() bool { return superseded(c, m) }, func(done bool) {
+				color := danger
+				if done {
+					color = theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+				}
+				ui.Text(func() string { return failText(m) }).Selectable().Style(
+					s.FontSize(theme.FontCaption), s.Grow(1), s.MinWidth(0), s.TextColor(color),
+				)
+			})
 			ui.Show(func() bool { return ws.canRetry(c, m) }, func() {
 				action.Button(action.ButtonSpec{
 					Key: key + "-retry", Label: locales.CommonRetry, Tone: action.ToneSoft, Size: action.SizeXS,
