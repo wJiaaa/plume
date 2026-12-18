@@ -1,9 +1,12 @@
-// catalog_meta_test.go 验证 mapPluginOverview 对外部插件官方品牌 SVG 的复用及内置/未知插件隔离。
+// catalog_meta_test.go 验证 mapPluginOverview 按清单声明取分类与图标，外部插件未声明图标时复用官方品牌 SVG。
 package actions
 
 import (
 	"testing"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/tokens/icons"
@@ -44,12 +47,37 @@ func TestMapPluginOverviewResolvesExternalBrandIcons(t *testing.T) {
 		t.Fatalf("未知外部插件不应错误命中品牌 SVG，got=%v", unknown.Icon)
 	}
 
-	builtin := mapPluginOverview(pluginruntime.PluginEntry{
-		ID:     "plume.browser",
-		Name:   "Browser",
-		Origin: "builtin",
+	declared := mapPluginOverview(pluginruntime.PluginEntry{
+		ID:     "codex-cli",
+		Name:   "Codex CLI",
+		Origin: "market",
+		Icon:   "terminal",
 	}, nil, false)
-	if builtin.Icon != icons.Globe {
-		t.Fatalf("内置插件应继续沿用 builtinPluginMeta 图标，got=%v", builtin.Icon)
+	if declared.Icon != icons.Terminal {
+		t.Fatalf("外部插件清单声明了图标时应优先用声明的图标，got=%v", declared.Icon)
+	}
+}
+
+func TestMapPluginOverviewReadsManifestCategoryAndIcon(t *testing.T) {
+	builtin := mapPluginOverview(pluginruntime.PluginEntry{
+		ID:       "plume.browser",
+		Name:     "Browser",
+		Origin:   "builtin",
+		Category: pluginapi.CategoryWorkspace,
+		Icon:     "globe",
+	}, nil, false)
+	if builtin.Icon != icons.Globe || builtin.Category != stateplugins.CategoryWorkspace {
+		t.Fatalf("内置插件应使用清单声明的分类与图标，got category=%q icon=%v", builtin.Category, builtin.Icon)
+	}
+
+	bare := mapPluginOverview(pluginruntime.PluginEntry{
+		ID:       "plume.bare",
+		Name:     "Bare",
+		Origin:   "builtin",
+		Category: "tools",
+		Icon:     "no-such-icon",
+	}, nil, false)
+	if bare.Icon != nil || bare.Category != stateplugins.CategoryExtension {
+		t.Fatalf("未知分类与未登记图标应回落到 extension 与空图标，got category=%q icon=%v", bare.Category, bare.Icon)
 	}
 }

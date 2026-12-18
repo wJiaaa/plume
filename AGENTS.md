@@ -13,6 +13,7 @@
 - **[MUST] 双模块与 Go 参数**：所有 Go 命令显式设置 `GOWORK=off`，严禁提交 `go.work`；所有 `go test` 显式携带 `-trimpath=false`。
 - **[MUST] 密钥与隐私脱敏**：不读取、打印或记录 `.env`、私钥、令牌；严禁将本机路径（`/Users/...`、`C:\Users\...`）、内网地址、真实会话或私有数据写入代码与 `docs/`。
 - **[MUST] 工作区与 Git 安全**：不覆盖或回滚用户已有改动；未经用户明确要求，禁止破坏性 Git 操作（`reset --hard`、`checkout --`、强推）或私自 `commit`/`push`。
+- **[MUST] 同步、本地安装与发版走固定流程**：同步 `dev`/`main`、覆盖安装本地 `Plume.app`、GitHub 发版统一按 `.agents/skills/plume-release-ops` 执行（脚本默认只预演）；合并主干、推送、覆盖安装、发版须先经用户确认。
 - **[MUST] 架构防腐化与插件优先（CI 盲区硬约束）**：
   - **新功能默认走纯契约插件**：除非缺少它应用无法启动或无法完成核心对话主链路，否则新功能默认按 `pkg/pluginsdk` 走纯契约插件（内置与市场同构）；严禁绕开旧插件上限把本该独立的新功能塞进 `internal/app/{chat,desktop,panel,settings,sidebar,shell}`，确需进核心须先说明原因并经用户确认。
   - **门禁、白名单与存量上限只降不升**：未经用户明确批准，严禁上调 `maxLegacyBuiltinPlugins` / `maxLegacyContributorInterfaces` 等冻结上限、恢复按文件分配违规额度的机制、放宽 `scripts/ci/lib/check_imports.py` 白名单，或削弱既有门禁与防回归断言。

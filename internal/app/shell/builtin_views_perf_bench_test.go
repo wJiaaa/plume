@@ -766,7 +766,7 @@ func (p *perfPTYConn) Close() error {
 	return nil
 }
 
-// perfFullShellEnv 装配完整 14 个内置契约插件与 26 个原生视图的真实测试壳环境。
+// perfFullShellEnv 装配完整 15 个内置契约插件与 29 个原生视图的真实测试壳环境。
 func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	t.Helper()
 	h := newHarness(t)

@@ -1,5 +1,5 @@
 // scheduled_e2e_test.go 在真实桌面壳层（shell + RegisterBuiltinContractPlugins + wirePluginRuntimeV2 + ui.NewTester）中端到端验证：
-// 14 个纯契约内置插件全量目录呈现、活动栏「定时任务」独立页与 Cmd+K 路由、经纯契约 UI RPC 创建与立即运行（CauseRuntime）、
+// 15 个纯契约内置插件全量目录呈现、活动栏「定时任务」独立页与 Cmd+K 路由、经纯契约 UI RPC 创建与立即运行（CauseRuntime）、
 // Esc 与 OpenSession 自动返回聊天、失败后主输入框上方 SlotComposerAbove 提醒条与宿主通知中心聚合，以及热停用自动退场并停宿主调度器。
 package shell
 
@@ -110,10 +110,10 @@ func TestScheduledM5SevenPluginsRailPageRunAlertAndNotifications(t *testing.T) {
 	pluginRT := attachContractPluginsForCollabE2E(t, h)
 	m := locales.In("zh-Hans")
 
-	// 1. 校验 14 个纯契约内置插件在唯一目录全量呈现。
+	// 1. 校验 15 个纯契约内置插件在唯一目录全量呈现。
 	cat := h.app.actions.PluginCatalog(m)
-	if len(cat) != 14 {
-		t.Fatalf("期望 14 个纯契约内置插件，实际=%d (%+v)", len(cat), cat)
+	if len(cat) != 15 {
+		t.Fatalf("期望 15 个纯契约内置插件，实际=%d (%+v)", len(cat), cat)
 	}
 	byID := map[string]stateplugins.PluginOverview{}
 	for _, item := range cat {

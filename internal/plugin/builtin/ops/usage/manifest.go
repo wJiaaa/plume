@@ -31,6 +31,8 @@ func BuildManifest(id pluginapi.Identity) (pluginapi.Manifest, error) {
 		Version:         norm.Version,
 		DisplayName:     "使用统计",
 		Description:     "按区间、供应商与模型多维分析 Token、费用、缓存命中率、吐字速度、耗时构成与 53 周热力图。",
+		Category:        pluginapi.CategoryWorkspace,
+		Icon:            "bar-chart-3",
 		API:             norm.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation: pluginapi.ActivationSpec{

@@ -7,6 +7,7 @@ import (
 
 	"plume/internal/app/state/kit"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -119,6 +120,69 @@ func BuildTrigger(st *State, spec TriggerSpec) ui.Element {
 					s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 				)
 				kit.DropdownChevron(spec.Key+"-chev", openSig, 14, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted }))
+			})
+		},
+	})
+}
+
+// BuildCompactTrigger 渲染 28px 紧凑透明底触发按钮（品牌标 + 模型名 + 下拉箭头），用在输入框工具栏和卡片设置行这类窄位置。
+func BuildCompactTrigger(st *State, spec TriggerSpec) {
+	if st == nil {
+		return
+	}
+	read := func(f func() string) string {
+		if f != nil {
+			return f()
+		}
+		return ""
+	}
+	readOptions := func() []Option {
+		if spec.Options != nil {
+			return spec.Options()
+		}
+		return nil
+	}
+	r, openSig := theme.Reader(), st.OpenSignal()
+	displayMemo := ui.NewMemo(func() string {
+		return DisplayLabel(read(spec.SelectedID), readOptions(), read(spec.FollowDefaultLabel))
+	})
+	brandMemo := ui.NewMemo(func() kit.ModelBrand {
+		b, _ := SelectedBrand(read(spec.SelectedID), readOptions())
+		return b
+	})
+	labelFn := func() string {
+		if lbl := read(spec.Label); lbl != "" {
+			return lbl
+		}
+		return displayMemo.Get()
+	}
+	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+	mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key: spec.Key, Label: labelFn, Tooltip: displayMemo.Get,
+		Tone: primitive.ToneGhost, Radius: primitive.RadiusBtn, Height: theme.HeightMD,
+		Padding: s.Padding(0, theme.Space6, 0, theme.Space8), Align: s.Center,
+		Expanded: openSig.Get, Active: openSig.Get, Disabled: spec.Disabled, Ref: &st.Anchor,
+		ExtraStyle: []s.Attr{s.Shrink(1), s.MinWidth(0), s.Disabled(s.Opacity(0.42))},
+		OnClick: func() {
+			if spec.OnClick != nil {
+				spec.OnClick()
+				return
+			}
+			st.Toggle()
+		},
+		Children: func(_ primitive.InteractiveState) {
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.MinWidth(0), s.Shrink(1)).Children(func() {
+				ui.DynamicOn(brandMemo.Get, func(b kit.ModelBrand) {
+					if b != "" {
+						kit.BuildModelBrandIcon(b, 13)
+					}
+				})
+				ui.Text(displayMemo).Style(
+					s.FontSize(theme.FontControl), s.TextColor(inkCol),
+					s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
+				)
+				ui.Icon(icons.ChevronDown).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(mutedCol))
 			})
 		},
 	})

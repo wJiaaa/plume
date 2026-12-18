@@ -187,6 +187,7 @@ type RailPageSpec struct {
 	ID             string
 	Title          string
 	Tooltip        string
+	Description    string // 清单声明的入口说明，为空时侧栏用通用说明
 	Icon           *ui.SVG
 	BadgeCount     int
 	Order          int

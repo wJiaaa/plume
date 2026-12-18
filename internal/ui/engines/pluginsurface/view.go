@@ -67,3 +67,107 @@ type View struct {
 	Gesture   func(actionID, targetID string) (string, error)
 	Cache     *ViewCache
 }
+
+// NativeHost 是宿主给内置原生视图的通用能力：会话状态、嵌入会话的原生对话窗格、文本模型与模型菜单、
+// 全局权限和内置的动物头像。任何内置插件的原生视图都能用，宿主不为某个插件单独定制。
+// 会话相关的能力只认渲染该视图的插件自己拥有的独立会话（归属这个插件、没有父会话、未归档）。
+// 全部在 UI 主线程调用；注明「响应式」的在响应式上下文里调用会随状态变化重算。字段为 nil 表示宿主不提供。
+type NativeHost struct {
+	// Session 读会话的状态快照；响应式。会话不归本插件所有或不在内存里时返回零值。
+	Session func(sessionID string) SessionInfo
+	// Live 读会话这一轮的实时回复；响应式，流式输出时随之重算。
+	Live func(sessionID string) SessionLive
+	// Chat 在当前容器内渲染会话的原生对话窗格，随所在节点卸载回收。
+	Chat func(spec ChatSpec)
+	// Models 列出可选的文本模型（不含生图模型），顺序与输入框的模型菜单一致；响应式。
+	Models func() []ModelInfo
+	// DefaultModel 返回默认文本模型的 ID，没有可用模型时为空串；响应式。
+	DefaultModel func() string
+	// ModelMenu 渲染原生模型菜单：一个触发按钮加弹出的模型列表。
+	ModelMenu func(spec ModelMenuSpec)
+	// Permission 返回全局权限档位（ask / auto / full）；响应式。
+	Permission func() string
+	// AvatarKeys 按固定顺序列出内置的动物头像键。
+	AvatarKeys []string
+	// Avatar 返回头像位图，未知键返回 nil。
+	Avatar func(key string) *ui.Bitmap
+	// AvatarName 返回头像上动物的名字，随界面语言变化；未知键返回空串。
+	AvatarName func(key string) string
+}
+
+// SessionInfo 是会话的状态快照。
+type SessionInfo struct {
+	// Exists 为 false 表示会话不在内存里、已归档或不归本插件所有。
+	Exists bool
+	// UpdatedAt 是会话最近更新时间，Unix 毫秒。
+	UpdatedAt int64
+	// Preview 是最近一句话的单行摘要，会话未载入时为空。
+	Preview string
+	// Running 表示正在回复。
+	Running bool
+	// AwaitingApproval 表示有等用户确认的审批。
+	AwaitingApproval bool
+	// Failed 表示最近一轮出错。
+	Failed bool
+	// ModelID 是会话绑定的模型，空串表示跟随默认模型。
+	ModelID string
+}
+
+// SessionLive 是会话这一轮的实时回复。
+type SessionLive struct {
+	Running          bool
+	AwaitingApproval bool
+	// Activity 是正在做的事，例如正在调用的工具。
+	Activity string
+	// Text 是这一轮最新一段回复正文，流式更新。
+	Text string
+	// Failure 是这一轮出错时的原因，没出错时为空。
+	Failure string
+}
+
+// ChatSpec 描述一次对话窗格挂载。
+type ChatSpec struct {
+	SessionID   string
+	Placeholder string
+	// EmptySlot 在会话还没有消息时代替对话流显示。
+	EmptySlot func()
+	// Unavailable 在会话不存在、已归档或不归本插件所有时代替整个窗格显示。
+	Unavailable func()
+	// AboveComposer 渲染在输入框上方，例如需要用户处理的提示卡片。
+	AboveComposer func()
+	// ReadOnly 为真时只看不写：没有输入框，模型显示为只读徽标。
+	ReadOnly bool
+	// Model 非 nil 且返回非空时把会话固定在这个模型上：挂载时和它变化时写回会话，
+	// 输入框里的模型只读显示，悬停提示 ModelTip。插件自己管理会话模型时使用。
+	Model    func() string
+	ModelTip string
+	// HidePermission 为真时输入框不显示权限切换，供插件自己管理会话权限时使用。
+	HidePermission bool
+}
+
+// ModelInfo 是一个可选的文本模型。
+type ModelInfo struct {
+	// ID 是「服务商/模型」形式的唯一标识，会话与菜单都用它。
+	ID string
+	// ModelID 是服务商那边的模型名。
+	ModelID  string
+	Name     string
+	Provider string
+	// Engine 为真表示它是外部智能体引擎（例如命令行编程助手）：整轮交给外部进程，不读本应用的指令与插件工具。
+	Engine bool
+}
+
+// ModelMenuSpec 描述一个原生模型菜单。
+type ModelMenuSpec struct {
+	Key      string
+	Selected string
+	Width    float32
+	// FollowDefault 非 nil 时菜单第一项是「跟随默认模型」，返回它的文案；为 nil 时没有这一项，必须选一个具体模型。
+	FollowDefault func() string
+	// NoEngines 为真时不列外部智能体引擎。
+	NoEngines bool
+	// Placeholder 在还没选模型时显示在触发按钮上。
+	Placeholder func() string
+	Disabled    func() bool
+	OnSelect    func(modelID string)
+}

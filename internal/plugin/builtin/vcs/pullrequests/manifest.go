@@ -142,6 +142,8 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		Version:         id.Version,
 		DisplayName:     "拉取请求",
 		Description:     "连接 GitHub、GitLab、Gitee 与 Gitea 查看并审查拉取请求，提供只读 Agent 工具与差异工作台。",
+		Category:        pluginapi.CategoryWorkflow,
+		Icon:            prIconName,
 		API:             id.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation: pluginapi.ActivationSpec{
@@ -194,10 +196,14 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		},
 		UISlots: []pluginapi.UISlotDecl{
 			{
-				Kind:  pluginapi.UISlotPage,
-				ID:    RailPageID,
-				Title: "拉取请求",
-				Icon:  prIconName,
+				Kind:        pluginapi.UISlotPage,
+				ID:          RailPageID,
+				Title:       "拉取请求",
+				Description: "代码托管 PR 列表与审查",
+				Icon:        prIconName,
+				Locales: map[string]pluginapi.UISlotText{
+					pluginapi.LocaleEn: {Title: "Pull Requests", Description: "Pull requests and reviews"},
+				},
 				Order: pageSlotOrder,
 			},
 			{

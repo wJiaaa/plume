@@ -54,7 +54,8 @@ func renderCommandMenuName(r ui.Reader[theme.Palette], item CommandMenuItem, que
 	if item.Description != "" {
 		boxAttrs = append(boxAttrs, s.MaxWidth(commandMenuNameMaxWithSub))
 	} else {
-		boxAttrs = []s.Attr{s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip), s.Align(s.Center)}
+		// 没有说明时名字独占剩余宽度且靠左；这里不能再居中，否则名字会漂到行中间。
+		boxAttrs = []s.Attr{s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip)}
 	}
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })

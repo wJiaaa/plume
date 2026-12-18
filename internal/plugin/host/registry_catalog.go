@@ -4,6 +4,7 @@ package pluginhost
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"sort"
 	"strings"
@@ -245,6 +246,8 @@ func buildBasePluginEntry(cand *trust.DiscoveredPlugin) PluginEntry {
 		Version:                 m.Version,
 		DisplayName:             m.DisplayName,
 		Description:             m.Description,
+		Category:                m.Category,
+		Icon:                    m.Icon,
 		Origin:                  cand.Origin,
 		Dir:                     cand.DirPath,
 		Shadows:                 slices.Clone(cand.Shadows),
@@ -432,6 +435,7 @@ func cloneUISlots(slots []pluginapi.UISlotDecl) []pluginapi.UISlotDecl {
 		cp.ToolLine = append(json.RawMessage(nil), s.ToolLine...)
 		cp.Skin = append(json.RawMessage(nil), s.Skin...)
 		cp.ReplyTransform = append(json.RawMessage(nil), s.ReplyTransform...)
+		cp.Locales = maps.Clone(s.Locales)
 		out[i] = cp
 	}
 	return out

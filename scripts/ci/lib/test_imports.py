@@ -472,6 +472,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         api = f"{ci.P}/pluginapi"
         ui_schema = f"{ci.P}/uischema"
         expected = frozenset({
+            "plume/internal/plugin/builtin/collab/bots",
             "plume/internal/plugin/builtin/collab/review",
             "plume/internal/plugin/builtin/collab/sessions",
             "plume/internal/plugin/builtin/collab/sidechat",
@@ -509,7 +510,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         sdk = f"{ci.P}/pluginsdk"
         api = f"{ci.P}/pluginapi"
 
-        # 精确匹配 14 个纯契约内置包（+ 纯后端工具库 documents 与 pkg/pluginsdk/plugintest）必须 PASS。
+        # 精确匹配 15 个纯契约内置包（+ 纯后端工具库 documents 与 pkg/pluginsdk/plugintest）必须 PASS。
         base_seen = set(ci.APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS) | {
             "plume/internal/plugin/builtin/documents",
             f"{ci.P}/pluginsdk/plugintest",

@@ -5159,7 +5159,6 @@
   },
   "envSectionScripts": "项目脚本",
   "envSectionJobs": "后台任务",
-  "envSectionWakeups": "定时任务",
   "envSectionCompactions": "压缩记录",
   "toolVerbBashOutput": "查看后台输出",
   "toolVerbMonitor": "监视命令输出",
@@ -5688,7 +5687,6 @@
   "browserPluginName": "内置浏览器",
   "browserPluginDesc": "在右侧面板内直接浏览网页、调试元素，并为 Agent 提供受控网页交互工具。",
   "browserPanelTitle": "浏览器",
-  "browserPanelDesc": "在工作区旁打开网页与本地 HTML 文档",
   "browserNewTab": "新建标签页",
   "browserCloseTab": "关闭标签页",
   "browserBack": "后退",
@@ -6403,7 +6401,6 @@
   },
   "prPluginName": "拉取请求",
   "prPluginDesc": "连接 GitHub、GitLab、Gitee 与 Gitea/Forgejo，聚合浏览、代码审查并与 Agent 协作处理拉取请求。",
-  "prPageTitle": "拉取请求",
   "prRefresh": "刷新",
   "prRefreshing": "刷新中…",
   "prBack": "返回列表",
@@ -8952,10 +8949,6 @@
       }
     }
   },
-  "sidebarNavScheduledDesc": "定时自动化任务与执行记录",
-  "sidebarNavGalleryDesc": "AI 生图作品相册与改图",
-  "sidebarNavPullRequestsDesc": "代码托管 PR 列表与审查",
-  "sidebarNavSSHDesc": "远程服务器监控与终端会话",
   "sidebarNavPluginDesc": "插件独立工作台页面",
   "trayShowWindow": "显示 Plume",
   "trayHideWindow": "隐藏 Plume",
@@ -9544,6 +9537,482 @@
   "settingsReadingSampleDense": "### 1. 上游 `cdn` 字段兼容校验\n\n在 `chat_markdown.go` 中读取 `Profile` 与 `InlineSurface`，当 `InlineStyle` 为 `none` 时跳过背景绘制，同时保持 `contrastRatio >= 4.5` 与 **加粗语境 `cdnUrl`** 的清晰连贯。\n\n- 合并 `prefs.json` 中的 `inlineCodeMode` 与 `inlineCodeBorder` 到单轨 `markdownStyle`。\n  - 保留 `inlineTintPct: 0`、`inlineRadius: 0` 等边界值，详情见 [排版契约](https://example.com/spec)。",
   "settingsReadingSampleDoc": "## 阅读节奏与层次预览\n\n> 好的排版让视线自然流动，减少密集标记带来的视觉噪音。\n\n---\n\n| 参数项 | 推荐范围 | 说明 |\n| :--- | :--- | :--- |\n| `lineHeight` | `1.60–1.72` | 兼顾长段透气感与一屏密度 |\n| `inlineTint` | `4%–6%` | 暖色画布采用前景同色系微底 |\n| `codeRadius` | `6–10 px` | 与外层卡片形成柔和同心圆角 |",
   "settingsReadingSampleCode": "```python\ndef resolve_profile(params: Parameters) -> Profile:\n    # 自动收敛边界并执行对比度保护\n    return build_profile(params.normalized())\n```\n\n```\nexport GOWORK=off && make check-fast\n```",
+  "botsNewAgent": "新建拍档",
+  "botsSearchPlaceholder": "搜索拍档",
+  "botsSectionAgents": "拍档",
+  "botsNoMatch": "没有匹配的拍档",
+  "botsSidebarEmpty": "还没有拍档",
+  "botsStatusReplying": "回复中…",
+  "botsStatusAwaiting": "等你确认",
+  "botsStatusFailed": "出错了",
+  "botsEmptyTitle": "建一个拍档，和它聊聊",
+  "botsTabChat": "对话",
+  "botsTabConfig": "配置",
+  "botsDefaultName": "新拍档",
+  "botsNameLabel": "名称",
+  "botsDescriptionPlaceholder": "一句话描述（可选）",
+  "botsFieldModel": "模型",
+  "botsModelTip": "它用的模型，在「配置」里换",
+  "botsModelRequired": "选一个它用的模型",
+  "botsModelGone": "它用的模型已经不在了，换一个吧",
+  "botsNoTextModel": "还没有可用的文本模型，先在「设置 › 模型」里添加一个",
+  "avatarNameFox": "小狐狸",
+  "avatarNameCat": "小猫",
+  "avatarNameShiba": "柴犬",
+  "avatarNameOwl": "猫头鹰",
+  "avatarNameBear": "小熊",
+  "avatarNameRabbit": "兔子",
+  "avatarNamePanda": "熊猫",
+  "avatarNameOtter": "水獭",
+  "avatarNamePenguin": "企鹅",
+  "avatarNameKoala": "考拉",
+  "avatarNameDeer": "小鹿",
+  "avatarNameSquirrel": "松鼠",
+  "avatarNameWhale": "鲸鱼",
+  "avatarNameHedgehog": "刺猬",
+  "avatarNameDuck": "小鸭",
+  "avatarNameSheep": "绵羊",
+  "botsFieldInstructions": "指令",
+  "botsInstructionsPlaceholder": "告诉它是谁、擅长什么、该怎么回答……",
+  "botsCharCount": "{count} 字",
+  "@botsCharCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFieldPermission": "权限",
+  "botsPermissionFollow": "跟随全局",
+  "botsPermissionNoLooser": "全局设置是「请求批准」，这里不能更宽松",
+  "botsSaveFailed": "保存失败",
+  "botsSaveFailedDetail": "保存失败：{error}",
+  "botsCreating": "创建中…",
+  "botsCreateFailed": "创建失败",
+  "botsDraftHint": "选好模型就能创建，名字和指令以后随时能改",
+  "botsChooseAvatar": "选择头像",
+  "botsDeleteTitle": "删除「{name}」？",
+  "@botsDeleteTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsDeleteDetail": "它会退出所有群，记忆一起清掉；和它的私聊会移到「设置 › 已归档的聊天」。",
+  "botsDeleteFailed": "删除失败：{error}",
+  "@botsDeleteFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "botsDeleteAgent": "删除拍档",
+  "botsChatPlaceholder": "给 {name} 发消息",
+  "@botsChatPlaceholder": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsChatUnavailable": "找不到这个拍档的对话",
+  "botsLoadFailed": "拍档列表加载失败：{error}",
+  "@botsLoadFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSectionGroups": "群组",
+  "botsNewGroup": "新建群组",
+  "botsGroupMembers": "{count} 位成员",
+  "@botsGroupMembers": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsGroupReplying": "{name} 回复中…",
+  "@botsGroupReplying": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupPreview": "{name}：{text}",
+  "@botsGroupPreview": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "botsYou": "你",
+  "botsMenuPin": "置顶",
+  "botsMenuUnpin": "取消置顶",
+  "botsMenuMute": "静音",
+  "botsMenuUnmute": "取消静音",
+  "botsMuted": "已静音",
+  "botsGroupNameLabel": "群名称",
+  "botsGroupNamePlaceholder": "不填就用成员名字",
+  "botsGroupPickMembers": "选择成员，至少 2 个",
+  "botsGroupCreateFailed": "建群失败：{error}",
+  "@botsGroupCreateFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "botsFlowTitle": "回复进度",
+  "botsFlowShow": "显示回复进度",
+  "botsFlowHide": "收起回复进度",
+  "botsGroupEmpty": "发条消息开始吧：@ 谁就由谁回复，不 @ 就由群主安排",
+  "botsGroupPlaceholder": "发到「{name}」，用 @ 提及成员",
+  "@botsGroupPlaceholder": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsHintOwner": "群主 {name} 会判断该谁回复",
+  "@botsHintOwner": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsHintWillReply": "{names} 会回复",
+  "@botsHintWillReply": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "botsHintEveryone": "所有人都会回复",
+  "botsNameSeparator": "、",
+  "botsEveryoneMention": "所有人",
+  "botsEveryoneDesc": "让所有成员都回复",
+  "botsStopAll": "全部停止",
+  "botsReplyTo": "回复",
+  "botsQueued": "{names} 排队中",
+  "@botsQueued": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "botsReplyStopped": "已停止",
+  "botsReplyFailed": "没有回复",
+  "botsFailError": "出错了：{error}",
+  "@botsFailError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "botsFailMaxTurns": "步骤用完了，没做完就停下了",
+  "botsFailStalled": "一直在重复同样的操作，已自动停下",
+  "botsFailInterrupted": "Plume 中途退出，回复被打断了",
+  "botsFailNoReply": "这次没有给出回复",
+  "botsFailNotStarted": "没能开始回复",
+  "botsFailUnavailable": "它已不在群里，或者要回的消息找不到了",
+  "botsRetryFailed": "重试没成：{error}",
+  "@botsRetryFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRelayFrom": "接力自 {name}",
+  "@botsRelayFrom": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSendFailed": "发送失败：{error}",
+  "@botsSendFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "botsFormerMember": "已移出的成员",
+  "botsFlowEmpty": "发出消息后，这里会显示每位成员的回复进度",
+  "botsFlowProgress": "已回复 {done} / {total}",
+  "@botsFlowProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowProgressFailed": "已回复 {done} / {total}，{failed} 位出错",
+  "@botsFlowProgressFailed": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowRound": "第 {index} / {total} 轮",
+  "@botsFlowRound": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowPrevRound": "上一轮",
+  "botsFlowNextRound": "下一轮",
+  "botsFlowDetail": "{name} 的完整过程",
+  "@botsFlowDetail": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsJobQueued": "排队中",
+  "botsJobRunning": "回复中",
+  "botsJobStopped": "已停止",
+  "botsJobFailed": "出错了",
+  "botsGroupFieldMembers": "成员",
+  "botsGroupAddMember": "添加成员",
+  "botsGroupRemoveMember": "移出「{name}」",
+  "@botsGroupRemoveMember": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupOwner": "群主",
+  "botsGroupOwnerHint": "没人被 @ 时，由群主判断该谁回复",
+  "botsGroupOwnerPickFirst": "先选成员",
+  "botsGroupRemoveOwner": "移出「{name}」，群主转给「{next}」",
+  "@botsGroupRemoveOwner": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "next": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupOwnerMoved": "群主已转给「{name}」",
+  "@botsGroupOwnerMoved": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsDeleteOwnerNote": "它当群主的群（{groups}）会由最早入群的成员接任群主。",
+  "@botsDeleteOwnerNote": {
+    "placeholders": {
+      "groups": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteJudging": "群主 {name} 正在判断该谁回复…",
+  "@botsRouteJudging": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRoutePicked": "群主 {name} 安排 {names} 回复",
+  "@botsRoutePicked": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteSelf": "群主 {name} 决定自己回复",
+  "@botsRouteSelf": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteUnsure": "没判断出该谁回复，由群主 {name} 回复",
+  "@botsRouteUnsure": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteFailed": "判断出错，由群主 {name} 回复",
+  "@botsRouteFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteTimedOut": "判断超时，由群主 {name} 回复",
+  "@botsRouteTimedOut": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteInterrupted": "判断被打断，由群主 {name} 回复",
+  "@botsRouteInterrupted": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteStopped": "已停止，没有安排人回复",
+  "botsGroupMinMembers": "群里至少要留 2 个成员",
+  "botsGroupNoMoreBots": "所有拍档都已在群里",
+  "botsGroupDeleteTitle": "删除群组「{name}」？",
+  "@botsGroupDeleteTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupDeleteDetail": "群里的聊天记录会一起清掉，拍档本身不受影响。",
+  "botsGroupDelete": "删除群组",
+  "botsMemoryTitle": "记忆",
+  "botsMemoryHint": "它会记住和你聊过的重要事情，下次聊天还记得。这份记忆只属于它，你也可以在这里改。",
+  "botsMemoryToggle": "记住聊过的事",
+  "botsMemoryOff": "已关闭：它不会记住聊过的事。",
+  "botsMemoryOffKept": "已关闭：它不会记住新的事，也不会用到已记住的 {count} 条。重新打开就能接着用。",
+  "@botsMemoryOffKept": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsMemoryCount": "{count} 条",
+  "@botsMemoryCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsMemoryEmpty": "还没有记忆",
+  "botsMemoryAdd": "添加记忆",
+  "botsMemoryEdit": "修改",
+  "botsMemoryPlaceholder": "写一条要它长期记住的事，回车保存",
+  "botsMemoryFailed": "记忆读写失败：{error}",
+  "botsSkillsTitle": "技能",
+  "botsSkillsHint": "只有它能用的技能。全局技能在「设置 › 技能」里管理。",
+  "botsSkillsEmpty": "还没有。它发现值得复用的做法时会提一份草稿，你也可以自己添加。",
+  "botsSkillsPending": "待确认 · {count}",
+  "@botsSkillsPending": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsSkillAccept": "启用",
+  "botsSkillReject": "丢弃",
+  "botsSkillReplaces": "确认后会替换同名的现有技能",
+  "botsSkillShowContent": "查看内容",
+  "botsSkillHideContent": "收起内容",
+  "botsSkillToggle": "启用「{name}」",
+  "botsSkillAdd": "添加技能",
+  "botsSkillEdit": "修改技能",
+  "botsSkillNameLabel": "技能名称",
+  "botsSkillNameHint": "用小写字母、数字和短横线，比如 weekly-report",
+  "botsSkillNameTaken": "已经有叫 {name} 的技能了",
+  "@botsSkillNameTaken": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSkillDescLabel": "什么时候用",
+  "botsSkillDescPlaceholder": "一两句话说清它做什么、什么时候用",
+  "botsSkillContentLabel": "做法",
+  "botsSkillContentPlaceholder": "写下步骤、要检查的地方、模板或例子，支持 Markdown",
+  "botsSkillDeleteTitle": "删除技能「{name}」？",
+  "@botsSkillDeleteTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSkillDeleteDetail": "它以后不会再用这个技能，内容也一起删掉。",
+  "botsSkillDraftCard": "{name} 想记下一个技能：{skill}",
+  "@botsSkillDraftCard": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "skill": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSkillDraftMore": "还有 {count} 份待确认",
+  "@botsSkillDraftMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsSkillsFailed": "技能操作失败：{error}",
+  "botsTabConfigPending": "配置 · {count}",
+  "@botsTabConfigPending": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "planCollapseLabel": "收起计划",
   "planExpandLabel": "展开计划",
   "chatComposerPlaceholderApproval": "等待确认上方计划或请求，Esc 取消",

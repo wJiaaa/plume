@@ -9,6 +9,7 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
@@ -21,7 +22,7 @@ func (st *State) renderButtonNodeReactive(key string, ms *mountedSurface, initNo
 	styleMemo := ui.NewMemo(func() uischema.ActionStyle { return nodeFn().EffectiveStyle() })
 	var icon *ui.SVG
 	if initNode.Icon != "" {
-		icon = resolveSurfaceIcon(initNode.Icon)
+		icon = icons.ByName(initNode.Icon)
 	}
 	ui.DynamicOn(styleMemo.Get, func(actStyle uischema.ActionStyle) {
 		guard := newActionPressGuard()

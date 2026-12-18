@@ -455,8 +455,8 @@ func (h *Host) OnSpawnOfferResolved(ctx context.Context, req capext.SubsessionOf
 	})
 }
 
-// AttachRuntime 挂载角色策略过滤与 Hook、截断/删除级联订阅、活跃子智能体自动展板与定时调度器状态同步。
-// 重复调用前会先执行上一次返回的反注册闭包，解除订阅时清空策略、恢复先前工具过滤器并卸载 Hook。
+// AttachRuntime 恢复已落盘的角色策略，挂载角色策略过滤与 Hook、截断/删除级联订阅、活跃子智能体自动展板与定时调度器状态同步。
+// 重复调用前会先执行上一次返回的反注册闭包，解除订阅时清空内存中的策略（落盘记录保留）、恢复先前工具过滤器并卸载 Hook。
 func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Store) func() {
 	if h == nil || h.rt == nil {
 		return func() {}
@@ -470,6 +470,7 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 	if store == nil && rt.Data != nil {
 		store = rt.Data.Store
 	}
+	h.roles.Restore(store)
 	unregSched := func() {}
 	if h.scheduled != nil {
 		unregSched = h.scheduled.AttachRuntime(pluginRT)

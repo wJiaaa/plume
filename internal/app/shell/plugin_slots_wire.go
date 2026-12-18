@@ -12,6 +12,7 @@ import (
 
 	chatcomposer "plume/internal/app/chat/composer"
 	chatmd "plume/internal/app/chat/markdown"
+	chatmodelmenu "plume/internal/app/chat/modelmenu"
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
 	deskannotate "plume/internal/app/desktop/annotate"
@@ -79,12 +80,15 @@ func (a *app) wirePluginOpsHosts() {
 		},
 	})
 	a.collab = collab.New(collab.Deps{
-		App:           s,
-		Runtime:       a.RT,
-		DataDir:       a.DataDir,
-		Sessions:      a.sessions,
-		Turns:         a.turns,
-		Transcript:    &a.chat.transcript,
+		App:        s,
+		Runtime:    a.RT,
+		DataDir:    a.DataDir,
+		Sessions:   a.sessions,
+		Turns:      a.turns,
+		Transcript: &a.chat.transcript,
+		ChooseModelForPane: func(pane *state.ChatPane, modelIndex int) {
+			chatmodelmenu.ChooseModelForPane(s, &a.chat.modelmenu, pane, modelIndex)
+		},
 		SubagentTabs:  a.panels.subagentTabs,
 		WorktreeCoord: a.worktreeCoord,
 		PluginRuntime: a.pluginRT.Load,

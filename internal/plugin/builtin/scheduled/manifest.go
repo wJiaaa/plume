@@ -33,6 +33,8 @@ func BuildManifest(id pluginapi.Identity) (pluginapi.Manifest, error) {
 		Version:         norm.Version,
 		DisplayName:     "定时任务",
 		Description:     "定时自动发起新会话执行提示词，支持每日固定时刻与间隔分钟调度、启动补跑一次、失败提醒与独立管理页。",
+		Category:        pluginapi.CategoryWorkflow,
+		Icon:            "clock",
 		API:             norm.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation: pluginapi.ActivationSpec{
@@ -64,10 +66,14 @@ func BuildManifest(id pluginapi.Identity) (pluginapi.Manifest, error) {
 		Commands: buildCommandDecls(pluginapi.LocaleZhHans, nil),
 		UISlots: []pluginapi.UISlotDecl{
 			{
-				Kind:  pluginapi.UISlotPage,
-				ID:    RailPageID,
-				Title: "定时任务",
-				Icon:  "clock",
+				Kind:        pluginapi.UISlotPage,
+				ID:          RailPageID,
+				Title:       "定时任务",
+				Description: "定时自动化任务与执行记录",
+				Icon:        "clock",
+				Locales: map[string]pluginapi.UISlotText{
+					pluginapi.LocaleEn: {Title: "Scheduled", Description: "Scheduled automation and run history"},
+				},
 				Order: pageOrder,
 			},
 			{

@@ -521,10 +521,19 @@ export interface ReplyTransformRule {
   scope?: ReplyTransformScope;
 }
 
+/** 入口在某个界面语言下的标题与一句话说明（对齐 pkg/pluginapi UISlotText）。 */
+export interface UISlotText {
+  title?: string;
+  description?: string;
+}
+
 export interface UISlotDecl {
   kind: UISlotKind;
   id: string;
   title?: string;
+  description?: string;
+  /** 按界面语言覆盖 title 与 description；缺的语言或字段沿用默认值。 */
+  locales?: Partial<Record<"zh-Hans" | "en", UISlotText>>;
   entry?: string;
   presentation?: UISlotPresentation;
   icon?: string;
@@ -547,12 +556,19 @@ export interface ResourceLimits {
   maxMemoryMB?: number;
 }
 
+/** 插件目录分类（对齐 pkg/pluginapi PluginCategory）。 */
+export type PluginCategory = "workspace" | "collaboration" | "workflow" | "appearance" | "extension";
+
 export interface ManifestV2 {
   manifestVersion: 2;
   id: string;
   version: string;
   displayName: string;
   description?: string;
+  /** 插件目录里的分类，留空归入 extension。 */
+  category?: PluginCategory;
+  /** 插件目录里的图标名，与 uiSlots[].icon 同一套。 */
+  icon?: string;
   api: VersionRange;
   runtime: RuntimeKind;
   artifacts: Record<string, Artifact>;

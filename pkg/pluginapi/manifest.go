@@ -244,6 +244,7 @@ type UISlotDecl struct {
 	Kind             UISlotKind         `json:"kind"`
 	ID               string             `json:"id"`
 	Title            string             `json:"title,omitempty"`
+	Description      string             `json:"description,omitempty"`
 	Entry            string             `json:"entry,omitempty"`
 	Presentation     UISlotPresentation `json:"presentation,omitempty"`
 	Icon             string             `json:"icon,omitempty"`
@@ -261,6 +262,50 @@ type UISlotDecl struct {
 	ToolLine         json.RawMessage    `json:"toolLine,omitempty"`
 	Skin             json.RawMessage    `json:"skin,omitempty"`
 	ReplyTransform   json.RawMessage    `json:"replyTransform,omitempty"`
+	// Locales 按界面语言覆盖 Title 与 Description，键只收 zh-Hans 与 en；缺的语言或字段沿用默认值。
+	Locales map[string]UISlotText `json:"locales,omitempty"`
+}
+
+// UISlotText 是入口在某个界面语言下的标题与一句话说明。
+type UISlotText struct {
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+}
+
+// Text 返回入口在 locale 下的文案：清单给了该语言的译文就用译文，缺的字段回落到 Title 与 Description。
+func (d UISlotDecl) Text(locale string) UISlotText {
+	out := UISlotText{Title: d.Title, Description: d.Description}
+	if t, ok := d.Locales[locale]; ok {
+		if t.Title != "" {
+			out.Title = t.Title
+		}
+		if t.Description != "" {
+			out.Description = t.Description
+		}
+	}
+	return out
+}
+
+// PluginCategory 是插件在插件目录里的分类。
+type PluginCategory string
+
+// 插件目录的分类取值；清单留空时归入 CategoryExtension。
+const (
+	CategoryWorkspace     PluginCategory = "workspace"
+	CategoryCollaboration PluginCategory = "collaboration"
+	CategoryWorkflow      PluginCategory = "workflow"
+	CategoryAppearance    PluginCategory = "appearance"
+	CategoryExtension     PluginCategory = "extension"
+)
+
+// ValidPluginCategory 报告 c 是否为受支持的插件目录分类。
+func ValidPluginCategory(c PluginCategory) bool {
+	switch c {
+	case CategoryWorkspace, CategoryCollaboration, CategoryWorkflow, CategoryAppearance, CategoryExtension:
+		return true
+	default:
+		return false
+	}
 }
 
 // ResourceLimits 描述插件申请的并发度（1–8）与内存上限（≤ 512 MiB）。
@@ -276,6 +321,8 @@ type Manifest struct {
 	Version         string               `json:"version"`
 	DisplayName     string               `json:"displayName"`
 	Description     string               `json:"description,omitempty"`
+	Category        PluginCategory       `json:"category,omitempty"` // 插件目录里的分类，留空归入 extension
+	Icon            string               `json:"icon,omitempty"`     // 插件目录里的图标名，与 uiSlots[].icon 同一套
 	API             VersionRange         `json:"api"`
 	Runtime         RuntimeKind          `json:"runtime"`
 	Artifacts       map[string]Artifact  `json:"artifacts"`
@@ -319,7 +366,7 @@ var (
 		"manifestVersion", "id", "version", "displayName", "api", "runtime", "artifacts",
 	}
 	manifestOptionalFields = []string{
-		"description", "uiAssets", "activation", "observe", "manage",
+		"description", "category", "icon", "uiAssets", "activation", "observe", "manage",
 		"inject", "provides", "tools", "events", "interceptors",
 		"commands", "resources", "engines", "providers", "capabilities", "uiSlots", "limits",
 	}
@@ -351,6 +398,8 @@ func ParseManifest(raw []byte) (Manifest, error) {
 		Version:         r.ReqStr("version"),
 		DisplayName:     r.ReqStr("displayName"),
 		Description:     r.OptStr("description"),
+		Category:        PluginCategory(r.OptStr("category")),
+		Icon:            r.OptStr("icon"),
 		Runtime:         RuntimeKind(r.ReqStr("runtime")),
 	}
 	if r.Err != nil {

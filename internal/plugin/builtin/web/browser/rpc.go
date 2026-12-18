@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -197,7 +198,12 @@ func (p *browserPlugin) rpcState(
 	}
 	wallCopy := cloneWallInfo(st.lastWall)
 	activeID := pickActiveBrowserTabID(req.ResourceID, tabsResp, st.activeTabID)
-	st.activeTabID = activeID
+	// 因为宿主为每个 state 请求各起协程并发派发，切页前发出的旧请求可能晚于切页后的新请求到达，
+	// 所以偏好标签已被最新快照取代时只照常返回快照（宿主按请求世代丢弃旧响应），不回写缓存活跃页与面板标题。
+	superseded := statePreferenceSuperseded(req.ResourceID, tabsResp)
+	if !superseded {
+		st.activeTabID = activeID
+	}
 	curMountSeq := p.mountedPanels[surfaceID].mountSeq
 	p.mu.Unlock()
 
@@ -208,7 +214,9 @@ func (p *browserPlugin) rpcState(
 			break
 		}
 	}
-	p.syncPanelTitle(ctx, host, resolveActiveTabTitle(tabsResp.Tabs, activeID))
+	if !superseded {
+		p.syncPanelTitle(ctx, host, resolveActiveTabTitle(tabsResp.Tabs, activeID))
+	}
 
 	if approvals == nil {
 		approvals = []pluginapi.WebSurfaceApprovalView{}
@@ -398,6 +406,19 @@ func (p *browserPlugin) rpcNavigate(
 	default:
 		return pluginapi.WebSurfaceActionResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "unsupported navigate op")
 	}
+}
+
+// statePreferenceSuperseded 判断 state 请求携带的偏好标签是否已被请求发出后的切页取代。
+// 面板只展示用户活跃页或 Agent 锁定跟随页，偏好标签仍在却两者都不是，说明活跃页已在请求途中切走。
+func statePreferenceSuperseded(preferred string, tabsResp pluginapi.WebBrowserTabsResponse) bool {
+	id := strings.TrimSpace(preferred)
+	if id == "" || tabsResp.ActiveTab == nil || id == tabsResp.ActiveTab.ID {
+		return false
+	}
+	if lock := tabsResp.AgentLock; lock != nil && lock.Locked && lock.TabID == id {
+		return false
+	}
+	return slices.ContainsFunc(tabsResp.Tabs, func(t pluginapi.BrowserTabView) bool { return t.ID == id })
 }
 
 func pickActiveBrowserTabID(preferred string, tabsResp pluginapi.WebBrowserTabsResponse, cached string) string {

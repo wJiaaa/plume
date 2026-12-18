@@ -25,6 +25,8 @@ type PluginEntry struct {
 	ID               string
 	Name             string
 	Description      string
+	Category         pluginapi.PluginCategory // 清单声明的插件目录分类，可能为空
+	Icon             string                   // 清单声明的插件目录图标名，可能为空
 	Version          string
 	Generation       string
 	Origin           string
@@ -204,6 +206,8 @@ func (rt *Runtime) CatalogSnapshot() []PluginEntry {
 			ID:               p.ID,
 			Name:             name,
 			Description:      p.Description,
+			Category:         p.Category,
+			Icon:             p.Icon,
 			Version:          p.Version,
 			Generation:       p.Generation,
 			Origin:           string(p.Origin),

@@ -78,7 +78,7 @@ func (st *State) buildFooterPopoverHeader(kp string, pal ui.Reader[theme.Palette
 			if iconName == "" {
 				return
 			}
-			ui.Icon(resolveSurfaceIcon(iconName)).Style(
+			ui.Icon(icons.ByName(iconName)).Style(
 				s.Width(14), s.Height(14),
 				s.TextColor(theme.ColorOf(pal, colorInkMuted)),
 				s.NoShrink(true),
@@ -205,7 +205,7 @@ func (st *State) buildModalHeader(kp string, pal ui.Reader[theme.Palette], ms *m
 			if iconName == "" {
 				return
 			}
-			ui.Icon(resolveSurfaceIcon(iconName)).Style(
+			ui.Icon(icons.ByName(iconName)).Style(
 				s.Width(16), s.Height(16),
 				s.TextColor(theme.ColorOf(pal, colorInkMuted)),
 				s.NoShrink(true),

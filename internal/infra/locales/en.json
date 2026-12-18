@@ -1830,7 +1830,6 @@
   "stopCanceledWakeupsToast": "Stopped and canceled {count, plural, one{1 scheduled wakeup} other{{count} scheduled wakeups}}",
   "envSectionScripts": "Project scripts",
   "envSectionJobs": "Background jobs",
-  "envSectionWakeups": "Scheduled",
   "envSectionCompactions": "Compactions",
   "toolVerbBashOutput": "Check background output",
   "toolVerbMonitor": "Monitor output",
@@ -2110,7 +2109,6 @@
   "browserPluginName": "Built-in Browser",
   "browserPluginDesc": "Browse web pages beside your workspace, inspect elements, and provide controlled browser tools to the Agent.",
   "browserPanelTitle": "Browser",
-  "browserPanelDesc": "Open web pages and local HTML documents beside your chat",
   "browserNewTab": "New tab",
   "browserCloseTab": "Close tab",
   "browserBack": "Back",
@@ -2339,7 +2337,6 @@
   "docPrevSlideCount": "{count} slides",
   "prPluginName": "Pull Requests",
   "prPluginDesc": "Connect GitHub, GitLab, Gitee, and Gitea/Forgejo to browse, review, and collaborate with the Agent on pull requests.",
-  "prPageTitle": "Pull Requests",
   "prRefresh": "Refresh",
   "prRefreshing": "Refreshing…",
   "prBack": "Back to list",
@@ -3705,10 +3702,6 @@
       }
     }
   },
-  "sidebarNavScheduledDesc": "Scheduled automation and run history",
-  "sidebarNavGalleryDesc": "Generated images and editing",
-  "sidebarNavPullRequestsDesc": "Pull requests and reviews",
-  "sidebarNavSSHDesc": "Remote monitoring and terminals",
   "sidebarNavPluginDesc": "Plugin workspace",
   "trayShowWindow": "Show Plume",
   "trayHideWindow": "Hide Plume",
@@ -4125,6 +4118,447 @@
   "settingsReadingSampleDense": "### 1. Upstream `cdn` field check\n\nRead `Profile` and `InlineSurface` inside `chat_markdown.go`. When `InlineStyle` is `none`, background painting is skipped while keeping `contrastRatio >= 4.5` and **bold `cdnUrl`** crisp.\n\n- Merge legacy `inlineCodeMode` and `inlineCodeBorder` into `markdownStyle`.\n  - Preserve zero boundaries like `inlineTintPct: 0` and `inlineRadius: 0`; see [spec](https://example.com/spec).",
   "settingsReadingSampleDoc": "## Rhythm & hierarchy preview\n\n> Thoughtful typography keeps your eyes gliding smoothly without noisy patch backgrounds.\n\n---\n\n| Token | Range | Notes |\n| :--- | :--- | :--- |\n| `lineHeight` | `1.60–1.72` | Balances breathing room and density |\n| `inlineTint` | `4%–6%` | Warm canvases derive tint from ink |\n| `codeRadius` | `6–10 px` | Soft concentric corners with cards |",
   "settingsReadingSampleCode": "```python\ndef resolve_profile(params: Parameters) -> Profile:\n    # clamp bounds and guard composited contrast\n    return build_profile(params.normalized())\n```\n\n```\nexport GOWORK=off && make check-fast\n```",
+  "botsNewAgent": "New partner",
+  "botsSearchPlaceholder": "Search partners",
+  "botsSectionAgents": "Partners",
+  "botsNoMatch": "No matching partners",
+  "botsSidebarEmpty": "No partners yet",
+  "botsStatusReplying": "Replying…",
+  "botsStatusAwaiting": "Waiting for you",
+  "botsStatusFailed": "Something went wrong",
+  "botsEmptyTitle": "Create a partner and chat with it",
+  "botsTabChat": "Chat",
+  "botsTabConfig": "Configure",
+  "botsDefaultName": "New partner",
+  "botsNameLabel": "Name",
+  "botsDescriptionPlaceholder": "One-line description (optional)",
+  "botsFieldModel": "Model",
+  "botsModelTip": "The model it uses. Change it in Configure",
+  "botsModelRequired": "Choose a model for it",
+  "botsModelGone": "Its model is no longer available. Pick another one.",
+  "botsNoTextModel": "No text model yet. Add one in Settings › Models first",
+  "avatarNameFox": "Fox",
+  "avatarNameCat": "Cat",
+  "avatarNameShiba": "Shiba",
+  "avatarNameOwl": "Owl",
+  "avatarNameBear": "Bear",
+  "avatarNameRabbit": "Rabbit",
+  "avatarNamePanda": "Panda",
+  "avatarNameOtter": "Otter",
+  "avatarNamePenguin": "Penguin",
+  "avatarNameKoala": "Koala",
+  "avatarNameDeer": "Deer",
+  "avatarNameSquirrel": "Squirrel",
+  "avatarNameWhale": "Whale",
+  "avatarNameHedgehog": "Hedgehog",
+  "avatarNameDuck": "Duck",
+  "avatarNameSheep": "Sheep",
+  "botsFieldInstructions": "Instructions",
+  "botsInstructionsPlaceholder": "Tell it who it is, what it's good at and how to answer…",
+  "botsCharCount": "{count} chars",
+  "botsFieldPermission": "Permission",
+  "botsPermissionFollow": "Follow global",
+  "botsPermissionNoLooser": "The global setting is “Ask for approval”, so this can't be looser",
+  "botsSaveFailed": "Save failed",
+  "botsSaveFailedDetail": "Couldn't save: {error}",
+  "botsCreating": "Creating…",
+  "botsCreateFailed": "Couldn't create",
+  "botsDraftHint": "Pick a model to create it. You can change the name and instructions any time",
+  "botsChooseAvatar": "Choose avatar",
+  "botsDeleteTitle": "Delete “{name}”?",
+  "botsDeleteDetail": "It leaves all its groups and its memory is cleared. Your chat with it moves to Settings › Archived chats.",
+  "botsDeleteFailed": "Couldn't delete: {error}",
+  "botsDeleteAgent": "Delete partner",
+  "botsChatPlaceholder": "Message {name}",
+  "botsChatUnavailable": "This partner's chat can't be found",
+  "botsLoadFailed": "Couldn't load partners: {error}",
+  "botsSectionGroups": "Groups",
+  "botsNewGroup": "New group",
+  "botsGroupMembers": "{count} members",
+  "@botsGroupMembers": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsGroupReplying": "{name} is replying…",
+  "@botsGroupReplying": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupPreview": "{name}: {text}",
+  "@botsGroupPreview": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "botsYou": "You",
+  "botsMenuPin": "Pin",
+  "botsMenuUnpin": "Unpin",
+  "botsMenuMute": "Mute",
+  "botsMenuUnmute": "Unmute",
+  "botsMuted": "Muted",
+  "botsGroupNameLabel": "Group name",
+  "botsGroupNamePlaceholder": "Defaults to member names",
+  "botsGroupPickMembers": "Pick at least 2 members",
+  "botsGroupCreateFailed": "Couldn't create the group: {error}",
+  "@botsGroupCreateFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "botsFlowTitle": "Activity",
+  "botsFlowShow": "Show activity",
+  "botsFlowHide": "Hide activity",
+  "botsGroupEmpty": "Send a message to get started. @ someone to pick who replies, or let the owner decide.",
+  "botsGroupPlaceholder": "Message {name}, @ to mention members",
+  "@botsGroupPlaceholder": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsHintOwner": "Owner {name} will decide who replies",
+  "@botsHintOwner": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsHintWillReply": "{names} will reply",
+  "@botsHintWillReply": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "botsHintEveryone": "Everyone will reply",
+  "botsNameSeparator": ", ",
+  "botsEveryoneMention": "everyone",
+  "botsEveryoneDesc": "Ask every member to reply",
+  "botsStopAll": "Stop all",
+  "botsReplyTo": "Reply",
+  "botsQueued": "{names} queued",
+  "@botsQueued": {
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "botsReplyStopped": "Stopped",
+  "botsReplyFailed": "No reply",
+  "botsFailError": "Something went wrong: {error}",
+  "@botsFailError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "botsFailMaxTurns": "Ran out of steps before finishing",
+  "botsFailStalled": "Kept repeating the same steps, so it was stopped",
+  "botsFailInterrupted": "Plume closed midway and the reply was cut off",
+  "botsFailNoReply": "Didn't give a reply this time",
+  "botsFailNotStarted": "Couldn't start replying",
+  "botsFailUnavailable": "It's no longer in the group, or the message is gone",
+  "botsRetryFailed": "Couldn't retry: {error}",
+  "@botsRetryFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRelayFrom": "Relayed from {name}",
+  "@botsRelayFrom": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSendFailed": "Couldn't send: {error}",
+  "@botsSendFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "botsFormerMember": "Former member",
+  "botsFlowEmpty": "Each member's progress shows up here after you send a message",
+  "botsFlowProgress": "{done} of {total} replied",
+  "@botsFlowProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowProgressFailed": "{done} of {total} replied, {failed} failed",
+  "@botsFlowProgressFailed": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowRound": "Round {index} of {total}",
+  "@botsFlowRound": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowPrevRound": "Previous round",
+  "botsFlowNextRound": "Next round",
+  "botsFlowDetail": "{name}'s full reply",
+  "@botsFlowDetail": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsJobQueued": "Queued",
+  "botsJobRunning": "Replying",
+  "botsJobStopped": "Stopped",
+  "botsJobFailed": "Failed",
+  "botsGroupFieldMembers": "Members",
+  "botsGroupAddMember": "Add member",
+  "botsGroupRemoveMember": "Remove {name}",
+  "@botsGroupRemoveMember": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupOwner": "Owner",
+  "botsGroupOwnerHint": "When no one is mentioned, the owner decides who replies",
+  "botsGroupOwnerPickFirst": "Pick members first",
+  "botsGroupRemoveOwner": "Remove {name}; {next} becomes owner",
+  "@botsGroupRemoveOwner": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "next": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupOwnerMoved": "{name} is now the owner",
+  "@botsGroupOwnerMoved": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsDeleteOwnerNote": "Groups it owns ({groups}) pass to their earliest-joined member.",
+  "@botsDeleteOwnerNote": {
+    "placeholders": {
+      "groups": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteJudging": "Owner {name} is deciding who should reply…",
+  "@botsRouteJudging": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRoutePicked": "Owner {name} asked {names} to reply",
+  "@botsRoutePicked": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteSelf": "Owner {name} will reply",
+  "@botsRouteSelf": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteUnsure": "Couldn't tell who should reply, so owner {name} replies",
+  "@botsRouteUnsure": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteFailed": "Deciding failed, so owner {name} replies",
+  "@botsRouteFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteTimedOut": "Deciding took too long, so owner {name} replies",
+  "@botsRouteTimedOut": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteInterrupted": "Deciding was cut off, so owner {name} replies",
+  "@botsRouteInterrupted": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteStopped": "Stopped before anyone was asked to reply",
+  "botsGroupMinMembers": "A group needs at least 2 members",
+  "botsGroupNoMoreBots": "Every partner is already in this group",
+  "botsGroupDeleteTitle": "Delete group \"{name}\"?",
+  "@botsGroupDeleteTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupDeleteDetail": "The group's messages are deleted too. The partners themselves stay.",
+  "botsGroupDelete": "Delete group",
+  "botsMemoryTitle": "Memory",
+  "botsMemoryHint": "It remembers important things from your chats and recalls them next time. This memory belongs only to this partner, and you can edit it here.",
+  "botsMemoryToggle": "Remember chats",
+  "botsMemoryOff": "Off: it won't remember anything from your chats.",
+  "botsMemoryOffKept": "Off: it won't remember new things or use the {count} it already remembers. Turn it back on to pick up where it left off.",
+  "@botsMemoryOffKept": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsMemoryCount": "{count} saved",
+  "@botsMemoryCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsMemoryEmpty": "Nothing remembered yet",
+  "botsMemoryAdd": "Add memory",
+  "botsMemoryEdit": "Edit",
+  "botsMemoryPlaceholder": "Something it should always remember. Press Enter to save",
+  "botsMemoryFailed": "Couldn't update memory: {error}",
+  "botsSkillsTitle": "Skills",
+  "botsSkillsHint": "Skills only this partner uses. Manage global skills in Settings › Skills.",
+  "botsSkillsEmpty": "None yet. It proposes a draft when it finds something worth reusing, or you can add one yourself.",
+  "botsSkillsPending": "To review · {count}",
+  "@botsSkillsPending": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsSkillAccept": "Enable",
+  "botsSkillReject": "Discard",
+  "botsSkillReplaces": "Enabling it replaces the existing skill with the same name",
+  "botsSkillShowContent": "Show content",
+  "botsSkillHideContent": "Hide content",
+  "botsSkillToggle": "Enable {name}",
+  "botsSkillAdd": "Add skill",
+  "botsSkillEdit": "Edit skill",
+  "botsSkillNameLabel": "Skill name",
+  "botsSkillNameHint": "Lowercase letters, digits and hyphens, e.g. weekly-report",
+  "botsSkillNameTaken": "There's already a skill called {name}",
+  "@botsSkillNameTaken": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSkillDescLabel": "When to use it",
+  "botsSkillDescPlaceholder": "One or two sentences on what it does and when to use it",
+  "botsSkillContentLabel": "Instructions",
+  "botsSkillContentPlaceholder": "Steps, checks, templates or examples. Markdown works.",
+  "botsSkillDeleteTitle": "Delete the skill “{name}”?",
+  "@botsSkillDeleteTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSkillDeleteDetail": "It won't use this skill anymore, and its content is deleted too.",
+  "botsSkillDraftCard": "{name} wants to save a skill: {skill}",
+  "@botsSkillDraftCard": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "skill": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSkillDraftMore": "{count} more to review",
+  "@botsSkillDraftMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsSkillsFailed": "Couldn't update skills: {error}",
+  "botsTabConfigPending": "Configure · {count}",
+  "@botsTabConfigPending": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "planCollapseLabel": "Collapse plan",
   "planExpandLabel": "Expand plan",
   "chatComposerPlaceholderApproval": "Waiting for confirmation above, Esc to cancel",

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Plume 内置插件原生视图机械门禁（T05）：
 1. 物理清旧校验（D01–D39 已删文件/目录与退役符号零残留）；
-2. internal/app/state/extensions/views/... 13 叶子包直接依赖隔离、零锁与包级 GoDoc；
-3. 14 份内置契约清单槽位排他性、shell/*.go 全量 27 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
+2. internal/app/state/extensions/views/... 14 叶子包直接依赖隔离、零锁与包级 GoDoc；
+3. 15 份内置契约清单槽位排他性、shell/*.go 全量 29 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
 4. 支持 --self-test（临时隔离目录全覆盖正反例自测，零 git 历史依赖）与 --root <dir>。
 """
 
@@ -68,8 +68,9 @@ RETIRED_GLOBAL_SYMBOLS: tuple[str, ...] = (
     "NativeViewPayloadSeq",
 )
 
-# 13 个内置原生视图叶子包（相对 internal/app/state/extensions/views）。
+# 14 个内置原生视图叶子包（相对 internal/app/state/extensions/views）。
 EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
+    "collab/bots",
     "collab/review",
     "collab/sessions",
     "collab/sidechat",
@@ -85,8 +86,9 @@ EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
     "scheduled",
 )
 
-# 14 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
+# 15 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
 BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
+    "collab/bots": "plume.bots",
     "collab/review": "plume.review",
     "collab/sessions": "plume.sessions",
     "collab/sidechat": "plume.side-chat",
@@ -103,7 +105,7 @@ BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "web/preview": "plume.preview",
 }
 
-# 全部 27 项内置原生视图静态绑定键（V01–V25 + V15b + Stage 3.5 subagent-delivery）。
+# 全部 29 项内置原生视图静态绑定键（V01–V25 + V15b + Stage 3.5 subagent-delivery + Bots 页面与左栏）。
 EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.worktree", "composer_chip", "worktree_chip"),
     ("plume.worktree", "native_settings", "settings"),
@@ -132,6 +134,8 @@ EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.browser", "panel", "browser-panel"),
     ("plume.browser", "native_settings", "browser-settings"),
     ("plume.usage", "settings", "usage"),
+    ("plume.bots", "page", "bots"),
+    ("plume.bots", "page_sidebar", "bots-sidebar"),
 )
 
 # pkg/pluginapi UISlotKind 常量名到线协议字符串的映射。
@@ -815,7 +819,7 @@ def _check_view_import(rel_file: str, imp_path: str, line_no: int) -> str | None
 
 
 def check_views_isolation(root: Path, errors: list[str]) -> int:
-    """② internal/app/state/extensions/views/... 13 叶子包直接依赖、零锁与 GoDoc 校验。"""
+    """② internal/app/state/extensions/views/... 14 叶子包直接依赖、零锁与 GoDoc 校验。"""
     views_root = root / "internal/app/state/extensions/views"
     if not views_root.is_dir():
         errors.append("[Views] 缺少视图根目录: internal/app/state/extensions/views")
@@ -832,7 +836,7 @@ def check_views_isolation(root: Path, errors: list[str]) -> int:
                 errors.append(f"[Views] views/ 根目录不得建 Go 包，发现文件: {', '.join(sorted(go_files))}")
             continue
         if rel_dir not in expected_set and go_files:
-            errors.append(f"[Views] 非 13 个指定叶子包目录不得存放 Go 文件: views/{rel_dir} ({', '.join(sorted(go_files))})")
+            errors.append(f"[Views] 非 14 个指定叶子包目录不得存放 Go 文件: views/{rel_dir} ({', '.join(sorted(go_files))})")
 
     total_prod_files = 0
     for leaf in EXPECTED_VIEW_LEAVES:
@@ -892,7 +896,7 @@ def check_views_isolation(root: Path, errors: list[str]) -> int:
 
 
 def load_builtin_pkg_consts(root: Path) -> dict[str, dict[str, str]]:
-    """收集 14 个内置契约插件包的全部简单字符串常量（按完整 import 路径索引）。"""
+    """收集 15 个内置契约插件包的全部简单字符串常量（按完整 import 路径索引）。"""
     out: dict[str, dict[str, str]] = {}
     for rel_pkg in BUILTIN_MANIFEST_PLUGINS:
         pkg_dir = root / "internal/plugin/builtin" / rel_pkg
@@ -910,7 +914,7 @@ def load_builtin_pkg_consts(root: Path) -> dict[str, dict[str, str]]:
 
 
 def check_manifests_and_bindings(root: Path, errors: list[str]) -> tuple[int, int]:
-    """③ 14 份内置清单槽位排他性 + shell wire_*.go 27 项静态原生绑定 + 关键测试存在性核查。"""
+    """③ 15 份内置清单槽位排他性 + shell wire_*.go 29 项静态原生绑定 + 关键测试存在性核查。"""
     pkg_consts_by_import = load_builtin_pkg_consts(root)
     manifest_slots_by_plugin: dict[str, set[tuple[str, str]]] = {}
     manifest_count = 0
@@ -992,7 +996,7 @@ def check_manifests_and_bindings(root: Path, errors: list[str]) -> tuple[int, in
                 seen_pairs.add(pair)
         manifest_slots_by_plugin[expected_pid] = seen_pairs
 
-    # 校验全部 27 项原生绑定键在对应内置清单中均有声明。
+    # 校验全部 29 项原生绑定键在对应内置清单中均有声明。
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         slots = manifest_slots_by_plugin.get(pid)
         if slots is not None and (kind, sid) not in slots:
@@ -1207,7 +1211,7 @@ def _write_text(path: Path, content: str) -> None:
 
 def _build_valid_synthetic_repo(root: Path) -> None:
     """构造通过全部门禁规则的最小合法合成仓库。"""
-    # 1. 13 个视图叶子包（带包注释、合法导入、无锁）。
+    # 1. 14 个视图叶子包（带包注释、合法导入、无锁）。
     for leaf in EXPECTED_VIEW_LEAVES:
         pkg_name = leaf.rsplit("/", 1)[-1]
         _write_text(
@@ -1229,7 +1233,7 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 2. 14 份内置契约插件清单（含全部 27 个原生绑定对应槽位 + session-status-cards）。
+    # 2. 15 份内置契约插件清单（含全部 29 个原生绑定对应槽位 + session-status-cards）。
     slots_by_pid: dict[str, list[tuple[str, str]]] = {pid: [] for pid in BUILTIN_MANIFEST_PLUGINS.values()}
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         slots_by_pid[pid].append((kind, sid))
@@ -1262,7 +1266,7 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 3. shell wire_views.go 注册全部 27 项原生绑定键。
+    # 3. shell wire_views.go 注册全部 29 项原生绑定键。
     reg_lines = []
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         reg_lines.append(

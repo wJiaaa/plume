@@ -272,6 +272,8 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		Version:         id.Version,
 		DisplayName:     zhTexts.pluginName,
 		Description:     zhTexts.pluginDesc,
+		Category:        pluginapi.CategoryCollaboration,
+		Icon:            "bot",
 		API:             id.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation: pluginapi.ActivationSpec{
@@ -365,10 +367,13 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		},
 		UISlots: []pluginapi.UISlotDecl{
 			{
-				Kind:          pluginapi.UISlotPanel,
-				ID:            PanelSlotID,
-				Title:         zhTexts.panelTitle,
-				Icon:          "bot",
+				Kind:  pluginapi.UISlotPanel,
+				ID:    PanelSlotID,
+				Title: zhTexts.panelTitle,
+				Icon:  "bot",
+				Locales: map[string]pluginapi.UISlotText{
+					pluginapi.LocaleEn: {Title: enTexts.panelTitle, Description: enTexts.pluginName},
+				},
 				MultiInstance: true,
 				Order:         pluginPriority,
 			},

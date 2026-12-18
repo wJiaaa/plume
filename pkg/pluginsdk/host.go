@@ -4,6 +4,8 @@ package pluginsdk
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -446,4 +448,47 @@ func (h *Host) callCapabilityJSON(ctx context.Context, cap pluginapi.Capability,
 		return pluginapi.NewError(pluginapi.CodeProtocolError, "failed to decode capability result")
 	}
 	return nil
+}
+
+// QuotaRetry 是能力调用被宿主限流时的重试策略。宿主按插件统计调用频率，超出时直接拒绝并返回可重试的
+// quota_exceeded，附带建议等待的 RetryAfterMs；插件用它按建议等一等再试，不必各写一套退避。
+// 零值即默认策略。
+type QuotaRetry struct {
+	// MaxRetries 是首次调用之后最多再试几次；不大于 0 时取默认的 4 次。
+	MaxRetries int
+}
+
+const (
+	defaultQuotaRetries = 4
+	// 单次等待夹在这两个值之间：宿主建议得太短时至少错开一点，太长时不让调用方干等。
+	minQuotaWait = 50 * time.Millisecond
+	maxQuotaWait = 2 * time.Second
+)
+
+// RetryQuota 按默认策略执行 call，规则见 QuotaRetry.Do。
+func RetryQuota(ctx context.Context, call func() error) error {
+	return QuotaRetry{}.Do(ctx, call)
+}
+
+// Do 执行 call。只有宿主可重试的 quota_exceeded 才重试：按错误里的 RetryAfterMs 等待（夹在 50ms 与 2s 之间）后再调，
+// 重试次数用完仍被限流就返回最后一次的错误；其他错误原样返回。等待期间 ctx 结束则立即返回 ctx 的错误。
+func (q QuotaRetry) Do(ctx context.Context, call func() error) error {
+	retries := q.MaxRetries
+	if retries <= 0 {
+		retries = defaultQuotaRetries
+	}
+	for attempt := 0; ; attempt++ {
+		err := call()
+		var perr *pluginapi.Error
+		if err == nil || attempt >= retries || !errors.As(err, &perr) || perr.Code != pluginapi.CodeQuotaExceeded || !perr.Retryable {
+			return err
+		}
+		timer := time.NewTimer(min(max(time.Duration(perr.RetryAfterMs)*time.Millisecond, minQuotaWait), maxQuotaWait))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
 }
