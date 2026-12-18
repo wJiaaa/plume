@@ -26,21 +26,26 @@ type SSHRecovery struct {
 	Retry func() SSHMerge
 	// TakeMerged 返回打开主机库时已并回来、还没提示过的结果（新加回来的台数、改用较新版本的台数）并清零。
 	TakeMerged func() (added, updated int)
-	// Pending 返回打开主机库时有没有备份并好了却没能写回、或一时读不出：系统凭据库就算都读过了，也要留「找回」让用户处理好后再试。
+	// Pending 返回打开主机库时有没有备份并好了却没能写回、一时读不出，或主机库没能打开：系统凭据库就算都读过了，
+	// 也要留「找回」让用户处理好后再试。
 	Pending func() bool
+	// KeyDamaged 返回主机库是否发现主密钥文件 vault.key 本身坏了：这时旧主密钥也并不回来，不再提 SSH 主机库。
+	KeyDamaged func() bool
 }
 
 // SSHMerge 是一次再并 SSH 主机库的结果。台数按合并前的主机列表算，同一台只算一次。
 type SSHMerge struct {
 	// Added 是新加回来的主机台数，Updated 是改用备份里较新版本的已有主机台数，Libraries 是并好的备份份数。
 	Added, Updated, Libraries int
-	// Err 非空表示还有备份没并成，可以再点「找回」重试；NotSaved 区分是并好了却没能写回主机库，还是备份一时读不出。
-	Err      error
-	NotSaved bool
+	// Err 非空表示还有备份没并成，可以再点「找回」重试。NotSaved 表示并好了却没能写回主机库，OpenFailed 表示主机库没能打开，
+	// 都不是时是备份一时读不出。
+	Err        error
+	NotSaved   bool
+	OpenFailed bool
 }
 
 // vaultRecovery 是找回流程的界面状态，只在主线程读写。sshLocked 缓存挪旁主机库份数，免得界面每次重算都去列目录；
-// sshRetry 表示 SSH 主机库有备份并好了却没能写回、或一时读不出：系统凭据库就算都读过了，也值得让用户处理好磁盘或权限后再点「找回」。
+// sshRetry 表示 SSH 主机库有备份并好了却没能写回、一时读不出，或主机库没能打开：系统凭据库就算都读过了，也值得让用户处理好磁盘或权限后再点「找回」。
 type vaultRecovery struct {
 	dialogOpen bool
 	busy       bool
@@ -97,7 +102,8 @@ func VaultRecoverable(a *state.App) bool {
 	return strings.TrimSpace(a.DataDir) != "" && vault.LegacyRecoverable(a.DataDir)
 }
 
-// VaultRecoveryActionable 返回现在点「找回」有没有用：还有系统凭据库可读，或这个进程里 SSH 主机库并好了却没能写回、值得再写一次。
+// VaultRecoveryActionable 返回现在点「找回」有没有用：还有系统凭据库可读，或 SSH 主机库（打开时或上次再并时）并好了却没能写回、
+// 备份一时读不出、主机库没能打开，值得处理好后再试一次。
 func VaultRecoveryActionable(a *state.App, h *Host) bool {
 	return VaultRecoverable(a) || (h != nil && h.recovery.sshRetry)
 }
@@ -203,60 +209,110 @@ func (a *view) finishVaultRecovery(out vault.LegacyOutcome) {
 		}
 	}
 	a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays, kit.DomainChat)
-	res.left = a.unrecovered()
-	res.retryable = VaultRecoveryActionable(a.app, h)
+	res.retryLeft, res.reenterLeft = a.splitUnrecovered()
 	for _, t := range recoveryToasts(locales.In(locales.ActiveLocale()), res) {
 		a.app.PushToast(t)
 	}
 }
 
 // recoveryResult 汇总一次「找回」的结果：找回了哪几家的 Key、并回来几台 SSH 主机，还读不出什么，读凭据库与写盘的结果。
+// 还没找回的分两份：retryLeft 是再点「找回」还可能拿回的（与横幅点名的一致），reenterLeft 是确定找不回、需要的话只能重新填写的。
 type recoveryResult struct {
-	recovered []string
-	ssh       SSHMerge
-	left      RecoveryNeeds
-	out       vault.LegacyOutcome
-	retryable bool
+	recovered              []string
+	ssh                    SSHMerge
+	retryLeft, reenterLeft RecoveryNeeds
+	out                    vault.LegacyOutcome
 }
 
-// recoveryToasts 把一次找回的结果说成提示：找回了哪些、还差哪些、再点「找回」还是只能重新填写；写盘失败另起一条说原因和下一步。
-// 没有要说的就不提示。
+// splitUnrecovered 把还读不出的数据分成再点「找回」可能拿回的和确定找不回的两份。
+func (a *view) splitUnrecovered() (retry, reenter RecoveryNeeds) {
+	all := a.unrecovered()
+	if VaultRecoveryActionable(a.app, a.host) {
+		retry = VaultRecoveryNeeds(a.app, a.host)
+	}
+	for _, name := range all.Providers {
+		if !slices.Contains(retry.Providers, name) {
+			reenter.Providers = append(reenter.Providers, name)
+		}
+	}
+	reenter.SSHLibraries = max(all.SSHLibraries-retry.SSHLibraries, 0)
+	return retry, reenter
+}
+
+// recoveryToasts 把一次找回的结果说成提示：找回了哪些、还差哪些（再点「找回」还能拿回的与只能重新填写的分开说），
+// 什么都没找回时说读系统凭据库的结果；找回记录写不进去、SSH 主机库没能打开、读出或写回时各另起一条说原因和下一步。
+// 先说 Key 再说 SSH 主机库；没有要说的就不提示。
 func recoveryToasts(m locales.Messages, r recoveryResult) []ui.Toast {
 	var got []string
 	if len(r.recovered) > 0 {
 		got = append(got, keysOf(m, r.recovered))
 	}
 	got = append(got, sshHostItems(m, r.ssh)...)
-	gotText, left := joinRecoveryItems(m, got), r.left.Describe(m)
 	var toasts []ui.Toast
-	switch {
-	case gotText != "" && left == "":
-		toasts = append(toasts, ui.Toast{Title: m.VaultRecoveryDone(gotText), Type: "success"})
-	case gotText != "" && r.retryable:
-		toasts = append(toasts, ui.Toast{Title: m.VaultRecoveryPartialRetry(gotText, left), Type: "warning"})
-	case gotText != "":
-		toasts = append(toasts, ui.Toast{Title: m.VaultRecoveryPartialReenter(gotText, left), Type: "warning"})
+	if gotText := joinRecoveryItems(m, got); gotText != "" {
+		toasts = append(toasts, recoveredToast(m, gotText, r))
+	} else if r.out.SaveErr == nil {
+		if t, ok := nothingRecoveredToast(m, r); ok {
+			toasts = append(toasts, t)
+		}
 	}
 	if r.out.SaveErr != nil {
 		toasts = append(toasts, ui.Toast{Title: m.VaultRecoverySaveFailed(), Type: "error"})
 	}
-	switch {
-	case r.ssh.Err != nil && r.ssh.NotSaved:
-		toasts = append(toasts, ui.Toast{Title: m.VaultRecoverySSHSaveFailed(), Type: "error"})
-	case r.ssh.Err != nil:
-		toasts = append(toasts, ui.Toast{Title: m.VaultRecoverySSHReadFailed(), Type: "error"})
+	if t, ok := sshFailureToast(m, r.ssh); ok {
+		toasts = append(toasts, t)
 	}
-	if gotText != "" || left == "" || r.out.SaveErr != nil || r.ssh.Err != nil {
-		return toasts
+	return toasts
+}
+
+// recoveredToast 说找回了哪些；还差的按「再点「找回」还能拿回」与「只能重新填写」分开说，两种都有时一起说。
+func recoveredToast(m locales.Messages, gotText string, r recoveryResult) ui.Toast {
+	retry, reenter := r.retryLeft.Describe(m), r.reenterLeft.Describe(m)
+	switch {
+	case retry == "" && reenter == "":
+		return ui.Toast{Title: m.VaultRecoveryDone(gotText), Type: "success"}
+	case reenter == "":
+		return ui.Toast{Title: m.VaultRecoveryPartialRetry(gotText, retry), Type: "warning"}
+	case retry == "":
+		return ui.Toast{Title: m.VaultRecoveryPartialReenter(gotText, reenter), Type: "warning"}
+	default:
+		return ui.Toast{Title: m.VaultRecoveryPartialMixed(gotText, retry, reenter), Type: "warning"}
+	}
+}
+
+// nothingRecoveredToast 在这次什么都没找回时说读系统凭据库的结果。
+// SSH 主机库这次另有一条出错提示时这里只说 Key，免得两条提示对同一份主机库说法打架。
+func nothingRecoveredToast(m locales.Messages, r recoveryResult) (ui.Toast, bool) {
+	left := RecoveryNeeds{Providers: append(slices.Clone(r.retryLeft.Providers), r.reenterLeft.Providers...)}
+	if r.ssh.Err == nil {
+		left.SSHLibraries = r.retryLeft.SSHLibraries + r.reenterLeft.SSHLibraries
+	}
+	leftText := left.Describe(m)
+	if leftText == "" {
+		return ui.Toast{}, false
 	}
 	store, reason := credentialStoreNames(m)
 	switch {
 	case r.out.ReadErr != nil:
-		return append(toasts, ui.Toast{Title: m.VaultRecoveryFailed(store, reason, left), Type: "error"})
+		return ui.Toast{Title: m.VaultRecoveryFailed(store, reason, leftText), Type: "error"}, true
 	case !r.out.Held:
-		return append(toasts, ui.Toast{Title: m.VaultRecoveryAbsent(store, left), Type: "warning"})
+		return ui.Toast{Title: m.VaultRecoveryAbsent(store, leftText), Type: "warning"}, true
 	default:
-		return append(toasts, ui.Toast{Title: m.VaultRecoveryUndecryptable(left), Type: "warning"})
+		return ui.Toast{Title: m.VaultRecoveryUndecryptable(leftText), Type: "warning"}, true
+	}
+}
+
+// sshFailureToast 说 SSH 主机库这次为什么没并回来：写不回、打不开、读不出，各说各的原因和下一步。
+func sshFailureToast(m locales.Messages, ssh SSHMerge) (ui.Toast, bool) {
+	switch {
+	case ssh.Err == nil:
+		return ui.Toast{}, false
+	case ssh.NotSaved:
+		return ui.Toast{Title: m.VaultRecoverySSHSaveFailed(), Type: "error"}, true
+	case ssh.OpenFailed:
+		return ui.Toast{Title: m.VaultRecoverySSHOpenFailed(), Type: "error"}, true
+	default:
+		return ui.Toast{Title: m.VaultRecoverySSHReadFailed(), Type: "error"}, true
 	}
 }
 
@@ -283,6 +339,15 @@ func sshHostItems(m locales.Messages, r SSHMerge) []string {
 		items = append(items, m.VaultRecoverySSHLibrariesUpToDate(r.Libraries))
 	}
 	return items
+}
+
+// VaultNoticeTone 告诉主窗提示条怎么显示这条提示：说明弹窗开着时先不显示（弹窗已经在说同一件事），用户点「稍后」后再作提醒；
+// 密钥库的提示一律用黄色警示样式，与「设置 › 模型」的横幅一致：数据没丢、还能找回或重填，不用红色报错吓人。别的提示照常显示。
+func VaultNoticeTone(h *Host, text string) (held, warning bool) {
+	if !isVaultNotice(text) {
+		return false, false
+	}
+	return VaultRecoveryDialogOpen(h), true
 }
 
 // isVaultNotice 判断主窗提示是不是启动时挂上的密钥库提示。逐个语言比对，因为用户中途换了界面语言，提示还是挂上时那种语言。
@@ -397,6 +462,10 @@ func providerName(name, id string) string {
 
 func (a *view) refreshSSHLocked() {
 	a.host.recovery.sshLocked = 0
+	if damaged := a.host.SSHRecovery.KeyDamaged; damaged != nil && damaged() {
+		// 主密钥文件本身坏了：旧主密钥解开了也写不回去，不能说点「找回」能找回 SSH 主机库。
+		return
+	}
 	if locked := a.host.SSHRecovery.Locked; locked != nil {
 		a.host.recovery.sshLocked = locked()
 	}

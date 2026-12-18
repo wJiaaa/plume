@@ -253,7 +253,8 @@ func Run() {
 }
 
 // bootProviders 加载供应商与网关，再看有没有 v0.3.11 时期读不出的数据：有就先弹说明问用户，用户点「找回」才去读系统凭据库。
-// 调用时 SSH 主机库须已打开（newApp 里打开），这样主机库并回来的结果也能一起提示。单独成方法是为了让测试走同一段启动代码。
+// 须在 bootstrapBuiltinPlugins 打开 SSH 主机库之后调用，这样主机库打开时并回来的结果、没能打开的情况也能一起提示。
+// 单独成方法是为了让测试走同一段启动代码。
 func (a *app) bootProviders() {
 	if provErr := setproviders.BootstrapProvidersAndGateway(&a.App, &a.settings.providers); provErr != nil && a.ErrorText == "" {
 		a.ErrorText = setproviders.LoadErrorNotice(&a.App, provErr)

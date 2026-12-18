@@ -13617,13 +13617,13 @@ func (msgs Messages) VaultRecoveryTitle() string {
 	return Catalog.Format(msgs.locale, "vaultRecoveryTitle", nil)
 }
 
-// VaultRecoveryDetail says "v0.3.11 把加密用的主密钥存进了{store}，这一版不会自己去读，所以这些暂时打不开：{items…"
+// VaultRecoveryDetail says "v0.3.11 把加密用的主密钥存进了{store}，读取前需要你同意，所以这些暂时打不开：{items}…"
 // in the language the app shows.
 func VaultRecoveryDetail(store string, items string) string {
 	return Catalog.Say("vaultRecoveryDetail", map[string]any{"store": store, "items": items})
 }
 
-// VaultRecoveryDetail says "v0.3.11 把加密用的主密钥存进了{store}，这一版不会自己去读，所以这些暂时打不开：{items…"
+// VaultRecoveryDetail says "v0.3.11 把加密用的主密钥存进了{store}，读取前需要你同意，所以这些暂时打不开：{items}…"
 // in the language of msgs.
 func (msgs Messages) VaultRecoveryDetail(store string, items string) string {
 	return Catalog.Format(msgs.locale, "vaultRecoveryDetail", map[string]any{"store": store, "items": items})
@@ -13925,6 +13925,26 @@ func (msgs Messages) VaultRecoveryPartialReenter(items string, left string) stri
 	return Catalog.Format(msgs.locale, "vaultRecoveryPartialReenter", map[string]any{"items": items, "left": left})
 }
 
+// VaultRecoveryPartialMixed says "已找回 {items}；还没找回：{left}，可以在「设置 › 模型」再点「找回」；还是解不开：{r…"
+// in the language the app shows.
+//
+// Warning toast after a recovery that restored some items, left some that
+// another Recover click may still restore, and some that can no longer be
+// decrypted.
+func VaultRecoveryPartialMixed(items string, left string, reenter string) string {
+	return Catalog.Say("vaultRecoveryPartialMixed", map[string]any{"items": items, "left": left, "reenter": reenter})
+}
+
+// VaultRecoveryPartialMixed says "已找回 {items}；还没找回：{left}，可以在「设置 › 模型」再点「找回」；还是解不开：{r…"
+// in the language of msgs.
+//
+// Warning toast after a recovery that restored some items, left some that
+// another Recover click may still restore, and some that can no longer be
+// decrypted.
+func (msgs Messages) VaultRecoveryPartialMixed(items string, left string, reenter string) string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryPartialMixed", map[string]any{"items": items, "left": left, "reenter": reenter})
+}
+
 // VaultRecoveryFailed says "没能读取{store}（{reason}），还没找回：{left}。数据原样留着没删，随时可以在「设置 › …"
 // in the language the app shows.
 func VaultRecoveryFailed(store string, reason string, left string) string {
@@ -14015,6 +14035,24 @@ func (msgs Messages) VaultRecoverySSHReadFailed() string {
 	return Catalog.Format(msgs.locale, "vaultRecoverySSHReadFailed", nil)
 }
 
+// VaultRecoverySSHOpenFailed says "SSH 主机库这次没能打开（可能是 Plume …"
+// in the language the app shows.
+//
+// Error toast when the SSH host library could not be opened at all during
+// recovery, e.g. the Plume data folder is not readable or writable.
+func VaultRecoverySSHOpenFailed() string {
+	return Catalog.Say("vaultRecoverySSHOpenFailed", nil)
+}
+
+// VaultRecoverySSHOpenFailed says "SSH 主机库这次没能打开（可能是 Plume …"
+// in the language of msgs.
+//
+// Error toast when the SSH host library could not be opened at all during
+// recovery, e.g. the Plume data folder is not readable or writable.
+func (msgs Messages) VaultRecoverySSHOpenFailed() string {
+	return Catalog.Format(msgs.locale, "vaultRecoverySSHOpenFailed", nil)
+}
+
 // VaultRecoverySSHLibrariesUpToDate says "{count} 份 SSH 主机库（里面的主机都已在列表里）"
 // in the language the app shows.
 //
@@ -14033,7 +14071,7 @@ func (msgs Messages) VaultRecoverySSHLibrariesUpToDate(count int) string {
 	return Catalog.Format(msgs.locale, "vaultRecoverySSHLibrariesUpToDate", map[string]any{"count": count})
 }
 
-// VaultRecoveryBanner says "暂时读不出来：{items}。原样留着没删，如果是在 v0.3.11 …"
+// VaultRecoveryBanner says "暂时读不出 {items}，数据还在，没有删除。如果是在 v0.3.11 …"
 // in the language the app shows.
 //
 // Warning banner in Settings › Models when unreadable data may be
@@ -14042,7 +14080,7 @@ func VaultRecoveryBanner(items string) string {
 	return Catalog.Say("vaultRecoveryBanner", map[string]any{"items": items})
 }
 
-// VaultRecoveryBanner says "暂时读不出来：{items}。原样留着没删，如果是在 v0.3.11 …"
+// VaultRecoveryBanner says "暂时读不出 {items}，数据还在，没有删除。如果是在 v0.3.11 …"
 // in the language of msgs.
 //
 // Warning banner in Settings › Models when unreadable data may be

@@ -47,10 +47,14 @@ func (a *app) wireSettingsHosts() {
 		},
 		// SSH 宿主在插件槽装配时才创建，这里按调用时取，免得绑到还没创建的宿主上。
 		SSHRecovery: setproviders.SSHRecovery{
-			Locked:     func() int { return a.ssh.LockedHostBackups() },
-			Retry:      a.retrySSHRecovery,
-			TakeMerged: func() (int, int) { return a.ssh.TakeMergedHosts() },
+			Locked: func() int { return a.ssh.LockedHostBackups() },
+			Retry:  a.retrySSHRecovery,
+			TakeMerged: func() (int, int) {
+				r := a.ssh.TakeMergedHosts()
+				return r.Added, r.Updated
+			},
 			Pending:    func() bool { return a.ssh.HostRecoveryPending() },
+			KeyDamaged: func() bool { return a.ssh.HostKeyDamaged() },
 		},
 	}
 	a.settings.models = setmodels.Host{
@@ -138,10 +142,11 @@ func (a *app) wireSettingsHosts() {
 func (a *app) retrySSHRecovery() setproviders.SSHMerge {
 	res, err := a.ssh.RetryHostRecovery()
 	return setproviders.SSHMerge{
-		Added:     res.Added,
-		Updated:   res.Updated,
-		Libraries: res.Libraries,
-		Err:       err,
-		NotSaved:  errors.Is(err, sshops.ErrMergeNotSaved),
+		Added:      res.Added,
+		Updated:    res.Updated,
+		Libraries:  res.Libraries,
+		Err:        err,
+		NotSaved:   errors.Is(err, sshops.ErrMergeNotSaved),
+		OpenFailed: errors.Is(err, sshops.ErrHostStoreUnavailable),
 	}
 }

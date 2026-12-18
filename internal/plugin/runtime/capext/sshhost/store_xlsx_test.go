@@ -191,12 +191,30 @@ func TestStoreKeyUnreadablePreservesVaultAndKeyInvalidQuarantines(t *testing.T) 
 	if err := os.Chmod(keyPath, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	origKey, err := os.ReadFile(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(keyPath, []byte("short-bad-key"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	rec, err := OpenStore(dir)
 	if err != nil || !strings.Contains(rec.RecoveredFrom(), ".bad-") {
 		t.Fatalf("ErrKeyInvalid 应触发 .bad-<ts> 隔离重开空库: rec=%v err=%v", rec, err)
+	}
+	// 主密钥文件坏了要记下来，设置页才不会说点「找回」能找回主机库；还坏着时再并也解不开、不动备份。
+	if !rec.KeyDamaged() || rec.LockedBackups() != 1 {
+		t.Fatalf("主密钥文件坏了应记下来、库挪旁留着，damaged=%v locked=%d", rec.KeyDamaged(), rec.LockedBackups())
+	}
+	if res, err := rec.RetryRecovery(); err != nil || res != (MergeResult{}) || !rec.KeyDamaged() || rec.LockedBackups() != 1 {
+		t.Fatalf("主密钥文件还坏着时再并也解不开，res=%+v err=%v locked=%d", res, err, rec.LockedBackups())
+	}
+	// 换好主密钥文件后不用重启：再并一次就解开、并回来并清掉标记。
+	if err := os.WriteFile(keyPath, origKey, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := rec.RetryRecovery(); err != nil || res != (MergeResult{Added: 1, Libraries: 1}) || rec.KeyDamaged() || rec.LockedBackups() != 0 {
+		t.Fatalf("换好主密钥文件后应并回来并清掉标记，res=%+v err=%v damaged=%v locked=%d", res, err, rec.KeyDamaged(), rec.LockedBackups())
 	}
 }
 

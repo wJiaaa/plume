@@ -46,6 +46,7 @@ func (s *Store) load() error {
 		if uerr != nil {
 			// 因为 vault.ErrKeyUnreadable 可能是临时权限或锁占故障，不能贸然挪旁旧库，仅在密钥长度非法时隔离重开。
 			if errors.Is(uerr, vault.ErrKeyInvalid) {
+				s.keyDamaged = true
 				return s.quarantineCorruptLocked()
 			}
 			return fmt.Errorf("sshhost: unseal hosts vault: %w", uerr)
@@ -64,6 +65,7 @@ func (s *Store) load() error {
 	res, err := s.mergeQuarantinedLocked(dirty, s.recoveredFrom)
 	s.merged.Added += res.Added
 	s.merged.Updated += res.Updated
+	s.merged.Libraries += res.Libraries
 	if errors.Is(err, ErrMergeNotSaved) || errors.Is(err, errBackupUnreadable) {
 		// 合并没能落盘、备份一时读不出都不影响打开：先用当前库，备份留着；记下来让设置页留「找回」，用户处理好后不用重启就能再并。
 		s.retryPending = true
@@ -102,13 +104,21 @@ func (s *Store) LockedBackups() int {
 	return len(s.quarantinedBackups(""))
 }
 
-// TakeMergedHosts 返回打开主机库时从挪旁备份并回来、还没提示过的结果（新加回来的台数、改用较新版本的台数）并清零，供应用只提示一次。
-func (s *Store) TakeMergedHosts() (added, updated int) {
+// TakeMergedHosts 返回打开主机库时从挪旁备份并回来、还没提示过的结果并清零，供应用只提示一次。
+func (s *Store) TakeMergedHosts() MergeResult {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := s.merged
 	s.merged = MergeResult{}
-	return n.Added, n.Updated
+	return n
+}
+
+// KeyDamaged 返回最近一次解密时是否发现主密钥文件 vault.key 本身坏了：这时旧主密钥也帮不上忙（解开了也写不回去），
+// 设置页不该再说点「找回」能找回 SSH 主机库。换好主密钥文件后再并一次、解得开就清掉。
+func (s *Store) KeyDamaged() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.keyDamaged
 }
 
 // decodeVault 解开主机库密文；stale 为真表示是 v0.3.11 的旧主密钥解开的，应尽快用主密钥重写。
@@ -169,6 +179,7 @@ func (s *Store) mergeQuarantinedLocked(dirty bool, skip string) (MergeResult, er
 		payload, ok, _, uerr := s.decodeVault(raw)
 		if errors.Is(uerr, vault.ErrKeyInvalid) {
 			// 主密钥文件本身坏了，什么都解不开；不动备份，也不落盘（落盘会顺手重建主密钥）。
+			s.keyDamaged = true
 			rollback()
 			return MergeResult{}, nil
 		}
@@ -177,6 +188,7 @@ func (s *Store) mergeQuarantinedLocked(dirty bool, skip string) (MergeResult, er
 			rollback()
 			return MergeResult{}, fmt.Errorf("sshhost: unseal quarantined vault: %w", uerr)
 		}
+		s.keyDamaged = false
 		if !ok {
 			continue
 		}
@@ -221,7 +233,8 @@ func (s *Store) mergeQuarantinedLocked(dirty bool, skip string) (MergeResult, er
 // 按 ID 配对时先配当前库里真有这个 ID 的，再配之前几份备份借端点配上的 ID：反过来的话，借来的 ID 可能先占住那台主机，
 // 真正同 ID 的那台只好当新主机加进来，当前库里就会出现两台同 ID 的主机。
 // 结果不随两边的排列顺序变：备份里的主机按改动时间从新到旧去配；同端点当前库有几台空位时，先配其中最旧的那台，
-// 这样每个端点留下的总是两边最近改过的那几份（反过来先配最新的，比它旧、却比别的空位新的备份版本就会被丢掉）。
+// 也就是备份里最新的几台逐一换掉当前库里最旧的几台、较新的那份胜出，多出来的备份主机照旧加进来；
+// 反过来先配最新的空位，比它旧、却比别的空位新的备份版本就会被丢掉。
 func (s *Store) mergeHostsLocked(hosts []Host, ids map[string]int, changed map[int]bool) {
 	own := make(map[string]int, len(s.hosts))
 	for i, h := range s.hosts {

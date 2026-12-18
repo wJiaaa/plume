@@ -18,15 +18,15 @@ func TestOpenMergeCountsEachHostOnceAcrossBackups(t *testing.T) {
 		[]Host{endpointHost("c", "v200", 200)},
 		[]Host{endpointHost("c", "v300", 300)},
 	)
-	if added, updated := st.TakeMergedHosts(); added != 0 || updated != 1 || !slices.Equal(hostNames(st), []string{"v300"}) {
-		t.Fatalf("同一台被两份备份改过只算一次、以最新的为准，added=%d updated=%d got=%v", added, updated, hostNames(st))
+	if r := st.TakeMergedHosts(); r != (MergeResult{Updated: 1, Libraries: 2}) || !slices.Equal(hostNames(st), []string{"v300"}) {
+		t.Fatalf("同一台被两份备份改过只算一次、以最新的为准，两份都算并好，got=%+v hosts=%v", r, hostNames(st))
 	}
 	st = openWithBackups(t, nil,
 		[]Host{endpointHost("x", "x-old", 100)},
 		[]Host{endpointHost("x", "x-new", 200)},
 	)
-	if added, updated := st.TakeMergedHosts(); added != 1 || updated != 0 || !slices.Equal(hostNames(st), []string{"x-new"}) {
-		t.Fatalf("新加回来的主机又被更旧的备份改过只算新加一台，added=%d updated=%d got=%v", added, updated, hostNames(st))
+	if r := st.TakeMergedHosts(); r != (MergeResult{Added: 1, Libraries: 2}) || !slices.Equal(hostNames(st), []string{"x-new"}) {
+		t.Fatalf("新加回来的主机又被更旧的备份改过只算新加一台，got=%+v hosts=%v", r, hostNames(st))
 	}
 }
 

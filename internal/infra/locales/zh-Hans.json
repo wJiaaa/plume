@@ -3466,7 +3466,7 @@
   "@vaultRecoveryTitle": {
     "description": "Title of the startup dialog that asks before reading the v0.3.11 master key from the system credential store."
   },
-  "vaultRecoveryDetail": "v0.3.11 把加密用的主密钥存进了{store}，这一版不会自己去读，所以这些暂时打不开：{items}。它们都还在，没有被删除。",
+  "vaultRecoveryDetail": "v0.3.11 把加密用的主密钥存进了{store}，读取前需要你同意，所以这些暂时打不开：{items}。它们都还在，没有被删除。",
   "@vaultRecoveryDetail": {
     "placeholders": {
       "store": {
@@ -3583,6 +3583,21 @@
       }
     }
   },
+  "vaultRecoveryPartialMixed": "已找回 {items}；还没找回：{left}，可以在「设置 › 模型」再点「找回」；还是解不开：{reenter}，原样留着没删，需要的话请重新填写。",
+  "@vaultRecoveryPartialMixed": {
+    "description": "Warning toast after a recovery that restored some items, left some that another Recover click may still restore, and some that can no longer be decrypted.",
+    "placeholders": {
+      "items": {
+        "type": "String"
+      },
+      "left": {
+        "type": "String"
+      },
+      "reenter": {
+        "type": "String"
+      }
+    }
+  },
   "vaultRecoveryFailed": "没能读取{store}（{reason}），还没找回：{left}。数据原样留着没删，随时可以在「设置 › 模型」再点「找回」。",
   "@vaultRecoveryFailed": {
     "placeholders": {
@@ -3628,6 +3643,10 @@
   "@vaultRecoverySSHReadFailed": {
     "description": "Error toast when a set-aside SSH host library could not be read during recovery, e.g. no read permission."
   },
+  "vaultRecoverySSHOpenFailed": "SSH 主机库这次没能打开（可能是 Plume 的数据目录没有读写权限），原来的文件都还在。处理好后在「设置 › 模型」再点「找回」。",
+  "@vaultRecoverySSHOpenFailed": {
+    "description": "Error toast when the SSH host library could not be opened at all during recovery, e.g. the Plume data folder is not readable or writable."
+  },
   "vaultRecoverySSHLibrariesUpToDate": "{count} 份 SSH 主机库（里面的主机都已在列表里）",
   "@vaultRecoverySSHLibrariesUpToDate": {
     "description": "Recovery item for set-aside SSH host libraries that were merged but whose hosts were all already in the list and up to date.",
@@ -3637,7 +3656,7 @@
       }
     }
   },
-  "vaultRecoveryBanner": "暂时读不出来：{items}。原样留着没删，如果是在 v0.3.11 里保存的，点「找回」就能拿回来。",
+  "vaultRecoveryBanner": "暂时读不出 {items}，数据还在，没有删除。如果是在 v0.3.11 里保存的，点「找回」即可恢复。",
   "@vaultRecoveryBanner": {
     "description": "Warning banner in Settings › Models when unreadable data may be recoverable from the v0.3.11 master key.",
     "placeholders": {

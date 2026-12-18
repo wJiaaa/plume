@@ -117,6 +117,9 @@ func TestVaultRecoveryDialogShowsAtStartupWithSettingsClosed(t *testing.T) {
 	if n := calls.Load(); n != 0 {
 		t.Fatalf("启动时不应读钥匙串，实际 %d 次", n)
 	}
+	if h.tester.HasText(m.VaultRecoveryNotice()) {
+		t.Fatal("说明弹窗开着时，主窗提示条不应重复说同一件事")
+	}
 
 	if err := h.tester.Click(m.VaultRecoveryAction()); err != nil {
 		t.Fatalf("点「找回」失败：%v", err)
@@ -138,6 +141,26 @@ func TestVaultRecoveryDialogShowsAtStartupWithSettingsClosed(t *testing.T) {
 		if h.tester.HasText(wrong) {
 			t.Fatalf("没有挪旁的 SSH 主机库时不应提示 SSH 出错：%q", wrong)
 		}
+	}
+}
+
+// 点「稍后」：说明弹窗关掉、不读钥匙串，主窗提示条这时才出来作提醒，指去「设置 › 模型」点「找回」。
+func TestVaultRecoveryLaterShowsReminder(t *testing.T) {
+	h, calls, m, _ := bootV0311Harness(t)
+	h.app.bootProviders()
+	h.tester.Frame()
+	if err := h.tester.Click(m.VaultRecoveryLater()); err != nil {
+		t.Fatalf("点「稍后」失败：%v", err)
+	}
+	h.settle()
+	if h.tester.HasText(m.VaultRecoveryTitle()) || !h.tester.HasText(m.VaultRecoveryNotice()) {
+		t.Fatalf("点「稍后」后弹窗应关掉、主窗提示条作提醒，texts=%q", h.tester.Texts())
+	}
+	if n := calls.Load(); n != 0 {
+		t.Fatalf("点「稍后」不应读钥匙串，实际 %d 次", n)
+	}
+	if !h.app.Prefs.VaultRecoveryPrompted {
+		t.Fatal("点「稍后」后应记下已经问过，下次启动不再自动弹")
 	}
 }
 
@@ -185,7 +208,8 @@ func TestGenerateVaultRecoveryShots(t *testing.T) {
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	capture := func(name string, dark, banner bool) {
+	// later 为真时先点「稍后」；banner 为真时再打开「设置 › 模型」。
+	capture := func(name string, dark, later, banner bool) {
 		h, _, m, _ := bootV0311Harness(t)
 		if dark {
 			h.app.Prefs.Theme = string(mygo.ThemeDark)
@@ -193,10 +217,13 @@ func TestGenerateVaultRecoveryShots(t *testing.T) {
 		}
 		h.app.bootProviders()
 		h.settle()
-		if banner {
+		if later {
 			if err := h.tester.Click(m.VaultRecoveryLater()); err != nil {
 				t.Fatalf("点「稍后」失败：%v", err)
 			}
+			h.settle()
+		}
+		if banner {
 			// 选中读不出 Key 的那家，横幅与输入框占位同框。
 			h.app.Settings.SettingsOpen = true
 			h.app.Settings.SettingsSection = state.SecModels
@@ -213,8 +240,10 @@ func TestGenerateVaultRecoveryShots(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	capture("vault-recovery-dialog-light.png", false, false)
-	capture("vault-recovery-dialog-dark.png", true, false)
-	capture("vault-recovery-banner-light.png", false, true)
-	capture("vault-recovery-banner-dark.png", true, true)
+	capture("vault-recovery-dialog-light.png", false, false, false)
+	capture("vault-recovery-dialog-dark.png", true, false, false)
+	capture("vault-recovery-later-light.png", false, true, false)
+	capture("vault-recovery-later-dark.png", true, true, false)
+	capture("vault-recovery-banner-light.png", false, true, true)
+	capture("vault-recovery-banner-dark.png", true, true, true)
 }

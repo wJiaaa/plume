@@ -496,3 +496,63 @@ func TestKeyPlaceholderPointsToRecoverOnlyWhenItHelps(t *testing.T) {
 		}
 	})
 }
+
+// Key 已确定找不回（钥匙串里没有）、SSH 主机库却还能再试（启动时没能打开）：横幅两件事都说——主机库留着「找回」，
+// 找不回的 Key 另起一条请重填，不藏在「找回」后面；再点「找回」仍打不开时说打不开和下一步，Key 照旧说找不回，也不再读钥匙串。
+func TestVaultRecoveryMixedShowsBothBanners(t *testing.T) {
+	dataDir := t.TempDir()
+	kc := installFakeKeychain(t, dataDir, seedUnreadableKey(t, dataDir))
+	kc.reply = func() ([]byte, error) { return nil, vault.ErrLegacyKeyAbsent }
+	first := bootRecoveryHarness(t, dataDir, state.DefaultPreferences(), setproviders.SSHRecovery{})
+	first.click(t, first.m.VaultRecoveryAction())
+	first.settle(t)
+
+	ssh := setproviders.SSHRecovery{
+		Locked:  func() int { return 1 },
+		Pending: func() bool { return true },
+		Retry: func() setproviders.SSHMerge {
+			return setproviders.SSHMerge{Err: errors.New("sshhost: open: permission denied"), OpenFailed: true}
+		},
+	}
+	h := bootRecoveryHarness(t, dataDir, first.app.Prefs, ssh)
+	libs := h.m.VaultRecoverySSHLibraries(1)
+	keyBanner := h.m.ProviderKeysUnreadableBanner("Anthropic Custom")
+	if !h.tester.HasText(h.m.VaultRecoveryBanner(libs)) || !h.tester.HasText(keyBanner) {
+		t.Fatalf("主机库能再试、Key 确定找不回时两条横幅都要显示，texts=%q", h.tester.Texts())
+	}
+	h.click(t, h.m.VaultRecoveryAction())
+	h.settle(t)
+	store := setproviders.VaultRecoveryStoreName(h.m)
+	want := []string{h.m.VaultRecoveryAbsent(store, h.m.VaultRecoveryKeyOf("Anthropic Custom")), h.m.VaultRecoverySSHOpenFailed()}
+	if got := h.toastTitles(); !slices.Equal(got, want) || kc.calls != 1 {
+		t.Fatalf("再试仍打不开时应说清打不开和下一步、不再读钥匙串，calls=%d toasts=%q", kc.calls, got)
+	}
+	if !h.tester.HasText(h.m.VaultRecoveryBanner(libs)) || !h.tester.HasText(keyBanner) {
+		t.Fatalf("打不开时「找回」要留着，找不回的 Key 照旧点名，texts=%q", h.tester.Texts())
+	}
+}
+
+// 启动后主密钥文件 vault.key 才变得读不了：主密钥启动时已读进内存，这次找回照常完成、提示如实，
+// 不会出现提示让用户再点「找回」、横幅上却没有这个按钮的情况。
+func TestVaultRecoveryKeyFileUnreadableAfterStartup(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod 0000 权限测试仅在非 root Unix 上执行")
+	}
+	dataDir := t.TempDir()
+	installFakeKeychain(t, dataDir, seedUnreadableKey(t, dataDir))
+	h := bootRecoveryHarness(t, dataDir, state.DefaultPreferences(), setproviders.SSHRecovery{})
+	keyPath := filepath.Join(dataDir, "vault.key")
+	if err := os.Chmod(keyPath, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(keyPath, 0o600) })
+	h.click(t, h.m.VaultRecoveryAction())
+	h.settle(t)
+	want := h.m.VaultRecoveryDone(h.m.VaultRecoveryKeyOf("Anthropic Custom"))
+	if got := h.toastTitles(); !slices.Equal(got, []string{want}) {
+		t.Fatalf("主密钥已在内存里，这次找回应照常完成，toasts=%q", got)
+	}
+	if h.tester.HasText(h.m.VaultRecoveryAction()) || h.tester.HasText(h.m.ProviderVaultUnreadableBanner()) {
+		t.Fatalf("找回后横幅应撤掉，texts=%q", h.tester.Texts())
+	}
+}

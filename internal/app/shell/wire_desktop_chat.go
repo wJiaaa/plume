@@ -149,6 +149,7 @@ func (a *app) wireChatHosts() {
 		AddQuote: a.sessions.AddQuote, BuildBackdropLayer: bind1H(s, &a.appearanceHost, appearancehost.BuildBackdropLayer),
 		SyncSessionWindowDraft: bind1(s, deskwin.SyncSessionWindowDraftByID),
 		HasModalBackdropOpen:   hasModalBackdrop, HasAnyOverlayOpen: a.hasAnyOverlayOpen,
+		NoticeTone:           func(text string) (bool, bool) { return setproviders.VaultNoticeTone(&a.settings.providers, text) },
 		AttachFilePaths:      a.sessions.AttachFilePathsFor,
 		BuildEnvironmentCard: bind2H(s, &a.desktop.overlays, deskoverlays.BuildEnvironmentCard),
 		OpenSession:          a.sessions.OpenSession, ContinueSession: a.turns.ContinueSession, ContinueCurrent: a.turns.ContinueCurrent,

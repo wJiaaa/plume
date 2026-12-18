@@ -4,6 +4,7 @@ package models
 
 import (
 	"cmp"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -20,7 +21,8 @@ import (
 )
 
 // vaultBanner 是设置页密钥库横幅要说的事：整个密钥库读不了（keyDamaged 表示是主密钥文件本身坏了）；
-// 读不出的数据现在点「找回」有用（items 点名，busy 表示正在读系统凭据库）；或者找不回了，只点名哪几家供应商的 Key 解不开（names 以 \x00 分隔）。
+// 读不出的数据现在点「找回」有用（items 点名，busy 表示正在读系统凭据库）；以及确定找不回、只能重新填写的 Key 是哪几家供应商的（names 以 \x00 分隔）。
+// 后两种可以同时有：SSH 主机库还能再并、Key 却已确定解不开时，两件事都要说。
 type vaultBanner struct {
 	wholeVault  bool
 	keyDamaged  bool
@@ -31,7 +33,8 @@ type vaultBanner struct {
 }
 
 // buildVaultBanner 渲染「设置 › 模型」顶部的密钥库横幅。密钥库整个读不了时说清楚这次没加载、也不会改动；
-// 读不出的数据可能是 v0.3.11 存的、还能去系统凭据库找回时给「找回」按钮；找不回了才点名请用户重填。不展示英文原文：用户看不懂，也帮不上忙。
+// 读不出的数据可能是 v0.3.11 存的、还能去系统凭据库找回时给「找回」按钮；找不回的 Key 另起一条点名请用户重填，
+// 不藏在「找回」后面让用户白等。不展示英文原文：用户看不懂，也帮不上忙。
 func (a *view) buildVaultBanner(m locales.Messages) {
 	ui.DynamicOn(func() vaultBanner {
 		_ = a.app.Signals.Watch(kit.DomainSettings)
@@ -40,55 +43,80 @@ func (a *view) buildVaultBanner(m locales.Messages) {
 		if store != nil && store.VaultUnreadable() {
 			return vaultBanner{wholeVault: true, keyDamaged: setproviders.VaultKeyDamaged(a.app)}
 		}
+		// reenter 列出 Key 读不出、又不在 skip（还能找回的）里的供应商。
+		reenter := func(skip []string) string {
+			if store == nil || store.UnreadableError() == nil {
+				return ""
+			}
+			var names []string
+			for _, p := range a.app.Providers {
+				name := cmp.Or(strings.TrimSpace(p.Name), p.ID)
+				if store.KeyUnreadable(p.ID) && !slices.Contains(skip, name) {
+					names = append(names, name)
+				}
+			}
+			return strings.Join(names, "\x00")
+		}
 		if setproviders.VaultRecoveryActionable(a.app, a.host.Providers) {
 			if needs := setproviders.VaultRecoveryNeeds(a.app, a.host.Providers); !needs.Empty() {
-				return vaultBanner{recoverable: true, busy: setproviders.VaultRecoveryBusy(a.host.Providers), items: needs.Describe(m)}
+				return vaultBanner{
+					recoverable: true, busy: setproviders.VaultRecoveryBusy(a.host.Providers),
+					items: needs.Describe(m), names: reenter(needs.Providers),
+				}
 			}
 		}
-		if store == nil || store.UnreadableError() == nil {
-			return vaultBanner{}
-		}
-		var names []string
-		for _, p := range a.app.Providers {
-			if store.KeyUnreadable(p.ID) {
-				names = append(names, cmp.Or(strings.TrimSpace(p.Name), p.ID))
-			}
-		}
-		return vaultBanner{names: strings.Join(names, "\x00")}
+		return vaultBanner{names: reenter(nil)}
 	}, func(b vaultBanner) {
-		if !b.wholeVault && !b.recoverable && b.names == "" {
+		if b.wholeVault || b.recoverable {
+			a.buildVaultStateBanner(m, b)
+		}
+		if b.names == "" {
 			return
 		}
-		spec := feedback.BannerSpec{
-			Key:  "models-vault-unreadable",
-			Tone: feedback.BannerWarning,
-			Icon: icons.CircleAlert,
-			Detail: func() string {
-				switch {
-				case b.keyDamaged:
-					return m.ProviderVaultKeyDamagedBanner()
-				case b.wholeVault:
-					return m.ProviderVaultUnreadableBanner()
-				case b.recoverable:
-					return m.VaultRecoveryBanner(b.items)
-				}
-				return m.ProviderKeysUnreadableBanner(strings.ReplaceAll(b.names, "\x00", m.SidxListSep()))
-			},
-		}
+		key := "models-vault-unreadable"
 		if b.recoverable {
-			spec.Actions = func() {
-				action.Button(action.ButtonSpec{
-					Key:      "models-vault-recover",
-					Label:    func() string { return recoverLabel(m, b.busy) },
-					Tone:     action.TonePrimary,
-					Size:     action.SizeSM,
-					Disabled: func() bool { return b.busy },
-					OnClick:  func() { setproviders.RecoverVaultKeys(a.app, a.host.Providers) },
-				})
-			}
+			// 与上面带「找回」的横幅并排显示，键要分开。
+			key = "models-vault-reenter"
 		}
-		feedback.Banner(spec)
+		names := strings.ReplaceAll(b.names, "\x00", m.SidxListSep())
+		feedback.Banner(feedback.BannerSpec{
+			Key:    key,
+			Tone:   feedback.BannerWarning,
+			Icon:   icons.CircleAlert,
+			Detail: func() string { return m.ProviderKeysUnreadableBanner(names) },
+		})
 	})
+}
+
+// buildVaultStateBanner 渲染密钥库整个读不了，或读不出的数据现在点「找回」有用时的横幅；后者带「找回」按钮。
+func (a *view) buildVaultStateBanner(m locales.Messages, b vaultBanner) {
+	spec := feedback.BannerSpec{
+		Key:  "models-vault-unreadable",
+		Tone: feedback.BannerWarning,
+		Icon: icons.CircleAlert,
+		Detail: func() string {
+			switch {
+			case b.keyDamaged:
+				return m.ProviderVaultKeyDamagedBanner()
+			case b.wholeVault:
+				return m.ProviderVaultUnreadableBanner()
+			}
+			return m.VaultRecoveryBanner(b.items)
+		},
+	}
+	if b.recoverable {
+		spec.Actions = func() {
+			action.Button(action.ButtonSpec{
+				Key:      "models-vault-recover",
+				Label:    func() string { return recoverLabel(m, b.busy) },
+				Tone:     action.TonePrimary,
+				Size:     action.SizeSM,
+				Disabled: func() bool { return b.busy },
+				OnClick:  func() { setproviders.RecoverVaultKeys(a.app, a.host.Providers) },
+			})
+		}
+	}
+	feedback.Banner(spec)
 }
 
 // buildVaultRecoveryDialog 渲染启动时的「找回 v0.3.11 保存的密钥」说明弹窗：先讲清哪些数据读不出、点「找回」后系统会弹什么，

@@ -40,6 +40,8 @@ type Store struct {
 	merged MergeResult
 	// retryPending 表示打开主机库或上次再并时有备份并好了却没能落盘、或一时读不出，见 RecoveryPending。
 	retryPending bool
+	// keyDamaged 表示主密钥文件 vault.key 本身坏了（长度不对），什么都解不开，见 KeyDamaged。
+	keyDamaged bool
 	// mergedAside 是本进程里已并过、却没能改名 .merged- 的备份，不再重并。
 	mergedAside map[string]bool
 	nowFn       func() time.Time

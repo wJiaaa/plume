@@ -53,47 +53,47 @@ func TestRecoveryToastSaysWhatCameBackAndWhatIsLeft(t *testing.T) {
 		{
 			name: "部分找回、还有来源可再试",
 			r: recoveryResult{
-				recovered: []string{"OpenAI"}, left: RecoveryNeeds{Providers: []string{"DeepSeek"}, SSHLibraries: 1},
-				out: vault.LegacyOutcome{Found: 1, Held: true, ReadErr: denied}, retryable: true,
+				recovered: []string{"OpenAI"}, retryLeft: RecoveryNeeds{Providers: []string{"DeepSeek"}, SSHLibraries: 1},
+				out: vault.LegacyOutcome{Found: 1, Held: true, ReadErr: denied},
 			},
 			want: []toastWant{{"warning", "已找回 OpenAI 的 API Key；还没找回：DeepSeek 的 API Key 和 1 份 SSH 主机库。可以在「设置 › 模型」再点「找回」。"}},
 		},
 		{
 			name: "部分找回、剩下的解不开",
-			r:    recoveryResult{recovered: []string{"OpenAI", "DeepSeek"}, left: RecoveryNeeds{SSHLibraries: 1}, out: held},
+			r:    recoveryResult{recovered: []string{"OpenAI", "DeepSeek"}, reenterLeft: RecoveryNeeds{SSHLibraries: 1}, out: held},
 			want: []toastWant{{"warning", "已找回 OpenAI、DeepSeek 的 API Key；还是解不开：1 份 SSH 主机库。原样留着没删，需要的话请重新填写。"}},
 		},
 		{
 			name: "拒绝授权",
-			r:    recoveryResult{left: both, out: vault.LegacyOutcome{ReadErr: denied}, retryable: true},
+			r:    recoveryResult{retryLeft: both, out: vault.LegacyOutcome{ReadErr: denied}},
 			want: []toastWant{{"error", m.VaultRecoveryFailed(store, reason, bothText)}},
 		},
 		{
 			name: "凭据库里没有",
-			r:    recoveryResult{left: both},
+			r:    recoveryResult{reenterLeft: both},
 			want: []toastWant{{"warning", m.VaultRecoveryAbsent(store, bothText)}},
 		},
 		{
 			name: "读到了却解不开",
-			r:    recoveryResult{left: both, out: held},
+			r:    recoveryResult{reenterLeft: both, out: held},
 			want: []toastWant{{"warning", "已读到 v0.3.11 保存的密钥，但还是解不开：" + bothText + "。原样留着没删，需要的话请重新填写。"}},
 		},
 		{
 			// 第一次从安装版来源找回、开发版被拒；再点一次开发版说没有：以前找回的旧主密钥还在，不能说成「凭据库里没有」。
 			name: "分两次读完来源、这次没有新的",
-			r:    recoveryResult{left: both, out: vault.LegacyOutcome{Held: true}},
+			r:    recoveryResult{reenterLeft: both, out: vault.LegacyOutcome{Held: true}},
 			want: []toastWant{{"warning", "已读到 v0.3.11 保存的密钥，但还是解不开：" + bothText + "。原样留着没删，需要的话请重新填写。"}},
 		},
 		{
 			name: "找回记录写不进去",
-			r:    recoveryResult{left: both, out: vault.LegacyOutcome{SaveErr: errors.New("disk full")}, retryable: true},
+			r:    recoveryResult{retryLeft: both, out: vault.LegacyOutcome{SaveErr: errors.New("disk full")}},
 			want: []toastWant{{"error", m.VaultRecoverySaveFailed()}},
 		},
 		{
 			name: "Key 找回了、SSH 主机库没能写回",
 			r: recoveryResult{
-				recovered: []string{"OpenAI"}, left: RecoveryNeeds{SSHLibraries: 1},
-				ssh: SSHMerge{Err: errors.New("read-only"), NotSaved: true}, out: held, retryable: true,
+				recovered: []string{"OpenAI"}, retryLeft: RecoveryNeeds{SSHLibraries: 1},
+				ssh: SSHMerge{Err: errors.New("read-only"), NotSaved: true}, out: held,
 			},
 			want: []toastWant{
 				{"warning", "已找回 OpenAI 的 API Key；还没找回：1 份 SSH 主机库。可以在「设置 › 模型」再点「找回」。"},
@@ -104,7 +104,7 @@ func TestRecoveryToastSaysWhatCameBackAndWhatIsLeft(t *testing.T) {
 			// 备份没有读取权限或主密钥一时读不了：说「读不出来」，不能说成写不进去，也不能说成解不开、请重新填写。
 			name: "SSH 主机库的备份读不出来",
 			r: recoveryResult{
-				left: RecoveryNeeds{SSHLibraries: 1}, ssh: SSHMerge{Err: errors.New("permission denied")}, out: held, retryable: true,
+				retryLeft: RecoveryNeeds{SSHLibraries: 1}, ssh: SSHMerge{Err: errors.New("permission denied")}, out: held,
 			},
 			want: []toastWant{{"error", m.VaultRecoverySSHReadFailed()}},
 		},
@@ -112,12 +112,40 @@ func TestRecoveryToastSaysWhatCameBackAndWhatIsLeft(t *testing.T) {
 			// 先前找回的旧主密钥照常解开了 Key，这次另一个来源读到的没能记下来：两条提示说的不能互相矛盾。
 			name: "找回了一部分、这次读到的没能记下来",
 			r: recoveryResult{
-				recovered: []string{"OpenAI"}, left: RecoveryNeeds{Providers: []string{"DeepSeek"}},
-				out: vault.LegacyOutcome{Held: true, SaveErr: errors.New("disk full")}, retryable: true,
+				recovered: []string{"OpenAI"}, retryLeft: RecoveryNeeds{Providers: []string{"DeepSeek"}},
+				out: vault.LegacyOutcome{Held: true, SaveErr: errors.New("disk full")},
 			},
 			want: []toastWant{
 				{"warning", "已找回 OpenAI 的 API Key；还没找回：DeepSeek 的 API Key。可以在「设置 › 模型」再点「找回」。"},
 				{"error", m.VaultRecoverySaveFailed()},
+			},
+		},
+		{
+			// 有的再点「找回」还能拿回、有的确定解不开：两种都要说，不能把解不开的说成还能再找回，也不能漏掉。
+			name: "找回了一部分、剩下的有的能再试有的解不开",
+			r: recoveryResult{
+				recovered: []string{"OpenAI"}, retryLeft: RecoveryNeeds{SSHLibraries: 1},
+				reenterLeft: RecoveryNeeds{Providers: []string{"DeepSeek"}}, out: held,
+			},
+			want: []toastWant{{"warning", "已找回 OpenAI 的 API Key；还没找回：1 份 SSH 主机库，可以在「设置 › 模型」再点「找回」；还是解不开：DeepSeek 的 API Key，原样留着没删，需要的话请重新填写。"}},
+		},
+		{
+			// SSH 主机库整个没能打开（如数据目录没有读写权限）：说打不开和下一步，不说成读不出备份或解不开。
+			name: "SSH 主机库没能打开",
+			r: recoveryResult{
+				retryLeft: RecoveryNeeds{SSHLibraries: 1}, ssh: SSHMerge{Err: errors.New("permission denied"), OpenFailed: true}, out: held,
+			},
+			want: []toastWant{{"error", m.VaultRecoverySSHOpenFailed()}},
+		},
+		{
+			// 读凭据库被拒、SSH 主机库也没读出：两件事各说各的，Key 那条只说 Key，不能只剩 SSH 那条。
+			name: "授权被拒、SSH 主机库也没读出",
+			r: recoveryResult{
+				retryLeft: both, ssh: SSHMerge{Err: errors.New("permission denied")}, out: vault.LegacyOutcome{ReadErr: denied},
+			},
+			want: []toastWant{
+				{"error", m.VaultRecoveryFailed(store, reason, "OpenAI、DeepSeek 的 API Key")},
+				{"error", m.VaultRecoverySSHReadFailed()},
 			},
 		},
 	}
@@ -156,5 +184,25 @@ func TestVaultNoticeIsRecognizedInEveryLanguage(t *testing.T) {
 	}
 	if isVaultNotice("") || isVaultNotice("magpie setup failed") {
 		t.Error("其他提示不能当成密钥库提示")
+	}
+}
+
+// 主窗提示条：说明弹窗开着时先不显示密钥库提示（弹窗在说同一件事），点「稍后」后再作提醒；密钥库提示用黄色警示，别的提示照旧。
+func TestVaultNoticeToneHoldsWhileDialogOpen(t *testing.T) {
+	m := locales.In("zh-Hans")
+	h := &Host{}
+	h.recovery.dialogOpen = true
+	if held, warning := VaultNoticeTone(h, m.VaultRecoveryNotice()); !held || !warning {
+		t.Errorf("说明弹窗开着时应先不显示，held=%v warning=%v", held, warning)
+	}
+	h.recovery.dialogOpen = false
+	for _, text := range []string{m.VaultRecoveryNotice(), m.ProviderKeysUnreadableNotice(), m.ProviderVaultUnreadableNotice()} {
+		if held, warning := VaultNoticeTone(h, text); held || !warning {
+			t.Errorf("弹窗关了以后密钥库提示应以警示样式显示：%q held=%v warning=%v", text, held, warning)
+		}
+	}
+	h.recovery.dialogOpen = true
+	if held, warning := VaultNoticeTone(h, "magpie setup failed"); held || warning {
+		t.Errorf("别的提示照旧用报错样式显示，held=%v warning=%v", held, warning)
 	}
 }

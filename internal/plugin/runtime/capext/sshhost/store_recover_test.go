@@ -145,10 +145,9 @@ func TestStoreRecoversV0311LibraryOnlyAfterUserAsks(t *testing.T) {
 	if got := hostNames(st); !slices.Equal(got, []string{"old-a"}) || st.RecoveredNotice() != fresh || st.LockedBackups() != 1 {
 		t.Fatalf("应先并回 v0.3.10 的主机、v0.3.11 的库挪旁待找回，got=%v notice=%q locked=%d", got, st.RecoveredNotice(), st.LockedBackups())
 	}
-	added, updated := st.TakeMergedHosts()
-	again, _ := st.TakeMergedHosts()
-	if added != 1 || updated != 0 || again != 0 {
-		t.Fatalf("「已找回 N 台」只提示一次，got=%d/%d 第二次=%d", added, updated, again)
+	first, again := st.TakeMergedHosts(), st.TakeMergedHosts()
+	if first != (MergeResult{Added: 1, Libraries: 1}) || again != (MergeResult{}) {
+		t.Fatalf("「已找回 N 台」只提示一次，got=%+v 第二次=%+v", first, again)
 	}
 	oldID := st.ListPublic("", "")[0].ID
 

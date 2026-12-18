@@ -62,6 +62,14 @@ func TestOpenMergeKeepsEverySameEndpointHostInBackup(t *testing.T) {
 			t.Fatalf("两台都应保留、当前那台改用较新的版本，备份顺序 %s/%s，got=%v", order[0].Name, order[1].Name, got)
 		}
 	}
+	// 备份里两台都比当前那台旧：一台与当前那台配对（当前的为准），另一台照样加回来，不能两台都被吞掉。
+	b100, b150 := endpointHost("b1", "b-100", 100), endpointHost("b2", "b-150", 150)
+	for _, order := range [][]Host{{b100, b150}, {b150, b100}} {
+		st := openWithBackups(t, []Host{endpointHost("c", "current", 200)}, order)
+		if got := hostNames(st); !slices.Equal(got, []string{"b-100", "current"}) {
+			t.Fatalf("两台都比当前旧时只配对一台，另一台要加回来，备份顺序 %s/%s，got=%v", order[0].Name, order[1].Name, got)
+		}
+	}
 }
 
 // 主机在较新的备份里改过地址：更旧的备份里指向原地址的另一台主机不会被当成它，两台都在。
