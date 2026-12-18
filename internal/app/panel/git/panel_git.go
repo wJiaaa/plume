@@ -2,7 +2,6 @@
 package git
 
 import (
-	"context"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -27,7 +26,7 @@ func GitChangeDiffKey(path string, staged bool) string {
 }
 
 func (a *view) openGitPanel() {
-	a.openGitPanelFor(a.currentSessionCWD())
+	a.openGitPanelFor(a.app.CurrentSessionCWD())
 }
 
 func (a *view) openGitPanelFor(cwd string) {
@@ -46,7 +45,7 @@ func (a *view) openGitPanelFor(cwd string) {
 		ref = statewf.PanelTabRef{
 			ID:    a.host.allocLocalTabID(),
 			Kind:  string(state.PanelGit),
-			Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.currentID()},
+			Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.app.CurrentID},
 		}
 	}
 	if st := a.host.tabState(ref.ID); st != nil {
@@ -63,7 +62,7 @@ func (a *view) openGitPanelFor(cwd string) {
 			a.refreshGitPanel(st)
 		}
 		a.notifyPersistNeeded(ref.ID)
-		a.signals.Notify(kit.DomainPanel, kit.DomainLayout)
+		a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 		return
 	}
 	st := &TabState{
@@ -75,7 +74,7 @@ func (a *view) openGitPanelFor(cwd string) {
 	a.host.setTabState(ref.ID, st)
 	a.refreshGitPanel(st)
 	a.notifyPersistNeeded(ref.ID)
-	a.signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 }
 
 func (a *view) switchGitPanelCWD(st *TabState, cwd string) {
@@ -84,6 +83,10 @@ func (a *view) switchGitPanelCWD(st *TabState, cwd string) {
 	}
 	a.cancelGitRemoteSync(st)
 	a.cancelSilentGitFetch(st)
+	st.cancelLife(true)
+	st.Busy = false
+	st.CommitAction = ""
+	st.CommitDialogOpen = false
 	a.clearDiffDraftIfUnused(st)
 	st.RiskyRepoKind = gitutil.RiskyRepoNone
 	st.Cwd = cwd
@@ -111,7 +114,7 @@ func (a *view) switchGitPanelCWD(st *TabState, cwd string) {
 	st.DiscardConfirm = nil
 	st.DeleteBranchConfirm = ""
 	a.refreshGitPanel(st)
-	a.signals.Notify(kit.DomainPanel)
+	a.app.Signals.Notify(kit.DomainPanel)
 }
 
 func (a *view) refreshGitPanel(st *TabState) {
@@ -128,39 +131,49 @@ func (a *view) refreshGitPanel(st *TabState) {
 		st.StatusRev++
 		st.Worktrees = nil
 		st.SubRepos = nil
-		a.signals.Notify(kit.DomainPanel)
+		a.app.Signals.Notify(kit.DomainPanel)
 		return
 	}
 	st.ErrText = ""
 	st.BrokenRepo = false
 	st.Gen++
 	gen := st.Gen
-	update := a.rt.DispatchFn()
+	update := a.app.RT.DispatchFn()
 	if update == nil {
 		st.Loading = false
 		return
 	}
 	st.Loading = true
+	// 因为面板探测与侧栏刷新共享 WorkspaceCache[cwd]，所以发起前预占同目录代际号，但不主动置位 GitStatusBusy。
+	cacheGen := a.app.BeginGitStatusProbe(cwd, false)
+	tabCtx := a.tabLifeCtx(st)
 	prevSubRepos := append([]string(nil), st.SubRepos...)
-	baseCWD := strings.TrimSpace(a.currentSessionCWD())
+	baseCWD := strings.TrimSpace(a.app.CurrentSessionCWD())
 	go func() {
-		res, err := gitutil.Inspect(context.Background(), cwd)
+		res, err := gitutil.Inspect(tabCtx, cwd)
 		var worktrees []gitutil.WorktreeRef
 		var subRepos []string
 		risky := gitutil.RiskyRepoNone
 		if err == nil && res.IsRepo && res.Root != "" {
 			risky = gitutil.DetectRiskyRepo(res.Root)
-			worktrees, _ = gitutil.ListWorktrees(context.Background(), res.Root)
+			worktrees, _ = gitutil.ListWorktrees(tabCtx, res.Root)
 			subRepos = resolveSiblingSubRepos(prevSubRepos, baseCWD, cwd, res.Root)
 		} else if err == nil && !res.IsRepo {
 			subRepos = gitutil.DiscoverSubRepos(cwd)
 		}
 		update(func() {
 			if st.disposed || st.Gen != gen {
+				// 因为本次探测可能覆盖了更早的在途刷新代际，所以提前退出时须按代际释放 GitStatusBusy，防止忙碌态永久滞留。
+				if a.app.AbandonGitStatusProbe(cwd, cacheGen) {
+					a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+				}
 				return
 			}
 			st.Loading = false
 			if err != nil {
+				if a.app.AbandonGitStatusProbe(cwd, cacheGen) {
+					a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
+				}
 				st.ErrText = err.Error()
 				st.BrokenRepo = !res.IsRepo
 				st.RiskyRepoKind = gitutil.RiskyRepoNone
@@ -168,7 +181,7 @@ func (a *view) refreshGitPanel(st *TabState) {
 					st.Status = res
 					st.StatusRev++
 				}
-				a.signals.Notify(kit.DomainPanel)
+				a.app.Signals.Notify(kit.DomainPanel)
 				a.notifyPopoutWindows()
 				return
 			}
@@ -177,10 +190,7 @@ func (a *view) refreshGitPanel(st *TabState) {
 			st.Worktrees = worktrees
 			st.SubRepos = subRepos
 			st.RiskyRepoKind = risky
-			if a.workspace.GitStatusPath == cwd {
-				cp := res
-				a.workspace.GitStatus = &cp
-			}
+			committed := a.app.CommitGitStatus(cwd, cacheGen, res)
 			a.reconcileGitOpenDiffs(st)
 			if st.View == ViewHistory {
 				a.loadGitHistory(st, true)
@@ -190,7 +200,11 @@ func (a *view) refreshGitPanel(st *TabState) {
 			if risky == gitutil.RiskyRepoNone && res.IsRepo && res.Root != "" && res.RemoteState != gitutil.RemoteNone && res.RemoteState != "" {
 				a.triggerSilentGitFetch(st, res.Root)
 			}
-			a.signals.Notify(kit.DomainPanel)
+			if committed {
+				a.app.Signals.Notify(kit.DomainPanel, kit.DomainComposer, kit.DomainOverlays)
+			} else {
+				a.app.Signals.Notify(kit.DomainPanel)
+			}
 			a.notifyPopoutWindows()
 		})
 	}()
@@ -295,6 +309,9 @@ func (a *view) openEnvCommitDialog(cwd string) {
 	}
 	st := a.host.envCommit
 	if st.Cwd != cwd {
+		st.cancelLife(true)
+		st.Busy = false
+		st.CommitAction = ""
 		st.Cwd = cwd
 		st.BranchesLoaded = false
 		st.Branches = gitutil.BranchList{}
@@ -306,7 +323,7 @@ func (a *view) openEnvCommitDialog(cwd string) {
 		st.Status = *cached
 		st.StatusRev++
 	}
-	if list, ok := a.workspace.BranchCache[cwd]; ok {
+	if list, ok := a.app.BranchesFor(cwd); ok {
 		st.Branches = list
 		st.BranchesLoaded = true
 	}
@@ -317,8 +334,8 @@ func (a *view) openEnvCommitDialog(cwd string) {
 // buildEnvCommitDialogOverlay 在未打开右侧 Git 面板时，经主窗口全局浮层独立挂载提交与推送弹窗。
 func (a *view) buildEnvCommitDialogOverlay() {
 	ui.Show(func() bool {
-		_ = a.signals.Watch(kit.DomainOverlays)
-		_ = a.signals.Watch(kit.DomainPanel)
+		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.Signals.Watch(kit.DomainPanel)
 		st := a.host.envCommit
 		return st != nil && st.CommitDialogOpen
 	}, func() {
@@ -335,19 +352,19 @@ func (a *view) buildEnvCommitDialogOverlay() {
 
 func (a *view) setEnvGitInlineSuccessFor(win *state.WindowScope, cwd, label string) {
 	if win == nil {
-		win = a.mainWin
+		win = a.app.MainWindow()
 	}
 	if win.EnvCard.ActiveCWD == cwd {
 		win.EnvCard.GitWork.InlineSuccess = label
 		win.EnvCard.GitWork.SuccessUntil = time.Time{}
 		win.NotifyEnvCardChanged()
-		a.signals.Notify(kit.DomainOverlays)
+		a.app.Signals.Notify(kit.DomainOverlays)
 	}
 }
 
 func (a *view) runEnvGitQuickAction(cwd string, action envview.GitActionKind) {
 	cwd = strings.TrimSpace(cwd)
-	win := a.currentWindow()
+	win := a.app.CurrentWindow()
 	if cwd == "" || win.EnvCard.GitWork.Busy() {
 		return
 	}
@@ -368,29 +385,29 @@ func (a *view) runEnvGitQuickAction(cwd string, action envview.GitActionKind) {
 	case envview.GitActionPublish:
 		progress, doneLabel, opLabel = locales.EnvGitPublishing(), locales.EnvGitPublished(), locales.GitPublishBranch()
 	}
-	update := a.rt.DispatchFn()
+	update := a.app.RT.DispatchFn()
 	if update == nil {
 		return
 	}
 	win.EnvCard.GitWork.ProgressLabel = progress
 	win.NotifyEnvCardChanged()
-	a.signals.Notify(kit.DomainOverlays)
+	a.app.Signals.Notify(kit.DomainOverlays)
+	lifeCtx := a.appLifeCtx()
 	go func() {
-		ctx := context.Background()
-		st, err := gitutil.Inspect(ctx, cwd)
+		st, err := gitutil.Inspect(lifeCtx, cwd)
 		if err == nil && (!st.IsRepo || st.Root == "") {
 			err = errors.New(locales.GitNoRepoTitle())
 		}
 		if err == nil {
-			err = op(ctx, st.Root)
+			err = op(lifeCtx, st.Root)
 		}
 		update(func() {
 			win.EnvCard.GitWork.ProgressLabel = ""
 			if err != nil {
-				a.pushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
+				a.app.PushToast(ui.Toast{Title: locales.GitMutationFailedToast(opLabel, err.Error()), Type: "error"})
 				a.syncAfterEnvOrPanelGitMutation(cwd)
 				win.NotifyEnvCardChanged()
-				a.signals.Notify(kit.DomainOverlays)
+				a.app.Signals.Notify(kit.DomainOverlays)
 				return
 			}
 			a.syncAfterEnvOrPanelGitMutation(cwd)

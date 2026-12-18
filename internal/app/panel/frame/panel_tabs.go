@@ -86,10 +86,7 @@ func (c *Controller) ConsumesEscape() bool {
 	case state.PanelPreview:
 		return preview.HasOpenTreePopover(c.host.Preview, tab.ID)
 	case state.PanelTrace:
-		if c.agentRuntime != nil {
-			return isElementFocused(c.agentRuntime.TracePanel.SearchHandle) || c.agentRuntime.TracePanel.SelectedEntryID != ""
-		}
-		return false
+		return isElementFocused(c.app.AgentRuntime.TracePanel.SearchHandle) || c.app.AgentRuntime.TracePanel.SelectedEntryID != ""
 	default:
 		if !isBuiltinPanelKind(state.PanelTabKind(tab.Kind)) && c.host != nil && c.host.PanelConsumesEscape != nil {
 			return c.host.PanelConsumesEscape(tab.ID, tab.Kind)
@@ -102,6 +99,7 @@ func (c *Controller) openPanel() {
 	if c == nil {
 		return
 	}
+	c.flushClosingGhost()
 	layout := c.ensureHydratedLayout(c.activeScope)
 	layout.Open = true
 	tab, ok := c.activeTabInLayout(layout)
@@ -110,7 +108,7 @@ func (c *Controller) openPanel() {
 	}
 	c.setTabVisible(tab, true)
 	c.PersistScope(c.activeScope.SessionID)
-	c.signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	c.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 	if tab.Kind == string(state.PanelTerminal) {
 		c.focusTerminalByID(tab.ID)
 	}
@@ -160,20 +158,26 @@ func (c *Controller) newTerminalTab() (statewf.PanelTabRef, bool) {
 
 func (c *Controller) addTerminalTab() {
 	c.CloseAddMenu()
+	fallback := func() {
+		_, _ = c.newTerminalTab()
+	}
 	if c.host != nil && c.host.OpenTerminal != nil {
-		handled, err := c.host.OpenTerminal(stateplugins.TerminalOpenReq{
-			SessionID: c.currentID(),
-			CWD:       c.currentSessionCWD(),
-		})
-		if handled {
-			if err != nil {
-				c.pushToast(ui.Toast{Title: err.Error(), Type: "error"})
-			}
+		if c.host.OpenTerminal(
+			stateplugins.TerminalOpenReq{
+				SessionID: c.app.CurrentID,
+				CWD:       c.app.CurrentSessionCWD(),
+			},
+			fallback,
+			func(err error) {
+				c.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+				c.notifyPanelLayout()
+			},
+		) {
 			c.notifyPanelLayout()
 			return
 		}
 	}
-	_, _ = c.newTerminalTab()
+	fallback()
 }
 
 // launchPanelKind 从开始页或「+」添加面板菜单打开指定类型的面板：
@@ -186,13 +190,9 @@ func (c *Controller) launchPanelKind(kind state.PanelTabKind) {
 	}
 	switch kind {
 	case state.PanelFiles:
-		if c.openFilesPanel != nil {
-			c.openFilesPanel()
-		}
+		files.OpenFilesPanel(c.app, c.host.Files)
 	case state.PanelGit:
-		if c.openGitPanel != nil {
-			c.openGitPanel()
-		}
+		git.OpenGitPanel(c.app, c.host.Git)
 	case state.PanelTerminal:
 		c.addTerminalTab()
 	case state.PanelTasks:
@@ -216,7 +216,7 @@ func (c *Controller) togglePanelKindShortcut(kind state.PanelTabKind) {
 			if kind == state.PanelTerminal && terminal.HasLiveTerminal(c.host.Terminal, cur.ID) {
 				if h := terminal.TabHandle(c.host.Terminal, cur.ID); h != nil && h.Valid() && !isElementFocused(*h) {
 					h.Focus()
-					c.signals.Notify(kit.DomainPanel)
+					c.app.Signals.Notify(kit.DomainPanel)
 					return
 				}
 			}
@@ -229,13 +229,9 @@ func (c *Controller) togglePanelKindShortcut(kind state.PanelTabKind) {
 	}
 	switch kind {
 	case state.PanelFiles:
-		if c.openFilesPanel != nil {
-			c.openFilesPanel()
-		}
+		files.OpenFilesPanel(c.app, c.host.Files)
 	case state.PanelGit:
-		if c.openGitPanel != nil {
-			c.openGitPanel()
-		}
+		git.OpenGitPanel(c.app, c.host.Git)
 	case state.PanelTasks:
 		c.openTasksPanel("")
 	case state.PanelTrace:
@@ -258,8 +254,8 @@ func (c *Controller) togglePanelKindShortcut(kind state.PanelTabKind) {
 
 // openNewStartTab 响应右侧面板顶栏「+」按钮：像浏览器新标签页一样打开/切入居中「开始」新标签页并自动聚焦搜索框。
 func (c *Controller) openNewStartTab() {
-	if c.mainWin != nil {
-		c.mainWin.CloseTransientPopovers()
+	if mainWin := c.app.MainWindow(); mainWin != nil {
+		mainWin.CloseTransientPopovers()
 	}
 	layout := c.ensureHydratedLayout(c.activeScope)
 	layout.Open = true
@@ -291,7 +287,7 @@ func (c *Controller) openNewStartTab() {
 // buildPanelAddMenu 画添加面板弹出菜单（保留兼容入口供快捷键/显式打开场景使用）。
 func (c *Controller) buildPanelAddMenu() {
 	ui.DynamicOn(func() addMenuOverlayKey {
-		_ = c.signals.Watch(kit.DomainOverlays)
+		_ = c.app.Signals.Watch(kit.DomainOverlays)
 		if !c.addMenuOpen || !c.IsPanelOpen() {
 			return addMenuOverlayKey{}
 		}

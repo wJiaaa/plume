@@ -281,10 +281,6 @@ func (a *app) chatComposerPluginSlots() chatcomposer.PluginSlotsHost {
 
 func (a *app) chatTranscriptPluginSlots() chattranscript.PluginSlotsHost {
 	return chattranscript.PluginSlotsHost{
-		MatchToolCard:        func(req stateplugins.ToolCardReq) bool { return a.extUI.MatchToolCard(req) },
-		BuildToolCard:        func(m locales.Messages, req stateplugins.ToolCardReq) { a.extUI.BuildToolCard(m, req) },
-		MatchDeliveryRow:     func(req stateplugins.DeliveryRowReq) bool { return a.extUI.MatchDeliveryRow(req) },
-		BuildDeliveryRow:     func(m locales.Messages, req stateplugins.DeliveryRowReq) { a.extUI.BuildDeliveryRow(m, req) },
 		HasTurnFooter:        func(sessionID string) bool { return a.extUI.HasTurnFooter(sessionID) },
 		BuildTurnFooter:      func(sessionID string) bool { return a.extUI.BuildTurnFooter(sessionID) },
 		BuildReplyActions:    func(sessionID string) bool { return a.extUI.BuildReplyActions(sessionID) },
@@ -292,10 +288,6 @@ func (a *app) chatTranscriptPluginSlots() chattranscript.PluginSlotsHost {
 		BuildConversationCards: func(req stateplugins.ConversationCardReq) bool {
 			return a.extUI.BuildConversationCards(req)
 		},
-		TranscriptStatusGroups: func(string, bool, []stateplugins.TranscriptRoundRef) []stateplugins.TranscriptStatusGroup {
-			return nil
-		},
-		BuildTranscriptStatus: func(locales.Messages, stateplugins.TranscriptStatusReq) {},
 		SelectionActions: func(req stateplugins.SelectionActionReq, m locales.Messages) []stateplugins.SelectionActionItem {
 			return a.extUI.SelectionActions(req, m)
 		},
@@ -364,19 +356,23 @@ func (a *app) panelFramePluginSlots() panelframe.PluginSlotsHost {
 			}
 		},
 		CleanupDocumentViewer: func(viewerID string) { a.extUI.CleanupDocumentViewer(viewerID) },
-		OpenTerminal:          func(req stateplugins.TerminalOpenReq) (bool, error) { return a.extUI.OpenTerminal(req) },
-		HasRailPage:           func(pageID string) bool { return a.extUI.HasRailPage(pageID) },
+		OpenTerminal: func(req stateplugins.TerminalOpenReq, onFallback func(), onError func(error)) bool {
+			return a.extUI.OpenTerminal(req, onFallback, onError)
+		},
+		HasRailPage: func(pageID string) bool { return a.extUI.HasRailPage(pageID) },
 	}
 }
 
 func (a *app) settingsDialogPluginSlots() *setdialog.PluginSlotsHost {
 	return &setdialog.PluginSlotsHost{
-		Catalog:            a.actions.PluginCatalog,
-		SetEnabled:         a.actions.SetPluginEnabled,
-		IsEnabled:          a.actions.IsPluginEnabled,
-		HasSettings:        func(pluginID string) bool { return a.extUI != nil && a.extUI.HasPluginSettings(pluginID) },
-		HasChildOverlay:    func(pluginID string) bool { return a.extUI.HasSettingsChildOverlay(pluginID) },
-		BuildSettings:      func(pluginID string, _ locales.Messages) { a.extUI.BuildPluginSettingsBody(pluginID) },
-		SettingsNavEntries: func(m locales.Messages) []stateplugins.SettingsNavEntry { return a.extUI.SettingsNavEntries(m) },
+		Catalog:                a.actions.PluginCatalog,
+		SetEnabled:             a.actions.SetPluginEnabled,
+		IsEnabled:              a.actions.IsPluginEnabled,
+		HasSettings:            func(pluginID string) bool { return a.extUI != nil && a.extUI.HasPluginSettings(pluginID) },
+		HasChildOverlay:        func(pluginID string) bool { return a.extUI.HasSettingsChildOverlay(pluginID) },
+		BuildSettings:          func(pluginID string, _ locales.Messages) { a.extUI.BuildPluginSettingsBody(pluginID) },
+		BuildGeneralSettings:   func(_ locales.Messages) { a.extUI.BuildGeneralSettingsRows() },
+		RefreshGeneralSettings: func() { a.extUI.RefreshGeneralSettings() },
+		SettingsNavEntries:     func(m locales.Messages) []stateplugins.SettingsNavEntry { return a.extUI.SettingsNavEntries(m) },
 	}
 }

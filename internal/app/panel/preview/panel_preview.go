@@ -58,7 +58,7 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 			ref = statewf.PanelTabRef{
 				ID:    a.host.allocLocalTabID(),
 				Kind:  string(state.PanelPreview),
-				Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.currentID()},
+				Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.app.CurrentID},
 			}
 		}
 	}
@@ -108,7 +108,7 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 			}
 		}
 		a.notifyPersistNeeded(ref.ID)
-		a.signals.Notify(kit.DomainPanel, kit.DomainLayout)
+		a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 		return
 	}
 
@@ -122,7 +122,7 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 	a.host.setTabState(ref.ID, st)
 	a.loadFilePreviewForTab(ref.ID, st, previewLoadOpts{})
 	a.notifyPersistNeeded(ref.ID)
-	a.signals.Notify(kit.DomainPanel, kit.DomainLayout)
+	a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 }
 
 // focusPreviewPanel 聚焦最近打开的文件预览标签（⌥⌘P）。
@@ -209,11 +209,11 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 		st.Mode = ModeError
 		st.ErrText = err.Error()
 		st.ContentGen++
-		a.signals.Notify(kit.DomainPanel)
+		a.app.Signals.Notify(kit.DomainPanel)
 		return
 	}
-	a.signals.Notify(kit.DomainPanel)
-	dispatch := a.rt.DispatchFn()
+	a.app.Signals.Notify(kit.DomainPanel)
+	dispatch := a.app.RT.DispatchFn()
 	if dispatch == nil {
 		st.Loading = false
 		return
@@ -221,7 +221,7 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 	update := func(fn func()) {
 		dispatch(func() {
 			fn()
-			a.signals.Notify(kit.DomainPanel)
+			a.app.Signals.Notify(kit.DomainPanel)
 			a.notifyPopoutWindows()
 		})
 	}
@@ -269,22 +269,20 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 		modTime := info.ModTime()
 		ext := strings.ToLower(filepath.Ext(filePath))
 
-		// 视频预览（mygo/ui/video 硬件解码；失败则回落系统打开提示卡）
+		// 视频预览：video.Open 自身异步加载且 Windows 依赖主线程 COM STA，因此后台仅完成 os.Stat，
+		// 实际打开在 commit（UI 主线程）中执行，既避免跨线程初始化，也防止过期加载泄漏播放器句柄。
 		if kit.IsPreviewVideoExt(ext) {
-			vp, vpErr := openVideoPreview(filePath)
-			closeVP := func() {
-				if vp != nil {
-					vp.Close()
-				}
-			}
 			if ctx.Err() != nil {
-				closeVP()
 				return
 			}
-			commit(closeVP, func() {
+			commit(nil, func() {
 				st.SizeBytes = size
 				st.ModTime = modTime
-				if vpErr == nil && vp != nil {
+				vp, vpErr := openVideoPreview(filePath)
+				if vpErr != nil {
+					st.MediaErr = vpErr.Error()
+				} else if vp != nil {
+					vp.SetVolume(defaultVideoVolume)
 					st.VideoPlayer = vp
 				}
 				st.Mode = ModeVideo

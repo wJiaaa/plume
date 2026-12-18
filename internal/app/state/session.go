@@ -52,6 +52,7 @@ type TranscriptViewport struct {
 	HoldUntil          time.Time
 	SlackHoldUntil     time.Time
 	Slack              float32
+	TurnAnchor         TranscriptTurnAnchor
 	OnHold             func()
 	UnreadWhileAway    int
 	QnavHovered        int
@@ -114,7 +115,8 @@ type ChatMessage struct {
 	Done   bool
 	Stream *StreamSignals
 	// pace 是这条回复每个字的放出时间线（对齐旧 Plume stream-pace.ts），换会话、重挂后接着原时间线演。
-	Pace *anim.StreamPace
+	Pace       *anim.StreamPace
+	RevealGate ReplyRevealGate
 	// streamed 标记流式输出；replyRevealedOnce 淡入完成后切为块级虚拟化行。
 	Streamed          bool
 	RevealedPrefix    int
@@ -145,8 +147,6 @@ type ChatMessage struct {
 	OutputTokens int
 	Usage        *llm.Usage
 	CopiedUntil  time.Time
-	// Feedback 记录用户对助手回答的轻量反馈（0=无，1=赞，-1=踩）。
-	Feedback int
 
 	// runStartedAt 供运行行按视图时钟 c.Now 计本轮耗时（历史与单测可直接预设）。
 	RunStartedAt time.Time
@@ -378,6 +378,7 @@ type SessionView struct {
 	TitleCancel context.CancelFunc
 	// pendingSendNow 在用户点「现在就发」打断当前轮后立刻接着发出。
 	PendingSendNow *session.QueueItem
+	RevealPump     RevealPumpState
 	// pendingResend 在连接/等重试期间确认切换模型后，等待旧轮收尾并原位截断重发。
 	PendingResend *PendingModelResend
 	// LastStop 记录本会话最近一轮非正常结束的原因，供转录尾部 ResumeRow 精确呈现。
@@ -492,6 +493,8 @@ const (
 	ItemModelSwitch
 	// ItemSlack 为贴底收起时的虚拟垫底行，避免把 List 最小高度撑破视口。
 	ItemSlack
+	// ItemAnchoredTurn 将新发送后的活跃回合包成单一最小高行，使流式未满屏期间行高恒定、满屏后原生交还 FollowEnd。
+	ItemAnchoredTurn
 	ItemShowEarlier
 	ItemShowLater
 )
@@ -549,16 +552,18 @@ func CloseThinkingTimer(msg *ChatMessage) {
 	}
 }
 
-// IsSessionStewardActive 同时查询全局与目标会话的可信代管归属，以只读查询避免未落库会话触发本地化错误污染语言依赖。
+// IsSessionStewardActive 在主线程纯内存判断全局或目标会话是否处于插件代管归属（零 SQLite 同步查询）。
 func (a *App) IsSessionStewardActive(sessionID string) bool {
 	if a.IsStewardActiveNow() {
 		return true
 	}
-	if a == nil || a.RT == nil || a.RT.Data == nil || a.RT.Data.Store == nil || sessionID == "" {
+	if a == nil || sessionID == "" {
 		return false
 	}
-	rows, err := a.RT.Data.Store.ListWithChildren(context.Background(), sessionID)
-	return err == nil && len(rows) > 0 && rows[0].ID == sessionID && rows[0].Steward != ""
+	if sum, ok := a.FindSession(sessionID); ok {
+		return sum.Steward != ""
+	}
+	return false
 }
 
 // NotifyApprovalDesktop 按单次调用/请求标识去重发送桌面审批或人工请求通知，防止同一调用重入重复刷屏。
@@ -573,20 +578,20 @@ func (a *App) NotifyApprovalDesktop(sessionID, dedupKey, title, body string) {
 	key := strings.TrimSpace(dedupKey)
 	if key != "" {
 		scopedKey := targetID + "\x00" + key
-		if a.Host.NotifiedApprovalKeys == nil {
-			a.Host.NotifiedApprovalKeys = map[string]bool{}
+		if a.HostRuntime.notifiedApprovalKeys == nil {
+			a.HostRuntime.notifiedApprovalKeys = map[string]bool{}
 		}
-		if a.Host.NotifiedApprovalKeys[scopedKey] {
+		if a.HostRuntime.notifiedApprovalKeys[scopedKey] {
 			return
 		}
-		if len(a.Host.NotifiedApprovalOrder) >= 256 {
-			for _, old := range a.Host.NotifiedApprovalOrder[:64] {
-				delete(a.Host.NotifiedApprovalKeys, old)
+		if len(a.HostRuntime.notifiedApprovalOrder) >= 256 {
+			for _, old := range a.HostRuntime.notifiedApprovalOrder[:64] {
+				delete(a.HostRuntime.notifiedApprovalKeys, old)
 			}
-			a.Host.NotifiedApprovalOrder = append([]string(nil), a.Host.NotifiedApprovalOrder[64:]...)
+			a.HostRuntime.notifiedApprovalOrder = append([]string(nil), a.HostRuntime.notifiedApprovalOrder[64:]...)
 		}
-		a.Host.NotifiedApprovalKeys[scopedKey] = true
-		a.Host.NotifiedApprovalOrder = append(a.Host.NotifiedApprovalOrder, scopedKey)
+		a.HostRuntime.notifiedApprovalKeys[scopedKey] = true
+		a.HostRuntime.notifiedApprovalOrder = append(a.HostRuntime.notifiedApprovalOrder, scopedKey)
 	}
 	a.Host.NotifyDesktop(targetID, title, body)
 }
@@ -634,11 +639,11 @@ func (a *App) HasActiveUpdateTasks() bool {
 func (a *App) SyncKeepAwake() {
 	want := a.Prefs.KeepAwakeEnabled() && a.NeedsKeepAwake()
 	wantDisplay := want && a.Prefs.KeepAwakeDisplayEnabled()
-	if want == a.Host.KeepAwakeActive && wantDisplay == a.Host.KeepAwakeDisplayActive {
+	if want == a.HostRuntime.keepAwakeActive && wantDisplay == a.HostRuntime.keepAwakeDisplayActive {
 		return
 	}
-	a.Host.KeepAwakeActive = want
-	a.Host.KeepAwakeDisplayActive = wantDisplay
+	a.HostRuntime.keepAwakeActive = want
+	a.HostRuntime.keepAwakeDisplayActive = wantDisplay
 	if a.Host.SetKeepAwake != nil {
 		a.Host.SetKeepAwake(want, wantDisplay)
 	}

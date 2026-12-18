@@ -4,15 +4,22 @@ package composer
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
+	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/richinput"
 	"plume/internal/ui/tokens/icons"
@@ -81,7 +88,7 @@ func (a *view) buildInlineAttachmentChipsFor(draft *pane.ComposerDraftState, m l
 }
 
 func (a *view) composerChipMetrics(cardW float32) (availW, fontSize, lineH float32) {
-	fontSize = a.prefs.FontSizeValue()
+	fontSize = a.app.Prefs.FontSizeValue()
 	if fontSize <= 0 {
 		fontSize = 14
 	}
@@ -148,7 +155,135 @@ func (a *view) attachPendingAttachmentsFor(cp *pane.ChatPane, added []state.Pend
 	draft.AttachmentChips.LastLocale = locale
 	draft.AttachmentChips.Version++
 	a.syncDraftCrossWindow(pc)
-	a.signals.Notify(kit.DomainComposer)
+	a.app.Signals.Notify(kit.DomainComposer)
+}
+
+// insertClipboardMessageFor 将从剪贴板解码出的 Plume 图文消息插入目标窗格当前光标/选区：
+// 纯图片消息复用 attachPendingAttachmentsFor；图文混排按当前草稿剩余同门类序号续编并单趟重写占位符，避免与既有芯片重名碰撞。
+func (a *view) insertClipboardMessageFor(cp *pane.ChatPane, text string, added []state.PendingAttachment, oldLabels []string, locale string) {
+	if len(added) == 0 {
+		return
+	}
+	if strings.TrimSpace(text) == "" {
+		a.attachPendingAttachmentsFor(cp, added, locale)
+		return
+	}
+	pc := a.composerBinding(cp)
+	draft := pc.draft
+	if locale == "" {
+		locale = draft.AttachmentChips.LastLocale
+	}
+	if locale == "" {
+		locale = i18n.Locale()
+	}
+	m := locales.In(locale)
+	ensureAttachmentLabelsFor(draft.Attachments, m)
+
+	seen := make(map[kit.AttachmentKind]int, len(draft.Attachments)+len(added))
+	for _, att := range draft.Attachments {
+		seen[resolveAttachmentKind(att)]++
+	}
+	p := theme.Compute(false, theme.AccentBlue, 0)
+	newChips := make([]richinput.InlineChip, len(added))
+	if draft.AttachmentChips.Inserted == nil {
+		draft.AttachmentChips.Inserted = map[string]bool{}
+	}
+	for i := range added {
+		kind := resolveAttachmentKind(added[i])
+		added[i].Kind = kind
+		seen[kind]++
+		added[i].Label = kit.AttachmentDisplayName(added[i].Name, kind, seen[kind], m)
+		draft.Attachments = append(draft.Attachments, added[i])
+		draft.AttachmentChips.Inserted[added[i].Id] = true
+		ic, col := kit.AttachmentIconAndColor(added[i].Name, kind, p)
+		newChips[i] = richinput.InlineChip{ID: added[i].Id, Label: added[i].Label, Icon: ic, IconColor: col, Muted: added[i].Bodiless}
+	}
+	rewritten := rewritePastedChipPlaceholders(text, oldLabels, newChips)
+	_, fontSize, lineH := a.composerChipMetrics(0)
+	draft.ComposerField.InsertMarkdownWithChipsAtCaret(rewritten, newChips, 0, fontSize, lineH, &draft.Input)
+	draft.AttachmentChips.LastLocale = locale
+	draft.AttachmentChips.Version++
+	// 若本次粘贴覆盖了选区内原有芯片，立即对账卸载被覆盖附件并原地顺延编号。
+	a.reconcileAttachmentsFromEditorFor(locale, pc, 0)
+	a.syncDraftCrossWindow(pc)
+	a.app.Signals.Notify(kit.DomainComposer)
+}
+
+func rewritePastedChipPlaceholders(text string, oldLabels []string, newChips []richinput.InlineChip) string {
+	oldChips := make([]richinput.InlineChip, 0, len(newChips))
+	for i, ch := range newChips {
+		lbl := ""
+		if i < len(oldLabels) {
+			lbl = strings.TrimSpace(oldLabels[i])
+		}
+		if lbl == "" {
+			lbl = ch.Label
+		}
+		if lbl != "" {
+			oldChips = append(oldChips, richinput.InlineChip{ID: strconv.Itoa(i), Label: lbl})
+		}
+	}
+	placed := make([]bool, len(newChips))
+	hits := richinput.ScanChipPlaceholders(text, oldChips)
+	var body strings.Builder
+	cursor := 0
+	for _, hit := range hits {
+		body.WriteString(text[cursor:hit.Start])
+		if idx, err := strconv.Atoi(hit.Chip.ID); err == nil && idx >= 0 && idx < len(newChips) {
+			body.WriteString(richinput.PlaceholderFor(newChips[idx].Label))
+			placed[idx] = true
+		} else {
+			body.WriteString(text[hit.Start:hit.End])
+		}
+		cursor = hit.End
+	}
+	body.WriteString(text[cursor:])
+	rewritten := body.String()
+
+	var missing strings.Builder
+	for i, ch := range newChips {
+		if placed[i] {
+			continue
+		}
+		missing.WriteString(richinput.PlaceholderFor(ch.Label))
+	}
+	if missing.Len() == 0 {
+		return rewritten
+	}
+	if rewritten == "" {
+		return missing.String()
+	}
+	firstRune, _ := utf8.DecodeRuneInString(rewritten)
+	if !unicode.IsSpace(firstRune) && firstRune != '【' {
+		missing.WriteByte(' ')
+	}
+	missing.WriteString(rewritten)
+	return missing.String()
+}
+
+func (a *view) buildComposerChipCopyDataFor(pc paneComposer, plain string, chipIDs []string, msgs locales.Messages) (transfer.Data, bool) {
+	if a.host.BuildMessageClipboardData == nil || len(chipIDs) == 0 {
+		return transfer.Data{}, false
+	}
+	var imgs []llm.Content
+	for _, id := range chipIDs {
+		att, ok := findAttachmentByID(pc.draft.Attachments, id)
+		if !ok || !att.IsImage || att.Loading || strings.TrimSpace(att.MediaPath) == "" {
+			continue
+		}
+		imgs = append(imgs, llm.Content{
+			Type:       "image",
+			MediaType:  att.MediaType,
+			Path:       att.MediaPath,
+			Name:       att.Name,
+			Label:      att.Label,
+			SourcePath: att.SourcePath,
+		})
+	}
+	if len(imgs) == 0 {
+		return transfer.Data{}, false
+	}
+	return a.host.BuildMessageClipboardData(plain, imgs, nil, "", msgs)
 }
 
 // reconcileAttachmentsFromEditorFor 仅在用户主动编辑目标窗格输入框时触发：
@@ -227,7 +362,7 @@ func (a *view) reconcileAttachmentsFromEditorFor(locale string, pc paneComposer,
 	chips := a.buildComposerInlineChipsFor(draft, m)
 	draft.ComposerField.SyncChipsInDoc(chips, false, availW, fontSize, lineH, &draft.Input)
 	a.syncDraftCrossWindow(pc)
-	a.signals.Notify(kit.DomainComposer)
+	a.app.Signals.Notify(kit.DomainComposer)
 }
 
 func stashDetachedAttachmentFor(draft *pane.ComposerDraftState, att state.PendingAttachment) {
@@ -266,7 +401,7 @@ func (a *view) detachAttachmentFor(locale string, pc paneComposer, cardW float32
 	draft.ComposerField.SyncChipsInDoc(chips, true, availW, fontSize, lineH, &draft.Input)
 	syncInsertedChipSetFor(draft)
 	a.syncDraftCrossWindow(pc)
-	a.signals.Notify(kit.DomainComposer)
+	a.app.Signals.Notify(kit.DomainComposer)
 }
 
 // syncAttachmentLocaleOnChangeFor 在界面语言切换时重算自动编号占位名并原地改写正文芯片。
@@ -305,7 +440,7 @@ func (a *view) checkSentPathExists(m locales.Messages, label, name, srcPath stri
 		if label == "" {
 			label = name
 		}
-		a.pushToast(ui.Toast{Title: m.ChatAttachmentGoneToast(label), Type: "warning"})
+		a.app.PushToast(ui.Toast{Title: m.ChatAttachmentGoneToast(label), Type: "warning"})
 		return false
 	}
 	return true
@@ -336,11 +471,45 @@ func (a *view) appendPluginDollarCommandItems(out []state.AcItem, m locales.Mess
 	return out
 }
 
+func composerLivePlaceholderFor(m locales.Messages, running bool, cp *pane.ChatPane, cardW float32) string {
+	return composerPlaceholderWithApprovalFor(m, running, false, cp, cardW)
+}
+
+func (a *view) waitingApprovalForPane(pc paneComposer) bool {
+	if a == nil || a.app == nil {
+		return false
+	}
+	a.watchDomains(kit.DomainOverlays, kit.DomainChat)
+	if chattools.ApprovalBannerSuppressesInlineCard(a.app, pc.cp) {
+		return true
+	}
+	if len(a.app.AgentRuntime.Approvals) == 0 {
+		return false
+	}
+	sid := pc.sid()
+	for _, pa := range a.app.AgentRuntime.Approvals {
+		if pa != nil && pa.Kind == statewf.RequestKindPlan && (pa.Req.SessionID == "" || (sid != "" && pa.Req.SessionID == sid)) {
+			return true
+		}
+	}
+	return false
+}
+
 func composerPlaceholderFor(m locales.Messages, running bool, cp *pane.ChatPane) string {
+	return composerPlaceholderWithApprovalFor(m, running, false, cp, 0)
+}
+
+func composerPlaceholderWithApprovalFor(m locales.Messages, running, waitingApproval bool, cp *pane.ChatPane, cardW float32) string {
 	if cp != nil && cp.Child.SteerMode && cp.Composer.PlaceholderOverride != "" {
 		return cp.Composer.PlaceholderOverride
 	}
+	if waitingApproval {
+		return m.ChatComposerPlaceholderApproval()
+	}
 	if running {
+		if (cp == nil || !cp.Child.SteerMode) && cardW > 0 && cardW < 460 {
+			return m.ChatComposerPlaceholderSteerCompact()
+		}
 		return m.ChatComposerPlaceholderSteerFull()
 	}
 	if cp != nil && cp.Composer.PlaceholderOverride != "" {
@@ -362,7 +531,7 @@ func (a *view) previewImageAttachmentFor(paneID string, atts []state.PendingAtta
 		lb = append(lb, state.LightboxImage{Title: item.Name, Path: item.MediaPath, FromBubble: true})
 	}
 	if idx >= 0 {
-		a.openImageLightboxFor(paneID, lb, idx)
+		a.app.OpenImageLightboxFor(paneID, lb, idx)
 	}
 }
 func (a *view) buildDisabledComposerInput(pc paneComposer, placeholder string, fontSize, lineH float32) {
@@ -390,10 +559,10 @@ func (a *view) isPathInWorkspaceFor(sid, target string) bool {
 	if target == "" {
 		return false
 	}
-	if cwd := a.sessionCWD(sid); cwd != "" && pathWithinDir(target, cwd) {
+	if cwd := a.app.SessionCWD(sid); cwd != "" && pathWithinDir(target, cwd) {
 		return true
 	}
-	if proj := a.projectForSession(sid); proj != nil {
+	if proj := a.app.ProjectForSession(sid); proj != nil {
 		for _, extra := range proj.ExtraFolders() {
 			if pathWithinDir(target, extra) {
 				return true

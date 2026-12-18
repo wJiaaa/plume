@@ -87,19 +87,20 @@ func (a *view) buildReplySegmentWithHandoffFor(
 	if m.Done && m.Pace == nil {
 		m.RevealedPrefix = max(m.RevealedPrefix, len(m.Text))
 		c := ui.Current()
+		m.SetLiveRevealSettled(true, c.Post)
 		if onReveal != nil {
 			c.Post(func() { onReveal(true) })
 		}
 		if m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes {
-			if vp := a.transcriptViewportFor(cp, view); vp == nil || transcriptAtEnd(vp) {
+			if vp := a.app.TranscriptViewportFor(cp, view); vp == nil || transcriptAtEnd(vp) {
 				m.ReplyRevealedOnce = true
-				c.Post(func() { a.signals.Notify(kit.DomainChat) })
+				c.Post(func() { a.app.Signals.Notify(kit.DomainChat) })
 			}
 		}
 		suppressed := cp != nil && cp.Child.FilterReplyText != nil && strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), m.Text)) == ""
 		col.Children(func() {
 			if m.Text != "" && !suppressed {
-				msgOpts := a.markdownOptionsForPane(cp, theme.Peek(), cwd, m.Id, chatmd.KindReply)
+				msgOpts := chatmd.OptionsForPane(a.app, a.host.Markdown, cp, theme.Peek(), cwd, m.Id, chatmd.KindReply)
 				markdown.View(a.transformReplyText(view, cp, m, m.Text, false, hideFollowup), msgOpts).Key(paneScopedKey(cp, fmt.Sprintf("md-%d", m.Id)))
 			}
 			ui.DynamicOn(func() replyActionSig { return replyActionSigOf(readMeta()) }, func(ak replyActionSig) {
@@ -114,7 +115,8 @@ func (a *view) buildReplySegmentWithHandoffFor(
 	c, pal := ui.Current(), theme.Reader()
 	isReduced := a.reducedReader(pal)
 	m.Streamed = true
-	ss, vp := m.EnsureStream(), a.transcriptViewportFor(cp, view)
+	m.AcquireLiveRevealMount()
+	ss, vp := m.EnsureStream(), a.app.TranscriptViewportFor(cp, view)
 	var wakeCancel func()
 	var advancePace func(time.Time)
 	needNextFrame := false
@@ -134,7 +136,10 @@ func (a *view) buildReplySegmentWithHandoffFor(
 		needNextFrame = false
 		wakeLoop.Stop()
 	}
-	ui.OnCleanup(stopWake)
+	ui.OnCleanup(func() {
+		stopWake()
+		m.ReleaseLiveRevealMount(c.Post)
+	})
 	evalPace := func(now time.Time) (rendered string, streamDone, liveGrowth, suppressed bool, wake time.Time) {
 		raw := m.Text
 		if ss != nil {
@@ -147,9 +152,9 @@ func (a *view) buildReplySegmentWithHandoffFor(
 		if done && cp != nil && cp.Child.FilterReplyText != nil && strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), raw)) == "" {
 			return "", true, false, true, time.Time{}
 		}
-		cfg := markdown.DefaultStreamTextConfig()
-		if a.prefs != nil {
-			cfg = a.prefs.ResolvedStreamText()
+		cfg := a.app.Prefs.ResolvedStreamText()
+		if m.RevealGate.FastTail && m.Pace != nil {
+			m.Pace.EnableFastTail()
 		}
 		shown, nextWake := anim.AdvanceReplyPrefixFor(&m.Pace, raw, done, now, ui.Untrack(isReduced), string(cfg.ActiveUnit()), cfg.ActiveSpeed())
 		isStreaming, prefix := !done || shown < len(raw), raw
@@ -199,9 +204,10 @@ func (a *view) buildReplySegmentWithHandoffFor(
 	scheduleWake(c.Now(), initWake)
 	ui.Watch(func() uint64 {
 		a.watchDomains(kit.DomainChat, kit.DomainSettings)
-		h := kit.FnvMixUint64(kit.FnvMixUint64(kit.FnvMixBool(kit.FnvMixBool(0, m.Done), isReduced()), uint64(len(m.Text))), uint64(len(m.ToolCalls)))
+		flags := kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixBool(0, m.Done), m.RevealGate.FastTail), isReduced())
+		h := kit.FnvMixUint64(kit.FnvMixUint64(flags, uint64(len(m.Text))), uint64(len(m.ToolCalls)))
 		if cp != nil && cp.Child.FilterReplyText != nil {
-			h = kit.FnvMixUint64(h, a.signals.Watch(kit.DomainPlugins))
+			h = kit.FnvMixUint64(h, a.app.Signals.Watch(kit.DomainPlugins))
 		}
 		if ss == nil {
 			return h
@@ -209,17 +215,18 @@ func (a *view) buildReplySegmentWithHandoffFor(
 		return kit.FnvMixUint64(kit.FnvMixBool(kit.FnvMixString(h, ss.Text.Get()), ss.Done.Get()), ss.Progress.Get())
 	}, func(_, _ uint64) { advancePace(c.Now()) })
 	col.Children(func() {
-		msgOpts := a.markdownOptionsForPane(cp, pal.Peek(), cwd, m.Id, chatmd.KindReply)
+		msgOpts := chatmd.OptionsForPane(a.app, a.host.Markdown, cp, pal.Peek(), cwd, m.Id, chatmd.KindReply)
 		if mdOpts != nil {
 			msgOpts.Reveal = mdOpts.Reveal
 		}
-		if onReveal != nil {
-			ui.Watch(suppressedSig.Get, func(sup, _ bool) {
-				if sup {
+		ui.Watch(suppressedSig.Get, func(sup, _ bool) {
+			if sup {
+				m.SetLiveRevealSettled(true, c.Post)
+				if onReveal != nil {
 					c.Post(func() { onReveal(true) })
 				}
-			})
-		}
+			}
+		})
 		ui.Show(func() bool { return !suppressedSig.Get() }, func() {
 			var mdEl *markdown.ViewElement
 			var caughtUp ui.Reader[bool]
@@ -274,7 +281,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 					c.Post(func() {
 						if !m.ReplyRevealedOnce && ui.Untrack(readPromote).atEnd && (readFollow == nil || ui.Untrack(readFollow)) {
 							m.ReplyRevealedOnce = true
-							a.signals.Notify(kit.DomainChat)
+							a.app.Signals.Notify(kit.DomainChat)
 						}
 					})
 				}
@@ -285,6 +292,7 @@ func (a *view) buildReplySegmentWithHandoffFor(
 			}
 			maybePromote(initPK)
 			ui.Watch(readPromote, func(pk, _ promoteKey) {
+				m.SetLiveRevealSettled(pk.rs.rev, c.Post)
 				if onReveal != nil {
 					onReveal(pk.rs.rev)
 				}
@@ -362,7 +370,7 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 			s.Gap(4),
 			s.Align(s.Center),
 		).OnHover(headHovered.Set).Children(func() {
-			modelID, modelName := a.resolveMessageModel(cp, view, m)
+			modelID, modelName := a.app.ResolveMessageModel(cp, view, m)
 			kit.DrawModelBrandMark(paneScopedKey(cp, "think-brand-"+stateKey), modelID, modelName, 20, liveMemo, headHovered, ui.Untrack(readRed))
 			hdr := primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:      paneScopedKey(cp, "think-hdr-"+stateKey),
@@ -393,7 +401,7 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 							shrinking = max(shrinking, bodyBoxEl.Bounds().H)
 						}
 					}
-					a.holdTranscriptFor(cp, view, c.Now(), shrinking)
+					a.app.HoldTranscriptFor(cp, view, c.Now(), shrinking)
 					view.SetGroupOpen(stateKey, next)
 					m.ThinkingOpen = next
 					if next && liveMemo.Peek() {
@@ -450,13 +458,13 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 							ui.Text(func() string { return readMsgs().ChatThinkingOmitted(tailMemo.Get().omitted) }).Style(s.FontSize(12), s.Italic(true), s.TextColor(palFaint(pal)))
 						})
 						ui.Text(func() string { return tailMemo.Get().shown }).Style(
-							s.FontSize(max(float32(12), a.prefs.FontSizeValue()-1)),
+							s.FontSize(max(float32(12), a.app.Prefs.FontSizeValue()-1)),
 							s.LineHeight(1.5),
 							s.TextColor(palFaint(pal)),
 						).Selectable()
 					})
 				}, func() {
-					markdown.View(m.Thinking, a.markdownOptionsForPane(cp, pal.Peek(), cwd, m.Id, chatmd.KindThinking)).Key(paneScopedKey(cp, "think-md-"+stateKey))
+					markdown.View(m.Thinking, chatmd.OptionsForPane(a.app, a.host.Markdown, cp, pal.Peek(), cwd, m.Id, chatmd.KindThinking)).Key(paneScopedKey(cp, "think-md-"+stateKey))
 				})
 			})
 		})
@@ -494,11 +502,12 @@ func liveThinkingTail(text string, keepRunes, stepRunes int) (tail string, omitt
 	return string(runes[cut:]), cut
 }
 func (a *view) buildRetryRowFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) {
-	a.buildRetryRowForLive(
+	cards.BuildRetryRowForLive(
+		a.app,
 		func(k string) string { return paneScopedKey(cp, k) },
 		ui.Untrack(a.reducedReader(theme.Reader())),
 		m,
-		func(now time.Time, shrinking float32) { a.holdTranscriptFor(cp, view, now, shrinking) },
+		func(now time.Time, shrinking float32) { a.app.HoldTranscriptFor(cp, view, now, shrinking) },
 	)
 }
 

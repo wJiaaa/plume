@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
@@ -48,10 +47,10 @@ func observeSelQuote(q *state.SelectionQuoteState, ev ui.InputEvent, now time.Ti
 }
 
 func (a *view) observeSelectionQuoteRootInput(ev ui.InputEvent) {
-	now, lineH := ui.Current().Now(), a.prefs.FontSizeValue()*1.6
-	seen, hitPane := map[*state.SessionView]bool{}, a.paneAtPoint(ev.X, ev.Y)
-	for _, cp := range a.visiblePanes() {
-		sv := a.viewForPane(cp)
+	now, lineH := ui.Current().Now(), a.app.Prefs.FontSizeValue()*1.6
+	seen, hitPane := map[*state.SessionView]bool{}, a.app.PaneAtPoint(ev.X, ev.Y)
+	for _, cp := range a.app.VisiblePanes() {
+		sv := a.app.ViewForPane(cp)
 		if sv == nil || seen[sv] || (ev.Kind == ui.InputPointerUp && !sv.SelQuote.Pressing && hitPane != nil && hitPane != cp) {
 			continue
 		}
@@ -60,7 +59,7 @@ func (a *view) observeSelectionQuoteRootInput(ev ui.InputEvent) {
 			sv.SelQuote.Bump()
 		}
 	}
-	if sv := a.currentView(); sv != nil && !seen[sv] {
+	if sv := a.app.CurrentView(); sv != nil && !seen[sv] {
 		if observeSelQuote(&sv.SelQuote, ev, now, kit.ScrollY(sv.ScrollState), lineH) {
 			sv.SelQuote.Bump()
 		}
@@ -68,7 +67,7 @@ func (a *view) observeSelectionQuoteRootInput(ev ui.InputEvent) {
 }
 
 func (a *view) observeSelectionQuotePopoutInput(sw *state.SessionPopoutWindow, ev ui.InputEvent) {
-	if sw != nil && observeSelQuote(&sw.Viewport.SelQuote, ev, ui.Current().Now(), kit.ScrollY(sw.Viewport.ScrollState), a.prefs.FontSizeValue()*1.6) {
+	if sw != nil && observeSelQuote(&sw.Viewport.SelQuote, ev, ui.Current().Now(), kit.ScrollY(sw.Viewport.ScrollState), a.app.Prefs.FontSizeValue()*1.6) {
 		sw.Viewport.SelQuote.Bump()
 	}
 }
@@ -117,7 +116,7 @@ func (a *view) buildSelectionQuotePopoverFor(
 		func() ui.Rect { return focusedRowRect },
 		func() string { return selectedQuote },
 		func() string { return selectedFrom },
-		func() float32 { return kit.ScrollY(a.transcriptViewportFor(cp, view).ScrollState) },
+		func() float32 { return kit.ScrollY(a.app.TranscriptViewportFor(cp, view).ScrollState) },
 		nil,
 		theme.Reader(),
 	)
@@ -160,7 +159,7 @@ func (a *view) buildSelectionQuoteHostCore(
 	quoteTick *ui.Signal[uint64],
 	pal ui.Reader[theme.Palette],
 ) {
-	vp := a.transcriptViewportFor(cp, view)
+	vp := a.app.TranscriptViewportFor(cp, view)
 	if vp == nil {
 		return
 	}
@@ -184,8 +183,8 @@ func (a *view) buildSelectionQuoteHostCore(
 		}
 		popoutBlocked := false
 		if cp != nil && cp.IsPopout() {
-			popWin := a.windowForPane(cp)
-			popoutBlocked = a.hasPopoutModalOpen(cp.ID) || (popWin != nil && (popWin.AnchorPaneID == cp.ID || popWin.HasAnyPanePopoverOpen()))
+			popWin := a.app.WindowForPane(cp)
+			popoutBlocked = a.app.HasPopoutModalOpen(cp.ID) || (popWin != nil && (popWin.AnchorPaneID == cp.ID || popWin.HasAnyPanePopoverOpen()))
 		}
 		mainBlocked := (cp == nil || !cp.IsPopout()) && a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen()
 		if popoutBlocked || mainBlocked {
@@ -201,7 +200,7 @@ func (a *view) buildSelectionQuoteHostCore(
 		if !q.HasAnchor && q.KeyboardPending {
 			q.KeyboardPending = false
 			if rowRect.W > 0 && rowRect.H > 0 && listRect.W > 0 && (!q.Dismissed || selQuote != q.LastQuote) {
-				lineH := a.prefs.FontSizeValue() * 1.6
+				lineH := a.app.Prefs.FontSizeValue() * 1.6
 				q.AnchorLocalX = min(max(rowRect.X+rowRect.W/2-listRect.X, 0), listRect.W)
 				q.AnchorTopDocY, q.AnchorSpanH = max(float32(0), rowRect.Y-listRect.Y+scrollY), min(rowRect.H, lineH*1.1)
 				q.HasAnchor, q.Dismissed, q.ReadyAt = true, false, time.Time{}
@@ -233,8 +232,8 @@ func (a *view) buildSelectionQuoteHostCore(
 				col = cp.PaneHandle.Bounds()
 			}
 		}
-		if col.W <= 0 && (cp == nil || cp.IsPrimary()) && a.chatPaneHandle != nil && a.chatPaneHandle.Valid() {
-			col = a.chatPaneHandle.Bounds()
+		if col.W <= 0 && (cp == nil || cp.IsPrimary()) && a.app.ChatPaneHandle.Valid() {
+			col = a.app.ChatPaneHandle.Bounds()
 		}
 		minX, maxX := overlay.PopoverEdgeMargin+halfW, winSize.Get().Width-overlay.PopoverEdgeMargin-halfW
 		if col.W > 0 {
@@ -404,7 +403,7 @@ func parseNativeUIKeyIndex(key, prefix string) (int, bool) {
 	return n, err == nil
 }
 
-// buildArcReplyCoreControlsFor 渲染对齐 Arc 参考图的极简回复操作栏（< 1 / 2 > 版本切换、复制、重试、赞、踩）。
+// buildArcReplyCoreControlsFor 渲染对齐 Arc 参考图的极简回复操作栏（< 1 / 2 > 版本切换、复制、重试、分叉）。
 func (a *view) buildArcReplyCoreControlsFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
@@ -414,11 +413,9 @@ func (a *view) buildArcReplyCoreControlsFor(
 	isLastRound, sessionRunning bool,
 	metaTipFn func() string,
 	copiedSig *ui.Signal[bool],
-	feedbackSig *ui.Signal[int],
 ) {
 	c, pal := ui.Current(), theme.Reader()
 	readMsgs := localeMsgsReader(c)
-	readRed := a.reducedReader(pal)
 	curP := pal.Peek()
 	verActive, verTotal := view.TurnVersionInfo(userSeq)
 	if verTotal >= 2 {
@@ -434,7 +431,7 @@ func (a *view) buildArcReplyCoreControlsFor(
 				Disabled: func() bool { return disabled },
 				OnClick: func() {
 					if view.SwitchTurnVersion(userSeq, delta) {
-						a.signals.Notify(kit.DomainChat)
+						a.app.Signals.Notify(kit.DomainChat)
 					}
 				},
 			})
@@ -478,51 +475,12 @@ func (a *view) buildArcReplyCoreControlsFor(
 			IconSize: 15,
 			Radius:   curP.RBtn,
 			OnClick: func() {
-				if !a.windowForPane(cp).Confirms.ForkingSession {
+				if !a.app.WindowForPane(cp).Confirms.ForkingSession {
 					a.host.ForkAtMessage(cp, msgRef)
 				}
 			},
 		})
 	}
-	feedbackBtn := func(suffix string, offIcon, onIcon *ui.SVG, labelFn func() string, val int) {
-		isActive := ui.NewMemo(func() bool { return feedbackSig.Get() == val })
-		ui.DynamicOn(isActive.Get, func(active bool) {
-			ic := offIcon
-			if active {
-				ic = onIcon
-			}
-			btn := action.IconButton(action.IconSpec{
-				Key:      paneScopedKey(cp, fmt.Sprintf("reply-%s-%d", suffix, m.Id)),
-				Icon:     ic,
-				Label:    labelFn,
-				Tooltip:  labelFn,
-				Size:     30,
-				IconSize: 15,
-				Radius:   pal.Peek().RBtn,
-				Emphasis: active,
-				OnClick: func() {
-					if m.Feedback == val {
-						m.Feedback = 0
-					} else {
-						m.Feedback = val
-					}
-					feedbackSig.Set(m.Feedback)
-				},
-			})
-			if active && !ui.Untrack(readRed) {
-				anim.AnimateFrom(
-					btn,
-					s.Transform{Scale: 1.22, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)},
-					s.Transform{Scale: 1, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)},
-					1,
-					1,
-					ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut},
-				)
-			}
-		})
-	}
-	feedbackBtn("up", icons.ThumbsUp, icons.ThumbsUpFilled, func() string { return readMsgs().ChatGoodResponse() }, 1)
-	feedbackBtn("down", icons.ThumbsDown, icons.ThumbsDownFilled, func() string { return readMsgs().ChatBadResponse() }, -1)
 }
 
 func bindTranscriptRowFocusHover(rowEl ui.Element, it state.TranscriptItem, hoveredTurn *ui.Signal[int], focusedFrom *ui.Signal[string], focusedRowRect *ui.Signal[ui.Rect]) {

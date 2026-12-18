@@ -49,7 +49,6 @@ import (
 	sidebarrail "plume/internal/app/sidebar/rail"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
@@ -57,7 +56,6 @@ import (
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/infra/locales"
-	"plume/internal/infra/platform"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/pluginsurface"
@@ -176,7 +174,6 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		Host: state.HostBridgeState{
 			ApplyThemeSource:    mygo.Theme.SetSource,
 			Updater:             deskupdater.NewDefaultUpdater(dataDir),
-			Upd:                 state.UpdateState{Channel: pref.ResolvedUpdateChannel()},
 			NewPopoutWindow:     deskwin.DefaultPopoutWindowFactory,
 			OpenFileDialog:      mygo.Dialog.Open,
 			OpenDirDialog:       mygo.Dialog.Open,
@@ -185,6 +182,9 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 			ReadClipboardFiles:  mygo.Clipboard.ReadFiles,
 			WriteClipboardText:  mygo.Clipboard.WriteText,
 			WriteClipboardImage: mygo.Clipboard.WriteImage,
+		},
+		HostRuntime: state.HostRuntimeState{
+			Upd: state.UpdateState{Channel: pref.ResolvedUpdateChannel()},
 		},
 		Workspace: state.WorkspaceUIState{
 			WorkspaceCache: map[string]*state.WorkspaceCacheEntry{},
@@ -239,7 +239,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		rt.Agent.SetPresetStore(rt.Data.PromptPresets)
 		rt.Agent.SetScratchManager(rt.Data.ScratchMgr)
 		rt.Agent.SetFileChangesManager(rt.Data.FileChanges)
-		a.collab.WireCollabHub()
+		a.wireCollabHub()
 		turnhost.InitJobsRuntime(&a.App, reg, &a.panels.terminal, func(sid, payload string) {
 			if sid != "" && payload != "" {
 				sourceID, _ := delivery.ExtractBackgroundSourceID(payload)
@@ -261,6 +261,48 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		turnhost.PruneStartupOrphansAsync(rt)
 	}
 	return a
+}
+
+// wireCollabHub 由组合根独占绑定 turns/sessions 的协作唤醒回调，并纳入 collab.Host 的单调世代对称清理闭环。
+func (a *app) wireCollabHub() func() {
+	if a == nil || a.collab == nil {
+		return func() {}
+	}
+	turns := a.turns
+	sessions := a.sessions
+	collabHost := a.collab
+	return collabHost.WireCollabHub(func(isActive func() bool, hub *delivery.CollabHub) func() {
+		wiredWake := false
+		if turns != nil {
+			wiredWake = true
+			turns.WakeCollabSession = func(sid string) {
+				if !isActive() {
+					return
+				}
+				collabHost.WakeCollabSessionOnUI(sid)
+			}
+		}
+		wiredLoaded := false
+		if sessions != nil && hub != nil {
+			wiredLoaded = true
+			sessions.OnSessionLoaded = func(sid string) {
+				if !isActive() {
+					return
+				}
+				if hub.ReadyCount(sid) > 0 {
+					collabHost.WakeCollabSessionOnUI(sid)
+				}
+			}
+		}
+		return func() {
+			if wiredWake {
+				turns.WakeCollabSession = nil
+			}
+			if wiredLoaded {
+				sessions.OnSessionLoaded = nil
+			}
+		}
+	})
 }
 
 // close 幂等回收全部运行中会话、更新任务、OAuth 流程、面板终端、后台串行写盘队列与全部设备宿主服务。
@@ -305,26 +347,6 @@ func (a *app) closeDeviceServices() {
 	}
 	if a.actions != nil {
 		a.actions.Close()
-	}
-}
-
-func installScrollGestureBridge() func() {
-	stopMon := platform.InstallMacScrollPhaseMonitor()
-	restore := anim.SetScrollGestureResolver(func(ev ui.ScrollEvent) anim.ScrollGestureInfo {
-		if m, ok := platform.LookupMacScrollWheelMeta(time.Now(), ev.DX, ev.DY, ev.Precise, ev.Momentum); ok {
-			return anim.ScrollGestureInfo{
-				Known:            true,
-				Precise:          m.Precise,
-				Phase:            anim.ScrollPhase(m.Phase),
-				MomentumPhase:    anim.ScrollPhase(m.MomentumPhase),
-				RealTouchGesture: m.RealTouchGesture,
-			}
-		}
-		return anim.ScrollGestureInfo{Precise: ev.Precise}
-	})
-	return func() {
-		restore()
-		stopMon()
 	}
 }
 

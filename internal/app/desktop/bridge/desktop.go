@@ -115,7 +115,7 @@ type DesktopBridge struct {
 	awakeDisplay bool
 }
 
-// NewDesktopBridge 构造绑定指定窗口、窄化状态回调与宿主契约的原生桌面桥接器，不持有 *state.App。
+// NewDesktopBridge 构造绑定指定窗口与宿主契约的原生桌面桥接器。
 func NewDesktopBridge(window *mygo.Window, a *state.App, h *Host) *DesktopBridge {
 	host := h.orEmpty()
 	b := &DesktopBridge{
@@ -202,18 +202,18 @@ func bindMainWindowFocusBridge(a *state.App, h *Host, win windowFocusTarget) (of
 
 // currentChosenLocale 返回用户手动选定的界面语言标签，跟随系统时返回 ""。
 func (a *view) currentChosenLocale() string {
-	if a.appHost == nil || a.appHost.ChosenLocale == nil {
+	if a.app.Host.ChosenLocale == nil {
 		return ""
 	}
-	return a.appHost.ChosenLocale()
+	return a.app.Host.ChosenLocale()
 }
 
 // changeLocale 切换界面语言；传 "" 表示跟随系统语言。
 func (a *view) changeLocale(tag string) {
-	if a.appHost == nil || a.appHost.SetLocale == nil {
+	if a.app.Host.SetLocale == nil {
 		return
 	}
-	a.appHost.SetLocale(tag)
+	a.app.Host.SetLocale(tag)
 }
 
 func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pluginruntime.Runtime, deepLinks *DeepLinkBuffer) *DesktopBridge {
@@ -287,16 +287,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 		}
 	}
 
-	// 1. 窗口文件拖放 -> 按落点分发给终端、文件树或输入框附件。
-	window.OnFileDrop(func(e *mygo.FileDropEvent) {
-		if len(e.Paths) == 0 {
-			return
-		}
-		paths := append([]string(nil), e.Paths...)
-		x, y := float32(e.X), float32(e.Y)
-		window.Update(func() { v.dispatchFileDrop(paths, x, y) })
-	})
-	// 1b. 订阅主窗口获焦/失焦事件：获焦时刷新外部命令与预览缓存，失焦时立即同步聚焦态并触发重绘。
+	// 1. 订阅主窗口获焦/失焦事件：获焦时刷新外部命令与预览缓存，失焦时立即同步聚焦态并触发重绘。
 	b.offFocus, b.offBlur = bindMainWindowFocusBridge(a, host, window)
 
 	// 2. 系统通知钩子：遵循用户通知开关，且所有 Plume 窗口均不在前台时发送桌面通知，点击拉起窗口并跳转会话。

@@ -55,6 +55,7 @@ func (c *Controller) disposeLayoutTabs(layout *scopeLayout) {
 	if layout == nil {
 		return
 	}
+	c.flushClosingGhost()
 	for _, ref := range layout.Tabs {
 		c.setTabVisible(ref, false)
 		c.disposeTab(ref)
@@ -81,10 +82,6 @@ func (c *Controller) updateLeafTabOwner(ref statewf.PanelTabRef) {
 		terminal.UpdateTabOwner(c.host.Terminal, ref.ID, ref.Owner)
 	case state.PanelPlan:
 		plan.UpdateTabOwner(c.host.Plan, ref.ID, ref.Owner)
-	default:
-		if c.host.UpdateExtraLeafOwner != nil {
-			c.host.UpdateExtraLeafOwner(state.PanelTabKind(ref.Kind), ref.ID, ref.Owner)
-		}
 	}
 }
 
@@ -112,9 +109,7 @@ func (c *Controller) focusTerminalByID(tabID int) {
 		return
 	}
 	c.pendingTermFocusID = tabID
-	if c.focusTerminalTabFn != nil {
-		c.focusTerminalTabFn(tabID)
-	}
+	terminal.FocusTab(c.app, c.host.Terminal, tabID)
 }
 
 func (c *Controller) persistForTabID(tabID int) {
@@ -562,25 +557,23 @@ func (c *Controller) SyncOpenPanelsWorkspace(force bool) {
 	if c == nil {
 		return
 	}
-	cwd := c.currentSessionCWD()
+	cwd := c.app.CurrentSessionCWD()
 	var extra []string
-	if proj := c.currentProject(); proj != nil {
+	if proj := c.app.CurrentProject(); proj != nil {
 		extra = proj.ExtraFolders()
 	}
 	syncRef := func(ref statewf.PanelTabRef) {
 		switch state.PanelTabKind(ref.Kind) {
 		case state.PanelFiles:
-			if cwd != "" && c.rebindFilesTab != nil {
-				c.rebindFilesTab(ref.ID, cwd, extra, force)
+			if cwd != "" {
+				files.RebindTab(c.app, c.host.Files, ref.ID, cwd, extra, force)
 			}
 		case state.PanelGit:
-			if cwd != "" && c.refreshGitTab != nil {
-				c.refreshGitTab(ref.ID, cwd, force)
+			if cwd != "" {
+				git.RefreshTab(c.app, c.host.Git, ref.ID, cwd, force)
 			}
 		case state.PanelPreview:
-			if c.refreshPreviewTab != nil {
-				c.refreshPreviewTab(ref.ID)
-			}
+			preview.RefreshTabIfChanged(c.app, c.host.Preview, ref.ID)
 		}
 	}
 	activeSID := c.activeScope.SessionID
@@ -595,18 +588,6 @@ func (c *Controller) SyncOpenPanelsWorkspace(force bool) {
 			syncRef(dt.Ref)
 		}
 	}
-}
-
-// HandleFilesExternalDrop 将外部拖入路径派发给当前激活的文件树标签页。
-func (c *Controller) HandleFilesExternalDrop(paths []string) bool {
-	if c == nil || len(paths) == 0 || !c.IsPanelOpen() || c.handleFilesDropForTab == nil {
-		return false
-	}
-	act, ok := c.ActiveTab()
-	if !ok || act.Kind != string(state.PanelFiles) {
-		return false
-	}
-	return c.handleFilesDropForTab(act.ID, paths)
 }
 
 func (c *Controller) tabStartScroll(tabID int) *ui.ScrollState {
@@ -625,11 +606,11 @@ func (c *Controller) hasFocusBlocker() bool {
 	if c == nil {
 		return false
 	}
-	if c.settings != nil && c.settings.SettingsOpen {
+	if c.app.Settings.SettingsOpen {
 		return true
 	}
-	if c.mainWin != nil && (c.mainWin.HasAnyPaneModelMenuOpen() || c.mainWin.HasSessionDialog()) {
+	if mainWin := c.app.MainWindow(); mainWin != nil && (mainWin.HasAnyPaneModelMenuOpen() || mainWin.HasSessionDialog()) {
 		return true
 	}
-	return c.hasProjectDialog != nil && c.hasProjectDialog()
+	return c.app.HasProjectDialog()
 }

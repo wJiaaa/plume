@@ -512,62 +512,69 @@ func (c *startPageController) buildContextMenu(panelKey string) {
 			},
 		})
 	}
-	overlay.ContextMenu(overlay.ContextMenuSpec{
-		Key:   "sp-ctx-menu-" + panelKey,
-		Point: st.point,
-		Width: 168,
-		Label: m.BrowserPluginName(),
+	overlay.Popover(overlay.PopoverSpec{
+		Key:       "sp-ctx-menu-" + panelKey,
+		FromPoint: true,
+		Point:     st.point,
+		Placement: overlay.PlacementBottom,
+		Align:     overlay.AlignStart,
+		Width:     168,
+		MaxHeight: overlay.PopoverMaxHeight,
+		Role:      ui.RoleMenu,
+		Label:     func() string { return m.BrowserPluginName() },
 		OnClose: func() {
 			c.ctxMenuOpenSig.Set(false)
 		},
-		Body: func() {
-			if st.appID != "" {
-				var target StartPageAppItem
-				found := false
-				for _, a := range c.snapshot().Apps {
-					if a.ID == st.appID {
-						target = a
-						found = true
-						break
-					}
-				}
-				if found {
-					addItem("sp-ctx-open", icons.ExternalLink, m.BrowserStartMenuOpenApp(), false, func() {
-						if c.openInput != nil {
-							c.openInput(target.URL)
+		Body: func(_ ui.Element) {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				if st.appID != "" {
+					var target StartPageAppItem
+					found := false
+					for _, a := range c.snapshot().Apps {
+						if a.ID == st.appID {
+							target = a
+							found = true
+							break
 						}
-					})
-					addItem("sp-ctx-edit", icons.Pencil, m.BrowserStartMenuEditApp(), false, func() {
-						c.openEditAppModal(target)
-					})
-					arrangeLbl := m.BrowserStartMenuArrange()
-					if c.editSig.Peek() {
-						arrangeLbl = m.BrowserStartMenuDoneArrange()
 					}
-					addItem("sp-ctx-arr", icons.Grid2x2, arrangeLbl, false, func() {
-						c.setEditMode(!c.editSig.Peek())
-					})
-					overlay.MenuSeparator()
-					addItem("sp-ctx-del", icons.Trash2, m.BrowserStartMenuDeleteApp(), true, func() {
-						c.requestDeleteApp(target)
-					})
-					return
+					if found {
+						addItem("sp-ctx-open", icons.ExternalLink, m.BrowserStartMenuOpenApp(), false, func() {
+							if c.openInput != nil {
+								c.openInput(target.URL)
+							}
+						})
+						addItem("sp-ctx-edit", icons.Pencil, m.BrowserStartMenuEditApp(), false, func() {
+							c.openEditAppModal(target)
+						})
+						arrangeLbl := m.BrowserStartMenuArrange()
+						if c.editSig.Peek() {
+							arrangeLbl = m.BrowserStartMenuDoneArrange()
+						}
+						addItem("sp-ctx-arr", icons.Grid2x2, arrangeLbl, false, func() {
+							c.setEditMode(!c.editSig.Peek())
+						})
+						overlay.MenuSeparator()
+						addItem("sp-ctx-del", icons.Trash2, m.BrowserStartMenuDeleteApp(), true, func() {
+							c.requestDeleteApp(target)
+						})
+						return
+					}
 				}
-			}
 
-			addItem("sp-ctx-add", icons.Plus, m.BrowserStartMenuAddApp(), false, func() {
-				c.openAddAppModal()
-			})
-			arrangeLbl := m.BrowserStartMenuArrange()
-			if c.editSig.Peek() {
-				arrangeLbl = m.BrowserStartMenuDoneArrange()
-			}
-			addItem("sp-ctx-arrange", icons.Grid2x2, arrangeLbl, false, func() {
-				c.setEditMode(!c.editSig.Peek())
-			})
-			overlay.MenuSeparator()
-			addItem("sp-ctx-bg", icons.Image, m.BrowserStartMenuBackground(), false, func() {
-				c.openBackgroundPanel()
+				addItem("sp-ctx-add", icons.Plus, m.BrowserStartMenuAddApp(), false, func() {
+					c.openAddAppModal()
+				})
+				arrangeLbl := m.BrowserStartMenuArrange()
+				if c.editSig.Peek() {
+					arrangeLbl = m.BrowserStartMenuDoneArrange()
+				}
+				addItem("sp-ctx-arrange", icons.Grid2x2, arrangeLbl, false, func() {
+					c.setEditMode(!c.editSig.Peek())
+				})
+				overlay.MenuSeparator()
+				addItem("sp-ctx-bg", icons.Image, m.BrowserStartMenuBackground(), false, func() {
+					c.openBackgroundPanel()
+				})
 			})
 		},
 	})

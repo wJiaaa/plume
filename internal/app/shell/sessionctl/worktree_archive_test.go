@@ -3,14 +3,15 @@
 package sessionctl
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -313,22 +314,10 @@ func TestHandleWorktreeArchiveAbortsAutoCleanWhenActiveQueryFails(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	var (
-		errMu      sync.Mutex
-		reportedOp []string
-	)
-	doneCh := make(chan struct{}, 4)
-	ctrl.OnWorktreeOpError = func(op, _ string, err error) {
-		if err != nil {
-			errMu.Lock()
-			reportedOp = append(reportedOp, op)
-			errMu.Unlock()
-			select {
-			case doneCh <- struct{}{}:
-			default:
-			}
-		}
-	}
+	var logBuf bytes.Buffer
+	prevLogOut := log.Writer()
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(prevLogOut) })
 
 	// 关闭底层会话库模拟 CollectWorktreeSessionSets 失败。
 	if err := store.Close(); err != nil {
@@ -336,20 +325,14 @@ func TestHandleWorktreeArchiveAbortsAutoCleanWhenActiveQueryFails(t *testing.T) 
 	}
 	ctrl.HandleWorktreeArchive(sArchive.ID, "proj-a006", repo, true)
 
-	select {
-	case <-doneCh:
-	case <-time.After(5 * time.Second):
-		t.Fatal("A006: expected worktree auto clean error report when active session query fails")
-	}
 	drainDispatchUntil(t, dispatchCh, func() bool {
 		return len(ctrl.worktreeArchiveCancel) == 0
 	}, "archive dispatch completion")
+	// 归档后台派发完成后立即恢复全局日志输出，再读取缓冲区以保证无并发写入竞争。
+	log.SetOutput(prevLogOut)
 
-	errMu.Lock()
-	hasAutoCleanErr := slices.Contains(reportedOp, "worktree auto clean")
-	errMu.Unlock()
-	if !hasAutoCleanErr {
-		t.Fatalf("A006: expected 'worktree auto clean' error report, got %v", reportedOp)
+	if gotLog := logBuf.String(); !strings.Contains(gotLog, "worktree auto clean") {
+		t.Fatalf("A006: expected 'worktree auto clean' warning log, got %q", gotLog)
 	}
 	for _, root := range []string{wt1.Record.Root, wt2.Record.Root} {
 		if _, statErr := os.Stat(root); statErr != nil {
@@ -384,28 +367,28 @@ func TestOnWorktreeCWDChangedIgnoresInvalidTargetsAndScopesWorkspaceSwitch(t *te
 		SyncOpenPanelsWorkspace: func(bool) { workspaceSwitches++ },
 	}
 
-	// 1. 失效目标（空 ID、未知会话、已弃置视图、已归档会话）均不得改写 GitStatusPath 或触发工作区切换。
+	// 1. 失效目标（空 ID、未知会话、已弃置视图、已归档会话）均不得写入 WorkspaceCache 或触发工作区切换。
 	for _, invalidSID := range []string{"", "deleted-or-unknown", "disposed", "archived"} {
 		ctrl.OnWorktreeCWDChanged(invalidSID, "p1", "/tmp/should-ignore")
 	}
-	if app.Workspace.GitStatusPath != "" || app.Workspace.GitStatusGen != 0 || workspaceSwitches != 0 {
-		t.Fatalf("invalid targets must be ignored: path=%q gen=%d switches=%d",
-			app.Workspace.GitStatusPath, app.Workspace.GitStatusGen, workspaceSwitches)
+	if len(app.Workspace.WorkspaceCache) != 0 || workspaceSwitches != 0 {
+		t.Fatalf("invalid targets must be ignored: cache=%v switches=%d",
+			app.Workspace.WorkspaceCache, workspaceSwitches)
 	}
 
-	// 2. 有效但非当前会话：刷新 Git 状态，但不触发 sidebarproj.OnWorkspaceChanged。
+	// 2. 有效但非当前会话：仅刷新目标目录缓存，不触发 sidebarproj.OnWorkspaceChanged。
 	ctrl.OnWorktreeCWDChanged("bg", "p1", "/tmp/bg-wt")
-	if app.Workspace.GitStatusPath != "/tmp/bg-wt" || app.Workspace.GitStatusGen != 1 || workspaceSwitches != 0 {
-		t.Fatalf("non-current valid target should refresh git only: path=%q gen=%d switches=%d",
-			app.Workspace.GitStatusPath, app.Workspace.GitStatusGen, workspaceSwitches)
+	if e := app.Workspace.WorkspaceCache["/tmp/bg-wt"]; e == nil || e.GitStatusGen != 1 || workspaceSwitches != 0 {
+		t.Fatalf("non-current valid target should refresh git only: entry=%+v switches=%d",
+			e, workspaceSwitches)
 	}
 
 	// 3. 当前活动会话：先落库更新摘要 CWD，再通知 OnWorktreeCWDChanged 刷新 Git 状态并触发 sidebarproj.OnWorkspaceChanged。
 	app.Sessions[0].CWD = "/tmp/active-wt"
 	ctrl.OnWorktreeCWDChanged("active", "p1", "/tmp/active-wt")
-	if app.Workspace.GitStatusPath != "/tmp/active-wt" || workspaceSwitches != 1 {
-		t.Fatalf("current active target must trigger workspace switch: path=%q switches=%d",
-			app.Workspace.GitStatusPath, workspaceSwitches)
+	if e := app.Workspace.WorkspaceCache["/tmp/active-wt"]; e == nil || e.GitStatusGen < 1 || workspaceSwitches != 1 {
+		t.Fatalf("current active target must trigger workspace switch: entry=%+v switches=%d",
+			e, workspaceSwitches)
 	}
 }
 

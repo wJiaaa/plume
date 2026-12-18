@@ -4,16 +4,20 @@ package transcript
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/composer"
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
@@ -86,8 +90,10 @@ func (a *view) buildUserBubbleFor(
 	readLastUser, readRunning func() bool,
 	freshMount bool,
 	arriveTracker *anim.UserBubbleArriveTracker,
+	turnTracker *turnAnchorTracker,
 	readColW func() float32,
 	chipCopyMap map[ui.Element]map[int]string,
+	chipMediaMap map[ui.Element]map[int]llm.Content,
 ) {
 	c, pal := ui.Current(), theme.Reader()
 	readMsgs := localeMsgsReader(c)
@@ -95,11 +101,12 @@ func (a *view) buildUserBubbleFor(
 	cwd, reduced := a.paneCWD(cp, view), ui.Untrack(readRed)
 
 	row := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d", m.Id))).Style(s.Width(s.Fill), s.Align(s.End))
-	rowHovered := ui.NewSignal(false)
-	row.OnHover(rowHovered.Set)
 
 	if !m.InlineEditing {
-		anim.ApplyUserBubbleArrive(arriveTracker, row, m.Id, m.SentAt, freshMount, reduced)
+		vp := a.app.TranscriptViewportFor(cp, view)
+		if !applyTurnAnchorBubbleArrive(turnTracker, vp, row, m.Id, m.SentAt, freshMount, reduced) {
+			anim.ApplyUserBubbleArrive(arriveTracker, row, m.Id, m.SentAt, freshMount, reduced)
+		}
 	}
 
 	type bubbleKey struct {
@@ -122,11 +129,6 @@ func (a *view) buildUserBubbleFor(
 				return
 			}
 			messages := ui.Untrack(readMsgs)
-			if m.FromPlugin == "plume.side-chat" {
-				ui.Text(func() string { return readMsgs().ChatFromSideChat() }).Style(s.FontSize(11), s.TextColor(palFaint(pal)))
-			} else if m.FromPlugin != "" {
-				ui.Text(func() string { return readMsgs().StewardRelaySource(m.FromPlugin) }).Style(s.FontSize(11), s.TextColor(palFaint(pal)))
-			}
 			bubble := kit.ResolveSentBubble(m.Text, m.DisplayText, m.Images, m.FileRefs, messages)
 			lbImages := make([]state.LightboxImage, 0, len(m.Images))
 			for _, image := range m.Images {
@@ -136,18 +138,30 @@ func (a *view) buildUserBubbleFor(
 				}
 				lbImages = append(lbImages, state.LightboxImage{Title: name, Path: image.Path, FromBubble: true})
 			}
-			a.buildUserBubbleImagesFor(cp, m, bubble.Files, lbImages, readMsgs, pal)
-			a.buildUserBubbleBodyFor(view, cp, m, bubble, lbImages, cwd, readColW, readMsgs, readRed, pal, chipCopyMap)
-			if key.persistErr {
-				ui.Row().Style(s.Padding(4, 4, 0, 0), s.Align(s.Center), s.Gap(4)).Children(func() {
-					ui.Text(func() string { return readMsgs().ChatSteerPersistPendingNote() }).Style(
-						s.FontSize(theme.FontCaption),
-						s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })),
-					)
+			// 将悬停命中收敛在紧贴气泡与操作条的内层列上，避免左侧空白区触发时间戳闪现，同时保持气泡移向操作条不断开。
+			contentHovered := ui.NewSignal(false)
+			content := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-hit-%d", m.Id))).Style(
+				s.Align(s.End), s.MaxWidth(s.Percent(100)),
+			).OnHover(contentHovered.Set)
+			content.Children(func() {
+				if m.FromPlugin == "plume.side-chat" {
+					ui.Text(func() string { return readMsgs().ChatFromSideChat() }).Style(s.FontSize(11), s.TextColor(palFaint(pal)))
+				} else if m.FromPlugin != "" {
+					ui.Text(func() string { return readMsgs().StewardRelaySource(m.FromPlugin) }).Style(s.FontSize(11), s.TextColor(palFaint(pal)))
+				}
+				a.buildUserBubbleImagesFor(cp, m, bubble.Files, lbImages, readMsgs, pal)
+				a.buildUserBubbleBodyFor(view, cp, m, bubble, lbImages, cwd, readColW, readMsgs, readRed, pal, chipCopyMap, chipMediaMap)
+				if key.persistErr {
+					ui.Row().Style(s.Padding(4, 4, 0, 0), s.Align(s.Center), s.Gap(4)).Children(func() {
+						ui.Text(func() string { return readMsgs().ChatSteerPersistPendingNote() }).Style(
+							s.FontSize(theme.FontCaption),
+							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger })),
+						)
+					})
+				}
+				ui.Box().Style(s.Padding(4, 4, 0, 0)).Children(func() {
+					a.buildUserMessageActionsFor(view, cp, m, content, contentHovered.Get, readLastUser, readRunning)
 				})
-			}
-			ui.Box().Style(s.Padding(4, 4, 0, 0)).Children(func() {
-				a.buildUserMessageActionsFor(view, cp, m, row, rowHovered.Get, readLastUser, readRunning)
 			})
 		})
 	})
@@ -179,7 +193,7 @@ func (a *view) buildUserBubbleImagesFor(
 					copied[imgIdx].OriginRect = tileEl.Bounds()
 					copied[imgIdx].OriginRadius = pal.Peek().RBtn
 				}
-				a.openImageLightboxFor(paneID(cp), copied, imgIdx)
+				a.app.OpenImageLightboxFor(paneID(cp), copied, imgIdx)
 			}
 			hovered := ui.NewSignal(false)
 			tile := primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -220,7 +234,7 @@ func (a *view) buildUserBubbleImagesFor(
 						if bmp, _ := a.host.MediaThumbBitmapState(img.Path, state.MediaThumbCardMax); bmp != nil {
 							return bmp
 						}
-						_ = a.composer.MediaBitmaps.EnsureVersion().Get()
+						_ = a.app.Composer.MediaBitmaps.EnsureVersion().Get()
 						bmp, _ := a.host.MediaThumbBitmapState(img.Path, state.MediaThumbCardMax)
 						return bmp
 					})
@@ -234,7 +248,7 @@ func (a *view) buildUserBubbleImagesFor(
 				},
 			})
 			tile.ContextMenu(func(menu *ui.Menu) {
-				a.buildSentAttachmentContextMenu(sentImg, previewImg, menu)
+				composer.BuildSentAttachmentContextMenu(a.app, a.host.Composer, sentImg, previewImg, menu)
 			})
 		}
 	})
@@ -252,13 +266,14 @@ func (a *view) buildUserBubbleBodyFor(
 	readRed func() bool,
 	pal ui.Reader[theme.Palette],
 	chipCopyMap map[ui.Element]map[int]string,
+	chipMediaMap map[ui.Element]map[int]llm.Content,
 ) {
 	spoken := bubble.Spoken
 	if strings.TrimSpace(spoken) == "" {
 		return
 	}
 	c, curP := ui.Current(), pal.Peek()
-	bodySize := a.prefs.FontSizeValue()
+	bodySize := a.app.Prefs.FontSizeValue()
 	lineH := bodySize * (24.0 / 14.0)
 	foldH := float32(bubbleFoldTo) * lineH
 	calcMaxW := func() float32 {
@@ -297,6 +312,7 @@ func (a *view) buildUserBubbleBodyFor(
 			if bubble.HasChips {
 				sid, msgs := paneSessionID(cp, view), ui.Untrack(readMsgs)
 				chipSegs := make([]display.InlineChipSegment, 0, len(bubble.Segments))
+				chipImages := make([]*llm.Content, 0, len(bubble.Segments))
 				for segIdx, seg := range bubble.Segments {
 					if seg.File == nil {
 						chipSegs = append(chipSegs, display.InlineChipSegment{Text: seg.Text})
@@ -309,17 +325,26 @@ func (a *view) buildUserBubbleBodyFor(
 						tip = msgs.ChatAttachmentFilenameOnly()
 					}
 					var previewFn func()
+					var imgCopy *llm.Content
 					if file.IsImage && file.ImageIndex >= 0 && file.ImageIndex < len(lbImages) {
 						targetIdx := file.ImageIndex
-						previewFn = func() { a.openImageLightboxFor(paneID(cp), lbImages, targetIdx) }
+						previewFn = func() { a.app.OpenImageLightboxFor(paneID(cp), lbImages, targetIdx) }
 					}
+					if file.IsImage && file.ImageIndex >= 0 && file.ImageIndex < len(m.Images) {
+						copiedImg := m.Images[file.ImageIndex]
+						if strings.TrimSpace(copiedImg.Label) == "" {
+							copiedImg.Label = file.Label
+						}
+						imgCopy = &copiedImg
+					}
+					chipImages = append(chipImages, imgCopy)
 					chipSegs = append(chipSegs, display.InlineChipSegment{
 						Chip: &display.InlineChipItem{
 							Key: paneScopedKey(cp, fmt.Sprintf("ubchip-%d-%d", m.Id, segIdx)), Label: file.Label,
 							Tooltip: tip, Icon: ic, IconColor: icCol, Muted: file.Bodiless,
-							OnClick: func() { a.openSentAttachmentTargetFor(sid, file, previewFn) },
+							OnClick: func() { composer.OpenSentAttachmentTargetFor(a.app, a.host.Composer, sid, file, previewFn) },
 							ContextMenu: func(menu *ui.Menu) {
-								a.buildSentAttachmentContextMenu(file, previewFn, menu)
+								composer.BuildSentAttachmentContextMenu(a.app, a.host.Composer, file, previewFn, menu)
 							},
 						},
 					})
@@ -332,8 +357,14 @@ func (a *view) buildUserBubbleBodyFor(
 					chipCopyMap[paraEl] = copyMap
 					ui.OnCleanup(func() { delete(chipCopyMap, paraEl) })
 				}
+				if len(copyMap) > 0 && chipMediaMap != nil {
+					if mediaByOffset := mapChipOffsetsToImages(copyMap, chipImages); len(mediaByOffset) > 0 {
+						chipMediaMap[paraEl] = mediaByOffset
+						ui.OnCleanup(func() { delete(chipMediaMap, paraEl) })
+					}
+				}
 			} else {
-				bubbleMD := a.markdownOptionsForPane(cp, curP, cwd, m.Id, chatmd.KindBubble)
+				bubbleMD := chatmd.OptionsForPane(a.app, a.host.Markdown, cp, curP, cwd, m.Id, chatmd.KindBubble)
 				markdown.View(spoken, bubbleMD).Key(paneScopedKey(cp, fmt.Sprintf("ubmd-%d", m.Id)))
 			}
 			ui.Show(foldedFn, func() {
@@ -369,7 +400,7 @@ func (a *view) buildUserBubbleBodyFor(
 					if m.BubbleExpanded {
 						shrinking = bodyBox.Bounds().H
 					}
-					a.holdTranscriptFor(cp, view, c.Now(), shrinking)
+					a.app.HoldTranscriptFor(cp, view, c.Now(), shrinking)
 					m.BubbleExpanded = !m.BubbleExpanded
 					expandedSig.Set(m.BubbleExpanded)
 				},
@@ -395,17 +426,17 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 
 	submitEdit := func() {
 		m.InlineEditDraft = draftSig.Peek()
-		a.windowForPane(cp).SetConfirmTarget(paneID(cp), sid)
+		a.app.WindowForPane(cp).SetConfirmTarget(paneID(cp), sid)
 		if a.host.SubmitInlineEdit != nil {
 			a.host.SubmitInlineEdit(cp, m)
 		}
-		a.signals.Notify(kit.DomainChat)
+		a.app.Signals.Notify(kit.DomainChat)
 	}
 	cancelEdit := func() {
 		if a.host.CancelInlineEdit != nil {
 			a.host.CancelInlineEdit(m)
 		}
-		a.signals.Notify(kit.DomainChat)
+		a.app.Signals.Notify(kit.DomainChat)
 	}
 
 	box := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msgedit-%d", m.Id))).Style(
@@ -423,7 +454,7 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 	box.Children(func() {
 		in := ui.TextAreaBase(draftSig).Lines(1, 12)
 		in.Key(paneScopedKey(cp, fmt.Sprintf("msgedit-in-%d", m.Id))).Label(func() string { return readMsgs().ChatEditMessageLabel() }).Style(
-			s.FontSize(a.prefs.FontSizeValue()), s.LineHeight(1.6), s.TextColor(palInk(pal)), s.CaretColor(palInk(pal)),
+			s.FontSize(a.app.Prefs.FontSizeValue()), s.LineHeight(1.6), s.TextColor(palInk(pal)), s.CaretColor(palInk(pal)),
 		).AutoFocus().ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
 		m.InlineEditHandle = in.Element
 		if m.InlineEditFocus {
@@ -473,4 +504,71 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 			})
 		})
 	})
+}
+
+type transcriptChipRegistry struct {
+	text  map[ui.Element]map[int]string
+	media map[ui.Element]map[int]llm.Content
+}
+
+func newTranscriptChipRegistry() *transcriptChipRegistry {
+	return &transcriptChipRegistry{
+		text:  map[ui.Element]map[int]string{},
+		media: map[ui.Element]map[int]llm.Content{},
+	}
+}
+
+func mapChipOffsetsToImages(copyMap map[int]string, chipImages []*llm.Content) map[int]llm.Content {
+	offsets := make([]int, 0, len(copyMap))
+	for off := range copyMap {
+		offsets = append(offsets, off)
+	}
+	slices.Sort(offsets)
+	var out map[int]llm.Content
+	for idx, off := range offsets {
+		if idx >= len(chipImages) || chipImages[idx] == nil {
+			continue
+		}
+		if out == nil {
+			out = make(map[int]llm.Content, len(offsets))
+		}
+		out[off] = *chipImages[idx]
+	}
+	return out
+}
+
+func (a *view) copyDataForTranscriptSelection(
+	parts []ui.SelectedText,
+	chips *transcriptChipRegistry,
+	msgs locales.Messages,
+) transfer.Data {
+	if chips == nil {
+		return display.CopyDataForSelection(parts, nil)
+	}
+	if len(chips.media) > 0 && a.host.Composer != nil && a.host.Composer.BuildMessageClipboardData != nil {
+		var selectedImgs []llm.Content
+		for _, part := range parts {
+			byOff := chips.media[part.Element]
+			if len(byOff) == 0 {
+				continue
+			}
+			var matched []int
+			for off := range byOff {
+				if off >= part.Start && off < part.End {
+					matched = append(matched, off)
+				}
+			}
+			slices.Sort(matched)
+			for _, off := range matched {
+				selectedImgs = append(selectedImgs, byOff[off])
+			}
+		}
+		if len(selectedImgs) > 0 {
+			selectedText := display.FormatSelectedTexts(parts, chips.text)
+			if data, ok := a.host.Composer.BuildMessageClipboardData(selectedText, selectedImgs, nil, "", msgs); ok {
+				return data
+			}
+		}
+	}
+	return display.CopyDataForSelection(parts, chips.text)
 }

@@ -7,11 +7,9 @@ import (
 	"strings"
 
 	s "github.com/egoist/mygo/style"
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
@@ -41,6 +39,7 @@ type Host struct {
 	OnOpenTask     func(sessionID, taskID string) // 点击执行记录子任务条目时直达只读/详情任务定位
 	OnOpenSubagent func(id string)                // 兼容保留字段（OnOpenTask 为空时作为子任务定位回落）
 
+	plans          *statewf.UnifiedPlanManager
 	tabs           map[int]*TabState
 	nextLocalTabID int
 }
@@ -53,40 +52,17 @@ func (h *Host) orEmpty() *Host {
 }
 
 type view struct {
-	rt               *state.Runtime
-	signals          *kit.UISignals
-	prefs            *state.Preferences
-	agentRuntime     *state.AgentRuntimeState
-	host             *Host
-	viewFor          func(sessionID string) *state.SessionView
-	activeSessionID  func() string
-	sessionCWD       func(sessionID string) string
-	pushToast        func(ui.Toast)
-	reduceMotion     func() bool
-	resolvedCodeFont func() string
-	savePreferences  func()
-	openLocalPath    func(string)
+	app  *state.App
+	host *Host
 }
 
 func newView(a *state.App, h *Host) *view {
-	if a == nil {
-		return &view{host: h.orEmpty()}
+	host := h.orEmpty()
+	if a != nil {
+		a.AgentRuntime.Workflow.EnsureInit()
+		host.plans = a.AgentRuntime.Workflow.Plans
 	}
-	return &view{
-		rt:               a.RT,
-		signals:          &a.Signals,
-		prefs:            &a.Prefs,
-		agentRuntime:     &a.AgentRuntime,
-		host:             h.orEmpty(),
-		viewFor:          func(id string) *state.SessionView { return a.Views[id] },
-		activeSessionID:  a.ActiveSessionID,
-		sessionCWD:       a.SessionCWD,
-		pushToast:        a.PushToast,
-		reduceMotion:     a.ReduceMotion,
-		resolvedCodeFont: a.ResolvedCodeFont,
-		savePreferences:  a.SavePreferences,
-		openLocalPath:    a.OpenLocalPath,
-	}
+	return &view{app: a, host: host}
 }
 
 func (a *view) hasOpenTaskHandler() bool {

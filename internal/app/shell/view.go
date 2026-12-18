@@ -118,7 +118,7 @@ func (a *app) view() {
 	rootEl := c.Root().Style(s.Background(func() s.Color { return palRes.Get().WindowOuterColor(vibrancy.Get()) })).ObserveInput(func(ev ui.InputEvent) {
 		mainWin.ShiftHeld = ev.Mods&ui.Shift != 0
 		chattranscript.ObserveSelectionQuoteRootInput(&a.App, ev)
-	})
+	}).OnFileDrop(a.handleRootFileDrop)
 	rootEl.Draw(func(painter *ui.Painter, r ui.Rect) {
 		if p := palRes.Peek(); p.BackdropAlpha > kit.ThemeTransitionSnapEpsilon {
 			p.DrawWindowBackdrop(painter, r)
@@ -291,7 +291,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		if ls.winH > 0 {
 			stageH = max(float32(1), ls.winH-ls.topInsetH-kit.CardInset-2)
 		}
-		chatPadRight := 14 + (1-panelP)*(ls.panelTogglePad-14)
+		chatPadRight := max(float32(14), ls.panelTogglePad-geom.CurPanelW)
 		titlePadLeft, panelTopLeftPad := 10+(1-inlineOpen)*(ls.collapsedPad-10), float32(10)
 		if stacked {
 			chatPadRight = ls.panelTogglePad

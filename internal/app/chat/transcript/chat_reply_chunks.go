@@ -228,7 +228,7 @@ func (a *view) buildReplyChunkSegmentFor(
 	col.Children(func() {
 		suppressed := cp != nil && cp.Child.FilterReplyText != nil && strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), m.Text)) == ""
 		if !suppressed {
-			msgOpts := a.markdownOptionsForPane(cp, theme.Peek(), cwd, m.Id, chatmd.KindReply)
+			msgOpts := chatmd.OptionsForPane(a.app, a.host.Markdown, cp, theme.Peek(), cwd, m.Id, chatmd.KindReply)
 			markdown.ViewChunk(doc, chunkIdx, msgOpts).Key(paneScopedKey(cp, fmt.Sprintf("md-%d-c%d", m.Id, chunkIdx)))
 			if strings.TrimSpace(m.Text) != "" {
 				ui.DynamicOn(func() replyActionSig { return replyActionSigOf(snapReplyMeta(readSnap(), rowKey)) }, func(sig replyActionSig) {
@@ -300,11 +300,11 @@ func hasTurnFileChanges(turnMsgs []*state.ChatMessage) bool {
 }
 
 func (a *view) canUseNativeUIFor(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) bool {
-	if m == nil || m.Mine || !a.nativeUIEnabled() || (cp != nil && cp.IsChild()) {
+	if m == nil || m.Mine || !a.app.NativeUIEnabled() || (cp != nil && cp.IsChild()) {
 		return false
 	}
 	if sid := paneSessionID(cp, view); sid != "" {
-		if sum, ok := a.findSession(sid); ok && (sum.IsSubsession() || sum.IsChild()) {
+		if sum, ok := a.app.FindSession(sid); ok && (sum.IsSubsession() || sum.IsChild()) {
 			return false
 		}
 	}
@@ -379,13 +379,16 @@ type (
 	transcriptSnap struct {
 		items, listItems                  []state.TranscriptItem
 		groups                            map[string]liveToolGroup
-		statusGroups                      map[string][]string
 		taskGroups                        map[string][]TaskCapsuleItem
 		tail                              liveTailState
 		startRound, endRound, totalRounds int
 		roundWeights                      []int
 		hasLater, holding                 bool
 		slack                             float32
+		anchoredItems                     []state.TranscriptItem
+		turnAnchorIdx                     int
+		turnAnchorMsgID                   int
+		turnMinH                          float32
 	}
 )
 
@@ -452,7 +455,7 @@ func (a *view) computeTranscriptSnap(
 	now time.Time,
 	slackMeasured float32,
 ) transcriptSnap {
-	return a.computeTranscriptSnapWithCache(view, cp, vp, scrollSt, sid, sessionKey, isChild, now, slackMeasured, nil)
+	return a.computeTranscriptSnapWithCache(view, cp, vp, scrollSt, sid, sessionKey, isChild, now, slackMeasured, nil, turnAnchorInputs{})
 }
 
 func (a *view) computeTranscriptSnapWithCache(
@@ -465,8 +468,9 @@ func (a *view) computeTranscriptSnapWithCache(
 	now time.Time,
 	slackMeasured float32,
 	taskGroupCache *TaskCapsuleGroupCache,
+	anchorIn turnAnchorInputs,
 ) transcriptSnap {
-	items, startRound, endRound, totalRounds, roundWeights := a.transcriptItemsWindowed(view, vp, view.Cancel != nil, a.prefs.ShowThinking, isChild)
+	items, startRound, endRound, totalRounds, roundWeights := sessionTranscriptItemsWindowedForApp(a.app, view, vp, view.Cancel != nil, a.app.Prefs.ShowThinking, isChild)
 	if isChild && cp != nil && cp.Child.FilterReplyText != nil {
 		items = filterChildSuppressedTranscriptItems(view, cp, items)
 	}
@@ -477,24 +481,20 @@ func (a *view) computeTranscriptSnapWithCache(
 	if !hasLater && (hasConvCards || (isChild && cp.Child.RenderTurnFooter != nil)) {
 		items = spliceTranscriptBeforeTail(items, state.TranscriptItem{Kind: state.ItemConversationCard, Key: "plugin-conv-cards-" + sessionKey, RoundIdx: -1})
 	}
-	if !isChild {
-		if a.host.TaskProjection != nil {
-			if roundGrps, spliceGrps := taskGroupCache.Resolve(a.host.TaskProjection, sid, view.Messages); len(spliceGrps) > 0 {
-				items, statusGroups = cards.SpliceAgentStatusGroups(items, sessionKey, startRound, endRound, hasLater, spliceGrps)
-				items = ensureFooterAfterAgentStatus(items)
-				taskGroups = mapTaskGroupsByRowKey(sessionKey, roundGrps, statusGroups)
-			}
-		} else if a.host.TranscriptStatusGroups != nil {
-			if grps := a.host.TranscriptStatusGroups(sid, false, cards.CollectTranscriptRoundRefs(view.Messages)); len(grps) > 0 {
-				items, statusGroups = cards.SpliceAgentStatusGroups(items, sessionKey, startRound, endRound, hasLater, grps)
-				items = ensureFooterAfterAgentStatus(items)
-			}
+	if !isChild && a.host.TaskProjection != nil {
+		if roundGrps, spliceGrps := taskGroupCache.Resolve(a.host.TaskProjection, sid, view.Messages); len(spliceGrps) > 0 {
+			items, statusGroups = cards.SpliceAgentStatusGroups(items, sessionKey, startRound, endRound, hasLater, spliceGrps)
+			items = ensureFooterAfterAgentStatus(items)
+			taskGroups = mapTaskGroupsByRowKey(sessionKey, roundGrps, statusGroups)
 		}
 	}
-	if !hasLater && !isChild && a.shouldEmbedPlanInTranscript(view, sid) {
+	keepTodo := !hasLater && !isChild && (cards.ShouldEmbedPlanInTranscript(a.app, view, sid) ||
+		a.app.AgentRuntime.Workflow.IsTranscriptPlanAlive(sessionKey))
+	if keepTodo {
 		items = cards.SpliceUnifiedPlanInContext(items, state.TranscriptItem{Kind: state.ItemTodoCard, Key: "unified-plan-" + sessionKey, RoundIdx: -1})
 	}
 	holding := now.Before(vp.HoldUntil)
+	turnRes := reconcileTurnAnchorSnap(vp, scrollSt, items, hasLater, holding, anchorIn)
 	if !now.Before(vp.SlackHoldUntil) && vp.Slack > 0 {
 		needed := float32(0)
 		if slackMeasured > 0 && kit.ScrollY(scrollSt) > 0.5 && kit.ScrollMaxY(scrollSt) > 0.5 {
@@ -504,12 +504,13 @@ func (a *view) computeTranscriptSnapWithCache(
 			vp.Slack = 0
 		}
 	}
-	if vp.Slack > 0 {
+	slackIdx := len(items)
+	if vp.Slack > 0.5 {
 		items = append(items, state.TranscriptItem{Kind: state.ItemSlack, Key: "transcript-slack", RoundIdx: -1})
 	}
-	// 剥离全部非身份易变元数据改由 snapMemo 响应式读取，保证 ui.List 在流式与跨步全周期 0 销毁 0 重建。
+	// 剥离全部非身份易变元数据改由 snapMemo 响应式读取，保证 ui.List/ui.For 在流式与跨步全周期 0 销毁 0 重建。
 	groups := make(map[string]liveToolGroup, 4)
-	listItems := make([]state.TranscriptItem, len(items))
+	stripped := make([]state.TranscriptItem, len(items))
 	tail := liveTailState{running: view.Cancel != nil}
 	for i, it := range items {
 		row := it
@@ -531,7 +532,29 @@ func (a *view) computeTranscriptSnapWithCache(
 		row.IsLastRound = false
 		row.UserSeq = 0
 		row.TurnStats = nil
-		listItems[i] = row
+		stripped[i] = row
 	}
-	return transcriptSnap{items, listItems, groups, statusGroups, taskGroups, tail, startRound, endRound, totalRounds, roundWeights, hasLater, holding, vp.Slack}
+	listItems := stripped
+	var anchoredItems []state.TranscriptItem
+	turnAnchorMsgID := 0
+	if turnRes.anchorIdx > 0 && turnRes.anchorIdx < slackIdx {
+		turnAnchorMsgID = vp.TurnAnchor.MsgID
+		anchoredItems = stripped[turnRes.anchorIdx:slackIdx:slackIdx]
+		listItems = make([]state.TranscriptItem, 0, turnRes.anchorIdx+1+(len(stripped)-slackIdx))
+		listItems = append(listItems, stripped[:turnRes.anchorIdx]...)
+		listItems = append(listItems, state.TranscriptItem{
+			Kind:     state.ItemAnchoredTurn,
+			Key:      fmt.Sprintf("turn-anchor-%d", turnAnchorMsgID),
+			RoundIdx: items[turnRes.anchorIdx].RoundIdx,
+		})
+		if slackIdx < len(stripped) {
+			listItems = append(listItems, stripped[slackIdx:]...)
+		}
+	}
+	return transcriptSnap{
+		items: items, listItems: listItems, anchoredItems: anchoredItems, groups: groups,
+		taskGroups: taskGroups, tail: tail, startRound: startRound, endRound: endRound,
+		totalRounds: totalRounds, roundWeights: roundWeights, hasLater: hasLater,
+		holding: holding, slack: vp.Slack, turnAnchorIdx: turnRes.anchorIdx, turnAnchorMsgID: turnAnchorMsgID, turnMinH: turnRes.minHeight,
+	}
 }

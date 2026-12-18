@@ -48,6 +48,9 @@ type State struct {
 	PendingPaths map[string]bool
 
 	// 内部 MyGo 1.0 细粒度响应式信号（惰性初始化，外部无需显式构造）。
+	// resultStale 标记切换项目后、异步扫盘回流前的过渡态，仅阻断新建弹窗误报旧项目重名，不触发列表闪空。
+	resultStale       bool
+	scopeRev          *ui.Signal[uint64]
 	pageRev           *ui.Signal[uint64]
 	formRev           *ui.Signal[uint64]
 	scopeMenuSig      *ui.Signal[bool]
@@ -85,6 +88,7 @@ func (s *State) ensureSignals() {
 		return
 	}
 	if s.pageRev == nil {
+		s.scopeRev = ui.NewSignal(uint64(0))
 		s.pageRev = ui.NewSignal(uint64(0))
 		s.formRev = ui.NewSignal(uint64(0))
 		s.scopeMenuSig = ui.NewSignal(s.ScopeMenuOpen)
@@ -128,8 +132,20 @@ func (s *State) Notify() {
 		s.CreateFocus = false
 		s.focusSeqSig.Set(s.focusSeqSig.Peek() + 1)
 	}
+	if s.Loaded && !s.Loading {
+		s.resultStale = false
+	}
+	s.scopeRev.Set(s.scopeRev.Peek() + 1)
 	s.formRev.Set(s.formRev.Peek() + 1)
 	s.pageRev.Set(s.pageRev.Peek() + 1)
+}
+
+func (s *State) notifyScope() {
+	if s == nil {
+		return
+	}
+	s.ensureSignals()
+	s.scopeRev.Set(s.scopeRev.Peek() + 1)
 }
 
 func (s *State) notifyForm() {
@@ -138,15 +154,6 @@ func (s *State) notifyForm() {
 	}
 	s.ensureSignals()
 	s.formRev.Set(s.formRev.Peek() + 1)
-}
-
-// WatchRev 订阅命令设置页的视图修订信号，供外部只读诊断区块随顶部项目切换实时同步。
-func (s *State) WatchRev() uint64 {
-	if s == nil {
-		return 0
-	}
-	s.ensureSignals()
-	return s.pageRev.Get()
 }
 
 func (s *State) setScopeMenuOpen(open bool) {

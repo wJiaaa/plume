@@ -8,9 +8,14 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	panelfiles "plume/internal/app/panel/files"
+	"plume/internal/app/panel/git"
+	"plume/internal/app/panel/plan"
+	"plume/internal/app/panel/preview"
 	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/motion"
@@ -34,9 +39,100 @@ type panelShellMode struct {
 }
 
 type panelLiveMetrics struct {
-	innerPanelW, panelProgress, maxProgress, toggleRightPad float32
-	fullInnerW, width, bodyW                                float32
-	fullyMaximized, maxMoving, collapsed, compact           bool
+	innerPanelW, panelProgress, maxProgress, toggleRightPad  float32
+	fullInnerW, width, bodyW                                 float32
+	panelOpen, fullyMaximized, maxMoving, collapsed, compact bool
+}
+
+func smoothstep01(t float32) float32 {
+	u := min(float32(1), max(float32(0), t))
+	return u * u * (3 - 2*u)
+}
+
+func panelTopClipAlpha(clipW, pp float32, open bool) float32 {
+	if pp >= 0.999 {
+		return 1
+	}
+	// 宽度不足以完整容纳「+」与右端「[↗□]/[⤢]」时不显影，杜绝按钮被右缘竖切腰斩。
+	wAlpha := smoothstep01((clipW - 76) / 72)
+	if wAlpha <= 0 {
+		return 0
+	}
+	if open {
+		return min(wAlpha, smoothstep01((pp-0.18)/0.56))
+	}
+	// 关闭前半程提前整体淡隐，避免缩窄后挤压或裁切标签与右端按钮。
+	return min(wAlpha, smoothstep01((pp-0.42)/0.50))
+}
+
+func panelBodySlideAlpha(width, pp float32, open, fluid, builtin bool) float32 {
+	if pp >= 0.999 || !builtin {
+		return 1
+	}
+	if !open {
+		return smoothstep01((pp - 0.35) / 0.55)
+	}
+	pAlpha := smoothstep01((pp - 0.24) / 0.52)
+	if fluid {
+		return min(pAlpha, smoothstep01((width-140)/140))
+	}
+	return pAlpha
+}
+
+func (c *Controller) flushClosingGhost() {
+	if c == nil || c.closingGhost == nil {
+		return
+	}
+	g := c.closingGhost
+	c.closingGhost = nil
+	if g.cancelFlush != nil {
+		g.cancelFlush()
+		g.cancelFlush = nil
+	}
+	c.disposeTab(g.tab)
+	delete(c.tabShell, g.tab.ID)
+}
+
+func (c *Controller) scheduleFlushClosingGhost() {
+	if c == nil || c.closingGhost == nil {
+		return
+	}
+	if uiCtx := currentUIContext(); uiCtx != nil {
+		uiCtx.Post(c.flushClosingGhost)
+		return
+	}
+	c.flushClosingGhost()
+}
+
+func (c *Controller) activeClosingGhost() *panelClosingGhost {
+	if c == nil || c.closingGhost == nil || c.IsPanelOpen() {
+		return nil
+	}
+	if c.closingGhost.sessionID != c.activeScope.SessionID {
+		return nil
+	}
+	return c.closingGhost
+}
+
+func (c *Controller) displayActiveTab() (statewf.PanelTabRef, bool) {
+	if tab, ok := c.ActiveTab(); ok {
+		return tab, true
+	}
+	if g := c.activeClosingGhost(); g != nil {
+		return g.tab, true
+	}
+	return statewf.PanelTabRef{}, false
+}
+
+func (c *Controller) isFluidMediaTab(ref statewf.PanelTabRef) bool {
+	if c == nil || c.host == nil || c.host.Preview == nil || !ref.Valid() {
+		return false
+	}
+	if state.PanelTabKind(ref.Kind) != state.PanelPreview {
+		return false
+	}
+	snap, ok := preview.InspectTab(c.host.Preview, ref.ID)
+	return ok && (snap.Mode == preview.ModeVideo || snap.Mode == preview.ModeImage)
 }
 
 // buildPanelLive 按响应式几何源渲染右侧并排面板：展开、折叠与拖拽改宽期间壳层与正文子树零重建，
@@ -54,7 +150,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 		return fn != nil && fn()
 	}
 	metricsMemo := ui.NewMemo(func() panelLiveMetrics {
-		_ = c.signals.Watch(kit.DomainPanel)
+		_ = c.app.Signals.Watch(kit.DomainPanel)
 		innerW := readF(live.InnerPanelW)
 		pp := readF(live.PanelProgress)
 		mp := readF(live.MaxProgress)
@@ -77,6 +173,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 			fullInnerW:     fullInnerW,
 			width:          width,
 			bodyW:          bodyW,
+			panelOpen:      panelOpen,
 			fullyMaximized: fullyMax,
 			maxMoving:      maxMoving,
 			collapsed:      collapsed,
@@ -100,11 +197,17 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 	ui.DynamicOn(modeMemo.Get, func(mode panelShellMode) {
 		if mode.collapsed {
 			c.panelLastBodyW = 0
+			c.scheduleFlushClosingGhost()
 			ui.Box().Key("panel-shell").Ref(&c.panelHandle).Style(
 				s.Width(0), s.NoShrink(true), s.Height(s.Fill), s.Overflow(s.Clip),
 			)
 			return
 		}
+		ui.OnCleanup(func() {
+			if !c.IsPanelOpen() {
+				c.scheduleFlushClosingGhost()
+			}
+		})
 		shellAttrs := []s.Attr{
 			s.Height(s.Fill), s.Align(s.Stretch), s.Background(shellBg), s.Overflow(s.Clip),
 			s.Width(func() s.Length { return s.Px(metricsMemo.Get().width) }), s.NoShrink(true),
@@ -121,12 +224,12 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 		}
 		shell := ui.Row().Key("panel-shell").Ref(&c.panelHandle).Style(shellAttrs...)
 		shellSize := shell.Size()
-		layoutRev := c.signals.Signal(kit.DomainLayout)
+		layoutRev := c.app.Signals.Signal(kit.DomainLayout)
 		ui.Effect(func() {
 			_ = shellSize.Get()
 			_ = layoutRev.Get()
 			m := metricsMemo.Get()
-			dragging := c.resizer.IsDragging() || c.sidebarResizer.IsDragging()
+			dragging := c.resizer.IsDragging() || c.app.SidebarResizer.IsDragging()
 			if shell.Valid() {
 				if boundsW := shell.Bounds().W; boundsW > 0 && !dragging && !m.maxMoving {
 					if m.fullyMaximized {
@@ -165,13 +268,34 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 		}
 
 		shell.Children(func() {
+			// 视频/图片预览在普通面板开合期间实时跟随 panel-shell 实宽并配合柔和淡入淡出，
+			// 避免固定终态宽被外层硬竖切「拉门帘」（大播放键与控制条削半）；文本/代码/终端仍保持定宽防逐帧重排。
+			bodyModeMemo := ui.NewMemo(func() [2]bool {
+				_ = c.app.Signals.Watch(kit.DomainPanel)
+				tab, ok := c.displayActiveTab()
+				if !ok {
+					return [2]bool{false, true}
+				}
+				return [2]bool{c.isFluidMediaTab(tab), isBuiltinPanelKind(state.PanelTabKind(tab.Kind))}
+			})
 			body := ui.Column().Key("panel-body").Style(
 				s.Height(s.Fill), s.Background(shellBg),
-				s.Width(func() s.Length { return s.Px(metricsMemo.Get().bodyW) }), s.NoShrink(true),
+				s.Dynamic(func() s.Attr {
+					m := metricsMemo.Get()
+					if m.panelProgress < 0.999 && bodyModeMemo.Get()[0] {
+						return s.Of(s.Width(s.Px(max(float32(1), m.width))), s.NoShrink(true))
+					}
+					return s.Of(s.Width(s.Px(m.bodyW)), s.NoShrink(true))
+				}),
+				ui.LiveOpacity(func() float32 {
+					m := metricsMemo.Get()
+					bm := bodyModeMemo.Get()
+					return panelBodySlideAlpha(m.width, m.panelProgress, m.panelOpen, bm[0], bm[1])
+				}),
 			).IgnoreInput(func() bool {
-				_ = c.signals.Watch(kit.DomainPanel)
+				_ = c.app.Signals.Watch(kit.DomainPanel)
 				return !c.IsPanelOpen()
-			})
+			}).OnFileDrop(c.handlePanelChromeDrop)
 			theme.RepaintOn(body, pal)
 			body.Children(func() {
 				if live.InCardHeader {
@@ -189,11 +313,12 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 							s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
 						).Children(func() {
 							ui.Row().Key("panel-top-inner").Style(
-								s.Width(func() s.Length {
+								s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 0, 0, 10),
+								ui.LiveOpacity(func() float32 {
 									m := metricsMemo.Get()
-									return s.Px(max(float32(0), m.bodyW-m.toggleRightPad))
+									cw := max(float32(0), max(float32(0), m.width-1)-m.toggleRightPad)
+									return panelTopClipAlpha(cw, m.panelProgress, m.panelOpen)
 								}),
-								s.NoShrink(true), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 0, 0, 10),
 							).Children(func() {
 								c.buildPanelHeaderControls(mode.compact, true, animatingFn)
 							})
@@ -207,7 +332,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 					kind  state.PanelTabKind
 				}
 				readSwitchKey := func() panelTabSwitchKey {
-					_ = c.signals.Watch(kit.DomainPanel)
+					_ = c.app.Signals.Watch(kit.DomainPanel)
 					open := c.IsPanelOpen()
 					tab, ok := c.ActiveTab()
 					if !ok {
@@ -280,16 +405,16 @@ func (c *Controller) sessionPanelPreferredWidth(sid string, windowWidth float32,
 		if layout := c.layouts[""]; layout != nil && layout.Width > 0 {
 			return max(layout.Width, minW)
 		}
-		if c.prefs != nil && c.prefs.PanelWidth > 0 {
-			return max(c.prefs.PanelWidth, minW)
+		if c.app.Prefs.PanelWidth > 0 {
+			return max(c.app.Prefs.PanelWidth, minW)
 		}
 		return kit.PanelDefaultWidth
 	}
 	if layout := c.layouts[sid]; layout != nil && layout.Width > 0 {
 		return max(layout.Width, minW)
 	}
-	if c.prefs != nil && c.prefs.PanelSessions != nil {
-		if saved, ok := c.prefs.PanelSessions[sid]; ok && saved.Width > 0 {
+	if c.app.Prefs.PanelSessions != nil {
+		if saved, ok := c.app.Prefs.PanelSessions[sid]; ok && saved.Width > 0 {
 			return max(saved.Width, minW)
 		}
 	}
@@ -309,17 +434,17 @@ func (c *Controller) startCatalogSignature(sid string) string {
 }
 
 func (c *Controller) buildPanelPane(bodyW, frozenTermW func() float32) {
-	pluginsRev := c.signals.Signal(kit.DomainPlugins)
+	pluginsRev := c.app.Signals.Signal(kit.DomainPlugins)
 	ui.Effect(func() {
 		_ = pluginsRev.Get()
 		// 仅经帧外 UI 队列调度目录对账，严禁在渲染或键函数内同步执行关窗、写信号或落盘副作用。
 		c.scheduleReconcileCatalog()
 	})
 	ui.DynamicOn(func() panelPaneIdentity {
-		_ = c.signals.Watch(kit.DomainPanel)
-		_ = c.signals.Watch(kit.DomainPlugins)
+		_ = c.app.Signals.Watch(kit.DomainPanel)
+		_ = c.app.Signals.Watch(kit.DomainPlugins)
 		panelOpen := c.IsPanelOpen()
-		tab, ok := c.ActiveTab()
+		tab, ok := c.displayActiveTab()
 		if !ok {
 			if !panelOpen {
 				return panelPaneIdentity{open: false}
@@ -329,13 +454,14 @@ func (c *Controller) buildPanelPane(bodyW, frozenTermW func() float32) {
 				open:       true,
 				kind:       state.PanelStart,
 				startSID:   sid,
-				startCWD:   c.sessionCWD(sid),
+				startCWD:   c.app.SessionCWD(sid),
 				catalogSig: c.startCatalogSignature(sid),
 			}
 		}
 		kind := state.PanelTabKind(tab.Kind)
+		// 有可展示标签（含收起过渡期 closingGhost）时固定 open=true，避免 open true→false 首帧重建视频/终端子树导致闪白。
 		id := panelPaneIdentity{
-			open:     panelOpen,
+			open:     true,
 			tabID:    tab.ID,
 			kind:     kind,
 			pluginOK: true,
@@ -344,10 +470,10 @@ func (c *Controller) buildPanelPane(bodyW, frozenTermW func() float32) {
 		case state.PanelStart:
 			sid := c.currentPanelSessionID()
 			id.startSID = sid
-			id.startCWD = c.sessionCWD(sid)
+			id.startCWD = c.app.SessionCWD(sid)
 			id.catalogSig = c.startCatalogSignature(sid)
 		case state.PanelTasks:
-			id.diagSID = c.currentID()
+			id.diagSID = c.app.CurrentID
 		case state.PanelTrace:
 			id.diagSID = c.traceSessionID()
 		default:
@@ -361,7 +487,7 @@ func (c *Controller) buildPanelPane(bodyW, frozenTermW func() float32) {
 			ui.Box().Key("panel-empty").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
 			return
 		}
-		tab, ok := c.ActiveTab()
+		tab, ok := c.displayActiveTab()
 		if !ok {
 			if !c.IsPanelOpen() {
 				ui.Box().Key("panel-empty").Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill))
@@ -379,34 +505,61 @@ func (c *Controller) buildSinglePanelTabContent(ref statewf.PanelTabRef, bodyW, 
 	case state.PanelStart:
 		c.buildPanelStartPane(ref)
 	case state.PanelFiles:
-		if c.buildFilesPane != nil {
-			c.buildFilesPane(ref)
-		}
+		panelfiles.BuildFilesPane(c.app, c.host.Files, ref)
 	case state.PanelPreview:
-		if c.buildPreviewPane != nil {
-			c.buildPreviewPane(ref)
-		}
+		preview.BuildPreviewPane(c.app, c.host.Preview, ref)
 	case state.PanelGit:
-		if c.buildGitPane != nil {
-			c.buildGitPane(ref)
-		}
+		git.BuildGitPane(c.app, c.host.Git, ref)
 	case state.PanelReview:
-		if c.buildReviewPane != nil {
-			c.buildReviewPane(ref)
-		}
+		preview.BuildReviewPane(c.app, c.host.Preview, ref)
 	case state.PanelPlan:
-		if c.buildPlanPane != nil {
-			c.buildPlanPane(ref)
-		}
+		plan.BuildPlanPane(c.app, c.host.Plan, ref)
 	case state.PanelTasks:
 		c.buildTasksPane()
 	case state.PanelTrace:
 		c.buildTracePane(bodyW)
 	case state.PanelTerminal, "":
-		if c.buildTerminalPaneLive != nil {
-			c.buildTerminalPaneLive(ref, frozenTermW)
-		}
+		terminal.BuildTerminalPaneLive(c.app, c.host.Terminal, ref, frozenTermW)
 	default:
 		c.buildPluginPanelTabContent(ref, bodyW)
+	}
+}
+
+// handlePanelChromeDrop 处理落点在面板顶栏、边沿留白或只读子会话面板内的外部文件拖放：
+// 终端与文件树交给当前页签；侧边聊天/子智能体仅路由给面板内可写子窗格（只读态直接拦截防误挂主聊天）；其余面板回落至激活主窗格。
+func (c *Controller) handlePanelChromeDrop(files []string) {
+	if c == nil || len(files) == 0 || !c.IsPanelOpen() {
+		return
+	}
+	if c.host.HasModalBackdropOpen != nil && c.host.HasModalBackdropOpen() {
+		return
+	}
+	act, ok := c.ActiveTab()
+	if !ok {
+		if c.host.AttachFilePaths != nil {
+			c.host.AttachFilePaths(c.app.ActivePane(), files)
+		}
+		return
+	}
+	switch state.PanelTabKind(act.Kind) {
+	case state.PanelTerminal:
+		if c.host.Terminal != nil {
+			terminal.PasteExternalDropPaths(c.host.Terminal, act.ID, files)
+		}
+		return
+	case state.PanelFiles:
+		panelfiles.HandleDropCopyForTab(c.app, c.host.Files, act.ID, files)
+		return
+	case state.PanelTabKind("side-chat"), state.PanelTabKind("subagents"),
+		state.PanelTabKind(stateprefs.CanonicalPanelKindSideChat), state.PanelTabKind(stateprefs.CanonicalPanelKindSubagents):
+		if c.panelHandle.Valid() {
+			if child := c.app.ChildPaneWithinRect(c.panelHandle.Bounds()); child != nil && c.host.AttachFilePaths != nil {
+				c.host.AttachFilePaths(child, files)
+			}
+		}
+		return
+	}
+	if c.host.AttachFilePaths != nil {
+		c.host.AttachFilePaths(c.app.ActivePane(), files)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	chatcomposer "plume/internal/app/chat/composer"
@@ -33,6 +34,7 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/core/llm"
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/locales"
 )
@@ -124,6 +126,7 @@ func (a *app) wireChatHosts() {
 		HasModalBackdropOpen: hasModalBackdrop, OpenBrowserPanel: a.web.OpenBrowserPanel,
 		OpenFilePreview: openFilePreview, OpenPlanPanel: openPlanPanel, OpenSession: a.sessions.OpenSession,
 		OpenTasksPanel:          bind1H(s, &a.panels.frame, panelframe.OpenTasksPanel),
+		OpenURL:                 a.actions.OpenURL,
 		PanelFocusWithin:        bind0HR(s, &a.panels.frame, panelframe.PanelFocusWithin),
 		RefreshProjectConfigFor: bind1H(s, &a.sidebar.projects, sidebarproj.RefreshProjectConfigFor),
 		ResolveAskUser:          bind2H(s, &a.turnHost, turnhost.ResolveAskUser),
@@ -157,7 +160,7 @@ func (a *app) wireChatHosts() {
 		},
 		BeginInlineEdit: func(cp *state.ChatPane, msg *state.ChatMessage) { sessionops.BeginInlineEditFor(s, paneSID(cp), msg) },
 		ForkAtMessage: func(cp *state.ChatPane, msg *state.ChatMessage) {
-			sessionops.ForkAtMessageFor(s, paneSID(cp), msg, a.sessions.OpenSession)
+			sessionops.ForkAtMessageFor(s, paneSID(cp), msg, a.sessions.OpenSession, a.sessions.ReloadSessions)
 		},
 		OpenHookRunsModal: bind1(s, turnhost.OpenHookRunsModal), OpenMemoryPreview: bind2(s, turnhost.OpenMemoryFilePreview),
 		MediaThumbBitmapState: mediaThumb,
@@ -214,6 +217,9 @@ func (a *app) buildComposerHost(
 					return errors.New("clipboard unavailable")
 				}
 				return deskmedia.CopyMediaImageToClipboard(s, c.Clipboard(), relPath)
+			},
+			BuildMessageClipboardData: func(spoken string, images []llm.Content, fileRefs []llm.FileAttachment, rawText string, msgs locales.Messages) (transfer.Data, bool) {
+				return deskmedia.BuildMessageClipboardData(s, spoken, images, fileRefs, rawText, msgs)
 			},
 			CurrentScopeRoots: func() []string {
 				scope := sidebarproj.CurrentScope(s)

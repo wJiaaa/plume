@@ -304,7 +304,7 @@ func (d Document) Validate() error {
 	}
 	if d.Position != "" {
 		if d.Slot != SlotEnvSection {
-			return fmt.Errorf("position is only valid for env_section slot, got %q", d.Slot)
+			return fmt.Errorf("position is only valid for environment_section slot, got %q", d.Slot)
 		}
 		if !d.Position.Valid() {
 			return fmt.Errorf("unsupported env position %q", d.Position)
@@ -353,6 +353,9 @@ func (d Document) Validate() error {
 		if len(d.Nodes) == 0 {
 			return fmt.Errorf("native_settings document requires at least one node")
 		}
+	}
+	if d.Slot == SlotGeneralSettings && !d.Disabled && len(d.Nodes) == 0 {
+		return fmt.Errorf("general_settings document requires at least one node when enabled")
 	}
 	if d.Title == "" && d.Badge == "" && d.Icon == "" && len(d.Nodes) == 0 &&
 		d.SessionMark == nil && d.StartPaneItem == nil && d.Footer == nil && d.Modal == nil && d.SubDialog == nil {

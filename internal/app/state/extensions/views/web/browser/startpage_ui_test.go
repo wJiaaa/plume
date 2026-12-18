@@ -188,6 +188,21 @@ func TestStartPageNoFlickerContextMenuCRUDLongPressAndBgPopover(t *testing.T) {
 		t.Fatalf("网格应立即显示新增的 Linear 应用，texts=%q", th.tester.Texts())
 	}
 
+	// 1.5 右键应用图标应命中应用专属 Satin 右键菜单（而非空白背景菜单），并可打开编辑弹窗。
+	if err := th.tester.RightClick("Linear"); err != nil {
+		t.Fatalf("右键 Linear 应用图标失败：%v", err)
+	}
+	th.tester.Frame()
+	if err := th.tester.Click(m.BrowserStartMenuEditApp()); err != nil {
+		t.Fatalf("点击应用右键菜单「编辑应用」失败：%v", err)
+	}
+	th.tester.Frame()
+	if !th.ctrl.appModalOpenSig.Peek() || th.ctrl.appModal.nameSig.Peek() != "Linear" {
+		t.Fatalf("编辑应用弹窗状态异常：open=%v name=%q", th.ctrl.appModalOpenSig.Peek(), th.ctrl.appModal.nameSig.Peek())
+	}
+	th.tester.Key(0, ui.KeyEscape)
+	th.tester.Frame()
+
 	// 2. 长按进入编辑模式 -> 拖拽重排 -> 二次确认删除 -> Esc 退出
 	ghRect, ok := th.tester.Find("GitHub")
 	if !ok {

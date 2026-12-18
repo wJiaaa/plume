@@ -2369,30 +2369,6 @@ func (msgs Messages) CommonCopied() string {
 	return Catalog.Format(msgs.locale, "commonCopied", nil)
 }
 
-// ChatGoodResponse says "赞同这条回答"
-// in the language the app shows.
-func ChatGoodResponse() string {
-	return i18n.Say(func(l string) string { return In(l).ChatGoodResponse() })
-}
-
-// ChatGoodResponse says "赞同这条回答"
-// in the language of msgs.
-func (msgs Messages) ChatGoodResponse() string {
-	return Catalog.Format(msgs.locale, "chatGoodResponse", nil)
-}
-
-// ChatBadResponse says "不满意这条回答"
-// in the language the app shows.
-func ChatBadResponse() string {
-	return i18n.Say(func(l string) string { return In(l).ChatBadResponse() })
-}
-
-// ChatBadResponse says "不满意这条回答"
-// in the language of msgs.
-func (msgs Messages) ChatBadResponse() string {
-	return Catalog.Format(msgs.locale, "chatBadResponse", nil)
-}
-
 // ChatVersionPrev says "上一版回答"
 // in the language the app shows.
 func ChatVersionPrev() string {
@@ -9411,6 +9387,18 @@ func ToolGroupOtherCalls(count int) string {
 // in the language of msgs.
 func (msgs Messages) ToolGroupOtherCalls(count int) string {
 	return Catalog.Format(msgs.locale, "toolGroupOtherCalls", map[string]any{"count": count})
+}
+
+// ToolGroupCallsOnly says "{count} 个调用"
+// in the language the app shows.
+func ToolGroupCallsOnly(count int) string {
+	return i18n.Say(func(l string) string { return In(l).ToolGroupCallsOnly(count) })
+}
+
+// ToolGroupCallsOnly says "{count} 个调用"
+// in the language of msgs.
+func (msgs Messages) ToolGroupCallsOnly(count int) string {
+	return Catalog.Format(msgs.locale, "toolGroupCallsOnly", map[string]any{"count": count})
 }
 
 // ToolGroupFailedSuffix says "（{count} 个失败）"
@@ -17473,42 +17461,6 @@ func (msgs Messages) SettingsCodePreviewDark() string {
 	return Catalog.Format(msgs.locale, "settingsCodePreviewDark", nil)
 }
 
-// SettingsDefaultPermissionTitle says "默认权限"
-// in the language the app shows.
-func SettingsDefaultPermissionTitle() string {
-	return i18n.Say(func(l string) string { return In(l).SettingsDefaultPermissionTitle() })
-}
-
-// SettingsDefaultPermissionTitle says "默认权限"
-// in the language of msgs.
-func (msgs Messages) SettingsDefaultPermissionTitle() string {
-	return Catalog.Format(msgs.locale, "settingsDefaultPermissionTitle", nil)
-}
-
-// SettingsDefaultPermissionDetail says "Plume 始终可以读取当前工作区内的文件。需要时它会请求额外的访问权限。"
-// in the language the app shows.
-func SettingsDefaultPermissionDetail() string {
-	return i18n.Say(func(l string) string { return In(l).SettingsDefaultPermissionDetail() })
-}
-
-// SettingsDefaultPermissionDetail says "Plume 始终可以读取当前工作区内的文件。需要时它会请求额外的访问权限。"
-// in the language of msgs.
-func (msgs Messages) SettingsDefaultPermissionDetail() string {
-	return Catalog.Format(msgs.locale, "settingsDefaultPermissionDetail", nil)
-}
-
-// SettingsDefaultPermissionAlwaysOn says "始终开启"
-// in the language the app shows.
-func SettingsDefaultPermissionAlwaysOn() string {
-	return i18n.Say(func(l string) string { return In(l).SettingsDefaultPermissionAlwaysOn() })
-}
-
-// SettingsDefaultPermissionAlwaysOn says "始终开启"
-// in the language of msgs.
-func (msgs Messages) SettingsDefaultPermissionAlwaysOn() string {
-	return Catalog.Format(msgs.locale, "settingsDefaultPermissionAlwaysOn", nil)
-}
-
 // SettingsPlatformTitle says "平台"
 // in the language the app shows.
 func SettingsPlatformTitle() string {
@@ -17591,18 +17543,6 @@ func ChatRetryStoppedUnlimited(attempt int, reason string) string {
 // in the language of msgs.
 func (msgs Messages) ChatRetryStoppedUnlimited(attempt int, reason string) string {
 	return Catalog.Format(msgs.locale, "chatRetryStoppedUnlimited", map[string]any{"attempt": attempt, "reason": reason})
-}
-
-// SettingsRetryIntro says "断网与上游限流分别采用独立重试规则，改动对正在等待的请求立即生效。"
-// in the language the app shows.
-func SettingsRetryIntro() string {
-	return i18n.Say(func(l string) string { return In(l).SettingsRetryIntro() })
-}
-
-// SettingsRetryIntro says "断网与上游限流分别采用独立重试规则，改动对正在等待的请求立即生效。"
-// in the language of msgs.
-func (msgs Messages) SettingsRetryIntro() string {
-	return Catalog.Format(msgs.locale, "settingsRetryIntro", nil)
 }
 
 // SettingsRetryNetworkTitle says "网络中断"
@@ -19453,18 +19393,6 @@ func (msgs Messages) PersonalizationInstructionsTitle() string {
 	return Catalog.Format(msgs.locale, "personalizationInstructionsTitle", nil)
 }
 
-// PersonalizationGlobalRules says "跨所有项目与会话生效的个人全局偏好与指令"
-// in the language the app shows.
-func PersonalizationGlobalRules() string {
-	return i18n.Say(func(l string) string { return In(l).PersonalizationGlobalRules() })
-}
-
-// PersonalizationGlobalRules says "跨所有项目与会话生效的个人全局偏好与指令"
-// in the language of msgs.
-func (msgs Messages) PersonalizationGlobalRules() string {
-	return Catalog.Format(msgs.locale, "personalizationGlobalRules", nil)
-}
-
 // PersonalizationSampleRules says "例如：优先使用简洁中文回答；修改代码前先列出受影响文件；不要主动运行 git push。"
 // in the language the app shows.
 func PersonalizationSampleRules() string {
@@ -19477,18 +19405,6 @@ func (msgs Messages) PersonalizationSampleRules() string {
 	return Catalog.Format(msgs.locale, "personalizationSampleRules", nil)
 }
 
-// PersonalizationCustomDetail says "支持 Markdown 语法；项目根目录的 PLUME.md / AGENTS.md / CLAUDE.md …"
-// in the language the app shows.
-func PersonalizationCustomDetail() string {
-	return i18n.Say(func(l string) string { return In(l).PersonalizationCustomDetail() })
-}
-
-// PersonalizationCustomDetail says "支持 Markdown 语法；项目根目录的 PLUME.md / AGENTS.md / CLAUDE.md …"
-// in the language of msgs.
-func (msgs Messages) PersonalizationCustomDetail() string {
-	return Catalog.Format(msgs.locale, "personalizationCustomDetail", nil)
-}
-
 // PersonalizationToneSection says "个性与语气偏好"
 // in the language the app shows.
 func PersonalizationToneSection() string {
@@ -19499,18 +19415,6 @@ func PersonalizationToneSection() string {
 // in the language of msgs.
 func (msgs Messages) PersonalizationToneSection() string {
 	return Catalog.Format(msgs.locale, "personalizationToneSection", nil)
-}
-
-// PersonalizationToneIntro says "调整助手在回复中采用的交流语气与表达风格"
-// in the language the app shows.
-func PersonalizationToneIntro() string {
-	return i18n.Say(func(l string) string { return In(l).PersonalizationToneIntro() })
-}
-
-// PersonalizationToneIntro says "调整助手在回复中采用的交流语气与表达风格"
-// in the language of msgs.
-func (msgs Messages) PersonalizationToneIntro() string {
-	return Catalog.Format(msgs.locale, "personalizationToneIntro", nil)
 }
 
 // PersonalizationToneTitle says "语气风格"
@@ -19607,18 +19511,6 @@ func PromptPresetsTitle() string {
 // in the language of msgs.
 func (msgs Messages) PromptPresetsTitle() string {
 	return Catalog.Format(msgs.locale, "promptPresetsTitle", nil)
-}
-
-// PromptPresetsIntro says "…"
-// in the language the app shows.
-func PromptPresetsIntro() string {
-	return i18n.Say(func(l string) string { return In(l).PromptPresetsIntro() })
-}
-
-// PromptPresetsIntro says "…"
-// in the language of msgs.
-func (msgs Messages) PromptPresetsIntro() string {
-	return Catalog.Format(msgs.locale, "promptPresetsIntro", nil)
 }
 
 // PromptPresetGeneral says "通用"
@@ -26479,6 +26371,18 @@ func BrowserSettingsChromeCleanupFailed() string {
 // in the language of msgs.
 func (msgs Messages) BrowserSettingsChromeCleanupFailed() string {
 	return Catalog.Format(msgs.locale, "browserSettingsChromeCleanupFailed", nil)
+}
+
+// BrowserSettingsLoadFailed says "浏览器设置文件已损坏，原文件已备份，已暂停自动清理。"
+// in the language the app shows.
+func BrowserSettingsLoadFailed() string {
+	return i18n.Say(func(l string) string { return In(l).BrowserSettingsLoadFailed() })
+}
+
+// BrowserSettingsLoadFailed says "浏览器设置文件已损坏，原文件已备份，已暂停自动清理。"
+// in the language of msgs.
+func (msgs Messages) BrowserSettingsLoadFailed() string {
+	return Catalog.Format(msgs.locale, "browserSettingsLoadFailed", nil)
 }
 
 // BrowserSettingsChromeSyncNow says "立即同步"
@@ -33745,13 +33649,13 @@ func (msgs Messages) PlanNodeFilesEmpty() string {
 	return Catalog.Format(msgs.locale, "planNodeFilesEmpty", nil)
 }
 
-// PlanNodeAddFilePlaceholder says "添加文件路径，如 internal/app/panel/plan/entry.go"
+// PlanNodeAddFilePlaceholder says "添加文件路径，如 src/app/main.ts"
 // in the language the app shows.
 func PlanNodeAddFilePlaceholder() string {
 	return i18n.Say(func(l string) string { return In(l).PlanNodeAddFilePlaceholder() })
 }
 
-// PlanNodeAddFilePlaceholder says "添加文件路径，如 internal/app/panel/plan/entry.go"
+// PlanNodeAddFilePlaceholder says "添加文件路径，如 src/app/main.ts"
 // in the language of msgs.
 func (msgs Messages) PlanNodeAddFilePlaceholder() string {
 	return Catalog.Format(msgs.locale, "planNodeAddFilePlaceholder", nil)
@@ -35881,18 +35785,6 @@ func (msgs Messages) HooksNoProjectsHint() string {
 	return Catalog.Format(msgs.locale, "hooksNoProjectsHint", nil)
 }
 
-// HooksViewRecords says "查看运行记录（最近 500 条）"
-// in the language the app shows.
-func HooksViewRecords() string {
-	return i18n.Say(func(l string) string { return In(l).HooksViewRecords() })
-}
-
-// HooksViewRecords says "查看运行记录（最近 500 条）"
-// in the language of msgs.
-func (msgs Messages) HooksViewRecords() string {
-	return Catalog.Format(msgs.locale, "hooksViewRecords", nil)
-}
-
 // HooksAddHook says "新建钩子"
 // in the language the app shows.
 func HooksAddHook() string {
@@ -35939,54 +35831,6 @@ func HooksRefresh() string {
 // in the language of msgs.
 func (msgs Messages) HooksRefresh() string {
 	return Catalog.Format(msgs.locale, "hooksRefresh", nil)
-}
-
-// HooksShowAllEvents says "显示全部 9 个事件"
-// in the language the app shows.
-func HooksShowAllEvents() string {
-	return i18n.Say(func(l string) string { return In(l).HooksShowAllEvents() })
-}
-
-// HooksShowAllEvents says "显示全部 9 个事件"
-// in the language of msgs.
-func (msgs Messages) HooksShowAllEvents() string {
-	return Catalog.Format(msgs.locale, "hooksShowAllEvents", nil)
-}
-
-// HooksShowConfiguredOnly says "仅看已配置"
-// in the language the app shows.
-func HooksShowConfiguredOnly() string {
-	return i18n.Say(func(l string) string { return In(l).HooksShowConfiguredOnly() })
-}
-
-// HooksShowConfiguredOnly says "仅看已配置"
-// in the language of msgs.
-func (msgs Messages) HooksShowConfiguredOnly() string {
-	return Catalog.Format(msgs.locale, "hooksShowConfiguredOnly", nil)
-}
-
-// HooksBoundaryBannerTitle says "内置引擎与外部引擎的钩子物理边界"
-// in the language the app shows.
-func HooksBoundaryBannerTitle() string {
-	return i18n.Say(func(l string) string { return In(l).HooksBoundaryBannerTitle() })
-}
-
-// HooksBoundaryBannerTitle says "内置引擎与外部引擎的钩子物理边界"
-// in the language of msgs.
-func (msgs Messages) HooksBoundaryBannerTitle() string {
-	return Catalog.Format(msgs.locale, "hooksBoundaryBannerTitle", nil)
-}
-
-// HooksBoundaryBannerDetail says "Plume 内置默认引擎全链路支持 6 大洋葱拦截钩子（prompt.submit、model.context、tool.approve、tool…"
-// in the language the app shows.
-func HooksBoundaryBannerDetail() string {
-	return i18n.Say(func(l string) string { return In(l).HooksBoundaryBannerDetail() })
-}
-
-// HooksBoundaryBannerDetail says "Plume 内置默认引擎全链路支持 6 大洋葱拦截钩子（prompt.submit、model.context、tool.approve、tool…"
-// in the language of msgs.
-func (msgs Messages) HooksBoundaryBannerDetail() string {
-	return Catalog.Format(msgs.locale, "hooksBoundaryBannerDetail", nil)
 }
 
 // HooksPendingBannerTitle says "当前项目有 {count} 条待审核钩子指纹"
@@ -36071,18 +35915,6 @@ func HooksEmptyProjectDetail() string {
 // in the language of msgs.
 func (msgs Messages) HooksEmptyProjectDetail() string {
 	return Catalog.Format(msgs.locale, "hooksEmptyProjectDetail", nil)
-}
-
-// HooksEmptyEventHint says "暂未配置钩子"
-// in the language the app shows.
-func HooksEmptyEventHint() string {
-	return i18n.Say(func(l string) string { return In(l).HooksEmptyEventHint() })
-}
-
-// HooksEmptyEventHint says "暂未配置钩子"
-// in the language of msgs.
-func (msgs Messages) HooksEmptyEventHint() string {
-	return Catalog.Format(msgs.locale, "hooksEmptyEventHint", nil)
 }
 
 // HooksMatcherAll says "匹配全部 (*)"
@@ -37417,102 +37249,6 @@ func (msgs Messages) MemClearProjectDetailNoSummary(count int) string {
 	return Catalog.Format(msgs.locale, "memClearProjectDetailNoSummary", map[string]any{"count": count})
 }
 
-// MemCmdDiagTitle says "命令目录与发现诊断"
-// in the language the app shows.
-func MemCmdDiagTitle() string {
-	return i18n.Say(func(l string) string { return In(l).MemCmdDiagTitle() })
-}
-
-// MemCmdDiagTitle says "命令目录与发现诊断"
-// in the language of msgs.
-func (msgs Messages) MemCmdDiagTitle() string {
-	return Catalog.Format(msgs.locale, "memCmdDiagTitle", nil)
-}
-
-// MemCmdDiagSubtitle says "实时按 4 目录优先级扫描（兼读 .plume 与 .claude…"
-// in the language the app shows.
-func MemCmdDiagSubtitle() string {
-	return i18n.Say(func(l string) string { return In(l).MemCmdDiagSubtitle() })
-}
-
-// MemCmdDiagSubtitle says "实时按 4 目录优先级扫描（兼读 .plume 与 .claude…"
-// in the language of msgs.
-func (msgs Messages) MemCmdDiagSubtitle() string {
-	return Catalog.Format(msgs.locale, "memCmdDiagSubtitle", nil)
-}
-
-// MemCmdSourcesTitle says "扫描目录优先级（高 → 低）"
-// in the language the app shows.
-func MemCmdSourcesTitle() string {
-	return i18n.Say(func(l string) string { return In(l).MemCmdSourcesTitle() })
-}
-
-// MemCmdSourcesTitle says "扫描目录优先级（高 → 低）"
-// in the language of msgs.
-func (msgs Messages) MemCmdSourcesTitle() string {
-	return Catalog.Format(msgs.locale, "memCmdSourcesTitle", nil)
-}
-
-// MemCmdShadowsTitle says "遮蔽来源"
-// in the language the app shows.
-func MemCmdShadowsTitle() string {
-	return i18n.Say(func(l string) string { return In(l).MemCmdShadowsTitle() })
-}
-
-// MemCmdShadowsTitle says "遮蔽来源"
-// in the language of msgs.
-func (msgs Messages) MemCmdShadowsTitle() string {
-	return Catalog.Format(msgs.locale, "memCmdShadowsTitle", nil)
-}
-
-// MemCmdShadowsEmpty says "当前无被遮蔽的同名自定义命令。"
-// in the language the app shows.
-func MemCmdShadowsEmpty() string {
-	return i18n.Say(func(l string) string { return In(l).MemCmdShadowsEmpty() })
-}
-
-// MemCmdShadowsEmpty says "当前无被遮蔽的同名自定义命令。"
-// in the language of msgs.
-func (msgs Messages) MemCmdShadowsEmpty() string {
-	return Catalog.Format(msgs.locale, "memCmdShadowsEmpty", nil)
-}
-
-// MemCmdErrorsTitle says "加载错与告警明细"
-// in the language the app shows.
-func MemCmdErrorsTitle() string {
-	return i18n.Say(func(l string) string { return In(l).MemCmdErrorsTitle() })
-}
-
-// MemCmdErrorsTitle says "加载错与告警明细"
-// in the language of msgs.
-func (msgs Messages) MemCmdErrorsTitle() string {
-	return Catalog.Format(msgs.locale, "memCmdErrorsTitle", nil)
-}
-
-// MemCmdErrorsEmpty says "所有命令文件均正常解析，无加载错误。"
-// in the language the app shows.
-func MemCmdErrorsEmpty() string {
-	return i18n.Say(func(l string) string { return In(l).MemCmdErrorsEmpty() })
-}
-
-// MemCmdErrorsEmpty says "所有命令文件均正常解析，无加载错误。"
-// in the language of msgs.
-func (msgs Messages) MemCmdErrorsEmpty() string {
-	return Catalog.Format(msgs.locale, "memCmdErrorsEmpty", nil)
-}
-
-// MemCmdBuiltinsTitle says "内置只读命令"
-// in the language the app shows.
-func MemCmdBuiltinsTitle() string {
-	return i18n.Say(func(l string) string { return In(l).MemCmdBuiltinsTitle() })
-}
-
-// MemCmdBuiltinsTitle says "内置只读命令"
-// in the language of msgs.
-func (msgs Messages) MemCmdBuiltinsTitle() string {
-	return Catalog.Format(msgs.locale, "memCmdBuiltinsTitle", nil)
-}
-
 // MemCmdReadOnlyBadge says "只读"
 // in the language the app shows.
 func MemCmdReadOnlyBadge() string {
@@ -37523,42 +37259,6 @@ func MemCmdReadOnlyBadge() string {
 // in the language of msgs.
 func (msgs Messages) MemCmdReadOnlyBadge() string {
 	return Catalog.Format(msgs.locale, "memCmdReadOnlyBadge", nil)
-}
-
-// MemCmdDirExistsBadge says "已扫描"
-// in the language the app shows.
-func MemCmdDirExistsBadge() string {
-	return i18n.Say(func(l string) string { return In(l).MemCmdDirExistsBadge() })
-}
-
-// MemCmdDirExistsBadge says "已扫描"
-// in the language of msgs.
-func (msgs Messages) MemCmdDirExistsBadge() string {
-	return Catalog.Format(msgs.locale, "memCmdDirExistsBadge", nil)
-}
-
-// MemCmdDirMissingBadge says "未创建"
-// in the language the app shows.
-func MemCmdDirMissingBadge() string {
-	return i18n.Say(func(l string) string { return In(l).MemCmdDirMissingBadge() })
-}
-
-// MemCmdDirMissingBadge says "未创建"
-// in the language of msgs.
-func (msgs Messages) MemCmdDirMissingBadge() string {
-	return Catalog.Format(msgs.locale, "memCmdDirMissingBadge", nil)
-}
-
-// MemCmdDiagRefreshLabel says "刷新命令诊断"
-// in the language the app shows.
-func MemCmdDiagRefreshLabel() string {
-	return i18n.Say(func(l string) string { return In(l).MemCmdDiagRefreshLabel() })
-}
-
-// MemCmdDiagRefreshLabel says "刷新命令诊断"
-// in the language of msgs.
-func (msgs Messages) MemCmdDiagRefreshLabel() string {
-	return Catalog.Format(msgs.locale, "memCmdDiagRefreshLabel", nil)
 }
 
 // ScriptsTitle says "项目脚本"
@@ -51167,4 +50867,184 @@ func BotsTabConfigPending(count int) string {
 // in the language of msgs.
 func (msgs Messages) BotsTabConfigPending(count int) string {
 	return Catalog.Format(msgs.locale, "botsTabConfigPending", map[string]any{"count": count})
+}
+
+// PlanCollapseLabel says "收起计划"
+// in the language the app shows.
+func PlanCollapseLabel() string {
+	return i18n.Say(func(l string) string { return In(l).PlanCollapseLabel() })
+}
+
+// PlanCollapseLabel says "收起计划"
+// in the language of msgs.
+func (msgs Messages) PlanCollapseLabel() string {
+	return Catalog.Format(msgs.locale, "planCollapseLabel", nil)
+}
+
+// PlanExpandLabel says "展开计划"
+// in the language the app shows.
+func PlanExpandLabel() string {
+	return i18n.Say(func(l string) string { return In(l).PlanExpandLabel() })
+}
+
+// PlanExpandLabel says "展开计划"
+// in the language of msgs.
+func (msgs Messages) PlanExpandLabel() string {
+	return Catalog.Format(msgs.locale, "planExpandLabel", nil)
+}
+
+// ChatComposerPlaceholderApproval says "等待确认上方计划或请求，Esc 取消"
+// in the language the app shows.
+func ChatComposerPlaceholderApproval() string {
+	return i18n.Say(func(l string) string { return In(l).ChatComposerPlaceholderApproval() })
+}
+
+// ChatComposerPlaceholderApproval says "等待确认上方计划或请求，Esc 取消"
+// in the language of msgs.
+func (msgs Messages) ChatComposerPlaceholderApproval() string {
+	return Catalog.Format(msgs.locale, "chatComposerPlaceholderApproval", nil)
+}
+
+// PreviewVideoPlayerLabel says "视频播放器"
+// in the language the app shows.
+func PreviewVideoPlayerLabel() string {
+	return i18n.Say(func(l string) string { return In(l).PreviewVideoPlayerLabel() })
+}
+
+// PreviewVideoPlayerLabel says "视频播放器"
+// in the language of msgs.
+func (msgs Messages) PreviewVideoPlayerLabel() string {
+	return Catalog.Format(msgs.locale, "previewVideoPlayerLabel", nil)
+}
+
+// PreviewVideoFullscreen says "全屏"
+// in the language the app shows.
+func PreviewVideoFullscreen() string {
+	return i18n.Say(func(l string) string { return In(l).PreviewVideoFullscreen() })
+}
+
+// PreviewVideoFullscreen says "全屏"
+// in the language of msgs.
+func (msgs Messages) PreviewVideoFullscreen() string {
+	return Catalog.Format(msgs.locale, "previewVideoFullscreen", nil)
+}
+
+// PreviewVideoExitFullscreen says "退出全屏"
+// in the language the app shows.
+func PreviewVideoExitFullscreen() string {
+	return i18n.Say(func(l string) string { return In(l).PreviewVideoExitFullscreen() })
+}
+
+// PreviewVideoExitFullscreen says "退出全屏"
+// in the language of msgs.
+func (msgs Messages) PreviewVideoExitFullscreen() string {
+	return Catalog.Format(msgs.locale, "previewVideoExitFullscreen", nil)
+}
+
+// PreviewVideoVolumeLabel says "音量"
+// in the language the app shows.
+func PreviewVideoVolumeLabel() string {
+	return i18n.Say(func(l string) string { return In(l).PreviewVideoVolumeLabel() })
+}
+
+// PreviewVideoVolumeLabel says "音量"
+// in the language of msgs.
+func (msgs Messages) PreviewVideoVolumeLabel() string {
+	return Catalog.Format(msgs.locale, "previewVideoVolumeLabel", nil)
+}
+
+// PreviewVideoMutedReducedHint says "减弱动态效果下静音可能暂停画面"
+// in the language the app shows.
+func PreviewVideoMutedReducedHint() string {
+	return i18n.Say(func(l string) string { return In(l).PreviewVideoMutedReducedHint() })
+}
+
+// PreviewVideoMutedReducedHint says "减弱动态效果下静音可能暂停画面"
+// in the language of msgs.
+func (msgs Messages) PreviewVideoMutedReducedHint() string {
+	return Catalog.Format(msgs.locale, "previewVideoMutedReducedHint", nil)
+}
+
+// PreviewVideoLoadFailed says "视频加载失败"
+// in the language the app shows.
+func PreviewVideoLoadFailed() string {
+	return i18n.Say(func(l string) string { return In(l).PreviewVideoLoadFailed() })
+}
+
+// PreviewVideoLoadFailed says "视频加载失败"
+// in the language of msgs.
+func (msgs Messages) PreviewVideoLoadFailed() string {
+	return Catalog.Format(msgs.locale, "previewVideoLoadFailed", nil)
+}
+
+// PreviewVideoRetry says "重试"
+// in the language the app shows.
+func PreviewVideoRetry() string {
+	return i18n.Say(func(l string) string { return In(l).PreviewVideoRetry() })
+}
+
+// PreviewVideoRetry says "重试"
+// in the language of msgs.
+func (msgs Messages) PreviewVideoRetry() string {
+	return Catalog.Format(msgs.locale, "previewVideoRetry", nil)
+}
+
+// PreviewVideoSeekBack says "后退 5 秒"
+// in the language the app shows.
+func PreviewVideoSeekBack() string {
+	return i18n.Say(func(l string) string { return In(l).PreviewVideoSeekBack() })
+}
+
+// PreviewVideoSeekBack says "后退 5 秒"
+// in the language of msgs.
+func (msgs Messages) PreviewVideoSeekBack() string {
+	return Catalog.Format(msgs.locale, "previewVideoSeekBack", nil)
+}
+
+// PreviewVideoSeekForward says "前进 5 秒"
+// in the language the app shows.
+func PreviewVideoSeekForward() string {
+	return i18n.Say(func(l string) string { return In(l).PreviewVideoSeekForward() })
+}
+
+// PreviewVideoSeekForward says "前进 5 秒"
+// in the language of msgs.
+func (msgs Messages) PreviewVideoSeekForward() string {
+	return Catalog.Format(msgs.locale, "previewVideoSeekForward", nil)
+}
+
+// PreviewVideoMuted says "已静音"
+// in the language the app shows.
+func PreviewVideoMuted() string {
+	return i18n.Say(func(l string) string { return In(l).PreviewVideoMuted() })
+}
+
+// PreviewVideoMuted says "已静音"
+// in the language of msgs.
+func (msgs Messages) PreviewVideoMuted() string {
+	return Catalog.Format(msgs.locale, "previewVideoMuted", nil)
+}
+
+// PreviewVideoUnmuted says "已取消静音"
+// in the language the app shows.
+func PreviewVideoUnmuted() string {
+	return i18n.Say(func(l string) string { return In(l).PreviewVideoUnmuted() })
+}
+
+// PreviewVideoUnmuted says "已取消静音"
+// in the language of msgs.
+func (msgs Messages) PreviewVideoUnmuted() string {
+	return Catalog.Format(msgs.locale, "previewVideoUnmuted", nil)
+}
+
+// PreviewVideoKeySpace says "空格"
+// in the language the app shows.
+func PreviewVideoKeySpace() string {
+	return i18n.Say(func(l string) string { return In(l).PreviewVideoKeySpace() })
+}
+
+// PreviewVideoKeySpace says "空格"
+// in the language of msgs.
+func (msgs Messages) PreviewVideoKeySpace() string {
+	return Catalog.Format(msgs.locale, "previewVideoKeySpace", nil)
 }

@@ -414,8 +414,6 @@
   "commonDone": "完成",
   "commonCopy": "复制",
   "commonCopied": "已复制",
-  "chatGoodResponse": "赞同这条回答",
-  "chatBadResponse": "不满意这条回答",
   "chatVersionPrev": "上一版回答",
   "chatVersionNext": "下一版回答",
   "chatVersionStatus": "第 {current} 版，共 {total} 版",
@@ -2147,6 +2145,14 @@
   },
   "toolGroupOtherCalls": "另外 {count} 个调用",
   "@toolGroupOtherCalls": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "toolGroupCallsOnly": "{count} 个调用",
+  "@toolGroupCallsOnly": {
     "placeholders": {
       "count": {
         "type": "int"
@@ -4212,9 +4218,6 @@
   "settingsCodePreviewInline": "在 `config.json` 中调整 `lineHeight` 以实时预览行内代码效果。",
   "settingsCodePreviewLight": "浅色预览",
   "settingsCodePreviewDark": "深色预览",
-  "settingsDefaultPermissionTitle": "默认权限",
-  "settingsDefaultPermissionDetail": "Plume 始终可以读取当前工作区内的文件。需要时它会请求额外的访问权限。",
-  "settingsDefaultPermissionAlwaysOn": "始终开启",
   "settingsPlatformTitle": "平台",
   "settingsPlatformDetail": "当前运行环境",
   "settingsPreferredEditorReveal": "在文件管理器中显示",
@@ -4252,7 +4255,6 @@
       }
     }
   },
-  "settingsRetryIntro": "断网与上游限流分别采用独立重试规则，改动对正在等待的请求立即生效。",
   "settingsRetryNetworkTitle": "网络中断",
   "settingsRetryNetworkDetail": "连接失败、超时、传输中断",
   "settingsRetryUpstreamTitle": "上游故障",
@@ -4622,11 +4624,8 @@
   "commonSaved": "已保存",
   "settingsNavPersonalization": "个性化",
   "personalizationInstructionsTitle": "自定义指令",
-  "personalizationGlobalRules": "跨所有项目与会话生效的个人全局偏好与指令",
   "personalizationSampleRules": "例如：优先使用简洁中文回答；修改代码前先列出受影响文件；不要主动运行 git push。",
-  "personalizationCustomDetail": "支持 Markdown 语法；项目根目录的 PLUME.md / AGENTS.md / CLAUDE.md 会按就近原则优先于全局指令生效。",
   "personalizationToneSection": "个性与语气偏好",
-  "personalizationToneIntro": "调整助手在回复中采用的交流语气与表达风格",
   "personalizationToneTitle": "语气风格",
   "personalizationToneDetail": "更改后立即对下一轮生效",
   "toneWarm": "亲和温和（默认）",
@@ -4635,7 +4634,6 @@
   "toneBlunt": "直接坦率（直指缺陷）",
   "tonePlayful": "幽默风趣",
   "promptPresetsTitle": "身份与准则",
-  "promptPresetsIntro": "为新会话选择默认的助手身份与做事准则；每个会话发出首句后锁定所用版本，不再受后续切换影响。",
   "promptPresetGeneral": "通用",
   "promptPresetGeneralDetail": "面向日常文件处理、命令执行与通用任务的默认身份和准则",
   "promptPresetCoding": "编程",
@@ -5755,6 +5753,7 @@
     }
   },
   "browserSettingsChromeCleanupFailed": "清理未完成，请重试。",
+  "browserSettingsLoadFailed": "浏览器设置文件已损坏，原文件已备份，已暂停自动清理。",
   "browserSettingsChromeSyncNow": "立即同步",
   "browserSettingsClearDataBtn": "清除内置浏览器站点数据",
   "browserSettingsClearDataConfirmTitle": "清除内置浏览器数据？",
@@ -7199,7 +7198,7 @@
   "planNodeModePreview": "预览",
   "planNodeFilesHeading": "目标文件",
   "planNodeFilesEmpty": "暂未指定目标文件",
-  "planNodeAddFilePlaceholder": "添加文件路径，如 internal/app/panel/plan/entry.go",
+  "planNodeAddFilePlaceholder": "添加文件路径，如 src/app/main.ts",
   "planNodeAddFileButton": "添加",
   "planNodeRemoveFileTip": "移除文件路径",
   "planNodeOpenFileTip": "打开文件",
@@ -7570,15 +7569,10 @@
   "hooksScopeProject": "项目",
   "hooksProjectsGroup": "项目工作区",
   "hooksNoProjectsHint": "当前没有可用项目工作区，请先添加或打开项目后再配置项目级钩子。",
-  "hooksViewRecords": "查看运行记录（最近 500 条）",
   "hooksAddHook": "新建钩子",
   "hooksEditHook": "编辑钩子",
   "hooksDeleteHook": "删除钩子",
   "hooksRefresh": "刷新",
-  "hooksShowAllEvents": "显示全部 9 个事件",
-  "hooksShowConfiguredOnly": "仅看已配置",
-  "hooksBoundaryBannerTitle": "内置引擎与外部引擎的钩子物理边界",
-  "hooksBoundaryBannerDetail": "Plume 内置默认引擎全链路支持 6 大洋葱拦截钩子（prompt.submit、model.context、tool.approve、tool.execute、step.end、context.compact）与全部 9 类生命周期事件。使用外部智能体引擎（如 Codex、AGY 等 CLI）时，仅在宿主可控边界触发：发送前入口的 UserPromptSubmit（prompt.submit），以及外部引擎调用宿主经 mcpbridge 暴露工具时的 PreToolUse / PermissionRequest / PostToolUse / PostToolUseFailure（tool.approve / tool.execute）；外部 CLI 内部工具调用、上下文整理与压缩由外部引擎自行管理。",
   "hooksPendingBannerTitle": "当前项目有 {count} 条待审核钩子指纹",
   "@hooksPendingBannerTitle": {
     "placeholders": {
@@ -7593,7 +7587,6 @@
   "hooksEmptyGlobalDetail": "全局钩子保存在用户配置目录，对所有会话立即生效，适合通知提醒、审计日志或通用校验。",
   "hooksEmptyProjectTitle": "该项目还没有配置钩子",
   "hooksEmptyProjectDetail": "通过此处新建的项目钩子会写入 .plume/config.json 并自动加入当前工作区的信任列表。",
-  "hooksEmptyEventHint": "暂未配置钩子",
   "hooksMatcherAll": "匹配全部 (*)",
   "hooksModeShell": "Shell",
   "hooksModeProcess": "进程",
@@ -7810,18 +7803,7 @@
       }
     }
   },
-  "memCmdDiagTitle": "命令目录与发现诊断",
-  "memCmdDiagSubtitle": "实时按 4 目录优先级扫描（兼读 .plume 与 .claude），同名命令由高优先级或内置只读命令胜出。",
-  "memCmdSourcesTitle": "扫描目录优先级（高 → 低）",
-  "memCmdShadowsTitle": "遮蔽来源",
-  "memCmdShadowsEmpty": "当前无被遮蔽的同名自定义命令。",
-  "memCmdErrorsTitle": "加载错与告警明细",
-  "memCmdErrorsEmpty": "所有命令文件均正常解析，无加载错误。",
-  "memCmdBuiltinsTitle": "内置只读命令",
   "memCmdReadOnlyBadge": "只读",
-  "memCmdDirExistsBadge": "已扫描",
-  "memCmdDirMissingBadge": "未创建",
-  "memCmdDiagRefreshLabel": "刷新命令诊断",
   "scriptsTitle": "项目脚本",
   "scriptsSubtitle": "配置常用命令，在会话环境卡片里一键运行，或在新建工作树时自动初始化。",
   "scriptsScopeLabel": "配置范围",
@@ -10061,5 +10043,20 @@
         "type": "int"
       }
     }
-  }
+  },
+  "planCollapseLabel": "收起计划",
+  "planExpandLabel": "展开计划",
+  "chatComposerPlaceholderApproval": "等待确认上方计划或请求，Esc 取消",
+  "previewVideoPlayerLabel": "视频播放器",
+  "previewVideoFullscreen": "全屏",
+  "previewVideoExitFullscreen": "退出全屏",
+  "previewVideoVolumeLabel": "音量",
+  "previewVideoMutedReducedHint": "减弱动态效果下静音可能暂停画面",
+  "previewVideoLoadFailed": "视频加载失败",
+  "previewVideoRetry": "重试",
+  "previewVideoSeekBack": "后退 5 秒",
+  "previewVideoSeekForward": "前进 5 秒",
+  "previewVideoMuted": "已静音",
+  "previewVideoUnmuted": "已取消静音",
+  "previewVideoKeySpace": "空格"
 }

@@ -63,8 +63,8 @@ func (a *view) buildRunningIndicatorReactive(
 	c := ui.Current()
 	pal := theme.Reader()
 	palRed := theme.ReducedOf(pal)
-	readRed := func() bool { return a.reduceMotion() || palRed() }
-	sid := a.currentID()
+	readRed := func() bool { return a.app.ReduceMotion() || palRed() }
+	sid := a.app.CurrentID
 	if cp != nil {
 		sid = cp.SessionID
 	}
@@ -93,7 +93,7 @@ func (a *view) buildRunningIndicatorReactive(
 		if sv != nil {
 			run = &sv.TurnRun
 		}
-		if reqKind, customWait := a.activeHumanRequestWaiting(sid); reqKind != "" {
+		if reqKind, customWait := chattools.ActiveHumanRequestWaitingForSession(a.app, sid); reqKind != "" {
 			ensureTurnRunIdentity(run, turnMsgs, m, now)
 			run.BeginHumanWait(now)
 			waitText := customWait
@@ -105,7 +105,9 @@ func (a *view) buildRunningIndicatorReactive(
 					waitText = locales.ChatWaitingPlan()
 				}
 			}
-			return runningViewSnap{mode: 0, turnKey: turnKey, waitText: waitText}
+			modelID, modelName := a.app.ResolveMessageModel(cp, sv, append(append([]*state.ChatMessage(nil), turnMsgs...), m)...)
+			waitStyle := markdown.NormalizeWaitIndicator(a.app.Prefs.ResolvedStreamText().WaitIndicator)
+			return runningViewSnap{mode: 0, turnKey: turnKey, waitStyle: waitStyle, waitText: waitText, modelID: modelID, modelName: modelName}
 		}
 
 		turnActive := sv != nil && sv.Cancel != nil
@@ -160,7 +162,7 @@ func (a *view) buildRunningIndicatorReactive(
 		mood := RunningMood(toolHintName, toolHintSummary, retrying, writing)
 		factKey, factText := "idle", ""
 		if !retrying && toolsBusy {
-			factText = chattools.DescribeRunningCallsFor(msgs, activeCalls, a.sessionCWD(sid))
+			factText = chattools.DescribeRunningCallsFor(msgs, activeCalls, a.app.SessionCWD(sid))
 			if len(activeCalls) == 1 && activeCalls[0].Id != "" {
 				factKey = activeCalls[0].Id
 			} else if len(activeCalls) > 1 {
@@ -178,11 +180,8 @@ func (a *view) buildRunningIndicatorReactive(
 		if awaiting {
 			statusKey = "silent"
 		}
-		modelID, modelName := a.resolveMessageModel(cp, sv, append(append([]*state.ChatMessage(nil), turnMsgs...), m)...)
-		waitStyle := markdown.StreamWaitBrand
-		if a.prefs != nil {
-			waitStyle = markdown.NormalizeWaitIndicator(a.prefs.ResolvedStreamText().WaitIndicator)
-		}
+		modelID, modelName := a.app.ResolveMessageModel(cp, sv, append(append([]*state.ChatMessage(nil), turnMsgs...), m)...)
+		waitStyle := markdown.NormalizeWaitIndicator(a.app.Prefs.ResolvedStreamText().WaitIndicator)
 		return runningViewSnap{
 			mode: 2, turnKey: turnKey, waitStyle: waitStyle, mood: mood, factKey: factKey, factText: factText,
 			idleText: runningPhraseForMood(mood, elapsed), retrying: retrying,
@@ -196,9 +195,9 @@ func (a *view) buildRunningIndicatorReactive(
 	}
 
 	snapMemo := ui.NewMemoFunc(func() runningViewSnap {
-		_ = a.signals.Watch(kit.DomainChat)
-		_ = a.signals.Watch(kit.DomainOverlays)
-		_ = a.signals.Watch(kit.DomainSettings)
+		_ = a.app.Signals.Watch(kit.DomainChat)
+		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.Signals.Watch(kit.DomainSettings)
 		_ = clockTick.Get()
 		if m := readMsg(); m != nil {
 			_ = m.EnsureStream().Progress.Get()
@@ -253,8 +252,18 @@ func (a *view) buildRunningIndicatorReactive(
 			if handoff != nil {
 				handoff.ClearTurn(mk.turnKey)
 			}
-			ui.Row().Key(paneScopedKey(cp, "run-waiting-approval")).Style(s.Width(s.Fill), s.Height(28), s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(func() {
-				anim.DrawStatusSpinner(14, inkMutedCol, ui.Untrack(readRed))
+			initSn := ui.Untrack(snapMemo.Get)
+			idleHovered := ui.NewSignal(false)
+			ui.Row().Key(paneScopedKey(cp, "run-waiting-approval")).Style(
+				s.Width(s.Fill), s.Height(28), s.NoShrink(true), s.Gap(runningBrandPhraseGap), s.Align(s.Center),
+			).Children(func() {
+				renderRunningLeadIcon(
+					cp, mk.turnKey,
+					func() string { return snapMemo.Get().waitStyle },
+					func() string { return "breathing" },
+					initSn.modelID, initSn.modelName,
+					false, idleHovered, pal, ui.Untrack(readRed),
+				)
 				ui.Text(func() string { return snapMemo.Get().waitText }).Style(s.FontSize(13), s.TextColor(inkMutedCol), s.SingleLine(true))
 			})
 		case 1:
@@ -444,29 +453,20 @@ func (a *view) renderRunningActiveRow(
 	row.Children(func() {
 		// 图标与短语锁定单行 28px：按剩余空间动态钳制短语最大宽并优先保底可读性，次要读数通过 PlumeReadout 按优先级错峰平滑收起。
 		ui.Row().Style(s.NoShrink(true), s.Align(s.Center)).Children(func() {
-			waitStyle := func() string { return snapMemo.Get().waitStyle }
-			ui.DynamicOn(waitStyle, func(styleKind string) {
-				if styleKind == "" || styleKind == markdown.StreamWaitBrand {
-					kit.DrawModelBrandMark(paneScopedKey(cp, fmt.Sprintf("run-brand-%d", turnKey)), initSn.modelID, initSn.modelName, 20, true, rowHovered, reduced)
-					return
-				}
-				buildRunningWaitGlyph(
-					paneScopedKey(cp, fmt.Sprintf("run-wait-%s-%d", styleKind, turnKey)),
-					styleKind,
-					func() string { return snapMemo.Peek().mood },
-					initSn.modelID,
-					initSn.modelName,
-					pal,
-					reduced,
-				)
-			})
+			renderRunningLeadIcon(
+				cp, turnKey,
+				func() string { return snapMemo.Get().waitStyle },
+				func() string { return snapMemo.Peek().mood },
+				initSn.modelID, initSn.modelName,
+				true, rowHovered, pal, reduced,
+			)
 			ui.Show(hasPhrase, func() {
 				ui.Box().Style(s.Width(runningBrandPhraseGap), s.NoShrink(true))
-				anim.PlumeSwapTextContinuousMax(
+				renderRunningPhraseSwap(
 					paneScopedKey(cp, fmt.Sprintf("run-swap-%d", turnKey)),
 					func() string { return phraseMemo.Get().key },
 					func() string { return phraseMemo.Get().text },
-					13, inkFaintCol, inkCol, true, reduced,
+					inkFaintCol, inkCol, pal, reduced,
 					func() float32 { return budgetMemo.Get().phraseMaxW },
 				)
 			})
@@ -554,6 +554,34 @@ func turnOutputTokens(turnMsgs []*state.ChatMessage, m *state.ChatMessage, draft
 		}
 	}
 	return tokens
+}
+
+// renderRunningLeadIcon 在运行态与等待确认态复用同一套 20×20 图标族，避免同回合切态时从品牌标/点阵球突变为粗虚线圆环。
+func renderRunningLeadIcon(
+	cp *state.ChatPane,
+	turnKey int,
+	readWaitStyle, readMood func() string,
+	modelID, modelName string,
+	active bool,
+	hovered *ui.Signal[bool],
+	pal ui.Reader[theme.Palette],
+	reduced bool,
+) {
+	ui.DynamicOn(readWaitStyle, func(styleKind string) {
+		if styleKind == "" || styleKind == markdown.StreamWaitBrand {
+			kit.DrawModelBrandMark(paneScopedKey(cp, fmt.Sprintf("run-brand-%d", turnKey)), modelID, modelName, runningBrandIconWidth, active, hovered, reduced)
+			return
+		}
+		buildRunningWaitGlyph(
+			paneScopedKey(cp, fmt.Sprintf("run-wait-%s-%d", styleKind, turnKey)),
+			styleKind,
+			readMood,
+			modelID,
+			modelName,
+			pal,
+			reduced || !active,
+		)
+	})
 }
 
 // buildRunningWaitGlyph 在运行行左侧 20×20 槽位绘制所选矢量等待动画（经典 9 情绪思考球 / 零毛刺三叶玫瑰 / 双轨星环 / 韵律矩阵），
