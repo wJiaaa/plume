@@ -152,6 +152,8 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 				Title: botsTitle,
 				Icon:  botsIconName,
 				Order: botsSlotOrder,
+				// 用户没自定义过快捷列表时，入口默认出现在「新对话」下方，和插件市场并列；用户挪走或停用插件后照常消失。
+				DefaultNavSlot: pluginapi.NavSlotShortcutList,
 			},
 			{
 				Kind:   pluginapi.UISlotPageSidebar,

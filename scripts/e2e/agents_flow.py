@@ -105,15 +105,12 @@ class FakeModel:
 
 def seed_home(home: Path, base_url: str) -> None:
     home.mkdir(parents=True, exist_ok=True)
-    # 出厂侧栏不含「拍档」，这里把它放进快捷列表，模拟用户已把入口加到侧栏。
-    shortcuts = ["extensions", "ext:plume.bots:bots", "ext:plume.image:gallery"]
     prefs = {
         "onboardingCompleted": True,
         "onboardingVersion": 99,
         "theme": "light",
         "reduceMotion": "on",
         "model": MODEL,
-        "sidebarShortcuts": shortcuts,
     }
     (home / "preferences.json").write_text(json.dumps(prefs), encoding="utf-8")
     model = {"modelId": "e2e-mock", "name": "E2E Mock Model", "contextWindow": 128000, "maxOutputTokens": 4096, "supportsTools": True}
@@ -261,6 +258,10 @@ class Flow:
 
     def run(self) -> None:
         ui = self.ui
+        # 0. 新装用户没动过侧栏设置时，拍档入口默认就在「新对话」下方的快捷列表里，和插件市场并列。
+        entry = self.wait("快捷列表里的拍档入口", lambda n: str(n.get("key") or "").startswith("shortcut-") and "bots" in str(n.get("key") or ""))
+        self.note(f"拍档入口在快捷列表：{entry.get('key')}")
+        self.snap("00_home_sidebar")
         ui.open_rail_page(("拍档", "Partners"), slot_key_contains="bots")
         self.key("bots-empty")
         self.snap("01_empty")

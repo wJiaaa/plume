@@ -100,6 +100,9 @@ func TestManifestDeclaresPageSidebarAndScopedCapabilities(t *testing.T) {
 		m.UISlots[1].Kind != pluginapi.UISlotPageSidebar || m.UISlots[1].ID != SidebarSlotID || m.UISlots[1].PageID != RailPageID {
 		t.Fatalf("槽位声明异常: %+v", m.UISlots)
 	}
+	if page := m.UISlots[0]; page.DefaultNavSlot != pluginapi.NavSlotShortcutList || page.NavPlacement != "" {
+		t.Fatalf("入口应默认出现在快捷列表、且不锁定位置，用户可以挪走: %+v", page)
+	}
 	for _, c := range m.Capabilities {
 		if c.Name == pluginapi.CapSessionsWrite && c.Scope != "owned-lifecycle" {
 			t.Fatalf("sessions.write 必须限定为 owned-lifecycle，got=%q", c.Scope)
