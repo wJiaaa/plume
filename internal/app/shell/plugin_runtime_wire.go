@@ -22,11 +22,13 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/shell/pluginops/capabilities"
+	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/core/agent"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
@@ -99,6 +101,7 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 		ResolveMediaFileFn: func(_, _, mediaRef string) (string, string, error) { return mediaStore.ResolveMediaFile(mediaRef) },
 		SessionIDFn:        a.RT.CurrentSessionID,
 		CodeThemesFn:       func() (string, string) { return a.Prefs.CodeLightTheme, a.Prefs.CodeDarkTheme },
+		ModelOptionsFn:     func() []modelpicker.Option { return collab.ModelPickerOptions(a.Models) },
 		OnInvalidate: func() {
 			a.RT.Dispatch(func() { a.Signals.Notify(kit.DomainPlugins, kit.DomainPanel, kit.DomainChat, kit.DomainOverlays) })
 		},

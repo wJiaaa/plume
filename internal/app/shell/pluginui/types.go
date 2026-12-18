@@ -22,6 +22,7 @@ import (
 
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/app/state/kit/modelpicker"
 )
 
 const (
@@ -67,6 +68,7 @@ type ManagerConfig struct {
 	ResolveMediaFileFn func(pluginID, surfaceID, mediaRef string) (string, string, error)
 	SessionIDFn        func() string
 	CodeThemesFn       func() (light, dark string) // 用户所选浅/深代码主题 ID，供插件网页 --plume-code-* 跟随
+	ModelOptionsFn     func() []modelpicker.Option // 供插件网页 plume.pickModel 列出可选模型；nil 时该能力不可用
 	OnResize           func(surfaceID string, height float32)
 	OnError            func(pluginID string, err error)
 	OnErrorToast       func(msg string)

@@ -410,6 +410,7 @@
     }
   },
   "commonCancel": "取消",
+  "commonConfirm": "确定",
   "commonSave": "保存",
   "commonDone": "完成",
   "commonCopy": "复制",

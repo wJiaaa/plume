@@ -140,6 +140,59 @@ export interface PlumeRequestCardAPI {
   allowAuto(requestId: string, scope?: string): Promise<void>;
 }
 
+/** `showMenu` / `pickModel` 的锚点：页面元素，或视口坐标矩形（宽高省略时按点处理，如右键位置）。 */
+export type PlumePopupAnchor = Element | { x: number; y: number; width?: number; height?: number };
+
+/** 宿主原生菜单的一项；传 `"-"` 或 `{ type: "separator" }` 表示分隔线。 */
+export type PlumeMenuItem =
+  | "-"
+  | { type: "separator" }
+  | {
+      id: string;
+      label: string;
+      /** 宿主图标名（与 `.plume-icon-<name>` 同名），未知名称不显示图标。 */
+      icon?: string;
+      /** 右侧提示文字，如快捷键。 */
+      hint?: string;
+      danger?: boolean;
+      disabled?: boolean;
+      checked?: boolean;
+    };
+
+export interface PlumeShowMenuOptions {
+  /** 省略时锚定到触发本次手势的按钮。 */
+  anchor?: PlumePopupAnchor;
+  /** 菜单的无障碍名称。 */
+  label?: string;
+}
+
+export interface PlumeConfirmOptions {
+  title?: string;
+  message?: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  tone?: "primary" | "danger";
+}
+
+export interface PlumePickModelOptions {
+  /** 省略时锚定到触发本次手势的按钮。 */
+  anchor?: PlumePopupAnchor;
+  /** 当前选中的模型 ID（`<providerId>/<modelId>`），用于打勾。 */
+  current?: string;
+  /** 选择器的无障碍名称。 */
+  label?: string;
+  /** 非空时在列表顶部提供「跟随默认」项，选中后返回 `{ id: "" }`。 */
+  defaultLabel?: string;
+}
+
+export interface PlumePickedModel {
+  /** 规范模型 ID；空串表示选了「跟随默认」。 */
+  id: string;
+  name?: string;
+  provider?: string;
+  modelId?: string;
+}
+
 /** 宿主向隔离 HTML 插件页面注入的冻结 `window.plume` Bridge 对象。 */
 export interface PlumeClientBridge {
   readonly remote: PlumeRemoteAPI;
@@ -170,6 +223,12 @@ export interface PlumeClientBridge {
   mediaUrl(uri: string): string;
   /** 主动申报内嵌卡片所需像素高度（合法范围 32..2400）。 */
   resize(height: number): Promise<void>;
+  /** 在锚点处弹出宿主原生菜单（需合法用户手势），返回选中项 id；点外或按 Esc 关闭时为 null。 */
+  showMenu(items: PlumeMenuItem[], options?: PlumeShowMenuOptions): Promise<string | null>;
+  /** 弹出宿主原生确认框（需合法用户手势），点确定返回 true，取消或关闭返回 false。 */
+  confirm(titleOrOptions: string | PlumeConfirmOptions): Promise<boolean>;
+  /** 在锚点处弹出宿主模型选择器（需合法用户手势），未选择就关闭时为 null。 */
+  pickModel(options?: PlumePickModelOptions): Promise<PlumePickedModel | null>;
 }
 
 declare global {

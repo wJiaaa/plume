@@ -156,6 +156,7 @@ func (a *ExternalUIAdapter) renderHTMLSurfaceBranch(
 		ui.Box().Key("ext-wv-stage-"+desc.SurfaceID).Style(wAttr, heightAttr, s.Position(s.Relative), s.Overflow(s.Clip)).Children(func() {
 			ui.WebView(inst.WebView()).Key("ext-wv-"+desc.SurfaceID).Style(s.Width(s.Fill), s.Height(s.Fill))
 			renderSurfaceLoadingOverlay(r, mgr, ver, desc)
+			mgr.popups.Render(desc.SurfaceID, ver.Get, mgr.cfg.ModelOptionsFn)
 		})
 		return true
 	}

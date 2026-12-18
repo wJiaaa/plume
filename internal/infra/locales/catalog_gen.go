@@ -2321,6 +2321,18 @@ func (msgs Messages) CommonCancel() string {
 	return Catalog.Format(msgs.locale, "commonCancel", nil)
 }
 
+// CommonConfirm says "确定"
+// in the language the app shows.
+func CommonConfirm() string {
+	return i18n.Say(func(l string) string { return In(l).CommonConfirm() })
+}
+
+// CommonConfirm says "确定"
+// in the language of msgs.
+func (msgs Messages) CommonConfirm() string {
+	return Catalog.Format(msgs.locale, "commonConfirm", nil)
+}
+
 // CommonSave says "保存"
 // in the language the app shows.
 func CommonSave() string {

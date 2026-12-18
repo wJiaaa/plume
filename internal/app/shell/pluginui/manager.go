@@ -22,6 +22,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/nativeslots"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -94,12 +95,15 @@ type Manager struct {
 	nativeMountVer        atomic.Uint64
 	mountSeqAtomic        atomic.Uint64
 	onPanelMetaInvalidate atomic.Pointer[func()]
+	popups                *nativeslots.WebPopups // 插件网页经 window.plume 请求的原生弹窗，按表面单例挂起
 }
 
 // NewManager 构造隔离 HTML 插件 WebView 宿主管理器。
 func NewManager(cfg ManagerConfig) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Manager{cfg: cfg, lifeCtx: ctx, lifeCancel: cancel, nowFn: time.Now, st: newManagerState()}
+	m := &Manager{cfg: cfg, lifeCtx: ctx, lifeCancel: cancel, nowFn: time.Now, st: newManagerState()}
+	m.popups = nativeslots.NewWebPopups(m.uiNotif.Notify)
+	return m
 }
 
 // BindProtocol 注册 plume-plugin-ui 自定义协议并将当前管理器绑定为活跃桥接接收者。
@@ -276,14 +280,9 @@ func (m *Manager) HandleBridgeCall(ctx context.Context, pluginID, surfaceID stri
 	case "host_action":
 		return m.handleHostAction(ctx, pluginID, surfaceID, req)
 	case "send":
-		text := strings.TrimSpace(req.Text)
-		if text == "" {
-			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "send requires non-empty text")
-		}
-		return m.handleHostAction(ctx, pluginID, surfaceID, BridgeRequest{
-			Action: string(uischema.HostActionSend), Target: sid, GestureToken: req.GestureToken,
-			Payload: map[string]any{"text": text, "surfaceId": surfaceID, "sessionId": sid},
-		})
+		return m.handleSend(ctx, pluginID, surfaceID, sid, req)
+	case string(nativeslots.WebPopupMenu), string(nativeslots.WebPopupConfirm), string(nativeslots.WebPopupPickModel):
+		return m.handlePopup(ctx, pluginID, surfaceID, req)
 	case "request.answer", "request.decline", "request.allowAuto":
 		return m.handleRequestDecision(ctx, pluginID, surfaceID, req)
 	default:
