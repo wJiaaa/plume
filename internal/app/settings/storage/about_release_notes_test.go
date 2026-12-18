@@ -114,7 +114,7 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	}
 	zh0312 := CurrentVersionAboutNotes("0.3.12", "zh-Hans")
 	en0312 := CurrentVersionAboutNotes("0.3.12", "en")
-	if !strings.Contains(zh0312, "自动找回 SSH 主机库") || !strings.Contains(zh0312, "「以后不再问」改成可管理的清单") || strings.Contains(zh0312, "SSH host library recovered") || !strings.Contains(en0312, "SSH host library recovered") || !strings.Contains(en0312, "a list you can manage") || strings.Contains(en0312, "自动找回 SSH 主机库") {
+	if !strings.Contains(zh0312, "SSH 主机两边合并") || !strings.Contains(zh0312, "「以后不再问」改成可管理的清单") || strings.Contains(zh0312, "SSH hosts from both versions are merged") || !strings.Contains(en0312, "SSH hosts from both versions are merged") || !strings.Contains(en0312, "a list you can manage") || strings.Contains(en0312, "SSH 主机两边合并") {
 		t.Fatalf("v0.3.12 关于页双语更新日志切分异常：zh=%q en=%q", zh0312, en0312)
 	}
 	zh0311 := CurrentVersionAboutNotes("0.3.11", "zh-Hans")

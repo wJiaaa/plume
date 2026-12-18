@@ -17,8 +17,9 @@ var embeddedReleaseNotes = map[string]string{
 	"0.3.12": `<!-- lang:zh-Hans -->
 ### 已保存的 API Key 与 SSH 主机找回
 - **修复配置好的模型报「鉴权失败（401）」**：v0.3.11 把密钥库主密钥改存到系统钥匙串，却没有迁移原有主密钥，导致已保存的 API Key 读不出来，对话和拍档群聊里配置好的模型都会报「missing or wrong API key」。现已恢复使用数据目录里的原主密钥，升级后已保存的 API Key 自动恢复，无需重新填写。
-- **自动找回 SSH 主机库**：同一原因下 SSH 主机库被误当成损坏挪到了 .bad 备份；现在打开时会自动找回最新一份仍能解开的备份，解不开的备份原样保留。
-- **密钥解不开时不再被误删**：以后若再遇到主密钥丢失或被换掉，已保存的密钥会按「无法读取」保护起来并在设置里提示，保存其他设置不会把它们删掉。若在 v0.3.11 里重新填写过某个 API Key，升级后设置页会提示无法读取，再填一次即可。
+- **v0.3.11 期间填的 Key 和主机也能找回**：如果在 v0.3.11 里重新填写过 API Key 或添加过 SSH 主机，升级后 Plume 会到系统钥匙串取回那一版的主密钥，把这些内容转存过来。macOS 可能弹一次钥匙串访问请求，选「允许」即可；选了拒绝不会再问，这部分 Key 和主机需要重新填写。
+- **SSH 主机两边合并**：同一原因下 SSH 主机库被误当成损坏挪到了 .bad 备份。现在会把 v0.3.11 前后的两份主机库合并，两边的主机都在，重复的只留一份；解不开的备份原样保留。
+- **读不出的 Key 不删，并点名提示**：Key 解不开时会保护起来，保存其他设置也不会把它删掉；设置 › 模型会写明哪几个供应商的 Key 读不出来，对应输入框也会提示重新填写。
 
 ### 菜单与权限设置
 - **右键菜单悬停改成中性浅灰**：输入框和可选文字的右键菜单（剪切、复制、粘贴、全选）悬停时不再是蓝底白字，和其他菜单一致。
@@ -27,8 +28,9 @@ var embeddedReleaseNotes = map[string]string{
 <!-- lang:en -->
 ### Saved API Keys & SSH Hosts Restored
 - **Fixed "auth failed (401)" on configured models**: v0.3.11 moved the vault master key to the system keychain without migrating the existing key, so saved API keys could not be read and configured models failed with "missing or wrong API key" in chats and Partners groups. Plume uses the original master key in the data folder again, so saved API keys come back automatically after updating, with nothing to re-enter.
-- **SSH host library recovered automatically**: For the same reason, the SSH host library was mistaken for corrupted and moved aside to a .bad backup. Plume now restores the newest backup it can still decrypt when it opens the library, and leaves the others untouched.
-- **Undecryptable keys are never deleted**: If the master key is ever lost or replaced again, saved keys are protected as unreadable with a notice in Settings, and saving other settings will not remove them. If you re-entered an API key on v0.3.11, Settings will flag it after updating; enter it once more.
+- **Keys and hosts added on v0.3.11 come back too**: If you re-entered API keys or added SSH hosts on v0.3.11, Plume fetches that version's master key from the system keychain after updating and moves them over. macOS may ask once for keychain access; choose Allow. If you deny it, Plume won't ask again, and those keys and hosts need to be entered again.
+- **SSH hosts from both versions are merged**: For the same reason, the SSH host library was mistaken for corrupted and moved aside to a .bad backup. Plume now merges the libraries from before and during v0.3.11, so hosts from both are kept and duplicates appear once. Backups it can't decrypt are left untouched.
+- **Unreadable keys are kept and named**: A saved key that can't be decrypted is protected instead of deleted, and saving other settings won't remove it. Settings › Models names the providers whose keys can't be read, and their key fields ask you to enter them again.
 
 ### Menus & Permission Settings
 - **Neutral hover in context menus**: The context menu of text fields and selectable text (Cut, Copy, Paste, Select All) no longer highlights in blue with white text; it uses the same soft gray as every other menu.
