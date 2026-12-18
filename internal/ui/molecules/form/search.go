@@ -62,7 +62,6 @@ func SearchBox(spec SearchBoxSpec) ui.Element {
 	field := ui.Row().Key(spec.BoxKey).Style(buildInputFrameAttrs(r, inputFrameSpec{
 		height: h,
 		padX:   padX,
-		cardBg: true,
 	})...)
 	field.Children(func() {
 		ui.Icon(icons.Search).Style(s.Width(iconSize), s.Height(iconSize), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })), s.NoShrink(true))

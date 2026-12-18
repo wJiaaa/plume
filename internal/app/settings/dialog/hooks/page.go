@@ -165,9 +165,7 @@ func buildEmptyCard(st *State, ic Icons) {
 	ui.Column().Key("hooks-empty-card").Style(
 		s.Width(s.Fill), s.Padding(theme.Space20, theme.Space16),
 		s.BorderWidth(1), s.Align(s.Center), s.Gap(theme.Space8),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft), theme.CardShadowAttr(cur.DarkMix))
-		}),
+		table.SectionCardStyle(r),
 	).Children(func() {
 		ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
 		ui.Text(detail).Style(

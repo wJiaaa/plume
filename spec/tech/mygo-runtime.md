@@ -1,6 +1,6 @@
 # MyGo 1.0 运行时、主题动效与防坑契约
 
-本规范沉淀 Plume 在 MyGo `v1.0.0-beta.10`（Retained Mode）下已实证的零重建主题、零重建语言与 17 类高危 API 陷阱，由 `scripts/ci/check-theme-transitions.sh`、`scripts/ci/check-mygo-pitfalls.sh`、`scripts/ci/check-backend-contracts.sh`（B7）与 `go tool mygo vet .` 联合机械强制。
+本规范沉淀 Plume 在 MyGo `v1.0.0-beta.14`（Retained Mode）下已实证的零重建主题、零重建语言与 17 类高危 API 陷阱，由 `scripts/ci/check-theme-transitions.sh`、`scripts/ci/check-mygo-pitfalls.sh`、`scripts/ci/check-backend-contracts.sh`（B7）与 `go tool mygo vet .` 联合机械强制。
 
 ## 开发准则
 
@@ -18,7 +18,7 @@
 - 挂载态视图构建体严禁直接调用 `c.Locale()` 或 `i18n.Locale()`（会置位 MyGo `e.langInBody=true` 导致切换语言时全树重建）。
 - 所有响应式界面文案必须放进 `func() string`、`ui.NewMemo`、`ui.Watch` 或 `ui.DynamicOn` 的键函数中读取。
 
-### 3. MyGo v1.0.0-beta.10 高危 API 契约（17 类防回归红线）
+### 3. MyGo v1.0.0-beta.14 高危 API 契约（17 类防回归红线）
 
 - **构建与测试参数**：所有 Go 命令显式 `GOWORK=off`，所有 `go test` 显式 `-trimpath=false`（保障 MyGo 1.0 自动源码调用点身份稳定）。
 - **信号写入与渲染纯净**：
@@ -39,7 +39,9 @@
 - **`ui.OnFrame`、`ui.Watch` 与 `Placer` 滚动**：
   - `ui.OnFrame` 回调返回 `false` 时，即使内部调用了 `loop.Start()` 也会被帧循环强制 `Stop()`；正确范式是挂载期单次创建 `loop` 并以 `needNextFrame` 返回值续帧。
   - **`ui.Watch` 在挂载期会以 `(initVal, zero)` 同步触发一次 `apply` 回调**；若仅需响应后续变更，须自行维护 `first` 守卫跳过首帧。
-  - `editor.View` / `DiffView` 因调用 `Placer` 滚动分发落在 Pass 2、晚于外层普通容器 `OnScroll`（Pass 1），嵌套防穿透锁须用 `kit.GuardNestedEditorScroll`。
+  - `editor.View` / `DiffView` 因调用 `Placer` 滚动分发落在 Pass 2、晚于外层普通容器 `OnScroll`（Pass 1），嵌套防穿透锁须用 `kit.GuardNestedEditorScroll`；且自 `beta.14` 起 `editor.State/DiffState.ScrollY/ScrollX/MaxScrollX/VisibleLines` 均为响应式订阅读取，构建体、快照与帧后观察必须以 `ui.Untrack(...)` 包裹避免触发未追踪告警或在 `ui.Dynamic` 中误重建。
+  - 布局/几何回读优先使用原生 `ui.AfterFrame`（绑定组件生命周期、支持批量写信号且稳态零额外帧），避免借 `.DrawOver` + `c.Post` 延迟回写。
+  - 主窗关窗拦截统一消费原生 `CloseEvent.Quitting` 区分用户关窗与应用退出，不再手工串联 `OnBeforeQuit`/`OnQuitCanceled` 布尔状态。
 - **Overlay、Tooltip、Modal、三层快捷键与 Toast 防误关**：
   - `ui.ToastViewportBase` 位于 `coreOverlay` 内部，Toast 卡片内严禁调用 `.Tooltip(...)`。
   - 全屏暗幕模态弹窗已有 `backdrop.OnPress` 时严禁叠写 `card.OnPressOutside` / `PressedOutside`（防点击上层 Toast 误关弹窗）。

@@ -9,7 +9,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -251,7 +250,7 @@ func TuningSliderRow(spec TuningSliderSpec) *SliderInteraction {
 	return ctrl
 }
 
-// TuningSegmentRow 渲染调参面板内左标签 + 右胶囊分段选择器的统一交互行。
+// TuningSegmentRow 渲染调参面板内左标签 + 右统一液态滑块分段选择器的交互行。
 func TuningSegmentRow(spec TuningSegmentSpec) {
 	r := theme.Reader()
 	labelW := spec.LabelWidth
@@ -266,71 +265,33 @@ func TuningSegmentRow(spec TuningSegmentSpec) {
 	if itemPrefix == "" {
 		itemPrefix = "tuning-seg-" + spec.Key + "-"
 	}
+	opts := make([]SegmentedOption, len(spec.Items))
+	for i, item := range spec.Items {
+		lbl := item.Label
+		opts[i] = SegmentedOption{
+			Key:   item.Key,
+			Label: func() string { return lbl },
+		}
+	}
+	rowLabel := spec.Label
 
 	ui.Row().Key(rowKey).Style(
 		s.Width(s.Fill), s.Height(28), s.Align(s.Center), s.Gap(10),
 	).Children(func() {
-		ui.Text(spec.Label).Style(
+		ui.Text(rowLabel).Style(
 			s.Width(labelW), s.NoShrink(true), s.SingleLine(true), s.Ellipsis("…"),
 			s.FontSize(12), s.FontWeight(theme.WeightRegular),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 		)
-
-		ui.Row().Key(rowKey+"-seg").Role(ui.RoleRadioGroup).Label(spec.Label).Style(
-			s.Grow(1), s.Height(26), s.Padding(2), s.Gap(2), s.Radius(7),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				bg := cur.Ink.Alpha(theme.Lerp(0.055, 0.07, cur.DarkMix))
-				return s.Background(bg)
-			}),
-		).Children(func() {
-			for i, item := range spec.Items {
-				idx := i
-				it := item
-				isSel := func() bool { return spec.ReadIndex != nil && spec.ReadIndex() == idx }
-				primitive.ClickableBox(primitive.ClickableBoxSpec{
-					Key:          itemPrefix + it.Key,
-					Label:        func() string { return it.Label },
-					Tone:         primitive.ToneBare,
-					CustomRadius: 5,
-					Height:       22,
-					Align:        s.Center,
-					Justify:      s.Center,
-					Role:         ui.RoleRadio,
-					Selected:     isSel,
-					ExtraStyle: []s.Attr{
-						s.Grow(1), s.Basis(0), s.MinWidth(0),
-						s.Dynamic(func() s.Attr {
-							cur := r.Get()
-							if isSel() {
-								activeBg := cur.SettingsNavActive.Mix(cur.Elevated, cur.DarkMix)
-								return s.Of(s.Background(activeBg), theme.PillShadowAttr(cur.DarkMix))
-							}
-							hoverBg := cur.Ink.Alpha(theme.Lerp(0.04, 0.06, cur.DarkMix))
-							return s.Of(
-								s.Background(s.RGBA(0, 0, 0, 0)),
-								s.Hover(s.Background(hoverBg)),
-							)
-						}),
-					},
-					OnClick: func() {
-						if spec.OnSelect != nil {
-							spec.OnSelect(idx)
-						}
-					},
-					Children: func(_ primitive.InteractiveState) {
-						ui.Text(it.Label).Style(
-							s.FontSize(11.5), s.SingleLine(true),
-							s.Dynamic(func() s.Attr {
-								cur := r.Get()
-								if isSel() {
-									return s.Of(s.FontWeight(theme.WeightMedium), s.TextColor(cur.Ink))
-								}
-								return s.Of(s.FontWeight(theme.WeightRegular), s.TextColor(cur.InkMuted))
-							}),
-						)
-					},
-				})
-			}
+		SegmentedWithSpec(SegmentedSpec{
+			Key:           rowKey + "-seg",
+			Label:         func() string { return rowLabel },
+			ItemKeyPrefix: itemPrefix,
+			ReadIndex:     spec.ReadIndex,
+			Options:       opts,
+			Compact:       true,
+			Grow:          true,
+			OnChange:      spec.OnSelect,
 		})
 	})
 }

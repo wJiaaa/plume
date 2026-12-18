@@ -11,22 +11,25 @@ import (
 	"testing"
 	"time"
 
+	mygoterm "github.com/egoist/mygo/plugins/terminal"
+
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
 )
 
 type fakePTYTerm struct {
-	mu       sync.Mutex
-	dir      string
-	env      map[string]string
-	sent     []string
-	history  string
-	text     string
-	title    string
-	closed   bool
-	doneCh   chan struct{}
-	onSendCh chan string
+	mu          sync.Mutex
+	dir         string
+	env         map[string]string
+	sent        []string
+	history     string
+	text        string
+	title       string
+	shellStatus mygoterm.ShellStatus
+	closed      bool
+	doneCh      chan struct{}
+	onSendCh    chan string
 }
 
 func newFakePTYTerm(dir string, env map[string]string) *fakePTYTerm {
@@ -78,6 +81,18 @@ func (f *fakePTYTerm) Title() string {
 func (f *fakePTYTerm) SetTitle(title string) {
 	f.mu.Lock()
 	f.title = title
+	f.mu.Unlock()
+}
+
+func (f *fakePTYTerm) ShellStatus() mygoterm.ShellStatus {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.shellStatus
+}
+
+func (f *fakePTYTerm) SetShellStatus(status mygoterm.ShellStatus) {
+	f.mu.Lock()
+	f.shellStatus = status
 	f.mu.Unlock()
 }
 
@@ -468,5 +483,86 @@ func TestDetectDialectForPlatforms(t *testing.T) {
 		if got := detectDialectFor(tc.goos, tc.plume, tc.env, tc.comspec); got != tc.want {
 			t.Errorf("detectDialectFor(%q,%q,%q,%q)=%q want %q", tc.goos, tc.plume, tc.env, tc.comspec, got, tc.want)
 		}
+	}
+}
+
+func TestExecutorReuseIdlePrefersNativeShellStatusOverTitle(t *testing.T) {
+	app := &state.App{CurrentID: "s1"}
+	frame := newFakePanelFrame(func() string { return app.CurrentID })
+	host := frame.bindHost(&Host{})
+
+	var created []*fakePTYTerm
+	exec := NewExecutorWithOptions(app, ExecutorOptions{
+		Host:          host,
+		PollInterval:  10 * time.Millisecond,
+		DetectDialect: func() bgjobs.TerminalShellDialect { return bgjobs.TerminalShellPOSIX },
+		CreateTerm: func(dir string, extraEnv map[string]string) (ptyTerm, error) {
+			ft := newFakePTYTerm(dir, extraEnv)
+			created = append(created, ft)
+			return ft, nil
+		},
+	})
+
+	res1, err := exec.Run(context.Background(), bgjobs.TerminalRunOptions{
+		SessionID: "s1",
+		CWD:       "/repo/app",
+		Command:   "echo one",
+		ReuseIdle: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(created) != 1 {
+		t.Fatalf("首次运行应创建 1 个终端，实际 %d", len(created))
+	}
+
+	// 1. 原生回报 ShellIdle 时，即使自定义 prompt 标题看似前台进程名，也应判定空闲并复用原标签。
+	created[0].SetTitle("starship-main")
+	created[0].SetShellStatus(mygoterm.ShellStatus{Phase: mygoterm.ShellIdle})
+	res2, err := exec.Run(context.Background(), bgjobs.TerminalRunOptions{
+		SessionID: "s1",
+		CWD:       "/repo/app",
+		Command:   "echo two",
+		ReuseIdle: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res2.TabID != res1.TabID || len(created) != 1 {
+		t.Fatalf("ShellIdle 应优先于标题猜测复用标签：res1=%s res2=%s created=%d", res1.TabID, res2.TabID, len(created))
+	}
+
+	// 2. 原生回报 ShellRunning 时，即使标题为空或 zsh，也不得复用该标签，必须新开终端。
+	created[0].SetTitle("zsh")
+	created[0].SetShellStatus(mygoterm.ShellStatus{Phase: mygoterm.ShellRunning})
+	res3, err := exec.Run(context.Background(), bgjobs.TerminalRunOptions{
+		SessionID: "s1",
+		CWD:       "/repo/app",
+		Command:   "echo three",
+		ReuseIdle: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res3.TabID == res1.TabID || len(created) != 2 {
+		t.Fatalf("ShellRunning 即使标题为 zsh 也不得复用：res1=%s res3=%s created=%d", res1.TabID, res3.TabID, len(created))
+	}
+
+	// 3. 原生状态为 ShellUnknown 时回退标题判定：node 阻止复用，zsh 允许复用。
+	created[0].SetShellStatus(mygoterm.ShellStatus{})
+	created[0].SetTitle("node")
+	created[1].SetShellStatus(mygoterm.ShellStatus{})
+	created[1].SetTitle("zsh")
+	res4, err := exec.Run(context.Background(), bgjobs.TerminalRunOptions{
+		SessionID: "s1",
+		CWD:       "/repo/app",
+		Command:   "echo four",
+		ReuseIdle: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res4.TabID != res3.TabID || len(created) != 2 {
+		t.Fatalf("ShellUnknown 回退标题猜测应跳过 node 并复用 zsh 标签：want=%s got=%s created=%d", res3.TabID, res4.TabID, len(created))
 	}
 }

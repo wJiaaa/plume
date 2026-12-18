@@ -255,7 +255,7 @@ run_go_phase() {
 				pkgs+=("$p")
 			fi
 		done < <(go list ./...)
-		CGO_ENABLED=0 go test -trimpath=false -p "$TEST_P" "${pkgs[@]}"
+		CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -trimpath=false -p "$TEST_P" "${pkgs[@]}"
 	}
 
 	if [ "${PLUME_PRECOMMIT_FULL:-0}" = "1" ]; then
@@ -275,10 +275,10 @@ run_go_phase() {
 			launch "pkg-tests" run_pkg_tests "${pkg_subpkgs[@]}"
 		fi
 		if [ -n "${internal_pkgs+x}" ] && [ "${#internal_pkgs[@]}" -gt 0 ]; then
-			launch "internal-tests" env CGO_ENABLED=0 go test -trimpath=false -p "$TEST_P" "${internal_pkgs[@]}"
+			launch "internal-tests" env CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -trimpath=false -p "$TEST_P" "${internal_pkgs[@]}"
 		fi
 		if [ "$need_smoke" -eq 1 ]; then
-			launch "smoke" env CGO_ENABLED=0 go test -trimpath=false -p "$TEST_P" -run '^TestRegressionSmoke' ./internal/app/shell
+			launch "smoke" env CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -trimpath=false -p "$TEST_P" -run '^TestRegressionSmoke' ./internal/app/shell
 		fi
 	fi
 

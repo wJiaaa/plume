@@ -104,7 +104,7 @@ test: ## 按需双模块无头单元测试（启用 Go 缓存与并发上限，�
 test-nocache: ## 双模块无缓存全量无头单元测试（限流 + shell 多进程分片）
 	@p="$${PLUME_TEST_P:-3}"; export GOMAXPROCS="$${GOMAXPROCS:-4}"; \
 	(cd pkg && CGO_ENABLED=0 go test -trimpath=false -p "$$p" -count=1 ./...) & p1=$$!; \
-	CGO_ENABLED=0 go test -trimpath=false -p "$$p" -count=1 $$(go list ./... | grep -v '^plume/internal/app/shell$$') & p2=$$!; \
+	CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -trimpath=false -p "$$p" -count=1 $$(go list ./... | grep -v '^plume/internal/app/shell$$') & p2=$$!; \
 	python3 scripts/ci/lib/run_sharded_test.py ./internal/app/shell --compile-p "$$p" & p3=$$!; \
 	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; wait $$p3 || rc=1; exit $$rc
 
@@ -117,7 +117,7 @@ race: ## 全仓竞态校验（含 pkg/ 与 internal/app/shell/** 全部子包，
 	rflags=""; \
 	if [ "$${PLUME_NO_CACHE:-0}" = "1" ] || [ -n "$${CI:-}" ]; then rflags="-count=1"; fi; \
 	(cd pkg && go test -trimpath=false -race -p "$$p" $$rflags ./...) & p1=$$!; \
-	go test -trimpath=false -race -p "$$p" $$rflags $$(GOWORK=off go list ./... | grep -v -E '^plume(/internal/app/shell)?$$') & p2=$$!; \
+	python3 scripts/build/mygo_locale.py go test -trimpath=false -race -p "$$p" $$rflags $$(GOWORK=off go list ./... | grep -v -E '^plume(/internal/app/shell)?$$') & p2=$$!; \
 	rc=0; wait $$p1 || rc=1; wait $$p2 || rc=1; exit $$rc
 
 optimize-assets: ## 无损压缩全仓内嵌 PNG/SVG 并同步生成确定性 model-catalog.json.gz

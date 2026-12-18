@@ -168,9 +168,9 @@ func Run() {
 			Content:  ui.View(a.view),
 		}
 		if runtime.GOOS == "darwin" {
+			// MyGo beta.14 起隐藏标题栏会在 macOS 自动按 TitleBarHeight 垂直居中红绿灯并沿用原生水平缩进。
 			options.TitleBarStyle = mygo.TitleBarHiddenInset
 			options.TitleBarHeight = int(kit.MainToolbarHeight)
-			options.TrafficLightPosition = &mygo.Point{X: 16, Y: 13}
 			if prefs.VibrancyEnabled() {
 				options.Vibrancy = mygo.VibrancyHUD
 			}

@@ -71,7 +71,10 @@ func (a *view) isHoverMotionReduced() bool {
 	return a.app.ReduceMotion() || theme.Peek().Reduced
 }
 
-func (a *view) hasHoverCardBlocker() bool {
+func (a *view) hasHoverCardBlocker(c *ui.Context) bool {
+	if c != nil && c.PopoverMenuOpen() {
+		return true
+	}
 	if a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen() {
 		return true
 	}
@@ -165,7 +168,11 @@ func clearClickSuppression(hc *state.SidebarHoverCardState) {
 }
 
 func (a *view) trackSidebarHoverCard(kind state.SidebarHoverCardKind, id string, rect ui.Rect) {
-	if id == "" || rect.W <= 0 || rect.H <= 0 || a.hasHoverCardBlocker() {
+	if id == "" || rect.W <= 0 || rect.H <= 0 {
+		return
+	}
+	c := ui.Current()
+	if a.hasHoverCardBlocker(c) {
 		return
 	}
 	if !a.isWindowFocused() {
@@ -173,7 +180,6 @@ func (a *view) trackSidebarHoverCard(kind state.SidebarHoverCardKind, id string,
 		a.app.DismissSidebarHoverCard()
 		return
 	}
-	c := ui.Current()
 	now := hoverCardNow(c)
 	hc := &a.app.SessionList.HoverCard
 	_, leavingSig := ensureHoverCardSignals(hc)
@@ -224,7 +230,7 @@ func (a *view) trackSidebarHoverCard(kind state.SidebarHoverCardKind, id string,
 				if cur.HoverGen != expectedGen || cur.HoverKind != expectedKind || cur.HoverID != expectedID {
 					return
 				}
-				if a.hasHoverCardBlocker() || !a.isWindowFocused() {
+				if a.hasHoverCardBlocker(c) || !a.isWindowFocused() {
 					a.host.cancelHoverTimers()
 					a.app.DismissSidebarHoverCard()
 					return
@@ -307,10 +313,10 @@ func (a *view) moveSidebarHoverCard(kind state.SidebarHoverCardKind, id string, 
 	if hc.HoverKind == kind && hc.HoverID == id {
 		return
 	}
-	if a.hasHoverCardBlocker() || !a.isWindowFocused() {
+	c := ui.Current()
+	if a.hasHoverCardBlocker(c) || !a.isWindowFocused() {
 		return
 	}
-	c := ui.Current()
 	now := hoverCardNow(c)
 	if hc.ClickSuppressedKind == kind && hc.ClickSuppressedID == id {
 		if now.Sub(hc.ClickSuppressedAt) < hoverCardClickCooldown {
@@ -384,7 +390,7 @@ func (a *view) buildSidebarHoverCard(topInset float32) {
 		if !a.isWindowFocused() {
 			active = false
 		}
-		return !active || a.hasHoverCardBlocker()
+		return !active || a.hasHoverCardBlocker(c)
 	})
 	firstGuard := true
 	ui.Watch(blockedMemo.Get, func(blocked, _ bool) {

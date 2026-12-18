@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/terminal"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/workspace"
@@ -94,7 +95,14 @@ func (a *view) tabNeedsCloseConfirm(st *TabState) bool {
 	if st == nil || st.Exited || st.Term == nil {
 		return false
 	}
-	return extractTerminalProcessNameForDir(st.Title, st.Dir) != ""
+	switch tabShellStatus(st).Phase {
+	case terminal.ShellRunning:
+		return true
+	case terminal.ShellIdle:
+		return false
+	default:
+		return extractTerminalProcessNameForDir(st.Title, st.Dir) != ""
+	}
 }
 
 func (a *view) openTerminalSearch(st *TabState) {

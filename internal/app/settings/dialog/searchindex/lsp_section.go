@@ -14,6 +14,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -174,12 +175,20 @@ func buildLSPSection(st *IndexState, host IndexHost, wsRoot string, ic Icons) {
 				})
 			})
 
+			if len(st.LSPStatuses) == 0 {
+				if st.LSPProbing {
+					ui.Text(locales.SidxLSPProbingText).Style(
+						style.FontSize(theme.FontCaption),
+						style.Padding(theme.Space4, theme.Space4),
+						style.TextColor(theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkFaint })),
+					)
+				}
+				return
+			}
 			ui.Column().Key("index-lsp-card").Style(
-				style.Width(style.Fill), style.BorderWidth(1), style.Gap(1), style.Overflow(style.Clip),
-				theme.StyleOf(r, func(cur theme.Palette) style.Attr {
-					return style.Of(style.Radius(cur.RCard), style.Background(cur.Card), style.BorderColor(cur.LineSoft))
-				}),
-			).Dividers(style.Rule{Width: 1, Color: style.Palette.Border}).Children(func() {
+				style.Width(style.Fill), style.BorderWidth(1), style.Padding(theme.Space4, 0), style.Gap(theme.Space2), style.Overflow(style.Clip),
+				table.SectionCardStyle(r),
+			).Children(func() {
 				for _, raw := range st.LSPStatuses {
 					item := raw
 					buildLSPRow(st, host, item, reducedFn, ic)

@@ -525,7 +525,7 @@ func (st *State) buildBannerSurfaceReactive(ms *mountedSurface) {
 		s.Gap(theme.Space4),
 		s.BorderWidth(1),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			bg, border := cur.Card, cur.LineSoft
+			bg, border := cur.SettingsCard, cur.SettingsCardBorder
 			if isDelete {
 				bg = cur.Danger.Alpha(theme.Lerp(0.06, 0.10, cur.DarkMix))
 				border = cur.Danger.Alpha(theme.Lerp(0.24, 0.34, cur.DarkMix))

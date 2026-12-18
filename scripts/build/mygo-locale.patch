@@ -18,21 +18,35 @@
  // Translated is set once the app registered a catalog, whose language may
 --- a/locale.go
 +++ b/locale.go
-@@ -135,3 +135,5 @@
+@@ -136,3 +136,5 @@
  func (a *Application) Locale() string {
 -	i18nlink.LocaleReads.Add(1)
 +	if i18nlink.OnUIThread() {
 +		i18nlink.LocaleReads.Add(1)
 +	}
  	if s := locales.shown.Load(); s != nil {
-@@ -337,2 +339,4 @@
+@@ -353,2 +355,4 @@
  func (a *Application) startLocale() {
 +	check := isMainThread
 +	i18nlink.UIThread.Store(&check)
  	locales.mu.Lock()
 --- a/i18n/catalog.go
 +++ b/i18n/catalog.go
-@@ -462,3 +462,9 @@
+@@ -373,7 +373,11 @@
+ func (c *Catalog) Say(key string, args map[string]any) string {
+-	s := c.Format(Locale(), key, args)
++	if !i18nlink.OnUIThread() {
++		return c.Format(currentLanguage(), key, args)
++	}
++	at := i18nlink.LocaleReads.Add(1)
++	s := c.Format(currentLanguage(), key, args)
+ 	if h := i18nlink.Said.Load(); h != nil {
+-		(*h)(s, i18nlink.LocaleReads.Load(), func(locale string) string { return c.Format(locale, key, args) })
++		(*h)(s, at, func(locale string) string { return c.Format(locale, key, args) })
+ 	}
+ 	return s
+ }
+@@ -584,3 +588,9 @@
  func Locale() string {
 -	i18nlink.LocaleReads.Add(1)
 +	if i18nlink.OnUIThread() {
@@ -43,7 +57,7 @@
 +
 +func currentLanguage() string {
  	if l := i18nlink.TesterLocale.Load(); l != nil {
-@@ -479,5 +485,9 @@
+@@ -601,5 +611,9 @@
  func Say(say func(locale string) string) string {
 -	s := say(Locale())
 +	if !i18nlink.OnUIThread() {
@@ -76,3 +90,12 @@
 +}
 +
  // testerBusy marks a Tester's frame as under way, and returns the
+--- a/ui/editor/diffmount.go
++++ b/ui/editor/diffmount.go
+@@ -598,4 +598,5 @@
+ 			case s.Lines > 0:
+ 				// The element retains its accessible text between placements.
+-				tx := l10n.In(d.c.Locale())
++				// 因为 d.elem 在布局期 Children(EnterBody) 内运行，须用 ui.Untrack 读取语言避免置位整窗 langInBody。
++				tx := l10n.In(ui.Untrack(d.c.Locale))
+ 				g := d.gapList[b.hunk]

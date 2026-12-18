@@ -192,3 +192,47 @@ func TestAttachTooltipNativePlacementAndHoverCoexistence(t *testing.T) {
 		t.Fatalf("unexpected owned writes: %v", ow)
 	}
 }
+
+func TestTooltipDismissesOnWheelScrollWithoutUntrackedReads(t *testing.T) {
+	tt := ui.NewTester(func() {
+		res := theme.NewResolver(func() theme.Target {
+			return theme.Target{Accent: theme.AccentBlue, Contrast: 0.5, Reduced: true}
+		})
+		theme.Bind(res)
+
+		ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(24), s.Gap(16)).Children(func() {
+				btn := ui.Box().Style(s.Width(120), s.Height(28)).Label("scroll-tip-anchor")
+				theme.AttachTooltip(btn, "tip-scroll-anchor", theme.TooltipBottom)
+				for range 30 {
+					ui.Box().Style(s.Width(s.Fill), s.Height(36))
+				}
+			})
+		})
+	}, 420, 260)
+	defer tt.Close()
+	tt.Frame()
+
+	btn, ok := tt.AccessNamed("scroll-tip-anchor")
+	if !ok {
+		t.Fatal("missing scroll-tip-anchor")
+	}
+	pt := ui.Point{X: btn.Bounds.X + btn.Bounds.W/2, Y: btn.Bounds.Y + btn.Bounds.H/2}
+	tt.MoveTo(pt)
+	for range 8 {
+		tt.Advance(100 * time.Millisecond)
+		tt.Frame()
+	}
+	if _, ok := tt.AccessByRole(ui.RoleTooltip, ""); !ok {
+		t.Fatal("expected tooltip visible before wheel scroll")
+	}
+
+	tt.Scroll(pt, 0, 80)
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleTooltip, ""); ok {
+		t.Fatal("expected native tooltip dismissed on wheel scroll in MyGo beta.14")
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("unexpected untracked reads: %v", u)
+	}
+}

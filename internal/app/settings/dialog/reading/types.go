@@ -51,6 +51,8 @@ type State struct {
 	moreOpenSig     *ui.Signal[bool]
 	previewDarkSig  *ui.Signal[bool]
 	previewSceneSig *ui.Signal[previewScene]
+	previewScroll   *ui.ScrollState
+	previewCardEl   ui.Element
 
 	host          Host
 	lastSavedSnap prefs.MarkdownStyleSnapshot
@@ -121,6 +123,7 @@ func (st *State) mount(host Host) uint64 {
 		st.moreOpenSig = ui.NewSignal(false)
 		st.previewDarkSig = ui.NewSignal(initDark)
 		st.previewSceneSig = ui.NewSignal(sceneDense)
+		st.previewScroll = ui.NewScrollState()
 
 		st.lastSavedSnap = snap
 		st.hasSavedSnap = true
@@ -145,6 +148,8 @@ func (st *State) mount(host Host) uint64 {
 			st.moreOpenSig = nil
 			st.previewDarkSig = nil
 			st.previewSceneSig = nil
+			st.previewScroll = nil
+			st.previewCardEl = ui.Element{}
 		} else if st.mountGen == gen {
 			st.Deactivate()
 		}

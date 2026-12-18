@@ -340,7 +340,7 @@ func InspectTab(h *Host, tabID int) (TabInspectSnapshot, bool) {
 		}
 	}
 	if st.Ed != nil && (st.Mode == ModeCode || (st.Mode == ModeMarkdown && st.ShowSource)) {
-		scrollY = float32(st.Ed.ScrollY())
+		scrollY = float32(ui.Untrack(st.Ed.ScrollY))
 	}
 	var highlights []LineHighlightSnapshot
 	if st.Ed != nil && len(st.Ed.LineBackgrounds) > 0 {

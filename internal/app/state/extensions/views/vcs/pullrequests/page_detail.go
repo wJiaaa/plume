@@ -598,8 +598,12 @@ func attachNestedDiffScrollGuard(c *ui.Context, box ui.Element, scrollY func() f
 		}
 		return time.Now()
 	}
-	box.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
-		p := scrollY()
+	peekScrollY := func() float64 { return ui.Untrack(scrollY) }
+	ui.AfterFrame(func() {
+		if !box.Valid() {
+			return
+		}
+		p := peekScrollY()
 		if !posInit {
 			lastPos = p
 			posInit = true
@@ -624,7 +628,7 @@ func attachNestedDiffScrollGuard(c *ui.Context, box ui.Element, scrollY func() f
 			dir = -1
 		}
 		now := nowFn()
-		p := scrollY()
+		p := peekScrollY()
 		if dir < 0 && p <= 0.5 && lockDir == -1 && now.Sub(lastEventAt) < idleGap {
 			lastEventAt = now
 			return true

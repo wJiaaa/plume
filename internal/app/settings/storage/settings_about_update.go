@@ -106,7 +106,7 @@ func (a *view) buildAboutUpdateActionButtons(m locales.Messages, ak aboutUpdateA
 		action.Button(action.ButtonSpec{
 			Key:   "update-install",
 			Label: func() string { return m.SettingsAboutButtonInstall() },
-			Tone:  action.ToneAccent,
+			Tone:  action.TonePrimary,
 			Size:  action.SizeMD,
 			OnClick: func() {
 				if a.host.InstallPendingUpdate != nil {
@@ -127,7 +127,7 @@ func (a *view) buildAboutUpdateActionButtons(m locales.Messages, ak aboutUpdateA
 				action.Button(action.ButtonSpec{
 					Key:     "update-resume",
 					Label:   func() string { return m.UpdaterButtonResume() },
-					Tone:    action.ToneAccent,
+					Tone:    action.TonePrimary,
 					Size:    action.SizeMD,
 					OnClick: a.host.ResumePendingUpdate,
 				})
@@ -142,7 +142,7 @@ func (a *view) buildAboutUpdateActionButtons(m locales.Messages, ak aboutUpdateA
 		action.Button(action.ButtonSpec{
 			Key:   "update-relaunch",
 			Label: func() string { return lbl },
-			Tone:  action.ToneAccent,
+			Tone:  action.TonePrimary,
 			Size:  action.SizeMD,
 			Disabled: func() bool {
 				_ = a.app.Signals.Watch(kit.DomainSettings)

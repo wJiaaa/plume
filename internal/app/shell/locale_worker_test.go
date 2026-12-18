@@ -23,6 +23,7 @@ func TestBackgroundLocaleReadDoesNotRemountWindow(t *testing.T) {
 			done := make(chan struct{})
 			go func() {
 				_ = locales.ScriptsViewTerminal()
+				_ = locales.Catalog.Say("settingsTitle", nil)
 				close(done)
 			}()
 			<-done
@@ -61,13 +62,15 @@ func TestConcurrentBackgroundTasksDuringLocaleSwitchNeverRemountsWindow(t *testi
 				case <-stop:
 					return
 				default:
-					switch idx % 4 {
+					switch idx % 5 {
 					case 0:
 						_ = locales.ScriptsViewTerminal()
 					case 1:
 						_ = locales.SettingsTitle()
 					case 2:
 						_ = locales.CommonCancel()
+					case 3:
+						_ = locales.Catalog.Say("settingsTitle", nil)
 					default:
 						_ = mygo.App.Locale()
 					}

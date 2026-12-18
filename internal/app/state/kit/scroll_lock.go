@@ -59,16 +59,22 @@ func GuardNestedEditorScroll(box ui.Element, scrollY func() float64) {
 	c := ui.Current()
 	lock := &NestedScrollLock{}
 	if scrollY != nil {
-		lock.ObservePosition(c.Now(), scrollY())
-		box.DrawOver(func(_ *ui.Painter, _ ui.Rect) {
-			lock.ObservePosition(c.Now(), scrollY())
+		// 因为 MyGo beta.14 起 editor.State/DiffState.ScrollY 会订阅滚动信号，
+		// 所以此处统一用 ui.Untrack 读取，避免在 ui.Dynamic 构建期内误订阅导致每次滚动重建容器并清空锁状态。
+		peekScrollY := func() float64 { return ui.Untrack(scrollY) }
+		lock.ObservePosition(c.Now(), peekScrollY())
+		ui.AfterFrame(func() {
+			if box.Valid() {
+				lock.ObservePosition(c.Now(), peekScrollY())
+			}
 		})
+		box.OnScroll(func(ev ui.ScrollEvent) bool {
+			return lock.HandleEditorPreScroll(ev, c.Now(), peekScrollY())
+		})
+		return
 	}
 	box.OnScroll(func(ev ui.ScrollEvent) bool {
-		if scrollY == nil {
-			return lock.HandleBubbledScroll(ev, c.Now(), 0)
-		}
-		return lock.HandleEditorPreScroll(ev, c.Now(), scrollY())
+		return lock.HandleBubbledScroll(ev, c.Now(), 0)
 	})
 }
 
@@ -387,12 +393,13 @@ func AcquireEditorState(paneID string, src *editor.State) *editor.State {
 	if src == nil {
 		return nil
 	}
-	initY, initX := src.ScrollY(), src.ScrollX()
+	// 因为 MyGo beta.14 起 editor.State.ScrollY/ScrollX 为响应式读取，构建期采集初始偏移须用 ui.Untrack 隔离。
+	initY, initX := ui.Untrack(src.ScrollY), ui.Untrack(src.ScrollX)
 	return editorMounts.acquire(paneID, src, cloneEditorState, func(s, clone *editor.State) {
-		if y := clone.ScrollY(); y != initY {
+		if y := ui.Untrack(clone.ScrollY); y != initY {
 			s.SetScrollY(y)
 		}
-		if x := clone.ScrollX(); x != initX {
+		if x := ui.Untrack(clone.ScrollX); x != initX {
 			s.SetScrollX(x)
 		}
 	})
@@ -416,9 +423,10 @@ func AcquireDiffState(paneID string, src *editor.DiffState) *editor.DiffState {
 	if src == nil {
 		return nil
 	}
-	initY := src.ScrollY()
+	// 因为 MyGo beta.14 起 editor.DiffState.ScrollY 为响应式读取，构建期采集初始偏移须用 ui.Untrack 隔离。
+	initY := ui.Untrack(src.ScrollY)
 	return diffMounts.acquire(paneID, src, cloneDiffState, func(s, clone *editor.DiffState) {
-		if y := clone.ScrollY(); y != initY {
+		if y := ui.Untrack(clone.ScrollY); y != initY {
 			s.SetScrollY(y)
 		}
 	})

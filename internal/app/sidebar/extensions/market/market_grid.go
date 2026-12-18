@@ -283,8 +283,8 @@ func buildVectorIconContainer(size, radius float32, withPlate bool, dimmedFn fun
 			s.BorderWidth(1),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				return s.Of(
-					s.Background(cur.Card),
-					s.BorderColor(cur.LineSoft.Alpha(theme.Lerp(0.45, 0.65, cur.DarkMix))),
+					s.Background(cur.SettingsCard),
+					s.BorderColor(cur.SettingsCardBorder),
 				)
 			}),
 		)
@@ -417,10 +417,10 @@ func BuildShelfHeader[T ui.StringValue](key string, title T, count int, meta str
 	})
 }
 
-// CardSurfaceColors 计算统一市场/技能/连接器卡片的常态与悬停底色和描边色（对齐 Electron .skl-card / .mcp-card）。
+// CardSurfaceColors 计算统一市场/技能/连接器卡片的常态与悬停底色和描边色（浅色纯白净面、深色跟随 Card）。
 func CardSurfaceColors(p theme.Palette, hovered, selected bool) (bg, border s.Color) {
-	bg = p.Card.Alpha(theme.Lerp(0.55, 0.45, p.DarkMix))
-	border = p.LineSoft.Alpha(0.82)
+	bg = p.SettingsCard
+	border = p.SettingsCardBorder
 	if hovered {
 		bg = p.CardHover.Alpha(theme.Lerp(0.75, 0.65, p.DarkMix))
 		border = p.Line

@@ -5,7 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -226,4 +228,154 @@ func mustJSONQuote(t *testing.T, v string) string {
 		t.Fatal(err)
 	}
 	return string(b)
+}
+
+type blockingTermConn struct {
+	once   sync.Once
+	closed chan struct{}
+}
+
+func newBlockingTermConn() *blockingTermConn {
+	return &blockingTermConn{closed: make(chan struct{})}
+}
+
+func (c *blockingTermConn) Read(_ []byte) (int, error) {
+	<-c.closed
+	return 0, io.EOF
+}
+
+func (c *blockingTermConn) Write(p []byte) (int, error) {
+	return len(p), nil
+}
+
+func (c *blockingTermConn) Close() error {
+	c.once.Do(func() { close(c.closed) })
+	return nil
+}
+
+func TestTerminalNativeShellStatusDrivesCloseConfirmLabelAndIdle(t *testing.T) {
+	uiQueue := make(chan func(), 32)
+	drainUI := func() {
+		for {
+			select {
+			case fn := <-uiQueue:
+				fn()
+			default:
+				return
+			}
+		}
+	}
+
+	a := &state.App{
+		RT: state.NewRuntime(state.RuntimeOptions{Dispatch: func(fn func()) { uiQueue <- fn }}),
+	}
+	t.Cleanup(func() { a.RT.Close(time.Second, nil, nil) })
+
+	popoutNotifies := 0
+	h := &Host{
+		NotifyPopoutWindows: func() { popoutNotifies++ },
+		NewTerminal: func(opts mygoterm.Options) (*mygoterm.Terminal, error) {
+			opts.Conn = newBlockingTermConn()
+			opts.ShellIntegration = false
+			return mygoterm.New(opts)
+		},
+	}
+	leaf := NewLeaf(a, h)
+	ref := statewf.PanelTabRef{
+		ID:    21,
+		Kind:  "terminal",
+		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s1"},
+	}
+	if err := leaf.Restore(ref, statewf.PanelRestoreVersionV1, nil); err != nil {
+		t.Fatalf("Restore 失败：%v", err)
+	}
+	defer leaf.Dispose(21)
+
+	st := h.tab(21)
+	if st == nil || st.Term == nil {
+		t.Fatal("应创建活终端")
+	}
+	m := locales.In("zh-CN")
+	baseTitle := m.PanelTerminalTabTitle(1)
+
+	// 1. 初始未收到 OSC 133（ShellUnknown）时保留标题回退：设置 OSC 0=node 触发关标签确认与进程后缀。
+	st.Term.Feed([]byte("\x1b]0;node\a"))
+	drainUI()
+	if st.ShellStatus.Phase != mygoterm.ShellUnknown {
+		t.Fatalf("未收到 OSC 133 前应为 ShellUnknown，got=%+v", st.ShellStatus)
+	}
+	if !NeedsCloseConfirm(a, h, 21) {
+		t.Fatal("ShellUnknown 下 OSC 标题为 node 时 NeedsCloseConfirm 应为 true")
+	}
+	if got := TabDisplayLabel(h, 21, m); got != baseTitle+" · node" {
+		t.Fatalf("ShellUnknown 下标签标题应附带进程名：got=%q", got)
+	}
+	if isTermIdle(st.Term, st.Title, st.Dir) {
+		t.Fatal("ShellUnknown 且标题为 node 时 isTermIdle 应为 false")
+	}
+
+	// 2. 收到 OSC 133 提示符标记进入 ShellIdle：即使 prompt 标题像进程名也不误判为忙碌。
+	st.Term.Feed([]byte("\x1b]133;A\a\x1b]133;B\a\x1b]0;starship-feature\a"))
+	drainUI()
+	if st.ShellStatus.Phase != mygoterm.ShellIdle {
+		t.Fatalf("OSC 133;A/B 后应为 ShellIdle，got=%+v", st.ShellStatus)
+	}
+	if NeedsCloseConfirm(a, h, 21) {
+		t.Fatal("ShellIdle 下即使自定义标题为 starship-feature 也不应弹出关闭确认")
+	}
+	if got := TabDisplayLabel(h, 21, m); got != baseTitle {
+		t.Fatalf("ShellIdle 下不应残留假进程后缀：want=%q got=%q", baseTitle, got)
+	}
+	if !isTermIdle(st.Term, st.Title, st.Dir) {
+		t.Fatal("ShellIdle 下 isTermIdle 应为 true")
+	}
+
+	// 3. 收到 OSC 133;C 进入 ShellRunning：即使标题仍是 zsh，也必须判定忙碌并阻止误关/复用。
+	st.Term.Feed([]byte("\x1b]0;zsh\a\x1b]133;C\a"))
+	drainUI()
+	if st.ShellStatus.Phase != mygoterm.ShellRunning {
+		t.Fatalf("OSC 133;C 后应为 ShellRunning，got=%+v", st.ShellStatus)
+	}
+	if !NeedsCloseConfirm(a, h, 21) {
+		t.Fatal("ShellRunning 下即使标题为 zsh 也必须需要关闭确认")
+	}
+	if isTermIdle(st.Term, st.Title, st.Dir) {
+		t.Fatal("ShellRunning 下 isTermIdle 必须为 false")
+	}
+
+	// 4. 运行中子进程更新 OSC 标题为 npm 时，标签展示具体进程后缀。
+	st.Term.Feed([]byte("\x1b]0;npm\a"))
+	drainUI()
+	if got := TabDisplayLabel(h, 21, m); got != baseTitle+" · npm" {
+		t.Fatalf("ShellRunning 下应结合标题显示运行进程后缀：got=%q", got)
+	}
+
+	// 5. 命令结束（OSC 133;D;0 + A）回到 ShellIdle：同步退出码、解除确认、清除后缀并恢复可复用。
+	st.Term.Feed([]byte("\x1b]133;D;0\a\x1b]133;A\a"))
+	drainUI()
+	if st.ShellStatus.Phase != mygoterm.ShellIdle || !st.ShellStatus.HasExitCode || st.ShellStatus.ExitCode != 0 {
+		t.Fatalf("OSC 133;D;0 后应同步 ShellIdle 与 ExitCode=0，got=%+v", st.ShellStatus)
+	}
+	if NeedsCloseConfirm(a, h, 21) {
+		t.Fatal("命令结束后回到 ShellIdle 不应继续要求关闭确认")
+	}
+	if got := TabDisplayLabel(h, 21, m); got != baseTitle {
+		t.Fatalf("命令结束后回到 ShellIdle 不应继续挂旧进程后缀 npm：got=%q", got)
+	}
+	if !isTermIdle(st.Term, st.Title, st.Dir) {
+		t.Fatal("命令结束后回到 ShellIdle 应恢复 isTermIdle=true")
+	}
+	if popoutNotifies == 0 {
+		t.Fatal("OnShellStatus 变更后应通知弹出窗同步刷新")
+	}
+
+	// 6. 终端完全重置（RIS）清回 ShellUnknown，恢复标题兜底逻辑。
+	st.Term.Feed([]byte("\x1bc\x1b]0;vim\a"))
+	drainUI()
+	if st.ShellStatus.Phase != mygoterm.ShellUnknown {
+		t.Fatalf("RIS 重置后应回到 ShellUnknown，got=%+v", st.ShellStatus)
+	}
+	if !NeedsCloseConfirm(a, h, 21) {
+		t.Fatal("RIS 回到 ShellUnknown 后应按标题 vim 兜底需要关闭确认")
+	}
 }

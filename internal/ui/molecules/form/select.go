@@ -88,7 +88,7 @@ func Select(spec SelectSpec) ui.Element {
 	return primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:        spec.Key,
 		Label:      labelFn,
-		Tone:       primitive.ToneCard,
+		Tone:       primitive.ToneInput,
 		Radius:     primitive.RadiusBtn,
 		Height:     h,
 		Width:      spec.Width,

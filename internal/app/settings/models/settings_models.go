@@ -15,6 +15,7 @@ import (
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -63,6 +64,7 @@ func providerListSignature(providers []llm.ProviderConfig) uint64 {
 	for i := range providers {
 		p := &providers[i]
 		h = kit.FnvMixBool(kit.FnvMixString(kit.FnvMixString(kit.FnvMixString(h, p.ID), p.Name), p.ManagedBy), p.Enabled)
+		h = kit.FnvMixString(kit.FnvMixString(h, string(p.API)), string(providerBrand(*p)))
 	}
 	return h
 }
@@ -72,7 +74,8 @@ func (a *view) buildModelsPage(m locales.Messages) {
 	r := theme.Reader()
 	a.resolveSelectedProvider()
 
-	// 模型设置是主从分栏工作台，顶部保持单行整合（左侧目录同步状态，右侧导入导出与添加供应商），避免挤占下方编辑器高度。
+	// 模型设置是主从分栏工作台，顶部保持单行整合（左侧目录同步状态，右侧导入导出与添加供应商），
+	// 避免额外叠加页头挤占 760px 高度下的编辑器首屏与模型列表，并保持「立即更新」与「添加供应商」同行对齐。
 	ui.Row().Key("models-page-header").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
 		a.buildModelCatalogStatus(m)
 		transferOpenFn := func() bool {
@@ -143,9 +146,7 @@ func (a *view) buildModelsPage(m locales.Messages) {
 		shell.Style(
 			s.Grow(1), s.MinHeight(0), s.Width(s.Fill),
 			s.BorderWidth(1), s.Overflow(s.Clip),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Shell), s.BorderColor(cur.LineSoft), theme.CardShadowAttr(cur.DarkMix))
-			}),
+			table.SectionCardStyle(r),
 		)
 		shell.Children(func() {
 			ui.DynamicOn(func() bool {
@@ -166,12 +167,11 @@ func (a *view) buildProviderListPane(narrow bool, m locales.Messages) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	okColor := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })
 
 	paneAttrs := []s.Attr{
 		s.NoShrink(true),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.LineSoft))
+			return s.Of(s.Background(cur.SettingsBg), s.BorderColor(cur.SettingsCardBorder))
 		}),
 	}
 	if narrow {
@@ -209,10 +209,19 @@ func (a *view) buildProviderListPane(narrow bool, m locales.Messages) {
 							Gap:      theme.Space8,
 							Selected: isSelected,
 							ExtraStyle: []s.Attr{
+								s.BorderWidth(1),
 								theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+									if isSelected() {
+										return s.Of(
+											s.Background(cur.SettingsNavActive),
+											s.BorderColor(cur.SettingsCardBorder),
+											theme.PillShadowAttr(cur.DarkMix),
+											s.Hover(s.Background(cur.SettingsNavActive)),
+										)
+									}
 									return s.Of(
-										s.Hover(s.Background(cur.CardHover.Alpha(0.6))),
-										s.When(isSelected, s.Background(cur.CardHover), s.Hover(s.Background(cur.CardHover))),
+										s.BorderColor(s.Transparent),
+										s.Hover(s.Background(cur.SettingsNavHover)),
 										s.Pressed(s.Background(cur.Elevated)),
 										theme.HoverAttr(cur.Animating),
 									)
@@ -220,7 +229,7 @@ func (a *view) buildProviderListPane(narrow bool, m locales.Messages) {
 							},
 							OnClick: func() { setproviders.SelectSettingsProvider(a.app, id) },
 							Children: func(_ primitive.InteractiveState) {
-								buildProviderAvatar(item.Name, 22, !item.Enabled)
+								buildProviderBrandBadge(item, 22)
 								nameFg := ink
 								if !item.Enabled {
 									nameFg = inkMuted
@@ -239,9 +248,7 @@ func (a *view) buildProviderListPane(narrow bool, m locales.Messages) {
 										Outlined: true,
 										FontSize: theme.FontMicro,
 									})
-								} else if item.Enabled {
-									ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(okColor), s.NoShrink(true))
-								} else {
+								} else if !item.Enabled {
 									ui.Text(m.ModelSettingsDisabled()).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.NoShrink(true))
 								}
 							},

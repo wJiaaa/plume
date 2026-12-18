@@ -103,9 +103,7 @@ func buildSwitchesCard(r ui.Reader[theme.Palette], st *State, host Host) {
 	autoSumDisabledReason := strings.TrimSpace(host.AutoSummarizeDisabledReason)
 	ui.Column().Key("memory-switches-card").Style(
 		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RCard), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder), theme.CardShadowAttr(cur.DarkMix))
-		}),
+		table.SectionCardStyle(r),
 	).Children(func() {
 		buildSwitchRow(r, "memory-sw-user", locales.MemSwitchUserTitle, locales.MemSwitchUserDetail, "", st.userEnabledSig, false, func(on bool) {
 			next := st.Settings
@@ -169,9 +167,7 @@ func buildUserMemorySection(r ui.Reader[theme.Palette], st *State, host Host, ic
 
 		ui.Column().Key("memory-user-card").Style(
 			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-			}),
+			table.SectionCardStyle(r),
 		).Children(func() {
 			buildAddUserMemoryBar(r, st, host, ic)
 			ui.DynamicOn(st.pageRev.Get, func(uint64) {

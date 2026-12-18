@@ -196,9 +196,7 @@ func buildEmptyScriptsCard(st *statediag.ScriptsSettingsState, isProject bool, i
 	ui.Column().Key("scripts-empty-card").Style(
 		s.Width(s.Fill), s.Padding(theme.Space24, theme.Space16),
 		s.BorderWidth(1), s.Align(s.Center), s.Gap(theme.Space8),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-		}),
+		table.SectionCardStyle(r),
 	).Children(func() {
 		ui.Text(title).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })))
 		ui.Text(detail).Style(
@@ -224,9 +222,7 @@ func buildScriptsListCard(st *statediag.ScriptsSettingsState, sig *stateSignals,
 	r := theme.Reader()
 	ui.Column().Key("scripts-list-card").Style(
 		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-		}),
+		table.SectionCardStyle(r),
 	).Children(func() {
 		for idx, raw := range list {
 			sc := raw
@@ -367,9 +363,7 @@ func buildRepoCandidatesSection(st *statediag.ScriptsSettingsState, host Host, i
 		ui.Text(locales.ScriptsRepoSectionDetail).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
 		ui.Column().Style(
 			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-			}),
+			table.SectionCardStyle(r),
 		).Children(func() {
 			for idx, raw := range importable {
 				cand := raw

@@ -347,7 +347,7 @@ func (st *settingsViewState) buildSettingsConfigCard(r ui.Reader[theme.Palette])
 	ui.Column().Key("wt-settings-card").Style(
 		s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space16), s.BorderWidth(1),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder), theme.CardShadowAttr(cur.DarkMix))
 		}),
 	).Children(func() {
 		// 1. 工作树存放目录

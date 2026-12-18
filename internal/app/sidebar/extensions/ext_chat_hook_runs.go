@@ -352,7 +352,7 @@ func buildHookRunRow(lc extmarket.LiveColors, st *stateext.HookRunsModalState, s
 					ui.Box().Style(
 						s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8), s.BorderWidth(1),
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-							return s.Of(s.Radius(cur.RSM), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+							return s.Of(s.Radius(cur.RSM), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 						}),
 					).Children(func() {
 						ui.Text("结果摘要："+summary).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(lc.InkMuted))

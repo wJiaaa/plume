@@ -312,9 +312,9 @@ run_pkg_tests() {
 
 run_non_shell_tests() {
 	if [ "${#test_flags[@]}" -gt 0 ]; then
-		CGO_ENABLED=0 go test "${test_flags[@]}" -p "$TEST_P" "${non_shell_pkgs[@]}"
+		CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test "${test_flags[@]}" -p "$TEST_P" "${non_shell_pkgs[@]}"
 	else
-		CGO_ENABLED=0 go test -p "$TEST_P" "${non_shell_pkgs[@]}"
+		CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -p "$TEST_P" "${non_shell_pkgs[@]}"
 	fi
 }
 
