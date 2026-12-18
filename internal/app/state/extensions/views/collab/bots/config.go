@@ -339,22 +339,44 @@ func (f *configForm) buildModelRow() {
 
 // buildInstructionsField 渲染「指令」标题、字数和多行输入框；配置页和新建弹窗共用，高度按场景传入。
 func buildInstructionsField(key string, value *ui.Signal[string], minHeight, maxHeight float32) {
+	buildAreaField(areaFieldSpec{
+		key: key, value: value, label: locales.BotsFieldInstructions, placeholder: locales.BotsInstructionsPlaceholder,
+		minHeight: minHeight, maxHeight: maxHeight,
+		count: func(v string) string { return locales.BotsCharCount(charCount(v)) },
+		over:  func(v string) bool { return charCount(v) > maxInstructionRunes },
+	})
+}
+
+// areaFieldSpec 描述一项带标题的多行输入：count 非空时标题右侧显示计数，over 为真时计数标红。
+type areaFieldSpec struct {
+	key                  string
+	value                *ui.Signal[string]
+	label, placeholder   func() string
+	minHeight, maxHeight float32
+	count                func(string) string
+	over                 func(string) bool
+}
+
+func buildAreaField(sp areaFieldSpec) {
 	r := theme.Reader()
-	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+	ui.Column().Key(sp.key).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
-			fieldLabel(locales.BotsFieldInstructions)
-			ui.Text(func() string { return locales.BotsCharCount(charCount(value.Get())) }).Style(
+			fieldLabel(sp.label)
+			if sp.count == nil {
+				return
+			}
+			ui.Text(func() string { return sp.count(sp.value.Get()) }).Style(
 				s.FontSize(theme.FontCaption), s.NoShrink(true), s.FontFeatures("tnum"),
 				s.Dynamic(func() s.Attr {
 					cur := r.Get()
-					if charCount(value.Get()) > maxInstructionRunes {
+					if sp.over != nil && sp.over(sp.value.Get()) {
 						return s.TextColor(cur.Danger)
 					}
 					return s.TextColor(cur.InkFaint)
 				}),
 			)
 		})
-		ui.Box().Key(key+"-box").Style(
+		ui.Box().Key(sp.key+"-box").Style(
 			s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.BorderWidth(1),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				return s.Of(
@@ -365,12 +387,12 @@ func buildInstructionsField(key string, value *ui.Signal[string], minHeight, max
 				)
 			}),
 		).Children(func() {
-			ui.TextAreaBase(value).
-				Placeholder(locales.BotsInstructionsPlaceholder).
-				Key(key+"-in").
-				Label(locales.BotsFieldInstructions).
+			ui.TextAreaBase(sp.value).
+				Placeholder(sp.placeholder).
+				Key(sp.key+"-in").
+				Label(sp.label).
 				Style(
-					s.Width(s.Fill), s.MinHeight(minHeight), s.MaxHeight(maxHeight),
+					s.Width(s.Fill), s.MinHeight(sp.minHeight), s.MaxHeight(sp.maxHeight),
 					s.FontSize(theme.FontControl), s.LineHeight(1.55),
 					s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),

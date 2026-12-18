@@ -270,6 +270,9 @@ func (h *fakeHost) native() pluginsurface.NativeHost {
 				if spec.EmptySlot != nil {
 					spec.EmptySlot()
 				}
+				if spec.AboveComposer != nil {
+					spec.AboveComposer()
+				}
 			})
 		},
 		Models: func() []pluginsurface.ModelInfo {

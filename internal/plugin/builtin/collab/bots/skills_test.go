@@ -135,6 +135,48 @@ func TestProposeSkillDraftThenAcceptToggleAndReject(t *testing.T) {
 	}
 }
 
+func TestManualSkillAddEditRenameAndDelete(t *testing.T) {
+	e := newGroupEnv(t, "Fox")
+	fox := e.bots["Fox"]
+	save := func(args map[string]any) error {
+		args["id"] = fox.ID
+		return callRPC(t, e.h, "s1", RPCSkillSave, args, nil)
+	}
+	if err := save(map[string]any{"name": "Weekly Report", "description": "d", "content": "c"}); errCode(err) != pluginapi.CodeInvalidArgument {
+		t.Fatalf("非法名字应被拒绝: %v", err)
+	}
+	if err := save(map[string]any{"name": "weekly", "description": " ", "content": "c"}); errCode(err) != pluginapi.CodeInvalidArgument {
+		t.Fatalf("描述为空应被拒绝: %v", err)
+	}
+	res := e.skills(RPCSkillSave, map[string]any{"id": fox.ID, "name": "weekly", "description": "Weekly notes.\n", "content": " 1. Collect \n"})
+	if len(res.Skills) != 1 || !res.Skills[0].Enabled || res.Skills[0].Description != "Weekly notes." || res.Skills[0].Content != "1. Collect" {
+		t.Fatalf("手写的技能应直接启用: %+v", res)
+	}
+	if err := save(map[string]any{"name": "weekly", "description": "d", "content": "c"}); errCode(err) != pluginapi.CodeInvalidArgument {
+		t.Fatalf("新增同名技能应被拒绝: %v", err)
+	}
+	// 停用后改名改内容：启停不变，目录里的其他文件跟着走。
+	e.skills(RPCSkillSet, map[string]any{"id": fox.ID, "name": "weekly", "enabled": false})
+	extra := filepath.Join(e.root, fox.ID, ".plume", "skills-off", "weekly", "template.md")
+	if err := os.WriteFile(extra, []byte("t"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	res = e.skills(RPCSkillSave, map[string]any{"id": fox.ID, "original": "weekly", "name": "weekly-report", "description": "Better.", "content": "v2"})
+	if len(res.Skills) != 1 || res.Skills[0].Name != "weekly-report" || res.Skills[0].Enabled || res.Skills[0].Content != "v2" {
+		t.Fatalf("改名后应保持停用、内容更新: %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(e.root, fox.ID, ".plume", "skills-off", "weekly-report", "template.md")); err != nil {
+		t.Fatalf("改名时目录里的其他文件应跟着走: %v", err)
+	}
+	res = e.skills(RPCSkillDelete, map[string]any{"id": fox.ID, "name": "weekly-report"})
+	if len(res.Skills) != 0 {
+		t.Fatalf("删除后应没有技能: %+v", res)
+	}
+	if err := callRPC(t, e.h, "s1", RPCSkillDelete, map[string]any{"id": fox.ID, "name": "weekly-report"}, nil); errCode(err) != pluginapi.CodeNotFound {
+		t.Fatalf("删除不存在的技能应返回 NotFound，got %v", err)
+	}
+}
+
 func TestProposeSkillToolFollowsBotCount(t *testing.T) {
 	e := newGroupEnv(t)
 	if got := e.h.SyncedTools(); len(got) != 0 {

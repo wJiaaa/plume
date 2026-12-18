@@ -9901,7 +9901,7 @@
   "botsMemoryFailed": "记忆读写失败：{error}",
   "botsSkillsTitle": "技能",
   "botsSkillsHint": "只有它能用的技能。全局技能在「设置 › 技能」里管理。",
-  "botsSkillsEmpty": "还没有。它发现值得复用的做法时，会在这里提一份草稿。",
+  "botsSkillsEmpty": "还没有。它发现值得复用的做法时会提一份草稿，你也可以自己添加。",
   "botsSkillsPending": "待确认 · {count}",
   "@botsSkillsPending": {
     "placeholders": {
@@ -9916,6 +9916,50 @@
   "botsSkillShowContent": "查看内容",
   "botsSkillHideContent": "收起内容",
   "botsSkillToggle": "启用「{name}」",
+  "botsSkillAdd": "添加技能",
+  "botsSkillEdit": "修改技能",
+  "botsSkillNameLabel": "技能名称",
+  "botsSkillNameHint": "用小写字母、数字和短横线，比如 weekly-report",
+  "botsSkillNameTaken": "已经有叫 {name} 的技能了",
+  "@botsSkillNameTaken": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSkillDescLabel": "什么时候用",
+  "botsSkillDescPlaceholder": "一两句话说清它做什么、什么时候用",
+  "botsSkillContentLabel": "做法",
+  "botsSkillContentPlaceholder": "写下步骤、要检查的地方、模板或例子，支持 Markdown",
+  "botsSkillDeleteTitle": "删除技能「{name}」？",
+  "@botsSkillDeleteTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSkillDeleteDetail": "它以后不会再用这个技能，内容也一起删掉。",
+  "botsSkillDraftCard": "{name} 想记下一个技能：{skill}",
+  "@botsSkillDraftCard": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "skill": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSkillDraftMore": "还有 {count} 份待确认",
+  "@botsSkillDraftMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "botsSkillsFailed": "技能操作失败：{error}",
   "botsTabConfigPending": "配置 · {count}",
   "@botsTabConfigPending": {

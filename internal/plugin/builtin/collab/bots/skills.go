@@ -39,10 +39,11 @@ const (
 // skillNameRe 与核心技能加载器的命名规则一致：小写字母和数字，用单个连字符连接。
 var skillNameRe = regexp.MustCompile(`^[a-z0-9]+(?:-[a-z0-9]+)*$`)
 
-// Skill 是智能体目录里的一个技能。
+// Skill 是智能体目录里的一个技能，Content 是 SKILL.md 的正文。
 type Skill struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Content     string `json:"content"`
 	Enabled     bool   `json:"enabled"`
 }
 
@@ -63,10 +64,14 @@ type SkillsResult struct {
 }
 
 type skillArgs struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Enabled bool   `json:"enabled"`
-	Accept  bool   `json:"accept"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Enabled     bool   `json:"enabled"`
+	Accept      bool   `json:"accept"`
+	Description string `json:"description"`
+	Content     string `json:"content"`
+	// Original 是修改时原来的名字，空表示新增。
+	Original string `json:"original"`
 }
 
 func validSkillName(name string) bool {
@@ -101,13 +106,14 @@ func (p *botsPlugin) rpcSkills(ctx context.Context, host *pluginsdk.Host, raw js
 	return listSkills(p.homeRoot, in.ID)
 }
 
-// rpcSkillChange 处理启停与草稿的确认、丢弃，成功后返回最新列表。
+// rpcSkillChange 处理启停、草稿的确认与丢弃、手写技能的保存与删除，成功后返回最新列表。
 func (p *botsPlugin) rpcSkillChange(ctx context.Context, host *pluginsdk.Host, method string, raw json.RawMessage) (SkillsResult, error) {
 	var in skillArgs
 	if err := decodeArgs(raw, &in); err != nil {
 		return SkillsResult{}, err
 	}
-	if !validSkillName(in.Name) {
+	in.Name, in.Original = strings.TrimSpace(in.Name), strings.TrimSpace(in.Original)
+	if !validSkillName(in.Name) || (in.Original != "" && !validSkillName(in.Original)) {
 		return SkillsResult{}, invalid("invalid skill name")
 	}
 	if err := requireBot(ctx, host, in.ID); err != nil {
@@ -116,15 +122,93 @@ func (p *botsPlugin) rpcSkillChange(ctx context.Context, host *pluginsdk.Host, m
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
 	var err error
-	if method == RPCSkillSet {
+	switch method {
+	case RPCSkillSet:
 		err = setSkillEnabled(p.homeRoot, in.ID, in.Name, in.Enabled)
-	} else {
+	case RPCSkillDraft:
 		err = resolveDraft(p.homeRoot, in.ID, in.Name, in.Accept)
+	case RPCSkillSave:
+		desc, content, why := cleanSkill(in.Description, in.Content)
+		if why != "" {
+			return SkillsResult{}, invalid(why)
+		}
+		err = saveSkill(p.homeRoot, in.ID, in.Original, in.Name, desc, content)
+	case RPCSkillDelete:
+		err = deleteSkill(p.homeRoot, in.ID, in.Name)
 	}
 	if err != nil {
 		return SkillsResult{}, err
 	}
 	return listSkills(p.homeRoot, in.ID)
+}
+
+// cleanSkill 整理技能的描述与内容，不合规时返回原因（核心加载器不认超长描述）。
+func cleanSkill(desc, content string) (string, string, string) {
+	desc, content = singleLine(desc), strings.TrimSpace(content)
+	switch {
+	case desc == "" || utf8.RuneCountInString(desc) > maxSkillDescRunes:
+		return "", "", "description is required and must be at most 1024 characters"
+	case content == "" || len(content) > maxSkillContent:
+		return "", "", "content is required and must be at most 32 KB"
+	}
+	return desc, content, ""
+}
+
+// skillDir 找到技能所在目录（启用或停用区）。
+func skillDir(r *os.Root, botID, name string) (string, bool) {
+	for _, d := range []string{skillsDir, skillsOffDir} {
+		if rel := botID + "/" + d + "/" + name; dirExists(r, rel) {
+			return rel, true
+		}
+	}
+	return "", false
+}
+
+// saveSkill 写入用户手写的技能：新增的直接启用；修改的保持原来的启停，改名时整个目录跟着挪，目录里的其他文件不丢。
+func saveSkill(root, botID, original, name, desc, content string) error {
+	r, err := openHomeRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	if original != name {
+		if _, taken := skillDir(r, botID, name); taken {
+			return invalid("a skill with this name already exists")
+		}
+	}
+	target := botID + "/" + skillsDir + "/" + name
+	if original != "" {
+		from, ok := skillDir(r, botID, original)
+		if !ok {
+			return pluginapi.NewError(pluginapi.CodeNotFound, "skill not found")
+		}
+		target = path.Dir(from) + "/" + name
+		if from != target {
+			if err := moveDir(r, from, target); err != nil {
+				return err
+			}
+		}
+	}
+	if err := r.MkdirAll(target, 0o700); err != nil {
+		return err
+	}
+	return writeAtomicInRoot(r, target, skillFileName, renderSkill(name, desc, content))
+}
+
+// deleteSkill 删掉技能，启用区和停用区里的都清掉。
+func deleteSkill(root, botID, name string) error {
+	r, err := openHomeRoot(root)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	if _, ok := skillDir(r, botID, name); !ok {
+		return pluginapi.NewError(pluginapi.CodeNotFound, "skill not found")
+	}
+	if err := r.RemoveAll(botID + "/" + skillsDir + "/" + name); err != nil {
+		return err
+	}
+	return r.RemoveAll(botID + "/" + skillsOffDir + "/" + name)
 }
 
 func openHomeRoot(root string) (*os.Root, error) {
@@ -153,8 +237,8 @@ func listSkills(root, botID string) (SkillsResult, error) {
 				continue
 			}
 			seen[name] = true
-			desc, _ := parseSkill(text)
-			out.Skills = append(out.Skills, Skill{Name: name, Description: desc, Enabled: d.enabled})
+			desc, content := parseSkill(text)
+			out.Skills = append(out.Skills, Skill{Name: name, Description: desc, Content: content, Enabled: d.enabled})
 		}
 	}
 	slices.SortFunc(out.Skills, func(a, b Skill) int { return strings.Compare(a.Name, b.Name) })
@@ -365,14 +449,15 @@ var proposeSkillSchema = json.RawMessage(`{
   "additionalProperties": false
 }`)
 
-// proposeSkillDef 声明 propose_skill。标为只读：它只写一份未生效的草稿，不改工作区，启用与否由用户在配置页决定。
+// proposeSkillDef 声明 propose_skill。标为只读：它只写一份未生效的草稿，不改工作区，启用与否由用户决定。
 func proposeSkillDef() pluginapi.ToolDef {
 	return pluginapi.ToolDef{
 		Name:  ToolProposeSkill,
 		Title: "Propose skill",
 		Description: "Save a reusable way of working as a skill draft for yourself. Only works in Plume agent chats. " +
 			"Use it after you have worked out a procedure the user is likely to need again. The draft stays inactive " +
-			"until the user reviews and enables it on your Configure page; proposing the same name again replaces the draft.",
+			"until the user enables it (it shows above your chat box and on your Configure page); proposing the same " +
+			"name again replaces the draft.",
 		ReadOnly:    true,
 		InputSchema: proposeSkillSchema,
 	}
@@ -404,14 +489,13 @@ func (p *botsPlugin) handleProposeSkill(ctx context.Context, run pluginsdk.ToolR
 	if err := json.Unmarshal(run.Call.Input, &in); err != nil {
 		return fail("invalid input: " + err.Error())
 	}
-	name, desc, content := strings.TrimSpace(in.Name), singleLine(in.Description), strings.TrimSpace(in.Content)
-	switch {
-	case !validSkillName(name):
+	name := strings.TrimSpace(in.Name)
+	if !validSkillName(name) {
 		return fail("name must be lowercase letters and digits joined by single hyphens, at most 64 characters")
-	case desc == "" || utf8.RuneCountInString(desc) > maxSkillDescRunes:
-		return fail("description is required and must be at most 1024 characters")
-	case content == "" || len(content) > maxSkillContent:
-		return fail("content is required and must be at most 32 KB")
+	}
+	desc, content, why := cleanSkill(in.Description, in.Content)
+	if why != "" {
+		return fail(why)
 	}
 	p.opMu.Lock()
 	err = saveDraft(p.homeRoot, bot.ID, name, desc, content)
@@ -420,7 +504,7 @@ func (p *botsPlugin) handleProposeSkill(ctx context.Context, run pluginsdk.ToolR
 		return fail("failed to save the skill draft: " + err.Error())
 	}
 	p.notifyChanged(ctx, cmp.Or(p.bindHost(nil), host), "")
-	return pluginapi.ToolResult{Content: fmt.Sprintf("Saved the skill draft %q. It is not active yet: the user reviews it on your Configure page and enables it there.", name)}, nil
+	return pluginapi.ToolResult{Content: fmt.Sprintf("Saved the skill draft %q. It is not active yet: the user sees it above your chat box and decides whether to enable it.", name)}, nil
 }
 
 // botForSession 找出会话所属的智能体：它的私聊会话，或它在某个群里的成员会话。

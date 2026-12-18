@@ -292,6 +292,7 @@ func (p *pageCtrl) buildChat(id string) {
 			SessionID:      k.sessionID,
 			Placeholder:    ui.Untrack(func() string { return locales.BotsChatPlaceholder(k.name) }),
 			EmptySlot:      func() { p.buildChatEmpty(id) },
+			AboveComposer:  func() { p.buildDraftCard(id) },
 			Unavailable:    p.buildChatUnavailable,
 			Model:          func() string { return ws.readRecord(id).Model },
 			ModelTip:       locales.BotsModelTip(),

@@ -62,6 +62,10 @@ const (
 	RPCSkillSet = "bots.skills.set"
 	// RPCSkillDraft 确认（写进技能目录并启用）或丢弃一份技能草稿。
 	RPCSkillDraft = "bots.skills.draft"
+	// RPCSkillSave 新增或修改智能体自己的一个技能：用户手写，不经过草稿。
+	RPCSkillSave = "bots.skills.save"
+	// RPCSkillDelete 删掉智能体自己的一个技能。
+	RPCSkillDelete = "bots.skills.delete"
 	// ToolProposeSkill 是智能体在会话里提出技能草稿的工具，至少有一个智能体时才向宿主登记。
 	ToolProposeSkill = "propose_skill"
 	// RPCMemory 读取智能体自己的记忆与开关状态。

@@ -37,9 +37,11 @@ const (
 	rpcGroupRoute      = "bots.group.route"
 	topicGroupActivity = "bots.group.activity"
 
-	rpcSkills     = "bots.skills.list"
-	rpcSkillSet   = "bots.skills.set"
-	rpcSkillDraft = "bots.skills.draft"
+	rpcSkills      = "bots.skills.list"
+	rpcSkillSet    = "bots.skills.set"
+	rpcSkillDraft  = "bots.skills.draft"
+	rpcSkillSave   = "bots.skills.save"
+	rpcSkillDelete = "bots.skills.delete"
 
 	rpcMemory    = "bots.memory.get"
 	rpcMemorySet = "bots.memory.set"
@@ -219,6 +221,7 @@ type groupPatch struct {
 type skillItem struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
+	Content     string `json:"content"`
 	Enabled     bool   `json:"enabled"`
 }
 
@@ -237,10 +240,14 @@ type skillsResult struct {
 }
 
 type skillArgs struct {
-	ID      string `json:"id"`
-	Name    string `json:"name,omitempty"`
-	Enabled bool   `json:"enabled,omitempty"`
-	Accept  bool   `json:"accept,omitempty"`
+	ID          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Enabled     bool   `json:"enabled,omitempty"`
+	Accept      bool   `json:"accept,omitempty"`
+	Description string `json:"description,omitempty"`
+	Content     string `json:"content,omitempty"`
+	// Original 是修改技能时原来的名字，空表示新增。
+	Original string `json:"original,omitempty"`
 }
 
 var errNoBridge = errors.New("bots: plugin bridge unavailable")

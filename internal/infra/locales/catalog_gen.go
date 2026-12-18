@@ -50845,13 +50845,13 @@ func (msgs Messages) BotsSkillsHint() string {
 	return Catalog.Format(msgs.locale, "botsSkillsHint", nil)
 }
 
-// BotsSkillsEmpty says "还没有。它发现值得复用的做法时，会在这里提一份草稿。"
+// BotsSkillsEmpty says "还没有。它发现值得复用的做法时会提一份草稿，你也可以自己添加。"
 // in the language the app shows.
 func BotsSkillsEmpty() string {
 	return i18n.Say(func(l string) string { return In(l).BotsSkillsEmpty() })
 }
 
-// BotsSkillsEmpty says "还没有。它发现值得复用的做法时，会在这里提一份草稿。"
+// BotsSkillsEmpty says "还没有。它发现值得复用的做法时会提一份草稿，你也可以自己添加。"
 // in the language of msgs.
 func (msgs Messages) BotsSkillsEmpty() string {
 	return Catalog.Format(msgs.locale, "botsSkillsEmpty", nil)
@@ -50939,6 +50939,162 @@ func BotsSkillToggle(name string) string {
 // in the language of msgs.
 func (msgs Messages) BotsSkillToggle(name string) string {
 	return Catalog.Format(msgs.locale, "botsSkillToggle", map[string]any{"name": name})
+}
+
+// BotsSkillAdd says "添加技能"
+// in the language the app shows.
+func BotsSkillAdd() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillAdd() })
+}
+
+// BotsSkillAdd says "添加技能"
+// in the language of msgs.
+func (msgs Messages) BotsSkillAdd() string {
+	return Catalog.Format(msgs.locale, "botsSkillAdd", nil)
+}
+
+// BotsSkillEdit says "修改技能"
+// in the language the app shows.
+func BotsSkillEdit() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillEdit() })
+}
+
+// BotsSkillEdit says "修改技能"
+// in the language of msgs.
+func (msgs Messages) BotsSkillEdit() string {
+	return Catalog.Format(msgs.locale, "botsSkillEdit", nil)
+}
+
+// BotsSkillNameLabel says "技能名称"
+// in the language the app shows.
+func BotsSkillNameLabel() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillNameLabel() })
+}
+
+// BotsSkillNameLabel says "技能名称"
+// in the language of msgs.
+func (msgs Messages) BotsSkillNameLabel() string {
+	return Catalog.Format(msgs.locale, "botsSkillNameLabel", nil)
+}
+
+// BotsSkillNameHint says "用小写字母、数字和短横线，比如 weekly-report"
+// in the language the app shows.
+func BotsSkillNameHint() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillNameHint() })
+}
+
+// BotsSkillNameHint says "用小写字母、数字和短横线，比如 weekly-report"
+// in the language of msgs.
+func (msgs Messages) BotsSkillNameHint() string {
+	return Catalog.Format(msgs.locale, "botsSkillNameHint", nil)
+}
+
+// BotsSkillNameTaken says "已经有叫 {name} 的技能了"
+// in the language the app shows.
+func BotsSkillNameTaken(name string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillNameTaken(name) })
+}
+
+// BotsSkillNameTaken says "已经有叫 {name} 的技能了"
+// in the language of msgs.
+func (msgs Messages) BotsSkillNameTaken(name string) string {
+	return Catalog.Format(msgs.locale, "botsSkillNameTaken", map[string]any{"name": name})
+}
+
+// BotsSkillDescLabel says "什么时候用"
+// in the language the app shows.
+func BotsSkillDescLabel() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillDescLabel() })
+}
+
+// BotsSkillDescLabel says "什么时候用"
+// in the language of msgs.
+func (msgs Messages) BotsSkillDescLabel() string {
+	return Catalog.Format(msgs.locale, "botsSkillDescLabel", nil)
+}
+
+// BotsSkillDescPlaceholder says "一两句话说清它做什么、什么时候用"
+// in the language the app shows.
+func BotsSkillDescPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillDescPlaceholder() })
+}
+
+// BotsSkillDescPlaceholder says "一两句话说清它做什么、什么时候用"
+// in the language of msgs.
+func (msgs Messages) BotsSkillDescPlaceholder() string {
+	return Catalog.Format(msgs.locale, "botsSkillDescPlaceholder", nil)
+}
+
+// BotsSkillContentLabel says "做法"
+// in the language the app shows.
+func BotsSkillContentLabel() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillContentLabel() })
+}
+
+// BotsSkillContentLabel says "做法"
+// in the language of msgs.
+func (msgs Messages) BotsSkillContentLabel() string {
+	return Catalog.Format(msgs.locale, "botsSkillContentLabel", nil)
+}
+
+// BotsSkillContentPlaceholder says "写下步骤、要检查的地方、模板或例子，支持 Markdown"
+// in the language the app shows.
+func BotsSkillContentPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillContentPlaceholder() })
+}
+
+// BotsSkillContentPlaceholder says "写下步骤、要检查的地方、模板或例子，支持 Markdown"
+// in the language of msgs.
+func (msgs Messages) BotsSkillContentPlaceholder() string {
+	return Catalog.Format(msgs.locale, "botsSkillContentPlaceholder", nil)
+}
+
+// BotsSkillDeleteTitle says "删除技能「{name}」？"
+// in the language the app shows.
+func BotsSkillDeleteTitle(name string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillDeleteTitle(name) })
+}
+
+// BotsSkillDeleteTitle says "删除技能「{name}」？"
+// in the language of msgs.
+func (msgs Messages) BotsSkillDeleteTitle(name string) string {
+	return Catalog.Format(msgs.locale, "botsSkillDeleteTitle", map[string]any{"name": name})
+}
+
+// BotsSkillDeleteDetail says "它以后不会再用这个技能，内容也一起删掉。"
+// in the language the app shows.
+func BotsSkillDeleteDetail() string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillDeleteDetail() })
+}
+
+// BotsSkillDeleteDetail says "它以后不会再用这个技能，内容也一起删掉。"
+// in the language of msgs.
+func (msgs Messages) BotsSkillDeleteDetail() string {
+	return Catalog.Format(msgs.locale, "botsSkillDeleteDetail", nil)
+}
+
+// BotsSkillDraftCard says "{name} 想记下一个技能：{skill}"
+// in the language the app shows.
+func BotsSkillDraftCard(name string, skill string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillDraftCard(name, skill) })
+}
+
+// BotsSkillDraftCard says "{name} 想记下一个技能：{skill}"
+// in the language of msgs.
+func (msgs Messages) BotsSkillDraftCard(name string, skill string) string {
+	return Catalog.Format(msgs.locale, "botsSkillDraftCard", map[string]any{"name": name, "skill": skill})
+}
+
+// BotsSkillDraftMore says "还有 {count} 份待确认"
+// in the language the app shows.
+func BotsSkillDraftMore(count int) string {
+	return i18n.Say(func(l string) string { return In(l).BotsSkillDraftMore(count) })
+}
+
+// BotsSkillDraftMore says "还有 {count} 份待确认"
+// in the language of msgs.
+func (msgs Messages) BotsSkillDraftMore(count int) string {
+	return Catalog.Format(msgs.locale, "botsSkillDraftMore", map[string]any{"count": count})
 }
 
 // BotsSkillsFailed says "技能操作失败：{error}"

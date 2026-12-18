@@ -4437,7 +4437,7 @@
   "botsMemoryFailed": "Couldn't update memory: {error}",
   "botsSkillsTitle": "Skills",
   "botsSkillsHint": "Skills only this agent uses. Manage global skills in Settings › Skills.",
-  "botsSkillsEmpty": "None yet. It proposes a draft here when it finds something worth reusing.",
+  "botsSkillsEmpty": "None yet. It proposes a draft when it finds something worth reusing, or you can add one yourself.",
   "botsSkillsPending": "To review · {count}",
   "@botsSkillsPending": {
     "placeholders": {
@@ -4452,6 +4452,50 @@
   "botsSkillShowContent": "Show content",
   "botsSkillHideContent": "Hide content",
   "botsSkillToggle": "Enable {name}",
+  "botsSkillAdd": "Add skill",
+  "botsSkillEdit": "Edit skill",
+  "botsSkillNameLabel": "Skill name",
+  "botsSkillNameHint": "Lowercase letters, digits and hyphens, e.g. weekly-report",
+  "botsSkillNameTaken": "There's already a skill called {name}",
+  "@botsSkillNameTaken": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSkillDescLabel": "When to use it",
+  "botsSkillDescPlaceholder": "One or two sentences on what it does and when to use it",
+  "botsSkillContentLabel": "Instructions",
+  "botsSkillContentPlaceholder": "Steps, checks, templates or examples. Markdown works.",
+  "botsSkillDeleteTitle": "Delete the skill “{name}”?",
+  "@botsSkillDeleteTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSkillDeleteDetail": "It won't use this skill anymore, and its content is deleted too.",
+  "botsSkillDraftCard": "{name} wants to save a skill: {skill}",
+  "@botsSkillDraftCard": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "skill": {
+        "type": "String"
+      }
+    }
+  },
+  "botsSkillDraftMore": "{count} more to review",
+  "@botsSkillDraftMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "botsSkillsFailed": "Couldn't update skills: {error}",
   "botsTabConfigPending": "Configure · {count}",
   "@botsTabConfigPending": {

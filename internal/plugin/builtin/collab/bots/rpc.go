@@ -52,7 +52,7 @@ func (p *botsPlugin) handleUIRPC(ctx context.Context, req pluginapi.UIRPCRequest
 		out, err = p.rpcDelete(ctx, host, req.Args)
 	case RPCSkills:
 		out, err = p.rpcSkills(ctx, host, req.Args)
-	case RPCSkillSet, RPCSkillDraft:
+	case RPCSkillSet, RPCSkillDraft, RPCSkillSave, RPCSkillDelete:
 		out, err = p.rpcSkillChange(ctx, host, req.Method, req.Args)
 	case RPCMemory:
 		out, err = p.rpcMemory(ctx, host, req.Args)
@@ -112,7 +112,8 @@ func (p *botsPlugin) handleGroupRPC(ctx context.Context, host *pluginsdk.Host, r
 
 func isMutation(method string) bool {
 	switch method {
-	case RPCCreate, RPCUpdate, RPCDelete, RPCGroupCreate, RPCGroupUpdate, RPCGroupDelete, RPCSkillSet, RPCSkillDraft, RPCMemorySet:
+	case RPCCreate, RPCUpdate, RPCDelete, RPCGroupCreate, RPCGroupUpdate, RPCGroupDelete, RPCSkillSet, RPCSkillDraft, RPCSkillSave, RPCSkillDelete,
+		RPCMemorySet:
 		return true
 	}
 	return false
