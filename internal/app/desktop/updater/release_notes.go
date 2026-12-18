@@ -19,6 +19,10 @@ var embeddedReleaseNotes = map[string]string{
 - **新增「拍档」私聊与群聊**：左栏快捷列表默认提供「拍档」入口，支持为每个智能体独立配置模型、记忆开关与技能（含私聊内草稿处理与即时保存配置页）；群聊支持建群时选择成员或即建即用、不 @ 时由群主判断回复人选、按成员展示回复进度并落盘，以及重启后保留状态与一键重试。
 - **插件清单与共用输入框**：插件分类、图标与入口文案统一改由清单声明；新增基座共用输入框供主对话与群聊复用，并同步支持子会话角色策略落盘与重启恢复。
 
+### 下拉与右键菜单统一
+- **菜单统一改为应用内弹层**：设置页的下拉选择，以及文件树、附件、引用、生图卡片、面板标签页、交付浮层与文件链接的右键菜单，统一改为与应用风格一致的应用内弹层，不再弹出系统菜单；下拉支持方向键与回车选择、Esc 或点击外部关闭，长列表可滚动，外观跟随浅色与深色主题。
+- **输入框右键菜单与编辑器图标**：各处输入框的剪切、复制、粘贴等右键菜单换成同一套样式；设置中的默认编辑器下拉会显示各编辑器的应用图标。
+
 ### 检查更新与发版稳定性修复
 - **检查更新不再误报网络失败**：当本地运行版本高于线上最新发布版本时，点击「检查更新」现在会准确提示「当前已是最新版本」，不再误报「检查或下载更新失败，请检查网络后重试」；底层防降级校验保持不变，并补齐降级拦截的双语友好错误提示。
 - **完整包含 v0.3.10 与 v0.3.9 更新内容**：v0.3.9 与 v0.3.10 因 CI 门禁中的存量测试缺陷与并发调度抖动未发布正式安装包；本次已彻底修复上述问题并恢复全绿自动发版，直接包含此前全部全站界面规范统一、Satin 视频播放器与全屏过渡、右侧面板开合顺滑度、待办清单与对话流吸底、以及工具胶囊光学居中修复。
@@ -31,6 +35,10 @@ var embeddedReleaseNotes = map[string]string{
 ### Partners & Multi-Agent Collaboration
 - **New Partners DMs and group chats**: Added a default Partners shortcut in the left rail with per-agent model selection, memory toggles, and skills (including in-chat draft handling and instant-save settings). Group chats support selecting or creating agents on the fly, host-routed replies when unmentioned, persisted per-member reply progress, and one-click retry on failure.
 - **Manifest-declared plugins & shared composer**: Plugin categories, icons, and entry labels are now driven by manifests; introduced a shared base composer reused by main chat and group chats, alongside persisted sub-session role policies across restarts.
+
+### Unified Dropdowns & Context Menus
+- **In-app popovers for all menus**: Dropdowns in Settings and right-click menus on the file tree, attachments, quotes, generated images, panel tabs, the delivery popover, and file links now open as in-app popovers that match Plume's look instead of system menus. Dropdowns support arrow keys and Enter, close with Esc or a click outside, scroll for long lists, and follow light and dark themes.
+- **Consistent text menus & editor icons**: Cut, copy, and paste menus in text fields now share one style, and the default editor dropdown in Settings shows each editor's app icon.
 
 ### Update Checker & Release Reliability Fixes
 - **Accurate up-to-date status when ahead of latest release**: Checking for updates on a local build newer than the latest published release now reports that Plume is already up to date instead of showing a misleading network error, while keeping underlying downgrade protection intact and adding a clear downgrade-blocked error message.
