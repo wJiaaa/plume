@@ -67,6 +67,9 @@ def main() -> int:
     parser.add_argument("--timeout", default="5m", help="Per-shard test timeout")
     parser.add_argument("--cgo", default="0", help="CGO_ENABLED value (default: 0)")
     parser.add_argument("--race", action="store_true", help="Enable -race (forces CGO_ENABLED=1)")
+    parser.add_argument("--run", dest="run_pattern", default="", help="Only run top-level tests matching this regex")
+    parser.add_argument("--skip", dest="skip_pattern", default="", help="Skip top-level tests matching this regex")
+    parser.add_argument("--expect-count", type=int, default=0, help="Fail if matched test count differs from this value (>0)")
     args = parser.parse_args()
 
     env = dict(os.environ)
@@ -129,6 +132,28 @@ def main() -> int:
             return list_proc.returncode
 
         tests = [line.strip() for line in list_proc.stdout.splitlines() if line.strip()]
+        if args.run_pattern:
+            try:
+                run_re = re.compile(args.run_pattern)
+            except re.error as exc:
+                sys.stderr.write(f"FAIL: --run 正则非法 ({args.run_pattern}): {exc}\n")
+                return 2
+            tests = [name for name in tests if run_re.search(name)]
+            if not tests:
+                sys.stderr.write(f"FAIL: {args.package} 未匹配到任何 --run={args.run_pattern} 用例（防止门禁空转）\n")
+                return 1
+        if args.skip_pattern:
+            try:
+                skip_re = re.compile(args.skip_pattern)
+            except re.error as exc:
+                sys.stderr.write(f"FAIL: --skip 正则非法 ({args.skip_pattern}): {exc}\n")
+                return 2
+            tests = [name for name in tests if not skip_re.search(name)]
+        if args.expect_count > 0 and len(tests) != args.expect_count:
+            sys.stderr.write(
+                f"FAIL: {args.package} 匹配用例数为 {len(tests)}，期望 {args.expect_count}（matched={tests}）\n"
+            )
+            return 1
         if not tests:
             print(f"OK  {args.package} 无可执行测试用例。")
             return 0

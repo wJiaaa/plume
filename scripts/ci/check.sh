@@ -50,7 +50,13 @@ if [ -n "${CI:-}" ]; then
 	TEST_P="${PLUME_TEST_P:-$CI_P}"
 	SHELL_SHARDS="${PLUME_SHELL_SHARDS:-$CI_P}"
 	P1_JOBS="${PLUME_P1_JOBS:-$(( CI_P > 4 ? CI_P : 4 ))}"
-	PARALLEL_WIN="${PLUME_PARALLEL_WIN:-1}"
+	# 3-4 核共享 CI Runner 上同时拉起 pkg + root + shell 多分片 + windows-cross 会造成严重 CPU 过载，
+	# 仅在 >= 6 核时默认并行 Windows 交叉编译；wall-clock 性能与帧预算测试统一延后至阶段 2c 零并发独占执行。
+	if [ "$CPUS" -ge 6 ]; then
+		PARALLEL_WIN="${PLUME_PARALLEL_WIN:-1}"
+	else
+		PARALLEL_WIN="${PLUME_PARALLEL_WIN:-0}"
+	fi
 else
 	# 本地按核数保守切分并发槽，避免多会话或日常使用期间卡顿发烫。
 	DEFAULT_P=$(( CPUS / 4 ))
@@ -294,6 +300,11 @@ if [ -n "${CI:-}" ] || [ "${PLUME_NO_CACHE:-0}" = "1" ]; then
 	test_flags+=("-count=1")
 fi
 
+# 以下 5 个测试包含严格 wall-clock / 120fps（8.33ms）帧预算硬断言，
+# 并发混跑阶段先跳过并在阶段 2c 零并发独占顺序执行，避免 3 核虚拟化 CI 抢占导致假阳性，同时保持原阈值一字不改。
+PERF_SESSION_RE='^TestPreviewPurgeBeforePerformance1000Sessions$'
+PERF_SHELL_RE='^(TestPlan09Scroll1000WorktreesAndScheduledTasksP95|TestPlan10ScenarioEThousandSubtasksPartialRefreshAnd120FPS|TestPlan13All14PlusExternal120FPSFrameBudget|TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget)$'
+
 non_shell_pkgs=()
 while IFS= read -r pkg; do
 	[ -z "$pkg" ] && continue
@@ -312,9 +323,9 @@ run_pkg_tests() {
 
 run_non_shell_tests() {
 	if [ "${#test_flags[@]}" -gt 0 ]; then
-		CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test "${test_flags[@]}" -p "$TEST_P" "${non_shell_pkgs[@]}"
+		CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test "${test_flags[@]}" -p "$TEST_P" -skip "$PERF_SESSION_RE" "${non_shell_pkgs[@]}"
 	else
-		CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -p "$TEST_P" "${non_shell_pkgs[@]}"
+		CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -p "$TEST_P" -skip "$PERF_SESSION_RE" "${non_shell_pkgs[@]}"
 	fi
 }
 
@@ -342,7 +353,7 @@ launch_p2() {
 
 launch_p2 "pkg-tests" run_pkg_tests
 launch_p2 "root-tests" run_non_shell_tests
-launch_p2 "shell-tests" python3 scripts/ci/lib/run_sharded_test.py ./internal/app/shell --shards "$SHELL_SHARDS" --compile-p "$TEST_P"
+launch_p2 "shell-tests" python3 scripts/ci/lib/run_sharded_test.py ./internal/app/shell --shards "$SHELL_SHARDS" --compile-p "$TEST_P" --skip "$PERF_SHELL_RE"
 
 if [ "$PARALLEL_WIN" -eq 1 ]; then
 	launch_p2 "windows-cross" run_windows_cross
@@ -379,6 +390,25 @@ fi
 if [ "$PARALLEL_WIN" -eq 0 ]; then
 	echo "==> [阶段 2b] Windows 双模块全包交叉编译校验"
 	run_windows_cross
+fi
+
+echo "==> [阶段 2c] 零并发独占执行 wall-clock 性能与 120fps 帧预算回归测试"
+session_perf_log="$TMP_DIR/p2c-session-perf.log"
+if ! CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -trimpath=false -count=1 -p 1 -run "$PERF_SESSION_RE" ./internal/core/session >"$session_perf_log" 2>&1; then
+	cat "$session_perf_log" >&2
+	maybe_trim_go_cache
+	exit 1
+fi
+if grep -q "no tests to run" "$session_perf_log"; then
+	echo "FAIL: 阶段 2c 未匹配到任何 session 性能测试（请核对 PERF_SESSION_RE）" >&2
+	cat "$session_perf_log" >&2
+	maybe_trim_go_cache
+	exit 1
+fi
+cat "$session_perf_log"
+if ! python3 scripts/ci/lib/run_sharded_test.py ./internal/app/shell --shards 1 --compile-p "$TEST_P" --run "$PERF_SHELL_RE" --expect-count 4; then
+	maybe_trim_go_cache
+	exit 1
 fi
 
 maybe_trim_go_cache

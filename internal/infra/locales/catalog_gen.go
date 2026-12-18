@@ -47365,6 +47365,18 @@ func (msgs Messages) UpdaterErrTranslocation() string {
 	return Catalog.Format(msgs.locale, "updaterErrTranslocation", nil)
 }
 
+// UpdaterErrDowngrade says "当前版本高于线上最新版本，已自动阻止降级安装"
+// in the language the app shows.
+func UpdaterErrDowngrade() string {
+	return Catalog.Say("updaterErrDowngrade", nil)
+}
+
+// UpdaterErrDowngrade says "当前版本高于线上最新版本，已自动阻止降级安装"
+// in the language of msgs.
+func (msgs Messages) UpdaterErrDowngrade() string {
+	return Catalog.Format(msgs.locale, "updaterErrDowngrade", nil)
+}
+
 // UpdaterErrGeneric says "检查或下载更新失败，请检查网络后重试"
 // in the language the app shows.
 func UpdaterErrGeneric() string {

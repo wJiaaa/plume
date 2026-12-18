@@ -245,11 +245,39 @@ func TestFileActionsWrappedLinkAnchorsToHoveredLine(t *testing.T) {
 	}
 	md := "- 第一行说明文字占满上方空间，便于观察操作条是否错误盖住上一行\n" +
 		"- 另有三道门禁：check-theme-transitions.sh（禁止裸写）、[scripts/ci/check-plugin-sdk.sh](scripts/ci/check-plugin-sdk.sh)（离线反例）"
-	tt := ui.NewTester(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(40, 20)).Children(func() {
-			markdown.View(md, o)
-		})
-	}, 440, 260)
+	newTester := func(w int) *ui.Tester {
+		return ui.NewTester(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(40, 20)).Children(func() {
+				markdown.View(md, o)
+			})
+		}, float32(w), 260)
+	}
+	// 不同系统字体宽度存在差异，扫描并选取最长连续“严格跨两行”区间中点，
+	// 保证第一行右端与第二行左端均留有足够命中宽度，且联合包围盒第一行中部仍为无关正文。
+	var bestStart, bestLen, curStart, curLen int
+	for w := 280; w <= 560; w += 6 {
+		probe := newTester(w)
+		probe.Frame()
+		l, found := probe.AccessByRole(ui.RoleLink, "check-plugin-sdk.sh")
+		probe.Close()
+		if found && l.Bounds.H >= 30 && l.Bounds.H < 52 && l.Bounds.W >= 160 {
+			if curLen == 0 {
+				curStart = w
+			}
+			curLen++
+			if curLen > bestLen {
+				bestStart, bestLen = curStart, curLen
+			}
+		} else {
+			curLen = 0
+		}
+	}
+	width := 440
+	if bestLen > 0 {
+		width = bestStart + (bestLen/2)*6
+	}
+	tt := newTester(width)
+	t.Cleanup(tt.Close)
 	tt.Frame()
 	link, ok := tt.AccessByRole(ui.RoleLink, "check-plugin-sdk.sh")
 	if !ok {
@@ -310,7 +338,7 @@ func TestFileActionsWrappedLinkAnchorsToHoveredLine(t *testing.T) {
 	}
 
 	// 3. 移出等待收起后，悬停第一行右端片段：操作条在第一行右端上方，路径提示在第一行右端下方。
-	tt.MoveTo(ui.Point{X: 420, Y: 240})
+	tt.MoveTo(ui.Point{X: float32(width) - 20, Y: 240})
 	tt.Advance(300 * time.Millisecond)
 	rightHoverX := link.Bounds.X + link.Bounds.W - 8
 	rightHoverY := line1Top + rowH/2

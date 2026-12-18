@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -582,4 +583,55 @@ func TestOTAShutdownFlushesPartMetaAndResumesAfterRestart(t *testing.T) {
 		_, err := os.Stat(staleOld)
 		return os.IsNotExist(err)
 	})
+}
+
+func TestOTAUpdaterCheckNewerLocalVersionReportsUpToDate(t *testing.T) {
+	fx := newOTATestFixture(t, "## 0.2.0\n- older release")
+	workDir := filepath.Join(t.TempDir(), "work")
+	adapter := NewOTAUpdaterAdapter(OTAUpdaterConfig{
+		CurrentVersion: "0.3.0",
+		CurrentAppPath: fx.v1Dir,
+		FeedURL:        fx.manifestURL,
+		PublicKey:      fx.pubKey,
+		Channel:        state.UpdateChannelStable,
+		WorkDir:        workDir,
+		HTTPClient:     fx.srv.Client(),
+		Installer:      fx.installer,
+	})
+
+	rel, err := adapter.CheckForChannel(context.Background(), state.UpdateChannelStable)
+	if err != nil {
+		t.Fatalf("本地版本高于远端时检查更新不应报错：%v", err)
+	}
+	if rel != nil {
+		t.Fatalf("本地版本高于远端时绝不应返回可下载句柄：%v", rel.Version())
+	}
+
+	// 验证底层 L0 ota.Engine 的防降级校验未被削弱。
+	eng, err := ota.NewEngine(ota.EngineConfig{
+		CurrentVersion: "0.3.0",
+		CurrentAppPath: fx.v1Dir,
+		ManifestURL:    fx.manifestURL,
+		PublicKey:      fx.pubKey,
+		Channel:        ota.ChannelStable,
+		WorkDir:        workDir,
+		HTTPClient:     fx.srv.Client(),
+		Installer:      fx.installer,
+	})
+	if err != nil {
+		t.Fatalf("NewEngine failed: %v", err)
+	}
+	if _, err := eng.Check(context.Background()); !errors.Is(err, ota.ErrDowngradeRejected) {
+		t.Fatalf("底层 ota.Engine.Check 必须继续返回 ErrDowngradeRejected，got=%v", err)
+	}
+
+	app, flush := newTestUpdaterApp(t, adapter)
+	CheckForUpdates(app, true)
+	waitUntil(t, func() bool {
+		flush()
+		return app.HostRuntime.Upd.Status == state.UpdateUpToDate
+	})
+	if app.HostRuntime.Upd.ErrText != "" {
+		t.Fatalf("已是最新状态不应残留错误文案：%q", app.HostRuntime.Upd.ErrText)
+	}
 }

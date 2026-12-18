@@ -167,6 +167,11 @@ func (a *OTAUpdaterAdapter) CheckForChannel(ctx context.Context, channel string)
 	}
 	res, err := eng.Check(ctx)
 	if err != nil {
+		// 因为本地预览/开发版或远端新版本尚未上线时，远端最新清单低于当前版本会触发 L0 防降级拦截，
+		// 在检查阶段视为无可用更新，既避免误报网络失败，又不返回可下载句柄、不放宽底层防降级校验。
+		if errors.Is(err, ota.ErrDowngradeRejected) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	if res == nil || !res.Available {

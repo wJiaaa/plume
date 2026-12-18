@@ -9328,6 +9328,7 @@
   "updaterErrVerify": "更新包安全校验未通过，已自动拦截安装，请重试",
   "updaterErrPermission": "当前安装目录无写入权限，请确认应用位于可写目录后重试",
   "updaterErrTranslocation": "应用当前运行于只读或临时目录，请先拖入「应用程序」文件夹后再更新",
+  "updaterErrDowngrade": "当前版本高于线上最新版本，已自动阻止降级安装",
   "updaterErrGeneric": "检查或下载更新失败，请检查网络后重试",
   "updaterRelaunchConfirmTitle": "确认重启后更新？",
   "updaterRelaunchConfirmDetail": "Plume 将从 v{current} 升级至 v{target}，并立即重启应用以完成安装。",

@@ -78,6 +78,12 @@ func TestFormatFriendlyUpdateErrorClassifiesAndHidesRawDetails(t *testing.T) {
 			wantEn: en.UpdaterErrTranslocation(),
 		},
 		{
+			name:   "downgrade rejected",
+			err:    fmt.Errorf("check failed: %w: target 0.3.8 is older than current 0.3.10", ota.ErrDowngradeRejected),
+			wantZh: zh.UpdaterErrDowngrade(),
+			wantEn: en.UpdaterErrDowngrade(),
+		},
+		{
 			name:   "unknown generic error",
 			err:    errors.New("unexpected opaque internal boom"),
 			wantZh: zh.UpdaterErrGeneric(),
@@ -95,7 +101,7 @@ func TestFormatFriendlyUpdateErrorClassifiesAndHidesRawDetails(t *testing.T) {
 			if gotEn != tc.wantEn {
 				t.Fatalf("en mismatch:\n got: %q\nwant: %q", gotEn, tc.wantEn)
 			}
-			for _, leaked := range []string{"https://", "context deadline exceeded", "mygo:", "127.0.0.1", "opaque internal boom"} {
+			for _, leaked := range []string{"https://", "context deadline exceeded", "mygo:", "127.0.0.1", "opaque internal boom", "downgrade rejected"} {
 				if strings.Contains(gotZh, leaked) || strings.Contains(gotEn, leaked) {
 					t.Fatalf("友好错误不应泄露原始底层文本 %q：zh=%q en=%q", leaked, gotZh, gotEn)
 				}

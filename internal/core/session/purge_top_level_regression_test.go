@@ -154,6 +154,11 @@ func TestPreviewPurgeBeforePerformance1000Sessions(t *testing.T) {
 		t.Fatalf("seed 1000 sessions failed: %v", err)
 	}
 
+	// 先执行 1 次预热查询消除刚写入后的 SQLite 语句编译与页缓存冷启动抖动，再测量稳态耗时（保持 20ms 硬阈值）。
+	if _, err := st.PreviewPurgeBefore(ctx, cutoffMS); err != nil {
+		t.Fatalf("warmup PreviewPurgeBefore failed: %v", err)
+	}
+
 	start := time.Now()
 	prev, err := st.PreviewPurgeBefore(ctx, cutoffMS)
 	elapsed := time.Since(start)
