@@ -223,33 +223,57 @@ func rectsOverlap(a, b ui.Rect) bool {
 	return a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H
 }
 
+// wrappedFileLinkViewportWidth 从基准宽度 440 起向两侧交替探测，返回让文件签 name 恰好折成两行的视口宽度。
+// 因为折行位置取决于宿主系统字体度量（CI Runner 与开发机字体不同，同一宽度下文件签可能整段挪到下一行），
+// 所以不硬编码视口宽度，避免测试前提随宿主字体漂移而失效；每档都用全新 Tester 探测，互不共享渲染状态。
+func wrappedFileLinkViewportWidth(t *testing.T, newTester func(w float32) *ui.Tester, name string) float32 {
+	t.Helper()
+	candidates := []float32{440}
+	for d := float32(4); d <= 160; d += 4 {
+		candidates = append(candidates, 440-d, 440+d)
+	}
+	for _, w := range candidates {
+		tt := newTester(w)
+		tt.Frame()
+		link, ok := tt.AccessByRole(ui.RoleLink, name)
+		tt.Close()
+		if ok && link.Bounds.H >= 30 && link.Bounds.H < 50 {
+			return w
+		}
+	}
+	t.Fatalf("测试用例前提未满足：%d 档候选视口宽度下文件签 %q 均未恰好折成两行", len(candidates), name)
+	return 0
+}
+
 // 跨行折断的文件签：悬停在第二行片段时，操作条应紧贴第二行上方、路径提示应贴近第二行下方，
 // 悬停在第一行右端时紧贴第一行右端上下方，悬停在联合包围盒内的无关正文时不得误触发操作条。
 func TestFileActionsWrappedLinkAnchorsToHoveredLine(t *testing.T) {
 	fired := 0
-	o := &markdown.Options{
-		FileActionBar: testFileActionBar,
-		FileLink: func(dest, label string) (markdown.FileLink, bool) {
-			if dest == "scripts/ci/check-plugin-sdk.sh" {
-				return markdown.FileLink{
-					Label:   "check-plugin-sdk.sh",
-					Tooltip: "scripts/ci/check-plugin-sdk.sh",
-					Actions: []markdown.FileLinkAction{
-						{Label: "外部打开", Icon: icons.ExternalLink, OnClick: func() { fired++ }},
-						{Label: "显示文件", Icon: icons.CornerUpRight},
-					},
-				}, true
-			}
-			return markdown.FileLink{}, false
-		},
+	fileLink := func(dest, label string) (markdown.FileLink, bool) {
+		if dest == "scripts/ci/check-plugin-sdk.sh" {
+			return markdown.FileLink{
+				Label:   "check-plugin-sdk.sh",
+				Tooltip: "scripts/ci/check-plugin-sdk.sh",
+				Actions: []markdown.FileLinkAction{
+					{Label: "外部打开", Icon: icons.ExternalLink, OnClick: func() { fired++ }},
+					{Label: "显示文件", Icon: icons.CornerUpRight},
+				},
+			}, true
+		}
+		return markdown.FileLink{}, false
 	}
 	md := "- 第一行说明文字占满上方空间，便于观察操作条是否错误盖住上一行\n" +
 		"- 另有三道门禁：check-theme-transitions.sh（禁止裸写）、[scripts/ci/check-plugin-sdk.sh](scripts/ci/check-plugin-sdk.sh)（离线反例）"
-	tt := ui.NewTester(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(40, 20)).Children(func() {
-			markdown.View(md, o)
-		})
-	}, 440, 260)
+	newTester := func(w float32) *ui.Tester {
+		o := &markdown.Options{FileActionBar: testFileActionBar, FileLink: fileLink}
+		return ui.NewTester(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(40, 20)).Children(func() {
+				markdown.View(md, o)
+			})
+		}, w, 260)
+	}
+	viewportW := wrappedFileLinkViewportWidth(t, newTester, "check-plugin-sdk.sh")
+	tt := newTester(viewportW)
 	tt.Frame()
 	link, ok := tt.AccessByRole(ui.RoleLink, "check-plugin-sdk.sh")
 	if !ok {
@@ -310,7 +334,7 @@ func TestFileActionsWrappedLinkAnchorsToHoveredLine(t *testing.T) {
 	}
 
 	// 3. 移出等待收起后，悬停第一行右端片段：操作条在第一行右端上方，路径提示在第一行右端下方。
-	tt.MoveTo(ui.Point{X: 420, Y: 240})
+	tt.MoveTo(ui.Point{X: viewportW - 20, Y: 240})
 	tt.Advance(300 * time.Millisecond)
 	rightHoverX := link.Bounds.X + link.Bounds.W - 8
 	rightHoverY := line1Top + rowH/2

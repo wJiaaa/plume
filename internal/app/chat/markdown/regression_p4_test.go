@@ -125,6 +125,23 @@ func TestMarkdownLinkIconVerticalAlignment2x(t *testing.T) {
 	cp.SessionID = "sess-link-align"
 	pal := kit.PlumePalette(false, s.RGB(37, 99, 235), 0.5)
 
+	// 因为文件签图标依赖后台工作区索引（首帧只发起查询并返回未就绪），CI 等慢机上首两帧内常未建完索引，
+	// 所以首两帧期间占满扫描槽确定性复现「索引晚于首帧」，随后释放并有界等待索引就绪再重绘，不赌后台协程赶在两帧内完成。
+	for range filelink.WorkspaceScanConcurrency {
+		filelink.MarkdownWorkspaceIndexes.AcquireScanSlot()
+	}
+	slotsHeld := true
+	releaseScanSlots := func() {
+		if !slotsHeld {
+			return
+		}
+		slotsHeld = false
+		for range filelink.WorkspaceScanConcurrency {
+			filelink.MarkdownWorkspaceIndexes.ReleaseScanSlot()
+		}
+	}
+	t.Cleanup(releaseScanSlots)
+
 	var opts *uimd.Options
 	mdSrc := "已修改 [README.md:20](README.md#L20) 和 [README.md:100](README.md#L100)"
 	tt := ui.NewTester(func() {
@@ -135,6 +152,11 @@ func TestMarkdownLinkIconVerticalAlignment2x(t *testing.T) {
 		})
 	}, 520, 140)
 	tt.SetScale(2)
+	tt.Frame()
+	tt.Frame()
+	releaseScanSlots()
+	waitIndexed(t, app, dir, "sess-link-align", "README.md#L20")
+	waitIndexed(t, app, dir, "sess-link-align", filelink.EncodeFileLinkDest(readmePath, 20))
 	tt.Frame()
 	tt.Frame()
 

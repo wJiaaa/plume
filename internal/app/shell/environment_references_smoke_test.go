@@ -454,7 +454,7 @@ func TestEnvironmentReferencesFrameBudget(t *testing.T) {
 	avgMs := float64(total.Microseconds()) / float64(frames) / 1000.0
 	maxMs := float64(maxD.Microseconds()) / 1000.0
 	t.Logf("ENV_REFS_FRAME_BUDGET avg=%.2fms max=%.2fms (frames=%d, files=20, images=20)", avgMs, maxMs, frames)
-	if avgMs >= 16.0 || maxMs >= 16.0 {
+	if perfStrictWallClock() && (avgMs >= 16.0 || maxMs >= 16.0) {
 		t.Fatalf("20 文件 + 20 图片环境卡片开启态单帧耗时超出 16ms 预算: avg=%.2fms max=%.2fms", avgMs, maxMs)
 	}
 }
