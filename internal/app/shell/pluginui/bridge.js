@@ -39,14 +39,12 @@
   let lastTrustedAt = 0;
   let lastTrustedType = "";
   let lastTrustedUsed = true;
-  let lastTrustedTarget = null;
 
   function recordTrustedGesture(e) {
     if (!e || e.isTrusted !== true) return;
     lastTrustedAt = nowFn();
     lastTrustedType = typeof e.type === "string" && e.type ? e.type : "click";
     lastTrustedUsed = false;
-    lastTrustedTarget = e.target && e.target.nodeType === 1 ? e.target : null;
   }
 
   document.addEventListener("click", recordTrustedGesture, true);
@@ -74,47 +72,6 @@
       return undefined;
     }
     return Object.assign({}, obj);
-  }
-
-  const POPUP_ANCHOR_SELECTOR = "button,a[href],[role=button],[role=menuitem],[role=combobox],[data-plume-anchor]";
-
-  // 弹窗锚点（视口 CSS px）：显式传入的元素或 {x,y,width,height} 优先，否则取触发本次手势的可交互元素，最后退到视口中上部。
-  function popupAnchor(anchor) {
-    let el = null;
-    if (anchor && typeof anchor.getBoundingClientRect === "function") {
-      el = anchor;
-    } else if (anchor && typeof anchor === "object") {
-      const x = Number(anchor.x);
-      const y = Number(anchor.y);
-      if (Number.isFinite(x) && Number.isFinite(y)) {
-        return { x, y, width: Math.max(0, Number(anchor.width) || 0), height: Math.max(0, Number(anchor.height) || 0) };
-      }
-    }
-    if (!el && lastTrustedTarget && lastTrustedTarget.isConnected) {
-      const t = lastTrustedTarget;
-      el = (typeof t.closest === "function" && t.closest(POPUP_ANCHOR_SELECTOR)) || t;
-      if (el === document.body || el === document.documentElement) el = null;
-    }
-    if (el) {
-      const r = el.getBoundingClientRect();
-      return { x: r.left, y: r.top, width: r.width, height: r.height };
-    }
-    return { x: window.innerWidth / 2, y: window.innerHeight / 3, width: 0, height: 0 };
-  }
-
-  function popupText(v) {
-    return v == null ? "" : String(v);
-  }
-
-  function normalizeMenuItems(items) {
-    return items.map((it) => {
-      if (it === "-" || (it && it.type === "separator")) return { type: "separator" };
-      const o = it && typeof it === "object" ? it : {};
-      return {
-        id: popupText(o.id), label: popupText(o.label), icon: popupText(o.icon), hint: popupText(o.hint),
-        danger: !!o.danger, disabled: !!o.disabled, checked: !!o.checked,
-      };
-    });
   }
 
   function makeBridgeError(errObj, status) {
@@ -422,36 +379,6 @@
         action: "pickDirectory",
         payload: normalizePayload(opts),
       }, "plume.pickDirectory must be triggered by a trusted user interaction");
-    },
-    showMenu(items, opts) {
-      if (!Array.isArray(items)) {
-        return Promise.reject(new TypeError("plume.showMenu items must be an array"));
-      }
-      const o = normalizePayload(opts) || {};
-      return postBridgeWithGesture({
-        kind: "popup.menu",
-        value: { items: normalizeMenuItems(items), anchor: popupAnchor(o.anchor), label: popupText(o.label) },
-      }, "plume.showMenu must be triggered by a trusted user interaction");
-    },
-    confirm(opts) {
-      const o = typeof opts === "string" ? { title: opts } : (normalizePayload(opts) || {});
-      return postBridgeWithGesture({
-        kind: "popup.confirm",
-        value: {
-          title: popupText(o.title), message: popupText(o.message), tone: popupText(o.tone),
-          confirmLabel: popupText(o.confirmLabel), cancelLabel: popupText(o.cancelLabel),
-        },
-      }, "plume.confirm must be triggered by a trusted user interaction");
-    },
-    pickModel(opts) {
-      const o = normalizePayload(opts) || {};
-      return postBridgeWithGesture({
-        kind: "popup.pickModel",
-        value: {
-          anchor: popupAnchor(o.anchor), current: popupText(o.current),
-          label: popupText(o.label), defaultLabel: popupText(o.defaultLabel),
-        },
-      }, "plume.pickModel must be triggered by a trusted user interaction");
     },
     setBadge(count, target) {
       const numeric = Number(count);

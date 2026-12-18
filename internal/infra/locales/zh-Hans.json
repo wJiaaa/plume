@@ -410,7 +410,6 @@
     }
   },
   "commonCancel": "取消",
-  "commonConfirm": "确定",
   "commonSave": "保存",
   "commonDone": "完成",
   "commonCopy": "复制",
@@ -436,9 +435,6 @@
   "commonDelete": "删除",
   "commonStop": "停止",
   "commonSend": "发送",
-  "commonMessagePlaceholder": "输入消息",
-  "commonMentionCandidates": "可以 @ 的对象",
-  "commonFollowDefaultModel": "跟随默认模型",
   "errorMagpieSetup": "写不了 Magpie 用的 Agent 插件文件夹：{reason}",
   "@errorMagpieSetup": {
     "placeholders": {

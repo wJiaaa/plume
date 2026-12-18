@@ -43,7 +43,6 @@ func DecodeDocument(raw []byte) (Document, error) {
 		"footer":        false,
 		"modal":         false,
 		"subDialog":     false,
-		"composer":      false,
 	}
 	for _, f := range root.Fields {
 		if _, ok := allowed[f.Key]; !ok {
@@ -126,13 +125,6 @@ func DecodeDocument(raw []byte) (Document, error) {
 			return Document{}, fmt.Errorf("subDialog: %w", err)
 		}
 		doc.SubDialog = sd
-	}
-	if cn := root.Get("composer"); cn != nil {
-		c, err := decodeComposerSpec(cn)
-		if err != nil {
-			return Document{}, fmt.Errorf("composer: %w", err)
-		}
-		doc.Composer = c
 	}
 	if err := doc.Validate(); err != nil {
 		return Document{}, err
@@ -354,16 +346,6 @@ func (d Document) Validate() error {
 	if d.SubDialog != nil && d.Slot != SlotModal {
 		return fmt.Errorf("subDialog is only valid for modal slot, got %q", d.Slot)
 	}
-	if d.Composer != nil {
-		if d.Slot != SlotPageComposer {
-			return fmt.Errorf("composer is only valid for page_composer slot, got %q", d.Slot)
-		}
-		if err := d.Composer.Validate(); err != nil {
-			return err
-		}
-	} else if d.Slot == SlotPageComposer {
-		return fmt.Errorf("page_composer document requires composer")
-	}
 	if d.Slot == SlotNativeSettings {
 		if d.Title == "" {
 			return fmt.Errorf("native_settings document requires title")
@@ -372,9 +354,9 @@ func (d Document) Validate() error {
 			return fmt.Errorf("native_settings document requires at least one node")
 		}
 	}
-	if d.Title == "" && d.Badge == "" && d.Icon == "" && len(d.Nodes) == 0 && d.SessionMark == nil &&
-		d.StartPaneItem == nil && d.Footer == nil && d.Modal == nil && d.SubDialog == nil && d.Composer == nil {
-		return fmt.Errorf("document must provide at least title, badge, icon, nodes, sessionMark, startPaneItem, footer, modal, subDialog, or composer")
+	if d.Title == "" && d.Badge == "" && d.Icon == "" && len(d.Nodes) == 0 &&
+		d.SessionMark == nil && d.StartPaneItem == nil && d.Footer == nil && d.Modal == nil && d.SubDialog == nil {
+		return fmt.Errorf("document must provide at least title, badge, icon, nodes, sessionMark, startPaneItem, footer, modal, or subDialog")
 	}
 
 	st := &docValidateState{controlIDs: make(map[string]struct{})}

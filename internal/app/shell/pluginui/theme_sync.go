@@ -19,9 +19,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
-	"plume/internal/ui/atoms/primitive"
-	"plume/internal/ui/tokens/codetheme"
-	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -97,105 +94,36 @@ func (m *Manager) createIsolatedWebView(win *mygo.Window, desc SurfaceDescriptor
 	return realWebViewHandle{wv: wv}, nil
 }
 
-// themeInputs 是主题 CSS 的全部输入（色板、阅读排版方案、浅/深代码主题 ID）；与上次相同时 SyncTheme 直接返回，避免逐帧重建与哈希。
-type themeInputs struct {
-	palette             theme.Palette
-	prose               markdownstyle.Profile
-	codeLight, codeDark string
-}
-
-// BuildPaletteCSS 按默认阅读排版与默认代码主题编码隔离页面 :root CSS 变量表（初始状态与测试使用）。
-func BuildPaletteCSS(p theme.Palette) string {
-	return buildThemeCSS(themeInputs{palette: p, prose: markdownstyle.DefaultProfile()})
-}
-
-// buildThemeCSS 将色板语义色、按钮各语气取色、代码高亮色、圆角、阴影与阅读排版编码为 :root CSS 变量表。
+// BuildPaletteCSS 将 theme.Palette 的语义色值、圆角梯度与连续明暗混合度编码为隔离页面 :root CSS 变量表。
 // 遵循主题过渡规范：通过连续 DarkMix（而非布尔硬切）推导 --plume-dark 与 color-scheme。
-func buildThemeCSS(in themeInputs) string {
-	p := in.palette
+func BuildPaletteCSS(p theme.Palette) string {
 	darkFlag, colorScheme := 0, "light"
 	if p.DarkMix >= 0.5 {
 		darkFlag, colorScheme = 1, "dark"
 	}
+	colorVars := []struct {
+		name string
+		col  s.Color
+	}{
+		{"--plume-bg", p.Shell}, {"--plume-shell", p.Shell}, {"--plume-settings-bg", settingsCanvasColor(p)},
+		{"--plume-sidebar", p.Sidebar}, {"--plume-card", p.Card}, {"--plume-surface-card", surfaceCardColor(p)},
+		{"--plume-surface-border", surfaceBorderColor(p)}, {"--plume-card-hover", p.CardHover}, {"--plume-elevated", p.Elevated},
+		{"--plume-input", p.Input}, {"--plume-ink", p.Ink}, {"--plume-ink-muted", p.InkMuted},
+		{"--plume-ink-faint", p.InkFaint}, {"--plume-accent", p.Accent}, {"--plume-accent-dim", p.AccentDim},
+		{"--plume-on-accent", p.OnAccent}, {"--plume-line", p.Line}, {"--plume-line-soft", p.LineSoft},
+		{"--plume-danger", p.Danger}, {"--plume-success", p.Ok}, {"--plume-warning", p.Warning},
+		{"--plume-skeleton-base", p.Ink.Alpha(theme.Lerp(0.065, 0.11, p.DarkMix))},
+		{"--plume-skeleton-sheen", s.RGB(255, 255, 255).Alpha(theme.Lerp(0.55, 0.11, p.DarkMix))},
+		{"--plume-skeleton-border", p.LineSoft},
+	}
 	var b strings.Builder
-	b.Grow(6144)
+	b.Grow(640)
 	fmt.Fprintf(&b, ":root {\n  color-scheme: %s;\n", colorScheme)
-	color := func(name string, c s.Color) { fmt.Fprintf(&b, "  --plume-%s: %s;\n", name, formatCSSColor(c)) }
-	for _, v := range []struct {
-		name string
-		col  s.Color
-	}{
-		{"bg", p.Shell}, {"shell", p.Shell}, {"settings-bg", settingsCanvasColor(p)},
-		{"sidebar", p.Sidebar}, {"card", p.Card}, {"surface-card", surfaceCardColor(p)},
-		{"surface-border", surfaceBorderColor(p)}, {"card-hover", p.CardHover}, {"elevated", p.Elevated},
-		{"input", p.Input}, {"ink", p.Ink}, {"ink-muted", p.InkMuted}, {"ink-faint", p.InkFaint},
-		{"icon", p.Icon}, {"icon-muted", p.IconMuted}, {"accent", p.Accent}, {"accent-dim", p.AccentDim},
-		{"on-accent", p.OnAccent}, {"line", p.Line}, {"line-soft", p.LineSoft}, {"line-float", p.LineFloat},
-		{"danger", p.Danger}, {"success", p.Ok}, {"warning", p.Warning},
-		{"inline-code-bg", p.InlineCodeBg}, {"inline-code-fg", p.InlineCodeFg}, {"inline-code-ring", p.InlineCodeRing},
-		{"skeleton-base", p.Ink.Alpha(theme.Lerp(0.065, 0.11, p.DarkMix))},
-		{"skeleton-sheen", s.RGB(255, 255, 255).Alpha(theme.Lerp(0.55, 0.11, p.DarkMix))},
-		{"skeleton-border", p.LineSoft},
-	} {
-		color(v.name, v.col)
+	for _, v := range colorVars {
+		fmt.Fprintf(&b, "  %s: %s;\n", v.name, formatCSSColor(v.col))
 	}
-	for _, v := range []struct {
-		name string
-		col  s.Color
-	}{{"ink", p.Ink}, {"ink-faint", p.InkFaint}, {"accent", p.Accent}, {"danger", p.Danger}, {"success", p.Ok}, {"warning", p.Warning}} {
-		fmt.Fprintf(&b, "  --plume-%s-rgb: %d, %d, %d;\n", v.name, v.col.R, v.col.G, v.col.B)
-	}
-	for _, d := range webDurations {
-		ms := d.dur.Milliseconds()
-		if in.palette.Reduced { // 每次 SyncTheme 都重新取色板，开关「减少动态效果」会随色板变化重新推送
-			ms = 0
-		}
-		fmt.Fprintf(&b, "  --plume-duration-%s: %dms;\n", d.name, ms)
-	}
-	for _, t := range webButtonTones {
-		c := primitive.ResolveBoxColors(p, t.tone, false, false, false)
-		d := primitive.ResolveBoxColors(p, t.tone, false, false, true)
-		pre := "btn-" + t.name
-		color(pre+"-bg", c.Bg)
-		color(pre+"-bg-hover", c.HoverBg)
-		color(pre+"-bg-active", c.PressBg)
-		color(pre+"-bg-disabled", d.Bg)
-		color(pre+"-fg", c.Fg)
-		color(pre+"-fg-hover", c.HoverFg)
-		color(pre+"-fg-disabled", d.Fg)
-		color(pre+"-border", c.Border)
-		color(pre+"-border-hover", c.HoverBorder)
-		color(pre+"-border-disabled", d.Border)
-	}
-	code := codetheme.SyntaxColors(p, p.CodeBg, in.codeLight, in.codeDark)
-	color("code-bg", code.Background)
-	color("code-fg", code.Text)
-	color("code-added", code.Added)
-	color("code-deleted", code.Deleted)
-	for _, k := range webCodeTokens {
-		color("code-"+k.name, cmp.Or(code.Tokens[k.kind].Color, code.Text))
-	}
-	for _, r := range []struct {
-		name string
-		px   float32
-	}{{"xs", p.RXS}, {"sm", p.RSM}, {"btn", p.RBtn}, {"card", p.RCard}, {"dialog", p.RDialog}, {"bubble", p.RBubble}, {"pill", p.RPill}} {
-		fmt.Fprintf(&b, "  --plume-radius-%s: %gpx;\n", r.name, r.px)
-	}
-	for _, sh := range []struct {
-		name   string
-		layers []s.BoxShadow
-	}{
-		{"card", theme.CardShadows(p.DarkMix)}, {"popover", theme.PopoverShadows(p.DarkMix)},
-		{"dialog", theme.DialogShadows(p.DarkMix)}, {"pill", theme.PillShadows(p.DarkMix)},
-	} {
-		fmt.Fprintf(&b, "  --plume-shadow-%s: %s;\n", sh.name, formatCSSShadows(sh.layers))
-	}
-	pr := in.prose
-	fmt.Fprintf(&b, "  --plume-prose-line-height: %g;\n  --plume-prose-letter-spacing: %gem;\n  --plume-prose-block-spacing: %gem;\n"+
-		"  --plume-prose-item-spacing: %gem;\n  --plume-prose-list-indent: %gem;\n  --plume-prose-quote-bar: %gpx;\n"+
-		"  --plume-prose-code-radius: %gpx;\n  --plume-prose-code-padding: %gpx;\n",
-		pr.LineHeight, pr.LetterSpacing, pr.BlockSpacing, pr.ItemSpacing, pr.ListIndent, pr.QuoteBarWidth, pr.CodeRadius, pr.CodePadding)
-	fmt.Fprintf(&b, "  --plume-dark: %d;\n  --plume-dark-mix: %.3f;\n}", darkFlag, p.DarkMix)
+	fmt.Fprintf(&b, "  --plume-dark: %d;\n  --plume-dark-mix: %.3f;\n  --plume-radius-btn: %.1fpx;\n  --plume-radius-card: %.1fpx;\n}",
+		darkFlag, p.DarkMix, p.RBtn, p.RCard)
 	return b.String()
 }
 
@@ -215,12 +143,8 @@ func (m *Manager) SyncTheme() {
 	if m == nil || m.st == nil {
 		return
 	}
-	last, in := m.themeInputsNow()
-	if last == in {
-		return
-	}
-	p := in.palette
-	css := buildThemeCSS(in)
+	p := theme.Peek()
+	css := BuildPaletteCSS(p)
 	hash := hashThemeCSS(css)
 	bgColor := strings.ToLower(theme.ColorToHex(p.Shell))
 	settingsBgColor := strings.ToLower(theme.ColorToHex(settingsCanvasColor(p)))
@@ -232,7 +156,6 @@ func (m *Manager) SyncTheme() {
 	var changed, bgChanged bool
 	var targets []evalTarget
 	m.mu.Lock()
-	m.st.themeInputs = in
 	if !m.st.closed && (m.st.themeHash != hash || m.st.bgColor != bgColor || m.st.settingsBgColor != settingsBgColor) {
 		bgChanged = m.st.bgColor != bgColor || m.st.settingsBgColor != settingsBgColor
 		m.st.themeCSS = css
@@ -266,23 +189,6 @@ func (m *Manager) SyncTheme() {
 			m.reportError(t.pluginID, err)
 		}
 	}
-}
-
-// themeInputsNow 返回上次与当前的主题 CSS 输入；调用方所在窗口未绑定阅读排版时沿用上次取值，避免多窗口上下文来回切换。
-func (m *Manager) themeInputsNow() (last, cur themeInputs) {
-	m.mu.RLock()
-	last = m.st.themeInputs
-	m.mu.RUnlock()
-	cur = themeInputs{palette: theme.Peek(), prose: last.prose}
-	if markdownstyle.IsBound() {
-		cur.prose = markdownstyle.Peek()
-	} else if cur.prose.LineHeight <= 0 {
-		cur.prose = markdownstyle.DefaultProfile()
-	}
-	if m.cfg.CodeThemesFn != nil {
-		cur.codeLight, cur.codeDark = m.cfg.CodeThemesFn()
-	}
-	return last, cur
 }
 
 // NotifySessionChanged 在宿主切换活跃会话时向全部活跃外部插件 WebView 广播 "session" 订阅事件。
@@ -499,19 +405,6 @@ func formatCSSColor(c s.Color) string {
 		return strings.ToLower(theme.ColorToHex(c))
 	}
 	return fmt.Sprintf("rgba(%d, %d, %d, %.3f)", c.R, c.G, c.B, float64(c.A)/255.0)
-}
-
-// formatCSSShadows 将多层阴影编码为 CSS box-shadow 取值。
-func formatCSSShadows(layers []s.BoxShadow) string {
-	parts := make([]string, 0, len(layers))
-	for _, l := range layers {
-		inset := ""
-		if l.Inset {
-			inset = "inset "
-		}
-		parts = append(parts, fmt.Sprintf("%s%gpx %gpx %gpx %gpx %s", inset, l.X, l.Y, l.Blur, l.Spread, formatCSSColor(l.Color)))
-	}
-	return strings.Join(parts, ", ")
 }
 
 func hashThemeCSS(css string) string {

@@ -20,8 +20,6 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-
-	"plume/internal/ui/tokens/icons"
 )
 
 const (
@@ -31,8 +29,6 @@ const (
 	bridgeEndpointPath  = "__plume_bridge"
 	gestureEndpointPath = "__plume_gesture"
 	fileEndpointPath    = "__plume_file"
-	// iconEndpointPrefix 是隔离页面取用基座图标的保留路径：/<surfaceId>/__plume_icons/<名称>.svg。
-	iconEndpointPrefix = "__plume_icons/"
 )
 
 type bridgeReceiverBox struct{ r BridgeReceiver }
@@ -125,10 +121,6 @@ func PluginUIHTTPHandler() http.Handler {
 		case fileEndpointPath:
 			serveDocumentFile(w, r, recv, pluginID, surfaceID)
 		default:
-			if file, ok := strings.CutPrefix(relPath, iconEndpointPrefix); ok {
-				serveHostIcon(w, r, file)
-				return
-			}
 			serveStagedAsset(w, r, recv, pluginID, surfaceID, relPath)
 		}
 	})
@@ -249,39 +241,6 @@ func serveStagedAsset(w http.ResponseWriter, r *http.Request, recv BridgeReceive
 		return
 	}
 	writeFileStream(w, r, assetMIME(strings.ToLower(path.Ext(relPath))), size, rc)
-}
-
-// serveHostIcon 按名称返回基座线形图标 SVG（描边/填充取 currentColor），供 .plume-icon-<名称> 遮罩与 <img> 复用原生同款图标。
-func serveHostIcon(w http.ResponseWriter, r *http.Request, file string) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	name, isSVG := strings.CutSuffix(file, ".svg")
-	icon, found := icons.Lookup(name)
-	src := icons.Source(icon)
-	if !isSVG || !found || src == "" {
-		http.NotFound(w, r)
-		return
-	}
-	w.Header().Set("Content-Type", "image/svg+xml")
-	w.Header().Set("Content-Length", strconv.Itoa(len(src)))
-	w.WriteHeader(http.StatusOK)
-	if r.Method == http.MethodGet {
-		_, _ = io.WriteString(w, src)
-	}
-}
-
-// buildIconCSS 为指定视图生成全部 .plume-icon-<名称> 类；图标经同源保留路径按需加载，页面未用到的图标不产生请求。
-func buildIconCSS(surfaceID string) string {
-	base := "/" + url.PathEscape(surfaceID) + "/" + iconEndpointPrefix
-	names := icons.Names()
-	var b strings.Builder
-	b.Grow(len(names) * (48 + len(base)))
-	for _, name := range names {
-		b.WriteString(".plume-icon-" + name + `{--plume-icon:url("` + base + name + `.svg")}` + "\n")
-	}
-	return b.String()
 }
 
 func writeFileStream(w http.ResponseWriter, r *http.Request, contentType string, size int64, src io.Reader) {

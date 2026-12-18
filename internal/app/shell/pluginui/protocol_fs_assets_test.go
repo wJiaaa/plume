@@ -17,7 +17,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
-	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -113,33 +112,9 @@ func TestProtocolExternalStagedAssetsInjectionCSPSymlinkTraversalAndSizeLimits(t
 		`window.__PLUME_PLUGIN_BOOT__={"pluginId":"com.ext.staged","surfaceId":"panel-staged"}`,
 		`lockProp(window, "plume", plumeAPI, true)`,
 		`<div id="root">hello-staged</div>`,
-		`<style id="plume-ui-tokens">`,
-		`.plume-icon-search{--plume-icon:url("/panel-staged/__plume_icons/search.svg")}`,
 	} {
 		if !strings.Contains(htmlBody, want) {
 			t.Fatalf("staged injected HTML missing token %q", want)
-		}
-	}
-
-	// 1b. 基座图标保留路径：按名称返回同款 SVG，未登记名称 404，非 GET/HEAD 405。
-	recIcon := httptest.NewRecorder()
-	h.ServeHTTP(recIcon, httptest.NewRequest(http.MethodGet, SurfaceURL(pluginID, surfaceID, "__plume_icons/search.svg"), nil))
-	if recIcon.Code != http.StatusOK || recIcon.Header().Get("Content-Type") != "image/svg+xml" || recIcon.Body.String() != icons.Source(icons.Search) {
-		t.Fatalf("icon endpoint: code=%d type=%q body=%q", recIcon.Code, recIcon.Header().Get("Content-Type"), recIcon.Body.String())
-	}
-	assertStrictSecurityHeaders(t, recIcon)
-	for _, tc := range []struct {
-		method, rel string
-		want        int
-	}{
-		{http.MethodGet, "__plume_icons/no-such-icon.svg", http.StatusNotFound},
-		{http.MethodGet, "__plume_icons/search", http.StatusNotFound},
-		{http.MethodPost, "__plume_icons/search.svg", http.StatusMethodNotAllowed},
-	} {
-		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(tc.method, SurfaceURL(pluginID, surfaceID, tc.rel), nil))
-		if rec.Code != tc.want {
-			t.Fatalf("%s %s: got %d want %d", tc.method, tc.rel, rec.Code, tc.want)
 		}
 	}
 

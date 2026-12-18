@@ -57,41 +57,6 @@ func (st *State) SubmitDismissAction(surf Surface, actionID string) error {
 	return nil
 }
 
-// SubmitComposerAction 派发 page_composer 的发送/停止动作。输入框没有表单草稿，值由宿主直接组好，
-// 仍按修订与代际核验后才交给插件；调用方应传入刚取到的最新快照，插件改版不会让正在输入的内容作废。
-func (st *State) SubmitComposerAction(surf Surface, actionID string, values map[string]json.RawMessage) error {
-	if st == nil {
-		return fmt.Errorf("plugin surface state is nil")
-	}
-	target, err := st.matchSurfaceForRevision(surf)
-	if err != nil {
-		return err
-	}
-	if target.Document.Disabled {
-		return fmt.Errorf("plugin surface %s/%s is disabled", target.Owner, target.Document.ID)
-	}
-	if target.Document.Composer == nil {
-		return fmt.Errorf("plugin surface %s/%s has no composer", target.Owner, target.Document.ID)
-	}
-	if values == nil {
-		values = map[string]json.RawMessage{}
-	}
-	ev := uischema.ActionEvent{
-		DocumentID: target.Document.ID,
-		Slot:       target.Document.Slot,
-		Revision:   target.Revision,
-		ActionID:   actionID,
-		Values:     values,
-	}
-	if err := uischema.ValidateAction(target.Document, ev); err != nil {
-		return err
-	}
-	if st.onAction != nil {
-		return st.onAction(target.Owner, target.Generation, target.SurfaceID, target.SessionID, ev)
-	}
-	return nil
-}
-
 // SubmitFileDropResult 将宿主异步完成选图/拖放后的不透明结果经修订/代际核验通道回传插件。
 func (st *State) SubmitFileDropResult(surf Surface, actionID, status, imageRef, fileName, errMsg string) error {
 	if st == nil {

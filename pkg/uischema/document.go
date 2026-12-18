@@ -202,7 +202,6 @@ type Document struct {
 	Footer        *FooterSpec      `json:"footer,omitempty"`
 	Modal         *ModalSpec       `json:"modal,omitempty"`
 	SubDialog     *SubDialogSpec   `json:"subDialog,omitempty"`
-	Composer      *ComposerSpec    `json:"composer,omitempty"`
 }
 
 // EffectivePosition 返回 env_section 文档的生效位置（缺省为 after_tools）。
@@ -372,7 +371,6 @@ func (d Document) Clone() Document {
 	if d.SubDialog != nil {
 		out.SubDialog = d.SubDialog.Clone()
 	}
-	out.Composer = d.Composer.Clone()
 	return out
 }
 

@@ -240,37 +240,3 @@ func TestParseManifestPageSidebarSlot(t *testing.T) {
 		})
 	}
 }
-
-func TestParseManifestPageComposerSlot(t *testing.T) {
-	parse := func(slots []UISlotDecl) error {
-		m := baseManifestForSlotTest(slots)
-		m.UIAssets = []AssetDigest{{Path: "ui/ops.html", SHA256: strings.Repeat("b", 64)}}
-		raw, err := json.Marshal(m)
-		if err != nil {
-			t.Fatalf("marshal manifest: %v", err)
-		}
-		_, err = ParseManifest(raw)
-		return err
-	}
-	page := UISlotDecl{Kind: UISlotPage, ID: "ops", Title: "Ops", Entry: "ui/ops.html"}
-
-	// 同一页面可同时挂一个侧栏与一个输入框：绑定唯一性按槽位类型分别计算。
-	if err := parse([]UISlotDecl{
-		page,
-		{Kind: UISlotPageSidebar, ID: "ops-sidebar", PageID: "ops"},
-		{Kind: UISlotPageComposer, ID: "ops-composer", PageID: "ops"},
-	}); err != nil {
-		t.Fatalf("page_sidebar 与 page_composer 绑定同一页面应通过: %v", err)
-	}
-	bad := map[string][]UISlotDecl{
-		"缺少 pageId":   {page, {Kind: UISlotPageComposer, ID: "c1"}},
-		"引用未声明页面":     {page, {Kind: UISlotPageComposer, ID: "c1", PageID: "missing"}},
-		"声明 html 入口":  {page, {Kind: UISlotPageComposer, ID: "c1", PageID: "ops", Entry: "ui/ops.html"}},
-		"同一页面绑定两个输入框": {page, {Kind: UISlotPageComposer, ID: "c1", PageID: "ops"}, {Kind: UISlotPageComposer, ID: "c2", PageID: "ops"}},
-	}
-	for name, slots := range bad {
-		if err := parse(slots); err == nil {
-			t.Errorf("%s: 应被清单校验拒绝", name)
-		}
-	}
-}

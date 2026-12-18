@@ -34,21 +34,17 @@ func TestAllIconsParsedAndValid(t *testing.T) {
 	}
 }
 
-func TestNamedIconsResolveWithSource(t *testing.T) {
-	names := Names()
-	if len(names) < 150 {
-		t.Fatalf("图标名表过少：%d", len(names))
+func TestNamedIconsResolve(t *testing.T) {
+	if len(byName) < 150 {
+		t.Fatalf("图标名表过少：%d", len(byName))
 	}
-	for _, name := range names {
+	for name := range byName {
 		if name != strings.ToLower(name) || strings.ContainsAny(name, " _") {
 			t.Fatalf("图标名 %q 必须为 kebab-case", name)
 		}
 		icon, ok := Lookup(name)
 		if !ok || icon == nil {
 			t.Fatalf("图标名 %q 未解析到图标", name)
-		}
-		if src := Source(icon); !strings.HasPrefix(src, "<svg ") || !strings.HasSuffix(src, "</svg>") {
-			t.Fatalf("图标 %q 缺少完整 SVG 源码：%q", name, src)
 		}
 	}
 	// 已对外发布的旧名称必须保持原映射。

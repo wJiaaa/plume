@@ -290,26 +290,24 @@ func checkUISlotNav(kind, id, navPlacement, defaultNavSlot, settingsNavGroup str
 	return nil
 }
 
-// CheckUISlotPageBinding 校验 page_sidebar / page_composer 这类页面附属槽位对 pageId 的绑定：
-// 必须引用已声明的 page、不得写 entry，且同类槽位每个页面至多一个；其余槽位一律禁写 pageId。
-func CheckUISlotPageBinding(kind, id, pageID, entry string, pages, bound map[string]struct{}) error {
-	if kind != "page_sidebar" && kind != "page_composer" {
+// CheckUISlotPageSidebar 校验单个 page_sidebar 槽位对 pageId 的绑定唯一性与非 page_sidebar 禁写约束。
+func CheckUISlotPageSidebar(kind, id, pageID, entry string, pages, bound map[string]struct{}) error {
+	if kind != "page_sidebar" {
 		if pageID != "" {
 			return fmt.Errorf("uiSlot %q (%s) must not declare pageId", id, kind)
 		}
 		return nil
 	}
 	if !IsValidTagName(pageID) || entry != "" {
-		return fmt.Errorf("uiSlot %q (%s) requires valid pageId and must not declare entry", id, kind)
+		return fmt.Errorf("uiSlot %q (page_sidebar) requires valid pageId and must not declare entry", id)
 	}
 	if _, ok := pages[pageID]; !ok {
-		return fmt.Errorf("uiSlot %q (%s) references unknown pageId %q", id, kind, pageID)
+		return fmt.Errorf("uiSlot %q (page_sidebar) references unknown pageId %q", id, pageID)
 	}
-	key := kind + "\x00" + pageID
-	if _, dup := bound[key]; dup {
-		return fmt.Errorf("duplicate %s bound to pageId %q", kind, pageID)
+	if _, dup := bound[pageID]; dup {
+		return fmt.Errorf("duplicate page_sidebar bound to pageId %q", pageID)
 	}
-	bound[key] = struct{}{}
+	bound[pageID] = struct{}{}
 	return nil
 }
 

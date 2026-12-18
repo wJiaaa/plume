@@ -61,7 +61,6 @@ type ExternalUIAdapter struct {
 	closeCheckSeq     uint64
 	pendingCloseCheck map[closeCheckKey]uint64
 	nativeSlots       *nativeslots.Controller
-	composerDrafts    nativeslots.ComposerDrafts // 仅 UI 主线程读写：独立页输入框未发送的草稿
 }
 
 // NewExternalUIAdapter 构造插件双层 UI 预编译槽位适配器。
@@ -157,7 +156,6 @@ func (a *ExternalUIAdapter) renderHTMLSurfaceBranch(
 		ui.Box().Key("ext-wv-stage-"+desc.SurfaceID).Style(wAttr, heightAttr, s.Position(s.Relative), s.Overflow(s.Clip)).Children(func() {
 			ui.WebView(inst.WebView()).Key("ext-wv-"+desc.SurfaceID).Style(s.Width(s.Fill), s.Height(s.Fill))
 			renderSurfaceLoadingOverlay(r, mgr, ver, desc)
-			mgr.popups.Render(desc.SurfaceID, ver.Get, mgr.cfg.ModelOptionsFn)
 		})
 		return true
 	}
@@ -232,32 +230,8 @@ func (a *ExternalUIAdapter) BuildRailPage(_ locales.Messages, pageID string, wid
 		}
 		desc := descriptorFromEntry(e, pageID, uischema.SlotPage, "")
 		desc.WindowID = winID
-		a.mountRailPageHTML(e.PluginID, pageID, desc, width, height)
-	}
-}
-
-// mountRailPageHTML 挂载外部插件独立页网页；插件给这一页声明了 page_composer 时，网页下方再画基座共用输入框。
-func (a *ExternalUIAdapter) mountRailPageHTML(pluginID, pageID string, desc SurfaceDescriptor, width, height float32) {
-	var slot ExternalSlotEntry
-	for _, c := range a.slotsByKind(pluginapi.UISlotPageComposer, pluginID) {
-		if externalSlotKey(c.PluginID, c.Slot.PageID) == pageID {
-			slot = c
-			break
-		}
-	}
-	if slot.PluginID == "" || a.cfg.Surfaces == nil || a.cfg.Manager == nil {
 		a.mountPane("ext-rail-page-"+pageID, desc, width, height)
-		return
 	}
-	a.EnsureDeclarativeSlotMounted(slot.PluginID, slot.Generation, slot.Slot.ID, externalSlotKey(slot.PluginID, slot.Slot.ID), pluginapi.UISlotPageComposer)
-	mgr, label := a.cfg.Manager, firstNonEmptyStr(slot.DisplayName, slot.PluginID)
-	ui.Column().Key("ext-rail-page-col-"+pageID).Style(s.Width(s.Fill), boxHeightAttr(height)).Children(func() {
-		a.mountPane("ext-rail-page-"+pageID, desc, width, 0)
-		nativeslots.BuildPageComposer("ext-page-composer-"+sanitizeSurfaceSegment(pageID), slot.PluginID, slot.Slot.ID, nativeslots.PageComposerHost{
-			Surfaces: a.cfg.Surfaces, Models: mgr.cfg.ModelOptionsFn, Drafts: &a.composerDrafts,
-			OnError: func(err error) { mgr.notifyErrorToast(label, err) },
-		})
-	})
 }
 
 // PanelSpecs 直接返回预编译只读的外部插件 panel 槽位清单（按 m 匹配内置面板双语标题），无声明时返回 nil；调用方不得修改返回切片。

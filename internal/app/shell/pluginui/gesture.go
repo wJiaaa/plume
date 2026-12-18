@@ -15,8 +15,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
-
-	"plume/internal/app/shell/pluginui/nativeslots"
 )
 
 const (
@@ -369,37 +367,6 @@ func boundRequestIDFromContext(raw json.RawMessage) string {
 		return ""
 	}
 	return strings.TrimSpace(ctxObj.RequestID)
-}
-
-// handleSend 把 plume.send 的文本转成需手势令牌的 send 宿主动作，投递到当前会话。
-func (m *Manager) handleSend(ctx context.Context, pluginID, surfaceID, sid string, req BridgeRequest) (json.RawMessage, error) {
-	text := strings.TrimSpace(req.Text)
-	if text == "" {
-		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "send requires non-empty text")
-	}
-	return m.handleHostAction(ctx, pluginID, surfaceID, BridgeRequest{
-		Action: string(uischema.HostActionSend), Target: sid, GestureToken: req.GestureToken,
-		Payload: map[string]any{"text": text, "surfaceId": surfaceID, "sessionId": sid},
-	})
-}
-
-// handlePopup 校验请求并一次性消费手势令牌后挂起网页原生弹窗，阻塞到用户选择或关闭；
-// 页面卸载（请求 ctx 结束）或管理器关闭时以空结果返回，不会让桥接协程永久等待。
-func (m *Manager) handlePopup(ctx context.Context, pluginID, surfaceID string, req BridgeRequest) (json.RawMessage, error) {
-	popup, err := nativeslots.ParseWebPopup(req.Kind, req.Value)
-	if err != nil {
-		return nil, err
-	}
-	if popup.Kind == nativeslots.WebPopupPickModel && m.cfg.ModelOptionsFn == nil {
-		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "pickModel is unavailable in this host")
-	}
-	if err := m.consumeGestureToken(pluginID, surfaceID, req.GestureToken); err != nil {
-		return nil, err
-	}
-	waitCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	defer context.AfterFunc(m.lifeCtx, cancel)()
-	return m.popups.Await(waitCtx, surfaceID, popup), nil
 }
 
 // handleRequestDecision 强校验表面归属、实例代际、绑定 requestId 与一次性宿主手势令牌后，将 request.{answer,decline,allowAuto} 路由至 ResolveRequestFn。

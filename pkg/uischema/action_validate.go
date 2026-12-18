@@ -106,12 +106,6 @@ func ValidateAction(doc Document, event ActionEvent) error {
 		}
 	}
 
-	if doc.Composer != nil {
-		if matched, err := validateComposerAction(*doc.Composer, event); matched {
-			return err
-		}
-	}
-
 	mainCtrl := newCollectedControls()
 	collectDocumentControls(doc.Nodes, &mainCtrl)
 	if doc.Footer != nil {

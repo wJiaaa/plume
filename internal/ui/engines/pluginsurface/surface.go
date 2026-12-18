@@ -308,11 +308,6 @@ func (st *State) PageSidebarSurface(owner, docID string) (Surface, bool) {
 	return st.findOwnedSlotSurface(uischema.SlotPageSidebar, owner, docID)
 }
 
-// PageComposerSurface 查找指定插件已发布的 page_composer 独立页输入框快照。
-func (st *State) PageComposerSurface(owner, slotID string) (Surface, bool) {
-	return st.findOwnedSlotSurface(uischema.SlotPageComposer, owner, slotID)
-}
-
 // FooterSurface 查找指定插件已发布的 sidebar_footer_item 悬停浮层快照。
 func (st *State) FooterSurface(owner, slotID string) (Surface, bool) {
 	return st.findOwnedSlotSurface(uischema.SlotSidebarFooter, owner, slotID)

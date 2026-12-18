@@ -77,42 +77,32 @@ func AnimateColorTo(pal ui.Reader[Palette], target func() s.Color, anim ui.Anima
 }
 
 // DialogShadowAttr 返回随 DarkMix 连续过渡的模态弹窗双层阴影属性。
-func DialogShadowAttr(darkMix float32) s.Attr { return s.Shadow(DialogShadows(darkMix)) }
-
-// DialogShadows 返回 DialogShadowAttr 的阴影层，供插件网页 --plume-shadow-dialog 复用同一组取值。
-func DialogShadows(darkMix float32) []s.BoxShadow {
-	return []s.BoxShadow{
-		{Y: 8, Blur: Lerp(20, 22, darkMix), Spread: -4, Color: s.RGBA(0, 0, 0, Lerp(0.07, 0.28, darkMix))},
-		{Y: 2, Blur: 6, Spread: -1, Color: s.RGBA(0, 0, 0, Lerp(0.04, 0.16, darkMix))},
-	}
+func DialogShadowAttr(darkMix float32) s.Attr {
+	return s.Shadow(
+		s.BoxShadow{Y: 8, Blur: Lerp(20, 22, darkMix), Spread: -4, Color: s.RGBA(0, 0, 0, Lerp(0.07, 0.28, darkMix))},
+		s.BoxShadow{Y: 2, Blur: 6, Spread: -1, Color: s.RGBA(0, 0, 0, Lerp(0.04, 0.16, darkMix))},
+	)
 }
 
 // PopoverShadowAttr 返回随 DarkMix 连续过渡的锚点浮层双层阴影属性。
-func PopoverShadowAttr(darkMix float32) s.Attr { return s.Shadow(PopoverShadows(darkMix)) }
-
-// PopoverShadows 返回 PopoverShadowAttr 的阴影层，供插件网页 --plume-shadow-popover 复用同一组取值。
-func PopoverShadows(darkMix float32) []s.BoxShadow {
-	return []s.BoxShadow{
-		{Y: 4, Blur: Lerp(12, 14, darkMix), Spread: -2, Color: s.RGBA(0, 0, 0, Lerp(0.06, 0.22, darkMix))},
-		{Y: 1, Blur: Lerp(3, 4, darkMix), Color: s.RGBA(0, 0, 0, Lerp(0.04, 0.14, darkMix))},
-	}
+func PopoverShadowAttr(darkMix float32) s.Attr {
+	return s.Shadow(
+		s.BoxShadow{Y: 4, Blur: Lerp(12, 14, darkMix), Spread: -2, Color: s.RGBA(0, 0, 0, Lerp(0.06, 0.22, darkMix))},
+		s.BoxShadow{Y: 1, Blur: Lerp(3, 4, darkMix), Color: s.RGBA(0, 0, 0, Lerp(0.04, 0.14, darkMix))},
+	)
 }
 
 // CardShadowAttr 返回随 DarkMix 连续过渡的空气感卡片微投影，浅色下以极柔漫射拉出雪白卡片层次，深色下贴合收束。
-func CardShadowAttr(darkMix float32) s.Attr { return s.Shadow(CardShadows(darkMix)) }
-
-// CardShadows 返回 CardShadowAttr 的阴影层，供插件网页 --plume-shadow-card 复用同一组取值。
-func CardShadows(darkMix float32) []s.BoxShadow {
-	return []s.BoxShadow{
-		{Y: 1, Blur: 3, Color: s.RGBA(15, 23, 42, Lerp(0.032, 0.16, darkMix))},
-		{Y: 4, Blur: 12, Spread: -4, Color: s.RGBA(15, 23, 42, Lerp(0.028, 0.12, darkMix))},
-	}
+func CardShadowAttr(darkMix float32) s.Attr {
+	return s.Shadow(
+		s.BoxShadow{Y: 1, Blur: 3, Color: s.RGBA(15, 23, 42, Lerp(0.032, 0.16, darkMix))},
+		s.BoxShadow{Y: 4, Blur: 12, Spread: -4, Color: s.RGBA(15, 23, 42, Lerp(0.028, 0.12, darkMix))},
+	)
 }
 
 // PillShadowAttr 返回供雪白悬浮导航项与分段器激活胶囊使用的轻盈微投影。
-func PillShadowAttr(darkMix float32) s.Attr { return s.Shadow(PillShadows(darkMix)) }
-
-// PillShadows 返回 PillShadowAttr 的阴影层，供插件网页 --plume-shadow-pill 复用同一组取值。
-func PillShadows(darkMix float32) []s.BoxShadow {
-	return []s.BoxShadow{{Y: 1, Blur: 2, Color: s.RGBA(15, 23, 42, Lerp(0.055, 0.18, darkMix))}}
+func PillShadowAttr(darkMix float32) s.Attr {
+	return s.Shadow(
+		s.BoxShadow{Y: 1, Blur: 2, Color: s.RGBA(15, 23, 42, Lerp(0.055, 0.18, darkMix))},
+	)
 }

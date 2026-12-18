@@ -1,10 +1,8 @@
 // named.go 维护线形图标的稳定名称表（kebab-case，尽量对齐 Lucide 命名），
-// 供插件声明的图标名、隔离网页的 .plume-icon-<名称> 与文档清单共用同一份映射。
+// 插件清单与声明式文档里的图标名都按这一份映射解析。
 package icons
 
 import (
-	"maps"
-	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -109,14 +107,4 @@ func ByName(name string) *ui.SVG {
 		return icon
 	}
 	return Puzzle
-}
-
-// Names 返回全部登记名称（升序），供网页样式生成与文档清单使用。
-func Names() []string {
-	return slices.Sorted(maps.Keys(byName))
-}
-
-// Source 返回本包线形图标的完整 SVG 源码；传入其他来源的图标时返回空串。
-func Source(icon *ui.SVG) string {
-	return sources[icon]
 }
