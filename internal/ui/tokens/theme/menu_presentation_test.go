@@ -54,12 +54,14 @@ func colorDist(a, b s.Color) float64 {
 
 // TestEditMenuHighlightIsNeutral 覆盖输入框默认编辑菜单与 EditContextMenu：悬停行必须是贴近面板的浅灰，
 // 不能是强调色蓝底，且主题映射的菜单高亮色与弹层菜单行悬停（CardHover 底 + Ink 字）同源。
+// 高亮色必须是叠到菜单面板上的不透明色：MyGo 按不透明色判断危险项与次要文字在高亮上是否看得清。
 func TestEditMenuHighlightIsNeutral(t *testing.T) {
 	const w, h = 480, 360
 	for _, dark := range []bool{false, true} {
 		pal := Compute(dark, s.Hex("#339cff"), 0.5)
-		if th := BuildUITheme(pal, dark, ""); th.MenuHighlight != pal.CardHover || th.MenuHighlightText != pal.Ink {
-			t.Fatalf("dark=%v 菜单高亮应映射为 CardHover/Ink，得到 %v/%v", dark, th.MenuHighlight, th.MenuHighlightText)
+		th := BuildUITheme(pal, dark, "")
+		if th.MenuHighlight != pal.CardHover.Over(pal.Shell) || th.MenuHighlight.A != 255 || th.MenuHighlightText != pal.Ink {
+			t.Fatalf("dark=%v 菜单高亮应为 CardHover 叠在面板底色上的不透明色、文字 Ink，得到 %v/%v", dark, th.MenuHighlight, th.MenuHighlightText)
 		}
 		palSig := ui.NewSignal(pal)
 		text := ui.NewSignal("hello world")
