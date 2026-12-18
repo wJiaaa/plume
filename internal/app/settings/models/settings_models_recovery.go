@@ -1,0 +1,149 @@
+// settings_models_recovery.go 渲染密钥库读不出时的提示：启动时「找回 v0.3.11 保存的密钥」说明弹窗，以及「设置 › 模型」顶部的横幅与「找回」入口。
+package models
+
+import (
+	"cmp"
+	"strings"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	setproviders "plume/internal/app/settings/providers"
+	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/feedback"
+	"plume/internal/ui/molecules/overlay"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/theme"
+)
+
+// vaultBanner 是设置页密钥库横幅要说的事：整个密钥库读不了；读不出的数据可能找得回（items 点名，busy 表示正在读系统凭据库）；
+// 或者找不回了，只点名哪几家供应商的 Key 解不开（names 以 \x00 分隔）。
+type vaultBanner struct {
+	wholeVault  bool
+	recoverable bool
+	busy        bool
+	items       string
+	names       string
+}
+
+// buildVaultBanner 渲染「设置 › 模型」顶部的密钥库横幅。密钥库整个读不了时说清楚这次没加载、也不会改动；
+// 读不出的数据可能是 v0.3.11 存的、还能去系统凭据库找回时给「找回」按钮；找不回了才点名请用户重填。不展示英文原文：用户看不懂，也帮不上忙。
+func (a *view) buildVaultBanner(m locales.Messages) {
+	ui.DynamicOn(func() vaultBanner {
+		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		store := setproviders.EnsureProviderStore(a.app)
+		if store != nil && store.VaultUnreadable() {
+			return vaultBanner{wholeVault: true}
+		}
+		if setproviders.VaultRecoverable(a.app) {
+			if needs := setproviders.VaultRecoveryNeeds(a.app, a.host.Providers); !needs.Empty() {
+				return vaultBanner{recoverable: true, busy: setproviders.VaultRecoveryBusy(a.host.Providers), items: needs.Describe(m)}
+			}
+		}
+		if store == nil || store.UnreadableError() == nil {
+			return vaultBanner{}
+		}
+		var names []string
+		for _, p := range a.app.Providers {
+			if store.KeyUnreadable(p.ID) {
+				names = append(names, cmp.Or(strings.TrimSpace(p.Name), p.ID))
+			}
+		}
+		return vaultBanner{names: strings.Join(names, "\x00")}
+	}, func(b vaultBanner) {
+		if !b.wholeVault && !b.recoverable && b.names == "" {
+			return
+		}
+		spec := feedback.BannerSpec{
+			Key:  "models-vault-unreadable",
+			Tone: feedback.BannerWarning,
+			Icon: icons.CircleAlert,
+			Detail: func() string {
+				switch {
+				case b.wholeVault:
+					return m.ProviderVaultUnreadableBanner()
+				case b.recoverable:
+					return m.VaultRecoveryBanner(b.items)
+				}
+				return m.ProviderKeysUnreadableBanner(strings.ReplaceAll(b.names, "\x00", m.SidxListSep()))
+			},
+		}
+		if b.recoverable {
+			spec.Actions = func() {
+				action.Button(action.ButtonSpec{
+					Key:      "models-vault-recover",
+					Label:    func() string { return recoverLabel(m, b.busy) },
+					Tone:     action.TonePrimary,
+					Size:     action.SizeSM,
+					Disabled: func() bool { return b.busy },
+					OnClick:  func() { setproviders.RecoverVaultKeys(a.app, a.host.Providers) },
+				})
+			}
+		}
+		feedback.Banner(spec)
+	})
+}
+
+// buildVaultRecoveryDialog 渲染启动时的「找回 v0.3.11 保存的密钥」说明弹窗：先讲清哪些数据读不出、点「找回」后系统会弹什么，
+// 再由用户决定找回还是稍后（Esc 与点遮罩都算稍后）。正在读系统凭据库时按钮停用、弹窗不能关，免得授权框还没答完又点一次。
+func (a *view) buildVaultRecoveryDialog() {
+	c := ui.Current()
+	type dialogKey struct {
+		open, busy bool
+		items, loc string
+	}
+	ui.DynamicOn(func() dialogKey {
+		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		_ = a.app.Signals.Watch(kit.DomainSettings)
+		h := a.host.Providers
+		if !setproviders.VaultRecoveryDialogOpen(h) {
+			return dialogKey{}
+		}
+		loc := c.Locale()
+		return dialogKey{
+			open:  true,
+			busy:  setproviders.VaultRecoveryBusy(h),
+			items: setproviders.VaultRecoveryNeeds(a.app, h).Describe(locales.In(loc)),
+			loc:   loc,
+		}
+	}, func(k dialogKey) {
+		if !k.open {
+			return
+		}
+		m := locales.In(k.loc)
+		r := theme.Reader()
+		inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
+		mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
+			DialogKey:  "vault-recovery-dialog",
+			BlockClose: func() bool { return k.busy },
+			Icon:       icons.ShieldCheck,
+			IconColor:  r.Peek().Accent,
+			Title:      m.VaultRecoveryTitle(),
+			Detail:     m.VaultRecoveryDetail(setproviders.VaultRecoveryStoreName(m), k.items),
+			Body: func() {
+				ui.Text(setproviders.VaultRecoveryHint(m)).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(inkCol))
+				ui.Text(m.VaultRecoveryLaterHint()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(mutedCol))
+			},
+			CancelKey:       "vault-recovery-later",
+			CancelLabel:     func() string { return m.VaultRecoveryLater() },
+			CancelDisabled:  k.busy,
+			ConfirmKey:      "vault-recovery-go",
+			ConfirmLabel:    recoverLabel(m, k.busy),
+			ConfirmTone:     overlay.DialogTonePrimary,
+			ConfirmDisabled: k.busy,
+			OnCancel:        func() { setproviders.DismissVaultRecovery(a.app, a.host.Providers) },
+			OnConfirm:       func() { setproviders.RecoverVaultKeys(a.app, a.host.Providers) },
+		})
+	})
+}
+
+func recoverLabel(m locales.Messages, busy bool) string {
+	if busy {
+		return m.VaultRecoveryBusy()
+	}
+	return m.VaultRecoveryAction()
+}

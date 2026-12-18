@@ -6,6 +6,7 @@ package shell
 import (
 	"cmp"
 	"context"
+	"errors"
 	"io"
 	"log"
 	"os"
@@ -131,6 +132,8 @@ func Run() {
 	if provErr := setproviders.BootstrapProvidersAndGateway(&a.App, &a.settings.providers); provErr != nil && a.ErrorText == "" {
 		a.ErrorText = setproviders.LoadErrorNotice(&a.App, provErr)
 	}
+	// 供应商与 SSH 主机库都已打开：有 v0.3.11 时期读不出的数据时先问用户，用户点「找回」才去读系统凭据库。
+	setproviders.CheckVaultRecovery(&a.App, &a.settings.providers)
 	a.wirePluginProviders(pluginRT)
 	if prefsErr != nil {
 		a.ErrorText = prefsErr.Error()
@@ -339,9 +342,11 @@ func (a *app) shutdownPluginsAndDevices(ctx context.Context) error {
 	return closeErr
 }
 
-// registerLegacyVaultKeySources 让密钥库能找回 v0.3.11 存在系统钥匙串里的旧主密钥（见 vault/legacy.go）。
-// 因为安装版和开发版按各自的应用标识各存过一把、却共用数据目录，所以两处都登记；只读不写，
-// 只在真遇到解不开的密文时才去读，每处每个数据目录只读一次。后台自动化实例不登记，读旧条目可能弹系统授权框。
+// registerLegacyVaultKeySources 登记 v0.3.11 存过旧主密钥的系统凭据库（见 vault/legacy.go），只登记、不读：
+// 要等用户在应用里点「找回」才由 vault.RecoverLegacyKeys 去读，因为读钥匙串会弹系统授权框，得先让用户知道为什么。
+// 安装版和开发版按各自的应用标识各存过一把、却共用数据目录，所以两处都登记；只读不写。
+// 没有这一条（ErrSecretNotFound）或这台机器没有系统凭据库（ErrUnsupported，v0.3.11 当时也就没存进去）都算「没有」，
+// 以后不再读；拒绝授权、密钥环上锁等其他错误原样交回，用户可以再点一次。后台自动化实例不登记，免得弹授权框。
 func registerLegacyVaultKeySources() {
 	if os.Getenv("PLUME_E2E_HIDDEN") == "1" {
 		return
@@ -349,12 +354,12 @@ func registerLegacyVaultKeySources() {
 	var srcs []vault.LegacyKeySource
 	for _, service := range []string{"ai.plume.app", "ai.plume.app.dev"} {
 		secrets := mygo.Secrets.Service(service)
-		srcs = append(srcs, vault.LegacyKeySource{Name: service, Read: func(account string) []byte {
+		srcs = append(srcs, vault.LegacyKeySource{Name: service, Read: func(account string) ([]byte, error) {
 			raw, err := secrets.Get(account)
-			if err != nil {
-				return nil
+			if errors.Is(err, mygo.ErrSecretNotFound) || errors.Is(err, errors.ErrUnsupported) {
+				return nil, vault.ErrLegacyKeyAbsent
 			}
-			return raw
+			return raw, err
 		}})
 	}
 	vault.SetLegacyKeySources(srcs...)

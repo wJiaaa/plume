@@ -3458,6 +3458,152 @@
   "providerKeyUnreadablePlaceholder": "读不出来，请重新填写",
   "providerKeysUnreadableNotice": "有供应商已保存的 API Key 读不出来，请到「设置 › 模型」重新填写。",
   "providerVaultUnreadableNotice": "读不了密钥库，已保存的 API Key 这次没有加载，请到「设置 › 模型」查看。",
+  "vaultRecoveryTitle": "找回 v0.3.11 保存的密钥",
+  "@vaultRecoveryTitle": {
+    "description": "Title of the startup dialog that asks before reading the v0.3.11 master key from the system credential store."
+  },
+  "vaultRecoveryDetail": "v0.3.11 把加密用的主密钥存进了{store}，这一版不会自己去读，所以这些暂时打不开：{items}。它们都还在，没有被删除。",
+  "@vaultRecoveryDetail": {
+    "placeholders": {
+      "store": {
+        "type": "String"
+      },
+      "items": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultRecoveryHintMac": "点「找回」后，系统会请求钥匙串授权，请点「允许」。",
+  "vaultRecoveryHintWindows": "点「找回」后会从 Windows 凭据管理器读取，不会弹出授权窗口。",
+  "vaultRecoveryHintLinux": "点「找回」后会从系统密钥环读取；如果密钥环上了锁，请按提示解锁。",
+  "vaultRecoveryLaterHint": "选「稍后」也没关系：读不出的数据会原样留着，随时可以在「设置 › 模型」里点「找回」。",
+  "vaultRecoveryAction": "找回",
+  "vaultRecoveryLater": "稍后",
+  "vaultRecoveryBusy": "正在找回…",
+  "vaultRecoveryStoreMac": "系统钥匙串",
+  "@vaultRecoveryStoreMac": {
+    "description": "Name of the system credential store on macOS, used inside other recovery messages."
+  },
+  "vaultRecoveryStoreWindows": "系统凭据管理器",
+  "@vaultRecoveryStoreWindows": {
+    "description": "Name of the system credential store on Windows, used inside other recovery messages."
+  },
+  "vaultRecoveryStoreLinux": "系统密钥环",
+  "@vaultRecoveryStoreLinux": {
+    "description": "Name of the system credential store on Linux, used inside other recovery messages."
+  },
+  "vaultRecoveryReasonMac": "可能点了「拒绝」",
+  "vaultRecoveryReasonWindows": "凭据管理器暂时不可用",
+  "vaultRecoveryReasonLinux": "密钥环可能还没解锁",
+  "vaultRecoveryKeysOf": "{names} 的 API Key",
+  "@vaultRecoveryKeysOf": {
+    "description": "Recovery item naming the providers whose API keys are affected.",
+    "placeholders": {
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultRecoverySSHHosts": "{count} 台 SSH 主机",
+  "@vaultRecoverySSHHosts": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultRecoverySSHLibraries": "{count} 份 SSH 主机库",
+  "@vaultRecoverySSHLibraries": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "vaultRecoveryJoin": "{first} 和 {second}",
+  "@vaultRecoveryJoin": {
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultRecoveryDone": "已找回 {items}。",
+  "@vaultRecoveryDone": {
+    "placeholders": {
+      "items": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultRecoveryPartialRetry": "已找回 {items}；还没找回：{left}。可以在「设置 › 模型」再点「找回」。",
+  "@vaultRecoveryPartialRetry": {
+    "placeholders": {
+      "items": {
+        "type": "String"
+      },
+      "left": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultRecoveryPartialReenter": "已找回 {items}；还是解不开：{left}。原样留着没删，需要的话请重新填写。",
+  "@vaultRecoveryPartialReenter": {
+    "placeholders": {
+      "items": {
+        "type": "String"
+      },
+      "left": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultRecoveryFailed": "没能读取{store}（{reason}），还没找回：{left}。数据原样留着没删，随时可以在「设置 › 模型」再点「找回」。",
+  "@vaultRecoveryFailed": {
+    "placeholders": {
+      "store": {
+        "type": "String"
+      },
+      "reason": {
+        "type": "String"
+      },
+      "left": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultRecoveryAbsent": "{store}里没有 v0.3.11 保存的密钥，找不回：{left}。原样留着没删，需要的话请重新填写。",
+  "@vaultRecoveryAbsent": {
+    "placeholders": {
+      "store": {
+        "type": "String"
+      },
+      "left": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultRecoveryUndecryptable": "已读到 v0.3.11 保存的密钥，但还是解不开：{left}。原样留着没删，需要的话请重新填写。",
+  "@vaultRecoveryUndecryptable": {
+    "placeholders": {
+      "left": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultRecoveryBanner": "暂时读不出来：{items}。原样留着没删，如果是在 v0.3.11 里保存的，点「找回」就能拿回来。",
+  "@vaultRecoveryBanner": {
+    "description": "Warning banner in Settings › Models when unreadable data may be recoverable from the v0.3.11 master key.",
+    "placeholders": {
+      "items": {
+        "type": "String"
+      }
+    }
+  },
+  "vaultRecoveryNotice": "有供应商已保存的 API Key 暂时读不出来，请到「设置 › 模型」点「找回」。",
   "@providerVaultUnreadableBanner": {
     "description": "Warning banner in Settings › Models when the key store itself cannot be read, so no saved API key was loaded."
   },

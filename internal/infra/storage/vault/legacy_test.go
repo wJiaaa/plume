@@ -15,33 +15,53 @@ import (
 	"testing"
 )
 
-// legacyFixture 模拟 v0.3.11：旧主密钥只在系统钥匙串里，来源按账户名返回十六进制原文，并记下被问了几次。
+// 找回 v0.3.11 旧主密钥的测试矩阵：只用假的凭据库来源和临时数据目录，绝不碰本机真实钥匙串与 Plume 数据目录。
+// 每个来源都记下被读了几次，用来证明启动和日常读写从不碰凭据库、找回成功后再也不读。
+
+// legacyFixture 模拟 v0.3.11：旧主密钥只在系统凭据库里，来源按账户名返回十六进制原文。
 type legacyFixture struct {
 	dir   string
 	key   []byte
 	calls int
+	// reply 决定来源这次怎么答：nil 表示照常给出旧主密钥。
+	reply func() ([]byte, error)
 }
 
 func newLegacyFixture(t *testing.T) *legacyFixture {
 	t.Helper()
-	f := &legacyFixture{dir: t.TempDir(), key: make([]byte, KeyBytes)}
-	if _, err := rand.Read(f.key); err != nil {
-		t.Fatal(err)
-	}
+	f := &legacyFixture{dir: t.TempDir(), key: randomKey(t)}
 	t.Cleanup(func() { SetLegacyKeySources() })
 	return f
 }
 
-// install 模拟一次进程启动注册钥匙串来源（进程内状态随之清空）；deny 为真时模拟用户拒绝授权。
-func (f *legacyFixture) install(deny bool) {
-	SetLegacyKeySources(LegacyKeySource{Name: "keychain", Read: func(account string) []byte {
-		f.calls++
-		if deny || account != LegacyAccount(f.dir) {
-			return nil
-		}
-		return []byte(hex.EncodeToString(f.key) + "\n")
-	}})
+func randomKey(t *testing.T) []byte {
+	t.Helper()
+	key := make([]byte, KeyBytes)
+	if _, err := rand.Read(key); err != nil {
+		t.Fatal(err)
+	}
+	return key
 }
+
+// install 模拟一次进程启动：注册凭据库来源，进程内缓存随之清空。
+func (f *legacyFixture) install() {
+	SetLegacyKeySources(f.source("ai.plume.app"))
+}
+
+func (f *legacyFixture) source(name string) LegacyKeySource {
+	return LegacyKeySource{Name: name, Read: func(account string) ([]byte, error) {
+		f.calls++
+		if account != LegacyAccount(f.dir) {
+			return nil, ErrLegacyKeyAbsent
+		}
+		if f.reply != nil {
+			return f.reply()
+		}
+		return []byte(hex.EncodeToString(f.key) + "\n"), nil
+	}}
+}
+
+var errUserDenied = errors.New("keychain: read: User canceled the operation. (OSStatus -128)")
 
 func sealProviderWith(t *testing.T, key []byte, plain string) string {
 	t.Helper()
@@ -102,16 +122,37 @@ func readLegacyState(t *testing.T, dir string) legacyFile {
 	return doc
 }
 
-// 升级用户的盘面：原 Key 用 vault.key 加密，v0.3.11 里新填的 openai 用钥匙串主密钥加密；返回 vault.key 原文。
+func preRecoveryBackups(t *testing.T, dir string) []string {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(dir, "credentials.json.pre-recovery-*"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return matches
+}
+
+// sealedWith 报告盘上这条供应商密文能不能只靠 key 解开。
+func sealedWith(t *testing.T, key []byte, sealed string) bool {
+	t.Helper()
+	body, ok := strings.CutPrefix(sealed, ProviderPrefix)
+	if !ok {
+		return false
+	}
+	_, ok = unsealEncoded(key, body)
+	return ok
+}
+
+// seedUpgrader 摆出 v0.3.10 → v0.3.11 → 升级的盘面：原 Key 用 vault.key 加密，v0.3.11 里重填的 openai 与
+// 新存的插件密钥用凭据库里的主密钥加密；返回 vault.key 的主密钥。
 func seedUpgrader(t *testing.T, f *legacyFixture) []byte {
 	t.Helper()
 	v := New(f.dir)
 	if err := v.PutSecrets(map[string]string{ProviderSecretID("anthropic"): "sk-ant-old"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	main, err := os.ReadFile(v.KeyFile())
-	if err != nil {
-		t.Fatal(err)
+	main, err := v.loadKey(false)
+	if err != nil || main == nil {
+		t.Fatalf("应已有 vault.key：%v", err)
 	}
 	creds := readCredentials(t, f.dir)
 	creds[ProviderSecretID("openai")] = sealProviderWith(t, f.key, "sk-oai-0311")
@@ -119,175 +160,363 @@ func seedUpgrader(t *testing.T, f *legacyFixture) []byte {
 	return main
 }
 
-// v0.3.11 全新安装：盘上没有 vault.key，所有密文都是钥匙串里那把主密钥加密的。升级后直接把它定为 vault.key，Key 和插件密文都能读，钥匙串只问一次。
-func TestLegacyKeyBecomesVaultKeyForFreshV0311Install(t *testing.T) {
-	f := newLegacyFixture(t)
-	writeCredentials(t, f.dir, map[string]string{
-		ProviderSecretID("anthropic"): sealProviderWith(t, f.key, "sk-ant-0311"),
-		ProviderSecretID("openai"):    sealProviderWith(t, f.key, "sk-oai-0311"),
-	})
-	sshSealed := sealPluginWith(t, f.key, "plume.ssh", `{"hosts":[]}`)
-	f.install(false)
-
-	keys, err := NewProviderKeyTracker(New(f.dir)).Hydrate([]string{"anthropic", "openai"})
-	if err != nil || keys["anthropic"] != "sk-ant-0311" || keys["openai"] != "sk-oai-0311" {
-		t.Fatalf("v0.3.11 全新安装的 Key 应全部找回，keys=%v err=%v", keys, err)
+// 账户名必须与 v0.3.11 的 vault.AccountKey 逐字一致（git show v0.3.11:internal/infra/storage/vault/secret_backend.go）：
+// "vault-master-key:" + 数据目录 TrimSpace、filepath.Clean 后 SHA-256 的前 8 字节十六进制。
+func TestLegacyAccountMatchesV0311(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("测试向量按 POSIX 路径算")
 	}
-	if got, err := os.ReadFile(filepath.Join(f.dir, "vault.key")); err != nil || !bytes.Equal(got, f.key) {
-		t.Fatalf("应把钥匙串里的旧主密钥定为 vault.key，err=%v", err)
-	}
-	plain, ok, stale, err := New(f.dir).PluginSecrets("plume.ssh").UnsealMigrating(sshSealed)
-	if err != nil || !ok || stale || plain != `{"hosts":[]}` {
-		t.Fatalf("定为 vault.key 后插件密文直接用主密钥解开，不算旧密文：plain=%q ok=%v stale=%v err=%v", plain, ok, stale, err)
-	}
-	if f.calls != 1 {
-		t.Fatalf("钥匙串只应问一次，实际 %d 次", f.calls)
-	}
-
-	// 重启后一切直接用 vault.key 解开，不再碰钥匙串。
-	f.install(false)
-	if got, err := New(f.dir).Secrets(); err != nil || got[ProviderSecretID("openai")] != "sk-oai-0311" {
-		t.Fatalf("重启后应直接用 vault.key 读出，got=%v err=%v", got, err)
-	}
-	if f.calls != 1 {
-		t.Fatalf("重启后不应再问钥匙串，实际 %d 次", f.calls)
+	if got := LegacyAccount("  /tmp/plume-data/ "); got != "vault-master-key:9d27bbc7da848e4b" {
+		t.Fatalf("账户名与 v0.3.11 不一致：%s", got)
 	}
 }
 
-// 升级用户：两种主密钥写下的 Key 都读出，v0.3.11 写下的立刻用 vault.key 重写；旧主密钥记进 vault.legacy.json，
-// 重启后网页搜索、MCP 这类还没重写的插件密文直接用它解开，不必再问钥匙串。
-func TestLegacyKeyMigratesSecretsWrittenDuringV0311(t *testing.T) {
+// v0.3.10 直接升级：一切都是 vault.key 加密的，启动、读写、保存都不碰凭据库，也不留找回记录与迁移备份。
+func TestV0310UpgradeNeverTouchesKeychain(t *testing.T) {
 	f := newLegacyFixture(t)
-	main := seedUpgrader(t, f)
-	webSealed := sealPluginWith(t, f.key, "plume.web", "tavily-0311")
-	f.install(false)
-
-	tracker := NewProviderKeyTracker(New(f.dir))
-	keys, err := tracker.Hydrate([]string{"anthropic", "openai"})
-	if err != nil || keys["anthropic"] != "sk-ant-old" || keys["openai"] != "sk-oai-0311" || tracker.HasUnreadable() {
-		t.Fatalf("两种主密钥写下的 Key 都应读出且没有不可读项，keys=%v err=%v", keys, err)
-	}
-	body := strings.TrimPrefix(readCredentials(t, f.dir)[ProviderSecretID("openai")], ProviderPrefix)
-	if plain, ok := unsealEncoded(main, body); !ok || plain != "sk-oai-0311" {
-		t.Fatal("v0.3.11 写下的 Key 读出后应立刻用 vault.key 重新加密写回")
-	}
-	doc := readLegacyState(t, f.dir)
-	if !slices.Equal(doc.Keys, []string{hex.EncodeToString(f.key)}) || !slices.Equal(doc.Asked, []string{"keychain"}) {
-		t.Fatalf("应记下找回的旧主密钥和已问过的来源，got=%+v", doc)
-	}
-	if runtime.GOOS != "windows" {
-		if info, err := os.Stat(filepath.Join(f.dir, legacyStateFileName)); err != nil || info.Mode().Perm() != 0o600 {
-			t.Fatalf("旧主密钥文件应为 0600，info=%v err=%v", info, err)
-		}
-	}
-	if f.calls != 1 {
-		t.Fatalf("钥匙串只应问一次，实际 %d 次", f.calls)
-	}
-
-	// 重启：插件旧密文直接用记下的旧主密钥解开，并提示调用方重写。
-	f.install(false)
-	pv := New(f.dir).PluginSecrets("plume.web")
-	plain, ok, stale, err := pv.UnsealMigrating(webSealed)
-	if err != nil || !ok || !stale || plain != "tavily-0311" {
-		t.Fatalf("插件旧密文应能解开并标记待重写：plain=%q ok=%v stale=%v err=%v", plain, ok, stale, err)
-	}
-	resealed, err := pv.Seal(plain)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, ok, stale, err := pv.UnsealMigrating(resealed); err != nil || !ok || stale {
-		t.Fatalf("重写后应由主密钥解开：ok=%v stale=%v err=%v", ok, stale, err)
-	}
-	if f.calls != 1 {
-		t.Fatalf("记下旧主密钥后不应再问钥匙串，实际 %d 次", f.calls)
-	}
-}
-
-// 所有密文都能用 vault.key 解开时（v0.3.10 直接升级、或在 v0.3.11 里什么都没存）绝不碰钥匙串，免得平白弹授权框。
-func TestLegacyKeyNeverRequestedWhenVaultKeyDecryptsEverything(t *testing.T) {
-	f := newLegacyFixture(t)
+	f.install()
 	v := New(f.dir)
 	if err := v.PutSecrets(map[string]string{ProviderSecretID("anthropic"): "sk-ant"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	sealed, err := v.PluginSecrets("plume.ssh").Seal("hosts")
+	sealed, err := v.PluginSecrets("ssh").Seal("hosts")
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.install(false)
-	if _, err := NewProviderKeyTracker(New(f.dir)).Hydrate([]string{"anthropic"}); err != nil {
-		t.Fatal(err)
+	f.install()
+	v = New(f.dir)
+	secrets, locked, err := v.secrets()
+	if err != nil || secrets[ProviderSecretID("anthropic")] != "sk-ant" || len(locked) != 0 {
+		t.Fatalf("v0.3.10 的 Key 应照常读出：%v %v %v", secrets, locked, err)
 	}
-	if _, ok, err := New(f.dir).PluginSecrets("plume.ssh").Unseal(sealed); err != nil || !ok {
-		t.Fatalf("插件密文应直接解开，ok=%v err=%v", ok, err)
+	if plain, ok, stale, err := v.PluginSecrets("ssh").UnsealMigrating(sealed); err != nil || !ok || stale || plain != "hosts" {
+		t.Fatalf("插件密文应照常解开且无需迁移：%q %v %v %v", plain, ok, stale, err)
 	}
 	if f.calls != 0 {
-		t.Fatalf("不需要旧主密钥时不应问钥匙串，实际 %d 次", f.calls)
+		t.Fatalf("没受影响的用户不该碰凭据库，读了 %d 次", f.calls)
 	}
-	if _, err := os.Stat(filepath.Join(f.dir, legacyStateFileName)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("没问过钥匙串时不应写 %s，err=%v", legacyStateFileName, err)
-	}
-}
-
-// 用户拒绝钥匙串授权：退回不可读保护，保存其他设置不删密文；之后无论同一进程还是重启都不再弹授权框。
-func TestLegacyKeyDeniedKeepsUndecryptableProtectionAndIsNotAskedAgain(t *testing.T) {
-	f := newLegacyFixture(t)
-	seedUpgrader(t, f)
-	f.install(true)
-
-	tracker := NewProviderKeyTracker(New(f.dir))
-	for range 2 {
-		keys, err := tracker.Hydrate([]string{"anthropic", "openai"})
-		if !errors.Is(err, ErrSecretUndecryptable) || keys["anthropic"] != "sk-ant-old" || !tracker.Unreadable("openai") {
-			t.Fatalf("拒绝授权后应保护读不出的 openai，keys=%v err=%v", keys, err)
+	for _, name := range []string{legacyStateFileName} {
+		if _, err := os.Stat(filepath.Join(f.dir, name)); !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("不应留下 %s", name)
 		}
 	}
-	if err := tracker.Save(map[string]string{"anthropic": "sk-ant-old", "openai": ""}); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := readCredentials(t, f.dir)[ProviderSecretID("openai")]; !ok {
-		t.Fatal("拒绝授权后保存其他设置不能删掉读不出的密文")
-	}
-
-	f.install(true)
-	if _, err := NewProviderKeyTracker(New(f.dir)).Hydrate([]string{"anthropic", "openai"}); !errors.Is(err, ErrSecretUndecryptable) {
-		t.Fatalf("重启后仍应按不可读保护，err=%v", err)
-	}
-	if f.calls != 1 {
-		t.Fatalf("拒绝过就不该再问，实际问了 %d 次", f.calls)
+	if b := preRecoveryBackups(t, f.dir); len(b) != 0 {
+		t.Fatalf("没有迁移就不该有迁移前备份：%v", b)
 	}
 }
 
-// 明文没变的 v0.3.11 条目在保存时也要用 vault.key 重写，否则迁移永远完不成。
-func TestPutSecretsResealsLegacyEntryEvenIfUnchanged(t *testing.T) {
+// v0.3.11 全新安装后升级：盘上没有 vault.key，密文全是凭据库主密钥加密的。启动时不读凭据库、不新建 vault.key，
+// Key 按读不出保护；点「找回」读一次，旧主密钥直接定为 vault.key，密文一条都不用改；之后重启再也不读。
+func TestV0311FreshInstallRecoversOnlyWhenAsked(t *testing.T) {
+	f := newLegacyFixture(t)
+	writeCredentials(t, f.dir, map[string]string{ProviderSecretID("openai"): sealProviderWith(t, f.key, "sk-fresh")})
+	pluginSealed := sealPluginWith(t, f.key, "ssh", "hosts-0311")
+	original, err := os.ReadFile(filepath.Join(f.dir, "credentials.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	f.install()
+	v := New(f.dir)
+	if _, locked, err := v.secrets(); err != nil || !locked[ProviderSecretID("openai")] {
+		t.Fatalf("找回前应按读不出保护：%v %v", locked, err)
+	}
+	if _, ok, err := v.PluginSecrets("ssh").Unseal(pluginSealed); ok || err != nil {
+		t.Fatalf("找回前插件密文应解不开：%v %v", ok, err)
+	}
+	if f.calls != 0 {
+		t.Fatalf("启动时不该读凭据库，读了 %d 次", f.calls)
+	}
+	if _, err := os.Stat(v.KeyFile()); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("找回前不该新建 vault.key，否则旧主密钥就没法直接接任")
+	}
+	if !LegacyRecoverable(f.dir) {
+		t.Fatal("还没读过凭据库，应可以找回")
+	}
+
+	out := RecoverLegacyKeys(f.dir)
+	if out.Found != 1 || out.Err != nil || f.calls != 1 {
+		t.Fatalf("点「找回」应读一次并找回一把：%+v calls=%d", out, f.calls)
+	}
+	secrets, err := v.Secrets()
+	if err != nil || secrets[ProviderSecretID("openai")] != "sk-fresh" {
+		t.Fatalf("找回后 Key 应读出：%v %v", secrets, err)
+	}
+	if main, err := v.loadKey(false); err != nil || !bytes.Equal(main, f.key) {
+		t.Fatalf("旧主密钥应直接定为 vault.key：%v", err)
+	}
+	if now, _ := os.ReadFile(filepath.Join(f.dir, "credentials.json")); !bytes.Equal(now, original) {
+		t.Fatal("旧主密钥接任 vault.key 后密文不用改写")
+	}
+	if b := preRecoveryBackups(t, f.dir); len(b) != 0 {
+		t.Fatalf("没改写就不该有迁移前备份：%v", b)
+	}
+	if plain, ok, stale, err := v.PluginSecrets("ssh").UnsealMigrating(pluginSealed); err != nil || !ok || stale || plain != "hosts-0311" {
+		t.Fatalf("插件密文应直接用新的 vault.key 解开：%q %v %v %v", plain, ok, stale, err)
+	}
+
+	// 第二次启动：一切照常，不再读凭据库，也没有可找回的了。
+	f.install()
+	v = New(f.dir)
+	if secrets, err := v.Secrets(); err != nil || secrets[ProviderSecretID("openai")] != "sk-fresh" {
+		t.Fatalf("重启后应照常读出：%v %v", secrets, err)
+	}
+	if LegacyRecoverable(f.dir) || f.calls != 1 {
+		t.Fatalf("找回成功后再也不读凭据库：recoverable=%v calls=%d", LegacyRecoverable(f.dir), f.calls)
+	}
+}
+
+// v0.3.10 → v0.3.11 里重填过 Key → 升级：找回后旧主密钥加密的条目先另存迁移前备份，再改用 vault.key 重写；
+// 旧主密钥只记在 vault.legacy.json 里用来解密，重启后不再读凭据库。
+func TestUpgraderRecoveryMigratesWithBackup(t *testing.T) {
 	f := newLegacyFixture(t)
 	main := seedUpgrader(t, f)
-	f.install(false)
+	before, err := os.ReadFile(filepath.Join(f.dir, "credentials.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.install()
+	v := New(f.dir)
+	secrets, locked, err := v.secrets()
+	if err != nil || secrets[ProviderSecretID("anthropic")] != "sk-ant-old" || !locked[ProviderSecretID("openai")] {
+		t.Fatalf("找回前：原 Key 照常、v0.3.11 重填的按读不出保护：%v %v %v", secrets, locked, err)
+	}
+	if f.calls != 0 {
+		t.Fatalf("启动时不该读凭据库，读了 %d 次", f.calls)
+	}
 
+	if out := RecoverLegacyKeys(f.dir); out.Found != 1 || out.Err != nil {
+		t.Fatalf("应找回一把：%+v", out)
+	}
+	secrets, err = v.Secrets()
+	if err != nil || secrets[ProviderSecretID("openai")] != "sk-oai-0311" || secrets[ProviderSecretID("anthropic")] != "sk-ant-old" {
+		t.Fatalf("找回后两把 Key 都应读出：%v %v", secrets, err)
+	}
+	backups := preRecoveryBackups(t, f.dir)
+	if len(backups) != 1 {
+		t.Fatalf("改写前应另存一份迁移前备份：%v", backups)
+	}
+	if saved, _ := os.ReadFile(backups[0]); !bytes.Equal(saved, before) {
+		t.Fatal("迁移前备份应是改写前的原样")
+	}
+	if info, err := os.Stat(backups[0]); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
+		t.Fatalf("迁移前备份应为 0600：%v %v", info, err)
+	}
+	if !sealedWith(t, main, readCredentials(t, f.dir)[ProviderSecretID("openai")]) {
+		t.Fatal("找回的 Key 应改用 vault.key 重新加密")
+	}
+	if main2, _ := v.loadKey(false); !bytes.Equal(main2, main) {
+		t.Fatal("已有 vault.key 时不能被旧主密钥替换")
+	}
+	doc := readLegacyState(t, f.dir)
+	if len(doc.Keys) != 1 || doc.Keys[0] != hex.EncodeToString(f.key) || !slices.Equal(doc.Found, []string{"ai.plume.app"}) {
+		t.Fatalf("vault.legacy.json 应记下旧主密钥与来源：%+v", doc)
+	}
+	if info, err := os.Stat(filepath.Join(f.dir, legacyStateFileName)); err != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0o600) {
+		t.Fatalf("vault.legacy.json 应为 0600：%v %v", info, err)
+	}
+
+	// 重启：v0.3.11 写的插件密钥还没迁，靠 vault.legacy.json 照样解开，凭据库一次都不再读。
+	pluginSealed := sealPluginWith(t, f.key, "ssh", "hosts-0311")
+	f.install()
+	v = New(f.dir)
+	if plain, ok, stale, err := v.PluginSecrets("ssh").UnsealMigrating(pluginSealed); err != nil || !ok || !stale || plain != "hosts-0311" {
+		t.Fatalf("插件密文应用记下的旧主密钥解开，并提示要迁移：%q %v %v %v", plain, ok, stale, err)
+	}
+	if f.calls != 1 || LegacyRecoverable(f.dir) {
+		t.Fatalf("找回成功后再也不读凭据库：calls=%d", f.calls)
+	}
+}
+
+// 用户在系统授权框里拒绝：什么都不改，Key 继续按读不出保护、保存设置也不删；之后点「找回」还能重试，允许后找回。
+func TestRecoveryDeniedKeepsProtectionAndCanRetry(t *testing.T) {
+	f := newLegacyFixture(t)
+	seedUpgrader(t, f)
+	before, _ := os.ReadFile(filepath.Join(f.dir, "credentials.json"))
+	f.install()
+	f.reply = func() ([]byte, error) { return nil, errUserDenied }
+
+	out := RecoverLegacyKeys(f.dir)
+	if out.Found != 0 || !errors.Is(out.Err, errUserDenied) {
+		t.Fatalf("拒绝授权应如实报告：%+v", out)
+	}
+	if !LegacyRecoverable(f.dir) {
+		t.Fatal("拒绝后仍应可以再点「找回」")
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, legacyStateFileName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("什么都没找回时不该写找回记录")
+	}
+	tracker := NewProviderKeyTracker(New(f.dir))
+	if _, err := tracker.Hydrate([]string{"anthropic", "openai"}); !errors.Is(err, ErrSecretUndecryptable) || !tracker.Unreadable("openai") {
+		t.Fatalf("拒绝后 openai 仍应按读不出保护：%v", err)
+	}
+	if err := tracker.Save(map[string]string{"anthropic": "sk-ant-new", "openai": ""}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(readCredentials(t, f.dir)[ProviderSecretID("openai")], ProviderPrefix) {
+		t.Fatal("保存其他设置不能删掉读不出的密文")
+	}
+	if now, _ := os.ReadFile(filepath.Join(f.dir, "credentials.json")); bytes.Equal(now, before) {
+		t.Fatal("anthropic 的改动应照常写入")
+	}
+
+	f.reply = nil
+	if out := RecoverLegacyKeys(f.dir); out.Found != 1 || out.Err != nil || f.calls != 2 {
+		t.Fatalf("重试并允许后应找回：%+v calls=%d", out, f.calls)
+	}
+	if secrets, err := New(f.dir).Secrets(); err != nil || secrets[ProviderSecretID("openai")] != "sk-oai-0311" {
+		t.Fatalf("重试找回后 Key 应读出：%v %v", secrets, err)
+	}
+}
+
+// 凭据库里没有这个条目（或本机没有凭据库）：记成确定没有，之后不再读；密文照旧保护，不删。
+func TestRecoveryAbsentIsRememberedAndNeverReadAgain(t *testing.T) {
+	f := newLegacyFixture(t)
+	seedUpgrader(t, f)
+	f.install()
+	f.reply = func() ([]byte, error) { return nil, ErrLegacyKeyAbsent }
+
+	if out := RecoverLegacyKeys(f.dir); out.Found != 0 || out.Err != nil {
+		t.Fatalf("没有条目不是错误：%+v", out)
+	}
+	if LegacyRecoverable(f.dir) {
+		t.Fatal("确定没有后不该再提供「找回」")
+	}
+	if doc := readLegacyState(t, f.dir); !slices.Equal(doc.Absent, []string{"ai.plume.app"}) || len(doc.Keys) != 0 {
+		t.Fatalf("应记下来源确定没有：%+v", doc)
+	}
+	f.install()
+	RecoverLegacyKeys(f.dir)
+	if f.calls != 1 {
+		t.Fatalf("确定没有的来源不该再读，读了 %d 次", f.calls)
+	}
+	if _, locked, _ := New(f.dir).secrets(); !locked[ProviderSecretID("openai")] {
+		t.Fatal("找不回的密文仍要按读不出保护")
+	}
+}
+
+// 安装版与开发版两处来源：一处有、一处没有，都记下结果；条目内容不是 v0.3.11 的主密钥格式时按没有处理。
+func TestRecoveryReadsEverySourceOnce(t *testing.T) {
+	f := newLegacyFixture(t)
+	seedUpgrader(t, f)
+	devCalls := 0
+	SetLegacyKeySources(f.source("ai.plume.app"), LegacyKeySource{Name: "ai.plume.app.dev", Read: func(string) ([]byte, error) {
+		devCalls++
+		return []byte("not-a-key"), nil
+	}})
+	if out := RecoverLegacyKeys(f.dir); out.Found != 1 || out.Err != nil {
+		t.Fatalf("应从安装版来源找回一把：%+v", out)
+	}
+	RecoverLegacyKeys(f.dir)
+	if f.calls != 1 || devCalls != 1 || LegacyRecoverable(f.dir) {
+		t.Fatalf("每个来源只读一次：app=%d dev=%d", f.calls, devCalls)
+	}
+	doc := readLegacyState(t, f.dir)
+	if !slices.Equal(doc.Found, []string{"ai.plume.app"}) || !slices.Equal(doc.Absent, []string{"ai.plume.app.dev"}) {
+		t.Fatalf("两处来源的结果都应记下：%+v", doc)
+	}
+}
+
+// 密文损坏：找回后仍解不开，照旧按读不出保护、保存设置不删，读取也不出错。
+func TestCorruptedCiphertextStaysProtectedAfterRecovery(t *testing.T) {
+	f := newLegacyFixture(t)
+	main := seedUpgrader(t, f)
+	creds := readCredentials(t, f.dir)
+	creds[ProviderSecretID("broken")] = ProviderPrefix + "not-base64!!"
+	creds[ProviderSecretID("tampered")] = sealProviderWith(t, randomKey(t), "sk-from-elsewhere")
+	writeCredentials(t, f.dir, creds)
+	f.install()
+	RecoverLegacyKeys(f.dir)
+
+	tracker := NewProviderKeyTracker(New(f.dir))
+	keys, err := tracker.Hydrate([]string{"anthropic", "openai", "broken", "tampered"})
+	if !errors.Is(err, ErrSecretUndecryptable) || keys["openai"] != "sk-oai-0311" || !tracker.Unreadable("broken") || !tracker.Unreadable("tampered") {
+		t.Fatalf("找回能解开的，损坏的继续保护：%v %v", keys, err)
+	}
+	if err := tracker.Save(map[string]string{"anthropic": "sk-ant-old", "openai": "sk-oai-0311", "broken": "", "tampered": ""}); err != nil {
+		t.Fatal(err)
+	}
+	after := readCredentials(t, f.dir)
+	if after[ProviderSecretID("broken")] != creds[ProviderSecretID("broken")] || after[ProviderSecretID("tampered")] != creds[ProviderSecretID("tampered")] {
+		t.Fatal("解不开的密文一律不删、不改")
+	}
+	if !sealedWith(t, main, after[ProviderSecretID("openai")]) {
+		t.Fatal("找回的 Key 应已改用 vault.key 加密")
+	}
+}
+
+// 迁移中途失败：数据目录一时写不进去，迁移前备份和改写都不做，原文件一字不动，旧密文照样能用记下的旧主密钥解开；
+// 写得进去后下次读取再迁。找回记录也没写成时，这次找回的旧主密钥本进程照样能用，下次「找回」会再读一次。
+func TestMigrationFailureKeepsBothCopies(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("要靠目录只读模拟写入失败")
+	}
+	f := newLegacyFixture(t)
+	main := seedUpgrader(t, f)
+	before, _ := os.ReadFile(filepath.Join(f.dir, "credentials.json"))
+	f.install()
+	if err := os.Chmod(f.dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(f.dir, 0o700) })
+
+	out := RecoverLegacyKeys(f.dir)
+	if out.Found != 1 || out.Err == nil {
+		t.Fatalf("找回记录写不进去应报错，但这把旧主密钥要留在本进程里：%+v", out)
+	}
+	secrets, err := New(f.dir).Secrets()
+	if err != nil || secrets[ProviderSecretID("openai")] != "sk-oai-0311" {
+		t.Fatalf("写不进去时仍应读出找回的 Key：%v %v", secrets, err)
+	}
+	if now, _ := os.ReadFile(filepath.Join(f.dir, "credentials.json")); !bytes.Equal(now, before) {
+		t.Fatal("备份写不进去时不能改写原文件")
+	}
+	if !LegacyRecoverable(f.dir) {
+		t.Fatal("找回记录没写成，下次应还能再找回")
+	}
+
+	if err := os.Chmod(f.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if secrets, err := New(f.dir).Secrets(); err != nil || secrets[ProviderSecretID("openai")] != "sk-oai-0311" {
+		t.Fatalf("恢复写入后应照常读出：%v %v", secrets, err)
+	}
+	if len(preRecoveryBackups(t, f.dir)) != 1 || !sealedWith(t, main, readCredentials(t, f.dir)[ProviderSecretID("openai")]) {
+		t.Fatal("恢复写入后应先备份再迁移")
+	}
+}
+
+// 保存设置时遇到旧主密钥加密、明文没变的条目，也要先备份再改用 vault.key 重写。
+func TestPutSecretsMigratesUnchangedLegacyEntryWithBackup(t *testing.T) {
+	f := newLegacyFixture(t)
+	main := seedUpgrader(t, f)
+	f.install()
+	RecoverLegacyKeys(f.dir)
 	if err := New(f.dir).PutSecrets(map[string]string{ProviderSecretID("openai"): "sk-oai-0311"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	body := strings.TrimPrefix(readCredentials(t, f.dir)[ProviderSecretID("openai")], ProviderPrefix)
-	if plain, ok := unsealEncoded(main, body); !ok || plain != "sk-oai-0311" {
-		t.Fatal("明文没变的旧条目也应改用 vault.key 加密")
+	if len(preRecoveryBackups(t, f.dir)) != 1 {
+		t.Fatal("改写旧主密钥加密的条目前应先备份")
+	}
+	if !sealedWith(t, main, readCredentials(t, f.dir)[ProviderSecretID("openai")]) {
+		t.Fatal("明文没变的旧条目也应改用 vault.key 重写")
 	}
 }
 
-// vault.legacy.json 坏了也照样找回，但不覆写它，免得冲掉里面可能还有用的旧主密钥。
-func TestLegacyKeyBrokenStateFileIsLeftUntouched(t *testing.T) {
+// vault.legacy.json 读不出时原样留着，不覆写，免得冲掉里面已找回的旧主密钥。
+func TestBrokenLegacyStateIsLeftUntouched(t *testing.T) {
 	f := newLegacyFixture(t)
 	seedUpgrader(t, f)
 	statePath := filepath.Join(f.dir, legacyStateFileName)
-	if err := os.WriteFile(statePath, []byte("{"), 0o600); err != nil {
+	if err := os.WriteFile(statePath, []byte("{broken"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	f.install(false)
-
-	keys, err := NewProviderKeyTracker(New(f.dir)).Hydrate([]string{"anthropic", "openai"})
-	if err != nil || keys["openai"] != "sk-oai-0311" {
-		t.Fatalf("状态文件坏了也应从钥匙串找回，keys=%v err=%v", keys, err)
+	f.install()
+	out := RecoverLegacyKeys(f.dir)
+	if out.Found != 1 || !errors.Is(out.Err, errLegacyStateBroken) {
+		t.Fatalf("应找回但报告记录没写成：%+v", out)
 	}
-	if raw, err := os.ReadFile(statePath); err != nil || string(raw) != "{" {
-		t.Fatalf("不应覆写读不懂的状态文件，got=%q err=%v", raw, err)
+	if raw, _ := os.ReadFile(statePath); string(raw) != "{broken" {
+		t.Fatal("读不出的 vault.legacy.json 不能被覆写")
 	}
 }

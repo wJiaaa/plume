@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"plume/internal/infra/storage/atomicfile"
 )
@@ -68,8 +70,12 @@ func (v *Vault) secrets() (map[string]string, map[string]bool, error) {
 	return out, sealedOnly, nil
 }
 
-// resealLocked 把旧主密钥解开的条目用主密钥重新加密写回 credentials.json；失败就留到下次读取再试，不影响这次读出的明文。
+// resealLocked 把旧主密钥解开的条目用主密钥重新加密写回 credentials.json，重写前先另存迁移前备份。
+// 另存或重写失败都只是留到下次读取再迁：旧密文照旧在、照旧能用 vault.legacy.json 解开，不影响这次读出的明文。
 func (v *Vault) resealLocked(rawMap, stale map[string]string) {
+	if v.backupBeforeMigrationLocked() != nil {
+		return
+	}
 	next := maps.Clone(rawMap)
 	for id, plain := range stale {
 		sealed, err := v.Seal(plain)
@@ -108,6 +114,7 @@ func (v *Vault) PutSecrets(entries map[string]string, keep func(id string) bool)
 		}
 	}
 
+	migrate := map[string]string{}
 	for id, val := range entries {
 		if val == "" {
 			if _, exists := next[id]; exists {
@@ -126,8 +133,11 @@ func (v *Vault) PutSecrets(entries map[string]string, keep func(id string) bool)
 			if uerr != nil && !errors.Is(uerr, ErrKeyInvalid) {
 				return uerr
 			}
-			// 旧主密钥解开的条目即使明文没变也要用主密钥重写，迁移才算完成。
-			if uerr == nil && ok && !stale && prevPlain == val {
+			if uerr == nil && ok && prevPlain == val {
+				// 明文没变：主密钥加密的不用动；旧主密钥加密的要改用主密钥重写迁移才算完成，但得先另存迁移前备份。
+				if stale {
+					migrate[id] = val
+				}
 				continue
 			}
 		}
@@ -137,6 +147,17 @@ func (v *Vault) PutSecrets(entries map[string]string, keep func(id string) bool)
 		}
 		next[id] = sealed
 		changed = true
+	}
+	// 备份没存成就先不迁，用户这次真正改动的 Key 照常写入；旧密文留着，下次读取再迁。
+	if len(migrate) > 0 && v.backupBeforeMigrationLocked() == nil {
+		for id, val := range migrate {
+			sealed, serr := v.Seal(val)
+			if serr != nil {
+				return serr
+			}
+			next[id] = sealed
+			changed = true
+		}
 	}
 
 	if !changed {
@@ -280,6 +301,24 @@ func (v *Vault) readRawSecretsLocked() (map[string]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// backupBeforeMigrationLocked 在把旧主密钥加密的条目改用 vault.key 重写前，把 credentials.json 原样另存为
+// credentials.json.pre-recovery-<秒>（0600 原子写）；同一秒已经存过就不重复存，保住最早那份。没有 credentials.json 时不用备份。
+// 确认找回的 API Key 都能用之后，这些备份可以删掉。
+func (v *Vault) backupBeforeMigrationLocked() error {
+	raw, err := os.ReadFile(v.credFile)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	path := v.credFile + ".pre-recovery-" + strconv.FormatInt(time.Now().Unix(), 10)
+	if _, err := os.Stat(path); err == nil {
+		return nil
+	}
+	return atomicfile.WritePrivate(path, raw)
 }
 
 func (v *Vault) writeRawSecretsLocked(secrets map[string]string) error {

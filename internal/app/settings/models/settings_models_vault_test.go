@@ -27,8 +27,8 @@ func vaultTestProvider(id, name, key string) llm.ProviderConfig {
 	}
 }
 
-// seedUnreadableKey 存两家供应商，再把第二家的密文换成别的主密钥加密的版本：盘上有、却解不开。
-func seedUnreadableKey(t *testing.T, dataDir string) {
+// seedUnreadableKey 存两家供应商，再把第二家的密文换成别的主密钥加密的版本：盘上有、却解不开。返回那把别的主密钥。
+func seedUnreadableKey(t *testing.T, dataDir string) []byte {
 	t.Helper()
 	if err := providers.NewStore(dataDir).Save([]llm.ProviderConfig{
 		vaultTestProvider("prov-1", "OpenAI Custom", "sk-one"),
@@ -60,6 +60,11 @@ func seedUnreadableKey(t *testing.T, dataDir string) {
 	if err := os.WriteFile(filepath.Join(dataDir, "credentials.json"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	key, err := os.ReadFile(filepath.Join(other, "vault.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
 }
 
 func bootVaultTestApp(t *testing.T, dataDir string) (*state.App, *Host) {

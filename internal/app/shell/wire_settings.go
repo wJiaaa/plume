@@ -43,6 +43,12 @@ func (a *app) wireSettingsHosts() {
 			Snapshot:       func() ([]setproviders.ExternalEngineModel, bool) { return nil, false },
 			WarmupAll:      func() {},
 		},
+		// SSH 宿主在插件槽装配时才创建，这里按调用时取，免得绑到还没创建的宿主上。
+		SSHRecovery: setproviders.SSHRecovery{
+			Locked:     func() int { return a.ssh.LockedHostBackups() },
+			Retry:      func() (int, error) { return a.ssh.RetryHostRecovery() },
+			TakeMerged: func() int { return a.ssh.TakeMergedHosts() },
+		},
 	}
 	a.settings.models = setmodels.Host{
 		ToggleModelStar: bind1(s, chatmodelmenu.ToggleModelStar),

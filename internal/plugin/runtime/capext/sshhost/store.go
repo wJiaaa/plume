@@ -36,7 +36,9 @@ type Store struct {
 	hosts         []Host
 	knownHosts    map[string]KnownHost
 	recoveredFrom string
-	nowFn         func() time.Time
+	// mergedHosts 是打开主机库时从挪旁备份并回来的主机数，应用取走后提示一次「已找回 N 台 SSH 主机」。
+	mergedHosts int
+	nowFn       func() time.Time
 }
 
 // OpenStore 打开指定数据目录下的加密 SSH 主机库，兼容 <DataDir>/ssh-hosts.vault 与 vault.PluginSecrets("plume.ssh")。

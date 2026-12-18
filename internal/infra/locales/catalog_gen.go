@@ -13581,6 +13581,364 @@ func (msgs Messages) ProviderVaultUnreadableNotice() string {
 	return Catalog.Format(msgs.locale, "providerVaultUnreadableNotice", nil)
 }
 
+// VaultRecoveryTitle says "找回 v0.3.11 保存的密钥"
+// in the language the app shows.
+//
+// Title of the startup dialog that asks before reading the v0.3.11 master
+// key from the system credential store.
+func VaultRecoveryTitle() string {
+	return Catalog.Say("vaultRecoveryTitle", nil)
+}
+
+// VaultRecoveryTitle says "找回 v0.3.11 保存的密钥"
+// in the language of msgs.
+//
+// Title of the startup dialog that asks before reading the v0.3.11 master
+// key from the system credential store.
+func (msgs Messages) VaultRecoveryTitle() string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryTitle", nil)
+}
+
+// VaultRecoveryDetail says "v0.3.11 把加密用的主密钥存进了{store}，这一版不会自己去读，所以这些暂时打不开：{items…"
+// in the language the app shows.
+func VaultRecoveryDetail(store string, items string) string {
+	return Catalog.Say("vaultRecoveryDetail", map[string]any{"store": store, "items": items})
+}
+
+// VaultRecoveryDetail says "v0.3.11 把加密用的主密钥存进了{store}，这一版不会自己去读，所以这些暂时打不开：{items…"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryDetail(store string, items string) string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryDetail", map[string]any{"store": store, "items": items})
+}
+
+// VaultRecoveryHintMac says "点「找回」后，系统会请求钥匙串授权，请点「允许」。"
+// in the language the app shows.
+func VaultRecoveryHintMac() string {
+	return Catalog.Say("vaultRecoveryHintMac", nil)
+}
+
+// VaultRecoveryHintMac says "点「找回」后，系统会请求钥匙串授权，请点「允许」。"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryHintMac() string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryHintMac", nil)
+}
+
+// VaultRecoveryHintWindows says "点「找回」后会从 Windows 凭据管理器读取，不会弹出授权窗口。"
+// in the language the app shows.
+func VaultRecoveryHintWindows() string {
+	return Catalog.Say("vaultRecoveryHintWindows", nil)
+}
+
+// VaultRecoveryHintWindows says "点「找回」后会从 Windows 凭据管理器读取，不会弹出授权窗口。"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryHintWindows() string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryHintWindows", nil)
+}
+
+// VaultRecoveryHintLinux says "点「找回」后会从系统密钥环读取；如果密钥环上了锁，请按提示解锁。"
+// in the language the app shows.
+func VaultRecoveryHintLinux() string {
+	return Catalog.Say("vaultRecoveryHintLinux", nil)
+}
+
+// VaultRecoveryHintLinux says "点「找回」后会从系统密钥环读取；如果密钥环上了锁，请按提示解锁。"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryHintLinux() string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryHintLinux", nil)
+}
+
+// VaultRecoveryLaterHint says "选「稍后」也没关系：读不出的数据会原样留着，随时可以在「设置 › …"
+// in the language the app shows.
+func VaultRecoveryLaterHint() string {
+	return Catalog.Say("vaultRecoveryLaterHint", nil)
+}
+
+// VaultRecoveryLaterHint says "选「稍后」也没关系：读不出的数据会原样留着，随时可以在「设置 › …"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryLaterHint() string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryLaterHint", nil)
+}
+
+// VaultRecoveryAction says "找回"
+// in the language the app shows.
+func VaultRecoveryAction() string {
+	return Catalog.Say("vaultRecoveryAction", nil)
+}
+
+// VaultRecoveryAction says "找回"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryAction() string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryAction", nil)
+}
+
+// VaultRecoveryLater says "稍后"
+// in the language the app shows.
+func VaultRecoveryLater() string {
+	return Catalog.Say("vaultRecoveryLater", nil)
+}
+
+// VaultRecoveryLater says "稍后"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryLater() string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryLater", nil)
+}
+
+// VaultRecoveryBusy says "正在找回…"
+// in the language the app shows.
+func VaultRecoveryBusy() string {
+	return Catalog.Say("vaultRecoveryBusy", nil)
+}
+
+// VaultRecoveryBusy says "正在找回…"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryBusy() string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryBusy", nil)
+}
+
+// VaultRecoveryStoreMac says "系统钥匙串"
+// in the language the app shows.
+//
+// Name of the system credential store on macOS, used inside other recovery
+// messages.
+func VaultRecoveryStoreMac() string {
+	return Catalog.Say("vaultRecoveryStoreMac", nil)
+}
+
+// VaultRecoveryStoreMac says "系统钥匙串"
+// in the language of msgs.
+//
+// Name of the system credential store on macOS, used inside other recovery
+// messages.
+func (msgs Messages) VaultRecoveryStoreMac() string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryStoreMac", nil)
+}
+
+// VaultRecoveryStoreWindows says "系统凭据管理器"
+// in the language the app shows.
+//
+// Name of the system credential store on Windows, used inside other
+// recovery messages.
+func VaultRecoveryStoreWindows() string {
+	return Catalog.Say("vaultRecoveryStoreWindows", nil)
+}
+
+// VaultRecoveryStoreWindows says "系统凭据管理器"
+// in the language of msgs.
+//
+// Name of the system credential store on Windows, used inside other
+// recovery messages.
+func (msgs Messages) VaultRecoveryStoreWindows() string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryStoreWindows", nil)
+}
+
+// VaultRecoveryStoreLinux says "系统密钥环"
+// in the language the app shows.
+//
+// Name of the system credential store on Linux, used inside other recovery
+// messages.
+func VaultRecoveryStoreLinux() string {
+	return Catalog.Say("vaultRecoveryStoreLinux", nil)
+}
+
+// VaultRecoveryStoreLinux says "系统密钥环"
+// in the language of msgs.
+//
+// Name of the system credential store on Linux, used inside other recovery
+// messages.
+func (msgs Messages) VaultRecoveryStoreLinux() string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryStoreLinux", nil)
+}
+
+// VaultRecoveryReasonMac says "可能点了「拒绝」"
+// in the language the app shows.
+func VaultRecoveryReasonMac() string {
+	return Catalog.Say("vaultRecoveryReasonMac", nil)
+}
+
+// VaultRecoveryReasonMac says "可能点了「拒绝」"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryReasonMac() string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryReasonMac", nil)
+}
+
+// VaultRecoveryReasonWindows says "凭据管理器暂时不可用"
+// in the language the app shows.
+func VaultRecoveryReasonWindows() string {
+	return Catalog.Say("vaultRecoveryReasonWindows", nil)
+}
+
+// VaultRecoveryReasonWindows says "凭据管理器暂时不可用"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryReasonWindows() string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryReasonWindows", nil)
+}
+
+// VaultRecoveryReasonLinux says "密钥环可能还没解锁"
+// in the language the app shows.
+func VaultRecoveryReasonLinux() string {
+	return Catalog.Say("vaultRecoveryReasonLinux", nil)
+}
+
+// VaultRecoveryReasonLinux says "密钥环可能还没解锁"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryReasonLinux() string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryReasonLinux", nil)
+}
+
+// VaultRecoveryKeysOf says "{names} 的 API Key"
+// in the language the app shows.
+//
+// Recovery item naming the providers whose API keys are affected.
+func VaultRecoveryKeysOf(names string) string {
+	return Catalog.Say("vaultRecoveryKeysOf", map[string]any{"names": names})
+}
+
+// VaultRecoveryKeysOf says "{names} 的 API Key"
+// in the language of msgs.
+//
+// Recovery item naming the providers whose API keys are affected.
+func (msgs Messages) VaultRecoveryKeysOf(names string) string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryKeysOf", map[string]any{"names": names})
+}
+
+// VaultRecoverySSHHosts says "{count} 台 SSH 主机"
+// in the language the app shows.
+func VaultRecoverySSHHosts(count int) string {
+	return Catalog.Say("vaultRecoverySSHHosts", map[string]any{"count": count})
+}
+
+// VaultRecoverySSHHosts says "{count} 台 SSH 主机"
+// in the language of msgs.
+func (msgs Messages) VaultRecoverySSHHosts(count int) string {
+	return Catalog.Format(msgs.locale, "vaultRecoverySSHHosts", map[string]any{"count": count})
+}
+
+// VaultRecoverySSHLibraries says "{count} 份 SSH 主机库"
+// in the language the app shows.
+func VaultRecoverySSHLibraries(count int) string {
+	return Catalog.Say("vaultRecoverySSHLibraries", map[string]any{"count": count})
+}
+
+// VaultRecoverySSHLibraries says "{count} 份 SSH 主机库"
+// in the language of msgs.
+func (msgs Messages) VaultRecoverySSHLibraries(count int) string {
+	return Catalog.Format(msgs.locale, "vaultRecoverySSHLibraries", map[string]any{"count": count})
+}
+
+// VaultRecoveryJoin says "{first} 和 {second}"
+// in the language the app shows.
+func VaultRecoveryJoin(first string, second string) string {
+	return Catalog.Say("vaultRecoveryJoin", map[string]any{"first": first, "second": second})
+}
+
+// VaultRecoveryJoin says "{first} 和 {second}"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryJoin(first string, second string) string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryJoin", map[string]any{"first": first, "second": second})
+}
+
+// VaultRecoveryDone says "已找回 {items}。"
+// in the language the app shows.
+func VaultRecoveryDone(items string) string {
+	return Catalog.Say("vaultRecoveryDone", map[string]any{"items": items})
+}
+
+// VaultRecoveryDone says "已找回 {items}。"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryDone(items string) string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryDone", map[string]any{"items": items})
+}
+
+// VaultRecoveryPartialRetry says "已找回 {items}；还没找回：{left}。可以在「设置 › 模型」再点「找回」。"
+// in the language the app shows.
+func VaultRecoveryPartialRetry(items string, left string) string {
+	return Catalog.Say("vaultRecoveryPartialRetry", map[string]any{"items": items, "left": left})
+}
+
+// VaultRecoveryPartialRetry says "已找回 {items}；还没找回：{left}。可以在「设置 › 模型」再点「找回」。"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryPartialRetry(items string, left string) string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryPartialRetry", map[string]any{"items": items, "left": left})
+}
+
+// VaultRecoveryPartialReenter says "已找回 {items}；还是解不开：{left}。原样留着没删，需要的话请重新填写。"
+// in the language the app shows.
+func VaultRecoveryPartialReenter(items string, left string) string {
+	return Catalog.Say("vaultRecoveryPartialReenter", map[string]any{"items": items, "left": left})
+}
+
+// VaultRecoveryPartialReenter says "已找回 {items}；还是解不开：{left}。原样留着没删，需要的话请重新填写。"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryPartialReenter(items string, left string) string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryPartialReenter", map[string]any{"items": items, "left": left})
+}
+
+// VaultRecoveryFailed says "没能读取{store}（{reason}），还没找回：{left}。数据原样留着没删，随时可以在「设置 › …"
+// in the language the app shows.
+func VaultRecoveryFailed(store string, reason string, left string) string {
+	return Catalog.Say("vaultRecoveryFailed", map[string]any{"store": store, "reason": reason, "left": left})
+}
+
+// VaultRecoveryFailed says "没能读取{store}（{reason}），还没找回：{left}。数据原样留着没删，随时可以在「设置 › …"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryFailed(store string, reason string, left string) string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryFailed", map[string]any{"store": store, "reason": reason, "left": left})
+}
+
+// VaultRecoveryAbsent says "{store}里没有 v0.3.11 保存的密钥，找不回：{left}。原样留着没删，需要的话请重新填写。"
+// in the language the app shows.
+func VaultRecoveryAbsent(store string, left string) string {
+	return Catalog.Say("vaultRecoveryAbsent", map[string]any{"store": store, "left": left})
+}
+
+// VaultRecoveryAbsent says "{store}里没有 v0.3.11 保存的密钥，找不回：{left}。原样留着没删，需要的话请重新填写。"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryAbsent(store string, left string) string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryAbsent", map[string]any{"store": store, "left": left})
+}
+
+// VaultRecoveryUndecryptable says "已读到 v0.3.11 保存的密钥，但还是解不开：{left}。原样留着没删，需要的话请重新填写。"
+// in the language the app shows.
+func VaultRecoveryUndecryptable(left string) string {
+	return Catalog.Say("vaultRecoveryUndecryptable", map[string]any{"left": left})
+}
+
+// VaultRecoveryUndecryptable says "已读到 v0.3.11 保存的密钥，但还是解不开：{left}。原样留着没删，需要的话请重新填写。"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryUndecryptable(left string) string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryUndecryptable", map[string]any{"left": left})
+}
+
+// VaultRecoveryBanner says "暂时读不出来：{items}。原样留着没删，如果是在 v0.3.11 …"
+// in the language the app shows.
+//
+// Warning banner in Settings › Models when unreadable data may be
+// recoverable from the v0.3.11 master key.
+func VaultRecoveryBanner(items string) string {
+	return Catalog.Say("vaultRecoveryBanner", map[string]any{"items": items})
+}
+
+// VaultRecoveryBanner says "暂时读不出来：{items}。原样留着没删，如果是在 v0.3.11 …"
+// in the language of msgs.
+//
+// Warning banner in Settings › Models when unreadable data may be
+// recoverable from the v0.3.11 master key.
+func (msgs Messages) VaultRecoveryBanner(items string) string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryBanner", map[string]any{"items": items})
+}
+
+// VaultRecoveryNotice says "有供应商已保存的 API Key 暂时读不出来，请到「设置 › 模型」点「找回」。"
+// in the language the app shows.
+func VaultRecoveryNotice() string {
+	return Catalog.Say("vaultRecoveryNotice", nil)
+}
+
+// VaultRecoveryNotice says "有供应商已保存的 API Key 暂时读不出来，请到「设置 › 模型」点「找回」。"
+// in the language of msgs.
+func (msgs Messages) VaultRecoveryNotice() string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryNotice", nil)
+}
+
 // ProviderLegacyImportTitle says "从旧版 Plume 导入"
 // in the language the app shows.
 func ProviderLegacyImportTitle() string {

@@ -149,6 +149,38 @@ func (h *Host) Service() *sshhost.Service {
 	return h.svc.Load()
 }
 
+// hostStore 返回已打开的 SSH 主机库；服务没初始化或已关闭时为 nil。
+func (h *Host) hostStore() *sshhost.Store {
+	if svc := h.Service(); svc != nil {
+		return svc.Store()
+	}
+	return nil
+}
+
+// LockedHostBackups 返回还没并回来的挪旁主机库份数（只数文件），供找回 v0.3.11 旧主密钥的入口判断要不要提 SSH 主机库。
+func (h *Host) LockedHostBackups() int {
+	if st := h.hostStore(); st != nil {
+		return st.LockedBackups()
+	}
+	return 0
+}
+
+// RetryHostRecovery 在用户找回 v0.3.11 的旧主密钥后，把挪旁的主机库再并一次，返回并回来的主机数。
+func (h *Host) RetryHostRecovery() (int, error) {
+	if st := h.hostStore(); st != nil {
+		return st.RetryRecovery()
+	}
+	return 0, nil
+}
+
+// TakeMergedHosts 返回打开主机库时已从挪旁备份并回来、还没提示过的主机数并清零。
+func (h *Host) TakeMergedHosts() int {
+	if st := h.hostStore(); st != nil {
+		return st.TakeMergedHosts()
+	}
+	return 0
+}
+
 // EnsureService 幂等初始化主壳特权 SSH 宿主服务，并接通按租约定向投递的实时事件、角标与断连中继回收。
 // 使用 atomic.Pointer.CompareAndSwap 发布单例，零互斥锁；宿主关闭后拒绝新建并直接返回 nil。
 func (h *Host) EnsureService(dataDir string) *sshhost.Service {

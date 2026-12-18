@@ -19,9 +19,12 @@ type Host struct {
 	SetGateway                        func(gateway magpie.Gateway)
 	SyncSessionModelAndEffortOnSwitch func()
 	ExternalEngines                   *ExternalEngineSource
+	// SSHRecovery 由主壳接到 SSH 主机库，找回 v0.3.11 的旧主密钥时一并处理挪旁的主机库。
+	SSHRecovery SSHRecovery
 
 	// activeTests 仅在主线程读写，持有运行态连接探测的取消句柄与防竞态世代序号。
 	activeTests *providerTestStore
+	recovery    vaultRecovery
 }
 
 func (h *Host) orEmpty() *Host {
@@ -77,8 +80,12 @@ func LoadErrorNotice(a *state.App, err error) string {
 		return ""
 	}
 	if store := a.ProviderStore; store != nil && store.UnreadableError() != nil {
-		if store.VaultUnreadable() {
+		switch {
+		case store.VaultUnreadable():
 			return locales.ProviderVaultUnreadableNotice()
+		case VaultRecoverable(a):
+			// 可能是 v0.3.11 存的，先指去「找回」，免得用户白白重填。
+			return locales.VaultRecoveryNotice()
 		}
 		return locales.ProviderKeysUnreadableNotice()
 	}

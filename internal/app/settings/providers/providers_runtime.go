@@ -45,7 +45,8 @@ func (a *view) dropResolvedVaultNotice(store *providers.Store) {
 	if store.UnreadableError() != nil {
 		return
 	}
-	if t := a.app.ErrorText; t != "" && (t == locales.ProviderKeysUnreadableNotice() || t == locales.ProviderVaultUnreadableNotice()) {
+	switch a.app.ErrorText {
+	case locales.ProviderKeysUnreadableNotice(), locales.ProviderVaultUnreadableNotice(), locales.VaultRecoveryNotice():
 		a.app.ErrorText = ""
 		a.app.Signals.Notify(kit.DomainChat)
 	}

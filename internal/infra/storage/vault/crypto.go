@@ -29,7 +29,7 @@ func (v *Vault) Seal(plaintext string) (string, error) {
 	return ProviderPrefix + base64.StdEncoding.EncodeToString(raw), nil
 }
 
-// Unseal 解密供应商凭据（仅接受 v1: 前缀，绝不兼容明文）；主密钥解不开时再试 v0.3.11 的旧主密钥（见 legacy.go）。
+// Unseal 解密供应商凭据（仅接受 v1: 前缀，绝不兼容明文）；主密钥解不开时再试已找回的 v0.3.11 旧主密钥（见 legacy.go），从不读系统凭据库。
 // 返回值：(明文, 是否成功解封, 致命钥匙读错)。
 // 约定：前缀不符、Base64 损坏或认证标签不匹配返回 ("", false, nil)；钥匙文件本身不可读返回 ("", false, err)。
 func (v *Vault) Unseal(sealed string) (string, bool, error) {
@@ -70,7 +70,7 @@ func (p *PluginVault) Seal(plaintext string) (string, error) {
 	return PluginPrefix + base64.StdEncoding.EncodeToString(raw), nil
 }
 
-// Unseal 使用插件专属 HKDF 派生子密钥解密值，解不开时再试 v0.3.11 的旧主密钥；都没有时返回 ("", false, nil) 且不触发建钥。
+// Unseal 使用插件专属 HKDF 派生子密钥解密值，解不开时再试已找回的 v0.3.11 旧主密钥；都没有时返回 ("", false, nil) 且不触发建钥。
 func (p *PluginVault) Unseal(sealed string) (string, bool, error) {
 	plain, ok, _, err := p.UnsealMigrating(sealed)
 	return plain, ok, err
@@ -91,11 +91,7 @@ func (p *PluginVault) UnsealMigrating(sealed string) (plain string, ok, stale bo
 			return plain, true, false, nil
 		}
 	}
-	for i := 0; ; i++ {
-		legacy := legacyCandidate(p.vault.dir, i)
-		if legacy == nil {
-			return "", false, false, nil
-		}
+	for _, legacy := range legacyKeys(p.vault.dir) {
 		legacySub, derr := DerivePluginKey(legacy, p.plugin)
 		if derr != nil {
 			continue
@@ -104,6 +100,7 @@ func (p *PluginVault) UnsealMigrating(sealed string) (plain string, ok, stale bo
 			return plain, true, p.vault.settleLegacy(subKey != nil, legacy), nil
 		}
 	}
+	return "", false, false, nil
 }
 
 // derivePluginKey 按旧版精确 HKDF 参数派生 32 字节插件子密钥并缓存：
