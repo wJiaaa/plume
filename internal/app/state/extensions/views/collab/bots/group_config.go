@@ -20,9 +20,11 @@ import (
 )
 
 const (
-	groupConfigWidth  = 620
-	memberAvatarSize  = 28
-	defaultSelectSize = 240
+	groupConfigWidth = 620
+	memberAvatarSize = 28
+	// memberRowAvatarSize 是「添加成员」列表行里的小头像。
+	memberRowAvatarSize = 22
+	defaultSelectSize   = 240
 )
 
 type groupConfig struct {
@@ -310,7 +312,7 @@ func (gc *groupConfig) buildAddPopover() {
 						ExtraStyle: []s.Attr{theme.HoverOf(r)},
 						OnClick:    func() { gc.addMember(botID) },
 						Children: func(primitive.InteractiveState) {
-							buildAvatar("bots-gcfg-add-av-"+botID, deps, func() string { return bot().Avatar }, mentionRowSize)
+							buildAvatar("bots-gcfg-add-av-"+botID, deps, func() string { return bot().Avatar }, memberRowAvatarSize)
 							ui.Text(func() string { return bot().Name }).Style(
 								s.FontSize(theme.FontControl), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
 								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
