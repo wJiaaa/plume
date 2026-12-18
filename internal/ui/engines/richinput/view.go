@@ -46,6 +46,7 @@ type Options struct {
 	ChipsVersion      func() int          // 可选响应式芯片版本号
 	OnChipClick       func(id string, rect ui.Rect)
 	OnChipContextMenu func(id string, m *ui.Menu)
+	OnChipRightClick  func(id string, pt ui.Point) // 优先于 OnChipContextMenu，用于以 overlay.Popover 渲染芯片右键菜单
 	OnKey             func(key ui.Key, mods ui.Modifiers) bool
 	OnComposeChange   func(preedit string) // 可选 IME 预编辑文本变更回调（空串表示退出组合态）
 	BuildChipCopyData func(plain, markdown string, chipIDs []string) (transfer.Data, bool)
@@ -266,9 +267,16 @@ func (v *richInputViewCtx) buildEditorOptions() richtext.EditorOptions {
 		menuFn = func(m *ui.Menu) { m.EditItems() }
 	}
 	resolvedMenu := func(m *ui.Menu) {
-		if v.st.contextChipID != "" && v.opts.OnChipContextMenu != nil {
-			v.opts.OnChipContextMenu(v.st.contextChipID, m)
-			return
+		theme.StylePopoverMenu(m)
+		if v.st.contextChipID != "" {
+			if v.opts.OnChipRightClick != nil {
+				// 芯片右键已由 OnChipRightClick 交由 overlay.Popover 渲染，返回空菜单抑制 richtext 编辑菜单弹出。
+				return
+			}
+			if v.opts.OnChipContextMenu != nil {
+				v.opts.OnChipContextMenu(v.st.contextChipID, m)
+				return
+			}
 		}
 		menuFn(m)
 	}
@@ -449,7 +457,7 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 		wrapPad = s.Padding(opts.PadTop, opts.PadRight-v.layout.padX, opts.PadBottom, opts.PadLeft-v.layout.padX)
 	}
 	v.wrap = ui.Box().Key(v.layout.key+"-wrap").Ref(&v.wrap).Ref(&st.wrapEl).Style(s.Width(s.Fill), wrapPad)
-	wireWrapInteractions(st, v.wrap, &v.ed, v.hoverChipRev, &v.modsDown, &v.modsUp)
+	wireWrapInteractions(st, v.wrap, &v.ed, v.hoverChipRev, &v.modsDown, &v.modsUp, opts.OnChipRightClick)
 	ui.AfterFrame(func() {
 		if v.wrap.Valid() && v.st.viewGen == v.myViewGen {
 			v.syncHeightNow()

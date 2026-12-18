@@ -187,25 +187,34 @@ func TestDeliveryCardVisualParityPopoverAndZeroFileSuppression(t *testing.T) {
 	if popUndo, okPopUndo := tt.Find(m.DeliveryUndoFileTip()); okPopUndo && !(popUndo.Y < firstRow.Y) {
 		t.Fatalf("Diff 预览弹层应弹在文件行正上方，popUndo=%+v row=%+v", popUndo, firstRow)
 	}
-	// 右键文件行应立即收起悬停预览弹层，并通过原生 Element.ContextMenu 触发预览打开动作。
+	// 右键文件行应立即收起悬停预览弹层，并通过自研 overlay.Popover 右键菜单触发预览打开动作。
 	tt.RightClickAt(ui.Point{X: firstRow.X + firstRow.W/2, Y: firstRow.Y + firstRow.H/2})
+	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	if entry.PreviewPath != "" {
-		t.Fatalf("右键文件行展开原生菜单时应立即收起悬停预览弹层，previewPath=%q", entry.PreviewPath)
+		t.Fatalf("右键文件行展开菜单时应立即收起悬停预览弹层，previewPath=%q", entry.PreviewPath)
 	}
 	wantMenu := []string{
 		m.MdContextOpenInFiles(),
 		m.SettingsRevealInFinder(),
-		"-",
 		m.MdContextCopyRelPath(),
 		m.MdContextCopyAbsPath(),
 	}
-	if !slices.Equal(tt.Menu(), wantMenu) {
-		t.Fatalf("文件行原生右键菜单项不符：got=%q want=%q", tt.Menu(), wantMenu)
+	var gotMenu []string
+	for _, acc := range tt.AccessAll() {
+		if acc.Role == ui.RoleMenuItem {
+			gotMenu = append(gotMenu, acc.Name)
+		}
 	}
-	if err := tt.ChooseMenuItem(m.MdContextOpenInFiles()); err != nil {
-		t.Fatalf("触发原生文件行右键菜单「在预览中打开」失败：%v", err)
+	if !slices.Equal(gotMenu, wantMenu) {
+		t.Fatalf("文件行右键菜单项不符：got=%q want=%q", gotMenu, wantMenu)
 	}
+	openItem, okOpen := tt.AccessByRole(ui.RoleMenuItem, m.MdContextOpenInFiles())
+	if !okOpen {
+		t.Fatalf("未找到文件行右键菜单「在预览中打开」项，got=%q", gotMenu)
+	}
+	tt.ClickAt(openItem.Bounds.Center())
+	tt.Advance(150 * time.Millisecond)
 	tt.Frame()
 	wantReadme := filepath.Join(ws, "README.md")
 	if resolved, err := filepath.EvalSymlinks(wantReadme); err == nil {

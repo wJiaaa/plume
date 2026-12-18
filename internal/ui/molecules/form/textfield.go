@@ -146,7 +146,7 @@ func TextField(spec TextFieldSpec) (box, input ui.Element) {
 				}),
 			).
 			Disabled(spec.Disabled).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			ContextMenu(theme.EditContextMenu)
 		if spec.Ref != nil {
 			input.Ref(spec.Ref)
 		}
@@ -285,7 +285,7 @@ func TextArea(spec TextAreaSpec) (box, input ui.Element) {
 		}
 		input.Style(inAttrs...).
 			Disabled(spec.Disabled).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			ContextMenu(theme.EditContextMenu)
 		if spec.Ref != nil {
 			input.Ref(spec.Ref)
 		}

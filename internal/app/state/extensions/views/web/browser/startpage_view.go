@@ -455,7 +455,7 @@ func (c *startPageController) buildSearchCapsule(
 		})
 		in := ti.Key("sp-search-input-"+panelKey).
 			Label(locales.BrowserAddressPlaceholder).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
+			ContextMenu(theme.EditContextMenu).
 			Style(
 				s.Grow(1), s.MinWidth(0), s.FontSize(theme.FontSmall),
 				theme.StyleOf(r, func(cur theme.Palette) s.Attr {

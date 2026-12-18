@@ -1,10 +1,12 @@
-// tooltip.go 提供统一 Tooltip 视觉样式与锚定方向（上/下/右/左）附加原语，
-// 直接委托 MyGo 原生 Element.Tooltip / TooltipPlacement 与 Context.SetTooltipStyle 管理显隐与定位。
+// tooltip.go 提供统一 Tooltip 与 MyGo PopoverMenus 视觉样式及锚定原语，
+// 供全站（含无法反向依赖 molecules/overlay 的 L2 引擎与 L3 文本编辑右键菜单）共享单一视觉事实源。
 package theme
 
 import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/motion"
 )
 
 // TooltipPlacement 定义 Tooltip 相对锚点控件的优先弹出方向。
@@ -67,4 +69,52 @@ func AttachTooltipWithHover[V ui.StringValue](anchor ui.Element, text V, placeme
 	default:
 		return anchor
 	}
+}
+
+// StylePopoverMenu 将 MyGo 自绘菜单（PopoverMenus）的面板、条目与分隔线样式对齐到 overlay.Popover 规范。
+// 因为 MyGo 的 m.Submenu 仅拷贝调用瞬间父菜单的样式，所以必须在任何 m.Submenu 调用之前执行。
+func StylePopoverMenu(m *ui.Menu) {
+	if m == nil {
+		return
+	}
+	cur := Peek()
+	rowRadius := max(float32(0), cur.RCard-4)
+	panelAttrs := []s.Attr{
+		s.Padding(4),
+		s.MinWidth(160),
+		s.Radius(cur.RCard),
+		s.Background(cur.Float),
+		s.BorderWidth(1),
+		s.BorderColor(cur.LineFloat),
+		PopoverShadowAttr(cur.DarkMix),
+		s.Overflow(s.Scroll),
+	}
+	if !cur.Reduced && !motion.Peek().Reduced {
+		panelAttrs = append(panelAttrs, MotionAttr(motion.OverlayMenu(motion.AnchorBottom)))
+	}
+	m.Style(panelAttrs...)
+	m.ItemStyle(
+		s.Direction(s.Horizontal),
+		s.Align(s.Center),
+		s.Gap(8),
+		s.Padding(0, 8),
+		s.MinHeight(28),
+		s.Radius(rowRadius),
+		s.FontSize(FontTitle),
+	)
+	m.SeparatorStyle(
+		s.Height(1),
+		s.Margin(5, 8),
+		s.NoShrink(true),
+		s.Background(cur.LineFloat.Alpha(0.60)),
+	)
+}
+
+// EditContextMenu 先套用统一 PopoverMenus 样式，再追加 MyGo 内置文本编辑菜单项（剪切/复制/粘贴/全选等）。
+func EditContextMenu(m *ui.Menu) {
+	if m == nil {
+		return
+	}
+	StylePopoverMenu(m)
+	m.EditItems()
 }

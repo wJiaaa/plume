@@ -250,7 +250,7 @@ func buildAddUserMemoryBar(r ui.Reader[theme.Palette], st *State, host Host, ic 
 				FocusBind(st.focusSig, "new-user-memory").
 				Label(locales.MemAddUserAction).
 				Style(s.PlaceholderColor(inkFaint), s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
-				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+				ContextMenu(theme.EditContextMenu)
 		})
 
 		emptyDraft := ui.NewMemo(func() bool { return strings.TrimSpace(st.newUserDraftSig.Get()) == "" })

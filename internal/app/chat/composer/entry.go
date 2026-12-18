@@ -314,9 +314,9 @@ func OpenSentAttachmentTargetFor(a *state.App, h *Host, sessionID string, target
 	newView(a, h).openSentAttachmentTargetFor(sessionID, target, onPreviewImage)
 }
 
-// BuildSentAttachmentContextMenu 构建已发消息附件芯片的只读右键菜单（与输入框同源，无剪切/移除项）。
-func BuildSentAttachmentContextMenu(a *state.App, h *Host, target kit.SentAttachment, onPreviewImage func(), menu *ui.Menu) {
-	newView(a, h).buildSentAttachmentContextMenu(target, onPreviewImage, nil, menu)
+// RenderSentAttachmentMenu 使用 overlay.MenuItem 渲染已发消息附件芯片的只读右键菜单（与输入框同源，无剪切/移除项）。
+func RenderSentAttachmentMenu(a *state.App, h *Host, target kit.SentAttachment, onPreviewImage, closeMenu func()) {
+	newView(a, h).renderSentAttachmentMenu(target, onPreviewImage, nil, closeMenu)
 }
 func palInk(r ui.Reader[theme.Palette]) func() s.Color {
 	return theme.ColorOf(r, func(p theme.Palette) s.Color { return p.Ink })

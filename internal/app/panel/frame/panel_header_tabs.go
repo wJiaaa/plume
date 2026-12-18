@@ -8,13 +8,13 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/edgefade"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -271,6 +271,7 @@ func (c *Controller) buildPanelTabChip(
 	scroll ui.Element,
 	scrollSt *ui.ScrollState,
 	wrapSize ui.Reader[ui.Size],
+	tabCtxMenu *overlay.PointMenuController[int],
 ) {
 	controlCursor := theme.ControlCursor()
 	uiCtx := currentUIContext()
@@ -376,11 +377,9 @@ func (c *Controller) buildPanelTabChip(
 			})
 		})
 		attachMiddleClose(sel)
-		if ref.Kind == string(state.PanelTerminal) {
-			sel.ContextMenu(func(menu *ui.Menu) {
-				menu.Item(locales.TerminalRenameAction()).OnClick(func() {
-					terminal.OpenRenameDialog(c.app, c.host.Terminal, tabID)
-				})
+		if ref.Kind == string(state.PanelTerminal) && tabCtxMenu != nil {
+			overlay.BindRightClick(sel, func(pt ui.Point) {
+				tabCtxMenu.Open(pt, ui.Untrack(labelFn), tabID)
 			})
 		}
 		buildTabCloseButton(

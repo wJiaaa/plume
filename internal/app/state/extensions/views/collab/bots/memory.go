@@ -360,7 +360,7 @@ func (m *memorySection) buildEditor(r ui.Reader[theme.Palette], key string) {
 				s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 			).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			ContextMenu(theme.EditContextMenu)
 		area.OnFocus(func(focused bool) {
 			if !focused && (m.adding.Peek() || m.editing.Peek() != noEdit) && !m.busy.Peek() {
 				m.commit()

@@ -168,36 +168,47 @@ func (a *view) buildArchivedToolbar(
 			},
 		}).Style(s.Basis(180), s.MaxWidth(s.Percent(100)))
 
-		filterSel := form.Select(form.SelectSpec{
-			Key:    "arch-proj-filter",
-			Label:  m.SettingsArchivedFilterAll(),
-			Width:  144,
-			Height: 32,
-			Value: func() string {
-				_ = a.app.Signals.Watch(kit.DomainSettings)
-				if a.app.Settings.ArchivedProjectFilter == archivedLooseGroupKey {
-					return m.SettingsArchivedLooseGroup()
-				}
-				if a.app.Settings.ArchivedProjectFilter != "" {
-					if pr, _ := a.app.FindProject(a.app.Settings.ArchivedProjectFilter); pr != nil {
-						return pr.Name
-					}
-				}
-				return m.SettingsArchivedFilterAll()
-			},
-		})
 		setProjectFilter := func(val string) func() {
 			return func() {
 				a.app.Settings.ArchivedProjectFilter = val
 				a.app.Signals.Notify(kit.DomainSettings)
 			}
 		}
-		filterSel.Menu(func(menu *ui.Menu) {
-			menu.Item(m.SettingsArchivedFilterAll()).OnClick(setProjectFilter(""))
-			for _, pr := range a.app.Projects {
-				menu.Item(pr.Name).OnClick(setProjectFilter(pr.ID))
-			}
-			menu.Item(m.SettingsArchivedLooseGroup()).OnClick(setProjectFilter(archivedLooseGroupKey))
+		form.SelectMenu(form.SelectMenuSpec{
+			Select: form.SelectSpec{
+				Key:    "arch-proj-filter",
+				Label:  m.SettingsArchivedFilterAll(),
+				Width:  144,
+				Height: 32,
+				Value: func() string {
+					_ = a.app.Signals.Watch(kit.DomainSettings)
+					if a.app.Settings.ArchivedProjectFilter == archivedLooseGroupKey {
+						return m.SettingsArchivedLooseGroup()
+					}
+					if a.app.Settings.ArchivedProjectFilter != "" {
+						if pr, _ := a.app.FindProject(a.app.Settings.ArchivedProjectFilter); pr != nil {
+							return pr.Name
+						}
+					}
+					return m.SettingsArchivedFilterAll()
+				},
+			},
+			MenuWidth: 200,
+			Options: func() []form.SelectOption {
+				cur := a.app.Settings.ArchivedProjectFilter
+				opts := make([]form.SelectOption, 0, len(a.app.Projects)+2)
+				opts = append(opts, form.SelectOption{Key: "all", Title: m.SettingsArchivedFilterAll(), Selected: cur == "", OnClick: setProjectFilter("")})
+				for _, pr := range a.app.Projects {
+					opts = append(opts, form.SelectOption{Key: "proj-" + pr.ID, Title: pr.Name, Selected: cur == pr.ID, OnClick: setProjectFilter(pr.ID)})
+				}
+				opts = append(opts, form.SelectOption{
+					Key:      "loose",
+					Title:    m.SettingsArchivedLooseGroup(),
+					Selected: cur == archivedLooseGroupKey,
+					OnClick:  setProjectFilter(archivedLooseGroupKey),
+				})
+				return opts
+			},
 		})
 
 		ui.Show(func() bool {

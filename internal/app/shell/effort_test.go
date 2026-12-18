@@ -221,9 +221,11 @@ func TestThinkingEffortNewSessionInheritancePriorityAndSettingsReset(t *testing.
 	}
 	h.tester.ClickAt(ui.Point{X: selectBounds.X + selectBounds.W/2, Y: selectBounds.Y + selectBounds.H/2})
 	h.settle()
-	if err := h.tester.ChooseMenuItem("中"); err != nil {
-		t.Fatalf("在设置页选择「中」档失败：%v (menu=%v)", err, h.tester.Menu())
+	medItem, okMed := h.tester.AccessByRole(ui.RoleMenuItem, "中")
+	if !okMed {
+		t.Fatalf("在设置页未找到「中」档菜单项 (texts=%v)", h.tester.Texts())
 	}
+	h.tester.ClickAt(medItem.Bounds.Center())
 	h.settle()
 	if h.app.LastChosenThinkingEffort != "" {
 		t.Fatalf("设置页修改全局默认后应清空跨会话记忆，实际 %q", h.app.LastChosenThinkingEffort)

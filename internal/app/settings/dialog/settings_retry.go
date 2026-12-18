@@ -270,25 +270,29 @@ func (a *view) buildRetryFaultEditor(m locales.Messages, kind llm.FailureKind, k
 
 			ui.Show(showSpacing, func() {
 				retryLabeledField(m.SettingsRetrySpacing(), func() {
-					sel := form.Select(form.SelectSpec{
-						Key:   keyPrefix + "-strategy",
-						Label: m.SettingsRetrySpacing(),
-						Value: func() string {
-							if linearSig.Get() {
-								return m.SettingsRetryGrowing()
-							}
-							return m.SettingsRetryFixed()
+					form.SelectMenu(form.SelectMenuSpec{
+						Select: form.SelectSpec{
+							Key:   keyPrefix + "-strategy",
+							Label: m.SettingsRetrySpacing(),
+							Value: func() string {
+								if linearSig.Get() {
+									return m.SettingsRetryGrowing()
+								}
+								return m.SettingsRetryFixed()
+							},
+							Width: 118,
 						},
-						Width: 118,
-					})
-					sel.Menu(func(menu *ui.Menu) {
-						lin := linearSig.Peek()
-						menu.Item(m.SettingsRetryFixed()).Checked(!lin).OnClick(func() {
-							a.updateRetryRule(kind, func(r *llm.RetryRule) { r.Strategy = llm.RetryStrategyFixed })
-						})
-						menu.Item(m.SettingsRetryGrowing()).Checked(lin).OnClick(func() {
-							a.updateRetryRule(kind, func(r *llm.RetryRule) { r.Strategy = llm.RetryStrategyLinear })
-						})
+						Options: func() []form.SelectOption {
+							lin := linearSig.Peek()
+							return []form.SelectOption{
+								{Key: "fixed", Title: m.SettingsRetryFixed(), Selected: !lin, OnClick: func() {
+									a.updateRetryRule(kind, func(r *llm.RetryRule) { r.Strategy = llm.RetryStrategyFixed })
+								}},
+								{Key: "linear", Title: m.SettingsRetryGrowing(), Selected: lin, OnClick: func() {
+									a.updateRetryRule(kind, func(r *llm.RetryRule) { r.Strategy = llm.RetryStrategyLinear })
+								}},
+							}
+						},
 					})
 				})
 

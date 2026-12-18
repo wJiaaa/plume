@@ -222,7 +222,7 @@ func (f *configForm) buildIdentity() {
 						s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 					).
-					ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
+					ContextMenu(theme.EditContextMenu).
 					Ref(&f.descEl)
 			})
 		})
@@ -282,7 +282,7 @@ func (f *configForm) buildNameInput(r ui.Reader[theme.Palette]) {
 				s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 			).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
+			ContextMenu(theme.EditContextMenu).
 			Ref(&f.nameEl)
 		in.OnFocus(func(focused bool) {
 			if focused {
@@ -442,7 +442,7 @@ func buildAreaField(sp areaFieldSpec) {
 					s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 				).
-				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+				ContextMenu(theme.EditContextMenu)
 		})
 	})
 }

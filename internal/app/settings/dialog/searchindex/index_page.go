@@ -350,7 +350,7 @@ func buildEmbeddedSearchFooter(st *IndexState, host IndexHost, wsRoot string, ic
 			in.Key("index-search-in").Ref(&st.SearchHandle).FocusBind(st.focusSig, "index-query").
 				OnFocus(func(on bool) { inputFocused.Set(on) }).Label(locales.SidxTrySearchTitle).
 				Style(s.PlaceholderColor(inkFaint), s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
-				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+				ContextMenu(theme.EditContextMenu)
 
 			ui.Show(func() bool { return st.querySig.Get() != "" }, func() {
 				action.IconButton(action.IconSpec{

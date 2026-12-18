@@ -94,37 +94,47 @@ func (a *view) buildStaticSkinsSection(m locales.Messages) {
 	})
 	ui.Show(hasStatic.Get, func() {
 		kit.SettingsRowIcon(icons.Palette, m.SettingsAppearanceCurrentSkin(), m.SettingsAppearanceSubtitle(), func() {
-			sel := form.Select(form.SelectSpec{
-				Key:   "set-static-skin-select",
-				Label: m.SettingsAppearanceCurrentSkin(),
-				Value: func() string {
-					_ = a.app.Signals.Watch(kit.DomainTheme)
-					view := a.app.Appearance.View
-					if sk, ok := view.ActiveSkin(); ok && view.Active.Source == appearance.SourceStatic {
-						return sk.Name
-					}
-					return m.SkinStudioRestore()
+			form.SelectMenu(form.SelectMenuSpec{
+				Select: form.SelectSpec{
+					Key:   "set-static-skin-select",
+					Label: m.SettingsAppearanceCurrentSkin(),
+					Value: func() string {
+						_ = a.app.Signals.Watch(kit.DomainTheme)
+						view := a.app.Appearance.View
+						if sk, ok := view.ActiveSkin(); ok && view.Active.Source == appearance.SourceStatic {
+							return sk.Name
+						}
+						return m.SkinStudioRestore()
+					},
+					Width: 186,
 				},
-				Width: 186,
-			})
-			sel.Menu(func(menu *ui.Menu) {
-				view := a.app.Appearance.View
-				activeStaticID := ""
-				if sk, ok := view.ActiveSkin(); ok && view.Active.Source == appearance.SourceStatic {
-					activeStaticID = sk.ID
-				}
-				menu.Item(m.SkinStudioRestore()).Checked(activeStaticID == "").OnClick(func() {
-					a.applySkinStudioID(nil)
-					a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
-				})
-				for _, item := range view.StaticSkins {
-					sk := item
-					menu.Item(sk.Name).Checked(sk.ID == activeStaticID).OnClick(func() {
-						id := sk.ID
-						a.applySkinStudioID(&id)
-						a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+				Options: func() []form.SelectOption {
+					view := a.app.Appearance.View
+					activeStaticID := ""
+					if sk, ok := view.ActiveSkin(); ok && view.Active.Source == appearance.SourceStatic {
+						activeStaticID = sk.ID
+					}
+					opts := make([]form.SelectOption, 0, len(view.StaticSkins)+1)
+					opts = append(opts, form.SelectOption{
+						Key: "default", Title: m.SkinStudioRestore(), Selected: activeStaticID == "",
+						OnClick: func() {
+							a.applySkinStudioID(nil)
+							a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+						},
 					})
-				}
+					for _, item := range view.StaticSkins {
+						sk := item
+						opts = append(opts, form.SelectOption{
+							Key: "skin-" + sk.ID, Title: sk.Name, Selected: sk.ID == activeStaticID,
+							OnClick: func() {
+								id := sk.ID
+								a.applySkinStudioID(&id)
+								a.app.Signals.Notify(kit.DomainSettings, kit.DomainTheme)
+							},
+						})
+					}
+					return opts
+				},
 			})
 		})
 	}, nil)

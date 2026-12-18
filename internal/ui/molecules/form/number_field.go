@@ -170,7 +170,7 @@ func NumberField(spec NumberFieldSpec) ui.Element {
 				Label(spec.Label).
 				Style(s.FontSize(theme.FontControl), s.FontFeatures("tnum"), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })), s.Grow(1), s.MinWidth(0)).
 				Disabled(spec.Disabled).
-				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+				ContextMenu(theme.EditContextMenu)
 			input.OnFocus(func(in bool) {
 				focused = in
 				if !in {

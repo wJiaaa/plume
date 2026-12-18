@@ -189,10 +189,14 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 
 			// 打开下拉菜单并选择「高」，确认偏好写入生效。
 			tester.ClickAt(ui.Point{X: btnBounds.X + btnBounds.W/2, Y: btnBounds.Y + btnBounds.H/2})
+			tester.Advance(200 * time.Millisecond)
 			tester.Frame()
-			if err := tester.ChooseMenuItem("高"); err != nil {
-				t.Fatalf("%dx%d 选择默认推理强度「高」失败：%v (menu=%v)", w, h, err, tester.Menu())
+			highItem, okHigh := tester.AccessByRole(ui.RoleMenuItem, "高")
+			if !okHigh {
+				t.Fatalf("%dx%d 未找到默认推理强度「高」菜单项 (texts=%v)", w, h, tester.Texts())
 			}
+			tester.ClickAt(highItem.Bounds.Center())
+			tester.Advance(150 * time.Millisecond)
 			tester.Frame()
 			if app.Prefs.ThinkingEffort != "high" {
 				t.Fatalf("%dx%d 选择「高」后 ThinkingEffort 应为 high，got=%q", w, h, app.Prefs.ThinkingEffort)
@@ -219,10 +223,14 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 
 			// 打开下拉菜单并选择「12 小时」，确认持久化字段更新。
 			tester.ClickAt(ui.Point{X: btnBounds.X + btnBounds.W/2, Y: btnBounds.Y + btnBounds.H/2})
+			tester.Advance(200 * time.Millisecond)
 			tester.Frame()
-			if err := tester.ChooseMenuItem("12 小时"); err != nil {
-				t.Fatalf("%dx%d 选择更新频率「12 小时」失败：%v (menu=%v)", w, h, err, tester.Menu())
+			item12, ok12 := tester.AccessByRole(ui.RoleMenuItem, "12 小时")
+			if !ok12 {
+				t.Fatalf("%dx%d 未找到更新频率「12 小时」菜单项 (texts=%v)", w, h, tester.Texts())
 			}
+			tester.ClickAt(item12.Bounds.Center())
+			tester.Advance(150 * time.Millisecond)
 			tester.Frame()
 			if app.Prefs.UpdateCheckHours == nil || *app.Prefs.UpdateCheckHours != 12 {
 				t.Fatalf("%dx%d 选择「12 小时」后 UpdateCheckHours 应为 12，got=%v", w, h, app.Prefs.UpdateCheckHours)
@@ -344,10 +352,14 @@ func TestSettingsGeneralCustomThinkingEffortPreservedAndResettable(t *testing.T)
 	assertInsideRight(t, "默认推理强度下拉框", btnBounds, dlg)
 
 	tester.ClickAt(ui.Point{X: btnBounds.X + btnBounds.W/2, Y: btnBounds.Y + btnBounds.H/2})
+	tester.Advance(200 * time.Millisecond)
 	tester.Frame()
-	if err := tester.ChooseMenuItem(locales.In("zh-Hans").ProviderModelsDefaultBadge()); err != nil {
-		t.Fatalf("选择默认项恢复清空失败：%v (menu=%v)", err, tester.Menu())
+	defItem, okDef := tester.AccessByRole(ui.RoleMenuItem, locales.In("zh-Hans").ProviderModelsDefaultBadge())
+	if !okDef {
+		t.Fatalf("未找到默认项菜单条目 (texts=%v)", tester.Texts())
 	}
+	tester.ClickAt(defItem.Bounds.Center())
+	tester.Advance(150 * time.Millisecond)
 	tester.Frame()
 	if app.Prefs.ThinkingEffort != "" {
 		t.Fatalf("选择默认项后 ThinkingEffort 应清空，got=%q", app.Prefs.ThinkingEffort)

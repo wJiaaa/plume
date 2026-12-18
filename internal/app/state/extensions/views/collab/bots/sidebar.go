@@ -179,7 +179,7 @@ func (ctrl *sidebarCtrl) buildSearchBox() {
 				s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 			).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
+			ContextMenu(theme.EditContextMenu).
 			Ref(&ctrl.searchEl)
 		ui.Show(func() bool { return ws.query.Get() != "" }, func() {
 			action.IconButton(action.IconSpec{

@@ -8,12 +8,14 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -301,6 +303,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn func() bool, _ bool,
 					return c.handlePanelTabScrollInput(ev, ui.Untrack(isReduced))
 				},
 			})
+			tabCtxMenu := overlay.NewPointMenuController[int]()
 			scroll.Children(func() {
 				inner := ui.Row().Key("panel-tabs-inner").Style(
 					s.Align(s.Center), s.Gap(2), s.NoShrink(true),
@@ -325,11 +328,23 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn func() bool, _ bool,
 							c.buildPanelInlineTabChip(ent.ref, slotKey.inlineID, inlineVer, isCurrent, initNeedReveal, revealSeq, multiTabMemo.Get, edgePos, scroll, scrollSt, wrapSize)
 							return
 						}
-						c.buildPanelTabChip(ent.ref, isCurrent, initNeedReveal, revealSeq, multiTabMemo.Get, edgePos, scroll, scrollSt, wrapSize)
+						c.buildPanelTabChip(ent.ref, isCurrent, initNeedReveal, revealSeq, multiTabMemo.Get, edgePos, scroll, scrollSt, wrapSize, tabCtxMenu)
 					})
 				})
 			})
 			c.attachPanelTabEdgeFades(scroll, scrollSt, wrapSize)
+			tabCtxMenu.Host("panel-tab-ctx", overlay.PopoverWidthCompact, func(termTabID int, closeMenu func()) {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					overlay.MenuItem(overlay.MenuItemSpec{
+						Key:   "panel-tab-rename",
+						Title: locales.TerminalRenameAction(),
+						OnClick: func() {
+							closeMenu()
+							terminal.OpenRenameDialog(c.app, c.host.Terminal, termTabID)
+						},
+					})
+				})
+			})
 		})
 
 		addLabelFn := locales.PanelAddLabel

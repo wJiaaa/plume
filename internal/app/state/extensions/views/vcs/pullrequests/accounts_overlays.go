@@ -328,7 +328,7 @@ func acctBuildPasswordField(r ui.Reader[theme.Palette], ed *accountsEditorState,
 					return s.Of(s.TextColor(cur.Ink), s.CaretColor(cur.Ink), s.PlaceholderColor(cur.InkFaint))
 				}),
 			).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			ContextMenu(theme.EditContextMenu)
 	})
 }
 

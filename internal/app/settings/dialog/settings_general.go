@@ -171,26 +171,26 @@ func (a *view) buildKeepAwakePolicyRow(m locales.Messages) {
 		a.app.Signals.Notify(kit.DomainSettings)
 	}
 	kit.SettingsRowIcon(icons.Clock, m.SettingsKeepAwakePolicyTitle(), m.SettingsKeepAwakePolicyDetail(), func() {
-		sel := form.Select(form.SelectSpec{
-			Key:   "set-keepawake-policy",
-			Label: m.SettingsKeepAwakePolicyTitle(),
-			Value: func() string {
-				_ = settingsRev.Get()
-				if a.app.Prefs.KeepAwakeDisplayEnabled() {
-					return m.SettingsKeepAwakeDisplay()
-				}
-				return m.SettingsKeepAwakeSystem()
+		form.SelectMenu(form.SelectMenuSpec{
+			Select: form.SelectSpec{
+				Key:   "set-keepawake-policy",
+				Label: m.SettingsKeepAwakePolicyTitle(),
+				Value: func() string {
+					_ = settingsRev.Get()
+					if a.app.Prefs.KeepAwakeDisplayEnabled() {
+						return m.SettingsKeepAwakeDisplay()
+					}
+					return m.SettingsKeepAwakeSystem()
+				},
+				Width: 184,
 			},
-			Width: 184,
-		})
-		sel.Menu(func(menu *ui.Menu) {
-			displayOn := a.app.Prefs.KeepAwakeDisplayEnabled()
-			menu.Item(m.SettingsKeepAwakeSystem()).Checked(!displayOn).OnClick(func() {
-				applyPolicy(state.KeepAwakePolicySystem)
-			})
-			menu.Item(m.SettingsKeepAwakeDisplay()).Checked(displayOn).OnClick(func() {
-				applyPolicy(state.KeepAwakePolicyDisplay)
-			})
+			Options: func() []form.SelectOption {
+				displayOn := a.app.Prefs.KeepAwakeDisplayEnabled()
+				return []form.SelectOption{
+					{Key: "system", Title: m.SettingsKeepAwakeSystem(), Selected: !displayOn, OnClick: func() { applyPolicy(state.KeepAwakePolicySystem) }},
+					{Key: "display", Title: m.SettingsKeepAwakeDisplay(), Selected: displayOn, OnClick: func() { applyPolicy(state.KeepAwakePolicyDisplay) }},
+				}
+			},
 		})
 	})
 }
@@ -322,30 +322,43 @@ func (a *view) buildThinkingEffortRow(thinkingLabels []string, m locales.Message
 	}
 	ss := a.app.SettingsSignals()
 	kit.SettingsRowIcon(icons.Zap, m.SettingsThinkingEffortTitle(), m.SettingsThinkingEffortDetail(), func() {
-		sel := form.Select(form.SelectSpec{
-			Key:   "set-thinking",
-			Label: m.SettingsThinkingEffortTitle(),
-			Value: func() string {
-				_ = ss.ThinkingEffort.Get()
-				lbl, _ := resolveEffort()
-				return lbl
+		form.SelectMenu(form.SelectMenuSpec{
+			Select: form.SelectSpec{
+				Key:   "set-thinking",
+				Label: m.SettingsThinkingEffortTitle(),
+				Value: func() string {
+					_ = ss.ThinkingEffort.Get()
+					lbl, _ := resolveEffort()
+					return lbl
+				},
+				Placeholder: m.ProviderModelsDefaultBadge(),
+				Width:       156,
 			},
-			Placeholder: m.ProviderModelsDefaultBadge(),
-			Width:       156,
-		})
-		sel.Menu(func(menu *ui.Menu) {
-			cur := a.app.Prefs.ResolvedThinkingEffort()
-			curLabel, matchedStandard := resolveEffort()
-			menu.Item(m.ProviderModelsDefaultBadge()).Checked(cur == "").OnClick(func() { applyEffort("") })
-			menu.Separator()
-			for i, v := range thinkingValues {
-				effort := string(v)
-				menu.Item(thinkingLabels[i]).Checked(cur == v).OnClick(func() { applyEffort(effort) })
-			}
-			if !matchedStandard {
-				menu.Separator()
-				menu.Item(curLabel).Checked(true).OnClick(func() { applyEffort(string(cur)) })
-			}
+			Options: func() []form.SelectOption {
+				cur := a.app.Prefs.ResolvedThinkingEffort()
+				curLabel, matchedStandard := resolveEffort()
+				opts := make([]form.SelectOption, 0, len(thinkingValues)+4)
+				opts = append(opts, form.SelectOption{
+					Key: "default", Title: m.ProviderModelsDefaultBadge(), Selected: cur == "",
+					OnClick: func() { applyEffort("") },
+				})
+				opts = append(opts, form.SelectOption{Separator: true})
+				for i, v := range thinkingValues {
+					effort := string(v)
+					opts = append(opts, form.SelectOption{
+						Key: "eff-" + effort, Title: thinkingLabels[i], Selected: cur == v,
+						OnClick: func() { applyEffort(effort) },
+					})
+				}
+				if !matchedStandard {
+					opts = append(opts, form.SelectOption{Separator: true})
+					opts = append(opts, form.SelectOption{
+						Key: "eff-custom", Title: curLabel, Selected: true,
+						OnClick: func() { applyEffort(string(cur)) },
+					})
+				}
+				return opts
+			},
 		})
 	})
 }
@@ -421,35 +434,55 @@ func (a *view) buildPreferredEditorRow(m locales.Messages) {
 				}
 				a.app.Signals.Notify(kit.DomainSettings)
 			}
-			sel := form.Select(form.SelectSpec{
-				Key:          "set-preferred-editor",
-				Label:        m.SettingsPreferredEditorTitle(),
-				Value:        func() string { return curLabel },
-				LeadingImage: curIcon,
-				Width:        196,
-			})
-			sel.Menu(func(menu *ui.Menu) {
-				editors := kit.DetectInstalledEditors()
-				matchedInstalled := pref == "" || pref == kit.PreferredEditorReveal
-				menu.Item(m.SettingsPreferredEditorAuto()).Checked(pref == "").OnClick(func() { applyEditor("") })
-				menu.Item(kit.PreferredEditorRevealLabel(m)).Checked(pref == kit.PreferredEditorReveal).OnClick(func() { applyEditor(kit.PreferredEditorReveal) })
-				if len(editors) > 0 || !matchedInstalled {
-					menu.Separator()
-				}
-				for _, choice := range editors {
-					if choice.ID == pref {
-						matchedInstalled = true
+			form.SelectMenu(form.SelectMenuSpec{
+				Select: form.SelectSpec{
+					Key:          "set-preferred-editor",
+					Label:        m.SettingsPreferredEditorTitle(),
+					Value:        func() string { return curLabel },
+					LeadingImage: curIcon,
+					Width:        196,
+				},
+				Options: func() []form.SelectOption {
+					editors := kit.DetectInstalledEditors()
+					matchedInstalled := pref == "" || pref == kit.PreferredEditorReveal
+					opts := make([]form.SelectOption, 0, len(editors)+4)
+					opts = append(opts, form.SelectOption{
+						Key: "auto", Title: m.SettingsPreferredEditorAuto(), Selected: pref == "",
+						OnClick: func() { applyEditor("") },
+					})
+					opts = append(opts, form.SelectOption{
+						Key: "reveal", Title: kit.PreferredEditorRevealLabel(m), LeadingImage: icons.FolderOpen,
+						Selected: pref == kit.PreferredEditorReveal,
+						OnClick:  func() { applyEditor(kit.PreferredEditorReveal) },
+					})
+					if len(editors) > 0 || !matchedInstalled {
+						opts = append(opts, form.SelectOption{Separator: true})
 					}
-					item := menu.Item(choice.Name).Checked(pref == choice.ID)
-					if choice.MenuIcon != nil {
-						item.Icon(choice.MenuIcon)
+					for _, raw := range editors {
+						choice := raw
+						if choice.ID == pref {
+							matchedInstalled = true
+						}
+						opt := form.SelectOption{
+							Key:      "ed-" + choice.ID,
+							Title:    choice.Name,
+							Selected: pref == choice.ID,
+							OnClick:  func() { applyEditor(choice.ID) },
+						}
+						if choice.Bitmap != nil {
+							opt.LeadingImage = choice.Bitmap
+						}
+						opts = append(opts, opt)
 					}
-					item.OnClick(func() { applyEditor(choice.ID) })
-				}
-				if !matchedInstalled {
-					missing := m.SettingsPreferredEditorNotInstalled(kit.KnownEditorDisplayName(pref))
-					menu.Item(missing).Checked(true).OnClick(func() { applyEditor(pref) })
-				}
+					if !matchedInstalled {
+						missing := m.SettingsPreferredEditorNotInstalled(kit.KnownEditorDisplayName(pref))
+						opts = append(opts, form.SelectOption{
+							Key: "ed-missing", Title: missing, Selected: true,
+							OnClick: func() { applyEditor(pref) },
+						})
+					}
+					return opts
+				},
 			})
 		})
 	})

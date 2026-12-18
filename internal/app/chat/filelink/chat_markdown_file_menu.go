@@ -2,6 +2,7 @@
 package filelink
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 
@@ -377,6 +378,76 @@ func (a *view) renderFileCandidatesPopoverFor(win *state.WindowScope, st *state.
 						}
 					})
 				})
+			})
+		},
+	})
+}
+
+// BindMarkdownFileChoiceMenu 为同名模糊文件签绑定自研 overlay.Popover 候选菜单，
+// 替代原生 Element.Menu，支持防重开、长列表滚动与 Esc/外部点击关闭。
+func BindMarkdownFileChoiceMenu(link ui.Element, getChoices func() []markdown.FileLinkChoice) {
+	link.HasPopup(ui.PopupMenu)
+	openSig := ui.NewSignal(false)
+	var pressedWhileOpen bool
+	closeMenu := func() {
+		if openSig.Peek() {
+			openSig.Set(false)
+		}
+	}
+	link.OnPointer(func(ev ui.PointerEvent) {
+		if ev.Kind == ui.PointerPress && ev.Button == 0 {
+			pressedWhileOpen = openSig.Peek()
+		}
+	})
+	link.OnClick(func() {
+		if pressedWhileOpen {
+			pressedWhileOpen = false
+			closeMenu()
+			return
+		}
+		if getChoices != nil && len(getChoices()) > 0 {
+			openSig.Set(true)
+		}
+	})
+	overlay.Popover(overlay.PopoverSpec{
+		Key:         "md-file-choice-pop",
+		Open:        openSig.Get,
+		Anchor:      link,
+		Placement:   overlay.PlacementBottom,
+		Align:       overlay.AlignStart,
+		WidthMode:   overlay.WidthClamp,
+		MinWidth:    overlay.PopoverWidthCompact,
+		MaxWidth:    360,
+		MaxHeight:   overlay.PopoverMaxHeight,
+		Surface:     overlay.SurfaceMenu,
+		ClosePolicy: overlay.CloseOnSelect,
+		Role:        ui.RoleMenu,
+		Label:       locales.MdFileCandidatesTitle,
+		OnClose:     closeMenu,
+		Body: func(ui.Element) {
+			if getChoices == nil {
+				return
+			}
+			choices := getChoices()
+			r := theme.Reader()
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				for i, ch := range choices {
+					choice := ch
+					ext := strings.ToLower(filepath.Ext(choice.Label))
+					ic, _ := FileKindSVGAndColor(ext, r.Peek())
+					overlay.MenuItem(overlay.MenuItemSpec{
+						Key:       fmt.Sprintf("md-fc-%d", i),
+						Title:     choice.Label,
+						Icon:      ic,
+						IconColor: theme.FileExtColor(ext, r.Peek()),
+						OnClick: func() {
+							closeMenu()
+							if choice.OnClick != nil {
+								choice.OnClick()
+							}
+						},
+					})
+				}
 			})
 		},
 	})

@@ -446,7 +446,7 @@ func (st *browserPanelState) buildChromeOmnibox(
 			input := ti.Key(st.kp+"-addr-in").
 				Label(locales.BrowserAddressPlaceholder).
 				Disabled(lockedMemo.Get).
-				ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
+				ContextMenu(theme.EditContextMenu).
 				Style(
 					s.FontSize(theme.FontCaption), s.Width(s.Fill), s.MinWidth(0),
 					theme.StyleOf(r, func(cur theme.Palette) s.Attr {

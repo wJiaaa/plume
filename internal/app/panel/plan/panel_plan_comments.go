@@ -211,7 +211,7 @@ func (a *view) buildPlanReviewCommentBar(
 				inp := ti.Key(fmt.Sprintf("plan-cm-in-%d", tabID)).
 					Label(ph).
 					Style(s.Width(s.Fill), s.FontSize(12), s.TextColor(ink), s.PlaceholderColor(inkFaint)).
-					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+					ContextMenu(theme.EditContextMenu)
 				if st := a.host.tabState(tabID); st != nil {
 					inp.Ref(&st.CommentInputHandle)
 				}

@@ -98,7 +98,7 @@ func buildPasswordTextField(spec passwordFieldSpec) {
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 				s.Grow(1), s.MinWidth(0),
 			).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			ContextMenu(theme.EditContextMenu)
 		if spec.ref != nil {
 			el.Ref(spec.ref)
 		}

@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui/markdown/parser"
 
 	"plume/internal/ui/engines/markdown/syntax"
+	"plume/internal/ui/tokens/theme"
 )
 
 // Options 配置 Markdown 视图的主题、链接与图片行为、块级自定义钩子与流式揭示节奏。
@@ -40,8 +41,9 @@ type Options struct {
 	ResolveScope    func() string
 
 	// 文件签（短标题、重名选择菜单、悬停出口条）。
-	FileLink      func(dest, label string) (FileLink, bool)
-	FileActionBar func(link ui.Element, actions []FileLinkAction, start int, lineH float32) FileActionPlacement
+	FileLink       func(dest, label string) (FileLink, bool)
+	FileChoiceMenu func(link ui.Element, choices func() []FileLinkChoice)
+	FileActionBar  func(link ui.Element, actions []FileLinkAction, start int, lineH float32) FileActionPlacement
 
 	// 图片异步加载、作用域缓存隔离与点击/灯箱回调。
 	LoadImage    func(url string) (ui.ImageSource, error)
@@ -315,6 +317,7 @@ func (st *viewState) mountRoot(root ui.Element) {
 		return false
 	})
 	root.ContextMenu(func(m *ui.Menu) {
+		theme.StylePopoverMenu(m)
 		m.EditItems()
 		m.Item(stringsForLocale(c.Locale()).CopyAsMarkdown()).OnClick(copyMarkdown)
 	})

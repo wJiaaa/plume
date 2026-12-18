@@ -267,7 +267,7 @@ func renderSingleLineInput(
 				s.TextColor(theme.ColorOf(r, colorInk)),
 				s.Grow(1), s.MinWidth(0),
 			).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			ContextMenu(theme.EditContextMenu)
 		// 绑定真实输入法预编辑探针，在 syncDraft 协调发布值时避免打断进行中的 IME 组合文本。
 		field.bindComposing(func() bool { return ui.Untrack(ti.Composing) })
 		ui.OnCleanup(func() { field.unbindComposing() })
@@ -309,7 +309,7 @@ func renderMultilineInput(
 				s.FontSize(theme.FontControl), s.LineHeight(1.45),
 				s.TextColor(theme.ColorOf(r, colorInk)), s.PlaceholderColor(theme.ColorOf(r, colorInkFaint)),
 			).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			ContextMenu(theme.EditContextMenu)
 		field.bindComposing(func() bool { return ui.Untrack(ta.Composing) })
 		ui.OnCleanup(func() { field.unbindComposing() })
 	})

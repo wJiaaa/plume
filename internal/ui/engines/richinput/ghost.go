@@ -2,6 +2,7 @@
 package richinput
 
 import (
+	"runtime"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -383,15 +384,37 @@ func (o Options) maxHeight(minH, lineMaxH float32) float32 {
 	return lineMaxH
 }
 
-func wireWrapInteractions(st *State, wrap ui.Element, ed *ui.Element, hoverChipRev *ui.Signal[int], modsDown, modsUp *ui.Modifiers) {
+func wireWrapInteractions(
+	st *State,
+	wrap ui.Element,
+	ed *ui.Element,
+	hoverChipRev *ui.Signal[int],
+	modsDown, modsUp *ui.Modifiers,
+	onChipRightClick func(id string, pt ui.Point),
+) {
+	c := ui.Current()
 	wrap.ObserveInput(func(ev ui.InputEvent) {
 		switch ev.Kind {
 		case ui.InputPointerDown:
 			*modsDown, *modsUp = ev.Mods, ev.Mods
-			if ev.Button == 1 {
+			if ev.Button == 1 || (runtime.GOOS == "darwin" && ev.Button == 0 && ev.Mods == ui.Ctrl) {
 				wb := wrap.Bounds()
 				if id, _, ok := st.hitChipAtWindowPoint(wb.X+ev.X, wb.Y+ev.Y); ok {
 					st.contextChipID = id
+					if onChipRightClick != nil {
+						pt := ui.Point{X: wb.X + ev.X, Y: wb.Y + ev.Y}
+						if c != nil {
+							// 因为 ObserveInput 处于本次 InputPointerDown 的早于 press/watchPresses 阶段，
+							// 同步挂载 overlay.Popover 会被同一次按下触发的 OnPressOutside 立刻关闭，所以延后投递。
+							c.Post(func() {
+								if wrap.Valid() {
+									onChipRightClick(id, pt)
+								}
+							})
+						} else {
+							onChipRightClick(id, pt)
+						}
+					}
 				} else {
 					st.contextChipID = ""
 				}

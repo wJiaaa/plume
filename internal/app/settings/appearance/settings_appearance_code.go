@@ -80,44 +80,58 @@ func (a *view) buildCodeAppearanceSection(m locales.Messages, darkMemo *ui.Memo[
 		})
 	}, func() {
 		kit.SettingsRow(m.SettingsCodeLightThemeTitle(), m.SettingsCodeLightThemeDetail(), func() {
-			sel := form.Select(form.SelectSpec{
-				Key:   "set-code-light-theme",
-				Label: m.SettingsCodeLightThemeTitle(),
-				Value: func() string {
-					return codetheme.Label(m, codetheme.FindLight(ss.CodeStyle.Get().LightTheme))
+			form.SelectMenu(form.SelectMenuSpec{
+				Select: form.SelectSpec{
+					Key:   "set-code-light-theme",
+					Label: m.SettingsCodeLightThemeTitle(),
+					Value: func() string {
+						return codetheme.Label(m, codetheme.FindLight(ss.CodeStyle.Get().LightTheme))
+					},
+					Width: 186,
 				},
-				Width: 186,
-			})
-			sel.Menu(func(menu *ui.Menu) {
-				cur := codetheme.FindLight(a.app.Prefs.CodeLightThemeID())
-				for _, spec := range codetheme.LightThemes {
-					item := spec
-					menu.Item(codetheme.Label(m, item)).Checked(item.ID == cur.ID).OnClick(func() {
-						a.app.Prefs.CodeLightTheme = item.ID
-						a.saveAndNotify(kit.DomainSettings)
-					})
-				}
+				Options: func() []form.SelectOption {
+					cur := codetheme.FindLight(a.app.Prefs.CodeLightThemeID())
+					opts := make([]form.SelectOption, 0, len(codetheme.LightThemes))
+					for _, spec := range codetheme.LightThemes {
+						item := spec
+						opts = append(opts, form.SelectOption{
+							Key: "cl-" + item.ID, Title: codetheme.Label(m, item), Selected: item.ID == cur.ID,
+							OnClick: func() {
+								a.app.Prefs.CodeLightTheme = item.ID
+								a.saveAndNotify(kit.DomainSettings)
+							},
+						})
+					}
+					return opts
+				},
 			})
 		})
 
 		kit.SettingsRow(m.SettingsCodeDarkThemeTitle(), m.SettingsCodeDarkThemeDetail(), func() {
-			sel := form.Select(form.SelectSpec{
-				Key:   "set-code-dark-theme",
-				Label: m.SettingsCodeDarkThemeTitle(),
-				Value: func() string {
-					return codetheme.Label(m, codetheme.FindDark(ss.CodeStyle.Get().DarkTheme))
+			form.SelectMenu(form.SelectMenuSpec{
+				Select: form.SelectSpec{
+					Key:   "set-code-dark-theme",
+					Label: m.SettingsCodeDarkThemeTitle(),
+					Value: func() string {
+						return codetheme.Label(m, codetheme.FindDark(ss.CodeStyle.Get().DarkTheme))
+					},
+					Width: 186,
 				},
-				Width: 186,
-			})
-			sel.Menu(func(menu *ui.Menu) {
-				cur := codetheme.FindDark(a.app.Prefs.CodeDarkThemeID())
-				for _, spec := range codetheme.DarkThemes {
-					item := spec
-					menu.Item(codetheme.Label(m, item)).Checked(item.ID == cur.ID).OnClick(func() {
-						a.app.Prefs.CodeDarkTheme = item.ID
-						a.saveAndNotify(kit.DomainSettings)
-					})
-				}
+				Options: func() []form.SelectOption {
+					cur := codetheme.FindDark(a.app.Prefs.CodeDarkThemeID())
+					opts := make([]form.SelectOption, 0, len(codetheme.DarkThemes))
+					for _, spec := range codetheme.DarkThemes {
+						item := spec
+						opts = append(opts, form.SelectOption{
+							Key: "cd-" + item.ID, Title: codetheme.Label(m, item), Selected: item.ID == cur.ID,
+							OnClick: func() {
+								a.app.Prefs.CodeDarkTheme = item.ID
+								a.saveAndNotify(kit.DomainSettings)
+							},
+						})
+					}
+					return opts
+				},
 			})
 		})
 

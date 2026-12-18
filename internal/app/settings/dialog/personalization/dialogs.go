@@ -205,7 +205,7 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed 
 						Key("pers-ed-name-in").
 						Label(m.PromptPresetNameLabel()).
 						Style(s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
-						ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+						ContextMenu(theme.EditContextMenu)
 					if ed.FocusField {
 						ed.FocusField = false
 						in.AutoFocus()

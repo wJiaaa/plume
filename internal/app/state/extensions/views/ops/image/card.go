@@ -90,6 +90,7 @@ func BuildCard(v pluginsurface.View, deps Deps) {
 	})
 
 	ctrl.buildCardLightbox()
+	ctrl.buildCardContextMenu()
 }
 
 func (ctrl *cardController) readMaxWidth() float32 {
@@ -425,28 +426,7 @@ func (ctrl *cardController) buildCompletedShot(idx int, shot cardShot, fallbackR
 		drawCardFlashOutline(painter, rect, cur.RCard, cur, elapsed, curReduced)
 	})
 
-	if shot.ValidMedia {
-		// 右键 5 项 1:1 还原 c9e681b7：新标签打开 / 加聊天 / 复制 | 访达显示 / 下载。
-		tile.ContextMenu(func(menu *ui.Menu) {
-			lm := cardPeekMessages(c)
-			menu.Item(lm.ImgGenMenuOpenInTab()).OnClick(func() {
-				ctrl.openShotInTab(idx, shot, tile.Bounds(), r.Peek().RCard)
-			})
-			menu.Item(lm.ImgGenMenuAddToChat()).OnClick(func() {
-				ctrl.dispatchAction(shot, cardActionAttach, nil)
-			})
-			menu.Item(lm.ImgGenMenuCopy()).OnClick(func() {
-				ctrl.dispatchAction(shot, cardActionCopy, nil)
-			})
-			menu.Separator()
-			menu.Item(cardRevealMenuLabel(lm)).OnClick(func() {
-				ctrl.revealShot(shot)
-			})
-			menu.Item(lm.ImgGenMenuDownload()).OnClick(func() {
-				ctrl.downloadShot(shot)
-			})
-		})
-	}
+	ctrl.bindShotContextMenu(tile, idx, shot)
 
 	tile.Children(func() {
 		ui.DynamicOn(shotStateMemo.Get, func(state uint8) {

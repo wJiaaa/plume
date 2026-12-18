@@ -150,7 +150,7 @@ func buildSkillEditorDialog(r ui.Reader[theme.Palette], st *stateext.HubState, s
 								style.LineHeight(1.45), style.TextColor(lc.Ink),
 							).
 							Label(locales.ExtSkillEditTitle).
-							ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+							ContextMenu(theme.EditContextMenu)
 					})
 					ui.Show(func() bool { return sig.SkillEditorError.Get() != "" }, func() {
 						ui.Text(sig.SkillEditorError).Style(style.FontSize(theme.FontCaption), style.TextColor(lc.Danger))

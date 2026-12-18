@@ -19,6 +19,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/richinput"
 	uicomposer "plume/internal/ui/engines/richinput/composer"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -407,6 +408,7 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 		c.Post(func() { pc.draft.PendingFocus = false })
 	}
 	sid, winSize := pc.sid(), c.Size()
+	chipCtxMenu := overlay.NewPointMenuController[string]()
 	hasHumanCard := sid != "" && slices.ContainsFunc(a.app.AgentRuntime.Approvals, func(pa *state.PendingApproval) bool { return pa != nil && pa.Req.SessionID == sid })
 	input := richinput.View(&pc.draft.ComposerField, inputSig, pal, richinput.Options{
 		Key:   pc.scoped("composer-input"),
@@ -451,14 +453,8 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 				a.openAttachmentTargetFor(pc, att)
 			}
 		},
-		OnChipContextMenu: func(id string, menu *ui.Menu) {
-			if qid, ok := pane.ParseQuoteChipID(id); ok {
-				if q, found := pc.draft.FindQuoteByID(qid); found {
-					a.buildQuoteChipContextMenuFor(pc, peekCardW(), q, menu)
-				}
-			} else if att, ok := findAttachmentByID(pc.draft.Attachments, id); ok {
-				a.buildAttachmentContextMenuFor(pc, peekCardW(), att, menu)
-			}
+		OnChipRightClick: func(id string, pt ui.Point) {
+			chipCtxMenu.Open(pt, "", id)
 		},
 		TokenMatcher: func(paraIndex int, style richtext.ParagraphStyle, text string) []richinput.TokenSpan {
 			var skillNames []string
@@ -505,6 +501,15 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 			if ps := a.app.PaneScopeFor(pc.cp); ps != nil {
 				ps.ComposerFocusedLast = in
 			}
+		}
+	})
+	chipCtxMenu.Host(pc.scoped("composer-chip-ctx"), overlay.PopoverWidthCompact, func(id string, closeMenu func()) {
+		if qid, ok := pane.ParseQuoteChipID(id); ok {
+			if q, found := pc.draft.FindQuoteByID(qid); found {
+				a.renderQuoteChipMenuFor(pc, peekCardW(), q, closeMenu)
+			}
+		} else if att, ok := findAttachmentByID(pc.draft.Attachments, id); ok {
+			a.renderAttachmentMenuFor(pc, peekCardW(), att, closeMenu)
 		}
 	})
 }

@@ -13,6 +13,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/molecules/overlay/lightbox"
 	"plume/internal/ui/tokens/theme"
 )
@@ -56,6 +57,7 @@ type cardController struct {
 	lbHiddenRef      *ui.Signal[string]
 	cancelLBCopy     func()
 	tileEls          map[int]ui.Element
+	ctxMenu          *overlay.PointMenuController[cardShotMenuPayload]
 }
 
 func newCardController(
@@ -89,6 +91,7 @@ func newCardController(
 		lbRevSig:         ui.NewSignal[uint64](0),
 		lbHiddenRef:      ui.NewSignal(""),
 		tileEls:          make(map[int]ui.Element),
+		ctxMenu:          overlay.NewPointMenuController[cardShotMenuPayload](),
 	}
 }
 
