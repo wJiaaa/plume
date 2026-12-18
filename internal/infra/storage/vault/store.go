@@ -25,24 +25,33 @@ func ProviderSecretID(providerID string) string {
 // Secrets 读取并解密 credentials.json 中的全部有效 v1: 密钥条目。
 // 若文件不存在或 JSON 损坏则返回空表；非 ENOENT 读错或 vault.key 不可读均返回错误。
 func (v *Vault) Secrets() (map[string]string, error) {
+	out, _, err := v.secrets()
+	return out, err
+}
+
+// secrets 同 Secrets，另外返回盘上存在、但用当前主密钥解不开的条目 ID。
+func (v *Vault) secrets() (map[string]string, map[string]bool, error) {
 	v.storeMu.Lock()
 	defer v.storeMu.Unlock()
 
 	rawMap, err := v.readRawSecretsLocked()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := make(map[string]string, len(rawMap))
+	sealedOnly := map[string]bool{}
 	for id, sealed := range rawMap {
 		plain, ok, uerr := v.Unseal(sealed)
 		if uerr != nil {
-			return nil, uerr
+			return nil, nil, uerr
 		}
 		if ok {
 			out[id] = plain
+		} else {
+			sealedOnly[id] = true
 		}
 	}
-	return out, nil
+	return out, sealedOnly, nil
 }
 
 // PutSecrets 串行化更新 credentials.json：
@@ -120,9 +129,10 @@ func NewProviderKeyTracker(v *Vault) *ProviderKeyTracker {
 }
 
 // Hydrate 根据 providerIDs 从 Vault 加载供应商 API Key（绝不采用外部 settings 文件里的明文 key）。
-// 若 Vault 暂时不可读，记录对应条目到 unreadable 集合并返回 (空表, err) 供界面继续降级展示。
+// 若 Vault 暂时不可读，记录对应条目到 unreadable 集合并返回 (空表, err) 供界面继续降级展示；
+// 个别条目盘上有密文却解不开时，返回其余能解开的 Key 与 ErrSecretUndecryptable。
 func (t *ProviderKeyTracker) Hydrate(providerIDs []string) (map[string]string, error) {
-	secrets, err := t.vault.Secrets()
+	secrets, sealedOnly, err := t.vault.secrets()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if err != nil {
@@ -132,14 +142,22 @@ func (t *ProviderKeyTracker) Hydrate(providerIDs []string) (map[string]string, e
 		return map[string]string{}, err
 	}
 	out := make(map[string]string, len(providerIDs))
+	var lost error
 	for _, pid := range providerIDs {
 		sid := ProviderSecretID(pid)
 		delete(t.unreadable, sid)
+		// 因为主密钥丢失或被换掉时旧密文只是暂时解不开（v0.3.11 就出过这事），这里按不可读保护，
+		// 否则用户随手保存一次设置就会把日后换回原主密钥还能找回的 Key 永久删掉。
+		if sealedOnly[sid] {
+			t.unreadable[sid] = true
+			lost = ErrSecretUndecryptable
+			continue
+		}
 		if val, ok := secrets[sid]; ok && val != "" {
 			out[pid] = val
 		}
 	}
-	return out, nil
+	return out, lost
 }
 
 // Save 保存供应商密钥集合（空串表示删除，但对 unreadable 集合中尚未重新填写的供应商保留盘上旧密文）。
@@ -179,6 +197,13 @@ func (t *ProviderKeyTracker) HasUnreadable() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return len(t.unreadable) > 0
+}
+
+// Unreadable 返回指定供应商的盘上密文当前是否读不出而受保护。
+func (t *ProviderKeyTracker) Unreadable(providerID string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.unreadable[ProviderSecretID(providerID)]
 }
 
 // Clear 显式删除指定供应商在 Vault 中的密文；仅在磁盘更新成功后同步解除 unreadable 标记。

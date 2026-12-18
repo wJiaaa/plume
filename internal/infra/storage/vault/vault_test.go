@@ -373,3 +373,45 @@ func TestDerivePluginKeyAndResetCacheRace(t *testing.T) {
 		t.Fatalf("轮换后插件密文未使用新主密钥派生子钥：plain=%q ok=%v", plain, ok)
 	}
 }
+
+// 主密钥被换掉（v0.3.11 改走钥匙串时就是这样）后旧密文解不开：必须按不可读保护，保存设置也不能删，换回原主密钥后能完整找回。
+func TestProviderKeyTrackerHoldsUndecryptableKeysUntilOriginalKeyReturns(t *testing.T) {
+	dir := t.TempDir()
+	v := New(dir)
+	if err := v.PutSecrets(map[string]string{
+		ProviderSecretID("anthropic"): "sk-ant-old",
+		ProviderSecretID("openai"):    "sk-oai-old",
+	}, nil); err != nil {
+		t.Fatalf("预置密文失败：%v", err)
+	}
+	original, err := os.ReadFile(v.KeyFile())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(v.KeyFile(), bytes.Repeat([]byte{7}, KeyBytes), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tracker := NewProviderKeyTracker(New(dir))
+	keys, err := tracker.Hydrate([]string{"anthropic", "openai", "local"})
+	if !errors.Is(err, ErrSecretUndecryptable) || len(keys) != 0 {
+		t.Fatalf("解不开的密文应报 ErrSecretUndecryptable 且不给出 Key，keys=%v err=%v", keys, err)
+	}
+	if !tracker.Unreadable("anthropic") || !tracker.Unreadable("openai") || tracker.Unreadable("local") {
+		t.Fatal("只有盘上有密文却解不开的供应商才算不可读")
+	}
+	if err := tracker.Save(map[string]string{"anthropic": "", "openai": "sk-oai-new", "local": ""}); err != nil {
+		t.Fatalf("保存失败：%v", err)
+	}
+	if tracker.Unreadable("openai") || !tracker.Unreadable("anthropic") {
+		t.Fatal("重新填写的 openai 应解除保护，没重填的 anthropic 应继续保护")
+	}
+
+	if err := os.WriteFile(v.KeyFile(), original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := New(dir).Secrets()
+	if err != nil || got[ProviderSecretID("anthropic")] != "sk-ant-old" {
+		t.Fatalf("换回原主密钥后应找回未重填的旧 Key，got=%v err=%v", got, err)
+	}
+}
