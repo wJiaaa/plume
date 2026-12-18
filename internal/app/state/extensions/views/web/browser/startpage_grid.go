@@ -470,15 +470,9 @@ func (c *startPageController) renderAppIconBox(r ui.Reader[theme.Palette], app S
 		}
 	}
 
-	// 3. 文字图标（或 auto 兜底）：单层饱满语义色大圆角方块 + 清晰纯白字，零灰框套娃
+	// 3. 显式文字图标保留用户自定义文案；其余无图兜底统一渲染 icons.Globe，避免出现单字母/字符块。
 	text := strings.TrimSpace(app.IconText)
-	if text == "" {
-		text = c.deriveIconText(app.Name, app.URL)
-	}
-	fontSz := size * 0.36
-	if len([]rune(text)) >= 3 {
-		fontSz = size * 0.27
-	}
+	showCustomText := mode == spIconModeText && text != ""
 	ui.Box().Style(
 		s.Width(size), s.Height(size), s.Radius(radius), s.Overflow(s.Clip),
 		s.Align(s.Center), s.Justify(s.Center),
@@ -487,11 +481,24 @@ func (c *startPageController) renderAppIconBox(r ui.Reader[theme.Palette], app S
 			return s.Of(s.Background(pair.bg), theme.PopoverShadowAttr(cur.DarkMix))
 		}),
 	).Children(func() {
-		ui.Text(text).Style(
-			s.FontSize(fontSz), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-				return resolveStartPageIconSwatch(cur, app.IconColor).fg
-			})),
+		fgCol := theme.ColorOf(r, func(cur theme.Palette) s.Color {
+			return resolveStartPageIconSwatch(cur, app.IconColor).fg
+		})
+		if showCustomText {
+			fontSz := size * 0.36
+			if len([]rune(text)) >= 3 {
+				fontSz = size * 0.27
+			}
+			ui.Text(text).Style(
+				s.FontSize(fontSz), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
+				s.TextColor(fgCol),
+			)
+			return
+		}
+		iconSize := size * 0.46
+		ui.Icon(icons.Globe).Style(
+			s.Width(iconSize), s.Height(iconSize), s.NoShrink(true),
+			s.TextColor(fgCol),
 		)
 	})
 }

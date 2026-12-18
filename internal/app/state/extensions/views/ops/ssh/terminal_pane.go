@@ -254,17 +254,26 @@ func buildSessionTabPill(
 		ctrl.selectSession(connID)
 	})
 	pill.Children(func() {
-		ui.Box().Style(
-			s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true),
-			s.Background(func() s.Color {
-				_ = ctrl.ws.sessionsRev.Get()
-				cur := r.Get()
-				if ss, ok := ctrl.ws.FindSession(connID); ok && !ss.Connected {
-					return cur.Danger
-				}
-				return cur.Ok
-			}),
-		)
+		isDisconnected := ui.NewMemo(func() bool {
+			_ = ctrl.ws.sessionsRev.Get()
+			ss, ok := ctrl.ws.FindSession(connID)
+			return ok && !ss.Connected
+		})
+		ui.DynamicOn(isDisconnected.Get, func(disconnected bool) {
+			ic := icons.Terminal
+			if disconnected {
+				ic = icons.CircleAlert
+			}
+			ui.Icon(ic).Style(
+				s.Width(12), s.Height(12), s.NoShrink(true),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+					if disconnected {
+						return cur.Danger
+					}
+					return cur.Ok
+				})),
+			)
+		})
 		ui.Text(func() string {
 			_ = ctrl.ws.sessionsRev.Get()
 			if ss, ok := ctrl.ws.FindSession(connID); ok {

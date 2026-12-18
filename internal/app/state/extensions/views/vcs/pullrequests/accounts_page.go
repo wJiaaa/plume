@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -122,7 +121,7 @@ func BuildAccountsWithDeps(v pluginsurface.View, deps AccountsDeps) {
 		})
 
 		ui.Show(func() bool { return len(idsMemo.Get()) == 0 }, func() {
-			display.Card(display.CardSpec{Key: "pr-settings-empty-card"}, func() {
+			acctSettingsCard(r, "pr-settings-empty-card", func() {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					ui.Text(acctLocFn(locales.Messages.PrSettingsNoAccounts)).Style(
 						s.FontSize(theme.FontCaption), s.LineHeight(1.5),
@@ -180,7 +179,7 @@ func (st *accountsViewState) buildAccountCard(
 		}
 	})
 
-	display.Card(display.CardSpec{Key: "pr-acct-card-" + acctID}, func() {
+	acctSettingsCard(r, "pr-acct-card-"+acctID, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
 			acctBuildInitialAvatar(r, func() string { return readAcct().Username }, 32)
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
@@ -255,23 +254,18 @@ func (st *accountsViewState) buildAccountCard(
 	})
 }
 
-func acctBuildInitialAvatar(r ui.Reader[theme.Palette], nameFn func() string, size float32) {
-	initialFn := func() string {
-		if nameFn != nil {
-			if trimmed := strings.TrimSpace(nameFn()); trimmed != "" {
-				rn, _ := utf8.DecodeRuneInString(trimmed)
-				return strings.ToUpper(string(rn))
-			}
-		}
-		return "?"
-	}
-	ui.Box().Style(
-		s.Width(size), s.Height(size), s.Radius(size/2), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Card })),
-	).Children(func() {
-		ui.Text(initialFn).Style(
-			s.FontSize(max(float32(9), size*0.54)), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-		)
-	})
+func acctSettingsCard(r ui.Reader[theme.Palette], key string, body func()) {
+	ui.Column().Key(key).Style(
+		s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space8), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RCard), s.Background(cur.SettingsCard),
+				s.BorderColor(cur.SettingsCardBorder), theme.CardShadowAttr(cur.DarkMix),
+			)
+		}),
+	).Children(body)
+}
+
+func acctBuildInitialAvatar(r ui.Reader[theme.Palette], _ func() string, size float32) {
+	prWSInitialAvatar(r, "", size)
 }

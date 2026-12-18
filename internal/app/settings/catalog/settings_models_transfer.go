@@ -175,7 +175,7 @@ func buildProviderImportRow(entry transfer.ProviderImportEntry, d *state.Provide
 		ExtraStyle: []s.Attr{
 			s.BorderWidth(1),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				bg, border, hoverBg := cur.Card, cur.Line, cur.CardHover.Alpha(0.4)
+				bg, border, hoverBg := cur.SettingsCard, cur.SettingsCardBorder, cur.CardHover.Alpha(0.4)
 				if isChecked.Get() {
 					bg, border, hoverBg = cur.Accent.Alpha(0.04), cur.Accent.Alpha(0.4), cur.Accent.Alpha(0.04)
 				}

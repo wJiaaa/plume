@@ -18,6 +18,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -184,9 +185,7 @@ func probeCommandDirs(sources []commands.Source) []bool {
 func diagCardStyle(r ui.Reader[theme.Palette]) s.Attr {
 	return s.Of(
 		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-		}),
+		table.SectionCardStyle(r),
 	)
 }
 

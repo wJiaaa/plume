@@ -120,7 +120,7 @@ func buildSidebarAccountPills(
 					prWSInitialAvatar(r, initAcct.Username, 13)
 					ui.Text(titleFn).Style(s.FontSize(11.5), textAttr, s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 					ui.Show(func() bool { return listSnapMemo.Get().acctErrs[acctID] != "" }, func() {
-						ui.Box().Style(s.Width(5), s.Height(5), s.Radius(2.5), s.Background(danger), s.NoShrink(true))
+						ui.Icon(icons.CircleAlert).Style(s.Width(11), s.Height(11), s.TextColor(danger), s.NoShrink(true))
 					})
 				})
 			})
@@ -235,16 +235,13 @@ func buildPRGroupSection(
 							prWSRotatingChevronReveal(openMemo, hdrHoverSig, 12, inkFaint, reducedFn)
 						})
 						ui.Spacer()
-						ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
-							if emphasize {
-								ui.Box().Style(
-									s.Width(6), s.Height(6), s.Radius(3), s.Background(accent), s.NoShrink(true),
-								)
-							}
-							ui.Text(func() string { return strconv.Itoa(len(keysMemo.Get())) }).Style(
-								s.FontSize(11.5), s.FontFeatures("tnum"), groupLabelColor, s.SingleLine(true),
-							)
-						})
+						countAttr := groupLabelColor
+						if emphasize {
+							countAttr = s.TextColor(accent)
+						}
+						ui.Text(func() string { return strconv.Itoa(len(keysMemo.Get())) }).Style(
+							s.FontSize(11.5), s.FontFeatures("tnum"), countAttr, s.SingleLine(true), s.NoShrink(true),
+						)
 					})
 				},
 			})
@@ -376,7 +373,6 @@ func buildSidebarPRRow(
 
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 	okCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })
 	dangerCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 
@@ -424,18 +420,13 @@ func buildSidebarPRRow(
 								s.FontSize(13), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 								s.Dynamic(func() s.Attr {
 									w := theme.WeightRegular
-									if selectedMemo.Get() {
+									if selectedMemo.Get() || isUnreadMemo.Get() {
 										w = theme.WeightMedium
 									}
 									return s.Of(s.FontWeight(w), s.TextColor(r.Get().Ink))
 								}),
 							)
 							ui.Show(func() bool { return !reveal() }, func() {
-								ui.Show(isUnreadMemo.Get, func() {
-									ui.Box().Key(rowKey+"-unread-dot").Style(
-										s.Width(5), s.Height(5), s.Radius(2.5), s.Background(accent), s.NoShrink(true),
-									)
-								})
 								if initItem.UpdatedAtUnix > 0 {
 									updatedAt := time.Unix(initItem.UpdatedAtUnix, 0)
 									ui.Text(func() string {
@@ -455,9 +446,16 @@ func buildSidebarPRRow(
 							ui.Show(func() bool { return !reveal() }, func() {
 								chk := prWSCheckStateFromItem(initItem)
 								if chk != prCheckNone {
-									ui.Box().Style(
-										s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true),
-										s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+									chkIcon := icons.CircleDashed
+									switch chk {
+									case prCheckSuccess:
+										chkIcon = icons.CheckCircle
+									case prCheckFailure:
+										chkIcon = icons.XCircle
+									}
+									ui.Icon(chkIcon).Style(
+										s.Width(11), s.Height(11), s.NoShrink(true),
+										s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
 											return prWSCheckDotColor(cur, chk)
 										})),
 									)

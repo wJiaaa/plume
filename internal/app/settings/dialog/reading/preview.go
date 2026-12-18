@@ -9,8 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/markdownstyle"
@@ -24,56 +24,44 @@ func buildPreviewStage(m locales.Messages, st *State) {
 	).Children(func() {
 		// 顶部轻量工具条：右侧提供场景切换与浅/深画布切换。
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(8)).Children(func() {
-			ui.Row().Key("reading-preview-scenes").Style(
-				s.Padding(2), s.Gap(2), s.Radius(8),
-				theme.StyleOf(outerR, func(cur theme.Palette) s.Attr {
-					bg := cur.Ink.Alpha(theme.Lerp(0.055, 0.08, cur.DarkMix))
-					return s.Background(bg)
-				}),
-			).Children(func() {
-				sceneBtn := func(sc previewScene, label string) {
-					isSel := func() bool { return st.previewSceneSig.Get() == sc }
-					primitive.ClickableBox(primitive.ClickableBoxSpec{
-						Key:          "reading-scene-" + string(sc),
-						Label:        func() string { return label },
-						Tone:         primitive.ToneBare,
-						CustomRadius: 6,
-						Height:       24,
-						Padding:      s.Padding(0, 9),
-						Align:        s.Center,
-						Justify:      s.Center,
-						Selected:     isSel,
-						ExtraStyle: []s.Attr{
-							s.Dynamic(func() s.Attr {
-								cur := outerR.Get()
-								if isSel() {
-									bg := cur.SettingsNavActive.Mix(cur.Elevated, cur.DarkMix)
-									return s.Of(s.Background(bg), theme.PillShadowAttr(cur.DarkMix))
-								}
-								return s.Background(s.RGBA(0, 0, 0, 0))
-							}),
-						},
-						OnClick: func() { st.previewSceneSig.Set(sc) },
-						Children: func(_ primitive.InteractiveState) {
-							ui.Text(label).Style(
-								s.FontSize(11.5), s.SingleLine(true),
-								s.Dynamic(func() s.Attr {
-									cur := outerR.Get()
-									if isSel() {
-										return s.Of(s.FontWeight(theme.WeightMedium), s.TextColor(cur.Ink))
-									}
-									return s.TextColor(cur.InkMuted)
-								}),
-							)
-						},
-					})
+			scenes := []struct {
+				id    previewScene
+				label string
+			}{
+				{sceneDense, m.SettingsReadingPreviewSceneDense()},
+				{sceneDoc, m.SettingsReadingPreviewSceneDoc()},
+				{sceneCode, m.SettingsReadingPreviewSceneCode()},
+			}
+			sceneOpts := make([]form.SegmentedOption, len(scenes))
+			for i, sc := range scenes {
+				lbl := sc.label
+				sceneOpts[i] = form.SegmentedOption{
+					Key:   string(sc.id),
+					Label: func() string { return lbl },
 				}
-				sceneBtn(sceneDense, m.SettingsReadingPreviewSceneDense())
-				sceneBtn(sceneDoc, m.SettingsReadingPreviewSceneDoc())
-				sceneBtn(sceneCode, m.SettingsReadingPreviewSceneCode())
+			}
+			form.SegmentedWithSpec(form.SegmentedSpec{
+				Key:           "reading-preview-scenes",
+				ItemKeyPrefix: "reading-scene-",
+				Compact:       true,
+				Options:       sceneOpts,
+				ReadIndex: func() int {
+					cur := st.previewSceneSig.Get()
+					for i, sc := range scenes {
+						if sc.id == cur {
+							return i
+						}
+					}
+					return 0
+				},
+				OnChange: func(idx int) {
+					if idx >= 0 && idx < len(scenes) {
+						st.previewSceneSig.Set(scenes[idx].id)
+					}
+				},
 			})
 			ui.Spacer()
-			buildPreviewThemeToggle(m, st, outerR)
+			buildPreviewThemeToggle(m, st)
 		})
 
 		// 独立预览画布：同明暗态沿用当前色板（支持直接检视当前皮肤），异明暗态构造对照色板。
@@ -105,64 +93,27 @@ func buildPreviewStage(m locales.Messages, st *State) {
 	})
 }
 
-func buildPreviewThemeToggle(m locales.Messages, st *State, r ui.Reader[theme.Palette]) {
-	ui.Row().Key("reading-preview-mode").Style(
-		s.Padding(2), s.Gap(2), s.Radius(8),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			bg := cur.Ink.Alpha(theme.Lerp(0.055, 0.08, cur.DarkMix))
-			return s.Background(bg)
-		}),
-	).Children(func() {
-		modeBtn := func(key string, dark bool, ic *ui.SVG, label string) {
-			isSel := func() bool { return st.previewDarkSig.Get() == dark }
-			primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:          "reading-preview-" + key,
-				Label:        func() string { return label },
-				Tone:         primitive.ToneBare,
-				CustomRadius: 6,
-				Height:       24,
-				Padding:      s.Padding(0, 8),
-				Gap:          4,
-				Align:        s.Center,
-				Justify:      s.Center,
-				Selected:     isSel,
-				ExtraStyle: []s.Attr{
-					s.Dynamic(func() s.Attr {
-						cur := r.Get()
-						if isSel() {
-							bg := cur.SettingsNavActive.Mix(cur.Elevated, cur.DarkMix)
-							return s.Of(s.Background(bg), theme.PillShadowAttr(cur.DarkMix))
-						}
-						return s.Background(s.RGBA(0, 0, 0, 0))
-					}),
-				},
-				OnClick: func() { st.previewDarkSig.Set(dark) },
-				Children: func(_ primitive.InteractiveState) {
-					ui.Icon(ic).Style(
-						s.Width(12), s.Height(12), s.NoShrink(true),
-						s.TextColor(func() s.Color {
-							cur := r.Get()
-							if isSel() {
-								return cur.Accent
-							}
-							return cur.IconMuted
-						}),
-					)
-					ui.Text(label).Style(
-						s.FontSize(11.5), s.SingleLine(true),
-						s.TextColor(func() s.Color {
-							cur := r.Get()
-							if isSel() {
-								return cur.Ink
-							}
-							return cur.InkMuted
-						}),
-					)
-				},
-			})
-		}
-		modeBtn("light", false, icons.Sun, m.SettingsReadingPreviewLight())
-		modeBtn("dark", true, icons.Moon, m.SettingsReadingPreviewDark())
+func buildPreviewThemeToggle(m locales.Messages, st *State) {
+	lightLabel := m.SettingsReadingPreviewLight()
+	darkLabel := m.SettingsReadingPreviewDark()
+	form.SegmentedWithSpec(form.SegmentedSpec{
+		Key:              "reading-preview-mode",
+		ItemKeyPrefix:    "reading-preview-",
+		Compact:          true,
+		AccentActiveIcon: true,
+		Options: []form.SegmentedOption{
+			{Key: "light", Label: func() string { return lightLabel }, Icon: icons.Sun},
+			{Key: "dark", Label: func() string { return darkLabel }, Icon: icons.Moon},
+		},
+		ReadIndex: func() int {
+			if st.previewDarkSig.Get() {
+				return 1
+			}
+			return 0
+		},
+		OnChange: func(idx int) {
+			st.previewDarkSig.Set(idx == 1)
+		},
 	})
 }
 

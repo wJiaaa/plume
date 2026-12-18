@@ -7,7 +7,6 @@ import (
 	"net/url"
 	"strings"
 	"unicode"
-	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -315,7 +314,7 @@ func renderStartPageBrandBadge(b *icons.BrandBadge, size float32, cover bool, r 
 	})
 }
 
-func renderStartPageEngineGlyph(r ui.Reader[theme.Palette], engineID, name string, size float32) {
+func renderStartPageEngineGlyph(r ui.Reader[theme.Palette], engineID, _ string, size float32) {
 	switch engineID {
 	case "bing":
 		// Bing 丝带轮廓较修长，放大 2.5px 使三枚引擎图标在视觉体量上与 Google 齐重。
@@ -323,19 +322,15 @@ func renderStartPageEngineGlyph(r ui.Reader[theme.Palette], engineID, name strin
 	case "google":
 		renderStartPageBrandBadge(icons.GlyphGoogle, size, false, r)
 	default:
-		glyph := "S"
-		if trimmed := strings.TrimSpace(name); trimmed != "" {
-			r0, _ := utf8.DecodeRuneInString(trimmed)
-			glyph = strings.ToUpper(string(r0))
-		}
+		iconSize := max(float32(11), size*0.58)
 		ui.Box().Style(
 			s.Width(size), s.Height(size), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				return s.Of(s.Radius(cur.RPill), s.Background(cur.Accent.Alpha(0.16)))
 			}),
 		).Children(func() {
-			ui.Text(glyph).Style(
-				s.FontSize(max(float32(10), size*0.54)), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
+			ui.Icon(icons.Search).Style(
+				s.Width(iconSize), s.Height(iconSize), s.NoShrink(true),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })),
 			)
 		})

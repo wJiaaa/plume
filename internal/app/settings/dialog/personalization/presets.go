@@ -11,6 +11,7 @@ import (
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -20,11 +21,12 @@ func buildPresetsSection(m locales.Messages, st *State, host Host) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 
-	ui.Column().Key("pers-presets-sec").Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
-		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-			ui.Text(m.PromptPresetsTitle()).Style(s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
-			ui.Text(m.PromptPresetsIntro()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted))
-		})
+	ui.Column().Key("pers-presets-sec").Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+		table.SectionHeaderWithSubtitle(
+			func() string { return m.PromptPresetsTitle() },
+			func() string { return m.PromptPresetsIntro() },
+			nil,
+		)
 
 		ui.DynamicOn(st.presetsRev.Get, func(uint64) {
 			view := st.PresetsView
@@ -50,13 +52,11 @@ func buildPresetsSection(m locales.Messages, st *State, host Host) {
 
 			ui.Column().Key("pers-presets-card").Style(
 				s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
-				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-					return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-				}),
+				table.SectionCardStyle(r),
 			).Children(func() {
-				for idx, rawItem := range view.Presets {
+				for _, rawItem := range view.Presets {
 					item := rawItem
-					buildPresetRow(r, m, st, host, item, item.ID == view.Selected, idx > 0)
+					buildPresetRow(r, m, st, host, item, item.ID == view.Selected)
 				}
 
 				primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -70,7 +70,7 @@ func buildPresetsSection(m locales.Messages, st *State, host Host) {
 					Align:     s.Center,
 					ExtraStyle: []s.Attr{
 						s.BorderWidth(1, 0, 0, 0),
-						s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+						s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.SettingsCardBorder })),
 					},
 					OnClick: func() {
 						if st.PresetsError != "" {
@@ -91,28 +91,24 @@ func buildPresetsSection(m locales.Messages, st *State, host Host) {
 	})
 }
 
-func buildPresetRow(r ui.Reader[theme.Palette], m locales.Messages, st *State, host Host, item prompt.PresetItem, selected, topDivider bool) {
+func buildPresetRow(r ui.Reader[theme.Palette], m locales.Messages, st *State, host Host, item prompt.PresetItem, selected bool) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	accent := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
-	rowAttrs := []s.Attr{
+	row := ui.Row().Key("pers-preset-row-"+item.ID).Style(
 		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16),
 		s.Align(s.Center), s.Gap(theme.Space12), s.Background(s.Transparent),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			return s.Of(s.Hover(s.Background(cur.CardHover.Alpha(0.6))), theme.HoverAttr(cur.Animating))
 		}),
-	}
-	if topDivider {
-		rowAttrs = append(rowAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })))
-	}
-	row := ui.Row().Key("pers-preset-row-" + item.ID).Style(rowAttrs...)
+	)
 
 	row.Children(func() {
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:   "pers-preset-pick-" + item.ID,
 			Label: func() string { return presetDisplayName(item, m) },
 			Tone:  primitive.ToneBare,
-			Align: s.Start,
+			Align: s.Center,
 			ExtraStyle: []s.Attr{
 				s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip),
 			},
@@ -132,15 +128,15 @@ func buildPresetRow(r ui.Reader[theme.Palette], m locales.Messages, st *State, h
 				st.notifyPresets()
 			},
 			Children: func(_ primitive.InteractiveState) {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Start), s.Gap(theme.Space10)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10)).Children(func() {
 					dotBorder := theme.ColorOf(r, func(cur theme.Palette) s.Color {
 						if selected {
 							return cur.Accent
 						}
-						return cur.Line
+						return cur.InkFaint.Alpha(theme.Lerp(0.45, 0.55, cur.DarkMix))
 					})
 					dotOuter := ui.Box().Style(
-						s.Width(16), s.Height(16), s.Margin(2, 0, 0, 0), s.Radius(8),
+						s.Width(16), s.Height(16), s.Radius(8),
 						s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
 						s.BorderWidth(1.5), s.BorderColor(dotBorder),
 					)

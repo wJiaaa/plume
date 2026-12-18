@@ -160,7 +160,7 @@ func buildShadowedConflictCard(
 	ui.Column().Key("ext-conflict-card-"+grp.Name).Style(
 		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space8), s.BorderWidth(1),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 		}),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {

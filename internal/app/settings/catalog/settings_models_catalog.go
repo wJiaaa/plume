@@ -25,20 +25,22 @@ func (a *view) buildProviderModelsSection(prov llm.ProviderConfig, m locales.Mes
 	fetching := st.FetchingProviders[prov.ID]
 	testingProvider := st.TestingProviders[prov.ID]
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
-	ui.Column().Key("provider-models-sec-"+prov.ID).Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
+	ui.Column().Key("provider-models-sec-"+prov.ID).Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Padding(0, 0, theme.Space12, 0)).Children(func() {
 		ui.Row().Key("provider-models-head-"+prov.ID).Style(
 			s.Width(s.Fill), s.Wrap(true), s.Justify(s.SpaceBetween), s.Align(s.Center),
-			s.GapX(theme.Space6), s.GapY(theme.Space6),
+			s.Padding(0, theme.Space4), s.GapX(theme.Space6), s.GapY(theme.Space6),
 		).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-				ui.Text(m.ProviderModelsTitle()).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+				ui.Text(m.ProviderModelsTitle()).Style(
+					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
+					s.LetterSpacing(0.32), s.TextColor(inkFaint),
+				)
 				if len(prov.Models) > 0 {
 					ui.Text(fmt.Sprintf("%d", len(prov.Models))).Style(
 						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"),
-						s.TextColor(inkFaint), s.Padding(0, 0, 0, theme.Space2),
+						s.TextColor(inkFaint),
 					)
 				}
 			})
@@ -65,7 +67,7 @@ func (a *view) buildProviderModelsSection(prov llm.ProviderConfig, m locales.Mes
 		ui.Column().Key("provider-models-card-"+prov.ID).Style(
 			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 			}),
 		).Children(func() {
 			if len(prov.Models) == 0 {

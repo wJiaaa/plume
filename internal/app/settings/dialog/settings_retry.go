@@ -13,6 +13,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -63,32 +64,32 @@ func (a *view) retryRuleFor(kind llm.FailureKind) llm.RetryRule {
 func (a *view) buildRetrySettingsSection(m locales.Messages) {
 	faults := []struct {
 		kind   llm.FailureKind
+		icon   *ui.SVG
 		title  string
 		detail string
 	}{
-		{llm.FailureNetwork, m.SettingsRetryNetworkTitle(), m.SettingsRetryNetworkDetail()},
-		{llm.FailureUpstream, m.SettingsRetryUpstreamTitle(), m.SettingsRetryUpstreamDetail()},
+		{llm.FailureNetwork, icons.RefreshCw, m.SettingsRetryNetworkTitle(), m.SettingsRetryNetworkDetail()},
+		{llm.FailureUpstream, icons.ShieldAlert, m.SettingsRetryUpstreamTitle(), m.SettingsRetryUpstreamDetail()},
 	}
 	r := theme.Reader()
-	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ss := a.settingsSignals()
 	reducedFn := func() bool {
 		_ = ss.ReduceMotion.Get()
 		return a.watchReduceMotion()
 	}
 
-	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-		ui.Text(m.SettingsGeneralRetryGroup()).Style(s.FontSize(12), s.FontWeight(500), s.TextColor(inkMuted), s.Padding(0, 2))
-		ui.Text(m.SettingsRetryIntro()).Style(s.FontSize(11.5), s.TextColor(inkFaint), s.Padding(0, 2))
+	ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+		table.SectionHeaderWithSubtitle(
+			func() string { return m.SettingsGeneralRetryGroup() },
+			func() string { return m.SettingsRetryIntro() },
+			nil,
+		)
 		ui.Column().Style(
-			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip), s.Gap(1),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-			}),
-		).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
+			s.Width(s.Fill), s.BorderWidth(1), s.Padding(theme.Space4, 0), s.Gap(theme.Space2), s.Overflow(s.Clip),
+			table.SectionCardStyle(r),
+		).Children(func() {
 			for _, f := range faults {
-				a.buildRetryFaultRow(m, f.kind, f.title, f.detail, reducedFn)
+				a.buildRetryFaultRow(m, f.kind, f.icon, f.title, f.detail, reducedFn)
 			}
 		})
 	})
@@ -97,6 +98,7 @@ func (a *view) buildRetrySettingsSection(m locales.Messages) {
 func (a *view) buildRetryFaultRow(
 	m locales.Messages,
 	kind llm.FailureKind,
+	icon *ui.SVG,
 	title, detail string,
 	reducedFn func() bool,
 ) {
@@ -153,15 +155,21 @@ func (a *view) buildRetryFaultRow(
 				a.signals.Notify(kit.DomainSettings)
 			},
 			Children: func(_ primitive.InteractiveState) {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(8)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 					ui.Icon(icons.Chevron).Style(
 						s.Width(13), s.Height(13), s.NoShrink(true),
 						s.TextColor(arrowCol.Get),
 						ui.LivePose(func() s.Transform { return s.Transform{Rotate: rot.Get()} }),
 					)
-					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
-						ui.Text(title).Style(s.FontSize(13.5), s.FontWeight(500), s.TextColor(ink))
-						ui.Text(detail).Style(s.FontSize(11.5), s.TextColor(inkFaint))
+					ui.Box().Style(s.Width(18), s.Height(18), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
+						ui.Icon(icon).Style(
+							s.Width(16), s.Height(16),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })),
+						)
+					})
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Margin(0, 0, 0, theme.Space2), s.Gap(3)).Children(func() {
+						ui.Text(title).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
+						ui.Text(detail).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(inkFaint))
 					})
 					ui.Text(func() string {
 						_ = ss.RetryRev.Get()

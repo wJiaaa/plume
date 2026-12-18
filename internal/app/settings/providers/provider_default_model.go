@@ -244,7 +244,7 @@ func (a *view) buildModelTestButton(
 		}
 		action.IconButton(action.IconSpec{
 			Key:      key,
-			Icon:     icons.Play,
+			Icon:     icons.PlayOutline,
 			Label:    func() string { return m.ProviderModelsTestOne() + " " + modelID },
 			Tooltip:  func() string { return tip },
 			Size:     theme.HeightCompact,

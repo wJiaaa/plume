@@ -149,7 +149,7 @@ func (a *view) buildFetchModelsDialogBody(d *state.FetchModelsModalState, baseUR
 				ui.Column().Style(
 					s.Width(s.Fill), s.Height(300), s.BorderWidth(1), s.Overflow(s.Clip),
 					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-						return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+						return s.Of(s.Radius(cur.RCard), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 					}),
 				).Children(func() {
 					layout.NativeScroll("fetch-models-scroll", scrollSt, layout.NativeScrollOptions{

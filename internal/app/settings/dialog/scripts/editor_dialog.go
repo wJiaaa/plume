@@ -182,7 +182,7 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 							s.BorderWidth(1),
 							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 								return s.Of(
-									s.Background(cur.Card), s.BorderColor(cur.LineSoft), s.TextColor(cur.InkMuted),
+									s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder), s.TextColor(cur.InkMuted),
 									s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
 									s.When(isActive,
 										s.Background(cur.AccentDim), s.BorderColor(cur.Accent), s.TextColor(cur.Accent),
@@ -211,32 +211,35 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 		// 3. 命令多行输入（FocusBind）
 		ui.Column().Key("scripts-ed-cmd-sec").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 			ui.Text(locales.ScriptsCommandLabel).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-			ui.Box().Key("scripts-ed-cmd-box").Style(fieldBoxAttr, s.Padding(theme.Space8, theme.Space10)).Children(func() {
-				ta := ui.TextAreaBase(es.cmd).
-					Placeholder(locales.ScriptsCommandPlaceholder).
-					OnChange(func() {
-						ed.Command = es.cmd.Peek()
-						clearErr()
-					}).
-					OnTextKey(func(k ui.TextKey) bool {
-						if k.Mods == 0 && k.Key == ui.KeyEscape {
-							ed.FocusField = "dialog"
-							es.focus.Set("dialog")
-							return true
-						}
-						return false
-					})
-				ta.Key("scripts-ed-cmd-in").
-					Ref(&ed.CommandHandle).
-					FocusBind(es.focus, "command").
-					Style(
-						s.Width(s.Fill), s.MinHeight(72), s.MaxHeight(140),
-						s.Font("monospace"), s.FontSize(theme.FontControl), s.LineHeight(1.45),
-						s.TextColor(ink), s.PlaceholderColor(inkFaint),
-					).
-					Label(locales.ScriptsCommandLabel).
-					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			_, ta := form.TextArea(form.TextAreaSpec{
+				BoxKey:      "scripts-ed-cmd-box",
+				InputKey:    "scripts-ed-cmd-in",
+				Value:       es.cmd,
+				Label:       locales.ScriptsCommandLabel,
+				Placeholder: locales.ScriptsCommandPlaceholder,
+				MinLines:    3,
+				MaxLines:    7,
+				FontSize:    theme.FontControl,
+				LineHeight:  1.45,
+				PadX:        theme.Space10,
+				PadY:        theme.Space8,
+				BorderWidth: 1,
+				FocusAccent: true,
+				Ref:         &ed.CommandHandle,
+				OnChange: func(v string) {
+					ed.Command = v
+					clearErr()
+				},
+				OnTextKey: func(k ui.TextKey) bool {
+					if k.Mods == 0 && k.Key == ui.KeyEscape {
+						ed.FocusField = "dialog"
+						es.focus.Set("dialog")
+						return true
+					}
+					return false
+				},
 			})
+			ta.FocusBind(es.focus, "command").Style(s.MinHeight(72), s.MaxHeight(140), s.Font("monospace"))
 		})
 
 		// 4. 预览地址输入（FocusBind）
@@ -261,7 +264,7 @@ func buildEditorFormFields(r ui.Reader[theme.Palette], ed *statediag.ScriptEdito
 		ui.Column().Key("scripts-ed-switches").Style(
 			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 			}),
 		).Children(func() {
 			buildSwitchOptionRow(r, "scripts-sw-preview", locales.ScriptsAutoOpenPreview(), "", es.autoOpen, func() bool { return !hasPreview() }, false, func(on bool) {

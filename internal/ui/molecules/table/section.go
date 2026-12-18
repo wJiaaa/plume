@@ -37,6 +37,48 @@ func SectionBlockWithAction(title string, headerAction func(), rows func()) {
 	ReactiveSectionBlock(titleFn, headerAction, rows)
 }
 
+// SectionCardStyle 返回全站设置页权威卡片表面样式（浅色纯白浮卡 + 空气微影，深色柔和提亮底）。
+// 供无法直接复用 SectionBlock（需自定义内部布局/内边距）的设置卡片共享单一事实源。
+func SectionCardStyle(r ui.Reader[theme.Palette]) s.Attr {
+	return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		return s.Of(
+			s.Radius(cur.RCard),
+			s.Background(cur.SettingsCard),
+			s.BorderColor(cur.SettingsCardBorder),
+			theme.CardShadowAttr(cur.DarkMix),
+		)
+	})
+}
+
+// SectionHeaderWithSubtitle 渲染带主标题、可选柔和副标题与右侧操作的统一设置分组头。
+// 有副标题时主标题使用 FontSmall+WeightMedium+Ink，确保主标题视觉层级清晰高于 FontCaption+InkMuted 副标题。
+func SectionHeaderWithSubtitle(titleFn, subtitleFn func() string, headerAction func()) {
+	r := theme.Reader()
+	ui.Column().Style(s.Width(s.Fill), s.Padding(0, theme.Space4), s.Gap(theme.Space4)).Children(func() {
+		if titleFn != nil || headerAction != nil {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+				if titleFn != nil {
+					titleStyle := sectionTitleBaseStyle
+					titleCol := func(cur theme.Palette) s.Color { return cur.InkFaint }
+					if subtitleFn != nil {
+						titleStyle = s.Of(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.LineHeight(1.35), s.Grow(1), s.MinWidth(0))
+						titleCol = func(cur theme.Palette) s.Color { return cur.Ink }
+					}
+					ui.Text(titleFn).Style(titleStyle, s.TextColor(theme.ColorOf(r, titleCol)))
+				} else {
+					ui.Spacer()
+				}
+				if headerAction != nil {
+					ui.Box().Style(sectionActionWrapStyle).Children(headerAction)
+				}
+			})
+		}
+		if subtitleFn != nil {
+			ui.Text(subtitleFn).Style(settingDetailBaseStyle, s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })))
+		}
+	})
+}
+
 // ReactiveSectionBlock 渲染支持响应式分组标题与右侧头部操作的设置分组容器：
 // 浅色模式下以纯净雪白浮卡配空气微影悬浮于珍珠白画布上，去掉内部贯穿横线以保持整洁呼吸感。
 func ReactiveSectionBlock(titleFn func() string, headerAction func(), rows func()) {
@@ -54,17 +96,7 @@ func ReactiveSectionBlock(titleFn func() string, headerAction func(), rows func(
 				}
 			})
 		}
-		ui.Column().Style(
-			sectionCardBaseStyle,
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(
-					s.Radius(cur.RCard),
-					s.Background(cur.SettingsCard),
-					s.BorderColor(cur.SettingsCardBorder),
-					theme.CardShadowAttr(cur.DarkMix),
-				)
-			}),
-		).Children(rows)
+		ui.Column().Style(sectionCardBaseStyle, SectionCardStyle(r)).Children(rows)
 	})
 }
 

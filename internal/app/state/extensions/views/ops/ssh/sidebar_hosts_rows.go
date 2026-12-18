@@ -225,22 +225,21 @@ func (st *sidebarState) buildHostSectionHeader(
 						rowAttrs = append(rowAttrs, ui.LiveOpacity(alpha))
 					}
 					ui.Row().Key(key + "-summary").Style(rowAttrs...).Children(func() {
-						ui.Show(func() bool {
-							live, _ := countsFn()
-							return live > 0
-						}, func() {
-							ui.Box().Style(
-								s.Width(6), s.Height(6), s.Radius(3), s.NoShrink(true),
-								s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })),
-							)
-						})
 						ui.Text(func() string {
 							live, total := countsFn()
 							if live > 0 {
 								return fmt.Sprintf("%d/%d", live, total)
 							}
 							return strconv.Itoa(total)
-						}).Style(s.FontSize(11.5), s.TextColor(fgColor), s.SingleLine(true))
+						}).Style(
+							s.FontSize(11.5), s.SingleLine(true),
+							s.TextColor(func() s.Color {
+								if live, _ := countsFn(); live > 0 {
+									return r.Get().Ok
+								}
+								return fgColor()
+							}),
+						)
 					})
 				})
 			})
@@ -378,14 +377,14 @@ func (st *sidebarState) buildHostRow(hostID string, snapMemo *ui.Memo[*sidebarHo
 			OnClick: func() { st.connectOrFocusHost(hostID, false) },
 			Children: func(_ primitive.InteractiveState) {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
-					ui.Box().Style(
-						s.Width(7), s.Height(7), s.Radius(3.5), s.NoShrink(true),
-						s.Dynamic(func() s.Attr {
+					ui.Icon(icons.Server).Style(
+						s.Width(13), s.Height(13), s.NoShrink(true),
+						s.TextColor(func() s.Color {
 							cur := r.Get()
 							if isConnected() {
-								return s.Of(s.Background(cur.Ok), s.BorderWidth(0))
+								return cur.Ok
 							}
-							return s.Of(s.Background(s.Transparent), s.BorderWidth(1.2), s.BorderColor(cur.InkFaint.Alpha(0.55)))
+							return cur.InkFaint
 						}),
 					)
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {

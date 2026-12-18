@@ -48,7 +48,8 @@ func buildCardPromptField(
 			s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.BorderWidth(1),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				return s.Of(
-					s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft),
+					s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
+					s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
 					s.FocusWithin(s.BorderColor(cur.InkFaint.Alpha(0.55))),
 				)
 			}),

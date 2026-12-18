@@ -46,7 +46,7 @@ func (a *view) buildProviderModelRow(
 
 	wrapAttrs := []s.Attr{s.Width(s.Fill)}
 	if topDivider {
-		wrapAttrs = append(wrapAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })))
+		wrapAttrs = append(wrapAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.SettingsCardBorder })))
 	}
 	ui.Column().Key(rowKey + "-wrap").Style(wrapAttrs...).Children(func() {
 		highlightDefault := isDefault && !selecting
@@ -124,7 +124,7 @@ func (a *view) buildProviderModelRow(
 						s.Width(24), s.Height(24), s.BorderWidth(1),
 						s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-							return s.Of(s.Radius(cur.RSM), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
+							return s.Of(s.Radius(cur.RSM), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 						}),
 					).Children(func() {
 						kit.BuildModelBrandIcon(brand, 13)
@@ -159,20 +159,13 @@ func (a *view) buildProviderModelRow(
 						txt = m.ProviderTestFailed()
 					}
 					okRes := testRes.OK
-					dotCol := func() s.Color {
-						if okRes {
-							return r.Get().Ok
-						}
-						return r.Get().Danger
-					}
 					txtCol := func() s.Color {
 						if okRes {
 							return r.Get().InkMuted
 						}
 						return r.Get().Danger
 					}
-					ui.Row().Style(s.NoShrink(true), s.Gap(theme.Space4), s.Align(s.Center)).Tooltip(testRes.Message).Children(func() {
-						ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(dotCol), s.NoShrink(true))
+					ui.Row().Style(s.NoShrink(true), s.Align(s.Center)).Tooltip(testRes.Message).Children(func() {
 						ui.Text(txt).Style(
 							s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontMicro),
 							s.TextColor(txtCol), s.SingleLine(true),
@@ -217,7 +210,7 @@ func (a *view) buildProviderModelRow(
 						s.Width(48), s.Height(20), s.NoShrink(true), s.BorderWidth(1),
 						s.Align(s.Center), s.Justify(s.Center),
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-							return s.Of(s.Radius(cur.RXS), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
+							return s.Of(s.Radius(cur.RXS), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 						}),
 					).Tooltip(m.SettingsModelsContextSuffix(winText)).Children(func() {
 						ui.Text(winText).Style(

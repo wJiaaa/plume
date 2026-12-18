@@ -46,86 +46,53 @@ func presetMeta(m locales.Messages, id motion.PresetID, isCustom bool) (title, d
 }
 
 func buildPresetTabsBar(m locales.Messages, st *State) {
-	r := theme.Reader()
-	bar := ui.Row().Key("motion-preset-tabs").Role(ui.RoleRadioGroup).Label(m.SettingsMotionTitle()).Style(
-		s.Width(s.Fill), s.Padding(3), s.Gap(3), s.Radius(10), s.Wrap(true),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			bg := cur.Ink.Alpha(theme.Lerp(0.045, 0.06, cur.DarkMix))
-			return s.Background(bg)
-		}),
-	)
-
-	buildTab := func(key, label string, icon *ui.SVG, selected func() bool, onClick func()) {
-		primitive.ClickableBox(primitive.ClickableBoxSpec{
-			Key:          "motion-tab-" + key,
-			Label:        func() string { return label },
-			Tone:         primitive.ToneBare,
-			CustomRadius: 7,
-			Height:       30,
-			Padding:      s.Padding(0, 8),
-			Gap:          5,
-			Align:        s.Center,
-			Justify:      s.Center,
-			Role:         ui.RoleRadio,
-			Selected:     selected,
-			ExtraStyle: []s.Attr{
-				s.Grow(1), s.Basis(92), s.MinWidth(76),
-				s.Dynamic(func() s.Attr {
-					cur := r.Get()
-					if selected() {
-						activeBg := cur.SettingsNavActive.Mix(cur.Elevated, cur.DarkMix)
-						return s.Of(s.Background(activeBg), theme.PillShadowAttr(cur.DarkMix))
-					}
-					hoverBg := cur.Ink.Alpha(theme.Lerp(0.04, 0.06, cur.DarkMix))
-					return s.Of(
-						s.Background(s.RGBA(0, 0, 0, 0)),
-						s.Hover(s.Background(hoverBg)),
-					)
-				}),
-			},
-			OnClick: onClick,
-			Children: func(_ primitive.InteractiveState) {
-				ui.Icon(icon).Style(
-					s.Width(13), s.Height(13), s.NoShrink(true),
-					s.TextColor(func() s.Color {
-						cur := r.Get()
-						if selected() {
-							return cur.Accent
-						}
-						return cur.IconMuted
-					}),
-				)
-				ui.Text(label).Style(
-					s.FontSize(12), s.SingleLine(true),
-					s.Dynamic(func() s.Attr {
-						cur := r.Get()
-						if selected() {
-							return s.Of(s.FontWeight(theme.WeightSemibold), s.TextColor(cur.Ink))
-						}
-						return s.Of(s.FontWeight(theme.WeightRegular), s.TextColor(cur.InkMuted))
-					}),
-				)
-			},
+	opts := make([]form.SegmentedOption, 0, len(motion.AllPresets)+1)
+	for _, presetID := range motion.AllPresets {
+		pid := presetID
+		label, _, icon := presetMeta(m, pid, false)
+		opts = append(opts, form.SegmentedOption{
+			Key:   string(pid),
+			Label: func() string { return label },
+			Icon:  icon,
 		})
 	}
+	customLabel, _, customIcon := presetMeta(m, motion.PresetClear, true)
+	opts = append(opts, form.SegmentedOption{
+		Key:   "custom",
+		Label: func() string { return customLabel },
+		Icon:  customIcon,
+	})
 
-	bar.Children(func() {
-		for _, presetID := range motion.AllPresets {
-			pid := presetID
-			label, _, icon := presetMeta(m, pid, false)
-			buildTab(string(pid), label, icon, func() bool {
-				snap := st.prefSig.Get()
-				return snap.Source == prefs.MotionBuiltin && snap.Preset == pid
-			}, func() {
-				st.SelectPreset(pid)
-			})
-		}
-		customLabel, _, customIcon := presetMeta(m, motion.PresetClear, true)
-		buildTab("custom", customLabel, customIcon, func() bool {
-			return st.prefSig.Get().Source == prefs.MotionCustom
-		}, func() {
-			st.SelectCustom()
-		})
+	form.SegmentedWithSpec(form.SegmentedSpec{
+		Key:              "motion-preset-tabs",
+		Label:            func() string { return m.SettingsMotionTitle() },
+		ItemKeyPrefix:    "motion-tab-",
+		FillWidth:        true,
+		AccentActiveIcon: true,
+		Options:          opts,
+		ReadIndex: func() int {
+			snap := st.prefSig.Get()
+			if snap.Source == prefs.MotionCustom {
+				return len(motion.AllPresets)
+			}
+			if snap.Source == prefs.MotionBuiltin {
+				for i, pid := range motion.AllPresets {
+					if pid == snap.Preset {
+						return i
+					}
+				}
+			}
+			return -1
+		},
+		OnChange: func(idx int) {
+			if idx >= 0 && idx < len(motion.AllPresets) {
+				st.SelectPreset(motion.AllPresets[idx])
+				return
+			}
+			if idx == len(motion.AllPresets) {
+				st.SelectCustom()
+			}
+		},
 	})
 }
 

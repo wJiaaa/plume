@@ -156,9 +156,147 @@ func TextField(spec TextFieldSpec) (box, input ui.Element) {
 	return box, input
 }
 
+// TextAreaSpec 描述标准多行文本输入框的外观、行数边界与交互回调。
+type TextAreaSpec struct {
+	BoxKey      string
+	InputKey    string
+	Value       *ui.Signal[string]
+	Label       func() string // 可选无障碍标签读取器（nil 时回退 Placeholder）
+	Placeholder func() string // 可选占位文案读取器（nil 视为空串）
+	MinLines    int           // <=0 时默认 3
+	MaxLines    int           // <=0 时不限制或由父容器决定；若 < MinLines 自动抬高至 MinLines
+	MinHeight   float32       // >0 时施加最小外框高度
+	Height      float32       // >0 时施加固定外框高度
+	FontSize    float32
+	LineHeight  float32
+	PadX        float32
+	PadY        float32
+	Radius      float32
+	BorderWidth float32
+	CardBg      bool
+	FocusAccent bool
+	Invalid     bool
+	AutoFocus   bool
+	Disabled    bool
+	Ref         *ui.Element
+	OnChange    func(string)
+	OnTextKey   func(ui.TextKey) bool
+}
+
+// TextArea 渲染与 TextField 同源输入表面（Input 纯白底、统一描边与聚焦过渡）的多行文本输入框。
+func TextArea(spec TextAreaSpec) (box, input ui.Element) {
+	r := theme.Reader()
+	fontSize := spec.FontSize
+	if fontSize <= 0 {
+		fontSize = theme.FontControl
+	}
+	padX := spec.PadX
+	if padX <= 0 {
+		padX = theme.Space12
+	}
+	padY := spec.PadY
+	if padY <= 0 {
+		padY = theme.Space10
+	}
+	minLines := spec.MinLines
+	if minLines <= 0 {
+		minLines = 3
+	}
+	maxLines := spec.MaxLines
+	if maxLines < minLines {
+		maxLines = minLines
+	}
+	boxKey := spec.BoxKey
+	if boxKey == "" && spec.InputKey != "" {
+		boxKey = spec.InputKey + "-box"
+	}
+	var labelFn func() string
+	if spec.Label != nil || spec.Placeholder != nil {
+		labelFn = func() string {
+			if spec.Label != nil {
+				if v := spec.Label(); v != "" {
+					return v
+				}
+			}
+			if spec.Placeholder != nil {
+				return spec.Placeholder()
+			}
+			return ""
+		}
+	}
+	val := spec.Value
+	if val == nil {
+		val = ui.NewSignal("")
+	}
+	bw := spec.BorderWidth
+	if bw <= 0 {
+		bw = 1
+	}
+	boxAttrs := buildInputFrameAttrs(r, inputFrameSpec{
+		height:      spec.Height,
+		minHeight:   spec.MinHeight,
+		padX:        padX,
+		padY:        padY,
+		radius:      spec.Radius,
+		borderWidth: bw,
+		cardBg:      spec.CardBg,
+		focusAccent: spec.FocusAccent,
+		explicitBW:  spec.BorderWidth > 0,
+		invalid:     spec.Invalid,
+		disabled:    spec.Disabled,
+		fillWidth:   true,
+		multiLine:   true,
+	})
+	box = ui.Column().Style(boxAttrs...)
+	if boxKey != "" {
+		box.Key(boxKey)
+	}
+	box.Children(func() {
+		ta := ui.TextAreaBase(val).Lines(minLines, maxLines)
+		if spec.Placeholder != nil {
+			ta.Placeholder(spec.Placeholder)
+		} else {
+			ta.Placeholder("")
+		}
+		if spec.OnTextKey != nil {
+			ta.OnTextKey(spec.OnTextKey)
+		}
+		if spec.OnChange != nil {
+			ta.OnChange(func() { spec.OnChange(val.Peek()) })
+		}
+		input = ta.Key(spec.InputKey)
+		if labelFn != nil {
+			input.Label(labelFn)
+		} else {
+			input.Label("")
+		}
+		inAttrs := []s.Attr{
+			s.Width(s.Fill), s.FontSize(fontSize), s.MinWidth(0),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
+			}),
+		}
+		if spec.LineHeight > 0 {
+			inAttrs = append(inAttrs, s.LineHeight(spec.LineHeight))
+		}
+		input.Style(inAttrs...).
+			Disabled(spec.Disabled).
+			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		if spec.Ref != nil {
+			input.Ref(spec.Ref)
+		}
+		if spec.AutoFocus {
+			input.AutoFocus()
+		}
+	})
+	return box, input
+}
+
 type inputFrameSpec struct {
 	height      float32
+	minHeight   float32
 	padX        float32
+	padY        float32
 	radius      float32
 	borderWidth float32
 	cardBg      bool
@@ -167,6 +305,7 @@ type inputFrameSpec struct {
 	invalid     bool
 	disabled    bool
 	fillWidth   bool
+	multiLine   bool
 }
 
 // buildInputFrameAttrs 统一收口 TextField 与 SearchBox 的容器圆角、描边、悬停与聚焦样式（复用 primitive.ResolveRadius）。
@@ -181,12 +320,19 @@ func buildInputFrameAttrs(r ui.Reader[theme.Palette], fs inputFrameSpec) []s.Att
 	if bw <= 0 {
 		bw = 1
 	}
+	if fs.multiLine {
+		if fs.height > 0 {
+			attrs = append(attrs, s.Height(fs.height))
+		}
+		if fs.minHeight > 0 {
+			attrs = append(attrs, s.MinHeight(fs.minHeight))
+		}
+		attrs = append(attrs, s.Padding(fs.padY, fs.padX), s.Align(s.Stretch))
+	} else {
+		attrs = append(attrs, s.Height(fs.height), s.Padding(0, fs.padX), s.Gap(theme.Space6), s.Align(s.Center))
+	}
 	attrs = append(attrs,
-		s.Height(fs.height),
-		s.Padding(0, fs.padX),
-		s.Gap(theme.Space6),
 		s.BorderWidth(bw),
-		s.Align(s.Center),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			rad := fs.radius
 			if rad <= 0 {

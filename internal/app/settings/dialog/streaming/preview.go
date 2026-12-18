@@ -10,6 +10,7 @@ import (
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/thinking"
+	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -39,67 +40,28 @@ func buildPreviewStage(m locales.Messages, st *State, host Host) {
 }
 
 func buildPreviewLangBar(c *ui.Context, m locales.Messages, st *State) {
-	r := theme.Reader()
 	ui.Row().Key("stream-preview-topbar").Style(
 		s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center),
 	).Children(func() {
-		ui.Row().Key("stream-preview-lang-pill").Role(ui.RoleRadioGroup).Label("Preview language").Style(
-			s.Padding(2), s.Gap(2), s.Radius(999), s.BorderWidth(1),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				bg := cur.SettingsNav.Mix(cur.Shell, cur.DarkMix)
-				return s.Of(s.Background(bg), s.BorderColor(cur.SettingsBorder))
-			}),
-		).Children(func() {
-			buildLangPillOption(c, m, st, "en", "EN", true)
-			buildLangPillOption(c, m, st, "zh", "中文", false)
-		})
-	})
-}
-
-func buildLangPillOption(c *ui.Context, m locales.Messages, st *State, key, label string, targetEn bool) {
-	r := theme.Reader()
-	isSel := func() bool { return st.previewEnSig.Get() == targetEn }
-	primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key:          "stream-preview-lang-" + key,
-		Label:        func() string { return label },
-		Tone:         primitive.ToneBare,
-		CustomRadius: 999,
-		Height:       22,
-		Padding:      s.Padding(0, 9),
-		Align:        s.Center,
-		Justify:      s.Center,
-		ShrinkZero:   true,
-		Role:         ui.RoleRadio,
-		Selected:     isSel,
-		ExtraStyle: []s.Attr{
-			s.Dynamic(func() s.Attr {
-				cur := r.Get()
-				if isSel() {
-					activeBg := cur.SettingsNavActive.Mix(cur.Card.Mix(cur.Ink, 0.10), cur.DarkMix)
-					bd := cur.SettingsBorder.Mix(cur.Line, cur.DarkMix)
-					return s.Of(s.Background(activeBg), s.BorderWidth(1), s.BorderColor(bd))
+		form.SegmentedWithSpec(form.SegmentedSpec{
+			Key:           "stream-preview-lang-pill",
+			Label:         func() string { return "Preview language" },
+			ItemKeyPrefix: "stream-preview-lang-",
+			Compact:       true,
+			Options: []form.SegmentedOption{
+				{Key: "en", Label: func() string { return "EN" }},
+				{Key: "zh", Label: func() string { return "中文" }},
+			},
+			ReadIndex: func() int {
+				if st.previewEnSig.Get() {
+					return 0
 				}
-				return s.Of(
-					s.Background(s.RGBA(0, 0, 0, 0)),
-					s.Hover(s.Background(cur.Ink.Alpha(0.05))),
-				)
-			}),
-		},
-		OnClick: func() {
-			st.SetPreviewEnglish(c, m, targetEn)
-		},
-		Children: func(_ primitive.InteractiveState) {
-			ui.Text(label).Style(
-				s.FontSize(11.5), s.SingleLine(true),
-				s.Dynamic(func() s.Attr {
-					cur := r.Get()
-					if isSel() {
-						return s.Of(s.FontWeight(600), s.TextColor(cur.Ink))
-					}
-					return s.Of(s.FontWeight(500), s.TextColor(cur.InkMuted))
-				}),
-			)
-		},
+				return 1
+			},
+			OnChange: func(idx int) {
+				st.SetPreviewEnglish(c, m, idx == 0)
+			},
+		})
 	})
 }
 
@@ -276,8 +238,9 @@ func buildPreviewInputBar(c *ui.Context, m locales.Messages, st *State) {
 						bg := cur.Ink
 						return s.Of(s.Background(bg), s.Hover(s.Background(bg.Alpha(0.86))))
 					}
-					bg := cur.Card.Mix(cur.Ink, theme.Lerp(0.08, 0.14, cur.DarkMix))
-					return s.Of(s.Background(bg), s.Hover(s.Background(bg.Mix(cur.Ink, 0.08))))
+					bg := cur.Ink.Alpha(theme.Lerp(0.08, 0.14, cur.DarkMix))
+					hoverBg := cur.Ink.Alpha(theme.Lerp(0.14, 0.22, cur.DarkMix))
+					return s.Of(s.Background(bg), s.Hover(s.Background(hoverBg)))
 				}),
 			},
 			OnClick: func() {

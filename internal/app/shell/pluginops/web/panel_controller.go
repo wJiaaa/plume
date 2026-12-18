@@ -308,11 +308,9 @@ func BrowserPanelTabMeta(
 			icon = icons.FileCode
 		}
 		fav := browserTabFavicon(mgr, poolSID, t.ID)
+		// 因为无 favicon 时统一展示 Lucide 矢量图标（icons.Globe / icons.FileCode），所以此处留空 BadgeText 避免回退为单字母方块。
 		badgeText := ""
 		badgeColorIdx := 0
-		if fav == nil && t.LocalPath == "" {
-			badgeText, badgeColorIdx = formatBrowserTabBadge(t.URL)
-		}
 		var agColors []int
 		var agQueued []bool
 		for _, ag := range t.ActiveAgents {

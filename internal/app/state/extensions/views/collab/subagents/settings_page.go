@@ -137,7 +137,7 @@ func BuildSettings(v pluginsurface.View, deps Deps) {
 		})
 
 		ui.Show(func() bool { return visMemo.Get().loading }, func() {
-			display.Card(display.CardSpec{Key: "subagents-loading", PadY: theme.Space24, PadX: theme.Space16}, func() {
+			settingsSectionCard(r, "subagents-loading", theme.Space24, theme.Space16, theme.Space8, func() {
 				ui.Box().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					ui.Text(func() string { return readSM().loading }).Style(
 						s.FontSize(theme.FontSmall), s.TextColor(settingsFaint(r)),
@@ -147,7 +147,7 @@ func BuildSettings(v pluginsurface.View, deps Deps) {
 		})
 
 		ui.Show(func() bool { return !visMemo.Get().loading && visMemo.Get().emptySearch }, func() {
-			display.Card(display.CardSpec{Key: "subagents-empty-search", PadY: theme.Space24, PadX: theme.Space16}, func() {
+			settingsSectionCard(r, "subagents-empty-search", theme.Space24, theme.Space16, theme.Space8, func() {
 				ui.Box().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 					ui.Text(func() string { return readSM().empty }).Style(
 						s.FontSize(theme.FontSmall), s.TextColor(settingsFaint(r)),
@@ -166,6 +166,23 @@ func BuildSettings(v pluginsurface.View, deps Deps) {
 	})
 
 	st.buildOverlays(r, readM, readSM)
+}
+
+func settingsSectionCardAttr(r ui.Reader[theme.Palette]) s.Attr {
+	return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		return s.Of(
+			s.Radius(cur.RCard),
+			s.Background(cur.SettingsCard),
+			s.BorderColor(cur.SettingsCardBorder),
+			theme.CardShadowAttr(cur.DarkMix),
+		)
+	})
+}
+
+func settingsSectionCard(r ui.Reader[theme.Palette], key string, padY, padX, gap float32, body func()) {
+	ui.Column().Key(key).Style(
+		s.Width(s.Fill), s.Padding(padY, padX), s.Gap(gap), s.BorderWidth(1), settingsSectionCardAttr(r),
+	).Children(body)
 }
 
 func settingsBuildTabularCount(r ui.Reader[theme.Palette], countFn func() int) {
@@ -321,7 +338,7 @@ func (st *settingsState) buildGroup(
 		})
 
 		ui.Show(func() bool { return len(namesMemo.Get()) == 0 }, func() {
-			display.Card(display.CardSpec{Key: "subagents-empty-" + groupKey, PadY: 32, PadX: theme.Space24, Gap: theme.Space8}, func() {
+			settingsSectionCard(r, "subagents-empty-"+groupKey, 32, theme.Space24, theme.Space8, func() {
 				feedback.EmptyState(feedback.EmptySpec{
 					Key:      "subagents-empty-state-" + groupKey,
 					Title:    func() string { return readSM().empty },
@@ -337,11 +354,8 @@ func (st *settingsState) buildGroup(
 
 		ui.Show(func() bool { return len(namesMemo.Get()) > 0 }, func() {
 			ui.Column().Key("subagents-list-"+groupKey).Style(
-				s.Width(s.Fill), s.BorderWidth(1), s.Gap(1), s.Overflow(s.Clip),
-				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-					return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-				}),
-			).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
+				s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip), settingsSectionCardAttr(r),
+			).Children(func() {
 				ui.For(namesMemo, func(name string) string { return name }, func(name string) {
 					st.buildAgentRow(r, readM, readSM, snapMemo, name)
 				})

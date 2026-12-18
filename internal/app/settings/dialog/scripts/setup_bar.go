@@ -11,6 +11,7 @@ import (
 	statediag "plume/internal/app/state/diagnostics"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -57,10 +58,10 @@ func BuildSetupStatusBar(bar *statediag.SetupStatusBar, ic Icons, now time.Time)
 		s.Width(s.Fill), s.Padding(theme.Space8, theme.Space12), s.Gap(theme.Space8),
 		s.Align(s.Center), s.BorderWidth(1),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 		}),
 	).Children(func() {
-		ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.Background(accent), s.NoShrink(true))
+		ui.Icon(icons.RefreshCw).Style(s.Width(13), s.Height(13), s.TextColor(accent), s.NoShrink(true))
 		ui.Text(func() string { return locales.ScriptsSetupRunning(bar.ScriptName) }).Style(
 			s.FontSize(theme.FontCaption), s.TextColor(inkMuted),
 			s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
