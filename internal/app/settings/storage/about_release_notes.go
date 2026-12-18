@@ -17,6 +17,29 @@ import (
 )
 
 var aboutEmbeddedNotes = map[string]string{
+	"0.3.10": `<!-- lang:zh-Hans -->
+### 全站界面规范统一与设置体验升级
+- **净白卡片与统一表单表面**：将全站设置页与声明式插件卡片统一为浅色纯白浮卡与深色柔和提亮底，去除生硬的贯穿分割线；下拉框、搜索框与多行输入框统一使用纯白输入表面并优化主按钮禁用态对比度。
+- **液态分段切换与滑块动效**：收敛全站 25 处分段切换至统一液态双沿差速滑块组件（涵盖交互动效、阅读排版、流式对话预设栏、预览条与全部调参项），增强槽底微描边与滑块投影，修复动效预览区页签栏右侧空槽。
+- **定高预览舞台与自研滚动条**：「阅读排版」与「流式对话」预览卡片统一锁定定高并接入自研防穿透浮层滚动条（切换场景或语言自动归零），消除切换预设、拖动行高或流式输出时下方控制台上下跳动；代码块横向滚动同步隐藏系统原生滚动条。
+- **官方高清品牌徽章与精简状态展示**：移除模型设置页哈希彩块单字母头像（自动匹配官方高清矢量标，未知供应商回落 Lucide 线形图标），复用插件市场官方高清矢量标并清理 PR 头像与浏览器无图标标签兜底首字母；移除多处孤立状态点，统一单模型测速按钮为线形图标，并将已安装连接器操作钮移至顶栏悬停浮现。
+
+### 视频播放器与对话流交互修复
+- **Satin 视频播放器与全屏过渡**：升级视频播放器为 Satin 风格，新增应用内全屏共享元素缩放过渡、景深阴影、半途折返无缝衔接与底栏错峰淡入，补齐全屏、倍速、循环与音量微交互。
+- **右侧面板开合顺滑度**：消除面板开合时顶栏按钮反向回弹与瞬移、关闭唯一标签的首帧闪白、顶栏按钮竖切与媒体预览拉门帘现象；滑行期间锁定左侧对话正文折行宽度防止逐帧跳行。
+- **待办清单与对话流吸底**：修复待办卡片间距与退场抖动、宽屏右侧停靠待办漏订阅导致进度冻结瞬跳、发送消息插入工具胶囊后对话流未吸底，以及交付条省略 ` + "`−0`" + ` 等细节。
+
+<!-- lang:en -->
+### Unified Design System & Settings Polish
+- **Crisp cards & consistent form surfaces**: Standardized settings pages and declarative plugin cards to clean pure-white surfaces in light mode and gently lifted surfaces in dark mode without harsh full-bleed dividers; unified selects, search boxes, and multiline text areas onto the clean input surface with clearer disabled primary-button contrast.
+- **Liquid segmented controls**: Consolidated 25 segmented controls across Interaction Motion, Reading & Typography, and Streaming (preset bars, preview toggles, and tuning rows) onto the shared dual-edge liquid slider component with subtle track borders and indicator shadows, fixing the stretched empty track in the motion preview tabs.
+- **Fixed-height preview stages & native overlay scrollbars**: Locked preview card heights in Reading & Typography and Streaming (plus narrow Motion layouts) with our nested-scroll-guarded overlay scrollbar that resets on scene or language changes, keeping controls stationary while tuning; hid default system horizontal scrollbars on Markdown code blocks.
+- **Official brand badges & cleaner status cues**: Replaced hashed single-letter provider avatars with official vector brand marks (and crisp Lucide icons for custom relays), refreshed marketplace vector logos, and removed leftover initial-letter fallbacks in PR rows and browser tabs; cleared isolated status dots, switched the model test action to an outline play icon, and moved connector secondary actions to hover-revealed card headers.
+
+### Video Player & Chat Interaction Fixes
+- **Satin video player & fullscreen FLIP transition**: Redesigned the video player in Satin style with shared-element fullscreen expand/collapse transitions, depth shadows, interruptible mid-flight reversal, staggered control-bar fades, and animated icon micro-interactions.
+- **Smoother side-panel slide**: Eliminated header button bounce and jumps, first-frame flash when closing the last tab, clipped top-bar actions, and curtain-like media slicing; locked transcript column width while sliding to prevent line-reflow jitter.
+- **Todo list & chat auto-follow**: Fixed todo card spacing and exit flicker, right-docked todo progress stalling until completion, transcript failing to stay anchored at the bottom after inserting tool pills, and omitted ` + "`−0`" + ` diff counts in delivery cards.`,
 	"0.3.9": `<!-- lang:zh-Hans -->
 ### 对话界面垂直对齐与视觉细节修复
 - **工具摘要胶囊与工具行光学居中**：修复工具调用胶囊与单条工具行内文字相对图标和容器整体偏下的问题，按当前字体的真实行框度量自动居中，并规整胶囊高度消除亚像素偏移。
@@ -244,7 +267,7 @@ func CurrentVersionAboutNotes(version, locale string) string {
 	clean := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	raw := aboutEmbeddedNotes[clean]
 	if raw == "" {
-		raw = aboutEmbeddedNotes["0.3.9"]
+		raw = aboutEmbeddedNotes["0.3.10"]
 	}
 	return SelectAboutReleaseNotes(raw, locale)
 }
