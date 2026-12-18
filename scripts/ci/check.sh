@@ -392,9 +392,9 @@ if [ "$PARALLEL_WIN" -eq 0 ]; then
 	run_windows_cross
 fi
 
-echo "==> [阶段 2c] 零并发独占执行 wall-clock 性能与 120fps 帧预算回归测试"
+echo "==> [阶段 2c] 零并发独占执行 wall-clock 性能与 120fps 帧预算回归测试（PLUME_PERF_STRICT=1）"
 session_perf_log="$TMP_DIR/p2c-session-perf.log"
-if ! CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -trimpath=false -count=1 -p 1 -run "$PERF_SESSION_RE" ./internal/core/session >"$session_perf_log" 2>&1; then
+if ! PLUME_PERF_STRICT=1 CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -trimpath=false -count=1 -p 1 -run "$PERF_SESSION_RE" ./internal/core/session >"$session_perf_log" 2>&1; then
 	cat "$session_perf_log" >&2
 	maybe_trim_go_cache
 	exit 1
@@ -406,7 +406,7 @@ if grep -q "no tests to run" "$session_perf_log"; then
 	exit 1
 fi
 cat "$session_perf_log"
-if ! python3 scripts/ci/lib/run_sharded_test.py ./internal/app/shell --shards 1 --compile-p "$TEST_P" --run "$PERF_SHELL_RE" --expect-count 4; then
+if ! PLUME_PERF_STRICT=1 python3 scripts/ci/lib/run_sharded_test.py ./internal/app/shell --shards 1 --compile-p "$TEST_P" --run "$PERF_SHELL_RE" --expect-count 4; then
 	maybe_trim_go_cache
 	exit 1
 fi

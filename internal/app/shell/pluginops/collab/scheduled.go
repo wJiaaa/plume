@@ -73,14 +73,7 @@ func NewScheduled(deps ScheduledDeps) (*Scheduled, error) {
 	if opts.InspectTaskSessions == nil {
 		opts.InspectTaskSessions = s.InspectTaskSessions
 	}
-	dataDir := strings.TrimSpace(deps.DataDir)
-	if dataDir == "" && deps.App != nil {
-		dataDir = strings.TrimSpace(deps.App.DataDir)
-	}
-	if dataDir == "" && s.rt != nil && s.rt.Data != nil {
-		dataDir = strings.TrimSpace(s.rt.Data.DataDir)
-	}
-	sched, err := scheduled.NewScheduler(dataDir, s, opts)
+	sched, err := scheduled.NewScheduler(collabDataDir(deps.DataDir, deps.App, s.rt), s, opts)
 	if err != nil {
 		return nil, err
 	}

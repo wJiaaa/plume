@@ -3,7 +3,6 @@
 package pluginui
 
 import (
-	"cmp"
 	"encoding/json"
 	"strings"
 	"sync/atomic"
@@ -27,16 +26,6 @@ import (
 const externalSlotPrefix, defaultCardHeight, defaultSettingsHeight = "ext:", float32(280), float32(320)
 
 var (
-	slotIconMap = map[string]*ui.SVG{
-		"grid": icons.LayoutGrid, "code": icons.Code2, "terminal": icons.Terminal, "git": icons.GitBranch, "git-fork": icons.GitFork, "camera": icons.Camera, "scissors": icons.Scissors,
-		"settings": icons.Settings, "search": icons.Search, "bell": icons.Bell, "clock": icons.Clock, "folder": icons.FolderOpen, "pin": icons.Pin,
-		"file": icons.FileText, "file-text": icons.FileText, "file-search": icons.FileSearch, "globe": icons.Globe, "sparkles": icons.Sparkles,
-		"wrench": icons.Wrench, "download": icons.Download, "eraser": icons.Eraser, "house": icons.House, "home": icons.House,
-		"server": icons.Server, "images": icons.Images, "rotate-ccw": icons.RotateCcw, "send": icons.Send, "arrow-up-right": icons.ArrowUpRight,
-		"eye": icons.Eye, "circle-alert": icons.CircleAlert, "check": icons.Check, "check-circle": icons.CheckCircle, "link": icons.Link2,
-		"bot": icons.Bot, "messages-square": icons.MessagesSquare, "git-pull-request": icons.GitPullRequest, "list-checks": icons.ListChecks,
-		"compass": icons.Compass, "palette": icons.Palette, "paintbrush": icons.Paintbrush, "sliders": icons.Sliders, "layers": icons.Layers,
-	}
 	envPositionMap = map[uischema.EnvPosition]environment.Place{
 		uischema.EnvPositionTop: environment.PlaceHead, uischema.EnvPositionBeforeTools: environment.PlaceVCS,
 		uischema.EnvPositionAfterTools: environment.PlaceBackground, uischema.EnvPositionInline: environment.PlaceOutput,
@@ -186,7 +175,7 @@ func (a *ExternalUIAdapter) renderHTMLSurfaceBranch(
 	).Children(func() {
 		feedback.EmptyState(feedback.EmptySpec{
 			Key:      "ext-wv-empty-" + desc.SurfaceID,
-			Icon:     resolveSlotIcon(desc.Icon),
+			Icon:     icons.ByName(desc.Icon),
 			Title:    func() string { return title },
 			Subtitle: func() string { return sub },
 		})
@@ -594,10 +583,6 @@ func (a *ExternalUIAdapter) nativeSurfacesBySlot(slot uischema.SlotKind, pluginI
 		}
 	}
 	return out
-}
-
-func resolveSlotIcon(name string) *ui.SVG {
-	return cmp.Or(slotIconMap[strings.ToLower(strings.TrimSpace(name))], icons.Puzzle)
 }
 
 // FooterSlotEntries 返回已启用插件声明的 sidebar_footer_item 静态槽位清单副本（按 Order、PluginID、SlotID 稳定排序）。

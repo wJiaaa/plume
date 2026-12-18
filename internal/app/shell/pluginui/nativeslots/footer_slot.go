@@ -9,8 +9,8 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/ui/atoms/primitive"
-	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/molecules/overlay"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -112,7 +112,7 @@ func (c *Controller) buildFooterButton(keyPrefix, surfID string, itemsMemo *ui.M
 	iconMemo := ui.NewMemo(func() string { return itemFn().Icon })
 	btn.Children(func() {
 		ui.DynamicOn(iconMemo.Get, func(iconName string) {
-			ui.Icon(pluginsurface.ResolveSurfaceIcon(iconName)).Style(s.Width(15.5), s.Height(15.5))
+			ui.Icon(icons.ByName(iconName)).Style(s.Width(15.5), s.Height(15.5))
 		})
 	})
 	btn.OnHover(func(in bool) {

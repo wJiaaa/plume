@@ -219,6 +219,8 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		Version:         id.Version,
 		DisplayName:     "代码审阅",
 		Description:     "通过 /review 编排多路审阅子智能体检查本地改动、PR 与指定文件，沉淀审阅简报并汇总决策。",
+		Category:        pluginapi.CategoryWorkflow,
+		Icon:            "file-search",
 		API:             id.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation: pluginapi.ActivationSpec{

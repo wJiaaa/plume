@@ -402,30 +402,32 @@ func (c *slotCatalogCache) panelSpecsFor(m locales.Messages) []stateplugins.Plug
 	return c.panelSpecs
 }
 
+// slotCopy 返回入口在 locale 下的标题与说明：先取清单的入口文案，标题缺省用插件显示名再用插件 ID，说明缺省用插件显示名。
+func slotCopy(e ExternalSlotEntry, locale string) (title, desc string) {
+	t := e.Slot.Text(locale)
+	return firstNonEmptyStr(t.Title, e.DisplayName, e.PluginID), firstNonEmptyStr(t.Description, e.DisplayName)
+}
+
 func compileRailPageSpecs(list []ExternalSlotEntry) (zhPages, enPages []stateplugins.RailPageSpec, pageSet map[string]struct{}) {
-	zhM := locales.In("zh-Hans")
-	enM := locales.In("en")
 	zhPages = make([]stateplugins.RailPageSpec, 0, len(list))
 	enPages = make([]stateplugins.RailPageSpec, 0, len(list))
 	pageSet = make(map[string]struct{}, len(list))
 	anyENOverride := false
 	for _, e := range list {
 		id := externalSlotKey(e.PluginID, e.Slot.ID)
-		baseTitle := firstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID)
-		zhTitle, zhTip := baseTitle, baseTitle
-		enTitle, enTip := baseTitle, baseTitle
-		if strings.TrimSpace(e.Origin) == "builtin" {
-			zhTitle, zhTip = builtinRailPageCopy(id, baseTitle, zhM, false)
-			enTitle, enTip = builtinRailPageCopy(id, baseTitle, enM, true)
-		}
-		if enTitle != zhTitle || enTip != zhTip {
+		zhTitle, _ := slotCopy(e, pluginapi.LocaleZhHans)
+		enTitle, _ := slotCopy(e, pluginapi.LocaleEn)
+		// 页面入口的说明只用清单声明的值，不回落到插件显示名，没声明时侧栏用通用说明。
+		zhDesc, enDesc := e.Slot.Text(pluginapi.LocaleZhHans).Description, e.Slot.Text(pluginapi.LocaleEn).Description
+		if enTitle != zhTitle || enDesc != zhDesc {
 			anyENOverride = true
 		}
-		ic := resolveSlotIcon(e.Slot.Icon)
+		ic := icons.ByName(e.Slot.Icon)
 		zhPages = append(zhPages, stateplugins.RailPageSpec{
 			ID:             id,
 			Title:          zhTitle,
-			Tooltip:        zhTip,
+			Tooltip:        zhTitle,
+			Description:    zhDesc,
 			Icon:           ic,
 			BadgeCount:     e.BadgeCount,
 			Order:          e.Slot.Order,
@@ -435,7 +437,8 @@ func compileRailPageSpecs(list []ExternalSlotEntry) (zhPages, enPages []stateplu
 		enPages = append(enPages, stateplugins.RailPageSpec{
 			ID:             id,
 			Title:          enTitle,
-			Tooltip:        enTip,
+			Tooltip:        enTitle,
+			Description:    enDesc,
 			Icon:           ic,
 			BadgeCount:     e.BadgeCount,
 			Order:          e.Slot.Order,
@@ -451,50 +454,19 @@ func compileRailPageSpecs(list []ExternalSlotEntry) (zhPages, enPages []stateplu
 	return zhPages, slices.Clip(enPages), pageSet
 }
 
-func builtinRailPageCopy(id, fallbackTitle string, m locales.Messages, english bool) (title, tooltip string) {
-	switch id {
-	case stateprefs.SidebarShortcutScheduled:
-		t := m.EnvSectionWakeups()
-		return t, t
-	case stateprefs.SidebarShortcutGallery:
-		t := m.GalleryPageTitle()
-		return t, t
-	case stateprefs.SidebarShortcutPullRequests:
-		t := m.PrPageTitle()
-		return t, t
-	case stateprefs.SidebarShortcutSSH:
-		// 英文态统一映射为 locales.SshRailTitle，中文态保留清单原标题（"SSH"）以兼容既有侧栏测试与文案。
-		if english || strings.TrimSpace(fallbackTitle) == "" {
-			t := m.SshRailTitle()
-			return t, t
-		}
-		return fallbackTitle, fallbackTitle
-	default:
-		return fallbackTitle, fallbackTitle
-	}
-}
-
 func compilePanelSpecs(list []ExternalSlotEntry) (zhSpecs, enSpecs []stateplugins.PluginPanelSpec, kindSet map[string]struct{}) {
-	zhM := locales.In("zh-Hans")
-	enM := locales.In("en")
 	zhSpecs = make([]stateplugins.PluginPanelSpec, 0, len(list))
 	enSpecs = make([]stateplugins.PluginPanelSpec, 0, len(list))
 	kindSet = make(map[string]struct{}, len(list))
 	anyENOverride := false
 	for _, e := range list {
 		kindID := externalSlotKey(e.PluginID, e.Slot.ID)
-		baseTitle := firstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID)
-		baseDesc := e.DisplayName
-		zhTitle, zhDesc := baseTitle, baseDesc
-		enTitle, enDesc := baseTitle, baseDesc
-		if strings.TrimSpace(e.Origin) == "builtin" {
-			zhTitle, zhDesc = builtinPanelCopy(kindID, baseTitle, baseDesc, zhM, false)
-			enTitle, enDesc = builtinPanelCopy(kindID, baseTitle, baseDesc, enM, true)
-		}
+		zhTitle, zhDesc := slotCopy(e, pluginapi.LocaleZhHans)
+		enTitle, enDesc := slotCopy(e, pluginapi.LocaleEn)
 		if enTitle != zhTitle || enDesc != zhDesc {
 			anyENOverride = true
 		}
-		ic := resolveSlotIcon(e.Slot.Icon)
+		ic := icons.ByName(e.Slot.Icon)
 		zhSpec := stateplugins.PluginPanelSpec{
 			Kind:        kindID,
 			Title:       zhTitle,
@@ -516,26 +488,6 @@ func compilePanelSpecs(list []ExternalSlotEntry) (zhSpecs, enSpecs []stateplugin
 		return zhSpecs, zhSpecs, kindSet
 	}
 	return zhSpecs, slices.Clip(enSpecs), kindSet
-}
-
-func builtinPanelCopy(kind, fallbackTitle, fallbackDesc string, m locales.Messages, english bool) (title, desc string) {
-	switch kind {
-	case stateprefs.CanonicalPanelKindSideChat:
-		// locales 词条表未单列侧边聊天短标题且严禁改动翻译表，此处与 sidechat 原生视图保持一致的双语短标题。
-		if english {
-			return "Side Chat", "Side Chat"
-		}
-		return "侧边聊天", firstNonEmptyStr(fallbackDesc, "侧边聊天")
-	case stateprefs.CanonicalPanelKindSubagents:
-		t := m.ContextSegSubagents()
-		return t, t
-	case canonicalPanelKindPreview:
-		return m.PreviewWebPanelTitle(), m.PreviewWebPanelDesc()
-	case canonicalPanelKindBrowser:
-		return m.BrowserPanelTitle(), m.BrowserPanelDesc()
-	default:
-		return fallbackTitle, fallbackDesc
-	}
 }
 
 func (a *ExternalUIAdapter) mountNativeView(e ExternalSlotEntry, nvCtx NativeViewContext) bool {

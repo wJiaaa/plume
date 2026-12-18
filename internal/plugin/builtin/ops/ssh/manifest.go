@@ -169,6 +169,8 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		Version:         id.Version,
 		DisplayName:     "SSH",
 		Description:     "通过宿主特权引擎管理加密 SSH 主机、原生终端会话、SFTP 文件传输与强制人工审批运维助手。",
+		Category:        pluginapi.CategoryWorkspace,
+		Icon:            sshIconName,
 		API:             id.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation: pluginapi.ActivationSpec{
@@ -241,10 +243,14 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		},
 		UISlots: []pluginapi.UISlotDecl{
 			{
-				Kind:  pluginapi.UISlotPage,
-				ID:    RailPageID,
-				Title: "SSH",
-				Icon:  sshIconName,
+				Kind:        pluginapi.UISlotPage,
+				ID:          RailPageID,
+				Title:       "SSH",
+				Description: "远程服务器监控与终端会话",
+				Icon:        sshIconName,
+				Locales: map[string]pluginapi.UISlotText{
+					pluginapi.LocaleEn: {Title: "SSH Hosts", Description: "Remote monitoring and terminals"},
+				},
 				Order: sshSlotOrder,
 			},
 			{

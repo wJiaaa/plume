@@ -22201,18 +22201,6 @@ func (msgs Messages) EnvSectionJobs() string {
 	return Catalog.Format(msgs.locale, "envSectionJobs", nil)
 }
 
-// EnvSectionWakeups says "定时任务"
-// in the language the app shows.
-func EnvSectionWakeups() string {
-	return Catalog.Say("envSectionWakeups", nil)
-}
-
-// EnvSectionWakeups says "定时任务"
-// in the language of msgs.
-func (msgs Messages) EnvSectionWakeups() string {
-	return Catalog.Format(msgs.locale, "envSectionWakeups", nil)
-}
-
 // EnvSectionCompactions says "压缩记录"
 // in the language the app shows.
 func EnvSectionCompactions() string {
@@ -25677,18 +25665,6 @@ func (msgs Messages) BrowserPanelTitle() string {
 	return Catalog.Format(msgs.locale, "browserPanelTitle", nil)
 }
 
-// BrowserPanelDesc says "在工作区旁打开网页与本地 HTML 文档"
-// in the language the app shows.
-func BrowserPanelDesc() string {
-	return Catalog.Say("browserPanelDesc", nil)
-}
-
-// BrowserPanelDesc says "在工作区旁打开网页与本地 HTML 文档"
-// in the language of msgs.
-func (msgs Messages) BrowserPanelDesc() string {
-	return Catalog.Format(msgs.locale, "browserPanelDesc", nil)
-}
-
 // BrowserNewTab says "新建标签页"
 // in the language the app shows.
 func BrowserNewTab() string {
@@ -28443,18 +28419,6 @@ func PrPluginDesc() string {
 // in the language of msgs.
 func (msgs Messages) PrPluginDesc() string {
 	return Catalog.Format(msgs.locale, "prPluginDesc", nil)
-}
-
-// PrPageTitle says "拉取请求"
-// in the language the app shows.
-func PrPageTitle() string {
-	return Catalog.Say("prPageTitle", nil)
-}
-
-// PrPageTitle says "拉取请求"
-// in the language of msgs.
-func (msgs Messages) PrPageTitle() string {
-	return Catalog.Format(msgs.locale, "prPageTitle", nil)
 }
 
 // PrRefresh says "刷新"
@@ -44113,54 +44077,6 @@ func (msgs Messages) SidebarNavMoreActive(title string) string {
 	return Catalog.Format(msgs.locale, "sidebarNavMoreActive", map[string]any{"title": title})
 }
 
-// SidebarNavScheduledDesc says "定时自动化任务与执行记录"
-// in the language the app shows.
-func SidebarNavScheduledDesc() string {
-	return Catalog.Say("sidebarNavScheduledDesc", nil)
-}
-
-// SidebarNavScheduledDesc says "定时自动化任务与执行记录"
-// in the language of msgs.
-func (msgs Messages) SidebarNavScheduledDesc() string {
-	return Catalog.Format(msgs.locale, "sidebarNavScheduledDesc", nil)
-}
-
-// SidebarNavGalleryDesc says "AI 生图作品相册与改图"
-// in the language the app shows.
-func SidebarNavGalleryDesc() string {
-	return Catalog.Say("sidebarNavGalleryDesc", nil)
-}
-
-// SidebarNavGalleryDesc says "AI 生图作品相册与改图"
-// in the language of msgs.
-func (msgs Messages) SidebarNavGalleryDesc() string {
-	return Catalog.Format(msgs.locale, "sidebarNavGalleryDesc", nil)
-}
-
-// SidebarNavPullRequestsDesc says "代码托管 PR 列表与审查"
-// in the language the app shows.
-func SidebarNavPullRequestsDesc() string {
-	return Catalog.Say("sidebarNavPullRequestsDesc", nil)
-}
-
-// SidebarNavPullRequestsDesc says "代码托管 PR 列表与审查"
-// in the language of msgs.
-func (msgs Messages) SidebarNavPullRequestsDesc() string {
-	return Catalog.Format(msgs.locale, "sidebarNavPullRequestsDesc", nil)
-}
-
-// SidebarNavSSHDesc says "远程服务器监控与终端会话"
-// in the language the app shows.
-func SidebarNavSSHDesc() string {
-	return Catalog.Say("sidebarNavSSHDesc", nil)
-}
-
-// SidebarNavSSHDesc says "远程服务器监控与终端会话"
-// in the language of msgs.
-func (msgs Messages) SidebarNavSSHDesc() string {
-	return Catalog.Format(msgs.locale, "sidebarNavSSHDesc", nil)
-}
-
 // SidebarNavPluginDesc says "插件独立工作台页面"
 // in the language the app shows.
 func SidebarNavPluginDesc() string {
@@ -48815,6 +48731,1986 @@ func SettingsReadingSampleCode() string {
 // in the language of msgs.
 func (msgs Messages) SettingsReadingSampleCode() string {
 	return Catalog.Format(msgs.locale, "settingsReadingSampleCode", nil)
+}
+
+// BotsNewAgent says "新建拍档"
+// in the language the app shows.
+func BotsNewAgent() string {
+	return Catalog.Say("botsNewAgent", nil)
+}
+
+// BotsNewAgent says "新建拍档"
+// in the language of msgs.
+func (msgs Messages) BotsNewAgent() string {
+	return Catalog.Format(msgs.locale, "botsNewAgent", nil)
+}
+
+// BotsSearchPlaceholder says "搜索拍档"
+// in the language the app shows.
+func BotsSearchPlaceholder() string {
+	return Catalog.Say("botsSearchPlaceholder", nil)
+}
+
+// BotsSearchPlaceholder says "搜索拍档"
+// in the language of msgs.
+func (msgs Messages) BotsSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "botsSearchPlaceholder", nil)
+}
+
+// BotsSectionAgents says "拍档"
+// in the language the app shows.
+func BotsSectionAgents() string {
+	return Catalog.Say("botsSectionAgents", nil)
+}
+
+// BotsSectionAgents says "拍档"
+// in the language of msgs.
+func (msgs Messages) BotsSectionAgents() string {
+	return Catalog.Format(msgs.locale, "botsSectionAgents", nil)
+}
+
+// BotsNoMatch says "没有匹配的拍档"
+// in the language the app shows.
+func BotsNoMatch() string {
+	return Catalog.Say("botsNoMatch", nil)
+}
+
+// BotsNoMatch says "没有匹配的拍档"
+// in the language of msgs.
+func (msgs Messages) BotsNoMatch() string {
+	return Catalog.Format(msgs.locale, "botsNoMatch", nil)
+}
+
+// BotsSidebarEmpty says "还没有拍档"
+// in the language the app shows.
+func BotsSidebarEmpty() string {
+	return Catalog.Say("botsSidebarEmpty", nil)
+}
+
+// BotsSidebarEmpty says "还没有拍档"
+// in the language of msgs.
+func (msgs Messages) BotsSidebarEmpty() string {
+	return Catalog.Format(msgs.locale, "botsSidebarEmpty", nil)
+}
+
+// BotsStatusReplying says "回复中…"
+// in the language the app shows.
+func BotsStatusReplying() string {
+	return Catalog.Say("botsStatusReplying", nil)
+}
+
+// BotsStatusReplying says "回复中…"
+// in the language of msgs.
+func (msgs Messages) BotsStatusReplying() string {
+	return Catalog.Format(msgs.locale, "botsStatusReplying", nil)
+}
+
+// BotsStatusAwaiting says "等你确认"
+// in the language the app shows.
+func BotsStatusAwaiting() string {
+	return Catalog.Say("botsStatusAwaiting", nil)
+}
+
+// BotsStatusAwaiting says "等你确认"
+// in the language of msgs.
+func (msgs Messages) BotsStatusAwaiting() string {
+	return Catalog.Format(msgs.locale, "botsStatusAwaiting", nil)
+}
+
+// BotsStatusFailed says "出错了"
+// in the language the app shows.
+func BotsStatusFailed() string {
+	return Catalog.Say("botsStatusFailed", nil)
+}
+
+// BotsStatusFailed says "出错了"
+// in the language of msgs.
+func (msgs Messages) BotsStatusFailed() string {
+	return Catalog.Format(msgs.locale, "botsStatusFailed", nil)
+}
+
+// BotsEmptyTitle says "建一个拍档，和它聊聊"
+// in the language the app shows.
+func BotsEmptyTitle() string {
+	return Catalog.Say("botsEmptyTitle", nil)
+}
+
+// BotsEmptyTitle says "建一个拍档，和它聊聊"
+// in the language of msgs.
+func (msgs Messages) BotsEmptyTitle() string {
+	return Catalog.Format(msgs.locale, "botsEmptyTitle", nil)
+}
+
+// BotsTabChat says "对话"
+// in the language the app shows.
+func BotsTabChat() string {
+	return Catalog.Say("botsTabChat", nil)
+}
+
+// BotsTabChat says "对话"
+// in the language of msgs.
+func (msgs Messages) BotsTabChat() string {
+	return Catalog.Format(msgs.locale, "botsTabChat", nil)
+}
+
+// BotsTabConfig says "配置"
+// in the language the app shows.
+func BotsTabConfig() string {
+	return Catalog.Say("botsTabConfig", nil)
+}
+
+// BotsTabConfig says "配置"
+// in the language of msgs.
+func (msgs Messages) BotsTabConfig() string {
+	return Catalog.Format(msgs.locale, "botsTabConfig", nil)
+}
+
+// BotsDefaultName says "新拍档"
+// in the language the app shows.
+func BotsDefaultName() string {
+	return Catalog.Say("botsDefaultName", nil)
+}
+
+// BotsDefaultName says "新拍档"
+// in the language of msgs.
+func (msgs Messages) BotsDefaultName() string {
+	return Catalog.Format(msgs.locale, "botsDefaultName", nil)
+}
+
+// BotsNameLabel says "名称"
+// in the language the app shows.
+func BotsNameLabel() string {
+	return Catalog.Say("botsNameLabel", nil)
+}
+
+// BotsNameLabel says "名称"
+// in the language of msgs.
+func (msgs Messages) BotsNameLabel() string {
+	return Catalog.Format(msgs.locale, "botsNameLabel", nil)
+}
+
+// BotsDescriptionPlaceholder says "一句话描述（可选）"
+// in the language the app shows.
+func BotsDescriptionPlaceholder() string {
+	return Catalog.Say("botsDescriptionPlaceholder", nil)
+}
+
+// BotsDescriptionPlaceholder says "一句话描述（可选）"
+// in the language of msgs.
+func (msgs Messages) BotsDescriptionPlaceholder() string {
+	return Catalog.Format(msgs.locale, "botsDescriptionPlaceholder", nil)
+}
+
+// BotsFieldModel says "模型"
+// in the language the app shows.
+func BotsFieldModel() string {
+	return Catalog.Say("botsFieldModel", nil)
+}
+
+// BotsFieldModel says "模型"
+// in the language of msgs.
+func (msgs Messages) BotsFieldModel() string {
+	return Catalog.Format(msgs.locale, "botsFieldModel", nil)
+}
+
+// BotsModelTip says "它用的模型，在「配置」里换"
+// in the language the app shows.
+func BotsModelTip() string {
+	return Catalog.Say("botsModelTip", nil)
+}
+
+// BotsModelTip says "它用的模型，在「配置」里换"
+// in the language of msgs.
+func (msgs Messages) BotsModelTip() string {
+	return Catalog.Format(msgs.locale, "botsModelTip", nil)
+}
+
+// BotsModelRequired says "选一个它用的模型"
+// in the language the app shows.
+func BotsModelRequired() string {
+	return Catalog.Say("botsModelRequired", nil)
+}
+
+// BotsModelRequired says "选一个它用的模型"
+// in the language of msgs.
+func (msgs Messages) BotsModelRequired() string {
+	return Catalog.Format(msgs.locale, "botsModelRequired", nil)
+}
+
+// BotsModelGone says "它用的模型已经不在了，换一个吧"
+// in the language the app shows.
+func BotsModelGone() string {
+	return Catalog.Say("botsModelGone", nil)
+}
+
+// BotsModelGone says "它用的模型已经不在了，换一个吧"
+// in the language of msgs.
+func (msgs Messages) BotsModelGone() string {
+	return Catalog.Format(msgs.locale, "botsModelGone", nil)
+}
+
+// BotsNoTextModel says "还没有可用的文本模型，先在「设置 › 模型」里添加一个"
+// in the language the app shows.
+func BotsNoTextModel() string {
+	return Catalog.Say("botsNoTextModel", nil)
+}
+
+// BotsNoTextModel says "还没有可用的文本模型，先在「设置 › 模型」里添加一个"
+// in the language of msgs.
+func (msgs Messages) BotsNoTextModel() string {
+	return Catalog.Format(msgs.locale, "botsNoTextModel", nil)
+}
+
+// AvatarNameFox says "小狐狸"
+// in the language the app shows.
+func AvatarNameFox() string {
+	return Catalog.Say("avatarNameFox", nil)
+}
+
+// AvatarNameFox says "小狐狸"
+// in the language of msgs.
+func (msgs Messages) AvatarNameFox() string {
+	return Catalog.Format(msgs.locale, "avatarNameFox", nil)
+}
+
+// AvatarNameCat says "小猫"
+// in the language the app shows.
+func AvatarNameCat() string {
+	return Catalog.Say("avatarNameCat", nil)
+}
+
+// AvatarNameCat says "小猫"
+// in the language of msgs.
+func (msgs Messages) AvatarNameCat() string {
+	return Catalog.Format(msgs.locale, "avatarNameCat", nil)
+}
+
+// AvatarNameShiba says "柴犬"
+// in the language the app shows.
+func AvatarNameShiba() string {
+	return Catalog.Say("avatarNameShiba", nil)
+}
+
+// AvatarNameShiba says "柴犬"
+// in the language of msgs.
+func (msgs Messages) AvatarNameShiba() string {
+	return Catalog.Format(msgs.locale, "avatarNameShiba", nil)
+}
+
+// AvatarNameOwl says "猫头鹰"
+// in the language the app shows.
+func AvatarNameOwl() string {
+	return Catalog.Say("avatarNameOwl", nil)
+}
+
+// AvatarNameOwl says "猫头鹰"
+// in the language of msgs.
+func (msgs Messages) AvatarNameOwl() string {
+	return Catalog.Format(msgs.locale, "avatarNameOwl", nil)
+}
+
+// AvatarNameBear says "小熊"
+// in the language the app shows.
+func AvatarNameBear() string {
+	return Catalog.Say("avatarNameBear", nil)
+}
+
+// AvatarNameBear says "小熊"
+// in the language of msgs.
+func (msgs Messages) AvatarNameBear() string {
+	return Catalog.Format(msgs.locale, "avatarNameBear", nil)
+}
+
+// AvatarNameRabbit says "兔子"
+// in the language the app shows.
+func AvatarNameRabbit() string {
+	return Catalog.Say("avatarNameRabbit", nil)
+}
+
+// AvatarNameRabbit says "兔子"
+// in the language of msgs.
+func (msgs Messages) AvatarNameRabbit() string {
+	return Catalog.Format(msgs.locale, "avatarNameRabbit", nil)
+}
+
+// AvatarNamePanda says "熊猫"
+// in the language the app shows.
+func AvatarNamePanda() string {
+	return Catalog.Say("avatarNamePanda", nil)
+}
+
+// AvatarNamePanda says "熊猫"
+// in the language of msgs.
+func (msgs Messages) AvatarNamePanda() string {
+	return Catalog.Format(msgs.locale, "avatarNamePanda", nil)
+}
+
+// AvatarNameOtter says "水獭"
+// in the language the app shows.
+func AvatarNameOtter() string {
+	return Catalog.Say("avatarNameOtter", nil)
+}
+
+// AvatarNameOtter says "水獭"
+// in the language of msgs.
+func (msgs Messages) AvatarNameOtter() string {
+	return Catalog.Format(msgs.locale, "avatarNameOtter", nil)
+}
+
+// AvatarNamePenguin says "企鹅"
+// in the language the app shows.
+func AvatarNamePenguin() string {
+	return Catalog.Say("avatarNamePenguin", nil)
+}
+
+// AvatarNamePenguin says "企鹅"
+// in the language of msgs.
+func (msgs Messages) AvatarNamePenguin() string {
+	return Catalog.Format(msgs.locale, "avatarNamePenguin", nil)
+}
+
+// AvatarNameKoala says "考拉"
+// in the language the app shows.
+func AvatarNameKoala() string {
+	return Catalog.Say("avatarNameKoala", nil)
+}
+
+// AvatarNameKoala says "考拉"
+// in the language of msgs.
+func (msgs Messages) AvatarNameKoala() string {
+	return Catalog.Format(msgs.locale, "avatarNameKoala", nil)
+}
+
+// AvatarNameDeer says "小鹿"
+// in the language the app shows.
+func AvatarNameDeer() string {
+	return Catalog.Say("avatarNameDeer", nil)
+}
+
+// AvatarNameDeer says "小鹿"
+// in the language of msgs.
+func (msgs Messages) AvatarNameDeer() string {
+	return Catalog.Format(msgs.locale, "avatarNameDeer", nil)
+}
+
+// AvatarNameSquirrel says "松鼠"
+// in the language the app shows.
+func AvatarNameSquirrel() string {
+	return Catalog.Say("avatarNameSquirrel", nil)
+}
+
+// AvatarNameSquirrel says "松鼠"
+// in the language of msgs.
+func (msgs Messages) AvatarNameSquirrel() string {
+	return Catalog.Format(msgs.locale, "avatarNameSquirrel", nil)
+}
+
+// AvatarNameWhale says "鲸鱼"
+// in the language the app shows.
+func AvatarNameWhale() string {
+	return Catalog.Say("avatarNameWhale", nil)
+}
+
+// AvatarNameWhale says "鲸鱼"
+// in the language of msgs.
+func (msgs Messages) AvatarNameWhale() string {
+	return Catalog.Format(msgs.locale, "avatarNameWhale", nil)
+}
+
+// AvatarNameHedgehog says "刺猬"
+// in the language the app shows.
+func AvatarNameHedgehog() string {
+	return Catalog.Say("avatarNameHedgehog", nil)
+}
+
+// AvatarNameHedgehog says "刺猬"
+// in the language of msgs.
+func (msgs Messages) AvatarNameHedgehog() string {
+	return Catalog.Format(msgs.locale, "avatarNameHedgehog", nil)
+}
+
+// AvatarNameDuck says "小鸭"
+// in the language the app shows.
+func AvatarNameDuck() string {
+	return Catalog.Say("avatarNameDuck", nil)
+}
+
+// AvatarNameDuck says "小鸭"
+// in the language of msgs.
+func (msgs Messages) AvatarNameDuck() string {
+	return Catalog.Format(msgs.locale, "avatarNameDuck", nil)
+}
+
+// AvatarNameSheep says "绵羊"
+// in the language the app shows.
+func AvatarNameSheep() string {
+	return Catalog.Say("avatarNameSheep", nil)
+}
+
+// AvatarNameSheep says "绵羊"
+// in the language of msgs.
+func (msgs Messages) AvatarNameSheep() string {
+	return Catalog.Format(msgs.locale, "avatarNameSheep", nil)
+}
+
+// BotsFieldInstructions says "指令"
+// in the language the app shows.
+func BotsFieldInstructions() string {
+	return Catalog.Say("botsFieldInstructions", nil)
+}
+
+// BotsFieldInstructions says "指令"
+// in the language of msgs.
+func (msgs Messages) BotsFieldInstructions() string {
+	return Catalog.Format(msgs.locale, "botsFieldInstructions", nil)
+}
+
+// BotsInstructionsPlaceholder says "告诉它是谁、擅长什么、该怎么回答……"
+// in the language the app shows.
+func BotsInstructionsPlaceholder() string {
+	return Catalog.Say("botsInstructionsPlaceholder", nil)
+}
+
+// BotsInstructionsPlaceholder says "告诉它是谁、擅长什么、该怎么回答……"
+// in the language of msgs.
+func (msgs Messages) BotsInstructionsPlaceholder() string {
+	return Catalog.Format(msgs.locale, "botsInstructionsPlaceholder", nil)
+}
+
+// BotsCharCount says "{count} 字"
+// in the language the app shows.
+func BotsCharCount(count int) string {
+	return Catalog.Say("botsCharCount", map[string]any{"count": count})
+}
+
+// BotsCharCount says "{count} 字"
+// in the language of msgs.
+func (msgs Messages) BotsCharCount(count int) string {
+	return Catalog.Format(msgs.locale, "botsCharCount", map[string]any{"count": count})
+}
+
+// BotsFieldPermission says "权限"
+// in the language the app shows.
+func BotsFieldPermission() string {
+	return Catalog.Say("botsFieldPermission", nil)
+}
+
+// BotsFieldPermission says "权限"
+// in the language of msgs.
+func (msgs Messages) BotsFieldPermission() string {
+	return Catalog.Format(msgs.locale, "botsFieldPermission", nil)
+}
+
+// BotsPermissionFollow says "跟随全局"
+// in the language the app shows.
+func BotsPermissionFollow() string {
+	return Catalog.Say("botsPermissionFollow", nil)
+}
+
+// BotsPermissionFollow says "跟随全局"
+// in the language of msgs.
+func (msgs Messages) BotsPermissionFollow() string {
+	return Catalog.Format(msgs.locale, "botsPermissionFollow", nil)
+}
+
+// BotsPermissionNoLooser says "全局设置是「请求批准」，这里不能更宽松"
+// in the language the app shows.
+func BotsPermissionNoLooser() string {
+	return Catalog.Say("botsPermissionNoLooser", nil)
+}
+
+// BotsPermissionNoLooser says "全局设置是「请求批准」，这里不能更宽松"
+// in the language of msgs.
+func (msgs Messages) BotsPermissionNoLooser() string {
+	return Catalog.Format(msgs.locale, "botsPermissionNoLooser", nil)
+}
+
+// BotsSaveFailed says "保存失败"
+// in the language the app shows.
+func BotsSaveFailed() string {
+	return Catalog.Say("botsSaveFailed", nil)
+}
+
+// BotsSaveFailed says "保存失败"
+// in the language of msgs.
+func (msgs Messages) BotsSaveFailed() string {
+	return Catalog.Format(msgs.locale, "botsSaveFailed", nil)
+}
+
+// BotsSaveFailedDetail says "保存失败：{error}"
+// in the language the app shows.
+func BotsSaveFailedDetail(error string) string {
+	return Catalog.Say("botsSaveFailedDetail", map[string]any{"error": error})
+}
+
+// BotsSaveFailedDetail says "保存失败：{error}"
+// in the language of msgs.
+func (msgs Messages) BotsSaveFailedDetail(error string) string {
+	return Catalog.Format(msgs.locale, "botsSaveFailedDetail", map[string]any{"error": error})
+}
+
+// BotsCreating says "创建中…"
+// in the language the app shows.
+func BotsCreating() string {
+	return Catalog.Say("botsCreating", nil)
+}
+
+// BotsCreating says "创建中…"
+// in the language of msgs.
+func (msgs Messages) BotsCreating() string {
+	return Catalog.Format(msgs.locale, "botsCreating", nil)
+}
+
+// BotsCreateFailed says "创建失败"
+// in the language the app shows.
+func BotsCreateFailed() string {
+	return Catalog.Say("botsCreateFailed", nil)
+}
+
+// BotsCreateFailed says "创建失败"
+// in the language of msgs.
+func (msgs Messages) BotsCreateFailed() string {
+	return Catalog.Format(msgs.locale, "botsCreateFailed", nil)
+}
+
+// BotsDraftHint says "选好模型就能创建，名字和指令以后随时能改"
+// in the language the app shows.
+func BotsDraftHint() string {
+	return Catalog.Say("botsDraftHint", nil)
+}
+
+// BotsDraftHint says "选好模型就能创建，名字和指令以后随时能改"
+// in the language of msgs.
+func (msgs Messages) BotsDraftHint() string {
+	return Catalog.Format(msgs.locale, "botsDraftHint", nil)
+}
+
+// BotsChooseAvatar says "选择头像"
+// in the language the app shows.
+func BotsChooseAvatar() string {
+	return Catalog.Say("botsChooseAvatar", nil)
+}
+
+// BotsChooseAvatar says "选择头像"
+// in the language of msgs.
+func (msgs Messages) BotsChooseAvatar() string {
+	return Catalog.Format(msgs.locale, "botsChooseAvatar", nil)
+}
+
+// BotsDeleteTitle says "删除「{name}」？"
+// in the language the app shows.
+func BotsDeleteTitle(name string) string {
+	return Catalog.Say("botsDeleteTitle", map[string]any{"name": name})
+}
+
+// BotsDeleteTitle says "删除「{name}」？"
+// in the language of msgs.
+func (msgs Messages) BotsDeleteTitle(name string) string {
+	return Catalog.Format(msgs.locale, "botsDeleteTitle", map[string]any{"name": name})
+}
+
+// BotsDeleteDetail says "它会退出所有群，记忆一起清掉；和它的私聊会移到「设置 › 已归档的聊天」。"
+// in the language the app shows.
+func BotsDeleteDetail() string {
+	return Catalog.Say("botsDeleteDetail", nil)
+}
+
+// BotsDeleteDetail says "它会退出所有群，记忆一起清掉；和它的私聊会移到「设置 › 已归档的聊天」。"
+// in the language of msgs.
+func (msgs Messages) BotsDeleteDetail() string {
+	return Catalog.Format(msgs.locale, "botsDeleteDetail", nil)
+}
+
+// BotsDeleteFailed says "删除失败：{error}"
+// in the language the app shows.
+func BotsDeleteFailed(error string) string {
+	return Catalog.Say("botsDeleteFailed", map[string]any{"error": error})
+}
+
+// BotsDeleteFailed says "删除失败：{error}"
+// in the language of msgs.
+func (msgs Messages) BotsDeleteFailed(error string) string {
+	return Catalog.Format(msgs.locale, "botsDeleteFailed", map[string]any{"error": error})
+}
+
+// BotsDeleteAgent says "删除拍档"
+// in the language the app shows.
+func BotsDeleteAgent() string {
+	return Catalog.Say("botsDeleteAgent", nil)
+}
+
+// BotsDeleteAgent says "删除拍档"
+// in the language of msgs.
+func (msgs Messages) BotsDeleteAgent() string {
+	return Catalog.Format(msgs.locale, "botsDeleteAgent", nil)
+}
+
+// BotsChatPlaceholder says "给 {name} 发消息"
+// in the language the app shows.
+func BotsChatPlaceholder(name string) string {
+	return Catalog.Say("botsChatPlaceholder", map[string]any{"name": name})
+}
+
+// BotsChatPlaceholder says "给 {name} 发消息"
+// in the language of msgs.
+func (msgs Messages) BotsChatPlaceholder(name string) string {
+	return Catalog.Format(msgs.locale, "botsChatPlaceholder", map[string]any{"name": name})
+}
+
+// BotsChatUnavailable says "找不到这个拍档的对话"
+// in the language the app shows.
+func BotsChatUnavailable() string {
+	return Catalog.Say("botsChatUnavailable", nil)
+}
+
+// BotsChatUnavailable says "找不到这个拍档的对话"
+// in the language of msgs.
+func (msgs Messages) BotsChatUnavailable() string {
+	return Catalog.Format(msgs.locale, "botsChatUnavailable", nil)
+}
+
+// BotsLoadFailed says "拍档列表加载失败：{error}"
+// in the language the app shows.
+func BotsLoadFailed(error string) string {
+	return Catalog.Say("botsLoadFailed", map[string]any{"error": error})
+}
+
+// BotsLoadFailed says "拍档列表加载失败：{error}"
+// in the language of msgs.
+func (msgs Messages) BotsLoadFailed(error string) string {
+	return Catalog.Format(msgs.locale, "botsLoadFailed", map[string]any{"error": error})
+}
+
+// BotsSectionGroups says "群组"
+// in the language the app shows.
+func BotsSectionGroups() string {
+	return Catalog.Say("botsSectionGroups", nil)
+}
+
+// BotsSectionGroups says "群组"
+// in the language of msgs.
+func (msgs Messages) BotsSectionGroups() string {
+	return Catalog.Format(msgs.locale, "botsSectionGroups", nil)
+}
+
+// BotsNewGroup says "新建群组"
+// in the language the app shows.
+func BotsNewGroup() string {
+	return Catalog.Say("botsNewGroup", nil)
+}
+
+// BotsNewGroup says "新建群组"
+// in the language of msgs.
+func (msgs Messages) BotsNewGroup() string {
+	return Catalog.Format(msgs.locale, "botsNewGroup", nil)
+}
+
+// BotsGroupMembers says "{count} 位成员"
+// in the language the app shows.
+func BotsGroupMembers(count int) string {
+	return Catalog.Say("botsGroupMembers", map[string]any{"count": count})
+}
+
+// BotsGroupMembers says "{count} 位成员"
+// in the language of msgs.
+func (msgs Messages) BotsGroupMembers(count int) string {
+	return Catalog.Format(msgs.locale, "botsGroupMembers", map[string]any{"count": count})
+}
+
+// BotsGroupReplying says "{name} 回复中…"
+// in the language the app shows.
+func BotsGroupReplying(name string) string {
+	return Catalog.Say("botsGroupReplying", map[string]any{"name": name})
+}
+
+// BotsGroupReplying says "{name} 回复中…"
+// in the language of msgs.
+func (msgs Messages) BotsGroupReplying(name string) string {
+	return Catalog.Format(msgs.locale, "botsGroupReplying", map[string]any{"name": name})
+}
+
+// BotsGroupPreview says "{name}：{text}"
+// in the language the app shows.
+func BotsGroupPreview(name string, text string) string {
+	return Catalog.Say("botsGroupPreview", map[string]any{"name": name, "text": text})
+}
+
+// BotsGroupPreview says "{name}：{text}"
+// in the language of msgs.
+func (msgs Messages) BotsGroupPreview(name string, text string) string {
+	return Catalog.Format(msgs.locale, "botsGroupPreview", map[string]any{"name": name, "text": text})
+}
+
+// BotsYou says "你"
+// in the language the app shows.
+func BotsYou() string {
+	return Catalog.Say("botsYou", nil)
+}
+
+// BotsYou says "你"
+// in the language of msgs.
+func (msgs Messages) BotsYou() string {
+	return Catalog.Format(msgs.locale, "botsYou", nil)
+}
+
+// BotsMenuPin says "置顶"
+// in the language the app shows.
+func BotsMenuPin() string {
+	return Catalog.Say("botsMenuPin", nil)
+}
+
+// BotsMenuPin says "置顶"
+// in the language of msgs.
+func (msgs Messages) BotsMenuPin() string {
+	return Catalog.Format(msgs.locale, "botsMenuPin", nil)
+}
+
+// BotsMenuUnpin says "取消置顶"
+// in the language the app shows.
+func BotsMenuUnpin() string {
+	return Catalog.Say("botsMenuUnpin", nil)
+}
+
+// BotsMenuUnpin says "取消置顶"
+// in the language of msgs.
+func (msgs Messages) BotsMenuUnpin() string {
+	return Catalog.Format(msgs.locale, "botsMenuUnpin", nil)
+}
+
+// BotsMenuMute says "静音"
+// in the language the app shows.
+func BotsMenuMute() string {
+	return Catalog.Say("botsMenuMute", nil)
+}
+
+// BotsMenuMute says "静音"
+// in the language of msgs.
+func (msgs Messages) BotsMenuMute() string {
+	return Catalog.Format(msgs.locale, "botsMenuMute", nil)
+}
+
+// BotsMenuUnmute says "取消静音"
+// in the language the app shows.
+func BotsMenuUnmute() string {
+	return Catalog.Say("botsMenuUnmute", nil)
+}
+
+// BotsMenuUnmute says "取消静音"
+// in the language of msgs.
+func (msgs Messages) BotsMenuUnmute() string {
+	return Catalog.Format(msgs.locale, "botsMenuUnmute", nil)
+}
+
+// BotsMuted says "已静音"
+// in the language the app shows.
+func BotsMuted() string {
+	return Catalog.Say("botsMuted", nil)
+}
+
+// BotsMuted says "已静音"
+// in the language of msgs.
+func (msgs Messages) BotsMuted() string {
+	return Catalog.Format(msgs.locale, "botsMuted", nil)
+}
+
+// BotsGroupNameLabel says "群名称"
+// in the language the app shows.
+func BotsGroupNameLabel() string {
+	return Catalog.Say("botsGroupNameLabel", nil)
+}
+
+// BotsGroupNameLabel says "群名称"
+// in the language of msgs.
+func (msgs Messages) BotsGroupNameLabel() string {
+	return Catalog.Format(msgs.locale, "botsGroupNameLabel", nil)
+}
+
+// BotsGroupNamePlaceholder says "不填就用成员名字"
+// in the language the app shows.
+func BotsGroupNamePlaceholder() string {
+	return Catalog.Say("botsGroupNamePlaceholder", nil)
+}
+
+// BotsGroupNamePlaceholder says "不填就用成员名字"
+// in the language of msgs.
+func (msgs Messages) BotsGroupNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "botsGroupNamePlaceholder", nil)
+}
+
+// BotsGroupPickMembers says "选择成员，至少 2 个"
+// in the language the app shows.
+func BotsGroupPickMembers() string {
+	return Catalog.Say("botsGroupPickMembers", nil)
+}
+
+// BotsGroupPickMembers says "选择成员，至少 2 个"
+// in the language of msgs.
+func (msgs Messages) BotsGroupPickMembers() string {
+	return Catalog.Format(msgs.locale, "botsGroupPickMembers", nil)
+}
+
+// BotsGroupCreateFailed says "建群失败：{error}"
+// in the language the app shows.
+func BotsGroupCreateFailed(error string) string {
+	return Catalog.Say("botsGroupCreateFailed", map[string]any{"error": error})
+}
+
+// BotsGroupCreateFailed says "建群失败：{error}"
+// in the language of msgs.
+func (msgs Messages) BotsGroupCreateFailed(error string) string {
+	return Catalog.Format(msgs.locale, "botsGroupCreateFailed", map[string]any{"error": error})
+}
+
+// BotsFlowTitle says "回复进度"
+// in the language the app shows.
+func BotsFlowTitle() string {
+	return Catalog.Say("botsFlowTitle", nil)
+}
+
+// BotsFlowTitle says "回复进度"
+// in the language of msgs.
+func (msgs Messages) BotsFlowTitle() string {
+	return Catalog.Format(msgs.locale, "botsFlowTitle", nil)
+}
+
+// BotsFlowShow says "显示回复进度"
+// in the language the app shows.
+func BotsFlowShow() string {
+	return Catalog.Say("botsFlowShow", nil)
+}
+
+// BotsFlowShow says "显示回复进度"
+// in the language of msgs.
+func (msgs Messages) BotsFlowShow() string {
+	return Catalog.Format(msgs.locale, "botsFlowShow", nil)
+}
+
+// BotsFlowHide says "收起回复进度"
+// in the language the app shows.
+func BotsFlowHide() string {
+	return Catalog.Say("botsFlowHide", nil)
+}
+
+// BotsFlowHide says "收起回复进度"
+// in the language of msgs.
+func (msgs Messages) BotsFlowHide() string {
+	return Catalog.Format(msgs.locale, "botsFlowHide", nil)
+}
+
+// BotsGroupEmpty says "发条消息开始吧：@ 谁就由谁回复，不 @ 就由群主安排"
+// in the language the app shows.
+func BotsGroupEmpty() string {
+	return Catalog.Say("botsGroupEmpty", nil)
+}
+
+// BotsGroupEmpty says "发条消息开始吧：@ 谁就由谁回复，不 @ 就由群主安排"
+// in the language of msgs.
+func (msgs Messages) BotsGroupEmpty() string {
+	return Catalog.Format(msgs.locale, "botsGroupEmpty", nil)
+}
+
+// BotsGroupPlaceholder says "发到「{name}」，用 @ 提及成员"
+// in the language the app shows.
+func BotsGroupPlaceholder(name string) string {
+	return Catalog.Say("botsGroupPlaceholder", map[string]any{"name": name})
+}
+
+// BotsGroupPlaceholder says "发到「{name}」，用 @ 提及成员"
+// in the language of msgs.
+func (msgs Messages) BotsGroupPlaceholder(name string) string {
+	return Catalog.Format(msgs.locale, "botsGroupPlaceholder", map[string]any{"name": name})
+}
+
+// BotsHintOwner says "群主 {name} 会判断该谁回复"
+// in the language the app shows.
+func BotsHintOwner(name string) string {
+	return Catalog.Say("botsHintOwner", map[string]any{"name": name})
+}
+
+// BotsHintOwner says "群主 {name} 会判断该谁回复"
+// in the language of msgs.
+func (msgs Messages) BotsHintOwner(name string) string {
+	return Catalog.Format(msgs.locale, "botsHintOwner", map[string]any{"name": name})
+}
+
+// BotsHintWillReply says "{names} 会回复"
+// in the language the app shows.
+func BotsHintWillReply(names string) string {
+	return Catalog.Say("botsHintWillReply", map[string]any{"names": names})
+}
+
+// BotsHintWillReply says "{names} 会回复"
+// in the language of msgs.
+func (msgs Messages) BotsHintWillReply(names string) string {
+	return Catalog.Format(msgs.locale, "botsHintWillReply", map[string]any{"names": names})
+}
+
+// BotsHintEveryone says "所有人都会回复"
+// in the language the app shows.
+func BotsHintEveryone() string {
+	return Catalog.Say("botsHintEveryone", nil)
+}
+
+// BotsHintEveryone says "所有人都会回复"
+// in the language of msgs.
+func (msgs Messages) BotsHintEveryone() string {
+	return Catalog.Format(msgs.locale, "botsHintEveryone", nil)
+}
+
+// BotsNameSeparator says "、"
+// in the language the app shows.
+func BotsNameSeparator() string {
+	return Catalog.Say("botsNameSeparator", nil)
+}
+
+// BotsNameSeparator says "、"
+// in the language of msgs.
+func (msgs Messages) BotsNameSeparator() string {
+	return Catalog.Format(msgs.locale, "botsNameSeparator", nil)
+}
+
+// BotsEveryoneMention says "所有人"
+// in the language the app shows.
+func BotsEveryoneMention() string {
+	return Catalog.Say("botsEveryoneMention", nil)
+}
+
+// BotsEveryoneMention says "所有人"
+// in the language of msgs.
+func (msgs Messages) BotsEveryoneMention() string {
+	return Catalog.Format(msgs.locale, "botsEveryoneMention", nil)
+}
+
+// BotsEveryoneDesc says "让所有成员都回复"
+// in the language the app shows.
+func BotsEveryoneDesc() string {
+	return Catalog.Say("botsEveryoneDesc", nil)
+}
+
+// BotsEveryoneDesc says "让所有成员都回复"
+// in the language of msgs.
+func (msgs Messages) BotsEveryoneDesc() string {
+	return Catalog.Format(msgs.locale, "botsEveryoneDesc", nil)
+}
+
+// BotsStopAll says "全部停止"
+// in the language the app shows.
+func BotsStopAll() string {
+	return Catalog.Say("botsStopAll", nil)
+}
+
+// BotsStopAll says "全部停止"
+// in the language of msgs.
+func (msgs Messages) BotsStopAll() string {
+	return Catalog.Format(msgs.locale, "botsStopAll", nil)
+}
+
+// BotsReplyTo says "回复"
+// in the language the app shows.
+func BotsReplyTo() string {
+	return Catalog.Say("botsReplyTo", nil)
+}
+
+// BotsReplyTo says "回复"
+// in the language of msgs.
+func (msgs Messages) BotsReplyTo() string {
+	return Catalog.Format(msgs.locale, "botsReplyTo", nil)
+}
+
+// BotsQueued says "{names} 排队中"
+// in the language the app shows.
+func BotsQueued(names string) string {
+	return Catalog.Say("botsQueued", map[string]any{"names": names})
+}
+
+// BotsQueued says "{names} 排队中"
+// in the language of msgs.
+func (msgs Messages) BotsQueued(names string) string {
+	return Catalog.Format(msgs.locale, "botsQueued", map[string]any{"names": names})
+}
+
+// BotsReplyStopped says "已停止"
+// in the language the app shows.
+func BotsReplyStopped() string {
+	return Catalog.Say("botsReplyStopped", nil)
+}
+
+// BotsReplyStopped says "已停止"
+// in the language of msgs.
+func (msgs Messages) BotsReplyStopped() string {
+	return Catalog.Format(msgs.locale, "botsReplyStopped", nil)
+}
+
+// BotsReplyFailed says "没有回复"
+// in the language the app shows.
+func BotsReplyFailed() string {
+	return Catalog.Say("botsReplyFailed", nil)
+}
+
+// BotsReplyFailed says "没有回复"
+// in the language of msgs.
+func (msgs Messages) BotsReplyFailed() string {
+	return Catalog.Format(msgs.locale, "botsReplyFailed", nil)
+}
+
+// BotsFailError says "出错了：{error}"
+// in the language the app shows.
+func BotsFailError(error string) string {
+	return Catalog.Say("botsFailError", map[string]any{"error": error})
+}
+
+// BotsFailError says "出错了：{error}"
+// in the language of msgs.
+func (msgs Messages) BotsFailError(error string) string {
+	return Catalog.Format(msgs.locale, "botsFailError", map[string]any{"error": error})
+}
+
+// BotsFailMaxTurns says "步骤用完了，没做完就停下了"
+// in the language the app shows.
+func BotsFailMaxTurns() string {
+	return Catalog.Say("botsFailMaxTurns", nil)
+}
+
+// BotsFailMaxTurns says "步骤用完了，没做完就停下了"
+// in the language of msgs.
+func (msgs Messages) BotsFailMaxTurns() string {
+	return Catalog.Format(msgs.locale, "botsFailMaxTurns", nil)
+}
+
+// BotsFailStalled says "一直在重复同样的操作，已自动停下"
+// in the language the app shows.
+func BotsFailStalled() string {
+	return Catalog.Say("botsFailStalled", nil)
+}
+
+// BotsFailStalled says "一直在重复同样的操作，已自动停下"
+// in the language of msgs.
+func (msgs Messages) BotsFailStalled() string {
+	return Catalog.Format(msgs.locale, "botsFailStalled", nil)
+}
+
+// BotsFailInterrupted says "Plume 中途退出，回复被打断了"
+// in the language the app shows.
+func BotsFailInterrupted() string {
+	return Catalog.Say("botsFailInterrupted", nil)
+}
+
+// BotsFailInterrupted says "Plume 中途退出，回复被打断了"
+// in the language of msgs.
+func (msgs Messages) BotsFailInterrupted() string {
+	return Catalog.Format(msgs.locale, "botsFailInterrupted", nil)
+}
+
+// BotsFailNoReply says "这次没有给出回复"
+// in the language the app shows.
+func BotsFailNoReply() string {
+	return Catalog.Say("botsFailNoReply", nil)
+}
+
+// BotsFailNoReply says "这次没有给出回复"
+// in the language of msgs.
+func (msgs Messages) BotsFailNoReply() string {
+	return Catalog.Format(msgs.locale, "botsFailNoReply", nil)
+}
+
+// BotsFailNotStarted says "没能开始回复"
+// in the language the app shows.
+func BotsFailNotStarted() string {
+	return Catalog.Say("botsFailNotStarted", nil)
+}
+
+// BotsFailNotStarted says "没能开始回复"
+// in the language of msgs.
+func (msgs Messages) BotsFailNotStarted() string {
+	return Catalog.Format(msgs.locale, "botsFailNotStarted", nil)
+}
+
+// BotsFailUnavailable says "它已不在群里，或者要回的消息找不到了"
+// in the language the app shows.
+func BotsFailUnavailable() string {
+	return Catalog.Say("botsFailUnavailable", nil)
+}
+
+// BotsFailUnavailable says "它已不在群里，或者要回的消息找不到了"
+// in the language of msgs.
+func (msgs Messages) BotsFailUnavailable() string {
+	return Catalog.Format(msgs.locale, "botsFailUnavailable", nil)
+}
+
+// BotsRetryFailed says "重试没成：{error}"
+// in the language the app shows.
+func BotsRetryFailed(error string) string {
+	return Catalog.Say("botsRetryFailed", map[string]any{"error": error})
+}
+
+// BotsRetryFailed says "重试没成：{error}"
+// in the language of msgs.
+func (msgs Messages) BotsRetryFailed(error string) string {
+	return Catalog.Format(msgs.locale, "botsRetryFailed", map[string]any{"error": error})
+}
+
+// BotsRelayFrom says "接力自 {name}"
+// in the language the app shows.
+func BotsRelayFrom(name string) string {
+	return Catalog.Say("botsRelayFrom", map[string]any{"name": name})
+}
+
+// BotsRelayFrom says "接力自 {name}"
+// in the language of msgs.
+func (msgs Messages) BotsRelayFrom(name string) string {
+	return Catalog.Format(msgs.locale, "botsRelayFrom", map[string]any{"name": name})
+}
+
+// BotsSendFailed says "发送失败：{error}"
+// in the language the app shows.
+func BotsSendFailed(error string) string {
+	return Catalog.Say("botsSendFailed", map[string]any{"error": error})
+}
+
+// BotsSendFailed says "发送失败：{error}"
+// in the language of msgs.
+func (msgs Messages) BotsSendFailed(error string) string {
+	return Catalog.Format(msgs.locale, "botsSendFailed", map[string]any{"error": error})
+}
+
+// BotsFormerMember says "已移出的成员"
+// in the language the app shows.
+func BotsFormerMember() string {
+	return Catalog.Say("botsFormerMember", nil)
+}
+
+// BotsFormerMember says "已移出的成员"
+// in the language of msgs.
+func (msgs Messages) BotsFormerMember() string {
+	return Catalog.Format(msgs.locale, "botsFormerMember", nil)
+}
+
+// BotsFlowEmpty says "发出消息后，这里会显示每位成员的回复进度"
+// in the language the app shows.
+func BotsFlowEmpty() string {
+	return Catalog.Say("botsFlowEmpty", nil)
+}
+
+// BotsFlowEmpty says "发出消息后，这里会显示每位成员的回复进度"
+// in the language of msgs.
+func (msgs Messages) BotsFlowEmpty() string {
+	return Catalog.Format(msgs.locale, "botsFlowEmpty", nil)
+}
+
+// BotsFlowProgress says "已回复 {done} / {total}"
+// in the language the app shows.
+func BotsFlowProgress(done int, total int) string {
+	return Catalog.Say("botsFlowProgress", map[string]any{"done": done, "total": total})
+}
+
+// BotsFlowProgress says "已回复 {done} / {total}"
+// in the language of msgs.
+func (msgs Messages) BotsFlowProgress(done int, total int) string {
+	return Catalog.Format(msgs.locale, "botsFlowProgress", map[string]any{"done": done, "total": total})
+}
+
+// BotsFlowProgressFailed says "已回复 {done} / {total}，{failed} 位出错"
+// in the language the app shows.
+func BotsFlowProgressFailed(done int, total int, failed int) string {
+	return Catalog.Say("botsFlowProgressFailed", map[string]any{"done": done, "total": total, "failed": failed})
+}
+
+// BotsFlowProgressFailed says "已回复 {done} / {total}，{failed} 位出错"
+// in the language of msgs.
+func (msgs Messages) BotsFlowProgressFailed(done int, total int, failed int) string {
+	return Catalog.Format(msgs.locale, "botsFlowProgressFailed", map[string]any{"done": done, "total": total, "failed": failed})
+}
+
+// BotsFlowRound says "第 {index} / {total} 轮"
+// in the language the app shows.
+func BotsFlowRound(index int, total int) string {
+	return Catalog.Say("botsFlowRound", map[string]any{"index": index, "total": total})
+}
+
+// BotsFlowRound says "第 {index} / {total} 轮"
+// in the language of msgs.
+func (msgs Messages) BotsFlowRound(index int, total int) string {
+	return Catalog.Format(msgs.locale, "botsFlowRound", map[string]any{"index": index, "total": total})
+}
+
+// BotsFlowPrevRound says "上一轮"
+// in the language the app shows.
+func BotsFlowPrevRound() string {
+	return Catalog.Say("botsFlowPrevRound", nil)
+}
+
+// BotsFlowPrevRound says "上一轮"
+// in the language of msgs.
+func (msgs Messages) BotsFlowPrevRound() string {
+	return Catalog.Format(msgs.locale, "botsFlowPrevRound", nil)
+}
+
+// BotsFlowNextRound says "下一轮"
+// in the language the app shows.
+func BotsFlowNextRound() string {
+	return Catalog.Say("botsFlowNextRound", nil)
+}
+
+// BotsFlowNextRound says "下一轮"
+// in the language of msgs.
+func (msgs Messages) BotsFlowNextRound() string {
+	return Catalog.Format(msgs.locale, "botsFlowNextRound", nil)
+}
+
+// BotsFlowDetail says "{name} 的完整过程"
+// in the language the app shows.
+func BotsFlowDetail(name string) string {
+	return Catalog.Say("botsFlowDetail", map[string]any{"name": name})
+}
+
+// BotsFlowDetail says "{name} 的完整过程"
+// in the language of msgs.
+func (msgs Messages) BotsFlowDetail(name string) string {
+	return Catalog.Format(msgs.locale, "botsFlowDetail", map[string]any{"name": name})
+}
+
+// BotsJobQueued says "排队中"
+// in the language the app shows.
+func BotsJobQueued() string {
+	return Catalog.Say("botsJobQueued", nil)
+}
+
+// BotsJobQueued says "排队中"
+// in the language of msgs.
+func (msgs Messages) BotsJobQueued() string {
+	return Catalog.Format(msgs.locale, "botsJobQueued", nil)
+}
+
+// BotsJobRunning says "回复中"
+// in the language the app shows.
+func BotsJobRunning() string {
+	return Catalog.Say("botsJobRunning", nil)
+}
+
+// BotsJobRunning says "回复中"
+// in the language of msgs.
+func (msgs Messages) BotsJobRunning() string {
+	return Catalog.Format(msgs.locale, "botsJobRunning", nil)
+}
+
+// BotsJobStopped says "已停止"
+// in the language the app shows.
+func BotsJobStopped() string {
+	return Catalog.Say("botsJobStopped", nil)
+}
+
+// BotsJobStopped says "已停止"
+// in the language of msgs.
+func (msgs Messages) BotsJobStopped() string {
+	return Catalog.Format(msgs.locale, "botsJobStopped", nil)
+}
+
+// BotsJobFailed says "出错了"
+// in the language the app shows.
+func BotsJobFailed() string {
+	return Catalog.Say("botsJobFailed", nil)
+}
+
+// BotsJobFailed says "出错了"
+// in the language of msgs.
+func (msgs Messages) BotsJobFailed() string {
+	return Catalog.Format(msgs.locale, "botsJobFailed", nil)
+}
+
+// BotsGroupFieldMembers says "成员"
+// in the language the app shows.
+func BotsGroupFieldMembers() string {
+	return Catalog.Say("botsGroupFieldMembers", nil)
+}
+
+// BotsGroupFieldMembers says "成员"
+// in the language of msgs.
+func (msgs Messages) BotsGroupFieldMembers() string {
+	return Catalog.Format(msgs.locale, "botsGroupFieldMembers", nil)
+}
+
+// BotsGroupAddMember says "添加成员"
+// in the language the app shows.
+func BotsGroupAddMember() string {
+	return Catalog.Say("botsGroupAddMember", nil)
+}
+
+// BotsGroupAddMember says "添加成员"
+// in the language of msgs.
+func (msgs Messages) BotsGroupAddMember() string {
+	return Catalog.Format(msgs.locale, "botsGroupAddMember", nil)
+}
+
+// BotsGroupRemoveMember says "移出「{name}」"
+// in the language the app shows.
+func BotsGroupRemoveMember(name string) string {
+	return Catalog.Say("botsGroupRemoveMember", map[string]any{"name": name})
+}
+
+// BotsGroupRemoveMember says "移出「{name}」"
+// in the language of msgs.
+func (msgs Messages) BotsGroupRemoveMember(name string) string {
+	return Catalog.Format(msgs.locale, "botsGroupRemoveMember", map[string]any{"name": name})
+}
+
+// BotsGroupOwner says "群主"
+// in the language the app shows.
+func BotsGroupOwner() string {
+	return Catalog.Say("botsGroupOwner", nil)
+}
+
+// BotsGroupOwner says "群主"
+// in the language of msgs.
+func (msgs Messages) BotsGroupOwner() string {
+	return Catalog.Format(msgs.locale, "botsGroupOwner", nil)
+}
+
+// BotsGroupOwnerHint says "没人被 @ 时，由群主判断该谁回复"
+// in the language the app shows.
+func BotsGroupOwnerHint() string {
+	return Catalog.Say("botsGroupOwnerHint", nil)
+}
+
+// BotsGroupOwnerHint says "没人被 @ 时，由群主判断该谁回复"
+// in the language of msgs.
+func (msgs Messages) BotsGroupOwnerHint() string {
+	return Catalog.Format(msgs.locale, "botsGroupOwnerHint", nil)
+}
+
+// BotsGroupOwnerPickFirst says "先选成员"
+// in the language the app shows.
+func BotsGroupOwnerPickFirst() string {
+	return Catalog.Say("botsGroupOwnerPickFirst", nil)
+}
+
+// BotsGroupOwnerPickFirst says "先选成员"
+// in the language of msgs.
+func (msgs Messages) BotsGroupOwnerPickFirst() string {
+	return Catalog.Format(msgs.locale, "botsGroupOwnerPickFirst", nil)
+}
+
+// BotsGroupRemoveOwner says "移出「{name}」，群主转给「{next}」"
+// in the language the app shows.
+func BotsGroupRemoveOwner(name string, next string) string {
+	return Catalog.Say("botsGroupRemoveOwner", map[string]any{"name": name, "next": next})
+}
+
+// BotsGroupRemoveOwner says "移出「{name}」，群主转给「{next}」"
+// in the language of msgs.
+func (msgs Messages) BotsGroupRemoveOwner(name string, next string) string {
+	return Catalog.Format(msgs.locale, "botsGroupRemoveOwner", map[string]any{"name": name, "next": next})
+}
+
+// BotsGroupOwnerMoved says "群主已转给「{name}」"
+// in the language the app shows.
+func BotsGroupOwnerMoved(name string) string {
+	return Catalog.Say("botsGroupOwnerMoved", map[string]any{"name": name})
+}
+
+// BotsGroupOwnerMoved says "群主已转给「{name}」"
+// in the language of msgs.
+func (msgs Messages) BotsGroupOwnerMoved(name string) string {
+	return Catalog.Format(msgs.locale, "botsGroupOwnerMoved", map[string]any{"name": name})
+}
+
+// BotsDeleteOwnerNote says "它当群主的群（{groups}）会由最早入群的成员接任群主。"
+// in the language the app shows.
+func BotsDeleteOwnerNote(groups string) string {
+	return Catalog.Say("botsDeleteOwnerNote", map[string]any{"groups": groups})
+}
+
+// BotsDeleteOwnerNote says "它当群主的群（{groups}）会由最早入群的成员接任群主。"
+// in the language of msgs.
+func (msgs Messages) BotsDeleteOwnerNote(groups string) string {
+	return Catalog.Format(msgs.locale, "botsDeleteOwnerNote", map[string]any{"groups": groups})
+}
+
+// BotsRouteJudging says "群主 {name} 正在判断该谁回复…"
+// in the language the app shows.
+func BotsRouteJudging(name string) string {
+	return Catalog.Say("botsRouteJudging", map[string]any{"name": name})
+}
+
+// BotsRouteJudging says "群主 {name} 正在判断该谁回复…"
+// in the language of msgs.
+func (msgs Messages) BotsRouteJudging(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteJudging", map[string]any{"name": name})
+}
+
+// BotsRoutePicked says "群主 {name} 安排 {names} 回复"
+// in the language the app shows.
+func BotsRoutePicked(name string, names string) string {
+	return Catalog.Say("botsRoutePicked", map[string]any{"name": name, "names": names})
+}
+
+// BotsRoutePicked says "群主 {name} 安排 {names} 回复"
+// in the language of msgs.
+func (msgs Messages) BotsRoutePicked(name string, names string) string {
+	return Catalog.Format(msgs.locale, "botsRoutePicked", map[string]any{"name": name, "names": names})
+}
+
+// BotsRouteSelf says "群主 {name} 决定自己回复"
+// in the language the app shows.
+func BotsRouteSelf(name string) string {
+	return Catalog.Say("botsRouteSelf", map[string]any{"name": name})
+}
+
+// BotsRouteSelf says "群主 {name} 决定自己回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteSelf(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteSelf", map[string]any{"name": name})
+}
+
+// BotsRouteUnsure says "没判断出该谁回复，由群主 {name} 回复"
+// in the language the app shows.
+func BotsRouteUnsure(name string) string {
+	return Catalog.Say("botsRouteUnsure", map[string]any{"name": name})
+}
+
+// BotsRouteUnsure says "没判断出该谁回复，由群主 {name} 回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteUnsure(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteUnsure", map[string]any{"name": name})
+}
+
+// BotsRouteFailed says "判断出错，由群主 {name} 回复"
+// in the language the app shows.
+func BotsRouteFailed(name string) string {
+	return Catalog.Say("botsRouteFailed", map[string]any{"name": name})
+}
+
+// BotsRouteFailed says "判断出错，由群主 {name} 回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteFailed(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteFailed", map[string]any{"name": name})
+}
+
+// BotsRouteTimedOut says "判断超时，由群主 {name} 回复"
+// in the language the app shows.
+func BotsRouteTimedOut(name string) string {
+	return Catalog.Say("botsRouteTimedOut", map[string]any{"name": name})
+}
+
+// BotsRouteTimedOut says "判断超时，由群主 {name} 回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteTimedOut(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteTimedOut", map[string]any{"name": name})
+}
+
+// BotsRouteInterrupted says "判断被打断，由群主 {name} 回复"
+// in the language the app shows.
+func BotsRouteInterrupted(name string) string {
+	return Catalog.Say("botsRouteInterrupted", map[string]any{"name": name})
+}
+
+// BotsRouteInterrupted says "判断被打断，由群主 {name} 回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteInterrupted(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteInterrupted", map[string]any{"name": name})
+}
+
+// BotsRouteStopped says "已停止，没有安排人回复"
+// in the language the app shows.
+func BotsRouteStopped() string {
+	return Catalog.Say("botsRouteStopped", nil)
+}
+
+// BotsRouteStopped says "已停止，没有安排人回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteStopped() string {
+	return Catalog.Format(msgs.locale, "botsRouteStopped", nil)
+}
+
+// BotsGroupMinMembers says "群里至少要留 2 个成员"
+// in the language the app shows.
+func BotsGroupMinMembers() string {
+	return Catalog.Say("botsGroupMinMembers", nil)
+}
+
+// BotsGroupMinMembers says "群里至少要留 2 个成员"
+// in the language of msgs.
+func (msgs Messages) BotsGroupMinMembers() string {
+	return Catalog.Format(msgs.locale, "botsGroupMinMembers", nil)
+}
+
+// BotsGroupNoMoreBots says "所有拍档都已在群里"
+// in the language the app shows.
+func BotsGroupNoMoreBots() string {
+	return Catalog.Say("botsGroupNoMoreBots", nil)
+}
+
+// BotsGroupNoMoreBots says "所有拍档都已在群里"
+// in the language of msgs.
+func (msgs Messages) BotsGroupNoMoreBots() string {
+	return Catalog.Format(msgs.locale, "botsGroupNoMoreBots", nil)
+}
+
+// BotsGroupDeleteTitle says "删除群组「{name}」？"
+// in the language the app shows.
+func BotsGroupDeleteTitle(name string) string {
+	return Catalog.Say("botsGroupDeleteTitle", map[string]any{"name": name})
+}
+
+// BotsGroupDeleteTitle says "删除群组「{name}」？"
+// in the language of msgs.
+func (msgs Messages) BotsGroupDeleteTitle(name string) string {
+	return Catalog.Format(msgs.locale, "botsGroupDeleteTitle", map[string]any{"name": name})
+}
+
+// BotsGroupDeleteDetail says "群里的聊天记录会一起清掉，拍档本身不受影响。"
+// in the language the app shows.
+func BotsGroupDeleteDetail() string {
+	return Catalog.Say("botsGroupDeleteDetail", nil)
+}
+
+// BotsGroupDeleteDetail says "群里的聊天记录会一起清掉，拍档本身不受影响。"
+// in the language of msgs.
+func (msgs Messages) BotsGroupDeleteDetail() string {
+	return Catalog.Format(msgs.locale, "botsGroupDeleteDetail", nil)
+}
+
+// BotsGroupDelete says "删除群组"
+// in the language the app shows.
+func BotsGroupDelete() string {
+	return Catalog.Say("botsGroupDelete", nil)
+}
+
+// BotsGroupDelete says "删除群组"
+// in the language of msgs.
+func (msgs Messages) BotsGroupDelete() string {
+	return Catalog.Format(msgs.locale, "botsGroupDelete", nil)
+}
+
+// BotsMemoryTitle says "记忆"
+// in the language the app shows.
+func BotsMemoryTitle() string {
+	return Catalog.Say("botsMemoryTitle", nil)
+}
+
+// BotsMemoryTitle says "记忆"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryTitle() string {
+	return Catalog.Format(msgs.locale, "botsMemoryTitle", nil)
+}
+
+// BotsMemoryHint says "它会记住和你聊过的重要事情，下次聊天还记得。这份记忆只属于它，你也可以在这里改。"
+// in the language the app shows.
+func BotsMemoryHint() string {
+	return Catalog.Say("botsMemoryHint", nil)
+}
+
+// BotsMemoryHint says "它会记住和你聊过的重要事情，下次聊天还记得。这份记忆只属于它，你也可以在这里改。"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryHint() string {
+	return Catalog.Format(msgs.locale, "botsMemoryHint", nil)
+}
+
+// BotsMemoryToggle says "记住聊过的事"
+// in the language the app shows.
+func BotsMemoryToggle() string {
+	return Catalog.Say("botsMemoryToggle", nil)
+}
+
+// BotsMemoryToggle says "记住聊过的事"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryToggle() string {
+	return Catalog.Format(msgs.locale, "botsMemoryToggle", nil)
+}
+
+// BotsMemoryOff says "已关闭：它不会记住聊过的事。"
+// in the language the app shows.
+func BotsMemoryOff() string {
+	return Catalog.Say("botsMemoryOff", nil)
+}
+
+// BotsMemoryOff says "已关闭：它不会记住聊过的事。"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryOff() string {
+	return Catalog.Format(msgs.locale, "botsMemoryOff", nil)
+}
+
+// BotsMemoryOffKept says "已关闭：它不会记住新的事，也不会用到已记住的 {count} 条。重新打开就能接着用。"
+// in the language the app shows.
+func BotsMemoryOffKept(count int) string {
+	return Catalog.Say("botsMemoryOffKept", map[string]any{"count": count})
+}
+
+// BotsMemoryOffKept says "已关闭：它不会记住新的事，也不会用到已记住的 {count} 条。重新打开就能接着用。"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryOffKept(count int) string {
+	return Catalog.Format(msgs.locale, "botsMemoryOffKept", map[string]any{"count": count})
+}
+
+// BotsMemoryCount says "{count} 条"
+// in the language the app shows.
+func BotsMemoryCount(count int) string {
+	return Catalog.Say("botsMemoryCount", map[string]any{"count": count})
+}
+
+// BotsMemoryCount says "{count} 条"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryCount(count int) string {
+	return Catalog.Format(msgs.locale, "botsMemoryCount", map[string]any{"count": count})
+}
+
+// BotsMemoryEmpty says "还没有记忆"
+// in the language the app shows.
+func BotsMemoryEmpty() string {
+	return Catalog.Say("botsMemoryEmpty", nil)
+}
+
+// BotsMemoryEmpty says "还没有记忆"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryEmpty() string {
+	return Catalog.Format(msgs.locale, "botsMemoryEmpty", nil)
+}
+
+// BotsMemoryAdd says "添加记忆"
+// in the language the app shows.
+func BotsMemoryAdd() string {
+	return Catalog.Say("botsMemoryAdd", nil)
+}
+
+// BotsMemoryAdd says "添加记忆"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryAdd() string {
+	return Catalog.Format(msgs.locale, "botsMemoryAdd", nil)
+}
+
+// BotsMemoryEdit says "修改"
+// in the language the app shows.
+func BotsMemoryEdit() string {
+	return Catalog.Say("botsMemoryEdit", nil)
+}
+
+// BotsMemoryEdit says "修改"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryEdit() string {
+	return Catalog.Format(msgs.locale, "botsMemoryEdit", nil)
+}
+
+// BotsMemoryPlaceholder says "写一条要它长期记住的事，回车保存"
+// in the language the app shows.
+func BotsMemoryPlaceholder() string {
+	return Catalog.Say("botsMemoryPlaceholder", nil)
+}
+
+// BotsMemoryPlaceholder says "写一条要它长期记住的事，回车保存"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryPlaceholder() string {
+	return Catalog.Format(msgs.locale, "botsMemoryPlaceholder", nil)
+}
+
+// BotsMemoryFailed says "记忆读写失败：{error}"
+// in the language the app shows.
+func BotsMemoryFailed(error string) string {
+	return Catalog.Say("botsMemoryFailed", map[string]any{"error": error})
+}
+
+// BotsMemoryFailed says "记忆读写失败：{error}"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryFailed(error string) string {
+	return Catalog.Format(msgs.locale, "botsMemoryFailed", map[string]any{"error": error})
+}
+
+// BotsSkillsTitle says "技能"
+// in the language the app shows.
+func BotsSkillsTitle() string {
+	return Catalog.Say("botsSkillsTitle", nil)
+}
+
+// BotsSkillsTitle says "技能"
+// in the language of msgs.
+func (msgs Messages) BotsSkillsTitle() string {
+	return Catalog.Format(msgs.locale, "botsSkillsTitle", nil)
+}
+
+// BotsSkillsHint says "只有它能用的技能。全局技能在「设置 › 技能」里管理。"
+// in the language the app shows.
+func BotsSkillsHint() string {
+	return Catalog.Say("botsSkillsHint", nil)
+}
+
+// BotsSkillsHint says "只有它能用的技能。全局技能在「设置 › 技能」里管理。"
+// in the language of msgs.
+func (msgs Messages) BotsSkillsHint() string {
+	return Catalog.Format(msgs.locale, "botsSkillsHint", nil)
+}
+
+// BotsSkillsEmpty says "还没有。它发现值得复用的做法时会提一份草稿，你也可以自己添加。"
+// in the language the app shows.
+func BotsSkillsEmpty() string {
+	return Catalog.Say("botsSkillsEmpty", nil)
+}
+
+// BotsSkillsEmpty says "还没有。它发现值得复用的做法时会提一份草稿，你也可以自己添加。"
+// in the language of msgs.
+func (msgs Messages) BotsSkillsEmpty() string {
+	return Catalog.Format(msgs.locale, "botsSkillsEmpty", nil)
+}
+
+// BotsSkillsPending says "待确认 · {count}"
+// in the language the app shows.
+func BotsSkillsPending(count int) string {
+	return Catalog.Say("botsSkillsPending", map[string]any{"count": count})
+}
+
+// BotsSkillsPending says "待确认 · {count}"
+// in the language of msgs.
+func (msgs Messages) BotsSkillsPending(count int) string {
+	return Catalog.Format(msgs.locale, "botsSkillsPending", map[string]any{"count": count})
+}
+
+// BotsSkillAccept says "启用"
+// in the language the app shows.
+func BotsSkillAccept() string {
+	return Catalog.Say("botsSkillAccept", nil)
+}
+
+// BotsSkillAccept says "启用"
+// in the language of msgs.
+func (msgs Messages) BotsSkillAccept() string {
+	return Catalog.Format(msgs.locale, "botsSkillAccept", nil)
+}
+
+// BotsSkillReject says "丢弃"
+// in the language the app shows.
+func BotsSkillReject() string {
+	return Catalog.Say("botsSkillReject", nil)
+}
+
+// BotsSkillReject says "丢弃"
+// in the language of msgs.
+func (msgs Messages) BotsSkillReject() string {
+	return Catalog.Format(msgs.locale, "botsSkillReject", nil)
+}
+
+// BotsSkillReplaces says "确认后会替换同名的现有技能"
+// in the language the app shows.
+func BotsSkillReplaces() string {
+	return Catalog.Say("botsSkillReplaces", nil)
+}
+
+// BotsSkillReplaces says "确认后会替换同名的现有技能"
+// in the language of msgs.
+func (msgs Messages) BotsSkillReplaces() string {
+	return Catalog.Format(msgs.locale, "botsSkillReplaces", nil)
+}
+
+// BotsSkillShowContent says "查看内容"
+// in the language the app shows.
+func BotsSkillShowContent() string {
+	return Catalog.Say("botsSkillShowContent", nil)
+}
+
+// BotsSkillShowContent says "查看内容"
+// in the language of msgs.
+func (msgs Messages) BotsSkillShowContent() string {
+	return Catalog.Format(msgs.locale, "botsSkillShowContent", nil)
+}
+
+// BotsSkillHideContent says "收起内容"
+// in the language the app shows.
+func BotsSkillHideContent() string {
+	return Catalog.Say("botsSkillHideContent", nil)
+}
+
+// BotsSkillHideContent says "收起内容"
+// in the language of msgs.
+func (msgs Messages) BotsSkillHideContent() string {
+	return Catalog.Format(msgs.locale, "botsSkillHideContent", nil)
+}
+
+// BotsSkillToggle says "启用「{name}」"
+// in the language the app shows.
+func BotsSkillToggle(name string) string {
+	return Catalog.Say("botsSkillToggle", map[string]any{"name": name})
+}
+
+// BotsSkillToggle says "启用「{name}」"
+// in the language of msgs.
+func (msgs Messages) BotsSkillToggle(name string) string {
+	return Catalog.Format(msgs.locale, "botsSkillToggle", map[string]any{"name": name})
+}
+
+// BotsSkillAdd says "添加技能"
+// in the language the app shows.
+func BotsSkillAdd() string {
+	return Catalog.Say("botsSkillAdd", nil)
+}
+
+// BotsSkillAdd says "添加技能"
+// in the language of msgs.
+func (msgs Messages) BotsSkillAdd() string {
+	return Catalog.Format(msgs.locale, "botsSkillAdd", nil)
+}
+
+// BotsSkillEdit says "修改技能"
+// in the language the app shows.
+func BotsSkillEdit() string {
+	return Catalog.Say("botsSkillEdit", nil)
+}
+
+// BotsSkillEdit says "修改技能"
+// in the language of msgs.
+func (msgs Messages) BotsSkillEdit() string {
+	return Catalog.Format(msgs.locale, "botsSkillEdit", nil)
+}
+
+// BotsSkillNameLabel says "技能名称"
+// in the language the app shows.
+func BotsSkillNameLabel() string {
+	return Catalog.Say("botsSkillNameLabel", nil)
+}
+
+// BotsSkillNameLabel says "技能名称"
+// in the language of msgs.
+func (msgs Messages) BotsSkillNameLabel() string {
+	return Catalog.Format(msgs.locale, "botsSkillNameLabel", nil)
+}
+
+// BotsSkillNameHint says "用小写字母、数字和短横线，比如 weekly-report"
+// in the language the app shows.
+func BotsSkillNameHint() string {
+	return Catalog.Say("botsSkillNameHint", nil)
+}
+
+// BotsSkillNameHint says "用小写字母、数字和短横线，比如 weekly-report"
+// in the language of msgs.
+func (msgs Messages) BotsSkillNameHint() string {
+	return Catalog.Format(msgs.locale, "botsSkillNameHint", nil)
+}
+
+// BotsSkillNameTaken says "已经有叫 {name} 的技能了"
+// in the language the app shows.
+func BotsSkillNameTaken(name string) string {
+	return Catalog.Say("botsSkillNameTaken", map[string]any{"name": name})
+}
+
+// BotsSkillNameTaken says "已经有叫 {name} 的技能了"
+// in the language of msgs.
+func (msgs Messages) BotsSkillNameTaken(name string) string {
+	return Catalog.Format(msgs.locale, "botsSkillNameTaken", map[string]any{"name": name})
+}
+
+// BotsSkillDescLabel says "什么时候用"
+// in the language the app shows.
+func BotsSkillDescLabel() string {
+	return Catalog.Say("botsSkillDescLabel", nil)
+}
+
+// BotsSkillDescLabel says "什么时候用"
+// in the language of msgs.
+func (msgs Messages) BotsSkillDescLabel() string {
+	return Catalog.Format(msgs.locale, "botsSkillDescLabel", nil)
+}
+
+// BotsSkillDescPlaceholder says "一两句话说清它做什么、什么时候用"
+// in the language the app shows.
+func BotsSkillDescPlaceholder() string {
+	return Catalog.Say("botsSkillDescPlaceholder", nil)
+}
+
+// BotsSkillDescPlaceholder says "一两句话说清它做什么、什么时候用"
+// in the language of msgs.
+func (msgs Messages) BotsSkillDescPlaceholder() string {
+	return Catalog.Format(msgs.locale, "botsSkillDescPlaceholder", nil)
+}
+
+// BotsSkillContentLabel says "做法"
+// in the language the app shows.
+func BotsSkillContentLabel() string {
+	return Catalog.Say("botsSkillContentLabel", nil)
+}
+
+// BotsSkillContentLabel says "做法"
+// in the language of msgs.
+func (msgs Messages) BotsSkillContentLabel() string {
+	return Catalog.Format(msgs.locale, "botsSkillContentLabel", nil)
+}
+
+// BotsSkillContentPlaceholder says "写下步骤、要检查的地方、模板或例子，支持 Markdown"
+// in the language the app shows.
+func BotsSkillContentPlaceholder() string {
+	return Catalog.Say("botsSkillContentPlaceholder", nil)
+}
+
+// BotsSkillContentPlaceholder says "写下步骤、要检查的地方、模板或例子，支持 Markdown"
+// in the language of msgs.
+func (msgs Messages) BotsSkillContentPlaceholder() string {
+	return Catalog.Format(msgs.locale, "botsSkillContentPlaceholder", nil)
+}
+
+// BotsSkillDeleteTitle says "删除技能「{name}」？"
+// in the language the app shows.
+func BotsSkillDeleteTitle(name string) string {
+	return Catalog.Say("botsSkillDeleteTitle", map[string]any{"name": name})
+}
+
+// BotsSkillDeleteTitle says "删除技能「{name}」？"
+// in the language of msgs.
+func (msgs Messages) BotsSkillDeleteTitle(name string) string {
+	return Catalog.Format(msgs.locale, "botsSkillDeleteTitle", map[string]any{"name": name})
+}
+
+// BotsSkillDeleteDetail says "它以后不会再用这个技能，内容也一起删掉。"
+// in the language the app shows.
+func BotsSkillDeleteDetail() string {
+	return Catalog.Say("botsSkillDeleteDetail", nil)
+}
+
+// BotsSkillDeleteDetail says "它以后不会再用这个技能，内容也一起删掉。"
+// in the language of msgs.
+func (msgs Messages) BotsSkillDeleteDetail() string {
+	return Catalog.Format(msgs.locale, "botsSkillDeleteDetail", nil)
+}
+
+// BotsSkillDraftCard says "{name} 想记下一个技能：{skill}"
+// in the language the app shows.
+func BotsSkillDraftCard(name string, skill string) string {
+	return Catalog.Say("botsSkillDraftCard", map[string]any{"name": name, "skill": skill})
+}
+
+// BotsSkillDraftCard says "{name} 想记下一个技能：{skill}"
+// in the language of msgs.
+func (msgs Messages) BotsSkillDraftCard(name string, skill string) string {
+	return Catalog.Format(msgs.locale, "botsSkillDraftCard", map[string]any{"name": name, "skill": skill})
+}
+
+// BotsSkillDraftMore says "还有 {count} 份待确认"
+// in the language the app shows.
+func BotsSkillDraftMore(count int) string {
+	return Catalog.Say("botsSkillDraftMore", map[string]any{"count": count})
+}
+
+// BotsSkillDraftMore says "还有 {count} 份待确认"
+// in the language of msgs.
+func (msgs Messages) BotsSkillDraftMore(count int) string {
+	return Catalog.Format(msgs.locale, "botsSkillDraftMore", map[string]any{"count": count})
+}
+
+// BotsSkillsFailed says "技能操作失败：{error}"
+// in the language the app shows.
+func BotsSkillsFailed(error string) string {
+	return Catalog.Say("botsSkillsFailed", map[string]any{"error": error})
+}
+
+// BotsSkillsFailed says "技能操作失败：{error}"
+// in the language of msgs.
+func (msgs Messages) BotsSkillsFailed(error string) string {
+	return Catalog.Format(msgs.locale, "botsSkillsFailed", map[string]any{"error": error})
+}
+
+// BotsTabConfigPending says "配置 · {count}"
+// in the language the app shows.
+func BotsTabConfigPending(count int) string {
+	return Catalog.Say("botsTabConfigPending", map[string]any{"count": count})
+}
+
+// BotsTabConfigPending says "配置 · {count}"
+// in the language of msgs.
+func (msgs Messages) BotsTabConfigPending(count int) string {
+	return Catalog.Format(msgs.locale, "botsTabConfigPending", map[string]any{"count": count})
 }
 
 // PlanCollapseLabel says "收起计划"

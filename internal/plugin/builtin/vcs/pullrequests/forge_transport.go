@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -193,24 +192,16 @@ func (rt *netFetchRoundTripper) readRemainingChunks(
 	return buf.Bytes(), nil
 }
 
+// callChunkWithBackoff 读取一段分块响应；被宿主限流时交给 pluginsdk 按建议时间重试。
+// 一个大 diff 要连续读很多段，比默认多给两次机会，免得读到一半整个请求失败。
 func (rt *netFetchRoundTripper) callChunkWithBackoff(ctx context.Context, rawReq json.RawMessage) (pluginapi.CapabilityResult, error) {
-	for attempt := 0; attempt < 6; attempt++ {
-		res, err := rt.host.Capability(ctx, pluginapi.CapNetFetch, "read_chunk", "", "", rawReq)
-		if err == nil {
-			return res, nil
-		}
-		var perr *pluginapi.Error
-		if !errors.As(err, &perr) || perr.Code != pluginapi.CodeQuotaExceeded || !perr.Retryable || perr.RetryAfterMs <= 0 {
-			return pluginapi.CapabilityResult{}, err
-		}
-		wait := min(time.Duration(perr.RetryAfterMs)*time.Millisecond, 2*time.Second)
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return pluginapi.CapabilityResult{}, ctx.Err()
-		case <-timer.C:
-		}
+	var res pluginapi.CapabilityResult
+	err := pluginsdk.QuotaRetry{MaxRetries: 6}.Do(ctx, func() (err error) {
+		res, err = rt.host.Capability(ctx, pluginapi.CapNetFetch, "read_chunk", "", "", rawReq)
+		return err
+	})
+	if err != nil {
+		return pluginapi.CapabilityResult{}, err
 	}
-	return rt.host.Capability(ctx, pluginapi.CapNetFetch, "read_chunk", "", "", rawReq)
+	return res, nil
 }

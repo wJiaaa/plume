@@ -501,7 +501,18 @@ func TestAdapterRoutesBuiltinNativeSlotsExclusivelyWithoutDualProducer(t *testin
 
 func TestNativeViewUIThreadPostReactiveCleanAndExternalSameIDRejected(t *testing.T) {
 	mgr, rt, _ := newTestHarness(t)
+	// 因为后台 RPC 晚于前两帧返回时回调只能在后续帧里执行，所以用闸门把 RPC 确定性地卡到前两帧之后，复现 CI 慢机时序。
+	rpcGate := make(chan struct{})
+	rpcGateOpen := false
+	openRPCGate := func() {
+		if !rpcGateOpen {
+			rpcGateOpen = true
+			close(rpcGate)
+		}
+	}
+	t.Cleanup(openRPCGate)
 	rt.rpcFn = func(_ string, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+		<-rpcGate
 		return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"status":"loaded:` + req.Method + `"}`)}, nil
 	}
 
@@ -559,11 +570,22 @@ func TestNativeViewUIThreadPostReactiveCleanAndExternalSameIDRejected(t *testing
 	}, 800, 600)
 	tt.Frame()
 	tt.Frame()
+	openRPCGate()
 
-	select {
-	case <-rpcReady:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for UI-thread Call callback")
+	// 因为回调经 UI 线程投递，等待期间必须持续推帧排空投递队列，只阻塞在通道上会让回调永远排不上。
+	deadline := time.After(10 * time.Second)
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+waitRPC:
+	for {
+		select {
+		case <-rpcReady:
+			break waitRPC
+		case <-tick.C:
+			tt.Frame()
+		case <-deadline:
+			t.Fatal("timed out waiting for UI-thread Call callback")
+		}
 	}
 	tt.Frame()
 	if !tt.HasText(`{"status":"loaded:scheduled.list"}`) {

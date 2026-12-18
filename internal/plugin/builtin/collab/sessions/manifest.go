@@ -343,6 +343,8 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		Version:         id.Version,
 		DisplayName:     zhTexts.pluginName,
 		Description:     zhTexts.pluginDesc,
+		Category:        pluginapi.CategoryCollaboration,
+		Icon:            "messages-square",
 		API:             id.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation: pluginapi.ActivationSpec{

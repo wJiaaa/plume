@@ -18,6 +18,7 @@ import (
 
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/icons"
 )
 
 const (
@@ -423,7 +424,7 @@ func (a *ExternalUIAdapter) SelectionActions(req stateplugins.SelectionActionReq
 			payload["fromLabel"] = from
 		}
 		out = append(out, stateplugins.SelectionActionItem{
-			Key: externalSlotKey(entry.PluginID, entry.Slot.ID), Label: t, Tooltip: t, Icon: resolveSlotIcon(entry.Slot.Icon),
+			Key: externalSlotKey(entry.PluginID, entry.Slot.ID), Label: t, Tooltip: t, Icon: icons.ByName(entry.Slot.Icon),
 			OnClick: func() {
 				a.fireAction(entry, "quote", req.SessionID, payload)
 			},
@@ -444,7 +445,7 @@ func (a *ExternalUIAdapter) QueueActions(req stateplugins.QueueActionReq, _ loca
 	for _, e := range snap.byKind[pluginapi.UISlotQueueAction] {
 		entry := e
 		out = append(out, stateplugins.QueueActionItem{
-			Key: externalSlotKey(entry.PluginID, entry.Slot.ID), Label: firstNonEmptyStr(entry.Slot.Title, entry.Slot.ID), Icon: resolveSlotIcon(entry.Slot.Icon),
+			Key: externalSlotKey(entry.PluginID, entry.Slot.ID), Label: firstNonEmptyStr(entry.Slot.Title, entry.Slot.ID), Icon: icons.ByName(entry.Slot.Icon),
 			OnClick: func() {
 				a.fireAction(entry, "queue", req.SessionID, map[string]any{"itemId": req.ItemID, "text": req.ItemText})
 			},
@@ -465,7 +466,7 @@ func (a *ExternalUIAdapter) CmdKEntries(sessionID string, _ locales.Messages) (o
 			out = append(out, stateplugins.PluginCmdKEntry{
 				ID: "ext-slot:" + entry.PluginID + ":" + entry.Slot.ID, Group: firstNonEmptyStr(entry.DisplayName, entry.PluginID),
 				Title: title, Subtitle: entry.PluginID, Keywords: []string{entry.Slot.ID, title, entry.PluginID, string(entry.Slot.Kind)},
-				Icon: resolveSlotIcon(entry.Slot.Icon),
+				Icon: icons.ByName(entry.Slot.Icon),
 				Run:  func() { a.fireAction(entry, "cmdk", sessionID, nil) },
 			})
 		}
@@ -476,7 +477,7 @@ func (a *ExternalUIAdapter) CmdKEntries(sessionID string, _ locales.Messages) (o
 			out = append(out, stateplugins.PluginCmdKEntry{
 				ID: "ext-modal:" + entry.PluginID + ":" + entry.Slot.ID, Group: firstNonEmptyStr(entry.DisplayName, entry.PluginID),
 				Title: title, Subtitle: entry.PluginID, Keywords: []string{entry.Slot.ID, title, entry.DisplayName, entry.PluginID, "modal"},
-				Icon: resolveSlotIcon(entry.Slot.Icon),
+				Icon: icons.ByName(entry.Slot.Icon),
 				Run:  func() { a.cfg.OpenModalFn(entry.PluginID, entry.Slot.ID) },
 			})
 		}

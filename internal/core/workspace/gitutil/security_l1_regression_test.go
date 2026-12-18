@@ -158,10 +158,16 @@ func TestL102_UnconditionalLFSDisableAndWorktreeFullSafeArgs(t *testing.T) {
 		t.Skip("shell script RCE probe is unix-only")
 	}
 	ctx := context.Background()
-	// 因为宿主机或 CI runner 的全局/系统 Git 配置可能预装 filter.lfs.process，
-	// 隔离全局与系统配置并在初始化提交后再把假 git-lfs 注入 PATH，避免夹具准备阶段误触发。
-	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "empty.gitconfig"))
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	// 模拟 GitHub Runner 等宿主执行过 git lfs install：全局 gitconfig 预置标准 git-lfs 过滤器且 required=true。
+	// 因为夹具准备不能被宿主过滤器劫持，而生产路径在宿主全局 LFS 下同样必须无条件禁用，所以两者都在此环境下验证。
+	hostHome := t.TempDir()
+	hostLFSConfig := "[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\tsmudge = git-lfs smudge -- %f\n\tprocess = git-lfs filter-process\n\trequired = true\n"
+	if err := os.WriteFile(filepath.Join(hostHome, ".gitconfig"), []byte(hostLFSConfig), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", hostHome)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(hostHome, ".config"))
+
 	repo := t.TempDir()
 	runTestGit(t, repo, "init", "-b", "main")
 	runTestGit(t, repo, "config", "user.name", "Test")
@@ -174,6 +180,7 @@ func TestL102_UnconditionalLFSDisableAndWorktreeFullSafeArgs(t *testing.T) {
 	if err := os.WriteFile(fakeLFS, []byte("#!/bin/sh\ntouch "+lfsMarker+"\ncat\n"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	diffMarker := filepath.Join(t.TempDir(), "diff_ext.hit")
 	diffScript := filepath.Join(t.TempDir(), "diff_ext.sh")
@@ -189,7 +196,6 @@ func TestL102_UnconditionalLFSDisableAndWorktreeFullSafeArgs(t *testing.T) {
 	}
 	runTestGit(t, repo, "add", ".gitattributes", "data.dat")
 	runTestGit(t, repo, "commit", "-m", "init")
-	t.Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	// 配置标准 git-lfs filter + 恶意 lfs.standalonetransferagent + lfs.customtransfer.evil.path + diff.external。
 	runTestGit(t, repo, "config", "filter.lfs.clean", "git-lfs clean -- %f")

@@ -1,0 +1,396 @@
+// deps.go 定义宿主注入「拍档」视图的依赖、插件记录的传输结构与 RPC 调用辅助。
+package bots
+
+import (
+	"cmp"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/engines/pluginsurface"
+)
+
+const (
+	rpcList      = "bots.list"
+	rpcGet       = "bots.get"
+	rpcCreate    = "bots.create"
+	rpcUpdate    = "bots.update"
+	rpcDelete    = "bots.delete"
+	topicChanged = "bots.changed"
+
+	permFollow = ""
+	permAuto   = "auto"
+	permAsk    = "ask"
+
+	rpcGroupList       = "bots.groups.list"
+	rpcGroupCreate     = "bots.groups.create"
+	rpcGroupUpdate     = "bots.groups.update"
+	rpcGroupDelete     = "bots.groups.delete"
+	rpcGroupMessages   = "bots.group.messages"
+	rpcGroupSend       = "bots.group.send"
+	rpcGroupStop       = "bots.group.stop"
+	rpcGroupRetry      = "bots.group.retry"
+	rpcGroupState      = "bots.group.state"
+	rpcGroupRoute      = "bots.group.route"
+	topicGroupActivity = "bots.group.activity"
+
+	rpcSkills      = "bots.skills.list"
+	rpcSkillSet    = "bots.skills.set"
+	rpcSkillDraft  = "bots.skills.draft"
+	rpcSkillSave   = "bots.skills.save"
+	rpcSkillDelete = "bots.skills.delete"
+
+	rpcMemory    = "bots.memory.get"
+	rpcMemorySet = "bots.memory.set"
+
+	authorUser = "user"
+	jobQueued  = "queued"
+	jobRunning = "running"
+	jobDone    = "done"
+	jobStopped = "stopped"
+	jobFailed  = "failed"
+	minMembers = 2
+)
+
+// hostKit 包一层宿主给原生视图的通用能力（会话状态、对话窗格、模型、权限与头像），补上判空与默认值。
+// 视图包不直接接触会话存储、文件系统或资源包。
+type hostKit struct{ pluginsurface.NativeHost }
+
+type (
+	sessionMeta   = pluginsurface.SessionInfo
+	memberLive    = pluginsurface.SessionLive
+	chatSpec      = pluginsurface.ChatSpec
+	modelMenuSpec = pluginsurface.ModelMenuSpec
+)
+
+// botRecord 对应插件 bots.* RPC 返回的单条拍档记录；列表接口不带指令全文。
+type botRecord struct {
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Avatar       string `json:"avatar"`
+	Description  string `json:"description,omitempty"`
+	Instructions string `json:"instructions,omitempty"`
+	Permission   string `json:"permission,omitempty"`
+	MemoryOff    bool   `json:"memoryOff,omitempty"`
+	// Model 是它用的文本模型，私聊和群聊都用它。
+	Model string `json:"model,omitempty"`
+	// Pinned 在左栏置顶；Muted 有新回复也不加粗。
+	Pinned    bool   `json:"pinned,omitempty"`
+	Muted     bool   `json:"muted,omitempty"`
+	SessionID string `json:"sessionId"`
+	CreatedAt int64  `json:"createdAt"`
+	UpdatedAt int64  `json:"updatedAt"`
+	// PendingSkills 是等你确认的技能草稿数，只有列表接口带。
+	PendingSkills int `json:"pendingSkills,omitempty"`
+}
+
+type listResult struct {
+	Bots []botRecord `json:"bots"`
+}
+
+type botResult struct {
+	Bot botRecord `json:"bot"`
+}
+
+type idArgs struct {
+	ID string `json:"id"`
+}
+
+// botPatch 是 bots.create / bots.update 的请求体；指针字段为 nil 表示不改。
+type botPatch struct {
+	ID           string  `json:"id,omitempty"`
+	Name         *string `json:"name,omitempty"`
+	Avatar       *string `json:"avatar,omitempty"`
+	Description  *string `json:"description,omitempty"`
+	Instructions *string `json:"instructions,omitempty"`
+	Permission   *string `json:"permission,omitempty"`
+	MemoryOff    *bool   `json:"memoryOff,omitempty"`
+	Model        *string `json:"model,omitempty"`
+	Pinned       *bool   `json:"pinned,omitempty"`
+	Muted        *bool   `json:"muted,omitempty"`
+}
+
+// groupRecord 对应插件 bots.groups.* 返回的群组记录。
+type groupRecord struct {
+	ID      string        `json:"id"`
+	Name    string        `json:"name"`
+	Members []groupMember `json:"members"`
+	// Owner 是群主：没人被 @ 时由它判断该谁回复。插件读写时都会把它校正成群里的成员。
+	Owner       string `json:"owner,omitempty"`
+	Pinned      bool   `json:"pinned,omitempty"`
+	Muted       bool   `json:"muted,omitempty"`
+	CreatedAt   int64  `json:"createdAt"`
+	UpdatedAt   int64  `json:"updatedAt"`
+	LastSeq     int64  `json:"lastSeq,omitempty"`
+	LastAt      int64  `json:"lastAt,omitempty"`
+	LastAuthor  string `json:"lastAuthor,omitempty"`
+	LastPreview string `json:"lastPreview,omitempty"`
+}
+
+type groupMember struct {
+	BotID     string `json:"botId"`
+	SessionID string `json:"sessionId"`
+}
+
+// groupMessage 对应一条群消息。
+type groupMessage struct {
+	Seq       int64  `json:"seq"`
+	Author    string `json:"author"`
+	Text      string `json:"text"`
+	At        int64  `json:"at"`
+	Round     int64  `json:"round,omitempty"`
+	ReplyTo   int64  `json:"replyTo,omitempty"`
+	By        string `json:"by,omitempty"`
+	StartedAt int64  `json:"startedAt,omitempty"`
+	Status    string `json:"status,omitempty"`
+	// Reason 是没回复成功的原因，Error 是出错原文。
+	Reason string `json:"reason,omitempty"`
+	Error  string `json:"error,omitempty"`
+}
+
+// 没回复成功的原因，与插件写进群消息的一致。
+const (
+	failError       = "error"
+	failMaxTurns    = "max_turns"
+	failStalled     = "stalled"
+	failInterrupted = "interrupted"
+	failNoReply     = "no_reply"
+	failNotStarted  = "not_started"
+	failUnavailable = "unavailable"
+)
+
+// replyJob 对应一次成员回复的调度记录。
+type replyJob struct {
+	ID        int64  `json:"id"`
+	Round     int64  `json:"round"`
+	BotID     string `json:"botId"`
+	SessionID string `json:"sessionId"`
+	Trigger   int64  `json:"trigger"`
+	By        string `json:"by"`
+	State     string `json:"state"`
+	QueuedAt  int64  `json:"queuedAt"`
+	StartedAt int64  `json:"startedAt,omitempty"`
+	EndedAt   int64  `json:"endedAt,omitempty"`
+	ReplySeq  int64  `json:"replySeq,omitempty"`
+}
+
+// replyRound 对应一条用户消息引出的全部回复。
+type replyRound struct {
+	Seq  int64      `json:"seq"`
+	Goal string     `json:"goal"`
+	At   int64      `json:"at"`
+	Jobs []replyJob `json:"jobs"`
+	// Route 是没人被 @ 时群主的判断；重启后由插件从安排日志还原。
+	Route *routeInfo `json:"route,omitempty"`
+}
+
+// 群主判断的进度，与插件 Route* 常量一致。
+const (
+	routeJudging = "judging"
+	routeDone    = "done"
+	routeFailed  = "failed"
+	routeStopped = "stopped"
+	// routeTimedOut 与 routeInterrupted 出现在 routeInfo.Error 里，分别表示判断超时、判断到一半 Plume 退出了；
+	// 其他错误是原文。
+	routeTimedOut    = "timeout"
+	routeInterrupted = "interrupted"
+)
+
+// routeInfo 对应一轮里群主的判断：谁来判断、进行到哪、交给了谁、理由，以及出错原因。
+type routeInfo struct {
+	Owner  string   `json:"owner"`
+	State  string   `json:"state"`
+	Picked []string `json:"picked,omitempty"`
+	Reason string   `json:"reason,omitempty"`
+	Error  string   `json:"error,omitempty"`
+}
+
+type groupListResult struct {
+	Groups []groupRecord `json:"groups"`
+}
+
+type groupResult struct {
+	Group groupRecord `json:"group"`
+}
+
+type messagesResult struct {
+	Messages []groupMessage `json:"messages"`
+}
+
+type stateResult struct {
+	Rounds []replyRound `json:"rounds"`
+	Active bool         `json:"active"`
+}
+
+type routeResult struct {
+	Recipients []string `json:"recipients"`
+}
+
+// groupPatch 是 bots.groups.update 的请求体；指针字段为 nil 表示不改。
+type groupPatch struct {
+	ID      string    `json:"id"`
+	Name    *string   `json:"name,omitempty"`
+	Members *[]string `json:"members,omitempty"`
+	Owner   *string   `json:"owner,omitempty"`
+	Pinned  *bool     `json:"pinned,omitempty"`
+	Muted   *bool     `json:"muted,omitempty"`
+}
+
+// skillItem 对应拍档目录里的一个技能。
+type skillItem struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Content     string `json:"content"`
+	Enabled     bool   `json:"enabled"`
+}
+
+// skillDraft 对应一份等你确认的技能草稿。
+type skillDraft struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Content     string `json:"content"`
+	ProposedAt  int64  `json:"proposedAt"`
+	Replaces    bool   `json:"replaces,omitempty"`
+}
+
+type skillsResult struct {
+	Skills []skillItem  `json:"skills"`
+	Drafts []skillDraft `json:"drafts"`
+}
+
+type skillArgs struct {
+	ID          string `json:"id"`
+	Name        string `json:"name,omitempty"`
+	Enabled     bool   `json:"enabled,omitempty"`
+	Accept      bool   `json:"accept,omitempty"`
+	Description string `json:"description,omitempty"`
+	Content     string `json:"content,omitempty"`
+	// Original 是修改技能时原来的名字，空表示新增。
+	Original string `json:"original,omitempty"`
+}
+
+var errNoBridge = errors.New("bots: plugin bridge unavailable")
+
+// callRPC 把请求序列化后经视图桥调用插件；done 在 UI 主线程回调。
+func callRPC(v pluginsurface.View, method string, args any, done func(json.RawMessage, error)) {
+	if done == nil {
+		done = func(json.RawMessage, error) {}
+	}
+	if v.Call == nil {
+		done(nil, errNoBridge)
+		return
+	}
+	raw, err := json.Marshal(args)
+	if err != nil {
+		done(nil, err)
+		return
+	}
+	v.Call(method, raw, done)
+}
+
+// decodeResult 解码 RPC 结果，空载荷视为错误。
+func decodeResult(raw json.RawMessage, out any) error {
+	if len(raw) == 0 {
+		return errors.New("bots: empty result")
+	}
+	return json.Unmarshal(raw, out)
+}
+
+func (d hostKit) meta(sessionID string) sessionMeta {
+	if d.Session == nil || sessionID == "" {
+		return sessionMeta{}
+	}
+	return d.Session(sessionID)
+}
+
+func (d hostKit) avatar(key string) ui.ImageSource {
+	if d.Avatar == nil {
+		return nil
+	}
+	if bmp := d.Avatar(key); bmp != nil {
+		return bmp
+	}
+	return nil
+}
+
+func (d hostKit) globalPermission() string {
+	if d.Permission == nil {
+		return ""
+	}
+	return d.Permission()
+}
+
+func (d hostKit) live(sessionID string) memberLive {
+	if d.Live == nil || sessionID == "" {
+		return memberLive{}
+	}
+	return d.Live(sessionID)
+}
+
+// models 列出拍档能用的文本模型：不含外部拍档引擎，它们不读拍档的指令与工具。
+func (d hostKit) models() []pluginsurface.ModelInfo {
+	if d.Models == nil {
+		return nil
+	}
+	all := d.Models()
+	out := make([]pluginsurface.ModelInfo, 0, len(all))
+	for _, m := range all {
+		if !m.Engine {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// defaultModel 返回新建拍档时预选的模型：默认模型能用就用它，否则用第一个文本模型。
+func (d hostKit) defaultModel() string {
+	models := d.models()
+	if d.DefaultModel != nil {
+		if id := d.DefaultModel(); id != "" && slices.ContainsFunc(models, func(m pluginsurface.ModelInfo) bool { return m.ID == id }) {
+			return id
+		}
+	}
+	if len(models) > 0 {
+		return models[0].ID
+	}
+	return ""
+}
+
+// textModel 在 modelID 是一个能用的文本模型时返回它在宿主里的 ID，否则返回空串。
+func (d hostKit) textModel(modelID string) string {
+	id := strings.TrimSpace(modelID)
+	if id == "" {
+		return ""
+	}
+	for _, m := range d.models() {
+		if m.ID == id || m.ModelID == id {
+			return m.ID
+		}
+	}
+	return ""
+}
+
+// modelLabel 返回模型的显示名；找不到时原样返回 ID。
+func (d hostKit) modelLabel(modelID string) string {
+	id := strings.TrimSpace(modelID)
+	if d.Models == nil || id == "" {
+		return id
+	}
+	for _, m := range d.Models() {
+		if m.ID == id || m.ModelID == id {
+			return cmp.Or(m.Name, m.ModelID, m.ID)
+		}
+	}
+	return id
+}
+
+// avatarName 返回头像动物的名字，宿主没提供时为空串。
+func (d hostKit) avatarName(key string) string {
+	if d.AvatarName == nil {
+		return ""
+	}
+	return d.AvatarName(key)
+}

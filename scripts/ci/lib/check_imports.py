@@ -82,6 +82,7 @@ ALLOWED_E2E_DIRECT = frozenset({
 # 反向：白名单每项必须实际存在于 seen_pkgs 且在三端并集中直接导入 pkg/pluginsdk（零幽灵包、零过期残留）；
 # 放行白名单包直引 pkg/{pluginsdk,pluginapi,uischema}，并在非空时放行桌面普通/E2E 传递依赖中的 pkg/pluginsdk。
 APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS: frozenset[str] = frozenset({
+    "plume/internal/plugin/builtin/collab/bots",
     "plume/internal/plugin/builtin/collab/review",
     "plume/internal/plugin/builtin/collab/sessions",
     "plume/internal/plugin/builtin/collab/sidechat",
@@ -318,6 +319,14 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/engines/richinput": {
+        "plume/internal/ui/tokens/theme",
+    },
+    "plume/internal/ui/engines/richinput/composer": {
+        "plume/internal/ui/atoms/action",
+        "plume/internal/ui/atoms/primitive",
+        "plume/internal/ui/engines/richinput",
+        "plume/internal/ui/molecules/overlay",
+        "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/engines/thinking": set(),

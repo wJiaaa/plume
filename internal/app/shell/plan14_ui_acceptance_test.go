@@ -48,7 +48,7 @@ func TestPlan14Panel120FPSHeavyLoadAndIdleClockStop(t *testing.T) {
 	if testing.Short() {
 		t.Skip("short 模式跳过 Plan 14 重负载 120fps 预算验证")
 	}
-	strict := os.Getenv("PLUME_PERF_STRICT") == "1"
+	strict := perfStrictWallClock()
 	const budgetP95 = 8.33
 
 	t.Run("Files10000NodesScroll", func(t *testing.T) {

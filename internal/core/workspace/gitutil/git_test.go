@@ -14,7 +14,9 @@ func runTestGit(t *testing.T, repo string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = repo
-	cmd.Env = CleanEnv(os.Environ())
+	// 因为 GitHub Runner 等宿主会在全局/系统 gitconfig 预置 git-lfs 过滤器（required=true），
+	// 所以夹具命令隔离宿主配置，避免准备阶段被宿主过滤器劫持；被测生产路径仍运行在真实宿主配置下。
+	cmd.Env = append(CleanEnv(os.Environ()), "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+os.DevNull)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("git %v 失败：%v\n%s", args, err, out)
 	}

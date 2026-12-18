@@ -1,0 +1,336 @@
+// page.go 提供拍档主区入口 BuildPage：空状态，或选中拍档的「对话 | 配置」原地切换；新建走弹窗。
+package bots
+
+import (
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/feedback"
+	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/motion"
+	"plume/internal/ui/tokens/theme"
+)
+
+const (
+	headerHeight     = 52
+	headerAvatarSize = 30
+	chatAvatarSize   = 64
+	emptyIconSize    = 32
+)
+
+type pageMode int
+
+const (
+	modeLoading pageMode = iota
+	modeError
+	modeEmpty
+	modeBot
+	modeGroup
+)
+
+type pageKey struct {
+	mode pageMode
+	id   string
+}
+
+type pageCtrl struct {
+	ws       *botsWorkspace
+	deps     hostKit
+	view     pluginsurface.View
+	disposed bool
+	// tabReveal 在「对话 | 配置」切换时淡入下面的内容，由 watchReveals 触发。
+	tabReveal *motion.ContentReveal
+}
+
+// BuildPage 渲染「拍档」主区并托管删除确认。须在 MyGo UI 主线程调用；host 是宿主给原生视图的通用能力。
+func BuildPage(v pluginsurface.View, host pluginsurface.NativeHost) {
+	c := ui.Current()
+	deps := hostKit{host}
+	ws, release := acquireWorkspace(v, deps)
+	p := &pageCtrl{ws: ws, deps: deps, view: v}
+	ui.OnCleanup(func() {
+		p.disposed = true
+		release()
+	})
+	// 首屏拉取放到 Post 里，避免构建体同步回调写信号；页面每次挂载都刷新一次列表。
+	if c != nil {
+		c.Post(func() {
+			if !p.disposed {
+				ws.requestLoad()
+				ws.requestGroups()
+			}
+		})
+	}
+	p.watchSeen(c)
+
+	pageReveal := p.watchReveals()
+	ui.Column().Key("bots-page").Style(
+		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), pageReveal.OpacityAttr(),
+	).Children(func() {
+		ui.DynamicOn(p.key, func(k pageKey) {
+			switch k.mode {
+			case modeError:
+				p.buildLoadError()
+			case modeEmpty:
+				p.buildEmptyState()
+			case modeBot:
+				p.buildBot(k.id)
+			case modeGroup:
+				p.buildGroup(k.id)
+			}
+		})
+	})
+	p.buildNewBotDialog()
+	p.buildDeleteDialog()
+	p.buildGroupDeleteDialog()
+	p.buildNewGroupDialog()
+}
+
+// watchReveals 让主区切换时淡入，和 Plume 切换会话一致：换拍档或群组时整页淡入，
+// 「对话 | 配置」切换时只淡入顶栏下面的内容；首屏加载出列表时不动。
+func (p *pageCtrl) watchReveals() *motion.ContentReveal {
+	page := motion.NewContentReveal(motion.RevealContent)
+	p.tabReveal = motion.NewContentReveal(motion.RevealContent)
+	reduced := theme.ReducedOf(theme.Reader())
+	type switchKey struct {
+		page pageKey
+		tab  int
+	}
+	ui.Watch(func() switchKey {
+		return switchKey{page: p.key(), tab: p.ws.tab.Get()}
+	}, func(next, prev switchKey) {
+		switch {
+		case prev.page.mode == modeLoading:
+			// 首次运行时 prev 是零值，也就是加载中，和首屏加载完成一样都不动。
+		case next.page != prev.page:
+			page.Trigger(1, ui.Untrack(reduced))
+		case next.tab > prev.tab:
+			p.tabReveal.Trigger(1, ui.Untrack(reduced))
+		default:
+			p.tabReveal.Trigger(-1, ui.Untrack(reduced))
+		}
+	})
+	return page
+}
+
+func (p *pageCtrl) key() pageKey {
+	ws := p.ws
+	_ = ws.listRev.Get()
+	_ = ws.groupsRev.Get()
+	sel := ws.selected.Get()
+	if b, ok := ws.botByID(sel); ok {
+		return pageKey{mode: modeBot, id: b.ID}
+	}
+	if g, ok := ws.groupByID(sel); ok {
+		return pageKey{mode: modeGroup, id: g.ID}
+	}
+	if ws.loadErr.Get() != "" && !ws.loaded {
+		return pageKey{mode: modeError}
+	}
+	if !ws.loaded {
+		return pageKey{mode: modeLoading}
+	}
+	return pageKey{mode: modeEmpty}
+}
+
+// watchSeen 在页面显示期间把选中拍档或群组的进度记为已读，左栏据此取消加粗。
+func (p *pageCtrl) watchSeen(c *ui.Context) {
+	ws := p.ws
+	current := func() seenKey {
+		id := ws.selected.Get()
+		if p.view.Shown != nil && !p.view.Shown.Get() {
+			return seenKey{}
+		}
+		if g := ws.readGroup(id); g.ID != "" {
+			return seenKey{id: id, at: max(g.LastAt, g.CreatedAt)}
+		}
+		b, ok := ws.readBot(id)
+		if !ok {
+			return seenKey{}
+		}
+		return seenKey{id: id, at: p.deps.meta(b.SessionID).UpdatedAt}
+	}
+	first := true
+	ui.Watch(current, func(k, _ seenKey) {
+		if first {
+			first = false
+			if c != nil {
+				c.Post(func() {
+					if !p.disposed {
+						ws.markSeen(k.id, k.at)
+					}
+				})
+			}
+			return
+		}
+		ws.markSeen(k.id, k.at)
+	})
+}
+
+type seenKey struct {
+	id string
+	at int64
+}
+
+func (p *pageCtrl) buildLoadError() {
+	r := theme.Reader()
+	ui.Column().Key("bots-load-error").Style(
+		s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Space12), s.Padding(theme.Space24),
+	).Children(func() {
+		ui.Text(func() string { return locales.BotsLoadFailed(p.ws.loadErr.Get()) }).Style(
+			s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextAlign(s.Center),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		)
+		action.Button(action.ButtonSpec{
+			Key:     "bots-load-retry",
+			Label:   locales.CommonRetry,
+			Tone:    action.ToneOutline,
+			OnClick: p.ws.requestLoad,
+		})
+	})
+}
+
+// buildEmptyState 渲染还没有拍档时的主区：基座空态组件，拍档图标、一句引导和「新建拍档」按钮。
+func (p *pageCtrl) buildEmptyState() {
+	feedback.EmptyState(feedback.EmptySpec{
+		Key:      "bots-empty",
+		Icon:     icons.Orbit,
+		IconSize: emptyIconSize,
+		Title:    locales.BotsEmptyTitle,
+		Actions: func() {
+			action.Button(action.ButtonSpec{
+				Key:     "bots-empty-new",
+				Label:   locales.BotsNewAgent,
+				Icon:    icons.Plus,
+				Tone:    action.TonePrimary,
+				Size:    action.SizeLG,
+				OnClick: p.ws.openNewBot,
+			})
+		},
+	})
+}
+
+// buildHeader 渲染主区顶栏：头像、名称与「对话 | 配置」分段；置顶、静音和删除在左栏右键菜单里。
+func (p *pageCtrl) buildHeader(id string) {
+	r := theme.Reader()
+	ws := p.ws
+	name := func() string { return ws.readRecord(id).Name }
+	avatarKey := func() string { return ws.readRecord(id).Avatar }
+	ui.Row().Key("bots-hdr-"+id).Style(
+		s.Width(s.Fill), s.Height(headerHeight), s.Padding(0, theme.Space16), s.Gap(theme.Space10),
+		s.Align(s.Center), s.NoShrink(true), s.BorderWidth(0, 0, 1, 0),
+		s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+	).Children(func() {
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
+			Key:     "bots-hdr-avatar-" + id,
+			Label:   locales.BotsTabConfig,
+			Tone:    primitive.ToneGhost,
+			Radius:  primitive.RadiusPill,
+			Width:   headerAvatarSize + 4,
+			Height:  headerAvatarSize + 4,
+			Align:   s.Center,
+			Justify: s.Center,
+			OnClick: func() { ws.tab.Set(tabConfig) },
+			Children: func(primitive.InteractiveState) {
+				buildAvatar("bots-hdr-av-"+id, p.deps, avatarKey, headerAvatarSize)
+			},
+		})
+		ui.Text(name).Style(
+			s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+		)
+		form.SegmentedOptions("bots-hdr-tabs-"+id, ws.tab, []form.SegmentedOption{
+			{Label: locales.BotsTabChat},
+			{Label: func() string {
+				if n := ws.readRecord(id).PendingSkills; n > 0 {
+					return locales.BotsTabConfigPending(n)
+				}
+				return locales.BotsTabConfig()
+			}},
+		}, true)
+	})
+}
+
+// buildBot 渲染选中拍档：对话与配置同时挂载、按标签页隐藏，切换时保留聊天滚动位置和配置页的状态。
+func (p *pageCtrl) buildBot(id string) {
+	ws := p.ws
+	p.buildHeader(id)
+	ui.Column().Key("bots-body-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), p.tabReveal.OpacityAttr()).Children(func() {
+		ui.Column().Key("bots-chat-wrap-"+id).
+			Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0)).
+			Hidden(func() bool { return ws.tab.Get() != tabChat }).
+			Children(func() { p.buildChat(id) })
+		ui.Column().Key("bots-config-wrap-"+id).
+			Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0)).
+			Hidden(func() bool { return ws.tab.Get() != tabConfig }).
+			Children(func() { newConfigForm(p, id).build() })
+	})
+}
+
+type chatKey struct {
+	sessionID string
+	name      string
+}
+
+func (p *pageCtrl) buildChat(id string) {
+	ws := p.ws
+	ui.DynamicOn(func() chatKey {
+		b, _ := ws.readBot(id)
+		return chatKey{sessionID: b.SessionID, name: b.Name}
+	}, func(k chatKey) {
+		if k.sessionID == "" || p.deps.Chat == nil {
+			p.buildChatUnavailable()
+			return
+		}
+		// 模型和权限以配置为准：输入框只读显示模型，不放权限开关，免得两处设置对不上。
+		p.deps.Chat(chatSpec{
+			SessionID:      k.sessionID,
+			Placeholder:    ui.Untrack(func() string { return locales.BotsChatPlaceholder(k.name) }),
+			EmptySlot:      func() { p.buildChatEmpty(id) },
+			AboveComposer:  func() { p.buildDraftCard(id) },
+			Unavailable:    p.buildChatUnavailable,
+			Model:          func() string { return ws.readRecord(id).Model },
+			ModelTip:       locales.BotsModelTip(),
+			HidePermission: true,
+		})
+	})
+}
+
+// buildChatEmpty 是还没聊过时的对话区：大头像、名字和描述。
+func (p *pageCtrl) buildChatEmpty(id string) {
+	r := theme.Reader()
+	ws := p.ws
+	bot := func() botRecord { return ws.readRecord(id) }
+	ui.Column().Key("bots-chat-empty-"+id).Style(
+		s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Space10), s.Padding(theme.Space24),
+	).Children(func() {
+		buildAvatar("bots-chat-empty-av-"+id, p.deps, func() string { return bot().Avatar }, chatAvatarSize)
+		ui.Text(func() string { return bot().Name }).Style(
+			s.FontSize(16), s.FontWeight(theme.WeightSemibold), s.TextAlign(s.Center),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+		)
+		ui.Show(func() bool { return bot().Description != "" }, func() {
+			ui.Text(func() string { return bot().Description }).Style(
+				s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextAlign(s.Center), s.MaxWidth(420),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			)
+		})
+	})
+}
+
+func (p *pageCtrl) buildChatUnavailable() {
+	r := theme.Reader()
+	ui.Column().Key("bots-chat-missing").Style(
+		s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(theme.Space24),
+	).Children(func() {
+		ui.Text(locales.BotsChatUnavailable).Style(
+			s.FontSize(theme.FontSmall), s.TextAlign(s.Center),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		)
+	})
+}

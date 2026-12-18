@@ -66,7 +66,7 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	m := locales.In("zh-Hans")
 
-	// 1. 校验全部 14 个纯契约内置插件统一在唯一目录与设置页呈现（零旧式内置插件注册表）。
+	// 1. 校验全部 15 个纯契约内置插件统一在唯一目录与设置页呈现（零旧式内置插件注册表）。
 	wantAllPlugins := []string{
 		"plume.session-status-cards",
 		"plume.usage",
@@ -82,6 +82,7 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		"plume.ssh",
 		"plume.browser",
 		"plume.preview",
+		"plume.bots",
 	}
 
 	_ = attachContractPluginsForCollabE2E(t, h)
@@ -104,7 +105,7 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		}
 	}
 
-	// 2. 打开「设置 › 插件」，确认全部 14 个内置插件（含纯契约插件）均渲染呈现且无崩溃。
+	// 2. 打开「设置 › 插件」，确认全部 15 个内置插件（含纯契约插件）均渲染呈现且无崩溃。
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecPlugins
 	h.app.Signals.Notify()

@@ -28,6 +28,8 @@
     },
     "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
     "description": { "type": "string", "minLength": 1, "maxLength": 512 },
+    "category": { "enum": ["workspace", "collaboration", "workflow", "appearance", "extension"] },
+    "icon": { "type": "string", "minLength": 1, "maxLength": 64 },
     "api": {
       "type": "object",
       "additionalProperties": false,
@@ -399,6 +401,20 @@
         },
         "id": { "$ref": "#/$defs/tagName" },
         "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "locales": {
+          "type": "object",
+          "propertyNames": { "enum": ["zh-Hans", "en"] },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 1,
+            "properties": {
+              "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+              "description": { "type": "string", "minLength": 1, "maxLength": 200 }
+            }
+          }
+        },
         "entry": { "type": "string", "pattern": "^ui/.+\\.html$" },
         "presentation": { "enum": ["html"] },
         "icon": { "type": "string", "minLength": 1, "maxLength": 64 },

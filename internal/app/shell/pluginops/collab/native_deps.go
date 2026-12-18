@@ -47,8 +47,10 @@ func ModelPickerOptions(models []state.ComposerModel) []modelpicker.Option {
 type pickerReq struct {
 	key, selected                         string
 	compact, preferTop                    bool
+	noFollow, noEngines                   bool
 	width                                 float32
 	followDefaultLabel, followDefaultHint func() string
+	placeholder                           func() string
 	disabled                              func() bool
 	onBeforeOpen                          func()
 	onOpenChange                          func(bool)
@@ -71,6 +73,19 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 		_ = h.app.Signals.Signal(kit.DomainSettings).Get()
 		return ModelPickerOptions(h.app.Models)
 	}
+	readTextOpts := func() []modelpicker.Option {
+		if h == nil || h.app == nil {
+			return nil
+		}
+		_ = h.app.Signals.Signal(kit.DomainSettings).Get()
+		models := make([]state.ComposerModel, 0, len(h.app.Models))
+		for _, m := range h.app.Models {
+			if !m.EngineMeta().IsExternalEngine() {
+				models = append(models, m)
+			}
+		}
+		return ModelPickerOptions(models)
+	}
 	return func(req pickerReq) {
 		scopeKey := fmt.Sprintf("%s|%s|%s|%s", v.WindowID, v.PaneID, v.SurfaceID, req.key)
 		st := states[scopeKey]
@@ -80,8 +95,16 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 		}
 		sel := strings.TrimSpace(req.selected)
 		followLbl := req.followDefaultLabel
-		if followLbl == nil {
+		switch {
+		case req.noFollow:
+			// 空文案让菜单不出现「跟随默认模型」这一项，只能选具体模型。
+			followLbl = func() string { return "" }
+		case followLbl == nil:
 			followLbl = locales.SettingsSideChatModelFollow
+		}
+		opts := readOpts
+		if req.noEngines {
+			opts = readTextOpts
 		}
 		readSel := func() string { return sel }
 		notifyOpen := func(open bool) {
@@ -111,11 +134,15 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 				}
 			})
 		}
+		trigLbl := followLbl
+		if req.placeholder != nil {
+			trigLbl = req.placeholder
+		}
 		trigSpec := modelpicker.TriggerSpec{
 			Key:                scopeKey + "-trigger",
 			SelectedID:         readSel,
-			Options:            readOpts,
-			FollowDefaultLabel: followLbl,
+			Options:            opts,
+			FollowDefaultLabel: trigLbl,
 			Width:              cmp.Or(req.width, float32(168)),
 			Disabled:           req.disabled,
 			OnClick: func() {
@@ -129,7 +156,7 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 			},
 		}
 		if req.compact {
-			turnhost.BuildCompactModelPickerTrigger(st, trigSpec)
+			modelpicker.BuildCompactTrigger(st, trigSpec)
 		} else {
 			modelpicker.BuildTrigger(st, trigSpec)
 		}
@@ -140,7 +167,7 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 		modelpicker.BuildPopover(st, modelpicker.Spec{
 			Key:                scopeKey + "-popover",
 			SelectedID:         readSel,
-			Options:            readOpts,
+			Options:            opts,
 			FollowDefaultLabel: followLbl,
 			FollowDefaultHint:  req.followDefaultHint,
 			Placement:          place,

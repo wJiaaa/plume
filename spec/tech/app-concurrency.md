@@ -12,7 +12,7 @@
 - **主壳宿主资源与回调唯一所有权（零互斥锁）**：`internal/app/shell/pluginops/{capabilities,actions,collab,ssh,web}` 属于 `internal/app/**`，严禁新增任何 `sync.Mutex`/`sync.RWMutex` 或扩大 `allowedStructMutexFields` 白名单；跨线程可见句柄统一使用 `atomic`/`sync.Map` 或下层线程安全服务，UI 状态变更统一经受控调度器回到主线程：
   - `capabilities`：独占插件纯后端/桌面能力装配、`Steward` 认领与停止状态、以及单次提交 `Bind` 的 LIFO 清理栈。解绑时从注册表删除本次引擎监听，并拦截已入队的回调。
   - `actions`：独占命令/提及缓存（按单调 `gen` 屏蔽迟到结果）、可见卡片/代码块追踪、HostAction 路由与 PR/图库/用量导出动作。异步执行捕获发起时的 `state.DraftTarget`，回写核对插件身份、启停代际与实例代际。
-  - `collab`：独占单实例 `RolePolicyStore`、`TaskProjection` 与 `Scheduled`（调度器句柄、启用态与运行索引），并串行合并侧聊默认模型异步同步。接入工具注册表后，由协作宿主统一组合基础、插件与角色过滤器，解绑恢复原过滤器。
+  - `collab`：独占单实例 `RolePolicyStore`（配置数据目录时经 `infra/storage/actor` 串行队列按增量落盘，挂载运行时恢复）、`TaskProjection` 与 `Scheduled`（调度器句柄、启用态与运行索引），并串行合并侧聊默认模型异步同步。接入工具注册表后，由协作宿主统一组合基础、插件与角色过滤器，解绑恢复原过滤器。
   - `ssh`：独占 `sshhost.Service` 租约与连接生命周期，受管终端 PTY 读泵继续完全委托 `pluginui.Manager`；
   - `web`：独占 `deskweb.Service`、`BrowserPanelController` 与按指针精确 `CompareAndDelete` 的元素检视轮询表；
   - 组合根 `shell` 的 `wirePluginRuntimeV2` 重复接线先幂等摘除旧接线，并确保目录变更触发的后台 MCP 同步先排空退出再还原 `rt.Ext` 钩子；控制器内部严禁经组合根或 UI 回调绕回自身执行同一操作。

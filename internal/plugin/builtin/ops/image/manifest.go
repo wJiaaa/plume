@@ -213,6 +213,8 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		Version:         id.Version,
 		DisplayName:     "AI 生图与画廊",
 		Description:     "通过 image_generate 生成与编辑图片，并在原生媒体画廊中按谱系追踪、多词检索与二次创作。",
+		Category:        pluginapi.CategoryWorkspace,
+		Icon:            "images",
 		API:             id.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation: pluginapi.ActivationSpec{
@@ -277,10 +279,14 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		},
 		UISlots: []pluginapi.UISlotDecl{
 			{
-				Kind:  pluginapi.UISlotPage,
-				ID:    gallerySlotID,
-				Title: "画廊",
-				Icon:  "images",
+				Kind:        pluginapi.UISlotPage,
+				ID:          gallerySlotID,
+				Title:       "画廊",
+				Description: "AI 生图作品相册与改图",
+				Icon:        "images",
+				Locales: map[string]pluginapi.UISlotText{
+					pluginapi.LocaleEn: {Title: "Gallery", Description: "Generated images and editing"},
+				},
 				Order: pluginSlotOrder,
 			},
 			{

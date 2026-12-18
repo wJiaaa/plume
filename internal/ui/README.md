@@ -8,7 +8,7 @@
 
 > **完整设计系统与七大子系统封装蓝图**：五层单向拓扑、原语底座、双轨 SVG 与部件微动效、五级弹窗、Satin 表单与三级输入控件、双轨表格、流式 Markdown 与双声明式 UI 协议、Canvas 与纯 GPU 着色器管线的完整架构规范详见 [docs/features/ui-ux-design-system.md](../../docs/features/ui-ux-design-system.md)。
 
-`internal/ui/` 下严格划分为 **4 个递增层级**，共 **33** 个原子包（`243` 个手写生产文件、`149` 个单测文件；单包均 ≤ 12 生产文件、单文件均 ≤ 650 行）：
+`internal/ui/` 下严格划分为 **4 个递增层级**，共 **35** 个原子包（`286` 个手写生产文件、`173` 个单测文件；单包均 ≤ 20 生产文件、单文件均 ≤ 650 行）：
 
 | 层级 | 包路径 | 定位与职责 | 核心导出组件 |
 | :--- | :--- | :--- | :--- |
@@ -34,7 +34,7 @@
 | **L2-3 Engines** | `engines/backdrop/` (+`liquidglass`) | 首页背景图 7 滤镜纯 Go 离屏烘焙缓存、GIF 动效保留、无偏色微噪点与 Kage 光学折射流光玻璃引擎（2 包） | `Cache`、`BakeEffect`、`BuildBackdropOverlay`、`DrawGrain`、`liquidglass.BuildEffectHost` |
 | **L2-3 Engines** | `engines/thinking/` | 9 种 Mood 3D 球面点阵思考球几何投影与帧缓冲复用绘制引擎 | `ResolvePreset`、`BuildFrameInto`、`PaintFrameWithScratch` |
 | **L2-3 Engines** | `engines/pluginsurface/` | 编译期隔离的插件 v2 原生轻槽位 60Hz 快照渲染引擎、本地草稿隔离与零 IPC `ToolLineRule` 求值器 | `State`、`NewState`、`SetSurfaces`、`EvalToolLine` |
-| **L2-3 Engines** | `engines/richinput/` | 实时 Markdown 富文本对话输入器、Markdown↔`@` 胶囊双向编解码、双代际 IME 守卫、`:followup` 幽灵续写与 `2..8` 行增高 | `State`、`View`、`ParseMarkdownWithChips`、`SerializeMarkdown`、`InlineChip` |
+| **L2-3 Engines** | `engines/richinput/` (+`composer`) | 实时 Markdown 富文本对话输入器、Markdown↔`@` 胶囊双向编解码、双代际 IME 守卫、`:followup` 幽灵续写与 `2..8` 行增高；`composer` 子包把卡片、@ 候选、工具栏与发送/停止键拼成主对话、群聊和插件页共用的完整输入框 | `State`、`View`、`ParseMarkdownWithChips`、`SerializeMarkdown`、`InlineChip`、`composer.View`、`composer.SendButton`、`composer.ToolButton`、`composer.CardSurface` |
 | **L2-3 Engines** | `engines/nativeui/` | ```` ```ui ```` 22 类白名单组件声明式原生界面 DSL 解析求值器、8 项硬门限守卫与复制转 Markdown | `Render`、`BlockState`、`RenderOptions`、`RenderMarkdownForCopy` |
 | **L2-3 Engines** | `engines/markdown/` (+4 子包) | 单 `ViewElement` 跨流式零闪白增量排版引擎（主包 + `diagram`/`tail`/`syntax`/`spans` 共 5 包，含纯离线 LaTeX 公式与 Mermaid 六类图表） | `View`、`Stream`、`StreamFrom`、`Options`、`diagram.RenderMath`、`diagram.RenderMermaid` |
 
@@ -58,8 +58,9 @@ Tier 2 · molecules (9) : overlay/lightbox (-> primitive, motion, theme) | table
                          diffstream (-> action, primitive, form, icons, theme)
                          agentplan (-> action, display, layout, primitive, icons, theme) | agentplan/status (+mascot, motion)
                              ▲
-Tier 3 · engines (12)  : thinking (0) | backdrop (0) | backdrop/liquidglass (-> theme)
+Tier 3 · engines (13)  : thinking (0) | backdrop (0) | backdrop/liquidglass (-> theme)
                          annotate (-> primitive, icons, theme) | richinput (-> theme)
+                         richinput/composer (-> action, primitive, overlay, richinput, icons, theme)
                          markdown/{tail (0), syntax (0), spans (-> syntax), diagram (-> theme), . (-> layout, spans, syntax, tail)}
                          nativeui (-> action, display, primitive, form, table, icons, theme)
                          pluginsurface (-> action, display, edgefade, layout, primitive, form, icons, motion, theme, pkg/uischema)
@@ -80,4 +81,33 @@ Tier 3 · engines (12)  : thinking (0) | backdrop (0) | backdrop/liquidglass (->
 4. **全站统一原生滚动**：除 `atoms/layout/native_scroll*.go` 底层实现外，生产代码严禁裸写 `ui.Scroll(...)`；竖向容器统一走 `layout.NativeScroll` / `anim.NativeScroll`，虚拟列表统一挂 `layout.AttachNativeListPhysics` / `anim.AttachNativeListPhysics`，横向容器统一挂 `layout.AttachNativeHorizontalPhysics` / `anim.AttachNativeHorizontalPhysics`（仅真实触控板手势触发边界回弹，鼠标滚轮含平滑滚轮一律零回弹），内嵌编辑器与多行输入由应用层 `kit.GuardNestedEditorScroll` 防止外层抢跑与滚透。
 5. **扁平克制与层级分明**：卡片只靠明度微阶差 + 1px 细边界定（无浮层阴影、悬停不上浮）；阴影仅用于浮层（`theme.LivePopoverShadow` / `kit.ApplyPopoverShadow`）与模态弹窗（`theme.LiveDialogShadow` / `kit.ApplyDialogShadow`）。
 6. **键盘与无障碍内建**：所有动画控件必须接受 `reduced bool` 并走 `theme.AnimateToOrJump` / `theme.AnimatePoseOrInstant`（严禁传零时长 `ui.Animation{}`）；所有纯图标按钮提供清晰 `Label`；表单与浮层支持 Escape 退出。
-7. **新增组件准入清单**：放对四级目录、单文件 ≤ 650 行、单包 ≤ 12 文件、附独立无头单测，跑通 `make check && make race` 后合入。
+7. **新增组件准入清单**：放对四级目录、单文件 ≤ 650 行、单包 ≤ 20 文件、附独立无头单测，跑通 `make check && make race` 后合入。
+
+---
+
+## 四、内置插件原生视图常用组件速查
+
+内置插件的原生视图叶子（`internal/app/state/extensions/views/**`）只能导入 MyGo、`internal/ui/**`、`internal/infra/locales` 与 `pkg/pluginapi`（`scripts/ci/check_builtin_views.py` 强制）。写界面时先在下表找现成组件，找不到再组合 `primitive.ClickableBox` 与令牌，不要在视图里手写第二套。
+
+| 需求 | 组件 | 包 | 说明 |
+| :--- | :--- | :--- | :--- |
+| 页面空状态 | `EmptyState` | `atoms/feedback` | 图标、标题、副标题和操作按钮一次给齐 |
+| 文字按钮 | `Button`（`Tone*` × `Size*`） | `atoms/action` | 主操作用 `TonePrimary`，次要用 `ToneSecondary` / `ToneGhost` |
+| 图标按钮 | `IconButton` | `atoms/action` | 必须给 `Label`；带下拉时设 `HasExpanded` / `Expanded` |
+| 可点的行、胶囊、卡片 | `RowSurface`、`ClickableBox` | `atoms/action`、`atoms/primitive` | `ToneGhost` 自带悬停浅底和按下加深 |
+| 悬停与按压动效 | `HoverOf`、`HoverWithAttr(motion.ButtonTransitionSpec(), …)`、`LivePressMotionState` | `tokens/theme`、`tokens/motion` | 不要裸写 `Transition`；减弱动效时自动瞬切 |
+| 新建、编辑弹窗 | `ModalDialog` | `molecules/overlay` | 标题、表单、底部按钮放进 `Body` |
+| 删除等确认 | `ConfirmDialog` | `molecules/overlay` | 危险操作把 `ConfirmTone` 设成危险色调 |
+| 「…」菜单 | `PopoverHost` + `Popover` + `MenuItem` / `MenuSeparator` | `molecules/overlay` | 锚到 `IconButton` 的 `Ref` 上 |
+| 右键菜单 | `ContextMenu` | `molecules/overlay` | |
+| 下拉选择 | `Select`、`Dropdown` | `molecules/form`、`molecules/overlay` | |
+| 单行输入、搜索 | `TextField`、`SearchBox` | `molecules/form` | 校验错误用 `Field` 内联展示 |
+| 分段切换、开关 | `SegmentedOptions`、`Switch` | `molecules/form` | |
+| 对话输入框 | `composer.View` | `engines/richinput/composer` | 与主对话同一外观；调用方给草稿信号、@ 候选、发送/停止回调，工具栏留 `Leading` / `Trailing` 插槽 |
+| @ 候选、命令补全 | `CommandMenu` | `molecules/overlay` | `composer.View` 已内置，单独用时自己管选中行 |
+| 头像与头像叠堆 | `AgentAvatar`、`AvatarPile` | `atoms/display` | 自带图片时直接 `ui.Image` 并固定宽高 |
+| 提示条、横幅 | `NoticeBar`、`Banner` | `atoms/feedback` | |
+| Markdown 正文 | `View`、`Stream` | `engines/markdown` | 流式回复用 `Stream` |
+| 代码块、命令输出 | `CodeBox`、`ExecCard`、`OutputCard` | `molecules/codeview` | |
+| 滚动区 | `NativeScroll` | `atoms/layout` | 禁止裸 `ui.Scroll` |
+| 选模型 | 宿主注入的 `Deps.ModelPicker` | 各视图自己的 `Deps` | 模型菜单由宿主画，视图只传当前值和回调 |

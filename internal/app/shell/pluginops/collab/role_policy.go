@@ -20,34 +20,51 @@ import (
 // RolePolicyHookName 是角色策略提示词与只读态 Hook 在 agent.Registry 中的唯一命名与命名空间标识。
 const RolePolicyHookName = "plume.collab.role-policy"
 
-// RolePolicyStore 以纯 string 键 sync.Map 维护子会话角色工具边界与附加系统提示词（零互斥锁、无 UI 指针键）。
+// RolePolicyStore 以纯 string 键 sync.Map 维护子会话角色工具边界与附加系统提示词（零互斥锁、无 UI 指针键），
+// 配置了数据目录时同步落盘，重启后由 Restore 按会话恢复。
 type RolePolicyStore struct {
-	policies sync.Map // sessionID(string) -> capext.RoleToolPolicy
+	policies sync.Map        // sessionID(string) -> capext.RoleToolPolicy
+	disk     *rolePolicyDisk // 为 nil 时策略只存内存
 }
 
-// NewRolePolicyStore 构造空的无锁角色策略表。
+// NewRolePolicyStore 构造只存内存的空角色策略表。
 func NewRolePolicyStore() *RolePolicyStore {
 	return &RolePolicyStore{}
 }
 
-// Apply 登记或覆盖指定子会话的角色工具策略，同时满足 capext.CollabSubsessionConfig.ApplyRolePolicy 签名。
+// newPersistentRolePolicyStore 构造落盘到 path 的角色策略表；path 为空或无法安全读盘时退化为只存内存。
+func newPersistentRolePolicyStore(path string) *RolePolicyStore {
+	return &RolePolicyStore{disk: openRolePolicyDisk(path)}
+}
+
+// Apply 登记或覆盖指定子会话的角色工具策略并排队落盘，同时满足 capext.CollabSubsessionConfig.ApplyRolePolicy 签名。
 func (s *RolePolicyStore) Apply(_ context.Context, policy capext.RoleToolPolicy) error {
 	if sid := strings.TrimSpace(policy.SessionID); s != nil && sid != "" {
 		policy.SessionID = sid
 		s.policies.Store(sid, policy)
+		rec := rolePolicyRecordOf(policy)
+		s.disk.update(func(saved map[string]rolePolicyRecord) bool {
+			saved[sid] = rec
+			return true
+		})
 	}
 	return nil
 }
 
-// Clear 移除指定子会话的角色工具策略，同时满足 capext.CollabSubsessionConfig.ClearRolePolicy 签名。
+// Clear 移除指定子会话的角色工具策略及其落盘记录，同时满足 capext.CollabSubsessionConfig.ClearRolePolicy 签名。
 func (s *RolePolicyStore) Clear(_ context.Context, sessionID string) error {
 	if sid := strings.TrimSpace(sessionID); s != nil && sid != "" {
 		s.policies.Delete(sid)
+		s.disk.update(func(saved map[string]rolePolicyRecord) bool {
+			_, existed := saved[sid]
+			delete(saved, sid)
+			return existed
+		})
 	}
 	return nil
 }
 
-// ClearAll 清空当前策略表中的全部会话策略，供运行时解绑与宿主退出调用。
+// ClearAll 只清空内存中的全部会话策略，供运行时解绑与宿主退出调用；落盘记录保留，下次 Restore 时恢复。
 func (s *RolePolicyStore) ClearAll() {
 	if s == nil {
 		return

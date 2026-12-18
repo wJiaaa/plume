@@ -288,6 +288,8 @@ func Manifest(id pluginapi.Identity) pluginapi.Manifest {
 		Version:         norm.Version,
 		DisplayName:     "内置浏览器",
 		Description:     "经宿主受控能力提供内置多标签浏览器、Agent 页面自动化与审批守卫、外链分流及原生浏览器设置页。",
+		Category:        pluginapi.CategoryWorkspace,
+		Icon:            browserIconName,
 		API:             norm.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation: pluginapi.ActivationSpec{
@@ -379,10 +381,14 @@ func Manifest(id pluginapi.Identity) pluginapi.Manifest {
 		},
 		UISlots: []pluginapi.UISlotDecl{
 			{
-				Kind:  pluginapi.UISlotPanel,
-				ID:    PanelSlotID,
-				Title: "浏览器",
-				Icon:  browserIconName,
+				Kind:        pluginapi.UISlotPanel,
+				ID:          PanelSlotID,
+				Title:       "浏览器",
+				Description: "在工作区旁打开网页与本地 HTML 文档",
+				Icon:        browserIconName,
+				Locales: map[string]pluginapi.UISlotText{
+					pluginapi.LocaleEn: {Title: "Browser", Description: "Open web pages and local HTML documents beside your chat"},
+				},
 				Order: browserSlotOrder,
 			},
 			{

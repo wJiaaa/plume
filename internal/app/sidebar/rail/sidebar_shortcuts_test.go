@@ -23,6 +23,7 @@ type testRailPageEntry struct {
 	id      string
 	enabled bool
 	specs   []stateplugins.RailPageSpec
+	enSpecs []stateplugins.RailPageSpec // 英文界面下的入口，模拟宿主按清单 Locales 产出的英文文案；为空时沿用 specs
 }
 
 type testRailPagesFixture struct {
@@ -32,10 +33,30 @@ type testRailPagesFixture struct {
 func newShortcutTestFixture(extra ...testRailPageEntry) *testRailPagesFixture {
 	fx := &testRailPagesFixture{
 		entries: []*testRailPageEntry{
-			{id: "plume.scheduled", enabled: true, specs: []stateplugins.RailPageSpec{{ID: state.SidebarShortcutScheduled, Title: "定时任务", Icon: icons.Clock, BadgeCount: 2, Order: 30}}},
-			{id: "plume.image", enabled: true, specs: []stateplugins.RailPageSpec{{ID: state.SidebarShortcutGallery, Title: "画廊", Icon: icons.Images, Order: 40}}},
-			{id: "plume.pr", enabled: true, specs: []stateplugins.RailPageSpec{{ID: state.SidebarShortcutPullRequests, Title: "拉取请求", Icon: icons.GitPullRequestArrow, BadgeCount: 3, Order: 25}}},
-			{id: "plume.ssh", enabled: true, specs: []stateplugins.RailPageSpec{{ID: state.SidebarShortcutSSH, Title: "SSH 主机", Icon: icons.Server, BadgeCount: 1, Order: 40}}},
+			{
+				id:      "plume.scheduled",
+				enabled: true,
+				specs:   []stateplugins.RailPageSpec{{ID: state.SidebarShortcutScheduled, Title: "定时任务", Description: "定时自动化任务与执行记录", Icon: icons.Clock, BadgeCount: 2, Order: 30}},
+				enSpecs: []stateplugins.RailPageSpec{{ID: state.SidebarShortcutScheduled, Title: "Scheduled", Description: "Scheduled automation and run history", Icon: icons.Clock, BadgeCount: 2, Order: 30}},
+			},
+			{
+				id:      "plume.image",
+				enabled: true,
+				specs:   []stateplugins.RailPageSpec{{ID: state.SidebarShortcutGallery, Title: "画廊", Description: "AI 生图作品相册与改图", Icon: icons.Images, Order: 40}},
+				enSpecs: []stateplugins.RailPageSpec{{ID: state.SidebarShortcutGallery, Title: "Gallery", Description: "Generated images and editing", Icon: icons.Images, Order: 40}},
+			},
+			{
+				id:      "plume.pr",
+				enabled: true,
+				specs:   []stateplugins.RailPageSpec{{ID: state.SidebarShortcutPullRequests, Title: "拉取请求", Description: "代码托管 PR 列表与审查", Icon: icons.GitPullRequestArrow, BadgeCount: 3, Order: 25}},
+				enSpecs: []stateplugins.RailPageSpec{{ID: state.SidebarShortcutPullRequests, Title: "Pull Requests", Description: "Pull requests and reviews", Icon: icons.GitPullRequestArrow, BadgeCount: 3, Order: 25}},
+			},
+			{
+				id:      "plume.ssh",
+				enabled: true,
+				specs:   []stateplugins.RailPageSpec{{ID: state.SidebarShortcutSSH, Title: "SSH 主机", Description: "远程服务器监控与终端会话", Icon: icons.Server, BadgeCount: 1, Order: 40}},
+				enSpecs: []stateplugins.RailPageSpec{{ID: state.SidebarShortcutSSH, Title: "SSH Hosts", Description: "Remote monitoring and terminals", Icon: icons.Server, BadgeCount: 1, Order: 40}},
+			},
 		},
 	}
 	for _, item := range extra {
@@ -60,10 +81,15 @@ func (f *testRailPagesFixture) setEnabled(id string, enabled bool) {
 	}
 }
 
-func (f *testRailPagesFixture) railPages(_ locales.Messages) []stateplugins.RailPageSpec {
+func (f *testRailPagesFixture) railPages(m locales.Messages) []stateplugins.RailPageSpec {
 	var out []stateplugins.RailPageSpec
 	for _, entry := range f.entries {
-		if entry.enabled {
+		if !entry.enabled {
+			continue
+		}
+		if m == locales.In("en") && len(entry.enSpecs) > 0 {
+			out = append(out, entry.enSpecs...)
+		} else {
 			out = append(out, entry.specs...)
 		}
 	}
@@ -547,10 +573,10 @@ func TestSidebarFreshDefaultPrefsCanonicalExtCatalogAndEnglishLocale(t *testing.
 		title string
 		desc  string
 	}{
-		state.SidebarShortcutScheduled:    {title: en.EnvSectionWakeups(), desc: en.SidebarNavScheduledDesc()},
-		state.SidebarShortcutGallery:      {title: en.GalleryPageTitle(), desc: en.SidebarNavGalleryDesc()},
-		state.SidebarShortcutSSH:          {title: en.SshRailTitle(), desc: en.SidebarNavSSHDesc()},
-		state.SidebarShortcutPullRequests: {title: en.PrPageTitle(), desc: en.SidebarNavPullRequestsDesc()},
+		state.SidebarShortcutScheduled:    {title: "Scheduled", desc: "Scheduled automation and run history"},
+		state.SidebarShortcutGallery:      {title: "Gallery", desc: "Generated images and editing"},
+		state.SidebarShortcutSSH:          {title: "SSH Hosts", desc: "Remote monitoring and terminals"},
+		state.SidebarShortcutPullRequests: {title: "Pull Requests", desc: "Pull requests and reviews"},
 	}
 	hasHan := func(text string) bool {
 		for _, r := range text {

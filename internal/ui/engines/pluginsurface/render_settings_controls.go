@@ -13,6 +13,7 @@ import (
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -602,7 +603,7 @@ func (st *State) renderGeneralSettingsToggleRowReactive(
 					s.Width(18), s.Height(18), s.Margin(2, 0, 0, 0),
 					s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 				).Children(func() {
-					ui.Icon(resolveSurfaceIcon(iconName)).Style(
+					ui.Icon(icons.ByName(iconName)).Style(
 						s.Width(16), s.Height(16),
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })),
 					)

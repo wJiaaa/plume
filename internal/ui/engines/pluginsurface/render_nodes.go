@@ -13,6 +13,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -401,7 +402,7 @@ func (st *State) renderAlertCalloutNodeReactive(key string, ms *mountedSurface, 
 		})
 		ui.DynamicOn(iconMemo.Get, func(iconName string) {
 			if iconName != "" {
-				ui.Icon(resolveSurfaceIcon(iconName)).Style(
+				ui.Icon(icons.ByName(iconName)).Style(
 					s.Width(14), s.Height(14), s.Margin(2, 0, 0, 0), s.NoShrink(true),
 					s.TextColor(accentFn),
 				)

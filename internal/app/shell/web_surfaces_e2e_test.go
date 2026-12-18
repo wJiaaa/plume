@@ -1479,7 +1479,7 @@ func TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget(t *testing.T) {
 		t.Fatalf("池占用超过硬上限: %+v", finalStats)
 	}
 	const budget120fps = 8330 * time.Microsecond
-	if p95 > budget120fps {
+	if perfStrictWallClock() && p95 > budget120fps {
 		t.Fatalf("120fps 对话流高频滚动 P95=%v 超出 8.33ms 硬预算 (P50=%v P99=%v Max=%v)", p95, p50, p99, maxDur)
 	}
 	assertReactiveClean(t, h.tester, "TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget 终态")

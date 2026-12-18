@@ -765,7 +765,7 @@ func measureVirtualizedScroll(
 	}
 	p50, p95, p99 = computePlan09Percentiles(samples)
 	t.Logf("%s（1,000 行 / 120 帧）: P50=%.2fms P95=%.2fms P99=%.2fms (moved=%d)", name, p50, p95, p99, movedSteps)
-	if p95 > 8.33 {
+	if perfStrictWallClock() && p95 > 8.33 {
 		t.Fatalf("%s 连续滚动帧耗时 P95=%.2fms 超过 8.33ms 上限（P50=%.2fms P99=%.2fms）", name, p95, p50, p99)
 	}
 	return p50, p95, p99
