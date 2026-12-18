@@ -36,6 +36,8 @@ type fakeBridge struct {
 	unsubbed int
 	groups   *groupFake
 	skills   map[string]*skillsResult
+	// memory 按智能体 ID 存它记住的事。
+	memory map[string][]string
 }
 
 func newFakeBridge(seed ...botRecord) *fakeBridge {
@@ -162,6 +164,9 @@ func (b *fakeBridge) dispatch(method string, raw json.RawMessage) (json.RawMessa
 	if res, err, ok := b.dispatchSkills(method, raw); ok {
 		return res, err
 	}
+	if res, err, ok := b.dispatchMemory(method, raw); ok {
+		return res, err
+	}
 	return nil, errors.New("unknown method " + method)
 }
 
@@ -176,6 +181,9 @@ func applyPatch(rec *botRecord, p botPatch) {
 	set(&rec.Description, p.Description)
 	set(&rec.Instructions, p.Instructions)
 	set(&rec.Permission, p.Permission)
+	if p.MemoryOff != nil {
+		rec.MemoryOff = *p.MemoryOff
+	}
 }
 
 // fakeHost 是假宿主：会话状态、全局权限、私聊与模型菜单都只留痕不落地。
@@ -190,9 +198,6 @@ type fakeHost struct {
 	bmp        *ui.Bitmap
 	readOnly   []string
 	lives      map[string]MemberLive
-	memory     map[string][]string
-	memOff     bool
-	memOps     []MemoryOp
 }
 
 func newFakeHost() *fakeHost {
@@ -204,7 +209,6 @@ func newFakeHost() *fakeHost {
 		pickerPick: map[string]func(string){},
 		bmp:        ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 8, 8))),
 		lives:      map[string]MemberLive{},
-		memory:     map[string][]string{},
 	}
 }
 
@@ -255,7 +259,6 @@ func (h *fakeHost) deps() Deps {
 			return h.lives[sid]
 		},
 		ModelLabel: func(id string) string { return "label:" + id },
-		Memory:     h.applyMemory,
 	}
 }
 

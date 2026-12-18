@@ -168,7 +168,6 @@ func (h *Host) NewBotsViewDeps(v pluginsurface.View) viewsbots.Deps {
 	deps.SetSessionModel = func(sessionID, modelID string) {
 		h.setBotSessionModel(cp.Lookup(paneID), sessionID, modelID)
 	}
-	deps.Memory = h.botMemory
 	return deps
 }
 

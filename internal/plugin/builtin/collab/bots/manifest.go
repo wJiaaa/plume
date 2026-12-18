@@ -62,6 +62,14 @@ const (
 	RPCSkillDraft = "bots.skills.draft"
 	// ToolProposeSkill 是智能体在会话里提出技能草稿的工具，至少有一个智能体时才向宿主登记。
 	ToolProposeSkill = "propose_skill"
+	// RPCMemory 读取智能体自己的记忆与开关状态。
+	RPCMemory = "bots.memory.get"
+	// RPCMemorySet 在配置页新增、修改或删除智能体的一条记忆。
+	RPCMemorySet = "bots.memory.set"
+	// ToolRemember 是智能体记下、改掉或忘掉一条记忆的工具，和 propose_skill 一起登记。
+	ToolRemember = "remember"
+	// learnToolName 是核心的项目记忆工具；智能体的会话不给它用，记忆只经 remember 存在插件里。
+	learnToolName = "learn"
 
 	botsSlotOrder = 45
 	// botsIconName 用环绕的小球表示一群围着你转的智能体，不用机器人和星星。
@@ -128,7 +136,7 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 			},
 			{
 				Name:   pluginapi.CapToolsSync,
-				Reason: "Register propose_skill only while at least one bot exists, so users without bots never see it",
+				Reason: "Register propose_skill and remember only while at least one agent exists, so users without agents never see them",
 			},
 		},
 		UISlots: []pluginapi.UISlotDecl{

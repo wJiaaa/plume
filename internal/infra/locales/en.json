@@ -4377,7 +4377,17 @@
   "botsGroupDeleteDetail": "Group messages are deleted too. Each member's private chat stays.",
   "botsGroupDelete": "Delete group",
   "botsMemoryTitle": "Memory",
-  "botsMemoryHint": "Included in every chat. It adds these itself, and you can edit them.",
+  "botsMemoryHint": "It remembers important things from your chats and recalls them next time. This memory belongs only to this agent, and you can edit it here.",
+  "botsMemoryToggle": "Remember chats",
+  "botsMemoryOff": "Off: it won't remember anything from your chats.",
+  "botsMemoryOffKept": "Off: it won't remember new things or use the {count} it already remembers. Turn it back on to pick up where it left off.",
+  "@botsMemoryOffKept": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "botsMemoryCount": "{count} saved",
   "@botsMemoryCount": {
     "placeholders": {
@@ -4386,8 +4396,6 @@
       }
     }
   },
-  "botsMemoryDisabled": "Project memory is off in Settings › Memory, so it won't read or write these.",
-  "botsMemoryShared": "Shares memory with chats in the Git repository {path}",
   "botsMemoryEmpty": "Nothing remembered yet",
   "botsMemoryAdd": "Add memory",
   "botsMemoryEdit": "Edit",

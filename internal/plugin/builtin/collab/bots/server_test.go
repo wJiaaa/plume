@@ -309,11 +309,11 @@ func waitPublished(t *testing.T, h *plugintest.Harness, n int) []pluginapi.UIPub
 
 func TestRenderInstructionsFollowsLocaleAndOmitsEmptyParts(t *testing.T) {
 	b := Bot{ID: "b000000000001", Name: "Fox"}
-	en := renderInstructions(b, "en-US")
+	en := renderInstructions(b, nil, "en-US")
 	if !strings.Contains(en, "You are \"Fox\"") || strings.Contains(en, "> ") {
 		t.Fatalf("英文模板异常:\n%s", en)
 	}
-	zh := renderInstructions(b, "")
+	zh := renderInstructions(b, nil, "")
 	if !strings.Contains(zh, "你是「Fox」") {
 		t.Fatalf("默认应使用中文模板:\n%s", zh)
 	}

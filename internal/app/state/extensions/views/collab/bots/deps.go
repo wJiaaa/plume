@@ -37,6 +37,9 @@ const (
 	rpcSkillSet   = "bots.skills.set"
 	rpcSkillDraft = "bots.skills.draft"
 
+	rpcMemory    = "bots.memory.get"
+	rpcMemorySet = "bots.memory.set"
+
 	authorUser  = "user"
 	replyEvery  = "all"
 	jobQueued   = "queued"
@@ -68,42 +71,6 @@ type Deps struct {
 	MemberLive func(sessionID string) MemberLive
 	// ModelLabel 返回模型的显示名，空串表示默认模型。
 	ModelLabel func(modelID string) string
-	// Memory 读写智能体的长期记忆（核心按它的目录保存的项目记忆）；done 在 UI 主线程回调，带回操作后的最新状态。
-	Memory func(sessionID string, op MemoryOp, done func(MemoryState, error))
-}
-
-// MemoryOpKind 是记忆操作的种类。
-type MemoryOpKind int
-
-const (
-	// MemoryLoad 只读取。
-	MemoryLoad MemoryOpKind = iota
-	// MemoryAdd 新增一条。
-	MemoryAdd
-	// MemoryEdit 修改一条。
-	MemoryEdit
-	// MemoryDelete 删除一条。
-	MemoryDelete
-)
-
-// MemoryOp 是一次记忆读写。
-type MemoryOp struct {
-	Kind MemoryOpKind
-	// Index 与 Old 指定要改或删的那一条；Old 用来确认序号没有因为别处的写入而错位。
-	Index int
-	Old   string
-	// Text 是新增或修改后的内容。
-	Text string
-}
-
-// MemoryState 是智能体当前的长期记忆。
-type MemoryState struct {
-	// Enabled 为 false 表示项目记忆已在设置里关闭：智能体不会读写，这里也只能看。
-	Enabled bool
-	// Entries 一行一条，按记下的先后排列。
-	Entries []string
-	// SharedWith 非空表示它的目录落在这个 Git 仓库里，记忆和仓库里的其他会话共用。
-	SharedWith string
 }
 
 // MemberLive 是群成员会话这一轮的实时状态。
@@ -168,6 +135,7 @@ type botRecord struct {
 	Description  string `json:"description,omitempty"`
 	Instructions string `json:"instructions,omitempty"`
 	Permission   string `json:"permission,omitempty"`
+	MemoryOff    bool   `json:"memoryOff,omitempty"`
 	SessionID    string `json:"sessionId"`
 	CreatedAt    int64  `json:"createdAt"`
 	UpdatedAt    int64  `json:"updatedAt"`
@@ -195,6 +163,7 @@ type botPatch struct {
 	Description  *string `json:"description,omitempty"`
 	Instructions *string `json:"instructions,omitempty"`
 	Permission   *string `json:"permission,omitempty"`
+	MemoryOff    *bool   `json:"memoryOff,omitempty"`
 	Model        string  `json:"model,omitempty"`
 }
 
@@ -374,16 +343,6 @@ func (d Deps) live(sessionID string) MemberLive {
 	}
 	return d.MemberLive(sessionID)
 }
-
-func (d Deps) memory(sessionID string, op MemoryOp, done func(MemoryState, error)) {
-	if d.Memory == nil || sessionID == "" {
-		done(MemoryState{}, errNoMemory)
-		return
-	}
-	d.Memory(sessionID, op, done)
-}
-
-var errNoMemory = errors.New("bots: memory unavailable")
 
 func (d Deps) modelLabel(modelID string) string {
 	if d.ModelLabel == nil {

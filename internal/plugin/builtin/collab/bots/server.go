@@ -35,7 +35,7 @@ type botsPlugin struct {
 	logMu  sync.Mutex
 	logSeq map[string]int64
 
-	// toolsMu 串行化 propose_skill 的登记同步，并保护 toolsOn（宿主当前是否已登记这个工具）。
+	// toolsMu 串行化 propose_skill 与 remember 的登记同步，并保护 toolsOn（宿主当前是否已登记这两个工具）。
 	toolsMu sync.Mutex
 	toolsOn bool
 }
@@ -58,6 +58,7 @@ func NewServer(id pluginapi.Identity, opts Options) (*pluginsdk.Server, pluginap
 	_ = srv.OnUIUnmount(p.handleUIUnmount)
 	_ = srv.OnUIRPC(p.handleUIRPC)
 	_ = srv.Tool(ToolProposeSkill, proposeSkillSchema, p.handleProposeSkill)
+	_ = srv.Tool(ToolRemember, rememberSchema, p.handleRemember)
 	return srv, manifest
 }
 

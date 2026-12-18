@@ -1,8 +1,9 @@
-// memory.go 渲染配置页的「记忆」区：智能体记下的长期记忆一行一条，可修改、删除和手动添加。
-// 记忆存在核心按它目录保存的项目记忆里，读写经 Deps.Memory 在后台完成；配置页第一次显示时才读取。
+// memory.go 渲染配置页的「记忆」区：一个开关决定它记不记，下面一行一条列出它记住的事，可修改、删除和手动添加。
+// 记忆存在插件里、只属于这个智能体，经 bots.memory.* 读写；配置页第一次显示时才读取。
 package bots
 
 import (
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,30 +13,52 @@ import (
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
-// maxMemoryRunes 与核心 learn 的单条上限一致，输入框不让写得更长。
+// maxMemoryRunes 与插件里单条记忆的上限一致，输入框不让写得更长。
 const maxMemoryRunes = 500
 
 // noEdit 表示没有正在修改的记忆。
 const noEdit = -1
+
+const (
+	memoryAdd    = "add"
+	memoryEdit   = "edit"
+	memoryDelete = "delete"
+)
 
 type memoryRow struct {
 	Index int
 	Text  string
 }
 
+// memoryState 对应 bots.memory.* 的返回值。
+type memoryState struct {
+	Enabled bool     `json:"enabled"`
+	Entries []string `json:"entries"`
+}
+
+// memoryArgs 是 bots.memory.set 的请求体；Index 与 Old 一起指定要改或删的那一条。
+type memoryArgs struct {
+	ID    string `json:"id"`
+	Op    string `json:"op"`
+	Index int    `json:"index"`
+	Old   string `json:"old,omitempty"`
+	Text  string `json:"text,omitempty"`
+}
+
 type memorySection struct {
 	p     *pageCtrl
 	botID string
 
-	entries                *ui.Signal[[]string]
-	enabled, loaded, busy  *ui.Signal[bool]
-	adding                 *ui.Signal[bool]
-	shared, errText, draft *ui.Signal[string]
+	entries               *ui.Signal[[]string]
+	enabled, loaded, busy *ui.Signal[bool]
+	adding                *ui.Signal[bool]
+	errText, draft        *ui.Signal[string]
 	// editing 是正在修改的那一条的序号，noEdit 表示没有。
 	editing *ui.Signal[int]
 
@@ -52,44 +75,67 @@ func newMemorySection(p *pageCtrl, botID string) *memorySection {
 		loaded:  ui.NewSignal(false),
 		busy:    ui.NewSignal(false),
 		adding:  ui.NewSignal(false),
-		shared:  ui.NewSignal(""),
 		errText: ui.NewSignal(""),
 		draft:   ui.NewSignal(""),
 		editing: ui.NewSignal(noEdit),
 	}
 }
 
-// run 发起一次读写，结果回来时整体替换显示状态；更晚发起的操作会盖掉较早的结果。
-func (m *memorySection) run(op MemoryOp, after func()) {
+// load 读取记忆；op 非空时先执行这次增删改。结果回来时整体替换显示状态，更晚发起的操作会盖掉较早的结果。
+func (m *memorySection) run(op string, args memoryArgs, after func()) {
 	if m.disposed {
 		return
 	}
-	b, _ := m.p.ws.botByID(m.botID)
 	m.seq++
 	seq := m.seq
-	if op.Kind != MemoryLoad {
+	method := rpcMemory
+	if op != "" {
 		m.busy.Set(true)
+		method = rpcMemorySet
 	}
-	m.p.deps.memory(b.SessionID, op, func(st MemoryState, err error) {
+	args.ID, args.Op = m.botID, op
+	callRPC(m.p.ws.rpcView(), method, args, func(raw json.RawMessage, err error) {
 		if m.disposed || seq != m.seq {
 			return
 		}
 		m.busy.Set(false)
+		var st memoryState
+		if err == nil {
+			err = decodeResult(raw, &st)
+		}
 		if err != nil {
 			m.errText.Set(locales.BotsMemoryFailed(err.Error()))
-			if op.Kind == MemoryLoad {
-				return
-			}
-		} else {
-			m.errText.Set("")
+			return
 		}
+		m.errText.Set("")
 		m.loaded.Set(true)
 		m.enabled.Set(st.Enabled)
-		m.shared.Set(st.SharedWith)
 		m.entries.Set(st.Entries)
-		if err == nil && after != nil {
+		if after != nil {
 			after()
 		}
+	})
+}
+
+// setEnabled 打开或关掉它的记忆，立即生效；失败时开关退回原位。
+func (m *memorySection) setEnabled(on bool) {
+	if m.disposed {
+		return
+	}
+	off := !on
+	m.busy.Set(true)
+	callRPC(m.p.ws.rpcView(), rpcUpdate, botPatch{ID: m.botID, MemoryOff: &off}, func(_ json.RawMessage, err error) {
+		if m.disposed {
+			return
+		}
+		m.busy.Set(false)
+		if err != nil {
+			m.enabled.Set(!on)
+			m.errText.Set(locales.BotsMemoryFailed(err.Error()))
+			return
+		}
+		m.cancel()
+		m.run("", memoryArgs{}, nil)
 	})
 }
 
@@ -128,7 +174,7 @@ func (m *memorySection) commit() {
 			m.cancel()
 			return
 		}
-		m.run(MemoryOp{Kind: MemoryAdd, Text: text}, m.cancel)
+		m.run(memoryAdd, memoryArgs{Text: text}, m.cancel)
 		return
 	}
 	idx := m.editing.Peek()
@@ -141,9 +187,9 @@ func (m *memorySection) commit() {
 	case text == old:
 		m.cancel()
 	case text == "":
-		m.run(MemoryOp{Kind: MemoryDelete, Index: idx, Old: old}, m.cancel)
+		m.run(memoryDelete, memoryArgs{Index: idx, Old: old}, m.cancel)
 	default:
-		m.run(MemoryOp{Kind: MemoryEdit, Index: idx, Old: old, Text: text}, m.cancel)
+		m.run(memoryEdit, memoryArgs{Index: idx, Old: old, Text: text}, m.cancel)
 	}
 }
 
@@ -157,7 +203,7 @@ func (m *memorySection) build() {
 		if tab != tabConfig || (prev == tabConfig && m.loaded.Peek()) {
 			return
 		}
-		load := func() { m.run(MemoryOp{Kind: MemoryLoad}, nil) }
+		load := func() { m.run("", memoryArgs{}, nil) }
 		if c != nil {
 			c.Post(load)
 		} else {
@@ -166,53 +212,70 @@ func (m *memorySection) build() {
 	})
 	editable := func() bool { return m.enabled.Get() && !m.busy.Get() }
 	ui.Column().Key("bots-mem-"+m.botID).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-		sectionHeader(r, locales.BotsMemoryTitle, func() string {
-			if n := len(m.entries.Get()); n > 0 {
-				return locales.BotsMemoryCount(n)
-			}
-			return ""
-		})
-		sectionNote(r, locales.BotsMemoryHint, false)
-		ui.Show(func() bool { return m.loaded.Get() && !m.enabled.Get() }, func() {
-			sectionNote(r, locales.BotsMemoryDisabled, true)
-		})
-		ui.Show(func() bool { return m.shared.Get() != "" }, func() {
-			sectionNote(r, func() string { return locales.BotsMemoryShared(m.shared.Get()) }, true)
-		})
-		ui.Column().Key("bots-mem-list-"+m.botID).Style(
-			s.Width(s.Fill), s.Padding(theme.Space4), s.BorderWidth(1),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-			}),
-		).Children(func() {
-			ui.Show(func() bool { return m.loaded.Get() && len(m.entries.Get()) == 0 && !m.adding.Get() }, func() {
-				ui.Text(locales.BotsMemoryEmpty).Style(
-					s.Padding(theme.Space8), s.FontSize(theme.FontControl),
+		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
+			ui.Text(locales.BotsMemoryTitle).Style(
+				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			)
+			ui.Show(func() bool { return m.enabled.Get() && len(m.entries.Get()) > 0 }, func() {
+				ui.Text(func() string { return locales.BotsMemoryCount(len(m.entries.Get())) }).Style(
+					s.FontSize(theme.FontCaption), s.NoShrink(true), s.FontFeatures("tnum"),
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 				)
 			})
-			ui.For(m.rows, func(row memoryRow) string { return strconv.Itoa(row.Index) + "\x00" + row.Text }, func(row memoryRow) {
-				m.buildRow(r, row, editable)
-			})
-			ui.Show(m.adding.Get, func() { m.buildEditor(r, "bots-mem-add-"+m.botID) })
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-			action.Button(action.ButtonSpec{
-				Key:      "bots-mem-addbtn-" + m.botID,
-				Label:    locales.BotsMemoryAdd,
-				Icon:     icons.Plus,
-				Tone:     action.ToneOutline,
-				Size:     action.SizeSM,
-				Disabled: func() bool { return !editable() || m.adding.Get() },
-				OnClick:  m.startAdd,
-			})
-			ui.Show(func() bool { return m.errText.Get() != "" }, func() {
-				ui.Text(m.errText).Style(
-					s.FontSize(theme.FontCaption), s.Grow(1), s.MinWidth(0),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
-				)
+			ui.DynamicOn(func() bool { return m.loaded.Get() && !m.busy.Get() }, func(ready bool) {
+				form.SwitchDisabled("bots-mem-switch-"+m.botID, locales.BotsMemoryToggle, m.enabled, !ready, m.setEnabled)
 			})
 		})
+		ui.DynamicOn(m.enabled.Get, func(on bool) {
+			if !on {
+				sectionNote(r, func() string {
+					if n := len(m.entries.Get()); n > 0 {
+						return locales.BotsMemoryOffKept(n)
+					}
+					return locales.BotsMemoryOff()
+				}, false)
+				return
+			}
+			sectionNote(r, locales.BotsMemoryHint, false)
+			m.buildList(r, editable)
+		})
+		ui.Show(func() bool { return m.errText.Get() != "" }, func() {
+			ui.Text(m.errText).Style(
+				s.FontSize(theme.FontCaption), s.Width(s.Fill),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+			)
+		})
+	})
+}
+
+// buildList 渲染记忆列表与「添加记忆」按钮，只在记忆开着时显示。
+func (m *memorySection) buildList(r ui.Reader[theme.Palette], editable func() bool) {
+	ui.Column().Key("bots-mem-list-"+m.botID).Style(
+		s.Width(s.Fill), s.Padding(theme.Space4), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		}),
+	).Children(func() {
+		ui.Show(func() bool { return m.loaded.Get() && len(m.entries.Get()) == 0 && !m.adding.Get() }, func() {
+			ui.Text(locales.BotsMemoryEmpty).Style(
+				s.Padding(theme.Space8), s.FontSize(theme.FontControl),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+			)
+		})
+		ui.For(m.rows, func(row memoryRow) string { return strconv.Itoa(row.Index) + "\x00" + row.Text }, func(row memoryRow) {
+			m.buildRow(r, row, editable)
+		})
+		ui.Show(m.adding.Get, func() { m.buildEditor(r, "bots-mem-add-"+m.botID) })
+	})
+	action.Button(action.ButtonSpec{
+		Key:      "bots-mem-addbtn-" + m.botID,
+		Label:    locales.BotsMemoryAdd,
+		Icon:     icons.Plus,
+		Tone:     action.ToneOutline,
+		Size:     action.SizeSM,
+		Disabled: func() bool { return !editable() || m.adding.Get() },
+		OnClick:  m.startAdd,
 	})
 }
 
@@ -253,7 +316,7 @@ func (m *memorySection) buildRow(r ui.Reader[theme.Palette], row memoryRow, edit
 					Tone:     action.IconToneDangerHover,
 					Disabled: func() bool { return !editable() },
 					OnClick: func() {
-						m.run(MemoryOp{Kind: MemoryDelete, Index: row.Index, Old: row.Text}, nil)
+						m.run(memoryDelete, memoryArgs{Index: row.Index, Old: row.Text}, nil)
 					},
 				})
 			})
@@ -282,7 +345,7 @@ func (m *memorySection) buildEditor(r ui.Reader[theme.Palette], key string) {
 					m.cancel()
 					return true
 				case k.Key == ui.KeyEnter:
-					// 记忆一条一行，换行会被核心压平，所以 Shift+回车也不换行。
+					// 记忆一条一行，换行会被压平，所以 Shift+回车也不换行。
 					if k.Mods == 0 {
 						m.commit()
 					}

@@ -56,6 +56,10 @@ func (p *botsPlugin) handleUIRPC(ctx context.Context, req pluginapi.UIRPCRequest
 		out, err = p.rpcSkills(ctx, host, req.Args)
 	case RPCSkillSet, RPCSkillDraft:
 		out, err = p.rpcSkillChange(ctx, host, req.Method, req.Args)
+	case RPCMemory:
+		out, err = p.rpcMemory(ctx, host, req.Args)
+	case RPCMemorySet:
+		out, err = p.rpcMemorySet(ctx, host, req.Args)
 	default:
 		out, err = p.handleGroupRPC(ctx, host, req)
 	}
@@ -108,7 +112,7 @@ func (p *botsPlugin) handleGroupRPC(ctx context.Context, host *pluginsdk.Host, r
 
 func isMutation(method string) bool {
 	switch method {
-	case RPCCreate, RPCUpdate, RPCDelete, RPCGroupCreate, RPCGroupUpdate, RPCGroupDelete, RPCSkillSet, RPCSkillDraft:
+	case RPCCreate, RPCUpdate, RPCDelete, RPCGroupCreate, RPCGroupUpdate, RPCGroupDelete, RPCSkillSet, RPCSkillDraft, RPCMemorySet:
 		return true
 	}
 	return false
@@ -182,7 +186,7 @@ func (p *botsPlugin) rpcCreate(ctx context.Context, host *pluginsdk.Host, raw js
 	if err := in.apply(&b); err != nil {
 		return nil, err
 	}
-	home, err := writeHome(p.homeRoot, b, host.Locale())
+	home, err := writeHome(p.homeRoot, b, nil, host.Locale())
 	if err != nil {
 		removeHome(p.homeRoot, id)
 		return nil, err
@@ -193,6 +197,7 @@ func (p *botsPlugin) rpcCreate(ctx context.Context, host *pluginsdk.Host, raw js
 		Title:          b.Name,
 		Model:          strings.TrimSpace(in.Model),
 		ThinkingEffort: strings.TrimSpace(in.ThinkingEffort),
+		ToolDenylist:   []string{learnToolName},
 	})
 	if err == nil && strings.TrimSpace(res.SessionID) == "" {
 		err = pluginapi.NewError(pluginapi.CodeInvalidResult, "launch returned empty session id")
@@ -238,7 +243,11 @@ func (p *botsPlugin) rpcUpdate(ctx context.Context, host *pluginsdk.Host, raw js
 		return nil, err
 	}
 	b.UpdatedAt = time.Now().UnixMilli()
-	if _, err := writeHome(p.homeRoot, b, host.Locale()); err != nil {
+	memory, err := loadMemory(ctx, host, b.ID)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := writeHome(p.homeRoot, b, memory, host.Locale()); err != nil {
 		return nil, err
 	}
 	bots[i] = b
@@ -270,6 +279,7 @@ func (p *botsPlugin) rpcDelete(ctx context.Context, host *pluginsdk.Host, raw js
 	if err != nil {
 		return DeleteResult{}, err
 	}
+	_ = saveMemory(ctx, host, removed.ID, nil)
 	p.dropBotFromGroups(ctx, host, removed.ID)
 	return DeleteResult{OK: true, Archived: p.archiveSession(ctx, host, removed.SessionID)}, nil
 }

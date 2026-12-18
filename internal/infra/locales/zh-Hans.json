@@ -9841,7 +9841,17 @@
   "botsGroupDeleteDetail": "群消息会一起删除，成员各自的私聊不受影响。",
   "botsGroupDelete": "删除群组",
   "botsMemoryTitle": "记忆",
-  "botsMemoryHint": "每次对话都会带上这些。它会自己记，你也可以改。",
+  "botsMemoryHint": "它会记住和你聊过的重要事情，下次聊天还记得。这份记忆只属于它，你也可以在这里改。",
+  "botsMemoryToggle": "记住聊过的事",
+  "botsMemoryOff": "已关闭：它不会记住聊过的事。",
+  "botsMemoryOffKept": "已关闭：它不会记住新的事，也不会用到已记住的 {count} 条。重新打开就能接着用。",
+  "@botsMemoryOffKept": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "botsMemoryCount": "{count} 条",
   "@botsMemoryCount": {
     "placeholders": {
@@ -9850,8 +9860,6 @@
       }
     }
   },
-  "botsMemoryDisabled": "项目记忆已在「设置 › 记忆」里关闭，它现在不会读写这些记忆。",
-  "botsMemoryShared": "和 Git 仓库 {path} 里的会话共用记忆",
   "botsMemoryEmpty": "还没有记忆",
   "botsMemoryAdd": "添加记忆",
   "botsMemoryEdit": "修改",

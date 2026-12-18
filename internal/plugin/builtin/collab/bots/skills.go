@@ -370,7 +370,7 @@ func proposeSkillDef() pluginapi.ToolDef {
 	return pluginapi.ToolDef{
 		Name:  ToolProposeSkill,
 		Title: "Propose skill",
-		Description: "Save a reusable way of working as a skill draft for yourself. Only works in Plume Bots chats. " +
+		Description: "Save a reusable way of working as a skill draft for yourself. Only works in Plume agent chats. " +
 			"Use it after you have worked out a procedure the user is likely to need again. The draft stays inactive " +
 			"until the user reviews and enables it on your Configure page; proposing the same name again replaces the draft.",
 		ReadOnly:    true,
@@ -398,7 +398,7 @@ func (p *botsPlugin) handleProposeSkill(ctx context.Context, run pluginsdk.ToolR
 		return fail("failed to read bot records: " + err.Error())
 	}
 	if !ok {
-		return fail("propose_skill only works in a Plume Bots chat")
+		return fail("propose_skill only works in a Plume agent chat")
 	}
 	var in proposeSkillInput
 	if err := json.Unmarshal(run.Call.Input, &in); err != nil {
@@ -452,7 +452,7 @@ func botForSession(ctx context.Context, host *pluginsdk.Host, sessionID string) 
 	return Bot{}, false, nil
 }
 
-// syncTools 按「至少有一个智能体」登记或撤下 propose_skill。toolsMu 串行化整个读记录加同步的过程，
+// syncTools 按「至少有一个智能体」登记或撤下 propose_skill 与 remember。toolsMu 串行化整个读记录加同步的过程，
 // 保证最后一次同步反映最新记录；清单里没有静态工具，所以从未登记过时不必发空列表。
 func (p *botsPlugin) syncTools(ctx context.Context, host *pluginsdk.Host) {
 	if host == nil {
@@ -470,7 +470,7 @@ func (p *botsPlugin) syncTools(ctx context.Context, host *pluginsdk.Host) {
 	}
 	var defs []pluginapi.ToolDef
 	if want {
-		defs = []pluginapi.ToolDef{proposeSkillDef()}
+		defs = []pluginapi.ToolDef{proposeSkillDef(), rememberDef()}
 	}
 	if err := host.SyncTools(ctx, defs); err == nil {
 		p.toolsOn = want

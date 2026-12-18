@@ -40,9 +40,11 @@ type Bot struct {
 	Description  string `json:"description,omitempty"`
 	Instructions string `json:"instructions,omitempty"`
 	Permission   string `json:"permission,omitempty"`
-	SessionID    string `json:"sessionId"`
-	CreatedAt    int64  `json:"createdAt"`
-	UpdatedAt    int64  `json:"updatedAt"`
+	// MemoryOff 为 true 表示用户关掉了它的记忆：不再记新的事，也不把记得的事写进指令。
+	MemoryOff bool   `json:"memoryOff,omitempty"`
+	SessionID string `json:"sessionId"`
+	CreatedAt int64  `json:"createdAt"`
+	UpdatedAt int64  `json:"updatedAt"`
 }
 
 type recordsDoc struct {
@@ -56,6 +58,7 @@ type botFields struct {
 	Description  *string `json:"description,omitempty"`
 	Instructions *string `json:"instructions,omitempty"`
 	Permission   *string `json:"permission,omitempty"`
+	MemoryOff    *bool   `json:"memoryOff,omitempty"`
 }
 
 // apply 校验并把非空字段写入 b；任一字段非法时返回参数错误且不修改 b。
@@ -98,6 +101,9 @@ func (f botFields) apply(b *Bot) error {
 			return invalid("invalid permission")
 		}
 		next.Permission = perm
+	}
+	if f.MemoryOff != nil {
+		next.MemoryOff = *f.MemoryOff
 	}
 	*b = next
 	return nil

@@ -50,7 +50,7 @@ func TestProposeSkillDraftThenAcceptToggleAndReject(t *testing.T) {
 	e := newGroupEnv(t, "Fox", "Bob")
 	fox := e.bots["Fox"]
 
-	if res := e.propose("someone-else", "weekly-report", "Write the weekly report.", "1. Collect"); !res.IsError || !strings.Contains(res.Content, "Plume Bots") {
+	if res := e.propose("someone-else", "weekly-report", "Write the weekly report.", "1. Collect"); !res.IsError || !strings.Contains(res.Content, "agent chat") {
 		t.Fatalf("非 Bots 会话应被拒绝: %+v", res)
 	}
 	if res := e.propose(fox.SessionID, "Weekly Report", "x", "y"); !res.IsError {
@@ -144,7 +144,9 @@ func TestProposeSkillToolFollowsBotCount(t *testing.T) {
 	if err := callRPC(t, e.h, "s1", RPCCreate, map[string]any{"name": "Fox", "avatar": "fox"}, &res); err != nil {
 		t.Fatal(err)
 	}
-	waitTools(t, e, func(defs []pluginapi.ToolDef) bool { return len(defs) == 1 && defs[0].Name == ToolProposeSkill })
+	waitTools(t, e, func(defs []pluginapi.ToolDef) bool {
+		return len(defs) == 2 && defs[0].Name == ToolProposeSkill && defs[1].Name == ToolRemember
+	})
 	if err := callRPC(t, e.h, "s1", RPCDelete, map[string]any{"id": res.Bot.ID}, nil); err != nil {
 		t.Fatal(err)
 	}

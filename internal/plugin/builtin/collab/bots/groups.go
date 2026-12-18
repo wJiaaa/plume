@@ -290,14 +290,15 @@ func (p *botsPlugin) launchMembers(ctx context.Context, host *pluginsdk.Host, gr
 	out := make([]GroupMember, 0, len(ids))
 	for _, id := range ids {
 		b := bots[indexOfBot(bots, id)]
-		home, err := writeHome(p.homeRoot, b, host.Locale())
+		home, err := p.rewriteHome(ctx, host, b)
 		if err == nil {
 			var res pluginapi.SubsessionLaunchResponse
 			res, err = host.Subsessions().Launch(ctx, pluginapi.SubsessionLaunchRequest{
-				CWD:   home,
-				Owner: SessionOwnerID,
-				Title: group + " · " + b.Name,
-				Model: strings.TrimSpace(models[id]),
+				CWD:          home,
+				Owner:        SessionOwnerID,
+				Title:        group + " · " + b.Name,
+				Model:        strings.TrimSpace(models[id]),
+				ToolDenylist: []string{learnToolName},
 			})
 			if err == nil && strings.TrimSpace(res.SessionID) == "" {
 				err = pluginapi.NewError(pluginapi.CodeInvalidResult, "launch returned empty session id")

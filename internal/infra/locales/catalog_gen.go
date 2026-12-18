@@ -50377,16 +50377,52 @@ func (msgs Messages) BotsMemoryTitle() string {
 	return Catalog.Format(msgs.locale, "botsMemoryTitle", nil)
 }
 
-// BotsMemoryHint says "每次对话都会带上这些。它会自己记，你也可以改。"
+// BotsMemoryHint says "它会记住和你聊过的重要事情，下次聊天还记得。这份记忆只属于它，你也可以在这里改。"
 // in the language the app shows.
 func BotsMemoryHint() string {
 	return i18n.Say(func(l string) string { return In(l).BotsMemoryHint() })
 }
 
-// BotsMemoryHint says "每次对话都会带上这些。它会自己记，你也可以改。"
+// BotsMemoryHint says "它会记住和你聊过的重要事情，下次聊天还记得。这份记忆只属于它，你也可以在这里改。"
 // in the language of msgs.
 func (msgs Messages) BotsMemoryHint() string {
 	return Catalog.Format(msgs.locale, "botsMemoryHint", nil)
+}
+
+// BotsMemoryToggle says "记住聊过的事"
+// in the language the app shows.
+func BotsMemoryToggle() string {
+	return i18n.Say(func(l string) string { return In(l).BotsMemoryToggle() })
+}
+
+// BotsMemoryToggle says "记住聊过的事"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryToggle() string {
+	return Catalog.Format(msgs.locale, "botsMemoryToggle", nil)
+}
+
+// BotsMemoryOff says "已关闭：它不会记住聊过的事。"
+// in the language the app shows.
+func BotsMemoryOff() string {
+	return i18n.Say(func(l string) string { return In(l).BotsMemoryOff() })
+}
+
+// BotsMemoryOff says "已关闭：它不会记住聊过的事。"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryOff() string {
+	return Catalog.Format(msgs.locale, "botsMemoryOff", nil)
+}
+
+// BotsMemoryOffKept says "已关闭：它不会记住新的事，也不会用到已记住的 {count} 条。重新打开就能接着用。"
+// in the language the app shows.
+func BotsMemoryOffKept(count int) string {
+	return i18n.Say(func(l string) string { return In(l).BotsMemoryOffKept(count) })
+}
+
+// BotsMemoryOffKept says "已关闭：它不会记住新的事，也不会用到已记住的 {count} 条。重新打开就能接着用。"
+// in the language of msgs.
+func (msgs Messages) BotsMemoryOffKept(count int) string {
+	return Catalog.Format(msgs.locale, "botsMemoryOffKept", map[string]any{"count": count})
 }
 
 // BotsMemoryCount says "{count} 条"
@@ -50399,30 +50435,6 @@ func BotsMemoryCount(count int) string {
 // in the language of msgs.
 func (msgs Messages) BotsMemoryCount(count int) string {
 	return Catalog.Format(msgs.locale, "botsMemoryCount", map[string]any{"count": count})
-}
-
-// BotsMemoryDisabled says "项目记忆已在「设置 › 记忆」里关闭，它现在不会读写这些记忆。"
-// in the language the app shows.
-func BotsMemoryDisabled() string {
-	return i18n.Say(func(l string) string { return In(l).BotsMemoryDisabled() })
-}
-
-// BotsMemoryDisabled says "项目记忆已在「设置 › 记忆」里关闭，它现在不会读写这些记忆。"
-// in the language of msgs.
-func (msgs Messages) BotsMemoryDisabled() string {
-	return Catalog.Format(msgs.locale, "botsMemoryDisabled", nil)
-}
-
-// BotsMemoryShared says "和 Git 仓库 {path} 里的会话共用记忆"
-// in the language the app shows.
-func BotsMemoryShared(path string) string {
-	return i18n.Say(func(l string) string { return In(l).BotsMemoryShared(path) })
-}
-
-// BotsMemoryShared says "和 Git 仓库 {path} 里的会话共用记忆"
-// in the language of msgs.
-func (msgs Messages) BotsMemoryShared(path string) string {
-	return Catalog.Format(msgs.locale, "botsMemoryShared", map[string]any{"path": path})
 }
 
 // BotsMemoryEmpty says "还没有记忆"

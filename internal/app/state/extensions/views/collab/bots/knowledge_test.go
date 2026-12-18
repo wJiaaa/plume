@@ -1,4 +1,4 @@
-// knowledge_test.go 验证配置页的记忆与技能：切到配置页才读取、记忆增改删、项目记忆关闭时只读，
+// knowledge_test.go 验证配置页的记忆与技能：切到配置页才读取、记忆增改删与开关即时生效，
 // 技能草稿的预览与确认、开关启停、「配置 · N」提示与插件通知后的刷新。
 package bots
 
@@ -11,26 +11,39 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// applyMemory 是 Deps.Memory 的内存实现，语义与宿主一致：修改是先删旧条再追加新条。
-func (h *fakeHost) applyMemory(sid string, op MemoryOp, done func(MemoryState, error)) {
-	h.memOps = append(h.memOps, op)
-	entries := h.memory[sid]
-	var err error
-	switch op.Kind {
-	case MemoryAdd:
-		entries = append(entries, op.Text)
-	case MemoryEdit, MemoryDelete:
-		if op.Index < 0 || op.Index >= len(entries) || entries[op.Index] != op.Old {
-			err = errors.New("changed")
-			break
-		}
-		entries = slices.Delete(slices.Clone(entries), op.Index, op.Index+1)
-		if op.Kind == MemoryEdit {
-			entries = append(entries, op.Text)
-		}
+// dispatchMemory 是 bots.memory.* 的内存实现，语义与插件一致：修改保持原位，序号对不上时拒绝。
+func (b *fakeBridge) dispatchMemory(method string, raw json.RawMessage) (json.RawMessage, error, bool) {
+	if method != rpcMemory && method != rpcMemorySet {
+		return nil, nil, false
 	}
-	h.memory[sid] = entries
-	done(MemoryState{Enabled: !h.memOff, Entries: slices.Clone(entries)}, err)
+	var req memoryArgs
+	_ = json.Unmarshal(raw, &req)
+	if b.memory == nil {
+		b.memory = map[string][]string{}
+	}
+	entries := slices.Clone(b.memory[req.ID])
+	if method == rpcMemorySet {
+		switch req.Op {
+		case memoryAdd:
+			entries = append(entries, req.Text)
+		case memoryEdit, memoryDelete:
+			if req.Index < 0 || req.Index >= len(entries) || entries[req.Index] != req.Old {
+				return nil, errors.New("changed"), true
+			}
+			if req.Op == memoryEdit {
+				entries[req.Index] = req.Text
+			} else {
+				entries = slices.Delete(entries, req.Index, req.Index+1)
+			}
+		}
+		b.memory[req.ID] = entries
+	}
+	off := false
+	if i := b.find(req.ID); i >= 0 {
+		off = b.bots[i].MemoryOff
+	}
+	out, err := json.Marshal(memoryState{Enabled: !off, Entries: entries})
+	return out, err, true
 }
 
 func (b *fakeBridge) dispatchSkills(method string, raw json.RawMessage) (json.RawMessage, error, bool) {
@@ -69,26 +82,16 @@ func (b *fakeBridge) dispatchSkills(method string, raw json.RawMessage) (json.Ra
 	return out, err, true
 }
 
-func (e *botsEnv) memoryLoads() int {
-	n := 0
-	for _, op := range e.host.memOps {
-		if op.Kind == MemoryLoad {
-			n++
-		}
-	}
-	return n
-}
-
-func TestConfigMemoryLoadsOnShowAndEdits(t *testing.T) {
-	bridge := newFakeBridge(seedBot("b000000000001", "小狐", "fox", "s-1", 1))
-	host := newFakeHost()
-	host.memory["s-1"] = []string{"喜欢简短的回答"}
-	e := newBotsEnv(t, bridge, host)
-	if n := e.memoryLoads(); n != 0 {
+func TestConfigMemoryLoadsOnShowEditsAndToggles(t *testing.T) {
+	rec := seedBot("b000000000001", "小狐", "fox", "s-1", 1)
+	bridge := newFakeBridge(rec)
+	bridge.memory = map[string][]string{rec.ID: {"喜欢简短的回答"}}
+	e := newBotsEnv(t, bridge, newFakeHost())
+	if n := bridge.count(rpcMemory); n != 0 {
 		t.Fatalf("对话页不该读取记忆，got %d", n)
 	}
 	e.click("配置")
-	if n := e.memoryLoads(); n != 1 || !e.tt.HasText("喜欢简短的回答") || !e.tt.HasText("1 条") {
+	if n := bridge.count(rpcMemory); n != 1 || !e.tt.HasText("喜欢简短的回答") || !e.tt.HasText("1 条") {
 		t.Fatalf("切到配置页应读取一次记忆: loads=%d texts=%q", n, e.tt.Texts())
 	}
 
@@ -99,7 +102,7 @@ func TestConfigMemoryLoadsOnShowAndEdits(t *testing.T) {
 	e.tt.Type("回答用中文")
 	e.tt.Key(0, ui.KeyEnter)
 	e.settle()
-	if got := host.memory["s-1"]; !slices.Equal(got, []string{"喜欢简短的回答", "回答用中文"}) || !e.tt.HasText("回答用中文") {
+	if got := bridge.memory[rec.ID]; !slices.Equal(got, []string{"喜欢简短的回答", "回答用中文"}) || !e.tt.HasText("回答用中文") {
 		t.Fatalf("新增失败: %v", got)
 	}
 
@@ -111,33 +114,41 @@ func TestConfigMemoryLoadsOnShowAndEdits(t *testing.T) {
 	e.tt.Type("回答越短越好")
 	e.tt.Key(0, ui.KeyEnter)
 	e.settle()
-	if got := host.memory["s-1"]; !slices.Equal(got, []string{"回答用中文", "回答越短越好"}) {
-		t.Fatalf("修改应先删旧条再追加新条: %v", got)
+	if got := bridge.memory[rec.ID]; !slices.Equal(got, []string{"回答越短越好", "回答用中文"}) {
+		t.Fatalf("修改应保持原位: %v", got)
 	}
 
 	e.click("修改")
 	e.tt.Key(0, ui.KeyEscape)
 	e.settle()
-	if got := host.memory["s-1"]; len(got) != 2 || e.tt.HasText("写一条要它长期记住的事，回车保存") {
+	if got := bridge.memory[rec.ID]; len(got) != 2 || e.tt.HasText("写一条要它长期记住的事，回车保存") {
 		t.Fatalf("Esc 应放弃修改: %v", got)
 	}
 
 	e.click("删除")
-	if got := host.memory["s-1"]; !slices.Equal(got, []string{"回答越短越好"}) {
+	if got := bridge.memory[rec.ID]; !slices.Equal(got, []string{"回答用中文"}) {
 		t.Fatalf("删除失败: %v", got)
 	}
 
-	host.memOff = true
-	e.click("对话")
-	e.click("配置")
-	if !e.tt.HasText("项目记忆已在「设置 › 记忆」里关闭，它现在不会读写这些记忆。") {
-		t.Fatalf("项目记忆关闭时应提示: %q", e.tt.Texts())
+	info, ok := e.tt.AccessByRole(ui.RoleSwitch, "记住聊过的事")
+	if !ok {
+		t.Fatal("找不到记忆开关")
 	}
-	if err := e.tt.Click("添加记忆"); err == nil {
-		e.settle()
-		if e.tt.Focused("记忆") {
-			t.Fatal("项目记忆关闭时不能添加")
-		}
+	e.tt.ClickAt(info.Bounds.Center())
+	e.settle()
+	if args := bridge.lastArgs(rpcUpdate); args["memoryOff"] != true || !bridge.bots[0].MemoryOff {
+		t.Fatalf("关掉记忆应立即保存: %v", args)
+	}
+	if !e.tt.HasText("已关闭：它不会记住新的事，也不会用到已记住的 1 条。重新打开就能接着用。") || e.tt.HasText("回答用中文") {
+		t.Fatalf("关掉后应只留一句说明: %q", e.tt.Texts())
+	}
+	if e.tt.HasText("添加记忆") {
+		t.Fatal("关掉后不能再添加")
+	}
+	e.tt.ClickAt(info.Bounds.Center())
+	e.settle()
+	if bridge.bots[0].MemoryOff || !e.tt.HasText("回答用中文") {
+		t.Fatalf("重新打开后应列出已记住的内容: %q", e.tt.Texts())
 	}
 	e.assertClean()
 }
