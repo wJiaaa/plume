@@ -64,7 +64,10 @@ const (
 	ToolProposeSkill = "propose_skill"
 
 	botsSlotOrder = 45
-	botsIconName  = "messages-square"
+	// botsIconName 用环绕的小球表示一群围着你转的智能体，不用机器人和星星。
+	botsIconName = "orbit"
+	// botsTitle 是左栏入口、页面与插件列表里展示的产品名。
+	botsTitle = "Agents"
 )
 
 // Options 描述宿主装配 plume.bots 时注入的运行参数。
@@ -93,7 +96,7 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		ManifestVersion: pluginapi.ManifestVersion,
 		ID:              id.ID,
 		Version:         id.Version,
-		DisplayName:     "Bots",
+		DisplayName:     botsTitle,
 		Description:     "创建带小动物头像的智能体，私聊或拉进群里协作；每个智能体有独立的指令、模型、权限、记忆与技能。",
 		API:             id.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
@@ -132,7 +135,7 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 			{
 				Kind:  pluginapi.UISlotPage,
 				ID:    RailPageID,
-				Title: "Bots",
+				Title: botsTitle,
 				Icon:  botsIconName,
 				Order: botsSlotOrder,
 			},
@@ -140,7 +143,7 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 				Kind:   pluginapi.UISlotPageSidebar,
 				ID:     SidebarSlotID,
 				PageID: RailPageID,
-				Title:  "Bots",
+				Title:  botsTitle,
 				Icon:   botsIconName,
 			},
 		},

@@ -125,7 +125,7 @@ func (ctrl *sidebarCtrl) buildNewCapsule() {
 			}),
 			theme.LivePressMotionState(),
 		},
-		OnClick: ctrl.ws.startDraft,
+		OnClick: ctrl.ws.openNewBot,
 		Children: func(primitive.InteractiveState) {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 				action.AnimatedIconGroup("bots-new-plus", icons.Plus, 15, s.Color{})

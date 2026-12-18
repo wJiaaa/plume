@@ -12,7 +12,7 @@ import (
 	"plume/internal/infra/locales"
 )
 
-func TestEmptyStateThenCreateFromDraft(t *testing.T) {
+func TestEmptyStateThenCreateFromDialog(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bridge, host := newFakeBridge(), newFakeHost()
 	e := newBotsEnv(t, bridge, host)
@@ -24,34 +24,31 @@ func TestEmptyStateThenCreateFromDraft(t *testing.T) {
 
 	e.click(m.BotsNewAgent())
 	ws := e.workspace()
-	if ws.selected.Peek() != draftID || ws.draft == nil || ws.draft.Avatar != testAvatarKeys[0] {
-		t.Fatalf("点新建应打开草稿并分到第一只头像，selected=%q draft=%+v", ws.selected.Peek(), ws.draft)
+	if !ws.newBot.Peek() || ws.selected.Peek() != "" {
+		t.Fatalf("点新建应弹出新建弹窗、不改选中项，newBot=%v selected=%q", ws.newBot.Peek(), ws.selected.Peek())
 	}
-	if !e.tt.HasText(m.BotsDraftHint()) || !e.tt.HasText(m.CommonCreate()) {
-		t.Fatalf("草稿底栏应只有说明与「创建」，texts=%q", e.tt.Texts())
+	if !e.tt.HasText(m.BotsDraftHint()) || !e.tt.HasText(m.CommonCancel()) || !e.tt.HasText(m.CommonCreate()) {
+		t.Fatalf("弹窗应有一行说明、「取消」与「创建」，texts=%q", e.tt.Texts())
 	}
 	if !e.tt.Focused(m.BotsNameLabel()) {
-		t.Fatal("新建后光标应停在名称上")
+		t.Fatal("弹窗打开后光标应停在名称上")
 	}
 
-	for range len([]rune(m.BotsDefaultName())) {
-		e.tt.Key(0, ui.KeyBackspace)
-	}
 	e.tt.Type("狐狸")
 	e.focusField(m.BotsFieldInstructions())
 	e.tt.Type("你是一只狐狸")
 	e.settle()
-	if ws.draft.Name != "狐狸" || ws.draft.Instructions != "你是一只狐狸" {
-		t.Fatalf("草稿应随输入写回工作区：%+v", ws.draft)
-	}
 
 	e.click(m.CommonCreate())
 	args := bridge.lastArgs(rpcCreate)
 	if args["name"] != "狐狸" || args["avatar"] != testAvatarKeys[0] || args["instructions"] != "你是一只狐狸" {
 		t.Fatalf("创建请求参数不对：%v", args)
 	}
-	if ws.draft != nil || ws.tab.Peek() != tabChat {
-		t.Fatalf("创建后应收掉草稿并切到对话，draft=%+v tab=%d", ws.draft, ws.tab.Peek())
+	if ws.newBot.Peek() || ws.selected.Peek() == "" || ws.tab.Peek() != tabChat {
+		t.Fatalf("创建后应收起弹窗、选中新智能体并切到对话，newBot=%v selected=%q tab=%d", ws.newBot.Peek(), ws.selected.Peek(), ws.tab.Peek())
+	}
+	if e.tt.HasText(m.BotsDraftHint()) {
+		t.Fatalf("创建后弹窗应收起，texts=%q", e.tt.Texts())
 	}
 	if !e.tt.HasText("chat:s-1") || !e.tt.HasText("狐狸") {
 		t.Fatalf("创建后主区应挂载私聊、左栏应出现新智能体，texts=%q", e.tt.Texts())
@@ -61,26 +58,30 @@ func TestEmptyStateThenCreateFromDraft(t *testing.T) {
 	e.assertClean()
 }
 
-func TestCreateFailureKeepsDraftAndOffersRetry(t *testing.T) {
+func TestNewBotDialogCancelAndRetryAfterFailure(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bridge, host := newFakeBridge(), newFakeHost()
 	bridge.errs[rpcCreate] = errors.New("boom")
 	e := newBotsEnv(t, bridge, host)
+
+	e.click(m.BotsNewAgent())
+	e.click(m.CommonCancel())
+	if e.workspace().newBot.Peek() || bridge.count(rpcCreate) != 0 {
+		t.Fatalf("「取消」应直接收起弹窗、不发创建请求，calls=%v", bridge.calls)
+	}
+
 	e.click(m.BotsNewAgent())
 	e.click(m.CommonCreate())
-	if !e.tt.HasText(m.BotsCreateFailed()) || !e.tt.HasText(m.CommonRetry()) {
-		t.Fatalf("创建失败应显示「创建失败」与「重试」，texts=%q", e.tt.Texts())
-	}
-	if e.workspace().draft == nil {
-		t.Fatal("创建失败不能丢掉草稿")
+	if !e.workspace().newBot.Peek() || !e.tt.HasText(m.BotsCreateFailed()) {
+		t.Fatalf("创建失败应留在弹窗里并提示「创建失败」，texts=%q", e.tt.Texts())
 	}
 	delete(bridge.errs, rpcCreate)
-	e.click(m.CommonRetry())
-	if e.workspace().draft != nil || bridge.count(rpcCreate) != 2 {
-		t.Fatalf("重试应再次创建并收掉草稿，calls=%v", bridge.calls)
+	e.click(m.CommonCreate())
+	if e.workspace().newBot.Peek() || bridge.count(rpcCreate) != 2 {
+		t.Fatalf("再点「创建」应再次创建并收起弹窗，calls=%v", bridge.calls)
 	}
 	if bridge.lastArgs(rpcCreate)["name"] != m.BotsDefaultName() {
-		t.Fatalf("没改名时应用默认名字创建：%v", bridge.lastArgs(rpcCreate))
+		t.Fatalf("没填名字时应用默认名字创建：%v", bridge.lastArgs(rpcCreate))
 	}
 }
 

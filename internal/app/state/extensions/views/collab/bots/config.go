@@ -1,4 +1,4 @@
-// config.go 渲染智能体配置页（草稿与已创建共用）：头像、名称、描述、模型、指令、权限，已创建的再加记忆与技能，
+// config.go 渲染已创建智能体的配置页：头像、名称、描述、模型、指令、权限、记忆与技能，
 // 以及拿当前内容和已保存版本比较的底栏。模型、记忆和技能都即时生效，不算未保存。
 package bots
 
@@ -42,12 +42,12 @@ func valuesOf(b botRecord) formValues {
 
 type configForm struct {
 	p     *pageCtrl
-	botID string // 草稿为空
+	botID string
 
-	name, desc, instr, avatar, model *ui.Signal[string]
-	perm                             *ui.Signal[int]
-	saved                            *ui.Signal[formValues]
-	ready, busy, failed, avatarOpen  *ui.Signal[bool]
+	name, desc, instr, avatar       *ui.Signal[string]
+	perm                            *ui.Signal[int]
+	saved                           *ui.Signal[formValues]
+	ready, busy, failed, avatarOpen *ui.Signal[bool]
 
 	lastPerm    int
 	nameAtFocus string
@@ -59,16 +59,8 @@ type configForm struct {
 }
 
 func newConfigForm(p *pageCtrl, botID string) *configForm {
-	var init formValues
-	model := ""
-	if botID == "" {
-		if d := p.ws.draft; d != nil {
-			init = formValues{Name: d.Name, Avatar: d.Avatar, Description: d.Description, Instructions: d.Instructions, Permission: d.Permission}
-			model = d.Model
-		}
-	} else if b, ok := p.ws.botByID(botID); ok {
-		init = valuesOf(b)
-	}
+	b, _ := p.ws.botByID(botID)
+	init := valuesOf(b)
 	return &configForm{
 		p:          p,
 		botID:      botID,
@@ -76,24 +68,14 @@ func newConfigForm(p *pageCtrl, botID string) *configForm {
 		desc:       ui.NewSignal(init.Description),
 		instr:      ui.NewSignal(init.Instructions),
 		avatar:     ui.NewSignal(init.Avatar),
-		model:      ui.NewSignal(model),
 		perm:       ui.NewSignal(permIndex(init.Permission)),
 		saved:      ui.NewSignal(init),
-		ready:      ui.NewSignal(botID == ""),
+		ready:      ui.NewSignal(false),
 		busy:       ui.NewSignal(false),
 		failed:     ui.NewSignal(false),
 		avatarOpen: ui.NewSignal(false),
 		lastPerm:   permIndex(init.Permission),
 	}
-}
-
-func (f *configForm) isDraft() bool { return f.botID == "" }
-
-func (f *configForm) selfID() string {
-	if f.isDraft() {
-		return draftID
-	}
-	return f.botID
 }
 
 func (f *configForm) current() formValues {
@@ -104,9 +86,9 @@ func (f *configForm) peek() formValues {
 	return formValues{Name: f.name.Peek(), Avatar: f.avatar.Peek(), Description: f.desc.Peek(), Instructions: f.instr.Peek(), Permission: permValue(f.perm.Peek())}
 }
 
-// dirty 报告已创建智能体的配置和已保存版本不同；内容改回去后自动恢复为干净。
+// dirty 报告配置和已保存版本不同；内容改回去后自动恢复为干净。
 func (f *configForm) dirty() bool {
-	return !f.isDraft() && f.ready.Get() && f.current() != f.saved.Get()
+	return f.ready.Get() && f.current() != f.saved.Get()
 }
 
 func validValues(v formValues) bool {
@@ -116,25 +98,24 @@ func validValues(v formValues) bool {
 func (f *configForm) build() {
 	c := ui.Current()
 	ws := f.p.ws
+	id := f.botID
 	ui.OnCleanup(func() { f.disposed = true })
-	if !f.isDraft() {
-		if c != nil {
-			c.Post(f.fetch)
-		}
-		// 列表变化（其他窗口改了它）时，没有未保存改动才重新拉取全文。
-		firstList := true
-		ui.Watch(ws.listRev.Get, func(_, _ uint64) {
-			if firstList {
-				firstList = false
-				return
-			}
-			if !f.busy.Peek() && !ui.Untrack(f.dirty) {
-				f.fetch()
-			}
-		})
+	if c != nil {
+		c.Post(f.fetch)
 	}
+	// 列表变化（其他窗口改了它）时，没有未保存改动才重新拉取全文。
+	firstList := true
+	ui.Watch(ws.listRev.Get, func(_, _ uint64) {
+		if firstList {
+			firstList = false
+			return
+		}
+		if !f.busy.Peek() && !ui.Untrack(f.dirty) {
+			f.fetch()
+		}
+	})
 	consumeRename := func() {
-		if ws.renameTarget == f.selfID() {
+		if ws.renameTarget == id {
 			ws.renameTarget = ""
 			if f.nameEl.Valid() {
 				f.nameEl.Focus()
@@ -158,87 +139,53 @@ func (f *configForm) build() {
 	})
 
 	scroll := ui.NewScrollState()
-	ui.Column().Key("bots-cfg-"+f.selfID()).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
-		layout.NativeScroll("bots-cfg-scroll-"+f.selfID(), scroll, layout.NativeScrollOptions{}, func() {
+	ui.Column().Key("bots-cfg-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
+		layout.NativeScroll("bots-cfg-scroll-"+id, scroll, layout.NativeScrollOptions{}, func() {
 			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(28, 24, 32, 24)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(configMaxWidth), s.Gap(26)).Children(func() {
 					f.buildIdentity()
 					f.buildModelRow()
-					f.buildInstructions()
+					buildInstructionsField("bots-cfg-instr-"+id, f.instr, 200, 420)
 					f.buildPermission()
-					if !f.isDraft() {
-						newMemorySection(f.p, f.botID).build()
-						newSkillsSection(f.p, f.botID).build()
-					}
+					newMemorySection(f.p, id).build()
+					newSkillsSection(f.p, id).build()
 				})
 			})
 		})
 		f.buildFooter()
 	})
 	buildAvatarPicker(avatarPickerSpec{
-		key:      "bots-cfg-avatar-" + f.selfID(),
+		key:      "bots-cfg-avatar-" + id,
 		deps:     f.p.deps,
 		open:     f.avatarOpen,
 		anchor:   &f.avatarEl,
 		selected: f.avatar.Get,
-		used:     f.usedAvatars,
-		onPick: func(k string) {
-			f.avatar.Set(k)
-			f.syncDraft()
-		},
+		used:     func() map[string]bool { return usedAvatars(ws.bots, id) },
+		onPick:   f.avatar.Set,
 	})
 }
 
-// usedAvatars 返回其他智能体正在用的头像键，选择浮层里把它们显示得淡一些。
-func (f *configForm) usedAvatars() map[string]bool {
+// usedAvatars 返回除 self 以外的智能体正在用的头像键，选择浮层里把它们显示得淡一些。
+func usedAvatars(bots []botRecord, self string) map[string]bool {
 	used := map[string]bool{}
-	for _, b := range f.p.ws.bots {
-		if b.ID != f.botID {
+	for _, b := range bots {
+		if b.ID != self {
 			used[b.Avatar] = true
 		}
 	}
 	return used
 }
 
-// syncDraft 把草稿表单写回工作区，切走再回来时还能接着写；已创建的智能体不需要。
-func (f *configForm) syncDraft() {
-	ws := f.p.ws
-	if !f.isDraft() || ws.draft == nil {
-		return
-	}
-	v := f.peek()
-	*ws.draft = botDraft{Avatar: v.Avatar, Name: v.Name, Description: v.Description, Instructions: v.Instructions, Permission: v.Permission, Model: f.model.Peek()}
-	ws.draftRev.Set(ws.draftRev.Peek() + 1)
-}
-
 func (f *configForm) buildIdentity() {
 	r := theme.Reader()
-	id := f.selfID()
+	id := f.botID
 	ui.Row().Key("bots-cfg-id-"+id).Style(s.Width(s.Fill), s.Gap(theme.Space16), s.Align(s.Center)).Children(func() {
-		primitive.ClickableBox(primitive.ClickableBoxSpec{
-			Key:         "bots-cfg-avatar-btn-" + id,
-			Label:       locales.BotsChooseAvatar,
-			Tooltip:     locales.BotsChooseAvatar,
-			Tone:        primitive.ToneGhost,
-			Radius:      primitive.RadiusPill,
-			Width:       configAvatarSize + 8,
-			Height:      configAvatarSize + 8,
-			Align:       s.Center,
-			Justify:     s.Center,
-			HasExpanded: true,
-			Expanded:    f.avatarOpen.Get,
-			Ref:         &f.avatarEl,
-			OnClick:     func() { f.avatarOpen.Set(!f.avatarOpen.Peek()) },
-			Children: func(primitive.InteractiveState) {
-				buildAvatar("bots-cfg-av-"+id, f.p.deps, f.avatar.Get, configAvatarSize)
-			},
-		})
+		buildAvatarButton("bots-cfg-avatar-btn-"+id, f.p.deps, f.avatar.Get, configAvatarSize, f.avatarOpen, &f.avatarEl)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			f.buildNameInput(r)
 			ui.Row().Key("bots-cfg-desc-box-" + id).Style(inlineFieldStyle(r, 30)...).Children(func() {
 				ui.TextInputBase(f.desc).
 					Placeholder(locales.BotsDescriptionPlaceholder).
-					OnChange(f.syncDraft).
 					Key("bots-cfg-desc-"+id).
 					Label(locales.BotsDescriptionPlaceholder).
 					Style(
@@ -253,13 +200,34 @@ func (f *configForm) buildIdentity() {
 	})
 }
 
+// buildAvatarButton 渲染可点的圆形头像，点开小动物选择浮层；配置页和新建弹窗共用。
+func buildAvatarButton(key string, deps Deps, avatarKey func() string, size float32, open *ui.Signal[bool], anchor *ui.Element) {
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:         key,
+		Label:       locales.BotsChooseAvatar,
+		Tooltip:     locales.BotsChooseAvatar,
+		Tone:        primitive.ToneGhost,
+		Radius:      primitive.RadiusPill,
+		Width:       size + 8,
+		Height:      size + 8,
+		Align:       s.Center,
+		Justify:     s.Center,
+		HasExpanded: true,
+		Expanded:    open.Get,
+		Ref:         anchor,
+		OnClick:     func() { open.Set(!open.Peek()) },
+		Children: func(primitive.InteractiveState) {
+			buildAvatar(key+"-av", deps, avatarKey, size)
+		},
+	})
+}
+
 // buildNameInput 渲染就地编辑的名称：回车完成并跳到描述，Esc 恢复聚焦前的名字，清空后离开也会恢复。
 func (f *configForm) buildNameInput(r ui.Reader[theme.Palette]) {
-	id := f.selfID()
+	id := f.botID
 	ui.Row().Key("bots-cfg-name-box-" + id).Style(inlineFieldStyle(r, 36)...).Children(func() {
 		in := ui.TextInputBase(f.name).
 			Placeholder(locales.BotsDefaultName).
-			OnChange(f.syncDraft).
 			OnTextKey(func(k ui.TextKey) bool {
 				if k.Mods != 0 {
 					return false
@@ -272,7 +240,6 @@ func (f *configForm) buildNameInput(r ui.Reader[theme.Palette]) {
 					return true
 				case ui.KeyEscape:
 					k.SetText(f.nameAtFocus)
-					f.syncDraft()
 					return true
 				default:
 					return false
@@ -294,7 +261,6 @@ func (f *configForm) buildNameInput(r ui.Reader[theme.Palette]) {
 			}
 			if strings.TrimSpace(f.name.Peek()) == "" && f.nameAtFocus != "" {
 				f.name.Set(f.nameAtFocus)
-				f.syncDraft()
 			}
 		})
 	})
@@ -316,7 +282,7 @@ func inlineFieldStyle(r ui.Reader[theme.Palette], height float32) []s.Attr {
 	}
 }
 
-func (f *configForm) fieldLabel(text func() string) {
+func fieldLabel(text func() string) {
 	r := theme.Reader()
 	ui.Text(text).Style(
 		s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
@@ -324,33 +290,20 @@ func (f *configForm) fieldLabel(text func() string) {
 	)
 }
 
-// buildModelRow 渲染模型菜单。已创建的智能体直接改会话模型，回复中禁用；草稿记下选择，创建时带上。
+// buildModelRow 渲染模型菜单：直接改会话模型，回复中禁用。
 func (f *configForm) buildModelRow() {
 	deps := f.p.deps
 	if deps.ModelPicker == nil {
 		return
 	}
 	ws := f.p.ws
-	id := f.selfID()
+	id := f.botID
 	ui.Row().Key("bots-cfg-model-"+id).Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
-		f.fieldLabel(locales.BotsFieldModel)
-		if f.isDraft() {
-			ui.DynamicOn(f.model.Get, func(sel string) {
-				deps.ModelPicker(ModelPickerOptions{
-					Key: "bots-model-draft", Selected: sel, Width: modelPickerWidth,
-					FollowDefaultLabel: locales.BotsModelFollowDefault,
-					OnSelect: func(modelID string) {
-						f.model.Set(modelID)
-						f.syncDraft()
-					},
-				})
-			})
-			return
-		}
-		sessionID := func() string { return ws.readRecord(f.botID).SessionID }
+		fieldLabel(locales.BotsFieldModel)
+		sessionID := func() string { return ws.readRecord(id).SessionID }
 		ui.DynamicOn(func() string { return deps.meta(sessionID()).ModelID }, func(sel string) {
 			deps.ModelPicker(ModelPickerOptions{
-				Key: "bots-model-" + f.botID, Selected: sel, Width: modelPickerWidth,
+				Key: "bots-model-" + id, Selected: sel, Width: modelPickerWidth,
 				FollowDefaultLabel: locales.BotsModelFollowDefault,
 				Disabled:           func() bool { return deps.meta(sessionID()).Running },
 				OnSelect: func(modelID string) {
@@ -363,24 +316,24 @@ func (f *configForm) buildModelRow() {
 	})
 }
 
-func (f *configForm) buildInstructions() {
+// buildInstructionsField 渲染「指令」标题、字数和多行输入框；配置页和新建弹窗共用，高度按场景传入。
+func buildInstructionsField(key string, value *ui.Signal[string], minHeight, maxHeight float32) {
 	r := theme.Reader()
-	id := f.selfID()
-	ui.Column().Key("bots-cfg-instr-"+id).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
-			f.fieldLabel(locales.BotsFieldInstructions)
-			ui.Text(func() string { return locales.BotsCharCount(charCount(f.instr.Get())) }).Style(
+			fieldLabel(locales.BotsFieldInstructions)
+			ui.Text(func() string { return locales.BotsCharCount(charCount(value.Get())) }).Style(
 				s.FontSize(theme.FontCaption), s.NoShrink(true), s.FontFeatures("tnum"),
 				s.Dynamic(func() s.Attr {
 					cur := r.Get()
-					if charCount(f.instr.Get()) > maxInstructionRunes {
+					if charCount(value.Get()) > maxInstructionRunes {
 						return s.TextColor(cur.Danger)
 					}
 					return s.TextColor(cur.InkFaint)
 				}),
 			)
 		})
-		ui.Box().Key("bots-cfg-instr-box-"+id).Style(
+		ui.Box().Key(key+"-box").Style(
 			s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.BorderWidth(1),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				return s.Of(
@@ -391,13 +344,12 @@ func (f *configForm) buildInstructions() {
 				)
 			}),
 		).Children(func() {
-			ui.TextAreaBase(f.instr).
+			ui.TextAreaBase(value).
 				Placeholder(locales.BotsInstructionsPlaceholder).
-				OnChange(f.syncDraft).
-				Key("bots-cfg-instr-in-"+id).
+				Key(key+"-in").
 				Label(locales.BotsFieldInstructions).
 				Style(
-					s.Width(s.Fill), s.MinHeight(200), s.MaxHeight(420),
+					s.Width(s.Fill), s.MinHeight(minHeight), s.MaxHeight(maxHeight),
 					s.FontSize(theme.FontControl), s.LineHeight(1.55),
 					s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
@@ -411,10 +363,10 @@ func (f *configForm) buildInstructions() {
 func (f *configForm) buildPermission() {
 	r := theme.Reader()
 	deps := f.p.deps
-	id := f.selfID()
+	id := f.botID
 	ui.Column().Key("bots-cfg-perm-"+id).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
-			f.fieldLabel(locales.BotsFieldPermission)
+			fieldLabel(locales.BotsFieldPermission)
 			form.SegmentedOptions("bots-cfg-perm-seg-"+id, f.perm, []form.SegmentedOption{
 				{Label: locales.BotsPermissionFollow},
 				{Label: locales.SettingsPermissionAuto},
@@ -425,7 +377,6 @@ func (f *configForm) buildPermission() {
 					return
 				}
 				f.lastPerm = i
-				f.syncDraft()
 			})
 		})
 		ui.Show(func() bool { return deps.globalPermission() == permAsk }, func() {
@@ -437,11 +388,11 @@ func (f *configForm) buildPermission() {
 	})
 }
 
-// buildFooter 渲染底栏。草稿只有「创建」；已创建的智能体只在有改动或保存中时出现。
+// buildFooter 渲染底栏，只在有改动或保存中时出现。
 func (f *configForm) buildFooter() {
 	r := theme.Reader()
-	id := f.selfID()
-	visible := func() bool { return f.isDraft() || f.busy.Get() || f.dirty() }
+	id := f.botID
+	visible := func() bool { return f.busy.Get() || f.dirty() }
 	ui.Show(visible, func() {
 		ui.Row().Key("bots-cfg-footer-"+id).Style(
 			s.Width(s.Fill), s.Height(56), s.Padding(0, theme.Space20), s.Gap(theme.Space12),
@@ -471,28 +422,18 @@ func (f *configForm) buildFooter() {
 }
 
 func (f *configForm) footerStatus() string {
-	switch {
-	case f.isDraft() && f.failed.Get():
-		return locales.BotsCreateFailed()
-	case f.isDraft():
-		return locales.BotsDraftHint()
-	case f.failed.Get():
+	if f.failed.Get() {
 		return locales.BotsSaveFailed()
-	default:
-		return locales.BotsUnsavedChanges()
 	}
+	return locales.BotsUnsavedChanges()
 }
 
 func (f *configForm) footerAction() string {
 	switch {
-	case f.busy.Get() && f.isDraft():
-		return locales.BotsCreating()
 	case f.busy.Get():
 		return locales.BotsSaving()
 	case f.failed.Get():
 		return locales.CommonRetry()
-	case f.isDraft():
-		return locales.CommonCreate()
 	default:
 		return locales.CommonSave()
 	}
@@ -502,16 +443,12 @@ func (f *configForm) submit() {
 	if f.busy.Peek() || !validValues(f.peek()) {
 		return
 	}
-	if f.isDraft() {
-		f.create()
-		return
-	}
 	f.save()
 }
 
 // fetch 拉取带指令全文的记录。
 func (f *configForm) fetch() {
-	if f.disposed || f.isDraft() {
+	if f.disposed {
 		return
 	}
 	f.fetchSeq++
@@ -587,40 +524,5 @@ func (f *configForm) save() {
 		}
 		f.applyRecord(res.Bot, sent)
 		f.p.ws.applyRecord(res.Bot)
-	})
-}
-
-// create 依次让插件建目录、写文件、建私聊会话并保存记录，成功后切到它的对话。
-func (f *configForm) create() {
-	cur := f.peek()
-	name := strings.TrimSpace(cur.Name)
-	if name == "" {
-		name = locales.BotsDefaultName()
-	}
-	patch := botPatch{
-		Name: &name, Avatar: &cur.Avatar, Description: &cur.Description,
-		Instructions: &cur.Instructions, Permission: &cur.Permission, Model: f.model.Peek(),
-	}
-	ws := f.p.ws
-	f.busy.Set(true)
-	f.failed.Set(false)
-	callRPC(f.p.view, rpcCreate, patch, func(raw json.RawMessage, err error) {
-		var res botResult
-		if err == nil {
-			err = decodeResult(raw, &res)
-		}
-		if f.disposed {
-			// 已经离开草稿：仍要收掉草稿、补上新记录，免得重复创建。
-			if err == nil {
-				ws.completeCreate(res.Bot, false)
-			}
-			return
-		}
-		f.busy.Set(false)
-		if err != nil {
-			f.failed.Set(true)
-			return
-		}
-		ws.completeCreate(res.Bot, true)
 	})
 }

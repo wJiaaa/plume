@@ -1,4 +1,4 @@
-// workspace.go 维护同一窗口内 Bots 页面与左栏共享的列表、选中项、标签页、草稿与查看记录。
+// workspace.go 维护同一窗口内 Agents 页面与左栏共享的列表、选中项、标签页、新建弹窗与查看记录。
 // 只在 MyGo UI 主线程访问；引用计数归零时把轻量快照写回宿主视图缓存，切走再回来时恢复。
 package bots
 
@@ -9,12 +9,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
 const (
-	draftID   = "__draft__"
 	cacheKey  = "bots-ws"
 	tabChat   = 0
 	tabConfig = 1
@@ -23,20 +21,9 @@ const (
 // botsWorkspaces 按窗口键关联同一窗口的 BuildPage 与 BuildSidebar。
 var botsWorkspaces = map[string]*botsWorkspace{}
 
-// botDraft 是唯一一份未创建的智能体草稿；应用退出即丢弃。
-type botDraft struct {
-	Avatar       string
-	Name         string
-	Description  string
-	Instructions string
-	Permission   string
-	Model        string
-}
-
 type workspaceSnapshot struct {
 	Selected string
 	Tab      int
-	Draft    *botDraft
 	Seen     map[string]int64
 	FlowShut bool
 	Drafts   map[string]string
@@ -61,7 +48,6 @@ type botsWorkspace struct {
 	reloadPending bool
 	loadGen       uint64
 	bots          []botRecord
-	draft         *botDraft
 	seen          map[string]int64
 	renameTarget  string
 
@@ -70,7 +56,7 @@ type botsWorkspace struct {
 	selected     *ui.Signal[string]
 	tab          *ui.Signal[int]
 	query        *ui.Signal[string]
-	draftRev     *ui.Signal[uint64]
+	newBot       *ui.Signal[bool]
 	seenRev      *ui.Signal[uint64]
 	renameReq    *ui.Signal[uint64]
 	deleteTarget *ui.Signal[string]
@@ -107,7 +93,7 @@ func newWorkspace(key string, cache *pluginsurface.ViewCache) *botsWorkspace {
 		selected:     ui.NewSignal(snap.Selected),
 		tab:          ui.NewSignal(snap.Tab),
 		query:        ui.NewSignal(""),
-		draftRev:     ui.NewSignal(uint64(0)),
+		newBot:       ui.NewSignal(false),
 		seenRev:      ui.NewSignal(uint64(0)),
 		renameReq:    ui.NewSignal(uint64(0)),
 		deleteTarget: ui.NewSignal(""),
@@ -121,10 +107,6 @@ func newWorkspace(key string, cache *pluginsurface.ViewCache) *botsWorkspace {
 	}
 	for id, text := range snap.Drafts {
 		ws.drafts[id] = text
-	}
-	if snap.Draft != nil {
-		d := *snap.Draft
-		ws.draft = &d
 	}
 	for id, at := range snap.Seen {
 		ws.seen[id] = at
@@ -229,10 +211,6 @@ func (ws *botsWorkspace) saveSnapshot() {
 			snap.Drafts[id] = text
 		}
 	}
-	if ws.draft != nil {
-		d := *ws.draft
-		snap.Draft = &d
-	}
 	for id, at := range ws.seen {
 		snap.Seen[id] = at
 	}
@@ -297,12 +275,9 @@ func (ws *botsWorkspace) initSeen() {
 	}
 }
 
-// ensureSelection 在选中项失效时改选最近活跃的智能体；草稿仍在、或群组列表还没载入时保留原选中。
+// ensureSelection 在选中项失效时改选最近活跃的智能体；群组列表还没载入时保留原选中。
 func (ws *botsWorkspace) ensureSelection() {
 	sel := ws.selected.Peek()
-	if sel == draftID && ws.draft != nil {
-		return
-	}
 	if _, ok := ws.botByID(sel); ok {
 		return
 	}
@@ -323,7 +298,7 @@ func (ws *botsWorkspace) ensureSelection() {
 }
 
 func (ws *botsWorkspace) botByID(id string) (botRecord, bool) {
-	if id == "" || id == draftID {
+	if id == "" {
 		return botRecord{}, false
 	}
 	for _, b := range ws.bots {
@@ -400,25 +375,14 @@ func (ws *botsWorkspace) selectBot(id string) {
 	ws.tab.Set(tabChat)
 }
 
-// startDraft 打开唯一的新建草稿：没有就新建一份，自动分到一只还没被用过的小动物。
-func (ws *botsWorkspace) startDraft() {
-	if ws.draft == nil {
-		ws.draft = &botDraft{Avatar: nextAvatar(ws.deps.AvatarKeys, ws.bots), Name: locales.BotsDefaultName()}
-		ws.draftRev.Set(ws.draftRev.Peek() + 1)
-	}
-	ws.selected.Set(draftID)
-	ws.tab.Set(tabConfig)
-	ws.renameTarget = draftID
-	ws.renameReq.Set(ws.renameReq.Peek() + 1)
-}
+// openNewBot 打开「新建智能体」弹窗。
+func (ws *botsWorkspace) openNewBot() { ws.newBot.Set(true) }
 
-// completeCreate 用新建成功的记录替换草稿；focus 为真时切到它的对话。
+// completeCreate 把新建成功的记录放进列表；focus 为真时选中它并切到对话。
 func (ws *botsWorkspace) completeCreate(b botRecord, focus bool) {
-	ws.draft = nil
-	ws.draftRev.Set(ws.draftRev.Peek() + 1)
 	ws.applyRecord(b)
 	ws.markSeen(b.ID, b.CreatedAt)
-	if focus || ws.selected.Peek() == draftID {
+	if focus {
 		ws.selected.Set(b.ID)
 		ws.tab.Set(tabChat)
 	}
@@ -437,7 +401,7 @@ func (ws *botsWorkspace) requestRename(id string) {
 
 // markSeen 记录用户看过该智能体的进度，时间只前进不后退。
 func (ws *botsWorkspace) markSeen(id string, at int64) {
-	if id == "" || id == draftID {
+	if id == "" {
 		return
 	}
 	if prev, ok := ws.seen[id]; ok && prev >= at {

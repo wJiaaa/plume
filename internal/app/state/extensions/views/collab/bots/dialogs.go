@@ -1,4 +1,5 @@
-// dialogs.go 托管删除智能体的确认弹窗（记录移除、会话归档，目录留在磁盘上）与新建群组弹窗。
+// dialogs.go 托管新建智能体弹窗、删除智能体的确认弹窗（记录移除、会话归档，目录留在磁盘上）与新建群组弹窗，
+// 全部用基座的 overlay.ModalDialog / ConfirmDialog，弹出、收起和焦点管理与应用其他弹窗一致。
 package bots
 
 import (
@@ -94,7 +95,169 @@ func (p *pageCtrl) buildDeleteDialog() {
 	})
 }
 
-const newGroupDialogWidth = 440
+const (
+	newBotDialogWidth   = 480
+	newBotAvatarSize    = 56
+	newBotInstrMinH     = 120
+	newBotInstrMaxH     = 240
+	newGroupDialogWidth = 440
+)
+
+// buildNewBotDialog 在 ws.newBot 为真时弹出新建智能体：头像、名字、一句话描述和指令都可以先空着，
+// 模型与权限沿用默认，建好后在「配置」里改。
+func (p *pageCtrl) buildNewBotDialog() {
+	ws := p.ws
+	ui.Show(ws.newBot.Get, func() {
+		d := &newBotDialog{
+			p:          p,
+			avatar:     ui.NewSignal(nextAvatar(p.deps.AvatarKeys, ws.bots)),
+			name:       ui.NewSignal(""),
+			desc:       ui.NewSignal(""),
+			instr:      ui.NewSignal(""),
+			creating:   ui.NewSignal(false),
+			failed:     ui.NewSignal(false),
+			avatarOpen: ui.NewSignal(false),
+		}
+		ui.OnCleanup(func() { d.disposed = true })
+		d.build()
+	})
+}
+
+type newBotDialog struct {
+	p                            *pageCtrl
+	avatar, name, desc, instr    *ui.Signal[string]
+	creating, failed, avatarOpen *ui.Signal[bool]
+	avatarEl                     ui.Element
+	disposed                     bool
+}
+
+func (d *newBotDialog) valid() bool {
+	return validValues(formValues{Name: d.name.Get(), Description: d.desc.Get(), Instructions: d.instr.Get()})
+}
+
+func (d *newBotDialog) close() {
+	if !d.creating.Peek() {
+		d.p.ws.newBot.Set(false)
+	}
+}
+
+// create 让插件建目录、写文件、建私聊会话并保存记录；名字空着时用默认名，成功后选中它并切到对话。
+func (d *newBotDialog) create() {
+	if d.creating.Peek() || !ui.Untrack(d.valid) {
+		return
+	}
+	name := strings.TrimSpace(d.name.Peek())
+	if name == "" {
+		name = locales.BotsDefaultName()
+	}
+	avatar, desc, instr := d.avatar.Peek(), strings.TrimSpace(d.desc.Peek()), d.instr.Peek()
+	ws := d.p.ws
+	d.creating.Set(true)
+	d.failed.Set(false)
+	patch := botPatch{Name: &name, Avatar: &avatar, Description: &desc, Instructions: &instr}
+	callRPC(d.p.view, rpcCreate, patch, func(raw json.RawMessage, err error) {
+		var res botResult
+		if err == nil {
+			err = decodeResult(raw, &res)
+		}
+		if d.disposed {
+			// 页面已经卸载：仍补上新记录，免得列表里缺它。
+			if err == nil {
+				ws.completeCreate(res.Bot, false)
+			}
+			return
+		}
+		d.creating.Set(false)
+		if err != nil {
+			d.failed.Set(true)
+			return
+		}
+		ws.newBot.Set(false)
+		ws.completeCreate(res.Bot, true)
+	})
+}
+
+func (d *newBotDialog) build() {
+	r := theme.Reader()
+	ws := d.p.ws
+	overlay.ModalDialog(overlay.ModalDialogSpec{
+		DialogKey:  "bots-newbot",
+		Label:      locales.BotsNewAgent,
+		Width:      newBotDialogWidth,
+		BlockClose: d.creating.Get,
+		OnClose:    d.close,
+		Body: func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space20, 0, theme.Space20), s.Gap(theme.Space16)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+					ui.Text(locales.BotsNewAgent).Style(
+						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					)
+					ui.Text(locales.BotsDraftHint).Style(
+						s.FontSize(theme.FontSmall), s.SingleLine(true),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					)
+				})
+				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
+					buildAvatarButton("bots-newbot-avatar", d.p.deps, d.avatar.Get, newBotAvatarSize, d.avatarOpen, &d.avatarEl)
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space8)).Children(func() {
+						form.TextField(form.TextFieldSpec{
+							BoxKey:      "bots-newbot-name-box",
+							InputKey:    "bots-newbot-name",
+							Value:       d.name,
+							Label:       locales.BotsNameLabel,
+							Placeholder: locales.BotsDefaultName,
+							Height:      theme.HeightLG,
+							AutoFocus:   true,
+							OnSubmit:    d.create,
+						})
+						form.TextField(form.TextFieldSpec{
+							BoxKey:      "bots-newbot-desc-box",
+							InputKey:    "bots-newbot-desc",
+							Value:       d.desc,
+							Label:       locales.BotsDescriptionPlaceholder,
+							Placeholder: locales.BotsDescriptionPlaceholder,
+							OnSubmit:    d.create,
+						})
+					})
+				})
+				buildInstructionsField("bots-newbot-instr", d.instr, newBotInstrMinH, newBotInstrMaxH)
+				ui.Show(d.failed.Get, func() {
+					ui.Text(locales.BotsCreateFailed).Style(
+						s.FontSize(theme.FontCaption),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+					)
+				})
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Padding(theme.Space20), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+				action.Button(action.ButtonSpec{
+					Key: "bots-newbot-cancel", Label: locales.CommonCancel, Tone: action.ToneSecondary, Size: action.SizeXL,
+					Disabled: d.creating.Get, OnClick: d.close,
+				})
+				action.Button(action.ButtonSpec{
+					Key: "bots-newbot-ok", Tone: action.TonePrimary, Size: action.SizeXL,
+					Label: func() string {
+						if d.creating.Get() {
+							return locales.BotsCreating()
+						}
+						return locales.CommonCreate()
+					},
+					Disabled: func() bool { return d.creating.Get() || !d.valid() },
+					OnClick:  d.create,
+				})
+			})
+			buildAvatarPicker(avatarPickerSpec{
+				key:      "bots-newbot-avatar",
+				deps:     d.p.deps,
+				open:     d.avatarOpen,
+				anchor:   &d.avatarEl,
+				selected: d.avatar.Get,
+				used:     func() map[string]bool { return usedAvatars(ws.bots, "") },
+				onPick:   d.avatar.Set,
+			})
+		},
+	})
+}
 
 // buildNewGroupDialog 在 ws.newGroup 为真时弹出新建群组：可选的群名与至少 2 个成员。
 func (p *pageCtrl) buildNewGroupDialog() {

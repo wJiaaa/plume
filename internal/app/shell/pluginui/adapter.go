@@ -34,7 +34,7 @@ var (
 		"wrench": icons.Wrench, "download": icons.Download, "eraser": icons.Eraser, "house": icons.House, "home": icons.House,
 		"server": icons.Server, "images": icons.Images, "rotate-ccw": icons.RotateCcw, "send": icons.Send, "arrow-up-right": icons.ArrowUpRight,
 		"eye": icons.Eye, "circle-alert": icons.CircleAlert, "check": icons.Check, "check-circle": icons.CheckCircle, "link": icons.Link2,
-		"bot": icons.Bot, "messages-square": icons.MessagesSquare, "git-pull-request": icons.GitPullRequest, "list-checks": icons.ListChecks,
+		"bot": icons.Bot, "messages-square": icons.MessagesSquare, "orbit": icons.Orbit, "git-pull-request": icons.GitPullRequest, "list-checks": icons.ListChecks,
 		"compass": icons.Compass, "palette": icons.Palette, "paintbrush": icons.Paintbrush, "sliders": icons.Sliders, "layers": icons.Layers,
 	}
 	envPositionMap = map[uischema.EnvPosition]environment.Place{

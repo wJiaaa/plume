@@ -1,4 +1,4 @@
-// page.go 提供 Bots 主区入口 BuildPage：空状态、新建草稿，或选中智能体的「对话 | 配置」原地切换。
+// page.go 提供 Agents 主区入口 BuildPage：空状态，或选中智能体的「对话 | 配置」原地切换；新建走弹窗。
 package bots
 
 import (
@@ -7,6 +7,7 @@ import (
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/molecules/form"
@@ -19,8 +20,8 @@ import (
 const (
 	headerHeight     = 52
 	headerAvatarSize = 30
-	emptyAvatarSize  = 56
 	chatAvatarSize   = 64
+	emptyIconSize    = 32
 )
 
 type pageMode int
@@ -29,7 +30,6 @@ const (
 	modeLoading pageMode = iota
 	modeError
 	modeEmpty
-	modeDraft
 	modeBot
 	modeGroup
 )
@@ -78,9 +78,6 @@ func BuildPage(v pluginsurface.View, deps Deps) {
 				p.buildLoadError()
 			case modeEmpty:
 				p.buildEmptyState()
-			case modeDraft:
-				p.buildHeader(draftID)
-				newConfigForm(p, "").build()
 			case modeBot:
 				p.buildBot(k.id)
 			case modeGroup:
@@ -88,6 +85,7 @@ func BuildPage(v pluginsurface.View, deps Deps) {
 			}
 		})
 	})
+	p.buildNewBotDialog()
 	p.buildDeleteDialog()
 	p.buildGroupDeleteDialog()
 	p.buildNewGroupDialog()
@@ -123,12 +121,8 @@ func (p *pageCtrl) watchReveals() *motion.ContentReveal {
 func (p *pageCtrl) key() pageKey {
 	ws := p.ws
 	_ = ws.listRev.Get()
-	_ = ws.draftRev.Get()
 	_ = ws.groupsRev.Get()
 	sel := ws.selected.Get()
-	if sel == draftID && ws.draft != nil {
-		return pageKey{mode: modeDraft, id: draftID}
-	}
 	if b, ok := ws.botByID(sel); ok {
 		return pageKey{mode: modeBot, id: b.ID}
 	}
@@ -201,78 +195,47 @@ func (p *pageCtrl) buildLoadError() {
 	})
 }
 
-// buildEmptyState 渲染还没有智能体时的主区：三只小动物、一句引导和「新建智能体」按钮。
+// buildEmptyState 渲染还没有智能体时的主区：基座空态组件，Agents 图标、一句引导和「新建智能体」按钮。
 func (p *pageCtrl) buildEmptyState() {
-	r := theme.Reader()
-	keys := p.deps.AvatarKeys
-	ui.Column().Key("bots-empty").Style(
-		s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Space16), s.Padding(theme.Space24),
-	).Children(func() {
-		ui.Row().Key("bots-empty-avatars").Style(s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
-			for i := 0; i < 3 && i < len(keys); i++ {
-				k := keys[i]
-				buildAvatar("bots-empty-av-"+k, p.deps, func() string { return k }, emptyAvatarSize)
-			}
-		})
-		ui.Text(locales.BotsEmptyTitle).Style(
-			s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextAlign(s.Center),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-		)
-		action.Button(action.ButtonSpec{
-			Key:     "bots-empty-new",
-			Label:   locales.BotsNewAgent,
-			Icon:    icons.Plus,
-			Tone:    action.TonePrimary,
-			Size:    action.SizeLG,
-			Pill:    true,
-			OnClick: p.ws.startDraft,
-		})
+	feedback.EmptyState(feedback.EmptySpec{
+		Key:      "bots-empty",
+		Icon:     icons.Orbit,
+		IconSize: emptyIconSize,
+		Title:    locales.BotsEmptyTitle,
+		Actions: func() {
+			action.Button(action.ButtonSpec{
+				Key:     "bots-empty-new",
+				Label:   locales.BotsNewAgent,
+				Icon:    icons.Plus,
+				Tone:    action.TonePrimary,
+				Size:    action.SizeLG,
+				OnClick: p.ws.openNewBot,
+			})
+		},
 	})
 }
 
-// buildHeader 渲染主区顶栏：头像、名称；已创建的智能体再加「对话 | 配置」分段与「⋯」菜单。
+// buildHeader 渲染主区顶栏：头像、名称、「对话 | 配置」分段与「⋯」菜单。
 func (p *pageCtrl) buildHeader(id string) {
 	r := theme.Reader()
 	ws := p.ws
-	isDraft := id == draftID
-	name := func() string {
-		if isDraft {
-			_ = ws.draftRev.Get()
-			if ws.draft != nil && ws.draft.Name != "" {
-				return ws.draft.Name
-			}
-			return locales.BotsDefaultName()
-		}
-		b, _ := ws.readBot(id)
-		return b.Name
-	}
-	avatarKey := func() string {
-		if isDraft {
-			_ = ws.draftRev.Get()
-			if ws.draft != nil {
-				return ws.draft.Avatar
-			}
-			return ""
-		}
-		b, _ := ws.readBot(id)
-		return b.Avatar
-	}
+	name := func() string { return ws.readRecord(id).Name }
+	avatarKey := func() string { return ws.readRecord(id).Avatar }
 	ui.Row().Key("bots-hdr-"+id).Style(
 		s.Width(s.Fill), s.Height(headerHeight), s.Padding(0, theme.Space16), s.Gap(theme.Space10),
 		s.Align(s.Center), s.NoShrink(true), s.BorderWidth(0, 0, 1, 0),
 		s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
-			Key:      "bots-hdr-avatar-" + id,
-			Label:    locales.BotsTabConfig,
-			Tone:     primitive.ToneGhost,
-			Radius:   primitive.RadiusPill,
-			Width:    headerAvatarSize + 4,
-			Height:   headerAvatarSize + 4,
-			Align:    s.Center,
-			Justify:  s.Center,
-			Disabled: func() bool { return isDraft },
-			OnClick:  func() { ws.tab.Set(tabConfig) },
+			Key:     "bots-hdr-avatar-" + id,
+			Label:   locales.BotsTabConfig,
+			Tone:    primitive.ToneGhost,
+			Radius:  primitive.RadiusPill,
+			Width:   headerAvatarSize + 4,
+			Height:  headerAvatarSize + 4,
+			Align:   s.Center,
+			Justify: s.Center,
+			OnClick: func() { ws.tab.Set(tabConfig) },
 			Children: func(primitive.InteractiveState) {
 				buildAvatar("bots-hdr-av-"+id, p.deps, avatarKey, headerAvatarSize)
 			},
@@ -281,9 +244,6 @@ func (p *pageCtrl) buildHeader(id string) {
 			s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 		)
-		if isDraft {
-			return
-		}
 		form.SegmentedOptions("bots-hdr-tabs-"+id, ws.tab, []form.SegmentedOption{
 			{Label: locales.BotsTabChat},
 			{Label: func() string {

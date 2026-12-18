@@ -49177,13 +49177,13 @@ func (msgs Messages) SettingsReadingSampleCode() string {
 	return Catalog.Format(msgs.locale, "settingsReadingSampleCode", nil)
 }
 
-// BotsTitle says "Bots"
+// BotsTitle says "Agents"
 // in the language the app shows.
 func BotsTitle() string {
 	return i18n.Say(func(l string) string { return In(l).BotsTitle() })
 }
 
-// BotsTitle says "Bots"
+// BotsTitle says "Agents"
 // in the language of msgs.
 func (msgs Messages) BotsTitle() string {
 	return Catalog.Format(msgs.locale, "botsTitle", nil)

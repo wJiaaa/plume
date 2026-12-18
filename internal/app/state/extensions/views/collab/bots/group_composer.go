@@ -17,6 +17,7 @@ import (
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -184,13 +185,22 @@ func (cp *composer) buildSend(r ui.Reader[theme.Palette]) {
 		Justify:              s.Center,
 		ShrinkZero:           true,
 		Disabled:             disabled,
-		ExtraStyle: []s.Attr{s.Dynamic(func() s.Attr {
-			cur := r.Get()
-			if disabled() {
-				return s.Background(cur.Ink.Alpha(0.12))
-			}
-			return s.Background(cur.Ink)
-		})},
+		// 悬停变浅、按下回弹，和左栏「新建」胶囊用同一套基座动效。
+		ExtraStyle: []s.Attr{
+			s.Dynamic(func() s.Attr {
+				cur := r.Get()
+				if disabled() {
+					return s.Background(cur.Ink.Alpha(0.12))
+				}
+				return s.Of(
+					s.Background(cur.Ink),
+					s.Hover(s.Background(cur.Ink.Alpha(0.86))),
+					s.Pressed(s.Background(cur.Ink.Alpha(0.74))),
+					theme.HoverWithAttr(motion.ButtonTransitionSpec(), cur.Animating),
+				)
+			}),
+			theme.LivePressMotionState(),
+		},
 		OnClick: cp.send,
 		Children: func(primitive.InteractiveState) {
 			ui.Icon(icons.Send).Style(
