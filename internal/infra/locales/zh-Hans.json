@@ -7474,34 +7474,11 @@
   "sidxStatSymbolsLabel": "符号定义",
   "sidxStatCacheLabel": "缓存状态",
   "sidxCacheHitText": "已就绪",
-  "sidxCacheHitSub": "命中内存快照",
   "sidxCacheReadyText": "已构建",
-  "sidxCacheReadySub": "10 分钟后自动失效",
   "sidxCacheColdText": "尚未构建",
-  "sidxCacheColdSub": "点击重建索引扫描",
-  "sidxSkippedSummary": "跳过 {large} 大文件 · {binary} 二进制",
-  "@sidxSkippedSummary": {
-    "placeholders": {
-      "large": {
-        "type": "int"
-      },
-      "binary": {
-        "type": "int"
-      }
-    }
-  },
-  "sidxCapacitySummary": "{pct}% 容量占用",
-  "@sidxCapacitySummary": {
-    "placeholders": {
-      "pct": {
-        "type": "int"
-      }
-    }
-  },
   "sidxTruncatedTitle": "已达 40,000 符号索引上限（已截断）",
   "sidxTruncatedDetail": "工作区定义数量超出单库上限 40,000，部分文件或符号未纳入索引；查找遗漏符号时请结合 grep 或缩小路径范围。",
   "sidxLanguagesTitle": "语言分布",
-  "sidxNoLanguagesHint": "构建索引后将在此显示各语言符号占比。",
   "sidxTrySearchTitle": "符号试搜",
   "sidxTrySearchPlaceholder": "试搜符号名（至少 2 个字符，支持前缀、驼峰缩写与模糊匹配）",
   "sidxTrySearchAction": "试搜",

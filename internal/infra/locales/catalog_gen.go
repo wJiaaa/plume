@@ -35257,18 +35257,6 @@ func (msgs Messages) SidxCacheHitText() string {
 	return Catalog.Format(msgs.locale, "sidxCacheHitText", nil)
 }
 
-// SidxCacheHitSub says "命中内存快照"
-// in the language the app shows.
-func SidxCacheHitSub() string {
-	return i18n.Say(func(l string) string { return In(l).SidxCacheHitSub() })
-}
-
-// SidxCacheHitSub says "命中内存快照"
-// in the language of msgs.
-func (msgs Messages) SidxCacheHitSub() string {
-	return Catalog.Format(msgs.locale, "sidxCacheHitSub", nil)
-}
-
 // SidxCacheReadyText says "已构建"
 // in the language the app shows.
 func SidxCacheReadyText() string {
@@ -35281,18 +35269,6 @@ func (msgs Messages) SidxCacheReadyText() string {
 	return Catalog.Format(msgs.locale, "sidxCacheReadyText", nil)
 }
 
-// SidxCacheReadySub says "10 分钟后自动失效"
-// in the language the app shows.
-func SidxCacheReadySub() string {
-	return i18n.Say(func(l string) string { return In(l).SidxCacheReadySub() })
-}
-
-// SidxCacheReadySub says "10 分钟后自动失效"
-// in the language of msgs.
-func (msgs Messages) SidxCacheReadySub() string {
-	return Catalog.Format(msgs.locale, "sidxCacheReadySub", nil)
-}
-
 // SidxCacheColdText says "尚未构建"
 // in the language the app shows.
 func SidxCacheColdText() string {
@@ -35303,42 +35279,6 @@ func SidxCacheColdText() string {
 // in the language of msgs.
 func (msgs Messages) SidxCacheColdText() string {
 	return Catalog.Format(msgs.locale, "sidxCacheColdText", nil)
-}
-
-// SidxCacheColdSub says "点击重建索引扫描"
-// in the language the app shows.
-func SidxCacheColdSub() string {
-	return i18n.Say(func(l string) string { return In(l).SidxCacheColdSub() })
-}
-
-// SidxCacheColdSub says "点击重建索引扫描"
-// in the language of msgs.
-func (msgs Messages) SidxCacheColdSub() string {
-	return Catalog.Format(msgs.locale, "sidxCacheColdSub", nil)
-}
-
-// SidxSkippedSummary says "跳过 {large} 大文件 · {binary} 二进制"
-// in the language the app shows.
-func SidxSkippedSummary(large int, binary int) string {
-	return i18n.Say(func(l string) string { return In(l).SidxSkippedSummary(large, binary) })
-}
-
-// SidxSkippedSummary says "跳过 {large} 大文件 · {binary} 二进制"
-// in the language of msgs.
-func (msgs Messages) SidxSkippedSummary(large int, binary int) string {
-	return Catalog.Format(msgs.locale, "sidxSkippedSummary", map[string]any{"large": large, "binary": binary})
-}
-
-// SidxCapacitySummary says "{pct}% 容量占用"
-// in the language the app shows.
-func SidxCapacitySummary(pct int) string {
-	return i18n.Say(func(l string) string { return In(l).SidxCapacitySummary(pct) })
-}
-
-// SidxCapacitySummary says "{pct}% 容量占用"
-// in the language of msgs.
-func (msgs Messages) SidxCapacitySummary(pct int) string {
-	return Catalog.Format(msgs.locale, "sidxCapacitySummary", map[string]any{"pct": pct})
 }
 
 // SidxTruncatedTitle says "已达 40,000 符号索引上限（已截断）"
@@ -35375,18 +35315,6 @@ func SidxLanguagesTitle() string {
 // in the language of msgs.
 func (msgs Messages) SidxLanguagesTitle() string {
 	return Catalog.Format(msgs.locale, "sidxLanguagesTitle", nil)
-}
-
-// SidxNoLanguagesHint says "构建索引后将在此显示各语言符号占比。"
-// in the language the app shows.
-func SidxNoLanguagesHint() string {
-	return i18n.Say(func(l string) string { return In(l).SidxNoLanguagesHint() })
-}
-
-// SidxNoLanguagesHint says "构建索引后将在此显示各语言符号占比。"
-// in the language of msgs.
-func (msgs Messages) SidxNoLanguagesHint() string {
-	return Catalog.Format(msgs.locale, "sidxNoLanguagesHint", nil)
 }
 
 // SidxTrySearchTitle says "符号试搜"

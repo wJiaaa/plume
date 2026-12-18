@@ -4,7 +4,6 @@ package searchindex
 
 import (
 	"fmt"
-	"math"
 	"path/filepath"
 	"sort"
 
@@ -206,22 +205,17 @@ func buildStatsStrip(st *IndexState) {
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	cacheText, cacheSub := locales.SidxCacheColdText, locales.SidxCacheColdSub
+	cacheText := locales.SidxCacheColdText
 	cacheDotFn := inkFaint
 	if st.HasStats {
 		if st.Stats.CacheHit {
-			cacheText, cacheSub = locales.SidxCacheHitText, locales.SidxCacheHitSub
+			cacheText = locales.SidxCacheHitText
 			cacheDotFn = theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })
 		} else {
-			cacheText, cacheSub = locales.SidxCacheReadyText, locales.SidxCacheReadySub
+			cacheText = locales.SidxCacheReadyText
 			cacheDotFn = theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Accent })
 		}
 	}
-	pct := 0
-	if symbols.MaxSymbols > 0 && st.Stats.SymbolCount > 0 {
-		pct = min(100, int(math.Round(float64(st.Stats.SymbolCount)*100/float64(symbols.MaxSymbols))))
-	}
-	skippedLarge, skippedBinary := st.Stats.SkippedLarge, st.Stats.SkippedBinary
 
 	ui.Row().Key("index-stats-strip").Style(
 		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16),
@@ -232,9 +226,6 @@ func buildStatsStrip(st *IndexState) {
 		ui.Column().Key("index-stat-files").Style(s.Grow(1), s.Basis(130), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
 			ui.Text(locales.SidxStatFilesLabel).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint), s.SingleLine(true))
 			buildStatBigNumber(formatGroupedInt(st.Stats.FileCount), ink)
-			ui.Text(func() string {
-				return locales.SidxSkippedSummary(skippedLarge, skippedBinary)
-			}).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true), s.Ellipsis("…"))
 		})
 
 		ui.Column().Key("index-stat-symbols").Style(s.Grow(1), s.Basis(150), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
@@ -243,7 +234,6 @@ func buildStatsStrip(st *IndexState) {
 				buildStatBigNumber(formatGroupedInt(st.Stats.SymbolCount), ink)
 				ui.Text("/ "+formatGroupedInt(symbols.MaxSymbols)).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontCaption), s.TextColor(inkFaint), s.SingleLine(true))
 			})
-			ui.Text(func() string { return locales.SidxCapacitySummary(pct) }).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true))
 		})
 
 		ui.Column().Key("index-stat-cache").Style(s.Grow(1), s.Basis(120), s.MinWidth(0), s.Gap(theme.Space2)).Children(func() {
@@ -252,48 +242,45 @@ func buildStatsStrip(st *IndexState) {
 				buildStatusDot(6, cacheDotFn)
 				ui.Text(cacheText).Style(s.FontSize(theme.FontControl), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(ink), s.SingleLine(true))
 			})
-			ui.Text(cacheSub).Style(s.FontSize(theme.FontMicro), s.TextColor(inkFaint), s.SingleLine(true), s.Ellipsis("…"))
 		})
 	})
 }
 
 func buildLanguageCoverage(st *IndexState) {
+	if !st.HasStats || len(st.Stats.ByLanguage) == 0 {
+		return
+	}
+	type langPair struct {
+		Lang  string
+		Count int
+	}
+	pairs := make([]langPair, 0, len(st.Stats.ByLanguage))
+	total := 0
+	for k, v := range st.Stats.ByLanguage {
+		if v > 0 {
+			pairs = append(pairs, langPair{Lang: k, Count: v})
+			total += v
+		}
+	}
+	if total == 0 {
+		return
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].Count != pairs[j].Count {
+			return pairs[i].Count > pairs[j].Count
+		}
+		return pairs[i].Lang < pairs[j].Lang
+	})
+
 	r := theme.Reader()
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	curPal := r.Peek()
+	segments := make([]display.BarSegment, 0, len(pairs))
+	for _, item := range pairs {
+		segments = append(segments, display.BarSegment{Key: item.Lang, Value: float32(item.Count), Color: indexLanguageColor(item.Lang, curPal)})
+	}
 	ui.Column().Key("index-lang-dist").Style(s.Width(s.Fill), s.Padding(0, theme.Space16, theme.Space12, theme.Space16), s.Gap(theme.Space8)).Children(func() {
-		if !st.HasStats || len(st.Stats.ByLanguage) == 0 {
-			ui.Text(locales.SidxNoLanguagesHint).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
-			return
-		}
-		type langPair struct {
-			Lang  string
-			Count int
-		}
-		pairs := make([]langPair, 0, len(st.Stats.ByLanguage))
-		total := 0
-		for k, v := range st.Stats.ByLanguage {
-			if v > 0 {
-				pairs = append(pairs, langPair{Lang: k, Count: v})
-				total += v
-			}
-		}
-		if total == 0 {
-			ui.Text(locales.SidxNoLanguagesHint).Style(s.FontSize(theme.FontCaption), s.TextColor(inkFaint))
-			return
-		}
-		sort.Slice(pairs, func(i, j int) bool {
-			if pairs[i].Count != pairs[j].Count {
-				return pairs[i].Count > pairs[j].Count
-			}
-			return pairs[i].Lang < pairs[j].Lang
-		})
-
-		curPal := r.Peek()
-		segments := make([]display.BarSegment, 0, len(pairs))
-		for _, item := range pairs {
-			segments = append(segments, display.BarSegment{Key: item.Lang, Value: float32(item.Count), Color: indexLanguageColor(item.Lang, curPal)})
-		}
 		display.SegmentedBar(display.SegmentedBarSpec{
 			Key: "index-lang-bar", Height: 6, Gap: 2, TrackColor: curPal.Elevated, Total: float32(total), Segments: segments,
 		})
