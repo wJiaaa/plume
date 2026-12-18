@@ -126,7 +126,7 @@ func (p *botsPlugin) askOwner(ctx context.Context, host *pluginsdk.Host, g Group
 		locale: host.Locale(), group: g, bots: bots, skills: skills, owner: owner, history: history, trigger: trigger,
 	})
 	var res pluginsdk.ModelCompleteResult
-	err = retryQuota(ctx, func() error {
+	err = pluginsdk.RetryQuota(ctx, func() error {
 		var callErr error
 		res, callErr = host.Model().Complete(ctx, req)
 		return callErr

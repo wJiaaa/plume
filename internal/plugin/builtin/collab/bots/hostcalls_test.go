@@ -4,7 +4,6 @@ package bots
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"sync"
 	"testing"
 
@@ -98,29 +97,5 @@ func TestStoreReadsComeFromCacheAndWritesKeepItCurrent(t *testing.T) {
 	}
 	if n := kv.reads(RecordsKVKey); n != 1 {
 		t.Fatalf("写入后不应再向宿主读记录；读了 %d 次", n)
-	}
-}
-
-func TestRetryQuotaOnlyRetriesRateLimits(t *testing.T) {
-	quota := pluginapi.NewRetryableError(pluginapi.CodeQuotaExceeded, "capability rate limit exceeded", 1)
-	calls := 0
-	err := retryQuota(context.Background(), func() error {
-		calls++
-		if calls < 3 {
-			return quota
-		}
-		return nil
-	})
-	if err != nil || calls != 3 {
-		t.Fatalf("超限两次后第三次成功：err=%v calls=%d", err, calls)
-	}
-	calls = 0
-	other := pluginapi.NewError(pluginapi.CodeInvalidArgument, "bad")
-	if err := retryQuota(context.Background(), func() error { calls++; return other }); !errors.Is(err, other) || calls != 1 {
-		t.Fatalf("其他错误不应重试：err=%v calls=%d", err, calls)
-	}
-	calls = 0
-	if err := retryQuota(context.Background(), func() error { calls++; return quota }); err == nil || calls != maxQuotaRetries+1 {
-		t.Fatalf("一直超限时最多试 %d 次后放弃：err=%v calls=%d", maxQuotaRetries+1, err, calls)
 	}
 }
