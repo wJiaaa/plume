@@ -20,11 +20,6 @@ var embeddedReleaseNotes = map[string]string{
 - **自动找回 SSH 主机库**：同一原因下 SSH 主机库被误当成损坏挪到了 .bad 备份；现在打开时会自动找回最新一份仍能解开的备份，解不开的备份原样保留。
 - **密钥解不开时不再被误删**：以后若再遇到主密钥丢失或被换掉，已保存的密钥会按「无法读取」保护起来并在设置里提示，保存其他设置不会把它们删掉。若在 v0.3.11 里重新填写过某个 API Key，升级后设置页会提示无法读取，再填一次即可。
 
-### 拍档群聊体验
-- **去掉常驻的「回复进度」面板**：消息区恢复全宽；群主的安排改为你的消息下方一行小字，只说正在判断、安排了谁回复及理由，或已停止。
-- **完整过程按需打开**：在某条回复或正在回复的那一行点开「完整过程」，右侧滑出这位成员这次回复的全过程，需要你确认的操作也在这里处理。
-- **「重试」紧跟在出错原因后面**：不再被推到最右边。
-
 ### 菜单与权限设置
 - **右键菜单悬停改成中性浅灰**：输入框和可选文字的右键菜单（剪切、复制、粘贴、全选）悬停时不再是蓝底白字，和其他菜单一致。
 - **「以后不再问」改成可管理的清单**：常规页新增「权限」分组，放「默认权限模式」和「以后不再问」。这一行只显示记住了几项，点「管理」打开完整清单：按网站、文件、命令、其他分组，用「访问 github.com」「读取 Downloads」这样的说法代替原始记录；路径以 ~ 开头、过长时省略中段（悬停看完整路径），并注明授权给了谁：Plume 自己、哪个插件或哪个 MCP 服务。授权多时可以搜索，「全部撤销」会先确认。
@@ -34,11 +29,6 @@ var embeddedReleaseNotes = map[string]string{
 - **Fixed "auth failed (401)" on configured models**: v0.3.11 moved the vault master key to the system keychain without migrating the existing key, so saved API keys could not be read and configured models failed with "missing or wrong API key" in chats and Partners groups. Plume uses the original master key in the data folder again, so saved API keys come back automatically after updating, with nothing to re-enter.
 - **SSH host library recovered automatically**: For the same reason, the SSH host library was mistaken for corrupted and moved aside to a .bad backup. Plume now restores the newest backup it can still decrypt when it opens the library, and leaves the others untouched.
 - **Undecryptable keys are never deleted**: If the master key is ever lost or replaced again, saved keys are protected as unreadable with a notice in Settings, and saving other settings will not remove them. If you re-entered an API key on v0.3.11, Settings will flag it after updating; enter it once more.
-
-### Partners Group Chat
-- **No more always-on activity panel**: Messages use the full width again. The owner's routing shows as a small caption under your message, only when it is deciding, has asked someone to reply (with the reason), or was stopped.
-- **Full reply on demand**: Open a member's full reply from the reply itself or while it is replying; it slides in on the right, and pending approvals are handled there.
-- **Retry sits right after the error**: No longer pushed to the far right.
 
 ### Menus & Permission Settings
 - **Neutral hover in context menus**: The context menu of text fields and selectable text (Cut, Copy, Paste, Select All) no longer highlights in blue with white text; it uses the same soft gray as every other menu.
