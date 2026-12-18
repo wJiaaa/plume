@@ -98,8 +98,9 @@ func collectBuiltinSlotCatalog(pluginRT *pluginruntime.Runtime) []pluginui.Exter
 	return catalog
 }
 
-// TestBuiltinViewBindings 按 T03 验收规程对 15 个内置契约清单与 29 项静态原生视图绑定执行真实主壳装配及全套负例校验。
-func TestBuiltinViewBindings(t *testing.T) {
+// newBuiltinPluginsHarness 按桌面启动流程装配真实的 15 个内置契约插件并接好插件界面，返回测试主壳与插件运行时。
+func newBuiltinPluginsHarness(t *testing.T) (*harness, *pluginruntime.Runtime) {
+	t.Helper()
 	h := newHarness(t)
 	h.app.Prefs.ReduceMotion = "on"
 
@@ -121,6 +122,12 @@ func TestBuiltinViewBindings(t *testing.T) {
 		t.Fatalf("wirePluginRuntimeV2 失败: %v", err)
 	}
 	t.Cleanup(unwire)
+	return h, pluginRT
+}
+
+// TestBuiltinViewBindings 按 T03 验收规程对 15 个内置契约清单与 29 项静态原生视图绑定执行真实主壳装配及全套负例校验。
+func TestBuiltinViewBindings(t *testing.T) {
+	h, pluginRT := newBuiltinPluginsHarness(t)
 
 	// 1. 核验真实 CatalogSnapshot 恰好发现 15 个 OriginBuiltin 契约插件且全部处于启用可发现状态。
 	snap := pluginRT.CatalogSnapshot()

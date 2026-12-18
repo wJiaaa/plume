@@ -80,6 +80,8 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		Version:         id.Version,
 		DisplayName:     "工作树",
 		Description:     "为会话管理隔离的 Git 工作树，提供分支状态芯片、同步合并、脏树删除提示与闲置目录清理。",
+		Category:        pluginapi.CategoryWorkspace,
+		Icon:            "git-fork",
 		API:             id.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Observe:         pluginapi.StewardObserveAll,

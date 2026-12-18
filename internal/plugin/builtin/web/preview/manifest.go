@@ -181,6 +181,8 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		Version:         id.Version,
 		DisplayName:     "交互预览",
 		Description:     "在回复卡片与右侧面板中安全运行交互式 HTML/JS/CSS 预览，支持离屏预检、实时旋钮调参、状态同步与整页截图。",
+		Category:        pluginapi.CategoryWorkspace,
+		Icon:            "layout-grid",
 		API:             id.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation: pluginapi.ActivationSpec{
@@ -231,10 +233,14 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 				Order: previewSlotOrder,
 			},
 			{
-				Kind:  pluginapi.UISlotPanel,
-				ID:    PanelSlotID,
-				Title: "交互预览",
-				Icon:  previewIconName,
+				Kind:        pluginapi.UISlotPanel,
+				ID:          PanelSlotID,
+				Title:       "交互预览",
+				Description: "在右侧面板查看并交互式调试回复内的网页",
+				Icon:        previewIconName,
+				Locales: map[string]pluginapi.UISlotText{
+					pluginapi.LocaleEn: {Title: "Web Preview", Description: "Inspect and interact with reply previews in the right panel"},
+				},
 				Order: previewSlotOrder,
 			},
 			{

@@ -80,7 +80,7 @@ const (
 	botsSlotOrder = 45
 	// botsIconName 用环绕的小球表示一群围着你转的拍档，不用机器人和星星。
 	botsIconName = "orbit"
-	// botsTitle 是左栏入口、页面与插件列表里展示的产品名；英文界面的入口名由宿主换成 Partners，和其他内置插件一样。
+	// botsTitle 是左栏入口、页面与插件列表里展示的产品名；英文界面的入口名在清单 Locales 里声明为 Partners。
 	botsTitle = "拍档"
 )
 
@@ -112,6 +112,8 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		Version:         id.Version,
 		DisplayName:     botsTitle,
 		Description:     "创建带小动物头像的拍档，私聊或拉进群里协作；每个拍档有独立的指令、模型、权限、记忆与技能。",
+		Category:        pluginapi.CategoryCollaboration,
+		Icon:            botsIconName,
 		API:             id.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation: pluginapi.ActivationSpec{
@@ -155,6 +157,9 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 				ID:    RailPageID,
 				Title: botsTitle,
 				Icon:  botsIconName,
+				Locales: map[string]pluginapi.UISlotText{
+					pluginapi.LocaleEn: {Title: "Partners"},
+				},
 				Order: botsSlotOrder,
 				// 用户没自定义过快捷列表时，入口默认出现在「新对话」下方，和插件市场并列；用户挪走或停用插件后照常消失。
 				DefaultNavSlot: pluginapi.NavSlotShortcutList,

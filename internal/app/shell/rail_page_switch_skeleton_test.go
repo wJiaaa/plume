@@ -66,7 +66,7 @@ func TestRailPageSwitchPullRequestsAndSSHNoSkeletonFlicker(t *testing.T) {
 	m := locales.In("zh-Hans")
 
 	// 1. 首次切入「拉取请求」（未连接账号空态），等待本地 RPC 落定。
-	if err := h.tester.Click(m.PrPageTitle()); err != nil {
+	if err := h.tester.Click("拉取请求"); err != nil {
 		t.Fatalf("点击顶部导航「拉取请求」失败: %v", err)
 	}
 	h.applyUntil("首次切入拉取请求并呈现未连接账号空态", func() bool {
@@ -103,7 +103,7 @@ func TestRailPageSwitchPullRequestsAndSSHNoSkeletonFlicker(t *testing.T) {
 
 	// 3. 离开 PR 超过 200ms（侧栏退场已卸载、prWorkspaces 已释放）后再切回「拉取请求」：
 	// 必须命中宿主 ViewCache，首帧即呈现缓存空态，且过渡全程零骨架屏重播。
-	if err := h.tester.Click(m.PrPageTitle()); err != nil {
+	if err := h.tester.Click("拉取请求"); err != nil {
 		t.Fatalf("切回顶部导航「拉取请求」失败: %v", err)
 	}
 	h.tester.Frame()

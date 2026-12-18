@@ -91,6 +91,8 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		Version:         id.Version,
 		DisplayName:     "会话状态卡片",
 		Description:     "为待审批会话展示琥珀色描边卡片与定格计时胶囊、为已完成会话展示绿色卡片与耗时胶囊，运行中保持原生样式。",
+		Category:        pluginapi.CategoryAppearance,
+		Icon:            "sparkles",
 		API:             id.API,
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation: pluginapi.ActivationSpec{

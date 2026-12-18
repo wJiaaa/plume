@@ -71,6 +71,8 @@ type PluginEntry struct {
 	Version                 string
 	DisplayName             string
 	Description             string
+	Category                pluginapi.PluginCategory
+	Icon                    string
 	Origin                  PluginOrigin
 	Dir                     string
 	Shadows                 []string

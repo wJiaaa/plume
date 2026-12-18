@@ -2,6 +2,7 @@
 package rail
 
 import (
+	"cmp"
 	"slices"
 	"strings"
 
@@ -75,7 +76,7 @@ func (a *view) buildShortcutCatalog(m locales.Messages) []sidebarShortcutItem {
 			continue
 		}
 		seen[id] = struct{}{}
-		title, tip := shortcutTitleFor(m, id, spec.Title, spec.Tooltip)
+		title, tip := shortcutTitleFor(id, spec.Title, spec.Tooltip)
 		ic := spec.Icon
 		if ic == nil {
 			ic = icons.Layers
@@ -83,7 +84,7 @@ func (a *view) buildShortcutCatalog(m locales.Messages) []sidebarShortcutItem {
 		items = append(items, sidebarShortcutItem{
 			ID:             id,
 			Title:          title,
-			Description:    shortcutDescriptionFor(m, id, title, tip),
+			Description:    shortcutDescriptionFor(m, spec.Description, title, tip),
 			Tooltip:        tip,
 			Icon:           ic,
 			BadgeCount:     spec.BadgeCount,
@@ -95,52 +96,25 @@ func (a *view) buildShortcutCatalog(m locales.Messages) []sidebarShortcutItem {
 	return items
 }
 
-func isEnglishMessages(m locales.Messages) bool {
-	return strings.HasPrefix(m.MenuAboutApp(), "About")
-}
-
-func shortcutTitleFor(m locales.Messages, id, rawTitle, rawTip string) (title, tip string) {
-	title = strings.TrimSpace(rawTitle)
+// shortcutTitleFor 取插件页面入口的标题与悬停提示：标题为空时用入口 ID，提示为空或与标题相同时跟随标题。
+func shortcutTitleFor(id, rawTitle, rawTip string) (title, tip string) {
+	title = cmp.Or(strings.TrimSpace(rawTitle), id)
 	tip = strings.TrimSpace(rawTip)
-	tipSameAsTitle := tip == "" || tip == title
-	switch id {
-	case state.SidebarShortcutScheduled:
-		title = m.EnvSectionWakeups()
-	case state.SidebarShortcutGallery:
-		title = m.GalleryPageTitle()
-	case state.SidebarShortcutPullRequests:
-		title = m.PrPageTitle()
-	case state.SidebarShortcutSSH:
-		// 英文态统一映射为 locales.SshRailTitle，中文态保留清单原有标题（如 "SSH"）以免破坏既有侧栏断言。
-		if isEnglishMessages(m) || title == "" {
-			title = m.SshRailTitle()
-		}
-	}
-	if title == "" {
-		title = id
-	}
-	if tipSameAsTitle {
+	if tip == "" || tip == strings.TrimSpace(rawTitle) {
 		tip = title
 	}
 	return title, tip
 }
 
-func shortcutDescriptionFor(m locales.Messages, id, title, tip string) string {
-	switch id {
-	case state.SidebarShortcutScheduled:
-		return m.SidebarNavScheduledDesc()
-	case state.SidebarShortcutGallery:
-		return m.SidebarNavGalleryDesc()
-	case state.SidebarShortcutPullRequests:
-		return m.SidebarNavPullRequestsDesc()
-	case state.SidebarShortcutSSH:
-		return m.SidebarNavSSHDesc()
-	default:
-		if tip != "" && tip != title {
-			return tip
-		}
-		return m.SidebarNavPluginDesc()
+// shortcutDescriptionFor 取入口说明：先用清单声明的说明，其次用与标题不同的悬停提示，最后用插件页面的通用说明。
+func shortcutDescriptionFor(m locales.Messages, desc, title, tip string) string {
+	if d := strings.TrimSpace(desc); d != "" {
+		return d
 	}
+	if tip != "" && tip != title {
+		return tip
+	}
+	return m.SidebarNavPluginDesc()
 }
 
 // resolveDualNavPinned 解析双自定义导航入口（入口一顶部胶囊栏 + 入口二快捷列表）的最终可见条目，

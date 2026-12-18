@@ -22201,18 +22201,6 @@ func (msgs Messages) EnvSectionJobs() string {
 	return Catalog.Format(msgs.locale, "envSectionJobs", nil)
 }
 
-// EnvSectionWakeups says "定时任务"
-// in the language the app shows.
-func EnvSectionWakeups() string {
-	return i18n.Say(func(l string) string { return In(l).EnvSectionWakeups() })
-}
-
-// EnvSectionWakeups says "定时任务"
-// in the language of msgs.
-func (msgs Messages) EnvSectionWakeups() string {
-	return Catalog.Format(msgs.locale, "envSectionWakeups", nil)
-}
-
 // EnvSectionCompactions says "压缩记录"
 // in the language the app shows.
 func EnvSectionCompactions() string {
@@ -25677,18 +25665,6 @@ func (msgs Messages) BrowserPanelTitle() string {
 	return Catalog.Format(msgs.locale, "browserPanelTitle", nil)
 }
 
-// BrowserPanelDesc says "在工作区旁打开网页与本地 HTML 文档"
-// in the language the app shows.
-func BrowserPanelDesc() string {
-	return i18n.Say(func(l string) string { return In(l).BrowserPanelDesc() })
-}
-
-// BrowserPanelDesc says "在工作区旁打开网页与本地 HTML 文档"
-// in the language of msgs.
-func (msgs Messages) BrowserPanelDesc() string {
-	return Catalog.Format(msgs.locale, "browserPanelDesc", nil)
-}
-
 // BrowserNewTab says "新建标签页"
 // in the language the app shows.
 func BrowserNewTab() string {
@@ -28443,18 +28419,6 @@ func PrPluginDesc() string {
 // in the language of msgs.
 func (msgs Messages) PrPluginDesc() string {
 	return Catalog.Format(msgs.locale, "prPluginDesc", nil)
-}
-
-// PrPageTitle says "拉取请求"
-// in the language the app shows.
-func PrPageTitle() string {
-	return i18n.Say(func(l string) string { return In(l).PrPageTitle() })
-}
-
-// PrPageTitle says "拉取请求"
-// in the language of msgs.
-func (msgs Messages) PrPageTitle() string {
-	return Catalog.Format(msgs.locale, "prPageTitle", nil)
 }
 
 // PrRefresh says "刷新"
@@ -44185,54 +44149,6 @@ func (msgs Messages) SidebarNavMoreActive(title string) string {
 	return Catalog.Format(msgs.locale, "sidebarNavMoreActive", map[string]any{"title": title})
 }
 
-// SidebarNavScheduledDesc says "定时自动化任务与执行记录"
-// in the language the app shows.
-func SidebarNavScheduledDesc() string {
-	return i18n.Say(func(l string) string { return In(l).SidebarNavScheduledDesc() })
-}
-
-// SidebarNavScheduledDesc says "定时自动化任务与执行记录"
-// in the language of msgs.
-func (msgs Messages) SidebarNavScheduledDesc() string {
-	return Catalog.Format(msgs.locale, "sidebarNavScheduledDesc", nil)
-}
-
-// SidebarNavGalleryDesc says "AI 生图作品相册与改图"
-// in the language the app shows.
-func SidebarNavGalleryDesc() string {
-	return i18n.Say(func(l string) string { return In(l).SidebarNavGalleryDesc() })
-}
-
-// SidebarNavGalleryDesc says "AI 生图作品相册与改图"
-// in the language of msgs.
-func (msgs Messages) SidebarNavGalleryDesc() string {
-	return Catalog.Format(msgs.locale, "sidebarNavGalleryDesc", nil)
-}
-
-// SidebarNavPullRequestsDesc says "代码托管 PR 列表与审查"
-// in the language the app shows.
-func SidebarNavPullRequestsDesc() string {
-	return i18n.Say(func(l string) string { return In(l).SidebarNavPullRequestsDesc() })
-}
-
-// SidebarNavPullRequestsDesc says "代码托管 PR 列表与审查"
-// in the language of msgs.
-func (msgs Messages) SidebarNavPullRequestsDesc() string {
-	return Catalog.Format(msgs.locale, "sidebarNavPullRequestsDesc", nil)
-}
-
-// SidebarNavSSHDesc says "远程服务器监控与终端会话"
-// in the language the app shows.
-func SidebarNavSSHDesc() string {
-	return i18n.Say(func(l string) string { return In(l).SidebarNavSSHDesc() })
-}
-
-// SidebarNavSSHDesc says "远程服务器监控与终端会话"
-// in the language of msgs.
-func (msgs Messages) SidebarNavSSHDesc() string {
-	return Catalog.Format(msgs.locale, "sidebarNavSSHDesc", nil)
-}
-
 // SidebarNavPluginDesc says "插件独立工作台页面"
 // in the language the app shows.
 func SidebarNavPluginDesc() string {
@@ -48875,18 +48791,6 @@ func SettingsReadingSampleCode() string {
 // in the language of msgs.
 func (msgs Messages) SettingsReadingSampleCode() string {
 	return Catalog.Format(msgs.locale, "settingsReadingSampleCode", nil)
-}
-
-// BotsTitle says "拍档"
-// in the language the app shows.
-func BotsTitle() string {
-	return i18n.Say(func(l string) string { return In(l).BotsTitle() })
-}
-
-// BotsTitle says "拍档"
-// in the language of msgs.
-func (msgs Messages) BotsTitle() string {
-	return Catalog.Format(msgs.locale, "botsTitle", nil)
 }
 
 // BotsNewAgent says "新建拍档"

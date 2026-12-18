@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
@@ -23,29 +23,6 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
-
-type builtinPluginPresentation struct {
-	category stateplugins.PluginCategory
-	icon     *ui.SVG
-}
-
-var builtinPluginMeta = map[string]builtinPluginPresentation{
-	"plume.session-status-cards": {category: stateplugins.CategoryAppearance, icon: icons.Sparkles},
-	"plume.usage":                {category: stateplugins.CategoryWorkspace, icon: icons.BarChart3},
-	"plume.review":               {category: stateplugins.CategoryWorkflow, icon: icons.FileSearch},
-	"plume.sessions":             {category: stateplugins.CategoryCollaboration, icon: icons.MessagesSquare},
-	"plume.worktree":             {category: stateplugins.CategoryWorkspace, icon: icons.GitFork},
-	"plume.scheduled":            {category: stateplugins.CategoryWorkflow, icon: icons.Clock},
-	"plume.spawn-session":        {category: stateplugins.CategoryCollaboration, icon: icons.GitFork},
-	"plume.side-chat":            {category: stateplugins.CategoryCollaboration, icon: icons.MessagesSquare},
-	"plume.subagents":            {category: stateplugins.CategoryCollaboration, icon: icons.Bot},
-	"plume.pull-requests":        {category: stateplugins.CategoryWorkflow, icon: icons.GitPullRequest},
-	"plume.image":                {category: stateplugins.CategoryWorkspace, icon: icons.Images},
-	"plume.ssh":                  {category: stateplugins.CategoryWorkspace, icon: icons.Server},
-	"plume.preview":              {category: stateplugins.CategoryWorkspace, icon: icons.LayoutGrid},
-	"plume.browser":              {category: stateplugins.CategoryWorkspace, icon: icons.Globe},
-	"plume.bots":                 {category: stateplugins.CategoryCollaboration, icon: icons.Orbit},
-}
 
 func mapPluginStatus(raw string) stateplugins.PluginStatus {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
@@ -65,15 +42,16 @@ func mapPluginOverview(
 ) stateplugins.PluginOverview {
 	name := cmp.Or(strings.TrimSpace(e.Name), e.ID)
 	src := stateplugins.SourceExternal
-	cat := stateplugins.CategoryExtension
-	var icon *ui.SVG
 	if e.Origin == "builtin" {
 		src = stateplugins.SourceBuiltin
-		if meta, ok := builtinPluginMeta[e.ID]; ok {
-			cat = meta.category
-			icon = meta.icon
-		}
-	} else if icon == nil {
+	}
+	// 分类和图标都以清单声明为准；外部插件没声明图标时按名称匹配品牌标识。
+	cat := stateplugins.CategoryExtension
+	if pluginapi.ValidPluginCategory(e.Category) {
+		cat = stateplugins.PluginCategory(e.Category)
+	}
+	icon, _ := icons.Lookup(e.Icon)
+	if icon == nil && src == stateplugins.SourceExternal {
 		if spec, ok := kit.BrandMarks[kit.BrandOfModel(e.ID, name)]; ok {
 			icon = spec.SVG
 		}

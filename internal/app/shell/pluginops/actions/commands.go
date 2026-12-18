@@ -299,15 +299,16 @@ func (c *Commands) CmdKEntries(sessionID string, _ locales.Messages) (out []stat
 	if c == nil || c.host == nil || c.closed.Load() {
 		return nil
 	}
-	names := map[string]string{}
+	names, iconNames := map[string]string{}, map[string]string{}
 	if pluginRT := c.host.pluginRT(); pluginRT != nil {
 		for _, cat := range pluginRT.CatalogSnapshot() {
 			names[cat.ID] = cmp.Or(strings.TrimSpace(cat.Name), cat.ID)
+			iconNames[cat.ID] = cat.Icon
 		}
 	}
 	for _, e := range c.listCommands() {
 		item := e
-		out = append(out, buildExternalCmdKEntry(item, names[item.PluginID], func() {
+		out = append(out, buildExternalCmdKEntry(item, names[item.PluginID], iconNames[item.PluginID], func() {
 			c.executeExternalCommand(sessionID, item, "")
 		}))
 	}
@@ -589,11 +590,12 @@ func (c *Commands) isBuiltinPlugin(pluginID string) bool {
 	return ok && strings.TrimSpace(e.Origin) == "builtin"
 }
 
-func buildExternalCmdKEntry(item extproviders.CommandEntry, pluginName string, run func()) stateplugins.PluginCmdKEntry {
+// buildExternalCmdKEntry 把插件命令投影成 Cmd+K 条目；插件清单声明了图标就用它，否则用终端图标。
+func buildExternalCmdKEntry(item extproviders.CommandEntry, pluginName, pluginIcon string, run func()) stateplugins.PluginCmdKEntry {
 	group := cmp.Or(strings.TrimSpace(pluginName), item.PluginID)
-	ic := icons.Terminal
-	if meta, ok := builtinPluginMeta[item.PluginID]; ok && meta.icon != nil {
-		ic = meta.icon
+	ic, ok := icons.Lookup(pluginIcon)
+	if !ok {
+		ic = icons.Terminal
 	}
 	seen := map[string]struct{}{}
 	kws := make([]string, 0, 7)

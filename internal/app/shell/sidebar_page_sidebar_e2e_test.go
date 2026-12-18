@@ -298,7 +298,7 @@ func TestPullRequestsCustomSidebarFullShellE2E(t *testing.T) {
 	}
 
 	// 1. 点击顶部横向导航胶囊「拉取请求」切入纯契约 diff_workspace 独立页（未配置账号态）。
-	if err := h.tester.Click(m.PrPageTitle()); err != nil {
+	if err := h.tester.Click("拉取请求"); err != nil {
 		t.Fatalf("点击顶部导航「拉取请求」失败: %v", err)
 	}
 	h.applyUntil("切入拉取请求独立页并呈现空态提示", func() bool {
