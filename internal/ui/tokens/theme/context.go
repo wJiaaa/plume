@@ -17,7 +17,7 @@ var (
 	windowSyncers = map[*ui.Context]*contextThemeSyncer{}
 )
 
-// BuildUITheme 将 Plume 语义色板完整映射为 MyGo 原生 ui.Theme（覆盖全部 20 个 s.Palette 令牌），
+// BuildUITheme 将 Plume 语义色板完整映射为 MyGo 原生 ui.Theme（覆盖全部 22 个 s.Palette 令牌），
 // 并由调用方显式指定 dark 标记（窗口级 SetThemes 保持 lt.Dark=false / dt.Dark=true 以保留系统外观检测）。
 func BuildUITheme(p Palette, dark bool, uiFont string) ui.Theme {
 	var th ui.Theme
@@ -51,6 +51,10 @@ func BuildUITheme(p Palette, dark bool, uiFont string) ui.Theme {
 	th.Scrollbar = p.Ink.Alpha(Lerp(0.24, 0.30, p.DarkMix))
 	th.Inverse = p.Ink
 	th.InverseText = p.Shell
+	// 因为 MyGo 自绘菜单（输入框与可选文字的编辑菜单、混入编辑项的右键菜单）默认用 Accent 高亮，
+	// 会显示成蓝底白字，所以这里与自绘弹层菜单行的悬停（primitive.ToneGhost：CardHover 底 + Ink 字）对齐。
+	th.MenuHighlight = p.CardHover
+	th.MenuHighlightText = p.Ink
 	return th
 }
 
