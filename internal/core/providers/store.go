@@ -2,6 +2,7 @@
 package providers
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -55,6 +56,17 @@ func (s *Store) UnreadableError() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.unreadableErr
+}
+
+// KeyUnreadable 返回该供应商的 API Key 是否还在盘上、这次却没读出来（密钥库读不了，或这一条解不开）。
+func (s *Store) KeyUnreadable(providerID string) bool {
+	return s.tracker.Unreadable(providerID)
+}
+
+// VaultUnreadable 返回最近一次 Load 是否整个密钥库都读不了、一个 Key 都没加载，区别于只有个别 Key 解不开。
+func (s *Store) VaultUnreadable() bool {
+	err := s.UnreadableError()
+	return err != nil && !errors.Is(err, vault.ErrSecretUndecryptable)
 }
 
 // StrippedPlainKeyCount 返回最近一次 Load 时从 providers.json 忽略并剥离的明文 apiKey 条数。

@@ -40,18 +40,45 @@ func (v *Vault) secrets() (map[string]string, map[string]bool, error) {
 	}
 	out := make(map[string]string, len(rawMap))
 	sealedOnly := map[string]bool{}
+	var stale map[string]string
 	for id, sealed := range rawMap {
-		plain, ok, uerr := v.Unseal(sealed)
-		if uerr != nil {
-			return nil, nil, uerr
+		var plain string
+		var ok, isStale bool
+		if body, has := strings.CutPrefix(sealed, ProviderPrefix); has {
+			var uerr error
+			if plain, ok, isStale, uerr = v.openProvider(body); uerr != nil {
+				return nil, nil, uerr
+			}
 		}
-		if ok {
-			out[id] = plain
-		} else {
+		if !ok {
 			sealedOnly[id] = true
+			continue
+		}
+		out[id] = plain
+		if isStale {
+			if stale == nil {
+				stale = map[string]string{}
+			}
+			stale[id] = plain
 		}
 	}
+	if len(stale) > 0 {
+		v.resealLocked(rawMap, stale)
+	}
 	return out, sealedOnly, nil
+}
+
+// resealLocked 把旧主密钥解开的条目用主密钥重新加密写回 credentials.json；失败就留到下次读取再试，不影响这次读出的明文。
+func (v *Vault) resealLocked(rawMap, stale map[string]string) {
+	next := maps.Clone(rawMap)
+	for id, plain := range stale {
+		sealed, err := v.Seal(plain)
+		if err != nil {
+			return
+		}
+		next[id] = sealed
+	}
+	_ = v.writeRawSecretsLocked(next)
 }
 
 // PutSecrets 串行化更新 credentials.json：
@@ -90,11 +117,17 @@ func (v *Vault) PutSecrets(entries map[string]string, keep func(id string) bool)
 			continue
 		}
 		if prevSealed, exists := next[id]; exists {
-			prevPlain, ok, uerr := v.Unseal(prevSealed)
+			var prevPlain string
+			var ok, stale bool
+			var uerr error
+			if body, has := strings.CutPrefix(prevSealed, ProviderPrefix); has {
+				prevPlain, ok, stale, uerr = v.openProvider(body)
+			}
 			if uerr != nil && !errors.Is(uerr, ErrKeyInvalid) {
 				return uerr
 			}
-			if uerr == nil && ok && prevPlain == val {
+			// 旧主密钥解开的条目即使明文没变也要用主密钥重写，迁移才算完成。
+			if uerr == nil && ok && !stale && prevPlain == val {
 				continue
 			}
 		}

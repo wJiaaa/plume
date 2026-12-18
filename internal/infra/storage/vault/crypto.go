@@ -29,22 +29,16 @@ func (v *Vault) Seal(plaintext string) (string, error) {
 	return ProviderPrefix + base64.StdEncoding.EncodeToString(raw), nil
 }
 
-// Unseal 解密供应商凭据（仅接受 v1: 前缀，绝不兼容明文）。
+// Unseal 解密供应商凭据（仅接受 v1: 前缀，绝不兼容明文）；主密钥解不开时再试 v0.3.11 的旧主密钥（见 legacy.go）。
 // 返回值：(明文, 是否成功解封, 致命钥匙读错)。
 // 约定：前缀不符、Base64 损坏或认证标签不匹配返回 ("", false, nil)；钥匙文件本身不可读返回 ("", false, err)。
 func (v *Vault) Unseal(sealed string) (string, bool, error) {
-	if !strings.HasPrefix(sealed, ProviderPrefix) {
+	body, ok := strings.CutPrefix(sealed, ProviderPrefix)
+	if !ok {
 		return "", false, nil
 	}
-	key, err := v.loadKey(false)
-	if err != nil {
-		return "", false, err
-	}
-	if key == nil {
-		return "", false, nil
-	}
-	plain, ok := unsealEncoded(key, sealed[len(ProviderPrefix):])
-	return plain, ok, nil
+	plain, ok, _, err := v.openProvider(body)
+	return plain, ok, err
 }
 
 // PluginVault 为单个插件提供 HKDF 隔离命名空间的密钥加解密能力。
@@ -76,20 +70,40 @@ func (p *PluginVault) Seal(plaintext string) (string, error) {
 	return PluginPrefix + base64.StdEncoding.EncodeToString(raw), nil
 }
 
-// Unseal 使用插件专属 HKDF 派生子密钥解密值；无主密钥时返回 ("", false, nil) 且不触发建钥。
+// Unseal 使用插件专属 HKDF 派生子密钥解密值，解不开时再试 v0.3.11 的旧主密钥；都没有时返回 ("", false, nil) 且不触发建钥。
 func (p *PluginVault) Unseal(sealed string) (string, bool, error) {
+	plain, ok, _, err := p.UnsealMigrating(sealed)
+	return plain, ok, err
+}
+
+// UnsealMigrating 同 Unseal，另外返回 stale：为真表示是 v0.3.11 的旧主密钥解开的，调用方应尽快用 Seal 重新加密写回。
+func (p *PluginVault) UnsealMigrating(sealed string) (plain string, ok, stale bool, err error) {
 	if !IsPluginSealed(sealed) {
-		return "", false, nil
+		return "", false, false, nil
 	}
+	body := sealed[len(PluginPrefix):]
 	subKey, err := p.vault.derivePluginKey(p.plugin, false)
 	if err != nil {
-		return "", false, err
+		return "", false, false, err
 	}
-	if subKey == nil {
-		return "", false, nil
+	if subKey != nil {
+		if plain, ok := unsealEncoded(subKey, body); ok {
+			return plain, true, false, nil
+		}
 	}
-	plain, ok := unsealEncoded(subKey, sealed[len(PluginPrefix):])
-	return plain, ok, nil
+	for i := 0; ; i++ {
+		legacy := legacyCandidate(p.vault.dir, i)
+		if legacy == nil {
+			return "", false, false, nil
+		}
+		legacySub, derr := DerivePluginKey(legacy, p.plugin)
+		if derr != nil {
+			continue
+		}
+		if plain, ok := unsealEncoded(legacySub, body); ok {
+			return plain, true, p.vault.settleLegacy(subKey != nil, legacy), nil
+		}
+	}
 }
 
 // derivePluginKey 按旧版精确 HKDF 参数派生 32 字节插件子密钥并缓存：

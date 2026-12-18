@@ -70,6 +70,21 @@ func BootstrapProvidersAndGateway(a *state.App, h *Host) error {
 	return newView(a, h).bootstrapProvidersAndGateway()
 }
 
+// LoadErrorNotice 把启动时加载供应商的错误换成主窗提示：密钥库读不了或有 Key 解不开时不露英文原文，而是指到「设置 › 模型」，
+// 因为用户在那里才能看到是哪个供应商、怎么处理。其他错误照旧显示原文。
+func LoadErrorNotice(a *state.App, err error) string {
+	if err == nil {
+		return ""
+	}
+	if store := a.ProviderStore; store != nil && store.UnreadableError() != nil {
+		if store.VaultUnreadable() {
+			return locales.ProviderVaultUnreadableNotice()
+		}
+		return locales.ProviderKeysUnreadableNotice()
+	}
+	return err.Error()
+}
+
 // BuildProviderTestButton 渲染供应商连通性测试按钮，并透传 Host 以便托管供应商状态重建后通知独立窗刷新。
 func BuildProviderTestButton(a *state.App, h *Host, providerID string, testing, hasRes bool, res llm.ProviderTestResult, m locales.Messages, beforeTest func()) {
 	newView(a, h).buildProviderTestButton(providerID, testing, hasRes, res, m, beforeTest)

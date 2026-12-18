@@ -1,8 +1,7 @@
-// store.go 实现基于 vault 加密落盘的 SSH 主机库与 KnownHosts 存储，支持损坏/失钥改名 .bad-<ts> 挪旁、找回仍能解开的挪旁备份与主机凭据脱敏。
+// store.go 实现基于 vault 加密落盘的 SSH 主机库与 KnownHosts 存储与主机凭据脱敏；加载、挪旁与找回见 store_recover.go。
 package sshhost
 
 import (
-	"cmp"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -11,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -42,7 +40,7 @@ type Store struct {
 }
 
 // OpenStore 打开指定数据目录下的加密 SSH 主机库，兼容 <DataDir>/ssh-hosts.vault 与 vault.PluginSecrets("plume.ssh")。
-// 若已有文件因密钥失效或密文损坏无法解密，将原文件改名为 .bad-<ts> 挪旁，再找回最新一份仍能解开的挪旁备份，都解不开才重开空库。
+// 若已有文件因密钥失效或密文损坏无法解密，将原文件改名为 .bad-<ts> 挪旁；凡是能解开的挪旁备份，都把当前库没有的主机并回来。
 func OpenStore(dataDir string) (*Store, error) {
 	return openStoreWithClock(dataDir, time.Now)
 }
@@ -87,117 +85,6 @@ func (s *Store) RecoveredNotice() string {
 		return ""
 	}
 	return filepath.Base(rf)
-}
-
-func (s *Store) load() error {
-	raw, err := os.ReadFile(s.filePath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return s.restoreQuarantinedLocked()
-		}
-		return fmt.Errorf("sshhost: read hosts vault: %w", err)
-	}
-	payload, ok, uerr := s.decodeVault(raw)
-	if uerr != nil {
-		// 因为 vault.ErrKeyUnreadable 可能是临时权限或锁占故障，不能贸然挪旁旧库，仅在密钥长度非法时隔离恢复。
-		if errors.Is(uerr, vault.ErrKeyInvalid) {
-			return s.quarantineCorruptLocked()
-		}
-		return fmt.Errorf("sshhost: unseal hosts vault: %w", uerr)
-	}
-	if !ok {
-		if err := s.quarantineCorruptLocked(); err != nil {
-			return err
-		}
-		return s.restoreQuarantinedLocked()
-	}
-	s.applyPayload(payload)
-	return nil
-}
-
-// decodeVault 解开主机库密文；密文为空、用当前主密钥解不开或 JSON 损坏时返回 ok=false，主密钥本身读不出时返回错误。
-func (s *Store) decodeVault(raw []byte) (hostDBPayload, bool, error) {
-	sealed := strings.TrimSpace(string(raw))
-	if sealed == "" {
-		return hostDBPayload{}, false, nil
-	}
-	plain, ok, err := s.pluginVault.Unseal(sealed)
-	if err != nil || !ok {
-		return hostDBPayload{}, false, err
-	}
-	var payload hostDBPayload
-	if json.Unmarshal([]byte(plain), &payload) != nil {
-		return hostDBPayload{}, false, nil
-	}
-	return payload, true, nil
-}
-
-func (s *Store) applyPayload(payload hostDBPayload) {
-	s.hosts, s.knownHosts = payload.Hosts, payload.KnownHosts
-	if s.knownHosts == nil {
-		s.knownHosts = map[string]KnownHost{}
-	}
-}
-
-// restoreQuarantinedLocked 在主机库缺失或刚被挪旁时，按挪旁时间从新到旧找回第一个能用当前主密钥解开的 .bad-<ts> 备份。
-// 因为 v0.3.11 曾把主密钥改去系统钥匙串、读不到原密钥，完好的主机库被当成损坏挪旁了，换回原密钥后这些备份仍能解开。
-// 解不开的备份（真损坏或用别的密钥写的）原样留着；找回后清掉挪旁提示，界面不再说「已重开空库」。
-func (s *Store) restoreQuarantinedLocked() error {
-	entries, _ := os.ReadDir(s.dir)
-	var backups []string
-	for _, e := range entries {
-		if e.Type().IsRegular() && strings.HasPrefix(e.Name(), hostsVaultFilename+".bad-") {
-			backups = append(backups, filepath.Join(s.dir, e.Name()))
-		}
-	}
-	slices.SortFunc(backups, func(a, b string) int {
-		return cmp.Or(cmp.Compare(quarantineStamp(b), quarantineStamp(a)), strings.Compare(b, a))
-	})
-	for _, path := range backups {
-		raw, _ := os.ReadFile(path)
-		payload, ok, uerr := s.decodeVault(raw)
-		if errors.Is(uerr, vault.ErrKeyInvalid) {
-			return nil
-		}
-		if uerr != nil {
-			// 主密钥暂时读不出时与主机库本身同样处理：报错且不动任何备份，留到下次打开再找。
-			return fmt.Errorf("sshhost: unseal quarantined vault: %w", uerr)
-		}
-		if !ok {
-			continue
-		}
-		if err := atomicfile.RenameWithRetry(path, s.filePath); err != nil {
-			return fmt.Errorf("sshhost: restore quarantined vault: %w", err)
-		}
-		s.applyPayload(payload)
-		s.recoveredFrom = ""
-		return nil
-	}
-	return nil
-}
-
-// quarantineStamp 取 .bad-<ts>[-<rand>] 里的秒级挪旁时间；取不到时为 0，排在最后。
-func quarantineStamp(path string) int64 {
-	_, rest, _ := strings.Cut(filepath.Base(path), ".bad-")
-	digits, _, _ := strings.Cut(rest, "-")
-	n, _ := strconv.ParseInt(digits, 10, 64)
-	return n
-}
-
-func (s *Store) quarantineCorruptLocked() error {
-	ts := s.nowFn().Unix()
-	badPath := fmt.Sprintf("%s.bad-%d", s.filePath, ts)
-	// 因为同秒多次触发可能覆盖已有损坏备份，所以冲突时追加随机后缀。
-	if _, err := os.Stat(badPath); err == nil {
-		badPath = fmt.Sprintf("%s.bad-%d-%s", s.filePath, ts, randomShortHex())
-	}
-	if err := atomicfile.RenameWithRetry(s.filePath, badPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("sshhost: quarantine corrupt vault: %w", err)
-	}
-	s.hosts = nil
-	s.knownHosts = map[string]KnownHost{}
-	s.recoveredFrom = badPath
-	return nil
 }
 
 func (s *Store) persistLocked() error {

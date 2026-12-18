@@ -13509,20 +13509,76 @@ func (msgs Messages) ProviderSubscriptionPricingLocked() string {
 	return Catalog.Format(msgs.locale, "providerSubscriptionPricingLocked", nil)
 }
 
-// ProviderVaultUnreadableBanner says "密钥库无法读取，已暂停保存以防覆写现有密钥：{reason}"
+// ProviderVaultUnreadableBanner says "读不了密钥库，已保存的 API Key …"
 // in the language the app shows.
 //
-// Warning banner when vault/credentials file cannot be read.
-func ProviderVaultUnreadableBanner(reason string) string {
-	return Catalog.Say("providerVaultUnreadableBanner", map[string]any{"reason": reason})
+// Warning banner in Settings › Models when the key store itself cannot be
+// read, so no saved API key was loaded.
+func ProviderVaultUnreadableBanner() string {
+	return Catalog.Say("providerVaultUnreadableBanner", nil)
 }
 
-// ProviderVaultUnreadableBanner says "密钥库无法读取，已暂停保存以防覆写现有密钥：{reason}"
+// ProviderVaultUnreadableBanner says "读不了密钥库，已保存的 API Key …"
 // in the language of msgs.
 //
-// Warning banner when vault/credentials file cannot be read.
-func (msgs Messages) ProviderVaultUnreadableBanner(reason string) string {
-	return Catalog.Format(msgs.locale, "providerVaultUnreadableBanner", map[string]any{"reason": reason})
+// Warning banner in Settings › Models when the key store itself cannot be
+// read, so no saved API key was loaded.
+func (msgs Messages) ProviderVaultUnreadableBanner() string {
+	return Catalog.Format(msgs.locale, "providerVaultUnreadableBanner", nil)
+}
+
+// ProviderKeysUnreadableBanner says "{names} 已保存的 API Key 读不出来，请重新填写。"
+// in the language the app shows.
+//
+// Warning banner in Settings › Models listing providers whose saved API
+// key cannot be decrypted.
+func ProviderKeysUnreadableBanner(names string) string {
+	return Catalog.Say("providerKeysUnreadableBanner", map[string]any{"names": names})
+}
+
+// ProviderKeysUnreadableBanner says "{names} 已保存的 API Key 读不出来，请重新填写。"
+// in the language of msgs.
+//
+// Warning banner in Settings › Models listing providers whose saved API
+// key cannot be decrypted.
+func (msgs Messages) ProviderKeysUnreadableBanner(names string) string {
+	return Catalog.Format(msgs.locale, "providerKeysUnreadableBanner", map[string]any{"names": names})
+}
+
+// ProviderKeyUnreadablePlaceholder says "读不出来，请重新填写"
+// in the language the app shows.
+func ProviderKeyUnreadablePlaceholder() string {
+	return Catalog.Say("providerKeyUnreadablePlaceholder", nil)
+}
+
+// ProviderKeyUnreadablePlaceholder says "读不出来，请重新填写"
+// in the language of msgs.
+func (msgs Messages) ProviderKeyUnreadablePlaceholder() string {
+	return Catalog.Format(msgs.locale, "providerKeyUnreadablePlaceholder", nil)
+}
+
+// ProviderKeysUnreadableNotice says "有供应商已保存的 API Key 读不出来，请到「设置 › 模型」重新填写。"
+// in the language the app shows.
+func ProviderKeysUnreadableNotice() string {
+	return Catalog.Say("providerKeysUnreadableNotice", nil)
+}
+
+// ProviderKeysUnreadableNotice says "有供应商已保存的 API Key 读不出来，请到「设置 › 模型」重新填写。"
+// in the language of msgs.
+func (msgs Messages) ProviderKeysUnreadableNotice() string {
+	return Catalog.Format(msgs.locale, "providerKeysUnreadableNotice", nil)
+}
+
+// ProviderVaultUnreadableNotice says "读不了密钥库，已保存的 API Key 这次没有加载，请到「设置 › 模型」查看。"
+// in the language the app shows.
+func ProviderVaultUnreadableNotice() string {
+	return Catalog.Say("providerVaultUnreadableNotice", nil)
+}
+
+// ProviderVaultUnreadableNotice says "读不了密钥库，已保存的 API Key 这次没有加载，请到「设置 › 模型」查看。"
+// in the language of msgs.
+func (msgs Messages) ProviderVaultUnreadableNotice() string {
+	return Catalog.Format(msgs.locale, "providerVaultUnreadableNotice", nil)
 }
 
 // ProviderLegacyImportTitle says "从旧版 Plume 导入"
@@ -24665,6 +24721,18 @@ func SshApprovalTitle() string {
 // in the language of msgs.
 func (msgs Messages) SshApprovalTitle() string {
 	return Catalog.Format(msgs.locale, "sshApprovalTitle", nil)
+}
+
+// SshHostsRecoveredToast says "SSH 主机库解不开，原文件已另存为 {file}。"
+// in the language the app shows.
+func SshHostsRecoveredToast(file string) string {
+	return Catalog.Say("sshHostsRecoveredToast", map[string]any{"file": file})
+}
+
+// SshHostsRecoveredToast says "SSH 主机库解不开，原文件已另存为 {file}。"
+// in the language of msgs.
+func (msgs Messages) SshHostsRecoveredToast(file string) string {
+	return Catalog.Format(msgs.locale, "sshHostsRecoveredToast", map[string]any{"file": file})
 }
 
 // SshApprovalNotice says "ssh_run 每条命令均须人工确认，无视自动批准与完全访问权限档。可直接修改命令后批准。"

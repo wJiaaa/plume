@@ -3453,11 +3453,18 @@
   "providerNotFound": "未找到该供应商",
   "providerManagedPausedToast": "托管供应商通道已自动暂停，请检查配额或前往插件设置重新授权",
   "providerSubscriptionPricingLocked": "订阅套餐模型固定零费用计价，无需手动设置单价。",
-  "providerVaultUnreadableBanner": "密钥库无法读取，已暂停保存以防覆写现有密钥：{reason}",
+  "providerVaultUnreadableBanner": "读不了密钥库，已保存的 API Key 这次没有加载，也不会被改动。请检查数据目录的读写权限，然后重启 Plume。",
+  "providerKeysUnreadableBanner": "{names} 已保存的 API Key 读不出来，请重新填写。",
+  "providerKeyUnreadablePlaceholder": "读不出来，请重新填写",
+  "providerKeysUnreadableNotice": "有供应商已保存的 API Key 读不出来，请到「设置 › 模型」重新填写。",
+  "providerVaultUnreadableNotice": "读不了密钥库，已保存的 API Key 这次没有加载，请到「设置 › 模型」查看。",
   "@providerVaultUnreadableBanner": {
-    "description": "Warning banner when vault/credentials file cannot be read.",
+    "description": "Warning banner in Settings › Models when the key store itself cannot be read, so no saved API key was loaded."
+  },
+  "@providerKeysUnreadableBanner": {
+    "description": "Warning banner in Settings › Models listing providers whose saved API key cannot be decrypted.",
     "placeholders": {
-      "reason": {
+      "names": {
         "type": "String"
       }
     }
@@ -5652,6 +5659,7 @@
   "sshAssistantPlaceholder": "向运维助手提问或排查终端报错（ssh_run 每条必弹审批）…",
   "sshAssistantEmpty": "点击终端栏「问 AI」可将脱敏终端日志带入此处，由独立运维助手协助定位故障。",
   "sshApprovalTitle": "远程命令强制审批",
+  "sshHostsRecoveredToast": "SSH 主机库解不开，原文件已另存为 {file}。",
   "sshApprovalNotice": "ssh_run 每条命令均须人工确认，无视自动批准与完全访问权限档。可直接修改命令后批准。",
   "sshApprovalCommandLabel": "将执行的命令（可编辑）",
   "sshApprovalApprove": "批准执行",

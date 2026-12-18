@@ -118,6 +118,11 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 		cur := setproviders.FindDisplayProvider(a.app, providerID)
 		return cur != nil && (cur.HasKey || cur.APIKey != "")
 	})
+	keyUnreadable := ui.NewMemo(func() bool {
+		_ = a.app.Signals.Watch(kit.DomainSettings)
+		store := setproviders.EnsureProviderStore(a.app)
+		return store != nil && store.KeyUnreadable(providerID)
+	})
 	testSnap := ui.NewMemo(func() providerTestSnap {
 		_ = a.app.Signals.Watch(kit.DomainSettings)
 		return a.readProviderTestSnap(providerID)
@@ -190,20 +195,15 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 				).Children(func() {
 					ui.Row().Key("provider-key-wrap-"+providerID).Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 						buildPasswordTextField(passwordFieldSpec{
-							boxKey:   "provider-key-box-" + providerID,
-							inputKey: "provider-key-input-" + providerID,
-							label:    "API Key",
-							placeholder: func() string {
-								if hasSavedKey.Get() {
-									return m.ProviderKeySavedPlaceholder()
-								}
-								return "sk-…"
-							},
-							value:     keySig,
-							showPlain: showKeySig,
-							ref:       &st.KeyH,
-							onChange:  func(v string) { st.DraftAPIKey = v },
-							onSubmit:  commitKey,
+							boxKey:      "provider-key-box-" + providerID,
+							inputKey:    "provider-key-input-" + providerID,
+							label:       "API Key",
+							placeholder: func() string { return providerKeyPlaceholder(m, keyUnreadable.Get(), hasSavedKey.Get()) },
+							value:       keySig,
+							showPlain:   showKeySig,
+							ref:         &st.KeyH,
+							onChange:    func(v string) { st.DraftAPIKey = v },
+							onSubmit:    commitKey,
 							onTextKey: func(k ui.TextKey) bool {
 								if k.Mods == 0 && k.Key == ui.KeyEscape {
 									st.DraftAPIKey = ""
@@ -289,4 +289,16 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 			setproviders.BuildProviderTestFeedback(a.app, providerID, ts.testing, ts.hasRes, ts.result(), m)
 		})
 	})
+}
+
+// providerKeyPlaceholder 选 API Key 输入框的占位。盘上还留着这家的 Key 却读不出来时不能再说「已保存」，
+// 因为用户会以为能用，发消息才吃到上游的 401。
+func providerKeyPlaceholder(m locales.Messages, unreadable, saved bool) string {
+	switch {
+	case unreadable:
+		return m.ProviderKeyUnreadablePlaceholder()
+	case saved:
+		return m.ProviderKeySavedPlaceholder()
+	}
+	return "sk-…"
 }

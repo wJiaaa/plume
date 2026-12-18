@@ -34,6 +34,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform"
 	"plume/internal/infra/storage/applog"
+	"plume/internal/infra/storage/vault"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -51,6 +52,7 @@ func Run() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	registerLegacyVaultKeySources()
 	if hostLog, logErr := applog.Open(dataDir, applog.DefaultMaxBytes); logErr == nil {
 		log.SetOutput(io.MultiWriter(os.Stderr, hostLog.StandardWriter()))
 		defer func() { _ = hostLog.Close() }()
@@ -127,7 +129,7 @@ func Run() {
 		a.ErrorText = locales.ErrorMagpieSetup(err.Error())
 	}
 	if provErr := setproviders.BootstrapProvidersAndGateway(&a.App, &a.settings.providers); provErr != nil && a.ErrorText == "" {
-		a.ErrorText = provErr.Error()
+		a.ErrorText = setproviders.LoadErrorNotice(&a.App, provErr)
 	}
 	a.wirePluginProviders(pluginRT)
 	if prefsErr != nil {
@@ -335,4 +337,25 @@ func (a *app) shutdownPluginsAndDevices(ctx context.Context) error {
 	}
 	a.closeDeviceServices()
 	return closeErr
+}
+
+// registerLegacyVaultKeySources 让密钥库能找回 v0.3.11 存在系统钥匙串里的旧主密钥（见 vault/legacy.go）。
+// 因为安装版和开发版按各自的应用标识各存过一把、却共用数据目录，所以两处都登记；只读不写，
+// 只在真遇到解不开的密文时才去读，每处每个数据目录只读一次。后台自动化实例不登记，读旧条目可能弹系统授权框。
+func registerLegacyVaultKeySources() {
+	if os.Getenv("PLUME_E2E_HIDDEN") == "1" {
+		return
+	}
+	var srcs []vault.LegacyKeySource
+	for _, service := range []string{"ai.plume.app", "ai.plume.app.dev"} {
+		secrets := mygo.Secrets.Service(service)
+		srcs = append(srcs, vault.LegacyKeySource{Name: service, Read: func(account string) []byte {
+			raw, err := secrets.Get(account)
+			if err != nil {
+				return nil
+			}
+			return raw
+		}})
+	}
+	vault.SetLegacyKeySources(srcs...)
 }

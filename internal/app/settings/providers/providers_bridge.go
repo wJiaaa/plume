@@ -91,6 +91,7 @@ func (a *view) clearProviderAPIKey(providerID string) {
 			a.app.Settings.SettingsModels.SaveError = err.Error()
 			return
 		}
+		a.dropResolvedVaultNotice(store)
 	}
 	a.app.Providers[idx].APIKey = ""
 	a.app.Providers[idx].HasKey = false

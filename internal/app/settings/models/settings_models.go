@@ -2,6 +2,9 @@
 package models
 
 import (
+	"cmp"
+	"strings"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -111,23 +114,38 @@ func (a *view) buildModelsPage(m locales.Messages) {
 		})
 	})
 
-	ui.DynamicOn(func() string {
+	// 密钥库整个读不了时说清楚这次没加载、也不会改动；只是个别 Key 解不开时点名是哪几家，请用户重填。
+	// 不展示英文原文：用户看不懂，也帮不上忙。
+	ui.DynamicOn(func() vaultBanner {
 		_ = a.app.Signals.Watch(kit.DomainSettings)
-		if store := setproviders.EnsureProviderStore(a.app); store != nil {
-			if uerr := store.UnreadableError(); uerr != nil {
-				return uerr.Error()
+		store := setproviders.EnsureProviderStore(a.app)
+		if store == nil || store.UnreadableError() == nil {
+			return vaultBanner{}
+		}
+		if store.VaultUnreadable() {
+			return vaultBanner{wholeVault: true}
+		}
+		var names []string
+		for _, p := range a.app.Providers {
+			if store.KeyUnreadable(p.ID) {
+				names = append(names, cmp.Or(strings.TrimSpace(p.Name), p.ID))
 			}
 		}
-		return ""
-	}, func(errText string) {
-		if errText == "" {
+		return vaultBanner{names: strings.Join(names, "\x00")}
+	}, func(b vaultBanner) {
+		if !b.wholeVault && b.names == "" {
 			return
 		}
 		feedback.Banner(feedback.BannerSpec{
-			Key:    "models-vault-unreadable",
-			Tone:   feedback.BannerWarning,
-			Icon:   icons.CircleAlert,
-			Detail: func() string { return m.ProviderVaultUnreadableBanner(errText) },
+			Key:  "models-vault-unreadable",
+			Tone: feedback.BannerWarning,
+			Icon: icons.CircleAlert,
+			Detail: func() string {
+				if b.wholeVault {
+					return m.ProviderVaultUnreadableBanner()
+				}
+				return m.ProviderKeysUnreadableBanner(strings.ReplaceAll(b.names, "\x00", m.SidxListSep()))
+			},
 		})
 	})
 
@@ -364,4 +382,10 @@ func (a *view) buildModelCatalogStatus(m locales.Messages) {
 			}
 		})
 	})
+}
+
+// vaultBanner 是设置页密钥库横幅要说的事：整个密钥库读不了，或哪几家供应商的 Key 解不开（names 以 \x00 分隔）。
+type vaultBanner struct {
+	wholeVault bool
+	names      string
 }

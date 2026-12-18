@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -183,7 +184,8 @@ func (ctrl *pageCtrl) loadState() {
 		}
 		ctrl.syncApprovalDrafts()
 		if notice := ctrl.ws.ConsumeRecoveredNotice(); notice != "" {
-			ctrl.notifyToast(notice, true)
+			// 宿主只回挪旁备份的文件名（不含本机路径），这里拼成一句人话，免得只弹一个文件名。
+			ctrl.notifyToast(locales.SshHostsRecoveredToast(notice), true)
 		}
 		ctrl.applyInitialTargets()
 		if ctrl.sftpOpenSig.Peek() && ctrl.ws.activeConnID != "" && ctrl.sftp.connID != ctrl.ws.activeConnID {
