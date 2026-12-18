@@ -14,6 +14,7 @@ import (
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
@@ -114,29 +115,6 @@ func (f *configForm) build() {
 			f.fetch()
 		}
 	})
-	consumeRename := func() {
-		if ws.renameTarget == id {
-			ws.renameTarget = ""
-			if f.nameEl.Valid() {
-				f.nameEl.Focus()
-			}
-		}
-	}
-	firstRename := true
-	ui.Watch(ws.renameReq.Get, func(_, _ uint64) {
-		if firstRename {
-			firstRename = false
-			if c != nil {
-				c.Post(func() {
-					if !f.disposed {
-						consumeRename()
-					}
-				})
-			}
-			return
-		}
-		consumeRename()
-	})
 
 	scroll := ui.NewScrollState()
 	ui.Column().Key("bots-cfg-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
@@ -149,6 +127,15 @@ func (f *configForm) build() {
 					f.buildPermission()
 					newMemorySection(f.p, id).build()
 					newSkillsSection(f.p, id).build()
+					ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space8, 0, 0, 0)).Children(func() {
+						action.Button(action.ButtonSpec{
+							Key:     "bots-cfg-delete-" + id,
+							Label:   locales.BotsDeleteAgent,
+							Icon:    icons.Trash2,
+							Tone:    action.ToneDangerOutline,
+							OnClick: func() { ws.deleteTarget.Set(id) },
+						})
+					})
 				})
 			})
 		})
@@ -315,20 +302,14 @@ func (f *configForm) buildModelRow() {
 						}
 						saving.Set(true)
 						errText.Set("")
-						callRPC(f.p.view, rpcUpdate, botPatch{ID: id, Model: &modelID}, func(raw json.RawMessage, err error) {
+						ws.patchBot(botPatch{ID: id, Model: &modelID}, func(err error) {
 							if f.disposed {
 								return
 							}
 							saving.Set(false)
-							var res botResult
-							if err == nil {
-								err = decodeResult(raw, &res)
-							}
 							if err != nil {
 								errText.Set(locales.BotsSaveFailedDetail(err.Error()))
-								return
 							}
-							ws.applyRecord(res.Bot)
 						})
 					},
 				})

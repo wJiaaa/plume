@@ -55,7 +55,6 @@ func (gc *groupConfig) build() {
 	r := theme.Reader()
 	ui.OnCleanup(func() { gc.disposed = true })
 	gc.watchName()
-	gc.watchRename()
 	layout.NativeScroll("bots-gcfg-scroll-"+gc.id, nil, layout.NativeScrollOptions{ShowBarOnHover: true}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(theme.Space24)).Children(func() {
 			ui.Column().Key("bots-gcfg-"+gc.id).Style(s.Width(s.Fill), s.MaxWidth(groupConfigWidth), s.Gap(theme.Space24)).Children(func() {
@@ -97,34 +96,6 @@ func (gc *groupConfig) watchName() {
 	ui.Watch(func() string { return gc.group().Name }, func(name, _ string) {
 		if !gc.editing {
 			gc.name.Set(name)
-		}
-	})
-}
-
-// watchRename 响应菜单里的「重命名」：切到设置页后聚焦名称。
-func (gc *groupConfig) watchRename() {
-	ws := gc.p.ws
-	consume := func() {
-		if ws.renameTarget == gc.id {
-			ws.renameTarget = ""
-			if gc.nameEl.Valid() {
-				gc.nameEl.Focus()
-			}
-		}
-	}
-	first := true
-	ui.Watch(ws.renameReq.Get, func(_, _ uint64) {
-		if !first {
-			consume()
-			return
-		}
-		first = false
-		if cur := ui.Current(); cur != nil {
-			cur.Post(func() {
-				if !gc.disposed {
-					consume()
-				}
-			})
 		}
 	})
 }

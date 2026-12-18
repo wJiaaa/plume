@@ -1,4 +1,4 @@
-// sidebar.go 提供 Bots 左栏入口 BuildSidebar：顶部「新建智能体」胶囊与名称搜索，下方按最近对话排序的智能体列表与群组分区。
+// sidebar.go 提供「智能体」左栏入口 BuildSidebar：顶部「新建智能体」胶囊与名称搜索，下方按最近对话排序的智能体列表与群组分区。
 package bots
 
 import (

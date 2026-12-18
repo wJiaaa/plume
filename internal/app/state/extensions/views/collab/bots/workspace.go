@@ -51,7 +51,6 @@ type botsWorkspace struct {
 	bots          []botRecord
 	seen          map[string]int64
 	backfilling   map[string]bool
-	renameTarget  string
 
 	listRev      *ui.Signal[uint64]
 	loadErr      *ui.Signal[string]
@@ -60,7 +59,6 @@ type botsWorkspace struct {
 	query        *ui.Signal[string]
 	newBot       *ui.Signal[bool]
 	seenRev      *ui.Signal[uint64]
-	renameReq    *ui.Signal[uint64]
 	deleteTarget *ui.Signal[string]
 
 	groups       []groupRecord
@@ -98,7 +96,6 @@ func newWorkspace(key string, cache *pluginsurface.ViewCache) *botsWorkspace {
 		query:        ui.NewSignal(""),
 		newBot:       ui.NewSignal(false),
 		seenRev:      ui.NewSignal(uint64(0)),
-		renameReq:    ui.NewSignal(uint64(0)),
 		deleteTarget: ui.NewSignal(""),
 		convs:        map[string]*groupConv{},
 		drafts:       map[string]string{},
@@ -279,14 +276,24 @@ func (ws *botsWorkspace) backfillModels() {
 			continue
 		}
 		ws.backfilling[b.ID] = true
-		callRPC(ws.rpcView(), rpcUpdate, botPatch{ID: b.ID, Model: &model}, func(raw json.RawMessage, err error) {
-			delete(ws.backfilling, b.ID)
-			var res botResult
-			if err == nil && decodeResult(raw, &res) == nil {
-				ws.applyRecord(res.Bot)
-			}
-		})
+		ws.patchBot(botPatch{ID: b.ID, Model: &model}, func(error) { delete(ws.backfilling, b.ID) })
 	}
+}
+
+// patchBot 只改传入的字段，成功后直接用返回的记录更新列表，不等插件事件回推。
+func (ws *botsWorkspace) patchBot(patch botPatch, done func(error)) {
+	callRPC(ws.rpcView(), rpcUpdate, patch, func(raw json.RawMessage, err error) {
+		var res botResult
+		if err == nil {
+			err = decodeResult(raw, &res)
+		}
+		if err == nil {
+			ws.applyRecord(res.Bot)
+		}
+		if done != nil {
+			done(err)
+		}
+	})
 }
 
 // initSeen 把首次见到的智能体记为已读到当前进度，避免启动时整列加粗。
@@ -416,17 +423,6 @@ func (ws *botsWorkspace) completeCreate(b botRecord, focus bool) {
 	}
 }
 
-// requestRename 选中智能体、切到配置并把焦点放到名称上。
-func (ws *botsWorkspace) requestRename(id string) {
-	if _, ok := ws.botByID(id); !ok {
-		return
-	}
-	ws.selected.Set(id)
-	ws.tab.Set(tabConfig)
-	ws.renameTarget = id
-	ws.renameReq.Set(ws.renameReq.Peek() + 1)
-}
-
 // markSeen 记录用户看过该智能体的进度，时间只前进不后退。
 func (ws *botsWorkspace) markSeen(id string, at int64) {
 	if id == "" {
@@ -442,6 +438,9 @@ func (ws *botsWorkspace) markSeen(id string, at int64) {
 // unread 报告智能体在用户上次查看之后是否有了新进展。
 func (ws *botsWorkspace) unread(id string, m sessionMeta) bool {
 	_ = ws.seenRev.Get()
+	if b, ok := ws.botByID(id); ok && b.Muted {
+		return false
+	}
 	at, ok := ws.seen[id]
 	return ok && !m.Running && m.UpdatedAt > at
 }

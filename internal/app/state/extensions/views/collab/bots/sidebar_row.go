@@ -1,5 +1,6 @@
-// sidebar_row.go 渲染 Bots 左栏的单个智能体行与右键菜单。
-// 第一行是头像、名称和时间；第二行按「等你确认 > 回复中 > 出错了 > 最近一句话 > 描述」显示，未读时名称加粗，不用圆点。
+// sidebar_row.go 渲染「智能体」左栏的单个智能体行与右键菜单（智能体和群组共用）。
+// 第一行是头像、名称、静音标记和时间；第二行按「等你确认 > 回复中 > 出错了 > 最近一句话 > 描述」显示，
+// 未读时名称加粗，不用圆点；静音的不加粗。
 package bots
 
 import (
@@ -65,7 +66,7 @@ func (ctrl *sidebarCtrl) buildRow(id string) {
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 						ui.Text(func() string { return bot().Name }).Style(
-							s.FontSize(13.5), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
+							s.FontSize(13.5), s.MinWidth(0), s.Shrink(1), s.SingleLine(true),
 							s.Dynamic(func() s.Attr {
 								w := theme.WeightRegular
 								if unread() || active() {
@@ -74,6 +75,13 @@ func (ctrl *sidebarCtrl) buildRow(id string) {
 								return s.Of(s.FontWeight(w), s.TextColor(r.Get().Ink))
 							}),
 						)
+						ui.Show(func() bool { return bot().Muted }, func() {
+							ui.Icon(icons.BellOff).Label(locales.BotsMuted).Style(
+								s.Width(11), s.Height(11), s.NoShrink(true),
+								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })),
+							)
+						})
+						ui.Box().Style(s.Grow(1))
 						ui.Text(func() string {
 							return formatWhen(lastActivity(bot(), metaMemo.Get()), nowFunc())
 						}).Style(
@@ -128,7 +136,7 @@ func secondLine(b botRecord, m sessionMeta) string {
 	return b.Description
 }
 
-// buildRowMenu 托管左栏右键菜单：智能体是重命名、删除；群组是置顶、静音、重命名、删除。
+// buildRowMenu 托管左栏右键菜单：智能体和群组都是置顶、静音、删除，改名在「配置」里。
 func (ctrl *sidebarCtrl) buildRowMenu() {
 	ws := ctrl.ws
 	closeMenu := func() { ctrl.menu.Set(rowMenu{}) }
@@ -136,26 +144,27 @@ func (ctrl *sidebarCtrl) buildRowMenu() {
 		if m.BotID == "" {
 			return
 		}
+		var (
+			name string
+			acts rowActions
+		)
 		if g, ok := ws.groupByID(m.BotID); ok {
-			overlay.Popover(overlay.PopoverSpec{
-				Key:       "bots-grow-menu",
-				FromPoint: true,
-				Point:     m.Point,
-				Placement: overlay.PlacementBottom,
-				Align:     overlay.AlignStart,
-				Width:     overlay.PopoverWidthCompact,
-				Surface:   overlay.SurfaceMenu,
-				Role:      ui.RoleMenu,
-				Label:     func() string { return g.Name },
-				OnClose:   closeMenu,
-				Body: func(_ ui.Element) {
-					buildGroupMenuItems(ws, g.ID, "bots-grow-menu", closeMenu)
-				},
-			})
-			return
-		}
-		b, ok := ws.botByID(m.BotID)
-		if !ok {
+			name = g.Name
+			acts = rowActions{
+				pinned: g.Pinned, muted: g.Muted,
+				setPinned: func(v bool) { ws.patchGroup(groupPatch{ID: g.ID, Pinned: &v}, nil) },
+				setMuted:  func(v bool) { ws.patchGroup(groupPatch{ID: g.ID, Muted: &v}, nil) },
+				remove:    func() { ws.groupDelete.Set(g.ID) },
+			}
+		} else if b, ok := ws.botByID(m.BotID); ok {
+			name = b.Name
+			acts = rowActions{
+				pinned: b.Pinned, muted: b.Muted,
+				setPinned: func(v bool) { ws.patchBot(botPatch{ID: b.ID, Pinned: &v}, nil) },
+				setMuted:  func(v bool) { ws.patchBot(botPatch{ID: b.ID, Muted: &v}, nil) },
+				remove:    func() { ws.deleteTarget.Set(b.ID) },
+			}
+		} else {
 			return
 		}
 		overlay.Popover(overlay.PopoverSpec{
@@ -167,30 +176,55 @@ func (ctrl *sidebarCtrl) buildRowMenu() {
 			Width:     overlay.PopoverWidthCompact,
 			Surface:   overlay.SurfaceMenu,
 			Role:      ui.RoleMenu,
-			Label:     func() string { return b.Name },
+			Label:     func() string { return name },
 			OnClose:   closeMenu,
-			Body: func(_ ui.Element) {
-				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:   "bots-row-menu-rename",
-					Title: locales.SessionMenuRename(),
-					Icon:  icons.Pencil,
-					OnClick: func() {
-						closeMenu()
-						ws.requestRename(b.ID)
-					},
-				})
-				overlay.MenuSeparator()
-				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:    "bots-row-menu-delete",
-					Title:  locales.CommonDelete(),
-					Icon:   icons.Trash2,
-					Danger: true,
-					OnClick: func() {
-						closeMenu()
-						ws.deleteTarget.Set(b.ID)
-					},
-				})
-			},
+			Body:      func(_ ui.Element) { acts.build(closeMenu) },
 		})
+	})
+}
+
+// rowActions 是左栏行菜单的三个操作，智能体与群组共用。
+type rowActions struct {
+	pinned, muted       bool
+	setPinned, setMuted func(bool)
+	remove              func()
+}
+
+func (a rowActions) build(closeMenu func()) {
+	pinTitle, muteTitle := locales.BotsMenuPin(), locales.BotsMenuMute()
+	if a.pinned {
+		pinTitle = locales.BotsMenuUnpin()
+	}
+	if a.muted {
+		muteTitle = locales.BotsMenuUnmute()
+	}
+	overlay.MenuItem(overlay.MenuItemSpec{
+		Key:   "bots-row-menu-pin",
+		Title: pinTitle,
+		Icon:  icons.Pin,
+		OnClick: func() {
+			closeMenu()
+			a.setPinned(!a.pinned)
+		},
+	})
+	overlay.MenuItem(overlay.MenuItemSpec{
+		Key:   "bots-row-menu-mute",
+		Title: muteTitle,
+		Icon:  icons.BellOff,
+		OnClick: func() {
+			closeMenu()
+			a.setMuted(!a.muted)
+		},
+	})
+	overlay.MenuSeparator()
+	overlay.MenuItem(overlay.MenuItemSpec{
+		Key:    "bots-row-menu-delete",
+		Title:  locales.CommonDelete(),
+		Icon:   icons.Trash2,
+		Danger: true,
+		OnClick: func() {
+			closeMenu()
+			a.remove()
+		},
 	})
 }

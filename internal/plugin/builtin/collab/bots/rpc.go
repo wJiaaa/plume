@@ -1,4 +1,4 @@
-// rpc.go 处理 Bots 界面 RPC：智能体的列出、读取、新建、修改、删除与技能管理，并把群组相关方法转给 handleGroupRPC。
+// rpc.go 处理「智能体」界面 RPC：智能体的列出、读取、新建、修改、删除与技能管理，并把群组相关方法转给 handleGroupRPC。
 package bots
 
 import (

@@ -1,4 +1,4 @@
-// bots_test.go 覆盖 Bots 视图的空状态与新建、左栏排序与状态、配置保存与权限收紧、删除与重命名，以及纯函数。
+// bots_test.go 覆盖「智能体」视图的空状态与新建、模型、左栏排序与状态、配置保存与权限收紧、右键菜单与删除，以及纯函数。
 package bots
 
 import (
@@ -308,7 +308,7 @@ func TestConfigSaveOnlyChangedFieldsAndClampPermission(t *testing.T) {
 	e.assertClean()
 }
 
-func TestDeleteFromRowMenuAndRenameFromHeader(t *testing.T) {
+func TestRowMenuPinMuteAndDelete(t *testing.T) {
 	m := locales.In("zh-Hans")
 	base := testNow.Add(-3 * time.Hour).UnixMilli()
 	bridge := newFakeBridge(
@@ -318,20 +318,46 @@ func TestDeleteFromRowMenuAndRenameFromHeader(t *testing.T) {
 	host := newFakeHost()
 	e := newBotsEnv(t, bridge, host)
 	ws := e.workspace()
-
-	e.click(m.CommonMoreActions())
-	e.click(m.SessionMenuRename())
-	if ws.tab.Peek() != tabConfig || !e.tt.Focused(m.BotsNameLabel()) {
-		t.Fatalf("重命名应切到配置并聚焦名称，tab=%d", ws.tab.Peek())
+	if e.tt.HasText(m.CommonMoreActions()) {
+		t.Fatal("顶栏不再放「⋯」菜单")
 	}
 
-	if err := e.tt.RightClick("Alpha"); err != nil {
-		t.Fatalf("右键失败: %v", err)
+	openMenu := func(name string) {
+		t.Helper()
+		if err := e.tt.RightClick(name); err != nil {
+			t.Fatalf("右键失败: %v", err)
+		}
+		e.settle()
+		if e.tt.HasText(m.SessionMenuRename()) {
+			t.Fatal("菜单里不再有「重命名」，改名在「配置」里")
+		}
 	}
+	openMenu("Beta")
+	e.click(m.BotsMenuPin())
+	if got := bridge.lastArgs(rpcUpdate); got["pinned"] != true {
+		t.Fatalf("置顶应写到智能体上：%v", got)
+	}
+	if got := sortedBotIDs(ws.bots, host.kit().meta, ""); got[0] != "b000000000002" {
+		t.Fatalf("置顶的应排在最前：%v", got)
+	}
+	openMenu("Beta")
+	if !e.tt.HasText(m.BotsMenuUnpin()) {
+		t.Fatalf("置顶后菜单应提供「取消置顶」，texts=%q", e.tt.Texts())
+	}
+	e.click(m.BotsMenuMute())
+	if got := bridge.lastArgs(rpcUpdate); got["muted"] != true || !ws.readRecord("b000000000002").Muted {
+		t.Fatalf("静音应写到智能体上：%v", got)
+	}
+	host.setMeta("s-b", sessionMeta{Exists: true, UpdatedAt: testNow.UnixMilli()})
 	e.settle()
+	if ws.unread("b000000000002", host.kit().meta("s-b")) {
+		t.Fatal("静音的智能体有新回复也不算未读")
+	}
+
+	openMenu("Alpha")
 	e.click(m.CommonDelete())
 	if !e.tt.HasText(m.BotsDeleteTitle("Alpha")) || !e.tt.HasText(m.BotsDeleteDetail()) {
-		t.Fatalf("应弹出删除确认，texts=%q", e.tt.Texts())
+		t.Fatalf("应弹出删除确认并说明后果，texts=%q", e.tt.Texts())
 	}
 	e.click(m.CommonDelete())
 	if bridge.count(rpcDelete) != 1 || len(ws.bots) != 1 || ws.selected.Peek() != "b000000000002" {
@@ -340,6 +366,16 @@ func TestDeleteFromRowMenuAndRenameFromHeader(t *testing.T) {
 	if e.tt.HasText(m.BotsDeleteDetail()) {
 		t.Fatal("删除成功后确认框应关闭")
 	}
+
+	// 配置页底部也能删。
+	e.click(m.BotsTabConfig())
+	e.tt.Scroll(ui.Point{X: 680, Y: 400}, 0, 4000)
+	e.settle()
+	e.click(m.BotsDeleteAgent())
+	if !e.tt.HasText(m.BotsDeleteTitle("Beta")) {
+		t.Fatalf("配置页的「删除智能体」应弹出同一个确认，texts=%q", e.tt.Texts())
+	}
+	e.click(m.CommonCancel())
 	e.assertClean()
 }
 

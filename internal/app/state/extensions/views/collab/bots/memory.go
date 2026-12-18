@@ -124,7 +124,7 @@ func (m *memorySection) setEnabled(on bool) {
 	}
 	off := !on
 	m.busy.Set(true)
-	callRPC(m.p.ws.rpcView(), rpcUpdate, botPatch{ID: m.botID, MemoryOff: &off}, func(_ json.RawMessage, err error) {
+	m.p.ws.patchBot(botPatch{ID: m.botID, MemoryOff: &off}, func(err error) {
 		if m.disposed {
 			return
 		}

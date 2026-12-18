@@ -1,4 +1,4 @@
-// deps.go 定义宿主注入 Bots 视图的依赖、插件记录的传输结构与 RPC 调用辅助。
+// deps.go 定义宿主注入「智能体」视图的依赖、插件记录的传输结构与 RPC 调用辅助。
 package bots
 
 import (
@@ -74,7 +74,10 @@ type botRecord struct {
 	Permission   string `json:"permission,omitempty"`
 	MemoryOff    bool   `json:"memoryOff,omitempty"`
 	// Model 是它用的文本模型，私聊和群聊都用它。
-	Model     string `json:"model,omitempty"`
+	Model string `json:"model,omitempty"`
+	// Pinned 在左栏置顶；Muted 有新回复也不加粗。
+	Pinned    bool   `json:"pinned,omitempty"`
+	Muted     bool   `json:"muted,omitempty"`
 	SessionID string `json:"sessionId"`
 	CreatedAt int64  `json:"createdAt"`
 	UpdatedAt int64  `json:"updatedAt"`
@@ -104,6 +107,8 @@ type botPatch struct {
 	Permission   *string `json:"permission,omitempty"`
 	MemoryOff    *bool   `json:"memoryOff,omitempty"`
 	Model        *string `json:"model,omitempty"`
+	Pinned       *bool   `json:"pinned,omitempty"`
+	Muted        *bool   `json:"muted,omitempty"`
 }
 
 // groupRecord 对应插件 bots.groups.* 返回的群组记录。

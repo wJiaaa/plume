@@ -9654,7 +9654,7 @@
       }
     }
   },
-  "botsDeleteDetail": "它的对话会归档，以后在归档里还能找到。",
+  "botsDeleteDetail": "它会退出所有群，记忆一起清掉；和它的私聊会移到「设置 › 已归档的聊天」。",
   "botsDeleteFailed": "删除失败：{error}",
   "@botsDeleteFailed": {
     "placeholders": {
@@ -9663,6 +9663,7 @@
       }
     }
   },
+  "botsDeleteAgent": "删除智能体",
   "botsChatPlaceholder": "给 {name} 发消息",
   "@botsChatPlaceholder": {
     "placeholders": {
@@ -9849,7 +9850,7 @@
       }
     }
   },
-  "botsGroupDeleteDetail": "群消息会一起删除，成员各自的私聊不受影响。",
+  "botsGroupDeleteDetail": "群里的聊天记录会一起清掉，智能体本身不受影响。",
   "botsGroupDelete": "删除群组",
   "botsMemoryTitle": "记忆",
   "botsMemoryHint": "它会记住和你聊过的重要事情，下次聊天还记得。这份记忆只属于它，你也可以在这里改。",

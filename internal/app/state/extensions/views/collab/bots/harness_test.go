@@ -1,4 +1,4 @@
-// harness_test.go 提供 Bots 视图无头测试的内存插件桥、假宿主依赖与同窗口页面+左栏测试器。
+// harness_test.go 提供「智能体」视图无头测试的内存插件桥、假宿主依赖与同窗口页面+左栏测试器。
 package bots
 
 import (
@@ -191,6 +191,12 @@ func applyPatch(rec *botRecord, p botPatch) {
 	set(&rec.Instructions, p.Instructions)
 	set(&rec.Permission, p.Permission)
 	set(&rec.Model, p.Model)
+	if p.Pinned != nil {
+		rec.Pinned = *p.Pinned
+	}
+	if p.Muted != nil {
+		rec.Muted = *p.Muted
+	}
 	if p.MemoryOff != nil {
 		rec.MemoryOff = *p.MemoryOff
 	}

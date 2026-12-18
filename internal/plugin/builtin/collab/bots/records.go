@@ -44,7 +44,10 @@ type Bot struct {
 	// Model 是它用的模型（宿主里的模型 ID），私聊和群聊都用它；新建时必填，更新前建的旧记录可能为空。
 	Model string `json:"model,omitempty"`
 	// MemoryOff 为 true 表示用户关掉了它的记忆：不再记新的事，也不把记得的事写进指令。
-	MemoryOff bool   `json:"memoryOff,omitempty"`
+	MemoryOff bool `json:"memoryOff,omitempty"`
+	// Pinned 在左栏置顶；Muted 有新回复也不加粗提醒。两者只影响「智能体」左栏。
+	Pinned    bool   `json:"pinned,omitempty"`
+	Muted     bool   `json:"muted,omitempty"`
 	SessionID string `json:"sessionId"`
 	CreatedAt int64  `json:"createdAt"`
 	UpdatedAt int64  `json:"updatedAt"`
@@ -63,6 +66,8 @@ type botFields struct {
 	Permission   *string `json:"permission,omitempty"`
 	Model        *string `json:"model,omitempty"`
 	MemoryOff    *bool   `json:"memoryOff,omitempty"`
+	Pinned       *bool   `json:"pinned,omitempty"`
+	Muted        *bool   `json:"muted,omitempty"`
 }
 
 // apply 校验并把非空字段写入 b；任一字段非法时返回参数错误且不修改 b。
@@ -118,6 +123,12 @@ func (f botFields) apply(b *Bot) error {
 	}
 	if f.MemoryOff != nil {
 		next.MemoryOff = *f.MemoryOff
+	}
+	if f.Pinned != nil {
+		next.Pinned = *f.Pinned
+	}
+	if f.Muted != nil {
+		next.Muted = *f.Muted
 	}
 	*b = next
 	return nil

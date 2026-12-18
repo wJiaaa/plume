@@ -384,7 +384,7 @@ type proposeSkillInput struct {
 	Content     string `json:"content"`
 }
 
-// handleProposeSkill 把智能体提出的技能存成草稿，只接受 Bots 自己的私聊或群成员会话发起的调用。
+// handleProposeSkill 把智能体提出的技能存成草稿，只接受「智能体」自己的私聊或群成员会话发起的调用。
 func (p *botsPlugin) handleProposeSkill(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 	fail := func(msg string) (pluginapi.ToolResult, error) {
 		return pluginapi.ToolResult{Content: msg, IsError: true}, nil

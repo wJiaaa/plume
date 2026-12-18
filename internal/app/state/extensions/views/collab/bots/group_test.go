@@ -409,7 +409,13 @@ func TestGroupSidebarRowPreviewMuteAndDelete(t *testing.T) {
 	if !e.tt.HasText(m.BotsMenuUnmute()) {
 		t.Fatalf("静音的群右键菜单应提供「取消静音」，texts=%q", e.tt.Texts())
 	}
-	e.click(m.BotsGroupDelete())
+	if e.tt.HasText(m.SessionMenuRename()) {
+		t.Fatal("群的右键菜单不再有「重命名」")
+	}
+	e.click(m.CommonDelete())
+	if !e.tt.HasText(m.BotsGroupDeleteDetail()) {
+		t.Fatalf("删群前应说明后果，texts=%q", e.tt.Texts())
+	}
 	e.click(m.CommonDelete())
 	if bridge.count(rpcGroupDelete) != 1 || e.tt.HasText("攻关小组") {
 		t.Fatalf("确认后应删除群组并从左栏移除，calls=%v", bridge.calls)

@@ -11,7 +11,6 @@ import (
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/molecules/form"
-	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -216,7 +215,7 @@ func (p *pageCtrl) buildEmptyState() {
 	})
 }
 
-// buildHeader 渲染主区顶栏：头像、名称、「对话 | 配置」分段与「⋯」菜单。
+// buildHeader 渲染主区顶栏：头像、名称与「对话 | 配置」分段；置顶、静音和删除在左栏右键菜单里。
 func (p *pageCtrl) buildHeader(id string) {
 	r := theme.Reader()
 	ws := p.ws
@@ -254,61 +253,6 @@ func (p *pageCtrl) buildHeader(id string) {
 				return locales.BotsTabConfig()
 			}},
 		}, true)
-		p.buildMoreMenu(id)
-	})
-}
-
-// buildMoreMenu 渲染顶栏「⋯」与它的菜单：重命名、删除。
-func (p *pageCtrl) buildMoreMenu(id string) {
-	ws := p.ws
-	open := ui.NewSignal(false)
-	var anchor ui.Element
-	action.IconButton(action.IconSpec{
-		Key:         "bots-hdr-more-" + id,
-		Icon:        icons.MoreHorizontal,
-		Label:       locales.CommonMoreActions,
-		Tooltip:     locales.CommonMoreActions,
-		Size:        28,
-		IconSize:    15,
-		HasExpanded: true,
-		Expanded:    open.Get,
-		Ref:         &anchor,
-		OnClick:     func() { open.Set(!open.Peek()) },
-	})
-	overlay.PopoverHost(open.Get, overlay.PopoverHostOptions{}, func() {
-		overlay.Popover(overlay.PopoverSpec{
-			Key:       "bots-hdr-more-pop-" + id,
-			Anchor:    anchor,
-			Placement: overlay.PlacementBottom,
-			Align:     overlay.AlignEnd,
-			Width:     overlay.PopoverWidthCompact,
-			Surface:   overlay.SurfaceMenu,
-			Role:      ui.RoleMenu,
-			Label:     locales.CommonMoreActions,
-			OnClose:   func() { open.Set(false) },
-			Body: func(_ ui.Element) {
-				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:   "bots-hdr-more-rename",
-					Title: locales.SessionMenuRename(),
-					Icon:  icons.Pencil,
-					OnClick: func() {
-						open.Set(false)
-						ws.requestRename(id)
-					},
-				})
-				overlay.MenuSeparator()
-				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:    "bots-hdr-more-delete",
-					Title:  locales.CommonDelete(),
-					Icon:   icons.Trash2,
-					Danger: true,
-					OnClick: func() {
-						open.Set(false)
-						ws.deleteTarget.Set(id)
-					},
-				})
-			},
-		})
 	})
 }
 

@@ -49837,13 +49837,13 @@ func (msgs Messages) BotsDeleteTitle(name string) string {
 	return Catalog.Format(msgs.locale, "botsDeleteTitle", map[string]any{"name": name})
 }
 
-// BotsDeleteDetail says "它的对话会归档，以后在归档里还能找到。"
+// BotsDeleteDetail says "它会退出所有群，记忆一起清掉；和它的私聊会移到「设置 › 已归档的聊天」。"
 // in the language the app shows.
 func BotsDeleteDetail() string {
 	return i18n.Say(func(l string) string { return In(l).BotsDeleteDetail() })
 }
 
-// BotsDeleteDetail says "它的对话会归档，以后在归档里还能找到。"
+// BotsDeleteDetail says "它会退出所有群，记忆一起清掉；和它的私聊会移到「设置 › 已归档的聊天」。"
 // in the language of msgs.
 func (msgs Messages) BotsDeleteDetail() string {
 	return Catalog.Format(msgs.locale, "botsDeleteDetail", nil)
@@ -49859,6 +49859,18 @@ func BotsDeleteFailed(error string) string {
 // in the language of msgs.
 func (msgs Messages) BotsDeleteFailed(error string) string {
 	return Catalog.Format(msgs.locale, "botsDeleteFailed", map[string]any{"error": error})
+}
+
+// BotsDeleteAgent says "删除智能体"
+// in the language the app shows.
+func BotsDeleteAgent() string {
+	return i18n.Say(func(l string) string { return In(l).BotsDeleteAgent() })
+}
+
+// BotsDeleteAgent says "删除智能体"
+// in the language of msgs.
+func (msgs Messages) BotsDeleteAgent() string {
+	return Catalog.Format(msgs.locale, "botsDeleteAgent", nil)
 }
 
 // BotsChatPlaceholder says "给 {name} 发消息"
@@ -50557,13 +50569,13 @@ func (msgs Messages) BotsGroupDeleteTitle(name string) string {
 	return Catalog.Format(msgs.locale, "botsGroupDeleteTitle", map[string]any{"name": name})
 }
 
-// BotsGroupDeleteDetail says "群消息会一起删除，成员各自的私聊不受影响。"
+// BotsGroupDeleteDetail says "群里的聊天记录会一起清掉，智能体本身不受影响。"
 // in the language the app shows.
 func BotsGroupDeleteDetail() string {
 	return i18n.Say(func(l string) string { return In(l).BotsGroupDeleteDetail() })
 }
 
-// BotsGroupDeleteDetail says "群消息会一起删除，成员各自的私聊不受影响。"
+// BotsGroupDeleteDetail says "群里的聊天记录会一起清掉，智能体本身不受影响。"
 // in the language of msgs.
 func (msgs Messages) BotsGroupDeleteDetail() string {
 	return Catalog.Format(msgs.locale, "botsGroupDeleteDetail", nil)

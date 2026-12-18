@@ -4211,8 +4211,9 @@
   "botsDraftHint": "Pick a model to create it. You can change the name and instructions any time",
   "botsChooseAvatar": "Choose avatar",
   "botsDeleteTitle": "Delete “{name}”?",
-  "botsDeleteDetail": "Its chat will be archived. You can still find it in the archive.",
+  "botsDeleteDetail": "It leaves all its groups and its memory is cleared. Your chat with it moves to Settings › Archived chats.",
   "botsDeleteFailed": "Couldn't delete: {error}",
+  "botsDeleteAgent": "Delete agent",
   "botsChatPlaceholder": "Message {name}",
   "botsChatUnavailable": "This agent's chat can't be found",
   "botsLoadFailed": "Couldn't load agents: {error}",
@@ -4385,7 +4386,7 @@
       }
     }
   },
-  "botsGroupDeleteDetail": "Group messages are deleted too. Each member's private chat stays.",
+  "botsGroupDeleteDetail": "The group's messages are deleted too. The agents themselves stay.",
   "botsGroupDelete": "Delete group",
   "botsMemoryTitle": "Memory",
   "botsMemoryHint": "It remembers important things from your chats and recalls them next time. This memory belongs only to this agent, and you can edit it here.",

@@ -1,4 +1,4 @@
-// server_test.go 验证 Bots 插件的清单、新建/修改/删除全链路、目录文件内容、失败回滚与变化通知。
+// server_test.go 验证「智能体」插件的清单、新建/修改/删除全链路、目录文件内容、失败回滚与变化通知。
 package bots
 
 import (
@@ -227,6 +227,18 @@ func TestUpdatePatchesFieldsAndRewritesFiles(t *testing.T) {
 	}
 	if cfg := readFile(t, filepath.Join(root, id, ".plume", "config.json")); strings.Contains(cfg, "permissionMode") {
 		t.Fatalf("跟随全局时不应写 permissionMode: %s", cfg)
+	}
+
+	// 置顶、静音与换模型只改各自的字段；模型不能清空。
+	var flags struct{ Bot Bot }
+	if err := callRPC(t, h, "s1", RPCUpdate, map[string]any{"id": id, "pinned": true, "muted": true, "model": "sonnet"}, &flags); err != nil {
+		t.Fatalf("pin/mute: %v", err)
+	}
+	if !flags.Bot.Pinned || !flags.Bot.Muted || flags.Bot.Model != "sonnet" || flags.Bot.Name != "小狐" {
+		t.Fatalf("置顶、静音或模型没写进记录: %+v", flags.Bot)
+	}
+	if err := callRPC(t, h, "s1", RPCUpdate, map[string]any{"id": id, "model": " "}, nil); errCode(err) != pluginapi.CodeInvalidArgument {
+		t.Fatalf("模型不能改成空，got=%v", err)
 	}
 
 	if err := callRPC(t, h, "s1", RPCUpdate, map[string]any{"id": "b000000000000", "name": "x"}, nil); errCode(err) != pluginapi.CodeNotFound {

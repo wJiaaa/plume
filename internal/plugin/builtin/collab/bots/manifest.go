@@ -11,9 +11,9 @@ import (
 const (
 	// PluginID 为智能体内置纯契约插件保留标识。
 	PluginID = "plume.bots"
-	// RailPageID 为快捷列表 Bots 独立页槽位标识。
+	// RailPageID 为快捷列表里「智能体」独立页的槽位标识。
 	RailPageID = "bots"
-	// SidebarSlotID 为 Bots 独立页专属左栏槽位标识。
+	// SidebarSlotID 为「智能体」独立页专属左栏的槽位标识。
 	SidebarSlotID = "bots-sidebar"
 	// SessionOwnerID 为智能体私聊会话的归属标识。
 	SessionOwnerID = "plume.bots"
@@ -74,8 +74,8 @@ const (
 	botsSlotOrder = 45
 	// botsIconName 用环绕的小球表示一群围着你转的智能体，不用机器人和星星。
 	botsIconName = "orbit"
-	// botsTitle 是左栏入口、页面与插件列表里展示的产品名。
-	botsTitle = "Agents"
+	// botsTitle 是左栏入口、页面与插件列表里展示的产品名；英文界面的入口名由宿主换成 Agents，和其他内置插件一样。
+	botsTitle = "智能体"
 )
 
 // Options 描述宿主装配 plume.bots 时注入的运行参数。
@@ -110,7 +110,7 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation: pluginapi.ActivationSpec{
 			Mode:   pluginapi.ActivationOnStartup,
-			Reason: "Serve the Bots page and sidebar from plugin KV records without network calls on startup",
+			Reason: "Serve the Agents page and sidebar from plugin KV records without network calls on startup",
 		},
 		Capabilities: []pluginapi.CapabilityGrant{
 			{

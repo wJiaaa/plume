@@ -1,4 +1,4 @@
-// format.go 提供 Bots 视图的纯函数：左栏排序与过滤、时间格式、状态档位、头像轮换与权限档位换算。
+// format.go 提供「智能体」视图的纯函数：左栏排序与过滤、时间格式、状态档位、头像轮换与权限档位换算。
 package bots
 
 import (
@@ -72,21 +72,28 @@ func lastActivity(b botRecord, m sessionMeta) int64 {
 	return max(m.UpdatedAt, b.CreatedAt)
 }
 
-// sortedBotIDs 按最近活动时间倒序返回智能体 ID；query 非空时只保留名称包含它的项（不区分大小写）。
+// sortedBotIDs 置顶在前，其余按最近活动时间倒序返回智能体 ID；query 非空时只保留名称包含它的项（不区分大小写）。
 func sortedBotIDs(bots []botRecord, meta func(string) sessionMeta, query string) []string {
 	q := strings.ToLower(strings.TrimSpace(query))
 	type item struct {
-		id string
-		at int64
+		id     string
+		at     int64
+		pinned bool
 	}
 	items := make([]item, 0, len(bots))
 	for _, b := range bots {
 		if q != "" && !strings.Contains(strings.ToLower(b.Name), q) {
 			continue
 		}
-		items = append(items, item{id: b.ID, at: lastActivity(b, meta(b.SessionID))})
+		items = append(items, item{id: b.ID, at: lastActivity(b, meta(b.SessionID)), pinned: b.Pinned})
 	}
 	slices.SortStableFunc(items, func(a, b item) int {
+		if a.pinned != b.pinned {
+			if a.pinned {
+				return -1
+			}
+			return 1
+		}
 		if c := cmp.Compare(b.at, a.at); c != 0 {
 			return c
 		}

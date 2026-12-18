@@ -451,6 +451,9 @@ func compileRailPageSpecs(list []ExternalSlotEntry) (zhPages, enPages []stateplu
 	return zhPages, slices.Clip(enPages), pageSet
 }
 
+// builtinAgentsRailPage 是内置「智能体」独立页的入口标识，中文叫「智能体」，英文叫 Agents。
+const builtinAgentsRailPage = "ext:plume.bots:bots"
+
 func builtinRailPageCopy(id, fallbackTitle string, m locales.Messages, english bool) (title, tooltip string) {
 	switch id {
 	case stateprefs.SidebarShortcutScheduled:
@@ -461,6 +464,9 @@ func builtinRailPageCopy(id, fallbackTitle string, m locales.Messages, english b
 		return t, t
 	case stateprefs.SidebarShortcutPullRequests:
 		t := m.PrPageTitle()
+		return t, t
+	case builtinAgentsRailPage:
+		t := m.BotsTitle()
 		return t, t
 	case stateprefs.SidebarShortcutSSH:
 		// 英文态统一映射为 locales.SshRailTitle，中文态保留清单原标题（"SSH"）以兼容既有侧栏测试与文案。
