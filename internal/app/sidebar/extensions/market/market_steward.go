@@ -77,7 +77,7 @@ func buildDetailStewardSection(st *stateext.HubState, sig *HubSignals, entry cor
 		style.Width(style.Fill), style.Padding(theme.Space12, theme.Space16), style.Gap(theme.Space12),
 		style.BorderWidth(1), style.Align(style.Center),
 		theme.StyleOf(r, func(cur theme.Palette) style.Attr {
-			return style.Of(style.Radius(cur.RCard), style.Background(cur.Card), style.BorderColor(cur.LineSoft))
+			return style.Of(style.Radius(cur.RCard), style.Background(cur.SettingsCard), style.BorderColor(cur.SettingsCardBorder))
 		}),
 	).Children(func() {
 		ui.Icon(icons.ShieldAlert).Style(style.Width(18), style.Height(18), style.TextColor(warnCol), style.NoShrink(true))

@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -476,19 +475,17 @@ func prWSSessionAge(m locales.Messages, at, now time.Time) string {
 	return m.RelativeTimeYears(years)
 }
 
-func prWSInitialAvatar(r ui.Reader[theme.Palette], name string, size float32) {
-	initial := "?"
-	if trimmed := strings.TrimSpace(name); trimmed != "" {
-		rn, _ := utf8.DecodeRuneInString(trimmed)
-		initial = strings.ToUpper(string(rn))
-	}
+func prWSInitialAvatar(r ui.Reader[theme.Palette], _ string, size float32) {
+	iconSize := max(float32(8), size*0.60)
 	ui.Box().Style(
 		s.Width(size), s.Height(size), s.Radius(size/2), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Card })),
+		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+			return cur.Ink.Alpha(theme.Lerp(0.055, 0.10, cur.DarkMix))
+		})),
 	).Children(func() {
-		ui.Text(initial).Style(
-			s.FontSize(max(float32(9), size*0.54)), s.FontWeight(theme.WeightMedium), s.SingleLine(true),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+		ui.Icon(icons.User).Style(
+			s.Width(iconSize), s.Height(iconSize), s.NoShrink(true),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 		)
 	})
 }

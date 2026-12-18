@@ -18,6 +18,7 @@ import (
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -176,9 +177,7 @@ func (a *view) buildProjectLayerCardsSection(m locales.Messages) {
 				cfg := card.Cfg
 				ui.Column().Key(fmt.Sprintf("set-proj-layer-%d", idx)).Style(
 					s.Width(s.Fill), s.Padding(14, 16), s.Gap(6), s.BorderWidth(1),
-					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-						return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-					}),
+					table.SectionCardStyle(r),
 				).Children(func() {
 					ui.Text(m.SettingsProjectConfigTitle(card.Name)).Style(s.FontSize(13), s.FontWeight(500), s.TextColor(ink))
 					ui.Text(cfg.Path).Style(s.Font("monospace"), s.FontSize(11.5), s.TextColor(inkFaint)).Selectable()
@@ -391,7 +390,7 @@ func (a *view) buildAlwaysAllowRow(m locales.Messages) {
 				}
 			})
 			if len(grants) > 0 {
-				ui.Column().Style(s.Width(s.Fill)).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space2)).Children(func() {
 					for idx, item := range grants {
 						grant := item
 						ui.Row().Key(fmt.Sprintf("set-aa-item-%d", idx)).Style(

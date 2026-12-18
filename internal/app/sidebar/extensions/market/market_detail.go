@@ -329,7 +329,7 @@ func buildDetailPermissionsSection(entry coremarket.Entry, cb DetailCallbacks) {
 	ui.Column().Key("market-detail-perms").Style(
 		style.Width(style.Fill), style.Padding(theme.Space10, theme.Space12), style.Gap(theme.Space6), style.BorderWidth(1),
 		theme.StyleOf(r, func(cur theme.Palette) style.Attr {
-			return style.Of(style.Radius(cur.RBtn), style.Background(cur.Card), style.BorderColor(cur.LineSoft))
+			return style.Of(style.Radius(cur.RBtn), style.Background(cur.SettingsCard), style.BorderColor(cur.SettingsCardBorder))
 		}),
 	).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(theme.Space6)).Children(func() {
@@ -405,7 +405,7 @@ func buildDetailInstalledBar(st *stateext.HubState, sig *HubSignals, entry corem
 	ui.Column().Key("market-detail-manage-bar").Style(
 		style.Width(style.Fill), style.BorderWidth(1),
 		theme.StyleOf(r, func(cur theme.Palette) style.Attr {
-			return style.Of(style.Radius(cur.RBtn), style.Background(cur.Card), style.BorderColor(cur.LineSoft))
+			return style.Of(style.Radius(cur.RBtn), style.Background(cur.SettingsCard), style.BorderColor(cur.SettingsCardBorder))
 		}),
 	).Children(func() {
 		ui.Row().Style(style.Width(style.Fill), style.Padding(theme.Space10, theme.Space12), style.Align(style.Center), style.Gap(theme.Space8)).Children(func() {

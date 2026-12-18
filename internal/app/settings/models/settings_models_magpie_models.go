@@ -88,19 +88,21 @@ func (a *view) buildMagpieModelsSection(prov llm.ProviderConfig, m locales.Messa
 	testingProvider := st.TestingProviders[prov.ID]
 	canEdit := a.app.Gateway.Connected
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
-	ui.Column().Key("magpie-models-sec").Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
+	ui.Column().Key("magpie-models-sec").Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Padding(0, 0, theme.Space12, 0)).Children(func() {
 		ui.Row().Key("magpie-models-head").Style(
 			s.Width(s.Fill), s.Wrap(true), s.Justify(s.SpaceBetween), s.Align(s.Center),
-			s.GapX(theme.Space6), s.GapY(theme.Space6),
+			s.Padding(0, theme.Space4), s.GapX(theme.Space6), s.GapY(theme.Space6),
 		).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-				ui.Text(m.ProviderModelsTitle()).Style(s.FontSize(theme.FontBody), s.FontWeight(theme.WeightSemibold), s.TextColor(ink))
+				ui.Text(m.ProviderModelsTitle()).Style(
+					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
+					s.LetterSpacing(0.32), s.TextColor(inkFaint),
+				)
 				if len(prov.Models) > 0 {
 					ui.Text(fmt.Sprintf("%d", len(prov.Models))).Style(
-						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(inkFaint), s.Padding(0, 0, 0, theme.Space2),
+						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(inkFaint),
 					)
 				}
 			})
@@ -195,7 +197,7 @@ func (a *view) buildMagpieModelsSection(prov llm.ProviderConfig, m locales.Messa
 		ui.Column().Key("magpie-models-card").Style(
 			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 			}),
 		).Children(func() {
 			if len(prov.Models) == 0 {
@@ -231,7 +233,7 @@ func (a *view) buildMagpieModelRow(prov llm.ProviderConfig, mod llm.ProviderMode
 
 	wrapAttrs := []s.Attr{s.Width(s.Fill)}
 	if topDivider {
-		wrapAttrs = append(wrapAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })))
+		wrapAttrs = append(wrapAttrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.SettingsCardBorder })))
 	}
 	ui.Column().Key(rowKey + "-wrap").Style(wrapAttrs...).Children(func() {
 		highlightDefault := isDefault && !selecting
@@ -297,7 +299,7 @@ func (a *view) buildMagpieModelRow(prov llm.ProviderConfig, mod llm.ProviderMode
 					ui.Box().Style(
 						s.Width(24), s.Height(24), s.BorderWidth(1), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-							return s.Of(s.Radius(cur.RSM), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
+							return s.Of(s.Radius(cur.RSM), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 						}),
 					).Children(func() {
 						kit.BuildModelBrandIcon(brand, 13)
@@ -325,7 +327,7 @@ func (a *view) buildMagpieModelRow(prov llm.ProviderConfig, mod llm.ProviderMode
 					ui.Row().Style(
 						s.Width(48), s.Height(20), s.NoShrink(true), s.BorderWidth(1), s.Align(s.Center), s.Justify(s.Center),
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-							return s.Of(s.Radius(cur.RXS), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
+							return s.Of(s.Radius(cur.RXS), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 						}),
 					).Children(func() {
 						ui.Text(winText).Style(s.Font("monospace"), s.FontFeatures("tnum"), s.FontSize(theme.FontMicro), s.TextColor(inkMuted), s.SingleLine(true))

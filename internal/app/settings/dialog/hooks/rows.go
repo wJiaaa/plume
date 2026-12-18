@@ -14,6 +14,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -35,15 +36,15 @@ func buildSingleEventGroup(st *State, host Host, ev corehooks.Event, items []Hoo
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	ui.Column().Key("hooks-group-"+string(ev)).Style(
 		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-		}),
+		table.SectionCardStyle(r),
 	).Children(func() {
 		// 分组头：事件名 + 条数 + 说明 + 快捷添加
 		ui.Row().Key("hooks-group-head-"+string(ev)).Style(
 			s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Gap(theme.Space8),
 			s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-				return cur.Elevated.Alpha(theme.Lerp(0.45, 0.35, cur.DarkMix))
+				// 因为深色 cur.Elevated 含透明通道，直接 Mix 会按非预乘 RGB 混入高亮白；此处在不透明表面间插值。
+				darkHead := cur.SettingsCard.Mix(cur.Ink, 0.03)
+				return cur.SettingsBg.Mix(darkHead, cur.DarkMix)
 			})),
 		).Children(func() {
 			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {

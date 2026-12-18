@@ -54,6 +54,8 @@ type State struct {
 	previewDoneSig *ui.Signal[bool]
 	previewRunSig  *ui.Signal[uint64]
 	resetGenSig    *ui.Signal[uint64]
+	previewScroll  *ui.ScrollState
+	previewCardEl  ui.Element
 
 	host           Host
 	lastSavedCfg   markdown.StreamTextConfig
@@ -112,6 +114,7 @@ func (st *State) mount(host Host, m locales.Messages) uint64 {
 		st.previewDoneSig = ui.NewSignal(true)
 		st.previewRunSig = ui.NewSignal(uint64(1))
 		st.resetGenSig = ui.NewSignal(uint64(0))
+		st.previewScroll = ui.NewScrollState()
 		st.lastSavedCfg = cfg
 		st.hasSavedCfg = true
 		st.pendingSave = false
@@ -142,6 +145,8 @@ func (st *State) mount(host Host, m locales.Messages) uint64 {
 			st.previewDoneSig = nil
 			st.previewRunSig = nil
 			st.resetGenSig = nil
+			st.previewScroll = nil
+			st.previewCardEl = ui.Element{}
 		} else if st.mountGen == gen {
 			st.Deactivate()
 		}

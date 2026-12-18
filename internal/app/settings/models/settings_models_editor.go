@@ -22,7 +22,8 @@ import (
 )
 
 type providerAvatarKey struct {
-	name    string
+	brand   kit.ModelBrand
+	api     llm.APIFormat
 	enabled bool
 }
 
@@ -159,11 +160,11 @@ func (a *view) buildProviderHeading(providerID string, m locales.Messages) {
 		ui.DynamicOn(func() providerAvatarKey {
 			_ = a.app.Signals.Watch(kit.DomainSettings)
 			if cur := setproviders.FindDisplayProvider(a.app, providerID); cur != nil {
-				return providerAvatarKey{name: cur.Name, enabled: cur.Enabled}
+				return providerAvatarKey{brand: providerBrand(*cur), api: cur.API, enabled: cur.Enabled}
 			}
 			return providerAvatarKey{}
 		}, func(ak providerAvatarKey) {
-			buildProviderAvatar(ak.name, 36, !ak.enabled)
+			kit.BuildProviderBrandBadge(ak.brand, ak.api, 36, !ak.enabled)
 		})
 
 		ui.Column().Style(s.Grow(1), s.Basis(160), s.MinWidth(0), s.MaxWidth(s.Percent(100))).Children(func() {

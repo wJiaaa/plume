@@ -95,9 +95,7 @@ func buildWebSearchSection(key string, title func() string, rows func()) {
 		buildSectionTitle(r, title)
 		ui.Column().Style(
 			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder), theme.CardShadowAttr(cur.DarkMix))
-			}),
+			table.SectionCardStyle(r),
 		).Children(rows)
 	})
 }
@@ -122,7 +120,7 @@ func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSea
 				action.Button(action.ButtonSpec{
 					Key:     "websearch-quick-pick-" + id,
 					Label:   func() string { return locales.SidxQuickUseProvider(name) },
-					Tone:    action.ToneCard,
+					Tone:    action.ToneOutline,
 					Size:    action.SizeSM,
 					OnClick: func() { _ = SetSearchProvider(st, host, id) }, // 错误写入 st.ActionError 横幅。
 				})
@@ -150,7 +148,7 @@ func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSea
 			action.Button(action.ButtonSpec{
 				Key:     "websearch-missing-reset-auto",
 				Label:   locales.SidxResetAutoAction,
-				Tone:    action.ToneCard,
+				Tone:    action.ToneOutline,
 				Size:    action.SizeSM,
 				OnClick: func() { _ = SetSearchProvider(st, host, "") }, // 错误写入 st.ActionError 横幅。
 			})
@@ -170,12 +168,13 @@ func buildWebSearchStatus(st *WebSearchState, host WebSearchHost, routing webSea
 
 	ui.Row().Key("websearch-status-bar").Style(
 		s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16), s.GapX(theme.Space12), s.GapY(theme.Space8), s.Align(s.Center), s.BorderWidth(1),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-		}),
+		table.SectionCardStyle(r),
 	).Children(func() {
 		ui.Row().Style(s.Grow(1), s.Basis(200), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Wrap(true), s.Align(s.Center), s.GapX(theme.Space8), s.GapY(theme.Space4)).Children(func() {
-			buildStatusDot(7, theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok }))
+			ui.Icon(ic.Check).Style(
+				s.Width(13), s.Height(13), s.NoShrink(true),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })),
+			)
 			ui.Text(locales.SidxActiveProviderLabel).Style(
 				s.FontSize(theme.FontCaption),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
@@ -262,7 +261,7 @@ func buildRadioCircle(selected, autoActive bool, hovered *ui.Signal[bool], ic Ic
 				if hovered.Get() {
 					return cur.InkFaint
 				}
-				return cur.Line
+				return cur.InkFaint.Alpha(theme.Lerp(0.45, 0.55, cur.DarkMix))
 			}),
 		)
 	}
@@ -277,17 +276,17 @@ func buildKeyRowActions(st *WebSearchState, spec providerMeta, name string, rs p
 		switch {
 		case rs.showSaved:
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
-				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(okCol), s.NoShrink(true))
+				ui.Icon(ic.Check).Style(s.Width(12), s.Height(12), s.TextColor(okCol), s.NoShrink(true))
 				ui.Text(locales.SidxKeySavedStatus).Style(s.FontSize(theme.FontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(okCol), s.SingleLine(true))
 			})
 		case rs.hasKey:
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
-				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(okCol), s.NoShrink(true))
+				ui.Icon(ic.Check).Style(s.Width(12), s.Height(12), s.TextColor(okCol), s.NoShrink(true))
 				ui.Text(locales.SidxKeyConfiguredStatus).Style(s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true))
 			})
 		case rs.selected:
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
-				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(warnCol), s.NoShrink(true))
+				ui.Icon(ic.Alert).Style(s.Width(12), s.Height(12), s.TextColor(warnCol), s.NoShrink(true))
 				ui.Text(locales.SidxKeyMissingStatus).Style(s.FontSize(theme.FontLabel), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(warnCol), s.SingleLine(true))
 			})
 		}

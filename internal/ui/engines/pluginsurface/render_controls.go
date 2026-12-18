@@ -338,12 +338,19 @@ func colorLineSoft(cur theme.Palette) s.Color { return cur.LineSoft }
 
 func settingsCardStyle(r ui.Reader[theme.Palette]) s.Attr {
 	return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-		return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		return s.Of(
+			s.Radius(cur.RCard),
+			s.Background(cur.SettingsCard),
+			s.BorderColor(cur.SettingsCardBorder),
+			theme.CardShadowAttr(cur.DarkMix),
+		)
 	})
 }
 
 func settingsDivider(r ui.Reader[theme.Palette]) {
-	ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(r, colorLineSoft)))
+	ui.Box().Style(s.Width(s.Fill), s.Padding(0, theme.Space16)).Children(func() {
+		ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.SettingsCardBorder })))
+	})
 }
 
 func calloutBoxStyle(r ui.Reader[theme.Palette], tone uischema.Tone, cardRadius bool) s.Attr {

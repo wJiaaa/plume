@@ -294,11 +294,13 @@ func buildTabStripContainerAttrs(spec TabStripSpec, pal ui.Reader[theme.Palette]
 	}
 	if spec.Variant == TabVariantTrack {
 		attrs = append(attrs,
-			s.Padding(2),
+			s.Padding(2), s.BorderWidth(0.5),
 			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				d := cur.DarkMix
 				return s.Of(
 					s.Radius(primitive.ResolveRadius(cur, primitive.RadiusBtn)),
-					s.Background(cur.Ink.Alpha(0.06)),
+					s.Background(cur.Ink.Alpha(theme.Lerp(0.065, 0.09, d))),
+					s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.05, 0.06, d))),
 				)
 			}),
 		)
@@ -530,11 +532,11 @@ func drawTabSliderIndicator(
 	case TabVariantTrack:
 		railR := max(float32(0), primitive.ResolveRadius(curPal, primitive.RadiusBtn)-2)
 		kr := ui.Rect{X: tr.X + l, Y: tr.Y + 2, W: r - l, H: max(float32(4), tr.H-4)}
-		if shadowAlpha := 0.12 * (1 - d); shadowAlpha > 0.005 {
-			painter.Shadow(kr, railR, 0, 1, 2.5, 0, s.RGBA(0, 0, 0, shadowAlpha))
+		if shadowAlpha := 0.15 * (1 - d); shadowAlpha > 0.005 {
+			painter.Shadow(kr, railR, 0, 1, 3, 0, s.RGBA(0, 0, 0, shadowAlpha))
 		}
 		painter.Fill(kr, curPal.Shell.MixOklab(curPal.Elevated, d), railR)
-		if strokeAlpha := 0.06 * (1 - d); strokeAlpha > 0.005 {
+		if strokeAlpha := 0.08 * (1 - d); strokeAlpha > 0.005 {
 			painter.Border(kr, curPal.Ink.Alpha(strokeAlpha), 0.5, railR)
 		}
 	default:

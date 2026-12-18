@@ -7,12 +7,16 @@ import (
 
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/engines/thinking"
+	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+const streamPreviewCardHeight float32 = 228
 
 func buildPreviewStage(m locales.Messages, st *State, host Host) {
 	c := ui.Current()
@@ -21,85 +25,58 @@ func buildPreviewStage(m locales.Messages, st *State, host Host) {
 	ui.Box().Key("stream-preview-stage").Style(
 		s.Width(s.Fill), s.Padding(14, 18, 10, 18),
 	).Children(func() {
-		// 内嵌圆角对话预览卡片：浅色模式纯净高亮雪白配空气微影，深色模式柔和融于 Card 表面。
-		ui.Column().Key("stream-preview-card").Style(
-			s.Width(s.Fill), s.MinHeight(172), s.Padding(12, 16, 12, 16), s.Gap(8),
-			s.Radius(13), s.BorderWidth(1),
+		// 内嵌圆角对话预览卡片：固定高度防止流式输出或 EN/中文切换推跑下方控制台，内部消息区通过 NativeScroll 滚动。
+		st.previewCardEl = ui.Column().Key("stream-preview-card").Style(
+			s.Width(s.Fill), s.Height(streamPreviewCardHeight), s.Padding(12, 16, 12, 16), s.Gap(8),
+			s.Radius(13), s.BorderWidth(1), s.Overflow(s.Clip),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				cardBg := cur.Shell.Mix(cur.Card, 0.5*cur.DarkMix)
 				return s.Of(s.Background(cardBg), s.BorderColor(cur.SettingsCardBorder), theme.CardShadowAttr(cur.DarkMix))
 			}),
 		).Children(func() {
 			buildPreviewLangBar(c, m, st)
-			buildPreviewTranscript(m, st, host)
-			ui.Spacer()
+			layout.NativeScroll("stream-preview-scroll", st.previewScroll, layout.NativeScrollOptions{
+				GuardNested:    true,
+				ShowBarOnHover: true,
+				TopInset:       2,
+				BottomInset:    func() float32 { return 2 },
+				RightInset:     2,
+			}, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+					buildPreviewTranscript(m, st, host)
+				})
+			})
 			buildPreviewInputBar(c, m, st)
 		})
 	})
 }
 
 func buildPreviewLangBar(c *ui.Context, m locales.Messages, st *State) {
-	r := theme.Reader()
 	ui.Row().Key("stream-preview-topbar").Style(
-		s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center),
+		s.Width(s.Fill), s.Justify(s.End), s.Align(s.Center), s.NoShrink(true),
 	).Children(func() {
-		ui.Row().Key("stream-preview-lang-pill").Role(ui.RoleRadioGroup).Label("Preview language").Style(
-			s.Padding(2), s.Gap(2), s.Radius(999), s.BorderWidth(1),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				bg := cur.SettingsNav.Mix(cur.Shell, cur.DarkMix)
-				return s.Of(s.Background(bg), s.BorderColor(cur.SettingsBorder))
-			}),
-		).Children(func() {
-			buildLangPillOption(c, m, st, "en", "EN", true)
-			buildLangPillOption(c, m, st, "zh", "中文", false)
-		})
-	})
-}
-
-func buildLangPillOption(c *ui.Context, m locales.Messages, st *State, key, label string, targetEn bool) {
-	r := theme.Reader()
-	isSel := func() bool { return st.previewEnSig.Get() == targetEn }
-	primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key:          "stream-preview-lang-" + key,
-		Label:        func() string { return label },
-		Tone:         primitive.ToneBare,
-		CustomRadius: 999,
-		Height:       22,
-		Padding:      s.Padding(0, 9),
-		Align:        s.Center,
-		Justify:      s.Center,
-		ShrinkZero:   true,
-		Role:         ui.RoleRadio,
-		Selected:     isSel,
-		ExtraStyle: []s.Attr{
-			s.Dynamic(func() s.Attr {
-				cur := r.Get()
-				if isSel() {
-					activeBg := cur.SettingsNavActive.Mix(cur.Card.Mix(cur.Ink, 0.10), cur.DarkMix)
-					bd := cur.SettingsBorder.Mix(cur.Line, cur.DarkMix)
-					return s.Of(s.Background(activeBg), s.BorderWidth(1), s.BorderColor(bd))
+		form.SegmentedWithSpec(form.SegmentedSpec{
+			Key:           "stream-preview-lang-pill",
+			Label:         func() string { return "Preview language" },
+			ItemKeyPrefix: "stream-preview-lang-",
+			Compact:       true,
+			Options: []form.SegmentedOption{
+				{Key: "en", Label: func() string { return "EN" }},
+				{Key: "zh", Label: func() string { return "中文" }},
+			},
+			ReadIndex: func() int {
+				if st.previewEnSig.Get() {
+					return 0
 				}
-				return s.Of(
-					s.Background(s.RGBA(0, 0, 0, 0)),
-					s.Hover(s.Background(cur.Ink.Alpha(0.05))),
-				)
-			}),
-		},
-		OnClick: func() {
-			st.SetPreviewEnglish(c, m, targetEn)
-		},
-		Children: func(_ primitive.InteractiveState) {
-			ui.Text(label).Style(
-				s.FontSize(11.5), s.SingleLine(true),
-				s.Dynamic(func() s.Attr {
-					cur := r.Get()
-					if isSel() {
-						return s.Of(s.FontWeight(600), s.TextColor(cur.Ink))
-					}
-					return s.Of(s.FontWeight(500), s.TextColor(cur.InkMuted))
-				}),
-			)
-		},
+				return 1
+			},
+			OnChange: func(idx int) {
+				if st.previewScroll != nil {
+					st.previewScroll.ScrollTo(0, 0)
+				}
+				st.SetPreviewEnglish(c, m, idx == 0)
+			},
+		})
 	})
 }
 
@@ -236,7 +213,7 @@ func buildPreviewInputBar(c *ui.Context, m locales.Messages, st *State) {
 
 	ui.Row().Key("stream-preview-input-bar").Style(
 		s.Width(s.Fill), s.Height(38), s.Padding(0, 5, 0, 14), s.Gap(8),
-		s.Align(s.Center), s.Radius(999),
+		s.Align(s.Center), s.Radius(999), s.NoShrink(true),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			bg := cur.SettingsNav.Mix(cur.Shell, cur.DarkMix)
 			return s.Background(bg)
@@ -276,8 +253,9 @@ func buildPreviewInputBar(c *ui.Context, m locales.Messages, st *State) {
 						bg := cur.Ink
 						return s.Of(s.Background(bg), s.Hover(s.Background(bg.Alpha(0.86))))
 					}
-					bg := cur.Card.Mix(cur.Ink, theme.Lerp(0.08, 0.14, cur.DarkMix))
-					return s.Of(s.Background(bg), s.Hover(s.Background(bg.Mix(cur.Ink, 0.08))))
+					bg := cur.Ink.Alpha(theme.Lerp(0.08, 0.14, cur.DarkMix))
+					hoverBg := cur.Ink.Alpha(theme.Lerp(0.14, 0.22, cur.DarkMix))
+					return s.Of(s.Background(bg), s.Hover(s.Background(hoverBg)))
 				}),
 			},
 			OnClick: func() {

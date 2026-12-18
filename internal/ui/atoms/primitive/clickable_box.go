@@ -19,6 +19,7 @@ const (
 	ToneGhost         BoxTone = iota // 透明底 → Hover CardHover → Press Elevated（菜单项/列表行/轻按钮）
 	ToneSoft                         // Card 浅底 → Hover CardHover → Press Elevated
 	ToneCard                         // Card 实底 + Line 描边
+	ToneInput                        // Input 实底 + Line 描边（对齐 TextField/Select 输入框表面）
 	ToneSecondary                    // CardHover 实底（次操作钮）
 	ToneOutline                      // 透明底 + Line 描边
 	TonePrimary                      // Ink 实底 + Shell 字（主按钮）
@@ -143,6 +144,18 @@ func ResolveBoxColors(p theme.Palette, tone BoxTone, active, selected, disabled 
 			Border: border, HoverBorder: p.LineFloat, PressBorder: p.LineFloat,
 			HasBorder: true,
 		}
+	case ToneInput:
+		border := p.Line
+		focusBorder := p.InkFaint.Alpha(0.55)
+		if highlighted {
+			border = focusBorder
+		}
+		return BoxColors{
+			Bg: p.Input, HoverBg: p.Input, PressBg: p.CardHover,
+			Fg: p.Ink, HoverFg: p.Ink, PressFg: p.Ink,
+			Border: border, HoverBorder: focusBorder, PressBorder: focusBorder,
+			HasBorder: true,
+		}
 	case ToneSecondary:
 		bg := p.CardHover
 		if highlighted {
@@ -221,8 +234,13 @@ func filledBoxColors(p theme.Palette, background, preferred s.Color) BoxColors {
 func resolveDisabledBoxColors(p theme.Palette, tone BoxTone) BoxColors {
 	switch tone {
 	case TonePrimary, ToneAccent, ToneDanger:
-		return BoxColors{Bg: p.CardHover, Fg: p.InkFaint}
-	case ToneCard, ToneOutline, ToneDangerOutline:
+		return BoxColors{
+			Bg:        p.Ink.Alpha(theme.Lerp(0.075, 0.11, p.DarkMix)),
+			Fg:        p.Ink.Alpha(theme.Lerp(0.38, 0.36, p.DarkMix)),
+			Border:    p.LineSoft,
+			HasBorder: true,
+		}
+	case ToneCard, ToneInput, ToneOutline, ToneDangerOutline:
 		return BoxColors{Bg: s.Transparent, Fg: p.InkFaint, Border: p.LineSoft, HasBorder: true}
 	case ToneSoft, ToneSecondary:
 		return BoxColors{Bg: p.Card, Fg: p.InkFaint}

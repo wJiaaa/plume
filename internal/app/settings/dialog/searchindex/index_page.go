@@ -132,9 +132,7 @@ func buildWorkspaceIndexSection(st *IndexState, host IndexHost, wsRoot, wsName s
 		buildSectionTitle(r, locales.SidxIndexSectionTitle)
 		ui.Column().Key("index-stats-card").Style(
 			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-			}),
+			table.SectionCardStyle(r),
 		).Children(func() {
 			buildWorkspaceHeaderRow(st, host, wsRoot, wsName, ic)
 			ui.DynamicOn(st.rev.Get, func(_ uint64) {
@@ -404,11 +402,11 @@ func buildSearchResultsList(res symbols.SearchResult, host IndexHost, wsRoot str
 	ui.Column().Key("index-search-results").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 		ui.Text(searchMatchSummaryText(len(res.Hits), res.TotalMatches)).Style(s.FontSize(theme.FontLabel), s.TextColor(inkFaint))
 		ui.Column().Style(
-			s.Width(s.Fill), s.BorderWidth(1), s.Gap(1), s.Overflow(s.Clip),
+			s.Width(s.Fill), s.BorderWidth(1), s.Gap(theme.Space2), s.Overflow(s.Clip),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Shell), s.BorderColor(cur.LineSoft))
 			}),
-		).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
+		).Children(func() {
 			for idx, raw := range res.Hits {
 				sym := raw.Symbol
 				loc := fmt.Sprintf("%s:%d", sym.File, sym.Line)

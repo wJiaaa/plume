@@ -86,7 +86,7 @@ func buildTaskCard(r ui.Reader[theme.Palette], st *pageState, initialTask plugin
 	card := ui.Column().Key(keyPrefix).Style(
 		s.Width(s.Fill), s.Overflow(s.Clip), s.BorderWidth(1), s.BorderColor(borderAnim.Get),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Shell.MixOklab(cur.Card, 0.40)))
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.SettingsCard))
 		}),
 	)
 
@@ -217,11 +217,8 @@ func buildCardHeader(
 				})
 			}
 			statusRow.Children(func() {
-				ui.Box().Style(s.Width(14), s.Height(14), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
-					ui.Show(func() bool { return statusMemo.Get() == cardStatusWaiting }, func() {
-						ui.Box().Style(s.Width(7), s.Height(7), s.Radius(3.5), s.NoShrink(true), s.Background(cols.warning))
-					})
-					ui.Show(func() bool { return statusMemo.Get() == cardStatusRunning }, func() {
+				ui.Show(func() bool { return statusMemo.Get() == cardStatusRunning }, func() {
+					ui.Box().Style(s.Width(14), s.Height(14), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 						buildBreatheDot(12, cols.accent, cols.violet, reducedFn)
 					})
 				})
@@ -230,7 +227,16 @@ func buildCardHeader(
 						return st.readCopy().Waiting
 					}
 					return st.readCopy().Running
-				}).Style(s.FontSize(theme.FontSmall), s.TextColor(cols.inkMuted), s.SingleLine(true))
+				}).Style(
+					s.FontSize(theme.FontSmall),
+					s.TextColor(func() s.Color {
+						if statusMemo.Get() == cardStatusWaiting {
+							return cols.warning()
+						}
+						return cols.inkMuted()
+					}),
+					s.SingleLine(true),
+				)
 			})
 		})
 

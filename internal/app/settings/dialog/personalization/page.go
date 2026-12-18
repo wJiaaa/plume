@@ -12,7 +12,6 @@ import (
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -42,7 +41,6 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 func buildInstructionsSection(m locales.Messages, st *State, host Host) {
 	c := ui.Current()
 	r := theme.Reader()
-	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	okColor := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ok })
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 
@@ -109,39 +107,32 @@ func buildInstructionsSection(m locales.Messages, st *State, host Host) {
 		})
 
 		hasErr := func() bool { return st.instErrSig.Get() != "" }
-		box := ui.Box().Key("pers-inst-box").Style(
-			s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.BorderWidth(1),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(
-					s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft),
-					s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
-					s.FocusWithin(s.BorderColor(cur.InkFaint.Alpha(0.55))),
-					s.When(hasErr, s.BorderColor(cur.Danger)),
-					theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
-				)
-			}),
-		)
-		box.Children(func() {
-			ta := ui.TextAreaBase(st.instDraftSig).
-				Placeholder(m.PersonalizationSampleRules()).
-				OnChange(func() {
-					st.InstructionsDraft = st.instDraftSig.Peek()
-					st.InstructionsSavedAt = time.Time{}
-					st.cancelSavedFeedback()
-					if st.InstructionsError != "" {
-						st.InstructionsError = ""
-						st.instErrSig.Set("")
-					}
-				})
-			ta.Key("pers-inst-input").
-				Style(
-					s.Width(s.Fill), s.MinHeight(140), s.MaxHeight(280),
-					s.Font("monospace"), s.FontSize(theme.FontControl), s.LineHeight(1.5),
-					s.TextColor(ink),
-				).
-				Ref(&st.InstructionsHandle).
-				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		box, input := form.TextArea(form.TextAreaSpec{
+			BoxKey:      "pers-inst-box",
+			InputKey:    "pers-inst-input",
+			Value:       st.instDraftSig,
+			Placeholder: func() string { return m.PersonalizationSampleRules() },
+			MinLines:    6,
+			MaxLines:    14,
+			FontSize:    theme.FontControl,
+			LineHeight:  1.5,
+			PadX:        theme.Space12,
+			PadY:        theme.Space10,
+			Ref:         &st.InstructionsHandle,
+			OnChange: func(draft string) {
+				st.InstructionsDraft = draft
+				st.InstructionsSavedAt = time.Time{}
+				st.cancelSavedFeedback()
+				if st.InstructionsError != "" {
+					st.InstructionsError = ""
+					st.instErrSig.Set("")
+				}
+			},
 		})
+		box.Style(theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Radius(cur.RCard), s.When(hasErr, s.BorderColor(cur.Danger)))
+		}))
+		input.Style(s.MinHeight(140), s.MaxHeight(280), s.Font("monospace"))
 
 		ui.Show(hasErr, func() {
 			ui.Text(st.instErrSig).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
@@ -160,9 +151,7 @@ func buildToneSection(m locales.Messages, st *State, _ Host) {
 		ui.Row().Key("pers-tone-card").Style(
 			s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16),
 			s.Align(s.Center), s.GapX(theme.Space12), s.GapY(theme.Space10), s.BorderWidth(1),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft), theme.CardShadowAttr(cur.DarkMix))
-			}),
+			table.SectionCardStyle(r),
 		).Children(func() {
 			ui.Column().Style(s.Grow(1), s.Basis(180), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Gap(2)).Children(func() {
 				ui.Text(m.PersonalizationToneTitle()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))

@@ -89,8 +89,8 @@ func (st *browserPanelState) buildInnerTabStrip(stateMemo *ui.Memo[*browserPanel
 			)
 			pill.Children(func() {
 				ui.Show(isDormantMemo.Get, func() {
-					ui.Box().Key(st.kp+"-tab-dormant-"+seg).Style(
-						s.Width(5), s.Height(5), s.Radius(999), s.NoShrink(true), s.Background(inkFaint),
+					ui.Icon(icons.Moon).Key(st.kp+"-tab-dormant-"+seg).Style(
+						s.Width(10), s.Height(10), s.NoShrink(true), s.TextColor(inkFaint),
 					)
 				})
 				ui.Text(func() string {

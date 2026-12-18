@@ -138,7 +138,7 @@ func buildPreviewWorkspaceCard(
 		s.Dynamic(func() s.Attr {
 			switch modeMemo.Get() {
 			case previewModeNarrow:
-				return s.Of(s.MinHeight(248), s.Radius(11))
+				return s.Of(s.Height(248), s.Radius(11))
 			case previewModeCompact:
 				return s.Of(s.Height(228), s.Radius(12))
 			default:
@@ -154,7 +154,7 @@ func buildPreviewWorkspaceCard(
 	workspace.Children(func() {
 		ui.DynamicOn(modeMemo.Get, func(mode previewLayoutMode) {
 			if mode == previewModeNarrow {
-				ui.Column().Key("motion-preview-narrow-layout").Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+				ui.Column().Key("motion-preview-narrow-layout").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 					buildPreviewTopNavCompact(m, st, r)
 					buildPreviewMainPane(m, st, r, mode)
 				})
@@ -181,7 +181,7 @@ func buildPreviewSidebar(m locales.Messages, st *State, r ui.Reader[theme.Palett
 		s.Width(sideW), s.Height(s.Fill), s.NoShrink(true),
 		s.Padding(10, 8), s.Gap(2), s.BorderWidth(0, 1, 0, 0),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.SettingsCardBorder))
+			return s.Of(s.Background(cur.SettingsBg), s.BorderColor(cur.SettingsCardBorder))
 		}),
 	).Children(func() {
 		buildPreviewGroupLabel(r, m.SettingsMotionPreviewSettingsGroup())
@@ -274,7 +274,7 @@ func buildPreviewTopNavCompact(m locales.Messages, st *State, r ui.Reader[theme.
 	ui.Column().Key("motion-preview-top-nav").Style(
 		s.Width(s.Fill), s.Padding(8, 10, 6, 10), s.Gap(4), s.BorderWidth(0, 0, 1, 0),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Background(cur.Sidebar), s.BorderColor(cur.SettingsCardBorder))
+			return s.Of(s.Background(cur.SettingsBg), s.BorderColor(cur.SettingsCardBorder))
 		}),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
@@ -340,7 +340,7 @@ func buildPreviewMainPane(m locales.Messages, st *State, r ui.Reader[theme.Palet
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 
 	ui.Column().Key("motion-preview-main").Style(
-		s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Padding(12, padX), s.Gap(8),
+		s.Grow(1), s.MinWidth(0), s.MinHeight(0), s.Height(s.Fill), s.Padding(12, padX), s.Gap(8),
 	).Children(func() {
 		// 1. 顶栏：面包屑标题（RevealLabel 零位移） + 右侧更多选项按钮。
 		ui.Row().Key("motion-preview-header").Style(
@@ -378,21 +378,24 @@ func buildPreviewMainPane(m locales.Messages, st *State, r ui.Reader[theme.Palet
 		})
 
 		// 2. 二级滑动指示器 TabStrip（复用生产 form.TabStrip，直连局部 Profile.Tab）。
-		form.TabStrip(form.TabStripSpec{
-			Key:      "motion-preview-tabs",
-			Variant:  form.TabVariantTrack,
-			Height:   26,
-			FontSize: 11.5,
-			ItemPadX: 10,
-			ActiveID: st.previewTabSig.Get,
-			OnSelect: func(id string) {
-				st.previewMenuOpenSig.Set(false)
-				st.previewTabSig.Set(id)
-			},
-			Items: []form.TabItem{
-				{ID: "overview", Label: func() string { return m.SettingsMotionPreviewTabOverview() }},
-				{ID: "options", Label: func() string { return m.SettingsMotionPreviewTabOptions() }},
-			},
+		// 因为父 Column 默认横向拉伸子项，套一层 Row 让底轨按固有内容宽度靠左贴合，避免右侧出现空槽。
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+			form.TabStrip(form.TabStripSpec{
+				Key:      "motion-preview-tabs",
+				Variant:  form.TabVariantTrack,
+				Height:   26,
+				FontSize: 11.5,
+				ItemPadX: 10,
+				ActiveID: st.previewTabSig.Get,
+				OnSelect: func(id string) {
+					st.previewMenuOpenSig.Set(false)
+					st.previewTabSig.Set(id)
+				},
+				Items: []form.TabItem{
+					{ID: "overview", Label: func() string { return m.SettingsMotionPreviewTabOverview() }},
+					{ID: "options", Label: func() string { return m.SettingsMotionPreviewTabOptions() }},
+				},
+			})
 		})
 
 		// 3. 模拟主内容卡片（复用生产 ContentReveal + BindBounds 安全缩放上限 + Switch 控件反馈）。
@@ -400,7 +403,8 @@ func buildPreviewMainPane(m locales.Messages, st *State, r ui.Reader[theme.Palet
 			s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.Padding(11, 13), s.Gap(8),
 			s.Radius(10), s.BorderWidth(1),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Background(cur.Card), s.BorderColor(cur.SettingsCardBorder))
+				bg := cur.SettingsBg.Mix(cur.SettingsCard, cur.DarkMix)
+				return s.Of(s.Background(bg), s.BorderColor(cur.SettingsCardBorder))
 			}),
 			contentReveal.Attr(),
 		)
