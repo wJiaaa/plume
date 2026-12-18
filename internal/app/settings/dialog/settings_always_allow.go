@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -89,19 +90,14 @@ func (v grantView) matches(query string) bool {
 
 // describeGrant 把授权主题翻成人话；认不出的主题原样显示在「其他」里，保证新类型不会凭空消失。
 func describeGrant(m locales.Messages, g agent.AlwaysAllowGrant, owner string) grantView {
-	v := grantView{grant: g, kind: grantOther, icon: icons.Lock, title: g.Subject, owner: owner}
 	subject := strings.TrimSpace(g.Subject)
+	v := grantView{grant: g, kind: grantOther, icon: icons.Lock, title: g.Subject, owner: owner}
 	if origin, ok := strings.CutPrefix(subject, "browser:site:"); ok {
-		host := origin
-		if u, err := url.Parse(origin); err == nil && u.Host != "" {
-			host = u.Host
-			if u.Scheme != "https" {
-				v.detail = origin
-			}
-		}
-		v.kind, v.icon, v.title = grantSite, icons.Globe, m.SettingsAlwaysAllowVisit(host)
+		host, detail := siteHost(origin)
+		v.kind, v.icon = grantSite, icons.Globe
+		v.title, v.detail, v.full = m.SettingsAlwaysAllowVisit(host), detail, origin
 	} else if path, ok := strings.CutPrefix(subject, "browser:file:"); ok {
-		v.setPath(m.SettingsAlwaysAllowOpen, path, icons.FileCode)
+		v.setPath(m.SettingsAlwaysAllowOpen, localFilePath(path), icons.FileCode)
 	} else if path, ok := strings.CutPrefix(subject, "read:"); ok {
 		v.setPath(m.SettingsAlwaysAllowRead, path, icons.FileText)
 	} else if path, ok := strings.CutPrefix(subject, "write:"); ok {
@@ -111,11 +107,52 @@ func describeGrant(m locales.Messages, g agent.AlwaysAllowGrant, owner string) g
 		v.kind, v.icon, v.mono, v.full = grantCommand, icons.SquareTerminal, true, cmd
 		v.title = strings.Join(strings.Fields(cmd), " ")
 	} else if site, ok := strings.CutPrefix(subject, "browser:eval:"); ok {
-		v.icon, v.title = icons.Code2, m.SettingsAlwaysAllowRunScript(site)
+		// 浏览器插件按网页来源记授权（https://example.com），取不到地址时记成 current-tab。
+		v.icon, v.full = icons.Code2, site
+		if site == "current-tab" {
+			v.title, v.full = m.SettingsAlwaysAllowRunScriptCurrentTab(), ""
+		} else {
+			host, detail := siteHost(site)
+			v.title, v.detail = m.SettingsAlwaysAllowRunScript(host), detail
+		}
 	} else if server, tool, ok := splitMCPToolName(subject); ok {
-		v.icon, v.title = icons.Plug, m.SettingsAlwaysAllowMcpTool(tool, server)
+		// 悬停给出完整工具名：服务名里带双下划线时这里会拆错，原名能让用户认出是哪个工具。
+		v.icon, v.title, v.full = icons.Plug, m.SettingsAlwaysAllowMcpTool(tool, server), subject
+	} else if utf8.RuneCountInString(subject) > alwaysAllowPathRunes {
+		// 认不出的主题原样当标题，长到会被省略时悬停给出全文。
+		v.full = subject
 	}
 	return v
+}
+
+// siteHost 取网页来源里给人看的主机名；不是 https 时把完整来源放进明细，免得用户把 http 站当成 https。
+func siteHost(origin string) (host, detail string) {
+	host = origin
+	if u, err := url.Parse(origin); err == nil && u.Host != "" {
+		host = u.Host
+		if u.Scheme != "https" {
+			detail = origin
+		}
+	}
+	return host, detail
+}
+
+// localFilePath 把浏览器记下的本地网页地址还原成文件路径。浏览器插件原样记下用户给的地址，
+// 可能是 file:// 链接：路径带百分号编码，Windows 的 file:///C:/… 还多一个前导斜杠，不还原就缩短不了家目录。
+func localFilePath(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if len(raw) < len("file://") || !strings.EqualFold(raw[:len("file://")], "file://") {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Path == "" {
+		return raw[len("file://"):]
+	}
+	p := u.Path
+	if len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+		p = p[1:]
+	}
+	return filepath.FromSlash(p)
 }
 
 func (v *grantView) setPath(verb func(string) string, path string, icon *ui.SVG) {
@@ -193,15 +230,19 @@ func (a *view) alwaysAllowGrants() []agent.AlwaysAllowGrant {
 	return a.app.RT.Data.AlwaysAllow.List()
 }
 
-func (a *view) changeAlwaysAllow(apply func(*agent.AlwaysAllowStore) error) {
+// changeAlwaysAllow 改动授权名单并刷新设置；写盘失败时弹错误提示并返回 false，调用方据此决定弹窗关不关。
+func (a *view) changeAlwaysAllow(apply func(*agent.AlwaysAllowStore) error) bool {
 	if a.app.RT == nil || a.app.RT.Data == nil || a.app.RT.Data.AlwaysAllow == nil {
-		return
+		return false
 	}
-	if err := apply(a.app.RT.Data.AlwaysAllow); err != nil {
-		a.app.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+	err := apply(a.app.RT.Data.AlwaysAllow)
+	if err != nil {
+		// 因为只抛系统错误原文时用户看不出撤销到底成没成，所以先说清没撤成、改动没保存，再附上原因。
+		a.app.PushToast(ui.Toast{Title: locales.SettingsAlwaysAllowSaveFailed(err.Error()), Type: "error"})
 	}
 	a.app.SyncSettingsSignals()
 	a.app.Signals.Notify(kit.DomainSettings)
+	return err == nil
 }
 
 // buildAlwaysAllowRow 在常规页只放一行摘要：记住了几项、点「管理」打开完整清单。
@@ -232,18 +273,27 @@ func (a *view) buildAlwaysAllowRow(m locales.Messages) {
 // buildAlwaysAllowOverlays 挂载管理弹窗与「全部撤销」确认框，由设置子浮层总入口在常规页打开时调用。
 func (a *view) buildAlwaysAllowOverlays(m locales.Messages) {
 	dlg := a.host.alwaysAllowDialog()
+	ss := a.app.SettingsSignals()
+	count := func() int {
+		_ = ss.AlwaysAllowRev.Get()
+		return len(a.alwaysAllowGrants())
+	}
+	// 确认框开着时名单被别处清空（如审批卡上撤销了最后一条），就收起确认框，不显示「撤销全部 0 项」，
+	// 也免得管理弹窗一直被确认框拦着关不掉。
+	ui.Watch(count, func(n, _ int) {
+		if n == 0 && dlg.confirm.Peek() {
+			dlg.confirm.Set(false)
+		}
+	})
 	ui.Show(dlg.open.Get, func() {
 		a.buildAlwaysAllowDialog(m, dlg)
 	})
-	ui.Show(func() bool { return dlg.open.Get() && dlg.confirm.Get() }, func() {
-		ss := a.app.SettingsSignals()
+	ui.Show(func() bool { return dlg.open.Get() && dlg.confirm.Get() && count() > 0 }, func() {
 		ui.DynamicOn(ss.AlwaysAllowRev.Get, func(uint64) {
-			r := theme.Reader()
 			overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 				BackdropKey:  "always-allow-clear-backdrop",
 				DialogKey:    "always-allow-clear-confirm",
 				Icon:         icons.Lock,
-				IconColor:    r.Peek().Danger,
 				Title:        m.SettingsAlwaysAllowClearTitle(len(a.alwaysAllowGrants())),
 				Detail:       m.SettingsAlwaysAllowClearDetail(),
 				CancelKey:    "always-allow-clear-cancel",
@@ -253,8 +303,12 @@ func (a *view) buildAlwaysAllowOverlays(m locales.Messages) {
 				ConfirmTone:  overlay.DialogToneDanger,
 				OnCancel:     func() { dlg.confirm.Set(false) },
 				OnConfirm: func() {
-					a.changeAlwaysAllow((*agent.AlwaysAllowStore).Clear)
-					a.host.closeAlwaysAllow()
+					// 写盘失败时只收起确认框，管理弹窗留着：名单还在，用户能看到并重试。
+					if a.changeAlwaysAllow((*agent.AlwaysAllowStore).Clear) {
+						a.host.closeAlwaysAllow()
+						return
+					}
+					dlg.confirm.Set(false)
 				},
 			})
 		})
@@ -273,11 +327,12 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 		return len(a.alwaysAllowGrants())
 	}
 	type listKey struct {
-		rev   uint64
-		query string
+		rev, plugins uint64
+		query        string
 	}
 	// 因为弹窗上下居中，列表一变矮整个弹窗就收拢，搜索框和下一行的「撤销」都会跟着挪位；
-	// 所以在内容将要变少前（改搜索词、撤销一条）先记下列表此刻的高度当下限，弹窗开着期间只增不减。
+	// 所以在内容将要变少前（改搜索词、撤销一条）先记下列表视口此刻的高度当下限，弹窗开着期间只增不减。
+	// 下限取的是视口高度，不会撑出滚动条；窗口尺寸一变就作废重记，否则窗口拉矮后列表仍撑着旧高度，空状态会被挤出视口。
 	floor := ui.NewSignal(float32(0))
 	var listView ui.Element
 	holdHeight := func() {
@@ -285,6 +340,14 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 			floor.Set(h)
 		}
 	}
+	ui.Watch(ui.Current().Size().Get, func(cur, prev ui.Size) {
+		if prev != (ui.Size{}) && cur != prev {
+			floor.Set(0)
+		}
+	})
+	scroll := ui.NewScrollState()
+	// 因为搜索框出现后列表能一次看完的条数不变，开着弹窗时撤到不满 6 条也留着它，免得弹窗突然收一截、按钮跳走。
+	searchShown := false
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey: "always-allow-backdrop",
 		DialogKey:   "always-allow-dialog",
@@ -301,7 +364,12 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 					})
 					ui.Text(m.SettingsAlwaysAllowDetail()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.TextColor(inkMuted))
 				})
-				ui.Show(func() bool { return query.Get() != "" || total() >= alwaysAllowSearchMin }, func() {
+				ui.Show(func() bool {
+					if query.Get() != "" || total() >= alwaysAllowSearchMin {
+						searchShown = true
+					}
+					return searchShown
+				}, func() {
 					// 因为搜索框外框带 Grow(1)，直接放进纵向列会被撑高，所以套一层横向行，让它只横向铺满。
 					ui.Row().Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
 						form.SearchBox(form.SearchBoxSpec{
@@ -317,19 +385,29 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 				})
 				// 因为摘要写着记住了几项，弹窗却只露出一部分时用户不知道还能往下翻，
 				// 所以窗口够高就把列表放到 560 高一次看完；放不下时常显滚动条并上下渐隐，提示还有内容。
-				listView = layout.NativeScroll("always-allow-scroll", nil, layout.NativeScrollOptions{
+				listView = layout.NativeScroll("always-allow-scroll", scroll, layout.NativeScrollOptions{
 					MinHeight: 96, MaxHeight: 560, Grow: true, Shrink: true, Label: m.SettingsAlwaysAllowTitle(),
 					AlwaysShowBar:  true,
 					EdgeFadeColor:  theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Float }),
 					EdgeFadeHeight: 20,
 				}, func() {
 					ui.Column().Key("always-allow-list").Style(s.Width(s.Fill), s.MinHeight(func() s.Length { return s.Px(floor.Get()) })).Children(func() {
-						ui.DynamicOn(func() listKey { return listKey{rev: ss.AlwaysAllowRev.Get(), query: query.Get()} }, func(k listKey) {
+						// 插件目录可能在弹窗打开后才加载完，归属名要跟着从命名空间换成显示名。
+						ui.DynamicOn(func() listKey {
+							return listKey{rev: ss.AlwaysAllowRev.Get(), plugins: a.app.Signals.Watch(kit.DomainPlugins), query: query.Get()}
+						}, func(k listKey) {
 							a.buildAlwaysAllowList(m, k.query, holdHeight)
 						})
 					})
 				})
-				ui.Watch(query.Get, func(string, string) { holdHeight() })
+				// 换搜索词时先保住高度，再回到列表顶部：滚到底后再搜，唯一的匹配项不能停在视口上方看不见。
+				ui.Watch(query.Get, func(cur, prev string) {
+					if cur == prev {
+						return
+					}
+					holdHeight()
+					scroll.ScrollTo(0, 0)
+				})
 				ui.Row().Key("always-allow-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 					ui.Show(func() bool { return total() > 0 }, func() {
 						action.Button(action.ButtonSpec{
@@ -391,8 +469,9 @@ func (a *view) buildAlwaysAllowList(m locales.Messages, query string, hold func(
 					ui.Text(titles[kind]).Style(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(inkMuted))
 					ui.Text(strconv.Itoa(len(items))).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(inkFaint))
 				})
-				for i, v := range items {
-					a.buildAlwaysAllowItem(m, "always-allow-item-"+strconv.Itoa(kind)+"-"+strconv.Itoa(i), v, hold)
+				// 行键取授权本身（插件 + 主题），撤销一条后下一条不会顶替它的键，串用悬停与提示状态。
+				for _, v := range items {
+					a.buildAlwaysAllowItem(m, "always-allow-item-"+v.grant.Plugin+"\x00"+v.grant.Subject, v, hold)
 				}
 			})
 		}
@@ -428,7 +507,8 @@ func (a *view) buildAlwaysAllowItem(m locales.Messages, key string, v grantView,
 					return
 				}
 				ui.Text(v.detail).Style(caption, s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0))
-				ui.Text(" · "+v.owner).Style(caption, s.NoShrink(true))
+				// 超长的插件名或 MCP 服务名最多占六成宽，免得把位置挤没、顶到「撤销」按钮。
+				ui.Text(" · "+v.owner).Style(caption, s.NoShrink(true), s.MaxWidth(s.Percent(60)), s.Ellipsis("…"))
 			})
 		})
 		grant := v.grant

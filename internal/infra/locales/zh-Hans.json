@@ -4382,6 +4382,7 @@
     }
   },
   "settingsAlwaysAllowRunScript": "在 {site} 运行网页脚本",
+  "settingsAlwaysAllowRunScriptCurrentTab": "在当前标签页运行网页脚本",
   "@settingsAlwaysAllowRunScript": {
     "placeholders": {
       "site": {
@@ -4420,6 +4421,14 @@
     }
   },
   "settingsAlwaysAllowClearDetail": "撤销后，这些操作下次都会重新弹出审批。",
+  "settingsAlwaysAllowSaveFailed": "没能撤销，改动没有保存：{reason}",
+  "@settingsAlwaysAllowSaveFailed": {
+    "placeholders": {
+      "reason": {
+        "type": "String"
+      }
+    }
+  },
   "settingsProjectConfigTitle": "项目配置：{name}",
   "@settingsProjectConfigTitle": {
     "placeholders": {

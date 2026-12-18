@@ -55,7 +55,7 @@ func TestAlwaysAllowManageDialog(t *testing.T) {
 		{Subject: "write:/tmp/plume-demo/main.go", Plugin: "plume.tools"},
 		{Subject: "bash:git status   --short"},
 		{Subject: "bash:" + longAlwaysAllowCommand},
-		{Subject: "browser:eval:example.com", Plugin: "plume.browser"},
+		{Subject: "browser:eval:https://example.com", Plugin: "plume.browser"},
 		{Subject: "mcp__github__create_issue", Plugin: "plume.mcp"},
 		{Subject: "mcp__unparsed_9f2c1a7b", Plugin: "plume.mcp"},
 		{Subject: "custom:thing", Plugin: "someone.else"},
@@ -202,7 +202,7 @@ func TestAlwaysAllowManageDialog(t *testing.T) {
 	if n := len(h.app.RT.Data.AlwaysAllow.List()); n != 0 {
 		t.Fatalf("确认后应全部撤销，剩余 %d 条", n)
 	}
-	if h.tester.HasText("撤销全部 10 项授权？") || h.tester.HasText("在 example.com 运行网页脚本") {
+	if h.tester.HasText("撤销全部 9 项授权？") || h.tester.HasText("在 example.com 运行网页脚本") {
 		t.Fatal("全部撤销后确认框与管理弹窗都应关闭")
 	}
 	if setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.dialogHost) {

@@ -18121,6 +18121,18 @@ func (msgs Messages) SettingsAlwaysAllowRunScript(site string) string {
 	return Catalog.Format(msgs.locale, "settingsAlwaysAllowRunScript", map[string]any{"site": site})
 }
 
+// SettingsAlwaysAllowRunScriptCurrentTab says "在当前标签页运行网页脚本"
+// in the language the app shows.
+func SettingsAlwaysAllowRunScriptCurrentTab() string {
+	return Catalog.Say("settingsAlwaysAllowRunScriptCurrentTab", nil)
+}
+
+// SettingsAlwaysAllowRunScriptCurrentTab says "在当前标签页运行网页脚本"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowRunScriptCurrentTab() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowRunScriptCurrentTab", nil)
+}
+
 // SettingsAlwaysAllowMcpTool says "调用 {server} 的 {tool}"
 // in the language the app shows.
 func SettingsAlwaysAllowMcpTool(tool string, server string) string {
@@ -18185,6 +18197,18 @@ func SettingsAlwaysAllowClearDetail() string {
 // in the language of msgs.
 func (msgs Messages) SettingsAlwaysAllowClearDetail() string {
 	return Catalog.Format(msgs.locale, "settingsAlwaysAllowClearDetail", nil)
+}
+
+// SettingsAlwaysAllowSaveFailed says "没能撤销，改动没有保存：{reason}"
+// in the language the app shows.
+func SettingsAlwaysAllowSaveFailed(reason string) string {
+	return Catalog.Say("settingsAlwaysAllowSaveFailed", map[string]any{"reason": reason})
+}
+
+// SettingsAlwaysAllowSaveFailed says "没能撤销，改动没有保存：{reason}"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowSaveFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowSaveFailed", map[string]any{"reason": reason})
 }
 
 // SettingsProjectConfigTitle says "项目配置：{name}"
