@@ -46,7 +46,7 @@ func buildPluginsReserveTab(st *stateext.HubState, sig *extmarket.HubSignals, ho
 		ui.Row().Key("ext-plugins-roadmap").Style(
 			s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space12), s.BorderWidth(1), s.Align(s.Center),
 			theme.StyleOf(lc.R, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card.Alpha(theme.Lerp(0.55, 0.45, cur.DarkMix))), s.BorderColor(cur.LineSoft))
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 			}),
 		).Children(func() {
 			ui.Box().Style(
@@ -207,7 +207,7 @@ func buildConnectorToolsPanel(
 		return out
 	}, slices.Equal)
 	toolBox := theme.StyleOf(lc.R, func(cur theme.Palette) s.Attr {
-		return s.Of(s.Radius(cur.RSM), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		return s.Of(s.Radius(cur.RSM), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 	})
 
 	ui.Column().Key("ext-conn-tools-panel-" + serverID).Style(connectorSubPanelStyle(lc)...).Children(func() {

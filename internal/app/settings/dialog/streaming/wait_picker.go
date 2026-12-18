@@ -105,19 +105,19 @@ func buildWaitIndicatorCard(c *ui.Context, m locales.Messages, st *State, host H
 			s.BorderWidth(1),
 			s.Dynamic(func() s.Attr {
 				cur := r.Get()
+				hoverTrans := theme.HoverWithAttr(motion.HoverColorsSpec(), cur.Animating)
 				if isSelected() {
 					return s.Of(
 						s.Background(cur.Accent.Alpha(theme.Lerp(0.065, 0.12, cur.DarkMix))),
 						s.BorderColor(cur.Accent.Alpha(theme.Lerp(0.45, 0.62, cur.DarkMix))),
+						hoverTrans,
 					)
 				}
-				idleBg := cur.SettingsBg.Mix(cur.Shell.Alpha(0.55), cur.DarkMix)
-				hoverBg := cur.SettingsNav.Mix(cur.CardHover, cur.DarkMix)
 				return s.Of(
-					s.Background(idleBg),
-					s.BorderColor(s.RGBA(0, 0, 0, 0)),
-					s.Hover(s.Background(hoverBg)),
-					theme.HoverWithAttr(motion.HoverColorsSpec(), cur.Animating),
+					s.Background(cur.SettingsBg),
+					s.BorderColor(cur.SettingsCardBorder),
+					s.Hover(s.Of(s.Background(cur.SettingsNavHover), s.BorderColor(cur.SettingsBorder))),
+					hoverTrans,
 				)
 			}),
 		},

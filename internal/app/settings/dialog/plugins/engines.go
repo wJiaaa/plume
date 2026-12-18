@@ -12,6 +12,7 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -92,9 +93,7 @@ func buildPluginEnginesSection(m locales.Messages, st *State, host Host, item st
 				})
 				ui.Column().Key("plugin-detail-engines-card-"+cur.ID).Style(
 					s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
-					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-						return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-					}),
+					table.SectionCardStyle(r),
 				).Children(func() {
 					for idx, eng := range cur.Engines {
 						buildPluginEngineEntry(m, st, host, cur, eng, "plugin-detail-eng-", true, idx > 0)

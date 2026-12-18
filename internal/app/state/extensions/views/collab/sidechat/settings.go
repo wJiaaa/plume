@@ -259,7 +259,17 @@ func (c *settingsController) buildRoot() {
 	mutedCol := theme.ColorOf(c.r, palMuted)
 	faintCol := theme.ColorOf(c.r, palFaint)
 
-	ui.Column().Key(c.viewKey).Style(s.Width(s.Fill), s.Gap(theme.Space12)).Children(func() {
+	ui.Column().Key(c.viewKey).Style(
+		s.Width(s.Fill), s.Padding(theme.Space16), s.Gap(theme.Space12), s.BorderWidth(1), s.Overflow(s.Clip),
+		theme.StyleOf(c.r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RCard),
+				s.Background(cur.SettingsCard),
+				s.BorderColor(cur.SettingsCardBorder),
+				theme.CardShadowAttr(cur.DarkMix),
+			)
+		}),
+	).Children(func() {
 		// 1. 跟随主会话模型开关。
 		ui.Row().Key(c.viewKey+"-follow-row").Style(
 			s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10),
@@ -333,8 +343,8 @@ func (c *settingsController) buildRoot() {
 		// 5. 快捷键提示行。
 		ui.Row().Key(c.viewKey+"-shortcuts").Style(
 			s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10), s.Wrap(true),
-			s.Padding(theme.Space8, 0, 0, 0), s.BorderWidth(1, 0, 0, 0),
-			s.BorderColor(theme.ColorOf(c.r, palLineSoft)),
+			s.Padding(theme.Space10, 0, 0, 0), s.BorderWidth(1, 0, 0, 0),
+			s.BorderColor(theme.ColorOf(c.r, func(cur theme.Palette) s.Color { return cur.SettingsCardBorder })),
 		).Children(func() {
 			ui.Text(textSettingsShortcutsLabel).Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium), s.TextColor(mutedCol),
@@ -374,7 +384,7 @@ func (c *settingsController) buildSettingsModelControl() {
 		s.Height(theme.HeightDefault), s.Padding(0, theme.Space10), s.BorderWidth(1),
 		s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 		theme.StyleOf(c.r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 		}),
 	).Children(func() {
 		ui.Text(displayFn).Style(
@@ -434,7 +444,7 @@ func buildKeycapHint(r ui.Reader[theme.Palette], labelFn func() string, keys str
 			s.Height(theme.HeightXS), s.Padding(0, theme.Space6), s.BorderWidth(1),
 			s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RXS), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+				return s.Of(s.Radius(cur.RXS), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 			}),
 		).Children(func() {
 			ui.Text(keys).Style(

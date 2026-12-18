@@ -344,10 +344,10 @@ func NewLiveColors() LiveColors {
 	}
 }
 
-// CardBox 返回标准 Card 底 + LineSoft 边框 + RBtn 圆角的响应式样式。
+// CardBox 返回标准 SettingsCard 底 + SettingsCardBorder 边框 + RBtn 圆角的响应式样式。
 func (c LiveColors) CardBox() s.Attr {
 	return theme.StyleOf(c.R, func(cur theme.Palette) s.Attr {
-		return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+		return s.Of(s.Radius(cur.RBtn), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 	})
 }
 

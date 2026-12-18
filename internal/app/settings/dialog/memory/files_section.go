@@ -74,9 +74,7 @@ func buildProjectMemorySection(r ui.Reader[theme.Palette], st *State, host Host,
 
 			ui.Column().Key("memory-files-card").Style(
 				s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
-				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-					return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-				}),
+				table.SectionCardStyle(r),
 			).Children(func() {
 				buildProjectContextBar(r, st, host, wsRoot, wsName, ic, reducedFn)
 
@@ -211,7 +209,7 @@ func buildProjectContextBar(r ui.Reader[theme.Palette], st *State, host Host, ws
 					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 						openBorder := cur.Accent.Alpha(theme.Lerp(0.45, 0.55, cur.DarkMix))
 						return s.Of(
-							s.Background(cur.Card), s.BorderColor(cur.Line),
+							s.Background(cur.Input), s.BorderColor(cur.Line),
 							s.Hover(s.Background(cur.CardHover)),
 							s.When(openSig, s.Background(cur.CardHover), s.BorderColor(openBorder)),
 							theme.HoverAttr(cur.Animating),

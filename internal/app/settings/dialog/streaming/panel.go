@@ -11,6 +11,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -41,77 +42,48 @@ func effectMeta(m locales.Messages, eff markdown.StreamEffectKind) (title, desc 
 }
 
 func buildEffectTabsBar(c *ui.Context, m locales.Messages, st *State) {
-	r := theme.Reader()
-	ui.Row().Key("stream-effect-tabs").Role(ui.RoleRadioGroup).Label(m.SettingsStreamingTitle()).Style(
-		s.Width(s.Fill), s.Height(36), s.Padding(3), s.Gap(3), s.Radius(10),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			bg := cur.Ink.Alpha(theme.Lerp(0.045, 0.06, cur.DarkMix))
-			return s.Background(bg)
-		}),
-	).Children(func() {
-		for _, eff := range markdown.AllStreamEffects {
-			kind := eff
-			label, _, icon := effectMeta(m, kind)
-			isSel := func() bool { return st.cfgSig.Get().Effect == kind }
-			primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:          "stream-tab-" + string(kind),
-				Label:        func() string { return label },
-				Tone:         primitive.ToneBare,
-				CustomRadius: 7,
-				Height:       30,
-				Gap:          5,
-				Align:        s.Center,
-				Justify:      s.Center,
-				Role:         ui.RoleRadio,
-				Selected:     isSel,
-				ExtraStyle: []s.Attr{
-					s.Grow(1), s.Basis(0), s.MinWidth(0),
-					s.Dynamic(func() s.Attr {
-						cur := r.Get()
-						if isSel() {
-							activeBg := cur.SettingsNavActive.Mix(cur.Elevated, cur.DarkMix)
-							return s.Of(s.Background(activeBg), theme.PillShadowAttr(cur.DarkMix))
-						}
-						hoverBg := cur.Ink.Alpha(theme.Lerp(0.04, 0.06, cur.DarkMix))
-						return s.Of(
-							s.Background(s.RGBA(0, 0, 0, 0)),
-							s.Hover(s.Background(hoverBg)),
-						)
-					}),
-				},
-				OnClick: func() {
-					cur := st.cfgSig.Peek()
-					if cur.Effect == kind {
-						st.StartReplay(c, m, true)
-						return
-					}
-					cur.Effect = kind
-					st.ApplyConfig(c, m, cur, true, false)
-				},
-				Children: func(_ primitive.InteractiveState) {
-					ui.Icon(icon).Style(
-						s.Width(13), s.Height(13), s.NoShrink(true),
-						s.TextColor(func() s.Color {
-							cur := r.Get()
-							if isSel() {
-								return cur.Accent
-							}
-							return cur.IconMuted
-						}),
-					)
-					ui.Text(label).Style(
-						s.FontSize(12), s.SingleLine(true),
-						s.Dynamic(func() s.Attr {
-							cur := r.Get()
-							if isSel() {
-								return s.Of(s.FontWeight(theme.WeightSemibold), s.TextColor(cur.Ink))
-							}
-							return s.Of(s.FontWeight(theme.WeightRegular), s.TextColor(cur.InkMuted))
-						}),
-					)
-				},
-			})
+	opts := make([]form.SegmentedOption, len(markdown.AllStreamEffects))
+	for i, eff := range markdown.AllStreamEffects {
+		kind := eff
+		label, _, icon := effectMeta(m, kind)
+		opts[i] = form.SegmentedOption{
+			Key:   string(kind),
+			Label: func() string { return label },
+			Icon:  icon,
 		}
+	}
+
+	form.SegmentedWithSpec(form.SegmentedSpec{
+		Key:              "stream-effect-tabs",
+		Label:            func() string { return m.SettingsStreamingTitle() },
+		ItemKeyPrefix:    "stream-tab-",
+		FillWidth:        true,
+		AccentActiveIcon: true,
+		Options:          opts,
+		ReadIndex: func() int {
+			cur := st.cfgSig.Get().Effect
+			for i, eff := range markdown.AllStreamEffects {
+				if eff == cur {
+					return i
+				}
+			}
+			return -1
+		},
+		OnChange: func(idx int) {
+			if idx < 0 || idx >= len(markdown.AllStreamEffects) {
+				return
+			}
+			kind := markdown.AllStreamEffects[idx]
+			cur := st.cfgSig.Peek()
+			if cur.Effect == kind {
+				return
+			}
+			cur.Effect = kind
+			st.ApplyConfig(c, m, cur, true, false)
+		},
+		OnReselect: func(int) {
+			st.StartReplay(c, m, true)
+		},
 	})
 }
 

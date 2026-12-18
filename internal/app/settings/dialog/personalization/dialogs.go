@@ -8,6 +8,7 @@ import (
 	"plume/internal/core/agent/prompt"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
@@ -215,44 +216,54 @@ func buildPresetEditorFields(r ui.Reader[theme.Palette], m locales.Messages, ed 
 
 		ui.Column().Key("pers-ed-id-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 			ui.Text(m.PromptPresetIdentityLabel()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-			ui.Box().Key("pers-ed-id-box").Style(fieldBoxAttr, s.Padding(theme.Space8, theme.Space10)).Children(func() {
-				ta := ui.TextAreaBase(idSig).
-					Placeholder(m.PromptPresetIdentityHint()).
-					OnChange(func() {
-						ed.Identity = idSig.Peek()
-						clearTransient()
-					}).
-					Key("pers-ed-id-in").
-					Style(
-						s.Width(s.Fill), s.MinHeight(68), s.MaxHeight(120),
-						s.Font("monospace"), s.FontSize(theme.FontControl), s.LineHeight(1.45),
-						s.TextColor(ink),
-					).
-					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
-				if ed.Builtin && ed.FocusField {
-					ed.FocusField = false
-					ta.AutoFocus()
-				}
+			_, ta := form.TextArea(form.TextAreaSpec{
+				BoxKey:      "pers-ed-id-box",
+				InputKey:    "pers-ed-id-in",
+				Value:       idSig,
+				Label:       func() string { return m.PromptPresetIdentityLabel() },
+				Placeholder: func() string { return m.PromptPresetIdentityHint() },
+				MinLines:    3,
+				MaxLines:    6,
+				FontSize:    theme.FontControl,
+				LineHeight:  1.45,
+				PadX:        theme.Space10,
+				PadY:        theme.Space8,
+				BorderWidth: 1,
+				FocusAccent: true,
+				OnChange: func(v string) {
+					ed.Identity = v
+					clearTransient()
+				},
 			})
+			ta.Style(s.MinHeight(68), s.MaxHeight(120), s.Font("monospace"))
+			if ed.Builtin && ed.FocusField {
+				ed.FocusField = false
+				ta.AutoFocus()
+			}
 		})
 
 		ui.Column().Key("pers-ed-guide-wrap").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 			ui.Text(m.PromptPresetGuidelinesLabel()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
-			ui.Box().Key("pers-ed-guide-box").Style(fieldBoxAttr, s.Padding(theme.Space8, theme.Space10)).Children(func() {
-				ui.TextAreaBase(guideSig).
-					Placeholder(m.PromptPresetGuidelinesHint()).
-					OnChange(func() {
-						ed.Guidelines = guideSig.Peek()
-						clearTransient()
-					}).
-					Key("pers-ed-guide-in").
-					Style(
-						s.Width(s.Fill), s.MinHeight(180), s.MaxHeight(260),
-						s.Font("monospace"), s.FontSize(theme.FontControl), s.LineHeight(1.45),
-						s.TextColor(ink),
-					).
-					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			_, guideTa := form.TextArea(form.TextAreaSpec{
+				BoxKey:      "pers-ed-guide-box",
+				InputKey:    "pers-ed-guide-in",
+				Value:       guideSig,
+				Label:       func() string { return m.PromptPresetGuidelinesLabel() },
+				Placeholder: func() string { return m.PromptPresetGuidelinesHint() },
+				MinLines:    8,
+				MaxLines:    14,
+				FontSize:    theme.FontControl,
+				LineHeight:  1.45,
+				PadX:        theme.Space10,
+				PadY:        theme.Space8,
+				BorderWidth: 1,
+				FocusAccent: true,
+				OnChange: func(v string) {
+					ed.Guidelines = v
+					clearTransient()
+				},
 			})
+			guideTa.Style(s.MinHeight(180), s.MaxHeight(260), s.Font("monospace"))
 		})
 
 		ui.Show(func() bool { return errSig.Get() != "" }, func() {

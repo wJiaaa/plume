@@ -37,6 +37,19 @@ func SectionBlockWithAction(title string, headerAction func(), rows func()) {
 	ReactiveSectionBlock(titleFn, headerAction, rows)
 }
 
+// SectionCardStyle 返回全站设置页权威卡片表面样式（浅色纯白浮卡 + 空气微影，深色柔和提亮底）。
+// 供无法直接复用 SectionBlock（需自定义内部布局/内边距）的设置卡片共享单一事实源。
+func SectionCardStyle(r ui.Reader[theme.Palette]) s.Attr {
+	return theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		return s.Of(
+			s.Radius(cur.RCard),
+			s.Background(cur.SettingsCard),
+			s.BorderColor(cur.SettingsCardBorder),
+			theme.CardShadowAttr(cur.DarkMix),
+		)
+	})
+}
+
 // SectionHeader 渲染设置分组标准顶栏：左侧浅灰小号响应式分组标题，右侧可选头部操作槽。
 func SectionHeader(titleFn func() string, headerAction func()) {
 	if titleFn == nil && headerAction == nil {
@@ -61,17 +74,7 @@ func ReactiveSectionBlock(titleFn func() string, headerAction func(), rows func(
 	r := theme.Reader()
 	ui.Column().Style(sectionOuterStyle).Children(func() {
 		SectionHeader(titleFn, headerAction)
-		ui.Column().Style(
-			sectionCardBaseStyle,
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(
-					s.Radius(cur.RCard),
-					s.Background(cur.SettingsCard),
-					s.BorderColor(cur.SettingsCardBorder),
-					theme.CardShadowAttr(cur.DarkMix),
-				)
-			}),
-		).Children(rows)
+		ui.Column().Style(sectionCardBaseStyle, SectionCardStyle(r)).Children(rows)
 	})
 }
 

@@ -92,8 +92,8 @@ func buildReviewComposerBar(
 			s.Overflow(s.Clip), s.BorderWidth(1),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				return s.Of(
-					s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft),
-					s.Hover(s.BorderColor(cur.Line)), s.FocusWithin(s.BorderColor(cur.Line)),
+					s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
+					s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))), s.FocusWithin(s.BorderColor(cur.InkFaint.Alpha(0.55))),
 					theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
 				)
 			}),
@@ -278,7 +278,7 @@ func buildReviewConfirmDialog(
 				s.Width(s.Fill), s.MaxHeight(180), s.Padding(theme.Space10, theme.Space12),
 				s.BorderWidth(1), s.Overflow(s.Clip),
 				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-					return s.Of(s.Radius(cur.RSM), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+					return s.Of(s.Radius(cur.RSM), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 				}),
 			).Children(func() {
 				ui.Text(bodyPreview).Style(

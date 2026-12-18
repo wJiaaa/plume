@@ -273,7 +273,7 @@ func buildServerEditorFields(lc extmarket.LiveColors, ed *stateext.ServerEditorS
 		ui.Column().Key("ext-srv-switches").Style(
 			s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
 			theme.StyleOf(lc.R, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 			}),
 		).Children(func() {
 			pinnedTitle := locales.ExtConnectorPinnedFull

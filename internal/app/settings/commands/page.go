@@ -11,7 +11,6 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/table"
@@ -49,12 +48,14 @@ func BuildPage(m locales.Messages, st *State, host Host) {
 			buildProblemsBox(r, m, "cmd-problems-warned", m.CmdWarnings(uniqueDiagPaths(warned)), warned)
 		})
 
-		buildInstalledHeader(r, m, st, host)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
+			buildInstalledHeader(r, m, st, host)
 
-		ui.DynamicOn(st.pageRev.Get, func(uint64) {
-			activeScope := st.ActiveScope(DeduplicateProjects(host.currentProjects()))
-			scopedCmds := filterCommandsByScope(st.Result.Commands, activeScope)
-			buildInstalledBody(r, m, st, host, scopedCmds)
+			ui.DynamicOn(st.pageRev.Get, func(uint64) {
+				activeScope := st.ActiveScope(DeduplicateProjects(host.currentProjects()))
+				scopedCmds := filterCommandsByScope(st.Result.Commands, activeScope)
+				buildInstalledBody(r, m, st, host, scopedCmds)
+			})
 		})
 
 		if len(host.Builtins) > 0 {
@@ -211,12 +212,10 @@ func buildInstalledHeader(r ui.Reader[theme.Palette], m locales.Messages, st *St
 
 func buildInstalledBody(r ui.Reader[theme.Palette], m locales.Messages, st *State, host Host, scopedCmds []commands.DiskCommand) {
 	if st.Loaded && len(scopedCmds) == 0 {
-		display.Card(display.CardSpec{
-			Key:  "cmd-empty-card",
-			PadY: 40,
-			PadX: theme.Space24,
-			Gap:  theme.Space8,
-		}, func() {
+		ui.Column().Key("cmd-empty-card").Style(
+			s.Width(s.Fill), s.Padding(40, theme.Space24), s.Gap(theme.Space8), s.BorderWidth(1),
+			table.SectionCardStyle(r),
+		).Children(func() {
 			feedback.EmptyState(feedback.EmptySpec{
 				Key:      "cmd-empty-state",
 				Title:    func() string { return m.CmdEmptyTitle() },
@@ -246,11 +245,9 @@ func buildInstalledBody(r ui.Reader[theme.Palette], m locales.Messages, st *Stat
 	}
 
 	ui.Column().Key("cmd-installed-card").Style(
-		s.Width(s.Fill), s.BorderWidth(1), s.Gap(1), s.Overflow(s.Clip),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-		}),
-	).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
+		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+		table.SectionCardStyle(r),
+	).Children(func() {
 		for _, item := range scopedCmds {
 			buildInstalledRow(r, m, st, host, item)
 		}
@@ -263,7 +260,7 @@ func buildInstalledRow(r ui.Reader[theme.Palette], m locales.Messages, st *State
 	row := ui.Row().Key("cmd-row-"+cmd.Path).Style(
 		s.Width(s.Fill), s.Align(s.Center), s.Background(s.Transparent),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.When(editHovered, s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
+			return s.Of(s.When(editHovered, s.Background(cur.CardHover.Alpha(0.6))), theme.HoverAttr(cur.Animating))
 		}),
 	)
 
@@ -327,11 +324,9 @@ func buildBuiltinsSection(r ui.Reader[theme.Palette], m locales.Messages, builti
 	})
 
 	ui.Column().Key("cmd-builtin-card").Style(
-		s.Width(s.Fill), s.BorderWidth(1), s.Gap(1), s.Overflow(s.Clip),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-		}),
-	).Dividers(s.Rule{Width: 1, Color: s.Palette.Border}).Children(func() {
+		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+		table.SectionCardStyle(r),
+	).Children(func() {
 		for _, item := range builtins {
 			ui.Row().Key("cmd-builtin-"+item.Name).Style(
 				s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12),

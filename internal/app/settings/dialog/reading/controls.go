@@ -50,83 +50,53 @@ func presetMeta(m locales.Messages, id markdownstyle.PresetID, isCustom bool) (t
 }
 
 func buildPresetTabsBar(m locales.Messages, st *State) {
-	r := theme.Reader()
-	bar := ui.Row().Key("reading-preset-tabs").Role(ui.RoleRadioGroup).Label(m.SettingsReadingTitle()).Style(
-		s.Width(s.Fill), s.Padding(3), s.Gap(3), s.Radius(10), s.Wrap(true),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			bg := cur.Ink.Alpha(theme.Lerp(0.045, 0.06, cur.DarkMix))
-			return s.Background(bg)
-		}),
-	)
-
-	buildTab := func(key, label string, icon *ui.SVG, selected func() bool, onClick func()) {
-		primitive.ClickableBox(primitive.ClickableBoxSpec{
-			Key:          "reading-tab-" + key,
-			Label:        func() string { return label },
-			Tone:         primitive.ToneBare,
-			CustomRadius: 7,
-			Height:       30,
-			Padding:      s.Padding(0, 8),
-			Gap:          5,
-			Align:        s.Center,
-			Justify:      s.Center,
-			Role:         ui.RoleRadio,
-			Selected:     selected,
-			ExtraStyle: []s.Attr{
-				s.Grow(1), s.Basis(92), s.MinWidth(76),
-				s.Dynamic(func() s.Attr {
-					cur := r.Get()
-					if selected() {
-						activeBg := cur.SettingsNavActive.Mix(cur.Elevated, cur.DarkMix)
-						return s.Of(s.Background(activeBg), theme.PillShadowAttr(cur.DarkMix))
-					}
-					hoverBg := cur.Ink.Alpha(theme.Lerp(0.04, 0.06, cur.DarkMix))
-					return s.Of(s.Background(s.RGBA(0, 0, 0, 0)), s.Hover(s.Background(hoverBg)))
-				}),
-			},
-			OnClick: onClick,
-			Children: func(_ primitive.InteractiveState) {
-				ui.Icon(icon).Style(
-					s.Width(13), s.Height(13), s.NoShrink(true),
-					s.TextColor(func() s.Color {
-						cur := r.Get()
-						if selected() {
-							return cur.Accent
-						}
-						return cur.IconMuted
-					}),
-				)
-				ui.Text(label).Style(
-					s.FontSize(12), s.SingleLine(true),
-					s.Dynamic(func() s.Attr {
-						cur := r.Get()
-						if selected() {
-							return s.Of(s.FontWeight(theme.WeightSemibold), s.TextColor(cur.Ink))
-						}
-						return s.Of(s.FontWeight(theme.WeightRegular), s.TextColor(cur.InkMuted))
-					}),
-				)
-			},
+	opts := make([]form.SegmentedOption, 0, len(markdownstyle.AllPresets)+1)
+	for _, pid := range markdownstyle.AllPresets {
+		id := pid
+		label, _, icon := presetMeta(m, id, false)
+		opts = append(opts, form.SegmentedOption{
+			Key:   string(id),
+			Label: func() string { return label },
+			Icon:  icon,
 		})
 	}
+	customLabel, _, customIcon := presetMeta(m, markdownstyle.PresetAiry, true)
+	opts = append(opts, form.SegmentedOption{
+		Key:   "custom",
+		Label: func() string { return customLabel },
+		Icon:  customIcon,
+	})
 
-	bar.Children(func() {
-		for _, pid := range markdownstyle.AllPresets {
-			id := pid
-			label, _, icon := presetMeta(m, id, false)
-			buildTab(string(id), label, icon, func() bool {
-				snap := st.prefSig.Get()
-				return snap.Source == prefs.MarkdownBuiltin && snap.Preset == id
-			}, func() {
-				st.SelectPreset(id)
-			})
-		}
-		customLabel, _, customIcon := presetMeta(m, markdownstyle.PresetAiry, true)
-		buildTab("custom", customLabel, customIcon, func() bool {
-			return st.prefSig.Get().Source == prefs.MarkdownCustom
-		}, func() {
-			st.SelectCustom()
-		})
+	form.SegmentedWithSpec(form.SegmentedSpec{
+		Key:              "reading-preset-tabs",
+		Label:            func() string { return m.SettingsReadingTitle() },
+		ItemKeyPrefix:    "reading-tab-",
+		FillWidth:        true,
+		AccentActiveIcon: true,
+		Options:          opts,
+		ReadIndex: func() int {
+			snap := st.prefSig.Get()
+			if snap.Source == prefs.MarkdownCustom {
+				return len(markdownstyle.AllPresets)
+			}
+			if snap.Source == prefs.MarkdownBuiltin {
+				for i, id := range markdownstyle.AllPresets {
+					if id == snap.Preset {
+						return i
+					}
+				}
+			}
+			return -1
+		},
+		OnChange: func(idx int) {
+			if idx >= 0 && idx < len(markdownstyle.AllPresets) {
+				st.SelectPreset(markdownstyle.AllPresets[idx])
+				return
+			}
+			if idx == len(markdownstyle.AllPresets) {
+				st.SelectCustom()
+			}
+		},
 	})
 }
 

@@ -132,7 +132,7 @@ func (st *settingsState) buildEditorFields(
 						s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space10),
 						s.BorderWidth(1), s.Align(s.Center),
 						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-							return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+							return s.Of(s.Radius(cur.RBtn), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 						}),
 					).Tooltip(func() string { return readSM().scopeFixed }).Children(func() {
 						ui.Text(func() string { return scopeLabel(ed.scope) }).Style(
@@ -230,7 +230,7 @@ func (st *settingsState) buildEditorAvatarBox(
 				s.BorderWidth(1),
 				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 					return s.Of(
-						s.Background(cur.Card), s.BorderColor(cur.Line), s.Hover(s.Background(cur.CardHover)),
+						s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder), s.Hover(s.Background(cur.CardHover)),
 						s.When(ed.avatarPickerOpenSig, s.Background(cur.CardHover), s.BorderColor(cur.Accent.Alpha(0.55))),
 					)
 				}),
@@ -367,7 +367,7 @@ func settingsBuildToolChip(
 		ExtraStyle: []s.Attr{
 			s.BorderWidth(1),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				attrs := []s.Attr{s.Background(cur.Card), s.BorderColor(cur.LineSoft), s.Hover(s.Background(cur.CardHover))}
+				attrs := []s.Attr{s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder), s.Hover(s.Background(cur.CardHover))}
 				if disabledFn() {
 					attrs = append(attrs, s.Opacity(0.45))
 				}
@@ -397,7 +397,7 @@ func settingsBuildToolChip(
 					s.TextColor(settingsInk(r)), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 				)
 				if risky {
-					ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(settingsDanger(r)), s.NoShrink(true))
+					ui.Icon(icons.TriangleAlert).Style(s.Width(11), s.Height(11), s.TextColor(settingsDanger(r)), s.NoShrink(true))
 				}
 			})
 		},
@@ -414,7 +414,7 @@ func (st *settingsState) buildEditorAdvancedDisclosure(
 	ui.Column().Key("subagents-ed-adv").Style(
 		s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			return s.Of(s.Radius(cur.RBtn), s.Background(cur.SettingsCard), s.BorderColor(cur.SettingsCardBorder))
 		}),
 	).Children(func() {
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
