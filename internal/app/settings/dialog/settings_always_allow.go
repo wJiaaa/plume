@@ -148,17 +148,21 @@ func middleEllipsis(text string, limit int) string {
 	return string(runes[:head]) + "…" + string(runes[len(runes)-tail:])
 }
 
-// alwaysAllowOwnerNamer 把授权命名空间（插件 ID，或「插件/引擎」）换成显示名；插件目录只在第一次用到时查。
+// alwaysAllowOwnerNamer 说明一条授权给了谁；插件目录只在第一次用到时查。
+// 因为用户分不清核心与内置工具这两种叫法，所以 Plume 自带的能力统一叫「Plume」；
+// MCP 授权实际给的是外部服务器，所以写出服务器名，插件则用插件目录里的显示名。
 // 命名空间是落盘在 always_allow.json 里的协议值（见 approval.PluginTools、ext.PluginMCP），不会改名。
-func (a *view) alwaysAllowOwnerNamer(m locales.Messages) func(string) string {
+func (a *view) alwaysAllowOwnerNamer(m locales.Messages) func(agent.AlwaysAllowGrant) string {
 	var names map[string]string
-	return func(ns string) string {
+	return func(g agent.AlwaysAllowGrant) string {
+		ns := g.Plugin
 		switch ns {
-		case "":
+		case "", "plume.tools":
 			return m.SettingsAlwaysAllowCore()
-		case "plume.tools":
-			return m.SettingsAlwaysAllowTools()
 		case "plume.mcp":
+			if server, _, ok := splitMCPToolName(strings.TrimSpace(g.Subject)); ok {
+				return m.SettingsAlwaysAllowMcpServer(server)
+			}
 			return m.SettingsAlwaysAllowMcpOwner()
 		}
 		if names == nil {
@@ -272,6 +276,15 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 		rev   uint64
 		query string
 	}
+	// 因为弹窗上下居中，列表一变矮整个弹窗就收拢，搜索框和下一行的「撤销」都会跟着挪位；
+	// 所以在内容将要变少前（改搜索词、撤销一条）先记下列表此刻的高度当下限，弹窗开着期间只增不减。
+	floor := ui.NewSignal(float32(0))
+	var listView ui.Element
+	holdHeight := func() {
+		if h := listView.LayoutBounds().H; h > floor.Peek() {
+			floor.Set(h)
+		}
+	}
 	overlay.ModalDialog(overlay.ModalDialogSpec{
 		BackdropKey: "always-allow-backdrop",
 		DialogKey:   "always-allow-dialog",
@@ -298,16 +311,25 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 							Query:       query,
 							Label:       m.SettingsAlwaysAllowSearch(),
 							Placeholder: m.SettingsAlwaysAllowSearch(),
+							ClearLabel:  m.CommonClearSearch,
 						})
 					})
 				})
-				layout.NativeScroll("always-allow-scroll", nil, layout.NativeScrollOptions{
-					MinHeight: 96, MaxHeight: 420, Grow: true, Shrink: true, Label: m.SettingsAlwaysAllowTitle(),
+				// 因为摘要写着记住了几项，弹窗却只露出一部分时用户不知道还能往下翻，
+				// 所以窗口够高就把列表放到 560 高一次看完；放不下时常显滚动条并上下渐隐，提示还有内容。
+				listView = layout.NativeScroll("always-allow-scroll", nil, layout.NativeScrollOptions{
+					MinHeight: 96, MaxHeight: 560, Grow: true, Shrink: true, Label: m.SettingsAlwaysAllowTitle(),
+					AlwaysShowBar:  true,
+					EdgeFadeColor:  theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Float }),
+					EdgeFadeHeight: 20,
 				}, func() {
-					ui.DynamicOn(func() listKey { return listKey{rev: ss.AlwaysAllowRev.Get(), query: query.Get()} }, func(k listKey) {
-						a.buildAlwaysAllowList(m, k.query)
+					ui.Column().Key("always-allow-list").Style(s.Width(s.Fill), s.MinHeight(func() s.Length { return s.Px(floor.Get()) })).Children(func() {
+						ui.DynamicOn(func() listKey { return listKey{rev: ss.AlwaysAllowRev.Get(), query: query.Get()} }, func(k listKey) {
+							a.buildAlwaysAllowList(m, k.query, holdHeight)
+						})
 					})
 				})
+				ui.Watch(query.Get, func(string, string) { holdHeight() })
 				ui.Row().Key("always-allow-footer").Style(s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 					ui.Show(func() bool { return total() > 0 }, func() {
 						action.Button(action.ButtonSpec{
@@ -326,7 +348,7 @@ func (a *view) buildAlwaysAllowDialog(m locales.Messages, dlg *alwaysAllowDialog
 	})
 }
 
-func (a *view) buildAlwaysAllowList(m locales.Messages, query string) {
+func (a *view) buildAlwaysAllowList(m locales.Messages, query string, hold func()) {
 	r := theme.Reader()
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -337,7 +359,7 @@ func (a *view) buildAlwaysAllowList(m locales.Messages, query string) {
 	matched := 0
 	// 因为 List 按记住的先后返回，而刚点过「以后不再问」的那条最可能要找，所以倒序把新的排前面。
 	for i := len(grants) - 1; i >= 0; i-- {
-		v := describeGrant(m, grants[i], ownerName(grants[i].Plugin))
+		v := describeGrant(m, grants[i], ownerName(grants[i]))
 		if q != "" && !v.matches(q) {
 			continue
 		}
@@ -349,7 +371,8 @@ func (a *view) buildAlwaysAllowList(m locales.Messages, query string) {
 		if len(grants) > 0 {
 			empty = m.SettingsAlwaysAllowNoMatch()
 		}
-		ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space24, 0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		// 因为列表高度在搜索时被保住，所以空状态撑满这块区域并居中，不贴在顶上留一大片空白。
+		ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Padding(theme.Space24, 0), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 			ui.Text(empty).Style(s.FontSize(theme.FontSmall), s.TextColor(inkMuted))
 		})
 		return
@@ -369,14 +392,14 @@ func (a *view) buildAlwaysAllowList(m locales.Messages, query string) {
 					ui.Text(strconv.Itoa(len(items))).Style(s.FontSize(theme.FontLabel), s.FontFeatures("tnum"), s.TextColor(inkFaint))
 				})
 				for i, v := range items {
-					a.buildAlwaysAllowItem(m, "always-allow-item-"+strconv.Itoa(kind)+"-"+strconv.Itoa(i), v)
+					a.buildAlwaysAllowItem(m, "always-allow-item-"+strconv.Itoa(kind)+"-"+strconv.Itoa(i), v, hold)
 				}
 			})
 		}
 	})
 }
 
-func (a *view) buildAlwaysAllowItem(m locales.Messages, key string, v grantView) {
+func (a *view) buildAlwaysAllowItem(m locales.Messages, key string, v grantView, hold func()) {
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -415,6 +438,7 @@ func (a *view) buildAlwaysAllowItem(m locales.Messages, key string, v grantView)
 			Tone:  action.ToneGhost,
 			Size:  action.SizeSM,
 			OnClick: func() {
+				hold()
 				a.changeAlwaysAllow(func(store *agent.AlwaysAllowStore) error { return store.Revoke(grant) })
 			},
 		})

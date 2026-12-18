@@ -4394,6 +4394,14 @@
     }
   },
   "settingsAlwaysAllowMcpOwner": "MCP 服务",
+  "settingsAlwaysAllowMcpServer": "MCP · {server}",
+  "@settingsAlwaysAllowMcpServer": {
+    "placeholders": {
+      "server": {
+        "type": "String"
+      }
+    }
+  },
   "settingsAlwaysAllowClearTitle": "撤销全部 {count} 项授权？",
   "@settingsAlwaysAllowClearTitle": {
     "description": "Title of the confirmation before revoking every saved always-allow approval.",
@@ -4965,7 +4973,6 @@
   "planModeReadOnlyWriteDenied": "当前处于计划模式（只读），禁止创建或修改文件。请先用 submit_plan 提交计划待用户批准。",
   "planModeReadOnlyBashDenied": "当前处于计划模式（只读），仅允许执行只读探索命令。",
   "planModeReadOnlyEscalateDenied": "当前处于计划模式（只读），禁止申请提权离开沙箱。",
-  "settingsAlwaysAllowTools": "内置工具",
   "fileUndoFailedToast": "文件撤销失败：{reason}",
   "@fileUndoFailedToast": {
     "placeholders": {

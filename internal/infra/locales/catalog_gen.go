@@ -18089,6 +18089,18 @@ func (msgs Messages) SettingsAlwaysAllowMcpOwner() string {
 	return Catalog.Format(msgs.locale, "settingsAlwaysAllowMcpOwner", nil)
 }
 
+// SettingsAlwaysAllowMcpServer says "MCP · {server}"
+// in the language the app shows.
+func SettingsAlwaysAllowMcpServer(server string) string {
+	return Catalog.Say("settingsAlwaysAllowMcpServer", map[string]any{"server": server})
+}
+
+// SettingsAlwaysAllowMcpServer says "MCP · {server}"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowMcpServer(server string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowMcpServer", map[string]any{"server": server})
+}
+
 // SettingsAlwaysAllowClearTitle says "撤销全部 {count} 项授权？"
 // in the language the app shows.
 //
@@ -20877,18 +20889,6 @@ func PlanModeReadOnlyEscalateDenied() string {
 // in the language of msgs.
 func (msgs Messages) PlanModeReadOnlyEscalateDenied() string {
 	return Catalog.Format(msgs.locale, "planModeReadOnlyEscalateDenied", nil)
-}
-
-// SettingsAlwaysAllowTools says "内置工具"
-// in the language the app shows.
-func SettingsAlwaysAllowTools() string {
-	return Catalog.Say("settingsAlwaysAllowTools", nil)
-}
-
-// SettingsAlwaysAllowTools says "内置工具"
-// in the language of msgs.
-func (msgs Messages) SettingsAlwaysAllowTools() string {
-	return Catalog.Format(msgs.locale, "settingsAlwaysAllowTools", nil)
 }
 
 // FileUndoFailedToast says "文件撤销失败：{reason}"
