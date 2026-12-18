@@ -2,7 +2,7 @@
 //  1. Header 右侧「环境」按钮在关闭全程严格单调右移、打开全程严格单调左移，零反向回弹与 ±40pt 硬瞬移；
 //  2. 关闭唯一标签页第 1 帧面板内容不闪白、顶栏标签与「+」不闪灭瞬移，动画落定后彻底释放预览资源；
 //  3. 展开/收起全程 [↗□]/[⤢] 按钮在可见透明度下绝不被右缘竖切腰斩且不侵入 panel-toggle；
-//  4. 滑行中段左侧对话正文无逐帧重排上下跳动。
+//  4. 滑行全程采用纯实时重排，对话正文与底部输入框逐帧同轴对齐、零锁宽滞后。
 //
 // 设置 PLUME_VERIFY_SLIDE_DIR 时同步导出逐帧拼图与 1:1 Header 竖向堆叠切片供视觉审计。
 package shell
@@ -97,13 +97,13 @@ func saveHeaderStrip(path string, frames []*image.RGBA, x0, y0, x1, y1 int) {
 	}
 }
 
-func findMarkerTextY(h *harness, needle string) (float32, bool) {
+func findMarkerTextRect(h *harness, needle string) (ui.Rect, bool) {
 	for _, acc := range h.tester.AccessAll() {
 		if acc.Role == ui.RoleText && acc.Bounds.H > 0 && strings.Contains(acc.Name, needle) {
-			return acc.Bounds.Y, true
+			return acc.Bounds, true
 		}
 	}
-	return 0, false
+	return ui.Rect{}, false
 }
 
 func TestPanelSlideHeaderMonotonicNoFlashNoClipAndStableTranscript(t *testing.T) {
@@ -186,20 +186,23 @@ func TestPanelSlideHeaderMonotonicNoFlashNoClipAndStableTranscript(t *testing.T)
 	}
 
 	// 1. 关闭唯一标签页：精准 60fps（每调用一次 Frame 推进 MyGo 内置 16ms refresh），密集覆盖临界帧。
+	cp := h.app.PrimaryPane()
 	prevEnvX := envBtn.Bounds().X
 	prevShellW := shellBefore.W
-	beforeMarkerY, hasBeforeMarker := findMarkerTextY(h, marker)
+	beforeComp := cp.EnsureComposer().ComposerHandle.Bounds()
+	beforeMarker, hasBeforeMarker := findMarkerTextRect(h, marker)
+	if !hasBeforeMarker || beforeComp.W <= 0 {
+		t.Fatalf("关闭前未找到正文标记或底部输入框：hasMarker=%v comp=%+v", hasBeforeMarker, beforeComp)
+	}
+	baseAlignDX := beforeMarker.X - beforeComp.X
+	if math.Abs(float64(baseAlignDX)) > 3 {
+		t.Fatalf("关闭前对话正文与底部输入框左缘未对齐：marker=%+v comp=%+v dx=%.1f", beforeMarker, beforeComp, baseAlignDX)
+	}
 	h.app.panelCtrl.Close(tabID, true)
 	h.tester.Frame()
 	if snap, ok := panelpreview.InspectTab(&h.app.panels.preview, tabID); !ok || snap.ImgW <= 0 {
 		t.Fatalf("关闭唯一标签页首帧应保留 closingGhost 退场快照，而非立即销毁变白")
 	}
-	if hasBeforeMarker {
-		if y0, ok := findMarkerTextY(h, marker); ok && math.Abs(float64(y0-beforeMarkerY)) > 2 {
-			t.Fatalf("关闭起滑首帧对话正文发生跳行：beforeY=%.1f step0Y=%.1f（未锁住 lastSteadyColW）", beforeMarkerY, y0)
-		}
-	}
-	closeMidPrevY := float32(-1)
 	for step := range 50 {
 		if step > 0 {
 			h.tester.Frame()
@@ -238,29 +241,33 @@ func TestPanelSlideHeaderMonotonicNoFlashNoClipAndStableTranscript(t *testing.T)
 			prevEnvX = curEnvR.X
 		}
 		prevShellW = shellR.W
-		// 滑行中段（panelW 介于 80..380）检查对话正文零上下跳动。
-		if shellR.W > 80 && shellR.W < shellBefore.W-30 {
-			if y, ok := findMarkerTextY(h, marker); ok {
-				if closeMidPrevY >= 0 && math.Abs(float64(y-closeMidPrevY)) > 2 {
-					t.Fatalf("关闭中段第 %d 帧对话正文发生上下跳动：prevY=%.1f curY=%.1f shellW=%.1f", step, closeMidPrevY, y, shellR.W)
+		// 滑行全程纯实时重排：对话正文左缘必须与底部输入框实时同轴对齐，杜绝锁宽导致正文滞后错位。
+		if curMarker, ok := findMarkerTextRect(h, marker); ok {
+			curComp := cp.EnsureComposer().ComposerHandle.Bounds()
+			if curComp.W > 0 {
+				drift := math.Abs(float64((curMarker.X - curComp.X) - baseAlignDX))
+				if drift > 3 {
+					t.Fatalf("关闭第 %d 帧（%dms）对话正文与底部输入框左缘失配：markerX=%.1f compX=%.1f compW=%.1f drift=%.1f shellW=%.1f",
+						step, (step+1)*16, curMarker.X, curComp.X, curComp.W, drift, shellR.W)
 				}
-				closeMidPrevY = y
 			}
 		}
+	}
+	if closedComp := cp.EnsureComposer().ComposerHandle.Bounds(); closedComp.W-beforeComp.W < 80 {
+		t.Fatalf("关闭面板后底部输入框应发生明显扩宽以覆盖实时重排路径：beforeW=%.1f afterW=%.1f", beforeComp.W, closedComp.W)
 	}
 	// 落定后资源必须彻底释放（零泄漏）
 	if _, ok := panelpreview.InspectTab(&h.app.panels.preview, tabID); ok {
 		t.Fatalf("关闭动画落定后 closingGhost 预览资源未被释放（tabID=%d）", tabID)
 	}
 
-	// 2. 重新打开唯一标签页：精准 60fps 步进 50 帧，校验 Header 严格单调左移与 [↗□]/[⤢] 不被竖切。
+	// 2. 重新打开唯一标签页：精准 60fps 步进 50 帧，校验 Header 严格单调左移、[↗□]/[⤢] 不被竖切，且正文与输入框全程实时同轴。
 	if outDir != "" {
 		openFrames = append(openFrames, cloneRGBA(h.tester.Image()))
 	}
 	prevEnvX = envBtn.Bounds().X
 	prevShellW = h.app.panelCtrl.PanelHandle().Bounds().W
 	panelpreview.OpenFilePreview(&h.app.App, &h.app.panels.preview, mediaPath)
-	openMidPrevY := float32(-1)
 	maxBtnLabel := locales.PanelFullScreenLabel()
 	popBtnLabel := locales.PanelPopoutLabel()
 	for step := range 50 {
@@ -301,12 +308,14 @@ func TestPanelSlideHeaderMonotonicNoFlashNoClipAndStableTranscript(t *testing.T)
 				}
 			}
 		}
-		if shellR.W > 80 && shellR.W < shellBefore.W-30 {
-			if y, ok := findMarkerTextY(h, marker); ok {
-				if openMidPrevY >= 0 && math.Abs(float64(y-openMidPrevY)) > 2 {
-					t.Fatalf("打开中段第 %d 帧对话正文发生上下跳动：prevY=%.1f curY=%.1f shellW=%.1f", step, openMidPrevY, y, shellR.W)
+		if curMarker, ok := findMarkerTextRect(h, marker); ok {
+			curComp := cp.EnsureComposer().ComposerHandle.Bounds()
+			if curComp.W > 0 {
+				drift := math.Abs(float64((curMarker.X - curComp.X) - baseAlignDX))
+				if drift > 3 {
+					t.Fatalf("打开第 %d 帧（%dms）对话正文与底部输入框左缘失配：markerX=%.1f compX=%.1f compW=%.1f drift=%.1f shellW=%.1f",
+						step, (step+1)*16, curMarker.X, curComp.X, curComp.W, drift, shellR.W)
 				}
-				openMidPrevY = y
 			}
 		}
 	}

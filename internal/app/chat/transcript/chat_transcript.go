@@ -22,10 +22,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-type transcriptColMetrics struct {
-	padLeft, padRight, bubbleMaxW, colMaxW float32
-	sliding                                bool
-}
+type transcriptColMetrics struct{ padLeft, padRight, bubbleMaxW float32 }
 
 type transcriptRowCtx struct {
 	view              *state.SessionView
@@ -322,7 +319,16 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 		}
 		cp.SetEffDockH(v)
 	})
-	colMetrics, reflowAlpha := a.newTranscriptColMetricsMemo(cp, stageWSig, listW, readDockW, maxWMemo, isChild, readRed)
+	colMetrics := ui.NewMemo(func() transcriptColMetrics {
+		a.watchDomains(kit.DomainLayout, kit.DomainPanel)
+		_ = stageWSig.Get()
+		w := a.paneInitialWidth(cp, 0)
+		if w <= 0 {
+			w = listW.Get()
+		}
+		pl, pr, bw := kit.ComputeTranscriptColumnMetrics(w, safeDockWidth(readDockW), maxWMemo.Get(), isChild)
+		return transcriptColMetrics{padLeft: pl, padRight: pr, bubbleMaxW: bw}
+	})
 	initialMsgIDs := make(map[int]bool, len(view.Messages))
 	seenToolGroups := make(map[string]bool)
 	for gk := range ui.Untrack(snapMemo.Get).groups {
@@ -339,7 +345,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 		}
 	}
 	wrap.Children(func() {
-		sessionHost := ui.Box().Key(paneScopedKey(cp, "transcript-session-"+sessionKey)).Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip), ui.LiveOpacity(reflowAlpha))
+		sessionHost := ui.Box().Key(paneScopedKey(cp, "transcript-session-"+sessionKey)).Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip))
 		sessionHost.Children(func() {
 			var listEl *ui.ListElement[state.TranscriptItem, string]
 			followReleasedSig := ui.NewSignal(false)
@@ -386,12 +392,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 				)
 				bindTranscriptRowFocusHover(rowEl, it, hoveredTurn, focusedFrom, focusedRowRect)
 				rowEl.Children(func() {
-					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(func() s.Length {
-						if cw := colMetrics.Get().colMaxW; cw > 0 {
-							return s.Px(cw)
-						}
-						return s.Px(maxWMemo.Get())
-					})).Children(func() {
+					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(func() s.Length { return s.Px(maxWMemo.Get()) })).Children(func() {
 						inScope(func() { a.renderTranscriptRow(rowCtx, it, topGap, enterToolGroup) })
 					})
 				})
@@ -418,9 +419,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					renderContentRow(it)
 				}).RowStyle(s.Of(s.Radius(0), s.Padding(0))).Overscan(2).FollowEnd().OnWidth(func(w float32) {
 					if w > 0 {
-						if !colMetrics.Peek().sliding {
-							resizeAnchor.OnWidth(w)
-						}
+						resizeAnchor.OnWidth(w)
 						kit.SetSignalIfChanged(listW, w)
 					}
 				}).Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(func() s.Edges {
