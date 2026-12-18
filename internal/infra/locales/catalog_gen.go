@@ -13964,8 +13964,8 @@ func (msgs Messages) VaultRecoveryUndecryptable(left string) string {
 // VaultRecoverySaveFailed says "没能读写 Plume …"
 // in the language the app shows.
 //
-// Error toast when the recovered master key could not be saved, so nothing
-// was changed.
+// Error toast when the recovery record could not be read or written; data
+// not yet recovered stays as it is.
 func VaultRecoverySaveFailed() string {
 	return Catalog.Say("vaultRecoverySaveFailed", nil)
 }
@@ -13973,8 +13973,8 @@ func VaultRecoverySaveFailed() string {
 // VaultRecoverySaveFailed says "没能读写 Plume …"
 // in the language of msgs.
 //
-// Error toast when the recovered master key could not be saved, so nothing
-// was changed.
+// Error toast when the recovery record could not be read or written; data
+// not yet recovered stays as it is.
 func (msgs Messages) VaultRecoverySaveFailed() string {
 	return Catalog.Format(msgs.locale, "vaultRecoverySaveFailed", nil)
 }
@@ -13995,6 +13995,42 @@ func VaultRecoverySSHSaveFailed() string {
 // library.
 func (msgs Messages) VaultRecoverySSHSaveFailed() string {
 	return Catalog.Format(msgs.locale, "vaultRecoverySSHSaveFailed", nil)
+}
+
+// VaultRecoverySSHReadFailed says "挪旁的 SSH …"
+// in the language the app shows.
+//
+// Error toast when a set-aside SSH host library could not be read during
+// recovery, e.g. no read permission.
+func VaultRecoverySSHReadFailed() string {
+	return Catalog.Say("vaultRecoverySSHReadFailed", nil)
+}
+
+// VaultRecoverySSHReadFailed says "挪旁的 SSH …"
+// in the language of msgs.
+//
+// Error toast when a set-aside SSH host library could not be read during
+// recovery, e.g. no read permission.
+func (msgs Messages) VaultRecoverySSHReadFailed() string {
+	return Catalog.Format(msgs.locale, "vaultRecoverySSHReadFailed", nil)
+}
+
+// VaultRecoverySSHLibrariesUpToDate says "{count} 份 SSH 主机库（里面的主机都已在列表里）"
+// in the language the app shows.
+//
+// Recovery item for set-aside SSH host libraries that were merged but whose
+// hosts were all already in the list and up to date.
+func VaultRecoverySSHLibrariesUpToDate(count int) string {
+	return Catalog.Say("vaultRecoverySSHLibrariesUpToDate", map[string]any{"count": count})
+}
+
+// VaultRecoverySSHLibrariesUpToDate says "{count} 份 SSH 主机库（里面的主机都已在列表里）"
+// in the language of msgs.
+//
+// Recovery item for set-aside SSH host libraries that were merged but whose
+// hosts were all already in the list and up to date.
+func (msgs Messages) VaultRecoverySSHLibrariesUpToDate(count int) string {
+	return Catalog.Format(msgs.locale, "vaultRecoverySSHLibrariesUpToDate", map[string]any{"count": count})
 }
 
 // VaultRecoveryBanner says "暂时读不出来：{items}。原样留着没删，如果是在 v0.3.11 …"

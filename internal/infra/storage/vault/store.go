@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"plume/internal/infra/storage/atomicfile"
 )
@@ -314,7 +313,7 @@ func (v *Vault) backupBeforeMigrationLocked() error {
 	if err != nil {
 		return err
 	}
-	path := v.credFile + ".pre-recovery-" + strconv.FormatInt(time.Now().Unix(), 10)
+	path := v.credFile + ".pre-recovery-" + strconv.FormatInt(v.nowFn().Unix(), 10)
 	if _, err := os.Stat(path); err == nil {
 		return nil
 	}

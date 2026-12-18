@@ -125,7 +125,9 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 	})
 	keyRecoverable := ui.NewMemo(func() bool {
 		_ = a.app.Signals.Watch(kit.DomainSettings)
-		return setproviders.VaultRecoveryActionable(a.app, a.host.Providers)
+		// 只有还能去系统凭据库找回时才让用户先点「找回」：整个密钥库读不了时顶部没有「找回」，只剩 SSH 主机库待写回时点了也解不开 Key。
+		store := setproviders.EnsureProviderStore(a.app)
+		return store != nil && !store.VaultUnreadable() && setproviders.VaultRecoverable(a.app)
 	})
 	keyPlaceholder := func() string {
 		return providerKeyPlaceholder(m, keyUnreadable.Get(), keyRecoverable.Get(), hasSavedKey.Get())

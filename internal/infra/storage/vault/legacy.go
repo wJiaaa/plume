@@ -260,9 +260,13 @@ func legacyStateLocked(dir string) *legacyState {
 		return st
 	}
 	for _, h := range doc.Keys {
-		if key := decodeLegacyKey([]byte(h)); key != nil {
-			st.add(key)
+		key := decodeLegacyKey([]byte(h))
+		if key == nil {
+			// 记录里的主密钥不是 32 字节十六进制，是文件被改坏了：按坏文件处理，免得把来源记成「已找回」、手里却没有能用的主密钥。
+			st.loadErr = fmt.Errorf("%w: bad key entry", errLegacyStateCorrupt)
+			return st
 		}
+		st.add(key)
 	}
 	for _, name := range doc.Found {
 		st.found[name] = true

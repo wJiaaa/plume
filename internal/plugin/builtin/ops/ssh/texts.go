@@ -58,7 +58,7 @@ func textsForLocale(locale string) sshTexts {
 			msgDeleted:           "Remote path deleted.",
 			msgTransferCancelled: "SFTP transfer cancelled.",
 			msgRefreshed:         "SSH state refreshed.",
-			msgVaultRecovered:    "Couldn't decrypt the SSH host library, so it was kept aside as is and an empty one opened. If you added these hosts in v0.3.11, click Recover at the top of Settings › Models to merge them back.",
+			msgVaultRecovered:    "Couldn't decrypt the SSH host library, so it was kept aside as is and an empty one opened. If you added these hosts in v0.3.11 and Settings › Models shows Recover at the top, click it to merge them back.",
 		}
 	}
 	return sshTexts{
@@ -83,7 +83,7 @@ func textsForLocale(locale string) sshTexts {
 		msgDeleted:           "已删除远端路径。",
 		msgTransferCancelled: "已取消 SFTP 传输任务。",
 		msgRefreshed:         "已刷新 SSH 状态。",
-		msgVaultRecovered:    "SSH 主机库解不开，已原样另存一份并先打开空库。如果主机是在 v0.3.11 里加的，到「设置 › 模型」顶部点「找回」就能并回来。",
+		msgVaultRecovered:    "SSH 主机库解不开，已原样另存一份并先打开空库。如果主机是在 v0.3.11 里加的，「设置 › 模型」顶部有「找回」时点它就能并回来。",
 	}
 }
 

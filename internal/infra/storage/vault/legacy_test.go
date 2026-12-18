@@ -548,31 +548,34 @@ func TestPutSecretsMigratesUnchangedLegacyEntryWithBackup(t *testing.T) {
 	}
 }
 
-// vault.legacy.json 内容坏了：原样改名另存一份留给人工排查，从空记录重新找回，不会卡死在「找回」上。
+// vault.legacy.json 内容坏了（不是 JSON，或记着「已找回」、主密钥却不是 32 字节十六进制）：原样改名另存一份留给人工排查，
+// 从空记录重新找回，不会卡死在「找回」上，也不会把来源当成已找回而不再去读。
 func TestCorruptLegacyStateIsSetAsideAndRecoveryProceeds(t *testing.T) {
-	f := newLegacyFixture(t)
-	seedUpgrader(t, f)
-	statePath := filepath.Join(f.dir, legacyStateFileName)
-	if err := os.WriteFile(statePath, []byte("{broken"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f.install()
-	if !LegacyRecoverable(f.dir) {
-		t.Fatal("记录坏了应仍可以找回")
-	}
-	out := RecoverLegacyKeys(f.dir)
-	if out.Found != 1 || out.SaveErr != nil {
-		t.Fatalf("坏记录另存后应照常找回：%+v", out)
-	}
-	aside, _ := filepath.Glob(statePath + ".broken-*")
-	if len(aside) != 1 {
-		t.Fatalf("坏记录应原样另存一份：%v", aside)
-	}
-	if raw, _ := os.ReadFile(aside[0]); string(raw) != "{broken" {
-		t.Fatal("另存的坏记录应保持原样")
-	}
-	if doc := readLegacyState(t, f.dir); len(doc.Keys) != 1 {
-		t.Fatalf("应写下新的找回记录：%+v", doc)
+	for _, broken := range []string{"{broken", `{"found":["ai.plume.app"],"keys":["bad"]}`} {
+		f := newLegacyFixture(t)
+		seedUpgrader(t, f)
+		statePath := filepath.Join(f.dir, legacyStateFileName)
+		if err := os.WriteFile(statePath, []byte(broken), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		f.install()
+		if !LegacyRecoverable(f.dir) {
+			t.Fatalf("记录坏了（%s）应仍可以找回", broken)
+		}
+		out := RecoverLegacyKeys(f.dir)
+		if out.Found != 1 || out.SaveErr != nil || f.calls != 1 {
+			t.Fatalf("坏记录（%s）另存后应照常找回：%+v calls=%d", broken, out, f.calls)
+		}
+		aside, _ := filepath.Glob(statePath + ".broken-*")
+		if len(aside) != 1 {
+			t.Fatalf("坏记录应原样另存一份：%v", aside)
+		}
+		if raw, _ := os.ReadFile(aside[0]); string(raw) != broken {
+			t.Fatal("另存的坏记录应保持原样")
+		}
+		if doc := readLegacyState(t, f.dir); len(doc.Keys) != 1 {
+			t.Fatalf("应写下新的找回记录：%+v", doc)
+		}
 	}
 }
 

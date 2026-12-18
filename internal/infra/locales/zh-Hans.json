@@ -3616,13 +3616,26 @@
       }
     }
   },
-  "vaultRecoverySaveFailed": "没能读写 Plume 数据目录里的找回记录（可能是磁盘满了或没有读写权限），这次什么都没改。处理好后在「设置 › 模型」再点「找回」。",
+  "vaultRecoverySaveFailed": "没能读写 Plume 数据目录里的找回记录（可能是磁盘满了或没有读写权限），还没找回的数据先原样留着。处理好后在「设置 › 模型」再点「找回」。",
   "@vaultRecoverySaveFailed": {
-    "description": "Error toast when the recovered master key could not be saved, so nothing was changed."
+    "description": "Error toast when the recovery record could not be read or written; data not yet recovered stays as it is."
   },
   "vaultRecoverySSHSaveFailed": "找回的 SSH 主机没能写回主机库（可能是磁盘满了或没有写入权限），原来的备份都还在。处理好后在「设置 › 模型」再点「找回」。",
   "@vaultRecoverySSHSaveFailed": {
     "description": "Error toast when merged SSH hosts could not be written back to the host library."
+  },
+  "vaultRecoverySSHReadFailed": "挪旁的 SSH 主机库这次没能读出来（可能是没有读取权限，或主密钥一时读不了），原来的备份都还在。处理好后在「设置 › 模型」再点「找回」。",
+  "@vaultRecoverySSHReadFailed": {
+    "description": "Error toast when a set-aside SSH host library could not be read during recovery, e.g. no read permission."
+  },
+  "vaultRecoverySSHLibrariesUpToDate": "{count} 份 SSH 主机库（里面的主机都已在列表里）",
+  "@vaultRecoverySSHLibrariesUpToDate": {
+    "description": "Recovery item for set-aside SSH host libraries that were merged but whose hosts were all already in the list and up to date.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
   },
   "vaultRecoveryBanner": "暂时读不出来：{items}。原样留着没删，如果是在 v0.3.11 里保存的，点「找回」就能拿回来。",
   "@vaultRecoveryBanner": {

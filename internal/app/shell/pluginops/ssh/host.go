@@ -165,18 +165,44 @@ func (h *Host) LockedHostBackups() int {
 	return 0
 }
 
-// RetryHostRecovery 在用户找回 v0.3.11 的旧主密钥后，把挪旁的主机库再并一次，返回新加回来的主机台数与改用较新版本的已有主机台数；
-// 有变化就通知已打开的 SSH 页重新拉主机列表，免得用户回到 SSH 页还看到找回前的列表。
-func (h *Host) RetryHostRecovery() (added, updated int, err error) {
+// ErrMergeNotSaved 表示挪旁的主机库并好了却没能写回（磁盘满了、没有写入权限）：备份原样留着，处理好后再点「找回」就行。
+var ErrMergeNotSaved = sshhost.ErrMergeNotSaved
+
+// errHostStoreUnavailable 表示主机库这时还打不开（启动时数据目录读写不了），并不了挪旁的备份。
+var errHostStoreUnavailable = errors.New("sshops: ssh host library is not open")
+
+// RetryHostRecovery 在用户找回 v0.3.11 的旧主密钥后，把挪旁的主机库再并一次；有变化就通知已打开的 SSH 页重新拉主机列表，
+// 免得用户回到 SSH 页还看到找回前的列表。启动时主机库没打开（比如数据目录当时读写不了）就先重试打开，用户修好权限后不用重启。
+func (h *Host) RetryHostRecovery() (sshhost.MergeResult, error) {
 	st := h.hostStore()
-	if st == nil {
-		return 0, 0, nil
+	var atOpen sshhost.MergeResult
+	if st == nil && h.EnsureService("") != nil {
+		if st = h.hostStore(); st != nil {
+			// 这时才打开就并好的备份也算进这次的结果：启动时主机库没打开，没提示过。
+			atOpen.Added, atOpen.Updated = st.TakeMergedHosts()
+		}
 	}
-	added, updated, err = st.RetryRecovery()
-	if added+updated > 0 {
+	if st == nil {
+		if h == nil || h.closed.Load() {
+			return sshhost.MergeResult{}, nil
+		}
+		return sshhost.MergeResult{}, errHostStoreUnavailable
+	}
+	res, err := st.RetryRecovery()
+	res.Added += atOpen.Added
+	res.Updated += atOpen.Updated
+	if res.Added+res.Updated > 0 {
 		dispatchHostEvent(h.mgr.Load(), h.pluginRT, sshhost.Lease{PluginID: opsssh.PluginID}, "hosts", map[string]any{"refresh": true})
 	}
-	return added, updated, err
+	return res, err
+}
+
+// HostRecoveryPending 返回主机库有没有并好了却没能写回、或备份一时读不出的情况，供设置页留「找回」入口让用户处理好后再试。
+func (h *Host) HostRecoveryPending() bool {
+	if st := h.hostStore(); st != nil {
+		return st.RecoveryPending()
+	}
+	return false
 }
 
 // TakeMergedHosts 返回打开主机库时已从挪旁备份并回来、还没提示过的结果（新加回来的台数、改用较新版本的台数）并清零。

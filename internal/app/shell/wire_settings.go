@@ -2,6 +2,7 @@
 package shell
 
 import (
+	"errors"
 	"time"
 
 	chatcomposer "plume/internal/app/chat/composer"
@@ -20,6 +21,7 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	setstorage "plume/internal/app/settings/storage"
 	"plume/internal/app/shell/appearancehost"
+	sshops "plume/internal/app/shell/pluginops/ssh"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
@@ -46,8 +48,9 @@ func (a *app) wireSettingsHosts() {
 		// SSH 宿主在插件槽装配时才创建，这里按调用时取，免得绑到还没创建的宿主上。
 		SSHRecovery: setproviders.SSHRecovery{
 			Locked:     func() int { return a.ssh.LockedHostBackups() },
-			Retry:      func() (int, int, error) { return a.ssh.RetryHostRecovery() },
+			Retry:      a.retrySSHRecovery,
 			TakeMerged: func() (int, int) { return a.ssh.TakeMergedHosts() },
+			Pending:    func() bool { return a.ssh.HostRecoveryPending() },
 		},
 	}
 	a.settings.models = setmodels.Host{
@@ -128,5 +131,17 @@ func (a *app) wireSettingsHosts() {
 		SyncSessionModelAndEffortOnSwitch: syncModelEffort,
 		ToggleCmdK:                        bind0(s, deskoverlays.ToggleCmdK),
 		ToggleOpenAtLogin:                 bind1(s, deskupdater.ToggleOpenAtLogin),
+	}
+}
+
+// retrySSHRecovery 把再并一次 SSH 主机库的结果交给设置页，并分清是并好了却没能写回，还是备份一时读不出，提示才说得准原因。
+func (a *app) retrySSHRecovery() setproviders.SSHMerge {
+	res, err := a.ssh.RetryHostRecovery()
+	return setproviders.SSHMerge{
+		Added:     res.Added,
+		Updated:   res.Updated,
+		Libraries: res.Libraries,
+		Err:       err,
+		NotSaved:  errors.Is(err, sshops.ErrMergeNotSaved),
 	}
 }

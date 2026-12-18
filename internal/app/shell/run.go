@@ -129,11 +129,7 @@ func Run() {
 	if err := magpie.Setup(dataDir); err != nil {
 		a.ErrorText = locales.ErrorMagpieSetup(err.Error())
 	}
-	if provErr := setproviders.BootstrapProvidersAndGateway(&a.App, &a.settings.providers); provErr != nil && a.ErrorText == "" {
-		a.ErrorText = setproviders.LoadErrorNotice(&a.App, provErr)
-	}
-	// 供应商与 SSH 主机库都已打开：有 v0.3.11 时期读不出的数据时先问用户，用户点「找回」才去读系统凭据库。
-	setproviders.CheckVaultRecovery(&a.App, &a.settings.providers)
+	a.bootProviders()
 	a.wirePluginProviders(pluginRT)
 	if prefsErr != nil {
 		a.ErrorText = prefsErr.Error()
@@ -254,6 +250,15 @@ func Run() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// bootProviders 加载供应商与网关，再看有没有 v0.3.11 时期读不出的数据：有就先弹说明问用户，用户点「找回」才去读系统凭据库。
+// 调用时 SSH 主机库须已打开（newApp 里打开），这样主机库并回来的结果也能一起提示。单独成方法是为了让测试走同一段启动代码。
+func (a *app) bootProviders() {
+	if provErr := setproviders.BootstrapProvidersAndGateway(&a.App, &a.settings.providers); provErr != nil && a.ErrorText == "" {
+		a.ErrorText = setproviders.LoadErrorNotice(&a.App, provErr)
+	}
+	setproviders.CheckVaultRecovery(&a.App, &a.settings.providers)
 }
 
 // linkBundledPluginCLI 在应用启动时将随安装包附带的 plume-plugin 二进制幂等链接至 <DataDir>/bin/plume-plugin。

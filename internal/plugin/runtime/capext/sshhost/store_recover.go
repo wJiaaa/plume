@@ -23,11 +23,19 @@ import (
 	"plume/internal/infra/storage/vault"
 )
 
-// errMergeNotSaved 表示能并的备份都并好了，却没能另存当前库或落盘：内存里的合并已撤回，备份原样留着，下次打开或再点「找回」时重并。
-var errMergeNotSaved = errors.New("sshhost: merged hosts not saved")
+// ErrMergeNotSaved 表示能并的备份都并好了，却没能另存当前库或落盘：内存里的合并已撤回，备份原样留着，下次打开或再点「找回」时重并。
+var ErrMergeNotSaved = errors.New("sshhost: merged hosts not saved")
 
-// mergeCount 是从挪旁备份并回来的结果：新加回来的主机台数，以及改用备份里较新版本的已有主机台数。
-type mergeCount struct{ added, updated int }
+// errBackupUnreadable 表示有份挪旁备份一时读不出（比如没有读取权限）：并到它为止，更旧的留到下次接着按原顺序并。
+var errBackupUnreadable = errors.New("sshhost: quarantined vault unreadable")
+
+// MergeResult 是一次从挪旁备份并回主机的结果，台数都按合并前的当前库算，同一台主机被几份备份改过也只算一次。
+type MergeResult struct {
+	// Added 是新加回来的主机台数，Updated 是改用备份里较新版本的已有主机台数。
+	Added, Updated int
+	// Libraries 是这次并好的备份份数：里面的主机当前库都有、而且不比当前新时，Added 与 Updated 都是 0。
+	Libraries int
+}
 
 func (s *Store) load() error {
 	dirty := false
@@ -53,29 +61,38 @@ func (s *Store) load() error {
 	case !errors.Is(err, os.ErrNotExist):
 		return fmt.Errorf("sshhost: read hosts vault: %w", err)
 	}
-	n, err := s.mergeQuarantinedLocked(dirty, s.recoveredFrom)
-	s.merged.added += n.added
-	s.merged.updated += n.updated
-	if errors.Is(err, errMergeNotSaved) {
-		// 合并没能落盘不影响打开：先用当前库，备份留着下次再并。
+	res, err := s.mergeQuarantinedLocked(dirty, s.recoveredFrom)
+	s.merged.Added += res.Added
+	s.merged.Updated += res.Updated
+	if errors.Is(err, ErrMergeNotSaved) || errors.Is(err, errBackupUnreadable) {
+		// 合并没能落盘、备份一时读不出都不影响打开：先用当前库，备份留着；记下来让设置页留「找回」，用户处理好后不用重启就能再并。
+		s.retryPending = true
 		return nil
 	}
 	return err
 }
 
-// RetryRecovery 在用户找回 v0.3.11 的旧主密钥后，把还没并回来的挪旁主机库（含本次启动刚挪旁的那份）再并一次，
-// 返回新加回来的主机台数与改用备份里较新版本的已有主机台数。刚挪旁的那份并回来后，不再提示「主机库解不开」。
-// 没能落盘时返回错误，内存与盘上都保持原样，备份留着下次再并。
-func (s *Store) RetryRecovery() (added, updated int, err error) {
+// RetryRecovery 在用户找回 v0.3.11 的旧主密钥后，把还没并回来的挪旁主机库（含本次启动刚挪旁的那份）再并一次。
+// 刚挪旁的那份并回来后，不再提示「主机库解不开」。没能落盘时返回 ErrMergeNotSaved，内存与盘上都保持原样，备份留着下次再并；
+// 备份一时读不出时并到它为止、返回错误，之前的照常落盘。
+func (s *Store) RetryRecovery() (MergeResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n, err := s.mergeQuarantinedLocked(false, "")
+	res, err := s.mergeQuarantinedLocked(false, "")
+	s.retryPending = err != nil
 	if s.recoveredFrom != "" {
 		if _, statErr := os.Stat(s.recoveredFrom); errors.Is(statErr, os.ErrNotExist) || s.mergedAside[s.recoveredFrom] {
 			s.recoveredFrom = ""
 		}
 	}
-	return n.added, n.updated, err
+	return res, err
+}
+
+// RecoveryPending 返回打开主机库或上次再并时有没有备份并好了却没能落盘、或一时读不出：这时值得让用户处理好磁盘或权限后再点「找回」。
+func (s *Store) RecoveryPending() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.retryPending
 }
 
 // LockedBackups 返回数据目录里还没并回来的挪旁主机库份数（.bad-*，含本次启动刚挪旁的那份）；只数文件，不解密、不碰凭据库。
@@ -90,8 +107,8 @@ func (s *Store) TakeMergedHosts() (added, updated int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := s.merged
-	s.merged = mergeCount{}
-	return n.added, n.updated
+	s.merged = MergeResult{}
+	return n.Added, n.Updated
 }
 
 // decodeVault 解开主机库密文；stale 为真表示是 v0.3.11 的旧主密钥解开的，应尽快用主密钥重写。
@@ -122,13 +139,13 @@ func (s *Store) applyPayload(payload hostDBPayload) {
 // 主机怎么算同一台见 mergeHostsLocked；指纹以较晚信任的为准。因为 v0.3.11 写的库要等用户找回旧主密钥才解得开，
 // 会晚于更旧的备份并入，按并入先后取舍会让旧版本盖住用户后来的改动，所以一律以最近改过的为准。
 // 有并入或库是旧主密钥解开的（dirty）就先另存当前库、再用主密钥落盘，落盘成功后才把并过的备份改名 .merged-<ts>。
-// 解不开的备份（真损坏，或用还没找回的旧主密钥写的）原样留着。备份或目录一时读不出就停在那里，不跳过它去并更旧的，
-// 也不让整个主机库打不开，留到下次打开接着按原顺序并。中途报错或没能落盘时撤回内存里的合并，免得没落盘的主机被之后的保存顺手写进去、
-// 备份却没改名，用户删掉的主机下次又被并回来。
-func (s *Store) mergeQuarantinedLocked(dirty bool, skip string) (mergeCount, error) {
+// 解不开的备份（真损坏，或用还没找回的旧主密钥写的）原样留着。备份一时读不出就停在那里、返回 errBackupUnreadable，不跳过它去并更旧的，
+// 之前并好的照常落盘，更旧的留到下次接着按原顺序并；目录读不出时这次不并。主密钥读不出或没能落盘时撤回内存里的合并，
+// 免得没落盘的主机被之后的保存顺手写进去、备份却没改名，用户删掉的主机下次又被并回来。
+func (s *Store) mergeQuarantinedLocked(dirty bool, skip string) (MergeResult, error) {
 	backups := s.quarantinedBackups(skip)
 	if len(backups) == 0 && !dirty {
-		return mergeCount{}, nil
+		return MergeResult{}, nil
 	}
 	savedHosts, savedKnown := slices.Clone(s.hosts), maps.Clone(s.knownHosts)
 	rollback := func() { s.hosts, s.knownHosts = savedHosts, savedKnown }
@@ -136,8 +153,9 @@ func (s *Store) mergeQuarantinedLocked(dirty bool, skip string) (mergeCount, err
 	for i, h := range s.hosts {
 		ids[h.ID] = i
 	}
+	origLen, changed := len(s.hosts), map[int]bool{}
 	var merged []string
-	var n mergeCount
+	var readErr error
 	for _, path := range backups {
 		raw, err := os.ReadFile(path)
 		if errors.Is(err, os.ErrNotExist) {
@@ -145,38 +163,43 @@ func (s *Store) mergeQuarantinedLocked(dirty bool, skip string) (mergeCount, err
 			continue
 		}
 		if err != nil {
+			readErr = fmt.Errorf("%w: %w", errBackupUnreadable, err)
 			break
 		}
 		payload, ok, _, uerr := s.decodeVault(raw)
 		if errors.Is(uerr, vault.ErrKeyInvalid) {
 			// 主密钥文件本身坏了，什么都解不开；不动备份，也不落盘（落盘会顺手重建主密钥）。
 			rollback()
-			return mergeCount{}, nil
+			return MergeResult{}, nil
 		}
 		if uerr != nil {
 			// 主密钥暂时读不出时与主机库本身同样处理：报错且不动任何备份，留到下次打开再并。
 			rollback()
-			return mergeCount{}, fmt.Errorf("sshhost: unseal quarantined vault: %w", uerr)
+			return MergeResult{}, fmt.Errorf("sshhost: unseal quarantined vault: %w", uerr)
 		}
 		if !ok {
 			continue
 		}
-		added, updated := s.mergeHostsLocked(payload.Hosts, ids)
-		n.added += added
-		n.updated += updated
+		s.mergeHostsLocked(payload.Hosts, ids, changed)
 		s.mergeKnownHostsLocked(payload.KnownHosts)
 		merged = append(merged, path)
 	}
+	res := MergeResult{Added: len(s.hosts) - origLen, Libraries: len(merged)}
+	for i := range changed {
+		if i < origLen {
+			res.Updated++
+		}
+	}
 	if len(merged) == 0 && !dirty {
-		return n, nil
+		return res, readErr
 	}
 	if err := s.backupBeforeRewriteLocked(); err != nil {
 		rollback()
-		return mergeCount{}, fmt.Errorf("%w: back up current vault: %w", errMergeNotSaved, err)
+		return MergeResult{}, fmt.Errorf("%w: back up current vault: %w", ErrMergeNotSaved, err)
 	}
 	if err := s.persistLocked(); err != nil {
 		rollback()
-		return mergeCount{}, fmt.Errorf("%w: %w", errMergeNotSaved, err)
+		return MergeResult{}, fmt.Errorf("%w: %w", ErrMergeNotSaved, err)
 	}
 	for _, path := range merged {
 		if markMerged(path) != nil {
@@ -187,17 +210,19 @@ func (s *Store) mergeQuarantinedLocked(dirty bool, skip string) (mergeCount, err
 			s.mergedAside[path] = true
 		}
 	}
-	return n, nil
+	return res, readErr
 }
 
-// mergeHostsLocked 把一份备份里的主机并进当前库，返回新加回来的台数与改用备份里较新版本的已有主机台数；
+// mergeHostsLocked 把一份备份里的主机并进当前库，改用了备份里较新版本的主机下标记进 changed；
 // ids 是主机 ID 在 s.hosts 里的下标（含之前几份备份并进来的 ID），随并入更新。
 // 先按 ID 配对，剩下的再按端点配对（见 mergeKey）：当前库里同端点有几台就逐一配几台，配不上的作为新主机加进来，
 // 所以同一份备份里本来就并存的同端点主机照旧都保留。同 ID 或同端点算同一台，是因为用户在主机消失后多半照原样重新建过；
-// 配上的以最近改过的那份为准、沿用已有的 ID，打开中的会话不受影响。剩下的按改动时间从新到旧去配，结果不随备份里的排列顺序变。
+// 配上的以最近改过的那份为准、沿用已有的 ID，打开中的会话不受影响。
 // 按 ID 配对时先配当前库里真有这个 ID 的，再配之前几份备份借端点配上的 ID：反过来的话，借来的 ID 可能先占住那台主机，
 // 真正同 ID 的那台只好当新主机加进来，当前库里就会出现两台同 ID 的主机。
-func (s *Store) mergeHostsLocked(hosts []Host, ids map[string]int) (added, updated int) {
+// 结果不随两边的排列顺序变：备份里的主机按改动时间从新到旧去配；同端点当前库有几台空位时，先配其中最旧的那台，
+// 这样每个端点留下的总是两边最近改过的那几份（反过来先配最新的，比它旧、却比别的空位新的备份版本就会被丢掉）。
+func (s *Store) mergeHostsLocked(hosts []Host, ids map[string]int, changed map[int]bool) {
 	own := make(map[string]int, len(s.hosts))
 	for i, h := range s.hosts {
 		own[h.ID] = i
@@ -214,8 +239,12 @@ func (s *Store) mergeHostsLocked(hosts []Host, ids map[string]int) (added, updat
 		h.ID = cur.ID
 		h.LastConnectedAt = max(h.LastConnectedAt, cur.LastConnectedAt)
 		*cur = h
-		updated++
+		changed[i] = true
 	}
+	hosts = slices.Clone(hosts)
+	slices.SortStableFunc(hosts, func(a, b Host) int {
+		return cmp.Or(cmp.Compare(b.UpdatedAt, a.UpdatedAt), strings.Compare(a.ID, b.ID))
+	})
 	var borrowed, rest []Host
 	for _, h := range hosts {
 		if strings.TrimSpace(h.ID) == "" {
@@ -234,13 +263,17 @@ func (s *Store) mergeHostsLocked(hosts []Host, ids map[string]int) (added, updat
 		}
 		rest = append(rest, h)
 	}
-	slices.SortStableFunc(rest, func(a, b Host) int { return cmp.Compare(b.UpdatedAt, a.UpdatedAt) })
 	free := map[string][]int{}
 	for i := range s.hosts {
 		if !paired[i] {
 			k := mergeKey(s.hosts[i])
 			free[k] = append(free[k], i)
 		}
+	}
+	for _, slots := range free {
+		slices.SortStableFunc(slots, func(x, y int) int {
+			return cmp.Or(cmp.Compare(s.hosts[x].UpdatedAt, s.hosts[y].UpdatedAt), strings.Compare(s.hosts[x].ID, s.hosts[y].ID))
+		})
 	}
 	for _, h := range rest {
 		k := mergeKey(h)
@@ -257,9 +290,7 @@ func (s *Store) mergeHostsLocked(hosts []Host, ids map[string]int) (added, updat
 		paired[len(s.hosts)-1] = true
 		own[h.ID] = len(s.hosts) - 1
 		ids[h.ID] = len(s.hosts) - 1
-		added++
 	}
-	return added, updated
 }
 
 // mergeKey 是合并时认「同一台主机」的端点键：user@host:port 再加跳板机，因为不同跳板机后面的同一个内网地址是不同的主机。
@@ -267,27 +298,28 @@ func mergeKey(h Host) string {
 	return duplicateKey(h.User, h.Address, h.Port) + "|" + strings.ToLower(strings.TrimSpace(h.ProxyJump))
 }
 
-// mergeKnownHostsLocked 并入备份里的已信任指纹，键名与 TrustHostKey 一样去空白、转小写；同一地址以较晚信任的为准，
-// 比较时连旧版本留下的没转小写的键一起看，免得较旧的指纹以小写键并进来后反而先被查到。
+// mergeKnownHostsLocked 并入备份里的已信任指纹：键名与 TrustHostKey 一样去空白、转小写，同一地址以较晚信任的为准。
+// 当前库里旧版本留下的没转小写的键也一并归到小写键下：查询时先查小写键，大小写两条并存时可能先查到较旧的那条。
 func (s *Store) mergeKnownHostsLocked(known map[string]KnownHost) {
-	newest := make(map[string]int64, len(s.knownHosts))
-	for addr, kh := range s.knownHosts {
-		key := strings.ToLower(strings.TrimSpace(addr))
-		if at, ok := newest[key]; !ok || kh.AddedAt > at {
-			newest[key] = kh.AddedAt
-		}
-	}
-	for addr, kh := range known {
+	merged := make(map[string]KnownHost, len(s.knownHosts)+len(known))
+	put := func(addr string, kh KnownHost) {
 		key := strings.ToLower(strings.TrimSpace(addr))
 		if key == "" {
-			continue
+			return
 		}
-		if at, ok := newest[key]; ok && kh.AddedAt <= at {
-			continue
+		if cur, ok := merged[key]; ok && kh.AddedAt <= cur.AddedAt {
+			return
 		}
-		s.knownHosts[key] = kh
-		newest[key] = kh.AddedAt
+		kh.Addr = key
+		merged[key] = kh
 	}
+	for addr, kh := range s.knownHosts {
+		put(addr, kh)
+	}
+	for addr, kh := range known {
+		put(addr, kh)
+	}
+	s.knownHosts = merged
 }
 
 // markMerged 把并过的备份改名 .merged-<ts>；同名文件已在时追加随机后缀，不覆盖它。

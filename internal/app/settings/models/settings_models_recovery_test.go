@@ -4,10 +4,12 @@
 package models
 
 import (
+	"bytes"
 	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -90,7 +92,7 @@ func (h *recoveryHarness) click(t *testing.T, label string) {
 	h.tester.Frame()
 }
 
-// settle 等后台读完钥匙串，把投递回主线程的回调执行掉并重绘。
+// settle 等后台读完钥匙串，把投递回主线程的回调执行掉并重绘。回调只经 RT.Dispatch 投递到 posted，没执行前界面状态不会变。
 func (h *recoveryHarness) settle(t *testing.T) {
 	t.Helper()
 	select {
@@ -257,7 +259,7 @@ func TestVaultRecoveryNamesSSHHosts(t *testing.T) {
 	locked, merged := 1, 3
 	ssh := setproviders.SSHRecovery{
 		Locked:     func() int { return locked },
-		Retry:      func() (int, int, error) { locked = 0; return 2, 0, nil },
+		Retry:      func() setproviders.SSHMerge { locked = 0; return setproviders.SSHMerge{Added: 2, Libraries: 1} },
 		TakeMerged: func() (int, int) { n := merged; merged = 0; return n, 0 },
 	}
 	h := bootRecoveryHarness(t, dataDir, state.DefaultPreferences(), ssh)
@@ -285,12 +287,12 @@ func TestVaultRecoverySSHWriteFailureCanRetry(t *testing.T) {
 	locked, writable := 1, false
 	ssh := setproviders.SSHRecovery{
 		Locked: func() int { return locked },
-		Retry: func() (int, int, error) {
+		Retry: func() setproviders.SSHMerge {
 			if !writable {
-				return 0, 0, errors.New("sshhost: merged hosts not saved: read-only file system")
+				return setproviders.SSHMerge{Err: errors.New("sshhost: merged hosts not saved: read-only file system"), NotSaved: true}
 			}
 			locked = 0
-			return 2, 1, nil
+			return setproviders.SSHMerge{Added: 2, Updated: 1, Libraries: 1}
 		},
 	}
 	h := bootRecoveryHarness(t, dataDir, state.DefaultPreferences(), ssh)
@@ -315,4 +317,182 @@ func TestVaultRecoverySSHWriteFailureCanRetry(t *testing.T) {
 	if h.tester.HasText(h.m.VaultRecoveryBanner(libs)) {
 		t.Fatal("写回后横幅应撤掉")
 	}
+}
+
+// 打开主机库时 SSH 备份并好了却没能写回（数据目录当时只读）、钥匙串也早读过了：启动不弹说明弹窗，但「设置 › 模型」留着「找回」，
+// 目录修好后不用重启，点一下就写回并说清并回来几台。
+func TestVaultRecoverySSHPendingAtStartupKeepsRecover(t *testing.T) {
+	dataDir := t.TempDir()
+	locked, pending := 1, true
+	ssh := setproviders.SSHRecovery{
+		Locked:  func() int { return locked },
+		Pending: func() bool { return pending },
+		Retry: func() setproviders.SSHMerge {
+			locked, pending = 0, false
+			return setproviders.SSHMerge{Added: 1, Libraries: 1}
+		},
+	}
+	h := bootRecoveryHarness(t, dataDir, state.DefaultPreferences(), ssh)
+	libs := h.m.VaultRecoverySSHLibraries(1)
+	if setproviders.VaultRecoveryDialogOpen(h.host.Providers) || !h.tester.HasText(h.m.VaultRecoveryBanner(libs)) {
+		t.Fatalf("不该弹读钥匙串的说明弹窗，但横幅应留着「找回」，texts=%q", h.tester.Texts())
+	}
+	h.click(t, h.m.VaultRecoveryAction())
+	h.settle(t)
+	if got := h.toastTitles(); !slices.Equal(got, []string{h.m.VaultRecoveryDone(h.m.VaultRecoverySSHHosts(1))}) {
+		t.Fatalf("应写回并说清并回来几台，toasts=%q", got)
+	}
+	if h.tester.HasText(h.m.VaultRecoveryBanner(libs)) {
+		t.Fatal("写回后横幅应撤掉")
+	}
+}
+
+// 找回记录写不进数据目录（目录只读）：点「找回」读了一次钥匙串，但不报已找回、Key 照旧读不出、credentials.json 不动；
+// 目录修好后再点，不再读钥匙串，Key 找回来、先备份再改用 vault.key 重新加密，并点名提示。
+func TestVaultRecoverySaveFailureThenRetry(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("要靠目录只读模拟写不进去")
+	}
+	dataDir := t.TempDir()
+	kc := installFakeKeychain(t, dataDir, seedUnreadableKey(t, dataDir))
+	h := bootRecoveryHarness(t, dataDir, state.DefaultPreferences(), setproviders.SSHRecovery{})
+	credPath := filepath.Join(dataDir, "credentials.json")
+	before, err := os.ReadFile(credPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dataDir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dataDir, 0o700) })
+
+	h.click(t, h.m.VaultRecoveryAction())
+	h.settle(t)
+	for _, title := range h.toastTitles() {
+		if strings.HasPrefix(title, "已找回") {
+			t.Errorf("找回记录没写成，不能报已找回：%q", title)
+		}
+	}
+	if store := setproviders.EnsureProviderStore(h.app); store == nil || !store.KeyUnreadable("prov-2") {
+		t.Error("没记下来的旧主密钥不能拿来解密，Key 应照旧读不出")
+	}
+	if now, _ := os.ReadFile(credPath); !bytes.Equal(now, before) {
+		t.Error("写不进去时 credentials.json 不能改")
+	}
+
+	if err := os.Chmod(dataDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	h.app.PendingToasts = nil
+	h.click(t, h.m.VaultRecoveryAction())
+	h.settle(t)
+	if kc.calls != 1 {
+		t.Errorf("目录修好后再点只需把上次读到的记下来，不该再读钥匙串，实际读了 %d 次", kc.calls)
+	}
+	recovered := false
+	for _, title := range h.toastTitles() {
+		recovered = recovered || (strings.HasPrefix(title, "已找回") && strings.Contains(title, "Anthropic Custom"))
+	}
+	if !recovered {
+		t.Errorf("再点应点名找回了哪家的 Key，toasts=%q", h.toastTitles())
+	}
+	if store := setproviders.EnsureProviderStore(h.app); store == nil || store.KeyUnreadable("prov-2") {
+		t.Error("再点之后这家的 Key 应能读出")
+	}
+	if len(preRecoveryBackups(t, dataDir)) != 1 {
+		t.Error("改用 vault.key 重新加密前应先备份 credentials.json")
+	}
+}
+
+// 读完钥匙串、回调已经投递但还没执行时应用开始关闭：回调执行时什么都不做，不重新加载、不弹提示；
+// 读钥匙串还没回来时就关闭：读完也不再投递回主线程。
+func TestVaultRecoveryDropsResultAfterAppCloses(t *testing.T) {
+	dataDir := t.TempDir()
+	master := seedUnreadableKey(t, dataDir)
+	installFakeKeychain(t, dataDir, master)
+	h := bootRecoveryHarness(t, dataDir, state.DefaultPreferences(), setproviders.SSHRecovery{})
+	h.app.PendingToasts = nil
+	h.click(t, h.m.VaultRecoveryAction())
+	var finish func()
+	select {
+	case finish = <-h.posted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("后台读钥匙串后没有经 RT.Dispatch 投递回主线程")
+	}
+	h.app.RT.UI.Close()
+	finish()
+	if got := h.toastTitles(); len(got) != 0 {
+		t.Fatalf("应用关闭后不应再弹提示，toasts=%q", got)
+	}
+	if store := setproviders.EnsureProviderStore(h.app); store == nil || !store.KeyUnreadable("prov-2") {
+		t.Fatal("应用关闭后不应再重新加载供应商")
+	}
+
+	other := t.TempDir()
+	kc := installFakeKeychain(t, other, seedUnreadableKey(t, other))
+	release := make(chan struct{})
+	reply := kc.reply
+	kc.reply = func() ([]byte, error) { <-release; return reply() }
+	h2 := bootRecoveryHarness(t, other, state.DefaultPreferences(), setproviders.SSHRecovery{})
+	h2.click(t, h2.m.VaultRecoveryAction())
+	h2.app.RT.UI.Close()
+	close(release)
+	select {
+	case <-h2.posted:
+		t.Fatal("读钥匙串期间应用已关闭，读完不应再投递回主线程")
+	case <-time.After(300 * time.Millisecond):
+	}
+}
+
+// 读不出的 Key 只在点「找回」真能解开时才让用户先点「找回」：只剩 SSH 主机库待写回（Key 已找不回），
+// 或主密钥文件本身读不了（顶部没有「找回」）时，占位改请用户重填，不指向帮不上忙或根本没有的按钮。
+func TestKeyPlaceholderPointsToRecoverOnlyWhenItHelps(t *testing.T) {
+	// keyPlaceholder 选中第二家，读 API Key 输入框的占位（占位不在 Texts 里，从无障碍信息读）。
+	keyPlaceholder := func(t *testing.T, h *recoveryHarness) string {
+		t.Helper()
+		h.app.Settings.SettingsModels.SelectedID = "prov-2"
+		h.app.Signals.Notify(kit.DomainSettings)
+		h.tester.Frame()
+		for _, info := range h.tester.AccessAll() {
+			if info.Name == "API Key" && info.Placeholder != "" {
+				return info.Placeholder
+			}
+		}
+		t.Fatal("找不到 API Key 输入框的占位")
+		return ""
+	}
+	t.Run("只剩 SSH 主机库待写回", func(t *testing.T) {
+		dataDir := t.TempDir()
+		seedUnreadableKey(t, dataDir)
+		vault.SetLegacyKeySources() // 没有可读的系统凭据库：这家的 Key 找不回。
+		ssh := setproviders.SSHRecovery{Locked: func() int { return 1 }, Pending: func() bool { return true }}
+		h := bootRecoveryHarness(t, dataDir, state.DefaultPreferences(), ssh)
+		if got := keyPlaceholder(t, h); got != h.m.ProviderKeyUnreadablePlaceholder() {
+			t.Fatalf("点「找回」只会写回 SSH 主机库、解不开这家的 Key，占位应请用户重填，got=%q", got)
+		}
+		libs := h.m.VaultRecoverySSHLibraries(1)
+		if !h.tester.HasText(h.m.VaultRecoveryBanner(libs)) {
+			t.Fatalf("横幅应只点名待写回的 SSH 主机库、不把找不回的 Key 说成点「找回」就能拿回来，texts=%q", h.tester.Texts())
+		}
+	})
+	t.Run("主密钥文件读不了", func(t *testing.T) {
+		if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+			t.Skip("chmod 0000 权限测试仅在非 root Unix 上执行")
+		}
+		dataDir := t.TempDir()
+		installFakeKeychain(t, dataDir, seedUnreadableKey(t, dataDir))
+		keyPath := filepath.Join(dataDir, "vault.key")
+		if err := os.Chmod(keyPath, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(keyPath, 0o600) })
+		h := bootRecoveryHarness(t, dataDir, state.DefaultPreferences(), setproviders.SSHRecovery{})
+		got := keyPlaceholder(t, h)
+		if h.tester.HasText(h.m.VaultRecoveryAction()) {
+			t.Fatalf("前提：整个密钥库读不了时顶部没有「找回」，texts=%q", h.tester.Texts())
+		}
+		if got == h.m.ProviderKeyRecoverablePlaceholder() {
+			t.Fatalf("顶部没有「找回」时占位不应让用户去点它，got=%q", got)
+		}
+	})
 }
