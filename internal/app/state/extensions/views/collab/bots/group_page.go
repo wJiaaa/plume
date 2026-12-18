@@ -1,5 +1,5 @@
-// group_page.go 渲染选中群组的主区：顶栏（叠放头像、名称、人数、对话 | 设置、回复进度开关、更多菜单），
-// 下方是消息与输入框，右侧可收起的回复进度面板；也托管删除群组的确认弹窗与叠放头像。
+// group_page.go 渲染选中群组的主区：顶栏（叠放头像、名称、人数、对话 | 设置），
+// 下方是消息与输入框，点开某次回复时右侧滑出它的完整过程；也托管删除群组的确认弹窗与叠放头像。
 package bots
 
 import (
@@ -9,7 +9,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -36,12 +35,12 @@ func (p *pageCtrl) buildGroup(id string) {
 	ui.Row().Key("bots-group-body-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), p.tabReveal.OpacityAttr()).Children(func() {
 		ui.Column().Key("bots-group-chat-"+id).
 			Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).
-			Hidden(func() bool { return ws.tab.Get() != tabChat || (p.flowShown() && p.narrow()) }).
+			Hidden(func() bool { return ws.tab.Get() != tabChat || (p.sheetShown(c) && p.narrow()) }).
 			Children(func() {
 				newTimeline(p, c).build()
 				newComposer(p, c).build()
 			})
-		ui.Show(p.flowShown, func() { newFlowPanel(p, c).build() })
+		ui.Show(func() bool { return p.sheetShown(c) }, func() { p.buildProcessSheet(c) })
 		ui.Column().Key("bots-group-config-"+id).
 			Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).
 			Hidden(func() bool { return ws.tab.Get() != tabConfig }).
@@ -49,12 +48,7 @@ func (p *pageCtrl) buildGroup(id string) {
 	})
 }
 
-// flowShown 报告回复进度面板此刻是否显示：只在对话页、且用户没收起时显示。
-func (p *pageCtrl) flowShown() bool {
-	return p.ws.tab.Get() == tabChat && p.ws.flowOpen.Get()
-}
-
-// narrow 报告主区是否窄到放不下消息和面板并排；此时面板改为占满主区。
+// narrow 报告主区是否窄到放不下消息和侧栏并排；此时侧栏改为占满主区。
 func (p *pageCtrl) narrow() bool {
 	return p.view.Width != nil && p.view.Width.Get() > 0 && p.view.Width.Get() < narrowPageWidth
 }
@@ -84,28 +78,6 @@ func (p *pageCtrl) buildGroupHeader(id string, c *groupConv) {
 			{Label: locales.BotsTabChat},
 			{Label: locales.BotsTabConfig},
 		}, true)
-		action.IconButton(action.IconSpec{
-			Key:  "bots-ghdr-flow-" + id,
-			Icon: icons.Workflow,
-			Label: func() string {
-				if ws.flowOpen.Get() {
-					return locales.BotsFlowHide()
-				}
-				return locales.BotsFlowShow()
-			},
-			Tooltip: func() string {
-				if ws.flowOpen.Get() {
-					return locales.BotsFlowHide()
-				}
-				return locales.BotsFlowShow()
-			},
-			Size:        28,
-			IconSize:    15,
-			HasExpanded: true,
-			Expanded:    ws.flowOpen.Get,
-			Disabled:    func() bool { return ws.tab.Get() != tabChat },
-			OnClick:     func() { ws.flowOpen.Set(!ws.flowOpen.Peek()) },
-		})
 	})
 }
 

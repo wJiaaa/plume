@@ -26,7 +26,7 @@ type groupConv struct {
 	draft   *ui.Signal[string]
 	sending *ui.Signal[bool]
 	sendErr *ui.Signal[string]
-	// detail 是回复进度面板里正在看完整过程的回复 ID；0 表示列表。消息流里「等你确认」也会跳到这里。
+	// detail 是右侧完整过程侧栏正在看的那次回复的 ID；0 表示侧栏关着。消息流里「等你确认」也会打开它。
 	detail *ui.Signal[int64]
 }
 
