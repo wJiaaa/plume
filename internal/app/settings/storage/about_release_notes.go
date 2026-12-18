@@ -17,6 +17,23 @@ import (
 )
 
 var aboutEmbeddedNotes = map[string]string{
+	"0.3.11": `<!-- lang:zh-Hans -->
+### 检查更新与发版稳定性修复
+- **检查更新不再误报网络失败**：当本地运行版本高于线上最新发布版本时，点击「检查更新」现在会准确提示「当前已是最新版本」，不再误报「检查或下载更新失败，请检查网络后重试」；底层防降级校验保持不变，并补齐降级拦截的双语友好错误提示。
+- **完整包含 v0.3.10 与 v0.3.9 更新内容**：v0.3.9 与 v0.3.10 因 CI 门禁中的存量测试缺陷与并发调度抖动未发布正式安装包；本次已彻底修复上述问题并恢复全绿自动发版，直接包含此前全部全站界面规范统一、Satin 视频播放器与全屏过渡、右侧面板开合顺滑度、待办清单与对话流吸底、以及工具胶囊光学居中修复。
+
+### 运行时与设置细节优化
+- **升级 MyGo 运行时至 v1.0.0-beta.14**：同步收编高价值原生替换与跨线程语言补丁缓存，进一步提升渲染与交互稳定性。
+- **精简索引库统计卡片**：移除冗余副文案与空态语言占位提示，页面信息更聚焦。
+
+<!-- lang:en -->
+### Update Checker & Release Reliability Fixes
+- **Accurate up-to-date status when ahead of latest release**: Checking for updates on a local build newer than the latest published release now reports that Plume is already up to date instead of showing a misleading network error, while keeping underlying downgrade protection intact and adding a clear downgrade-blocked error message.
+- **Includes all v0.3.10 and v0.3.9 changes**: Because v0.3.9 and v0.3.10 were held back by pre-existing CI test issues and parallel scheduling contention, this release restores the full green release pipeline and delivers all prior design-system unification, Satin video player and fullscreen FLIP transition, side-panel slide, todo/auto-follow, and optical centering fixes.
+
+### Runtime & Settings Polish
+- **Upgraded MyGo runtime to v1.0.0-beta.14**: Adopted native replacements and content-hashed locale patch caching for improved runtime and UI stability.
+- **Cleaner search index summary card**: Removed redundant secondary copy and empty-state language placeholder hints.`,
 	"0.3.10": `<!-- lang:zh-Hans -->
 ### 全站界面规范统一与设置体验升级
 - **净白卡片与统一表单表面**：将全站设置页与声明式插件卡片统一为浅色纯白浮卡与深色柔和提亮底，去除生硬的贯穿分割线；下拉框、搜索框与多行输入框统一使用纯白输入表面并优化主按钮禁用态对比度。
@@ -267,7 +284,7 @@ func CurrentVersionAboutNotes(version, locale string) string {
 	clean := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	raw := aboutEmbeddedNotes[clean]
 	if raw == "" {
-		raw = aboutEmbeddedNotes["0.3.10"]
+		raw = aboutEmbeddedNotes["0.3.11"]
 	}
 	return SelectAboutReleaseNotes(raw, locale)
 }

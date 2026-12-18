@@ -68,7 +68,7 @@ func (a *view) appVersionString() string {
 	if v := mygo.App.Version(); v != "" {
 		return v
 	}
-	return "0.3.10"
+	return "0.3.11"
 }
 
 func (a *view) hasUpdateIndicator() bool {
