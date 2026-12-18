@@ -38,6 +38,7 @@ type TextFieldSpec struct {
 	OnSubmit    func()
 	OnTextKey   func(ui.TextKey) bool
 	OnClear     func()
+	MaxLength   int // 可选：最多能输入多少字（按 UTF-16 计，同 HTML maxlength），0 不限
 }
 
 // TextField 渲染统一视觉与交互契约的单行输入框，返回外框容器与内部输入元素。
@@ -121,6 +122,9 @@ func TextField(spec TextFieldSpec) (box, input ui.Element) {
 		}
 		if spec.OnTextKey != nil {
 			ti.OnTextKey(spec.OnTextKey)
+		}
+		if spec.MaxLength > 0 {
+			ti.MaxLength(spec.MaxLength)
 		}
 		if spec.OnSubmit != nil {
 			ti.OnSubmit(spec.OnSubmit)

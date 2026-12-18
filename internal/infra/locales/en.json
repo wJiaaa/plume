@@ -4202,8 +4202,6 @@
   "botsFieldPermission": "Permission",
   "botsPermissionFollow": "Follow global",
   "botsPermissionNoLooser": "The global setting is “Ask for approval”, so this can't be looser",
-  "botsUnsavedChanges": "Unsaved changes",
-  "botsSaving": "Saving…",
   "botsSaveFailed": "Save failed",
   "botsSaveFailedDetail": "Couldn't save: {error}",
   "botsCreating": "Creating…",
@@ -4267,7 +4265,7 @@
   "botsFlowTitle": "Activity",
   "botsFlowShow": "Show activity",
   "botsFlowHide": "Hide activity",
-  "botsGroupEmpty": "Send a message and @ members to get replies",
+  "botsGroupEmpty": "Send a message to get started. @ someone to choose who replies.",
   "botsGroupPlaceholder": "Message {name}, @ to mention members",
   "@botsGroupPlaceholder": {
     "placeholders": {

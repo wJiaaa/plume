@@ -35,12 +35,15 @@ var testNow = time.Date(2026, 12, 17, 15, 30, 0, 0, time.Local)
 
 // fakeBridge 是内存版 plume.bots 插件：记录每次 RPC，按方法注入错误。
 type fakeBridge struct {
-	bots     []botRecord
-	nextID   int
-	calls    []string
-	args     map[string][]json.RawMessage
-	subs     []func(string, json.RawMessage)
-	errs     map[string]error
+	bots   []botRecord
+	nextID int
+	calls  []string
+	args   map[string][]json.RawMessage
+	subs   []func(string, json.RawMessage)
+	errs   map[string]error
+	// hold 指定的方法先不回复，等 release 再回，模拟慢请求。
+	hold     string
+	held     []func()
 	clockMs  int64
 	unsubbed int
 	groups   *groupFake
@@ -101,7 +104,20 @@ func (b *fakeBridge) call(method string, args json.RawMessage, done func(json.Ra
 	b.calls = append(b.calls, method)
 	b.args[method] = append(b.args[method], append(json.RawMessage(nil), args...))
 	res, err := b.dispatch(method, args)
+	if method == b.hold {
+		b.held = append(b.held, func() { done(res, err) })
+		return
+	}
 	done(res, err)
+}
+
+// release 交回 hold 压住的回复。
+func (b *fakeBridge) release() {
+	held := b.held
+	b.hold, b.held = "", nil
+	for _, fn := range held {
+		fn()
+	}
 }
 
 func (b *fakeBridge) find(id string) int {
@@ -370,6 +386,16 @@ func (e *botsEnv) focusField(name string) {
 	}
 	e.tt.ClickAt(info.Bounds.Center())
 	e.settle()
+}
+
+// fieldValue 按无障碍名称读文本框里现在的文字。
+func (e *botsEnv) fieldValue(name string) string {
+	e.t.Helper()
+	info, ok := e.tt.AccessByRole(ui.RoleTextField, name)
+	if !ok {
+		e.t.Fatalf("找不到文本框 %q", name)
+	}
+	return info.Value
 }
 
 func (e *botsEnv) assertClean() {

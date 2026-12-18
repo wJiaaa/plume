@@ -49729,30 +49729,6 @@ func (msgs Messages) BotsPermissionNoLooser() string {
 	return Catalog.Format(msgs.locale, "botsPermissionNoLooser", nil)
 }
 
-// BotsUnsavedChanges says "有未保存的更改"
-// in the language the app shows.
-func BotsUnsavedChanges() string {
-	return i18n.Say(func(l string) string { return In(l).BotsUnsavedChanges() })
-}
-
-// BotsUnsavedChanges says "有未保存的更改"
-// in the language of msgs.
-func (msgs Messages) BotsUnsavedChanges() string {
-	return Catalog.Format(msgs.locale, "botsUnsavedChanges", nil)
-}
-
-// BotsSaving says "保存中…"
-// in the language the app shows.
-func BotsSaving() string {
-	return i18n.Say(func(l string) string { return In(l).BotsSaving() })
-}
-
-// BotsSaving says "保存中…"
-// in the language of msgs.
-func (msgs Messages) BotsSaving() string {
-	return Catalog.Format(msgs.locale, "botsSaving", nil)
-}
-
 // BotsSaveFailed says "保存失败"
 // in the language the app shows.
 func BotsSaveFailed() string {
@@ -50101,49 +50077,49 @@ func (msgs Messages) BotsGroupCreateFailed(error string) string {
 	return Catalog.Format(msgs.locale, "botsGroupCreateFailed", map[string]any{"error": error})
 }
 
-// BotsFlowTitle says "执行流程"
+// BotsFlowTitle says "回复进度"
 // in the language the app shows.
 func BotsFlowTitle() string {
 	return i18n.Say(func(l string) string { return In(l).BotsFlowTitle() })
 }
 
-// BotsFlowTitle says "执行流程"
+// BotsFlowTitle says "回复进度"
 // in the language of msgs.
 func (msgs Messages) BotsFlowTitle() string {
 	return Catalog.Format(msgs.locale, "botsFlowTitle", nil)
 }
 
-// BotsFlowShow says "显示执行流程"
+// BotsFlowShow says "显示回复进度"
 // in the language the app shows.
 func BotsFlowShow() string {
 	return i18n.Say(func(l string) string { return In(l).BotsFlowShow() })
 }
 
-// BotsFlowShow says "显示执行流程"
+// BotsFlowShow says "显示回复进度"
 // in the language of msgs.
 func (msgs Messages) BotsFlowShow() string {
 	return Catalog.Format(msgs.locale, "botsFlowShow", nil)
 }
 
-// BotsFlowHide says "收起执行流程"
+// BotsFlowHide says "收起回复进度"
 // in the language the app shows.
 func BotsFlowHide() string {
 	return i18n.Say(func(l string) string { return In(l).BotsFlowHide() })
 }
 
-// BotsFlowHide says "收起执行流程"
+// BotsFlowHide says "收起回复进度"
 // in the language of msgs.
 func (msgs Messages) BotsFlowHide() string {
 	return Catalog.Format(msgs.locale, "botsFlowHide", nil)
 }
 
-// BotsGroupEmpty says "发一条消息，@ 成员让他们回复"
+// BotsGroupEmpty says "发条消息开始吧，想让谁回复就 @ 谁"
 // in the language the app shows.
 func BotsGroupEmpty() string {
 	return i18n.Say(func(l string) string { return In(l).BotsGroupEmpty() })
 }
 
-// BotsGroupEmpty says "发一条消息，@ 成员让他们回复"
+// BotsGroupEmpty says "发条消息开始吧，想让谁回复就 @ 谁"
 // in the language of msgs.
 func (msgs Messages) BotsGroupEmpty() string {
 	return Catalog.Format(msgs.locale, "botsGroupEmpty", nil)

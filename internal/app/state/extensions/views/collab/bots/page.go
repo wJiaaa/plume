@@ -256,7 +256,7 @@ func (p *pageCtrl) buildHeader(id string) {
 	})
 }
 
-// buildBot 渲染选中智能体：对话与配置同时挂载、按标签页隐藏，切换时保留聊天滚动位置和未保存的配置。
+// buildBot 渲染选中智能体：对话与配置同时挂载、按标签页隐藏，切换时保留聊天滚动位置和配置页的状态。
 func (p *pageCtrl) buildBot(id string) {
 	ws := p.ws
 	p.buildHeader(id)

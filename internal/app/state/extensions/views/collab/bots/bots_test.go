@@ -214,13 +214,18 @@ func TestSidebarOrderStatusAndSearch(t *testing.T) {
 	e.assertClean()
 }
 
-func TestConfigSaveOnlyChangedFieldsAndClampPermission(t *testing.T) {
+func TestConfigAutoSavesChangedFieldsAndClampsPermission(t *testing.T) {
 	m := locales.In("zh-Hans")
 	rec := seedBot("b000000000001", "Alpha", "fox", "s-a", testNow.Add(-time.Hour).UnixMilli())
 	rec.Instructions = "旧指令"
 	bridge, host := newFakeBridge(rec), newFakeHost()
 	host.setMeta("s-a", sessionMeta{Exists: true, UpdatedAt: rec.CreatedAt, ModelID: "opus"})
 	e := newBotsEnv(t, bridge, host)
+	idle := func() {
+		e.tt.Advance(time.Second)
+		e.settle()
+	}
+	saves := func() int { return bridge.count(rpcUpdate) }
 
 	e.click(m.BotsTabConfig())
 	if e.workspace().tab.Peek() != tabConfig {
@@ -232,37 +237,65 @@ func TestConfigSaveOnlyChangedFieldsAndClampPermission(t *testing.T) {
 	if host.pickerSel["bots-model-b000000000001"] != "opus" {
 		t.Fatalf("模型菜单应显示智能体自己的模型：%v", host.pickerSel)
 	}
-	if e.tt.HasText(m.BotsUnsavedChanges()) {
-		t.Fatal("没改动时不应出现底栏")
+	if e.tt.HasText(m.CommonSave()) {
+		t.Fatal("配置页即时保存，不应再有保存按钮")
 	}
 
+	// 改了又改回原样：停手后什么都不存。
 	e.focusField(m.BotsFieldInstructions())
 	e.tt.Type("！")
 	e.settle()
-	if !e.tt.HasText(m.BotsUnsavedChanges()) {
-		t.Fatalf("改了指令应出现「有未保存的更改」，texts=%q", e.tt.Texts())
-	}
 	e.tt.Key(0, ui.KeyBackspace)
-	e.settle()
-	if e.tt.HasText(m.BotsUnsavedChanges()) {
-		t.Fatal("改回去后底栏应自动消失")
+	idle()
+	if saves() != 0 {
+		t.Fatalf("改回原样不应保存，保存了 %d 次", saves())
 	}
+	// 打字途中不存，停手片刻后只存改动的字段。
 	e.tt.Type("！")
 	e.settle()
-	e.click(m.CommonSave())
-	args := bridge.lastArgs(rpcUpdate)
-	if _, hasName := args["name"]; hasName || !strings.HasSuffix(args["instructions"].(string), "！") {
-		t.Fatalf("保存只应发送改动的字段：%v", args)
+	if saves() != 0 {
+		t.Fatal("打字途中不应马上保存")
 	}
-	if e.tt.HasText(m.BotsUnsavedChanges()) {
-		t.Fatal("保存成功后底栏应消失")
+	idle()
+	args := bridge.lastArgs(rpcUpdate)
+	if _, hasName := args["name"]; hasName || saves() != 1 || !strings.HasSuffix(args["instructions"].(string), "！") {
+		t.Fatalf("停手后应只保存改动的字段：%v", args)
 	}
 
-	// 模型选了就存到智能体上，不算未保存。
+	// 名字末尾打了空格：不算改动，也不会被保存结果抹掉；接着打完再存。
+	e.focusField(m.BotsNameLabel())
+	e.tt.Type(" ")
+	idle()
+	if saves() != 1 || e.fieldValue(m.BotsNameLabel()) != "Alpha " {
+		t.Fatalf("末尾空格不应触发保存或被抹掉：saves=%d name=%q", saves(), e.fieldValue(m.BotsNameLabel()))
+	}
+	// 保存途中又改了：结果回来后接着存，不丢字。
+	bridge.hold = rpcUpdate
+	e.tt.Type("Two")
+	idle()
+	e.tt.Type("!")
+	idle()
+	bridge.release()
+	e.settle()
+	idle()
+	if got := bridge.lastArgs(rpcUpdate); got["name"] != "Alpha Two!" || e.workspace().readRecord("b000000000001").Name != "Alpha Two!" {
+		t.Fatalf("保存途中的改动应在结果回来后接着保存：%v", got)
+	}
+	// 还没停手就离开配置页：离开时把改动存掉。
+	e.focusField(m.BotsDescriptionPlaceholder())
+	e.tt.Type("写周报")
+	e.settle()
+	e.click(m.BotsTabChat())
+	if got := bridge.lastArgs(rpcUpdate); got["description"] != "写周报" {
+		t.Fatalf("离开配置页时应保存没存的改动：%v", got)
+	}
+	e.click(m.BotsTabConfig())
+
+	// 模型选了就存到智能体上。
 	host.pickerPick["bots-model-b000000000001"]("sonnet")
 	e.settle()
-	if got := bridge.lastArgs(rpcUpdate); got["model"] != "sonnet" || len(got) != 2 || e.tt.HasText(m.BotsUnsavedChanges()) {
-		t.Fatalf("模型应立即保存到智能体且不算未保存：%v", got)
+	if got := bridge.lastArgs(rpcUpdate); got["model"] != "sonnet" || len(got) != 2 {
+		t.Fatalf("模型应立即保存到智能体：%v", got)
 	}
 	if e.workspace().readRecord("b000000000001").Model != "sonnet" {
 		t.Fatal("保存后记录里的模型应更新")
@@ -287,23 +320,49 @@ func TestConfigSaveOnlyChangedFieldsAndClampPermission(t *testing.T) {
 	if !e.tt.HasText(m.BotsPermissionNoLooser()) {
 		t.Fatalf("全局请求批准时应显示说明，texts=%q", e.tt.Texts())
 	}
+	before := saves()
 	e.click(m.SettingsPermissionAuto())
-	if e.tt.HasText(m.BotsUnsavedChanges()) {
-		t.Fatal("比全局宽松的档位应弹回，不产生改动")
+	idle()
+	if saves() != before {
+		t.Fatal("比全局宽松的档位应弹回，不保存")
 	}
-	e.click(m.SettingsPermissionAsk())
-	if !e.tt.HasText(m.BotsUnsavedChanges()) {
-		t.Fatal("收紧档位应算改动")
-	}
+	// 保存失败：底部写明原因，可重试；成功后提示消失。
 	bridge.errs[rpcUpdate] = errors.New("disk full")
-	e.click(m.CommonSave())
-	if !e.tt.HasText(m.BotsSaveFailed()) || !e.tt.HasText(m.CommonRetry()) {
-		t.Fatalf("保存失败应显示「保存失败」与「重试」，texts=%q", e.tt.Texts())
+	e.click(m.SettingsPermissionAsk())
+	idle()
+	failed := m.BotsSaveFailedDetail("disk full")
+	if !e.tt.HasText(failed) || !e.tt.HasText(m.CommonRetry()) {
+		t.Fatalf("保存失败应写明原因并给出「重试」，texts=%q", e.tt.Texts())
 	}
 	delete(bridge.errs, rpcUpdate)
 	e.click(m.CommonRetry())
-	if bridge.bots[0].Permission != permAsk || e.tt.HasText(m.BotsUnsavedChanges()) {
-		t.Fatalf("重试应保存成功：%+v", bridge.bots[0])
+	if bridge.bots[0].Permission != permAsk || e.tt.HasText(failed) {
+		t.Fatalf("重试应保存成功并收起提示：%+v", bridge.bots[0])
+	}
+	e.assertClean()
+}
+
+func TestConfigSavesPendingChangeWhenSwitchingAgent(t *testing.T) {
+	m := locales.In("zh-Hans")
+	base := testNow.Add(-2 * time.Hour).UnixMilli()
+	bridge, host := newFakeBridge(
+		seedBot("b000000000001", "Alpha", "fox", "s-a", base),
+		seedBot("b000000000002", "Beta", "cat", "s-b", base+1000),
+	), newFakeHost()
+	host.setMeta("s-a", sessionMeta{Exists: true, UpdatedAt: testNow.Add(-10 * time.Minute).UnixMilli()})
+	host.setMeta("s-b", sessionMeta{Exists: true, UpdatedAt: base + 1000})
+	e := newBotsEnv(t, bridge, host)
+
+	e.click(m.BotsTabConfig())
+	e.focusField(m.BotsDescriptionPlaceholder())
+	e.tt.Type("写周报")
+	e.settle()
+	e.click("Beta")
+	if got := bridge.lastArgs(rpcUpdate); got["id"] != "b000000000001" || got["description"] != "写周报" {
+		t.Fatalf("换到别的智能体时应保存没存的改动：%v", got)
+	}
+	if e.workspace().readRecord("b000000000001").Description != "写周报" {
+		t.Fatal("保存后列表里的记录应更新")
 	}
 	e.assertClean()
 }

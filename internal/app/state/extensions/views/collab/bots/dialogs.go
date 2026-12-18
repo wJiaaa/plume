@@ -255,6 +255,7 @@ func (d *newBotDialog) build() {
 							Placeholder: d.defaultName,
 							Height:      theme.HeightLG,
 							AutoFocus:   true,
+							MaxLength:   maxNameRunes,
 							OnSubmit:    d.create,
 						})
 						form.TextField(form.TextFieldSpec{
@@ -263,6 +264,7 @@ func (d *newBotDialog) build() {
 							Value:       d.desc,
 							Label:       locales.BotsDescriptionPlaceholder,
 							Placeholder: locales.BotsDescriptionPlaceholder,
+							MaxLength:   maxDescriptionRunes,
 							OnSubmit:    d.create,
 						})
 					})

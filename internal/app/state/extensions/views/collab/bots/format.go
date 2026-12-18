@@ -42,7 +42,7 @@ func statusOf(m sessionMeta) rowStatus {
 var mdInline = strings.NewReplacer("**", "", "__", "", "~~", "", "`", "")
 
 // plainLine 把一段回复摘成纯文本：去掉行首的标题、引用和列表标记，以及粗体、删除线和行内代码标记。
-// 左栏第二行和执行流程卡片只显示文字，不显示 Markdown 符号。
+// 左栏第二行和回复进度卡片只显示文字，不显示 Markdown 符号。
 func plainLine(text string) string {
 	t := strings.TrimSpace(text)
 	if h := strings.TrimLeft(t, "#"); len(h) < len(t) && strings.HasPrefix(h, " ") {

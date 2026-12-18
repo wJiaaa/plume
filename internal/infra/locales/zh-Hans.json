@@ -9638,8 +9638,6 @@
   "botsFieldPermission": "权限",
   "botsPermissionFollow": "跟随全局",
   "botsPermissionNoLooser": "全局设置是「请求批准」，这里不能更宽松",
-  "botsUnsavedChanges": "有未保存的更改",
-  "botsSaving": "保存中…",
   "botsSaveFailed": "保存失败",
   "botsSaveFailedDetail": "保存失败：{error}",
   "botsCreating": "创建中…",
@@ -9728,10 +9726,10 @@
       }
     }
   },
-  "botsFlowTitle": "执行流程",
-  "botsFlowShow": "显示执行流程",
-  "botsFlowHide": "收起执行流程",
-  "botsGroupEmpty": "发一条消息，@ 成员让他们回复",
+  "botsFlowTitle": "回复进度",
+  "botsFlowShow": "显示回复进度",
+  "botsFlowHide": "收起回复进度",
+  "botsGroupEmpty": "发条消息开始吧，想让谁回复就 @ 谁",
   "botsGroupPlaceholder": "发到「{name}」，用 @ 提及成员",
   "@botsGroupPlaceholder": {
     "placeholders": {

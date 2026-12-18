@@ -1,5 +1,5 @@
-// group_page.go 渲染选中群组的主区：顶栏（叠放头像、名称、人数、对话 | 设置、执行流程开关、更多菜单），
-// 下方是消息与输入框，右侧可收起的执行流程面板；也托管删除群组的确认弹窗与叠放头像。
+// group_page.go 渲染选中群组的主区：顶栏（叠放头像、名称、人数、对话 | 设置、回复进度开关、更多菜单），
+// 下方是消息与输入框，右侧可收起的回复进度面板；也托管删除群组的确认弹窗与叠放头像。
 package bots
 
 import (
@@ -49,7 +49,7 @@ func (p *pageCtrl) buildGroup(id string) {
 	})
 }
 
-// flowShown 报告执行流程面板此刻是否显示：只在对话页、且用户没收起时显示。
+// flowShown 报告回复进度面板此刻是否显示：只在对话页、且用户没收起时显示。
 func (p *pageCtrl) flowShown() bool {
 	return p.ws.tab.Get() == tabChat && p.ws.flowOpen.Get()
 }

@@ -1,4 +1,4 @@
-// group_test.go 覆盖群组视图：新建群组弹窗、输入框 @ 补全与发送、消息流与执行流程面板、群设置，以及左栏群行。
+// group_test.go 覆盖群组视图：新建群组弹窗、输入框 @ 补全与发送、消息流与回复进度面板、群设置，以及左栏群行。
 package bots
 
 import (
@@ -390,7 +390,7 @@ func TestGroupTimelineRepliesAndFlowDetail(t *testing.T) {
 		t.Fatalf("消息流应显示回复、接力来源与失败，texts=%q", e.tt.Texts())
 	}
 	if !e.tt.HasText(m.BotsFlowProgress(2, 2)) {
-		t.Fatalf("执行流程应显示本轮进度，texts=%q", e.tt.Texts())
+		t.Fatalf("回复进度应显示本轮进度，texts=%q", e.tt.Texts())
 	}
 	if err := e.tt.Hover("好的"); err != nil {
 		t.Fatal(err)
@@ -410,7 +410,7 @@ func TestGroupTimelineRepliesAndFlowDetail(t *testing.T) {
 	}
 	e.click(m.BotsFlowHide())
 	if e.workspace().flowOpen.Peek() || e.tt.HasText(m.BotsFlowProgress(2, 2)) {
-		t.Fatal("收起后执行流程面板应消失")
+		t.Fatal("收起后回复进度面板应消失")
 	}
 	e.assertClean()
 }

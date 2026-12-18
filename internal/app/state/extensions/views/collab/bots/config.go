@@ -1,10 +1,12 @@
-// config.go 渲染已创建智能体的配置页：头像、名称、描述、模型、指令、权限、记忆与技能，
-// 以及拿当前内容和已保存版本比较的底栏。模型、记忆和技能都即时生效，不算未保存。
+// config.go 渲染已创建智能体的配置页：头像、名称、描述、模型、指令、权限、记忆与技能。
+// 改了就自动保存（停手片刻后存，离开时把没存的存掉），失败时底部说明并可重试。
 package bots
 
 import (
 	"encoding/json"
 	"strings"
+	"time"
+	"unicode"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -26,9 +28,11 @@ const (
 	configMaxWidth      = 640
 	configAvatarSize    = 64
 	modelPickerWidth    = 240
+	// autoSaveDelay 是停手多久后自动保存，打字时不会每个字都存一次。
+	autoSaveDelay = 600 * time.Millisecond
 )
 
-// formValues 是配置页里会被「保存」写回插件的字段。
+// formValues 是配置页里自动保存写回插件的字段。
 type formValues struct {
 	Name         string
 	Avatar       string
@@ -45,11 +49,15 @@ type configForm struct {
 	p     *pageCtrl
 	botID string
 
-	name, desc, instr, avatar       *ui.Signal[string]
-	perm                            *ui.Signal[int]
-	saved                           *ui.Signal[formValues]
-	ready, busy, failed, avatarOpen *ui.Signal[bool]
+	name, desc, instr, avatar *ui.Signal[string]
+	perm                      *ui.Signal[int]
+	saved                     *ui.Signal[formValues]
+	ready, busy, avatarOpen   *ui.Signal[bool]
+	// saveErr 是上一次自动保存失败的原因，空表示没问题。
+	saveErr *ui.Signal[string]
 
+	ctx         *ui.Context
+	cancelSave  func()
 	lastPerm    int
 	nameAtFocus string
 	nameEl      ui.Element
@@ -73,7 +81,7 @@ func newConfigForm(p *pageCtrl, botID string) *configForm {
 		saved:      ui.NewSignal(init),
 		ready:      ui.NewSignal(false),
 		busy:       ui.NewSignal(false),
-		failed:     ui.NewSignal(false),
+		saveErr:    ui.NewSignal(""),
 		avatarOpen: ui.NewSignal(false),
 		lastPerm:   permIndex(init.Permission),
 	}
@@ -87,9 +95,27 @@ func (f *configForm) peek() formValues {
 	return formValues{Name: f.name.Peek(), Avatar: f.avatar.Peek(), Description: f.desc.Peek(), Instructions: f.instr.Peek(), Permission: permValue(f.perm.Peek())}
 }
 
-// dirty 报告配置和已保存版本不同；内容改回去后自动恢复为干净。
-func (f *configForm) dirty() bool {
-	return f.ready.Get() && f.current() != f.saved.Get()
+// normalized 是插件保存后会得到的样子，规则与插件 records.go 一致：名称和描述压成一行，指令去掉首尾空白。
+// 只按它判断有没有改动，所以打字途中末尾的空格或换行不算改动，也不会被保存结果抹掉。
+func normalized(v formValues) formValues {
+	v.Name = singleLine(v.Name)
+	v.Description = singleLine(v.Description)
+	v.Instructions = strings.TrimSpace(strings.ReplaceAll(v.Instructions, "\r\n", "\n"))
+	return v
+}
+
+func singleLine(raw string) string {
+	return strings.Join(strings.FieldsFunc(raw, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }), " ")
+}
+
+// pending 返回要保存的内容以及是否需要保存；名字清空时沿用已保存的名字（离开名字框时也会恢复）。
+func (f *configForm) pending() (formValues, bool) {
+	saved := f.saved.Peek()
+	v := normalized(f.peek())
+	if v.Name == "" {
+		v.Name = saved.Name
+	}
+	return v, f.ready.Peek() && v != saved && validValues(v)
 }
 
 func validValues(v formValues) bool {
@@ -100,10 +126,25 @@ func (f *configForm) build() {
 	c := ui.Current()
 	ws := f.p.ws
 	id := f.botID
-	ui.OnCleanup(func() { f.disposed = true })
+	f.ctx = c
+	ui.OnCleanup(func() {
+		f.flush()
+		f.disposed = true
+	})
 	if c != nil {
 		c.Post(f.fetch)
 	}
+	// 改了就在停手片刻后保存；保存途中的新改动等结果回来再存；切去对话时立刻存，下一句话就按新配置来。
+	ui.Watch(func() formValues { return normalized(f.current()) }, func(_, _ formValues) {
+		if f.ready.Peek() {
+			f.scheduleSave()
+		}
+	})
+	ui.Watch(ws.tab.Get, func(tab, _ int) {
+		if tab != tabConfig {
+			f.flush()
+		}
+	})
 	// 列表变化（其他窗口改了它）时，没有未保存改动才重新拉取全文。
 	firstList := true
 	ui.Watch(ws.listRev.Get, func(_, _ uint64) {
@@ -111,7 +152,7 @@ func (f *configForm) build() {
 			firstList = false
 			return
 		}
-		if !f.busy.Peek() && !ui.Untrack(f.dirty) {
+		if _, changed := f.pending(); !f.busy.Peek() && !changed {
 			f.fetch()
 		}
 	})
@@ -139,7 +180,7 @@ func (f *configForm) build() {
 				})
 			})
 		})
-		f.buildFooter()
+		f.buildSaveError()
 	})
 	buildAvatarPicker(avatarPickerSpec{
 		key:      "bots-cfg-avatar-" + id,
@@ -173,6 +214,7 @@ func (f *configForm) buildIdentity() {
 			ui.Row().Key("bots-cfg-desc-box-" + id).Style(inlineFieldStyle(r, 30)...).Children(func() {
 				ui.TextInputBase(f.desc).
 					Placeholder(locales.BotsDescriptionPlaceholder).
+					MaxLength(maxDescriptionRunes).
 					Key("bots-cfg-desc-"+id).
 					Label(locales.BotsDescriptionPlaceholder).
 					Style(
@@ -232,6 +274,7 @@ func (f *configForm) buildNameInput(r ui.Reader[theme.Palette]) {
 					return false
 				}
 			}).
+			MaxLength(maxNameRunes).
 			Key("bots-cfg-name-"+id).
 			Label(locales.BotsNameLabel).
 			Style(
@@ -341,7 +384,7 @@ func (f *configForm) buildModelRow() {
 func buildInstructionsField(key string, value *ui.Signal[string], minHeight, maxHeight float32) {
 	buildAreaField(areaFieldSpec{
 		key: key, value: value, label: locales.BotsFieldInstructions, placeholder: locales.BotsInstructionsPlaceholder,
-		minHeight: minHeight, maxHeight: maxHeight,
+		minHeight: minHeight, maxHeight: maxHeight, maxLen: maxInstructionRunes,
 		count: func(v string) string { return locales.BotsCharCount(charCount(v)) },
 		over:  func(v string) bool { return charCount(v) > maxInstructionRunes },
 	})
@@ -353,6 +396,7 @@ type areaFieldSpec struct {
 	value                *ui.Signal[string]
 	label, placeholder   func() string
 	minHeight, maxHeight float32
+	maxLen               int // 最多能输入多少字，0 不限
 	count                func(string) string
 	over                 func(string) bool
 }
@@ -389,6 +433,7 @@ func buildAreaField(sp areaFieldSpec) {
 		).Children(func() {
 			ui.TextAreaBase(sp.value).
 				Placeholder(sp.placeholder).
+				MaxLength(sp.maxLen).
 				Key(sp.key+"-in").
 				Label(sp.label).
 				Style(
@@ -431,62 +476,62 @@ func (f *configForm) buildPermission() {
 	})
 }
 
-// buildFooter 渲染底栏，只在有改动或保存中时出现。
-func (f *configForm) buildFooter() {
+// buildSaveError 在自动保存失败时于底部说明原因并给出「重试」；改动一直留在表单里，再改也会重试。
+func (f *configForm) buildSaveError() {
 	r := theme.Reader()
 	id := f.botID
-	visible := func() bool { return f.busy.Get() || f.dirty() }
-	ui.Show(visible, func() {
-		ui.Row().Key("bots-cfg-footer-"+id).Style(
-			s.Width(s.Fill), s.Height(56), s.Padding(0, theme.Space20), s.Gap(theme.Space12),
+	ui.Show(func() bool { return f.saveErr.Get() != "" }, func() {
+		ui.Row().Key("bots-cfg-error-"+id).Style(
+			s.Width(s.Fill), s.Height(48), s.Padding(0, theme.Space20), s.Gap(theme.Space12),
 			s.Align(s.Center), s.NoShrink(true), s.BorderWidth(1, 0, 0, 0),
 			s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 		).Children(func() {
-			ui.Text(f.footerStatus).Style(
+			ui.Text(func() string { return locales.BotsSaveFailedDetail(f.saveErr.Get()) }).Style(
 				s.FontSize(theme.FontSmall), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
-				s.Dynamic(func() s.Attr {
-					cur := r.Get()
-					if f.failed.Get() {
-						return s.TextColor(cur.Danger)
-					}
-					return s.TextColor(cur.InkMuted)
-				}),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
 			)
 			action.Button(action.ButtonSpec{
-				Key:      "bots-cfg-submit-" + id,
-				Label:    f.footerAction,
-				Tone:     action.TonePrimary,
-				Pill:     true,
-				Disabled: func() bool { return f.busy.Get() || !validValues(f.current()) },
-				OnClick:  f.submit,
+				Key:      "bots-cfg-retry-" + id,
+				Label:    locales.CommonRetry,
+				Tone:     action.ToneSoft,
+				Size:     action.SizeSM,
+				Disabled: f.busy.Get,
+				OnClick:  f.autoSave,
 			})
 		})
 	})
 }
 
-func (f *configForm) footerStatus() string {
-	if f.failed.Get() {
-		return locales.BotsSaveFailed()
+// scheduleSave 重新计时，停手 autoSaveDelay 后保存。
+func (f *configForm) scheduleSave() {
+	if f.cancelSave != nil {
+		f.cancelSave()
+		f.cancelSave = nil
 	}
-	return locales.BotsUnsavedChanges()
+	if f.ctx == nil {
+		f.autoSave()
+		return
+	}
+	f.cancelSave = f.ctx.After(autoSaveDelay, f.autoSave)
 }
 
-func (f *configForm) footerAction() string {
-	switch {
-	case f.busy.Get():
-		return locales.BotsSaving()
-	case f.failed.Get():
-		return locales.CommonRetry()
-	default:
-		return locales.CommonSave()
-	}
-}
-
-func (f *configForm) submit() {
-	if f.busy.Peek() || !validValues(f.peek()) {
+func (f *configForm) autoSave() {
+	f.cancelSave = nil
+	if f.disposed || f.busy.Peek() {
 		return
 	}
 	f.save()
+}
+
+// flush 立刻保存还没来得及存的改动：切去对话、换到别的智能体或配置页卸载时调用。
+func (f *configForm) flush() {
+	if f.cancelSave != nil {
+		f.cancelSave()
+		f.cancelSave = nil
+	}
+	if _, changed := f.pending(); changed && !f.busy.Peek() {
+		f.save()
+	}
 }
 
 // fetch 拉取带指令全文的记录。
@@ -510,18 +555,19 @@ func (f *configForm) fetch() {
 	})
 }
 
-// applyRecord 采纳插件返回的记录：只覆盖仍等于 baseline 的字段，用户在请求途中的新改动保留。
+// applyRecord 采纳插件返回的记录。字段只在三者都成立时才被覆盖：用户在请求途中没再改（仍等于 baseline）、
+// 记录里的值确实变了、输入框按插件规则整理后和它不同。这样打字中的末尾空格、刚清空待重写的名字都不会被抹掉。
 func (f *configForm) applyRecord(b botRecord, baseline formValues) {
-	next := valuesOf(b)
-	syncField := func(sig *ui.Signal[string], base, val string) {
-		if sig.Peek() == base {
+	next, prev, have := valuesOf(b), f.saved.Peek(), normalized(f.peek())
+	syncField := func(sig *ui.Signal[string], base, old, now, val string) {
+		if sig.Peek() == base && val != old && now != val {
 			sig.Set(val)
 		}
 	}
-	syncField(f.name, baseline.Name, next.Name)
-	syncField(f.avatar, baseline.Avatar, next.Avatar)
-	syncField(f.desc, baseline.Description, next.Description)
-	syncField(f.instr, baseline.Instructions, next.Instructions)
+	syncField(f.name, baseline.Name, prev.Name, have.Name, next.Name)
+	syncField(f.avatar, baseline.Avatar, prev.Avatar, have.Avatar, next.Avatar)
+	syncField(f.desc, baseline.Description, prev.Description, have.Description, next.Description)
+	syncField(f.instr, baseline.Instructions, prev.Instructions, have.Instructions, next.Instructions)
 	if permValue(f.perm.Peek()) == baseline.Permission {
 		f.perm.Set(permIndex(next.Permission))
 		f.lastPerm = permIndex(next.Permission)
@@ -530,13 +576,14 @@ func (f *configForm) applyRecord(b botRecord, baseline formValues) {
 	f.ready.Set(true)
 }
 
-// save 只把和已保存版本不同的字段发给插件；名字清空时沿用已保存的名字。
+// save 只把和已保存版本不同的字段发给插件；没有要存的（比如改回了原样）就只清掉失败提示。
 func (f *configForm) save() {
-	cur, saved := f.peek(), f.saved.Peek()
-	cur.Name = strings.TrimSpace(cur.Name)
-	if cur.Name == "" {
-		cur.Name = saved.Name
+	cur, changed := f.pending()
+	if !changed {
+		f.saveErr.Set("")
+		return
 	}
+	saved := f.saved.Peek()
 	patch := botPatch{ID: f.botID}
 	pick := func(dst **string, val, old string) {
 		if val != old {
@@ -550,22 +597,28 @@ func (f *configForm) save() {
 	pick(&patch.Instructions, cur.Instructions, saved.Instructions)
 	pick(&patch.Permission, cur.Permission, saved.Permission)
 	f.busy.Set(true)
-	f.failed.Set(false)
 	sent := f.peek()
 	callRPC(f.p.view, rpcUpdate, patch, func(raw json.RawMessage, err error) {
-		if f.disposed {
-			return
-		}
-		f.busy.Set(false)
 		var res botResult
 		if err == nil {
 			err = decodeResult(raw, &res)
 		}
+		f.busy.Set(false)
 		if err != nil {
-			f.failed.Set(true)
+			f.saveErr.Set(err.Error())
 			return
 		}
-		f.applyRecord(res.Bot, sent)
 		f.p.ws.applyRecord(res.Bot)
+		f.saveErr.Set("")
+		f.applyRecord(res.Bot, sent)
+		// 保存途中又改了：接着存；已经离开配置页就立刻存。
+		if normalized(f.peek()) == normalized(sent) {
+			return
+		}
+		if f.disposed {
+			f.save()
+		} else {
+			f.scheduleSave()
+		}
 	})
 }
