@@ -50101,13 +50101,13 @@ func (msgs Messages) BotsFlowHide() string {
 	return Catalog.Format(msgs.locale, "botsFlowHide", nil)
 }
 
-// BotsGroupEmpty says "发条消息开始吧，想让谁回复就 @ 谁"
+// BotsGroupEmpty says "发条消息开始吧：@ 谁就由谁回复，不 @ 就由群主安排"
 // in the language the app shows.
 func BotsGroupEmpty() string {
 	return i18n.Say(func(l string) string { return In(l).BotsGroupEmpty() })
 }
 
-// BotsGroupEmpty says "发条消息开始吧，想让谁回复就 @ 谁"
+// BotsGroupEmpty says "发条消息开始吧：@ 谁就由谁回复，不 @ 就由群主安排"
 // in the language of msgs.
 func (msgs Messages) BotsGroupEmpty() string {
 	return Catalog.Format(msgs.locale, "botsGroupEmpty", nil)
@@ -50125,16 +50125,16 @@ func (msgs Messages) BotsGroupPlaceholder(name string) string {
 	return Catalog.Format(msgs.locale, "botsGroupPlaceholder", map[string]any{"name": name})
 }
 
-// BotsHintNobody says "没人会回复 · 用 @ 指定成员"
+// BotsHintOwner says "群主 {name} 会判断该谁回复"
 // in the language the app shows.
-func BotsHintNobody() string {
-	return i18n.Say(func(l string) string { return In(l).BotsHintNobody() })
+func BotsHintOwner(name string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsHintOwner(name) })
 }
 
-// BotsHintNobody says "没人会回复 · 用 @ 指定成员"
+// BotsHintOwner says "群主 {name} 会判断该谁回复"
 // in the language of msgs.
-func (msgs Messages) BotsHintNobody() string {
-	return Catalog.Format(msgs.locale, "botsHintNobody", nil)
+func (msgs Messages) BotsHintOwner(name string) string {
+	return Catalog.Format(msgs.locale, "botsHintOwner", map[string]any{"name": name})
 }
 
 // BotsHintWillReply says "{names} 会回复"
@@ -50557,52 +50557,160 @@ func (msgs Messages) BotsGroupRemoveMember(name string) string {
 	return Catalog.Format(msgs.locale, "botsGroupRemoveMember", map[string]any{"name": name})
 }
 
-// BotsGroupFieldDefault says "没人被 @ 时"
+// BotsGroupOwner says "群主"
 // in the language the app shows.
-func BotsGroupFieldDefault() string {
-	return i18n.Say(func(l string) string { return In(l).BotsGroupFieldDefault() })
+func BotsGroupOwner() string {
+	return i18n.Say(func(l string) string { return In(l).BotsGroupOwner() })
 }
 
-// BotsGroupFieldDefault says "没人被 @ 时"
+// BotsGroupOwner says "群主"
 // in the language of msgs.
-func (msgs Messages) BotsGroupFieldDefault() string {
-	return Catalog.Format(msgs.locale, "botsGroupFieldDefault", nil)
+func (msgs Messages) BotsGroupOwner() string {
+	return Catalog.Format(msgs.locale, "botsGroupOwner", nil)
 }
 
-// BotsGroupDefaultNobody says "没人回复"
+// BotsGroupOwnerHint says "没人被 @ 时，由群主判断该谁回复"
 // in the language the app shows.
-func BotsGroupDefaultNobody() string {
-	return i18n.Say(func(l string) string { return In(l).BotsGroupDefaultNobody() })
+func BotsGroupOwnerHint() string {
+	return i18n.Say(func(l string) string { return In(l).BotsGroupOwnerHint() })
 }
 
-// BotsGroupDefaultNobody says "没人回复"
+// BotsGroupOwnerHint says "没人被 @ 时，由群主判断该谁回复"
 // in the language of msgs.
-func (msgs Messages) BotsGroupDefaultNobody() string {
-	return Catalog.Format(msgs.locale, "botsGroupDefaultNobody", nil)
+func (msgs Messages) BotsGroupOwnerHint() string {
+	return Catalog.Format(msgs.locale, "botsGroupOwnerHint", nil)
 }
 
-// BotsGroupDefaultEveryone says "所有人回复"
+// BotsGroupOwnerPickFirst says "先选成员"
 // in the language the app shows.
-func BotsGroupDefaultEveryone() string {
-	return i18n.Say(func(l string) string { return In(l).BotsGroupDefaultEveryone() })
+func BotsGroupOwnerPickFirst() string {
+	return i18n.Say(func(l string) string { return In(l).BotsGroupOwnerPickFirst() })
 }
 
-// BotsGroupDefaultEveryone says "所有人回复"
+// BotsGroupOwnerPickFirst says "先选成员"
 // in the language of msgs.
-func (msgs Messages) BotsGroupDefaultEveryone() string {
-	return Catalog.Format(msgs.locale, "botsGroupDefaultEveryone", nil)
+func (msgs Messages) BotsGroupOwnerPickFirst() string {
+	return Catalog.Format(msgs.locale, "botsGroupOwnerPickFirst", nil)
 }
 
-// BotsGroupDefaultMember says "{name} 回复"
+// BotsGroupRemoveOwner says "移出「{name}」，群主转给「{next}」"
 // in the language the app shows.
-func BotsGroupDefaultMember(name string) string {
-	return i18n.Say(func(l string) string { return In(l).BotsGroupDefaultMember(name) })
+func BotsGroupRemoveOwner(name string, next string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsGroupRemoveOwner(name, next) })
 }
 
-// BotsGroupDefaultMember says "{name} 回复"
+// BotsGroupRemoveOwner says "移出「{name}」，群主转给「{next}」"
 // in the language of msgs.
-func (msgs Messages) BotsGroupDefaultMember(name string) string {
-	return Catalog.Format(msgs.locale, "botsGroupDefaultMember", map[string]any{"name": name})
+func (msgs Messages) BotsGroupRemoveOwner(name string, next string) string {
+	return Catalog.Format(msgs.locale, "botsGroupRemoveOwner", map[string]any{"name": name, "next": next})
+}
+
+// BotsGroupOwnerMoved says "群主已转给「{name}」"
+// in the language the app shows.
+func BotsGroupOwnerMoved(name string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsGroupOwnerMoved(name) })
+}
+
+// BotsGroupOwnerMoved says "群主已转给「{name}」"
+// in the language of msgs.
+func (msgs Messages) BotsGroupOwnerMoved(name string) string {
+	return Catalog.Format(msgs.locale, "botsGroupOwnerMoved", map[string]any{"name": name})
+}
+
+// BotsDeleteOwnerNote says "它当群主的群（{groups}）会由最早入群的成员接任群主。"
+// in the language the app shows.
+func BotsDeleteOwnerNote(groups string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsDeleteOwnerNote(groups) })
+}
+
+// BotsDeleteOwnerNote says "它当群主的群（{groups}）会由最早入群的成员接任群主。"
+// in the language of msgs.
+func (msgs Messages) BotsDeleteOwnerNote(groups string) string {
+	return Catalog.Format(msgs.locale, "botsDeleteOwnerNote", map[string]any{"groups": groups})
+}
+
+// BotsRouteJudging says "群主 {name} 正在判断该谁回复…"
+// in the language the app shows.
+func BotsRouteJudging(name string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsRouteJudging(name) })
+}
+
+// BotsRouteJudging says "群主 {name} 正在判断该谁回复…"
+// in the language of msgs.
+func (msgs Messages) BotsRouteJudging(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteJudging", map[string]any{"name": name})
+}
+
+// BotsRoutePicked says "群主 {name} 安排 {names} 回复"
+// in the language the app shows.
+func BotsRoutePicked(name string, names string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsRoutePicked(name, names) })
+}
+
+// BotsRoutePicked says "群主 {name} 安排 {names} 回复"
+// in the language of msgs.
+func (msgs Messages) BotsRoutePicked(name string, names string) string {
+	return Catalog.Format(msgs.locale, "botsRoutePicked", map[string]any{"name": name, "names": names})
+}
+
+// BotsRouteSelf says "群主 {name} 决定自己回复"
+// in the language the app shows.
+func BotsRouteSelf(name string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsRouteSelf(name) })
+}
+
+// BotsRouteSelf says "群主 {name} 决定自己回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteSelf(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteSelf", map[string]any{"name": name})
+}
+
+// BotsRouteUnsure says "没判断出该谁回复，由群主 {name} 回复"
+// in the language the app shows.
+func BotsRouteUnsure(name string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsRouteUnsure(name) })
+}
+
+// BotsRouteUnsure says "没判断出该谁回复，由群主 {name} 回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteUnsure(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteUnsure", map[string]any{"name": name})
+}
+
+// BotsRouteFailed says "判断出错，由群主 {name} 回复"
+// in the language the app shows.
+func BotsRouteFailed(name string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsRouteFailed(name) })
+}
+
+// BotsRouteFailed says "判断出错，由群主 {name} 回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteFailed(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteFailed", map[string]any{"name": name})
+}
+
+// BotsRouteTimedOut says "判断超时，由群主 {name} 回复"
+// in the language the app shows.
+func BotsRouteTimedOut(name string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsRouteTimedOut(name) })
+}
+
+// BotsRouteTimedOut says "判断超时，由群主 {name} 回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteTimedOut(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteTimedOut", map[string]any{"name": name})
+}
+
+// BotsRouteStopped says "已停止，没有安排人回复"
+// in the language the app shows.
+func BotsRouteStopped() string {
+	return i18n.Say(func(l string) string { return In(l).BotsRouteStopped() })
+}
+
+// BotsRouteStopped says "已停止，没有安排人回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteStopped() string {
+	return Catalog.Format(msgs.locale, "botsRouteStopped", nil)
 }
 
 // BotsGroupMinMembers says "群里至少要留 2 个成员"

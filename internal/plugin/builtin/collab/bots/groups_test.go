@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 	"github.com/wJiaaa/plume/pkg/pluginsdk/plugintest"
 )
 
@@ -47,21 +48,23 @@ func TestFindMentionsRules(t *testing.T) {
 	}
 }
 
-func TestRecipientsFollowMentionsThenDefault(t *testing.T) {
+func TestRecipientsFollowMentionsOrGoToOwner(t *testing.T) {
 	bots := []Bot{{ID: "ba", Name: "A"}, {ID: "bb", Name: "B"}}
 	g := Group{Members: []GroupMember{{BotID: "ba"}, {BotID: "bb"}}}
-	if got := userRecipients(g, bots, "随便说说"); !slices.Equal(got, []string{"ba", "bb"}) {
-		t.Fatalf("没设过默认回复的群按所有人回复，got=%v", got)
+	if got := userRecipients(g, bots, "随便说说"); len(got) != 0 {
+		t.Fatalf("没 @ 人时交给群主判断，不直接排人，got=%v", got)
 	}
-	g.DefaultReply = ReplyNobody
-	if got := userRecipients(g, bots, "随便说说"); got != nil {
-		t.Fatalf("选了「没人回复」时不回复，got=%v", got)
+	if got := g.owner(); got != "ba" {
+		t.Fatalf("没设过群主的群由第一个成员当，got=%q", got)
 	}
-	g.DefaultReply = "bb"
-	if got := userRecipients(g, bots, "随便说说"); !slices.Equal(got, []string{"bb"}) {
-		t.Fatalf("默认回复人应为 B，got=%v", got)
+	g.Owner = "bb"
+	if got := g.owner(); got != "bb" {
+		t.Fatalf("群主应为 B，got=%q", got)
 	}
-	g.DefaultReply = ReplyEveryone
+	g.Owner = "gone"
+	if got := g.owner(); got != "ba" {
+		t.Fatalf("群主已不在群里时由最早入群的成员接任，got=%q", got)
+	}
 	if got := userRecipients(g, bots, "@A 你来"); !slices.Equal(got, []string{"ba"}) {
 		t.Fatalf("有 @ 时以 @ 为准，got=%v", got)
 	}
@@ -150,6 +153,21 @@ type fakeMembers struct {
 	started  chan string
 	// ends 记着每个会话最近一轮怎么结束的：原因与错误原文，跟宿主汇报里的一样。
 	ends map[string][2]string
+	// judge 回答群主的判断请求，judged 记下收到过的请求；judge 为空时回一句选不出人的话。
+	judge  func(context.Context, pluginsdk.ModelCompleteRequest) (pluginsdk.ModelCompleteResult, error)
+	judged []pluginsdk.ModelCompleteRequest
+}
+
+// complete 代替宿主的模型补全，只有群主判断会用到。
+func (f *fakeMembers) complete(ctx context.Context, req pluginsdk.ModelCompleteRequest) (pluginsdk.ModelCompleteResult, error) {
+	f.mu.Lock()
+	f.judged = append(f.judged, req)
+	judge := f.judge
+	f.mu.Unlock()
+	if judge == nil {
+		return pluginsdk.ModelCompleteResult{Text: "都可以"}, nil
+	}
+	return judge(ctx, req)
 }
 
 func newFakeMembers() *fakeMembers {
@@ -288,6 +306,7 @@ func newGroupEnv(t *testing.T, names ...string) *groupEnv {
 		plugintest.WithAllCapabilities(),
 		plugintest.WithCapabilityHandler(pluginapi.CapSessionsSubsession, fake.subsession),
 		plugintest.WithCapabilityHandler(pluginapi.CapSessionsWrite, fake.write),
+		plugintest.WithModelCompleteHandler(fake.complete),
 	)
 	env := &groupEnv{t: t, h: h, fake: fake, bots: map[string]Bot{}, root: root}
 	for _, n := range names {
@@ -361,12 +380,12 @@ func TestGroupCreateNeedsTwoMembersAndLaunchesMemberSessions(t *testing.T) {
 	if errCode(err) != pluginapi.CodeInvalidArgument {
 		t.Fatalf("一个成员不能建群，err=%v", err)
 	}
-	bad := map[string]any{"name": "x", "members": []string{env.bots["A"].ID, env.bots["B"].ID}, "defaultReply": "b000000000000"}
+	bad := map[string]any{"name": "x", "members": []string{env.bots["A"].ID, env.bots["B"].ID}, "owner": "b000000000000"}
 	if err := callRPC(t, env.h, "s1", RPCGroupCreate, bad, nil); errCode(err) != pluginapi.CodeInvalidArgument || len(env.fake.launches) != 2 {
-		t.Fatalf("默认回复人不在群里应拒绝且不建会话，err=%v launches=%d", err, len(env.fake.launches))
+		t.Fatalf("群主不在群里应拒绝且不建会话，err=%v launches=%d", err, len(env.fake.launches))
 	}
 	g := env.createGroup(" 周会\n ", "A", "B")
-	if g.Name != "周会" || len(g.Members) != 2 || g.concurrency() != defaultConcurrency || g.DefaultReply != ReplyEveryone {
+	if g.Name != "周会" || len(g.Members) != 2 || g.concurrency() != defaultConcurrency || g.Owner != env.bots["A"].ID {
 		t.Fatalf("群记录异常: %+v", g)
 	}
 	launches := env.fake.launches[2:] // 前两次是私聊会话
@@ -589,7 +608,7 @@ func TestConcurrencyQueueAndStopAll(t *testing.T) {
 func TestDeletingBotLeavesGroupsAndGroupDeleteArchives(t *testing.T) {
 	env := newGroupEnv(t, "A", "B", "C")
 	g := env.createGroup("三人", "A", "B", "C")
-	update := map[string]any{"id": g.ID, "defaultReply": env.bots["C"].ID}
+	update := map[string]any{"id": g.ID, "owner": env.bots["C"].ID}
 	if err := callRPC(t, env.h, "s1", RPCGroupUpdate, update, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -599,8 +618,8 @@ func TestDeletingBotLeavesGroupsAndGroupDeleteArchives(t *testing.T) {
 	var list struct{ Groups []Group }
 	_ = callRPC(t, env.h, "s1", RPCGroupList, struct{}{}, &list)
 	got := list.Groups[0]
-	if len(got.Members) != 2 || got.DefaultReply != ReplyEveryone {
-		t.Fatalf("删掉的拍档应移出群，默认回复改回所有人: %+v", got)
+	if len(got.Members) != 2 || got.Owner != env.bots["A"].ID {
+		t.Fatalf("删掉的拍档应移出群，它是群主时由最早入群的成员接任: %+v", got)
 	}
 	env.fake.mu.Lock()
 	archived := slices.Clone(env.fake.archived)

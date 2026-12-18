@@ -2,8 +2,9 @@
 """拍档（Partners）完整用户流程的零干扰后台 E2E：新建 → 配置 → 私聊 → 建群 → 群聊 → 出错重试 → 删除。
 
 复用 bg_driver 的隐藏隔离实例与 builtin_views 的 UIHelper，不碰鼠标焦点、不读用户真实数据。
-本地起一个 OpenAI 兼容的假模型，只回一句「收到：…」；打开出错开关后，带 E2E_FAIL 的请求收到 400，
-用来走一遍群里回复失败时的原因说明与「重试」。每一步都抓真实渲染帧，留在 --out 目录里供人看。
+本地起一个 OpenAI 兼容的假模型，只回一句「收到：…」；群主判断该谁回复时回一行 JSON，选 2 号成员；
+打开出错开关后，带 E2E_FAIL 的请求收到 400，用来走一遍群里回复失败时的原因说明与「重试」。
+每一步都抓真实渲染帧，留在 --out 目录里供人看。
 
     python3 scripts/e2e/agents_flow.py --out /tmp/plume-agents-e2e [--binary 已构建的 -tags=e2e 二进制]
 """
@@ -27,6 +28,7 @@ from builtin_views import UIHelper, build_temp_e2e_binary  # noqa: E402
 REPO = Path(__file__).resolve().parents[2]
 FAIL_MARK = "E2E_FAIL"
 MODEL = "e2e-local/e2e-mock"
+ROUTE_REASON = "这类问题它更熟"
 
 
 def last_user_text(messages: list[dict[str, Any]]) -> str:
@@ -40,12 +42,24 @@ def last_user_text(messages: list[dict[str, Any]]) -> str:
     return ""
 
 
+def is_route_request(messages: list[dict[str, Any]]) -> bool:
+    """群主判断的请求在系统提示里要求输出 {"pick": …}，成员回复的请求不会有。"""
+    for msg in messages:
+        content = msg.get("content")
+        if isinstance(content, list):
+            content = " ".join(str(p.get("text", "")) for p in content if isinstance(p, dict))
+        if '"pick"' in str(content or ""):
+            return True
+    return False
+
+
 class FakeModel:
-    """OpenAI 兼容的流式假模型：回一句「收到：…」；fail 为真时带 FAIL_MARK 的请求回 400。"""
+    """OpenAI 兼容的流式假模型：回一句「收到：…」；群主判断时选 2 号成员；fail 为真时带 FAIL_MARK 的请求回 400。"""
 
     def __init__(self) -> None:
         self.fail = False
         self.calls = 0
+        self.routes = 0
         owner = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -70,11 +84,16 @@ class FakeModel:
                 except ValueError:
                     req = {}
                 owner.calls += 1
-                text = last_user_text(req.get("messages") or [])
+                messages = req.get("messages") or []
+                text = last_user_text(messages)
                 if owner.fail and FAIL_MARK in text:
                     self._json(400, {"error": {"message": "假模型按要求拒绝了这次请求", "type": "invalid_request_error"}})
                     return
-                reply = "收到：" + " ".join(text.split())[-16:]
+                if is_route_request(messages):
+                    owner.routes += 1
+                    reply = json.dumps({"pick": [2], "reason": ROUTE_REASON}, ensure_ascii=False)
+                else:
+                    reply = "收到：" + " ".join(text.split())[-16:]
                 chunks = [
                     {"index": 0, "delta": {"role": "assistant", "content": reply}, "finish_reason": None},
                     {"index": 0, "delta": {}, "finish_reason": "stop"},
@@ -304,24 +323,33 @@ class Flow:
             if "checked" not in (pick.get("states") or []) and not pick.get("checked"):
                 self.click(pick)
         self.type_into(self.key("bots-newgroup-name"), "周会")
+        # 群主默认是第一个勾上的成员（回来时已勾上的新拍档），名字旁标「群主」；小标在成员行里，看截图。
+        self.wait_count("建群弹窗说明群主做什么", "由群主判断该谁回复", 1)
         self.snap("05_new_group_ready")
         self.click(self.key("bots-newgroup-ok"))
         self.gone("建群弹窗", lambda n: str(n.get("key") or "") == "bots-newgroup")
         self.note(f"建群成功：{first} + {second}")
 
-        # 5. 群聊：默认所有人回复，两位都回话；右侧是「回复进度」。
+        # 5. 群聊：没 @ 人时群主判断该谁回复（假模型选 2 号成员），交给了谁、为什么写在右侧「回复进度」里，不进聊天。
         group_composer = self.wait(
             "群聊输入框",
             lambda n: str(n.get("role") or "") in ("textArea", "textField", "textbox") and "bots-search" not in str(n.get("key") or ""),
         )
         before = len(self.texts("收到："))
         self.type_into(group_composer, "大家好，这周的重点是什么", enter=True)
-        self.wait_count("两位成员都回复", "收到：", before + 2, timeout=30)
+        self.wait_count("群主安排的那位回复", "收到：", before + 1, timeout=30)
+        # 先勾上的是回来时的新拍档，它是群主；假模型选 2 号，也就是先建的那位。
+        self.wait_count("回复进度写明群主安排了谁", f"群主 {second} 安排 {first} 回复", 1)
+        self.wait_count("回复进度写明群主的理由", ROUTE_REASON, 1)
+        self.wait_count("只排了群主选的一位", "已回复 1 / 1", 1)
+        if self.texts('"pick"'):
+            self.fail("群主的判断结果不该出现在聊天里")
+        self.note(f"群主判断了 {self.fake.routes} 次：群主 {second} 安排 {first} 回复")
         self.snap("06_group_chat")
 
-        # 6. 出错：假模型拒绝，群里写明原因并给「重试」；恢复后点重试补上回复。
+        # 6. 出错：@所有人 时两位都回复，假模型都拒绝，群里写明原因并给「重试」；恢复后点重试补上一位。
         self.fake.fail = True
-        self.type_into(group_composer, f"{FAIL_MARK} 再说一次", enter=True)
+        self.type_into(group_composer, f"@所有人 {FAIL_MARK} 再说一次", enter=True)
         self.wait_count("失败原因", "出错了", 1, timeout=30)
         retry = self.wait("重试按钮", lambda n: str(n.get("role") or "") == "button" and self.text_of(n) in ("重试", "Retry"))
         self.snap("07_group_error")

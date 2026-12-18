@@ -37,7 +37,7 @@ const (
 	RPCGroupList = "bots.groups.list"
 	// RPCGroupCreate 新建群组：为每个成员建好群内会话并保存记录。
 	RPCGroupCreate = "bots.groups.create"
-	// RPCGroupUpdate 修改群组名称、成员、默认回复人、并发、置顶与静音。
+	// RPCGroupUpdate 修改群组名称、成员、群主、并发、置顶与静音。
 	RPCGroupUpdate = "bots.groups.update"
 	// RPCGroupDelete 删除群组与消息文件，并归档成员会话。
 	RPCGroupDelete = "bots.groups.delete"
@@ -51,7 +51,7 @@ const (
 	RPCGroupRetry = "bots.group.retry"
 	// RPCGroupState 读取最近若干轮的回复调度，供执行流程面板使用。
 	RPCGroupState = "bots.group.state"
-	// RPCGroupRoute 预览一条草稿会由谁回复。
+	// RPCGroupRoute 预览一条草稿会由谁回复；谁都没 @ 时为空，发出后由群主判断。
 	RPCGroupRoute = "bots.group.route"
 	// EventGroupActivity 在群消息或回复调度变化后推送，载荷带 groupId。
 	EventGroupActivity = "bots.group.activity"
@@ -139,6 +139,10 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 			{
 				Name:   pluginapi.CapUIPublish,
 				Reason: "Notify mounted Partners views that partner and group records or group replies changed",
+			},
+			{
+				Name:   pluginapi.CapModelComplete,
+				Reason: "Let a group's owner decide who answers a message that mentions nobody, with one short completion on the owner's own model",
 			},
 			{
 				Name:   pluginapi.CapToolsSync,

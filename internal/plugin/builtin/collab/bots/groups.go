@@ -21,9 +21,7 @@ const (
 	// GroupsKVKey 为群组记录在插件 KV 中的持久键名。
 	GroupsKVKey = "bots.groups.v1"
 
-	// ReplyNobody 表示消息里没有 @ 任何人时没人回复。
-	ReplyNobody = "none"
-	// ReplyEveryone 表示消息里没有 @ 任何人时所有成员都回复；新建的群默认这样。
+	// ReplyEveryone 是提及解析里「@所有人」的目标标识。
 	ReplyEveryone = "all"
 
 	minGroupMembers    = 2
@@ -38,9 +36,9 @@ type Group struct {
 	ID      string        `json:"id"`
 	Name    string        `json:"name"`
 	Members []GroupMember `json:"members"`
-	// DefaultReply 决定消息里没有 @ 时谁回复："all" 所有人，"none" 没人，否则是某个成员的 botId；
-	// 空串是更早建的群没设过，按所有人处理。
-	DefaultReply string `json:"defaultReply,omitempty"`
+	// Owner 是群主（某个成员的 botId）：没人被 @ 时由它判断该谁回答。读取时已归一：空串（更早建的群）
+	// 或已不在群里时，由排在最前、也就是最早入群的成员接任。
+	Owner string `json:"owner,omitempty"`
 	// Concurrency 是同时回复的成员上限（1–4），0 表示默认 3。
 	Concurrency int    `json:"concurrency,omitempty"`
 	Pinned      bool   `json:"pinned,omitempty"`
@@ -67,19 +65,19 @@ type groupsDoc struct {
 
 // groupPatch 是 bots.groups.update 的请求体；指针为 nil 表示不改该字段。
 type groupPatch struct {
-	ID           string    `json:"id"`
-	Name         *string   `json:"name,omitempty"`
-	Members      *[]string `json:"members,omitempty"`
-	DefaultReply *string   `json:"defaultReply,omitempty"`
-	Concurrency  *int      `json:"concurrency,omitempty"`
-	Pinned       *bool     `json:"pinned,omitempty"`
-	Muted        *bool     `json:"muted,omitempty"`
+	ID          string    `json:"id"`
+	Name        *string   `json:"name,omitempty"`
+	Members     *[]string `json:"members,omitempty"`
+	Owner       *string   `json:"owner,omitempty"`
+	Concurrency *int      `json:"concurrency,omitempty"`
+	Pinned      *bool     `json:"pinned,omitempty"`
+	Muted       *bool     `json:"muted,omitempty"`
 }
 
 type groupCreateArgs struct {
-	Name         string   `json:"name"`
-	Members      []string `json:"members"`
-	DefaultReply string   `json:"defaultReply,omitempty"`
+	Name    string   `json:"name"`
+	Members []string `json:"members"`
+	Owner   string   `json:"owner,omitempty"`
 }
 
 func (g Group) concurrency() int {
@@ -96,6 +94,17 @@ func (g Group) member(botID string) (GroupMember, bool) {
 		}
 	}
 	return GroupMember{}, false
+}
+
+// owner 返回群主；记录里的群主已不在群里时，由排在最前（最早入群）的成员接任，没有成员时为空。
+func (g Group) owner() string {
+	if _, ok := g.member(g.Owner); ok {
+		return g.Owner
+	}
+	if len(g.Members) > 0 {
+		return g.Members[0].BotID
+	}
+	return ""
 }
 
 func (g Group) memberBySession(sessionID string) (GroupMember, bool) {
@@ -173,6 +182,7 @@ func (p *botsPlugin) loadGroups(ctx context.Context, host *pluginsdk.Host) ([]Gr
 	out := doc.Groups[:0]
 	for _, g := range doc.Groups {
 		if validGroupID(g.ID) {
+			g.Owner = g.owner()
 			out = append(out, g)
 		}
 	}
@@ -241,7 +251,7 @@ func (p *botsPlugin) rpcGroupList(ctx context.Context, host *pluginsdk.Host) (ma
 	return map[string][]Group{"groups": groups}, nil
 }
 
-// rpcGroupCreate 先为每个成员建好群内会话，再保存记录；没人被 @ 时默认所有人回复。任一步失败都归档已建的会话。
+// rpcGroupCreate 先为每个成员建好群内会话，再保存记录；没指定群主时由第一个成员当。任一步失败都归档已建的会话。
 func (p *botsPlugin) rpcGroupCreate(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (map[string]Group, error) {
 	var in groupCreateArgs
 	if err := decodeArgs(raw, &in); err != nil {
@@ -259,13 +269,12 @@ func (p *botsPlugin) rpcGroupCreate(ctx context.Context, host *pluginsdk.Host, r
 	if err != nil {
 		return nil, err
 	}
-	draft := Group{Members: make([]GroupMember, 0, len(ids))}
+	draft := Group{Owner: strings.TrimSpace(in.Owner), Members: make([]GroupMember, 0, len(ids))}
 	for _, id := range ids {
 		draft.Members = append(draft.Members, GroupMember{BotID: id})
 	}
-	reply, err := defaultReply(draft, in.DefaultReply)
-	if err != nil {
-		return nil, err
+	if _, ok := draft.member(draft.Owner); draft.Owner != "" && !ok {
+		return nil, invalid("owner must be one of the members")
 	}
 	id, err := newGroupID()
 	if err != nil {
@@ -276,7 +285,7 @@ func (p *botsPlugin) rpcGroupCreate(ctx context.Context, host *pluginsdk.Host, r
 		return nil, err
 	}
 	now := time.Now().UnixMilli()
-	g := Group{ID: id, Name: name, Members: members, DefaultReply: reply, CreatedAt: now, UpdatedAt: now}
+	g := Group{ID: id, Name: name, Members: members, Owner: draft.owner(), CreatedAt: now, UpdatedAt: now}
 	p.opMu.Lock()
 	groups, err := p.loadGroups(ctx, host)
 	if err == nil {
@@ -328,7 +337,7 @@ func (p *botsPlugin) archiveMembers(ctx context.Context, host *pluginsdk.Host, m
 	}
 }
 
-// rpcGroupUpdate 修改名称、成员、默认回复人、并发与置顶静音；新成员建会话，移出的成员归档会话。
+// rpcGroupUpdate 修改名称、成员、群主、并发与置顶静音；新成员建会话，移出的成员归档会话，群主被移出时由最早入群的成员接任。
 func (p *botsPlugin) rpcGroupUpdate(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (map[string]Group, error) {
 	var in groupPatch
 	if err := decodeArgs(raw, &in); err != nil {
@@ -380,18 +389,6 @@ func (p *botsPlugin) rpcGroupUpdate(ctx context.Context, host *pluginsdk.Host, r
 	return map[string]Group{"group": g}, nil
 }
 
-// defaultReply 校验「没人被 @ 时谁回复」：所有人、没人或群里的某个成员；空串按所有人。
-func defaultReply(g Group, raw string) (string, error) {
-	v := strings.TrimSpace(raw)
-	if v == "" {
-		return ReplyEveryone, nil
-	}
-	if _, ok := g.member(v); !ok && v != ReplyNobody && v != ReplyEveryone {
-		return "", invalid("invalid default responder")
-	}
-	return v, nil
-}
-
 // apply 校验并写入补丁；成员列表按补丁顺序重排，沿用已有成员的会话与进度。
 func (in groupPatch) apply(g *Group, added []GroupMember, removed *[]GroupMember) error {
 	next := *g
@@ -418,19 +415,16 @@ func (in groupPatch) apply(g *Group, added []GroupMember, removed *[]GroupMember
 			}
 		}
 		next.Members = keep
-		if _, ok := g.member(next.DefaultReply); ok {
-			if _, still := next.member(next.DefaultReply); !still {
-				next.DefaultReply = ReplyEveryone
-			}
-		}
 	}
-	if in.DefaultReply != nil {
-		v, err := defaultReply(next, *in.DefaultReply)
-		if err != nil {
-			return err
+	if in.Owner != nil {
+		id := strings.TrimSpace(*in.Owner)
+		if _, ok := next.member(id); !ok {
+			return invalid("owner must be one of the members")
 		}
-		next.DefaultReply = v
+		next.Owner = id
 	}
+	// 群主被移出时，由最早入群（排在最前）的成员接任。
+	next.Owner = next.owner()
 	if in.Concurrency != nil {
 		if *in.Concurrency < 1 || *in.Concurrency > maxConcurrency {
 			return invalid("concurrency must be between 1 and 4")
@@ -493,9 +487,8 @@ func (p *botsPlugin) dropBotFromGroups(ctx context.Context, host *pluginsdk.Host
 				removed = append(removed, m)
 				touched = append(touched, g.ID)
 				g.Members = slices.DeleteFunc(g.Members, func(x GroupMember) bool { return x.BotID == botID })
-				if g.DefaultReply == botID {
-					g.DefaultReply = ReplyEveryone
-				}
+				// 删掉的是群主时，由最早入群的成员接任。
+				g.Owner = g.owner()
 			}
 		}
 		if len(removed) > 0 {

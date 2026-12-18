@@ -4264,7 +4264,7 @@
   "botsFlowTitle": "Activity",
   "botsFlowShow": "Show activity",
   "botsFlowHide": "Hide activity",
-  "botsGroupEmpty": "Send a message to get started. @ someone to choose who replies.",
+  "botsGroupEmpty": "Send a message to get started. @ someone to pick who replies, or let the owner decide.",
   "botsGroupPlaceholder": "Message {name}, @ to mention members",
   "@botsGroupPlaceholder": {
     "placeholders": {
@@ -4273,7 +4273,14 @@
       }
     }
   },
-  "botsHintNobody": "No one will reply · @ a member",
+  "botsHintOwner": "Owner {name} will decide who replies",
+  "@botsHintOwner": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "botsHintWillReply": "{names} will reply",
   "@botsHintWillReply": {
     "placeholders": {
@@ -4398,17 +4405,88 @@
       }
     }
   },
-  "botsGroupFieldDefault": "When no one is mentioned",
-  "botsGroupDefaultNobody": "No one replies",
-  "botsGroupDefaultEveryone": "Everyone replies",
-  "botsGroupDefaultMember": "{name} replies",
-  "@botsGroupDefaultMember": {
+  "botsGroupOwner": "Owner",
+  "botsGroupOwnerHint": "When no one is mentioned, the owner decides who replies",
+  "botsGroupOwnerPickFirst": "Pick members first",
+  "botsGroupRemoveOwner": "Remove {name}; {next} becomes owner",
+  "@botsGroupRemoveOwner": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "next": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupOwnerMoved": "{name} is now the owner",
+  "@botsGroupOwnerMoved": {
     "placeholders": {
       "name": {
         "type": "String"
       }
     }
   },
+  "botsDeleteOwnerNote": "Groups it owns ({groups}) pass to their earliest-joined member.",
+  "@botsDeleteOwnerNote": {
+    "placeholders": {
+      "groups": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteJudging": "Owner {name} is deciding who should reply…",
+  "@botsRouteJudging": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRoutePicked": "Owner {name} asked {names} to reply",
+  "@botsRoutePicked": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteSelf": "Owner {name} will reply",
+  "@botsRouteSelf": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteUnsure": "Couldn't tell who should reply, so owner {name} replies",
+  "@botsRouteUnsure": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteFailed": "Deciding failed, so owner {name} replies",
+  "@botsRouteFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteTimedOut": "Deciding took too long, so owner {name} replies",
+  "@botsRouteTimedOut": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteStopped": "Stopped before anyone was asked to reply",
   "botsGroupMinMembers": "A group needs at least 2 members",
   "botsGroupNoMoreBots": "Every partner is already in this group",
   "botsGroupDeleteTitle": "Delete group \"{name}\"?",

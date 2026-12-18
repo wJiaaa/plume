@@ -32,6 +32,17 @@ type groupConv struct {
 
 func (c *groupConv) bump() { c.rev.Set(c.rev.Peek() + 1) }
 
+// judging 返回正在判断最新一条消息该谁回复的群主；没在判断时返回 false。
+func (c *groupConv) judging() (string, bool) {
+	_ = c.rev.Get()
+	if n := len(c.rounds); n > 0 {
+		if rt := c.rounds[n-1].Route; rt != nil && rt.State == routeJudging {
+			return rt.Owner, true
+		}
+	}
+	return "", false
+}
+
 func isGroupID(id string) bool { return len(id) == 13 && id[0] == 'g' }
 
 // requestGroups 拉取群组列表。
@@ -337,8 +348,8 @@ func (ws *botsWorkspace) patchGroup(patch groupPatch, done func(error)) {
 }
 
 // createGroup 新建群组并选中它。
-func (ws *botsWorkspace) createGroup(name string, members []string, reply string, done func(error)) {
-	args := map[string]any{"name": name, "members": members, "defaultReply": reply}
+func (ws *botsWorkspace) createGroup(name string, members []string, owner string, done func(error)) {
+	args := map[string]any{"name": name, "members": members, "owner": owner}
 	callRPC(ws.rpcView(), rpcGroupCreate, args, func(raw json.RawMessage, err error) {
 		var res groupResult
 		if err == nil {
@@ -357,7 +368,7 @@ func (ws *botsWorkspace) createGroup(name string, members []string, reply string
 
 // groupDraft 是新建群时临时去新建拍档而收起的群表单。
 type groupDraft struct {
-	name, reply string
+	name, owner string
 	picked      []string
 }
 

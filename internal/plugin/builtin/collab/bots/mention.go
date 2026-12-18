@@ -1,4 +1,4 @@
-// mention.go 解析消息里的 @：按最长名字匹配成员，代码、引用和引号里的 @ 不算；并给出一条消息该由谁回复。
+// mention.go 解析消息里的 @：按最长名字匹配成员，代码、引用和引号里的 @ 不算；@ 到谁就由谁回复，没 @ 时交给群主判断（见 route.go）。
 package bots
 
 import (
@@ -153,23 +153,15 @@ func maskInline(rs []rune) []rune {
 	return rs
 }
 
-// userRecipients 决定用户这条消息由谁回复：@ 了所有人就全体，@ 了谁就是谁，都没有就按群的默认设置。
+// userRecipients 决定用户这条消息由谁回复：@ 了所有人就全体，@ 了谁就是谁；都没有时为空，交给群主判断。
 func userRecipients(g Group, bots []Bot, text string) []string {
 	ids, everyone := findMentions(text, mentionTargets(g, bots))
+	if !everyone {
+		return ids
+	}
 	all := make([]string, 0, len(g.Members))
 	for _, m := range g.Members {
 		all = append(all, m.BotID)
-	}
-	switch {
-	case everyone:
-		return all
-	case len(ids) > 0:
-		return ids
-	case g.DefaultReply == ReplyNobody:
-		return nil
-	}
-	if _, ok := g.member(g.DefaultReply); ok {
-		return []string{g.DefaultReply}
 	}
 	return all
 }

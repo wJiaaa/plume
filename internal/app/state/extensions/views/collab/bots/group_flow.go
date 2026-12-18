@@ -182,11 +182,18 @@ func (f *flowPanel) buildPager(r ui.Reader[theme.Palette]) {
 	})
 }
 
-// buildGoal 是这一轮的目标卡：触发它的那句话、进度和停止。
+// buildGoal 是这一轮的目标卡：触发它的那句话、没人被 @ 时群主的判断、进度和停止。
 func (f *flowPanel) buildGoal(r ui.Reader[theme.Palette], jobs *ui.Memo[[]replyJob]) {
-	ws, gid := f.p.ws, f.c.gid
-	// 只把回复成功的算作「已回复」，出错的单独说；停止的两边都不算。
+	gid := f.c.gid
+	route := func() *routeInfo {
+		rd, _ := f.shown()
+		return rd.Route
+	}
+	// 只把回复成功的算作「已回复」，出错的单独说；停止的两边都不算。群主还在判断时也算进行中。
 	progress := func() (done, failed, total int, live bool) {
+		if rt := route(); rt != nil && rt.State == routeJudging {
+			live = true
+		}
 		for _, j := range jobs.Get() {
 			total++
 			switch j.State {
@@ -213,29 +220,117 @@ func (f *flowPanel) buildGoal(r ui.Reader[theme.Palette], jobs *ui.Memo[[]replyJ
 			s.FontSize(theme.FontSmall), s.LineHeight(1.45), s.MaxLines(3),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 		)
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-			ui.Text(func() string {
-				done, failed, total, _ := progress()
-				if failed > 0 {
-					return locales.BotsFlowProgressFailed(done, total, failed)
-				}
-				return locales.BotsFlowProgress(done, total)
-			}).Style(
-				s.FontSize(theme.FontLabel), s.Grow(1), s.SingleLine(true), s.FontFeatures("tnum"),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-			)
-			ui.Show(func() bool {
-				_, _, _, live := progress()
-				return live
-			}, func() {
-				action.Button(action.ButtonSpec{
-					Key: "bots-flow-stop-" + gid, Label: locales.CommonStop, Icon: icons.Stop,
-					Tone: action.ToneOutline, Size: action.SizeXS,
-					OnClick: func() { ws.stop(gid, "") },
-				})
+		ui.Show(func() bool { return route() != nil }, func() { f.buildRoute(r, route) })
+		// 判断途中停了、谁也没排时整行不要；判断中只剩右边的停止。
+		ui.Show(func() bool {
+			_, _, total, live := progress()
+			return total > 0 || live
+		}, func() { f.buildProgress(r, progress) })
+	})
+}
+
+// buildProgress 是目标卡底部一行：已回复几位、出错几位，进行中时右边是停止。
+func (f *flowPanel) buildProgress(r ui.Reader[theme.Palette], progress func() (done, failed, total int, live bool)) {
+	ws, gid := f.p.ws, f.c.gid
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
+		ui.Text(func() string {
+			done, failed, total, _ := progress()
+			switch {
+			case total == 0:
+				// 群主还在判断或判断途中停了，还没排人，不写「已回复 0 / 0」。
+				return ""
+			case failed > 0:
+				return locales.BotsFlowProgressFailed(done, total, failed)
+			}
+			return locales.BotsFlowProgress(done, total)
+		}).Style(
+			s.FontSize(theme.FontLabel), s.Grow(1), s.SingleLine(true), s.FontFeatures("tnum"),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		)
+		ui.Show(func() bool {
+			_, _, _, live := progress()
+			return live
+		}, func() {
+			action.Button(action.ButtonSpec{
+				Key: "bots-flow-stop-" + gid, Label: locales.CommonStop, Icon: icons.Stop,
+				Tone: action.ToneOutline, Size: action.SizeXS,
+				OnClick: func() { ws.stop(gid, "") },
 			})
 		})
 	})
+}
+
+// buildRoute 是目标卡里群主判断的一行：判断中、交给了谁、没判断出来、出错、超时或停止；下面的小字是理由或出错原文。
+func (f *flowPanel) buildRoute(r ui.Reader[theme.Palette], route func() *routeInfo) {
+	ws := f.p.ws
+	info := func() routeInfo {
+		if rt := route(); rt != nil {
+			return *rt
+		}
+		return routeInfo{}
+	}
+	note := func() string { return routeNote(info()) }
+	// 图标对齐第一行（和左栏项目卡同一写法：图标包一层带上内边距的盒子），理由那行小字从文字下方开始。
+	ui.Row().Key("bots-flow-route-"+f.c.gid).Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Align(s.Start)).Children(func() {
+		ui.Box().Style(s.Padding(2, 0, 0, 0), s.NoShrink(true)).Children(func() {
+			ui.Icon(icons.Split).Style(
+				s.Width(13), s.Height(13),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })),
+			)
+		})
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
+			ui.Text(func() string { return routeLine(ws, info()) }).Style(
+				s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.MaxLines(2),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			)
+			ui.Show(func() bool { return note() != "" }, func() {
+				ui.Text(note).Style(
+					s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.MaxLines(3),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+				)
+			})
+		})
+	})
+}
+
+// routeLine 把群主的判断写成一句话。
+func routeLine(ws *botsWorkspace, rt routeInfo) string {
+	owner := ws.botName(rt.Owner)
+	switch rt.State {
+	case routeJudging:
+		return locales.BotsRouteJudging(owner)
+	case routeStopped:
+		return locales.BotsRouteStopped()
+	case routeFailed:
+		switch rt.Error {
+		case "":
+			return locales.BotsRouteUnsure(owner)
+		case routeTimedOut:
+			return locales.BotsRouteTimedOut(owner)
+		}
+		return locales.BotsRouteFailed(owner)
+	}
+	if len(rt.Picked) == 1 && rt.Picked[0] == rt.Owner {
+		return locales.BotsRouteSelf(owner)
+	}
+	names := make([]string, 0, len(rt.Picked))
+	for _, id := range rt.Picked {
+		if n := ws.botName(id); n != "" {
+			names = append(names, n)
+		}
+	}
+	return locales.BotsRoutePicked(owner, strings.Join(names, locales.BotsNameSeparator()))
+}
+
+// routeNote 是判断下面的小字：选出人时是群主给的理由，出错时是错误原文（超时已在上一行说明）。
+func routeNote(rt routeInfo) string {
+	switch {
+	case rt.State == routeDone:
+		return rt.Reason
+	case rt.State == routeFailed && rt.Error != routeTimedOut:
+		return rt.Error
+	}
+	return ""
 }
 
 // latestAttempts 把同一位成员对同一条消息的几次尝试（出错后重试）合成一张卡：位置不变，显示最后一次。

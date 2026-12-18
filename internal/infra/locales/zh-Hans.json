@@ -9728,7 +9728,7 @@
   "botsFlowTitle": "回复进度",
   "botsFlowShow": "显示回复进度",
   "botsFlowHide": "收起回复进度",
-  "botsGroupEmpty": "发条消息开始吧，想让谁回复就 @ 谁",
+  "botsGroupEmpty": "发条消息开始吧：@ 谁就由谁回复，不 @ 就由群主安排",
   "botsGroupPlaceholder": "发到「{name}」，用 @ 提及成员",
   "@botsGroupPlaceholder": {
     "placeholders": {
@@ -9737,7 +9737,14 @@
       }
     }
   },
-  "botsHintNobody": "没人会回复 · 用 @ 指定成员",
+  "botsHintOwner": "群主 {name} 会判断该谁回复",
+  "@botsHintOwner": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "botsHintWillReply": "{names} 会回复",
   "@botsHintWillReply": {
     "placeholders": {
@@ -9862,17 +9869,88 @@
       }
     }
   },
-  "botsGroupFieldDefault": "没人被 @ 时",
-  "botsGroupDefaultNobody": "没人回复",
-  "botsGroupDefaultEveryone": "所有人回复",
-  "botsGroupDefaultMember": "{name} 回复",
-  "@botsGroupDefaultMember": {
+  "botsGroupOwner": "群主",
+  "botsGroupOwnerHint": "没人被 @ 时，由群主判断该谁回复",
+  "botsGroupOwnerPickFirst": "先选成员",
+  "botsGroupRemoveOwner": "移出「{name}」，群主转给「{next}」",
+  "@botsGroupRemoveOwner": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "next": {
+        "type": "String"
+      }
+    }
+  },
+  "botsGroupOwnerMoved": "群主已转给「{name}」",
+  "@botsGroupOwnerMoved": {
     "placeholders": {
       "name": {
         "type": "String"
       }
     }
   },
+  "botsDeleteOwnerNote": "它当群主的群（{groups}）会由最早入群的成员接任群主。",
+  "@botsDeleteOwnerNote": {
+    "placeholders": {
+      "groups": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteJudging": "群主 {name} 正在判断该谁回复…",
+  "@botsRouteJudging": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRoutePicked": "群主 {name} 安排 {names} 回复",
+  "@botsRoutePicked": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "names": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteSelf": "群主 {name} 决定自己回复",
+  "@botsRouteSelf": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteUnsure": "没判断出该谁回复，由群主 {name} 回复",
+  "@botsRouteUnsure": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteFailed": "判断出错，由群主 {name} 回复",
+  "@botsRouteFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteTimedOut": "判断超时，由群主 {name} 回复",
+  "@botsRouteTimedOut": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteStopped": "已停止，没有安排人回复",
   "botsGroupMinMembers": "群里至少要留 2 个成员",
   "botsGroupNoMoreBots": "所有拍档都已在群里",
   "botsGroupDeleteTitle": "删除群组「{name}」？",

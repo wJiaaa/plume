@@ -113,19 +113,25 @@ func (cp *groupComposer) buildSendError() {
 	)
 }
 
-// hint 把插件算出的收件人翻成一句提示。
+// hint 把插件算出的收件人翻成一句提示：没人被 @ 时说由群主判断；草稿还空着、群主正在判断上一条时说它在判断。
 func (cp *groupComposer) hint() string {
+	ws := cp.p.ws
 	ids := cp.recips.Get()
-	g := cp.p.ws.readGroup(cp.c.gid)
+	g := ws.readGroup(cp.c.gid)
+	if strings.TrimSpace(cp.c.draft.Get()) == "" {
+		if owner, ok := cp.c.judging(); ok {
+			return locales.BotsRouteJudging(ws.botName(owner))
+		}
+	}
 	switch {
 	case len(ids) == 0:
-		return locales.BotsHintNobody()
+		return locales.BotsHintOwner(ws.botName(g.Owner))
 	case len(ids) > 1 && len(ids) == len(g.Members):
 		return locales.BotsHintEveryone()
 	}
 	names := make([]string, 0, len(ids))
 	for _, id := range ids {
-		if n := cp.p.ws.botName(id); n != "" {
+		if n := ws.botName(id); n != "" {
 			names = append(names, n)
 		}
 	}
@@ -179,7 +185,7 @@ func (cp *groupComposer) watchDraft() {
 	})
 }
 
-// watchRoute 在群设置变化（成员、默认回复人）时重新预览谁会回复；首次挂载也会算一次。
+// watchRoute 在群设置变化（成员、群主）时重新预览谁会回复；首次挂载也会算一次。
 func (cp *groupComposer) watchRoute() {
 	ws, gid := cp.p.ws, cp.c.gid
 	ui.Watch(func() int64 { return ws.readGroup(gid).UpdatedAt }, func(int64, int64) { cp.scheduleRoute() })

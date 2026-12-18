@@ -1,5 +1,5 @@
-// group_config.go 渲染群组的「设置」页：群名称、成员（添加与移出，至少留 2 个）、没人被 @ 时谁回复，以及删除群组。
-// 每项改动立即保存；名称在回车或离开输入框时保存，清空则恢复原名。
+// group_config.go 渲染群组的「设置」页：群名称、成员（添加与移出，至少留 2 个，群主带「群主」小标）、群主，以及删除群组。
+// 每项改动立即保存；名称在回车或离开输入框时保存，清空则恢复原名。移出群主时由排在最前的成员接任，并在成员列表下说明。
 package bots
 
 import (
@@ -11,6 +11,7 @@ import (
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
@@ -34,6 +35,7 @@ type groupConfig struct {
 	nameEl   ui.Element
 	editing  bool
 	errText  *ui.Signal[string]
+	notice   *ui.Signal[string] // 上一次改动的附带说明，比如群主转给了谁
 	addOpen  *ui.Signal[bool]
 	addEl    ui.Element
 	disposed bool
@@ -42,7 +44,7 @@ type groupConfig struct {
 func newGroupConfig(p *pageCtrl, id string) *groupConfig {
 	return &groupConfig{
 		p: p, id: id,
-		name: ui.NewSignal(""), errText: ui.NewSignal(""),
+		name: ui.NewSignal(""), errText: ui.NewSignal(""), notice: ui.NewSignal(""),
 		addOpen: ui.NewSignal(false),
 	}
 }
@@ -58,7 +60,7 @@ func (gc *groupConfig) build() {
 			ui.Column().Key("bots-gcfg-"+gc.id).Style(s.Width(s.Fill), s.MaxWidth(groupConfigWidth), s.Gap(theme.Space24)).Children(func() {
 				gc.section(r, locales.BotsGroupNameLabel, gc.buildName)
 				gc.section(r, locales.BotsGroupFieldMembers, gc.buildMembers)
-				gc.section(r, locales.BotsGroupFieldDefault, gc.buildDefault)
+				gc.section(r, locales.BotsGroupOwner, gc.buildOwner)
 				ui.Show(func() bool { return gc.errText.Get() != "" }, func() {
 					ui.Text(gc.errText).Style(
 						s.FontSize(theme.FontCaption),
@@ -140,18 +142,22 @@ func (gc *groupConfig) commitName() {
 	if name == g.Name {
 		return
 	}
-	gc.patch(groupPatch{ID: gc.id, Name: &name})
+	gc.patch(groupPatch{ID: gc.id, Name: &name}, "")
 }
 
-func (gc *groupConfig) patch(pt groupPatch) {
+// patch 保存一项改动；note 非空时在保存成功后显示在成员列表下面。
+func (gc *groupConfig) patch(pt groupPatch, note string) {
 	gc.errText.Set("")
+	gc.notice.Set("")
 	gc.p.ws.patchGroup(pt, func(err error) {
 		if gc.disposed {
 			return
 		}
 		if err != nil {
 			gc.errText.Set(locales.BotsSaveFailed() + "：" + err.Error())
+			return
 		}
+		gc.notice.Set(note)
 	})
 }
 
@@ -175,7 +181,7 @@ func (gc *groupConfig) buildMembers() {
 	).Children(func() {
 		ui.For(ids, func(id string) string { return id }, func(botID string) { gc.buildMemberRow(r, botID, ids) })
 	})
-	ui.Row().Style(s.Width(s.Fill)).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
 		action.Button(action.ButtonSpec{
 			Key:         "bots-gcfg-add-" + gc.id,
 			Label:       locales.BotsGroupAddMember,
@@ -186,6 +192,10 @@ func (gc *groupConfig) buildMembers() {
 			Expanded:    gc.addOpen.Get,
 			OnClick:     func() { gc.addOpen.Set(!gc.addOpen.Peek()) },
 		}).Ref(&gc.addEl)
+		ui.Text(gc.notice).Key("bots-gcfg-notice-"+gc.id).Style(
+			s.FontSize(theme.FontCaption), s.MinWidth(0), s.Shrink(1), s.SingleLine(true),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		)
 	})
 	gc.buildAddPopover()
 }
@@ -199,10 +209,15 @@ func (gc *groupConfig) buildMemberRow(r ui.Reader[theme.Palette], botID string, 
 	).Children(func() {
 		buildAvatar("bots-gcfg-m-av-"+gc.id+"-"+botID, deps, func() string { return bot().Avatar }, memberAvatarSize)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-			ui.Text(func() string { return bot().Name }).Style(
-				s.FontSize(theme.FontControl), s.SingleLine(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-			)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
+				ui.Text(func() string { return bot().Name }).Style(
+					s.FontSize(theme.FontControl), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				)
+				ui.Show(func() bool { return gc.group().Owner == botID }, func() {
+					ownerBadge("bots-gcfg-m-owner-" + gc.id + "-" + botID)
+				})
+			})
 			ui.Show(func() bool { return bot().Description != "" }, func() {
 				ui.Text(func() string { return bot().Description }).Style(
 					s.FontSize(theme.FontLabel), s.SingleLine(true),
@@ -218,6 +233,9 @@ func (gc *groupConfig) buildMemberRow(r ui.Reader[theme.Palette], botID string, 
 				if atMin() {
 					return locales.BotsGroupMinMembers()
 				}
+				if next := heir(gc.group(), botID); next != "" {
+					return locales.BotsGroupRemoveOwner(bot().Name, ws.botName(next))
+				}
 				return locales.BotsGroupRemoveMember(bot().Name)
 			},
 			Tone:     action.IconToneDangerHover,
@@ -226,7 +244,11 @@ func (gc *groupConfig) buildMemberRow(r ui.Reader[theme.Palette], botID string, 
 			Disabled: atMin,
 			OnClick: func() {
 				next := slices.DeleteFunc(slices.Clone(ids.Peek()), func(id string) bool { return id == botID })
-				gc.patch(groupPatch{ID: gc.id, Members: &next})
+				note := ""
+				if h := heir(ui.Untrack(gc.group), botID); h != "" {
+					note = locales.BotsGroupOwnerMoved(ws.botName(h))
+				}
+				gc.patch(groupPatch{ID: gc.id, Members: &next}, note)
 			},
 		})
 	})
@@ -301,42 +323,60 @@ func (gc *groupConfig) addMember(botID string) {
 		return
 	}
 	next := append(ui.Untrack(gc.memberIDs), botID)
-	gc.patch(groupPatch{ID: gc.id, Members: &next})
+	gc.patch(groupPatch{ID: gc.id, Members: &next}, "")
 }
 
-// buildDefault 渲染「没人被 @ 时」下拉，选了立即保存。
-func (gc *groupConfig) buildDefault() {
-	buildReplySelect(gc.p.ws, replySelectSpec{
-		key:     "bots-gcfg-default-" + gc.id,
-		value:   func() string { return gc.group().DefaultReply },
+// buildOwner 渲染「群主」下拉与它的说明，选了立即保存。
+func (gc *groupConfig) buildOwner() {
+	buildOwnerSelect(gc.p.ws, ownerSelectSpec{
+		key:     "bots-gcfg-owner-" + gc.id,
+		value:   func() string { return gc.group().Owner },
 		members: gc.memberIDs,
 		onPick: func(v string) {
-			gc.patch(groupPatch{ID: gc.id, DefaultReply: &v})
+			gc.patch(groupPatch{ID: gc.id, Owner: &v}, "")
 		},
 	})
+	buildOwnerHint(theme.Reader())
 }
 
-// replySelectSpec 描述「没人被 @ 时」下拉，群设置和新建群共用。
-type replySelectSpec struct {
+// heir 返回移出 botID 后接任的群主；botID 不是群主时返回空串。和插件同一条规则：排在最前（最早入群）的成员接任。
+func heir(g groupRecord, botID string) string {
+	if g.Owner != botID {
+		return ""
+	}
+	for _, m := range g.Members {
+		if m.BotID != botID {
+			return m.BotID
+		}
+	}
+	return ""
+}
+
+// ownerSelectSpec 描述「群主」下拉，群设置和新建群共用。
+type ownerSelectSpec struct {
 	key     string
-	value   func() string
-	members func() []string
+	value   func() string   // 当前群主；还没有成员时为空串
+	members func() []string // 可选的成员，按入群顺序
 	onPick  func(string)
 }
 
-// buildReplySelect 渲染「没人被 @ 时」下拉：所有人回复、某个成员回复或没人回复。
-func buildReplySelect(ws *botsWorkspace, sp replySelectSpec) {
+// buildOwnerSelect 渲染「群主」下拉：列出成员；还没选成员时提示先选，点了也不展开。
+func buildOwnerSelect(ws *botsWorkspace, sp ownerSelectSpec) {
 	open := ui.NewSignal(false)
 	var anchor ui.Element
-	current := func() string { return normalizeReply(sp.value()) }
 	form.Select(form.SelectSpec{
-		Key:     sp.key,
-		Label:   locales.BotsGroupFieldDefault(),
-		Value:   func() string { return replyLabel(ws, current()) },
-		Width:   defaultSelectSize,
-		Open:    open.Get,
-		Ref:     &anchor,
-		OnClick: func() { open.Set(!open.Peek()) },
+		Key:         sp.key,
+		Label:       locales.BotsGroupOwner(),
+		Value:       func() string { return ws.botName(sp.value()) },
+		Placeholder: locales.BotsGroupOwnerPickFirst(),
+		Width:       defaultSelectSize,
+		Open:        open.Get,
+		Ref:         &anchor,
+		OnClick: func() {
+			if len(ui.Untrack(sp.members)) > 0 {
+				open.Set(!open.Peek())
+			}
+		},
 	})
 	overlay.PopoverHost(open.Get, overlay.PopoverHostOptions{}, func() {
 		overlay.Popover(overlay.PopoverSpec{
@@ -348,21 +388,20 @@ func buildReplySelect(ws *botsWorkspace, sp replySelectSpec) {
 			MaxHeight: 320,
 			Surface:   overlay.SurfaceMenu,
 			Role:      ui.RoleMenu,
-			Label:     locales.BotsGroupFieldDefault,
+			Label:     locales.BotsGroupOwner,
 			OnClose:   func() { open.Set(false) },
 			Body: func(_ ui.Element) {
 				// 菜单只在打开期间存在，选项按打开时的成员生成即可。
-				options := append([]string{replyEvery}, ui.Untrack(sp.members)...)
-				for _, v := range append(options, replyNobody) {
-					value := v
+				for _, id := range ui.Untrack(sp.members) {
+					value := id
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:              sp.key + "-opt-" + value,
-						Title:            ui.Untrack(func() string { return replyLabel(ws, value) }),
-						Selected:         func() bool { return current() == value },
+						Title:            ui.Untrack(func() string { return ws.botName(value) }),
+						Selected:         func() bool { return sp.value() == value },
 						ReserveCheckSlot: true,
 						OnClick: func() {
 							open.Set(false)
-							if value != ui.Untrack(current) {
+							if value != ui.Untrack(sp.value) {
 								sp.onPick(value)
 							}
 						},
@@ -373,21 +412,15 @@ func buildReplySelect(ws *botsWorkspace, sp replySelectSpec) {
 	})
 }
 
-// normalizeReply 把没设过的默认回复（空串）当作所有人。
-func normalizeReply(v string) string {
-	if v == "" {
-		return replyEvery
-	}
-	return v
+// buildOwnerHint 是「群主」下拉下面的一行说明。
+func buildOwnerHint(r ui.Reader[theme.Palette]) {
+	ui.Text(locales.BotsGroupOwnerHint).Style(
+		s.FontSize(theme.FontCaption), s.LineHeight(1.5),
+		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+	)
 }
 
-// replyLabel 是「没人被 @ 时」某个选项的文案。
-func replyLabel(ws *botsWorkspace, v string) string {
-	switch normalizeReply(v) {
-	case replyEvery:
-		return locales.BotsGroupDefaultEveryone()
-	case replyNobody:
-		return locales.BotsGroupDefaultNobody()
-	}
-	return locales.BotsGroupDefaultMember(ws.botName(v))
+// ownerBadge 是成员名字旁的「群主」小标。
+func ownerBadge(key string) {
+	display.Badge(display.BadgeSpec{Key: key, Text: locales.BotsGroupOwner, FontSize: theme.FontCaption})
 }

@@ -58,6 +58,8 @@ type Round struct {
 	Goal string     `json:"goal"`
 	At   int64      `json:"at"`
 	Jobs []ReplyJob `json:"jobs"`
+	// Route 是没人被 @ 时群主的判断；只在这一轮还留在内存里时有，重启后从消息文件还原的轮次没有。
+	Route *RouteInfo `json:"route,omitempty"`
 }
 
 type roundState struct {
@@ -68,9 +70,15 @@ type roundState struct {
 	stopped bool
 	wakes   map[string]int
 	jobs    []*ReplyJob
+	// route 与 cancelRoute 只在没人被 @ 的轮次里有：群主判断的进度，以及停止时用来撤掉判断。
+	route       *RouteInfo
+	cancelRoute context.CancelFunc
 }
 
 func (r *roundState) active() bool {
+	if r.route != nil && r.route.State == RouteJudging {
+		return true
+	}
 	return slices.ContainsFunc(r.jobs, (*ReplyJob).active)
 }
 
@@ -126,7 +134,7 @@ type sendArgs struct {
 	Text string `json:"text"`
 }
 
-// rpcGroupSend 记下用户消息，按 @ 与默认设置排好这一轮的回复并开始调度。
+// rpcGroupSend 记下用户消息，按 @ 排好这一轮的回复并开始调度；没人被 @ 时先请群主判断，再排它选中的成员。
 func (p *botsPlugin) rpcGroupSend(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (SendResult, error) {
 	var in sendArgs
 	if err := decodeArgs(raw, &in); err != nil {
@@ -157,10 +165,23 @@ func (p *botsPlugin) rpcGroupSend(ctx context.Context, host *pluginsdk.Host, raw
 	for _, id := range recipients {
 		rt.enqueueLocked(round, g, id, msg.Seq, AuthorUser)
 	}
+	var judging context.Context
+	if len(recipients) == 0 {
+		judging = p.startRouteLocked(round, g.owner())
+	}
 	rt.trimRoundsLocked()
+	routeHost := p.host
 	p.mu.Unlock()
-	p.pump(g.ID)
-	if recipients == nil {
+	if judging != nil {
+		if routeHost == nil {
+			routeHost = host
+		}
+		go p.judge(judging, routeHost, rt, round, g, bots, msg)
+		p.notify(ctx, host, "", EventGroupActivity, g.ID)
+	} else {
+		p.pump(g.ID)
+	}
+	if len(recipients) == 0 {
 		recipients = []string{}
 	}
 	return SendResult{Message: msg, Recipients: recipients}, nil
@@ -461,6 +482,11 @@ func (p *botsPlugin) stopReplies(ctx context.Context, host *pluginsdk.Host, grou
 		if botID == "" {
 			for _, r := range rt.rounds {
 				r.stopped = true
+				// 群主还在判断的轮次直接撤掉判断，谁也不再派。
+				if r.route != nil && r.route.State == RouteJudging {
+					r.route.State = RouteStopped
+					r.cancelRoute()
+				}
 			}
 		}
 	}
@@ -500,6 +526,11 @@ func (p *botsPlugin) rpcGroupState(ctx context.Context, host *pluginsdk.Host, ra
 	if rt := p.runtimes[g.ID]; rt != nil {
 		for _, r := range rt.rounds {
 			out := Round{Seq: r.seq, Goal: r.goal, At: r.at, Jobs: make([]ReplyJob, 0, len(r.jobs))}
+			if r.route != nil {
+				route := *r.route
+				route.Picked = slices.Clone(route.Picked)
+				out.Route = &route
+			}
 			for _, j := range r.jobs {
 				out.Jobs = append(out.Jobs, *j)
 			}
@@ -565,7 +596,7 @@ type routeArgs struct {
 	Text string `json:"text"`
 }
 
-// rpcGroupRoute 预览一条草稿发出去后谁会回复，供输入框上方的提示行使用。
+// rpcGroupRoute 预览一条草稿发出去后谁会回复，供输入框上方的提示行使用；谁都没 @ 时为空，发出后由群主判断。
 func (p *botsPlugin) rpcGroupRoute(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (map[string][]string, error) {
 	var in routeArgs
 	if err := decodeArgs(raw, &in); err != nil {
@@ -576,7 +607,7 @@ func (p *botsPlugin) rpcGroupRoute(ctx context.Context, host *pluginsdk.Host, ra
 		return nil, err
 	}
 	ids := userRecipients(g, bots, in.Text)
-	if ids == nil {
+	if len(ids) == 0 {
 		ids = []string{}
 	}
 	return map[string][]string{"recipients": ids}, nil

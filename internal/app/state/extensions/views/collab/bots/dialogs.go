@@ -52,6 +52,7 @@ func (p *pageCtrl) buildDeleteDialog() {
 			return
 		}
 		title := locales.BotsDeleteTitle(b.Name)
+		owned := ws.ownedGroupNames(k.id)
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
 			DialogKey:       "bots-delete-confirm",
 			Label:           title,
@@ -66,6 +67,12 @@ func (p *pageCtrl) buildDeleteDialog() {
 			ConfirmTone:     overlay.DialogToneDanger,
 			ConfirmDisabled: k.deleting,
 			Body: func() {
+				if owned != "" {
+					ui.Text(locales.BotsDeleteOwnerNote(owned)).Style(
+						s.FontSize(theme.FontControl), s.LineHeight(1.5),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					)
+				}
 				ui.Show(func() bool { return errText.Get() != "" }, func() {
 					ui.Text(errText).Style(
 						s.FontSize(theme.FontCaption),
@@ -335,7 +342,7 @@ func (d *newBotDialog) buildModel(r ui.Reader[theme.Palette]) {
 	})
 }
 
-// buildNewGroupDialog 在 ws.newGroup 为真时弹出新建群组：可选的群名、至少 2 个成员和没人被 @ 时谁回复。
+// buildNewGroupDialog 在 ws.newGroup 为真时弹出新建群组：可选的群名、至少 2 个成员和群主（默认第一个勾上的成员）。
 // 中途去新建拍档时表单先收进 ws.groupDraft，回来时原样恢复。
 func (p *pageCtrl) buildNewGroupDialog() {
 	ws := p.ws
@@ -345,7 +352,7 @@ func (p *pageCtrl) buildNewGroupDialog() {
 			p:        p,
 			name:     ui.NewSignal(draft.name),
 			picked:   ui.NewSignalFunc(draft.picked, slices.Equal),
-			reply:    ui.NewSignal(normalizeReply(draft.reply)),
+			owner:    ui.NewSignal(draft.owner),
 			creating: ui.NewSignal(false),
 			errText:  ui.NewSignal(""),
 		}
@@ -355,7 +362,7 @@ func (p *pageCtrl) buildNewGroupDialog() {
 
 type newGroupDialog struct {
 	p           *pageCtrl
-	name, reply *ui.Signal[string]
+	name, owner *ui.Signal[string] // owner 是用户在下拉里选的群主，实际群主见 ownerOf
 	picked      *ui.Signal[[]string]
 	creating    *ui.Signal[bool]
 	errText     *ui.Signal[string]
@@ -371,14 +378,26 @@ func (d *newGroupDialog) toggle(id string) {
 	cur := slices.Clone(d.picked.Peek())
 	if i := slices.Index(cur, id); i >= 0 {
 		cur = slices.Delete(cur, i, i+1)
-		// 取消勾选的正是默认回复的人时，退回所有人回复。
-		if d.reply.Peek() == id {
-			d.reply.Set(replyEvery)
+		// 取消勾选的正是选好的群主时，退回第一个勾上的成员；再勾回来也不自动恢复。
+		if d.owner.Peek() == id {
+			d.owner.Set("")
 		}
 	} else {
 		cur = append(cur, id)
 	}
 	d.picked.Set(cur)
+}
+
+// ownerOf 是建群后的群主：选过且还勾着的那位，否则是第一个勾上的成员。
+func (d *newGroupDialog) ownerOf() string {
+	picked := d.picked.Get()
+	if o := d.owner.Get(); slices.Contains(picked, o) {
+		return o
+	}
+	if len(picked) > 0 {
+		return picked[0]
+	}
+	return ""
 }
 
 // newAgent 先收起群表单去新建拍档；建好回来时新拍档已勾上，放弃则原样回来。
@@ -387,7 +406,7 @@ func (d *newGroupDialog) newAgent() {
 		return
 	}
 	ws := d.p.ws
-	ws.groupDraft = &groupDraft{name: d.name.Peek(), picked: slices.Clone(d.picked.Peek()), reply: d.reply.Peek()}
+	ws.groupDraft = &groupDraft{name: d.name.Peek(), picked: slices.Clone(d.picked.Peek()), owner: d.owner.Peek()}
 	ws.newGroup.Set(false)
 	ws.openNewBot()
 }
@@ -398,7 +417,7 @@ func (d *newGroupDialog) create() {
 	}
 	d.creating.Set(true)
 	d.errText.Set("")
-	d.p.ws.createGroup(strings.TrimSpace(d.name.Peek()), d.picked.Peek(), d.reply.Peek(), func(err error) {
+	d.p.ws.createGroup(strings.TrimSpace(d.name.Peek()), d.picked.Peek(), ui.Untrack(d.ownerOf), func(err error) {
 		if d.p.disposed {
 			return
 		}
@@ -447,16 +466,17 @@ func (d *newGroupDialog) build() {
 					})
 				})
 				d.buildNewAgentRow(r)
-				ui.Text(locales.BotsGroupFieldDefault).Style(
+				ui.Text(locales.BotsGroupOwner).Style(
 					s.FontSize(theme.FontSmall), s.Padding(theme.Space4, 0, 0, 0),
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 				)
-				buildReplySelect(ws, replySelectSpec{
-					key:     "bots-newgroup-default",
-					value:   d.reply.Get,
+				buildOwnerSelect(ws, ownerSelectSpec{
+					key:     "bots-newgroup-owner",
+					value:   d.ownerOf,
 					members: d.picked.Get,
-					onPick:  d.reply.Set,
+					onPick:  d.owner.Set,
 				})
+				buildOwnerHint(r)
 				ui.Show(func() bool { return d.errText.Get() != "" }, func() {
 					ui.Text(d.errText).Style(
 						s.FontSize(theme.FontCaption),
@@ -530,10 +550,13 @@ func (d *newGroupDialog) buildPick(r ui.Reader[theme.Palette], id string) {
 		OnClick:    func() { d.toggle(id) },
 		Children: func(primitive.InteractiveState) {
 			buildAvatar("bots-newgroup-av-"+id, deps, func() string { return bot().Avatar }, memberAvatarSize)
-			ui.Text(func() string { return bot().Name }).Style(
-				s.FontSize(theme.FontControl), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-			)
+			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
+				ui.Text(func() string { return bot().Name }).Style(
+					s.FontSize(theme.FontControl), s.MinWidth(0), s.Shrink(1), s.SingleLine(true),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				)
+				ui.Show(func() bool { return d.ownerOf() == id }, func() { ownerBadge("bots-newgroup-owner-" + id) })
+			})
 			ui.Box().Style(
 				s.Width(18), s.Height(18), s.Radius(9), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true), s.BorderWidth(1.5),
 				s.Dynamic(func() s.Attr {
@@ -553,4 +576,15 @@ func (d *newGroupDialog) buildPick(r ui.Reader[theme.Palette], id string) {
 			})
 		},
 	})
+}
+
+// ownedGroupNames 是 botID 当群主的群名（用顿号等分隔），删除确认里提示这些群的群主会转给别人。
+func (ws *botsWorkspace) ownedGroupNames(botID string) string {
+	var names []string
+	for _, g := range ws.groups {
+		if g.Owner == botID {
+			names = append(names, g.Name)
+		}
+	}
+	return strings.Join(names, locales.BotsNameSeparator())
 }

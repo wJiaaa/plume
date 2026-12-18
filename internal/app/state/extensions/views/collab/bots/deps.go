@@ -46,15 +46,13 @@ const (
 	rpcMemory    = "bots.memory.get"
 	rpcMemorySet = "bots.memory.set"
 
-	authorUser  = "user"
-	replyEvery  = "all"
-	replyNobody = "none"
-	jobQueued   = "queued"
-	jobRunning  = "running"
-	jobDone     = "done"
-	jobStopped  = "stopped"
-	jobFailed   = "failed"
-	minMembers  = 2
+	authorUser = "user"
+	jobQueued  = "queued"
+	jobRunning = "running"
+	jobDone    = "done"
+	jobStopped = "stopped"
+	jobFailed  = "failed"
+	minMembers = 2
 )
 
 // hostKit 包一层宿主给原生视图的通用能力（会话状态、对话窗格、模型、权限与头像），补上判空与默认值。
@@ -117,18 +115,19 @@ type botPatch struct {
 
 // groupRecord 对应插件 bots.groups.* 返回的群组记录。
 type groupRecord struct {
-	ID           string        `json:"id"`
-	Name         string        `json:"name"`
-	Members      []groupMember `json:"members"`
-	DefaultReply string        `json:"defaultReply,omitempty"`
-	Pinned       bool          `json:"pinned,omitempty"`
-	Muted        bool          `json:"muted,omitempty"`
-	CreatedAt    int64         `json:"createdAt"`
-	UpdatedAt    int64         `json:"updatedAt"`
-	LastSeq      int64         `json:"lastSeq,omitempty"`
-	LastAt       int64         `json:"lastAt,omitempty"`
-	LastAuthor   string        `json:"lastAuthor,omitempty"`
-	LastPreview  string        `json:"lastPreview,omitempty"`
+	ID      string        `json:"id"`
+	Name    string        `json:"name"`
+	Members []groupMember `json:"members"`
+	// Owner 是群主：没人被 @ 时由它判断该谁回复。插件读写时都会把它校正成群里的成员。
+	Owner       string `json:"owner,omitempty"`
+	Pinned      bool   `json:"pinned,omitempty"`
+	Muted       bool   `json:"muted,omitempty"`
+	CreatedAt   int64  `json:"createdAt"`
+	UpdatedAt   int64  `json:"updatedAt"`
+	LastSeq     int64  `json:"lastSeq,omitempty"`
+	LastAt      int64  `json:"lastAt,omitempty"`
+	LastAuthor  string `json:"lastAuthor,omitempty"`
+	LastPreview string `json:"lastPreview,omitempty"`
 }
 
 type groupMember struct {
@@ -184,6 +183,27 @@ type replyRound struct {
 	Goal string     `json:"goal"`
 	At   int64      `json:"at"`
 	Jobs []replyJob `json:"jobs"`
+	// Route 是没人被 @ 时群主的判断；插件重启前的轮次没有。
+	Route *routeInfo `json:"route,omitempty"`
+}
+
+// 群主判断的进度，与插件 Route* 常量一致。
+const (
+	routeJudging = "judging"
+	routeDone    = "done"
+	routeFailed  = "failed"
+	routeStopped = "stopped"
+	// routeTimedOut 出现在 routeInfo.Error 里表示判断超时；其他错误是原文。
+	routeTimedOut = "timeout"
+)
+
+// routeInfo 对应一轮里群主的判断：谁来判断、进行到哪、交给了谁、理由，以及出错原因。
+type routeInfo struct {
+	Owner  string   `json:"owner"`
+	State  string   `json:"state"`
+	Picked []string `json:"picked,omitempty"`
+	Reason string   `json:"reason,omitempty"`
+	Error  string   `json:"error,omitempty"`
 }
 
 type groupListResult struct {
@@ -209,12 +229,12 @@ type routeResult struct {
 
 // groupPatch 是 bots.groups.update 的请求体；指针字段为 nil 表示不改。
 type groupPatch struct {
-	ID           string    `json:"id"`
-	Name         *string   `json:"name,omitempty"`
-	Members      *[]string `json:"members,omitempty"`
-	DefaultReply *string   `json:"defaultReply,omitempty"`
-	Pinned       *bool     `json:"pinned,omitempty"`
-	Muted        *bool     `json:"muted,omitempty"`
+	ID      string    `json:"id"`
+	Name    *string   `json:"name,omitempty"`
+	Members *[]string `json:"members,omitempty"`
+	Owner   *string   `json:"owner,omitempty"`
+	Pinned  *bool     `json:"pinned,omitempty"`
+	Muted   *bool     `json:"muted,omitempty"`
 }
 
 // skillItem 对应拍档目录里的一个技能。

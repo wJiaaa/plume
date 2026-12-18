@@ -15,7 +15,7 @@ import (
 	"plume/internal/infra/locales"
 )
 
-// groupFake 是内存版的群组 RPC：@ 名字或「所有人」决定谁回复，否则看默认回复（没设过算所有人）。
+// groupFake 是内存版的群组 RPC：@ 名字或「所有人」决定谁回复；没 @ 人时这一轮先由群主判断，测试用 judge 给出结果。
 type groupFake struct {
 	groups  []groupRecord
 	msgs    map[string][]groupMessage
@@ -49,12 +49,19 @@ func (g *groupFake) route(b *fakeBridge, rec groupRecord, text string) []string 
 		return all
 	case len(hit) > 0:
 		return hit
-	case rec.DefaultReply == replyNobody:
-		return []string{}
-	case rec.DefaultReply != "" && rec.DefaultReply != replyEvery:
-		return []string{rec.DefaultReply}
 	}
-	return all
+	return []string{}
+}
+
+// fixOwner 按插件的规则校正群主：不在群里时由排在最前的成员接任。
+func fixOwner(rec *groupRecord) {
+	if slices.ContainsFunc(rec.Members, func(m groupMember) bool { return m.BotID == rec.Owner }) {
+		return
+	}
+	rec.Owner = ""
+	if len(rec.Members) > 0 {
+		rec.Owner = rec.Members[0].BotID
+	}
 }
 
 type groupReq struct {
@@ -64,7 +71,7 @@ type groupReq struct {
 	After   int64    `json:"after"`
 	Name    string   `json:"name"`
 	Members []string `json:"members"`
-	Reply   string   `json:"defaultReply"`
+	Owner   string   `json:"owner"`
 	Seq     int64    `json:"seq"`
 }
 
@@ -78,11 +85,12 @@ func (g *groupFake) dispatch(b *fakeBridge, method string, raw json.RawMessage) 
 		return res, err, true
 	case rpcGroupCreate:
 		g.nextG++
-		rec := groupRecord{ID: fmt.Sprintf("g%012x", g.nextG), Name: req.Name, DefaultReply: req.Reply, CreatedAt: b.clockMs}
+		rec := groupRecord{ID: fmt.Sprintf("g%012x", g.nextG), Name: req.Name, Owner: req.Owner, CreatedAt: b.clockMs}
 		rec.UpdatedAt = rec.CreatedAt
 		for _, id := range req.Members {
 			rec.Members = append(rec.Members, groupMember{BotID: id, SessionID: "gs-" + id})
 		}
+		fixOwner(&rec)
 		g.groups = append(g.groups, rec)
 		res, err := json.Marshal(groupResult{Group: rec})
 		return res, err, true
@@ -139,9 +147,10 @@ func (g *groupFake) apply(rec *groupRecord, p groupPatch) {
 		}
 		rec.Members = next
 	}
-	if p.DefaultReply != nil {
-		rec.DefaultReply = *p.DefaultReply
+	if p.Owner != nil {
+		rec.Owner = *p.Owner
 	}
+	fixOwner(rec)
 	if p.Pinned != nil {
 		rec.Pinned = *p.Pinned
 	}
@@ -168,10 +177,12 @@ func (g *groupFake) send(b *fakeBridge, i int, text string) (json.RawMessage, er
 			State: jobRunning, QueuedAt: b.clockMs, StartedAt: b.clockMs,
 		})
 	}
-	if len(ids) > 0 {
-		g.rounds[rec.ID] = append(g.rounds[rec.ID], round)
-		g.active[rec.ID] = true
+	if len(ids) == 0 {
+		// 没 @ 人：这一轮先由群主判断，测试里用 judge 给出结果。
+		round.Route = &routeInfo{Owner: rec.Owner, State: routeJudging}
 	}
+	g.rounds[rec.ID] = append(g.rounds[rec.ID], round)
+	g.active[rec.ID] = true
 	res, err := json.Marshal(map[string]any{"message": msg, "recipients": ids})
 	return res, err, true
 }
@@ -200,6 +211,9 @@ func (g *groupFake) retry(b *fakeBridge, gid string, seq int64) (json.RawMessage
 func (g *groupFake) stop(gid, botID string) {
 	live := false
 	for ri := range g.rounds[gid] {
+		if rt := g.rounds[gid][ri].Route; rt != nil && rt.State == routeJudging && botID == "" {
+			rt.State = routeStopped
+		}
 		for ji := range g.rounds[gid][ri].Jobs {
 			j := &g.rounds[gid][ri].Jobs[ji]
 			if (j.State == jobRunning || j.State == jobQueued) && (botID == "" || j.BotID == botID) {
@@ -224,6 +238,7 @@ func seedGroup(id, name string, members ...string) groupRecord {
 	for _, m := range members {
 		g.Members = append(g.Members, groupMember{BotID: m, SessionID: "gs-" + m})
 	}
+	fixOwner(&g)
 	return g
 }
 
@@ -257,23 +272,25 @@ func TestNewGroupDialogCreatesAndSelectsGroup(t *testing.T) {
 	if bridge.count(rpcGroupCreate) != 0 {
 		t.Fatal("少于 2 个成员时「创建」不可用")
 	}
+	if !e.tt.HasText(m.BotsGroupOwnerPickFirst()) || !e.tt.HasText(m.BotsGroupOwnerHint()) {
+		t.Fatalf("还没选成员时群主下拉提示先选成员，并说明群主做什么，texts=%q", e.tt.Texts())
+	}
 	e.clickAccess(ui.RoleCheckBox, "小狐")
 	e.clickAccess(ui.RoleCheckBox, "小猫")
-	if !e.tt.HasText(m.BotsGroupDefaultEveryone()) {
-		t.Fatalf("新群默认所有人回复，texts=%q", e.tt.Texts())
+	if countText(e, m.BotsGroupOwner()) != 3 || e.tt.HasText(m.BotsGroupOwnerPickFirst()) {
+		t.Fatalf("选了成员后群主默认是第一个，名字旁标「群主」，texts=%q", e.tt.Texts())
 	}
-	e.click(m.BotsGroupFieldDefault())
-	e.click(m.BotsGroupDefaultMember("小猫"))
+	e.clickAccess(ui.RoleButton, m.BotsGroupOwner())
+	e.clickAccess(ui.RoleMenuItem, "小猫")
+	// 取消勾选选好的群主后退回第一个勾上的成员，再勾回来也不自动恢复。
 	e.clickAccess(ui.RoleCheckBox, "小猫")
-	if e.tt.HasText(m.BotsGroupDefaultMember("小猫")) || !e.tt.HasText(m.BotsGroupDefaultEveryone()) {
-		t.Fatalf("取消勾选默认回复的人后应退回所有人回复，texts=%q", e.tt.Texts())
+	e.clickAccess(ui.RoleCheckBox, "小猫")
+	if countText(e, m.BotsGroupOwner()) != 3 {
+		t.Fatalf("任何时候只有一位成员标「群主」，texts=%q", e.tt.Texts())
 	}
-	e.clickAccess(ui.RoleCheckBox, "小猫")
-	e.click(m.BotsGroupFieldDefault())
-	e.click(m.BotsGroupDefaultNobody())
 	e.click(m.CommonCreate())
 	args := bridge.lastArgs(rpcGroupCreate)
-	if args["name"] != "攻关小组" || fmt.Sprint(args["members"]) != "[b000000000001 b000000000002]" || args["defaultReply"] != replyNobody {
+	if args["name"] != "攻关小组" || fmt.Sprint(args["members"]) != "[b000000000001 b000000000002]" || args["owner"] != "b000000000001" {
 		t.Fatalf("建群参数不对：%v", args)
 	}
 	ws := e.workspace()
@@ -316,9 +333,11 @@ func TestNewGroupDialogNewAgentInPlace(t *testing.T) {
 	if bridge.count(rpcCreate) != 1 || ws.newBot.Peek() || !ws.newGroup.Peek() || ws.selected.Peek() == newID {
 		t.Fatalf("建好拍档后应回到建群、不跳去私聊，newGroup=%v selected=%q", ws.newGroup.Peek(), ws.selected.Peek())
 	}
+	e.clickAccess(ui.RoleButton, m.BotsGroupOwner())
+	e.clickAccess(ui.RoleMenuItem, "小猫")
 	e.click(m.CommonCreate())
 	args := bridge.lastArgs(rpcGroupCreate)
-	if args["name"] != "攻关小组" || fmt.Sprint(args["members"]) != "[b000000000001 "+newID+"]" || args["defaultReply"] != replyEvery {
+	if args["name"] != "攻关小组" || fmt.Sprint(args["members"]) != "[b000000000001 "+newID+"]" || args["owner"] != newID {
 		t.Fatalf("回来后表单应保留、新拍档已勾上：%v", args)
 	}
 	e.assertClean()
@@ -330,6 +349,9 @@ func TestGroupComposerMentionSendAndStopAll(t *testing.T) {
 	bridge.groups = newGroupFake(seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002"))
 	e := newBotsEnv(t, bridge, host)
 	e.click("攻关小组")
+	if !e.tt.HasText(m.BotsHintOwner("小狐")) {
+		t.Fatalf("草稿没 @ 人时提示由群主判断，texts=%q", e.tt.Texts())
+	}
 	e.focusField(m.BotsGroupPlaceholder("攻关小组"))
 	e.tt.Type("@")
 	e.settle()
@@ -500,7 +522,7 @@ func TestGroupFlowCountsFailuresAndMergesRetries(t *testing.T) {
 	e.assertClean()
 }
 
-func TestGroupConfigEditsMembersDefaultAndName(t *testing.T) {
+func TestGroupConfigEditsMembersOwnerAndName(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bots := append(twoBots(), seedBot("b000000000003", "小熊", "bear", "s-3", testNow.Add(-3*time.Hour).UnixMilli()))
 	bridge, host := newFakeBridge(bots...), newFakeHost()
@@ -518,17 +540,24 @@ func TestGroupConfigEditsMembersDefaultAndName(t *testing.T) {
 	if fmt.Sprint(got["members"]) != "[b000000000001 b000000000002 b000000000003]" || got["models"] != nil {
 		t.Fatalf("添加成员参数不对：%v", got)
 	}
-	e.click(m.BotsGroupRemoveMember("小熊"))
-	if got := bridge.lastArgs(rpcGroupUpdate); fmt.Sprint(got["members"]) != "[b000000000001 b000000000002]" {
+	ws := e.workspace()
+	if g, _ := ws.groupByID("g000000000001"); g.Owner != "b000000000001" || countText(e, m.BotsGroupOwner()) != 3 || !e.tt.HasText(m.BotsGroupOwnerHint()) {
+		t.Fatalf("群主小狐名字旁应有「群主」小标，并说明群主做什么，texts=%q", e.tt.Texts())
+	}
+	e.click(m.BotsGroupRemoveMember("小狐"))
+	if got := bridge.lastArgs(rpcGroupUpdate); fmt.Sprint(got["members"]) != "[b000000000002 b000000000003]" {
 		t.Fatalf("移出成员参数不对：%v", got)
 	}
-	if !e.tt.HasText(m.BotsGroupDefaultEveryone()) {
-		t.Fatalf("没设过默认回复的群按所有人回复显示，texts=%q", e.tt.Texts())
+	if g, _ := ws.groupByID("g000000000001"); g.Owner != "b000000000002" || !e.tt.HasText(m.BotsGroupOwnerMoved("小猫")) || countText(e, m.BotsGroupOwner()) != 3 {
+		t.Fatalf("移出群主后由排在最前的小猫接任，并在成员列表下说明，texts=%q", e.tt.Texts())
 	}
-	e.click(m.BotsGroupFieldDefault())
-	e.click(m.BotsGroupDefaultNobody())
-	if got := bridge.lastArgs(rpcGroupUpdate); got["defaultReply"] != replyNobody {
-		t.Fatalf("默认回复参数不对：%v", got)
+	e.clickAccess(ui.RoleButton, m.BotsGroupOwner())
+	e.clickAccess(ui.RoleMenuItem, "小熊")
+	if got := bridge.lastArgs(rpcGroupUpdate); got["owner"] != "b000000000003" || e.tt.HasText(m.BotsGroupOwnerMoved("小猫")) {
+		t.Fatalf("群主参数不对，或旧的接任说明没清掉：%v", got)
+	}
+	if g, _ := ws.groupByID("g000000000001"); g.Owner != "b000000000003" {
+		t.Fatalf("群主应改成小熊：%+v", g)
 	}
 	e.focusField(m.BotsGroupNameLabel())
 	for range len([]rune("攻关小组")) {
