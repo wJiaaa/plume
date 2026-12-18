@@ -302,11 +302,17 @@ func routeLine(ws *botsWorkspace, rt routeInfo) string {
 	case routeStopped:
 		return locales.BotsRouteStopped()
 	case routeFailed:
+		// 没判断出来时交给群主；判断期间换了群主的，交给的是现在的群主。
+		if len(rt.Picked) > 0 {
+			owner = ws.botName(rt.Picked[0])
+		}
 		switch rt.Error {
 		case "":
 			return locales.BotsRouteUnsure(owner)
 		case routeTimedOut:
 			return locales.BotsRouteTimedOut(owner)
+		case routeInterrupted:
+			return locales.BotsRouteInterrupted(owner)
 		}
 		return locales.BotsRouteFailed(owner)
 	}
@@ -322,12 +328,12 @@ func routeLine(ws *botsWorkspace, rt routeInfo) string {
 	return locales.BotsRoutePicked(owner, strings.Join(names, locales.BotsNameSeparator()))
 }
 
-// routeNote 是判断下面的小字：选出人时是群主给的理由，出错时是错误原文（超时已在上一行说明）。
+// routeNote 是判断下面的小字：选出人时是群主给的理由，出错时是错误原文（超时和被打断已在上一行说明）。
 func routeNote(rt routeInfo) string {
 	switch {
 	case rt.State == routeDone:
 		return rt.Reason
-	case rt.State == routeFailed && rt.Error != routeTimedOut:
+	case rt.State == routeFailed && rt.Error != routeTimedOut && rt.Error != routeInterrupted:
 		return rt.Error
 	}
 	return ""

@@ -50701,6 +50701,18 @@ func (msgs Messages) BotsRouteTimedOut(name string) string {
 	return Catalog.Format(msgs.locale, "botsRouteTimedOut", map[string]any{"name": name})
 }
 
+// BotsRouteInterrupted says "判断被打断，由群主 {name} 回复"
+// in the language the app shows.
+func BotsRouteInterrupted(name string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsRouteInterrupted(name) })
+}
+
+// BotsRouteInterrupted says "判断被打断，由群主 {name} 回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteInterrupted(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteInterrupted", map[string]any{"name": name})
+}
+
 // BotsRouteStopped says "已停止，没有安排人回复"
 // in the language the app shows.
 func BotsRouteStopped() string {

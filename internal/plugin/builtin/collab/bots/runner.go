@@ -1,5 +1,6 @@
 // runner.go 调度群里的回复：每条用户消息开一轮，按并发上限排队唤起成员会话，
-// 等成员回完把回复写回群里，再按回复里的 @ 接力。调度状态只在内存里，持锁期间绝不调用 host。
+// 等成员回完把回复写回群里，再按回复里的 @ 接力。调度状态在内存里，每一步安排另记进安排日志（见 journal.go）
+// 供重启后还原；持锁期间绝不调用 host。
 package bots
 
 import (
@@ -7,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,6 +50,8 @@ type ReplyJob struct {
 
 	stopReq bool
 	model   string
+	// attempt 是这次安排的编号，安排日志和写回群里的消息都带着它，重启后据此认出哪些回复已经收尾。
+	attempt string
 }
 
 func (j *ReplyJob) active() bool { return j.State == JobQueued || j.State == JobRunning }
@@ -58,7 +62,7 @@ type Round struct {
 	Goal string     `json:"goal"`
 	At   int64      `json:"at"`
 	Jobs []ReplyJob `json:"jobs"`
-	// Route 是没人被 @ 时群主的判断；只在这一轮还留在内存里时有，重启后从消息文件还原的轮次没有。
+	// Route 是没人被 @ 时群主的判断；重启后从安排日志还原。
 	Route *RouteInfo `json:"route,omitempty"`
 }
 
@@ -83,19 +87,22 @@ func (r *roundState) active() bool {
 }
 
 type groupRuntime struct {
+	run         string
 	concurrency int
 	nextJob     int64
 	rounds      []*roundState
 	queue       []*ReplyJob
 	running     map[string]*ReplyJob
 	models      map[string]string
+	// plan 是还没写进安排日志的几步安排，由 pump 或 flushPlan 写盘。
+	plan []planEntry
 }
 
 // runtimeLocked 返回（必要时新建）群的调度状态；调用方须持有 p.mu。
 func (p *botsPlugin) runtimeLocked(groupID string) *groupRuntime {
 	rt := p.runtimes[groupID]
 	if rt == nil {
-		rt = &groupRuntime{concurrency: defaultConcurrency, running: map[string]*ReplyJob{}, models: map[string]string{}}
+		rt = &groupRuntime{run: p.run, concurrency: defaultConcurrency, running: map[string]*ReplyJob{}, models: map[string]string{}}
 		p.runtimes[groupID] = rt
 	}
 	return rt
@@ -117,10 +124,17 @@ func (rt *groupRuntime) enqueueLocked(round *roundState, g Group, botID string, 
 	job := &ReplyJob{
 		ID: rt.nextJob, Round: round.seq, BotID: botID, SessionID: m.SessionID, Trigger: trigger, By: by,
 		State: JobQueued, QueuedAt: time.Now().UnixMilli(), model: rt.models[botID],
+		attempt: rt.run + "-" + strconv.FormatInt(rt.nextJob, 36),
 	}
 	round.jobs = append(round.jobs, job)
 	round.wakes[botID]++
 	rt.queue = append(rt.queue, job)
+	rt.noteLocked(round.seq, nil, job.plan(JobQueued))
+}
+
+// plan 把这次回复的一步写成安排日志里的一行。
+func (j *ReplyJob) plan(step string) *planJob {
+	return &planJob{Step: step, Attempt: j.attempt, Bot: j.BotID, Trigger: j.Trigger, By: j.By}
 }
 
 // SendResult 是 bots.group.send 的返回值。
@@ -167,7 +181,7 @@ func (p *botsPlugin) rpcGroupSend(ctx context.Context, host *pluginsdk.Host, raw
 	}
 	var judging context.Context
 	if len(recipients) == 0 {
-		judging = p.startRouteLocked(round, g.owner())
+		judging = p.startRouteLocked(rt, round, g.owner())
 	}
 	rt.trimRoundsLocked()
 	routeHost := p.host
@@ -176,6 +190,7 @@ func (p *botsPlugin) rpcGroupSend(ctx context.Context, host *pluginsdk.Host, raw
 		if routeHost == nil {
 			routeHost = host
 		}
+		p.flushPlan(g.ID)
 		go p.judge(judging, routeHost, rt, round, g, bots, msg)
 		p.notify(ctx, host, "", EventGroupActivity, g.ID)
 	} else {
@@ -213,11 +228,15 @@ func (p *botsPlugin) postMessage(ctx context.Context, host *pluginsdk.Host, grou
 	return msg, nil
 }
 
-// pump 在并发上限内启动排在最前、且该成员没在回复的任务。
+// pump 先把攒下的安排写进安排日志，再在并发上限内启动排在最前、且该成员没在回复的任务。
 func (p *botsPlugin) pump(groupID string) {
 	p.mu.Lock()
 	rt := p.runtimes[groupID]
 	host, life := p.host, p.life
+	var plan []planEntry
+	if rt != nil {
+		plan, rt.plan = rt.plan, nil
+	}
 	var start []*ReplyJob
 	for rt != nil && host != nil && len(rt.running) < rt.concurrency {
 		i := slices.IndexFunc(rt.queue, func(j *ReplyJob) bool { return rt.running[j.BotID] == nil })
@@ -231,6 +250,7 @@ func (p *botsPlugin) pump(groupID string) {
 		start = append(start, job)
 	}
 	p.mu.Unlock()
+	p.writePlan(groupID, plan...)
 	if life == nil {
 		life = context.Background()
 	}
@@ -284,6 +304,11 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 	if err != nil {
 		return failed(FailError, err.Error())
 	}
+	// 先记下开始前会话里有几条消息，重启后据此认出这一轮写出的回复（见 reconcile）。
+	baseSum := textSum(base.Text)
+	started := job.plan(JobRunning)
+	started.Session, started.Base, started.BaseSum = member.SessionID, base.MessageCount, baseSum
+	p.writePlan(groupID, planEntry{Round: job.Round, At: job.StartedAt, Job: started})
 	// 超限时宿主在执行前就拒绝了，重发不会让成员收到两次。
 	start := pluginapi.SubsessionStartRequest{SessionID: member.SessionID, Prompt: in.render(), Model: job.model}
 	if err := retryQuota(ctx, func() error {
@@ -301,7 +326,13 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 		}
 		return nil
 	})
-	final, err := p.awaitIdle(ctx, host, member.SessionID, base.MessageCount)
+	return p.awaitOutcome(ctx, host, job, member.SessionID, base.MessageCount, baseSum)
+}
+
+// awaitOutcome 等成员这一轮结束，再按怎么结束的给出结果；base 是开始前会话里的消息数，baseSum 是那时最后一条
+// 回复的指纹。重启后接着等上次没回完的成员也走这里。
+func (p *botsPlugin) awaitOutcome(ctx context.Context, host *pluginsdk.Host, job *ReplyJob, sessionID string, base int, baseSum string) jobOutcome {
+	final, err := p.awaitIdle(ctx, host, sessionID, base)
 	p.mu.Lock()
 	stopped := job.stopReq
 	p.mu.Unlock()
@@ -313,7 +344,10 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 	case err != nil:
 		return failed(FailError, err.Error())
 	}
-	return finalOutcome(stopped, base, final)
+	if textSum(final.Text) == baseSum {
+		final.Text = "" // 还是开始前的那条旧回复，不算这一轮写出的
+	}
+	return finalOutcome(stopped, sessionReport{MessageCount: base}, final)
 }
 
 // sessionReport 是从成员会话汇报里取出的几项；StopReason、StopError 说明最近一轮怎么结束的。
@@ -393,7 +427,7 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-// finishJob 把回复写回群里，按回复里的 @ 安排接力，再继续调度。
+// finishJob 把回复写回群里并在安排日志里记下收尾，按回复里的 @ 安排接力，再继续调度。
 func (p *botsPlugin) finishJob(ctx context.Context, host *pluginsdk.Host, groupID string, job *ReplyJob, out jobOutcome) {
 	status := ""
 	if out.state != JobDone {
@@ -402,8 +436,11 @@ func (p *botsPlugin) finishJob(ctx context.Context, host *pluginsdk.Host, groupI
 	msg, err := p.postMessage(ctx, host, groupID, GroupMessage{
 		Author: job.BotID, Text: out.text, At: time.Now().UnixMilli(), Round: job.Round,
 		ReplyTo: job.Trigger, By: job.By, StartedAt: job.StartedAt, Status: status,
-		Reason: out.reason, Error: out.detail,
+		Reason: out.reason, Error: out.detail, Attempt: job.attempt,
 	})
+	if err == nil {
+		p.writePlan(groupID, planEntry{Round: job.Round, At: msg.At, Job: job.plan(JobDone)})
+	}
 	var relays []string
 	g, bots, gerr := p.readGroup(ctx, host, groupID)
 	if err == nil && gerr == nil && out.state == JobDone {
@@ -471,6 +508,7 @@ func (p *botsPlugin) stopReplies(ctx context.Context, host *pluginsdk.Host, grou
 				return false
 			}
 			j.State, j.EndedAt = JobStopped, now
+			rt.noteLocked(j.Round, nil, j.plan(JobStopped))
 			return true
 		})
 		for id, j := range rt.running {
@@ -486,11 +524,13 @@ func (p *botsPlugin) stopReplies(ctx context.Context, host *pluginsdk.Host, grou
 				if r.route != nil && r.route.State == RouteJudging {
 					r.route.State = RouteStopped
 					r.cancelRoute()
+					rt.noteLocked(r.seq, r.route, nil)
 				}
 			}
 		}
 	}
 	p.mu.Unlock()
+	p.flushPlan(groupID)
 	for _, sid := range sessions {
 		payload, _ := json.Marshal(map[string]string{"sessionId": sid})
 		_, _ = host.Capability(ctx, pluginapi.CapSessionsWrite, "stop", "", sid, payload)
@@ -500,103 +540,13 @@ func (p *botsPlugin) stopReplies(ctx context.Context, host *pluginsdk.Host, grou
 	}
 }
 
-// StateResult 是 bots.group.state 的返回值：最近若干轮的回复调度，旧到新。
-type StateResult struct {
-	Rounds []Round `json:"rounds"`
-	Active bool    `json:"active"`
-}
-
-// rpcGroupState 合并内存里的调度记录与消息文件：重启前的轮次按消息里的回复还原。
-func (p *botsPlugin) rpcGroupState(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (StateResult, error) {
-	var in idArgs
-	if err := decodeArgs(raw, &in); err != nil {
-		return StateResult{}, err
-	}
-	g, _, err := p.readGroup(ctx, host, strings.TrimSpace(in.ID))
-	if err != nil {
-		return StateResult{}, err
-	}
-	msgs, err := p.readLog(g.ID, 0, maxListedMessage)
-	if err != nil {
-		return StateResult{}, err
-	}
-	live := map[int64]Round{}
-	res := StateResult{Rounds: []Round{}}
-	p.mu.Lock()
-	if rt := p.runtimes[g.ID]; rt != nil {
-		for _, r := range rt.rounds {
-			out := Round{Seq: r.seq, Goal: r.goal, At: r.at, Jobs: make([]ReplyJob, 0, len(r.jobs))}
-			if r.route != nil {
-				route := *r.route
-				route.Picked = slices.Clone(route.Picked)
-				out.Route = &route
-			}
-			for _, j := range r.jobs {
-				out.Jobs = append(out.Jobs, *j)
-			}
-			live[r.seq] = out
-			res.Active = res.Active || r.active()
-		}
-	}
-	p.mu.Unlock()
-	res.Rounds = roundsFromLog(g, msgs, live)
-	return res, nil
-}
-
-// roundsFromLog 以消息文件里的用户消息为轴排出轮次；内存里有的用内存记录，没有的用回复消息还原。
-func roundsFromLog(g Group, msgs []GroupMessage, live map[int64]Round) []Round {
-	var out []Round
-	for _, m := range msgs {
-		if m.Author != AuthorUser {
-			continue
-		}
-		if r, ok := live[m.Seq]; ok {
-			out = append(out, r)
-			continue
-		}
-		if r := roundFromLog(g, msgs, m); len(r.Jobs) > 0 {
-			out = append(out, r)
-		}
-	}
-	if len(out) > maxKeptRounds {
-		out = out[len(out)-maxKeptRounds:]
-	}
-	if out == nil {
-		out = []Round{}
-	}
-	return out
-}
-
-// roundFromLog 用日志还原用户消息 user 引出的那一轮回复。
-func roundFromLog(g Group, msgs []GroupMessage, user GroupMessage) Round {
-	r := Round{Seq: user.Seq, Goal: previewOf(user.Text), At: user.At, Jobs: []ReplyJob{}}
-	for _, x := range msgs {
-		if x.Round != user.Seq || x.Author == AuthorUser {
-			continue
-		}
-		state := JobDone
-		if x.Status != "" {
-			state = x.Status
-		}
-		sid := ""
-		if mem, ok := g.member(x.Author); ok {
-			sid = mem.SessionID
-		}
-		// 从日志还原的回复用负的消息序号当 ID：稳定、唯一，也不会和运行时递增的正 ID 撞上。
-		r.Jobs = append(r.Jobs, ReplyJob{
-			ID: -x.Seq, Round: user.Seq, BotID: x.Author, SessionID: sid, Trigger: x.ReplyTo, By: x.By, State: state,
-			StartedAt: x.StartedAt, EndedAt: x.At, ReplySeq: x.Seq,
-		})
-	}
-	return r
-}
-
 type routeArgs struct {
 	ID   string `json:"id"`
 	Text string `json:"text"`
 }
 
-// rpcGroupRoute 预览一条草稿发出去后谁会回复，供输入框上方的提示行使用；谁都没 @ 时为空，发出后由群主判断。
+// rpcGroupRoute 预览一条草稿发出去后谁会回复，供输入框上方的提示行使用；谁都没 @ 时为空（发出后由群主判断），
+// 群里只剩一个成员时就是它。
 func (p *botsPlugin) rpcGroupRoute(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (map[string][]string, error) {
 	var in routeArgs
 	if err := decodeArgs(raw, &in); err != nil {

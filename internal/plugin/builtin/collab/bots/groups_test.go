@@ -293,30 +293,38 @@ type groupEnv struct {
 	t    *testing.T
 	h    *plugintest.Harness
 	fake *fakeMembers
+	kv   *sharedKV
 	bots map[string]Bot
 	root string
 }
 
 func newGroupEnv(t *testing.T, names ...string) *groupEnv {
 	t.Helper()
-	fake := newFakeMembers()
-	root := t.TempDir()
-	srv, _ := NewServer(pluginapi.Identity{ID: PluginID}, Options{HomeRoot: root})
-	h := plugintest.New(t, srv,
-		plugintest.WithAllCapabilities(),
-		plugintest.WithCapabilityHandler(pluginapi.CapSessionsSubsession, fake.subsession),
-		plugintest.WithCapabilityHandler(pluginapi.CapSessionsWrite, fake.write),
-		plugintest.WithModelCompleteHandler(fake.complete),
-	)
-	env := &groupEnv{t: t, h: h, fake: fake, bots: map[string]Bot{}, root: root}
+	seed := &groupEnv{t: t, fake: newFakeMembers(), kv: &sharedKV{m: map[string]json.RawMessage{}}, bots: map[string]Bot{}, root: t.TempDir()}
+	env := seed.start()
 	for _, n := range names {
 		var res struct{ Bot Bot }
-		if err := callRPC(t, h, "s1", RPCCreate, map[string]any{"name": n, "avatar": "fox", "model": "model-" + n}, &res); err != nil {
+		if err := callRPC(t, env.h, "s1", RPCCreate, map[string]any{"name": n, "avatar": "fox", "model": "model-" + n}, &res); err != nil {
 			t.Fatalf("create bot %s: %v", n, err)
 		}
 		env.bots[n] = res.Bot
 	}
 	return env
+}
+
+// start 用 e 的拍档根目录、记录和成员会话起一个插件实例。
+func (e *groupEnv) start() *groupEnv {
+	srv, _ := NewServer(pluginapi.Identity{ID: PluginID}, Options{HomeRoot: e.root})
+	next := *e
+	next.h = plugintest.New(e.t, srv,
+		plugintest.WithAllCapabilities(),
+		plugintest.WithCapabilityHandler(pluginapi.CapSessionsSubsession, e.fake.subsession),
+		plugintest.WithCapabilityHandler(pluginapi.CapSessionsWrite, e.fake.write),
+		plugintest.WithCapabilityHandler(pluginapi.CapStoreRead, e.kv.handle),
+		plugintest.WithCapabilityHandler(pluginapi.CapStoreWrite, e.kv.handle),
+		plugintest.WithModelCompleteHandler(e.fake.complete),
+	)
+	return &next
 }
 
 func (e *groupEnv) createGroup(name string, members ...string) Group {

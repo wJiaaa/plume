@@ -1,5 +1,5 @@
-// route.go 在没人被 @ 时请群主判断该谁回答：用群主自己的模型做一次简短补全，结果记进这一轮的回复进度；
-// 至少交给一个人，没选出人、出错或超时都由群主自己回答。核心入口为 judge。
+// route.go 在没人被 @ 时请群主判断该谁回答：用群主自己的模型做一次简短补全，结果记进这一轮的回复进度
+// 和安排日志；至少交给一个人，没选出人、出错或超时都由群主自己回答。核心入口为 judge。
 package bots
 
 import (
@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 )
@@ -26,6 +27,8 @@ const (
 	RouteStopped = "stopped"
 	// RouteTimedOut 写在 RouteInfo.Error 里，表示判断超时；其他错误写原文。
 	RouteTimedOut = "timeout"
+	// RouteInterrupted 写在 RouteInfo.Error 里，表示判断到一半 Plume 退出了（见 reconcile）。
+	RouteInterrupted = "interrupted"
 
 	// routeTimeout 是一次判断的上限；超时按没判断出来处理，由群主自己回答。
 	routeTimeout     = 45 * time.Second
@@ -33,6 +36,7 @@ const (
 	routeMaxTokens   = 300
 	routeReasonRunes = 60
 	routeAboutRunes  = 120
+	routeSkills      = 5
 	routeLineRunes   = 300
 	routeTextRunes   = 1500
 )
@@ -46,8 +50,8 @@ type RouteInfo struct {
 	Error  string   `json:"error,omitempty"`
 }
 
-// startRouteLocked 把这一轮标成群主判断中，返回带超时的判断上下文；调用方须持有 p.mu。
-func (p *botsPlugin) startRouteLocked(round *roundState, owner string) context.Context {
+// startRouteLocked 把这一轮标成群主判断中并记进安排，返回带超时的判断上下文；调用方须持有 p.mu。
+func (p *botsPlugin) startRouteLocked(rt *groupRuntime, round *roundState, owner string) context.Context {
 	life := p.life
 	if life == nil {
 		life = context.Background()
@@ -55,13 +59,21 @@ func (p *botsPlugin) startRouteLocked(round *roundState, owner string) context.C
 	ctx, cancel := context.WithTimeout(life, routeTimeout)
 	round.route = &RouteInfo{Owner: owner, State: RouteJudging}
 	round.cancelRoute = cancel
+	rt.noteLocked(round.seq, round.route, nil)
 	return ctx
 }
 
-// judge 请群主判断这一轮交给谁，再把选中的成员排进去；用户停止、群被删除或进程退出时什么都不排。
+// judge 请群主判断这一轮交给谁，再把选中的成员排进去。判断期间成员或群主可能变了，所以按现在的群记录排：
+// 选中的人都不在群里了、没选出人或判断失败，都交给现在的群主。用户停止、群被删除或进程退出时什么都不排。
 func (p *botsPlugin) judge(ctx context.Context, host *pluginsdk.Host, rt *groupRuntime, round *roundState, g Group, bots []Bot, trigger GroupMessage) {
-	owner := g.owner()
-	picked, reason, err := p.askOwner(ctx, host, g, bots, owner, trigger)
+	picked, reason, err := p.askOwner(ctx, host, g, bots, g.owner(), trigger)
+	if cur, _, gerr := p.readGroup(context.WithoutCancel(ctx), host, g.ID); gerr == nil {
+		g = cur
+	}
+	picked = slices.DeleteFunc(picked, func(id string) bool {
+		_, ok := g.member(id)
+		return !ok
+	})
 	p.mu.Lock()
 	round.cancelRoute()
 	route := round.route
@@ -73,14 +85,19 @@ func (p *botsPlugin) judge(ctx context.Context, host *pluginsdk.Host, rt *groupR
 	switch {
 	case err != nil:
 		route.State, route.Error = RouteFailed, routeError(err)
-		picked = []string{owner}
 	case len(picked) == 0:
 		route.State = RouteFailed
-		picked = []string{owner}
 	default:
 		route.State, route.Reason = RouteDone, reason
 	}
+	if route.State == RouteFailed {
+		picked = nil
+		if owner := g.owner(); owner != "" {
+			picked = []string{owner}
+		}
+	}
 	route.Picked = picked
+	rt.noteLocked(round.seq, route, nil)
 	for _, id := range picked {
 		rt.enqueueLocked(round, g, id, trigger.Seq, AuthorUser)
 	}
@@ -101,7 +118,13 @@ func (p *botsPlugin) askOwner(ctx context.Context, host *pluginsdk.Host, g Group
 			history = append(history, m)
 		}
 	}
-	req := routeRequest(host.Locale(), g, bots, owner, history, trigger)
+	skills := map[string][]string{}
+	for _, m := range g.Members {
+		skills[m.BotID] = p.enabledSkills(m.BotID)
+	}
+	req := routeRequest(routeInput{
+		locale: host.Locale(), group: g, bots: bots, skills: skills, owner: owner, history: history, trigger: trigger,
+	})
 	var res pluginsdk.ModelCompleteResult
 	err = retryQuota(ctx, func() error {
 		var callErr error
@@ -133,9 +156,36 @@ const routeSystemEN = `You are "%[2]s", the owner of the group chat "%[1]s". The
 - If unsure, pick yourself.
 - Output one line of JSON and nothing else: {"pick":[member numbers],"reason":"one short sentence"}`
 
+// enabledSkills 列出成员开着的技能名，最多 routeSkills 个；读不到就当没有。
+func (p *botsPlugin) enabledSkills(botID string) []string {
+	res, err := listSkills(p.homeRoot, botID)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, sk := range res.Skills {
+		if sk.Enabled && len(out) < routeSkills {
+			out = append(out, sk.Name)
+		}
+	}
+	return out
+}
+
+// routeInput 是写给群主的判断请求要用到的材料：skills 按 botId 列出各成员开着的技能。
+type routeInput struct {
+	locale  string
+	group   Group
+	bots    []Bot
+	skills  map[string][]string
+	owner   string
+	history []GroupMessage
+	trigger GroupMessage
+}
+
 // routeRequest 写给群主的判断请求：带编号的成员与简介，最近几条群消息，以及这条新消息。
-func routeRequest(locale string, g Group, bots []Bot, owner string, history []GroupMessage, trigger GroupMessage) pluginsdk.ModelCompleteRequest {
-	in := turnInput{locale: locale, group: g, bots: bots}
+func routeRequest(ri routeInput) pluginsdk.ModelCompleteRequest {
+	g, bots, owner, history, trigger := ri.group, ri.bots, ri.owner, ri.history, ri.trigger
+	in := turnInput{locale: ri.locale, group: g, bots: bots}
 	en := in.english()
 	say := func(enText, zhText string) string {
 		if en {
@@ -154,7 +204,7 @@ func routeRequest(locale string, g Group, bots []Bot, owner string, history []Gr
 		if m.BotID == owner {
 			sb.WriteString(say(" (owner, that is you)", "（群主，就是你）"))
 		}
-		if about := botAbout(bots[j]); about != "" {
+		if about := botAbout(bots[j], ri.skills[m.BotID], en); about != "" {
 			sb.WriteString(say(": ", "：") + about)
 		}
 		sb.WriteString("\n")
@@ -179,13 +229,42 @@ func routeRequest(locale string, g Group, bots []Bot, owner string, history []Gr
 	}
 }
 
-// botAbout 是判断时给群主看的成员简介：有描述用描述，没有就取指令的第一行。
-func botAbout(b Bot) string {
-	if d := strings.TrimSpace(b.Description); d != "" {
-		return clipRunes(d, routeAboutRunes)
+// botAbout 是判断时给群主看的成员简介：有描述用描述，没有就把指令开头压成一行，再带上它开着的技能。
+func botAbout(b Bot, skills []string, en bool) string {
+	about := singleLine(b.Description)
+	if about == "" {
+		about = instructionsGist(b.Instructions)
 	}
-	line, _, _ := strings.Cut(strings.TrimSpace(b.Instructions), "\n")
-	return clipRunes(strings.TrimSpace(line), routeAboutRunes)
+	about = clipRunes(about, routeAboutRunes)
+	if len(skills) == 0 {
+		return about
+	}
+	switch {
+	case en && about == "":
+		return "skills: " + strings.Join(skills, ", ")
+	case en:
+		return about + " (skills: " + strings.Join(skills, ", ") + ")"
+	case about == "":
+		return "技能：" + strings.Join(skills, "、")
+	}
+	return about + "（技能：" + strings.Join(skills, "、") + "）"
+}
+
+// instructionsGist 把指令开头压成一行：跳过空行，去掉行首的标题、列表、引用记号，攒够简介的长度为止。
+func instructionsGist(text string) string {
+	var parts []string
+	n := 0
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#>*-+"))
+		if line == "" {
+			continue
+		}
+		parts = append(parts, line)
+		if n += utf8.RuneCountInString(line); n >= routeAboutRunes {
+			break
+		}
+	}
+	return singleLine(strings.Join(parts, " "))
 }
 
 // parseRoute 从判断结果里取出成员：只读第一个 JSON 对象，前后多写的字不管；编号和名字（可以带 @）都认，

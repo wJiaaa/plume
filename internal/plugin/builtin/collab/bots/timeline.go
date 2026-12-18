@@ -1,5 +1,6 @@
 // timeline.go 在 <拍档根目录>/groups/<群组 ID>.jsonl 里按行追加与读取群消息。
 // 每行一条 JSON；末行写到一半（崩溃或断电）时读取会跳过它，下一次追加从合法的最大序号继续。
+// 同目录下的安排日志（见 journal.go）沿用这里的按行读写。
 package bots
 
 import (
@@ -28,6 +29,8 @@ const (
 	maxListedMessage = 400
 )
 
+var errGroupGone = errors.New("bots: group was deleted")
+
 // GroupMessage 是群里的一条消息：用户发的，或成员的回复。
 type GroupMessage struct {
 	Seq    int64  `json:"seq"`
@@ -45,6 +48,8 @@ type GroupMessage struct {
 	// Reason 是没回复成功的原因（见 Fail* 常量），Error 是出错时脱敏后的原文。
 	Reason string `json:"reason,omitempty"`
 	Error  string `json:"error,omitempty"`
+	// Attempt 是写下这条回复的那次安排（见 journal.go），重启后据此认出哪些回复已经写回群里。
+	Attempt string `json:"attempt,omitempty"`
 }
 
 func logRel(groupID string) string {
@@ -62,17 +67,14 @@ func (p *botsPlugin) appendLog(groupID string, msg GroupMessage) (GroupMessage, 
 	msg.Text = clipRunes(strings.TrimSpace(strings.ReplaceAll(msg.Text, "\r\n", "\n")), maxMessageRunes)
 	p.logMu.Lock()
 	defer p.logMu.Unlock()
-	if err := os.MkdirAll(p.homeRoot, 0o700); err != nil {
-		return GroupMessage{}, err
+	if p.gone[groupID] {
+		return GroupMessage{}, errGroupGone
 	}
-	r, err := os.OpenRoot(p.homeRoot)
+	r, err := openGroupsDir(p.homeRoot)
 	if err != nil {
 		return GroupMessage{}, err
 	}
 	defer r.Close()
-	if err := r.Mkdir(groupsDirName, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
-		return GroupMessage{}, err
-	}
 	last, ok := p.logSeq[groupID]
 	if !ok {
 		msgs, err := readLogIn(r, groupID)
@@ -88,21 +90,41 @@ func (p *botsPlugin) appendLog(groupID string, msg GroupMessage) (GroupMessage, 
 	if err != nil {
 		return GroupMessage{}, err
 	}
-	f, err := r.OpenFile(logRel(groupID), os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
-	if err != nil {
-		return GroupMessage{}, err
-	}
-	if !endsWithNewline(f) {
-		line = append([]byte{'\n'}, line...) // 上次写到一半的行单独成行，不吞掉这一条
-	}
-	_, werr := f.Write(append(line, '\n'))
-	cerr := f.Close()
-	if werr != nil || cerr != nil {
+	if err := appendLines(r, logRel(groupID), append(line, '\n')); err != nil {
 		delete(p.logSeq, groupID)
-		return GroupMessage{}, errors.Join(werr, cerr)
+		return GroupMessage{}, err
 	}
 	p.logSeq[groupID] = msg.Seq
 	return msg, nil
+}
+
+// openGroupsDir 打开拍档根目录，并确保 groups 子目录存在。
+func openGroupsDir(home string) (*os.Root, error) {
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return nil, err
+	}
+	r, err := os.OpenRoot(home)
+	if err != nil {
+		return nil, err
+	}
+	if err := r.Mkdir(groupsDirName, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		r.Close()
+		return nil, err
+	}
+	return r, nil
+}
+
+// appendLines 把以换行结尾的若干行追加到 rel；上次写到一半的行先单独成行，不吞掉这次写的内容。
+func appendLines(r *os.Root, rel string, lines []byte) error {
+	f, err := r.OpenFile(rel, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0o600)
+	if err != nil {
+		return err
+	}
+	if !endsWithNewline(f) {
+		lines = append([]byte{'\n'}, lines...)
+	}
+	_, werr := f.Write(lines)
+	return errors.Join(werr, f.Close())
 }
 
 func endsWithNewline(f *os.File) bool {
@@ -149,48 +171,60 @@ func (p *botsPlugin) readLog(groupID string, after int64, limit int) ([]GroupMes
 
 // readLogIn 读出整份消息文件，跳过无法解析或序号倒退的行。
 func readLogIn(r *os.Root, groupID string) ([]GroupMessage, error) {
-	f, err := r.Open(logRel(groupID))
+	var out []GroupMessage
+	err := scanLines(r, logRel(groupID), func(line []byte) {
+		var m GroupMessage
+		if json.Unmarshal(line, &m) != nil || m.Seq <= 0 {
+			return
+		}
+		if n := len(out); n > 0 && m.Seq <= out[n-1].Seq {
+			return
+		}
+		out = append(out, m)
+	})
+	return out, err
+}
+
+// scanLines 逐行读 rel 里的非空行；文件不存在时什么都不读。
+func scanLines(r *os.Root, rel string, each func(line []byte)) error {
+	f, err := r.Open(rel)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil
 	}
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer f.Close()
-	var out []GroupMessage
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), maxLineBytes)
 	for sc.Scan() {
-		line := bytes.TrimSpace(sc.Bytes())
-		if len(line) == 0 {
-			continue
+		if line := bytes.TrimSpace(sc.Bytes()); len(line) > 0 {
+			each(line)
 		}
-		var m GroupMessage
-		if json.Unmarshal(line, &m) != nil || m.Seq <= 0 {
-			continue
-		}
-		if n := len(out); n > 0 && m.Seq <= out[n-1].Seq {
-			continue
-		}
-		out = append(out, m)
 	}
-	return out, sc.Err()
+	return sc.Err()
 }
 
-// removeLog 删除群消息文件；文件不存在视为成功。
+// removeLog 删除群消息文件与安排日志，并拒绝之后迟到的写入；文件不存在视为成功。
 func (p *botsPlugin) removeLog(groupID string) {
 	if p.homeRoot == "" || !validGroupID(groupID) {
 		return
 	}
 	p.logMu.Lock()
 	defer p.logMu.Unlock()
+	if p.gone == nil {
+		p.gone = map[string]bool{}
+	}
+	p.gone[groupID] = true
 	delete(p.logSeq, groupID)
+	delete(p.plans, groupID)
 	r, err := os.OpenRoot(p.homeRoot)
 	if err != nil {
 		return
 	}
 	defer r.Close()
 	_ = r.Remove(logRel(groupID))
+	_ = r.Remove(planRel(groupID))
 }
 
 func clipRunes(text string, limit int) string {

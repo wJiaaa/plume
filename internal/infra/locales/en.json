@@ -4486,6 +4486,14 @@
       }
     }
   },
+  "botsRouteInterrupted": "Deciding was cut off, so owner {name} replies",
+  "@botsRouteInterrupted": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "botsRouteStopped": "Stopped before anyone was asked to reply",
   "botsGroupMinMembers": "A group needs at least 2 members",
   "botsGroupNoMoreBots": "Every partner is already in this group",

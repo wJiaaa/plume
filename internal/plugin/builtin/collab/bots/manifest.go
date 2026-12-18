@@ -51,7 +51,7 @@ const (
 	RPCGroupRetry = "bots.group.retry"
 	// RPCGroupState 读取最近若干轮的回复调度，供执行流程面板使用。
 	RPCGroupState = "bots.group.state"
-	// RPCGroupRoute 预览一条草稿会由谁回复；谁都没 @ 时为空，发出后由群主判断。
+	// RPCGroupRoute 预览一条草稿会由谁回复；谁都没 @ 时为空（发出后由群主判断），群里只剩一个成员时就是它。
 	RPCGroupRoute = "bots.group.route"
 	// EventGroupActivity 在群消息或回复调度变化后推送，载荷带 groupId。
 	EventGroupActivity = "bots.group.activity"

@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""拍档（Partners）完整用户流程的零干扰后台 E2E：新建 → 配置 → 私聊 → 建群 → 群聊 → 出错重试 → 删除。
+"""拍档（Partners）完整用户流程的零干扰后台 E2E：新建 → 配置 → 私聊 → 建群 → 群聊 → 出错重试 → 中途退出再打开 → 删除。
 
 复用 bg_driver 的隐藏隔离实例与 builtin_views 的 UIHelper，不碰鼠标焦点、不读用户真实数据。
 本地起一个 OpenAI 兼容的假模型，只回一句「收到：…」；群主判断该谁回复时回一行 JSON，选 2 号成员；
-打开出错开关后，带 E2E_FAIL 的请求收到 400，用来走一遍群里回复失败时的原因说明与「重试」。
+打开出错开关后，带 E2E_FAIL 的请求收到 400，用来走一遍群里回复失败时的原因说明与「重试」；
+打开挂起开关后，带 E2E_HANG 的成员回复只吐出半句、群主判断不回话，趁这时关掉 Plume 再用同一份数据打开，
+核对没回完的回复与判断都写明被打断、可以重试，之前群主的判断也还在。
 每一步都抓真实渲染帧，留在 --out 目录里供人看。
 
     python3 scripts/e2e/agents_flow.py --out /tmp/plume-agents-e2e [--binary 已构建的 -tags=e2e 二进制]
@@ -14,6 +16,7 @@ from __future__ import annotations
 import argparse
 import http.server
 import json
+import re
 import socketserver
 import sys
 import threading
@@ -27,6 +30,9 @@ from builtin_views import UIHelper, build_temp_e2e_binary  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 FAIL_MARK = "E2E_FAIL"
+HANG_MARK = "E2E_HANG"
+PARTIAL = "写到一半"
+INTERRUPTED = "Plume 中途退出，回复被打断了"
 MODEL = "e2e-local/e2e-mock"
 ROUTE_REASON = "这类问题它更熟"
 
@@ -54,12 +60,17 @@ def is_route_request(messages: list[dict[str, Any]]) -> bool:
 
 
 class FakeModel:
-    """OpenAI 兼容的流式假模型：回一句「收到：…」；群主判断时选 2 号成员；fail 为真时带 FAIL_MARK 的请求回 400。"""
+    """OpenAI 兼容的流式假模型：回一句「收到：…」；群主判断时选 2 号成员；fail 为真时带 FAIL_MARK 的请求回 400；
+    hang 为真时带 HANG_MARK 的成员回复只吐出 PARTIAL、群主判断什么都不回，一直挂到 release。"""
 
     def __init__(self) -> None:
         self.fail = False
+        self.hang = False
+        self.release = threading.Event()
         self.calls = 0
         self.routes = 0
+        self.reply_hangs = 0
+        self.route_hangs = 0
         owner = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
@@ -89,23 +100,35 @@ class FakeModel:
                 if owner.fail and FAIL_MARK in text:
                     self._json(400, {"error": {"message": "假模型按要求拒绝了这次请求", "type": "invalid_request_error"}})
                     return
+                hang = owner.hang and HANG_MARK in text
                 if is_route_request(messages):
                     owner.routes += 1
+                    if hang:
+                        owner.route_hangs += 1
+                        owner.release.wait(120)  # 判断一直不回话，等 Plume 退出
+                        return
                     reply = json.dumps({"pick": [2], "reason": ROUTE_REASON}, ensure_ascii=False)
                 else:
-                    reply = "收到：" + " ".join(text.split())[-16:]
-                chunks = [
-                    {"index": 0, "delta": {"role": "assistant", "content": reply}, "finish_reason": None},
-                    {"index": 0, "delta": {}, "finish_reason": "stop"},
-                ]
+                    reply = PARTIAL if hang else "收到：" + " ".join(text.split())[-16:]
                 self.send_response(200)
                 self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                 self.send_header("Cache-Control", "no-cache")
                 self.end_headers()
-                for choice in chunks:
-                    ch = {"id": "chatcmpl-agents", "object": "chat.completion.chunk", "choices": [choice]}
-                    self.wfile.write(f"data: {json.dumps(ch, ensure_ascii=False)}\n\n".encode("utf-8"))
-                self.wfile.write(b"data: [DONE]\n\n")
+                try:
+                    self._chunk({"index": 0, "delta": {"role": "assistant", "content": reply}, "finish_reason": None})
+                    if hang:
+                        owner.reply_hangs += 1
+                        owner.release.wait(120)  # 吐出半句就停住，等 Plume 退出
+                        return
+                    self._chunk({"index": 0, "delta": {}, "finish_reason": "stop"})
+                    self.wfile.write(b"data: [DONE]\n\n")
+                    self.wfile.flush()
+                except OSError:
+                    return  # 应用退出时连接已断
+
+            def _chunk(self, choice: dict[str, Any]) -> None:
+                ch = {"id": "chatcmpl-agents", "object": "chat.completion.chunk", "choices": [choice]}
+                self.wfile.write(f"data: {json.dumps(ch, ensure_ascii=False)}\n\n".encode("utf-8"))
                 self.wfile.flush()
 
         socketserver.ThreadingTCPServer.allow_reuse_address = True
@@ -145,6 +168,9 @@ class Flow:
         self.home = home
         self.fake = fake
         self.log: list[str] = []
+        self.first = self.second = self.gid = ""
+        self.ids: dict[str, str] = {}
+        self.calls_at_quit = 0
 
     # --- 查找 ---
 
@@ -246,6 +272,25 @@ class Flow:
                 continue
         return False
 
+    def wait_fake(self, desc: str, ok: Callable[[], bool], timeout: float = 20.0) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if ok():
+                return
+            time.sleep(0.1)
+        self.fail(f"假模型等不到：{desc}")
+
+    def group_log(self, name: str) -> list[dict[str, Any]]:
+        """读拍档目录里这个群的 <群组 ID><name>（消息 .jsonl 或安排日志 .plan.jsonl），跳过写坏的行。"""
+        out: list[dict[str, Any]] = []
+        for path in self.home.rglob(f"{self.gid}{name}"):
+            for line in path.read_text(encoding="utf-8", errors="ignore").splitlines():
+                try:
+                    out.append(json.loads(line))
+                except ValueError:
+                    continue
+        return out
+
     def wait_data(self, desc: str, text: str, present: bool = True, timeout: float = 6.0) -> None:
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
@@ -329,6 +374,11 @@ class Flow:
         self.click(self.key("bots-newgroup-ok"))
         self.gone("建群弹窗", lambda n: str(n.get("key") or "") == "bots-newgroup")
         self.note(f"建群成功：{first} + {second}")
+        grow = self.wait("左栏的群", lambda n: re.fullmatch(r"bots-grow-g[0-9a-f]{12}", str(n.get("key") or "")) is not None)
+        self.gid = str(grow.get("key") or "").removeprefix("bots-grow-")
+        row_b = self.wait(f"左栏「{second}」", lambda n: str(n.get("key") or "").startswith("bots-row-") and second in self.text_of(n))
+        self.first, self.second = first, second
+        self.ids = {first: agent_a, second: str(row_b.get("key") or "").removeprefix("bots-row-").split("-")[0]}
 
         # 5. 群聊：没 @ 人时群主判断该谁回复（假模型选 2 号成员），交给了谁、为什么写在右侧「回复进度」里，不进聊天。
         group_composer = self.wait(
@@ -361,12 +411,59 @@ class Flow:
         self.wait_count("进度只把成功的算已回复", "已回复 1 / 2，1 位出错", 1)
         self.snap("08_group_retried")
 
-        # 7. 删除：群和拍档都在「配置」里删，确认框一句话说清后果。
+        # 7. 中途退出：一位成员回到一半、群主正在判断时关掉 Plume；重新打开后的核对见 after_restart。
+        self.fake.hang = True
+        self.type_into(group_composer, f"@{first} {HANG_MARK} 写一份长报告", enter=True)
+        self.wait_fake("成员回到一半", lambda: self.fake.reply_hangs >= 1)
+        self.type_into(group_composer, f"{HANG_MARK} 大家怎么看", enter=True)
+        self.wait_fake("群主正在判断", lambda: self.fake.route_hangs >= 1)
+        self.wait_count("界面显示群主正在判断", f"群主 {second} 正在判断该谁回复", 1)
+        self.calls_at_quit = self.fake.calls
+        self.snap("09_in_flight_before_quit")
+
+    def after_restart(self) -> None:
+        """重新打开后：没回完的回复与判断写明被打断、不会自己重跑，之前群主的判断还在；点重试由群主补上回复。"""
+        ui, first, second = self.ui, self.first, self.second
+        ui.open_rail_page(("拍档", "Partners"), slot_key_contains="bots")
+        self.click(self.key(f"bots-grow-{self.gid}"))
+        self.wait_count("没回完的两位都写明被打断", INTERRUPTED, 2, timeout=30)
+        self.wait_count("回复进度写明判断被打断、改由群主回复", f"判断被打断，由群主 {second} 回复", 1)
+        msgs = self.group_log(".jsonl")
+        cut = [m for m in msgs if m.get("reason") == "interrupted"]
+        if sorted(m.get("author") for m in cut) != sorted(self.ids.values()):
+            self.fail(f"被打断的应是 {first} 和群主 {second} 各一条：{cut}")
+        partial = next((m.get("text") for m in cut if m.get("author") == self.ids[first]), "")
+        self.note(f"{first} 写到一半的内容：{partial or '（宿主没留下流到一半的文字）'}")
+        if partial and PARTIAL not in partial:
+            self.fail(f"留下的应是流到一半的那段：{partial!r}")
+        if not any((e.get("route") or {}).get("error") == "interrupted" for e in self.group_log(".plan.jsonl")):
+            self.fail("安排日志里应记下判断被打断")
+        self.snap("10_after_restart")
+        # 往前翻到第一轮：群主当时的判断和理由都还在。
+        for _ in range(4):
+            if self.texts(f"群主 {second} 安排 {first} 回复"):
+                break
+            self.click(self.key(f"bots-flow-prev-{self.gid}"))
+        self.wait_count("重启后第一轮群主的判断还在", f"群主 {second} 安排 {first} 回复", 1)
+        self.wait_count("判断的理由也还在", ROUTE_REASON, 1)
+        self.snap("11_route_restored")
+        if self.fake.calls != self.calls_at_quit:
+            self.fail(f"重新打开后不该自己重跑：退出时 {self.calls_at_quit} 次请求，现在 {self.fake.calls} 次")
+        # 群主那张卡上点重试，由群主补上回复。
+        seq = next(m.get("seq") for m in cut if m.get("author") == self.ids[second])
+        before = len(self.texts("收到："))
+        self.click(self.key(f"bots-msg-{self.gid}-{seq}-retry"))
+        self.wait_count("群主重试后补上回复", "收到：", before + 1, timeout=30)
+        self.snap("12_owner_retried_after_restart")
+
+        # 8. 删除：群和拍档都在「配置」里删，确认框一句话说清后果。
         self.click(self.segment("bots-ghdr-tabs-", ("配置", "Config", "Settings")))
         self.open_by("bots-gcfg-delete-", "bots-gdelete-confirm")
-        self.snap("09_delete_group_confirm")
+        self.snap("13_delete_group_confirm")
         self.click(self.key("bots-gdelete-ok"))
         self.gone("群行", lambda n: str(n.get("key") or "").startswith("bots-grow-"))
+        if self.group_log(".jsonl") or self.group_log(".plan.jsonl"):
+            self.fail("删群后消息与安排日志都应删掉")
 
         for name in (second, first):
             row = self.wait(f"左栏「{name}」", lambda n, nm=name: str(n.get("key") or "").startswith("bots-row-") and nm in self.text_of(n))
@@ -374,12 +471,17 @@ class Flow:
             self.click(self.segment("bots-hdr-tabs-", ("配置", "Config", "Settings")))
             self.open_by("bots-cfg-delete-", "bots-delete-confirm")
             if name == second:
-                self.snap("10_delete_agent_confirm")
+                self.snap("14_delete_agent_confirm")
             self.click(self.key("bots-delete-ok"))
             self.gone(f"「{name}」的行", lambda n, nm=name: str(n.get("key") or "").startswith("bots-row-") and nm in self.text_of(n))
         self.key("bots-empty")
-        self.snap("11_all_deleted")
+        self.snap("15_all_deleted")
         self.note(f"假模型共收到 {self.fake.calls} 次请求")
+
+    def save(self, out: Path, sess: BackgroundPlumeSession, app_log: str) -> None:
+        (out / "flow.log").write_text("\n".join(self.log), encoding="utf-8")
+        if sess.log_path and sess.log_path.exists():
+            (out / app_log).write_text(sess.log_path.read_text(errors="replace"), encoding="utf-8")
 
 
 def main(argv: Optional[list[str]] = None) -> int:
@@ -401,14 +503,20 @@ def main(argv: Optional[list[str]] = None) -> int:
     seed_home(home, fake.base_url)
     try:
         with BackgroundPlumeSession(REPO, binary=binary, home_dir=home, keep_tmp=args.keep, ready_timeout=40.0) as sess:
-            ui = UIHelper(sess.client, sess.window_id, out)
-            flow = Flow(ui, home, fake)
+            flow = Flow(UIHelper(sess.client, sess.window_id, out), home, fake)
             try:
                 flow.run()
             finally:
-                (out / "flow.log").write_text("\n".join(flow.log), encoding="utf-8")
-                if sess.log_path and sess.log_path.exists():
-                    (out / "app.log").write_text(sess.log_path.read_text(errors="replace"), encoding="utf-8")
+                flow.save(out, sess, "app.log")
+        # 关掉时还挂着的请求放掉；重新打开后一切照常回复。
+        fake.hang = False
+        fake.release.set()
+        with BackgroundPlumeSession(REPO, binary=binary, home_dir=home, keep_tmp=args.keep, ready_timeout=40.0) as sess:
+            flow.ui = UIHelper(sess.client, sess.window_id, out)
+            try:
+                flow.after_restart()
+            finally:
+                flow.save(out, sess, "app_restarted.log")
     finally:
         fake.close()
     print("拍档完整流程走通。截图与日志在", out)

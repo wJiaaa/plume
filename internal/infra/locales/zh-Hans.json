@@ -9950,6 +9950,14 @@
       }
     }
   },
+  "botsRouteInterrupted": "判断被打断，由群主 {name} 回复",
+  "@botsRouteInterrupted": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "botsRouteStopped": "已停止，没有安排人回复",
   "botsGroupMinMembers": "群里至少要留 2 个成员",
   "botsGroupNoMoreBots": "所有拍档都已在群里",

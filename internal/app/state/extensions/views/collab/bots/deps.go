@@ -183,7 +183,7 @@ type replyRound struct {
 	Goal string     `json:"goal"`
 	At   int64      `json:"at"`
 	Jobs []replyJob `json:"jobs"`
-	// Route 是没人被 @ 时群主的判断；插件重启前的轮次没有。
+	// Route 是没人被 @ 时群主的判断；重启后由插件从安排日志还原。
 	Route *routeInfo `json:"route,omitempty"`
 }
 
@@ -193,8 +193,10 @@ const (
 	routeDone    = "done"
 	routeFailed  = "failed"
 	routeStopped = "stopped"
-	// routeTimedOut 出现在 routeInfo.Error 里表示判断超时；其他错误是原文。
-	routeTimedOut = "timeout"
+	// routeTimedOut 与 routeInterrupted 出现在 routeInfo.Error 里，分别表示判断超时、判断到一半 Plume 退出了；
+	// 其他错误是原文。
+	routeTimedOut    = "timeout"
+	routeInterrupted = "interrupted"
 )
 
 // routeInfo 对应一轮里群主的判断：谁来判断、进行到哪、交给了谁、理由，以及出错原因。

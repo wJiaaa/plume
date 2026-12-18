@@ -19,6 +19,8 @@ type mountedSurface struct {
 
 type botsPlugin struct {
 	homeRoot string
+	// run 标识这个插件实例；安排日志的每一行都带上它，重启后只收拾以前的实例留下的安排。
+	run string
 
 	// mu 只保护下列内存状态，持锁期间绝不调用 host。
 	mu       sync.Mutex
@@ -31,9 +33,12 @@ type botsPlugin struct {
 	// opMu 串行化记录的读改写与目录文件重写；持有期间只调用 Store 与文件系统，不与 mu 嵌套。
 	opMu sync.Mutex
 
-	// logMu 串行化群消息文件的读写，并保护各群已分配的最大序号；持有期间只碰文件系统。
+	// logMu 串行化群消息文件与安排日志的读写，并保护各群已分配的最大序号与安排摘要；持有期间只碰文件系统。
 	logMu  sync.Mutex
 	logSeq map[string]int64
+	plans  map[string]*groupPlan
+	// gone 记着这次运行里删掉的群：之后迟到的写入（比如删群时正在回的成员回完了）一律丢掉，免得文件又被建回来。
+	gone map[string]bool
 
 	// toolsMu 串行化 propose_skill 与 remember 的登记同步，并保护 toolsOn（宿主当前是否已登记这两个工具）。
 	toolsMu sync.Mutex
@@ -50,10 +55,13 @@ func NewServer(id pluginapi.Identity, opts Options) (*pluginsdk.Server, pluginap
 	srv := pluginsdk.New(normID)
 	p := &botsPlugin{
 		homeRoot: strings.TrimSpace(opts.HomeRoot),
+		run:      newRunID(),
 		mounted:  make(map[string]mountedSurface),
 		revs:     make(map[string]uint64),
 		runtimes: make(map[string]*groupRuntime),
 		logSeq:   make(map[string]int64),
+		plans:    make(map[string]*groupPlan),
+		gone:     make(map[string]bool),
 	}
 	// 在未启动的新 Server 上注册已静态预校验的回调，不会返回注册错误。
 	_ = srv.OnStarted(p.handleStarted)
@@ -76,13 +84,15 @@ func ContractSpec(id pluginapi.Identity, opts Options) (pluginapi.Manifest, func
 	}
 }
 
-// handleStarted 记下宿主与插件会话的生命周期上下文（后台回复随它取消而结束），并按现有记录登记工具。
+// handleStarted 记下宿主与插件会话的生命周期上下文（后台回复随它取消而结束），按现有记录登记工具，
+// 再收拾上一次没做完的回复安排（见 reconcile）。
 func (p *botsPlugin) handleStarted(ctx context.Context, host *pluginsdk.Host) {
 	p.bindHost(host)
 	p.mu.Lock()
 	p.life = ctx
 	p.mu.Unlock()
 	p.syncTools(ctx, host)
+	p.reconcile(ctx, host)
 }
 
 func (p *botsPlugin) bindHost(host *pluginsdk.Host) *pluginsdk.Host {

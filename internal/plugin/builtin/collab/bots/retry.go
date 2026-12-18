@@ -122,7 +122,7 @@ func (p *botsPlugin) rpcGroupRetry(ctx context.Context, host *pluginsdk.Host, ra
 	if slices.ContainsFunc(msgs[i+1:], func(m GroupMessage) bool { return m.Author == miss.Author && m.ReplyTo == miss.ReplyTo }) {
 		return ok, nil
 	}
-	u := slices.IndexFunc(msgs, func(m GroupMessage) bool { return m.Seq == miss.Round && m.Author == AuthorUser })
+	plans := p.roundPlans(g.ID, miss.Round)
 	p.mu.Lock()
 	rt := p.runtimeLocked(g.ID)
 	rt.concurrency = g.concurrency()
@@ -134,24 +134,8 @@ func (p *botsPlugin) rpcGroupRetry(ctx context.Context, host *pluginsdk.Host, ra
 		p.mu.Unlock()
 		return ok, nil
 	}
-	round := rt.roundLocked(miss.Round)
-	if round == nil {
-		// 这一轮已经不在内存里（比如重启过）：按日志把它还原回来，执行流程面板里前面的回复不丢。
-		round = &roundState{seq: miss.Round, wakes: map[string]int{}}
-		if u >= 0 {
-			r := roundFromLog(g, msgs, msgs[u])
-			round.goal, round.at = r.Goal, r.At
-			for _, j := range r.Jobs {
-				round.jobs = append(round.jobs, &j)
-				round.wakes[j.BotID]++
-			}
-		}
-		at := slices.IndexFunc(rt.rounds, func(r *roundState) bool { return r.seq > round.seq })
-		if at < 0 {
-			at = len(rt.rounds)
-		}
-		rt.rounds = slices.Insert(rt.rounds, at, round)
-	}
+	// 这一轮已经不在内存里（比如重启过）时按日志还原回来，回复进度里前面的回复和群主的判断不丢。
+	round := rt.restoreRoundLocked(g, msgs, miss.Round, plans[miss.Round])
 	// 用户亲手点的重试：这一轮之前被停过也重新放行接力。
 	round.stopped = false
 	rt.enqueueLocked(round, g, miss.Author, miss.ReplyTo, miss.By)

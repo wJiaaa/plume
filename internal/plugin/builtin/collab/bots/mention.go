@@ -154,9 +154,10 @@ func maskInline(rs []rune) []rune {
 }
 
 // userRecipients 决定用户这条消息由谁回复：@ 了所有人就全体，@ 了谁就是谁；都没有时为空，交给群主判断。
+// 群里只剩一个成员时（其余拍档被删了）不用判断，直接由它回复。
 func userRecipients(g Group, bots []Bot, text string) []string {
 	ids, everyone := findMentions(text, mentionTargets(g, bots))
-	if !everyone {
+	if !everyone && (len(ids) > 0 || len(g.Members) != 1) {
 		return ids
 	}
 	all := make([]string, 0, len(g.Members))

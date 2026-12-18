@@ -114,6 +114,9 @@ func TestRouteLineCoversEveryState(t *testing.T) {
 		{routeInfo{Owner: fox, State: routeFailed, Picked: []string{fox}}, m.BotsRouteUnsure("小狐"), ""},
 		{routeInfo{Owner: fox, State: routeFailed, Picked: []string{fox}, Error: "provider down"}, m.BotsRouteFailed("小狐"), "provider down"},
 		{routeInfo{Owner: fox, State: routeFailed, Picked: []string{fox}, Error: routeTimedOut}, m.BotsRouteTimedOut("小狐"), ""},
+		{routeInfo{Owner: fox, State: routeFailed, Picked: []string{fox}, Error: routeInterrupted}, m.BotsRouteInterrupted("小狐"), ""},
+		// 判断期间换了群主：交给的是现在的群主。
+		{routeInfo{Owner: fox, State: routeFailed, Picked: []string{cat}, Error: "provider down"}, m.BotsRouteFailed("小猫"), "provider down"},
 		{routeInfo{Owner: fox, State: routeStopped}, m.BotsRouteStopped(), ""},
 	}
 	for _, c := range cases {
