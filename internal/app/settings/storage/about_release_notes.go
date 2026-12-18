@@ -17,6 +17,27 @@ import (
 )
 
 var aboutEmbeddedNotes = map[string]string{
+	"0.3.12": `<!-- lang:zh-Hans -->
+### 已保存的 API Key 与 SSH 主机找回
+- **修复配置好的模型报「鉴权失败（401）」**：v0.3.11 把密钥库主密钥改存到系统钥匙串，却没有迁移原有主密钥，导致已保存的 API Key 读不出来，对话和拍档群聊里配置好的模型都会报「missing or wrong API key」。现已恢复使用数据目录里的原主密钥，升级后已保存的 API Key 自动恢复，无需重新填写。
+- **自动找回 SSH 主机库**：同一原因下 SSH 主机库被误当成损坏挪到了 .bad 备份；现在打开时会自动找回最新一份仍能解开的备份，解不开的备份原样保留。
+- **密钥解不开时不再被误删**：以后若再遇到主密钥丢失或被换掉，已保存的密钥会按「无法读取」保护起来并在设置里提示，保存其他设置不会把它们删掉。若在 v0.3.11 里重新填写过某个 API Key，升级后设置页会提示无法读取，再填一次即可。
+
+### 拍档群聊体验
+- **去掉常驻的「回复进度」面板**：消息区恢复全宽；群主的安排改为你的消息下方一行小字，只说正在判断、安排了谁回复及理由，或已停止。
+- **完整过程按需打开**：在某条回复或正在回复的那一行点开「完整过程」，右侧滑出这位成员这次回复的全过程，需要你确认的操作也在这里处理。
+- **「重试」紧跟在出错原因后面**：不再被推到最右边。
+
+<!-- lang:en -->
+### Saved API Keys & SSH Hosts Restored
+- **Fixed "auth failed (401)" on configured models**: v0.3.11 moved the vault master key to the system keychain without migrating the existing key, so saved API keys could not be read and configured models failed with "missing or wrong API key" in chats and Partners groups. Plume uses the original master key in the data folder again, so saved API keys come back automatically after updating, with nothing to re-enter.
+- **SSH host library recovered automatically**: For the same reason, the SSH host library was mistaken for corrupted and moved aside to a .bad backup. Plume now restores the newest backup it can still decrypt when it opens the library, and leaves the others untouched.
+- **Undecryptable keys are never deleted**: If the master key is ever lost or replaced again, saved keys are protected as unreadable with a notice in Settings, and saving other settings will not remove them. If you re-entered an API key on v0.3.11, Settings will flag it after updating; enter it once more.
+
+### Partners Group Chat
+- **No more always-on activity panel**: Messages use the full width again. The owner's routing shows as a small caption under your message, only when it is deciding, has asked someone to reply (with the reason), or was stopped.
+- **Full reply on demand**: Open a member's full reply from the reply itself or while it is replying; it slides in on the right, and pending approvals are handled there.
+- **Retry sits right after the error**: No longer pushed to the far right.`,
 	"0.3.11": `<!-- lang:zh-Hans -->
 ### 拍档（Partners）与多智能体协作
 - **新增「拍档」私聊与群聊**：左栏快捷列表默认提供「拍档」入口，支持为每个智能体独立配置模型、记忆开关与技能（含私聊内草稿处理与即时保存配置页）；群聊支持建群时选择成员或即建即用、不 @ 时由群主判断回复人选、按成员展示回复进度并落盘，以及重启后保留状态与一键重试。
@@ -300,7 +321,7 @@ func CurrentVersionAboutNotes(version, locale string) string {
 	clean := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	raw := aboutEmbeddedNotes[clean]
 	if raw == "" {
-		raw = aboutEmbeddedNotes["0.3.11"]
+		raw = aboutEmbeddedNotes["0.3.12"]
 	}
 	return SelectAboutReleaseNotes(raw, locale)
 }

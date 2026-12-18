@@ -112,6 +112,11 @@ func TestAboutPageAlwaysDisplaysLocalizedCurrentVersionNotes(t *testing.T) {
 	if !strings.Contains(zh0310, "液态分段切换") || strings.Contains(zh0310, "Liquid segmented controls") || !strings.Contains(en0310, "Liquid segmented controls") || strings.Contains(en0310, "定高预览舞台") {
 		t.Fatalf("v0.3.10 关于页双语更新日志切分异常：zh=%q en=%q", zh0310, en0310)
 	}
+	zh0312 := CurrentVersionAboutNotes("0.3.12", "zh-Hans")
+	en0312 := CurrentVersionAboutNotes("0.3.12", "en")
+	if !strings.Contains(zh0312, "自动找回 SSH 主机库") || strings.Contains(zh0312, "SSH host library recovered") || !strings.Contains(en0312, "SSH host library recovered") || strings.Contains(en0312, "自动找回 SSH 主机库") {
+		t.Fatalf("v0.3.12 关于页双语更新日志切分异常：zh=%q en=%q", zh0312, en0312)
+	}
 	zh0311 := CurrentVersionAboutNotes("0.3.11", "zh-Hans")
 	en0311 := CurrentVersionAboutNotes("0.3.11", "en")
 	if !strings.Contains(zh0311, "检查更新不再误报网络失败") || strings.Contains(zh0311, "Accurate up-to-date status") || !strings.Contains(en0311, "Accurate up-to-date status") || strings.Contains(en0311, "精简索引库统计卡片") {
