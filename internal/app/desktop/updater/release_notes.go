@@ -25,6 +25,10 @@ var embeddedReleaseNotes = map[string]string{
 - **完整过程按需打开**：在某条回复或正在回复的那一行点开「完整过程」，右侧滑出这位成员这次回复的全过程，需要你确认的操作也在这里处理。
 - **「重试」紧跟在出错原因后面**：不再被推到最右边。
 
+### 菜单与权限设置
+- **右键菜单悬停改成中性浅灰**：输入框和可选文字的右键菜单（剪切、复制、粘贴、全选）悬停时不再是蓝底白字，和其他菜单一致。
+- **「以后不再问」改成可管理的清单**：常规页新增「权限」分组，放「默认权限模式」和「以后不再问」。这一行只显示记住了几项，点「管理」打开完整清单：按网站、文件、命令、其他分组，用「访问 github.com」「读取 Downloads」这样的说法代替原始记录；路径以 ~ 开头、过长时省略中段（悬停看完整路径），并注明授权给了哪个插件。授权多时可以搜索，「全部撤销」会先确认。
+
 <!-- lang:en -->
 ### Saved API Keys & SSH Hosts Restored
 - **Fixed "auth failed (401)" on configured models**: v0.3.11 moved the vault master key to the system keychain without migrating the existing key, so saved API keys could not be read and configured models failed with "missing or wrong API key" in chats and Partners groups. Plume uses the original master key in the data folder again, so saved API keys come back automatically after updating, with nothing to re-enter.
@@ -34,7 +38,11 @@ var embeddedReleaseNotes = map[string]string{
 ### Partners Group Chat
 - **No more always-on activity panel**: Messages use the full width again. The owner's routing shows as a small caption under your message, only when it is deciding, has asked someone to reply (with the reason), or was stopped.
 - **Full reply on demand**: Open a member's full reply from the reply itself or while it is replying; it slides in on the right, and pending approvals are handled there.
-- **Retry sits right after the error**: No longer pushed to the far right.`,
+- **Retry sits right after the error**: No longer pushed to the far right.
+
+### Menus & Permission Settings
+- **Neutral hover in context menus**: The context menu of text fields and selectable text (Cut, Copy, Paste, Select All) no longer highlights in blue with white text; it uses the same soft gray as every other menu.
+- **"Always allow" is now a list you can manage**: General settings has a new Permissions group with the default permission mode and "Always allow". The row shows how many approvals are saved, and Manage opens the full list grouped into sites, files, commands and other, in plain words such as "Visit github.com" or "Read Downloads" instead of raw records. Paths start with ~ and shorten in the middle (hover for the full path), and each entry names the plugin it was granted to. Long lists can be searched, and Revoke all asks first.`,
 	"0.3.11": `<!-- lang:zh-Hans -->
 ### 拍档（Partners）与多智能体协作
 - **新增「拍档」私聊与群聊**：左栏快捷列表默认提供「拍档」入口，支持为每个智能体独立配置模型、记忆开关与技能（含私聊内草稿处理与即时保存配置页）；群聊支持建群时选择成员或即建即用、不 @ 时由群主判断回复人选、按成员展示回复进度并落盘，以及重启后保留状态与一键重试。
