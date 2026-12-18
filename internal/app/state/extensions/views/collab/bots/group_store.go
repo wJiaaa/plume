@@ -281,6 +281,39 @@ func (ws *botsWorkspace) stop(gid, botID string) {
 	})
 }
 
+// retry 叫没回复成功的成员针对同一条消息再回复一次，随后刷新调度状态。
+func (ws *botsWorkspace) retry(gid string, seq int64, done func(error)) {
+	callRPC(ws.rpcView(), rpcGroupRetry, map[string]any{"id": gid, "seq": seq}, func(_ json.RawMessage, err error) {
+		if c := ws.convs[gid]; c != nil {
+			ws.loadState(c)
+		}
+		if done != nil {
+			done(err)
+		}
+	})
+}
+
+// canRetry 报告没回复成功的 m 还能不能重试：作者还在群里，后来没再回过同一条消息，也没在排队或回复。
+func (ws *botsWorkspace) canRetry(c *groupConv, m groupMessage) bool {
+	_ = c.rev.Get()
+	if !slices.ContainsFunc(ws.readGroup(c.gid).Members, func(x groupMember) bool { return x.BotID == m.Author }) {
+		return false
+	}
+	if slices.ContainsFunc(c.msgs, func(x groupMessage) bool {
+		return x.Seq > m.Seq && x.Author == m.Author && x.ReplyTo == m.ReplyTo
+	}) {
+		return false
+	}
+	for _, r := range c.rounds {
+		for _, j := range r.Jobs {
+			if j.BotID == m.Author && j.Trigger == m.ReplyTo && (j.State == jobQueued || j.State == jobRunning) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // patchGroup 修改群组；done 在主线程收到结果后回调。
 func (ws *botsWorkspace) patchGroup(patch groupPatch, done func(error)) {
 	callRPC(ws.rpcView(), rpcGroupUpdate, patch, func(raw json.RawMessage, err error) {

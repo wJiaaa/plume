@@ -212,7 +212,7 @@ func (t *timeline) buildReply(m groupMessage) {
 				buildMarkdown(r, key+"-md", m.Text, theme.FontBody)
 			}
 			if m.Status != "" {
-				t.buildStatusNote(key, m.Status)
+				t.buildStatusNote(key, m)
 			}
 		})
 	}).OnHover(hovered.Set)
@@ -246,22 +246,72 @@ func (t *timeline) buildReplyActions(key string, name func() string, text string
 	})
 }
 
-func (t *timeline) buildStatusNote(key, status string) {
+// buildStatusNote 在回复下面说明它为什么停了；没回复成功时写明原因，还能重来时给出「重试」。
+func (t *timeline) buildStatusNote(key string, m groupMessage) {
 	r := theme.Reader()
-	text := locales.BotsReplyStopped
-	if status == jobFailed {
-		text = locales.BotsReplyFailed
+	if m.Status != jobFailed {
+		ui.Text(locales.BotsReplyStopped).Key(key+"-status").Style(
+			s.FontSize(theme.FontCaption),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+		)
+		return
 	}
-	ui.Text(text).Key(key+"-status").Style(
-		s.FontSize(theme.FontCaption),
-		s.Dynamic(func() s.Attr {
-			cur := r.Get()
-			if status == jobFailed {
-				return s.TextColor(cur.Danger)
-			}
-			return s.TextColor(cur.InkFaint)
-		}),
-	)
+	ws, c := t.p.ws, t.c
+	retrying, retryErr := ui.NewSignal(false), ui.NewSignal("")
+	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
+	ui.Column().Key(key+"-status").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+			ui.Text(func() string { return failText(m) }).Selectable().Style(
+				s.FontSize(theme.FontCaption), s.Grow(1), s.MinWidth(0), s.TextColor(danger),
+			)
+			ui.Show(func() bool { return ws.canRetry(c, m) }, func() {
+				action.Button(action.ButtonSpec{
+					Key: key + "-retry", Label: locales.CommonRetry, Tone: action.ToneSoft, Size: action.SizeXS,
+					Disabled: retrying.Get,
+					OnClick: func() {
+						retrying.Set(true)
+						retryErr.Set("")
+						ws.retry(c.gid, m.Seq, func(err error) {
+							if t.p.disposed {
+								return
+							}
+							retrying.Set(false)
+							if err != nil {
+								retryErr.Set(locales.BotsRetryFailed(err.Error()))
+							}
+						})
+					},
+				})
+			})
+		})
+		ui.Show(func() bool { return retryErr.Get() != "" }, func() {
+			ui.Text(retryErr).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
+		})
+	})
+}
+
+// failText 用一句话说明成员为什么没回复成功。
+func failText(m groupMessage) string {
+	switch m.Reason {
+	case failError:
+		if m.Error != "" {
+			return locales.BotsFailError(m.Error)
+		}
+		return locales.BotsJobFailed()
+	case failMaxTurns:
+		return locales.BotsFailMaxTurns()
+	case failStalled:
+		return locales.BotsFailStalled()
+	case failInterrupted:
+		return locales.BotsFailInterrupted()
+	case failNoReply:
+		return locales.BotsFailNoReply()
+	case failNotStarted:
+		return locales.BotsFailNotStarted()
+	case failUnavailable:
+		return locales.BotsFailUnavailable()
+	}
+	return locales.BotsReplyFailed()
 }
 
 // buildLive 渲染正在回复的成员：名字、「回复中」与当前动作，下面是流式正文；右侧可单独停止。

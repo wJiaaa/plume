@@ -148,12 +148,15 @@ type fakeMembers struct {
 	stops    []string
 	archived []string
 	started  chan string
+	// ends 记着每个会话最近一轮怎么结束的：原因与错误原文，跟宿主汇报里的一样。
+	ends map[string][2]string
 }
 
 func newFakeMembers() *fakeMembers {
 	return &fakeMembers{
 		prompts: map[string][]string{}, models: map[string]string{}, count: map[string]int{}, text: map[string]string{},
 		running: map[string]bool{}, idle: map[string]chan struct{}{}, started: make(chan string, 32),
+		ends: map[string][2]string{},
 	}
 }
 
@@ -187,7 +190,10 @@ func (f *fakeMembers) subsession(ctx context.Context, req pluginapi.CapabilityRe
 		if f.running[in.SessionID] {
 			status = "running"
 		}
-		rep, _ := json.Marshal(map[string]any{"status": status, "messageCount": f.count[in.SessionID]})
+		end := f.ends[in.SessionID]
+		rep, _ := json.Marshal(map[string]any{
+			"status": status, "messageCount": f.count[in.SessionID], "stopReason": end[0], "stopError": end[1],
+		})
 		out = pluginapi.SubsessionReportResponse{SessionID: in.SessionID, ResultText: f.text[in.SessionID], Report: rep}
 	case "wait":
 		ch := f.idle[in.SessionID]
@@ -213,21 +219,26 @@ func (f *fakeMembers) write(_ context.Context, req pluginapi.CapabilityRequest) 
 	switch req.Action {
 	case "stop":
 		f.stops = append(f.stops, req.SessionID)
-		f.endLocked(req.SessionID, "")
+		f.endLocked(req.SessionID, "", "aborted", "")
 	case "archive":
 		f.archived = append(f.archived, req.SessionID)
 	}
 	return pluginapi.CapabilityResult{Data: json.RawMessage(`{"ok":true}`)}, nil
 }
 
-// finish 让成员这一轮结束；text 为空表示这一轮没写出回复。
+// finish 让成员这一轮正常结束；text 为空表示这一轮没写出回复。
 func (f *fakeMembers) finish(sid, text string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.endLocked(sid, text)
+	f.end(sid, text, "done", "")
 }
 
-func (f *fakeMembers) endLocked(sid, text string) {
+// end 让成员这一轮按 reason 结束，text 是结束前写出的部分。
+func (f *fakeMembers) end(sid, text, reason, errText string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.endLocked(sid, text, reason, errText)
+}
+
+func (f *fakeMembers) endLocked(sid, text, reason, errText string) {
 	if !f.running[sid] {
 		return
 	}
@@ -235,6 +246,7 @@ func (f *fakeMembers) endLocked(sid, text string) {
 		f.count[sid]++
 		f.text[sid] = text
 	}
+	f.ends[sid] = [2]string{reason, errText}
 	f.running[sid] = false
 	close(f.idle[sid])
 }
@@ -476,8 +488,67 @@ func TestRelayLimitsAndNoReplyMeansFailed(t *testing.T) {
 	sb3 := env.fake.awaitStart(t)
 	env.fake.finish(sb3, "")
 	msgs = env.messages(g, 7)
-	if last := msgs[len(msgs)-1]; last.Status != StatusFailed || last.Text != "" {
-		t.Fatalf("没有新回复时应记为失败: %+v", last)
+	if last := msgs[len(msgs)-1]; last.Status != StatusFailed || last.Text != "" || last.Reason != FailNoReply {
+		t.Fatalf("没有新回复时应记为失败并说明原因: %+v", last)
+	}
+}
+
+func TestFailedReplyKeepsReasonAndRetryAsksAgain(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	g := env.createGroup("重试", "A", "B")
+	env.send(g, "@A 开始")
+	sa := env.fake.awaitStart(t)
+	env.fake.end(sa, "", "error", "429 Too Many Requests")
+	msgs := env.messages(g, 2)
+	miss := msgs[1]
+	if miss.Status != StatusFailed || miss.Reason != FailError || miss.Error != "429 Too Many Requests" {
+		t.Fatalf("出错时应记下原因与原文: %+v", miss)
+	}
+	retry := func(seq int64) error {
+		return callRPC(t, env.h, "s1", RPCGroupRetry, map[string]any{"id": g.ID, "seq": seq}, nil)
+	}
+	if err := retry(msgs[0].Seq); err == nil {
+		t.Fatal("用户消息不能重试")
+	}
+	if err := retry(miss.Seq); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	if again := env.fake.awaitStart(t); again != sa {
+		t.Fatalf("应叫同一个成员再回复，got=%s", again)
+	}
+	env.fake.mu.Lock()
+	prompt := env.fake.prompts[sa][len(env.fake.prompts[sa])-1]
+	env.fake.mu.Unlock()
+	if !strings.Contains(prompt, "开始") {
+		t.Fatalf("重试时应把原来那条消息再发给它: %q", prompt)
+	}
+	if err := retry(miss.Seq); err != nil {
+		t.Fatalf("回复进行中再点重试不应报错: %v", err)
+	}
+	env.fake.noMoreStarts(t)
+	env.fake.finish(sa, "好的，开始")
+	msgs = env.messages(g, 3)
+	if last := msgs[2]; last.Status != "" || last.Text != "好的，开始" || last.ReplyTo != miss.ReplyTo || last.Round != miss.Round {
+		t.Fatalf("重试的回复应针对同一条消息: %+v", last)
+	}
+	if err := retry(miss.Seq); err != nil {
+		t.Fatalf("已经回过再点重试不应报错: %v", err)
+	}
+	env.fake.noMoreStarts(t)
+	if jobs := env.state(g).Rounds[0].Jobs; len(jobs) != 2 || jobs[1].State != JobDone {
+		t.Fatalf("这一轮应留下失败与重试成功两次回复: %+v", jobs)
+	}
+}
+
+func TestPartialReplyBeforeStepLimitIsKeptAsFailed(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	g := env.createGroup("步数", "A", "B")
+	env.send(g, "@A 做个大活")
+	sa := env.fake.awaitStart(t)
+	env.fake.end(sa, "做了一半", "max_turns", "")
+	msgs := env.messages(g, 2)
+	if last := msgs[1]; last.Status != StatusFailed || last.Reason != FailMaxTurns || last.Text != "做了一半" {
+		t.Fatalf("步数用完时应留下写出的部分并说明原因: %+v", last)
 	}
 }
 

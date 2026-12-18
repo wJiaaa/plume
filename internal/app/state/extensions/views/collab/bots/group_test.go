@@ -65,6 +65,7 @@ type groupReq struct {
 	Name    string   `json:"name"`
 	Members []string `json:"members"`
 	Reply   string   `json:"defaultReply"`
+	Seq     int64    `json:"seq"`
 }
 
 func (g *groupFake) dispatch(b *fakeBridge, method string, raw json.RawMessage) (json.RawMessage, error, bool) {
@@ -112,6 +113,8 @@ func (g *groupFake) dispatch(b *fakeBridge, method string, raw json.RawMessage) 
 	case rpcGroupStop:
 		g.stop(req.ID, req.BotID)
 		return json.RawMessage(`{"ok":true}`), nil, true
+	case rpcGroupRetry:
+		return g.retry(b, req.ID, req.Seq)
 	case rpcGroupState:
 		res, err := json.Marshal(stateResult{Rounds: g.rounds[req.ID], Active: g.active[req.ID]})
 		return res, err, true
@@ -171,6 +174,23 @@ func (g *groupFake) send(b *fakeBridge, i int, text string) (json.RawMessage, er
 	}
 	res, err := json.Marshal(map[string]any{"message": msg, "recipients": ids})
 	return res, err, true
+}
+
+// retry 把没回复成功的成员针对同一条消息重新排上，直接进入回复中。
+func (g *groupFake) retry(b *fakeBridge, gid string, seq int64) (json.RawMessage, error, bool) {
+	i := slices.IndexFunc(g.msgs[gid], func(m groupMessage) bool { return m.Seq == seq && m.Status == jobFailed })
+	if i < 0 {
+		return nil, errors.New("nothing to retry"), true
+	}
+	m := g.msgs[gid][i]
+	g.nextJob++
+	job := replyJob{
+		ID: g.nextJob, Round: m.Round, BotID: m.Author, SessionID: "gs-" + m.Author, Trigger: m.ReplyTo, By: m.By,
+		State: jobRunning, QueuedAt: b.clockMs, StartedAt: b.clockMs,
+	}
+	g.rounds[gid] = append(g.rounds[gid], replyRound{Seq: m.Round, At: b.clockMs, Jobs: []replyJob{job}})
+	g.active[gid] = true
+	return json.RawMessage(`{"ok":true}`), nil, true
 }
 
 func (g *groupFake) stop(gid, botID string) {
@@ -391,6 +411,40 @@ func TestGroupTimelineRepliesAndFlowDetail(t *testing.T) {
 	e.click(m.BotsFlowHide())
 	if e.workspace().flowOpen.Peek() || e.tt.HasText(m.BotsFlowProgress(2, 2)) {
 		t.Fatal("收起后执行流程面板应消失")
+	}
+	e.assertClean()
+}
+
+func TestGroupFailedReplyShowsReasonAndRetries(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002"))
+	at := testNow.Add(-10 * time.Minute).UnixMilli()
+	gf.msgs["g000000000001"] = []groupMessage{
+		{Seq: 1, Author: authorUser, Text: "@小狐 开始", At: at},
+		{
+			Seq: 2, Author: "b000000000001", At: at + 1000, Round: 1, ReplyTo: 1, By: authorUser,
+			Status: jobFailed, Reason: failError, Error: "429 Too Many Requests",
+		},
+	}
+	bridge.groups = gf
+	e := newBotsEnv(t, bridge, host)
+	e.click("攻关小组")
+	if !e.tt.HasText(m.BotsFailError("429 Too Many Requests")) || !e.tt.HasText(m.CommonRetry()) {
+		t.Fatalf("没回复成功时应写明原因并给出「重试」，texts=%q", e.tt.Texts())
+	}
+	bridge.errs[rpcGroupRetry] = errors.New("忙")
+	e.click(m.CommonRetry())
+	if !e.tt.HasText(m.BotsRetryFailed("忙")) || !e.tt.HasText(m.CommonRetry()) {
+		t.Fatalf("重试没成时应说明，按钮还在，texts=%q", e.tt.Texts())
+	}
+	delete(bridge.errs, rpcGroupRetry)
+	e.click(m.CommonRetry())
+	if got := bridge.lastArgs(rpcGroupRetry); got["id"] != "g000000000001" || got["seq"] != float64(2) {
+		t.Fatalf("重试参数不对：%v", got)
+	}
+	if e.tt.HasText(m.CommonRetry()) || e.tt.HasText(m.BotsRetryFailed("忙")) {
+		t.Fatalf("重新回复中不应再有「重试」和旧的失败说明，texts=%q", e.tt.Texts())
 	}
 	e.assertClean()
 }

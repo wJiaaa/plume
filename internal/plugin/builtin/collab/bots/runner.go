@@ -223,27 +223,28 @@ func (p *botsPlugin) pump(groupID string) {
 
 // runJob 跑完一次成员回复并收尾；进程退出（life 取消）时不再写回。
 func (p *botsPlugin) runJob(life context.Context, host *pluginsdk.Host, groupID string, job *ReplyJob) {
-	state, text := p.executeJob(life, host, groupID, job)
+	out := p.executeJob(life, host, groupID, job)
 	if life.Err() != nil {
 		return
 	}
-	p.finishJob(life, host, groupID, job, state, text)
+	p.finishJob(life, host, groupID, job, out)
 }
 
-// executeJob 把这一轮输入发给成员会话，等它回到空闲，再按消息数判断回复是否真的产生。
-func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, groupID string, job *ReplyJob) (string, string) {
+// executeJob 把这一轮输入发给成员会话，等它回到空闲，再按这一轮怎么结束的判断回复是否成功。
+func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, groupID string, job *ReplyJob) jobOutcome {
 	g, bots, err := p.readGroup(ctx, host, groupID)
 	if err != nil {
-		return JobFailed, ""
+		return failed(FailError, err.Error())
 	}
 	member, ok := g.member(job.BotID)
 	self := indexOfBot(bots, job.BotID)
 	if !ok || self < 0 {
-		return JobFailed, ""
+		return failed(FailUnavailable, "")
 	}
-	msgs, err := p.readLog(groupID, member.Seen, 0)
+	// 重试时成员已经看过触发消息，从触发消息前一条读起，保证它还在。
+	msgs, err := p.readLog(groupID, min(member.Seen, job.Trigger-1), 0)
 	if err != nil {
-		return JobFailed, ""
+		return failed(FailError, err.Error())
 	}
 	in := turnInput{locale: host.Locale(), group: g, self: bots[self], bots: bots}
 	found := false
@@ -256,8 +257,18 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 		}
 	}
 	if !found {
-		return JobFailed, ""
+		return failed(FailUnavailable, "")
 	}
+	base, err := p.report(ctx, host, member.SessionID)
+	if err != nil {
+		return failed(FailError, err.Error())
+	}
+	if _, err := host.Subsessions().Start(ctx, pluginapi.SubsessionStartRequest{
+		SessionID: member.SessionID, Prompt: in.render(), Model: job.model,
+	}); err != nil {
+		return failed(FailError, err.Error())
+	}
+	// 输入送到了才记成看过；没送到时重试还能带上这段聊天。
 	_, _ = p.mutateGroup(ctx, host, groupID, func(g *Group) error {
 		for i := range g.Members {
 			if g.Members[i].BotID == job.BotID && g.Members[i].Seen < job.Trigger {
@@ -266,36 +277,28 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 		}
 		return nil
 	})
-	base, err := p.report(ctx, host, member.SessionID)
-	if err != nil {
-		return JobFailed, ""
-	}
-	if _, err := host.Subsessions().Start(ctx, pluginapi.SubsessionStartRequest{
-		SessionID: member.SessionID, Prompt: in.render(), Model: job.model,
-	}); err != nil {
-		return JobFailed, ""
-	}
 	final, err := p.awaitIdle(ctx, host, member.SessionID, base.MessageCount)
 	p.mu.Lock()
 	stopped := job.stopReq
 	p.mu.Unlock()
-	produced := err == nil && final.MessageCount > base.MessageCount+1 && final.Text != "" && final.Text != base.Text
 	switch {
-	case stopped && produced:
-		return JobStopped, final.Text
-	case stopped:
-		return JobStopped, ""
-	case produced:
-		return JobDone, final.Text
+	case err != nil && stopped:
+		return jobOutcome{state: JobStopped}
+	case errors.Is(err, errNeverStarted):
+		return failed(FailNotStarted, "")
+	case err != nil:
+		return failed(FailError, err.Error())
 	}
-	return JobFailed, ""
+	return finalOutcome(stopped, base, final)
 }
 
-// sessionReport 是从成员会话汇报里取出的几项。
+// sessionReport 是从成员会话汇报里取出的几项；StopReason、StopError 说明最近一轮怎么结束的。
 type sessionReport struct {
 	Status       string
 	MessageCount int
 	Text         string
+	StopReason   string
+	StopError    string
 }
 
 func (r sessionReport) running() bool { return r.Status == "running" }
@@ -308,11 +311,16 @@ func (p *botsPlugin) report(ctx context.Context, host *pluginsdk.Host, sessionID
 	var raw struct {
 		Status       string `json:"status"`
 		MessageCount int    `json:"messageCount"`
+		StopReason   string `json:"stopReason"`
+		StopError    string `json:"stopError"`
 	}
 	if len(res.Report) > 0 {
 		_ = json.Unmarshal(res.Report, &raw)
 	}
-	return sessionReport{Status: raw.Status, MessageCount: raw.MessageCount, Text: strings.TrimSpace(res.ResultText)}, nil
+	return sessionReport{
+		Status: raw.Status, MessageCount: raw.MessageCount, Text: strings.TrimSpace(res.ResultText),
+		StopReason: raw.StopReason, StopError: raw.StopError,
+	}, nil
 }
 
 var errNeverStarted = errors.New("bots: member turn never started")
@@ -358,22 +366,23 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 }
 
 // finishJob 把回复写回群里，按回复里的 @ 安排接力，再继续调度。
-func (p *botsPlugin) finishJob(ctx context.Context, host *pluginsdk.Host, groupID string, job *ReplyJob, state, text string) {
+func (p *botsPlugin) finishJob(ctx context.Context, host *pluginsdk.Host, groupID string, job *ReplyJob, out jobOutcome) {
 	status := ""
-	if state != JobDone {
-		status = state
+	if out.state != JobDone {
+		status = out.state
 	}
 	msg, err := p.postMessage(ctx, host, groupID, GroupMessage{
-		Author: job.BotID, Text: text, At: time.Now().UnixMilli(), Round: job.Round,
+		Author: job.BotID, Text: out.text, At: time.Now().UnixMilli(), Round: job.Round,
 		ReplyTo: job.Trigger, By: job.By, StartedAt: job.StartedAt, Status: status,
+		Reason: out.reason, Error: out.detail,
 	})
 	var relays []string
 	g, bots, gerr := p.readGroup(ctx, host, groupID)
-	if err == nil && gerr == nil && state == JobDone {
-		relays = relayTargets(g, bots, job.BotID, text)
+	if err == nil && gerr == nil && out.state == JobDone {
+		relays = relayTargets(g, bots, job.BotID, out.text)
 	}
 	p.mu.Lock()
-	job.State, job.EndedAt = state, time.Now().UnixMilli()
+	job.State, job.EndedAt = out.state, time.Now().UnixMilli()
 	if err == nil {
 		job.ReplySeq = msg.Seq
 	}
@@ -507,26 +516,7 @@ func roundsFromLog(g Group, msgs []GroupMessage, live map[int64]Round) []Round {
 			out = append(out, r)
 			continue
 		}
-		r := Round{Seq: m.Seq, Goal: previewOf(m.Text), At: m.At, Jobs: []ReplyJob{}}
-		for _, x := range msgs {
-			if x.Round != m.Seq || x.Author == AuthorUser {
-				continue
-			}
-			state := JobDone
-			if x.Status != "" {
-				state = x.Status
-			}
-			sid := ""
-			if mem, ok := g.member(x.Author); ok {
-				sid = mem.SessionID
-			}
-			// 从日志还原的回复用负的消息序号当 ID：稳定、唯一，也不会和运行时递增的正 ID 撞上。
-			r.Jobs = append(r.Jobs, ReplyJob{
-				ID: -x.Seq, Round: m.Seq, BotID: x.Author, SessionID: sid, Trigger: x.ReplyTo, By: x.By, State: state,
-				StartedAt: x.StartedAt, EndedAt: x.At, ReplySeq: x.Seq,
-			})
-		}
-		if len(r.Jobs) > 0 {
+		if r := roundFromLog(g, msgs, m); len(r.Jobs) > 0 {
 			out = append(out, r)
 		}
 	}
@@ -537,6 +527,30 @@ func roundsFromLog(g Group, msgs []GroupMessage, live map[int64]Round) []Round {
 		out = []Round{}
 	}
 	return out
+}
+
+// roundFromLog 用日志还原用户消息 user 引出的那一轮回复。
+func roundFromLog(g Group, msgs []GroupMessage, user GroupMessage) Round {
+	r := Round{Seq: user.Seq, Goal: previewOf(user.Text), At: user.At, Jobs: []ReplyJob{}}
+	for _, x := range msgs {
+		if x.Round != user.Seq || x.Author == AuthorUser {
+			continue
+		}
+		state := JobDone
+		if x.Status != "" {
+			state = x.Status
+		}
+		sid := ""
+		if mem, ok := g.member(x.Author); ok {
+			sid = mem.SessionID
+		}
+		// 从日志还原的回复用负的消息序号当 ID：稳定、唯一，也不会和运行时递增的正 ID 撞上。
+		r.Jobs = append(r.Jobs, ReplyJob{
+			ID: -x.Seq, Round: user.Seq, BotID: x.Author, SessionID: sid, Trigger: x.ReplyTo, By: x.By, State: state,
+			StartedAt: x.StartedAt, EndedAt: x.At, ReplySeq: x.Seq,
+		})
+	}
+	return r
 }
 
 type routeArgs struct {

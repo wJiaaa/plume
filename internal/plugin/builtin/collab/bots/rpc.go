@@ -74,7 +74,7 @@ func (p *botsPlugin) handleUIRPC(ctx context.Context, req pluginapi.UIRPCRequest
 		if req.Method == RPCCreate || req.Method == RPCDelete {
 			p.syncTools(ctx, host)
 		}
-	case req.Method == RPCGroupSend:
+	case req.Method == RPCGroupSend || req.Method == RPCGroupRetry:
 		var in idArgs
 		_ = json.Unmarshal(req.Args, &in)
 		p.notify(ctx, host, "", EventGroupActivity, strings.TrimSpace(in.ID))
@@ -99,6 +99,8 @@ func (p *botsPlugin) handleGroupRPC(ctx context.Context, host *pluginsdk.Host, r
 		return p.rpcGroupSend(ctx, host, req.Args)
 	case RPCGroupStop:
 		return p.rpcGroupStop(ctx, host, req.Args)
+	case RPCGroupRetry:
+		return p.rpcGroupRetry(ctx, host, req.Args)
 	case RPCGroupState:
 		return p.rpcGroupState(ctx, host, req.Args)
 	case RPCGroupRoute:

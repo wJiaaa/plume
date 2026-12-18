@@ -4300,7 +4300,29 @@
     }
   },
   "botsReplyStopped": "Stopped",
-  "botsReplyFailed": "No reply. Open Activity to see why",
+  "botsReplyFailed": "No reply",
+  "botsFailError": "Something went wrong: {error}",
+  "@botsFailError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "botsFailMaxTurns": "Ran out of steps before finishing",
+  "botsFailStalled": "Kept repeating the same steps, so it was stopped",
+  "botsFailInterrupted": "Plume closed midway and the reply was cut off",
+  "botsFailNoReply": "Didn't give a reply this time",
+  "botsFailNotStarted": "Couldn't start replying",
+  "botsFailUnavailable": "It's no longer in the group, or the message is gone",
+  "botsRetryFailed": "Couldn't retry: {error}",
+  "@botsRetryFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
   "botsRelayFrom": "Relayed from {name}",
   "@botsRelayFrom": {
     "placeholders": {

@@ -50281,16 +50281,112 @@ func (msgs Messages) BotsReplyStopped() string {
 	return Catalog.Format(msgs.locale, "botsReplyStopped", nil)
 }
 
-// BotsReplyFailed says "没有回复，可在执行流程里查看原因"
+// BotsReplyFailed says "没有回复"
 // in the language the app shows.
 func BotsReplyFailed() string {
 	return i18n.Say(func(l string) string { return In(l).BotsReplyFailed() })
 }
 
-// BotsReplyFailed says "没有回复，可在执行流程里查看原因"
+// BotsReplyFailed says "没有回复"
 // in the language of msgs.
 func (msgs Messages) BotsReplyFailed() string {
 	return Catalog.Format(msgs.locale, "botsReplyFailed", nil)
+}
+
+// BotsFailError says "出错了：{error}"
+// in the language the app shows.
+func BotsFailError(error string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsFailError(error) })
+}
+
+// BotsFailError says "出错了：{error}"
+// in the language of msgs.
+func (msgs Messages) BotsFailError(error string) string {
+	return Catalog.Format(msgs.locale, "botsFailError", map[string]any{"error": error})
+}
+
+// BotsFailMaxTurns says "步骤用完了，没做完就停下了"
+// in the language the app shows.
+func BotsFailMaxTurns() string {
+	return i18n.Say(func(l string) string { return In(l).BotsFailMaxTurns() })
+}
+
+// BotsFailMaxTurns says "步骤用完了，没做完就停下了"
+// in the language of msgs.
+func (msgs Messages) BotsFailMaxTurns() string {
+	return Catalog.Format(msgs.locale, "botsFailMaxTurns", nil)
+}
+
+// BotsFailStalled says "一直在重复同样的操作，已自动停下"
+// in the language the app shows.
+func BotsFailStalled() string {
+	return i18n.Say(func(l string) string { return In(l).BotsFailStalled() })
+}
+
+// BotsFailStalled says "一直在重复同样的操作，已自动停下"
+// in the language of msgs.
+func (msgs Messages) BotsFailStalled() string {
+	return Catalog.Format(msgs.locale, "botsFailStalled", nil)
+}
+
+// BotsFailInterrupted says "Plume 中途退出，回复被打断了"
+// in the language the app shows.
+func BotsFailInterrupted() string {
+	return i18n.Say(func(l string) string { return In(l).BotsFailInterrupted() })
+}
+
+// BotsFailInterrupted says "Plume 中途退出，回复被打断了"
+// in the language of msgs.
+func (msgs Messages) BotsFailInterrupted() string {
+	return Catalog.Format(msgs.locale, "botsFailInterrupted", nil)
+}
+
+// BotsFailNoReply says "这次没有给出回复"
+// in the language the app shows.
+func BotsFailNoReply() string {
+	return i18n.Say(func(l string) string { return In(l).BotsFailNoReply() })
+}
+
+// BotsFailNoReply says "这次没有给出回复"
+// in the language of msgs.
+func (msgs Messages) BotsFailNoReply() string {
+	return Catalog.Format(msgs.locale, "botsFailNoReply", nil)
+}
+
+// BotsFailNotStarted says "没能开始回复"
+// in the language the app shows.
+func BotsFailNotStarted() string {
+	return i18n.Say(func(l string) string { return In(l).BotsFailNotStarted() })
+}
+
+// BotsFailNotStarted says "没能开始回复"
+// in the language of msgs.
+func (msgs Messages) BotsFailNotStarted() string {
+	return Catalog.Format(msgs.locale, "botsFailNotStarted", nil)
+}
+
+// BotsFailUnavailable says "它已不在群里，或者要回的消息找不到了"
+// in the language the app shows.
+func BotsFailUnavailable() string {
+	return i18n.Say(func(l string) string { return In(l).BotsFailUnavailable() })
+}
+
+// BotsFailUnavailable says "它已不在群里，或者要回的消息找不到了"
+// in the language of msgs.
+func (msgs Messages) BotsFailUnavailable() string {
+	return Catalog.Format(msgs.locale, "botsFailUnavailable", nil)
+}
+
+// BotsRetryFailed says "重试没成：{error}"
+// in the language the app shows.
+func BotsRetryFailed(error string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsRetryFailed(error) })
+}
+
+// BotsRetryFailed says "重试没成：{error}"
+// in the language of msgs.
+func (msgs Messages) BotsRetryFailed(error string) string {
+	return Catalog.Format(msgs.locale, "botsRetryFailed", map[string]any{"error": error})
 }
 
 // BotsRelayFrom says "接力自 {name}"

@@ -9764,7 +9764,29 @@
     }
   },
   "botsReplyStopped": "已停止",
-  "botsReplyFailed": "没有回复，可在执行流程里查看原因",
+  "botsReplyFailed": "没有回复",
+  "botsFailError": "出错了：{error}",
+  "@botsFailError": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
+  "botsFailMaxTurns": "步骤用完了，没做完就停下了",
+  "botsFailStalled": "一直在重复同样的操作，已自动停下",
+  "botsFailInterrupted": "Plume 中途退出，回复被打断了",
+  "botsFailNoReply": "这次没有给出回复",
+  "botsFailNotStarted": "没能开始回复",
+  "botsFailUnavailable": "它已不在群里，或者要回的消息找不到了",
+  "botsRetryFailed": "重试没成：{error}",
+  "@botsRetryFailed": {
+    "placeholders": {
+      "error": {
+        "type": "String"
+      }
+    }
+  },
   "botsRelayFrom": "接力自 {name}",
   "@botsRelayFrom": {
     "placeholders": {

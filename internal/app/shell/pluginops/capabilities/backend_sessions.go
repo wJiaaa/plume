@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/filechanges"
+	"plume/internal/infra/redact"
 	"plume/internal/plugin/runtime/capext"
 )
 
@@ -94,7 +95,7 @@ func (b *Backend) ReportSession(ctx context.Context, sid string) (any, error) {
 		status = string(b.rt.Agent.DeliveryBus().State(sid))
 	}
 	ctxRec, _ := b.store.Context(ctx, sid)
-	return map[string]any{
+	out := map[string]any{
 		"sessionId":    sum.ID,
 		"title":        sum.Title,
 		"status":       status,
@@ -102,8 +103,19 @@ func (b *Backend) ReportSession(ctx context.Context, sid string) (any, error) {
 		"running":      status == string(delivery.StateRunning) || status == string(delivery.StateBackground),
 		"messageCount": len(msgs),
 		"lastReply":    lastReply,
-	}, nil
+	}
+	// 最近一轮怎么结束的，插件据此告诉用户回复为什么没成；错误原文先脱敏再截断。
+	if st := ctxRec.Stop; st != nil {
+		out["stopReason"] = string(st.Reason)
+		if msg := strings.TrimSpace(st.Error); msg != "" {
+			out["stopError"], _ = redact.ClipUTF8Bytes(redact.Text(msg), maxStopErrorBytes)
+		}
+	}
+	return out, nil
 }
+
+// maxStopErrorBytes 是会话汇报里错误原文的长度上限。
+const maxStopErrorBytes = 600
 
 // ListModels 返回纯后端模式下 ProviderRegistry 中全部已启用供应商的模型只读摘要列表。
 func (b *Backend) ListModels(_ context.Context) (any, error) {

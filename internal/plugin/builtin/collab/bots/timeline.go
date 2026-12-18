@@ -42,6 +42,9 @@ type GroupMessage struct {
 	By        string `json:"by,omitempty"`
 	StartedAt int64  `json:"startedAt,omitempty"`
 	Status    string `json:"status,omitempty"`
+	// Reason 是没回复成功的原因（见 Fail* 常量），Error 是出错时脱敏后的原文。
+	Reason string `json:"reason,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 func logRel(groupID string) string {

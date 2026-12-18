@@ -47,6 +47,8 @@ const (
 	RPCGroupSend = "bots.group.send"
 	// RPCGroupStop 停止整个群或某个成员的回复。
 	RPCGroupStop = "bots.group.stop"
+	// RPCGroupRetry 让没回复成功的成员针对同一条消息再回复一次。
+	RPCGroupRetry = "bots.group.retry"
 	// RPCGroupState 读取最近若干轮的回复调度，供执行流程面板使用。
 	RPCGroupState = "bots.group.state"
 	// RPCGroupRoute 预览一条草稿会由谁回复。

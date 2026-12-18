@@ -32,6 +32,7 @@ const (
 	rpcGroupMessages   = "bots.group.messages"
 	rpcGroupSend       = "bots.group.send"
 	rpcGroupStop       = "bots.group.stop"
+	rpcGroupRetry      = "bots.group.retry"
 	rpcGroupState      = "bots.group.state"
 	rpcGroupRoute      = "bots.group.route"
 	topicGroupActivity = "bots.group.activity"
@@ -144,7 +145,21 @@ type groupMessage struct {
 	By        string `json:"by,omitempty"`
 	StartedAt int64  `json:"startedAt,omitempty"`
 	Status    string `json:"status,omitempty"`
+	// Reason 是没回复成功的原因，Error 是出错原文。
+	Reason string `json:"reason,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
+
+// 没回复成功的原因，与插件写进群消息的一致。
+const (
+	failError       = "error"
+	failMaxTurns    = "max_turns"
+	failStalled     = "stalled"
+	failInterrupted = "interrupted"
+	failNoReply     = "no_reply"
+	failNotStarted  = "not_started"
+	failUnavailable = "unavailable"
+)
 
 // replyJob 对应一次成员回复的调度记录。
 type replyJob struct {
