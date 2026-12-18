@@ -31433,25 +31433,25 @@ func (msgs Messages) RichUiPluginName() string {
 	return Catalog.Format(msgs.locale, "richUiPluginName", nil)
 }
 
-// RichUiPluginDesc says "在助手回复中渲染交互式 ```ui 原生界面块（表格、图表、表单），并在输入框提供 :follow…"
+// RichUiPluginDesc says "在助手回复中渲染交互式原生界面块（表格、图表、表单），并在输入框提供下一步建议。"
 // in the language the app shows.
 func RichUiPluginDesc() string {
 	return i18n.Say(func(l string) string { return In(l).RichUiPluginDesc() })
 }
 
-// RichUiPluginDesc says "在助手回复中渲染交互式 ```ui 原生界面块（表格、图表、表单），并在输入框提供 :follow…"
+// RichUiPluginDesc says "在助手回复中渲染交互式原生界面块（表格、图表、表单），并在输入框提供下一步建议。"
 // in the language of msgs.
 func (msgs Messages) RichUiPluginDesc() string {
 	return Catalog.Format(msgs.locale, "richUiPluginDesc", nil)
 }
 
-// RichUiSettingsSummary says "启用后模型可按需调用 ui_help 工具输出 22 类原生交互界面块，并在轮末附带 Tab …"
+// RichUiSettingsSummary says "启用后模型可按需输出 22 类原生交互界面块，并在轮末附带 Tab …"
 // in the language the app shows.
 func RichUiSettingsSummary() string {
 	return i18n.Say(func(l string) string { return In(l).RichUiSettingsSummary() })
 }
 
-// RichUiSettingsSummary says "启用后模型可按需调用 ui_help 工具输出 22 类原生交互界面块，并在轮末附带 Tab …"
+// RichUiSettingsSummary says "启用后模型可按需输出 22 类原生交互界面块，并在轮末附带 Tab …"
 // in the language of msgs.
 func (msgs Messages) RichUiSettingsSummary() string {
 	return Catalog.Format(msgs.locale, "richUiSettingsSummary", nil)
