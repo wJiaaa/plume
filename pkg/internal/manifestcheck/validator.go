@@ -5,38 +5,38 @@ import "encoding/json"
 
 // Validator 在单次 Manifest 校验期间持有多段去重集合并锁存首个错误（非并发安全，单次校验即用即弃）。
 type Validator struct {
-	err           error
-	uiAssets      map[string]struct{}
-	uiAssetsBytes int64
-	injSet        map[string]struct{}
-	provSet       map[string]struct{}
-	events        map[string]struct{}
-	interceptors  map[string]struct{}
-	commands      map[string]struct{}
-	resources     map[string]struct{}
-	engines       map[string]struct{}
-	capabilities  map[string]struct{}
-	slots         map[string]struct{}
-	pages         map[string]struct{}
-	modals        map[string]struct{}
-	boundSidebars map[string]struct{}
+	err            error
+	uiAssets       map[string]struct{}
+	uiAssetsBytes  int64
+	injSet         map[string]struct{}
+	provSet        map[string]struct{}
+	events         map[string]struct{}
+	interceptors   map[string]struct{}
+	commands       map[string]struct{}
+	resources      map[string]struct{}
+	engines        map[string]struct{}
+	capabilities   map[string]struct{}
+	slots          map[string]struct{}
+	pages          map[string]struct{}
+	modals         map[string]struct{}
+	boundPageSlots map[string]struct{}
 }
 
 // NewValidator 创建单次清单校验上下文。
 func NewValidator() *Validator {
 	return &Validator{
-		uiAssets:      make(map[string]struct{}),
-		provSet:       make(map[string]struct{}),
-		events:        make(map[string]struct{}),
-		interceptors:  make(map[string]struct{}),
-		commands:      make(map[string]struct{}),
-		resources:     make(map[string]struct{}),
-		engines:       make(map[string]struct{}),
-		capabilities:  make(map[string]struct{}),
-		slots:         make(map[string]struct{}),
-		pages:         make(map[string]struct{}),
-		modals:        make(map[string]struct{}),
-		boundSidebars: make(map[string]struct{}),
+		uiAssets:       make(map[string]struct{}),
+		provSet:        make(map[string]struct{}),
+		events:         make(map[string]struct{}),
+		interceptors:   make(map[string]struct{}),
+		commands:       make(map[string]struct{}),
+		resources:      make(map[string]struct{}),
+		engines:        make(map[string]struct{}),
+		capabilities:   make(map[string]struct{}),
+		slots:          make(map[string]struct{}),
+		pages:          make(map[string]struct{}),
+		modals:         make(map[string]struct{}),
+		boundPageSlots: make(map[string]struct{}),
 	}
 }
 
@@ -176,10 +176,10 @@ func (v *Validator) UISlot(
 	}
 }
 
-// UISlotPageSidebar 校验单个 page_sidebar 槽位对 pageId 的绑定关系。
-func (v *Validator) UISlotPageSidebar(kind, id, pageID, entry string) {
+// UISlotPageBinding 校验单个 page_sidebar / page_composer 槽位对 pageId 的绑定关系。
+func (v *Validator) UISlotPageBinding(kind, id, pageID, entry string) {
 	if v.err == nil {
-		v.check(CheckUISlotPageSidebar(kind, id, pageID, entry, v.pages, v.boundSidebars))
+		v.check(CheckUISlotPageBinding(kind, id, pageID, entry, v.pages, v.boundPageSlots))
 	}
 }
 

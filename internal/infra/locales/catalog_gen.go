@@ -2513,6 +2513,42 @@ func (msgs Messages) CommonSend() string {
 	return Catalog.Format(msgs.locale, "commonSend", nil)
 }
 
+// CommonMessagePlaceholder says "输入消息"
+// in the language the app shows.
+func CommonMessagePlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).CommonMessagePlaceholder() })
+}
+
+// CommonMessagePlaceholder says "输入消息"
+// in the language of msgs.
+func (msgs Messages) CommonMessagePlaceholder() string {
+	return Catalog.Format(msgs.locale, "commonMessagePlaceholder", nil)
+}
+
+// CommonMentionCandidates says "可以 @ 的对象"
+// in the language the app shows.
+func CommonMentionCandidates() string {
+	return i18n.Say(func(l string) string { return In(l).CommonMentionCandidates() })
+}
+
+// CommonMentionCandidates says "可以 @ 的对象"
+// in the language of msgs.
+func (msgs Messages) CommonMentionCandidates() string {
+	return Catalog.Format(msgs.locale, "commonMentionCandidates", nil)
+}
+
+// CommonFollowDefaultModel says "跟随默认模型"
+// in the language the app shows.
+func CommonFollowDefaultModel() string {
+	return i18n.Say(func(l string) string { return In(l).CommonFollowDefaultModel() })
+}
+
+// CommonFollowDefaultModel says "跟随默认模型"
+// in the language of msgs.
+func (msgs Messages) CommonFollowDefaultModel() string {
+	return Catalog.Format(msgs.locale, "commonFollowDefaultModel", nil)
+}
+
 // ErrorMagpieSetup says "写不了 Magpie 用的 Agent 插件文件夹：{reason}"
 // in the language the app shows.
 func ErrorMagpieSetup(reason string) string {

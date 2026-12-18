@@ -22,7 +22,8 @@
     "startPaneItem": {"$ref": "#/$defs/startPaneItem"},
     "footer": {"$ref": "#/$defs/footerSpec"},
     "modal": {"$ref": "#/$defs/modalSpec"},
-    "subDialog": {"$ref": "#/$defs/subDialogSpec"}
+    "subDialog": {"$ref": "#/$defs/subDialogSpec"},
+    "composer": {"$ref": "#/$defs/composerSpec"}
   },
   "allOf": [
     {
@@ -35,7 +36,8 @@
         {"required": ["startPaneItem"]},
         {"required": ["footer"]},
         {"required": ["modal"]},
-        {"required": ["subDialog"]}
+        {"required": ["subDialog"]},
+        {"required": ["composer"]}
       ]
     },
     {
@@ -60,6 +62,11 @@
     {
       "if": {"properties": {"slot": {"not": {"const": "start_pane_item"}}}},
       "then": {"not": {"required": ["startPaneItem"]}}
+    },
+    {
+      "if": {"properties": {"slot": {"const": "page_composer"}}},
+      "then": {"required": ["composer"]},
+      "else": {"not": {"required": ["composer"]}}
     }
   ],
   "$defs": {
@@ -86,7 +93,7 @@
         "composer_item", "composer_chip", "composer_above", "session_toolbar",
         "turn_footer", "reply_action", "env_section", "session_mark",
         "welcome_line", "composer_hint", "delete_note", "native_settings",
-        "rail_meter", "page_sidebar", "start_pane_item",
+        "rail_meter", "page_sidebar", "page_composer", "start_pane_item",
         "sidebar_footer_item", "modal"
       ]
     },
@@ -107,6 +114,37 @@
         "hideUpdatedAt": {"type": "boolean"},
         "hideDefaultBadges": {"type": "boolean"},
         "refreshAfterMs": {"type": "integer", "minimum": 0, "maximum": 86400000}
+      }
+    },
+    "composerSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["submitAction"],
+      "properties": {
+        "submitAction": {"$ref": "#/$defs/id"},
+        "stopAction": {"$ref": "#/$defs/id"},
+        "placeholder": {"$ref": "#/$defs/tooltip"},
+        "busy": {"type": "boolean"},
+        "mentions": {"type": "array", "maxItems": 64, "items": {"$ref": "#/$defs/composerMention"}},
+        "model": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "current": {"type": "string", "maxLength": 256},
+            "defaultLabel": {"$ref": "#/$defs/label"}
+          }
+        }
+      }
+    },
+    "composerMention": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "label": {"$ref": "#/$defs/label"},
+        "subtitle": {"$ref": "#/$defs/tooltip"},
+        "icon": {"$ref": "#/$defs/icon"}
       }
     },
     "startPaneItem": {

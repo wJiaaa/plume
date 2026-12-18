@@ -3005,9 +3005,11 @@ test("v2.1 engine.models commands 128 cap and strict validation in server.ts and
   }
 });
 
-test("protocol accepts page_sidebar native slot kind", () => {
-  assert.ok(UI_SLOT_KINDS.includes("page_sidebar"));
-  assert.equal(isValidUISlotKind("page_sidebar"), true);
+test("protocol accepts page_sidebar and page_composer native slot kinds", () => {
+  for (const kind of ["page_sidebar", "page_composer"]) {
+    assert.ok(UI_SLOT_KINDS.includes(kind));
+    assert.equal(isValidUISlotKind(kind), true);
+  }
 });
 
 test("ui.mount_seq feature advertisement and stale mount/unmount guard across request and notify paths", async () => {

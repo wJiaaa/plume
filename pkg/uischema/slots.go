@@ -65,6 +65,7 @@ const (
 	SlotNativeSettings SlotKind = "native_settings"
 	SlotRailMeter      SlotKind = "rail_meter"
 	SlotPageSidebar    SlotKind = "page_sidebar"
+	SlotPageComposer   SlotKind = "page_composer"
 	SlotStartPaneItem  SlotKind = "start_pane_item"
 	SlotSidebarFooter  SlotKind = "sidebar_footer_item"
 	SlotModal          SlotKind = "modal"
@@ -87,7 +88,7 @@ func (s SlotKind) IsNativeSlot() bool {
 	case SlotComposerItem, SlotComposerChip, SlotComposerAbove, SlotSessionToolbar,
 		SlotTurnFooter, SlotReplyAction, SlotEnvSection, SlotSessionMark,
 		SlotWelcomeLine, SlotComposerHint, SlotDeleteNote, SlotNativeSettings,
-		SlotRailMeter, SlotPageSidebar, SlotStartPaneItem, SlotSidebarFooter, SlotModal:
+		SlotRailMeter, SlotPageSidebar, SlotPageComposer, SlotStartPaneItem, SlotSidebarFooter, SlotModal:
 		return true
 	default:
 		return false

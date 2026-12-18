@@ -402,6 +402,7 @@ export const UI_SLOT_KINDS = [
   "terminal_runner",
   "rail_meter",
   "page_sidebar",
+  "page_composer",
   "start_pane_item",
 ] as const;
 

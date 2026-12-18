@@ -423,7 +423,7 @@ func (m Manifest) validateInner() error {
 		v.Check(validateUISlotPresentation(s))
 	}
 	for _, s := range m.UISlots {
-		v.UISlotPageSidebar(string(s.Kind), s.ID, s.PageID, s.Entry)
+		v.UISlotPageBinding(string(s.Kind), s.ID, s.PageID, s.Entry)
 		v.UISlotSidebarFooter(string(s.Kind), s.ID, s.ModalSlotID, s.Entry)
 	}
 	if m.Limits != nil {

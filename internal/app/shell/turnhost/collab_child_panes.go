@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	chattranscript "plume/internal/app/chat/transcript"
@@ -16,13 +15,9 @@ import (
 	viewssidechat "plume/internal/app/state/extensions/views/collab/sidechat"
 	viewssubagents "plume/internal/app/state/extensions/views/collab/subagents"
 	"plume/internal/app/state/kit"
-	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
-	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/pluginsurface"
-	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -254,42 +249,4 @@ func SessionViewTimestamps(v *state.SessionView, running bool) (startedAtMs, fin
 		}
 	}
 	return startedAtMs, finishedAtMs
-}
-
-// BuildCompactModelPickerTrigger 渲染 28px 紧凑 Ghost 触发按钮（品牌标 + Ink 字色 + 下拉箭头），供侧聊派单卡、派生卡与子智能体设置行复用。
-func BuildCompactModelPickerTrigger(st *modelpicker.State, spec modelpicker.TriggerSpec) {
-	if st == nil {
-		return
-	}
-	r, openSig := theme.Reader(), st.OpenSignal()
-	displayMemo := ui.NewMemo(func() string {
-		return modelpicker.DisplayLabel(spec.SelectedID(), spec.Options(), spec.FollowDefaultLabel())
-	})
-	brandMemo := ui.NewMemo(func() kit.ModelBrand {
-		b, _ := modelpicker.SelectedBrand(spec.SelectedID(), spec.Options())
-		return b
-	})
-	inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key: spec.Key, Label: displayMemo.Get, Tooltip: displayMemo.Get,
-		Tone: primitive.ToneGhost, Radius: primitive.RadiusBtn, Height: theme.HeightMD,
-		Padding: s.Padding(0, theme.Space6, 0, theme.Space8), Align: s.Center,
-		Expanded: openSig.Get, Active: openSig.Get, Disabled: spec.Disabled, Ref: &st.Anchor,
-		ExtraStyle: []s.Attr{s.Shrink(1), s.MinWidth(0), s.Disabled(s.Opacity(0.42))}, OnClick: spec.OnClick,
-		Children: func(_ primitive.InteractiveState) {
-			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.MinWidth(0), s.Shrink(1)).Children(func() {
-				ui.DynamicOn(brandMemo.Get, func(b kit.ModelBrand) {
-					if b != "" {
-						kit.BuildModelBrandIcon(b, 13)
-					}
-				})
-				ui.Text(displayMemo).Style(
-					s.FontSize(theme.FontControl), s.TextColor(inkCol),
-					s.SingleLine(true), s.Ellipsis("…"), s.Shrink(1), s.MinWidth(0),
-				)
-				ui.Icon(icons.ChevronDown).Style(s.Width(13), s.Height(13), s.NoShrink(true), s.TextColor(mutedCol))
-			})
-		},
-	})
 }

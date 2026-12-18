@@ -129,7 +129,7 @@ func (h *Host) newPickerRenderer(v pluginsurface.View) func(pickerReq) {
 			},
 		}
 		if req.compact {
-			turnhost.BuildCompactModelPickerTrigger(st, trigSpec)
+			modelpicker.BuildCompactTrigger(st, trigSpec)
 		} else {
 			modelpicker.BuildTrigger(st, trigSpec)
 		}
