@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/plugins/terminal"
+
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/runtime/bgjobs"
@@ -31,6 +33,7 @@ type ptyTerm interface {
 	History() []byte
 	Text() string
 	Title() string
+	ShellStatus() terminal.ShellStatus
 	Close() error
 	Done() <-chan struct{}
 }

@@ -109,25 +109,24 @@ func resolveRichInputLayout(opts Options) richInputLayout {
 }
 
 type richInputViewCtx struct {
-	c                 *ui.Context
-	st                *State
-	doc               *richtext.Document
-	value             *ui.Signal[string]
-	pal               ui.Reader[theme.Palette]
-	opts              Options
-	layout            richInputLayout
-	myViewGen         uint64
-	initPal           theme.Palette
-	heightSig         *ui.Signal[float32]
-	composingSig      *ui.Signal[bool]
-	hoverChipRev      *ui.Signal[int]
-	themeRev          *ui.Signal[int]
-	wrap              ui.Element
-	ed                ui.Element
-	modsDown          ui.Modifiers
-	modsUp            ui.Modifiers
-	curMaxH           float32
-	heightPostPending bool
+	c            *ui.Context
+	st           *State
+	doc          *richtext.Document
+	value        *ui.Signal[string]
+	pal          ui.Reader[theme.Palette]
+	opts         Options
+	layout       richInputLayout
+	myViewGen    uint64
+	initPal      theme.Palette
+	heightSig    *ui.Signal[float32]
+	composingSig *ui.Signal[bool]
+	hoverChipRev *ui.Signal[int]
+	themeRev     *ui.Signal[int]
+	wrap         ui.Element
+	ed           ui.Element
+	modsDown     ui.Modifiers
+	modsUp       ui.Modifiers
+	curMaxH      float32
 }
 
 func newRichInputViewCtx(c *ui.Context, st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opts Options) *richInputViewCtx {
@@ -258,24 +257,6 @@ func (v *richInputViewCtx) syncHeightNow() {
 	v.st.LastHeight = next
 	if math.Abs(float64(next-v.heightSig.Peek())) > 0.5 {
 		v.heightSig.Set(next)
-	}
-}
-
-func (v *richInputViewCtx) scheduleHeightFromDrawOver(_ *ui.Painter, _ ui.Rect) {
-	next, ok := v.measureTargetHeight()
-	if !ok {
-		return
-	}
-	v.st.LastHeight = next
-	if !v.heightPostPending && math.Abs(float64(next-v.heightSig.Peek())) > 0.5 {
-		v.heightPostPending = true
-		v.c.Post(func() {
-			v.heightPostPending = false
-			if v.st.viewGen != v.myViewGen {
-				return
-			}
-			v.heightSig.Set(next)
-		})
 	}
 }
 
@@ -469,7 +450,11 @@ func View(st *State, value *ui.Signal[string], pal ui.Reader[theme.Palette], opt
 	}
 	v.wrap = ui.Box().Key(v.layout.key+"-wrap").Ref(&v.wrap).Ref(&st.wrapEl).Style(s.Width(s.Fill), wrapPad)
 	wireWrapInteractions(st, v.wrap, &v.ed, v.hoverChipRev, &v.modsDown, &v.modsUp)
-	v.wrap.DrawOver(v.scheduleHeightFromDrawOver)
+	ui.AfterFrame(func() {
+		if v.wrap.Valid() && v.st.viewGen == v.myViewGen {
+			v.syncHeightNow()
+		}
+	})
 
 	editorOpts := v.buildEditorOptions()
 	v.wrap.Children(func() { v.renderChildren(editorOpts) })

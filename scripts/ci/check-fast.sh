@@ -251,17 +251,17 @@ run_pkg_tests() {
 
 run_internal_tests() {
 	if [ "${#test_flags[@]}" -gt 0 ]; then
-		CGO_ENABLED=0 go test "${test_flags[@]}" -p "$TEST_P" "${internal_pkgs[@]}"
+		CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test "${test_flags[@]}" -p "$TEST_P" "${internal_pkgs[@]}"
 	else
-		CGO_ENABLED=0 go test -p "$TEST_P" "${internal_pkgs[@]}"
+		CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -p "$TEST_P" "${internal_pkgs[@]}"
 	fi
 }
 
 run_smoke() {
 	if [ "${#test_flags[@]}" -gt 0 ]; then
-		CGO_ENABLED=0 go test "${test_flags[@]}" -p "$TEST_P" -run '^TestRegressionSmoke' ./internal/app/shell
+		CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test "${test_flags[@]}" -p "$TEST_P" -run '^TestRegressionSmoke' ./internal/app/shell
 	else
-		CGO_ENABLED=0 go test -p "$TEST_P" -run '^TestRegressionSmoke' ./internal/app/shell
+		CGO_ENABLED=0 python3 scripts/build/mygo_locale.py go test -p "$TEST_P" -run '^TestRegressionSmoke' ./internal/app/shell
 	fi
 }
 

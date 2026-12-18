@@ -146,6 +146,7 @@ func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]str
 	st.Gen++
 	gen := st.Gen
 	st.Title = ""
+	st.ShellStatus = terminal.ShellStatus{}
 	st.Exited = false
 	st.ExitCode = 0
 	st.InitErr = ""
@@ -218,6 +219,28 @@ func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]str
 				a.notifyPopoutWindows()
 			})
 		},
+		OnShellStatus: func(status terminal.ShellStatus) {
+			if update == nil {
+				return
+			}
+			update(func() {
+				if st.Gen != gen {
+					return
+				}
+				// 因为 OnShellStatus 在终端读协程无锁触发且回调可能重叠到达，
+				// 回到主线程后优先读取 st.Term.ShellStatus() 最新权威状态，避免陈旧快照覆盖。
+				latest := status
+				if st.Term != nil {
+					latest = st.Term.ShellStatus()
+				}
+				if st.ShellStatus == latest {
+					return
+				}
+				st.ShellStatus = latest
+				a.notifyPanel()
+				a.notifyPopoutWindows()
+			})
+		},
 		OnSearch: func(status terminal.SearchStatus) {
 			if update == nil {
 				return
@@ -275,6 +298,7 @@ func (a *view) stopTerminal(st *TabState) {
 		return
 	}
 	st.Gen++
+	st.ShellStatus = terminal.ShellStatus{}
 	if st.Term != nil {
 		// 主动停止终端时忽略已关闭 PTY 句柄的重复关闭错误。
 		_ = st.Term.Close()

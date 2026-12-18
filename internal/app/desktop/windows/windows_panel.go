@@ -118,9 +118,9 @@ func (a *view) popoutPanelTab(tabID int) {
 		Content:        ui.View(func() { a.buildPanelWindowView(pw) }),
 	}
 	if runtime.GOOS == "darwin" {
+		// 由 MyGo 原生按 TitleBarHeight 自动垂直居中 macOS 红绿灯，不再写死纵向偏移。
 		opts.TitleBarStyle = mygo.TitleBarHiddenInset
 		opts.TitleBarHeight = 40
-		opts.TrafficLightPosition = &mygo.Point{X: 14, Y: 12}
 	} else if runtime.GOOS == "windows" {
 		opts.HideWindowButtons = true
 	}

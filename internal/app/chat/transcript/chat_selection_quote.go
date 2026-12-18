@@ -309,9 +309,11 @@ func (a *view) buildSelectionQuoteHostCore(
 					).KeepFocus().Role(ui.RoleMenu).Label(locales.ChatQuoteSelectionLabel)
 					card.ObserveInput(func(ev ui.InputEvent) { q.ObserveCardInput(ev) })
 					card.OverlayShortcut(0, ui.KeyEscape, dismiss)
-					card.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-						if r.W > 0 {
-							q.CardWidth = r.W
+					ui.AfterFrame(func() {
+						if card.Valid() {
+							if r := card.Bounds(); r.W > 0 {
+								q.CardWidth = r.W
+							}
 						}
 					})
 					card.Children(func() {

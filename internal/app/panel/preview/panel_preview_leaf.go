@@ -155,7 +155,7 @@ func (l *Leaf) Snapshot(tabID int) (statewf.PanelLeafSnapshot, bool) {
 			}
 		}
 		if st.Ed != nil && (st.Mode == ModeCode || (st.Mode == ModeMarkdown && st.ShowSource)) {
-			scrollY = float32(st.Ed.ScrollY())
+			scrollY = float32(ui.Untrack(st.Ed.ScrollY))
 		}
 		data, err := json.Marshal(previewRestoreBlobV1{
 			FilePath:   st.Path,

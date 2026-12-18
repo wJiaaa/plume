@@ -98,7 +98,6 @@ type DesktopBridge struct {
 	view             *view
 	host             *Host
 	tray             *mygo.Tray
-	quitting         bool
 	hideAfterFS      bool
 	stopUpdate       chan struct{}
 	stopOnce         sync.Once
@@ -357,8 +356,6 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 	b.offMinimize = window.OnMinimize(b.refreshTrayMenu)
 	b.offRestore = window.OnRestore(b.refreshTrayMenu)
 	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
-		mygo.App.OnBeforeQuit(func(_ *mygo.QuitEvent) { b.quitting = true })
-		mygo.App.OnQuitCanceled(func() { b.quitting = false })
 		window.OnLeaveFullScreen(func() {
 			if b.hideAfterFS {
 				b.hideAfterFS = false
@@ -367,7 +364,7 @@ func SetupDesktopBridge(window *mygo.Window, a *state.App, h *Host, pluginRT *pl
 			}
 		})
 		window.OnClose(func(e *mygo.CloseEvent) {
-			if !shouldPreventMainWindowClose(runtime.GOOS, b.quitting, b.tray != nil) {
+			if !shouldPreventMainWindowClose(runtime.GOOS, e.Quitting, b.tray != nil) {
 				return
 			}
 			e.PreventDefault()

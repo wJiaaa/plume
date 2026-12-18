@@ -291,9 +291,11 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 	}
 	root := ui.Column().Key("childchat-root-" + id).Style(rootAttrs...)
 	if opts.Width <= 0 {
-		root.DrawOver(func(_ *ui.Painter, rect ui.Rect) {
-			if rect.W > 0 {
-				chatPane.StageW = rect.W
+		ui.AfterFrame(func() {
+			if root.Valid() {
+				if rect := root.Bounds(); rect.W > 0 {
+					chatPane.StageW = rect.W
+				}
 			}
 		})
 	}
@@ -346,7 +348,11 @@ func (cp *ChildPane) buildCustomChildPaneBody(
 	}
 	paneEl := ui.Column().Key(chatPane.ScopedKey("childchat-pane")).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Background(shellCol))
 	chatPane.PaneHandle = paneEl
-	paneEl.DrawOver(func(_ *ui.Painter, rect ui.Rect) { chatPane.PaneRect = rect })
+	ui.AfterFrame(func() {
+		if paneEl.Valid() {
+			chatPane.PaneRect = paneEl.Bounds()
+		}
+	})
 	if canWrite {
 		paneEl.OnFileDragOver(func(over bool) {
 			dragOver.Set(over && !isModalOpen())

@@ -140,9 +140,9 @@ func (a *view) openSessionWindow(sessionID string) {
 		Content:        ui.View(func() { a.buildSessionWindowView(sw) }),
 	}
 	if runtime.GOOS == "darwin" {
+		// 由 MyGo 原生按 TitleBarHeight 自动垂直居中 macOS 红绿灯，不再写死纵向偏移。
 		opts.TitleBarStyle = mygo.TitleBarHiddenInset
 		opts.TitleBarHeight = 44
-		opts.TrafficLightPosition = &mygo.Point{X: 16, Y: 14}
 	} else if runtime.GOOS == "windows" {
 		opts.HideWindowButtons = true
 	}

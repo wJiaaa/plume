@@ -50,7 +50,7 @@ fi
 # 支持显式传入包路径参数，例如：bash scripts/ci/race-changed.sh ./internal/plugin/...
 if [ "$#" -gt 0 ]; then
 	echo "==> 定向竞态测试（显式包范围，-p ${TEST_P}）：$*"
-	go test "${race_flags[@]}" "$@"
+	python3 scripts/build/mygo_locale.py go test "${race_flags[@]}" "$@"
 	exit 0
 fi
 
@@ -123,7 +123,7 @@ fi
 
 if [ "${#internal_pkgs[@]}" -gt 0 ]; then
 	echo "==> [root] 定向竞态测试（${#internal_pkgs[@]} 个改动包，-p ${TEST_P}）"
-	go test "${race_flags[@]}" "${internal_pkgs[@]}" &
+	python3 scripts/build/mygo_locale.py go test "${race_flags[@]}" "${internal_pkgs[@]}" &
 	pids+=("$!")
 	names+=("root-race")
 fi

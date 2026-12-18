@@ -114,9 +114,12 @@ func (a *view) bindTranscriptScrollAndMenu(
 		}
 		a.syncVisiblePluginCardsForSnap(cp, sid, view, listEl, sn.items, sn.turnAnchorIdx)
 	}, nil)
-	listEl.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-		vp.SelQuote.ListRect = r
-	}).ObserveInput(func(ev ui.InputEvent) {
+	ui.AfterFrame(func() {
+		if listEl.Valid() {
+			vp.SelQuote.ListRect = listEl.Bounds()
+		}
+	})
+	listEl.ObserveInput(func(ev ui.InputEvent) {
 		if vp.SelQuote.ObserveListInput(ev, scrollSt.Y()) {
 			quoteTick.Set(quoteTick.Peek() + 1)
 		}

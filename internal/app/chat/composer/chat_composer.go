@@ -176,11 +176,10 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 	if !centered {
 		pc.cp.DockSnapPending = true
 		ui.Watch(outerSize.Get, func(sz, _ ui.Size) { pc.cp.SetComposerDockH(sz.Height) })
-		outer.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-			if pc.cp.DockSnapPending && !pc.cp.AuxSlotAnimating {
+		ui.AfterFrame(func() {
+			if outer.Valid() && pc.cp.DockSnapPending && !pc.cp.AuxSlotAnimating {
 				pc.cp.DockSnapPending = false
-				h := r.H
-				c.Post(func() { pc.cp.CompleteDockSnap(h) })
+				pc.cp.CompleteDockSnap(outer.Bounds().H)
 			}
 		})
 	}

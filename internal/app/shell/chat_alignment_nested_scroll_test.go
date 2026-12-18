@@ -267,4 +267,7 @@ func TestToolNestedScrollWaitsForSecondActiveScroll(t *testing.T) {
 	if outerScroll.Y() <= outerBefore+20 {
 		t.Fatalf("editor.View 停顿后再次主动滚应滚动外层：before=%.1f after=%.1f", outerBefore, outerScroll.Y())
 	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("GuardNestedEditorScroll 不得在构建或帧后回调触发未追踪信号读取：%v", u)
+	}
 }

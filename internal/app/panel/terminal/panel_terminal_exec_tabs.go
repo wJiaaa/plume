@@ -8,6 +8,8 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/egoist/mygo/plugins/terminal"
+
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
@@ -284,6 +286,13 @@ func isTermIdle(term ptyTerm, panelTitle, dir string) bool {
 	case <-term.Done():
 		return false
 	default:
+	}
+	// 优先采信 OSC 133 原生 Shell 状态；仅在未报告（ShellUnknown）时回退标题猜测。
+	switch term.ShellStatus().Phase {
+	case terminal.ShellIdle:
+		return true
+	case terminal.ShellRunning:
+		return false
 	}
 	if panelTitle != "" && extractTerminalProcessNameForDir(panelTitle, dir) != "" {
 		return false

@@ -202,10 +202,10 @@ func cloneEditorState(src *editor.State) *editor.State {
 		RenderFindBar: src.RenderFindBar, RenderGoToLine: src.RenderGoToLine,
 		RenderCompletions: src.RenderCompletions, RenderHover: src.RenderHover,
 	}
-	if sy := src.ScrollY(); sy > 0 {
+	if sy := ui.Untrack(src.ScrollY); sy > 0 {
 		dst.SetScrollY(sy)
 	}
-	if sx := src.ScrollX(); sx > 0 {
+	if sx := ui.Untrack(src.ScrollX); sx > 0 {
 		dst.SetScrollX(sx)
 	}
 	return dst
@@ -229,7 +229,7 @@ func cloneDiffState(src *editor.DiffState) *editor.DiffState {
 		RenderHunkActions: src.RenderHunkActions, RenderGutterButton: src.RenderGutterButton,
 		RenderFindBar: src.RenderFindBar, RenderGoToLine: src.RenderGoToLine,
 	}
-	if sy := src.ScrollY(); sy > 0 {
+	if sy := ui.Untrack(src.ScrollY); sy > 0 {
 		dst.SetScrollY(sy)
 	}
 	return dst

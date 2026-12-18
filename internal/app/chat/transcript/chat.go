@@ -125,15 +125,20 @@ func (a *view) buildChatPaneFor(cp *pane.ChatPane) {
 	if cp.IsPrimary() && !a.app.Composer.Panes.IsSplit() {
 		a.setChatPaneHandle(paneEl)
 	}
-	paneEl.DrawOver(func(_ *ui.Painter, r ui.Rect) {
+	ui.AfterFrame(func() {
+		if !paneEl.Valid() {
+			return
+		}
+		r := paneEl.Bounds()
 		cp.PaneRect = r
 		if r.W > 0 && cp.StageW <= 0 && math.Abs(float64(r.W-paneW.Peek())) > 0.5 {
-			c.Post(func() { paneW.Set(r.W) })
+			paneW.Set(r.W)
 		}
 		if r.H > 0 && math.Abs(float64(r.H-paneH.Peek())) > 0.5 {
-			c.Post(func() { paneH.Set(r.H) })
+			paneH.Set(r.H)
 		}
-	}).OnFileDragOver(func(over bool) { dragOver.Set(over && !isModalOpen()) }).OnFileDrop(func(files []string) {
+	})
+	paneEl.OnFileDragOver(func(over bool) { dragOver.Set(over && !isModalOpen()) }).OnFileDrop(func(files []string) {
 		if dragOver.Set(false); isModalOpen() || len(files) == 0 {
 			return
 		}

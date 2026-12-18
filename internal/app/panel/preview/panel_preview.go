@@ -146,7 +146,7 @@ func capturePreviewScroll(st *TabState) {
 		return
 	}
 	if st.Ed != nil && (st.Mode == ModeCode || (st.Mode == ModeMarkdown && st.ShowSource)) {
-		st.PendingScrollY = float32(st.Ed.ScrollY())
+		st.PendingScrollY = float32(ui.Untrack(st.Ed.ScrollY))
 	} else if st.Mode == ModeMarkdown {
 		st.PendingScrollY = kit.ScrollY(st.ScrollState)
 	}

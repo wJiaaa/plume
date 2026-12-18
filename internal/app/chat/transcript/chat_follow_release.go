@@ -110,7 +110,7 @@ func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readL
 	if !initLive {
 		return settledSig
 	}
-	c, st := ui.Current(), &replyGrowth{seenLive: true}
+	st := &replyGrowth{seenLive: true}
 	resetGrowth := func(clearSeen bool) {
 		st.ramp, st.release, st.catching = display.Spring{At: st.natural}, st.natural, false
 		st.seenLive = st.seenLive && !clearSeen
@@ -201,9 +201,12 @@ func (a *view) buildGrowingReply(vp *state.TranscriptViewport, key string, readL
 		}
 	}
 	ensureLoop()
-	host.DrawOver(func(_ *ui.Painter, r ui.Rect) {
-		if isFollowing() && st.seenLive && !loop.Running() && r.H > 0 && math.Abs(float64(r.H)-st.natural) >= 0.5 {
-			c.Post(ensureLoop)
+	ui.AfterFrame(func() {
+		if !host.Valid() {
+			return
+		}
+		if h := host.LayoutBounds().H; isFollowing() && st.seenLive && !loop.Running() && h > 0 && math.Abs(float64(h)-st.natural) >= 0.5 {
+			ensureLoop()
 		}
 	})
 	ui.Watch(readLive, func(_, _ bool) { ensureLoop() })

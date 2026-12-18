@@ -32,6 +32,7 @@ type TabState struct {
 	DirIsFallbackHome  bool
 	Term               *terminal.Terminal
 	Title              string
+	ShellStatus        terminal.ShellStatus
 	CustomTitle        string
 	Exited             bool
 	ExitCode           int
@@ -390,10 +391,26 @@ func tabDisplayLabelForState(st *TabState, m locales.Messages) string {
 	if st.Exited {
 		return base
 	}
+	// 当 Shell Integration 已明确回报空闲提示符时，不从自定义 prompt 标题猜测前台程序名。
+	if tabShellStatus(st).Phase == terminal.ShellIdle {
+		return base
+	}
 	if proc := extractTerminalProcessNameForDir(st.Title, st.Dir); proc != "" {
 		return base + " · " + proc
 	}
 	return base
+}
+
+func tabShellStatus(st *TabState) terminal.ShellStatus {
+	if st == nil {
+		return terminal.ShellStatus{}
+	}
+	if st.Term != nil {
+		if live := st.Term.ShellStatus(); live.Phase != terminal.ShellUnknown {
+			return live
+		}
+	}
+	return st.ShellStatus
 }
 
 func (a *view) closePanelAddMenu() {
