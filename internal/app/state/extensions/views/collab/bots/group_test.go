@@ -1,4 +1,4 @@
-// group_test.go 覆盖群组视图：新建群组弹窗、输入框 @ 补全与发送、消息流（重试、完整过程侧栏）、群设置，以及左栏群行。
+// group_test.go 覆盖群组视图：新建群组弹窗、输入框 @ 补全与发送、消息流与回复进度面板、群设置，以及左栏群行。
 package bots
 
 import (
@@ -391,7 +391,7 @@ func TestGroupComposerMentionSendAndStopAll(t *testing.T) {
 	e.assertClean()
 }
 
-func TestGroupTimelineRepliesAndProcessSheet(t *testing.T) {
+func TestGroupTimelineRepliesAndFlowDetail(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
 	gf := newGroupFake(seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002"))
@@ -412,8 +412,8 @@ func TestGroupTimelineRepliesAndProcessSheet(t *testing.T) {
 	if !e.tt.HasText(m.BotsRelayFrom("小狐")) || !e.tt.HasText(m.BotsReplyFailed()) || !e.tt.HasText("好的") {
 		t.Fatalf("消息流应显示回复、接力来源与失败，texts=%q", e.tt.Texts())
 	}
-	if _, open := e.tt.AccessByRole(ui.RoleButton, m.ExtClose()); open || e.workspace().conv("g000000000001").detail.Peek() != 0 {
-		t.Fatal("完整过程侧栏平时不占位置")
+	if !e.tt.HasText(m.BotsFlowProgress(2, 2)) {
+		t.Fatalf("回复进度应显示本轮进度，texts=%q", e.tt.Texts())
 	}
 	if err := e.tt.Hover("好的"); err != nil {
 		t.Fatal(err)
@@ -423,24 +423,17 @@ func TestGroupTimelineRepliesAndProcessSheet(t *testing.T) {
 	if d := e.workspace().conv("g000000000001").draft.Peek(); !strings.HasPrefix(d, "@") || !strings.HasSuffix(d, " ") {
 		t.Fatalf("「回复」应在输入框插入 @名字，draft=%q", d)
 	}
-	// 只有排进回复的那条能点开完整过程；没对上回复的失败说明不给入口。
-	n := 0
-	for _, a := range e.tt.AccessAll() {
-		if a.Role == ui.RoleButton && a.Name == m.BotsFlowDetail("小猫") {
-			n++
-		}
+	e.click(m.BotsFlowDetail("小猫"))
+	if !slices.Contains(host.readOnly, "gs-b000000000002") || !e.tt.HasText(m.CommonBack()) {
+		t.Fatalf("点卡片应只读打开成员会话，readOnly=%v", host.readOnly)
 	}
-	if n != 1 {
-		t.Fatalf("小猫只有一条回复能看完整过程，got %d", n)
+	e.click(m.CommonBack())
+	if !e.tt.HasText(m.BotsFlowProgress(2, 2)) {
+		t.Fatalf("返回后应回到卡片列表，texts=%q", e.tt.Texts())
 	}
-	e.clickAccess(ui.RoleButton, m.BotsFlowDetail("小猫"))
-	if !slices.Contains(host.readOnly, "gs-b000000000002") || e.workspace().conv("g000000000001").detail.Peek() != 2 {
-		t.Fatalf("点「完整过程」应在侧栏只读打开成员会话，readOnly=%v", host.readOnly)
-	}
-	e.tt.Advance(time.Second) // 等侧栏滑出完，「关闭」才整个露出来
-	e.click(m.ExtClose())
-	if _, open := e.tt.AccessByRole(ui.RoleButton, m.ExtClose()); open || e.workspace().conv("g000000000001").detail.Peek() != 0 {
-		t.Fatal("关闭后侧栏应收起")
+	e.click(m.BotsFlowHide())
+	if e.workspace().flowOpen.Peek() || e.tt.HasText(m.BotsFlowProgress(2, 2)) {
+		t.Fatal("收起后回复进度面板应消失")
 	}
 	e.assertClean()
 }
@@ -479,7 +472,7 @@ func TestGroupFailedReplyShowsReasonAndRetries(t *testing.T) {
 	e.assertClean()
 }
 
-func TestGroupFailedReplyRetryInlineAndProcess(t *testing.T) {
+func TestGroupFlowCountsFailuresAndMergesRetries(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
 	gid := "g000000000001"
@@ -491,41 +484,40 @@ func TestGroupFailedReplyRetryInlineAndProcess(t *testing.T) {
 		{Seq: 3, Author: "b000000000002", At: at + 2000, Round: 1, ReplyTo: 1, By: authorUser, Status: jobFailed, Reason: failError, Error: "超时"},
 	}
 	gf.rounds[gid] = []replyRound{{Seq: 1, Goal: "大家好", At: at, Jobs: []replyJob{
-		{ID: 1, Round: 1, BotID: "b000000000001", SessionID: "gs-b000000000001", Trigger: 1, By: authorUser, State: jobDone, StartedAt: at, EndedAt: at + 1000, ReplySeq: 2},
-		{ID: 2, Round: 1, BotID: "b000000000002", SessionID: "gs-b000000000002", Trigger: 1, By: authorUser, State: jobFailed, StartedAt: at, EndedAt: at + 2000, ReplySeq: 3},
+		{ID: 1, Round: 1, BotID: "b000000000001", Trigger: 1, By: authorUser, State: jobDone, StartedAt: at, EndedAt: at + 1000, ReplySeq: 2},
+		{ID: 2, Round: 1, BotID: "b000000000002", Trigger: 1, By: authorUser, State: jobFailed, StartedAt: at, EndedAt: at + 2000, ReplySeq: 3},
 	}}}
 	gf.nextJob = 2
 	bridge.groups = gf
 	e := newBotsEnv(t, bridge, host)
 	e.click("攻关小组")
-
-	// 「重试」紧跟在出错原因后面，不被推到最右边。
-	why, okWhy := e.tt.Find(m.BotsFailError("超时"))
-	retry, okRetry := e.tt.Find(m.CommonRetry())
-	if !okWhy || !okRetry || retry.X < why.X || retry.X-why.X > 160 {
-		t.Fatalf("「重试」应紧跟在原因后面：原因=%+v 重试=%+v", why, retry)
+	if !e.tt.HasText(m.BotsFlowProgressFailed(1, 2, 1)) {
+		t.Fatalf("出错的不算已回复，单独说明，texts=%q", e.tt.Texts())
 	}
 
-	// 出错的回复也能点开完整过程，看它做到了哪一步。
-	e.clickAccess(ui.RoleButton, m.BotsFlowDetail("小猫"))
-	if !slices.Contains(host.readOnly, "gs-b000000000002") {
-		t.Fatalf("出错的回复也应能只读打开成员会话，readOnly=%v", host.readOnly)
-	}
-	e.tt.Advance(time.Second) // 等侧栏滑出完，「关闭」才整个露出来
-	e.click(m.ExtClose())
-
-	// 重试回来了：旧的失败说明作为历史留着，不再给「重试」。
+	// 重试：同一位成员对同一条消息只留一张卡，显示最新这次。
 	e.click(m.CommonRetry())
-	if len(e.workspace().conv(gid).rounds[0].Jobs) != 3 {
-		t.Fatalf("重试应排进一次新的回复，jobs=%+v", e.workspace().conv(gid).rounds[0].Jobs)
+	if !e.tt.HasText(m.BotsFlowProgress(1, 2)) || len(e.workspace().conv(gid).rounds[0].Jobs) != 3 {
+		t.Fatalf("重试中应按两位成员算进度，texts=%q", e.tt.Texts())
 	}
+	if n := len(latestAttempts(e.workspace().conv(gid).rounds[0].Jobs)); n != 2 {
+		t.Fatalf("重试的那次应替换原来的卡片，得到 %d 张", n)
+	}
+	// 重试回来了：旧的失败说明变成历史，不再给「重试」。
 	gf.rounds[gid][0].Jobs[2].State, gf.rounds[gid][0].Jobs[2].ReplySeq = jobDone, 4
 	gf.active[gid] = false
 	gf.msgs[gid] = append(gf.msgs[gid], groupMessage{Seq: 4, Author: "b000000000002", Text: "补上了", At: at + 5000, Round: 1, ReplyTo: 1, By: authorUser})
-	bridge.emitActivity(gid)
+	for _, fn := range bridge.subs {
+		if fn != nil {
+			fn(topicGroupActivity, json.RawMessage(`{"groupId":"`+gid+`"}`))
+		}
+	}
 	e.settle()
-	if !e.tt.HasText("补上了") || e.tt.HasText(m.CommonRetry()) || !e.tt.HasText(m.BotsFailError("超时")) {
-		t.Fatalf("重试成功后不再有「重试」，旧的失败说明作为历史保留，texts=%q", e.tt.Texts())
+	if !e.tt.HasText(m.BotsFlowProgress(2, 2)) || !e.tt.HasText("补上了") || e.tt.HasText(m.CommonRetry()) {
+		t.Fatalf("重试成功后两位都算已回复、不再有「重试」，texts=%q", e.tt.Texts())
+	}
+	if !e.tt.HasText(m.BotsFailError("超时")) {
+		t.Fatalf("旧的失败说明作为历史保留，texts=%q", e.tt.Texts())
 	}
 	e.assertClean()
 }

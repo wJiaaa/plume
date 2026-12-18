@@ -4235,6 +4235,9 @@
       }
     }
   },
+  "botsFlowTitle": "Activity",
+  "botsFlowShow": "Show activity",
+  "botsFlowHide": "Hide activity",
   "botsGroupEmpty": "Send a message to get started. @ someone to pick who replies, or let the owner decide.",
   "botsGroupPlaceholder": "Message {name}, @ to mention members",
   "@botsGroupPlaceholder": {
@@ -4315,6 +4318,45 @@
     }
   },
   "botsFormerMember": "Former member",
+  "botsFlowEmpty": "Each member's progress shows up here after you send a message",
+  "botsFlowProgress": "{done} of {total} replied",
+  "@botsFlowProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowProgressFailed": "{done} of {total} replied, {failed} failed",
+  "@botsFlowProgressFailed": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowRound": "Round {index} of {total}",
+  "@botsFlowRound": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowPrevRound": "Previous round",
+  "botsFlowNextRound": "Next round",
   "botsFlowDetail": "{name}'s full reply",
   "@botsFlowDetail": {
     "placeholders": {
@@ -4382,6 +4424,46 @@
         "type": "String"
       },
       "names": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteSelf": "Owner {name} will reply",
+  "@botsRouteSelf": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteUnsure": "Couldn't tell who should reply, so owner {name} replies",
+  "@botsRouteUnsure": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteFailed": "Deciding failed, so owner {name} replies",
+  "@botsRouteFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteTimedOut": "Deciding took too long, so owner {name} replies",
+  "@botsRouteTimedOut": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteInterrupted": "Deciding was cut off, so owner {name} replies",
+  "@botsRouteInterrupted": {
+    "placeholders": {
+      "name": {
         "type": "String"
       }
     }

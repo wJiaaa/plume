@@ -1,5 +1,5 @@
-// group_timeline.go 渲染群消息流：用户消息靠右成气泡，下面一行小字说明群主的安排；成员回复靠左带头像与名字、
-// 正文为 Markdown，可点开完整过程；末尾是正在回复的成员（流式正文、当前动作与停止按钮）和排队提示。贴底时新内容自动滚到最下面。
+// group_timeline.go 渲染群消息流：用户消息靠右成气泡，成员回复靠左带头像与名字、正文为 Markdown；
+// 末尾是正在回复的成员（流式正文、当前动作与停止按钮）和排队提示。贴底时新内容自动滚到最下面。
 package bots
 
 import (
@@ -153,7 +153,7 @@ func (t *timeline) buildMessage(seq int64) {
 func (t *timeline) buildUserBubble(m groupMessage) {
 	r := theme.Reader()
 	key := t.msgKey(m.Seq)
-	ui.Column().Key(key).Style(s.Width(s.Fill), s.Align(s.End), s.Gap(theme.Space4), s.Padding(0, 0, 0, 64)).Children(func() {
+	ui.Row().Key(key).Style(s.Width(s.Fill), s.Justify(s.End), s.Padding(0, 0, 0, 64)).Children(func() {
 		ui.Column().Key(key+"-bubble").Style(
 			s.MinWidth(0), s.Padding(9, 14),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -165,71 +165,14 @@ func (t *timeline) buildUserBubble(m groupMessage) {
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 			)
 		})
-		t.buildRouteCaption(key, m.Seq)
 	})
-}
-
-// buildRouteCaption 在用户消息下面、和气泡同侧，用一行小字说明群主对这条消息的安排，理由跟在下一行；没什么要说时不占位。
-func (t *timeline) buildRouteCaption(key string, seq int64) {
-	r := theme.Reader()
-	ws, c := t.p.ws, t.c
-	caption := func() (string, string) {
-		_ = c.rev.Get()
-		if i := slices.IndexFunc(c.rounds, func(rd replyRound) bool { return rd.Seq == seq }); i >= 0 && c.rounds[i].Route != nil {
-			return routeCaption(ws, *c.rounds[i].Route)
-		}
-		return "", ""
-	}
-	faint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	ui.Show(func() bool {
-		line, _ := caption()
-		return line != ""
-	}, func() {
-		ui.Text(func() string {
-			line, _ := caption()
-			return line
-		}).Key(key+"-route").Style(s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextAlign(s.End), s.TextColor(faint))
-		ui.Show(func() bool {
-			_, reason := caption()
-			return reason != ""
-		}, func() {
-			ui.Text(func() string {
-				_, reason := caption()
-				return reason
-			}).Style(s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.MaxLines(2), s.TextAlign(s.End), s.TextColor(faint))
-		})
-	})
-}
-
-// routeCaption 把群主的安排写成一句话和理由，只说消息流里看不出来的事：正在判断、交给了谁、判断途中停了。
-// 群主自己回，或没判断出来由群主兜底回复时，回复本身已经说明，不再多写一行。
-func routeCaption(ws *botsWorkspace, rt routeInfo) (line, reason string) {
-	owner := ws.botName(rt.Owner)
-	switch rt.State {
-	case routeJudging:
-		return locales.BotsRouteJudging(owner), ""
-	case routeStopped:
-		return locales.BotsRouteStopped(), ""
-	case routeDone:
-		if len(rt.Picked) == 0 || (len(rt.Picked) == 1 && rt.Picked[0] == rt.Owner) {
-			return "", ""
-		}
-		names := make([]string, 0, len(rt.Picked))
-		for _, id := range rt.Picked {
-			if n := ws.botName(id); n != "" {
-				names = append(names, n)
-			}
-		}
-		return locales.BotsRoutePicked(owner, strings.Join(names, locales.BotsNameSeparator())), rt.Reason
-	}
-	return "", ""
 }
 
 func (t *timeline) msgKey(seq int64) string {
 	return "bots-msg-" + t.c.gid + "-" + itoa(seq)
 }
 
-// buildReply 渲染成员回复：头像、名字、接力来源与时间，正文 Markdown；悬停时出现「回复」「复制」「完整过程」。
+// buildReply 渲染成员回复：头像、名字、接力来源与时间，正文 Markdown；悬停时出现「回复」「复制」。
 func (t *timeline) buildReply(m groupMessage) {
 	r := theme.Reader()
 	ws := t.p.ws
@@ -261,7 +204,9 @@ func (t *timeline) buildReply(m groupMessage) {
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 				)
 				ui.Box().Style(s.Grow(1))
-				t.buildReplyActions(key, name, m, hovered)
+				if m.Text != "" {
+					t.buildReplyActions(key, name, m.Text, hovered)
+				}
 			})
 			if m.Text != "" {
 				buildMarkdown(r, key+"-md", m.Text, theme.FontBody)
@@ -273,8 +218,8 @@ func (t *timeline) buildReply(m groupMessage) {
 	}).OnHover(hovered.Set)
 }
 
-func (t *timeline) buildReplyActions(key string, name func() string, m groupMessage, hovered *ui.Signal[bool]) {
-	ws, c := t.p.ws, t.c
+func (t *timeline) buildReplyActions(key string, name func() string, text string, hovered *ui.Signal[bool]) {
+	ws := t.p.ws
 	ui.Row().Key(key+"-acts").Style(
 		s.Gap(2), s.Align(s.Center),
 		s.Dynamic(func() s.Attr {
@@ -284,38 +229,24 @@ func (t *timeline) buildReplyActions(key string, name func() string, m groupMess
 			return s.Opacity(0)
 		}),
 	).Children(func() {
-		if m.Text != "" {
-			action.IconButton(action.IconSpec{
-				Key: key + "-reply", Icon: icons.CornerUpRight, Label: locales.BotsReplyTo, Size: 24, IconSize: 13,
-				OnClick: func() {
-					ws.mentionReq.Set(mentionRequest{Seq: ws.mentionReq.Peek().Seq + 1, GID: c.gid, Name: name()})
-				},
-			})
-			action.IconButton(action.IconSpec{
-				Key: key + "-copy", Icon: icons.Copy, Label: locales.CommonCopy, Size: 24, IconSize: 13,
-				OnClick: func() {
-					if cur := ui.Current(); cur != nil {
-						cur.WriteClipboard(m.Text)
-					}
-				},
-			})
-		}
-		// 出错的回复也能点开：看它做到哪一步、哪个工具出了错。
-		ui.Show(func() bool { return c.replyJobFor(m.Seq).SessionID != "" }, func() {
-			action.IconButton(action.IconSpec{
-				Key: key + "-process", Icon: icons.Workflow, Size: 24, IconSize: 13,
-				Label: func() string { return locales.BotsFlowDetail(name()) },
-				OnClick: func() {
-					if j := c.replyJobFor(m.Seq); j.ID != 0 {
-						c.detail.Set(j.ID)
-					}
-				},
-			})
+		action.IconButton(action.IconSpec{
+			Key: key + "-reply", Icon: icons.CornerUpRight, Label: locales.BotsReplyTo, Size: 24, IconSize: 13,
+			OnClick: func() {
+				ws.mentionReq.Set(mentionRequest{Seq: ws.mentionReq.Peek().Seq + 1, GID: t.c.gid, Name: name()})
+			},
+		})
+		action.IconButton(action.IconSpec{
+			Key: key + "-copy", Icon: icons.Copy, Label: locales.CommonCopy, Size: 24, IconSize: 13,
+			OnClick: func() {
+				if c := ui.Current(); c != nil {
+					c.WriteClipboard(text)
+				}
+			},
 		})
 	})
 }
 
-// buildStatusNote 在回复下面说明它为什么停了；没回复成功时写明原因，还能重来时「重试」紧跟在原因后面。
+// buildStatusNote 在回复下面说明它为什么停了；没回复成功时写明原因，还能重来时给出「重试」。
 func (t *timeline) buildStatusNote(key string, m groupMessage) {
 	r := theme.Reader()
 	if m.Status != jobFailed {
@@ -337,7 +268,7 @@ func (t *timeline) buildStatusNote(key string, m groupMessage) {
 					color = theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 				}
 				ui.Text(func() string { return failText(m) }).Selectable().Style(
-					s.FontSize(theme.FontCaption), s.MinWidth(0), s.Shrink(1), s.TextColor(color),
+					s.FontSize(theme.FontCaption), s.Grow(1), s.MinWidth(0), s.TextColor(color),
 				)
 			})
 			ui.Show(func() bool { return ws.canRetry(c, m) }, func() {
@@ -390,7 +321,7 @@ func failText(m groupMessage) string {
 	return locales.BotsReplyFailed()
 }
 
-// buildLive 渲染正在回复的成员：名字、「回复中」与当前动作，下面是流式正文；右侧可看完整过程或单独停止。
+// buildLive 渲染正在回复的成员：名字、「回复中」与当前动作，下面是流式正文；右侧可单独停止。
 func (t *timeline) buildLive(j replyJob) {
 	r := theme.Reader()
 	ws, deps := t.p.ws, t.p.deps
@@ -407,7 +338,10 @@ func (t *timeline) buildLive(j replyJob) {
 				ui.Show(func() bool { return live().AwaitingApproval }, func() {
 					action.Button(action.ButtonSpec{
 						Key: key + "-approve", Label: locales.BotsStatusAwaiting, Tone: action.ToneSoft, Size: action.SizeXS,
-						OnClick: func() { t.c.detail.Set(j.ID) },
+						OnClick: func() {
+							ws.flowOpen.Set(true)
+							t.c.detail.Set(j.ID)
+						},
 					})
 				}, func() {
 					ui.Text(func() string {
@@ -421,11 +355,6 @@ func (t *timeline) buildLive(j replyJob) {
 					)
 				})
 				ui.Box().Style(s.Grow(1))
-				action.IconButton(action.IconSpec{
-					Key: key + "-process", Icon: icons.Workflow, Size: 24, IconSize: 13,
-					Label:   func() string { return locales.BotsFlowDetail(ws.botName(j.BotID)) },
-					OnClick: func() { t.c.detail.Set(j.ID) },
-				})
 				action.IconButton(action.IconSpec{
 					Key: key + "-stop", Icon: icons.Stop, Label: locales.CommonStop, Size: 24, IconSize: 12,
 					OnClick: func() { ws.stop(t.c.gid, j.BotID) },

@@ -188,12 +188,15 @@ type replyRound struct {
 }
 
 // 群主判断的进度，与插件 Route* 常量一致。
-// 判断失败（failed）时由群主兜底回复，回复本身已经说明，界面不再单独写判断出错的原因。
 const (
 	routeJudging = "judging"
 	routeDone    = "done"
 	routeFailed  = "failed"
 	routeStopped = "stopped"
+	// routeTimedOut 与 routeInterrupted 出现在 routeInfo.Error 里，分别表示判断超时、判断到一半 Plume 退出了；
+	// 其他错误是原文。
+	routeTimedOut    = "timeout"
+	routeInterrupted = "interrupted"
 )
 
 // routeInfo 对应一轮里群主的判断：谁来判断、进行到哪、交给了谁、理由，以及出错原因。

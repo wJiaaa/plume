@@ -9738,6 +9738,9 @@
       }
     }
   },
+  "botsFlowTitle": "回复进度",
+  "botsFlowShow": "显示回复进度",
+  "botsFlowHide": "收起回复进度",
   "botsGroupEmpty": "发条消息开始吧：@ 谁就由谁回复，不 @ 就由群主安排",
   "botsGroupPlaceholder": "发到「{name}」，用 @ 提及成员",
   "@botsGroupPlaceholder": {
@@ -9818,6 +9821,45 @@
     }
   },
   "botsFormerMember": "已移出的成员",
+  "botsFlowEmpty": "发出消息后，这里会显示每位成员的回复进度",
+  "botsFlowProgress": "已回复 {done} / {total}",
+  "@botsFlowProgress": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowProgressFailed": "已回复 {done} / {total}，{failed} 位出错",
+  "@botsFlowProgressFailed": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      },
+      "failed": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowRound": "第 {index} / {total} 轮",
+  "@botsFlowRound": {
+    "placeholders": {
+      "index": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
+      }
+    }
+  },
+  "botsFlowPrevRound": "上一轮",
+  "botsFlowNextRound": "下一轮",
   "botsFlowDetail": "{name} 的完整过程",
   "@botsFlowDetail": {
     "placeholders": {
@@ -9885,6 +9927,46 @@
         "type": "String"
       },
       "names": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteSelf": "群主 {name} 决定自己回复",
+  "@botsRouteSelf": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteUnsure": "没判断出该谁回复，由群主 {name} 回复",
+  "@botsRouteUnsure": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteFailed": "判断出错，由群主 {name} 回复",
+  "@botsRouteFailed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteTimedOut": "判断超时，由群主 {name} 回复",
+  "@botsRouteTimedOut": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsRouteInterrupted": "判断被打断，由群主 {name} 回复",
+  "@botsRouteInterrupted": {
+    "placeholders": {
+      "name": {
         "type": "String"
       }
     }

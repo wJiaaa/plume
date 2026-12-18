@@ -49763,6 +49763,42 @@ func (msgs Messages) BotsGroupCreateFailed(error string) string {
 	return Catalog.Format(msgs.locale, "botsGroupCreateFailed", map[string]any{"error": error})
 }
 
+// BotsFlowTitle says "回复进度"
+// in the language the app shows.
+func BotsFlowTitle() string {
+	return Catalog.Say("botsFlowTitle", nil)
+}
+
+// BotsFlowTitle says "回复进度"
+// in the language of msgs.
+func (msgs Messages) BotsFlowTitle() string {
+	return Catalog.Format(msgs.locale, "botsFlowTitle", nil)
+}
+
+// BotsFlowShow says "显示回复进度"
+// in the language the app shows.
+func BotsFlowShow() string {
+	return Catalog.Say("botsFlowShow", nil)
+}
+
+// BotsFlowShow says "显示回复进度"
+// in the language of msgs.
+func (msgs Messages) BotsFlowShow() string {
+	return Catalog.Format(msgs.locale, "botsFlowShow", nil)
+}
+
+// BotsFlowHide says "收起回复进度"
+// in the language the app shows.
+func BotsFlowHide() string {
+	return Catalog.Say("botsFlowHide", nil)
+}
+
+// BotsFlowHide says "收起回复进度"
+// in the language of msgs.
+func (msgs Messages) BotsFlowHide() string {
+	return Catalog.Format(msgs.locale, "botsFlowHide", nil)
+}
+
 // BotsGroupEmpty says "发条消息开始吧：@ 谁就由谁回复，不 @ 就由群主安排"
 // in the language the app shows.
 func BotsGroupEmpty() string {
@@ -50051,6 +50087,78 @@ func (msgs Messages) BotsFormerMember() string {
 	return Catalog.Format(msgs.locale, "botsFormerMember", nil)
 }
 
+// BotsFlowEmpty says "发出消息后，这里会显示每位成员的回复进度"
+// in the language the app shows.
+func BotsFlowEmpty() string {
+	return Catalog.Say("botsFlowEmpty", nil)
+}
+
+// BotsFlowEmpty says "发出消息后，这里会显示每位成员的回复进度"
+// in the language of msgs.
+func (msgs Messages) BotsFlowEmpty() string {
+	return Catalog.Format(msgs.locale, "botsFlowEmpty", nil)
+}
+
+// BotsFlowProgress says "已回复 {done} / {total}"
+// in the language the app shows.
+func BotsFlowProgress(done int, total int) string {
+	return Catalog.Say("botsFlowProgress", map[string]any{"done": done, "total": total})
+}
+
+// BotsFlowProgress says "已回复 {done} / {total}"
+// in the language of msgs.
+func (msgs Messages) BotsFlowProgress(done int, total int) string {
+	return Catalog.Format(msgs.locale, "botsFlowProgress", map[string]any{"done": done, "total": total})
+}
+
+// BotsFlowProgressFailed says "已回复 {done} / {total}，{failed} 位出错"
+// in the language the app shows.
+func BotsFlowProgressFailed(done int, total int, failed int) string {
+	return Catalog.Say("botsFlowProgressFailed", map[string]any{"done": done, "total": total, "failed": failed})
+}
+
+// BotsFlowProgressFailed says "已回复 {done} / {total}，{failed} 位出错"
+// in the language of msgs.
+func (msgs Messages) BotsFlowProgressFailed(done int, total int, failed int) string {
+	return Catalog.Format(msgs.locale, "botsFlowProgressFailed", map[string]any{"done": done, "total": total, "failed": failed})
+}
+
+// BotsFlowRound says "第 {index} / {total} 轮"
+// in the language the app shows.
+func BotsFlowRound(index int, total int) string {
+	return Catalog.Say("botsFlowRound", map[string]any{"index": index, "total": total})
+}
+
+// BotsFlowRound says "第 {index} / {total} 轮"
+// in the language of msgs.
+func (msgs Messages) BotsFlowRound(index int, total int) string {
+	return Catalog.Format(msgs.locale, "botsFlowRound", map[string]any{"index": index, "total": total})
+}
+
+// BotsFlowPrevRound says "上一轮"
+// in the language the app shows.
+func BotsFlowPrevRound() string {
+	return Catalog.Say("botsFlowPrevRound", nil)
+}
+
+// BotsFlowPrevRound says "上一轮"
+// in the language of msgs.
+func (msgs Messages) BotsFlowPrevRound() string {
+	return Catalog.Format(msgs.locale, "botsFlowPrevRound", nil)
+}
+
+// BotsFlowNextRound says "下一轮"
+// in the language the app shows.
+func BotsFlowNextRound() string {
+	return Catalog.Say("botsFlowNextRound", nil)
+}
+
+// BotsFlowNextRound says "下一轮"
+// in the language of msgs.
+func (msgs Messages) BotsFlowNextRound() string {
+	return Catalog.Format(msgs.locale, "botsFlowNextRound", nil)
+}
+
 // BotsFlowDetail says "{name} 的完整过程"
 // in the language the app shows.
 func BotsFlowDetail(name string) string {
@@ -50241,6 +50349,66 @@ func BotsRoutePicked(name string, names string) string {
 // in the language of msgs.
 func (msgs Messages) BotsRoutePicked(name string, names string) string {
 	return Catalog.Format(msgs.locale, "botsRoutePicked", map[string]any{"name": name, "names": names})
+}
+
+// BotsRouteSelf says "群主 {name} 决定自己回复"
+// in the language the app shows.
+func BotsRouteSelf(name string) string {
+	return Catalog.Say("botsRouteSelf", map[string]any{"name": name})
+}
+
+// BotsRouteSelf says "群主 {name} 决定自己回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteSelf(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteSelf", map[string]any{"name": name})
+}
+
+// BotsRouteUnsure says "没判断出该谁回复，由群主 {name} 回复"
+// in the language the app shows.
+func BotsRouteUnsure(name string) string {
+	return Catalog.Say("botsRouteUnsure", map[string]any{"name": name})
+}
+
+// BotsRouteUnsure says "没判断出该谁回复，由群主 {name} 回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteUnsure(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteUnsure", map[string]any{"name": name})
+}
+
+// BotsRouteFailed says "判断出错，由群主 {name} 回复"
+// in the language the app shows.
+func BotsRouteFailed(name string) string {
+	return Catalog.Say("botsRouteFailed", map[string]any{"name": name})
+}
+
+// BotsRouteFailed says "判断出错，由群主 {name} 回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteFailed(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteFailed", map[string]any{"name": name})
+}
+
+// BotsRouteTimedOut says "判断超时，由群主 {name} 回复"
+// in the language the app shows.
+func BotsRouteTimedOut(name string) string {
+	return Catalog.Say("botsRouteTimedOut", map[string]any{"name": name})
+}
+
+// BotsRouteTimedOut says "判断超时，由群主 {name} 回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteTimedOut(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteTimedOut", map[string]any{"name": name})
+}
+
+// BotsRouteInterrupted says "判断被打断，由群主 {name} 回复"
+// in the language the app shows.
+func BotsRouteInterrupted(name string) string {
+	return Catalog.Say("botsRouteInterrupted", map[string]any{"name": name})
+}
+
+// BotsRouteInterrupted says "判断被打断，由群主 {name} 回复"
+// in the language of msgs.
+func (msgs Messages) BotsRouteInterrupted(name string) string {
+	return Catalog.Format(msgs.locale, "botsRouteInterrupted", map[string]any{"name": name})
 }
 
 // BotsRouteStopped says "已停止，没有安排人回复"
