@@ -46,8 +46,8 @@ func (a *app) wireSettingsHosts() {
 		// SSH 宿主在插件槽装配时才创建，这里按调用时取，免得绑到还没创建的宿主上。
 		SSHRecovery: setproviders.SSHRecovery{
 			Locked:     func() int { return a.ssh.LockedHostBackups() },
-			Retry:      func() (int, error) { return a.ssh.RetryHostRecovery() },
-			TakeMerged: func() int { return a.ssh.TakeMergedHosts() },
+			Retry:      func() (int, int, error) { return a.ssh.RetryHostRecovery() },
+			TakeMerged: func() (int, int) { return a.ssh.TakeMergedHosts() },
 		},
 	}
 	a.settings.models = setmodels.Host{

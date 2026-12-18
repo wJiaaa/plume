@@ -12,7 +12,6 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/ops"
 	"plume/internal/core/providers"
-	"plume/internal/infra/locales"
 )
 
 const MagpieVirtualProviderID = "magpie"
@@ -45,8 +44,7 @@ func (a *view) dropResolvedVaultNotice(store *providers.Store) {
 	if store.UnreadableError() != nil {
 		return
 	}
-	switch a.app.ErrorText {
-	case locales.ProviderKeysUnreadableNotice(), locales.ProviderVaultUnreadableNotice(), locales.VaultRecoveryNotice():
+	if isVaultNotice(a.app.ErrorText) {
 		a.app.ErrorText = ""
 		a.app.Signals.Notify(kit.DomainChat)
 	}

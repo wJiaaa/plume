@@ -1,6 +1,6 @@
 // settings_models_recovery_test.go 验证找回 v0.3.11 旧主密钥的界面流程（只用假钥匙串与临时数据目录）：启动只弹一次说明弹窗、不读钥匙串；
 // 点「找回」才读，找回后点名提示、撤掉横幅与主窗提示，下次启动不再问也不再读；拒绝授权时数据原样、横幅留着「找回」可再试；
-// 选「稍后」后不再自动弹；只有 SSH 主机库待找回时也点名说清。
+// 选「稍后」后不再自动弹；只有 SSH 主机库待找回时也点名说清；SSH 主机库没能写回时说清原因，处理好后再点「找回」就写回。
 package models
 
 import (
@@ -72,6 +72,7 @@ func bootRecoveryHarness(t *testing.T, dataDir string, prefs state.Preferences, 
 	h.tester = ui.NewTester(func() {
 		BuildModelsPage(h.app, h.host, h.m)
 		BuildSettingsModelsOverlays(h.app, h.host)
+		BuildVaultRecoveryDialog(h.app, h.host)
 	}, 1024, 860)
 	t.Cleanup(h.tester.Close)
 	h.app.ErrorText = setproviders.LoadErrorNotice(h.app, setproviders.BootstrapProvidersAndGateway(h.app, h.host.Providers))
@@ -128,7 +129,7 @@ func TestVaultRecoveryAsksFirstThenRecoversOnClick(t *testing.T) {
 	dataDir := t.TempDir()
 	kc := installFakeKeychain(t, dataDir, seedUnreadableKey(t, dataDir))
 	h := bootRecoveryHarness(t, dataDir, state.DefaultPreferences(), setproviders.SSHRecovery{})
-	items := h.m.VaultRecoveryKeysOf("Anthropic Custom")
+	items := h.m.VaultRecoveryKeyOf("Anthropic Custom")
 
 	if kc.calls != 0 {
 		t.Fatalf("启动时不应读钥匙串，实际 %d 次", kc.calls)
@@ -145,6 +146,11 @@ func TestVaultRecoveryAsksFirstThenRecoversOnClick(t *testing.T) {
 	h.click(t, h.m.VaultRecoveryAction())
 	if !h.tester.HasText(h.m.VaultRecoveryBusy()) || !h.app.Prefs.VaultRecoveryPrompted {
 		t.Fatalf("读钥匙串期间应显示正在找回并记下已经问过，texts=%q", h.tester.Texts())
+	}
+	_ = h.tester.Click(h.m.VaultRecoveryLater())
+	h.tester.Frame()
+	if !setproviders.VaultRecoveryDialogOpen(h.host.Providers) || !h.tester.HasText(h.m.VaultRecoveryTitle()) {
+		t.Fatal("授权框还没答完时点「稍后」不应关掉弹窗")
 	}
 	h.settle(t)
 	if kc.calls != 1 {
@@ -181,7 +187,7 @@ func TestVaultRecoveryDeniedKeepsDataAndCanRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := bootRecoveryHarness(t, dataDir, state.DefaultPreferences(), setproviders.SSHRecovery{})
-	items := h.m.VaultRecoveryKeysOf("Anthropic Custom")
+	items := h.m.VaultRecoveryKeyOf("Anthropic Custom")
 
 	h.click(t, h.m.VaultRecoveryAction())
 	h.settle(t)
@@ -215,7 +221,7 @@ func TestVaultRecoveryLaterThenAbsent(t *testing.T) {
 	kc := installFakeKeychain(t, dataDir, seedUnreadableKey(t, dataDir))
 	kc.reply = func() ([]byte, error) { return nil, vault.ErrLegacyKeyAbsent }
 	h := bootRecoveryHarness(t, dataDir, state.DefaultPreferences(), setproviders.SSHRecovery{})
-	items := h.m.VaultRecoveryKeysOf("Anthropic Custom")
+	items := h.m.VaultRecoveryKeyOf("Anthropic Custom")
 
 	h.click(t, h.m.VaultRecoveryLater())
 	if kc.calls != 0 || !h.app.Prefs.VaultRecoveryPrompted || h.tester.HasText(h.m.VaultRecoveryTitle()) || !h.tester.HasText(h.m.VaultRecoveryBanner(items)) {
@@ -251,8 +257,8 @@ func TestVaultRecoveryNamesSSHHosts(t *testing.T) {
 	locked, merged := 1, 3
 	ssh := setproviders.SSHRecovery{
 		Locked:     func() int { return locked },
-		Retry:      func() (int, error) { locked = 0; return 2, nil },
-		TakeMerged: func() int { n := merged; merged = 0; return n },
+		Retry:      func() (int, int, error) { locked = 0; return 2, 0, nil },
+		TakeMerged: func() (int, int) { n := merged; merged = 0; return n, 0 },
 	}
 	h := bootRecoveryHarness(t, dataDir, state.DefaultPreferences(), ssh)
 	if got := h.toastTitles(); !slices.Contains(got, h.m.VaultRecoveryDone(h.m.VaultRecoverySSHHosts(3))) {
@@ -269,5 +275,44 @@ func TestVaultRecoveryNamesSSHHosts(t *testing.T) {
 	}
 	if h.tester.HasText(h.m.VaultRecoveryBanner(h.m.VaultRecoverySSHLibraries(1))) {
 		t.Fatal("主机库都并回来后横幅应撤掉")
+	}
+}
+
+// SSH 主机库并好了却没能写回（磁盘满了、目录只读）：说清没写回、备份都在；钥匙串已读过也留着「找回」，处理好后再点一次就写回，不再读钥匙串。
+func TestVaultRecoverySSHWriteFailureCanRetry(t *testing.T) {
+	dataDir := t.TempDir()
+	kc := installFakeKeychain(t, dataDir, make([]byte, vault.KeyBytes))
+	locked, writable := 1, false
+	ssh := setproviders.SSHRecovery{
+		Locked: func() int { return locked },
+		Retry: func() (int, int, error) {
+			if !writable {
+				return 0, 0, errors.New("sshhost: merged hosts not saved: read-only file system")
+			}
+			locked = 0
+			return 2, 1, nil
+		},
+	}
+	h := bootRecoveryHarness(t, dataDir, state.DefaultPreferences(), ssh)
+	libs := h.m.VaultRecoverySSHLibraries(1)
+	h.click(t, h.m.VaultRecoveryAction())
+	h.settle(t)
+	if got := h.toastTitles(); !slices.Equal(got, []string{h.m.VaultRecoverySSHSaveFailed()}) {
+		t.Fatalf("没写回时应说清原因与下一步，toasts=%q", got)
+	}
+	if setproviders.VaultRecoverable(h.app) || !h.tester.HasText(h.m.VaultRecoveryBanner(libs)) {
+		t.Fatalf("钥匙串已读过，但主机库没写回时横幅仍应留着「找回」，texts=%q", h.tester.Texts())
+	}
+
+	writable = true
+	h.app.PendingToasts = nil
+	h.click(t, h.m.VaultRecoveryAction())
+	h.settle(t)
+	want := h.m.VaultRecoveryDone(h.m.VaultRecoveryJoin(h.m.VaultRecoverySSHHosts(2), h.m.VaultRecoverySSHHostsUpdated(1)))
+	if got := h.toastTitles(); !slices.Equal(got, []string{want}) || kc.calls != 1 {
+		t.Fatalf("再点「找回」应写回且不再读钥匙串，calls=%d toasts=%q", kc.calls, got)
+	}
+	if h.tester.HasText(h.m.VaultRecoveryBanner(libs)) {
+		t.Fatal("写回后横幅应撤掉")
 	}
 }

@@ -46,6 +46,8 @@ func TestLocalFilePath(t *testing.T) {
 		"file:///tmp/My%20Site/a.html": "/tmp/My Site/a.html",
 		"FILE:///tmp/a.html":           "/tmp/a.html",
 		"file:///C:/Users/demo/a.html": "C:/Users/demo/a.html",
+		"file://server/share/a.html":   "//server/share/a.html",
+		"file://localhost/tmp/a.html":  "/tmp/a.html",
 		"/tmp/plain.html":              "/tmp/plain.html",
 		"  /tmp/spaced.html  ":         "/tmp/spaced.html",
 	} {

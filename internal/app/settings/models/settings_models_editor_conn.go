@@ -123,6 +123,13 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 		store := setproviders.EnsureProviderStore(a.app)
 		return store != nil && store.KeyUnreadable(providerID)
 	})
+	keyRecoverable := ui.NewMemo(func() bool {
+		_ = a.app.Signals.Watch(kit.DomainSettings)
+		return setproviders.VaultRecoveryActionable(a.app, a.host.Providers)
+	})
+	keyPlaceholder := func() string {
+		return providerKeyPlaceholder(m, keyUnreadable.Get(), keyRecoverable.Get(), hasSavedKey.Get())
+	}
 	testSnap := ui.NewMemo(func() providerTestSnap {
 		_ = a.app.Signals.Watch(kit.DomainSettings)
 		return a.readProviderTestSnap(providerID)
@@ -198,7 +205,7 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 							boxKey:      "provider-key-box-" + providerID,
 							inputKey:    "provider-key-input-" + providerID,
 							label:       "API Key",
-							placeholder: func() string { return providerKeyPlaceholder(m, keyUnreadable.Get(), hasSavedKey.Get()) },
+							placeholder: keyPlaceholder,
 							value:       keySig,
 							showPlain:   showKeySig,
 							ref:         &st.KeyH,
@@ -292,9 +299,11 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 }
 
 // providerKeyPlaceholder 选 API Key 输入框的占位。盘上还留着这家的 Key 却读不出来时不能再说「已保存」，
-// 因为用户会以为能用，发消息才吃到上游的 401。
-func providerKeyPlaceholder(m locales.Messages, unreadable, saved bool) string {
+// 因为用户会以为能用，发消息才吃到上游的 401；还能找回时先指去上方的「找回」，免得用户白白重填。
+func providerKeyPlaceholder(m locales.Messages, unreadable, recoverable, saved bool) string {
 	switch {
+	case unreadable && recoverable:
+		return m.ProviderKeyRecoverablePlaceholder()
 	case unreadable:
 		return m.ProviderKeyUnreadablePlaceholder()
 	case saved:

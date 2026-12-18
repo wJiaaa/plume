@@ -13557,6 +13557,24 @@ func (msgs Messages) ProviderKeyUnreadablePlaceholder() string {
 	return Catalog.Format(msgs.locale, "providerKeyUnreadablePlaceholder", nil)
 }
 
+// ProviderKeyRecoverablePlaceholder says "暂时读不出来，可以先点上方的「找回」"
+// in the language the app shows.
+//
+// API key field placeholder when the saved key cannot be read yet but may
+// be recovered from v0.3.11.
+func ProviderKeyRecoverablePlaceholder() string {
+	return Catalog.Say("providerKeyRecoverablePlaceholder", nil)
+}
+
+// ProviderKeyRecoverablePlaceholder says "暂时读不出来，可以先点上方的「找回」"
+// in the language of msgs.
+//
+// API key field placeholder when the saved key cannot be read yet but may
+// be recovered from v0.3.11.
+func (msgs Messages) ProviderKeyRecoverablePlaceholder() string {
+	return Catalog.Format(msgs.locale, "providerKeyRecoverablePlaceholder", nil)
+}
+
 // ProviderKeysUnreadableNotice says "有供应商已保存的 API Key 读不出来，请到「设置 › 模型」重新填写。"
 // in the language the app shows.
 func ProviderKeysUnreadableNotice() string {
@@ -13713,7 +13731,7 @@ func (msgs Messages) VaultRecoveryStoreMac() string {
 	return Catalog.Format(msgs.locale, "vaultRecoveryStoreMac", nil)
 }
 
-// VaultRecoveryStoreWindows says "系统凭据管理器"
+// VaultRecoveryStoreWindows says "Windows 凭据管理器"
 // in the language the app shows.
 //
 // Name of the system credential store on Windows, used inside other
@@ -13722,7 +13740,7 @@ func VaultRecoveryStoreWindows() string {
 	return Catalog.Say("vaultRecoveryStoreWindows", nil)
 }
 
-// VaultRecoveryStoreWindows says "系统凭据管理器"
+// VaultRecoveryStoreWindows says "Windows 凭据管理器"
 // in the language of msgs.
 //
 // Name of the system credential store on Windows, used inside other
@@ -13801,6 +13819,22 @@ func (msgs Messages) VaultRecoveryKeysOf(names string) string {
 	return Catalog.Format(msgs.locale, "vaultRecoveryKeysOf", map[string]any{"names": names})
 }
 
+// VaultRecoveryKeyOf says "{names} 的 API Key"
+// in the language the app shows.
+//
+// Recovery item naming the one provider whose API key is affected.
+func VaultRecoveryKeyOf(names string) string {
+	return Catalog.Say("vaultRecoveryKeyOf", map[string]any{"names": names})
+}
+
+// VaultRecoveryKeyOf says "{names} 的 API Key"
+// in the language of msgs.
+//
+// Recovery item naming the one provider whose API key is affected.
+func (msgs Messages) VaultRecoveryKeyOf(names string) string {
+	return Catalog.Format(msgs.locale, "vaultRecoveryKeyOf", map[string]any{"names": names})
+}
+
 // VaultRecoverySSHHosts says "{count} 台 SSH 主机"
 // in the language the app shows.
 func VaultRecoverySSHHosts(count int) string {
@@ -13811,6 +13845,24 @@ func VaultRecoverySSHHosts(count int) string {
 // in the language of msgs.
 func (msgs Messages) VaultRecoverySSHHosts(count int) string {
 	return Catalog.Format(msgs.locale, "vaultRecoverySSHHosts", map[string]any{"count": count})
+}
+
+// VaultRecoverySSHHostsUpdated says "{count} 台 SSH 主机的最近改动"
+// in the language the app shows.
+//
+// Recovery item for existing SSH hosts that were replaced by their newer
+// saved version.
+func VaultRecoverySSHHostsUpdated(count int) string {
+	return Catalog.Say("vaultRecoverySSHHostsUpdated", map[string]any{"count": count})
+}
+
+// VaultRecoverySSHHostsUpdated says "{count} 台 SSH 主机的最近改动"
+// in the language of msgs.
+//
+// Recovery item for existing SSH hosts that were replaced by their newer
+// saved version.
+func (msgs Messages) VaultRecoverySSHHostsUpdated(count int) string {
+	return Catalog.Format(msgs.locale, "vaultRecoverySSHHostsUpdated", map[string]any{"count": count})
 }
 
 // VaultRecoverySSHLibraries says "{count} 份 SSH 主机库"
@@ -13909,6 +13961,42 @@ func (msgs Messages) VaultRecoveryUndecryptable(left string) string {
 	return Catalog.Format(msgs.locale, "vaultRecoveryUndecryptable", map[string]any{"left": left})
 }
 
+// VaultRecoverySaveFailed says "没能读写 Plume …"
+// in the language the app shows.
+//
+// Error toast when the recovered master key could not be saved, so nothing
+// was changed.
+func VaultRecoverySaveFailed() string {
+	return Catalog.Say("vaultRecoverySaveFailed", nil)
+}
+
+// VaultRecoverySaveFailed says "没能读写 Plume …"
+// in the language of msgs.
+//
+// Error toast when the recovered master key could not be saved, so nothing
+// was changed.
+func (msgs Messages) VaultRecoverySaveFailed() string {
+	return Catalog.Format(msgs.locale, "vaultRecoverySaveFailed", nil)
+}
+
+// VaultRecoverySSHSaveFailed says "找回的 SSH …"
+// in the language the app shows.
+//
+// Error toast when merged SSH hosts could not be written back to the host
+// library.
+func VaultRecoverySSHSaveFailed() string {
+	return Catalog.Say("vaultRecoverySSHSaveFailed", nil)
+}
+
+// VaultRecoverySSHSaveFailed says "找回的 SSH …"
+// in the language of msgs.
+//
+// Error toast when merged SSH hosts could not be written back to the host
+// library.
+func (msgs Messages) VaultRecoverySSHSaveFailed() string {
+	return Catalog.Format(msgs.locale, "vaultRecoverySSHSaveFailed", nil)
+}
+
 // VaultRecoveryBanner says "暂时读不出来：{items}。原样留着没删，如果是在 v0.3.11 …"
 // in the language the app shows.
 //
@@ -13937,6 +14025,24 @@ func VaultRecoveryNotice() string {
 // in the language of msgs.
 func (msgs Messages) VaultRecoveryNotice() string {
 	return Catalog.Format(msgs.locale, "vaultRecoveryNotice", nil)
+}
+
+// ProviderVaultKeyDamagedBanner says "数据目录里的主密钥文件 vault.key 已损坏，已保存的 API Key …"
+// in the language the app shows.
+//
+// Warning banner in Settings › Models when the master key file itself is
+// damaged.
+func ProviderVaultKeyDamagedBanner() string {
+	return Catalog.Say("providerVaultKeyDamagedBanner", nil)
+}
+
+// ProviderVaultKeyDamagedBanner says "数据目录里的主密钥文件 vault.key 已损坏，已保存的 API Key …"
+// in the language of msgs.
+//
+// Warning banner in Settings › Models when the master key file itself is
+// damaged.
+func (msgs Messages) ProviderVaultKeyDamagedBanner() string {
+	return Catalog.Format(msgs.locale, "providerVaultKeyDamagedBanner", nil)
 }
 
 // ProviderLegacyImportTitle says "从旧版 Plume 导入"
@@ -25103,18 +25209,6 @@ func SshApprovalTitle() string {
 // in the language of msgs.
 func (msgs Messages) SshApprovalTitle() string {
 	return Catalog.Format(msgs.locale, "sshApprovalTitle", nil)
-}
-
-// SshHostsRecoveredToast says "SSH 主机库解不开，原文件已另存为 {file}。"
-// in the language the app shows.
-func SshHostsRecoveredToast(file string) string {
-	return Catalog.Say("sshHostsRecoveredToast", map[string]any{"file": file})
-}
-
-// SshHostsRecoveredToast says "SSH 主机库解不开，原文件已另存为 {file}。"
-// in the language of msgs.
-func (msgs Messages) SshHostsRecoveredToast(file string) string {
-	return Catalog.Format(msgs.locale, "sshHostsRecoveredToast", map[string]any{"file": file})
 }
 
 // SshApprovalNotice says "ssh_run 每条命令均须人工确认，无视自动批准与完全访问权限档。可直接修改命令后批准。"

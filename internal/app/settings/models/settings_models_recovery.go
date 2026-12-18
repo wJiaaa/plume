@@ -1,4 +1,5 @@
-// settings_models_recovery.go 渲染密钥库读不出时的提示：启动时「找回 v0.3.11 保存的密钥」说明弹窗，以及「设置 › 模型」顶部的横幅与「找回」入口。
+// settings_models_recovery.go 渲染密钥库读不出时的提示：启动时「找回 v0.3.11 保存的密钥」说明弹窗（挂在主窗常驻浮层，不随设置开关），
+// 以及「设置 › 模型」顶部的横幅与「找回」入口。
 package models
 
 import (
@@ -18,10 +19,11 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// vaultBanner 是设置页密钥库横幅要说的事：整个密钥库读不了；读不出的数据可能找得回（items 点名，busy 表示正在读系统凭据库）；
-// 或者找不回了，只点名哪几家供应商的 Key 解不开（names 以 \x00 分隔）。
+// vaultBanner 是设置页密钥库横幅要说的事：整个密钥库读不了（keyDamaged 表示是主密钥文件本身坏了）；
+// 读不出的数据现在点「找回」有用（items 点名，busy 表示正在读系统凭据库）；或者找不回了，只点名哪几家供应商的 Key 解不开（names 以 \x00 分隔）。
 type vaultBanner struct {
 	wholeVault  bool
+	keyDamaged  bool
 	recoverable bool
 	busy        bool
 	items       string
@@ -36,9 +38,9 @@ func (a *view) buildVaultBanner(m locales.Messages) {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		store := setproviders.EnsureProviderStore(a.app)
 		if store != nil && store.VaultUnreadable() {
-			return vaultBanner{wholeVault: true}
+			return vaultBanner{wholeVault: true, keyDamaged: setproviders.VaultKeyDamaged(a.app)}
 		}
-		if setproviders.VaultRecoverable(a.app) {
+		if setproviders.VaultRecoveryActionable(a.app, a.host.Providers) {
 			if needs := setproviders.VaultRecoveryNeeds(a.app, a.host.Providers); !needs.Empty() {
 				return vaultBanner{recoverable: true, busy: setproviders.VaultRecoveryBusy(a.host.Providers), items: needs.Describe(m)}
 			}
@@ -63,6 +65,8 @@ func (a *view) buildVaultBanner(m locales.Messages) {
 			Icon: icons.CircleAlert,
 			Detail: func() string {
 				switch {
+				case b.keyDamaged:
+					return m.ProviderVaultKeyDamagedBanner()
 				case b.wholeVault:
 					return m.ProviderVaultUnreadableBanner()
 				case b.recoverable:
@@ -88,11 +92,12 @@ func (a *view) buildVaultBanner(m locales.Messages) {
 }
 
 // buildVaultRecoveryDialog 渲染启动时的「找回 v0.3.11 保存的密钥」说明弹窗：先讲清哪些数据读不出、点「找回」后系统会弹什么，
-// 再由用户决定找回还是稍后（Esc 与点遮罩都算稍后）。正在读系统凭据库时按钮停用、弹窗不能关，免得授权框还没答完又点一次。
+// 再由用户决定找回还是稍后（Esc 与点遮罩都算稍后）。正在读系统凭据库时按钮停用、弹窗不能关，免得授权框还没答完又点一次；
+// 忙碌态随读取器更新，不放进重建弹窗的键里，否则点「找回」时整个弹窗会重建、重播一次打开动画。
 func (a *view) buildVaultRecoveryDialog() {
 	c := ui.Current()
 	type dialogKey struct {
-		open, busy bool
+		open       bool
 		items, loc string
 	}
 	ui.DynamicOn(func() dialogKey {
@@ -103,12 +108,7 @@ func (a *view) buildVaultRecoveryDialog() {
 			return dialogKey{}
 		}
 		loc := c.Locale()
-		return dialogKey{
-			open:  true,
-			busy:  setproviders.VaultRecoveryBusy(h),
-			items: setproviders.VaultRecoveryNeeds(a.app, h).Describe(locales.In(loc)),
-			loc:   loc,
-		}
+		return dialogKey{open: true, items: setproviders.VaultRecoveryNeeds(a.app, h).Describe(locales.In(loc)), loc: loc}
 	}, func(k dialogKey) {
 		if !k.open {
 			return
@@ -118,25 +118,27 @@ func (a *view) buildVaultRecoveryDialog() {
 		inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 		mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
-			DialogKey:  "vault-recovery-dialog",
-			BlockClose: func() bool { return k.busy },
-			Icon:       icons.ShieldCheck,
-			IconColor:  r.Peek().Accent,
-			Title:      m.VaultRecoveryTitle(),
-			Detail:     m.VaultRecoveryDetail(setproviders.VaultRecoveryStoreName(m), k.items),
+			DialogKey: "vault-recovery-dialog",
+			Busy: func() bool {
+				_ = a.app.Signals.Watch(kit.DomainOverlays)
+				return setproviders.VaultRecoveryBusy(a.host.Providers)
+			},
+			BusyLabel:   m.VaultRecoveryBusy(),
+			Icon:        icons.ShieldCheck,
+			IconColorOf: func(cur theme.Palette) s.Color { return cur.Accent },
+			Title:       m.VaultRecoveryTitle(),
+			Detail:      m.VaultRecoveryDetail(setproviders.VaultRecoveryStoreName(m), k.items),
 			Body: func() {
 				ui.Text(setproviders.VaultRecoveryHint(m)).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(inkCol))
 				ui.Text(m.VaultRecoveryLaterHint()).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.TextColor(mutedCol))
 			},
-			CancelKey:       "vault-recovery-later",
-			CancelLabel:     func() string { return m.VaultRecoveryLater() },
-			CancelDisabled:  k.busy,
-			ConfirmKey:      "vault-recovery-go",
-			ConfirmLabel:    recoverLabel(m, k.busy),
-			ConfirmTone:     overlay.DialogTonePrimary,
-			ConfirmDisabled: k.busy,
-			OnCancel:        func() { setproviders.DismissVaultRecovery(a.app, a.host.Providers) },
-			OnConfirm:       func() { setproviders.RecoverVaultKeys(a.app, a.host.Providers) },
+			CancelKey:    "vault-recovery-later",
+			CancelLabel:  func() string { return m.VaultRecoveryLater() },
+			ConfirmKey:   "vault-recovery-go",
+			ConfirmLabel: m.VaultRecoveryAction(),
+			ConfirmTone:  overlay.DialogTonePrimary,
+			OnCancel:     func() { setproviders.DismissVaultRecovery(a.app, a.host.Providers) },
+			OnConfirm:    func() { setproviders.RecoverVaultKeys(a.app, a.host.Providers) },
 		})
 	})
 }

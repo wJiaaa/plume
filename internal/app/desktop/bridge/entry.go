@@ -15,6 +15,7 @@ type Host struct {
 	HasPluginModalOpen           func() bool
 	HasSettingsChildOverlay      func() bool
 	HasSettingsCommandsOverlay   func() bool
+	HasVaultRecoveryDialog       func() bool
 	IsOpenAtLogin                func() bool
 	NotifyPopoutWindows          func()
 	OnMainWindowFocused          func()

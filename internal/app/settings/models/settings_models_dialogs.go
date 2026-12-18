@@ -24,7 +24,6 @@ import (
 
 func (a *view) buildSettingsModelsOverlays() {
 	// 找回说明弹窗在启动时就要弹，不随「设置 › 模型」开关。
-	a.buildVaultRecoveryDialog()
 	c := ui.Current()
 	type overlayKey struct {
 		on  bool

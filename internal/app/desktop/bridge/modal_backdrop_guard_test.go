@@ -49,3 +49,17 @@ func TestRetryBackdropAndNavigationFollowWindowOwner(t *testing.T) {
 		t.Fatal("主窗的重试确认应压暗标题按钮并阻塞主窗导航")
 	}
 }
+
+// 启动时的「找回 v0.3.11 保存的密钥」说明弹窗是全局模态：开着时压暗标题按钮，菜单、托盘、深链与 Cmd+, 都不能把它顶掉。
+func TestVaultRecoveryDialogBlocksNavigation(t *testing.T) {
+	a := &state.App{}
+	open := false
+	h := &deskbridge.Host{HasVaultRecoveryDialog: func() bool { return open }}
+	if deskbridge.HasModalBackdropOpen(a, h) || deskbridge.HasBlockingNavModal(a, h, true, true) {
+		t.Fatal("说明弹窗没开时不应阻塞")
+	}
+	open = true
+	if !deskbridge.HasModalBackdropOpen(a, h) || !deskbridge.HasBlockingNavModal(a, h, true, true) {
+		t.Fatal("说明弹窗开着时应压暗标题按钮并阻塞导航")
+	}
+}

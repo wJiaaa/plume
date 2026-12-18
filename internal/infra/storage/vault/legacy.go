@@ -14,7 +14,8 @@
 //
 // vault.legacy.json 什么时候可以删：找回后 credentials.json 与 SSH 主机库会马上改用 vault.key 重新加密，
 // 但网页搜索、MCP 等插件的密钥要等它们下次保存才会重新加密，在那之前还靠这个文件解开。
-// 删了它，这些还没迁过来的密文就得再点一次「找回」去读凭据库（凭据库里的条目还在的话）。
+// 所以要等这些插件的设置都重新保存过才能删；提前删了，没迁过来的插件密钥就读不出，
+// 而 API Key 与 SSH 主机都已迁完时设置页不会再出「找回」，只能重新填写。
 package vault
 
 import (
@@ -29,6 +30,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"plume/internal/infra/storage/atomicfile"
 )
@@ -46,15 +48,21 @@ type LegacyKeySource struct {
 // ErrLegacyKeyAbsent 表示这个来源确定没有旧主密钥，再读也不会变。
 var ErrLegacyKeyAbsent = errors.New("vault: no legacy master key in this source")
 
-// errLegacyStateBroken 表示 vault.legacy.json 存在却读不出或格式不对：不覆写它，免得冲掉里面已找回的旧主密钥。
-var errLegacyStateBroken = errors.New("vault: vault.legacy.json unreadable, left untouched")
+// errLegacyStateCorrupt 表示 vault.legacy.json 读得出、内容却不是合法的记录。
+var errLegacyStateCorrupt = errors.New("vault: vault.legacy.json is corrupt")
 
 // LegacyOutcome 是一次找回的结果。
 type LegacyOutcome struct {
-	// Found 是这次新找回的旧主密钥把数。
+	// Found 是这次新找回、并已记进 vault.legacy.json 的旧主密钥把数。
 	Found int
-	// Err 汇总这次没读成的来源（用户拒绝授权、密钥环锁着等）或没能记进 vault.legacy.json 的错误，都可以稍后再试。
-	Err error
+	// Held 报告找回后这个数据目录有没有可用的旧主密钥（这次或以前找回的），调用方据此决定要不要重新加载、再并一次 SSH 主机库。
+	Held bool
+	// ReadErr 汇总这次没读成的来源（用户拒绝授权、密钥环锁着等），这些来源之后还可以再读。
+	ReadErr error
+	// SaveErr 是找回记录没能读写的错误（磁盘满了、没有写入权限等）。这时这次读到的旧主密钥先不拿来解密、数据一处都不改：
+	// 要是先拿来用，这次能解开、重启后又解不开，用户会以为找回了，其实没有。读到的结果留在本进程里，
+	// 用户处理好再点「找回」只重试写盘，不再读凭据库。
+	SaveErr error
 }
 
 // legacyStateFileName 记录已找回的旧主密钥与各来源的结果。
@@ -76,10 +84,16 @@ var (
 
 // legacyState 是一个数据目录已找回的旧主密钥与各来源的结果，从 vault.legacy.json 读出后在进程里缓存。
 type legacyState struct {
-	keys   [][]byte
+	keys [][]byte
+	// saved 是 keys 里已记进 vault.legacy.json 的把数（keys 只增不减，前 saved 把已落盘）。只拿落了盘的去解密，
+	// 见 LegacyOutcome.SaveErr。
+	saved  int
 	found  map[string]bool
 	absent map[string]bool
-	broken bool
+	// dirty 表示读到的结果还有没记进 vault.legacy.json 的：下次「找回」只重试写盘，不再读凭据库，免得用户再答一次授权框。
+	dirty bool
+	// loadErr 非空表示 vault.legacy.json 在、却读不出或内容不对：理清之前不覆写它，免得冲掉里面已找回的旧主密钥。
+	loadErr error
 }
 
 // SetLegacyKeySources 注册进程级旧主密钥来源，找回时按顺序读；不传即关闭（无凭据库环境与测试隔离）。
@@ -100,11 +114,15 @@ func cleanDataDir(dataDir string) string {
 	return filepath.Clean(strings.TrimSpace(dataDir))
 }
 
-// LegacyRecoverable 报告还有没有来源值得去读：有来源既没读到过旧主密钥、也没确定没有。只看记录，不碰凭据库。
+// LegacyRecoverable 报告再点「找回」还有没有用：有来源既没读到过旧主密钥、也没确定没有，或者读到的还没能记下来。
+// 只看记录，不碰凭据库。
 func LegacyRecoverable(dataDir string) bool {
 	legacyMu.Lock()
 	defer legacyMu.Unlock()
 	st := legacyStateLocked(cleanDataDir(dataDir))
+	if st.dirty {
+		return true
+	}
 	for _, src := range legacySources {
 		if src.Read != nil && !st.found[src.Name] && !st.absent[src.Name] {
 			return true
@@ -121,7 +139,13 @@ func RecoverLegacyKeys(dataDir string) LegacyOutcome {
 	dir := cleanDataDir(dataDir)
 
 	legacyMu.Lock()
-	st := legacyStateLocked(dir)
+	st, err := settleLegacyStateLocked(dir)
+	if err != nil {
+		// 找回记录读不出时不去读凭据库：读到了也记不下来，白让用户答一次授权框。
+		held := st.saved > 0
+		legacyMu.Unlock()
+		return LegacyOutcome{Held: held, SaveErr: err}
+	}
 	var todo []LegacyKeySource
 	for _, src := range legacySources {
 		if src.Read != nil && !st.found[src.Name] && !st.absent[src.Name] {
@@ -151,32 +175,55 @@ func RecoverLegacyKeys(dataDir string) LegacyOutcome {
 		}
 	}
 
-	var out LegacyOutcome
+	out := LegacyOutcome{ReadErr: errors.Join(errs...)}
 	legacyMu.Lock()
 	defer legacyMu.Unlock()
 	st = legacyStateLocked(dir)
 	for _, r := range results {
 		if r.key == nil {
 			st.absent[r.name] = true
-			continue
+		} else {
+			st.add(r.key)
+			st.found[r.name] = true
 		}
-		if st.add(r.key) {
-			out.Found++
-		}
-		st.found[r.name] = true
+		st.dirty = true
 	}
-	if len(results) > 0 {
+	if st.dirty {
 		if err := st.persist(dir); err != nil {
-			// 没记下来就当这些来源还没有结果，下次「找回」再读；已找回的旧主密钥本进程照样能用。
-			for _, r := range results {
-				delete(st.found, r.name)
-				delete(st.absent, r.name)
-			}
-			errs = append(errs, err)
+			out.SaveErr = err
+		} else {
+			out.Found = len(st.keys) - st.saved
+			st.saved = len(st.keys)
+			st.dirty = false
 		}
 	}
-	out.Err = errors.Join(errs...)
+	out.Held = st.saved > 0
 	return out
+}
+
+// settleLegacyStateLocked 在找回前理清 vault.legacy.json：上次读不出就重读一次（用户可能已修好权限）；
+// 内容坏了就把它原样改名另存为 vault.legacy.json.broken-<纳秒>、从空记录重新开始，坏文件留给人工排查、不删；
+// 还是读不出就返回错误。
+func settleLegacyStateLocked(dir string) (*legacyState, error) {
+	if st := legacyStateLocked(dir); st.loadErr == nil {
+		return st, nil
+	}
+	delete(legacyStates, dir)
+	st := legacyStateLocked(dir)
+	if st.loadErr == nil {
+		return st, nil
+	}
+	if !errors.Is(st.loadErr, errLegacyStateCorrupt) {
+		return st, st.loadErr
+	}
+	path := filepath.Join(dir, legacyStateFileName)
+	aside := fmt.Sprintf("%s.broken-%d", path, time.Now().UnixNano())
+	if err := atomicfile.RenameWithRetry(path, aside); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return st, err
+	}
+	fresh := newLegacyState()
+	legacyStates[dir] = fresh
+	return fresh, nil
 }
 
 // legacyKeys 返回这个数据目录已找回的旧主密钥，只读 vault.legacy.json，从不碰凭据库。
@@ -184,8 +231,8 @@ func legacyKeys(dataDir string) [][]byte {
 	legacyMu.Lock()
 	defer legacyMu.Unlock()
 	st := legacyStateLocked(cleanDataDir(dataDir))
-	out := make([][]byte, len(st.keys))
-	for i, k := range st.keys {
+	out := make([][]byte, st.saved)
+	for i, k := range st.keys[:st.saved] {
 		out[i] = bytes.Clone(k)
 	}
 	return out
@@ -198,16 +245,18 @@ func legacyStateLocked(dir string) *legacyState {
 	if st := legacyStates[dir]; st != nil {
 		return st
 	}
-	st := &legacyState{found: map[string]bool{}, absent: map[string]bool{}}
+	st := newLegacyState()
 	legacyStates[dir] = st
 	raw, err := os.ReadFile(filepath.Join(dir, legacyStateFileName))
 	if err != nil {
-		st.broken = !errors.Is(err, os.ErrNotExist)
+		if !errors.Is(err, os.ErrNotExist) {
+			st.loadErr = err
+		}
 		return st
 	}
 	var doc legacyFile
-	if json.Unmarshal(raw, &doc) != nil {
-		st.broken = true
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		st.loadErr = fmt.Errorf("%w: %v", errLegacyStateCorrupt, err)
 		return st
 	}
 	for _, h := range doc.Keys {
@@ -221,23 +270,27 @@ func legacyStateLocked(dir string) *legacyState {
 	for _, name := range doc.Absent {
 		st.absent[name] = true
 	}
+	st.saved = len(st.keys)
 	return st
 }
 
-// add 记下一把旧主密钥，返回它是不是新的。
-func (st *legacyState) add(key []byte) bool {
+func newLegacyState() *legacyState {
+	return &legacyState{found: map[string]bool{}, absent: map[string]bool{}}
+}
+
+// add 记下一把旧主密钥，已有同样的就不重复记。
+func (st *legacyState) add(key []byte) {
 	for _, k := range st.keys {
 		if bytes.Equal(k, key) {
-			return false
+			return
 		}
 	}
 	st.keys = append(st.keys, bytes.Clone(key))
-	return true
 }
 
 func (st *legacyState) persist(dir string) error {
-	if st.broken {
-		return errLegacyStateBroken
+	if st.loadErr != nil {
+		return st.loadErr
 	}
 	doc := legacyFile{Found: sortedNames(st.found), Absent: sortedNames(st.absent)}
 	for _, k := range st.keys {

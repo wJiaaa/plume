@@ -1,9 +1,11 @@
 // vault_recovery.go 负责找回 v0.3.11 存在系统凭据库里的旧主密钥：启动时先用一次说明弹窗讲清为什么会弹系统授权框，
-// 用户点「找回」才去读；读完重新加载供应商 Key、把挪旁的 SSH 主机库再并一次，再用一句话说清找回了哪些、还差哪些、接下来怎么办。
+// 用户点「找回」才去读；读完重新加载供应商 Key、把挪旁的 SSH 主机库再并一次，再说清找回了哪些、还差哪些、接下来怎么办。
+// 写盘失败（找回记录或 SSH 主机库没能写进数据目录）单独说，因为那时数据一处都没改，用户处理好磁盘或权限后再点一次就行。
 package providers
 
 import (
 	"cmp"
+	"errors"
 	"runtime"
 	"slices"
 	"strings"
@@ -20,17 +22,19 @@ import (
 type SSHRecovery struct {
 	// Locked 返回还没并回来的挪旁主机库份数，只数文件、不解密。
 	Locked func() int
-	// Retry 在拿回旧主密钥后把挪旁的主机库再并一次，返回这次并回来的主机数。
-	Retry func() (int, error)
-	// TakeMerged 返回打开主机库时已并回来、还没提示过的主机数，并清零。
-	TakeMerged func() int
+	// Retry 在拿回旧主密钥后把挪旁的主机库再并一次，返回新加回来的主机台数与改用较新版本的已有主机台数；没能写回主机库时返回错误。
+	Retry func() (added, updated int, err error)
+	// TakeMerged 返回打开主机库时已并回来、还没提示过的结果（新加回来的台数、改用较新版本的台数）并清零。
+	TakeMerged func() (added, updated int)
 }
 
-// vaultRecovery 是找回流程的界面状态，只在主线程读写；sshLocked 缓存挪旁主机库份数，免得界面每次重算都去列目录。
+// vaultRecovery 是找回流程的界面状态，只在主线程读写。sshLocked 缓存挪旁主机库份数，免得界面每次重算都去列目录；
+// sshRetry 表示这个进程里 SSH 主机库并好了却没能写回：系统凭据库就算都读过了，也值得让用户处理好磁盘后再点「找回」。
 type vaultRecovery struct {
 	dialogOpen bool
 	busy       bool
 	sshLocked  int
+	sshRetry   bool
 }
 
 // RecoveryNeeds 是还读不出、可能找得回的数据：哪几家供应商的 API Key（显示名），几份挪旁的 SSH 主机库。
@@ -46,7 +50,7 @@ func (n RecoveryNeeds) Empty() bool { return len(n.Providers) == 0 && n.SSHLibra
 func (n RecoveryNeeds) Describe(m locales.Messages) string {
 	var parts []string
 	if len(n.Providers) > 0 {
-		parts = append(parts, m.VaultRecoveryKeysOf(strings.Join(n.Providers, m.SidxListSep())))
+		parts = append(parts, keysOf(m, n.Providers))
 	}
 	if n.SSHLibraries > 0 {
 		parts = append(parts, m.VaultRecoverySSHLibraries(n.SSHLibraries))
@@ -58,13 +62,16 @@ func (n RecoveryNeeds) Describe(m locales.Messages) string {
 // 还有读不出的数据、又还能去系统凭据库找回时，第一次遇到就弹说明弹窗，之后只在「设置 › 模型」留「找回」入口，不再自动弹。
 func CheckVaultRecovery(a *state.App, h *Host) {
 	v := newView(a, h)
+	// 先读一次找回记录（只读 vault.legacy.json 并缓存），免得第一次打开「设置 › 模型」时才在界面线程里读盘。
+	recoverable := VaultRecoverable(a)
 	v.refreshSSHLocked()
 	if take := v.host.SSHRecovery.TakeMerged; take != nil {
-		if n := take(); n > 0 {
-			a.PushToast(ui.Toast{Title: locales.VaultRecoveryDone(locales.VaultRecoverySSHHosts(n)), Type: "success"})
+		if added, updated := take(); added+updated > 0 {
+			m := locales.In(locales.ActiveLocale())
+			a.PushToast(ui.Toast{Title: m.VaultRecoveryDone(joinRecoveryItems(m, sshHostItems(m, added, updated))), Type: "success"})
 		}
 	}
-	if a.Prefs.VaultRecoveryPrompted || !VaultRecoverable(a) || v.recoveryNeeds().Empty() {
+	if a.Prefs.VaultRecoveryPrompted || !recoverable || v.recoveryNeeds().Empty() {
 		return
 	}
 	v.host.recovery.dialogOpen = true
@@ -74,6 +81,17 @@ func CheckVaultRecovery(a *state.App, h *Host) {
 // VaultRecoverable 返回是否还有系统凭据库没读过或上次没读成（拒绝授权、密钥环上锁），不读凭据库本身。
 func VaultRecoverable(a *state.App) bool {
 	return strings.TrimSpace(a.DataDir) != "" && vault.LegacyRecoverable(a.DataDir)
+}
+
+// VaultRecoveryActionable 返回现在点「找回」有没有用：还有系统凭据库可读，或这个进程里 SSH 主机库并好了却没能写回、值得再写一次。
+func VaultRecoveryActionable(a *state.App, h *Host) bool {
+	return VaultRecoverable(a) || (h != nil && h.recovery.sshRetry)
+}
+
+// VaultKeyDamaged 返回密钥库读不了是不是因为主密钥文件 vault.key 本身坏了：这种情况重启也没用，提示要说清楚。
+func VaultKeyDamaged(a *state.App) bool {
+	store := EnsureProviderStore(a)
+	return store != nil && errors.Is(store.UnreadableError(), vault.ErrKeyInvalid)
 }
 
 // VaultRecoveryNeeds 返回还读不出、可能找得回的数据。整个密钥库读不了（权限等问题）时找回旧主密钥也无济于事，不算在内。
@@ -99,7 +117,7 @@ func DismissVaultRecovery(a *state.App, h *Host) {
 }
 
 // RecoverVaultKeys 是「找回」：后台读系统凭据库（可能弹授权框并一直等用户作答），读完回主线程重新加载 Key、再并一次 SSH 主机库并提示结果。
-// 无头测试没有主线程调度器时同步执行。
+// 无头测试没有主线程调度器时同步执行。读凭据库的系统调用取消不了，所以不绑生命周期上下文，改为回主线程前后都看应用是否已在关闭。
 func RecoverVaultKeys(a *state.App, h *Host) {
 	v := newView(a, h)
 	if v.host.recovery.busy {
@@ -108,87 +126,149 @@ func RecoverVaultKeys(a *state.App, h *Host) {
 	v.host.recovery.busy = true
 	v.markRecoveryPrompted()
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainSettings)
-	before, dir := v.recoveryNeeds(), a.DataDir
-	dispatch := a.RT.DispatchFn()
-	if dispatch == nil {
-		v.finishVaultRecovery(vault.RecoverLegacyKeys(dir), before)
+	dir := a.DataDir
+	if !a.RT.HasDispatch() {
+		v.finishVaultRecovery(vault.RecoverLegacyKeys(dir))
 		return
 	}
 	go func() {
 		out := vault.RecoverLegacyKeys(dir)
-		dispatch(func() { v.finishVaultRecovery(out, before) })
+		if appClosing(a) {
+			return
+		}
+		a.RT.Dispatch(func() { v.finishVaultRecovery(out) })
 	}()
 }
 
-func (a *view) finishVaultRecovery(out vault.LegacyOutcome, before RecoveryNeeds) {
-	h := a.host
-	hosts := 0
-	if out.Found > 0 {
-		// 加载时用找回的旧主密钥解开 Key，并先备份 credentials.json 再改用 vault.key 重新加密（见 vault.Store）。
-		_ = a.loadProviders()
-		if retry := h.SSHRecovery.Retry; retry != nil {
-			hosts, _ = retry()
-		}
-		a.refreshSSHLocked()
+// appClosing 返回应用是否已开始关闭；关闭后不再改界面状态、不再弹提示。
+func appClosing(a *state.App) bool {
+	select {
+	case <-a.RT.Closed():
+		return true
+	default:
+		return false
 	}
+}
+
+func (a *view) finishVaultRecovery(out vault.LegacyOutcome) {
+	if appClosing(a.app) {
+		return
+	}
+	h := a.host
+	res := recoveryResult{out: out}
+	// 手里有旧主密钥（这次或以前找回的）才值得重新加载；找回了哪几家按供应商 ID 在加载前后比，
+	// 等授权框期间用户删掉、清空或改名的供应商不算找回。SSH 主机库在有旧主密钥或上次没能写回时再并一次。
+	if out.Held {
+		before := a.unreadableProviderIDs()
+		// 加载时用找回的旧主密钥解开 Key，并先备份 credentials.json 再改用 vault.key 重新加密（见 vault.Store）。
+		// 加载报的错（还有 Key 读不出）已记在 store.UnreadableError，由下面的提示、横幅与主窗提示说明，这里不另行处理。
+		_ = a.loadProviders()
+		res.recovered = a.recoveredProviderNames(before)
+	}
+	if retry := h.SSHRecovery.Retry; retry != nil && (out.Held || h.recovery.sshRetry) {
+		res.hostsAdded, res.hostsUpdated, res.sshErr = retry()
+		h.recovery.sshRetry = res.sshErr != nil
+	}
+	a.refreshSSHLocked()
 	h.recovery.busy = false
 	h.recovery.dialogOpen = false
 	if store := a.ensureProviderStore(); store != nil {
 		a.dropResolvedVaultNotice(store)
-		// 确定找不回了：主窗提示从「去点找回」改成「请重新填写」，与「设置 › 模型」的横幅说法一致。
-		if a.app.ErrorText == locales.VaultRecoveryNotice() && !VaultRecoverable(a.app) {
+		// 主窗提示跟着最新情况换：确定找不回了就从「去点找回」改成「请重新填写」，与「设置 › 模型」的横幅说法一致。
+		if isVaultNotice(a.app.ErrorText) {
 			a.app.ErrorText = LoadErrorNotice(a.app, store.UnreadableError())
 		}
 	}
 	a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays, kit.DomainChat)
-	if t, ok := recoveryToast(locales.In(locales.ActiveLocale()), recoveryResult{
-		before: before, after: a.recoveryNeeds(), hosts: hosts, out: out, retryable: VaultRecoverable(a.app),
-	}); ok {
+	res.left = a.recoveryNeeds()
+	res.retryable = VaultRecoveryActionable(a.app, h)
+	for _, t := range recoveryToasts(locales.In(locales.ActiveLocale()), res) {
 		a.app.PushToast(t)
 	}
 }
 
-// recoveryResult 汇总一次「找回」前后的读不出数据、并回来的 SSH 主机数与读凭据库的结果。
+// recoveryResult 汇总一次「找回」的结果：找回了哪几家的 Key、并回来几台 SSH 主机，还读不出什么，读凭据库与写盘的结果。
 type recoveryResult struct {
-	before, after RecoveryNeeds
-	hosts         int
-	out           vault.LegacyOutcome
-	retryable     bool
+	recovered                []string
+	hostsAdded, hostsUpdated int
+	sshErr                   error
+	left                     RecoveryNeeds
+	out                      vault.LegacyOutcome
+	retryable                bool
 }
 
-// recoveryToast 用一句话说清这次找回的结果：找回了哪些，还差哪些，再点「找回」还是只能重新填写。没有要说的就不提示。
-func recoveryToast(m locales.Messages, r recoveryResult) (ui.Toast, bool) {
+// recoveryToasts 把一次找回的结果说成提示：找回了哪些、还差哪些、再点「找回」还是只能重新填写；写盘失败另起一条说原因和下一步。
+// 没有要说的就不提示。
+func recoveryToasts(m locales.Messages, r recoveryResult) []ui.Toast {
 	var got []string
-	var names []string
-	for _, name := range r.before.Providers {
-		if !slices.Contains(r.after.Providers, name) {
-			names = append(names, name)
-		}
+	if len(r.recovered) > 0 {
+		got = append(got, keysOf(m, r.recovered))
 	}
-	if len(names) > 0 {
-		got = append(got, m.VaultRecoveryKeysOf(strings.Join(names, m.SidxListSep())))
-	}
-	if r.hosts > 0 {
-		got = append(got, m.VaultRecoverySSHHosts(r.hosts))
-	}
-	gotText, left := joinRecoveryItems(m, got), r.after.Describe(m)
-	store, reason := credentialStoreNames(m)
+	got = append(got, sshHostItems(m, r.hostsAdded, r.hostsUpdated)...)
+	gotText, left := joinRecoveryItems(m, got), r.left.Describe(m)
+	var toasts []ui.Toast
 	switch {
 	case gotText != "" && left == "":
-		return ui.Toast{Title: m.VaultRecoveryDone(gotText), Type: "success"}, true
+		toasts = append(toasts, ui.Toast{Title: m.VaultRecoveryDone(gotText), Type: "success"})
 	case gotText != "" && r.retryable:
-		return ui.Toast{Title: m.VaultRecoveryPartialRetry(gotText, left), Type: "warning"}, true
+		toasts = append(toasts, ui.Toast{Title: m.VaultRecoveryPartialRetry(gotText, left), Type: "warning"})
 	case gotText != "":
-		return ui.Toast{Title: m.VaultRecoveryPartialReenter(gotText, left), Type: "warning"}, true
-	case left == "":
-		return ui.Toast{}, false
-	case r.out.Err != nil:
-		return ui.Toast{Title: m.VaultRecoveryFailed(store, reason, left), Type: "error"}, true
-	case r.out.Found == 0:
-		return ui.Toast{Title: m.VaultRecoveryAbsent(store, left), Type: "warning"}, true
-	default:
-		return ui.Toast{Title: m.VaultRecoveryUndecryptable(left), Type: "warning"}, true
+		toasts = append(toasts, ui.Toast{Title: m.VaultRecoveryPartialReenter(gotText, left), Type: "warning"})
 	}
+	if r.out.SaveErr != nil {
+		toasts = append(toasts, ui.Toast{Title: m.VaultRecoverySaveFailed(), Type: "error"})
+	}
+	if r.sshErr != nil {
+		toasts = append(toasts, ui.Toast{Title: m.VaultRecoverySSHSaveFailed(), Type: "error"})
+	}
+	if gotText != "" || left == "" || r.out.SaveErr != nil || r.sshErr != nil {
+		return toasts
+	}
+	store, reason := credentialStoreNames(m)
+	switch {
+	case r.out.ReadErr != nil:
+		return append(toasts, ui.Toast{Title: m.VaultRecoveryFailed(store, reason, left), Type: "error"})
+	case !r.out.Held:
+		return append(toasts, ui.Toast{Title: m.VaultRecoveryAbsent(store, left), Type: "warning"})
+	default:
+		return append(toasts, ui.Toast{Title: m.VaultRecoveryUndecryptable(left), Type: "warning"})
+	}
+}
+
+// keysOf 把供应商显示名说成「OpenAI、DeepSeek 的 API Key」，英文按家数分单复数。
+func keysOf(m locales.Messages, names []string) string {
+	joined := strings.Join(names, m.SidxListSep())
+	if len(names) == 1 {
+		return m.VaultRecoveryKeyOf(joined)
+	}
+	return m.VaultRecoveryKeysOf(joined)
+}
+
+// sshHostItems 把并回来的 SSH 主机说成「2 台 SSH 主机」「1 台 SSH 主机的最近改动」，没有就不说。
+func sshHostItems(m locales.Messages, added, updated int) []string {
+	var items []string
+	if added > 0 {
+		items = append(items, m.VaultRecoverySSHHosts(added))
+	}
+	if updated > 0 {
+		items = append(items, m.VaultRecoverySSHHostsUpdated(updated))
+	}
+	return items
+}
+
+// isVaultNotice 判断主窗提示是不是启动时挂上的密钥库提示。逐个语言比对，因为用户中途换了界面语言，提示还是挂上时那种语言。
+func isVaultNotice(text string) bool {
+	if text == "" {
+		return false
+	}
+	for _, tag := range locales.Catalog.Languages() {
+		m := locales.In(tag)
+		switch text {
+		case m.ProviderKeysUnreadableNotice(), m.ProviderVaultUnreadableNotice(), m.VaultRecoveryNotice():
+			return true
+		}
+	}
+	return false
 }
 
 // VaultRecoveryHint 返回说明弹窗里本平台的操作提示：macOS 会弹钥匙串授权框，Windows 不弹，Linux 可能要解锁密钥环。
@@ -240,10 +320,44 @@ func (a *view) recoveryNeeds() RecoveryNeeds {
 	}
 	for _, p := range a.app.Providers {
 		if store.KeyUnreadable(p.ID) {
-			n.Providers = append(n.Providers, cmp.Or(strings.TrimSpace(p.Name), p.ID))
+			n.Providers = append(n.Providers, providerName(p.Name, p.ID))
 		}
 	}
 	return n
+}
+
+// unreadableProviderIDs 返回 Key 还在盘上、这次却读不出的供应商 ID。
+func (a *view) unreadableProviderIDs() []string {
+	store := a.ensureProviderStore()
+	if store == nil {
+		return nil
+	}
+	var ids []string
+	for _, p := range a.app.Providers {
+		if store.KeyUnreadable(p.ID) {
+			ids = append(ids, p.ID)
+		}
+	}
+	return ids
+}
+
+// recoveredProviderNames 返回加载前读不出、加载后读出来了的供应商显示名（按加载后的名字），已经不在的供应商不算。
+func (a *view) recoveredProviderNames(before []string) []string {
+	store := a.ensureProviderStore()
+	if store == nil {
+		return nil
+	}
+	var names []string
+	for _, p := range a.app.Providers {
+		if slices.Contains(before, p.ID) && !store.KeyUnreadable(p.ID) && p.HasKey {
+			names = append(names, providerName(p.Name, p.ID))
+		}
+	}
+	return names
+}
+
+func providerName(name, id string) string {
+	return cmp.Or(strings.TrimSpace(name), id)
 }
 
 func (a *view) refreshSSHLocked() {

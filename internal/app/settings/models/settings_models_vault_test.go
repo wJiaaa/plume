@@ -146,13 +146,16 @@ func TestWholeVaultUnreadableSaysNothingLoadedOrChanged(t *testing.T) {
 func TestProviderKeyPlaceholderNeverSaysSavedForUnreadableKey(t *testing.T) {
 	for _, lang := range []string{"zh-Hans", "en"} {
 		m := locales.In(lang)
-		if got := providerKeyPlaceholder(m, true, true); got != m.ProviderKeyUnreadablePlaceholder() {
-			t.Fatalf("[%s] 读不出来的 Key 占位应请用户重填，got=%q", lang, got)
+		if got := providerKeyPlaceholder(m, true, true, true); got != m.ProviderKeyRecoverablePlaceholder() {
+			t.Fatalf("[%s] 还能找回的 Key 占位应先指去「找回」，got=%q", lang, got)
 		}
-		if got := providerKeyPlaceholder(m, false, true); got != m.ProviderKeySavedPlaceholder() {
+		if got := providerKeyPlaceholder(m, true, false, true); got != m.ProviderKeyUnreadablePlaceholder() {
+			t.Fatalf("[%s] 找不回的 Key 占位应请用户重填，got=%q", lang, got)
+		}
+		if got := providerKeyPlaceholder(m, false, true, true); got != m.ProviderKeySavedPlaceholder() {
 			t.Fatalf("[%s] 读得出的已存 Key 占位应为已保存，got=%q", lang, got)
 		}
-		if got := providerKeyPlaceholder(m, false, false); got != "sk-…" {
+		if got := providerKeyPlaceholder(m, false, false, false); got != "sk-…" {
 			t.Fatalf("[%s] 没存 Key 时占位应为示例，got=%q", lang, got)
 		}
 	}

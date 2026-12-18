@@ -36,8 +36,10 @@ type Store struct {
 	hosts         []Host
 	knownHosts    map[string]KnownHost
 	recoveredFrom string
-	// mergedHosts 是打开主机库时从挪旁备份并回来的主机数，应用取走后提示一次「已找回 N 台 SSH 主机」。
-	mergedHosts int
+	// merged 是打开主机库时从挪旁备份并回来、还没提示过的结果，应用取走后提示一次「已找回 N 台 SSH 主机」。
+	merged mergeCount
+	// mergedAside 是本进程里已并过、却没能改名 .merged- 的备份，不再重并。
+	mergedAside map[string]bool
 	nowFn       func() time.Time
 }
 

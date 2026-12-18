@@ -235,7 +235,7 @@ func TestV0311FreshInstallRecoversOnlyWhenAsked(t *testing.T) {
 	}
 
 	out := RecoverLegacyKeys(f.dir)
-	if out.Found != 1 || out.Err != nil || f.calls != 1 {
+	if out.Found != 1 || !out.Held || out.ReadErr != nil || out.SaveErr != nil || f.calls != 1 {
 		t.Fatalf("点「找回」应读一次并找回一把：%+v calls=%d", out, f.calls)
 	}
 	secrets, err := v.Secrets()
@@ -285,7 +285,7 @@ func TestUpgraderRecoveryMigratesWithBackup(t *testing.T) {
 		t.Fatalf("启动时不该读凭据库，读了 %d 次", f.calls)
 	}
 
-	if out := RecoverLegacyKeys(f.dir); out.Found != 1 || out.Err != nil {
+	if out := RecoverLegacyKeys(f.dir); out.Found != 1 || !out.Held || out.ReadErr != nil || out.SaveErr != nil {
 		t.Fatalf("应找回一把：%+v", out)
 	}
 	secrets, err = v.Secrets()
@@ -337,7 +337,7 @@ func TestRecoveryDeniedKeepsProtectionAndCanRetry(t *testing.T) {
 	f.reply = func() ([]byte, error) { return nil, errUserDenied }
 
 	out := RecoverLegacyKeys(f.dir)
-	if out.Found != 0 || !errors.Is(out.Err, errUserDenied) {
+	if out.Found != 0 || out.Held || !errors.Is(out.ReadErr, errUserDenied) || out.SaveErr != nil {
 		t.Fatalf("拒绝授权应如实报告：%+v", out)
 	}
 	if !LegacyRecoverable(f.dir) {
@@ -361,7 +361,7 @@ func TestRecoveryDeniedKeepsProtectionAndCanRetry(t *testing.T) {
 	}
 
 	f.reply = nil
-	if out := RecoverLegacyKeys(f.dir); out.Found != 1 || out.Err != nil || f.calls != 2 {
+	if out := RecoverLegacyKeys(f.dir); out.Found != 1 || out.ReadErr != nil || out.SaveErr != nil || f.calls != 2 {
 		t.Fatalf("重试并允许后应找回：%+v calls=%d", out, f.calls)
 	}
 	if secrets, err := New(f.dir).Secrets(); err != nil || secrets[ProviderSecretID("openai")] != "sk-oai-0311" {
@@ -376,7 +376,7 @@ func TestRecoveryAbsentIsRememberedAndNeverReadAgain(t *testing.T) {
 	f.install()
 	f.reply = func() ([]byte, error) { return nil, ErrLegacyKeyAbsent }
 
-	if out := RecoverLegacyKeys(f.dir); out.Found != 0 || out.Err != nil {
+	if out := RecoverLegacyKeys(f.dir); out.Found != 0 || out.Held || out.ReadErr != nil || out.SaveErr != nil {
 		t.Fatalf("没有条目不是错误：%+v", out)
 	}
 	if LegacyRecoverable(f.dir) {
@@ -404,10 +404,12 @@ func TestRecoveryReadsEverySourceOnce(t *testing.T) {
 		devCalls++
 		return []byte("not-a-key"), nil
 	}})
-	if out := RecoverLegacyKeys(f.dir); out.Found != 1 || out.Err != nil {
+	if out := RecoverLegacyKeys(f.dir); out.Found != 1 || out.ReadErr != nil || out.SaveErr != nil {
 		t.Fatalf("应从安装版来源找回一把：%+v", out)
 	}
-	RecoverLegacyKeys(f.dir)
+	if out := RecoverLegacyKeys(f.dir); out.Found != 0 || !out.Held {
+		t.Fatalf("再点一次没有新来源可读，但以前找回的旧主密钥仍在：%+v", out)
+	}
 	if f.calls != 1 || devCalls != 1 || LegacyRecoverable(f.dir) {
 		t.Fatalf("每个来源只读一次：app=%d dev=%d", f.calls, devCalls)
 	}
@@ -455,24 +457,23 @@ func TestMigrationFailureKeepsBothCopies(t *testing.T) {
 	main := seedUpgrader(t, f)
 	before, _ := os.ReadFile(filepath.Join(f.dir, "credentials.json"))
 	f.install()
+	if out := RecoverLegacyKeys(f.dir); out.Found != 1 || out.SaveErr != nil {
+		t.Fatalf("应找回一把：%+v", out)
+	}
 	if err := os.Chmod(f.dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(f.dir, 0o700) })
 
-	out := RecoverLegacyKeys(f.dir)
-	if out.Found != 1 || out.Err == nil {
-		t.Fatalf("找回记录写不进去应报错，但这把旧主密钥要留在本进程里：%+v", out)
-	}
 	secrets, err := New(f.dir).Secrets()
 	if err != nil || secrets[ProviderSecretID("openai")] != "sk-oai-0311" {
-		t.Fatalf("写不进去时仍应读出找回的 Key：%v %v", secrets, err)
+		t.Fatalf("改写不了 credentials.json 时仍应读出找回的 Key：%v %v", secrets, err)
 	}
 	if now, _ := os.ReadFile(filepath.Join(f.dir, "credentials.json")); !bytes.Equal(now, before) {
 		t.Fatal("备份写不进去时不能改写原文件")
 	}
-	if !LegacyRecoverable(f.dir) {
-		t.Fatal("找回记录没写成，下次应还能再找回")
+	if len(preRecoveryBackups(t, f.dir)) != 0 {
+		t.Fatal("目录只读时不该留下半份备份")
 	}
 
 	if err := os.Chmod(f.dir, 0o700); err != nil {
@@ -483,6 +484,50 @@ func TestMigrationFailureKeepsBothCopies(t *testing.T) {
 	}
 	if len(preRecoveryBackups(t, f.dir)) != 1 || !sealedWith(t, main, readCredentials(t, f.dir)[ProviderSecretID("openai")]) {
 		t.Fatal("恢复写入后应先备份再迁移")
+	}
+}
+
+// 找回记录写不进数据目录（磁盘满了、没有写入权限）：这次读到的旧主密钥先不拿来解密、数据一处都不改，
+// 要是先拿来用，这次能解开、重启后又解不开，用户会以为找回了，其实没有。处理好后再点「找回」只重试写盘，不再读凭据库。
+func TestRecoverySaveFailureChangesNothingAndRetriesWithoutRereading(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("要靠目录只读模拟写入失败")
+	}
+	f := newLegacyFixture(t)
+	seedUpgrader(t, f)
+	before, _ := os.ReadFile(filepath.Join(f.dir, "credentials.json"))
+	f.install()
+	if err := os.Chmod(f.dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(f.dir, 0o700) })
+
+	out := RecoverLegacyKeys(f.dir)
+	if out.Found != 0 || out.Held || out.SaveErr == nil || out.ReadErr != nil || f.calls != 1 {
+		t.Fatalf("记录写不进去应报写盘错误，且不留用这把旧主密钥：%+v calls=%d", out, f.calls)
+	}
+	secrets, err := New(f.dir).Secrets()
+	if err == nil && secrets[ProviderSecretID("openai")] != "" {
+		t.Fatal("没记下来的旧主密钥不能拿来解密")
+	}
+	if now, _ := os.ReadFile(filepath.Join(f.dir, "credentials.json")); !bytes.Equal(now, before) {
+		t.Fatal("写盘失败时不能改写原文件")
+	}
+	if !LegacyRecoverable(f.dir) {
+		t.Fatal("记录没写成，应还能再点「找回」")
+	}
+
+	if err := os.Chmod(f.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if out := RecoverLegacyKeys(f.dir); out.Found != 1 || !out.Held || out.SaveErr != nil || f.calls != 1 {
+		t.Fatalf("处理好后再点「找回」应直接记下上次读到的旧主密钥，不再读凭据库：%+v calls=%d", out, f.calls)
+	}
+	if LegacyRecoverable(f.dir) {
+		t.Fatal("记下来以后不该再提示「找回」")
+	}
+	if secrets, err := New(f.dir).Secrets(); err != nil || secrets[ProviderSecretID("openai")] != "sk-oai-0311" {
+		t.Fatalf("重试找回后应读出：%v %v", secrets, err)
 	}
 }
 
@@ -503,8 +548,8 @@ func TestPutSecretsMigratesUnchangedLegacyEntryWithBackup(t *testing.T) {
 	}
 }
 
-// vault.legacy.json 读不出时原样留着，不覆写，免得冲掉里面已找回的旧主密钥。
-func TestBrokenLegacyStateIsLeftUntouched(t *testing.T) {
+// vault.legacy.json 内容坏了：原样改名另存一份留给人工排查，从空记录重新找回，不会卡死在「找回」上。
+func TestCorruptLegacyStateIsSetAsideAndRecoveryProceeds(t *testing.T) {
 	f := newLegacyFixture(t)
 	seedUpgrader(t, f)
 	statePath := filepath.Join(f.dir, legacyStateFileName)
@@ -512,11 +557,51 @@ func TestBrokenLegacyStateIsLeftUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.install()
-	out := RecoverLegacyKeys(f.dir)
-	if out.Found != 1 || !errors.Is(out.Err, errLegacyStateBroken) {
-		t.Fatalf("应找回但报告记录没写成：%+v", out)
+	if !LegacyRecoverable(f.dir) {
+		t.Fatal("记录坏了应仍可以找回")
 	}
-	if raw, _ := os.ReadFile(statePath); string(raw) != "{broken" {
-		t.Fatal("读不出的 vault.legacy.json 不能被覆写")
+	out := RecoverLegacyKeys(f.dir)
+	if out.Found != 1 || out.SaveErr != nil {
+		t.Fatalf("坏记录另存后应照常找回：%+v", out)
+	}
+	aside, _ := filepath.Glob(statePath + ".broken-*")
+	if len(aside) != 1 {
+		t.Fatalf("坏记录应原样另存一份：%v", aside)
+	}
+	if raw, _ := os.ReadFile(aside[0]); string(raw) != "{broken" {
+		t.Fatal("另存的坏记录应保持原样")
+	}
+	if doc := readLegacyState(t, f.dir); len(doc.Keys) != 1 {
+		t.Fatalf("应写下新的找回记录：%+v", doc)
+	}
+}
+
+// vault.legacy.json 一时读不出（权限不对）：不读凭据库、不覆写它；修好后不用重启，再点「找回」就重读。
+func TestUnreadableLegacyStateBlocksRecoveryUntilFixed(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Getuid() == 0 {
+		t.Skip("要靠文件权限模拟读不出")
+	}
+	f := newLegacyFixture(t)
+	seedUpgrader(t, f)
+	statePath := filepath.Join(f.dir, legacyStateFileName)
+	if err := os.WriteFile(statePath, []byte(`{"absent":["ai.plume.app.dev"]}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(statePath, 0); err != nil {
+		t.Fatal(err)
+	}
+	f.install()
+	out := RecoverLegacyKeys(f.dir)
+	if out.SaveErr == nil || out.Found != 0 || f.calls != 0 {
+		t.Fatalf("记录读不出时应报错且不读凭据库：%+v calls=%d", out, f.calls)
+	}
+	if err := os.Chmod(statePath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out := RecoverLegacyKeys(f.dir); out.Found != 1 || out.SaveErr != nil || f.calls != 1 {
+		t.Fatalf("修好权限后再点「找回」应重读：%+v calls=%d", out, f.calls)
+	}
+	if doc := readLegacyState(t, f.dir); !slices.Equal(doc.Absent, []string{"ai.plume.app.dev"}) {
+		t.Fatalf("原记录里的结果应保留：%+v", doc)
 	}
 }

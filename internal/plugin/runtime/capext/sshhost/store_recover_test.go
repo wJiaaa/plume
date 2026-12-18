@@ -145,17 +145,19 @@ func TestStoreRecoversV0311LibraryOnlyAfterUserAsks(t *testing.T) {
 	if got := hostNames(st); !slices.Equal(got, []string{"old-a"}) || st.RecoveredNotice() != fresh || st.LockedBackups() != 1 {
 		t.Fatalf("应先并回 v0.3.10 的主机、v0.3.11 的库挪旁待找回，got=%v notice=%q locked=%d", got, st.RecoveredNotice(), st.LockedBackups())
 	}
-	if first, second := st.TakeMergedHosts(), st.TakeMergedHosts(); first != 1 || second != 0 {
-		t.Fatalf("「已找回 N 台」只提示一次，got=%d,%d", first, second)
+	added, updated := st.TakeMergedHosts()
+	again, _ := st.TakeMergedHosts()
+	if added != 1 || updated != 0 || again != 0 {
+		t.Fatalf("「已找回 N 台」只提示一次，got=%d/%d 第二次=%d", added, updated, again)
 	}
 	oldID := st.ListPublic("", "")[0].ID
 
-	if out := vault.RecoverLegacyKeys(dir); out.Found != 1 || out.Err != nil {
+	if out := vault.RecoverLegacyKeys(dir); out.Found != 1 || out.ReadErr != nil || out.SaveErr != nil {
 		t.Fatalf("点「找回」应拿回旧主密钥，got=%+v", out)
 	}
-	added, err := st.RetryRecovery()
-	if err != nil || added != 1 {
-		t.Fatalf("v0.3.11 里新加的 new-k 应并回来，added=%d err=%v", added, err)
+	added, updated, err = st.RetryRecovery()
+	if err != nil || added != 1 || updated != 1 {
+		t.Fatalf("v0.3.11 里新加的 new-k 应并回来、重建过的 old-a 改用较新的那份，added=%d updated=%d err=%v", added, updated, err)
 	}
 	if got := hostNames(st); !slices.Equal(got, []string{"new-k", "old-a-again"}) || st.RecoveredNotice() != "" || st.LockedBackups() != 0 {
 		t.Fatalf("重建过的主机应以较晚改过的为准且不再提示挪旁，got=%v notice=%q", got, st.RecoveredNotice())
@@ -178,11 +180,11 @@ func TestStoreRecoversV0311LibraryOnlyAfterUserAsks(t *testing.T) {
 		t.Fatal("改写当前库前应另存一份 .pre-recovery-")
 	}
 
-	again, err := openStoreWithClock(dir, clock)
-	if err != nil || !slices.Equal(hostNames(again), []string{"new-k", "old-a-again"}) || again.RecoveredNotice() != "" || keychain.calls != 1 {
-		t.Fatalf("合并结果应已用 vault.key 重写、重启不再读钥匙串，err=%v got=%v calls=%d", err, hostNames(again), keychain.calls)
+	reopened, err := openStoreWithClock(dir, clock)
+	if err != nil || !slices.Equal(hostNames(reopened), []string{"new-k", "old-a-again"}) || reopened.RecoveredNotice() != "" || keychain.calls != 1 {
+		t.Fatalf("合并结果应已用 vault.key 重写、重启不再读钥匙串，err=%v got=%v calls=%d", err, hostNames(reopened), keychain.calls)
 	}
-	if err := again.Delete(oldID); err != nil {
+	if err := reopened.Delete(oldID); err != nil {
 		t.Fatal(err)
 	}
 	third, err := openStoreWithClock(dir, clock)
@@ -203,11 +205,11 @@ func TestStoreStaysLockedUntilRecoverySucceeds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if out := vault.RecoverLegacyKeys(dir); out.Found != 0 || out.Err == nil {
+	if out := vault.RecoverLegacyKeys(dir); out.Found != 0 || out.ReadErr == nil {
 		t.Fatalf("拒绝授权应报错、什么也没找回，got=%+v", out)
 	}
-	if added, err := st.RetryRecovery(); added != 0 || err != nil || st.LockedBackups() != 1 || st.RecoveredNotice() == "" {
-		t.Fatalf("没找回时 v0.3.11 的库应原样留着并继续提示，added=%d err=%v", added, err)
+	if added, updated, err := st.RetryRecovery(); added != 0 || updated != 0 || err != nil || st.LockedBackups() != 1 || st.RecoveredNotice() == "" {
+		t.Fatalf("没找回时 v0.3.11 的库应原样留着并继续提示，added=%d updated=%d err=%v", added, updated, err)
 	}
 	if got := hostNames(st); !slices.Equal(got, []string{"old-a"}) {
 		t.Fatalf("v0.3.10 的主机照常可用，got=%v", got)
@@ -217,13 +219,14 @@ func TestStoreStaysLockedUntilRecoverySucceeds(t *testing.T) {
 	if out := vault.RecoverLegacyKeys(dir); out.Found != 1 {
 		t.Fatalf("再点「找回」允许后应拿回旧主密钥，got=%+v", out)
 	}
-	if added, err := st.RetryRecovery(); added != 1 || err != nil || st.LockedBackups() != 0 {
+	if added, _, err := st.RetryRecovery(); added != 1 || err != nil || st.LockedBackups() != 0 {
 		t.Fatalf("允许后应并回 v0.3.11 的主机，added=%d err=%v", added, err)
 	}
 }
 
-// 找回后改写主机库失败（数据目录只读）：并入的主机这次照常可用，但当前库与挪旁备份都原样留着，修好后再点一次就并好。
-func TestRetryRecoveryKeepsBothCopiesWhenWriteFails(t *testing.T) {
+// 找回后改写主机库失败（数据目录只读）：报错并撤回内存里的合并，当前库与挪旁备份都原样留着；修好后再点一次就并好。
+// 要是并入的主机先留在内存里，之后任何一次保存都会把它们写进库、备份却没改名，用户删掉的主机下次又被并回来。
+func TestRetryRecoveryRollsBackWhenWriteFails(t *testing.T) {
 	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
 		t.Skip("只读目录权限测试仅在非 root Unix 上执行")
 	}
@@ -247,8 +250,11 @@ func TestRetryRecoveryKeepsBothCopiesWhenWriteFails(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
-	if added, err := st.RetryRecovery(); added != 1 || err != nil {
-		t.Fatalf("并入的主机这次照常可用，added=%d err=%v", added, err)
+	if added, updated, err := st.RetryRecovery(); added != 0 || updated != 0 || !errors.Is(err, errMergeNotSaved) {
+		t.Fatalf("写不进去应报错且不算并回来，added=%d updated=%d err=%v", added, updated, err)
+	}
+	if got := hostNames(st); !slices.Equal(got, []string{"old-a"}) {
+		t.Fatalf("没落盘的合并应撤回，got=%v", got)
 	}
 	after, err := os.ReadFile(library)
 	if err != nil || string(after) != string(before) || st.LockedBackups() != 1 {
@@ -257,12 +263,145 @@ func TestRetryRecoveryKeepsBothCopiesWhenWriteFails(t *testing.T) {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := st.RetryRecovery(); err != nil || st.LockedBackups() != 0 {
-		t.Fatalf("修好后再点一次应并好，err=%v locked=%d", err, st.LockedBackups())
+	if added, updated, err := st.RetryRecovery(); err != nil || added != 1 || updated != 1 || st.LockedBackups() != 0 {
+		t.Fatalf("修好后再点一次应并好，added=%d updated=%d err=%v locked=%d", added, updated, err, st.LockedBackups())
 	}
 	reopened, err := openStoreWithClock(dir, func() time.Time { return now })
 	if err != nil || !slices.Equal(hostNames(reopened), []string{"new-k", "old-a-again"}) {
 		t.Fatalf("重开应读出合并结果，err=%v got=%v", err, hostNames(reopened))
+	}
+}
+
+// mergeFixture 是只在内存里的主机库，直接调用 mergeHostsLocked 验证配对规则，不碰磁盘。
+func mergeFixture(hosts ...Host) (*Store, map[string]int) {
+	st := &Store{hosts: hosts, knownHosts: map[string]KnownHost{}}
+	ids := map[string]int{}
+	for i, h := range hosts {
+		ids[h.ID] = i
+	}
+	return st, ids
+}
+
+func hostAt(id, name, addr string, updated int64) Host {
+	return Host{ID: id, Name: name, Address: addr, Port: 22, User: "ops", UpdatedAt: updated}
+}
+
+func namesOf(st *Store) []string {
+	var names []string
+	for _, h := range st.hosts {
+		names = append(names, h.ID+"="+h.Name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// 同一份备份里本来就有两台同端点的主机：一台与当前库那台配对（较新的为准），另一台照样加回来，结果不随备份里的排列顺序变。
+func TestMergeKeepsEverySameEndpointHostInBackup(t *testing.T) {
+	h1 := hostAt("b1", "older", "10.0.0.1", 100)
+	h2 := hostAt("b2", "newer", "10.0.0.1", 300)
+	for _, order := range [][]Host{{h1, h2}, {h2, h1}} {
+		st, ids := mergeFixture(hostAt("c", "current", "10.0.0.1", 200))
+		added, updated := st.mergeHostsLocked(order, ids)
+		if got := namesOf(st); added != 1 || updated != 1 || !slices.Equal(got, []string{"b1=older", "c=newer"}) {
+			t.Fatalf("两台都应保留、当前那台改用较新的版本并沿用原 ID，added=%d updated=%d got=%v", added, updated, got)
+		}
+	}
+	st, ids := mergeFixture(hostAt("c", "current", "10.0.0.1", 200))
+	if added, updated := st.mergeHostsLocked([]Host{hostAt("b1", "older", "10.0.0.1", 100), hostAt("b2", "old", "10.0.0.1", 150)}, ids); added != 1 || updated != 0 {
+		t.Fatalf("都比当前旧时也只配一台，另一台照样加回来，added=%d updated=%d", added, updated)
+	}
+}
+
+// 较新的备份把 x 按端点配给了当前库的 b；更旧的备份里 x 与 b 并存。不管备份里谁排在前面，
+// b 都要配回当前库那台 b，x 作为另一台加回来，当前库里不能出现两台同 ID 的主机。
+func TestMergeNeverDuplicatesHostIDs(t *testing.T) {
+	x := hostAt("x", "x", "10.0.0.1", 100)
+	b := hostAt("b", "b", "10.0.0.1", 150)
+	for _, order := range [][]Host{{x, b}, {b, x}} {
+		st, ids := mergeFixture(hostAt("b", "b", "10.0.0.1", 200))
+		st.mergeHostsLocked([]Host{x}, ids)
+		added, _ := st.mergeHostsLocked(order, ids)
+		if got := namesOf(st); added != 1 || !slices.Equal(got, []string{"b=b", "x=x"}) {
+			t.Fatalf("b 配回原来那台、x 另加一台，added=%d got=%v", added, got)
+		}
+	}
+	st, ids := mergeFixture(hostAt("b", "b", "10.0.0.1", 200))
+	if added, _ := st.mergeHostsLocked([]Host{hostAt("d", "d1", "10.0.0.2", 1), hostAt("d", "d2", "10.0.0.3", 2)}, ids); added != 2 {
+		t.Fatalf("备份里重复的 ID 也要两台都留下，added=%d", added)
+	}
+	seen := map[string]bool{}
+	for _, h := range st.hosts {
+		if seen[h.ID] {
+			t.Fatalf("当前库出现重复 ID %q：%v", h.ID, namesOf(st))
+		}
+		seen[h.ID] = true
+	}
+}
+
+// 主机在较新的备份里改过地址：更旧的备份里指向原地址的另一台主机不会被当成它，两台都在。
+func TestMergeDoesNotPairByStaleAddress(t *testing.T) {
+	st, ids := mergeFixture(hostAt("id1", "moved", "10.0.0.1", 100))
+	if _, updated := st.mergeHostsLocked([]Host{hostAt("id1", "moved", "10.0.0.2", 200)}, ids); updated != 1 {
+		t.Fatal("同 ID 较新的那份应生效")
+	}
+	added, _ := st.mergeHostsLocked([]Host{hostAt("id2", "other", "10.0.0.1", 250)}, ids)
+	if got := namesOf(st); added != 1 || !slices.Equal(got, []string{"id1=moved", "id2=other"}) || st.hosts[0].Address != "10.0.0.2" {
+		t.Fatalf("指向原地址的另一台应作为新主机加回来，added=%d got=%v", added, got)
+	}
+}
+
+// 不同跳板机后面的同一个内网地址是两台主机，不能配成一台。
+func TestMergeTellsHostsApartByProxyJump(t *testing.T) {
+	prod := hostAt("p", "prod", "10.0.0.1", 100)
+	prod.ProxyJump = "bastion-prod"
+	staging := hostAt("s", "staging", "10.0.0.1", 200)
+	staging.ProxyJump = "Bastion-Staging"
+	st, ids := mergeFixture(prod)
+	if added, updated := st.mergeHostsLocked([]Host{staging}, ids); added != 1 || updated != 0 {
+		t.Fatalf("跳板机不同应各自保留，added=%d updated=%d", added, updated)
+	}
+	again := hostAt("s2", "staging-again", "10.0.0.1", 300)
+	again.ProxyJump = " bastion-staging "
+	if added, updated := st.mergeHostsLocked([]Host{again}, ids); added != 0 || updated != 1 {
+		t.Fatalf("跳板机写法只差大小写与空白时算同一台，added=%d updated=%d", added, updated)
+	}
+}
+
+// 指纹键名与 TrustHostKey 一样转小写：备份里大写域名的指纹并回来后按小写查得到，较旧的不盖住较新的。
+func TestMergeNormalizesKnownHostKeys(t *testing.T) {
+	st, _ := mergeFixture()
+	st.knownHosts["Legacy.Example:22"] = KnownHost{Fingerprint: "SHA256:newer", AddedAt: 300}
+	st.mergeKnownHostsLocked(map[string]KnownHost{
+		" Example.COM:22 ":  {Fingerprint: "SHA256:a", AddedAt: 100},
+		"legacy.example:22": {Fingerprint: "SHA256:older", AddedAt: 200},
+	})
+	if kh, ok := st.knownHosts["example.com:22"]; !ok || kh.Fingerprint != "SHA256:a" {
+		t.Fatalf("应以小写键并回来，got=%+v", st.knownHosts)
+	}
+	if _, ok := st.knownHosts["legacy.example:22"]; ok {
+		t.Fatal("较旧的指纹不应盖住旧版本留下的较新指纹")
+	}
+}
+
+// 并过的备份改名 .merged- 时同名文件已在：追加后缀，不覆盖已有的那份。
+func TestMarkMergedNeverOverwrites(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, hostsVaultFilename+".bad-100")
+	existing := filepath.Join(dir, hostsVaultFilename+".merged-100")
+	if err := os.WriteFile(bad, []byte("new"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(existing, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := markMerged(bad); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(existing); string(raw) != "old" {
+		t.Fatal("已有的 .merged- 备份不能被覆盖")
+	}
+	if names := backupsWith(t, dir, ".merged-100-"); len(names) != 1 || fileExists(dir, hostsVaultFilename+".bad-100") {
+		t.Fatalf("应改名为带后缀的 .merged-，got=%v", names)
 	}
 }
 

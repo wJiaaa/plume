@@ -152,6 +152,10 @@ func localFilePath(raw string) string {
 	if len(p) >= 3 && p[0] == '/' && p[2] == ':' {
 		p = p[1:]
 	}
+	// file://server/share/a.html 是 Windows 网络共享路径，主机名不能丢，否则会显示成本机的 \share\a.html。
+	if host := u.Host; host != "" && !strings.EqualFold(host, "localhost") {
+		p = "//" + host + p
+	}
 	return filepath.FromSlash(p)
 }
 

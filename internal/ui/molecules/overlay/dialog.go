@@ -46,9 +46,12 @@ type ConfirmDialogSpec struct {
 	MinWidth          float32
 	EstHeight         float32
 	BlockClose        func() bool // 可选阻断关闭回调（nil 默认 false）
+	Busy              func() bool // 可选忙碌读取器：为真时按钮都停用、弹窗不能关，确认按钮改显示 BusyLabel；随读取器更新，不必为此重建整个弹窗
+	BusyLabel         string      // 忙碌时确认按钮的文案（空串沿用 ConfirmLabel）
 	Icon              *ui.SVG
 	IconSize          float32
 	IconColor         s.Color
+	IconColorOf       func(theme.Palette) s.Color // 可选：按当前主题取图标颜色，切换主题时跟着变（优先于 IconColor）
 	Title             string
 	TitleSize         float32
 	Detail            string
@@ -215,6 +218,17 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 	if spec.Icon != nil || spec.Body != nil {
 		gap = theme.Space12
 	}
+	busy := func() bool { return spec.Busy != nil && spec.Busy() }
+	blockClose := spec.BlockClose
+	if spec.Busy != nil {
+		blockClose = func() bool { return busy() || (spec.BlockClose != nil && spec.BlockClose()) }
+	}
+	confirmLabel := func() string {
+		if spec.BusyLabel != "" && busy() {
+			return spec.BusyLabel
+		}
+		return spec.ConfirmLabel
+	}
 
 	ModalDialog(ModalDialogSpec{
 		BackdropKey: spec.BackdropKey,
@@ -223,7 +237,7 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 		Width:       spec.Width,
 		MinWidth:    spec.MinWidth,
 		EstHeight:   spec.EstHeight,
-		BlockClose:  spec.BlockClose,
+		BlockClose:  blockClose,
 		OnClose:     spec.OnCancel,
 		Body: func() {
 			r := theme.Reader()
@@ -236,6 +250,9 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 						iconSize = 18
 					}
 					iconColorFn := theme.ColorOf(r, func(cur theme.Palette) s.Color {
+						if spec.IconColorOf != nil {
+							return spec.IconColorOf(cur)
+						}
 						if spec.IconColor.IsSet() && spec.IconColor.A > 0 {
 							return spec.IconColor
 						}
@@ -265,13 +282,14 @@ func ConfirmDialog(spec ConfirmDialogSpec) {
 					Label:    cancelLabelFn,
 					Tone:     action.ToneSecondary,
 					Size:     action.SizeXL,
-					Disabled: func() bool { return spec.CancelDisabled },
+					Disabled: func() bool { return spec.CancelDisabled || busy() },
 					OnClick:  spec.OnCancel,
 				})
 				if spec.AlternateLabel != "" {
-					DialogActionButton(spec.AlternateKey, spec.AlternateLabel, spec.AlternateTone, spec.AlternateDisabled, spec.OnAlternate)
+					dialogActionButton(spec.AlternateKey, func() string { return spec.AlternateLabel }, spec.AlternateTone,
+						func() bool { return spec.AlternateDisabled || busy() }, spec.OnAlternate)
 				}
-				DialogActionButton(spec.ConfirmKey, spec.ConfirmLabel, spec.ConfirmTone, spec.ConfirmDisabled, spec.OnConfirm)
+				dialogActionButton(spec.ConfirmKey, confirmLabel, spec.ConfirmTone, func() bool { return spec.ConfirmDisabled || busy() }, spec.OnConfirm)
 			})
 		},
 	})
@@ -308,6 +326,11 @@ func stringValueReader[L ui.StringValue](v L) func() string {
 
 // DialogActionButton 渲染弹窗底部的 34px 标准主/次/危险操作按钮，label 支持静态字符串与响应式读取器。
 func DialogActionButton[L ui.StringValue](key string, label L, tone DialogActionTone, disabled bool, onClick func()) {
+	dialogActionButton(key, stringValueReader(label), tone, func() bool { return disabled }, onClick)
+}
+
+// dialogActionButton 是 DialogActionButton 的响应式版本：文案与停用态都随读取器更新。
+func dialogActionButton(key string, label func() string, tone DialogActionTone, disabled func() bool, onClick func()) {
 	btnTone := action.ToneSecondary
 	switch tone {
 	case DialogTonePrimary:
@@ -317,10 +340,10 @@ func DialogActionButton[L ui.StringValue](key string, label L, tone DialogAction
 	}
 	action.Button(action.ButtonSpec{
 		Key:      key,
-		Label:    stringValueReader(label),
+		Label:    label,
 		Tone:     btnTone,
 		Size:     action.SizeXL,
-		Disabled: func() bool { return disabled },
+		Disabled: disabled,
 		OnClick:  onClick,
 	})
 }

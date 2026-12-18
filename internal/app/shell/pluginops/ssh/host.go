@@ -165,20 +165,26 @@ func (h *Host) LockedHostBackups() int {
 	return 0
 }
 
-// RetryHostRecovery 在用户找回 v0.3.11 的旧主密钥后，把挪旁的主机库再并一次，返回并回来的主机数。
-func (h *Host) RetryHostRecovery() (int, error) {
-	if st := h.hostStore(); st != nil {
-		return st.RetryRecovery()
+// RetryHostRecovery 在用户找回 v0.3.11 的旧主密钥后，把挪旁的主机库再并一次，返回新加回来的主机台数与改用较新版本的已有主机台数；
+// 有变化就通知已打开的 SSH 页重新拉主机列表，免得用户回到 SSH 页还看到找回前的列表。
+func (h *Host) RetryHostRecovery() (added, updated int, err error) {
+	st := h.hostStore()
+	if st == nil {
+		return 0, 0, nil
 	}
-	return 0, nil
+	added, updated, err = st.RetryRecovery()
+	if added+updated > 0 {
+		dispatchHostEvent(h.mgr.Load(), h.pluginRT, sshhost.Lease{PluginID: opsssh.PluginID}, "hosts", map[string]any{"refresh": true})
+	}
+	return added, updated, err
 }
 
-// TakeMergedHosts 返回打开主机库时已从挪旁备份并回来、还没提示过的主机数并清零。
-func (h *Host) TakeMergedHosts() int {
+// TakeMergedHosts 返回打开主机库时已从挪旁备份并回来、还没提示过的结果（新加回来的台数、改用较新版本的台数）并清零。
+func (h *Host) TakeMergedHosts() (added, updated int) {
 	if st := h.hostStore(); st != nil {
 		return st.TakeMergedHosts()
 	}
-	return 0
+	return 0, 0
 }
 
 // EnsureService 幂等初始化主壳特权 SSH 宿主服务，并接通按租约定向投递的实时事件、角标与断连中继回收。

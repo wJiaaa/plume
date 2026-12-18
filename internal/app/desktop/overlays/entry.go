@@ -49,6 +49,8 @@ type OverlayBuilders struct {
 	BuildExtensionsOverlays              func()
 	IsUpdateDialogOpen                   func() bool
 	BuildUpdateDialog                    func()
+	IsVaultRecoveryOpen                  func() bool
+	BuildVaultRecoveryDialog             func()
 	IsHeaderUpdatePopoverOpen            func() bool
 	BuildHeaderUpdatePopover             func()
 	BuildSessionRenameDialog             func(win *state.WindowScope)
