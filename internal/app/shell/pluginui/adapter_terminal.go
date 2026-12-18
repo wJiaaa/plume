@@ -22,6 +22,7 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -196,7 +197,7 @@ func (a *ExternalUIAdapter) buildRailMeterItem(cat *slotCatalogCache, surf plugi
 	return stateplugins.RailMeterItem{
 		ID: externalSlotKey(surf.Owner, doc.ID), PluginID: surf.Owner, SlotID: doc.ID,
 		Title: firstNonEmptyStr(doc.Title, surf.OwnerName, surf.Owner), Subtitle: doc.Subtitle, Badge: doc.Badge,
-		IconName: strings.ToLower(strings.TrimSpace(iconName)), Icon: resolveSlotIcon(iconName),
+		IconName: strings.ToLower(strings.TrimSpace(iconName)), Icon: icons.ByName(iconName),
 		Rings: rings, Details: details, Notice: notice, NoticeTone: noticeTone,
 		Disabled: doc.Disabled || len(rings) == 0, Order: order, OnRefresh: onRefresh, RenderPopover: renderPopover,
 	}, true
@@ -347,7 +348,7 @@ func (a *ExternalUIAdapter) BuildRailPageSidebar(_ locales.Messages, req statepl
 	title := firstNonEmptyStr(entry.Slot.Title, entry.DisplayName, entry.PluginID)
 	a.cfg.Surfaces.BuildPageSidebarPane(scrollKey, req.KeyPrefix, entry.PluginID, entry.Slot.ID, func() {
 		ui.Row().Style(s.Width(s.Fill), s.Padding(4, 4), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
-			ui.Icon(resolveSlotIcon(entry.Slot.Icon)).Style(s.Width(14), s.Height(14), s.TextColor(inkMutedCol), s.NoShrink(true))
+			ui.Icon(icons.ByName(entry.Slot.Icon)).Style(s.Width(14), s.Height(14), s.TextColor(inkMutedCol), s.NoShrink(true))
 			ui.Text(title).Style(s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(inkMutedCol), s.SingleLine(true), s.MinWidth(0))
 		})
 		ui.Text("等待插件推送侧栏内容…").Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkFaintCol), s.Padding(4, 4))

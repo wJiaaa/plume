@@ -98,6 +98,7 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 		ResolveRequestFn:   a.steward.ResolvePluginUIRequest,
 		ResolveMediaFileFn: func(_, _, mediaRef string) (string, string, error) { return mediaStore.ResolveMediaFile(mediaRef) },
 		SessionIDFn:        a.RT.CurrentSessionID,
+		CodeThemesFn:       func() (string, string) { return a.Prefs.CodeLightTheme, a.Prefs.CodeDarkTheme },
 		OnInvalidate: func() {
 			a.RT.Dispatch(func() { a.Signals.Notify(kit.DomainPlugins, kit.DomainPanel, kit.DomainChat, kit.DomainOverlays) })
 		},

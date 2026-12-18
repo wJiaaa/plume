@@ -421,7 +421,7 @@ func compileRailPageSpecs(list []ExternalSlotEntry) (zhPages, enPages []stateplu
 		if enTitle != zhTitle || enTip != zhTip {
 			anyENOverride = true
 		}
-		ic := resolveSlotIcon(e.Slot.Icon)
+		ic := icons.ByName(e.Slot.Icon)
 		zhPages = append(zhPages, stateplugins.RailPageSpec{
 			ID:             id,
 			Title:          zhTitle,
@@ -494,7 +494,7 @@ func compilePanelSpecs(list []ExternalSlotEntry) (zhSpecs, enSpecs []stateplugin
 		if enTitle != zhTitle || enDesc != zhDesc {
 			anyENOverride = true
 		}
-		ic := resolveSlotIcon(e.Slot.Icon)
+		ic := icons.ByName(e.Slot.Icon)
 		zhSpec := stateplugins.PluginPanelSpec{
 			Kind:        kindID,
 			Title:       zhTitle,

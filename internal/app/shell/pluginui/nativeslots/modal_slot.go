@@ -321,7 +321,7 @@ func (c *Controller) renderModalLoadingFallback(pal ui.Reader[theme.Palette], m 
 			s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Line })),
 		).Children(func() {
 			if m.Icon != "" {
-				ui.Icon(pluginsurface.ResolveSurfaceIcon(m.Icon)).Style(
+				ui.Icon(icons.ByName(m.Icon)).Style(
 					s.Width(16), s.Height(16), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })), s.NoShrink(true),
 				)
 			}

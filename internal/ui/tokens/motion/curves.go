@@ -4,6 +4,7 @@ package motion
 
 import (
 	"math"
+	"strconv"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -98,22 +99,45 @@ func linearStops(stops ...float64) ui.Easing {
 	}
 }
 
+// Bezier 是 CSS cubic-bezier(X1, Y1, X2, Y2) 的控制点；原生缓动与插件网页的 --plume-ease-* 变量共用同一组取值。
+type Bezier struct{ X1, Y1, X2, Y2 float64 }
+
+// Easing 返回按本控制点求解的原生缓动函数。
+func (b Bezier) Easing() ui.Easing { return cubicBezier(b.X1, b.Y1, b.X2, b.Y2) }
+
+// CSS 返回等价的 CSS cubic-bezier() 写法。
+func (b Bezier) CSS() string {
+	f := func(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
+	return "cubic-bezier(" + f(b.X1) + ", " + f(b.Y1) + ", " + f(b.X2) + ", " + f(b.Y2) + ")"
+}
+
+// 标准缓动曲线的控制点，用途见同名 Ease* 变量。
+var (
+	CurveOut       = Bezier{0, 0, 0.58, 1}
+	CurveOutStrong = Bezier{0.22, 1, 0.36, 1}
+	CurveEnter     = Bezier{0.16, 1, 0.3, 1}
+	CurveIn        = Bezier{0.42, 0, 1, 1}
+	CurveInOut     = Bezier{0.42, 0, 0.58, 1}
+	CurveOvershoot = Bezier{0.34, 1.56, 0.64, 1}
+	CurveOpen      = Bezier{0.32, 0.72, 0, 1}
+)
+
 // Plume 标准缓动曲线。
 var (
 	// EaseOut 用于进入、悬停与按下反馈。
-	EaseOut = cubicBezier(0, 0, 0.58, 1)
+	EaseOut = CurveOut.Easing()
 	// EaseOutStrong 用于小件落定与容器出现后的错峰子元素。
-	EaseOutStrong = cubicBezier(0.22, 1, 0.36, 1)
+	EaseOutStrong = CurveOutStrong.Easing()
 	// EaseEnter 对齐 Arc UI cubic-bezier(0.16, 1, 0.3, 1)：内容切换与轻换字专属入场曲线，起手敏捷利落、收尾极柔无拖尾。
-	EaseEnter = cubicBezier(0.16, 1, 0.3, 1)
+	EaseEnter = CurveEnter.Easing()
 	// EaseIn 仅用于退场离开。
-	EaseIn = cubicBezier(0.42, 0, 1, 1)
+	EaseIn = CurveIn.Easing()
 	// EaseInOut 用于留在屏上的换位与尺寸变化。
-	EaseInOut = cubicBezier(0.42, 0, 0.58, 1)
+	EaseInOut = CurveInOut.Easing()
 	// EaseOvershoot 用于小型确认反馈（勾选、开关圆钮、徽标）。
-	EaseOvershoot = cubicBezier(0.34, 1.56, 0.64, 1)
+	EaseOvershoot = CurveOvershoot.Easing()
 	// EaseOpen 用于展开和收回（卡片详情、抽屉、面板）。
-	EaseOpen = cubicBezier(0.32, 0.72, 0, 1)
+	EaseOpen = CurveOpen.Easing()
 	// EaseSpring 用于拖拽或滑动松手后的回弹。
 	EaseSpring = linearStops(0, 0.32, 0.78, 1.04, 1.09, 1.06, 1.02, 1, 0.99, 0.99, 1)
 	// EaseLinear 仅用于旋转加载与匀速进度条。

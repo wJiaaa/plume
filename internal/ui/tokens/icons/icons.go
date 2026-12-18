@@ -4,16 +4,25 @@ package icons
 
 import "github.com/egoist/mygo/ui"
 
+// sources 记录本包线形图标的完整 SVG 源码，仅在包初始化期写入，之后只读，供 Source 向隔离网页原样提供同款图标。
+var sources = map[*ui.SVG]string{}
+
+func parse(src string) *ui.SVG {
+	icon := ui.MustParseSVG([]byte(src))
+	sources[icon] = src
+	return icon
+}
+
 func svg(body string) *ui.SVG {
-	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">` + body + `</svg>`))
+	return parse(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">` + body + `</svg>`)
 }
 
 func svgStroke(width, body string) *ui.SVG {
-	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="` + width + `" stroke-linecap="round" stroke-linejoin="round">` + body + `</svg>`))
+	return parse(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="` + width + `" stroke-linecap="round" stroke-linejoin="round">` + body + `</svg>`)
 }
 
 func svgFill(body string) *ui.SVG {
-	return ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" stroke="none">` + body + `</svg>`))
+	return parse(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" stroke="none">` + body + `</svg>`)
 }
 
 // 1. 导航、方向与展开箭头

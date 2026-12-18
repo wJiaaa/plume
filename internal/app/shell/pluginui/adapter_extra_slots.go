@@ -21,6 +21,7 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -143,7 +144,7 @@ func (a *ExternalUIAdapter) SessionMenuItems(req stateplugins.SidebarSessionReq,
 		entry := e
 		out = append(out, stateplugins.SidebarMenuItem{
 			Key: externalSlotKey(entry.PluginID, entry.Slot.ID), Placement: stateplugins.SidebarMenuMain,
-			Icon: resolveSlotIcon(entry.Slot.Icon), Title: firstNonEmptyStr(entry.Slot.Title, entry.Slot.ID),
+			Icon: icons.ByName(entry.Slot.Icon), Title: firstNonEmptyStr(entry.Slot.Title, entry.Slot.ID),
 			OnClick: func() { a.fireAction(entry, "click", req.SessionID, nil) },
 		})
 	}
@@ -565,7 +566,7 @@ func compileSettingsNavEntries(
 				GroupID:   string(e.Slot.SettingsNavGroup),
 				Title:     title,
 				Subtitle:  sub,
-				Icon:      resolveSlotIcon(e.Slot.Icon),
+				Icon:      icons.ByName(e.Slot.Icon),
 				Order:     e.Slot.Order,
 			})
 		}
@@ -621,7 +622,7 @@ func (a *ExternalUIAdapter) compileSessionBadges(accent s.Color) []stateplugins.
 				Key:     externalSlotKey(surf.Owner, surf.Document.ID),
 				Label:   lbl,
 				Tooltip: surf.Document.Tooltip,
-				Icon:    resolveSlotIcon(surf.Document.Icon),
+				Icon:    icons.ByName(surf.Document.Icon),
 				Color:   accent,
 			})
 		}

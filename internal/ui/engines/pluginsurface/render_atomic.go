@@ -419,7 +419,7 @@ func (st *State) renderCardGridAddCard(
 	initAdd := ui.Untrack(addFn)
 	icon := icons.Plus
 	if initAdd.Icon != "" {
-		icon = resolveSurfaceIcon(initAdd.Icon)
+		icon = icons.ByName(initAdd.Icon)
 	}
 	minH := cardGridEffectiveThumbH(ui.Untrack(nodeFn).CardGrid) + cardGridCardNameH + 2
 	if compact {

@@ -169,7 +169,7 @@ func renderCardMetaRow(key string, pal ui.Reader[theme.Palette], itemMemo *ui.Me
 				return
 			}
 			ui.Box().Style(s.NoShrink(true)).Tooltip(func() string { return itemMemo.Get().BadgeTooltip }).Children(func() {
-				ui.Icon(resolveSurfaceIcon(iconName)).Style(
+				ui.Icon(icons.ByName(iconName)).Style(
 					s.Width(12), s.Height(12),
 					s.TextColor(theme.ColorOf(pal, colorInkFaint)),
 				)
@@ -237,7 +237,7 @@ func (st *State) renderCardCornerActions(
 				actIDFn := func() string { return caID }
 				btn := action.IconButton(action.IconSpec{
 					Key:        key + "-" + caID,
-					Icon:       resolveSurfaceIcon(initCA.Icon),
+					Icon:       icons.ByName(initCA.Icon),
 					Label:      func() string { return cornerActionLabel(caFn()) },
 					Tooltip:    func() string { return caFn().Tooltip },
 					Size:       20,
@@ -326,7 +326,7 @@ func (st *State) renderImageNodeReactive(nKey string, ms *mountedSurface, nodeFn
 			}
 			fallback := icons.FileImage
 			if k.fallbackIcon != "" {
-				fallback = resolveSurfaceIcon(k.fallbackIcon)
+				fallback = icons.ByName(k.fallbackIcon)
 			}
 			ui.Icon(fallback).Style(s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(pal, colorInkFaint)))
 		})
@@ -403,7 +403,7 @@ func (st *State) renderNeutralSectionCardReactive(key string, ms *mountedSurface
 					if iconName == "" {
 						return
 					}
-					ui.Icon(resolveSurfaceIcon(iconName)).Style(
+					ui.Icon(icons.ByName(iconName)).Style(
 						s.Width(14), s.Height(14),
 						s.TextColor(theme.ColorOf(pal, colorInkMuted)),
 						s.NoShrink(true),

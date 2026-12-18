@@ -1,4 +1,791 @@
-/* Plume 跨插件隔离 WebView 统一 UI 骨架屏基础原语（由宿主经 <style id="plume-ui-primitives"> 幂等注入）。 */
+/* Plume 插件网页基础样式（宿主经 <style id="plume-ui-primitives"> 注入每个隔离页面）。
+   只提供 .plume- 前缀的类：没有裸元素选择器、没有全局重置，插件按需加类即可得到与原生一致的外观。
+   取值全部来自 --plume-* 变量：plume-theme-vars 随换肤、明暗与「减少动态效果」实时刷新，plume-ui-tokens 为静态令牌。
+   组件内部的后代选择器一律包在 :where() 里，特异性不超过一个类，插件自己的类写在后面即可覆盖。 */
+
+/* ---------- 页面 ---------- */
+
+.plume-page {
+  margin: 0;
+  background: var(--plume-bg);
+  color: var(--plume-ink);
+  font-family: var(--plume-font-sans);
+  font-size: var(--plume-font-body);
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+/* ---------- 图标：<span class="plume-icon plume-icon-search"></span>，颜色取 currentColor，尺寸默认 1em ---------- */
+
+.plume-icon {
+  display: inline-block;
+  flex: none;
+  width: var(--plume-icon-size, 1em);
+  height: var(--plume-icon-size, 1em);
+  vertical-align: -0.125em;
+  background-color: currentColor;
+  -webkit-mask: var(--plume-icon) center / contain no-repeat;
+  mask: var(--plume-icon) center / contain no-repeat;
+}
+
+/* ---------- 按钮：.plume-btn + 语气 .plume-btn-{primary|accent|danger|secondary|ghost}（默认描边） ---------- */
+
+.plume-btn {
+  --_bg: var(--plume-btn-outline-bg);
+  --_bg-hover: var(--plume-btn-outline-bg-hover);
+  --_bg-active: var(--plume-btn-outline-bg-active);
+  --_bg-disabled: var(--plume-btn-outline-bg-disabled);
+  --_fg: var(--plume-btn-outline-fg);
+  --_fg-hover: var(--plume-btn-outline-fg-hover);
+  --_fg-disabled: var(--plume-btn-outline-fg-disabled);
+  --_border: var(--plume-btn-outline-border);
+  --_border-hover: var(--plume-btn-outline-border-hover);
+  --_border-disabled: var(--plume-btn-outline-border-disabled);
+  --plume-icon-size: 13.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--plume-space-6);
+  box-sizing: border-box;
+  height: var(--plume-height-md);
+  margin: 0;
+  padding: 0 var(--plume-space-10);
+  border: 1px solid var(--_border);
+  border-radius: var(--plume-radius-btn);
+  background: var(--_bg);
+  color: var(--_fg);
+  font-family: var(--plume-font-sans);
+  font-size: var(--plume-font-small);
+  font-weight: var(--plume-weight-regular);
+  line-height: 1;
+  white-space: nowrap;
+  text-decoration: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-appearance: none;
+  appearance: none;
+  transition:
+    background-color var(--plume-duration-instant) var(--plume-ease-out),
+    border-color var(--plume-duration-instant) var(--plume-ease-out),
+    color var(--plume-duration-instant) var(--plume-ease-out),
+    transform var(--plume-duration-instant) var(--plume-ease-out);
+}
+
+.plume-btn-primary,
+.plume-btn-accent,
+.plume-btn-danger,
+.plume-btn-secondary,
+.plume-btn-ghost {
+  --_bg: var(--_t-bg);
+  --_bg-hover: var(--_t-bg-hover);
+  --_bg-active: var(--_t-bg-active);
+  --_bg-disabled: var(--_t-bg-disabled);
+  --_fg: var(--_t-fg);
+  --_fg-hover: var(--_t-fg-hover);
+  --_fg-disabled: var(--_t-fg-disabled);
+  --_border: var(--_t-border);
+  --_border-hover: var(--_t-border-hover);
+  --_border-disabled: var(--_t-border-disabled);
+}
+
+.plume-btn-primary {
+  --_t-bg: var(--plume-btn-primary-bg);
+  --_t-bg-hover: var(--plume-btn-primary-bg-hover);
+  --_t-bg-active: var(--plume-btn-primary-bg-active);
+  --_t-bg-disabled: var(--plume-btn-primary-bg-disabled);
+  --_t-fg: var(--plume-btn-primary-fg);
+  --_t-fg-hover: var(--plume-btn-primary-fg-hover);
+  --_t-fg-disabled: var(--plume-btn-primary-fg-disabled);
+  --_t-border: var(--plume-btn-primary-border);
+  --_t-border-hover: var(--plume-btn-primary-border-hover);
+  --_t-border-disabled: var(--plume-btn-primary-border-disabled);
+}
+
+.plume-btn-accent {
+  --_t-bg: var(--plume-btn-accent-bg);
+  --_t-bg-hover: var(--plume-btn-accent-bg-hover);
+  --_t-bg-active: var(--plume-btn-accent-bg-active);
+  --_t-bg-disabled: var(--plume-btn-accent-bg-disabled);
+  --_t-fg: var(--plume-btn-accent-fg);
+  --_t-fg-hover: var(--plume-btn-accent-fg-hover);
+  --_t-fg-disabled: var(--plume-btn-accent-fg-disabled);
+  --_t-border: var(--plume-btn-accent-border);
+  --_t-border-hover: var(--plume-btn-accent-border-hover);
+  --_t-border-disabled: var(--plume-btn-accent-border-disabled);
+}
+
+.plume-btn-danger {
+  --_t-bg: var(--plume-btn-danger-bg);
+  --_t-bg-hover: var(--plume-btn-danger-bg-hover);
+  --_t-bg-active: var(--plume-btn-danger-bg-active);
+  --_t-bg-disabled: var(--plume-btn-danger-bg-disabled);
+  --_t-fg: var(--plume-btn-danger-fg);
+  --_t-fg-hover: var(--plume-btn-danger-fg-hover);
+  --_t-fg-disabled: var(--plume-btn-danger-fg-disabled);
+  --_t-border: var(--plume-btn-danger-border);
+  --_t-border-hover: var(--plume-btn-danger-border-hover);
+  --_t-border-disabled: var(--plume-btn-danger-border-disabled);
+}
+
+.plume-btn-secondary {
+  --_t-bg: var(--plume-btn-secondary-bg);
+  --_t-bg-hover: var(--plume-btn-secondary-bg-hover);
+  --_t-bg-active: var(--plume-btn-secondary-bg-active);
+  --_t-bg-disabled: var(--plume-btn-secondary-bg-disabled);
+  --_t-fg: var(--plume-btn-secondary-fg);
+  --_t-fg-hover: var(--plume-btn-secondary-fg-hover);
+  --_t-fg-disabled: var(--plume-btn-secondary-fg-disabled);
+  --_t-border: var(--plume-btn-secondary-border);
+  --_t-border-hover: var(--plume-btn-secondary-border-hover);
+  --_t-border-disabled: var(--plume-btn-secondary-border-disabled);
+}
+
+.plume-btn-ghost {
+  --_t-bg: var(--plume-btn-ghost-bg);
+  --_t-bg-hover: var(--plume-btn-ghost-bg-hover);
+  --_t-bg-active: var(--plume-btn-ghost-bg-active);
+  --_t-bg-disabled: var(--plume-btn-ghost-bg-disabled);
+  --_t-fg: var(--plume-btn-ghost-fg);
+  --_t-fg-hover: var(--plume-btn-ghost-fg-hover);
+  --_t-fg-disabled: var(--plume-btn-ghost-fg-disabled);
+  --_t-border: var(--plume-btn-ghost-border);
+  --_t-border-hover: var(--plume-btn-ghost-border-hover);
+  --_t-border-disabled: var(--plume-btn-ghost-border-disabled);
+}
+
+.plume-btn-sm {
+  --plume-icon-size: 12px;
+  gap: var(--plume-space-4);
+  height: var(--plume-height-sm);
+  padding: 0 var(--plume-space-8);
+  border-radius: var(--plume-radius-sm);
+  font-size: var(--plume-font-label);
+}
+
+.plume-btn-lg {
+  --plume-icon-size: 14px;
+  gap: 5px;
+  height: var(--plume-height-default);
+  padding: 0 var(--plume-space-12);
+  font-size: var(--plume-font-control);
+  font-weight: var(--plume-weight-medium);
+}
+
+.plume-btn-pill {
+  padding: 0 var(--plume-space-12);
+  border-radius: var(--plume-radius-pill);
+}
+
+.plume-btn-block {
+  width: 100%;
+}
+
+/* 纯图标按钮：方形、透明底，悬停提亮图标并铺浅底。 */
+.plume-icon-btn {
+  --plume-icon-size: 13.5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-sizing: border-box;
+  width: var(--plume-height-sm);
+  height: var(--plume-height-sm);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--plume-radius-sm);
+  background: transparent;
+  color: var(--plume-icon);
+  -webkit-appearance: none;
+  appearance: none;
+  transition:
+    background-color var(--plume-duration-instant) var(--plume-ease-out),
+    color var(--plume-duration-instant) var(--plume-ease-out),
+    transform var(--plume-duration-instant) var(--plume-ease-out);
+}
+
+.plume-icon-btn:hover {
+  background: var(--plume-card-hover);
+  color: var(--plume-ink);
+}
+
+.plume-btn:hover {
+  border-color: var(--_border-hover);
+  background: var(--_bg-hover);
+  color: var(--_fg-hover);
+}
+
+.plume-btn:active,
+.plume-icon-btn:active {
+  transform: scale(var(--plume-press-scale));
+}
+
+.plume-btn:active {
+  background: var(--_bg-active);
+}
+
+.plume-icon-btn:active {
+  background: var(--plume-elevated);
+}
+
+.plume-btn:focus-visible,
+.plume-icon-btn:focus-visible,
+.plume-tab:focus-visible,
+.plume-row:focus-visible,
+.plume-switch:focus-visible {
+  outline: 2px solid rgba(var(--plume-accent-rgb), 0.55);
+  outline-offset: 1px;
+}
+
+.plume-btn:disabled,
+.plume-btn[aria-disabled="true"] {
+  border-color: var(--_border-disabled);
+  background: var(--_bg-disabled);
+  color: var(--_fg-disabled);
+  transform: none;
+  cursor: default;
+}
+
+.plume-icon-btn:disabled,
+.plume-icon-btn[aria-disabled="true"] {
+  background: transparent;
+  color: var(--plume-ink-faint);
+  transform: none;
+  cursor: default;
+}
+
+/* ---------- 输入：.plume-input（单行）、.plume-textarea（多行）、.plume-select（下拉） ---------- */
+
+.plume-input,
+.plume-textarea,
+.plume-select {
+  box-sizing: border-box;
+  width: 100%;
+  margin: 0;
+  border: 1px solid var(--plume-line);
+  border-radius: var(--plume-radius-btn);
+  outline: none;
+  background: var(--plume-input);
+  color: var(--plume-ink);
+  font-family: var(--plume-font-sans);
+  font-size: var(--plume-font-control);
+  -webkit-appearance: none;
+  appearance: none;
+  transition: border-color var(--plume-duration-instant) var(--plume-ease-out);
+}
+
+.plume-input,
+.plume-select {
+  height: var(--plume-height-default);
+  padding: 0 var(--plume-space-8);
+  line-height: 1.4;
+}
+
+.plume-textarea {
+  min-height: 64px;
+  padding: var(--plume-space-6) var(--plume-space-8);
+  line-height: 1.5;
+  resize: vertical;
+}
+
+.plume-select {
+  padding-right: 26px;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--plume-ink-muted) 50%),
+    linear-gradient(135deg, var(--plume-ink-muted) 50%, transparent 50%);
+  background-position: calc(100% - 14px) 52%, calc(100% - 10px) 52%;
+  background-size: 4px 4px;
+  background-repeat: no-repeat;
+}
+
+.plume-input::placeholder,
+.plume-textarea::placeholder {
+  color: var(--plume-ink-faint);
+}
+
+.plume-input:hover,
+.plume-input:focus,
+.plume-textarea:hover,
+.plume-textarea:focus,
+.plume-select:hover,
+.plume-select:focus {
+  border-color: rgba(var(--plume-ink-faint-rgb), 0.55);
+}
+
+.plume-input[aria-invalid="true"],
+.plume-textarea[aria-invalid="true"],
+.plume-select[aria-invalid="true"] {
+  border-color: var(--plume-danger);
+}
+
+.plume-input:disabled,
+.plume-textarea:disabled,
+.plume-select:disabled {
+  border-color: var(--plume-line-soft);
+  color: var(--plume-ink-faint);
+  cursor: default;
+}
+
+/* ---------- 开关：<input type="checkbox" role="switch" class="plume-switch"> ---------- */
+
+.plume-switch {
+  position: relative;
+  flex: none;
+  box-sizing: border-box;
+  width: 38px;
+  height: 22px;
+  margin: 0;
+  border: 0;
+  border-radius: 11px;
+  background: var(--plume-line);
+  -webkit-appearance: none;
+  appearance: none;
+  transition: background-color var(--plume-duration-small) var(--plume-ease-out);
+}
+
+.plume-switch::before {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 1px solid rgba(0, 0, 0, calc(0.14 + 0.18 * var(--plume-dark-mix)));
+  border-radius: 8px;
+  background: #ffffff;
+  box-shadow: 0 1px calc(2.5px + 0.5px * var(--plume-dark-mix)) rgba(0, 0, 0, calc(0.16 + 0.39 * var(--plume-dark-mix)));
+  transition: transform var(--plume-duration-small) var(--plume-ease-overshoot);
+}
+
+.plume-switch:checked {
+  background: var(--plume-accent);
+}
+
+.plume-switch:checked::before {
+  transform: translateX(16px);
+}
+
+.plume-switch:disabled {
+  opacity: 0.5;
+}
+
+/* ---------- 卡片与列表行 ---------- */
+
+.plume-card {
+  box-sizing: border-box;
+  padding: var(--plume-space-16);
+  border: 1px solid var(--plume-surface-border);
+  border-radius: var(--plume-radius-card);
+  background: var(--plume-surface-card);
+  box-shadow: var(--plume-shadow-card);
+}
+
+.plume-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* 列表行：.plume-row 内可放 .plume-row-title（自动省略）与 .plume-row-meta；选中用 aria-selected / aria-current。 */
+.plume-row {
+  --plume-icon-size: 14px;
+  display: flex;
+  align-items: center;
+  gap: var(--plume-space-8);
+  box-sizing: border-box;
+  width: 100%;
+  min-height: var(--plume-height-form);
+  margin: 0;
+  padding: var(--plume-space-6) var(--plume-space-10);
+  border: 0;
+  border-radius: var(--plume-radius-btn);
+  background: transparent;
+  color: var(--plume-ink);
+  font-family: var(--plume-font-sans);
+  font-size: var(--plume-font-control);
+  text-align: start;
+  text-decoration: none;
+  -webkit-appearance: none;
+  appearance: none;
+  transition: background-color var(--plume-duration-instant) var(--plume-ease-out);
+}
+
+.plume-row:hover {
+  background: var(--plume-card-hover);
+}
+
+.plume-row[aria-selected="true"],
+.plume-row[aria-current="true"],
+.plume-row[aria-current="page"] {
+  background: var(--plume-elevated);
+}
+
+.plume-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plume-row-meta {
+  flex: none;
+  color: var(--plume-ink-muted);
+  font-size: var(--plume-font-caption);
+}
+
+/* ---------- 分段标签：.plume-tabs > .plume-tab，选中用 aria-selected="true" ---------- */
+
+.plume-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  height: var(--plume-height-default);
+  padding: 2px;
+  border-radius: var(--plume-radius-btn);
+  background: rgba(var(--plume-ink-rgb), 0.06);
+}
+
+.plume-tab {
+  --plume-icon-size: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--plume-space-6);
+  box-sizing: border-box;
+  height: var(--plume-height-compact);
+  margin: 0;
+  padding: 0 var(--plume-space-10);
+  border: 0;
+  border-radius: calc(var(--plume-radius-btn) - 2px);
+  background: transparent;
+  color: var(--plume-ink-muted);
+  font-family: var(--plume-font-sans);
+  font-size: var(--plume-font-small);
+  font-weight: var(--plume-weight-medium);
+  white-space: nowrap;
+  -webkit-appearance: none;
+  appearance: none;
+  transition:
+    background-color var(--plume-duration-small) var(--plume-ease-out),
+    box-shadow var(--plume-duration-small) var(--plume-ease-out),
+    color var(--plume-duration-instant) var(--plume-ease-out);
+}
+
+.plume-tab:hover {
+  color: var(--plume-ink);
+}
+
+.plume-tab[aria-selected="true"] {
+  background: var(--plume-card);
+  box-shadow: var(--plume-shadow-pill), 0 0 0 0.5px rgba(var(--plume-ink-rgb), calc(0.06 * (1 - var(--plume-dark-mix))));
+  color: var(--plume-ink);
+}
+
+/* ---------- 标签、头像 ---------- */
+
+.plume-tag {
+  --plume-icon-size: 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--plume-space-4);
+  box-sizing: border-box;
+  padding: var(--plume-space-2) var(--plume-space-8);
+  border-radius: var(--plume-radius-sm);
+  background: var(--plume-elevated);
+  color: var(--plume-ink-muted);
+  font-size: var(--plume-font-label);
+  line-height: 1.4;
+  white-space: nowrap;
+}
+
+.plume-tag-info {
+  background: var(--plume-accent-dim);
+  color: var(--plume-accent);
+}
+
+.plume-tag-success {
+  background: rgba(var(--plume-success-rgb), 0.14);
+  color: var(--plume-success);
+}
+
+.plume-tag-warning {
+  background: rgba(var(--plume-warning-rgb), 0.16);
+  color: var(--plume-warning);
+}
+
+.plume-tag-danger {
+  background: rgba(var(--plume-danger-rgb), 0.14);
+  color: var(--plume-danger);
+}
+
+.plume-avatar {
+  --plume-avatar-size: 28px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-sizing: border-box;
+  width: var(--plume-avatar-size);
+  height: var(--plume-avatar-size);
+  overflow: hidden;
+  border-radius: 50%;
+  background: var(--plume-elevated);
+  color: var(--plume-ink-muted);
+  font-size: calc(var(--plume-avatar-size) * 0.42);
+  font-weight: var(--plume-weight-semibold);
+  line-height: 1;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.plume-avatar :where(img) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.plume-avatar-sm {
+  --plume-avatar-size: 22px;
+}
+
+.plume-avatar-lg {
+  --plume-avatar-size: 36px;
+}
+
+/* ---------- 空态：.plume-empty > .plume-empty-icon / -title / -desc / -actions ---------- */
+
+.plume-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--plume-space-10);
+  box-sizing: border-box;
+  padding: var(--plume-space-32) var(--plume-space-24);
+  color: var(--plume-ink-muted);
+  text-align: center;
+}
+
+.plume-empty-icon {
+  --plume-icon-size: 28px;
+  color: var(--plume-icon-muted);
+  font-size: 28px;
+}
+
+.plume-empty-title {
+  margin: 0;
+  color: var(--plume-ink);
+  font-size: var(--plume-font-title);
+  font-weight: var(--plume-weight-medium);
+}
+
+.plume-empty-desc {
+  max-width: 320px;
+  margin: 0;
+  font-size: var(--plume-font-small);
+  line-height: 1.55;
+}
+
+.plume-empty-actions {
+  display: flex;
+  gap: var(--plume-space-8);
+  margin-top: var(--plume-space-6);
+}
+
+/* ---------- 正文排版 .plume-prose：跟随用户「阅读排版」设置的行高、段距、列表缩进与代码块圆角 ---------- */
+
+.plume-prose {
+  color: var(--plume-ink);
+  font-family: var(--plume-font-sans);
+  font-size: var(--plume-font-body);
+  line-height: var(--plume-prose-line-height);
+  letter-spacing: var(--plume-prose-letter-spacing);
+  overflow-wrap: break-word;
+}
+
+.plume-prose :where(p, ul, ol, blockquote, pre, table, hr, figure) {
+  margin: 0 0 var(--plume-prose-block-spacing);
+}
+
+.plume-prose :where(h1, h2, h3, h4, h5, h6) {
+  margin: 1.4em 0 0.6em;
+  color: var(--plume-ink);
+  font-weight: var(--plume-weight-semibold);
+  line-height: 1.35;
+}
+
+.plume-prose :where(h1) {
+  font-size: 1.5em;
+}
+
+.plume-prose :where(h2) {
+  font-size: 1.3em;
+}
+
+.plume-prose :where(h3) {
+  font-size: 1.15em;
+}
+
+.plume-prose :where(h4, h5, h6) {
+  font-size: 1em;
+}
+
+.plume-prose > :where(:first-child) {
+  margin-top: 0;
+}
+
+.plume-prose > :where(:last-child) {
+  margin-bottom: 0;
+}
+
+.plume-prose :where(a) {
+  color: var(--plume-accent);
+  text-decoration: none;
+}
+
+.plume-prose :where(a:hover) {
+  text-decoration: underline;
+}
+
+.plume-prose :where(strong, b) {
+  font-weight: var(--plume-weight-semibold);
+}
+
+.plume-prose :where(ul, ol) {
+  padding-left: var(--plume-prose-list-indent);
+}
+
+.plume-prose :where(li + li) {
+  margin-top: var(--plume-prose-item-spacing);
+}
+
+.plume-prose :where(blockquote) {
+  padding: 0 0 0 0.9em;
+  border-left: var(--plume-prose-quote-bar) solid var(--plume-line);
+  color: var(--plume-ink-muted);
+}
+
+.plume-prose :where(hr) {
+  height: 1px;
+  border: 0;
+  background: var(--plume-line);
+}
+
+.plume-prose :where(code) {
+  padding: 0.12em 0.36em;
+  border-radius: var(--plume-radius-xs);
+  background: var(--plume-inline-code-bg);
+  color: var(--plume-inline-code-fg);
+  font-family: var(--plume-font-mono);
+  font-size: 0.88em;
+}
+
+.plume-prose :where(pre code) {
+  padding: 0;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  font-size: inherit;
+}
+
+.plume-prose :where(table) {
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.plume-prose :where(th, td) {
+  padding: 0.45em 0.75em;
+  border: 1px solid var(--plume-line);
+  text-align: left;
+}
+
+.plume-prose :where(th) {
+  background: var(--plume-card);
+  font-weight: var(--plume-weight-semibold);
+}
+
+.plume-prose :where(img) {
+  max-width: 100%;
+  border-radius: var(--plume-radius-btn);
+}
+
+/* ---------- 代码块：.plume-code（或 .plume-prose 里的 pre），兼容 Prism 与 highlight.js 的词元类 ---------- */
+
+.plume-code,
+.plume-prose :where(pre) {
+  display: block;
+  box-sizing: border-box;
+  overflow: auto;
+  padding: var(--plume-prose-code-padding);
+  border-radius: var(--plume-prose-code-radius);
+  background: var(--plume-code-bg);
+  color: var(--plume-code-fg);
+  font-family: var(--plume-font-mono);
+  font-size: var(--plume-font-small);
+  line-height: 1.55;
+  letter-spacing: 0;
+  tab-size: 4;
+  white-space: pre;
+}
+
+.plume-code {
+  margin: 0;
+}
+
+:where(.plume-code, .plume-prose pre) :where(.token.keyword, .token.atrule, .hljs-keyword, .hljs-meta-keyword) {
+  color: var(--plume-code-keyword);
+}
+
+:where(.plume-code, .plume-prose pre) :where(.token.string, .token.char, .token.regex, .token.inserted, .hljs-string, .hljs-regexp, .hljs-addition) {
+  color: var(--plume-code-string);
+}
+
+:where(.plume-code, .plume-prose pre) :where(.token.number, .token.boolean, .token.constant, .token.deleted, .hljs-number, .hljs-literal, .hljs-deletion) {
+  color: var(--plume-code-number);
+}
+
+:where(.plume-code, .plume-prose pre) :where(.token.comment, .token.prolog, .token.doctype, .hljs-comment, .hljs-quote) {
+  color: var(--plume-code-comment);
+  font-style: italic;
+}
+
+:where(.plume-code, .plume-prose pre) :where(.token.function, .hljs-title, .hljs-section) {
+  color: var(--plume-code-function);
+}
+
+:where(.plume-code, .plume-prose pre) :where(.token.class-name, .token.builtin, .hljs-type, .hljs-built_in) {
+  color: var(--plume-code-type);
+}
+
+:where(.plume-code, .plume-prose pre) :where(.token.variable, .hljs-variable, .hljs-params) {
+  color: var(--plume-code-variable);
+}
+
+:where(.plume-code, .plume-prose pre) :where(.token.operator, .hljs-operator) {
+  color: var(--plume-code-operator);
+}
+
+:where(.plume-code, .plume-prose pre) :where(.token.punctuation, .hljs-punctuation) {
+  color: var(--plume-code-punctuation);
+}
+
+:where(.plume-code, .plume-prose pre) :where(.token.tag, .token.selector, .hljs-tag, .hljs-name, .hljs-selector-tag) {
+  color: var(--plume-code-tag);
+}
+
+:where(.plume-code, .plume-prose pre) :where(.token.property, .token.attr-name, .hljs-attr, .hljs-attribute, .hljs-property) {
+  color: var(--plume-code-property);
+}
+
+/* ---------- 骨架屏 ---------- */
+
 @keyframes plume-skeleton-shimmer {
   0% {
     transform: translate3d(-100%, 0, 0);

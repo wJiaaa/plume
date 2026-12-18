@@ -24,6 +24,7 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -440,6 +441,33 @@ func TestModalOccludedAndSyncThemeDedup(t *testing.T) {
 	}
 	if mgr.ResolveThemeCSS("com.demo.theme", "p1") != darkCSS {
 		t.Fatal("ResolveThemeCSS did not reflect synced dark palette")
+	}
+}
+
+func TestSyncThemeFollowsCodeThemeAndSkipsUnchangedInputs(t *testing.T) {
+	codeDark := codetheme.DarkThemes[0].ID
+	mgr, _, created := newTestHarness(t, func(cfg *ManagerConfig) {
+		cfg.CodeThemesFn = func() (string, string) { return "", codeDark }
+	})
+	if _, err := mgr.EnsureMounted(nil, SurfaceDescriptor{PluginID: "com.demo.code", SurfaceID: "c1", Slot: uischema.SlotPanel}); err != nil {
+		t.Fatal(err)
+	}
+	dark := theme.Compute(true, s.Color{}, 0.5)
+	theme.With(dark, func() {
+		mgr.SyncTheme()
+		mgr.SyncTheme()
+	})
+	if got := (*created)[0].evalCount(); got != 1 {
+		t.Fatalf("输入未变时不应重复推送主题，got %d", got)
+	}
+	before := mgr.ResolveThemeCSS("com.demo.code", "c1")
+	codeDark = codetheme.DarkThemes[len(codetheme.DarkThemes)-1].ID
+	theme.With(dark, mgr.SyncTheme)
+	if got := (*created)[0].evalCount(); got != 2 {
+		t.Fatalf("切换代码主题后应再推送一次主题，got %d", got)
+	}
+	if mgr.ResolveThemeCSS("com.demo.code", "c1") == before {
+		t.Fatal("切换代码主题后主题 CSS 应变化")
 	}
 }
 

@@ -40,6 +40,7 @@ type managerState struct {
 	closed, modalOccluded, mainModalOpen, settingsModalOpen, secondaryAboveSettings bool
 	seq, mountSeq                                                                   uint64
 	themeCSS, themeHash, bgColor, settingsBgColor                                   string
+	themeInputs                                                                     themeInputs
 	instances                                                                       map[string]*surfaceInstance
 	boundPages                                                                      map[*mygo.Page]pageBinding
 	heights                                                                         map[string]float32

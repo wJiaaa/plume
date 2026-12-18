@@ -12,6 +12,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -467,7 +468,7 @@ func (st *State) buildComposerAboveBannerReactive(ms *mountedSurface) {
 			if iconName == "" {
 				return
 			}
-			ic := resolveSurfaceIcon(iconName)
+			ic := icons.ByName(iconName)
 			if ic == nil {
 				return
 			}

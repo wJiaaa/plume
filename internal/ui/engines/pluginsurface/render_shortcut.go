@@ -3,7 +3,6 @@
 package pluginsurface
 
 import (
-	"cmp"
 	"fmt"
 	"runtime"
 	"strings"
@@ -17,36 +16,6 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
-
-var surfaceIconMap = map[string]*ui.SVG{
-	"camera": icons.Camera, "scissors": icons.Scissors, "folder": icons.FolderOpen,
-	"pin": icons.Pin, "download": icons.Download, "eraser": icons.Eraser,
-	"rotate-ccw": icons.RotateCcw, "grid": icons.LayoutGrid, "code": icons.Code2,
-	"terminal": icons.Terminal, "git": icons.GitBranch, "settings": icons.Settings,
-	"search": icons.Search, "bell": icons.Bell, "clock": icons.Clock,
-	"file": icons.FileText, "globe": icons.Globe, "sparkles": icons.Sparkles,
-	"wrench": icons.Wrench, "house": icons.House, "home": icons.House,
-	"server": icons.Server, "images": icons.Images,
-	"palette": icons.Palette, "paintbrush": icons.Paintbrush,
-	"clipboard-paste": icons.ClipboardPaste, "copy": icons.Copy,
-	"trash": icons.Trash2, "trash-2": icons.Trash2, "plus": icons.Plus,
-	"puzzle": icons.Puzzle, "file-image": icons.FileImage, "image": icons.Image,
-	"info": icons.Info, "check": icons.Check, "close": icons.Close, "x": icons.Close,
-	"sun": icons.Sun, "moon": icons.Moon, "monitor": icons.Monitor,
-	"sliders": icons.Sliders, "layers": icons.Layers, "upload": icons.CloudUpload,
-	"chevron-right": icons.Chevron, "refresh": icons.RefreshCw,
-	"bot": icons.Bot, "messages-square": icons.MessagesSquare,
-	"activity": icons.Activity, "book-open": icons.BookOpen,
-}
-
-func resolveSurfaceIcon(name string) *ui.SVG {
-	return cmp.Or(surfaceIconMap[strings.ToLower(strings.TrimSpace(name))], icons.Puzzle)
-}
-
-// ResolveSurfaceIcon 将声明式图标名解析为宿主共享 SVG 图标（未知名称回退为 Puzzle）。
-func ResolveSurfaceIcon(name string) *ui.SVG {
-	return resolveSurfaceIcon(name)
-}
 
 func isIconOnlySurface(doc uischema.Document) bool {
 	return len(doc.Nodes) == 0 &&
@@ -94,7 +63,7 @@ func (st *State) renderIconOnlyComposerButtonReactive(keyPrefix string, ms *moun
 		OnClick: func() { guard.submitClick(ms, actionIDFn) },
 		Children: func(primitive.InteractiveState) {
 			ui.DynamicOn(iconMemo.Get, func(name string) {
-				ui.Icon(resolveSurfaceIcon(name)).Style(s.Width(15), s.Height(15))
+				ui.Icon(icons.ByName(name)).Style(s.Width(15), s.Height(15))
 			})
 		},
 	})

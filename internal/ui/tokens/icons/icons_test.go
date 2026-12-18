@@ -1,6 +1,7 @@
 package icons
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -30,5 +31,37 @@ func TestAllIconsParsedAndValid(t *testing.T) {
 		if svg == nil {
 			t.Fatalf("图标 %s 未成功解析", name)
 		}
+	}
+}
+
+func TestNamedIconsResolveWithSource(t *testing.T) {
+	names := Names()
+	if len(names) < 150 {
+		t.Fatalf("图标名表过少：%d", len(names))
+	}
+	for _, name := range names {
+		if name != strings.ToLower(name) || strings.ContainsAny(name, " _") {
+			t.Fatalf("图标名 %q 必须为 kebab-case", name)
+		}
+		icon, ok := Lookup(name)
+		if !ok || icon == nil {
+			t.Fatalf("图标名 %q 未解析到图标", name)
+		}
+		if src := Source(icon); !strings.HasPrefix(src, "<svg ") || !strings.HasSuffix(src, "</svg>") {
+			t.Fatalf("图标 %q 缺少完整 SVG 源码：%q", name, src)
+		}
+	}
+	// 已对外发布的旧名称必须保持原映射。
+	published := map[string]*ui.SVG{
+		"folder": FolderOpen, "file": FileText, "code": Code2, "send": Send, "grid": LayoutGrid,
+		"git": GitBranch, "link": Link2, "upload": CloudUpload, "refresh": RefreshCw, "x": Close,
+	}
+	for name, want := range published {
+		if got := ByName(" " + strings.ToUpper(name) + " "); got != want {
+			t.Fatalf("已发布图标名 %q 映射被改动", name)
+		}
+	}
+	if ByName("no-such-icon") != Puzzle {
+		t.Fatal("未登记名称应回退 Puzzle")
 	}
 }

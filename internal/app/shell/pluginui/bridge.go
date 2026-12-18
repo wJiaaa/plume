@@ -15,13 +15,18 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui/syntax"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state/kit"
+	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/tokens/motion"
+	"plume/internal/ui/tokens/theme"
 )
 
 //go:embed bridge.js
@@ -29,6 +34,75 @@ var pluginBridgeJS string
 
 //go:embed primitives.css
 var pluginUIPrimitivesCSS string
+
+// webButtonTones 是向插件网页导出的按钮语气（变量名 --plume-btn-<名称>-*），取色与原生 primitive.ResolveBoxColors 一致。
+var webButtonTones = []struct {
+	name string
+	tone primitive.BoxTone
+}{
+	{"primary", primitive.TonePrimary}, {"accent", primitive.ToneAccent}, {"danger", primitive.ToneDanger},
+	{"secondary", primitive.ToneSecondary}, {"outline", primitive.ToneOutline}, {"ghost", primitive.ToneSubtle},
+}
+
+// webCodeTokens 是向插件网页导出的代码高亮词元（变量名 --plume-code-<名称>）。
+var webCodeTokens = []struct {
+	name string
+	kind syntax.TokenKind
+}{
+	{"keyword", syntax.TokenKeyword}, {"string", syntax.TokenString}, {"number", syntax.TokenNumber},
+	{"comment", syntax.TokenComment}, {"function", syntax.TokenFunction}, {"type", syntax.TokenType},
+	{"variable", syntax.TokenVariable}, {"operator", syntax.TokenOperator}, {"punctuation", syntax.TokenPunctuation},
+	{"tag", syntax.TokenTag}, {"property", syntax.TokenProperty},
+}
+
+// webDurations 是向插件网页导出的动效时长（变量名 --plume-duration-<名称>）。
+var webDurations = []struct {
+	name string
+	dur  time.Duration
+}{
+	{"instant", motion.DurationInstant}, {"overlay-in", motion.DurationOverlayIn}, {"overlay-out", motion.DurationOverlayOut},
+	{"small", motion.DurationSmall}, {"small-out", motion.DurationSmallOut}, {"medium", motion.DurationMedium},
+	{"medium-out", motion.DurationMediumOut}, {"large", motion.DurationLarge},
+}
+
+// pluginUITokensCSS 把不随主题变化的字体、字号、字重、间距、控件高度与缓动曲线编码为 :root 变量，取值直接来自原生 theme/motion 令牌；
+// 动效时长随「减少动态效果」变化，由 buildThemeCSS 输出。
+var pluginUITokensCSS = sync.OnceValue(func() string {
+	var b strings.Builder
+	b.Grow(2048)
+	b.WriteString(":root {\n" +
+		"  --plume-font-sans: -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei UI\", \"Segoe UI\", system-ui, sans-serif;\n" +
+		"  --plume-font-mono: ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, Monaco, Consolas, \"Liberation Mono\", monospace;\n")
+	for _, v := range []struct {
+		name string
+		px   float32
+	}{
+		{"font-display", theme.FontDisplay}, {"font-title", theme.FontTitle}, {"font-body", theme.FontBody},
+		{"font-control", theme.FontControl}, {"font-small", theme.FontSmall}, {"font-caption", theme.FontCaption},
+		{"font-label", theme.FontLabel}, {"font-micro", theme.FontMicro},
+		{"space-2", theme.Space2}, {"space-4", theme.Space4}, {"space-6", theme.Space6}, {"space-8", theme.Space8},
+		{"space-10", theme.Space10}, {"space-12", theme.Space12}, {"space-16", theme.Space16}, {"space-20", theme.Space20},
+		{"space-24", theme.Space24}, {"space-32", theme.Space32},
+		{"height-xs", theme.HeightXS}, {"height-sm", theme.HeightSM}, {"height-compact", theme.HeightCompact},
+		{"height-md", theme.HeightMD}, {"height-default", theme.HeightDefault}, {"height-form", theme.HeightForm},
+		{"height-lg", theme.HeightLG},
+	} {
+		fmt.Fprintf(&b, "  --plume-%s: %gpx;\n", v.name, v.px)
+	}
+	fmt.Fprintf(&b, "  --plume-weight-regular: %d;\n  --plume-weight-medium: %d;\n  --plume-weight-semibold: %d;\n",
+		int(theme.WeightRegular), int(theme.WeightMedium), int(theme.WeightSemibold))
+	for _, c := range []struct {
+		name  string
+		curve motion.Bezier
+	}{
+		{"out", motion.CurveOut}, {"out-strong", motion.CurveOutStrong}, {"enter", motion.CurveEnter}, {"in", motion.CurveIn},
+		{"in-out", motion.CurveInOut}, {"overshoot", motion.CurveOvershoot}, {"open", motion.CurveOpen},
+	} {
+		fmt.Fprintf(&b, "  --plume-ease-%s: %s;\n", c.name, c.curve.CSS())
+	}
+	fmt.Fprintf(&b, "  --plume-press-scale: %g;\n}\n", theme.PressScaleDown)
+	return b.String()
+})
 
 // scriptLiteralReplacer 将内联脚本中的危险闭合/注释与 JS 行终止符转为在 JS 与 JSON 中均等价的 Unicode 转义。
 var scriptLiteralReplacer = strings.NewReplacer(
@@ -62,6 +136,7 @@ func InjectBridgeAndThemeHTML(rawHTML, pluginID, surfaceID, themeCSS string) str
 		bootRaw = []byte(`{"pluginId":"","surfaceId":""}`)
 	}
 	styleTag := `<style id="plume-theme-vars">` + styleContentReplacer.Replace(themeCSS) + `</style>` +
+		`<style id="plume-ui-tokens">` + styleContentReplacer.Replace(pluginUITokensCSS()+buildIconCSS(surfaceID)) + `</style>` +
 		`<style id="plume-ui-primitives">` + styleContentReplacer.Replace(pluginUIPrimitivesCSS) + `</style>`
 	scriptTag := `<script>window.__PLUME_PLUGIN_BOOT__=` + EscapeScriptLiteral(string(bootRaw)) + ";\n" + pluginBridgeJS + "\n</script>"
 	inject := styleTag + scriptTag

@@ -7,6 +7,10 @@ import (
 
 	s "github.com/egoist/mygo/style"
 
+	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/tokens/codetheme"
+	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -17,6 +21,7 @@ func TestInjectBridgeAndThemeHTMLTagScanCases(t *testing.T) {
 		themeCSS  = ":root{--plume-ink:#222;}"
 	)
 	injectLead := `<style id="plume-theme-vars">:root{--plume-ink:#222;}</style>` +
+		`<style id="plume-ui-tokens">` + styleContentReplacer.Replace(pluginUITokensCSS()+buildIconCSS(surfaceID)) + `</style>` +
 		`<style id="plume-ui-primitives">` + styleContentReplacer.Replace(pluginUIPrimitivesCSS) + `</style>` +
 		`<script>window.__PLUME_PLUGIN_BOOT__={"pluginId":"com.example.demo","surfaceId":"surf-main"};`
 
@@ -138,7 +143,61 @@ func TestBuildPaletteCSSAndUIPrimitivesSkeletonTokens(t *testing.T) {
 			t.Fatalf("InjectBridgeAndThemeHTML 缺少统一骨架屏原语 %q", needle)
 		}
 	}
-	if strings.Count(injected, "</style>") != 2 {
-		t.Fatalf("注入头部应严格包含 2 组闭合 style 标签（无样式逃逸），got=%d", strings.Count(injected, "</style>"))
+	if strings.Count(injected, "</style>") != 3 {
+		t.Fatalf("注入头部应严格包含 3 组闭合 style 标签（无样式逃逸），got=%d", strings.Count(injected, "</style>"))
+	}
+}
+
+func TestThemeCSSExportsNativeTokens(t *testing.T) {
+	dark := theme.Compute(true, s.Hex("#339cff"), 0.6)
+	css := BuildPaletteCSS(dark)
+	for _, tok := range []string{
+		"--plume-icon:", "--plume-line-float:", "--plume-inline-code-bg:", "--plume-ink-rgb:", "--plume-accent-rgb:",
+		"--plume-btn-primary-bg:", "--plume-btn-ghost-fg-hover:", "--plume-btn-outline-border-disabled:",
+		"--plume-code-bg:", "--plume-code-keyword:", "--plume-code-property:",
+		"--plume-radius-xs: 6px;", "--plume-radius-dialog: 18px;", "--plume-radius-pill: 999px;",
+		"--plume-shadow-card:", "--plume-shadow-popover:", "--plume-shadow-pill:",
+		"--plume-prose-line-height:", "--plume-prose-block-spacing:", "--plume-duration-medium: 280ms;",
+	} {
+		if !strings.Contains(css, tok) {
+			t.Fatalf("主题 CSS 缺少 %q:\n%s", tok, css)
+		}
+	}
+	primary := primitive.ResolveBoxColors(dark, primitive.TonePrimary, false, false, false)
+	if !strings.Contains(css, "--plume-btn-primary-bg: "+formatCSSColor(primary.Bg)+";") {
+		t.Fatal("按钮取色必须与原生 primitive.ResolveBoxColors 一致")
+	}
+	if !strings.Contains(css, "--plume-shadow-dialog: "+formatCSSShadows(theme.DialogShadows(dark.DarkMix))+";") {
+		t.Fatal("弹窗阴影必须与原生 theme.DialogShadows 一致")
+	}
+	reduced := dark
+	reduced.Reduced = true
+	if !strings.Contains(BuildPaletteCSS(reduced), "--plume-duration-medium: 0ms;") {
+		t.Fatal("开启减少动态效果后动效时长应归零")
+	}
+	first, last := codetheme.DarkThemes[0].ID, codetheme.DarkThemes[len(codetheme.DarkThemes)-1].ID
+	prose := markdownstyle.DefaultProfile()
+	if buildThemeCSS(themeInputs{palette: dark, prose: prose, codeDark: first}) == buildThemeCSS(themeInputs{palette: dark, prose: prose, codeDark: last}) {
+		t.Fatal("切换深色代码主题应改变 --plume-code-* 取色")
+	}
+}
+
+func TestUITokensAndIconCSS(t *testing.T) {
+	tokens := pluginUITokensCSS()
+	for _, tok := range []string{
+		"--plume-font-sans:", "--plume-font-mono:", "--plume-font-body: 13.5px;", "--plume-space-32: 32px;",
+		"--plume-height-md: 28px;", "--plume-weight-semibold: 600;", "--plume-ease-out: cubic-bezier(0, 0, 0.58, 1);",
+		"--plume-press-scale: 0.94;",
+	} {
+		if !strings.Contains(tokens, tok) {
+			t.Fatalf("静态令牌 CSS 缺少 %q:\n%s", tok, tokens)
+		}
+	}
+	iconCSS := buildIconCSS("surf-main")
+	if !strings.Contains(iconCSS, `.plume-icon-search{--plume-icon:url("/surf-main/__plume_icons/search.svg")}`) {
+		t.Fatalf("图标类未指向同源保留路径:\n%s", iconCSS[:min(len(iconCSS), 400)])
+	}
+	if got, want := strings.Count(iconCSS, ".plume-icon-"), len(icons.Names()); got != want {
+		t.Fatalf("图标类数量 %d 与名称表 %d 不一致", got, want)
 	}
 }
