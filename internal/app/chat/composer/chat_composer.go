@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/richinput"
+	uicomposer "plume/internal/ui/engines/richinput/composer"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -302,10 +303,10 @@ func (a *view) buildComposerFor(centered bool, cp *pane.ChatPane) {
 				s.Width(s.Fill), s.Overflow(s.Clip), s.BorderWidth(1), theme.HoverOf(pal),
 				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 					if pc.cp.Child.ComposerDisabled {
-						return s.Of(s.Radius(cur.RDialog), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+						return uicomposer.CardDisabledSurface(cur)
 					}
 					focused := inputFocusedSig.Get() || (card.Valid() && card.FocusWithin())
-					return composerCardSurfaceAttr(cur, focused, cardHoveredSig.Get())
+					return uicomposer.CardSurface(cur, focused, cardHoveredSig.Get())
 				}),
 			).OnHover(cardHoveredSig.Set)
 			card.Children(func() {
@@ -386,35 +387,6 @@ type composerRichInputParams struct {
 	resolveCardW    func() float32
 	peekCardW       func() float32
 	syncInputSig    func()
-}
-
-func composerCardSurfaceAttr(cur theme.Palette, focused, hovered bool) s.Attr {
-	d := cur.DarkMix
-	borderCol := cur.Ink.Alpha(theme.Lerp(0.13, 0.16, d))
-	contactA := theme.Lerp(0.08, 0.34, d)
-	ambientA := theme.Lerp(0.11, 0.48, d)
-	ambientBlur := float32(28)
-	ambientY := float32(10)
-	if focused {
-		borderCol = cur.Ink.Alpha(theme.Lerp(0.26, 0.36, d))
-		contactA = theme.Lerp(0.11, 0.42, d)
-		ambientA = theme.Lerp(0.15, 0.56, d)
-		ambientBlur = 32
-		ambientY = 12
-	} else if hovered {
-		borderCol = cur.Ink.Alpha(theme.Lerp(0.18, 0.24, d))
-		contactA = theme.Lerp(0.095, 0.38, d)
-		ambientA = theme.Lerp(0.13, 0.52, d)
-	}
-	return s.Of(
-		s.Radius(cur.RDialog),
-		s.Background(cur.Float),
-		s.BorderColor(borderCol),
-		s.Shadow(
-			s.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: s.RGBA(0, 0, 0, contactA)},
-			s.BoxShadow{Y: ambientY, Blur: ambientBlur, Spread: -6, Color: s.RGBA(0, 0, 0, ambientA)},
-		),
-	)
 }
 
 func (a *view) buildComposerRichInput(p composerRichInputParams) {

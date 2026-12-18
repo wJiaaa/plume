@@ -385,8 +385,6 @@ func renderCommandMenuRow(
 				renderCommandMenuName(r, item, query)
 				if item.Description != "" {
 					renderCommandMenuDescription(r, item.Description, query, descColorAttr)
-				} else {
-					ui.Spacer()
 				}
 				if item.Source != "" {
 					ui.Text(item.Source).Style(

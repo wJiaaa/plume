@@ -321,6 +321,14 @@ ALLOWED_MATRIX = {
     "plume/internal/ui/engines/richinput": {
         "plume/internal/ui/tokens/theme",
     },
+    "plume/internal/ui/engines/richinput/composer": {
+        "plume/internal/ui/atoms/action",
+        "plume/internal/ui/atoms/primitive",
+        "plume/internal/ui/engines/richinput",
+        "plume/internal/ui/molecules/overlay",
+        "plume/internal/ui/tokens/icons",
+        "plume/internal/ui/tokens/theme",
+    },
     "plume/internal/ui/engines/thinking": set(),
     "plume/internal/ui/molecules/agentplan": {
         "plume/internal/ui/atoms/action",
