@@ -158,8 +158,8 @@ func memberIDs(raw []string, bots []Bot) ([]string, error) {
 	return out, nil
 }
 
-func loadGroups(ctx context.Context, host *pluginsdk.Host) ([]Group, error) {
-	raw, found, err := host.Store().Get(ctx, GroupsKVKey)
+func (p *botsPlugin) loadGroups(ctx context.Context, host *pluginsdk.Host) ([]Group, error) {
+	raw, found, err := p.kv.get(ctx, host, GroupsKVKey)
 	if err != nil {
 		return nil, err
 	}
@@ -179,11 +179,11 @@ func loadGroups(ctx context.Context, host *pluginsdk.Host) ([]Group, error) {
 	return out, nil
 }
 
-func saveGroups(ctx context.Context, host *pluginsdk.Host, groups []Group) error {
+func (p *botsPlugin) saveGroups(ctx context.Context, host *pluginsdk.Host, groups []Group) error {
 	if groups == nil {
 		groups = []Group{}
 	}
-	return host.Store().Set(ctx, GroupsKVKey, groupsDoc{Groups: groups})
+	return p.kv.set(ctx, host, GroupsKVKey, groupsDoc{Groups: groups})
 }
 
 func indexOfGroup(groups []Group, id string) int {
@@ -194,7 +194,7 @@ func indexOfGroup(groups []Group, id string) int {
 func (p *botsPlugin) mutateGroup(ctx context.Context, host *pluginsdk.Host, id string, fn func(*Group) error) (Group, error) {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
-	groups, err := loadGroups(ctx, host)
+	groups, err := p.loadGroups(ctx, host)
 	if err != nil {
 		return Group{}, err
 	}
@@ -207,7 +207,7 @@ func (p *botsPlugin) mutateGroup(ctx context.Context, host *pluginsdk.Host, id s
 		return Group{}, err
 	}
 	groups[i] = g
-	if err := saveGroups(ctx, host, groups); err != nil {
+	if err := p.saveGroups(ctx, host, groups); err != nil {
 		return Group{}, err
 	}
 	return g, nil
@@ -215,7 +215,7 @@ func (p *botsPlugin) mutateGroup(ctx context.Context, host *pluginsdk.Host, id s
 
 // readGroup 读取单个群组与全部智能体记录，供回复调度使用。
 func (p *botsPlugin) readGroup(ctx context.Context, host *pluginsdk.Host, id string) (Group, []Bot, error) {
-	groups, err := loadGroups(ctx, host)
+	groups, err := p.loadGroups(ctx, host)
 	if err != nil {
 		return Group{}, nil, err
 	}
@@ -223,7 +223,7 @@ func (p *botsPlugin) readGroup(ctx context.Context, host *pluginsdk.Host, id str
 	if i < 0 {
 		return Group{}, nil, pluginapi.NewError(pluginapi.CodeNotFound, "group not found")
 	}
-	bots, err := loadRecords(ctx, host)
+	bots, err := p.loadRecords(ctx, host)
 	if err != nil {
 		return Group{}, nil, err
 	}
@@ -231,7 +231,7 @@ func (p *botsPlugin) readGroup(ctx context.Context, host *pluginsdk.Host, id str
 }
 
 func (p *botsPlugin) rpcGroupList(ctx context.Context, host *pluginsdk.Host) (map[string][]Group, error) {
-	groups, err := loadGroups(ctx, host)
+	groups, err := p.loadGroups(ctx, host)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +251,7 @@ func (p *botsPlugin) rpcGroupCreate(ctx context.Context, host *pluginsdk.Host, r
 	if err != nil {
 		return nil, err
 	}
-	bots, err := loadRecords(ctx, host)
+	bots, err := p.loadRecords(ctx, host)
 	if err != nil {
 		return nil, err
 	}
@@ -278,9 +278,9 @@ func (p *botsPlugin) rpcGroupCreate(ctx context.Context, host *pluginsdk.Host, r
 	now := time.Now().UnixMilli()
 	g := Group{ID: id, Name: name, Members: members, DefaultReply: reply, CreatedAt: now, UpdatedAt: now}
 	p.opMu.Lock()
-	groups, err := loadGroups(ctx, host)
+	groups, err := p.loadGroups(ctx, host)
 	if err == nil {
-		err = saveGroups(ctx, host, append(groups, g))
+		err = p.saveGroups(ctx, host, append(groups, g))
 	}
 	p.opMu.Unlock()
 	if err != nil {
@@ -456,7 +456,7 @@ func (p *botsPlugin) rpcGroupDelete(ctx context.Context, host *pluginsdk.Host, r
 	id := strings.TrimSpace(in.ID)
 	p.stopReplies(ctx, host, id, "")
 	p.opMu.Lock()
-	groups, err := loadGroups(ctx, host)
+	groups, err := p.loadGroups(ctx, host)
 	var removed Group
 	if err == nil {
 		i := indexOfGroup(groups, id)
@@ -464,7 +464,7 @@ func (p *botsPlugin) rpcGroupDelete(ctx context.Context, host *pluginsdk.Host, r
 			err = pluginapi.NewError(pluginapi.CodeNotFound, "group not found")
 		} else {
 			removed = groups[i]
-			err = saveGroups(ctx, host, append(groups[:i:i], groups[i+1:]...))
+			err = p.saveGroups(ctx, host, append(groups[:i:i], groups[i+1:]...))
 		}
 	}
 	p.opMu.Unlock()
@@ -485,7 +485,7 @@ func (p *botsPlugin) dropBotFromGroups(ctx context.Context, host *pluginsdk.Host
 	var removed []GroupMember
 	var touched []string
 	p.opMu.Lock()
-	groups, err := loadGroups(ctx, host)
+	groups, err := p.loadGroups(ctx, host)
 	if err == nil {
 		for i := range groups {
 			g := &groups[i]
@@ -499,7 +499,7 @@ func (p *botsPlugin) dropBotFromGroups(ctx context.Context, host *pluginsdk.Host
 			}
 		}
 		if len(removed) > 0 {
-			err = saveGroups(ctx, host, groups)
+			err = p.saveGroups(ctx, host, groups)
 		}
 	}
 	p.opMu.Unlock()

@@ -187,8 +187,8 @@ func validBotID(id string) bool {
 	return err == nil && strings.ToLower(id) == id
 }
 
-func loadRecords(ctx context.Context, host *pluginsdk.Host) ([]Bot, error) {
-	raw, found, err := host.Store().Get(ctx, RecordsKVKey)
+func (p *botsPlugin) loadRecords(ctx context.Context, host *pluginsdk.Host) ([]Bot, error) {
+	raw, found, err := p.kv.get(ctx, host, RecordsKVKey)
 	if err != nil {
 		return nil, err
 	}
@@ -208,11 +208,11 @@ func loadRecords(ctx context.Context, host *pluginsdk.Host) ([]Bot, error) {
 	return out, nil
 }
 
-func saveRecords(ctx context.Context, host *pluginsdk.Host, bots []Bot) error {
+func (p *botsPlugin) saveRecords(ctx context.Context, host *pluginsdk.Host, bots []Bot) error {
 	if bots == nil {
 		bots = []Bot{}
 	}
-	return host.Store().Set(ctx, RecordsKVKey, recordsDoc{Bots: bots})
+	return p.kv.set(ctx, host, RecordsKVKey, recordsDoc{Bots: bots})
 }
 
 func indexOfBot(bots []Bot, id string) int {

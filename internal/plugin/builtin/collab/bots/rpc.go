@@ -137,7 +137,7 @@ type botListItem struct {
 
 // rpcList 返回全部智能体；为控制载荷大小，列表不带指令正文，配置页另经 bots.get 读取。
 func (p *botsPlugin) rpcList(ctx context.Context, host *pluginsdk.Host) (map[string][]botListItem, error) {
-	bots, err := loadRecords(ctx, host)
+	bots, err := p.loadRecords(ctx, host)
 	if err != nil {
 		return nil, err
 	}
@@ -155,7 +155,7 @@ func (p *botsPlugin) rpcGet(ctx context.Context, host *pluginsdk.Host, raw json.
 	if err := decodeArgs(raw, &in); err != nil {
 		return nil, err
 	}
-	bots, err := loadRecords(ctx, host)
+	bots, err := p.loadRecords(ctx, host)
 	if err != nil {
 		return nil, err
 	}
@@ -209,9 +209,9 @@ func (p *botsPlugin) rpcCreate(ctx context.Context, host *pluginsdk.Host, raw js
 	b.SessionID = strings.TrimSpace(res.SessionID)
 
 	p.opMu.Lock()
-	bots, err := loadRecords(ctx, host)
+	bots, err := p.loadRecords(ctx, host)
 	if err == nil {
-		err = saveRecords(ctx, host, append(bots, b))
+		err = p.saveRecords(ctx, host, append(bots, b))
 	}
 	p.opMu.Unlock()
 	if err != nil {
@@ -230,7 +230,7 @@ func (p *botsPlugin) rpcUpdate(ctx context.Context, host *pluginsdk.Host, raw js
 	}
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
-	bots, err := loadRecords(ctx, host)
+	bots, err := p.loadRecords(ctx, host)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +243,7 @@ func (p *botsPlugin) rpcUpdate(ctx context.Context, host *pluginsdk.Host, raw js
 		return nil, err
 	}
 	b.UpdatedAt = time.Now().UnixMilli()
-	memory, err := loadMemory(ctx, host, b.ID)
+	memory, err := p.loadMemory(ctx, host, b.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -251,7 +251,7 @@ func (p *botsPlugin) rpcUpdate(ctx context.Context, host *pluginsdk.Host, raw js
 		return nil, err
 	}
 	bots[i] = b
-	if err := saveRecords(ctx, host, bots); err != nil {
+	if err := p.saveRecords(ctx, host, bots); err != nil {
 		return nil, err
 	}
 	return map[string]Bot{"bot": b}, nil
@@ -264,7 +264,7 @@ func (p *botsPlugin) rpcDelete(ctx context.Context, host *pluginsdk.Host, raw js
 		return DeleteResult{}, err
 	}
 	p.opMu.Lock()
-	bots, err := loadRecords(ctx, host)
+	bots, err := p.loadRecords(ctx, host)
 	var removed Bot
 	if err == nil {
 		i := indexOfBot(bots, strings.TrimSpace(in.ID))
@@ -272,14 +272,14 @@ func (p *botsPlugin) rpcDelete(ctx context.Context, host *pluginsdk.Host, raw js
 			err = pluginapi.NewError(pluginapi.CodeNotFound, "bot not found")
 		} else {
 			removed = bots[i]
-			err = saveRecords(ctx, host, append(bots[:i:i], bots[i+1:]...))
+			err = p.saveRecords(ctx, host, append(bots[:i:i], bots[i+1:]...))
 		}
 	}
 	p.opMu.Unlock()
 	if err != nil {
 		return DeleteResult{}, err
 	}
-	_ = saveMemory(ctx, host, removed.ID, nil)
+	_ = p.saveMemory(ctx, host, removed.ID, nil)
 	p.dropBotFromGroups(ctx, host, removed.ID)
 	return DeleteResult{OK: true, Archived: p.archiveSession(ctx, host, removed.SessionID)}, nil
 }

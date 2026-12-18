@@ -38,6 +38,9 @@ type botsPlugin struct {
 	// toolsMu 串行化 propose_skill 与 remember 的登记同步，并保护 toolsOn（宿主当前是否已登记这两个工具）。
 	toolsMu sync.Mutex
 	toolsOn bool
+
+	// kv 缓存记录、群组与记忆文档，读不再每次都走宿主能力。
+	kv kvCache
 }
 
 // NewServer 构造发行身份参数化的「智能体」纯契约插件服务端与对应 v2.2 清单。

@@ -49,8 +49,8 @@ type memoryArgs struct {
 
 func memoryKey(botID string) string { return memoryKVPrefix + botID }
 
-func loadMemory(ctx context.Context, host *pluginsdk.Host, botID string) ([]string, error) {
-	raw, found, err := host.Store().Get(ctx, memoryKey(botID))
+func (p *botsPlugin) loadMemory(ctx context.Context, host *pluginsdk.Host, botID string) ([]string, error) {
+	raw, found, err := p.kv.get(ctx, host, memoryKey(botID))
 	if err != nil || !found || len(bytes.TrimSpace(raw)) == 0 {
 		return nil, err
 	}
@@ -61,11 +61,11 @@ func loadMemory(ctx context.Context, host *pluginsdk.Host, botID string) ([]stri
 	return doc.Entries, nil
 }
 
-func saveMemory(ctx context.Context, host *pluginsdk.Host, botID string, entries []string) error {
+func (p *botsPlugin) saveMemory(ctx context.Context, host *pluginsdk.Host, botID string, entries []string) error {
 	if len(entries) == 0 {
-		return host.Store().Delete(ctx, memoryKey(botID))
+		return p.kv.delete(ctx, host, memoryKey(botID))
 	}
-	return host.Store().Set(ctx, memoryKey(botID), memoryDoc{Entries: entries})
+	return p.kv.set(ctx, host, memoryKey(botID), memoryDoc{Entries: entries})
 }
 
 // cleanMemoryEntry 把一条记忆压成单行并检查长度；空串表示没有内容。
@@ -142,11 +142,11 @@ func (p *botsPlugin) rpcMemory(ctx context.Context, host *pluginsdk.Host, raw js
 	if err := decodeArgs(raw, &in); err != nil {
 		return MemoryState{}, err
 	}
-	b, err := findBot(ctx, host, in.ID)
+	b, err := p.findBot(ctx, host, in.ID)
 	if err != nil {
 		return MemoryState{}, err
 	}
-	entries, err := loadMemory(ctx, host, b.ID)
+	entries, err := p.loadMemory(ctx, host, b.ID)
 	if err != nil {
 		return MemoryState{}, err
 	}
@@ -161,11 +161,11 @@ func (p *botsPlugin) rpcMemorySet(ctx context.Context, host *pluginsdk.Host, raw
 	}
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
-	b, err := findBot(ctx, host, in.ID)
+	b, err := p.findBot(ctx, host, in.ID)
 	if err != nil {
 		return MemoryState{}, err
 	}
-	entries, err := loadMemory(ctx, host, b.ID)
+	entries, err := p.loadMemory(ctx, host, b.ID)
 	if err != nil {
 		return MemoryState{}, err
 	}
@@ -181,7 +181,7 @@ func (p *botsPlugin) rpcMemorySet(ctx context.Context, host *pluginsdk.Host, raw
 
 // commitMemory 保存记忆并重写 PLUME.md；调用方须持有 opMu。
 func (p *botsPlugin) commitMemory(ctx context.Context, host *pluginsdk.Host, b Bot, entries []string) error {
-	if err := saveMemory(ctx, host, b.ID, entries); err != nil {
+	if err := p.saveMemory(ctx, host, b.ID, entries); err != nil {
 		return err
 	}
 	_, err := writeHome(p.homeRoot, b, entries, host.Locale())
@@ -250,7 +250,7 @@ func (p *botsPlugin) handleRemember(ctx context.Context, run pluginsdk.ToolRun) 
 func (p *botsPlugin) remember(ctx context.Context, host *pluginsdk.Host, sessionID, entry, replace string) (bool, string, error) {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
-	b, ok, err := botForSession(ctx, host, sessionID)
+	b, ok, err := p.botForSession(ctx, host, sessionID)
 	switch {
 	case err != nil:
 		return false, "", fmt.Errorf("failed to read agent records: %w", err)
@@ -259,7 +259,7 @@ func (p *botsPlugin) remember(ctx context.Context, host *pluginsdk.Host, session
 	case b.MemoryOff:
 		return false, "", errors.New("the user turned off your memory, so nothing was saved; do not try to remember things across chats")
 	}
-	entries, err := loadMemory(ctx, host, b.ID)
+	entries, err := p.loadMemory(ctx, host, b.ID)
 	if err != nil {
 		return false, "", fmt.Errorf("failed to read memory: %w", err)
 	}
@@ -301,8 +301,8 @@ func rememberChange(entries []string, entry, replace string) ([]string, string, 
 }
 
 // findBot 读出一个智能体的记录，不存在时返回 NotFound。
-func findBot(ctx context.Context, host *pluginsdk.Host, id string) (Bot, error) {
-	bots, err := loadRecords(ctx, host)
+func (p *botsPlugin) findBot(ctx context.Context, host *pluginsdk.Host, id string) (Bot, error) {
+	bots, err := p.loadRecords(ctx, host)
 	if err != nil {
 		return Bot{}, err
 	}
@@ -324,7 +324,7 @@ func nonNil(entries []string) []string {
 func (p *botsPlugin) rewriteHome(ctx context.Context, host *pluginsdk.Host, b Bot) (string, error) {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
-	memory, err := loadMemory(ctx, host, b.ID)
+	memory, err := p.loadMemory(ctx, host, b.ID)
 	if err != nil {
 		return "", err
 	}

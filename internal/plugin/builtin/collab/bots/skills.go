@@ -79,11 +79,11 @@ func validSkillName(name string) bool {
 }
 
 // requireBot 确认智能体记录存在，避免对已删除智能体留在磁盘上的目录做操作。
-func requireBot(ctx context.Context, host *pluginsdk.Host, id string) error {
+func (p *botsPlugin) requireBot(ctx context.Context, host *pluginsdk.Host, id string) error {
 	if !validBotID(id) {
 		return invalid("invalid bot id")
 	}
-	bots, err := loadRecords(ctx, host)
+	bots, err := p.loadRecords(ctx, host)
 	if err != nil {
 		return err
 	}
@@ -98,7 +98,7 @@ func (p *botsPlugin) rpcSkills(ctx context.Context, host *pluginsdk.Host, raw js
 	if err := decodeArgs(raw, &in); err != nil {
 		return SkillsResult{}, err
 	}
-	if err := requireBot(ctx, host, in.ID); err != nil {
+	if err := p.requireBot(ctx, host, in.ID); err != nil {
 		return SkillsResult{}, err
 	}
 	p.opMu.Lock()
@@ -116,7 +116,7 @@ func (p *botsPlugin) rpcSkillChange(ctx context.Context, host *pluginsdk.Host, m
 	if !validSkillName(in.Name) || (in.Original != "" && !validSkillName(in.Original)) {
 		return SkillsResult{}, invalid("invalid skill name")
 	}
-	if err := requireBot(ctx, host, in.ID); err != nil {
+	if err := p.requireBot(ctx, host, in.ID); err != nil {
 		return SkillsResult{}, err
 	}
 	p.opMu.Lock()
@@ -478,7 +478,7 @@ func (p *botsPlugin) handleProposeSkill(ctx context.Context, run pluginsdk.ToolR
 	if host == nil {
 		return fail("host transport is not initialized")
 	}
-	bot, ok, err := botForSession(ctx, host, run.Call.SessionID)
+	bot, ok, err := p.botForSession(ctx, host, run.Call.SessionID)
 	if err != nil {
 		return fail("failed to read bot records: " + err.Error())
 	}
@@ -508,12 +508,12 @@ func (p *botsPlugin) handleProposeSkill(ctx context.Context, run pluginsdk.ToolR
 }
 
 // botForSession 找出会话所属的智能体：它的私聊会话，或它在某个群里的成员会话。
-func botForSession(ctx context.Context, host *pluginsdk.Host, sessionID string) (Bot, bool, error) {
+func (p *botsPlugin) botForSession(ctx context.Context, host *pluginsdk.Host, sessionID string) (Bot, bool, error) {
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		return Bot{}, false, nil
 	}
-	bots, err := loadRecords(ctx, host)
+	bots, err := p.loadRecords(ctx, host)
 	if err != nil {
 		return Bot{}, false, err
 	}
@@ -522,7 +522,7 @@ func botForSession(ctx context.Context, host *pluginsdk.Host, sessionID string) 
 			return b, true, nil
 		}
 	}
-	groups, err := loadGroups(ctx, host)
+	groups, err := p.loadGroups(ctx, host)
 	if err != nil {
 		return Bot{}, false, err
 	}
@@ -544,7 +544,7 @@ func (p *botsPlugin) syncTools(ctx context.Context, host *pluginsdk.Host) {
 	}
 	p.toolsMu.Lock()
 	defer p.toolsMu.Unlock()
-	bots, err := loadRecords(ctx, host)
+	bots, err := p.loadRecords(ctx, host)
 	if err != nil {
 		return
 	}

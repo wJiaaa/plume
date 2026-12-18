@@ -263,8 +263,11 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 	if err != nil {
 		return failed(FailError, err.Error())
 	}
-	if _, err := host.Subsessions().Start(ctx, pluginapi.SubsessionStartRequest{
-		SessionID: member.SessionID, Prompt: in.render(), Model: job.model,
+	// 超限时宿主在执行前就拒绝了，重发不会让成员收到两次。
+	start := pluginapi.SubsessionStartRequest{SessionID: member.SessionID, Prompt: in.render(), Model: job.model}
+	if err := retryQuota(ctx, func() error {
+		_, err := host.Subsessions().Start(ctx, start)
+		return err
 	}); err != nil {
 		return failed(FailError, err.Error())
 	}
@@ -304,7 +307,11 @@ type sessionReport struct {
 func (r sessionReport) running() bool { return r.Status == "running" }
 
 func (p *botsPlugin) report(ctx context.Context, host *pluginsdk.Host, sessionID string) (sessionReport, error) {
-	res, err := host.Subsessions().Report(ctx, pluginapi.SubsessionReportRequest{SessionID: sessionID})
+	var res pluginapi.SubsessionReportResponse
+	err := retryQuota(ctx, func() (err error) {
+		res, err = host.Subsessions().Report(ctx, pluginapi.SubsessionReportRequest{SessionID: sessionID})
+		return err
+	})
 	if err != nil {
 		return sessionReport{}, err
 	}
