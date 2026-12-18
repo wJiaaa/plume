@@ -1,5 +1,5 @@
-// group_flow.go 渲染群对话右侧的执行流程面板：一轮一页，顶部是这一轮的目标、进度与并发，
-// 下面每位被叫到的成员一张卡片（模型、状态、用时、当前动作、tokens、接力来源）；点卡片看该成员会话的完整过程（只读）。
+// group_flow.go 渲染群对话右侧的执行流程面板：一轮一页，顶部是这一轮的那句话和进度，
+// 下面每位被叫到的成员一张卡片（模型、状态、用时、正在做什么、谁交给它的）；点卡片看该成员会话的完整过程（只读）。
 package bots
 
 import (
@@ -15,7 +15,6 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
-	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -34,7 +33,6 @@ type flowPanel struct {
 	round *ui.Signal[int64] // 正在看的轮次序号；0 表示跟随最新一轮
 	hover *ui.Signal[int64]
 	now   *ui.Signal[int64]
-	conc  *ui.Signal[int]
 	stopT func()
 }
 
@@ -42,7 +40,7 @@ func newFlowPanel(p *pageCtrl, c *groupConv) *flowPanel {
 	return &flowPanel{
 		p: p, c: c,
 		round: ui.NewSignal(int64(0)), hover: ui.NewSignal(int64(0)),
-		now: ui.NewSignal(nowFunc().UnixMilli()), conc: ui.NewSignal(0),
+		now: ui.NewSignal(nowFunc().UnixMilli()),
 	}
 }
 
@@ -92,7 +90,6 @@ func (f *flowPanel) build() {
 		})
 	})
 	f.watchClock()
-	f.watchConcurrency()
 }
 
 func (f *flowPanel) buildList() {
@@ -185,7 +182,7 @@ func (f *flowPanel) buildPager(r ui.Reader[theme.Palette]) {
 	})
 }
 
-// buildGoal 是这一轮的目标卡：触发它的那句话、进度、停止与并发。
+// buildGoal 是这一轮的目标卡：触发它的那句话、进度和停止。
 func (f *flowPanel) buildGoal(r ui.Reader[theme.Palette], jobs *ui.Memo[[]replyJob]) {
 	ws, gid := f.p.ws, f.c.gid
 	progress := func() (done, total int, live bool) {
@@ -232,33 +229,7 @@ func (f *flowPanel) buildGoal(r ui.Reader[theme.Palette], jobs *ui.Memo[[]replyJ
 				})
 			})
 		})
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
-			ui.Text(locales.BotsFlowParallel).Style(
-				s.FontSize(theme.FontLabel), s.Grow(1), s.SingleLine(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-			)
-			labels := make([]string, maxParallel)
-			for i := range labels {
-				labels[i] = strconv.Itoa(i + 1)
-			}
-			form.Segmented("bots-flow-conc-"+gid, f.conc, labels, true, func(i int) {
-				n := i + 1
-				ws.patchGroup(groupPatch{ID: gid, Concurrency: &n}, nil)
-			})
-		})
 	})
-}
-
-// watchConcurrency 让并发分段跟着群设置走（默认 3）。
-func (f *flowPanel) watchConcurrency() {
-	ws, gid := f.p.ws, f.c.gid
-	ui.Watch(func() int {
-		n := ws.readGroup(gid).Concurrency
-		if n <= 0 {
-			n = 3
-		}
-		return min(n, maxParallel) - 1
-	}, func(i, _ int) { f.conc.Set(i) })
 }
 
 // watchClock 在有成员排队或回复时每秒走一次，用来刷新卡片上的用时。
@@ -288,9 +259,9 @@ func (f *flowPanel) buildCard(j replyJob) {
 	r := theme.Reader()
 	ws, deps := f.p.ws, f.p.deps
 	key := "bots-flow-card-" + f.c.gid + "-" + itoa(j.ID)
-	live := func() MemberLive {
+	live := func() memberLive {
 		if j.State != jobRunning {
-			return MemberLive{}
+			return memberLive{}
 		}
 		return deps.live(j.SessionID)
 	}
@@ -340,7 +311,7 @@ func (f *flowPanel) buildCard(j replyJob) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 					f.buildCardHead(r, key, j)
 					f.buildCardBody(r, j, live)
-					f.buildCardFoot(r, j, live)
+					f.buildCardFoot(r, j)
 				})
 			},
 		})
@@ -360,7 +331,7 @@ func (f *flowPanel) buildCardHead(r ui.Reader[theme.Palette], key string, j repl
 				if id := deps.meta(j.SessionID).ModelID; id != "" {
 					return deps.modelLabel(id)
 				}
-				return deps.modelLabel(deps.meta(ws.readRecord(j.BotID).SessionID).ModelID)
+				return deps.modelLabel(ws.readRecord(j.BotID).Model)
 			}).Style(
 				s.FontSize(theme.FontMicro), s.SingleLine(true),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
@@ -371,7 +342,7 @@ func (f *flowPanel) buildCardHead(r ui.Reader[theme.Palette], key string, j repl
 }
 
 // buildCardBody 显示回复中的当前动作，或回复完成后的第一行。
-func (f *flowPanel) buildCardBody(r ui.Reader[theme.Palette], j replyJob, live func() MemberLive) {
+func (f *flowPanel) buildCardBody(r ui.Reader[theme.Palette], j replyJob, live func() memberLive) {
 	c := f.c
 	text := func() string {
 		switch j.State {
@@ -408,17 +379,8 @@ func (f *flowPanel) buildCardBody(r ui.Reader[theme.Palette], j replyJob, live f
 	})
 }
 
-func (f *flowPanel) buildCardFoot(r ui.Reader[theme.Palette], j replyJob, live func() MemberLive) {
-	meta := func() string {
-		var parts []string
-		if d := f.elapsed(j); d != "" {
-			parts = append(parts, d)
-		}
-		if n := live().Tokens; n > 0 {
-			parts = append(parts, locales.BotsTokens(n))
-		}
-		return strings.Join(parts, " · ")
-	}
+func (f *flowPanel) buildCardFoot(r ui.Reader[theme.Palette], j replyJob) {
+	meta := func() string { return f.elapsed(j) }
 	ui.Show(func() bool { return meta() != "" }, func() {
 		ui.Text(meta).Style(
 			s.FontSize(theme.FontMicro), s.SingleLine(true), s.FontFeatures("tnum"),
@@ -480,11 +442,11 @@ func (f *flowPanel) buildDetail(jobID int64) {
 		ui.DynamicOn(func() string { return f.c.job(jobID).State }, func(state string) { buildJobState(r, state) })
 	})
 	ui.Column().Key("bots-flow-detail-"+gid).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
-		if !ok || j.SessionID == "" || deps.BuildChat == nil {
+		if !ok || j.SessionID == "" || deps.Chat == nil {
 			f.p.buildChatUnavailable()
 			return
 		}
-		deps.BuildChat(ChatSpec{SessionID: j.SessionID, ReadOnly: true, Unavailable: f.p.buildChatUnavailable})
+		deps.Chat(chatSpec{SessionID: j.SessionID, ReadOnly: true, Unavailable: f.p.buildChatUnavailable})
 	})
 }
 

@@ -20,15 +20,16 @@ import (
 
 type sidebarCtrl struct {
 	ws       *botsWorkspace
-	deps     Deps
+	deps     hostKit
 	disposed bool
 	searchEl ui.Element
 	menu     *ui.Signal[rowMenu]
 }
 
-// BuildSidebar 渲染 Bots 左栏。须在 MyGo UI 主线程调用；与 BuildPage 经同窗口共享工作区实时同步。
-func BuildSidebar(v pluginsurface.View, deps Deps) {
+// BuildSidebar 渲染「智能体」左栏。须在 MyGo UI 主线程调用；与 BuildPage 经同窗口共享工作区实时同步。
+func BuildSidebar(v pluginsurface.View, host pluginsurface.NativeHost) {
 	c := ui.Current()
+	deps := hostKit{host}
 	r := theme.Reader()
 	ws, release := acquireWorkspace(v, deps)
 	ctrl := &sidebarCtrl{ws: ws, deps: deps, menu: ui.NewSignal(rowMenu{})}

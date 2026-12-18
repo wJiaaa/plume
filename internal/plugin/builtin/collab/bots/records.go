@@ -30,9 +30,10 @@ const (
 	maxDescriptionRunes  = 120
 	maxInstructionsRunes = 20000
 	maxAvatarLen         = 32
+	maxModelLen          = 256
 )
 
-// Bot 是单个智能体的持久记录；模型不在这里保存，以私聊会话自身的模型为准。
+// Bot 是单个智能体的持久记录。
 type Bot struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
@@ -40,6 +41,8 @@ type Bot struct {
 	Description  string `json:"description,omitempty"`
 	Instructions string `json:"instructions,omitempty"`
 	Permission   string `json:"permission,omitempty"`
+	// Model 是它用的模型（宿主里的模型 ID），私聊和群聊都用它；新建时必填，更新前建的旧记录可能为空。
+	Model string `json:"model,omitempty"`
 	// MemoryOff 为 true 表示用户关掉了它的记忆：不再记新的事，也不把记得的事写进指令。
 	MemoryOff bool   `json:"memoryOff,omitempty"`
 	SessionID string `json:"sessionId"`
@@ -58,6 +61,7 @@ type botFields struct {
 	Description  *string `json:"description,omitempty"`
 	Instructions *string `json:"instructions,omitempty"`
 	Permission   *string `json:"permission,omitempty"`
+	Model        *string `json:"model,omitempty"`
 	MemoryOff    *bool   `json:"memoryOff,omitempty"`
 }
 
@@ -101,6 +105,16 @@ func (f botFields) apply(b *Bot) error {
 			return invalid("invalid permission")
 		}
 		next.Permission = perm
+	}
+	if f.Model != nil {
+		model := strings.TrimSpace(*f.Model)
+		if model == "" {
+			return invalid("model is required")
+		}
+		if len(model) > maxModelLen || strings.ContainsFunc(model, unicode.IsControl) {
+			return invalid("invalid model")
+		}
+		next.Model = model
 	}
 	if f.MemoryOff != nil {
 		next.MemoryOff = *f.MemoryOff

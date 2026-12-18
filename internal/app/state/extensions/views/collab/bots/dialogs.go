@@ -3,8 +3,10 @@
 package bots
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -14,6 +16,7 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -103,14 +106,15 @@ const (
 	newGroupDialogWidth = 440
 )
 
-// buildNewBotDialog 在 ws.newBot 为真时弹出新建智能体：头像、名字、一句话描述和指令都可以先空着，
-// 模型与权限沿用默认，建好后在「配置」里改。
+// buildNewBotDialog 在 ws.newBot 为真时弹出新建智能体：必须选一个文本模型（预选默认模型），
+// 名字空着时用头像上的动物名，描述和指令可以先空着，权限跟随全局，建好后在「配置」里改。
 func (p *pageCtrl) buildNewBotDialog() {
 	ws := p.ws
 	ui.Show(ws.newBot.Get, func() {
 		d := &newBotDialog{
 			p:          p,
 			avatar:     ui.NewSignal(nextAvatar(p.deps.AvatarKeys, ws.bots)),
+			model:      ui.NewSignal(""),
 			name:       ui.NewSignal(""),
 			desc:       ui.NewSignal(""),
 			instr:      ui.NewSignal(""),
@@ -119,20 +123,53 @@ func (p *pageCtrl) buildNewBotDialog() {
 			avatarOpen: ui.NewSignal(false),
 		}
 		ui.OnCleanup(func() { d.disposed = true })
+		// 预选默认模型；弹窗开着时用户才去添加模型、或选中的模型被删掉，也会补上一个能用的。
+		ui.Watch(p.deps.defaultModel, func(id, _ string) {
+			if !ui.Untrack(d.hasModel) {
+				d.model.Set(id)
+			}
+		})
 		d.build()
 	})
 }
 
 type newBotDialog struct {
-	p                            *pageCtrl
-	avatar, name, desc, instr    *ui.Signal[string]
-	creating, failed, avatarOpen *ui.Signal[bool]
-	avatarEl                     ui.Element
-	disposed                     bool
+	p                                *pageCtrl
+	avatar, model, name, desc, instr *ui.Signal[string]
+	creating, failed, avatarOpen     *ui.Signal[bool]
+	avatarEl                         ui.Element
+	disposed                         bool
 }
 
 func (d *newBotDialog) valid() bool {
-	return validValues(formValues{Name: d.name.Get(), Description: d.desc.Get(), Instructions: d.instr.Get()})
+	return d.hasModel() && validValues(formValues{Name: d.name.Get(), Description: d.desc.Get(), Instructions: d.instr.Get()})
+}
+
+// hasModel 报告选中的模型还在可选的文本模型里。
+func (d *newBotDialog) hasModel() bool {
+	id := d.model.Get()
+	return id != "" && slices.ContainsFunc(d.p.deps.models(), func(m pluginsurface.ModelInfo) bool { return m.ID == id })
+}
+
+// defaultName 是名字空着时用的名字：头像上的动物名，和别的智能体重名时加序号。
+func (d *newBotDialog) defaultName() string {
+	return uniqueBotName(cmp.Or(d.p.deps.avatarName(d.avatar.Get()), locales.BotsDefaultName()), d.p.ws.readBots())
+}
+
+// uniqueBotName 在 base 已被占用时加上序号，例如「小狐狸 2」。
+func uniqueBotName(base string, bots []botRecord) string {
+	taken := make(map[string]bool, len(bots))
+	for _, b := range bots {
+		taken[b.Name] = true
+	}
+	if !taken[base] {
+		return base
+	}
+	for n := 2; ; n++ {
+		if name := base + " " + strconv.Itoa(n); !taken[name] {
+			return name
+		}
+	}
 }
 
 func (d *newBotDialog) close() {
@@ -148,13 +185,14 @@ func (d *newBotDialog) create() {
 	}
 	name := strings.TrimSpace(d.name.Peek())
 	if name == "" {
-		name = locales.BotsDefaultName()
+		name = ui.Untrack(d.defaultName)
 	}
-	avatar, desc, instr := d.avatar.Peek(), strings.TrimSpace(d.desc.Peek()), d.instr.Peek()
+	avatar, model := d.avatar.Peek(), d.model.Peek()
+	desc, instr := strings.TrimSpace(d.desc.Peek()), d.instr.Peek()
 	ws := d.p.ws
 	d.creating.Set(true)
 	d.failed.Set(false)
-	patch := botPatch{Name: &name, Avatar: &avatar, Description: &desc, Instructions: &instr}
+	patch := botPatch{Name: &name, Avatar: &avatar, Model: &model, Description: &desc, Instructions: &instr}
 	callRPC(d.p.view, rpcCreate, patch, func(raw json.RawMessage, err error) {
 		var res botResult
 		if err == nil {
@@ -206,7 +244,7 @@ func (d *newBotDialog) build() {
 							InputKey:    "bots-newbot-name",
 							Value:       d.name,
 							Label:       locales.BotsNameLabel,
-							Placeholder: locales.BotsDefaultName,
+							Placeholder: d.defaultName,
 							Height:      theme.HeightLG,
 							AutoFocus:   true,
 							OnSubmit:    d.create,
@@ -221,6 +259,7 @@ func (d *newBotDialog) build() {
 						})
 					})
 				})
+				d.buildModel(r)
 				buildInstructionsField("bots-newbot-instr", d.instr, newBotInstrMinH, newBotInstrMaxH)
 				ui.Show(d.failed.Get, func() {
 					ui.Text(locales.BotsCreateFailed).Style(
@@ -256,6 +295,33 @@ func (d *newBotDialog) build() {
 				onPick:   d.avatar.Set,
 			})
 		},
+	})
+}
+
+// buildModel 渲染必选的模型菜单；一个文本模型都没有时说明去哪里添加，「创建」保持不可点。
+func (d *newBotDialog) buildModel(r ui.Reader[theme.Palette]) {
+	deps := d.p.deps
+	ui.Column().Key("bots-newbot-model").Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
+			fieldLabel(locales.BotsFieldModel)
+			if deps.ModelMenu == nil {
+				return
+			}
+			ui.DynamicOn(d.model.Get, func(sel string) {
+				deps.ModelMenu(modelMenuSpec{
+					Key: "bots-newbot-model-menu", Selected: sel, Width: modelPickerWidth, NoEngines: true,
+					Placeholder: locales.BotsModelRequired,
+					Disabled:    func() bool { return d.creating.Get() || len(deps.models()) == 0 },
+					OnSelect:    d.model.Set,
+				})
+			})
+		})
+		ui.Show(func() bool { return len(deps.models()) == 0 }, func() {
+			ui.Text(locales.BotsNoTextModel).Style(
+				s.FontSize(theme.FontCaption), s.LineHeight(1.5),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Warning })),
+			)
+		})
 	})
 }
 

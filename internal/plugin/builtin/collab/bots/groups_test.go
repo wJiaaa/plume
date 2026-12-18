@@ -276,7 +276,7 @@ func newGroupEnv(t *testing.T, names ...string) *groupEnv {
 	env := &groupEnv{t: t, h: h, fake: fake, bots: map[string]Bot{}, root: root}
 	for _, n := range names {
 		var res struct{ Bot Bot }
-		if err := callRPC(t, h, "s1", RPCCreate, map[string]any{"name": n, "avatar": "fox"}, &res); err != nil {
+		if err := callRPC(t, h, "s1", RPCCreate, map[string]any{"name": n, "avatar": "fox", "model": "model-" + n}, &res); err != nil {
 			t.Fatalf("create bot %s: %v", n, err)
 		}
 		env.bots[n] = res.Bot
@@ -287,13 +287,11 @@ func newGroupEnv(t *testing.T, names ...string) *groupEnv {
 func (e *groupEnv) createGroup(name string, members ...string) Group {
 	e.t.Helper()
 	ids := make([]string, 0, len(members))
-	models := map[string]string{}
 	for _, m := range members {
 		ids = append(ids, e.bots[m].ID)
-		models[e.bots[m].ID] = "model-" + m
 	}
 	var res struct{ Group Group }
-	if err := callRPC(e.t, e.h, "s1", RPCGroupCreate, map[string]any{"name": name, "members": ids, "models": models}, &res); err != nil {
+	if err := callRPC(e.t, e.h, "s1", RPCGroupCreate, map[string]any{"name": name, "members": ids}, &res); err != nil {
 		e.t.Fatalf("create group: %v", err)
 	}
 	return res.Group
@@ -354,12 +352,42 @@ func TestGroupCreateNeedsTwoMembersAndLaunchesMemberSessions(t *testing.T) {
 	launches := env.fake.launches[2:] // 前两次是私聊会话
 	if len(launches) != 2 || launches[0].Title != "周会 · A" || launches[0].Owner != SessionOwnerID ||
 		launches[0].Model != "model-A" || !strings.HasSuffix(launches[0].CWD, env.bots["A"].ID) {
-		t.Fatalf("成员会话应在各自目录、沿用私聊模型: %+v", launches)
+		t.Fatalf("成员会话应在各自目录、用智能体自己的模型: %+v", launches)
 	}
 	var list struct{ Groups []Group }
 	if err := callRPC(t, env.h, "s1", RPCGroupList, struct{}{}, &list); err != nil || len(list.Groups) != 1 {
 		t.Fatalf("list=%+v err=%v", list, err)
 	}
+}
+
+func TestGroupRepliesUseEachAgentsOwnModel(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	g := env.createGroup("周会", "A", "B")
+	env.send(g, "@A 看看")
+	sa := env.fake.awaitStart(t)
+	env.fake.finish(sa, "好了，@B 接着")
+	sb := env.fake.awaitStart(t)
+	env.fake.finish(sb, "收到")
+	env.messages(g, 3)
+	env.fake.mu.Lock()
+	gotA, gotB := env.fake.models[sa], env.fake.models[sb]
+	env.fake.mu.Unlock()
+	if gotA != "model-A" || gotB != "model-B" {
+		t.Fatalf("群里回复应用各自的模型，接力也一样: A=%q B=%q", gotA, gotB)
+	}
+	if err := callRPC(t, env.h, "s1", RPCUpdate, map[string]any{"id": env.bots["A"].ID, "model": "model-A2"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	env.send(g, "@A 再看看")
+	sa = env.fake.awaitStart(t)
+	env.fake.mu.Lock()
+	gotA = env.fake.models[sa]
+	env.fake.mu.Unlock()
+	if gotA != "model-A2" {
+		t.Fatalf("配置里换了模型，下一轮应用新模型: %q", gotA)
+	}
+	env.fake.finish(sa, "好")
+	env.messages(g, 5)
 }
 
 func TestGroupSendRepliesThenRelays(t *testing.T) {

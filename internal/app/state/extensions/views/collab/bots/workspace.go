@@ -3,6 +3,7 @@
 package bots
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -40,7 +41,7 @@ type botsWorkspace struct {
 	refs      int
 	nextToken uint64
 	views     []mountedView
-	deps      Deps
+	deps      hostKit
 	cache     *pluginsurface.ViewCache
 
 	loaded        bool
@@ -49,6 +50,7 @@ type botsWorkspace struct {
 	loadGen       uint64
 	bots          []botRecord
 	seen          map[string]int64
+	backfilling   map[string]bool
 	renameTarget  string
 
 	listRev      *ui.Signal[uint64]
@@ -88,6 +90,7 @@ func newWorkspace(key string, cache *pluginsurface.ViewCache) *botsWorkspace {
 		key:          key,
 		cache:        cache,
 		seen:         map[string]int64{},
+		backfilling:  map[string]bool{},
 		listRev:      ui.NewSignal(uint64(0)),
 		loadErr:      ui.NewSignal(""),
 		selected:     ui.NewSignal(snap.Selected),
@@ -138,7 +141,7 @@ func workspaceKey(v pluginsurface.View) string {
 
 // acquireWorkspace 取得（必要时新建）当前窗口的共享工作区，并订阅插件的 bots.changed 事件。
 // 返回的释放函数幂等；最后一个视图卸载时写回快照并摘除工作区。
-func acquireWorkspace(v pluginsurface.View, deps Deps) (*botsWorkspace, func()) {
+func acquireWorkspace(v pluginsurface.View, deps hostKit) (*botsWorkspace, func()) {
 	key := workspaceKey(v)
 	ws := botsWorkspaces[key]
 	if ws == nil {
@@ -253,12 +256,37 @@ func (ws *botsWorkspace) requestLoad() {
 			ws.initSeen()
 			ws.ensureSelection()
 			ws.listRev.Set(ws.listRev.Peek() + 1)
+			ws.backfillModels()
 		}
 		if ws.reloadPending {
 			ws.reloadPending = false
 			ws.requestLoad()
 		}
 	})
+}
+
+// backfillModels 给更新前建的、还没有模型的智能体补上一个：优先它私聊正在用的文本模型，否则用默认模型。
+// 一个文本模型都没有时先不补，配置页会提示去选；同一个智能体同时只补一次，失败了下次载入再补。
+func (ws *botsWorkspace) backfillModels() {
+	for _, b := range ws.bots {
+		if b.Model != "" || ws.backfilling[b.ID] {
+			continue
+		}
+		model := ui.Untrack(func() string {
+			return cmp.Or(ws.deps.textModel(ws.deps.meta(b.SessionID).ModelID), ws.deps.defaultModel())
+		})
+		if model == "" {
+			continue
+		}
+		ws.backfilling[b.ID] = true
+		callRPC(ws.rpcView(), rpcUpdate, botPatch{ID: b.ID, Model: &model}, func(raw json.RawMessage, err error) {
+			delete(ws.backfilling, b.ID)
+			var res botResult
+			if err == nil && decodeResult(raw, &res) == nil {
+				ws.applyRecord(res.Bot)
+			}
+		})
+	}
 }
 
 // initSeen 把首次见到的智能体记为已读到当前进度，避免启动时整列加粗。
@@ -412,7 +440,7 @@ func (ws *botsWorkspace) markSeen(id string, at int64) {
 }
 
 // unread 报告智能体在用户上次查看之后是否有了新进展。
-func (ws *botsWorkspace) unread(id string, m SessionMeta) bool {
+func (ws *botsWorkspace) unread(id string, m sessionMeta) bool {
 	_ = ws.seenRev.Get()
 	at, ok := ws.seen[id]
 	return ok && !m.Running && m.UpdatedAt > at

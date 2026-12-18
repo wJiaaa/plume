@@ -4176,7 +4176,26 @@
   "botsNameLabel": "Name",
   "botsDescriptionPlaceholder": "One-line description (optional)",
   "botsFieldModel": "Model",
-  "botsModelFollowDefault": "Follow default model",
+  "botsModelTip": "The model it uses. Change it in Configure",
+  "botsModelRequired": "Choose a model for it",
+  "botsModelGone": "Its model is no longer available. Pick another one.",
+  "botsNoTextModel": "No text model yet. Add one in Settings › Models first",
+  "avatarNameFox": "Fox",
+  "avatarNameCat": "Cat",
+  "avatarNameShiba": "Shiba",
+  "avatarNameOwl": "Owl",
+  "avatarNameBear": "Bear",
+  "avatarNameRabbit": "Rabbit",
+  "avatarNamePanda": "Panda",
+  "avatarNameOtter": "Otter",
+  "avatarNamePenguin": "Penguin",
+  "avatarNameKoala": "Koala",
+  "avatarNameDeer": "Deer",
+  "avatarNameSquirrel": "Squirrel",
+  "avatarNameWhale": "Whale",
+  "avatarNameHedgehog": "Hedgehog",
+  "avatarNameDuck": "Duck",
+  "avatarNameSheep": "Sheep",
   "botsFieldInstructions": "Instructions",
   "botsInstructionsPlaceholder": "Tell it who it is, what it's good at and how to answer…",
   "botsCharCount": "{count} chars",
@@ -4186,9 +4205,10 @@
   "botsUnsavedChanges": "Unsaved changes",
   "botsSaving": "Saving…",
   "botsSaveFailed": "Save failed",
+  "botsSaveFailedDetail": "Couldn't save: {error}",
   "botsCreating": "Creating…",
   "botsCreateFailed": "Couldn't create",
-  "botsDraftHint": "Name and instructions can stay empty for now. You can change them anytime.",
+  "botsDraftHint": "Pick a model to create it. You can change the name and instructions any time",
   "botsChooseAvatar": "Choose avatar",
   "botsDeleteTitle": "Delete “{name}”?",
   "botsDeleteDetail": "Its chat will be archived. You can still find it in the archive.",
@@ -4309,7 +4329,6 @@
       }
     }
   },
-  "botsFlowParallel": "Parallel",
   "botsFlowRound": "Round {index} of {total}",
   "@botsFlowRound": {
     "placeholders": {
@@ -4335,14 +4354,6 @@
   "botsJobRunning": "Replying",
   "botsJobStopped": "Stopped",
   "botsJobFailed": "Failed",
-  "botsTokens": "{count} tokens",
-  "@botsTokens": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "botsGroupFieldMembers": "Members",
   "botsGroupAddMember": "Add member",
   "botsGroupRemoveMember": "Remove {name}",

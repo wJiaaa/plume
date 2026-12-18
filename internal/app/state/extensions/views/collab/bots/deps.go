@@ -2,8 +2,11 @@
 package bots
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 
@@ -40,92 +43,26 @@ const (
 	rpcMemory    = "bots.memory.get"
 	rpcMemorySet = "bots.memory.set"
 
-	authorUser  = "user"
-	replyEvery  = "all"
-	jobQueued   = "queued"
-	jobRunning  = "running"
-	jobDone     = "done"
-	jobStopped  = "stopped"
-	jobFailed   = "failed"
-	minMembers  = 2
-	maxParallel = 4
+	authorUser = "user"
+	replyEvery = "all"
+	jobQueued  = "queued"
+	jobRunning = "running"
+	jobDone    = "done"
+	jobStopped = "stopped"
+	jobFailed  = "failed"
+	minMembers = 2
 )
 
-// Deps 是宿主注入 Bots 页面与左栏的受控能力。视图包不直接接触会话存储、文件系统或资源包。
-type Deps struct {
-	// AvatarKeys 按新建时的轮换顺序列出全部动物头像键。
-	AvatarKeys []string
-	// Avatar 返回头像位图，未知键返回 nil。
-	Avatar func(key string) *ui.Bitmap
-	// SessionMeta 读取智能体私聊会话的状态快照。它会订阅宿主信号，在响应式上下文里调用会随会话变化重算。
-	SessionMeta func(sessionID string) SessionMeta
-	// BuildChat 在当前容器内渲染智能体的原生私聊窗格。会话不归 Bots 所有时不渲染任何内容。
-	BuildChat func(spec ChatSpec)
-	// ModelPicker 渲染原生模型菜单。
-	ModelPicker func(opts ModelPickerOptions)
-	// SetSessionModel 把模型改到智能体会话上，和在输入框里切换走同一条路径。
-	SetSessionModel func(sessionID, modelID string)
-	// GlobalPermission 返回全局权限档位（ask / auto / full），在响应式上下文里调用会随设置变化重算。
-	GlobalPermission func() string
-	// MemberLive 读取群成员会话这一轮的实时状态；在响应式上下文里调用会随流式输出重算。
-	MemberLive func(sessionID string) MemberLive
-	// ModelLabel 返回模型的显示名，空串表示默认模型。
-	ModelLabel func(modelID string) string
-}
+// hostKit 包一层宿主给原生视图的通用能力（会话状态、对话窗格、模型、权限与头像），补上判空与默认值。
+// 视图包不直接接触会话存储、文件系统或资源包。
+type hostKit struct{ pluginsurface.NativeHost }
 
-// MemberLive 是群成员会话这一轮的实时状态。
-type MemberLive struct {
-	Running          bool
-	AwaitingApproval bool
-	// Activity 是正在做的事，例如正在调用的工具。
-	Activity string
-	// Text 是这一轮最新一段回复正文，流式更新。
-	Text string
-	// Tokens 是这一轮已经输出的 token 数。
-	Tokens int
-	// ModelID 是成员会话绑定的模型，空串表示默认模型。
-	ModelID string
-}
-
-// SessionMeta 是智能体私聊会话的状态快照。
-type SessionMeta struct {
-	// Exists 为 false 表示会话不在内存或已归档。
-	Exists bool
-	// UpdatedAt 是会话最近更新时间，Unix 毫秒。
-	UpdatedAt int64
-	// Preview 是最近一句话的单行摘要，会话未载入时为空。
-	Preview string
-	// Running 表示正在回复。
-	Running bool
-	// AwaitingApproval 表示有等用户确认的审批。
-	AwaitingApproval bool
-	// Failed 表示最近一轮出错。
-	Failed bool
-	// ModelID 是会话显式绑定的模型，空串表示跟随默认模型。
-	ModelID string
-}
-
-// ChatSpec 描述一次私聊窗格挂载。
-type ChatSpec struct {
-	SessionID   string
-	Placeholder string
-	// EmptySlot 在会话还没有消息时代替对话流显示。
-	EmptySlot func()
-	// Unavailable 在会话不存在、已归档或不归 Bots 所有时代替整个窗格显示。
-	Unavailable func()
-	// ReadOnly 为真时只看不写：没有输入框，模型显示为只读徽标（群成员的回复详情）。
-	ReadOnly bool
-}
-
-// ModelPickerOptions 描述配置页里的一个原生模型菜单。
-type ModelPickerOptions struct {
-	Key                string
-	Selected           string
-	Width              float32
-	FollowDefaultLabel func() string
-	Disabled           func() bool
-	OnSelect           func(modelID string)
-}
+type (
+	sessionMeta   = pluginsurface.SessionInfo
+	memberLive    = pluginsurface.SessionLive
+	chatSpec      = pluginsurface.ChatSpec
+	modelMenuSpec = pluginsurface.ModelMenuSpec
+)
 
 // botRecord 对应插件 bots.* RPC 返回的单条智能体记录；列表接口不带指令全文。
 type botRecord struct {
@@ -136,9 +73,11 @@ type botRecord struct {
 	Instructions string `json:"instructions,omitempty"`
 	Permission   string `json:"permission,omitempty"`
 	MemoryOff    bool   `json:"memoryOff,omitempty"`
-	SessionID    string `json:"sessionId"`
-	CreatedAt    int64  `json:"createdAt"`
-	UpdatedAt    int64  `json:"updatedAt"`
+	// Model 是它用的文本模型，私聊和群聊都用它。
+	Model     string `json:"model,omitempty"`
+	SessionID string `json:"sessionId"`
+	CreatedAt int64  `json:"createdAt"`
+	UpdatedAt int64  `json:"updatedAt"`
 	// PendingSkills 是等你确认的技能草稿数，只有列表接口带。
 	PendingSkills int `json:"pendingSkills,omitempty"`
 }
@@ -164,7 +103,7 @@ type botPatch struct {
 	Instructions *string `json:"instructions,omitempty"`
 	Permission   *string `json:"permission,omitempty"`
 	MemoryOff    *bool   `json:"memoryOff,omitempty"`
-	Model        string  `json:"model,omitempty"`
+	Model        *string `json:"model,omitempty"`
 }
 
 // groupRecord 对应插件 bots.groups.* 返回的群组记录。
@@ -173,7 +112,6 @@ type groupRecord struct {
 	Name         string        `json:"name"`
 	Members      []groupMember `json:"members"`
 	DefaultReply string        `json:"defaultReply,omitempty"`
-	Concurrency  int           `json:"concurrency,omitempty"`
 	Pinned       bool          `json:"pinned,omitempty"`
 	Muted        bool          `json:"muted,omitempty"`
 	CreatedAt    int64         `json:"createdAt"`
@@ -248,14 +186,12 @@ type routeResult struct {
 
 // groupPatch 是 bots.groups.update 的请求体；指针字段为 nil 表示不改。
 type groupPatch struct {
-	ID           string            `json:"id"`
-	Name         *string           `json:"name,omitempty"`
-	Members      *[]string         `json:"members,omitempty"`
-	DefaultReply *string           `json:"defaultReply,omitempty"`
-	Concurrency  *int              `json:"concurrency,omitempty"`
-	Pinned       *bool             `json:"pinned,omitempty"`
-	Muted        *bool             `json:"muted,omitempty"`
-	Models       map[string]string `json:"models,omitempty"`
+	ID           string    `json:"id"`
+	Name         *string   `json:"name,omitempty"`
+	Members      *[]string `json:"members,omitempty"`
+	DefaultReply *string   `json:"defaultReply,omitempty"`
+	Pinned       *bool     `json:"pinned,omitempty"`
+	Muted        *bool     `json:"muted,omitempty"`
 }
 
 // skillItem 对应智能体目录里的一个技能。
@@ -313,14 +249,14 @@ func decodeResult(raw json.RawMessage, out any) error {
 	return json.Unmarshal(raw, out)
 }
 
-func (d Deps) meta(sessionID string) SessionMeta {
-	if d.SessionMeta == nil || sessionID == "" {
-		return SessionMeta{}
+func (d hostKit) meta(sessionID string) sessionMeta {
+	if d.Session == nil || sessionID == "" {
+		return sessionMeta{}
 	}
-	return d.SessionMeta(sessionID)
+	return d.Session(sessionID)
 }
 
-func (d Deps) avatar(key string) ui.ImageSource {
+func (d hostKit) avatar(key string) ui.ImageSource {
 	if d.Avatar == nil {
 		return nil
 	}
@@ -330,23 +266,81 @@ func (d Deps) avatar(key string) ui.ImageSource {
 	return nil
 }
 
-func (d Deps) globalPermission() string {
-	if d.GlobalPermission == nil {
+func (d hostKit) globalPermission() string {
+	if d.Permission == nil {
 		return ""
 	}
-	return d.GlobalPermission()
+	return d.Permission()
 }
 
-func (d Deps) live(sessionID string) MemberLive {
-	if d.MemberLive == nil || sessionID == "" {
-		return MemberLive{}
+func (d hostKit) live(sessionID string) memberLive {
+	if d.Live == nil || sessionID == "" {
+		return memberLive{}
 	}
-	return d.MemberLive(sessionID)
+	return d.Live(sessionID)
 }
 
-func (d Deps) modelLabel(modelID string) string {
-	if d.ModelLabel == nil {
-		return modelID
+// models 列出智能体能用的文本模型：不含外部智能体引擎，它们不读智能体的指令与工具。
+func (d hostKit) models() []pluginsurface.ModelInfo {
+	if d.Models == nil {
+		return nil
 	}
-	return d.ModelLabel(modelID)
+	all := d.Models()
+	out := make([]pluginsurface.ModelInfo, 0, len(all))
+	for _, m := range all {
+		if !m.Engine {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// defaultModel 返回新建智能体时预选的模型：默认模型能用就用它，否则用第一个文本模型。
+func (d hostKit) defaultModel() string {
+	models := d.models()
+	if d.DefaultModel != nil {
+		if id := d.DefaultModel(); id != "" && slices.ContainsFunc(models, func(m pluginsurface.ModelInfo) bool { return m.ID == id }) {
+			return id
+		}
+	}
+	if len(models) > 0 {
+		return models[0].ID
+	}
+	return ""
+}
+
+// textModel 在 modelID 是一个能用的文本模型时返回它在宿主里的 ID，否则返回空串。
+func (d hostKit) textModel(modelID string) string {
+	id := strings.TrimSpace(modelID)
+	if id == "" {
+		return ""
+	}
+	for _, m := range d.models() {
+		if m.ID == id || m.ModelID == id {
+			return m.ID
+		}
+	}
+	return ""
+}
+
+// modelLabel 返回模型的显示名；找不到时原样返回 ID。
+func (d hostKit) modelLabel(modelID string) string {
+	id := strings.TrimSpace(modelID)
+	if d.Models == nil || id == "" {
+		return id
+	}
+	for _, m := range d.Models() {
+		if m.ID == id || m.ModelID == id {
+			return cmp.Or(m.Name, m.ModelID, m.ID)
+		}
+	}
+	return id
+}
+
+// avatarName 返回头像动物的名字，宿主没提供时为空串。
+func (d hostKit) avatarName(key string) string {
+	if d.AvatarName == nil {
+		return ""
+	}
+	return d.AvatarName(key)
 }

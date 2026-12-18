@@ -159,18 +159,20 @@ func TestCreateRejectsBadInputAndMissingHome(t *testing.T) {
 	fake := &fakeSessions{}
 	h := newHarness(t, t.TempDir(), fake)
 	for name, args := range map[string]map[string]any{
-		"缺名字":  {"avatar": "fox"},
-		"空名字":  {"name": "  ", "avatar": "fox"},
-		"坏头像":  {"name": "a", "avatar": "../x"},
-		"坏权限":  {"name": "a", "avatar": "fox", "permission": "full"},
-		"名字过长": {"name": strings.Repeat("长", maxNameRunes+1), "avatar": "fox"},
+		"缺名字":  {"avatar": "fox", "model": "opus"},
+		"空名字":  {"name": "  ", "avatar": "fox", "model": "opus"},
+		"坏头像":  {"name": "a", "avatar": "../x", "model": "opus"},
+		"坏权限":  {"name": "a", "avatar": "fox", "model": "opus", "permission": "full"},
+		"名字过长": {"name": strings.Repeat("长", maxNameRunes+1), "avatar": "fox", "model": "opus"},
+		"缺模型":  {"name": "a", "avatar": "fox"},
+		"空模型":  {"name": "a", "avatar": "fox", "model": "  "},
 	} {
 		if err := callRPC(t, h, "s1", RPCCreate, args, nil); errCode(err) != pluginapi.CodeInvalidArgument {
 			t.Fatalf("%s 应返回参数错误，got=%v", name, err)
 		}
 	}
 	noHome := newHarness(t, "", fake)
-	if err := callRPC(t, noHome, "s1", RPCCreate, map[string]any{"name": "a", "avatar": "fox"}, nil); errCode(err) != pluginapi.CodeDependencyMissing {
+	if err := callRPC(t, noHome, "s1", RPCCreate, map[string]any{"name": "a", "avatar": "fox", "model": "opus"}, nil); errCode(err) != pluginapi.CodeDependencyMissing {
 		t.Fatalf("未配置目录时应返回 dependency_missing，got=%v", err)
 	}
 	if len(fake.launches) != 0 {
@@ -182,7 +184,7 @@ func TestCreateRollsBackHomeWhenLaunchFails(t *testing.T) {
 	root := t.TempDir()
 	fake := &fakeSessions{launchErr: pluginapi.NewError(pluginapi.CodeBusy, "busy")}
 	h := newHarness(t, root, fake)
-	if err := callRPC(t, h, "s1", RPCCreate, map[string]any{"name": "a", "avatar": "fox"}, nil); err == nil {
+	if err := callRPC(t, h, "s1", RPCCreate, map[string]any{"name": "a", "avatar": "fox", "model": "opus"}, nil); err == nil {
 		t.Fatal("launch 失败时新建应报错")
 	}
 	entries, err := os.ReadDir(root)
@@ -200,7 +202,7 @@ func TestUpdatePatchesFieldsAndRewritesFiles(t *testing.T) {
 	h := newHarness(t, root, &fakeSessions{})
 	var created struct{ Bot Bot }
 	if err := callRPC(t, h, "s1", RPCCreate, map[string]any{
-		"name": "狐狸", "avatar": "fox", "instructions": "保留这段指令", "permission": "ask",
+		"name": "狐狸", "avatar": "fox", "model": "opus", "instructions": "保留这段指令", "permission": "ask",
 	}, &created); err != nil {
 		t.Fatalf("create: %v", err)
 	}
@@ -240,7 +242,7 @@ func TestDeleteRemovesRecordArchivesSessionAndKeepsHome(t *testing.T) {
 	fake := &fakeSessions{}
 	h := newHarness(t, root, fake)
 	var created struct{ Bot Bot }
-	if err := callRPC(t, h, "s1", RPCCreate, map[string]any{"name": "狐狸", "avatar": "fox"}, &created); err != nil {
+	if err := callRPC(t, h, "s1", RPCCreate, map[string]any{"name": "狐狸", "avatar": "fox", "model": "opus"}, &created); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	var res DeleteResult
@@ -272,7 +274,7 @@ func TestMutationsNotifyOtherMountedSurfacesOnly(t *testing.T) {
 			t.Fatalf("mount %s: %v", req.SurfaceID, err)
 		}
 	}
-	if err := callRPC(t, h, "page", RPCCreate, map[string]any{"name": "狐狸", "avatar": "fox"}, nil); err != nil {
+	if err := callRPC(t, h, "page", RPCCreate, map[string]any{"name": "狐狸", "avatar": "fox", "model": "opus"}, nil); err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	pubs := waitPublished(t, h, 1)

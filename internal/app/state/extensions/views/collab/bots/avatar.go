@@ -21,7 +21,7 @@ const (
 )
 
 // buildAvatar 渲染一个跟随 avatarKey 变化的头像。
-func buildAvatar(key string, deps Deps, avatarKey func() string, size float32) {
+func buildAvatar(key string, deps hostKit, avatarKey func() string, size float32) {
 	ui.Image(func() ui.ImageSource { return deps.avatar(avatarKey()) }).
 		Fit(ui.Contain).
 		Key(key).
@@ -31,7 +31,7 @@ func buildAvatar(key string, deps Deps, avatarKey func() string, size float32) {
 // avatarPickerSpec 描述一次头像选择浮层。
 type avatarPickerSpec struct {
 	key      string
-	deps     Deps
+	deps     hostKit
 	open     *ui.Signal[bool]
 	anchor   *ui.Element
 	selected func() string

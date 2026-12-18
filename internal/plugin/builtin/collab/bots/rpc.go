@@ -17,8 +17,6 @@ type idArgs struct {
 
 type createArgs struct {
 	botFields
-	Model          string `json:"model,omitempty"`
-	ThinkingEffort string `json:"thinkingEffort,omitempty"`
 }
 
 type updateArgs struct {
@@ -171,8 +169,8 @@ func (p *botsPlugin) rpcCreate(ctx context.Context, host *pluginsdk.Host, raw js
 	if err := decodeArgs(raw, &in); err != nil {
 		return nil, err
 	}
-	if in.Name == nil || in.Avatar == nil {
-		return nil, invalid("name and avatar are required")
+	if in.Name == nil || in.Avatar == nil || in.Model == nil {
+		return nil, invalid("name, avatar and model are required")
 	}
 	if p.homeRoot == "" {
 		return nil, errHomeUnavailable()
@@ -192,12 +190,11 @@ func (p *botsPlugin) rpcCreate(ctx context.Context, host *pluginsdk.Host, raw js
 		return nil, err
 	}
 	res, err := host.Subsessions().Launch(ctx, pluginapi.SubsessionLaunchRequest{
-		CWD:            home,
-		Owner:          SessionOwnerID,
-		Title:          b.Name,
-		Model:          strings.TrimSpace(in.Model),
-		ThinkingEffort: strings.TrimSpace(in.ThinkingEffort),
-		ToolDenylist:   []string{learnToolName},
+		CWD:          home,
+		Owner:        SessionOwnerID,
+		Title:        b.Name,
+		Model:        b.Model,
+		ToolDenylist: []string{learnToolName},
 	})
 	if err == nil && strings.TrimSpace(res.SessionID) == "" {
 		err = pluginapi.NewError(pluginapi.CodeInvalidResult, "launch returned empty session id")

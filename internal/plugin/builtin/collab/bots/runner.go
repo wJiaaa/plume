@@ -122,9 +122,8 @@ type SendResult struct {
 }
 
 type sendArgs struct {
-	ID     string            `json:"id"`
-	Text   string            `json:"text"`
-	Models map[string]string `json:"models,omitempty"`
+	ID   string `json:"id"`
+	Text string `json:"text"`
 }
 
 // rpcGroupSend 记下用户消息，按 @ 与默认设置排好这一轮的回复并开始调度。
@@ -149,8 +148,9 @@ func (p *botsPlugin) rpcGroupSend(ctx context.Context, host *pluginsdk.Host, raw
 	p.mu.Lock()
 	rt := p.runtimeLocked(g.ID)
 	rt.concurrency = g.concurrency()
-	for id, model := range in.Models {
-		rt.models[id] = strings.TrimSpace(model)
+	// 每轮都按记录取成员的模型，配置里改了模型，下一轮就用新的。
+	for _, b := range bots {
+		rt.models[b.ID] = b.Model
 	}
 	round := &roundState{seq: msg.Seq, goal: previewOf(text), at: msg.At, wakes: map[string]int{}}
 	rt.rounds = append(rt.rounds, round)

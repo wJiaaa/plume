@@ -222,7 +222,7 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 			})
 		})
 		ui.Row().Key(pc.scoped("composer-bar-right")).Style(s.NoShrink(true), s.Align(s.Center), s.Gap(composerBarGap)).Children(func() {
-			if !steer {
+			if !steer && !pc.cp.Child.HidePermission {
 				permMemo := ui.NewMemo(func() bool { return fitMemo.Get() >= ComposerFitNoPermLabel })
 				ui.DynamicOn(permMemo.Get, func(iconOnly bool) {
 					a.buildPermissionTriggerFor(iconOnly, pc.cp)

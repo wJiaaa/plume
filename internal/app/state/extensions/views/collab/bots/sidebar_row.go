@@ -26,7 +26,7 @@ func (ctrl *sidebarCtrl) buildRow(id string) {
 	r := theme.Reader()
 	ws, deps := ctrl.ws, ctrl.deps
 	bot := func() botRecord { return ws.readRecord(id) }
-	metaMemo := ui.NewMemoFunc(func() SessionMeta { return deps.meta(bot().SessionID) }, func(a, b SessionMeta) bool { return a == b })
+	metaMemo := ui.NewMemoFunc(func() sessionMeta { return deps.meta(bot().SessionID) }, func(a, b sessionMeta) bool { return a == b })
 	active := func() bool { return ws.selected.Get() == id }
 	unread := func() bool { return !active() && ws.unread(id, metaMemo.Get()) }
 	hovered := ui.NewSignal(false)
@@ -113,7 +113,7 @@ func (ctrl *sidebarCtrl) buildRow(id string) {
 }
 
 // secondLine 返回左栏第二行文字：状态优先，其次最近一句话，最后退回描述。
-func secondLine(b botRecord, m SessionMeta) string {
+func secondLine(b botRecord, m sessionMeta) string {
 	switch botStatus(b, m) {
 	case statusAwaiting:
 		return locales.BotsStatusAwaiting()

@@ -9589,7 +9589,7 @@
   "settingsReadingSampleDense": "### 1. 上游 `cdn` 字段兼容校验\n\n在 `chat_markdown.go` 中读取 `Profile` 与 `InlineSurface`，当 `InlineStyle` 为 `none` 时跳过背景绘制，同时保持 `contrastRatio >= 4.5` 与 **加粗语境 `cdnUrl`** 的清晰连贯。\n\n- 合并 `prefs.json` 中的 `inlineCodeMode` 与 `inlineCodeBorder` 到单轨 `markdownStyle`。\n  - 保留 `inlineTintPct: 0`、`inlineRadius: 0` 等边界值，详情见 [排版契约](https://example.com/spec)。",
   "settingsReadingSampleDoc": "## 阅读节奏与层次预览\n\n> 好的排版让视线自然流动，减少密集标记带来的视觉噪音。\n\n---\n\n| 参数项 | 推荐范围 | 说明 |\n| :--- | :--- | :--- |\n| `lineHeight` | `1.60–1.72` | 兼顾长段透气感与一屏密度 |\n| `inlineTint` | `4%–6%` | 暖色画布采用前景同色系微底 |\n| `codeRadius` | `6–10 px` | 与外层卡片形成柔和同心圆角 |",
   "settingsReadingSampleCode": "```python\ndef resolve_profile(params: Parameters) -> Profile:\n    # 自动收敛边界并执行对比度保护\n    return build_profile(params.normalized())\n```\n\n```\nexport GOWORK=off && make check-fast\n```",
-  "botsTitle": "Agents",
+  "botsTitle": "智能体",
   "botsNewAgent": "新建智能体",
   "botsSearchPlaceholder": "搜索智能体",
   "botsSectionAgents": "智能体",
@@ -9605,7 +9605,26 @@
   "botsNameLabel": "名称",
   "botsDescriptionPlaceholder": "一句话描述（可选）",
   "botsFieldModel": "模型",
-  "botsModelFollowDefault": "跟随默认模型",
+  "botsModelTip": "它用的模型，在「配置」里换",
+  "botsModelRequired": "选一个它用的模型",
+  "botsModelGone": "它用的模型已经不在了，换一个吧",
+  "botsNoTextModel": "还没有可用的文本模型，先在「设置 › 模型」里添加一个",
+  "avatarNameFox": "小狐狸",
+  "avatarNameCat": "小猫",
+  "avatarNameShiba": "柴犬",
+  "avatarNameOwl": "猫头鹰",
+  "avatarNameBear": "小熊",
+  "avatarNameRabbit": "兔子",
+  "avatarNamePanda": "熊猫",
+  "avatarNameOtter": "水獭",
+  "avatarNamePenguin": "企鹅",
+  "avatarNameKoala": "考拉",
+  "avatarNameDeer": "小鹿",
+  "avatarNameSquirrel": "松鼠",
+  "avatarNameWhale": "鲸鱼",
+  "avatarNameHedgehog": "刺猬",
+  "avatarNameDuck": "小鸭",
+  "avatarNameSheep": "绵羊",
   "botsFieldInstructions": "指令",
   "botsInstructionsPlaceholder": "告诉它是谁、擅长什么、该怎么回答……",
   "botsCharCount": "{count} 字",
@@ -9622,9 +9641,10 @@
   "botsUnsavedChanges": "有未保存的更改",
   "botsSaving": "保存中…",
   "botsSaveFailed": "保存失败",
+  "botsSaveFailedDetail": "保存失败：{error}",
   "botsCreating": "创建中…",
   "botsCreateFailed": "创建失败",
-  "botsDraftHint": "名字和指令都可以先空着，创建后随时能改",
+  "botsDraftHint": "选好模型就能创建，名字和指令以后随时能改",
   "botsChooseAvatar": "选择头像",
   "botsDeleteTitle": "删除「{name}」？",
   "@botsDeleteTitle": {
@@ -9773,7 +9793,6 @@
       }
     }
   },
-  "botsFlowParallel": "并发",
   "botsFlowRound": "第 {index} / {total} 轮",
   "@botsFlowRound": {
     "placeholders": {
@@ -9799,14 +9818,6 @@
   "botsJobRunning": "回复中",
   "botsJobStopped": "已停止",
   "botsJobFailed": "出错了",
-  "botsTokens": "{count} tokens",
-  "@botsTokens": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
   "botsGroupFieldMembers": "成员",
   "botsGroupAddMember": "添加成员",
   "botsGroupRemoveMember": "移出「{name}」",

@@ -41,16 +41,17 @@ type pageKey struct {
 
 type pageCtrl struct {
 	ws       *botsWorkspace
-	deps     Deps
+	deps     hostKit
 	view     pluginsurface.View
 	disposed bool
 	// tabReveal 在「对话 | 配置」切换时淡入下面的内容，由 watchReveals 触发。
 	tabReveal *motion.ContentReveal
 }
 
-// BuildPage 渲染 Bots 主区并托管删除确认。须在 MyGo UI 主线程调用。
-func BuildPage(v pluginsurface.View, deps Deps) {
+// BuildPage 渲染「智能体」主区并托管删除确认。须在 MyGo UI 主线程调用；host 是宿主给原生视图的通用能力。
+func BuildPage(v pluginsurface.View, host pluginsurface.NativeHost) {
 	c := ui.Current()
+	deps := hostKit{host}
 	ws, release := acquireWorkspace(v, deps)
 	p := &pageCtrl{ws: ws, deps: deps, view: v}
 	ui.OnCleanup(func() {
@@ -338,15 +339,19 @@ func (p *pageCtrl) buildChat(id string) {
 		b, _ := ws.readBot(id)
 		return chatKey{sessionID: b.SessionID, name: b.Name}
 	}, func(k chatKey) {
-		if k.sessionID == "" || p.deps.BuildChat == nil {
+		if k.sessionID == "" || p.deps.Chat == nil {
 			p.buildChatUnavailable()
 			return
 		}
-		p.deps.BuildChat(ChatSpec{
-			SessionID:   k.sessionID,
-			Placeholder: ui.Untrack(func() string { return locales.BotsChatPlaceholder(k.name) }),
-			EmptySlot:   func() { p.buildChatEmpty(id) },
-			Unavailable: p.buildChatUnavailable,
+		// 模型和权限以配置为准：输入框只读显示模型，不放权限开关，免得两处设置对不上。
+		p.deps.Chat(chatSpec{
+			SessionID:      k.sessionID,
+			Placeholder:    ui.Untrack(func() string { return locales.BotsChatPlaceholder(k.name) }),
+			EmptySlot:      func() { p.buildChatEmpty(id) },
+			Unavailable:    p.buildChatUnavailable,
+			Model:          func() string { return ws.readRecord(id).Model },
+			ModelTip:       locales.BotsModelTip(),
+			HidePermission: true,
 		})
 	})
 }

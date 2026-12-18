@@ -49225,13 +49225,13 @@ func (msgs Messages) SettingsReadingSampleCode() string {
 	return Catalog.Format(msgs.locale, "settingsReadingSampleCode", nil)
 }
 
-// BotsTitle says "Agents"
+// BotsTitle says "智能体"
 // in the language the app shows.
 func BotsTitle() string {
 	return i18n.Say(func(l string) string { return In(l).BotsTitle() })
 }
 
-// BotsTitle says "Agents"
+// BotsTitle says "智能体"
 // in the language of msgs.
 func (msgs Messages) BotsTitle() string {
 	return Catalog.Format(msgs.locale, "botsTitle", nil)
@@ -49417,16 +49417,244 @@ func (msgs Messages) BotsFieldModel() string {
 	return Catalog.Format(msgs.locale, "botsFieldModel", nil)
 }
 
-// BotsModelFollowDefault says "跟随默认模型"
+// BotsModelTip says "它用的模型，在「配置」里换"
 // in the language the app shows.
-func BotsModelFollowDefault() string {
-	return i18n.Say(func(l string) string { return In(l).BotsModelFollowDefault() })
+func BotsModelTip() string {
+	return i18n.Say(func(l string) string { return In(l).BotsModelTip() })
 }
 
-// BotsModelFollowDefault says "跟随默认模型"
+// BotsModelTip says "它用的模型，在「配置」里换"
 // in the language of msgs.
-func (msgs Messages) BotsModelFollowDefault() string {
-	return Catalog.Format(msgs.locale, "botsModelFollowDefault", nil)
+func (msgs Messages) BotsModelTip() string {
+	return Catalog.Format(msgs.locale, "botsModelTip", nil)
+}
+
+// BotsModelRequired says "选一个它用的模型"
+// in the language the app shows.
+func BotsModelRequired() string {
+	return i18n.Say(func(l string) string { return In(l).BotsModelRequired() })
+}
+
+// BotsModelRequired says "选一个它用的模型"
+// in the language of msgs.
+func (msgs Messages) BotsModelRequired() string {
+	return Catalog.Format(msgs.locale, "botsModelRequired", nil)
+}
+
+// BotsModelGone says "它用的模型已经不在了，换一个吧"
+// in the language the app shows.
+func BotsModelGone() string {
+	return i18n.Say(func(l string) string { return In(l).BotsModelGone() })
+}
+
+// BotsModelGone says "它用的模型已经不在了，换一个吧"
+// in the language of msgs.
+func (msgs Messages) BotsModelGone() string {
+	return Catalog.Format(msgs.locale, "botsModelGone", nil)
+}
+
+// BotsNoTextModel says "还没有可用的文本模型，先在「设置 › 模型」里添加一个"
+// in the language the app shows.
+func BotsNoTextModel() string {
+	return i18n.Say(func(l string) string { return In(l).BotsNoTextModel() })
+}
+
+// BotsNoTextModel says "还没有可用的文本模型，先在「设置 › 模型」里添加一个"
+// in the language of msgs.
+func (msgs Messages) BotsNoTextModel() string {
+	return Catalog.Format(msgs.locale, "botsNoTextModel", nil)
+}
+
+// AvatarNameFox says "小狐狸"
+// in the language the app shows.
+func AvatarNameFox() string {
+	return i18n.Say(func(l string) string { return In(l).AvatarNameFox() })
+}
+
+// AvatarNameFox says "小狐狸"
+// in the language of msgs.
+func (msgs Messages) AvatarNameFox() string {
+	return Catalog.Format(msgs.locale, "avatarNameFox", nil)
+}
+
+// AvatarNameCat says "小猫"
+// in the language the app shows.
+func AvatarNameCat() string {
+	return i18n.Say(func(l string) string { return In(l).AvatarNameCat() })
+}
+
+// AvatarNameCat says "小猫"
+// in the language of msgs.
+func (msgs Messages) AvatarNameCat() string {
+	return Catalog.Format(msgs.locale, "avatarNameCat", nil)
+}
+
+// AvatarNameShiba says "柴犬"
+// in the language the app shows.
+func AvatarNameShiba() string {
+	return i18n.Say(func(l string) string { return In(l).AvatarNameShiba() })
+}
+
+// AvatarNameShiba says "柴犬"
+// in the language of msgs.
+func (msgs Messages) AvatarNameShiba() string {
+	return Catalog.Format(msgs.locale, "avatarNameShiba", nil)
+}
+
+// AvatarNameOwl says "猫头鹰"
+// in the language the app shows.
+func AvatarNameOwl() string {
+	return i18n.Say(func(l string) string { return In(l).AvatarNameOwl() })
+}
+
+// AvatarNameOwl says "猫头鹰"
+// in the language of msgs.
+func (msgs Messages) AvatarNameOwl() string {
+	return Catalog.Format(msgs.locale, "avatarNameOwl", nil)
+}
+
+// AvatarNameBear says "小熊"
+// in the language the app shows.
+func AvatarNameBear() string {
+	return i18n.Say(func(l string) string { return In(l).AvatarNameBear() })
+}
+
+// AvatarNameBear says "小熊"
+// in the language of msgs.
+func (msgs Messages) AvatarNameBear() string {
+	return Catalog.Format(msgs.locale, "avatarNameBear", nil)
+}
+
+// AvatarNameRabbit says "兔子"
+// in the language the app shows.
+func AvatarNameRabbit() string {
+	return i18n.Say(func(l string) string { return In(l).AvatarNameRabbit() })
+}
+
+// AvatarNameRabbit says "兔子"
+// in the language of msgs.
+func (msgs Messages) AvatarNameRabbit() string {
+	return Catalog.Format(msgs.locale, "avatarNameRabbit", nil)
+}
+
+// AvatarNamePanda says "熊猫"
+// in the language the app shows.
+func AvatarNamePanda() string {
+	return i18n.Say(func(l string) string { return In(l).AvatarNamePanda() })
+}
+
+// AvatarNamePanda says "熊猫"
+// in the language of msgs.
+func (msgs Messages) AvatarNamePanda() string {
+	return Catalog.Format(msgs.locale, "avatarNamePanda", nil)
+}
+
+// AvatarNameOtter says "水獭"
+// in the language the app shows.
+func AvatarNameOtter() string {
+	return i18n.Say(func(l string) string { return In(l).AvatarNameOtter() })
+}
+
+// AvatarNameOtter says "水獭"
+// in the language of msgs.
+func (msgs Messages) AvatarNameOtter() string {
+	return Catalog.Format(msgs.locale, "avatarNameOtter", nil)
+}
+
+// AvatarNamePenguin says "企鹅"
+// in the language the app shows.
+func AvatarNamePenguin() string {
+	return i18n.Say(func(l string) string { return In(l).AvatarNamePenguin() })
+}
+
+// AvatarNamePenguin says "企鹅"
+// in the language of msgs.
+func (msgs Messages) AvatarNamePenguin() string {
+	return Catalog.Format(msgs.locale, "avatarNamePenguin", nil)
+}
+
+// AvatarNameKoala says "考拉"
+// in the language the app shows.
+func AvatarNameKoala() string {
+	return i18n.Say(func(l string) string { return In(l).AvatarNameKoala() })
+}
+
+// AvatarNameKoala says "考拉"
+// in the language of msgs.
+func (msgs Messages) AvatarNameKoala() string {
+	return Catalog.Format(msgs.locale, "avatarNameKoala", nil)
+}
+
+// AvatarNameDeer says "小鹿"
+// in the language the app shows.
+func AvatarNameDeer() string {
+	return i18n.Say(func(l string) string { return In(l).AvatarNameDeer() })
+}
+
+// AvatarNameDeer says "小鹿"
+// in the language of msgs.
+func (msgs Messages) AvatarNameDeer() string {
+	return Catalog.Format(msgs.locale, "avatarNameDeer", nil)
+}
+
+// AvatarNameSquirrel says "松鼠"
+// in the language the app shows.
+func AvatarNameSquirrel() string {
+	return i18n.Say(func(l string) string { return In(l).AvatarNameSquirrel() })
+}
+
+// AvatarNameSquirrel says "松鼠"
+// in the language of msgs.
+func (msgs Messages) AvatarNameSquirrel() string {
+	return Catalog.Format(msgs.locale, "avatarNameSquirrel", nil)
+}
+
+// AvatarNameWhale says "鲸鱼"
+// in the language the app shows.
+func AvatarNameWhale() string {
+	return i18n.Say(func(l string) string { return In(l).AvatarNameWhale() })
+}
+
+// AvatarNameWhale says "鲸鱼"
+// in the language of msgs.
+func (msgs Messages) AvatarNameWhale() string {
+	return Catalog.Format(msgs.locale, "avatarNameWhale", nil)
+}
+
+// AvatarNameHedgehog says "刺猬"
+// in the language the app shows.
+func AvatarNameHedgehog() string {
+	return i18n.Say(func(l string) string { return In(l).AvatarNameHedgehog() })
+}
+
+// AvatarNameHedgehog says "刺猬"
+// in the language of msgs.
+func (msgs Messages) AvatarNameHedgehog() string {
+	return Catalog.Format(msgs.locale, "avatarNameHedgehog", nil)
+}
+
+// AvatarNameDuck says "小鸭"
+// in the language the app shows.
+func AvatarNameDuck() string {
+	return i18n.Say(func(l string) string { return In(l).AvatarNameDuck() })
+}
+
+// AvatarNameDuck says "小鸭"
+// in the language of msgs.
+func (msgs Messages) AvatarNameDuck() string {
+	return Catalog.Format(msgs.locale, "avatarNameDuck", nil)
+}
+
+// AvatarNameSheep says "绵羊"
+// in the language the app shows.
+func AvatarNameSheep() string {
+	return i18n.Say(func(l string) string { return In(l).AvatarNameSheep() })
+}
+
+// AvatarNameSheep says "绵羊"
+// in the language of msgs.
+func (msgs Messages) AvatarNameSheep() string {
+	return Catalog.Format(msgs.locale, "avatarNameSheep", nil)
 }
 
 // BotsFieldInstructions says "指令"
@@ -49537,6 +49765,18 @@ func (msgs Messages) BotsSaveFailed() string {
 	return Catalog.Format(msgs.locale, "botsSaveFailed", nil)
 }
 
+// BotsSaveFailedDetail says "保存失败：{error}"
+// in the language the app shows.
+func BotsSaveFailedDetail(error string) string {
+	return i18n.Say(func(l string) string { return In(l).BotsSaveFailedDetail(error) })
+}
+
+// BotsSaveFailedDetail says "保存失败：{error}"
+// in the language of msgs.
+func (msgs Messages) BotsSaveFailedDetail(error string) string {
+	return Catalog.Format(msgs.locale, "botsSaveFailedDetail", map[string]any{"error": error})
+}
+
 // BotsCreating says "创建中…"
 // in the language the app shows.
 func BotsCreating() string {
@@ -49561,13 +49801,13 @@ func (msgs Messages) BotsCreateFailed() string {
 	return Catalog.Format(msgs.locale, "botsCreateFailed", nil)
 }
 
-// BotsDraftHint says "名字和指令都可以先空着，创建后随时能改"
+// BotsDraftHint says "选好模型就能创建，名字和指令以后随时能改"
 // in the language the app shows.
 func BotsDraftHint() string {
 	return i18n.Say(func(l string) string { return In(l).BotsDraftHint() })
 }
 
-// BotsDraftHint says "名字和指令都可以先空着，创建后随时能改"
+// BotsDraftHint says "选好模型就能创建，名字和指令以后随时能改"
 // in the language of msgs.
 func (msgs Messages) BotsDraftHint() string {
 	return Catalog.Format(msgs.locale, "botsDraftHint", nil)
@@ -50101,18 +50341,6 @@ func (msgs Messages) BotsFlowProgress(done int, total int) string {
 	return Catalog.Format(msgs.locale, "botsFlowProgress", map[string]any{"done": done, "total": total})
 }
 
-// BotsFlowParallel says "并发"
-// in the language the app shows.
-func BotsFlowParallel() string {
-	return i18n.Say(func(l string) string { return In(l).BotsFlowParallel() })
-}
-
-// BotsFlowParallel says "并发"
-// in the language of msgs.
-func (msgs Messages) BotsFlowParallel() string {
-	return Catalog.Format(msgs.locale, "botsFlowParallel", nil)
-}
-
 // BotsFlowRound says "第 {index} / {total} 轮"
 // in the language the app shows.
 func BotsFlowRound(index int, total int) string {
@@ -50207,18 +50435,6 @@ func BotsJobFailed() string {
 // in the language of msgs.
 func (msgs Messages) BotsJobFailed() string {
 	return Catalog.Format(msgs.locale, "botsJobFailed", nil)
-}
-
-// BotsTokens says "{count} tokens"
-// in the language the app shows.
-func BotsTokens(count int) string {
-	return i18n.Say(func(l string) string { return In(l).BotsTokens(count) })
-}
-
-// BotsTokens says "{count} tokens"
-// in the language of msgs.
-func (msgs Messages) BotsTokens(count int) string {
-	return Catalog.Format(msgs.locale, "botsTokens", map[string]any{"count": count})
 }
 
 // BotsGroupFieldMembers says "成员"

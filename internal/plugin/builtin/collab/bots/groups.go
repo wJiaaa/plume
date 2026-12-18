@@ -66,20 +66,18 @@ type groupsDoc struct {
 
 // groupPatch 是 bots.groups.update 的请求体；指针为 nil 表示不改该字段。
 type groupPatch struct {
-	ID           string            `json:"id"`
-	Name         *string           `json:"name,omitempty"`
-	Members      *[]string         `json:"members,omitempty"`
-	DefaultReply *string           `json:"defaultReply,omitempty"`
-	Concurrency  *int              `json:"concurrency,omitempty"`
-	Pinned       *bool             `json:"pinned,omitempty"`
-	Muted        *bool             `json:"muted,omitempty"`
-	Models       map[string]string `json:"models,omitempty"`
+	ID           string    `json:"id"`
+	Name         *string   `json:"name,omitempty"`
+	Members      *[]string `json:"members,omitempty"`
+	DefaultReply *string   `json:"defaultReply,omitempty"`
+	Concurrency  *int      `json:"concurrency,omitempty"`
+	Pinned       *bool     `json:"pinned,omitempty"`
+	Muted        *bool     `json:"muted,omitempty"`
 }
 
 type groupCreateArgs struct {
-	Name    string            `json:"name"`
-	Members []string          `json:"members"`
-	Models  map[string]string `json:"models,omitempty"`
+	Name    string   `json:"name"`
+	Members []string `json:"members"`
 }
 
 func (g Group) concurrency() int {
@@ -263,7 +261,7 @@ func (p *botsPlugin) rpcGroupCreate(ctx context.Context, host *pluginsdk.Host, r
 	if err != nil {
 		return nil, err
 	}
-	members, err := p.launchMembers(ctx, host, name, ids, bots, in.Models)
+	members, err := p.launchMembers(ctx, host, name, ids, bots)
 	if err != nil {
 		return nil, err
 	}
@@ -282,8 +280,8 @@ func (p *botsPlugin) rpcGroupCreate(ctx context.Context, host *pluginsdk.Host, r
 	return map[string]Group{"group": g}, nil
 }
 
-// launchMembers 在各成员自己的目录里新建群内会话，沿用该成员私聊当前的模型。
-func (p *botsPlugin) launchMembers(ctx context.Context, host *pluginsdk.Host, group string, ids []string, bots []Bot, models map[string]string) ([]GroupMember, error) {
+// launchMembers 在各成员自己的目录里新建群内会话，用该成员自己的模型。
+func (p *botsPlugin) launchMembers(ctx context.Context, host *pluginsdk.Host, group string, ids []string, bots []Bot) ([]GroupMember, error) {
 	if p.homeRoot == "" {
 		return nil, errHomeUnavailable()
 	}
@@ -297,7 +295,7 @@ func (p *botsPlugin) launchMembers(ctx context.Context, host *pluginsdk.Host, gr
 				CWD:          home,
 				Owner:        SessionOwnerID,
 				Title:        group + " · " + b.Name,
-				Model:        strings.TrimSpace(models[id]),
+				Model:        b.Model,
 				ToolDenylist: []string{learnToolName},
 			})
 			if err == nil && strings.TrimSpace(res.SessionID) == "" {
@@ -342,7 +340,7 @@ func (p *botsPlugin) rpcGroupUpdate(ctx context.Context, host *pluginsdk.Host, r
 				fresh = append(fresh, id)
 			}
 		}
-		if added, err = p.launchMembers(ctx, host, cur.Name, fresh, bots, in.Models); err != nil {
+		if added, err = p.launchMembers(ctx, host, cur.Name, fresh, bots); err != nil {
 			return nil, err
 		}
 	}

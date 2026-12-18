@@ -133,12 +133,12 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 		}),
 		reg(opsssh.PluginID, pluginapi.UISlotPageSidebar, opsssh.SidebarSlotID, viewsssh.BuildSidebar),
 
-		// V26–V27：Bots 主页与智能体左栏
+		// V26–V27：「智能体」主页与左栏；宿主只给通用的原生能力，不含智能体专属逻辑
 		reg(collabbots.PluginID, pluginapi.UISlotPage, collabbots.RailPageID, func(v pluginsurface.View) {
-			viewsbots.BuildPage(v, a.collab.NewBotsViewDeps(v))
+			viewsbots.BuildPage(v, a.collab.NativeHost(v))
 		}),
 		reg(collabbots.PluginID, pluginapi.UISlotPageSidebar, collabbots.SidebarSlotID, func(v pluginsurface.View) {
-			viewsbots.BuildSidebar(v, a.collab.NewBotsSidebarDeps())
+			viewsbots.BuildSidebar(v, a.collab.NativeHost(v))
 		}),
 
 		// V21–V25：网页预览、内置浏览器与使用统计设置页

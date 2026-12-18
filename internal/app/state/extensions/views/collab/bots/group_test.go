@@ -58,13 +58,12 @@ func (g *groupFake) route(b *fakeBridge, rec groupRecord, text string) []string 
 }
 
 type groupReq struct {
-	ID      string            `json:"id"`
-	BotID   string            `json:"botId"`
-	Text    string            `json:"text"`
-	After   int64             `json:"after"`
-	Name    string            `json:"name"`
-	Members []string          `json:"members"`
-	Models  map[string]string `json:"models"`
+	ID      string   `json:"id"`
+	BotID   string   `json:"botId"`
+	Text    string   `json:"text"`
+	After   int64    `json:"after"`
+	Name    string   `json:"name"`
+	Members []string `json:"members"`
 }
 
 func (g *groupFake) dispatch(b *fakeBridge, method string, raw json.RawMessage) (json.RawMessage, error, bool) {
@@ -137,9 +136,6 @@ func (g *groupFake) apply(rec *groupRecord, p groupPatch) {
 	}
 	if p.DefaultReply != nil {
 		rec.DefaultReply = *p.DefaultReply
-	}
-	if p.Concurrency != nil {
-		rec.Concurrency = *p.Concurrency
 	}
 	if p.Pinned != nil {
 		rec.Pinned = *p.Pinned
@@ -285,7 +281,7 @@ func TestGroupComposerMentionSendAndStopAll(t *testing.T) {
 	if c.draft.Peek() != "" || !e.tt.HasText("@小猫 看看这个") {
 		t.Fatalf("发送后应清空草稿并显示消息，draft=%q texts=%q", c.draft.Peek(), e.tt.Texts())
 	}
-	host.setLive("gs-b000000000002", MemberLive{Running: true, Activity: "读取 main.go"})
+	host.setLive("gs-b000000000002", memberLive{Running: true, Activity: "读取 main.go"})
 	e.settle()
 	if !e.tt.HasText("读取 main.go") || !e.tt.HasText(m.BotsStopAll()) {
 		t.Fatalf("回复中应显示当前动作与「全部停止」，texts=%q", e.tt.Texts())
@@ -359,7 +355,7 @@ func TestGroupConfigEditsMembersDefaultAndName(t *testing.T) {
 	e.click(m.BotsGroupAddMember())
 	e.click("小熊")
 	got := bridge.lastArgs(rpcGroupUpdate)
-	if fmt.Sprint(got["members"]) != "[b000000000001 b000000000002 b000000000003]" || got["models"] == nil {
+	if fmt.Sprint(got["members"]) != "[b000000000001 b000000000002 b000000000003]" || got["models"] != nil {
 		t.Fatalf("添加成员参数不对：%v", got)
 	}
 	e.click(m.BotsGroupRemoveMember("小熊"))
@@ -394,17 +390,17 @@ func TestGroupSidebarRowPreviewMuteAndDelete(t *testing.T) {
 	if !e.tt.HasText(m.BotsGroupPreview(m.BotsYou(), "开会")) {
 		t.Fatalf("群行第二行应是去掉 Markdown 标记的最后一条消息，texts=%q", e.tt.Texts())
 	}
-	host.setLive("gs-b000000000001", MemberLive{Running: true})
+	host.setLive("gs-b000000000001", memberLive{Running: true})
 	e.settle()
 	if !e.tt.HasText(m.BotsGroupReplying("小狐")) {
 		t.Fatalf("成员回复中时群行应显示「小狐 回复中…」，texts=%q", e.tt.Texts())
 	}
-	host.setLive("gs-b000000000002", MemberLive{Running: true, AwaitingApproval: true})
+	host.setLive("gs-b000000000002", memberLive{Running: true, AwaitingApproval: true})
 	e.settle()
 	if !e.tt.HasText(m.BotsStatusAwaiting()) || e.tt.HasText(m.BotsGroupReplying("小狐")) {
 		t.Fatalf("有成员等审批时群行应显示「等你确认」，texts=%q", e.tt.Texts())
 	}
-	host.setLive("gs-b000000000002", MemberLive{})
+	host.setLive("gs-b000000000002", memberLive{})
 	e.settle()
 	if err := e.tt.RightClick("攻关小组"); err != nil {
 		t.Fatal(err)

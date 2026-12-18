@@ -201,7 +201,7 @@ func (f *configForm) buildIdentity() {
 }
 
 // buildAvatarButton 渲染可点的圆形头像，点开小动物选择浮层；配置页和新建弹窗共用。
-func buildAvatarButton(key string, deps Deps, avatarKey func() string, size float32, open *ui.Signal[bool], anchor *ui.Element) {
+func buildAvatarButton(key string, deps hostKit, avatarKey func() string, size float32, open *ui.Signal[bool], anchor *ui.Element) {
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:         key,
 		Label:       locales.BotsChooseAvatar,
@@ -290,28 +290,68 @@ func fieldLabel(text func() string) {
 	)
 }
 
-// buildModelRow 渲染模型菜单：直接改会话模型，回复中禁用。
+// buildModelRow 渲染模型菜单：只能选具体的文本模型，选了立即保存，私聊和群聊下一轮就用上。
 func (f *configForm) buildModelRow() {
 	deps := f.p.deps
-	if deps.ModelPicker == nil {
+	if deps.ModelMenu == nil {
 		return
 	}
 	ws := f.p.ws
 	id := f.botID
-	ui.Row().Key("bots-cfg-model-"+id).Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
-		fieldLabel(locales.BotsFieldModel)
-		sessionID := func() string { return ws.readRecord(id).SessionID }
-		ui.DynamicOn(func() string { return deps.meta(sessionID()).ModelID }, func(sel string) {
-			deps.ModelPicker(ModelPickerOptions{
-				Key: "bots-model-" + id, Selected: sel, Width: modelPickerWidth,
-				FollowDefaultLabel: locales.BotsModelFollowDefault,
-				Disabled:           func() bool { return deps.meta(sessionID()).Running },
-				OnSelect: func(modelID string) {
-					if sid := ui.Untrack(sessionID); modelID != "" && sid != "" && deps.SetSessionModel != nil {
-						deps.SetSessionModel(sid, modelID)
-					}
-				},
+	r := theme.Reader()
+	saving := ui.NewSignal(false)
+	errText := ui.NewSignal("")
+	ui.Column().Key("bots-cfg-model-"+id).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
+			fieldLabel(locales.BotsFieldModel)
+			ui.DynamicOn(func() string { return ws.readRecord(id).Model }, func(sel string) {
+				deps.ModelMenu(modelMenuSpec{
+					Key: "bots-model-" + id, Selected: sel, Width: modelPickerWidth, NoEngines: true,
+					Placeholder: locales.BotsModelRequired,
+					Disabled:    saving.Get,
+					OnSelect: func(modelID string) {
+						if modelID == "" || modelID == sel || f.disposed {
+							return
+						}
+						saving.Set(true)
+						errText.Set("")
+						callRPC(f.p.view, rpcUpdate, botPatch{ID: id, Model: &modelID}, func(raw json.RawMessage, err error) {
+							if f.disposed {
+								return
+							}
+							saving.Set(false)
+							var res botResult
+							if err == nil {
+								err = decodeResult(raw, &res)
+							}
+							if err != nil {
+								errText.Set(locales.BotsSaveFailedDetail(err.Error()))
+								return
+							}
+							ws.applyRecord(res.Bot)
+						})
+					},
+				})
 			})
+		})
+		// 没选模型，或选的模型已经从设置里删掉了，都提示换一个。
+		hint := func() string {
+			model := ws.readRecord(id).Model
+			switch {
+			case errText.Get() != "":
+				return errText.Get()
+			case model == "":
+				return locales.BotsModelRequired()
+			case deps.textModel(model) == "":
+				return locales.BotsModelGone()
+			}
+			return ""
+		}
+		ui.Show(func() bool { return hint() != "" }, func() {
+			ui.Text(hint).Style(
+				s.FontSize(theme.FontCaption), s.LineHeight(1.5),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+			)
 		})
 	})
 }

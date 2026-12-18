@@ -28,6 +28,7 @@ type ChildPaneOptions struct {
 	ComposerDisabled   bool
 	ReadOnlyModelBadge bool
 	ModelBadgeTip      string
+	HidePermission     bool
 	Popout             bool
 	Placeholder        string
 	HeaderSlot         func()
@@ -266,6 +267,7 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 		ComposerDisabled:   opts.ComposerDisabled,
 		ReadOnlyModelBadge: opts.ReadOnlyModelBadge,
 		ModelBadgeTip:      opts.ModelBadgeTip,
+		HidePermission:     opts.HidePermission,
 		RenderFirstUserMsg: opts.RenderFirstUserMsg,
 		RenderTurnFooter:   opts.RenderTurnFooter,
 		FilterReplyText:    opts.FilterReplyText,

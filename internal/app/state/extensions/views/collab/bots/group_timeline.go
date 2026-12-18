@@ -269,7 +269,7 @@ func (t *timeline) buildLive(j replyJob) {
 	r := theme.Reader()
 	ws, deps := t.p.ws, t.p.deps
 	key := "bots-live-" + t.c.gid + "-" + itoa(j.ID)
-	live := func() MemberLive { return deps.live(j.SessionID) }
+	live := func() memberLive { return deps.live(j.SessionID) }
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start)).Children(func() {
 		buildAvatar(key+"-av", deps, func() string { return ws.readRecord(j.BotID).Avatar }, replyAvatarSize)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {

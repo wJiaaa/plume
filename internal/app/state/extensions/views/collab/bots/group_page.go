@@ -282,7 +282,7 @@ func pileKeys(ws *botsWorkspace, g groupRecord) []string {
 }
 
 // buildAvatarPile 在 size×size 的方块里叠放 1–3 个头像：两个时对角，三个时品字；每个头像带一圈底色描边。
-func buildAvatarPile(key string, deps Deps, keys func() []string, size float32, ring func(theme.Palette) s.Color) {
+func buildAvatarPile(key string, deps hostKit, keys func() []string, size float32, ring func(theme.Palette) s.Color) {
 	r := theme.Reader()
 	ui.Box().Key(key).Style(s.Width(size), s.Height(size), s.NoShrink(true)).Children(func() {
 		ui.DynamicOn(func() int { return min(len(keys()), 3) }, func(n int) {

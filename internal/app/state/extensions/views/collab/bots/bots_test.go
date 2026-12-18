@@ -2,6 +2,7 @@
 package bots
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -10,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/pluginsurface"
 )
 
 func TestEmptyStateThenCreateFromDialog(t *testing.T) {
@@ -41,7 +43,7 @@ func TestEmptyStateThenCreateFromDialog(t *testing.T) {
 
 	e.click(m.CommonCreate())
 	args := bridge.lastArgs(rpcCreate)
-	if args["name"] != "狐狸" || args["avatar"] != testAvatarKeys[0] || args["instructions"] != "你是一只狐狸" {
+	if args["name"] != "狐狸" || args["avatar"] != testAvatarKeys[0] || args["instructions"] != "你是一只狐狸" || args["model"] != "opus" {
 		t.Fatalf("创建请求参数不对：%v", args)
 	}
 	if ws.newBot.Peek() || ws.selected.Peek() == "" || ws.tab.Peek() != tabChat {
@@ -53,9 +55,67 @@ func TestEmptyStateThenCreateFromDialog(t *testing.T) {
 	if !e.tt.HasText("chat:s-1") || !e.tt.HasText("狐狸") {
 		t.Fatalf("创建后主区应挂载私聊、左栏应出现新智能体，texts=%q", e.tt.Texts())
 	}
+	if spec := host.chatSpecs["s-1"]; !spec.HidePermission || spec.Model == nil || spec.Model() != "opus" {
+		t.Fatalf("私聊应固定在智能体自己的模型上、不放权限开关：%+v", spec)
+	}
 	e.dark.Set(true)
 	e.settle()
 	e.assertClean()
+}
+
+func TestNewBotNeedsTextModel(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(), newFakeHost()
+	host.models = []pluginsurface.ModelInfo{{ID: "codex", Name: "Codex", Engine: true}}
+	e := newBotsEnv(t, bridge, host)
+
+	e.click(m.BotsNewAgent())
+	if !e.tt.HasText(m.BotsNoTextModel()) {
+		t.Fatalf("只有外部引擎时应提示先去添加文本模型，texts=%q", e.tt.Texts())
+	}
+	e.click(m.CommonCreate())
+	if bridge.count(rpcCreate) != 0 {
+		t.Fatal("没有文本模型时不能创建")
+	}
+
+	// 弹窗开着时添加了模型：自动选上默认模型，就能创建了。
+	host.models = testModels
+	host.metaRev.Set(host.metaRev.Peek() + 1)
+	e.settle()
+	if e.tt.HasText(m.BotsNoTextModel()) || host.pickerSel["bots-newbot-model-menu"] != "opus" {
+		t.Fatalf("有了文本模型后应自动选上默认模型：%v", host.pickerSel)
+	}
+	e.click(m.CommonCreate())
+	if bridge.lastArgs(rpcCreate)["model"] != "opus" {
+		t.Fatalf("创建时应带上模型：%v", bridge.lastArgs(rpcCreate))
+	}
+}
+
+func TestOldAgentsGetAModel(t *testing.T) {
+	a := seedBot("b000000000001", "小天才", "fox", "s-a", testNow.Add(-time.Hour).UnixMilli())
+	b := seedBot("b000000000002", "小熊", "bear", "s-b", testNow.Add(-time.Hour).UnixMilli())
+	c := seedBot("b000000000003", "小猫", "cat", "s-c", testNow.Add(-time.Hour).UnixMilli())
+	a.Model, b.Model = "", ""
+	bridge, host := newFakeBridge(a, b, c), newFakeHost()
+	host.setMeta("s-a", sessionMeta{Exists: true, ModelID: "claude-sonnet"})
+	host.setMeta("s-b", sessionMeta{Exists: true, ModelID: "codex"})
+	e := newBotsEnv(t, bridge, host)
+
+	got := map[string]string{}
+	for _, raw := range bridge.args[rpcUpdate] {
+		var p botPatch
+		if json.Unmarshal(raw, &p) == nil && p.Model != nil {
+			got[p.ID] = *p.Model
+		}
+	}
+	if len(got) != 2 || got["b000000000001"] != "sonnet" || got["b000000000002"] != "opus" {
+		t.Fatalf("旧智能体应补上模型：私聊在用的文本模型优先，外部引擎换成默认模型；got=%v", got)
+	}
+	bridge.emitChanged()
+	e.settle()
+	if bridge.count(rpcUpdate) != 2 {
+		t.Fatal("补过的智能体不应再补")
+	}
 }
 
 func TestNewBotDialogCancelAndRetryAfterFailure(t *testing.T) {
@@ -80,8 +140,8 @@ func TestNewBotDialogCancelAndRetryAfterFailure(t *testing.T) {
 	if e.workspace().newBot.Peek() || bridge.count(rpcCreate) != 2 {
 		t.Fatalf("再点「创建」应再次创建并收起弹窗，calls=%v", bridge.calls)
 	}
-	if bridge.lastArgs(rpcCreate)["name"] != m.BotsDefaultName() {
-		t.Fatalf("没填名字时应用默认名字创建：%v", bridge.lastArgs(rpcCreate))
+	if bridge.lastArgs(rpcCreate)["name"] != "小狐狸" {
+		t.Fatalf("没填名字时应用头像上的动物名创建：%v", bridge.lastArgs(rpcCreate))
 	}
 }
 
@@ -93,12 +153,12 @@ func TestSidebarOrderStatusAndSearch(t *testing.T) {
 		seedBot("b000000000002", "Beta", "cat", "s-b", base+1000),
 	)
 	host := newFakeHost()
-	host.setMeta("s-a", SessionMeta{Exists: true, UpdatedAt: testNow.Add(-10 * time.Minute).UnixMilli(), Preview: "最近一句"})
-	host.setMeta("s-b", SessionMeta{Exists: true, UpdatedAt: base + 1000})
+	host.setMeta("s-a", sessionMeta{Exists: true, UpdatedAt: testNow.Add(-10 * time.Minute).UnixMilli(), Preview: "最近一句"})
+	host.setMeta("s-b", sessionMeta{Exists: true, UpdatedAt: base + 1000})
 	e := newBotsEnv(t, bridge, host)
 	ws := e.workspace()
 
-	if got := sortedBotIDs(ws.bots, host.deps().meta, ""); strings.Join(got, ",") != "b000000000001,b000000000002" {
+	if got := sortedBotIDs(ws.bots, host.kit().meta, ""); strings.Join(got, ",") != "b000000000001,b000000000002" {
 		t.Fatalf("应按最近对话排序：%v", got)
 	}
 	if ws.selected.Peek() != "b000000000001" {
@@ -108,17 +168,17 @@ func TestSidebarOrderStatusAndSearch(t *testing.T) {
 		t.Fatalf("左栏应显示最近一句与今天的时分，texts=%q", e.tt.Texts())
 	}
 
-	host.setMeta("s-b", SessionMeta{Exists: true, UpdatedAt: base + 1000, Running: true})
+	host.setMeta("s-b", sessionMeta{Exists: true, UpdatedAt: base + 1000, Running: true})
 	e.settle()
 	if !e.tt.HasText(m.BotsStatusReplying()) {
 		t.Fatalf("回复中应显示「回复中…」，texts=%q", e.tt.Texts())
 	}
-	host.setMeta("s-b", SessionMeta{Exists: true, UpdatedAt: base + 1000, Running: true, AwaitingApproval: true})
+	host.setMeta("s-b", sessionMeta{Exists: true, UpdatedAt: base + 1000, Running: true, AwaitingApproval: true})
 	e.settle()
 	if !e.tt.HasText(m.BotsStatusAwaiting()) || e.tt.HasText(m.BotsStatusReplying()) {
 		t.Fatalf("等审批优先于回复中，texts=%q", e.tt.Texts())
 	}
-	host.setMeta("s-b", SessionMeta{Exists: true, UpdatedAt: base + 1000, Failed: true})
+	host.setMeta("s-b", sessionMeta{Exists: true, UpdatedAt: base + 1000, Failed: true})
 	e.settle()
 	if !e.tt.HasText(m.BotsStatusFailed()) {
 		t.Fatalf("出错应显示「出错了」，texts=%q", e.tt.Texts())
@@ -128,12 +188,12 @@ func TestSidebarOrderStatusAndSearch(t *testing.T) {
 	if ws.unread("b000000000002", host.metas["s-b"]) {
 		t.Fatal("初次载入不应整列未读")
 	}
-	host.setMeta("s-b", SessionMeta{Exists: true, UpdatedAt: testNow.UnixMilli()})
+	host.setMeta("s-b", sessionMeta{Exists: true, UpdatedAt: testNow.UnixMilli()})
 	e.settle()
 	if !ws.unread("b000000000002", host.metas["s-b"]) {
 		t.Fatal("没在看的智能体有新回复应算未读")
 	}
-	host.setMeta("s-a", SessionMeta{Exists: true, UpdatedAt: testNow.UnixMilli() + 5})
+	host.setMeta("s-a", sessionMeta{Exists: true, UpdatedAt: testNow.UnixMilli() + 5})
 	e.settle()
 	if ws.unread("b000000000001", host.metas["s-a"]) {
 		t.Fatal("正在看的智能体不应算未读")
@@ -148,7 +208,7 @@ func TestSidebarOrderStatusAndSearch(t *testing.T) {
 	if !e.tt.HasText(m.BotsNoMatch()) {
 		t.Fatalf("搜索无结果应提示，texts=%q", e.tt.Texts())
 	}
-	if got := sortedBotIDs(ws.bots, host.deps().meta, "ALP"); strings.Join(got, ",") != "b000000000001" {
+	if got := sortedBotIDs(ws.bots, host.kit().meta, "ALP"); strings.Join(got, ",") != "b000000000001" {
 		t.Fatalf("搜索只按名称且不区分大小写：%v", got)
 	}
 	e.assertClean()
@@ -159,7 +219,7 @@ func TestConfigSaveOnlyChangedFieldsAndClampPermission(t *testing.T) {
 	rec := seedBot("b000000000001", "Alpha", "fox", "s-a", testNow.Add(-time.Hour).UnixMilli())
 	rec.Instructions = "旧指令"
 	bridge, host := newFakeBridge(rec), newFakeHost()
-	host.setMeta("s-a", SessionMeta{Exists: true, UpdatedAt: rec.CreatedAt, ModelID: "opus"})
+	host.setMeta("s-a", sessionMeta{Exists: true, UpdatedAt: rec.CreatedAt, ModelID: "opus"})
 	e := newBotsEnv(t, bridge, host)
 
 	e.click(m.BotsTabConfig())
@@ -170,7 +230,7 @@ func TestConfigSaveOnlyChangedFieldsAndClampPermission(t *testing.T) {
 		t.Fatal("配置页应拉取带指令全文的记录")
 	}
 	if host.pickerSel["bots-model-b000000000001"] != "opus" {
-		t.Fatalf("模型菜单应显示会话模型：%v", host.pickerSel)
+		t.Fatalf("模型菜单应显示智能体自己的模型：%v", host.pickerSel)
 	}
 	if e.tt.HasText(m.BotsUnsavedChanges()) {
 		t.Fatal("没改动时不应出现底栏")
@@ -198,12 +258,28 @@ func TestConfigSaveOnlyChangedFieldsAndClampPermission(t *testing.T) {
 		t.Fatal("保存成功后底栏应消失")
 	}
 
-	// 模型直接改在会话上，不算未保存。
+	// 模型选了就存到智能体上，不算未保存。
 	host.pickerPick["bots-model-b000000000001"]("sonnet")
 	e.settle()
-	if len(host.modelSets) != 1 || host.modelSets[0] != "s-a=sonnet" || e.tt.HasText(m.BotsUnsavedChanges()) {
-		t.Fatalf("模型应直接改到会话且不算未保存：%v", host.modelSets)
+	if got := bridge.lastArgs(rpcUpdate); got["model"] != "sonnet" || len(got) != 2 || e.tt.HasText(m.BotsUnsavedChanges()) {
+		t.Fatalf("模型应立即保存到智能体且不算未保存：%v", got)
 	}
+	if e.workspace().readRecord("b000000000001").Model != "sonnet" {
+		t.Fatal("保存后记录里的模型应更新")
+	}
+	if e.tt.HasText(m.BotsModelGone()) {
+		t.Fatal("模型还在时不应提示换一个")
+	}
+	// 设置里把这个模型删掉了：配置页提示换一个。
+	host.models = testModels[:1]
+	host.metaRev.Set(host.metaRev.Peek() + 1)
+	e.settle()
+	if !e.tt.HasText(m.BotsModelGone()) {
+		t.Fatalf("模型不在了应提示换一个，texts=%q", e.tt.Texts())
+	}
+	host.models = testModels
+	host.metaRev.Set(host.metaRev.Peek() + 1)
+	e.settle()
 
 	// 全局是「请求批准」时，「帮我批准」会弹回，并常驻说明。
 	host.global.Set("ask")
@@ -317,9 +393,9 @@ func TestPureHelpers(t *testing.T) {
 	if permValue(permIndex(permAsk)) != permAsk || permValue(9) != permFollow || permIndex("weird") != 0 {
 		t.Fatal("权限档位换算不对")
 	}
-	if statusOf(SessionMeta{Running: true, AwaitingApproval: true, Failed: true}) != statusAwaiting ||
-		statusOf(SessionMeta{Running: true, Failed: true}) != statusReplying ||
-		statusOf(SessionMeta{Failed: true}) != statusFailed {
+	if statusOf(sessionMeta{Running: true, AwaitingApproval: true, Failed: true}) != statusAwaiting ||
+		statusOf(sessionMeta{Running: true, Failed: true}) != statusReplying ||
+		statusOf(sessionMeta{Failed: true}) != statusFailed {
 		t.Fatal("状态优先级应为 等你确认 > 回复中 > 出错了")
 	}
 	for in, want := range map[string]string{
@@ -331,8 +407,8 @@ func TestPureHelpers(t *testing.T) {
 		}
 	}
 	pending := botRecord{PendingSkills: 1}
-	if botStatus(pending, SessionMeta{}) != statusAwaiting || botStatus(pending, SessionMeta{Failed: true}) != statusAwaiting ||
-		botStatus(pending, SessionMeta{Running: true}) != statusReplying || botStatus(botRecord{}, SessionMeta{}) != statusIdle {
+	if botStatus(pending, sessionMeta{}) != statusAwaiting || botStatus(pending, sessionMeta{Failed: true}) != statusAwaiting ||
+		botStatus(pending, sessionMeta{Running: true}) != statusReplying || botStatus(botRecord{}, sessionMeta{}) != statusIdle {
 		t.Fatal("有技能草稿待确认时，空闲或出错都应显示等你确认，回复中照旧")
 	}
 	if !validValues(formValues{Name: strings.Repeat("名", maxNameRunes)}) || validValues(formValues{Name: strings.Repeat("名", maxNameRunes+1)}) {

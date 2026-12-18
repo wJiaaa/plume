@@ -141,7 +141,7 @@ func TestProposeSkillToolFollowsBotCount(t *testing.T) {
 		t.Fatalf("没有智能体时不应登记工具: %+v", got)
 	}
 	var res struct{ Bot Bot }
-	if err := callRPC(t, e.h, "s1", RPCCreate, map[string]any{"name": "Fox", "avatar": "fox"}, &res); err != nil {
+	if err := callRPC(t, e.h, "s1", RPCCreate, map[string]any{"name": "Fox", "avatar": "fox", "model": "opus"}, &res); err != nil {
 		t.Fatal(err)
 	}
 	waitTools(t, e, func(defs []pluginapi.ToolDef) bool {

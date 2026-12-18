@@ -248,27 +248,15 @@ func (ws *botsWorkspace) loadState(c *groupConv) {
 	})
 }
 
-// memberModels 收集各成员私聊当前的模型，群里回复沿用同一个模型。
-func (ws *botsWorkspace) memberModels(g groupRecord) map[string]string {
-	out := make(map[string]string, len(g.Members))
-	for _, m := range g.Members {
-		if b, ok := ws.botByID(m.BotID); ok {
-			out[b.ID] = ui.Untrack(func() string { return ws.deps.meta(b.SessionID).ModelID })
-		}
-	}
-	return out
-}
-
 // send 发出草稿；成功后清空草稿，失败时保留草稿并给出原因。
 func (ws *botsWorkspace) send(c *groupConv) {
 	text := strings.TrimSpace(c.draft.Peek())
-	g, ok := ws.groupByID(c.gid)
-	if text == "" || !ok || c.sending.Peek() {
+	if _, ok := ws.groupByID(c.gid); text == "" || !ok || c.sending.Peek() {
 		return
 	}
 	c.sending.Set(true)
 	c.sendErr.Set("")
-	args := map[string]any{"id": c.gid, "text": text, "models": ws.memberModels(g)}
+	args := map[string]any{"id": c.gid, "text": text}
 	callRPC(ws.rpcView(), rpcGroupSend, args, func(_ json.RawMessage, err error) {
 		if ws.convs[c.gid] != c {
 			return
@@ -311,13 +299,7 @@ func (ws *botsWorkspace) patchGroup(patch groupPatch, done func(error)) {
 
 // createGroup 新建群组并选中它。
 func (ws *botsWorkspace) createGroup(name string, members []string, done func(error)) {
-	models := map[string]string{}
-	for _, id := range members {
-		if b, ok := ws.botByID(id); ok {
-			models[id] = ui.Untrack(func() string { return ws.deps.meta(b.SessionID).ModelID })
-		}
-	}
-	args := map[string]any{"name": name, "members": members, "models": models}
+	args := map[string]any{"name": name, "members": members}
 	callRPC(ws.rpcView(), rpcGroupCreate, args, func(raw json.RawMessage, err error) {
 		var res groupResult
 		if err == nil {

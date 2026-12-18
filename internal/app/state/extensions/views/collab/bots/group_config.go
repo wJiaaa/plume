@@ -325,17 +325,14 @@ func (gc *groupConfig) buildAddPopover() {
 	})
 }
 
-// addMember 把智能体加进群；它在群里的回复沿用私聊当前的模型。
+// addMember 把智能体加进群；它在群里用的也是自己配置的模型。
 func (gc *groupConfig) addMember(botID string) {
-	ws := gc.p.ws
 	gc.addOpen.Set(false)
-	b, ok := ws.botByID(botID)
-	if !ok {
+	if _, ok := gc.p.ws.botByID(botID); !ok {
 		return
 	}
 	next := append(ui.Untrack(gc.memberIDs), botID)
-	models := map[string]string{botID: ui.Untrack(func() string { return ws.deps.meta(b.SessionID).ModelID })}
-	gc.patch(groupPatch{ID: gc.id, Members: &next, Models: models})
+	gc.patch(groupPatch{ID: gc.id, Members: &next})
 }
 
 // defaultLabel 是「没人被 @ 时」的当前选项文案。

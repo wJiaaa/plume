@@ -22,6 +22,15 @@ var testAvatarKeys = []string{
 	"penguin", "koala", "deer", "squirrel", "whale", "hedgehog", "duck", "sheep",
 }
 
+// testModels 是假宿主的模型列表：两个文本模型和一个外部引擎（智能体不能选外部引擎）。
+var testModels = []pluginsurface.ModelInfo{
+	{ID: "opus", ModelID: "claude-opus", Name: "Opus", Provider: "Anthropic"},
+	{ID: "sonnet", ModelID: "claude-sonnet", Name: "Sonnet", Provider: "Anthropic"},
+	{ID: "codex", Name: "Codex", Engine: true},
+}
+
+var testAvatarNames = map[string]string{"fox": "小狐狸", "cat": "小猫", "bear": "小熊"}
+
 var testNow = time.Date(2026, 12, 17, 15, 30, 0, 0, time.Local)
 
 // fakeBridge 是内存版 plume.bots 插件：记录每次 RPC，按方法注入错误。
@@ -181,6 +190,7 @@ func applyPatch(rec *botRecord, p botPatch) {
 	set(&rec.Description, p.Description)
 	set(&rec.Instructions, p.Instructions)
 	set(&rec.Permission, p.Permission)
+	set(&rec.Model, p.Model)
 	if p.MemoryOff != nil {
 		rec.MemoryOff = *p.MemoryOff
 	}
@@ -188,42 +198,46 @@ func applyPatch(rec *botRecord, p botPatch) {
 
 // fakeHost 是假宿主：会话状态、全局权限、私聊与模型菜单都只留痕不落地。
 type fakeHost struct {
-	metas      map[string]SessionMeta
+	metas      map[string]sessionMeta
 	metaRev    *ui.Signal[uint64]
 	global     *ui.Signal[string]
+	models     []pluginsurface.ModelInfo
 	chats      []string
-	modelSets  []string
+	chatSpecs  map[string]chatSpec
 	pickerSel  map[string]string
 	pickerPick map[string]func(string)
 	bmp        *ui.Bitmap
 	readOnly   []string
-	lives      map[string]MemberLive
+	lives      map[string]memberLive
 }
 
 func newFakeHost() *fakeHost {
 	return &fakeHost{
-		metas:      map[string]SessionMeta{},
+		metas:      map[string]sessionMeta{},
 		metaRev:    ui.NewSignal(uint64(0)),
 		global:     ui.NewSignal("auto"),
+		models:     testModels,
+		chatSpecs:  map[string]chatSpec{},
 		pickerSel:  map[string]string{},
 		pickerPick: map[string]func(string){},
 		bmp:        ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 8, 8))),
-		lives:      map[string]MemberLive{},
+		lives:      map[string]memberLive{},
 	}
 }
 
-func (h *fakeHost) setLive(sid string, l MemberLive) {
+func (h *fakeHost) setLive(sid string, l memberLive) {
 	h.lives[sid] = l
 	h.metaRev.Set(h.metaRev.Peek() + 1)
 }
 
-func (h *fakeHost) setMeta(sid string, m SessionMeta) {
+func (h *fakeHost) setMeta(sid string, m sessionMeta) {
 	h.metas[sid] = m
 	h.metaRev.Set(h.metaRev.Peek() + 1)
 }
 
-func (h *fakeHost) deps() Deps {
-	return Deps{
+// native 返回宿主交给视图的通用能力；kit 是视图内部包了一层判空与默认值的同一份能力。
+func (h *fakeHost) native() pluginsurface.NativeHost {
+	return pluginsurface.NativeHost{
 		AvatarKeys: testAvatarKeys,
 		Avatar: func(key string) *ui.Bitmap {
 			if slices.Contains(testAvatarKeys, key) {
@@ -231,12 +245,14 @@ func (h *fakeHost) deps() Deps {
 			}
 			return nil
 		},
-		SessionMeta: func(sid string) SessionMeta {
+		AvatarName: func(key string) string { return testAvatarNames[key] },
+		Session: func(sid string) sessionMeta {
 			_ = h.metaRev.Get()
 			return h.metas[sid]
 		},
-		BuildChat: func(spec ChatSpec) {
+		Chat: func(spec chatSpec) {
 			h.chats = append(h.chats, spec.SessionID)
+			h.chatSpecs[spec.SessionID] = spec
 			if spec.ReadOnly {
 				h.readOnly = append(h.readOnly, spec.SessionID)
 			}
@@ -247,20 +263,25 @@ func (h *fakeHost) deps() Deps {
 				}
 			})
 		},
-		ModelPicker: func(o ModelPickerOptions) {
+		Models: func() []pluginsurface.ModelInfo {
+			_ = h.metaRev.Get()
+			return h.models
+		},
+		DefaultModel: func() string { return "opus" },
+		ModelMenu: func(o modelMenuSpec) {
 			h.pickerSel[o.Key] = o.Selected
 			h.pickerPick[o.Key] = o.OnSelect
 			ui.Text(func() string { return "model:" + o.Selected })
 		},
-		SetSessionModel:  func(sid, model string) { h.modelSets = append(h.modelSets, sid+"="+model) },
-		GlobalPermission: h.global.Get,
-		MemberLive: func(sid string) MemberLive {
+		Permission: h.global.Get,
+		Live: func(sid string) memberLive {
 			_ = h.metaRev.Get()
 			return h.lives[sid]
 		},
-		ModelLabel: func(id string) string { return "label:" + id },
 	}
 }
+
+func (h *fakeHost) kit() hostKit { return hostKit{h.native()} }
 
 type botsEnv struct {
 	t      *testing.T
@@ -290,17 +311,17 @@ func newBotsEnv(t *testing.T, bridge *fakeBridge, host *fakeHost) *botsEnv {
 	cache := pluginsurface.NewMemoryViewCache()
 	sideView := e.view("bots-sidebar", "ext:plume.bots:bots-sidebar", cache)
 	pageView := e.view("bots", "ext:plume.bots:bots", cache)
-	deps := host.deps()
+	native := host.native()
 	e.tt = ui.NewTester(func() {
 		theme.Bind(theme.NewResolver(func() theme.Target {
 			return theme.Target{Dark: e.dark.Get(), Accent: theme.AccentBlue, Contrast: 0.6, Reduced: true}
 		}))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Column().Style(s.Width(260), s.Height(s.Fill), s.NoShrink(true)).Children(func() {
-				BuildSidebar(sideView, deps)
+				BuildSidebar(sideView, native)
 			})
 			ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
-				BuildPage(pageView, deps)
+				BuildPage(pageView, native)
 			})
 		})
 	}, 1100, 760)
@@ -353,5 +374,5 @@ func (e *botsEnv) assertClean() {
 }
 
 func seedBot(id, name, avatar, sessionID string, createdAt int64) botRecord {
-	return botRecord{ID: id, Name: name, Avatar: avatar, SessionID: sessionID, CreatedAt: createdAt, UpdatedAt: createdAt}
+	return botRecord{ID: id, Name: name, Avatar: avatar, Model: "opus", SessionID: sessionID, CreatedAt: createdAt, UpdatedAt: createdAt}
 }

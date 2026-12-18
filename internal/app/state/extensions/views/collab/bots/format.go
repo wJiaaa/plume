@@ -25,7 +25,7 @@ const (
 )
 
 // statusOf 按「等你确认 > 回复中 > 出错了」的优先级换算状态。等审批时会话也在运行，所以先判审批。
-func statusOf(m SessionMeta) rowStatus {
+func statusOf(m sessionMeta) rowStatus {
 	switch {
 	case m.AwaitingApproval:
 		return statusAwaiting
@@ -59,7 +59,7 @@ func plainLine(text string) string {
 
 // botStatus 在会话状态之外再看技能草稿：有草稿待确认时，空闲或出错的智能体也显示「等你确认」。
 // 回复中仍显示回复中，回复完再提醒确认。
-func botStatus(b botRecord, m SessionMeta) rowStatus {
+func botStatus(b botRecord, m sessionMeta) rowStatus {
 	st := statusOf(m)
 	if b.PendingSkills > 0 && (st == statusIdle || st == statusFailed) {
 		return statusAwaiting
@@ -68,12 +68,12 @@ func botStatus(b botRecord, m SessionMeta) rowStatus {
 }
 
 // lastActivity 返回排序用的最近活动时间：会话更新时间，缺失时退回创建时间。
-func lastActivity(b botRecord, m SessionMeta) int64 {
+func lastActivity(b botRecord, m sessionMeta) int64 {
 	return max(m.UpdatedAt, b.CreatedAt)
 }
 
 // sortedBotIDs 按最近活动时间倒序返回智能体 ID；query 非空时只保留名称包含它的项（不区分大小写）。
-func sortedBotIDs(bots []botRecord, meta func(string) SessionMeta, query string) []string {
+func sortedBotIDs(bots []botRecord, meta func(string) sessionMeta, query string) []string {
 	q := strings.ToLower(strings.TrimSpace(query))
 	type item struct {
 		id string
