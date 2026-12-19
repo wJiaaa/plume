@@ -1,5 +1,6 @@
-// team.go 生成成员每轮输入里的「团队上下文」：这一轮用户要做的事、项目目录、其他成员最近的交接记录
-// （做了什么、改了哪些文件、定了什么）与已经定下的事；并从回复里收走交接记录，不让它出现在群消息里。
+// team.go 生成成员每轮输入开头的「团队上下文」：这一轮用户要做的事、这次在哪个项目里干活、群里的工作项目、
+// 拿不准时的候选项目、每位拍档最近的交接记录（在哪个项目、做了什么、改了哪些文件、开了哪些终端和网页、定了什么）
+// 与已经定下的事；并从回复里收走交接记录，不让它出现在群消息里。
 package bots
 
 import (
@@ -22,18 +23,18 @@ const (
 	maxTeamDecisions = 8
 )
 
-// teamNote 是某个成员最近一次交的交接记录。
+// teamNote 是某个成员最近一次交的交接记录，project 是那次在哪个项目里干活（空表示它自己的目录）。
 type teamNote struct {
-	author string
-	text   string
+	author  string
+	project string
+	text    string
 }
 
-// teamView 是渲染团队上下文所需的数据。
+// teamView 是从群消息里找出的团队上下文材料。
 type teamView struct {
-	goal       string
-	projectDir string
-	notes      []teamNote // 其他成员各自最新的一条，新的在前
-	decisions  []string   // 交接记录里定下的事，新的在前、去重
+	goal      string
+	notes     []teamNote // 每位成员各自最新的一条，新的在前
+	decisions []string   // 交接记录里定下的事，新的在前、去重
 }
 
 // splitHandoff 从回复里拆出最后一段交接记录，返回去掉它后的正文与记录内容；没有记录时原样返回正文。
@@ -84,13 +85,13 @@ func cutHandoffField(line string) (string, string, bool) {
 	return "", "", false
 }
 
-// loadTeam 从最近的群消息里找出这一轮用户要做的事、其他成员各自最新的交接记录与定下的事。
-func (p *botsPlugin) loadTeam(g Group, selfID string, round int64) (teamView, error) {
+// loadTeam 从最近的群消息里找出这一轮用户要做的事、每位成员各自最新的交接记录与定下的事。
+func (p *botsPlugin) loadTeam(g Group, round int64) (teamView, error) {
 	msgs, err := p.readLog(g.ID, max(0, g.LastSeq-teamWindow), 0)
 	if err != nil {
 		return teamView{}, err
 	}
-	tv := teamView{projectDir: g.ProjectDir}
+	var tv teamView
 	seen := map[string]bool{}
 	for i := len(msgs) - 1; i >= 0; i-- {
 		m := msgs[i]
@@ -105,9 +106,9 @@ func (p *botsPlugin) loadTeam(g Group, selfID string, round int64) (teamView, er
 				tv.decisions = append(tv.decisions, d)
 			}
 		}
-		if m.Author != selfID && !seen[m.Author] {
+		if !seen[m.Author] {
 			seen[m.Author] = true
-			tv.notes = append(tv.notes, teamNote{author: m.Author, text: m.Handoff})
+			tv.notes = append(tv.notes, teamNote{author: m.Author, project: m.Project, text: m.Handoff})
 		}
 	}
 	return tv, nil
@@ -115,8 +116,8 @@ func (p *botsPlugin) loadTeam(g Group, selfID string, round int64) (teamView, er
 
 // writeTeam 写团队上下文；总字数超过上限时，较旧的交接记录与决定不再写入。没有可说的内容时什么也不写。
 func (in turnInput) writeTeam(sb *strings.Builder) {
-	tv, en := in.team, in.english()
-	if tv.goal == "" && tv.projectDir == "" && len(tv.notes) == 0 && len(tv.decisions) == 0 {
+	tv, en, g := in.team, in.english(), in.group
+	if tv.goal == "" && in.place.dir == "" && len(g.Projects) == 0 && len(tv.notes) == 0 && len(tv.decisions) == 0 {
 		return
 	}
 	var tb strings.Builder
@@ -135,13 +136,22 @@ func (in turnInput) writeTeam(sb *strings.Builder) {
 	if tv.goal != "" {
 		budget(pick(en, "- What the user asked for this round: ", "- 这一轮用户要做的事：") + oneLine(tv.goal) + "\n")
 	}
-	if tv.projectDir != "" {
-		budget(pick(en, "- Project directory: "+tv.projectDir+" (this is your working directory; read, edit files and run commands here)\n",
-			"- 项目目录："+tv.projectDir+"（你的工作目录就是这里，读写文件、跑命令都在这里）\n"))
+	if pr, _ := g.project(in.place.dir); in.place.dir != "" {
+		budget(fmt.Sprintf(pick(en, "- You are working in project \"%s\": %s (your working directory; read, edit files and run commands here)\n",
+			"- 你这次在项目「%s」里干活：%s（工作目录就是这里，读写文件、跑命令都在这里）\n"), pr.Name, pr.Dir))
+	} else if len(g.Projects) > 0 {
+		budget(pick(en, "- You are working in your own directory this time, not in a project.\n", "- 你这次在自己的目录里，没进项目。\n"))
 	}
-	if len(tv.notes) > 0 && budget(pick(en, "- Latest handoffs from the other members:\n", "- 其他成员最近的交接：\n")) {
+	if len(g.Projects) > 0 {
+		budget(pick(en, "- Work projects of the group: ", "- 群里的工作项目：") + in.projectList(g.Projects) + "\n")
+	}
+	if len(in.place.candidates) > 0 {
+		budget(pick(en, "- This message may refer to these projects: ", "- 这条消息可能指这几个项目：") + in.projectList(in.place.candidates) +
+			pick(en, ". Ask the user which one before you start.\n", "。先问用户是哪一个，确认了再动手。\n"))
+	}
+	if len(tv.notes) > 0 && budget(pick(en, "- Latest progress of each member:\n", "- 各位拍档最近的进展：\n")) {
 		for _, n := range tv.notes {
-			if !budget(fmt.Sprintf("  【%s】%s\n", in.authorName(n.author), oneLine(n.text))) {
+			if !budget(fmt.Sprintf("  【%s】%s%s\n", in.noteAuthor(n.author), in.noteWhere(n.project), oneLine(n.text))) {
 				break
 			}
 		}
@@ -156,49 +166,70 @@ func (in turnInput) writeTeam(sb *strings.Builder) {
 	sb.WriteString(tb.String())
 }
 
+// projectList 把项目写成「名字（目录）」并用顿号或逗号连起来。
+func (in turnInput) projectList(list []GroupProject) string {
+	en := in.english()
+	parts := make([]string, 0, len(list))
+	for _, pr := range list {
+		parts = append(parts, fmt.Sprintf(pick(en, "%s (%s)", "%s（%s）"), pr.Name, pr.Dir))
+	}
+	return strings.Join(parts, pick(en, ", ", "、"))
+}
+
+func (in turnInput) noteAuthor(author string) string {
+	if author == in.self.ID {
+		return pick(in.english(), "you", "你自己")
+	}
+	return in.authorName(author)
+}
+
+// noteWhere 写交接记录是在哪干的活：项目写名字，拍档自己的目录另说。
+func (in turnInput) noteWhere(dir string) string {
+	if dir == "" {
+		return pick(in.english(), "in own directory: ", "在自己的目录：")
+	}
+	pr, _ := in.group.project(dir)
+	return fmt.Sprintf(pick(in.english(), "in \"%s\": ", "在「%s」："), pr.Name)
+}
+
 // handoffAsk 是每轮结尾要成员附上交接记录的说明。
 func handoffAsk(en bool) string {
 	if en {
 		return "\n\nEnd your reply with a handoff note for the other members (it is not shown in the group):\n" +
 			handoffOpen + "\nDid: what you did this round, in one sentence\nChanged: paths of the files you changed, comma-separated, or none\n" +
+			"Terminals: terminals or commands you left running, or none\nPages: web pages you opened, or none\n" +
 			"Decided: conclusions or agreements made this round, or none\n" + handoffClose
 	}
 	return "\n\n最后附一段交接记录，给其他成员接力用，群里不会显示：\n" +
 		handoffOpen + "\n做了：这一轮做了什么，一句话\n改了：改动的文件路径，用顿号分隔；没改写「无」\n" +
+		"终端：开着的终端或还在跑的命令；没有写「无」\n网页：打开过的网页地址；没有写「无」\n" +
 		"决定：这一轮定下的结论或约定；没有写「无」\n" + handoffClose
 }
 
-// turnExtras 是这一轮输入除群聊记录外带上的东西：补发的身份与记忆的指纹，送达后记到成员记录上。
+// turnExtras 是这一轮输入除群聊记录外带上的东西：补发的身份说明的指纹，送达后记到会话上。
 type turnExtras struct {
 	briefSum string
 }
 
-// prepareExtras 填好团队上下文；群绑了项目目录且成员会话手里的身份与记忆已过时时，一并补上最新的。
-func (p *botsPlugin) prepareExtras(ctx context.Context, host *pluginsdk.Host, g Group, member GroupMember, round int64, in *turnInput) (turnExtras, error) {
+// prepareExtras 填好团队上下文与这次干活的位置；在项目会话里且它手里的身份说明已过时时，一并补上最新的。
+func (p *botsPlugin) prepareExtras(ctx context.Context, host *pluginsdk.Host, g Group, seat MemberSession, job *ReplyJob, in *turnInput) (turnExtras, error) {
 	var ex turnExtras
-	tv, err := p.loadTeam(g, member.BotID, round)
+	tv, err := p.loadTeam(g, job.Round)
 	if err != nil {
 		return ex, err
 	}
-	in.team = tv
-	if g.ProjectDir == "" {
+	in.team, in.place = tv, jobPlace{dir: job.Project, candidates: job.candidates}
+	if job.Project == "" {
 		return ex, nil
 	}
 	brief, err := p.currentBrief(ctx, host, in.self)
 	if err != nil {
 		return ex, err
 	}
-	if sum := briefSum(brief); sum != member.Brief {
+	if sum := briefSum(brief); sum != seat.Brief {
 		in.brief, ex.briefSum = brief, sum
 	}
 	return ex, nil
-}
-
-// commit 在输入送达后记下成员会话已经拿到的身份与记忆；会话已被换掉时不记。
-func (ex turnExtras) commit(m *GroupMember, sessionID string) {
-	if ex.briefSum != "" && m.SessionID == sessionID {
-		m.Brief = ex.briefSum
-	}
 }
 
 // pick 按界面语言挑一句。

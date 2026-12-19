@@ -1,5 +1,5 @@
 // groups.go 定义群组记录、字段校验与插件 KV 读写，以及群组的列出、新建、修改与删除。
-// 每个成员在每个群里有一个自己的成员会话，群里的上下文不会混进它的私聊。
+// 每个成员在每个群里有一个在拍档自己目录里的成员会话，群里的上下文不会混进它的私聊；在工作项目里干活时另开项目会话（见 project.go）。
 package bots
 
 import (
@@ -49,20 +49,23 @@ type Group struct {
 	LastAt      int64  `json:"lastAt,omitempty"`
 	LastAuthor  string `json:"lastAuthor,omitempty"`
 	LastPreview string `json:"lastPreview,omitempty"`
-	// ProjectDir 是群绑定的项目目录（绝对路径），成员会话在这里启动；空串表示没绑定，成员在各自目录里。
-	ProjectDir string `json:"projectDir,omitempty"`
-	// ProjectID 是项目目录对应的 Plume 项目，可选。
-	ProjectID string `json:"projectId,omitempty"`
+	// Projects 是群的工作项目，按加入顺序；空表示没有项目，成员都在自己的目录里干活。
+	Projects []GroupProject `json:"projects,omitempty"`
+	// ActiveProject 是群里最近有成员开工的项目目录，没提项目时用来回退（见 placeJob）。
+	ActiveProject string `json:"activeProject,omitempty"`
 }
 
 // GroupMember 是群里的一个成员：拍档，加上它在这个群里专用的成员会话。
 type GroupMember struct {
-	BotID     string `json:"botId"`
+	BotID string `json:"botId"`
+	// SessionID 是成员在拍档自己目录里的会话。
 	SessionID string `json:"sessionId"`
-	// Seen 是已经喂给这个成员的最后一条群消息序号，下次只补发之后的消息。
+	// Seen 是已经喂给这个会话的最后一条群消息序号，下次只补发之后的消息。
 	Seen int64 `json:"seen,omitempty"`
-	// Brief 是成员会话手里拍档身份与记忆的指纹，只在绑了项目目录时用：对不上就在下一轮输入里补上最新的。
-	Brief string `json:"brief,omitempty"`
+	// Sessions 是成员在各工作项目里的会话，第一次在某个项目里干活时才开。
+	Sessions []MemberSession `json:"sessions,omitempty"`
+	// Project 是成员在这个群里最近一次开工所在的项目目录，没提项目时优先回到这里。
+	Project string `json:"project,omitempty"`
 }
 
 type groupsDoc struct {
@@ -78,20 +81,17 @@ type groupPatch struct {
 	Concurrency *int      `json:"concurrency,omitempty"`
 	Pinned      *bool     `json:"pinned,omitempty"`
 	Muted       *bool     `json:"muted,omitempty"`
-	// ProjectDir 改项目目录，空串表示解除绑定；目录变了会给全部成员重开会话。
-	ProjectDir *string `json:"projectDir,omitempty"`
-	ProjectID  *string `json:"projectId,omitempty"`
+	// Projects 是整份新的工作项目列表，空列表表示不要项目；移出的项目里已开的会话留着，再加回来时接着用。
+	Projects *[]GroupProject `json:"projects,omitempty"`
 
-	ws       memberWorkspace // launchForPatch 算出的新工作位置
-	relaunch bool            // 项目目录变了，成员全部重开
+	projects []GroupProject // rpcGroupUpdate 规整过的 Projects
 }
 
 type groupCreateArgs struct {
-	Name       string   `json:"name"`
-	Members    []string `json:"members"`
-	Owner      string   `json:"owner,omitempty"`
-	ProjectDir string   `json:"projectDir,omitempty"`
-	ProjectID  string   `json:"projectId,omitempty"`
+	Name     string         `json:"name"`
+	Members  []string       `json:"members"`
+	Owner    string         `json:"owner,omitempty"`
+	Projects []GroupProject `json:"projects,omitempty"`
 }
 
 func (g Group) concurrency() int {
@@ -121,9 +121,10 @@ func (g Group) owner() string {
 	return ""
 }
 
+// memberBySession 按会话找成员：拍档自己目录里的会话和各项目里的会话都算。
 func (g Group) memberBySession(sessionID string) (GroupMember, bool) {
 	for _, m := range g.Members {
-		if m.SessionID == sessionID {
+		if m.owns(sessionID) {
 			return m, true
 		}
 	}
@@ -290,7 +291,7 @@ func (p *botsPlugin) rpcGroupCreate(ctx context.Context, host *pluginsdk.Host, r
 	if _, ok := draft.member(draft.Owner); draft.Owner != "" && !ok {
 		return nil, invalid("owner must be one of the members")
 	}
-	ws, err := resolveWorkspace(memberWorkspace{}, &in.ProjectDir, &in.ProjectID)
+	projects, err := cleanProjects(in.Projects)
 	if err != nil {
 		return nil, err
 	}
@@ -298,12 +299,15 @@ func (p *botsPlugin) rpcGroupCreate(ctx context.Context, host *pluginsdk.Host, r
 	if err != nil {
 		return nil, err
 	}
-	members, err := p.launchMembers(ctx, host, name, ws, ids, bots)
+	members, err := p.launchMembers(ctx, host, name, ids, bots)
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now().UnixMilli()
-	g := Group{ID: id, Name: name, Members: members, Owner: draft.owner(), CreatedAt: now, UpdatedAt: now, ProjectDir: ws.dir, ProjectID: ws.projectID}
+	g := Group{ID: id, Name: name, Members: members, Owner: draft.owner(), CreatedAt: now, UpdatedAt: now}
+	if len(projects) > 0 {
+		g.Projects = projects
+	}
 	p.opMu.Lock()
 	groups, err := p.loadGroups(ctx, host)
 	if err == nil {
@@ -317,36 +321,26 @@ func (p *botsPlugin) rpcGroupCreate(ctx context.Context, host *pluginsdk.Host, r
 	return map[string]Group{"group": g}, nil
 }
 
-// launchMembers 为各成员新建群内会话，用该成员自己的模型：群绑了项目目录时在项目里启动，并把拍档的身份与记忆
-// 放进系统提示；否则在拍档自己的目录里启动，由那里的 PLUME.md 带上。
-func (p *botsPlugin) launchMembers(ctx context.Context, host *pluginsdk.Host, group string, ws memberWorkspace, ids []string, bots []Bot) ([]GroupMember, error) {
+// launchMembers 为各成员在拍档自己的目录里新建群内会话，用该成员自己的模型，身份由那里的 PLUME.md 带上；
+// 项目里的会话等第一次在项目里干活时再开。
+func (p *botsPlugin) launchMembers(ctx context.Context, host *pluginsdk.Host, group string, ids []string, bots []Bot) ([]GroupMember, error) {
 	if p.homeRoot == "" {
 		return nil, errHomeUnavailable()
 	}
 	out := make([]GroupMember, 0, len(ids))
 	for _, id := range ids {
 		b := bots[indexOfBot(bots, id)]
-		home, brief, err := p.homeAndBrief(ctx, host, b)
+		home, err := p.writeHomeFor(ctx, host, b)
 		if err == nil {
-			req := pluginapi.SubsessionLaunchRequest{
-				CWD:          home,
-				Owner:        SessionOwnerID,
-				Title:        group + " · " + b.Name,
-				Model:        b.Model,
-				ToolDenylist: []string{learnToolName},
-			}
-			if ws.dir == "" {
-				brief = ""
-			} else {
-				req.CWD, req.ProjectID, req.SystemPromptAppend = ws.dir, ws.projectID, brief
-			}
 			var res pluginapi.SubsessionLaunchResponse
-			res, err = host.Subsessions().Launch(ctx, req)
+			res, err = host.Subsessions().Launch(ctx, pluginapi.SubsessionLaunchRequest{
+				CWD: home, Owner: SessionOwnerID, Title: group + " · " + b.Name, Model: b.Model, ToolDenylist: []string{learnToolName},
+			})
 			if err == nil && strings.TrimSpace(res.SessionID) == "" {
 				err = pluginapi.NewError(pluginapi.CodeInvalidResult, "launch returned empty session id")
 			}
 			if err == nil {
-				out = append(out, GroupMember{BotID: id, SessionID: strings.TrimSpace(res.SessionID), Brief: briefSum(brief)})
+				out = append(out, GroupMember{BotID: id, SessionID: strings.TrimSpace(res.SessionID)})
 				continue
 			}
 		}
@@ -356,25 +350,37 @@ func (p *botsPlugin) launchMembers(ctx context.Context, host *pluginsdk.Host, gr
 	return out, nil
 }
 
-func (p *botsPlugin) archiveMembers(ctx context.Context, host *pluginsdk.Host, members []GroupMember) {
+// archiveMembers 归档成员在这个群里的全部会话：自己目录里的和各项目里的；返回是否都归档成功。
+func (p *botsPlugin) archiveMembers(ctx context.Context, host *pluginsdk.Host, members []GroupMember) bool {
+	ok := true
 	for _, m := range members {
-		p.archiveSession(ctx, host, m.SessionID)
+		for _, sid := range m.sessionIDs() {
+			ok = p.archiveSession(ctx, host, sid) && ok
+		}
 	}
+	return ok
 }
 
-// rpcGroupUpdate 修改名称、成员、群主、并发与置顶静音；新成员建会话，移出的成员归档会话，群主被移出时由最早入群的成员接任。
+// rpcGroupUpdate 修改名称、成员、群主、并发、置顶静音与工作项目；新成员建会话，移出的成员归档会话，群主被移出时由最早入群的成员接任。
 func (p *botsPlugin) rpcGroupUpdate(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (map[string]Group, error) {
 	var in groupPatch
 	if err := decodeArgs(raw, &in); err != nil {
 		return nil, err
 	}
+	if in.Projects != nil {
+		projects, err := cleanProjects(*in.Projects)
+		if err != nil {
+			return nil, err
+		}
+		in.projects = projects
+	}
 	var added, removed []GroupMember
-	if in.Members != nil || in.ProjectDir != nil || in.ProjectID != nil {
+	if in.Members != nil {
 		cur, bots, err := p.readGroup(ctx, host, strings.TrimSpace(in.ID))
 		if err != nil {
 			return nil, err
 		}
-		if added, err = p.launchForPatch(ctx, host, &in, cur, bots); err != nil {
+		if added, err = p.launchFresh(ctx, host, *in.Members, cur, bots); err != nil {
 			return nil, err
 		}
 	}
@@ -404,24 +410,11 @@ func (p *botsPlugin) rpcGroupUpdate(ctx context.Context, host *pluginsdk.Host, r
 	return map[string]Group{"group": g}, nil
 }
 
-// launchForPatch 为补丁准备新的成员会话：项目目录变了时全部成员在新位置重开，否则只给新加入的成员开。
-func (p *botsPlugin) launchForPatch(ctx context.Context, host *pluginsdk.Host, in *groupPatch, cur Group, bots []Bot) ([]GroupMember, error) {
-	ws, err := resolveWorkspace(cur.workspace(), in.ProjectDir, in.ProjectID)
+// launchFresh 校验新的成员列表，只给新加入的成员开会话。
+func (p *botsPlugin) launchFresh(ctx context.Context, host *pluginsdk.Host, members []string, cur Group, bots []Bot) ([]GroupMember, error) {
+	ids, err := memberIDs(members, bots)
 	if err != nil {
 		return nil, err
-	}
-	ids := make([]string, 0, len(cur.Members))
-	for _, m := range cur.Members {
-		ids = append(ids, m.BotID)
-	}
-	if in.Members != nil {
-		if ids, err = memberIDs(*in.Members, bots); err != nil {
-			return nil, err
-		}
-	}
-	in.ws, in.relaunch = ws, ws.dir != cur.ProjectDir
-	if in.relaunch {
-		return p.launchMembers(ctx, host, cur.Name, ws, ids, bots)
 	}
 	var fresh []string
 	for _, id := range ids {
@@ -429,10 +422,10 @@ func (p *botsPlugin) launchForPatch(ctx context.Context, host *pluginsdk.Host, i
 			fresh = append(fresh, id)
 		}
 	}
-	return p.launchMembers(ctx, host, cur.Name, ws, fresh, bots)
+	return p.launchMembers(ctx, host, cur.Name, fresh, bots)
 }
 
-// apply 校验并写入补丁；成员列表按补丁顺序重排，沿用已有成员的会话与进度。项目目录变了时成员全换成重开的会话。
+// apply 校验并写入补丁；成员列表按补丁顺序重排，沿用已有成员的会话与进度。
 func (in groupPatch) apply(g *Group, added []GroupMember, removed *[]GroupMember) error {
 	next := *g
 	if in.Name != nil {
@@ -442,13 +435,13 @@ func (in groupPatch) apply(g *Group, added []GroupMember, removed *[]GroupMember
 		}
 		next.Name = name
 	}
-	if in.ProjectDir != nil || in.ProjectID != nil {
-		next.ProjectDir, next.ProjectID = in.ws.dir, in.ws.projectID
+	if in.Projects != nil {
+		next.Projects = nil
+		if len(in.projects) > 0 {
+			next.Projects = in.projects
+		}
 	}
-	if in.relaunch {
-		*removed = append(*removed, g.Members...)
-		next.Members = added
-	} else if in.Members != nil {
+	if in.Members != nil {
 		keep := make([]GroupMember, 0, len(*in.Members))
 		for _, id := range *in.Members {
 			id = strings.TrimSpace(id)
@@ -516,11 +509,7 @@ func (p *botsPlugin) rpcGroupDelete(ctx context.Context, host *pluginsdk.Host, r
 	}
 	p.dropRuntime(id)
 	p.removeLog(id)
-	archived := true
-	for _, m := range removed.Members {
-		archived = p.archiveSession(ctx, host, m.SessionID) && archived
-	}
-	return DeleteResult{OK: true, Archived: archived}, nil
+	return DeleteResult{OK: true, Archived: p.archiveMembers(ctx, host, removed.Members)}, nil
 }
 
 // dropBotFromGroups 在删除拍档后把它从所有群里移出，并归档它在各群的成员会话。

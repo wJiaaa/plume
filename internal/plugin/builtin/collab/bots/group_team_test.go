@@ -1,8 +1,11 @@
-// group_team_test.go 验证群绑定项目目录与团队协作：成员会话在项目目录里启动且工具与私聊一样全，换目录时重开成员会话，
-// 设定或记忆变了下一轮补上，接力时后一位拿到前一位的交接记录（改动的文件与定下的事），交接记录不进群消息。
+// group_team_test.go 验证群的工作项目与团队协作：项目列表的规整与校验；成员先在自己的目录里，第一次在项目里干活时才开
+// 项目会话；从消息里认项目（名字、路径、拖进来的文件夹、视图传来的已知项目）并自动加进工作项目，认出多个时让拍档先问；
+// 没提项目时按规则回退；群主派活落到对应项目的会话；设定、记忆或技能变了下一轮补上；接力时后一位拿到每位拍档的进展，
+// 交接记录不进群消息。
 package bots
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -11,17 +14,43 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
-func createGroupIn(t *testing.T, env *groupEnv, name, dir string, members ...string) Group {
+func createGroupWith(t *testing.T, env *groupEnv, name string, projects []map[string]any, members ...string) Group {
 	t.Helper()
 	ids := make([]string, 0, len(members))
 	for _, m := range members {
 		ids = append(ids, env.bots[m].ID)
 	}
 	var res struct{ Group Group }
-	if err := callRPC(t, env.h, "s1", RPCGroupCreate, map[string]any{"name": name, "members": ids, "projectDir": dir, "projectId": "p1"}, &res); err != nil {
-		t.Fatalf("create group in %s: %v", dir, err)
+	if err := callRPC(t, env.h, "s1", RPCGroupCreate, map[string]any{"name": name, "members": ids, "projects": projects}, &res); err != nil {
+		t.Fatalf("create group: %v", err)
 	}
 	return res.Group
+}
+
+func sendRaw(t *testing.T, env *groupEnv, args map[string]any) {
+	t.Helper()
+	if err := callRPC(t, env.h, "s1", RPCGroupSend, args, nil); err != nil {
+		t.Fatalf("send %v: %v", args, err)
+	}
+}
+
+func (e *groupEnv) reload(id string) Group {
+	e.t.Helper()
+	var list struct{ Groups []Group }
+	if err := callRPC(e.t, e.h, "s1", RPCGroupList, struct{}{}, &list); err != nil {
+		e.t.Fatal(err)
+	}
+	if i := indexOfGroup(list.Groups, id); i >= 0 {
+		return list.Groups[i]
+	}
+	e.t.Fatalf("group %s not found", id)
+	return Group{}
+}
+
+func launched(env *groupEnv) []pluginapi.SubsessionLaunchRequest {
+	env.fake.mu.Lock()
+	defer env.fake.mu.Unlock()
+	return slices.Clone(env.fake.launches)
 }
 
 func lastPrompt(env *groupEnv, sid string) string {
@@ -31,103 +60,241 @@ func lastPrompt(env *groupEnv, sid string) string {
 	return ps[len(ps)-1]
 }
 
-func TestGroupProjectDirLaunchesMembersInProject(t *testing.T) {
+func mustContain(t *testing.T, what, text string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(text, w) {
+			t.Fatalf("%s 缺少 %q：\n%s", what, w, text)
+		}
+	}
+}
+
+func TestGroupProjectsAreCleanedAndMembersStartAtHome(t *testing.T) {
 	env := newGroupEnv(t, "A", "B")
-	dir := t.TempDir()
-	g := createGroupIn(t, env, "攻关", dir, "A", "B")
-	if g.ProjectDir != dir || g.ProjectID != "p1" {
-		t.Fatalf("群应记下项目目录：%+v", g)
+	d1, d2 := t.TempDir(), t.TempDir()
+	g := createGroupWith(t, env, "攻关", []map[string]any{{"dir": d1}, {"dir": d1 + string(filepath.Separator)}, {"dir": d2, "id": "p2", "name": " 网站 "}}, "A", "B")
+	if want := []GroupProject{{Dir: d1, Name: filepath.Base(d1)}, {Dir: d2, ID: "p2", Name: "网站"}}; !slices.Equal(g.Projects, want) {
+		t.Fatalf("项目应按规整后的路径去重、保持顺序、名字缺省取目录名：%+v", g.Projects)
 	}
-	launches := env.fake.launches[2:] // 前两次是私聊会话
-	if len(launches) != 2 {
-		t.Fatalf("两位成员各开一个会话：%+v", launches)
-	}
-	for i, name := range []string{"A", "B"} {
-		l := launches[i]
-		if l.CWD != dir || l.ProjectID != "p1" {
-			t.Fatalf("成员会话应在项目目录里启动：%+v", l)
-		}
-		// 和私聊一样只禁 learn：读写文件、跑命令、浏览器、计划与待办都能用。
-		if !slices.Equal(l.ToolDenylist, []string{learnToolName}) || l.ReadOnly || l.ToolAllowlist != nil || l.Role != "" {
-			t.Fatalf("成员会话的工具应和私聊一样全：%+v", l)
-		}
-		if !strings.Contains(l.SystemPromptAppend, name) || !strings.Contains(l.SystemPromptAppend, "remember") {
-			t.Fatalf("项目目录里读不到拍档目录的 PLUME.md，身份与记忆应放进系统提示：%q", l.SystemPromptAppend)
+	for _, l := range launched(env)[2:] {
+		if l.CWD == d1 || l.CWD == d2 || l.ProjectID != "" || l.SystemPromptAppend != "" || !slices.Equal(l.ToolDenylist, []string{learnToolName}) {
+			t.Fatalf("成员先在自己的目录里开会话，项目会话等用到时再开：%+v", l)
 		}
 	}
-	for _, bad := range []string{"relative/dir", filepath.Join(dir, "missing")} {
-		args := map[string]any{"name": "坏", "members": []string{env.bots["A"].ID, env.bots["B"].ID}, "projectDir": bad}
+	for _, bad := range []string{"relative/dir", filepath.Join(d1, "missing")} {
+		args := map[string]any{"name": "坏", "members": []string{env.bots["A"].ID, env.bots["B"].ID}, "projects": []map[string]any{{"dir": bad}}}
 		if err := callRPC(t, env.h, "s1", RPCGroupCreate, args, nil); errCode(err) != pluginapi.CodeInvalidArgument {
 			t.Fatalf("项目目录 %q 应被拒绝，got %v", bad, err)
 		}
 	}
-	if len(env.fake.launches) != 4 {
-		t.Fatalf("目录不合格时不应建会话：%d", len(env.fake.launches))
-	}
-}
-
-func TestGroupProjectDirSwitchRelaunchesMembers(t *testing.T) {
-	env := newGroupEnv(t, "A", "B")
-	g := env.createGroup("攻关", "A", "B")
-	oldA, oldB := env.member(g, "A"), env.member(g, "B")
-	env.send(g, "@A 先看看")
-	env.fake.finish(env.fake.awaitStart(t), "好")
-	env.messages(g, 2)
-
-	dir := t.TempDir()
 	update := func(args map[string]any) Group {
 		t.Helper()
 		args["id"] = g.ID
 		var res struct{ Group Group }
 		if err := callRPC(t, env.h, "s1", RPCGroupUpdate, args, &res); err != nil {
-			t.Fatalf("update %v: %v", args, err)
+			t.Fatal(err)
 		}
 		return res.Group
 	}
-	ng := update(map[string]any{"projectDir": dir})
-	if ng.ProjectDir != dir || env.member(ng, "A") == oldA || env.member(ng, "B") == oldB {
-		t.Fatalf("换到项目目录应给成员重开会话：%+v", ng)
+	if got := update(map[string]any{"projects": []map[string]any{{"dir": d2}}}); len(got.Projects) != 1 || got.Projects[0].Dir != d2 {
+		t.Fatalf("改项目应收整份列表：%+v", got.Projects)
 	}
-	for _, m := range ng.Members {
-		if m.Seen != 0 || m.Brief == "" {
-			t.Fatalf("重开的会话要重新带上群聊记录，并记下已给的身份与记忆：%+v", m)
-		}
+	if got := update(map[string]any{"name": "改名"}); len(got.Projects) != 1 {
+		t.Fatalf("不传项目时不改：%+v", got.Projects)
 	}
-	if !slices.Contains(env.fake.archived, oldA) || !slices.Contains(env.fake.archived, oldB) {
-		t.Fatalf("旧的成员会话应归档：%v", env.fake.archived)
+	if got := update(map[string]any{"projects": []any{}}); got.Projects != nil {
+		t.Fatalf("空列表表示不要项目：%+v", got.Projects)
 	}
-	for _, l := range env.fake.launches[len(env.fake.launches)-2:] {
-		if l.CWD != dir {
-			t.Fatalf("新会话应在项目目录里：%+v", l)
-		}
+	if n := len(launched(env)); n != 4 {
+		t.Fatalf("改项目不重开成员会话，目录不合格时也不建会话：%d", n)
 	}
+}
 
-	// 换会话后第一次回复要带上之前的群聊记录。
-	env.send(ng, "@A 接着看")
+func TestGroupMemberOpensProjectSessionOnFirstUse(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	d1, d2 := t.TempDir(), t.TempDir()
+	g := createGroupWith(t, env, "攻关", []map[string]any{{"dir": d1, "id": "p1", "name": "plume"}, {"dir": d2, "name": "web"}}, "A", "B")
+
+	env.send(g, "@A 看看 plume 的登录")
 	sa := env.fake.awaitStart(t)
-	if p := lastPrompt(env, sa); !strings.Contains(p, "【用户】@A 先看看") {
-		t.Fatalf("重开的会话应补上之前的群聊：\n%s", p)
+	ls := launched(env)
+	if l := ls[len(ls)-1]; len(ls) != 5 || l.CWD != d1 || l.ProjectID != "p1" || l.ReadOnly ||
+		!slices.Equal(l.ToolDenylist, []string{learnToolName}) || !strings.Contains(l.SystemPromptAppend, "「A」") {
+		t.Fatalf("第一次在 plume 里干活时才开项目会话，工具与私聊一样全、身份放进系统提示：%+v", ls[4:])
 	}
-	env.fake.finish(sa, "收到")
-	env.messages(ng, 4)
+	mustContain(t, "A 的输入", lastPrompt(env, sa), "你这次在项目「plume」里干活："+d1, "群里的工作项目：plume（"+d1+"）、web（"+d2+"）")
+	env.fake.finish(sa, "看过了")
+	if msgs := env.messages(g, 2); msgs[1].Project != d1 {
+		t.Fatalf("回复应记下在哪个项目里干的活：%+v", msgs[1])
+	}
+	g = env.reload(g.ID)
+	a, _ := g.member(env.bots["A"].ID)
+	if a.Project != d1 || g.ActiveProject != d1 || len(a.Sessions) != 1 || a.Sessions[0].Dir != d1 || a.Sessions[0].SessionID != sa || a.Sessions[0].Seen == 0 {
+		t.Fatalf("项目会话应记在成员下，成员和群都记下最近用的项目：%+v active=%q", a, g.ActiveProject)
+	}
+	if jobs := env.state(g).Rounds[0].Jobs; jobs[0].Project != d1 || jobs[0].SessionID != sa {
+		t.Fatalf("回复进度里应带项目与实际用的会话：%+v", jobs)
+	}
 
-	before := len(env.fake.launches)
-	if g2 := update(map[string]any{"projectId": "p2"}); g2.ProjectID != "p2" || env.member(g2, "A") != env.member(ng, "A") || len(env.fake.launches) != before {
-		t.Fatalf("目录没变只改项目 ID 时不应重开会话：%+v", g2)
+	// 没提项目：回到 A 在本群最近用的项目，不再开新会话。
+	env.send(g, "@A 再看看")
+	if s := env.fake.awaitStart(t); s != sa {
+		t.Fatalf("没提项目时应回到最近用的项目会话：%s", s)
 	}
-	g3 := update(map[string]any{"projectDir": ""})
-	if g3.ProjectDir != "" || g3.ProjectID != "" || !strings.HasSuffix(env.fake.launches[len(env.fake.launches)-1].CWD, env.bots["B"].ID) {
-		t.Fatalf("解除绑定后成员回到各自目录：%+v", g3)
+	env.fake.finish(sa, "好")
+	env.messages(g, 4)
+	// B 没在项目里干过：退到群里最近有动作的项目。
+	env.send(g, "@B 你也看看")
+	sb := env.fake.awaitStart(t)
+	if ls := launched(env); len(ls) != 6 || ls[5].CWD != d1 {
+		t.Fatalf("B 应在群里最近有动作的项目里开会话：%+v", ls[5:])
 	}
+	env.fake.finish(sb, "好")
+	env.messages(g, 6)
+	// 点名另一个项目：A 在那里另开会话。
+	env.send(g, "@A 去 web 看看")
+	if s := env.fake.awaitStart(t); s == sa || launched(env)[6].CWD != d2 {
+		t.Fatalf("点名 web 时 A 应在 web 里另开会话：%s", s)
+	}
+}
+
+func TestGroupRecognizesProjectsAndAutoAdds(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	g := env.createGroup("攻关", "A", "B")
+	repo := t.TempDir()
+	for _, d := range []string{".git", "src"} {
+		if err := os.MkdirAll(filepath.Join(repo, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := filepath.Join(repo, "src", "main.go")
+	if err := os.WriteFile(file, []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 消息里的文件路径落在 git 仓库里：认成仓库根目录，自动加进工作项目，群里留一条系统提示。
+	env.send(g, "@A 看看 "+file+"里的报错")
+	sa := env.fake.awaitStart(t)
+	if ls := launched(env); ls[len(ls)-1].CWD != repo {
+		t.Fatalf("应在认出的仓库里开会话：%+v", ls[len(ls)-1])
+	}
+	msgs := env.messages(g, 2)
+	if n := msgs[1]; n.Author != AuthorSystem || n.Notice != NoticeProjectAdded || n.Project != repo || n.Text != "" {
+		t.Fatalf("自动加项目后群里应有一条系统提示：%+v", n)
+	}
+	g = env.reload(g.ID)
+	if len(g.Projects) != 1 || g.Projects[0].Dir != repo || g.LastAuthor != AuthorUser || g.LastSeq != msgs[0].Seq {
+		t.Fatalf("项目应加进群里，系统提示不改左栏预览：%+v", g)
+	}
+	mustContain(t, "A 的输入", lastPrompt(env, sa), "你这次在项目「"+filepath.Base(repo)+"」")
+	env.fake.finish(sa, "好")
+	env.messages(g, 3)
+
+	// 视图传来的已知项目按名字认（不分大小写、整词），带上 Plume 项目 ID。
+	shop := t.TempDir()
+	known := []map[string]any{{"id": "p9", "name": "shop", "path": shop}, {"id": "p8", "name": "shopping", "path": t.TempDir()}}
+	sendRaw(t, env, map[string]any{"id": g.ID, "text": "@B 去 Shop 那边看看", "knownProjects": known})
+	sb := env.fake.awaitStart(t)
+	if l := launched(env); l[len(l)-1].CWD != shop || l[len(l)-1].ProjectID != "p9" {
+		t.Fatalf("应按已知项目的名字认出 shop：%+v", l[len(l)-1])
+	}
+	mustContain(t, "B 的输入", lastPrompt(env, sb), "【系统】已加入工作项目："+filepath.Base(repo)+"（"+repo+"）")
+	if g = env.reload(g.ID); len(g.Projects) != 2 || g.Projects[1] != (GroupProject{Dir: shop, ID: "p9", Name: "shop"}) {
+		t.Fatalf("已知项目自动加进来时带上 ID 和名字：%+v", g.Projects)
+	}
+	env.fake.finish(sb, "好")
+	env.messages(g, 6)
+
+	// 拖进来的文件夹也算。
+	drop := t.TempDir()
+	sendRaw(t, env, map[string]any{"id": g.ID, "text": "@A 看看这个", "attachments": []string{drop}})
+	env.fake.awaitStart(t)
+	if l := launched(env); l[len(l)-1].CWD != drop {
+		t.Fatalf("拖进来的文件夹应认成项目：%+v", l[len(l)-1])
+	}
+}
+
+func TestRecognizeProjectsRules(t *testing.T) {
+	d1, d2 := t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(d1, "main.go"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	group := []GroupProject{{Dir: d1, Name: "plume"}}
+	known := []knownProject{{ID: "k", Name: "plume-web", Path: d2}, {Name: "gone", Path: filepath.Join(d2, "missing")}}
+	cases := []struct {
+		text string
+		want []string
+	}{
+		{"看看 plume 的登录", []string{d1}},
+		{"看看plume项目", []string{d1}},
+		{"看看 PLUME", []string{d1}},
+		{"看看 plume-web 的首页", []string{d2}},
+		{"@plume 你好", nil},
+		{"plume 和 plume-web 都看看", []string{d1, d2}},
+		{"看看 " + filepath.Join(d1, "main.go") + "里的报错", []string{d1}},
+		{"看看 " + d1 + "。", []string{d1}},
+		{"看看 " + filepath.Join(d1, "nope") + " 和 /tmp", nil},
+		{"文档在 https://example.com/plume/x", nil},
+		{"gone 那个项目", nil},
+	}
+	for _, c := range cases {
+		var got []string
+		for _, pr := range recognizeProjects(c.text, nil, group, known) {
+			got = append(got, pr.Dir)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("recognize(%q) = %v，want %v", c.text, got, c.want)
+		}
+	}
+	g := Group{Projects: []GroupProject{{Dir: d1, Name: "plume"}, {Dir: d2, Name: "web"}}}
+	if at := g.relayPlace("@B 去 web 补测试", d1); at.dir != d2 {
+		t.Fatalf("接力时点名群里的项目就去那里：%+v", at)
+	}
+	if at := g.relayPlace("@B 接着做", d1); at.dir != d1 {
+		t.Fatalf("没点名时跟着交棒的成员：%+v", at)
+	}
+}
+
+func TestGroupAmbiguousProjectsAskFirst(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	d1, d2 := t.TempDir(), t.TempDir()
+	g := createGroupWith(t, env, "攻关", []map[string]any{{"dir": d1, "name": "plume"}, {"dir": d2, "name": "web"}}, "A", "B")
+	env.send(g, "@A plume 还是 web 先做？")
+	sa := env.fake.awaitStart(t)
+	if sa != env.member(g, "A") || len(launched(env)) != 4 {
+		t.Fatalf("认出多个项目时不猜，在拍档当前的会话里跑：%s", sa)
+	}
+	mustContain(t, "A 的输入", lastPrompt(env, sa), "这条消息可能指这几个项目：plume（"+d1+"）、web（"+d2+"）。先问用户是哪一个")
+}
+
+func TestOwnerDispatchesIntoProjectSessions(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	d1, d2 := t.TempDir(), t.TempDir()
+	g := createGroupWith(t, env, "攻关", []map[string]any{{"dir": d1, "name": "plume"}, {"dir": d2, "name": "web"}}, "A", "B")
+	env.fake.judge = answer(`{"pick":[{"member":2,"project":2}],"reason":"B 管网站"}`)
+	env.send(g, "首页打不开了")
+	sb := env.fake.awaitStart(t)
+	if ls := launched(env); len(ls) != 5 || ls[4].CWD != d2 {
+		t.Fatalf("群主给 B 指定了 web，应在 web 里开会话：%+v", ls[4:])
+	}
+	g = env.reload(g.ID)
+	if b, _ := g.member(env.bots["B"].ID); !b.owns(sb) {
+		t.Fatalf("开工的应是 B 的会话：%s", sb)
+	}
+	env.fake.mu.Lock()
+	req := env.fake.judged[0]
+	env.fake.mu.Unlock()
+	mustContain(t, "群主的判断请求", req.Messages[0].Content, "工作项目：\n1. plume（"+d1+"）\n2. web（"+d2+"）")
+	mustContain(t, "群主的判断说明", req.System, `{"member":成员编号,"project":项目编号}`)
 }
 
 func TestGroupMemberGetsFreshBriefAfterMemoryChange(t *testing.T) {
 	env := newGroupEnv(t, "A", "B")
-	g := createGroupIn(t, env, "攻关", t.TempDir(), "A", "B")
+	g := createGroupWith(t, env, "攻关", []map[string]any{{"dir": t.TempDir(), "name": "plume"}}, "A", "B")
 	env.send(g, "@A 你好")
 	sa := env.fake.awaitStart(t)
 	if p := lastPrompt(env, sa); strings.Contains(p, "你的设定或记忆有更新") {
-		t.Fatalf("启动时已经带上身份与记忆，第一轮不用再补：\n%s", p)
+		t.Fatalf("开项目会话时已经带上身份与记忆，第一轮不用再补：\n%s", p)
 	}
 	env.fake.finish(sa, "你好")
 	env.messages(g, 2)
@@ -138,9 +305,7 @@ func TestGroupMemberGetsFreshBriefAfterMemoryChange(t *testing.T) {
 	}
 	env.send(g, "@A 再说一句")
 	env.fake.awaitStart(t)
-	if p := lastPrompt(env, sa); !strings.Contains(p, "你的设定或记忆有更新") || !strings.Contains(p, "用户喜欢简短的回答。") {
-		t.Fatalf("记忆变了，下一轮应补上最新的：\n%s", p)
-	}
+	mustContain(t, "记忆变了后的输入", lastPrompt(env, sa), "你的设定或记忆有更新", "用户喜欢简短的回答。")
 	env.fake.finish(sa, "好")
 	env.messages(g, 4)
 	env.send(g, "@A 第三句")
@@ -151,38 +316,77 @@ func TestGroupMemberGetsFreshBriefAfterMemoryChange(t *testing.T) {
 	env.fake.finish(sa, "嗯")
 }
 
+func TestGroupProjectMemberSeesOwnSkills(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	a := env.bots["A"].ID
+	skill := func(method string, args map[string]any) {
+		t.Helper()
+		args["id"] = a
+		if err := callRPC(t, env.h, "s1", method, args, nil); err != nil {
+			t.Fatalf("%s %v: %v", method, args, err)
+		}
+	}
+	skill(RPCSkillSave, map[string]any{"name": "ship-check", "description": "提交前的检查清单", "content": "先跑测试再提交。"})
+	path := filepath.Join(env.root, a, skillsDir, "ship-check", skillFileName)
+	g := createGroupWith(t, env, "攻关", []map[string]any{{"dir": t.TempDir(), "name": "plume"}}, "A", "B")
+	if l := launched(env)[2]; l.SystemPromptAppend != "" {
+		t.Fatalf("自己目录里的会话由核心按目录发现技能，系统提示里不重复列：%q", l.SystemPromptAppend)
+	}
+
+	// 项目会话：启用的技能连同 SKILL.md 的绝对路径列进系统提示，只列自己的。
+	env.send(g, "@A 看看")
+	sa := env.fake.awaitStart(t)
+	if l := launched(env)[4]; !strings.Contains(l.SystemPromptAppend, "ship-check：提交前的检查清单（"+path+"）") {
+		t.Fatalf("A 的项目会话应列出自己的技能和路径：%q", l.SystemPromptAppend)
+	}
+	env.fake.finish(sa, "好")
+	env.messages(g, 2)
+	env.send(g, "@B 看看")
+	sb := env.fake.awaitStart(t)
+	if l := launched(env)[5]; strings.Contains(l.SystemPromptAppend, "ship-check") || strings.Contains(l.SystemPromptAppend, "你的技能") {
+		t.Fatalf("B 没有技能，不应列出：%q", l.SystemPromptAppend)
+	}
+	env.fake.finish(sb, "好")
+	env.messages(g, 4)
+
+	// 停用旧技能、新增一个：下一轮补上最新清单，停用的不再出现。
+	skill(RPCSkillSet, map[string]any{"name": "ship-check", "enabled": false})
+	skill(RPCSkillSave, map[string]any{"name": "review-flow", "description": "评审流程", "content": "先看测试再看实现。"})
+	env.send(g, "@A 再看看")
+	env.fake.awaitStart(t)
+	p := lastPrompt(env, sa)
+	mustContain(t, "技能变了后的输入", p, "你的设定或记忆有更新", "review-flow：评审流程")
+	if strings.Contains(p, "ship-check") {
+		t.Fatalf("停用的技能不应再出现：\n%s", p)
+	}
+}
+
 func TestGroupRelayCarriesTeamContext(t *testing.T) {
 	env := newGroupEnv(t, "A", "B")
 	dir := t.TempDir()
-	g := createGroupIn(t, env, "攻关", dir, "A", "B")
+	g := createGroupWith(t, env, "攻关", []map[string]any{{"dir": dir, "name": "plume"}}, "A", "B")
 	env.send(g, "@A 修好登录页，再让 B 补测试")
 	sa := env.fake.awaitStart(t)
-	pa := lastPrompt(env, sa)
-	for _, want := range []string{"这一轮用户要做的事：@A 修好登录页，再让 B 补测试", "项目目录：" + dir, handoffOpen, "改了："} {
-		if !strings.Contains(pa, want) {
-			t.Fatalf("A 的输入缺少 %q：\n%s", want, pa)
-		}
-	}
-	env.fake.finish(sa, "改好了，@B 补一下测试。\n\n"+handoffOpen+"\n做了：修了登录页的跳转\n改了：web/login.go、web/login_test.go\n决定：登录失败统一回 401\n"+handoffClose)
+	mustContain(t, "A 的输入", lastPrompt(env, sa), "这一轮用户要做的事：@A 修好登录页，再让 B 补测试", "你这次在项目「plume」里干活："+dir,
+		handoffOpen, "改了：", "终端：", "网页：")
+	env.fake.finish(sa, "改好了，@B 补一下测试。\n\n"+handoffOpen+"\n做了：修了登录页的跳转\n改了：web/login.go、web/login_test.go\n"+
+		"终端：npm run dev 还开着\n网页：http://localhost:3000/login\n决定：登录失败统一回 401\n"+handoffClose)
 
 	sb := env.fake.awaitStart(t)
-	if sb != env.member(g, "B") {
-		t.Fatalf("A 的回复 @B 后应由 B 接力：%s", sb)
-	}
 	msgs := env.messages(g, 2)
-	if reply := msgs[1]; reply.Text != "改好了，@B 补一下测试。" || !strings.Contains(reply.Handoff, "web/login.go") {
+	if reply := msgs[1]; reply.Text != "改好了，@B 补一下测试。" || !strings.Contains(reply.Handoff, "web/login.go") || reply.Project != dir {
 		t.Fatalf("交接记录应收走存起来，不进群消息正文：%+v", reply)
 	}
+	g = env.reload(g.ID)
+	if b, _ := g.member(env.bots["B"].ID); len(b.Sessions) != 1 || b.Sessions[0].SessionID != sb || b.Sessions[0].Dir != dir {
+		t.Fatalf("接力的 B 应跟着 A 在同一个项目里干活：%+v", b)
+	}
 	pb := lastPrompt(env, sb)
-	for _, want := range []string{
-		"【A】做了：修了登录页的跳转；改了：web/login.go、web/login_test.go；决定：登录失败统一回 401",
+	mustContain(t, "B 的输入", pb,
+		"【A】在「plume」：做了：修了登录页的跳转；改了：web/login.go、web/login_test.go；终端：npm run dev 还开着；网页：http://localhost:3000/login；决定：登录失败统一回 401",
 		"已经定下的：\n  · 登录失败统一回 401",
 		"这一轮用户要做的事：@A 修好登录页",
-	} {
-		if !strings.Contains(pb, want) {
-			t.Fatalf("B 接力时应知道 A 改了什么、定了什么，缺少 %q：\n%s", want, pb)
-		}
-	}
+	)
 	if strings.Contains(pb, "【A】改好了，@B 补一下测试。\n"+handoffOpen) {
 		t.Fatalf("群聊记录里不应出现交接记录原文：\n%s", pb)
 	}
@@ -192,6 +396,10 @@ func TestGroupRelayCarriesTeamContext(t *testing.T) {
 	if msgs := env.messages(g, 3); msgs[2].Text != "测试补好了" {
 		t.Fatalf("B 的回复正文不应带交接记录：%+v", msgs[2])
 	}
+	// 下一轮 A 也能看到自己上次交的记录和 B 的进展。
+	env.send(g, "@A 看看 B 补的测试")
+	env.fake.awaitStart(t)
+	mustContain(t, "A 下一轮的输入", lastPrompt(env, sa), "【你自己】在「plume」：做了：修了登录页的跳转", "【B】在「plume」：做了：补了测试")
 }
 
 func TestSplitHandoff(t *testing.T) {

@@ -10139,19 +10139,42 @@
   "@commonChooseFolder": {
     "description": "系统选择文件夹对话框的标题"
   },
-  "botsGroupProject": "项目目录",
+  "botsGroupProject": "工作项目",
+  "botsGroupProjectAdd": "添加项目",
+  "botsGroupProjectRemove": "移出「{name}」",
+  "@botsGroupProjectRemove": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "@botsGroupProject": {
     "description": "群配置里绑定项目目录的小节标题"
-  },
-  "botsGroupProjectNone": "不绑定",
-  "@botsGroupProjectNone": {
-    "description": "项目目录下拉里表示不绑定的选项"
   },
   "botsGroupProjectPick": "选择其他文件夹…",
   "@botsGroupProjectPick": {
     "description": "项目目录下拉里打开系统选择文件夹对话框的选项"
   },
-  "botsGroupProjectHint": "拍档在这个目录里看代码、跑命令。换目录后成员会重开会话，群消息保留。",
+  "botsGroupProjectHint": "拍档在对应项目里看代码、跑命令，群里提到的新项目会自动加进来。",
+  "botsNoticeProjectAdded": "已加入工作项目：{name}",
+  "@botsNoticeProjectAdded": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsNoticeProjectSuggest": "要把「{name}」加进工作项目吗？",
+  "@botsNoticeProjectSuggest": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "botsNoticeProjectAccept": "加入",
+  "botsNoticeProjectDecline": "不用",
   "@botsGroupProjectHint": {
     "description": "项目目录下拉下面的说明"
   }

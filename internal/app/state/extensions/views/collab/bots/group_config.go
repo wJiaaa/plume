@@ -1,8 +1,9 @@
-// group_config.go 渲染群组的「设置」页：群名称、成员（添加与移出，至少留 2 个，群主带「群主」小标）、群主，以及删除群组。
+// group_config.go 渲染群组的「设置」页：群名称、成员（添加与移出，至少留 2 个，群主带「群主」小标）、群主、工作项目，以及删除群组。
 // 每项改动立即保存；名称在回车或离开输入框时保存，清空则恢复原名。移出群主时由排在最前的成员接任，并在成员列表下说明。
 package bots
 
 import (
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -27,7 +28,8 @@ const (
 	// memberRowAvatarSize 是「添加成员」列表行里的小头像。
 	memberRowAvatarSize = 22
 	defaultSelectSize   = 240
-	projectSelectWidth  = 360
+	// projectMenuWidth 是「添加项目」菜单的宽度，放得下项目名和一行路径。
+	projectMenuWidth = 360
 )
 
 type groupConfig struct {
@@ -63,7 +65,7 @@ func (gc *groupConfig) build() {
 				gc.section(r, locales.BotsGroupNameLabel, gc.buildName)
 				gc.section(r, locales.BotsGroupFieldMembers, gc.buildMembers)
 				gc.section(r, locales.BotsGroupOwner, gc.buildOwner)
-				gc.section(r, locales.BotsGroupProject, gc.buildProject)
+				gc.section(r, locales.BotsGroupProject, gc.buildProjects)
 				ui.Show(func() bool { return gc.errText.Get() != "" }, func() {
 					ui.Text(gc.errText).Style(
 						s.FontSize(theme.FontCaption),
@@ -345,79 +347,165 @@ func (gc *groupConfig) buildOwner() {
 	buildOwnerHint(theme.Reader())
 }
 
-// buildProject 渲染「项目目录」下拉：不绑定、Plume 里的项目、选择其他文件夹。选定后交给插件给成员换目录。
-func (gc *groupConfig) buildProject() {
-	deps := gc.p.deps
+// buildProjects 渲染「工作项目」：已加的项目一行一个，可以移出；「添加项目」从 Plume 的项目里选，或选任意文件夹。
+// 只交整份列表给插件，拍档在哪个项目里开会话由插件决定。
+func (gc *groupConfig) buildProjects() {
+	r := theme.Reader()
+	dirs := ui.NewMemoFunc(gc.projectDirs, slices.Equal)
+	ui.Show(func() bool { return len(dirs.Get()) > 0 }, func() {
+		ui.Column().Key("bots-gcfg-projects-"+gc.id).Style(
+			s.Width(s.Fill), s.Padding(theme.Space4), s.BorderWidth(1),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
+			}),
+		).Children(func() {
+			ui.For(dirs, func(dir string) string { return dir }, func(dir string) { gc.buildProjectRow(r, dir) })
+		})
+	})
 	open := ui.NewSignal(false)
 	var anchor ui.Element
-	current := func() string { return gc.group().ProjectDir }
-	pick := func(dir, projectID string) {
-		open.Set(false)
-		if dir != ui.Untrack(current) {
-			gc.patch(groupPatch{ID: gc.id, ProjectDir: &dir, ProjectID: &projectID}, "")
-		}
-	}
-	form.Select(form.SelectSpec{
-		Key:     "bots-gcfg-project-" + gc.id,
-		Label:   locales.BotsGroupProject(),
-		Value:   func() string { return projectLabel(current(), deps.projects()) },
-		Width:   projectSelectWidth,
-		Open:    open.Get,
-		Ref:     &anchor,
-		OnClick: func() { open.Set(!open.Peek()) },
+	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
+		action.Button(action.ButtonSpec{
+			Key:         "bots-gcfg-project-add-" + gc.id,
+			Label:       locales.BotsGroupProjectAdd,
+			Icon:        icons.FolderPlus,
+			Tone:        action.ToneOutline,
+			Size:        action.SizeSM,
+			HasExpanded: true,
+			Expanded:    open.Get,
+			OnClick:     func() { open.Set(!open.Peek()) },
+		}).Ref(&anchor)
 	})
 	overlay.PopoverHost(open.Get, overlay.PopoverHostOptions{}, func() {
 		overlay.Popover(overlay.PopoverSpec{
 			Key: "bots-gcfg-project-pop-" + gc.id, Anchor: anchor, Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
-			WidthMode: overlay.WidthMatchAnchor, MaxHeight: 360, Surface: overlay.SurfaceMenu, Role: ui.RoleMenu,
-			Label: locales.BotsGroupProject, OnClose: func() { open.Set(false) },
-			Body: func(_ ui.Element) { gc.buildProjectMenu(current, pick, func() { open.Set(false) }) },
+			Width: projectMenuWidth, MaxHeight: 360, Surface: overlay.SurfaceMenu, Role: ui.RoleMenu,
+			Label: locales.BotsGroupProjectAdd, OnClose: func() { open.Set(false) },
+			Body: func(_ ui.Element) { gc.buildProjectMenu(func() { open.Set(false) }) },
 		})
 	})
 	ui.Text(locales.BotsGroupProjectHint).Style(
 		s.FontSize(theme.FontCaption), s.LineHeight(1.5),
-		s.TextColor(theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.InkFaint })),
+		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 	)
 }
 
-// buildProjectMenu 是「项目目录」下拉的菜单：菜单只在打开期间存在，项目按打开时的列表生成即可。
-func (gc *groupConfig) buildProjectMenu(current func() string, pick func(dir, projectID string), closeMenu func()) {
+// buildProjectRow 是工作项目列表的一行：文件夹图标、项目名、完整路径与移出按钮。
+func (gc *groupConfig) buildProjectRow(r ui.Reader[theme.Palette], dir string) {
 	deps := gc.p.deps
-	item := func(key, title, subtitle, dir, projectID string) {
-		overlay.MenuItem(overlay.MenuItemSpec{
-			Key: "bots-gcfg-project-opt-" + key, Title: title, Subtitle: subtitle, ReserveCheckSlot: true,
-			Selected: func() bool { return current() == dir },
-			OnClick:  func() { pick(dir, projectID) },
+	title := func() string { return projectTitle(gc.projectByDir(dir), deps.projects()) }
+	ui.Row().Key("bots-gcfg-pj-"+gc.id+"-"+dir).Style(
+		s.Width(s.Fill), s.Padding(theme.Space6, theme.Space8), s.Gap(theme.Space10), s.Align(s.Center),
+	).Children(func() {
+		ui.Icon(icons.Folder).Style(
+			s.Width(16), s.Height(16), s.NoShrink(true),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })),
+		)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
+			ui.Text(title).Style(
+				s.FontSize(theme.FontControl), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+			)
+			ui.Text(dir).Style(
+				s.FontSize(theme.FontLabel), s.SingleLine(true), s.MinWidth(0),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+			)
 		})
-	}
-	item("none", locales.BotsGroupProjectNone(), "", "", "")
+		action.IconButton(action.IconSpec{
+			Key:      "bots-gcfg-pj-rm-" + gc.id + "-" + dir,
+			Icon:     icons.Close,
+			Label:    func() string { return locales.BotsGroupProjectRemove(title()) },
+			Tone:     action.IconToneDangerHover,
+			Size:     26,
+			IconSize: 13,
+			OnClick:  func() { gc.removeProject(dir) },
+		})
+	})
+}
+
+// buildProjectMenu 是「添加项目」的菜单：列出还没加的 Plume 项目，最后是「选择其他文件夹…」。
+// 菜单只在打开期间存在，按打开时的列表生成即可。
+func (gc *groupConfig) buildProjectMenu(closeMenu func()) {
+	deps := gc.p.deps
+	have := ui.Untrack(gc.projectDirs)
+	listed := false
 	for _, pj := range ui.Untrack(deps.projects) {
-		item(pj.ID, pj.Name, pj.Path, pj.Path, pj.ID)
+		if slices.Contains(have, pj.Path) {
+			continue
+		}
+		listed = true
+		overlay.MenuItem(overlay.MenuItemSpec{
+			Key: "bots-gcfg-project-opt-" + pj.ID, Title: pj.Name, Subtitle: pj.Path, Icon: icons.Folder,
+			OnClick: func() {
+				closeMenu()
+				gc.addProject(groupProject{Dir: pj.Path, ID: pj.ID, Name: pj.Name})
+			},
+		})
 	}
 	if deps.PickFolder == nil {
 		return
 	}
-	overlay.MenuSeparator()
+	if listed {
+		overlay.MenuSeparator()
+	}
 	overlay.MenuItem(overlay.MenuItemSpec{
-		Key: "bots-gcfg-project-folder", Title: locales.BotsGroupProjectPick(), Icon: icons.FolderOpen, ReserveCheckSlot: true,
+		Key: "bots-gcfg-project-folder", Title: locales.BotsGroupProjectPick(), Icon: icons.FolderOpen,
 		OnClick: func() {
 			closeMenu()
-			deps.PickFolder(func(dir string) { pick(dir, "") })
+			deps.PickFolder(func(dir string) { gc.addProject(groupProject{Dir: dir}) })
 		},
 	})
 }
 
-// projectLabel 是下拉上显示的当前目录：没绑定写「不绑定」，是 Plume 项目就写项目名，否则写目录本身。
-func projectLabel(dir string, projects []pluginsurface.ProjectInfo) string {
-	if dir == "" {
-		return locales.BotsGroupProjectNone()
+func (gc *groupConfig) projectDirs() []string {
+	ps := gc.group().Projects
+	out := make([]string, 0, len(ps))
+	for _, pj := range ps {
+		out = append(out, pj.Dir)
 	}
-	for _, pj := range projects {
-		if pj.Path == dir {
-			return pj.Name
+	return out
+}
+
+func (gc *groupConfig) projectByDir(dir string) groupProject {
+	for _, pj := range gc.group().Projects {
+		if pj.Dir == dir {
+			return pj
 		}
 	}
-	return dir
+	return groupProject{Dir: dir}
+}
+
+// addProject 把项目加到列表末尾；已在列表里的不重复加。
+func (gc *groupConfig) addProject(pj groupProject) {
+	pj.Dir = strings.TrimSpace(pj.Dir)
+	cur := ui.Untrack(gc.group).Projects
+	if pj.Dir == "" || slices.ContainsFunc(cur, func(p groupProject) bool { return p.Dir == pj.Dir }) {
+		return
+	}
+	next := append(slices.Clone(cur), pj)
+	gc.patch(groupPatch{ID: gc.id, Projects: &next}, "")
+}
+
+// removeProject 把项目移出列表；移空时交空列表，表示群里不再有工作项目。
+func (gc *groupConfig) removeProject(dir string) {
+	next := slices.DeleteFunc(slices.Clone(ui.Untrack(gc.group).Projects), func(p groupProject) bool { return p.Dir == dir })
+	if next == nil {
+		next = []groupProject{}
+	}
+	gc.patch(groupPatch{ID: gc.id, Projects: &next}, "")
+}
+
+// projectTitle 是项目的显示名：先用 Plume 里的项目名（改名后跟着变），再用加入时记下的名字，最后用目录名。
+func projectTitle(pj groupProject, known []pluginsurface.ProjectInfo) string {
+	for _, k := range known {
+		if (pj.ID != "" && k.ID == pj.ID) || k.Path == pj.Dir {
+			return k.Name
+		}
+	}
+	if pj.Name != "" {
+		return pj.Name
+	}
+	return filepath.Base(pj.Dir)
 }
 
 // heir 返回移出 botID 后接任的群主；botID 不是群主时返回空串。和插件同一条规则：排在最前（最早入群）的成员接任。

@@ -46,6 +46,8 @@ type planJob struct {
 	Session string `json:"session,omitempty"`
 	Base    int    `json:"base,omitempty"`
 	BaseSum string `json:"baseSum,omitempty"`
+	// Project 是这次回复在哪个工作项目里干活（目录），空表示拍档自己的目录。
+	Project string `json:"project,omitempty"`
 }
 
 // roundPlan 是一轮留在安排日志里、消息文件里没有的东西：群主的判断，和还没开始就被撤掉的回复。
@@ -205,7 +207,7 @@ func (sum *groupPlan) apply(e planEntry) {
 		rp := sum.round(e.Round)
 		rp.stopped = append(rp.stopped, ReplyJob{
 			ID: -(planJobIDBase + sum.stops), Round: e.Round, BotID: e.Job.Bot, Trigger: e.Job.Trigger, By: e.Job.By,
-			State: JobStopped, QueuedAt: e.At, EndedAt: e.At,
+			Project: e.Job.Project, State: JobStopped, QueuedAt: e.At, EndedAt: e.At,
 		})
 	}
 }
@@ -323,9 +325,10 @@ func roundsFromLog(g Group, msgs []GroupMessage, live map[int64]Round, plans map
 // 还停在判断中的不算，那是以前的实例留下的，等 reconcile 收尾。
 func roundFromLog(g Group, msgs []GroupMessage, user GroupMessage, rp roundPlan) Round {
 	r := Round{Seq: user.Seq, Goal: previewOf(user.Text), At: user.At, Jobs: []ReplyJob{}}
-	session := func(botID string) string {
+	session := func(botID, dir string) string {
 		m, _ := g.member(botID)
-		return m.SessionID
+		seat, _ := m.seat(dir)
+		return seat.SessionID
 	}
 	for _, x := range msgs {
 		if x.Round != user.Seq || x.Author == AuthorUser {
@@ -337,12 +340,12 @@ func roundFromLog(g Group, msgs []GroupMessage, user GroupMessage, rp roundPlan)
 		}
 		// 从日志还原的回复用负的消息序号当 ID：稳定、唯一，也不会和运行时递增的正 ID 撞上。
 		r.Jobs = append(r.Jobs, ReplyJob{
-			ID: -x.Seq, Round: user.Seq, BotID: x.Author, SessionID: session(x.Author), Trigger: x.ReplyTo, By: x.By,
+			ID: -x.Seq, Round: user.Seq, BotID: x.Author, SessionID: session(x.Author, x.Project), Project: x.Project, Trigger: x.ReplyTo, By: x.By,
 			State: state, StartedAt: x.StartedAt, EndedAt: x.At, ReplySeq: x.Seq,
 		})
 	}
 	for _, j := range rp.stopped {
-		j.SessionID = session(j.BotID)
+		j.SessionID = session(j.BotID, j.Project)
 		r.Jobs = append(r.Jobs, j)
 	}
 	if rp.route != nil && rp.route.State != RouteJudging {
@@ -512,16 +515,16 @@ func judgingFixes(g Group, judging []planEntry, attempts map[string]*planAttempt
 // step 把这次回复的一步写成安排日志里的一行。
 func (a *planAttempt) step(step string) *planJob {
 	q := a.queued
-	return &planJob{Step: step, Attempt: q.Attempt, Bot: q.Bot, Trigger: q.Trigger, By: q.By}
+	return &planJob{Step: step, Attempt: q.Attempt, Bot: q.Bot, Trigger: q.Trigger, By: q.By, Project: q.Project}
 }
 
 // stillReplying 看开始了却没收尾的那次回复在成员会话里有没有动静：会话还在回，或者比开始时多出了消息。
 func (p *botsPlugin) stillReplying(ctx context.Context, host *pluginsdk.Host, g Group, started *planJob) bool {
 	m, ok := g.member(started.Bot)
-	if !ok || m.SessionID != started.Session {
+	if !ok || !m.owns(started.Session) {
 		return false
 	}
-	rep, err := p.report(ctx, host, m.SessionID)
+	rep, err := p.report(ctx, host, started.Session)
 	return err == nil && (rep.running() || rep.MessageCount > started.Base)
 }
 
@@ -530,7 +533,7 @@ func (p *botsPlugin) interrupt(ctx context.Context, host *pluginsdk.Host, groupI
 	q := a.queued
 	msg, err := p.postMessage(ctx, host, groupID, GroupMessage{
 		Author: q.Bot, At: time.Now().UnixMilli(), Round: a.round, ReplyTo: q.Trigger, By: q.By,
-		Status: StatusFailed, Reason: FailInterrupted, Attempt: q.Attempt,
+		Status: StatusFailed, Reason: FailInterrupted, Attempt: q.Attempt, Project: q.Project,
 	})
 	if err == nil {
 		p.writePlan(groupID, planEntry{Round: a.round, At: msg.At, Job: a.step(JobDone)})
@@ -557,7 +560,7 @@ func (p *botsPlugin) resumeJobs(ctx context.Context, host *pluginsdk.Host, g Gro
 		round := rt.restoreRoundLocked(g, msgs, a.round, plans[a.round])
 		rt.nextJob++
 		job := &ReplyJob{
-			ID: rt.nextJob, Round: a.round, BotID: s.Bot, SessionID: s.Session, Trigger: s.Trigger, By: s.By,
+			ID: rt.nextJob, Round: a.round, BotID: s.Bot, SessionID: s.Session, Project: s.Project, Trigger: s.Trigger, By: s.By,
 			State: JobRunning, QueuedAt: a.startAt, StartedAt: a.startAt, attempt: s.Attempt,
 		}
 		round.jobs = append(round.jobs, job)

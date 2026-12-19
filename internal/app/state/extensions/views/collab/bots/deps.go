@@ -25,17 +25,19 @@ const (
 	permAuto   = "auto"
 	permAsk    = "ask"
 
-	rpcGroupList       = "bots.groups.list"
-	rpcGroupCreate     = "bots.groups.create"
-	rpcGroupUpdate     = "bots.groups.update"
-	rpcGroupDelete     = "bots.groups.delete"
-	rpcGroupMessages   = "bots.group.messages"
-	rpcGroupSend       = "bots.group.send"
-	rpcGroupStop       = "bots.group.stop"
-	rpcGroupRetry      = "bots.group.retry"
-	rpcGroupState      = "bots.group.state"
-	rpcGroupRoute      = "bots.group.route"
-	topicGroupActivity = "bots.group.activity"
+	rpcGroupList     = "bots.groups.list"
+	rpcGroupCreate   = "bots.groups.create"
+	rpcGroupUpdate   = "bots.groups.update"
+	rpcGroupDelete   = "bots.groups.delete"
+	rpcGroupMessages = "bots.group.messages"
+	rpcGroupSend     = "bots.group.send"
+	// rpcGroupProjectConfirm 回答插件「要把这个项目加进工作项目吗」的询问。
+	rpcGroupProjectConfirm = "bots.group.project.confirm"
+	rpcGroupStop           = "bots.group.stop"
+	rpcGroupRetry          = "bots.group.retry"
+	rpcGroupState          = "bots.group.state"
+	rpcGroupRoute          = "bots.group.route"
+	topicGroupActivity     = "bots.group.activity"
 
 	rpcSkills      = "bots.skills.list"
 	rpcSkillSet    = "bots.skills.set"
@@ -47,12 +49,17 @@ const (
 	rpcMemorySet = "bots.memory.set"
 
 	authorUser = "user"
-	jobQueued  = "queued"
-	jobRunning = "running"
-	jobDone    = "done"
-	jobStopped = "stopped"
-	jobFailed  = "failed"
-	minMembers = 2
+	// authorSystem 是插件发的系统提示，按 notice 渲染成一行说明，不当成拍档的回复。
+	authorSystem = "system"
+	// noticeProjectAdded 与 noticeProjectSuggest 是系统提示的种类：项目已自动加入；用户提到的项目不在列表里，问要不要加。
+	noticeProjectAdded   = "project_added"
+	noticeProjectSuggest = "project_suggest"
+	jobQueued            = "queued"
+	jobRunning           = "running"
+	jobDone              = "done"
+	jobStopped           = "stopped"
+	jobFailed            = "failed"
+	minMembers           = 2
 )
 
 // hostKit 包一层宿主给原生视图的通用能力（会话状态、对话窗格、模型、权限与头像），补上判空与默认值。
@@ -128,9 +135,15 @@ type groupRecord struct {
 	LastAt      int64  `json:"lastAt,omitempty"`
 	LastAuthor  string `json:"lastAuthor,omitempty"`
 	LastPreview string `json:"lastPreview,omitempty"`
-	// ProjectDir 是群绑定的项目目录（绝对路径），成员在这里干活；为空表示没绑定。ProjectID 是对应的 Plume 项目，可为空。
-	ProjectDir string `json:"projectDir,omitempty"`
-	ProjectID  string `json:"projectId,omitempty"`
+	// Projects 是群的工作项目，按加入顺序；拍档接到哪个项目的活就在那个项目里干。为空表示还没有项目。
+	Projects []groupProject `json:"projects,omitempty"`
+}
+
+// groupProject 是群里的一个工作项目：Dir 是绝对路径；ID 是对应的 Plume 项目，Name 是加入时的项目名，两者都可为空。
+type groupProject struct {
+	Dir  string `json:"dir"`
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
 }
 
 type groupMember struct {
@@ -154,6 +167,9 @@ type groupMessage struct {
 	// Reason 是没回复成功的原因，Error 是出错原文。
 	Reason string `json:"reason,omitempty"`
 	Error  string `json:"error,omitempty"`
+	// Notice 是系统提示的种类（只在 Author 为 system 时有值）；Project 是提示或回复涉及的项目目录，拍档回复里表示它在哪个项目干的活。
+	Notice  string `json:"notice,omitempty"`
+	Project string `json:"project,omitempty"`
 }
 
 // 没回复成功的原因，与插件写进群消息的一致。
@@ -228,6 +244,14 @@ type messagesResult struct {
 type stateResult struct {
 	Rounds []replyRound `json:"rounds"`
 	Active bool         `json:"active"`
+	// PendingProject 是还在等用户回答的「要把 X 加进工作项目吗」；没有时为空。
+	PendingProject *pendingProject `json:"pendingProject,omitempty"`
+}
+
+// pendingProject 指向等用户回答的那条 project_suggest 提示：Seq 是提示的序号，Dir 是问的项目目录。
+type pendingProject struct {
+	Seq int64  `json:"seq"`
+	Dir string `json:"dir"`
 }
 
 type routeResult struct {
@@ -242,9 +266,8 @@ type groupPatch struct {
 	Owner   *string   `json:"owner,omitempty"`
 	Pinned  *bool     `json:"pinned,omitempty"`
 	Muted   *bool     `json:"muted,omitempty"`
-	// ProjectDir 与 ProjectID 传空串表示解除绑定。
-	ProjectDir *string `json:"projectDir,omitempty"`
-	ProjectID  *string `json:"projectId,omitempty"`
+	// Projects 是整份工作项目列表；传空列表表示清空。
+	Projects *[]groupProject `json:"projects,omitempty"`
 }
 
 // skillItem 对应拍档目录里的一个技能。

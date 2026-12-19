@@ -1,5 +1,5 @@
-// bots_group_project_e2e_test.go 在真实壳里验收「群绑定项目目录」：建群时绑定目录，成员会话就在这个目录里启动，
-// @ 拍档问项目情况时它在项目里干活、回复照常进群。
+// bots_group_project_e2e_test.go 在真实壳里验收群的工作项目：建群时带上项目，成员先在自己的目录里开会话；
+// @ 拍档问项目情况时它才在项目目录里开项目会话干活，回复照常进群并记下在哪个项目里干的。
 package shell
 
 import (
@@ -16,7 +16,7 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 )
 
-func TestBotsGroupProjectDirLaunchesMembersInProject(t *testing.T) {
+func TestBotsGroupProjectSessionOpensInProject(t *testing.T) {
 	h := newHarness(t)
 	call, modelID := openBotsShell(t, h)
 	project := t.TempDir()
@@ -36,48 +36,41 @@ func TestBotsGroupProjectDirLaunchesMembersInProject(t *testing.T) {
 		return res.Bot.ID
 	}
 	fox, cat := newBot("小狐", "fox"), newBot("小猫", "cat")
-	type groupRes struct {
-		Group struct {
-			ID         string `json:"id"`
-			ProjectDir string `json:"projectDir"`
-			Members    []struct {
-				BotID     string `json:"botId"`
-				SessionID string `json:"sessionId"`
-			} `json:"members"`
-		} `json:"group"`
+	var created struct {
+		Group botsGroupView `json:"group"`
 	}
-	var created groupRes
-	call("bots.groups.create", map[string]any{"name": "项目群", "members": []string{fox, cat}, "owner": fox, "projectDir": project}, &created)
+	call("bots.groups.create", map[string]any{"name": "项目群", "members": []string{fox, cat}, "owner": fox, "projects": []map[string]any{{"dir": project}}}, &created)
 	g := created.Group
-	if g.ID == "" || !samePath(g.ProjectDir, project) || len(g.Members) != 2 {
-		t.Fatalf("建群应绑定项目目录并给两位成员开会话：%+v", g)
+	if g.ID == "" || len(g.Projects) != 1 || !samePath(g.Projects[0].Dir, project) || len(g.Members) != 2 {
+		t.Fatalf("建群应带上工作项目并给两位成员开会话：%+v", g)
 	}
 	for _, mem := range g.Members {
 		sum, ok := h.app.FindSession(mem.SessionID)
-		if !ok || !samePath(sum.CWD, project) {
-			t.Fatalf("成员 %s 的会话应在项目目录里启动：cwd=%q ok=%v", mem.BotID, sum.CWD, ok)
+		if !ok || samePath(sum.CWD, project) {
+			t.Fatalf("成员 %s 应先在自己的目录里开会话：cwd=%q ok=%v", mem.BotID, sum.CWD, ok)
 		}
 	}
 
-	// @ 小猫问项目情况：脚本模型回一句带交接记录的话，回复进群，交接记录不进正文。
+	// @ 小猫问项目情况：群里只有这一个项目，它在项目里开会话；脚本模型回一句带交接记录的话，回复进群，交接记录不进正文。
 	h.model = &scriptedModel{next: make(chan string, 1)}
 	h.model.next <- "看过了，README 写着 demo。\n\n<handoff>看了 README.md</handoff>"
 	close(h.model.next)
 	call("bots.group.send", map[string]any{"id": g.ID, "text": "@小猫 看看项目情况"}, nil)
 	deadline := time.Now().Add(8 * time.Second)
-	var reply string
+	var reply, replyProject string
 	h.applyUntil("小猫的回复进群", func() bool {
 		h.tester.Frame()
 		var msgs struct {
 			Messages []struct {
-				Author string `json:"author"`
-				Text   string `json:"text"`
+				Author  string `json:"author"`
+				Text    string `json:"text"`
+				Project string `json:"project"`
 			} `json:"messages"`
 		}
 		call("bots.group.messages", map[string]any{"id": g.ID}, &msgs)
 		for _, m := range msgs.Messages {
 			if m.Author == cat && m.Text != "" {
-				reply = m.Text
+				reply, replyProject = m.Text, m.Project
 			}
 		}
 		if reply == "" && time.Now().After(deadline) {
@@ -85,8 +78,12 @@ func TestBotsGroupProjectDirLaunchesMembersInProject(t *testing.T) {
 		}
 		return reply != ""
 	})
-	if !strings.Contains(reply, "demo") || strings.Contains(reply, "handoff") {
-		t.Fatalf("回复应进群且不带交接记录：%q", reply)
+	if !strings.Contains(reply, "demo") || strings.Contains(reply, "handoff") || !samePath(replyProject, project) {
+		t.Fatalf("回复应进群、不带交接记录并记下项目：%q %q", reply, replyProject)
+	}
+	sum, ok := h.app.FindSession(botsProjectSession(t, call, g.ID, cat, project))
+	if !ok || !samePath(sum.CWD, project) {
+		t.Fatalf("小猫的项目会话应在项目目录里启动：cwd=%q ok=%v", sum.CWD, ok)
 	}
 }
 

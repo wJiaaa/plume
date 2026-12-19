@@ -4599,8 +4599,13 @@
   "previewVideoUnmuted": "Unmuted",
   "previewVideoKeySpace": "Space",
   "commonChooseFolder": "Choose Folder",
-  "botsGroupProject": "Project folder",
-  "botsGroupProjectNone": "None",
+  "botsGroupProject": "Projects",
+  "botsGroupProjectAdd": "Add project",
+  "botsGroupProjectRemove": "Remove {name}",
   "botsGroupProjectPick": "Choose another folder…",
-  "botsGroupProjectHint": "Partners read code and run commands in this folder. Changing it restarts the members' sessions; group messages are kept."
+  "botsGroupProjectHint": "Partners read code and run commands in the project each task is about; projects mentioned in the group are added automatically.",
+  "botsNoticeProjectAdded": "Added to projects: {name}",
+  "botsNoticeProjectSuggest": "Add “{name}” to this group’s projects?",
+  "botsNoticeProjectAccept": "Add",
+  "botsNoticeProjectDecline": "No"
 }
