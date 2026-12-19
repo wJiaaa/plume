@@ -319,14 +319,3 @@ func nonNil(entries []string) []string {
 	}
 	return entries
 }
-
-// rewriteHome 在 opMu 内读出记忆并重写拍档目录，返回目录的绝对路径；调用方不得持有 opMu。
-func (p *botsPlugin) rewriteHome(ctx context.Context, host *pluginsdk.Host, b Bot) (string, error) {
-	p.opMu.Lock()
-	defer p.opMu.Unlock()
-	memory, err := p.loadMemory(ctx, host, b.ID)
-	if err != nil {
-		return "", err
-	}
-	return writeHome(p.homeRoot, b, memory, host.Locale())
-}

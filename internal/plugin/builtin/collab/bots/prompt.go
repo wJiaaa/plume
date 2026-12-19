@@ -1,4 +1,5 @@
-// prompt.go 生成发给成员会话的这一轮输入：固定开场说明、它上次发言后的群聊记录（逐条署名），以及要它回复的那条消息。
+// prompt.go 生成发给成员会话的这一轮输入：固定开场说明、团队上下文、它上次发言后的群聊记录（逐条署名）、
+// 要它回复的那条消息，以及结尾附交接记录的要求。
 package bots
 
 import (
@@ -22,6 +23,8 @@ type turnInput struct {
 	bots    []Bot
 	history []GroupMessage // self 上次发言之后、trigger 之前的群消息
 	trigger GroupMessage
+	team    teamView // 团队上下文，见 team.go
+	brief   string   // 非空时是成员会话手里已过时的身份与记忆的最新版，见 project.go
 }
 
 func (in turnInput) english() bool {
@@ -65,6 +68,12 @@ func (in turnInput) render() string {
 		}
 	}
 	var sb strings.Builder
+	if in.brief != "" {
+		sb.WriteString(pick(en, "(Your settings or memory changed. From now on, follow this version.)\n",
+			"（你的设定或记忆有更新，以后以这一版为准。）\n"))
+		sb.WriteString(in.brief)
+		sb.WriteString("\n---\n\n")
+	}
 	if en {
 		fmt.Fprintf(&sb, "[Group chat \"%s\"] You are \"%s\", speaking in a group chat. Other members: %s, and the user.\n",
 			in.group.Name, in.self.Name, strings.Join(names, ", "))
@@ -72,6 +81,7 @@ func (in turnInput) render() string {
 		fmt.Fprintf(&sb, "[群聊「%s」] 你是「%s」，正在群聊里发言。其他成员：%s，还有用户。\n",
 			in.group.Name, in.self.Name, strings.Join(names, "、"))
 	}
+	in.writeTeam(&sb)
 	lines, omitted := in.historyLines()
 	if len(lines) > 0 {
 		if en {
@@ -99,6 +109,7 @@ func (in turnInput) render() string {
 	} else {
 		sb.WriteString("\n\n直接写你要发到群里的话，前面不用加自己的名字。需要别的成员接着做时，在回复里 @ 他的名字。")
 	}
+	sb.WriteString(handoffAsk(en))
 	return sb.String()
 }
 
