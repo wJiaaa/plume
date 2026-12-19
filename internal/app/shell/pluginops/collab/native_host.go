@@ -78,7 +78,7 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 	}
 	if declare := h.deps.Panels.DeclarePageScope; declare != nil {
 		page := strings.TrimSpace(v.SurfaceID)
-		out.PanelScope = func(sc pluginsurface.PanelScope) { declare(page, panelScopeState(a, owner, sc)) }
+		out.PanelScope = func(sc pluginsurface.PanelScope) { declare(page, panelScopeState(owner, sc)) }
 	}
 	if open := h.deps.Panels.OpenTab; open != nil && owner != "" {
 		out.OpenPanelTab = func(spec pluginsurface.PanelTabSpec) { openPluginPanelTab(open, owner, spec) }
@@ -241,14 +241,9 @@ func modelInfos(models []state.ComposerModel) []pluginsurface.ModelInfo {
 	return out
 }
 
-// ownedSummary 返回内存里归 owner 所有的独立会话摘要。
+// ownedSummary 返回内存里归 owner 所有的独立会话摘要，规则与面板作用域共用 state.App.OwnedSession。
 func ownedSummary(a *state.App, owner, sessionID string) (session.Summary, bool) {
-	sum, ok := a.FindSession(sessionID)
-	if !ok || sum.Archived || strings.TrimSpace(sum.ParentSessionID) != "" ||
-		!strings.EqualFold(strings.TrimSpace(sum.Owner), owner) {
-		return session.Summary{}, false
-	}
-	return sum, true
+	return a.OwnedSession(owner, sessionID)
 }
 
 // sessionLive 读取会话此刻的回复：是否在跑、是否等审批、当前动作、最新正文（流式时读流）与这一轮的失败原因。

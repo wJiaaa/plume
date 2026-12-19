@@ -137,15 +137,17 @@ type PanelScope struct {
 	Projects []ProjectInfo
 	// Project 是默认选中的项目目录。用户没在面板里手动切换过时，面板跟着它走；为空或不在 Projects 里时选第一个。
 	Project string
-	// Sessions 是作用域里本插件的会话，面板终端汇总它们的进程。
+	// Sessions 是作用域里本插件的会话，面板的「后台任务」汇总它们的任务；别的插件的会话不算。
 	Sessions []PanelScopeSession
 }
 
 // PanelScopeSession 是面板作用域里的一个会话。
 type PanelScopeSession struct {
 	ID string
-	// Label 是给用户看的名字，例如「拍档 · 项目」。
+	// Label 是给用户看的名字，例如「拍档 · 项目」，标在这个会话的后台任务上。
 	Label string
+	// Member 是会话所属的成员（例如拍档名），按成员筛选时用；为空表示不归哪个成员。
+	Member string
 	// Dir 是会话所在项目的目录，按项目筛选时用；为空表示不属于任何项目。
 	Dir string
 }

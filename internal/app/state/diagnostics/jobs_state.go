@@ -71,6 +71,8 @@ type ForceKillConfirm struct {
 type JobsPanelState struct {
 	SessionID string
 	Filter    JobFilter
+	// Source 是汇总多个会话的任务时选中的来源键（成员或项目），空串看全部；换会话时清空。
+	Source    string
 	EndedOpen bool
 	endedInit bool
 
@@ -138,6 +140,7 @@ func (s *JobsPanelState) ResetForSession(sessionID string) {
 		return
 	}
 	s.SessionID = sessionID
+	s.Source = ""
 	s.SelectedJobID = ""
 	s.ExpandedJobs = map[string]bool{}
 	s.Outputs = map[string]*JobOutputCache{}
@@ -218,6 +221,7 @@ func (s *JobsPanelState) ConsumeLocate(jobs []bgjobs.JobSnapshot, now time.Time)
 		}
 		s.SelectedJobID = job.ID
 		s.ExpandedJobs[job.ID] = true
+		s.Source = ""
 		if job.FinishedAt != nil {
 			s.EndedOpen = true
 			if s.Filter == JobFilterRunning {
@@ -361,6 +365,15 @@ func (s *JobsPanelState) EndpointsFor(job bgjobs.JobSnapshot) []bgjobs.ServiceEn
 
 // PartitionJobs 按启动时间降序将任务分为运行中与已结束两组，并结合当前 Filter 裁剪展示切片。
 func (s *JobsPanelState) PartitionJobs(jobs []bgjobs.JobSnapshot) (running, ended []bgjobs.JobSnapshot) {
+	filter := JobFilterAll
+	if s != nil {
+		filter = s.Filter
+	}
+	return PartitionJobsBy(jobs, filter)
+}
+
+// PartitionJobsBy 按启动时间降序将任务分为运行中与已结束两组，并按 filter 裁剪展示切片。
+func PartitionJobsBy(jobs []bgjobs.JobSnapshot, filter JobFilter) (running, ended []bgjobs.JobSnapshot) {
 	for _, job := range jobs {
 		if job.FinishedAt == nil {
 			running = append(running, job)
@@ -374,10 +387,7 @@ func (s *JobsPanelState) PartitionJobs(jobs []bgjobs.JobSnapshot) (running, ende
 	sort.SliceStable(ended, func(i, j int) bool {
 		return ended[i].StartedAt.After(ended[j].StartedAt)
 	})
-	if s == nil {
-		return running, ended
-	}
-	switch s.Filter {
+	switch filter {
 	case JobFilterRunning:
 		return running, nil
 	case JobFilterEnded:

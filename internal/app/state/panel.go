@@ -246,13 +246,15 @@ func (a *App) OpenImageLightboxFor(paneID string, images []LightboxImage, index 
 type PanelScope struct {
 	// Key 是 PanelScopeKey 合成的作用域键，在面板里代替会话 ID。
 	Key string
+	// Owner 是声明作用域的插件 ID：Sessions 里只有此刻属于它的会话算数，见 PanelScopeSessions。
+	Owner string
 	// Projects 是面板顶部能切换的项目，按显示顺序；Dir 是选中项目的目录，没有项目时为空。
 	Projects []PanelScopeProject
 	Dir      string
 	// Default 是页面给的默认项目目录。Manual 为真表示用户手动切过项目，之后面板不再跟着 Default 走。
 	Default string
 	Manual  bool
-	// Sessions 是作用域里的会话，终端按它们汇总。
+	// Sessions 是页面声明的会话，可能含还没进会话列表或不属于 Owner 的；读取走 PanelScopeSessions。
 	Sessions []PanelScopeSession
 }
 
@@ -261,9 +263,10 @@ type PanelScopeProject struct {
 	ID, Name, Dir string
 }
 
-// PanelScopeSession 是作用域里的一个会话：Label 给用户看，Dir 是它所在项目的目录（空表示不属于任何项目）。
+// PanelScopeSession 是作用域里的一个会话：Label 给用户看（例如「拍档 · 项目」），Member 是它所属的成员，
+// Dir 是它所在项目的目录（空表示不属于任何项目）；后台任务面板按成员或项目筛选时用后两者。
 type PanelScopeSession struct {
-	ID, Label, Dir string
+	ID, Label, Member, Dir string
 }
 
 const panelScopeKeyPrefix = "scope:"
@@ -305,6 +308,7 @@ func (a *App) RefreshPanelScope(next PanelScope) bool {
 		return false
 	}
 	prev := sc.Dir
+	sc.Owner = next.Owner
 	sc.Projects, sc.Default, sc.Sessions = next.Projects, next.Default, next.Sessions
 	if !sc.Manual || !sc.hasProject(sc.Dir) {
 		sc.Manual = false
@@ -340,13 +344,43 @@ func (a *App) PanelScopeProjectOf(path string) string {
 		consider(p.Dir, p.Dir)
 	}
 	if best == "" {
-		for _, s := range sc.Sessions {
+		for _, s := range a.PanelScopeSessions() {
 			if s.Dir != "" {
 				consider(a.SessionCWD(s.ID), s.Dir)
 			}
 		}
 	}
 	return best
+}
+
+// PanelScopeSessions 返回借用面板的作用域里此刻属于声明插件的会话，按声明顺序。每次现查会话列表：
+// 会话刚开、还没进列表时先不算，进了列表就算，不用等页面重新声明；归档的、子会话和别人的会话不算。
+func (a *App) PanelScopeSessions() []PanelScopeSession {
+	sc := a.PanelScope()
+	if sc == nil {
+		return nil
+	}
+	var out []PanelScopeSession
+	for _, s := range sc.Sessions {
+		if _, ok := a.OwnedSession(sc.Owner, s.ID); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// OwnedSession 返回插件 owner 自己的顶层会话摘要：会话已在列表里、没归档、不是子会话且归属 owner 时才为真。
+// 只读校验，不补载任何状态；owner 为空时一律为假。
+func (a *App) OwnedSession(owner, sessionID string) (session.Summary, bool) {
+	owner, sessionID = strings.TrimSpace(owner), strings.TrimSpace(sessionID)
+	if a == nil || owner == "" || sessionID == "" {
+		return session.Summary{}, false
+	}
+	sum, ok := a.FindSession(sessionID)
+	if !ok || sum.Archived || strings.TrimSpace(sum.ParentSessionID) != "" || !strings.EqualFold(strings.TrimSpace(sum.Owner), owner) {
+		return session.Summary{}, false
+	}
+	return sum, true
 }
 
 func (sc *PanelScope) hasProject(dir string) bool {

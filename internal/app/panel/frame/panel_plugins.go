@@ -120,15 +120,18 @@ func (c *Controller) currentPanelSessionID() string {
 
 func (c *Controller) panelAvailabilityContextFor(sid string) stateplugins.PanelAvailabilityContext {
 	cleanID := strings.TrimSpace(sid)
-	cwd := ""
+	page := state.IsPanelScopeKey(cleanID)
+	cwd, scopeSessions := "", false
 	if c != nil {
 		cwd = strings.TrimSpace(c.app.SessionCWD(cleanID))
+		sc := c.app.PanelScope()
+		scopeSessions = page && sc != nil && sc.Key == cleanID && len(sc.Sessions) > 0
 	}
-	page := state.IsPanelScopeKey(cleanID)
 	return stateplugins.PanelAvailabilityContext{
-		Session:    cleanID != "" && !page,
-		PluginPage: page,
-		CWD:        cwd,
+		Session:       cleanID != "" && !page,
+		PluginPage:    page,
+		ScopeSessions: scopeSessions,
+		CWD:           cwd,
 	}
 }
 
