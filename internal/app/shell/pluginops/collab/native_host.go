@@ -58,6 +58,9 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 	if open := a.Host.OpenFileDialog; open != nil {
 		out.PickFiles = func(done func(paths []string)) { pickFiles(a, open, done) }
 	}
+	if strip := h.deps.AttachmentStrip; strip != nil {
+		out.AttachmentStrip = func(spec pluginsurface.AttachmentStripSpec) { strip(spec.Key, spec.Paths, spec.OnRemove) }
+	}
 	render := h.newPickerRenderer(v)
 	out.ModelMenu = func(spec pluginsurface.ModelMenuSpec) {
 		render(pickerReq{

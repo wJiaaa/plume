@@ -97,6 +97,7 @@ type Deps struct {
 	OpenRailPage               func(pageID string)
 	ReloadSessions             func()
 	NotifyScheduledPageChanged func(payload json.RawMessage)
+	AttachmentStrip            func(key string, paths func() []string, onRemove func(path string)) // 画主对话同款附件条，转交插件原生视图
 }
 
 // HubControllerBinder 由组合根提供，在单代 CollabHub 接线确立后绑定外部控制器回调，

@@ -13,6 +13,7 @@ import (
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/engines/richinput/composer"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -102,18 +103,23 @@ func (cp *groupComposer) addAttachments(paths []string) {
 	}
 }
 
-// buildAttachments 把待发送的附件排成一行芯片，显示文件名，点一下移除。
+// buildAttachments 把待发送的附件排成一行：宿主给了主对话同款的附件条就用它（缩略图、点开预览、单独移除），否则退回文件名芯片。
 func (cp *groupComposer) buildAttachments() {
 	c := cp.c
+	remove := func(path string) {
+		c.atts.Set(slices.DeleteFunc(slices.Clone(c.atts.Peek()), func(p string) bool { return p == path }))
+	}
+	if strip := cp.p.deps.AttachmentStrip; strip != nil {
+		strip(pluginsurface.AttachmentStripSpec{Key: "bots-gc-atts-" + c.gid, Paths: c.atts.Get, OnRemove: remove})
+		return
+	}
 	ui.For(c.atts.Get, func(path string) string { return path }, func(path string) {
 		action.Chip(action.ChipSpec{
 			Key:     "bots-gc-att-" + c.gid + "-" + path,
 			Label:   filepath.Base(path),
 			Tooltip: locales.CommonRemove() + " " + path,
 			Icon:    icons.Close,
-			OnClick: func() {
-				c.atts.Set(slices.DeleteFunc(slices.Clone(c.atts.Peek()), func(p string) bool { return p == path }))
-			},
+			OnClick: func() { remove(path) },
 		})
 	})
 }

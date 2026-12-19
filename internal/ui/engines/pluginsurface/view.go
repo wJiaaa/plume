@@ -95,6 +95,18 @@ type NativeHost struct {
 	AvatarName func(key string) string
 	// PickFiles 打开系统的选择文件对话框（可多选），选好后在 UI 主线程回调绝对路径；取消时不回调。
 	PickFiles func(done func(paths []string))
+	// AttachmentStrip 按主对话输入框附件条的样子画一排待发送的本机文件：图片出缩略图、点开看大图，其他文件点开照主对话打开，悬停露出单独的移除钮。
+	AttachmentStrip func(spec AttachmentStripSpec)
+}
+
+// AttachmentStripSpec 是一排待发送附件的数据与移除回调，附件用本机绝对路径表示。
+type AttachmentStripSpec struct {
+	// Key 是这一排的节点键前缀，同一视图内唯一。
+	Key string
+	// Paths 返回待发送附件的绝对路径；响应式。
+	Paths func() []string
+	// OnRemove 在用户移除某个附件时回调它的路径。
+	OnRemove func(path string)
 }
 
 // SessionInfo 是会话的状态快照。

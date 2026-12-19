@@ -236,6 +236,8 @@ type fakeHost struct {
 	lives      map[string]memberLive
 	// picks 是选择文件对话框要「选中」的路径；为空时视作用户取消。
 	picks []string
+	// strip 是宿主的附件条；为 nil 时群输入框退回文件名芯片。
+	strip func(spec pluginsurface.AttachmentStripSpec)
 }
 
 func newFakeHost() *fakeHost {
@@ -303,7 +305,8 @@ func (h *fakeHost) native() pluginsurface.NativeHost {
 			h.pickerPick[o.Key] = o.OnSelect
 			ui.Text(func() string { return "model:" + o.Selected })
 		},
-		Permission: h.global.Get,
+		Permission:      h.global.Get,
+		AttachmentStrip: h.strip,
 		PickFiles: func(done func([]string)) {
 			if len(h.picks) > 0 {
 				done(h.picks)

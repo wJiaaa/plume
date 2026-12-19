@@ -86,6 +86,9 @@ func (a *app) wirePluginOpsHosts() {
 		Sessions:   a.sessions,
 		Turns:      a.turns,
 		Transcript: &a.chat.transcript,
+		AttachmentStrip: func(key string, paths func() []string, onRemove func(path string)) {
+			chatcomposer.BuildPathAttachmentStrip(s, &a.chat.composer, key, paths, onRemove)
+		},
 		ChooseModelForPane: func(pane *state.ChatPane, modelIndex int) {
 			chatmodelmenu.ChooseModelForPane(s, &a.chat.modelmenu, pane, modelIndex)
 		},
