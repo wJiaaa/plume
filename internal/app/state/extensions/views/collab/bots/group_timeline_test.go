@@ -1,0 +1,161 @@
+// group_timeline_test.go 验证群消息流交给宿主渲染：正文走宿主的主对话 Markdown（回复带写出它的成员会话、用户气泡按气泡样式、
+// 流式回复按流渲染），挂出与主对话同款的「回到底部」；停在底部时跟随新内容，往上翻后不再拉回，自己发消息时重新贴底。
+package bots
+
+import (
+	"fmt"
+	"testing"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/theme"
+)
+
+// hostedRender 记录视图交给宿主渲染的正文与「回到底部」浮钮。
+type hostedRender struct {
+	md   map[string]pluginsurface.MarkdownSpec
+	back []pluginsurface.BackToBottomSpec
+}
+
+// newHostedEnv 与 newBotsEnv 一样挂载侧栏和页面，只是宿主额外提供 Markdown 与 BackToBottom，并把调用记下来。
+func newHostedEnv(t *testing.T, bridge *fakeBridge, host *fakeHost) (*botsEnv, *hostedRender) {
+	t.Helper()
+	prevNow := nowFunc
+	nowFunc = func() time.Time { return testNow }
+	t.Cleanup(func() { nowFunc = prevNow })
+	rec := &hostedRender{md: map[string]pluginsurface.MarkdownSpec{}}
+	e := &botsEnv{t: t, bridge: bridge, host: host, shown: ui.NewSignal(true), dark: ui.NewSignal(false)}
+	cache := pluginsurface.NewMemoryViewCache()
+	sideView := e.view("bots-sidebar", "ext:plume.bots:bots-sidebar", cache)
+	pageView := e.view("bots", "ext:plume.bots:bots", cache)
+	native := host.native()
+	native.Markdown = func(spec pluginsurface.MarkdownSpec) {
+		rec.md[spec.Key] = spec
+		text := func() string { return "md:" + spec.Text }
+		if spec.Stream != nil {
+			text = func() string { return "md:" + spec.Stream() }
+		}
+		ui.Text(text).Key(spec.Key)
+	}
+	native.BackToBottom = func(spec pluginsurface.BackToBottomSpec) { rec.back = append(rec.back, spec) }
+	e.tt = ui.NewTester(func() {
+		theme.Bind(theme.NewResolver(func() theme.Target {
+			return theme.Target{Dark: e.dark.Get(), Accent: theme.AccentBlue, Contrast: 0.6, Reduced: true}
+		}))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(260), s.Height(s.Fill), s.NoShrink(true)).Children(func() {
+				BuildSidebar(sideView, native)
+			})
+			ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
+				BuildPage(pageView, native)
+			})
+		})
+	}, 1100, 760)
+	e.tt.SetLocale("zh-Hans")
+	t.Cleanup(e.tt.Close)
+	e.settle()
+	return e, rec
+}
+
+func TestGroupTimelineRendersThroughHostMarkdown(t *testing.T) {
+	const gid = "g000000000001"
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "攻关小组", "b000000000001", "b000000000002"))
+	at := testNow.Add(-10 * time.Minute).UnixMilli()
+	gf.msgs[gid] = []groupMessage{
+		{Seq: 1, Author: authorUser, Text: "大家好", At: at},
+		{Seq: 2, Author: "b000000000001", Text: "**收到**", At: at + 1000, Round: 1, ReplyTo: 1, By: authorUser},
+	}
+	gf.rounds[gid] = []replyRound{{Seq: 1, Goal: "大家好", At: at, Jobs: []replyJob{
+		{ID: 1, Round: 1, BotID: "b000000000001", SessionID: "gs-b000000000001", By: authorUser, State: jobDone, StartedAt: at, EndedAt: at + 1000, ReplySeq: 2},
+		{ID: 2, Round: 1, BotID: "b000000000002", SessionID: "gs-b000000000002", By: authorUser, State: jobRunning, StartedAt: at + 1500},
+	}}}
+	bridge.groups = gf
+	host.setLive("gs-b000000000002", memberLive{Running: true, Text: "正在写"})
+	e, rec := newHostedEnv(t, bridge, host)
+	e.click("攻关小组")
+
+	if user := rec.md["bots-msg-"+gid+"-1-md"]; user.Text != "大家好" || !user.Bubble {
+		t.Fatalf("用户消息应按气泡样式交给宿主渲染：%+v", user)
+	}
+	if reply := rec.md["bots-msg-"+gid+"-2-md"]; reply.Text != "**收到**" || reply.Bubble || reply.SessionID != "gs-b000000000001" {
+		t.Fatalf("成员回复应带写出它的成员会话交给宿主渲染：%+v", reply)
+	}
+	live := rec.md["bots-live-"+gid+"-2-md"]
+	if live.Stream == nil || live.Done == nil || live.Stream() != "正在写" || live.Done() || live.SessionID != "gs-b000000000002" {
+		t.Fatalf("正在回复的正文应按流交给宿主渲染：%+v", live)
+	}
+	if !e.tt.HasText("md:**收到**") || !e.tt.HasText("md:正在写") {
+		t.Fatalf("消息流应显示宿主渲染的正文，texts=%q", e.tt.Texts())
+	}
+	if len(rec.back) == 0 || rec.back[len(rec.back)-1].Scroll == nil || rec.back[len(rec.back)-1].Key != "bots-tl-bottom-"+gid {
+		t.Fatalf("消息流应挂出宿主的「回到底部」浮钮：%+v", rec.back)
+	}
+	e.assertClean()
+}
+
+func TestGroupTimelineFollowsUntilUserScrollsUp(t *testing.T) {
+	const gid = "g000000000001"
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "攻关小组", "b000000000001", "b000000000002"))
+	at := testNow.Add(-10 * time.Minute).UnixMilli()
+	seq := int64(0)
+	add := func(author string) {
+		seq++
+		gf.msgs[gid] = append(gf.msgs[gid], groupMessage{
+			Seq: seq, Author: author, Text: fmt.Sprintf("第 %d 条消息，内容足够长以便撑出滚动", seq), At: at + seq*1000, Round: 1, ReplyTo: 1, By: authorUser,
+		})
+	}
+	add(authorUser)
+	for range 30 {
+		add("b000000000001")
+	}
+	bridge.groups = gf
+	e, rec := newHostedEnv(t, bridge, host)
+	e.click("攻关小组")
+	e.settle()
+	if len(rec.back) == 0 {
+		t.Fatal("消息流应挂出「回到底部」浮钮")
+	}
+	back := rec.back[len(rec.back)-1]
+	st := back.Scroll
+	atBottom := func() bool { return st.MaxY() > 0 && st.Y() >= st.MaxY()-1 }
+	if !atBottom() {
+		t.Fatalf("打开群聊时应停在底部：y=%v max=%v", st.Y(), st.MaxY())
+	}
+
+	// 往上翻之后来了新回复：不再拉回底部，只给「回到底部」加提示点。
+	st.ScrollTo(0, 0)
+	e.settle()
+	add("b000000000002")
+	bridge.emitActivity(gid)
+	e.settle()
+	if st.Y() > 1 || !back.Unread() {
+		t.Fatalf("往上翻后不应被拉回底部，且应提示有新内容：y=%v unread=%v", st.Y(), back.Unread())
+	}
+
+	// 点「回到底部」后恢复跟随，之后的新回复继续贴底。
+	back.OnReturn()
+	st.ScrollTo(0, st.MaxY())
+	e.settle()
+	add("b000000000002")
+	bridge.emitActivity(gid)
+	e.settle()
+	if !atBottom() || back.Unread() {
+		t.Fatalf("回到底部后应继续跟随新内容并清掉提示点：y=%v max=%v unread=%v", st.Y(), st.MaxY(), back.Unread())
+	}
+
+	// 又往上翻了，但自己发了消息：重新贴底。
+	st.ScrollTo(0, 0)
+	e.settle()
+	add(authorUser)
+	bridge.emitActivity(gid)
+	e.settle()
+	if !atBottom() {
+		t.Fatalf("自己发消息后应重新贴底：y=%v max=%v", st.Y(), st.MaxY())
+	}
+	e.assertClean()
+}
