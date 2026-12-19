@@ -1,5 +1,5 @@
 // group_team_test.go 验证群绑定项目目录与团队协作：成员会话在项目目录里启动且工具与私聊一样全，换目录时重开成员会话，
-// 设定或记忆变了下一轮补上，接力时后一位拿到前一位的交接记录（改动的文件与定下的事），交接记录不进群消息。
+// 设定、记忆或技能变了下一轮补上，接力时后一位拿到前一位的交接记录（改动的文件与定下的事），交接记录不进群消息。
 package bots
 
 import (
@@ -149,6 +149,47 @@ func TestGroupMemberGetsFreshBriefAfterMemoryChange(t *testing.T) {
 		t.Fatalf("补过一次后不再重复：\n%s", p)
 	}
 	env.fake.finish(sa, "嗯")
+}
+
+func TestGroupProjectMemberSeesOwnSkills(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	a := env.bots["A"].ID
+	skill := func(method string, args map[string]any) {
+		t.Helper()
+		args["id"] = a
+		if err := callRPC(t, env.h, "s1", method, args, nil); err != nil {
+			t.Fatalf("%s %v: %v", method, args, err)
+		}
+	}
+	skill(RPCSkillSave, map[string]any{"name": "ship-check", "description": "提交前的检查清单", "content": "先跑测试再提交。"})
+	path := filepath.Join(env.root, a, skillsDir, "ship-check", skillFileName)
+
+	// 没绑项目：成员在自己目录里启动，核心按目录发现技能，系统提示里不重复列。
+	env.createGroup("闲聊", "A", "B")
+	if l := env.fake.launches[2]; strings.Contains(l.SystemPromptAppend, "ship-check") {
+		t.Fatalf("没绑项目时不应在系统提示里列技能：%q", l.SystemPromptAppend)
+	}
+
+	// 绑了项目：启用的技能连同 SKILL.md 的绝对路径列进系统提示，只列自己的。
+	g := createGroupIn(t, env, "攻关", t.TempDir(), "A", "B")
+	la, lb := env.fake.launches[4], env.fake.launches[5]
+	if !strings.Contains(la.SystemPromptAppend, "ship-check：提交前的检查清单（"+path+"）") {
+		t.Fatalf("A 的系统提示应列出自己的技能和路径：%q", la.SystemPromptAppend)
+	}
+	if strings.Contains(lb.SystemPromptAppend, "ship-check") || strings.Contains(lb.SystemPromptAppend, "你的技能") {
+		t.Fatalf("B 没有技能，不应列出：%q", lb.SystemPromptAppend)
+	}
+
+	// 停用旧技能、新增一个：下一轮补上最新清单，停用的不再出现。
+	skill(RPCSkillSet, map[string]any{"name": "ship-check", "enabled": false})
+	skill(RPCSkillSave, map[string]any{"name": "review-flow", "description": "评审流程", "content": "先看测试再看实现。"})
+	env.send(g, "@A 看看")
+	sa := env.fake.awaitStart(t)
+	p := lastPrompt(env, sa)
+	if !strings.Contains(p, "你的设定或记忆有更新") || !strings.Contains(p, "review-flow：评审流程") || strings.Contains(p, "ship-check") {
+		t.Fatalf("技能变了，下一轮应补上最新清单：\n%s", p)
+	}
+	env.fake.finish(sa, "好")
 }
 
 func TestGroupRelayCarriesTeamContext(t *testing.T) {
