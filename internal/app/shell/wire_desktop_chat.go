@@ -43,7 +43,11 @@ func (a *app) wireChatHosts() {
 	s := &a.App
 	notifyPopout := bind0H(s, &a.desktop.windows, deskwin.NotifyPopoutWindowsWithHost)
 	openFilePreview := bind1H(s, &a.panels.preview, panelpreview.OpenFilePreview)
-	openFilePreviewAtLine := bind2H(s, &a.panels.preview, panelpreview.OpenFilePreviewAtLine)
+	openFilePreviewAtLine := func(path string, line int) {
+		// 插件页借用面板时，先把面板切到文件所在的项目，预览才和文件树、git 落在同一个项目里。
+		a.followRailPanelToFile(path)
+		panelpreview.OpenFilePreviewAtLine(s, &a.panels.preview, path, line)
+	}
 	mediaThumb := bind2R2(s, deskmedia.MediaThumbBitmapState)
 	hasModalBackdrop := bind0HR(s, &a.desktop.bridge, deskbridge.HasModalBackdropOpen)
 	resolvePlanApproval := bind2H(s, &a.turnHost, turnhost.ResolvePlanApproval)

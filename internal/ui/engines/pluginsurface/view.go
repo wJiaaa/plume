@@ -114,9 +114,9 @@ type NativeHost struct {
 	Projects func() []ProjectInfo
 	// PickFolder 打开系统的选择文件夹对话框，选好后在 UI 主线程回调绝对路径；取消时不回调。
 	PickFolder func(done func(path string))
-	// PanelSession 声明本插件独立页显示时，主对话的右侧面板（文件、git、终端等）跟随哪个会话；传空串表示不再借用面板。
-	// 只对独立页生效；没声明的独立页不显示右侧面板。
-	PanelSession func(sessionID string)
+	// PanelScope 声明本插件独立页显示时主对话右侧面板的作用域：文件、git 与预览以选中项目的目录为根，终端汇总列出的会话。
+	// 传零值表示不再借用面板。只对独立页生效；没声明的独立页不显示右侧面板。内容变了就再声明一次，宿主按 Key 认同一个作用域。
+	PanelScope func(scope PanelScope)
 	// OpenPanelTab 在右侧面板打开（或聚焦）本插件某个 panel 槽位的标签页，并展开面板。
 	OpenPanelTab func(spec PanelTabSpec)
 }
@@ -126,6 +126,27 @@ type ProjectInfo struct {
 	ID   string
 	Name string
 	Path string
+}
+
+// PanelScope 是插件独立页借用右侧面板时的作用域。
+type PanelScope struct {
+	// Key 区分页面里各自借用面板的对象（例如群 ID），面板按它分开记住标签布局；为空表示不借用面板。
+	Key string
+	// Projects 是面板顶部能切换的项目，按显示顺序；为空时文件与 git 显示没有项目的空状态。Path 须是绝对路径。
+	Projects []ProjectInfo
+	// Project 是默认选中的项目目录。用户没在面板里手动切换过时，面板跟着它走；为空或不在 Projects 里时选第一个。
+	Project string
+	// Sessions 是作用域里本插件的会话，面板终端汇总它们的进程。
+	Sessions []PanelScopeSession
+}
+
+// PanelScopeSession 是面板作用域里的一个会话。
+type PanelScopeSession struct {
+	ID string
+	// Label 是给用户看的名字，例如「拍档 · 项目」。
+	Label string
+	// Dir 是会话所在项目的目录，按项目筛选时用；为空表示不属于任何项目。
+	Dir string
 }
 
 // PanelTabSpec 描述右侧面板里本插件 panel 槽位的一个标签页。

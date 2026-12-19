@@ -76,9 +76,9 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 	if strip := h.deps.AttachmentStrip; strip != nil {
 		out.AttachmentStrip = func(spec pluginsurface.AttachmentStripSpec) { strip(spec.Key, spec.Paths, spec.OnRemove) }
 	}
-	if declare := h.deps.Panels.DeclarePageSession; declare != nil {
+	if declare := h.deps.Panels.DeclarePageScope; declare != nil {
 		page := strings.TrimSpace(v.SurfaceID)
-		out.PanelSession = func(sessionID string) { declare(page, sessionID) }
+		out.PanelScope = func(sc pluginsurface.PanelScope) { declare(page, panelScopeState(a, owner, sc)) }
 	}
 	if open := h.deps.Panels.OpenTab; open != nil && owner != "" {
 		out.OpenPanelTab = func(spec pluginsurface.PanelTabSpec) { openPluginPanelTab(open, owner, spec) }

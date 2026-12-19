@@ -1,5 +1,5 @@
-// group_panel_test.go 验证拍档页与主对话右侧面板的衔接：群页声明面板跟随的会话，「等待批准」在面板里打开那位拍档的会话页签，
-// 会话页签只读显示页签 Key 里的那个会话。
+// group_panel_test.go 验证拍档页与主对话右侧面板的衔接：群页把工作项目与成员会话声明成面板作用域，
+// 「等待批准」在面板里打开那位拍档那次所在会话的页签（标签写「拍档 · 项目」），会话页签只读显示页签 Key 里的那个会话。
 package bots
 
 import (
@@ -65,17 +65,22 @@ func traceGroup() *groupFake {
 func TestAwaitingApprovalOpensPartnersSessionTab(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
-	bridge.groups = traceGroup()
-	host.setLive("gs-b000000000001", memberLive{Running: true, AwaitingApproval: true})
+	gf := traceGroup()
+	// 小狐这次在 Plume 项目里干活：页签标签写「拍档 · 项目」，跟随的是它在这个项目里的会话。
+	gf.groups[0].Projects = []groupProject{{Dir: "/work/plume", Name: "Plume"}}
+	job := &gf.rounds["g000000000001"][0].Jobs[0]
+	job.Project, job.SessionID = "/work/plume", "ps-b000000000001"
+	bridge.groups = gf
+	host.setLive("ps-b000000000001", memberLive{Running: true, AwaitingApproval: true})
 	e := newBotsEnv(t, bridge, host)
 	e.click("攻关小组")
 	if len(host.panelTabs) != 0 {
 		t.Fatalf("没点之前不应打开面板页签：%+v", host.panelTabs)
 	}
 	e.clickAccess(ui.RoleButton, m.BotsStatusAwaiting())
-	want := pluginsurface.PanelTabSpec{Slot: sessionPanelSlot, Key: "gs-b000000000001", Title: "小狐"}
+	want := pluginsurface.PanelTabSpec{Slot: sessionPanelSlot, Key: "ps-b000000000001", Title: "小狐 · Plume"}
 	if len(host.panelTabs) != 1 || host.panelTabs[0] != want {
-		t.Fatalf("「等待批准」应在右侧面板打开小狐的会话页签：%+v", host.panelTabs)
+		t.Fatalf("「等待批准」应在右侧面板打开小狐在 Plume 里的会话页签：%+v", host.panelTabs)
 	}
 	// 群页里不再有自己的轨迹面板，过程都在右侧面板的页签里看。
 	if len(host.readOnly) != 0 {
@@ -84,50 +89,62 @@ func TestAwaitingApprovalOpensPartnersSessionTab(t *testing.T) {
 	e.assertClean()
 }
 
-func TestGroupPageDeclaresOwnersSessionForPanel(t *testing.T) {
+func TestGroupPageDeclaresPanelScope(t *testing.T) {
 	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
-	gf := newGroupFake(seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002"))
+	g := seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002")
+	g.Projects = []groupProject{{Dir: "/work/plume", ID: "p-plume"}, {Dir: "/work/site"}}
+	g.ActiveProject = "/work/site"
+	g.Members[0].Sessions = []memberSession{{Dir: "/work/plume", SessionID: "ps-fox-plume"}, {Dir: "/work/site"}}
+	gf := newGroupFake(g)
 	bridge.groups = gf
+	// Plume 里的项目名优先于目录名；不是 Plume 项目的目录用目录名。
+	host.projects = []pluginsurface.ProjectInfo{{ID: "p-plume", Name: "Plume", Path: "/work/plume"}}
 	e := newBotsEnv(t, bridge, host)
-	last := func() string {
-		if n := len(host.panelSessions); n > 0 {
-			return host.panelSessions[n-1]
+	last := func() pluginsurface.PanelScope {
+		if n := len(host.panelScopes); n > 0 {
+			return host.panelScopes[n-1]
 		}
-		return ""
+		return pluginsurface.PanelScope{}
 	}
 	e.click("攻关小组")
-	if got := last(); got != "gs-b000000000001" {
-		t.Fatalf("群页应让面板跟随群主在群里的会话：got %q，all=%v", got, host.panelSessions)
+	want := pluginsurface.PanelScope{
+		Key:     "g000000000001",
+		Project: "/work/site",
+		Projects: []pluginsurface.ProjectInfo{
+			{ID: "p-plume", Name: "Plume", Path: "/work/plume"},
+			{Name: "site", Path: "/work/site"},
+		},
+		// 还没开会话的项目不列；拍档自己目录里的会话只写拍档名。
+		Sessions: []pluginsurface.PanelScopeSession{
+			{ID: "gs-b000000000001", Label: "小狐"},
+			{ID: "ps-fox-plume", Label: "小狐 · Plume", Dir: "/work/plume"},
+			{ID: "gs-b000000000002", Label: "小猫"},
+		},
 	}
+	if got := last(); !samePanelScope(got, want) {
+		t.Fatalf("群页应把工作项目与成员会话声明成面板作用域：\ngot  %+v\nwant %+v", got, want)
+	}
+
+	// 群里最近开工的项目变了：页面跟着重新声明默认项目，面板没手动切过时由宿主跟过去。
+	gf.groups[0].ActiveProject = "/work/plume"
+	e.workspace().requestGroups()
+	e.settle()
+	if got := last(); got.Project != "/work/plume" {
+		t.Fatalf("默认项目应跟着群里最近开工的项目走：got %q", got.Project)
+	}
+
+	n := len(host.panelScopes)
 	e.workspace().selected.Set("b000000000002")
 	e.settle()
-	if got := last(); got != "" {
-		t.Fatalf("选中拍档私聊时应取消借用面板：got %q", got)
+	if got := last(); len(host.panelScopes) == n || got.Key != "" {
+		t.Fatalf("选中拍档私聊时应取消借用面板：%+v", host.panelScopes[n-1:])
 	}
 	e.workspace().selected.Set("g000000000001")
 	e.settle()
-	if got := last(); got != "gs-b000000000001" {
-		t.Fatalf("回到群页应重新声明：got %q", got)
+	if got := last(); got.Key != "g000000000001" {
+		t.Fatalf("回到群页应重新声明：got %+v", got)
 	}
 	e.assertClean()
-}
-
-func TestPanelSessionOfPrefersOwnerThenFirstMember(t *testing.T) {
-	g := groupRecord{Owner: "b2", Members: []groupMember{{BotID: "b1", SessionID: "s-1"}, {BotID: "b2", SessionID: "s-2"}}}
-	if got := panelSessionOf(g); got != "s-2" {
-		t.Fatalf("有群主时用群主的会话：got %q", got)
-	}
-	g.Owner = "gone"
-	if got := panelSessionOf(g); got != "s-1" {
-		t.Fatalf("群主不在成员里时用第一位成员的会话：got %q", got)
-	}
-	g.Members[0].SessionID = ""
-	if got := panelSessionOf(g); got != "s-2" {
-		t.Fatalf("跳过还没有会话的成员：got %q", got)
-	}
-	if got := panelSessionOf(groupRecord{}); got != "" {
-		t.Fatalf("空群不借面板：got %q", got)
-	}
 }
 
 func TestSessionPanelShowsReadOnlyChatOfItsTab(t *testing.T) {

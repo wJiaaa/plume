@@ -120,7 +120,7 @@ func (a *app) wirePluginOpsHosts() {
 			AttachSubagentAutoReveal: func(isEnabled func() bool, openTask func(string, string)) func() {
 				return turnhost.AttachSubagentAutoRevealListener(s, a.RT, a.panelCtrl, a.panels.subagentTabs, isEnabled, openTask)
 			},
-			DeclarePageSession: a.declareRailPanelSession,
+			DeclarePageScope: a.declareRailPanelScope,
 		},
 		ResolveFilePreviewPath: func(sid, rel string) (string, error) { return capabilities.ResolveFilePreviewPath(s, sid, rel) },
 		OpenFilePreview:        bind1H(s, &a.panels.preview, panelpreview.OpenFilePreview),

@@ -137,6 +137,8 @@ type groupRecord struct {
 	LastPreview string `json:"lastPreview,omitempty"`
 	// Projects 是群的工作项目，按加入顺序；拍档接到哪个项目的活就在那个项目里干。为空表示还没有项目。
 	Projects []groupProject `json:"projects,omitempty"`
+	// ActiveProject 是群里最近有拍档开工的项目目录，右侧面板默认选它。
+	ActiveProject string `json:"activeProject,omitempty"`
 }
 
 // groupProject 是群里的一个工作项目：Dir 是绝对路径；ID 是对应的 Plume 项目，Name 是加入时的项目名，两者都可为空。
@@ -147,7 +149,16 @@ type groupProject struct {
 }
 
 type groupMember struct {
-	BotID     string `json:"botId"`
+	BotID string `json:"botId"`
+	// SessionID 是成员在拍档自己目录里的会话。
+	SessionID string `json:"sessionId"`
+	// Sessions 是成员在各工作项目里的会话，第一次在某个项目里干活时才开。
+	Sessions []memberSession `json:"sessions,omitempty"`
+}
+
+// memberSession 是成员在一个工作项目里的会话，Dir 是项目目录。
+type memberSession struct {
+	Dir       string `json:"dir"`
 	SessionID string `json:"sessionId"`
 }
 
@@ -189,6 +200,8 @@ type replyJob struct {
 	Round     int64  `json:"round"`
 	BotID     string `json:"botId"`
 	SessionID string `json:"sessionId"`
+	// Project 是这次在哪个工作项目里干活（目录），空表示拍档自己的目录。
+	Project   string `json:"project,omitempty"`
 	Trigger   int64  `json:"trigger"`
 	By        string `json:"by"`
 	State     string `json:"state"`

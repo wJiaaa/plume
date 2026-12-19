@@ -105,6 +105,10 @@ func (c *Controller) currentPanelSessionID() string {
 	if win := c.app.CurrentWindow(); win != nil && win.RenderPane != nil {
 		return strings.TrimSpace(win.RenderPane.SessionID)
 	}
+	// 插件页借用面板时页面盖住了对话舞台，分屏聚焦的那一侧不算数，面板只认借用的作用域。
+	if sc := c.app.PanelScope(); sc != nil {
+		return sc.Key
+	}
 	if sid := strings.TrimSpace(c.app.ActiveStageSessionID()); sid != "" {
 		return sid
 	}
@@ -120,9 +124,11 @@ func (c *Controller) panelAvailabilityContextFor(sid string) stateplugins.PanelA
 	if c != nil {
 		cwd = strings.TrimSpace(c.app.SessionCWD(cleanID))
 	}
+	page := state.IsPanelScopeKey(cleanID)
 	return stateplugins.PanelAvailabilityContext{
-		Session: cleanID != "",
-		CWD:     cwd,
+		Session:    cleanID != "" && !page,
+		PluginPage: page,
+		CWD:        cwd,
 	}
 }
 

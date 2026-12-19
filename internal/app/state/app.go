@@ -58,8 +58,8 @@ type App struct {
 	History               []string
 	HistoryIdx, NextMsgID int
 
-	// panelSessionOverride 是插件独立页声明的面板会话：非空时右侧面板跟随它而不是 CurrentID，见 PanelSessionID。
-	panelSessionOverride string
+	// panelScope 是插件独立页借给右侧面板的作用域：非 nil 时面板跟随它而不是 CurrentID，见 PanelSessionID。
+	panelScope *PanelScope
 
 	// 侧栏与主内容列宽布局
 	SidebarOpen                                  bool

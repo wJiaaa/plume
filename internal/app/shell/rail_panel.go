@@ -1,8 +1,9 @@
-// rail_panel.go 让插件独立页借用主对话的右侧面板：页面声明面板跟随哪个会话后，面板作用域切到那个会话、摆在页面旁边，
-// 文件、git、终端都以那个会话的目录为根；离开页面或取消声明时切回当前对话，主对话的面板行为不变。
+// rail_panel.go 让插件独立页借用主对话的右侧面板：页面声明作用域（可切换的项目与相关会话）后，面板切到这个作用域、
+// 摆在页面旁边，文件、git 与预览以选中项目的目录为根；离开页面或取消声明时切回当前对话，主对话的面板行为不变。
 package shell
 
 import (
+	"slices"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -16,38 +17,54 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// railPanelState 记录各插件独立页声明的面板会话（页面 ID → 会话 ID），以及当前已生效的那个会话。
+// railPanelState 记录各插件独立页声明的面板作用域（页面 ID → 作用域，Key 已合成），以及当前已生效的作用域键。
 type railPanelState struct {
-	sessions map[string]string
-	applied  string
+	scopes  map[string]state.PanelScope
+	applied string
 }
 
-// declareRailPanelSession 记录插件独立页 pageID 显示时右侧面板跟随的会话；sessionID 为空表示取消借用。
-func (a *app) declareRailPanelSession(pageID, sessionID string) {
-	pageID, sessionID = strings.TrimSpace(pageID), strings.TrimSpace(sessionID)
-	if pageID == "" || a.railPanel.sessions[pageID] == sessionID {
+// declareRailPanelScope 记录插件独立页 pageID 显示时右侧面板的作用域；scope.Key 为空表示取消借用。
+// 已生效的作用域只是项目或会话变了时就地更新：没手动切过项目就跟着新的默认项目走，并把已开的文件、git 标签换到新目录。
+func (a *app) declareRailPanelScope(pageID string, scope state.PanelScope) {
+	pageID = strings.TrimSpace(pageID)
+	if pageID == "" {
 		return
 	}
-	if sessionID == "" {
-		delete(a.railPanel.sessions, pageID)
+	if key := strings.TrimSpace(scope.Key); key != "" {
+		scope.Key = state.PanelScopeKey(pageID, key)
+	}
+	prev, had := a.railPanel.scopes[pageID]
+	if had && sameDeclaredScope(prev, scope) || !had && scope.Key == "" {
+		return
+	}
+	if scope.Key == "" {
+		delete(a.railPanel.scopes, pageID)
 	} else {
-		if a.railPanel.sessions == nil {
-			a.railPanel.sessions = map[string]string{}
+		if a.railPanel.scopes == nil {
+			a.railPanel.scopes = map[string]state.PanelScope{}
 		}
-		a.railPanel.sessions[pageID] = sessionID
+		a.railPanel.scopes[pageID] = scope
+		if scope.Key == a.railPanel.applied && a.RefreshPanelScope(scope) && a.panelCtrl != nil {
+			a.panelCtrl.SyncOpenPanelsWorkspace(false)
+		}
 	}
 	a.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 }
 
-// railPanelFor 返回插件页 pageID 此刻已生效的面板会话：页面声明过、且面板作用域已经切过去时才非空。
+// sameDeclaredScope 比较两次声明是否相同；选中目录与手动标记是面板自己的状态，不在声明里。
+func sameDeclaredScope(x, y state.PanelScope) bool {
+	return x.Key == y.Key && x.Default == y.Default && slices.Equal(x.Projects, y.Projects) && slices.Equal(x.Sessions, y.Sessions)
+}
+
+// railPanelFor 返回插件页 pageID 此刻已生效的面板作用域键：页面声明过、且面板已经切过去时才非空。
 func (a *app) railPanelFor(pageID string) string {
-	if sid := a.railPanel.sessions[pageID]; pageID != "" && sid != "" && sid == a.railPanel.applied {
-		return sid
+	if sc, ok := a.railPanel.scopes[pageID]; pageID != "" && ok && sc.Key == a.railPanel.applied {
+		return sc.Key
 	}
 	return ""
 }
 
-// watchRailPanelScope 让面板作用域跟着当前插件页声明的会话走；切换放到下一拍执行，避开在响应式回调里改面板状态。
+// watchRailPanelScope 让面板作用域跟着当前插件页声明的作用域走；切换放到下一拍执行，避开在响应式回调里改面板状态。
 func (a *app) watchRailPanelScope(layoutMemo *ui.Memo[shellLayoutSnap]) {
 	c := ui.Current()
 	ui.Watch(func() string {
@@ -56,23 +73,46 @@ func (a *app) watchRailPanelScope(layoutMemo *ui.Memo[shellLayoutSnap]) {
 		if ls.inExtensions || ls.railPageID == "" {
 			return ""
 		}
-		return a.railPanel.sessions[ls.railPageID]
+		return a.railPanel.scopes[ls.railPageID].Key
 	}, func(next, _ string) {
-		c.Post(func() { a.applyRailPanelSession(next) })
+		c.Post(func() { a.applyRailPanelScope(next) })
 	})
 }
 
-// applyRailPanelSession 把面板作用域切到 sid（空串即切回当前对话），先保存旧作用域的标签布局，切完按新会话目录同步已开的文件、git 标签。
-func (a *app) applyRailPanelSession(sid string) {
-	if a.panelCtrl == nil || sid == a.railPanel.applied {
+// applyRailPanelScope 把面板切到作用域 key（空串即切回当前对话）：先保存旧作用域的标签布局；
+// 新作用域每次都从页面给的默认项目开始，所以离开页面再回来会回到默认项目。切完按新目录同步已开的文件、git 标签。
+func (a *app) applyRailPanelScope(key string) {
+	var next *state.PanelScope
+	for _, sc := range a.railPanel.scopes {
+		if key != "" && sc.Key == key {
+			next = &sc
+			break
+		}
+	}
+	if next == nil {
+		key = ""
+	}
+	if a.panelCtrl == nil || key == a.railPanel.applied {
 		return
 	}
 	a.panelCtrl.PersistScope(a.PanelSessionID())
-	a.railPanel.applied = sid
-	a.SetPanelSessionOverride(sid)
+	a.railPanel.applied = key
+	a.SetPanelScope(next)
 	a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.PanelSessionID()})
 	a.panelCtrl.SyncOpenPanelsWorkspace(false)
 	a.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+}
+
+// followRailPanelToFile 在插件页借用面板时把面板切到包含 path 的项目（记为手动选择），
+// 让随后打开的预览、文件树与 git 落在同一个项目里；文件不在作用域的项目里时不动。
+func (a *app) followRailPanelToFile(path string) {
+	if a.railPanel.applied == "" || a.panelCtrl == nil {
+		return
+	}
+	if dir := a.PanelScopeProjectOf(path); dir != "" && a.SelectPanelScopeProject(dir) {
+		a.panelCtrl.SyncOpenPanelsWorkspace(false)
+		a.Signals.Notify(kit.DomainPanel)
+	}
 }
 
 // buildRailPage 渲染插件独立页；页面借用了右侧面板时，在页面右边摆上主对话同一个面板，页面随面板开合让出宽度。

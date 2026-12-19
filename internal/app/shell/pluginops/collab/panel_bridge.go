@@ -1,9 +1,14 @@
-// panel_bridge.go 定义协作宿主与右侧面板之间的窄桥接类型，由组合根注入实现，隔离 panel/frame 与 desktop/windows 依赖。
+// panel_bridge.go 定义协作宿主与右侧面板之间的窄桥接类型（由组合根注入实现，隔离 panel/frame 与 desktop/windows 依赖），
+// 以及把插件声明的面板作用域换成宿主状态的规整。
 package collab
 
 import (
+	"path/filepath"
+	"strings"
+
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/ui/engines/pluginsurface"
 )
 
 // PanelLayoutSnapshot 描述指定会话右侧面板的只读标签布局摘要，避免 collab 依赖 panel/frame。
@@ -39,6 +44,31 @@ type PanelBridge struct {
 	OpenSubagentTab          func(sessionID, taskID string) (statewf.PanelTabRef, string, bool)
 	ToggleSubagentTab        func(openTask func(sessionID, taskID string))
 	AttachSubagentAutoReveal func(isEnabled func() bool, openTask func(parentID, taskID string)) func()
-	// DeclarePageSession 记录插件独立页 pageID 显示时右侧面板跟随的会话；sessionID 为空表示取消。
-	DeclarePageSession func(pageID, sessionID string)
+	// DeclarePageScope 记录插件独立页 pageID 显示时右侧面板的作用域；scope.Key 为空表示取消借用。
+	DeclarePageScope func(pageID string, scope state.PanelScope)
+}
+
+// panelScopeState 把插件声明的面板作用域换成宿主状态：项目与会话目录规整成干净的绝对路径，丢掉相对路径；
+// 只留 owner 自己的会话，插件拿不到别人会话的终端。
+func panelScopeState(a *state.App, owner string, sc pluginsurface.PanelScope) state.PanelScope {
+	out := state.PanelScope{Key: strings.TrimSpace(sc.Key), Default: absDir(sc.Project)}
+	for _, p := range sc.Projects {
+		if dir := absDir(p.Path); dir != "" {
+			out.Projects = append(out.Projects, state.PanelScopeProject{ID: strings.TrimSpace(p.ID), Name: strings.TrimSpace(p.Name), Dir: dir})
+		}
+	}
+	for _, s := range sc.Sessions {
+		if id := strings.TrimSpace(s.ID); ownsLoaded(a, owner, id) {
+			out.Sessions = append(out.Sessions, state.PanelScopeSession{ID: id, Label: strings.TrimSpace(s.Label), Dir: absDir(s.Dir)})
+		}
+	}
+	return out
+}
+
+// absDir 返回规整后的绝对路径；空串或相对路径返回空串。
+func absDir(dir string) string {
+	if dir = strings.TrimSpace(dir); dir == "" || !filepath.IsAbs(dir) {
+		return ""
+	}
+	return filepath.Clean(dir)
 }
