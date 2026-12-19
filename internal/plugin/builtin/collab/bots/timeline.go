@@ -67,6 +67,8 @@ type GroupMessage struct {
 	Project string `json:"project,omitempty"`
 	// Notice 是系统提示的种类（见 Notice* 常量），只在 Author 为 AuthorSystem 时有，正文由界面按种类翻译。
 	Notice string `json:"notice,omitempty"`
+	// Worktree 非空时这条回复是拍档在自己的工作树里干的（别的拍档正占着项目目录），是那棵工作树的分支，由群主合回。
+	Worktree string `json:"worktree,omitempty"`
 }
 
 // userOnly 判断消息是否只给用户看：等用户确认项目的提示不进拍档和群主的上下文。

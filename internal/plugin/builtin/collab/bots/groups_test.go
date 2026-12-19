@@ -194,7 +194,11 @@ func (f *fakeMembers) subsession(ctx context.Context, req pluginapi.CapabilityRe
 		_ = json.Unmarshal(req.Payload, &full)
 		f.launches = append(f.launches, full)
 		f.next++
-		out = pluginapi.SubsessionLaunchResponse{OK: true, SessionID: fmt.Sprintf("sess-%d", f.next), CWD: in.CWD}
+		res := pluginapi.SubsessionLaunchResponse{OK: true, SessionID: fmt.Sprintf("sess-%d", f.next), CWD: in.CWD}
+		if full.UseWorktree {
+			res.WorktreeBranch = "plume/session-" + res.SessionID
+		}
+		out = res
 	case "start":
 		f.prompts[in.SessionID] = append(f.prompts[in.SessionID], in.Prompt)
 		f.models[in.SessionID] = in.Model
