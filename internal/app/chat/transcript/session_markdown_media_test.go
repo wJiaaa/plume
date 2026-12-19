@@ -34,6 +34,14 @@ type mediaLightbox struct {
 	title string
 }
 
+// mediaPage 记一次「按整段正文收图」打开的大图：root 是解析相对路径的目录，doc 是交过去的整段正文。
+type mediaPage struct {
+	root  string
+	doc   string
+	url   string
+	title string
+}
+
 type mediaEnv struct {
 	app        *state.App
 	host       *Host
@@ -41,6 +49,7 @@ type mediaEnv struct {
 	sid        string
 	previews   []mediaPreview
 	lightboxes []mediaLightbox
+	pages      []mediaPage
 }
 
 func newMediaEnv(t *testing.T) *mediaEnv {
@@ -66,6 +75,9 @@ func newMediaEnv(t *testing.T) *mediaEnv {
 		},
 		OpenMarkdownImageLightbox: func(_, _, cwd string, msgID int, url, title string) {
 			env.lightboxes = append(env.lightboxes, mediaLightbox{cwd: cwd, msgID: msgID, url: url, title: title})
+		},
+		OpenDocumentMarkdownImageLightbox: func(root, doc, url, title string) {
+			env.pages = append(env.pages, mediaPage{root: root, doc: doc, url: url, title: title})
 		},
 	}}
 	for _, name := range []string{"main.go", "demo.mp4"} {
@@ -115,21 +127,23 @@ func TestSessionMarkdownVideoLinkOpensPreview(t *testing.T) {
 	}
 }
 
+// 点开回复里的一张图，要把整段回复交给看大图：按成员会话的工作目录收齐这条回复里的全部图，像主对话那样能左右翻。
 func TestSessionMarkdownImageOpensLightbox(t *testing.T) {
 	env := newMediaEnv(t)
+	const reply = "![现场截图](shot.png)\n\n![第二张](two.png)"
 	var opts *uimd.Options
 	tt := ui.NewTester(func() {
-		opts = SessionMarkdownOptions(env.app, env.host, env.sid, env.dir, false)
-		uimd.View("![现场截图](shot.png)", opts).Key("media-md")
+		opts = SessionMarkdownOptions(env.app, env.host, env.sid, env.dir, false, func() string { return reply })
+		uimd.View(reply, opts).Key("media-md")
 	}, 640, 240)
 	tt.Frame()
 	if opts == nil || opts.OpenImage == nil || opts.LoadImage == nil {
 		t.Fatal("群聊正文的 Markdown 选项没挂上主对话的图片加载与看大图")
 	}
-	opts.OpenImage(uimd.ImageInfo{URL: "shot.png", Alt: "现场截图"})
-	want := mediaLightbox{cwd: env.dir, msgID: 0, url: "shot.png", title: "现场截图"}
-	if len(env.lightboxes) != 1 || env.lightboxes[0] != want {
-		t.Fatalf("点图片应按该成员会话的工作目录打开大图：got=%+v want=%+v", env.lightboxes, want)
+	opts.OpenImage(uimd.ImageInfo{URL: "two.png", Alt: "第二张"})
+	want := mediaPage{root: env.dir, doc: reply, url: "two.png", title: "第二张"}
+	if len(env.pages) != 1 || env.pages[0] != want || len(env.lightboxes) != 0 {
+		t.Fatalf("点图片应按整段回复打开大图：pages=%+v lightboxes=%+v want=%+v", env.pages, env.lightboxes, want)
 	}
 	tt.Close()
 }
