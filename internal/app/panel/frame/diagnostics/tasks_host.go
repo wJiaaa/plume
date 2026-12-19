@@ -40,6 +40,9 @@ type TasksHost struct {
 	// 每张卡片标上 SessionLabel 给的来源。为 nil 时照旧只看一个会话、按状态筛。
 	Sources      func() []JobSource
 	SessionLabel func(sessionID string) string
+	// Terminals 非空时另列一组「终端」：汇总的各会话开着的终端，和任务一样按来源筛；BuildTerminal 在展开的卡片里内嵌面板标签 tabID 的终端。
+	Terminals     func() []TerminalItem
+	BuildTerminal func(tabID int)
 
 	// OnDiscoverEndpoints 在面板打开时按需触发一次端口发现（仅在面板打开且尚未发现或点击刷新时调用）。
 	OnDiscoverEndpoints func(sessionID string, jobs []bgjobs.JobSnapshot)
@@ -84,6 +87,13 @@ func (h TasksHost) aggregate() bool { return h.Sources != nil }
 func (h TasksHost) currentSources() []JobSource {
 	if h.Sources != nil {
 		return h.Sources()
+	}
+	return nil
+}
+
+func (h TasksHost) currentTerminals() []TerminalItem {
+	if h.Terminals != nil {
+		return h.Terminals()
 	}
 	return nil
 }
@@ -179,6 +189,7 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 		_ = bridge.rev.Get()
 		return peekJob(host, id)
 	}
+	terms := newTerminalList(st, host, bridge)
 	lookupSub := func(id string) (statediag.SubagentItem, bool) {
 		_ = bridge.rev.Get()
 		for _, sub := range host.currentSubagents() {
@@ -210,7 +221,7 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 
 		isEmpty := ui.NewMemo(func() bool {
 			_ = bridge.rev.Get()
-			total := len(runningJobIDs.Get()) + len(endedJobIDs.Get()) + len(runningSubIDs.Get()) + len(endedSubIDs.Get())
+			total := len(runningJobIDs.Get()) + len(endedJobIDs.Get()) + len(runningSubIDs.Get()) + len(endedSubIDs.Get()) + len(terms.ids.Get())
 			return total == 0 && host.currentLoadError() == ""
 		})
 
@@ -249,6 +260,8 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 									})
 								})
 						})
+
+						buildTerminalGroup(st, host, bridge, terms, ic)
 
 						ui.Show(func() bool { return len(endedJobIDs.Get())+len(endedSubIDs.Get()) > 0 }, func() {
 							buildTaskGroup("ended", locales.DiagJobEnded,

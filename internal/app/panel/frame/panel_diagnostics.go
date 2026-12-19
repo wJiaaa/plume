@@ -11,12 +11,15 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	diagpanel "plume/internal/app/panel/frame/diagnostics"
+	"plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
 	corediag "plume/internal/core/agent/runtime/diagnostics"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 )
 
 func (c *Controller) openSingletonDiagTab(kind state.PanelTabKind) {
@@ -96,9 +99,12 @@ func (c *Controller) tasksHost(shown bool) diagpanel.TasksHost {
 	listJobs := func() []bgjobs.JobSnapshot { return panelJobs(c.app, curSID()) }
 	var sources func() []diagpanel.JobSource
 	var sessionLabel func(string) string
+	var terms func() []diagpanel.TerminalItem
+	var buildTerm func(int)
 	if state.IsPanelScopeKey(curSID()) {
 		sources = func() []diagpanel.JobSource { return scopeJobSources(c.app) }
 		sessionLabel = func(sid string) string { return scopeSessionLabel(c.app, sid) }
+		terms, buildTerm = c.scopeTerminals, c.buildScopeTerminal
 	}
 	openFile := c.app.Host.OpenLocalPathChecked
 	return diagpanel.TasksHost{
@@ -110,6 +116,8 @@ func (c *Controller) tasksHost(shown bool) diagpanel.TasksHost {
 		Subagents:           func() []diagpanel.SubagentItem { return c.collectSubagentItems(curSID()) },
 		Sources:             sources,
 		SessionLabel:        sessionLabel,
+		Terminals:           terms,
+		BuildTerminal:       buildTerm,
 		Revision:            c.app.Signals.Signal(kit.DomainPanel),
 		OnDiscoverEndpoints: c.discoverJobEndpointsAsync,
 		OnStopJob: func(_, jobID string, force bool) error {
@@ -185,6 +193,56 @@ func scopeJobSources(a *state.App) []diagpanel.JobSource {
 		}
 	}
 	return out
+}
+
+// scopeTerminals 列出借用作用域里此刻属于声明插件的会话开着的终端，按会话、再按标签顺序；拆到独立窗口的不算，
+// 那边自己显示。成员会话在后台跑，它的终端（例如工作树初始化脚本）不汇总到这里就没处看。
+func (c *Controller) scopeTerminals() []diagpanel.TerminalItem {
+	if c.host == nil || c.host.Terminal == nil {
+		return nil
+	}
+	m := locales.In(locales.ActiveLocale())
+	var out []diagpanel.TerminalItem
+	for _, ss := range c.app.PanelScopeSessions() {
+		for _, ref := range c.scopeTerminalRefs(ss.ID) {
+			out = append(out, diagpanel.TerminalItem{
+				TabID:     ref.ID,
+				SessionID: ss.ID,
+				Title:     c.TabLabelFor(ref, m),
+				Running:   terminal.NeedsCloseConfirm(c.app, c.host.Terminal, ref.ID),
+			})
+		}
+	}
+	return out
+}
+
+// buildScopeTerminal 在汇总的终端卡片里内嵌面板标签 tabID 的终端；这个终端已经关掉或不在作用域里时不画。
+func (c *Controller) buildScopeTerminal(tabID int) {
+	if c.host == nil || c.host.Terminal == nil {
+		return
+	}
+	for _, ss := range c.app.PanelScopeSessions() {
+		for _, ref := range c.scopeTerminalRefs(ss.ID) {
+			if ref.ID == tabID {
+				terminal.BuildTerminalPaneLive(c.app, c.host.Terminal, ref, nil)
+				return
+			}
+		}
+	}
+}
+
+func (c *Controller) scopeTerminalRefs(sessionID string) []statewf.PanelTabRef {
+	layout := c.layouts[sessionID]
+	if layout == nil {
+		return nil
+	}
+	var refs []statewf.PanelTabRef
+	for _, ref := range layout.Tabs {
+		if ref.Kind == string(state.PanelTerminal) {
+			refs = append(refs, ref)
+		}
+	}
+	return refs
 }
 
 // scopeSessionLabel 返回借用作用域里会话 sessionID 给用户看的来源（例如「拍档 · 项目」）；不在作用域里时为空。

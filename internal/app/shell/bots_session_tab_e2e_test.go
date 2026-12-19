@@ -3,6 +3,7 @@
 package shell
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -101,6 +102,14 @@ func TestBotsAwaitingApprovalOpensSessionTabAndApproves(t *testing.T) {
 		allow = info
 		return ok
 	})
+	if dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS")); dir != "" {
+		dumpBotsLightDark(t, h, dir, "bots-panel-approval")
+		info, ok := h.tester.AccessByRole(ui.RoleButton, m.ApprovalAllowOnce())
+		if !ok {
+			t.Fatal("换过主题后审批横幅应还在")
+		}
+		allow = info
+	}
 	// 审批只在页签里出现一次：页签认领了这个会话的审批，底部的全局审批条不再重复显示。
 	allows := 0
 	for _, info := range h.tester.AccessAll() {

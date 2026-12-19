@@ -183,7 +183,7 @@ func (a *view) buildRowHoverCard(
 			return rowCardContentKey{id: id, locale: c.Locale(), card: card}
 		}, func(k rowCardContentKey) {
 			if k.id != "" {
-				renderRowHoverCardBody(k.card, c.Now(), locales.In(k.locale), ink, inkMuted, inkFaint)
+				renderRowHoverCardBody(k.card, kit.WallNow(c), locales.In(k.locale), ink, inkMuted, inkFaint)
 			}
 		})
 	})

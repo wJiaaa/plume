@@ -1,0 +1,201 @@
+// bots_group_panel_terminals_test.go 真渲染验证群面板的「后台任务」把各拍档会话开着的终端也汇总进来：标「拍档 · 项目」，
+// 前台跑着进程的默认展开并内嵌这个终端，能按拍档筛。设置 PLUME_DUMP_BOTS_GROUP_SHOTS=<目录> 时另存右侧面板的浅深色截图。
+package shell
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	panelframe "plume/internal/app/panel/frame"
+	"plume/internal/app/panel/terminal"
+	"plume/internal/core/agent/runtime/bgjobs"
+	"plume/internal/infra/locales"
+)
+
+func TestBotsGroupPanelAggregatesMemberTerminals(t *testing.T) {
+	m := locales.In("zh-Hans")
+	h := newHarness(t)
+	call, modelID := openBotsShell(t, h)
+	root := t.TempDir()
+	alpha, beta := filepath.Join(root, "alpha"), filepath.Join(root, "beta")
+	for _, dir := range []string{alpha, beta} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# demo\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newBot := func(name, avatar string) string {
+		var res struct {
+			Bot struct {
+				ID string `json:"id"`
+			} `json:"bot"`
+		}
+		call("bots.create", map[string]any{"name": name, "avatar": avatar, "model": modelID, "memoryOff": true}, &res)
+		if res.Bot.ID == "" {
+			t.Fatalf("建拍档 %s 没拿到 ID", name)
+		}
+		return res.Bot.ID
+	}
+	fox, cat := newBot("小狐", "fox"), newBot("小猫", "cat")
+	var created struct {
+		Group botsGroupView `json:"group"`
+	}
+	call("bots.groups.create", map[string]any{
+		"name": "面板群", "members": []string{fox, cat}, "owner": fox,
+		"projects": []map[string]any{{"dir": alpha}, {"dir": beta}},
+	}, &created)
+	g := created.Group
+	var foxSID string
+	for _, mem := range g.Members {
+		if mem.BotID == fox {
+			foxSID = mem.SessionID
+		}
+	}
+	if g.ID == "" || foxSID == "" || len(g.Projects) != 2 {
+		t.Fatalf("建群应带两个项目并给成员开会话：%+v", g)
+	}
+	h.applyUntil("群出现在左栏", func() bool {
+		h.tester.Frame()
+		return h.tester.HasText("面板群")
+	})
+	if err := h.tester.Click("面板群"); err != nil {
+		t.Fatal(err)
+	}
+	h.applyUntil("群页借用右侧面板", func() bool {
+		h.tester.Frame()
+		return h.app.PanelSessionID() != h.app.CurrentID
+	})
+
+	// 小猫在 alpha 里回一句，开出它在这个项目里的会话。
+	h.model = &scriptedModel{next: make(chan string, 1)}
+	h.model.next <- "看过了。"
+	close(h.model.next)
+	call("bots.group.send", map[string]any{"id": g.ID, "text": "@小猫 看看 alpha 项目"}, nil)
+	deadline := time.Now().Add(8 * time.Second)
+	h.applyUntil("小猫的回复进群", func() bool {
+		h.tester.Frame()
+		var msgs struct {
+			Messages []struct {
+				Author string `json:"author"`
+				Text   string `json:"text"`
+			} `json:"messages"`
+		}
+		call("bots.group.messages", map[string]any{"id": g.ID}, &msgs)
+		for _, msg := range msgs.Messages {
+			if msg.Author == cat && msg.Text != "" {
+				return true
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("等不到小猫的回复进群：%+v", msgs.Messages)
+		}
+		return false
+	})
+	catSID := botsProjectSession(t, call, g.ID, cat, alpha)
+
+	// 两位拍档的会话各开一个终端：小猫在 alpha 里跑着 dev（脚本把终端标题设成前台程序，像真的 shell 那样），
+	// 小狐在自己的目录里留一个跑完的初始化脚本。测试替身的终端都从数据目录起步，脚本放那里。
+	devScript := "printf '\\033]0;npm run dev\\007'\necho '  VITE ready in 312 ms'\necho '  Local: http://localhost:5173/'\nsleep 60\n"
+	if err := os.WriteFile(filepath.Join(h.app.DataDir, "dev.sh"), []byte(devScript), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runner, ok := h.app.RT.Ext.TermExec.(interface {
+		RunFromUIWithExit(ctx context.Context, opts bgjobs.TerminalRunOptions, onExit func(tabID string, exitCode int)) (bgjobs.TerminalRunResult, error)
+	})
+	if !ok {
+		t.Fatal("托管终端执行器应能在 UI 线程直接派发")
+	}
+	for _, opts := range []bgjobs.TerminalRunOptions{
+		{SessionID: catSID, CWD: alpha, Title: "dev", Command: "sh dev.sh"},
+		{SessionID: foxSID, CWD: root, Title: "init", Command: "echo ready"},
+	} {
+		if _, err := runner.RunFromUIWithExit(context.Background(), opts, nil); err != nil {
+			t.Fatalf("给 %s 开终端失败：%v", opts.SessionID, err)
+		}
+	}
+	var catTab, foxTab int
+	h.applyUntil("两个终端开好", func() bool {
+		if ids := h.app.panels.terminal.SessionTerminalTabIDs(catSID); len(ids) == 1 {
+			catTab = ids[0]
+		}
+		if ids := h.app.panels.terminal.SessionTerminalTabIDs(foxSID); len(ids) == 1 {
+			foxTab = ids[0]
+		}
+		return catTab > 0 && foxTab > 0
+	})
+	job, err := h.app.RT.Ext.BgJobs.Launch(bgjobs.LaunchRequest{
+		SessionID: catSID, Kind: bgjobs.KindCommand, Command: "sleep 60", Description: "监听构建", CWD: alpha,
+	})
+	if err != nil {
+		t.Fatalf("给小猫起后台任务失败：%v", err)
+	}
+	t.Cleanup(func() { _ = h.app.RT.Ext.BgJobs.Kill(job.ID, true) })
+
+	panelframe.OpenTasksPanel(&h.app.App, &h.app.panels.frame, "")
+	for range 40 {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+	}
+	h.applyUntil("群面板的后台任务列出两位拍档的终端", func() bool {
+		h.tester.Frame()
+		return h.tester.HasText(m.PanelTerminalTitle()) && h.tester.HasText("小猫 · alpha") && h.tester.HasText("init")
+	})
+	if !h.tester.HasText("监听构建") {
+		t.Fatalf("后台任务照样汇总：%v", h.tester.Texts())
+	}
+	// 小猫的 dev 跑着进程：标题带上前台程序名，默认展开，终端就画在卡片里；小狐的初始化脚本已跑完，收着。
+	shown := func(tabID int) bool {
+		handle := terminal.TabHandle(&h.app.panels.terminal, tabID)
+		return handle != nil && handle.Valid()
+	}
+	h.applyUntil("跑着进程的终端默认展开", func() bool {
+		h.tester.Frame()
+		return h.tester.HasText("dev · npm") && shown(catTab)
+	})
+	if shown(foxTab) {
+		t.Fatal("空闲的终端默认应收着，不内嵌")
+	}
+
+	if dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS")); dir != "" {
+		dumpBotsLightDark(t, h, dir, "bots-panel-tasks")
+		picker, ok := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
+		if !ok {
+			t.Fatalf("群面板顶部应有项目切换：%v", h.tester.Texts())
+		}
+		h.tester.ClickAt(picker.Bounds.Center())
+		h.applyUntil("项目菜单列出两个项目", func() bool {
+			h.tester.Frame()
+			_, a := h.tester.AccessByRole(ui.RoleMenuItem, "alpha")
+			_, b := h.tester.AccessByRole(ui.RoleMenuItem, "beta")
+			return a && b
+		})
+		dumpBotsLightDark(t, h, dir, "bots-panel-projects")
+		h.tester.ClickAt(picker.Bounds.Center())
+		h.settle()
+	}
+
+	// 和任务共用来源筛选：选「小狐」只剩它的终端。
+	filter, ok := h.tester.AccessByRole(ui.RoleButton, m.DiagFilter())
+	if !ok {
+		t.Fatalf("汇总时顶部应有来源筛选：%v", h.tester.Texts())
+	}
+	h.tester.ClickAt(filter.Bounds.Center())
+	h.tester.Frame()
+	item, ok := h.tester.AccessByRole(ui.RoleMenuItem, "小狐")
+	if !ok {
+		t.Fatalf("来源菜单应列出小狐：%v", h.tester.Texts())
+	}
+	h.tester.ClickAt(item.Bounds.Center())
+	h.applyUntil("按拍档筛后只剩小狐的终端", func() bool {
+		h.tester.Frame()
+		return h.tester.HasText("init") && !h.tester.HasText("小猫 · alpha")
+	})
+}

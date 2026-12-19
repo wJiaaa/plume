@@ -79,6 +79,8 @@ type JobsPanelState struct {
 	SelectedJobID string
 	ExpandedJobs  map[string]bool
 	Outputs       map[string]*JobOutputCache
+	// TermOpen 记下用户在汇总的终端卡片上点出来的展开状态（按面板标签 ID）；没点过的跟默认走，见 TerminalExpanded。
+	TermOpen map[int]bool
 
 	FullLogDrawerOpen bool
 	FullLogJobID      string
@@ -143,6 +145,7 @@ func (s *JobsPanelState) ResetForSession(sessionID string) {
 	s.Source = ""
 	s.SelectedJobID = ""
 	s.ExpandedJobs = map[string]bool{}
+	s.TermOpen = nil
 	s.Outputs = map[string]*JobOutputCache{}
 	s.CloseFullLog()
 	s.Endpoints = map[string][]bgjobs.ServiceEndpoint{}
@@ -181,6 +184,30 @@ func (s *JobsPanelState) IsExpanded(jobID string) bool {
 		return false
 	}
 	return s.ExpandedJobs[jobID]
+}
+
+// TerminalExpanded 报告汇总里面板标签 tabID 的终端卡片此刻是否展开：用户点过就按点的；没点过时前台有进程在跑才展开，
+// 跑着的终端直接看得到输出，空闲的收起来不占地方。
+func (s *JobsPanelState) TerminalExpanded(tabID int, running bool) bool {
+	if s != nil {
+		if open, ok := s.TermOpen[tabID]; ok {
+			return open
+		}
+	}
+	return running
+}
+
+// ToggleTerminal 把终端卡片 tabID 切到和此刻相反的展开状态并记住，返回切换后是否展开。
+func (s *JobsPanelState) ToggleTerminal(tabID int, running bool) bool {
+	if s == nil || tabID <= 0 {
+		return false
+	}
+	open := !s.TerminalExpanded(tabID, running)
+	if s.TermOpen == nil {
+		s.TermOpen = map[int]bool{}
+	}
+	s.TermOpen[tabID] = open
+	return open
 }
 
 // OutputCacheFor 返回指定任务的输出缓存槽位，不存在时自动创建。
