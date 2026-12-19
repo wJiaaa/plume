@@ -196,6 +196,7 @@ func TestMainChatSwitchToFullAccessMidTurn(t *testing.T) {
 		cardID = h.app.AgentRuntime.Approvals[0].Req.ID
 		return h.tester.HasText(m.ApprovalAllowOnce())
 	})
+	dumpSwitchShot(t, h, "main-switch-before")
 	switchToFullAccess(t, h, m.SettingsPermissionAsk())
 	h.applyUntil("卡消失、这一轮收尾", func() bool {
 		h.tester.Frame()
@@ -214,5 +215,15 @@ func TestMainChatSwitchToFullAccessMidTurn(t *testing.T) {
 		if raw, err := os.ReadFile(filepath.Join(c.dir, name)); err != nil || string(raw) != "ok" {
 			t.Fatalf("%s 应由命令真的写出，got=%q err=%v", name, string(raw), err)
 		}
+	}
+	dumpSwitchShot(t, h, "main-switch-after-full")
+}
+
+// dumpSwitchShot 在设了 PLUME_DUMP_BOTS_GROUP_SHOTS 时按当前主题存一张图，给切档前后对比用。
+func dumpSwitchShot(t *testing.T, h *harness, name string) {
+	t.Helper()
+	if dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS")); dir != "" {
+		h.settle()
+		dumpMenuShot(t, dir, name+"-"+dumpTheme(), h.tester)
 	}
 }

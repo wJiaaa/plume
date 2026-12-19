@@ -626,6 +626,7 @@ func TestBotsGroupSwitchToFullAccessRejudgesPerPartner(t *testing.T) {
 		return chattools.HasPendingApprovalForSession(&h.app.App, g.catSID) && chattools.HasPendingApprovalForSession(&h.app.App, g.foxSID)
 	})
 	h.settle()
+	g.dump("bots-switch-before")
 	switchToFullAccess(t, h, "")
 	g.waitTurnDone("小猫的卡撤下、命令跑完", g.catSID)
 	if !g.ranCommand(g.catSID) {
@@ -641,12 +642,47 @@ func TestBotsGroupSwitchToFullAccessRejudgesPerPartner(t *testing.T) {
 	if all := g.buttons(m.ApprovalAllowOnce()); len(all) != 1 || h.tester.HasExactText(m.ApprovalQueuedMore(1)) {
 		t.Fatalf("应只剩小狐的一张卡、不再标剩余：允许按钮 %d 个，texts=%q", len(all), h.tester.Texts())
 	}
+	g.dump("bots-switch-after-full")
 	deny, ok := h.tester.AccessByRole(ui.RoleButton, m.ApprovalDeny())
 	if !ok {
 		t.Fatal("小狐的卡上应有「拒绝」")
 	}
 	h.tester.ClickAt(deny.Bounds.Center())
 	g.waitTurnDone("小狐收尾", g.foxSID)
+}
+
+// TestBotsGroupSwitchToAutoBlocksRiskyCommand 群里拍档等批准一条危险命令时用户切到「帮我批准」：卡撤下，
+// 命令不执行，工具行写「已拦下」和原因，这一轮照常收尾。
+func TestBotsGroupSwitchToAutoBlocksRiskyCommand(t *testing.T) {
+	g := openApprovalGroup(t)
+	h, m := g.h, g.m
+	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+		return &approvalTestModel{command: "git push --force origin main", reply: groupReply}
+	}
+	g.send("@小猫 推一下")
+	g.waitCard("群输入框上方出现请求卡")
+	h.settle()
+	g.dump("bots-switch-auto-before")
+	chattools.RequestPermissionModeChange(&h.app.App, &h.app.chat.tools, agent.PermissionAuto)
+	g.waitTurnDone("卡撤下、这一轮收尾", g.catSID)
+	if chattools.HasPendingApprovalForSession(&h.app.App, g.catSID) || g.ranCommand(g.catSID) {
+		t.Fatal("切到帮我批准后危险命令应被拦下：卡撤下、命令不跑")
+	}
+	blocked := m.ToolSummaryBlocked("")
+	h.applyUntil("工具行写着已拦下", func() bool {
+		h.tester.Frame()
+		for _, text := range h.tester.Texts() {
+			if strings.HasPrefix(text, blocked) {
+				return true
+			}
+		}
+		return false
+	})
+	h.applyUntil("群里这一轮收尾", func() bool {
+		h.tester.Frame()
+		return !h.tester.HasExactText(m.BotsJobRunning())
+	})
+	g.dump("bots-switch-after-auto")
 }
 
 // assertMonotonicShrink 断言逐帧宽度只减不增，且经历了中间帧（不是一步关上）。
