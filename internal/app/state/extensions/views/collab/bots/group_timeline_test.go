@@ -189,8 +189,24 @@ func TestGroupTimelineLiveFollowsLateSession(t *testing.T) {
 	host.setLive("gs-b000000000001", memberLive{Running: true, AwaitingApproval: true})
 	e.settle()
 	e.clickAccess(ui.RoleButton, locales.In("zh-Hans").BotsStatusAwaiting())
-	if spec := host.requests["bots-requests-"+gid]; spec.Prefer == nil || ui.Untrack(spec.Prefer) != "gs-b000000000001" {
+	spec := host.requests["bots-requests-"+gid]
+	if spec.Prefer == nil || ui.Untrack(spec.Prefer) != "gs-b000000000001" {
 		t.Fatalf("「等你确认」应把后来开好的那个会话的请求排到最前：%+v", host.requests)
+	}
+	// 这位的请求处理完就回到先来后到：他再来新请求时不再自动插到最前，再点一次才排前。
+	host.setLive("gs-b000000000001", memberLive{Running: true})
+	e.settle()
+	if got := ui.Untrack(spec.Prefer); got != "" {
+		t.Fatalf("不再等确认后应回到先来后到，实际仍优先 %q", got)
+	}
+	host.setLive("gs-b000000000001", memberLive{Running: true, AwaitingApproval: true})
+	e.settle()
+	if got := ui.Untrack(spec.Prefer); got != "" {
+		t.Fatalf("同一位又来新请求时应按先来后到排，实际优先 %q", got)
+	}
+	e.clickAccess(ui.RoleButton, locales.In("zh-Hans").BotsStatusAwaiting())
+	if got := ui.Untrack(host.requests["bots-requests-"+gid].Prefer); got != "gs-b000000000001" {
+		t.Fatalf("再点「等你确认」应重新排到最前，实际 %q", got)
 	}
 	e.clickAccess(ui.RoleButton, locales.In("zh-Hans").BotsViewProcess())
 	if len(host.panelTabs) != 1 || host.panelTabs[0].Key != "gs-b000000000001" {

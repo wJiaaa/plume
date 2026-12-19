@@ -74,6 +74,8 @@ func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
 		list := pending.Get()
 		if len(list) == 0 {
 			if spec.Others {
+				// 别处的请求不在 pending 里，它到达、被认领或处理掉都只发这两路通知，这里也要订上，不然一直不刷新。
+				_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
 				if pa := a.unclaimedApproval(); pa != nil {
 					return sessionRequestsKey{reqID: pa.Req.ID, kind: pa.Kind, other: true}
 				}

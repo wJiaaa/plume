@@ -161,7 +161,9 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 			return
 		}
 		var continueAction, retryAction func()
-		if !tk.hasBgWork {
+		// 只读窗格只供查看：出错或停下时照样说明原因，但不放继续、重试。
+		readOnly := cp != nil && cp.Child.ReadOnly
+		if !tk.hasBgWork && !readOnly {
 			continueAction = func() {
 				if sid != "" && a.host.ContinueSession != nil {
 					a.host.ContinueSession(sid)
@@ -170,7 +172,7 @@ func (a *view) buildTranscriptTailLiveWithHandoffFor(
 				}
 			}
 		}
-		if !tk.aborted {
+		if !tk.aborted && !readOnly {
 			retryAction = func() {
 				a.app.RequestRetryConfirmation(paneID(cp), sid)
 			}

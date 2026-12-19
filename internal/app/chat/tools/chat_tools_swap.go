@@ -238,23 +238,32 @@ func toolWordsSwap(key string, read func() toolWordsState, fontSize float32, red
 				})
 				return
 			}
-			// 将主文案与句尾状态/增删行记号合入同一 RichText 段落：
-			// 1. 显式设置段落自身 FontSize，避免继承默认主题字号导致行框偏高与基线下沉；
-			// 2. +/− 符号以独立 posed run 抬升至数字中线，既不撑高行框又保持整句连贯可读。
-			ui.RichText(func() {
-				ui.Spans(func() []ui.Span { return same().words })
-				renderToolMarkRuns(c, pal, readMarks, fontSize)
-			}).Style(
-				s.FontSize(fontSize),
-				s.FontFeatures("tnum"),
-				opticalMargin,
-				s.Dynamic(func() s.Attr {
+			// 主文案和句尾记号分成两段：变窄时先缩短前面的命令或路径（至少留三个字宽），
+			// 「已拦下：原因」、失败、+N −M 这些记号最后才省略。两段各自显式设字号，行框不偏高、基线不下沉；
+			// +/− 符号仍以独立 posed run 抬升至数字中线。
+			wordsMin := ui.NewMemo(func() float32 {
+				words := same().words
+				if len(words) == 0 {
+					return 0
+				}
+				return min(c.ShapeRichText(words, baseStyle, 0).Width, fontSize*3)
+			})
+			fit := func(shrink float32, minW func() float32) s.Attr {
+				return s.Dynamic(func() s.Attr {
 					if moving.Get() {
 						return s.NoWrap(true)
 					}
-					return s.Of(s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-				}),
-			)
+					return s.Of(s.SingleLine(true), s.Shrink(shrink), s.MinWidth(minW()))
+				})
+			}
+			ui.RichText(func() {
+				ui.Spans(func() []ui.Span { return same().words })
+			}).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), opticalMargin, fit(1000, wordsMin.Get))
+			ui.Show(hasMarks, func() {
+				ui.RichText(func() {
+					renderToolMarkRuns(c, pal, readMarks, fontSize)
+				}).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), opticalMargin, fit(1, func() float32 { return 0 }))
+			})
 		})
 	})
 }

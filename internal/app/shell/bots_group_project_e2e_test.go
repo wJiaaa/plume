@@ -101,6 +101,8 @@ func TestBotsGroupProjectSessionOpensInProject(t *testing.T) {
 // openBotsShell 让拍档插件就绪、测试网关给出文本模型并挂上拍档页，返回调用页面 RPC 的函数与可用的模型 ID。
 func openBotsShell(t *testing.T, h *harness) (func(method string, args any, out any), string) {
 	t.Helper()
+	// 界面按中文跑，截图和用户在中文系统上看到的一致（开始页等按窗口语言出字的地方也是中文）。
+	h.tester.SetLocale("zh-Hans")
 	pluginRT := attachContractPluginsForCollabE2E(t, h)
 	h.applyUntil("拍档插件就绪", func() bool {
 		for _, e := range pluginRT.CatalogSnapshot() {

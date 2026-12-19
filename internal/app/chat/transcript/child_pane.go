@@ -455,6 +455,7 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 	}
 	chatPane.Composer.PlaceholderOverride = opts.Placeholder
 	chatPane.Child = pane.ChildHooks{
+		ReadOnly:           opts.ReadOnly,
 		SteerMode:          opts.SteerMode,
 		ComposerDisabled:   opts.ComposerDisabled,
 		ReadOnlyModelBadge: opts.ReadOnlyModelBadge,

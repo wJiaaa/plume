@@ -406,10 +406,10 @@ func (gc *groupConfig) buildProjectRow(r ui.Reader[theme.Palette], dir string) {
 				s.FontSize(theme.FontControl), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 			)
-			ui.Text(dir).Style(
+			ui.Text(display.ShortPath(dir, 72)).Style(
 				s.FontSize(theme.FontLabel), s.SingleLine(true), s.MinWidth(0),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-			)
+			).Tooltip(dir)
 		})
 		action.IconButton(action.IconSpec{
 			Key:      "bots-gcfg-pj-rm-" + gc.id + "-" + dir,
@@ -435,7 +435,7 @@ func (gc *groupConfig) buildProjectMenu(closeMenu func()) {
 		}
 		listed = true
 		overlay.MenuItem(overlay.MenuItemSpec{
-			Key: "bots-gcfg-project-opt-" + pj.ID, Title: pj.Name, Subtitle: pj.Path, Icon: icons.Folder,
+			Key: "bots-gcfg-project-opt-" + pj.ID, Title: pj.Name, Subtitle: display.ShortPath(pj.Path, 46), Tooltip: pj.Path, Icon: icons.Folder,
 			OnClick: func() {
 				closeMenu()
 				gc.addProject(groupProject{Dir: pj.Path, ID: pj.ID, Name: pj.Name})

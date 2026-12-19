@@ -3,6 +3,8 @@ package pane
 
 // ChildHooks 允许子会话宿主启用精简插话模式、禁用态输入框、只读模型徽章、隐藏权限切换以及消息流内自定义任务简报/报告尾。
 type ChildHooks struct {
+	// ReadOnly 为真时窗格只供查看：回复下面只留复制，出错或停下时也不放继续、重试，要接着干回宿主自己的界面里说。
+	ReadOnly           bool
 	SteerMode          bool
 	ComposerDisabled   bool
 	ReadOnlyModelBadge bool

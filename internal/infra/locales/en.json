@@ -4625,7 +4625,7 @@
   "botsGroupProjectAdd": "Add project",
   "botsGroupProjectRemove": "Remove {name}",
   "botsGroupProjectPick": "Choose another folder…",
-  "botsGroupProjectHint": "Partners read code and run commands in the project each task is about; projects mentioned in the group are added automatically.",
+  "botsGroupProjectHint": "Partners read code and run commands in the project each task is about; when the group mentions a new project, you'll be asked first.",
   "botsNoticeProjectAdded": "Added to projects: {name}",
   "botsNoticeProjectSuggest": "Add “{name}” to this group’s projects?",
   "botsNoticeProjectAccept": "Add",

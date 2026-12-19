@@ -69,13 +69,26 @@ func (cp *groupComposer) buildRequests() {
 	if requests == nil {
 		return
 	}
-	ws, c := cp.p.ws, cp.c
+	ws, c, deps := cp.p.ws, cp.c, cp.p.deps
+	// 点「等你确认」只把那位拍档眼下等着的请求排到最前；他不再等你确认后回到先来后到，
+	// 免得他之后再来的请求一直插在别人前面。再点一次（Seq 变了）重新排前。
+	lapsed := -1
 	requests(pluginsurface.RequestsSpec{
 		Key:        "bots-requests-" + c.gid,
 		SessionIDs: func() []string { return slices.Sorted(maps.Keys(ws.groupSessions(c))) },
 		Source:     func(sid string) string { return ws.groupSessions(c)[sid] },
-		Prefer:     func() string { return c.want.Get().SessionID },
-		Focus:      func() int { return c.want.Get().Seq },
+		Prefer: func() string {
+			w := c.want.Get()
+			if w.SessionID == "" || w.Seq == lapsed {
+				return ""
+			}
+			if !deps.live(w.SessionID).AwaitingApproval {
+				lapsed = w.Seq
+				return ""
+			}
+			return w.SessionID
+		},
+		Focus: func() int { return c.want.Get().Seq },
 		// 别的群里拍档等确认时也放在输入框上方，不让底部浮条压住输入框。
 		Others: true,
 	})

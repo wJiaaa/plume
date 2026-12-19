@@ -51431,7 +51431,7 @@ func (msgs Messages) BotsGroupProjectPick() string {
 	return Catalog.Format(msgs.locale, "botsGroupProjectPick", nil)
 }
 
-// BotsGroupProjectHint says "拍档在对应项目里看代码、跑命令，群里提到的新项目会自动加进来。"
+// BotsGroupProjectHint says "拍档在对应项目里看代码、跑命令，群里提到新项目时会先问你。"
 // in the language the app shows.
 //
 // 项目目录下拉下面的说明
@@ -51439,7 +51439,7 @@ func BotsGroupProjectHint() string {
 	return Catalog.Say("botsGroupProjectHint", nil)
 }
 
-// BotsGroupProjectHint says "拍档在对应项目里看代码、跑命令，群里提到的新项目会自动加进来。"
+// BotsGroupProjectHint says "拍档在对应项目里看代码、跑命令，群里提到新项目时会先问你。"
 // in the language of msgs.
 //
 // 项目目录下拉下面的说明

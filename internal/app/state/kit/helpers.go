@@ -4,10 +4,8 @@ package kit
 import (
 	"fmt"
 	"math"
-	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -17,6 +15,7 @@ import (
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -29,26 +28,8 @@ func ThemeOptionLabels(m locales.Messages) []string {
 	return []string{m.SettingsThemeSystem(), m.SettingsThemeLight(), m.SettingsThemeDark()}
 }
 
-var (
-	cachedHomeOnce sync.Once
-	cachedHomeDir  string
-)
-
-// ShortenHomePath 将用户主目录前缀折叠为 ~，便于在侧栏、工具栏与弹窗中简洁展示路径。
-func ShortenHomePath(p string) string {
-	cachedHomeOnce.Do(func() {
-		if h, err := os.UserHomeDir(); err == nil {
-			cachedHomeDir = h
-		}
-	})
-	if cachedHomeDir != "" && strings.HasPrefix(p, cachedHomeDir) {
-		rel := strings.TrimPrefix(p, cachedHomeDir)
-		if rel == "" || strings.HasPrefix(rel, string(filepath.Separator)) {
-			return "~" + rel
-		}
-	}
-	return p
-}
+// ShortenHomePath 将用户主目录前缀折叠为 ~，便于在侧栏、工具栏与弹窗中简洁展示路径（写法统一在 display.ShortPath）。
+func ShortenHomePath(p string) string { return display.ShortPath(p, 0) }
 
 // ShiftShortcutLabel 按平台生成带 Shift 修饰键的快捷键文案（macOS 为 ⇧⌘K，其余为 Ctrl+Shift+K）。
 func ShiftShortcutLabel(key string) string {

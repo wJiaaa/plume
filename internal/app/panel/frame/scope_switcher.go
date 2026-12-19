@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -98,19 +99,9 @@ func (it scopeProjectItem) subtitle(m locales.Messages) string {
 		parts = append(parts, m.WtSettingsStatusDirty(it.changes))
 	}
 	if len(parts) == 0 {
-		return shortScopePath(it.dir)
+		return display.ShortPath(it.dir, 30)
 	}
 	return strings.Join(parts, " · ")
-}
-
-// shortScopePath 是菜单里的项目路径：家目录写成 ~，太长时省略中间，保住开头和末尾的项目目录名。
-func shortScopePath(dir string) string {
-	const limit, head = 30, 12
-	p := []rune(kit.ShortenHomePath(dir))
-	if len(p) <= limit {
-		return string(p)
-	}
-	return string(p[:head]) + "…" + string(p[len(p)-(limit-head-1):])
 }
 
 // buildScopeProjectSwitcher 画项目切换器；面板没借给插件页、或作用域里没有项目时不占位。
@@ -167,11 +158,13 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap]) {
 		Radius:           primitive.RadiusSM,
 		Height:           24,
 		MaxWidth:         260,
-		Padding:          s.Padding(0, 6),
-		Active:           open.Get,
-		Expanded:         open.Get,
-		HasExpanded:      true,
-		Ref:              &anchor,
+		// 不跟页签一起被挤：空间不够时先压页签（页签能横向滚），这里始终看得到项目名和分支名。
+		ShrinkZero:  true,
+		Padding:     s.Padding(0, 6),
+		Active:      open.Get,
+		Expanded:    open.Get,
+		HasExpanded: true,
+		Ref:         &anchor,
 		OnClick: func() {
 			if !open.Peek() {
 				c.refreshScopeGit(snap.Peek(), true)
@@ -188,12 +181,6 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap]) {
 				ui.Show(func() bool { return cur().branch != "" }, func() {
 					ui.Icon(icons.GitBranch).Style(s.Width(11), s.Height(11), s.NoShrink(true), s.TextColor(muted))
 					ui.Text(func() string { return cur().branch }).Style(s.FontSize(11.5), s.SingleLine(true), s.MinWidth(0), s.TextColor(muted))
-				})
-				ui.Show(func() bool { return cur().changes > 0 }, func() {
-					ui.Text(func() string { return strconv.Itoa(cur().changes) }).
-						Tooltip(func() string { return locales.In(locales.ActiveLocale()).WtSettingsStatusDirty(cur().changes) }).
-						Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.NoShrink(true),
-							s.TextColor(theme.ColorOf(pal, func(p theme.Palette) s.Color { return p.Warning })))
 				})
 				action.DropdownChevron("panel-scope-project-chev", open.Get, 11, muted)
 			})

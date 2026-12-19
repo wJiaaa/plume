@@ -31,6 +31,7 @@ type approvalGroup struct {
 	call           func(method string, args any, out any)
 	gid            string
 	foxSID, catSID string
+	foxID, catID   string
 }
 
 func openApprovalGroup(t *testing.T) *approvalGroup {
@@ -53,6 +54,7 @@ func openApprovalGroup(t *testing.T) *approvalGroup {
 		return res.Bot.ID
 	}
 	fox, cat := newBot("小狐", "fox"), newBot("小猫", "cat")
+	g.foxID, g.catID = fox, cat
 	var created struct {
 		Group struct {
 			ID      string `json:"id"`
@@ -471,6 +473,57 @@ func TestBotsGroupApprovalQueuesTwoPartners(t *testing.T) {
 	}
 }
 
+// 别的群的拍档来要批准时，请求接到当前群的输入框上方，不浮在底部压住输入框；在这里批准，那边的命令照样执行。
+func TestBotsGroupApprovalFromOtherGroupAboveComposer(t *testing.T) {
+	g := openApprovalGroup(t)
+	h, m := g.h, g.m
+	var other struct {
+		Group struct {
+			ID      string `json:"id"`
+			Members []struct {
+				BotID     string `json:"botId"`
+				SessionID string `json:"sessionId"`
+			} `json:"members"`
+		} `json:"group"`
+	}
+	g.call("bots.groups.create", map[string]any{"name": "发布群", "members": []string{g.foxID, g.catID}, "owner": g.foxID}, &other)
+	otherSID := ""
+	for _, mem := range other.Group.Members {
+		if mem.BotID == g.foxID {
+			otherSID = mem.SessionID
+		}
+	}
+	if other.Group.ID == "" || otherSID == "" {
+		t.Fatalf("建第二个群应给小狐开会话：%+v", other.Group)
+	}
+	// 指针挪到群页空白处：发布群有了新动静会排到左栏最上面，指针留在那里会浮出它的预览卡。
+	h.tester.MoveTo(ui.Point{X: 700, Y: 300})
+	h.settle()
+	composerY := g.composer().Y
+	g.call("bots.group.send", map[string]any{"id": other.Group.ID, "text": "@小狐 跑一下"}, nil)
+	h.applyUntil("发布群的小狐在等批准", func() bool {
+		h.tester.Frame()
+		return chattools.HasPendingApprovalForSession(&h.app.App, otherSID)
+	})
+	g.waitCard("别的群的请求接到审批群输入框上方")
+	h.settle()
+	allow := g.buttons(m.ApprovalAllowOnce())
+	if len(allow) != 1 || !chattools.HasPendingApprovalForSession(&h.app.App, otherSID) {
+		t.Fatalf("发布群小狐的请求应在审批群里出一张卡：%d 张", len(allow))
+	}
+	if comp := g.composer(); allow[0].Bounds.Y+allow[0].Bounds.H > comp.Y || comp.Y != composerY {
+		t.Fatalf("别的群的请求应在输入框上方、不压住输入框：卡 %+v，输入框 %+v（原来 y=%.1f）", allow[0].Bounds, comp, composerY)
+	}
+	g.dump("bots-group-approval-other-group")
+
+	h.tester.ClickAt(allow[0].Bounds.Center())
+	g.assertCardLeaves(composerY)
+	g.waitTurnDone("发布群的小狐跑完", otherSID)
+	if !g.ranCommand(otherSID) {
+		t.Fatal("在审批群里批准后，发布群那条命令应真的执行")
+	}
+}
+
 func TestBotsGroupApprovalDenySkipsCommand(t *testing.T) {
 	g := openApprovalGroup(t)
 	h, m := g.h, g.m
@@ -707,5 +760,9 @@ func TestBotsGroupAutoBlocksRiskyWithoutCard(t *testing.T) {
 		}
 		return h.tester.HasText(blocked.Summary)
 	})
+	// 页签只读：回复下面只留复制，不放重试；要重来回到群里说。
+	if _, ok := h.tester.AccessByRole(ui.RoleButton, m.RetryConfirmButton()); ok {
+		t.Fatal("拍档页签是只读的，回复下面不应有「重试」")
+	}
 	g.dump("bots-group-auto-blocked-detail")
 }
