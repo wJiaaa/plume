@@ -95,10 +95,16 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 		out.Chat = h.chatRenderer(v, owner)
 	}
 	out.Markdown = h.markdownRenderer(owner)
-	out.TurnTools = func(key, sessionID string) {
-		if sid := strings.TrimSpace(sessionID); ownsLoaded(a, owner, sid) {
-			chattranscript.BuildSessionTurnTools(a, h.transcript, key, sid)
+	out.TurnTools = func(key, sessionID string, from, to int64) {
+		sid := strings.TrimSpace(sessionID)
+		if !ownsLoaded(a, owner, sid) {
+			return
 		}
+		// 重启后成员会话还没载入时在后台载入历史，回复完的消息才找得到自己那一轮的工具调用。
+		if a.Views[sid] == nil && h.sessions != nil {
+			h.sessions.ShowSession(sid)
+		}
+		chattranscript.BuildSessionTurnTools(a, h.transcript, key, sid, from, to)
 	}
 	out.Attachments = func(key string, paths []string) {
 		chattranscript.BuildSentAttachments(a, h.transcript, key, "", absolutePaths(paths))
@@ -258,7 +264,9 @@ func sessionLive(a *state.App, owner, sessionID string) pluginsurface.SessionLiv
 		msgs = view.Messages
 	}
 	meta := state.DeriveChildSessionLiveMeta(sid, a.AgentRuntime.Approvals, msgs)
-	live.AwaitingApproval, live.Activity = meta.WaitingApproval, meta.CurrentActivity
+	// 当前动作照主对话工具行的说法写，不用工具的内部名字（read、todo_write 这类）。
+	live.AwaitingApproval = meta.WaitingApproval
+	live.Activity = cmp.Or(chattranscript.SessionToolActivity(a, sid), meta.CurrentActivity)
 	for i := len(msgs) - 1; i >= 0; i-- {
 		msg := msgs[i]
 		if msg == nil {

@@ -46,6 +46,8 @@ type Host struct {
 	stewardGen       map[string]uint64
 	hoverOpenCancel  func()
 	hoverLeaveCancel func()
+	// rowCards 是插件侧栏行登记的悬停卡片内容，按行 Key 索引（见 RegisterRowCard）。
+	rowCards map[string]*rowCardEntry
 }
 
 func (h *Host) cancelHoverOpen() {

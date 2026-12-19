@@ -291,6 +291,10 @@
   "sidebarUnpinSessionLabel": "Unpin \"{title}\"",
   "sidebarArchiveSession": "Archive chat",
   "sidebarArchiveSessionLabel": "Archive chat \"{title}\"",
+  "sidebarRowPinLabel": "Pin \"{title}\"",
+  "sidebarRowArchiveLabel": "Archive \"{title}\"",
+  "sidebarRowUnarchive": "Unarchive",
+  "sidebarRowUnarchiveLabel": "Unarchive \"{title}\"",
   "sidebarSessionActions": "Chat actions",
   "sidebarSessionActionsLabel": "Actions for \"{title}\"",
   "sidebarProjectLabel": "Project {name}",
@@ -4201,6 +4205,7 @@
       }
     }
   },
+  "botsArchivedGroups": "Archived · {count}",
   "botsGroupReplying": "{name} is replying…",
   "@botsGroupReplying": {
     "placeholders": {

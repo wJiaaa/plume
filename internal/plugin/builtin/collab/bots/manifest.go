@@ -33,6 +33,8 @@ const (
 	RPCUpdate = "bots.update"
 	// RPCDelete 删除拍档记录并归档其私聊会话，目录保留在磁盘上。
 	RPCDelete = "bots.delete"
+	// RPCReorder 按左栏拖拽后的顺序重排拍档或群组：kind 为 bots 或 groups，ids 是那一段按新顺序排好的全部 ID。
+	RPCReorder = "bots.reorder"
 	// EventChanged 在拍档或群组记录变化后推送给其余已挂载界面，提示重新拉取列表。
 	EventChanged = "bots.changed"
 

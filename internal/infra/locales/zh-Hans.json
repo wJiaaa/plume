@@ -714,6 +714,31 @@
       }
     }
   },
+  "sidebarRowPinLabel": "置顶「{title}」",
+  "@sidebarRowPinLabel": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarRowArchiveLabel": "归档「{title}」",
+  "@sidebarRowArchiveLabel": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "sidebarRowUnarchive": "取消归档",
+  "sidebarRowUnarchiveLabel": "取消归档「{title}」",
+  "@sidebarRowUnarchiveLabel": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
   "sidebarSessionActions": "会话操作",
   "sidebarSessionActionsLabel": "「{title}」的会话操作",
   "@sidebarSessionActionsLabel": {
@@ -9705,6 +9730,14 @@
   "botsNewGroup": "新建群组",
   "botsGroupMembers": "{count} 位成员",
   "@botsGroupMembers": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "botsArchivedGroups": "已归档 · {count}",
+  "@botsArchivedGroups": {
     "placeholders": {
       "count": {
         "type": "int"

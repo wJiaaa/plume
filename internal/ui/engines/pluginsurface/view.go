@@ -106,8 +106,9 @@ type NativeHost struct {
 	// BackToBottom 在消息流容器底部渲染与主对话同款的「回到底部」浮钮：离底够远才出现，点按后同样滑回底部。
 	// 须放在包着滚动容器、可作为绝对定位参照的父节点里。
 	BackToBottom func(spec BackToBottomSpec)
-	// TurnTools 用主对话的工具卡片渲染会话这一轮的工具调用，随回复推进实时更新；会话不归本插件所有时不渲染。
-	TurnTools func(key, sessionID string)
+	// TurnTools 用主对话的工具卡片渲染会话里一轮的工具调用，随回复推进实时更新；会话不归本插件所有时不渲染。
+	// from、to 是这一轮的起止时间（Unix 毫秒）：取开始时间落在窗内的那一轮，from 为 0 时取最后一轮，to 为 0 时不设上限。
+	TurnTools func(key, sessionID string, from, to int64)
 	// Attachments 按主对话用户气泡的附件样式渲染一组本机文件（绝对路径）：图片点开看大图，其它文件点开预览。
 	Attachments func(key string, paths []string)
 	// Projects 列出 Plume 里的项目（名称与主目录），顺序与会话列表一致；响应式。
@@ -206,13 +207,45 @@ type SessionLive struct {
 type ListRowSpec struct {
 	Key       string
 	Title     func() string
-	Tooltip   func() string // 悬停提示，可空
+	Tooltip   func() string // 悬停提示，可空；给了 Card 时不用
 	Leading   func()        // 标题前的头像或图标，可空
 	Status    func() RowStatus
 	UpdatedAt func() int64      // 右侧相对时间的基准，Unix 毫秒；0 不显示
 	Selected  func() bool       // 可空
 	OnClick   func()            // 可空
 	OnMenu    func(at ui.Point) // 右键、菜单键与悬停「更多」按钮都走这里，可空
+	// Card 返回悬停卡片的内容，卡片的样子与弹出时机和会话行一致；可空，为空时不弹卡片。
+	Card func() ListRowCard
+	// Pinned 与 OnPin 都给出时，悬停浮出置顶按钮，点按时以相反的值调用 OnPin。
+	Pinned func() bool
+	OnPin  func(pinned bool)
+	// Archived 与 OnArchive 都给出时，悬停浮出归档按钮（已归档时是取消归档），点按时以相反的值调用 OnArchive。
+	Archived  func() bool
+	OnArchive func(archived bool)
+	// Drag 非 nil 时这一行可以在同组里拖拽排序，手感与会话行在项目里拖拽一致。
+	Drag *ListRowDrag
+}
+
+// ListRowCard 是侧栏行悬停卡片的内容，排版与会话行的悬停卡片一致。
+type ListRowCard struct {
+	Title string
+	// UpdatedAt 是标题右侧相对时间的基准，Unix 毫秒；0 不显示。
+	UpdatedAt int64
+	// Folder 是带文件夹图标的一行（例如所在项目），可空。
+	Folder string
+	// Summary 是最后一行浅色摘要，可空。
+	Summary string
+}
+
+// ListRowDrag 让侧栏行在同组里拖拽排序。
+type ListRowDrag struct {
+	// Group 是分组键，只在同组的行之间排序；同一插件的不同分段用不同的键。
+	Group string
+	// ID 是这一行在组里的 ID，IDs 返回同组按当前显示顺序排好的全部 ID。
+	ID  string
+	IDs func() []string
+	// OnReorder 在松手且位置变了时以新的顺序调用。
+	OnReorder func(ids []string)
 }
 
 // RowStatus 是侧栏行状态点的含义，颜色与会话行一致。

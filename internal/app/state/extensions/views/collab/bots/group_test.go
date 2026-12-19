@@ -85,6 +85,8 @@ func (g *groupFake) dispatch(b *fakeBridge, method string, raw json.RawMessage) 
 	_ = json.Unmarshal(raw, &req)
 	i := g.find(req.ID)
 	switch method {
+	case rpcReorder:
+		return g.reorder(b, raw)
 	case rpcGroupList:
 		res, err := json.Marshal(groupListResult{Groups: g.groups})
 		return res, err, true
@@ -171,6 +173,27 @@ func (g *groupFake) apply(rec *groupRecord, p groupPatch) {
 	if p.Projects != nil {
 		rec.Projects = slices.Clone(*p.Projects)
 	}
+	if p.Archived != nil {
+		rec.Archived = *p.Archived
+	}
+}
+
+// reorder 模拟插件按左栏拖拽后的顺序写位置。
+func (g *groupFake) reorder(b *fakeBridge, raw json.RawMessage) (json.RawMessage, error, bool) {
+	var req struct {
+		Kind string   `json:"kind"`
+		IDs  []string `json:"ids"`
+	}
+	_ = json.Unmarshal(raw, &req)
+	for n, id := range req.IDs {
+		if i := b.find(id); req.Kind == rpcReorderBots && i >= 0 {
+			b.bots[i].Order = n + 1
+		}
+		if i := g.find(id); req.Kind == rpcReorderGroups && i >= 0 {
+			g.groups[i].Order = n + 1
+		}
+	}
+	return json.RawMessage(`{"ok":true}`), nil, true
 }
 
 // confirmProject 模拟插件回答项目询问：同意时加进列表并留一条「已加入」提示；两种回答都清掉待确认项。

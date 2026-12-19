@@ -263,6 +263,7 @@ func (rt *groupRuntime) trimRoundsLocked() {
 }
 
 // postMessage 追加群消息，并把最新一条的摘要记到群记录上供左栏显示；系统提示不算新消息，左栏预览、最后时间与未读都不变。
+// 用户发的消息还会把群从「已归档」里拿回来。
 func (p *botsPlugin) postMessage(ctx context.Context, host *pluginsdk.Host, groupID string, msg GroupMessage) (GroupMessage, error) {
 	msg, err := p.appendLog(groupID, msg)
 	if err != nil || msg.Author == AuthorSystem {
@@ -273,6 +274,9 @@ func (p *botsPlugin) postMessage(ctx context.Context, host *pluginsdk.Host, grou
 			return errors.New("stale")
 		}
 		g.LastSeq, g.LastAt = msg.Seq, msg.At
+		if msg.Author == AuthorUser {
+			g.Archived = false
+		}
 		if msg.Text != "" {
 			g.LastAuthor, g.LastPreview = msg.Author, previewOf(msg.Text)
 		}
