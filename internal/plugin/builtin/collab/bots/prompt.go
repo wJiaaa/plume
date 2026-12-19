@@ -26,6 +26,9 @@ type turnInput struct {
 	team    teamView // 团队上下文，见 team.go
 	place   jobPlace // 这次在哪干活，以及要它先问的候选项目
 	brief   string   // 非空时是项目会话手里已过时的身份说明的最新版，见 project.go
+	// worktree 非空时这次在自己的工作树里干活，是那棵工作树的分支；merge 表示这是群主的合回任务。
+	worktree string
+	merge    bool
 }
 
 func (in turnInput) english() bool {
@@ -117,6 +120,7 @@ func (in turnInput) render() string {
 		sb.WriteString("\n现在请回复这条消息：\n")
 	}
 	sb.WriteString(in.signed(in.trigger, maxMessageRunes))
+	sb.WriteString(in.mergeAsk())
 	if en {
 		sb.WriteString("\n\nWrite only what you want to post in the group, without your own name in front. To hand work to another member, @ their name in your reply.")
 	} else {

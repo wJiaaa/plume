@@ -329,9 +329,12 @@ func roundsFromLog(g Group, msgs []GroupMessage, live map[int64]Round, plans map
 // 还停在判断中的不算，那是以前的实例留下的，等 reconcile 收尾。
 func roundFromLog(g Group, msgs []GroupMessage, user GroupMessage, rp roundPlan) Round {
 	r := Round{Seq: user.Seq, Goal: previewOf(user.Text), At: user.At, Jobs: []ReplyJob{}}
-	session := func(botID, dir string) string {
+	session := func(botID, dir, branch string) string {
 		m, _ := g.member(botID)
 		seat, _ := m.seat(dir)
+		if own, ok := m.worktreeSeat(dir); ok && branch != "" {
+			seat = own
+		}
 		return seat.SessionID
 	}
 	for _, x := range msgs {
@@ -344,12 +347,12 @@ func roundFromLog(g Group, msgs []GroupMessage, user GroupMessage, rp roundPlan)
 		}
 		// 从日志还原的回复用负的消息序号当 ID：稳定、唯一，也不会和运行时递增的正 ID 撞上。
 		r.Jobs = append(r.Jobs, ReplyJob{
-			ID: -x.Seq, Round: user.Seq, BotID: x.Author, SessionID: session(x.Author, x.Project), Project: x.Project, Trigger: x.ReplyTo, By: x.By,
-			State: state, StartedAt: x.StartedAt, EndedAt: x.At, ReplySeq: x.Seq,
+			ID: -x.Seq, Round: user.Seq, BotID: x.Author, SessionID: session(x.Author, x.Project, x.Worktree), Project: x.Project,
+			Worktree: x.Worktree, Trigger: x.ReplyTo, By: x.By, State: state, StartedAt: x.StartedAt, EndedAt: x.At, ReplySeq: x.Seq,
 		})
 	}
 	for _, j := range rp.stopped {
-		j.SessionID = session(j.BotID, j.Project)
+		j.SessionID = session(j.BotID, j.Project, "")
 		r.Jobs = append(r.Jobs, j)
 	}
 	if rp.route != nil && rp.route.State != RouteJudging {
@@ -566,6 +569,11 @@ func (p *botsPlugin) resumeJobs(ctx context.Context, host *pluginsdk.Host, g Gro
 		job := &ReplyJob{
 			ID: rt.nextJob, Round: a.round, BotID: s.Bot, SessionID: s.Session, Project: s.Project, Trigger: s.Trigger, By: s.By,
 			State: JobRunning, QueuedAt: a.startAt, StartedAt: a.startAt, attempt: s.Attempt,
+		}
+		// 在自己工作树里干的照旧算隔离，干完照样交给群主合回。
+		if m, ok := g.member(s.Bot); ok {
+			job.Worktree = m.branchOf(s.Session)
+			job.isolate = job.Worktree != ""
 		}
 		round.jobs = append(round.jobs, job)
 		round.wakes[s.Bot]++
