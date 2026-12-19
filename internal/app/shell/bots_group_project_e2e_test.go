@@ -158,7 +158,7 @@ func samePath(a, b string) bool {
 }
 
 // TestBotsGroupProjectSessionFollowsPartnerPermission 验收拍档改了权限后，开着的项目会话下一轮就按新档位和全局取更严的：
-// 从 auto 收紧成 ask，下一轮是 ask；改回 auto 后跟着放回 auto，全局是 ask 时仍是 ask。
+// 从 auto 收紧成 ask，下一轮是 ask；改回跟随（全局 auto）跟着放回 auto；拍档 auto、全局 ask 时仍是 ask。
 func TestBotsGroupProjectSessionFollowsPartnerPermission(t *testing.T) {
 	h := newHarness(t)
 	call, modelID := openBotsShell(t, h)
@@ -221,12 +221,13 @@ func TestBotsGroupProjectSessionFollowsPartnerPermission(t *testing.T) {
 	if got := round(2); got != agent.PermissionAsk {
 		t.Fatalf("拍档收紧成 ask 后，下一轮应为 ask，got=%q", got)
 	}
-	call("bots.update", map[string]any{"id": cat, "permission": "auto"}, nil)
+	call("bots.update", map[string]any{"id": cat, "permission": ""}, nil)
 	if got := round(3); got != agent.PermissionAuto {
-		t.Fatalf("拍档改回 auto、全局 auto 时应跟着放回 auto，got=%q", got)
+		t.Fatalf("拍档改回跟随、全局 auto 时下一轮应放回 auto，got=%q", got)
 	}
+	call("bots.update", map[string]any{"id": cat, "permission": "auto"}, nil)
 	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
-	if got := sessionops.ResolveSessionBasePermission(&h.app.App, botsProjectSession(t, call, g.ID, cat, project)); got != agent.PermissionAsk {
+	if got := round(4); got != agent.PermissionAsk {
 		t.Fatalf("拍档 auto、全局 ask 时仍应为 ask，got=%q", got)
 	}
 }

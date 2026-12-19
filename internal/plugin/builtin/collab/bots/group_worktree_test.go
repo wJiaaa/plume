@@ -146,7 +146,7 @@ func TestGroupWithoutGitSharesProjectDirectory(t *testing.T) {
 }
 
 // TestGroupProjectSessionCarriesPartnerPermission 验证进项目干活时，开会话和每轮开轮都把拍档当时设的权限档位交给宿主：
-// 拍档改了设置，开着的项目会话下一轮就带新的；跟随全局的不填。
+// 拍档改了设置，开着的项目会话下一轮就带新的；跟随全局的给 full（拍档自己不加限制），改回跟随下一轮也带 full。
 func TestGroupProjectSessionCarriesPartnerPermission(t *testing.T) {
 	env := newGroupEnv(t, "A", "B")
 	setPerm := func(perm string) {
@@ -167,14 +167,16 @@ func TestGroupProjectSessionCarriesPartnerPermission(t *testing.T) {
 	for _, l := range launched(env)[base:] {
 		got[l.Title] = l.PermissionMode
 	}
-	if len(got) != 2 || got["攻关 · A · notes"] != PermissionAuto || got["攻关 · B · notes"] != "" {
-		t.Fatalf("A 的项目会话应带上它设的档位，B 跟随全局不填：%v", got)
+	if len(got) != 2 || got["攻关 · A · notes"] != PermissionAuto || got["攻关 · B · notes"] != "full" {
+		t.Fatalf("A 的项目会话应带上它设的档位，B 跟随全局给 full：%v", got)
 	}
 
-	// A 收紧成 ask：开着的项目会话下一轮开轮就带 ask。
-	setPerm(PermissionAsk)
-	env.send(g, "@A 再看看")
-	env.fake.finish(env.fake.awaitStart(t), "好")
+	// A 收紧成 ask：开着的项目会话下一轮开轮就带 ask；再改回跟随，下一轮带 full。
+	for _, perm := range []string{PermissionAsk, PermissionFollow} {
+		setPerm(perm)
+		env.send(g, "@A 再看看")
+		env.fake.finish(env.fake.awaitStart(t), "好")
+	}
 	seats := map[string]string{}
 	for _, m := range env.reload(g.ID).Members {
 		if seat, ok := m.seat(dir); ok {
@@ -184,7 +186,7 @@ func TestGroupProjectSessionCarriesPartnerPermission(t *testing.T) {
 	env.fake.mu.Lock()
 	aPerms, bPerms := slices.Clone(env.fake.perms[seats[env.bots["A"].ID]]), slices.Clone(env.fake.perms[seats[env.bots["B"].ID]])
 	env.fake.mu.Unlock()
-	if !slices.Equal(aPerms, []string{PermissionAuto, PermissionAsk}) || !slices.Equal(bPerms, []string{""}) {
+	if !slices.Equal(aPerms, []string{PermissionAuto, PermissionAsk, "full"}) || !slices.Equal(bPerms, []string{"full"}) {
 		t.Fatalf("每轮应带拍档当时的档位：A=%q B=%q", aPerms, bPerms)
 	}
 }
