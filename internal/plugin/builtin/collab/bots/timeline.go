@@ -25,6 +25,8 @@ const (
 	AuthorSystem = "system"
 	// NoticeProjectAdded 表示 Project 这个目录刚被自动加进群的工作项目。
 	NoticeProjectAdded = "project_added"
+	// NoticeProjectSuggest 表示 ReplyTo 那条用户消息只提到了 Project 这个还不在群里的项目，正等用户确认要不要加进来。
+	NoticeProjectSuggest = "project_suggest"
 
 	// StatusStopped 表示回复被用户停止，正文是停止前已经写出的部分。
 	StatusStopped = "stopped"
@@ -66,6 +68,9 @@ type GroupMessage struct {
 	// Notice 是系统提示的种类（见 Notice* 常量），只在 Author 为 AuthorSystem 时有，正文由界面按种类翻译。
 	Notice string `json:"notice,omitempty"`
 }
+
+// userOnly 判断消息是否只给用户看：等用户确认项目的提示不进拍档和群主的上下文。
+func (m GroupMessage) userOnly() bool { return m.Notice == NoticeProjectSuggest }
 
 func logRel(groupID string) string {
 	return groupsDirName + "/" + groupID + ".jsonl"

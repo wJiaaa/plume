@@ -120,7 +120,7 @@ func (p *botsPlugin) askOwner(ctx context.Context, host *pluginsdk.Host, g Group
 	}
 	var history []GroupMessage
 	for _, m := range msgs {
-		if m.Seq < trigger.Seq && m.Status != StatusFailed {
+		if m.Seq < trigger.Seq && m.Status != StatusFailed && !m.userOnly() {
 			history = append(history, m)
 		}
 	}

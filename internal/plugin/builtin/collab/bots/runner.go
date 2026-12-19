@@ -204,8 +204,16 @@ func (p *botsPlugin) rpcGroupSend(ctx context.Context, host *pluginsdk.Host, raw
 	if err != nil {
 		return SendResult{}, err
 	}
-	g, target := p.targetOf(ctx, host, g, recognizeProjects(text, atts, g.Projects, in.KnownProjects))
-	recipients := userRecipients(g, bots, text)
+	g, target, ok := p.projectTarget(ctx, host, g, msg, in.KnownProjects)
+	if !ok {
+		return SendResult{Message: msg, Recipients: []string{}}, nil
+	}
+	return SendResult{Message: msg, Recipients: p.dispatch(ctx, host, g, bots, msg, target)}, nil
+}
+
+// dispatch 为用户消息 msg 开一轮：@ 到的成员按 target 落位排队，谁都没 @ 时交给群主判断；返回 @ 到的成员。
+func (p *botsPlugin) dispatch(ctx context.Context, host *pluginsdk.Host, g Group, bots []Bot, msg GroupMessage, target roundTarget) []string {
+	recipients := userRecipients(g, bots, msg.Text)
 	p.mu.Lock()
 	rt := p.runtimeLocked(g.ID)
 	rt.concurrency = g.concurrency()
@@ -213,7 +221,7 @@ func (p *botsPlugin) rpcGroupSend(ctx context.Context, host *pluginsdk.Host, raw
 	for _, b := range bots {
 		rt.models[b.ID] = b.Model
 	}
-	round := &roundState{seq: msg.Seq, goal: previewOf(text), at: msg.At, wakes: map[string]int{}, target: target}
+	round := &roundState{seq: msg.Seq, goal: previewOf(msg.Text), at: msg.At, wakes: map[string]int{}, target: target}
 	rt.rounds = append(rt.rounds, round)
 	for _, id := range recipients {
 		rt.enqueueLocked(round, g, id, msg.Seq, AuthorUser, g.place(id, target))
@@ -238,7 +246,7 @@ func (p *botsPlugin) rpcGroupSend(ctx context.Context, host *pluginsdk.Host, raw
 	if len(recipients) == 0 {
 		recipients = []string{}
 	}
-	return SendResult{Message: msg, Recipients: recipients}, nil
+	return recipients
 }
 
 // trimRoundsLocked 只保留最近的若干轮，进行中的轮次不丢。
@@ -348,7 +356,7 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 		switch {
 		case m.Seq == job.Trigger:
 			in.trigger, found = m, true
-		case m.Seq < job.Trigger && m.Author != job.BotID && m.Status != StatusFailed:
+		case m.Seq < job.Trigger && m.Author != job.BotID && m.Status != StatusFailed && !m.userOnly():
 			in.history = append(in.history, m)
 		}
 	}

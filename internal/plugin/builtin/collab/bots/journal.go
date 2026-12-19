@@ -246,10 +246,11 @@ func (p *botsPlugin) roundPlans(groupID string, from int64) map[int64]roundPlan 
 	return out
 }
 
-// StateResult 是 bots.group.state 的返回值：最近若干轮的回复调度，旧到新。
+// StateResult 是 bots.group.state 的返回值：最近若干轮的回复调度，旧到新；有待确认的项目时带上它的提示序号和目录。
 type StateResult struct {
-	Rounds []Round `json:"rounds"`
-	Active bool    `json:"active"`
+	Rounds         []Round         `json:"rounds"`
+	Active         bool            `json:"active"`
+	PendingProject *PendingProject `json:"pendingProject,omitempty"`
 }
 
 // rpcGroupState 合并内存里的调度记录、消息文件与安排日志：重启前的轮次按消息里的回复和安排摘要还原。
@@ -285,6 +286,9 @@ func (p *botsPlugin) rpcGroupState(ctx context.Context, host *pluginsdk.Host, ra
 		from = msgs[0].Seq
 	}
 	res.Rounds = roundsFromLog(g, msgs, live, p.roundPlans(g.ID, from))
+	if pp := g.PendingProject; pp != nil {
+		res.PendingProject = &PendingProject{Seq: pp.Seq, Dir: pp.Dir}
+	}
 	return res, nil
 }
 
