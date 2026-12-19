@@ -453,7 +453,7 @@ func (c *DefaultCollabSubsessionCoordinator) buildCreateOptions(ctx context.Cont
 	opts := session.CreateOptions{
 		ProjectID: projID, CWD: cwd, ForkedFrom: req.ForkFromSessionID,
 		Title: req.Title, TitleEdited: req.Title != "", Model: req.Model,
-		ThinkingEffort: req.ThinkingEffort, PinModel: req.PinModel, Steward: req.Steward,
+		ThinkingEffort: req.ThinkingEffort, PinModel: req.PinModel, Steward: req.Steward, PermissionMode: req.PermissionMode,
 		Restricted: isRestrictedLaunch(ctx, req), IsolatedContext: isIsolatedLaunch(ctx, req),
 		RequireWorktree: req.UseWorktree && (subsessionScopeFlags(ctx).RequireWorktree || isRestrictedLaunch(ctx, req)),
 	}

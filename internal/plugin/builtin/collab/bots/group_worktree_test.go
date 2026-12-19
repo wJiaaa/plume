@@ -144,3 +144,25 @@ func TestGroupWithoutGitSharesProjectDirectory(t *testing.T) {
 	}
 	env.fake.noMoreStarts(t)
 }
+
+// TestGroupProjectSessionCarriesPartnerPermission 验证进项目干活时，开会话把拍档自己设的权限档位交给宿主；跟随全局的不填。
+func TestGroupProjectSessionCarriesPartnerPermission(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	if err := callRPC(t, env.h, "s1", RPCUpdate, map[string]any{"id": env.bots["A"].ID, "permission": PermissionAsk}, nil); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	g := createGroupWith(t, env, "攻关", []map[string]any{{"dir": dir, "name": "notes"}}, "A", "B")
+	base := len(launched(env))
+	env.send(g, "@A @B 去 notes 整理一下")
+	for _, sid := range awaitStarts(t, env, 2) {
+		env.fake.finish(sid, "好")
+	}
+	got := map[string]string{}
+	for _, l := range launched(env)[base:] {
+		got[l.Title] = l.PermissionMode
+	}
+	if len(got) != 2 || got["攻关 · A · notes"] != PermissionAsk || got["攻关 · B · notes"] != "" {
+		t.Fatalf("A 的项目会话应带上它设的 ask，B 跟随全局不填：%v", got)
+	}
+}

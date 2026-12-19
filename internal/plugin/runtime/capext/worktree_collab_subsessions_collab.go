@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -425,9 +426,16 @@ func normalizeLaunchRequest(req pluginapi.SubsessionLaunchRequest) (pluginapi.Su
 		&req.ParentSessionID, &req.ProjectID, &req.CWD, &req.Owner, &req.Kind, &req.Title, &req.Name,
 		&req.Prompt, &req.Model, &req.ThinkingEffort, &req.ForkFromSessionID, &req.WorktreeBranch,
 		&req.WorktreeBase, &req.OriginLabel, &req.CallIn, &req.Role, &req.SystemPromptAppend,
-		&req.TaskID, &req.ToolCallID, &req.Description, &req.Steward,
+		&req.TaskID, &req.ToolCallID, &req.Description, &req.Steward, &req.PermissionMode,
 	} {
 		*f = strings.TrimSpace(*f)
+	}
+	// 因为不认识的权限档位只能当作没给（绝不能因此放宽），所以只留下三档合法取值。
+	switch m := agent.PermissionMode(strings.ToLower(req.PermissionMode)); m {
+	case agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull:
+		req.PermissionMode = string(m)
+	default:
+		req.PermissionMode = ""
 	}
 	for _, pair := range [][2]string{
 		{"parentSessionId", req.ParentSessionID}, {"projectId", req.ProjectID},

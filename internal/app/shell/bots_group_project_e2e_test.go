@@ -1,5 +1,5 @@
 // bots_group_project_e2e_test.go 在真实壳里验收群的工作项目：建群时带上项目，成员先在自己的目录里开会话；
-// @ 拍档问项目情况时它才在项目目录里开项目会话干活，回复照常进群并记下在哪个项目里干的。
+// @ 拍档问项目情况时它才在项目目录里开项目会话干活，回复照常进群并记下在哪个项目里干的；项目会话按拍档自己设的权限与全局取更严的。
 package shell
 
 import (
@@ -14,6 +14,8 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	setproviders "plume/internal/app/settings/providers"
+	"plume/internal/app/shell/turnhost/sessionops"
+	"plume/internal/core/agent"
 )
 
 func TestBotsGroupProjectSessionOpensInProject(t *testing.T) {
@@ -36,6 +38,7 @@ func TestBotsGroupProjectSessionOpensInProject(t *testing.T) {
 		return res.Bot.ID
 	}
 	fox, cat := newBot("小狐", "fox"), newBot("小猫", "cat")
+	call("bots.update", map[string]any{"id": cat, "permission": "ask"}, nil)
 	var created struct {
 		Group botsGroupView `json:"group"`
 	}
@@ -84,6 +87,10 @@ func TestBotsGroupProjectSessionOpensInProject(t *testing.T) {
 	sum, ok := h.app.FindSession(botsProjectSession(t, call, g.ID, cat, project))
 	if !ok || !samePath(sum.CWD, project) {
 		t.Fatalf("小猫的项目会话应在项目目录里启动：cwd=%q ok=%v", sum.CWD, ok)
+	}
+	// 小猫自己设的是「请求批准」，全局是默认的「帮我批准」：它的项目会话按更严的那档干活。
+	if got := sessionops.ResolveSessionBasePermission(&h.app.App, sum.ID); got != agent.PermissionAsk {
+		t.Fatalf("小猫的项目会话应按它自己设的 ask 干活，got=%q", got)
 	}
 }
 

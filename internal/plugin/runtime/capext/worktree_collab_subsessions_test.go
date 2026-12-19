@@ -962,3 +962,25 @@ func TestCollabSubsessionCancelTaskCrossPluginIsolation(t *testing.T) {
 	}
 	mu.Unlock()
 }
+
+// TestCollabSubsessionLaunchKeepsPermissionMode 验证启动请求里的权限档位规整后记在会话上；不认识的值按没给处理，不会写进会话。
+func TestCollabSubsessionLaunchKeepsPermissionMode(t *testing.T) {
+	ctx := context.Background()
+	store := openTestSessionStore(t)
+	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{Store: store})
+	for _, tc := range []struct{ in, want string }{{" ASK ", "ask"}, {"auto", "auto"}, {"full", "full"}, {"root", ""}, {"", ""}} {
+		resp, err := coord.Launch(ctx, pluginapi.SubsessionLaunchRequest{
+			CWD: "/repo/app", Owner: "plume.bots", Title: "成员", PermissionMode: tc.in,
+		})
+		if err != nil {
+			t.Fatalf("launch with permission %q: %v", tc.in, err)
+		}
+		sum, err := store.Get(ctx, resp.SessionID)
+		if err != nil {
+			t.Fatalf("get session: %v", err)
+		}
+		if sum.PermissionMode != tc.want {
+			t.Fatalf("permission %q should be stored as %q, got %q", tc.in, tc.want, sum.PermissionMode)
+		}
+	}
+}
