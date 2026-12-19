@@ -65,7 +65,25 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 	if h.transcript != nil {
 		out.Chat = h.chatRenderer(v, owner)
 	}
+	out.Markdown = h.markdownRenderer(owner)
+	out.BackToBottom = func(spec pluginsurface.BackToBottomSpec) {
+		chattranscript.BuildBackToBottom(a, spec.Key, spec.Scroll, spec.Unread, spec.OnReturn)
+	}
 	return out
+}
+
+// markdownRenderer 返回按主对话正文样式渲染插件正文的函数；只有 owner 自己的会话才按其工作区解析文件链接与图片。
+func (h *Host) markdownRenderer(owner string) func(pluginsurface.MarkdownSpec) {
+	a := h.app
+	return func(spec pluginsurface.MarkdownSpec) {
+		sid, cwd := strings.TrimSpace(spec.SessionID), ""
+		if _, ok := ownedSummary(a, owner, sid); ok {
+			cwd = a.SessionCWD(sid)
+		} else {
+			sid = ""
+		}
+		chattranscript.BuildSessionMarkdown(a, h.transcript, spec.Key, sid, cwd, spec.Text, spec.Stream, spec.Done, spec.Bubble)
+	}
 }
 
 // chatRenderer 返回只认 owner 自己会话的对话窗格渲染函数；同一视图里的可写窗格与只读窗格各占一个窗格 ID。

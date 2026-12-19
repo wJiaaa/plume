@@ -51,6 +51,28 @@ func BuildStaticMarkdown(a *state.App, key, text string) {
 	markdown.View(text, opts).Key(key)
 }
 
+// BuildSessionMarkdown 用主对话正文的同一套 Markdown 选项渲染插件原生视图里的一段正文：代码块、文件链接、表格与图片都和主对话一致。
+// 文件链接与图片按 cwd、sessionID 解析；stream 非 nil 时流式渲染、done 返回真后收尾；bubble 为真时按用户气泡样式。
+func BuildSessionMarkdown(a *state.App, h *Host, key, sessionID, cwd, text string, stream func() string, done func() bool, bubble bool) {
+	var mdHost *chatmd.Host
+	if h != nil {
+		mdHost = h.Markdown
+	}
+	kind := chatmd.KindReply
+	if bubble {
+		kind = chatmd.KindBubble
+	}
+	// 消息号传 0：插件正文不挂主对话按消息绑定的选择卡，```choices 按普通代码块显示。
+	opts := chatmd.OptionsForSession(a, mdHost, theme.Peek(), cwd, sessionID, 0, kind)
+	if stream != nil {
+		markdown.Stream(stream, done, opts).Key(key)
+		return
+	}
+	if strings.TrimSpace(text) != "" {
+		markdown.View(text, opts).Key(key)
+	}
+}
+
 // isChildFirstUserMsg 判断 m 是否为子会话自定义任务简报钩子应当接管的主 Agent 派发消息（首条或 origin=="parent"）。
 func isChildFirstUserMsg(view *state.SessionView, cp *pane.ChatPane, m *state.ChatMessage) bool {
 	if cp == nil || cp.Child.RenderFirstUserMsg == nil || m == nil || view == nil || !m.Mine {

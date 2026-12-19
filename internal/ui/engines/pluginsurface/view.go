@@ -93,6 +93,11 @@ type NativeHost struct {
 	Avatar func(key string) *ui.Bitmap
 	// AvatarName 返回头像上动物的名字，随界面语言变化；未知键返回空串。
 	AvatarName func(key string) string
+	// Markdown 用主对话正文的同一套 Markdown 渲染一段正文：代码块、文件链接、表格与图片都和主对话一致。
+	Markdown func(spec MarkdownSpec)
+	// BackToBottom 在消息流容器底部渲染与主对话同款的「回到底部」浮钮：离底够远才出现，点按后同样滑回底部。
+	// 须放在包着滚动容器、可作为绝对定位参照的父节点里。
+	BackToBottom func(spec BackToBottomSpec)
 }
 
 // SessionInfo 是会话的状态快照。
@@ -170,4 +175,29 @@ type ModelMenuSpec struct {
 	Placeholder func() string
 	Disabled    func() bool
 	OnSelect    func(modelID string)
+}
+
+// MarkdownSpec 描述一段按主对话样式渲染的 Markdown 正文。
+type MarkdownSpec struct {
+	Key string
+	// SessionID 是正文所属的会话，用来按它的工作区解析文件链接与图片；不归本插件所有时按没有工作区处理。
+	SessionID string
+	// Text 是静态正文；Stream 非 nil 时忽略。
+	Text string
+	// Stream 返回流式正文的最新全文，Done 返回真表示这段已经写完。
+	Stream func() string
+	Done   func() bool
+	// Bubble 为真时按主对话用户气泡里的正文样式渲染，否则按回复正文。
+	Bubble bool
+}
+
+// BackToBottomSpec 描述一个「回到底部」浮钮。
+type BackToBottomSpec struct {
+	Key string
+	// Scroll 是消息流的滚动状态。
+	Scroll *ui.ScrollState
+	// Unread 返回离开底部后是否来了新内容，为真时浮钮带提示点；可为 nil。
+	Unread func() bool
+	// OnReturn 在点按浮钮、开始滑回底部时调用，插件借此恢复跟随新内容。
+	OnReturn func()
 }
