@@ -69,6 +69,8 @@ type GroupMessage struct {
 	Notice string `json:"notice,omitempty"`
 	// Worktree 非空时这条回复是拍档在自己的工作树里干的（别的拍档正占着项目目录），是那棵工作树的分支，由群主合回。
 	Worktree string `json:"worktree,omitempty"`
+	// Changed 是宿主记下的这一轮改动的文件（不是拍档自报的），团队上下文里的「改了」优先用它。
+	Changed []string `json:"changed,omitempty"`
 }
 
 // userOnly 判断消息是否只给用户看：等用户确认项目的提示不进拍档和群主的上下文。

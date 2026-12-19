@@ -8,11 +8,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/agent/delivery"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 )
@@ -424,9 +426,13 @@ func (c *DefaultCollabSubsessionCoordinator) Report(
 			return pluginapi.SubsessionReportResponse{}, MapErr(ctx, err)
 		}
 	}
-	if resp.ResultText == "" && sid != "" && c.cfg.Store != nil {
+	// 读不到消息时结果照常返回，只是少了兜底的回复正文和改动的文件。
+	if sid != "" && c.cfg.Store != nil {
 		if msgs, err := c.cfg.Store.Messages(ctx, sid); err == nil {
-			resp.ResultText = latestAssistantText(msgs)
+			if resp.ResultText == "" {
+				resp.ResultText = latestAssistantText(msgs)
+			}
+			resp.ChangedFiles = lastTurnChangedFiles(msgs)
 		}
 	}
 	if resp.Summary == "" && resp.ResultText != "" {
@@ -440,6 +446,39 @@ func (c *DefaultCollabSubsessionCoordinator) Report(
 		return pluginapi.SubsessionReportResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "subsession report handler is not configured")
 	}
 	return resp, nil
+}
+
+// maxReportChangedFiles 是结果里最多列出的改动文件数，一次大改也不至于把结果撑得太大。
+const maxReportChangedFiles = 100
+
+// lastTurnChangedFiles 取会话最近一轮宿主记下的改动文件（工具结果和回合上的改动记录，不看模型自己说的），按先后去重。
+// 最近一轮从最后一条用户发起的消息算起；工具结果、系统续写和中途插话不算新的一轮。
+func lastTurnChangedFiles(msgs []llm.Message) []string {
+	start := 0
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if m := msgs[i]; m.Role == llm.RoleUser && !m.IsToolResultOnly() && !m.Synthetic && !m.MidTurn && !m.Steered {
+			start = i
+			break
+		}
+	}
+	var out []string
+	add := func(ref *llm.FileChangeRef) {
+		if ref == nil {
+			return
+		}
+		for _, path := range ref.Paths {
+			if path = strings.TrimSpace(path); path != "" && len(out) < maxReportChangedFiles && !slices.Contains(out, path) {
+				out = append(out, path)
+			}
+		}
+	}
+	for _, m := range msgs[start:] {
+		for _, res := range m.ToolResults() {
+			add(res.Changes)
+		}
+		add(m.FileChanges)
+	}
+	return out
 }
 
 func (c *DefaultCollabSubsessionCoordinator) now() time.Time {

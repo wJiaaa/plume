@@ -355,6 +355,9 @@ type SubsessionReportResponse struct {
 	ResultText string              `json:"resultText,omitempty"`
 	Report     json.RawMessage     `json:"report,omitempty"`
 	Task       *CollabTaskSnapshot `json:"task,omitempty"`
+	// ChangedFiles 是这个会话最近一轮改动的文件，可选：工作目录里的写相对路径，目录外的写绝对路径，最多 100 个。
+	// 宿主按每轮记下的改动记录给，不看模型自己说的；没记到改动时为空。使用方：拍档插件的团队上下文「改了哪些文件」。
+	ChangedFiles []string `json:"changedFiles,omitempty"`
 }
 
 // SubsessionRegisterTaskRequest 描述向宿主任务中心账本登记一条协作任务的请求载荷（sessions.subsession/register_task）。

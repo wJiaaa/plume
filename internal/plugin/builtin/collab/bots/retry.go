@@ -43,10 +43,12 @@ const (
 	stopInterrupted = "interrupted"
 )
 
-// jobOutcome 是一次成员回复的结果；没回复成功时 reason 说明原因，detail 是出错原文，cause 是出错时的原错误。
+// jobOutcome 是一次成员回复的结果；没回复成功时 reason 说明原因，detail 是出错原文，cause 是出错时的原错误；
+// changed 是宿主记下的这一轮改动的文件（没回复成功也照记，文件确实改了）。
 type jobOutcome struct {
 	state, text, reason, detail string
 	cause                       error
+	changed                     []string
 }
 
 func failed(reason, detail string) jobOutcome {

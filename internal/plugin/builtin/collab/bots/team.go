@@ -23,11 +23,13 @@ const (
 	maxTeamDecisions = 8
 )
 
-// teamNote 是某个成员最近一次交的交接记录，project 是那次在哪个项目里干活（空表示它自己的目录）。
+// teamNote 是某个成员最近一次交的交接记录，project 是那次在哪个项目里干活（空表示它自己的目录），
+// changed 是宿主记下的那一轮改动的文件。
 type teamNote struct {
 	author  string
 	project string
 	text    string
+	changed []string
 }
 
 // teamView 是从群消息里找出的团队上下文材料。
@@ -74,6 +76,26 @@ func handoffDecisions(note string) []string {
 	return out
 }
 
+// handoffWithChanged 把交接记录里自报的「改了」换成宿主记下的改动文件，记录里没有这一行就补上；
+// 宿主没记到改动时照旧用自报的。换完按单条交接记录的字数上限截断，文件多也不挤掉其他成员的进展。
+func handoffWithChanged(note string, changed []string, en bool) string {
+	if len(changed) == 0 {
+		return note
+	}
+	line := pick(en, "Changed: ", "改了：") + strings.Join(changed, pick(en, ", ", "、"))
+	lines := strings.Split(note, "\n")
+	i := slices.IndexFunc(lines, func(l string) bool {
+		key, _, ok := cutHandoffField(l)
+		return ok && (key == "改了" || strings.EqualFold(key, "changed"))
+	})
+	if i >= 0 {
+		lines[i] = line
+	} else {
+		lines = append(lines, line)
+	}
+	return clipRunes(strings.TrimSpace(strings.Join(lines, "\n")), maxHandoffRunes)
+}
+
 // cutHandoffField 把「键：值」或 "Key: value" 拆开，兼容全角与半角冒号。
 func cutHandoffField(line string) (string, string, bool) {
 	line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "-*•·"))
@@ -98,7 +120,8 @@ func (p *botsPlugin) loadTeam(g Group, round int64) (teamView, error) {
 		if m.Seq == round && m.Author == AuthorUser {
 			tv.goal = clipRunes(m.Text, maxGoalRunes)
 		}
-		if m.Handoff == "" {
+		// 没交交接记录但宿主记到了改动的回复也算进展，免得拍档忘了写记录时别人不知道它动了哪些文件。
+		if m.Handoff == "" && len(m.Changed) == 0 {
 			continue
 		}
 		for _, d := range handoffDecisions(m.Handoff) {
@@ -108,7 +131,7 @@ func (p *botsPlugin) loadTeam(g Group, round int64) (teamView, error) {
 		}
 		if !seen[m.Author] {
 			seen[m.Author] = true
-			tv.notes = append(tv.notes, teamNote{author: m.Author, project: m.Project, text: m.Handoff})
+			tv.notes = append(tv.notes, teamNote{author: m.Author, project: m.Project, text: m.Handoff, changed: m.Changed})
 		}
 	}
 	return tv, nil
@@ -158,7 +181,7 @@ func (in turnInput) writeTeam(sb *strings.Builder) {
 	}
 	if len(tv.notes) > 0 && budget(pick(en, "- Latest progress of each member:\n", "- 各位拍档最近的进展：\n")) {
 		for _, n := range tv.notes {
-			if !budget(fmt.Sprintf("  【%s】%s%s\n", in.noteAuthor(n.author), in.noteWhere(n.project), oneLine(n.text))) {
+			if !budget(fmt.Sprintf("  【%s】%s%s\n", in.noteAuthor(n.author), in.noteWhere(n.project), oneLine(handoffWithChanged(n.text, n.changed, en)))) {
 				break
 			}
 		}

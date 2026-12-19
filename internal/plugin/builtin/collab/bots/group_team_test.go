@@ -486,6 +486,52 @@ func TestGroupRelayCarriesTeamContext(t *testing.T) {
 	mustContain(t, "A 下一轮的输入", lastPrompt(env, sa), "【你自己】在「plume」：做了：修了登录页的跳转", "【B】在「plume」：做了：补了测试")
 }
 
+// TestGroupTeamContextUsesHostChangedFiles 验证团队上下文里的「改了」优先用宿主记下的改动文件：自报的那一行换掉，
+// 宿主没记到时照旧用自报的，没交交接记录但改了文件的回复也算进展。
+func TestGroupTeamContextUsesHostChangedFiles(t *testing.T) {
+	env := newGroupEnv(t, "A", "B", "C")
+	dir := t.TempDir()
+	g := createGroupWith(t, env, "攻关", []map[string]any{{"dir": dir, "name": "plume"}}, "A", "B", "C")
+	steps := []struct{ who, reply string }{
+		{"A", "看完了\n" + handoffOpen + "\n做了：看了登录页\n改了：无\n决定：无\n" + handoffClose},
+		{"B", "好了\n" + handoffOpen + "\n做了：补了测试\n改了：web/c_test.go\n" + handoffClose},
+		{"C", "调好了"},
+	}
+	hostChanged := map[string][]string{"A": {"web/a.go", "web/b.go"}, "C": {"web/d.go"}}
+	for i, st := range steps {
+		env.send(g, "@"+st.who+" 看看登录页")
+		env.fake.finishChanged(env.fake.awaitStart(t), st.reply, hostChanged[st.who]...)
+		env.messages(g, 2*(i+1))
+	}
+	if msgs := env.messages(g, 6); !slices.Equal(msgs[1].Changed, hostChanged["A"]) || msgs[3].Changed != nil {
+		t.Fatalf("回复应记下宿主给的改动文件：A=%q B=%q", msgs[1].Changed, msgs[3].Changed)
+	}
+	env.send(g, "@A 接着看")
+	mustContain(t, "A 下一轮的输入", lastPrompt(env, env.fake.awaitStart(t)),
+		"【你自己】在「plume」：做了：看了登录页；改了：web/a.go、web/b.go；决定：无",
+		"【B】在「plume」：做了：补了测试；改了：web/c_test.go",
+		"【C】在「plume」：改了：web/d.go",
+	)
+}
+
+func TestHandoffWithChanged(t *testing.T) {
+	for _, tc := range []struct {
+		note    string
+		changed []string
+		en      bool
+		want    string
+	}{
+		{"做了：x\n改了：无", nil, false, "做了：x\n改了：无"},
+		{"做了：x\n- 改了: 无\n决定：无", []string{"a.go"}, false, "做了：x\n改了：a.go\n决定：无"},
+		{"Did: x\nchanged: none", []string{"a.go", "b.go"}, true, "Did: x\nChanged: a.go, b.go"},
+		{"做了：x", []string{"a.go"}, false, "做了：x\n改了：a.go"},
+	} {
+		if got := handoffWithChanged(tc.note, tc.changed, tc.en); got != tc.want {
+			t.Errorf("handoffWithChanged(%q, %q) = %q, want %q", tc.note, tc.changed, got, tc.want)
+		}
+	}
+}
+
 func TestSplitHandoff(t *testing.T) {
 	cases := []struct{ in, text, note string }{
 		{"只说一句", "只说一句", ""},

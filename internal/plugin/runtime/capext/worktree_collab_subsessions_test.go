@@ -1017,3 +1017,41 @@ func TestCollabSubsessionStartUpdatesPermissionMode(t *testing.T) {
 		}
 	}
 }
+
+// TestCollabSubsessionReportListsLastTurnChangedFiles 验证结果里的改动文件只取最近一轮宿主记下的：
+// 从最后一条用户发起的消息算起，中途插话不算新的一轮；工具结果和回合上的改动记录合在一起按先后去重。
+func TestCollabSubsessionReportListsLastTurnChangedFiles(t *testing.T) {
+	ctx := context.Background()
+	store := openTestSessionStore(t)
+	sum, err := store.CreateWithOptions(ctx, session.CreateOptions{CWD: "/repo/app", Title: "成员"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	text := func(role, txt string) llm.Message {
+		return llm.Message{Role: role, Content: []llm.Content{{Type: "text", Text: txt}}}
+	}
+	changed := func(paths ...string) llm.Message {
+		return llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "tool_result", ToolUseID: "t", Changes: &llm.FileChangeRef{Paths: paths}}}}
+	}
+	steer := text(llm.RoleUser, "顺便改 d")
+	steer.Steered = true
+	final := text(llm.RoleAssistant, "改好了")
+	final.FileChanges = &llm.FileChangeRef{Paths: []string{"d.go", "c.go"}}
+	for i, m := range []llm.Message{
+		text(llm.RoleUser, "改 a"), changed("a.go"), text(llm.RoleAssistant, "好了"),
+		text(llm.RoleUser, "改 b 和 c"), changed("b.go", "c.go"), steer, changed("b.go", " "), final,
+	} {
+		m.Timestamp = int64(i + 1)
+		if err := store.Append(ctx, sum.ID, m); err != nil {
+			t.Fatalf("append %d: %v", i, err)
+		}
+	}
+	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{Store: store})
+	resp, err := coord.Report(ctx, pluginapi.SubsessionReportRequest{SessionID: sum.ID})
+	if err != nil {
+		t.Fatalf("report: %v", err)
+	}
+	if want := []string{"b.go", "c.go", "d.go"}; !slices.Equal(resp.ChangedFiles, want) || resp.ResultText != "改好了" {
+		t.Fatalf("changed=%q result=%q, want changed=%q result=改好了", resp.ChangedFiles, resp.ResultText, want)
+	}
+}

@@ -429,16 +429,19 @@ func (p *botsPlugin) awaitOutcome(ctx context.Context, host *pluginsdk.Host, job
 	if textSum(final.Text) == baseSum {
 		final.Text = "" // 还是开始前的那条旧回复，不算这一轮写出的
 	}
-	return finalOutcome(stopped, sessionReport{MessageCount: base}, final)
+	out := finalOutcome(stopped, sessionReport{MessageCount: base}, final)
+	out.changed = final.Changed
+	return out
 }
 
-// sessionReport 是从成员会话汇报里取出的几项；StopReason、StopError 说明最近一轮怎么结束的。
+// sessionReport 是从成员会话汇报里取出的几项；StopReason、StopError 说明最近一轮怎么结束的，Changed 是宿主记下的那一轮改动的文件。
 type sessionReport struct {
 	Status       string
 	MessageCount int
 	Text         string
 	StopReason   string
 	StopError    string
+	Changed      []string
 }
 
 func (r sessionReport) running() bool { return r.Status == "running" }
@@ -463,7 +466,7 @@ func (p *botsPlugin) report(ctx context.Context, host *pluginsdk.Host, sessionID
 	}
 	return sessionReport{
 		Status: raw.Status, MessageCount: raw.MessageCount, Text: strings.TrimSpace(res.ResultText),
-		StopReason: raw.StopReason, StopError: raw.StopError,
+		StopReason: raw.StopReason, StopError: raw.StopError, Changed: res.ChangedFiles,
 	}, nil
 }
 
@@ -520,7 +523,7 @@ func (p *botsPlugin) finishJob(ctx context.Context, host *pluginsdk.Host, groupI
 		Author: job.BotID, Text: text, At: time.Now().UnixMilli(), Round: job.Round,
 		ReplyTo: job.Trigger, By: job.By, StartedAt: job.StartedAt, Status: status,
 		Reason: out.reason, Error: out.detail, Attempt: job.attempt, Handoff: handoff, Project: job.Project,
-		Worktree: job.Worktree,
+		Worktree: job.Worktree, Changed: out.changed,
 	})
 	if err == nil {
 		p.writePlan(groupID, planEntry{Round: job.Round, At: msg.At, Job: job.plan(JobDone)})
