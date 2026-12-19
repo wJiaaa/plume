@@ -3605,6 +3605,54 @@ func (msgs Messages) SidebarArchiveSessionLabel(title string) string {
 	return Catalog.Format(msgs.locale, "sidebarArchiveSessionLabel", map[string]any{"title": title})
 }
 
+// SidebarRowPinLabel says "置顶「{title}」"
+// in the language the app shows.
+func SidebarRowPinLabel(title string) string {
+	return Catalog.Say("sidebarRowPinLabel", map[string]any{"title": title})
+}
+
+// SidebarRowPinLabel says "置顶「{title}」"
+// in the language of msgs.
+func (msgs Messages) SidebarRowPinLabel(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarRowPinLabel", map[string]any{"title": title})
+}
+
+// SidebarRowArchiveLabel says "归档「{title}」"
+// in the language the app shows.
+func SidebarRowArchiveLabel(title string) string {
+	return Catalog.Say("sidebarRowArchiveLabel", map[string]any{"title": title})
+}
+
+// SidebarRowArchiveLabel says "归档「{title}」"
+// in the language of msgs.
+func (msgs Messages) SidebarRowArchiveLabel(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarRowArchiveLabel", map[string]any{"title": title})
+}
+
+// SidebarRowUnarchive says "取消归档"
+// in the language the app shows.
+func SidebarRowUnarchive() string {
+	return Catalog.Say("sidebarRowUnarchive", nil)
+}
+
+// SidebarRowUnarchive says "取消归档"
+// in the language of msgs.
+func (msgs Messages) SidebarRowUnarchive() string {
+	return Catalog.Format(msgs.locale, "sidebarRowUnarchive", nil)
+}
+
+// SidebarRowUnarchiveLabel says "取消归档「{title}」"
+// in the language the app shows.
+func SidebarRowUnarchiveLabel(title string) string {
+	return Catalog.Say("sidebarRowUnarchiveLabel", map[string]any{"title": title})
+}
+
+// SidebarRowUnarchiveLabel says "取消归档「{title}」"
+// in the language of msgs.
+func (msgs Messages) SidebarRowUnarchiveLabel(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarRowUnarchiveLabel", map[string]any{"title": title})
+}
+
 // SidebarSessionActions says "会话操作"
 // in the language the app shows.
 func SidebarSessionActions() string {
@@ -49641,6 +49689,18 @@ func BotsGroupMembers(count int) string {
 // in the language of msgs.
 func (msgs Messages) BotsGroupMembers(count int) string {
 	return Catalog.Format(msgs.locale, "botsGroupMembers", map[string]any{"count": count})
+}
+
+// BotsArchivedGroups says "已归档 · {count}"
+// in the language the app shows.
+func BotsArchivedGroups(count int) string {
+	return Catalog.Say("botsArchivedGroups", map[string]any{"count": count})
+}
+
+// BotsArchivedGroups says "已归档 · {count}"
+// in the language of msgs.
+func (msgs Messages) BotsArchivedGroups(count int) string {
+	return Catalog.Format(msgs.locale, "botsArchivedGroups", map[string]any{"count": count})
 }
 
 // BotsGroupReplying says "{name} 回复中…"

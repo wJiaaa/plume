@@ -245,6 +245,8 @@ type SessionRowDragSpec struct {
 	Title     string
 	Index     int
 	RootIDs   []string
+	// Live 非 nil 时在按下那一刻取这一行的位置与整组 ID，取代 Index 与 RootIDs：插件侧栏的行常驻在列表里，顺序会变。
+	Live      func() (index int, rootIDs []string)
 	Shell     func() ui.Element
 	OnReorder func(projectID string, rootIDs []string, from, to int)
 }
@@ -295,11 +297,17 @@ func BindSessionRowDrag(a *state.App, el ui.Element, spec SessionRowDragSpec) (c
 					regEl = sh
 				}
 			}
+			from, rootIDs := spec.Index, spec.RootIDs
+			if spec.Live != nil {
+				if from, rootIDs = spec.Live(); from < 0 {
+					return
+				}
+			}
 			dragY := EnsureDragY(&sd.DragY, ev.Window.Y)
 			*sd = state.SidebarSessionDragState{
 				Active: true, Started: false, ProjectID: spec.ProjectID, SessionID: spec.SessionID, Title: spec.Title,
-				From: spec.Index, To: spec.Index, StartX: ev.Window.X, StartY: ev.Window.Y,
-				PointerX: ev.Window.X, PointerY: ev.Window.Y, RootIDs: spec.RootIDs, DragY: dragY,
+				From: from, To: from, StartX: ev.Window.X, StartY: ev.Window.Y,
+				PointerX: ev.Window.X, PointerY: ev.Window.Y, RootIDs: rootIDs, DragY: dragY,
 			}
 		case ui.PointerMove:
 			if !sd.Active || sd.SessionID != spec.SessionID {
