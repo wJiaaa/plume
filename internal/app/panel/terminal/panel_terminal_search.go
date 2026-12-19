@@ -208,7 +208,7 @@ func (a *view) ownerSessionForTab(st *TabState) string {
 			return sid
 		}
 	}
-	return a.app.CurrentID
+	return a.app.PanelSessionID()
 }
 
 // handleTerminalOpenLinkState 响应终端内 ⌘+点击（Win/Linux Ctrl+点击）URL 或文件路径：

@@ -292,6 +292,7 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn func() bool, _ bool,
 	})
 
 	ui.Row().Key("panel-heading").Style(s.MinWidth(0), s.Align(s.Center), s.Gap(2)).Children(func() {
+		c.buildScopeProjectSwitcher()
 		wrap := ui.Box().Key("panel-tabs-wrap").Style(s.MinWidth(0), s.Align(s.Center))
 		wrapSize := wrap.Size()
 		wrap.Children(func() {

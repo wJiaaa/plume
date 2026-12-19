@@ -16,9 +16,9 @@ import (
 )
 
 func (a *view) openFilesPanel() {
-	cwd := a.app.CurrentSessionCWD()
+	cwd := a.app.PanelSessionCWD()
 	var extra []string
-	if proj := a.app.CurrentProject(); proj != nil {
+	if proj := a.app.PanelProject(); proj != nil {
 		extra = proj.ExtraFolders()
 	}
 	a.openFilesPanelFor(cwd, extra)
@@ -38,7 +38,7 @@ func (a *view) openFilesPanelFor(cwd string, extra []string) {
 			return
 		}
 	} else {
-		sid := a.app.CurrentID
+		sid := a.app.PanelSessionID()
 		if existing := a.host.findLocalTabForSession(sid); existing != nil {
 			ref = statewf.PanelTabRef{
 				ID:    existing.ID,

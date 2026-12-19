@@ -136,6 +136,7 @@ type app struct {
 	unregPluginV2      atomic.Pointer[func()]
 	mainWin            atomic.Pointer[mygo.Window]
 	worktreeCoord      *wt.Coordinator
+	railPanel          railPanelState
 }
 
 // newApp 构造停在新对话上的主应用，并一次性建齐并发安全 Runtime、各业务控制器与插件宿主句柄。

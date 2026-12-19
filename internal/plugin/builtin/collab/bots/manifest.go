@@ -15,6 +15,9 @@ const (
 	RailPageID = "bots"
 	// SidebarSlotID 为「拍档」独立页专属左栏的槽位标识。
 	SidebarSlotID = "bots-sidebar"
+	// SessionPanelSlotID 为右侧面板里拍档会话页签的槽位标识：每个成员会话一个页签，只读显示完整过程，可直接批准。
+	// 页签只由拍档页按需打开，不进面板的「打开」列表。
+	SessionPanelSlotID = "session"
 	// SessionOwnerID 为拍档私聊会话的归属标识。
 	SessionOwnerID = "plume.bots"
 	// DefaultVersion 为未显式传入版本时的默认三段语义化版本号。
@@ -173,6 +176,18 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 				PageID: RailPageID,
 				Title:  botsTitle,
 				Icon:   botsIconName,
+			},
+			{
+				Kind:        pluginapi.UISlotPanel,
+				ID:          SessionPanelSlotID,
+				Title:       botsTitle,
+				Description: "拍档会话",
+				Icon:        botsIconName,
+				Locales: map[string]pluginapi.UISlotText{
+					pluginapi.LocaleEn: {Title: "Partners", Description: "Partner session"},
+				},
+				MultiInstance: true,
+				Order:         botsSlotOrder,
 			},
 		},
 	}

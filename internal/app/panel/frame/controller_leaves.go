@@ -557,9 +557,9 @@ func (c *Controller) SyncOpenPanelsWorkspace(force bool) {
 	if c == nil {
 		return
 	}
-	cwd := c.app.CurrentSessionCWD()
+	cwd := c.app.PanelSessionCWD()
 	var extra []string
-	if proj := c.app.CurrentProject(); proj != nil {
+	if proj := c.app.PanelProject(); proj != nil {
 		extra = proj.ExtraFolders()
 	}
 	syncRef := func(ref statewf.PanelTabRef) {

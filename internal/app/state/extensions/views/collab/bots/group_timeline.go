@@ -451,10 +451,7 @@ func (t *timeline) buildLive(j replyJob) {
 				ui.Show(func() bool { return live().AwaitingApproval }, func() {
 					action.Button(action.ButtonSpec{
 						Key: key + "-approve", Label: locales.BotsStatusAwaiting, Tone: action.ToneSoft, Size: action.SizeXS,
-						OnClick: func() {
-							ws.flowOpen.Set(true)
-							t.c.detail.Set(j.ID)
-						},
+						OnClick: func() { t.p.openSessionTab(j) },
 					})
 				}, func() {
 					ui.Text(func() string {

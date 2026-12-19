@@ -17,6 +17,7 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/assets"
@@ -74,6 +75,13 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 	}
 	if strip := h.deps.AttachmentStrip; strip != nil {
 		out.AttachmentStrip = func(spec pluginsurface.AttachmentStripSpec) { strip(spec.Key, spec.Paths, spec.OnRemove) }
+	}
+	if declare := h.deps.Panels.DeclarePageScope; declare != nil {
+		page := strings.TrimSpace(v.SurfaceID)
+		out.PanelScope = func(sc pluginsurface.PanelScope) { declare(page, panelScopeState(a, owner, sc)) }
+	}
+	if open := h.deps.Panels.OpenTab; open != nil && owner != "" {
+		out.OpenPanelTab = func(spec pluginsurface.PanelTabSpec) { openPluginPanelTab(open, owner, spec) }
 	}
 	render := h.newPickerRenderer(v)
 	out.ModelMenu = func(spec pluginsurface.ModelMenuSpec) {
@@ -465,4 +473,21 @@ func absolutePaths(paths []string) []string {
 		}
 	}
 	return out
+}
+
+// openPluginPanelTab 在右侧面板打开插件 owner 的 panel 槽位标签并展开面板：同槽位同 Key 只开一个，再次打开即聚焦并更新标题。
+func openPluginPanelTab(open func(PanelOpenRequest) (statewf.PanelTabRef, bool), owner string, spec pluginsurface.PanelTabSpec) {
+	slot := strings.TrimSpace(spec.Slot)
+	if slot == "" {
+		return
+	}
+	kind := "ext:" + owner + ":" + slot
+	key := kind
+	if k := strings.TrimSpace(spec.Key); k != "" {
+		key = kind + ":" + k
+	}
+	open(PanelOpenRequest{
+		Kind: state.PanelTabKind(kind), Key: key, PluginID: owner, Title: strings.TrimSpace(spec.Title),
+		Multiple: true, OpenPanel: true,
+	})
 }

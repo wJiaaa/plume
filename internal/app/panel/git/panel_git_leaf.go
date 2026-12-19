@@ -50,7 +50,7 @@ func (l *Leaf) Restore(ref statewf.PanelTabRef, version int, blob json.RawMessag
 	if dir == "" {
 		dir = strings.TrimSpace(l.v.app.SessionCWD(owner.SessionID))
 		if dir == "" && owner.SessionID == "" {
-			dir = strings.TrimSpace(l.v.app.CurrentSessionCWD())
+			dir = strings.TrimSpace(l.v.app.PanelSessionCWD())
 		}
 	}
 	if existing := l.v.host.tabState(ref.ID); existing != nil {

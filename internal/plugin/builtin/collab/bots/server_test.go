@@ -95,9 +95,10 @@ func TestManifestDeclaresPageSidebarAndScopedCapabilities(t *testing.T) {
 	if m.ID != PluginID || m.Runtime != pluginapi.RuntimeNativeBin {
 		t.Fatalf("清单身份异常: id=%q runtime=%q", m.ID, m.Runtime)
 	}
-	if len(m.UISlots) != 2 ||
+	if len(m.UISlots) != 3 ||
 		m.UISlots[0].Kind != pluginapi.UISlotPage || m.UISlots[0].ID != RailPageID ||
-		m.UISlots[1].Kind != pluginapi.UISlotPageSidebar || m.UISlots[1].ID != SidebarSlotID || m.UISlots[1].PageID != RailPageID {
+		m.UISlots[1].Kind != pluginapi.UISlotPageSidebar || m.UISlots[1].ID != SidebarSlotID || m.UISlots[1].PageID != RailPageID ||
+		m.UISlots[2].Kind != pluginapi.UISlotPanel || m.UISlots[2].ID != SessionPanelSlotID || !m.UISlots[2].MultiInstance {
 		t.Fatalf("槽位声明异常: %+v", m.UISlots)
 	}
 	if page := m.UISlots[0]; page.DefaultNavSlot != pluginapi.NavSlotShortcutList || page.NavPlacement != "" {

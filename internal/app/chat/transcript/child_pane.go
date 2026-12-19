@@ -344,6 +344,10 @@ func (cp *ChildPane) syncClaim(a *state.App, entry *childPaneEntry, paneID strin
 	if oldRelease != nil {
 		oldRelease()
 	}
+	// 非对话页底部的全局审批条按认领挑选要显示的审批，认领变了要让它重挑，免得同一条审批在窗格里和底部各出现一次。
+	if c := ui.Current(); c != nil {
+		c.Post(func() { a.Signals.Notify(kit.DomainOverlays) })
+	}
 }
 
 // Build 以 pane.ModeChild 模式渲染子会话完整聊天区（含可选头部插槽、消息流、输入框上方插槽、拖放与富文本输入）。
@@ -517,6 +521,11 @@ func (cp *ChildPane) buildCustomChildPaneBody(
 				compHost = cp.host.Composer
 			}
 			composer.BuildComposerFor(a, compHost, chatPane)
+		} else if opts.ClaimApprovals && cp.host != nil {
+			// 只读窗格认领了这个会话的审批，就得能在这里当场批准或拒绝：没有输入框，审批卡单独放在底部。
+			ui.Column().Key(chatPane.ScopedKey("readonly-approval")).Style(
+				s.Width(s.Fill), s.NoShrink(true), s.Padding(0, theme.Space12, theme.Space12, theme.Space12),
+			).Children(func() { chattools.BuildApprovalBannerFor(a, cp.host.Tools, chatPane) })
 		}
 		ui.Show(dragOver, func() {
 			BuildFileDropOverlay(chatPane.ScopedKey("chat-drop-overlay"))

@@ -28,8 +28,6 @@ type groupConv struct {
 	atts    *ui.Signal[[]string]
 	sending *ui.Signal[bool]
 	sendErr *ui.Signal[string]
-	// detail 是回复进度面板里正在看完整过程的回复 ID；0 表示列表。消息流里「等你确认」也会跳到这里。
-	detail *ui.Signal[int64]
 	// pending 是等用户回答的项目询问，随群状态一起刷新；Seq 为 0 表示没有。
 	pending pendingProject
 }
@@ -180,7 +178,7 @@ func (ws *botsWorkspace) conv(gid string) *groupConv {
 		c = &groupConv{
 			gid: gid, rev: ui.NewSignal(uint64(0)), draft: ui.NewSignal(ws.drafts[gid]),
 			atts:    ui.NewSignalFunc[[]string](nil, slices.Equal),
-			sending: ui.NewSignal(false), sendErr: ui.NewSignal(""), detail: ui.NewSignal(int64(0)),
+			sending: ui.NewSignal(false), sendErr: ui.NewSignal(""),
 		}
 		ws.convs[gid] = c
 	}

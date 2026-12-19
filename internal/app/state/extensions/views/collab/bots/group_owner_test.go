@@ -1,4 +1,4 @@
-// group_owner_test.go 验证群主相关的界面：没人被 @ 时回复进度与输入框提示里群主的判断、每种判断结果的说法，以及删除当群主的拍档前的提示。
+// group_owner_test.go 验证群主相关的界面：没人被 @ 时群主判断期间输入框的停止与判断不进聊天，以及删除当群主的拍档前的提示。
 package bots
 
 import (
@@ -45,7 +45,7 @@ func (g *groupFake) judge(gid string, rt routeInfo) {
 	g.active[gid] = len(rt.Picked) > 0
 }
 
-func TestGroupOwnerJudgingShowsInFlowAndHint(t *testing.T) {
+func TestGroupOwnerJudgingKeepsStopAndStaysOutOfChat(t *testing.T) {
 	m := locales.In("zh-Hans")
 	const gid = "g000000000001"
 	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
@@ -53,7 +53,6 @@ func TestGroupOwnerJudgingShowsInFlowAndHint(t *testing.T) {
 	bridge.groups = gf
 	e := newBotsEnv(t, bridge, host)
 	e.click("攻关小组")
-	openFlow(e)
 	send := func(text string) {
 		t.Helper()
 		e.focusField(m.BotsGroupPlaceholder("攻关小组"))
@@ -63,19 +62,15 @@ func TestGroupOwnerJudgingShowsInFlowAndHint(t *testing.T) {
 	}
 
 	send("这个界面怎么改")
-	// 回复进度里有一句「正在判断」，输入框上方不再预告；还没排人，不写「已回复 0 / 0」，发送键变成停止。
-	_, stopShown := e.tt.AccessByRole(ui.RoleButton, m.BotsStopAll())
-	if countText(e, m.BotsRouteJudging("小狐")) != 1 || e.tt.HasText(m.BotsFlowProgress(0, 0)) || !stopShown {
-		t.Fatalf("群主判断中应在回复进度说明，texts=%q", e.tt.Texts())
+	// 群主判断中还没排人，发送键先变成停止。
+	if _, stopShown := e.tt.AccessByRole(ui.RoleButton, m.BotsStopAll()); !stopShown {
+		t.Fatalf("群主判断中发送键应变成停止，texts=%q", e.tt.Texts())
 	}
 	gf.judge(gid, routeInfo{Owner: "b000000000001", State: routeDone, Picked: []string{"b000000000002"}, Reason: "小猫更懂界面"})
 	bridge.emitActivity(gid)
 	e.settle()
-	if !e.tt.HasText(m.BotsRoutePicked("小狐", "小猫")) || !e.tt.HasText("小猫更懂界面") || !e.tt.HasText(m.BotsFlowProgress(0, 1)) {
-		t.Fatalf("判断完应写明交给了谁和理由，进度按选中的人算，texts=%q", e.tt.Texts())
-	}
-	if e.tt.HasText(m.BotsRouteJudging("小狐")) {
-		t.Fatalf("判断完不再显示「正在判断」，texts=%q", e.tt.Texts())
+	if e.tt.HasText("小猫更懂界面") {
+		t.Fatalf("群主的判断理由不进聊天，texts=%q", e.tt.Texts())
 	}
 	for _, msg := range gf.msgs[gid] {
 		if msg.Author != authorUser {
@@ -91,42 +86,10 @@ func TestGroupOwnerJudgingShowsInFlowAndHint(t *testing.T) {
 	e.clickAccess(ui.RoleButton, m.BotsStopAll())
 	bridge.emitActivity(gid)
 	e.settle()
-	_, stopShown = e.tt.AccessByRole(ui.RoleButton, m.CommonStop())
-	if !e.tt.HasText(m.BotsRouteStopped()) || e.tt.HasText(m.BotsFlowProgress(0, 0)) || stopShown {
-		t.Fatalf("判断途中停了应说明，且不再显示停止，texts=%q", e.tt.Texts())
+	if _, stopShown := e.tt.AccessByRole(ui.RoleButton, m.CommonStop()); stopShown {
+		t.Fatalf("判断途中停了不再显示停止，texts=%q", e.tt.Texts())
 	}
 	e.assertClean()
-}
-
-func TestRouteLineCoversEveryState(t *testing.T) {
-	m := locales.In("zh-Hans")
-	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
-	bridge.groups = newGroupFake()
-	e := newBotsEnv(t, bridge, host)
-	ws := e.workspace()
-	const fox, cat = "b000000000001", "b000000000002"
-	cases := []struct {
-		rt         routeInfo
-		line, note string
-	}{
-		{routeInfo{Owner: fox, State: routeJudging}, m.BotsRouteJudging("小狐"), ""},
-		{routeInfo{Owner: fox, State: routeDone, Picked: []string{cat}, Reason: "她懂"}, m.BotsRoutePicked("小狐", "小猫"), "她懂"},
-		{routeInfo{Owner: fox, State: routeDone, Picked: []string{fox, cat}}, m.BotsRoutePicked("小狐", "小狐"+m.BotsNameSeparator()+"小猫"), ""},
-		{routeInfo{Owner: fox, State: routeDone, Picked: []string{fox}, Reason: "我来"}, m.BotsRouteSelf("小狐"), "我来"},
-		{routeInfo{Owner: fox, State: routeFailed, Picked: []string{fox}}, m.BotsRouteUnsure("小狐"), ""},
-		{routeInfo{Owner: fox, State: routeFailed, Picked: []string{fox}, Error: "provider down"}, m.BotsRouteFailed("小狐"), "provider down"},
-		{routeInfo{Owner: fox, State: routeFailed, Picked: []string{fox}, Error: routeTimedOut}, m.BotsRouteTimedOut("小狐"), ""},
-		{routeInfo{Owner: fox, State: routeFailed, Picked: []string{fox}, Error: routeInterrupted}, m.BotsRouteInterrupted("小狐"), ""},
-		// 判断期间换了群主：交给的是现在的群主。
-		{routeInfo{Owner: fox, State: routeFailed, Picked: []string{cat}, Error: "provider down"}, m.BotsRouteFailed("小猫"), "provider down"},
-		{routeInfo{Owner: fox, State: routeStopped}, m.BotsRouteStopped(), ""},
-	}
-	for _, c := range cases {
-		line := ui.Untrack(func() string { return routeLine(ws, c.rt) })
-		if line != c.line || routeNote(c.rt) != c.note {
-			t.Errorf("%+v：got %q / %q，want %q / %q", c.rt, line, routeNote(c.rt), c.line, c.note)
-		}
-	}
 }
 
 func TestDeletingAnOwnerSaysWhoTakesOver(t *testing.T) {

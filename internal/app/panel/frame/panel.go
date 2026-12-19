@@ -74,7 +74,7 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			tailKey:      ui.KeyP,
 			multiple:     false,
 			available: func(ctx stateplugins.PanelAvailabilityContext) bool {
-				return ctx.Session && strings.TrimSpace(ctx.CWD) != ""
+				return (ctx.Session || ctx.PluginPage) && strings.TrimSpace(ctx.CWD) != ""
 			},
 		},
 		{

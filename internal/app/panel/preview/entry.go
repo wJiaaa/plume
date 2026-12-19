@@ -424,7 +424,7 @@ func previewRelToRoot(root, cleanPath, canonPath string) (string, bool) {
 func (a *view) workspaceForSession(sid string) (cwd string, extra []string, roots []string) {
 	sid = strings.TrimSpace(sid)
 	if sid == "" {
-		sid = a.app.CurrentID
+		sid = a.app.PanelSessionID()
 	}
 	cwd = a.app.SessionCWD(sid)
 	if proj := a.app.ProjectForSession(sid); proj != nil {
