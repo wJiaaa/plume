@@ -234,6 +234,8 @@ type fakeHost struct {
 	bmp        *ui.Bitmap
 	readOnly   []string
 	lives      map[string]memberLive
+	// picks 是选择文件对话框要「选中」的路径；为空时视作用户取消。
+	picks []string
 }
 
 func newFakeHost() *fakeHost {
@@ -302,6 +304,11 @@ func (h *fakeHost) native() pluginsurface.NativeHost {
 			ui.Text(func() string { return "model:" + o.Selected })
 		},
 		Permission: h.global.Get,
+		PickFiles: func(done func([]string)) {
+			if len(h.picks) > 0 {
+				done(h.picks)
+			}
+		},
 		Live: func(sid string) memberLive {
 			_ = h.metaRev.Get()
 			return h.lives[sid]

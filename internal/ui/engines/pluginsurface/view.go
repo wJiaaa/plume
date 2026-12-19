@@ -93,6 +93,8 @@ type NativeHost struct {
 	Avatar func(key string) *ui.Bitmap
 	// AvatarName 返回头像上动物的名字，随界面语言变化；未知键返回空串。
 	AvatarName func(key string) string
+	// PickFiles 打开系统的选择文件对话框（可多选），选好后在 UI 主线程回调绝对路径；取消时不回调。
+	PickFiles func(done func(paths []string))
 }
 
 // SessionInfo 是会话的状态快照。

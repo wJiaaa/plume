@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	chattranscript "plume/internal/app/chat/transcript"
@@ -53,6 +54,9 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 			return m.Id
 		}
 		return ""
+	}
+	if open := a.Host.OpenFileDialog; open != nil {
+		out.PickFiles = func(done func(paths []string)) { pickFiles(a, open, done) }
 	}
 	render := h.newPickerRenderer(v)
 	out.ModelMenu = func(spec pluginsurface.ModelMenuSpec) {
@@ -317,4 +321,15 @@ func lastMessage(msgs []*state.ChatMessage) (string, bool) {
 		}
 	}
 	return "", failed
+}
+
+// pickFiles 在后台线程弹出与主对话相同标题的选择文件对话框，避免阻塞 UI；选好后回到 UI 主线程交给 done。
+func pickFiles(a *state.App, open func(mygo.OpenDialogOptions) ([]string, error), done func(paths []string)) {
+	go func() {
+		paths, err := open(mygo.OpenDialogOptions{Title: locales.AppAttachDialogTitle(), Multiple: true})
+		if err != nil || len(paths) == 0 || a.RT == nil {
+			return
+		}
+		a.RT.Dispatch(func() { done(paths) })
+	}()
 }

@@ -45,7 +45,14 @@ func (in turnInput) authorName(author string) string {
 }
 
 func (in turnInput) signed(m GroupMessage, limit int) string {
-	return fmt.Sprintf("【%s】%s", in.authorName(m.Author), clipRunes(m.Text, limit))
+	line := fmt.Sprintf("【%s】%s", in.authorName(m.Author), clipRunes(m.Text, limit))
+	if len(m.Attachments) == 0 {
+		return line
+	}
+	if in.english() {
+		return line + "\nAttachments (local files, read them with your tools): " + strings.Join(m.Attachments, ", ")
+	}
+	return line + "\n附件（本机文件，用工具读取）：" + strings.Join(m.Attachments, "、")
 }
 
 // render 拼出完整输入；历史过长时只保留最近的部分，并注明省略了多少条。

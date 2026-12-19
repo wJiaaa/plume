@@ -23,7 +23,9 @@ type groupConv struct {
 	mLoading, mPending bool
 	sLoading, sPending bool
 
-	draft   *ui.Signal[string]
+	draft *ui.Signal[string]
+	// atts 是输入框里待发送的附件（本机绝对路径），发送成功后清空。
+	atts    *ui.Signal[[]string]
 	sending *ui.Signal[bool]
 	sendErr *ui.Signal[string]
 	// detail 是回复进度面板里正在看完整过程的回复 ID；0 表示列表。消息流里「等你确认」也会跳到这里。
@@ -163,6 +165,7 @@ func (ws *botsWorkspace) conv(gid string) *groupConv {
 	if c == nil {
 		c = &groupConv{
 			gid: gid, rev: ui.NewSignal(uint64(0)), draft: ui.NewSignal(ws.drafts[gid]),
+			atts:    ui.NewSignalFunc[[]string](nil, slices.Equal),
 			sending: ui.NewSignal(false), sendErr: ui.NewSignal(""), detail: ui.NewSignal(int64(0)),
 		}
 		ws.convs[gid] = c
@@ -261,13 +264,13 @@ func (ws *botsWorkspace) loadState(c *groupConv) {
 
 // send 发出草稿；成功后清空草稿，失败时保留草稿并给出原因。
 func (ws *botsWorkspace) send(c *groupConv) {
-	text := strings.TrimSpace(c.draft.Peek())
-	if _, ok := ws.groupByID(c.gid); text == "" || !ok || c.sending.Peek() {
+	text, atts := strings.TrimSpace(c.draft.Peek()), c.atts.Peek()
+	if _, ok := ws.groupByID(c.gid); (text == "" && len(atts) == 0) || !ok || c.sending.Peek() {
 		return
 	}
 	c.sending.Set(true)
 	c.sendErr.Set("")
-	args := map[string]any{"id": c.gid, "text": text}
+	args := map[string]any{"id": c.gid, "text": text, "attachments": atts}
 	callRPC(ws.rpcView(), rpcGroupSend, args, func(_ json.RawMessage, err error) {
 		if ws.convs[c.gid] != c {
 			return
@@ -278,6 +281,7 @@ func (ws *botsWorkspace) send(c *groupConv) {
 			return
 		}
 		c.draft.Set("")
+		c.atts.Set(nil)
 		delete(ws.drafts, c.gid)
 		ws.refreshConv(c)
 	})

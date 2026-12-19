@@ -349,8 +349,8 @@ func TestGroupComposerMentionSendAndStopAll(t *testing.T) {
 	bridge.groups = newGroupFake(seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002"))
 	e := newBotsEnv(t, bridge, host)
 	e.click("攻关小组")
-	if !e.tt.HasText(m.BotsHintOwner("小狐")) {
-		t.Fatalf("草稿没 @ 人时提示由群主判断，texts=%q", e.tt.Texts())
+	if e.tt.HasText(m.BotsHintOwner("小狐")) {
+		t.Fatalf("输入框上方不再预告由群主判断谁回复，texts=%q", e.tt.Texts())
 	}
 	e.focusField(m.BotsGroupPlaceholder("攻关小组"))
 	e.tt.Type("@")
@@ -368,9 +368,6 @@ func TestGroupComposerMentionSendAndStopAll(t *testing.T) {
 	e.tt.Type("看看这个")
 	e.tt.Advance(time.Second)
 	e.settle()
-	if !e.tt.HasText(m.BotsHintWillReply("小猫")) {
-		t.Fatalf("提示行应说明小猫会回复，texts=%q", e.tt.Texts())
-	}
 	e.tt.Key(0, ui.KeyEnter)
 	e.settle()
 	if got := bridge.lastArgs(rpcGroupSend); got["text"] != "@小猫 看看这个" {
@@ -381,10 +378,10 @@ func TestGroupComposerMentionSendAndStopAll(t *testing.T) {
 	}
 	host.setLive("gs-b000000000002", memberLive{Running: true, Activity: "读取 main.go"})
 	e.settle()
-	if !e.tt.HasText("读取 main.go") || !e.tt.HasText(m.BotsStopAll()) {
-		t.Fatalf("回复中应显示当前动作与「全部停止」，texts=%q", e.tt.Texts())
+	if _, ok := e.tt.AccessByRole(ui.RoleButton, m.BotsStopAll()); !e.tt.HasText("读取 main.go") || !ok {
+		t.Fatalf("回复中应显示当前动作，发送键变成「全部停止」，texts=%q", e.tt.Texts())
 	}
-	e.click(m.BotsStopAll())
+	e.clickAccess(ui.RoleButton, m.BotsStopAll())
 	if got := bridge.lastArgs(rpcGroupStop); got["id"] != "g000000000001" || got["botId"] != "" {
 		t.Fatalf("全部停止参数不对：%v", got)
 	}

@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -144,8 +145,30 @@ type SendResult struct {
 }
 
 type sendArgs struct {
-	ID   string `json:"id"`
-	Text string `json:"text"`
+	ID          string   `json:"id"`
+	Text        string   `json:"text"`
+	Attachments []string `json:"attachments,omitempty"`
+}
+
+const maxAttachments = 20
+
+// cleanAttachments 去掉空白与重复的附件路径；只收绝对路径，免得成员按自己的工作目录读错文件。
+func cleanAttachments(paths []string) ([]string, error) {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		p = strings.TrimSpace(p)
+		if p == "" || slices.Contains(out, p) {
+			continue
+		}
+		if !filepath.IsAbs(p) {
+			return nil, invalid("attachment path must be absolute")
+		}
+		out = append(out, p)
+	}
+	if len(out) > maxAttachments {
+		return nil, invalid("too many attachments")
+	}
+	return out, nil
 }
 
 // rpcGroupSend 记下用户消息，按 @ 排好这一轮的回复并开始调度；没人被 @ 时先请群主判断，再排它选中的成员。
@@ -155,14 +178,18 @@ func (p *botsPlugin) rpcGroupSend(ctx context.Context, host *pluginsdk.Host, raw
 		return SendResult{}, err
 	}
 	text := strings.TrimSpace(in.Text)
-	if text == "" {
+	atts, err := cleanAttachments(in.Attachments)
+	if err != nil {
+		return SendResult{}, err
+	}
+	if text == "" && len(atts) == 0 {
 		return SendResult{}, invalid("message is empty")
 	}
 	g, bots, err := p.readGroup(ctx, host, strings.TrimSpace(in.ID))
 	if err != nil {
 		return SendResult{}, err
 	}
-	msg, err := p.postMessage(ctx, host, g.ID, GroupMessage{Author: AuthorUser, Text: text, At: time.Now().UnixMilli()})
+	msg, err := p.postMessage(ctx, host, g.ID, GroupMessage{Author: AuthorUser, Text: text, Attachments: atts, At: time.Now().UnixMilli()})
 	if err != nil {
 		return SendResult{}, err
 	}

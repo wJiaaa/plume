@@ -36,7 +36,9 @@ type GroupMessage struct {
 	Seq    int64  `json:"seq"`
 	Author string `json:"author"`
 	Text   string `json:"text"`
-	At     int64  `json:"at"`
+	// Attachments 是用户随消息附上的本机文件绝对路径，成员按路径用工具读取。
+	Attachments []string `json:"attachments,omitempty"`
+	At          int64    `json:"at"`
 	// Round 是这条消息所属那一轮的用户消息序号。
 	Round int64 `json:"round,omitempty"`
 	// ReplyTo 是这条回复针对的消息序号。

@@ -137,15 +137,17 @@ type groupMember struct {
 
 // groupMessage 对应一条群消息。
 type groupMessage struct {
-	Seq       int64  `json:"seq"`
-	Author    string `json:"author"`
-	Text      string `json:"text"`
-	At        int64  `json:"at"`
-	Round     int64  `json:"round,omitempty"`
-	ReplyTo   int64  `json:"replyTo,omitempty"`
-	By        string `json:"by,omitempty"`
-	StartedAt int64  `json:"startedAt,omitempty"`
-	Status    string `json:"status,omitempty"`
+	Seq    int64  `json:"seq"`
+	Author string `json:"author"`
+	Text   string `json:"text"`
+	// Attachments 是用户随消息附上的本机文件路径。
+	Attachments []string `json:"attachments,omitempty"`
+	At          int64    `json:"at"`
+	Round       int64    `json:"round,omitempty"`
+	ReplyTo     int64    `json:"replyTo,omitempty"`
+	By          string   `json:"by,omitempty"`
+	StartedAt   int64    `json:"startedAt,omitempty"`
+	Status      string   `json:"status,omitempty"`
 	// Reason 是没回复成功的原因，Error 是出错原文。
 	Reason string `json:"reason,omitempty"`
 	Error  string `json:"error,omitempty"`

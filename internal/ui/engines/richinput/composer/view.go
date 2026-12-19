@@ -34,8 +34,10 @@ type Spec struct {
 	// MaxHeight 可选，返回输入区最大高度；不设时只按 MaxLines 限高。
 	MaxHeight func() float32
 
-	// Header 在输入区上方渲染一行（例如「谁会回复」提示），nil 不渲染。
+	// Header 在输入区上方渲染一行（例如待发送的附件），nil 不渲染。
 	Header func()
+	// HeaderShown 非 nil 时只在它返回真时渲染 Header 那一行，免得没内容时多出一截空白。
+	HeaderShown func() bool
 	// Leading 在工具栏左侧渲染（附件、模型、推理强度等胶囊）。
 	Leading func()
 	// Trailing 在发送键左边渲染额外按钮。
@@ -131,9 +133,16 @@ func View(spec Spec) *Handle {
 	).OnHover(hovered.Set)
 	card.Children(func() {
 		if spec.Header != nil {
-			ui.Row().Key(spec.Key+"-header").Style(
-				s.Width(s.Fill), s.Padding(10, 18, 0, 18), s.Gap(theme.Space8), s.Align(s.Center),
-			).Children(spec.Header)
+			header := func() {
+				ui.Row().Key(spec.Key+"-header").Style(
+					s.Width(s.Fill), s.Padding(10, 18, 0, 18), s.Gap(theme.Space8), s.Align(s.Center),
+				).Children(spec.Header)
+			}
+			if spec.HeaderShown != nil {
+				ui.Show(spec.HeaderShown, header)
+			} else {
+				header()
+			}
 		}
 		buildInput(spec, h, focused, submit)
 		buildBar(spec, mode, submit)

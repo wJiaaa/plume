@@ -62,9 +62,10 @@ func TestGroupOwnerJudgingShowsInFlowAndHint(t *testing.T) {
 	}
 
 	send("这个界面怎么改")
-	// 回复进度与输入框提示里各有一句「正在判断」；还没排人，不写「已回复 0 / 0」，可以停止。
-	if countText(e, m.BotsRouteJudging("小狐")) != 2 || e.tt.HasText(m.BotsFlowProgress(0, 0)) || !e.tt.HasText(m.BotsStopAll()) {
-		t.Fatalf("群主判断中应在回复进度和提示行说明，texts=%q", e.tt.Texts())
+	// 回复进度里有一句「正在判断」，输入框上方不再预告；还没排人，不写「已回复 0 / 0」，发送键变成停止。
+	_, stopShown := e.tt.AccessByRole(ui.RoleButton, m.BotsStopAll())
+	if countText(e, m.BotsRouteJudging("小狐")) != 1 || e.tt.HasText(m.BotsFlowProgress(0, 0)) || !stopShown {
+		t.Fatalf("群主判断中应在回复进度说明，texts=%q", e.tt.Texts())
 	}
 	gf.judge(gid, routeInfo{Owner: "b000000000001", State: routeDone, Picked: []string{"b000000000002"}, Reason: "小猫更懂界面"})
 	bridge.emitActivity(gid)
@@ -72,8 +73,8 @@ func TestGroupOwnerJudgingShowsInFlowAndHint(t *testing.T) {
 	if !e.tt.HasText(m.BotsRoutePicked("小狐", "小猫")) || !e.tt.HasText("小猫更懂界面") || !e.tt.HasText(m.BotsFlowProgress(0, 1)) {
 		t.Fatalf("判断完应写明交给了谁和理由，进度按选中的人算，texts=%q", e.tt.Texts())
 	}
-	if !e.tt.HasText(m.BotsHintOwner("小狐")) || e.tt.HasText(m.BotsRouteJudging("小狐")) {
-		t.Fatalf("判断完提示行回到「群主会判断」，texts=%q", e.tt.Texts())
+	if e.tt.HasText(m.BotsRouteJudging("小狐")) {
+		t.Fatalf("判断完不再显示「正在判断」，texts=%q", e.tt.Texts())
 	}
 	for _, msg := range gf.msgs[gid] {
 		if msg.Author != authorUser {
@@ -86,10 +87,10 @@ func TestGroupOwnerJudgingShowsInFlowAndHint(t *testing.T) {
 	bridge.emitActivity(gid)
 	e.settle()
 	send("再看看")
-	e.click(m.BotsStopAll())
+	e.clickAccess(ui.RoleButton, m.BotsStopAll())
 	bridge.emitActivity(gid)
 	e.settle()
-	_, stopShown := e.tt.AccessByRole(ui.RoleButton, m.CommonStop())
+	_, stopShown = e.tt.AccessByRole(ui.RoleButton, m.CommonStop())
 	if !e.tt.HasText(m.BotsRouteStopped()) || e.tt.HasText(m.BotsFlowProgress(0, 0)) || stopShown {
 		t.Fatalf("判断途中停了应说明，且不再显示停止，texts=%q", e.tt.Texts())
 	}
