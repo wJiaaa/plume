@@ -465,7 +465,9 @@ func OpenPlanPanel(
 	if targetSID == "" {
 		targetSID = a.CurrentID
 	}
-	if panelCtrl != nil && a.CurrentID != "" && targetSID == a.CurrentID && panelCtrl.CurrentScope().SessionID != a.CurrentID {
+	// 插件页借用着面板时不切走它的作用域，计划在那个面板里打开（见 frame.ensurePlanTab）。
+	if panelCtrl != nil && a.CurrentID != "" && targetSID == a.CurrentID && panelCtrl.CurrentScope().SessionID != a.CurrentID &&
+		!state.IsPanelScopeKey(panelCtrl.CurrentScope().SessionID) {
 		panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.CurrentID})
 	}
 	panelplan.OpenPlanPanel(a, planHost, sid, reqID, title, filePath, md)

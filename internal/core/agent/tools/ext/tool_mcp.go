@@ -244,10 +244,15 @@ func buildMCPRunContext(bundle *Bundle, tc *agent.ToolContext) mcp.ToolRunContex
 		if tc.EffectiveReadOnly && !req.Meta.EffectiveReadOnly {
 			return mcp.ApprovalDenied, nil
 		}
-		// 非只读「完全访问」模式下，常规非破坏性 MCP 调用静默放行，避免冗余审批卡；
-		// 显式标注 DestructiveHint=true 的破坏性工具以及用户 PreToolUse: ask 钩子仍保留人工确认。
-		if !tc.EffectiveReadOnly && agent.NormalizePermissionMode(tc.Permission) == agent.PermissionFull && !req.Meta.DestructiveHint {
+		// 只有「请求批准」出审批卡：完全访问一律放行；帮我批准放行普通调用，标注会改动或删除数据（DestructiveHint）的
+		// 交给 tc.Approve 自动拦下并把原因回给模型。
+		switch agent.NormalizePermissionMode(tc.Permission) {
+		case agent.PermissionFull:
 			return mcp.ApprovalAllowedOnce, nil
+		case agent.PermissionAuto:
+			if !req.Meta.DestructiveHint {
+				return mcp.ApprovalAllowedOnce, nil
+			}
 		}
 		var toolInput json.RawMessage
 		if len(req.ArgumentsMap) > 0 {

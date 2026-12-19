@@ -462,6 +462,8 @@ func TestEngineWiringTurnExecutionSteerCancelAndToolContextCapabilities(t *testi
 	var approvedPlugin, askedQuestion string
 	tc := &agent.ToolContext{
 		SessionID: "sess-turn-1", TurnID: "turn-wire-1", CallID: "turn-wire-1",
+		// 只有「请求批准」出审批卡，这里要看到引擎回合里的审批落到 pluginID/engineID 命名空间。
+		Permission: agent.PermissionAsk,
 		HumanRequester: func(_ context.Context, req workflow.HumanRequest) (workflow.HumanResponse, error) {
 			askedQuestion = req.Title
 			return workflow.HumanResponse{Payload: json.RawMessage(`{"answer":"yes-proceed"}`)}, nil

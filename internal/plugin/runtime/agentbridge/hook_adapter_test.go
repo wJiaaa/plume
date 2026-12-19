@@ -293,7 +293,8 @@ func TestHookAdapterSixHooksOnionOrder(t *testing.T) {
 	approveAdapter := NewHookAdapter(approveReg, approveInv)
 	approveAdapter.SyncPluginInterceptors("p.after1000", []pluginapi.InterceptorDecl{{Hook: pluginapi.InterceptToolApprove, Phase: pluginapi.PhaseBoth, Order: 1200}})
 	approveAdapter.SyncPluginInterceptors("p.before1000", []pluginapi.InterceptorDecl{{Hook: pluginapi.InterceptToolApprove, Phase: pluginapi.PhaseBoth, Order: 100}})
-	tc := &agent.ToolContext{SessionID: summary.ID, Scope: workspace.Scope{CWD: wsDir}, Permission: agent.PermissionAuto}
+	// 只有「请求批准」出审批卡，审批洋葱顺序要经过本体审批这一层。
+	tc := &agent.ToolContext{SessionID: summary.ID, Scope: workspace.Scope{CWD: wsDir}, Permission: agent.PermissionAsk}
 	tc.SetRegistry(approveReg)
 	tc.SetApprover(func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		approveTrace = append(approveTrace, "plume.approval:1000")
@@ -379,7 +380,7 @@ func TestHookAdapterSecurityInvariantsNegative(t *testing.T) {
 	tc := &agent.ToolContext{
 		SessionID:         summary.ID,
 		Scope:             workspace.Scope{CWD: wsDir, DataDir: dataDir},
-		Permission:        agent.PermissionAuto,
+		Permission:        agent.PermissionAsk, // 只有「请求批准」出审批卡，这里测钩子放不行受保护请求、必须交给人审
 		EffectiveReadOnly: true,
 	}
 	tc.SetRegistry(reg)

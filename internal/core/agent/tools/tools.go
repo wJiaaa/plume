@@ -247,12 +247,24 @@ func remapJSONAliases(raw json.RawMessage, aliases map[string]string) json.RawMe
 	return out
 }
 
+// deniedSummary 是被拒那张工具卡上的一句话：「帮我批准」自动拦下时写「已拦下：原因」，其余照旧。
+func deniedSummary(blocked bool, reason, fallback string) string {
+	if blocked {
+		return approval.BlockedSummary(reason)
+	}
+	return fallback
+}
+
 func checkReadApproval(ctx context.Context, tc *agent.ToolContext, toolName, rawPath string) (string, *agent.ToolOutput) {
 	dec := approval.EvaluateRead(tc.Scope, rawPath, approval.PermissionMode(tc.Permission))
+	shown := workspace.DisplayPath(tc.Scope.CWD, dec.Path)
+	if dec.Denied {
+		sum := deniedSummary(dec.Blocked, dec.Reason, locales.ToolSummaryDeniedRead(filepath.Base(shown)))
+		return "", &agent.ToolOutput{Content: dec.DenyMessage, IsError: true, Status: "denied", Summary: sum}
+	}
 	if !dec.NeedAsk {
 		return dec.Path, nil
 	}
-	shown := workspace.DisplayPath(tc.Scope.CWD, dec.Path)
 	ok, err := tc.Approve(ctx, agent.ApprovalRequest{
 		ToolName:    toolName,
 		Title:       locales.ToolAskReadTitle(),
@@ -277,7 +289,8 @@ func checkWriteApproval(ctx context.Context, tc *agent.ToolContext, toolName, ra
 	dec := approval.EvaluateWrite(tc.Scope, rawPath, approval.PermissionMode(tc.Permission), tc.EffectiveReadOnly)
 	shown := workspace.DisplayPath(tc.Scope.CWD, dec.Path)
 	if dec.Denied {
-		return "", &agent.ToolOutput{Content: dec.DenyMessage, IsError: true, Status: "denied", Summary: locales.ToolSummaryDeniedEdit(filepath.Base(shown))}
+		sum := deniedSummary(dec.Blocked, dec.Reason, locales.ToolSummaryDeniedEdit(filepath.Base(shown)))
+		return "", &agent.ToolOutput{Content: dec.DenyMessage, IsError: true, Status: "denied", Summary: sum}
 	}
 	if !dec.NeedAsk {
 		return dec.Path, nil

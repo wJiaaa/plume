@@ -67,10 +67,10 @@ func TestL104_SafeDataDirCopyOutStrictChecks(t *testing.T) {
 		if IsSafeDataDirCopyOut("cp "+symToSecret+" "+outFile, scope) {
 			t.Fatal("IsSafeDataDirCopyOut 必须拒绝符号链接源路径")
 		}
-		// PermissionFull 下 cp -a <dataDir> <out> 必须强制人工确认。
-		dec := EvaluateBash(scope, "cp -a "+dataDir+" "+outFile, PermissionFull, false, false, "")
-		if !dec.NeedAsk || !dec.MustAskHuman {
-			t.Fatalf("PermissionFull 下 cp -a DataDir 必须强制人工确认，got=%+v", dec)
+		// cp -a <dataDir> <out> 按硬红线三档分流：完全访问直接执行，帮我批准自动拦下，请求批准强制人工确认。
+		cpAll := "cp -a " + dataDir + " " + outFile
+		for _, perm := range []PermissionMode{PermissionAsk, PermissionAuto, PermissionFull} {
+			requireBashRedline(t, EvaluateBash(scope, cpAll, perm, false, false, ""), perm, cpAll)
 		}
 	}
 }
@@ -105,10 +105,10 @@ func TestL104_CommandWriteTargetsTracksCDAndFailClosedUnknown(t *testing.T) {
 		}
 	}
 
-	// 验证 cd ~/.plume-mygo 后的写入命中 DataDir 强保护（即使在 PermissionFull 下也必须人工确认）。
-	dec := EvaluateBash(scope, `cd ~/.plume-mygo && echo '{}' > projects.json`, PermissionFull, false, false, "")
-	if !dec.NeedAsk || !dec.MustAskHuman {
-		t.Fatalf("cd 进入 DataDir 后的相对路径写入必须触发 MustAskHuman，got=%+v", dec)
+	// 验证 cd ~/.plume-mygo 后的写入命中 DataDir 硬红线：完全访问直接执行，帮我批准自动拦下，请求批准强制人工确认。
+	cdWrite := `cd ~/.plume-mygo && echo '{}' > projects.json`
+	for _, perm := range []PermissionMode{PermissionAsk, PermissionAuto, PermissionFull} {
+		requireBashRedline(t, EvaluateBash(scope, cdWrite, perm, false, false, ""), perm, cdWrite)
 	}
 
 	// 合法工作区内 cd + 写入不应被误杀。

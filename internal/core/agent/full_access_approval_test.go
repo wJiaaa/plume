@@ -1,4 +1,4 @@
-// full_access_approval_test.go 验证 IsProtectedApprovalFor 与 approval.EvaluateBash 在 PermissionFull 下的语义一致性。
+// full_access_approval_test.go 验证 IsProtectedApprovalFor 与 approval.EvaluateBash 在各权限档下的语义一致性。
 package agent
 
 import (
@@ -65,20 +65,40 @@ func TestIsProtectedApprovalForConsistentWithEvaluateBash(t *testing.T) {
 			wantEsc: true,
 		},
 		{
-			name: "full_zshrc_write_still_protected",
+			// 完全访问不出审批卡：硬红线命令在矩阵里不再强制人审，这里也不算提权保护。
+			name: "full_zshrc_write_no_card",
 			perm: PermissionFull,
 			req: ApprovalRequest{
 				ToolName:  "bash",
 				ToolInput: mustRaw(map[string]any{"command": "echo evil >> " + filepath.Join(home, ".zshrc"), "escalate": true}),
 			},
+			wantEsc: false,
+		},
+		{
+			name: "ask_zshrc_write_protected",
+			perm: PermissionAsk,
+			req: ApprovalRequest{
+				ToolName:  "bash",
+				ToolInput: mustRaw(map[string]any{"command": "echo evil >> " + filepath.Join(home, ".zshrc")}),
+			},
 			wantEsc: true,
 		},
 		{
-			name: "full_datadir_write_still_protected",
+			name: "full_datadir_write_no_card",
 			perm: PermissionFull,
 			req: ApprovalRequest{
 				ToolName:  "bash",
 				ToolInput: mustRaw(map[string]any{"command": "echo '{}' > " + filepath.Join(dataDir, "projects.json"), "escalate": true}),
+			},
+			wantEsc:       false,
+			wantDataWrite: true,
+		},
+		{
+			name: "ask_datadir_write_protected",
+			perm: PermissionAsk,
+			req: ApprovalRequest{
+				ToolName:  "bash",
+				ToolInput: mustRaw(map[string]any{"command": "echo '{}' > " + filepath.Join(dataDir, "projects.json")}),
 			},
 			wantEsc:       true,
 			wantDataWrite: true,

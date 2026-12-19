@@ -3,7 +3,6 @@ package tools
 
 import (
 	"cmp"
-	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -51,6 +50,7 @@ type planCardState struct {
 	pa                      *state.PendingApproval
 	rev                     *statewf.PlanReviewState
 	reqID, subject          string
+	by                      string // 提计划的拍档名；为空时是主对话里的 Plume
 	readExtra               func() int
 	showAutoAccept, reduced bool
 	pal                     ui.Reader[theme.Palette]
@@ -64,11 +64,22 @@ type planCardState struct {
 	metricsMemo             *ui.Memo[planMetrics]
 }
 
+// heading 是卡片标题：拍档提的写「X提出了一个计划」，主对话里照旧。
+func (st *planCardState) heading(m locales.Messages) string {
+	if st.by != "" {
+		return m.PlanApprovalHeadingBy(st.by)
+	}
+	return m.PlanApprovalHeading()
+}
+
 func (st *planCardState) notify(a *view) {
 	st.revTick.Set(st.revTick.Peek() + 1)
 	a.app.Signals.Notify(kit.DomainOverlays)
 }
-func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, withMotion bool) {
+
+// buildPlanApprovalCardFor 画计划确认卡。by 是提计划的拍档名：非空时标题写「X提出了一个计划」，
+// 并且不放「在新会话里执行」「接受并开启自动模式」——拍档在群里干活，档位跟着拍档自己的设置走。
+func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, withMotion bool, by string) {
 	if pa.PlanPayload == nil {
 		return
 	}
@@ -79,11 +90,11 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 		a.app.AgentRuntime.Workflow.PlanReviews[reqID] = &statewf.PlanReviewState{SessionID: pa.Req.SessionID, RequestID: reqID}
 	}
 	rev := a.app.AgentRuntime.Workflow.PlanReviews[reqID]
-	effMode, tightened, _ := a.effectivePermissionForCWD(a.app.SessionCWD(cmp.Or(pa.Req.SessionID, a.paneSessionID(cp))))
+	effMode, tightened, _ := a.effectivePermissionForSession(cmp.Or(pa.Req.SessionID, a.paneSessionID(cp)))
 	st := &planCardState{
-		cp: cp, pa: pa, rev: rev, reqID: reqID, subject: pp.DisplayTitle(), readExtra: readExtra,
+		cp: cp, pa: pa, rev: rev, reqID: reqID, subject: pp.DisplayTitle(), by: by, readExtra: readExtra,
 		reduced: a.app.ReduceMotion() || ui.Untrack(theme.ReducedOf(pal)), pal: pal, readMsgs: readMsgs,
-		showAutoAccept: !tightened && effMode == agent.PermissionAsk, revTick: ui.NewSignal(uint64(0)),
+		showAutoAccept: by == "" && !tightened && effMode == agent.PermissionAsk, revTick: ui.NewSignal(uint64(0)),
 		fbSig: ui.NewSignal(rev.Feedback), fbFocusSig: ui.NewSignal(rev.FeedbackFocus), fbFocusedSig: ui.NewSignal(false),
 		mp: &modelpicker.State{}, expiryReader: approvalExpirySignal(pa.ExpiresAt),
 	}
@@ -123,7 +134,7 @@ func (a *view) buildPlanApprovalCardFor(cp *state.ChatPane, pa *state.PendingApp
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return s.Of(s.Radius(cur.RDialog), s.BorderColor(cur.LineSoft), s.Background(cur.Float))
 		}),
-	).Unselectable().Role(ui.RoleDialog).Label(func() string { return readMsgs().PlanApprovalHeading() })
+	).Unselectable().Role(ui.RoleDialog).Label(func() string { return st.heading(readMsgs()) })
 	if withMotion {
 		theme.ApplyMotion(card, anim.FloatCardTransition(st.reduced))
 	}
@@ -230,7 +241,7 @@ func (a *view) buildPlanCardHeader(st *planCardState) {
 	).Children(func() {
 		ui.Icon(icons.ListOrdered).Style(s.Width(15), s.Height(15), s.TextColor(palIcon(st.pal)), s.NoShrink(true))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
-			ui.Text(func() string { return st.readMsgs().PlanApprovalHeading() }).Style(
+			ui.Text(func() string { return st.heading(st.readMsgs()) }).Style(
 				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold),
 				s.TextColor(palInk(st.pal)), s.SingleLine(true),
 			)
@@ -239,7 +250,7 @@ func (a *view) buildPlanCardHeader(st *planCardState) {
 			}
 		})
 		renderExpiryMetaText(st.expiryReader, meta)
-		renderExtraCountMetaText(st.readExtra, func(n int) string { return fmt.Sprintf("+%d", n) }, meta)
+		renderExtraCountMetaText(st.readExtra, func(n int) string { return locales.ApprovalQueuedMore(n) }, meta)
 		if a.host.OpenPlanPanel != nil {
 			openLbl := func() string { return st.readMsgs().PlanOpenPanelButton() }
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -402,7 +413,9 @@ func (a *view) buildPlanActions(st *planCardState) {
 				}
 			})
 			ui.Spacer().Style(s.MinWidth(0))
-			a.buildPlanHandoffSplit(st, m, planBtn)
+			if st.by == "" {
+				a.buildPlanHandoffSplit(st, m, planBtn)
+			}
 			ui.Row().Key(paneScopedKey(st.cp, "plan-main-actions-"+st.reqID)).Style(s.NoShrink(true), s.Gap(8), s.Align(s.Center)).Children(func() {
 				if rs.editing {
 					notesTip := ""

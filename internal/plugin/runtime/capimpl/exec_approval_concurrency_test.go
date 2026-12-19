@@ -416,7 +416,8 @@ func TestApprovalMustAskHumanBlocksBeforeToolApproveHookAndAlwaysAllow(t *testin
 		return agent.DecisionAlwaysAllow, nil
 	}
 
-	runWithAgentToolContextOpts(t, scope, agent.PermissionFull, false, approver, nil, []agent.Hook{hook}, alwaysStore, func(ctx context.Context, tc *agent.ToolContext) {
+	// 只有「请求批准」出审批卡：这里验证出卡路径的不变量。
+	runWithAgentToolContextOpts(t, scope, agent.PermissionAsk, false, approver, nil, []agent.Hook{hook}, alwaysStore, func(ctx context.Context, tc *agent.ToolContext) {
 		r.BindCall(tc.CallID, caller.PluginID, "claude", caller.InstanceGen, tc)
 		defer r.UnbindCall(tc.CallID)
 
@@ -477,7 +478,8 @@ func TestApprovalCrossEngineAlwaysAllowNamespaceIsolation(t *testing.T) {
 		return agent.DecisionAlwaysAllow, nil
 	}
 
-	runWithAgentToolContextOpts(t, scope, agent.PermissionAuto, false, approver, nil, nil, alwaysStore, func(ctx context.Context, tc *agent.ToolContext) {
+	// 只有「请求批准」出审批卡：这里验证出卡路径的不变量。
+	runWithAgentToolContextOpts(t, scope, agent.PermissionAsk, false, approver, nil, nil, alwaysStore, func(ctx context.Context, tc *agent.ToolContext) {
 		multiCaller := capgate.CallerIdentity{PluginID: "com.plumeai.acp", InstanceGen: 1}
 		singleCaller := capgate.CallerIdentity{PluginID: "com.plumeai.codex", InstanceGen: 1}
 
@@ -557,7 +559,8 @@ func TestWorkspaceFileCommitConcurrencyMustAskHumanAndCrossEngineIsolation(t *te
 	}
 
 	// 1. PermissionAuto + 写 .env 受保护路径：必须置 MustAskHuman=true，阻断 BeforeToolApprove 钩子自动放行，且命名空间带 engineID。
-	runWithAgentToolContextOpts(t, scope, agent.PermissionAuto, false, approver, nil, []agent.Hook{hook}, alwaysStore, func(ctx context.Context, tc *agent.ToolContext) {
+	// 只有「请求批准」出审批卡：这里验证出卡路径的不变量。
+	runWithAgentToolContextOpts(t, scope, agent.PermissionAsk, false, approver, nil, []agent.Hook{hook}, alwaysStore, func(ctx context.Context, tc *agent.ToolContext) {
 		caller := capgate.CallerIdentity{PluginID: "com.plumeai.acp", InstanceGen: 3}
 		r.BindCall(tc.CallID, caller.PluginID, "claude", caller.InstanceGen, tc)
 		defer r.UnbindCall(tc.CallID)

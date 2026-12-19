@@ -159,7 +159,7 @@ func (h *Host) chatRenderer(v pluginsurface.View, owner string) func(pluginsurfa
 				cp.Build(a, chattranscript.ChildPaneOptions{
 					PaneID: readOnlyPaneID, SessionID: sid, Popout: v.Popout, ReadOnly: true, ReadOnlyModelBadge: true,
 					EmptySlot: spec.EmptySlot, ClaimApprovals: !spec.NoRequests, UserText: spec.UserText,
-					FilterReplyText: replyFilter(spec.ReplyText),
+					FilterReplyText: replyFilter(spec.ReplyText), WaitingText: spec.WaitingText,
 				})
 				return
 			}
@@ -170,7 +170,7 @@ func (h *Host) chatRenderer(v pluginsurface.View, owner string) func(pluginsurfa
 				PaneID: paneID, SessionID: sid, Popout: v.Popout, Placeholder: spec.Placeholder,
 				EmptySlot: spec.EmptySlot, AboveComposerSlot: spec.AboveComposer, ClaimApprovals: !spec.NoRequests,
 				ReadOnlyModelBadge: spec.Model != nil, ModelBadgeTip: spec.ModelTip, HidePermission: spec.HidePermission,
-				UserText: spec.UserText, FilterReplyText: replyFilter(spec.ReplyText),
+				UserText: spec.UserText, FilterReplyText: replyFilter(spec.ReplyText), WaitingText: spec.WaitingText,
 			})
 		})
 	}
@@ -210,7 +210,7 @@ func (h *Host) requestsRenderer(v pluginsurface.View, owner string) func(plugins
 				}
 				return ids
 			},
-			Source: spec.Source, Prefer: spec.Prefer, Focus: spec.Focus,
+			Source: spec.Source, Prefer: spec.Prefer, Focus: spec.Focus, Others: spec.Others,
 		})
 	}
 }

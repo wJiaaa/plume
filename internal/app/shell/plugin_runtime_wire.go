@@ -7,7 +7,6 @@ import (
 	"context"
 	"io"
 	"log"
-	"path/filepath"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -73,20 +72,12 @@ func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui
 	register(opsssh.ContractSpec(pluginapi.Identity{ID: opsssh.PluginID, Version: "1.0.0"}))
 	register(webpreview.ContractSpec(pluginapi.Identity{ID: webpreview.PluginID, Version: "1.0.0"}))
 	register(webbrowser.ContractSpec(pluginapi.Identity{ID: webbrowser.PluginID, Version: "1.0.0"}))
-	register(collabbots.ContractSpec(pluginapi.Identity{ID: collabbots.PluginID, Version: collabbots.DefaultVersion}, collabbots.Options{HomeRoot: botsHomeRoot(dataDir)}))
+	register(collabbots.ContractSpec(pluginapi.Identity{ID: collabbots.PluginID, Version: collabbots.DefaultVersion}, collabbots.Options{HomeRoot: state.BotsHomeRoot(dataDir)}))
 
 	if err := validateBuiltinViewBindings(manager, rt, specs); err != nil {
 		return err
 	}
 	return rt.RegisterBuiltinContractPlugin(specs...)
-}
-
-// botsHomeRoot 返回 Bots 智能体主目录的根，数据目录为空时返回空串。
-func botsHomeRoot(dataDir string) string {
-	if dataDir == "" {
-		return ""
-	}
-	return filepath.Join(dataDir, "bots")
 }
 
 // initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 29 项内置原生视图并绑定停用卸载回调。

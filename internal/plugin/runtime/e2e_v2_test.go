@@ -490,7 +490,8 @@ func TestE2EGoV2PluginFullLifecycle(t *testing.T) {
 	var aprMu sync.Mutex
 	var approvals []agent.ApprovalRequest
 	fcMgr := filechanges.NewManager(dataDir)
-	tc := &agent.ToolContext{SessionID: sessionID, CallID: "call-e2e-go-1", IsTopLevel: true, Scope: workspace.Scope{CWD: wsDir, DataDir: dataDir}, Permission: agent.PermissionAuto, FileChanges: fcMgr}
+	// 只有「请求批准」出审批卡：这里要看到插件发起的审批都被强制归到插件命名空间。
+	tc := &agent.ToolContext{SessionID: sessionID, CallID: "call-e2e-go-1", IsTopLevel: true, Scope: workspace.Scope{CWD: wsDir, DataDir: dataDir}, Permission: agent.PermissionAsk, FileChanges: fcMgr}
 	tc.SetApprover(func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		aprMu.Lock()
 		approvals = append(approvals, req)
@@ -512,8 +513,14 @@ func TestE2EGoV2PluginFullLifecycle(t *testing.T) {
 	aprMu.Lock()
 	gotApprovals := append([]agent.ApprovalRequest(nil), approvals...)
 	aprMu.Unlock()
-	if len(gotApprovals) != 2 || gotApprovals[0].Plugin != pluginID || gotApprovals[1].Plugin != pluginID {
-		t.Fatalf("expected 2 approvals both forced to plugin %q, got %+v", pluginID, gotApprovals)
+	// 两次 approval.request（含伪造空 plugin 的那次）加一次工作区写入，在「请求批准」档下各出一张卡，命名空间都强制为插件 ID。
+	if len(gotApprovals) != 3 {
+		t.Fatalf("expected 2 approval.request cards plus 1 workspace write card, got %+v", gotApprovals)
+	}
+	for _, apr := range gotApprovals {
+		if apr.Plugin != pluginID {
+			t.Fatalf("approval not forced to plugin %q: %+v", pluginID, apr)
+		}
 	}
 	diskBytes, err := os.ReadFile(notePath)
 	if err != nil || string(diskBytes) != initialContent+"appended-by-go-v2\n" {

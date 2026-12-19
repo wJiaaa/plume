@@ -77,11 +77,15 @@ func AuthorizeCommand(ctx context.Context, tc *agent.ToolContext, toolName, comm
 	label := CommandLabel(desc, command)
 	dec := approval.EvaluateBash(tc.Scope, command, approval.PermissionMode(tc.Permission), tc.EffectiveReadOnly, escalate, reason)
 	if dec.Denied {
+		summary := locales.ToolSummaryDeniedRun(label)
+		if dec.Blocked {
+			summary = approval.BlockedSummary(dec.Reason)
+		}
 		out := agent.ToolOutput{
 			Content: dec.DenyMessage,
 			IsError: true,
 			Status:  "denied",
-			Summary: locales.ToolSummaryDeniedRun(label),
+			Summary: summary,
 		}
 		return sandbox.Policy{}, &out
 	}

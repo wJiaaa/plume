@@ -88,7 +88,8 @@ func evaluateConfirmApproval(scope workspace.Scope, perm approval.PermissionMode
 	}
 	for _, raw := range cleanApprovalPaths(in.Paths) {
 		resolved := resolveApprovalPath(scope.CWD, in.CWD, raw)
-		if rDec := approval.EvaluateRead(scope, resolved, perm); rDec.MustAskHuman {
+		// 因为「帮我批准」下密钥/DataDir 读取直接判 Blocked（不再带 MustAskHuman），所以 Denied 也按红线处理，结算时会被拦下而不是放行。
+		if rDec := approval.EvaluateRead(scope, resolved, perm); rDec.MustAskHuman || rDec.Denied {
 			out.mustAskHuman = true
 			out.reason = firstNonEmpty(out.reason, rDec.Reason)
 		}
@@ -273,6 +274,9 @@ func evaluateBashApproval(scope workspace.Scope, perm approval.PermissionMode, r
 	for _, raw := range cleanApprovalPaths(in.Paths) {
 		resolved := resolveApprovalPath(scope.CWD, in.CWD, raw)
 		rDec := approval.EvaluateRead(scope, resolved, perm)
+		if rDec.Denied {
+			return approvalEval{denied: true, denyReason: rDec.DenyMessage}
+		}
 		if rDec.NeedAsk {
 			pathsNeedAsk = true
 			if rDec.MustAskHuman || !out.needAsk {
@@ -358,7 +362,8 @@ func evaluateNetworkApproval(scope workspace.Scope, perm approval.PermissionMode
 	var out approvalEval
 	for _, raw := range cleanApprovalPaths(in.Paths) {
 		resolved := resolveApprovalPath(scope.CWD, in.CWD, raw)
-		if rDec := approval.EvaluateRead(scope, resolved, perm); rDec.MustAskHuman {
+		// 同 evaluateConfirmApproval：「帮我批准」下被拦的读取路径（Denied）也是红线，联网请求带上它就要拦下。
+		if rDec := approval.EvaluateRead(scope, resolved, perm); rDec.MustAskHuman || rDec.Denied {
 			out.needAsk = true
 			out.mustAskHuman = true
 			out.reason = firstNonEmpty(out.reason, rDec.Reason)

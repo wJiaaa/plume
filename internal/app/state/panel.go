@@ -248,7 +248,7 @@ type PanelScope struct {
 	Key string
 	// Owner 是声明作用域的插件 ID：Sessions 里只有此刻属于它的会话算数，见 PanelScopeSessions。
 	Owner string
-	// Projects 是面板顶部能切换的项目，按显示顺序；Dir 是选中项目的目录，没有项目时为空。
+	// Projects 是面板顶部能切换的项目，按显示顺序；Dir 是选中项目的目录，没有项目或用户选了「全部项目」时为空。
 	Projects []PanelScopeProject
 	Dir      string
 	// Default 是页面给的默认项目目录。Manual 为真表示用户手动切过项目，之后面板不再跟着 Default 走。
@@ -256,6 +256,8 @@ type PanelScope struct {
 	Manual  bool
 	// Sessions 是页面声明的会话，可能含还没进会话列表或不属于 Owner 的；读取走 PanelScopeSessions。
 	Sessions []PanelScopeSession
+	// AddProject 非 nil 时，面板顶部的项目菜单末尾给一项「添加工作项目」，点了调它（由页面自己选目录、加进去）。
+	AddProject func()
 }
 
 // PanelScopeProject 是作用域里一个可切换的项目：ID 是对应的 Plume 项目（可为空），Dir 是绝对路径。
@@ -308,9 +310,10 @@ func (a *App) RefreshPanelScope(next PanelScope) bool {
 		return false
 	}
 	prev := sc.Dir
-	sc.Owner = next.Owner
+	sc.Owner, sc.AddProject = next.Owner, next.AddProject
 	sc.Projects, sc.Default, sc.Sessions = next.Projects, next.Default, next.Sessions
-	if !sc.Manual || !sc.hasProject(sc.Dir) {
+	// 手动选了「全部项目」（Dir 为空）时保留；手动选的项目被移出列表时退回默认。
+	if !sc.Manual || sc.Dir != "" && !sc.hasProject(sc.Dir) || len(sc.Projects) == 0 {
 		sc.Manual = false
 		sc.Dir = sc.defaultDir()
 	}
@@ -318,9 +321,10 @@ func (a *App) RefreshPanelScope(next PanelScope) bool {
 }
 
 // SelectPanelScopeProject 把借用面板的作用域切到项目 dir（须是作用域里的项目），并记为用户手动选择；切换了返回真。
+// dir 为空表示「全部项目」：后台任务与终端汇总所有项目，文件与 git 没有单个项目可看。
 func (a *App) SelectPanelScopeProject(dir string) bool {
 	sc := a.PanelScope()
-	if sc == nil || sc.Dir == dir || !sc.hasProject(dir) {
+	if sc == nil || sc.Dir == dir || dir != "" && !sc.hasProject(dir) || dir == "" && len(sc.Projects) == 0 {
 		return false
 	}
 	sc.Dir, sc.Manual = dir, true
@@ -363,6 +367,23 @@ func (a *App) PanelScopeSessions() []PanelScopeSession {
 	var out []PanelScopeSession
 	for _, s := range sc.Sessions {
 		if _, ok := a.OwnedSession(sc.Owner, s.ID); ok {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// PanelScopeShownSessions 是面板此刻按顶部项目选择要汇总的会话：选了某个项目时只算在那个项目里的会话，
+// 选「全部项目」（或作用域没有项目）时与 PanelScopeSessions 相同。
+func (a *App) PanelScopeShownSessions() []PanelScopeSession {
+	all := a.PanelScopeSessions()
+	sc := a.PanelScope()
+	if sc == nil || sc.Dir == "" {
+		return all
+	}
+	var out []PanelScopeSession
+	for _, s := range all {
+		if s.Dir == sc.Dir {
 			out = append(out, s)
 		}
 	}

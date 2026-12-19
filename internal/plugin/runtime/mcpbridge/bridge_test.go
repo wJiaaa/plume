@@ -197,6 +197,8 @@ func TestBridgeFullProtocolAndContextPassthrough(t *testing.T) {
 		SessionID:  "sess-full",
 		TurnID:     "turn-1",
 		IsTopLevel: true,
+		// 只有「请求批准」出审批卡，这里测审批放行与拒绝都能经桥透传。
+		Permission: agent.PermissionAsk,
 		HumanRequester: func(_ context.Context, req workflow.HumanRequest) (workflow.HumanResponse, error) {
 			humanCount.Add(1)
 			if req.SessionID != "sess-full" || req.CallID == "" {

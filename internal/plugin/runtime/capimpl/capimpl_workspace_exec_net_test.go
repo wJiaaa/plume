@@ -203,11 +203,12 @@ func TestWorkspaceDataDirApprovalOverrideAndHumanRequest(t *testing.T) {
 		}, nil
 	}
 
-	runWithAgentToolContext(t, scope, agent.PermissionFull, false, approver, humanReq, func(ctx context.Context, tc *agent.ToolContext) {
+	// 只有「请求批准」出审批卡：这里在请求批准档下验证出卡路径的不变量（完全访问与帮我批准见 TestPluginApprovalsFollowPermissionModes）。
+	runWithAgentToolContext(t, scope, agent.PermissionAsk, false, approver, humanReq, func(ctx context.Context, tc *agent.ToolContext) {
 		r.BindCall(tc.CallID, caller.PluginID, "", 0, tc)
 		defer r.UnbindCall(tc.CallID)
 
-		// 1. 写入 Plume DataDir 即使在 PermissionFull 下也必须强制审批且 AllowAlways=false。
+		// 1. 写入 Plume DataDir 必须强制审批且 AllowAlways=false。
 		dataTarget := filepath.Join(dataDir, "plugin-audit.json")
 		_, denyErr := r.Invoke(ctx, capgate.Request{
 			Caller: caller, Capability: pluginapi.CapWorkspaceFileWrite, Action: "commit", CallID: tc.CallID,

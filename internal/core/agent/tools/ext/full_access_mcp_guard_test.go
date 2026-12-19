@@ -1,4 +1,4 @@
-// full_access_mcp_guard_test.go 验证 PermissionFull 下非破坏性 MCP 工具免弹窗、破坏性/只读计划态仍拦以及 BuildApprovalGuard 对 escalate 的一致性。
+// full_access_mcp_guard_test.go 验证 MCP 工具三档弹窗规则（完全访问全放行、帮我批准拦下破坏性工具、只读计划态硬拒绝）以及 BuildApprovalGuard 与审批矩阵的一致性。
 package ext_test
 
 import (
@@ -24,7 +24,8 @@ func TestPermissionFullMCPAndGuardConsistency(t *testing.T) {
 	dataDir := t.TempDir()
 	wsDir := t.TempDir()
 
-	// 1. BuildApprovalGuard 在 PermissionFull 下对普通 bash(escalate=true) 不误锁，对写 ~/.zshrc 与 DataDir 仍强制锁定。
+	// 1. BuildApprovalGuard 与审批矩阵一致：完全访问不出审批卡，普通 escalate 与写 ~/.zshrc 都不锁提权护栏，
+	// 写 DataDir 仍标出受保护目标；请求批准下写 ~/.zshrc 与 DataDir 强制锁定。
 	fullTC := &agent.ToolContext{
 		SessionID:  "s-guard-full",
 		Permission: agent.PermissionFull,
@@ -34,13 +35,24 @@ func TestPermissionFullMCPAndGuardConsistency(t *testing.T) {
 	if gBenign.ElevationRequired || gBenign.ProtectedDataDirWrite {
 		t.Fatalf("PermissionFull benign bash escalate should not lock ElevationRequired, got %+v", gBenign)
 	}
-	gZshrc := ext.BuildApprovalGuard(fullTC, "bash", map[string]any{"command": "echo x >> " + filepath.Join(home, ".zshrc"), "escalate": true}, nil, false)
-	if !gZshrc.ElevationRequired {
-		t.Fatalf("PermissionFull bash write ~/.zshrc must lock ElevationRequired, got %+v", gZshrc)
+	zshrcCmd := map[string]any{"command": "echo x >> " + filepath.Join(home, ".zshrc")}
+	dataDirCmd := map[string]any{"command": "echo '{}' > " + filepath.Join(dataDir, "projects.json")}
+	if g := ext.BuildApprovalGuard(fullTC, "bash", zshrcCmd, nil, false); g.ElevationRequired {
+		t.Fatalf("PermissionFull bash write ~/.zshrc 不出审批卡，不应锁 ElevationRequired, got %+v", g)
 	}
-	gDataDir := ext.BuildApprovalGuard(fullTC, "bash", map[string]any{"command": "echo '{}' > " + filepath.Join(dataDir, "projects.json"), "escalate": true}, nil, false)
-	if !gDataDir.ElevationRequired || !gDataDir.ProtectedDataDirWrite {
-		t.Fatalf("PermissionFull bash write DataDir must lock guard, got %+v", gDataDir)
+	if g := ext.BuildApprovalGuard(fullTC, "bash", dataDirCmd, nil, false); g.ElevationRequired || !g.ProtectedDataDirWrite {
+		t.Fatalf("PermissionFull bash write DataDir 不出审批卡但仍标出受保护目标, got %+v", g)
+	}
+	askTC := &agent.ToolContext{
+		SessionID:  "s-guard-ask",
+		Permission: agent.PermissionAsk,
+		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
+	}
+	if g := ext.BuildApprovalGuard(askTC, "bash", zshrcCmd, nil, false); !g.ElevationRequired {
+		t.Fatalf("PermissionAsk bash write ~/.zshrc must lock ElevationRequired, got %+v", g)
+	}
+	if g := ext.BuildApprovalGuard(askTC, "bash", dataDirCmd, nil, false); !g.ElevationRequired || !g.ProtectedDataDirWrite {
+		t.Fatalf("PermissionAsk bash write DataDir must lock guard, got %+v", g)
 	}
 	planFullTC := &agent.ToolContext{
 		SessionID:         "s-guard-plan",
@@ -53,7 +65,7 @@ func TestPermissionFullMCPAndGuardConsistency(t *testing.T) {
 		t.Fatalf("Plan read-only bash escalate must lock ElevationRequired even in PermissionFull, got %+v", gPlan)
 	}
 
-	// 2. MCP 工具在 PermissionFull 下：常规非破坏性工具零弹窗，DestructiveHint=true 保留确认，Plan 只读模式硬拒绝。
+	// 2. MCP 工具：完全访问下全部零弹窗；帮我批准下常规工具零弹窗、DestructiveHint=true 自动拦下（也不弹窗）；Plan 只读模式硬拒绝。
 	mockTr := &memMCPTransport{
 		tools: []mcptransport.RawTool{
 			{Name: "create_issue", Description: "create issue"},
@@ -108,8 +120,24 @@ func TestPermissionFullMCPAndGuardConsistency(t *testing.T) {
 
 	destructiveTool := ext.WrapMCPTool(bundle, destructiveEntry)
 	outDestr := destructiveTool.Execute(ctx, fullTC, json.RawMessage(`{"table":"users"}`))
-	if !outDestr.IsError || outDestr.Status != "denied" || approveCalls.Load() != 1 {
-		t.Fatalf("PermissionFull destructive MCP call must still prompt approver, out=%+v calls=%d", outDestr, approveCalls.Load())
+	if outDestr.IsError || approveCalls.Load() != 0 {
+		t.Fatalf("PermissionFull destructive MCP call should run directly with 0 approvals, out=%+v calls=%d", outDestr, approveCalls.Load())
+	}
+
+	autoTC := &agent.ToolContext{
+		SessionID:  "s-guard-auto",
+		Permission: agent.PermissionAuto,
+		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
+	}
+	autoTC.SetApprover(func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+		approveCalls.Add(1)
+		return agent.DecisionAllowOnce, nil
+	})
+	if out := normalTool.Execute(ctx, autoTC, json.RawMessage(`{"title":"bug"}`)); out.IsError || approveCalls.Load() != 0 {
+		t.Fatalf("PermissionAuto non-destructive MCP call should succeed with 0 approvals, out=%+v calls=%d", out, approveCalls.Load())
+	}
+	if out := destructiveTool.Execute(ctx, autoTC, json.RawMessage(`{"table":"users"}`)); !out.IsError || out.Status != "denied" || approveCalls.Load() != 0 {
+		t.Fatalf("PermissionAuto destructive MCP call should be blocked without approval card, out=%+v calls=%d", out, approveCalls.Load())
 	}
 
 	outPlan := normalTool.Execute(ctx, planFullTC, json.RawMessage(`{"title":"blocked"}`))

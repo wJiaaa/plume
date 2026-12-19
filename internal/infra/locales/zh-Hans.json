@@ -993,6 +993,8 @@
     }
   },
   "projectPickerLabel": "切换项目",
+  "panelScopeAllProjects": "全部项目",
+  "panelScopeAddProject": "添加工作项目",
   "projectPickerSearchPlaceholder": "搜索项目",
   "projectPickerEmpty": "还没有项目",
   "projectPickerNoMatch": "没有匹配的项目",
@@ -1858,6 +1860,7 @@
     }
   },
   "chatWaitingApproval": "等待你的确认",
+  "botsWaitingInGroup": "在群里等你确认",
   "chatCopyMessageTooltip": "复制这条消息",
   "chatHistoryPosition": "历史 {current}/{total}",
   "@chatHistoryPosition": {
@@ -1950,7 +1953,7 @@
   "mdCopyCode": "复制代码",
   "permAskDetail": "编辑文件和运行会改动东西的命令时始终询问",
   "permFullDetail": "可不受限制地访问网络和你电脑上的任何文件",
-  "permAutoDetail": "仅对检测到的风险操作请求批准",
+  "permAutoDetail": "日常操作直接执行，危险操作自动拦下，不打扰你",
   "permFullEnabledToast": "已切换为「完全访问」权限模式",
   "toolReadingFile": "正在查看文件",
   "toolReadFile": "查看文件",
@@ -2103,7 +2106,7 @@
     }
   },
   "permFullConfirmTitle": "开启完全访问？",
-  "permFullConfirmDetail": "Plume 将直接执行常规操作（含项目内 .env 配置），不再逐项请求批准；宿主机密钥目录、Plume 应用数据目录与系统自启项仍需你确认。",
+  "permFullConfirmDetail": "开启后直接执行所有操作，不再请你批准，只在信任的项目里用",
   "permFullScopeFilesTitle": "文件和文件夹",
   "permFullScopeFilesDetail": "读写、上传或删除此电脑上的文件，不限于当前项目。",
   "permFullScopeTerminalTitle": "终端与 Git",
@@ -2763,6 +2766,9 @@
     }
   },
   "toolSummaryDeniedRun": "已拒绝运行 {label}",
+  "toolSummaryBlocked": "已拦下：{reason}",
+  "toolAutoBlocked": "已拦下：{reason}。现在是「帮我批准」，这类操作不会执行；请换个做法，确实需要时告诉用户原因，由用户决定要不要换权限。",
+  "toolBlockedDefaultReason": "这个操作有风险",
   "@toolSummaryDeniedRun": {
     "placeholders": {
       "label": {
@@ -4648,6 +4654,14 @@
     }
   },
   "envMoreItems": "还有 {count} 项",
+  "approvalQueuedMore": "还有 {count} 条",
+  "@approvalQueuedMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "@envMoreItems": {
     "placeholders": {
       "count": {
@@ -5114,6 +5128,7 @@
     }
   },
   "askUserTimeoutAuto": "超时将由助手自行继续",
+  "askUserTimeoutAutoBy": "超时后{name}会自己决定",
   "askUserJumpButton": "前往回答",
   "askUserSubmitButton": "确认选择",
   "askUserSendButton": "发送回答",
@@ -5151,6 +5166,7 @@
   "planPanelTab": "计划",
   "planPanelEmpty": "当前会话还没有可查看的计划",
   "planApprovalHeading": "Plume 提出了一个计划",
+  "planApprovalHeadingBy": "{name}提出了一个计划",
   "planOpenPanelButton": "打开计划",
   "planOpenExternalTip": "在外部编辑器中打开计划文件",
   "planViewSourceTip": "查看 Markdown 源码",

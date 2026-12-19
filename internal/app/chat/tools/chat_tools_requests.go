@@ -28,6 +28,9 @@ type SessionRequestsSpec struct {
 	Prefer func() string
 	// Focus 每变一次就把键盘焦点移到卡片上；响应式，为 nil 时不移。
 	Focus func() int
+	// Others 为真时，这组会话没有请求的时候在同一位置接着显示别处没人处理的请求（原本浮在非对话页底部的那条），
+	// 样子不变，只是放进页面自己的输入框上方，不再浮着压住输入框。
+	Others bool
 }
 
 // BuildSessionRequests 在当前容器里渲染这组会话的待处理请求卡，样子、入退场与按钮都和主对话输入框上方的卡一致。
@@ -43,6 +46,7 @@ type sessionRequestsKey struct {
 	reqID, source string
 	kind          statewf.HumanRequestKind
 	pluginCard    bool
+	other         bool // 别处没人处理的请求，按非对话页底部那条的样子画
 }
 
 func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
@@ -63,9 +67,17 @@ func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
 		}
 		return sessionRequestsOf(a.app.AgentRuntime.Approvals, spec.SessionIDs(), prefer)
 	}, slices.Equal[[]*state.PendingApproval])
+	if spec.Others {
+		a.holdOtherRequestSlot()
+	}
 	target := ui.NewMemo(func() sessionRequestsKey {
 		list := pending.Get()
 		if len(list) == 0 {
+			if spec.Others {
+				if pa := a.unclaimedApproval(); pa != nil {
+					return sessionRequestsKey{reqID: pa.Req.ID, kind: pa.Kind, other: true}
+				}
+			}
 			return sessionRequestsKey{}
 		}
 		pa := list[0]
@@ -88,8 +100,10 @@ func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
 	holder.Children(func() {
 		anim.FloatCardPresence(spec.Key+"-presence", target, func(k sessionRequestsKey) bool { return k.reqID != "" },
 			readRed, instantExit, nil, func(k sessionRequestsKey) {
-				if pa := a.findPendingApproval(k.reqID); pa != nil {
-					a.renderSessionRequest(spec.Key, pa, k.source, extra.Get, pal)
+				if pa := a.findPendingApproval(k.reqID); pa != nil && k.other {
+					a.renderUnclaimedApproval(pa, "session-requests-other", pal)
+				} else if pa != nil {
+					a.renderSessionRequest(pa, k.source, extra.Get, pal)
 				}
 			})
 	})
@@ -143,8 +157,8 @@ func (a *view) findPendingApproval(reqID string) *state.PendingApproval {
 	return nil
 }
 
-// renderSessionRequest 画一条请求：计划卡本身不标来源，这里在卡上方补一行「来自 X」，几位拍档同时等确认时分得清是谁的。
-func (a *view) renderSessionRequest(key string, pa *state.PendingApproval, source string, readExtra func() int, pal ui.Reader[theme.Palette]) {
+// renderSessionRequest 画一条请求：计划卡标题直接写「X提出了一个计划」，几位拍档同时等确认时分得清是谁的。
+func (a *view) renderSessionRequest(pa *state.PendingApproval, source string, readExtra func() int, pal ui.Reader[theme.Palette]) {
 	if pa.Kind != statewf.RequestKindPlan || pa.PlanPayload == nil || source == "" {
 		a.renderApprovalHeadCard(nil, pa, source, readExtra, "", pal)
 		return
@@ -152,9 +166,23 @@ func (a *view) renderSessionRequest(key string, pa *state.PendingApproval, sourc
 	if a.tryBuildPluginRequestCard(nil, pa, source, readExtra, true) {
 		return
 	}
-	ui.Column().Key(key+"-plan-"+pa.Req.ID).Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-		buildApprovalSourceChip(key+"-src-"+pa.Req.ID, source)
-		a.buildPlanApprovalCardFor(nil, pa, readExtra, false)
+	a.buildPlanApprovalCardFor(nil, pa, readExtra, false, source)
+}
+
+// holdOtherRequestSlot 记下这里会顺带显示别处的请求，卸载时撤销；非对话页底部的浮条据此让位。
+func (a *view) holdOtherRequestSlot() {
+	// 挂载和卸载都在构建期间发生，通知挪到帧后，不在反应体里写信号。
+	c := ui.Current()
+	notify := func() {
+		if c != nil {
+			c.Post(func() { a.app.Signals.Notify(kit.DomainOverlays) })
+		}
+	}
+	a.host.otherRequestSlots++
+	notify()
+	ui.OnCleanup(func() {
+		a.host.otherRequestSlots--
+		notify()
 	})
 }
 

@@ -27,7 +27,7 @@ type Host struct {
 	Markdown *chatmd.Host
 
 	BuildThinkingBlock      func(view *state.SessionView, m *state.ChatMessage, live bool)
-	EffectivePermission     func(cwd string) (mode agent.PermissionMode, tightened bool, warnings []string)
+	EffectivePermission     func(sessionID string) (mode agent.PermissionMode, tightened bool, warnings []string)
 	HasAnyOverlayOpen       func() bool
 	HasModalBackdropOpen    func() bool
 	OpenBrowserPanel        func(sessionID string)
@@ -46,6 +46,9 @@ type Host struct {
 	CleanupRequestCard      func(requestID string)
 
 	askDrafts map[string]*askCardDraft
+	// otherRequestSlots 是此刻挂着的、会顺带显示别处请求的插件页请求位（SessionRequestsSpec.Others）；
+	// 大于 0 时非对话页底部不再浮出那条提示，免得压住插件页自己的输入框。
+	otherRequestSlots int
 }
 
 func (h *Host) orEmpty() *Host {
@@ -80,7 +83,7 @@ func BuildPlanApprovalCardFor(a *state.App, h *Host, cp *state.ChatPane, pa *sta
 	if v.tryBuildPluginRequestCard(cp, pa, "", readExtra, false) {
 		return
 	}
-	v.buildPlanApprovalCardFor(cp, pa, readExtra, true)
+	v.buildPlanApprovalCardFor(cp, pa, readExtra, true, "")
 }
 
 // BuildFullAccessConfirmDialog 在主窗口挂载「开启完全访问」确认弹窗（委托至 BuildFullAccessConfirmDialogFor）。

@@ -11,7 +11,9 @@ import (
 
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/core/workspace/filechanges"
+	"plume/internal/infra/locales"
 )
 
 func TestChatWorkspaceLazyProbeWriteUndoAndSandboxFlow(t *testing.T) {
@@ -89,14 +91,17 @@ func TestChatWorkspaceLazyProbeWriteUndoAndSandboxFlow(t *testing.T) {
 		t.Fatalf("bash 应在聊天工作区生成 verify.txt，got=%q err=%v", string(raw), err)
 	}
 
-	// 4. 越界写 DataDir 依然被严格拦截。
+	// 4. 越界写 DataDir 在帮我批准下自动拦下：不出审批卡，工具卡写「已拦下：原因」。
 	badArgs, _ := json.Marshal(map[string]any{
 		"path":    filepath.Join(dataDir, "evil.txt"),
 		"content": "hacked",
 	})
 	badOut := (writeTool{}).Execute(context.Background(), tc, badArgs)
-	if !badOut.IsError || asked == 0 {
-		t.Fatalf("越界写 DataDir 必须依然走强制审批并拦截，out=%+v asked=%d", badOut, asked)
+	if !badOut.IsError || badOut.Status != "denied" || asked != 0 || badOut.Summary != approval.BlockedSummary(locales.WorkspaceWriteDataDir()) {
+		t.Fatalf("越界写 DataDir 必须被自动拦下且不出审批卡，out=%+v asked=%d", badOut, asked)
+	}
+	if _, err := os.Stat(filepath.Join(dataDir, "evil.txt")); !os.IsNotExist(err) {
+		t.Fatalf("被拦下的写入不应落盘，stat err=%v", err)
 	}
 }
 

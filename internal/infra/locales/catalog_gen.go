@@ -4385,6 +4385,30 @@ func (msgs Messages) ProjectPickerLabel() string {
 	return Catalog.Format(msgs.locale, "projectPickerLabel", nil)
 }
 
+// PanelScopeAllProjects says "全部项目"
+// in the language the app shows.
+func PanelScopeAllProjects() string {
+	return Catalog.Say("panelScopeAllProjects", nil)
+}
+
+// PanelScopeAllProjects says "全部项目"
+// in the language of msgs.
+func (msgs Messages) PanelScopeAllProjects() string {
+	return Catalog.Format(msgs.locale, "panelScopeAllProjects", nil)
+}
+
+// PanelScopeAddProject says "添加工作项目"
+// in the language the app shows.
+func PanelScopeAddProject() string {
+	return Catalog.Say("panelScopeAddProject", nil)
+}
+
+// PanelScopeAddProject says "添加工作项目"
+// in the language of msgs.
+func (msgs Messages) PanelScopeAddProject() string {
+	return Catalog.Format(msgs.locale, "panelScopeAddProject", nil)
+}
+
 // ProjectPickerSearchPlaceholder says "搜索项目"
 // in the language the app shows.
 func ProjectPickerSearchPlaceholder() string {
@@ -8033,6 +8057,18 @@ func (msgs Messages) ChatWaitingApproval() string {
 	return Catalog.Format(msgs.locale, "chatWaitingApproval", nil)
 }
 
+// BotsWaitingInGroup says "在群里等你确认"
+// in the language the app shows.
+func BotsWaitingInGroup() string {
+	return Catalog.Say("botsWaitingInGroup", nil)
+}
+
+// BotsWaitingInGroup says "在群里等你确认"
+// in the language of msgs.
+func (msgs Messages) BotsWaitingInGroup() string {
+	return Catalog.Format(msgs.locale, "botsWaitingInGroup", nil)
+}
+
 // ChatCopyMessageTooltip says "复制这条消息"
 // in the language the app shows.
 func ChatCopyMessageTooltip() string {
@@ -8441,13 +8477,13 @@ func (msgs Messages) PermFullDetail() string {
 	return Catalog.Format(msgs.locale, "permFullDetail", nil)
 }
 
-// PermAutoDetail says "仅对检测到的风险操作请求批准"
+// PermAutoDetail says "日常操作直接执行，危险操作自动拦下，不打扰你"
 // in the language the app shows.
 func PermAutoDetail() string {
 	return Catalog.Say("permAutoDetail", nil)
 }
 
-// PermAutoDetail says "仅对检测到的风险操作请求批准"
+// PermAutoDetail says "日常操作直接执行，危险操作自动拦下，不打扰你"
 // in the language of msgs.
 func (msgs Messages) PermAutoDetail() string {
 	return Catalog.Format(msgs.locale, "permAutoDetail", nil)
@@ -9233,13 +9269,13 @@ func (msgs Messages) PermFullConfirmTitle() string {
 	return Catalog.Format(msgs.locale, "permFullConfirmTitle", nil)
 }
 
-// PermFullConfirmDetail says "Plume 将直接执行常规操作（含项目内 .env …"
+// PermFullConfirmDetail says "开启后直接执行所有操作，不再请你批准，只在信任的项目里用"
 // in the language the app shows.
 func PermFullConfirmDetail() string {
 	return Catalog.Say("permFullConfirmDetail", nil)
 }
 
-// PermFullConfirmDetail says "Plume 将直接执行常规操作（含项目内 .env …"
+// PermFullConfirmDetail says "开启后直接执行所有操作，不再请你批准，只在信任的项目里用"
 // in the language of msgs.
 func (msgs Messages) PermFullConfirmDetail() string {
 	return Catalog.Format(msgs.locale, "permFullConfirmDetail", nil)
@@ -10707,6 +10743,42 @@ func ToolSummaryDeniedRun(label string) string {
 // in the language of msgs.
 func (msgs Messages) ToolSummaryDeniedRun(label string) string {
 	return Catalog.Format(msgs.locale, "toolSummaryDeniedRun", map[string]any{"label": label})
+}
+
+// ToolSummaryBlocked says "已拦下：{reason}"
+// in the language the app shows.
+func ToolSummaryBlocked(reason string) string {
+	return Catalog.Say("toolSummaryBlocked", map[string]any{"reason": reason})
+}
+
+// ToolSummaryBlocked says "已拦下：{reason}"
+// in the language of msgs.
+func (msgs Messages) ToolSummaryBlocked(reason string) string {
+	return Catalog.Format(msgs.locale, "toolSummaryBlocked", map[string]any{"reason": reason})
+}
+
+// ToolAutoBlocked says "已拦下：{reason}…"
+// in the language the app shows.
+func ToolAutoBlocked(reason string) string {
+	return Catalog.Say("toolAutoBlocked", map[string]any{"reason": reason})
+}
+
+// ToolAutoBlocked says "已拦下：{reason}…"
+// in the language of msgs.
+func (msgs Messages) ToolAutoBlocked(reason string) string {
+	return Catalog.Format(msgs.locale, "toolAutoBlocked", map[string]any{"reason": reason})
+}
+
+// ToolBlockedDefaultReason says "这个操作有风险"
+// in the language the app shows.
+func ToolBlockedDefaultReason() string {
+	return Catalog.Say("toolBlockedDefaultReason", nil)
+}
+
+// ToolBlockedDefaultReason says "这个操作有风险"
+// in the language of msgs.
+func (msgs Messages) ToolBlockedDefaultReason() string {
+	return Catalog.Format(msgs.locale, "toolBlockedDefaultReason", nil)
 }
 
 // ToolSummaryInvalidArgs says "{tool} 参数错误"
@@ -19271,6 +19343,18 @@ func (msgs Messages) EnvMoreItems(count int) string {
 	return Catalog.Format(msgs.locale, "envMoreItems", map[string]any{"count": count})
 }
 
+// ApprovalQueuedMore says "还有 {count} 条"
+// in the language the app shows.
+func ApprovalQueuedMore(count int) string {
+	return Catalog.Say("approvalQueuedMore", map[string]any{"count": count})
+}
+
+// ApprovalQueuedMore says "还有 {count} 条"
+// in the language of msgs.
+func (msgs Messages) ApprovalQueuedMore(count int) string {
+	return Catalog.Format(msgs.locale, "approvalQueuedMore", map[string]any{"count": count})
+}
+
 // EnvGitInit says "初始化 Git"
 // in the language the app shows.
 func EnvGitInit() string {
@@ -21491,6 +21575,18 @@ func (msgs Messages) AskUserTimeoutAuto() string {
 	return Catalog.Format(msgs.locale, "askUserTimeoutAuto", nil)
 }
 
+// AskUserTimeoutAutoBy says "超时后{name}会自己决定"
+// in the language the app shows.
+func AskUserTimeoutAutoBy(name string) string {
+	return Catalog.Say("askUserTimeoutAutoBy", map[string]any{"name": name})
+}
+
+// AskUserTimeoutAutoBy says "超时后{name}会自己决定"
+// in the language of msgs.
+func (msgs Messages) AskUserTimeoutAutoBy(name string) string {
+	return Catalog.Format(msgs.locale, "askUserTimeoutAutoBy", map[string]any{"name": name})
+}
+
 // AskUserJumpButton says "前往回答"
 // in the language the app shows.
 func AskUserJumpButton() string {
@@ -21729,6 +21825,18 @@ func PlanApprovalHeading() string {
 // in the language of msgs.
 func (msgs Messages) PlanApprovalHeading() string {
 	return Catalog.Format(msgs.locale, "planApprovalHeading", nil)
+}
+
+// PlanApprovalHeadingBy says "{name}提出了一个计划"
+// in the language the app shows.
+func PlanApprovalHeadingBy(name string) string {
+	return Catalog.Say("planApprovalHeadingBy", map[string]any{"name": name})
+}
+
+// PlanApprovalHeadingBy says "{name}提出了一个计划"
+// in the language of msgs.
+func (msgs Messages) PlanApprovalHeadingBy(name string) string {
+	return Catalog.Format(msgs.locale, "planApprovalHeadingBy", map[string]any{"name": name})
 }
 
 // PlanOpenPanelButton says "打开计划"

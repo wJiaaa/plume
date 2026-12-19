@@ -28,6 +28,7 @@ type askCardState struct {
 	customInput             ui.Element
 	scroll                  *ui.ScrollState
 	draft                   *askCardDraft
+	by                      string // 提问的拍档名；为空时超时说法照旧
 }
 
 func (st *askCardState) toggleOption(idx int, isMulti bool) {
@@ -67,7 +68,8 @@ func (st *askCardState) selectCustom(isMulti, toggleOffIfMulti bool) {
 	st.focusTarget.Set("custom")
 }
 
-func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int) {
+// buildAskUserCardFor 画提问卡；by 是提问的拍档名，非空时底部写「超时后X会自己决定」。
+func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, by string) {
 	ap := pa.AskPayload
 	if ap == nil {
 		return
@@ -79,6 +81,7 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 	expiryReader := approvalExpirySignal(pa.ExpiresAt)
 	draft := a.host.askDraft(c, reqID, ap)
 	st := &askCardState{
+		by:       by,
 		selected: ui.NewSignalFunc(maps.Clone(draft.selected), maps.Equal), customOn: ui.NewSignal(draft.customOn),
 		customFocused: ui.NewSignal(false), customText: ui.NewSignal(draft.customText), focusTarget: ui.NewSignal(""), scroll: ui.NewScrollState(), draft: draft,
 	}
@@ -532,6 +535,9 @@ func (a *view) buildAskFooter(
 			ui.Text(func() string { return locales.AskUserSkipWithDefault(defLbl) }).Style(footerHintStyle)
 		} else if defLbl := askCardDefaultOptionLabel(ap); defLbl != "" {
 			ui.Text(func() string { return locales.AskUserTimeoutDefault(defLbl) }).Style(footerHintStyle)
+		} else if st.by != "" {
+			by := st.by
+			ui.Text(func() string { return locales.AskUserTimeoutAutoBy(by) }).Style(footerHintStyle)
 		} else {
 			ui.Text(locales.AskUserTimeoutAuto).Style(footerHintStyle)
 		}

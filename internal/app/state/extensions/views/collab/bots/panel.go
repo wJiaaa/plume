@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -24,7 +25,7 @@ func BuildSessionPanel(v pluginsurface.View, host pluginsurface.NativeHost) {
 		return
 	}
 	host.Chat(chatSpec{
-		SessionID: sid, ReadOnly: true, NoRequests: true, UserText: triggerText, ReplyText: dropHandoff,
+		SessionID: sid, ReadOnly: true, NoRequests: true, WaitingText: locales.BotsWaitingInGroup, UserText: triggerText, ReplyText: dropHandoff,
 		Unavailable: buildChatUnavailable,
 	})
 }
@@ -169,7 +170,8 @@ func (p *pageCtrl) watchPanel(c *ui.Context) {
 }
 
 // panelScopeOf 把群换成右侧面板的作用域：群的工作项目可切换，默认选群里最近开工的项目；
-// 会话列出每位成员在自己目录里的会话和各项目里的会话，面板的「后台任务」汇总它们，按拍档或项目筛。
+// 会话列出每位成员在自己目录里的会话和各项目里的会话，面板的「后台任务」按顶部选中的项目汇总它们，再按拍档筛；
+// 项目菜单末尾的「添加工作项目」选个文件夹加进群。
 func (ws *botsWorkspace) panelScopeOf(g groupRecord) pluginsurface.PanelScope {
 	var projects []pluginsurface.ProjectInfo
 	for _, pj := range g.Projects {
@@ -189,7 +191,23 @@ func (ws *botsWorkspace) panelScopeOf(g groupRecord) pluginsurface.PanelScope {
 			}
 		}
 	}
-	return pluginsurface.PanelScope{Key: g.ID, Projects: projects, Project: g.ActiveProject, Sessions: sessions}
+	sc := pluginsurface.PanelScope{Key: g.ID, Projects: projects, Project: g.ActiveProject, Sessions: sessions}
+	if pick := ws.deps.PickFolder; pick != nil {
+		gid := g.ID
+		sc.AddProject = func() { pick(func(dir string) { ws.addGroupProject(gid, dir) }) }
+	}
+	return sc
+}
+
+// addGroupProject 把选好的文件夹加进群的工作项目；已在列表里的不重复加。
+func (ws *botsWorkspace) addGroupProject(gid, dir string) {
+	dir = strings.TrimSpace(dir)
+	g, ok := ws.groupByID(gid)
+	if dir == "" || !ok || slices.ContainsFunc(g.Projects, func(p groupProject) bool { return p.Dir == dir }) {
+		return
+	}
+	next := append(slices.Clone(g.Projects), groupProject{Dir: dir})
+	ws.patchGroup(groupPatch{ID: gid, Projects: &next}, func(error) {})
 }
 
 func samePanelScope(x, y pluginsurface.PanelScope) bool {

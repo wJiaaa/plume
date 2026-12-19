@@ -159,7 +159,7 @@ func TestPermissionRequestGuardBlocksNilInputViaReqToolInputAllowAlwaysFalseAndD
 	var e2eHumanAsked atomic.Int32
 	e2eWrapped := hb.WrapApprover(&agent.ToolContext{
 		SessionID:  sid,
-		Permission: agent.PermissionAuto,
+		Permission: agent.PermissionAsk, // 只有「请求批准」出审批卡，这里测出卡路径
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
 	}, nil, func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		e2eHumanAsked.Add(1)
@@ -188,7 +188,7 @@ func TestPermissionRequestGuardBlocksNilInputViaReqToolInputAllowAlwaysFalseAndD
 		SessionID:  sid,
 		Text:       "write preferences.json",
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
-		Permission: agent.PermissionAuto,
+		Permission: agent.PermissionAsk, // 只有「请求批准」出审批卡，这里测出卡路径
 		Approver:   e2eWrapped,
 	}, agent.TurnCallbacks{}); err != nil {
 		t.Fatalf("SendTurn: %v", err)
@@ -388,7 +388,7 @@ func TestPermissionRequestDispatchedOnceForLSPMCPAndNestedWrapApprover(t *testin
 		SessionID:  sid,
 		Text:       "deploy",
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
-		Permission: agent.PermissionAuto,
+		Permission: agent.PermissionAsk, // 只有「请求批准」出审批卡，这里测出卡路径
 		Approver:   wrapped,
 	}, agent.TurnCallbacks{}); err != nil {
 		t.Fatalf("SendTurn MCP: %v", err)

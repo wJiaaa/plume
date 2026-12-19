@@ -137,6 +137,9 @@ type RequestsSpec struct {
 	Prefer func() string
 	// Focus 每变一次就把键盘焦点移到卡片上，例如用户点了消息上的「等你确认」；响应式，可为 nil。
 	Focus func() int
+	// Others 为真时，这组会话没有请求的时候在同一位置接着显示别处没人处理的请求，
+	// 免得 Plume 在页面底部另浮一条压住插件自己的输入框。
+	Others bool
 }
 
 // ProjectInfo 是 Plume 里一个项目的标识、名称与主目录。
@@ -156,6 +159,8 @@ type PanelScope struct {
 	Project string
 	// Sessions 是作用域里本插件的会话，面板的「后台任务」汇总它们的任务；别的插件的会话不算。
 	Sessions []PanelScopeSession
+	// AddProject 非 nil 时，面板顶部的项目菜单末尾给一项「添加工作项目」，点了调它，由插件自己选目录、加进 Projects。
+	AddProject func()
 }
 
 // PanelScopeSession 是面板作用域里的一个会话。
@@ -328,6 +333,8 @@ type ChatSpec struct {
 	HidePermission bool
 	// NoRequests 为真时窗格不显示、也不认领会话里等用户处理的请求，由插件在别处用 Requests 承接。
 	NoRequests bool
+	// WaitingText 非 nil 时，等用户回应期间运行行显示它给的话（配合 NoRequests 说清请求在哪里处理）。
+	WaitingText func() string
 	// UserText 非 nil 时改写用户消息显示的正文，气泡、复制与问题导航都用改写后的；返回空串时照原文。
 	// 插件代用户把话转给会话时用它只显示用户原话，不露插件拼进去的上下文。
 	UserText func(text string) string

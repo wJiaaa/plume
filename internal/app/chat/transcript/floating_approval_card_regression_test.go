@@ -421,7 +421,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		t.Fatalf("提问卡草稿输入不应因排队数变更丢失，got=%q", got)
 	}
 
-	// 2. 切换为带长 DiffView 的普通工具审批卡，验证 DomainPlugins 与 extraCount 变更期间零重建、Diff 像素稳定不归零且实时更新 +1。
+	// 2. 切换为带长 DiffView 的普通工具审批卡，验证 DomainPlugins 与 extraCount 变更期间零重建、Diff 像素稳定不归零且实时更新「还有 1 条」。
 	var oldLines, newLines strings.Builder
 	for i := 1; i <= 40; i++ {
 		oldLines.WriteString("old line content before edit\n")
@@ -450,7 +450,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	diffRegion := ui.Rect{X: diffCardInfo.Bounds.X + 16, Y: diffCardInfo.Bounds.Y + 48, W: diffCardInfo.Bounds.W - 32, H: diffCardInfo.Bounds.H - 96}
 	diffBeforePix := cloneRGBA(tt.Image())
 
-	// 高频触发 DomainPlugins + 新增排队项使 extraCount 0 -> 1：验证 +1 刷新且 Diff 区域像素 0 跳动（未重建复位滚动位）。
+	// 高频触发 DomainPlugins + 新增排队项使 extraCount 0 -> 1：验证「还有 1 条」刷新且 Diff 区域像素 0 跳动（未重建复位滚动位）。
 	for range 3 {
 		a.Signals.Notify(kit.DomainPlugins)
 		tt.Frame()
@@ -460,8 +460,8 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	})
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	tt.Frame()
-	if !tt.HasText("+1") {
-		t.Fatalf("工具审批卡应响应式刷新 +1 排队角标，texts=%q", tt.Texts())
+	if !tt.HasText("还有 1 条") {
+		t.Fatalf("工具审批卡应响应式刷新「还有 1 条」排队角标，texts=%q", tt.Texts())
 	}
 	if d := countRectPixelDiff(diffBeforePix, cloneRGBA(tt.Image()), tt.Image().Stride, diffRegion, 10); d > 0 {
 		t.Fatalf("DomainPlugins 与 extraCount 变化不得重建 Diff 审批卡或重置滚动位：diffPixels=%d", d)

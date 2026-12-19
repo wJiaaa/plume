@@ -52,7 +52,7 @@ type PanelBridge struct {
 // 会话照声明全记下并标上 owner，用的时候再按此刻的会话列表只认 owner 自己的（state.App.PanelScopeSessions），
 // 插件拿不到别人会话的后台任务，刚开的会话进了列表也不用等页面重新声明。
 func panelScopeState(owner string, sc pluginsurface.PanelScope) state.PanelScope {
-	out := state.PanelScope{Key: strings.TrimSpace(sc.Key), Owner: owner, Default: absDir(sc.Project)}
+	out := state.PanelScope{Key: strings.TrimSpace(sc.Key), Owner: owner, Default: absDir(sc.Project), AddProject: sc.AddProject}
 	for _, p := range sc.Projects {
 		if dir := absDir(p.Path); dir != "" {
 			out.Projects = append(out.Projects, state.PanelScopeProject{ID: strings.TrimSpace(p.ID), Name: strings.TrimSpace(p.Name), Dir: dir})

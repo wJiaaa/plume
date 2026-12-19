@@ -32,8 +32,8 @@ func (hb *HooksBridge) consumePreToolAllow(sessionID, callID string) bool {
 	return false
 }
 
-// handlePreToolAsk 在 PreToolUse 明确要求人工确认（DecisionAsk）时立即唤起人工审批卡（含 auto/full 模式）。
-// 返回非空 ToolOutput 表示用户拒绝或审批失败，需阻断本次工具执行。
+// handlePreToolAsk 在 PreToolUse 明确要求人工确认（DecisionAsk）时走统一审批：请求批准出卡，完全访问直接放行，帮我批准自动拦下。
+// 返回非空 ToolOutput 表示被拒、被拦或审批失败，需阻断本次工具执行。
 func (hb *HooksBridge) handlePreToolAsk(
 	ctx context.Context,
 	tc *agent.ToolContext,

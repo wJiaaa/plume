@@ -400,9 +400,14 @@ func (c *Controller) ensurePlanTab(sessionID string) (statewf.PanelTabRef, bool)
 		}
 	}
 	isActive := sid == c.activeScope.SessionID
+	scope := statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid}
+	// 插件页借用面板时（如拍档群），页里会话的计划就在这个面板里打开，不跑到那个会话自己或主对话的面板里。
+	if !isActive && state.IsPanelScopeKey(c.activeScope.SessionID) && c.panelScopeHasSession(sid) {
+		scope, isActive = c.activeScope, true
+	}
 	ref, _ := c.Open(OpenRequest{
 		Kind:        state.PanelPlan,
-		Scope:       statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid},
+		Scope:       scope,
 		OpenPanel:   isActive,
 		Background:  !isActive,
 		SkipRestore: true,
@@ -410,6 +415,19 @@ func (c *Controller) ensurePlanTab(sessionID string) (statewf.PanelTabRef, bool)
 		SkipNotify:  true,
 	})
 	return ref, false
+}
+
+// panelScopeHasSession 报告会话是否属于此刻借用面板的插件页。
+func (c *Controller) panelScopeHasSession(sid string) bool {
+	if c.app == nil {
+		return false
+	}
+	for _, sess := range c.app.PanelScopeSessions() {
+		if sess.ID == sid {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *Controller) activePlanTabID() int {

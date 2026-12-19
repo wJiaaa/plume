@@ -113,6 +113,9 @@ func (a *view) resolveGroupHead(
 		if marks.status = a.effectiveToolCallStatus(sid, cur); cur.IsRealFailure() {
 			marks.status = "failed"
 		}
+		if note := autoBlockedNote(m, cur); note != "" {
+			marks.status, marks.note = "blocked", note
+		}
 		glide = !cur.Done || (sn.single && sn.singleBgLive)
 		lbl = FormatToolCallLabelFor(m, cur, glide, cwd)
 		if strings.TrimSpace(lbl.plainText()) == "" {
@@ -384,11 +387,14 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 		}
 		running := live && (!tc.StartedAt.IsZero() || bgID != "")
 		realFail := tc.IsRealFailure()
-		stMark := ""
+		stMark, stNote := "", ""
 		ik := "icon:" + tc.Name
 		if !live {
 			if stMark = a.effectiveToolCallStatus(sid, tc); realFail {
 				stMark = "failed"
+			}
+			if stNote = autoBlockedNote(readMsgs(), tc); stNote != "" {
+				stMark = "blocked"
 			}
 		}
 		if realFail {
@@ -412,6 +418,7 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 			waitingApproval: live && a.hasPendingApprovalForCall(tc.Id),
 			bgLiveJobID:     bgID,
 			statusMark:      stMark,
+			statusNote:      stNote,
 			iconKey:         ik,
 			added:           tc.DiffAdded,
 			removed:         tc.DiffRemoved,
@@ -476,7 +483,7 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 						curP, rs := pal.Get(), rMemo.Get()
 						var marks toolMarks
 						if !rs.live {
-							marks = toolMarks{rs.statusMark, rs.added, rs.removed}
+							marks = toolMarks{status: rs.statusMark, note: rs.statusNote, added: rs.added, removed: rs.removed}
 						}
 						return toolWordsState{toolSwapKey("row", rs.live, rs.lbl), rs.lbl.plainText(), rs.live, toolLabelSpans(rs.lbl, verbCol(), curP.Ink, curP.InkFaint, 13), marks}
 					}, 13, a.app.ReduceMotion(), nil)

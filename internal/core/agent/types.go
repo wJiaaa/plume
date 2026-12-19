@@ -216,8 +216,38 @@ type ToolOutput struct {
 	SkipRepetition bool   // 参数缺失或 JSON 畸形导致跳过执行时置真，不计入重复死循环统计。
 }
 
+// autoBlockNote 记下本次工具调用里被「帮我批准」自动拦下的原因；用指针挂在 ToolContext 上，
+// 让工具内部复制出的 ToolContext（插件能力调用）也记到同一处。
+type autoBlockNote struct {
+	mu     sync.Mutex
+	reason string
+	hit    bool
+}
+
+// NoteAutoBlocked 记下「帮我批准」把这次调用里的某个操作自动拦下了，工具卡会改成「已拦下：原因」。
+func (tc *ToolContext) NoteAutoBlocked(reason string) {
+	if tc == nil || tc.autoBlocked == nil {
+		return
+	}
+	tc.autoBlocked.mu.Lock()
+	defer tc.autoBlocked.mu.Unlock()
+	if !tc.autoBlocked.hit {
+		tc.autoBlocked.reason, tc.autoBlocked.hit = reason, true
+	}
+}
+
+func (tc *ToolContext) takeAutoBlocked() (string, bool) {
+	if tc == nil || tc.autoBlocked == nil {
+		return "", false
+	}
+	tc.autoBlocked.mu.Lock()
+	defer tc.autoBlocked.mu.Unlock()
+	return tc.autoBlocked.reason, tc.autoBlocked.hit
+}
+
 // ToolContext 为一次工具调用提供工作区边界、权限档、审批、资源路由与只读会话库访问。
 type ToolContext struct {
+	autoBlocked         *autoBlockNote
 	AnsweredBy          string
 	SessionID           string
 	TurnID              string

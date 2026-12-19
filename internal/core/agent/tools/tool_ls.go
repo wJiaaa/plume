@@ -237,7 +237,7 @@ func authorizeGrepFileHit(ctx context.Context, tc *agent.ToolContext, root, abs 
 		return true
 	}
 	dec := approval.EvaluateRead(tc.Scope, canon, approval.PermissionMode(tc.Permission))
-	if !dec.NeedAsk {
+	if !dec.NeedAsk && !dec.Denied {
 		cache[canon] = true
 		return true
 	}

@@ -371,6 +371,12 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 		approved, dec, source = true, DecisionAlwaysAllow, "always_allow"
 	case !protected && preDec == ToolApproveAllow:
 		approved, dec, source = true, DecisionAllowOnce, "hook"
+	// 只有「请求批准」出审批卡：完全访问直接放行；帮我批准把到这里还要问人的操作自动拦下，原因回给模型。
+	case NormalizePermissionMode(tc.Permission) == PermissionFull:
+		approved, dec, source = true, DecisionAllowOnce, "full_access"
+	case NormalizePermissionMode(tc.Permission) == PermissionAuto:
+		tc.NoteAutoBlocked(approval.BlockedReason(req.Reason))
+		source = "auto_blocked"
 	case tc.approver == nil:
 		source = "unavailable"
 	default:

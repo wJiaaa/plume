@@ -77,7 +77,7 @@ func TestToolApproveOnionOrderAndSecurityInvariants(t *testing.T) {
 	tc := &ToolContext{
 		SessionID:  "s-approve",
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
-		Permission: PermissionAuto,
+		Permission: PermissionAsk, // 只有「请求批准」出审批卡
 	}
 	tc.SetRegistry(reg)
 	tc.SetApprover(func(_ context.Context, req ApprovalRequest) (ApprovalDecision, error) {
@@ -118,7 +118,7 @@ func TestToolApproveOnionOrderAndSecurityInvariants(t *testing.T) {
 	tcGuard := &ToolContext{
 		SessionID:  "s-guard",
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
-		Permission: PermissionAuto,
+		Permission: PermissionAsk, // 只有「请求批准」出审批卡
 	}
 	tcGuard.SetRegistry(allowReg)
 	tcGuard.SetApprover(func(_ context.Context, _ ApprovalRequest) (ApprovalDecision, error) {

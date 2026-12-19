@@ -223,9 +223,9 @@ func TestThreePaneConcurrentPastePlanApprovalAndRevertIsolation(t *testing.T) {
 	}
 
 	// === 3. 三窗格工具权限与审批卡片折叠/状态 100% 隔离 ===
-	permA, tightA, _ := h.app.chat.tools.EffectivePermission(dirA)
-	permB, tightB, _ := h.app.chat.tools.EffectivePermission(dirB)
-	permC, tightC, _ := h.app.chat.tools.EffectivePermission(dirC)
+	permA, tightA, _ := h.app.chat.tools.EffectivePermission(sumA.ID)
+	permB, tightB, _ := h.app.chat.tools.EffectivePermission(sumB.ID)
+	permC, tightC, _ := h.app.chat.tools.EffectivePermission(sumC.ID)
 	if permA != agent.PermissionFull || tightA || permB != agent.PermissionAuto || !tightB || permC != agent.PermissionAsk || !tightC {
 		t.Fatalf("三窗格目录权限解析异常：A=(%v,%v) B=(%v,%v) C=(%v,%v)", permA, tightA, permB, tightB, permC, tightC)
 	}

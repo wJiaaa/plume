@@ -76,7 +76,7 @@ func TestAskUserShortcutUnmountedWhenTextInputFocused(t *testing.T) {
 					ui.Text("空白区域")
 				})
 				ui.TextInputBase(extVal).Placeholder("主输入框").Ref(&cp.Composer.InputHandle).Style(s.Width(200), s.Height(24))
-				newView(a, h).buildAskUserCardFor(cp, pa, nil)
+				newView(a, h).buildAskUserCardFor(cp, pa, nil, "")
 			})
 		})
 	}, 640, 480)

@@ -150,8 +150,8 @@ func TestMCPDeferOver3000TokensPinnedDirectApprovalImagesAndDocuments(t *testing
 		t.Fatalf("expected non-pinned bulk tools hidden behind mcp_search/mcp_call")
 	}
 
-	// 2. 通过真实 Agent.SendTurn 测试：
-	//    - safe_read (readOnly && !destructive && TrustReadOnly) 免审批直接跑通；
+	// 2. 通过真实 Agent.SendTurn 在「请求批准」下测试出卡路径（帮我批准/完全访问不出卡，见 full_access_mcp_guard_test）：
+	//    - safe_read 在请求批准下不因 TrustReadOnly 免审批，选 AlwaysAllow 后跑通；
 	//    - tricky_destructive (readOnly && destructive && TrustReadOnly) 必须弹窗审批；
 	//    - mcp_search 搜出 issue_action_00 -> mcp_call 执行，第一次选 AlwaysAllow，第二次免审批；
 	//    - 验证图片分级（≤200KiB 内联 Images、>200KiB 落盘 ShownImages）与嵌入文档预览卡（DocumentOpener）。
@@ -202,7 +202,7 @@ func TestMCPDeferOver3000TokensPinnedDirectApprovalImagesAndDocuments(t *testing
 		SessionID:  sid,
 		Text:       "run mcp tools",
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
-		Permission: agent.PermissionAuto,
+		Permission: agent.PermissionAsk,
 		Approver:   approver,
 	}, agent.TurnCallbacks{
 		OnToolDone: func(call llm.Content, res llm.Content) {
@@ -215,9 +215,9 @@ func TestMCPDeferOver3000TokensPinnedDirectApprovalImagesAndDocuments(t *testing
 		t.Fatalf("SendTurn: %v", err)
 	}
 
-	// safe_read 跳过审批；tricky_destructive 触发 1 次审批；c-call-1 触发 1 次 AlwaysAllow；c-call-2 命中 AlwaysAllowStore 免审批！
-	if got := approvalCalls.Load(); got != 2 {
-		t.Fatalf("expected exactly 2 approval prompts (tricky_destructive + first issue_action_00), got %d: %v", got, approvedTools)
+	// safe_read、tricky_destructive 各触发 1 次审批；c-call-1 触发 1 次 AlwaysAllow；c-call-2 命中 AlwaysAllowStore 免审批！
+	if got := approvalCalls.Load(); got != 3 {
+		t.Fatalf("expected exactly 3 approval prompts (safe_read + tricky_destructive + first issue_action_00), got %d: %v", got, approvedTools)
 	}
 	if len(call1Result.Images) != 1 || call1Result.Images[0].MediaType != "image/png" {
 		t.Fatalf("expected 1 inline image <=200KiB, got: %+v", call1Result.Images)

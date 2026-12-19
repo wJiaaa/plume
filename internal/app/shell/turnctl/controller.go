@@ -127,6 +127,20 @@ func (t *Controller) EffectivePermissionFor(cwd string) (mode agent.PermissionMo
 	return agent.NormalizePermissionMode(agent.PermissionMode(eff)), tight, cfg.Warnings
 }
 
+// EffectivePermissionForSession 按会话解析实际生效的权限档位：会话级覆写（计划批准「开启自动」或交接继承）与拍档自己的设置
+// 先定基础档，再叠加项目收紧，和开轮时用的一致，输入框显示的就是真正生效的档位。
+func (t *Controller) EffectivePermissionForSession(sessionID string) (mode agent.PermissionMode, tightened bool, warnings []string) {
+	a := t.App
+	base := sessionops.ResolveSessionBasePermission(a, sessionID)
+	cwd := strings.TrimSpace(a.SessionCWD(sessionID))
+	if cwd == "" {
+		return base, false, nil
+	}
+	cfg := sidebarproj.EffectiveProjectConfigFor(a, cwd)
+	eff, tight := project.EffectivePermission(string(base), cfg.PermissionMode)
+	return agent.NormalizePermissionMode(agent.PermissionMode(eff)), tight, cfg.Warnings
+}
+
 // ResolveTurnProjectConfigWithTightened 检测目标目录的项目配置是否收紧了权限（仅依赖并发安全的 *state.Runtime 与值快照）。
 func ResolveTurnProjectConfigWithTightened(
 	rt *state.Runtime,

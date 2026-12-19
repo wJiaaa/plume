@@ -27,14 +27,16 @@ type scopeProjectItem struct {
 	changes           int
 }
 
-// scopeSwitcherSnap 是切换器的快照：作用域里的项目与选中的目录；面板没借给插件页时为空。
+// scopeSwitcherSnap 是切换器的快照：作用域里的项目与选中的目录（空串是「全部项目」）；面板没借给插件页时为空。
+// canAdd 表示页面给了「添加工作项目」。
 type scopeSwitcherSnap struct {
 	selected string
 	items    []scopeProjectItem
+	canAdd   bool
 }
 
 func (x scopeSwitcherSnap) equal(y scopeSwitcherSnap) bool {
-	return x.selected == y.selected && slices.Equal(x.items, y.items)
+	return x.selected == y.selected && x.canAdd == y.canAdd && slices.Equal(x.items, y.items)
 }
 
 func (x scopeSwitcherSnap) itemsKey() string {
@@ -46,6 +48,9 @@ func (x scopeSwitcherSnap) itemsKey() string {
 }
 
 func (x scopeSwitcherSnap) current() scopeProjectItem {
+	if x.selected == "" {
+		return scopeProjectItem{name: locales.In(locales.ActiveLocale()).PanelScopeAllProjects()}
+	}
 	for _, it := range x.items {
 		if it.dir == x.selected {
 			return it
@@ -60,7 +65,7 @@ func (c *Controller) scopeSwitcherSnapshot() scopeSwitcherSnap {
 	if sc == nil || c.app.WindowPopout() != nil || c.activeScope.SessionID != sc.Key {
 		return scopeSwitcherSnap{}
 	}
-	out := scopeSwitcherSnap{selected: sc.Dir, items: make([]scopeProjectItem, 0, len(sc.Projects))}
+	out := scopeSwitcherSnap{selected: sc.Dir, items: make([]scopeProjectItem, 0, len(sc.Projects)), canAdd: sc.AddProject != nil}
 	for _, p := range sc.Projects {
 		it := scopeProjectItem{dir: p.Dir, name: scopeProjectName(p)}
 		if st, ok := c.app.GitStatusFor(p.Dir); ok && st.IsRepo {
@@ -93,9 +98,19 @@ func (it scopeProjectItem) subtitle(m locales.Messages) string {
 		parts = append(parts, m.WtSettingsStatusDirty(it.changes))
 	}
 	if len(parts) == 0 {
-		return kit.ShortenHomePath(it.dir)
+		return shortScopePath(it.dir)
 	}
 	return strings.Join(parts, " · ")
+}
+
+// shortScopePath 是菜单里的项目路径：家目录写成 ~，太长时省略中间，保住开头和末尾的项目目录名。
+func shortScopePath(dir string) string {
+	const limit, head = 30, 12
+	p := []rune(kit.ShortenHomePath(dir))
+	if len(p) <= limit {
+		return string(p)
+	}
+	return string(p[:head]) + "…" + string(p[len(p)-(limit-head-1):])
 }
 
 // buildScopeProjectSwitcher 画项目切换器；面板没借给插件页、或作用域里没有项目时不占位。
@@ -201,6 +216,20 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap]) {
 				// 菜单开着时分支、改动数或语言变了也要重画，所以把它们一起放进重建键。
 				ui.DynamicOn(func() string { return locales.ActiveLocale() + "\x00" + snap.Get().itemsKey() }, func(string) {
 					m := locales.In(locales.ActiveLocale())
+					overlay.MenuItem(overlay.MenuItemSpec{
+						Key:              "panel-scope-project-all",
+						Icon:             icons.Layers,
+						IconSize:         13,
+						IconSlotWidth:    -1,
+						Title:            m.PanelScopeAllProjects(),
+						TitleWeight:      theme.WeightRegular,
+						Selected:         func() bool { return snap.Get().selected == "" },
+						ReserveCheckSlot: true,
+						OnClick: func() {
+							open.Set(false)
+							c.selectScopeProject("")
+						},
+					})
 					for i, it := range snap.Peek().items {
 						dir := it.dir
 						overlay.MenuItem(overlay.MenuItemSpec{
@@ -211,12 +240,29 @@ func (c *Controller) buildScopeProjectChip(snap *ui.Memo[scopeSwitcherSnap]) {
 							Title:            it.name,
 							Subtitle:         it.subtitle(m),
 							TitleWeight:      theme.WeightRegular,
-							Tooltip:          dir,
+							Tooltip:          kit.ShortenHomePath(dir),
 							Selected:         func() bool { return snap.Get().selected == dir },
 							ReserveCheckSlot: true,
 							OnClick: func() {
 								open.Set(false)
 								c.selectScopeProject(dir)
+							},
+						})
+					}
+					if snap.Peek().canAdd {
+						overlay.MenuItem(overlay.MenuItemSpec{
+							Key:              "panel-scope-project-add",
+							Icon:             icons.FolderPlus,
+							IconSize:         13,
+							IconSlotWidth:    -1,
+							Title:            m.PanelScopeAddProject(),
+							TitleWeight:      theme.WeightRegular,
+							ReserveCheckSlot: true,
+							OnClick: func() {
+								open.Set(false)
+								if sc := c.app.PanelScope(); sc != nil && sc.AddProject != nil {
+									sc.AddProject()
+								}
 							},
 						})
 					}

@@ -467,7 +467,9 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 	promptCfg.ReadOnly = snap.planModeSnap
 	promptCfg.IsSubsession = snap.isSubsessionSnap
 	promptCfg.IsStewarded = snap.isStewardedSnap
-	sessionops.PopulateLineageScratchDirs(snap.rt.Data.ScratchMgr, store, snap.sessionsSnap, &snap.scopeSnap, sessionID, promptCfg.ScratchDir)
+	// 拍档自己的文件夹不算 Plume 数据目录：并入临时目录，任何档位下写它都不拦不问。
+	botsHome := state.BotsHomeRoot(snap.scopeSnap.DataDir)
+	sessionops.PopulateLineageScratchDirs(snap.rt.Data.ScratchMgr, store, snap.sessionsSnap, &snap.scopeSnap, sessionID, promptCfg.ScratchDir, botsHome)
 	sessionops.EnsureTurnCauseForStart(snap.rt, sessionID)
 	snap.streamOpts.RetrySource = retrySrc
 	snap.UpdateAndNotify(func() {

@@ -28,7 +28,8 @@ func TestApprovalRequestAlwaysAndReasonPrecedence(t *testing.T) {
 		return nextDec, nil
 	}
 
-	runWithAgentToolContext(t, scope, agent.PermissionAuto, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
+	// 只有「请求批准」出审批卡：这里验证出卡路径的不变量。
+	runWithAgentToolContext(t, scope, agent.PermissionAsk, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
 		r.BindCall(tc.CallID, caller.PluginID, "", 0, tc)
 		defer r.UnbindCall(tc.CallID)
 

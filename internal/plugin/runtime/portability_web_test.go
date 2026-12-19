@@ -2260,6 +2260,8 @@ func assertBrowserWorkflowEndToEnd(
 			Scope:      workspace.Scope{CWD: p.workDir},
 		}
 		if approver != nil {
+			// 带审批回调的用例测的是出卡流程，只有「请求批准」出审批卡。
+			tc.Permission = agent.PermissionAsk
 			tc.SetApprover(func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 				if req.Plugin != webbrowser.PluginID {
 					return agent.DecisionDeny, fmt.Errorf("unexpected approval plugin %q", req.Plugin)

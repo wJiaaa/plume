@@ -22,10 +22,30 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// toolMarks 是句尾的记号：失败、人按的停、取消，和改了几行。
+// toolMarks 是句尾的记号：失败、人按的停、取消、自动拦下（note 是「已拦下：原因」），和改了几行。
 type toolMarks struct {
-	status         string
+	status, note   string
 	added, removed int
+}
+
+// toolMarkText 是句尾记号的字：自动拦下的写「已拦下：原因」，其余按状态。
+func toolMarkText(m locales.Messages, marks toolMarks) string {
+	if marks.status == "blocked" {
+		return marks.note
+	}
+	return toolMarkStatusText(m, marks.status)
+}
+
+// autoBlockedNote 认出「帮我批准」自动拦下的那次调用，返回卡上那句「已拦下：原因」；别的返回空。
+// 拦下的结果记为 denied，靠这句话的开头和用户自己拒绝的区分开。
+func autoBlockedNote(m locales.Messages, tc *state.ToolCallEntry) string {
+	if tc == nil || tc.Status != "denied" {
+		return ""
+	}
+	if sum := strings.TrimSpace(tc.Summary); strings.HasPrefix(sum, m.ToolSummaryBlocked("")) {
+		return sum
+	}
+	return ""
 }
 
 func toolMarkStatusText(m locales.Messages, status string) string {
@@ -53,7 +73,7 @@ func toolMarkSpans(m locales.Messages, p theme.Palette, marks toolMarks, fontSiz
 		}
 		spans = append(spans, ui.Span{Text: text, Style: s.Of(attrs...)})
 	}
-	if stText := toolMarkStatusText(m, marks.status); stText != "" {
+	if stText := toolMarkText(m, marks); stText != "" {
 		col := p.InkFaint
 		if marks.status == "failed" {
 			col = p.Danger
@@ -88,7 +108,7 @@ func toolMarkSignLift(c *ui.Context, fontSize float32, isMinus bool) float32 {
 func renderToolMarkRuns(c *ui.Context, pal ui.Reader[theme.Palette], read func() toolMarks, fontSize float32) {
 	ui.Show(func() bool { return read().status != "" }, func() {
 		ui.Text(func() string {
-			return toolMarkStatusText(locales.In(c.Locale()), read().status)
+			return toolMarkText(locales.In(c.Locale()), read())
 		}).Style(
 			s.FontSize(fontSize),
 			s.Padding(0, 0, 0, 6),

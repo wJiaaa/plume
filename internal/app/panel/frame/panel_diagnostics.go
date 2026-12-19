@@ -152,23 +152,21 @@ func panelJobs(a *state.App, sid string) []bgjobs.JobSnapshot {
 		return nil
 	}
 	var jobs []bgjobs.JobSnapshot
-	for _, ss := range a.PanelScopeSessions() {
+	for _, ss := range a.PanelScopeShownSessions() {
 		jobs = append(jobs, a.RT.Ext.BgJobs.List(ss.ID)...)
 	}
 	return jobs
 }
 
-// scopeJobSources 列出借用作用域的「后台任务」能筛的来源：先是各成员，再是有会话在里面的项目。
-// 只算此刻属于声明插件的会话，和面板汇总的任务一致。
+// scopeJobSources 列出借用作用域的「后台任务」能筛的来源：各成员。项目由面板顶部的项目切换决定，这里不再重复。
+// 只算顶部选中项目里此刻属于声明插件的会话，和面板汇总的任务一致。
 func scopeJobSources(a *state.App) []diagpanel.JobSource {
-	sc := a.PanelScope()
-	if sc == nil {
+	if a.PanelScope() == nil {
 		return nil
 	}
-	owned := a.PanelScopeSessions()
 	var members []string
 	byMember := map[string][]string{}
-	for _, ss := range owned {
+	for _, ss := range a.PanelScopeShownSessions() {
 		if ss.Member == "" {
 			continue
 		}
@@ -177,25 +175,14 @@ func scopeJobSources(a *state.App) []diagpanel.JobSource {
 		}
 		byMember[ss.Member] = append(byMember[ss.Member], ss.ID)
 	}
-	out := make([]diagpanel.JobSource, 0, len(members)+len(sc.Projects))
+	out := make([]diagpanel.JobSource, 0, len(members))
 	for _, name := range members {
 		out = append(out, diagpanel.JobSource{Key: "member:" + name, Title: name, SessionIDs: byMember[name]})
-	}
-	for _, p := range sc.Projects {
-		var ids []string
-		for _, ss := range owned {
-			if ss.Dir == p.Dir {
-				ids = append(ids, ss.ID)
-			}
-		}
-		if len(ids) > 0 {
-			out = append(out, diagpanel.JobSource{Key: "project:" + p.Dir, Title: scopeProjectName(p), Project: true, SessionIDs: ids})
-		}
 	}
 	return out
 }
 
-// scopeTerminals 列出借用作用域里此刻属于声明插件的会话开着的终端，按会话、再按标签顺序；拆到独立窗口的不算，
+// scopeTerminals 列出借用作用域里顶部选中项目内、此刻属于声明插件的会话开着的终端，按会话、再按标签顺序；拆到独立窗口的不算，
 // 那边自己显示。成员会话在后台跑，它的终端（例如工作树初始化脚本）不汇总到这里就没处看。
 func (c *Controller) scopeTerminals() []diagpanel.TerminalItem {
 	if c.host == nil || c.host.Terminal == nil {
@@ -203,7 +190,7 @@ func (c *Controller) scopeTerminals() []diagpanel.TerminalItem {
 	}
 	m := locales.In(locales.ActiveLocale())
 	var out []diagpanel.TerminalItem
-	for _, ss := range c.app.PanelScopeSessions() {
+	for _, ss := range c.app.PanelScopeShownSessions() {
 		for _, ref := range c.scopeTerminalRefs(ss.ID) {
 			out = append(out, diagpanel.TerminalItem{
 				TabID:     ref.ID,

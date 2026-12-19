@@ -242,7 +242,7 @@ type toolRowsView struct {
 }
 type toolRowSnap struct {
 	live, running, expandable, expanded, waitingApproval bool
-	bgLiveJobID, statusMark, iconKey                     string
+	bgLiveJobID, statusMark, statusNote, iconKey         string
 	added, removed                                       int
 	lbl                                                  ToolCallLabel
 }

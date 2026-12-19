@@ -82,12 +82,22 @@ func TestScopeTasksAggregateOwnedSessionsAndPickUpNewOnes(t *testing.T) {
 	if host.SessionID() != key || host.Sources == nil || host.SessionLabel == nil {
 		t.Fatalf("借用作用域时后台任务应按作用域汇总：sid=%q", host.SessionID())
 	}
+	// 顶部项目切换管整个面板：默认选中 Plume，只汇总在 Plume 里的会话，筛选只按拍档。
+	if got := scopeJobSessionIDs(host.Jobs()); !slices.Equal(got, []string{"ps-fox-plume"}) {
+		t.Fatalf("选中 Plume 时应只汇总 Plume 里、属于插件、已在会话列表里的会话：got %v", got)
+	}
+	assertScopeJobSources(t, host.Sources(), []scopeJobSourceWant{
+		{"member:小狐", "小狐", []string{"ps-fox-plume"}},
+	})
+	// 选「全部项目」后连拍档自己文件夹里的会话也汇总进来。
+	if !a.SelectPanelScopeProject("") {
+		t.Fatal("有项目时应能选「全部项目」")
+	}
 	if got := scopeJobSessionIDs(host.Jobs()); !slices.Equal(got, []string{"gs-fox", "ps-fox-plume"}) {
-		t.Fatalf("应只汇总此刻属于插件、已在会话列表里的会话：got %v", got)
+		t.Fatalf("全部项目时应汇总此刻属于插件、已在会话列表里的会话：got %v", got)
 	}
 	assertScopeJobSources(t, host.Sources(), []scopeJobSourceWant{
 		{"member:小狐", "小狐", []string{"gs-fox", "ps-fox-plume"}},
-		{"project:" + plume, "Plume", []string{"ps-fox-plume"}},
 	})
 	if got := host.SessionLabel("ps-fox-plume"); got != "小狐 · Plume" {
 		t.Fatalf("任务卡片应标「拍档 · 项目」：got %q", got)
@@ -105,7 +115,6 @@ func TestScopeTasksAggregateOwnedSessionsAndPickUpNewOnes(t *testing.T) {
 	assertScopeJobSources(t, host.Sources(), []scopeJobSourceWant{
 		{"member:小狐", "小狐", []string{"gs-fox", "ps-fox-plume"}},
 		{"member:小猫", "小猫", []string{"ps-cat-plume"}},
-		{"project:" + plume, "Plume", []string{"ps-fox-plume", "ps-cat-plume"}},
 	})
 
 	a.SetPanelScope(nil)

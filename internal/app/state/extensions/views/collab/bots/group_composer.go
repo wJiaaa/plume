@@ -76,6 +76,8 @@ func (cp *groupComposer) buildRequests() {
 		Source:     func(sid string) string { return ws.groupSessions(c)[sid] },
 		Prefer:     func() string { return c.want.Get().SessionID },
 		Focus:      func() int { return c.want.Get().Seq },
+		// 别的群里拍档等确认时也放在输入框上方，不让底部浮条压住输入框。
+		Others: true,
 	})
 }
 

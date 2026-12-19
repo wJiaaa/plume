@@ -33,7 +33,7 @@ func TestStewardAnswerSourcePersistsWithToolResult(t *testing.T) {
 				{Role: llm.RoleAssistant, StopReason: llm.StopToolUse, Content: []llm.Content{{Type: "tool_use", ID: "answer-1", Name: "answer", Input: json.RawMessage(`{}`)}}},
 				{Role: llm.RoleAssistant, StopReason: llm.StopDone, Content: []llm.Content{{Type: "text", Text: "done"}}},
 			}}
-			_, err := NewDefaultHarness(kernel).RunTurn(context.Background(), model, agent.TurnRequest{SessionID: summary.ID, Text: "test", Approver: func(_ context.Context, request agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+			_, err := NewDefaultHarness(kernel).RunTurn(context.Background(), model, agent.TurnRequest{SessionID: summary.ID, Text: "test", Permission: agent.PermissionAsk /* 只有「请求批准」出审批卡，代答来源才会经审批回调记下 */, Approver: func(_ context.Context, request agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 				request.RecordAnswerer("com.example.fixture")
 				return agent.DecisionAllowOnce, nil
 			}, HumanRequester: func(context.Context, workflow.HumanRequest) (workflow.HumanResponse, error) {

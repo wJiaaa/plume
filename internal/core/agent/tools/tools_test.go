@@ -13,6 +13,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/infra/locales"
 	"plume/internal/plugin/harness"
 )
 
@@ -140,12 +141,12 @@ func TestGlobGrepWriteAndRiskApproval(t *testing.T) {
 		t.Fatalf("grep 异常：%+v", grepOut)
 	}
 
-	// 危险命令在 auto 模式下即使不传 escalate 也必须触发审批（这里 approver 为 nil 应拒绝）；
+	// 危险命令在 auto 模式下即使不传 escalate 也自动拦下（不出审批卡，工具卡写「已拦下：原因」）；
 	// 越界递归删除 ../pkg 必须被拦，而工作区内相对路径 rm -rf ./tmp 在 auto 档安全豁免。
 	bashT, _ := reg.Lookup("bash")
 	riskOut := bashT.Execute(context.Background(), tc, json.RawMessage(`{"command":"rm -rf ../outside"}`))
-	if !riskOut.IsError || !strings.Contains(riskOut.Content, "拒绝") {
-		t.Fatalf("越界危险删除命令无批准应被拒绝：%+v", riskOut)
+	if !riskOut.IsError || riskOut.Status != "denied" || !strings.HasPrefix(riskOut.Summary, locales.ToolSummaryBlocked("")) {
+		t.Fatalf("越界危险删除命令应被自动拦下：%+v", riskOut)
 	}
 	if err := os.MkdirAll(filepath.Join(ws, "tmp-clean"), 0o755); err != nil {
 		t.Fatal(err)

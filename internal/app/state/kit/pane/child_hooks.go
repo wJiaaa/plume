@@ -14,4 +14,6 @@ type ChildHooks struct {
 	FilterReplyText    func(msgID int, isLastReply bool, text string) string
 	// UserText 非 nil 时改写用户消息显示的正文，返回空串时照原文；插件代用户转述时用它只留用户原话。
 	UserText func(text string) string
+	// WaitingText 非 nil 时，等用户批准、回答或确认计划期间运行行显示它给的话（请求放在别处处理时说清去哪里处理）；跟着界面语言现取。
+	WaitingText func() string
 }

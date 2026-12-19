@@ -126,7 +126,7 @@ func (a *app) wireChatHosts() {
 	}
 	a.chat.tools = chattools.Host{
 		Markdown: &a.chat.markdown, BuildThinkingBlock: bind3H(s, &a.chat.transcript, chattranscript.BuildThinkingBlock),
-		EffectivePermission: a.turns.EffectivePermissionFor, HasAnyOverlayOpen: a.hasAnyOverlayOpen,
+		EffectivePermission: a.turns.EffectivePermissionForSession, HasAnyOverlayOpen: a.hasAnyOverlayOpen,
 		HasModalBackdropOpen: hasModalBackdrop, OpenBrowserPanel: a.web.OpenBrowserPanel,
 		OpenFilePreview: openFilePreview, OpenPlanPanel: openPlanPanel, OpenSession: a.sessions.OpenSession,
 		OpenTasksPanel:          bind1H(s, &a.panels.frame, panelframe.OpenTasksPanel),

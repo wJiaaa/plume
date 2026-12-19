@@ -44,7 +44,9 @@ type ChildPaneOptions struct {
 	RenderTurnFooter   func(maxW float32)
 	FilterReplyText    func(msgID int, isLastReply bool, text string) string
 	// UserText 非 nil 时改写用户消息显示的正文（气泡、复制与问题导航），见 pane.ChildHooks.UserText。
-	UserText       func(text string) string
+	UserText func(text string) string
+	// WaitingText 非 nil 时替换等用户回应期间运行行的默认说法，见 pane.ChildHooks.WaitingText。
+	WaitingText    func() string
 	ClaimApprovals bool
 	OnClaim        func(sessionID, owner string) func()
 }
@@ -462,6 +464,7 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 		RenderTurnFooter:   opts.RenderTurnFooter,
 		FilterReplyText:    opts.FilterReplyText,
 		UserText:           opts.UserText,
+		WaitingText:        opts.WaitingText,
 	}
 	if opts.Width > 0 {
 		chatPane.StageW = opts.Width

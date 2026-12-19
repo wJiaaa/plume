@@ -4,7 +4,6 @@ package tools
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -219,17 +218,17 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 	}
 	if pa.Kind == statewf.RequestKindQuestion && pa.AskPayload != nil {
 		if srcLabel == "" {
-			a.buildAskUserCardFor(cp, pa, readExtra)
+			a.buildAskUserCardFor(cp, pa, readExtra, "")
 			return
 		}
 		ui.Column().Key(paneScopedKey(cp, "approval-ask-bubbled-"+pa.Req.ID)).Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 			buildApprovalSourceChip(paneScopedKey(cp, "approval-src-"+pa.Req.ID), srcLabel)
-			a.buildAskUserCardFor(cp, pa, readExtra)
+			a.buildAskUserCardFor(cp, pa, readExtra, srcLabel)
 		})
 		return
 	}
 	if pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
-		a.buildPlanApprovalCardFor(cp, pa, readExtra, false)
+		a.buildPlanApprovalCardFor(cp, pa, readExtra, false, "")
 		return
 	}
 	req := pa.Req
@@ -259,7 +258,7 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 			ui.Text(kindLabelFn).Style(metaStyle)
 		}
 		renderExpiryMetaText(expiryReader, metaStyle)
-		renderExtraCountMetaText(readExtra, func(n int) string { return fmt.Sprintf("+%d", n) }, metaStyle)
+		renderExtraCountMetaText(readExtra, func(n int) string { return locales.ApprovalQueuedMore(n) }, metaStyle)
 	}
 	card.Children(func() {
 		hdrHovered := ui.NewSignal(false)
@@ -567,20 +566,38 @@ func (a *view) renderOtherSessionApprovalBanner(rowKey, btnKey string, other *st
 
 // buildNonChatApprovalBanner 在主页、插件市场、拉取请求、定时任务等非对话舞台页面底部渲染全局待处理请求跳转条，
 // 避免用户在非聊天页停留时漏掉后台会话发出的 ask_user 提问或权限审批。
+// unclaimedApproval 返回第一条没有任何界面认领的待处理请求。
+func (a *view) unclaimedApproval() *state.PendingApproval {
+	for _, pa := range a.app.AgentRuntime.Approvals {
+		if pa == nil || pa.Req.ID == "" {
+			continue
+		}
+		if pa.Req.SessionID != "" && a.approvalClaimed(pa.Req.SessionID) {
+			continue
+		}
+		return pa
+	}
+	return nil
+}
+
+// renderUnclaimedApproval 按非对话页底部那条的样子画一条没人认领的请求：打不开的会话直接给整张卡，其余给一行可跳转的提示。
+func (a *view) renderUnclaimedApproval(pa *state.PendingApproval, key string, pal ui.Reader[theme.Palette]) {
+	if a.isUnopenableStandaloneApproval(pa.Req.SessionID) {
+		a.renderApprovalHeadCard(nil, pa, a.approvalSourceLabel("", pa.Req.SessionID), func() int { return max(0, len(a.app.AgentRuntime.Approvals)-1) }, "", pal)
+		return
+	}
+	a.renderOtherSessionApprovalBanner(key+"-banner", key+"-jump", pa, pal)
+}
+
 func (a *view) buildNonChatApprovalBanner() {
 	pal := theme.Reader()
 	readRed := func() bool { return a.app.ReduceMotion() || theme.ReducedOf(pal)() }
 	pickPending := func() *state.PendingApproval {
-		for _, pa := range a.app.AgentRuntime.Approvals {
-			if pa == nil || pa.Req.ID == "" {
-				continue
-			}
-			if pa.Req.SessionID != "" && a.approvalClaimed(pa.Req.SessionID) {
-				continue
-			}
-			return pa
+		// 插件页把别处的请求接到自己输入框上方时，这里不再浮出，免得压住它的输入框。
+		if a.host.otherRequestSlots > 0 {
+			return nil
 		}
-		return nil
+		return a.unclaimedApproval()
 	}
 	type bannerKey struct {
 		reqID string
@@ -595,15 +612,8 @@ func (a *view) buildNonChatApprovalBanner() {
 	})
 	anim.FloatCardPresence("non-chat-approval-presence", targetMemo, func(k bannerKey) bool { return k.reqID != "" },
 		readRed, nil, nil, func(k bannerKey) {
-			for _, pa := range a.app.AgentRuntime.Approvals {
-				if pa != nil && pa.Req.ID == k.reqID {
-					if a.isUnopenableStandaloneApproval(pa.Req.SessionID) {
-						a.renderApprovalHeadCard(nil, pa, a.approvalSourceLabel("", pa.Req.SessionID), func() int { return max(0, len(a.app.AgentRuntime.Approvals)-1) }, "", pal)
-						return
-					}
-					a.renderOtherSessionApprovalBanner("non-chat-approval-banner", "non-chat-approval-jump", pa, pal)
-					return
-				}
+			if pa := a.findPendingApproval(k.reqID); pa != nil {
+				a.renderUnclaimedApproval(pa, "non-chat-approval", pal)
 			}
 		},
 	)
