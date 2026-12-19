@@ -195,24 +195,16 @@ func buildJobActions(
 	})
 }
 
+// buildStopButton 用标准图标按钮：平时是灰色小方块，悬停时图标变深、底色浮出、按下微缩，带「停止」提示，看得出是按钮。
 func buildStopButton(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, jobID string, ic Icons, disabled func() bool) {
-	pal := theme.Reader()
-	primitive.ClickableBox(primitive.ClickableBoxSpec{
+	action.IconButton(action.IconSpec{
 		Key:      "diag-job-stop-" + jobID,
+		Icon:     ic.Stop,
 		Label:    locales.DiagStop,
 		Tooltip:  locales.DiagStop,
-		Tone:     primitive.ToneBare,
-		Radius:   primitive.RadiusSM,
-		Width:    theme.HeightSM,
-		Height:   theme.HeightSM,
-		Align:    s.Center,
-		Justify:  s.Center,
+		Size:     theme.HeightSM,
+		IconSize: 10,
 		Disabled: disabled,
-		ExtraStyle: []s.Attr{
-			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RSM), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
-			}),
-		},
 		OnClick: func() {
 			if host.OnStopJob == nil {
 				return
@@ -225,9 +217,6 @@ func buildStopButton(st *statediag.JobsPanelState, host TasksHost, bridge *tasks
 				st.ActionError = err.Error()
 			}
 			bridge.syncFromState()
-		},
-		Children: func(primitive.InteractiveState) {
-			ui.Icon(ic.Stop).Style(s.Width(10), s.Height(10), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })))
 		},
 	})
 }
