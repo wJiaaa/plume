@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/infra/locales"
 )
 
 func TestBotsGroupReplyImagesPageInLightbox(t *testing.T) {
@@ -89,6 +91,8 @@ func TestBotsGroupReplyImagesPageInLightbox(t *testing.T) {
 		t.Fatalf("按左键应翻回第一张：%+v，界面文字=%q", lb, h.tester.Texts())
 	}
 	if dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS")); dir != "" {
+		// 大图在后台解码，等「加载中」消失再拍。
+		waitUI("大图解码完成", func() bool { return !h.tester.HasText(locales.In("zh-Hans").CommonLoading()) })
 		dumpBotsLightDark(t, h, dir, "bots-lightbox")
 	}
 }
