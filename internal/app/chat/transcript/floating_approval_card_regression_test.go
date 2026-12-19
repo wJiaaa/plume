@@ -400,7 +400,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	})
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	tt.Frame()
-	if !tt.HasText(locales.ApprovalQueuedMore(1)) {
+	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(1)) {
 		t.Fatalf("追加第 2 条排队审批后提问卡应和批准卡一样实时显示「还有 1 条」，texts=%q", tt.Texts())
 	}
 	if active, _ := tt.TextInputActive(); !active {
@@ -415,7 +415,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	})
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	tt.Frame()
-	if !tt.HasText(locales.ApprovalQueuedMore(2)) {
+	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(2)) {
 		t.Fatalf("追加第 3 条排队审批后提问卡应实时显示「还有 2 条」，texts=%q", tt.Texts())
 	}
 	if got := tt.TextInputState().Text; got != "保留草稿" {
@@ -461,7 +461,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	})
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	tt.Frame()
-	if !tt.HasText("还有 1 条") {
+	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(1)) {
 		t.Fatalf("工具审批卡应响应式刷新「还有 1 条」排队角标，texts=%q", tt.Texts())
 	}
 	if d := countRectPixelDiff(diffBeforePix, cloneRGBA(tt.Image()), tt.Image().Stride, diffRegion, 10); d > 0 {
@@ -567,7 +567,7 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 	})
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat, kit.DomainPlugins)
 	tt.Frame()
-	if !tt.HasText(locales.ApprovalQueuedMore(1)) {
+	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(1)) {
 		t.Fatalf("问答卡应响应式显示「还有 1 条」，texts=%q", tt.Texts())
 	}
 
@@ -742,4 +742,17 @@ func TestScrollBackToRunningToolGroupNoReenterAnimation(t *testing.T) {
 	advanceFrames(tt, 30, 20*time.Millisecond)
 	assertScrollBackStable("newly_streamed_live_group")
 	assertCleanReactive(t, tt)
+}
+
+// queuedMoreShown 看窗口里有没有相邻几段文字连起来正好是 want：「还有 N 条」前后的字和中间滚动的数字是相邻的三段。
+func queuedMoreShown(texts []string, want string) bool {
+	for i := range texts {
+		joined := ""
+		for _, x := range texts[i:min(i+3, len(texts))] {
+			if joined += x; joined == want {
+				return true
+			}
+		}
+	}
+	return false
 }

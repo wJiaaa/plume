@@ -4,8 +4,10 @@
 package shell
 
 import (
+	"encoding/json"
 	"fmt"
 	"image"
+	"math"
 	"os"
 	"slices"
 	"strings"
@@ -66,7 +68,7 @@ func TestMainChatToolRowWaitsThenChecks(t *testing.T) {
 				t.Fatalf("等批准时工具行不该写「%s」", running.Text())
 			}
 			b, _ := row(waiting)
-			slot := image.Rect(int(b.Bounds.X)+7, int(b.Bounds.Y)+2, int(b.Bounds.X)+27, int(b.Bounds.Y+b.Bounds.H)-2)
+			slot := iconSlot(b.Bounds)
 			if !reduced {
 				dumpToolRowShot(t, h, "main-tool-row-waiting")
 			}
@@ -101,11 +103,9 @@ func TestMainChatToolRowWaitsThenChecks(t *testing.T) {
 				t.Fatalf("批准后命令应跑成功：status=%q result=%q", cur.Status, cur.Result)
 			}
 			var greens []int
-			var checkImg image.Image
 			for i := range 24 {
 				h.tester.Frame()
-				checkImg = h.tester.Image()
-				greens = append(greens, okPixels(checkImg, slot))
+				greens = append(greens, okPixels(h.tester.Image(), slot))
 				if dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS")); dir != "" && slices.Contains([]int{0, 1, 2, 3, 4, 6, 8, 23}, i) {
 					dumpMenuShot(t, dir, fmt.Sprintf("main-tool-row-check-%s-f%02d-%s", name, i, dumpTheme()), h.tester)
 				}
@@ -122,10 +122,22 @@ func TestMainChatToolRowWaitsThenChecks(t *testing.T) {
 			if !reduced {
 				dumpToolRowShot(t, h, "main-tool-row-done")
 			}
-			// 终端徽章里的提示符本身带一点绿（深色下更多），所以既看绿色比对勾时少，也看图标槽确实换了样子。
+			// 换回的图标拿同一主题下一张从没出过对勾的 bash 行当参照：它直接以跑完的样子画出来。终端徽章里的提示符本身带一点绿，
+			// 所以不看「比对勾时少」，看图标槽的绿色不比参照多，样子也和参照几乎一样。
+			// 等这一轮收尾再加参照行，不然它会和还在进行的这一轮并成「运行 2 个命令」。
+			h.applyUntil("这一轮收尾", func() bool { h.tester.Frame(); return !h.app.IsRunning(c.sid) })
+			ref := addDoneBashRow(h, c.sid, "printf ref > /dev/null")
+			h.tester.MoveTo(ui.Point{X: 1, Y: 1})
+			h.settle()
+			rb, okRef := row(chattools.FormatToolCallLabelFor(m, ref, false, c.dir))
+			b, okDone := row(done)
+			if !okRef || !okDone {
+				t.Fatalf("应同时看到刚跑完的行和参照行：%q", h.tester.Texts())
+			}
 			after := h.tester.Image()
-			if g, d := okPixels(after, slot), slotDiff(checkImg, after, slot); g >= greens[len(greens)-1] || d < 10 {
-				t.Fatalf("对勾停过之后应换回工具图标：图标槽里绿色 %d（对勾时 %d），和对勾那帧不同的像素 %d", g, greens[len(greens)-1], d)
+			slot, refSlot := iconSlot(b.Bounds), iconSlot(rb.Bounds)
+			if g, gRef, d := okPixels(after, slot), okPixels(after, refSlot), slotDiffAt(after, b.Bounds, rb.Bounds); g > gRef+2 || d > 4 {
+				t.Fatalf("对勾停过之后应换回工具图标：图标槽里绿色 %d（参照行 %d），和参照行不同的像素 %d", g, gRef, d)
 			}
 		})
 	}
@@ -175,6 +187,59 @@ func slotDiff(a, b image.Image, r image.Rectangle) int {
 		}
 	}
 	return n
+}
+
+// slotDiffAt 数同一张图里 row 那行的图标槽和参照行 ref 对应位置明显不同的像素。绘制时图标落在整像素上，两行的
+// 位置差取整后可能差一个像素，所以在取整位置附近各挪两个像素，取最对得上的那一处。
+func slotDiffAt(img image.Image, row, ref ui.Rect) int {
+	r := iconSlot(row)
+	ox, oy := int(math.Round(float64(ref.X-row.X))), int(math.Round(float64(ref.Y-row.Y)))
+	best := r.Dx() * r.Dy()
+	for dy := -2; dy <= 2; dy++ {
+		for dx := -2; dx <= 2; dx++ {
+			best = min(best, regionDiff(img, r, r.Add(image.Pt(ox+dx, oy+dy))))
+		}
+	}
+	return best
+}
+
+// regionDiff 逐点比同一张图里两块一样大的地方，数任一通道差过 30 的像素；出了图的点不算。
+func regionDiff(img image.Image, ra, rb image.Rectangle) int {
+	n := 0
+	for y := 0; y < ra.Dy(); y++ {
+		for x := 0; x < ra.Dx(); x++ {
+			pa, pb := ra.Min.Add(image.Pt(x, y)), rb.Min.Add(image.Pt(x, y))
+			if !pa.In(img.Bounds()) || !pb.In(img.Bounds()) {
+				continue
+			}
+			ar, ag, ab, _ := img.At(pa.X, pa.Y).RGBA()
+			br, bg, bb, _ := img.At(pb.X, pb.Y).RGBA()
+			if max(absDiff8(ar, br), absDiff8(ag, bg), absDiff8(ab, bb)) > 30 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// iconSlot 是工具行左边图标槽在截图里的范围。
+func iconSlot(r ui.Rect) image.Rectangle {
+	return image.Rect(int(r.X)+7, int(r.Y)+2, int(r.X)+27, int(r.Y+r.H)-2)
+}
+
+// addDoneBashRow 往会话末尾加一张已经跑完的 bash 工具行，像从历史里画出来的一样：没转过圈，也没出过对勾。
+func addDoneBashRow(h *harness, sid, cmd string) *state.ToolCallEntry {
+	v := h.app.Views[sid]
+	in, _ := json.Marshal(map[string]any{"command": cmd})
+	tc := &state.ToolCallEntry{Id: "tc-ref-bash", Name: "bash", Input: in, Done: true}
+	seq := 0
+	for _, msg := range v.Messages {
+		seq = max(seq, msg.Seq)
+	}
+	v.Messages = append(v.Messages, &state.ChatMessage{Id: 9001, Seq: seq + 1, StartedAt: h.now(), ToolCalls: []*state.ToolCallEntry{tc}, Done: true})
+	v.TranscriptCacheValid = false
+	h.notifyAll()
+	return tc
 }
 
 func absDiff8(x, y uint32) int {

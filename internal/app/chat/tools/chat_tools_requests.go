@@ -4,6 +4,7 @@ package tools
 
 import (
 	"slices"
+	"strconv"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -13,6 +14,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -238,4 +240,35 @@ func (a *view) claimSessionRequests(spec SessionRequestsSpec) {
 		clear(held)
 		notify()
 	})
+}
+
+// renderQueuedMoreMeta 在卡片头部写「还有 N 条」：前后的字不动，条数变了只滚中间的数字，减弱动效时数字直接换。
+// 三段用同一套单行字形盒，高低对齐，等宽数字让同样位数时后面的字也不挪。
+func (a *view) renderQueuedMoreMeta(key string, readExtra func() int, pal ui.Reader[theme.Palette]) {
+	ui.Show(func() bool { return readExtra != nil && readExtra() > 0 }, func() {
+		parts := ui.NewMemo(func() [3]string { return splitCountText(locales.ApprovalQueuedMore(readExtra()), readExtra()) })
+		part := func(i int) func() string { return func() string { return parts.Get()[i] } }
+		reduced := a.app.ReduceMotion() || pal.Peek().Reduced
+		fixed := func(i int, k string) {
+			ui.Show(func() bool { return parts.Get()[i] != "" }, func() {
+				anim.PlumeRollText(k, "", part(i), theme.FontLabel, palFaint(pal), palFaint(pal), false, reduced)
+			})
+		}
+		ui.Row().Style(s.NoShrink(true), s.Align(s.Center)).Children(func() {
+			fixed(0, key+"-pre")
+			anim.PlumeRollText(key, part(1), part(1), theme.FontLabel, palFaint(pal), palFaint(pal), false, reduced)
+			fixed(2, key+"-suf")
+		})
+	})
+}
+
+// splitCountText 把「还有 3 条」这类带条数的文案按数字拆成前、数字、后三段，字序照各语言的文案；
+// 文案里找不到这个数字时整句放在前段，只是不滚。
+func splitCountText(text string, n int) [3]string {
+	num := strconv.Itoa(n)
+	i := strings.Index(text, num)
+	if i < 0 {
+		return [3]string{text, "", ""}
+	}
+	return [3]string{text[:i], num, text[i+len(num):]}
 }

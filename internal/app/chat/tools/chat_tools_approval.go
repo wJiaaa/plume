@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -204,16 +203,6 @@ func cardChevronColor(pal ui.Reader[theme.Palette], hovered func() bool) *ui.Ani
 func renderExpiryMetaText(expiryReader ui.Reader[string], meta s.Attr) {
 	ui.Show(func() bool { return expiryReader.Get() != "" }, func() {
 		ui.Text(expiryReader.Get).Style(meta)
-	})
-}
-
-// renderQueuedMoreMeta 在卡片头部写「还有 N 条」：条数变了整句滚动换上新的，减弱动效时直接换。
-func (a *view) renderQueuedMoreMeta(key string, readExtra func() int, pal ui.Reader[theme.Palette]) {
-	ui.Show(func() bool { return readExtra != nil && readExtra() > 0 }, func() {
-		count := func() string { return strconv.Itoa(readExtra()) }
-		text := func() string { return locales.ApprovalQueuedMore(readExtra()) }
-		reduced := a.app.ReduceMotion() || pal.Peek().Reduced
-		anim.PlumeRollText(key, count, text, theme.FontLabel, palFaint(pal), palFaint(pal), false, reduced)
 	})
 }
 

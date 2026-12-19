@@ -6,6 +6,7 @@ package shell
 import (
 	"context"
 	"fmt"
+	"image"
 	"os"
 	"slices"
 	"strings"
@@ -151,49 +152,118 @@ func TestApprovalCardCollapsedReleasesGlobalEsc(t *testing.T) {
 
 // TestApprovalCardQueuedMoreRolls 队首后面又排进一条时，头部的「还有 N 条」整句滚动换上新的。
 // 设置 PLUME_DUMP_BOTS_GROUP_SHOTS=<目录> 时存换数那几帧（深色按 PLUME_DUMP_BOTS_DARK=1 跑）。
+// TestApprovalCardQueuedMoreRolls 看「还有 N 条」换数：前后的字逐帧不挪、像素不变，只有中间的数字滚动换上新的；
+// 开了「减少动效」数字第一帧就直接换好，文字一直都在。
 func TestApprovalCardQueuedMoreRolls(t *testing.T) {
-	h := newHarness(t)
-	m := locales.In("zh-Hans")
-	if dumpTheme() == "dark" {
-		h.app.Prefs.Theme = "dark"
-		h.tester.SetDark(true)
-	}
-	sess, err := h.app.RT.Data.Store.Create(context.Background())
-	if err != nil {
-		t.Fatalf("create session: %v", err)
-	}
-	h.app.Sessions = []session.Summary{sess}
-	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
-	h.app.CurrentID = sess.ID
-	add := func(id string) {
-		h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
-			Kind: statewf.RequestKindApproval,
-			Req: agent.ApprovalRequest{
-				ID: id, SessionID: sess.ID, ToolName: "bash",
-				Title: m.ToolAskBashTitle(), Summary: "echo " + id, Detail: "echo " + id,
-			},
-			RespCh:    make(chan agent.ApprovalDecision, 1),
-			ExpiresAt: time.Now().Add(5 * time.Minute),
-		})
-		h.app.Signals.Notify()
-	}
-	add("q1")
-	add("q2")
-	h.settle()
-	if !h.tester.HasText(m.ApprovalQueuedMore(1)) {
-		t.Fatalf("应写「%s」：%q", m.ApprovalQueuedMore(1), h.tester.Texts())
-	}
-	add("q3")
-	dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS"))
-	for i := range 20 {
-		h.tester.Frame()
-		if dir != "" && slices.Contains([]int{0, 1, 2, 3, 4, 5, 6, 8, 12, 19}, i) {
-			dumpMenuShot(t, dir, fmt.Sprintf("approval-queued-more-f%02d-%s", i, dumpTheme()), h.tester)
+	for _, reduced := range []bool{false, true} {
+		name := "motion"
+		if reduced {
+			name = "reduced"
 		}
-		h.tester.Advance(16 * time.Millisecond)
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			m := locales.In("zh-Hans")
+			if dumpTheme() == "dark" {
+				h.app.Prefs.Theme = "dark"
+				h.tester.SetDark(true)
+			}
+			if reduced {
+				h.app.Prefs.ReduceMotion = "on"
+			}
+			sess, err := h.app.RT.Data.Store.Create(context.Background())
+			if err != nil {
+				t.Fatalf("create session: %v", err)
+			}
+			h.app.Sessions = []session.Summary{sess}
+			h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
+			h.app.CurrentID = sess.ID
+			add := func(id string) {
+				h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
+					Kind: statewf.RequestKindApproval,
+					Req: agent.ApprovalRequest{
+						ID: id, SessionID: sess.ID, ToolName: "bash",
+						Title: m.ToolAskBashTitle(), Summary: "echo " + id, Detail: "echo " + id,
+					},
+					RespCh:    make(chan agent.ApprovalDecision, 1),
+					ExpiresAt: time.Now().Add(5 * time.Minute),
+				})
+				h.app.Signals.Notify()
+			}
+			add("q1")
+			add("q2")
+			h.settle()
+			if !queuedMoreShown(h.tester.Texts(), m.ApprovalQueuedMore(1)) {
+				t.Fatalf("应写「%s」：%q", m.ApprovalQueuedMore(1), h.tester.Texts())
+			}
+			pre, suf, ok := strings.Cut(m.ApprovalQueuedMore(1), "1")
+			preBox, okPre := h.tester.Find(pre)
+			sufBox, okSuf := h.tester.Find(suf)
+			if !ok || !okPre || !okSuf {
+				t.Fatalf("「%s」应拆成前后两段字和中间的数字：%q", m.ApprovalQueuedMore(1), h.tester.Texts())
+			}
+			pxOf := func(r ui.Rect) image.Rectangle {
+				return image.Rect(int(r.X), int(r.Y), int(r.X+r.W+0.5), int(r.Y+r.H+0.5))
+			}
+			numPx := image.Rect(int(preBox.X+preBox.W), int(preBox.Y), int(sufBox.X+0.5), int(preBox.Y+preBox.H+0.5))
+			base := h.tester.Image()
+			add("q3")
+			dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS"))
+			var frames []image.Image
+			for i := range 20 {
+				h.tester.Frame()
+				img := h.tester.Image()
+				frames = append(frames, img)
+				if b, ok := h.tester.Find(pre); !ok || b != preBox {
+					t.Fatalf("第 %d 帧前面的字挪了：%+v → %+v", i, preBox, b)
+				}
+				if b, ok := h.tester.Find(suf); !ok || b != sufBox {
+					t.Fatalf("第 %d 帧后面的字挪了：%+v → %+v", i, sufBox, b)
+				}
+				if d := slotDiff(base, img, pxOf(preBox)) + slotDiff(base, img, pxOf(sufBox)); d != 0 {
+					t.Fatalf("第 %d 帧前后的字应一个像素都不变：%d", i, d)
+				}
+				if reduced && !queuedMoreShown(h.tester.Texts(), m.ApprovalQueuedMore(2)) {
+					t.Fatalf("减少动效时第 %d 帧就该直接写「%s」：%q", i, m.ApprovalQueuedMore(2), h.tester.Texts())
+				}
+				if dir != "" && slices.Contains([]int{0, 1, 2, 3, 4, 5, 6, 8, 12, 19}, i) {
+					dumpMenuShot(t, dir, fmt.Sprintf("approval-queued-more-%s-f%02d-%s", name, i, dumpTheme()), h.tester)
+				}
+				h.tester.Advance(16 * time.Millisecond)
+			}
+			h.settle()
+			if !queuedMoreShown(h.tester.Texts(), m.ApprovalQueuedMore(2)) || queuedMoreShown(h.tester.Texts(), m.ApprovalQueuedMore(1)) {
+				t.Fatalf("排进第三条后应只写「%s」：%q", m.ApprovalQueuedMore(2), h.tester.Texts())
+			}
+			final := h.tester.Image()
+			if slotDiff(base, final, numPx) == 0 {
+				t.Fatal("数字应换成新的")
+			}
+			// 有动效时中间有几帧数字既不是原来的也不是新的（在滚）；减少动效时第一帧就是最后的样子。
+			mid := 0
+			for _, img := range frames {
+				if slotDiff(base, img, numPx) > 0 && slotDiff(final, img, numPx) > 0 {
+					mid++
+				}
+			}
+			if reduced && (mid != 0 || slotDiff(final, frames[0], numPx) != 0) {
+				t.Fatalf("减少动效时数字应直接换：中间帧 %d", mid)
+			}
+			if !reduced && mid == 0 {
+				t.Fatal("数字应滚动换上，不该一下子跳")
+			}
+		})
 	}
-	h.settle()
-	if !h.tester.HasText(m.ApprovalQueuedMore(2)) || h.tester.HasText(m.ApprovalQueuedMore(1)) {
-		t.Fatalf("排进第三条后应只写「%s」：%q", m.ApprovalQueuedMore(2), h.tester.Texts())
+}
+
+// queuedMoreShown 看窗口里有没有相邻几段文字连起来正好是 want：「还有 N 条」前后的字和中间滚动的数字是相邻的三段。
+func queuedMoreShown(texts []string, want string) bool {
+	for i := range texts {
+		joined := ""
+		for _, x := range texts[i:min(i+3, len(texts))] {
+			if joined += x; joined == want {
+				return true
+			}
+		}
 	}
+	return false
 }

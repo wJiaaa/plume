@@ -168,7 +168,7 @@ func TestChatThinkingToolGroupAndApprovalInteractions(t *testing.T) {
 	}, resp2, time.Now().Add(5*time.Minute))
 	h.settle()
 
-	if !h.tester.HasText("执行命令") || !h.tester.HasText("还有 1 条") || !h.tester.HasText("拒绝") || !h.tester.HasText("允许一次") {
+	if !h.tester.HasText("执行命令") || !queuedMoreShown(h.tester.Texts(), "还有 1 条") || !h.tester.HasText("拒绝") || !h.tester.HasText("允许一次") {
 		t.Fatalf("审批卡片缺少类型标签、队列计数或按钮，画面上是 %q", h.tester.Texts())
 	}
 	// 验证「拒绝」在左侧、「允许一次」在右侧防误触。

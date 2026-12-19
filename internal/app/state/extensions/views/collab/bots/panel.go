@@ -140,8 +140,8 @@ func (ws *botsWorkspace) sessionLabel(gid, botID, dir string) string {
 	return ws.botName(botID) + " · " + ws.projectName(gid, dir)
 }
 
-// otherGroupSource 是 gid 以外的群里拍档来要处理时卡上的来源（gid 为空时找所有群）；不是哪个群里拍档的会话回空，
-// 由宿主用会话标题。
+// otherGroupSource 是 gid 以外的群里拍档来要处理时卡上的来源，带上群名（gid 为空时找所有群，私聊页用）；
+// 不是哪个群里拍档的会话回空，由宿主用会话标题。
 func (ws *botsWorkspace) otherGroupSource(gid, sid string) string {
 	if sid == "" {
 		return ""
@@ -151,37 +151,49 @@ func (ws *botsWorkspace) otherGroupSource(gid, sid string) string {
 		if g.ID == gid {
 			continue
 		}
-		for _, m := range g.Members {
-			if m.SessionID == sid {
-				return ws.requestLabel(g, m.BotID, "")
-			}
-			for _, ms := range m.Sessions {
-				if ms.SessionID == sid {
-					return ws.requestLabel(g, m.BotID, ms.Dir)
-				}
-			}
+		if botID, dir, ok := sessionOwner(g, sid); ok {
+			return ws.requestLabel(g, botID, dir)
 		}
 	}
 	return ""
 }
 
-// requestSource 是本群拍档来要处理时卡上的来源，和别的群、私聊页里写法一致；成员表里还没记上的项目会话按这一轮的任务认。
+// requestSource 是群页里卡上的来源：本群拍档的卡在本群页里不用再写群名，只写拍档，在项目里写「拍档 · 项目」；
+// 别的群拍档的卡带上群名。成员表里还没记上的项目会话按这一轮的任务认。
 func (ws *botsWorkspace) requestSource(c *groupConv, sid string) string {
-	if src := ws.otherGroupSource("", sid); src != "" {
-		return src
+	if sid == "" {
+		return ""
+	}
+	if botID, dir, ok := sessionOwner(ws.readGroup(c.gid), sid); ok {
+		return ws.sessionLabel(c.gid, botID, dir)
 	}
 	_ = c.rev.Get()
 	for _, r := range c.rounds {
 		for _, j := range r.Jobs {
 			if j.SessionID != "" && j.SessionID == sid {
-				return ws.requestLabel(ws.readGroup(c.gid), j.BotID, j.Project)
+				return ws.sessionLabel(c.gid, j.BotID, j.Project)
 			}
 		}
 	}
-	return ""
+	return ws.otherGroupSource(c.gid, sid)
 }
 
-// requestLabel 是请求卡上的来源「拍档 · 群」，在项目里的再带上项目；和面板标签「拍档 · 项目」一样拍档在前。
+// sessionOwner 找 sid 是群 g 里哪位拍档的会话：拍档自己的会话 dir 为空，项目里的会话带项目目录。
+func sessionOwner(g groupRecord, sid string) (botID, dir string, ok bool) {
+	for _, m := range g.Members {
+		if m.SessionID == sid {
+			return m.BotID, "", true
+		}
+		for _, ms := range m.Sessions {
+			if ms.SessionID == sid {
+				return m.BotID, ms.Dir, true
+			}
+		}
+	}
+	return "", "", false
+}
+
+// requestLabel 是别的群、私聊页里卡上的来源「拍档 · 群」，在项目里的再带上项目；和面板标签「拍档 · 项目」一样拍档在前。
 func (ws *botsWorkspace) requestLabel(g groupRecord, botID, dir string) string {
 	label := ws.botName(botID) + " · " + g.Name
 	if dir != "" {

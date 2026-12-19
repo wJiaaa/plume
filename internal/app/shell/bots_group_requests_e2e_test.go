@@ -308,8 +308,8 @@ func TestBotsGroupApprovalAllowRunsCommandInPlace(t *testing.T) {
 	if bottom := allow.Bounds.Y + allow.Bounds.H; bottom > composerY {
 		t.Fatalf("请求卡应在输入框上方：卡片按钮底边 %v，输入框顶边 %v", bottom, composerY)
 	}
-	if !h.tester.HasText(m.ApprovalFromSource("小猫")) || !h.tester.HasText(m.ApprovalKindCommand()) {
-		t.Fatalf("卡上应写清是小猫、要跑命令：%q", h.tester.Texts())
+	if !h.tester.HasExactText(m.ApprovalFromSource("小猫")) || !h.tester.HasText(m.ApprovalKindCommand()) {
+		t.Fatalf("卡上应写清是小猫、要跑命令，本群页里不再写群名：%q", h.tester.Texts())
 	}
 	if h.app.panelCtrl.IsPanelOpen() {
 		t.Fatal("要批准时不该自己打开右侧面板")
@@ -420,7 +420,7 @@ func TestBotsGroupApprovalQueuesTwoPartners(t *testing.T) {
 	})
 	h.settle()
 	// 一次只出一张，标出还剩一条。
-	if all := g.buttons(m.ApprovalAllowOnce()); len(all) != 1 || !h.tester.HasExactText(m.ApprovalQueuedMore(1)) {
+	if all := g.buttons(m.ApprovalAllowOnce()); len(all) != 1 || !queuedMoreShown(h.tester.Texts(), m.ApprovalQueuedMore(1)) {
 		t.Fatalf("两位都在等时应只出一张卡并标「还有 1 条」：允许按钮 %d 个，texts=%q", len(all), h.tester.Texts())
 	}
 	shown := func() string {
@@ -464,7 +464,7 @@ func TestBotsGroupApprovalQueuesTwoPartners(t *testing.T) {
 		return name != "" && name != firstName && len(g.buttons(m.ApprovalAllowOnce())) == 1
 	})
 	h.settle()
-	if h.tester.HasExactText(m.ApprovalQueuedMore(1)) {
+	if queuedMoreShown(h.tester.Texts(), m.ApprovalQueuedMore(1)) {
 		t.Fatal("只剩一条时不应再标剩余")
 	}
 	composerY := g.composer().Y
@@ -640,7 +640,7 @@ func TestBotsGroupSwitchToFullAccessRejudgesPerPartner(t *testing.T) {
 	if !chattools.HasPendingApprovalForSession(&h.app.App, g.foxSID) || g.ranCommand(g.foxSID) {
 		t.Fatal("小狐自己设了「请求批准」，卡应照旧留着、命令不跑")
 	}
-	if all := g.buttons(m.ApprovalAllowOnce()); len(all) != 1 || h.tester.HasExactText(m.ApprovalQueuedMore(1)) {
+	if all := g.buttons(m.ApprovalAllowOnce()); len(all) != 1 || queuedMoreShown(h.tester.Texts(), m.ApprovalQueuedMore(1)) {
 		t.Fatalf("应只剩小狐的一张卡、不再标剩余：允许按钮 %d 个，texts=%q", len(all), h.tester.Texts())
 	}
 	g.dump("bots-switch-after-full")
@@ -728,8 +728,8 @@ func TestBotsGroupQuestionAndPlanInPlace(t *testing.T) {
 
 	// 先到的是小猫的问题：卡在输入框上方，写着来自小猫，超时后由小猫自己决定；问题只出现在这一处。
 	question, ok := h.tester.Find("部署到哪个环境？")
-	if !ok || !h.tester.HasText(m.ApprovalFromSource("小猫")) {
-		t.Fatalf("群输入框上方应出现小猫的问题卡：%q", h.tester.Texts())
+	if !ok || !h.tester.HasExactText(m.ApprovalFromSource("小猫")) {
+		t.Fatalf("群输入框上方应出现小猫的问题卡，本群页里不再写群名：%q", h.tester.Texts())
 	}
 	if !h.tester.HasText(m.AskUserTimeoutAutoBy("小猫")) {
 		t.Fatalf("问题卡应写明超时后小猫自己决定：%q", h.tester.Texts())
