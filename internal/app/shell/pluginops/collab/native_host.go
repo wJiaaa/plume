@@ -269,7 +269,9 @@ func sessionLive(a *state.App, owner, sessionID string) pluginsurface.SessionLiv
 		msgs = view.Messages
 	}
 	meta := state.DeriveChildSessionLiveMeta(sid, a.AgentRuntime.Approvals, msgs)
-	live.AwaitingApproval, live.Activity = meta.WaitingApproval, meta.CurrentActivity
+	// 当前动作照主对话工具行的说法写，不用工具的内部名字（read、todo_write 这类）。
+	live.AwaitingApproval = meta.WaitingApproval
+	live.Activity = cmp.Or(chattranscript.SessionToolActivity(a, sid), meta.CurrentActivity)
 	for i := len(msgs) - 1; i >= 0; i-- {
 		msg := msgs[i]
 		if msg == nil {

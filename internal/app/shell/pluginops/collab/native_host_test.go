@@ -53,6 +53,33 @@ func TestNativeHostOnlyServesTheViewsOwnSessions(t *testing.T) {
 	}
 }
 
+// TestNativeHostLiveActivityUsesToolWording 确认「回复中」旁边的当前动作照主对话工具行的说法写：读文件写成读哪个文件，
+// 命令带说明时直接说说明，不露出 read 这类内部工具名。
+func TestNativeHostLiveActivityUsesToolWording(t *testing.T) {
+	a, _, _ := newCollabTestState(t, newCollabTestStore(t))
+	a.Sessions = []session.Summary{{ID: "own", Owner: "plume.bots"}}
+	call := func(name, input string) *state.ToolCallEntry {
+		return &state.ToolCallEntry{Id: "t-" + name, Name: name, Status: "running", Input: json.RawMessage(input)}
+	}
+	reading := &state.ChatMessage{Id: 2, ToolCalls: []*state.ToolCallEntry{call("read", `{"path":"/work/main.go"}`)}}
+	a.Views["own"] = &state.SessionView{Id: "own", Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "看看", Done: true}, reading}}
+	h := New(Deps{App: a})
+	t.Cleanup(h.Close)
+	kit := h.NativeHost(pluginsurface.View{PluginID: "plume.bots"})
+
+	if got := kit.Live("own").Activity; got == "read" || !strings.Contains(got, "main.go") {
+		t.Fatalf("读文件时当前动作应写读哪个文件，不露出工具名：%q", got)
+	}
+	reading.ToolCalls = []*state.ToolCallEntry{call("bash", `{"command":"go test ./...","description":"跑一遍测试"}`)}
+	if got := kit.Live("own").Activity; got != "跑一遍测试" {
+		t.Fatalf("命令带说明时当前动作就是说明：%q", got)
+	}
+	reading.ToolCalls[0].Done = true
+	if got := kit.Live("own").Activity; got != "" {
+		t.Fatalf("没有进行中的工具调用时不应有当前动作：%q", got)
+	}
+}
+
 // TestPinSessionModelWritesOnlyTheSession 确认把会话固定在某个模型上只改会话自己的选择，不动全局默认模型。
 func TestPinSessionModelWritesOnlyTheSession(t *testing.T) {
 	store := newCollabTestStore(t)

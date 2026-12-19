@@ -160,6 +160,30 @@ func BuildSessionTurnTools(a *state.App, h *Host, key, sessionID string, from, t
 	})
 }
 
+// SessionToolActivity 用主对话工具行的说法描述会话这一轮正在调用的工具（比如「正在读取 main.go」），供插件页在
+// 「回复中」那一行显示当前动作，不露出内部工具名；没有进行中的工具调用时为空。
+func SessionToolActivity(a *state.App, sessionID string) string {
+	view := a.Views[sessionID]
+	if view == nil {
+		return ""
+	}
+	for i := len(view.Messages) - 1; i >= 0; i-- {
+		m := view.Messages[i]
+		if m == nil {
+			continue
+		}
+		if m.Mine {
+			break
+		}
+		for j := len(m.ToolCalls) - 1; j >= 0; j-- {
+			if tc := m.ToolCalls[j]; tc != nil && !tc.Done {
+				return chattools.FormatToolCallLabel(tc, true, a.SessionCWD(sessionID)).Text()
+			}
+		}
+	}
+	return ""
+}
+
 // turnToolSnap 是会话这一轮的工具分组：按出现先后的分组键，以及各组成员与是否仍在流式追加。
 type turnToolSnap struct {
 	keys   []string
