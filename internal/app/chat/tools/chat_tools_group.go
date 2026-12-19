@@ -110,6 +110,10 @@ func (a *view) resolveGroupHead(
 	}
 	marks = toolMarks{added: sn.totalAdded, removed: sn.totalRemoved}
 	if cur != nil {
+		if !cur.Done && cur.Id == sn.waitingID {
+			lbl = awaitingApprovalLabel(m, cur, cwd)
+			return cur, false, lbl.plainText(), cur.Id + ":wait", lbl, toolMarks{}
+		}
 		if marks.status = a.effectiveToolCallStatus(sid, cur); cur.IsRealFailure() {
 			marks.status = "failed"
 		}
@@ -218,17 +222,17 @@ func (a *view) renderToolGroupWrap(
 				},
 				Children: func(_ primitive.InteractiveState) {
 					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MaxWidth(s.Percent(100))).Children(func() {
-						ui.DynamicOn(func() string { return groupLeadingIconKey(snapMemo.Get()) }, func(ik string) {
-							if sn := ui.Untrack(snapMemo.Get); len(sn.calls) > 0 {
-								var badge *icons.BrandBadge
-								if ik == "badge:"+icons.BadgeBrowser.ID {
-									badge = icons.BadgeBrowser
-								} else if badges := CollectGroupBrandBadges(sn.calls, 4); len(badges) == 1 {
-									badge = badges[0]
+						toolLeadingGlyph(paneScopedKey(cp, "toolgrp-glyph-"+groupKey),
+							func() toolGlyph { return groupLeadingIconKey(snapMemo.Get(), heldKey.Get()) },
+							func() string {
+								if sn := snapMemo.Get(); len(sn.calls) > 0 {
+									return sn.calls[0].Name
 								}
-								renderToolLeadingIcon(ik, sn.calls[0].Name, badge, a.app.ReduceMotion())
-							}
-						})
+								return ""
+							},
+							func() *icons.BrandBadge { return groupGlyphBadge(snapMemo.Get()) },
+							a.app.ReduceMotion,
+						)
 						toolWordsSwap(paneScopedKey(cp, "grp-swap-"+groupKey), func() toolWordsState {
 							curP, curM := pal.Get(), readMsgs()
 							cur, glide, text, swKey, lbl, marks := a.resolveGroupHead(sid, cwd, curM, snapMemo.Get(), heldKey.Get())
@@ -385,7 +389,9 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 		if snap, ok := a.activeBgJobForCall(sid, tc); ok {
 			live, bgID = true, snap.ID
 		}
-		running := live && (!tc.StartedAt.IsZero() || bgID != "")
+		// 等批准时工具还没开始跑：不转圈、不计时，标题写「等你批准：…」。
+		waiting := live && a.hasPendingApprovalForCall(tc.Id)
+		running := live && !waiting && (!tc.StartedAt.IsZero() || bgID != "")
 		realFail := tc.IsRealFailure()
 		stMark, stNote := "", ""
 		ik := "icon:" + tc.Name
@@ -399,6 +405,8 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 		}
 		if realFail {
 			ik = "fail"
+		} else if waiting {
+			ik = "wait"
 		} else if isBrowserToolName(tc.Name) {
 			if b := ToolCallColoredBadge(tc); b != nil {
 				ik = "badge:" + b.ID
@@ -410,24 +418,28 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 		} else if b := ToolCallColoredBadge(tc); b != nil {
 			ik = "badge:" + b.ID
 		}
+		lbl := FormatToolCallLabelFor(readMsgs(), tc, live, cwd)
+		if waiting {
+			lbl = awaitingApprovalLabel(readMsgs(), tc, cwd)
+		}
 		return toolRowSnap{
 			live:            live,
 			running:         running,
 			expandable:      !tc.Pending || tc.Done,
 			expanded:        tc.Expanded,
-			waitingApproval: live && a.hasPendingApprovalForCall(tc.Id),
+			waitingApproval: waiting,
 			bgLiveJobID:     bgID,
 			statusMark:      stMark,
 			statusNote:      stNote,
-			iconKey:         ik,
+			glyph:           toolGlyph{key: ik, ok: !live && stMark == ""},
 			added:           tc.DiffAdded,
 			removed:         tc.DiffRemoved,
-			lbl:             FormatToolCallLabelFor(readMsgs(), tc, live, cwd),
+			lbl:             lbl,
 		}
 	})
 	verbCol := func() s.Color {
 		cur := pal.Get()
-		if rs := rMemo.Get(); rs.running || rs.expanded || (rs.expandable && rowHovered.Get()) {
+		if rs := rMemo.Get(); rs.running || rs.waitingApproval || rs.expanded || (rs.expandable && rowHovered.Get()) {
 			return cur.Ink
 		}
 		return cur.InkMuted
@@ -476,24 +488,20 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 			},
 			Children: func(_ primitive.InteractiveState) {
 				ui.Row().Style(s.MaxWidth(s.Percent(100)), s.Gap(6), s.Align(s.Center)).Children(func() {
-					ui.DynamicOn(func() string { return rMemo.Get().iconKey }, func(ik string) {
-						renderToolLeadingIcon(ik, tc.Name, ToolCallColoredBadge(tc), a.app.ReduceMotion())
-					})
+					toolLeadingGlyph(itemKey+"-glyph", func() toolGlyph { return rMemo.Get().glyph },
+						func() string { return tc.Name }, func() *icons.BrandBadge { return ToolCallColoredBadge(tc) }, a.app.ReduceMotion)
 					toolWordsSwap(itemKey+"-swap", func() toolWordsState {
 						curP, rs := pal.Get(), rMemo.Get()
 						var marks toolMarks
 						if !rs.live {
 							marks = toolMarks{status: rs.statusMark, note: rs.statusNote, added: rs.added, removed: rs.removed}
 						}
-						return toolWordsState{toolSwapKey("row", rs.live, rs.lbl), rs.lbl.plainText(), rs.live, toolLabelSpans(rs.lbl, verbCol(), curP.Ink, curP.InkFaint, 13), marks}
+						swapKey, glide := toolSwapKey("row", rs.live, rs.lbl), rs.live
+						if rs.waitingApproval {
+							swapKey, glide = "row:wait", false
+						}
+						return toolWordsState{swapKey, rs.lbl.plainText(), glide, toolLabelSpans(rs.lbl, verbCol(), curP.Ink, curP.InkFaint, 13), marks}
 					}, 13, a.app.ReduceMotion(), nil)
-					ui.Show(func() bool { return rMemo.Get().waitingApproval }, func() {
-						ui.Text(func() string { return readMsgs().ApprovalWaitingTag() }).Style(
-							s.FontSize(12), s.FontWeight(500),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
-							s.SingleLine(true), s.NoShrink(true), anim.OpticalSingleLineMarginAttr(c, 12),
-						)
-					})
 					anim.ToolChevron(
 						itemKey+"-chev",
 						func() bool { return rMemo.Get().expanded },

@@ -229,7 +229,8 @@ type toolGroupSnap struct {
 	deniedCount, totalAdded, totalRemoved                      int
 	single, singleBgLive, isLive, expandable, open, tailLive   bool
 	singleBgJob                                                bgjobs.JobSnapshot
-	want                                                       string
+	// waitingID 是组里正等用户批准的那条调用；有它时标题停在这条上，写「等你批准：…」。
+	want, waitingID string
 }
 
 type indexedToolMember struct {
@@ -242,7 +243,8 @@ type toolRowsView struct {
 }
 type toolRowSnap struct {
 	live, running, expandable, expanded, waitingApproval bool
-	bgLiveJobID, statusMark, statusNote, iconKey         string
+	bgLiveJobID, statusMark, statusNote                  string
+	glyph                                                toolGlyph
 	added, removed                                       int
 	lbl                                                  ToolCallLabel
 }
@@ -276,6 +278,9 @@ func (a *view) computeToolGroupSnap(sv *state.SessionView, sid, groupKey string,
 	for _, tc := range sn.calls {
 		if !tc.Done {
 			sn.runningCount++
+			if sn.waitingID == "" && a.hasPendingApprovalForCall(tc.Id) {
+				sn.waitingID = tc.Id
+			}
 		}
 		switch st := a.effectiveToolCallStatus(sid, tc); {
 		case st == "stopped":
@@ -296,7 +301,9 @@ func (a *view) computeToolGroupSnap(sv *state.SessionView, sid, groupKey string,
 	sn.expandable = (!sn.single || !sn.calls[0].Pending || sn.calls[0].Done) && !(sn.single && sn.calls[0].Name == "yield")
 	sn.open = sn.expandable && ((sv != nil && sv.IsGroupOpen(groupKey)) || (sn.single && sn.calls[0].Expanded))
 	sn.want = toolGroupSummaryKey
-	if sn.single || (sn.isLive && len(sn.calls) == 1) {
+	if sn.waitingID != "" {
+		sn.want = "call:" + sn.waitingID
+	} else if sn.single || (sn.isLive && len(sn.calls) == 1) {
 		sn.want = "call:" + sn.calls[0].Id
 	}
 	return sn

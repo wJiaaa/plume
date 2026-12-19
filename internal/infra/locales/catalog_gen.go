@@ -8897,6 +8897,18 @@ func (msgs Messages) ToolVerbRunningGeneric(verb string) string {
 	return Catalog.Format(msgs.locale, "toolVerbRunningGeneric", map[string]any{"verb": verb})
 }
 
+// ToolAwaitingApproval says "等你批准：{action}"
+// in the language the app shows.
+func ToolAwaitingApproval(action string) string {
+	return Catalog.Say("toolAwaitingApproval", map[string]any{"action": action})
+}
+
+// ToolAwaitingApproval says "等你批准：{action}"
+// in the language of msgs.
+func (msgs Messages) ToolAwaitingApproval(action string) string {
+	return Catalog.Format(msgs.locale, "toolAwaitingApproval", map[string]any{"action": action})
+}
+
 // ToolStatusFailed says "失败"
 // in the language the app shows.
 func ToolStatusFailed() string {

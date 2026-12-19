@@ -212,6 +212,14 @@ func FormatToolCallLabelFor(m locales.Messages, tc *state.ToolCallEntry, running
 	}
 }
 
+// awaitingApprovalLabel 是等用户批准时的工具行：动作照跑完时的说法写，前面加「等你批准：」。这时工具还没开始跑，
+// 不能写「正在…」。
+func awaitingApprovalLabel(m locales.Messages, tc *state.ToolCallEntry, cwd string) ToolCallLabel {
+	lbl := FormatToolCallLabelFor(m, tc, false, cwd)
+	lbl.Verb = m.ToolAwaitingApproval(lbl.Verb)
+	return lbl
+}
+
 // Text 把标签拼成一行字，供只显示一行当前动作的地方用，说法和主对话的工具行一致。
 func (l ToolCallLabel) Text() string { return l.plainText() }
 

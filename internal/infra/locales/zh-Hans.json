@@ -1995,6 +1995,7 @@
   "toolVerbRun": "运行",
   "toolVerbRunning": "正在运行",
   "toolVerbRunningGeneric": "正在{verb}",
+  "toolAwaitingApproval": "等你批准：{action}",
   "@toolVerbRunningGeneric": {
     "placeholders": {
       "verb": {

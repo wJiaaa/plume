@@ -1,0 +1,194 @@
+// tool_row_status_e2e_test.go 在真实壳里验收工具行的几种状态：等批准时写「等你批准：运行 …」、用盾牌、不转圈；批准后转圈；
+// 跑完时转圈缩放淡换成对勾，对勾停一会儿再换回工具自己的图标；开了「减少动效」就直接换。
+// 设置 PLUME_DUMP_BOTS_GROUP_SHOTS=<目录> 时存等批准、在跑、跑完几张图和换对勾的逐帧（深色整轮按 PLUME_DUMP_BOTS_DARK=1 跑）。
+package shell
+
+import (
+	"fmt"
+	"image"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+
+	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/state"
+	"plume/internal/core/agent"
+	"plume/internal/core/providers/magpie"
+	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
+)
+
+func TestMainChatToolRowWaitsThenChecks(t *testing.T) {
+	for _, reduced := range []bool{false, true} {
+		name := "motion"
+		if reduced {
+			name = "reduced"
+		}
+		t.Run(name, func(t *testing.T) {
+			c := openModeChat(t, agent.PermissionAsk)
+			h, m := c.h, locales.In("zh-Hans")
+			if dumpTheme() == "dark" {
+				h.app.Prefs.Theme = "dark"
+				h.tester.SetDark(true)
+				h.notifyAll()
+			}
+			if reduced {
+				h.app.Prefs.ReduceMotion = "on"
+				h.notifyAll()
+			}
+			// 批准后要真的跑成功才会换对勾；测试环境的沙箱不让往临时项目里写，命令只把输出丢掉。
+			const cmd = "sleep 1 && printf ok > /dev/null"
+			h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+				return &approvalTestModel{command: cmd, reply: groupReply}
+			}
+			h.app.turns.StartTurn(h.app.CurrentView(), "跑一下", nil, false, h.app.Models[0])
+			var tc *state.ToolCallEntry
+			h.applyUntil("命令出批准卡", func() bool {
+				h.tester.Frame()
+				tc = bashCall(h, c.sid)
+				return tc != nil && len(h.app.AgentRuntime.Approvals) > 0 && h.tester.HasText(m.ApprovalAllowOnce())
+			})
+			h.settle()
+			done, running := chattools.FormatToolCallLabelFor(m, tc, false, c.dir), chattools.FormatToolCallLabelFor(m, tc, true, c.dir)
+			waiting := done
+			waiting.Verb = m.ToolAwaitingApproval(done.Verb)
+			row := func(lbl chattools.ToolCallLabel) (ui.AccessInfo, bool) {
+				return h.tester.AccessByRole(ui.RoleButton, lbl.Text())
+			}
+			if _, ok := row(waiting); !ok {
+				t.Fatalf("等批准时工具行应写「%s」：%q", waiting.Text(), h.tester.Texts())
+			}
+			if _, ok := row(running); ok {
+				t.Fatalf("等批准时工具行不该写「%s」", running.Text())
+			}
+			b, _ := row(waiting)
+			slot := image.Rect(int(b.Bounds.X)+7, int(b.Bounds.Y)+2, int(b.Bounds.X)+27, int(b.Bounds.Y+b.Bounds.H)-2)
+			if !reduced {
+				dumpToolRowShot(t, h, "main-tool-row-waiting")
+			}
+
+			// 批准后转圈，标题换成「正在运行 …」。
+			allow, ok := h.tester.AccessByRole(ui.RoleButton, m.ApprovalAllowOnce())
+			if !ok {
+				t.Fatalf("批准卡上应有「%s」", m.ApprovalAllowOnce())
+			}
+			h.tester.ClickAt(allow.Bounds.Center())
+			h.applyUntil("批准后命令在跑", func() bool {
+				h.tester.Frame()
+				_, ok := row(running)
+				cur := bashCall(h, c.sid)
+				return ok && len(h.app.AgentRuntime.Approvals) == 0 && cur != nil && !cur.Done
+			})
+			if g := okPixels(h.tester.Image(), slot); g != 0 {
+				t.Fatalf("转圈时图标槽里不该有绿色：%d", g)
+			}
+			if !reduced && os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS") != "" {
+				h.settle()
+				dumpToolRowShot(t, h, "main-tool-row-running")
+			}
+
+			// 跑完：从这一帧起逐帧看图标槽里的绿色（对勾）。
+			h.applyUntil("命令跑完", func() bool {
+				h.tester.Frame()
+				cur := bashCall(h, c.sid)
+				return cur != nil && cur.Done
+			})
+			if cur := bashCall(h, c.sid); cur.IsError {
+				t.Fatalf("批准后命令应跑成功：status=%q result=%q", cur.Status, cur.Result)
+			}
+			var greens []int
+			for i := range 24 {
+				h.tester.Frame()
+				greens = append(greens, okPixels(h.tester.Image(), slot))
+				if dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS")); dir != "" && slices.Contains([]int{0, 1, 2, 3, 4, 6, 8, 23}, i) {
+					dumpMenuShot(t, dir, fmt.Sprintf("main-tool-row-check-%s-f%02d-%s", name, i, dumpTheme()), h.tester)
+				}
+				h.tester.Advance(16 * time.Millisecond)
+			}
+			assertCheckAppears(t, greens, reduced)
+			if _, ok := row(done); !ok {
+				t.Fatalf("跑完后工具行应写「%s」：%q", done.Text(), h.tester.Texts())
+			}
+
+			// 对勾停一会儿后换回工具自己的图标。
+			h.tester.Advance(action.CopyFeedbackDuration)
+			h.settle()
+			if !reduced {
+				dumpToolRowShot(t, h, "main-tool-row-done")
+			}
+			// 终端徽章里的提示符本身带一点绿，按比对勾少得多来判断已经换回。
+			if g := okPixels(h.tester.Image(), slot); g*3 > greens[len(greens)-1] {
+				t.Fatalf("对勾停过之后应换回工具图标：图标槽里绿色 %d，对勾时 %d", g, greens[len(greens)-1])
+			}
+		})
+	}
+}
+
+// bashCall 找会话里最后一张 bash 工具卡。
+func bashCall(h *harness, sid string) *state.ToolCallEntry {
+	var out *state.ToolCallEntry
+	if view := h.app.Views[sid]; view != nil {
+		for _, msg := range view.Messages {
+			for _, tc := range msg.ToolCalls {
+				if tc.Name == "bash" {
+					out = tc
+				}
+			}
+		}
+	}
+	return out
+}
+
+// okPixels 数图里 r 这块偏绿的像素，对勾用成功色画，其余图标是灰的。
+func okPixels(img image.Image, r image.Rectangle) int {
+	n := 0
+	r = r.Intersect(img.Bounds())
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			cr, cg, cb, _ := img.At(x, y).RGBA()
+			if g := int(cg >> 8); g > int(cr>>8)+40 && g > int(cb>>8)+10 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// assertCheckAppears 断言跑完后对勾出现：有动效时逐帧变多、有中间帧；减少动效时第一帧就画全。
+func assertCheckAppears(t *testing.T, greens []int, reduced bool) {
+	t.Helper()
+	final := greens[len(greens)-1]
+	if final < 8 {
+		t.Fatalf("跑完后图标槽里应画出对勾：%v", greens)
+	}
+	if reduced {
+		if greens[0] != final {
+			t.Fatalf("减少动效时对勾应直接画全：%v", greens)
+		}
+		return
+	}
+	mid := 0
+	for i, g := range greens {
+		if i > 0 && g+final/10 < greens[i-1] {
+			t.Fatalf("对勾应逐帧画出，不该回头：%v", greens)
+		}
+		if g > 0 && g < final {
+			mid++
+		}
+	}
+	if greens[0] >= final || mid < 2 {
+		t.Fatalf("对勾应缩放淡入、描一次，而不是一下出现：%v", greens)
+	}
+}
+
+// dumpToolRowShot 在设了 PLUME_DUMP_BOTS_GROUP_SHOTS 时按当前主题存一张图。
+func dumpToolRowShot(t *testing.T, h *harness, name string) {
+	t.Helper()
+	if dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS")); dir != "" {
+		dumpMenuShot(t, dir, name+"-"+dumpTheme(), h.tester)
+	}
+}

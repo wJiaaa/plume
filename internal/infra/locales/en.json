@@ -732,6 +732,7 @@
   "toolVerbRun": "Run",
   "toolVerbRunning": "Running",
   "toolVerbRunningGeneric": "{verb}…",
+  "toolAwaitingApproval": "Awaiting approval: {action}",
   "toolStatusFailed": "Failed",
   "toolStatusStopped": "Stopped",
   "toolStatusCanceled": "Canceled",
