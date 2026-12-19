@@ -281,10 +281,10 @@ func (c *DefaultCollabSubsessionCoordinator) Start(
 	if err := c.ensureRestrictedPolicyReady(ctx, sid); err != nil {
 		return pluginapi.SubsessionStartResponse{}, err
 	}
-	// 因为这一轮必须按启动方最新给的档位走（收紧了不能还按旧的松档位跑），所以先落库再开轮，落库失败就不开。
-	perm := sessionPermissionMode(req.PermissionMode)
-	if perm != "" && c.cfg.Store != nil {
-		if _, _, err := c.cfg.Store.SetPermissionMode(ctx, sid, perm); err != nil {
+	// 因为这一轮必须按启动方最新给的档位和批准共享域走（收紧了不能还按旧的松档位跑），所以先落库再开轮，落库失败就不开。
+	perm, scope := sessionPermissionMode(req.PermissionMode), strings.TrimSpace(req.ApprovalScope)
+	if (perm != "" || scope != "") && c.cfg.Store != nil {
+		if _, _, err := c.cfg.Store.SetLaunchSettings(ctx, sid, perm, scope); err != nil {
 			return pluginapi.SubsessionStartResponse{}, MapErr(ctx, err)
 		}
 	}

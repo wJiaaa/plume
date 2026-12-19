@@ -14,10 +14,12 @@ import (
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/agentbridge"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
@@ -1092,4 +1094,72 @@ func TestCollabSubsessionLaunchRecordsApprovalScope(t *testing.T) {
 	if _, err := launch("plume.bots", strings.Repeat("x", maxApprovalScopeBytes+1)); err == nil {
 		t.Fatal("太长的批准共享域应拒绝")
 	}
+}
+
+// TestCollabSubsessionStartBackfillsApprovalScope 验证开会话时还没有批准共享域的老会话：插件开轮时带上域，
+// 宿主加上插件前缀记到会话上，下一次工具调用就带着它；不带的开轮不改原值，太长的拒绝。
+func TestCollabSubsessionStartBackfillsApprovalScope(t *testing.T) {
+	ctx := context.Background()
+	store := openTestSessionStore(t)
+	router := capimpl.New(capimpl.Config{})
+	RegisterAll(router, Deps{Store: store, CollabSubsessionOps: NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+		Store:     store,
+		StartTurn: func(context.Context, SubsessionTurnRequest) (string, error) { return "turn-1", nil },
+	})})
+	caller := testSessCaller("plume.bots")
+	raw, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionLaunch, "",
+		pluginapi.SubsessionLaunchRequest{CWD: "/repo/app", Owner: "plume.bots", Title: "老会话"})
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	var launched pluginapi.SubsessionLaunchResponse
+	if err := json.Unmarshal(raw, &launched); err != nil {
+		t.Fatalf("decode launch: %v", err)
+	}
+	start := func(scope string) error {
+		_, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionStart, "",
+			pluginapi.SubsessionStartRequest{SessionID: launched.SessionID, Prompt: "看看", ApprovalScope: scope})
+		return err
+	}
+	// 下一次工具调用走真实的插件工具适配器，看它带出的批准共享域。
+	var got []string
+	reg := agent.NewRegistry()
+	bridge := agentbridge.New(reg, toolInvokerFunc(func(call pluginapi.ToolCall) {
+		got = append(got, call.ApprovalScope)
+	}), nil)
+	bridge.SyncPluginTools("plume.browser", []pluginapi.ToolDef{{Name: "browser_open", Description: "open", InputSchema: json.RawMessage(`{"type":"object"}`)}})
+	nextToolCall := func() string {
+		t.Helper()
+		tool, ok := reg.LookupFor(launched.SessionID, "plume.browser/browser_open", bridge.ToolFilter())
+		if !ok {
+			t.Fatal("tool not found")
+		}
+		tool.Execute(ctx, &agent.ToolContext{SessionID: launched.SessionID, Store: store}, json.RawMessage(`{}`))
+		return got[len(got)-1]
+	}
+	if scope := nextToolCall(); scope != "" {
+		t.Fatalf("老会话还没记批准共享域，工具调用不该带，got=%q", scope)
+	}
+	for _, step := range []struct{ give, want string }{{"bots:g1", "plume.bots/bots:g1"}, {"", "plume.bots/bots:g1"}} {
+		if err := start(step.give); err != nil {
+			t.Fatalf("start with %q: %v", step.give, err)
+		}
+		if scope := nextToolCall(); scope != step.want {
+			t.Fatalf("开轮带 %q 后，下一次工具调用应带 %q，got=%q", step.give, step.want, scope)
+		}
+	}
+	if err := start(strings.Repeat("x", maxApprovalScopeBytes+1)); err == nil {
+		t.Fatal("太长的批准共享域应拒绝")
+	}
+	if scope := nextToolCall(); scope != "plume.bots/bots:g1" {
+		t.Fatalf("拒绝的开轮不该改掉原值，got=%q", scope)
+	}
+}
+
+// toolInvokerFunc 把收到的工具调用交给回调记下，再回一个成功结果。
+type toolInvokerFunc func(pluginapi.ToolCall)
+
+func (f toolInvokerFunc) CallToolWithContext(_ context.Context, _ string, call pluginapi.ToolCall, _ func(pluginapi.ToolProgress)) (pluginapi.ToolResult, error) {
+	f(call)
+	return pluginapi.ToolResult{Content: "ok"}, nil
 }

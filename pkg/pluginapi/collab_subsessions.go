@@ -317,6 +317,9 @@ type SubsessionStartRequest struct {
 	// PermissionMode 与 SubsessionLaunchRequest.PermissionMode 同义，可选：带了就先更新会话上记的档位再开这一轮，
 	// 启动方改了设置（如拍档收紧权限）下一轮就按新的走；不带时保持原值，不认识的值按没给处理。使用方：拍档插件。
 	PermissionMode string `json:"permissionMode,omitempty"`
+	// ApprovalScope 与 SubsessionLaunchRequest.ApprovalScope 同义，可选：带了就先更新会话上记的批准共享域再开这一轮，
+	// 开会话时还没有这个字段的老会话也能补上；不带时保持原值。使用方：拍档插件。
+	ApprovalScope string `json:"approvalScope,omitempty"`
 }
 
 // SubsessionStartResponse 描述启动或续跑子会话回合后的确认响应（sessions.subsession/start）。

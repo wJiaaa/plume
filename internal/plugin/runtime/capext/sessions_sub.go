@@ -78,6 +78,10 @@ func (h *sessionHandler) handleSubsession(ctx context.Context, req capgate.Reque
 		if h.deps.CollabSubsessionOps != nil {
 			return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.SubsessionStartRequest) (pluginapi.SubsessionStartResponse, error) {
 				in.SessionID = pickFirst(in.SessionID, req.SessionID)
+				var err error
+				if in.ApprovalScope, err = pluginApprovalScope(req.Caller.PluginID, in.ApprovalScope); err != nil {
+					return pluginapi.SubsessionStartResponse{}, err
+				}
 				return h.deps.CollabSubsessionOps.Start(c, in)
 			})
 		}
@@ -136,6 +140,18 @@ func (h *sessionHandler) handleSubsession(ctx context.Context, req capgate.Reque
 // maxApprovalScopeBytes 是插件给的批准共享域的长度上限（不含宿主加的插件 ID 前缀）。
 const maxApprovalScopeBytes = 128
 
+// pluginApprovalScope 给插件给的批准共享域加上发起插件的 ID：别的插件填同一个名字，也蹭不到这个插件的会话里批准过的东西。
+// 空值原样返回（表示没给），太长或认不出发起插件时拒绝。
+func pluginApprovalScope(pluginID, scope string) (string, error) {
+	if scope = strings.TrimSpace(scope); scope == "" {
+		return "", nil
+	}
+	if len(scope) > maxApprovalScopeBytes || strings.TrimSpace(pluginID) == "" {
+		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid approvalScope")
+	}
+	return strings.TrimSpace(pluginID) + "/" + scope, nil
+}
+
 func (h *sessionHandler) collabSubLaunch(ctx context.Context, ops CollabSubsessionOps, req capgate.Request) (json.RawMessage, error) {
 	var in pluginapi.SubsessionLaunchRequest
 	if err := DecodePayload(req.Payload, &in); err != nil {
@@ -146,12 +162,8 @@ func (h *sessionHandler) collabSubLaunch(ctx context.Context, ops CollabSubsessi
 	if scopeErr != nil {
 		return nil, scopeErr
 	}
-	// 批准共享域按发起插件分开：别的插件填同一个名字，也蹭不到这个插件的会话里批准过的东西。
-	if scope := strings.TrimSpace(in.ApprovalScope); scope != "" {
-		if len(scope) > maxApprovalScopeBytes || req.Caller.PluginID == "" {
-			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid approvalScope")
-		}
-		in.ApprovalScope = req.Caller.PluginID + "/" + scope
+	if in.ApprovalScope, scopeErr = pluginApprovalScope(req.Caller.PluginID, in.ApprovalScope); scopeErr != nil {
+		return nil, scopeErr
 	}
 	if strings.TrimSpace(in.Steward) != "" {
 		if req.Caller.Manage != pluginapi.StewardManageSessions || !hasCapability(req.Caller, pluginapi.CapSessionManage) {

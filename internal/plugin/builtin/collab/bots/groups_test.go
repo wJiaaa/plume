@@ -145,6 +145,7 @@ type fakeMembers struct {
 	prompts  map[string][]string
 	perms    map[string][]string // 每个会话每次开轮带的权限档位
 	changed  map[string][]string // 每个会话最近一轮宿主记下的改动文件，开轮时清空
+	scopes   map[string][]string // 每个会话每次开轮带的批准共享域
 	models   map[string]string
 	count    map[string]int
 	text     map[string]string
@@ -182,7 +183,7 @@ func (f *fakeMembers) complete(ctx context.Context, req pluginsdk.ModelCompleteR
 
 func newFakeMembers() *fakeMembers {
 	return &fakeMembers{
-		prompts: map[string][]string{}, perms: map[string][]string{}, changed: map[string][]string{}, models: map[string]string{}, count: map[string]int{}, text: map[string]string{},
+		prompts: map[string][]string{}, perms: map[string][]string{}, changed: map[string][]string{}, scopes: map[string][]string{}, models: map[string]string{}, count: map[string]int{}, text: map[string]string{},
 		running: map[string]bool{}, idle: map[string]chan struct{}{}, started: make(chan string, 32),
 		ends: map[string][2]string{},
 	}
@@ -195,6 +196,7 @@ func (f *fakeMembers) subsession(ctx context.Context, req pluginapi.CapabilityRe
 		Model          string `json:"model"`
 		CWD            string `json:"cwd"`
 		PermissionMode string `json:"permissionMode"`
+		ApprovalScope  string `json:"approvalScope"`
 	}
 	_ = json.Unmarshal(req.Payload, &in)
 	f.mu.Lock()
@@ -217,6 +219,7 @@ func (f *fakeMembers) subsession(ctx context.Context, req pluginapi.CapabilityRe
 	case "start":
 		f.prompts[in.SessionID] = append(f.prompts[in.SessionID], in.Prompt)
 		f.perms[in.SessionID] = append(f.perms[in.SessionID], in.PermissionMode)
+		f.scopes[in.SessionID] = append(f.scopes[in.SessionID], in.ApprovalScope)
 		f.models[in.SessionID] = in.Model
 		delete(f.changed, in.SessionID)
 		f.count[in.SessionID]++

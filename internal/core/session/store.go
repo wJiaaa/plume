@@ -83,7 +83,7 @@ type Summary struct {
 	MessageCount    int              `json:"messageCount,omitempty"`
 	// PermissionMode 是插件启动这个会话时给它定的权限档位（如拍档自己设的权限）：每轮与全局权限取更严的，只收紧不放宽。
 	PermissionMode string `json:"permissionMode,omitempty"`
-	// ApprovalScope 是插件启动这个会话时给的批准共享域（已加上发起插件的 ID），会话里每次工具调用都带着它，
+	// ApprovalScope 是插件开会话或开轮时给的批准共享域（已加上发起插件的 ID），会话里每次工具调用都带着它，
 	// 同一域里的会话可以共用批准过的东西（如同一个拍档群共用批准过的网站）。
 	ApprovalScope string `json:"approvalScope,omitempty"`
 	// CreatedAt、UpdatedAt 是 Unix 毫秒。
@@ -519,15 +519,19 @@ func updateSummaryStatement(sessionID string, summary Summary) (sqlitedb.Stateme
 	}, nil
 }
 
-// SetPermissionMode 更新插件给会话定的权限档位（见 Summary.PermissionMode）；与现值相同时不写库，第二个返回值报告是否改了。
-func (s *Store) SetPermissionMode(ctx context.Context, sessionID, mode string) (Summary, bool, error) {
-	mode = strings.TrimSpace(mode)
+// SetLaunchSettings 更新插件给会话定的权限档位与批准共享域（见 Summary.PermissionMode、Summary.ApprovalScope）：
+// 空值表示那一项不改；都与现值相同时不写库，第二个返回值报告是否改了。
+func (s *Store) SetLaunchSettings(ctx context.Context, sessionID, permissionMode, approvalScope string) (Summary, bool, error) {
+	permissionMode, approvalScope = strings.TrimSpace(permissionMode), strings.TrimSpace(approvalScope)
 	return s.updateSummaryIf(ctx, sessionID, func(row *Summary) bool {
-		if row.PermissionMode == mode {
-			return false
+		changed := false
+		if permissionMode != "" && row.PermissionMode != permissionMode {
+			row.PermissionMode, changed = permissionMode, true
 		}
-		row.PermissionMode = mode
-		return true
+		if approvalScope != "" && row.ApprovalScope != approvalScope {
+			row.ApprovalScope, changed = approvalScope, true
+		}
+		return changed
 	})
 }
 

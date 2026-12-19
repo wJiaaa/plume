@@ -1,5 +1,5 @@
 // approval_scope_test.go 验证批准共享域：同一域里一位拍档批准过的网站，其他拍档打开时不再问；
-// 别的域、没带域的会话照旧各问各的；云元数据地址不共享；在面板上批准的网站也进共享域。
+// 别的域、没带域的会话照旧各问各的；云元数据地址不共享；老会话补上域以后批准的也共享；在面板上批准的网站也进共享域。
 package browser
 
 import (
@@ -39,13 +39,16 @@ func TestBrowserApprovalScopeSharesSites(t *testing.T) {
 		sid, scope, url string
 		asked           int32
 	}{
-		{"a", "plume.bots/bots:g1", site, 1},     // 群里第一次打开要问
-		{"b", "plume.bots/bots:g1", site, 1},     // 同一个群的另一位不再问
-		{"c", "plume.bots/bots:g2", site, 2},     // 别的群照旧要问
-		{"d", "", site, 3},                       // 没带域的会话要问
-		{"e", "", site, 4},                       // 没带域的会话之间也不共享
-		{"a", "plume.bots/bots:g1", metadata, 5}, // 云元数据地址要问
-		{"b", "plume.bots/bots:g1", metadata, 6}, // 而且不共享
+		{"a", "plume.bots/bots:g1", site, 1},                        // 群里第一次打开要问
+		{"b", "plume.bots/bots:g1", site, 1},                        // 同一个群的另一位不再问
+		{"c", "plume.bots/bots:g2", site, 2},                        // 别的群照旧要问
+		{"d", "", site, 3},                                          // 没带域的会话要问
+		{"e", "", site, 4},                                          // 没带域的会话之间也不共享
+		{"a", "plume.bots/bots:g1", metadata, 5},                    // 云元数据地址要问
+		{"b", "plume.bots/bots:g1", metadata, 6},                    // 而且不共享
+		{"old", "", "https://w.example.com/", 7},                    // 老会话还没带域：照旧要问
+		{"old", "plume.bots/bots:g3", "https://z.example.com/", 8},  // 开轮补上域以后批准的网站
+		{"peer", "plume.bots/bots:g3", "https://z.example.com/", 8}, // 同群第二位不再问
 	} {
 		open(st.sid, st.scope, st.url)
 		if n := asked.Load(); n != st.asked {
@@ -67,7 +70,7 @@ func TestBrowserApprovalScopeSharesSites(t *testing.T) {
 		t.Fatalf("面板批准：%v", err)
 	}
 	open("b", "plume.bots/bots:g1", "https://panel.example.com/x")
-	if n := asked.Load(); n != 6 {
+	if n := asked.Load(); n != 8 {
 		t.Fatalf("面板上批准过的网站，同群另一位打开不应再问，实际累计 %d 次", n)
 	}
 }
