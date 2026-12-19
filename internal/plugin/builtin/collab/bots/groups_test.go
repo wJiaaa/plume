@@ -156,6 +156,14 @@ type fakeMembers struct {
 	// judge 回答群主的判断请求，judged 记下收到过的请求；judge 为空时回一句选不出人的话。
 	judge  func(context.Context, pluginsdk.ModelCompleteRequest) (pluginsdk.ModelCompleteResult, error)
 	judged []pluginsdk.ModelCompleteRequest
+	// draining 模拟插件正在关闭、life 还没取消的那一段：对已开始回复的会话，汇报和等待都报 process_exited。
+	draining bool
+}
+
+func (f *fakeMembers) setDraining(on bool) {
+	f.mu.Lock()
+	f.draining = on
+	f.mu.Unlock()
 }
 
 // complete 代替宿主的模型补全，只有群主判断会用到。
@@ -187,6 +195,10 @@ func (f *fakeMembers) subsession(ctx context.Context, req pluginapi.CapabilityRe
 	}
 	_ = json.Unmarshal(req.Payload, &in)
 	f.mu.Lock()
+	if f.draining && f.running[in.SessionID] && (req.Action == "report" || req.Action == "wait") {
+		f.mu.Unlock()
+		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin session is not ready")
+	}
 	var out any
 	switch req.Action {
 	case "launch":

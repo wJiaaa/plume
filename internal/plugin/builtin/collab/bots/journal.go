@@ -592,10 +592,10 @@ func (p *botsPlugin) resumeJobs(ctx context.Context, host *pluginsdk.Host, g Gro
 	}
 }
 
-// resumeJob 接着等重启前就开始了的一次回复，结束后照常写回；进程又退出时不写回，留给下一次 reconcile。
+// resumeJob 接着等重启前就开始了的一次回复，结束后照常写回；插件又在关闭时不写回（见 exiting），留给下一次 reconcile。
 func (p *botsPlugin) resumeJob(life context.Context, host *pluginsdk.Host, groupID string, job *ReplyJob, base int, baseSum string) {
 	out := p.awaitOutcome(life, host, job, job.SessionID, base, baseSum)
-	if life.Err() != nil {
+	if exiting(life, out.cause) {
 		return
 	}
 	p.finishJob(life, host, groupID, job, out)

@@ -66,7 +66,7 @@ func (p *botsPlugin) startRouteLocked(rt *groupRuntime, round *roundState, owner
 
 // judge 请群主判断这一轮交给谁，再把选中的成员排进去：群主给人指定了项目就在那个项目里干，否则按这一轮认出的项目落位。
 // 判断期间成员或群主可能变了，所以按现在的群记录排：选中的人都不在群里了、没选出人或判断失败，都交给现在的群主。
-// 用户停止、群被删除或进程退出时什么都不排。
+// 用户停止、群被删除或插件正在关闭（见 exiting）时什么都不排。
 func (p *botsPlugin) judge(ctx context.Context, host *pluginsdk.Host, rt *groupRuntime, round *roundState, g Group, bots []Bot, trigger GroupMessage) {
 	picked, dirs, reason, err := p.askOwner(ctx, host, g, bots, g.owner(), trigger)
 	if cur, _, gerr := p.readGroup(context.WithoutCancel(ctx), host, g.ID); gerr == nil {
@@ -77,10 +77,13 @@ func (p *botsPlugin) judge(ctx context.Context, host *pluginsdk.Host, rt *groupR
 		return !ok
 	})
 	p.mu.Lock()
+	life := p.life
+	p.mu.Unlock()
+	gone := exiting(life, err)
+	p.mu.Lock()
 	round.cancelRoute()
 	route := round.route
-	exiting := p.life != nil && p.life.Err() != nil
-	if route.State != RouteJudging || p.runtimes[g.ID] != rt || exiting {
+	if route.State != RouteJudging || p.runtimes[g.ID] != rt || gone || (life != nil && life.Err() != nil) {
 		p.mu.Unlock()
 		return
 	}
