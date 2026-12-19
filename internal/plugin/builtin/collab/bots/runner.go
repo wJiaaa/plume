@@ -316,10 +316,10 @@ func (p *botsPlugin) pump(groupID string) {
 	}
 }
 
-// runJob 跑完一次成员回复并收尾；进程退出（life 取消）时不再写回。
+// runJob 跑完一次成员回复并收尾；插件正在关闭时不写回（见 exiting）。
 func (p *botsPlugin) runJob(life context.Context, host *pluginsdk.Host, groupID string, job *ReplyJob) {
 	out := p.executeJob(life, host, groupID, job)
-	if life.Err() != nil {
+	if exiting(life, out.cause) {
 		return
 	}
 	p.finishJob(life, host, groupID, job, out)
@@ -330,7 +330,7 @@ func (p *botsPlugin) runJob(life context.Context, host *pluginsdk.Host, groupID 
 func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, groupID string, job *ReplyJob) jobOutcome {
 	g, bots, err := p.readGroup(ctx, host, groupID)
 	if err != nil {
-		return failed(FailError, err.Error())
+		return failedBy(err)
 	}
 	_, ok := g.member(job.BotID)
 	self := indexOfBot(bots, job.BotID)
@@ -341,7 +341,7 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 	if isMemberGone(err) {
 		return failed(FailUnavailable, "")
 	} else if err != nil {
-		return failed(FailError, err.Error())
+		return failedBy(err)
 	}
 	p.mu.Lock()
 	job.SessionID, job.Worktree, job.isolate = seat.SessionID, seat.Worktree, seat.Worktree != ""
@@ -353,7 +353,7 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 	// 重试时成员已经看过触发消息，从触发消息前一条读起，保证它还在。
 	msgs, err := p.readLog(groupID, min(seat.Seen, job.Trigger-1), 0)
 	if err != nil {
-		return failed(FailError, err.Error())
+		return failedBy(err)
 	}
 	in := turnInput{locale: host.Locale(), group: g, self: bots[self], bots: bots}
 	found := false
@@ -370,11 +370,11 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 	}
 	ex, err := p.prepareExtras(ctx, host, g, seat, job, &in)
 	if err != nil {
-		return failed(FailError, err.Error())
+		return failedBy(err)
 	}
 	base, err := p.report(ctx, host, seat.SessionID)
 	if err != nil {
-		return failed(FailError, err.Error())
+		return failedBy(err)
 	}
 	// 先记下开始前会话里有几条消息，重启后据此认出这一轮写出的回复（见 reconcile）。
 	baseSum := textSum(base.Text)
@@ -387,7 +387,7 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 		_, err := host.Subsessions().Start(ctx, start)
 		return err
 	}); err != nil {
-		return failed(FailError, err.Error())
+		return failedBy(err)
 	}
 	// 输入送到了才记成看过；没送到时重试还能带上这段聊天。开工的项目记成成员和群最近用的项目。
 	_, _ = p.mutateGroup(ctx, host, groupID, func(g *Group) error {
@@ -416,7 +416,7 @@ func (p *botsPlugin) awaitOutcome(ctx context.Context, host *pluginsdk.Host, job
 	case errors.Is(err, errNeverStarted):
 		return failed(FailNotStarted, "")
 	case err != nil:
-		return failed(FailError, err.Error())
+		return failedBy(err)
 	}
 	if textSum(final.Text) == baseSum {
 		final.Text = "" // 还是开始前的那条旧回复，不算这一轮写出的

@@ -1,5 +1,5 @@
 // journal_test.go 验证安排日志与重启后的收尾：退出时没回完的回复补记成被打断（写了一半的内容留下、可重试），
-// 插件重启时还在回的成员接着等，判断到一半退出改由群主回复，重启后回复进度里的判断与撤掉的回复还在；
+// 插件关闭途中宿主调用出的错不算回复失败，插件重启时还在回的成员接着等，判断到一半退出改由群主回复，重启后回复进度里的判断与撤掉的回复还在；
 // 另含判断期间成员变动、只剩一个成员、群主看到的成员简介，以及安排日志本身的读写。
 package bots
 
@@ -153,6 +153,47 @@ func TestRestartMarksUnfinishedRepliesInterrupted(t *testing.T) {
 	env = env.restart(nil)
 	env.staysAt(g, 4)
 	env.fake.noMoreStarts(t)
+}
+
+func TestRestartIgnoresErrorsWhileShuttingDown(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	g := env.createGroup("周会", "A", "B")
+	// 插件正在关闭、life 还没取消时，宿主调用都报 process_exited：这不是回复失败，不写回群里。
+	env.fake.setDraining(true)
+	env.send(g, "@A 写个周报")
+	sidA := env.fake.awaitStart(t)
+	env.staysAt(g, 1)
+	// 重启后接着等还在回的 A，写回的是它的回复，不是「失败：process_exited」。
+	env = env.restart(func() { env.fake.setDraining(false) })
+	st := env.waitState(g, func(st StateResult) bool { return st.Active })
+	if got := jobStates(st.Rounds[0]); got[env.bots["A"].ID] != JobRunning {
+		t.Fatalf("回复进度里 A 应还在回复: %+v", st.Rounds[0].Jobs)
+	}
+	env.fake.finish(sidA, "周报写好了")
+	if a := replyOf(env.messages(g, 2), env.bots["A"].ID); a.Status != "" || a.Text != "周报写好了" {
+		t.Fatalf("A 的回复应照常写回: %+v", a)
+	}
+}
+
+func TestExitingNeedsLifeToEnd(t *testing.T) {
+	gone := pluginapi.NewError(pluginapi.CodeProcessExited, "plugin session is not ready")
+	if exiting(context.Background(), errors.New("boom")) {
+		t.Fatal("别的错误不算关闭")
+	}
+	ended, cancel := context.WithCancel(context.Background())
+	cancel()
+	if !exiting(ended, nil) {
+		t.Fatal("life 已取消就是在关闭")
+	}
+	life, stop := context.WithCancel(context.Background())
+	time.AfterFunc(20*time.Millisecond, stop)
+	if !exiting(life, gone) {
+		t.Fatal("报 process_exited 后 life 随即取消，是在关闭")
+	}
+	start := time.Now()
+	if exiting(context.Background(), gone) || time.Since(start) < exitGrace {
+		t.Fatal("等满宽限 life 也没取消时照常算出错")
+	}
 }
 
 func TestRestartWaitsForMemberStillReplying(t *testing.T) {
