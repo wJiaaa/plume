@@ -313,6 +313,18 @@ func (t *timeline) buildReply(m groupMessage) {
 					t.buildReplyActions(key, name, m.Text, hovered)
 				}
 			})
+			// 回复完也照主对话列出这一轮调过的工具，按这次回复的起止时间认出成员会话里对应的那一轮。回复和回复进度分两次读到，
+			// 写出它的会话可能晚一步才认得出，所以随群状态重新认。
+			if tools := t.p.deps.TurnTools; tools != nil && m.StartedAt > 0 {
+				ui.DynamicOn(func() string {
+					_ = t.c.rev.Get()
+					return t.c.replySession(m.Seq)
+				}, func(sid string) {
+					if sid != "" {
+						tools(key+"-tools", sid, m.StartedAt, m.At)
+					}
+				})
+			}
 			if m.Text != "" {
 				t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", SessionID: t.c.replySession(m.Seq), Text: m.Text})
 			}
@@ -467,7 +479,7 @@ func (t *timeline) buildLive(j replyJob) {
 			})
 			// 这一轮调过的工具照主对话的工具卡片列出来；还没写出字时正文留空，顶部一行已经显示「回复中」或当前动作。
 			if tools := deps.TurnTools; tools != nil {
-				tools(key+"-tools", j.SessionID)
+				tools(key+"-tools", j.SessionID, j.StartedAt, 0)
 			}
 			ui.Show(func() bool { return live().Text != "" }, func() {
 				deps.markdown(pluginsurface.MarkdownSpec{
