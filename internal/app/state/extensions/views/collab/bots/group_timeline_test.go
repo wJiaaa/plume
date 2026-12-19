@@ -155,7 +155,7 @@ func TestGroupTimelineReplyToolsFollowLateSession(t *testing.T) {
 }
 
 // TestGroupTimelineLiveFollowsLateSession 成员头一回在项目里干活时，开工那一刻会话还没开：会话开好、群状态刷新后，
-// 正在回复的那一行要跟到新会话上，照样流式显示正文、列出这一轮的工具卡片，「等待批准」也打开这个会话的页签。
+// 正在回复的那一行要跟到新会话上，照样流式显示正文、列出这一轮的工具卡片，「等你确认」与「查看过程」也认这个会话。
 func TestGroupTimelineLiveFollowsLateSession(t *testing.T) {
 	const gid = "g000000000001"
 	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
@@ -189,8 +189,12 @@ func TestGroupTimelineLiveFollowsLateSession(t *testing.T) {
 	host.setLive("gs-b000000000001", memberLive{Running: true, AwaitingApproval: true})
 	e.settle()
 	e.clickAccess(ui.RoleButton, locales.In("zh-Hans").BotsStatusAwaiting())
+	if spec := host.requests["bots-requests-"+gid]; spec.Prefer == nil || ui.Untrack(spec.Prefer) != "gs-b000000000001" {
+		t.Fatalf("「等你确认」应把后来开好的那个会话的请求排到最前：%+v", host.requests)
+	}
+	e.clickAccess(ui.RoleButton, locales.In("zh-Hans").BotsViewProcess())
 	if len(host.panelTabs) != 1 || host.panelTabs[0].Key != "gs-b000000000001" {
-		t.Fatalf("「等待批准」应打开后来开好的那个会话的页签：%+v", host.panelTabs)
+		t.Fatalf("「查看过程」应打开后来开好的那个会话的页签：%+v", host.panelTabs)
 	}
 	e.assertClean()
 }

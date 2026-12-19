@@ -1,6 +1,6 @@
-// panel.go 衔接拍档页与主对话的右侧面板：群页把群的工作项目与成员会话声明成面板的作用域，
-// 群时间线的「等待批准」在面板里打开那位拍档那次所在会话的页签，标签写「拍档 · 项目」。
-// 会话页签只读显示成员会话的完整过程（工具卡片、待办与审批横幅），在页签里就能直接批准或拒绝。
+// panel.go 衔接拍档页与主对话的右侧面板：群页把群的工作项目与成员会话声明成面板的作用域，拍档消息上的「查看过程」
+// 在面板里打开那次所在会话的页签（标签写「拍档 · 项目」），只读显示完整过程；要用户处理的请求在群输入框上方处理，
+// 页签里不重复，用户消息只显示群里那句原话，回复里写给其他拍档的交接记录也不显示。
 package bots
 
 import (
@@ -23,7 +23,86 @@ func BuildSessionPanel(v pluginsurface.View, host pluginsurface.NativeHost) {
 		buildChatUnavailable()
 		return
 	}
-	host.Chat(chatSpec{SessionID: sid, ReadOnly: true, Unavailable: buildChatUnavailable})
+	host.Chat(chatSpec{
+		SessionID: sid, ReadOnly: true, NoRequests: true, UserText: triggerText, ReplyText: dropHandoff,
+		Unavailable: buildChatUnavailable,
+	})
+}
+
+// dropHandoff 去掉回复末尾写给其他拍档接力用的交接记录（<handoff>…</handoff>，群里也不显示，见插件的 team.go）；
+// 没有交接记录或回复里只有它时返回空串，宿主照原文显示。
+func dropHandoff(text string) string {
+	i := strings.LastIndex(text, "<handoff>")
+	if i < 0 {
+		return ""
+	}
+	clean := strings.TrimSpace(text[:i])
+	if j := strings.Index(text[i:], "</handoff>"); j >= 0 {
+		if tail := strings.TrimSpace(text[i+j+len("</handoff>"):]); tail != "" {
+			clean = strings.TrimSpace(clean + "\n\n" + tail)
+		}
+	}
+	return clean
+}
+
+// 插件发给成员会话的每一轮输入里，群里要回复的那条消息夹在这几句之间（见插件的 prompt.go 与 team.go，
+// 那边有测试守着这几句不变）。两种界面语言各一套。
+var triggerMarks = []struct{ open, close, merge, attach, user string }{
+	{"\n现在请回复这条消息：\n", "\n\n直接写你要发到群里的话", "\n\n合回任务：", "\n附件（本机文件，用工具读取）：", "用户"},
+	{"\nReply to this message now:\n", "\n\nWrite only what you want to post", "\n\nMerge-back task: ", "\nAttachments (local files, read them with your tools): ", "User"},
+}
+
+// triggerText 从插件拼好的一轮输入里取出群里要回复的那条消息：用户的话照原文，别人的话前面带上名字和冒号。
+// 认不出格式（例如用户在页签外直接和会话说话）时返回空串，宿主照原文显示。
+func triggerText(text string) string {
+	for _, mk := range triggerMarks {
+		i, j := strings.Index(text, mk.open), strings.LastIndex(text, mk.close)
+		if i < 0 || j < i+len(mk.open) {
+			continue
+		}
+		body := text[i+len(mk.open) : j]
+		body, _, _ = strings.Cut(body, mk.merge)
+		body, _, _ = strings.Cut(body, mk.attach)
+		rest, ok := strings.CutPrefix(body, "【")
+		if !ok {
+			return strings.TrimSpace(body)
+		}
+		author, said, ok := strings.Cut(rest, "】")
+		if !ok {
+			return strings.TrimSpace(body)
+		}
+		if said = strings.TrimSpace(said); author == mk.user {
+			return said
+		}
+		return author + "：" + said
+	}
+	return ""
+}
+
+// groupSessions 列出群里各位拍档的会话和给用户看的叫法（「拍档」或「拍档 · 项目」）：群记录里的，
+// 加上正在回复、群记录还没刷新到的那几次所在的会话。响应式。
+func (ws *botsWorkspace) groupSessions(c *groupConv) map[string]string {
+	out := map[string]string{}
+	g := ws.readGroup(c.gid)
+	for _, m := range g.Members {
+		if m.SessionID != "" {
+			out[m.SessionID] = ws.sessionLabel(g.ID, m.BotID, "")
+		}
+		for _, ms := range m.Sessions {
+			if ms.SessionID != "" {
+				out[ms.SessionID] = ws.sessionLabel(g.ID, m.BotID, ms.Dir)
+			}
+		}
+	}
+	_ = c.rev.Get()
+	for _, r := range c.rounds {
+		for _, j := range r.Jobs {
+			if _, ok := out[j.SessionID]; j.SessionID != "" && !ok {
+				out[j.SessionID] = ws.sessionLabel(c.gid, j.BotID, j.Project)
+			}
+		}
+	}
+	return out
 }
 
 // sessionOfTab 从页签的初始上下文取出它跟随的会话：宿主给的 tabKey 形如 ext:<插件>:<槽位>:<会话 ID>。

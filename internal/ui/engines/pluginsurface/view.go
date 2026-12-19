@@ -120,6 +120,23 @@ type NativeHost struct {
 	PanelScope func(scope PanelScope)
 	// OpenPanelTab 在右侧面板打开（或聚焦）本插件某个 panel 槽位的标签页，并展开面板。
 	OpenPanelTab func(spec PanelTabSpec)
+	// Requests 在当前容器里用主对话输入框上方的同一张卡，就地处理本插件会话里等用户的审批、提问与计划确认：
+	// 一次一条并标出还剩几条。挂载期间这些请求不再在主对话或页面底部重复出现，随所在节点卸载恢复。
+	Requests func(spec RequestsSpec)
+}
+
+// RequestsSpec 描述一组会话的待处理请求卡。
+type RequestsSpec struct {
+	// Key 区分同一视图里的多组请求卡。
+	Key string
+	// SessionIDs 列出要承接的会话；响应式。不归本插件所有的会话会被略过。
+	SessionIDs func() []string
+	// Source 返回卡片上「来自 X」里的 X（例如「拍档 · 项目」），返回空串时不标来源。
+	Source func(sessionID string) string
+	// Prefer 返回优先显示的会话；响应式，空串时按请求到达的先后。
+	Prefer func() string
+	// Focus 每变一次就把键盘焦点移到卡片上，例如用户点了消息上的「等你确认」；响应式，可为 nil。
+	Focus func() int
 }
 
 // ProjectInfo 是 Plume 里一个项目的标识、名称与主目录。
@@ -309,6 +326,13 @@ type ChatSpec struct {
 	ModelTip string
 	// HidePermission 为真时输入框不显示权限切换，供插件自己管理会话权限时使用。
 	HidePermission bool
+	// NoRequests 为真时窗格不显示、也不认领会话里等用户处理的请求，由插件在别处用 Requests 承接。
+	NoRequests bool
+	// UserText 非 nil 时改写用户消息显示的正文，气泡、复制与问题导航都用改写后的；返回空串时照原文。
+	// 插件代用户把话转给会话时用它只显示用户原话，不露插件拼进去的上下文。
+	UserText func(text string) string
+	// ReplyText 非 nil 时改写回复写完后显示的正文，例如去掉只给插件看的附注；返回空串时照原文。
+	ReplyText func(text string) string
 }
 
 // ModelInfo 是一个可选的文本模型。

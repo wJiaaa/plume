@@ -244,6 +244,8 @@ type fakeHost struct {
 	// panelScopes 记下页面每次声明的面板作用域；panelTabs 记下每次在右侧面板打开的页签。
 	panelScopes []pluginsurface.PanelScope
 	panelTabs   []pluginsurface.PanelTabSpec
+	// requests 按 Key 记下页面挂上的请求卡。
+	requests map[string]pluginsurface.RequestsSpec
 }
 
 func newFakeHost() *fakeHost {
@@ -257,6 +259,7 @@ func newFakeHost() *fakeHost {
 		pickerPick: map[string]func(string){},
 		bmp:        ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 8, 8))),
 		lives:      map[string]memberLive{},
+		requests:   map[string]pluginsurface.RequestsSpec{},
 	}
 }
 
@@ -331,6 +334,7 @@ func (h *fakeHost) native() pluginsurface.NativeHost {
 		},
 		PanelScope:   func(sc pluginsurface.PanelScope) { h.panelScopes = append(h.panelScopes, sc) },
 		OpenPanelTab: func(spec pluginsurface.PanelTabSpec) { h.panelTabs = append(h.panelTabs, spec) },
+		Requests:     func(spec pluginsurface.RequestsSpec) { h.requests[spec.Key] = spec },
 	}
 }
 

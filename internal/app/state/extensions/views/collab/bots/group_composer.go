@@ -1,9 +1,10 @@
 // group_composer.go 渲染群输入框：直接用基座共用输入框（与主对话同一外观和动效）。左下角是和主对话一样的添加附件按钮，
 // 选好的附件排在输入区上方、点一下移除；输入 @ 弹出成员候选，回车发送、Shift+回车换行，成员回复中发送键变成停止键。
-// 谁来回复由插件按 @ 规则和群主判断决定，输入框不预告。
+// 输入框上方是主对话同款的请求卡，拍档等用户批准、回答或确认计划时就地处理。谁来回复由插件决定，输入框不预告。
 package bots
 
 import (
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -38,6 +39,7 @@ func (cp *groupComposer) build() {
 		s.Width(s.Fill), s.NoShrink(true), s.Align(s.Center), s.Padding(0, theme.Space24, theme.Space16, theme.Space24),
 	).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(timelineMaxWidth)).Children(func() {
+			cp.buildRequests()
 			cp.handle = composer.View(composer.Spec{
 				Key:           "bots-gc-" + c.gid,
 				Value:         c.draft,
@@ -58,6 +60,23 @@ func (cp *groupComposer) build() {
 		})
 	})
 	cp.watchMentionRequests()
+}
+
+// buildRequests 在输入框上方放主对话同款的请求卡：拍档要批准的命令、问用户的问题和请用户确认的计划都在这里处理，
+// 一次一条并标出还剩几条，卡上写着是哪位拍档、在哪个项目。
+func (cp *groupComposer) buildRequests() {
+	requests := cp.p.deps.Requests
+	if requests == nil {
+		return
+	}
+	ws, c := cp.p.ws, cp.c
+	requests(pluginsurface.RequestsSpec{
+		Key:        "bots-requests-" + c.gid,
+		SessionIDs: func() []string { return slices.Sorted(maps.Keys(ws.groupSessions(c))) },
+		Source:     func(sid string) string { return ws.groupSessions(c)[sid] },
+		Prefer:     func() string { return c.want.Get().SessionID },
+		Focus:      func() int { return c.want.Get().Seq },
+	})
 }
 
 func (cp *groupComposer) active() bool {

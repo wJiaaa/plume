@@ -1,0 +1,205 @@
+// chat_tools_requests.go 让插件页就地处理自己会话里等用户的请求，核心入口为 BuildSessionRequests：
+// 审批、提问与计划确认都用主对话输入框上方的同一张卡，一次一条并标出还剩几条；挂载期间认领这些会话，别处不再重复提示。
+package tools
+
+import (
+	"slices"
+	"strings"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/app/state"
+	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
+	"plume/internal/ui/tokens/theme"
+)
+
+// SessionRequestsSpec 描述一组会话的待处理请求卡。
+type SessionRequestsSpec struct {
+	// Key 区分同一窗口里的多组请求卡，也是卡片外层节点的键。
+	Key string
+	// SessionIDs 列出要承接的会话；响应式，在响应式上下文里调用。
+	SessionIDs func() []string
+	// Source 返回卡片上「来自 X」里的 X；为 nil 或返回空串时不标来源。
+	Source func(sessionID string) string
+	// Prefer 返回优先显示哪个会话的请求；响应式，为 nil 或返回空串时按请求到达的先后。
+	Prefer func() string
+	// Focus 每变一次就把键盘焦点移到卡片上；响应式，为 nil 时不移。
+	Focus func() int
+}
+
+// BuildSessionRequests 在当前容器里渲染这组会话的待处理请求卡，样子、入退场与按钮都和主对话输入框上方的卡一致。
+// 挂载期间认领这些会话：主对话与非对话页底部的提示按认领跳过它们，卸载时释放。须在 UI 主线程调用。
+func BuildSessionRequests(a *state.App, h *Host, spec SessionRequestsSpec) {
+	if a == nil || spec.SessionIDs == nil {
+		return
+	}
+	newView(a, h).buildSessionRequests(spec)
+}
+
+type sessionRequestsKey struct {
+	reqID, source string
+	kind          statewf.HumanRequestKind
+	pluginCard    bool
+}
+
+func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
+	pal := theme.Reader()
+	readRed := func() bool { return a.app.ReduceMotion() || theme.ReducedOf(pal)() }
+	a.claimSessionRequests(spec)
+	source := func(sid string) string {
+		if spec.Source == nil {
+			return ""
+		}
+		return strings.TrimSpace(spec.Source(sid))
+	}
+	pending := ui.NewMemoFunc(func() []*state.PendingApproval {
+		_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+		prefer := ""
+		if spec.Prefer != nil {
+			prefer = strings.TrimSpace(spec.Prefer())
+		}
+		return sessionRequestsOf(a.app.AgentRuntime.Approvals, spec.SessionIDs(), prefer)
+	}, slices.Equal[[]*state.PendingApproval])
+	target := ui.NewMemo(func() sessionRequestsKey {
+		list := pending.Get()
+		if len(list) == 0 {
+			return sessionRequestsKey{}
+		}
+		pa := list[0]
+		return sessionRequestsKey{reqID: pa.Req.ID, source: source(pa.Req.SessionID), kind: pa.Kind, pluginCard: a.hasPluginRequestCardMatch(nil, pa)}
+	})
+	extra := ui.NewMemo(func() int { return max(0, len(pending.Get())-1) })
+	// 请求还在、只是不归这里显示了（会话移出了这组）时立即撤下，真被处理掉时才播退场。
+	instantExit := func(prev sessionRequestsKey) bool {
+		return prev.reqID != "" && a.findPendingApproval(prev.reqID) != nil
+	}
+	holder := ui.Column().Key(spec.Key).Style(s.Width(s.Fill), theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RCard) })).Focusable()
+	size := holder.Size()
+	// 和主对话输入框上方的卡一样，有卡时与输入框隔 8，没卡时不留空。
+	holder.Style(s.Dynamic(func() s.Attr {
+		if size.Get().Height > 0.5 {
+			return s.Margin(0, 0, 8, 0)
+		}
+		return s.Attr{}
+	}))
+	holder.Children(func() {
+		anim.FloatCardPresence(spec.Key+"-presence", target, func(k sessionRequestsKey) bool { return k.reqID != "" },
+			readRed, instantExit, nil, func(k sessionRequestsKey) {
+				if pa := a.findPendingApproval(k.reqID); pa != nil {
+					a.renderSessionRequest(spec.Key, pa, k.source, extra.Get, pal)
+				}
+			})
+	})
+	if spec.Focus != nil {
+		c, mounted := ui.Current(), false
+		ui.Watch(spec.Focus, func(int, int) {
+			// 因为 Watch 挂载时也回调一次，而回到群页不该抢输入框的焦点，所以只认挂载之后的变化；
+			// 换成另一条请求时卡片要等下一拍建好，焦点也放到下一拍给。
+			if !mounted || c == nil {
+				mounted = true
+				return
+			}
+			c.Post(func() {
+				if ui.Untrack(target.Get).reqID != "" {
+					holder.Focus(ui.FocusOptions{FocusVisible: true})
+				}
+			})
+		})
+	}
+}
+
+// sessionRequestsOf 按到达先后挑出属于 ids 的待处理请求，prefer 会话的排在最前。
+func sessionRequestsOf(all []*state.PendingApproval, ids []string, prefer string) []*state.PendingApproval {
+	var out []*state.PendingApproval
+	for _, pa := range all {
+		if pa != nil && pa.Req.ID != "" && pa.Req.SessionID != "" && slices.Contains(ids, pa.Req.SessionID) {
+			out = append(out, pa)
+		}
+	}
+	if prefer != "" {
+		slices.SortStableFunc(out, func(x, y *state.PendingApproval) int {
+			return boolRank(x.Req.SessionID != prefer) - boolRank(y.Req.SessionID != prefer)
+		})
+	}
+	return out
+}
+
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func (a *view) findPendingApproval(reqID string) *state.PendingApproval {
+	for _, pa := range a.app.AgentRuntime.Approvals {
+		if pa != nil && pa.Req.ID == reqID {
+			return pa
+		}
+	}
+	return nil
+}
+
+// renderSessionRequest 画一条请求：计划卡本身不标来源，这里在卡上方补一行「来自 X」，几位拍档同时等确认时分得清是谁的。
+func (a *view) renderSessionRequest(key string, pa *state.PendingApproval, source string, readExtra func() int, pal ui.Reader[theme.Palette]) {
+	if pa.Kind != statewf.RequestKindPlan || pa.PlanPayload == nil || source == "" {
+		a.renderApprovalHeadCard(nil, pa, source, readExtra, "", pal)
+		return
+	}
+	if a.tryBuildPluginRequestCard(nil, pa, source, readExtra, true) {
+		return
+	}
+	ui.Column().Key(key+"-plan-"+pa.Req.ID).Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+		buildApprovalSourceChip(key+"-src-"+pa.Req.ID, source)
+		a.buildPlanApprovalCardFor(nil, pa, readExtra, false)
+	})
+}
+
+// claimSessionRequests 挂载期间认领这组会话，会话增减时跟着认领或释放；认领变了让非对话页底部的提示条重挑，
+// 免得同一条请求在这里和底部各出现一次。
+func (a *view) claimSessionRequests(spec SessionRequestsSpec) {
+	rt := a.app.RT
+	if rt == nil || rt.Collab == nil || rt.Collab.ApprovalClaims == nil {
+		return
+	}
+	claims, owner, c := rt.Collab.ApprovalClaims, "session-requests|"+spec.Key, ui.Current()
+	held := map[string]func(){}
+	notify := func() {
+		if c != nil {
+			c.Post(func() { a.app.Signals.Notify(kit.DomainOverlays) })
+		}
+	}
+	ui.WatchFunc(func() []string {
+		ids := slices.DeleteFunc(slices.Clone(spec.SessionIDs()), func(id string) bool { return strings.TrimSpace(id) == "" })
+		slices.Sort(ids)
+		return slices.Compact(ids)
+	}, func(ids, _ []string) {
+		changed := false
+		// 先认领新会话再释放旧的：认领按引用计数判定归属，反过来会在切换瞬间归零，底部提示条闪一下。
+		for _, id := range ids {
+			if held[id] == nil {
+				held[id], changed = claims.Claim(id, owner), true
+			}
+		}
+		for id, release := range held {
+			if !slices.Contains(ids, id) {
+				release()
+				delete(held, id)
+				changed = true
+			}
+		}
+		if changed {
+			notify()
+		}
+	}, slices.Equal[[]string])
+	ui.OnCleanup(func() {
+		for _, release := range held {
+			release()
+		}
+		clear(held)
+		notify()
+	})
+}

@@ -1,6 +1,6 @@
 // child_pane.go 提供面向子会话嵌入式面板（如 subagents、side-chat 与只读观测视图）的通用原生聊天窗格组件。
 // 核心入口为 NewChildPane、ChildPane.Build 与 BuildChildMarkdown，直接复用 ModeChild 消息流、输入与拖放管线。
-// 插件页（拍档群聊）借 BuildSessionTurnTools 与 BuildSentAttachments 按主对话样式列出一轮的工具调用、显示用户随消息发的附件。
+// 插件页（拍档群聊）借 BuildSessionTurnTools、BuildSentAttachments 与 BuildSessionRequests 复用主对话的工具卡、附件和请求卡。
 package transcript
 
 import (
@@ -43,8 +43,10 @@ type ChildPaneOptions struct {
 	RenderFirstUserMsg func(msgText string, msgID int, maxW float32) bool
 	RenderTurnFooter   func(maxW float32)
 	FilterReplyText    func(msgID int, isLastReply bool, text string) string
-	ClaimApprovals     bool
-	OnClaim            func(sessionID, owner string) func()
+	// UserText 非 nil 时改写用户消息显示的正文（气泡、复制与问题导航），见 pane.ChildHooks.UserText。
+	UserText       func(text string) string
+	ClaimApprovals bool
+	OnClaim        func(sessionID, owner string) func()
 }
 
 // childPaneEntry 记录单个嵌入式子会话窗格的隔离状态；仅持有窄子状态指针与窗格回收回调，不持有 *state.App。
@@ -158,6 +160,19 @@ func BuildSessionTurnTools(a *state.App, h *Host, key, sessionID string, from, t
 			})
 		})
 	})
+}
+
+// SessionRequestsSpec 描述插件页里一组会话的请求卡怎么排、怎么标来源，字段含义见 chattools.SessionRequestsSpec。
+type SessionRequestsSpec = chattools.SessionRequestsSpec
+
+// BuildSessionRequests 在插件原生视图里渲染主对话同款的请求卡（批准、提问、确认计划），让拍档群聊在输入框上方就地处理。
+// 外壳的插件叶子包只能经由本包复用聊天域的卡片，所以在这里转一层。
+func BuildSessionRequests(a *state.App, h *Host, spec SessionRequestsSpec) {
+	var toolsHost *chattools.Host
+	if h != nil {
+		toolsHost = h.Tools
+	}
+	chattools.BuildSessionRequests(a, toolsHost, spec)
 }
 
 // SessionToolActivity 用主对话工具行的说法描述会话这一轮正在调用的工具（比如「正在读取 main.go」），供插件页在
@@ -446,6 +461,7 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 		RenderFirstUserMsg: opts.RenderFirstUserMsg,
 		RenderTurnFooter:   opts.RenderTurnFooter,
 		FilterReplyText:    opts.FilterReplyText,
+		UserText:           opts.UserText,
 	}
 	if opts.Width > 0 {
 		chatPane.StageW = opts.Width

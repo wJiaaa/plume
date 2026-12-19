@@ -55,6 +55,21 @@ type navQuestion struct {
 	text, answer             string
 }
 
+// rewriteNavQuestionText 让问题导航和气泡显示同一段正文：宿主改写了用户消息时，导航里的预览也用改写后的。
+func rewriteNavQuestionText(cp *pane.ChatPane, qs []navQuestion, messages []*state.ChatMessage, msgs locales.Messages) {
+	if cp == nil || cp.Child.UserText == nil {
+		return
+	}
+	for i := range qs {
+		for _, m := range messages {
+			if m != nil && m.Id == qs[i].msgID {
+				qs[i].text = kit.MessagePreviewFallback(paneUserText(cp, m), m.Images, m.FileRefs, msgs)
+				break
+			}
+		}
+	}
+}
+
 func truncateUTF8Runes(str string, maxRunes int) string {
 	if len(str) <= maxRunes {
 		return str
@@ -165,6 +180,7 @@ func (a *view) buildQuestionNavFor(
 			return nil
 		}
 		if qs := collectNavQuestionsFor(readMsgs(), sn.items, view.Messages); len(qs) >= 2 {
+			rewriteNavQuestionText(cp, qs, view.Messages, readMsgs())
 			return qs
 		}
 		return nil

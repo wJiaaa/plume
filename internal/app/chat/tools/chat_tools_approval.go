@@ -223,7 +223,7 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 			return
 		}
 		ui.Column().Key(paneScopedKey(cp, "approval-ask-bubbled-"+pa.Req.ID)).Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-			buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+pa.Req.ID), srcLabel)
+			buildApprovalSourceChip(paneScopedKey(cp, "approval-src-"+pa.Req.ID), srcLabel)
 			a.buildAskUserCardFor(cp, pa, readExtra)
 		})
 		return

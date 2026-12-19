@@ -9814,6 +9814,7 @@
   "botsEveryoneDesc": "让所有成员都回复",
   "botsStopAll": "全部停止",
   "botsReplyTo": "回复",
+  "botsViewProcess": "查看过程",
   "botsQueued": "{names} 排队中",
   "@botsQueued": {
     "placeholders": {

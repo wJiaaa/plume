@@ -322,7 +322,10 @@ func (t *timeline) buildReply(m groupMessage) {
 				)
 				ui.Box().Style(s.Grow(1))
 				if m.Text != "" {
-					t.buildReplyActions(key, name, m.Text, hovered)
+					t.buildReplyActions(key, name, m.Text, hovered, func() replyJob {
+						_ = t.c.rev.Get()
+						return replyJob{BotID: m.Author, SessionID: t.c.replySession(m.Seq), Project: m.Project}
+					})
 				}
 			})
 			// 回复完也照主对话列出这一轮调过的工具，按这次回复的起止时间认出成员会话里对应的那一轮。回复和回复进度分两次读到，
@@ -347,17 +350,10 @@ func (t *timeline) buildReply(m groupMessage) {
 	}).OnHover(hovered.Set)
 }
 
-func (t *timeline) buildReplyActions(key string, name func() string, text string, hovered *ui.Signal[bool]) {
+func (t *timeline) buildReplyActions(key string, name func() string, text string, hovered *ui.Signal[bool], job func() replyJob) {
 	ws := t.p.ws
-	ui.Row().Key(key+"-acts").Style(
-		s.Gap(2), s.Align(s.Center),
-		s.Dynamic(func() s.Attr {
-			if hovered.Get() {
-				return s.Opacity(1)
-			}
-			return s.Opacity(0)
-		}),
-	).Children(func() {
+	hoverRow(key+"-acts", hovered).Children(func() {
+		t.buildDetailsButton(key, job)
 		action.IconButton(action.IconSpec{
 			Key: key + "-reply", Icon: icons.CornerUpRight, Label: locales.BotsReplyTo, Size: 24, IconSize: 13,
 			OnClick: func() {
@@ -369,6 +365,37 @@ func (t *timeline) buildReplyActions(key string, name func() string, text string
 			OnClick: func() {
 				if c := ui.Current(); c != nil {
 					c.WriteClipboard(text)
+				}
+			},
+		})
+	})
+}
+
+// hoverRow 是消息右上角的操作条，悬停在消息上才显出来。
+func hoverRow(key string, hovered *ui.Signal[bool]) ui.Element {
+	return ui.Row().Key(key).Style(
+		s.Gap(2), s.Align(s.Center),
+		s.Dynamic(func() s.Attr {
+			if hovered.Get() {
+				return s.Opacity(1)
+			}
+			return s.Opacity(0)
+		}),
+	)
+}
+
+// buildDetailsButton 是拍档消息上的「查看过程」：在右侧面板打开这位拍档那次所在会话的页签，看完整的工具调用和输出。
+// 认不出会话时不显示，免得点了没反应。
+func (t *timeline) buildDetailsButton(key string, job func() replyJob) {
+	if t.p.deps.OpenPanelTab == nil {
+		return
+	}
+	ui.Show(func() bool { return job().SessionID != "" }, func() {
+		action.IconButton(action.IconSpec{
+			Key: key + "-details", Icon: icons.Activity, Label: locales.BotsViewProcess, Size: 24, IconSize: 13,
+			OnClick: func() {
+				if j := ui.Untrack(job); j.SessionID != "" {
+					t.p.openSessionTab(j)
 				}
 			},
 		})
@@ -472,6 +499,7 @@ func (t *timeline) buildLive(j replyJob) {
 		return j.SessionID
 	})
 	live := func() memberLive { return deps.live(sid.Get()) }
+	hovered := ui.NewSignal(false)
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start)).Children(func() {
 		buildAvatar(key+"-av", deps, func() string { return ws.readRecord(j.BotID).Avatar }, replyAvatarSize)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
@@ -480,13 +508,12 @@ func (t *timeline) buildLive(j replyJob) {
 					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 				)
+				// 「等你确认」把输入框上方的请求卡换成这位拍档的那条并聚焦过去，就地批准，不用去右侧面板。
 				ui.Show(func() bool { return live().AwaitingApproval }, func() {
 					action.Button(action.ButtonSpec{
 						Key: key + "-approve", Label: locales.BotsStatusAwaiting, Tone: action.ToneSoft, Size: action.SizeXS,
 						OnClick: func() {
-							cur := j
-							cur.SessionID = sid.Peek()
-							t.p.openSessionTab(cur)
+							t.c.want.Set(requestFocus{SessionID: sid.Peek(), Seq: t.c.want.Peek().Seq + 1})
 						},
 					})
 				}, func() {
@@ -499,6 +526,14 @@ func (t *timeline) buildLive(j replyJob) {
 						s.FontSize(theme.FontLabel), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 					)
+				})
+				ui.Box().Style(s.Grow(1))
+				hoverRow(key+"-acts", hovered).Children(func() {
+					t.buildDetailsButton(key, func() replyJob {
+						cur := j
+						cur.SessionID = sid.Get()
+						return cur
+					})
 				})
 			})
 			// 这一轮调过的工具照主对话的工具卡片列出来；还没写出字时正文留空，顶部一行已经显示「回复中」或当前动作。
@@ -516,7 +551,7 @@ func (t *timeline) buildLive(j replyJob) {
 				})
 			})
 		})
-	})
+	}).OnHover(hovered.Set)
 }
 
 func (t *timeline) buildQueued(names func() string) {

@@ -29,6 +29,14 @@ type groupConv struct {
 	sendErr *ui.Signal[string]
 	// pending 是等用户回答的项目询问，随群状态一起刷新；Seq 为 0 表示没有。
 	pending pendingProject
+	// want 是用户最近一次点「等你确认」：输入框上方的请求卡先显示这位拍档的，并把焦点移到卡上。
+	want *ui.Signal[requestFocus]
+}
+
+// requestFocus 记下要先处理哪个会话的请求；Seq 每点一次加一，同一位拍档再点也会重新聚焦。
+type requestFocus struct {
+	SessionID string
+	Seq       int
 }
 
 func (c *groupConv) bump() { c.rev.Set(c.rev.Peek() + 1) }
@@ -177,7 +185,7 @@ func (ws *botsWorkspace) conv(gid string) *groupConv {
 		c = &groupConv{
 			gid: gid, rev: ui.NewSignal(uint64(0)), draft: ui.NewSignal(ws.drafts[gid]),
 			atts:    ui.NewSignalFunc[[]string](nil, slices.Equal),
-			sending: ui.NewSignal(false), sendErr: ui.NewSignal(""),
+			sending: ui.NewSignal(false), sendErr: ui.NewSignal(""), want: ui.NewSignal(requestFocus{}),
 		}
 		ws.convs[gid] = c
 	}

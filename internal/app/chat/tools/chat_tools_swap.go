@@ -14,6 +14,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
@@ -389,6 +390,11 @@ func (a *view) approvalSourceLabel(paneSID, reqSID string) string {
 	return reqSID
 }
 
+// buildApprovalSourceChip 在卡片上方单独一行放「来自 X」：包一层横排，免得在纵向容器里被拉成整行宽的色条。
+func buildApprovalSourceChip(key, label string) {
+	ui.Row().Children(func() { buildApprovalSourceBadge(key, label) })
+}
+
 func buildApprovalSourceBadge(key, label string) {
 	if label = strings.TrimSpace(label); label == "" {
 		return
@@ -446,8 +452,10 @@ func approvalExpirySignal(expiresAt time.Time) ui.Reader[string] {
 	if expiresAt.IsZero() {
 		return ui.NewSignal("")
 	}
-	sample := func(now time.Time) (string, time.Duration) {
-		rem := expiresAt.Sub(now)
+	// 到期时刻按墙上时钟记，所以剩余时间也按墙上时钟算：无头测试的虚拟时钟从 1970 年起，直接相减会显示几千万分钟。
+	c := ui.Current()
+	sample := func(time.Time) (string, time.Duration) {
+		rem := expiresAt.Sub(kit.WallNow(c))
 		if rem <= 0 {
 			return "", 0
 		}
@@ -458,7 +466,7 @@ func approvalExpirySignal(expiresAt time.Time) ui.Reader[string] {
 		secs := int(rem.Seconds())
 		return fmt.Sprintf("%d:%02d", secs/60, secs%60), wait
 	}
-	initVal, wait := sample(ui.Current().Now())
+	initVal, wait := sample(time.Time{})
 	clock := startTickerSignal(initVal, wait, sample)
 	return ui.NewMemo(func() string {
 		left := clock.Get()

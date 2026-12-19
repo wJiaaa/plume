@@ -93,6 +93,7 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 	}
 	if h.transcript != nil {
 		out.Chat = h.chatRenderer(v, owner)
+		out.Requests = h.requestsRenderer(v, owner)
 	}
 	out.Markdown = h.markdownRenderer(owner)
 	out.TurnTools = func(key, sessionID string, from, to int64) {
@@ -157,7 +158,8 @@ func (h *Host) chatRenderer(v pluginsurface.View, owner string) func(pluginsurfa
 			if spec.ReadOnly {
 				cp.Build(a, chattranscript.ChildPaneOptions{
 					PaneID: readOnlyPaneID, SessionID: sid, Popout: v.Popout, ReadOnly: true, ReadOnlyModelBadge: true,
-					EmptySlot: spec.EmptySlot, ClaimApprovals: true,
+					EmptySlot: spec.EmptySlot, ClaimApprovals: !spec.NoRequests, UserText: spec.UserText,
+					FilterReplyText: replyFilter(spec.ReplyText),
 				})
 				return
 			}
@@ -166,9 +168,49 @@ func (h *Host) chatRenderer(v pluginsurface.View, owner string) func(pluginsurfa
 			}
 			cp.Build(a, chattranscript.ChildPaneOptions{
 				PaneID: paneID, SessionID: sid, Popout: v.Popout, Placeholder: spec.Placeholder,
-				EmptySlot: spec.EmptySlot, AboveComposerSlot: spec.AboveComposer, ClaimApprovals: true,
+				EmptySlot: spec.EmptySlot, AboveComposerSlot: spec.AboveComposer, ClaimApprovals: !spec.NoRequests,
 				ReadOnlyModelBadge: spec.Model != nil, ModelBadgeTip: spec.ModelTip, HidePermission: spec.HidePermission,
+				UserText: spec.UserText, FilterReplyText: replyFilter(spec.ReplyText),
 			})
+		})
+	}
+}
+
+// replyFilter 把插件给的回复改写函数接到窗格上；改写成空串时照原文，免得整条回复被当成该隐藏的。
+func replyFilter(rewrite func(text string) string) func(int, bool, string) string {
+	if rewrite == nil {
+		return nil
+	}
+	return func(_ int, _ bool, text string) string {
+		if out := rewrite(text); strings.TrimSpace(out) != "" {
+			return out
+		}
+		return text
+	}
+}
+
+// requestsRenderer 返回只认 owner 自己会话的请求卡渲染函数：别的插件或主对话的会话即使列进来也不承接。
+func (h *Host) requestsRenderer(v pluginsurface.View, owner string) func(pluginsurface.RequestsSpec) {
+	a := h.app
+	surface := cmp.Or(strings.TrimSpace(v.SurfaceID), strings.TrimSpace(v.PaneID), strings.TrimSpace(v.WindowID))
+	return func(spec pluginsurface.RequestsSpec) {
+		if spec.SessionIDs == nil || owner == "" {
+			return
+		}
+		chattranscript.BuildSessionRequests(a, h.transcript, chattranscript.SessionRequestsSpec{
+			Key: owner + "-requests|" + surface + "|" + spec.Key,
+			SessionIDs: func() []string {
+				// 会话归属看侧栏域：会话新建、归档或删掉时重算。
+				_ = a.Signals.Signal(kit.DomainSidebar).Get()
+				var ids []string
+				for _, id := range spec.SessionIDs() {
+					if id = strings.TrimSpace(id); ownsLoaded(a, owner, id) {
+						ids = append(ids, id)
+					}
+				}
+				return ids
+			},
+			Source: spec.Source, Prefer: spec.Prefer, Focus: spec.Focus,
 		})
 	}
 }
