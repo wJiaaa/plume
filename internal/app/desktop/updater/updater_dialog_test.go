@@ -94,7 +94,7 @@ func TestSelectReleaseNotesForLocaleAndCurrentVersion(t *testing.T) {
 	}
 	zh0312 := CurrentVersionReleaseNotes("0.3.12", "zh-Hans")
 	en0312 := CurrentVersionReleaseNotes("0.3.12", "en")
-	if !strings.Contains(zh0312, "已保存的 API Key 自动恢复") || !strings.Contains(zh0312, "右键菜单悬停改成中性浅灰") || !strings.Contains(en0312, "saved API keys come back automatically") || !strings.Contains(en0312, "Neutral hover in context menus") || zh0312 == en0312 {
+	if !strings.Contains(zh0312, "添加的 SSH 主机读不出来，需要重新填写") || !strings.Contains(zh0312, "右键菜单悬停改成中性浅灰") || !strings.Contains(en0312, "need to be entered again") || !strings.Contains(en0312, "Neutral hover in context menus") || zh0312 == en0312 {
 		t.Fatalf("v0.3.12 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0312, en0312)
 	}
 	zh0311 := CurrentVersionReleaseNotes("0.3.11", "zh-Hans")

@@ -118,20 +118,6 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 		cur := setproviders.FindDisplayProvider(a.app, providerID)
 		return cur != nil && (cur.HasKey || cur.APIKey != "")
 	})
-	keyUnreadable := ui.NewMemo(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		store := setproviders.EnsureProviderStore(a.app)
-		return store != nil && store.KeyUnreadable(providerID)
-	})
-	keyRecoverable := ui.NewMemo(func() bool {
-		_ = a.app.Signals.Watch(kit.DomainSettings)
-		// 只有还能去系统凭据库找回时才让用户先点「找回」：整个密钥库读不了时顶部没有「找回」，只剩 SSH 主机库待写回时点了也解不开 Key。
-		store := setproviders.EnsureProviderStore(a.app)
-		return store != nil && !store.VaultUnreadable() && setproviders.VaultRecoverable(a.app)
-	})
-	keyPlaceholder := func() string {
-		return providerKeyPlaceholder(m, keyUnreadable.Get(), keyRecoverable.Get(), hasSavedKey.Get())
-	}
 	testSnap := ui.NewMemo(func() providerTestSnap {
 		_ = a.app.Signals.Watch(kit.DomainSettings)
 		return a.readProviderTestSnap(providerID)
@@ -204,15 +190,20 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 				).Children(func() {
 					ui.Row().Key("provider-key-wrap-"+providerID).Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 						buildPasswordTextField(passwordFieldSpec{
-							boxKey:      "provider-key-box-" + providerID,
-							inputKey:    "provider-key-input-" + providerID,
-							label:       "API Key",
-							placeholder: keyPlaceholder,
-							value:       keySig,
-							showPlain:   showKeySig,
-							ref:         &st.KeyH,
-							onChange:    func(v string) { st.DraftAPIKey = v },
-							onSubmit:    commitKey,
+							boxKey:   "provider-key-box-" + providerID,
+							inputKey: "provider-key-input-" + providerID,
+							label:    "API Key",
+							placeholder: func() string {
+								if hasSavedKey.Get() {
+									return m.ProviderKeySavedPlaceholder()
+								}
+								return "sk-…"
+							},
+							value:     keySig,
+							showPlain: showKeySig,
+							ref:       &st.KeyH,
+							onChange:  func(v string) { st.DraftAPIKey = v },
+							onSubmit:  commitKey,
 							onTextKey: func(k ui.TextKey) bool {
 								if k.Mods == 0 && k.Key == ui.KeyEscape {
 									st.DraftAPIKey = ""
@@ -298,18 +289,4 @@ func (a *view) buildProviderConnectionCard(providerID string, m locales.Messages
 			setproviders.BuildProviderTestFeedback(a.app, providerID, ts.testing, ts.hasRes, ts.result(), m)
 		})
 	})
-}
-
-// providerKeyPlaceholder 选 API Key 输入框的占位。盘上还留着这家的 Key 却读不出来时不能再说「已保存」，
-// 因为用户会以为能用，发消息才吃到上游的 401；还能找回时先指去上方的「找回」，免得用户白白重填。
-func providerKeyPlaceholder(m locales.Messages, unreadable, recoverable, saved bool) string {
-	switch {
-	case unreadable && recoverable:
-		return m.ProviderKeyRecoverablePlaceholder()
-	case unreadable:
-		return m.ProviderKeyUnreadablePlaceholder()
-	case saved:
-		return m.ProviderKeySavedPlaceholder()
-	}
-	return "sk-…"
 }

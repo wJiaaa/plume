@@ -237,7 +237,31 @@ func (a *view) buildEmptyPanePlaceholder(cp *pane.ChatPane, isPopout bool, textF
 }
 
 func (a *view) buildChatPaneBanners(cp *pane.ChatPane, readMsgs func() locales.Messages, pal ui.Reader[theme.Palette]) {
-	a.buildPaneNotices(cp, readMsgs, pal)
+	errMemo := ui.NewMemo(func() string {
+		a.watchDomains(kit.DomainChat, kit.DomainOverlays)
+		return a.getErrorText()
+	})
+	ui.Show(func() bool { return errMemo.Get() != "" }, func() {
+		ui.Row().Key(paneScopedKey(cp, "error-banner")).Style(
+			s.Width(s.Fill), s.Padding(8, 16), s.Gap(8), s.Align(s.Center),
+			s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Danger.Alpha(0.10) })),
+			theme.MotionAttr(motion.CollapseSpec()),
+		).Children(func() {
+			ui.Text(errMemo.Get).Style(s.FontSize(12.5), s.TextColor(palDanger(pal)), s.Grow(1), s.MinWidth(0)).Selectable()
+			primitive.ClickableBox(primitive.ClickableBoxSpec{
+				Key: paneScopedKey(cp, "error-dismiss"), Tone: primitive.ToneBare,
+				Radius: primitive.RadiusSM, Width: 22, Height: 22, Justify: s.Center,
+				Label: func() string { return readMsgs().CommonDismissToast() },
+				OnClick: func() {
+					a.clearErrorText()
+					a.app.Signals.Notify(kit.DomainChat, kit.DomainOverlays)
+				},
+				Children: func(_ primitive.InteractiveState) {
+					ui.Icon(icons.Close).Style(s.Width(12), s.Height(12), s.TextColor(palDanger(pal)))
+				},
+			})
+		})
+	})
 	stewardMemo := ui.NewMemo(func() string {
 		a.watchDomains(kit.DomainChat, kit.DomainPlugins)
 		if st := a.app.AgentRuntime.Steward; st.Active {

@@ -6,7 +6,6 @@ package shell
 import (
 	"cmp"
 	"context"
-	"errors"
 	"io"
 	"log"
 	"os"
@@ -35,7 +34,6 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform"
 	"plume/internal/infra/storage/applog"
-	"plume/internal/infra/storage/vault"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -53,7 +51,6 @@ func Run() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	registerLegacyVaultKeySources()
 	if hostLog, logErr := applog.Open(dataDir, applog.DefaultMaxBytes); logErr == nil {
 		log.SetOutput(io.MultiWriter(os.Stderr, hostLog.StandardWriter()))
 		defer func() { _ = hostLog.Close() }()
@@ -129,7 +126,9 @@ func Run() {
 	if err := magpie.Setup(dataDir); err != nil {
 		a.ErrorText = locales.ErrorMagpieSetup(err.Error())
 	}
-	a.bootProviders()
+	if provErr := setproviders.BootstrapProvidersAndGateway(&a.App, &a.settings.providers); provErr != nil && a.ErrorText == "" {
+		a.ErrorText = provErr.Error()
+	}
 	a.wirePluginProviders(pluginRT)
 	if prefsErr != nil {
 		a.ErrorText = prefsErr.Error()
@@ -252,16 +251,6 @@ func Run() {
 	}
 }
 
-// bootProviders 加载供应商与网关，再看有没有 v0.3.11 时期读不出的数据：有就先弹说明问用户，用户点「找回」才去读系统凭据库。
-// 须在 bootstrapBuiltinPlugins 打开 SSH 主机库之后调用，这样主机库打开时并回来的结果、没能打开的情况也能一起提示。
-// 单独成方法是为了让测试走同一段启动代码。
-func (a *app) bootProviders() {
-	if provErr := setproviders.BootstrapProvidersAndGateway(&a.App, &a.settings.providers); provErr != nil && a.ErrorText == "" {
-		a.ErrorText = setproviders.LoadErrorNotice(&a.App, provErr)
-	}
-	setproviders.CheckVaultRecovery(&a.App, &a.settings.providers)
-}
-
 // linkBundledPluginCLI 在应用启动时将随安装包附带的 plume-plugin 二进制幂等链接至 <DataDir>/bin/plume-plugin。
 func linkBundledPluginCLI(dataDir string) {
 	exe, err := os.Executable()
@@ -346,27 +335,4 @@ func (a *app) shutdownPluginsAndDevices(ctx context.Context) error {
 	}
 	a.closeDeviceServices()
 	return closeErr
-}
-
-// registerLegacyVaultKeySources 登记 v0.3.11 存过旧主密钥的系统凭据库（见 vault/legacy.go），只登记、不读：
-// 要等用户在应用里点「找回」才由 vault.RecoverLegacyKeys 去读，因为读钥匙串会弹系统授权框，得先让用户知道为什么。
-// 安装版和开发版按各自的应用标识各存过一把、却共用数据目录，所以两处都登记；只读不写。
-// 没有这一条（ErrSecretNotFound）或这台机器没有系统凭据库（ErrUnsupported，v0.3.11 当时也就没存进去）都算「没有」，
-// 以后不再读；拒绝授权、密钥环上锁等其他错误原样交回，用户可以再点一次。后台自动化实例不登记，免得弹授权框。
-func registerLegacyVaultKeySources() {
-	if os.Getenv("PLUME_E2E_HIDDEN") == "1" {
-		return
-	}
-	var srcs []vault.LegacyKeySource
-	for _, service := range []string{"ai.plume.app", "ai.plume.app.dev"} {
-		secrets := mygo.Secrets.Service(service)
-		srcs = append(srcs, vault.LegacyKeySource{Name: service, Read: func(account string) ([]byte, error) {
-			raw, err := secrets.Get(account)
-			if errors.Is(err, mygo.ErrSecretNotFound) || errors.Is(err, errors.ErrUnsupported) {
-				return nil, vault.ErrLegacyKeyAbsent
-			}
-			return raw, err
-		}})
-	}
-	vault.SetLegacyKeySources(srcs...)
 }

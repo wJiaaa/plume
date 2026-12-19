@@ -183,7 +183,6 @@ func (ctrl *pageCtrl) loadState() {
 		}
 		ctrl.syncApprovalDrafts()
 		if notice := ctrl.ws.ConsumeRecoveredNotice(); notice != "" {
-			// 内置 SSH 插件已把挪旁备份的文件名换成当前语言的整句说明（见 ops/ssh 插件的 msgVaultRecovered），这里原样显示，不再套一层。
 			ctrl.notifyToast(notice, true)
 		}
 		ctrl.applyInitialTargets()

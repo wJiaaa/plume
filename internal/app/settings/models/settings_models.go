@@ -111,7 +111,25 @@ func (a *view) buildModelsPage(m locales.Messages) {
 		})
 	})
 
-	a.buildVaultBanner(m)
+	ui.DynamicOn(func() string {
+		_ = a.app.Signals.Watch(kit.DomainSettings)
+		if store := setproviders.EnsureProviderStore(a.app); store != nil {
+			if uerr := store.UnreadableError(); uerr != nil {
+				return uerr.Error()
+			}
+		}
+		return ""
+	}, func(errText string) {
+		if errText == "" {
+			return
+		}
+		feedback.Banner(feedback.BannerSpec{
+			Key:    "models-vault-unreadable",
+			Tone:   feedback.BannerWarning,
+			Icon:   icons.CircleAlert,
+			Detail: func() string { return m.ProviderVaultUnreadableBanner(errText) },
+		})
+	})
 
 	// 主从分栏设置卡片（按扣除弹窗外边距、导航栏与页内边距后的实际净宽判定，避免 760–1040px 下编辑器被压窄）。
 	winSize := ui.Current().Size()

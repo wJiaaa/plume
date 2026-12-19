@@ -31,23 +31,9 @@ func (a *view) loadProviders() error {
 }
 func (a *view) persistProviders(list []llm.ProviderConfig) error {
 	if store := a.ensureProviderStore(); store != nil {
-		if err := store.Save(list); err != nil {
-			return err
-		}
-		a.dropResolvedVaultNotice(store)
+		return store.Save(list)
 	}
 	return nil
-}
-
-// dropResolvedVaultNotice 在读不出的 Key 都已重填或清除后，撤掉启动时挂在主窗上的密钥库提示，免得问题解决了提示还在。
-func (a *view) dropResolvedVaultNotice(store *providers.Store) {
-	if store.UnreadableError() != nil {
-		return
-	}
-	if isVaultNotice(a.app.ErrorText) {
-		a.app.ErrorText = ""
-		a.app.Signals.Notify(kit.DomainChat)
-	}
 }
 
 // allDisplayProviders 返回设置页左侧展示的全部供应商：用户自有供应商 + 外部插件托管供应商 + Magpie 网关。

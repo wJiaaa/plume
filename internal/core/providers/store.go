@@ -58,17 +58,6 @@ func (s *Store) UnreadableError() error {
 	return s.unreadableErr
 }
 
-// KeyUnreadable 返回该供应商的 API Key 是否还在盘上、这次却没读出来（密钥库读不了，或这一条解不开）。
-func (s *Store) KeyUnreadable(providerID string) bool {
-	return s.tracker.Unreadable(providerID)
-}
-
-// VaultUnreadable 返回最近一次 Load 是否整个密钥库都读不了、一个 Key 都没加载，区别于只有个别 Key 解不开。
-func (s *Store) VaultUnreadable() bool {
-	err := s.UnreadableError()
-	return err != nil && !errors.Is(err, vault.ErrSecretUndecryptable)
-}
-
 // StrippedPlainKeyCount 返回最近一次 Load 时从 providers.json 忽略并剥离的明文 apiKey 条数。
 func (s *Store) StrippedPlainKeyCount() int {
 	s.mu.Lock()
@@ -102,6 +91,11 @@ func (s *Store) Load() ([]llm.ProviderConfig, error) {
 	}
 	list = filtered
 	keys, hydrateErr := s.tracker.Hydrate(ids)
+	// 个别 Key 解不开（多是 v0.3.11 期间用另一把主密钥存的）不算凭据库不可读：tracker 已按不可读保护盘上密文，
+	// 其余 Key 照常可用，所以不报错、不在设置页提示，用户重新填写即可覆盖。
+	if errors.Is(hydrateErr, vault.ErrSecretUndecryptable) {
+		hydrateErr = nil
+	}
 
 	s.mu.Lock()
 	s.unreadableErr = hydrateErr

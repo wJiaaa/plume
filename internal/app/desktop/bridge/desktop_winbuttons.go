@@ -32,7 +32,7 @@ func (a *view) hasModalBackdropOpen() bool {
 		mainWin.Confirms.FileDelete != nil || mainWin.Confirms.FileConflict != nil ||
 		mainWin.FileCandidates != nil || mainWin.Confirms.ModelSwitch != nil ||
 		callBool(a.host.HasExtensionsModalOpen) ||
-		callBool(a.host.HasDiagnosticsModalOpen) || callBool(a.host.HasVaultRecoveryDialog) ||
+		callBool(a.host.HasDiagnosticsModalOpen) ||
 		a.app.HostRuntime.Upd.DialogOpen || a.app.HostRuntime.Upd.RelaunchConfirmOpen
 }
 
@@ -58,7 +58,7 @@ func (a *view) hasBlockingNavModal(allowSettings, allowCmdK bool) bool {
 		mainWin.Confirms.FileDelete != nil || mainWin.Confirms.FileConflict != nil ||
 		mainWin.FileCandidates != nil || mainWin.Confirms.ModelSwitch != nil ||
 		callBool(a.host.HasExtensionsModalOpen) ||
-		callBool(a.host.HasDiagnosticsModalOpen) || callBool(a.host.HasVaultRecoveryDialog) ||
+		callBool(a.host.HasDiagnosticsModalOpen) ||
 		a.app.HostRuntime.Upd.DialogOpen || a.app.HostRuntime.Upd.RelaunchConfirmOpen {
 		return true
 	}

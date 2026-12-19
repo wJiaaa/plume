@@ -49,8 +49,3 @@ func BuildModelsPage(a *state.App, h *Host, m locales.Messages) {
 func BuildSettingsModelsOverlays(a *state.App, h *Host) {
 	newView(a, h).buildSettingsModelsOverlays()
 }
-
-// BuildVaultRecoveryDialog 渲染启动时「找回 v0.3.11 保存的密钥」说明弹窗。它在启动时就要弹，所以挂在主窗常驻浮层，不随设置开关。
-func BuildVaultRecoveryDialog(a *state.App, h *Host) {
-	newView(a, h).buildVaultRecoveryDialog()
-}

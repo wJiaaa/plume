@@ -208,11 +208,6 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 	a.showOverlay(b.BuildUpdateDialog, func() bool {
 		return b.IsUpdateDialogOpen != nil && b.IsUpdateDialogOpen()
 	}, kit.DomainOverlays)
-	// 「找回 v0.3.11 保存的密钥」说明弹窗在启动时就要弹，不能挂在只有设置打开才挂载的那组浮层里；
-	// 首次欢迎引导开着时先不挂，等引导关掉再弹，免得它藏在引导页底下、被用户在引导页按的 Escape 悄悄关掉。
-	a.showOverlay(b.BuildVaultRecoveryDialog, func() bool {
-		return b.IsVaultRecoveryOpen != nil && b.IsVaultRecoveryOpen() && !a.app.MainWindow().OnboardingOpen
-	}, kit.DomainOverlays)
 	a.showPopoverOverlay(b.BuildHeaderUpdatePopover, func() bool {
 		return b.IsHeaderUpdatePopoverOpen != nil && b.IsHeaderUpdatePopoverOpen()
 	}, kit.DomainOverlays)

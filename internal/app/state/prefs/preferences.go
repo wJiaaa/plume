@@ -169,8 +169,6 @@ type Preferences struct {
 	WorktreeByProject map[string]bool `json:"worktreeByProject,omitempty"`
 	// OnboardingCompleted 记录首次使用三步欢迎引导是否已完成或跳过。
 	OnboardingCompleted bool `json:"onboardingCompleted,omitempty"`
-	// VaultRecoveryPrompted 记录启动时「找回 v0.3.11 保存的密钥」说明弹窗是否已经问过（点了找回或稍后），之后只在「设置 › 模型」留入口。
-	VaultRecoveryPrompted bool `json:"vaultRecoveryPrompted,omitempty"`
 }
 
 // SavedPanelTab 是落盘到 preferences.json 的单个可恢复面板标签描述（零运行期活句柄，单轨 RestoreBlob 格式）。

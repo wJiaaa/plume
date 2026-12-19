@@ -74,9 +74,6 @@ type Host struct {
 	OnOpenTask                                           func(sessionID, taskID string)
 	OnStopTask                                           func(sessionID, taskID string)
 	SelectedTaskID                                       func(sessionID string) string
-	// NoticeTone 决定对话区顶部提示条怎么显示这条提示：held 时先不显示（同一件事的说明弹窗正开着），warning 时用黄色警示样式。
-	// 未装配时照旧用红色报错样式显示。
-	NoticeTone func(text string) (held, warning bool)
 }
 
 func (h *Host) orEmpty() *Host {

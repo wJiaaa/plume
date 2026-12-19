@@ -1,4 +1,4 @@
-// store_xlsx_test.go 验证租约匹配、Vault 加密/损坏隔离/兼容/零密码出线与 .xlsx 安全解析及受控导入（挪旁备份找回见 store_recover_test.go）。
+// store_xlsx_test.go 验证租约匹配、Vault 加密/损坏隔离/挪旁备份找回/兼容/零密码出线与 .xlsx 安全解析及受控导入。
 package sshhost
 
 import (
@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -191,30 +192,12 @@ func TestStoreKeyUnreadablePreservesVaultAndKeyInvalidQuarantines(t *testing.T) 
 	if err := os.Chmod(keyPath, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	origKey, err := os.ReadFile(keyPath)
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(keyPath, []byte("short-bad-key"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	rec, err := OpenStore(dir)
 	if err != nil || !strings.Contains(rec.RecoveredFrom(), ".bad-") {
 		t.Fatalf("ErrKeyInvalid 应触发 .bad-<ts> 隔离重开空库: rec=%v err=%v", rec, err)
-	}
-	// 主密钥文件坏了要记下来，设置页才不会说点「找回」能找回主机库；还坏着时再并也解不开、不动备份。
-	if !rec.KeyDamaged() || rec.LockedBackups() != 1 {
-		t.Fatalf("主密钥文件坏了应记下来、库挪旁留着，damaged=%v locked=%d", rec.KeyDamaged(), rec.LockedBackups())
-	}
-	if res, err := rec.RetryRecovery(); err != nil || res != (MergeResult{}) || !rec.KeyDamaged() || rec.LockedBackups() != 1 {
-		t.Fatalf("主密钥文件还坏着时再并也解不开，res=%+v err=%v locked=%d", res, err, rec.LockedBackups())
-	}
-	// 换好主密钥文件后不用重启：再并一次就解开、并回来并清掉标记。
-	if err := os.WriteFile(keyPath, origKey, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if res, err := rec.RetryRecovery(); err != nil || res != (MergeResult{Added: 1, Libraries: 1}) || rec.KeyDamaged() || rec.LockedBackups() != 0 {
-		t.Fatalf("换好主密钥文件后应并回来并清掉标记，res=%+v err=%v damaged=%v locked=%d", res, err, rec.KeyDamaged(), rec.LockedBackups())
 	}
 }
 
@@ -336,5 +319,158 @@ func TestXLSXTemplatePublicPreviewFormulaZipBombAndAuthorizedImport(t *testing.T
 	}
 	if _, err := svc.PreviewXLSXFromFile(lease, bombPath); !errors.Is(err, ErrXLSXLimitExceeded) {
 		t.Fatalf("ZIP Bomb 必须返回 ErrXLSXLimitExceeded，got=%v", err)
+	}
+}
+
+// v0.3.11 读不到原主密钥时把完好的主机库当损坏挪旁了：换回原主密钥后，打开时应找回最新一份解得开的备份，解不开的备份原样保留。
+func TestStoreRestoresNewestDecryptableQuarantinedVault(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 18, 20, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	st, err := openStoreWithClock(dir, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vaultPath := filepath.Join(dir, hostsVaultFilename)
+	snapshot := func(name string) {
+		t.Helper()
+		raw, err := os.ReadFile(vaultPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, name), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exists := func(name string) bool {
+		_, err := os.Stat(filepath.Join(dir, name))
+		return err == nil
+	}
+	if _, err := st.Upsert(HostInput{Name: "alpha", Address: "198.51.100.1", Port: 22, User: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot(hostsVaultFilename + ".bad-100")
+	if _, err := st.Upsert(HostInput{Name: "beta", Address: "198.51.100.2", Port: 22, User: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	snapshot(hostsVaultFilename + ".bad-200")
+	for _, name := range []string{hostsVaultFilename + ".bad-300", hostsVaultFilename} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("corrupted-ciphertext\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 当前库解不开：先挪旁，再找回最新一份解得开的 .bad-200（两台主机），跳过更新但解不开的 .bad-300。
+	reopened, err := openStoreWithClock(dir, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := len(reopened.ListPublic("", "")); got != 2 || reopened.RecoveredNotice() != "" {
+		t.Fatalf("应找回 .bad-200 的两台主机且不再提示重开空库，hosts=%d notice=%q", got, reopened.RecoveredNotice())
+	}
+	fresh := fmt.Sprintf("%s.bad-%d", hostsVaultFilename, now.Unix())
+	if exists(hostsVaultFilename+".bad-200") || !exists(hostsVaultFilename+".bad-100") || !exists(hostsVaultFilename+".bad-300") || !exists(fresh) {
+		t.Fatal("只应挪回被找回的那份备份，其余备份原样保留")
+	}
+
+	// 主机库缺失时同样找回剩下最新一份解得开的备份；之后已有完好主机库就不再动其余备份。
+	if err := os.Remove(vaultPath); err != nil {
+		t.Fatal(err)
+	}
+	again, err := openStoreWithClock(dir, clock)
+	if err != nil || len(again.ListPublic("", "")) != 1 || exists(hostsVaultFilename+".bad-100") {
+		t.Fatalf("主机库缺失时应找回 .bad-100 的一台主机，err=%v", err)
+	}
+	if _, err := openStoreWithClock(dir, clock); err != nil || !exists(hostsVaultFilename+".bad-300") || !exists(fresh) {
+		t.Fatalf("已有完好主机库时不应再动其余备份，err=%v", err)
+	}
+}
+
+func TestStoreRestoreWaitsWhileKeyUnreadable(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod 0000 权限测试仅在非 root Unix 上执行")
+	}
+	dir := t.TempDir()
+	st, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Upsert(HostInput{Name: "keep", Address: "198.51.100.7", Port: 22, User: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	vaultPath := filepath.Join(dir, hostsVaultFilename)
+	backup := vaultPath + ".bad-100"
+	if err := os.Rename(vaultPath, backup); err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(dir, "vault.key")
+	if err := os.Chmod(keyPath, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(keyPath, 0o600) })
+
+	if _, err := OpenStore(dir); !errors.Is(err, vault.ErrKeyUnreadable) {
+		t.Fatalf("主密钥暂时读不出时应报 vault.ErrKeyUnreadable，got=%v", err)
+	}
+	if _, err := os.Stat(backup); err != nil {
+		t.Fatalf("主密钥读不出时不得动挪旁备份: %v", err)
+	}
+	if err := os.Chmod(keyPath, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := OpenStore(dir)
+	if err != nil || len(rec.ListPublic("", "")) != 1 {
+		t.Fatalf("主密钥恢复可读后应找回备份，err=%v", err)
+	}
+}
+
+// 较新的备份暂时读不出（权限或 I/O 故障）时不能跳过它去找回更旧的备份，否则旧主机库会盖过它；恢复可读后找回较新的那份。
+func TestStoreRestoreStopsAtUnreadableNewerBackup(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("chmod 0000 权限测试仅在非 root Unix 上执行")
+	}
+	dir := t.TempDir()
+	st, err := OpenStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vaultPath := filepath.Join(dir, hostsVaultFilename)
+	older, newer := vaultPath+".bad-100", vaultPath+".bad-200"
+	if _, err := st.Upsert(HostInput{Name: "alpha", Address: "198.51.100.1", Port: 22, User: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(vaultPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(older, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.Upsert(HostInput{Name: "beta", Address: "198.51.100.2", Port: 22, User: "ops"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(vaultPath, newer); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(newer, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(newer, 0o600) })
+
+	if _, err := OpenStore(dir); err == nil {
+		t.Fatal("较新的备份读不出时应报错，不能跳过它")
+	}
+	if _, err := os.Stat(vaultPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("不应把更旧的备份找回成主机库，stat err=%v", err)
+	}
+	if err := os.Chmod(newer, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := OpenStore(dir)
+	if err != nil || len(rec.ListPublic("", "")) != 2 {
+		t.Fatalf("备份恢复可读后应找回较新的两台主机，err=%v", err)
+	}
+	if _, err := os.Stat(older); err != nil {
+		t.Fatalf("更旧的备份应原样保留: %v", err)
 	}
 }

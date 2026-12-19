@@ -9,7 +9,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/settings/storage"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -412,7 +411,7 @@ func (a *view) hasSettingsChildOverlay() bool {
 		(a.app.Settings.SettingsSection == state.SecScripts && a.app.AgentRuntime.ScriptsSettings.HasChildOverlay()) ||
 		a.hasExtSettingsChildOverlay() || a.app.AgentRuntime.HookRunsModal.Open ||
 		win.HasSessionDialog() || a.app.HasProjectDialog() ||
-		(a.host.HasPluginModalOpen != nil && a.host.HasPluginModalOpen()) || setproviders.VaultRecoveryDialogOpen(a.host.Providers) ||
+		(a.host.HasPluginModalOpen != nil && a.host.HasPluginModalOpen()) ||
 		a.app.Settings.ArchivedClearConfirm || cf.StoragePurge != nil || len(cf.ArchivedBatchDeleteIDs) > 0 ||
 		cf.TerminalClose != nil || cf.TerminalRename != nil || cf.FileDelete != nil || cf.FileConflict != nil ||
 		cf.ModelSwitch != nil || cf.FullAccess || cf.Revert != nil || a.app.RetryConfirmationInWindow(cf.Retry, "") || win.Lightbox.Active != nil ||

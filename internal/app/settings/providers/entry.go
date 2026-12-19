@@ -19,12 +19,9 @@ type Host struct {
 	SetGateway                        func(gateway magpie.Gateway)
 	SyncSessionModelAndEffortOnSwitch func()
 	ExternalEngines                   *ExternalEngineSource
-	// SSHRecovery 由主壳接到 SSH 主机库，找回 v0.3.11 的旧主密钥时一并处理挪旁的主机库。
-	SSHRecovery SSHRecovery
 
 	// activeTests 仅在主线程读写，持有运行态连接探测的取消句柄与防竞态世代序号。
 	activeTests *providerTestStore
-	recovery    vaultRecovery
 }
 
 func (h *Host) orEmpty() *Host {
@@ -71,25 +68,6 @@ func ApplyFetchedModels(a *state.App, h *Host, providerID string, addIDs, remove
 
 func BootstrapProvidersAndGateway(a *state.App, h *Host) error {
 	return newView(a, h).bootstrapProvidersAndGateway()
-}
-
-// LoadErrorNotice 把启动时加载供应商的错误换成主窗提示：密钥库读不了或有 Key 解不开时不露英文原文，而是指到「设置 › 模型」，
-// 因为用户在那里才能看到是哪个供应商、怎么处理。其他错误照旧显示原文。
-func LoadErrorNotice(a *state.App, err error) string {
-	if err == nil {
-		return ""
-	}
-	if store := a.ProviderStore; store != nil && store.UnreadableError() != nil {
-		switch {
-		case store.VaultUnreadable():
-			return locales.ProviderVaultUnreadableNotice()
-		case VaultRecoverable(a):
-			// 可能是 v0.3.11 存的，先指去「找回」，免得用户白白重填。
-			return locales.VaultRecoveryNotice()
-		}
-		return locales.ProviderKeysUnreadableNotice()
-	}
-	return err.Error()
 }
 
 // BuildProviderTestButton 渲染供应商连通性测试按钮，并透传 Host 以便托管供应商状态重建后通知独立窗刷新。

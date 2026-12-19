@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -41,49 +40,18 @@ func (v *Vault) secrets() (map[string]string, map[string]bool, error) {
 	}
 	out := make(map[string]string, len(rawMap))
 	sealedOnly := map[string]bool{}
-	var stale map[string]string
 	for id, sealed := range rawMap {
-		var plain string
-		var ok, isStale bool
-		if body, has := strings.CutPrefix(sealed, ProviderPrefix); has {
-			var uerr error
-			if plain, ok, isStale, uerr = v.openProvider(body); uerr != nil {
-				return nil, nil, uerr
-			}
+		plain, ok, uerr := v.Unseal(sealed)
+		if uerr != nil {
+			return nil, nil, uerr
 		}
-		if !ok {
+		if ok {
+			out[id] = plain
+		} else {
 			sealedOnly[id] = true
-			continue
 		}
-		out[id] = plain
-		if isStale {
-			if stale == nil {
-				stale = map[string]string{}
-			}
-			stale[id] = plain
-		}
-	}
-	if len(stale) > 0 {
-		v.resealLocked(rawMap, stale)
 	}
 	return out, sealedOnly, nil
-}
-
-// resealLocked 把旧主密钥解开的条目用主密钥重新加密写回 credentials.json，重写前先另存迁移前备份。
-// 另存或重写失败都只是留到下次读取再迁：旧密文照旧在、照旧能用 vault.legacy.json 解开，不影响这次读出的明文。
-func (v *Vault) resealLocked(rawMap, stale map[string]string) {
-	if v.backupBeforeMigrationLocked() != nil {
-		return
-	}
-	next := maps.Clone(rawMap)
-	for id, plain := range stale {
-		sealed, err := v.Seal(plain)
-		if err != nil {
-			return
-		}
-		next[id] = sealed
-	}
-	_ = v.writeRawSecretsLocked(next)
 }
 
 // PutSecrets 串行化更新 credentials.json：
@@ -113,7 +81,6 @@ func (v *Vault) PutSecrets(entries map[string]string, keep func(id string) bool)
 		}
 	}
 
-	migrate := map[string]string{}
 	for id, val := range entries {
 		if val == "" {
 			if _, exists := next[id]; exists {
@@ -123,20 +90,11 @@ func (v *Vault) PutSecrets(entries map[string]string, keep func(id string) bool)
 			continue
 		}
 		if prevSealed, exists := next[id]; exists {
-			var prevPlain string
-			var ok, stale bool
-			var uerr error
-			if body, has := strings.CutPrefix(prevSealed, ProviderPrefix); has {
-				prevPlain, ok, stale, uerr = v.openProvider(body)
-			}
+			prevPlain, ok, uerr := v.Unseal(prevSealed)
 			if uerr != nil && !errors.Is(uerr, ErrKeyInvalid) {
 				return uerr
 			}
 			if uerr == nil && ok && prevPlain == val {
-				// 明文没变：主密钥加密的不用动；旧主密钥加密的要改用主密钥重写迁移才算完成，但得先另存迁移前备份。
-				if stale {
-					migrate[id] = val
-				}
 				continue
 			}
 		}
@@ -146,17 +104,6 @@ func (v *Vault) PutSecrets(entries map[string]string, keep func(id string) bool)
 		}
 		next[id] = sealed
 		changed = true
-	}
-	// 备份没存成就先不迁，用户这次真正改动的 Key 照常写入；旧密文留着，下次读取再迁。
-	if len(migrate) > 0 && v.backupBeforeMigrationLocked() == nil {
-		for id, val := range migrate {
-			sealed, serr := v.Seal(val)
-			if serr != nil {
-				return serr
-			}
-			next[id] = sealed
-			changed = true
-		}
 	}
 
 	if !changed {
@@ -300,24 +247,6 @@ func (v *Vault) readRawSecretsLocked() (map[string]string, error) {
 		}
 	}
 	return out, nil
-}
-
-// backupBeforeMigrationLocked 在把旧主密钥加密的条目改用 vault.key 重写前，把 credentials.json 原样另存为
-// credentials.json.pre-recovery-<秒>（0600 原子写）；同一秒已经存过就不重复存，保住最早那份。没有 credentials.json 时不用备份。
-// 确认找回的 API Key 都能用之后，这些备份可以删掉。
-func (v *Vault) backupBeforeMigrationLocked() error {
-	raw, err := os.ReadFile(v.credFile)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	path := v.credFile + ".pre-recovery-" + strconv.FormatInt(v.nowFn().Unix(), 10)
-	if _, err := os.Stat(path); err == nil {
-		return nil
-	}
-	return atomicfile.WritePrivate(path, raw)
 }
 
 func (v *Vault) writeRawSecretsLocked(secrets map[string]string) error {

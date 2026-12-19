@@ -15,22 +15,18 @@ const (
 // embeddedReleaseNotes 按版本号（不含前导 v）保存应用内置双语更新说明，供关于页与更新弹窗常驻展示。
 var embeddedReleaseNotes = map[string]string{
 	"0.3.12": `<!-- lang:zh-Hans -->
-### 已保存的 API Key 与 SSH 主机找回
-- **修复配置好的模型报「鉴权失败（401）」**：v0.3.11 把密钥库主密钥改存到系统钥匙串，却没有迁移原有主密钥，导致已保存的 API Key 读不出来，对话和拍档群聊里配置好的模型都会报「missing or wrong API key」。现已恢复使用数据目录里的原主密钥，升级后已保存的 API Key 自动恢复，无需重新填写。
-- **v0.3.11 期间填的 Key 和主机也能找回**：v0.3.11 把主密钥存进了系统凭据库，读取前需要你同意，所以启动时不会自动读取。受影响的用户第一次启动时会看到一个说明窗口，点「找回」后才读取：macOS 会弹一次钥匙串授权，点「允许」即可找回；Windows 从凭据管理器读取，不会弹窗；Linux 从系统密钥环读取，密钥环上锁时按提示解锁（没有系统密钥环的机器当时把主密钥存在数据目录里，不受影响）。选「稍后」或在授权窗口点了拒绝，数据原样留着，随时可以在「设置 › 模型」再点「找回」。需要改写的文件会先备份，再改用数据目录里的主密钥重新加密；写不进数据目录（比如磁盘满了）时什么都不改，处理好后再点「找回」。网页搜索、MCP 的密钥会跟着一起找回；如果 v0.3.11 里只填过这些，不会出现「找回」，需要重新填写。
-- **SSH 主机两边合并**：同一原因下 SSH 主机库被误当成损坏挪到了 .bad 备份。现在会把 v0.3.11 前后的主机库合并，两边的主机都在；同一台主机（同一条记录，或用户、地址、端口和跳板机都相同）保留最近改过的那份，合并后提示一次找回了几台主机。解不开的备份原样保留，合并过的备份改名为 .merged。
-- **读不出的 Key 不删，并点名提示**：Key 解不开时会保护起来，保存其他设置也不会把它删掉；设置 › 模型会写明哪几个供应商的 Key 读不出来，能找回时给出「找回」按钮，确定找不回时才提示重新填写。
+### 已保存的 API Key 与 SSH 主机
+- **修复配置好的模型报「鉴权失败（401）」**：v0.3.11 把密钥库主密钥改存到系统钥匙串，却没有迁移原有主密钥，导致已保存的 API Key 读不出来，对话和拍档群聊里配置好的模型都会报「missing or wrong API key」。现已恢复使用数据目录里的原主密钥，v0.3.11 之前保存的 API Key 和 SSH 主机升级后自动恢复，无需重新填写。
+- v0.3.11 期间填写或修改的 API Key、添加的 SSH 主机读不出来，需要重新填写。
 
 ### 菜单与权限设置
 - **右键菜单悬停改成中性浅灰**：输入框和可选文字的右键菜单（剪切、复制、粘贴、全选）悬停时不再是蓝底白字，和其他菜单一致。
 - **「以后不再问」改成可管理的清单**：常规页新增「权限」分组，放「默认权限模式」和「以后不再问」。这一行只显示记住了几项，点「管理」打开完整清单：按网站、文件、命令、其他分组，用「访问 github.com」「读取 Downloads」这样的说法代替原始记录；路径以 ~ 开头、过长时省略中段（悬停看完整路径），并注明授权给了谁：Plume 自己、哪个插件或哪个 MCP 服务。授权多时可以搜索，「全部撤销」会先确认。
 
 <!-- lang:en -->
-### Saved API Keys & SSH Hosts Restored
-- **Fixed "auth failed (401)" on configured models**: v0.3.11 moved the vault master key to the system keychain without migrating the existing key, so saved API keys could not be read and configured models failed with "missing or wrong API key" in chats and Partners groups. Plume uses the original master key in the data folder again, so saved API keys come back automatically after updating, with nothing to re-enter.
-- **Keys and hosts added on v0.3.11 come back too**: v0.3.11 kept the master key in the system credential store, and reading it needs your permission, so Plume doesn't read it at startup. If you're affected, the first launch shows a short explanation, and Plume reads the key only after you click Recover. On macOS you'll see a one-time Keychain prompt; choose Allow to recover. Windows reads it from Credential Manager without a prompt. Linux reads it from the system keyring, so unlock the keyring if asked (machines without a system keyring kept the key in the data folder and aren't affected). If you choose Later or deny the prompt, nothing changes, and you can click Recover in Settings › Models any time. Files that need rewriting are backed up first, then re-encrypted with the master key in the data folder; if Plume can't write to the data folder (for example, the disk is full), nothing is changed and you can click Recover again once that's fixed. Web search and MCP keys come back along with them; if those are the only things you set up on v0.3.11, Recover won't appear and you'll need to enter them again.
-- **SSH hosts from both versions are merged**: For the same reason, the SSH host library was mistaken for corrupted and moved aside to a .bad backup. Plume now merges the libraries from before and during v0.3.11, so hosts from both are kept. For the same host (the same entry, or the same user, address, port and jump host), the most recently edited copy wins, and you'll be told once how many hosts came back. Backups it can't decrypt are left untouched, and merged ones are renamed .merged.
-- **Unreadable keys are kept and named**: A saved key that can't be decrypted is protected instead of deleted, and saving other settings won't remove it. Settings › Models names the providers whose keys can't be read, offers Recover while they may still come back, and asks you to re-enter them only when they can't.
+### Saved API Keys & SSH Hosts
+- **Fixed "auth failed (401)" on configured models**: v0.3.11 moved the vault master key to the system keychain without migrating the existing key, so saved API keys could not be read and configured models failed with "missing or wrong API key" in chats and Partners groups. Plume uses the original master key in the data folder again, so API keys and SSH hosts saved before v0.3.11 come back automatically after updating, with nothing to re-enter.
+- API keys entered or changed on v0.3.11 and SSH hosts added on v0.3.11 can't be read and need to be entered again.
 
 ### Menus & Permission Settings
 - **Neutral hover in context menus**: The context menu of text fields and selectable text (Cut, Copy, Paste, Select All) no longer highlights in blue with white text; it uses the same soft gray as every other menu.

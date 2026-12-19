@@ -92,13 +92,11 @@ type Host struct {
 	newAssistantPane    func() AssistantPane
 	sendToAssistantView func(view *state.SessionView, text string, deliver commands.Delivery) bool
 
-	mgr    atomic.Pointer[pluginui.Manager]
-	svc    atomic.Pointer[sshhost.Service]
-	closed atomic.Bool
-	// openFailed 记最近一次打开主机库失败（比如启动时数据目录读写不了）：这时主机库没打开，设置页也要留「找回」让用户修好后重试。
-	openFailed atomic.Bool
-	hostCtx    context.Context
-	cancel     context.CancelFunc
+	mgr     atomic.Pointer[pluginui.Manager]
+	svc     atomic.Pointer[sshhost.Service]
+	closed  atomic.Bool
+	hostCtx context.Context
+	cancel  context.CancelFunc
 
 	// mountedPlugins 以零互斥锁方式记录经本宿主挂载过终端的插件 ID，供 Close 时逐一停止残留 PTY 读泵。
 	mountedPlugins sync.Map
@@ -151,90 +149,6 @@ func (h *Host) Service() *sshhost.Service {
 	return h.svc.Load()
 }
 
-// hostStore 返回已打开的 SSH 主机库；服务没初始化或已关闭时为 nil。
-func (h *Host) hostStore() *sshhost.Store {
-	if svc := h.Service(); svc != nil {
-		return svc.Store()
-	}
-	return nil
-}
-
-// LockedHostBackups 返回还没并回来的挪旁主机库份数（只数文件），供找回 v0.3.11 旧主密钥的入口判断要不要提 SSH 主机库。
-// 主机库打不开时算 1 份：盘上的库这次读不了，设置页要留「找回」，用户修好权限后点一下就能重试打开并合并。
-func (h *Host) LockedHostBackups() int {
-	if st := h.hostStore(); st != nil {
-		return st.LockedBackups()
-	}
-	if h.storeOpenFailed() {
-		return 1
-	}
-	return 0
-}
-
-// HostKeyDamaged 返回主机库是否发现主密钥文件 vault.key 本身坏了：这时找回旧主密钥也并不回来，设置页不再提 SSH 主机库。
-func (h *Host) HostKeyDamaged() bool {
-	if st := h.hostStore(); st != nil {
-		return st.KeyDamaged()
-	}
-	return false
-}
-
-// storeOpenFailed 返回主机库是不是因为打开失败（而不是应用正在关闭）才没打开。
-func (h *Host) storeOpenFailed() bool {
-	return h != nil && !h.closed.Load() && h.openFailed.Load()
-}
-
-// ErrMergeNotSaved 表示挪旁的主机库并好了却没能写回（磁盘满了、没有写入权限）：备份原样留着，处理好后再点「找回」就行。
-var ErrMergeNotSaved = sshhost.ErrMergeNotSaved
-
-// ErrHostStoreUnavailable 表示主机库这时还打不开（比如数据目录读写不了），并不了挪旁的备份；修好权限后再点「找回」会重试打开。
-var ErrHostStoreUnavailable = errors.New("sshops: ssh host library is not open")
-
-// RetryHostRecovery 在用户找回 v0.3.11 的旧主密钥后，把挪旁的主机库再并一次；有变化就通知已打开的 SSH 页重新拉主机列表，
-// 免得用户回到 SSH 页还看到找回前的列表。启动时主机库没打开（比如数据目录当时读写不了）就先重试打开，用户修好权限后不用重启。
-func (h *Host) RetryHostRecovery() (sshhost.MergeResult, error) {
-	st := h.hostStore()
-	var atOpen sshhost.MergeResult
-	opened := false
-	if st == nil && h.EnsureService("") != nil {
-		if st = h.hostStore(); st != nil {
-			// 这时才打开：打开时就并好的备份也算进这次的结果（启动时没提示过），SSH 页之前拿不到主机，也要刷新。
-			atOpen, opened = st.TakeMergedHosts(), true
-		}
-	}
-	if st == nil {
-		if h == nil || h.closed.Load() {
-			return sshhost.MergeResult{}, nil
-		}
-		return sshhost.MergeResult{}, ErrHostStoreUnavailable
-	}
-	res, err := st.RetryRecovery()
-	res.Added += atOpen.Added
-	res.Updated += atOpen.Updated
-	res.Libraries += atOpen.Libraries
-	if opened || res.Added+res.Updated > 0 {
-		dispatchHostEvent(h.mgr.Load(), h.pluginRT, sshhost.Lease{PluginID: opsssh.PluginID}, "hosts", map[string]any{"refresh": true})
-	}
-	return res, err
-}
-
-// HostRecoveryPending 返回主机库有没有并好了却没能写回、备份一时读不出，或者主机库干脆没能打开的情况，
-// 供设置页留「找回」入口让用户处理好后再试。
-func (h *Host) HostRecoveryPending() bool {
-	if st := h.hostStore(); st != nil {
-		return st.RecoveryPending()
-	}
-	return h.storeOpenFailed()
-}
-
-// TakeMergedHosts 返回打开主机库时已从挪旁备份并回来、还没提示过的结果并清零。
-func (h *Host) TakeMergedHosts() sshhost.MergeResult {
-	if st := h.hostStore(); st != nil {
-		return st.TakeMergedHosts()
-	}
-	return sshhost.MergeResult{}
-}
-
 // EnsureService 幂等初始化主壳特权 SSH 宿主服务，并接通按租约定向投递的实时事件、角标与断连中继回收。
 // 使用 atomic.Pointer.CompareAndSwap 发布单例，零互斥锁；宿主关闭后拒绝新建并直接返回 nil。
 func (h *Host) EnsureService(dataDir string) *sshhost.Service {
@@ -272,10 +186,8 @@ func (h *Host) EnsureService(dataDir string) *sshhost.Service {
 	})
 	if err != nil {
 		log.Printf("sshhost init warning: %v", err)
-		h.openFailed.Store(true)
 		return nil
 	}
-	h.openFailed.Store(false)
 	if !h.svc.CompareAndSwap(nil, svc) {
 		svc.Close()
 		if h.closed.Load() {
