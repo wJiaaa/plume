@@ -38,6 +38,7 @@ type Host struct {
 	OpenURL                 func(rawURL, sessionID string, forceExternal bool) error
 	PanelFocusWithin        func() bool
 	RefreshProjectConfigFor func(cwd string)
+	PermissionModeChanged   func() // 用户切档后调用：进行中的轮次改按新档位走，已弹出的审批卡按新档位重判
 	ResolveAskUser          func(id string, reply statewf.AskUserReply)
 	ResolvePlanApproval     func(id string, reply statewf.PlanReply)
 	SessionTitleByID        func(id string) string
@@ -162,6 +163,11 @@ func RequestPermissionModeChange(a *state.App, h *Host, mode agent.PermissionMod
 }
 func ResolveApproval(a *state.App, id string, dec agent.ApprovalDecision) {
 	newView(a, nil).resolveApproval(id, dec)
+}
+
+// RejudgeApprovals 在用户切档后撤下 rejudge 认定新档位下不用再问的审批卡，交回发起方按新档位重判；提问卡和计划卡不动。
+func RejudgeApprovals(a *state.App, rejudge func(sessionID string) bool) {
+	newView(a, nil).rejudgeApprovals(rejudge)
 }
 
 // ResolveApprovalWithHost 结算指定审批决策并通过 Host 回调清理对应插件请求卡片。

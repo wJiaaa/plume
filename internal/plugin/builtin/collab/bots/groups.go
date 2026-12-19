@@ -341,7 +341,7 @@ func (p *botsPlugin) launchMembers(ctx context.Context, host *pluginsdk.Host, gr
 		if err == nil {
 			var res pluginapi.SubsessionLaunchResponse
 			res, err = host.Subsessions().Launch(ctx, pluginapi.SubsessionLaunchRequest{
-				CWD: home, Owner: SessionOwnerID, Title: group + " · " + b.Name, Model: b.Model, ToolDenylist: []string{learnToolName},
+				CWD: home, Owner: SessionOwnerID, Title: b.Name + " · " + group, Model: b.Model, ToolDenylist: []string{learnToolName},
 				ApprovalScope: groupApprovalScope(groupID),
 			})
 			if err == nil && strings.TrimSpace(res.SessionID) == "" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	setproviders "plume/internal/app/settings/providers"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -21,8 +22,10 @@ import (
 
 type approvalTestModel struct {
 	step atomic.Int32
-	// command 是第一步要跑的命令，空时跑 "echo hi && touch x"；reply 按这条命令是否没跑成（被拒、被拦或出错）定收尾那句话，空时回 "denied handled"。
+	// command 是第一步要跑的命令，空时跑 "echo hi && touch x"；more 是之后每一步再跑的一条；
+	// reply 按最后一条命令是否没跑成（被拒、被拦或出错）定收尾那句话，空时回 "denied handled"。
 	command string
+	more    []string
 	reply   func(failed bool) string
 }
 
@@ -31,15 +34,17 @@ func (m *approvalTestModel) Stream(ctx context.Context, history []llm.Message, o
 }
 
 func (m *approvalTestModel) StreamWithOptions(_ context.Context, history []llm.Message, _ llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
-	if m.step.Add(1) == 1 {
+	if n := int(m.step.Add(1)); n <= 1+len(m.more) {
 		cmd := m.command
-		if cmd == "" {
+		if n > 1 {
+			cmd = m.more[n-2]
+		} else if cmd == "" {
 			cmd = "echo hi && touch x"
 		}
 		in, _ := json.Marshal(map[string]any{"command": cmd})
 		return llm.Message{
 			Role:       llm.RoleAssistant,
-			Content:    []llm.Content{{Type: "tool_use", ID: "call-approval-1", Name: "bash", Input: in}},
+			Content:    []llm.Content{{Type: "tool_use", ID: "call-approval-" + strconv.Itoa(n), Name: "bash", Input: in}},
 			StopReason: llm.StopToolUse,
 		}, nil
 	}

@@ -302,6 +302,13 @@ func (a *App) PanelScope() *PanelScope {
 	return a.panelScope
 }
 
+// PanelScopeAllProjects 报告面板此刻是否借给 key 这个作用域、且选的是「全部项目」（有项目可选但没选中哪一个）：
+// 这时文件和 Git 页没有目录可看，页面上提示去顶部选一个项目。
+func (a *App) PanelScopeAllProjects(key string) bool {
+	sc := a.PanelScope()
+	return sc != nil && key != "" && sc.Key == key && sc.Dir == "" && len(sc.Projects) > 0
+}
+
 // RefreshPanelScope 用页面新声明的项目、默认项目与会话更新同一个作用域：没手动切过项目时跟着新的默认项目走，
 // 手动选的项目被移出列表时退回默认。返回选中的目录是否变了；作用域不是 next.Key 时不动。
 func (a *App) RefreshPanelScope(next PanelScope) bool {

@@ -581,9 +581,9 @@ func (a *view) unclaimedApproval() *state.PendingApproval {
 }
 
 // renderUnclaimedApproval 按非对话页底部那条的样子画一条没人认领的请求：打不开的会话直接给整张卡，其余给一行可跳转的提示。
-func (a *view) renderUnclaimedApproval(pa *state.PendingApproval, key string, pal ui.Reader[theme.Palette]) {
+func (a *view) renderUnclaimedApproval(pa *state.PendingApproval, key, source string, pal ui.Reader[theme.Palette]) {
 	if a.isUnopenableStandaloneApproval(pa.Req.SessionID) {
-		a.renderApprovalHeadCard(nil, pa, a.approvalSourceLabel("", pa.Req.SessionID), func() int { return max(0, len(a.app.AgentRuntime.Approvals)-1) }, "", pal)
+		a.renderApprovalHeadCard(nil, pa, cmp.Or(source, a.approvalSourceLabel("", pa.Req.SessionID)), func() int { return max(0, len(a.app.AgentRuntime.Approvals)-1) }, "", pal)
 		return
 	}
 	a.renderOtherSessionApprovalBanner(key+"-banner", key+"-jump", pa, pal)
@@ -613,7 +613,7 @@ func (a *view) buildNonChatApprovalBanner() {
 	anim.FloatCardPresence("non-chat-approval-presence", targetMemo, func(k bannerKey) bool { return k.reqID != "" },
 		readRed, nil, nil, func(k bannerKey) {
 			if pa := a.findPendingApproval(k.reqID); pa != nil {
-				a.renderUnclaimedApproval(pa, "non-chat-approval", pal)
+				a.renderUnclaimedApproval(pa, "non-chat-approval", "", pal)
 			}
 		},
 	)

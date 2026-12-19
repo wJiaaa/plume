@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -256,70 +257,82 @@ func deniedSummary(blocked bool, reason, fallback string) string {
 }
 
 func checkReadApproval(ctx context.Context, tc *agent.ToolContext, toolName, rawPath string) (string, *agent.ToolOutput) {
-	dec := approval.EvaluateRead(tc.Scope, rawPath, approval.PermissionMode(tc.Permission))
-	shown := workspace.DisplayPath(tc.Scope.CWD, dec.Path)
-	if dec.Denied {
-		sum := deniedSummary(dec.Blocked, dec.Reason, locales.ToolSummaryDeniedRead(filepath.Base(shown)))
-		return "", &agent.ToolOutput{Content: dec.DenyMessage, IsError: true, Status: "denied", Summary: sum}
-	}
-	if !dec.NeedAsk {
+	for {
+		dec := approval.EvaluateRead(tc.Scope, rawPath, approval.PermissionMode(tc.Permission))
+		shown := workspace.DisplayPath(tc.Scope.CWD, dec.Path)
+		if dec.Denied {
+			sum := deniedSummary(dec.Blocked, dec.Reason, locales.ToolSummaryDeniedRead(filepath.Base(shown)))
+			return "", &agent.ToolOutput{Content: dec.DenyMessage, IsError: true, Status: "denied", Summary: sum}
+		}
+		if !dec.NeedAsk {
+			return dec.Path, nil
+		}
+		ok, err := tc.Approve(ctx, agent.ApprovalRequest{
+			ToolName:    toolName,
+			Title:       locales.ToolAskReadTitle(),
+			Summary:     shown,
+			Reason:      dec.Reason,
+			Detail:      dec.Path,
+			Subject:     dec.Subject,
+			Plugin:      dec.Plugin,
+			AllowAlways: dec.AllowAlways,
+			Rejudge:     true,
+		})
+		if errors.Is(err, agent.ErrPermissionChanged) && ctx.Err() == nil {
+			continue // 卡挂着时用户切了档：按新档位从头再判
+		}
+		if err != nil || !ok {
+			status := "denied"
+			if ctx.Err() != nil {
+				status = "stopped"
+			}
+			return "", &agent.ToolOutput{Content: "用户拒绝了读取：" + shown, IsError: true, Status: status, Summary: locales.ToolSummaryDeniedRead(filepath.Base(shown))}
+		}
 		return dec.Path, nil
 	}
-	ok, err := tc.Approve(ctx, agent.ApprovalRequest{
-		ToolName:    toolName,
-		Title:       locales.ToolAskReadTitle(),
-		Summary:     shown,
-		Reason:      dec.Reason,
-		Detail:      dec.Path,
-		Subject:     dec.Subject,
-		Plugin:      dec.Plugin,
-		AllowAlways: dec.AllowAlways,
-	})
-	if err != nil || !ok {
-		status := "denied"
-		if ctx.Err() != nil {
-			status = "stopped"
-		}
-		return "", &agent.ToolOutput{Content: "用户拒绝了读取：" + shown, IsError: true, Status: status, Summary: locales.ToolSummaryDeniedRead(filepath.Base(shown))}
-	}
-	return dec.Path, nil
 }
 
 func checkWriteApproval(ctx context.Context, tc *agent.ToolContext, toolName, rawPath, oldText, newText string) (string, *agent.ToolOutput) {
-	dec := approval.EvaluateWrite(tc.Scope, rawPath, approval.PermissionMode(tc.Permission), tc.EffectiveReadOnly)
-	shown := workspace.DisplayPath(tc.Scope.CWD, dec.Path)
-	if dec.Denied {
-		sum := deniedSummary(dec.Blocked, dec.Reason, locales.ToolSummaryDeniedEdit(filepath.Base(shown)))
-		return "", &agent.ToolOutput{Content: dec.DenyMessage, IsError: true, Status: "denied", Summary: sum}
-	}
-	if !dec.NeedAsk {
+	for {
+		dec := approval.EvaluateWrite(tc.Scope, rawPath, approval.PermissionMode(tc.Permission), tc.EffectiveReadOnly)
+		shown := workspace.DisplayPath(tc.Scope.CWD, dec.Path)
+		if dec.Denied {
+			sum := deniedSummary(dec.Blocked, dec.Reason, locales.ToolSummaryDeniedEdit(filepath.Base(shown)))
+			return "", &agent.ToolOutput{Content: dec.DenyMessage, IsError: true, Status: "denied", Summary: sum}
+		}
+		if !dec.NeedAsk {
+			return dec.Path, nil
+		}
+		title := locales.ToolAskEditTitle()
+		if toolName == "write" {
+			title = locales.ToolAskWriteTitle()
+		}
+		ok, err := tc.Approve(ctx, agent.ApprovalRequest{
+			ToolName:    toolName,
+			Title:       title,
+			Summary:     shown,
+			Reason:      dec.Reason,
+			Detail:      dec.Path,
+			DiffPath:    shown,
+			DiffOld:     oldText,
+			DiffNew:     newText,
+			Subject:     dec.Subject,
+			Plugin:      dec.Plugin,
+			AllowAlways: dec.AllowAlways,
+			Rejudge:     true,
+		})
+		if errors.Is(err, agent.ErrPermissionChanged) && ctx.Err() == nil {
+			continue // 卡挂着时用户切了档：按新档位从头再判
+		}
+		if err != nil || !ok {
+			status := "denied"
+			if ctx.Err() != nil {
+				status = "stopped"
+			}
+			return "", &agent.ToolOutput{Content: "用户拒绝了写入：" + shown, IsError: true, Status: status, Summary: locales.ToolSummaryDeniedEdit(filepath.Base(shown))}
+		}
 		return dec.Path, nil
 	}
-	title := locales.ToolAskEditTitle()
-	if toolName == "write" {
-		title = locales.ToolAskWriteTitle()
-	}
-	ok, err := tc.Approve(ctx, agent.ApprovalRequest{
-		ToolName:    toolName,
-		Title:       title,
-		Summary:     shown,
-		Reason:      dec.Reason,
-		Detail:      dec.Path,
-		DiffPath:    shown,
-		DiffOld:     oldText,
-		DiffNew:     newText,
-		Subject:     dec.Subject,
-		Plugin:      dec.Plugin,
-		AllowAlways: dec.AllowAlways,
-	})
-	if err != nil || !ok {
-		status := "denied"
-		if ctx.Err() != nil {
-			status = "stopped"
-		}
-		return "", &agent.ToolOutput{Content: "用户拒绝了写入：" + shown, IsError: true, Status: status, Summary: locales.ToolSummaryDeniedEdit(filepath.Base(shown))}
-	}
-	return dec.Path, nil
 }
 
 // isUnmaterializedChatWorkspace 判断目标路径是否恰好指向尚未惰性创建的聊天工作区根目录，

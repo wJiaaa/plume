@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	uiaction "plume/internal/ui/atoms/action"
@@ -377,7 +378,36 @@ func (a *view) requestPermissionModeChangeFor(win *state.WindowScope, paneID, si
 	if cwd := a.app.SessionCWD(sid); cwd != "" && a.host.RefreshProjectConfigFor != nil {
 		a.host.RefreshProjectConfigFor(cwd)
 	}
+	a.permissionModeChanged()
 	a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+}
+
+// permissionModeChanged 让切档立刻生效：进行中的轮次后面的调用按新档位判，已弹出的审批卡按新档位重判。
+func (a *view) permissionModeChanged() {
+	if a.host.PermissionModeChanged != nil {
+		a.host.PermissionModeChanged()
+	}
+}
+
+// rejudgeApprovals 把 rejudge 认定新档位下不用再问的审批卡撤下，回给发起方「重判」，由它按新档位从头判一次。
+func (a *view) rejudgeApprovals(rejudge func(sessionID string) bool) {
+	for i := len(a.app.AgentRuntime.Approvals) - 1; i >= 0; i-- {
+		pa := a.app.AgentRuntime.Approvals[i]
+		isToolApproval := pa.RespCh != nil && (pa.Kind == "" || pa.Kind == statewf.RequestKindApproval)
+		if !isToolApproval || rejudge == nil || !rejudge(pa.Req.SessionID) {
+			continue
+		}
+		settled := false
+		pa.SettleOnce.Do(func() { pa.Answering, settled = true, true })
+		if !settled {
+			continue
+		}
+		a.removeApprovalAt(i, pa.Req.ID)
+		select {
+		case pa.RespCh <- agent.DecisionRejudge:
+		default:
+		}
+	}
 }
 
 func (a *view) confirmEnableFullAccessFor(win *state.WindowScope) {
@@ -402,6 +432,7 @@ func (a *view) confirmEnableFullAccessFor(win *state.WindowScope) {
 	if cwd := a.app.SessionCWD(sid); cwd != "" && a.host.RefreshProjectConfigFor != nil {
 		a.host.RefreshProjectConfigFor(cwd)
 	}
+	a.permissionModeChanged()
 	a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 	a.app.PushToast(ui.Toast{Title: locales.PermFullEnabledToast()})
 }

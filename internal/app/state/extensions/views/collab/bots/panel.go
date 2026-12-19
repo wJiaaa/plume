@@ -140,6 +140,31 @@ func (ws *botsWorkspace) sessionLabel(gid, botID, dir string) string {
 	return ws.botName(botID) + " · " + ws.projectName(gid, dir)
 }
 
+// otherGroupSource 是 gid 以外的群里拍档来要处理时卡上的来源「拍档 · 群」（在项目里的再带上项目），
+// 和面板标签「拍档 · 项目」一样拍档在前；不是哪个群里拍档的会话回空，由宿主用会话标题。
+func (ws *botsWorkspace) otherGroupSource(gid, sid string) string {
+	if sid == "" {
+		return ""
+	}
+	_ = ws.groupsRev.Get()
+	for _, g := range ws.groups {
+		if g.ID == gid {
+			continue
+		}
+		for _, m := range g.Members {
+			if m.SessionID == sid {
+				return ws.botName(m.BotID) + " · " + g.Name
+			}
+			for _, ms := range m.Sessions {
+				if ms.SessionID == sid {
+					return ws.botName(m.BotID) + " · " + g.Name + " · " + ws.projectName(g.ID, ms.Dir)
+				}
+			}
+		}
+	}
+	return ""
+}
+
 // watchPanel 让右侧面板跟随当前选中的群：群页声明群的作用域，选中拍档或空状态时取消，页面卸载时也取消。
 // 在页面这一层监听，换群时直接改声明，不经过「取消」，面板不会闪一下。
 func (p *pageCtrl) watchPanel(c *ui.Context) {

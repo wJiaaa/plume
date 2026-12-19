@@ -133,6 +133,7 @@ func (a *app) wireChatHosts() {
 		OpenURL:                 a.actions.OpenURL,
 		PanelFocusWithin:        bind0HR(s, &a.panels.frame, panelframe.PanelFocusWithin),
 		RefreshProjectConfigFor: bind1H(s, &a.sidebar.projects, sidebarproj.RefreshProjectConfigFor),
+		PermissionModeChanged:   a.turns.ApplyPermissionChange,
 		ResolveAskUser:          bind2H(s, &a.turnHost, turnhost.ResolveAskUser),
 		ResolvePlanApproval:     resolvePlanApproval, SessionTitleByID: a.sessions.SessionTitleByID,
 		MatchRequestCard:   func(req stateplugins.RequestCardReq) bool { return a.extUI.MatchRequestCard(req) },

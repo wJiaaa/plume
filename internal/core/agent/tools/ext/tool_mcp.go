@@ -4,6 +4,7 @@ package ext
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -244,16 +245,6 @@ func buildMCPRunContext(bundle *Bundle, tc *agent.ToolContext) mcp.ToolRunContex
 		if tc.EffectiveReadOnly && !req.Meta.EffectiveReadOnly {
 			return mcp.ApprovalDenied, nil
 		}
-		// 只有「请求批准」出审批卡：完全访问一律放行；帮我批准放行普通调用，标注会改动或删除数据（DestructiveHint）的
-		// 交给 tc.Approve 自动拦下并把原因回给模型。
-		switch agent.NormalizePermissionMode(tc.Permission) {
-		case agent.PermissionFull:
-			return mcp.ApprovalAllowedOnce, nil
-		case agent.PermissionAuto:
-			if !req.Meta.DestructiveHint {
-				return mcp.ApprovalAllowedOnce, nil
-			}
-		}
 		var toolInput json.RawMessage
 		if len(req.ArgumentsMap) > 0 {
 			if raw, mErr := json.Marshal(req.ArgumentsMap); mErr == nil {
@@ -262,26 +253,34 @@ func buildMCPRunContext(bundle *Bundle, tc *agent.ToolContext) mcp.ToolRunContex
 		} else if trimmed := strings.TrimSpace(req.DetailJSON); strings.HasPrefix(trimmed, "{") && json.Valid([]byte(trimmed)) {
 			toolInput = json.RawMessage(trimmed)
 		}
-		// 统一经 tc.Approve（外层 WrapApprover）单次派发 PermissionRequest 钩子并强制安全护栏。
-		ok, err := tc.Approve(ctx, agent.ApprovalRequest{
-			ToolName:    req.Meta.QualifiedName,
-			Title:       req.Title,
-			Summary:     req.Title,
-			Detail:      req.DetailJSON,
-			Subject:     req.Subject,
-			Plugin:      req.Meta.PluginNamespace,
-			ToolInput:   toolInput,
-			AllowAlways: req.AllowAlways,
-		})
-		if err != nil {
-			return mcp.ApprovalDenied, err
+		for {
+			// 只有「请求批准」出审批卡：完全访问一律放行；帮我批准放行普通调用，标注会改动或删除数据（DestructiveHint）的
+			// 交给 tc.Approve 自动拦下并把原因回给模型。
+			switch agent.NormalizePermissionMode(tc.Permission) {
+			case agent.PermissionFull:
+				return mcp.ApprovalAllowedOnce, nil
+			case agent.PermissionAuto:
+				if !req.Meta.DestructiveHint {
+					return mcp.ApprovalAllowedOnce, nil
+				}
+			}
+			// 统一经 tc.Approve（外层 WrapApprover）单次派发 PermissionRequest 钩子并强制安全护栏。
+			ok, err := tc.Approve(ctx, agent.ApprovalRequest{
+				ToolName:    req.Meta.QualifiedName,
+				Title:       req.Title,
+				Summary:     req.Title,
+				Detail:      req.DetailJSON,
+				Subject:     req.Subject,
+				Plugin:      req.Meta.PluginNamespace,
+				ToolInput:   toolInput,
+				AllowAlways: req.AllowAlways,
+				Rejudge:     true,
+			})
+			if errors.Is(err, agent.ErrPermissionChanged) && ctx.Err() == nil {
+				continue // 卡挂着时用户切了档：按新档位从头再判
+			}
+			return mcpApprovalResult(ok, err)
 		}
-		if !ok {
-			return mcp.ApprovalDenied, nil
-		}
-		// 若宿主审批器选择了「以后不再问」，tc.Approve 已写入 tc.alwaysStore/会话内存；
-		// 这里返回 ApprovalAllowedOnce 避免在一次批准中重复写入两次。
-		return mcp.ApprovalAllowedOnce, nil
 	}
 
 	return mcp.ToolRunContext{
@@ -295,6 +294,18 @@ func buildMCPRunContext(bundle *Bundle, tc *agent.ToolContext) mcp.ToolRunContex
 		Approve:         approveFn,
 		OnProgress:      onProgress,
 	}
+}
+
+// mcpApprovalResult 把审批闸门的结论换成 MCP 的裁决。若宿主审批器选择了「以后不再问」，tc.Approve 已写入
+// tc.alwaysStore/会话内存；这里返回 ApprovalAllowedOnce 避免在一次批准中重复写入两次。
+func mcpApprovalResult(ok bool, err error) (mcp.ApprovalDecision, error) {
+	if err != nil {
+		return mcp.ApprovalDenied, err
+	}
+	if !ok {
+		return mcp.ApprovalDenied, nil
+	}
+	return mcp.ApprovalAllowedOnce, nil
 }
 
 func mcpResultToToolOutput(ctx context.Context, res mcp.ToolCallResult, summary string) agent.ToolOutput {

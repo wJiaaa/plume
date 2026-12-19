@@ -19,6 +19,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -380,7 +381,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		t.Fatalf("未找到提问卡选项「方案甲」")
 	}
 
-	// 1. 连续触发多次 kit.DomainPlugins 与 extraCount 增减：卡片零重建、零动画闪动、焦点不丢、角标实时变 1/2 -> 1/3 -> 1/2。
+	// 1. 连续触发多次 kit.DomainPlugins 与 extraCount 增减：卡片零重建、零动画闪动、焦点不丢、排队数实时变「还有 1 条」→「还有 2 条」→「还有 1 条」。
 	for range 3 {
 		a.Signals.Notify(kit.DomainPlugins)
 		tt.Frame()
@@ -399,8 +400,8 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	})
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	tt.Frame()
-	if !tt.HasText("1/2") {
-		t.Fatalf("追加第 2 条排队审批后提问卡应实时显示 1/2 角标，texts=%q", tt.Texts())
+	if !tt.HasText(locales.ApprovalQueuedMore(1)) {
+		t.Fatalf("追加第 2 条排队审批后提问卡应和批准卡一样实时显示「还有 1 条」，texts=%q", tt.Texts())
 	}
 	if active, _ := tt.TextInputActive(); !active {
 		t.Fatalf("extraCount 变更后提问卡自定义输入框不应丢失焦点")
@@ -414,8 +415,8 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	})
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	tt.Frame()
-	if !tt.HasText("1/3") {
-		t.Fatalf("追加第 3 条排队审批后提问卡应实时显示 1/3 角标，texts=%q", tt.Texts())
+	if !tt.HasText(locales.ApprovalQueuedMore(2)) {
+		t.Fatalf("追加第 3 条排队审批后提问卡应实时显示「还有 2 条」，texts=%q", tt.Texts())
 	}
 	if got := tt.TextInputState().Text; got != "保留草稿" {
 		t.Fatalf("提问卡草稿输入不应因排队数变更丢失，got=%q", got)
@@ -560,14 +561,14 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 		t.Fatalf("回退挂载点问答卡应正常渲染，texts=%q", tt.Texts())
 	}
 
-	// 追加排队项：角标响应显示 1/2，且不触发重建动画。
+	// 追加排队项：响应式显示「还有 1 条」，且不触发重建动画。
 	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-plan-q2", SessionID: sv.Id, ToolName: "bash", Title: "计划后审批"},
 	})
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat, kit.DomainPlugins)
 	tt.Frame()
-	if !tt.HasText("1/2") {
-		t.Fatalf("问答卡应响应式显示 1/2 排队角标，texts=%q", tt.Texts())
+	if !tt.HasText(locales.ApprovalQueuedMore(1)) {
+		t.Fatalf("问答卡应响应式显示「还有 1 条」，texts=%q", tt.Texts())
 	}
 
 	// 清空审批：验证问答卡播放多帧退场动画。

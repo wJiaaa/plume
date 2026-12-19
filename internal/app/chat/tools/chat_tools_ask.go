@@ -278,7 +278,7 @@ func (a *view) buildAskHeader(
 						}).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.TextColor(palMuted(pal)), s.SingleLine(true))
 					})
 				}
-				renderExtraCountMetaText(readExtra, func(n int) string { return fmt.Sprintf("1/%d", n+1) }, metaStyle)
+				renderExtraCountMetaText(readExtra, func(n int) string { return locales.ApprovalQueuedMore(n) }, metaStyle)
 				renderExpiryMetaText(expiryReader, metaStyle)
 			})
 		})

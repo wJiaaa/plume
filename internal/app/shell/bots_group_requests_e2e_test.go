@@ -1,12 +1,14 @@
 // bots_group_requests_e2e_test.go 在真实壳里验收拍档的请求就地处理：成员会话要批准时，主对话同款的卡出现在群输入框上方，
 // 写着是哪位拍档；点「允许一次」命令真的执行，点「拒绝」命令不跑、拍档接着回复；两位拍档同时等时一张一张排着并标出还剩几条，
 // 点消息上的「等你确认」把那位的排到最前并聚焦；拍档问用户问题、请用户确认计划也在同一处处理，计划能在群的右侧面板里打开。
-// 卡片入场、退场逐帧检查；「查看过程」打开的页签只显示用户原话、不重复出卡。完全访问和帮我批准下不出批准卡，帮我批准拦下危险命令。
+// 卡片入场、退场逐帧检查；「查看过程」打开的页签只显示用户原话、不重复出卡。完全访问和帮我批准下不出批准卡，帮我批准拦下危险命令；
+// 卡挂着时切到完全访问，各拍档按自己实际生效的档位重判。
 package shell
 
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -514,6 +516,9 @@ func TestBotsGroupApprovalFromOtherGroupAboveComposer(t *testing.T) {
 	if comp := g.composer(); allow[0].Bounds.Y+allow[0].Bounds.H > comp.Y || comp.Y != composerY {
 		t.Fatalf("别的群的请求应在输入框上方、不压住输入框：卡 %+v，输入框 %+v（原来 y=%.1f）", allow[0].Bounds, comp, composerY)
 	}
+	if !h.tester.HasText(m.ApprovalFromSource("小狐 · 发布群")) {
+		t.Fatalf("别的群的请求卡上应写「拍档 · 群」：%q", h.tester.Texts())
+	}
 	g.dump("bots-group-approval-other-group")
 
 	h.tester.ClickAt(allow[0].Bounds.Center())
@@ -563,8 +568,8 @@ func TestBotsPartnerChatShowsGroupRequestAboveComposer(t *testing.T) {
 	if len(allow) != 1 || allow[0].Bounds.Y+allow[0].Bounds.H > now.Y || now.Y != composer.Y {
 		t.Fatalf("群里的请求应在私聊输入框上方、不压住输入框：卡 %+v，输入框 %+v（原来 y=%.1f）", allow, now, composer.Y)
 	}
-	if !h.tester.HasText(m.ApprovalFromSource("审批群 · 小狐")) {
-		t.Fatalf("卡上应写明是哪个群的哪位拍档：%q", h.tester.Texts())
+	if !h.tester.HasText(m.ApprovalFromSource("小狐 · 审批群")) {
+		t.Fatalf("卡上应写明是哪位拍档、在哪个群，拍档在前：%q", h.tester.Texts())
 	}
 	g.dump("bots-dm-approval-other-group")
 
@@ -601,6 +606,46 @@ func TestBotsGroupApprovalDenySkipsCommand(t *testing.T) {
 		t.Fatal("拒绝后不应再显示「等你确认」")
 	}
 	g.dump("bots-group-approval-denied")
+}
+
+// 两位拍档的批准卡都挂着时切到完全访问：跟着全局档位走的小猫，卡消失、命令真的执行；
+// 自己设了「请求批准」的小狐按它实际生效的档位算，卡照旧留着等批准。
+func TestBotsGroupSwitchToFullAccessRejudgesPerPartner(t *testing.T) {
+	g := openApprovalGroup(t)
+	h, m := g.h, g.m
+	g.call("bots.update", map[string]any{"id": g.foxID, "permission": "ask"}, nil)
+	marker := filepath.Join(t.TempDir(), "ran.txt")
+	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+		return &approvalTestModel{command: "echo hi && printf ok > " + marker, reply: groupReply}
+	}
+	g.send("@小猫 @小狐 都跑一下")
+	g.waitCard("群输入框上方出现请求卡")
+	h.applyUntil("两位拍档都在等批准", func() bool {
+		h.tester.Frame()
+		return chattools.HasPendingApprovalForSession(&h.app.App, g.catSID) && chattools.HasPendingApprovalForSession(&h.app.App, g.foxSID)
+	})
+	h.settle()
+	switchToFullAccess(t, h, "")
+	g.waitTurnDone("小猫的卡撤下、命令跑完", g.catSID)
+	if !g.ranCommand(g.catSID) {
+		t.Fatal("切到完全访问后小猫的命令应真的执行")
+	}
+	if raw, err := os.ReadFile(marker); err != nil || string(raw) != "ok" {
+		t.Fatalf("小猫的命令应真的写出文件，got=%q err=%v", string(raw), err)
+	}
+	h.settle()
+	if !chattools.HasPendingApprovalForSession(&h.app.App, g.foxSID) || g.ranCommand(g.foxSID) {
+		t.Fatal("小狐自己设了「请求批准」，卡应照旧留着、命令不跑")
+	}
+	if all := g.buttons(m.ApprovalAllowOnce()); len(all) != 1 || h.tester.HasExactText(m.ApprovalQueuedMore(1)) {
+		t.Fatalf("应只剩小狐的一张卡、不再标剩余：允许按钮 %d 个，texts=%q", len(all), h.tester.Texts())
+	}
+	deny, ok := h.tester.AccessByRole(ui.RoleButton, m.ApprovalDeny())
+	if !ok {
+		t.Fatal("小狐的卡上应有「拒绝」")
+	}
+	h.tester.ClickAt(deny.Bounds.Center())
+	g.waitTurnDone("小狐收尾", g.foxSID)
 }
 
 // assertMonotonicShrink 断言逐帧宽度只减不增，且经历了中间帧（不是一步关上）。

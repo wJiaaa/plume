@@ -168,7 +168,7 @@ func TestGroupProjectSessionCarriesPartnerPermission(t *testing.T) {
 	for _, l := range launched(env)[base:] {
 		got[l.Title] = l.PermissionMode
 	}
-	if len(got) != 2 || got["攻关 · A · notes"] != PermissionAuto || got["攻关 · B · notes"] != "full" {
+	if len(got) != 2 || got["A · 攻关 · notes"] != PermissionAuto || got["B · 攻关 · notes"] != "full" {
 		t.Fatalf("A 的项目会话应带上它设的档位，B 跟随全局给 full：%v", got)
 	}
 
@@ -207,7 +207,7 @@ func TestGroupSessionsShareApprovalScope(t *testing.T) {
 	env.fake.finish(atHome, "你好")
 	for _, l := range launched(env)[base:] {
 		want := "bots:" + work.ID
-		if strings.HasPrefix(l.Title, "闲聊") {
+		if strings.HasSuffix(l.Title, " · 闲聊") {
 			want = "bots:" + chat.ID
 		}
 		if l.ApprovalScope != want {

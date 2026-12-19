@@ -994,6 +994,8 @@
   },
   "projectPickerLabel": "切换项目",
   "panelScopeAllProjects": "全部项目",
+  "panelScopePickProjectFiles": "在顶部选一个项目查看文件",
+  "panelScopePickProjectGit": "在顶部选一个项目查看改动",
   "panelScopeAddProject": "添加工作项目",
   "projectPickerSearchPlaceholder": "搜索项目",
   "projectPickerEmpty": "还没有项目",

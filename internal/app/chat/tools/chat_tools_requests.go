@@ -22,7 +22,7 @@ type SessionRequestsSpec struct {
 	Key string
 	// SessionIDs 列出要承接的会话；响应式，在响应式上下文里调用。
 	SessionIDs func() []string
-	// Source 返回卡片上「来自 X」里的 X；为 nil 或返回空串时不标来源。
+	// Source 返回卡片上「来自 X」里的 X；为 nil 或返回空串时不标来源。Others 接过来的别处请求也先问它，空串时用会话标题。
 	Source func(sessionID string) string
 	// Prefer 返回优先显示哪个会话的请求；响应式，为 nil 或返回空串时按请求到达的先后。
 	Prefer func() string
@@ -77,7 +77,7 @@ func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
 				// 别处的请求不在 pending 里，它到达、被认领或处理掉都只发这两路通知，这里也要订上，不然一直不刷新。
 				_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
 				if pa := a.unclaimedApproval(); pa != nil {
-					return sessionRequestsKey{reqID: pa.Req.ID, kind: pa.Kind, other: true}
+					return sessionRequestsKey{reqID: pa.Req.ID, source: source(pa.Req.SessionID), kind: pa.Kind, other: true}
 				}
 			}
 			return sessionRequestsKey{}
@@ -103,7 +103,7 @@ func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
 		anim.FloatCardPresence(spec.Key+"-presence", target, func(k sessionRequestsKey) bool { return k.reqID != "" },
 			readRed, instantExit, nil, func(k sessionRequestsKey) {
 				if pa := a.findPendingApproval(k.reqID); pa != nil && k.other {
-					a.renderUnclaimedApproval(pa, "session-requests-other", pal)
+					a.renderUnclaimedApproval(pa, "session-requests-other", k.source, pal)
 				} else if pa != nil {
 					a.renderSessionRequest(pa, k.source, extra.Get, pal)
 				}

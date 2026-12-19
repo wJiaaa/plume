@@ -4397,6 +4397,30 @@ func (msgs Messages) PanelScopeAllProjects() string {
 	return Catalog.Format(msgs.locale, "panelScopeAllProjects", nil)
 }
 
+// PanelScopePickProjectFiles says "在顶部选一个项目查看文件"
+// in the language the app shows.
+func PanelScopePickProjectFiles() string {
+	return Catalog.Say("panelScopePickProjectFiles", nil)
+}
+
+// PanelScopePickProjectFiles says "在顶部选一个项目查看文件"
+// in the language of msgs.
+func (msgs Messages) PanelScopePickProjectFiles() string {
+	return Catalog.Format(msgs.locale, "panelScopePickProjectFiles", nil)
+}
+
+// PanelScopePickProjectGit says "在顶部选一个项目查看改动"
+// in the language the app shows.
+func PanelScopePickProjectGit() string {
+	return Catalog.Say("panelScopePickProjectGit", nil)
+}
+
+// PanelScopePickProjectGit says "在顶部选一个项目查看改动"
+// in the language of msgs.
+func (msgs Messages) PanelScopePickProjectGit() string {
+	return Catalog.Format(msgs.locale, "panelScopePickProjectGit", nil)
+}
+
 // PanelScopeAddProject says "添加工作项目"
 // in the language the app shows.
 func PanelScopeAddProject() string {

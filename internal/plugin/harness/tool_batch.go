@@ -131,6 +131,7 @@ func (h *DefaultHarness) executeToolBatch(
 		}
 		start := time.Now()
 		callTC := *tc
+		callTC.SyncPermission() // 前一个调用挂卡时用户切了档，后面的调用按新档位判
 		callTC.CallID = call.ID
 		callTC.CurrentToolInput = call.Input
 		callTC.SoloToolCall = soloCall

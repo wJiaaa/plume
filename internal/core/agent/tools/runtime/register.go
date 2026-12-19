@@ -74,6 +74,17 @@ func CommandLabel(desc, command string) string {
 
 // AuthorizeCommand 为 bash 与 monitor 执行统一的审批矩阵判定与人工确认，确保两者共享同一安全防线。
 func AuthorizeCommand(ctx context.Context, tc *agent.ToolContext, toolName, command, desc string, escalate bool, reason string) (sandbox.Policy, *agent.ToolOutput) {
+	for {
+		policy, out, rejudge := authorizeCommandOnce(ctx, tc, toolName, command, desc, escalate, reason)
+		// 审批卡挂着时用户切了档：按新档位从头再判，沙箱跟着换（完全访问直接跑，帮我批准日常的跑、风险的拦下）。
+		if !rejudge {
+			return policy, out
+		}
+	}
+}
+
+// authorizeCommandOnce 按 tc 此刻的档位判一次；第三个返回值为 true 表示审批卡挂着时用户切了档，要按新档位再判。
+func authorizeCommandOnce(ctx context.Context, tc *agent.ToolContext, toolName, command, desc string, escalate bool, reason string) (sandbox.Policy, *agent.ToolOutput, bool) {
 	label := CommandLabel(desc, command)
 	dec := approval.EvaluateBash(tc.Scope, command, approval.PermissionMode(tc.Permission), tc.EffectiveReadOnly, escalate, reason)
 	if dec.Denied {
@@ -87,7 +98,7 @@ func AuthorizeCommand(ctx context.Context, tc *agent.ToolContext, toolName, comm
 			Status:  "denied",
 			Summary: summary,
 		}
-		return sandbox.Policy{}, &out
+		return sandbox.Policy{}, &out, false
 	}
 	policy := sandbox.Policy{
 		Mode:              sandbox.Mode(dec.Sandbox),
@@ -98,7 +109,7 @@ func AuthorizeCommand(ctx context.Context, tc *agent.ToolContext, toolName, comm
 		ChatWorkspaceRoot: tc.Scope.ChatWorkspaceRoot,
 	}
 	if !dec.NeedAsk {
-		return policy, nil
+		return policy, nil, false
 	}
 	askTitle := locales.ToolAskBashTitle()
 	if escalate {
@@ -113,7 +124,11 @@ func AuthorizeCommand(ctx context.Context, tc *agent.ToolContext, toolName, comm
 		Subject:     dec.Subject,
 		Plugin:      dec.Plugin,
 		AllowAlways: dec.AllowAlways,
+		Rejudge:     true,
 	})
+	if errors.Is(err, agent.ErrPermissionChanged) && ctx.Err() == nil {
+		return sandbox.Policy{}, nil, true
+	}
 	if err != nil || !ok {
 		status := "denied"
 		if ctx.Err() != nil {
@@ -125,9 +140,9 @@ func AuthorizeCommand(ctx context.Context, tc *agent.ToolContext, toolName, comm
 			Status:  status,
 			Summary: locales.ToolSummaryDeniedRun(label),
 		}
-		return sandbox.Policy{}, &out
+		return sandbox.Policy{}, &out, false
 	}
-	return policy, nil
+	return policy, nil, false
 }
 
 // StartCommandError 将沙箱或进程启动错误转为面向模型的清晰错误输出。

@@ -1,5 +1,6 @@
 // bots_group_panel_terminals_test.go 真渲染验证群面板的「后台任务」把各拍档会话开着的终端也汇总进来：标「拍档 · 项目」，
 // 前台跑着进程的默认展开并内嵌这个终端；项目跟着面板顶部的项目切换（含「全部项目」），筛选只按拍档。
+// 选「全部项目」时文件页和 Git 页只给一句去顶部选项目的提示。
 // 设置 PLUME_DUMP_BOTS_GROUP_SHOTS=<目录> 时另存右侧面板的浅深色截图，并在两个项目间来回切，各存一张文件页与 git 页。
 package shell
 
@@ -257,5 +258,28 @@ func TestBotsGroupPanelAggregatesMemberTerminals(t *testing.T) {
 	h.applyUntil("按拍档筛后只剩小狐的终端", func() bool {
 		h.tester.Frame()
 		return h.tester.HasText("小狐 · beta") && !h.tester.HasText("小猫 · alpha")
+	})
+
+	// 「全部项目」下文件页和 Git 页没有目录可看，各给一句去顶部选项目的提示；选了项目换成文件树，
+	// 再切回全部项目时提示盖过上一个项目留下的文件树。
+	panelfiles.OpenFilesPanel(&h.app.App, &h.app.panels.files)
+	h.applyUntil("全部项目下文件页提示去顶部选项目", func() bool {
+		h.tester.Frame()
+		return h.tester.HasText(m.PanelScopePickProjectFiles())
+	})
+	pickProject("beta")
+	h.applyUntil("选 beta 后文件页列出 beta 的文件", func() bool {
+		h.tester.Frame()
+		return h.tester.HasText("notes.md") && !h.tester.HasText(m.PanelScopePickProjectFiles())
+	})
+	pickProject(m.PanelScopeAllProjects())
+	h.applyUntil("切回全部项目后文件页又只剩提示", func() bool {
+		h.tester.Frame()
+		return h.tester.HasText(m.PanelScopePickProjectFiles()) && !h.tester.HasText("notes.md")
+	})
+	panelgit.OpenGitPanel(&h.app.App, &h.app.panels.git)
+	h.applyUntil("全部项目下 Git 页提示去顶部选项目", func() bool {
+		h.tester.Frame()
+		return h.tester.HasText(m.PanelScopePickProjectGit())
 	})
 }

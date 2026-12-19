@@ -324,6 +324,7 @@ func (p *pageCtrl) buildOtherRequests(id string) {
 			p.deps.Requests(pluginsurface.RequestsSpec{
 				Key:        "bots-dm-requests-" + id,
 				SessionIDs: func() []string { return nil },
+				Source:     func(sid string) string { return p.ws.otherGroupSource("", sid) },
 				Others:     true,
 			})
 		})

@@ -366,30 +366,43 @@ func (tc *ToolContext) approveDecisionWithHooks(ctx context.Context, req Approva
 	}
 
 	approved, dec, source, appErr := false, DecisionDeny, "", error(nil)
-	switch {
-	case !noAlways && !sessionScoped && preDec != ToolApproveAsk && tc.hasAlwaysAllow(req):
-		approved, dec, source = true, DecisionAlwaysAllow, "always_allow"
-	case !protected && preDec == ToolApproveAllow:
-		approved, dec, source = true, DecisionAllowOnce, "hook"
-	// 只有「请求批准」出审批卡：完全访问直接放行；帮我批准把到这里还要问人的操作自动拦下，原因回给模型。
-	case NormalizePermissionMode(tc.Permission) == PermissionFull:
-		approved, dec, source = true, DecisionAllowOnce, "full_access"
-	case NormalizePermissionMode(tc.Permission) == PermissionAuto:
-		tc.NoteAutoBlocked(approval.BlockedReason(req.Reason))
-		source = "auto_blocked"
-	case tc.approver == nil:
-		source = "unavailable"
-	default:
-		dec, appErr = tc.approver(ctx, req)
-		if appErr != nil {
-			dec, source = DecisionDeny, "error"
-		} else if dec == DecisionAlwaysAllow || dec == DecisionAllowOnce {
-			if dec == DecisionAlwaysAllow && (noAlways || !req.AllowAlways || strings.TrimSpace(req.Subject) == "") {
-				dec = DecisionAllowOnce
+	mode := NormalizePermissionMode(tc.Permission)
+	for rejudged := true; rejudged; {
+		rejudged = false
+		switch {
+		case !noAlways && !sessionScoped && preDec != ToolApproveAsk && tc.hasAlwaysAllow(req):
+			approved, dec, source = true, DecisionAlwaysAllow, "always_allow"
+		case !protected && preDec == ToolApproveAllow:
+			approved, dec, source = true, DecisionAllowOnce, "hook"
+		// 只有「请求批准」出审批卡：完全访问直接放行；帮我批准把到这里还要问人的操作自动拦下，原因回给模型。
+		case mode == PermissionFull:
+			approved, dec, source = true, DecisionAllowOnce, "full_access"
+		case mode == PermissionAuto:
+			tc.NoteAutoBlocked(approval.BlockedReason(req.Reason))
+			source = "auto_blocked"
+		case tc.approver == nil:
+			source = "unavailable"
+		default:
+			dec, appErr = tc.approver(ctx, req)
+			switch {
+			case appErr == nil && dec == DecisionRejudge && req.Rejudge:
+				// 卡挂着时用户切了档：交回发起方按新档位从头再判（命令要跟着换沙箱），不算人拒绝。
+				tc.SyncPermission()
+				return finish(false, DecisionDeny, "rejudge", ErrPermissionChanged)
+			case appErr == nil && dec == DecisionRejudge:
+				// 不会自己重判的发起方在这里按新档位再走一遍：完全访问放行，帮我批准拦下，仍是请求批准就重新出卡。
+				mode, _, _ = tc.liveMode()
+				dec, rejudged = DecisionDeny, true
+			case appErr != nil:
+				dec, source = DecisionDeny, "error"
+			case dec == DecisionAlwaysAllow || dec == DecisionAllowOnce:
+				if dec == DecisionAlwaysAllow && (noAlways || !req.AllowAlways || strings.TrimSpace(req.Subject) == "") {
+					dec = DecisionAllowOnce
+				}
+				approved, source = true, "human"
+			default:
+				dec, source = DecisionDeny, "human"
 			}
-			approved, source = true, "human"
-		} else {
-			dec, source = DecisionDeny, "human"
 		}
 	}
 

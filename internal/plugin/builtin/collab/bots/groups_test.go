@@ -466,7 +466,7 @@ func TestGroupCreateNeedsTwoMembersAndLaunchesMemberSessions(t *testing.T) {
 		t.Fatalf("群记录异常: %+v", g)
 	}
 	launches := env.fake.launches[2:] // 前两次是私聊会话
-	if len(launches) != 2 || launches[0].Title != "周会 · A" || launches[0].Owner != SessionOwnerID ||
+	if len(launches) != 2 || launches[0].Title != "A · 周会" || launches[0].Owner != SessionOwnerID ||
 		launches[0].Model != "model-A" || !strings.HasSuffix(launches[0].CWD, env.bots["A"].ID) {
 		t.Fatalf("成员会话应在各自目录、用拍档自己的模型: %+v", launches)
 	}

@@ -71,6 +71,7 @@ type Controller struct {
 	activeTurnIDs               sync.Map
 	turnSeq                     atomic.Uint64
 	pendingTransfers            sync.Map
+	livePerms                   map[string]*livePermission // 进行中轮次的实时档位，只在主线程读写
 
 	engineOnce      sync.Once
 	sessionSyncOnce sync.Once

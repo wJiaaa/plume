@@ -357,6 +357,8 @@
   "workspaceOpenGitPanelTooltip": "View and commit in Git panel ({shortcut})",
   "projectPickerLabel": "Switch project",
   "panelScopeAllProjects": "All projects",
+  "panelScopePickProjectFiles": "Pick a project at the top to see its files",
+  "panelScopePickProjectGit": "Pick a project at the top to see its changes",
   "panelScopeAddProject": "Add project",
   "projectPickerSearchPlaceholder": "Search projects",
   "projectPickerEmpty": "No projects yet",

@@ -73,6 +73,7 @@ type TurnRequest struct {
 	Permission          PermissionMode
 	PermissionTightened bool // 项目配置已收紧权限时禁止在计划批准时自动提权至 auto
 	RecomputePermission func(cwd string) (PermissionMode, bool)
+	LivePermission      func(cwd string) (PermissionMode, uint64) // 跟上用户在这一轮里切的档位：按目录回此刻的档位和切档次数，次数没变就是没切过；nil 表示整轮沿用 Permission
 	Approver            Approver
 	HumanRequester      workflow.HumanRequester
 	LaunchPlanSession   workflow.PlanSessionLauncher
@@ -168,12 +169,17 @@ func NormalizePermissionMode(mode PermissionMode) PermissionMode {
 // ApprovalDecision 是人在审批卡上的回应。
 type ApprovalDecision string
 
-// DecisionDeny、DecisionAllowOnce 与 DecisionAlwaysAllow 定义用户对工具审批请求的三种裁决结果。
+// DecisionDeny、DecisionAllowOnce 与 DecisionAlwaysAllow 定义用户对工具审批请求的三种裁决结果；
+// DecisionRejudge 不是人的回答：审批卡挂着时用户切了档位，宿主把卡撤下，交回去按新档位重判。
 const (
 	DecisionDeny        ApprovalDecision = "deny"
 	DecisionAllowOnce   ApprovalDecision = "allow_once"
 	DecisionAlwaysAllow ApprovalDecision = "always_allow"
+	DecisionRejudge     ApprovalDecision = "rejudge"
 )
+
+// ErrPermissionChanged 表示审批卡挂着时用户切了档位：tc.Permission 已换成新档位，发起方从头再判一次（只回给标了 Rejudge 的请求）。
+var ErrPermissionChanged = errors.New("agent: permission mode changed while waiting for approval")
 
 // ApprovalRequest 描述一张需要人工确认的审批卡内容。
 type ApprovalRequest struct {
@@ -195,6 +201,7 @@ type ApprovalRequest struct {
 	AllowAlways    bool            `json:"allowAlways,omitempty"`
 	IsEscalation   bool            `json:"isEscalation,omitempty"` // 显式标记提权审批，任何外层 tool.approve 钩子均不可改为放行
 	MustAskHuman   bool            `json:"mustAskHuman,omitempty"` // 显式标记强制人工确认（如凭据红线、持久化写入、高危警示），独立于提权语义且不可被钩子或永久授权绕过
+	Rejudge        bool            `json:"-"`                      // 发起方认 ErrPermissionChanged、会按新档位从头再判（命令要跟着换沙箱）；没标的由审批闸门按新档位兜底
 }
 
 // Approver 由宿主界面实现：阻塞等待人在审批卡上作答或 ctx 取消。
@@ -275,6 +282,8 @@ type ToolContext struct {
 	CurrentToolInput    json.RawMessage // 当前正在执行的工具入参（含应用 UpdatedToolInput 后的最新值）
 	UpdatedToolInput    json.RawMessage // PreToolUse 钩子改写后的工具入参（可选）
 	approver            Approver
+	livePermission      func(cwd string) (PermissionMode, uint64)
+	permissionRev       uint64 // Permission 对应的切档次数，实时来源的次数比它新才换档
 	alwaysStore         *AlwaysAllowStore
 	alwaysMu            *sync.Mutex
 	alwaysAllow         map[string]bool
@@ -339,6 +348,36 @@ func (tc *ToolContext) SetApprover(fn Approver) {
 	if tc != nil {
 		tc.approver = fn
 	}
+}
+
+// SetLivePermission 注入用户中途切档的实时来源，供脱离默认主循环的受控调用与跨包单测使用。
+func (tc *ToolContext) SetLivePermission(fn func(cwd string) (PermissionMode, uint64)) {
+	if tc != nil {
+		tc.livePermission = fn
+	}
+}
+
+// SyncPermission 让这次调用按用户此刻选的档位走：这一轮里切过档就换成新档位，返回是否换了。
+// 没切过不动，免得把计划批准时在轮内提上去的档位又改回去。
+func (tc *ToolContext) SyncPermission() bool {
+	if tc == nil {
+		return false
+	}
+	mode, rev, changed := tc.liveMode()
+	if changed {
+		tc.Permission, tc.permissionRev = mode, rev
+	}
+	return changed
+}
+
+// liveMode 读用户此刻选的档位但不改 tc：这一轮里没切过档（或没有实时来源）时回 tc.Permission。
+func (tc *ToolContext) liveMode() (PermissionMode, uint64, bool) {
+	if tc.livePermission != nil {
+		if mode, rev := tc.livePermission(tc.Scope.CWD); rev != tc.permissionRev && mode != "" {
+			return NormalizePermissionMode(mode), rev, true
+		}
+	}
+	return NormalizePermissionMode(tc.Permission), tc.permissionRev, false
 }
 
 // SetRegistry 绑定工具与钩子注册表，供独立调用 ToolContext.Approve 时感知实时生效的 tool.approve 钩子链。

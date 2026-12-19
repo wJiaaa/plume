@@ -1,5 +1,6 @@
 // permission_modes_e2e_test.go 在真实壳里验收主对话的权限档位：完全访问和帮我批准下一路不出批准卡；完全访问连数据目录也直接写，
-// 帮我批准拦下强推、下载即执行和写数据目录，工具卡写「已拦下：原因」；会话留着旧的档位覆写时输入框显示它，亲手切档后立刻按新档位跑。
+// 帮我批准拦下强推、下载即执行和写数据目录，工具卡写「已拦下：原因」；会话留着旧的档位覆写时输入框显示它，亲手切档后立刻按新档位跑；
+// 一轮进行中、批准卡挂着时切到完全访问，卡消失、命令真的执行，这一轮后面的命令也不再出卡。
 package shell
 
 import (
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	chattools "plume/internal/app/chat/tools"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
@@ -150,5 +152,67 @@ func TestMainChatComposerShowsSessionOverride(t *testing.T) {
 	}
 	if tc := c.run("echo hi && touch x"); !ranHi(tc) {
 		t.Fatalf("切到帮我批准后普通命令应直接执行：%+v", tc)
+	}
+}
+
+// switchToFullAccess 像用户一样切到完全访问：from 非空时点输入框上的权限档位（此刻显示 from）、在菜单里选「完全访问」；
+// 为空时走设置页切档的同一个入口（群输入框上没有档位）。然后在确认框里点「确认开启」。
+func switchToFullAccess(t *testing.T, h *harness, from string) {
+	t.Helper()
+	m := locales.In("zh-Hans")
+	labels := []string{m.PermFullConfirmButton()}
+	if from != "" {
+		labels = append([]string{m.PermTriggerLabel(from), m.SettingsPermissionFull()}, labels...)
+	} else {
+		chattools.RequestPermissionModeChange(&h.app.App, &h.app.chat.tools, agent.PermissionFull)
+		h.settle()
+	}
+	for _, label := range labels {
+		if err := h.tester.Click(label); err != nil {
+			t.Fatalf("切到完全访问时应能点到「%s」：%v，画面上是 %q", label, err, h.tester.Texts())
+		}
+		h.settle()
+	}
+	if h.app.Prefs.ResolvedPermissionMode() != agent.PermissionFull {
+		t.Fatalf("确认后全局档位应是完全访问，实际 %q", h.app.Prefs.ResolvedPermissionMode())
+	}
+}
+
+// TestMainChatSwitchToFullAccessMidTurn 批准卡挂着时在输入框切到完全访问：卡消失、命令真的执行（不再关在只读沙箱里），
+// 这一轮后面的命令也不再出卡。
+func TestMainChatSwitchToFullAccessMidTurn(t *testing.T) {
+	c := openModeChat(t, agent.PermissionAsk)
+	h, m := c.h, locales.In("zh-Hans")
+	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+		return &approvalTestModel{command: "echo hi && printf ok > first.txt", more: []string{"printf ok > second.txt"}, reply: groupReply}
+	}
+	h.app.turns.StartTurn(h.app.CurrentView(), "跑两条", nil, false, h.app.Models[0])
+	var cardID string
+	h.applyUntil("第一条命令出批准卡", func() bool {
+		h.tester.Frame()
+		if len(h.app.AgentRuntime.Approvals) == 0 {
+			return false
+		}
+		cardID = h.app.AgentRuntime.Approvals[0].Req.ID
+		return h.tester.HasText(m.ApprovalAllowOnce())
+	})
+	switchToFullAccess(t, h, m.SettingsPermissionAsk())
+	h.applyUntil("卡消失、这一轮收尾", func() bool {
+		h.tester.Frame()
+		for _, pa := range h.app.AgentRuntime.Approvals {
+			if pa.Req.ID != cardID {
+				t.Fatalf("切到完全访问后不应再出批准卡：%+v", pa.Req)
+			}
+		}
+		return len(h.app.AgentRuntime.Approvals) == 0 && !h.app.IsRunning(c.sid)
+	})
+	h.settle()
+	if h.tester.HasText(m.ApprovalAllowOnce()) {
+		t.Fatal("切到完全访问后批准卡应从界面上消失")
+	}
+	for _, name := range []string{"first.txt", "second.txt"} {
+		if raw, err := os.ReadFile(filepath.Join(c.dir, name)); err != nil || string(raw) != "ok" {
+			t.Fatalf("%s 应由命令真的写出，got=%q err=%v", name, string(raw), err)
+		}
 	}
 }
