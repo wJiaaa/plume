@@ -156,7 +156,7 @@ func (a *view) buildPlanPane(ref statewf.PanelTabRef) {
 		if sid := strings.TrimSpace(ref.Owner.SessionID); sid != "" {
 			return sid
 		}
-		return strings.TrimSpace(a.app.ActiveSessionID())
+		return strings.TrimSpace(a.app.PanelActiveSessionID())
 	}
 	msgCountMemo := ui.NewMemo(func() int {
 		_ = chatRev.Get()

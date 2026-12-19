@@ -303,7 +303,7 @@ func (a *view) findReusableLiveTab(sessionID string) *TabState {
 			return active
 		}
 	}
-	for _, id := range a.host.sessionTabIDs(sessionID, a.app.CurrentID) {
+	for _, id := range a.host.sessionTabIDs(sessionID, a.app.PanelSessionID()) {
 		if st := a.host.tab(id); isLiveTab(st) {
 			return st
 		}
@@ -317,7 +317,7 @@ func (a *view) openInDir(dir string) {
 	}
 	cleanDir := filepath.Clean(dir)
 	a.closePanelAddMenu()
-	sid := a.app.CurrentID
+	sid := a.app.PanelSessionID()
 	if existing := a.findReusableLiveTab(sid); existing != nil {
 		if a.host.RevealTab != nil {
 			a.host.RevealTab(sid, existing.ID)

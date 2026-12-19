@@ -84,8 +84,8 @@ func (a *view) runCommandInTerminal(raw string) {
 		return
 	}
 	a.closePanelAddMenu()
-	sid := a.app.CurrentID
-	cwd := a.app.CurrentSessionCWD()
+	sid := a.app.PanelSessionID()
+	cwd := a.app.PanelSessionCWD()
 	fallback := func() {
 		st := a.findReusableLiveTab(sid)
 		if st != nil {
@@ -168,7 +168,7 @@ func (a *view) startTerminalWithEnvAndExit(st *TabState, extraEnv map[string]str
 		if ownerSID != "" {
 			dir = a.app.SessionCWD(ownerSID)
 		} else {
-			dir = a.app.CurrentSessionCWD()
+			dir = a.app.PanelSessionCWD()
 		}
 		if dir == "" && homeDir != "" {
 			dir = homeDir

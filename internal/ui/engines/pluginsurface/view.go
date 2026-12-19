@@ -110,6 +110,23 @@ type NativeHost struct {
 	TurnTools func(key, sessionID string)
 	// Attachments 按主对话用户气泡的附件样式渲染一组本机文件（绝对路径）：图片点开看大图，其它文件点开预览。
 	Attachments func(key string, paths []string)
+	// PanelSession 声明本插件独立页显示时，主对话的右侧面板（文件、git、终端等）跟随哪个会话；传空串表示不再借用面板。
+	// 只对独立页生效；没声明的独立页不显示右侧面板。
+	PanelSession func(sessionID string)
+	// OpenPanelTab 在右侧面板打开（或聚焦）本插件某个 panel 槽位的标签页，并展开面板。
+	OpenPanelTab func(spec PanelTabSpec)
+}
+
+// PanelTabSpec 描述右侧面板里本插件 panel 槽位的一个标签页。
+type PanelTabSpec struct {
+	// Slot 是本插件清单里 panel 槽位的 ID。
+	Slot string
+	// Key 区分同一槽位的多个标签（例如按会话 ID）；同 Key 的标签只开一个，再次打开即聚焦。
+	Key string
+	// Title 是标签标题。
+	Title string
+	// Context 作为初始上下文交给该标签的插件视图（View.InitialContext）。
+	Context json.RawMessage
 }
 
 // AttachmentStripSpec 是一排待发送附件的数据与移除回调，附件用本机绝对路径表示。

@@ -289,7 +289,7 @@ func (a *view) runEnvGitCommitFlow(win *state.WindowScope, cwd string, pushAfter
 	}
 	genPlan := a.resolveCommitGenPlan(true)
 	runOneshot := a.host.RunOneshotText
-	sessionID := a.app.CurrentID
+	sessionID := a.app.PanelSessionID()
 	locale := i18n.Locale()
 	update := a.app.RT.DispatchFn()
 	if update == nil {

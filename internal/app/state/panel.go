@@ -13,6 +13,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
+	"plume/internal/core/workspace/project"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -238,3 +239,35 @@ func (a *App) OpenImageLightboxFor(paneID string, images []LightboxImage, index 
 	}
 	a.WindowForPaneID(paneID).OpenImageLightbox(paneID, images, index)
 }
+
+// SetPanelSessionOverride 让右侧面板改为跟随 sessionID（插件独立页借用面板时由组合根设置）；传空串恢复跟随当前对话。
+func (a *App) SetPanelSessionOverride(sessionID string) {
+	if a != nil {
+		a.panelSessionOverride = strings.TrimSpace(sessionID)
+	}
+}
+
+// PanelSessionID 返回右侧面板此刻跟随的会话：插件页声明了面板会话时用它，否则就是当前对话 CurrentID。
+func (a *App) PanelSessionID() string {
+	if a == nil {
+		return ""
+	}
+	if a.panelSessionOverride != "" {
+		return a.panelSessionOverride
+	}
+	return a.CurrentID
+}
+
+// PanelActiveSessionID 与 PanelSessionID 相同，但未被插件页接管时按活动窗格取会话（分屏时即聚焦的那一侧）。
+func (a *App) PanelActiveSessionID() string {
+	if a != nil && a.panelSessionOverride != "" {
+		return a.panelSessionOverride
+	}
+	return a.ActiveSessionID()
+}
+
+// PanelSessionCWD 返回右侧面板跟随的会话的工作目录，文件、git 与终端都以它为根。
+func (a *App) PanelSessionCWD() string { return a.SessionCWD(a.PanelSessionID()) }
+
+// PanelProject 返回右侧面板跟随的会话所属的项目。
+func (a *App) PanelProject() *project.Project { return a.ProjectForSession(a.PanelSessionID()) }

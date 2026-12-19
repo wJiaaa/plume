@@ -213,7 +213,7 @@ func (a *view) buildGitRepoPickerPopover(tabID int, st *TabState) {
 		_ = a.app.Signals.Watch(kit.DomainPanel)
 		return st.RepoMenuOpen && (len(st.Worktrees) > 1 || len(st.SubRepos) > 1)
 	}, overlay.PopoverHostOptions{}, func() {
-		entries := gitRepoPickerEntries(st, a.app.CurrentSessionCWD())
+		entries := gitRepoPickerEntries(st, a.app.PanelSessionCWD())
 		if len(entries) <= 1 {
 			return
 		}
@@ -363,7 +363,7 @@ func (a *view) findVisibleGitPanelForCWD(cwd string) *TabState {
 // populateEnvironmentGitHost 向环境卡片视图填充当前会话的共享 Git 快照、分支缓存与单飞安全回调。
 func (a *view) populateEnvironmentGitHost(host *envview.Host, cwd string) {
 	cwd = strings.TrimSpace(cwd)
-	hasProject := a.app.CurrentProject() != nil
+	hasProject := a.app.PanelProject() != nil
 	if !hasProject && host.SessionID != "" {
 		if ses, ok := a.app.FindSession(host.SessionID); ok && strings.TrimSpace(ses.ProjectID) != "" {
 			hasProject = true

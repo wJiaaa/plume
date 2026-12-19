@@ -119,6 +119,7 @@ func (a *app) wirePluginOpsHosts() {
 			AttachSubagentAutoReveal: func(isEnabled func() bool, openTask func(string, string)) func() {
 				return turnhost.AttachSubagentAutoRevealListener(s, a.RT, a.panelCtrl, a.panels.subagentTabs, isEnabled, openTask)
 			},
+			DeclarePageSession: a.declareRailPanelSession,
 		},
 		ResolveFilePreviewPath: func(sid, rel string) (string, error) { return capabilities.ResolveFilePreviewPath(s, sid, rel) },
 		OpenFilePreview:        bind1H(s, &a.panels.preview, panelpreview.OpenFilePreview),
@@ -240,6 +241,7 @@ func (a *app) wireWebHost() {
 func (a *app) openCollabPanelTab(req collab.PanelOpenRequest) (statewf.PanelTabRef, bool) {
 	return a.panelCtrl.Open(panelframe.OpenRequest{
 		Kind: req.Kind, Scope: req.Scope, Key: req.Key, Multiple: req.Multiple, OpenPanel: req.OpenPanel,
+		Title: req.Title, InitialBlob: req.InitialBlob,
 	})
 }
 

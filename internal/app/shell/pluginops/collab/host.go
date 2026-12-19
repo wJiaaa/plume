@@ -22,7 +22,6 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -44,38 +43,6 @@ type StartTurnFunc func(
 	model state.ComposerModel,
 	fileRefs ...llm.FileAttachment,
 ) bool
-
-// PanelLayoutSnapshot 描述指定会话右侧面板的只读标签布局摘要，避免 collab 依赖 panel/frame。
-type PanelLayoutSnapshot struct {
-	Open        bool
-	ActiveTabID int
-	Tabs        []statewf.PanelTabRef
-}
-
-// PanelOpenRequest 描述打开或聚焦右侧多实例插件面板标签的窄参数。
-type PanelOpenRequest struct {
-	Kind      state.PanelTabKind
-	Scope     statewf.PanelOwnerKey
-	Key       string
-	Multiple  bool
-	OpenPanel bool
-}
-
-// PanelBridge 由组合根注入与右侧面板/弹出窗交互的窄回调，隔离 panel/frame 与 desktop/windows 依赖。
-type PanelBridge struct {
-	CurrentScope             func() statewf.PanelOwnerKey
-	LayoutSnapshot           func(sessionID string) PanelLayoutSnapshot
-	MainTabIDsByKind         func(kind state.PanelTabKind) []int
-	RebindTabKey             func(tabID int, newKey string) bool
-	OpenTab                  func(req PanelOpenRequest) (statewf.PanelTabRef, bool)
-	TogglePanelKindShortcut  func(kind state.PanelTabKind)
-	ForceCloseMainTab        func(tabID int)
-	PopoutTabRefs            func() []statewf.PanelTabRef
-	CloseTab                 func(tabID int, force bool)
-	OpenSubagentTab          func(sessionID, taskID string) (statewf.PanelTabRef, string, bool)
-	ToggleSubagentTab        func(openTask func(sessionID, taskID string))
-	AttachSubagentAutoReveal func(isEnabled func() bool, openTask func(parentID, taskID string)) func()
-}
 
 // Deps 汇集构造协作宿主所需的共享状态、控制器与薄回调依赖。
 type Deps struct {

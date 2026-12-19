@@ -81,7 +81,7 @@ func (l *Leaf) restoreReview(ref statewf.PanelTabRef, blob json.RawMessage) erro
 			dir = strings.TrimSpace(l.v.app.SessionCWD(sid))
 		}
 		if dir == "" {
-			dir = strings.TrimSpace(l.v.app.SessionCWD(l.v.app.CurrentID))
+			dir = strings.TrimSpace(l.v.app.SessionCWD(l.v.app.PanelSessionID()))
 		}
 	}
 	if l.v.host.reviewState(ref.ID) != nil {

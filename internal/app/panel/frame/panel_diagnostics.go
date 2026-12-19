@@ -40,7 +40,7 @@ func (c *Controller) openTracePanel(sessionID string) {
 		sid = c.activeScope.SessionID
 	}
 	if sid == "" {
-		sid = c.app.CurrentID
+		sid = c.app.PanelSessionID()
 	}
 	if sid != "" {
 		c.prepareRestoredTracePanel(sid)
@@ -92,7 +92,7 @@ func (c *Controller) tasksHost(shown bool) diagpanel.TasksHost {
 	if c.app.RT != nil && c.app.RT.Data != nil && c.app.RT.Data.ScratchMgr != nil {
 		scratchRoot = c.app.RT.Data.ScratchMgr.Root()
 	}
-	curSID := func() string { return c.app.CurrentID }
+	curSID := func() string { return c.app.PanelSessionID() }
 	listJobs := func() []bgjobs.JobSnapshot {
 		if sid := curSID(); c.app.RT != nil && c.app.RT.Ext != nil && c.app.RT.Ext.BgJobs != nil && sid != "" {
 			return c.app.RT.Ext.BgJobs.List(sid)
@@ -263,7 +263,7 @@ func (c *Controller) traceSessionID() string {
 	if sid := strings.TrimSpace(c.app.AgentRuntime.TracePanel.ActiveSessionID); sid != "" {
 		return sid
 	}
-	return c.app.CurrentID
+	return c.app.PanelSessionID()
 }
 
 func (c *Controller) traceCacheVersion(sessionID string) string {

@@ -111,7 +111,7 @@ func (c *Controller) currentPanelSessionID() string {
 	if sid := strings.TrimSpace(c.activeScope.SessionID); sid != "" {
 		return sid
 	}
-	return strings.TrimSpace(c.app.ActiveSessionID())
+	return strings.TrimSpace(c.app.PanelActiveSessionID())
 }
 
 func (c *Controller) panelAvailabilityContextFor(sid string) stateplugins.PanelAvailabilityContext {
