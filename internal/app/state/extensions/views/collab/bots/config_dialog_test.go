@@ -1,0 +1,92 @@
+// config_dialog_test.go 验证配置改成弹窗：群页与私聊页头部不再有「对话/配置」分段和常驻的轨迹开关，
+// 齿轮按钮与左栏右键菜单都能打开配置弹窗，弹窗逐帧弹出、点「完成」逐帧收起后回到对话。
+package bots
+
+import (
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/pluginsurface"
+)
+
+func TestConfigDialogOpensFromHeaderAndMenuFrameByFrame(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	bridge.groups = newGroupFake(seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002"))
+	// 关掉「减弱动态效果」，弹窗的弹出、收起动效才会逐帧走。
+	e := newTraceEnv(t, bridge, host, func(string) pluginsurface.SessionTrace { return pluginsurface.SessionTrace{} }, false)
+	e.click("攻关小组")
+	ws := e.workspace()
+	if e.tt.HasText(m.BotsTabChat()) || e.tt.HasText(m.BotsFlowShow()) || e.tt.HasText(m.BotsFlowTitle()) {
+		t.Fatalf("群页头部不应再有「对话/配置」分段、轨迹开关或轨迹面板，texts=%q", e.tt.Texts())
+	}
+
+	// 齿轮按钮打开弹窗：当帧就挂上，之后几帧在做弹出动效，最终静止。
+	gear, ok := e.tt.AccessByRole(ui.RoleButton, m.BotsTabConfig())
+	if !ok {
+		t.Fatalf("群页头部应有配置按钮，texts=%q", e.tt.Texts())
+	}
+	e.tt.ClickAt(gear.Bounds.Center())
+	if !e.tt.HasText(m.CommonDone()) || !e.tt.HasText(m.BotsGroupOwner()) {
+		t.Fatalf("点配置按钮应弹出群配置弹窗，texts=%q", e.tt.Texts())
+	}
+	stepUntilIdle(t, e, "弹窗弹出")
+
+	// 点「完成」：弹窗逐帧收起后卸载，回到对话，消息流和输入框都还在。
+	if err := e.tt.Click(m.CommonDone()); err != nil {
+		t.Fatal(err)
+	}
+	stepUntilIdle(t, e, "弹窗收起")
+	if e.tt.HasText(m.CommonDone()) || ws.tab.Peek() != tabChat || !e.tt.HasText(m.BotsGroupPlaceholder("攻关小组")) {
+		t.Fatalf("点完成应关掉弹窗回到对话，tab=%d texts=%q", ws.tab.Peek(), e.tt.Texts())
+	}
+
+	// 左栏右键菜单的「配置」也能打开同一个弹窗。
+	if err := e.tt.RightClick("攻关小组"); err != nil {
+		t.Fatal(err)
+	}
+	e.settle()
+	if err := e.tt.Click(m.BotsTabConfig()); err != nil {
+		t.Fatal(err)
+	}
+	e.settle()
+	if !e.tt.HasText(m.CommonDone()) || ws.tab.Peek() != tabConfig || ws.selected.Peek() != "g000000000001" {
+		t.Fatalf("右键菜单的配置应打开群配置弹窗，texts=%q", e.tt.Texts())
+	}
+	// 焦点在群名输入框里、名字没改过时，Esc 直接关弹窗。
+	e.tt.Key(0, ui.KeyEscape)
+	stepUntilIdle(t, e, "Esc 收起")
+	if e.tt.HasText(m.CommonDone()) {
+		t.Fatalf("Esc 应关掉配置弹窗，texts=%q", e.tt.Texts())
+	}
+
+	// 私聊页同样没有分段，配置也在弹窗里。
+	e.click("小猫")
+	if e.tt.HasText(m.BotsTabChat()) {
+		t.Fatalf("私聊页头部不应再有「对话/配置」分段，texts=%q", e.tt.Texts())
+	}
+	e.clickAccess(ui.RoleButton, m.BotsTabConfig())
+	if !e.tt.HasText(m.CommonDone()) || !e.tt.HasText(m.BotsDeleteAgent()) {
+		t.Fatalf("私聊页的配置按钮应弹出拍档配置弹窗，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}
+
+// stepUntilIdle 逐帧推进，要求动效至少持续两帧且在 60 帧内停下。
+func stepUntilIdle(t *testing.T, e *botsEnv, what string) {
+	t.Helper()
+	animated := 0
+	for range 60 {
+		e.tt.Frame()
+		if !e.tt.Animating() {
+			if animated < 2 {
+				t.Fatalf("%s应逐帧过渡（至少两帧在动），实际 %d 帧", what, animated)
+			}
+			return
+		}
+		animated++
+	}
+	t.Fatalf("%s的动效 60 帧内没停下", what)
+}

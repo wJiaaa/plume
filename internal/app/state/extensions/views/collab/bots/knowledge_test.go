@@ -107,6 +107,8 @@ func TestConfigMemoryLoadsOnShowEditsAndToggles(t *testing.T) {
 	if n := bridge.count(rpcMemory); n != 0 {
 		t.Fatalf("对话页不该读取记忆，got %d", n)
 	}
+	e.tt.Resize(1100, 1600) // 配置弹窗跟窗口一样高，加高窗口让记忆区不用滚动就能点到
+	e.settle()
 	e.click("配置")
 	if n := bridge.count(rpcMemory); n != 1 || !e.tt.HasText("喜欢简短的回答") || !e.tt.HasText("1 条") {
 		t.Fatalf("切到配置页应读取一次记忆: loads=%d texts=%q", n, e.tt.Texts())

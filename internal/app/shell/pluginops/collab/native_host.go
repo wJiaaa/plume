@@ -65,6 +65,13 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 	if open := a.Host.OpenFileDialog; open != nil {
 		out.PickFiles = func(done func(paths []string)) { pickFiles(a, open, done) }
 	}
+	out.Projects = func() []pluginsurface.ProjectInfo {
+		_ = a.Signals.Signal(kit.DomainSidebar).Get()
+		return projectInfos(a)
+	}
+	if open := a.Host.OpenFileDialog; open != nil {
+		out.PickFolder = func(done func(path string)) { pickFolder(a, open, done) }
+	}
 	if strip := h.deps.AttachmentStrip; strip != nil {
 		out.AttachmentStrip = func(spec pluginsurface.AttachmentStripSpec) { strip(spec.Key, spec.Paths, spec.OnRemove) }
 	}
@@ -427,6 +434,26 @@ func pickFiles(a *state.App, open func(mygo.OpenDialogOptions) ([]string, error)
 		}
 		a.RT.Dispatch(func() { done(paths) })
 	}()
+}
+
+// pickFolder 在后台线程弹出选择文件夹对话框，避免阻塞 UI；选好后回到 UI 主线程交给 done。
+func pickFolder(a *state.App, open func(mygo.OpenDialogOptions) ([]string, error), done func(path string)) {
+	go func() {
+		paths, err := open(mygo.OpenDialogOptions{Title: locales.CommonChooseFolder(), Directory: true})
+		if err != nil || len(paths) == 0 || a.RT == nil {
+			return
+		}
+		a.RT.Dispatch(func() { done(paths[0]) })
+	}()
+}
+
+// projectInfos 按会话列表的顺序列出项目的标识、名称与主目录。
+func projectInfos(a *state.App) []pluginsurface.ProjectInfo {
+	out := make([]pluginsurface.ProjectInfo, 0, len(a.Projects))
+	for _, p := range a.Projects {
+		out = append(out, pluginsurface.ProjectInfo{ID: p.ID, Name: p.Name, Path: p.Path})
+	}
+	return out
 }
 
 // absolutePaths 只留本机绝对路径：附件来自插件数据，相对路径没有可靠的解析基准。

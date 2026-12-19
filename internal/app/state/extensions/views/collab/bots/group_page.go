@@ -10,7 +10,6 @@ import (
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -21,7 +20,7 @@ const (
 	narrowPageWidth = 760
 )
 
-// buildGroup 渲染选中群组：对话与设置同时挂载、按标签页隐藏，切换时保留滚动位置与草稿。
+// buildGroup 渲染选中群组：正文是消息流和输入框；配置在弹窗里，关掉弹窗就回到对话。
 func (p *pageCtrl) buildGroup(id string) {
 	ws := p.ws
 	c := ws.conv(id)
@@ -36,22 +35,22 @@ func (p *pageCtrl) buildGroup(id string) {
 	ui.Row().Key("bots-group-body-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), p.tabReveal.OpacityAttr()).Children(func() {
 		ui.Column().Key("bots-group-chat-"+id).
 			Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).
-			Hidden(func() bool { return ws.tab.Get() != tabChat || (p.flowShown() && p.narrow()) }).
+			Hidden(func() bool { return p.flowShown() && p.narrow() }).
 			Children(func() {
 				newTimeline(p, c).build()
 				newComposer(p, c).build()
 			})
 		ui.Show(p.flowShown, func() { newFlowPanel(p, c).build() })
-		ui.Column().Key("bots-group-config-"+id).
-			Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).
-			Hidden(func() bool { return ws.tab.Get() != tabConfig }).
-			Children(func() { newGroupConfig(p, id).build() })
+	})
+	ui.Show(func() bool { return ws.tab.Get() == tabConfig }, func() {
+		name := func() string { return ws.readGroup(id).Name }
+		p.buildConfigDialog("bots-gcfg-dialog-"+id, groupConfigMaxH, name, func() { newGroupConfig(p, id).build() })
 	})
 }
 
-// flowShown 报告回复进度面板此刻是否显示：只在对话页、且用户没收起时显示。
+// flowShown 报告成员详情面板此刻是否显示：只在用户点了「等待批准」查看成员时打开，收起后不再显示。
 func (p *pageCtrl) flowShown() bool {
-	return p.ws.tab.Get() == tabChat && p.ws.flowOpen.Get()
+	return p.ws.flowOpen.Get()
 }
 
 // narrow 报告主区是否窄到放不下消息和面板并排；此时面板改为占满主区。
@@ -80,31 +79,26 @@ func (p *pageCtrl) buildGroupHeader(id string, c *groupConv) {
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 			)
 		})
-		form.SegmentedOptions("bots-ghdr-tabs-"+id, ws.tab, []form.SegmentedOption{
-			{Label: locales.BotsTabChat},
-			{Label: locales.BotsTabConfig},
-		}, true)
+		// 成员详情面板只在查看「等待批准」时打开，这里只给收起钮，不再常驻开关。
+		ui.Show(ws.flowOpen.Get, func() {
+			action.IconButton(action.IconSpec{
+				Key:      "bots-ghdr-flow-" + id,
+				Icon:     icons.Workflow,
+				Label:    locales.BotsFlowHide,
+				Tooltip:  locales.BotsFlowHide,
+				Size:     28,
+				IconSize: 15,
+				OnClick:  func() { ws.flowOpen.Set(false) },
+			})
+		})
 		action.IconButton(action.IconSpec{
-			Key:  "bots-ghdr-flow-" + id,
-			Icon: icons.Workflow,
-			Label: func() string {
-				if ws.flowOpen.Get() {
-					return locales.BotsFlowHide()
-				}
-				return locales.BotsFlowShow()
-			},
-			Tooltip: func() string {
-				if ws.flowOpen.Get() {
-					return locales.BotsFlowHide()
-				}
-				return locales.BotsFlowShow()
-			},
-			Size:        28,
-			IconSize:    15,
-			HasExpanded: true,
-			Expanded:    ws.flowOpen.Get,
-			Disabled:    func() bool { return ws.tab.Get() != tabChat },
-			OnClick:     func() { ws.flowOpen.Set(!ws.flowOpen.Peek()) },
+			Key:      "bots-ghdr-config-" + id,
+			Icon:     icons.Settings,
+			Label:    locales.BotsTabConfig,
+			Tooltip:  locales.BotsTabConfig,
+			Size:     28,
+			IconSize: 15,
+			OnClick:  func() { ws.tab.Set(tabConfig) },
 		})
 	})
 }

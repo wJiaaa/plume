@@ -77,7 +77,7 @@ func secondLine(b botRecord, m sessionMeta) string {
 	return b.Description
 }
 
-// buildRowMenu 托管左栏右键菜单：拍档和群组都是置顶、静音、重命名、删除，与会话列表的菜单对齐。
+// buildRowMenu 托管左栏右键菜单：拍档和群组都是置顶、静音、配置、重命名、删除，与会话列表的菜单对齐。
 func (ctrl *sidebarCtrl) buildRowMenu() {
 	ws := ctrl.ws
 	closeMenu := func() { ctrl.menu.Set(rowMenu{}) }
@@ -97,6 +97,7 @@ func (ctrl *sidebarCtrl) buildRowMenu() {
 				setMuted:  func(v bool) { ws.patchGroup(groupPatch{ID: g.ID, Muted: &v}, nil) },
 				remove:    func() { ws.groupDelete.Set(g.ID) },
 				rename:    func() { ctrl.openRename(g.ID, g.Name) },
+				configure: func() { ws.openConfig(g.ID) },
 			}
 		} else if b, ok := ws.botByID(m.BotID); ok {
 			name = b.Name
@@ -106,6 +107,7 @@ func (ctrl *sidebarCtrl) buildRowMenu() {
 				setMuted:  func(v bool) { ws.patchBot(botPatch{ID: b.ID, Muted: &v}, nil) },
 				remove:    func() { ws.deleteTarget.Set(b.ID) },
 				rename:    func() { ctrl.openRename(b.ID, b.Name) },
+				configure: func() { ws.openConfig(b.ID) },
 			}
 		} else {
 			return
@@ -126,11 +128,11 @@ func (ctrl *sidebarCtrl) buildRowMenu() {
 	})
 }
 
-// rowActions 是左栏行菜单的四个操作，拍档与群组共用。
+// rowActions 是左栏行菜单的操作，拍档与群组共用。
 type rowActions struct {
-	pinned, muted       bool
-	setPinned, setMuted func(bool)
-	remove, rename      func()
+	pinned, muted             bool
+	setPinned, setMuted       func(bool)
+	remove, rename, configure func()
 }
 
 func (a rowActions) build(closeMenu func()) {
@@ -157,6 +159,15 @@ func (a rowActions) build(closeMenu func()) {
 		OnClick: func() {
 			closeMenu()
 			a.setMuted(!a.muted)
+		},
+	})
+	overlay.MenuItem(overlay.MenuItemSpec{
+		Key:   "bots-row-menu-config",
+		Title: locales.BotsTabConfig(),
+		Icon:  icons.Settings,
+		OnClick: func() {
+			closeMenu()
+			a.configure()
 		},
 	})
 	overlay.MenuItem(overlay.MenuItemSpec{

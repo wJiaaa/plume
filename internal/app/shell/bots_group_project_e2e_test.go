@@ -1,0 +1,150 @@
+// bots_group_project_e2e_test.go 在真实壳里验收「群绑定项目目录」：建群时绑定目录，成员会话就在这个目录里启动，
+// @ 拍档问项目情况时它在项目里干活、回复照常进群。
+package shell
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	setproviders "plume/internal/app/settings/providers"
+)
+
+func TestBotsGroupProjectDirLaunchesMembersInProject(t *testing.T) {
+	h := newHarness(t)
+	call, modelID := openBotsShell(t, h)
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, "README.md"), []byte("# demo\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	newBot := func(name, avatar string) string {
+		var res struct {
+			Bot struct {
+				ID string `json:"id"`
+			} `json:"bot"`
+		}
+		call("bots.create", map[string]any{"name": name, "avatar": avatar, "model": modelID, "memoryOff": true}, &res)
+		if res.Bot.ID == "" {
+			t.Fatalf("建拍档 %s 没拿到 ID", name)
+		}
+		return res.Bot.ID
+	}
+	fox, cat := newBot("小狐", "fox"), newBot("小猫", "cat")
+	type groupRes struct {
+		Group struct {
+			ID         string `json:"id"`
+			ProjectDir string `json:"projectDir"`
+			Members    []struct {
+				BotID     string `json:"botId"`
+				SessionID string `json:"sessionId"`
+			} `json:"members"`
+		} `json:"group"`
+	}
+	var created groupRes
+	call("bots.groups.create", map[string]any{"name": "项目群", "members": []string{fox, cat}, "owner": fox, "projectDir": project}, &created)
+	g := created.Group
+	if g.ID == "" || !samePath(g.ProjectDir, project) || len(g.Members) != 2 {
+		t.Fatalf("建群应绑定项目目录并给两位成员开会话：%+v", g)
+	}
+	for _, mem := range g.Members {
+		sum, ok := h.app.FindSession(mem.SessionID)
+		if !ok || !samePath(sum.CWD, project) {
+			t.Fatalf("成员 %s 的会话应在项目目录里启动：cwd=%q ok=%v", mem.BotID, sum.CWD, ok)
+		}
+	}
+
+	// @ 小猫问项目情况：脚本模型回一句带交接记录的话，回复进群，交接记录不进正文。
+	h.model = &scriptedModel{next: make(chan string, 1)}
+	h.model.next <- "看过了，README 写着 demo。\n\n<handoff>看了 README.md</handoff>"
+	close(h.model.next)
+	call("bots.group.send", map[string]any{"id": g.ID, "text": "@小猫 看看项目情况"}, nil)
+	deadline := time.Now().Add(8 * time.Second)
+	var reply string
+	h.applyUntil("小猫的回复进群", func() bool {
+		h.tester.Frame()
+		var msgs struct {
+			Messages []struct {
+				Author string `json:"author"`
+				Text   string `json:"text"`
+			} `json:"messages"`
+		}
+		call("bots.group.messages", map[string]any{"id": g.ID}, &msgs)
+		for _, m := range msgs.Messages {
+			if m.Author == cat && m.Text != "" {
+				reply = m.Text
+			}
+		}
+		if reply == "" && time.Now().After(deadline) {
+			t.Fatalf("等不到小猫的回复进群：%+v", msgs.Messages)
+		}
+		return reply != ""
+	})
+	if !strings.Contains(reply, "demo") || strings.Contains(reply, "handoff") {
+		t.Fatalf("回复应进群且不带交接记录：%q", reply)
+	}
+}
+
+// openBotsShell 让拍档插件就绪、测试网关给出文本模型并挂上拍档页，返回调用页面 RPC 的函数与可用的模型 ID。
+func openBotsShell(t *testing.T, h *harness) (func(method string, args any, out any), string) {
+	t.Helper()
+	pluginRT := attachContractPluginsForCollabE2E(t, h)
+	h.applyUntil("拍档插件就绪", func() bool {
+		for _, e := range pluginRT.CatalogSnapshot() {
+			if e.ID == botsPluginID {
+				return e.Phase == "ready"
+			}
+		}
+		return false
+	})
+	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	h.settle()
+	active, ok := h.app.ActiveModel()
+	if !ok {
+		t.Fatal("测试网关没给出可用的文本模型")
+	}
+	h.app.actions.OpenRailPage(botsPageSurface)
+	h.notifyAll()
+	env := &roundTripEnv{t: t, h: h, pluginRT: pluginRT}
+	var instGen string
+	var mountSeq uint64
+	if err := env.runPumped("拍档页挂载", func(ctx context.Context) error {
+		var wErr error
+		instGen, mountSeq, _, wErr = h.app.pluginUIMgr.WaitSurfaceIdentity(ctx, botsPluginID, botsPageSurface)
+		return wErr
+	}); err != nil {
+		t.Fatalf("拍档页没挂上：%v", err)
+	}
+	call := func(method string, args any, out any) {
+		t.Helper()
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := env.invokeMountedRPC(botsPluginID, instGen, mountSeq, pluginapi.UIRPCRequest{SurfaceID: botsPageSurface, Method: method, Args: raw})
+		if err != nil {
+			t.Fatalf("%s 失败：%v", method, err)
+		}
+		if out != nil {
+			if err := json.Unmarshal(res, out); err != nil {
+				t.Fatalf("%s 返回解析失败：%v %s", method, err, res)
+			}
+		}
+	}
+	return call, active.Id
+}
+
+// samePath 比较两个目录是否同一处（macOS 的临时目录经过 /private 软链接）。
+func samePath(a, b string) bool {
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	if errA != nil || errB != nil {
+		return filepath.Clean(a) == filepath.Clean(b)
+	}
+	return ra == rb
+}
