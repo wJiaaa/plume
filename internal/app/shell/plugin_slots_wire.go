@@ -81,6 +81,7 @@ func (a *app) wirePluginOpsHosts() {
 	})
 	a.collab = collab.New(collab.Deps{
 		App:        s,
+		ListRow:    sidebarrail.ListRow(s),
 		Runtime:    a.RT,
 		DataDir:    a.DataDir,
 		Sessions:   a.sessions,

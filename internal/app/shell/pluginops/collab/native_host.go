@@ -16,6 +16,7 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/assets"
 	"plume/internal/infra/locales"
@@ -26,6 +27,9 @@ const (
 	nativePreviewMaxRunes = 120
 	nativeStoreLookup     = 250 * time.Millisecond
 )
+
+// ListRowFunc 是组合根注入的侧栏会话行绘制（与主对话会话列表同款），原样转给插件视图的 NativeHost.ListRow。
+type ListRowFunc = func(pluginsurface.ListRowSpec)
 
 // NativeHost 为视图 v 构造宿主通用能力；对话窗格随调用所在的视图构建体卸载回收。须在 UI 主线程的视图构建体内调用。
 func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
@@ -40,6 +44,8 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 	out.Avatar = h.avatar
 	out.Session = func(sessionID string) pluginsurface.SessionInfo { return sessionInfo(a, owner, sessionID) }
 	out.Live = func(sessionID string) pluginsurface.SessionLive { return sessionLive(a, owner, sessionID) }
+	out.ListRow = h.deps.ListRow
+	out.Trace = func(sessionID string) pluginsurface.SessionTrace { return sessionTrace(a, owner, sessionID) }
 	out.Permission = func() string {
 		_ = a.Signals.Signal(kit.DomainSettings).Get()
 		return string(a.Prefs.ResolvedPermissionMode())
@@ -226,6 +232,59 @@ func sessionLive(a *state.App, owner, sessionID string) pluginsurface.SessionLiv
 		}
 	}
 	return live
+}
+
+// sessionTrace 读取会话此刻的执行轨迹：计划里的待办与进行中的那一步、正在调用的工具、上下文压缩。
+// 订阅对话信号与该会话的计划信号，在响应式上下文里调用会随执行推进重算；待办与主对话待办卡同一来源。
+func sessionTrace(a *state.App, owner, sessionID string) pluginsurface.SessionTrace {
+	sid := strings.TrimSpace(sessionID)
+	if a == nil || sid == "" || owner == "" {
+		return pluginsurface.SessionTrace{}
+	}
+	_ = a.Signals.Signal(kit.DomainChat).Get()
+	if _, ok := ownedSummary(a, owner, sid); !ok {
+		return pluginsurface.SessionTrace{}
+	}
+	var tr pluginsurface.SessionTrace
+	// 因为计划管理器可能还没建，先补建再订阅，否则拿到的是不会再变的临时信号。
+	a.AgentRuntime.Workflow.EnsureInit()
+	plans := a.AgentRuntime.Workflow.Plans
+	_ = plans.SessionSignal(sid).Get()
+	if plan := plans.ActivePlan(sid); plan != nil {
+		for _, st := range plan.Steps {
+			tr.Todos = append(tr.Todos, pluginsurface.TraceTodo{Title: strings.TrimSpace(st.Title), State: string(st.State)})
+			if tr.Step == "" && st.State == corewf.TodoInProgress {
+				tr.Step = cmp.Or(strings.TrimSpace(st.ActiveForm), strings.TrimSpace(st.Title))
+			}
+		}
+	}
+	view := a.Views[sid]
+	if view == nil {
+		return tr
+	}
+	// Compacting 由压缩阶段回调统一置位与清除，是唯一可信的「正在压缩」；完成的记录只取最近一次时间。
+	tr.Compacting = view.Compacting
+	for _, run := range view.CompactionRuns {
+		if run.Status == "done" {
+			tr.CompactedAt = max(tr.CompactedAt, run.At)
+		}
+	}
+	for i := len(view.Messages) - 1; i >= 0 && tr.Tool == ""; i-- {
+		msg := view.Messages[i]
+		if msg == nil {
+			continue
+		}
+		if msg.Mine {
+			break
+		}
+		for j := len(msg.ToolCalls) - 1; j >= 0; j-- {
+			if tc := msg.ToolCalls[j]; tc != nil && !tc.Done {
+				tr.Tool = tc.Name
+				break
+			}
+		}
+	}
+	return tr
 }
 
 // replyText 返回一条回复的正文；还在流式输出时读流信号，正文随之逐字更新。

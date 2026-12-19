@@ -598,8 +598,8 @@ func TestGroupSidebarRowPreviewMuteAndDelete(t *testing.T) {
 	if !e.tt.HasText(m.BotsMenuUnmute()) {
 		t.Fatalf("静音的群右键菜单应提供「取消静音」，texts=%q", e.tt.Texts())
 	}
-	if e.tt.HasText(m.SessionMenuRename()) {
-		t.Fatal("群的右键菜单不再有「重命名」")
+	if !e.tt.HasText(m.SessionMenuRename()) {
+		t.Fatal("群的右键菜单应和会话列表一样有「重命名」")
 	}
 	e.click(m.CommonDelete())
 	if !e.tt.HasText(m.BotsGroupDeleteDetail()) {

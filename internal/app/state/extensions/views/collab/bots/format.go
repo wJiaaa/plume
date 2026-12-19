@@ -1,14 +1,11 @@
-// format.go 提供「拍档」视图的纯函数：左栏排序与过滤、时间格式、状态档位、头像轮换与权限档位换算。
+// format.go 提供「拍档」视图的纯函数：左栏排序与过滤、状态档位、头像轮换与权限档位换算。
 package bots
 
 import (
 	"cmp"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
-
-	"plume/internal/infra/locales"
 )
 
 // nowFunc 供测试固定当前时间。
@@ -104,28 +101,6 @@ func sortedBotIDs(bots []botRecord, meta func(string) sessionMeta, query string)
 		out[i] = it.id
 	}
 	return out
-}
-
-// formatWhen 把 Unix 毫秒格式化为左栏时间：今天显示时分，昨天显示「昨天」，30 天内显示「N 天前」，更早显示月/日。
-func formatWhen(ms int64, now time.Time) string {
-	if ms <= 0 {
-		return ""
-	}
-	t := time.UnixMilli(ms).In(now.Location())
-	ty, tm, td := t.Date()
-	ny, nm, nd := now.Date()
-	if ty == ny && tm == nm && td == nd {
-		return t.Format("15:04")
-	}
-	days := int(time.Date(ny, nm, nd, 0, 0, 0, 0, time.UTC).Sub(time.Date(ty, tm, td, 0, 0, 0, 0, time.UTC)).Hours() / 24)
-	switch {
-	case days == 1:
-		return locales.SessionCardYesterday()
-	case days > 1 && days < 30:
-		return locales.SessionCardDaysAgo(days)
-	default:
-		return fmt.Sprintf("%d/%d", int(tm), td)
-	}
 }
 
 // nextAvatar 给新拍档分一只还没被用过的小动物；全部用过后按数量轮换。

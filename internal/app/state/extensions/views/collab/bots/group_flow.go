@@ -1,10 +1,11 @@
-// group_flow.go 渲染群对话右侧的回复进度面板：一轮一页，顶部是这一轮的那句话和进度，
-// 下面每位被叫到的成员一张卡片（模型、状态、用时、正在做什么、谁交给它的）；点卡片看该成员会话的完整过程（只读）。
+// group_flow.go 渲染群对话右侧的轨迹面板：一轮一页，顶部是这一轮的那句话和进度，下面每位被叫到的拍档一张卡片
+// （模型、状态、用时、谁交给它的，以及他此刻的待办、当前步骤、工具与上下文压缩）；点卡片看他会话的完整过程（只读）。
 package bots
 
 import (
+	"cmp"
+	"fmt"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -59,6 +61,11 @@ func (f *flowPanel) shown() (replyRound, int) {
 	return rounds[len(rounds)-1], len(rounds)
 }
 
+func (f *flowPanel) shownIdx() int {
+	_, idx := f.shown()
+	return idx
+}
+
 func (f *flowPanel) build() {
 	r := theme.Reader()
 	gid := f.c.gid
@@ -96,11 +103,7 @@ func (f *flowPanel) buildList() {
 	r := theme.Reader()
 	gid := f.c.gid
 	f.buildPager(r)
-	empty := func() bool {
-		_, idx := f.shown()
-		return idx == 0
-	}
-	ui.Show(empty, func() {
+	ui.Show(func() bool { return f.shownIdx() == 0 }, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(theme.Space24)).Children(func() {
 			ui.Icon(icons.Workflow).Style(
 				s.Width(22), s.Height(22),
@@ -129,10 +132,7 @@ func (f *flowPanel) buildList() {
 func (f *flowPanel) buildPager(r ui.Reader[theme.Palette]) {
 	gid := f.c.gid
 	step := func(d int) {
-		idx := ui.Untrack(func() int {
-			_, i := f.shown()
-			return i
-		})
+		idx := ui.Untrack(f.shownIdx)
 		rounds := f.c.rounds
 		if next := idx - 1 + d; next >= 0 && next < len(rounds) {
 			if next == len(rounds)-1 {
@@ -157,26 +157,17 @@ func (f *flowPanel) buildPager(r ui.Reader[theme.Palette]) {
 		}, func() {
 			action.IconButton(action.IconSpec{
 				Key: "bots-flow-prev-" + gid, Icon: icons.ChevronLeft, Label: locales.BotsFlowPrevRound, Size: 24, IconSize: 13,
-				Disabled: func() bool {
-					_, idx := f.shown()
-					return idx <= 1
-				},
-				OnClick: func() { step(-1) },
+				Disabled: func() bool { return f.shownIdx() <= 1 },
+				OnClick:  func() { step(-1) },
 			})
-			ui.Text(func() string {
-				_, idx := f.shown()
-				return locales.BotsFlowRound(idx, len(f.c.rounds))
-			}).Style(
+			ui.Text(func() string { return locales.BotsFlowRound(f.shownIdx(), len(f.c.rounds)) }).Style(
 				s.FontSize(theme.FontLabel), s.SingleLine(true), s.FontFeatures("tnum"),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 			)
 			action.IconButton(action.IconSpec{
 				Key: "bots-flow-next-" + gid, Icon: icons.Chevron, Label: locales.BotsFlowNextRound, Size: 24, IconSize: 13,
-				Disabled: func() bool {
-					_, idx := f.shown()
-					return idx >= len(f.c.rounds)
-				},
-				OnClick: func() { step(1) },
+				Disabled: func() bool { return f.shownIdx() >= len(f.c.rounds) },
+				OnClick:  func() { step(1) },
 			})
 		})
 	})
@@ -215,7 +206,7 @@ func (f *flowPanel) buildGoal(r ui.Reader[theme.Palette], jobs *ui.Memo[[]replyJ
 	).Children(func() {
 		ui.Text(func() string {
 			rd, _ := f.shown()
-			return firstLine(rd.Goal, 140)
+			return edgeLine(rd.Goal, false, 140)
 		}).Style(
 			s.FontSize(theme.FontSmall), s.LineHeight(1.45), s.MaxLines(3),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
@@ -385,14 +376,8 @@ func (f *flowPanel) tick() {
 
 func (f *flowPanel) buildCard(j replyJob) {
 	r := theme.Reader()
-	ws, deps := f.p.ws, f.p.deps
+	ws := f.p.ws
 	key := "bots-flow-card-" + f.c.gid + "-" + itoa(j.ID)
-	live := func() memberLive {
-		if j.State != jobRunning {
-			return memberLive{}
-		}
-		return deps.live(j.SessionID)
-	}
 	ui.Column().Key(key+"-wrap").Style(
 		s.Width(s.Fill), s.Gap(theme.Space4),
 		s.Dynamic(func() s.Attr {
@@ -438,8 +423,7 @@ func (f *flowPanel) buildCard(j replyJob) {
 			Children: func(primitive.InteractiveState) {
 				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 					f.buildCardHead(r, key, j)
-					f.buildCardBody(r, j, live)
-					f.buildCardFoot(r, j)
+					f.buildCardBody(r, j)
 				})
 			},
 		})
@@ -456,10 +440,7 @@ func (f *flowPanel) buildCardHead(r ui.Reader[theme.Palette], key string, j repl
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 			)
 			ui.Text(func() string {
-				if id := deps.meta(j.SessionID).ModelID; id != "" {
-					return deps.modelLabel(id)
-				}
-				return deps.modelLabel(ws.readRecord(j.BotID).Model)
+				return deps.modelLabel(cmp.Or(deps.meta(j.SessionID).ModelID, ws.readRecord(j.BotID).Model))
 			}).Style(
 				s.FontSize(theme.FontMicro), s.SingleLine(true),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
@@ -469,64 +450,118 @@ func (f *flowPanel) buildCardHead(r ui.Reader[theme.Palette], key string, j repl
 	})
 }
 
-// buildCardBody 显示回复中的当前动作，或回复完成后的第一行。
-func (f *flowPanel) buildCardBody(r ui.Reader[theme.Palette], j replyJob, live func() memberLive) {
-	c := f.c
-	text := func() string {
-		switch j.State {
-		case jobRunning:
-			l := live()
-			switch {
-			case l.AwaitingApproval:
-				return locales.BotsStatusAwaiting()
-			case l.Activity != "":
-				return l.Activity
-			case l.Text != "":
-				return lastLine(l.Text, 90)
+// buildCardBody 是卡片正文：回复中是这位拍档的轨迹，结束后是回复的第一行，最后是用时。轨迹只在面板里读，
+// 聊天区不依赖面板的任何状态，所以收起面板不影响聊天。
+func (f *flowPanel) buildCardBody(r ui.Reader[theme.Palette], j replyJob) {
+	c, deps := f.c, f.p.deps
+	rows := ui.NewMemoFunc(func() []traceRow {
+		var live memberLive
+		var tr pluginsurface.SessionTrace
+		if j.State == jobRunning {
+			live = deps.live(j.SessionID)
+			if deps.Trace != nil {
+				tr = deps.Trace(j.SessionID)
 			}
-			return locales.BotsJobRunning()
-		case jobQueued:
-			return ""
 		}
 		_ = c.rev.Get()
-		if m, ok := c.message(j.ReplySeq); ok && j.ReplySeq != 0 {
-			return firstLine(m.Text, 90)
+		m, _ := c.message(j.ReplySeq)
+		elapsed := ""
+		if j.StartedAt != 0 {
+			// 进行中的按当前时间算（面板每秒走一次 now），结束的按结束时间算；排队中不显示。
+			elapsed = formatDuration(max(cmp.Or(j.EndedAt, f.now.Get())-j.StartedAt, 0))
 		}
-		return ""
-	}
-	ui.Show(func() bool { return text() != "" }, func() {
-		ui.Text(text).Style(
-			s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.MaxLines(2),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-				if j.State == jobRunning && live().AwaitingApproval {
-					return cur.Accent
-				}
-				return cur.InkMuted
-			})),
-		)
-	})
+		return traceRows(j, live, tr, edgeLine(m.Text, false, 90), elapsed)
+	}, func(a, b []traceRow) bool { return slices.Equal(a, b) })
+	ui.For(rows, func(row traceRow) int { return row.i }, func(row traceRow) { buildTraceRow(r, row) })
 }
 
-func (f *flowPanel) buildCardFoot(r ui.Reader[theme.Palette], j replyJob) {
-	meta := func() string { return f.elapsed(j) }
-	ui.Show(func() bool { return meta() != "" }, func() {
-		ui.Text(meta).Style(
-			s.FontSize(theme.FontMicro), s.SingleLine(true), s.FontFeatures("tnum"),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-		)
-	})
+// traceRow 是卡片正文的一行：可选图标、文字与色调（traceMuted 等）。
+type traceRow struct {
+	i, tone int
+	icon    *ui.SVG
+	text    string
 }
 
-// elapsed 返回回复用时：进行中的按当前时间算，结束的按结束时间算；排队中不显示。
-func (f *flowPanel) elapsed(j replyJob) string {
-	if j.StartedAt == 0 {
-		return ""
+const (
+	traceMuted = iota
+	traceAccent
+	traceFaint
+	traceDanger
+	traceMeta // 用时：更小的等宽数字
+)
+
+// traceRows 把拍档此刻的实时回复和执行轨迹写成正文：进行中的那一步、正在用的工具、上下文压缩、
+// 最新一行正文和他自己的待办；排队中没有正文，结束后只剩回复的第一行；最后一行是用时。
+func traceRows(j replyJob, l memberLive, tr pluginsurface.SessionTrace, reply, elapsed string) []traceRow {
+	var rows []traceRow
+	add := func(icon *ui.SVG, text string, tone int) {
+		if text != "" {
+			rows = append(rows, traceRow{i: len(rows), icon: icon, text: text, tone: tone})
+		}
 	}
-	end := j.EndedAt
-	if end == 0 {
-		end = f.now.Get()
+	if j.State != jobRunning {
+		add(nil, reply, traceMuted)
+		add(nil, elapsed, traceMeta)
+		return rows
 	}
-	return formatDuration(time.Duration(max(end-j.StartedAt, 0)) * time.Millisecond)
+	if tr.Step != "" {
+		add(icons.ListChecks, locales.BotsTraceStep(tr.Step), traceMuted)
+	}
+	tool := tr.Tool
+	if tool != "" && l.Activity != "" && l.Activity != tool {
+		tool = locales.BotsTraceTool(tool, l.Activity)
+	}
+	add(icons.Wrench, tool, traceMuted)
+	switch {
+	case tr.Compacting:
+		add(icons.Minimize2, locales.BotsTraceCompacting(), traceMuted)
+	case tr.CompactedAt != 0 && tr.CompactedAt >= j.StartedAt:
+		add(icons.Minimize2, locales.BotsTraceCompacted(), traceMuted)
+	}
+	switch {
+	case l.AwaitingApproval:
+		add(nil, locales.BotsStatusAwaiting(), traceAccent)
+	case l.Activity != "" && tr.Tool == "":
+		add(nil, l.Activity, traceMuted)
+	case l.Text != "":
+		add(nil, edgeLine(l.Text, true, 90), traceMuted)
+	case len(rows) == 0:
+		add(nil, locales.BotsJobRunning(), traceMuted)
+	}
+	if len(tr.Todos) > 0 {
+		add(icons.ListTodo, locales.BotsTraceTodos(tr.TodosDone(), len(tr.Todos)), traceFaint)
+	}
+	for _, t := range tr.Todos {
+		look := todoLooks[t.State]
+		add(look.icon, t.Title, look.tone)
+	}
+	add(nil, elapsed, traceMeta)
+	return rows
+}
+
+// todoLooks 是待办各状态的图标与色调：未开始是空心圈，完成打勾并弱化，进行中强调，出错用警示。
+var todoLooks = map[string]traceRow{
+	"pending": {icon: icons.Circle}, "completed": {icon: icons.Check, tone: traceFaint}, "skipped": {icon: icons.Check, tone: traceFaint},
+	"in_progress": {icon: icons.Activity, tone: traceAccent}, "failed": {icon: icons.CircleAlert, tone: traceDanger},
+}
+
+// buildTraceRow 渲染正文的一行：图标对齐第一行，文字最多两行。
+func buildTraceRow(r ui.Reader[theme.Palette], row traceRow) {
+	color := func(cur theme.Palette) s.Color {
+		return [...]s.Color{cur.InkMuted, cur.Accent, cur.InkFaint, cur.Danger, cur.InkFaint}[row.tone]
+	}
+	ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space6), s.Align(s.Start)).Children(func() {
+		if row.icon != nil {
+			ui.Box().Style(s.Padding(2, 0, 0, 0), s.NoShrink(true)).Children(func() {
+				ui.Icon(row.icon).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(r, color)))
+			})
+		}
+		size := [...]float32{theme.FontCaption, theme.FontCaption, theme.FontCaption, theme.FontCaption, theme.FontMicro}[row.tone]
+		ui.Text(row.text).Style(
+			s.FontSize(size), s.LineHeight(1.4), s.MaxLines(2), s.Grow(1), s.MinWidth(0), s.FontFeatures("tnum"),
+			s.TextColor(theme.ColorOf(r, color)),
+		)
+	})
 }
 
 // buildJobState 只给排队、停止和出错写一个词；回复中和已回复不标，正文和用时已经说明了。
@@ -589,44 +624,27 @@ func (c *groupConv) job(id int64) replyJob {
 	return replyJob{}
 }
 
-func firstLine(text string, maxRunes int) string {
-	text = strings.TrimSpace(text)
-	if i := strings.IndexByte(text, '\n'); i >= 0 {
-		text = text[:i]
+// edgeLine 取正文的第一行，last 为真时取最后一行；去掉 Markdown 记号后最多 maxRunes 个字。
+func edgeLine(text string, last bool, maxRunes int) string {
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	line := plainLine(lines[0])
+	if last {
+		line = plainLine(lines[len(lines)-1])
 	}
-	return clip(plainLine(text), maxRunes)
-}
-
-func lastLine(text string, maxRunes int) string {
-	text = strings.TrimSpace(text)
-	if i := strings.LastIndexByte(text, '\n'); i >= 0 {
-		text = text[i+1:]
-	}
-	return clip(plainLine(text), maxRunes)
-}
-
-func clip(text string, maxRunes int) string {
-	if r := []rune(text); len(r) > maxRunes {
+	if r := []rune(line); len(r) > maxRunes {
 		return string(r[:maxRunes]) + "…"
 	}
-	return text
+	return line
 }
 
-// formatDuration 把用时写成「8s」「1m05s」「1h02m」。
-func formatDuration(d time.Duration) string {
-	sec := int64(d / time.Second)
+// formatDuration 把毫秒用时写成「8s」「1m05s」「1h02m」。
+func formatDuration(ms int64) string {
+	sec := ms / 1000
 	switch {
 	case sec < 60:
-		return strconv.FormatInt(sec, 10) + "s"
+		return fmt.Sprintf("%ds", sec)
 	case sec < 3600:
-		return strconv.FormatInt(sec/60, 10) + "m" + pad2(sec%60) + "s"
+		return fmt.Sprintf("%dm%02ds", sec/60, sec%60)
 	}
-	return strconv.FormatInt(sec/3600, 10) + "h" + pad2(sec%3600/60) + "m"
-}
-
-func pad2(n int64) string {
-	if n < 10 {
-		return "0" + strconv.FormatInt(n, 10)
-	}
-	return strconv.FormatInt(n, 10)
+	return fmt.Sprintf("%dh%02dm", sec/3600, sec%3600/60)
 }

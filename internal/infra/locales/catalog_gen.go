@@ -49787,37 +49787,37 @@ func (msgs Messages) BotsGroupCreateFailed(error string) string {
 	return Catalog.Format(msgs.locale, "botsGroupCreateFailed", map[string]any{"error": error})
 }
 
-// BotsFlowTitle says "回复进度"
+// BotsFlowTitle says "轨迹"
 // in the language the app shows.
 func BotsFlowTitle() string {
 	return Catalog.Say("botsFlowTitle", nil)
 }
 
-// BotsFlowTitle says "回复进度"
+// BotsFlowTitle says "轨迹"
 // in the language of msgs.
 func (msgs Messages) BotsFlowTitle() string {
 	return Catalog.Format(msgs.locale, "botsFlowTitle", nil)
 }
 
-// BotsFlowShow says "显示回复进度"
+// BotsFlowShow says "显示轨迹"
 // in the language the app shows.
 func BotsFlowShow() string {
 	return Catalog.Say("botsFlowShow", nil)
 }
 
-// BotsFlowShow says "显示回复进度"
+// BotsFlowShow says "显示轨迹"
 // in the language of msgs.
 func (msgs Messages) BotsFlowShow() string {
 	return Catalog.Format(msgs.locale, "botsFlowShow", nil)
 }
 
-// BotsFlowHide says "收起回复进度"
+// BotsFlowHide says "收起轨迹"
 // in the language the app shows.
 func BotsFlowHide() string {
 	return Catalog.Say("botsFlowHide", nil)
 }
 
-// BotsFlowHide says "收起回复进度"
+// BotsFlowHide says "收起轨迹"
 // in the language of msgs.
 func (msgs Messages) BotsFlowHide() string {
 	return Catalog.Format(msgs.locale, "botsFlowHide", nil)
@@ -50111,13 +50111,13 @@ func (msgs Messages) BotsFormerMember() string {
 	return Catalog.Format(msgs.locale, "botsFormerMember", nil)
 }
 
-// BotsFlowEmpty says "发出消息后，这里会显示每位成员的回复进度"
+// BotsFlowEmpty says "发出消息后，这里会实时显示每位拍档在做什么"
 // in the language the app shows.
 func BotsFlowEmpty() string {
 	return Catalog.Say("botsFlowEmpty", nil)
 }
 
-// BotsFlowEmpty says "发出消息后，这里会显示每位成员的回复进度"
+// BotsFlowEmpty says "发出消息后，这里会实时显示每位拍档在做什么"
 // in the language of msgs.
 func (msgs Messages) BotsFlowEmpty() string {
 	return Catalog.Format(msgs.locale, "botsFlowEmpty", nil)
@@ -50193,6 +50193,66 @@ func BotsFlowDetail(name string) string {
 // in the language of msgs.
 func (msgs Messages) BotsFlowDetail(name string) string {
 	return Catalog.Format(msgs.locale, "botsFlowDetail", map[string]any{"name": name})
+}
+
+// BotsTraceStep says "当前：{step}"
+// in the language the app shows.
+func BotsTraceStep(step string) string {
+	return Catalog.Say("botsTraceStep", map[string]any{"step": step})
+}
+
+// BotsTraceStep says "当前：{step}"
+// in the language of msgs.
+func (msgs Messages) BotsTraceStep(step string) string {
+	return Catalog.Format(msgs.locale, "botsTraceStep", map[string]any{"step": step})
+}
+
+// BotsTraceTool says "{tool}：{activity}"
+// in the language the app shows.
+func BotsTraceTool(tool string, activity string) string {
+	return Catalog.Say("botsTraceTool", map[string]any{"tool": tool, "activity": activity})
+}
+
+// BotsTraceTool says "{tool}：{activity}"
+// in the language of msgs.
+func (msgs Messages) BotsTraceTool(tool string, activity string) string {
+	return Catalog.Format(msgs.locale, "botsTraceTool", map[string]any{"tool": tool, "activity": activity})
+}
+
+// BotsTraceCompacting says "正在压缩上下文"
+// in the language the app shows.
+func BotsTraceCompacting() string {
+	return Catalog.Say("botsTraceCompacting", nil)
+}
+
+// BotsTraceCompacting says "正在压缩上下文"
+// in the language of msgs.
+func (msgs Messages) BotsTraceCompacting() string {
+	return Catalog.Format(msgs.locale, "botsTraceCompacting", nil)
+}
+
+// BotsTraceCompacted says "已压缩上下文"
+// in the language the app shows.
+func BotsTraceCompacted() string {
+	return Catalog.Say("botsTraceCompacted", nil)
+}
+
+// BotsTraceCompacted says "已压缩上下文"
+// in the language of msgs.
+func (msgs Messages) BotsTraceCompacted() string {
+	return Catalog.Format(msgs.locale, "botsTraceCompacted", nil)
+}
+
+// BotsTraceTodos says "待办 {done} / {total}"
+// in the language the app shows.
+func BotsTraceTodos(done int, total int) string {
+	return Catalog.Say("botsTraceTodos", map[string]any{"done": done, "total": total})
+}
+
+// BotsTraceTodos says "待办 {done} / {total}"
+// in the language of msgs.
+func (msgs Messages) BotsTraceTodos(done int, total int) string {
+	return Catalog.Format(msgs.locale, "botsTraceTodos", map[string]any{"done": done, "total": total})
 }
 
 // BotsJobQueued says "排队中"

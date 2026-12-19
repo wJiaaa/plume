@@ -98,10 +98,10 @@ type Deps struct {
 	ReloadSessions             func()
 	NotifyScheduledPageChanged func(payload json.RawMessage)
 	AttachmentStrip            func(key string, paths func() []string, onRemove func(path string)) // 画主对话同款附件条，转交插件原生视图
+	ListRow                    ListRowFunc
 }
 
-// HubControllerBinder 由组合根提供，在单代 CollabHub 接线确立后绑定外部控制器回调，
-// 并返回在同代仍持有所有权时执行的对称清理函数。
+// HubControllerBinder 由组合根提供，在单代 CollabHub 接线确立后绑定外部控制器回调，并返回同代仍持有所有权时执行的对称清理函数。
 type HubControllerBinder func(isActive func() bool, hub *delivery.CollabHub) func()
 
 // Host 统一持有协作域唯一的 RolePolicyStore、TaskProjection、Scheduled 定时任务宿主与运行时订阅句柄。

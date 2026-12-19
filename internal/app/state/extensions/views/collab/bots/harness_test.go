@@ -267,6 +267,7 @@ func (h *fakeHost) setMeta(sid string, m sessionMeta) {
 // native 返回宿主交给视图的通用能力；kit 是视图内部包了一层判空与默认值的同一份能力。
 func (h *fakeHost) native() pluginsurface.NativeHost {
 	return pluginsurface.NativeHost{
+		ListRow:    fakeListRow,
 		AvatarKeys: testAvatarKeys,
 		Avatar: func(key string) *ui.Bitmap {
 			if slices.Contains(testAvatarKeys, key) {

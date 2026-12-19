@@ -387,8 +387,8 @@ func TestRowMenuPinMuteAndDelete(t *testing.T) {
 			t.Fatalf("右键失败: %v", err)
 		}
 		e.settle()
-		if e.tt.HasText(m.SessionMenuRename()) {
-			t.Fatal("菜单里不再有「重命名」，改名在「配置」里")
+		if !e.tt.HasText(m.SessionMenuRename()) {
+			t.Fatal("菜单应和会话列表一样有「重命名」")
 		}
 	}
 	openMenu("Beta")
@@ -458,19 +458,6 @@ func TestChangedEventReloadsAndCloseReleases(t *testing.T) {
 }
 
 func TestPureHelpers(t *testing.T) {
-	now := time.Date(2026, 12, 17, 15, 30, 0, 0, time.Local)
-	cases := map[int64]string{
-		now.Add(-time.Hour).UnixMilli():                              "14:30",
-		time.Date(2026, 12, 16, 23, 0, 0, 0, time.Local).UnixMilli(): locales.SessionCardYesterday(),
-		time.Date(2026, 12, 12, 9, 0, 0, 0, time.Local).UnixMilli():  locales.SessionCardDaysAgo(5),
-		time.Date(2026, 10, 3, 9, 0, 0, 0, time.Local).UnixMilli():   "10/3",
-		0: "",
-	}
-	for ms, want := range cases {
-		if got := formatWhen(ms, now); got != want {
-			t.Fatalf("formatWhen(%d)=%q want %q", ms, got, want)
-		}
-	}
 	bots := []botRecord{{Avatar: "fox"}, {Avatar: "cat"}}
 	if got := nextAvatar(testAvatarKeys, bots); got != "shiba" {
 		t.Fatalf("应分到第一只没被用过的头像，got=%q", got)

@@ -97,6 +97,10 @@ type NativeHost struct {
 	PickFiles func(done func(paths []string))
 	// AttachmentStrip 按主对话输入框附件条的样子画一排待发送的本机文件：图片出缩略图、点开看大图，其他文件点开照主对话打开，悬停露出单独的移除钮。
 	AttachmentStrip func(spec AttachmentStripSpec)
+	// Trace 读会话这一轮的执行轨迹：自己的待办、进行中的那一步、正在调用的工具与上下文压缩；响应式，随执行推进重算。
+	Trace func(sessionID string) SessionTrace
+	// ListRow 画一行与主对话会话列表同款的侧栏行（底色、状态点、标题、时间、悬停「更多」与右键菜单）；数据与菜单由插件给。
+	ListRow func(spec ListRowSpec)
 }
 
 // AttachmentStripSpec 是一排待发送附件的数据与移除回调，附件用本机绝对路径表示。
@@ -137,6 +141,62 @@ type SessionLive struct {
 	Text string
 	// Failure 是这一轮出错时的原因，没出错时为空。
 	Failure string
+}
+
+// ListRowSpec 描述一行侧栏列表项：插件只给数据与回调，外观与交互由宿主按会话行统一绘制。
+type ListRowSpec struct {
+	Key       string
+	Title     func() string
+	Tooltip   func() string // 悬停提示，可空
+	Leading   func()        // 标题前的头像或图标，可空
+	Status    func() RowStatus
+	UpdatedAt func() int64      // 右侧相对时间的基准，Unix 毫秒；0 不显示
+	Selected  func() bool       // 可空
+	OnClick   func()            // 可空
+	OnMenu    func(at ui.Point) // 右键、菜单键与悬停「更多」按钮都走这里，可空
+}
+
+// RowStatus 是侧栏行状态点的含义，颜色与会话行一致。
+type RowStatus uint8
+
+const (
+	RowIdle RowStatus = iota
+	RowUnread
+	RowRunning
+	RowWaiting
+	RowFailed
+)
+
+// SessionTrace 是会话这一轮的执行轨迹，供视图展示它此刻在做什么；会话不归本插件所有或不在内存里时为零值。
+type SessionTrace struct {
+	// Todos 是会话自己的待办清单，按清单顺序；没有待办时为空。
+	Todos []TraceTodo
+	// Step 是进行中的那一步待办（有进行时说法时用它），没有时为空。
+	Step string
+	// Tool 是正在调用的工具名，没在调用工具时为空。
+	Tool string
+	// Compacting 表示正在压缩上下文。
+	Compacting bool
+	// CompactedAt 是最近一次压缩完成的时间，Unix 毫秒；没压缩过为 0。
+	CompactedAt int64
+}
+
+// TodosDone 返回待办里已完成（含跳过）的项数。
+func (t SessionTrace) TodosDone() int {
+	n := 0
+	for _, td := range t.Todos {
+		if td.State == "completed" || td.State == "skipped" {
+			n++
+		}
+	}
+	return n
+}
+
+// TraceTodo 是待办清单里的一项。
+type TraceTodo struct {
+	Title string
+	// State 是 pending、in_progress、completed、failed 或 skipped。
+	State string
 }
 
 // ChatSpec 描述一次对话窗格挂载。
