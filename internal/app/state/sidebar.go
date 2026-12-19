@@ -223,6 +223,8 @@ const (
 	HoverCardNone SidebarHoverCardKind = iota
 	HoverCardSession
 	HoverCardProject
+	// HoverCardRow 是插件侧栏行（如拍档、群组）的悬停卡片，ID 是行的 Key。
+	HoverCardRow
 )
 
 type CachedSessionStats struct {

@@ -3,7 +3,6 @@
 package bots
 
 import (
-	"cmp"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -471,27 +470,33 @@ func (ws *botsWorkspace) groupUnread(g groupRecord) bool {
 	return ok && !g.Muted && g.LastAt > at
 }
 
-// sortedGroupIDs 置顶在前，其余按最近消息时间倒序。
+// sortedGroupIDs 按左栏排序（见 compareSidebar）返回没归档的群组 ID；query 非空时只保留名称包含它的项（不区分大小写）。
 func sortedGroupIDs(groups []groupRecord, query string) []string {
+	return groupIDs(groups, query, false)
+}
+
+// archivedGroupIDs 返回已归档的群组 ID，按最近消息倒序。
+func archivedGroupIDs(groups []groupRecord, query string) []string {
+	return groupIDs(groups, query, true)
+}
+
+func groupIDs(groups []groupRecord, query string, archived bool) []string {
 	q := strings.ToLower(strings.TrimSpace(query))
-	list := make([]groupRecord, 0, len(groups))
+	list := make([]sidebarKey, 0, len(groups))
 	for _, g := range groups {
-		if q == "" || strings.Contains(strings.ToLower(g.Name), q) {
-			list = append(list, g)
+		if g.Archived != archived || (q != "" && !strings.Contains(strings.ToLower(g.Name), q)) {
+			continue
 		}
+		k := sidebarKey{id: g.ID, at: max(g.LastAt, g.CreatedAt)}
+		if !archived {
+			k.pinned, k.order = g.Pinned, g.Order
+		}
+		list = append(list, k)
 	}
-	slices.SortStableFunc(list, func(a, b groupRecord) int {
-		if a.Pinned != b.Pinned {
-			if a.Pinned {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Compare(max(b.LastAt, b.CreatedAt), max(a.LastAt, a.CreatedAt))
-	})
+	slices.SortStableFunc(list, compareSidebar)
 	ids := make([]string, len(list))
-	for i, g := range list {
-		ids[i] = g.ID
+	for i, k := range list {
+		ids[i] = k.id
 	}
 	return ids
 }

@@ -40,9 +40,13 @@ type Group struct {
 	// 或已不在群里时，由排在最前、也就是最早入群的成员接任。
 	Owner string `json:"owner,omitempty"`
 	// Concurrency 是同时回复的成员上限（1–4），0 表示默认 3。
-	Concurrency int    `json:"concurrency,omitempty"`
-	Pinned      bool   `json:"pinned,omitempty"`
-	Muted       bool   `json:"muted,omitempty"`
+	Concurrency int  `json:"concurrency,omitempty"`
+	Pinned      bool `json:"pinned,omitempty"`
+	Muted       bool `json:"muted,omitempty"`
+	// Order 是用户在左栏拖出来的位置，从 1 起；0 表示没拖过（见 bots.reorder）。
+	Order int `json:"order,omitempty"`
+	// Archived 表示收进左栏的「已归档」里，只影响左栏；用户在群里发消息时自动取消。
+	Archived    bool   `json:"archived,omitempty"`
 	CreatedAt   int64  `json:"createdAt"`
 	UpdatedAt   int64  `json:"updatedAt"`
 	LastSeq     int64  `json:"lastSeq,omitempty"`
@@ -83,6 +87,7 @@ type groupPatch struct {
 	Concurrency *int      `json:"concurrency,omitempty"`
 	Pinned      *bool     `json:"pinned,omitempty"`
 	Muted       *bool     `json:"muted,omitempty"`
+	Archived    *bool     `json:"archived,omitempty"`
 	// Projects 是整份新的工作项目列表，空列表表示不要项目；移出的项目里已开的会话留着，再加回来时接着用。
 	Projects *[]GroupProject `json:"projects,omitempty"`
 
@@ -480,6 +485,9 @@ func (in groupPatch) apply(g *Group, added []GroupMember, removed *[]GroupMember
 	}
 	if in.Muted != nil {
 		next.Muted = *in.Muted
+	}
+	if in.Archived != nil {
+		next.Archived = *in.Archived
 	}
 	*g = next
 	return nil

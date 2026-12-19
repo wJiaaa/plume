@@ -12,7 +12,11 @@ import (
 )
 
 // fakeListRow 替身宿主的 ListRow：只画可点的名称、悬停提示文字与时分，右键转给 OnMenu；外观由真宿主的会话行负责。
+// listRows 记下最近一次画出的每一行，测试借它直接调行上的拖拽、置顶与归档回调。
+var listRows = map[string]pluginsurface.ListRowSpec{}
+
 func fakeListRow(spec pluginsurface.ListRowSpec) {
+	listRows[spec.Key] = spec
 	row := primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key: spec.Key, Label: spec.Title, Tone: primitive.ToneBare, OnClick: spec.OnClick,
 		Children: func(primitive.InteractiveState) {
@@ -21,7 +25,14 @@ func fakeListRow(spec pluginsurface.ListRowSpec) {
 					spec.Leading()
 				}
 				ui.Text(spec.Title)
-				ui.Text(spec.Tooltip)
+				if spec.Tooltip != nil {
+					ui.Text(spec.Tooltip)
+				}
+				// 悬停卡片的项目与摘要直接画在行里，测试不用等卡片弹出。
+				if spec.Card != nil {
+					ui.Text(func() string { return spec.Card().Folder })
+					ui.Text(func() string { return spec.Card().Summary })
+				}
 				ui.Text(func() string {
 					if ms := spec.UpdatedAt(); ms > 0 {
 						return time.UnixMilli(ms).Format("15:04")

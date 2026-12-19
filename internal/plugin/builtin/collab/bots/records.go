@@ -46,8 +46,10 @@ type Bot struct {
 	// MemoryOff 为 true 表示用户关掉了它的记忆：不再记新的事，也不把记得的事写进指令。
 	MemoryOff bool `json:"memoryOff,omitempty"`
 	// Pinned 在左栏置顶；Muted 有新回复也不加粗提醒。两者只影响「拍档」左栏。
-	Pinned    bool   `json:"pinned,omitempty"`
-	Muted     bool   `json:"muted,omitempty"`
+	Pinned bool `json:"pinned,omitempty"`
+	Muted  bool `json:"muted,omitempty"`
+	// Order 是用户在左栏拖出来的位置，从 1 起；0 表示没拖过（见 bots.reorder）。
+	Order     int    `json:"order,omitempty"`
 	SessionID string `json:"sessionId"`
 	CreatedAt int64  `json:"createdAt"`
 	UpdatedAt int64  `json:"updatedAt"`
@@ -132,6 +134,60 @@ func (f botFields) apply(b *Bot) error {
 	}
 	*b = next
 	return nil
+}
+
+// reorderArgs 是 bots.reorder 的请求体：Kind 是 bots 或 groups，IDs 是左栏拖拽的那一段按新顺序排好的全部 ID。
+type reorderArgs struct {
+	Kind string   `json:"kind"`
+	IDs  []string `json:"ids"`
+}
+
+// maxReorderIDs 限制一次重排的 ID 数，拍档和群组都远到不了这么多。
+const maxReorderIDs = 1000
+
+// rpcReorder 按左栏拖拽后的顺序给这一段的拍档或群组写上位置（从 1 起），不在列表里的保持原样。
+func (p *botsPlugin) rpcReorder(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (map[string]bool, error) {
+	var in reorderArgs
+	if err := decodeArgs(raw, &in); err != nil {
+		return nil, err
+	}
+	if len(in.IDs) > maxReorderIDs {
+		return nil, invalid("too many ids")
+	}
+	pos := make(map[string]int, len(in.IDs))
+	for _, id := range in.IDs {
+		if id = strings.TrimSpace(id); id != "" && pos[id] == 0 {
+			n := len(pos) + 1
+			pos[id] = n
+		}
+	}
+	p.opMu.Lock()
+	defer p.opMu.Unlock()
+	switch in.Kind {
+	case "bots":
+		bots, err := p.loadRecords(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		for i := range bots {
+			if n := pos[bots[i].ID]; n > 0 {
+				bots[i].Order = n
+			}
+		}
+		return map[string]bool{"ok": true}, p.saveRecords(ctx, host, bots)
+	case "groups":
+		groups, err := p.loadGroups(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		for i := range groups {
+			if n := pos[groups[i].ID]; n > 0 {
+				groups[i].Order = n
+			}
+		}
+		return map[string]bool{"ok": true}, p.saveGroups(ctx, host, groups)
+	}
+	return nil, invalid("kind must be bots or groups")
 }
 
 // singleLine 去掉首尾空白，把换行与其他控制字符折叠为单个空格。
