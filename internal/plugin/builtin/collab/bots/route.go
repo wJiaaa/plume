@@ -1,5 +1,5 @@
-// route.go 在没人被 @ 时请群主判断该谁回答：用群主自己的模型做一次简短补全，结果记进这一轮的回复进度
-// 和安排日志；至少交给一个人，没选出人、出错或超时都由群主自己回答。核心入口为 judge。
+// route.go 在没人被 @ 时请群主判断该谁回答、各在哪个工作项目里干：用群主自己的模型做一次简短补全，结果记进这一轮的
+// 回复进度和安排日志；至少交给一个人，没选出人、出错或超时都由群主自己回答。核心入口为 judge。
 package bots
 
 import (
@@ -64,10 +64,11 @@ func (p *botsPlugin) startRouteLocked(rt *groupRuntime, round *roundState, owner
 	return ctx
 }
 
-// judge 请群主判断这一轮交给谁，再把选中的成员排进去。判断期间成员或群主可能变了，所以按现在的群记录排：
-// 选中的人都不在群里了、没选出人或判断失败，都交给现在的群主。用户停止、群被删除或进程退出时什么都不排。
+// judge 请群主判断这一轮交给谁，再把选中的成员排进去：群主给人指定了项目就在那个项目里干，否则按这一轮认出的项目落位。
+// 判断期间成员或群主可能变了，所以按现在的群记录排：选中的人都不在群里了、没选出人或判断失败，都交给现在的群主。
+// 用户停止、群被删除或进程退出时什么都不排。
 func (p *botsPlugin) judge(ctx context.Context, host *pluginsdk.Host, rt *groupRuntime, round *roundState, g Group, bots []Bot, trigger GroupMessage) {
-	picked, reason, err := p.askOwner(ctx, host, g, bots, g.owner(), trigger)
+	picked, dirs, reason, err := p.askOwner(ctx, host, g, bots, g.owner(), trigger)
 	if cur, _, gerr := p.readGroup(context.WithoutCancel(ctx), host, g.ID); gerr == nil {
 		g = cur
 	}
@@ -100,18 +101,22 @@ func (p *botsPlugin) judge(ctx context.Context, host *pluginsdk.Host, rt *groupR
 	route.Picked = picked
 	rt.noteLocked(round.seq, route, nil)
 	for _, id := range picked {
-		rt.enqueueLocked(round, g, id, trigger.Seq, AuthorUser)
+		at := g.place(id, round.target)
+		if dir, ok := dirs[id]; ok {
+			at = jobPlace{dir: dir}
+		}
+		rt.enqueueLocked(round, g, id, trigger.Seq, AuthorUser, at)
 	}
 	p.mu.Unlock()
 	p.pump(g.ID)
 	p.notify(context.WithoutCancel(ctx), host, "", EventGroupActivity, g.ID)
 }
 
-// askOwner 把成员、最近的群消息和这条新消息交给群主的模型，取回它选的成员与理由。
-func (p *botsPlugin) askOwner(ctx context.Context, host *pluginsdk.Host, g Group, bots []Bot, owner string, trigger GroupMessage) ([]string, string, error) {
+// askOwner 把成员、工作项目、最近的群消息和这条新消息交给群主的模型，取回它选的成员、给各人指定的项目与理由。
+func (p *botsPlugin) askOwner(ctx context.Context, host *pluginsdk.Host, g Group, bots []Bot, owner string, trigger GroupMessage) ([]string, map[string]string, string, error) {
 	msgs, err := p.readLog(g.ID, max(0, trigger.Seq-routeHistory-1), 0)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
 	var history []GroupMessage
 	for _, m := range msgs {
@@ -133,10 +138,10 @@ func (p *botsPlugin) askOwner(ctx context.Context, host *pluginsdk.Host, g Group
 		return callErr
 	})
 	if err != nil {
-		return nil, "", err
+		return nil, nil, "", err
 	}
-	picked, reason := parseRoute(res.Text, g, bots)
-	return picked, reason, nil
+	picked, dirs, reason := parseRoute(res.Text, g, bots)
+	return picked, dirs, reason, nil
 }
 
 // routeError 把判断失败的原因写短：超时写 RouteTimedOut 交给界面翻译，其余保留原文。
@@ -151,6 +156,13 @@ const routeSystemZH = `你是群聊「%[1]s」的群主「%[2]s」。用户在�
 - 通常只选一个最合适的成员；只有消息明确需要几个人分别回答时才多选。
 - 拿不准时选你自己。
 - 只输出一行 JSON，不要任何别的内容：{"pick":[成员编号],"reason":"一句话理由，不超过 30 个字"}`
+
+// routeProjectsZH 与 routeProjectsEN 在群里有工作项目时补在判断说明后面，教群主给人指定项目。
+const routeProjectsZH = `
+- 列了工作项目时，可以给选中的人指定在哪个项目里干：pick 里那一项写成 {"member":成员编号,"project":项目编号}；不用指定就只写成员编号。`
+
+const routeProjectsEN = `
+- When work projects are listed, you may assign a picked member to one: write that pick as {"member":member number,"project":project number}; otherwise just the member number.`
 
 const routeSystemEN = `You are "%[2]s", the owner of the group chat "%[1]s". The user posted a message in the group without @-mentioning anyone. Decide which members should answer it; you may pick yourself.
 - Usually pick the single best member; pick several only when the message clearly asks for separate answers from several members.
@@ -210,10 +222,16 @@ func routeRequest(ri routeInput) pluginsdk.ModelCompleteRequest {
 		}
 		sb.WriteString("\n")
 	}
+	if len(g.Projects) > 0 {
+		sb.WriteString(say("\nWork projects:\n", "\n工作项目：\n"))
+		for i, pr := range g.Projects {
+			fmt.Fprintf(&sb, say("%d. %s (%s)\n", "%d. %s（%s）\n"), i+1, pr.Name, pr.Dir)
+		}
+	}
 	if len(history) > 0 {
 		sb.WriteString(say("\nRecent messages:\n", "\n最近的群消息：\n"))
 		for _, m := range history {
-			sb.WriteString(in.authorName(m.Author) + say(": ", "：") + clipRunes(singleLine(m.Text), routeLineRunes) + "\n")
+			sb.WriteString(in.authorName(m.Author) + say(": ", "：") + clipRunes(singleLine(in.textOf(m)), routeLineRunes) + "\n")
 		}
 	}
 	sb.WriteString(say("\nThe user's new message:\n", "\n用户的新消息：\n"))
@@ -230,9 +248,13 @@ func routeRequest(ri routeInput) pluginsdk.ModelCompleteRequest {
 	if i := indexOfBot(bots, owner); i >= 0 {
 		ownerName, model = bots[i].Name, bots[i].Model
 	}
+	system := fmt.Sprintf(say(routeSystemEN, routeSystemZH), g.Name, ownerName)
+	if len(g.Projects) > 0 {
+		system += say(routeProjectsEN, routeProjectsZH)
+	}
 	return pluginsdk.ModelCompleteRequest{
 		Model:     model,
-		System:    fmt.Sprintf(say(routeSystemEN, routeSystemZH), g.Name, ownerName),
+		System:    system,
 		Messages:  []pluginsdk.ModelMessage{{Role: "user", Content: sb.String()}},
 		MaxTokens: routeMaxTokens,
 	}
@@ -276,31 +298,50 @@ func instructionsGist(text string) string {
 	return singleLine(strings.Join(parts, " "))
 }
 
-// parseRoute 从判断结果里取出成员：只读第一个 JSON 对象，前后多写的字不管；编号和名字（可以带 @）都认，
-// 只要群里的成员，去重并保持顺序。
-func parseRoute(text string, g Group, bots []Bot) ([]string, string) {
+// parseRoute 从判断结果里取出成员与给各人指定的项目目录：只读第一个 JSON 对象，前后多写的字不管；成员的编号和名字
+// （可以带 @）都认，只要群里的成员，去重并保持顺序；项目按编号、名字或目录认，对不上的不算。
+func parseRoute(text string, g Group, bots []Bot) ([]string, map[string]string, string) {
+	dirs := map[string]string{}
 	i := strings.Index(text, "{")
 	if i < 0 {
-		return nil, ""
+		return nil, dirs, ""
 	}
 	var out struct {
 		Pick   []json.RawMessage `json:"pick"`
 		Reason string            `json:"reason"`
 	}
 	if json.NewDecoder(strings.NewReader(text[i:])).Decode(&out) != nil {
-		return nil, ""
+		return nil, dirs, ""
 	}
 	var ids []string
 	for _, raw := range out.Pick {
-		if id := pickedMember(raw, g, bots); id != "" && !slices.Contains(ids, id) {
-			ids = append(ids, id)
+		var item struct {
+			Member  json.RawMessage `json:"member"`
+			Project json.RawMessage `json:"project"`
+		}
+		if json.Unmarshal(raw, &item) == nil && item.Member != nil {
+			raw = item.Member
+		}
+		id := pickedItem(raw, len(g.Members), func(n int) string { return g.Members[n].BotID }, func(label string) string {
+			return memberNamed(g, bots, label)
+		})
+		if id == "" || slices.Contains(ids, id) {
+			continue
+		}
+		ids = append(ids, id)
+		if dir := pickedItem(item.Project, len(g.Projects), func(n int) string { return g.Projects[n].Dir }, g.projectNamed); dir != "" {
+			dirs[id] = dir
 		}
 	}
-	return ids, clipRunes(singleLine(out.Reason), routeReasonRunes)
+	return ids, dirs, clipRunes(singleLine(out.Reason), routeReasonRunes)
 }
 
-// pickedMember 把判断结果里的一项换成成员 botId：数字或数字字符串按编号，其余按名字匹配，对不上返回空串。
-func pickedMember(raw json.RawMessage, g Group, bots []Bot) string {
+// pickedItem 把判断结果里的一项换成列表里的一个：数字或数字字符串按从 1 起的编号取 nth，其余交给 named 按名字找；
+// 对不上返回空串。
+func pickedItem(raw json.RawMessage, count int, nth func(int) string, named func(string) string) string {
+	if raw == nil {
+		return ""
+	}
 	var label string
 	if json.Unmarshal(raw, &label) != nil {
 		var n json.Number
@@ -311,14 +352,28 @@ func pickedMember(raw json.RawMessage, g Group, bots []Bot) string {
 	}
 	label = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(label), "@＠"))
 	if n, err := strconv.Atoi(label); err == nil {
-		if n >= 1 && n <= len(g.Members) {
-			return g.Members[n-1].BotID
+		if n >= 1 && n <= count {
+			return nth(n - 1)
 		}
 		return ""
 	}
+	return named(label)
+}
+
+func memberNamed(g Group, bots []Bot, label string) string {
 	for _, m := range g.Members {
 		if i := indexOfBot(bots, m.BotID); i >= 0 && strings.EqualFold(bots[i].Name, label) {
 			return m.BotID
+		}
+	}
+	return ""
+}
+
+// projectNamed 按名字或目录找群里的项目，返回目录；对不上返回空串。
+func (g Group) projectNamed(label string) string {
+	for _, pr := range g.Projects {
+		if strings.EqualFold(pr.Name, label) || pr.Dir == filepath.Clean(label) {
+			return pr.Dir
 		}
 	}
 	return ""

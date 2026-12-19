@@ -1,10 +1,15 @@
 // mention.go 解析消息里的 @：按最长名字匹配成员，代码、引用和引号里的 @ 不算；@ 到谁就由谁回复，没 @ 时交给群主判断（见 route.go）。
+// 输入框上方「谁会回复」的预览（bots.group.route）也在这里。
 package bots
 
 import (
+	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"unicode"
+
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 )
 
 // everyoneNames 是「所有人」的几种写法，不分语言都认。
@@ -171,4 +176,27 @@ func userRecipients(g Group, bots []Bot, text string) []string {
 func relayTargets(g Group, bots []Bot, author, text string) []string {
 	ids, _ := findMentions(text, mentionTargets(g, bots))
 	return slices.DeleteFunc(ids, func(id string) bool { return id == author })
+}
+
+type routeArgs struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+// rpcGroupRoute 预览一条草稿发出去后谁会回复，供输入框上方的提示行使用；谁都没 @ 时为空（发出后由群主判断），
+// 群里只剩一个成员时就是它。
+func (p *botsPlugin) rpcGroupRoute(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (map[string][]string, error) {
+	var in routeArgs
+	if err := decodeArgs(raw, &in); err != nil {
+		return nil, err
+	}
+	g, bots, err := p.readGroup(ctx, host, strings.TrimSpace(in.ID))
+	if err != nil {
+		return nil, err
+	}
+	ids := userRecipients(g, bots, in.Text)
+	if len(ids) == 0 {
+		ids = []string{}
+	}
+	return map[string][]string{"recipients": ids}, nil
 }

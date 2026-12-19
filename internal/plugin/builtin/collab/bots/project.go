@@ -1,38 +1,56 @@
-// project.go 让群绑定一个项目目录：成员会话在项目目录里启动，像私聊一样读写文件、跑命令；
-// 拍档自己目录里的 PLUME.md 和技能这时不会被加载，身份、指令、记忆与启用的技能清单改由系统提示带上，变了就在下一轮输入里补最新的。
+// project.go 管群的工作项目列表与成员在各项目里的会话：成员先只有拍档自己目录里的会话，第一次在某个项目里干活时
+// 才在项目目录里开一个，像私聊一样读写文件、跑命令。项目里读不到拍档目录的 PLUME.md 和技能，身份、指令、记忆与
+// 启用的技能清单改由系统提示带上，变了就在下一轮输入里补最新的。这次在哪干活由 Group.place 定。
 package bots
 
 import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 )
 
-const errProjectDir = "project directory must be an existing absolute directory"
+const (
+	errProjectDir    = "project directory must be an existing absolute directory"
+	maxGroupProjects = 20
+)
 
-// memberWorkspace 是成员会话的启动位置：绑定了项目目录时在项目里，否则在拍档自己的目录里。
-type memberWorkspace struct {
-	dir, projectID string
+var errMemberGone = pluginapi.NewError(pluginapi.CodeNotFound, "member left the group")
+
+// GroupProject 是群的一个工作项目。
+type GroupProject struct {
+	// Dir 是规整后的绝对路径，也是项目在群里的标识。
+	Dir string `json:"dir"`
+	// ID 是对应的 Plume 项目，可选。
+	ID string `json:"id,omitempty"`
+	// Name 是显示名，没给时取目录名。
+	Name string `json:"name"`
 }
 
-func (g Group) workspace() memberWorkspace {
-	return memberWorkspace{dir: g.ProjectDir, projectID: g.ProjectID}
+// MemberSession 是成员在一个工作项目里的会话，第一次在这个项目里干活时才开。
+type MemberSession struct {
+	Dir       string `json:"dir"`
+	SessionID string `json:"sessionId"`
+	// Worktree 是这个会话自己的工作树分支；空串表示直接在项目目录里干活。
+	Worktree string `json:"worktree,omitempty"`
+	// Seen 与 GroupMember.Seen 同义，按会话各记各的。
+	Seen int64 `json:"seen,omitempty"`
+	// Brief 是会话手里拍档身份、记忆与技能清单的指纹：对不上就在下一轮输入里补上最新的。
+	Brief string `json:"brief,omitempty"`
 }
 
-// cleanProjectDir 校验并规整项目目录：空串表示不绑定，否则必须是已存在的绝对路径目录。
+// cleanProjectDir 校验并规整项目目录：必须是已存在的绝对路径目录。
 func cleanProjectDir(raw string) (string, error) {
 	dir := strings.TrimSpace(raw)
-	if dir == "" {
-		return "", nil
-	}
-	if !filepath.IsAbs(dir) {
+	if dir == "" || !filepath.IsAbs(dir) {
 		return "", invalid(errProjectDir)
 	}
 	dir = filepath.Clean(dir)
@@ -42,41 +60,183 @@ func cleanProjectDir(raw string) (string, error) {
 	return dir, nil
 }
 
-// resolveWorkspace 按补丁算出群的新工作位置；目录没变时只更新项目 ID，不用重开成员会话。
-func resolveWorkspace(cur memberWorkspace, dir, projectID *string) (memberWorkspace, error) {
-	next := cur
-	if dir != nil {
-		clean, err := cleanProjectDir(*dir)
+// cleanProjects 校验并规整工作项目列表：按规整后的路径去重并保持加入顺序，名字缺省取目录名。
+func cleanProjects(raw []GroupProject) ([]GroupProject, error) {
+	out := make([]GroupProject, 0, len(raw))
+	for _, pr := range raw {
+		dir, err := cleanProjectDir(pr.Dir)
 		if err != nil {
-			return cur, err
+			return nil, err
 		}
-		next.dir = clean
+		if !slices.ContainsFunc(out, func(x GroupProject) bool { return x.Dir == dir }) {
+			out = append(out, namedProject(dir, pr.ID, pr.Name))
+		}
 	}
-	if projectID != nil {
-		next.projectID = strings.TrimSpace(*projectID)
+	if len(out) > maxGroupProjects {
+		return nil, invalid("too many projects")
 	}
-	if next.dir == "" {
-		next.projectID = ""
-	}
-	return next, nil
+	return out, nil
 }
 
-// homeAndBrief 重写拍档目录，并返回目录与绑了项目目录时放进系统提示的身份说明（见 projectBrief）。
-func (p *botsPlugin) homeAndBrief(ctx context.Context, host *pluginsdk.Host, b Bot) (string, string, error) {
+// namedProject 组出一个项目：名字压成一行并限长，空的取目录名。
+func namedProject(dir, id, name string) GroupProject {
+	name = clipRunes(singleLine(name), maxNameRunes)
+	if name == "" {
+		name = filepath.Base(dir)
+	}
+	return GroupProject{Dir: dir, ID: strings.TrimSpace(id), Name: name}
+}
+
+// project 按目录找群里的项目；已被移出列表时退回只有目录名的项目。
+func (g Group) project(dir string) (GroupProject, bool) {
+	if i := slices.IndexFunc(g.Projects, func(x GroupProject) bool { return x.Dir == dir }); i >= 0 {
+		return g.Projects[i], true
+	}
+	return namedProject(dir, "", ""), false
+}
+
+func (g Group) hasProject(dir string) bool {
+	_, ok := g.project(dir)
+	return dir != "" && ok
+}
+
+// seat 返回成员在 dir 里干活用的会话：dir 为空是拍档自己目录里的会话；项目里还没开过时 ok 为 false。
+func (m GroupMember) seat(dir string) (MemberSession, bool) {
+	if dir == "" {
+		return MemberSession{SessionID: m.SessionID, Seen: m.Seen}, m.SessionID != ""
+	}
+	i := slices.IndexFunc(m.Sessions, func(s MemberSession) bool { return s.Dir == dir && s.Worktree == "" })
+	if i < 0 {
+		return MemberSession{}, false
+	}
+	return m.Sessions[i], true
+}
+
+// sessionIDs 是成员在这个群里的全部会话：自己目录里的，加上各项目里的。
+func (m GroupMember) sessionIDs() []string {
+	out := []string{m.SessionID}
+	for _, s := range m.Sessions {
+		out = append(out, s.SessionID)
+	}
+	return out
+}
+
+func (m GroupMember) owns(sessionID string) bool {
+	return sessionID != "" && slices.Contains(m.sessionIDs(), sessionID)
+}
+
+// markSeat 在输入送达后记下这个会话看到的进度，以及它拿到的身份指纹（brief 为空表示这次没补）。
+func (m *GroupMember) markSeat(sessionID string, seen int64, brief string) {
+	if m.SessionID == sessionID {
+		m.Seen = max(m.Seen, seen)
+		return
+	}
+	for i := range m.Sessions {
+		if s := &m.Sessions[i]; s.SessionID == sessionID {
+			s.Seen = max(s.Seen, seen)
+			if brief != "" {
+				s.Brief = brief
+			}
+		}
+	}
+}
+
+// roundTarget 是从一轮用户消息里认出的项目：只认出一个时 dir 是它；认出多个时 candidates 列出它们。
+type roundTarget struct {
+	dir        string
+	candidates []GroupProject
+}
+
+// jobPlace 是一次回复在哪干活：dir 为空表示拍档自己的目录；candidates 非空时要它先问用户是哪个项目。
+type jobPlace struct {
+	dir        string
+	candidates []GroupProject
+}
+
+// place 定下成员这次在哪干活。认出唯一项目就在那里；认出多个时不猜，留在它当前的位置并带上候选；没提项目时依次退到
+// 它在本群最近用的项目、群里最近有动作的项目、群里唯一的项目，都没有就在自己的目录里。
+func (g Group) place(botID string, t roundTarget) jobPlace {
+	m, _ := g.member(botID)
+	if t.dir != "" {
+		return jobPlace{dir: t.dir}
+	}
+	if len(t.candidates) > 1 {
+		at := jobPlace{candidates: t.candidates}
+		if g.hasProject(m.Project) {
+			at.dir = m.Project
+		}
+		return at
+	}
+	for _, dir := range []string{m.Project, g.ActiveProject} {
+		if g.hasProject(dir) {
+			return jobPlace{dir: dir}
+		}
+	}
+	if len(g.Projects) == 1 {
+		return jobPlace{dir: g.Projects[0].Dir}
+	}
+	return jobPlace{}
+}
+
+// relayPlace 定下接力的成员在哪干活：回复里点名了群里唯一一个项目就去那里，否则跟着交棒的成员留在同一处。
+func (g Group) relayPlace(text, dir string) jobPlace {
+	if hits := recognizeProjects(text, nil, g.Projects, nil); len(hits) == 1 && g.hasProject(hits[0].Dir) {
+		return jobPlace{dir: hits[0].Dir}
+	}
+	return jobPlace{dir: dir}
+}
+
+// openSeat 在项目里给成员开会话：工作目录是项目目录，带上 Plume 项目与拍档的身份说明（含技能清单），开好后记进群记录；
+// 成员这时已被移出群时归档刚开的会话。
+func (p *botsPlugin) openSeat(ctx context.Context, host *pluginsdk.Host, g Group, b Bot, dir string) (MemberSession, error) {
+	brief, err := p.currentBrief(ctx, host, b)
+	if err != nil {
+		return MemberSession{}, err
+	}
+	pr, _ := g.project(dir)
+	res, err := host.Subsessions().Launch(ctx, pluginapi.SubsessionLaunchRequest{
+		CWD: pr.Dir, ProjectID: pr.ID, Owner: SessionOwnerID, Title: g.Name + " · " + b.Name + " · " + pr.Name,
+		Model: b.Model, ToolDenylist: []string{learnToolName}, SystemPromptAppend: brief,
+	})
+	sid := strings.TrimSpace(res.SessionID)
+	if err == nil && sid == "" {
+		err = pluginapi.NewError(pluginapi.CodeInvalidResult, "launch returned empty session id")
+	}
+	if err != nil {
+		return MemberSession{}, err
+	}
+	seat := MemberSession{Dir: pr.Dir, SessionID: sid, Brief: briefSum(brief)}
+	_, err = p.mutateGroup(ctx, host, g.ID, func(g *Group) error {
+		for i := range g.Members {
+			if g.Members[i].BotID == b.ID {
+				g.Members[i].Sessions = append(g.Members[i].Sessions, seat)
+				return nil
+			}
+		}
+		return errMemberGone
+	})
+	if err != nil {
+		p.archiveSession(context.WithoutCancel(ctx), host, sid)
+		return MemberSession{}, err
+	}
+	return seat, nil
+}
+
+// isMemberGone 判断开会话失败是不是因为成员已被移出群。
+func isMemberGone(err error) bool { return errors.Is(err, errMemberGone) }
+
+// writeHomeFor 重写拍档目录并返回它，成员在自己目录里的会话靠那里的 PLUME.md 认出自己。
+func (p *botsPlugin) writeHomeFor(ctx context.Context, host *pluginsdk.Host, b Bot) (string, error) {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
 	memory, err := p.loadMemory(ctx, host, b.ID)
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
-	home, err := writeHome(p.homeRoot, b, memory, host.Locale())
-	if err != nil {
-		return "", "", err
-	}
-	return home, p.projectBrief(b, memory, host.Locale()), nil
+	return writeHome(p.homeRoot, b, memory, host.Locale())
 }
 
-// currentBrief 读出拍档此刻的身份说明，用来判断成员会话手里的是否已经过时。
+// currentBrief 读出拍档此刻在项目会话里用的身份说明，开会话时放进系统提示，之后用来判断会话手里的是否已经过时。
 func (p *botsPlugin) currentBrief(ctx context.Context, host *pluginsdk.Host, b Bot) (string, error) {
 	p.opMu.Lock()
 	defer p.opMu.Unlock()
@@ -84,17 +244,11 @@ func (p *botsPlugin) currentBrief(ctx context.Context, host *pluginsdk.Host, b B
 	if err != nil {
 		return "", err
 	}
-	return p.projectBrief(b, memory, host.Locale()), nil
-}
-
-// projectBrief 是绑了项目目录的成员会话拿到的身份说明：renderBrief 之后附上拍档启用的技能清单。
-// 核心只按工作目录发现技能，在项目里找不到拍档目录下的技能，只能列出路径让它用到时自己读；没绑项目时核心照常发现，不走这里。
-// 调用方须持有 opMu，技能目录的读写都在这把锁下。
-func (p *botsPlugin) projectBrief(b Bot, memory []string, locale string) string {
-	return renderBrief(b, memory, locale) + skillIndex(p.homeRoot, b.ID, locale)
+	return renderBrief(b, memory, host.Locale()) + skillIndex(p.homeRoot, b.ID, host.Locale()), nil
 }
 
 // skillIndex 列出拍档启用的技能：名字、描述与 SKILL.md 的绝对路径；没有启用的技能或读不到目录时返回空串。
+// 核心只按工作目录发现技能，项目会话里找不到拍档目录下的技能，只能列出路径让它用到时自己读；调用方须持有 opMu。
 func skillIndex(root, botID, locale string) string {
 	res, err := listSkills(root, botID)
 	if err != nil {
@@ -122,7 +276,7 @@ func skillIndex(root, botID, locale string) string {
 	return "\n## 你的技能\n\n你在项目目录里干活，自己的技能不会自动加载。用到哪个，先读它的 SKILL.md：\n\n" + sb.String()
 }
 
-// briefSum 是身份与记忆内容的短指纹，存在成员记录里，比对时不必保存全文。
+// briefSum 是身份说明的短指纹，存在会话记录里，比对时不必保存全文。
 func briefSum(brief string) string {
 	if brief == "" {
 		return ""

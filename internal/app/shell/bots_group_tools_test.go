@@ -1,5 +1,6 @@
-// bots_group_tools_test.go 在真实壳里验收拍档的完整能力：群绑定项目目录后 @ 一位拍档，脚本模型依次用 write 写文件、
-// bash 在项目目录跑命令、todo_write 列待办，最后带交接记录收尾；断言文件和命令都落在项目目录、成员会话有待办、回复照常进群。
+// bots_group_tools_test.go 在真实壳里验收拍档的完整能力：群有一个工作项目时 @ 一位拍档，它在项目里开会话，脚本模型依次用
+// write 写文件、bash 在项目目录跑命令、todo_write 列待办，最后带交接记录收尾；断言文件和命令都落在项目目录、项目会话有待办、
+// 回复照常进群。
 package shell
 
 import (
@@ -36,24 +37,12 @@ func TestBotsGroupMemberUsesFullToolsInProject(t *testing.T) {
 	}
 	fox, cat := newBot("小狐", "fox"), newBot("小猫", "cat")
 	var created struct {
-		Group struct {
-			ID      string `json:"id"`
-			Members []struct {
-				BotID     string `json:"botId"`
-				SessionID string `json:"sessionId"`
-			} `json:"members"`
-		} `json:"group"`
+		Group botsGroupView `json:"group"`
 	}
-	call("bots.groups.create", map[string]any{"name": "干活群", "members": []string{fox, cat}, "owner": fox, "projectDir": project}, &created)
+	call("bots.groups.create", map[string]any{"name": "干活群", "members": []string{fox, cat}, "owner": fox, "projects": []map[string]any{{"dir": project}}}, &created)
 	g := created.Group
-	var catSession string
-	for _, mem := range g.Members {
-		if mem.BotID == cat {
-			catSession = mem.SessionID
-		}
-	}
-	if g.ID == "" || catSession == "" {
-		t.Fatalf("建群应给小猫开成员会话：%+v", g)
+	if g.ID == "" || len(g.Projects) != 1 {
+		t.Fatalf("建群应带上工作项目：%+v", g)
 	}
 
 	script := &botsToolScript{
@@ -65,6 +54,7 @@ func TestBotsGroupMemberUsesFullToolsInProject(t *testing.T) {
 		final: "计划写进 plan.md 了，待办也列好了。\n\n<handoff>\n做了：写计划、列待办\n改了：plan.md、where.txt\n决定：先修登录跳转\n</handoff>",
 	}
 	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return script }
+	// 消息里没提项目，群里只有一个工作项目，小猫就在它里面开会话干活。
 	call("bots.group.send", map[string]any{"id": g.ID, "text": "@小猫 把登录的活拆一下，计划写进项目里"}, nil)
 	deadline := time.Now().Add(12 * time.Second)
 	var reply string
@@ -104,9 +94,10 @@ func TestBotsGroupMemberUsesFullToolsInProject(t *testing.T) {
 	if err != nil || !samePath(strings.TrimSpace(string(where)), project) {
 		t.Fatalf("命令应在项目目录里跑：%q %v", where, err)
 	}
+	catSession := botsProjectSession(t, call, g.ID, cat, project)
 	st := h.app.AgentRuntime.Workflow.Plans.Get(catSession)
 	if st == nil || st.Plan == nil || len(st.Plan.Steps) != 2 {
-		t.Fatalf("小猫的成员会话应有两条待办：%+v", st)
+		t.Fatalf("小猫的项目会话应有两条待办：%+v", st)
 	}
 	if !strings.Contains(reply, "plan.md") || strings.Contains(reply, "handoff") {
 		t.Fatalf("回复应进群且不带交接记录：%q", reply)
@@ -152,4 +143,41 @@ func (m *botsToolScript) seen() []llm.Content {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return append([]llm.Content(nil), m.results...)
+}
+
+// botsGroupView 是壳层测试从拍档插件读到的群记录里用得上的几项。
+type botsGroupView struct {
+	ID       string `json:"id"`
+	Projects []struct {
+		Dir  string `json:"dir"`
+		Name string `json:"name"`
+	} `json:"projects"`
+	Members []struct {
+		BotID     string `json:"botId"`
+		SessionID string `json:"sessionId"`
+		Sessions  []struct {
+			Dir       string `json:"dir"`
+			SessionID string `json:"sessionId"`
+		} `json:"sessions"`
+	} `json:"members"`
+}
+
+// botsProjectSession 读出拍档 botID 在项目 dir 里开的会话，没开过时测试失败。
+func botsProjectSession(t *testing.T, call func(string, any, any), groupID, botID, dir string) string {
+	t.Helper()
+	var list struct {
+		Groups []botsGroupView `json:"groups"`
+	}
+	call("bots.groups.list", map[string]any{}, &list)
+	for _, g := range list.Groups {
+		for _, m := range g.Members {
+			for _, s := range m.Sessions {
+				if g.ID == groupID && m.BotID == botID && samePath(s.Dir, dir) {
+					return s.SessionID
+				}
+			}
+		}
+	}
+	t.Fatalf("拍档 %s 没在 %s 里开会话：%+v", botID, dir, list.Groups)
+	return ""
 }
