@@ -6,11 +6,17 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	setproviders "plume/internal/app/settings/providers"
@@ -52,6 +58,9 @@ func TestBotsGroupChatRendersLikeMainChat(t *testing.T) {
 		})
 	}
 
+	// 群输入框选附件时，假对话框给一张真图片和一份文档，验证经 shell 复用的首页附件条。
+	picked := botsShotAttachments(t)
+	h.app.Host.OpenFileDialog = func(mygo.OpenDialogOptions) ([]string, error) { return picked, nil }
 	h.app.actions.OpenRailPage(botsPageSurface)
 	h.notifyAll()
 	env := &roundTripEnv{t: t, h: h, pluginRT: pluginRT}
@@ -131,6 +140,16 @@ func TestBotsGroupChatRendersLikeMainChat(t *testing.T) {
 	if h.tester.HasText(m.CommonRetry()) || h.tester.HasText(m.CommonStop()) {
 		t.Fatalf("消息流里不应有重试和停止按钮，texts=%q", h.tester.Texts())
 	}
+	attach, ok := h.tester.AccessByRole(ui.RoleButton, m.AppAttachDialogTitle())
+	if !ok {
+		t.Fatalf("群输入框应有添加附件按钮，texts=%q", h.tester.Texts())
+	}
+	h.tester.ClickAt(attach.Bounds.Center())
+	waitUI("附件条出现", func() bool { return h.tester.HasText("需求.md") })
+	if _, ok := h.tester.AccessByRole(ui.RoleButton, m.ChatPreviewImageLabel("设计稿.png")); !ok {
+		t.Fatalf("图片附件应出首页同款的缩略图格，texts=%q", h.tester.Texts())
+	}
+	h.settle()
 	if shotDir == "" {
 		return
 	}
@@ -140,4 +159,29 @@ func TestBotsGroupChatRendersLikeMainChat(t *testing.T) {
 	h.notifyAll()
 	h.settle()
 	dumpMenuShot(t, shotDir, "bots-group-dark", h.tester)
+}
+
+// botsShotAttachments 在临时目录写一张小图和一份文档，作为群输入框要添加的附件。
+func botsShotAttachments(t *testing.T) []string {
+	t.Helper()
+	dir := t.TempDir()
+	img := image.NewRGBA(image.Rect(0, 0, 96, 96))
+	for y := range 96 {
+		for x := range 96 {
+			img.Set(x, y, color.RGBA{R: uint8(80 + x), G: uint8(120 + y), B: 220, A: 255})
+		}
+	}
+	pngPath, docPath := filepath.Join(dir, "设计稿.png"), filepath.Join(dir, "需求.md")
+	f, err := os.Create(pngPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(docPath, []byte("# 需求\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return []string{pngPath, docPath}
 }
