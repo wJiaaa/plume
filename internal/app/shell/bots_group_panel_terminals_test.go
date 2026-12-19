@@ -1,5 +1,6 @@
 // bots_group_panel_terminals_test.go 真渲染验证群面板的「后台任务」把各拍档会话开着的终端也汇总进来：标「拍档 · 项目」，
-// 前台跑着进程的默认展开并内嵌这个终端，能按拍档筛。设置 PLUME_DUMP_BOTS_GROUP_SHOTS=<目录> 时另存右侧面板的浅深色截图。
+// 前台跑着进程的默认展开并内嵌这个终端，能按拍档筛。设置 PLUME_DUMP_BOTS_GROUP_SHOTS=<目录> 时另存右侧面板的浅深色截图，
+// 并在两个项目间来回切，各存一张文件页与 git 页。
 package shell
 
 import (
@@ -12,7 +13,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	panelfiles "plume/internal/app/panel/files"
 	panelframe "plume/internal/app/panel/frame"
+	panelgit "plume/internal/app/panel/git"
 	"plume/internal/app/panel/terminal"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
@@ -31,6 +34,9 @@ func TestBotsGroupPanelAggregatesMemberTerminals(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("# demo\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if err := os.WriteFile(filepath.Join(beta, "notes.md"), []byte("# beta notes\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 	newBot := func(name, avatar string) string {
 		var res struct {
@@ -178,7 +184,52 @@ func TestBotsGroupPanelAggregatesMemberTerminals(t *testing.T) {
 			return a && b
 		})
 		dumpBotsLightDark(t, h, dir, "bots-panel-projects")
-		h.tester.ClickAt(picker.Bounds.Center())
+		// 来回切项目：先切到 beta 看文件，再切回 alpha 看 git 改动（alpha 这时才建成仓库，留一处改动和一个新文件）。
+		pickProject := func(name string) {
+			t.Helper()
+			if _, open := h.tester.AccessByRole(ui.RoleMenuItem, name); !open {
+				p, ok := h.tester.AccessByRole(ui.RoleButton, m.ProjectPickerLabel())
+				if !ok {
+					t.Fatalf("群面板顶部应有项目切换：%v", h.tester.Texts())
+				}
+				h.tester.ClickAt(p.Bounds.Center())
+			}
+			var item ui.AccessInfo
+			h.applyUntil("项目菜单里有 "+name, func() bool {
+				h.tester.Frame()
+				var ok bool
+				item, ok = h.tester.AccessByRole(ui.RoleMenuItem, name)
+				return ok
+			})
+			h.tester.ClickAt(item.Bounds.Center())
+			h.settle()
+		}
+		pickProject("beta")
+		panelfiles.OpenFilesPanel(&h.app.App, &h.app.panels.files)
+		h.applyUntil("文件页列出 beta 的文件", func() bool {
+			h.tester.Frame()
+			return h.tester.HasText("notes.md")
+		})
+		dumpBotsLightDark(t, h, dir, "bots-panel-files")
+		runEnvTestGit(t, alpha, "init", "-b", "main")
+		runEnvTestGit(t, alpha, "config", "user.name", "Plume Smoke")
+		runEnvTestGit(t, alpha, "config", "user.email", "smoke@plume.local")
+		runEnvTestGit(t, alpha, "add", "README.md")
+		runEnvTestGit(t, alpha, "commit", "-m", "chore: init")
+		if err := os.WriteFile(filepath.Join(alpha, "README.md"), []byte("# demo\n\n登录页改版说明\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(alpha, "login.ts"), []byte("export const login = () => {}\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		pickProject("alpha")
+		panelgit.OpenGitPanel(&h.app.App, &h.app.panels.git)
+		h.applyUntil("git 页列出 alpha 的改动", func() bool {
+			h.tester.Frame()
+			return h.tester.HasText("login.ts")
+		})
+		dumpBotsLightDark(t, h, dir, "bots-panel-git")
+		panelframe.OpenTasksPanel(&h.app.App, &h.app.panels.frame, "")
 		h.settle()
 	}
 
