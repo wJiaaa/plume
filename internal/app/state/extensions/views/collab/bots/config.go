@@ -268,6 +268,10 @@ func (f *configForm) buildNameInput(r ui.Reader[theme.Palette]) {
 					}
 					return true
 				case ui.KeyEscape:
+					// 改过名时 Esc 先恢复；没改过就不拦，交给配置弹窗关闭。
+					if f.name.Peek() == f.nameAtFocus {
+						return false
+					}
 					k.SetText(f.nameAtFocus)
 					return true
 				default:

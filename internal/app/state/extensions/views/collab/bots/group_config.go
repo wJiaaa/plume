@@ -114,9 +114,12 @@ func (gc *groupConfig) buildName() {
 			if k.Key != ui.KeyEscape || k.Mods != 0 {
 				return false
 			}
-			if g, ok := gc.p.ws.groupByID(gc.id); ok {
-				k.SetText(g.Name)
+			// 改过名时 Esc 先恢复原名；没改过就不拦，交给配置弹窗关闭。
+			g, ok := gc.p.ws.groupByID(gc.id)
+			if !ok || gc.name.Peek() == g.Name {
+				return false
 			}
+			k.SetText(g.Name)
 			return true
 		},
 	})

@@ -406,6 +406,7 @@ func TestGroupTimelineRepliesAndFlowDetail(t *testing.T) {
 	bridge.groups = gf
 	e := newBotsEnv(t, bridge, host)
 	e.click("攻关小组")
+	openFlow(e)
 	if !e.tt.HasText(m.BotsRelayFrom("小狐")) || !e.tt.HasText(m.BotsReplyFailed()) || !e.tt.HasText("好的") {
 		t.Fatalf("消息流应显示回复、接力来源与失败，texts=%q", e.tt.Texts())
 	}
@@ -488,6 +489,7 @@ func TestGroupFlowCountsFailuresAndMergesRetries(t *testing.T) {
 	bridge.groups = gf
 	e := newBotsEnv(t, bridge, host)
 	e.click("攻关小组")
+	openFlow(e)
 	if !e.tt.HasText(m.BotsFlowProgressFailed(1, 2, 1)) {
 		t.Fatalf("出错的不算已回复，单独说明，texts=%q", e.tt.Texts())
 	}

@@ -106,12 +106,54 @@ func (p *pageCtrl) buildDeleteDialog() {
 }
 
 const (
-	newBotDialogWidth   = 480
+	newBotDialogWidth = 480
+	configDialogWidth = 640
+	// botConfigMaxH 让拍档配置这种长表单尽量占满窗口高度；groupConfigMaxH 是群配置弹窗的高度上限。
+	botConfigMaxH       = 4096
+	groupConfigMaxH     = 600
 	newBotAvatarSize    = 56
 	newBotInstrMinH     = 120
 	newBotInstrMaxH     = 240
 	newGroupDialogWidth = 440
 )
+
+// buildConfigDialog 把拍档或群组的配置表单放进弹窗：标题是「配置」和名字，表单在弹窗里滚动，点「完成」、Esc 或空白处关掉就回到对话。
+func (p *pageCtrl) buildConfigDialog(key string, maxH float32, name func() string, body func()) {
+	r := theme.Reader()
+	win := ui.Current().Size()
+	ws := p.ws
+	closeDialog := func() { ws.tab.Set(tabChat) }
+	overlay.ModalDialog(overlay.ModalDialogSpec{
+		DialogKey: key,
+		Label:     locales.BotsTabConfig,
+		Width:     configDialogWidth,
+		EstHeight: maxH,
+		OnClose:   closeDialog,
+		Body: func() {
+			// 弹窗高度取 maxH 与窗口高度留白后的较小值，表单在里面滚动。
+			height := func() s.Length { return s.Px(max(float32(320), min(maxH, win.Get().Height-96))) }
+			ui.Column().Style(s.Width(s.Fill), s.Height(height), s.Shrink(1), s.MinHeight(0)).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.Padding(theme.Space20, theme.Space20, theme.Space8, theme.Space20)).Children(func() {
+					ui.Text(locales.BotsTabConfig).Style(
+						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.NoShrink(true),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					)
+					ui.Text(name).Style(
+						s.FontSize(theme.FontSmall), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					)
+				})
+				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(body)
+				ui.Row().Style(
+					s.Width(s.Fill), s.Justify(s.End), s.Padding(theme.Space12, theme.Space20, theme.Space16, theme.Space20), s.BorderWidth(1, 0, 0, 0),
+					s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+				).Children(func() {
+					action.Button(action.ButtonSpec{Key: key + "-done", Label: locales.CommonDone, Tone: action.TonePrimary, OnClick: closeDialog})
+				})
+			})
+		},
+	})
+}
 
 // buildNewBotDialog 在 ws.newBot 为真时弹出新建拍档：必须选一个文本模型（预选默认模型），
 // 名字空着时用头像上的动物名，描述和指令可以先空着，权限跟随全局，建好后在「配置」里改。

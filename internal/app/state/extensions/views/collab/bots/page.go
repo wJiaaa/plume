@@ -10,7 +10,6 @@ import (
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/pluginsurface"
-	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -244,31 +243,36 @@ func (p *pageCtrl) buildHeader(id string) {
 			s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 		)
-		form.SegmentedOptions("bots-hdr-tabs-"+id, ws.tab, []form.SegmentedOption{
-			{Label: locales.BotsTabChat},
-			{Label: func() string {
-				if n := ws.readRecord(id).PendingSkills; n > 0 {
-					return locales.BotsTabConfigPending(n)
-				}
-				return locales.BotsTabConfig()
-			}},
-		}, true)
+		// 有待确认的技能草稿时，按钮带数字角标，无障碍名称也写明条数。
+		configLabel := func() string {
+			if n := ws.readRecord(id).PendingSkills; n > 0 {
+				return locales.BotsTabConfigPending(n)
+			}
+			return locales.BotsTabConfig()
+		}
+		action.IconButton(action.IconSpec{
+			Key:      "bots-hdr-config-" + id,
+			Icon:     icons.Settings,
+			Label:    configLabel,
+			Tooltip:  configLabel,
+			Size:     28,
+			IconSize: 15,
+			Badge:    func() int { return ws.readRecord(id).PendingSkills },
+			OnClick:  func() { ws.tab.Set(tabConfig) },
+		})
 	})
 }
 
-// buildBot 渲染选中拍档：对话与配置同时挂载、按标签页隐藏，切换时保留聊天滚动位置和配置页的状态。
+// buildBot 渲染选中拍档：正文是对话；配置在弹窗里，关掉弹窗就回到对话，聊天滚动位置不受影响。
 func (p *pageCtrl) buildBot(id string) {
 	ws := p.ws
 	p.buildHeader(id)
 	ui.Column().Key("bots-body-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), p.tabReveal.OpacityAttr()).Children(func() {
-		ui.Column().Key("bots-chat-wrap-"+id).
-			Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0)).
-			Hidden(func() bool { return ws.tab.Get() != tabChat }).
-			Children(func() { p.buildChat(id) })
-		ui.Column().Key("bots-config-wrap-"+id).
-			Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0)).
-			Hidden(func() bool { return ws.tab.Get() != tabConfig }).
-			Children(func() { newConfigForm(p, id).build() })
+		p.buildChat(id)
+	})
+	ui.Show(func() bool { return ws.tab.Get() == tabConfig }, func() {
+		name := func() string { return ws.readRecord(id).Name }
+		p.buildConfigDialog("bots-cfg-dialog-"+id, botConfigMaxH, name, func() { newConfigForm(p, id).build() })
 	})
 }
 

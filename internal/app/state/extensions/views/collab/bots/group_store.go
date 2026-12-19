@@ -159,6 +159,12 @@ func (ws *botsWorkspace) selectGroup(id string) {
 	ws.tab.Set(tabChat)
 }
 
+// openConfig 选中拍档或群组并打开它的配置弹窗。
+func (ws *botsWorkspace) openConfig(id string) {
+	ws.selected.Set(id)
+	ws.tab.Set(tabConfig)
+}
+
 // conv 返回（必要时新建）群的会话状态；草稿从快照里恢复。
 func (ws *botsWorkspace) conv(gid string) *groupConv {
 	c := ws.convs[gid]

@@ -14,7 +14,8 @@ import (
 )
 
 const (
-	cacheKey  = "bots-ws"
+	cacheKey = "bots-ws"
+	// tabChat 与 tabConfig 是 ws.tab 的两个取值：tabConfig 表示选中拍档或群组的配置弹窗开着。
 	tabChat   = 0
 	tabConfig = 1
 )
@@ -93,7 +94,7 @@ func newWorkspace(key string, cache *pluginsurface.ViewCache) *botsWorkspace {
 		listRev:      ui.NewSignal(uint64(0)),
 		loadErr:      ui.NewSignal(""),
 		selected:     ui.NewSignal(snap.Selected),
-		tab:          ui.NewSignal(snap.Tab),
+		tab:          ui.NewSignal(tabChat),
 		query:        ui.NewSignal(""),
 		newBot:       ui.NewSignal(false),
 		seenRev:      ui.NewSignal(uint64(0)),
@@ -101,7 +102,7 @@ func newWorkspace(key string, cache *pluginsurface.ViewCache) *botsWorkspace {
 		convs:        map[string]*groupConv{},
 		drafts:       map[string]string{},
 		groupsRev:    ui.NewSignal(uint64(0)),
-		flowOpen:     ui.NewSignal(!snap.FlowShut),
+		flowOpen:     ui.NewSignal(false),
 		newGroup:     ui.NewSignal(false),
 		groupDelete:  ui.NewSignal(""),
 		mentionReq:   ui.NewSignal(mentionRequest{}),

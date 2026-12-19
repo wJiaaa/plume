@@ -53,6 +53,7 @@ func TestGroupOwnerJudgingShowsInFlowAndHint(t *testing.T) {
 	bridge.groups = gf
 	e := newBotsEnv(t, bridge, host)
 	e.click("攻关小组")
+	openFlow(e)
 	send := func(text string) {
 		t.Helper()
 		e.focusField(m.BotsGroupPlaceholder("攻关小组"))

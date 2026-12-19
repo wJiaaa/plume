@@ -159,6 +159,22 @@ func TestBotsGroupChatRendersLikeMainChat(t *testing.T) {
 	h.notifyAll()
 	h.settle()
 	dumpMenuShot(t, shotDir, "bots-group-dark", h.tester)
+
+	// 配置在弹窗里：点头部的配置按钮，深色、浅色各存一张。
+	gear, ok := h.tester.AccessByRole(ui.RoleButton, m.BotsTabConfig())
+	if !ok {
+		t.Fatalf("群页头部应有配置按钮，texts=%q", h.tester.Texts())
+	}
+	h.tester.ClickAt(gear.Bounds.Center())
+	waitUI("配置弹窗出现", func() bool { return h.tester.HasText(m.CommonDone()) })
+	h.tester.Advance(2 * time.Second)
+	h.settle()
+	dumpMenuShot(t, shotDir, "bots-group-config-dark", h.tester)
+	h.app.Prefs.Theme = "light"
+	h.tester.SetDark(false)
+	h.notifyAll()
+	h.settle()
+	dumpMenuShot(t, shotDir, "bots-group-config-light", h.tester)
 }
 
 // botsShotAttachments 在临时目录写一张小图和一份文档，作为群输入框要添加的附件。
