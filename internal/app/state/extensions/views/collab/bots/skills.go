@@ -12,6 +12,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
+	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
@@ -453,4 +454,34 @@ func (k *skillsSection) buildCard() {
 			})
 		})
 	})
+}
+
+// 技能预览框里的 Markdown 仍用插件自己的小号主题（群聊正文已改走宿主的主对话 Markdown）。
+func markdownOptions(r ui.Reader[theme.Palette], size float32) *markdown.Options {
+	return &markdown.Options{
+		HardBreaks: true,
+		Theme:      func() *markdown.Theme { return markdownTheme(r.Get(), size) },
+		OnLink: func(url string) {
+			if c := ui.Current(); c != nil {
+				c.OpenURL(url)
+			}
+		},
+	}
+}
+
+func buildMarkdown(r ui.Reader[theme.Palette], key, text string, size float32) {
+	markdown.View(text, markdownOptions(r, size)).Key(key)
+}
+
+func markdownTheme(cur theme.Palette, size float32) *markdown.Theme {
+	return &markdown.Theme{
+		FontSize: size, LineHeight: 1.6, CodeFont: "monospace", CodeLineHeight: 1.45,
+		Text: cur.Ink, Muted: cur.InkMuted, Link: cur.Accent, Strong: cur.Ink,
+		StrongWeight: int(theme.WeightSemibold), Deleted: cur.InkMuted,
+		Code: cur.InlineCodeFg, CodeBackground: cur.InlineCodeBg, CodeSize: 0.88,
+		CodePaddingX: 5, CodeRadius: 5.5, InlineCodeMargin: 0.22,
+		BlockSpacing: 0.7, ItemSpacing: 0.25, QuoteBar: cur.Line, QuoteText: cur.InkMuted, QuoteBarWidth: 2,
+		Rule: cur.LineSoft, CodeBlockBackground: cur.CodeBg, CodeBlockBorder: cur.LineSoft,
+		CodeBlockRadius: cur.RSM, CodeBlockPadding: 0.75, TableBorder: cur.LineSoft, TableHeader: cur.Elevated,
+	}
 }

@@ -6,6 +6,7 @@ package collab
 import (
 	"cmp"
 	"context"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -78,7 +79,39 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 	if h.transcript != nil {
 		out.Chat = h.chatRenderer(v, owner)
 	}
+	out.Markdown = h.markdownRenderer(owner)
+	out.TurnTools = func(key, sessionID string) {
+		if sid := strings.TrimSpace(sessionID); ownsLoaded(a, owner, sid) {
+			chattranscript.BuildSessionTurnTools(a, h.transcript, key, sid)
+		}
+	}
+	out.Attachments = func(key string, paths []string) {
+		chattranscript.BuildSentAttachments(a, h.transcript, key, "", absolutePaths(paths))
+	}
+	out.BackToBottom = func(spec pluginsurface.BackToBottomSpec) {
+		chattranscript.BuildBackToBottom(a, spec.Key, spec.Scroll, spec.Unread, spec.OnReturn)
+	}
 	return out
+}
+
+// ownsLoaded 报告会话是 owner 自己的、且摘要已在内存里（只读校验，不补载任何状态）。
+func ownsLoaded(a *state.App, owner, sessionID string) bool {
+	_, ok := ownedSummary(a, owner, sessionID)
+	return ok
+}
+
+// markdownRenderer 返回按主对话正文样式渲染插件正文的函数；只有 owner 自己的会话才按其工作区解析文件链接与图片。
+func (h *Host) markdownRenderer(owner string) func(pluginsurface.MarkdownSpec) {
+	a := h.app
+	return func(spec pluginsurface.MarkdownSpec) {
+		sid, cwd := strings.TrimSpace(spec.SessionID), ""
+		if _, ok := ownedSummary(a, owner, sid); ok {
+			cwd = a.SessionCWD(sid)
+		} else {
+			sid = ""
+		}
+		chattranscript.BuildSessionMarkdown(a, h.transcript, spec.Key, sid, cwd, spec.Text, spec.Stream, spec.Done, spec.Bubble)
+	}
 }
 
 // chatRenderer 返回只认 owner 自己会话的对话窗格渲染函数；同一视图里的可写窗格与只读窗格各占一个窗格 ID。
@@ -394,4 +427,15 @@ func pickFiles(a *state.App, open func(mygo.OpenDialogOptions) ([]string, error)
 		}
 		a.RT.Dispatch(func() { done(paths) })
 	}()
+}
+
+// absolutePaths 只留本机绝对路径：附件来自插件数据，相对路径没有可靠的解析基准。
+func absolutePaths(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p = strings.TrimSpace(p); filepath.IsAbs(p) {
+			out = append(out, filepath.Clean(p))
+		}
+	}
+	return out
 }

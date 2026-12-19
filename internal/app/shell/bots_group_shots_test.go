@@ -1,0 +1,143 @@
+// bots_group_shots_test.go 在真实壳里打开拍档群聊：建两个拍档和一个群，@ 其中一个发消息，脚本模型回一段带标题、列表和 Go 代码块的 Markdown。
+// 断言正文走主对话的 Markdown 渲染（标题不带井号、代码块有主对话的「复制代码」）、消息流里没有重试和停止按钮；
+// 设置 PLUME_DUMP_BOTS_GROUP_SHOTS=<目录> 时另存浅色与深色截图，供交付验收。
+package shell
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	setproviders "plume/internal/app/settings/providers"
+	"plume/internal/infra/locales"
+)
+
+const (
+	botsPluginID    = "plume.bots"
+	botsPageSurface = "ext:plume.bots:bots"
+	botsShotReply   = "## 验收说明\n\n- 正文走主对话的 Markdown\n- 代码块带复制按钮\n\n```go\nfunc hello() string {\n\treturn \"partners\"\n}\n```\n"
+)
+
+func TestBotsGroupChatRendersLikeMainChat(t *testing.T) {
+	shotDir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS"))
+	m := locales.In("zh-Hans")
+	h := newHarness(t)
+	pluginRT := attachContractPluginsForCollabE2E(t, h)
+	h.applyUntil("拍档插件就绪", func() bool {
+		for _, e := range pluginRT.CatalogSnapshot() {
+			if e.ID == botsPluginID {
+				return e.Phase == "ready"
+			}
+		}
+		return false
+	})
+	// 成员会话经测试网关取模型，h.app.NewModel 再把它换成脚本模型。
+	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	h.settle()
+	active, ok := h.app.ActiveModel()
+	if !ok {
+		t.Fatal("测试网关没给出可用的文本模型")
+	}
+	modelID := active.Id
+	waitUI := func(what string, cond func() bool) {
+		t.Helper()
+		h.applyUntil(what, func() bool {
+			h.tester.Frame()
+			return cond()
+		})
+	}
+
+	h.app.actions.OpenRailPage(botsPageSurface)
+	h.notifyAll()
+	env := &roundTripEnv{t: t, h: h, pluginRT: pluginRT}
+	var instGen string
+	var mountSeq uint64
+	if err := env.runPumped("拍档页挂载", func(ctx context.Context) error {
+		var wErr error
+		instGen, mountSeq, _, wErr = h.app.pluginUIMgr.WaitSurfaceIdentity(ctx, botsPluginID, botsPageSurface)
+		return wErr
+	}); err != nil {
+		t.Fatalf("拍档页没挂上：%v", err)
+	}
+	call := func(method string, args any, out any) {
+		t.Helper()
+		raw, err := json.Marshal(args)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := env.invokeMountedRPC(botsPluginID, instGen, mountSeq, pluginapi.UIRPCRequest{SurfaceID: botsPageSurface, Method: method, Args: raw})
+		if err != nil {
+			t.Fatalf("%s 失败：%v", method, err)
+		}
+		if out != nil {
+			if err := json.Unmarshal(res, out); err != nil {
+				t.Fatalf("%s 返回解析失败：%v %s", method, err, res)
+			}
+		}
+	}
+	type botRes struct {
+		Bot struct {
+			ID string `json:"id"`
+		} `json:"bot"`
+	}
+	memoryOff := true
+	newBot := func(name, avatar string) string {
+		var res botRes
+		call("bots.create", map[string]any{"name": name, "avatar": avatar, "model": modelID, "memoryOff": memoryOff}, &res)
+		if res.Bot.ID == "" {
+			t.Fatalf("建拍档 %s 没拿到 ID", name)
+		}
+		return res.Bot.ID
+	}
+	fox, cat := newBot("小狐", "fox"), newBot("小猫", "cat")
+	var groupRes struct {
+		Group struct {
+			ID string `json:"id"`
+		} `json:"group"`
+	}
+	call("bots.groups.create", map[string]any{"name": "验收群", "members": []string{fox, cat}, "owner": fox}, &groupRes)
+	if groupRes.Group.ID == "" {
+		t.Fatal("建群没拿到 ID")
+	}
+	waitUI("群出现在侧栏", func() bool { return h.tester.HasText("验收群") })
+	if err := h.tester.Click("验收群"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 脚本模型一次写完整段 Markdown 后收尾；只 @ 小猫，不经群主分派。
+	h.model = &scriptedModel{next: make(chan string, 1)}
+	h.model.next <- botsShotReply
+	close(h.model.next)
+	call("bots.group.send", map[string]any{"id": groupRes.Group.ID, "text": "@小猫 写一段验收说明"}, nil)
+	deadline := time.Now().Add(8 * time.Second)
+	waitUI("小猫的回复渲染出来", func() bool {
+		if time.Now().After(deadline) {
+			var msgs json.RawMessage
+			call("bots.group.messages", map[string]any{"id": groupRes.Group.ID}, &msgs)
+			t.Fatalf("等不到小猫的回复渲染出来：群消息=%s，界面文字=%q", msgs, h.tester.Texts())
+		}
+		return h.tester.HasText("验收说明") && h.tester.HasText("return \"partners\"")
+	})
+	h.settle()
+
+	if h.tester.HasText("## 验收说明") || !h.tester.HasText(m.MdCopyCode()) {
+		t.Fatalf("回复正文应走主对话的 Markdown 渲染（标题不带井号、代码块有复制按钮），texts=%q", h.tester.Texts())
+	}
+	if h.tester.HasText(m.CommonRetry()) || h.tester.HasText(m.CommonStop()) {
+		t.Fatalf("消息流里不应有重试和停止按钮，texts=%q", h.tester.Texts())
+	}
+	if shotDir == "" {
+		return
+	}
+	dumpMenuShot(t, shotDir, "bots-group-light", h.tester)
+	h.app.Prefs.Theme = "dark"
+	h.tester.SetDark(true)
+	h.notifyAll()
+	h.settle()
+	dumpMenuShot(t, shotDir, "bots-group-dark", h.tester)
+}

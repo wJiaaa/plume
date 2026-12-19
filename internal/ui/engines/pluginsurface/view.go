@@ -101,6 +101,15 @@ type NativeHost struct {
 	Trace func(sessionID string) SessionTrace
 	// ListRow 画一行与主对话会话列表同款的侧栏行（底色、状态点、标题、时间、悬停「更多」与右键菜单）；数据与菜单由插件给。
 	ListRow func(spec ListRowSpec)
+	// Markdown 用主对话正文的同一套 Markdown 渲染一段正文：代码块、文件链接、表格与图片都和主对话一致。
+	Markdown func(spec MarkdownSpec)
+	// BackToBottom 在消息流容器底部渲染与主对话同款的「回到底部」浮钮：离底够远才出现，点按后同样滑回底部。
+	// 须放在包着滚动容器、可作为绝对定位参照的父节点里。
+	BackToBottom func(spec BackToBottomSpec)
+	// TurnTools 用主对话的工具卡片渲染会话这一轮的工具调用，随回复推进实时更新；会话不归本插件所有时不渲染。
+	TurnTools func(key, sessionID string)
+	// Attachments 按主对话用户气泡的附件样式渲染一组本机文件（绝对路径）：图片点开看大图，其它文件点开预览。
+	Attachments func(key string, paths []string)
 }
 
 // AttachmentStripSpec 是一排待发送附件的数据与移除回调，附件用本机绝对路径表示。
@@ -244,4 +253,29 @@ type ModelMenuSpec struct {
 	Placeholder func() string
 	Disabled    func() bool
 	OnSelect    func(modelID string)
+}
+
+// MarkdownSpec 描述一段按主对话样式渲染的 Markdown 正文。
+type MarkdownSpec struct {
+	Key string
+	// SessionID 是正文所属的会话，用来按它的工作区解析文件链接与图片；不归本插件所有时按没有工作区处理。
+	SessionID string
+	// Text 是静态正文；Stream 非 nil 时忽略。
+	Text string
+	// Stream 返回流式正文的最新全文，Done 返回真表示这段已经写完。
+	Stream func() string
+	Done   func() bool
+	// Bubble 为真时按主对话用户气泡里的正文样式渲染，否则按回复正文。
+	Bubble bool
+}
+
+// BackToBottomSpec 描述一个「回到底部」浮钮。
+type BackToBottomSpec struct {
+	Key string
+	// Scroll 是消息流的滚动状态。
+	Scroll *ui.ScrollState
+	// Unread 返回离开底部后是否来了新内容，为真时浮钮带提示点；可为 nil。
+	Unread func() bool
+	// OnReturn 在点按浮钮、开始滑回底部时调用，插件借此恢复跟随新内容。
+	OnReturn func()
 }

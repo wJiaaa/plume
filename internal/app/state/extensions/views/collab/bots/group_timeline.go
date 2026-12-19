@@ -1,5 +1,6 @@
-// group_timeline.go 渲染群消息流：用户消息靠右成气泡，成员回复靠左带头像与名字、正文为 Markdown；
-// 末尾是正在回复的成员（流式正文、当前动作与停止按钮）和排队提示。贴底时新内容自动滚到最下面。
+// group_timeline.go 渲染群消息流：用户消息靠右成气泡（附件按主对话样式在气泡上方），成员回复靠左带头像与名字；正文都交给宿主按主对话的 Markdown 渲染。
+// 末尾是正在回复的成员（流式正文与当前动作）和排队提示。停在底部时跟随新内容，往上翻后不再拉回，
+// 离底够远时出现与主对话同款的「回到底部」；没回复成功时照主对话的失败卡片说明原因并给出重试。
 package bots
 
 import (
@@ -15,7 +16,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -32,10 +33,26 @@ type timeline struct {
 	c      *groupConv
 	scroll *ui.ScrollState
 	follow bool
+	// returning 表示点了「回到底部」正在滑回去，滑行途中的位置变化不算用户往上翻。
+	returning bool
+	// unread 表示离开底部后来了新消息，「回到底部」带提示点。
+	unread *ui.Signal[bool]
 }
 
 func newTimeline(p *pageCtrl, c *groupConv) *timeline {
-	return &timeline{p: p, c: c, scroll: ui.NewScrollState(), follow: true}
+	return &timeline{p: p, c: c, scroll: ui.NewScrollState(), follow: true, unread: ui.NewSignal(false)}
+}
+
+// replySession 返回写出这条回复的成员会话，宿主按它的工作区解析正文里的文件链接；找不到时为空。
+func (c *groupConv) replySession(seq int64) string {
+	for _, r := range c.rounds {
+		for _, j := range r.Jobs {
+			if j.ReplySeq == seq {
+				return j.SessionID
+			}
+		}
+	}
+	return ""
 }
 
 // message 按序号取一条消息；消息写入后不再变化，取到的快照可以直接用于构建。
@@ -91,31 +108,67 @@ func (t *timeline) build() {
 		_ = c.rev.Get()
 		return c.loaded && len(c.msgs) == 0
 	}
-	layout.NativeScroll("bots-tl-"+c.gid, t.scroll, layout.NativeScrollOptions{ShowBarOnHover: true}, func() {
-		ui.Column().Key("bots-tl-outer-"+c.gid).Style(
-			s.Width(s.Fill), s.Align(s.Center), s.Padding(theme.Space20, theme.Space24, theme.Space12, theme.Space24),
-		).Children(func() {
-			ui.Column().Key("bots-tl-col-"+c.gid).Style(s.Width(s.Fill), s.MaxWidth(timelineMaxWidth), s.Gap(18)).Children(func() {
-				ui.Show(empty, t.buildEmpty)
-				ui.For(seqs, func(seq int64) int64 { return seq }, t.buildMessage)
-				ui.For(running, func(j replyJob) int64 { return j.ID }, t.buildLive)
-				ui.Show(func() bool { return queued() != "" }, func() { t.buildQueued(queued) })
+	// 外面包一层给「回到底部」浮钮做绝对定位参照，尺寸与原来的滚动容器一致。
+	ui.Column().Key("bots-tl-frame-"+c.gid).Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
+		layout.NativeScroll("bots-tl-"+c.gid, t.scroll, layout.NativeScrollOptions{ShowBarOnHover: true}, func() {
+			ui.Column().Key("bots-tl-outer-"+c.gid).Style(
+				s.Width(s.Fill), s.Align(s.Center), s.Padding(theme.Space20, theme.Space24, theme.Space12, theme.Space24),
+			).Children(func() {
+				ui.Column().Key("bots-tl-col-"+c.gid).Style(s.Width(s.Fill), s.MaxWidth(timelineMaxWidth), s.Gap(18)).Children(func() {
+					ui.Show(empty, t.buildEmpty)
+					ui.For(seqs, func(seq int64) int64 { return seq }, t.buildMessage)
+					ui.For(running, func(j replyJob) int64 { return j.ID }, t.buildLive)
+					ui.Show(func() bool { return queued() != "" }, func() { t.buildQueued(queued) })
+				})
 			})
 		})
+		if back := t.p.deps.BackToBottom; back != nil {
+			back(pluginsurface.BackToBottomSpec{
+				Key: "bots-tl-bottom-" + c.gid, Scroll: t.scroll, Unread: t.unread.Get,
+				OnReturn: func() {
+					t.returning, t.follow = true, true
+					t.unread.Set(false)
+				},
+			})
+		}
 	})
-	t.watchFollow()
+	t.watchFollow(seqs)
 }
 
-// watchFollow 在用户停在底部时跟随新内容滚动；往上翻过就不再打扰。
-func (t *timeline) watchFollow() {
-	st := t.scroll
+// watchFollow 在用户停在底部时跟随新内容滚动（流式输出时一直贴底）；往上翻过就不再拉回，新消息只给「回到底部」加提示点。
+// 用户自己发了消息时重新贴底，和主对话发送后回到最新一致。
+func (t *timeline) watchFollow(seqs *ui.Memo[[]int64]) {
+	st, c := t.scroll, t.c
 	ui.Watch(st.MaxY, func(maxY, _ float32) {
 		if t.follow {
 			st.ScrollTo(0, maxY)
 		}
 	})
 	ui.Watch(st.Y, func(y, _ float32) {
-		t.follow = y >= st.MaxY()-followSlack
+		atEnd := y >= st.MaxY()-followSlack
+		if t.returning {
+			if !atEnd && st.Scrolling() {
+				return
+			}
+			t.returning = false
+		}
+		t.follow = atEnd
+		if atEnd {
+			t.unread.Set(false)
+		}
+	})
+	ui.Watch(func() int { return len(seqs.Get()) }, func(n, prev int) {
+		if n <= prev || n == 0 {
+			return
+		}
+		if m, ok := c.message(seqs.Peek()[n-1]); ok && m.Author == authorUser {
+			t.follow = true
+			st.ScrollTo(0, st.MaxY())
+			return
+		}
+		if !t.follow {
+			t.unread.Set(true)
+		}
 	})
 }
 
@@ -154,16 +207,22 @@ func (t *timeline) buildUserBubble(m groupMessage) {
 	r := theme.Reader()
 	key := t.msgKey(m.Seq)
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Justify(s.End), s.Padding(0, 0, 0, 64)).Children(func() {
-		ui.Column().Key(key+"-bubble").Style(
-			s.MinWidth(0), s.Padding(9, 14),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RBubble), s.Background(cur.BubbleUserBg))
-			}),
-		).Children(func() {
-			ui.Text(m.Text).Selectable().Style(
-				s.FontSize(theme.FontBody), s.LineHeight(1.55),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-			)
+		ui.Column().Key(key+"-col").Style(s.MinWidth(0), s.Align(s.End), s.GapY(6)).Children(func() {
+			// 附件与主对话一样在气泡上方：图片是能点开看大图的缩略图，其它文件是能点开预览的芯片。
+			if len(m.Attachments) > 0 && t.p.deps.Attachments != nil {
+				t.p.deps.Attachments(key+"-att", m.Attachments)
+			}
+			if strings.TrimSpace(m.Text) == "" {
+				return
+			}
+			ui.Column().Key(key+"-bubble").Style(
+				s.MinWidth(0), s.Padding(9, 14),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RBubble), s.Background(cur.BubbleUserBg))
+				}),
+			).Children(func() {
+				t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", Text: m.Text, Bubble: true})
+			})
 		})
 	})
 }
@@ -209,7 +268,7 @@ func (t *timeline) buildReply(m groupMessage) {
 				}
 			})
 			if m.Text != "" {
-				buildMarkdown(r, key+"-md", m.Text, theme.FontBody)
+				t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", SessionID: t.c.replySession(m.Seq), Text: m.Text})
 			}
 			if m.Status != "" {
 				t.buildStatusNote(key, m)
@@ -246,54 +305,62 @@ func (t *timeline) buildReplyActions(key string, name func() string, text string
 	})
 }
 
-// buildStatusNote 在回复下面说明它为什么停了；没回复成功时写明原因，还能重来时给出「重试」。
+// buildStatusNote 在回复下面说明它为什么停了。没回复成功时照主对话的失败卡片：警示图标、原因，还能重来时右侧给「重试」图标；
+// 重试成功后这条只是历史，收成一行淡色说明，不再像没解决的错误。
 func (t *timeline) buildStatusNote(key string, m groupMessage) {
 	r := theme.Reader()
+	faint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
 	if m.Status != jobFailed {
-		ui.Text(locales.BotsReplyStopped).Key(key+"-status").Style(
-			s.FontSize(theme.FontCaption),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-		)
+		ui.Text(locales.BotsReplyStopped).Key(key+"-status").Style(s.FontSize(theme.FontCaption), s.TextColor(faint))
 		return
 	}
 	ws, c := t.p.ws, t.c
 	retrying, retryErr := ui.NewSignal(false), ui.NewSignal("")
 	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
-	ui.Column().Key(key+"-status").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-			// 重试成功后这条只是历史：改成淡色，不再像还没解决的错误。
-			ui.DynamicOn(func() bool { return superseded(c, m) }, func(done bool) {
-				color := danger
-				if done {
-					color = theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-				}
-				ui.Text(func() string { return failText(m) }).Selectable().Style(
-					s.FontSize(theme.FontCaption), s.Grow(1), s.MinWidth(0), s.TextColor(color),
+	ui.DynamicOn(func() bool { return superseded(c, m) }, func(done bool) {
+		if done {
+			ui.Text(failText(m)).Key(key+"-status").Selectable().Style(s.FontSize(theme.FontCaption), s.TextColor(faint))
+			return
+		}
+		ui.Column().Key(key+"-status").Style(
+			s.Width(s.Fill), s.MaxWidth(560), s.Padding(12, 14), s.Gap(6), s.BorderWidth(1),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Danger.Alpha(0.05).Over(cur.Card)), s.BorderColor(cur.Danger.Alpha(0.26).Over(cur.Line)))
+			}),
+		).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Icon(icons.CircleAlert).Style(s.Width(15), s.Height(15), s.TextColor(danger), s.NoShrink(true))
+				ui.Text(failText(m)).Selectable().Style(
+					s.FontSize(13.5), s.LineHeight(1.45), s.Grow(1), s.MinWidth(0),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 				)
-			})
-			ui.Show(func() bool { return ws.canRetry(c, m) }, func() {
-				action.Button(action.ButtonSpec{
-					Key: key + "-retry", Label: locales.CommonRetry, Tone: action.ToneSoft, Size: action.SizeXS,
-					Disabled: retrying.Get,
-					OnClick: func() {
-						retrying.Set(true)
-						retryErr.Set("")
-						ws.retry(c.gid, m.Seq, func(err error) {
-							if t.p.disposed {
-								return
-							}
-							retrying.Set(false)
-							if err != nil {
-								retryErr.Set(locales.BotsRetryFailed(err.Error()))
-							}
-						})
-					},
+				ui.Show(func() bool { return ws.canRetry(c, m) }, func() {
+					action.IconButton(action.IconSpec{
+						Key: key + "-retry", Icon: icons.RotateCcw, Label: locales.CommonRetry, Size: 20, IconSize: 11,
+						Radius: theme.Peek().RSM, Disabled: retrying.Get,
+						OnClick: func() { t.retry(m.Seq, retrying, retryErr) },
+					})
 				})
 			})
+			ui.Show(func() bool { return retryErr.Get() != "" }, func() {
+				ui.Text(retryErr).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
+			})
 		})
-		ui.Show(func() bool { return retryErr.Get() != "" }, func() {
-			ui.Text(retryErr).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
-		})
+	})
+}
+
+// retry 让没回复成功的成员重来一次；请求期间按钮置灰，失败时在卡片里写明原因。
+func (t *timeline) retry(seq int64, retrying *ui.Signal[bool], retryErr *ui.Signal[string]) {
+	retrying.Set(true)
+	retryErr.Set("")
+	t.p.ws.retry(t.c.gid, seq, func(err error) {
+		if t.p.disposed {
+			return
+		}
+		retrying.Set(false)
+		if err != nil {
+			retryErr.Set(locales.BotsRetryFailed(err.Error()))
+		}
 	})
 }
 
@@ -321,7 +388,7 @@ func failText(m groupMessage) string {
 	return locales.BotsReplyFailed()
 }
 
-// buildLive 渲染正在回复的成员：名字、「回复中」与当前动作，下面是流式正文；右侧可单独停止。
+// buildLive 渲染正在回复的成员：名字、「回复中」与当前动作，下面是这一轮的工具卡片和流式正文。停止统一放在输入框的发送键上，这里不再单独放。
 func (t *timeline) buildLive(j replyJob) {
 	r := theme.Reader()
 	ws, deps := t.p.ws, t.p.deps
@@ -354,16 +421,16 @@ func (t *timeline) buildLive(j replyJob) {
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 					)
 				})
-				ui.Box().Style(s.Grow(1))
-				action.IconButton(action.IconSpec{
-					Key: key + "-stop", Icon: icons.Stop, Label: locales.CommonStop, Size: 24, IconSize: 12,
-					OnClick: func() { ws.stop(t.c.gid, j.BotID) },
-				})
 			})
-			// 还没写出字时正文留空：顶部一行已经显示「回复中」或当前动作。
+			// 这一轮调过的工具照主对话的工具卡片列出来；还没写出字时正文留空，顶部一行已经显示「回复中」或当前动作。
+			if tools := deps.TurnTools; tools != nil {
+				tools(key+"-tools", j.SessionID)
+			}
 			ui.Show(func() bool { return live().Text != "" }, func() {
-				opts := markdownOptions(r, theme.FontBody)
-				markdown.Stream(func() string { return live().Text }, func() bool { return !live().Running }, opts).Key(key + "-md")
+				deps.markdown(pluginsurface.MarkdownSpec{
+					Key: key + "-md", SessionID: j.SessionID,
+					Stream: func() string { return live().Text }, Done: func() bool { return !live().Running },
+				})
 			})
 		})
 	})
@@ -377,33 +444,17 @@ func (t *timeline) buildQueued(names func() string) {
 	)
 }
 
-func markdownOptions(r ui.Reader[theme.Palette], size float32) *markdown.Options {
-	return &markdown.Options{
-		HardBreaks: true,
-		Theme:      func() *markdown.Theme { return markdownTheme(r.Get(), size) },
-		OnLink: func(url string) {
-			if c := ui.Current(); c != nil {
-				c.OpenURL(url)
-			}
-		},
+// markdown 交给宿主按主对话的 Markdown 渲染正文；宿主不提供时只退回纯文本（只在测试替身里发生）。
+func (d hostKit) markdown(spec pluginsurface.MarkdownSpec) {
+	if d.Markdown != nil {
+		d.Markdown(spec)
+		return
 	}
-}
-
-func buildMarkdown(r ui.Reader[theme.Palette], key, text string, size float32) {
-	markdown.View(text, markdownOptions(r, size)).Key(key)
-}
-
-func markdownTheme(cur theme.Palette, size float32) *markdown.Theme {
-	return &markdown.Theme{
-		FontSize: size, LineHeight: 1.6, CodeFont: "monospace", CodeLineHeight: 1.45,
-		Text: cur.Ink, Muted: cur.InkMuted, Link: cur.Accent, Strong: cur.Ink,
-		StrongWeight: int(theme.WeightSemibold), Deleted: cur.InkMuted,
-		Code: cur.InlineCodeFg, CodeBackground: cur.InlineCodeBg, CodeSize: 0.88,
-		CodePaddingX: 5, CodeRadius: 5.5, InlineCodeMargin: 0.22,
-		BlockSpacing: 0.7, ItemSpacing: 0.25, QuoteBar: cur.Line, QuoteText: cur.InkMuted, QuoteBarWidth: 2,
-		Rule: cur.LineSoft, CodeBlockBackground: cur.CodeBg, CodeBlockBorder: cur.LineSoft,
-		CodeBlockRadius: cur.RSM, CodeBlockPadding: 0.75, TableBorder: cur.LineSoft, TableHeader: cur.Elevated,
+	text := func() string { return spec.Text }
+	if spec.Stream != nil {
+		text = spec.Stream
 	}
+	ui.Text(text).Key(spec.Key).Selectable().Style(s.FontSize(theme.FontBody), s.LineHeight(1.6))
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

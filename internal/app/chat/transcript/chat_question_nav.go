@@ -3,6 +3,7 @@ package transcript
 
 import (
 	"fmt"
+	"math"
 	"sort"
 	"strings"
 	"time"
@@ -441,12 +442,6 @@ func (a *view) buildBackToLatestButton(
 				a.watchDomains(kit.DomainChat)
 				return vp.UnreadWhileAway > 0
 			}
-			tip := func() string {
-				if hasUnread() {
-					return readMsgs().ChatScrollNewContent()
-				}
-				return readMsgs().ChatScrollLatest()
-			}
 			goToLatest := func() {
 				if ui.Untrack(readSnap).hasLater {
 					vp.ResetToLatest()
@@ -459,38 +454,83 @@ func (a *view) buildBackToLatestButton(
 				}
 				bumpWindow()
 			}
-			primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:          paneScopedKey(cp, "scroll-bottom"),
-				Label:        func() string { return readMsgs().ChatScrollBottomLabel() },
-				Tooltip:      tip,
-				Tone:         primitive.ToneBare,
-				Width:        32,
-				Height:       32,
-				CustomRadius: 16,
-				Justify:      s.Center,
-				OnClick:      goToLatest,
-				ExtraStyle: []s.Attr{
-					s.BorderWidth(1),
-					s.Shadow(s.BoxShadow{Y: 20, Blur: 25, Spread: -5, Color: s.RGBA(0, 0, 0, 0.05)}, s.BoxShadow{Y: 8, Blur: 10, Spread: -6, Color: s.RGBA(0, 0, 0, 0.05)}),
-					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-						return s.Of(s.Background(cur.Float), s.BorderColor(cur.LineSoft), s.Hover(s.BorderColor(cur.Ink.Alpha(0.15))))
-					}),
-					theme.MotionAttr(anim.BackToLatestTransition()),
-				},
-				Children: func(button primitive.InteractiveState) {
-					ui.Icon(icons.ArrowDown).Style(s.Width(14), s.Height(14), theme.HoverOf(pal), s.TextColor(func() s.Color {
-						cur := pal.Get()
-						if button.Hovered() {
-							return cur.Ink
-						}
-						return cur.InkMuted
-					}))
-					ui.Show(hasUnread, func() {
-						ui.Box().Style(s.Position(s.Absolute), s.Top(5), s.Right(5), s.Width(6), s.Height(6), s.Radius(3), s.Background(palAccent(pal))).IgnoreInput(true)
-					})
-				},
-			})
+			backToBottomButton(paneScopedKey(cp, "scroll-bottom"), pal, readMsgs, hasUnread, goToLatest)
 		})
+	})
+}
+
+// backToBottomButton 是主对话与插件消息流共用的「回到底部」圆形浮钮：向下箭头，离开底部后来了新内容时右上角带提示点。
+func backToBottomButton(key string, pal ui.Reader[theme.Palette], readMsgs func() locales.Messages, hasUnread func() bool, onClick func()) {
+	tip := func() string {
+		if hasUnread() {
+			return readMsgs().ChatScrollNewContent()
+		}
+		return readMsgs().ChatScrollLatest()
+	}
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:          key,
+		Label:        func() string { return readMsgs().ChatScrollBottomLabel() },
+		Tooltip:      tip,
+		Tone:         primitive.ToneBare,
+		Width:        32,
+		Height:       32,
+		CustomRadius: 16,
+		Justify:      s.Center,
+		OnClick:      onClick,
+		ExtraStyle: []s.Attr{
+			s.BorderWidth(1),
+			s.Shadow(s.BoxShadow{Y: 20, Blur: 25, Spread: -5, Color: s.RGBA(0, 0, 0, 0.05)}, s.BoxShadow{Y: 8, Blur: 10, Spread: -6, Color: s.RGBA(0, 0, 0, 0.05)}),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Background(cur.Float), s.BorderColor(cur.LineSoft), s.Hover(s.BorderColor(cur.Ink.Alpha(0.15))))
+			}),
+			theme.MotionAttr(anim.BackToLatestTransition()),
+		},
+		Children: func(button primitive.InteractiveState) {
+			ui.Icon(icons.ArrowDown).Style(s.Width(14), s.Height(14), theme.HoverOf(pal), s.TextColor(func() s.Color {
+				cur := pal.Get()
+				if button.Hovered() {
+					return cur.Ink
+				}
+				return cur.InkMuted
+			}))
+			ui.Show(hasUnread, func() {
+				ui.Box().Style(s.Position(s.Absolute), s.Top(5), s.Right(5), s.Width(6), s.Height(6), s.Radius(3), s.Background(palAccent(pal))).IgnoreInput(true)
+			})
+		},
+	})
+}
+
+// BuildBackToBottom 给插件原生视图的消息流渲染与主对话同款的「回到底部」浮钮：贴在父节点底部居中，
+// 离底超过主对话同样的距离才出现；点按后用主对话同样的滑行回到底部（减少动效时直接到底），再调用 onReturn。
+func BuildBackToBottom(a *state.App, key string, scroll *ui.ScrollState, unread func() bool, onReturn func()) {
+	if scroll == nil {
+		return
+	}
+	if unread == nil {
+		unread = func() bool { return false }
+	}
+	c := ui.Current()
+	readMsgs := func() locales.Messages {
+		if c != nil {
+			return locales.In(c.Locale())
+		}
+		return locales.In("")
+	}
+	away := func() bool { return scroll.MaxY()-scroll.Y() > backToLatestThreshold }
+	goBottom := func() {
+		if a != nil && a.ReduceMotion() {
+			scroll.ScrollTo(0, math.MaxFloat32)
+		} else {
+			scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: anim.ReturnGlideDuration, Ease: anim.EaseOutCubic})
+		}
+		if onReturn != nil {
+			onReturn()
+		}
+	}
+	ui.Row().Key(key+"-wrap").Style(
+		s.Position(s.Absolute), s.Left(0), s.Right(0), s.Bottom(theme.Space12), s.Height(32), s.Justify(s.Center), s.ZIndex(30),
+	).PassThrough(true).Children(func() {
+		ui.Show(away, func() { backToBottomButton(key, theme.Reader(), readMsgs, unread, goBottom) })
 	})
 }
 
