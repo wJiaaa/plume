@@ -110,7 +110,7 @@ func (k *skillsSection) buildEditor(target string) {
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Padding(theme.Space20), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 				action.Button(action.ButtonSpec{
-					Key: "bots-skill-cancel", Label: locales.CommonCancel, Tone: action.ToneSecondary, Size: action.SizeXL,
+					Key: "bots-skill-cancel", Label: locales.CommonCancel, Tone: action.ToneOutline, Size: action.SizeXL,
 					Disabled: e.saving.Get, OnClick: e.close,
 				})
 				action.Button(action.ButtonSpec{

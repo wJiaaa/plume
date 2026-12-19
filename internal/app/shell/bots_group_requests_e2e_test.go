@@ -524,6 +524,57 @@ func TestBotsGroupApprovalFromOtherGroupAboveComposer(t *testing.T) {
 	}
 }
 
+// 在拍档私聊页时，群里别的拍档来要批准，请求同样接到私聊输入框上方，不浮在底部压住输入框。
+func TestBotsPartnerChatShowsGroupRequestAboveComposer(t *testing.T) {
+	g := openApprovalGroup(t)
+	h, m := g.h, g.m
+	if err := h.tester.Click("小猫"); err != nil {
+		t.Fatal(err)
+	}
+	// 指针挪到对话区空白处：审批群有了新动静会排到左栏最上面，指针留在那里会浮出它的预览卡。
+	h.tester.MoveTo(ui.Point{X: 700, Y: 300})
+	// 私聊页的输入框：页面上最靠下的那个输入框。
+	field := func() (ui.Rect, bool) {
+		var best ui.Rect
+		found := false
+		for _, info := range h.tester.AccessAll() {
+			if info.Role == ui.RoleTextField && (!found || info.Bounds.Y > best.Y) {
+				best, found = info.Bounds, true
+			}
+		}
+		return best, found && h.tester.HasText("配置")
+	}
+	h.applyUntil("小猫的私聊页打开", func() bool {
+		h.tester.Frame()
+		_, ok := field()
+		return ok
+	})
+	h.settle()
+	composer, _ := field()
+	g.send("@小狐 跑一下")
+	h.applyUntil("审批群的小狐在等批准", func() bool {
+		h.tester.Frame()
+		return chattools.HasPendingApprovalForSession(&h.app.App, g.foxSID)
+	})
+	g.waitCard("群里的请求接到私聊输入框上方")
+	h.settle()
+	allow := g.buttons(m.ApprovalAllowOnce())
+	now, _ := field()
+	if len(allow) != 1 || allow[0].Bounds.Y+allow[0].Bounds.H > now.Y || now.Y != composer.Y {
+		t.Fatalf("群里的请求应在私聊输入框上方、不压住输入框：卡 %+v，输入框 %+v（原来 y=%.1f）", allow, now, composer.Y)
+	}
+	if !h.tester.HasText(m.ApprovalFromSource("审批群 · 小狐")) {
+		t.Fatalf("卡上应写明是哪个群的哪位拍档：%q", h.tester.Texts())
+	}
+	g.dump("bots-dm-approval-other-group")
+
+	h.tester.ClickAt(allow[0].Bounds.Center())
+	g.waitTurnDone("审批群的小狐跑完", g.foxSID)
+	if !g.ranCommand(g.foxSID) || len(g.buttons(m.ApprovalAllowOnce())) != 0 {
+		t.Fatal("在私聊页批准后，群里那条命令应真的执行、卡片撤下")
+	}
+}
+
 func TestBotsGroupApprovalDenySkipsCommand(t *testing.T) {
 	g := openApprovalGroup(t)
 	h, m := g.h, g.m

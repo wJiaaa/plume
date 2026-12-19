@@ -16,6 +16,7 @@ import (
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -160,15 +161,18 @@ func (f *configForm) build() {
 	scroll := ui.NewScrollState()
 	ui.Column().Key("bots-cfg-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0)).Children(func() {
 		layout.NativeScroll("bots-cfg-scroll-"+id, scroll, layout.NativeScrollOptions{}, func() {
-			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(28, 24, 32, 24)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(configMaxWidth), s.Gap(26)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Align(s.Center), s.Padding(theme.Space16, 24, 32, 24)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.MaxWidth(configMaxWidth), s.Gap(theme.Space24)).Children(func() {
 					f.buildIdentity()
-					f.buildModelRow()
-					buildInstructionsField("bots-cfg-instr-"+id, f.instr, 200, 420)
-					f.buildPermission()
+					// 和设置页一样：浅底上放白卡，一行一项，左边图标和名称，右边控件。
+					table.ReactiveSectionBlock(nil, nil, func() {
+						f.buildModelRow()
+						f.buildPermission()
+					})
+					buildInstructionsField("bots-cfg-instr-"+id, f.instr, 200, 420, true)
 					newMemorySection(f.p, id).build()
 					newSkillsSection(f.p, id).build()
-					ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space8, 0, 0, 0)).Children(func() {
+					ui.Row().Style(s.Width(s.Fill)).Children(func() {
 						action.Button(action.ButtonSpec{
 							Key:     "bots-cfg-delete-" + id,
 							Label:   locales.BotsDeleteAgent,
@@ -335,9 +339,21 @@ func (f *configForm) buildModelRow() {
 	r := theme.Reader()
 	saving := ui.NewSignal(false)
 	errText := ui.NewSignal("")
-	ui.Column().Key("bots-cfg-model-"+id).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
-			fieldLabel(locales.BotsFieldModel)
+	// 没选模型，或选的模型已经从设置里删掉了，都提示换一个。
+	hint := func() string {
+		model := ws.readRecord(id).Model
+		switch {
+		case errText.Get() != "":
+			return errText.Get()
+		case model == "":
+			return locales.BotsModelRequired()
+		case deps.textModel(model) == "":
+			return locales.BotsModelGone()
+		}
+		return ""
+	}
+	ui.Column().Key("bots-cfg-model-" + id).Style(s.Width(s.Fill)).Children(func() {
+		table.ReactiveSettingRowWithIcon(icons.Brain, locales.BotsFieldModel, nil, func() {
 			ui.DynamicOn(func() string { return ws.readRecord(id).Model }, func(sel string) {
 				deps.ModelMenu(modelMenuSpec{
 					Key: "bots-model-" + id, Selected: sel, Width: modelPickerWidth, NoEngines: true,
@@ -362,33 +378,22 @@ func (f *configForm) buildModelRow() {
 				})
 			})
 		})
-		// 没选模型，或选的模型已经从设置里删掉了，都提示换一个。
-		hint := func() string {
-			model := ws.readRecord(id).Model
-			switch {
-			case errText.Get() != "":
-				return errText.Get()
-			case model == "":
-				return locales.BotsModelRequired()
-			case deps.textModel(model) == "":
-				return locales.BotsModelGone()
-			}
-			return ""
-		}
+		// 红字接在这一行下面，和名称左边对齐。
 		ui.Show(func() bool { return hint() != "" }, func() {
 			ui.Text(hint).Style(
-				s.FontSize(theme.FontCaption), s.LineHeight(1.5),
+				s.FontSize(theme.FontCaption), s.LineHeight(1.48), s.Margin(-4, 0, 0, 0),
+				s.Padding(0, theme.Space16, theme.Space12, settingRowTextInset),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
 			)
 		})
 	})
 }
 
-// buildInstructionsField 渲染「指令」标题、字数和多行输入框；配置页和新建弹窗共用，高度按场景传入。
-func buildInstructionsField(key string, value *ui.Signal[string], minHeight, maxHeight float32) {
+// buildInstructionsField 渲染「指令」标题、字数和多行输入框；配置页和新建弹窗共用，高度按场景传入，section 见 areaFieldSpec。
+func buildInstructionsField(key string, value *ui.Signal[string], minHeight, maxHeight float32, section bool) {
 	buildAreaField(areaFieldSpec{
 		key: key, value: value, label: locales.BotsFieldInstructions, placeholder: locales.BotsInstructionsPlaceholder,
-		minHeight: minHeight, maxHeight: maxHeight, maxLen: maxInstructionRunes,
+		minHeight: minHeight, maxHeight: maxHeight, maxLen: maxInstructionRunes, section: section,
 		count: func(v string) string { return locales.BotsCharCount(charCount(v)) },
 		over:  func(v string) bool { return charCount(v) > maxInstructionRunes },
 	})
@@ -403,32 +408,45 @@ type areaFieldSpec struct {
 	maxLen               int // 最多能输入多少字，0 不限
 	count                func(string) string
 	over                 func(string) bool
+	// section 为真时标题和计数照设置页的分组标题写（配置页用），输入框圆角同设置页卡片；弹窗里仍是普通表单标题。
+	section bool
 }
 
 func buildAreaField(sp areaFieldSpec) {
 	r := theme.Reader()
+	count := func() {
+		if sp.count == nil {
+			return
+		}
+		ui.Text(func() string { return sp.count(sp.value.Get()) }).Style(
+			s.FontSize(theme.FontCaption), s.NoShrink(true), s.FontFeatures("tnum"),
+			s.Dynamic(func() s.Attr {
+				cur := r.Get()
+				if sp.over != nil && sp.over(sp.value.Get()) {
+					return s.TextColor(cur.Danger)
+				}
+				return s.TextColor(cur.InkFaint)
+			}),
+		)
+	}
 	ui.Column().Key(sp.key).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
-			fieldLabel(sp.label)
-			if sp.count == nil {
-				return
-			}
-			ui.Text(func() string { return sp.count(sp.value.Get()) }).Style(
-				s.FontSize(theme.FontCaption), s.NoShrink(true), s.FontFeatures("tnum"),
-				s.Dynamic(func() s.Attr {
-					cur := r.Get()
-					if sp.over != nil && sp.over(sp.value.Get()) {
-						return s.TextColor(cur.Danger)
-					}
-					return s.TextColor(cur.InkFaint)
-				}),
-			)
-		})
+		if sp.section {
+			table.SectionHeader(sp.label, count)
+		} else {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
+				fieldLabel(sp.label)
+				count()
+			})
+		}
 		ui.Box().Key(sp.key+"-box").Style(
 			s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.BorderWidth(1),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				radius := cur.RBtn
+				if sp.section {
+					radius = cur.RCard
+				}
 				return s.Of(
-					s.Radius(cur.RBtn), s.Background(cur.Input), s.BorderColor(cur.Line),
+					s.Radius(radius), s.Background(cur.Input), s.BorderColor(cur.Line),
 					s.Hover(s.BorderColor(cur.InkFaint.Alpha(0.55))),
 					s.FocusWithin(s.BorderColor(cur.Accent.Alpha(0.55))),
 					theme.HoverWithAttr(motion.FieldFocusSpec(), cur.Animating),
@@ -451,31 +469,29 @@ func buildAreaField(sp areaFieldSpec) {
 	})
 }
 
-// buildPermission 渲染三档权限。全局是「请求批准」时选「帮我批准」会弹回原档，并常驻一行说明。
+// buildPermission 渲染三档权限。全局是「请求批准」时选「帮我批准」会弹回原档，这一行的说明写着为什么。
 func (f *configForm) buildPermission() {
-	r := theme.Reader()
 	deps := f.p.deps
 	id := f.botID
-	ui.Column().Key("bots-cfg-perm-"+id).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
-			fieldLabel(locales.BotsFieldPermission)
-			form.SegmentedOptions("bots-cfg-perm-seg-"+id, f.perm, []form.SegmentedOption{
-				{Label: locales.BotsPermissionFollow},
-				{Label: locales.SettingsPermissionAuto},
-				{Label: locales.SettingsPermissionAsk},
-			}, true, func(i int) {
-				if !permAllowed(permValue(i), deps.globalPermission()) {
-					f.perm.Set(f.lastPerm)
-					return
-				}
-				f.lastPerm = i
+	ui.Column().Key("bots-cfg-perm-" + id).Style(s.Width(s.Fill)).Children(func() {
+		ui.DynamicOn(func() bool { return deps.globalPermission() == permAsk }, func(strict bool) {
+			var detail func() string
+			if strict {
+				detail = locales.BotsPermissionNoLooser
+			}
+			table.ReactiveSettingRowWithIcon(icons.ShieldCheck, locales.BotsFieldPermission, detail, func() {
+				form.SegmentedOptions("bots-cfg-perm-seg-"+id, f.perm, []form.SegmentedOption{
+					{Label: locales.BotsPermissionFollow},
+					{Label: locales.SettingsPermissionAuto},
+					{Label: locales.SettingsPermissionAsk},
+				}, true, func(i int) {
+					if !permAllowed(permValue(i), deps.globalPermission()) {
+						f.perm.Set(f.lastPerm)
+						return
+					}
+					f.lastPerm = i
+				})
 			})
-		})
-		ui.Show(func() bool { return deps.globalPermission() == permAsk }, func() {
-			ui.Text(locales.BotsPermissionNoLooser).Style(
-				s.FontSize(theme.FontCaption), s.LineHeight(1.5),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-			)
 		})
 	})
 }
@@ -497,7 +513,7 @@ func (f *configForm) buildSaveError() {
 			action.Button(action.ButtonSpec{
 				Key:      "bots-cfg-retry-" + id,
 				Label:    locales.CommonRetry,
-				Tone:     action.ToneSoft,
+				Tone:     action.ToneOutline,
 				Size:     action.SizeSM,
 				Disabled: f.busy.Get,
 				OnClick:  f.autoSave,

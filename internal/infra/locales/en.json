@@ -4410,6 +4410,14 @@
   },
   "botsGroupOwner": "Owner",
   "botsGroupOwnerHint": "When no one is mentioned, the owner decides who replies",
+  "botsMemberPermission": "Permission: {mode}",
+  "@botsMemberPermission": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
   "botsGroupOwnerPickFirst": "Pick members first",
   "botsGroupRemoveOwner": "Remove {name}; {next} becomes owner",
   "@botsGroupRemoveOwner": {

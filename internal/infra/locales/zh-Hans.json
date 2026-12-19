@@ -9975,6 +9975,14 @@
   },
   "botsGroupOwner": "群主",
   "botsGroupOwnerHint": "没人被 @ 时，由群主判断该谁回复",
+  "botsMemberPermission": "权限：{mode}",
+  "@botsMemberPermission": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
   "botsGroupOwnerPickFirst": "先选成员",
   "botsGroupRemoveOwner": "移出「{name}」，群主转给「{next}」",
   "@botsGroupRemoveOwner": {

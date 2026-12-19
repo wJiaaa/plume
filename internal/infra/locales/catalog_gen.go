@@ -50543,6 +50543,18 @@ func (msgs Messages) BotsGroupOwnerHint() string {
 	return Catalog.Format(msgs.locale, "botsGroupOwnerHint", nil)
 }
 
+// BotsMemberPermission says "权限：{mode}"
+// in the language the app shows.
+func BotsMemberPermission(mode string) string {
+	return Catalog.Say("botsMemberPermission", map[string]any{"mode": mode})
+}
+
+// BotsMemberPermission says "权限：{mode}"
+// in the language of msgs.
+func (msgs Messages) BotsMemberPermission(mode string) string {
+	return Catalog.Format(msgs.locale, "botsMemberPermission", map[string]any{"mode": mode})
+}
+
 // BotsGroupOwnerPickFirst says "先选成员"
 // in the language the app shows.
 func BotsGroupOwnerPickFirst() string {

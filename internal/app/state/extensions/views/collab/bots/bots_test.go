@@ -478,6 +478,15 @@ func TestPureHelpers(t *testing.T) {
 	if permValue(permIndex(permAsk)) != permAsk || permValue(9) != permFollow || permIndex("weird") != 0 {
 		t.Fatal("权限档位换算不对")
 	}
+	// 实际生效：跟随全局就是全局档（没设过按帮我批准），自己设了就取和全局里更严的。
+	for _, c := range []struct{ own, global, want string }{
+		{permFollow, permFull, permFull}, {permFollow, "", permAuto}, {permAuto, permFull, permAuto},
+		{permAuto, permAsk, permAsk}, {permAsk, permFull, permAsk}, {permAsk, permAuto, permAsk},
+	} {
+		if got := effectivePerm(c.own, c.global); got != c.want {
+			t.Fatalf("拍档 %q、全局 %q 时实际生效应是 %q，got=%q", c.own, c.global, c.want, got)
+		}
+	}
 	if statusOf(sessionMeta{Running: true, AwaitingApproval: true, Failed: true}) != statusAwaiting ||
 		statusOf(sessionMeta{Running: true, Failed: true}) != statusReplying ||
 		statusOf(sessionMeta{Failed: true}) != statusFailed {

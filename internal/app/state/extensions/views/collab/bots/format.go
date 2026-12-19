@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"plume/internal/infra/locales"
 )
 
 // nowFunc 供测试固定当前时间。
@@ -155,6 +157,42 @@ func permValue(i int) string {
 // permAllowed 报告档位在全局设置下是否允许。只能收紧：全局是「请求批准」时，「帮我批准」更宽松，不允许。
 func permAllowed(p, global string) bool {
 	return !(global == permAsk && p == permAuto)
+}
+
+// effectivePerm 是拍档实际生效的档位：跟随全局就是全局档位，否则取拍档自己和全局里更严的，和宿主开轮时的算法一致。
+// 项目设置还能按项目再收紧，那要看在哪个项目里干活，这里不算。
+func effectivePerm(own, global string) string {
+	if global != permAsk && global != permAuto && global != permFull {
+		global = permAuto // 和核心一样，没设过就是「帮我批准」
+	}
+	if own == permFollow || permRank(own) >= permRank(global) {
+		return global
+	}
+	return own
+}
+
+// permRank 是档位的宽松程度：请求批准最严，完全访问最宽。
+func permRank(p string) int {
+	switch p {
+	case permAsk:
+		return 0
+	case permAuto:
+		return 1
+	default:
+		return 2
+	}
+}
+
+// permLabel 是档位在界面上的叫法，和设置页、输入框的权限菜单一致。
+func permLabel(p string) string {
+	switch p {
+	case permAsk:
+		return locales.SettingsPermissionAsk()
+	case permAuto:
+		return locales.SettingsPermissionAuto()
+	default:
+		return locales.SettingsPermissionFull()
+	}
 }
 
 // charCount 按字符（而非字节）统计指令长度。

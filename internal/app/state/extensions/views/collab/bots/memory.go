@@ -14,6 +14,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -212,19 +213,17 @@ func (m *memorySection) build() {
 	})
 	editable := func() bool { return m.enabled.Get() && !m.busy.Get() }
 	ui.Column().Key("bots-mem-"+m.botID).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
-			ui.Text(locales.BotsMemoryTitle).Style(
-				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-			)
-			ui.Show(func() bool { return m.enabled.Get() && len(m.entries.Get()) > 0 }, func() {
-				ui.Text(func() string { return locales.BotsMemoryCount(len(m.entries.Get())) }).Style(
-					s.FontSize(theme.FontCaption), s.NoShrink(true), s.FontFeatures("tnum"),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-				)
-			})
-			ui.DynamicOn(func() bool { return m.loaded.Get() && !m.busy.Get() }, func(ready bool) {
-				form.SwitchDisabled("bots-mem-switch-"+m.botID, locales.BotsMemoryToggle, m.enabled, !ready, m.setEnabled)
+		table.SectionHeader(locales.BotsMemoryTitle, func() {
+			ui.Row().Style(s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
+				ui.Show(func() bool { return m.enabled.Get() && len(m.entries.Get()) > 0 }, func() {
+					ui.Text(func() string { return locales.BotsMemoryCount(len(m.entries.Get())) }).Style(
+						s.FontSize(theme.FontCaption), s.NoShrink(true), s.FontFeatures("tnum"),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+					)
+				})
+				ui.DynamicOn(func() bool { return m.loaded.Get() && !m.busy.Get() }, func(ready bool) {
+					form.SwitchDisabled("bots-mem-switch-"+m.botID, locales.BotsMemoryToggle, m.enabled, !ready, m.setEnabled)
+				})
 			})
 		})
 		ui.DynamicOn(m.enabled.Get, func(on bool) {
@@ -242,7 +241,7 @@ func (m *memorySection) build() {
 		})
 		ui.Show(func() bool { return m.errText.Get() != "" }, func() {
 			ui.Text(m.errText).Style(
-				s.FontSize(theme.FontCaption), s.Width(s.Fill),
+				s.FontSize(theme.FontCaption), s.Width(s.Fill), s.Padding(0, theme.Space4),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
 			)
 		})
@@ -251,11 +250,9 @@ func (m *memorySection) build() {
 
 // buildList 渲染记忆列表与「添加记忆」按钮，只在记忆开着时显示。
 func (m *memorySection) buildList(r ui.Reader[theme.Palette], editable func() bool) {
+	// 白卡同设置页；行悬停时浅浅高亮，所以卡片四周留一点内边距。
 	ui.Column().Key("bots-mem-list-"+m.botID).Style(
-		s.Width(s.Fill), s.Padding(theme.Space4), s.BorderWidth(1),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-		}),
+		s.Width(s.Fill), s.Padding(theme.Space4), s.BorderWidth(1), table.SectionCardStyle(r),
 	).Children(func() {
 		ui.Show(func() bool { return m.loaded.Get() && len(m.entries.Get()) == 0 && !m.adding.Get() }, func() {
 			ui.Text(locales.BotsMemoryEmpty).Style(
@@ -268,14 +265,18 @@ func (m *memorySection) buildList(r ui.Reader[theme.Palette], editable func() bo
 		})
 		ui.Show(m.adding.Get, func() { m.buildEditor(r, "bots-mem-add-"+m.botID) })
 	})
-	action.Button(action.ButtonSpec{
-		Key:      "bots-mem-addbtn-" + m.botID,
-		Label:    locales.BotsMemoryAdd,
-		Icon:     icons.Plus,
-		Tone:     action.ToneSecondary,
-		Size:     action.SizeSM,
-		Disabled: func() bool { return !editable() || m.adding.Get() },
-		OnClick:  m.startAdd,
+	// 包一层行，按钮按文字宽，不被撑满一整行。
+	ui.Row().Style(s.Width(s.Fill)).Children(func() {
+		action.Button(action.ButtonSpec{
+			Key:      "bots-mem-addbtn-" + m.botID,
+			Label:    locales.BotsMemoryAdd,
+			Icon:     icons.Plus,
+			IconSize: 12,
+			Tone:     action.ToneOutline,
+			Size:     action.SizeSM,
+			Disabled: func() bool { return !editable() || m.adding.Get() },
+			OnClick:  m.startAdd,
+		})
 	})
 }
 
@@ -376,24 +377,10 @@ func (m *memorySection) buildEditor(r ui.Reader[theme.Palette], key string) {
 	})
 }
 
-// sectionHeader 渲染配置页一节的标题行，右侧可带一段淡色说明（为空时不占位）。
-func sectionHeader(r ui.Reader[theme.Palette], title, aside func() string) {
-	ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
-		ui.Text(title).Style(
-			s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-		)
-		ui.Text(aside).Style(
-			s.FontSize(theme.FontCaption), s.NoShrink(true), s.FontFeatures("tnum"),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-		)
-	})
-}
-
 // sectionNote 渲染一行说明；warn 为真时用提醒色。
 func sectionNote(r ui.Reader[theme.Palette], text func() string, warn bool) {
 	ui.Text(text).Style(
-		s.FontSize(theme.FontCaption), s.LineHeight(1.5),
+		s.FontSize(theme.FontCaption), s.LineHeight(1.5), s.Padding(0, theme.Space4),
 		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
 			if warn {
 				return cur.Warning

@@ -14,6 +14,7 @@ import (
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -161,7 +162,7 @@ func (k *skillsSection) build() {
 		}
 	})
 	ui.Column().Key("bots-skills-"+k.botID).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
-		sectionHeader(r, locales.BotsSkillsTitle, func() string { return "" })
+		table.SectionHeader(locales.BotsSkillsTitle, nil)
 		sectionNote(r, locales.BotsSkillsHint, false)
 		ui.Show(func() bool { return len(k.drafts.Get()) > 0 }, func() {
 			ui.Text(func() string { return locales.BotsSkillsPending(len(k.drafts.Get())) }).Style(
@@ -173,7 +174,7 @@ func (k *skillsSection) build() {
 		})
 		ui.Show(func() bool { return k.loaded.Get() && len(k.skills.Get()) == 0 }, func() {
 			ui.Text(locales.BotsSkillsEmpty).Style(
-				s.FontSize(theme.FontControl), s.LineHeight(1.5),
+				s.FontSize(theme.FontControl), s.LineHeight(1.5), s.Padding(0, theme.Space4),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 			)
 		})
@@ -189,18 +190,21 @@ func (k *skillsSection) build() {
 				return names
 			}, func(name string) string { return name }, func(name string) { k.buildSkill(r, name) })
 		})
-		action.Button(action.ButtonSpec{
-			Key:      "bots-skill-addbtn-" + k.botID,
-			Label:    locales.BotsSkillAdd,
-			Icon:     icons.Plus,
-			Tone:     action.ToneSecondary,
-			Size:     action.SizeSM,
-			Disabled: func() bool { return !k.loaded.Get() || k.busy.Get() },
-			OnClick:  func() { k.editing.Set(skillNew) },
+		ui.Row().Style(s.Width(s.Fill)).Children(func() {
+			action.Button(action.ButtonSpec{
+				Key:      "bots-skill-addbtn-" + k.botID,
+				Label:    locales.BotsSkillAdd,
+				Icon:     icons.Plus,
+				IconSize: 12,
+				Tone:     action.ToneOutline,
+				Size:     action.SizeSM,
+				Disabled: func() bool { return !k.loaded.Get() || k.busy.Get() },
+				OnClick:  func() { k.editing.Set(skillNew) },
+			})
 		})
 		ui.Show(func() bool { return k.errText.Get() != "" }, func() {
 			ui.Text(k.errText).Style(
-				s.FontSize(theme.FontCaption),
+				s.FontSize(theme.FontCaption), s.Padding(0, theme.Space4),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
 			)
 		})
@@ -217,10 +221,7 @@ func (k *skillsSection) buildSkill(r ui.Reader[theme.Palette], name string) {
 	ui.Watch(func() bool { return k.enabledOf(name) }, func(v, _ bool) { checked.Set(v) })
 	ui.Row().Key(key).Style(
 		s.Width(s.Fill), s.MinWidth(0), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space10), s.Align(s.Start),
-		s.BorderWidth(1),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.LineSoft))
-		}),
+		s.BorderWidth(1), table.SectionCardStyle(r),
 	).Children(func() {
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
 			ui.Text(name).Style(
@@ -265,7 +266,7 @@ func (k *skillsSection) buildDraft(r ui.Reader[theme.Palette], d skillDraft) {
 	ui.Column().Key(key).Style(
 		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space6), s.BorderWidth(1),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card), s.BorderColor(cur.Accent.Alpha(0.45)))
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.SettingsCard), s.BorderColor(cur.Accent.Alpha(0.45)), theme.CardShadowAttr(cur.DarkMix))
 		}),
 	).Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {

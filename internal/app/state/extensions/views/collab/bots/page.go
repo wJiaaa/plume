@@ -297,11 +297,35 @@ func (p *pageCtrl) buildChat(id string) {
 			SessionID:      k.sessionID,
 			Placeholder:    ui.Untrack(func() string { return locales.BotsChatPlaceholder(k.name) }),
 			EmptySlot:      func() { p.buildChatEmpty(id) },
-			AboveComposer:  func() { p.buildDraftCard(id) },
+			AboveComposer:  func() { p.buildAboveComposer(id) },
 			Unavailable:    buildChatUnavailable,
 			Model:          func() string { return ws.readRecord(id).Model },
 			ModelTip:       locales.BotsModelTip(),
 			HidePermission: true,
+		})
+	})
+}
+
+// buildAboveComposer 是私聊输入框上方的一栏：它提的技能草稿，以及别处没人处理的请求。
+func (p *pageCtrl) buildAboveComposer(id string) {
+	p.buildDraftCard(id)
+	p.buildOtherRequests(id)
+}
+
+// buildOtherRequests 在私聊输入框上方接住别处没人处理的请求（比如群里的拍档要批准），不让非对话页底部的浮条压住输入框。
+// 这位拍档自己会话的请求由对话窗格自己处理，这里不接。
+func (p *pageCtrl) buildOtherRequests(id string) {
+	if p.deps.Requests == nil {
+		return
+	}
+	// 和技能草稿卡一样居中、限宽，跟输入框对齐；没有请求时不占地方。
+	ui.Row().Key("bots-dm-requests-dock-"+id).Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 16)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(chatColumnMaxWidth)).Children(func() {
+			p.deps.Requests(pluginsurface.RequestsSpec{
+				Key:        "bots-dm-requests-" + id,
+				SessionIDs: func() []string { return nil },
+				Others:     true,
+			})
 		})
 	})
 }

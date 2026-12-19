@@ -25,6 +25,7 @@ const (
 	permFollow = ""
 	permAuto   = "auto"
 	permAsk    = "ask"
+	permFull   = "full" // 只出现在全局档位里，拍档自己不能选
 
 	rpcGroupList     = "bots.groups.list"
 	rpcGroupCreate   = "bots.groups.create"
