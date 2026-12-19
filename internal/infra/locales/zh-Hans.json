@@ -10134,5 +10134,25 @@
   "previewVideoSeekForward": "前进 5 秒",
   "previewVideoMuted": "已静音",
   "previewVideoUnmuted": "已取消静音",
-  "previewVideoKeySpace": "空格"
+  "previewVideoKeySpace": "空格",
+  "commonChooseFolder": "选择文件夹",
+  "@commonChooseFolder": {
+    "description": "系统选择文件夹对话框的标题"
+  },
+  "botsGroupProject": "项目目录",
+  "@botsGroupProject": {
+    "description": "群配置里绑定项目目录的小节标题"
+  },
+  "botsGroupProjectNone": "不绑定",
+  "@botsGroupProjectNone": {
+    "description": "项目目录下拉里表示不绑定的选项"
+  },
+  "botsGroupProjectPick": "选择其他文件夹…",
+  "@botsGroupProjectPick": {
+    "description": "项目目录下拉里打开系统选择文件夹对话框的选项"
+  },
+  "botsGroupProjectHint": "拍档在这个目录里看代码、跑命令。换目录后成员会重开会话，群消息保留。",
+  "@botsGroupProjectHint": {
+    "description": "项目目录下拉下面的说明"
+  }
 }

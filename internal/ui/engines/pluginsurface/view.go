@@ -110,6 +110,17 @@ type NativeHost struct {
 	TurnTools func(key, sessionID string)
 	// Attachments 按主对话用户气泡的附件样式渲染一组本机文件（绝对路径）：图片点开看大图，其它文件点开预览。
 	Attachments func(key string, paths []string)
+	// Projects 列出 Plume 里的项目（名称与主目录），顺序与会话列表一致；响应式。
+	Projects func() []ProjectInfo
+	// PickFolder 打开系统的选择文件夹对话框，选好后在 UI 主线程回调绝对路径；取消时不回调。
+	PickFolder func(done func(path string))
+}
+
+// ProjectInfo 是 Plume 里一个项目的标识、名称与主目录。
+type ProjectInfo struct {
+	ID   string
+	Name string
+	Path string
 }
 
 // AttachmentStripSpec 是一排待发送附件的数据与移除回调，附件用本机绝对路径表示。
