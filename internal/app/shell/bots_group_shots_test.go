@@ -124,13 +124,14 @@ func TestBotsGroupChatRendersLikeMainChat(t *testing.T) {
 	close(h.model.next)
 	call("bots.group.send", map[string]any{"id": groupRes.Group.ID, "text": "@小猫 写一段验收说明"}, nil)
 	deadline := time.Now().Add(8 * time.Second)
-	waitUI("小猫的回复渲染出来", func() bool {
+	// 回复中的那一行也会流式显示正文，所以要等这一轮结束（「回复中」消失）再断言消息流里没有停止按钮。
+	waitUI("小猫回复完、正文渲染出来", func() bool {
 		if time.Now().After(deadline) {
 			var msgs json.RawMessage
 			call("bots.group.messages", map[string]any{"id": groupRes.Group.ID}, &msgs)
-			t.Fatalf("等不到小猫的回复渲染出来：群消息=%s，界面文字=%q", msgs, h.tester.Texts())
+			t.Fatalf("等不到小猫回复完、正文渲染出来：群消息=%s，界面文字=%q", msgs, h.tester.Texts())
 		}
-		return h.tester.HasText("验收说明") && h.tester.HasText("return \"partners\"")
+		return h.tester.HasText("验收说明") && h.tester.HasText("return \"partners\"") && !h.tester.HasText(m.BotsJobRunning())
 	})
 	h.settle()
 
