@@ -327,6 +327,10 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 	if !found {
 		return failed(FailUnavailable, "")
 	}
+	ex, err := p.prepareExtras(ctx, host, g, member, job.Round, &in)
+	if err != nil {
+		return failed(FailError, err.Error())
+	}
 	base, err := p.report(ctx, host, member.SessionID)
 	if err != nil {
 		return failed(FailError, err.Error())
@@ -347,8 +351,9 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 	// 输入送到了才记成看过；没送到时重试还能带上这段聊天。
 	_, _ = p.mutateGroup(ctx, host, groupID, func(g *Group) error {
 		for i := range g.Members {
-			if g.Members[i].BotID == job.BotID && g.Members[i].Seen < job.Trigger {
-				g.Members[i].Seen = job.Trigger
+			if g.Members[i].BotID == job.BotID {
+				g.Members[i].Seen = max(g.Members[i].Seen, job.Trigger)
+				ex.commit(&g.Members[i], member.SessionID)
 			}
 		}
 		return nil
@@ -460,10 +465,11 @@ func (p *botsPlugin) finishJob(ctx context.Context, host *pluginsdk.Host, groupI
 	if out.state != JobDone {
 		status = out.state
 	}
+	text, handoff := splitHandoff(out.text)
 	msg, err := p.postMessage(ctx, host, groupID, GroupMessage{
-		Author: job.BotID, Text: out.text, At: time.Now().UnixMilli(), Round: job.Round,
+		Author: job.BotID, Text: text, At: time.Now().UnixMilli(), Round: job.Round,
 		ReplyTo: job.Trigger, By: job.By, StartedAt: job.StartedAt, Status: status,
-		Reason: out.reason, Error: out.detail, Attempt: job.attempt,
+		Reason: out.reason, Error: out.detail, Attempt: job.attempt, Handoff: handoff,
 	})
 	if err == nil {
 		p.writePlan(groupID, planEntry{Round: job.Round, At: msg.At, Job: job.plan(JobDone)})
@@ -471,7 +477,7 @@ func (p *botsPlugin) finishJob(ctx context.Context, host *pluginsdk.Host, groupI
 	var relays []string
 	g, bots, gerr := p.readGroup(ctx, host, groupID)
 	if err == nil && gerr == nil && out.state == JobDone {
-		relays = relayTargets(g, bots, job.BotID, out.text)
+		relays = relayTargets(g, bots, job.BotID, text)
 	}
 	p.mu.Lock()
 	job.State, job.EndedAt = out.state, time.Now().UnixMilli()
