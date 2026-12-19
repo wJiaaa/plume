@@ -1,8 +1,9 @@
 // group_timeline_test.go 验证群消息流交给宿主渲染：正文走宿主的主对话 Markdown（回复带写出它的成员会话、用户气泡按气泡样式、
-// 流式回复按流渲染），正在回复的成员交给宿主列出这一轮的工具卡片，挂出与主对话同款的「回到底部」；停在底部时跟随新内容，往上翻后不再拉回，自己发消息时重新贴底。
+// 流式回复按流渲染），正在回复的成员和回复完的消息都交给宿主列出那一轮的工具卡片，挂出与主对话同款的「回到底部」；停在底部时跟随新内容，往上翻后不再拉回，自己发消息时重新贴底。
 package bots
 
 import (
+	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
@@ -19,8 +20,14 @@ import (
 type hostedRender struct {
 	md    map[string]pluginsurface.MarkdownSpec
 	back  []pluginsurface.BackToBottomSpec
-	tools map[string]string
+	tools map[string]turnToolsCall
 	att   map[string][]string
+}
+
+// turnToolsCall 记下一次交给宿主列工具卡片的会话和这一轮的起止时间。
+type turnToolsCall struct {
+	sid      string
+	from, to int64
 }
 
 // newHostedEnv 与 newBotsEnv 一样挂载侧栏和页面，只是宿主额外提供 Markdown 与 BackToBottom，并把调用记下来。
@@ -29,7 +36,7 @@ func newHostedEnv(t *testing.T, bridge *fakeBridge, host *fakeHost) (*botsEnv, *
 	prevNow := nowFunc
 	nowFunc = func() time.Time { return testNow }
 	t.Cleanup(func() { nowFunc = prevNow })
-	rec := &hostedRender{md: map[string]pluginsurface.MarkdownSpec{}, tools: map[string]string{}, att: map[string][]string{}}
+	rec := &hostedRender{md: map[string]pluginsurface.MarkdownSpec{}, tools: map[string]turnToolsCall{}, att: map[string][]string{}}
 	e := &botsEnv{t: t, bridge: bridge, host: host, shown: ui.NewSignal(true), dark: ui.NewSignal(false)}
 	cache := pluginsurface.NewMemoryViewCache()
 	sideView := e.view("bots-sidebar", "ext:plume.bots:bots-sidebar", cache)
@@ -44,7 +51,7 @@ func newHostedEnv(t *testing.T, bridge *fakeBridge, host *fakeHost) (*botsEnv, *
 		ui.Text(text).Key(spec.Key)
 	}
 	native.BackToBottom = func(spec pluginsurface.BackToBottomSpec) { rec.back = append(rec.back, spec) }
-	native.TurnTools = func(key, sessionID string) { rec.tools[key] = sessionID }
+	native.TurnTools = func(key, sessionID string, from, to int64) { rec.tools[key] = turnToolsCall{sessionID, from, to} }
 	native.Attachments = func(key string, paths []string) { rec.att[key] = paths }
 	e.tt = ui.NewTester(func() {
 		theme.Bind(theme.NewResolver(func() theme.Target {
@@ -72,7 +79,7 @@ func TestGroupTimelineRendersThroughHostMarkdown(t *testing.T) {
 	at := testNow.Add(-10 * time.Minute).UnixMilli()
 	gf.msgs[gid] = []groupMessage{
 		{Seq: 1, Author: authorUser, Text: "大家好", At: at},
-		{Seq: 2, Author: "b000000000001", Text: "**收到**", At: at + 1000, Round: 1, ReplyTo: 1, By: authorUser},
+		{Seq: 2, Author: "b000000000001", Text: "**收到**", At: at + 1000, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at},
 	}
 	gf.rounds[gid] = []replyRound{{Seq: 1, Goal: "大家好", At: at, Jobs: []replyJob{
 		{ID: 1, Round: 1, BotID: "b000000000001", SessionID: "gs-b000000000001", By: authorUser, State: jobDone, StartedAt: at, EndedAt: at + 1000, ReplySeq: 2},
@@ -93,14 +100,55 @@ func TestGroupTimelineRendersThroughHostMarkdown(t *testing.T) {
 	if live.Stream == nil || live.Done == nil || live.Stream() != "正在写" || live.Done() || live.SessionID != "gs-b000000000002" {
 		t.Fatalf("正在回复的正文应按流交给宿主渲染：%+v", live)
 	}
-	if got := rec.tools["bots-live-"+gid+"-2-tools"]; got != "gs-b000000000002" {
-		t.Fatalf("正在回复的成员应交给宿主按主对话的工具卡片列出这一轮的工具：%v", rec.tools)
+	if got := rec.tools["bots-live-"+gid+"-2-tools"]; got != (turnToolsCall{"gs-b000000000002", at + 1500, 0}) {
+		t.Fatalf("正在回复的成员应交给宿主按主对话的工具卡片列出这一轮（从开工起）的工具：%v", rec.tools)
+	}
+	if got := rec.tools["bots-msg-"+gid+"-2-tools"]; got != (turnToolsCall{"gs-b000000000001", at, at + 1000}) {
+		t.Fatalf("回复完的消息也应按这次回复的起止时间列出那一轮的工具：%v", rec.tools)
+	}
+	if _, ok := rec.tools["bots-msg-"+gid+"-1-tools"]; ok {
+		t.Fatalf("用户消息不应列工具卡片：%v", rec.tools)
 	}
 	if !e.tt.HasText("md:**收到**") || !e.tt.HasText("md:正在写") {
 		t.Fatalf("消息流应显示宿主渲染的正文，texts=%q", e.tt.Texts())
 	}
 	if len(rec.back) == 0 || rec.back[len(rec.back)-1].Scroll == nil || rec.back[len(rec.back)-1].Key != "bots-tl-bottom-"+gid {
 		t.Fatalf("消息流应挂出宿主的「回到底部」浮钮：%+v", rec.back)
+	}
+	e.assertClean()
+}
+
+// TestGroupTimelineReplyToolsFollowLateSession 回复和回复进度分两次读到：消息先到、写出它的成员会话后到时，回复认出会话后
+// 照样交给宿主列出那一轮的工具卡片。
+func TestGroupTimelineReplyToolsFollowLateSession(t *testing.T) {
+	const gid = "g000000000001"
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "攻关小组", "b000000000001", "b000000000002"))
+	at := testNow.Add(-10 * time.Minute).UnixMilli()
+	gf.msgs[gid] = []groupMessage{
+		{Seq: 1, Author: authorUser, Text: "大家好", At: at},
+		{Seq: 2, Author: "b000000000001", Text: "收到", At: at + 1000, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at},
+	}
+	gf.rounds[gid] = []replyRound{{Seq: 1, Goal: "大家好", At: at, Jobs: []replyJob{
+		{ID: 1, Round: 1, BotID: "b000000000001", By: authorUser, State: jobRunning, StartedAt: at},
+	}}}
+	bridge.groups = gf
+	e, rec := newHostedEnv(t, bridge, host)
+	e.click("攻关小组")
+	if got, ok := rec.tools["bots-msg-"+gid+"-2-tools"]; ok {
+		t.Fatalf("还不知道写出回复的会话时不应列工具卡片：%+v", got)
+	}
+
+	job := &gf.rounds[gid][0].Jobs[0]
+	job.SessionID, job.State, job.EndedAt, job.ReplySeq = "gs-b000000000001", jobDone, at+1000, 2
+	for _, fn := range bridge.subs {
+		if fn != nil {
+			fn(topicGroupActivity, json.RawMessage(`{"groupId":"`+gid+`"}`))
+		}
+	}
+	e.settle()
+	if got := rec.tools["bots-msg-"+gid+"-2-tools"]; got != (turnToolsCall{"gs-b000000000001", at, at + 1000}) {
+		t.Fatalf("认出写出回复的会话后应列出那一轮的工具卡片：%v", rec.tools)
 	}
 	e.assertClean()
 }

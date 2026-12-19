@@ -106,8 +106,9 @@ type NativeHost struct {
 	// BackToBottom 在消息流容器底部渲染与主对话同款的「回到底部」浮钮：离底够远才出现，点按后同样滑回底部。
 	// 须放在包着滚动容器、可作为绝对定位参照的父节点里。
 	BackToBottom func(spec BackToBottomSpec)
-	// TurnTools 用主对话的工具卡片渲染会话这一轮的工具调用，随回复推进实时更新；会话不归本插件所有时不渲染。
-	TurnTools func(key, sessionID string)
+	// TurnTools 用主对话的工具卡片渲染会话里一轮的工具调用，随回复推进实时更新；会话不归本插件所有时不渲染。
+	// from、to 是这一轮的起止时间（Unix 毫秒）：取开始时间落在窗内的那一轮，from 为 0 时取最后一轮，to 为 0 时不设上限。
+	TurnTools func(key, sessionID string, from, to int64)
 	// Attachments 按主对话用户气泡的附件样式渲染一组本机文件（绝对路径）：图片点开看大图，其它文件点开预览。
 	Attachments func(key string, paths []string)
 	// Projects 列出 Plume 里的项目（名称与主目录），顺序与会话列表一致；响应式。
