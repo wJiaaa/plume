@@ -9747,9 +9747,9 @@
       }
     }
   },
-  "botsFlowTitle": "回复进度",
-  "botsFlowShow": "显示回复进度",
-  "botsFlowHide": "收起回复进度",
+  "botsFlowTitle": "轨迹",
+  "botsFlowShow": "显示轨迹",
+  "botsFlowHide": "收起轨迹",
   "botsGroupEmpty": "发条消息开始吧：@ 谁就由谁回复，不 @ 就由群主安排",
   "botsGroupPlaceholder": "发到「{name}」，用 @ 提及成员",
   "@botsGroupPlaceholder": {
@@ -9830,7 +9830,7 @@
     }
   },
   "botsFormerMember": "已移出的成员",
-  "botsFlowEmpty": "发出消息后，这里会显示每位成员的回复进度",
+  "botsFlowEmpty": "发出消息后，这里会实时显示每位拍档在做什么",
   "botsFlowProgress": "已回复 {done} / {total}",
   "@botsFlowProgress": {
     "placeholders": {
@@ -9874,6 +9874,38 @@
     "placeholders": {
       "name": {
         "type": "String"
+      }
+    }
+  },
+  "botsTraceStep": "当前：{step}",
+  "@botsTraceStep": {
+    "placeholders": {
+      "step": {
+        "type": "String"
+      }
+    }
+  },
+  "botsTraceTool": "{tool}：{activity}",
+  "@botsTraceTool": {
+    "placeholders": {
+      "tool": {
+        "type": "String"
+      },
+      "activity": {
+        "type": "String"
+      }
+    }
+  },
+  "botsTraceCompacting": "正在压缩上下文",
+  "botsTraceCompacted": "已压缩上下文",
+  "botsTraceTodos": "待办 {done} / {total}",
+  "@botsTraceTodos": {
+    "placeholders": {
+      "done": {
+        "type": "int"
+      },
+      "total": {
+        "type": "int"
       }
     }
   },

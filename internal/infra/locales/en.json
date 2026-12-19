@@ -4237,9 +4237,9 @@
       }
     }
   },
-  "botsFlowTitle": "Activity",
-  "botsFlowShow": "Show activity",
-  "botsFlowHide": "Hide activity",
+  "botsFlowTitle": "Trace",
+  "botsFlowShow": "Show trace",
+  "botsFlowHide": "Hide trace",
   "botsGroupEmpty": "Send a message to get started. @ someone to pick who replies, or let the owner decide.",
   "botsGroupPlaceholder": "Message {name}, @ to mention members",
   "@botsGroupPlaceholder": {
@@ -4320,7 +4320,7 @@
     }
   },
   "botsFormerMember": "Former member",
-  "botsFlowEmpty": "Each member's progress shows up here after you send a message",
+  "botsFlowEmpty": "After you send a message, this shows what each partner is doing",
   "botsFlowProgress": "{done} of {total} replied",
   "@botsFlowProgress": {
     "placeholders": {
@@ -4360,6 +4360,11 @@
   "botsFlowPrevRound": "Previous round",
   "botsFlowNextRound": "Next round",
   "botsFlowDetail": "{name}'s full reply",
+  "botsTraceStep": "Now: {step}",
+  "botsTraceTool": "{tool}: {activity}",
+  "botsTraceCompacting": "Compacting context",
+  "botsTraceCompacted": "Context compacted",
+  "botsTraceTodos": "To-dos {done} / {total}",
   "@botsFlowDetail": {
     "placeholders": {
       "name": {

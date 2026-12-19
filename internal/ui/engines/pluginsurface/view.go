@@ -93,6 +93,8 @@ type NativeHost struct {
 	Avatar func(key string) *ui.Bitmap
 	// AvatarName 返回头像上动物的名字，随界面语言变化；未知键返回空串。
 	AvatarName func(key string) string
+	// Trace 读会话这一轮的执行轨迹：自己的待办、进行中的那一步、正在调用的工具与上下文压缩；响应式，随执行推进重算。
+	Trace func(sessionID string) SessionTrace
 }
 
 // SessionInfo 是会话的状态快照。
@@ -123,6 +125,38 @@ type SessionLive struct {
 	Text string
 	// Failure 是这一轮出错时的原因，没出错时为空。
 	Failure string
+}
+
+// SessionTrace 是会话这一轮的执行轨迹，供视图展示它此刻在做什么；会话不归本插件所有或不在内存里时为零值。
+type SessionTrace struct {
+	// Todos 是会话自己的待办清单，按清单顺序；没有待办时为空。
+	Todos []TraceTodo
+	// Step 是进行中的那一步待办（有进行时说法时用它），没有时为空。
+	Step string
+	// Tool 是正在调用的工具名，没在调用工具时为空。
+	Tool string
+	// Compacting 表示正在压缩上下文。
+	Compacting bool
+	// CompactedAt 是最近一次压缩完成的时间，Unix 毫秒；没压缩过为 0。
+	CompactedAt int64
+}
+
+// TodosDone 返回待办里已完成（含跳过）的项数。
+func (t SessionTrace) TodosDone() int {
+	n := 0
+	for _, td := range t.Todos {
+		if td.State == "completed" || td.State == "skipped" {
+			n++
+		}
+	}
+	return n
+}
+
+// TraceTodo 是待办清单里的一项。
+type TraceTodo struct {
+	Title string
+	// State 是 pending、in_progress、completed、failed 或 skipped。
+	State string
 }
 
 // ChatSpec 描述一次对话窗格挂载。
