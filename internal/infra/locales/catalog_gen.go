@@ -51178,3 +51178,83 @@ func PreviewVideoKeySpace() string {
 func (msgs Messages) PreviewVideoKeySpace() string {
 	return Catalog.Format(msgs.locale, "previewVideoKeySpace", nil)
 }
+
+// CommonChooseFolder says "选择文件夹"
+// in the language the app shows.
+//
+// 系统选择文件夹对话框的标题
+func CommonChooseFolder() string {
+	return Catalog.Say("commonChooseFolder", nil)
+}
+
+// CommonChooseFolder says "选择文件夹"
+// in the language of msgs.
+//
+// 系统选择文件夹对话框的标题
+func (msgs Messages) CommonChooseFolder() string {
+	return Catalog.Format(msgs.locale, "commonChooseFolder", nil)
+}
+
+// BotsGroupProject says "项目目录"
+// in the language the app shows.
+//
+// 群配置里绑定项目目录的小节标题
+func BotsGroupProject() string {
+	return Catalog.Say("botsGroupProject", nil)
+}
+
+// BotsGroupProject says "项目目录"
+// in the language of msgs.
+//
+// 群配置里绑定项目目录的小节标题
+func (msgs Messages) BotsGroupProject() string {
+	return Catalog.Format(msgs.locale, "botsGroupProject", nil)
+}
+
+// BotsGroupProjectNone says "不绑定"
+// in the language the app shows.
+//
+// 项目目录下拉里表示不绑定的选项
+func BotsGroupProjectNone() string {
+	return Catalog.Say("botsGroupProjectNone", nil)
+}
+
+// BotsGroupProjectNone says "不绑定"
+// in the language of msgs.
+//
+// 项目目录下拉里表示不绑定的选项
+func (msgs Messages) BotsGroupProjectNone() string {
+	return Catalog.Format(msgs.locale, "botsGroupProjectNone", nil)
+}
+
+// BotsGroupProjectPick says "选择其他文件夹…"
+// in the language the app shows.
+//
+// 项目目录下拉里打开系统选择文件夹对话框的选项
+func BotsGroupProjectPick() string {
+	return Catalog.Say("botsGroupProjectPick", nil)
+}
+
+// BotsGroupProjectPick says "选择其他文件夹…"
+// in the language of msgs.
+//
+// 项目目录下拉里打开系统选择文件夹对话框的选项
+func (msgs Messages) BotsGroupProjectPick() string {
+	return Catalog.Format(msgs.locale, "botsGroupProjectPick", nil)
+}
+
+// BotsGroupProjectHint says "拍档在这个目录里看代码、跑命令。换目录后成员会重开会话，群消息保留。"
+// in the language the app shows.
+//
+// 项目目录下拉下面的说明
+func BotsGroupProjectHint() string {
+	return Catalog.Say("botsGroupProjectHint", nil)
+}
+
+// BotsGroupProjectHint says "拍档在这个目录里看代码、跑命令。换目录后成员会重开会话，群消息保留。"
+// in the language of msgs.
+//
+// 项目目录下拉下面的说明
+func (msgs Messages) BotsGroupProjectHint() string {
+	return Catalog.Format(msgs.locale, "botsGroupProjectHint", nil)
+}

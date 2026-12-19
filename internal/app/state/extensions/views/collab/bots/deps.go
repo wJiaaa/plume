@@ -128,6 +128,9 @@ type groupRecord struct {
 	LastAt      int64  `json:"lastAt,omitempty"`
 	LastAuthor  string `json:"lastAuthor,omitempty"`
 	LastPreview string `json:"lastPreview,omitempty"`
+	// ProjectDir 是群绑定的项目目录（绝对路径），成员在这里干活；为空表示没绑定。ProjectID 是对应的 Plume 项目，可为空。
+	ProjectDir string `json:"projectDir,omitempty"`
+	ProjectID  string `json:"projectId,omitempty"`
 }
 
 type groupMember struct {
@@ -239,6 +242,9 @@ type groupPatch struct {
 	Owner   *string   `json:"owner,omitempty"`
 	Pinned  *bool     `json:"pinned,omitempty"`
 	Muted   *bool     `json:"muted,omitempty"`
+	// ProjectDir 与 ProjectID 传空串表示解除绑定。
+	ProjectDir *string `json:"projectDir,omitempty"`
+	ProjectID  *string `json:"projectId,omitempty"`
 }
 
 // skillItem 对应拍档目录里的一个技能。
@@ -329,7 +335,33 @@ func (d hostKit) live(sessionID string) memberLive {
 	if d.Live == nil || sessionID == "" {
 		return memberLive{}
 	}
-	return d.Live(sessionID)
+	l := d.Live(sessionID)
+	l.Text = stripHandoff(l.Text)
+	return l
+}
+
+// handoffTag 是拍档回复结尾交接记录的开头。插件在回复落库时把它收走；流式显示时视图也从这里截掉。
+const handoffTag = "<handoff>"
+
+// stripHandoff 去掉回复里从 <handoff> 起的交接记录；流式中途只露出半个标签时，也先把这半截藏起来。
+func stripHandoff(text string) string {
+	if i := strings.Index(text, handoffTag); i >= 0 {
+		return strings.TrimRight(text[:i], " \t\r\n")
+	}
+	for n := min(len(handoffTag)-1, len(text)); n > 0; n-- {
+		if strings.HasSuffix(text, handoffTag[:n]) {
+			return text[:len(text)-n]
+		}
+	}
+	return text
+}
+
+// projects 列出 Plume 里的项目；宿主不提供时为空。
+func (d hostKit) projects() []pluginsurface.ProjectInfo {
+	if d.Projects == nil {
+		return nil
+	}
+	return d.Projects()
 }
 
 // models 列出拍档能用的文本模型：不含外部拍档引擎，它们不读拍档的指令与工具。

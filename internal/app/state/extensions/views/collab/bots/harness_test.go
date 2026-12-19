@@ -238,6 +238,9 @@ type fakeHost struct {
 	picks []string
 	// strip 是宿主的附件条；为 nil 时群输入框退回文件名芯片。
 	strip func(spec pluginsurface.AttachmentStripSpec)
+	// projects 是 Plume 里的项目；folder 是选择文件夹对话框要「选中」的目录，为空时视作取消。
+	projects []pluginsurface.ProjectInfo
+	folder   string
 }
 
 func newFakeHost() *fakeHost {
@@ -308,6 +311,12 @@ func (h *fakeHost) native() pluginsurface.NativeHost {
 		},
 		Permission:      h.global.Get,
 		AttachmentStrip: h.strip,
+		Projects:        func() []pluginsurface.ProjectInfo { return h.projects },
+		PickFolder: func(done func(string)) {
+			if h.folder != "" {
+				done(h.folder)
+			}
+		},
 		PickFiles: func(done func([]string)) {
 			if len(h.picks) > 0 {
 				done(h.picks)

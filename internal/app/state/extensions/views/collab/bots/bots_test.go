@@ -285,7 +285,7 @@ func TestConfigAutoSavesChangedFieldsAndClampsPermission(t *testing.T) {
 	e.focusField(m.BotsDescriptionPlaceholder())
 	e.tt.Type("写周报")
 	e.settle()
-	e.click(m.BotsTabChat())
+	e.click(m.CommonDone())
 	if got := bridge.lastArgs(rpcUpdate); got["description"] != "写周报" {
 		t.Fatalf("离开配置页时应保存没存的改动：%v", got)
 	}
@@ -356,6 +356,9 @@ func TestConfigSavesPendingChangeWhenSwitchingAgent(t *testing.T) {
 	e.click(m.BotsTabConfig())
 	e.focusField(m.BotsDescriptionPlaceholder())
 	e.tt.Type("写周报")
+	e.settle()
+	// 配置在弹窗里，换拍档前先关掉它（Esc）。
+	e.tt.Key(0, ui.KeyEscape)
 	e.settle()
 	e.click("Beta")
 	if got := bridge.lastArgs(rpcUpdate); got["id"] != "b000000000001" || got["description"] != "写周报" {

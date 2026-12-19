@@ -138,6 +138,7 @@ func TestGroupTraceShowsEachPartnersLiveWork(t *testing.T) {
 	}
 	e := newTraceEnv(t, bridge, host, trace, true)
 	e.click("攻关小组")
+	openFlow(e)
 	if !e.tt.HasExactText(m.BotsFlowTitle()) || !e.tt.HasText("1m05s") || !e.tt.HasText("好的 我看完了") {
 		t.Fatalf("轨迹面板应显示标题、已回复成员的回复首行与用时，texts=%q", e.tt.Texts())
 	}
@@ -189,6 +190,7 @@ func TestGroupTracePanelCollapseAndExpandFrameByFrame(t *testing.T) {
 	bridge.groups = gf
 	e := newTraceEnv(t, bridge, host, func(string) pluginsurface.SessionTrace { return pluginsurface.SessionTrace{} }, false)
 	e.click("攻关小组")
+	openFlow(e)
 	c := e.workspace().conv("g000000000001")
 	c.draft.Set("还没发出去的草稿")
 	// 打开群时消息流和面板都有入场动效，等它们全部停下再量。
@@ -217,14 +219,13 @@ func TestGroupTracePanelCollapseAndExpandFrameByFrame(t *testing.T) {
 	if e.tt.Animating() || e.workspace().flowOpen.Peek() || e.tt.HasExactText(m.BotsFlowTitle()) || wideChat <= narrowChat {
 		t.Fatalf("收起结束后面板应已卸载、聊天区变宽且静止，chat=%v→%v", narrowChat, wideChat)
 	}
-	if !e.tt.HasText("大家好") || c.draft.Peek() != "还没发出去的草稿" || !e.tt.HasText(m.BotsFlowShow()) {
+	if !e.tt.HasText("大家好") || c.draft.Peek() != "还没发出去的草稿" {
 		t.Fatalf("收起轨迹不应影响聊天区：draft=%q texts=%q", c.draft.Peek(), e.tt.Texts())
 	}
 
-	// 展开：面板逐帧滑入，标题一路向左回到原位，聊天区逐帧变窄回到原宽。
-	if err := e.tt.Click(m.BotsFlowShow()); err != nil {
-		t.Fatal(err)
-	}
+	// 展开（点「等待批准」时）：面板逐帧滑入，标题一路向左回到原位，聊天区逐帧变窄回到原宽。
+	e.workspace().flowOpen.Set(true)
+	e.tt.Frame() // 与点按钮一样先出一帧，面板在这一帧挂上
 	var xs []float32
 	widths = []float32{chatWidth(e.tt)}
 	for range 20 {
@@ -250,4 +251,10 @@ func TestGroupTracePanelCollapseAndExpandFrameByFrame(t *testing.T) {
 		t.Fatalf("展开后聊天区与轨迹内容都应完整，texts=%q", e.tt.Texts())
 	}
 	e.assertClean()
+}
+
+// openFlow 打开成员详情面板：它只在点「等待批准」查看成员时出现，测面板内容前先打开。
+func openFlow(e *botsEnv) {
+	e.workspace().flowOpen.Set(true)
+	e.settle()
 }

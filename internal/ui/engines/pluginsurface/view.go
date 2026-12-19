@@ -110,11 +110,22 @@ type NativeHost struct {
 	TurnTools func(key, sessionID string)
 	// Attachments 按主对话用户气泡的附件样式渲染一组本机文件（绝对路径）：图片点开看大图，其它文件点开预览。
 	Attachments func(key string, paths []string)
+	// Projects 列出 Plume 里的项目（名称与主目录），顺序与会话列表一致；响应式。
+	Projects func() []ProjectInfo
+	// PickFolder 打开系统的选择文件夹对话框，选好后在 UI 主线程回调绝对路径；取消时不回调。
+	PickFolder func(done func(path string))
 	// PanelSession 声明本插件独立页显示时，主对话的右侧面板（文件、git、终端等）跟随哪个会话；传空串表示不再借用面板。
 	// 只对独立页生效；没声明的独立页不显示右侧面板。
 	PanelSession func(sessionID string)
 	// OpenPanelTab 在右侧面板打开（或聚焦）本插件某个 panel 槽位的标签页，并展开面板。
 	OpenPanelTab func(spec PanelTabSpec)
+}
+
+// ProjectInfo 是 Plume 里一个项目的标识、名称与主目录。
+type ProjectInfo struct {
+	ID   string
+	Name string
+	Path string
 }
 
 // PanelTabSpec 描述右侧面板里本插件 panel 槽位的一个标签页。

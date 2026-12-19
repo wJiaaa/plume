@@ -52,6 +52,8 @@ type GroupMessage struct {
 	Error  string `json:"error,omitempty"`
 	// Attempt 是写下这条回复的那次安排（见 journal.go），重启后据此认出哪些回复已经写回群里。
 	Attempt string `json:"attempt,omitempty"`
+	// Handoff 是成员这条回复结尾交的交接记录（见 team.go）：只进团队上下文，不在群里显示。
+	Handoff string `json:"handoff,omitempty"`
 }
 
 func logRel(groupID string) string {
