@@ -66,3 +66,16 @@ func TestGroupSendDeliversAttachments(t *testing.T) {
 		t.Fatal("相对路径的附件应拒收，免得成员按自己的工作目录读错文件")
 	}
 }
+
+// 只发附件、没 @ 人时正文是空的：群主的判断请求里要写明附带了哪些文件。
+func TestRouteRequestListsAttachedFiles(t *testing.T) {
+	g := Group{ID: "g1", Name: "评审", Owner: "b1", Members: []GroupMember{{BotID: "b1"}, {BotID: "b2"}}}
+	bots := []Bot{{ID: "b1", Name: "小狐"}, {ID: "b2", Name: "小猫"}}
+	req := routeRequest(routeInput{
+		locale: "zh-Hans", group: g, bots: bots, owner: "b1",
+		trigger: GroupMessage{Author: AuthorUser, Attachments: []string{"/tmp/a/设计稿.png", "/tmp/a/需求.md"}},
+	})
+	if got := req.Messages[0].Content; !strings.Contains(got, "附带的文件：设计稿.png、需求.md") {
+		t.Fatalf("判断请求应列出附件文件名:\n%s", got)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -217,6 +218,14 @@ func routeRequest(ri routeInput) pluginsdk.ModelCompleteRequest {
 	}
 	sb.WriteString(say("\nThe user's new message:\n", "\n用户的新消息：\n"))
 	sb.WriteString(clipRunes(strings.TrimSpace(trigger.Text), routeTextRunes))
+	// 只发了附件时正文是空的，群主得知道带了哪些文件才能判断交给谁。
+	if len(trigger.Attachments) > 0 {
+		names := make([]string, 0, len(trigger.Attachments))
+		for _, p := range trigger.Attachments {
+			names = append(names, filepath.Base(p))
+		}
+		sb.WriteString(say("\nAttached files: ", "\n附带的文件：") + strings.Join(names, say(", ", "、")))
+	}
 	ownerName, model := owner, ""
 	if i := indexOfBot(bots, owner); i >= 0 {
 		ownerName, model = bots[i].Name, bots[i].Model
