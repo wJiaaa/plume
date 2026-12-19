@@ -1,13 +1,15 @@
-// format.go 提供「拍档」视图的纯函数：左栏排序与过滤、状态档位、头像轮换与权限档位换算。
+// format.go 提供「拍档」视图的纯函数：左栏排序与过滤、状态档位、头像轮换、权限档位换算，以及群主接任和项目显示名。
 package bots
 
 import (
 	"cmp"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/pluginsurface"
 )
 
 // nowFunc 供测试固定当前时间。
@@ -198,4 +200,30 @@ func permLabel(p string) string {
 // charCount 按字符（而非字节）统计指令长度。
 func charCount(text string) int {
 	return len([]rune(text))
+}
+
+// heir 返回移出 botID 后接任的群主；botID 不是群主时返回空串。和插件同一条规则：排在最前（最早入群）的成员接任。
+func heir(g groupRecord, botID string) string {
+	if g.Owner != botID {
+		return ""
+	}
+	for _, m := range g.Members {
+		if m.BotID != botID {
+			return m.BotID
+		}
+	}
+	return ""
+}
+
+// projectTitle 是项目的显示名：先用 Plume 里的项目名（改名后跟着变），再用加入时记下的名字，最后用目录名。
+func projectTitle(pj groupProject, known []pluginsurface.ProjectInfo) string {
+	for _, k := range known {
+		if (pj.ID != "" && k.ID == pj.ID) || k.Path == pj.Dir {
+			return k.Name
+		}
+	}
+	if pj.Name != "" {
+		return pj.Name
+	}
+	return filepath.Base(pj.Dir)
 }

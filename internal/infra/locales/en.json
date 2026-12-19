@@ -4200,6 +4200,7 @@
   "botsFieldPermission": "Permission",
   "botsPermissionFollow": "Follow global",
   "botsPermissionNoLooser": "The global setting is “Ask for approval”, so this can't be looser",
+  "botsPermissionEffective": "Actually runs as “{mode}”",
   "botsSaveFailed": "Save failed",
   "botsSaveFailedDetail": "Couldn't save: {error}",
   "botsCreating": "Creating…",
@@ -4210,6 +4211,7 @@
   "botsDeleteDetail": "It leaves all its groups and its memory is cleared. Your chat with it moves to Settings › Archived chats.",
   "botsDeleteFailed": "Couldn't delete: {error}",
   "botsDeleteAgent": "Delete partner",
+  "botsDeleteAgentHint": "Leaves all groups and clears its memory; your chat is archived",
   "botsChatPlaceholder": "Message {name}",
   "botsChatUnavailable": "This partner's chat can't be found",
   "botsLoadFailed": "Couldn't load partners: {error}",
@@ -4422,6 +4424,9 @@
   },
   "botsGroupOwnerPickFirst": "Pick members first",
   "botsGroupRemoveOwner": "Remove {name}; {next} becomes owner",
+  "botsGroupRemoveAsk": "Remove {name} from {group}?",
+  "botsGroupRemoveOwnerAsk": "Remove {name} from {group}? {next} becomes owner",
+  "botsGroupRemoveConfirm": "Remove",
   "@botsGroupRemoveOwner": {
     "placeholders": {
       "name": {
@@ -4520,6 +4525,7 @@
   },
   "botsGroupDeleteDetail": "The group's messages are deleted too. The partners themselves stay.",
   "botsGroupDelete": "Delete group",
+  "botsGroupDeleteHint": "Its messages are deleted; the partners stay",
   "botsMemoryTitle": "Memory",
   "botsMemoryHint": "It remembers important things from your chats and recalls them next time. This memory belongs only to this partner, and you can edit it here.",
   "botsMemoryToggle": "Remember chats",

@@ -117,6 +117,8 @@ const (
 	newBotInstrMaxH  = 240
 	// newGroupDialogWidth 放得下设置行里的名称、说明和 240 宽的控件，不用把控件挤到下一行。
 	newGroupDialogWidth = 520
+	// newGroupOwnerSelectWidth 是新建群里「群主」下拉的宽度，比群设置里的窄。
+	newGroupOwnerSelectWidth = 168
 )
 
 // buildNewBotDialog 在 ws.newBot 为真时弹出新建拍档：必须选一个文本模型（预选默认模型），
@@ -484,11 +486,13 @@ func (d *newGroupDialog) build() {
 					})
 					table.ReactiveSectionBlock(nil, nil, func() {
 						table.ReactiveSettingRowWithIcon(icons.User, locales.BotsGroupOwner, locales.BotsGroupOwnerHint, func() {
+							// 新建群的弹窗窄，下拉收窄些，让「该谁回复」的说明留在一行。
 							buildOwnerSelect(ws, ownerSelectSpec{
 								key:     "bots-newgroup-owner",
 								value:   d.ownerOf,
 								members: d.picked.Get,
 								onPick:  d.owner.Set,
+								width:   newGroupOwnerSelectWidth,
 							})
 						})
 					})
@@ -607,4 +611,14 @@ func (ws *botsWorkspace) ownedGroupNames(botID string) string {
 		}
 	}
 	return strings.Join(names, locales.BotsNameSeparator())
+}
+
+// dangerCard 是配置弹窗最底下的删除入口：和设置页一样一张白卡一行，左边垃圾桶，中间标题和一句后果，
+// 右边红框「删除」；点了仍弹确认框。
+func dangerCard(key string, title, consequence func() string, onClick func()) {
+	table.ReactiveSectionBlock(nil, nil, func() {
+		table.ReactiveSettingRowWithIcon(icons.Trash2, title, consequence, func() {
+			action.Button(action.ButtonSpec{Key: key, Label: locales.CommonDelete, Tone: action.ToneDangerOutline, OnClick: onClick})
+		})
+	})
 }

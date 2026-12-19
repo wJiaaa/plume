@@ -10,6 +10,7 @@ import (
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/molecules/form"
 )
 
 func TestGroupConfigEditsProjectList(t *testing.T) {
@@ -49,11 +50,21 @@ func TestGroupConfigEditsProjectList(t *testing.T) {
 		t.Fatalf("不是 Plume 项目时用目录名显示，texts=%q", e.tt.Texts())
 	}
 
-	e.clickAccess(ui.RoleButton, m.BotsGroupProjectRemove("plume"))
+	// 移出前就地确认：过了防误触的一小会儿再点「移出」。
+	confirmRemove := func(name string) {
+		t.Helper()
+		e.clickAccess(ui.RoleButton, m.BotsGroupProjectRemove(name))
+		if !e.tt.HasText(m.BotsGroupRemoveAsk(name, "攻关小组")) {
+			t.Fatalf("点 × 后这一行应变成问话，texts=%q", e.tt.Texts())
+		}
+		e.tt.Advance(form.InlineConfirmGuard)
+		e.clickAccess(ui.RoleButton, m.BotsGroupRemoveConfirm())
+	}
+	confirmRemove("plume")
 	if got := projects(); got != "[map[dir:/tmp/plume-test/其他项目]]" {
 		t.Fatalf("移出应只去掉那一项：%s", got)
 	}
-	e.clickAccess(ui.RoleButton, m.BotsGroupProjectRemove("其他项目"))
+	confirmRemove("其他项目")
 	if got, ok := bridge.lastArgs(rpcGroupUpdate)["projects"]; !ok || fmt.Sprint(got) != "[]" {
 		t.Fatalf("移空应交空列表而不是省略字段：%v", bridge.lastArgs(rpcGroupUpdate))
 	}

@@ -172,15 +172,7 @@ func (f *configForm) build() {
 					buildInstructionsField("bots-cfg-instr-"+id, f.instr, 200, 420, true)
 					newMemorySection(f.p, id).build()
 					newSkillsSection(f.p, id).build()
-					ui.Row().Style(s.Width(s.Fill)).Children(func() {
-						action.Button(action.ButtonSpec{
-							Key:     "bots-cfg-delete-" + id,
-							Label:   locales.BotsDeleteAgent,
-							Icon:    icons.Trash2,
-							Tone:    action.ToneDangerOutline,
-							OnClick: func() { ws.deleteTarget.Set(id) },
-						})
-					})
+					dangerCard("bots-cfg-delete-"+id, locales.BotsDeleteAgent, locales.BotsDeleteAgentHint, func() { ws.deleteTarget.Set(id) })
 				})
 			})
 		})
@@ -475,7 +467,10 @@ func (f *configForm) buildPermission() {
 	id := f.botID
 	ui.Column().Key("bots-cfg-perm-" + id).Style(s.Width(s.Fill)).Children(func() {
 		ui.DynamicOn(func() bool { return deps.globalPermission() == permAsk }, func(strict bool) {
-			var detail func() string
+			// 和群配置里的成员行一样算：拍档自己的设置和全局取更严的，就是真正执行的那一档。
+			detail := func() string {
+				return locales.BotsPermissionEffective(permLabel(effectivePerm(permValue(f.perm.Get()), deps.globalPermission())))
+			}
 			if strict {
 				detail = locales.BotsPermissionNoLooser
 			}

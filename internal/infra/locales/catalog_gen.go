@@ -49631,6 +49631,18 @@ func (msgs Messages) BotsPermissionNoLooser() string {
 	return Catalog.Format(msgs.locale, "botsPermissionNoLooser", nil)
 }
 
+// BotsPermissionEffective says "实际按「{mode}」执行"
+// in the language the app shows.
+func BotsPermissionEffective(mode string) string {
+	return Catalog.Say("botsPermissionEffective", map[string]any{"mode": mode})
+}
+
+// BotsPermissionEffective says "实际按「{mode}」执行"
+// in the language of msgs.
+func (msgs Messages) BotsPermissionEffective(mode string) string {
+	return Catalog.Format(msgs.locale, "botsPermissionEffective", map[string]any{"mode": mode})
+}
+
 // BotsSaveFailed says "保存失败"
 // in the language the app shows.
 func BotsSaveFailed() string {
@@ -49749,6 +49761,18 @@ func BotsDeleteAgent() string {
 // in the language of msgs.
 func (msgs Messages) BotsDeleteAgent() string {
 	return Catalog.Format(msgs.locale, "botsDeleteAgent", nil)
+}
+
+// BotsDeleteAgentHint says "退出所有群并清掉记忆，私聊移到已归档"
+// in the language the app shows.
+func BotsDeleteAgentHint() string {
+	return Catalog.Say("botsDeleteAgentHint", nil)
+}
+
+// BotsDeleteAgentHint says "退出所有群并清掉记忆，私聊移到已归档"
+// in the language of msgs.
+func (msgs Messages) BotsDeleteAgentHint() string {
+	return Catalog.Format(msgs.locale, "botsDeleteAgentHint", nil)
 }
 
 // BotsChatPlaceholder says "给 {name} 发消息"
@@ -50603,6 +50627,42 @@ func (msgs Messages) BotsGroupRemoveOwner(name string, next string) string {
 	return Catalog.Format(msgs.locale, "botsGroupRemoveOwner", map[string]any{"name": name, "next": next})
 }
 
+// BotsGroupRemoveAsk says "把{name}移出{group}？"
+// in the language the app shows.
+func BotsGroupRemoveAsk(name string, group string) string {
+	return Catalog.Say("botsGroupRemoveAsk", map[string]any{"name": name, "group": group})
+}
+
+// BotsGroupRemoveAsk says "把{name}移出{group}？"
+// in the language of msgs.
+func (msgs Messages) BotsGroupRemoveAsk(name string, group string) string {
+	return Catalog.Format(msgs.locale, "botsGroupRemoveAsk", map[string]any{"name": name, "group": group})
+}
+
+// BotsGroupRemoveOwnerAsk says "把{name}移出{group}？{next}接任群主"
+// in the language the app shows.
+func BotsGroupRemoveOwnerAsk(name string, group string, next string) string {
+	return Catalog.Say("botsGroupRemoveOwnerAsk", map[string]any{"name": name, "group": group, "next": next})
+}
+
+// BotsGroupRemoveOwnerAsk says "把{name}移出{group}？{next}接任群主"
+// in the language of msgs.
+func (msgs Messages) BotsGroupRemoveOwnerAsk(name string, group string, next string) string {
+	return Catalog.Format(msgs.locale, "botsGroupRemoveOwnerAsk", map[string]any{"name": name, "group": group, "next": next})
+}
+
+// BotsGroupRemoveConfirm says "移出"
+// in the language the app shows.
+func BotsGroupRemoveConfirm() string {
+	return Catalog.Say("botsGroupRemoveConfirm", nil)
+}
+
+// BotsGroupRemoveConfirm says "移出"
+// in the language of msgs.
+func (msgs Messages) BotsGroupRemoveConfirm() string {
+	return Catalog.Format(msgs.locale, "botsGroupRemoveConfirm", nil)
+}
+
 // BotsGroupOwnerMoved says "群主已转给「{name}」"
 // in the language the app shows.
 func BotsGroupOwnerMoved(name string) string {
@@ -50781,6 +50841,18 @@ func BotsGroupDelete() string {
 // in the language of msgs.
 func (msgs Messages) BotsGroupDelete() string {
 	return Catalog.Format(msgs.locale, "botsGroupDelete", nil)
+}
+
+// BotsGroupDeleteHint says "群里的聊天记录一起清掉，拍档本身不受影响"
+// in the language the app shows.
+func BotsGroupDeleteHint() string {
+	return Catalog.Say("botsGroupDeleteHint", nil)
+}
+
+// BotsGroupDeleteHint says "群里的聊天记录一起清掉，拍档本身不受影响"
+// in the language of msgs.
+func (msgs Messages) BotsGroupDeleteHint() string {
+	return Catalog.Format(msgs.locale, "botsGroupDeleteHint", nil)
 }
 
 // BotsMemoryTitle says "记忆"

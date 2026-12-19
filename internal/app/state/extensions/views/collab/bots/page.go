@@ -1,4 +1,5 @@
 // page.go 提供拍档主区入口 BuildPage：空状态，或选中拍档的「对话 | 配置」原地切换；新建走弹窗。
+// 拍档和群组共用的配置弹窗外框也在这里。
 package bots
 
 import (
@@ -10,6 +11,7 @@ import (
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -363,5 +365,47 @@ func buildChatUnavailable() {
 			s.FontSize(theme.FontSmall), s.TextAlign(s.Center),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 		)
+	})
+}
+
+// buildConfigDialog 把拍档或群组的配置表单放进弹窗：标题是「配置」和名字，表单在弹窗里滚动，点「完成」、Esc 或空白处关掉就回到对话。
+func (p *pageCtrl) buildConfigDialog(key string, maxH float32, name func() string, body func()) {
+	r := theme.Reader()
+	win := ui.Current().Size()
+	ws := p.ws
+	closeDialog := func() { ws.tab.Set(tabChat) }
+	overlay.ModalDialog(overlay.ModalDialogSpec{
+		DialogKey: key,
+		Label:     locales.BotsTabConfig,
+		Width:     configDialogWidth,
+		EstHeight: maxH,
+		OnClose:   closeDialog,
+		Body: func() {
+			// 弹窗高度取 maxH 与窗口高度留白后的较小值，表单在里面滚动。
+			height := func() s.Length { return s.Px(max(float32(320), min(maxH, win.Get().Height-96))) }
+			// 底色和设置弹窗一样，表单分组是上面的白卡。
+			ui.Column().Style(
+				s.Width(s.Fill), s.Height(height), s.Shrink(1), s.MinHeight(0),
+				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.SettingsBg })),
+			).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.Padding(theme.Space20, theme.Space20, theme.Space8, theme.Space20)).Children(func() {
+					ui.Text(locales.BotsTabConfig).Style(
+						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.NoShrink(true),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					)
+					ui.Text(name).Style(
+						s.FontSize(theme.FontSmall), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					)
+				})
+				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(body)
+				ui.Row().Style(
+					s.Width(s.Fill), s.Justify(s.End), s.Padding(theme.Space12, theme.Space20, theme.Space16, theme.Space20), s.BorderWidth(1, 0, 0, 0),
+					s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+				).Children(func() {
+					action.Button(action.ButtonSpec{Key: key + "-done", Label: locales.CommonDone, Tone: action.TonePrimary, OnClick: closeDialog})
+				})
+			})
+		},
 	})
 }

@@ -429,11 +429,14 @@ func TestRowMenuPinMuteAndDelete(t *testing.T) {
 		t.Fatal("删除成功后确认框应关闭")
 	}
 
-	// 配置页底部也能删。
+	// 配置页底部也能删：「删除拍档」那张卡右边的「删除」按钮。
 	e.click(m.BotsTabConfig())
 	e.tt.Scroll(ui.Point{X: 680, Y: 400}, 0, 4000)
 	e.settle()
-	e.click(m.BotsDeleteAgent())
+	if !e.tt.HasText(m.BotsDeleteAgent()) || !e.tt.HasText(m.BotsDeleteAgentHint()) {
+		t.Fatalf("配置页底部应有「删除拍档」卡片和一句后果，texts=%q", e.tt.Texts())
+	}
+	e.clickAccess(ui.RoleButton, m.CommonDelete())
 	if !e.tt.HasText(m.BotsDeleteTitle("Beta")) {
 		t.Fatalf("配置页的「删除拍档」应弹出同一个确认，texts=%q", e.tt.Texts())
 	}

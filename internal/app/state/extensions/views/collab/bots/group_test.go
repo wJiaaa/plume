@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/form"
 )
 
 // groupFake 是内存版的群组 RPC：@ 名字或「所有人」决定谁回复；没 @ 人时这一轮先由群主判断，测试用 judge 给出结果。
@@ -562,8 +563,8 @@ func TestGroupConfigEditsMembersOwnerAndName(t *testing.T) {
 	e.click("攻关小组")
 	e.click(m.BotsTabConfig())
 	e.click(m.BotsGroupRemoveMember("小狐"))
-	if bridge.count(rpcGroupUpdate) != 0 {
-		t.Fatal("只剩 2 个成员时不能移出")
+	if bridge.count(rpcGroupUpdate) != 0 || e.tt.HasText(m.BotsGroupRemoveOwnerAsk("小狐", "攻关小组", "小猫")) {
+		t.Fatal("只剩 2 个成员时不能移出，点 × 也不展开确认")
 	}
 	e.click(m.BotsGroupAddMember())
 	e.click("小熊")
@@ -575,7 +576,29 @@ func TestGroupConfigEditsMembersOwnerAndName(t *testing.T) {
 	if g, _ := ws.groupByID("g000000000001"); g.Owner != "b000000000001" || countText(e, m.BotsGroupOwner()) != 3 || !e.tt.HasText(m.BotsGroupOwnerHint()) {
 		t.Fatalf("群主小狐名字旁应有「群主」小标，并说明群主做什么，texts=%q", e.tt.Texts())
 	}
+	// 移出要就地确认：先在小熊这一行按 Esc 收回，焦点回到 ×；再移出群主小狐，问话里说明小猫接任。
+	updates := bridge.count(rpcGroupUpdate)
+	e.click(m.BotsGroupRemoveMember("小熊"))
+	if !e.tt.HasText(m.BotsGroupRemoveAsk("小熊", "攻关小组")) || !e.tt.Focused(m.BotsGroupRemoveConfirm()) {
+		t.Fatalf("点 × 后这一行变成问话和「取消 / 移出」，焦点在「移出」，texts=%q", e.tt.Texts())
+	}
+	e.tt.Key(0, ui.KeyEscape)
+	e.settle()
+	if e.tt.HasText(m.BotsGroupRemoveAsk("小熊", "攻关小组")) || !e.tt.Focused(m.BotsGroupRemoveMember("小熊")) || !e.tt.HasText(m.CommonDone()) {
+		t.Fatalf("Esc 只收回确认、焦点回到 ×，配置弹窗还开着，texts=%q", e.tt.Texts())
+	}
 	e.click(m.BotsGroupRemoveMember("小狐"))
+	if !e.tt.HasText(m.BotsGroupRemoveOwnerAsk("小狐", "攻关小组", "小猫")) {
+		t.Fatalf("移出群主时问话里说明谁接任，texts=%q", e.tt.Texts())
+	}
+	e.tt.Key(0, ui.KeyEnter)
+	e.settle()
+	if bridge.count(rpcGroupUpdate) != updates {
+		t.Fatal("刚展开的确认不接受回车，免得双击直接移出")
+	}
+	e.tt.Advance(form.InlineConfirmGuard)
+	e.tt.Key(0, ui.KeyEnter)
+	e.settle()
 	if got := bridge.lastArgs(rpcGroupUpdate); fmt.Sprint(got["members"]) != "[b000000000002 b000000000003]" {
 		t.Fatalf("移出成员参数不对：%v", got)
 	}

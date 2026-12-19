@@ -34,6 +34,7 @@ type approvalGroup struct {
 	gid            string
 	foxSID, catSID string
 	foxID, catID   string
+	modelID        string
 }
 
 func openApprovalGroup(t *testing.T) *approvalGroup {
@@ -41,7 +42,7 @@ func openApprovalGroup(t *testing.T) *approvalGroup {
 	g := &approvalGroup{t: t, h: newHarness(t), m: locales.In("zh-Hans")}
 	h := g.h
 	call, modelID := openBotsShell(t, h)
-	g.call = call
+	g.call, g.modelID = call, modelID
 	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
 	newBot := func(name, avatar string) string {
 		var res struct {

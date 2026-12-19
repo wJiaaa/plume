@@ -9703,6 +9703,7 @@
   "botsFieldPermission": "权限",
   "botsPermissionFollow": "跟随全局",
   "botsPermissionNoLooser": "全局设置是「请求批准」，这里不能更宽松",
+  "botsPermissionEffective": "实际按「{mode}」执行",
   "botsSaveFailed": "保存失败",
   "botsSaveFailedDetail": "保存失败：{error}",
   "botsCreating": "创建中…",
@@ -9727,6 +9728,7 @@
     }
   },
   "botsDeleteAgent": "删除拍档",
+  "botsDeleteAgentHint": "退出所有群并清掉记忆，私聊移到已归档",
   "botsChatPlaceholder": "给 {name} 发消息",
   "@botsChatPlaceholder": {
     "placeholders": {
@@ -9987,6 +9989,9 @@
   },
   "botsGroupOwnerPickFirst": "先选成员",
   "botsGroupRemoveOwner": "移出「{name}」，群主转给「{next}」",
+  "botsGroupRemoveAsk": "把{name}移出{group}？",
+  "botsGroupRemoveOwnerAsk": "把{name}移出{group}？{next}接任群主",
+  "botsGroupRemoveConfirm": "移出",
   "@botsGroupRemoveOwner": {
     "placeholders": {
       "name": {
@@ -10085,6 +10090,7 @@
   },
   "botsGroupDeleteDetail": "群里的聊天记录会一起清掉，拍档本身不受影响。",
   "botsGroupDelete": "删除群组",
+  "botsGroupDeleteHint": "群里的聊天记录一起清掉，拍档本身不受影响",
   "botsMemoryTitle": "记忆",
   "botsMemoryHint": "它会记住和你聊过的重要事情，下次聊天还记得。这份记忆只属于它，你也可以在这里改。",
   "botsMemoryToggle": "记住聊过的事",

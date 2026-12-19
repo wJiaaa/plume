@@ -1,9 +1,10 @@
-// group_config.go 渲染拍档和群组共用的配置弹窗外框，以及群组的配置表单：群名称、成员（添加与移出，至少留 2 个，群主带「群主」小标）、群主、工作项目，以及删除群组。
+// group_config.go 渲染群组的配置表单：群名称、成员（添加与移出，至少留 2 个，群主名字后写「群主」）、群主、工作项目，以及删除群组。
+// 移出成员和项目都就地确认：这一行原地变成一句问话和「取消 / 移出」，确认后这一行先收起再交插件保存，保存失败时回来。
 // 每项改动立即保存；名称在回车或离开输入框时保存，清空则恢复原名。移出群主时由排在最前的成员接任，并在成员列表下说明。
 package bots
 
 import (
-	"path/filepath"
+	"cmp"
 	"slices"
 	"strings"
 
@@ -15,7 +16,6 @@ import (
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
-	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/molecules/table"
@@ -35,48 +35,6 @@ const (
 	settingRowTextInset = 46
 )
 
-// buildConfigDialog 把拍档或群组的配置表单放进弹窗：标题是「配置」和名字，表单在弹窗里滚动，点「完成」、Esc 或空白处关掉就回到对话。
-func (p *pageCtrl) buildConfigDialog(key string, maxH float32, name func() string, body func()) {
-	r := theme.Reader()
-	win := ui.Current().Size()
-	ws := p.ws
-	closeDialog := func() { ws.tab.Set(tabChat) }
-	overlay.ModalDialog(overlay.ModalDialogSpec{
-		DialogKey: key,
-		Label:     locales.BotsTabConfig,
-		Width:     configDialogWidth,
-		EstHeight: maxH,
-		OnClose:   closeDialog,
-		Body: func() {
-			// 弹窗高度取 maxH 与窗口高度留白后的较小值，表单在里面滚动。
-			height := func() s.Length { return s.Px(max(float32(320), min(maxH, win.Get().Height-96))) }
-			// 底色和设置弹窗一样，表单分组是上面的白卡。
-			ui.Column().Style(
-				s.Width(s.Fill), s.Height(height), s.Shrink(1), s.MinHeight(0),
-				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.SettingsBg })),
-			).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.Padding(theme.Space20, theme.Space20, theme.Space8, theme.Space20)).Children(func() {
-					ui.Text(locales.BotsTabConfig).Style(
-						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.NoShrink(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-					)
-					ui.Text(name).Style(
-						s.FontSize(theme.FontSmall), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-					)
-				})
-				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(body)
-				ui.Row().Style(
-					s.Width(s.Fill), s.Justify(s.End), s.Padding(theme.Space12, theme.Space20, theme.Space16, theme.Space20), s.BorderWidth(1, 0, 0, 0),
-					s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
-				).Children(func() {
-					action.Button(action.ButtonSpec{Key: key + "-done", Label: locales.CommonDone, Tone: action.TonePrimary, OnClick: closeDialog})
-				})
-			})
-		},
-	})
-}
-
 type groupConfig struct {
 	p        *pageCtrl
 	id       string
@@ -88,13 +46,17 @@ type groupConfig struct {
 	addOpen  *ui.Signal[bool]
 	addEl    ui.Element
 	disposed bool
+	// confirming 是正在就地确认移出的那一行（"m:" 加拍档 ID，或 "p:" 加项目目录），同一时刻只有一行。
+	confirming *ui.Signal[string]
+	// removing 是已确认移出、还在等插件保存的行：先从列表里收起，保存失败再回来。
+	removing *ui.Signal[[]string]
 }
 
 func newGroupConfig(p *pageCtrl, id string) *groupConfig {
 	return &groupConfig{
 		p: p, id: id,
 		name: ui.NewSignal(""), errText: ui.NewSignal(""), notice: ui.NewSignal(""),
-		addOpen: ui.NewSignal(false),
+		addOpen: ui.NewSignal(false), confirming: ui.NewSignal(""), removing: ui.NewSignalFunc([]string(nil), slices.Equal),
 	}
 }
 
@@ -120,15 +82,7 @@ func (gc *groupConfig) build() {
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
 					)
 				})
-				ui.Row().Style(s.Width(s.Fill)).Children(func() {
-					action.Button(action.ButtonSpec{
-						Key:     "bots-gcfg-delete-" + gc.id,
-						Label:   locales.BotsGroupDelete,
-						Icon:    icons.Trash2,
-						Tone:    action.ToneDangerOutline,
-						OnClick: func() { gc.p.ws.groupDelete.Set(gc.id) },
-					})
-				})
+				dangerCard("bots-gcfg-delete-"+gc.id, locales.BotsGroupDelete, locales.BotsGroupDeleteHint, func() { gc.p.ws.groupDelete.Set(gc.id) })
 			})
 		})
 	})
@@ -216,13 +170,16 @@ func (gc *groupConfig) commitName() {
 	gc.patch(groupPatch{ID: gc.id, Name: &name}, "")
 }
 
-// patch 保存一项改动；note 非空时在保存成功后显示在成员列表下面。
-func (gc *groupConfig) patch(pt groupPatch, note string) {
+// patch 保存一项改动；note 非空时在保存成功后显示在成员列表下面。after 不管成败都在保存结束后调用。
+func (gc *groupConfig) patch(pt groupPatch, note string, after ...func()) {
 	gc.errText.Set("")
 	gc.notice.Set("")
 	gc.p.ws.patchGroup(pt, func(err error) {
 		if gc.disposed {
 			return
+		}
+		for _, fn := range after {
+			fn()
 		}
 		if err != nil {
 			gc.errText.Set(locales.BotsSaveFailed() + "：" + err.Error())
@@ -243,7 +200,7 @@ func (gc *groupConfig) memberIDs() []string {
 
 func (gc *groupConfig) buildMembers() {
 	r := theme.Reader()
-	ids := ui.NewMemoFunc(gc.memberIDs, slices.Equal)
+	ids := ui.NewMemoFunc(func() []string { return gc.shown(gc.memberIDs(), "m:") }, slices.Equal)
 	ui.Column().Key("bots-gcfg-members-"+gc.id).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		table.ReactiveSectionBlock(locales.BotsGroupFieldMembers, func() {
 			headerAddButton("bots-gcfg-add-"+gc.id, locales.BotsGroupAddMember, icons.UserPlus, gc.addOpen, &gc.addEl)
@@ -263,7 +220,7 @@ func (gc *groupConfig) buildMemberRow(r ui.Reader[theme.Palette], botID string, 
 	bot := func() botRecord { return ws.readRecord(botID) }
 	atMin := func() bool { return len(ids.Get()) <= minMembers }
 	ui.Row().Key("bots-gcfg-m-"+gc.id+"-"+botID).Style(
-		s.Width(s.Fill), s.Padding(12, theme.Space16), s.Gap(theme.Space12), s.Align(s.Center),
+		s.Width(s.Fill), s.Padding(12, theme.Space16), s.Gap(theme.Space12), s.Align(s.Center), form.InlineConfirmRowExit(),
 	).Children(func() {
 		buildAvatar("bots-gcfg-m-av-"+gc.id+"-"+botID, deps, func() string { return bot().Avatar }, memberAvatarSize)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(3)).Children(func() {
@@ -284,33 +241,92 @@ func (gc *groupConfig) buildMemberRow(r ui.Reader[theme.Palette], botID string, 
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 			)
 		})
-		action.IconButton(action.IconSpec{
-			Key:   "bots-gcfg-m-rm-" + gc.id + "-" + botID,
-			Icon:  icons.Close,
-			Label: func() string { return locales.BotsGroupRemoveMember(bot().Name) },
-			Tooltip: func() string {
-				if atMin() {
-					return locales.BotsGroupMinMembers()
-				}
-				if next := heir(gc.group(), botID); next != "" {
-					return locales.BotsGroupRemoveOwner(bot().Name, ws.botName(next))
-				}
-				return locales.BotsGroupRemoveMember(bot().Name)
-			},
-			Tone:     action.IconToneDangerHover,
-			Size:     26,
-			IconSize: 13,
-			Disabled: atMin,
-			OnClick: func() {
-				next := slices.DeleteFunc(slices.Clone(ids.Peek()), func(id string) bool { return id == botID })
-				note := ""
-				if h := heir(ui.Untrack(gc.group), botID); h != "" {
-					note = locales.BotsGroupOwnerMoved(ws.botName(h))
-				}
-				gc.patch(groupPatch{ID: gc.id, Members: &next}, note)
-			},
-		})
+		// 只剩 2 个成员时移出按钮整体变淡，悬停说明至少要留 2 个，点了也不动。
+		var x ui.Element
+		ui.Box().Style(s.NoShrink(true), s.When(atMin, s.Opacity(0.45))).Children(func() { gc.buildRemoveMember(botID, atMin, &x) })
+		// 确认条盖住整行，要挂在行上，不能挂在 × 外面那层小盒子里。
+		gc.buildRemoveConfirm("m:"+botID, func() string {
+			g := gc.group()
+			if next := heir(g, botID); next != "" {
+				return locales.BotsGroupRemoveOwnerAsk(bot().Name, g.Name, ws.botName(next))
+			}
+			return locales.BotsGroupRemoveAsk(bot().Name, g.Name)
+		}, &x, func() { gc.removeMember(botID, ids) })
 	})
+}
+
+// buildRemoveMember 是成员行右边的移出按钮：点了这一行原地变成「把小猫移出开发群？ 取消 / 移出」，移出群主时问话里说明谁接任。
+func (gc *groupConfig) buildRemoveMember(botID string, atMin func() bool, x *ui.Element) {
+	ws := gc.p.ws
+	bot := func() botRecord { return ws.readRecord(botID) }
+	action.IconButton(action.IconSpec{
+		Key:   "bots-gcfg-m-rm-" + gc.id + "-" + botID,
+		Icon:  icons.Close,
+		Label: func() string { return locales.BotsGroupRemoveMember(bot().Name) },
+		Tooltip: func() string {
+			if atMin() {
+				return locales.BotsGroupMinMembers()
+			}
+			if next := heir(gc.group(), botID); next != "" {
+				return locales.BotsGroupRemoveOwner(bot().Name, ws.botName(next))
+			}
+			return locales.BotsGroupRemoveMember(bot().Name)
+		},
+		Tone:     action.IconToneDangerHover,
+		Size:     26,
+		IconSize: 13,
+		Disabled: atMin,
+		Ref:      x,
+		OnClick:  func() { gc.confirming.Set("m:" + botID) },
+	})
+}
+
+// removeMember 移出一位成员；移出群主时保存成功后在成员列表下说明谁接任。只剩 2 个成员时不动。
+func (gc *groupConfig) removeMember(botID string, ids *ui.Memo[[]string]) {
+	cur := ids.Peek()
+	if len(cur) <= minMembers {
+		gc.confirming.Set("")
+		return
+	}
+	next := slices.DeleteFunc(slices.Clone(cur), func(id string) bool { return id == botID })
+	note := ""
+	if h := heir(ui.Untrack(gc.group), botID); h != "" {
+		note = locales.BotsGroupOwnerMoved(gc.p.ws.botName(h))
+	}
+	gc.removeRow("m:"+botID, groupPatch{ID: gc.id, Members: &next}, note)
+}
+
+// buildRemoveConfirm 是成员和项目行共用的就地确认条，盖住整行；收回时焦点回到 x。
+func (gc *groupConfig) buildRemoveConfirm(key string, question func() string, x *ui.Element, onConfirm func()) {
+	form.InlineConfirm(form.InlineConfirmSpec{
+		Key:          "bots-gcfg-confirm-" + gc.id + "-" + key,
+		Open:         func() bool { return gc.confirming.Get() == key },
+		Question:     question,
+		ConfirmLabel: locales.BotsGroupRemoveConfirm,
+		CancelLabel:  locales.CommonCancel,
+		Background:   func(cur theme.Palette) s.Color { return cur.SettingsCard },
+		PadX:         theme.Space16,
+		Return:       x,
+		OnConfirm:    onConfirm,
+		OnCancel:     func() { gc.confirming.Set("") },
+	})
+}
+
+// removeRow 先把确认过的行从列表里收起，再交插件保存；保存结束后把它从 removing 里拿掉，失败时它回到列表。
+func (gc *groupConfig) removeRow(key string, pt groupPatch, note string) {
+	gc.removing.Set(append(slices.Clone(gc.removing.Peek()), key))
+	gc.patch(pt, note, func() {
+		gc.removing.Set(slices.DeleteFunc(slices.Clone(gc.removing.Peek()), func(k string) bool { return k == key }))
+		if gc.confirming.Peek() == key {
+			gc.confirming.Set("")
+		}
+	})
+}
+
+// shown 去掉 keys 里已确认移出、还在保存的那些（removing 里记的是 prefix 加 key）。
+func (gc *groupConfig) shown(keys []string, prefix string) []string {
+	gone := gc.removing.Get()
+	return slices.DeleteFunc(keys, func(k string) bool { return slices.Contains(gone, prefix+k) })
 }
 
 // candidates 返回还不在群里的拍档，按左栏顺序。
@@ -401,7 +417,7 @@ func (gc *groupConfig) buildOwner() {
 // 只交整份列表给插件，拍档在哪个项目里开会话由插件决定。
 func (gc *groupConfig) buildProjects() {
 	r := theme.Reader()
-	dirs := ui.NewMemoFunc(gc.projectDirs, slices.Equal)
+	dirs := ui.NewMemoFunc(func() []string { return gc.shown(gc.projectDirs(), "p:") }, slices.Equal)
 	open := ui.NewSignal(false)
 	var anchor ui.Element
 	addButton := func() {
@@ -428,12 +444,13 @@ func (gc *groupConfig) buildProjects() {
 	})
 }
 
-// buildProjectRow 是工作项目卡片里的一行：文件夹图标、项目名、路径（太长时省略中间）与移出按钮。
+// buildProjectRow 是工作项目卡片里的一行：文件夹图标、项目名、路径（太长时省略中间）与移出按钮，移出前就地确认。
 func (gc *groupConfig) buildProjectRow(r ui.Reader[theme.Palette], dir string) {
 	deps := gc.p.deps
 	title := func() string { return projectTitle(gc.projectByDir(dir), deps.projects()) }
+	var x ui.Element
 	ui.Row().Key("bots-gcfg-pj-"+gc.id+"-"+dir).Style(
-		s.Width(s.Fill), s.Padding(12, theme.Space16), s.Gap(theme.Space12), s.Align(s.Center),
+		s.Width(s.Fill), s.Padding(12, theme.Space16), s.Gap(theme.Space12), s.Align(s.Center), form.InlineConfirmRowExit(),
 	).Children(func() {
 		ui.Box().Style(s.Width(18), s.Height(18), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true)).Children(func() {
 			ui.Icon(icons.Folder).Style(
@@ -458,8 +475,11 @@ func (gc *groupConfig) buildProjectRow(r ui.Reader[theme.Palette], dir string) {
 			Tone:     action.IconToneDangerHover,
 			Size:     26,
 			IconSize: 13,
-			OnClick:  func() { gc.removeProject(dir) },
+			Ref:      &x,
+			OnClick:  func() { gc.confirming.Set("p:" + dir) },
 		})
+		ask := func() string { return locales.BotsGroupRemoveAsk(title(), gc.group().Name) }
+		gc.buildRemoveConfirm("p:"+dir, ask, &x, func() { gc.removeProject(dir) })
 	})
 }
 
@@ -526,39 +546,17 @@ func (gc *groupConfig) addProject(pj groupProject) {
 	gc.patch(groupPatch{ID: gc.id, Projects: &next}, "")
 }
 
-// removeProject 把项目移出列表；移空时交空列表，表示群里不再有工作项目。
+// removeProject 确认后把项目移出列表；移空时交空列表，表示群里不再有工作项目。
 func (gc *groupConfig) removeProject(dir string) {
-	next := slices.DeleteFunc(slices.Clone(ui.Untrack(gc.group).Projects), func(p groupProject) bool { return p.Dir == dir })
+	// 别的项目也在移出、还没保存完时一并去掉，免得这次保存又把它带回来。
+	gone := gc.removing.Peek()
+	next := slices.DeleteFunc(slices.Clone(ui.Untrack(gc.group).Projects), func(p groupProject) bool {
+		return p.Dir == dir || slices.Contains(gone, "p:"+p.Dir)
+	})
 	if next == nil {
 		next = []groupProject{}
 	}
-	gc.patch(groupPatch{ID: gc.id, Projects: &next}, "")
-}
-
-// projectTitle 是项目的显示名：先用 Plume 里的项目名（改名后跟着变），再用加入时记下的名字，最后用目录名。
-func projectTitle(pj groupProject, known []pluginsurface.ProjectInfo) string {
-	for _, k := range known {
-		if (pj.ID != "" && k.ID == pj.ID) || k.Path == pj.Dir {
-			return k.Name
-		}
-	}
-	if pj.Name != "" {
-		return pj.Name
-	}
-	return filepath.Base(pj.Dir)
-}
-
-// heir 返回移出 botID 后接任的群主；botID 不是群主时返回空串。和插件同一条规则：排在最前（最早入群）的成员接任。
-func heir(g groupRecord, botID string) string {
-	if g.Owner != botID {
-		return ""
-	}
-	for _, m := range g.Members {
-		if m.BotID != botID {
-			return m.BotID
-		}
-	}
-	return ""
+	gc.removeRow("p:"+dir, groupPatch{ID: gc.id, Projects: &next}, "")
 }
 
 // ownerSelectSpec 描述「群主」下拉，群设置和新建群共用。
@@ -567,6 +565,7 @@ type ownerSelectSpec struct {
 	value   func() string   // 当前群主；还没有成员时为空串
 	members func() []string // 可选的成员，按入群顺序
 	onPick  func(string)
+	width   float32 // 下拉宽度，零值按设置页的默认宽度
 }
 
 // buildOwnerSelect 渲染「群主」下拉：列出成员；还没选成员时提示先选，点了也不展开。
@@ -578,7 +577,7 @@ func buildOwnerSelect(ws *botsWorkspace, sp ownerSelectSpec) {
 		Label:       locales.BotsGroupOwner(),
 		Value:       func() string { return ws.botName(sp.value()) },
 		Placeholder: locales.BotsGroupOwnerPickFirst(),
-		Width:       defaultSelectSize,
+		Width:       cmp.Or(sp.width, defaultSelectSize),
 		Open:        open.Get,
 		Ref:         &anchor,
 		OnClick: func() {
@@ -623,5 +622,9 @@ func buildOwnerSelect(ws *botsWorkspace, sp ownerSelectSpec) {
 
 // ownerBadge 是成员名字旁的「群主」小标。
 func ownerBadge(key string) {
-	display.Badge(display.BadgeSpec{Key: key, Text: locales.BotsGroupOwner, FontSize: theme.FontCaption})
+	// 名字后面跟一个弱色的「群主」，不用灰底胶囊，免得和名字抢眼。
+	ui.Text(locales.BotsGroupOwner).Key(key).Style(
+		s.FontSize(theme.FontCaption), s.LineHeight(1.35), s.SingleLine(true), s.NoShrink(true),
+		s.TextColor(theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.InkMuted })),
+	)
 }
