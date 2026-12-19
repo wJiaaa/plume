@@ -11,6 +11,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -61,10 +62,7 @@ func (c *Controller) scopeSwitcherSnapshot() scopeSwitcherSnap {
 	}
 	out := scopeSwitcherSnap{selected: sc.Dir, items: make([]scopeProjectItem, 0, len(sc.Projects))}
 	for _, p := range sc.Projects {
-		it := scopeProjectItem{dir: p.Dir, name: strings.TrimSpace(p.Name)}
-		if it.name == "" {
-			it.name = filepath.Base(p.Dir)
-		}
+		it := scopeProjectItem{dir: p.Dir, name: scopeProjectName(p)}
 		if st, ok := c.app.GitStatusFor(p.Dir); ok && st.IsRepo {
 			it.branch = st.Branch
 			if it.branch == "" {
@@ -75,6 +73,14 @@ func (c *Controller) scopeSwitcherSnapshot() scopeSwitcherSnap {
 		out.items = append(out.items, it)
 	}
 	return out
+}
+
+// scopeProjectName 是作用域项目给用户看的名字：页面没给名字时用目录名。
+func scopeProjectName(p state.PanelScopeProject) string {
+	if name := strings.TrimSpace(p.Name); name != "" {
+		return name
+	}
+	return filepath.Base(p.Dir)
 }
 
 // subtitle 是菜单里项目名下面的一行：分支与改动数，都没有时写目录。

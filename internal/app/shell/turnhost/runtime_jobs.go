@@ -42,7 +42,8 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 					}
 					s.TryFlushPendingDoneNotify(sid, title, locales.AppNotifyReplyDone())
 				}
-				notifyDomains(s, kit.DomainChat, kit.DomainSidebar)
+				// 「后台任务」面板跟着面板域刷新：后台任务起停、晋升常驻都要让它（含群面板的汇总）跟上。
+				notifyDomains(s, kit.DomainChat, kit.DomainSidebar, kit.DomainPanel)
 			})
 		}
 	}

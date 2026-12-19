@@ -93,11 +93,12 @@ func (c *Controller) tasksHost(shown bool) diagpanel.TasksHost {
 		scratchRoot = c.app.RT.Data.ScratchMgr.Root()
 	}
 	curSID := func() string { return c.app.PanelSessionID() }
-	listJobs := func() []bgjobs.JobSnapshot {
-		if sid := curSID(); c.app.RT != nil && c.app.RT.Ext != nil && c.app.RT.Ext.BgJobs != nil && sid != "" {
-			return c.app.RT.Ext.BgJobs.List(sid)
-		}
-		return nil
+	listJobs := func() []bgjobs.JobSnapshot { return panelJobs(c.app, curSID()) }
+	var sources func() []diagpanel.JobSource
+	var sessionLabel func(string) string
+	if state.IsPanelScopeKey(curSID()) {
+		sources = func() []diagpanel.JobSource { return scopeJobSources(c.app) }
+		sessionLabel = func(sid string) string { return scopeSessionLabel(c.app, sid) }
 	}
 	openFile := c.app.Host.OpenLocalPathChecked
 	return diagpanel.TasksHost{
@@ -107,6 +108,8 @@ func (c *Controller) tasksHost(shown bool) diagpanel.TasksHost {
 		ScratchRoot:         scratchRoot,
 		Jobs:                listJobs,
 		Subagents:           func() []diagpanel.SubagentItem { return c.collectSubagentItems(curSID()) },
+		Sources:             sources,
+		SessionLabel:        sessionLabel,
 		Revision:            c.app.Signals.Signal(kit.DomainPanel),
 		OnDiscoverEndpoints: c.discoverJobEndpointsAsync,
 		OnStopJob: func(_, jobID string, force bool) error {
@@ -127,6 +130,71 @@ func (c *Controller) tasksHost(shown bool) diagpanel.TasksHost {
 		OnOpenFile: openFile,
 		OnCopyText: c.copyDiagText,
 	}
+}
+
+// panelJobs 返回面板 sid 的后台任务：真实会话就是它自己的；借用作用域时汇总作用域里此刻属于声明插件的会话。
+func panelJobs(a *state.App, sid string) []bgjobs.JobSnapshot {
+	if a == nil || a.RT == nil || a.RT.Ext == nil || a.RT.Ext.BgJobs == nil || sid == "" {
+		return nil
+	}
+	if !state.IsPanelScopeKey(sid) {
+		return a.RT.Ext.BgJobs.List(sid)
+	}
+	if sc := a.PanelScope(); sc == nil || sc.Key != sid {
+		return nil
+	}
+	var jobs []bgjobs.JobSnapshot
+	for _, ss := range a.PanelScopeSessions() {
+		jobs = append(jobs, a.RT.Ext.BgJobs.List(ss.ID)...)
+	}
+	return jobs
+}
+
+// scopeJobSources 列出借用作用域的「后台任务」能筛的来源：先是各成员，再是有会话在里面的项目。
+// 只算此刻属于声明插件的会话，和面板汇总的任务一致。
+func scopeJobSources(a *state.App) []diagpanel.JobSource {
+	sc := a.PanelScope()
+	if sc == nil {
+		return nil
+	}
+	owned := a.PanelScopeSessions()
+	var members []string
+	byMember := map[string][]string{}
+	for _, ss := range owned {
+		if ss.Member == "" {
+			continue
+		}
+		if _, seen := byMember[ss.Member]; !seen {
+			members = append(members, ss.Member)
+		}
+		byMember[ss.Member] = append(byMember[ss.Member], ss.ID)
+	}
+	out := make([]diagpanel.JobSource, 0, len(members)+len(sc.Projects))
+	for _, name := range members {
+		out = append(out, diagpanel.JobSource{Key: "member:" + name, Title: name, SessionIDs: byMember[name]})
+	}
+	for _, p := range sc.Projects {
+		var ids []string
+		for _, ss := range owned {
+			if ss.Dir == p.Dir {
+				ids = append(ids, ss.ID)
+			}
+		}
+		if len(ids) > 0 {
+			out = append(out, diagpanel.JobSource{Key: "project:" + p.Dir, Title: scopeProjectName(p), Project: true, SessionIDs: ids})
+		}
+	}
+	return out
+}
+
+// scopeSessionLabel 返回借用作用域里会话 sessionID 给用户看的来源（例如「拍档 · 项目」）；不在作用域里时为空。
+func scopeSessionLabel(a *state.App, sessionID string) string {
+	for _, ss := range a.PanelScopeSessions() {
+		if ss.ID == sessionID {
+			return ss.Label
+		}
+	}
+	return ""
 }
 
 func (c *Controller) collectSubagentItems(parentID string) []diagpanel.SubagentItem {

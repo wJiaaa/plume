@@ -90,7 +90,7 @@ func (p *pageCtrl) watchPanel(c *ui.Context) {
 }
 
 // panelScopeOf 把群换成右侧面板的作用域：群的工作项目可切换，默认选群里最近开工的项目；
-// 会话列出每位成员在自己目录里的会话和各项目里的会话，供面板终端汇总。
+// 会话列出每位成员在自己目录里的会话和各项目里的会话，面板的「后台任务」汇总它们，按拍档或项目筛。
 func (ws *botsWorkspace) panelScopeOf(g groupRecord) pluginsurface.PanelScope {
 	var projects []pluginsurface.ProjectInfo
 	for _, pj := range g.Projects {
@@ -98,13 +98,14 @@ func (ws *botsWorkspace) panelScopeOf(g groupRecord) pluginsurface.PanelScope {
 	}
 	var sessions []pluginsurface.PanelScopeSession
 	for _, m := range g.Members {
+		name := ws.botName(m.BotID)
 		if m.SessionID != "" {
-			sessions = append(sessions, pluginsurface.PanelScopeSession{ID: m.SessionID, Label: ws.sessionLabel(g.ID, m.BotID, "")})
+			sessions = append(sessions, pluginsurface.PanelScopeSession{ID: m.SessionID, Label: name, Member: name})
 		}
 		for _, ms := range m.Sessions {
 			if ms.SessionID != "" {
 				sessions = append(sessions, pluginsurface.PanelScopeSession{
-					ID: ms.SessionID, Label: ws.sessionLabel(g.ID, m.BotID, ms.Dir), Dir: ms.Dir,
+					ID: ms.SessionID, Label: ws.sessionLabel(g.ID, m.BotID, ms.Dir), Member: name, Dir: ms.Dir,
 				})
 			}
 		}

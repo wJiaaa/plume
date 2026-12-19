@@ -116,9 +116,9 @@ func TestGroupPageDeclaresPanelScope(t *testing.T) {
 		},
 		// 还没开会话的项目不列；拍档自己目录里的会话只写拍档名。
 		Sessions: []pluginsurface.PanelScopeSession{
-			{ID: "gs-b000000000001", Label: "小狐"},
-			{ID: "ps-fox-plume", Label: "小狐 · Plume", Dir: "/work/plume"},
-			{ID: "gs-b000000000002", Label: "小猫"},
+			{ID: "gs-b000000000001", Label: "小狐", Member: "小狐"},
+			{ID: "ps-fox-plume", Label: "小狐 · Plume", Member: "小狐", Dir: "/work/plume"},
+			{ID: "gs-b000000000002", Label: "小猫", Member: "小猫"},
 		},
 	}
 	if got := last(); !samePanelScope(got, want) {

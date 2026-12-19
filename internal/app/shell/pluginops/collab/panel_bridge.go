@@ -48,18 +48,21 @@ type PanelBridge struct {
 	DeclarePageScope func(pageID string, scope state.PanelScope)
 }
 
-// panelScopeState 把插件声明的面板作用域换成宿主状态：项目与会话目录规整成干净的绝对路径，丢掉相对路径；
-// 只留 owner 自己的会话，插件拿不到别人会话的终端。
-func panelScopeState(a *state.App, owner string, sc pluginsurface.PanelScope) state.PanelScope {
-	out := state.PanelScope{Key: strings.TrimSpace(sc.Key), Default: absDir(sc.Project)}
+// panelScopeState 把插件声明的面板作用域换成宿主状态：项目与会话目录规整成干净的绝对路径，丢掉相对路径。
+// 会话照声明全记下并标上 owner，用的时候再按此刻的会话列表只认 owner 自己的（state.App.PanelScopeSessions），
+// 插件拿不到别人会话的后台任务，刚开的会话进了列表也不用等页面重新声明。
+func panelScopeState(owner string, sc pluginsurface.PanelScope) state.PanelScope {
+	out := state.PanelScope{Key: strings.TrimSpace(sc.Key), Owner: owner, Default: absDir(sc.Project)}
 	for _, p := range sc.Projects {
 		if dir := absDir(p.Path); dir != "" {
 			out.Projects = append(out.Projects, state.PanelScopeProject{ID: strings.TrimSpace(p.ID), Name: strings.TrimSpace(p.Name), Dir: dir})
 		}
 	}
 	for _, s := range sc.Sessions {
-		if id := strings.TrimSpace(s.ID); ownsLoaded(a, owner, id) {
-			out.Sessions = append(out.Sessions, state.PanelScopeSession{ID: id, Label: strings.TrimSpace(s.Label), Dir: absDir(s.Dir)})
+		if id := strings.TrimSpace(s.ID); id != "" {
+			out.Sessions = append(out.Sessions, state.PanelScopeSession{
+				ID: id, Label: strings.TrimSpace(s.Label), Member: strings.TrimSpace(s.Member), Dir: absDir(s.Dir),
+			})
 		}
 	}
 	return out
