@@ -246,10 +246,11 @@ func (p *botsPlugin) roundPlans(groupID string, from int64) map[int64]roundPlan 
 	return out
 }
 
-// StateResult 是 bots.group.state 的返回值：最近若干轮的回复调度，旧到新。
+// StateResult 是 bots.group.state 的返回值：最近若干轮的回复调度，旧到新；有待确认的项目时带上它的提示序号和目录。
 type StateResult struct {
-	Rounds []Round `json:"rounds"`
-	Active bool    `json:"active"`
+	Rounds         []Round         `json:"rounds"`
+	Active         bool            `json:"active"`
+	PendingProject *PendingProject `json:"pendingProject,omitempty"`
 }
 
 // rpcGroupState 合并内存里的调度记录、消息文件与安排日志：重启前的轮次按消息里的回复和安排摘要还原。
@@ -285,6 +286,9 @@ func (p *botsPlugin) rpcGroupState(ctx context.Context, host *pluginsdk.Host, ra
 		from = msgs[0].Seq
 	}
 	res.Rounds = roundsFromLog(g, msgs, live, p.roundPlans(g.ID, from))
+	if pp := g.PendingProject; pp != nil {
+		res.PendingProject = &PendingProject{Seq: pp.Seq, Dir: pp.Dir}
+	}
 	return res, nil
 }
 
@@ -325,9 +329,12 @@ func roundsFromLog(g Group, msgs []GroupMessage, live map[int64]Round, plans map
 // 还停在判断中的不算，那是以前的实例留下的，等 reconcile 收尾。
 func roundFromLog(g Group, msgs []GroupMessage, user GroupMessage, rp roundPlan) Round {
 	r := Round{Seq: user.Seq, Goal: previewOf(user.Text), At: user.At, Jobs: []ReplyJob{}}
-	session := func(botID, dir string) string {
+	session := func(botID, dir, branch string) string {
 		m, _ := g.member(botID)
 		seat, _ := m.seat(dir)
+		if own, ok := m.worktreeSeat(dir); ok && branch != "" {
+			seat = own
+		}
 		return seat.SessionID
 	}
 	for _, x := range msgs {
@@ -340,12 +347,12 @@ func roundFromLog(g Group, msgs []GroupMessage, user GroupMessage, rp roundPlan)
 		}
 		// 从日志还原的回复用负的消息序号当 ID：稳定、唯一，也不会和运行时递增的正 ID 撞上。
 		r.Jobs = append(r.Jobs, ReplyJob{
-			ID: -x.Seq, Round: user.Seq, BotID: x.Author, SessionID: session(x.Author, x.Project), Project: x.Project, Trigger: x.ReplyTo, By: x.By,
-			State: state, StartedAt: x.StartedAt, EndedAt: x.At, ReplySeq: x.Seq,
+			ID: -x.Seq, Round: user.Seq, BotID: x.Author, SessionID: session(x.Author, x.Project, x.Worktree), Project: x.Project,
+			Worktree: x.Worktree, Trigger: x.ReplyTo, By: x.By, State: state, StartedAt: x.StartedAt, EndedAt: x.At, ReplySeq: x.Seq,
 		})
 	}
 	for _, j := range rp.stopped {
-		j.SessionID = session(j.BotID, j.Project)
+		j.SessionID = session(j.BotID, j.Project, "")
 		r.Jobs = append(r.Jobs, j)
 	}
 	if rp.route != nil && rp.route.State != RouteJudging {
@@ -563,6 +570,11 @@ func (p *botsPlugin) resumeJobs(ctx context.Context, host *pluginsdk.Host, g Gro
 			ID: rt.nextJob, Round: a.round, BotID: s.Bot, SessionID: s.Session, Project: s.Project, Trigger: s.Trigger, By: s.By,
 			State: JobRunning, QueuedAt: a.startAt, StartedAt: a.startAt, attempt: s.Attempt,
 		}
+		// 在自己工作树里干的照旧算隔离，干完照样交给群主合回。
+		if m, ok := g.member(s.Bot); ok {
+			job.Worktree = m.branchOf(s.Session)
+			job.isolate = job.Worktree != ""
+		}
 		round.jobs = append(round.jobs, job)
 		round.wakes[s.Bot]++
 		rt.running[s.Bot] = job
@@ -580,10 +592,10 @@ func (p *botsPlugin) resumeJobs(ctx context.Context, host *pluginsdk.Host, g Gro
 	}
 }
 
-// resumeJob 接着等重启前就开始了的一次回复，结束后照常写回；进程又退出时不写回，留给下一次 reconcile。
+// resumeJob 接着等重启前就开始了的一次回复，结束后照常写回；插件又在关闭时不写回（见 exiting），留给下一次 reconcile。
 func (p *botsPlugin) resumeJob(life context.Context, host *pluginsdk.Host, groupID string, job *ReplyJob, base int, baseSum string) {
 	out := p.awaitOutcome(life, host, job, job.SessionID, base, baseSum)
-	if life.Err() != nil {
+	if exiting(life, out.cause) {
 		return
 	}
 	p.finishJob(life, host, groupID, job, out)

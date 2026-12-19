@@ -12,7 +12,7 @@ import (
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
@@ -193,7 +193,7 @@ func (k *skillsSection) build() {
 			Key:      "bots-skill-addbtn-" + k.botID,
 			Label:    locales.BotsSkillAdd,
 			Icon:     icons.Plus,
-			Tone:     action.ToneOutline,
+			Tone:     action.ToneSecondary,
 			Size:     action.SizeSM,
 			Disabled: func() bool { return !k.loaded.Get() || k.busy.Get() },
 			OnClick:  func() { k.editing.Set(skillNew) },
@@ -312,12 +312,12 @@ func (k *skillsSection) buildDraft(r ui.Reader[theme.Palette], d skillDraft) {
 				},
 			})
 		})
-		ui.Show(open, func() { buildSkillPreview(r, key, d.Content, skillPreviewMaxHeight) })
+		ui.Show(open, func() { buildSkillPreview(k.p.deps, r, key, d.Content, skillPreviewMaxHeight) })
 	})
 }
 
-// buildSkillPreview 渲染技能内容的预览框：超过 maxHeight 时在框内滚动。
-func buildSkillPreview(r ui.Reader[theme.Palette], key, content string, maxHeight float32) {
+// buildSkillPreview 渲染技能内容的预览框：正文交给宿主按主对话的 Markdown 渲染，超过 maxHeight 时在框内滚动。
+func buildSkillPreview(host hostKit, r ui.Reader[theme.Palette], key, content string, maxHeight float32) {
 	ui.Box().Key(key+"-preview").Style(
 		s.Width(s.Fill), s.BorderWidth(1), theme.MotionAttr(motion.CollapseSpec()),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -328,7 +328,7 @@ func buildSkillPreview(r ui.Reader[theme.Palette], key, content string, maxHeigh
 			MaxHeight: maxHeight, FitContent: true, GuardNested: true, ShowBarOnHover: true,
 		}, func() {
 			ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12)).Children(func() {
-				buildMarkdown(r, key+"-md", content, theme.FontLabel)
+				host.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", Text: content})
 			})
 		})
 	})
@@ -443,7 +443,7 @@ func (k *skillsSection) buildCard() {
 				return ""
 			}, func(content string) {
 				if content != "" {
-					buildSkillPreview(r, key, content, skillPreviewMaxHeight)
+					buildSkillPreview(k.p.deps, r, key, content, skillPreviewMaxHeight)
 				}
 			})
 			ui.Show(func() bool { return k.errText.Get() != "" }, func() {
@@ -454,34 +454,4 @@ func (k *skillsSection) buildCard() {
 			})
 		})
 	})
-}
-
-// 技能预览框里的 Markdown 仍用插件自己的小号主题（群聊正文已改走宿主的主对话 Markdown）。
-func markdownOptions(r ui.Reader[theme.Palette], size float32) *markdown.Options {
-	return &markdown.Options{
-		HardBreaks: true,
-		Theme:      func() *markdown.Theme { return markdownTheme(r.Get(), size) },
-		OnLink: func(url string) {
-			if c := ui.Current(); c != nil {
-				c.OpenURL(url)
-			}
-		},
-	}
-}
-
-func buildMarkdown(r ui.Reader[theme.Palette], key, text string, size float32) {
-	markdown.View(text, markdownOptions(r, size)).Key(key)
-}
-
-func markdownTheme(cur theme.Palette, size float32) *markdown.Theme {
-	return &markdown.Theme{
-		FontSize: size, LineHeight: 1.6, CodeFont: "monospace", CodeLineHeight: 1.45,
-		Text: cur.Ink, Muted: cur.InkMuted, Link: cur.Accent, Strong: cur.Ink,
-		StrongWeight: int(theme.WeightSemibold), Deleted: cur.InkMuted,
-		Code: cur.InlineCodeFg, CodeBackground: cur.InlineCodeBg, CodeSize: 0.88,
-		CodePaddingX: 5, CodeRadius: 5.5, InlineCodeMargin: 0.22,
-		BlockSpacing: 0.7, ItemSpacing: 0.25, QuoteBar: cur.Line, QuoteText: cur.InkMuted, QuoteBarWidth: 2,
-		Rule: cur.LineSoft, CodeBlockBackground: cur.CodeBg, CodeBlockBorder: cur.LineSoft,
-		CodeBlockRadius: cur.RSM, CodeBlockPadding: 0.75, TableBorder: cur.LineSoft, TableHeader: cur.Elevated,
-	}
 }

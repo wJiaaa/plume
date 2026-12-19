@@ -272,7 +272,7 @@ func (m *memorySection) buildList(r ui.Reader[theme.Palette], editable func() bo
 		Key:      "bots-mem-addbtn-" + m.botID,
 		Label:    locales.BotsMemoryAdd,
 		Icon:     icons.Plus,
-		Tone:     action.ToneOutline,
+		Tone:     action.ToneSecondary,
 		Size:     action.SizeSM,
 		Disabled: func() bool { return !editable() || m.adding.Get() },
 		OnClick:  m.startAdd,

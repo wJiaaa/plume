@@ -4,10 +4,13 @@ package bots
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 )
 
@@ -40,13 +43,39 @@ const (
 	stopInterrupted = "interrupted"
 )
 
-// jobOutcome 是一次成员回复的结果；没回复成功时 reason 说明原因，detail 是出错原文。
+// jobOutcome 是一次成员回复的结果；没回复成功时 reason 说明原因，detail 是出错原文，cause 是出错时的原错误。
 type jobOutcome struct {
 	state, text, reason, detail string
+	cause                       error
 }
 
 func failed(reason, detail string) jobOutcome {
 	return jobOutcome{state: JobFailed, reason: reason, detail: clipDetail(detail)}
+}
+
+// failedBy 是出错没回复成功的结果，留着原错误，供判断是不是插件正在关闭引起的（见 exiting）。
+func failedBy(err error) jobOutcome {
+	out := failed(FailError, err.Error())
+	out.cause = err
+	return out
+}
+
+// exitGrace 是宿主调用报插件关闭类错误后，等 life 取消的最长时间。
+const exitGrace = 2 * time.Second
+
+// exiting 判断插件是不是正在关闭，这时回复与群主的判断都不写回，留给下次启动按被打断收尾（见 reconcile），已写出的
+// 半截内容到时照样留下。life 已取消算；宿主调用报 process_exited 或 cancelled、随后 life 也取消了的也算：SDK 收到
+// 关闭请求后先拒绝新的宿主调用、撤掉还在等的调用，稍后才取消 life，中间这段的出错不是回复失败。等不到 life 取消时
+// 照常算出错。
+func exiting(life context.Context, err error) bool {
+	if life == nil {
+		return false
+	}
+	var apiErr *pluginapi.Error
+	if life.Err() == nil && errors.As(err, &apiErr) && (apiErr.Code == pluginapi.CodeProcessExited || apiErr.Code == pluginapi.CodeCancelled) {
+		sleepCtx(life, exitGrace)
+	}
+	return life.Err() != nil
 }
 
 // finalOutcome 按这一轮怎么结束的给出结果：写出了新回复、而且正常结束才算成功；
@@ -138,7 +167,11 @@ func (p *botsPlugin) rpcGroupRetry(ctx context.Context, host *pluginsdk.Host, ra
 	round := rt.restoreRoundLocked(g, msgs, miss.Round, plans[miss.Round])
 	// 用户亲手点的重试：这一轮之前被停过也重新放行接力。
 	round.stopped = false
-	rt.enqueueLocked(round, g, miss.Author, miss.ReplyTo, miss.By, jobPlace{dir: miss.Project})
+	job := rt.enqueueLocked(round, g, miss.Author, miss.ReplyTo, miss.By, jobPlace{dir: miss.Project})
+	// 群主接的是拍档在自己工作树里干完的回复时，重试的就是合回任务，照样在项目目录本身里做。
+	if t := slices.IndexFunc(msgs, func(m GroupMessage) bool { return m.Seq == miss.ReplyTo }); job != nil && t >= 0 {
+		job.merge = msgs[t].Worktree != "" && miss.Author == g.owner()
+	}
 	rt.trimRoundsLocked()
 	p.mu.Unlock()
 	p.pump(g.ID)

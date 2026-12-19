@@ -44,7 +44,9 @@ type ReplyJob struct {
 	// SessionID 是这次实际用的会话；项目里还没开会话时为空，开工时补上。
 	SessionID string `json:"sessionId"`
 	// Project 是这次在哪个工作项目里干活（目录），空表示拍档自己的目录。
-	Project   string `json:"project,omitempty"`
+	Project string `json:"project,omitempty"`
+	// Worktree 非空时这次在拍档自己的工作树里干活（别的拍档正占着项目目录），是那棵工作树的分支。
+	Worktree  string `json:"worktree,omitempty"`
 	Trigger   int64  `json:"trigger"`
 	By        string `json:"by"`
 	State     string `json:"state"`
@@ -59,6 +61,9 @@ type ReplyJob struct {
 	attempt string
 	// candidates 非空时，这条消息认出了几个项目，要成员先问用户是哪一个。
 	candidates []GroupProject
+	// isolate 表示开始时别的拍档正在项目目录里干活，这次到自己的工作树里干；merge 表示这是群主的合回任务，
+	// 总在项目目录本身里做（见 project.go）。
+	isolate, merge bool
 }
 
 func (j *ReplyJob) active() bool { return j.State == JobQueued || j.State == JobRunning }
@@ -123,11 +128,11 @@ func (p *botsPlugin) dropRuntime(groupID string) {
 	p.mu.Unlock()
 }
 
-// enqueueLocked 为 botID 排一次回复，at 是它这次在哪干活；调用方须持有 p.mu。
-func (rt *groupRuntime) enqueueLocked(round *roundState, g Group, botID string, trigger int64, by string, at jobPlace) {
+// enqueueLocked 为 botID 排一次回复，at 是它这次在哪干活；它已不在群里时不排，返回 nil。调用方须持有 p.mu。
+func (rt *groupRuntime) enqueueLocked(round *roundState, g Group, botID string, trigger int64, by string, at jobPlace) *ReplyJob {
 	m, ok := g.member(botID)
 	if !ok {
-		return
+		return nil
 	}
 	seat, _ := m.seat(at.dir)
 	rt.nextJob++
@@ -140,6 +145,7 @@ func (rt *groupRuntime) enqueueLocked(round *roundState, g Group, botID string, 
 	round.wakes[botID]++
 	rt.queue = append(rt.queue, job)
 	rt.noteLocked(round.seq, nil, job.plan(JobQueued))
+	return job
 }
 
 // plan 把这次回复的一步写成安排日志里的一行。
@@ -204,8 +210,16 @@ func (p *botsPlugin) rpcGroupSend(ctx context.Context, host *pluginsdk.Host, raw
 	if err != nil {
 		return SendResult{}, err
 	}
-	g, target := p.targetOf(ctx, host, g, recognizeProjects(text, atts, g.Projects, in.KnownProjects))
-	recipients := userRecipients(g, bots, text)
+	g, target, ok := p.projectTarget(ctx, host, g, msg, in.KnownProjects)
+	if !ok {
+		return SendResult{Message: msg, Recipients: []string{}}, nil
+	}
+	return SendResult{Message: msg, Recipients: p.dispatch(ctx, host, g, bots, msg, target)}, nil
+}
+
+// dispatch 为用户消息 msg 开一轮：@ 到的成员按 target 落位排队，谁都没 @ 时交给群主判断；返回 @ 到的成员。
+func (p *botsPlugin) dispatch(ctx context.Context, host *pluginsdk.Host, g Group, bots []Bot, msg GroupMessage, target roundTarget) []string {
+	recipients := userRecipients(g, bots, msg.Text)
 	p.mu.Lock()
 	rt := p.runtimeLocked(g.ID)
 	rt.concurrency = g.concurrency()
@@ -213,7 +227,7 @@ func (p *botsPlugin) rpcGroupSend(ctx context.Context, host *pluginsdk.Host, raw
 	for _, b := range bots {
 		rt.models[b.ID] = b.Model
 	}
-	round := &roundState{seq: msg.Seq, goal: previewOf(text), at: msg.At, wakes: map[string]int{}, target: target}
+	round := &roundState{seq: msg.Seq, goal: previewOf(msg.Text), at: msg.At, wakes: map[string]int{}, target: target}
 	rt.rounds = append(rt.rounds, round)
 	for _, id := range recipients {
 		rt.enqueueLocked(round, g, id, msg.Seq, AuthorUser, g.place(id, target))
@@ -238,7 +252,7 @@ func (p *botsPlugin) rpcGroupSend(ctx context.Context, host *pluginsdk.Host, raw
 	if len(recipients) == 0 {
 		recipients = []string{}
 	}
-	return SendResult{Message: msg, Recipients: recipients}, nil
+	return recipients
 }
 
 // trimRoundsLocked 只保留最近的若干轮，进行中的轮次不丢。
@@ -278,13 +292,14 @@ func (p *botsPlugin) pump(groupID string) {
 	}
 	var start []*ReplyJob
 	for rt != nil && host != nil && len(rt.running) < rt.concurrency {
-		i := slices.IndexFunc(rt.queue, func(j *ReplyJob) bool { return rt.running[j.BotID] == nil })
+		i := slices.IndexFunc(rt.queue, func(j *ReplyJob) bool { return p.canStartLocked(rt, j) })
 		if i < 0 {
 			break
 		}
 		job := rt.queue[i]
 		rt.queue = slices.Delete(rt.queue, i, i+1)
 		job.State, job.StartedAt = JobRunning, time.Now().UnixMilli()
+		job.isolate = job.Project != "" && !job.merge && p.sharedBusyLocked(job.Project, job)
 		rt.running[job.BotID] = job
 		start = append(start, job)
 	}
@@ -301,10 +316,10 @@ func (p *botsPlugin) pump(groupID string) {
 	}
 }
 
-// runJob 跑完一次成员回复并收尾；进程退出（life 取消）时不再写回。
+// runJob 跑完一次成员回复并收尾；插件正在关闭时不写回（见 exiting）。
 func (p *botsPlugin) runJob(life context.Context, host *pluginsdk.Host, groupID string, job *ReplyJob) {
 	out := p.executeJob(life, host, groupID, job)
-	if life.Err() != nil {
+	if exiting(life, out.cause) {
 		return
 	}
 	p.finishJob(life, host, groupID, job, out)
@@ -315,23 +330,21 @@ func (p *botsPlugin) runJob(life context.Context, host *pluginsdk.Host, groupID 
 func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, groupID string, job *ReplyJob) jobOutcome {
 	g, bots, err := p.readGroup(ctx, host, groupID)
 	if err != nil {
-		return failed(FailError, err.Error())
+		return failedBy(err)
 	}
-	member, ok := g.member(job.BotID)
+	_, ok := g.member(job.BotID)
 	self := indexOfBot(bots, job.BotID)
 	if !ok || self < 0 {
 		return failed(FailUnavailable, "")
 	}
-	seat, ok := member.seat(job.Project)
-	if !ok {
-		if seat, err = p.openSeat(ctx, host, g, bots[self], job.Project); isMemberGone(err) {
-			return failed(FailUnavailable, "")
-		} else if err != nil {
-			return failed(FailError, err.Error())
-		}
+	seat, err := p.takeSeat(ctx, host, g, bots[self], job.Project, job.isolate)
+	if isMemberGone(err) {
+		return failed(FailUnavailable, "")
+	} else if err != nil {
+		return failedBy(err)
 	}
 	p.mu.Lock()
-	job.SessionID = seat.SessionID
+	job.SessionID, job.Worktree, job.isolate = seat.SessionID, seat.Worktree, seat.Worktree != ""
 	stopped := job.stopReq
 	p.mu.Unlock()
 	if stopped {
@@ -340,7 +353,7 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 	// 重试时成员已经看过触发消息，从触发消息前一条读起，保证它还在。
 	msgs, err := p.readLog(groupID, min(seat.Seen, job.Trigger-1), 0)
 	if err != nil {
-		return failed(FailError, err.Error())
+		return failedBy(err)
 	}
 	in := turnInput{locale: host.Locale(), group: g, self: bots[self], bots: bots}
 	found := false
@@ -348,7 +361,7 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 		switch {
 		case m.Seq == job.Trigger:
 			in.trigger, found = m, true
-		case m.Seq < job.Trigger && m.Author != job.BotID && m.Status != StatusFailed:
+		case m.Seq < job.Trigger && m.Author != job.BotID && m.Status != StatusFailed && !m.userOnly():
 			in.history = append(in.history, m)
 		}
 	}
@@ -357,11 +370,11 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 	}
 	ex, err := p.prepareExtras(ctx, host, g, seat, job, &in)
 	if err != nil {
-		return failed(FailError, err.Error())
+		return failedBy(err)
 	}
 	base, err := p.report(ctx, host, seat.SessionID)
 	if err != nil {
-		return failed(FailError, err.Error())
+		return failedBy(err)
 	}
 	// 先记下开始前会话里有几条消息，重启后据此认出这一轮写出的回复（见 reconcile）。
 	baseSum := textSum(base.Text)
@@ -374,7 +387,7 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 		_, err := host.Subsessions().Start(ctx, start)
 		return err
 	}); err != nil {
-		return failed(FailError, err.Error())
+		return failedBy(err)
 	}
 	// 输入送到了才记成看过；没送到时重试还能带上这段聊天。开工的项目记成成员和群最近用的项目。
 	_, _ = p.mutateGroup(ctx, host, groupID, func(g *Group) error {
@@ -403,7 +416,7 @@ func (p *botsPlugin) awaitOutcome(ctx context.Context, host *pluginsdk.Host, job
 	case errors.Is(err, errNeverStarted):
 		return failed(FailNotStarted, "")
 	case err != nil:
-		return failed(FailError, err.Error())
+		return failedBy(err)
 	}
 	if textSum(final.Text) == baseSum {
 		final.Text = "" // 还是开始前的那条旧回复，不算这一轮写出的
@@ -499,13 +512,15 @@ func (p *botsPlugin) finishJob(ctx context.Context, host *pluginsdk.Host, groupI
 		Author: job.BotID, Text: text, At: time.Now().UnixMilli(), Round: job.Round,
 		ReplyTo: job.Trigger, By: job.By, StartedAt: job.StartedAt, Status: status,
 		Reason: out.reason, Error: out.detail, Attempt: job.attempt, Handoff: handoff, Project: job.Project,
+		Worktree: job.Worktree,
 	})
 	if err == nil {
 		p.writePlan(groupID, planEntry{Round: job.Round, At: msg.At, Job: job.plan(JobDone)})
 	}
 	var relays []string
 	g, bots, gerr := p.readGroup(ctx, host, groupID)
-	if err == nil && gerr == nil && out.state == JobDone {
+	done := err == nil && gerr == nil && out.state == JobDone
+	if done {
 		relays = relayTargets(g, bots, job.BotID, text)
 	}
 	p.mu.Lock()
@@ -518,11 +533,16 @@ func (p *botsPlugin) finishJob(ctx context.Context, host *pluginsdk.Host, groupI
 			delete(rt.running, job.BotID)
 		}
 		if round := rt.roundLocked(job.Round); round != nil && !round.stopped {
+			// 在自己工作树里干完的，交给群主合回；回复里也 @ 了群主时并进合回任务。
+			merger := ""
+			if done && job.Worktree != "" {
+				merger = rt.mergeBackLocked(round, g, job, msg.Seq)
+			}
 			for _, id := range relays {
 				if round.relays >= maxRelaysPerRound {
 					break
 				}
-				if round.wakes[id] >= maxWakesPerMember {
+				if round.wakes[id] >= maxWakesPerMember || id == merger {
 					continue
 				}
 				round.relays++
@@ -533,6 +553,7 @@ func (p *botsPlugin) finishJob(ctx context.Context, host *pluginsdk.Host, groupI
 	p.mu.Unlock()
 	p.notify(ctx, host, "", EventGroupActivity, groupID)
 	p.pump(groupID)
+	p.pumpWaiting(job.Project, groupID)
 }
 
 func (rt *groupRuntime) roundLocked(seq int64) *roundState {

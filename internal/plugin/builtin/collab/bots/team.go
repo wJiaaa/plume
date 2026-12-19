@@ -136,7 +136,14 @@ func (in turnInput) writeTeam(sb *strings.Builder) {
 	if tv.goal != "" {
 		budget(pick(en, "- What the user asked for this round: ", "- 这一轮用户要做的事：") + oneLine(tv.goal) + "\n")
 	}
-	if pr, _ := g.project(in.place.dir); in.place.dir != "" {
+	if pr, _ := g.project(in.place.dir); in.place.dir != "" && in.worktree != "" {
+		budget(fmt.Sprintf(pick(en, "- You are working in project \"%s\" (%s), in your own worktree on branch %s, because another member is "+
+			"editing the project directory. Your working directory is this worktree, not the project directory. Before you start, merge "+
+			"new commits on the project's current branch into your branch; when you finish, commit your changes to your branch, and "+
+			"the group owner will merge it back.\n",
+			"- 你这次在项目「%s」（%s）的独立工作树里干活，分支 %s：别的拍档正在项目目录里改。工作目录是这棵工作树，不是项目目录。"+
+				"开工前先把项目当前分支上的新提交合进你的分支；干完把改动提交到你的分支，群主会把它合回项目。\n"), pr.Name, pr.Dir, in.worktree))
+	} else if in.place.dir != "" {
 		budget(fmt.Sprintf(pick(en, "- You are working in project \"%s\": %s (your working directory; read, edit files and run commands here)\n",
 			"- 你这次在项目「%s」里干活：%s（工作目录就是这里，读写文件、跑命令都在这里）\n"), pr.Name, pr.Dir))
 	} else if len(g.Projects) > 0 {
@@ -164,6 +171,23 @@ func (in turnInput) writeTeam(sb *strings.Builder) {
 		}
 	}
 	sb.WriteString(tb.String())
+}
+
+// mergeAsk 是群主合回任务的说明：把 trigger 这条回复所在工作树的分支合回项目；不是合回任务时为空。
+func (in turnInput) mergeAsk() string {
+	branch := in.trigger.Worktree
+	if !in.merge || branch == "" {
+		return ""
+	}
+	en := in.english()
+	pr, _ := in.group.project(in.trigger.Project)
+	return fmt.Sprintf(pick(en, "\n\nMerge-back task: %s finished work in a separate worktree of project \"%s\"; the changes are on branch %s. First make "+
+		"sure everything in that worktree is committed (find it with git worktree list; commit there what is not), then merge the "+
+		"branch into the current branch in the project directory (%s). If there are conflicts, say in the group which files conflict "+
+		"and how you plan to resolve them; when the merge is done, say so in the group too.",
+		"\n\n合回任务：%s 在项目「%s」的独立工作树里干完了，改动在分支 %s 上。先确认那棵工作树里的改动都已提交（用 git worktree list "+
+			"找到它，没提交的在那边提交），再在项目目录（%s）里把这个分支合进当前分支。有冲突就在群里说明冲突在哪些文件、打算怎么处理；"+
+			"合好了也在群里说一声。"), in.noteAuthor(in.trigger.Author), pr.Name, branch, pr.Dir)
 }
 
 // projectList 把项目写成「名字（目录）」并用顿号或逗号连起来。
@@ -219,6 +243,7 @@ func (p *botsPlugin) prepareExtras(ctx context.Context, host *pluginsdk.Host, g 
 		return ex, err
 	}
 	in.team, in.place = tv, jobPlace{dir: job.Project, candidates: job.candidates}
+	in.worktree, in.merge = seat.Worktree, job.merge
 	if job.Project == "" {
 		return ex, nil
 	}

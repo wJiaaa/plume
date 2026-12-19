@@ -1,6 +1,9 @@
 // project.go 管群的工作项目列表与成员在各项目里的会话：成员先只有拍档自己目录里的会话，第一次在某个项目里干活时
 // 才在项目目录里开一个，像私聊一样读写文件、跑命令。项目里读不到拍档目录的 PLUME.md 和技能，身份、指令、记忆与
 // 启用的技能清单改由系统提示带上，变了就在下一轮输入里补最新的。这次在哪干活由 Group.place 定。
+//
+// 同一个项目目录同时只让一位拍档直接改：别的拍档正占着时，后来的这位在自己的工作树（git worktree）里干，干完由群主
+// 接一条合回任务，等项目目录空出来后在那里把分支合回去，有冲突在群里说明。
 package bots
 
 import (
@@ -112,6 +115,24 @@ func (m GroupMember) seat(dir string) (MemberSession, bool) {
 	return m.Sessions[i], true
 }
 
+// worktreeSeat 返回成员在项目 dir 里自己那棵工作树上的会话，别的拍档占着项目目录时在这里干活；还没开过时 ok 为 false。
+func (m GroupMember) worktreeSeat(dir string) (MemberSession, bool) {
+	i := slices.IndexFunc(m.Sessions, func(s MemberSession) bool { return s.Dir == dir && s.Worktree != "" })
+	if i < 0 {
+		return MemberSession{}, false
+	}
+	return m.Sessions[i], true
+}
+
+// branchOf 返回会话 sid 所在工作树的分支；不是工作树上的会话时为空。
+func (m GroupMember) branchOf(sid string) string {
+	i := slices.IndexFunc(m.Sessions, func(s MemberSession) bool { return s.SessionID == sid })
+	if i < 0 {
+		return ""
+	}
+	return m.Sessions[i].Worktree
+}
+
 // sessionIDs 是成员在这个群里的全部会话：自己目录里的，加上各项目里的。
 func (m GroupMember) sessionIDs() []string {
 	out := []string{m.SessionID}
@@ -180,7 +201,7 @@ func (g Group) place(botID string, t roundTarget) jobPlace {
 
 // relayPlace 定下接力的成员在哪干活：回复里点名了群里唯一一个项目就去那里，否则跟着交棒的成员留在同一处。
 func (g Group) relayPlace(text, dir string) jobPlace {
-	if hits := recognizeProjects(text, nil, g.Projects, nil); len(hits) == 1 && g.hasProject(hits[0].Dir) {
+	if hits, _ := recognizeProjects(text, nil, g.Projects, nil); len(hits) == 1 && g.hasProject(hits[0].Dir) {
 		return jobPlace{dir: hits[0].Dir}
 	}
 	return jobPlace{dir: dir}
@@ -188,7 +209,7 @@ func (g Group) relayPlace(text, dir string) jobPlace {
 
 // openSeat 在项目里给成员开会话：工作目录是项目目录，带上 Plume 项目与拍档的身份说明（含技能清单），开好后记进群记录；
 // 成员这时已被移出群时归档刚开的会话。
-func (p *botsPlugin) openSeat(ctx context.Context, host *pluginsdk.Host, g Group, b Bot, dir string) (MemberSession, error) {
+func (p *botsPlugin) openSeat(ctx context.Context, host *pluginsdk.Host, g Group, b Bot, dir string, isolate bool) (MemberSession, error) {
 	brief, err := p.currentBrief(ctx, host, b)
 	if err != nil {
 		return MemberSession{}, err
@@ -197,6 +218,7 @@ func (p *botsPlugin) openSeat(ctx context.Context, host *pluginsdk.Host, g Group
 	res, err := host.Subsessions().Launch(ctx, pluginapi.SubsessionLaunchRequest{
 		CWD: pr.Dir, ProjectID: pr.ID, Owner: SessionOwnerID, Title: g.Name + " · " + b.Name + " · " + pr.Name,
 		Model: b.Model, ToolDenylist: []string{learnToolName}, SystemPromptAppend: brief,
+		UseWorktree: isolate, RunWorktreeInit: isolate,
 	})
 	sid := strings.TrimSpace(res.SessionID)
 	if err == nil && sid == "" {
@@ -205,7 +227,7 @@ func (p *botsPlugin) openSeat(ctx context.Context, host *pluginsdk.Host, g Group
 	if err != nil {
 		return MemberSession{}, err
 	}
-	seat := MemberSession{Dir: pr.Dir, SessionID: sid, Brief: briefSum(brief)}
+	seat := MemberSession{Dir: pr.Dir, SessionID: sid, Worktree: strings.TrimSpace(res.WorktreeBranch), Brief: briefSum(brief)}
 	_, err = p.mutateGroup(ctx, host, g.ID, func(g *Group) error {
 		for i := range g.Members {
 			if g.Members[i].BotID == b.ID {
@@ -220,6 +242,79 @@ func (p *botsPlugin) openSeat(ctx context.Context, host *pluginsdk.Host, g Group
 		return MemberSession{}, err
 	}
 	return seat, nil
+}
+
+// takeSeat 返回成员这次在 dir 里干活用的会话，没有就先开：isolate 时用它自己那棵工作树上的会话；项目不在 git 仓库里
+// 或开不出工作树时，退回项目目录本身。
+func (p *botsPlugin) takeSeat(ctx context.Context, host *pluginsdk.Host, g Group, b Bot, dir string, isolate bool) (MemberSession, error) {
+	m, _ := g.member(b.ID)
+	if isolate && inGitRepo(dir) {
+		if seat, ok := m.worktreeSeat(dir); ok {
+			return seat, nil
+		}
+		if seat, err := p.openSeat(ctx, host, g, b, dir, true); err == nil || isMemberGone(err) {
+			return seat, err
+		}
+	}
+	if seat, ok := m.seat(dir); ok {
+		return seat, nil
+	}
+	return p.openSeat(ctx, host, g, b, dir, false)
+}
+
+// inGitRepo 判断项目目录是否在 git 仓库里；不在时开不出工作树。
+func inGitRepo(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	_, err := os.Stat(filepath.Join(repoRoot(dir), ".git"))
+	return err == nil
+}
+
+// sharedBusyLocked 判断除 self 外有没有回复正直接在项目 dir 的目录里干活（在各自工作树里的不算），各群一起看；
+// 调用方须持有 p.mu。
+func (p *botsPlugin) sharedBusyLocked(dir string, self *ReplyJob) bool {
+	for _, rt := range p.runtimes {
+		for _, j := range rt.running {
+			if j != self && j.Project == dir && !j.isolate {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// canStartLocked 判断排队的 j 现在能不能开始：成员没在回别的；合回任务还要等项目目录里没人干活。调用方须持有 p.mu。
+func (p *botsPlugin) canStartLocked(rt *groupRuntime, j *ReplyJob) bool {
+	return rt.running[j.BotID] == nil && !(j.merge && p.sharedBusyLocked(j.Project, nil))
+}
+
+// mergeBackLocked 在 job 于自己的工作树里干完后，给群主排一条接 reply 这条回复的合回任务，在项目目录本身里把那棵工作树的
+// 分支合回去（要它做什么见 turnInput.mergeAsk）。返回群主，回复里也 @ 了群主时不再另排接力。调用方须持有 p.mu。
+func (rt *groupRuntime) mergeBackLocked(round *roundState, g Group, job *ReplyJob, reply int64) string {
+	owner := g.owner()
+	if j := rt.enqueueLocked(round, g, owner, reply, job.BotID, jobPlace{dir: job.Project}); j != nil {
+		j.merge = true
+	}
+	return owner
+}
+
+// pumpWaiting 在项目 dir 的目录空出来后，叫醒别的群里等着在那里合回的任务。
+func (p *botsPlugin) pumpWaiting(dir, except string) {
+	if dir == "" {
+		return
+	}
+	var ids []string
+	p.mu.Lock()
+	for id, rt := range p.runtimes {
+		if id != except && slices.ContainsFunc(rt.queue, func(j *ReplyJob) bool { return j.merge && j.Project == dir }) {
+			ids = append(ids, id)
+		}
+	}
+	p.mu.Unlock()
+	for _, id := range ids {
+		p.pump(id)
+	}
 }
 
 // isMemberGone 判断开会话失败是不是因为成员已被移出群。
