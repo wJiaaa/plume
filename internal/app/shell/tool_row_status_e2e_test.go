@@ -101,9 +101,11 @@ func TestMainChatToolRowWaitsThenChecks(t *testing.T) {
 				t.Fatalf("批准后命令应跑成功：status=%q result=%q", cur.Status, cur.Result)
 			}
 			var greens []int
+			var checkImg image.Image
 			for i := range 24 {
 				h.tester.Frame()
-				greens = append(greens, okPixels(h.tester.Image(), slot))
+				checkImg = h.tester.Image()
+				greens = append(greens, okPixels(checkImg, slot))
 				if dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS")); dir != "" && slices.Contains([]int{0, 1, 2, 3, 4, 6, 8, 23}, i) {
 					dumpMenuShot(t, dir, fmt.Sprintf("main-tool-row-check-%s-f%02d-%s", name, i, dumpTheme()), h.tester)
 				}
@@ -120,9 +122,10 @@ func TestMainChatToolRowWaitsThenChecks(t *testing.T) {
 			if !reduced {
 				dumpToolRowShot(t, h, "main-tool-row-done")
 			}
-			// 终端徽章里的提示符本身带一点绿，按比对勾少得多来判断已经换回。
-			if g := okPixels(h.tester.Image(), slot); g*3 > greens[len(greens)-1] {
-				t.Fatalf("对勾停过之后应换回工具图标：图标槽里绿色 %d，对勾时 %d", g, greens[len(greens)-1])
+			// 终端徽章里的提示符本身带一点绿（深色下更多），所以既看绿色比对勾时少，也看图标槽确实换了样子。
+			after := h.tester.Image()
+			if g, d := okPixels(after, slot), slotDiff(checkImg, after, slot); g >= greens[len(greens)-1] || d < 10 {
+				t.Fatalf("对勾停过之后应换回工具图标：图标槽里绿色 %d（对勾时 %d），和对勾那帧不同的像素 %d", g, greens[len(greens)-1], d)
 			}
 		})
 	}
@@ -156,6 +159,27 @@ func okPixels(img image.Image, r image.Rectangle) int {
 		}
 	}
 	return n
+}
+
+// slotDiff 数两张图在 r 这块明显不同的像素。
+func slotDiff(a, b image.Image, r image.Rectangle) int {
+	n := 0
+	r = r.Intersect(a.Bounds()).Intersect(b.Bounds())
+	for y := r.Min.Y; y < r.Max.Y; y++ {
+		for x := r.Min.X; x < r.Max.X; x++ {
+			ar, ag, ab, _ := a.At(x, y).RGBA()
+			br, bg, bb, _ := b.At(x, y).RGBA()
+			if max(absDiff8(ar, br), absDiff8(ag, bg), absDiff8(ab, bb)) > 30 {
+				n++
+			}
+		}
+	}
+	return n
+}
+
+func absDiff8(x, y uint32) int {
+	d := int(x>>8) - int(y>>8)
+	return max(d, -d)
 }
 
 // assertCheckAppears 断言跑完后对勾出现：有动效时逐帧变多、有中间帧；减少动效时第一帧就画全。
