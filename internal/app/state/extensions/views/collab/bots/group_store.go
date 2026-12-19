@@ -268,6 +268,23 @@ func (ws *botsWorkspace) loadState(c *groupConv) {
 	})
 }
 
+// knownProject 是随消息带给插件的一个 Plume 项目，插件据此认出用户在消息里提到的项目。
+type knownProject struct {
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// knownProjects 列出 Plume 里的项目；宿主不提供时为空列表。
+func (ws *botsWorkspace) knownProjects() []knownProject {
+	infos := ui.Untrack(ws.deps.projects)
+	out := make([]knownProject, 0, len(infos))
+	for _, pj := range infos {
+		out = append(out, knownProject{ID: pj.ID, Name: pj.Name, Path: pj.Path})
+	}
+	return out
+}
+
 // send 发出草稿；成功后清空草稿，失败时保留草稿并给出原因。
 func (ws *botsWorkspace) send(c *groupConv) {
 	text, atts := strings.TrimSpace(c.draft.Peek()), c.atts.Peek()
@@ -276,7 +293,7 @@ func (ws *botsWorkspace) send(c *groupConv) {
 	}
 	c.sending.Set(true)
 	c.sendErr.Set("")
-	args := map[string]any{"id": c.gid, "text": text, "attachments": atts}
+	args := map[string]any{"id": c.gid, "text": text, "attachments": atts, "knownProjects": ws.knownProjects()}
 	callRPC(ws.rpcView(), rpcGroupSend, args, func(_ json.RawMessage, err error) {
 		if ws.convs[c.gid] != c {
 			return

@@ -128,9 +128,15 @@ type groupRecord struct {
 	LastAt      int64  `json:"lastAt,omitempty"`
 	LastAuthor  string `json:"lastAuthor,omitempty"`
 	LastPreview string `json:"lastPreview,omitempty"`
-	// ProjectDir 是群绑定的项目目录（绝对路径），成员在这里干活；为空表示没绑定。ProjectID 是对应的 Plume 项目，可为空。
-	ProjectDir string `json:"projectDir,omitempty"`
-	ProjectID  string `json:"projectId,omitempty"`
+	// Projects 是群的工作项目，按加入顺序；拍档接到哪个项目的活就在那个项目里干。为空表示还没有项目。
+	Projects []groupProject `json:"projects,omitempty"`
+}
+
+// groupProject 是群里的一个工作项目：Dir 是绝对路径；ID 是对应的 Plume 项目，Name 是加入时的项目名，两者都可为空。
+type groupProject struct {
+	Dir  string `json:"dir"`
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
 }
 
 type groupMember struct {
@@ -242,9 +248,8 @@ type groupPatch struct {
 	Owner   *string   `json:"owner,omitempty"`
 	Pinned  *bool     `json:"pinned,omitempty"`
 	Muted   *bool     `json:"muted,omitempty"`
-	// ProjectDir 与 ProjectID 传空串表示解除绑定。
-	ProjectDir *string `json:"projectDir,omitempty"`
-	ProjectID  *string `json:"projectId,omitempty"`
+	// Projects 是整份工作项目列表；传空列表表示清空。
+	Projects *[]groupProject `json:"projects,omitempty"`
 }
 
 // skillItem 对应拍档目录里的一个技能。

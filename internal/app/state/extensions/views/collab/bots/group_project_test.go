@@ -1,8 +1,9 @@
-// group_project_test.go 验证群配置弹窗里的「项目目录」：从 Plume 项目里选、选其他文件夹、解除绑定都会交给插件，
-// 下拉上显示项目名或目录；回复中的实时文字不露出结尾的交接记录。
+// group_project_test.go 验证群配置弹窗里的「工作项目」：从 Plume 项目里加、选其他文件夹追加、逐个移出都会把整份列表交给插件，
+// 发消息时带上 Plume 的项目供插件认项目；回复中的实时文字不露出结尾的交接记录。
 package bots
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -11,7 +12,7 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-func TestGroupConfigBindsProjectFolder(t *testing.T) {
+func TestGroupConfigEditsProjectList(t *testing.T) {
 	m := locales.In("zh-Hans")
 	const gid = "g000000000001"
 	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
@@ -21,44 +22,62 @@ func TestGroupConfigBindsProjectFolder(t *testing.T) {
 	e := newBotsEnv(t, bridge, host)
 	e.click("攻关小组")
 	e.clickAccess(ui.RoleButton, m.BotsTabConfig())
-	if !e.tt.HasText(m.BotsGroupProject()) || !e.tt.HasText(m.BotsGroupProjectNone()) {
-		t.Fatalf("群配置应有项目目录，默认不绑定，texts=%q", e.tt.Texts())
+	if !e.tt.HasText(m.BotsGroupProject()) || e.tt.HasText("/tmp/plume-test/plume") {
+		t.Fatalf("群配置应有「工作项目」且一开始没有项目，texts=%q", e.tt.Texts())
 	}
-	choose := func(title string) {
-		t.Helper()
-		if err := e.tt.Click(m.BotsGroupProject()); err != nil {
-			t.Fatal(err)
-		}
-		e.settle()
-		if err := e.tt.Click(title); err != nil {
-			t.Fatalf("菜单里点 %q 失败：%v texts=%q", title, err, e.tt.Texts())
-		}
-		e.settle()
+	projects := func() string { return fmt.Sprint(bridge.lastArgs(rpcGroupUpdate)["projects"]) }
+
+	e.clickAccess(ui.RoleButton, m.BotsGroupProjectAdd())
+	e.clickAccess(ui.RoleMenuItem, "plume")
+	if got := projects(); got != "[map[dir:/tmp/plume-test/plume id:p1 name:plume]]" {
+		t.Fatalf("加 Plume 项目应交它的目录、ID 和名字：%s", got)
+	}
+	if !e.tt.HasText("plume") || !e.tt.HasText("/tmp/plume-test/plume") {
+		t.Fatalf("加入后列表应显示项目名和路径，texts=%q", e.tt.Texts())
 	}
 
-	choose("plume")
-	got := bridge.lastArgs(rpcGroupUpdate)
-	if got["projectDir"] != "/tmp/plume-test/plume" || got["projectId"] != "p1" {
-		t.Fatalf("选 Plume 项目应把它的目录和 ID 交给插件：%v", got)
+	// 已加的项目不再出现在菜单里；其他文件夹追加在后面，只交目录，列表用目录名显示。
+	e.clickAccess(ui.RoleButton, m.BotsGroupProjectAdd())
+	if _, ok := e.tt.AccessByRole(ui.RoleMenuItem, "plume"); ok {
+		t.Fatal("已加的项目不应再出现在「添加项目」菜单里")
 	}
-	if g := e.workspace().readGroup(gid); g.ProjectDir != "/tmp/plume-test/plume" || !e.tt.HasText("plume") {
-		t.Fatalf("绑定后下拉应显示项目名：%+v", g)
+	e.clickAccess(ui.RoleMenuItem, m.BotsGroupProjectPick())
+	if got := projects(); got != "[map[dir:/tmp/plume-test/plume id:p1 name:plume] map[dir:/tmp/plume-test/其他项目]]" {
+		t.Fatalf("选其他文件夹应追加在列表末尾且只交目录：%s", got)
 	}
-
-	choose(m.BotsGroupProjectPick())
-	got = bridge.lastArgs(rpcGroupUpdate)
-	if got["projectDir"] != "/tmp/plume-test/其他项目" || got["projectId"] != "" {
-		t.Fatalf("选其他文件夹应只交目录：%v", got)
-	}
-	if !e.tt.HasText("/tmp/plume-test/其他项目") {
-		t.Fatalf("不是 Plume 项目时下拉显示目录本身，texts=%q", e.tt.Texts())
+	if !e.tt.HasText("其他项目") || !e.tt.HasText("/tmp/plume-test/其他项目") {
+		t.Fatalf("不是 Plume 项目时用目录名显示，texts=%q", e.tt.Texts())
 	}
 
-	choose(m.BotsGroupProjectNone())
-	if got = bridge.lastArgs(rpcGroupUpdate); got["projectDir"] != "" || e.workspace().readGroup(gid).ProjectDir != "" {
-		t.Fatalf("选不绑定应解除绑定：%v", got)
+	e.clickAccess(ui.RoleButton, m.BotsGroupProjectRemove("plume"))
+	if got := projects(); got != "[map[dir:/tmp/plume-test/其他项目]]" {
+		t.Fatalf("移出应只去掉那一项：%s", got)
+	}
+	e.clickAccess(ui.RoleButton, m.BotsGroupProjectRemove("其他项目"))
+	if got, ok := bridge.lastArgs(rpcGroupUpdate)["projects"]; !ok || fmt.Sprint(got) != "[]" {
+		t.Fatalf("移空应交空列表而不是省略字段：%v", bridge.lastArgs(rpcGroupUpdate))
+	}
+	if e.workspace().readGroup(gid).Projects != nil && len(e.workspace().readGroup(gid).Projects) != 0 {
+		t.Fatalf("移空后群里不应再有项目：%+v", e.workspace().readGroup(gid).Projects)
 	}
 	e.assertClean()
+}
+
+func TestGroupSendCarriesKnownProjects(t *testing.T) {
+	m := locales.In("zh-Hans")
+	const gid = "g000000000001"
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	bridge.groups = newGroupFake(seedGroup(gid, "攻关小组", "b000000000001", "b000000000002"))
+	host.projects = []pluginsurface.ProjectInfo{{ID: "p1", Name: "plume", Path: "/tmp/plume-test/plume"}}
+	e := newBotsEnv(t, bridge, host)
+	e.click("攻关小组")
+	e.workspace().conv(gid).draft.Set("看看 plume 的情况")
+	e.settle()
+	e.clickAccess(ui.RoleButton, m.CommonSend())
+	got := bridge.lastArgs(rpcGroupSend)
+	if fmt.Sprint(got["knownProjects"]) != "[map[id:p1 name:plume path:/tmp/plume-test/plume]]" {
+		t.Fatalf("发消息应带上 Plume 的项目供插件认项目：%v", got)
+	}
 }
 
 func TestStripHandoffHidesTrailingHandoff(t *testing.T) {

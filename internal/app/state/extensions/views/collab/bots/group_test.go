@@ -157,11 +157,8 @@ func (g *groupFake) apply(rec *groupRecord, p groupPatch) {
 	if p.Muted != nil {
 		rec.Muted = *p.Muted
 	}
-	if p.ProjectDir != nil {
-		rec.ProjectDir = *p.ProjectDir
-	}
-	if p.ProjectID != nil {
-		rec.ProjectID = *p.ProjectID
+	if p.Projects != nil {
+		rec.Projects = slices.Clone(*p.Projects)
 	}
 }
 

@@ -51195,7 +51195,7 @@ func (msgs Messages) CommonChooseFolder() string {
 	return Catalog.Format(msgs.locale, "commonChooseFolder", nil)
 }
 
-// BotsGroupProject says "项目目录"
+// BotsGroupProject says "工作项目"
 // in the language the app shows.
 //
 // 群配置里绑定项目目录的小节标题
@@ -51203,7 +51203,7 @@ func BotsGroupProject() string {
 	return Catalog.Say("botsGroupProject", nil)
 }
 
-// BotsGroupProject says "项目目录"
+// BotsGroupProject says "工作项目"
 // in the language of msgs.
 //
 // 群配置里绑定项目目录的小节标题
@@ -51211,20 +51211,28 @@ func (msgs Messages) BotsGroupProject() string {
 	return Catalog.Format(msgs.locale, "botsGroupProject", nil)
 }
 
-// BotsGroupProjectNone says "不绑定"
+// BotsGroupProjectAdd says "添加项目"
 // in the language the app shows.
-//
-// 项目目录下拉里表示不绑定的选项
-func BotsGroupProjectNone() string {
-	return Catalog.Say("botsGroupProjectNone", nil)
+func BotsGroupProjectAdd() string {
+	return Catalog.Say("botsGroupProjectAdd", nil)
 }
 
-// BotsGroupProjectNone says "不绑定"
+// BotsGroupProjectAdd says "添加项目"
 // in the language of msgs.
-//
-// 项目目录下拉里表示不绑定的选项
-func (msgs Messages) BotsGroupProjectNone() string {
-	return Catalog.Format(msgs.locale, "botsGroupProjectNone", nil)
+func (msgs Messages) BotsGroupProjectAdd() string {
+	return Catalog.Format(msgs.locale, "botsGroupProjectAdd", nil)
+}
+
+// BotsGroupProjectRemove says "移出「{name}」"
+// in the language the app shows.
+func BotsGroupProjectRemove(name string) string {
+	return Catalog.Say("botsGroupProjectRemove", map[string]any{"name": name})
+}
+
+// BotsGroupProjectRemove says "移出「{name}」"
+// in the language of msgs.
+func (msgs Messages) BotsGroupProjectRemove(name string) string {
+	return Catalog.Format(msgs.locale, "botsGroupProjectRemove", map[string]any{"name": name})
 }
 
 // BotsGroupProjectPick says "选择其他文件夹…"
@@ -51243,7 +51251,7 @@ func (msgs Messages) BotsGroupProjectPick() string {
 	return Catalog.Format(msgs.locale, "botsGroupProjectPick", nil)
 }
 
-// BotsGroupProjectHint says "拍档在这个目录里看代码、跑命令。换目录后成员会重开会话，群消息保留。"
+// BotsGroupProjectHint says "拍档在对应项目里看代码、跑命令，群里提到的新项目会自动加进来。"
 // in the language the app shows.
 //
 // 项目目录下拉下面的说明
@@ -51251,7 +51259,7 @@ func BotsGroupProjectHint() string {
 	return Catalog.Say("botsGroupProjectHint", nil)
 }
 
-// BotsGroupProjectHint says "拍档在这个目录里看代码、跑命令。换目录后成员会重开会话，群消息保留。"
+// BotsGroupProjectHint says "拍档在对应项目里看代码、跑命令，群里提到的新项目会自动加进来。"
 // in the language of msgs.
 //
 // 项目目录下拉下面的说明
