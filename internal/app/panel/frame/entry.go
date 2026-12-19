@@ -380,7 +380,7 @@ func TriggerEndpointDiscoveryForSession(a *state.App, sessionID string) {
 		sid = a.PanelSessionID()
 	}
 	if sid != "" {
-		discoverJobEndpointsForApp(a.RT, &a.Signals, &a.AgentRuntime, sid, a.RT.Ext.BgJobs.List(sid))
+		discoverJobEndpointsForApp(a.RT, &a.Signals, &a.AgentRuntime, sid, panelJobs(a, sid))
 	}
 }
 

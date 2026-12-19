@@ -182,6 +182,16 @@ func buildJobCardHeader(
 						}),
 						s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
 					)
+					if host.SessionLabel != nil {
+						// 汇总多个会话时标出任务来自哪个会话（例如「拍档 · 项目」）。
+						ui.Text(func() string {
+							job, _ := lookupJob(jobID)
+							return host.sessionLabel(job.SessionID)
+						}).Style(
+							s.FontSize(theme.FontCaption), s.TextColor(inkFaint),
+							s.MaxWidth(s.Percent(40)), s.SingleLine(true), s.Ellipsis("…"), s.Shrink(0),
+						)
+					}
 					ui.Show(func() bool {
 						job, ok := lookupJob(jobID)
 						return ok && job.Kind == bgjobs.KindMonitor

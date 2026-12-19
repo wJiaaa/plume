@@ -53,7 +53,8 @@ func (a *app) declareRailPanelScope(pageID string, scope state.PanelScope) {
 
 // sameDeclaredScope 比较两次声明是否相同；选中目录与手动标记是面板自己的状态，不在声明里。
 func sameDeclaredScope(x, y state.PanelScope) bool {
-	return x.Key == y.Key && x.Default == y.Default && slices.Equal(x.Projects, y.Projects) && slices.Equal(x.Sessions, y.Sessions)
+	return x.Key == y.Key && x.Owner == y.Owner && x.Default == y.Default &&
+		slices.Equal(x.Projects, y.Projects) && slices.Equal(x.Sessions, y.Sessions)
 }
 
 // railPanelFor 返回插件页 pageID 此刻已生效的面板作用域键：页面声明过、且面板已经切过去时才非空。

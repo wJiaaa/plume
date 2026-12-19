@@ -36,6 +36,11 @@ type TasksHost struct {
 	LoadError func() string
 	Revision  *ui.Signal[uint64]
 
+	// Sources 非空表示面板在汇总多个会话的任务：顶部改按来源（全部、各成员、各项目）筛，运行中的一直显示，
+	// 每张卡片标上 SessionLabel 给的来源。为 nil 时照旧只看一个会话、按状态筛。
+	Sources      func() []JobSource
+	SessionLabel func(sessionID string) string
+
 	// OnDiscoverEndpoints 在面板打开时按需触发一次端口发现（仅在面板打开且尚未发现或点击刷新时调用）。
 	OnDiscoverEndpoints func(sessionID string, jobs []bgjobs.JobSnapshot)
 	// OnStopJob 终止任务；force=false 软停（进入 StatusStopping），force=true 经二次确认后强杀进程树。
@@ -72,6 +77,22 @@ func (h TasksHost) currentSubagents() []statediag.SubagentItem {
 		return h.Subagents()
 	}
 	return nil
+}
+
+func (h TasksHost) aggregate() bool { return h.Sources != nil }
+
+func (h TasksHost) currentSources() []JobSource {
+	if h.Sources != nil {
+		return h.Sources()
+	}
+	return nil
+}
+
+func (h TasksHost) sessionLabel(sessionID string) string {
+	if h.SessionLabel != nil {
+		return strings.TrimSpace(h.SessionLabel(sessionID))
+	}
+	return ""
 }
 
 func (h TasksHost) currentLoadError() string {
@@ -128,8 +149,13 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 	partitioned := func() (runJobs, endJobs []bgjobs.JobSnapshot, runSubs, endSubs []statediag.SubagentItem) {
 		_ = bridge.rev.Get()
 		_ = bridge.filter.Get()
-		runJobs, endJobs = st.PartitionJobs(host.currentJobs())
-		runSubs, endSubs = partitionSubagents(host.currentSubagents(), st.Filter)
+		filter, jobs := st.Filter, host.currentJobs()
+		if host.aggregate() {
+			// 汇总时顶部按来源筛，不按状态筛：运行中的一直显示，已结束的照常折叠。
+			filter, jobs = statediag.JobFilterAll, filterJobsBySource(jobs, host.currentSources(), st.Source)
+		}
+		runJobs, endJobs = statediag.PartitionJobsBy(jobs, filter)
+		runSubs, endSubs = partitionSubagents(host.currentSubagents(), filter)
 		return runJobs, endJobs, runSubs, endSubs
 	}
 	runningJobIDs := ui.NewMemoFunc(func() []string {
@@ -290,14 +316,18 @@ func buildTasksToolbar(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 		s.Gap(theme.Space6), s.Align(s.Center),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 	).Children(func() {
-		form.SegmentedOptions("diag-tasks-filter", bridge.filter, []form.SegmentedOption{
-			{Label: locales.DiagFilterAll},
-			{Label: locales.DiagJobRunning},
-			{Label: locales.DiagJobEnded},
-		}, true, func(sel int) {
-			st.Filter = statediag.JobFilter(sel)
-			bridge.bump()
-		})
+		if host.aggregate() {
+			buildJobSourceFilter(st, host, bridge, ic)
+		} else {
+			form.SegmentedOptions("diag-tasks-filter", bridge.filter, []form.SegmentedOption{
+				{Label: locales.DiagFilterAll},
+				{Label: locales.DiagJobRunning},
+				{Label: locales.DiagJobEnded},
+			}, true, func(sel int) {
+				st.Filter = statediag.JobFilter(sel)
+				bridge.bump()
+			})
+		}
 		ui.Spacer()
 		if host.OnDiscoverEndpoints != nil {
 			action.IconButton(action.IconSpec{

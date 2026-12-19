@@ -14,8 +14,10 @@ type PanelAvailabilityContext struct {
 	// CWD 表示当前会话或新对话所在的工作目录；未关联项目时为空。
 	CWD string
 	// PluginPage 表示面板此刻借给了插件独立页（作用域不是真实会话，Session 为假）：文件与 git 照常按 CWD 可用，
-	// 依赖会话的面板（待办、轨迹、侧边聊天等）不可用。
+	// 依赖单个会话的面板（轨迹、侧边聊天等）不可用。
 	PluginPage bool
+	// ScopeSessions 表示借用面板的插件页在作用域里列了会话：「后台任务」汇总这些会话的任务。
+	ScopeSessions bool
 }
 
 // PluginPanelSpec 声明插件向右侧多标签面板注册的一个面板类型。
