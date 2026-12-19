@@ -18,6 +18,7 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -668,15 +669,10 @@ func TestBotsGroupSwitchToAutoBlocksRiskyCommand(t *testing.T) {
 	if chattools.HasPendingApprovalForSession(&h.app.App, g.catSID) || g.ranCommand(g.catSID) {
 		t.Fatal("切到帮我批准后危险命令应被拦下：卡撤下、命令不跑")
 	}
-	blocked := m.ToolSummaryBlocked("")
+	// 工具行写「已拦下」，原因另起一行写在下面。
 	h.applyUntil("工具行写着已拦下", func() bool {
 		h.tester.Frame()
-		for _, text := range h.tester.Texts() {
-			if strings.HasPrefix(text, blocked) {
-				return true
-			}
-		}
-		return false
+		return h.tester.HasExactText(m.ToolStatusBlocked()) && h.tester.HasExactText(m.RiskGitForcePush())
 	})
 	h.applyUntil("群里这一轮收尾", func() bool {
 		h.tester.Frame()
@@ -854,8 +850,8 @@ func TestBotsGroupFullAndAutoRunWithoutCards(t *testing.T) {
 	}
 }
 
-// TestBotsGroupAutoBlocksRiskyWithoutCard 帮我批准下，拍档要跑下载即执行的脚本时直接拦下：不出卡，工具卡写「已拦下：原因」，
-// 拍档拿到原因接着在群里回复。另存群里和「查看过程」页签的截图。
+// TestBotsGroupAutoBlocksRiskyWithoutCard 帮我批准下，拍档要跑下载即执行的脚本时直接拦下：不出卡，工具卡写「已拦下」、
+// 原因另起一行，拍档拿到原因接着在群里回复。「查看过程」页签拉到最窄时原因换成两行。另存群里和页签的截图。
 func TestBotsGroupAutoBlocksRiskyWithoutCard(t *testing.T) {
 	g := openApprovalGroup(t)
 	h, m := g.h, g.m
@@ -886,13 +882,33 @@ func TestBotsGroupAutoBlocksRiskyWithoutCard(t *testing.T) {
 		h.tester.Frame()
 	}
 	deadline := time.Now().Add(5 * time.Second)
+	reason := strings.TrimPrefix(blocked.Summary, m.ToolSummaryBlocked(""))
 	h.applyUntil("页签里的工具卡写着已拦下", func() bool {
 		h.tester.Frame()
 		if time.Now().After(deadline) {
-			t.Fatalf("页签里找不到 %q：%q", blocked.Summary, h.tester.Texts())
+			t.Fatalf("页签里找不到「已拦下」和原因 %q：%q", reason, h.tester.Texts())
 		}
-		return h.tester.HasText(blocked.Summary)
+		return h.tester.HasExactText(m.ToolStatusBlocked()) && h.tester.HasExactText(reason)
 	})
+	// 窗口收窄、页签拉到最窄（并排时对话列压到最小宽）：群里那一行还够宽，原因一行写完；页签窄，原因换成两行。
+	h.app.Prefs.PanelWidth = kit.PanelMinWidth
+	h.tester.Resize(980, 760)
+	h.settle()
+	var inGroup, inTab ui.AccessInfo
+	for _, ai := range h.tester.AccessAll() {
+		if ai.Role != ui.RoleText || ai.Name != reason {
+			continue
+		}
+		if inGroup.Name == "" || ai.Bounds.X < inGroup.Bounds.X {
+			inGroup = ai
+		}
+		if ai.Bounds.X > inTab.Bounds.X {
+			inTab = ai
+		}
+	}
+	if inTab.Bounds.X <= inGroup.Bounds.X || inTab.Bounds.H < inGroup.Bounds.H*1.5 || inTab.Bounds.H > inGroup.Bounds.H*2.4 {
+		t.Fatalf("页签最窄时原因应换成两行：群里 %+v，页签 %+v", inGroup.Bounds, inTab.Bounds)
+	}
 	// 页签只读：回复下面只留复制，不放重试；要重来回到群里说。
 	if _, ok := h.tester.AccessByRole(ui.RoleButton, m.RetryConfirmButton()); ok {
 		t.Fatal("拍档页签是只读的，回复下面不应有「重试」")

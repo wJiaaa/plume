@@ -69,7 +69,7 @@ func TestAwaitingApprovalFocusesGroupRequest(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
 	gf := traceGroup()
-	// 小狐这次在 Plume 项目里干活：来源与页签标签都写「拍档 · 项目」，跟随的是它在这个项目里的会话。
+	// 小狐这次在 Plume 项目里干活：请求卡来源写「拍档 · 群 · 项目」，页签标签写「拍档 · 项目」，跟随的是它在这个项目里的会话。
 	gf.groups[0].Projects = []groupProject{{Dir: "/work/plume", Name: "Plume"}}
 	job := &gf.rounds["g000000000001"][0].Jobs[0]
 	job.Project, job.SessionID = "/work/plume", "ps-b000000000001"
@@ -87,11 +87,11 @@ func TestAwaitingApprovalFocusesGroupRequest(t *testing.T) {
 			t.Fatalf("请求卡应承接群里各位拍档的会话（含正在回复的那次）：%v 缺 %s", ids, sid)
 		}
 	}
-	if got := ui.Untrack(func() string { return spec.Source("ps-b000000000001") }); got != "小狐 · Plume" {
-		t.Fatalf("项目里的会话来源应写「拍档 · 项目」：%q", got)
+	if got := ui.Untrack(func() string { return spec.Source("ps-b000000000001") }); got != "小狐 · 攻关小组 · Plume" {
+		t.Fatalf("项目里的会话来源应写「拍档 · 群 · 项目」：%q", got)
 	}
-	if got := ui.Untrack(func() string { return spec.Source("gs-b000000000002") }); got != "小猫" {
-		t.Fatalf("拍档自己目录里的会话来源只写拍档名：%q", got)
+	if got := ui.Untrack(func() string { return spec.Source("gs-b000000000002") }); got != "小猫 · 攻关小组" {
+		t.Fatalf("拍档自己目录里的会话来源写「拍档 · 群」，和别的群、私聊页里一致：%q", got)
 	}
 	if p, f := ui.Untrack(spec.Prefer), ui.Untrack(spec.Focus); p != "" || f != 0 {
 		t.Fatalf("没点之前不应指定先处理谁：prefer=%q focus=%d", p, f)

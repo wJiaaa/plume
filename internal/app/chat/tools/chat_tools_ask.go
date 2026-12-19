@@ -68,8 +68,9 @@ func (st *askCardState) selectCustom(isMulti, toggleOffIfMulti bool) {
 	st.focusTarget.Set("custom")
 }
 
-// buildAskUserCardFor 画提问卡；by 是提问的拍档名，非空时底部写「超时后X会自己决定」。
-func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, by string) {
+// buildAskUserCardFor 画提问卡；source 是请求的来源（如「小狐 · 审批群」），非空时和批准卡一样写在头部右侧，
+// 底部写「超时后X会自己决定」，X 取来源里的拍档名。
+func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, source string) {
 	ap := pa.AskPayload
 	if ap == nil {
 		return
@@ -81,7 +82,7 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 	expiryReader := approvalExpirySignal(pa.ExpiresAt)
 	draft := a.host.askDraft(c, reqID, ap)
 	st := &askCardState{
-		by:       by,
+		by:       requestBy(source),
 		selected: ui.NewSignalFunc(maps.Clone(draft.selected), maps.Equal), customOn: ui.NewSignal(draft.customOn),
 		customFocused: ui.NewSignal(false), customText: ui.NewSignal(draft.customText), focusTarget: ui.NewSignal(""), scroll: ui.NewScrollState(), draft: draft,
 	}
@@ -104,7 +105,7 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 	styleComposerFloatCard(card, locales.AskUserCardTitle)
 	openReader := func() bool { return !collapsedSig.Get() }
 	card.Children(func() {
-		a.buildAskHeader(cp, reqID, strings.TrimSpace(ap.Question), isMulti, readExtra, expiryReader, collapsedSig, collapsedPtr, pa.Answering, pal)
+		a.buildAskHeader(cp, reqID, strings.TrimSpace(ap.Question), source, isMulti, readExtra, expiryReader, collapsedSig, collapsedPtr, pa.Answering, pal)
 		anim.PlumeCollapsibleBlockOnSurface(paneScopedKey(cp, "ask-collapse-"+reqID), openReader, a.app.ReduceMotion(), pal.Peek().Float, func() {
 			if strings.TrimSpace(ap.ActionURL) != "" {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(2, 16, 4, 16)).Children(func() { buildAskActionURLRow(cp, a, pa) })
@@ -155,7 +156,7 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 
 func (a *view) buildAskHeader(
 	cp *state.ChatPane,
-	reqID, headline string,
+	reqID, headline, source string,
 	isMulti bool,
 	readExtra func() int,
 	expiryReader ui.Reader[string],
@@ -224,6 +225,9 @@ func (a *view) buildAskHeader(
 				},
 			})
 			ui.Row().Style(s.NoShrink(true), s.Gap(2), s.Align(s.Center)).Children(func() {
+				if source != "" {
+					ui.Box().Style(s.Margin(0, 4, 0, 0)).Children(func() { buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+reqID), source) })
+				}
 				primitive.ClickableBox(primitive.ClickableBoxSpec{
 					Key:        paneScopedKey(cp, "ask-toggle-"+reqID),
 					Tone:       primitive.ToneGhost,

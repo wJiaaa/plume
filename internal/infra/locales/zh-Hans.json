@@ -2004,6 +2004,7 @@
     }
   },
   "toolStatusFailed": "失败",
+  "toolStatusBlocked": "已拦下",
   "toolStatusStopped": "已停止",
   "toolStatusCanceled": "已取消",
   "toolDiffTruncatedNotice": "改动较长，已省略后 {lines} 行，点击上方路径可在文件面板查看完整内容。",

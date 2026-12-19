@@ -217,14 +217,7 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 		return
 	}
 	if pa.Kind == statewf.RequestKindQuestion && pa.AskPayload != nil {
-		if srcLabel == "" {
-			a.buildAskUserCardFor(cp, pa, readExtra, "")
-			return
-		}
-		ui.Column().Key(paneScopedKey(cp, "approval-ask-bubbled-"+pa.Req.ID)).Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-			buildApprovalSourceChip(paneScopedKey(cp, "approval-src-"+pa.Req.ID), srcLabel)
-			a.buildAskUserCardFor(cp, pa, readExtra, srcLabel)
-		})
+		a.buildAskUserCardFor(cp, pa, readExtra, srcLabel)
 		return
 	}
 	if pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
@@ -369,7 +362,7 @@ func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApprov
 		},
 	}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(2, 16, 10, 16), s.Gap(6)).Children(func() {
-			if sum := strings.TrimSpace(req.Summary); sum != "" && sum != strings.TrimSpace(req.Title) && sum != strings.TrimSpace(req.Reason) && !strings.Contains(req.Reason, sum) {
+			if sum := approvalShownSummary(req, pa.DiffState != nil); sum != "" {
 				ui.Text(sum).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(mutedCol))
 			}
 			if req.Reason != "" && strings.TrimSpace(req.Reason) != strings.TrimSpace(req.Detail) {
@@ -622,4 +615,19 @@ func (a *view) buildNonChatApprovalBanner() {
 func isSubagentDispatchTool(name string) bool {
 	canon := canonicalBuiltinToolName(name)
 	return canon == "task" || canon == "subagent" || canon == "mcp__plume__task" || canon == "mcp__plume_direct__task" || canon == "mcp__plume-direct__task"
+}
+
+// approvalShownSummary 返回批准卡正文要单写一行的摘要。和标题、原因重复，或者已经整段
+// 出现在下面的代码块里（比如命令本身，去掉省略号、不计空白差异）时返回空，命令不写两遍。
+func approvalShownSummary(req agent.ApprovalRequest, hasDiff bool) string {
+	sum := strings.TrimSpace(req.Summary)
+	if sum == "" || sum == strings.TrimSpace(req.Title) || sum == strings.TrimSpace(req.Reason) || strings.Contains(req.Reason, sum) {
+		return ""
+	}
+	flat := func(x string) string { return strings.Join(strings.Fields(x), " ") }
+	core := strings.TrimSpace(strings.TrimSuffix(strings.TrimSuffix(flat(sum), "…"), "..."))
+	if !hasDiff && core != "" && strings.Contains(flat(req.Detail), core) {
+		return ""
+	}
+	return sum
 }

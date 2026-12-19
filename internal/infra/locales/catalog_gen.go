@@ -8921,6 +8921,18 @@ func (msgs Messages) ToolStatusFailed() string {
 	return Catalog.Format(msgs.locale, "toolStatusFailed", nil)
 }
 
+// ToolStatusBlocked says "已拦下"
+// in the language the app shows.
+func ToolStatusBlocked() string {
+	return Catalog.Say("toolStatusBlocked", nil)
+}
+
+// ToolStatusBlocked says "已拦下"
+// in the language of msgs.
+func (msgs Messages) ToolStatusBlocked() string {
+	return Catalog.Format(msgs.locale, "toolStatusBlocked", nil)
+}
+
 // ToolStatusStopped says "已停止"
 // in the language the app shows.
 func ToolStatusStopped() string {

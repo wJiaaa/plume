@@ -168,7 +168,13 @@ func (a *view) renderSessionRequest(pa *state.PendingApproval, source string, re
 	if a.tryBuildPluginRequestCard(nil, pa, source, readExtra, true) {
 		return
 	}
-	a.buildPlanApprovalCardFor(nil, pa, readExtra, false, source)
+	a.buildPlanApprovalCardFor(nil, pa, readExtra, false, requestBy(source))
+}
+
+// requestBy 取来源里的拍档名（「小狐 · 审批群」取「小狐」），用在「小狐提出了一个计划」「超时后小狐会自己决定」这类句子里。
+func requestBy(source string) string {
+	by, _, _ := strings.Cut(source, " · ")
+	return strings.TrimSpace(by)
 }
 
 // holdOtherRequestSlot 记下这里会顺带显示别处的请求，卸载时撤销；非对话页底部的浮条据此让位。

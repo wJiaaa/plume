@@ -28,12 +28,31 @@ type toolMarks struct {
 	added, removed int
 }
 
-// toolMarkText 是句尾记号的字：自动拦下的写「已拦下：原因」，其余按状态。
+// toolMarkText 是句尾记号的字：自动拦下的只写「已拦下」，原因由 blockedReason 另起一行写在标题下面，免得和命令挤在一行被省略号吃掉。
 func toolMarkText(m locales.Messages, marks toolMarks) string {
 	if marks.status == "blocked" {
-		return marks.note
+		return m.ToolStatusBlocked()
 	}
 	return toolMarkStatusText(m, marks.status)
+}
+
+// blockedReason 从「已拦下：原因」里取出原因，写在工具行标题下面那一行；不是拦下的回空。
+func blockedReason(m locales.Messages, marks toolMarks) string {
+	if marks.status != "blocked" {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(marks.note, m.ToolSummaryBlocked("")))
+}
+
+// buildToolReasonLine 在工具行标题下面另起一行写拦下的原因：弱色，窄时换行，最多两行。indent 让它和标题文字左对齐。
+func buildToolReasonLine(key string, read func() string, indent float32) {
+	pal := theme.Reader()
+	ui.Show(func() bool { return read() != "" }, func() {
+		ui.Text(read).Key(key).Style(
+			s.Width(s.Fill), s.MinWidth(0), s.Padding(2, 10, 2, indent),
+			s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.MaxLines(2), s.TextColor(palFaint(pal)),
+		)
+	})
 }
 
 // autoBlockedNote 认出「帮我批准」自动拦下的那次调用，返回卡上那句「已拦下：原因」；别的返回空。
@@ -238,9 +257,9 @@ func toolWordsSwap(key string, read func() toolWordsState, fontSize float32, red
 				})
 				return
 			}
-			// 主文案和句尾记号分成两段：变窄时先缩短前面的命令或路径（至少留三个字宽），
-			// 「已拦下：原因」、失败、+N −M 这些记号最后才省略。两段各自显式设字号，行框不偏高、基线不下沉；
-			// +/− 符号仍以独立 posed run 抬升至数字中线。
+			// 主文案和句尾记号分成两段：变窄时只缩短前面的命令或路径（至少留三个字宽），「已拦下」、失败、+N −M
+			// 这些记号都是短字，整段不缩，免得按比例分到一点点缩进量就被省略号吃掉（拦下的原因另起一行写在标题下面）。
+			// 两段各自显式设字号，行框不偏高、基线不下沉；+/− 符号仍以独立 posed run 抬升至数字中线。
 			wordsMin := ui.NewMemo(func() float32 {
 				words := same().words
 				if len(words) == 0 {
@@ -262,7 +281,7 @@ func toolWordsSwap(key string, read func() toolWordsState, fontSize float32, red
 			ui.Show(hasMarks, func() {
 				ui.RichText(func() {
 					renderToolMarkRuns(c, pal, readMarks, fontSize)
-				}).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), opticalMargin, fit(1, func() float32 { return 0 }))
+				}).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), opticalMargin, fit(0, func() float32 { return 0 }))
 			})
 		})
 	})
@@ -417,11 +436,6 @@ func (a *view) approvalSourceLabel(paneSID, reqSID string) string {
 		return cmp.Or(strings.TrimSpace(sum.Title), reqSID)
 	}
 	return reqSID
-}
-
-// buildApprovalSourceChip 在卡片上方单独一行放「来自 X」：包一层横排，免得在纵向容器里被拉成整行宽的色条。
-func buildApprovalSourceChip(key, label string) {
-	ui.Row().Children(func() { buildApprovalSourceBadge(key, label) })
 }
 
 func buildApprovalSourceBadge(key, label string) {

@@ -295,6 +295,12 @@ func (a *view) renderToolGroupWrap(
 				})
 			})
 		})
+		// 拦下的原因写在标题胶囊下面，和胶囊里的字左对齐（胶囊左内边距 9 + 图标 14 + 间距 6）。
+		buildToolReasonLine(paneScopedKey(cp, "toolgrp-reason-"+groupKey), func() string {
+			m := readMsgs()
+			_, _, _, _, _, marks := a.resolveGroupHead(sid, cwd, m, snapMemo.Get(), heldKey.Get())
+			return blockedReason(m, marks)
+		}, 29)
 		cardShown = anim.PlumeCollapseDynamic(paneScopedKey(cp, "toolgrp-body-"+groupKey), openMemo, readRed, func() {
 			cardBodyEl = ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0))
 			cardBodyEl.Children(func() {
@@ -522,6 +528,11 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 				})
 			},
 		})
+		// 拦下的原因写在这一行标题下面，和标题文字左对齐（行左内边距 10 + 图标 14 + 间距 6）。
+		buildToolReasonLine(itemKey+"-reason", func() string {
+			rs := rMemo.Get()
+			return blockedReason(readMsgs(), toolMarks{status: rs.statusMark, note: rs.statusNote})
+		}, 30)
 		detailOpen := func() bool {
 			rs := rMemo.Get()
 			return rs.expandable && rs.expanded

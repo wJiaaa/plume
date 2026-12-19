@@ -4,7 +4,6 @@
 package bots
 
 import (
-	"cmp"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -77,7 +76,7 @@ func (cp *groupComposer) buildRequests() {
 	requests(pluginsurface.RequestsSpec{
 		Key:        "bots-requests-" + c.gid,
 		SessionIDs: func() []string { return slices.Sorted(maps.Keys(ws.groupSessions(c))) },
-		Source:     func(sid string) string { return cmp.Or(ws.groupSessions(c)[sid], ws.otherGroupSource(c.gid, sid)) },
+		Source:     func(sid string) string { return ws.requestSource(c, sid) },
 		Prefer: func() string {
 			w := c.want.Get()
 			if w.SessionID == "" || w.Seq == lapsed {

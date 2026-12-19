@@ -734,6 +734,7 @@
   "toolVerbRunningGeneric": "{verb}…",
   "toolAwaitingApproval": "Awaiting approval: {action}",
   "toolStatusFailed": "Failed",
+  "toolStatusBlocked": "Blocked",
   "toolStatusStopped": "Stopped",
   "toolStatusCanceled": "Canceled",
   "toolDiffTruncatedNotice": "{lines, plural, one {Diff is long (# trailing line omitted). Click the path above to view the full file.} other {Diff is long (# trailing lines omitted). Click the path above to view the full file.}}",

@@ -140,8 +140,8 @@ func (ws *botsWorkspace) sessionLabel(gid, botID, dir string) string {
 	return ws.botName(botID) + " · " + ws.projectName(gid, dir)
 }
 
-// otherGroupSource 是 gid 以外的群里拍档来要处理时卡上的来源「拍档 · 群」（在项目里的再带上项目），
-// 和面板标签「拍档 · 项目」一样拍档在前；不是哪个群里拍档的会话回空，由宿主用会话标题。
+// otherGroupSource 是 gid 以外的群里拍档来要处理时卡上的来源（gid 为空时找所有群）；不是哪个群里拍档的会话回空，
+// 由宿主用会话标题。
 func (ws *botsWorkspace) otherGroupSource(gid, sid string) string {
 	if sid == "" {
 		return ""
@@ -153,16 +153,41 @@ func (ws *botsWorkspace) otherGroupSource(gid, sid string) string {
 		}
 		for _, m := range g.Members {
 			if m.SessionID == sid {
-				return ws.botName(m.BotID) + " · " + g.Name
+				return ws.requestLabel(g, m.BotID, "")
 			}
 			for _, ms := range m.Sessions {
 				if ms.SessionID == sid {
-					return ws.botName(m.BotID) + " · " + g.Name + " · " + ws.projectName(g.ID, ms.Dir)
+					return ws.requestLabel(g, m.BotID, ms.Dir)
 				}
 			}
 		}
 	}
 	return ""
+}
+
+// requestSource 是本群拍档来要处理时卡上的来源，和别的群、私聊页里写法一致；成员表里还没记上的项目会话按这一轮的任务认。
+func (ws *botsWorkspace) requestSource(c *groupConv, sid string) string {
+	if src := ws.otherGroupSource("", sid); src != "" {
+		return src
+	}
+	_ = c.rev.Get()
+	for _, r := range c.rounds {
+		for _, j := range r.Jobs {
+			if j.SessionID != "" && j.SessionID == sid {
+				return ws.requestLabel(ws.readGroup(c.gid), j.BotID, j.Project)
+			}
+		}
+	}
+	return ""
+}
+
+// requestLabel 是请求卡上的来源「拍档 · 群」，在项目里的再带上项目；和面板标签「拍档 · 项目」一样拍档在前。
+func (ws *botsWorkspace) requestLabel(g groupRecord, botID, dir string) string {
+	label := ws.botName(botID) + " · " + g.Name
+	if dir != "" {
+		label += " · " + ws.projectName(g.ID, dir)
+	}
+	return label
 }
 
 // watchPanel 让右侧面板跟随当前选中的群：群页声明群的作用域，选中拍档或空状态时取消，页面卸载时也取消。
