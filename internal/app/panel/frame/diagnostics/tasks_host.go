@@ -2,6 +2,7 @@
 package diagnostics
 
 import (
+	"cmp"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,10 +11,12 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state/anim"
 	statediag "plume/internal/app/state/diagnostics"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
@@ -43,6 +46,8 @@ type TasksHost struct {
 	// Terminals 非空时另列一组「终端」：汇总的各会话开着的终端，和任务一样按来源筛；BuildTerminal 在展开的卡片里内嵌面板标签 tabID 的终端。
 	Terminals     func() []TerminalItem
 	BuildTerminal func(tabID int)
+	// RunningStyle 是设置里选的运行指示样式（"spinner" 转圈，其余是呼吸），行首在跑时画它；为 nil 时用呼吸。
+	RunningStyle func() string
 
 	// OnDiscoverEndpoints 在面板打开时按需触发一次端口发现（仅在面板打开且尚未发现或点击刷新时调用）。
 	OnDiscoverEndpoints func(sessionID string, jobs []bgjobs.JobSnapshot)
@@ -112,6 +117,20 @@ func (h TasksHost) currentLoadError() string {
 	return ""
 }
 
+func (h TasksHost) runningStyle() string {
+	if h.RunningStyle != nil {
+		return h.RunningStyle()
+	}
+	return ""
+}
+
+// reducedFn 返回此刻要不要减少动效：设置里开了「减少动效」，或窗口跟着系统减弱了动态效果；热切换时跟着变，不用重建。
+func (h TasksHost) reducedFn() func() bool {
+	themeReduced := theme.Reduced()
+	fixed := h.Reduced
+	return func() bool { return fixed || themeReduced() }
+}
+
 func (h TasksHost) nowAt(tick time.Time) time.Time {
 	if !h.Now.IsZero() {
 		return h.Now
@@ -122,7 +141,7 @@ func (h TasksHost) nowAt(tick time.Time) time.Time {
 	return time.Now()
 }
 
-// BuildTasksPanel 渲染右侧「后台任务」面板主体（含筛选条、运行中/已结束分区、端口签与 240px 输出区）。
+// BuildTasksPanel 渲染右侧「后台任务」面板主体：顶部筛选条，下面「运行中」「终端」「已结束」几组，每组的行合在一个只描一像素边的面板里。
 func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 	if st == nil {
 		return
@@ -154,36 +173,49 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 	if !created && (discoveredNow || locatedID != "") && c != nil {
 		c.Post(bridge.syncFromState)
 	}
-	bindTasksTicker(st, host, bridge)
+	freshNow := func() time.Time {
+		if !host.Now.IsZero() {
+			return host.Now
+		}
+		if c != nil {
+			return c.Now()
+		}
+		return time.Now()
+	}
+	bindTasksTicker(st, host, bridge, freshNow)
+	reduced := host.reducedFn()
 
-	partitioned := func() (runJobs, endJobs []bgjobs.JobSnapshot, runSubs, endSubs []statediag.SubagentItem) {
-		_ = bridge.rev.Get()
-		_ = bridge.filter.Get()
+	type taskParts struct {
+		runJobs, endJobs []bgjobs.JobSnapshot
+		runSubs, endSubs []statediag.SubagentItem
+	}
+	// 跳一下也重分一次：刚看着结束的在「运行中」停够了就挪去「已结束」。
+	parts := ui.NewMemoFunc(func() taskParts {
+		_, _, _ = bridge.rev.Get(), bridge.filter.Get(), bridge.tick.Get()
 		filter, jobs := st.Filter, host.currentJobs()
 		if host.aggregate() {
 			// 汇总时顶部按来源筛，不按状态筛：运行中的一直显示，已结束的照常折叠。
 			filter, jobs = statediag.JobFilterAll, filterJobsBySource(jobs, host.currentSources(), st.Source)
 		}
-		runJobs, endJobs = statediag.PartitionJobsBy(jobs, filter)
-		runSubs, endSubs = partitionSubagents(host.currentSubagents(), filter)
-		return runJobs, endJobs, runSubs, endSubs
+		now, hold := freshNow(), host.Now.IsZero()
+		var p taskParts
+		p.runJobs, p.endJobs = bridge.partitionJobs(jobs, filter, now, hold)
+		p.runSubs, p.endSubs = bridge.partitionSubs(host.currentSubagents(), filter, now, hold)
+		return p
+	}, func(taskParts, taskParts) bool { return false })
+	runningJobIDs := ui.NewMemoFunc(func() []string { return jobIDsOf(parts.Get().runJobs) }, slices.Equal)
+	endedJobIDs := ui.NewMemoFunc(func() []string { return jobIDsOf(parts.Get().endJobs) }, slices.Equal)
+	runningSubIDs := ui.NewMemoFunc(func() []string { return subagentIDsOf(parts.Get().runSubs) }, slices.Equal)
+	endedSubIDs := ui.NewMemoFunc(func() []string { return subagentIDsOf(parts.Get().endSubs) }, slices.Equal)
+	// 一组里子智能体在前、任务在后；排第一的那行顶上不画分隔线。
+	runningOrder := ui.NewMemoFunc(func() []string { return rowOrder(runningSubIDs.Get(), runningJobIDs.Get()) }, slices.Equal)
+	endedOrder := ui.NewMemoFunc(func() []string { return rowOrder(endedSubIDs.Get(), endedJobIDs.Get()) }, slices.Equal)
+	firstIn := func(order *ui.Memo[[]string], key string) func() bool {
+		return func() bool {
+			o := order.Get()
+			return len(o) > 0 && o[0] == key
+		}
 	}
-	runningJobIDs := ui.NewMemoFunc(func() []string {
-		rj, _, _, _ := partitioned()
-		return jobIDsOf(rj)
-	}, slices.Equal)
-	endedJobIDs := ui.NewMemoFunc(func() []string {
-		_, ej, _, _ := partitioned()
-		return jobIDsOf(ej)
-	}, slices.Equal)
-	runningSubIDs := ui.NewMemoFunc(func() []string {
-		_, _, rs, _ := partitioned()
-		return subagentIDsOf(rs)
-	}, slices.Equal)
-	endedSubIDs := ui.NewMemoFunc(func() []string {
-		_, _, _, es := partitioned()
-		return subagentIDsOf(es)
-	}, slices.Equal)
 
 	lookupJob := func(id string) (bgjobs.JobSnapshot, bool) {
 		_ = bridge.rev.Get()
@@ -198,6 +230,16 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 			}
 		}
 		return statediag.SubagentItem{}, false
+	}
+	rows := func(order *ui.Memo[[]string], subIDs, jobIDs *ui.Memo[[]string], live bool) func() {
+		return func() {
+			ui.For(subIDs, func(id string) string { return id }, func(id string) {
+				buildSubagentRow(st, host, bridge, id, lookupSub, ic, firstIn(order, "sub:"+id), live)
+			})
+			ui.For(jobIDs, func(id string) string { return id }, func(id string) {
+				buildJobRow(st, host, bridge, id, lookupJob, ic, jobRowOpts{First: firstIn(order, "job:"+id), Live: live, ScrollHere: id == locatedID})
+			})
+		}
 	}
 
 	ui.Column().Key("diag-tasks-panel").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0)).Children(func() {
@@ -221,7 +263,7 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 
 		isEmpty := ui.NewMemo(func() bool {
 			_ = bridge.rev.Get()
-			total := len(runningJobIDs.Get()) + len(endedJobIDs.Get()) + len(runningSubIDs.Get()) + len(endedSubIDs.Get()) + len(terms.ids.Get())
+			total := len(runningOrder.Get()) + len(endedOrder.Get()) + len(terms.ids.Get())
 			return total == 0 && host.currentLoadError() == ""
 		})
 
@@ -237,47 +279,41 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 				TopInset: 4, BottomInset: func() float32 { return 4 },
 			}, func() {
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center)).Children(func() {
+					// 组和组之间隔 16，组内的行合在一个面板里用细分隔线隔开。
 					ui.Column().Key("diag-tasks-list").Style(
 						s.Grow(1), s.MinWidth(0), s.MaxWidth(896),
-						s.Padding(theme.Space8, theme.Space10, theme.Space12, theme.Space10), s.Gap(theme.Space12),
+						s.Padding(theme.Space8, theme.Space10, theme.Space12, theme.Space10), s.Gap(theme.Space16),
 					).Children(func() {
-						ui.Show(func() bool { return len(runningJobIDs.Get())+len(runningSubIDs.Get()) > 0 }, func() {
-							buildTaskGroup("running", locales.DiagJobRunning,
-								func() int { return len(runningJobIDs.Get()) + len(runningSubIDs.Get()) },
-								func() string {
+						ui.Show(func() bool { return len(runningOrder.Get()) > 0 }, func() {
+							buildTaskGroup(taskGroupSpec{
+								Kind:  "running",
+								Title: locales.DiagJobRunning,
+								Count: func() int { return len(runningOrder.Get()) },
+								Alert: func() string {
 									_ = bridge.rev.Get()
 									if st.DiscoveryError != "" {
 										return locales.DiagPortFailed(st.DiscoveryError)
 									}
 									return ""
 								},
-								nil, nil, ic, func() {
-									ui.For(runningSubIDs, func(id string) string { return id }, func(id string) {
-										buildSubagentCard(st, host, bridge, id, lookupSub, ic)
-									})
-									ui.For(runningJobIDs, func(id string) string { return id }, func(id string) {
-										buildJobCard(st, host, bridge, id, lookupJob, ic, id == locatedID)
-									})
-								})
+								Reduced: reduced,
+							}, ic, rows(runningOrder, runningSubIDs, runningJobIDs, true))
 						})
 
-						buildTerminalGroup(st, host, bridge, terms, ic)
+						buildTerminalGroup(st, host, bridge, terms, ic, reduced)
 
-						ui.Show(func() bool { return len(endedJobIDs.Get())+len(endedSubIDs.Get()) > 0 }, func() {
-							buildTaskGroup("ended", locales.DiagJobEnded,
-								func() int { return len(endedJobIDs.Get()) + len(endedSubIDs.Get()) },
-								nil, bridge.endedOpen,
-								func() {
+						ui.Show(func() bool { return len(endedOrder.Get()) > 0 }, func() {
+							buildTaskGroup(taskGroupSpec{
+								Kind:  "ended",
+								Title: locales.DiagJobEnded,
+								Count: func() int { return len(endedOrder.Get()) },
+								Open:  bridge.endedOpen,
+								OnToggle: func() {
 									st.EndedOpen = !st.EndedOpen
 									bridge.endedOpen.Set(st.EndedOpen)
-								}, ic, func() {
-									ui.For(endedSubIDs, func(id string) string { return id }, func(id string) {
-										buildSubagentCard(st, host, bridge, id, lookupSub, ic)
-									})
-									ui.For(endedJobIDs, func(id string) string { return id }, func(id string) {
-										buildJobCard(st, host, bridge, id, lookupJob, ic, id == locatedID)
-									})
-								})
+								},
+								Reduced: reduced,
+							}, ic, rows(endedOrder, endedSubIDs, endedJobIDs, false))
 						})
 					})
 				})
@@ -286,7 +322,21 @@ func BuildTasksPanel(st *statediag.JobsPanelState, host TasksHost) {
 	})
 }
 
-func bindTasksTicker(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge) {
+// rowOrder 是一组里各行的顺序键：子智能体在前、任务在后。
+func rowOrder(subIDs, jobIDs []string) []string {
+	out := make([]string, 0, len(subIDs)+len(jobIDs))
+	for _, id := range subIDs {
+		out = append(out, "sub:"+id)
+	}
+	for _, id := range jobIDs {
+		out = append(out, "job:"+id)
+	}
+	return out
+}
+
+// bindTasksTicker 让面板每秒跳一下：计时往前走、「运行中」各行读一次最新输出、刚结束停够了的挪去「已结束」、定位高亮到点熄灭。
+// 每一跳从上一跳算起，中途别的刷新（任务状态变了）不会把这一跳往后推。
+func bindTasksTicker(st *statediag.JobsPanelState, host TasksHost, bridge *tasksBridge, freshNow func() time.Time) {
 	c := ui.Current()
 	var cancelTick func()
 	stopTick := func() {
@@ -298,19 +348,32 @@ func bindTasksTicker(st *statediag.JobsPanelState, host TasksHost, bridge *tasks
 	ui.OnCleanup(stopTick)
 	ui.Effect(func() {
 		_ = bridge.rev.Get()
-		now := host.nowAt(bridge.tick.Get())
+		lastTick := bridge.tick.Get()
 		stopTick()
 		if !host.Now.IsZero() || !host.Shown || c == nil {
 			return
 		}
-		delay := nextTasksRefreshDelay(st, host.currentJobs(), host.currentSubagents(), now)
+		now := freshNow()
+		jobs, subs := host.currentJobs(), host.currentSubagents()
+		// 先记下谁刚结束（分组那边也会记，先到先记，时刻取第一次看到的），停留到期的时刻才排得进这一跳。
+		bridge.observeAll(jobs, subs, now)
+		delay := nextTasksRefreshDelay(st, jobs, subs, now)
+		if delay == time.Second {
+			if since := now.Sub(lastTick); since > 0 {
+				delay = max(time.Second-since, time.Millisecond)
+			}
+		}
+		if hold := bridge.nextHoldExpiry(now); hold > 0 {
+			// 刚结束的还停在「运行中」：一秒内再读一次它收尾的那行，停够了就挪走。
+			delay = min(cmp.Or(delay, time.Second), hold)
+		}
 		if delay <= 0 {
 			return
 		}
 		cancelTick = c.After(delay, func() {
 			cancelTick = nil
 			nextNow := c.Now()
-			refreshExpandedRunningOutputs(st, host, host.currentJobs(), nextNow)
+			refreshRunningOutputs(st, host, bridge, host.currentJobs(), nextNow)
 			bridge.tick.Set(nextNow)
 			if st.HighlightJobID != "" {
 				if lit, _ := st.IsHighlighted(st.HighlightJobID, nextNow); !lit {
@@ -361,67 +424,70 @@ func buildTasksToolbar(st *statediag.JobsPanelState, host TasksHost, bridge *tas
 	})
 }
 
-func buildTaskGroup(
-	kind string, title func() string, countFn func() int, alertTipFn func() string,
-	openSig *ui.Signal[bool], onToggle func(), ic Icons, body func(),
-) {
+// taskGroupSpec 描述面板里的一组（运行中、终端、已结束）。
+type taskGroupSpec struct {
+	Kind  string
+	Title func() string
+	Count func() int
+	// Alert 非空时组头右侧亮一个警示图标（端口发现失败）。
+	Alert func() string
+	// Open、OnToggle 都给了时这一组能收起（已结束）：组头是开关，箭头跟着转，面板原地展开收起。
+	Open     *ui.Signal[bool]
+	OnToggle func()
+	Reduced  func() bool
+}
+
+// buildTaskGroup 画一组：组头是标题和条数（条数变了数字滚动），下面是合在一个描边面板里的各行。
+func buildTaskGroup(spec taskGroupSpec, ic Icons, body func()) {
 	pal := theme.Reader()
 	inkFaint := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	ui.Column().Key("diag-tasks-group-"+kind).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
-		ui.Row().Key("diag-tasks-group-head-"+kind).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+	collapsible := spec.Open != nil && spec.OnToggle != nil
+	countText := func() string { return strconv.Itoa(spec.Count()) }
+	ui.Column().Key("diag-tasks-group-"+spec.Kind).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
+		ui.Row().Key("diag-tasks-group-head-"+spec.Kind).Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
 			renderTitle := func() {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-					if onToggle != nil && openSig != nil {
-						ui.Icon(ic.Chevron).Style(s.Width(12), s.Height(12), s.NoShrink(true),
-							s.Rotate(func() float32 {
-								if openSig.Get() {
-									return 90
-								}
-								return 0
-							}))
+					if collapsible {
+						anim.RotatingChevron(spec.Open.Get, 12, inkFaint, 0, rowReduced(spec.Reduced))
 					}
-					ui.Text(title).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
-					ui.Text(func() string { return strconv.Itoa(countFn()) }).Style(
-						s.FontSize(theme.FontCaption), s.FontFeatures("tnum"), s.TextColor(inkFaint), s.SingleLine(true))
+					ui.Text(spec.Title).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
+					anim.PlumeRollText("diag-tasks-count-"+spec.Kind, countText, countText, theme.FontCaption, inkFaint, inkFaint, false, rowReduced(spec.Reduced))
 				})
 			}
-			if onToggle != nil && openSig != nil {
+			if collapsible {
 				primitive.ClickableBox(primitive.ClickableBoxSpec{
-					Key:      "diag-tasks-group-toggle-" + kind,
-					Label:    title,
+					Key:      "diag-tasks-group-toggle-" + spec.Kind,
+					Label:    spec.Title,
 					Tone:     primitive.ToneBare,
 					Radius:   primitive.RadiusSM,
 					Padding:  s.Padding(theme.Space2, theme.Space4),
-					Expanded: openSig.Get,
+					Expanded: spec.Open.Get,
 					ExtraStyle: []s.Attr{
 						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 							return s.Of(s.Radius(cur.RSM), s.TextColor(cur.InkFaint), s.Hover(s.TextColor(cur.InkMuted)), theme.HoverAttr(cur.Animating))
 						}),
 					},
-					OnClick:  onToggle,
+					OnClick:  spec.OnToggle,
 					Children: func(primitive.InteractiveState) { renderTitle() },
 				})
 			} else {
 				ui.Box().Style(s.Padding(theme.Space2, theme.Space4), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted }))).Children(renderTitle)
 			}
 			ui.Spacer()
-			if alertTipFn != nil {
-				ui.Show(func() bool { return alertTipFn() != "" }, func() {
-					ui.Box().Key("diag-tasks-port-alert").Tooltip(alertTipFn).Label(alertTipFn).Children(func() {
+			if spec.Alert != nil {
+				ui.Show(func() bool { return spec.Alert() != "" }, func() {
+					ui.Box().Key("diag-tasks-port-alert").Tooltip(spec.Alert).Label(spec.Alert).Children(func() {
 						ui.Icon(ic.Alert).Style(s.Width(12), s.Height(12), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })))
 					})
 				})
 			}
 		})
-		if body != nil {
-			if openSig != nil {
-				ui.Show(openSig, func() {
-					ui.Column().Key("diag-tasks-group-body-"+kind).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(body)
-				})
-			} else {
-				ui.Column().Key("diag-tasks-group-body-"+kind).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(body)
-			}
+		panel := func() { buildRowGroupPanel("diag-tasks-group-body-"+spec.Kind, body) }
+		if collapsible {
+			display.CollapseSpring("diag-tasks-group-fold-"+spec.Kind, spec.Open.Get, spec.Reduced, panel)
+			return
 		}
+		panel()
 	})
 }
 

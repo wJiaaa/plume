@@ -327,3 +327,33 @@ func TestManagerNoopSessionOpsSkipNotifyChanged(t *testing.T) {
 		t.Fatalf("无匹配任务的会话清理不应触发多余 onChanged 回调，got=%d", notified)
 	}
 }
+
+// TestLastOutputLine 看最新一行怎么取：去掉颜色控制符，\r 覆盖的进度取最后一次，空行和只剩控制符的行跳过；
+// 日志超过末尾那一段时从下一整行算起。
+func TestLastOutputLine(t *testing.T) {
+	cases := map[string]string{
+		"":                                  "",
+		"\n\n":                              "",
+		"vite building\n":                   "vite building",
+		"a\n\x1b[32m✓\x1b[0m 128 modules\n": "✓ 128 modules",
+		"a\nindex.js 42 kB\rindex.js 142 kB\n\n   \n\x1b[0m\n": "index.js 142 kB",
+		"done\nDownloading 10%\rDownloading 30%":               "Downloading 30%",
+	}
+	for in, want := range cases {
+		if got := LastOutputLine(in); got != want {
+			t.Fatalf("LastOutputLine(%q) = %q，应为 %q", in, got, want)
+		}
+	}
+	dir := t.TempDir()
+	path := filepath.Join(dir, "job.log")
+	big := strings.Repeat("x", lastLineBytes) + "\nfirst full line\nlast line\n"
+	if err := os.WriteFile(path, []byte(big), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadLastLine(path, dir); err != nil || got != "last line" {
+		t.Fatalf("ReadLastLine = %q, %v，应读到最后一行", got, err)
+	}
+	if _, err := ReadLastLine(filepath.Join(t.TempDir(), "other.log"), dir); err == nil {
+		t.Fatal("临时目录以外的日志不该读")
+	}
+}

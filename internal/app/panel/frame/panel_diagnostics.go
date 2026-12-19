@@ -118,6 +118,7 @@ func (c *Controller) tasksHost(shown bool) diagpanel.TasksHost {
 		SessionLabel:        sessionLabel,
 		Terminals:           terms,
 		BuildTerminal:       buildTerm,
+		RunningStyle:        func() string { return c.app.SettingsSignals().RunningIndicator.Get() },
 		Revision:            c.app.Signals.Signal(kit.DomainPanel),
 		OnDiscoverEndpoints: c.discoverJobEndpointsAsync,
 		OnStopJob: func(_, jobID string, force bool) error {

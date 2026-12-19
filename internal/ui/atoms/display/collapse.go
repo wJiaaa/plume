@@ -51,6 +51,19 @@ func CollapseDynamic[V ui.BoolValue](key string, open V, reducedFn func() bool, 
 
 // CollapseDynamicWithFadeBg 保留表面参数的调用契约，裁切底缘统一通过真 Alpha 渐隐透出实际背景。
 func CollapseDynamicWithFadeBg[V ui.BoolValue](key string, open V, reducedFn func() bool, _ s.Color, fn func()) ui.Reader[float32] {
+	return collapseWith(key, open, reducedFn, ui.Animation{Duration: collapseDuration, Ease: theme.EasePlumeOut, NonMotion: true}, fn)
+}
+
+// CollapseSpringDuration 是 CollapseSpring 展开收起的时长。
+const CollapseSpringDuration = 280 * time.Millisecond
+
+// CollapseSpring 与 CollapseDynamic 一样原地展开收起，高度和透明度一起走 280ms 不回弹的弹簧：
+// 中途再点从当前位置带着速度反向，不跳；展开的内容一开始就按最终宽度排好，动画中不重排。
+func CollapseSpring[V ui.BoolValue](key string, open V, reducedFn func() bool, fn func()) ui.Reader[float32] {
+	return collapseWith(key, open, reducedFn, ui.Animation{Spring: ui.SpringOptions{Duration: CollapseSpringDuration, Bounce: 0}, NonMotion: true}, fn)
+}
+
+func collapseWith[V ui.BoolValue](key string, open V, reducedFn func() bool, animation ui.Animation, fn func()) ui.Reader[float32] {
 	themeReduced := theme.Reduced()
 	effReduced := func() bool {
 		return (reducedFn != nil && reducedFn()) || themeReduced()
@@ -73,11 +86,7 @@ func CollapseDynamicWithFadeBg[V ui.BoolValue](key string, open V, reducedFn fun
 			return 1
 		}
 		return 0
-	}, ui.Animation{
-		Duration:  collapseDuration,
-		Ease:      theme.EasePlumeOut,
-		NonMotion: true,
-	}, effReduced)
+	}, animation, effReduced)
 
 	mounted := ui.NewMemo(func() bool {
 		return isOpen() || grow.Get() > 0

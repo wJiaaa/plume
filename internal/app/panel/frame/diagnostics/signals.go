@@ -28,6 +28,11 @@ type tasksBridge struct {
 	selectedJobID  *ui.Signal[string]
 	highlightJobID *ui.Signal[string]
 	tick           *ui.Signal[time.Time]
+
+	// seenRunning 记下面板开着时看到在跑的任务和子智能体（键带 "job:"/"sub:" 前缀）；finishSeen 是看着它们结束的时刻，
+	// 结束后在「运行中」停 justFinishedHold 再挪去「已结束」。只在主线程读写。
+	seenRunning map[string]bool
+	finishSeen  map[string]time.Time
 }
 
 type traceBridge struct {
@@ -80,6 +85,8 @@ func acquireTasksBridge(st *statediag.JobsPanelState, initNow time.Time) (*tasks
 			selectedJobID:  ui.NewSignal(st.SelectedJobID),
 			highlightJobID: ui.NewSignal(st.HighlightJobID),
 			tick:           ui.NewSignal(initNow),
+			seenRunning:    map[string]bool{},
+			finishSeen:     map[string]time.Time{},
 		}
 		if actual, loaded := tasksBridges.LoadOrStore(st, cand); loaded {
 			b = actual.(*tasksBridge)

@@ -58,6 +58,13 @@ type JobOutputCache struct {
 	Done      bool
 	UpdatedAt time.Time
 	Scroll    *ui.ScrollState
+
+	// LastLine 是收起时标题下那一行最新输出；LastLineAt 是上次读它的时刻（最多每秒读一次）。换成新的一行要做换行动画时
+	// LastLineSeq 加一，LastLineSwapAt 记下这次动画的时刻；来得比动画还快就只换字、不加一。
+	LastLine       string
+	LastLineAt     time.Time
+	LastLineSeq    uint64
+	LastLineSwapAt time.Time
 }
 
 // ForceKillConfirm 保存停止中后台任务再次触发强停前的二次确认上下文。
