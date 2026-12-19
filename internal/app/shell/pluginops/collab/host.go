@@ -97,6 +97,7 @@ type Deps struct {
 	OpenRailPage               func(pageID string)
 	ReloadSessions             func()
 	NotifyScheduledPageChanged func(payload json.RawMessage)
+	ListRow                    ListRowFunc
 }
 
 // HubControllerBinder 由组合根提供，在单代 CollabHub 接线确立后绑定外部控制器回调，

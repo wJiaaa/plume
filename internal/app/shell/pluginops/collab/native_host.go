@@ -27,6 +27,9 @@ const (
 	nativeStoreLookup     = 250 * time.Millisecond
 )
 
+// ListRowFunc 是组合根注入的侧栏会话行绘制（与主对话会话列表同款），原样转给插件视图的 NativeHost.ListRow。
+type ListRowFunc = func(pluginsurface.ListRowSpec)
+
 // NativeHost 为视图 v 构造宿主通用能力；对话窗格随调用所在的视图构建体卸载回收。须在 UI 主线程的视图构建体内调用。
 func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 	out := pluginsurface.NativeHost{
@@ -40,6 +43,7 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 	out.Avatar = h.avatar
 	out.Session = func(sessionID string) pluginsurface.SessionInfo { return sessionInfo(a, owner, sessionID) }
 	out.Live = func(sessionID string) pluginsurface.SessionLive { return sessionLive(a, owner, sessionID) }
+	out.ListRow = h.deps.ListRow
 	out.Trace = func(sessionID string) pluginsurface.SessionTrace { return sessionTrace(a, owner, sessionID) }
 	out.Permission = func() string {
 		_ = a.Signals.Signal(kit.DomainSettings).Get()

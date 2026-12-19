@@ -95,6 +95,8 @@ type NativeHost struct {
 	AvatarName func(key string) string
 	// Trace 读会话这一轮的执行轨迹：自己的待办、进行中的那一步、正在调用的工具与上下文压缩；响应式，随执行推进重算。
 	Trace func(sessionID string) SessionTrace
+	// ListRow 画一行与主对话会话列表同款的侧栏行（底色、状态点、标题、时间、悬停「更多」与右键菜单）；数据与菜单由插件给。
+	ListRow func(spec ListRowSpec)
 }
 
 // SessionInfo 是会话的状态快照。
@@ -126,6 +128,30 @@ type SessionLive struct {
 	// Failure 是这一轮出错时的原因，没出错时为空。
 	Failure string
 }
+
+// ListRowSpec 描述一行侧栏列表项：插件只给数据与回调，外观与交互由宿主按会话行统一绘制。
+type ListRowSpec struct {
+	Key       string
+	Title     func() string
+	Tooltip   func() string // 悬停提示，可空
+	Leading   func()        // 标题前的头像或图标，可空
+	Status    func() RowStatus
+	UpdatedAt func() int64      // 右侧相对时间的基准，Unix 毫秒；0 不显示
+	Selected  func() bool       // 可空
+	OnClick   func()            // 可空
+	OnMenu    func(at ui.Point) // 右键、菜单键与悬停「更多」按钮都走这里，可空
+}
+
+// RowStatus 是侧栏行状态点的含义，颜色与会话行一致。
+type RowStatus uint8
+
+const (
+	RowIdle RowStatus = iota
+	RowUnread
+	RowRunning
+	RowWaiting
+	RowFailed
+)
 
 // SessionTrace 是会话这一轮的执行轨迹，供视图展示它此刻在做什么；会话不归本插件所有或不在内存里时为零值。
 type SessionTrace struct {
