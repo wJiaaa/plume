@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,6 +87,9 @@ func TestBotsGroupReplyImagesPageInLightbox(t *testing.T) {
 	h.tester.Frame()
 	if lb = h.app.MainWindow().Lightbox.Active; lb == nil || lb.Index != 0 || !h.tester.HasText("1 / 2") {
 		t.Fatalf("按左键应翻回第一张：%+v，界面文字=%q", lb, h.tester.Texts())
+	}
+	if dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS")); dir != "" {
+		dumpBotsLightDark(t, h, dir, "bots-lightbox")
 	}
 }
 

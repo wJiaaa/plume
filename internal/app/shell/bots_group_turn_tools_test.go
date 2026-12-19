@@ -7,6 +7,7 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -135,6 +136,42 @@ func TestBotsGroupFinishedRepliesKeepTurnTools(t *testing.T) {
 	if v := h.app.Views[sid]; v == nil || v.Loading {
 		t.Fatalf("回到群里时宿主应已在后台载入小猫的会话：%+v", v)
 	}
+
+	// 交付截图：消息流里的工具卡片；再置顶一个群、归档一个群、置顶小猫，悬停群组行出主对话同款的悬停卡片，拍左栏。
+	dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS"))
+	if dir == "" {
+		return
+	}
+	h.tester.Advance(2 * time.Second)
+	dumpBotsLightDark(t, h, dir, "bots-tools")
+	archived := newGroup("旧项目群", nil)
+	call("bots.groups.update", map[string]any{"id": archived, "archived": true}, nil)
+	call("bots.groups.update", map[string]any{"id": gid, "pinned": true}, nil)
+	call("bots.update", map[string]any{"id": cat, "pinned": true}, nil)
+	waitUI("归档的群收进折叠区", func() bool { return !h.tester.HasText("旧项目群") })
+	if err := h.tester.Hover("工具群"); err != nil {
+		t.Fatal(err)
+	}
+	h.tester.Advance(600 * time.Millisecond)
+	dumpBotsLightDark(t, h, dir, "bots-sidebar")
+}
+
+// dumpBotsLightDark 把当前界面按浅色、深色各存一张 <name>-light.png、<name>-dark.png，存完回到浅色。
+func dumpBotsLightDark(t *testing.T, h *harness, dir, name string) {
+	t.Helper()
+	setTheme := func(theme string) {
+		h.app.Prefs.Theme = theme
+		h.tester.SetDark(theme == "dark")
+		h.notifyAll()
+		h.settle()
+		h.tester.Advance(time.Second)
+		h.tester.Frame()
+	}
+	for _, theme := range []string{"light", "dark"} {
+		setTheme(theme)
+		dumpMenuShot(t, dir, name+"-"+theme, h.tester)
+	}
+	setTheme("light")
 }
 
 // botsTurnScript 每轮先发这一轮的工具调用，拿到结果后回这一轮的正文；按最后一条用户输入（不含工具结果）里提到的事认轮次，
