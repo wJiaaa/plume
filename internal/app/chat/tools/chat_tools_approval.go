@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -206,9 +207,13 @@ func renderExpiryMetaText(expiryReader ui.Reader[string], meta s.Attr) {
 	})
 }
 
-func renderExtraCountMetaText(readExtra func() int, format func(int) string, meta s.Attr) {
+// renderQueuedMoreMeta 在卡片头部写「还有 N 条」：条数变了整句滚动换上新的，减弱动效时直接换。
+func (a *view) renderQueuedMoreMeta(key string, readExtra func() int, pal ui.Reader[theme.Palette]) {
 	ui.Show(func() bool { return readExtra != nil && readExtra() > 0 }, func() {
-		ui.Text(func() string { return format(readExtra()) }).Style(meta)
+		count := func() string { return strconv.Itoa(readExtra()) }
+		text := func() string { return locales.ApprovalQueuedMore(readExtra()) }
+		reduced := a.app.ReduceMotion() || pal.Peek().Reduced
+		anim.PlumeRollText(key, count, text, theme.FontLabel, palFaint(pal), palFaint(pal), false, reduced)
 	})
 }
 
@@ -251,7 +256,7 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 			ui.Text(kindLabelFn).Style(metaStyle)
 		}
 		renderExpiryMetaText(expiryReader, metaStyle)
-		renderExtraCountMetaText(readExtra, func(n int) string { return locales.ApprovalQueuedMore(n) }, metaStyle)
+		a.renderQueuedMoreMeta(paneScopedKey(cp, "approval-more-"+req.ID), readExtra, pal)
 	}
 	card.Children(func() {
 		hdrHovered := ui.NewSignal(false)
@@ -344,6 +349,7 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 			func() { a.buildApprovalCardBody(cp, pa, sid, pal, isNarrow) },
 		)
 	})
+	a.registerApprovalCardShortcuts(cp, pa, sid, card, collapsedSig)
 }
 
 func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApproval, sid string, pal ui.Reader[theme.Palette], isNarrow ui.Reader[bool]) {
@@ -415,12 +421,7 @@ func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApprov
 	})
 	scrollWrap.Style(s.MaxHeight(maxBodyLen))
 
-	decide := func(dec agent.ApprovalDecision) {
-		a.resolveApproval(reqID, dec)
-		if (!a.hasPendingApprovalForSession(sid) && len(a.app.AgentRuntime.Approvals) == 0) || (sid != "" && !a.hasPendingApprovalForSession(sid)) {
-			a.focusPaneComposerInput(cp)
-		}
-	}
+	decide := func(dec agent.ApprovalDecision) { a.decideApproval(cp, reqID, sid, dec) }
 	ui.DynamicOn(isNarrow.Get, func(narrow bool) {
 		btnSize := action.SizeMD
 		rowPadH, rowGap := float32(16), float32(6)

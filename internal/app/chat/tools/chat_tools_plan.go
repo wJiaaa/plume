@@ -250,7 +250,7 @@ func (a *view) buildPlanCardHeader(st *planCardState) {
 			}
 		})
 		renderExpiryMetaText(st.expiryReader, meta)
-		renderExtraCountMetaText(st.readExtra, func(n int) string { return locales.ApprovalQueuedMore(n) }, meta)
+		a.renderQueuedMoreMeta(paneScopedKey(st.cp, "plan-more-"+st.reqID), st.readExtra, st.pal)
 		if a.host.OpenPlanPanel != nil {
 			openLbl := func() string { return st.readMsgs().PlanOpenPanelButton() }
 			primitive.ClickableBox(primitive.ClickableBoxSpec{

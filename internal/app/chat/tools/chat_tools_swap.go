@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
@@ -537,6 +538,29 @@ func (a *view) canConsumeHumanCardShortcutForPane(cp *state.ChatPane) bool {
 		(a.host.PanelFocusWithin == nil || !a.host.PanelFocusWithin())
 }
 
+// registerApprovalCardShortcuts 和提问卡一致：卡片展开、没有输入框获焦时 Enter 允许一次、Esc 拒绝。
+// ui.Shortcut 命中即吞键，所以在任何输入框里打字时整组卸载；卡片出现时也不挪走输入框的焦点。
+func (a *view) registerApprovalCardShortcuts(cp *state.ChatPane, pa *state.PendingApproval, sid string, card ui.Element, collapsed *ui.Signal[bool]) {
+	c := ui.Current()
+	canConsume := ui.NewMemo(func() bool {
+		_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.Signals.Watch(kit.DomainOverlays)
+		_, _ = card.FocusWithin(), c.Root().FocusWithin()
+		return !collapsed.Get() && !pa.Answering && a.canConsumeHumanCardShortcutForPane(cp) && !c.FocusTakesText()
+	})
+	ui.Show(canConsume, func() {
+		ui.Shortcut(0, ui.KeyEnter, func() { a.decideApproval(cp, pa.Req.ID, sid, agent.DecisionAllowOnce) })
+		ui.Shortcut(0, ui.KeyEscape, func() { a.decideApproval(cp, pa.Req.ID, sid, agent.DecisionDeny) })
+	})
+}
+
+// decideApproval 回应一条批准请求；这个会话（或全部）没有待批准的了就把焦点还给输入框。
+func (a *view) decideApproval(cp *state.ChatPane, reqID, sid string, dec agent.ApprovalDecision) {
+	a.resolveApproval(reqID, dec)
+	if (!a.hasPendingApprovalForSession(sid) && len(a.app.AgentRuntime.Approvals) == 0) || (sid != "" && !a.hasPendingApprovalForSession(sid)) {
+		a.focusPaneComposerInput(cp)
+	}
+}
+
 // ActiveHumanRequestWaitingForSession 返回指定会话队首待响应请求类型及可选自定义等待文案（供运行行展示）。
 func ActiveHumanRequestWaitingForSession(a *state.App, sessionID string) (statewf.HumanRequestKind, string) {
 	if a == nil {
@@ -556,7 +580,9 @@ func ActiveHumanRequestKindForSession(a *state.App, sessionID string) statewf.Hu
 	return kind
 }
 
-// HasActiveHumanCardForCurrent 报告当前会话是否正展开（未折叠）ask_user、submit_plan 或活跃的 MCP Elicitation 交互卡（阻止全局 Esc 抢跑停机）。
+// HasActiveHumanCardForCurrent 报告当前会话是否正展开（未折叠）ask_user、submit_plan、活跃的 MCP Elicitation 交互卡，
+// 或输入框没有焦点时展开的批准卡（阻止全局 Esc 抢跑停机：这时 Esc 归卡片，是拒绝）。
+// 输入框有焦点时批准卡不吞键，Esc 照旧停下这一轮，和输入框里写的「Esc 取消」一致；读焦点会跟踪，焦点一变调用方重算。
 func HasActiveHumanCardForCurrent(a *state.App) bool {
 	if a == nil {
 		return false
@@ -568,11 +594,21 @@ func HasActiveHumanCardForCurrent(a *state.App) bool {
 	for _, pa := range a.AgentRuntime.Approvals {
 		if pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID {
 			collapsed := pa.Req.ID != "" && activePane != nil && pa.Req.ID == activePane.CollapsedApprovalID
-			return pa.Kind == statewf.RequestKindPlan || (pa.Kind == statewf.RequestKindQuestion && !collapsed)
+			switch cmp.Or(pa.Kind, statewf.RequestKindApproval) {
+			case statewf.RequestKindPlan:
+				return true
+			case statewf.RequestKindQuestion:
+				return !collapsed
+			case statewf.RequestKindApproval:
+				return !collapsed && !composerFocused(a.Composer.InputHandle) && (activePane == nil || !composerFocused(activePane.Composer.InputHandle))
+			}
+			return false
 		}
 	}
 	return false
 }
+
+func composerFocused(input ui.Element) bool { return input != (ui.Element{}) && input.Focused() }
 
 type groupBadgeSig struct {
 	ids string
