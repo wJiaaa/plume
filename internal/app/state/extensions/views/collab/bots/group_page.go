@@ -1,5 +1,5 @@
-// group_page.go 渲染选中群组的主区：顶栏（叠放头像、名称、人数、对话 | 设置、回复进度开关、更多菜单），
-// 下方是消息与输入框，右侧可收起的回复进度面板；也托管删除群组的确认弹窗与叠放头像。
+// group_page.go 渲染选中群组的主区：顶栏（叠放头像、名称、人数、配置），下方是消息与输入框；
+// 每位拍档干活的完整过程在主对话的右侧面板里按会话分页签查看。也托管删除群组的确认弹窗与叠放头像。
 package bots
 
 import (
@@ -15,10 +15,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-const (
-	pileHeaderSize  = 32
-	narrowPageWidth = 760
-)
+const pileHeaderSize = 32
 
 // buildGroup 渲染选中群组：正文是消息流和输入框；配置在弹窗里，关掉弹窗就回到对话。
 func (p *pageCtrl) buildGroup(id string) {
@@ -32,30 +29,14 @@ func (p *pageCtrl) buildGroup(id string) {
 		})
 	}
 	p.buildGroupHeader(id, c)
-	ui.Row().Key("bots-group-body-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), p.tabReveal.OpacityAttr()).Children(func() {
-		ui.Column().Key("bots-group-chat-"+id).
-			Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).
-			Hidden(func() bool { return p.flowShown() && p.narrow() }).
-			Children(func() {
-				newTimeline(p, c).build()
-				newComposer(p, c).build()
-			})
-		ui.Show(p.flowShown, func() { newFlowPanel(p, c).build() })
+	ui.Column().Key("bots-group-chat-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), p.tabReveal.OpacityAttr()).Children(func() {
+		newTimeline(p, c).build()
+		newComposer(p, c).build()
 	})
 	ui.Show(func() bool { return ws.tab.Get() == tabConfig }, func() {
 		name := func() string { return ws.readGroup(id).Name }
 		p.buildConfigDialog("bots-gcfg-dialog-"+id, groupConfigMaxH, name, func() { newGroupConfig(p, id).build() })
 	})
-}
-
-// flowShown 报告成员详情面板此刻是否显示：只在用户点了「等待批准」查看成员时打开，收起后不再显示。
-func (p *pageCtrl) flowShown() bool {
-	return p.ws.flowOpen.Get()
-}
-
-// narrow 报告主区是否窄到放不下消息和面板并排；此时面板改为占满主区。
-func (p *pageCtrl) narrow() bool {
-	return p.view.Width != nil && p.view.Width.Get() > 0 && p.view.Width.Get() < narrowPageWidth
 }
 
 func (p *pageCtrl) buildGroupHeader(id string, c *groupConv) {
@@ -78,18 +59,6 @@ func (p *pageCtrl) buildGroupHeader(id string, c *groupConv) {
 				s.FontSize(theme.FontLabel), s.SingleLine(true),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 			)
-		})
-		// 成员详情面板只在查看「等待批准」时打开，这里只给收起钮，不再常驻开关。
-		ui.Show(ws.flowOpen.Get, func() {
-			action.IconButton(action.IconSpec{
-				Key:      "bots-ghdr-flow-" + id,
-				Icon:     icons.Workflow,
-				Label:    locales.BotsFlowHide,
-				Tooltip:  locales.BotsFlowHide,
-				Size:     28,
-				IconSize: 15,
-				OnClick:  func() { ws.flowOpen.Set(false) },
-			})
 		})
 		action.IconButton(action.IconSpec{
 			Key:      "bots-ghdr-config-" + id,

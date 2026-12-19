@@ -1,5 +1,5 @@
-// group_timeline.go 渲染群消息流：用户消息靠右成气泡（附件按主对话样式在气泡上方），成员回复靠左带头像与名字；正文都交给宿主按主对话的 Markdown 渲染。
-// 末尾是正在回复的成员（流式正文与当前动作）和排队提示。停在底部时跟随新内容，往上翻后不再拉回，
+// group_timeline.go 渲染群消息流：用户消息靠右成气泡（附件按主对话样式在气泡上方），成员回复靠左带头像与名字；正文都交给宿主按主对话的 Markdown 渲染，
+// 回复上方照主对话列出那一轮的工具卡片。末尾是正在回复的成员（工具卡片、流式正文与当前动作）和排队提示。停在底部时跟随新内容，往上翻后不再拉回，
 // 离底够远时出现与主对话同款的「回到底部」；没回复成功时照主对话的失败卡片说明原因并给出重试。
 package bots
 
@@ -48,6 +48,18 @@ func (c *groupConv) replySession(seq int64) string {
 	for _, r := range c.rounds {
 		for _, j := range r.Jobs {
 			if j.ReplySeq == seq {
+				return j.SessionID
+			}
+		}
+	}
+	return ""
+}
+
+// jobSession 返回回复 id 此刻所在的成员会话；开工后才开的会话要等群状态刷新才认得出，找不到时为空。
+func (c *groupConv) jobSession(id int64) string {
+	for _, r := range c.rounds {
+		for _, j := range r.Jobs {
+			if j.ID == id {
 				return j.SessionID
 			}
 		}
@@ -313,6 +325,18 @@ func (t *timeline) buildReply(m groupMessage) {
 					t.buildReplyActions(key, name, m.Text, hovered)
 				}
 			})
+			// 回复完也照主对话列出这一轮调过的工具，按这次回复的起止时间认出成员会话里对应的那一轮。回复和回复进度分两次读到，
+			// 写出它的会话可能晚一步才认得出，所以随群状态重新认。
+			if tools := t.p.deps.TurnTools; tools != nil && m.StartedAt > 0 {
+				ui.DynamicOn(func() string {
+					_ = t.c.rev.Get()
+					return t.c.replySession(m.Seq)
+				}, func(sid string) {
+					if sid != "" {
+						tools(key+"-tools", sid, m.StartedAt, m.At)
+					}
+				})
+			}
 			if m.Text != "" {
 				t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", SessionID: t.c.replySession(m.Seq), Text: m.Text})
 			}
@@ -439,7 +463,15 @@ func (t *timeline) buildLive(j replyJob) {
 	r := theme.Reader()
 	ws, deps := t.p.ws, t.p.deps
 	key := "bots-live-" + t.c.gid + "-" + itoa(j.ID)
-	live := func() memberLive { return deps.live(j.SessionID) }
+	// 成员头一回在项目里干活时，开工那一刻会话还没开；这一行建好后不会重建，所以会话随群状态重新认。
+	sid := ui.NewMemo(func() string {
+		_ = t.c.rev.Get()
+		if id := t.c.jobSession(j.ID); id != "" {
+			return id
+		}
+		return j.SessionID
+	})
+	live := func() memberLive { return deps.live(sid.Get()) }
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start)).Children(func() {
 		buildAvatar(key+"-av", deps, func() string { return ws.readRecord(j.BotID).Avatar }, replyAvatarSize)
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
@@ -452,8 +484,9 @@ func (t *timeline) buildLive(j replyJob) {
 					action.Button(action.ButtonSpec{
 						Key: key + "-approve", Label: locales.BotsStatusAwaiting, Tone: action.ToneSoft, Size: action.SizeXS,
 						OnClick: func() {
-							ws.flowOpen.Set(true)
-							t.c.detail.Set(j.ID)
+							cur := j
+							cur.SessionID = sid.Peek()
+							t.p.openSessionTab(cur)
 						},
 					})
 				}, func() {
@@ -470,11 +503,15 @@ func (t *timeline) buildLive(j replyJob) {
 			})
 			// 这一轮调过的工具照主对话的工具卡片列出来；还没写出字时正文留空，顶部一行已经显示「回复中」或当前动作。
 			if tools := deps.TurnTools; tools != nil {
-				tools(key+"-tools", j.SessionID)
+				ui.DynamicOn(sid.Get, func(id string) {
+					if id != "" {
+						tools(key+"-tools", id, j.StartedAt, 0)
+					}
+				})
 			}
 			ui.Show(func() bool { return live().Text != "" }, func() {
 				deps.markdown(pluginsurface.MarkdownSpec{
-					Key: key + "-md", SessionID: j.SessionID,
+					Key: key + "-md", SessionID: sid.Peek(),
 					Stream: func() string { return live().Text }, Done: func() bool { return !live().Running },
 				})
 			})

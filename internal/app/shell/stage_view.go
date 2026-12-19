@@ -225,14 +225,14 @@ func (a *app) buildMacTopRow(palRes ui.Reader[theme.Palette], vs *shellViewState
 		s.Padding(0, kit.CardInset, 0, 0), s.Align(s.Stretch), s.Overflow(s.Clip),
 	).Children(func() {
 		type topKey struct {
-			standalone, singleStacked, splitTop bool
-			railID                              string
+			standalone, singleStacked, splitTop, railPanel bool
+			railID                                         string
 		}
 		topMemo := ui.NewMemo(func() topKey {
 			a.watchDomains(kit.DomainLayout)
 			ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
 			if ls.inStandalonePage {
-				return topKey{standalone: true, railID: ls.railPageID}
+				return topKey{standalone: true, railID: ls.railPageID, railPanel: ls.railPanel}
 			}
 			return topKey{singleStacked: g.slide.SingleStacked, splitTop: a.stage != nil && a.stage.IsSplitRendered(ls.winW, g.stageW)}
 		})
@@ -241,7 +241,12 @@ func (a *app) buildMacTopRow(palRes ui.Reader[theme.Palette], vs *shellViewState
 				pageToolbarFn := a.resolvePageToolbarFn(palRes)
 				ui.Row().Key("ext-top-drag").Style(
 					s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Overflow(s.Clip),
-					s.Padding(func() s.Edges { return s.Pad(0, 8, 0, vs.geomMemo.Get().titlePadLeft) }),
+					s.Padding(func() s.Edges {
+						if tk.railPanel {
+							return s.Pad(0, stageTopRightPad(vs), 0, vs.geomMemo.Get().titlePadLeft)
+						}
+						return s.Pad(0, 8, 0, vs.geomMemo.Get().titlePadLeft)
+					}),
 				).DragWindow().Children(func() {
 					if pageToolbarFn != nil {
 						ui.Row().Key("page-toolbar-slot").Style(s.Height(28), s.Align(s.Center), s.Gap(4)).Children(pageToolbarFn)
@@ -252,21 +257,19 @@ func (a *app) buildMacTopRow(palRes ui.Reader[theme.Palette], vs *shellViewState
 				pillSlot("ext-top-pill", func() bool { return true }, func() s.Edges {
 					return s.Pad(0, max(float32(0), vs.layoutMemo.Get().panelToggleRight-kit.CardInset), 0, 0)
 				})
+				if tk.railPanel {
+					a.buildPanelTopRow(vs, pillSlot)
+				}
 				return
 			}
 			baseTopW := func() float32 { return vs.geomMemo.Get().stageW + boolToFloat32(vs.geomMemo.Get().curSidebarW < 0.5) }
 			ui.Row().Key("stage-top-host").Style(
 				s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
 				s.Padding(func() s.Edges {
-					ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
-					if g.slide.MaxProgress > 0 {
+					if vs.geomMemo.Get().slide.MaxProgress > 0 {
 						return s.Edges{}
 					}
-					room, pw := max(ls.panelTogglePad, ls.panelToggleRight-kit.CardInset+36), float32(0)
-					if iw := kit.SplitShellWidth(max(float32(0), g.geom.TargetInnerW), g.slide.PanelProgress); !g.slide.SingleStacked && (ls.panelOpen || iw >= 0.5) {
-						pw = 1 + iw
-					}
-					return s.Pad(0, max(float32(10), room-pw), 0, 0)
+					return s.Pad(0, stageTopRightPad(vs), 0, 0)
 				}),
 			).Hidden(func() bool { return vs.maxProgress() >= 1 }).Children(func() {
 				a.buildStageTopSlot(palRes, baseTopW, vs.stageFrozen, vs.stageVeilProgress, vs.vibrancy, func() {
@@ -293,17 +296,7 @@ func (a *app) buildMacTopRow(palRes ui.Reader[theme.Palette], vs *shellViewState
 				pillSlot("stage-top-pill", notCorner, func() s.Edges { return s.Pad(0, 0, 0, 8) })
 			})
 			if !tk.singleStacked {
-				panelframe.BuildPanelTopRowLive(&a.App, &a.panels.frame, panelframe.PanelTopRowLiveLayout{
-					PanelW: func() float32 { return 1 + vs.geomMemo.Get().geom.TargetInnerW }, PanelProgress: vs.panelProgress,
-					MaxProgress: vs.maxProgress, LeftPad: func() float32 { return vs.geomMemo.Get().panelTopLeftPad },
-					RightPad: func() float32 { return vs.layoutMemo.Get().panelTogglePad }, Compact: vs.narrowDrawer,
-					Trailing: func() {
-						pillSlot("panel-corner-pill", vs.pillInCorner, func() s.Edges {
-							ls := vs.layoutMemo.Get()
-							return s.Pad(0, max(float32(0), ls.panelToggleRight-kit.CardInset+36-ls.panelTogglePad), 0, 8)
-						})
-					},
-				})
+				a.buildPanelTopRow(vs, pillSlot)
 			}
 		})
 	})
@@ -408,4 +401,29 @@ func (a *app) makeStagePaneRenderer(palRes ui.Reader[theme.Palette], rightPad fl
 			})
 		})
 	}
+}
+
+// stageTopRightPad 是顶栏左段右侧的留白：面板收起时给右上角的面板开关让位，面板展开后只留 10px。
+func stageTopRightPad(vs *shellViewState) float32 {
+	ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
+	room, pw := max(ls.panelTogglePad, ls.panelToggleRight-kit.CardInset+36), float32(0)
+	if iw := kit.SplitShellWidth(max(float32(0), g.geom.TargetInnerW), g.slide.PanelProgress); !g.slide.SingleStacked && (ls.panelOpen || iw >= 0.5) {
+		pw = 1 + iw
+	}
+	return max(float32(10), room-pw)
+}
+
+// buildPanelTopRow 在顶栏右段画右侧面板的标签行，宽度随面板开合滑动；对话页与借用面板的插件页共用。
+func (a *app) buildPanelTopRow(vs *shellViewState, pillSlot func(key string, show func() bool, padFn func() s.Edges)) {
+	panelframe.BuildPanelTopRowLive(&a.App, &a.panels.frame, panelframe.PanelTopRowLiveLayout{
+		PanelW: func() float32 { return 1 + vs.geomMemo.Get().geom.TargetInnerW }, PanelProgress: vs.panelProgress,
+		MaxProgress: vs.maxProgress, LeftPad: func() float32 { return vs.geomMemo.Get().panelTopLeftPad },
+		RightPad: func() float32 { return vs.layoutMemo.Get().panelTogglePad }, Compact: vs.narrowDrawer,
+		Trailing: func() {
+			pillSlot("panel-corner-pill", vs.pillInCorner, func() s.Edges {
+				ls := vs.layoutMemo.Get()
+				return s.Pad(0, max(float32(0), ls.panelToggleRight-kit.CardInset+36-ls.panelTogglePad), 0, 8)
+			})
+		},
+	})
 }

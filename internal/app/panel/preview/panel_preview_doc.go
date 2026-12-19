@@ -80,10 +80,10 @@ func docMemorySessionID(st *TabState) string {
 }
 
 func (a *view) isBackgroundMemoryDocSession(targetSID string) bool {
-	if targetSID == "" || targetSID == a.app.CurrentID {
+	if targetSID == "" || targetSID == a.app.PanelSessionID() {
 		return false
 	}
-	if a.app.CurrentID != "" {
+	if a.app.PanelSessionID() != "" {
 		return true
 	}
 	_, exists := a.app.FindSession(targetSID)
@@ -106,7 +106,7 @@ func (a *view) openMemoryDocumentPreview(sessionID, docID, name string, data []b
 	targetSID := strings.TrimSpace(sessionID)
 	effectiveSID := targetSID
 	if effectiveSID == "" {
-		effectiveSID = a.app.CurrentID
+		effectiveSID = a.app.PanelSessionID()
 	}
 	cloned := bytes.Clone(data)
 
@@ -220,7 +220,7 @@ func (a *view) loadMemoryDocumentPreview(tabID int, st *TabState, sessionID stri
 		sid = docMemorySessionID(st)
 	}
 	if sid == "" {
-		sid = a.app.CurrentID
+		sid = a.app.PanelSessionID()
 	}
 
 	st.StopLoad()

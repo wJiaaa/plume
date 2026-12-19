@@ -455,7 +455,7 @@ func (a *view) buildGitRepoPickerBar(tabID int, st *TabState) {
 	}
 	snapMemo := ui.NewMemo(func() pickerSnap {
 		_ = panelRev.Get()
-		entries := gitRepoPickerEntries(st, a.app.CurrentSessionCWD())
+		entries := gitRepoPickerEntries(st, a.app.PanelSessionCWD())
 		if len(entries) <= 1 {
 			return pickerSnap{}
 		}

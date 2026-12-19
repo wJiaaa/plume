@@ -85,6 +85,8 @@ func (g *groupFake) dispatch(b *fakeBridge, method string, raw json.RawMessage) 
 	_ = json.Unmarshal(raw, &req)
 	i := g.find(req.ID)
 	switch method {
+	case rpcReorder:
+		return g.reorder(b, raw)
 	case rpcGroupList:
 		res, err := json.Marshal(groupListResult{Groups: g.groups})
 		return res, err, true
@@ -171,6 +173,27 @@ func (g *groupFake) apply(rec *groupRecord, p groupPatch) {
 	if p.Projects != nil {
 		rec.Projects = slices.Clone(*p.Projects)
 	}
+	if p.Archived != nil {
+		rec.Archived = *p.Archived
+	}
+}
+
+// reorder 模拟插件按左栏拖拽后的顺序写位置。
+func (g *groupFake) reorder(b *fakeBridge, raw json.RawMessage) (json.RawMessage, error, bool) {
+	var req struct {
+		Kind string   `json:"kind"`
+		IDs  []string `json:"ids"`
+	}
+	_ = json.Unmarshal(raw, &req)
+	for n, id := range req.IDs {
+		if i := b.find(id); req.Kind == rpcReorderBots && i >= 0 {
+			b.bots[i].Order = n + 1
+		}
+		if i := g.find(id); req.Kind == rpcReorderGroups && i >= 0 {
+			g.groups[i].Order = n + 1
+		}
+	}
+	return json.RawMessage(`{"ok":true}`), nil, true
 }
 
 // confirmProject 模拟插件回答项目询问：同意时加进列表并留一条「已加入」提示；两种回答都清掉待确认项。
@@ -417,7 +440,7 @@ func TestGroupComposerMentionSendAndStopAll(t *testing.T) {
 	e.assertClean()
 }
 
-func TestGroupTimelineRepliesAndFlowDetail(t *testing.T) {
+func TestGroupTimelineRepliesRelayAndReplyTo(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
 	gf := newGroupFake(seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002"))
@@ -435,12 +458,8 @@ func TestGroupTimelineRepliesAndFlowDetail(t *testing.T) {
 	bridge.groups = gf
 	e := newBotsEnv(t, bridge, host)
 	e.click("攻关小组")
-	openFlow(e)
 	if !e.tt.HasText(m.BotsRelayFrom("小狐")) || !e.tt.HasText(m.BotsReplyFailed()) || !e.tt.HasText("好的") {
 		t.Fatalf("消息流应显示回复、接力来源与失败，texts=%q", e.tt.Texts())
-	}
-	if !e.tt.HasText(m.BotsFlowProgress(2, 2)) {
-		t.Fatalf("回复进度应显示本轮进度，texts=%q", e.tt.Texts())
 	}
 	if err := e.tt.Hover("好的"); err != nil {
 		t.Fatal(err)
@@ -449,18 +468,6 @@ func TestGroupTimelineRepliesAndFlowDetail(t *testing.T) {
 	e.click(m.BotsReplyTo())
 	if d := e.workspace().conv("g000000000001").draft.Peek(); !strings.HasPrefix(d, "@") || !strings.HasSuffix(d, " ") {
 		t.Fatalf("「回复」应在输入框插入 @名字，draft=%q", d)
-	}
-	e.click(m.BotsFlowDetail("小猫"))
-	if !slices.Contains(host.readOnly, "gs-b000000000002") || !e.tt.HasText(m.CommonBack()) {
-		t.Fatalf("点卡片应只读打开成员会话，readOnly=%v", host.readOnly)
-	}
-	e.click(m.CommonBack())
-	if !e.tt.HasText(m.BotsFlowProgress(2, 2)) {
-		t.Fatalf("返回后应回到卡片列表，texts=%q", e.tt.Texts())
-	}
-	e.click(m.BotsFlowHide())
-	if e.workspace().flowOpen.Peek() || e.tt.HasText(m.BotsFlowProgress(2, 2)) {
-		t.Fatal("收起后回复进度面板应消失")
 	}
 	e.assertClean()
 }
@@ -499,7 +506,7 @@ func TestGroupFailedReplyShowsReasonAndRetries(t *testing.T) {
 	e.assertClean()
 }
 
-func TestGroupFlowCountsFailuresAndMergesRetries(t *testing.T) {
+func TestGroupRetryReplacesFailedReply(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
 	gid := "g000000000001"
@@ -518,18 +525,14 @@ func TestGroupFlowCountsFailuresAndMergesRetries(t *testing.T) {
 	bridge.groups = gf
 	e := newBotsEnv(t, bridge, host)
 	e.click("攻关小组")
-	openFlow(e)
-	if !e.tt.HasText(m.BotsFlowProgressFailed(1, 2, 1)) {
-		t.Fatalf("出错的不算已回复，单独说明，texts=%q", e.tt.Texts())
+	if !e.tt.HasText(m.BotsFailError("超时")) || !e.tt.HasText(m.CommonRetry()) {
+		t.Fatalf("出错的回复应写明原因并给出「重试」，texts=%q", e.tt.Texts())
 	}
 
-	// 重试：同一位成员对同一条消息只留一张卡，显示最新这次。
+	// 重试：插件给同一位成员排上新的一次。
 	e.click(m.CommonRetry())
-	if !e.tt.HasText(m.BotsFlowProgress(1, 2)) || len(e.workspace().conv(gid).rounds[0].Jobs) != 3 {
-		t.Fatalf("重试中应按两位成员算进度，texts=%q", e.tt.Texts())
-	}
-	if n := len(latestAttempts(e.workspace().conv(gid).rounds[0].Jobs)); n != 2 {
-		t.Fatalf("重试的那次应替换原来的卡片，得到 %d 张", n)
+	if len(e.workspace().conv(gid).rounds[0].Jobs) != 3 {
+		t.Fatalf("重试应排上新的一次，jobs=%+v", e.workspace().conv(gid).rounds[0].Jobs)
 	}
 	// 重试回来了：旧的失败说明变成历史，不再给「重试」。
 	gf.rounds[gid][0].Jobs[2].State, gf.rounds[gid][0].Jobs[2].ReplySeq = jobDone, 4
@@ -541,8 +544,8 @@ func TestGroupFlowCountsFailuresAndMergesRetries(t *testing.T) {
 		}
 	}
 	e.settle()
-	if !e.tt.HasText(m.BotsFlowProgress(2, 2)) || !e.tt.HasText("补上了") || e.tt.HasText(m.CommonRetry()) {
-		t.Fatalf("重试成功后两位都算已回复、不再有「重试」，texts=%q", e.tt.Texts())
+	if !e.tt.HasText("补上了") || e.tt.HasText(m.CommonRetry()) {
+		t.Fatalf("重试成功后回复进群、不再有「重试」，texts=%q", e.tt.Texts())
 	}
 	if !e.tt.HasText(m.BotsFailError("超时")) {
 		t.Fatalf("旧的失败说明作为历史保留，texts=%q", e.tt.Texts())

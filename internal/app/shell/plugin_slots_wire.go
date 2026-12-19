@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -81,7 +82,7 @@ func (a *app) wirePluginOpsHosts() {
 	})
 	a.collab = collab.New(collab.Deps{
 		App:        s,
-		ListRow:    sidebarrail.ListRow(s),
+		ListRow:    sidebarrail.ListRow(s, &a.sidebar.sessions),
 		Runtime:    a.RT,
 		DataDir:    a.DataDir,
 		Sessions:   a.sessions,
@@ -119,6 +120,7 @@ func (a *app) wirePluginOpsHosts() {
 			AttachSubagentAutoReveal: func(isEnabled func() bool, openTask func(string, string)) func() {
 				return turnhost.AttachSubagentAutoRevealListener(s, a.RT, a.panelCtrl, a.panels.subagentTabs, isEnabled, openTask)
 			},
+			DeclarePageScope: a.declareRailPanelScope,
 		},
 		ResolveFilePreviewPath: func(sid, rel string) (string, error) { return capabilities.ResolveFilePreviewPath(s, sid, rel) },
 		OpenFilePreview:        bind1H(s, &a.panels.preview, panelpreview.OpenFilePreview),
@@ -238,9 +240,14 @@ func (a *app) wireWebHost() {
 }
 
 func (a *app) openCollabPanelTab(req collab.PanelOpenRequest) (statewf.PanelTabRef, bool) {
-	return a.panelCtrl.Open(panelframe.OpenRequest{
-		Kind: req.Kind, Scope: req.Scope, Key: req.Key, Multiple: req.Multiple, OpenPanel: req.OpenPanel,
+	ref, ok := a.panelCtrl.Open(panelframe.OpenRequest{
+		Kind: req.Kind, Scope: req.Scope, Key: req.Key, Multiple: req.Multiple, OpenPanel: req.OpenPanel, Title: req.Title,
 	})
+	// 插件面板标签显示插件设的动态标题，没有时用槽位标题，所以打开后把标题记到这个标签上；键与 Manager.PanelMeta 的多实例标签键一致。
+	if ok && req.PluginID != "" && req.Title != "" && a.pluginUIMgr != nil {
+		a.pluginUIMgr.SetSlotTitle(req.PluginID, fmt.Sprintf("%s:%d", ref.Kind, ref.ID), req.Title)
+	}
+	return ref, ok
 }
 
 func (a *app) handlePluginStateChanged(pluginID string, enabled bool) {

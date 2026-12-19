@@ -109,11 +109,13 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 		"ext:plume.subagents:subagents":   {"子智能体", "子智能体"},
 		"ext:plume.preview:preview-panel": {"交互预览", "在右侧面板查看并交互式调试回复内的网页"},
 		"ext:plume.browser:browser-panel": {"浏览器", "在工作区旁打开网页与本地 HTML 文档"},
+		"ext:plume.bots:session":          {"拍档", "拍档会话"},
 	})
 	checkPanels("en", map[string]entryCopy{
 		"ext:plume.side-chat:side-chat":   {"Side Chat", "Side Chat"},
 		"ext:plume.subagents:subagents":   {"Subagents", "Subagents"},
 		"ext:plume.preview:preview-panel": {"Web Preview", "Inspect and interact with reply previews in the right panel"},
 		"ext:plume.browser:browser-panel": {"Browser", "Open web pages and local HTML documents beside your chat"},
+		"ext:plume.bots:session":          {"Partners", "Partner session"},
 	})
 }

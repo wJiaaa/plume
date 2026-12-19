@@ -545,7 +545,7 @@ func (a *view) generateCommitMessageIntoDialog(st *TabState) {
 	root := st.Status.Root
 	startRepoGen := st.repoGen
 	tabCtx := a.tabLifeCtx(st)
-	sessionID := a.app.CurrentID
+	sessionID := a.app.PanelSessionID()
 	locale := cmp.Or(st.CommitLang, i18n.Locale())
 	runOneshot := a.host.RunOneshotText
 	rt := a.app.RT

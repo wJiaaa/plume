@@ -73,7 +73,7 @@ func (a *view) submitGitCommitDialog(st *TabState, pushAfter bool) {
 	startRepoGen := st.repoGen
 	lifeCtx := a.appLifeCtx()
 	genCtx := a.tabLifeCtx(st)
-	sessionID, runOneshot := a.app.CurrentID, a.host.RunOneshotText
+	sessionID, runOneshot := a.app.PanelSessionID(), a.host.RunOneshotText
 	targetLocale := st.CommitLang
 	if targetLocale == "" {
 		targetLocale = i18n.Locale()

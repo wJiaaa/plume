@@ -164,8 +164,8 @@ func (c *Controller) addTerminalTab() {
 	if c.host != nil && c.host.OpenTerminal != nil {
 		if c.host.OpenTerminal(
 			stateplugins.TerminalOpenReq{
-				SessionID: c.app.CurrentID,
-				CWD:       c.app.CurrentSessionCWD(),
+				SessionID: c.app.PanelSessionID(),
+				CWD:       c.app.PanelSessionCWD(),
 			},
 			fallback,
 			func(err error) {

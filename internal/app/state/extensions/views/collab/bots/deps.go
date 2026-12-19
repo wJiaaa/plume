@@ -18,6 +18,7 @@ const (
 	rpcGet       = "bots.get"
 	rpcCreate    = "bots.create"
 	rpcUpdate    = "bots.update"
+	rpcReorder   = "bots.reorder"
 	rpcDelete    = "bots.delete"
 	topicChanged = "bots.changed"
 
@@ -92,6 +93,8 @@ type botRecord struct {
 	UpdatedAt int64  `json:"updatedAt"`
 	// PendingSkills 是等你确认的技能草稿数，只有列表接口带。
 	PendingSkills int `json:"pendingSkills,omitempty"`
+	// Order 是用户在左栏拖出来的位置，从 1 起；0 表示没拖过。
+	Order int `json:"order,omitempty"`
 }
 
 type listResult struct {
@@ -125,6 +128,9 @@ type groupRecord struct {
 	ID      string        `json:"id"`
 	Name    string        `json:"name"`
 	Members []groupMember `json:"members"`
+	// Order 同拍档；Archived 表示收进左栏的「已归档」里，用户在群里发消息时插件会自动取消。
+	Order    int  `json:"order,omitempty"`
+	Archived bool `json:"archived,omitempty"`
 	// Owner 是群主：没人被 @ 时由它判断该谁回复。插件读写时都会把它校正成群里的成员。
 	Owner       string `json:"owner,omitempty"`
 	Pinned      bool   `json:"pinned,omitempty"`
@@ -137,6 +143,8 @@ type groupRecord struct {
 	LastPreview string `json:"lastPreview,omitempty"`
 	// Projects 是群的工作项目，按加入顺序；拍档接到哪个项目的活就在那个项目里干。为空表示还没有项目。
 	Projects []groupProject `json:"projects,omitempty"`
+	// ActiveProject 是群里最近有拍档开工的项目目录，右侧面板默认选它。
+	ActiveProject string `json:"activeProject,omitempty"`
 }
 
 // groupProject 是群里的一个工作项目：Dir 是绝对路径；ID 是对应的 Plume 项目，Name 是加入时的项目名，两者都可为空。
@@ -147,7 +155,16 @@ type groupProject struct {
 }
 
 type groupMember struct {
-	BotID     string `json:"botId"`
+	BotID string `json:"botId"`
+	// SessionID 是成员在拍档自己目录里的会话。
+	SessionID string `json:"sessionId"`
+	// Sessions 是成员在各工作项目里的会话，第一次在某个项目里干活时才开。
+	Sessions []memberSession `json:"sessions,omitempty"`
+}
+
+// memberSession 是成员在一个工作项目里的会话，Dir 是项目目录。
+type memberSession struct {
+	Dir       string `json:"dir"`
 	SessionID string `json:"sessionId"`
 }
 
@@ -189,6 +206,8 @@ type replyJob struct {
 	Round     int64  `json:"round"`
 	BotID     string `json:"botId"`
 	SessionID string `json:"sessionId"`
+	// Project 是这次在哪个工作项目里干活（目录），空表示拍档自己的目录。
+	Project   string `json:"project,omitempty"`
 	Trigger   int64  `json:"trigger"`
 	By        string `json:"by"`
 	State     string `json:"state"`
@@ -268,6 +287,8 @@ type groupPatch struct {
 	Muted   *bool     `json:"muted,omitempty"`
 	// Projects 是整份工作项目列表；传空列表表示清空。
 	Projects *[]groupProject `json:"projects,omitempty"`
+	// Archived 收进或拿出左栏的「已归档」。
+	Archived *bool `json:"archived,omitempty"`
 }
 
 // skillItem 对应拍档目录里的一个技能。

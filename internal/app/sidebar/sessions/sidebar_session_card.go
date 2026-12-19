@@ -334,7 +334,7 @@ func (a *view) moveSidebarHoverCard(kind state.SidebarHoverCardKind, id string, 
 	a.trackSidebarHoverCard(kind, id, rect)
 }
 
-// buildSidebarHoverCard 订阅悬停卡状态、窗口活跃态与侧栏滚动，以按类型原地保活的单卡节点在 Overlay 中渲染会话/项目悬停卡。
+// buildSidebarHoverCard 订阅悬停卡状态、窗口活跃态与侧栏滚动，以按类型原地保活的单卡节点在 Overlay 中渲染会话/项目/插件行悬停卡。
 func (a *view) buildSidebarHoverCard(topInset float32) {
 	c := ui.Current()
 	r := theme.Reader()
@@ -427,6 +427,10 @@ func (a *view) buildSidebarHoverCard(topInset float32) {
 			if proj, _ := a.app.FindProject(shownID); proj == nil {
 				return state.HoverCardNone
 			}
+		case state.HoverCardRow:
+			if a.host.rowCard(shownID) == nil {
+				return state.HoverCardNone
+			}
 		default:
 			return state.HoverCardNone
 		}
@@ -437,6 +441,8 @@ func (a *view) buildSidebarHoverCard(topInset float32) {
 			a.buildSessionHoverCard(measuredH, leavingSig, topInset, r)
 		case state.HoverCardProject:
 			a.buildProjectHoverCard(measuredH, leavingSig, topInset, r)
+		case state.HoverCardRow:
+			a.buildRowHoverCard(measuredH, leavingSig, topInset, r)
 		}
 	})
 }
@@ -464,125 +470,48 @@ func (a *view) buildSessionHoverCard(
 	r ui.Reader[theme.Palette],
 ) {
 	c := ui.Current()
-	winSize := c.Size()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	reducedFn := func() bool { return a.app.ReduceMotion() || theme.ReducedOf(r)() }
-
 	ovSig := a.app.MainWindow().OverlaySignals()
-	localMeasuredH := ui.NewSignal[float32](0)
-	measuredForID := ""
-	effectiveHeight := func() float32 {
-		curID := ovSig.HoverCardID.Get()
-		if h := localMeasuredH.Get(); h > 0 && measuredForID == curID {
-			return h
-		}
-		return a.estimateCurrentSessionCardHeight()
-	}
 
-	ui.Overlay(func() {
-		card := ui.Column().Key("sidebar-session-card").Style(
-			s.Position(s.Absolute),
-			s.Left(func() s.Length {
-				rect := ovSig.HoverCardRect.Get()
-				ws := winSize.Get()
-				h := effectiveHeight()
-				x, _ := computeHoverCardPosition(rect, sessionCardWidth, h, ws.Width, ws.Height, topInset)
-				return s.Px(x)
-			}),
-			s.Top(func() s.Length {
-				rect := ovSig.HoverCardRect.Get()
-				ws := winSize.Get()
-				h := effectiveHeight()
-				_, y := computeHoverCardPosition(rect, sessionCardWidth, h, ws.Width, ws.Height, topInset)
-				return s.Px(y)
-			}),
-			s.Width(sessionCardWidth), s.BorderWidth(1), s.Overflow(s.Clip),
-			s.Opacity(func() float32 {
-				if leavingSig.Get() {
-					return 0
-				}
-				return 1
-			}),
-			s.X(func() float32 {
-				if leavingSig.Get() && !reducedFn() {
-					return -3
-				}
-				return 0
-			}),
-			s.Y(func() float32 {
-				if leavingSig.Get() && !reducedFn() {
-					return 1
-				}
-				return 0
-			}),
-			s.Dynamic(func() s.Attr {
-				if reducedFn() {
-					return ui.Animate(nil)
-				}
-				return theme.MotionAttr(hoverCardEnterTransition())
-			}),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Float), s.BorderColor(cur.LineFloat))
-			}),
-		).IgnoreInput(true)
-		kit.ApplyPopoverShadow(card)
-
-		cardSz := card.Size()
-		ui.Watch(cardSz.Get, func(sz, _ ui.Size) {
-			if sz.Height <= 0 {
+	a.buildHoverCardShell("sidebar-session-card", a.estimateCurrentSessionCardHeight, measuredH, leavingSig, topInset, r, func() {
+		ui.DynamicOn(func() sessionCardContentKey {
+			sid := ovSig.HoverCardID.Get()
+			_ = ovSig.HoverCardStatsRev.Get()
+			_ = a.app.Signals.Watch(kit.DomainSidebar)
+			summary, ok := a.app.FindSession(sid)
+			if !ok {
+				return sessionCardContentKey{}
+			}
+			stats, spend, hasSpend, loaded := a.ensureSessionCardStats(summary)
+			var allProviders []llm.ProviderConfig
+			if a.host.AllDisplayProviders != nil {
+				allProviders = a.host.AllDisplayProviders()
+			}
+			return sessionCardContentKey{
+				sessionID:  summary.ID,
+				locale:     c.Locale(),
+				title:      summary.Title,
+				updatedAt:  summary.UpdatedAt,
+				projectID:  summary.ProjectID,
+				cwd:        summary.CWD,
+				projectStr: a.resolveSessionCardProjectName(summary),
+				loaded:     loaded,
+				turns:      stats.Turns,
+				steps:      stats.Steps,
+				tokens:     sessionFreshTokens(stats),
+				costStr:    resolveSessionCardPositiveCost(stats, spend, hasSpend, allProviders),
+			}
+		}, func(k sessionCardContentKey) {
+			if k.sessionID == "" {
 				return
 			}
-			hc := &a.app.SessionList.HoverCard
-			measuredForID = hc.ShownID
-			hc.MeasuredH = sz.Height
-			if localMeasuredH.Peek() != sz.Height {
-				localMeasuredH.Set(sz.Height)
+			summary, ok := a.app.FindSession(k.sessionID)
+			if !ok {
+				return
 			}
-			if measuredH.Peek() != sz.Height {
-				measuredH.Set(sz.Height)
-			}
-		})
-
-		card.Children(func() {
-			ui.DynamicOn(func() sessionCardContentKey {
-				sid := ovSig.HoverCardID.Get()
-				_ = ovSig.HoverCardStatsRev.Get()
-				_ = a.app.Signals.Watch(kit.DomainSidebar)
-				summary, ok := a.app.FindSession(sid)
-				if !ok {
-					return sessionCardContentKey{}
-				}
-				stats, spend, hasSpend, loaded := a.ensureSessionCardStats(summary)
-				var allProviders []llm.ProviderConfig
-				if a.host.AllDisplayProviders != nil {
-					allProviders = a.host.AllDisplayProviders()
-				}
-				return sessionCardContentKey{
-					sessionID:  summary.ID,
-					locale:     c.Locale(),
-					title:      summary.Title,
-					updatedAt:  summary.UpdatedAt,
-					projectID:  summary.ProjectID,
-					cwd:        summary.CWD,
-					projectStr: a.resolveSessionCardProjectName(summary),
-					loaded:     loaded,
-					turns:      stats.Turns,
-					steps:      stats.Steps,
-					tokens:     sessionFreshTokens(stats),
-					costStr:    resolveSessionCardPositiveCost(stats, spend, hasSpend, allProviders),
-				}
-			}, func(k sessionCardContentKey) {
-				if k.sessionID == "" {
-					return
-				}
-				summary, ok := a.app.FindSession(k.sessionID)
-				if !ok {
-					return
-				}
-				a.renderSessionHoverCardBody(summary, c.Now(), locales.In(k.locale), ink, inkMuted, inkFaint)
-			})
+			a.renderSessionHoverCardBody(summary, c.Now(), locales.In(k.locale), ink, inkMuted, inkFaint)
 		})
 	})
 }

@@ -212,6 +212,9 @@ func FormatToolCallLabelFor(m locales.Messages, tc *state.ToolCallEntry, running
 	}
 }
 
+// Text 把标签拼成一行字，供只显示一行当前动作的地方用，说法和主对话的工具行一致。
+func (l ToolCallLabel) Text() string { return l.plainText() }
+
 func (l ToolCallLabel) plainText() string {
 	var parts []string
 	for _, s := range [3]string{l.Verb, l.Subject, l.Note} {

@@ -69,33 +69,48 @@ func lastActivity(b botRecord, m sessionMeta) int64 {
 	return max(m.UpdatedAt, b.CreatedAt)
 }
 
-// sortedBotIDs 置顶在前，其余按最近活动时间倒序返回拍档 ID；query 非空时只保留名称包含它的项（不区分大小写）。
+// sidebarKey 是左栏一行的排序依据。
+type sidebarKey struct {
+	id     string
+	pinned bool
+	order  int
+	at     int64
+}
+
+// compareSidebar 是左栏的排序：置顶的在前；同一段里没拖过的（order 为 0）在前、按最近活动倒序，拖过的按拖出来的位置排。
+func compareSidebar(a, b sidebarKey) int {
+	if a.pinned != b.pinned {
+		if a.pinned {
+			return -1
+		}
+		return 1
+	}
+	if (a.order == 0) != (b.order == 0) {
+		if a.order == 0 {
+			return -1
+		}
+		return 1
+	}
+	if c := cmp.Compare(a.order, b.order); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(b.at, a.at); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.id, b.id)
+}
+
+// sortedBotIDs 按左栏排序（见 compareSidebar）返回拍档 ID；query 非空时只保留名称包含它的项（不区分大小写）。
 func sortedBotIDs(bots []botRecord, meta func(string) sessionMeta, query string) []string {
 	q := strings.ToLower(strings.TrimSpace(query))
-	type item struct {
-		id     string
-		at     int64
-		pinned bool
-	}
-	items := make([]item, 0, len(bots))
+	items := make([]sidebarKey, 0, len(bots))
 	for _, b := range bots {
 		if q != "" && !strings.Contains(strings.ToLower(b.Name), q) {
 			continue
 		}
-		items = append(items, item{id: b.ID, at: lastActivity(b, meta(b.SessionID)), pinned: b.Pinned})
+		items = append(items, sidebarKey{id: b.ID, pinned: b.Pinned, order: b.Order, at: lastActivity(b, meta(b.SessionID))})
 	}
-	slices.SortStableFunc(items, func(a, b item) int {
-		if a.pinned != b.pinned {
-			if a.pinned {
-				return -1
-			}
-			return 1
-		}
-		if c := cmp.Compare(b.at, a.at); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.id, b.id)
-	})
+	slices.SortStableFunc(items, compareSidebar)
 	out := make([]string, len(items))
 	for i, it := range items {
 		out[i] = it.id

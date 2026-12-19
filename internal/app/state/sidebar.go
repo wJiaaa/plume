@@ -223,6 +223,8 @@ const (
 	HoverCardNone SidebarHoverCardKind = iota
 	HoverCardSession
 	HoverCardProject
+	// HoverCardRow 是插件侧栏行（如拍档、群组）的悬停卡片，ID 是行的 Key。
+	HoverCardRow
 )
 
 type CachedSessionStats struct {
@@ -385,8 +387,14 @@ func (a *App) FindProjectByPath(dir string) (*project.Project, int) {
 	return nil, -1
 }
 
-// ProjectForSession 返回指定会话（空 ID 表示欢迎页草稿）关联的项目。
+// ProjectForSession 返回指定会话（空 ID 表示欢迎页草稿）关联的项目；面板作用域键返回作用域选中的项目。
 func (a *App) ProjectForSession(sessionID string) *project.Project {
+	if IsPanelScopeKey(sessionID) {
+		if sc := a.scopeFor(sessionID); sc != nil {
+			return a.scopeProject(sc)
+		}
+		return nil
+	}
 	if sessionID != "" {
 		if s, ok := a.FindSession(sessionID); ok {
 			if p, _ := a.FindProject(s.ProjectID); p != nil {
@@ -411,8 +419,15 @@ func (a *App) ProjectForSession(sessionID string) *project.Project {
 // CurrentProject 返回当前会话或新对话关联的项目。
 func (a *App) CurrentProject() *project.Project { return a.ProjectForSession(a.CurrentID) }
 
-// SessionCWD 返回指定会话所属的工作目录。
+// SessionCWD 返回指定会话所属的工作目录；面板作用域键返回作用域选中的项目目录（没有项目时为空）。
+// 面板各标签按归属键解析目录都经过这里，所以插件页借用面板时文件、git、预览与终端自然落在选中的项目里。
 func (a *App) SessionCWD(sessionID string) string {
+	if IsPanelScopeKey(sessionID) {
+		if sc := a.scopeFor(sessionID); sc != nil {
+			return sc.Dir
+		}
+		return ""
+	}
 	if sessionID != "" {
 		if s, ok := a.FindSession(sessionID); ok {
 			if s.CWD != "" {

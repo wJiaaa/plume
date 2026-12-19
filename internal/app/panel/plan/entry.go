@@ -141,7 +141,7 @@ func ResolveSessionID(a *state.App, h *Host) string {
 	if a == nil {
 		return ""
 	}
-	return strings.TrimSpace(a.ActiveSessionID())
+	return strings.TrimSpace(a.PanelActiveSessionID())
 }
 
 // ResolveFilePath 将计划节点/完成报告中的工作区相对路径解析为可供预览面板打开的绝对路径。
@@ -157,7 +157,7 @@ func ResolveFilePath(a *state.App, h *Host, rawPath string) string {
 		}
 	}
 	if cwd == "" {
-		cwd = strings.TrimSpace(a.CurrentSessionCWD())
+		cwd = strings.TrimSpace(a.PanelSessionCWD())
 	}
 	if cwd == "" {
 		return clean

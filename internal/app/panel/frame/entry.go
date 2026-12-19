@@ -377,7 +377,7 @@ func TriggerEndpointDiscoveryForSession(a *state.App, sessionID string) {
 	}
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
-		sid = a.CurrentID
+		sid = a.PanelSessionID()
 	}
 	if sid != "" {
 		discoverJobEndpointsForApp(a.RT, &a.Signals, &a.AgentRuntime, sid, a.RT.Ext.BgJobs.List(sid))
@@ -397,7 +397,7 @@ func (c *Controller) buildDiagnosticsOverlays() {
 		if !c.hasDiagnosticsModalOpen() {
 			return diagOverlayKey{}
 		}
-		return diagOverlayKey{open: true, sid: c.app.CurrentID}
+		return diagOverlayKey{open: true, sid: c.app.PanelSessionID()}
 	}, func(k diagOverlayKey) {
 		if k.open {
 			diagpanel.BuildTasksOverlays(&c.app.AgentRuntime.JobsPanel, c.tasksHost(false))

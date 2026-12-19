@@ -106,14 +106,20 @@ type NativeHost struct {
 	// BackToBottom 在消息流容器底部渲染与主对话同款的「回到底部」浮钮：离底够远才出现，点按后同样滑回底部。
 	// 须放在包着滚动容器、可作为绝对定位参照的父节点里。
 	BackToBottom func(spec BackToBottomSpec)
-	// TurnTools 用主对话的工具卡片渲染会话这一轮的工具调用，随回复推进实时更新；会话不归本插件所有时不渲染。
-	TurnTools func(key, sessionID string)
+	// TurnTools 用主对话的工具卡片渲染会话里一轮的工具调用，随回复推进实时更新；会话不归本插件所有时不渲染。
+	// from、to 是这一轮的起止时间（Unix 毫秒）：取开始时间落在窗内的那一轮，from 为 0 时取最后一轮，to 为 0 时不设上限。
+	TurnTools func(key, sessionID string, from, to int64)
 	// Attachments 按主对话用户气泡的附件样式渲染一组本机文件（绝对路径）：图片点开看大图，其它文件点开预览。
 	Attachments func(key string, paths []string)
 	// Projects 列出 Plume 里的项目（名称与主目录），顺序与会话列表一致；响应式。
 	Projects func() []ProjectInfo
 	// PickFolder 打开系统的选择文件夹对话框，选好后在 UI 主线程回调绝对路径；取消时不回调。
 	PickFolder func(done func(path string))
+	// PanelScope 声明本插件独立页显示时主对话右侧面板的作用域：文件、git 与预览以选中项目的目录为根，终端汇总列出的会话。
+	// 传零值表示不再借用面板。只对独立页生效；没声明的独立页不显示右侧面板。内容变了就再声明一次，宿主按 Key 认同一个作用域。
+	PanelScope func(scope PanelScope)
+	// OpenPanelTab 在右侧面板打开（或聚焦）本插件某个 panel 槽位的标签页，并展开面板。
+	OpenPanelTab func(spec PanelTabSpec)
 }
 
 // ProjectInfo 是 Plume 里一个项目的标识、名称与主目录。
@@ -121,6 +127,38 @@ type ProjectInfo struct {
 	ID   string
 	Name string
 	Path string
+}
+
+// PanelScope 是插件独立页借用右侧面板时的作用域。
+type PanelScope struct {
+	// Key 区分页面里各自借用面板的对象（例如群 ID），面板按它分开记住标签布局；为空表示不借用面板。
+	Key string
+	// Projects 是面板顶部能切换的项目，按显示顺序；为空时文件与 git 显示没有项目的空状态。Path 须是绝对路径。
+	Projects []ProjectInfo
+	// Project 是默认选中的项目目录。用户没在面板里手动切换过时，面板跟着它走；为空或不在 Projects 里时选第一个。
+	Project string
+	// Sessions 是作用域里本插件的会话，面板终端汇总它们的进程。
+	Sessions []PanelScopeSession
+}
+
+// PanelScopeSession 是面板作用域里的一个会话。
+type PanelScopeSession struct {
+	ID string
+	// Label 是给用户看的名字，例如「拍档 · 项目」。
+	Label string
+	// Dir 是会话所在项目的目录，按项目筛选时用；为空表示不属于任何项目。
+	Dir string
+}
+
+// PanelTabSpec 描述右侧面板里本插件 panel 槽位的一个标签页。
+type PanelTabSpec struct {
+	// Slot 是本插件清单里 panel 槽位的 ID。
+	Slot string
+	// Key 区分同一槽位的多个标签（例如按会话 ID）；同 Key 的标签只开一个，再次打开即聚焦。
+	// 标签视图从 View.InitialContext 的 tabKey 读到「ext:<插件 ID>:<槽位 ID>:<Key>」。
+	Key string
+	// Title 是标签标题。
+	Title string
 }
 
 // AttachmentStripSpec 是一排待发送附件的数据与移除回调，附件用本机绝对路径表示。
@@ -167,13 +205,45 @@ type SessionLive struct {
 type ListRowSpec struct {
 	Key       string
 	Title     func() string
-	Tooltip   func() string // 悬停提示，可空
+	Tooltip   func() string // 悬停提示，可空；给了 Card 时不用
 	Leading   func()        // 标题前的头像或图标，可空
 	Status    func() RowStatus
 	UpdatedAt func() int64      // 右侧相对时间的基准，Unix 毫秒；0 不显示
 	Selected  func() bool       // 可空
 	OnClick   func()            // 可空
 	OnMenu    func(at ui.Point) // 右键、菜单键与悬停「更多」按钮都走这里，可空
+	// Card 返回悬停卡片的内容，卡片的样子与弹出时机和会话行一致；可空，为空时不弹卡片。
+	Card func() ListRowCard
+	// Pinned 与 OnPin 都给出时，悬停浮出置顶按钮，点按时以相反的值调用 OnPin。
+	Pinned func() bool
+	OnPin  func(pinned bool)
+	// Archived 与 OnArchive 都给出时，悬停浮出归档按钮（已归档时是取消归档），点按时以相反的值调用 OnArchive。
+	Archived  func() bool
+	OnArchive func(archived bool)
+	// Drag 非 nil 时这一行可以在同组里拖拽排序，手感与会话行在项目里拖拽一致。
+	Drag *ListRowDrag
+}
+
+// ListRowCard 是侧栏行悬停卡片的内容，排版与会话行的悬停卡片一致。
+type ListRowCard struct {
+	Title string
+	// UpdatedAt 是标题右侧相对时间的基准，Unix 毫秒；0 不显示。
+	UpdatedAt int64
+	// Folder 是带文件夹图标的一行（例如所在项目），可空。
+	Folder string
+	// Summary 是最后一行浅色摘要，可空。
+	Summary string
+}
+
+// ListRowDrag 让侧栏行在同组里拖拽排序。
+type ListRowDrag struct {
+	// Group 是分组键，只在同组的行之间排序；同一插件的不同分段用不同的键。
+	Group string
+	// ID 是这一行在组里的 ID，IDs 返回同组按当前显示顺序排好的全部 ID。
+	ID  string
+	IDs func() []string
+	// OnReorder 在松手且位置变了时以新的顺序调用。
+	OnReorder func(ids []string)
 }
 
 // RowStatus 是侧栏行状态点的含义，颜色与会话行一致。
