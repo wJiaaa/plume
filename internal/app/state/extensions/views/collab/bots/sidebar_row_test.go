@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/pluginsurface"
 )
@@ -55,4 +56,29 @@ func TestListStatusFollowsSessionRowOrder(t *testing.T) {
 			t.Fatalf("listStatus(%v,%v)=%v want %v", c.st, c.unread, got, c.want)
 		}
 	}
+}
+
+// 右键菜单的「重命名」与会话列表一致：框里先填现在的名字，保存后写回拍档；空名不保存。
+func TestSidebarRowRenameFromMenu(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge := newFakeBridge(seedBot("b000000000001", "Alpha", "fox", "s-a", testNow.UnixMilli()))
+	e := newBotsEnv(t, bridge, newFakeHost())
+	if err := e.tt.RightClick("Alpha"); err != nil {
+		t.Fatalf("右键失败: %v", err)
+	}
+	e.settle()
+	e.click(m.SessionMenuRename())
+	if got := e.fieldValue(m.SessionMenuRename()); got != "Alpha" {
+		t.Fatalf("改名框应先填上现在的名字，got=%q", got)
+	}
+	e.focusField(m.SessionMenuRename())
+	e.tt.Type("2")
+	e.click(m.CommonSave())
+	if got := bridge.lastArgs(rpcUpdate); got["name"] != "Alpha2" {
+		t.Fatalf("保存应把新名字写到拍档上：%v", got)
+	}
+	if _, open := e.tt.AccessByRole(ui.RoleTextField, m.SessionMenuRename()); open {
+		t.Fatal("保存后改名框应关闭")
+	}
+	e.assertClean()
 }

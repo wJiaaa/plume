@@ -4,10 +4,13 @@
 package bots
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 )
@@ -74,7 +77,7 @@ func secondLine(b botRecord, m sessionMeta) string {
 	return b.Description
 }
 
-// buildRowMenu 托管左栏右键菜单：拍档和群组都是置顶、静音、删除，改名在「配置」里。
+// buildRowMenu 托管左栏右键菜单：拍档和群组都是置顶、静音、重命名、删除，与会话列表的菜单对齐。
 func (ctrl *sidebarCtrl) buildRowMenu() {
 	ws := ctrl.ws
 	closeMenu := func() { ctrl.menu.Set(rowMenu{}) }
@@ -93,6 +96,7 @@ func (ctrl *sidebarCtrl) buildRowMenu() {
 				setPinned: func(v bool) { ws.patchGroup(groupPatch{ID: g.ID, Pinned: &v}, nil) },
 				setMuted:  func(v bool) { ws.patchGroup(groupPatch{ID: g.ID, Muted: &v}, nil) },
 				remove:    func() { ws.groupDelete.Set(g.ID) },
+				rename:    func() { ctrl.openRename(g.ID, g.Name) },
 			}
 		} else if b, ok := ws.botByID(m.BotID); ok {
 			name = b.Name
@@ -101,6 +105,7 @@ func (ctrl *sidebarCtrl) buildRowMenu() {
 				setPinned: func(v bool) { ws.patchBot(botPatch{ID: b.ID, Pinned: &v}, nil) },
 				setMuted:  func(v bool) { ws.patchBot(botPatch{ID: b.ID, Muted: &v}, nil) },
 				remove:    func() { ws.deleteTarget.Set(b.ID) },
+				rename:    func() { ctrl.openRename(b.ID, b.Name) },
 			}
 		} else {
 			return
@@ -121,11 +126,11 @@ func (ctrl *sidebarCtrl) buildRowMenu() {
 	})
 }
 
-// rowActions 是左栏行菜单的三个操作，拍档与群组共用。
+// rowActions 是左栏行菜单的四个操作，拍档与群组共用。
 type rowActions struct {
 	pinned, muted       bool
 	setPinned, setMuted func(bool)
-	remove              func()
+	remove, rename      func()
 }
 
 func (a rowActions) build(closeMenu func()) {
@@ -154,6 +159,15 @@ func (a rowActions) build(closeMenu func()) {
 			a.setMuted(!a.muted)
 		},
 	})
+	overlay.MenuItem(overlay.MenuItemSpec{
+		Key:   "bots-row-menu-rename",
+		Title: locales.SessionMenuRename(),
+		Icon:  icons.PenLine,
+		OnClick: func() {
+			closeMenu()
+			a.rename()
+		},
+	})
 	overlay.MenuSeparator()
 	overlay.MenuItem(overlay.MenuItemSpec{
 		Key:    "bots-row-menu-delete",
@@ -164,5 +178,47 @@ func (a rowActions) build(closeMenu func()) {
 			closeMenu()
 			a.remove()
 		},
+	})
+}
+
+// openRename 打开改名框，框里先填上现在的名字。
+func (ctrl *sidebarCtrl) openRename(id, name string) {
+	ctrl.renameDraft.Set(name)
+	ctrl.renaming.Set(id)
+}
+
+// buildRenameDialog 在 ctrl.renaming 非空时弹出改名框，拍档和群组共用；名字去掉首尾空白后为空就不保存。
+func (ctrl *sidebarCtrl) buildRenameDialog() {
+	ws := ctrl.ws
+	closeDialog := func() { ctrl.renaming.Set("") }
+	ui.DynamicOn(ctrl.renaming.Get, func(id string) {
+		if id == "" {
+			return
+		}
+		save := func(name string) { ws.patchBot(botPatch{ID: id, Name: &name}, nil) }
+		if _, ok := ws.groupByID(id); ok {
+			save = func(name string) { ws.patchGroup(groupPatch{ID: id, Name: &name}, nil) }
+		}
+		submit := func() {
+			if name := strings.TrimSpace(ctrl.renameDraft.Peek()); name != "" {
+				save(name)
+				closeDialog()
+			}
+		}
+		overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
+			DialogKey: "bots-rename",
+			Label:     locales.SessionMenuRename(),
+			Title:     locales.SessionMenuRename(),
+			Body: func() {
+				form.TextField(form.TextFieldSpec{
+					Value: ctrl.renameDraft, Label: locales.SessionMenuRename, AutoFocus: true, OnSubmit: submit,
+				})
+			},
+			CancelLabel:  locales.CommonCancel,
+			ConfirmKey:   "bots-rename-save",
+			ConfirmLabel: locales.CommonSave(),
+			OnCancel:     closeDialog,
+			OnConfirm:    submit,
+		})
 	})
 }

@@ -387,8 +387,8 @@ func TestRowMenuPinMuteAndDelete(t *testing.T) {
 			t.Fatalf("右键失败: %v", err)
 		}
 		e.settle()
-		if e.tt.HasText(m.SessionMenuRename()) {
-			t.Fatal("菜单里不再有「重命名」，改名在「配置」里")
+		if !e.tt.HasText(m.SessionMenuRename()) {
+			t.Fatal("菜单应和会话列表一样有「重命名」")
 		}
 	}
 	openMenu("Beta")
