@@ -1,6 +1,6 @@
 // group_team_test.go 验证群的工作项目与团队协作：项目列表的规整与校验；成员先在自己的目录里，第一次在项目里干活时才开
-// 项目会话；从消息里认项目（名字、路径、拖进来的文件夹、视图传来的已知项目）并自动加进工作项目，认出多个时让拍档先问；
-// 没提项目时按规则回退；群主派活落到对应项目的会话；设定、记忆或技能变了下一轮补上；接力时后一位拿到每位拍档的进展，
+// 项目会话；从消息里认项目（名字、路径、拖进来的文件夹、视图传来的已知项目）：给了路径或文件夹的自动加进工作项目，
+// 只提到名字的先问用户、消息挂起等确认，认出多个时让拍档先问；没提项目时按规则回退；群主派活落到对应项目的会话；设定、记忆或技能变了下一轮补上；接力时后一位拿到每位拍档的进展，
 // 交接记录不进群消息。
 package bots
 
@@ -190,20 +190,15 @@ func TestGroupRecognizesProjectsAndAutoAdds(t *testing.T) {
 	env.fake.finish(sa, "好")
 	env.messages(g, 3)
 
-	// 视图传来的已知项目按名字认（不分大小写、整词），带上 Plume 项目 ID。
-	shop := t.TempDir()
-	known := []map[string]any{{"id": "p9", "name": "shop", "path": shop}, {"id": "p8", "name": "shopping", "path": t.TempDir()}}
-	sendRaw(t, env, map[string]any{"id": g.ID, "text": "@B 去 Shop 那边看看", "knownProjects": known})
+	// 没提项目时 B 跟着群里最近开工的项目走，前面那条「已加入工作项目」的提示也在它的上下文里。
+	env.send(g, "@B 接着看")
 	sb := env.fake.awaitStart(t)
-	if l := launched(env); l[len(l)-1].CWD != shop || l[len(l)-1].ProjectID != "p9" {
-		t.Fatalf("应按已知项目的名字认出 shop：%+v", l[len(l)-1])
+	if l := launched(env); l[len(l)-1].CWD != repo {
+		t.Fatalf("没提项目时回到群里最近开工的项目：%+v", l[len(l)-1])
 	}
 	mustContain(t, "B 的输入", lastPrompt(env, sb), "【系统】已加入工作项目："+filepath.Base(repo)+"（"+repo+"）")
-	if g = env.reload(g.ID); len(g.Projects) != 2 || g.Projects[1] != (GroupProject{Dir: shop, ID: "p9", Name: "shop"}) {
-		t.Fatalf("已知项目自动加进来时带上 ID 和名字：%+v", g.Projects)
-	}
 	env.fake.finish(sb, "好")
-	env.messages(g, 6)
+	env.messages(g, 5)
 
 	// 拖进来的文件夹也算。
 	drop := t.TempDir()
@@ -239,12 +234,16 @@ func TestRecognizeProjectsRules(t *testing.T) {
 	}
 	for _, c := range cases {
 		var got []string
-		for _, pr := range recognizeProjects(c.text, nil, group, known) {
+		hits, _ := recognizeProjects(c.text, nil, group, known)
+		for _, pr := range hits {
 			got = append(got, pr.Dir)
 		}
 		if !slices.Equal(got, c.want) {
 			t.Errorf("recognize(%q) = %v，want %v", c.text, got, c.want)
 		}
+	}
+	if hits, explicit := recognizeProjects("plume-web 和 "+filepath.Join(d1, "main.go"), nil, group, known); len(hits) != 2 || hits[0].Dir != d1 || explicit != 1 {
+		t.Fatalf("路径认出的排在前面并计入 explicit，名字认出的排在后面：%v %d", hits, explicit)
 	}
 	g := Group{Projects: []GroupProject{{Dir: d1, Name: "plume"}, {Dir: d2, Name: "web"}}}
 	if at := g.relayPlace("@B 去 web 补测试", d1); at.dir != d2 {
@@ -252,6 +251,91 @@ func TestRecognizeProjectsRules(t *testing.T) {
 	}
 	if at := g.relayPlace("@B 接着做", d1); at.dir != d1 {
 		t.Fatalf("没点名时跟着交棒的成员：%+v", at)
+	}
+}
+
+func TestGroupAsksBeforeAddingNamedProject(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	g := env.createGroup("攻关", "A", "B")
+	docs, notes := t.TempDir(), t.TempDir()
+	known := []map[string]any{{"id": "p9", "name": "docs", "path": docs}, {"name": "notes", "path": notes}}
+	confirm := func(g Group, seq int64, accept bool) error {
+		return callRPC(t, env.h, "s1", RPCGroupProjectConfirm, map[string]any{"id": g.ID, "seq": seq, "accept": accept}, nil)
+	}
+	base := len(launched(env))
+
+	// 随口提到 docs：Plume 里有这个项目但不在群里，不加、不派，留一条待确认提示；重启后待确认项还在。
+	sendRaw(t, env, map[string]any{"id": g.ID, "text": "@A 顺便看看 Docs 里的错别字", "knownProjects": known})
+	msgs := env.messages(g, 2)
+	if n := msgs[1]; n.Author != AuthorSystem || n.Notice != NoticeProjectSuggest || n.Project != docs || n.ReplyTo != msgs[0].Seq || n.Text != "" {
+		t.Fatalf("只提到名字时应留一条待确认提示：%+v", n)
+	}
+	env.fake.noMoreStarts(t)
+	env = env.restart(nil)
+	if g = env.reload(g.ID); len(g.Projects) != 0 || len(launched(env)) != base || g.LastSeq != msgs[0].Seq {
+		t.Fatalf("确认前不加项目、不开会话，提示不改左栏：%+v", g)
+	}
+	if st := env.state(g); st.PendingProject == nil || *st.PendingProject != (PendingProject{Seq: msgs[1].Seq, Dir: docs}) {
+		t.Fatalf("回复进度里应带上待确认项：%+v", st.PendingProject)
+	}
+	if err := confirm(g, msgs[0].Seq, true); errCode(err) != pluginapi.CodeInvalidArgument {
+		t.Fatalf("seq 不是当前待确认项时报参数错：%v", err)
+	}
+
+	// 确认加进来：带上 Plume 项目 ID，留一条已加入提示，挂起的消息派到 docs。
+	if err := confirm(g, msgs[1].Seq, true); err != nil {
+		t.Fatal(err)
+	}
+	sa := env.fake.awaitStart(t)
+	if l := launched(env); l[len(l)-1].CWD != docs || l[len(l)-1].ProjectID != "p9" {
+		t.Fatalf("确认后应在 docs 里开会话：%+v", l[len(l)-1])
+	}
+	mustContain(t, "A 的输入", lastPrompt(env, sa), "顺便看看 Docs 里的错别字", "你这次在项目「docs」")
+	if g = env.reload(g.ID); len(g.Projects) != 1 || g.Projects[0] != (GroupProject{Dir: docs, ID: "p9", Name: "docs"}) || g.PendingProject != nil {
+		t.Fatalf("确认后加进工作项目并清掉待确认项：%+v", g)
+	}
+	if n := env.messages(g, 3)[2]; n.Notice != NoticeProjectAdded || n.Project != docs {
+		t.Fatalf("确认后群里应有一条已加入提示：%+v", n)
+	}
+	if err := confirm(g, msgs[1].Seq, true); errCode(err) != pluginapi.CodeInvalidArgument {
+		t.Fatalf("确认过的不能再确认：%v", err)
+	}
+	env.fake.finish(sa, "好")
+	env.messages(g, 4)
+
+	// 挂起期间又发了新消息：待确认项作废，挂起的那条不再派，新消息照常走。
+	g2 := env.createGroup("另一个", "A", "B")
+	sendRaw(t, env, map[string]any{"id": g2.ID, "text": "@B notes 里那条也看看", "knownProjects": known})
+	voided := env.messages(g2, 2)[1]
+	sendRaw(t, env, map[string]any{"id": g2.ID, "text": "@A 算了，先看别的", "knownProjects": known})
+	if sid := env.fake.awaitStart(t); sid != env.member(g2, "A") {
+		t.Fatalf("新消息照常派：%s", sid)
+	}
+	env.fake.noMoreStarts(t)
+	if st := env.state(g2); st.PendingProject != nil {
+		t.Fatalf("新消息让待确认项作废：%+v", st.PendingProject)
+	}
+	if err := confirm(g2, voided.Seq, true); errCode(err) != pluginapi.CodeInvalidArgument {
+		t.Fatalf("作废的待确认项不能再确认：%v", err)
+	}
+	env.fake.finish(env.member(g2, "A"), "好")
+	env.messages(g2, 4)
+
+	// 不加：照常派，不带这个项目，等确认的提示也不进拍档的上下文。
+	sendRaw(t, env, map[string]any{"id": g2.ID, "text": "@B notes 里那条也看看", "knownProjects": known})
+	suggest := env.messages(g2, 6)[5]
+	if err := confirm(g2, suggest.Seq, false); err != nil {
+		t.Fatal(err)
+	}
+	sb := env.fake.awaitStart(t)
+	if sb != env.member(g2, "B") {
+		t.Fatalf("不加时照常在拍档自己的目录里派：%s", sb)
+	}
+	if p := lastPrompt(env, sb); strings.Contains(p, "【系统】") || strings.Contains(p, "你这次在项目") {
+		t.Fatalf("不加的项目不进上下文，等确认的提示也不进：\n%s", p)
+	}
+	if g2 = env.reload(g2.ID); len(g2.Projects) != 0 || g2.PendingProject != nil {
+		t.Fatalf("不加时项目列表不变，待确认项清掉：%+v", g2)
 	}
 }
 

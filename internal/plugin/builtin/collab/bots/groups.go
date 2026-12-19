@@ -51,8 +51,10 @@ type Group struct {
 	LastPreview string `json:"lastPreview,omitempty"`
 	// Projects 是群的工作项目，按加入顺序；空表示没有项目，成员都在自己的目录里干活。
 	Projects []GroupProject `json:"projects,omitempty"`
-	// ActiveProject 是群里最近有成员开工的项目目录，没提项目时用来回退（见 placeJob）。
+	// ActiveProject 是群里最近有成员开工的项目目录，没提项目时用来回退（见 place）。
 	ActiveProject string `json:"activeProject,omitempty"`
+	// PendingProject 是等用户确认要不要加进来的项目，对应的那条用户消息先挂起不派（见 recognize.go）。
+	PendingProject *PendingProject `json:"pendingProject,omitempty"`
 }
 
 // GroupMember 是群里的一个成员：拍档，加上它在这个群里专用的成员会话。

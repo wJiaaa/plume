@@ -1,10 +1,12 @@
 // recognize.go 从用户消息里认出这次要在哪个项目里干活，来源有三种：消息里存在的绝对路径、拖进来的文件夹（附件里的目录）、
 // 群项目与 Plume 已知项目的名字或目录名（整词、不分大小写）。认出的路径落在已知项目里时归到那个项目，否则取它所在的
-// git 仓库根目录。只认出一个且不在群里时自动加进工作项目（见 targetOf）。
+// git 仓库根目录。只认出一个且不在群里时：给了路径或文件夹就自动加进工作项目（见 targetOf）；只提到名字就先问用户，
+// 这条消息挂起，等 bots.group.project.confirm 答复后再派（见 projectTarget）。
 package bots
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -12,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 )
 
@@ -29,8 +32,9 @@ type knownProject struct {
 	Path string `json:"path"`
 }
 
-// recognizeProjects 返回消息里认出的项目，按目录去重、保持出现顺序；目录已不存在的不算。
-func recognizeProjects(text string, atts []string, group []GroupProject, known []knownProject) []GroupProject {
+// recognizeProjects 返回消息里认出的项目，按目录去重、保持出现顺序；目录已不存在的不算。explicit 是排在前面、
+// 由路径或拖进来的文件夹认出的个数，其余只靠名字认出。
+func recognizeProjects(text string, atts []string, group []GroupProject, known []knownProject) (hits []GroupProject, explicit int) {
 	pool := slices.Clone(group)
 	for _, k := range known[:min(len(known), maxKnownProjects)] {
 		dir := strings.TrimSpace(k.Path)
@@ -42,7 +46,6 @@ func recognizeProjects(text string, atts []string, group []GroupProject, known [
 			pool = append(pool, namedProject(dir, k.ID, k.Name))
 		}
 	}
-	var hits []GroupProject
 	add := func(pr GroupProject) {
 		if slices.ContainsFunc(hits, func(x GroupProject) bool { return x.Dir == pr.Dir }) {
 			return
@@ -65,13 +68,14 @@ func recognizeProjects(text string, atts []string, group []GroupProject, known [
 			add(owningProject(pool, filepath.Clean(a)))
 		}
 	}
+	explicit = len(hits)
 	lower := lowerRunes(string(rs))
 	for _, pr := range pool {
 		if nameHit(lower, pr.Name) || nameHit(lower, filepath.Base(pr.Dir)) {
 			add(pr)
 		}
 	}
-	return hits
+	return hits, explicit
 }
 
 // maskURLs 把消息里的网址换成空格，网址里的路径和名字都不算项目。
@@ -230,6 +234,34 @@ func nameHit(text []rune, name string) bool {
 	return false
 }
 
+// PendingProject 是等用户确认要不要加进工作项目的项目：用户消息只靠名字提到了一个还不在群里的项目时，不猜也不派，
+// 先问用户。
+type PendingProject struct {
+	// Seq 是 project_suggest 那条系统提示的序号，确认时按它对上。
+	Seq int64  `json:"seq"`
+	Dir string `json:"dir"`
+	// ID、Name 与 Message（挂起的那条用户消息）只在群记录里存着，确认后据此加项目、派消息。
+	ID      string `json:"id,omitempty"`
+	Name    string `json:"name,omitempty"`
+	Message int64  `json:"message,omitempty"`
+}
+
+// projectTarget 认出用户消息 msg 要在哪个项目里干活。只靠名字认出一个不在群里的项目时不加也不派：记成待确认项先问用户，
+// 返回 ok=false；其余情况交给 targetOf，之前挂起的消息随这条新消息作废。
+func (p *botsPlugin) projectTarget(ctx context.Context, host *pluginsdk.Host, g Group, msg GroupMessage, known []knownProject) (Group, roundTarget, bool) {
+	hits, explicit := recognizeProjects(msg.Text, msg.Attachments, g.Projects, known)
+	if len(hits) == 1 && explicit == 0 && !g.hasProject(hits[0].Dir) {
+		if p.suggestProject(ctx, host, g.ID, msg, hits[0]) == nil {
+			return g, roundTarget{}, false
+		}
+		hits = nil // 记不下待确认项时照常派，不带这个项目
+	} else if g.PendingProject != nil {
+		p.setPending(ctx, host, g.ID, nil)
+	}
+	g, target := p.targetOf(ctx, host, g, hits)
+	return g, target, true
+}
+
 // targetOf 把认出的项目变成这一轮的去处：只认出一个时就在那里，它不在群里就自动加进工作项目，并在群里留一条系统提示；
 // 认出多个时不猜，交给拍档先问。
 func (p *botsPlugin) targetOf(ctx context.Context, host *pluginsdk.Host, g Group, hits []GroupProject) (Group, roundTarget) {
@@ -254,8 +286,88 @@ func (p *botsPlugin) targetOf(ctx context.Context, host *pluginsdk.Host, g Group
 		return g, roundTarget{dir: hit.Dir}
 	}
 	if added {
-		_, _ = p.postMessage(ctx, host, g.ID, GroupMessage{Author: AuthorSystem, Notice: NoticeProjectAdded, Project: hit.Dir, At: time.Now().UnixMilli()})
-		p.notifyChanged(ctx, host, "")
+		p.projectAdded(ctx, host, g.ID, hit.Dir)
 	}
 	return next, roundTarget{dir: hit.Dir}
+}
+
+// projectAdded 在群里留一条「已加入工作项目」的系统提示，并通知界面重读群记录。
+func (p *botsPlugin) projectAdded(ctx context.Context, host *pluginsdk.Host, groupID, dir string) {
+	_, _ = p.postMessage(ctx, host, groupID, GroupMessage{Author: AuthorSystem, Notice: NoticeProjectAdded, Project: dir, At: time.Now().UnixMilli()})
+	p.notifyChanged(ctx, host, "")
+}
+
+// suggestProject 在群里留一条 project_suggest 提示，把项目 pr 记成待确认项，用户消息 msg 先挂起。
+func (p *botsPlugin) suggestProject(ctx context.Context, host *pluginsdk.Host, groupID string, msg GroupMessage, pr GroupProject) error {
+	note, err := p.postMessage(ctx, host, groupID, GroupMessage{
+		Author: AuthorSystem, Notice: NoticeProjectSuggest, Project: pr.Dir, ReplyTo: msg.Seq, At: time.Now().UnixMilli(),
+	})
+	if err != nil {
+		return err
+	}
+	return p.setPending(ctx, host, groupID, &PendingProject{Seq: note.Seq, Dir: pr.Dir, ID: pr.ID, Name: pr.Name, Message: msg.Seq})
+}
+
+// setPending 换掉群的待确认项（nil 表示清掉），并通知界面重读群记录。
+func (p *botsPlugin) setPending(ctx context.Context, host *pluginsdk.Host, groupID string, pend *PendingProject) error {
+	_, err := p.mutateGroup(ctx, host, groupID, func(g *Group) error {
+		g.PendingProject = pend
+		return nil
+	})
+	if err == nil {
+		p.notifyChanged(ctx, host, "")
+	}
+	return err
+}
+
+type confirmArgs struct {
+	ID     string `json:"id"`
+	Seq    int64  `json:"seq"`
+	Accept bool   `json:"accept"`
+}
+
+// rpcGroupProjectConfirm 回应待确认的项目：accept 时把它加进工作项目，挂起的消息派到那里；否则照常派、不带这个项目。
+// 两种都清掉待确认项；seq 对不上当前的待确认项时报参数错。
+func (p *botsPlugin) rpcGroupProjectConfirm(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (map[string]bool, error) {
+	var in confirmArgs
+	if err := decodeArgs(raw, &in); err != nil {
+		return nil, err
+	}
+	_, bots, err := p.readGroup(ctx, host, strings.TrimSpace(in.ID))
+	if err != nil {
+		return nil, err
+	}
+	var pend PendingProject
+	added := false
+	g, err := p.mutateGroup(ctx, host, strings.TrimSpace(in.ID), func(g *Group) error {
+		if g.PendingProject == nil || g.PendingProject.Seq != in.Seq {
+			return invalid("no pending project with this seq")
+		}
+		pend, g.PendingProject = *g.PendingProject, nil
+		if in.Accept && !g.hasProject(pend.Dir) && len(g.Projects) < maxGroupProjects {
+			g.Projects, added = append(g.Projects, namedProject(pend.Dir, pend.ID, pend.Name)), true
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if added {
+		p.projectAdded(ctx, host, g.ID, pend.Dir)
+	} else {
+		p.notifyChanged(ctx, host, "")
+	}
+	msgs, err := p.readLog(g.ID, pend.Message-1, 0)
+	if err != nil {
+		return nil, err
+	}
+	if len(msgs) == 0 || msgs[0].Seq != pend.Message {
+		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "message not found")
+	}
+	target := roundTarget{}
+	if in.Accept {
+		target.dir = pend.Dir
+	}
+	p.dispatch(ctx, host, g, bots, msgs[0], target)
+	return map[string]bool{"ok": true}, nil
 }

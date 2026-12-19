@@ -180,7 +180,7 @@ func (g Group) place(botID string, t roundTarget) jobPlace {
 
 // relayPlace 定下接力的成员在哪干活：回复里点名了群里唯一一个项目就去那里，否则跟着交棒的成员留在同一处。
 func (g Group) relayPlace(text, dir string) jobPlace {
-	if hits := recognizeProjects(text, nil, g.Projects, nil); len(hits) == 1 && g.hasProject(hits[0].Dir) {
+	if hits, _ := recognizeProjects(text, nil, g.Projects, nil); len(hits) == 1 && g.hasProject(hits[0].Dir) {
 		return jobPlace{dir: hits[0].Dir}
 	}
 	return jobPlace{dir: dir}
