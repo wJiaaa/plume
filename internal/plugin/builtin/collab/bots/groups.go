@@ -306,7 +306,7 @@ func (p *botsPlugin) rpcGroupCreate(ctx context.Context, host *pluginsdk.Host, r
 	if err != nil {
 		return nil, err
 	}
-	members, err := p.launchMembers(ctx, host, name, ids, bots)
+	members, err := p.launchMembers(ctx, host, id, name, ids, bots)
 	if err != nil {
 		return nil, err
 	}
@@ -328,9 +328,9 @@ func (p *botsPlugin) rpcGroupCreate(ctx context.Context, host *pluginsdk.Host, r
 	return map[string]Group{"group": g}, nil
 }
 
-// launchMembers 为各成员在拍档自己的目录里新建群内会话，用该成员自己的模型，身份由那里的 PLUME.md 带上；
-// 项目里的会话等第一次在项目里干活时再开。
-func (p *botsPlugin) launchMembers(ctx context.Context, host *pluginsdk.Host, group string, ids []string, bots []Bot) ([]GroupMember, error) {
+// launchMembers 为各成员在拍档自己的目录里新建群内会话，用该成员自己的模型，身份由那里的 PLUME.md 带上，
+// 与群里其他拍档共用批准共享域；项目里的会话等第一次在项目里干活时再开。
+func (p *botsPlugin) launchMembers(ctx context.Context, host *pluginsdk.Host, groupID, group string, ids []string, bots []Bot) ([]GroupMember, error) {
 	if p.homeRoot == "" {
 		return nil, errHomeUnavailable()
 	}
@@ -342,6 +342,7 @@ func (p *botsPlugin) launchMembers(ctx context.Context, host *pluginsdk.Host, gr
 			var res pluginapi.SubsessionLaunchResponse
 			res, err = host.Subsessions().Launch(ctx, pluginapi.SubsessionLaunchRequest{
 				CWD: home, Owner: SessionOwnerID, Title: group + " · " + b.Name, Model: b.Model, ToolDenylist: []string{learnToolName},
+				ApprovalScope: groupApprovalScope(groupID),
 			})
 			if err == nil && strings.TrimSpace(res.SessionID) == "" {
 				err = pluginapi.NewError(pluginapi.CodeInvalidResult, "launch returned empty session id")
@@ -429,7 +430,7 @@ func (p *botsPlugin) launchFresh(ctx context.Context, host *pluginsdk.Host, memb
 			fresh = append(fresh, id)
 		}
 	}
-	return p.launchMembers(ctx, host, cur.Name, fresh, bots)
+	return p.launchMembers(ctx, host, cur.ID, cur.Name, fresh, bots)
 }
 
 // apply 校验并写入补丁；成员列表按补丁顺序重排，沿用已有成员的会话与进度。

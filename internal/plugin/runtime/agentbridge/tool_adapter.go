@@ -155,6 +155,7 @@ func (t *externalTool) Execute(ctx context.Context, tc *agent.ToolContext, input
 	}
 
 	call := buildToolCall(callID, t.def.Name, tc, input)
+	call.ApprovalScope = sessionApprovalScope(ctx, tc)
 	onProgress := func(p pluginapi.ToolProgress) {
 		if tc == nil {
 			return
@@ -190,6 +191,19 @@ func buildToolCall(callID, localName string, tc *agent.ToolContext, input json.R
 		call.PermissionMode = string(tc.Permission)
 	}
 	return call
+}
+
+// sessionApprovalScope 取会话上记的批准共享域（插件开会话时给的），工具调用带上它，同一域里的会话可以共用批准过的东西；
+// 读不到会话时不带，插件照旧按会话单独批准。宿主只把它发给内置插件（见 plugin/host 的工具分发）。
+func sessionApprovalScope(ctx context.Context, tc *agent.ToolContext) string {
+	if tc == nil || tc.Store == nil || tc.SessionID == "" {
+		return ""
+	}
+	sum, err := tc.Store.Get(ctx, tc.SessionID)
+	if err != nil {
+		return ""
+	}
+	return sum.ApprovalScope
 }
 
 func resolveCallID(tc *agent.ToolContext) string {

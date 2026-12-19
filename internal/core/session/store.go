@@ -83,6 +83,9 @@ type Summary struct {
 	MessageCount    int              `json:"messageCount,omitempty"`
 	// PermissionMode 是插件启动这个会话时给它定的权限档位（如拍档自己设的权限）：每轮与全局权限取更严的，只收紧不放宽。
 	PermissionMode string `json:"permissionMode,omitempty"`
+	// ApprovalScope 是插件启动这个会话时给的批准共享域（已加上发起插件的 ID），会话里每次工具调用都带着它，
+	// 同一域里的会话可以共用批准过的东西（如同一个拍档群共用批准过的网站）。
+	ApprovalScope string `json:"approvalScope,omitempty"`
 	// CreatedAt、UpdatedAt 是 Unix 毫秒。
 	CreatedAt int64 `json:"createdAt"`
 	UpdatedAt int64 `json:"updatedAt"`
@@ -271,6 +274,7 @@ type CreateOptions struct {
 	RequireWorktree            bool
 	AllowReportWithoutToolCall bool
 	PermissionMode             string
+	ApprovalScope              string
 }
 
 // Store 是一个基于 L0 sqlitedb 双句柄 WAL 引擎的会话库，可在任意 goroutine 中安全并发使用：
@@ -415,6 +419,7 @@ func (s *Store) CreateWithOptions(ctx context.Context, opts CreateOptions) (Summ
 			IsolatedContext: opts.IsolatedContext,
 			RequireWorktree: opts.RequireWorktree,
 			PermissionMode:  strings.TrimSpace(opts.PermissionMode),
+			ApprovalScope:   strings.TrimSpace(opts.ApprovalScope),
 			PinModel:        opts.PinModel,
 			Model:           strings.TrimSpace(opts.Model),
 			ThinkingEffort:  strings.TrimSpace(opts.ThinkingEffort),

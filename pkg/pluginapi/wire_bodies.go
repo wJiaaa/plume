@@ -124,7 +124,7 @@ func DecodeCancelBody(raw json.RawMessage) (CancelBody, error) {
 // DecodeToolCall 严格解码 v2 tool.call 请求载荷。
 func DecodeToolCall(raw json.RawMessage) (ToolCall, error) {
 	req := []string{"callId", "tool", "input"}
-	opt := []string{"sessionId", "cwd", "readOnly", "permissionMode", "shell"}
+	opt := []string{"sessionId", "cwd", "readOnly", "permissionMode", "shell", "approvalScope"}
 	root, err := parseWireObject(raw, CodeProtocolError, "tool.call", req, opt)
 	if err != nil {
 		return ToolCall{}, err
@@ -137,7 +137,7 @@ func DecodeToolCall(raw json.RawMessage) (ToolCall, error) {
 	tc := ToolCall{
 		CallID: callID, Tool: r.ReqStr("tool"), SessionID: r.OptStr("sessionId"),
 		CWD: r.OptStr("cwd"), ReadOnly: r.OptBool("readOnly"),
-		PermissionMode: r.OptStr("permissionMode"), Shell: r.OptStr("shell"),
+		PermissionMode: r.OptStr("permissionMode"), Shell: r.OptStr("shell"), ApprovalScope: r.OptStr("approvalScope"),
 		Input: r.RawMax("input", true, true, MaxPayloadBytes),
 	}
 	if r.Err != nil {

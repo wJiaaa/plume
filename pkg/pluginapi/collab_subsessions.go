@@ -283,6 +283,10 @@ type SubsessionLaunchRequest struct {
 	// 每轮和全局权限取更严的作为会话基础档位，项目配置照旧可以再收紧；空值或不认识的值按没给处理，绝不因此放宽。
 	// 使用方：拍档插件按拍档自己设的档位填。
 	PermissionMode string `json:"permissionMode,omitempty"`
+	// ApprovalScope 是这个会话的批准共享域，可选，最长 128 字节。宿主加上发起插件的 ID 记在会话上，此后会话里的每次工具调用
+	// 都带着它（见 ToolCall.ApprovalScope），同一域里一个会话批准过的东西，其他会话可以不再问；空值表示不和别的会话共享。
+	// 使用方：拍档插件按群填（同一个群的拍档共用），浏览器插件据此共享批准过的网站。
+	ApprovalScope string `json:"approvalScope,omitempty"`
 }
 
 // SubsessionLaunchResponse 描述原子派生子会话或关联会话成功后的会话标识、工作树元信息与可选任务快照（sessions.subsession/launch）。

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -16,6 +17,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 )
 
@@ -642,5 +644,41 @@ func TestMapToolResultMediaSessionURIAndUneventful(t *testing.T) {
 	normalOut := mapToolResult(pluginapi.ToolResult{Content: "eventful", Uneventful: false})
 	if normalOut.SkipRepetition {
 		t.Fatal("expected Uneventful=false to keep SkipRepetition=false")
+	}
+}
+
+// TestExternalToolCarriesSessionApprovalScope 验证工具调用带上会话上记的批准共享域，没记的会话不带。
+func TestExternalToolCarriesSessionApprovalScope(t *testing.T) {
+	ctx := context.Background()
+	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	scoped, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "成员", ApprovalScope: "plume.bots/bots:g1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "普通"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	invoker := &fakeInvoker{fn: func(_ context.Context, _ string, call pluginapi.ToolCall, _ func(pluginapi.ToolProgress)) (pluginapi.ToolResult, error) {
+		got = append(got, call.ApprovalScope)
+		return pluginapi.ToolResult{Content: "ok"}, nil
+	}}
+	reg := agent.NewRegistry()
+	bridge := New(reg, invoker, newFakeBinder())
+	bridge.SyncPluginTools("plume.browser", []pluginapi.ToolDef{{Name: "browser_open", Description: "open", InputSchema: json.RawMessage(`{"type":"object"}`)}})
+	for _, sid := range []string{scoped.ID, plain.ID} {
+		tool, ok := reg.LookupFor(sid, "plume.browser/browser_open", bridge.ToolFilter())
+		if !ok {
+			t.Fatal("tool not found")
+		}
+		tool.Execute(ctx, &agent.ToolContext{SessionID: sid, Store: store}, json.RawMessage(`{}`))
+	}
+	if !slices.Equal(got, []string{"plume.bots/bots:g1", ""}) {
+		t.Fatalf("工具调用应带上会话的批准共享域：%q", got)
 	}
 }

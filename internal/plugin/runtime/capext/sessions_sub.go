@@ -133,6 +133,9 @@ func (h *sessionHandler) handleSubsession(ctx context.Context, req capgate.Reque
 	}
 }
 
+// maxApprovalScopeBytes 是插件给的批准共享域的长度上限（不含宿主加的插件 ID 前缀）。
+const maxApprovalScopeBytes = 128
+
 func (h *sessionHandler) collabSubLaunch(ctx context.Context, ops CollabSubsessionOps, req capgate.Request) (json.RawMessage, error) {
 	var in pluginapi.SubsessionLaunchRequest
 	if err := DecodePayload(req.Payload, &in); err != nil {
@@ -142,6 +145,13 @@ func (h *sessionHandler) collabSubLaunch(ctx context.Context, ops CollabSubsessi
 	ctx, in, scopeErr = prepareScopedLaunch(ctx, req.Caller, in)
 	if scopeErr != nil {
 		return nil, scopeErr
+	}
+	// 批准共享域按发起插件分开：别的插件填同一个名字，也蹭不到这个插件的会话里批准过的东西。
+	if scope := strings.TrimSpace(in.ApprovalScope); scope != "" {
+		if len(scope) > maxApprovalScopeBytes || req.Caller.PluginID == "" {
+			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid approvalScope")
+		}
+		in.ApprovalScope = req.Caller.PluginID + "/" + scope
 	}
 	if strings.TrimSpace(in.Steward) != "" {
 		if req.Caller.Manage != pluginapi.StewardManageSessions || !hasCapability(req.Caller, pluginapi.CapSessionManage) {

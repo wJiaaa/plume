@@ -190,3 +190,22 @@ func TestGroupProjectSessionCarriesPartnerPermission(t *testing.T) {
 		t.Fatalf("每轮应带拍档当时的档位：A=%q B=%q", aPerms, bPerms)
 	}
 }
+
+// TestGroupSessionsShareApprovalScope 验证群里拍档的会话（自己目录里的和项目里的）都带上这个群的批准共享域，
+// 同一个群的拍档共用批准过的网站，不同群互不相通。
+func TestGroupSessionsShareApprovalScope(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	base := len(launched(env))
+	g := createGroupWith(t, env, "攻关", []map[string]any{{"dir": t.TempDir(), "name": "notes"}}, "A", "B")
+	env.send(g, "@A 去 notes 看看")
+	env.fake.finish(env.fake.awaitStart(t), "好")
+	got := launched(env)[base:]
+	if len(got) != 3 {
+		t.Fatalf("应开两位的群内会话和 A 的项目会话：%d 个", len(got))
+	}
+	for _, l := range got {
+		if l.ApprovalScope != "bots:"+g.ID {
+			t.Fatalf("%s 应带上群的批准共享域，got=%q", l.Title, l.ApprovalScope)
+		}
+	}
+}

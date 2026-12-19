@@ -207,6 +207,9 @@ func (g Group) relayPlace(text, dir string) jobPlace {
 	return jobPlace{dir: dir}
 }
 
+// groupApprovalScope 是群里拍档会话共用的批准共享域：同一个群的拍档共用批准过的东西（如打开过的网站），不同群互不相通。
+func groupApprovalScope(groupID string) string { return "bots:" + groupID }
+
 // seatPermission 是项目会话交给宿主的权限档位。跟随全局时给 full，表示拍档自己不加限制：宿主和全局取更严的就等于全局，
 // 拍档从收紧改回跟随，下一轮也能跟着放回去（不给的话宿主保留上次记下的档位）。
 func seatPermission(b Bot) string {
@@ -229,7 +232,7 @@ func (p *botsPlugin) openSeat(ctx context.Context, host *pluginsdk.Host, g Group
 	res, err := host.Subsessions().Launch(ctx, pluginapi.SubsessionLaunchRequest{
 		CWD: pr.Dir, ProjectID: pr.ID, Owner: SessionOwnerID, Title: g.Name + " · " + b.Name + " · " + pr.Name,
 		Model: b.Model, ToolDenylist: []string{learnToolName}, SystemPromptAppend: brief,
-		UseWorktree: isolate, RunWorktreeInit: isolate, PermissionMode: seatPermission(b),
+		UseWorktree: isolate, RunWorktreeInit: isolate, PermissionMode: seatPermission(b), ApprovalScope: groupApprovalScope(g.ID),
 	})
 	sid := strings.TrimSpace(res.SessionID)
 	if err == nil && sid == "" {

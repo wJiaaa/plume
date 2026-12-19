@@ -86,10 +86,11 @@ func main() {
 			}
 		}
 		out, err := json.Marshal(map[string]any{
-			"text":    in.Text,
-			"pid":     os.Getpid(),
-			"hooks":   hookCount.Load(),
-			"actions": actionCount.Load(),
+			"text":          in.Text,
+			"pid":           os.Getpid(),
+			"hooks":         hookCount.Load(),
+			"actions":       actionCount.Load(),
+			"approvalScope": run.Call.ApprovalScope,
 		})
 		if err != nil {
 			return pluginapi.ToolResult{}, err

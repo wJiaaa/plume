@@ -8,6 +8,7 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -1053,5 +1054,42 @@ func TestCollabSubsessionReportListsLastTurnChangedFiles(t *testing.T) {
 	}
 	if want := []string{"b.go", "c.go", "d.go"}; !slices.Equal(resp.ChangedFiles, want) || resp.ResultText != "改好了" {
 		t.Fatalf("changed=%q result=%q, want changed=%q result=改好了", resp.ChangedFiles, resp.ResultText, want)
+	}
+}
+
+// TestCollabSubsessionLaunchRecordsApprovalScope 验证插件开会话时给的批准共享域加上发起插件的 ID 记在会话上：
+// 两个插件填同一个名字也互不相通；不给就不记；太长的拒绝。
+func TestCollabSubsessionLaunchRecordsApprovalScope(t *testing.T) {
+	ctx := context.Background()
+	store := openTestSessionStore(t)
+	router := capimpl.New(capimpl.Config{})
+	RegisterAll(router, Deps{Store: store, CollabSubsessionOps: NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{Store: store})})
+	launch := func(plugin, scope string) (string, error) {
+		raw, err := invokeSess(t, router, testSessCaller(plugin), pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionLaunch, "",
+			pluginapi.SubsessionLaunchRequest{CWD: "/repo/app", Owner: plugin, Title: "成员", ApprovalScope: scope})
+		if err != nil {
+			return "", err
+		}
+		var res pluginapi.SubsessionLaunchResponse
+		if err := json.Unmarshal(raw, &res); err != nil {
+			t.Fatalf("decode launch: %v", err)
+		}
+		sum, err := store.Get(ctx, res.SessionID)
+		if err != nil {
+			t.Fatalf("get session: %v", err)
+		}
+		return sum.ApprovalScope, nil
+	}
+	for _, tc := range []struct{ plugin, scope, want string }{
+		{"plume.bots", " bots:g1 ", "plume.bots/bots:g1"},
+		{"plume.subagents", "bots:g1", "plume.subagents/bots:g1"},
+		{"plume.bots", "", ""},
+	} {
+		if got, err := launch(tc.plugin, tc.scope); err != nil || got != tc.want {
+			t.Fatalf("%s 给 %q：got=%q err=%v，want %q", tc.plugin, tc.scope, got, err, tc.want)
+		}
+	}
+	if _, err := launch("plume.bots", strings.Repeat("x", maxApprovalScopeBytes+1)); err == nil {
+		t.Fatal("太长的批准共享域应拒绝")
 	}
 }

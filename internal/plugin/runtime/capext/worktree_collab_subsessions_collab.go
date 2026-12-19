@@ -436,7 +436,7 @@ func normalizeLaunchRequest(req pluginapi.SubsessionLaunchRequest) (pluginapi.Su
 		&req.ParentSessionID, &req.ProjectID, &req.CWD, &req.Owner, &req.Kind, &req.Title, &req.Name,
 		&req.Prompt, &req.Model, &req.ThinkingEffort, &req.ForkFromSessionID, &req.WorktreeBranch,
 		&req.WorktreeBase, &req.OriginLabel, &req.CallIn, &req.Role, &req.SystemPromptAppend,
-		&req.TaskID, &req.ToolCallID, &req.Description, &req.Steward,
+		&req.TaskID, &req.ToolCallID, &req.Description, &req.Steward, &req.ApprovalScope,
 	} {
 		*f = strings.TrimSpace(*f)
 	}
