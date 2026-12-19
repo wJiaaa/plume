@@ -24,7 +24,8 @@ type turnInput struct {
 	history []GroupMessage // self 上次发言之后、trigger 之前的群消息
 	trigger GroupMessage
 	team    teamView // 团队上下文，见 team.go
-	brief   string   // 非空时是成员会话手里已过时的身份与记忆的最新版，见 project.go
+	place   jobPlace // 这次在哪干活，以及要它先问的候选项目
+	brief   string   // 非空时是项目会话手里已过时的身份说明的最新版，见 project.go
 }
 
 func (in turnInput) english() bool {
@@ -32,11 +33,11 @@ func (in turnInput) english() bool {
 }
 
 func (in turnInput) authorName(author string) string {
-	if author == AuthorUser {
-		if in.english() {
-			return "User"
-		}
-		return "用户"
+	switch author {
+	case AuthorUser:
+		return pick(in.english(), "User", "用户")
+	case AuthorSystem:
+		return pick(in.english(), "System", "系统")
 	}
 	if i := indexOfBot(in.bots, author); i >= 0 {
 		return in.bots[i].Name
@@ -47,8 +48,20 @@ func (in turnInput) authorName(author string) string {
 	return "已移出的成员"
 }
 
+// textOf 是消息给成员看的正文：系统提示按种类写成一句话。
+func (in turnInput) textOf(m GroupMessage) string {
+	if m.Author != AuthorSystem {
+		return m.Text
+	}
+	pr, _ := in.group.project(m.Project)
+	if m.Notice == NoticeProjectAdded {
+		return fmt.Sprintf(pick(in.english(), "Added work project: %s (%s)", "已加入工作项目：%s（%s）"), pr.Name, pr.Dir)
+	}
+	return m.Text
+}
+
 func (in turnInput) signed(m GroupMessage, limit int) string {
-	line := fmt.Sprintf("【%s】%s", in.authorName(m.Author), clipRunes(m.Text, limit))
+	line := fmt.Sprintf("【%s】%s", in.authorName(m.Author), clipRunes(in.textOf(m), limit))
 	if len(m.Attachments) == 0 {
 		return line
 	}

@@ -138,7 +138,7 @@ func (p *botsPlugin) rpcGroupRetry(ctx context.Context, host *pluginsdk.Host, ra
 	round := rt.restoreRoundLocked(g, msgs, miss.Round, plans[miss.Round])
 	// 用户亲手点的重试：这一轮之前被停过也重新放行接力。
 	round.stopped = false
-	rt.enqueueLocked(round, g, miss.Author, miss.ReplyTo, miss.By)
+	rt.enqueueLocked(round, g, miss.Author, miss.ReplyTo, miss.By, jobPlace{dir: miss.Project})
 	rt.trimRoundsLocked()
 	p.mu.Unlock()
 	p.pump(g.ID)
