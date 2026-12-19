@@ -30,9 +30,17 @@ type groupConv struct {
 	sendErr *ui.Signal[string]
 	// detail 是回复进度面板里正在看完整过程的回复 ID；0 表示列表。消息流里「等你确认」也会跳到这里。
 	detail *ui.Signal[int64]
+	// pending 是等用户回答的项目询问，随群状态一起刷新；Seq 为 0 表示没有。
+	pending pendingProject
 }
 
 func (c *groupConv) bump() { c.rev.Set(c.rev.Peek() + 1) }
+
+// asking 报告序号为 seq 的项目询问是否还在等用户回答。
+func (c *groupConv) asking(seq int64) bool {
+	_ = c.rev.Get()
+	return c.pending.Seq == seq
+}
 
 // judging 返回正在判断最新一条消息该谁回复的群主；没在判断时返回 false。
 func (c *groupConv) judging() (string, bool) {
@@ -259,6 +267,10 @@ func (ws *botsWorkspace) loadState(c *groupConv) {
 		}
 		if err == nil {
 			c.rounds, c.active = res.Rounds, res.Active
+			c.pending = pendingProject{}
+			if res.PendingProject != nil {
+				c.pending = *res.PendingProject
+			}
 			c.bump()
 		}
 		if c.sPending {
@@ -283,6 +295,38 @@ func (ws *botsWorkspace) knownProjects() []knownProject {
 		out = append(out, knownProject{ID: pj.ID, Name: pj.Name, Path: pj.Path})
 	}
 	return out
+}
+
+// confirmProject 回答「要把 X 加进工作项目吗」：accept 时插件把它加进列表，再把挂起的那条消息派过去；否则照常派活。
+// 先收起按钮防止连点，失败时重读群状态把按钮放回来。
+func (ws *botsWorkspace) confirmProject(c *groupConv, seq int64, accept bool) {
+	if c.pending.Seq != seq {
+		return
+	}
+	c.pending = pendingProject{}
+	c.bump()
+	args := map[string]any{"id": c.gid, "seq": seq, "accept": accept}
+	callRPC(ws.rpcView(), rpcGroupProjectConfirm, args, func(_ json.RawMessage, err error) {
+		if ws.convs[c.gid] != c {
+			return
+		}
+		if err != nil {
+			c.sendErr.Set(err.Error())
+		}
+		ws.refreshConv(c)
+	})
+}
+
+// projectName 是项目在群里显示的名字：群项目、Plume 里的项目、目录名依次退。
+func (ws *botsWorkspace) projectName(gid, dir string) string {
+	g, _ := ws.groupByID(gid)
+	known := ws.deps.projects()
+	for _, pj := range g.Projects {
+		if pj.Dir == dir {
+			return projectTitle(pj, known)
+		}
+	}
+	return projectTitle(groupProject{Dir: dir}, known)
 }
 
 // send 发出草稿；成功后清空草稿，失败时保留草稿并给出原因。

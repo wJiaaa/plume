@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -23,12 +24,15 @@ type groupFake struct {
 	active  map[string]bool
 	nextG   int
 	nextJob int64
+	// pending 是各群等用户回答的「要把 X 加进工作项目吗」。
+	pending map[string]pendingProject
 }
 
 func newGroupFake(seed ...groupRecord) *groupFake {
 	return &groupFake{
 		groups: append([]groupRecord(nil), seed...),
 		msgs:   map[string][]groupMessage{}, rounds: map[string][]replyRound{}, active: map[string]bool{},
+		pending: map[string]pendingProject{},
 	}
 }
 
@@ -73,6 +77,7 @@ type groupReq struct {
 	Members []string `json:"members"`
 	Owner   string   `json:"owner"`
 	Seq     int64    `json:"seq"`
+	Accept  bool     `json:"accept"`
 }
 
 func (g *groupFake) dispatch(b *fakeBridge, method string, raw json.RawMessage) (json.RawMessage, error, bool) {
@@ -124,8 +129,14 @@ func (g *groupFake) dispatch(b *fakeBridge, method string, raw json.RawMessage) 
 	case rpcGroupRetry:
 		return g.retry(b, req.ID, req.Seq)
 	case rpcGroupState:
-		res, err := json.Marshal(stateResult{Rounds: g.rounds[req.ID], Active: g.active[req.ID]})
+		st := stateResult{Rounds: g.rounds[req.ID], Active: g.active[req.ID]}
+		if pp, ok := g.pending[req.ID]; ok {
+			st.PendingProject = &pp
+		}
+		res, err := json.Marshal(st)
 		return res, err, true
+	case rpcGroupProjectConfirm:
+		return g.confirmProject(i, req)
 	case rpcGroupRoute:
 		if i < 0 {
 			return nil, errors.New("not found"), true
@@ -160,6 +171,21 @@ func (g *groupFake) apply(rec *groupRecord, p groupPatch) {
 	if p.Projects != nil {
 		rec.Projects = slices.Clone(*p.Projects)
 	}
+}
+
+// confirmProject 模拟插件回答项目询问：同意时加进列表并留一条「已加入」提示；两种回答都清掉待确认项。
+func (g *groupFake) confirmProject(i int, req groupReq) (json.RawMessage, error, bool) {
+	pp, ok := g.pending[req.ID]
+	if i < 0 || !ok || pp.Seq != req.Seq {
+		return nil, errors.New("no pending project"), true
+	}
+	delete(g.pending, req.ID)
+	if req.Accept {
+		g.groups[i].Projects = append(g.groups[i].Projects, groupProject{Dir: pp.Dir, Name: filepath.Base(pp.Dir)})
+		msgs := g.msgs[req.ID]
+		g.msgs[req.ID] = append(msgs, groupMessage{Seq: msgs[len(msgs)-1].Seq + 1, Author: authorSystem, Notice: noticeProjectAdded, Project: pp.Dir})
+	}
+	return json.RawMessage(`{"ok":true}`), nil, true
 }
 
 func (g *groupFake) send(b *fakeBridge, i int, text string) (json.RawMessage, error, bool) {

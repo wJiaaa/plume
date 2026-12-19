@@ -196,11 +196,51 @@ func (t *timeline) buildMessage(seq int64) {
 	if !ok {
 		return
 	}
-	if m.Author == authorUser {
+	switch m.Author {
+	case authorUser:
 		t.buildUserBubble(m)
+	case authorSystem:
+		t.buildNotice(m)
+	default:
+		t.buildReply(m)
+	}
+}
+
+// buildNotice 渲染插件的系统提示：居中一行淡色字。「要把 X 加进工作项目吗」还在等回答时，下面给「加入」「不用」两个按钮。
+func (t *timeline) buildNotice(m groupMessage) {
+	r := theme.Reader()
+	ws, c, key := t.p.ws, t.c, t.msgKey(m.Seq)
+	name := func() string { return ws.projectName(c.gid, m.Project) }
+	var text func() string
+	switch m.Notice {
+	case noticeProjectAdded:
+		text = func() string { return locales.BotsNoticeProjectAdded(name()) }
+	case noticeProjectSuggest:
+		text = func() string { return locales.BotsNoticeProjectSuggest(name()) }
+	default:
 		return
 	}
-	t.buildReply(m)
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Align(s.Center), s.GapY(theme.Space8), s.Padding(theme.Space4, 0)).Children(func() {
+		ui.Text(text).Style(
+			s.FontSize(theme.FontLabel), s.TextAlign(s.Center),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		)
+		if m.Notice != noticeProjectSuggest {
+			return
+		}
+		ui.Show(func() bool { return c.asking(m.Seq) }, func() {
+			ui.Row().Key(key+"-acts").Style(s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+				action.Button(action.ButtonSpec{
+					Key: key + "-accept", Label: locales.BotsNoticeProjectAccept, Tone: action.TonePrimary, Size: action.SizeSM,
+					OnClick: func() { ws.confirmProject(c, m.Seq, true) },
+				})
+				action.Button(action.ButtonSpec{
+					Key: key + "-decline", Label: locales.BotsNoticeProjectDecline, Tone: action.ToneOutline, Size: action.SizeSM,
+					OnClick: func() { ws.confirmProject(c, m.Seq, false) },
+				})
+			})
+		})
+	})
 }
 
 func (t *timeline) buildUserBubble(m groupMessage) {
@@ -252,6 +292,12 @@ func (t *timeline) buildReply(m groupMessage) {
 					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 				)
+				if m.Project != "" {
+					ui.Text(func() string { return "· " + ws.projectName(t.c.gid, m.Project) }).Key(key+"-project").Style(
+						s.FontSize(theme.FontLabel), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					)
+				}
 				if m.By != "" && m.By != authorUser {
 					ui.Text(func() string { return locales.BotsRelayFrom(ws.botName(m.By)) }).Style(
 						s.FontSize(theme.FontLabel), s.SingleLine(true),

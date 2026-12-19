@@ -51266,3 +51266,51 @@ func BotsGroupProjectHint() string {
 func (msgs Messages) BotsGroupProjectHint() string {
 	return Catalog.Format(msgs.locale, "botsGroupProjectHint", nil)
 }
+
+// BotsNoticeProjectAdded says "已加入工作项目：{name}"
+// in the language the app shows.
+func BotsNoticeProjectAdded(name string) string {
+	return Catalog.Say("botsNoticeProjectAdded", map[string]any{"name": name})
+}
+
+// BotsNoticeProjectAdded says "已加入工作项目：{name}"
+// in the language of msgs.
+func (msgs Messages) BotsNoticeProjectAdded(name string) string {
+	return Catalog.Format(msgs.locale, "botsNoticeProjectAdded", map[string]any{"name": name})
+}
+
+// BotsNoticeProjectSuggest says "要把「{name}」加进工作项目吗？"
+// in the language the app shows.
+func BotsNoticeProjectSuggest(name string) string {
+	return Catalog.Say("botsNoticeProjectSuggest", map[string]any{"name": name})
+}
+
+// BotsNoticeProjectSuggest says "要把「{name}」加进工作项目吗？"
+// in the language of msgs.
+func (msgs Messages) BotsNoticeProjectSuggest(name string) string {
+	return Catalog.Format(msgs.locale, "botsNoticeProjectSuggest", map[string]any{"name": name})
+}
+
+// BotsNoticeProjectAccept says "加入"
+// in the language the app shows.
+func BotsNoticeProjectAccept() string {
+	return Catalog.Say("botsNoticeProjectAccept", nil)
+}
+
+// BotsNoticeProjectAccept says "加入"
+// in the language of msgs.
+func (msgs Messages) BotsNoticeProjectAccept() string {
+	return Catalog.Format(msgs.locale, "botsNoticeProjectAccept", nil)
+}
+
+// BotsNoticeProjectDecline says "不用"
+// in the language the app shows.
+func BotsNoticeProjectDecline() string {
+	return Catalog.Say("botsNoticeProjectDecline", nil)
+}
+
+// BotsNoticeProjectDecline says "不用"
+// in the language of msgs.
+func (msgs Messages) BotsNoticeProjectDecline() string {
+	return Catalog.Format(msgs.locale, "botsNoticeProjectDecline", nil)
+}
