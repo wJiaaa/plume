@@ -1,5 +1,6 @@
-// bots_group_turn_tools_test.go 在真实壳里验收群里回复完的消息也照主对话列出那一轮的工具卡片：小猫先后接两件事，每轮先跑
-// 一条命令再回复，两条回复各自只列自己那一轮的命令（卡片上显示命令的说明）。再把小猫的会话从内存里卸掉（相当于重启后还没载入），换个群再回来，
+// bots_group_turn_tools_test.go 在真实壳里验收群里回复中和回复完的消息都照主对话列出那一轮的工具卡片：小猫先后接两件事，
+// 每轮先跑一条命令再回复。第一件是小猫头一回在项目里干活，开工时会话还没开，回复中的那一行要跟到新开的会话上列出命令卡片；
+// 两条回复完的消息各自只列自己那一轮的命令（卡片上显示命令的说明）。再把小猫的会话从内存里卸掉（相当于重启后还没载入），换个群再回来，
 // 宿主在后台载入会话历史，两条回复的工具卡片照样回来。
 package shell
 
@@ -49,9 +50,10 @@ func TestBotsGroupFinishedRepliesKeepTurnTools(t *testing.T) {
 	bash := func(id, cmd, desc string) llm.Content {
 		return llm.Content{Type: "tool_use", ID: id, Name: "bash", Input: json.RawMessage(`{"command":"` + cmd + `","description":"` + desc + `"}`)}
 	}
+	hold := make(chan struct{})
 	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
 		return &botsTurnScript{turns: []botsTurnStep{
-			{when: "第一件事", tool: bash("tc-1", "echo first-turn", "第一轮的命令"), final: "第一件做完了"},
+			{when: "第一件事", tool: bash("tc-1", "echo first-turn", "第一轮的命令"), final: "第一件做完了", hold: hold},
 			{when: "第二件事", tool: bash("tc-2", "echo second-turn", "第二轮的命令"), final: "第二件做完了"},
 		}}
 	}
@@ -97,6 +99,11 @@ func TestBotsGroupFinishedRepliesKeepTurnTools(t *testing.T) {
 	}
 
 	call("bots.group.send", map[string]any{"id": gid, "text": "@小猫 第一件事"}, nil)
+	waitUI("回复中的那一行跟到新开的会话上，列出这一轮的命令卡片", func() bool { return count("第一轮的命令") == 1 })
+	if replied("第一件做完了") {
+		t.Fatal("命令卡片应出现在回复中的那一行，这时回复还没进群")
+	}
+	close(hold)
 	waitUI("第一条回复进群", func() bool { return replied("第一件做完了") })
 	waitUI("第一条回复连同那一轮的命令卡片显示出来", func() bool {
 		return count("第一件做完了") == 1 && count("第一轮的命令") == 1
@@ -136,18 +143,19 @@ type botsTurnScript struct {
 	turns []botsTurnStep
 }
 
-// botsTurnStep 是用户输入里提到 when 时这一轮先调的工具和收尾的正文。
+// botsTurnStep 是用户输入里提到 when 时这一轮先调的工具和收尾的正文；hold 不为空时拿到工具结果后先等它关上再收尾。
 type botsTurnStep struct {
 	when  string
 	tool  llm.Content
 	final string
+	hold  chan struct{}
 }
 
 func (m *botsTurnScript) Stream(ctx context.Context, history []llm.Message, onText func(string)) (llm.Message, error) {
 	return m.StreamWithOptions(ctx, history, llm.StreamOptions{}, llm.StreamCallbacks{OnText: onText})
 }
 
-func (m *botsTurnScript) StreamWithOptions(_ context.Context, history []llm.Message, _ llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
+func (m *botsTurnScript) StreamWithOptions(ctx context.Context, history []llm.Message, _ llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
 	prompt, answered := "", false
 	for _, msg := range history {
 		switch {
@@ -169,6 +177,13 @@ func (m *botsTurnScript) StreamWithOptions(_ context.Context, history []llm.Mess
 	}
 	if !answered {
 		return llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{step.tool}, StopReason: llm.StopToolUse}, nil
+	}
+	if step.hold != nil {
+		select {
+		case <-step.hold:
+		case <-ctx.Done():
+			return llm.Message{}, ctx.Err()
+		}
 	}
 	if cb.OnText != nil {
 		cb.OnText(step.final)

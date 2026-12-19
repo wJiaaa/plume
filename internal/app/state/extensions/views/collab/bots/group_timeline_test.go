@@ -12,6 +12,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
@@ -149,6 +150,47 @@ func TestGroupTimelineReplyToolsFollowLateSession(t *testing.T) {
 	e.settle()
 	if got := rec.tools["bots-msg-"+gid+"-2-tools"]; got != (turnToolsCall{"gs-b000000000001", at, at + 1000}) {
 		t.Fatalf("认出写出回复的会话后应列出那一轮的工具卡片：%v", rec.tools)
+	}
+	e.assertClean()
+}
+
+// TestGroupTimelineLiveFollowsLateSession 成员头一回在项目里干活时，开工那一刻会话还没开：会话开好、群状态刷新后，
+// 正在回复的那一行要跟到新会话上，照样流式显示正文、列出这一轮的工具卡片，「等待批准」也打开这个会话的页签。
+func TestGroupTimelineLiveFollowsLateSession(t *testing.T) {
+	const gid = "g000000000001"
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "攻关小组", "b000000000001", "b000000000002"))
+	at := testNow.Add(-10 * time.Minute).UnixMilli()
+	gf.msgs[gid] = []groupMessage{{Seq: 1, Author: authorUser, Text: "大家好", At: at}}
+	gf.rounds[gid] = []replyRound{{Seq: 1, Goal: "大家好", At: at, Jobs: []replyJob{
+		{ID: 1, Round: 1, BotID: "b000000000001", By: authorUser, State: jobRunning, StartedAt: at},
+	}}}
+	bridge.groups = gf
+	host.setLive("gs-b000000000001", memberLive{Running: true, Text: "正在写"})
+	e, rec := newHostedEnv(t, bridge, host)
+	e.click("攻关小组")
+	if e.tt.HasText("md:正在写") {
+		t.Fatalf("还不知道会话时不应有正文，texts=%q", e.tt.Texts())
+	}
+
+	gf.rounds[gid][0].Jobs[0].SessionID = "gs-b000000000001"
+	for _, fn := range bridge.subs {
+		if fn != nil {
+			fn(topicGroupActivity, json.RawMessage(`{"groupId":"`+gid+`"}`))
+		}
+	}
+	e.settle()
+	if !e.tt.HasText("md:正在写") {
+		t.Fatalf("会话开好后正在回复的那一行应流式显示正文，texts=%q", e.tt.Texts())
+	}
+	if got := rec.tools["bots-live-"+gid+"-1-tools"]; got != (turnToolsCall{"gs-b000000000001", at, 0}) {
+		t.Fatalf("会话开好后应列出这一轮的工具卡片：%v", rec.tools)
+	}
+	host.setLive("gs-b000000000001", memberLive{Running: true, AwaitingApproval: true})
+	e.settle()
+	e.clickAccess(ui.RoleButton, locales.In("zh-Hans").BotsStatusAwaiting())
+	if len(host.panelTabs) != 1 || host.panelTabs[0].Key != "gs-b000000000001" {
+		t.Fatalf("「等待批准」应打开后来开好的那个会话的页签：%+v", host.panelTabs)
 	}
 	e.assertClean()
 }
