@@ -8,15 +8,18 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/agentbridge"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
@@ -961,4 +964,202 @@ func TestCollabSubsessionCancelTaskCrossPluginIsolation(t *testing.T) {
 		t.Fatalf("expected child-sub-1 stopped by subagents, got %v", stopped)
 	}
 	mu.Unlock()
+}
+
+// TestCollabSubsessionLaunchKeepsPermissionMode 验证启动请求里的权限档位规整后记在会话上；不认识的值按没给处理，不会写进会话。
+func TestCollabSubsessionLaunchKeepsPermissionMode(t *testing.T) {
+	ctx := context.Background()
+	store := openTestSessionStore(t)
+	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{Store: store})
+	for _, tc := range []struct{ in, want string }{{" ASK ", "ask"}, {"auto", "auto"}, {"full", "full"}, {"root", ""}, {"", ""}} {
+		resp, err := coord.Launch(ctx, pluginapi.SubsessionLaunchRequest{
+			CWD: "/repo/app", Owner: "plume.bots", Title: "成员", PermissionMode: tc.in,
+		})
+		if err != nil {
+			t.Fatalf("launch with permission %q: %v", tc.in, err)
+		}
+		sum, err := store.Get(ctx, resp.SessionID)
+		if err != nil {
+			t.Fatalf("get session: %v", err)
+		}
+		if sum.PermissionMode != tc.want {
+			t.Fatalf("permission %q should be stored as %q, got %q", tc.in, tc.want, sum.PermissionMode)
+		}
+	}
+}
+
+// TestCollabSubsessionStartUpdatesPermissionMode 验证每轮开轮带的权限档位先落到会话上再开轮，并随开轮请求交给宿主；
+// 没带或不认识的值不动会话上原来的档位。
+func TestCollabSubsessionStartUpdatesPermissionMode(t *testing.T) {
+	ctx := context.Background()
+	store := openTestSessionStore(t)
+	var passed []string
+	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+		Store: store,
+		StartTurn: func(_ context.Context, req SubsessionTurnRequest) (string, error) {
+			passed = append(passed, req.PermissionMode)
+			return "turn-1", nil
+		},
+	})
+	resp, err := coord.Launch(ctx, pluginapi.SubsessionLaunchRequest{CWD: "/repo/app", Owner: "plume.bots", Title: "成员", PermissionMode: "auto"})
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	for _, tc := range []struct{ in, stored, passed string }{
+		{"ask", "ask", "ask"}, {"", "ask", ""}, {"root", "ask", ""}, {" AUTO ", "auto", "auto"},
+	} {
+		if _, err := coord.Start(ctx, pluginapi.SubsessionStartRequest{SessionID: resp.SessionID, Prompt: "继续", PermissionMode: tc.in}); err != nil {
+			t.Fatalf("start with permission %q: %v", tc.in, err)
+		}
+		sum, err := store.Get(ctx, resp.SessionID)
+		if err != nil {
+			t.Fatalf("get session: %v", err)
+		}
+		if sum.PermissionMode != tc.stored || passed[len(passed)-1] != tc.passed {
+			t.Fatalf("start with %q: stored=%q passed=%q, want stored=%q passed=%q", tc.in, sum.PermissionMode, passed[len(passed)-1], tc.stored, tc.passed)
+		}
+	}
+}
+
+// TestCollabSubsessionReportListsLastTurnChangedFiles 验证结果里的改动文件只取最近一轮宿主记下的：
+// 从最后一条用户发起的消息算起，中途插话不算新的一轮；工具结果和回合上的改动记录合在一起按先后去重。
+func TestCollabSubsessionReportListsLastTurnChangedFiles(t *testing.T) {
+	ctx := context.Background()
+	store := openTestSessionStore(t)
+	sum, err := store.CreateWithOptions(ctx, session.CreateOptions{CWD: "/repo/app", Title: "成员"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	text := func(role, txt string) llm.Message {
+		return llm.Message{Role: role, Content: []llm.Content{{Type: "text", Text: txt}}}
+	}
+	changed := func(paths ...string) llm.Message {
+		return llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "tool_result", ToolUseID: "t", Changes: &llm.FileChangeRef{Paths: paths}}}}
+	}
+	steer := text(llm.RoleUser, "顺便改 d")
+	steer.Steered = true
+	final := text(llm.RoleAssistant, "改好了")
+	final.FileChanges = &llm.FileChangeRef{Paths: []string{"d.go", "c.go"}}
+	for i, m := range []llm.Message{
+		text(llm.RoleUser, "改 a"), changed("a.go"), text(llm.RoleAssistant, "好了"),
+		text(llm.RoleUser, "改 b 和 c"), changed("b.go", "c.go"), steer, changed("b.go", " "), final,
+	} {
+		m.Timestamp = int64(i + 1)
+		if err := store.Append(ctx, sum.ID, m); err != nil {
+			t.Fatalf("append %d: %v", i, err)
+		}
+	}
+	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{Store: store})
+	resp, err := coord.Report(ctx, pluginapi.SubsessionReportRequest{SessionID: sum.ID})
+	if err != nil {
+		t.Fatalf("report: %v", err)
+	}
+	if want := []string{"b.go", "c.go", "d.go"}; !slices.Equal(resp.ChangedFiles, want) || resp.ResultText != "改好了" {
+		t.Fatalf("changed=%q result=%q, want changed=%q result=改好了", resp.ChangedFiles, resp.ResultText, want)
+	}
+}
+
+// TestCollabSubsessionLaunchRecordsApprovalScope 验证插件开会话时给的批准共享域加上发起插件的 ID 记在会话上：
+// 两个插件填同一个名字也互不相通；不给就不记；太长的拒绝。
+func TestCollabSubsessionLaunchRecordsApprovalScope(t *testing.T) {
+	ctx := context.Background()
+	store := openTestSessionStore(t)
+	router := capimpl.New(capimpl.Config{})
+	RegisterAll(router, Deps{Store: store, CollabSubsessionOps: NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{Store: store})})
+	launch := func(plugin, scope string) (string, error) {
+		raw, err := invokeSess(t, router, testSessCaller(plugin), pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionLaunch, "",
+			pluginapi.SubsessionLaunchRequest{CWD: "/repo/app", Owner: plugin, Title: "成员", ApprovalScope: scope})
+		if err != nil {
+			return "", err
+		}
+		var res pluginapi.SubsessionLaunchResponse
+		if err := json.Unmarshal(raw, &res); err != nil {
+			t.Fatalf("decode launch: %v", err)
+		}
+		sum, err := store.Get(ctx, res.SessionID)
+		if err != nil {
+			t.Fatalf("get session: %v", err)
+		}
+		return sum.ApprovalScope, nil
+	}
+	for _, tc := range []struct{ plugin, scope, want string }{
+		{"plume.bots", " bots:g1 ", "plume.bots/bots:g1"},
+		{"plume.subagents", "bots:g1", "plume.subagents/bots:g1"},
+		{"plume.bots", "", ""},
+	} {
+		if got, err := launch(tc.plugin, tc.scope); err != nil || got != tc.want {
+			t.Fatalf("%s 给 %q：got=%q err=%v，want %q", tc.plugin, tc.scope, got, err, tc.want)
+		}
+	}
+	if _, err := launch("plume.bots", strings.Repeat("x", maxApprovalScopeBytes+1)); err == nil {
+		t.Fatal("太长的批准共享域应拒绝")
+	}
+}
+
+// TestCollabSubsessionStartBackfillsApprovalScope 验证开会话时还没有批准共享域的老会话：插件开轮时带上域，
+// 宿主加上插件前缀记到会话上，下一次工具调用就带着它；不带的开轮不改原值，太长的拒绝。
+func TestCollabSubsessionStartBackfillsApprovalScope(t *testing.T) {
+	ctx := context.Background()
+	store := openTestSessionStore(t)
+	router := capimpl.New(capimpl.Config{})
+	RegisterAll(router, Deps{Store: store, CollabSubsessionOps: NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+		Store:     store,
+		StartTurn: func(context.Context, SubsessionTurnRequest) (string, error) { return "turn-1", nil },
+	})})
+	caller := testSessCaller("plume.bots")
+	raw, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionLaunch, "",
+		pluginapi.SubsessionLaunchRequest{CWD: "/repo/app", Owner: "plume.bots", Title: "老会话"})
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	var launched pluginapi.SubsessionLaunchResponse
+	if err := json.Unmarshal(raw, &launched); err != nil {
+		t.Fatalf("decode launch: %v", err)
+	}
+	start := func(scope string) error {
+		_, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionStart, "",
+			pluginapi.SubsessionStartRequest{SessionID: launched.SessionID, Prompt: "看看", ApprovalScope: scope})
+		return err
+	}
+	// 下一次工具调用走真实的插件工具适配器，看它带出的批准共享域。
+	var got []string
+	reg := agent.NewRegistry()
+	bridge := agentbridge.New(reg, toolInvokerFunc(func(call pluginapi.ToolCall) {
+		got = append(got, call.ApprovalScope)
+	}), nil)
+	bridge.SyncPluginTools("plume.browser", []pluginapi.ToolDef{{Name: "browser_open", Description: "open", InputSchema: json.RawMessage(`{"type":"object"}`)}})
+	nextToolCall := func() string {
+		t.Helper()
+		tool, ok := reg.LookupFor(launched.SessionID, "plume.browser/browser_open", bridge.ToolFilter())
+		if !ok {
+			t.Fatal("tool not found")
+		}
+		tool.Execute(ctx, &agent.ToolContext{SessionID: launched.SessionID, Store: store}, json.RawMessage(`{}`))
+		return got[len(got)-1]
+	}
+	if scope := nextToolCall(); scope != "" {
+		t.Fatalf("老会话还没记批准共享域，工具调用不该带，got=%q", scope)
+	}
+	for _, step := range []struct{ give, want string }{{"bots:g1", "plume.bots/bots:g1"}, {"", "plume.bots/bots:g1"}} {
+		if err := start(step.give); err != nil {
+			t.Fatalf("start with %q: %v", step.give, err)
+		}
+		if scope := nextToolCall(); scope != step.want {
+			t.Fatalf("开轮带 %q 后，下一次工具调用应带 %q，got=%q", step.give, step.want, scope)
+		}
+	}
+	if err := start(strings.Repeat("x", maxApprovalScopeBytes+1)); err == nil {
+		t.Fatal("太长的批准共享域应拒绝")
+	}
+	if scope := nextToolCall(); scope != "plume.bots/bots:g1" {
+		t.Fatalf("拒绝的开轮不该改掉原值，got=%q", scope)
+	}
+}
+
+// toolInvokerFunc 把收到的工具调用交给回调记下，再回一个成功结果。
+type toolInvokerFunc func(pluginapi.ToolCall)
+
+func (f toolInvokerFunc) CallToolWithContext(_ context.Context, _ string, call pluginapi.ToolCall, _ func(pluginapi.ToolProgress)) (pluginapi.ToolResult, error) {
+	f(call)
+	return pluginapi.ToolResult{Content: "ok"}, nil
 }

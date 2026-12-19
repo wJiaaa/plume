@@ -85,6 +85,7 @@ type browserPlugin struct {
 	lastPanelTitle  string
 	hasPanelTitle   bool
 	titleCh         chan string
+	scopes          approvalScopes // 批准共享域（见 approval_scope.go）
 
 	// pubMu 串行化单调递增 revision 与 ui.publish 发送，避免与 mu 嵌套持锁。
 	pubMu sync.Mutex
@@ -116,12 +117,12 @@ func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 
 	// 以下注册均在未启动的新 Server 上绑定已静态预校验的 Schema 与非空回调，不会返回注册错误。
 	_ = srv.OnStarted(p.handleStarted)
-	mustRegisterTool(ToolOpen, srv.Tool(ToolOpen, openToolInputSchema, p.handleOpenTool))
-	mustRegisterTool(ToolRead, srv.Tool(ToolRead, readToolInputSchema, p.handleReadTool))
-	mustRegisterTool(ToolAct, srv.Tool(ToolAct, actToolInputSchema, p.handleActTool))
-	mustRegisterTool(ToolTabs, srv.Tool(ToolTabs, tabsToolInputSchema, p.handleTabsTool))
-	mustRegisterTool(ToolViewport, srv.Tool(ToolViewport, viewportToolInputSchema, p.handleViewportTool))
-	mustRegisterTool(ToolScreenshot, srv.Tool(ToolScreenshot, screenshotToolInputSchema, p.handleScreenshotTool))
+	mustRegisterTool(ToolOpen, srv.Tool(ToolOpen, openToolInputSchema, p.scoped(p.handleOpenTool)))
+	mustRegisterTool(ToolRead, srv.Tool(ToolRead, readToolInputSchema, p.scoped(p.handleReadTool)))
+	mustRegisterTool(ToolAct, srv.Tool(ToolAct, actToolInputSchema, p.scoped(p.handleActTool)))
+	mustRegisterTool(ToolTabs, srv.Tool(ToolTabs, tabsToolInputSchema, p.scoped(p.handleTabsTool)))
+	mustRegisterTool(ToolViewport, srv.Tool(ToolViewport, viewportToolInputSchema, p.scoped(p.handleViewportTool)))
+	mustRegisterTool(ToolScreenshot, srv.Tool(ToolScreenshot, screenshotToolInputSchema, p.scoped(p.handleScreenshotTool)))
 	_ = srv.OnCommandList(p.handleCommandList)
 	_ = srv.OnCommand(cmdOpenName, p.handleOpenCommand)
 	_ = srv.OnCommand(cmdNewTabName, p.handleNewTabCommand)
@@ -364,6 +365,7 @@ func (p *browserPlugin) handleHookEvent(ctx context.Context, ev pluginapi.HookEv
 			publishedID = st.publishedStartID
 			delete(p.sessions, key)
 		}
+		delete(p.scopes.bySession, key)
 		p.mu.Unlock()
 
 		if host != nil {

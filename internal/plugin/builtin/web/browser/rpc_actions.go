@@ -256,6 +256,7 @@ func (p *browserPlugin) handleApproveOriginAction(
 		}
 		if _, normOrigin, _, ok := normalizeOrigin(origin); ok {
 			st.approvedOrigins[normOrigin] = true
+			p.shareApprovalLocked(sessionID, normOrigin)
 		} else if parsed, err := classifyTarget(origin); err == nil && parsed.kind == targetLocalHTML {
 			kind = "local_file"
 			st.approvedFiles[parsed.normalizedURL] = true

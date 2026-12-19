@@ -279,6 +279,14 @@ type SubsessionLaunchRequest struct {
 	ToolCallID         string   `json:"toolCallId,omitempty"`
 	Description        string   `json:"description,omitempty"`
 	Steward            string   `json:"steward,omitempty"`
+	// PermissionMode 是启动方给这个会话定的权限档位（ask / auto / full），可选。宿主把它记在会话上，
+	// 每轮和全局权限取更严的作为会话基础档位，项目配置照旧可以再收紧；空值或不认识的值按没给处理，绝不因此放宽。
+	// 使用方：拍档插件按拍档自己设的档位填。
+	PermissionMode string `json:"permissionMode,omitempty"`
+	// ApprovalScope 是这个会话的批准共享域，可选，最长 128 字节。宿主加上发起插件的 ID 记在会话上，此后会话里的每次工具调用
+	// 都带着它（见 ToolCall.ApprovalScope），同一域里一个会话批准过的东西，其他会话可以不再问；空值表示不和别的会话共享。
+	// 使用方：拍档插件按群填（同一个群的拍档共用），浏览器插件据此共享批准过的网站。
+	ApprovalScope string `json:"approvalScope,omitempty"`
 }
 
 // SubsessionLaunchResponse 描述原子派生子会话或关联会话成功后的会话标识、工作树元信息与可选任务快照（sessions.subsession/launch）。
@@ -306,6 +314,12 @@ type SubsessionStartRequest struct {
 	ThinkingEffort string `json:"thinkingEffort,omitempty"`
 	IsContinue     bool   `json:"isContinue,omitempty"`
 	TaskID         string `json:"taskId,omitempty"`
+	// PermissionMode 与 SubsessionLaunchRequest.PermissionMode 同义，可选：带了就先更新会话上记的档位再开这一轮，
+	// 启动方改了设置（如拍档收紧权限）下一轮就按新的走；不带时保持原值，不认识的值按没给处理。使用方：拍档插件。
+	PermissionMode string `json:"permissionMode,omitempty"`
+	// ApprovalScope 与 SubsessionLaunchRequest.ApprovalScope 同义，可选：带了就先更新会话上记的批准共享域再开这一轮，
+	// 开会话时还没有这个字段的老会话也能补上；不带时保持原值。使用方：拍档插件。
+	ApprovalScope string `json:"approvalScope,omitempty"`
 }
 
 // SubsessionStartResponse 描述启动或续跑子会话回合后的确认响应（sessions.subsession/start）。
@@ -348,6 +362,9 @@ type SubsessionReportResponse struct {
 	ResultText string              `json:"resultText,omitempty"`
 	Report     json.RawMessage     `json:"report,omitempty"`
 	Task       *CollabTaskSnapshot `json:"task,omitempty"`
+	// ChangedFiles 是这个会话最近一轮改动的文件，可选：工作目录里的写相对路径，目录外的写绝对路径，最多 100 个。
+	// 宿主按每轮记下的改动记录给，不看模型自己说的；没记到改动时为空。使用方：拍档插件的团队上下文「改了哪些文件」。
+	ChangedFiles []string `json:"changedFiles,omitempty"`
 }
 
 // SubsessionRegisterTaskRequest 描述向宿主任务中心账本登记一条协作任务的请求载荷（sessions.subsession/register_task）。

@@ -143,6 +143,9 @@ type fakeMembers struct {
 	next     int
 	launches []pluginapi.SubsessionLaunchRequest
 	prompts  map[string][]string
+	perms    map[string][]string // 每个会话每次开轮带的权限档位
+	changed  map[string][]string // 每个会话最近一轮宿主记下的改动文件，开轮时清空
+	scopes   map[string][]string // 每个会话每次开轮带的批准共享域
 	models   map[string]string
 	count    map[string]int
 	text     map[string]string
@@ -180,7 +183,7 @@ func (f *fakeMembers) complete(ctx context.Context, req pluginsdk.ModelCompleteR
 
 func newFakeMembers() *fakeMembers {
 	return &fakeMembers{
-		prompts: map[string][]string{}, models: map[string]string{}, count: map[string]int{}, text: map[string]string{},
+		prompts: map[string][]string{}, perms: map[string][]string{}, changed: map[string][]string{}, scopes: map[string][]string{}, models: map[string]string{}, count: map[string]int{}, text: map[string]string{},
 		running: map[string]bool{}, idle: map[string]chan struct{}{}, started: make(chan string, 32),
 		ends: map[string][2]string{},
 	}
@@ -188,10 +191,12 @@ func newFakeMembers() *fakeMembers {
 
 func (f *fakeMembers) subsession(ctx context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
 	var in struct {
-		SessionID string `json:"sessionId"`
-		Prompt    string `json:"prompt"`
-		Model     string `json:"model"`
-		CWD       string `json:"cwd"`
+		SessionID      string `json:"sessionId"`
+		Prompt         string `json:"prompt"`
+		Model          string `json:"model"`
+		CWD            string `json:"cwd"`
+		PermissionMode string `json:"permissionMode"`
+		ApprovalScope  string `json:"approvalScope"`
 	}
 	_ = json.Unmarshal(req.Payload, &in)
 	f.mu.Lock()
@@ -213,7 +218,10 @@ func (f *fakeMembers) subsession(ctx context.Context, req pluginapi.CapabilityRe
 		out = res
 	case "start":
 		f.prompts[in.SessionID] = append(f.prompts[in.SessionID], in.Prompt)
+		f.perms[in.SessionID] = append(f.perms[in.SessionID], in.PermissionMode)
+		f.scopes[in.SessionID] = append(f.scopes[in.SessionID], in.ApprovalScope)
 		f.models[in.SessionID] = in.Model
+		delete(f.changed, in.SessionID)
 		f.count[in.SessionID]++
 		f.running[in.SessionID] = true
 		f.idle[in.SessionID] = make(chan struct{})
@@ -228,7 +236,7 @@ func (f *fakeMembers) subsession(ctx context.Context, req pluginapi.CapabilityRe
 		rep, _ := json.Marshal(map[string]any{
 			"status": status, "messageCount": f.count[in.SessionID], "stopReason": end[0], "stopError": end[1],
 		})
-		out = pluginapi.SubsessionReportResponse{SessionID: in.SessionID, ResultText: f.text[in.SessionID], Report: rep}
+		out = pluginapi.SubsessionReportResponse{SessionID: in.SessionID, ResultText: f.text[in.SessionID], Report: rep, ChangedFiles: f.changed[in.SessionID]}
 	case "wait":
 		ch := f.idle[in.SessionID]
 		f.mu.Unlock()
@@ -263,6 +271,14 @@ func (f *fakeMembers) write(_ context.Context, req pluginapi.CapabilityRequest) 
 // finish 让成员这一轮正常结束；text 为空表示这一轮没写出回复。
 func (f *fakeMembers) finish(sid, text string) {
 	f.end(sid, text, "done", "")
+}
+
+// finishChanged 让成员答完这一轮，并像宿主那样记下这一轮改动的文件。
+func (f *fakeMembers) finishChanged(sid, text string, files ...string) {
+	f.mu.Lock()
+	f.changed[sid] = files
+	f.mu.Unlock()
+	f.finish(sid, text)
 }
 
 // end 让成员这一轮按 reason 结束，text 是结束前写出的部分。

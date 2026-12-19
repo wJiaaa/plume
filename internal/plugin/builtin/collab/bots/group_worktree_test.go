@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -143,4 +144,80 @@ func TestGroupWithoutGitSharesProjectDirectory(t *testing.T) {
 		}
 	}
 	env.fake.noMoreStarts(t)
+}
+
+// TestGroupProjectSessionCarriesPartnerPermission 验证进项目干活时，开会话和每轮开轮都把拍档当时设的权限档位交给宿主：
+// 拍档改了设置，开着的项目会话下一轮就带新的；跟随全局的给 full（拍档自己不加限制），改回跟随下一轮也带 full。
+func TestGroupProjectSessionCarriesPartnerPermission(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	setPerm := func(perm string) {
+		t.Helper()
+		if err := callRPC(t, env.h, "s1", RPCUpdate, map[string]any{"id": env.bots["A"].ID, "permission": perm}, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setPerm(PermissionAuto)
+	dir := t.TempDir()
+	g := createGroupWith(t, env, "攻关", []map[string]any{{"dir": dir, "name": "notes"}}, "A", "B")
+	base := len(launched(env))
+	env.send(g, "@A @B 去 notes 整理一下")
+	for _, sid := range awaitStarts(t, env, 2) {
+		env.fake.finish(sid, "好")
+	}
+	got := map[string]string{}
+	for _, l := range launched(env)[base:] {
+		got[l.Title] = l.PermissionMode
+	}
+	if len(got) != 2 || got["攻关 · A · notes"] != PermissionAuto || got["攻关 · B · notes"] != "full" {
+		t.Fatalf("A 的项目会话应带上它设的档位，B 跟随全局给 full：%v", got)
+	}
+
+	// A 收紧成 ask：开着的项目会话下一轮开轮就带 ask；再改回跟随，下一轮带 full。
+	for _, perm := range []string{PermissionAsk, PermissionFollow} {
+		setPerm(perm)
+		env.send(g, "@A 再看看")
+		env.fake.finish(env.fake.awaitStart(t), "好")
+	}
+	seats := map[string]string{}
+	for _, m := range env.reload(g.ID).Members {
+		if seat, ok := m.seat(dir); ok {
+			seats[m.BotID] = seat.SessionID
+		}
+	}
+	env.fake.mu.Lock()
+	aPerms, bPerms := slices.Clone(env.fake.perms[seats[env.bots["A"].ID]]), slices.Clone(env.fake.perms[seats[env.bots["B"].ID]])
+	env.fake.mu.Unlock()
+	if !slices.Equal(aPerms, []string{PermissionAuto, PermissionAsk, "full"}) || !slices.Equal(bPerms, []string{"full"}) {
+		t.Fatalf("每轮应带拍档当时的档位：A=%q B=%q", aPerms, bPerms)
+	}
+}
+
+// TestGroupSessionsShareApprovalScope 验证拍档的会话（自己目录里的和项目里的）开会话和每轮开轮都带上所在群的批准共享域：
+// 同一个群的拍档共用批准过的网站，不同群互不相通；开轮也带，开会话时还没有这一项的老会话也能补上。
+func TestGroupSessionsShareApprovalScope(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	base := len(launched(env))
+	work := createGroupWith(t, env, "攻关", []map[string]any{{"dir": t.TempDir(), "name": "notes"}}, "A", "B")
+	chat := createGroupWith(t, env, "闲聊", nil, "A", "B")
+	env.send(work, "@A 去 notes 看看")
+	inProject := env.fake.awaitStart(t)
+	env.fake.finish(inProject, "好")
+	env.send(chat, "@A 你好")
+	atHome := env.fake.awaitStart(t)
+	env.fake.finish(atHome, "你好")
+	for _, l := range launched(env)[base:] {
+		want := "bots:" + work.ID
+		if strings.HasPrefix(l.Title, "闲聊") {
+			want = "bots:" + chat.ID
+		}
+		if l.ApprovalScope != want {
+			t.Fatalf("%s 开会话应带上所在群的批准共享域 %q，got=%q", l.Title, want, l.ApprovalScope)
+		}
+	}
+	env.fake.mu.Lock()
+	projectScopes, homeScopes := slices.Clone(env.fake.scopes[inProject]), slices.Clone(env.fake.scopes[atHome])
+	env.fake.mu.Unlock()
+	if !slices.Equal(projectScopes, []string{"bots:" + work.ID}) || !slices.Equal(homeScopes, []string{"bots:" + chat.ID}) {
+		t.Fatalf("项目会话和自己目录里的会话开轮都应带上所在群的批准共享域：项目=%q 自己目录=%q", projectScopes, homeScopes)
+	}
 }
