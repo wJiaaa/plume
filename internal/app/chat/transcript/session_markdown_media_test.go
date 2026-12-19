@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/chat/composer"
 	"plume/internal/app/chat/filelink"
 	chatmd "plume/internal/app/chat/markdown"
 	"plume/internal/app/state"
@@ -145,6 +146,35 @@ func TestSessionMarkdownCodeBlockHasCopyAndHighlight(t *testing.T) {
 	plain := env.render("```\nfunc main() {\n\treturn \"partners\"\n}\n```", 640, 200)
 	if n := saturatedPixels(plain.Image()); n != 0 {
 		t.Fatalf("对照组：不标语言的代码块不应着色，却有 %d 个彩色像素，彩色检测不可靠", n)
+	}
+}
+
+func TestSentAttachmentsLikeMainBubble(t *testing.T) {
+	env := newMediaEnv(t)
+	var opened []string
+	env.host.Composer = &composer.Host{OpenFilePreview: func(path string) { opened = append(opened, path) }}
+	shot := filepath.Join(env.dir, "shot.png")
+	demo := filepath.Join(env.dir, "demo.mp4")
+	tt := ui.NewTester(func() {
+		ui.Column().Children(func() {
+			BuildSentAttachments(env.app, env.host, "att", "", []string{shot, demo})
+		})
+	}, 640, 240)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+
+	if err := tt.Click(locales.ChatViewImageLabel("shot.png")); err != nil {
+		t.Fatalf("图片附件应是主对话那样能点开的缩略图：%v，texts=%q", err, tt.Texts())
+	}
+	tt.Frame()
+	box := env.app.MainWindow().Lightbox.Active
+	if box == nil || len(box.Images) != 1 || box.Images[0].Path != shot {
+		t.Fatalf("点缩略图应打开这张图的大图：%+v", box)
+	}
+	clickLinkText(t, tt, "demo.mp4")
+	if len(opened) != 1 || opened[0] != demo {
+		t.Fatalf("点视频附件芯片应与主对话一样进预览播放：%v", opened)
 	}
 }
 

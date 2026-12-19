@@ -6,6 +6,7 @@ package collab
 import (
 	"cmp"
 	"context"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -70,6 +71,9 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 		if sid := strings.TrimSpace(sessionID); ownsLoaded(a, owner, sid) {
 			chattranscript.BuildSessionTurnTools(a, h.transcript, key, sid)
 		}
+	}
+	out.Attachments = func(key string, paths []string) {
+		chattranscript.BuildSentAttachments(a, h.transcript, key, "", absolutePaths(paths))
 	}
 	out.BackToBottom = func(spec pluginsurface.BackToBottomSpec) {
 		chattranscript.BuildBackToBottom(a, spec.Key, spec.Scroll, spec.Unread, spec.OnReturn)
@@ -346,4 +350,15 @@ func lastMessage(msgs []*state.ChatMessage) (string, bool) {
 		}
 	}
 	return "", failed
+}
+
+// absolutePaths 只留本机绝对路径：附件来自插件数据，相对路径没有可靠的解析基准。
+func absolutePaths(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p = strings.TrimSpace(p); filepath.IsAbs(p) {
+			out = append(out, filepath.Clean(p))
+		}
+	}
+	return out
 }

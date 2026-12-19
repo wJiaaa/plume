@@ -1,8 +1,11 @@
 // child_pane.go 提供面向子会话嵌入式面板（如 subagents、side-chat 与只读观测视图）的通用原生聊天窗格组件。
 // 核心入口为 NewChildPane、ChildPane.Build 与 BuildChildMarkdown，直接复用 ModeChild 消息流、输入与拖放管线。
+// 插件页（拍档群聊）借 BuildSessionTurnTools 与 BuildSentAttachments 按主对话样式列出一轮的工具调用、显示用户随消息发的附件。
 package transcript
 
 import (
+	"fmt"
+	"path/filepath"
 	"slices"
 
 	s "github.com/egoist/mygo/style"
@@ -13,6 +16,8 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/llm"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -70,6 +75,55 @@ func NewChildPane(h *Host) *ChildPane {
 // BuildChildMarkdown 复用主会话当前主题渲染静态只读 Markdown 正文（供子会话任务简报与最终报告卡片使用）。
 func BuildChildMarkdown(a *state.App, key, text string) {
 	BuildStaticMarkdown(a, key, text)
+}
+
+// BuildSentAttachments 按主对话用户气泡的样子画一条消息随附的本机文件：图片是能点开看大图的缩略图，
+// 其它文件是带类型图标的芯片，点开与主对话的已发附件相同（工作区文件、视频进预览）。供插件页的用户消息使用。
+func BuildSentAttachments(a *state.App, h *Host, key, sessionID string, paths []string) {
+	v := newView(a, h)
+	c, pal := ui.Current(), theme.Reader()
+	readMsgs := localeMsgsReader(c)
+	m := &state.ChatMessage{}
+	var refs []llm.FileAttachment
+	for _, path := range paths {
+		name := filepath.Base(path)
+		kind := kit.DetectAttachmentKind(name, "")
+		if kind == kit.AttachmentKindImage {
+			m.Images = append(m.Images, llm.Content{Type: "image", Name: name, Path: path, SourcePath: path})
+			continue
+		}
+		refs = append(refs, llm.FileAttachment{Name: name, Label: name, Path: path, Kind: string(kind)})
+	}
+	sent := kit.ResolveSentAttachments(m.Images, refs, "", ui.Untrack(readMsgs))
+	lbImages := make([]state.LightboxImage, 0, len(m.Images))
+	for _, img := range m.Images {
+		lbImages = append(lbImages, state.LightboxImage{Title: img.Name, Path: img.Path, FromBubble: true})
+	}
+	ui.Column().Key(key).Style(s.Align(s.End), s.MaxWidth(s.Percent(100))).Children(func() {
+		v.buildUserBubbleImagesFor(nil, m, sent, lbImages, readMsgs, pal, nil)
+		v.buildSentFileChips(key, sessionID, sent)
+	})
+}
+
+func (a *view) buildSentFileChips(key, sessionID string, sent []kit.SentAttachment) {
+	cur := theme.Peek()
+	segs := make([]display.InlineChipSegment, 0, len(sent))
+	for i, file := range sent {
+		if file.IsImage {
+			continue
+		}
+		ic, icCol := kit.AttachmentIconAndColor(file.Name, file.Kind, cur)
+		segs = append(segs, display.InlineChipSegment{Chip: &display.InlineChipItem{
+			Key: fmt.Sprintf("%s-chip-%d", key, i), Label: file.Label, Icon: ic, IconColor: icCol,
+			OnClick: func() { composer.OpenSentAttachmentTargetFor(a.app, a.host.Composer, sessionID, file, nil) },
+		}})
+	}
+	if len(segs) == 0 {
+		return
+	}
+	display.InlineChipParagraph(display.InlineChipParagraphSpec{
+		Key: key + "-chips", FontSize: 14, LineHeight: 24.0 / 14.0, MaxChipW: 240, TextColor: cur.Ink, Segments: segs,
+	})
 }
 
 // BuildSessionTurnTools 用主对话的工具卡片渲染会话这一轮（最后一条用户消息之后）的工具调用，随回复推进实时更新，

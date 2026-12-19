@@ -4,6 +4,7 @@ package bots
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ type hostedRender struct {
 	md    map[string]pluginsurface.MarkdownSpec
 	back  []pluginsurface.BackToBottomSpec
 	tools map[string]string
+	att   map[string][]string
 }
 
 // newHostedEnv 与 newBotsEnv 一样挂载侧栏和页面，只是宿主额外提供 Markdown 与 BackToBottom，并把调用记下来。
@@ -27,7 +29,7 @@ func newHostedEnv(t *testing.T, bridge *fakeBridge, host *fakeHost) (*botsEnv, *
 	prevNow := nowFunc
 	nowFunc = func() time.Time { return testNow }
 	t.Cleanup(func() { nowFunc = prevNow })
-	rec := &hostedRender{md: map[string]pluginsurface.MarkdownSpec{}, tools: map[string]string{}}
+	rec := &hostedRender{md: map[string]pluginsurface.MarkdownSpec{}, tools: map[string]string{}, att: map[string][]string{}}
 	e := &botsEnv{t: t, bridge: bridge, host: host, shown: ui.NewSignal(true), dark: ui.NewSignal(false)}
 	cache := pluginsurface.NewMemoryViewCache()
 	sideView := e.view("bots-sidebar", "ext:plume.bots:bots-sidebar", cache)
@@ -43,6 +45,7 @@ func newHostedEnv(t *testing.T, bridge *fakeBridge, host *fakeHost) (*botsEnv, *
 	}
 	native.BackToBottom = func(spec pluginsurface.BackToBottomSpec) { rec.back = append(rec.back, spec) }
 	native.TurnTools = func(key, sessionID string) { rec.tools[key] = sessionID }
+	native.Attachments = func(key string, paths []string) { rec.att[key] = paths }
 	e.tt = ui.NewTester(func() {
 		theme.Bind(theme.NewResolver(func() theme.Target {
 			return theme.Target{Dark: e.dark.Get(), Accent: theme.AccentBlue, Contrast: 0.6, Reduced: true}
@@ -98,6 +101,36 @@ func TestGroupTimelineRendersThroughHostMarkdown(t *testing.T) {
 	}
 	if len(rec.back) == 0 || rec.back[len(rec.back)-1].Scroll == nil || rec.back[len(rec.back)-1].Key != "bots-tl-bottom-"+gid {
 		t.Fatalf("消息流应挂出宿主的「回到底部」浮钮：%+v", rec.back)
+	}
+	e.assertClean()
+}
+
+func TestGroupTimelineUserAttachmentsGoToHost(t *testing.T) {
+	const gid = "g000000000001"
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "攻关小组", "b000000000001", "b000000000002"))
+	at := testNow.Add(-10 * time.Minute).UnixMilli()
+	withText := []string{"/work/shot.png", "/work/notes.txt"}
+	onlyFiles := []string{"/work/demo.mp4"}
+	gf.msgs[gid] = []groupMessage{
+		{Seq: 1, Author: authorUser, Text: "看看这两份", Attachments: withText, At: at},
+		{Seq: 2, Author: authorUser, Attachments: onlyFiles, At: at + 1000},
+	}
+	bridge.groups = gf
+	e, rec := newHostedEnv(t, bridge, host)
+	e.click("攻关小组")
+
+	if got := rec.att["bots-msg-"+gid+"-1-att"]; !slices.Equal(got, withText) {
+		t.Fatalf("用户消息的附件应交给宿主按主对话气泡的附件样式渲染：%v", rec.att)
+	}
+	if got := rec.att["bots-msg-"+gid+"-2-att"]; !slices.Equal(got, onlyFiles) {
+		t.Fatalf("只发附件的消息也应交给宿主渲染附件：%v", rec.att)
+	}
+	if _, ok := rec.md["bots-msg-"+gid+"-1-md"]; !ok {
+		t.Fatal("带字的消息仍应渲染气泡正文")
+	}
+	if _, ok := rec.md["bots-msg-"+gid+"-2-md"]; ok {
+		t.Fatal("只发附件的消息不应再画一个空气泡")
 	}
 	e.assertClean()
 }

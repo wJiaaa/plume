@@ -1,4 +1,4 @@
-// group_timeline.go 渲染群消息流：用户消息靠右成气泡，成员回复靠左带头像与名字；正文都交给宿主按主对话的 Markdown 渲染。
+// group_timeline.go 渲染群消息流：用户消息靠右成气泡（附件按主对话样式在气泡上方），成员回复靠左带头像与名字；正文都交给宿主按主对话的 Markdown 渲染。
 // 末尾是正在回复的成员（流式正文与当前动作）和排队提示。停在底部时跟随新内容，往上翻后不再拉回，
 // 离底够远时出现与主对话同款的「回到底部」；没回复成功时照主对话的失败卡片说明原因并给出重试。
 package bots
@@ -207,13 +207,22 @@ func (t *timeline) buildUserBubble(m groupMessage) {
 	r := theme.Reader()
 	key := t.msgKey(m.Seq)
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Justify(s.End), s.Padding(0, 0, 0, 64)).Children(func() {
-		ui.Column().Key(key+"-bubble").Style(
-			s.MinWidth(0), s.Padding(9, 14),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RBubble), s.Background(cur.BubbleUserBg))
-			}),
-		).Children(func() {
-			t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", Text: m.Text, Bubble: true})
+		ui.Column().Key(key+"-col").Style(s.MinWidth(0), s.Align(s.End), s.GapY(6)).Children(func() {
+			// 附件与主对话一样在气泡上方：图片是能点开看大图的缩略图，其它文件是能点开预览的芯片。
+			if len(m.Attachments) > 0 && t.p.deps.Attachments != nil {
+				t.p.deps.Attachments(key+"-att", m.Attachments)
+			}
+			if strings.TrimSpace(m.Text) == "" {
+				return
+			}
+			ui.Column().Key(key+"-bubble").Style(
+				s.MinWidth(0), s.Padding(9, 14),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RBubble), s.Background(cur.BubbleUserBg))
+				}),
+			).Children(func() {
+				t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", Text: m.Text, Bubble: true})
+			})
 		})
 	})
 }

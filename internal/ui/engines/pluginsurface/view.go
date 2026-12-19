@@ -100,6 +100,8 @@ type NativeHost struct {
 	BackToBottom func(spec BackToBottomSpec)
 	// TurnTools 用主对话的工具卡片渲染会话这一轮的工具调用，随回复推进实时更新；会话不归本插件所有时不渲染。
 	TurnTools func(key, sessionID string)
+	// Attachments 按主对话用户气泡的附件样式渲染一组本机文件（绝对路径）：图片点开看大图，其它文件点开预览。
+	Attachments func(key string, paths []string)
 }
 
 // SessionInfo 是会话的状态快照。
