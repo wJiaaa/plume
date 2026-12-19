@@ -2,7 +2,7 @@
 """Plume 内置插件原生视图机械门禁（T05）：
 1. 物理清旧校验（D01–D39 已删文件/目录与退役符号零残留）；
 2. internal/app/state/extensions/views/... 14 叶子包直接依赖隔离、零锁与包级 GoDoc；
-3. 15 份内置契约清单槽位排他性、shell/*.go 全量 29 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
+3. 15 份内置契约清单槽位排他性、shell/*.go 全量 30 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
 4. 支持 --self-test（临时隔离目录全覆盖正反例自测，零 git 历史依赖）与 --root <dir>。
 """
 
@@ -105,7 +105,7 @@ BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "web/preview": "plume.preview",
 }
 
-# 全部 29 项内置原生视图静态绑定键（V01–V25 + V15b + Stage 3.5 subagent-delivery + Bots 页面与左栏）。
+# 全部 30 项内置原生视图静态绑定键（V01–V25 + V15b + Stage 3.5 subagent-delivery + Bots 页面、左栏与右侧面板会话页签）。
 EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.worktree", "composer_chip", "worktree_chip"),
     ("plume.worktree", "native_settings", "settings"),
@@ -136,6 +136,7 @@ EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.usage", "settings", "usage"),
     ("plume.bots", "page", "bots"),
     ("plume.bots", "page_sidebar", "bots-sidebar"),
+    ("plume.bots", "panel", "session"),
 )
 
 # pkg/pluginapi UISlotKind 常量名到线协议字符串的映射。
@@ -914,7 +915,7 @@ def load_builtin_pkg_consts(root: Path) -> dict[str, dict[str, str]]:
 
 
 def check_manifests_and_bindings(root: Path, errors: list[str]) -> tuple[int, int]:
-    """③ 15 份内置清单槽位排他性 + shell wire_*.go 29 项静态原生绑定 + 关键测试存在性核查。"""
+    """③ 15 份内置清单槽位排他性 + shell wire_*.go 30 项静态原生绑定 + 关键测试存在性核查。"""
     pkg_consts_by_import = load_builtin_pkg_consts(root)
     manifest_slots_by_plugin: dict[str, set[tuple[str, str]]] = {}
     manifest_count = 0
@@ -996,7 +997,7 @@ def check_manifests_and_bindings(root: Path, errors: list[str]) -> tuple[int, in
                 seen_pairs.add(pair)
         manifest_slots_by_plugin[expected_pid] = seen_pairs
 
-    # 校验全部 29 项原生绑定键在对应内置清单中均有声明。
+    # 校验全部 30 项原生绑定键在对应内置清单中均有声明。
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         slots = manifest_slots_by_plugin.get(pid)
         if slots is not None and (kind, sid) not in slots:
@@ -1233,7 +1234,7 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 2. 15 份内置契约插件清单（含全部 29 个原生绑定对应槽位 + session-status-cards）。
+    # 2. 15 份内置契约插件清单（含全部 30 个原生绑定对应槽位 + session-status-cards）。
     slots_by_pid: dict[str, list[tuple[str, str]]] = {pid: [] for pid in BUILTIN_MANIFEST_PLUGINS.values()}
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         slots_by_pid[pid].append((kind, sid))
@@ -1266,7 +1267,7 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 3. shell wire_views.go 注册全部 29 项原生绑定键。
+    # 3. shell wire_views.go 注册全部 30 项原生绑定键。
     reg_lines = []
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         reg_lines.append(

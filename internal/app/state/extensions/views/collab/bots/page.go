@@ -66,6 +66,7 @@ func BuildPage(v pluginsurface.View, host pluginsurface.NativeHost) {
 		})
 	}
 	p.watchSeen(c)
+	p.watchPanel(c)
 
 	pageReveal := p.watchReveals()
 	ui.Column().Key("bots-page").Style(
@@ -288,7 +289,7 @@ func (p *pageCtrl) buildChat(id string) {
 		return chatKey{sessionID: b.SessionID, name: b.Name}
 	}, func(k chatKey) {
 		if k.sessionID == "" || p.deps.Chat == nil {
-			p.buildChatUnavailable()
+			buildChatUnavailable()
 			return
 		}
 		// 模型和权限以配置为准：输入框只读显示模型，不放权限开关，免得两处设置对不上。
@@ -297,7 +298,7 @@ func (p *pageCtrl) buildChat(id string) {
 			Placeholder:    ui.Untrack(func() string { return locales.BotsChatPlaceholder(k.name) }),
 			EmptySlot:      func() { p.buildChatEmpty(id) },
 			AboveComposer:  func() { p.buildDraftCard(id) },
-			Unavailable:    p.buildChatUnavailable,
+			Unavailable:    buildChatUnavailable,
 			Model:          func() string { return ws.readRecord(id).Model },
 			ModelTip:       locales.BotsModelTip(),
 			HidePermission: true,
@@ -327,7 +328,8 @@ func (p *pageCtrl) buildChatEmpty(id string) {
 	})
 }
 
-func (p *pageCtrl) buildChatUnavailable() {
+// buildChatUnavailable 是会话不可用（已删除或不归拍档所有）时的占位。
+func buildChatUnavailable() {
 	r := theme.Reader()
 	ui.Column().Key("bots-chat-missing").Style(
 		s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(theme.Space24),

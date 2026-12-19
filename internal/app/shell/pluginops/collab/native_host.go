@@ -487,7 +487,7 @@ func openPluginPanelTab(open func(PanelOpenRequest) (statewf.PanelTabRef, bool),
 		key = kind + ":" + k
 	}
 	open(PanelOpenRequest{
-		Kind: state.PanelTabKind(kind), Key: key, Title: strings.TrimSpace(spec.Title), InitialBlob: spec.Context,
+		Kind: state.PanelTabKind(kind), Key: key, PluginID: owner, Title: strings.TrimSpace(spec.Title),
 		Multiple: true, OpenPanel: true,
 	})
 }

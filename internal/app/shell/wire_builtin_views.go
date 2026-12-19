@@ -140,6 +140,9 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 		reg(collabbots.PluginID, pluginapi.UISlotPageSidebar, collabbots.SidebarSlotID, func(v pluginsurface.View) {
 			viewsbots.BuildSidebar(v, a.collab.NativeHost(v))
 		}),
+		reg(collabbots.PluginID, pluginapi.UISlotPanel, collabbots.SessionPanelSlotID, func(v pluginsurface.View) {
+			viewsbots.BuildSessionPanel(v, a.collab.NativeHost(v))
+		}),
 
 		// V21–V25：网页预览、内置浏览器与使用统计设置页
 		reg(webpreview.PluginID, pluginapi.UISlotToolCard, webpreview.CardSlotID, a.web.BuildPreviewCard),

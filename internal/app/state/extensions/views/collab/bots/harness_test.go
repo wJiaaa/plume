@@ -241,6 +241,9 @@ type fakeHost struct {
 	// projects 是 Plume 里的项目；folder 是选择文件夹对话框要「选中」的目录，为空时视作取消。
 	projects []pluginsurface.ProjectInfo
 	folder   string
+	// panelSessions 记下页面每次声明的面板会话；panelTabs 记下每次在右侧面板打开的页签。
+	panelSessions []string
+	panelTabs     []pluginsurface.PanelTabSpec
 }
 
 func newFakeHost() *fakeHost {
@@ -326,6 +329,8 @@ func (h *fakeHost) native() pluginsurface.NativeHost {
 			_ = h.metaRev.Get()
 			return h.lives[sid]
 		},
+		PanelSession: func(sid string) { h.panelSessions = append(h.panelSessions, sid) },
+		OpenPanelTab: func(spec pluginsurface.PanelTabSpec) { h.panelTabs = append(h.panelTabs, spec) },
 	}
 }
 

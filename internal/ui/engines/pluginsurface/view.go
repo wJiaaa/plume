@@ -133,11 +133,10 @@ type PanelTabSpec struct {
 	// Slot 是本插件清单里 panel 槽位的 ID。
 	Slot string
 	// Key 区分同一槽位的多个标签（例如按会话 ID）；同 Key 的标签只开一个，再次打开即聚焦。
+	// 标签视图从 View.InitialContext 的 tabKey 读到「ext:<插件 ID>:<槽位 ID>:<Key>」。
 	Key string
 	// Title 是标签标题。
 	Title string
-	// Context 作为初始上下文交给该标签的插件视图（View.InitialContext）。
-	Context json.RawMessage
 }
 
 // AttachmentStripSpec 是一排待发送附件的数据与移除回调，附件用本机绝对路径表示。

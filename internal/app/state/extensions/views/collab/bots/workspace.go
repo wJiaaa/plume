@@ -27,7 +27,6 @@ type workspaceSnapshot struct {
 	Selected string
 	Tab      int
 	Seen     map[string]int64
-	FlowShut bool
 	Drafts   map[string]string
 }
 
@@ -69,7 +68,6 @@ type botsWorkspace struct {
 	convs        map[string]*groupConv
 	drafts       map[string]string
 	groupsRev    *ui.Signal[uint64]
-	flowOpen     *ui.Signal[bool]
 	newGroup     *ui.Signal[bool]
 	groupDraft   *groupDraft
 	groupDelete  *ui.Signal[string]
@@ -102,7 +100,6 @@ func newWorkspace(key string, cache *pluginsurface.ViewCache) *botsWorkspace {
 		convs:        map[string]*groupConv{},
 		drafts:       map[string]string{},
 		groupsRev:    ui.NewSignal(uint64(0)),
-		flowOpen:     ui.NewSignal(false),
 		newGroup:     ui.NewSignal(false),
 		groupDelete:  ui.NewSignal(""),
 		mentionReq:   ui.NewSignal(mentionRequest{}),
@@ -201,7 +198,7 @@ func (ws *botsWorkspace) saveSnapshot() {
 	}
 	snap := workspaceSnapshot{
 		Selected: ws.selected.Peek(), Tab: ws.tab.Peek(), Seen: make(map[string]int64, len(ws.seen)),
-		FlowShut: !ws.flowOpen.Peek(), Drafts: map[string]string{},
+		Drafts: map[string]string{},
 	}
 	for id, text := range ws.drafts {
 		if _, open := ws.convs[id]; !open {

@@ -48,15 +48,6 @@ func seedSessionInDir(t *testing.T, h *harness, title, dir string) session.Summa
 	return row
 }
 
-func sameDir(a, b string) bool {
-	ra, errA := filepath.EvalSymlinks(a)
-	rb, errB := filepath.EvalSymlinks(b)
-	if errA != nil || errB != nil {
-		return filepath.Clean(a) == filepath.Clean(b)
-	}
-	return ra == rb
-}
-
 func TestRailPageBorrowsMainPanelForDeclaredSession(t *testing.T) {
 	m := locales.In("zh-Hans")
 	h := openBotsPageForPanelTest(t)
@@ -108,7 +99,7 @@ func TestRailPageBorrowsMainPanelForDeclaredSession(t *testing.T) {
 		h.tester.Frame()
 		return h.tester.HasText("rail-panel-readme.md")
 	})
-	if root, _, _, _ := panelfiles.InspectContext(&h.app.panels.files, ref.ID); !sameDir(root, dir) {
+	if root, _, _, _ := panelfiles.InspectContext(&h.app.panels.files, ref.ID); !samePath(root, dir) {
 		t.Fatalf("文件页签应以声明会话的目录为根：got %q want %q", root, dir)
 	}
 
@@ -124,8 +115,11 @@ func TestRailPageBorrowsMainPanelForDeclaredSession(t *testing.T) {
 		}
 	}
 
+	// 页面卸载时会取消声明，回来挂载后再声明一次；面板按那个会话保存过的布局恢复。
 	h.app.actions.OpenRailPage(botsPageSurface)
 	h.notifyAll()
+	h.settle()
+	h.app.declareRailPanelSession(botsPageSurface, borrowed.ID)
 	h.settle()
 	if h.app.PanelSessionID() != borrowed.ID || !h.app.panelCtrl.IsPanelOpen() {
 		t.Fatalf("回到插件页应恢复借用的面板：panel=%q open=%v", h.app.PanelSessionID(), h.app.panelCtrl.IsPanelOpen())
