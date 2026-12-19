@@ -280,6 +280,10 @@ func (h *Host) StartSubsessionTurn(ctx context.Context, req capext.SubsessionTur
 			runErr = fmt.Errorf("collab: session view unavailable for %q", sid)
 			return
 		}
+		// 因为这一轮的基础权限档位在下面发轮时从界面侧会话摘要读，所以启动方新给的档位（已落库）要先同步过来。
+		if perm := req.PermissionMode; perm != "" {
+			h.app.PatchSessionSummary(sid, func(s *session.Summary) { s.PermissionMode = perm })
+		}
 		isContinue := req.IsContinue && strings.TrimSpace(req.Prompt) == ""
 		if !h.deps.StartTurn(view, req.Prompt, nil, isContinue, mdl) {
 			if created {

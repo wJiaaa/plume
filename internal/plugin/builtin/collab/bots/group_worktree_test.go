@@ -145,12 +145,17 @@ func TestGroupWithoutGitSharesProjectDirectory(t *testing.T) {
 	env.fake.noMoreStarts(t)
 }
 
-// TestGroupProjectSessionCarriesPartnerPermission 验证进项目干活时，开会话把拍档自己设的权限档位交给宿主；跟随全局的不填。
+// TestGroupProjectSessionCarriesPartnerPermission 验证进项目干活时，开会话和每轮开轮都把拍档当时设的权限档位交给宿主：
+// 拍档改了设置，开着的项目会话下一轮就带新的；跟随全局的不填。
 func TestGroupProjectSessionCarriesPartnerPermission(t *testing.T) {
 	env := newGroupEnv(t, "A", "B")
-	if err := callRPC(t, env.h, "s1", RPCUpdate, map[string]any{"id": env.bots["A"].ID, "permission": PermissionAsk}, nil); err != nil {
-		t.Fatal(err)
+	setPerm := func(perm string) {
+		t.Helper()
+		if err := callRPC(t, env.h, "s1", RPCUpdate, map[string]any{"id": env.bots["A"].ID, "permission": perm}, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
+	setPerm(PermissionAuto)
 	dir := t.TempDir()
 	g := createGroupWith(t, env, "攻关", []map[string]any{{"dir": dir, "name": "notes"}}, "A", "B")
 	base := len(launched(env))
@@ -162,7 +167,24 @@ func TestGroupProjectSessionCarriesPartnerPermission(t *testing.T) {
 	for _, l := range launched(env)[base:] {
 		got[l.Title] = l.PermissionMode
 	}
-	if len(got) != 2 || got["攻关 · A · notes"] != PermissionAsk || got["攻关 · B · notes"] != "" {
-		t.Fatalf("A 的项目会话应带上它设的 ask，B 跟随全局不填：%v", got)
+	if len(got) != 2 || got["攻关 · A · notes"] != PermissionAuto || got["攻关 · B · notes"] != "" {
+		t.Fatalf("A 的项目会话应带上它设的档位，B 跟随全局不填：%v", got)
+	}
+
+	// A 收紧成 ask：开着的项目会话下一轮开轮就带 ask。
+	setPerm(PermissionAsk)
+	env.send(g, "@A 再看看")
+	env.fake.finish(env.fake.awaitStart(t), "好")
+	seats := map[string]string{}
+	for _, m := range env.reload(g.ID).Members {
+		if seat, ok := m.seat(dir); ok {
+			seats[m.BotID] = seat.SessionID
+		}
+	}
+	env.fake.mu.Lock()
+	aPerms, bPerms := slices.Clone(env.fake.perms[seats[env.bots["A"].ID]]), slices.Clone(env.fake.perms[seats[env.bots["B"].ID]])
+	env.fake.mu.Unlock()
+	if !slices.Equal(aPerms, []string{PermissionAuto, PermissionAsk}) || !slices.Equal(bPerms, []string{""}) {
+		t.Fatalf("每轮应带拍档当时的档位：A=%q B=%q", aPerms, bPerms)
 	}
 }

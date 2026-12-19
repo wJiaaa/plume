@@ -143,6 +143,7 @@ type fakeMembers struct {
 	next     int
 	launches []pluginapi.SubsessionLaunchRequest
 	prompts  map[string][]string
+	perms    map[string][]string // 每个会话每次开轮带的权限档位
 	models   map[string]string
 	count    map[string]int
 	text     map[string]string
@@ -180,7 +181,7 @@ func (f *fakeMembers) complete(ctx context.Context, req pluginsdk.ModelCompleteR
 
 func newFakeMembers() *fakeMembers {
 	return &fakeMembers{
-		prompts: map[string][]string{}, models: map[string]string{}, count: map[string]int{}, text: map[string]string{},
+		prompts: map[string][]string{}, perms: map[string][]string{}, models: map[string]string{}, count: map[string]int{}, text: map[string]string{},
 		running: map[string]bool{}, idle: map[string]chan struct{}{}, started: make(chan string, 32),
 		ends: map[string][2]string{},
 	}
@@ -188,10 +189,11 @@ func newFakeMembers() *fakeMembers {
 
 func (f *fakeMembers) subsession(ctx context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
 	var in struct {
-		SessionID string `json:"sessionId"`
-		Prompt    string `json:"prompt"`
-		Model     string `json:"model"`
-		CWD       string `json:"cwd"`
+		SessionID      string `json:"sessionId"`
+		Prompt         string `json:"prompt"`
+		Model          string `json:"model"`
+		CWD            string `json:"cwd"`
+		PermissionMode string `json:"permissionMode"`
 	}
 	_ = json.Unmarshal(req.Payload, &in)
 	f.mu.Lock()
@@ -213,6 +215,7 @@ func (f *fakeMembers) subsession(ctx context.Context, req pluginapi.CapabilityRe
 		out = res
 	case "start":
 		f.prompts[in.SessionID] = append(f.prompts[in.SessionID], in.Prompt)
+		f.perms[in.SessionID] = append(f.perms[in.SessionID], in.PermissionMode)
 		f.models[in.SessionID] = in.Model
 		f.count[in.SessionID]++
 		f.running[in.SessionID] = true

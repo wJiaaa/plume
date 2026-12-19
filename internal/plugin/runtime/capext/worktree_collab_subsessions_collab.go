@@ -421,22 +421,26 @@ func combineLaunchRollbackErr(ctx context.Context, cause error, rollbackErrs []e
 	return errors.Join(mapped, rbErr)
 }
 
+// sessionPermissionMode 规整启动方给会话定的权限档位：因为不认识的档位只能当作没给（绝不能因此放宽），所以只留下三档合法取值。
+func sessionPermissionMode(raw string) string {
+	switch m := agent.PermissionMode(strings.ToLower(strings.TrimSpace(raw))); m {
+	case agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull:
+		return string(m)
+	default:
+		return ""
+	}
+}
+
 func normalizeLaunchRequest(req pluginapi.SubsessionLaunchRequest) (pluginapi.SubsessionLaunchRequest, error) {
 	for _, f := range []*string{
 		&req.ParentSessionID, &req.ProjectID, &req.CWD, &req.Owner, &req.Kind, &req.Title, &req.Name,
 		&req.Prompt, &req.Model, &req.ThinkingEffort, &req.ForkFromSessionID, &req.WorktreeBranch,
 		&req.WorktreeBase, &req.OriginLabel, &req.CallIn, &req.Role, &req.SystemPromptAppend,
-		&req.TaskID, &req.ToolCallID, &req.Description, &req.Steward, &req.PermissionMode,
+		&req.TaskID, &req.ToolCallID, &req.Description, &req.Steward,
 	} {
 		*f = strings.TrimSpace(*f)
 	}
-	// 因为不认识的权限档位只能当作没给（绝不能因此放宽），所以只留下三档合法取值。
-	switch m := agent.PermissionMode(strings.ToLower(req.PermissionMode)); m {
-	case agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull:
-		req.PermissionMode = string(m)
-	default:
-		req.PermissionMode = ""
-	}
+	req.PermissionMode = sessionPermissionMode(req.PermissionMode)
 	for _, pair := range [][2]string{
 		{"parentSessionId", req.ParentSessionID}, {"projectId", req.ProjectID},
 		{"forkFromSessionId", req.ForkFromSessionID}, {"callIn", req.CallIn},

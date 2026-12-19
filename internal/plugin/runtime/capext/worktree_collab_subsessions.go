@@ -69,6 +69,8 @@ type SubsessionTurnRequest struct {
 	ThinkingEffort  string
 	IsContinue      bool
 	TaskID          string
+	// PermissionMode 是这一轮启动方新给的会话权限档位（已规整、已落库），非空时宿主开轮前同步到界面侧的会话摘要。
+	PermissionMode string
 }
 
 // CollabSubsessionConfig 配置 DefaultCollabSubsessionCoordinator 所需的会话库、任务账本、工作树与执行回调。
@@ -277,8 +279,15 @@ func (c *DefaultCollabSubsessionCoordinator) Start(
 	if err := c.ensureRestrictedPolicyReady(ctx, sid); err != nil {
 		return pluginapi.SubsessionStartResponse{}, err
 	}
+	// 因为这一轮必须按启动方最新给的档位走（收紧了不能还按旧的松档位跑），所以先落库再开轮，落库失败就不开。
+	perm := sessionPermissionMode(req.PermissionMode)
+	if perm != "" && c.cfg.Store != nil {
+		if _, _, err := c.cfg.Store.SetPermissionMode(ctx, sid, perm); err != nil {
+			return pluginapi.SubsessionStartResponse{}, MapErr(ctx, err)
+		}
+	}
 	turnID, rawRes, err := c.startTurnWithRaw(ctx, SubsessionTurnRequest{
-		SessionID: sid, Prompt: prompt, Model: strings.TrimSpace(req.Model),
+		SessionID: sid, Prompt: prompt, Model: strings.TrimSpace(req.Model), PermissionMode: perm,
 		ThinkingEffort: strings.TrimSpace(req.ThinkingEffort), IsContinue: req.IsContinue, TaskID: strings.TrimSpace(req.TaskID),
 	})
 	if err != nil {

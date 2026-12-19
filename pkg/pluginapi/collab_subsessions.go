@@ -310,6 +310,9 @@ type SubsessionStartRequest struct {
 	ThinkingEffort string `json:"thinkingEffort,omitempty"`
 	IsContinue     bool   `json:"isContinue,omitempty"`
 	TaskID         string `json:"taskId,omitempty"`
+	// PermissionMode 与 SubsessionLaunchRequest.PermissionMode 同义，可选：带了就先更新会话上记的档位再开这一轮，
+	// 启动方改了设置（如拍档收紧权限）下一轮就按新的走；不带时保持原值，不认识的值按没给处理。使用方：拍档插件。
+	PermissionMode string `json:"permissionMode,omitempty"`
 }
 
 // SubsessionStartResponse 描述启动或续跑子会话回合后的确认响应（sessions.subsession/start）。

@@ -514,6 +514,18 @@ func updateSummaryStatement(sessionID string, summary Summary) (sqlitedb.Stateme
 	}, nil
 }
 
+// SetPermissionMode 更新插件给会话定的权限档位（见 Summary.PermissionMode）；与现值相同时不写库，第二个返回值报告是否改了。
+func (s *Store) SetPermissionMode(ctx context.Context, sessionID, mode string) (Summary, bool, error) {
+	mode = strings.TrimSpace(mode)
+	return s.updateSummaryIf(ctx, sessionID, func(row *Summary) bool {
+		if row.PermissionMode == mode {
+			return false
+		}
+		row.PermissionMode = mode
+		return true
+	})
+}
+
 func (s *Store) updateSummary(ctx context.Context, sessionID string, mutate func(*Summary)) (Summary, error) {
 	updated, _, err := s.updateSummaryIf(ctx, sessionID, func(row *Summary) bool {
 		mutate(row)

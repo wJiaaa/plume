@@ -984,3 +984,36 @@ func TestCollabSubsessionLaunchKeepsPermissionMode(t *testing.T) {
 		}
 	}
 }
+
+// TestCollabSubsessionStartUpdatesPermissionMode 验证每轮开轮带的权限档位先落到会话上再开轮，并随开轮请求交给宿主；
+// 没带或不认识的值不动会话上原来的档位。
+func TestCollabSubsessionStartUpdatesPermissionMode(t *testing.T) {
+	ctx := context.Background()
+	store := openTestSessionStore(t)
+	var passed []string
+	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+		Store: store,
+		StartTurn: func(_ context.Context, req SubsessionTurnRequest) (string, error) {
+			passed = append(passed, req.PermissionMode)
+			return "turn-1", nil
+		},
+	})
+	resp, err := coord.Launch(ctx, pluginapi.SubsessionLaunchRequest{CWD: "/repo/app", Owner: "plume.bots", Title: "成员", PermissionMode: "auto"})
+	if err != nil {
+		t.Fatalf("launch: %v", err)
+	}
+	for _, tc := range []struct{ in, stored, passed string }{
+		{"ask", "ask", "ask"}, {"", "ask", ""}, {"root", "ask", ""}, {" AUTO ", "auto", "auto"},
+	} {
+		if _, err := coord.Start(ctx, pluginapi.SubsessionStartRequest{SessionID: resp.SessionID, Prompt: "继续", PermissionMode: tc.in}); err != nil {
+			t.Fatalf("start with permission %q: %v", tc.in, err)
+		}
+		sum, err := store.Get(ctx, resp.SessionID)
+		if err != nil {
+			t.Fatalf("get session: %v", err)
+		}
+		if sum.PermissionMode != tc.stored || passed[len(passed)-1] != tc.passed {
+			t.Fatalf("start with %q: stored=%q passed=%q, want stored=%q passed=%q", tc.in, sum.PermissionMode, passed[len(passed)-1], tc.stored, tc.passed)
+		}
+	}
+}

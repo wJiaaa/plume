@@ -5,9 +5,11 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +18,8 @@ import (
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/core/agent"
+	"plume/internal/core/llm"
+	"plume/internal/core/providers/magpie"
 )
 
 func TestBotsGroupProjectSessionOpensInProject(t *testing.T) {
@@ -151,4 +155,88 @@ func samePath(a, b string) bool {
 		return filepath.Clean(a) == filepath.Clean(b)
 	}
 	return ra == rb
+}
+
+// TestBotsGroupProjectSessionFollowsPartnerPermission 验收拍档改了权限后，开着的项目会话下一轮就按新档位和全局取更严的：
+// 从 auto 收紧成 ask，下一轮是 ask；改回 auto 后跟着放回 auto，全局是 ask 时仍是 ask。
+func TestBotsGroupProjectSessionFollowsPartnerPermission(t *testing.T) {
+	h := newHarness(t)
+	call, modelID := openBotsShell(t, h)
+	project := t.TempDir()
+	newBot := func(name, avatar string) string {
+		var res struct {
+			Bot struct {
+				ID string `json:"id"`
+			} `json:"bot"`
+		}
+		call("bots.create", map[string]any{"name": name, "avatar": avatar, "model": modelID, "memoryOff": true, "permission": "auto"}, &res)
+		if res.Bot.ID == "" {
+			t.Fatalf("建拍档 %s 没拿到 ID", name)
+		}
+		return res.Bot.ID
+	}
+	fox, cat := newBot("小狐", "fox"), newBot("小猫", "cat")
+	var created struct {
+		Group botsGroupView `json:"group"`
+	}
+	call("bots.groups.create", map[string]any{"name": "项目群", "members": []string{fox, cat}, "owner": fox, "projects": []map[string]any{{"dir": project}}}, &created)
+	g := created.Group
+	// 脚本模型的 next 关掉后只会空答，所以多轮都换成每次都答一句的模型。
+	model := &countedReply{}
+	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return model }
+	// round 让小猫在项目里干一轮，等它第 n 条回复进群，返回它项目会话此刻的基础权限档位。
+	round := func(n int) agent.PermissionMode {
+		t.Helper()
+		call("bots.group.send", map[string]any{"id": g.ID, "text": "@小猫 看看项目情况"}, nil)
+		deadline := time.Now().Add(8 * time.Second)
+		h.applyUntil("小猫的回复进群", func() bool {
+			h.tester.Frame()
+			var msgs struct {
+				Messages []struct {
+					Author string `json:"author"`
+					Text   string `json:"text"`
+					Status string `json:"status"`
+					Reason string `json:"reason"`
+					Error  string `json:"error"`
+				} `json:"messages"`
+			}
+			call("bots.group.messages", map[string]any{"id": g.ID}, &msgs)
+			got := 0
+			for _, m := range msgs.Messages {
+				if m.Author == cat && m.Text != "" {
+					got++
+				}
+			}
+			if got < n && time.Now().After(deadline) {
+				t.Fatalf("等不到小猫的第 %d 条回复：%+v", n, msgs.Messages)
+			}
+			return got >= n
+		})
+		return sessionops.ResolveSessionBasePermission(&h.app.App, botsProjectSession(t, call, g.ID, cat, project))
+	}
+	if got := round(1); got != agent.PermissionAuto {
+		t.Fatalf("拍档和全局都是 auto 时应为 auto，got=%q", got)
+	}
+	call("bots.update", map[string]any{"id": cat, "permission": "ask"}, nil)
+	if got := round(2); got != agent.PermissionAsk {
+		t.Fatalf("拍档收紧成 ask 后，下一轮应为 ask，got=%q", got)
+	}
+	call("bots.update", map[string]any{"id": cat, "permission": "auto"}, nil)
+	if got := round(3); got != agent.PermissionAuto {
+		t.Fatalf("拍档改回 auto、全局 auto 时应跟着放回 auto，got=%q", got)
+	}
+	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
+	if got := sessionops.ResolveSessionBasePermission(&h.app.App, botsProjectSession(t, call, g.ID, cat, project)); got != agent.PermissionAsk {
+		t.Fatalf("拍档 auto、全局 ask 时仍应为 ask，got=%q", got)
+	}
+}
+
+// countedReply 是每次调用答一句带序号的话就收尾的假模型，给要跑好几轮的测试用；
+// 因为拍档这一轮的回复和上一轮一字不差时按没写出新回复算，所以每次的话都不一样。
+type countedReply struct{ n atomic.Int32 }
+
+func (m *countedReply) Stream(_ context.Context, _ []llm.Message, onText func(string)) (llm.Message, error) {
+	text := fmt.Sprintf("看过了（第 %d 次）。", m.n.Add(1))
+	onText(text)
+	return llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: text}}, StopReason: llm.StopDone, Timestamp: time.Now().UnixMilli()}, nil
 }

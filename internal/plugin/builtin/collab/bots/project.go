@@ -215,7 +215,8 @@ func (p *botsPlugin) openSeat(ctx context.Context, host *pluginsdk.Host, g Group
 		return MemberSession{}, err
 	}
 	pr, _ := g.project(dir)
-	// 拍档自己设的权限写在它目录的配置里，到了项目目录就管不着，所以开项目会话时把档位交给宿主，由宿主和全局权限取更严的。
+	// 拍档自己设的权限写在它目录的配置里，到了项目目录就管不着，所以开项目会话时把档位交给宿主，由宿主和全局权限取更严的；
+	// 之后每轮开轮时再带上拍档当时的档位（见 executeJob），拍档改了设置下一轮就跟上。
 	res, err := host.Subsessions().Launch(ctx, pluginapi.SubsessionLaunchRequest{
 		CWD: pr.Dir, ProjectID: pr.ID, Owner: SessionOwnerID, Title: g.Name + " · " + b.Name + " · " + pr.Name,
 		Model: b.Model, ToolDenylist: []string{learnToolName}, SystemPromptAppend: brief,
