@@ -66,10 +66,21 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 		out.Chat = h.chatRenderer(v, owner)
 	}
 	out.Markdown = h.markdownRenderer(owner)
+	out.TurnTools = func(key, sessionID string) {
+		if sid := strings.TrimSpace(sessionID); ownsLoaded(a, owner, sid) {
+			chattranscript.BuildSessionTurnTools(a, h.transcript, key, sid)
+		}
+	}
 	out.BackToBottom = func(spec pluginsurface.BackToBottomSpec) {
 		chattranscript.BuildBackToBottom(a, spec.Key, spec.Scroll, spec.Unread, spec.OnReturn)
 	}
 	return out
+}
+
+// ownsLoaded 报告会话是 owner 自己的、且摘要已在内存里（只读校验，不补载任何状态）。
+func ownsLoaded(a *state.App, owner, sessionID string) bool {
+	_, ok := ownedSummary(a, owner, sessionID)
+	return ok
 }
 
 // markdownRenderer 返回按主对话正文样式渲染插件正文的函数；只有 owner 自己的会话才按其工作区解析文件链接与图片。

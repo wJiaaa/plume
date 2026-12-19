@@ -2,6 +2,8 @@ package collab
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -78,5 +80,49 @@ func TestPinSessionModelWritesOnlyTheSession(t *testing.T) {
 	settle()
 	if sum, _ := a.FindSession(own.ID); sum.Model != "anthropic/opus" {
 		t.Fatalf("模型已不存在时不应改会话：%q", sum.Model)
+	}
+}
+
+// TestNativeHostRendersMarkdownAndTurnTools 确认宿主按主对话的 Markdown 渲染插件正文，
+// 并且只为插件自己的会话列出这一轮（最后一条用户消息之后）的工具卡片。
+func TestNativeHostRendersMarkdownAndTurnTools(t *testing.T) {
+	a, _, _ := newCollabTestState(t, newCollabTestStore(t))
+	a.Sessions = []session.Summary{{ID: "own", Owner: "plume.bots"}, {ID: "other", Owner: "plume.ssh"}}
+	turn := func(sid string) *state.SessionView {
+		bash := func(id, cmd string) *state.ToolCallEntry {
+			return &state.ToolCallEntry{Id: id, Name: "Bash", Status: "done", Done: true, Input: json.RawMessage(`{"command":"` + cmd + `"}`)}
+		}
+		return &state.SessionView{Id: sid, Messages: []*state.ChatMessage{
+			{Id: 1, Mine: true, Text: "上一轮", Done: true},
+			{Id: 2, Done: true, ToolCalls: []*state.ToolCallEntry{bash("t1", "echo old-turn")}},
+			{Id: 3, Mine: true, Text: "这一轮", Done: true},
+			{Id: 4, Done: true, ToolCalls: []*state.ToolCallEntry{bash("t2", "echo this-turn")}},
+		}}
+	}
+	a.Views["own"], a.Views["other"] = turn("own"), turn("other")
+	h := New(Deps{App: a})
+	t.Cleanup(h.Close)
+	kit := h.NativeHost(pluginsurface.View{PluginID: "plume.bots"})
+	render := func(build func()) []string {
+		tt := ui.NewTester(build, 800, 600)
+		defer tt.Close()
+		for range 3 {
+			tt.Frame()
+		}
+		return tt.Texts()
+	}
+
+	md := strings.Join(render(func() {
+		kit.Markdown(pluginsurface.MarkdownSpec{Key: "md", SessionID: "own", Text: "**加粗正文**"})
+	}), "|")
+	if !strings.Contains(md, "加粗正文") || strings.Contains(md, "**") {
+		t.Fatalf("正文应按 Markdown 渲染：%q", md)
+	}
+	own := strings.Join(render(func() { kit.TurnTools("own-tools", "own") }), "|")
+	if !strings.Contains(own, "this-turn") || strings.Contains(own, "old-turn") {
+		t.Fatalf("应只列出这一轮的工具卡片：%q", own)
+	}
+	if other := render(func() { kit.TurnTools("other-tools", "other") }); len(other) != 0 {
+		t.Fatalf("别的插件的会话不应列出工具卡片：%q", other)
 	}
 }

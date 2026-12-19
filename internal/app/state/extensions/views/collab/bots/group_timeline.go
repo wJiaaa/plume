@@ -379,7 +379,7 @@ func failText(m groupMessage) string {
 	return locales.BotsReplyFailed()
 }
 
-// buildLive 渲染正在回复的成员：名字、「回复中」与当前动作，下面是流式正文。停止统一放在输入框的发送键上，这里不再单独放。
+// buildLive 渲染正在回复的成员：名字、「回复中」与当前动作，下面是这一轮的工具卡片和流式正文。停止统一放在输入框的发送键上，这里不再单独放。
 func (t *timeline) buildLive(j replyJob) {
 	r := theme.Reader()
 	ws, deps := t.p.ws, t.p.deps
@@ -413,7 +413,10 @@ func (t *timeline) buildLive(j replyJob) {
 					)
 				})
 			})
-			// 还没写出字时正文留空：顶部一行已经显示「回复中」或当前动作。
+			// 这一轮调过的工具照主对话的工具卡片列出来；还没写出字时正文留空，顶部一行已经显示「回复中」或当前动作。
+			if tools := deps.TurnTools; tools != nil {
+				tools(key+"-tools", j.SessionID)
+			}
 			ui.Show(func() bool { return live().Text != "" }, func() {
 				deps.markdown(pluginsurface.MarkdownSpec{
 					Key: key + "-md", SessionID: j.SessionID,

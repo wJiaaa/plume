@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/composer"
+	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
@@ -69,6 +70,64 @@ func NewChildPane(h *Host) *ChildPane {
 // BuildChildMarkdown 复用主会话当前主题渲染静态只读 Markdown 正文（供子会话任务简报与最终报告卡片使用）。
 func BuildChildMarkdown(a *state.App, key, text string) {
 	BuildStaticMarkdown(a, key, text)
+}
+
+// BuildSessionTurnTools 用主对话的工具卡片渲染会话这一轮（最后一条用户消息之后）的工具调用，随回复推进实时更新，
+// 供插件原生视图在消息流里展示成员正在做什么；分组规则、键与流式动画都和主对话一致。会话还没载入时不渲染。
+func BuildSessionTurnTools(a *state.App, h *Host, key, sessionID string) {
+	if a == nil || sessionID == "" {
+		return
+	}
+	var toolsHost *chattools.Host
+	if h != nil {
+		toolsHost = h.Tools
+	}
+	ui.DynamicOn(func() *state.SessionView {
+		_ = a.Signals.Watch(kit.DomainChat)
+		return a.Views[sessionID]
+	}, func(view *state.SessionView) {
+		if view == nil {
+			return
+		}
+		snap := ui.NewMemoFunc(func() turnToolSnap {
+			_ = a.Signals.Watch(kit.DomainChat)
+			return turnToolGroups(view, a.IsRunning(sessionID))
+		}, nil)
+		keys := ui.NewMemoFunc(func() []string { return snap.Get().keys }, slices.Equal)
+		ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+			ui.For(keys, func(gk string) string { return gk }, func(gk string) {
+				chattools.BuildToolGroupForLive(a, toolsHost, view, nil, gk,
+					func() []state.ToolGroupMember { return snap.Get().groups[gk].members },
+					func() bool { return snap.Get().groups[gk].tailLive },
+				)
+			})
+		})
+	})
+}
+
+// turnToolSnap 是会话这一轮的工具分组：按出现先后的分组键，以及各组成员与是否仍在流式追加。
+type turnToolSnap struct {
+	keys   []string
+	groups map[string]liveToolGroup
+}
+
+// turnToolGroups 只拿最后一条用户消息之后的消息分组，长会话流式输出时不必每次重排整段历史。
+func turnToolGroups(view *state.SessionView, running bool) turnToolSnap {
+	msgs := view.Messages
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if m := msgs[i]; m != nil && m.Mine {
+			msgs = msgs[i+1:]
+			break
+		}
+	}
+	out := turnToolSnap{groups: map[string]liveToolGroup{}}
+	for _, it := range BuildTranscriptItems(msgs, running, false) {
+		if it.Kind == state.ItemToolGroup {
+			out.keys = append(out.keys, it.GroupKey)
+			out.groups[it.GroupKey] = liveToolGroup{it.GroupMembers, it.SessionActive}
+		}
+	}
+	return out
 }
 
 func normalizeChildPaneID(id string) string {

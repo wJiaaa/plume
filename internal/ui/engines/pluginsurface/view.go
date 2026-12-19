@@ -98,6 +98,8 @@ type NativeHost struct {
 	// BackToBottom 在消息流容器底部渲染与主对话同款的「回到底部」浮钮：离底够远才出现，点按后同样滑回底部。
 	// 须放在包着滚动容器、可作为绝对定位参照的父节点里。
 	BackToBottom func(spec BackToBottomSpec)
+	// TurnTools 用主对话的工具卡片渲染会话这一轮的工具调用，随回复推进实时更新；会话不归本插件所有时不渲染。
+	TurnTools func(key, sessionID string)
 }
 
 // SessionInfo 是会话的状态快照。

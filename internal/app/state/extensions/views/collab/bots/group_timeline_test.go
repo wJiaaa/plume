@@ -1,5 +1,5 @@
 // group_timeline_test.go 验证群消息流交给宿主渲染：正文走宿主的主对话 Markdown（回复带写出它的成员会话、用户气泡按气泡样式、
-// 流式回复按流渲染），挂出与主对话同款的「回到底部」；停在底部时跟随新内容，往上翻后不再拉回，自己发消息时重新贴底。
+// 流式回复按流渲染），正在回复的成员交给宿主列出这一轮的工具卡片，挂出与主对话同款的「回到底部」；停在底部时跟随新内容，往上翻后不再拉回，自己发消息时重新贴底。
 package bots
 
 import (
@@ -16,8 +16,9 @@ import (
 
 // hostedRender 记录视图交给宿主渲染的正文与「回到底部」浮钮。
 type hostedRender struct {
-	md   map[string]pluginsurface.MarkdownSpec
-	back []pluginsurface.BackToBottomSpec
+	md    map[string]pluginsurface.MarkdownSpec
+	back  []pluginsurface.BackToBottomSpec
+	tools map[string]string
 }
 
 // newHostedEnv 与 newBotsEnv 一样挂载侧栏和页面，只是宿主额外提供 Markdown 与 BackToBottom，并把调用记下来。
@@ -26,7 +27,7 @@ func newHostedEnv(t *testing.T, bridge *fakeBridge, host *fakeHost) (*botsEnv, *
 	prevNow := nowFunc
 	nowFunc = func() time.Time { return testNow }
 	t.Cleanup(func() { nowFunc = prevNow })
-	rec := &hostedRender{md: map[string]pluginsurface.MarkdownSpec{}}
+	rec := &hostedRender{md: map[string]pluginsurface.MarkdownSpec{}, tools: map[string]string{}}
 	e := &botsEnv{t: t, bridge: bridge, host: host, shown: ui.NewSignal(true), dark: ui.NewSignal(false)}
 	cache := pluginsurface.NewMemoryViewCache()
 	sideView := e.view("bots-sidebar", "ext:plume.bots:bots-sidebar", cache)
@@ -41,6 +42,7 @@ func newHostedEnv(t *testing.T, bridge *fakeBridge, host *fakeHost) (*botsEnv, *
 		ui.Text(text).Key(spec.Key)
 	}
 	native.BackToBottom = func(spec pluginsurface.BackToBottomSpec) { rec.back = append(rec.back, spec) }
+	native.TurnTools = func(key, sessionID string) { rec.tools[key] = sessionID }
 	e.tt = ui.NewTester(func() {
 		theme.Bind(theme.NewResolver(func() theme.Target {
 			return theme.Target{Dark: e.dark.Get(), Accent: theme.AccentBlue, Contrast: 0.6, Reduced: true}
@@ -87,6 +89,9 @@ func TestGroupTimelineRendersThroughHostMarkdown(t *testing.T) {
 	live := rec.md["bots-live-"+gid+"-2-md"]
 	if live.Stream == nil || live.Done == nil || live.Stream() != "正在写" || live.Done() || live.SessionID != "gs-b000000000002" {
 		t.Fatalf("正在回复的正文应按流交给宿主渲染：%+v", live)
+	}
+	if got := rec.tools["bots-live-"+gid+"-2-tools"]; got != "gs-b000000000002" {
+		t.Fatalf("正在回复的成员应交给宿主按主对话的工具卡片列出这一轮的工具：%v", rec.tools)
 	}
 	if !e.tt.HasText("md:**收到**") || !e.tt.HasText("md:正在写") {
 		t.Fatalf("消息流应显示宿主渲染的正文，texts=%q", e.tt.Texts())
