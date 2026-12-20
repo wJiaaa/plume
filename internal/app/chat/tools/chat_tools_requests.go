@@ -45,15 +45,21 @@ func BuildSessionRequests(a *state.App, h *Host, spec SessionRequestsSpec) {
 }
 
 type sessionRequestsKey struct {
-	reqID, source string
-	kind          statewf.HumanRequestKind
-	pluginCard    bool
-	other         bool // 别处没人处理的请求，按非对话页底部那条的样子画
+	reqID      string
+	kind       statewf.HumanRequestKind
+	pluginCard bool
+	other      bool // 别处没人处理的请求，按非对话页底部那条的样子画
+	framed     bool // 画成输入框上方的浮卡，外框由出入场容器来画
+}
+
+// readEffectiveReduced 按三态「减少动态效果」实时追踪偏好与系统设置，不让系统开启覆盖应用强制 off。
+func (a *view) readEffectiveReduced() bool {
+	_, _ = a.app.Signals.Watch(kit.DomainTheme), a.app.Signals.Watch(kit.DomainSettings)
+	return a.app.WatchReduceMotion()
 }
 
 func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
 	pal := theme.Reader()
-	readRed := func() bool { return a.app.ReduceMotion() || theme.ReducedOf(pal)() }
 	a.claimSessionRequests(spec)
 	source := func(sid string) string {
 		if spec.Source == nil {
@@ -79,15 +85,15 @@ func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
 				// 别处的请求不在 pending 里，它到达、被认领或处理掉都只发这两路通知，这里也要订上，不然一直不刷新。
 				_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
 				if pa := a.unclaimedApproval(); pa != nil {
-					return sessionRequestsKey{reqID: pa.Req.ID, source: source(pa.Req.SessionID), kind: pa.Kind, other: true}
+					return sessionRequestsKey{reqID: pa.Req.ID, kind: pa.Kind, other: true, framed: a.unclaimedUsesComposerFrame(pa)}
 				}
 			}
 			return sessionRequestsKey{}
 		}
 		pa := list[0]
-		return sessionRequestsKey{reqID: pa.Req.ID, source: source(pa.Req.SessionID), kind: pa.Kind, pluginCard: a.hasPluginRequestCardMatch(nil, pa)}
+		plugin := a.hasPluginRequestCardMatch(nil, pa)
+		return sessionRequestsKey{reqID: pa.Req.ID, kind: pa.Kind, pluginCard: plugin, framed: usesComposerFrame(pa, plugin)}
 	})
-	extra := ui.NewMemo(func() int { return max(0, len(pending.Get())-1) })
 	// 请求还在、只是不归这里显示了（会话移出了这组）时立即撤下，真被处理掉时才播退场。
 	instantExit := func(prev sessionRequestsKey) bool {
 		return prev.reqID != "" && a.findPendingApproval(prev.reqID) != nil
@@ -102,14 +108,29 @@ func (a *view) buildSessionRequests(spec SessionRequestsSpec) {
 		return s.Attr{}
 	}))
 	holder.Children(func() {
+		opts := composerFrameOptions[sessionRequestsKey]{
+			framed: func(k sessionRequestsKey) bool { return k.framed },
+			// 本群请求与别处提示条之间切换时瞬切；群聊主动点「等你确认」切换队首（other 均为 false）仍走换卡动画。
+			instantSwap: func(prev, next sessionRequestsKey) bool { return prev.other != next.other },
+		}
+		frame, render := composerFrame(a, opts, func(k sessionRequestsKey) {
+			pa := a.findPendingApproval(k.reqID)
+			if pa == nil {
+				return
+			}
+			reqSID := pa.Req.SessionID
+			readSrc := func() string {
+				_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+				return source(reqSID)
+			}
+			if k.other {
+				a.renderUnclaimedApproval(pa, "session-requests-other", readSrc, pal)
+			} else {
+				a.renderSessionRequest(pa, readSrc, func() int { return countOtherRequests(pending.Get(), pa.Req.ID) }, pal)
+			}
+		})
 		anim.FloatCardPresence(spec.Key+"-presence", target, func(k sessionRequestsKey) bool { return k.reqID != "" },
-			readRed, instantExit, nil, func(k sessionRequestsKey) {
-				if pa := a.findPendingApproval(k.reqID); pa != nil && k.other {
-					a.renderUnclaimedApproval(pa, "session-requests-other", k.source, pal)
-				} else if pa != nil {
-					a.renderSessionRequest(pa, k.source, extra.Get, pal)
-				}
-			})
+			a.readEffectiveReduced, instantExit, nil, frame, render)
 	})
 	if spec.Focus != nil {
 		c, mounted := ui.Current(), false
@@ -152,6 +173,63 @@ func boolRank(b bool) int {
 	return 0
 }
 
+type composerFrameOptions[K comparable] struct {
+	framed      func(K) bool
+	instantSwap func(prev, next K) bool
+}
+
+// composerFrame 让出入场容器替审批卡、提问卡画外框，framed 说哪些请求用它。换下一条时外框留在容器上不动，
+// 只换里面的内容。render 期间记下外框已由容器画好并绑定换卡防误触状态；容器不画时卡片照旧自己画。
+func composerFrame[K comparable](a *view, opts composerFrameOptions[K], render func(K)) (*anim.FloatCardFrame[K], func(K)) {
+	var curBlocked ui.Reader[bool]
+	return &anim.FloatCardFrame[K]{
+			Framed:      opts.framed,
+			Style:       styleComposerFloatFrame,
+			InstantSwap: opts.instantSwap,
+			BindBlocked: func(b ui.Reader[bool]) { curBlocked = b },
+		}, func(k K) {
+			prevFramed, prevBlocked := a.framedByHost, a.swapBlocked
+			a.framedByHost = opts.framed(k)
+			a.swapBlocked = curBlocked
+			defer func() {
+				a.framedByHost = prevFramed
+				a.swapBlocked = prevBlocked
+			}()
+			render(k)
+		}
+}
+
+// styleComposerFloatCard 给输入框上方的审批/问答卡定宽、标成对话框；外框见 composerFrame。
+func (a *view) styleComposerFloatCard(card ui.Element, label func() string) {
+	card.Style(s.Width(s.Fill)).Role(ui.RoleDialog).Label(label)
+	if !a.framedByHost {
+		styleComposerFloatFrame(card, func() bool { return true })
+	}
+}
+
+// styleComposerFloatFrame 是输入框上方浮卡的外框：圆角、柔和描边、轻投影与毛玻璃底；on 为假时不画。
+func styleComposerFloatFrame(el ui.Element, on func() bool) {
+	pal := theme.Reader()
+	el.Style(s.Dynamic(func() s.Attr {
+		if !on() {
+			return s.Attr{}
+		}
+		cur := pal.Get()
+		d := cur.DarkMix
+		return s.Of(s.BorderWidth(1), s.Overflow(s.Clip), s.Radius(cur.RCard), s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.11, 0.15, d))), s.Shadow(
+			s.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: s.RGBA(0, 0, 0, theme.Lerp(0.06, 0.28, d))},
+			s.BoxShadow{Y: 8, Blur: 24, Spread: -8, Color: s.RGBA(0, 0, 0, theme.Lerp(0.09, 0.40, d))}))
+	}))
+	theme.RepaintOn(el, pal)
+	el.Draw(func(painter *ui.Painter, r ui.Rect) {
+		if !ui.Untrack(on) {
+			return
+		}
+		cur := pal.Peek()
+		kit.DrawFrostedSurface(painter, r, 14, cur.Float.Alpha(0.96), cur.Float, cur.RCard)
+	})
+}
+
 func (a *view) findPendingApproval(reqID string) *state.PendingApproval {
 	for _, pa := range a.app.AgentRuntime.Approvals {
 		if pa != nil && pa.Req.ID == reqID {
@@ -162,15 +240,19 @@ func (a *view) findPendingApproval(reqID string) *state.PendingApproval {
 }
 
 // renderSessionRequest 画一条请求：计划卡标题直接写「X提出了一个计划」，几位拍档同时等确认时分得清是谁的。
-func (a *view) renderSessionRequest(pa *state.PendingApproval, source string, readExtra func() int, pal ui.Reader[theme.Palette]) {
-	if pa.Kind != statewf.RequestKindPlan || pa.PlanPayload == nil || source == "" {
-		a.renderApprovalHeadCard(nil, pa, source, readExtra, "", pal)
+func (a *view) renderSessionRequest(pa *state.PendingApproval, readSrc func() string, readExtra func() int, pal ui.Reader[theme.Palette]) {
+	src := ""
+	if readSrc != nil {
+		src = ui.Untrack(readSrc)
+	}
+	if pa.Kind != statewf.RequestKindPlan || pa.PlanPayload == nil || src == "" {
+		a.renderApprovalHeadCard(nil, pa, readSrc, readExtra, "", pal)
 		return
 	}
-	if a.tryBuildPluginRequestCard(nil, pa, source, readExtra, true) {
+	if a.tryBuildPluginRequestCard(nil, pa, readSrc, readExtra, true) {
 		return
 	}
-	a.buildPlanApprovalCardFor(nil, pa, readExtra, false, requestBy(source))
+	a.buildPlanApprovalCardFor(nil, pa, readExtra, false, requestBy(src))
 }
 
 // requestBy 取来源里的拍档名（「小狐 · 审批群」取「小狐」），用在「小狐提出了一个计划」「超时后小狐会自己决定」这类句子里。

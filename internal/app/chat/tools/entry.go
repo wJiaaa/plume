@@ -62,6 +62,10 @@ func (h *Host) orEmpty() *Host {
 type view struct {
 	app  *state.App
 	host *Host
+	// framedByHost 在出入场容器画卡期间为真：浮卡外框已由容器画好，卡片自己不再画（见 composerFrame）。
+	framedByHost bool
+	// swapBlocked 在换卡淡出或交接第 0 帧期间为真，供卡片门控窗口级快捷键防连按误触。
+	swapBlocked ui.Reader[bool]
 }
 
 func newView(a *state.App, h *Host) *view {
@@ -81,7 +85,7 @@ func BuildNonChatApprovalBanner(a *state.App, h *Host) {
 // BuildPlanApprovalCardFor 在指定 ChatPane 的消息流末尾渲染带焦点门控与分屏宽度自适应的计划审批卡。
 func BuildPlanApprovalCardFor(a *state.App, h *Host, cp *state.ChatPane, pa *state.PendingApproval, extraCount int) {
 	v, readExtra := newView(a, h), func() int { return extraCount }
-	if v.tryBuildPluginRequestCard(cp, pa, "", readExtra, false) {
+	if v.tryBuildPluginRequestCard(cp, pa, nil, readExtra, false) {
 		return
 	}
 	v.buildPlanApprovalCardFor(cp, pa, readExtra, true, "")
@@ -323,7 +327,7 @@ func (a *view) hasPluginRequestCardMatch(cp *state.ChatPane, pa *state.PendingAp
 	return a.host.MatchRequestCard(a.baseRequestCardReq(cp, pa))
 }
 
-func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, readExtra func() int, hostManagedMotion bool) bool {
+func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingApproval, readSrc func() string, readExtra func() int, hostManagedMotion bool) bool {
 	// 核心审批判定会顺带按应用语言组装风险说明，但结果与语言无关：Untrack 求值，避免构建体内读语言触发整窗重建。
 	if a.host.MatchRequestCard == nil || a.host.BuildRequestCard == nil || ui.Untrack(func() bool { return a.isProtectedRequestCard(pa) }) {
 		return false
@@ -358,13 +362,13 @@ func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingAp
 		return false
 	}
 	rendered, wrapAttrs := false, []s.Attr{s.Width(s.Fill)}
-	if srcLabel != "" {
+	if readSrc != nil {
 		wrapAttrs = append(wrapAttrs, s.Gap(4))
 	}
 	wrap := ui.Column().Key(paneScopedKey(cp, "plugin-reqcard-"+pa.Req.ID)).Style(wrapAttrs...)
 	wrap.Children(func() {
-		if srcLabel != "" {
-			buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+pa.Req.ID), srcLabel)
+		if readSrc != nil {
+			buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+pa.Req.ID), readSrc)
 		}
 		rendered = a.host.BuildRequestCard(req)
 	})
@@ -373,7 +377,7 @@ func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingAp
 		wrap.Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return theme.MotionAttr(anim.FloatCardTransition(a.app.ReduceMotion() || cur.Reduced))
 		}))
-	} else if !rendered && srcLabel != "" {
+	} else if !rendered && readSrc != nil {
 		wrap.Style(s.Height(0), s.Overflow(s.Clip))
 	}
 	return rendered

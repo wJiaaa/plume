@@ -114,10 +114,12 @@ func approvalKindLabelFn(toolName string) func() string {
 }
 
 type approvalBannerKey struct {
-	mode            uint8 // 0=none, 1=other, 2=current
-	reqID, srcLabel string
-	kind            statewf.HumanRequestKind
-	hasPluginCard   bool
+	mode          uint8 // 0=none, 1=other, 2=current
+	paneSID       string
+	reqID         string
+	kind          statewf.HumanRequestKind
+	hasPluginCard bool
+	framed        bool // 画成输入框上方的浮卡，外框由出入场容器来画
 }
 
 // HasVisibleApprovalBannerFor 报告指定窗格当前是否存在活跃待展示的审批/问答/他话待审卡。
@@ -143,42 +145,57 @@ func (a *view) computeApprovalBannerKey(cp *state.ChatPane, checkPlugin bool) ap
 	current, other := a.collectPaneApprovals(cp, sid, isActive)
 	if len(current) == 0 {
 		if other != nil && isActive && (cp == nil || !cp.IsChild()) {
-			return approvalBannerKey{mode: 1, reqID: other.Req.ID}
+			return approvalBannerKey{mode: 1, paneSID: sid, reqID: other.Req.ID}
 		}
 		return approvalBannerKey{}
 	}
 	pa := current[0]
-	return approvalBannerKey{2, pa.Req.ID, a.approvalSourceLabel(sid, pa.Req.SessionID), pa.Kind, checkPlugin && a.hasPluginRequestCardMatch(cp, pa)}
+	plugin := checkPlugin && a.hasPluginRequestCardMatch(cp, pa)
+	return approvalBannerKey{mode: 2, paneSID: sid, reqID: pa.Req.ID, kind: pa.Kind, hasPluginCard: plugin, framed: usesComposerFrame(pa, plugin)}
 }
 
 // buildApprovalBannerFor 按目标窗格会话隔离渲染审批/问答卡，并以受控入退场容器替代 flagExiting 防父槽坍塌下坠。
 func (a *view) buildApprovalBannerFor(cp *state.ChatPane) {
 	pal := theme.Reader()
-	readRed := func() bool { return a.app.ReduceMotion() || theme.ReducedOf(pal)() }
 	targetMemo := ui.NewMemo(func() approvalBannerKey {
 		_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
 		return a.computeApprovalBannerKey(cp, true)
 	})
-	extraMemo := ui.NewMemo(func() int {
-		_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
-		return a.paneApprovalExtraCount(cp)
-	})
-	instantExit := func(prev approvalBannerKey) bool {
-		return prev.reqID != "" && slices.ContainsFunc(a.app.AgentRuntime.Approvals, func(pa *state.PendingApproval) bool { return pa != nil && pa.Req.ID == prev.reqID })
+	extraFor := func(reqID string) func() int {
+		return func() int {
+			_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+			return a.paneApprovalExtraCount(cp, reqID)
+		}
 	}
-	anim.FloatCardPresence(paneScopedKey(cp, "approval-presence"), targetMemo, func(k approvalBannerKey) bool { return k.mode != 0 },
-		readRed, instantExit, func(exiting bool) { cp.SetApprovalExiting(exiting) }, func(key approvalBannerKey) {
-			sid, isActive := a.paneSessionID(cp), a.app.IsActivePane(cp)
-			current, other := a.collectPaneApprovals(cp, sid, isActive)
-			if key.mode == 1 && other != nil {
-				a.renderOtherSessionApprovalBanner(paneScopedKey(cp, "approval-other-banner"), paneScopedKey(cp, "approval-jump"), other, pal)
-				return
-			}
-			if len(current) > 0 {
-				a.renderApprovalHeadCard(cp, current[0], key.srcLabel, extraMemo.Get, sid, pal)
-			}
+	instantExit := func(prev approvalBannerKey) bool {
+		return prev.reqID != "" && a.findPendingApproval(prev.reqID) != nil
+	}
+	opts := composerFrameOptions[approvalBannerKey]{
+		framed: func(k approvalBannerKey) bool { return k.framed },
+		// 普通对话跨会话复用舞台：切会话或旧请求仍在队列里（认领迁移/被抢占）时立即换卡，不拖着旧卡淡出。
+		instantSwap: func(prev, next approvalBannerKey) bool {
+			return prev.paneSID != next.paneSID || (prev.reqID != "" && a.findPendingApproval(prev.reqID) != nil)
 		},
-	)
+	}
+	frame, render := composerFrame(a, opts, func(key approvalBannerKey) {
+		sid, isActive := a.paneSessionID(cp), a.app.IsActivePane(cp)
+		current, other := a.collectPaneApprovals(cp, sid, isActive)
+		if key.mode == 1 && other != nil {
+			a.renderOtherSessionApprovalBanner(paneScopedKey(cp, "approval-other-banner"), paneScopedKey(cp, "approval-jump"), other, pal)
+			return
+		}
+		if len(current) > 0 {
+			pa := current[0]
+			reqSID := pa.Req.SessionID
+			readSrc := func() string {
+				_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
+				return a.approvalSourceLabel(sid, reqSID)
+			}
+			a.renderApprovalHeadCard(cp, pa, readSrc, extraFor(pa.Req.ID), sid, pal)
+		}
+	})
+	anim.FloatCardPresence(paneScopedKey(cp, "approval-presence"), targetMemo, func(k approvalBannerKey) bool { return k.mode != 0 },
+		a.readEffectiveReduced, instantExit, func(exiting bool) { cp.SetApprovalExiting(exiting) }, frame, render)
 }
 
 func approvalCardMetaStyle(pal ui.Reader[theme.Palette]) s.Attr {
@@ -206,12 +223,18 @@ func renderExpiryMetaText(expiryReader ui.Reader[string], meta s.Attr) {
 	})
 }
 
-func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, readExtra func() int, sid string, pal ui.Reader[theme.Palette]) {
-	if a.tryBuildPluginRequestCard(cp, pa, srcLabel, readExtra, true) {
+// usesComposerFrame 说 renderApprovalHeadCard 会不会把这条画成输入框上方的浮卡（审批卡、提问卡）；
+// 插件卡和带计划的计划卡自带外框。分派改了这里要跟着改。
+func usesComposerFrame(pa *state.PendingApproval, pluginCard bool) bool {
+	return !pluginCard && (pa.Kind != statewf.RequestKindPlan || pa.PlanPayload == nil)
+}
+
+func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingApproval, readSrc func() string, readExtra func() int, sid string, pal ui.Reader[theme.Palette]) {
+	if a.tryBuildPluginRequestCard(cp, pa, readSrc, readExtra, true) {
 		return
 	}
 	if pa.Kind == statewf.RequestKindQuestion && pa.AskPayload != nil {
-		a.buildAskUserCardFor(cp, pa, readExtra, srcLabel)
+		a.buildAskUserCardFor(cp, pa, readExtra, readSrc)
 		return
 	}
 	if pa.Kind == statewf.RequestKindPlan && pa.PlanPayload != nil {
@@ -226,7 +249,7 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 	openReader := func() bool { return !collapsedSig.Get() }
 	metaStyle := approvalCardMetaStyle(pal)
 	card := ui.Column().Key(paneScopedKey(cp, "approval-card-"+req.ID))
-	styleComposerFloatCard(card, func() string { return locales.ApprovalDialogLabel(req.Title) })
+	a.styleComposerFloatCard(card, func() string { return locales.ApprovalDialogLabel(req.Title) })
 	cardSize := card.Size()
 	winSize := ui.Current().Size()
 	isNarrow := ui.NewMemo(func() bool {
@@ -236,11 +259,9 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 		}
 		return w > 0 && w < 380
 	})
-	hasMeta := srcLabel != "" || kindLabelFn != nil || !pa.ExpiresAt.IsZero()
+	hasMeta := kindLabelFn != nil || !pa.ExpiresAt.IsZero()
 	renderMetaItems := func() {
-		if srcLabel != "" {
-			buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+req.ID), srcLabel)
-		}
+		buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+req.ID), readSrc)
 		if kindLabelFn != nil {
 			ui.Text(kindLabelFn).Style(metaStyle)
 		}
@@ -323,7 +344,9 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 								anim.RotatingChevron(openReader, 13, caretCol.Get, 0, a.app.ReduceMotion())
 							})
 						})
-						ui.Show(func() bool { return hasMeta || readExtra() > 0 }, func() {
+						ui.Show(func() bool {
+							return hasMeta || (readSrc != nil && strings.TrimSpace(readSrc()) != "") || readExtra() > 0
+						}, func() {
 							ui.Row().Style(s.Width(s.Fill), s.Padding(0, 0, 0, 22), s.Gap(6), s.Align(s.Center), s.Wrap(true)).Children(renderMetaItems)
 						})
 					})
@@ -451,22 +474,6 @@ func (a *view) buildApprovalCardBody(cp *state.ChatPane, pa *state.PendingApprov
 	})
 }
 
-// styleComposerFloatCard 统一输入框上方悬浮审批/问答卡的圆角、柔和描边、轻投影与毛玻璃材质（出入场动效由外层 FloatCardPresence 托管）。
-func styleComposerFloatCard(card ui.Element, label func() string) {
-	pal := theme.Reader()
-	card.Style(s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip), theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-		d := cur.DarkMix
-		return s.Of(s.Radius(cur.RCard), s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.11, 0.15, d))), s.Shadow(
-			s.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: s.RGBA(0, 0, 0, theme.Lerp(0.06, 0.28, d))},
-			s.BoxShadow{Y: 8, Blur: 24, Spread: -8, Color: s.RGBA(0, 0, 0, theme.Lerp(0.09, 0.40, d))}))
-	})).Role(ui.RoleDialog).Label(label)
-	theme.RepaintOn(card, pal)
-	card.Draw(func(painter *ui.Painter, r ui.Rect) {
-		cur := pal.Peek()
-		kit.DrawFrostedSurface(painter, r, 14, cur.Float.Alpha(0.96), cur.Float, cur.RCard)
-	})
-}
-
 func approvalLeadingBadge(req agent.ApprovalRequest) *icons.BrandBadge {
 	for _, raw := range []string{req.Detail, req.Title, req.Subject} {
 		for _, u := range extractURLsFromText(raw, 2) {
@@ -563,10 +570,24 @@ func (a *view) unclaimedApproval() *state.PendingApproval {
 	return nil
 }
 
+// unclaimedUsesComposerFrame 说 renderUnclaimedApproval 会不会把这条画成输入框上方的浮卡；分派改了这里要跟着改。
+func (a *view) unclaimedUsesComposerFrame(pa *state.PendingApproval) bool {
+	return pa != nil && a.isUnopenableStandaloneApproval(pa.Req.SessionID) && usesComposerFrame(pa, a.hasPluginRequestCardMatch(nil, pa))
+}
+
 // renderUnclaimedApproval 按非对话页底部那条的样子画一条没人认领的请求：打不开的会话直接给整张卡，其余给一行可跳转的提示。
-func (a *view) renderUnclaimedApproval(pa *state.PendingApproval, key, source string, pal ui.Reader[theme.Palette]) {
+func (a *view) renderUnclaimedApproval(pa *state.PendingApproval, key string, readSrc func() string, pal ui.Reader[theme.Palette]) {
 	if a.isUnopenableStandaloneApproval(pa.Req.SessionID) {
-		a.renderApprovalHeadCard(nil, pa, cmp.Or(source, a.approvalSourceLabel("", pa.Req.SessionID)), func() int { return max(0, len(a.app.AgentRuntime.Approvals)-1) }, "", pal)
+		reqSID := pa.Req.SessionID
+		srcFn := func() string {
+			if readSrc != nil {
+				if v := strings.TrimSpace(readSrc()); v != "" {
+					return v
+				}
+			}
+			return a.approvalSourceLabel("", reqSID)
+		}
+		a.renderApprovalHeadCard(nil, pa, srcFn, func() int { return countOtherRequests(a.app.AgentRuntime.Approvals, pa.Req.ID) }, "", pal)
 		return
 	}
 	a.renderOtherSessionApprovalBanner(key+"-banner", key+"-jump", pa, pal)
@@ -574,7 +595,6 @@ func (a *view) renderUnclaimedApproval(pa *state.PendingApproval, key, source st
 
 func (a *view) buildNonChatApprovalBanner() {
 	pal := theme.Reader()
-	readRed := func() bool { return a.app.ReduceMotion() || theme.ReducedOf(pal)() }
 	pickPending := func() *state.PendingApproval {
 		// 插件页把别处的请求接到自己输入框上方时，这里不再浮出，免得压住它的输入框。
 		if a.host.otherRequestSlots > 0 {
@@ -583,23 +603,24 @@ func (a *view) buildNonChatApprovalBanner() {
 		return a.unclaimedApproval()
 	}
 	type bannerKey struct {
-		reqID string
-		kind  statewf.HumanRequestKind
+		reqID  string
+		kind   statewf.HumanRequestKind
+		framed bool
 	}
 	targetMemo := ui.NewMemo(func() bannerKey {
 		_, _ = a.app.Signals.Watch(kit.DomainOverlays), a.app.Signals.Watch(kit.DomainChat)
 		if pa := pickPending(); pa != nil {
-			return bannerKey{reqID: pa.Req.ID, kind: pa.Kind}
+			return bannerKey{reqID: pa.Req.ID, kind: pa.Kind, framed: a.unclaimedUsesComposerFrame(pa)}
 		}
 		return bannerKey{}
 	})
+	frame, render := composerFrame(a, composerFrameOptions[bannerKey]{framed: func(k bannerKey) bool { return k.framed }}, func(k bannerKey) {
+		if pa := a.findPendingApproval(k.reqID); pa != nil {
+			a.renderUnclaimedApproval(pa, "non-chat-approval", nil, pal)
+		}
+	})
 	anim.FloatCardPresence("non-chat-approval-presence", targetMemo, func(k bannerKey) bool { return k.reqID != "" },
-		readRed, nil, nil, func(k bannerKey) {
-			if pa := a.findPendingApproval(k.reqID); pa != nil {
-				a.renderUnclaimedApproval(pa, "non-chat-approval", "", pal)
-			}
-		},
-	)
+		a.readEffectiveReduced, nil, nil, frame, render)
 }
 
 func isSubagentDispatchTool(name string) bool {

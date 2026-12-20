@@ -439,18 +439,21 @@ func (a *view) approvalSourceLabel(paneSID, reqSID string) string {
 	return reqSID
 }
 
-func buildApprovalSourceBadge(key, label string) {
-	if label = strings.TrimSpace(label); label == "" {
+func buildApprovalSourceBadge(key string, labelFn func() string) {
+	if labelFn == nil {
 		return
 	}
+	read := func() string { return strings.TrimSpace(labelFn()) }
 	c, pal := ui.Current(), theme.Reader()
-	ui.Box().Key(key).Style(
-		s.Height(18), s.Padding(0, 6), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RSM), s.Background(cur.AccentDim)) }),
-	).Children(func() {
-		ui.Text(func() string {
-			return locales.In(c.Locale()).ApprovalFromSource(label)
-		}).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(palAccent(pal)), s.SingleLine(true))
+	ui.Show(func() bool { return read() != "" }, func() {
+		ui.Box().Key(key).Style(
+			s.Height(18), s.Padding(0, 6), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RSM), s.Background(cur.AccentDim)) }),
+		).Children(func() {
+			ui.Text(func() string {
+				return locales.In(c.Locale()).ApprovalFromSource(read())
+			}).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(palAccent(pal)), s.SingleLine(true))
+		})
 	})
 }
 
@@ -483,13 +486,26 @@ func (a *view) collectPaneApprovals(cp *state.ChatPane, sid string, isActive boo
 	return current, other
 }
 
-func (a *view) paneApprovalExtraCount(cp *state.ChatPane) int {
-	if len(a.app.AgentRuntime.Approvals) <= 1 {
+// paneApprovalExtraCount 数这个窗格里除了 reqID 自己还排着几条。按「除了自己」数而不是「总数减一」：
+// 换下一条时旧卡还要淡出 100ms，它那条已经处理掉了，总数减一会让它的「还有 N 条」在淡出第一帧就变掉。
+func (a *view) paneApprovalExtraCount(cp *state.ChatPane, reqID string) int {
+	if len(a.app.AgentRuntime.Approvals) == 0 {
 		return 0
 	}
 	sid, isActive := a.paneSessionID(cp), a.app.IsActivePane(cp)
 	current, _ := a.collectPaneApprovals(cp, sid, isActive)
-	return max(0, len(current)-1)
+	return countOtherRequests(current, reqID)
+}
+
+// countOtherRequests 数 list 里不是 reqID 的请求。
+func countOtherRequests(list []*state.PendingApproval, reqID string) int {
+	n := 0
+	for _, pa := range list {
+		if pa != nil && pa.Req.ID != reqID {
+			n++
+		}
+	}
+	return n
 }
 
 func approvalExpirySignal(expiresAt time.Time) ui.Reader[string] {
@@ -541,11 +557,11 @@ func (a *view) canConsumeHumanCardShortcutForPane(cp *state.ChatPane) bool {
 // registerApprovalCardShortcuts 和提问卡一致：卡片展开、没有输入框获焦时 Enter 允许一次、Esc 拒绝。
 // ui.Shortcut 命中即吞键，所以在任何输入框里打字时整组卸载；卡片出现时也不挪走输入框的焦点。
 func (a *view) registerApprovalCardShortcuts(cp *state.ChatPane, pa *state.PendingApproval, sid string, card ui.Element, collapsed *ui.Signal[bool]) {
-	c := ui.Current()
+	c, blocked := ui.Current(), a.swapBlocked
 	canConsume := ui.NewMemo(func() bool {
 		_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.Signals.Watch(kit.DomainOverlays)
 		_, _ = card.FocusWithin(), c.Root().FocusWithin()
-		return !collapsed.Get() && !pa.Answering && a.canConsumeHumanCardShortcutForPane(cp) && !c.FocusTakesText()
+		return !collapsed.Get() && !pa.Answering && (blocked == nil || !blocked.Get()) && a.canConsumeHumanCardShortcutForPane(cp) && !c.FocusTakesText()
 	})
 	ui.Show(canConsume, func() {
 		ui.Shortcut(0, ui.KeyEnter, func() { a.decideApproval(cp, pa.Req.ID, sid, agent.DecisionAllowOnce) })

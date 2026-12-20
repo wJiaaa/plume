@@ -28,7 +28,7 @@ type askCardState struct {
 	customInput             ui.Element
 	scroll                  *ui.ScrollState
 	draft                   *askCardDraft
-	by                      string // 提问的拍档名；为空时超时说法照旧
+	byFn                    func() string // 提问的拍档名（响应式）；为空时超时说法照旧
 }
 
 func (st *askCardState) toggleOption(idx int, isMulti bool) {
@@ -68,21 +68,26 @@ func (st *askCardState) selectCustom(isMulti, toggleOffIfMulti bool) {
 	st.focusTarget.Set("custom")
 }
 
-// buildAskUserCardFor 画提问卡；source 是请求的来源（如「小狐 · 审批群」），非空时和批准卡一样写在头部右侧，
+// buildAskUserCardFor 画提问卡；readSrc 是请求的来源（如「小狐 · 审批群」），非空时和批准卡一样写在头部右侧，
 // 底部写「超时后X会自己决定」，X 取来源里的拍档名。
-func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, source string) {
+func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval, readExtra func() int, readSrc func() string) {
 	ap := pa.AskPayload
 	if ap == nil {
 		return
 	}
-	c, pal := ui.Current(), theme.Reader()
+	c, pal, blocked := ui.Current(), theme.Reader(), a.swapBlocked
 	reqID := pa.Req.ID
 	collapsedPtr := a.paneCollapsedApprovalPtr(cp)
 	collapsedSig := ui.NewSignal(collapsedPtr != nil && *collapsedPtr == reqID)
 	expiryReader := approvalExpirySignal(pa.ExpiresAt)
 	draft := a.host.askDraft(c, reqID, ap)
 	st := &askCardState{
-		by:       requestBy(source),
+		byFn: func() string {
+			if readSrc == nil {
+				return ""
+			}
+			return requestBy(readSrc())
+		},
 		selected: ui.NewSignalFunc(maps.Clone(draft.selected), maps.Equal), customOn: ui.NewSignal(draft.customOn),
 		customFocused: ui.NewSignal(false), customText: ui.NewSignal(draft.customText), focusTarget: ui.NewSignal(""), scroll: ui.NewScrollState(), draft: draft,
 	}
@@ -102,10 +107,10 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 		return ok
 	})
 	card := ui.Column().Key(paneScopedKey(cp, "ask-card-"+reqID))
-	styleComposerFloatCard(card, locales.AskUserCardTitle)
+	a.styleComposerFloatCard(card, locales.AskUserCardTitle)
 	openReader := func() bool { return !collapsedSig.Get() }
 	card.Children(func() {
-		a.buildAskHeader(cp, reqID, strings.TrimSpace(ap.Question), source, isMulti, readExtra, expiryReader, collapsedSig, collapsedPtr, pa.Answering, pal)
+		a.buildAskHeader(cp, reqID, strings.TrimSpace(ap.Question), readSrc, isMulti, readExtra, expiryReader, collapsedSig, collapsedPtr, pa.Answering, pal)
 		anim.PlumeCollapsibleBlockOnSurface(paneScopedKey(cp, "ask-collapse-"+reqID), openReader, a.app.ReduceMotion(), pal.Peek().Float, func() {
 			if strings.TrimSpace(ap.ActionURL) != "" {
 				ui.Box().Style(s.Width(s.Fill), s.Padding(2, 16, 4, 16)).Children(func() { buildAskActionURLRow(cp, a, pa) })
@@ -148,7 +153,7 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 			_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.Signals.Watch(kit.DomainOverlays)
 			_, _ = card.FocusWithin(), c.Root().FocusWithin()
 			customFocused := st.customFocused.Get() || st.focusTarget.Get() == "custom" || (st.customInput != (ui.Element{}) && st.customInput.Focused())
-			return !collapsedSig.Get() && !customFocused && a.canConsumeHumanCardShortcutForPane(cp) && !c.FocusTakesText()
+			return !collapsedSig.Get() && !customFocused && (blocked == nil || !blocked.Get()) && a.canConsumeHumanCardShortcutForPane(cp) && !c.FocusTakesText()
 		})
 		ui.Show(canConsumeMemo, func() { a.registerAskCardShortcuts(reqID, ap, st, isMulti, submitAnswer) })
 	})
@@ -156,7 +161,7 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 
 func (a *view) buildAskHeader(
 	cp *state.ChatPane,
-	reqID, headline, source string,
+	reqID, headline string, readSrc func() string,
 	isMulti bool,
 	readExtra func() int,
 	expiryReader ui.Reader[string],
@@ -225,8 +230,10 @@ func (a *view) buildAskHeader(
 				},
 			})
 			ui.Row().Style(s.NoShrink(true), s.Gap(2), s.Align(s.Center)).Children(func() {
-				if source != "" {
-					ui.Box().Style(s.Margin(0, 4, 0, 0)).Children(func() { buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+reqID), source) })
+				if readSrc != nil {
+					ui.Show(func() bool { return strings.TrimSpace(readSrc()) != "" }, func() {
+						ui.Box().Style(s.Margin(0, 4, 0, 0)).Children(func() { buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+reqID), readSrc) })
+					})
 				}
 				primitive.ClickableBox(primitive.ClickableBoxSpec{
 					Key:        paneScopedKey(cp, "ask-toggle-"+reqID),
@@ -539,11 +546,15 @@ func (a *view) buildAskFooter(
 			ui.Text(func() string { return locales.AskUserSkipWithDefault(defLbl) }).Style(footerHintStyle)
 		} else if defLbl := askCardDefaultOptionLabel(ap); defLbl != "" {
 			ui.Text(func() string { return locales.AskUserTimeoutDefault(defLbl) }).Style(footerHintStyle)
-		} else if st.by != "" {
-			by := st.by
-			ui.Text(func() string { return locales.AskUserTimeoutAutoBy(by) }).Style(footerHintStyle)
 		} else {
-			ui.Text(locales.AskUserTimeoutAuto).Style(footerHintStyle)
+			ui.Text(func() string {
+				if st.byFn != nil {
+					if by := st.byFn(); by != "" {
+						return locales.AskUserTimeoutAutoBy(by)
+					}
+				}
+				return locales.AskUserTimeoutAuto()
+			}).Style(footerHintStyle)
 		}
 		if ap.AllowSkip {
 			action.Button(action.ButtonSpec{Key: paneScopedKey(cp, "ask-skip-"+reqID),
