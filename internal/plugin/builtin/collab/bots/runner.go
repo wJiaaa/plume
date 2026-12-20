@@ -348,11 +348,16 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 		return failedBy(err)
 	}
 	p.mu.Lock()
+	prevSID := job.SessionID
 	job.SessionID, job.Worktree, job.isolate = seat.SessionID, seat.Worktree, seat.Worktree != ""
 	stopped := job.stopReq
 	p.mu.Unlock()
 	if stopped {
 		return jobOutcome{state: JobStopped}
+	}
+	if seat.SessionID != "" && seat.SessionID != prevSID {
+		// 因为成员头一回在项目里干活时 pump 先发出的通知里会话为空，所以会话落定后补发一次，避免界面一直停在空会话。
+		p.notify(ctx, host, "", EventGroupActivity, groupID)
 	}
 	// 重试时成员已经看过触发消息，从触发消息前一条读起，保证它还在。
 	msgs, err := p.readLog(groupID, min(seat.Seen, job.Trigger-1), 0)
