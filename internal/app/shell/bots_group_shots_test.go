@@ -202,3 +202,40 @@ func botsShotAttachments(t *testing.T) []string {
 	}
 	return []string{pngPath, docPath}
 }
+
+// TestBotsGroupHoverActionRowShots 在真实壳群聊里补拍悬停旧回复与悬停你的消息操作行淡入截图（浅深色各一张，产品代码不改）。
+func TestBotsGroupHoverActionRowShots(t *testing.T) {
+	shotDir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS"))
+	if shotDir == "" {
+		t.Skip("未设置 PLUME_DUMP_BOTS_GROUP_SHOTS")
+	}
+	const groupName = "悬停验收群"
+	h, m, call, gid, _, _, waitUI := openScriptedBotsGroup(t, groupName)
+	sendScriptedTurn(t, h, m, call, gid, "@小狐 第一轮帮我看下登录问题", "第一轮回复：令牌刷新已定位到竞态。", waitUI, "第一轮回复")
+	sendScriptedTurn(t, h, m, call, gid, "@小猫 第二轮补下测试", "第二轮回复：回归测试已补全并全部通过。", waitUI, "第二轮回复")
+
+	for _, mode := range []string{"light", "dark"} {
+		h.app.Prefs.Theme = mode
+		h.tester.SetDark(mode == "dark")
+		h.notifyAll()
+		h.settle()
+		h.tester.Advance(300 * time.Millisecond)
+		h.tester.Frame()
+
+		// 悬停旧回复（第一轮），推进 240ms 让操作行完整淡入。
+		if err := h.tester.Hover("第一轮回复：令牌刷新已定位到竞态。"); err != nil {
+			t.Fatalf("悬停旧回复失败：%v", err)
+		}
+		h.tester.Advance(240 * time.Millisecond)
+		h.tester.Frame()
+		dumpMenuShot(t, shotDir, "a1-shell-hover-old-reply-"+mode, h.tester)
+
+		// 悬停你的消息（第一轮提问），推进 240ms 让时间与复制按钮完整淡入。
+		if err := h.tester.Hover("@小狐 第一轮帮我看下登录问题"); err != nil {
+			t.Fatalf("悬停你的消息失败：%v", err)
+		}
+		h.tester.Advance(240 * time.Millisecond)
+		h.tester.Frame()
+		dumpMenuShot(t, shotDir, "a1-shell-hover-user-msg-"+mode, h.tester)
+	}
+}

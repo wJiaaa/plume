@@ -10,9 +10,12 @@ import (
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestDumpGroupPageShots(t *testing.T) {
@@ -50,5 +53,112 @@ func TestDumpGroupPageShots(t *testing.T) {
 			t.Fatal(err)
 		}
 		_ = f.Close()
+	}
+}
+
+// TestDumpA1ConsecutiveAndHoverShots 补拍 A1「同一位拍档连着说」合并头部与悬停旧回复/用户消息操作行淡入截图（浅深色各一套）。
+func TestDumpA1ConsecutiveAndHoverShots(t *testing.T) {
+	dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS"))
+	if dir == "" {
+		t.Skip("未设置 PLUME_DUMP_BOTS_GROUP_SHOTS")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const gid = "g000000000001"
+	prevNow := nowFunc
+	nowFunc = func() time.Time { return testNow }
+	t.Cleanup(func() { nowFunc = prevNow })
+
+	save := func(name string, tt *ui.Tester) {
+		t.Helper()
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		_ = f.Close()
+	}
+
+	for _, mode := range []string{"light", "dark"} {
+		bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+		gf := newGroupFake(seedGroup(gid, "攻关小组", "b000000000001", "b000000000002"))
+		at := testNow.Add(-10 * time.Minute).UnixMilli()
+		gf.msgs[gid] = []groupMessage{
+			{Seq: 1, Author: authorUser, Text: "@小狐 帮忙梳理一下今天的三个待办", At: at},
+			{Seq: 2, Author: "b000000000001", Text: "第一条：看了日志，登录接口偶发 401 是令牌刷新竞态。", At: at + 1000, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at},
+			{Seq: 3, Author: "b000000000001", Text: "第二条：滚动到底部时，输入框上方净距已对齐 34px。", At: at + 2000, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at + 1000},
+			{Seq: 4, Author: "b000000000001", Text: "第三条：提问卡选中对勾缩放淡入和键帽按压待验证后收尾。", At: at + 3000, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at + 2000},
+			{Seq: 5, Author: "b000000000002", Text: "收到，我来补对应的回归测试。", At: at + 4000, Round: 1, ReplyTo: 4, By: "b000000000001", StartedAt: at + 3000},
+			{Seq: 6, Author: authorUser, Text: "辛苦，搞完叫我。", At: at + 5000},
+			{Seq: 7, Author: "b000000000001", Text: "没问题，测试全绿就通知你。", At: at + 6000, Round: 2, ReplyTo: 6, By: authorUser, StartedAt: at + 5000},
+		}
+		gf.rounds[gid] = []replyRound{
+			{Seq: 1, Goal: "@小狐 帮忙梳理一下今天的三个待办", At: at, Jobs: []replyJob{
+				{ID: 1, Round: 1, BotID: "b000000000001", SessionID: "gs-b1", By: authorUser, State: jobDone, StartedAt: at, EndedAt: at + 1000, ReplySeq: 2},
+				{ID: 2, Round: 1, BotID: "b000000000001", SessionID: "gs-b1", By: authorUser, State: jobDone, StartedAt: at + 1000, EndedAt: at + 2000, ReplySeq: 3},
+				{ID: 3, Round: 1, BotID: "b000000000001", SessionID: "gs-b1", By: authorUser, State: jobDone, StartedAt: at + 2000, EndedAt: at + 3000, ReplySeq: 4},
+				{ID: 4, Round: 1, BotID: "b000000000002", SessionID: "gs-b2", By: "b000000000001", State: jobDone, StartedAt: at + 3000, EndedAt: at + 4000, ReplySeq: 5},
+			}},
+			{Seq: 2, Goal: "辛苦，搞完叫我。", At: at + 5000, Jobs: []replyJob{
+				{ID: 5, Round: 2, BotID: "b000000000001", SessionID: "gs-b1", By: authorUser, State: jobDone, StartedAt: at + 5000, EndedAt: at + 6000, ReplySeq: 7},
+			}},
+		}
+		bridge.groups = gf
+		e := &botsEnv{t: t, bridge: bridge, host: host, shown: ui.NewSignal(true), dark: ui.NewSignal(mode == "dark")}
+		cache := pluginsurface.NewMemoryViewCache()
+		sideView := e.view("bots-sidebar", "ext:plume.bots:bots-sidebar", cache)
+		pageView := e.view("bots", "ext:plume.bots:bots", cache)
+		native := host.native()
+		native.Markdown = func(spec pluginsurface.MarkdownSpec) {
+			txt := spec.Text
+			if spec.Stream != nil {
+				txt = spec.Stream()
+			}
+			ui.Text(txt).Key(spec.Key).Style(s.FontSize(theme.FontBody), s.LineHeight(1.5), s.TextColor(theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.Ink })))
+		}
+		e.tt = ui.NewTester(func() {
+			// 使用正常动效（Reduced: false）验证悬停操作行 120ms 淡入后的真实显示态。
+			theme.Bind(theme.NewResolver(func() theme.Target {
+				return theme.Target{Dark: e.dark.Get(), Accent: theme.AccentBlue, Contrast: 0.6, Reduced: false}
+			}))
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(260), s.Height(s.Fill), s.NoShrink(true)).Children(func() {
+					BuildSidebar(sideView, native)
+				})
+				ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
+					BuildPage(pageView, native)
+				})
+			})
+		}, 1100, 760)
+		e.tt.SetLocale("zh-Hans")
+		if mode == "dark" {
+			e.tt.SetDark(true)
+		}
+		t.Cleanup(e.tt.Close)
+		e.settle()
+		e.click("攻关小组")
+		e.tt.Advance(300 * time.Millisecond)
+		e.tt.Frame()
+		save("a1-consecutive-"+mode+".png", e.tt)
+
+		// 悬停旧回复（第 3 条，即小狐连续回复中的中间一条），推进 240ms 让操作行完全淡入。
+		if err := e.tt.Hover("第二条：滚动到底部时，输入框上方净距已对齐 34px。"); err != nil {
+			t.Fatalf("悬停旧回复失败：%v", err)
+		}
+		e.tt.Advance(240 * time.Millisecond)
+		e.tt.Frame()
+		save("a1-hover-old-reply-"+mode+".png", e.tt)
+
+		// 悬停你的消息（第 6 条），推进 240ms 让时间和复制按钮完全淡入。
+		if err := e.tt.Hover("辛苦，搞完叫我。"); err != nil {
+			t.Fatalf("悬停你的消息失败：%v", err)
+		}
+		e.tt.Advance(240 * time.Millisecond)
+		e.tt.Frame()
+		save("a1-hover-user-msg-"+mode+".png", e.tt)
 	}
 }
