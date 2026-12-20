@@ -185,14 +185,19 @@ func TestRootManagedChatGPTPlanReadOnlyAndAutoPause(t *testing.T) {
 		t.Fatal("删除后 chatgpt/gpt-5.4-mini 应从列表移除")
 	}
 
-	// 验证设置页展示通用托管只读提示与托管插件 ID，不再渲染内置 ChatGPT 专属外链按钮。
+	// 验证设置页展示三行锁定只读表单且不裸露原始插件 ID。
 	h.app.Settings.SettingsSection = state.SecModels
 	h.app.Settings.SettingsOpen = true
 	setproviders.SelectSettingsProvider(&h.app.App, providers.ChatGPTProviderID)
 	h.tester.Frame()
 	h.settle()
-	if !h.tester.HasText("com.plumeai.chatgpt") {
-		t.Fatalf("托管供应商设置页应显示托管插件 ID，texts=%v", h.tester.Texts())
+	for _, want := range []string{"Base URL", "API Key", "••••••••••••", "Responses"} {
+		if !h.tester.HasText(want) {
+			t.Fatalf("托管供应商设置页应显示只读三行表单项 %q，texts=%v", want, h.tester.Texts())
+		}
+	}
+	if h.tester.HasText("com.plumeai.chatgpt") {
+		t.Fatalf("托管供应商设置页不应在表单内裸露原始插件 ID，texts=%v", h.tester.Texts())
 	}
 
 	// 验证运行期配额用尽错误经 Registry.NotifyFailure 自动暂停托管供应商并下线模型。
