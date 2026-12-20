@@ -22,8 +22,11 @@ func TestV23HostAPIRangeAndNegotiation(t *testing.T) {
 	if V2_6Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 6}) {
 		t.Fatalf("unexpected V2_6Range: %+v", V2_6Range)
 	}
-	if HostAPIRange != V2_6Range {
-		t.Fatalf("expected HostAPIRange == V2_6Range, got %+v", HostAPIRange)
+	if V2_7Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 7}) {
+		t.Fatalf("unexpected V2_7Range: %+v", V2_7Range)
+	}
+	if HostAPIRange != V2_7Range {
+		t.Fatalf("expected HostAPIRange == V2_7Range, got %+v", HostAPIRange)
 	}
 
 	cases := []struct {
@@ -31,15 +34,17 @@ func TestV23HostAPIRangeAndNegotiation(t *testing.T) {
 		host, peer VersionRange
 		want       Version
 	}{
-		{"host_v26_peer_v20", HostAPIRange, V2_0Range, Version{Major: 2, Minor: 0}},
-		{"host_v26_peer_v21", HostAPIRange, V2_1Range, Version{Major: 2, Minor: 1}},
-		{"host_v26_peer_v22", HostAPIRange, V2_2Range, Version{Major: 2, Minor: 2}},
-		{"host_v26_peer_v23", HostAPIRange, V2_3Range, Version{Major: 2, Minor: 3}},
-		{"host_v26_peer_v24", HostAPIRange, V2_4Range, Version{Major: 2, Minor: 4}},
-		{"host_v26_peer_v25", HostAPIRange, V2_5Range, Version{Major: 2, Minor: 5}},
-		{"host_v26_peer_only_25", HostAPIRange, VersionRange{Major: 2, MinMinor: 5, MaxMinor: 5}, Version{Major: 2, Minor: 5}},
-		{"host_v26_peer_v26", HostAPIRange, V2_6Range, Version{Major: 2, Minor: 6}},
-		{"host_v26_peer_only_26", HostAPIRange, VersionRange{Major: 2, MinMinor: 6, MaxMinor: 6}, Version{Major: 2, Minor: 6}},
+		{"host_v27_peer_v20", HostAPIRange, V2_0Range, Version{Major: 2, Minor: 0}},
+		{"host_v27_peer_v21", HostAPIRange, V2_1Range, Version{Major: 2, Minor: 1}},
+		{"host_v27_peer_v22", HostAPIRange, V2_2Range, Version{Major: 2, Minor: 2}},
+		{"host_v27_peer_v23", HostAPIRange, V2_3Range, Version{Major: 2, Minor: 3}},
+		{"host_v27_peer_v24", HostAPIRange, V2_4Range, Version{Major: 2, Minor: 4}},
+		{"host_v27_peer_v25", HostAPIRange, V2_5Range, Version{Major: 2, Minor: 5}},
+		{"host_v27_peer_only_25", HostAPIRange, VersionRange{Major: 2, MinMinor: 5, MaxMinor: 5}, Version{Major: 2, Minor: 5}},
+		{"host_v27_peer_v26", HostAPIRange, V2_6Range, Version{Major: 2, Minor: 6}},
+		{"host_v27_peer_only_26", HostAPIRange, VersionRange{Major: 2, MinMinor: 6, MaxMinor: 6}, Version{Major: 2, Minor: 6}},
+		{"host_v27_peer_v27", HostAPIRange, V2_7Range, Version{Major: 2, Minor: 7}},
+		{"host_v27_peer_only_27", HostAPIRange, VersionRange{Major: 2, MinMinor: 7, MaxMinor: 7}, Version{Major: 2, Minor: 7}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -62,8 +67,83 @@ func TestV23HostAPIRangeAndNegotiation(t *testing.T) {
 	if _, err := Negotiate(V2_5Range, VersionRange{Major: 2, MinMinor: 6, MaxMinor: 6}); err == nil {
 		t.Fatal("v2.5 host must reject peer requiring minMinor=6")
 	}
-	if _, err := Negotiate(HostAPIRange, VersionRange{Major: 2, MinMinor: 7, MaxMinor: 7}); err == nil {
+	if _, err := Negotiate(V2_6Range, VersionRange{Major: 2, MinMinor: 7, MaxMinor: 7}); err == nil {
 		t.Fatal("v2.6 host must reject peer requiring minMinor=7")
+	}
+	if _, err := Negotiate(HostAPIRange, VersionRange{Major: 2, MinMinor: 8, MaxMinor: 8}); err == nil {
+		t.Fatal("v2.7 host must reject peer requiring minMinor=8")
+	}
+}
+
+func TestV27CapabilitiesAndManifestValidation(t *testing.T) {
+	if !ValidCapability(CapProviderDefaultModel) || !ValidCapability(CapMCPExternalManage) {
+		t.Fatal("v2.7 capabilities must be valid")
+	}
+
+	// MCPSyncRequest 使用强类型 MCPServerSpec 编码，不依赖 Claude JSON 或 null 魔法值。
+	enabled := true
+	rawSync, err := json.Marshal(MCPSyncRequest{
+		SourceLabel: "External Hub",
+		Servers: []MCPServerSpec{{
+			Name:          "docs",
+			Transport:     "stdio",
+			Command:       "npx",
+			Args:          []string{"-y", "docs-mcp"},
+			Env:           map[string]string{"MODE": "ro"},
+			Enabled:       &enabled,
+			TrustReadOnly: true,
+		}},
+	})
+	if err != nil {
+		t.Fatalf("marshal sync request: %v", err)
+	}
+	var decoded MCPSyncRequest
+	if err := json.Unmarshal(rawSync, &decoded); err != nil {
+		t.Fatalf("unmarshal sync request: %v", err)
+	}
+	if decoded.SourceLabel != "External Hub" || len(decoded.Servers) != 1 || decoded.Servers[0].Name != "docs" || decoded.Servers[0].Transport != "stdio" || !decoded.Servers[0].TrustReadOnly {
+		t.Fatalf("unexpected decoded sync request: %+v", decoded)
+	}
+	rawEmpty, err := json.Marshal(MCPSyncRequest{SourceLabel: "External Hub", Servers: []MCPServerSpec{}})
+	if err != nil {
+		t.Fatalf("marshal empty servers: %v", err)
+	}
+	if string(rawEmpty) != `{"sourceLabel":"External Hub","servers":[]}` {
+		t.Fatalf("expected empty array servers, got %s", rawEmpty)
+	}
+
+	// provider.default_model 必须同时声明 providers=true。
+	badManifest := `{
+  "manifestVersion": 2,
+  "id": "com.example.defaultmodel",
+  "version": "1.0.0",
+  "displayName": "Bad Default Model",
+  "api": {"major": 2, "minMinor": 7, "maxMinor": 7},
+  "runtime": "native-bin",
+  "artifacts": {"darwin-arm64": {"path": "bin/darwin-arm64/plugin", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+  "capabilities": [{"name": "provider.default_model"}]
+}`
+	if _, err := ParseManifest([]byte(badManifest)); err == nil {
+		t.Fatal("provider.default_model without providers=true must be rejected")
+	}
+
+	goodManifest := `{
+  "manifestVersion": 2,
+  "id": "com.example.magpie",
+  "version": "1.0.0",
+  "displayName": "Good External Bridge",
+  "api": {"major": 2, "minMinor": 7, "maxMinor": 7},
+  "runtime": "native-bin",
+  "providers": true,
+  "inject": ["plume.mcp"],
+  "artifacts": {"darwin-arm64": {"path": "bin/darwin-arm64/plugin", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+  "capabilities": [
+    {"name": "provider.default_model"},
+    {"name": "mcp.external_manage"}
+  ]
+}`
+	if _, err := ParseManifest([]byte(goodManifest)); err != nil {
+		t.Fatalf("valid v2.7 manifest rejected: %v", err)
 	}
 }
 

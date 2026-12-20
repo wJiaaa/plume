@@ -72,11 +72,25 @@ func InitExtensionsRuntime(s *state.App, h *Host, reg *agent.Registry) {
 
 	host := h.orEmpty()
 	cfg := toolsext.BundleConfig{
-		DataDir:              s.DataDir,
-		Scratch:              s.RT.Data.ScratchMgr,
-		Diagnostics:          s.RT.Data.Diagnostics,
-		TrashFunc:            mygo.Shell.TrashItem,
-		PluginsFn:            mktStore.SkillPluginBundles,
+		DataDir:     s.DataDir,
+		Scratch:     s.RT.Data.ScratchMgr,
+		Diagnostics: s.RT.Data.Diagnostics,
+		TrashFunc:   mygo.Shell.TrashItem,
+		PluginsFn: func() []skills.PluginBundle {
+			out := mktStore.SkillPluginBundles()
+			if s.RT != nil && s.RT.Ext != nil && s.RT.Ext.PluginSkillSources != nil {
+				for _, src := range s.RT.Ext.PluginSkillSources() {
+					out = append(out, skills.PluginBundle{
+						ID:          src.ID,
+						Label:       src.Label,
+						Description: src.Description,
+						Root:        src.Root,
+						Builtin:     false,
+					})
+				}
+			}
+			return out
+		},
 		AlwaysAllow:          s.RT.Data.AlwaysAllow,
 		WebFetchBlockPrivate: true,
 		SessionSource:        newStoreSessionSource(s.RT),

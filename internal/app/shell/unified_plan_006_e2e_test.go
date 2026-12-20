@@ -12,7 +12,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"testing"
 	"time"
@@ -32,7 +31,7 @@ import (
 
 func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Resize(1280, 860)
 
 	sess, err := h.app.RT.Data.Store.Create(context.Background())
@@ -330,7 +329,7 @@ func TestUnifiedPlan006FullLifecycleMorphKeepPlanningReportAndDualPane(t *testin
 
 func TestAutoModeTodoWriteSkipsDraftAndDefaultsCollapsed006And018(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Resize(1200, 820)
 
 	sess, err := h.app.RT.Data.Store.Create(context.Background())
@@ -403,7 +402,7 @@ func TestAutoModeTodoWriteSkipsDraftAndDefaultsCollapsed006And018(t *testing.T) 
 
 func TestUnifiedPlanDualPaneHostWiring006(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Resize(1280, 820)
 
 	tmpDir := t.TempDir()

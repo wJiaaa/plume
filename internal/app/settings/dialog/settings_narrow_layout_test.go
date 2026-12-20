@@ -16,7 +16,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
-	"plume/internal/core/providers/magpie"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -41,18 +41,20 @@ func newNarrowSettingsApp(t *testing.T) *state.App {
 				MessageCount:  512,
 			},
 		},
-		Gateway: magpie.Gateway{
-			Connected: true,
-			Name:      "Magpie",
-			BaseURL:   "http://127.0.0.1:4321",
-			API:       "anthropic_messages",
-			APIKey:    "sk-test-secret",
-			Models: []magpie.Model{
-				{ID: "claude-opus-4-6", Name: "Claude Opus 4.6", Context: 200000},
-				{ID: "gpt-5.4", Name: "GPT-5.4", Context: 400000},
-				{ID: "gemini-3.1-pro", Name: "Gemini 3.1 Pro", Context: 1000000},
+		Providers: []llm.ProviderConfig{{
+			ID:      "anthropic",
+			Name:    "Anthropic",
+			BaseURL: "http://127.0.0.1:4321",
+			API:     llm.APIAnthropicMessages,
+			APIKey:  "sk-test-secret",
+			HasKey:  true,
+			Enabled: true,
+			Models: []llm.ProviderModel{
+				{ModelID: "claude-opus-4-6", Name: "Claude Opus 4.6", ContextWindow: 200000},
+				{ModelID: "gpt-5.4", Name: "GPT-5.4", ContextWindow: 400000},
+				{ModelID: "gemini-3.1-pro", Name: "Gemini 3.1 Pro", ContextWindow: 1000000},
 			},
-		},
+		}},
 		Projects: []project.Project{
 			{ID: "p1", Name: "Plume Workspace", Path: "/tmp/plume-ws"},
 		},
@@ -261,7 +263,7 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 			}
 		})
 
-		t.Run("models_magpie", func(t *testing.T) {
+		t.Run("models_provider", func(t *testing.T) {
 			app := newNarrowSettingsApp(t)
 			tester, dlg := renderSettingsAt(t, app, state.SecModels, w, h)
 
@@ -277,7 +279,7 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 			kit.EnsureScroll(&app.Settings.SettingsModels.EditorScroll).ScrollTo(0, 180)
 			tester.Frame()
 			tester.Frame()
-			// API Key 输入框不得被压成极窄细缝，测试连接与断开按钮均完整留在弹窗内。
+			// API Key 输入框不得被压成极窄细缝，测试连接与清除密钥按钮均完整留在弹窗内。
 			keyIn, okKey := tester.AccessByRole(ui.RoleTextField, "API Key")
 			if !okKey {
 				t.Fatalf("%dx%d 找不到 API Key 输入框", w, h)
@@ -286,10 +288,11 @@ func TestSettingsNarrowLayoutNoOverflowOrVerticalCrush(t *testing.T) {
 				t.Fatalf("%dx%d API Key 输入框被过度挤压：bounds=%#v", w, h, keyIn.Bounds)
 			}
 			assertInsideRight(t, "API Key 输入框", keyIn.Bounds, dlg)
-			for _, label := range []string{"测试连接", "断开 Magpie"} {
+			clearKeyLabel := locales.In("zh-Hans").ProviderClearKey()
+			for _, label := range []string{"测试连接", clearKeyLabel} {
 				r, ok := tester.Find(label)
 				if !ok {
-					t.Fatalf("%dx%d 找不到 Magpie 操作按钮 %q", w, h, label)
+					t.Fatalf("%dx%d 找不到供应商操作按钮 %q", w, h, label)
 				}
 				assertInsideRight(t, label, r, dlg)
 			}
@@ -397,7 +400,8 @@ func TestSettingsNarrowLayoutEnglishAndSplitBoundary(t *testing.T) {
 	t.Run("models_split_1048", func(t *testing.T) {
 		app := newNarrowSettingsApp(t)
 		tester, dlg := renderSettingsAt(t, app, state.SecModels, 1048, 760)
-		for _, label := range []string{"Responses", "Chat Completions", "Messages", "测试连接", "断开 Magpie"} {
+		clearKeyLabel := locales.In("zh-Hans").ProviderClearKey()
+		for _, label := range []string{"Responses", "Chat Completions", "Messages", "测试连接", clearKeyLabel} {
 			r, ok := tester.Find(label)
 			if !ok {
 				t.Fatalf("1048x760 双栏临界宽度缺少控件 %q", label)

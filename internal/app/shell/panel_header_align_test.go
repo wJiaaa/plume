@@ -5,7 +5,6 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"runtime"
 	"testing"
 	"time"
@@ -225,7 +224,7 @@ func TestSidePanelTabsPlainWheelAutoRevealAndMiddleClickClose(t *testing.T) {
 
 func TestSidePanelFullScreenEscapeAndPerSessionLifecycle(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 
 	// 先创建两个会话用于校验按会话隔离的全屏状态。
@@ -392,7 +391,7 @@ func TestNarrowWindowStackedPanelCloseAndOpenNoTeleportOrRemount(t *testing.T) {
 	newNarrowHarness := func(t *testing.T) (*harness, ui.Rect, color.Color) {
 		t.Helper()
 		h := newHarness(t)
-		setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 		h.app.Prefs.ReduceMotion = "off"
 		h.app.SidebarOpen = true
 		h.setPanelOpen(false)

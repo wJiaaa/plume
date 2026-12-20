@@ -49,7 +49,7 @@ func (a *view) attachManagedTokenSource(cfg *llm.ProviderConfig, managedBy strin
 		return
 	}
 	mb := strings.TrimSpace(managedBy)
-	if mb == "" || mb == "Magpie" {
+	if mb == "" {
 		return
 	}
 	reg := a.app.ProviderRegistry
@@ -264,7 +264,7 @@ func (a *view) deleteManagedProvider(id string) {
 
 func (a *view) handleManagedTurnFailure(providerID string, fail llm.Failure) {
 	reg := a.app.ProviderRegistry
-	if reg == nil || providerID == "" || providerID == MagpieVirtualProviderID {
+	if reg == nil || providerID == "" {
 		return
 	}
 	applyHandled := func(handled bool, nErr error) {

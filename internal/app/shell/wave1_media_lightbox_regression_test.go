@@ -10,7 +10,6 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"testing"
 	"time"
@@ -22,7 +21,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 )
 
 func makeWave1TestPNG(t *testing.T, w, h int, c color.RGBA) []byte {
@@ -187,8 +185,8 @@ func TestAsyncLargeImageAttachmentBlocksPrematureSendAndSendsOnceReady(t *testin
 	h := newHarness(t)
 	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
-	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model {
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return staticEchoModel{reply: "已收到高清大图。"}
 	}
 

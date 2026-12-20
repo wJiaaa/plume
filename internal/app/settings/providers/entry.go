@@ -3,12 +3,12 @@ package providers
 
 import (
 	"context"
+	"fmt"
 
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/infra/locales"
 )
 
@@ -16,7 +16,6 @@ import (
 type Host struct {
 	EffectiveProjectImageModel        func(cwd string) string
 	NotifyPopoutWindows               func()
-	SetGateway                        func(gateway magpie.Gateway)
 	SyncSessionModelAndEffortOnSwitch func()
 	ExternalEngines                   *ExternalEngineSource
 
@@ -64,10 +63,6 @@ func AllDisplayProviders(a *state.App) []llm.ProviderConfig {
 
 func ApplyFetchedModels(a *state.App, h *Host, providerID string, addIDs, removeIDs []string) {
 	newView(a, h).applyFetchedModels(providerID, addIDs, removeIDs)
-}
-
-func BootstrapProvidersAndGateway(a *state.App, h *Host) error {
-	return newView(a, h).bootstrapProvidersAndGateway()
 }
 
 // BuildProviderTestButton 渲染供应商连通性测试按钮，并透传 Host 以便托管供应商状态重建后通知独立窗刷新。
@@ -122,10 +117,6 @@ func DeleteProviderModels(a *state.App, h *Host, providerID string, modelIDs []s
 	newView(a, h).deleteProviderModels(providerID, modelIDs)
 }
 
-func DisconnectMagpie(a *state.App, h *Host) {
-	newView(a, h).disconnectMagpie()
-}
-
 func EffectiveImageModelID(a *state.App, h *Host) string {
 	return newView(a, h).effectiveImageModelID()
 }
@@ -176,10 +167,6 @@ func ResolveComposerModelPricing(a *state.App, h *Host, model state.ComposerMode
 	return newView(a, h).resolveComposerModelPricing(model)
 }
 
-func RestorePreMagpieModel(a *state.App, h *Host) {
-	newView(a, h).restorePreMagpieModel()
-}
-
 func RunProviderFetchModels(a *state.App, providerID string) {
 	newView(a, nil).runProviderFetchModels(providerID)
 }
@@ -201,13 +188,12 @@ func SetDefaultModelID(a *state.App, h *Host, fullID string) {
 	newView(a, h).setDefaultModelID(fullID)
 }
 
-// SetGateway 应用 Magpie 网关配置并刷新模型目录：接入切换前记住并持久化原非 Magpie 默认模型，
-// 断开时保留 MagpieDefault 记忆并优先恢复 PreMagpieModel。
-func SetGateway(a *state.App, h *Host, gateway magpie.Gateway) {
+// SetDefaultModelChecked 校验 fullID 属于当前可用模型目录后切换全局默认模型，不可用时返回错误。
+func SetDefaultModelChecked(a *state.App, h *Host, fullID string) error {
 	if a == nil {
-		return
+		return fmt.Errorf("app state unavailable")
 	}
-	newView(a, h).setGateway(gateway)
+	return newView(a, h).setDefaultModelIDChecked(fullID)
 }
 
 func SetImageModelID(a *state.App, id string) {
@@ -216,10 +202,6 @@ func SetImageModelID(a *state.App, id string) {
 
 func StartModelCatalogSync(a *state.App, h *Host, ctx context.Context) {
 	newView(a, h).startModelCatalogSync(ctx)
-}
-
-func ToggleMagpieEnabled(a *state.App, h *Host, enabled bool) {
-	newView(a, h).toggleMagpieEnabled(enabled)
 }
 
 func UpdateModelCatalogNow(a *state.App, h *Host) {

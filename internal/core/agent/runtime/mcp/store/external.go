@@ -1,4 +1,4 @@
-// external.go 实现外部应用登记（如 Magpie 资源库接管）与插件 .mcp.json 扫描合并，
+// external.go 实现外部托管连接器登记（经授权插件接管）与插件 .mcp.json 扫描合并，
 // 提供托管只读锁策略、重名冲突保留顺序与外部源暂时不可读降级保护。
 package store
 
@@ -14,7 +14,7 @@ import (
 	"sync"
 )
 
-// ExternalRegistry 管理外部应用（如 Magpie 插件）经接管接口登记的 MCP 服务器配置。
+// ExternalRegistry 管理外部托管源经接管接口登记的 MCP 服务器配置。
 type ExternalRegistry struct {
 	mu     sync.RWMutex
 	offers map[string]ServerOffer
@@ -25,55 +25,35 @@ func NewExternalRegistry() *ExternalRegistry {
 	return &ExternalRegistry{offers: make(map[string]ServerOffer)}
 }
 
-// Offer 整组替换某个外部登记方（如 "plume.magpie"）提供的 MCP 服务映射；servers 为 nil 时标记为暂时不可读并保留上次快照。
-func (r *ExternalRegistry) Offer(owner, label string, servers map[string]any) error {
+// Sync 整组替换某个外部登记方（如经授权插件 ID）同步的强类型 MCP 服务器配置列表。
+func (r *ExternalRegistry) Sync(owner, label string, servers []ServerConfig) error {
 	owner = strings.TrimSpace(owner)
 	label = strings.TrimSpace(label)
 	if owner == "" || label == "" {
-		return errors.New("mcp store: external offer requires non-empty owner and label")
+		return errors.New("mcp store: external sync requires non-empty owner and label")
+	}
+	cp := make([]ServerConfig, len(servers))
+	for i, srv := range servers {
+		cp[i] = srv.Clone()
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	if servers == nil {
-		prev := r.offers[owner]
-		r.offers[owner] = ServerOffer{
-			Owner:   owner,
-			Label:   label,
-			Servers: prev.Servers,
-			Known:   false,
-		}
-		return nil
-	}
-	cp := maps.Clone(servers)
 	r.offers[owner] = ServerOffer{
 		Owner:   owner,
 		Label:   label,
 		Servers: cp,
-		Known:   true,
 	}
+	r.mu.Unlock()
 	return nil
 }
 
-// Revoke 撤回某个外部登记方的全部托管服务（如登记插件停用或卸载时调用）。
+// Revoke 撤回某个外部登记方的全部托管服务（如登记插件停用、撤销授权或卸载时调用）。
 func (r *ExternalRegistry) Revoke(owner string) {
 	r.mu.Lock()
 	delete(r.offers, strings.TrimSpace(owner))
 	r.mu.Unlock()
 }
 
-// AllKnown 返回全部已登记外部源当前是否均可正常读取（有任一不可读时暂不清理 OAuth 令牌）。
-func (r *ExternalRegistry) AllKnown() bool {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	for _, offer := range r.offers {
-		if !offer.Known {
-			return false
-		}
-	}
-	return true
-}
-
-// Offers 按 owner 字典序返回所有外部登记快照。
+// Offers 按 owner 字典序返回所有外部登记快照（深拷贝避免跨协程共享切片）。
 func (r *ExternalRegistry) Offers() []ServerOffer {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -84,36 +64,39 @@ func (r *ExternalRegistry) Offers() []ServerOffer {
 	sort.Strings(keys)
 	out := make([]ServerOffer, 0, len(keys))
 	for _, k := range keys {
-		out = append(out, r.offers[k])
+		offer := r.offers[k]
+		cp := make([]ServerConfig, len(offer.Servers))
+		for i, srv := range offer.Servers {
+			cp[i] = srv.Clone()
+		}
+		offer.Servers = cp
+		out = append(out, offer)
 	}
 	return out
 }
 
-// OfferedServers 解析全部外部应用登记的服务并过滤格式无效或与 taken 重名（大小写不敏感）的条目。
+// OfferedServers 规范化全部外部托管源同步的强类型服务，并过滤无效项或与 taken 重名（大小写不敏感）的条目。
 func OfferedServers(offers []ServerOffer, taken []ServerConfig, warn func(string)) []ServerConfig {
 	var out []ServerConfig
 	for _, offer := range offers {
-		names := make([]string, 0, len(offer.Servers))
-		for name := range offer.Servers {
-			names = append(names, name)
+		srvs := make([]ServerConfig, 0, len(offer.Servers))
+		for _, srv := range offer.Servers {
+			srvs = append(srvs, srv.Clone())
 		}
-		sort.Strings(names)
-		for _, name := range names {
-			rawCfg, ok := offer.Servers[name].(map[string]any)
-			if !ok || strings.TrimSpace(name) == "" {
+		sort.Slice(srvs, func(i, j int) bool { return srvs[i].Name < srvs[j].Name })
+		for _, srv := range srvs {
+			name := strings.TrimSpace(srv.Name)
+			if name == "" || !isValidExternalServer(srv) {
 				if warn != nil {
 					warn(fmt.Sprintf("%s 的 MCP 条目 %s 格式无效，已跳过", offer.Label, name))
 				}
 				continue
 			}
-			id := fmt.Sprintf("external__%s__%s", offer.Owner, name)
-			srv, ok := parseDeclaredServer(name, rawCfg, id, ManagedByExternal, offer.Label)
-			if !ok {
-				if warn != nil {
-					warn(fmt.Sprintf("%s 的 MCP 条目 %s 格式无效，已跳过", offer.Label, name))
-				}
-				continue
-			}
+			srv.Name = name
+			srv.ID = fmt.Sprintf("external__%s__%s", offer.Owner, name)
+			srv.Scope = ScopeUser
+			srv.ManagedBy = ManagedByExternal
+			srv.Plugin = offer.Label
 			if hasNameOrIDConflict(srv, taken, out) {
 				if warn != nil {
 					warn(fmt.Sprintf("%s 的 MCP 条目 %s 和已有的服务重名，保留已有的", offer.Label, name))
@@ -124,6 +107,17 @@ func OfferedServers(offers []ServerOffer, taken []ServerConfig, warn func(string
 		}
 	}
 	return out
+}
+
+func isValidExternalServer(srv ServerConfig) bool {
+	switch srv.Transport {
+	case TransportStdio:
+		return strings.TrimSpace(srv.Command) != ""
+	case TransportHTTP, TransportSSE:
+		return strings.TrimSpace(srv.URL) != ""
+	default:
+		return false
+	}
 }
 
 // ReadPluginServers 扫描各启用插件目录下的 .mcp.json，叠加用户保存在 plugins 段的开关与占位符取值。
@@ -214,54 +208,6 @@ func ReadPluginServers(plugins []PluginDir, taken []ServerConfig, states map[str
 		}
 	}
 	return out
-}
-
-// ReadMagpieLibrary 兼容读取 Magpie 资源库导出的 MCP 连接器配置文件（支持 mcpServers / mcp.servers / connectors 结构），
-// 返回可直接投入 ExternalRegistry.Offer("plume.magpie", "Magpie", ...) 的原始连接器表。
-func ReadMagpieLibrary(path string) (map[string]any, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("mcp store: read magpie library %s: %w", path, err)
-	}
-	var doc map[string]any
-	if err := json.Unmarshal([]byte(strings.TrimPrefix(string(raw), "\uFEFF")), &doc); err != nil {
-		return nil, fmt.Errorf("%w (magpie): %v", ErrConfigBroken, err)
-	}
-	if m, ok := doc["mcpServers"].(map[string]any); ok {
-		return m, nil
-	}
-	if mcpBlock, ok := doc["mcp"].(map[string]any); ok {
-		if m, ok := mcpBlock["servers"].(map[string]any); ok {
-			return m, nil
-		}
-		if m, ok := mcpBlock["mcpServers"].(map[string]any); ok {
-			return m, nil
-		}
-	}
-	if m, ok := doc["connectors"].(map[string]any); ok {
-		return m, nil
-	}
-	if m, ok := doc["servers"].(map[string]any); ok {
-		return m, nil
-	}
-	return map[string]any{}, nil
-}
-
-// SyncMagpieLibrary 读取 Magpie 资源库配置并原子同步至 ExternalRegistry（读失败时标为暂时不可读以保护既有连接与 OAuth 令牌）。
-func SyncMagpieLibrary(reg *ExternalRegistry, path string) error {
-	if reg == nil {
-		return nil
-	}
-	servers, err := ReadMagpieLibrary(path)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			reg.Revoke("plume.magpie")
-			return nil
-		}
-		_ = reg.Offer("plume.magpie", "Magpie", nil) // owner 与 label 为非空字面量，仅标记暂时不可读不产生错误
-		return err
-	}
-	return reg.Offer("plume.magpie", "Magpie", servers)
 }
 
 // CanEditConfig 判断当前配置是否允许修改启动方式、名称与删除（外部托管与插件连接器均锁定）。

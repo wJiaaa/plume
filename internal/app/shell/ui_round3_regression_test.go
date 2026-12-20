@@ -8,7 +8,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/appearancehost"
 	"strings"
 	"testing"
@@ -46,7 +45,7 @@ func dumpRound3PNGIfRequested(t *testing.T, name string, tester *ui.Tester) {
 
 func setupRound3TodoSession(t *testing.T, h *harness, sid string, running bool, todos []workflow.TodoItem) *state.SessionView {
 	t.Helper()
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	det, err := json.Marshal(workflow.TodoDetails{Todos: todos})
 	if err != nil {
 		t.Fatalf("序列化 todo_write 失败：%v", err)
@@ -301,7 +300,7 @@ func TestUI18NarrowColumnTodoEllipsisAndSingleLinePlaceholder(t *testing.T) {
 // 且跟随弹簧频率平滑演进，可见参照段不出现大幅向下反向回跳。
 func TestUI12StreamingMonotonicHeightGuardOnMarkdownReflow(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Frame()
 	h.sendByEnter("开始长文流式测试")
 	h.applyUntil("会话建好", func() bool { return h.app.CurrentID != "" })
@@ -364,7 +363,7 @@ func TestUI12StreamingMonotonicHeightGuardOnMarkdownReflow(t *testing.T) {
 func TestChatFullCanvasScrollZoneAndPanelAddStartTab(t *testing.T) {
 	h := newHarness(t)
 	h.tester.Resize(1280, 820)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal

@@ -96,17 +96,18 @@ type Config struct {
 	CircuitThreshold    int
 	CloseBudget         time.Duration
 
-	OnToolsSync        func(pluginID string, instanceGen, syncSeq uint64, tools []pluginapi.ToolDef)
-	OnHostAction       func(ctx context.Context, pluginID string, req pluginapi.UIHostActionRequest) (json.RawMessage, error)
-	OnUIHTMLPublish    func(pluginID, instanceGeneration string, body pluginapi.UIPublishBody)
-	OnServiceCall      func(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)
-	OnProviderChanged  func(pluginID string, body pluginapi.ProviderChangedBody)
-	OnStateSync        func(pluginID string, body pluginapi.StateSyncBody)
-	OnInstanceStopped  func(pluginID string, instanceGen uint64)
-	OnCatalogChanged   func()
-	OnDiagnostic       func(op, pluginID string, err error)
-	InitialEnabledFn   func(pluginID string) bool
-	NodeBinaryResolver func(context.Context) (string, error)
+	OnToolsSync                func(pluginID string, instanceGen, syncSeq uint64, tools []pluginapi.ToolDef)
+	OnHostAction               func(ctx context.Context, pluginID string, req pluginapi.UIHostActionRequest) (json.RawMessage, error)
+	OnUIHTMLPublish            func(pluginID, instanceGeneration string, body pluginapi.UIPublishBody)
+	OnServiceCall              func(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)
+	OnProviderChanged          func(pluginID string, body pluginapi.ProviderChangedBody)
+	OnStateSync                func(pluginID string, body pluginapi.StateSyncBody)
+	OnInstanceStopped          func(pluginID string, instanceGen uint64)
+	OnCatalogChanged           func()
+	OnDiagnostic               func(op, pluginID string, err error)
+	InitialEnabledFn           func(pluginID string) bool
+	InitialExternalMCPGrantsFn func(pluginID string) bool
+	NodeBinaryResolver         func(context.Context) (string, error)
 }
 
 // HostStats 汇报宿主生命周期与流控观测指标（不含任何敏感业务内容）。
@@ -217,40 +218,44 @@ type Host struct {
 	lifeCtx    context.Context
 	lifeCancel context.CancelFunc
 
-	cbMu               sync.RWMutex
-	capRouter          capgate.Router
-	onToolsSync        func(pluginID string, instanceGen, syncSeq uint64, tools []pluginapi.ToolDef)
-	onHostAction       func(ctx context.Context, pluginID string, req pluginapi.UIHostActionRequest) (json.RawMessage, error)
-	onUIHTMLPublish    func(pluginID, instanceGeneration string, body pluginapi.UIPublishBody)
-	onServiceCall      func(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)
-	onProviderChanged  func(pluginID string, body pluginapi.ProviderChangedBody)
-	onStateSync        func(pluginID string, body pluginapi.StateSyncBody)
-	onInstanceStopped  func(pluginID string, instanceGen uint64)
-	onCatalogChanged   func()
-	onDiagnostic       func(op, pluginID string, err error)
-	sessionOwnerLookup func(ctx context.Context, sessionID string) string
-	nodeBinaryResolver func(context.Context) (string, error)
+	cbMu                       sync.RWMutex
+	capRouter                  capgate.Router
+	onToolsSync                func(pluginID string, instanceGen, syncSeq uint64, tools []pluginapi.ToolDef)
+	onHostAction               func(ctx context.Context, pluginID string, req pluginapi.UIHostActionRequest) (json.RawMessage, error)
+	onUIHTMLPublish            func(pluginID, instanceGeneration string, body pluginapi.UIPublishBody)
+	onServiceCall              func(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)
+	onProviderChanged          func(pluginID string, body pluginapi.ProviderChangedBody)
+	onStateSync                func(pluginID string, body pluginapi.StateSyncBody)
+	onInstanceStopped          func(pluginID string, instanceGen uint64)
+	onCatalogChanged           func()
+	onExternalMCPGrantChanged  func(pluginID string, granted bool)
+	initialExternalMCPGrantsFn func(pluginID string) bool
+	onDiagnostic               func(op, pluginID string, err error)
+	sessionOwnerLookup         func(ctx context.Context, sessionID string) string
+	nodeBinaryResolver         func(context.Context) (string, error)
 
 	closed atomic.Bool
 	locale atomic.Value
 
-	mu               sync.RWMutex
-	snapshotSeq      uint64
-	builtinSpecs     map[string]*builtinSpecRecord
-	externals        map[string]*externalPlugin
-	catalog          Catalog
-	serviceConflicts map[string]string
-	reservedProcs    int // 原子追踪从 Starting 入口直至外部子进程 child.Wait() 结束的全局外部进程名额
-	allInsts         map[*runningInstance]struct{}
-	zeroProcsCh      chan struct{}
-	zeroInstsCh      chan struct{}
-	closeStarted     bool
-	closeDone        chan struct{}
-	closeErrs        []error
-	closeErr         error
-	nextStartID      uint64
-	pendingStarts    map[uint64]*pendingStart
-	startWG          sync.WaitGroup
+	mu                    sync.RWMutex
+	snapshotSeq           uint64
+	builtinSpecs          map[string]*builtinSpecRecord
+	externals             map[string]*externalPlugin
+	catalog               Catalog
+	serviceConflicts      map[string]string
+	externalMCPGrants     map[string]bool
+	externalMCPGrantsInit map[string]bool
+	reservedProcs         int // 原子追踪从 Starting 入口直至外部子进程 child.Wait() 结束的全局外部进程名额
+	allInsts              map[*runningInstance]struct{}
+	zeroProcsCh           chan struct{}
+	zeroInstsCh           chan struct{}
+	closeStarted          bool
+	closeDone             chan struct{}
+	closeErrs             []error
+	closeErr              error
+	nextStartID           uint64
+	pendingStarts         map[uint64]*pendingStart
+	startWG               sync.WaitGroup
 
 	nextInstanceGen   atomic.Uint64
 	snapshotSeqAtomic atomic.Uint64
@@ -340,30 +345,33 @@ func New(cfg Config) *Host {
 
 	lifeCtx, lifeCancel := context.WithCancel(context.Background())
 	h := &Host{
-		cfg:                cfg,
-		verifier:           NewVerifier(),
-		launcher:           cfg.Launcher,
-		clock:              cfg.Clock,
-		uiBatch:            cfg.UIBatch,
-		steward:            steward.New(),
-		lifeCtx:            lifeCtx,
-		lifeCancel:         lifeCancel,
-		capRouter:          cfg.CapabilityRouter,
-		onToolsSync:        cfg.OnToolsSync,
-		onHostAction:       cfg.OnHostAction,
-		onUIHTMLPublish:    cfg.OnUIHTMLPublish,
-		onServiceCall:      cfg.OnServiceCall,
-		onProviderChanged:  cfg.OnProviderChanged,
-		onStateSync:        cfg.OnStateSync,
-		onInstanceStopped:  cfg.OnInstanceStopped,
-		onCatalogChanged:   cfg.OnCatalogChanged,
-		onDiagnostic:       cfg.OnDiagnostic,
-		nodeBinaryResolver: cfg.NodeBinaryResolver,
-		builtinSpecs:       make(map[string]*builtinSpecRecord),
-		externals:          make(map[string]*externalPlugin),
-		serviceConflicts:   make(map[string]string),
-		allInsts:           make(map[*runningInstance]struct{}),
-		pendingStarts:      make(map[uint64]*pendingStart),
+		cfg:                        cfg,
+		verifier:                   NewVerifier(),
+		launcher:                   cfg.Launcher,
+		clock:                      cfg.Clock,
+		uiBatch:                    cfg.UIBatch,
+		steward:                    steward.New(),
+		lifeCtx:                    lifeCtx,
+		lifeCancel:                 lifeCancel,
+		capRouter:                  cfg.CapabilityRouter,
+		onToolsSync:                cfg.OnToolsSync,
+		onHostAction:               cfg.OnHostAction,
+		onUIHTMLPublish:            cfg.OnUIHTMLPublish,
+		onServiceCall:              cfg.OnServiceCall,
+		onProviderChanged:          cfg.OnProviderChanged,
+		onStateSync:                cfg.OnStateSync,
+		onInstanceStopped:          cfg.OnInstanceStopped,
+		onCatalogChanged:           cfg.OnCatalogChanged,
+		initialExternalMCPGrantsFn: cfg.InitialExternalMCPGrantsFn,
+		onDiagnostic:               cfg.OnDiagnostic,
+		nodeBinaryResolver:         cfg.NodeBinaryResolver,
+		builtinSpecs:               make(map[string]*builtinSpecRecord),
+		externals:                  make(map[string]*externalPlugin),
+		serviceConflicts:           make(map[string]string),
+		externalMCPGrants:          make(map[string]bool),
+		externalMCPGrantsInit:      make(map[string]bool),
+		allInsts:                   make(map[*runningInstance]struct{}),
+		pendingStarts:              make(map[uint64]*pendingStart),
 	}
 	h.capGate = capgate.NewGate(hostDynamicRouter{host: h}, cfg.CapabilityQuota)
 	h.rebuildCatalogLocked()

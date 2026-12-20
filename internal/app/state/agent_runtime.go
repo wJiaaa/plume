@@ -44,9 +44,10 @@ var (
 
 // RuntimeConfig 是主线程单向发布给后台协程的只读配置快照，作为两域之间唯一的运行期热读配置通道。
 type RuntimeConfig struct {
-	RetryPolicy      llm.RetryPolicy
-	pluginEnabled    map[string]bool
-	nativeUIDisabled bool
+	RetryPolicy              llm.RetryPolicy
+	pluginEnabled            map[string]bool
+	pluginExternalMCPGranted map[string]bool
+	nativeUIDisabled         bool
 }
 
 // RuntimeOptions 描述 NewRuntime 构造期所需的持久化存储与回调配置。

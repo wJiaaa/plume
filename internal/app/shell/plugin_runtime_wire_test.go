@@ -11,7 +11,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"sync"
 	"testing"
@@ -556,7 +555,7 @@ func TestRegisterBuiltinContractPluginsCatalogMigrationAndHotToggle(t *testing.T
 	}
 	loadedPrefs.ReduceMotion = "on"
 	h.app.Prefs = loadedPrefs
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	pluginRT := pluginruntime.NewWithOptions(h.app.DataDir, h.app.RT.Dispatch, func(id string) bool {
 		return h.app.Prefs.PluginEnabled(id, true)

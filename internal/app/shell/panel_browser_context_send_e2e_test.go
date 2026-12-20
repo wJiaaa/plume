@@ -21,7 +21,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	browserdomain "plume/internal/plugin/builtin/web/browser"
 	turnengine "plume/internal/plugin/engine"
@@ -223,7 +222,7 @@ func TestPanelBrowserContextSendBuiltinMultiSessionSplitPopoutAndHistory(t *test
 		return &fakePopoutWindow{opts: opts}
 	}
 	capModel := &capturePanelContextModel{}
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return capModel }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return capModel }
 
 	drv := newE2EFakeWebDriver(t)
 	urlA1 := "https://alpha.example.com/overview"
@@ -432,7 +431,7 @@ func TestPanelBrowserContextSendBuiltinMultiSessionSplitPopoutAndHistory(t *test
 func TestPanelBrowserContextSendDraftAdoptAndSwitchedAway(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	capModel := &capturePanelContextModel{}
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return capModel }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return capModel }
 
 	drv := newE2EFakeWebDriver(t)
 	draftURL := "https://draft.example.com/spec?api_key=draftsecret&v=1"

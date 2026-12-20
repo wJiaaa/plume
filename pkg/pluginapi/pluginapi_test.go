@@ -158,8 +158,9 @@ func TestV2ConstantsAndSignatureDomain(t *testing.T) {
 		V2_4Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 4}) ||
 		V2_5Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 5}) ||
 		V2_6Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 6}) ||
-		HostAPIRange != V2_6Range {
-		t.Fatalf("unexpected v2 ranges: V2_0Range=%+v V2_1Range=%+v V2_2Range=%+v V2_3Range=%+v V2_4Range=%+v V2_5Range=%+v HostAPIRange=%+v", V2_0Range, V2_1Range, V2_2Range, V2_3Range, V2_4Range, V2_5Range, HostAPIRange)
+		V2_7Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 7}) ||
+		HostAPIRange != V2_7Range {
+		t.Fatalf("unexpected v2 ranges: V2_0Range=%+v V2_1Range=%+v V2_2Range=%+v V2_3Range=%+v V2_4Range=%+v V2_5Range=%+v V2_6Range=%+v V2_7Range=%+v HostAPIRange=%+v", V2_0Range, V2_1Range, V2_2Range, V2_3Range, V2_4Range, V2_5Range, V2_6Range, V2_7Range, HostAPIRange)
 	}
 	if ManifestSignatureDomainV2 != "plume.plugin.manifest.v2\x00" {
 		t.Fatalf("unexpected signature domain: %q", ManifestSignatureDomainV2)

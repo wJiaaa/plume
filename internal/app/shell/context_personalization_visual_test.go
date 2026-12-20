@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"testing"
 	"time"
 
@@ -27,7 +26,7 @@ import (
 func TestPhase3VisualContextPopoverNoFileExpansion(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	ctx := context.Background()
 	s, err := h.store.Create(ctx)
 	if err != nil {
@@ -184,7 +183,7 @@ func TestPhase3VisualGeneralProjectLayerCards(t *testing.T) {
 func TestPhase3VisualTranscriptDividersRecallAndQueue(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	ctx := context.Background()
 	s, err := h.store.Create(ctx)
 	if err != nil {
@@ -450,7 +449,7 @@ func TestPhase3VisualPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testi
 func TestPhase3VisualContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	s, err := h.store.Create(context.Background())
 	if err != nil {
 		t.Fatal(err)

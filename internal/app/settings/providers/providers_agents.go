@@ -13,8 +13,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/infra/locales"
 )
 
@@ -90,54 +88,6 @@ func buildDirectProviderComposerModels(list []llm.ProviderConfig, hostCaps plugi
 				NativeTools:      slices.Clone(hostTools),
 			})
 		}
-	}
-	return out
-}
-
-func buildMagpieComposerModels(gw magpie.Gateway, hostCaps pluginapi.EngineCapabilities, hostTools []string) []state.ComposerModel {
-	if !gw.Connected || !gw.IsEnabled() {
-		return nil
-	}
-	name := strings.TrimSpace(gw.Name)
-	if name == "" {
-		name = "Magpie"
-	}
-	magpieAPI := llm.APIFormat(strings.TrimSpace(gw.API))
-	if !llm.IsValidAPIFormat(magpieAPI) {
-		magpieAPI = llm.APIAnthropicMessages
-	}
-	out := make([]state.ComposerModel, 0, len(gw.Models))
-	for _, model := range gw.Models {
-		if llm.IsImageModel(llm.ProviderModel{ModelID: model.ID}) {
-			continue
-		}
-		spec := providers.ResolveMagpieProviderModel(gw.BaseURL, model)
-		thinkingOpts := llm.ModelThinkingOptions(true, spec.ThinkingOptions)
-		ctxTokens := model.Context
-		if ctxTokens <= 0 {
-			ctxTokens = spec.ContextWindow
-		}
-		out = append(out, state.ComposerModel{
-			Id:               "magpie/" + model.ID,
-			ProviderID:       MagpieVirtualProviderID,
-			ModelID:          model.ID,
-			Name:             model.Name,
-			Provider:         name,
-			Window:           kit.FormatWindow(ctxTokens),
-			ContextTokens:    ctxTokens,
-			Api:              magpieAPI,
-			BaseURL:          gw.BaseURL,
-			ApiKey:           gw.APIKey,
-			MaxOutputTokens:  spec.MaxOutputTokens,
-			SupportsThinking: true,
-			ThinkingOptions:  thinkingOpts,
-			SupportsImages:   true,
-			SupportsTools:    true,
-			ManagedBy:        "Magpie",
-			EngineModelMode:  pluginapi.EngineModelModeHostModels,
-			EngineCaps:       hostCaps,
-			NativeTools:      slices.Clone(hostTools),
-		})
 	}
 	return out
 }

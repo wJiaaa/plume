@@ -174,15 +174,16 @@ func buildTransportCallbacks(host *Host, p *externalPlugin, inst *runningInstanc
 		Caller: func() capgate.CallerIdentity {
 			st := host.StewardState()
 			return capgate.CallerIdentity{
-				PluginID:      p.id,
-				Generation:    inst.instanceGenTag,
-				InstanceGen:   inst.instanceGen,
-				Origin:        string(inst.origin),
-				DirPath:       inst.originDir,
-				Capabilities:  cloneCapabilityGrants(inst.manifest.Capabilities),
-				Observe:       inst.manifest.Observe,
-				Manage:        inst.manifest.Manage,
-				StewardActive: st.Active && st.PluginID == p.id,
+				PluginID:           p.id,
+				Generation:         inst.instanceGenTag,
+				InstanceGen:        inst.instanceGen,
+				Origin:             string(inst.origin),
+				DirPath:            inst.originDir,
+				Capabilities:       cloneCapabilityGrants(inst.manifest.Capabilities),
+				Observe:            inst.manifest.Observe,
+				Manage:             inst.manifest.Manage,
+				StewardActive:      st.Active && st.PluginID == p.id,
+				ExternalMCPGranted: host.ExternalMCPGranted(p.id),
 			}
 		},
 		OnFatal: func(err error, protocolFault bool) {

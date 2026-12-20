@@ -44,6 +44,7 @@ func BuildHubOverlays(st *stateext.HubState, host HubHost) {
 	buildServerEditorDialog(r, st, sig, host, ic)
 	extmarket.BuildLocalUploadReviewDialog(st, confirmLocalUploadCallback(host))
 	extmarket.BuildStewardConfirmDialog(st, host.OnClaimSteward)
+	extmarket.BuildExternalMCPConfirmDialog(st, host.OnSetExternalMCPGranted)
 }
 
 func buildSkillTrashConfirm(r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, ic Icons) {
@@ -272,9 +273,16 @@ func detailCallbacksFor(st *stateext.HubState, sig *extmarket.HubSignals, host H
 		ReadmeFunc: func() (string, bool, string) {
 			return lookupDetailReadme(st, entry), st.Market.ReadmeLoading == entry.ID, st.Market.ReadmeError
 		},
-		HasSettings:          meta.HasSettings || hasInlineSettings || info.HasSettings,
-		OnClaimSteward:       host.OnClaimSteward,
-		OnStopSteward:        host.OnStopSteward,
+		HasSettings:             meta.HasSettings || hasInlineSettings || info.HasSettings,
+		OnClaimSteward:          host.OnClaimSteward,
+		OnStopSteward:           host.OnStopSteward,
+		OnSetExternalMCPGranted: host.OnSetExternalMCPGranted,
+		ExternalMCPGranted: func() bool {
+			if curMeta, ok := host.pluginMeta()[entry.ID]; ok {
+				return curMeta.ExternalMCPGranted
+			}
+			return false
+		},
 		OnOpenPluginSettings: host.OnOpenPluginSettings,
 		PluginEnabled: func() (enabled bool, canToggle bool) {
 			if entry.Kind != coremarket.KindPlugin || host.OnTogglePlugin == nil {
@@ -324,7 +332,7 @@ func connectorScopeLabel(item stateext.ConnectorItem) string {
 		if lbl := strings.TrimSpace(item.ExternalLabel); lbl != "" {
 			return lbl + " 资源库"
 		}
-		return "Magpie 资源库"
+		return "外部托管"
 	case mcp.ManagedByPlugin:
 		if item.Config.Plugin != "" {
 			return "插件 · " + item.Config.Plugin
@@ -474,8 +482,6 @@ func scopeLabelSkill(scope skills.SkillScope, origin skills.SkillOrigin) string 
 		return locales.ExtScopeSkillWorkspace(string(origin))
 	case skills.SkillScopeUser:
 		return locales.ExtScopeSkillUser(string(origin))
-	case skills.SkillScopeMagpie:
-		return locales.ExtScopeSkillMagpie()
 	case skills.SkillScopePlugin:
 		return locales.ExtScopeSkillPlugin()
 	default:

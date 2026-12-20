@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
@@ -25,7 +24,7 @@ import (
 //  3. 用户主动向上滚离底部后，再追加新工具消息绝不得被反拉回底。
 func TestDockedTodoLiveProgressAndTranscriptInsertStaysAtEnd(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
 	h.tester.SetDark(false)
 	h.tester.Resize(1360, 580)

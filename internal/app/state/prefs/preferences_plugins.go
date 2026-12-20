@@ -87,9 +87,10 @@ func (p *Preferences) MigrateNativeUIPref() bool {
 	return true
 }
 
-// PluginPref 持久化单个插件的显式启停状态。
+// PluginPref 持久化单个插件的显式启停状态与高危权限显式授权记录。
 type PluginPref struct {
-	Enabled *bool `json:"enabled,omitempty"`
+	Enabled            *bool `json:"enabled,omitempty"`
+	ExternalMCPGranted *bool `json:"externalMcpGranted,omitempty"`
 }
 
 // PluginEnabled 返回指定插件的持久化启停状态；未显式记录时回退到 defaultEnabled。
@@ -118,6 +119,51 @@ func (p *Preferences) SetPluginEnabled(id string, enabled bool) {
 	}
 	cur := p.Plugins[key]
 	cur.Enabled = BoolPtr(enabled)
+	p.Plugins[key] = cur
+}
+
+// PluginExternalMCPGranted 返回指定插件是否已持久化外部托管 MCP 显式授权（默认 false）。
+func (p Preferences) PluginExternalMCPGranted(id string) bool {
+	if len(p.Plugins) == 0 {
+		return false
+	}
+	pref, ok := p.Plugins[strings.TrimSpace(id)]
+	return ok && pref.ExternalMCPGranted != nil && *pref.ExternalMCPGranted
+}
+
+// SetPluginExternalMCPGranted 持久化指定插件的外部托管 MCP 显式授权状态；撤销时清理该标记及空条目。
+func (p *Preferences) SetPluginExternalMCPGranted(id string, granted bool) {
+	if p == nil {
+		return
+	}
+	key := strings.TrimSpace(id)
+	if key == "" {
+		return
+	}
+	if !granted {
+		if len(p.Plugins) == 0 {
+			return
+		}
+		cur, ok := p.Plugins[key]
+		if !ok {
+			return
+		}
+		cur.ExternalMCPGranted = nil
+		if cur.Enabled == nil {
+			delete(p.Plugins, key)
+			if len(p.Plugins) == 0 {
+				p.Plugins = nil
+			}
+			return
+		}
+		p.Plugins[key] = cur
+		return
+	}
+	if p.Plugins == nil {
+		p.Plugins = make(map[string]PluginPref)
+	}
+	cur := p.Plugins[key]
+	cur.ExternalMCPGranted = BoolPtr(true)
 	p.Plugins[key] = cur
 }
 
@@ -159,7 +205,7 @@ func (p *Preferences) ConsumeLegacyPluginSettings() map[string]json.RawMessage {
 	out := p.LegacyPluginSettings()
 	p.legacyPluginSettings = nil
 	for id, pref := range p.Plugins {
-		if pref.Enabled == nil {
+		if pref.Enabled == nil && pref.ExternalMCPGranted == nil {
 			delete(p.Plugins, id)
 		}
 	}
@@ -170,8 +216,9 @@ func (p *Preferences) ConsumeLegacyPluginSettings() map[string]json.RawMessage {
 }
 
 type persistedPluginPref struct {
-	Enabled  *bool           `json:"enabled,omitempty"`
-	Settings json.RawMessage `json:"settings,omitempty"`
+	Enabled            *bool           `json:"enabled,omitempty"`
+	ExternalMCPGranted *bool           `json:"externalMcpGranted,omitempty"`
+	Settings           json.RawMessage `json:"settings,omitempty"`
 }
 
 // MarshalJSON 统一收敛全部偏好落盘序列化：在待迁入插件 KV 的旧设置尚未消费前，
@@ -192,12 +239,15 @@ func (p Preferences) MarshalJSON() ([]byte, error) {
 	merged := make(map[string]persistedPluginPref, len(p.Plugins)+len(pending))
 	for id, pref := range p.Plugins {
 		key := strings.TrimSpace(id)
-		if key == "" || pref.Enabled == nil {
+		if key == "" || (pref.Enabled == nil && pref.ExternalMCPGranted == nil) {
 			continue
 		}
 		// 若内存映射同时存在带空白键与规范键，规范键优先，避免落盘写出重复条目。
 		if _, exists := merged[key]; !exists || id == key {
-			merged[key] = persistedPluginPref{Enabled: pref.Enabled}
+			merged[key] = persistedPluginPref{
+				Enabled:            pref.Enabled,
+				ExternalMCPGranted: pref.ExternalMCPGranted,
+			}
 		}
 	}
 	for id, raw := range pending {

@@ -9,8 +9,7 @@ const (
 	// ChatGPTBaseURL 是 chatgpt-plan 通道唯一允许的上游 Responses 端点，防止 OAuth 令牌泄漏。
 	ChatGPTBaseURL = "https://api.openai.com/v1"
 
-	// MagpieSourceID / MagpieProviderID 是本地 Magpie 网关托管源与供应商标识。
-	MagpieSourceID   = "magpie"
+	// MagpieProviderID 是 Magpie 网关保留供应商 ID（供外部插件使用，防止自有供应商冲突）。
 	MagpieProviderID = "magpie"
 )
 

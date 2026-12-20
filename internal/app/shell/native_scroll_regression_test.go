@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"image"
 	"math"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"testing"
 	"time"
@@ -37,7 +36,7 @@ func cropImageRegion(img *image.RGBA, x0, y0, x1, y1 int) []byte {
 
 func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
 	h.notifyAll()
 	now := time.Now().UnixMilli()
@@ -210,7 +209,7 @@ func TestNativeScrollTranscriptRubberbandWheelInterruptAndIsolation(t *testing.T
 
 func TestNativeScrollSettingsOverlayScrollbarWakePageAndDrag(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Settings.SettingsOpen = true
 	h.notifyAll()
 	h.tester.Frame()
@@ -269,7 +268,7 @@ func TestNativeScrollSettingsOverlayScrollbarWakePageAndDrag(t *testing.T) {
 
 func TestNativeScrollMarket78ConnectorsSmoothAndZeroPostStopJitter(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
 
 	hub := &h.app.AgentRuntime.ExtensionsHub
@@ -382,7 +381,7 @@ func TestNativeScrollMarket78ConnectorsSmoothAndZeroPostStopJitter(t *testing.T)
 
 func TestNativeScrollSmoothMouseZeroBounceAndHorizontalTrackpadBounce(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
 	h.notifyAll()
 	now := time.Now().UnixMilli()

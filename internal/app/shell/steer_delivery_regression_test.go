@@ -3,7 +3,6 @@ package shell
 
 import (
 	"context"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -16,7 +15,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	turnengine "plume/internal/plugin/engine"
@@ -58,13 +56,13 @@ func (m *steerBoundaryModel) StreamWithOptions(_ context.Context, history []llm.
 
 func TestPhase3CSteerBoundaryPromotionTranscriptAndColdUnsteer(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	bm := &steerBoundaryModel{
 		step1Entered: make(chan struct{}),
 		step1Release: make(chan struct{}),
 	}
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return bm }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return bm }
 
 	h.sendByEnter("先分析整体架构")
 	h.applyUntil("会话已建库", func() bool { return h.app.CurrentID != "" })
@@ -177,7 +175,7 @@ func TestPhase3CSteerSingleFooterQueueInvariantAndLastNilResumeRow(t *testing.T)
 
 	// 2. prependToQueue 维护队首 [0, steeredCount) 不变量，且 persistQueueItem 回写不覆写 Steered。
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	s, err := h.store.Create(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -216,7 +214,7 @@ func TestPhase3CSteerSingleFooterQueueInvariantAndLastNilResumeRow(t *testing.T)
 
 	// 3. 末条是用户消息（last==nil）且带持久化 LastStop 时，真渲染必须绘制 ResumeRow 而非空白。
 	h2 := newHarness(t)
-	setproviders.SetGateway(&h2.app.App, &h2.app.settings.providers, testGateway)
+	applyTestProvider(&h2.app.App, &h2.app.settings.providers, testProvider, "company/b")
 	sStop, err := h2.store.Create(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -240,11 +238,11 @@ func TestPhase3CSteerSingleFooterQueueInvariantAndLastNilResumeRow(t *testing.T)
 
 func TestPhase3CSteeredQueueClearedOnStopAndTurnEndNoDuplicateSend(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	blockCh := make(chan struct{})
 	enteredCh := make(chan struct{})
 	var callCount atomic.Int32
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return &blockOnceModel{entered: enteredCh, release: blockCh, calls: &callCount}
 	}
 
@@ -321,7 +319,7 @@ func (m *blockOnceModel) StreamWithOptions(ctx context.Context, _ []llm.Message,
 
 func TestPhase3CIdleCompactionHotCacheForkAndPreemptCancel(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	ctx := context.Background()
 	s, err := h.store.Create(ctx)
 	if err != nil {
@@ -480,7 +478,7 @@ func (m *sendNowInterruptCaptureModel) StreamWithOptions(ctx context.Context, hi
 
 func TestSendNowInterruptInjectsPrevAndRedirectContext(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	ctx := context.Background()
 	s1, err := h.store.Create(ctx)
 	if err != nil {
@@ -491,7 +489,7 @@ func TestSendNowInterruptInjectsPrevAndRedirectContext(t *testing.T) {
 	view := h.app.Views[s1.ID]
 
 	mdl := &sendNowInterruptCaptureModel{step1Started: make(chan struct{})}
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return mdl }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return mdl }
 
 	h.app.turns.SendMessageToView(view, false, "先做旧任务", nil, nil)
 	<-mdl.step1Started
@@ -549,7 +547,7 @@ func TestSendNowInterruptInjectsPrevAndRedirectContext(t *testing.T) {
 
 func TestIdleCompactionUsesPricingTierThreshold(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	ctx := context.Background()
 	s1, err := h.store.Create(ctx)
 	if err != nil {

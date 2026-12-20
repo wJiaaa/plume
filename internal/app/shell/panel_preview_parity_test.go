@@ -9,7 +9,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/appearancehost"
 	"strings"
 	"testing"
@@ -93,7 +92,7 @@ func assertCheckerboardAlternates(t *testing.T, img *image.RGBA, x0, y0 int) {
 
 func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
 	h.app.Prefs.PanelWidth = 640
 	h.tester.Resize(1200, 760)
@@ -309,7 +308,7 @@ func TestPreviewImageCheckerboardControlBarAndZoomInteractions(t *testing.T) {
 
 func TestPreviewHeaderDropdownFileTreePopoverAndShortWindow(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
 	h.app.Prefs.PanelWidth = 520
 
@@ -423,7 +422,7 @@ func TestPreviewHeaderDropdownFileTreePopoverAndShortWindow(t *testing.T) {
 
 func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
 	h.app.Prefs.PanelWidth = 560
 	h.tester.Resize(1200, 760)
@@ -519,7 +518,7 @@ func TestPreviewCodeRevealLineHighlightFadeAndReduceMotion(t *testing.T) {
 
 func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
 	h.app.Prefs.PanelWidth = 560
 	h.tester.Resize(1200, 760)

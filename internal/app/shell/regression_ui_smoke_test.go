@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"math"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/appearancehost"
 	"testing"
 	"time"
@@ -27,7 +26,7 @@ import (
 
 func TestRegressionSmokeTerminalDarkRenderPixels(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	var capturedOpts terminal.Options
 	origFactory := h.app.panels.terminal.NewTerminal
@@ -79,7 +78,7 @@ func TestRegressionSmokeSidebarNoInProgressAndHoverZeroOverlap(t *testing.T) {
 	for _, rm := range []string{"off", "on"} {
 		t.Run("reduceMotion="+rm, func(t *testing.T) {
 			h := newHarness(t)
-			setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 			h.app.Prefs.ReduceMotion = rm
 			now := time.Now().UnixMilli()
 			s := session.Summary{
@@ -120,7 +119,7 @@ func TestRegressionSmokeSidebarNoInProgressAndHoverZeroOverlap(t *testing.T) {
 
 func TestRegressionSmokeToastTextActionDismissAndWarning(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Settings.SettingsOpen = true
 	h.app.Signals.Notify()
 	h.settle()
@@ -186,7 +185,7 @@ func TestRegressionSmokeToastTextActionDismissAndWarning(t *testing.T) {
 
 func TestRegressionSmokeReducedMotionInstantNo500msSpring(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.ReduceMotion = "on"
 	h.app.SidebarOpen = true
 	h.app.Signals.Notify()
@@ -307,7 +306,7 @@ func TestRegressionSmokeClickDoesNotLockListDrag(t *testing.T) {
 func TestRegressionSmokeModelResendTruncatesAfterSeqBackfill(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Frame()
 	if len(h.app.Models) < 2 {
 		t.Fatalf("testGateway 应至少提供 2 个模型，实际=%d", len(h.app.Models))

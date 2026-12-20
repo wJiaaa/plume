@@ -349,11 +349,7 @@ func (a *view) buildSettingsModelsConfirmDialogs(m locales.Messages) {
 				st.DeleteModelsConf = nil
 				st.SelectingModels = false
 				st.SelectedModels = nil
-				if pid == setproviders.MagpieVirtualProviderID {
-					a.deleteMagpieModels(ids)
-				} else {
-					setproviders.DeleteProviderModels(a.app, a.host.Providers, pid, ids)
-				}
+				setproviders.DeleteProviderModels(a.app, a.host.Providers, pid, ids)
 				a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 			},
 		})

@@ -4,7 +4,6 @@ package shell
 import (
 	"image/color"
 	"math"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/appearancehost"
 	"runtime"
 	"slices"
@@ -47,7 +46,7 @@ func openNamedTerminalTab(t *testing.T, h *harness, title string) statewf.PanelT
 func newSplitE2EHarness(t *testing.T) *harness {
 	t.Helper()
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.ReduceMotion = "on"
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1600, 900)

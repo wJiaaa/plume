@@ -283,6 +283,188 @@ func detailHasManageSessions(entry coremarket.Entry, manageScope string) bool {
 	return false
 }
 
+func detailHasExternalMCPManage(entry coremarket.Entry, extraPermissions []string) bool {
+	check := func(list []string) bool {
+		for _, raw := range list {
+			norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
+			if norm == "mcp.external_manage" {
+				return true
+			}
+		}
+		return false
+	}
+	return check(entry.Permissions) || check(extraPermissions)
+}
+
+type externalMCPViewSnap struct {
+	installed bool
+	granted   bool
+	disabled  bool
+}
+
+func buildDetailExternalMCPSection(st *stateext.HubState, sig *HubSignals, entry coremarket.Entry, installedFn func() bool, cb DetailCallbacks) {
+	r := theme.Reader()
+	ink := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Ink })
+	inkMuted := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.InkFaint })
+	warnCol := theme.ColorOf(r, func(cur theme.Palette) style.Color { return cur.Warning })
+
+	snapMemo := ui.NewMemo(func() externalMCPViewSnap {
+		_ = sig.Rev.Get()
+		installed := installedFn != nil && installedFn()
+		granted := cb.ExternalMCPGranted != nil && cb.ExternalMCPGranted()
+		enabled := true
+		if cb.PluginEnabled != nil {
+			if en, canToggle := cb.PluginEnabled(); canToggle {
+				enabled = en
+			}
+		}
+		disabled := (!installed && !granted) || (!granted && !enabled) || cb.OnSetExternalMCPGranted == nil
+		return externalMCPViewSnap{
+			installed: installed,
+			granted:   granted,
+			disabled:  disabled,
+		}
+	})
+
+	ui.Row().Key("market-detail-external-mcp").Style(
+		style.Width(style.Fill), style.Padding(theme.Space12, theme.Space16), style.Gap(theme.Space12),
+		style.BorderWidth(1), style.Align(style.Center),
+		theme.StyleOf(r, func(cur theme.Palette) style.Attr {
+			return style.Of(style.Radius(cur.RCard), style.Background(cur.SettingsCard), style.BorderColor(cur.SettingsCardBorder))
+		}),
+	).Children(func() {
+		ui.Icon(icons.ShieldAlert).Style(style.Width(18), style.Height(18), style.TextColor(warnCol), style.NoShrink(true))
+		ui.Column().Style(style.Grow(1), style.MinWidth(0), style.Gap(theme.Space4)).Children(func() {
+			ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(theme.Space6)).Children(func() {
+				ui.Text(locales.ExtExternalMCPSectionTitle).Style(style.FontSize(marketFontLabel), style.FontWeight(style.Weight(theme.WeightSemibold)), style.TextColor(ink))
+				ui.DynamicOn(func() display.BadgeTone {
+					if snapMemo.Get().granted {
+						return display.BadgeWarning
+					}
+					return display.BadgeNeutral
+				}, func(tone display.BadgeTone) {
+					display.Badge(display.BadgeSpec{
+						Key: "market-detail-external-mcp-status",
+						Text: func() string {
+							if snapMemo.Get().granted {
+								return locales.ExtExternalMCPStatusOn()
+							}
+							return locales.ExtExternalMCPStatusOff()
+						},
+						Tone: tone,
+						Dot:  true,
+					})
+				})
+			})
+			ui.Text(locales.ExtExternalMCPSecurityNotice).
+				Style(style.FontSize(theme.FontCaption), style.LineHeight(1.45), style.TextColor(inkMuted))
+			ui.Show(func() bool {
+				s := snapMemo.Get()
+				return !s.installed && !s.granted
+			}, func() {
+				ui.Text(locales.ExtExternalMCPInstallFirstHint).Style(style.FontSize(theme.FontCaption), style.TextColor(inkFaint))
+			})
+		})
+		buildStewardSwitch(
+			"market-detail-external-mcp-switch",
+			func() string {
+				if snapMemo.Get().granted {
+					return locales.ExtExternalMCPStopLabel()
+				}
+				return locales.ExtExternalMCPStartLabel()
+			},
+			func() bool { return snapMemo.Get().granted },
+			func() bool { return snapMemo.Get().disabled },
+			func() {
+				cur := snapMemo.Peek()
+				if cur.disabled {
+					return
+				}
+				if cur.granted {
+					if err := cb.OnSetExternalMCPGranted(entry.ID, false); err != nil {
+						st.ActionError = err.Error()
+						sig.SyncFromState()
+						return
+					}
+					st.ActionError = ""
+					st.ActionNotice = locales.In(locales.ActiveLocale()).ExtExternalMCPRevokedNotice()
+					sig.SyncFromState()
+					return
+				}
+				st.OpenExternalMCPConfirm(entry.ID, entry.Name)
+				sig.SyncFromState()
+			},
+		)
+	})
+}
+
+// BuildExternalMCPConfirmDialog 渲染开启外部托管 MCP 权限前的二次确认弹窗，强制告知安全边界。
+func BuildExternalMCPConfirmDialog(st *stateext.HubState, onGrant func(pluginID string, granted bool) error) {
+	if st == nil {
+		return
+	}
+	r := theme.Reader()
+	sig, _ := AcquireHubSignals(st)
+	type extMCPConfirmKey struct {
+		pid  string
+		lang string
+	}
+	ui.Show(func() bool { return strings.TrimSpace(sig.ExternalMCPConfirmID.Get()) != "" }, func() {
+		ui.DynamicOn(func() extMCPConfirmKey {
+			return extMCPConfirmKey{
+				pid:  strings.TrimSpace(sig.ExternalMCPConfirmID.Get()),
+				lang: locales.ActiveLocale(),
+			}
+		}, func(ck extMCPConfirmKey) {
+			if ck.pid == "" {
+				return
+			}
+			pid := ck.pid
+			name := st.ExternalMCPConfirmName
+			if name == "" {
+				name = pid
+			}
+			msgs := locales.In(ck.lang)
+			overlay.ConfirmDialog(overlay.ConfirmDialogSpec{
+				BackdropKey:  "market-external-mcp-confirm-backdrop",
+				DialogKey:    "market-external-mcp-confirm-dialog",
+				Label:        msgs.ExtExternalMCPConfirmAria(),
+				Width:        460,
+				Icon:         icons.ShieldAlert,
+				IconColor:    r.Peek().Warning,
+				Title:        msgs.ExtExternalMCPConfirmTitle(name),
+				Detail:       msgs.ExtExternalMCPConfirmDetail(),
+				CancelKey:    "market-external-mcp-confirm-cancel",
+				CancelLabel:  locales.ExtCancel,
+				ConfirmKey:   "market-external-mcp-confirm-ok",
+				ConfirmLabel: msgs.ExtExternalMCPConfirmOk(),
+				ConfirmTone:  overlay.DialogToneDanger,
+				OnCancel: func() {
+					st.CloseExternalMCPConfirm()
+					sig.SyncFromState()
+				},
+				OnConfirm: func() {
+					st.CloseExternalMCPConfirm()
+					if onGrant == nil {
+						st.ActionError = msgs.ExtExternalMCPErrHostUnavailable()
+						sig.SyncFromState()
+						return
+					}
+					if err := onGrant(pid, true); err != nil {
+						st.ActionError = err.Error()
+						sig.SyncFromState()
+						return
+					}
+					st.ActionError = ""
+					st.ActionNotice = msgs.ExtExternalMCPGrantedNotice(name)
+					sig.SyncFromState()
+				},
+			})
+		})
+	})
+}
+
 // SafeReadmeImageLoader 构造受控的本地插件 README 相对路径图片加载器：
 // 严格经 coremarket.ResolveSafeReadmeImage 校验路径边界、禁止软链、限制格式与 5MiB 上限后解码为原生图像。
 func SafeReadmeImageLoader(pluginDir string) func(rawURL string) (ui.ImageSource, error) {

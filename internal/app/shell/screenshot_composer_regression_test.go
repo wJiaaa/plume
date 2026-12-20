@@ -7,7 +7,6 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	setproviders "plume/internal/app/settings/providers"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -30,7 +29,7 @@ import (
 // 3) HostActionDraftInSession 支持通过 attachMediaRefs 将截屏 media:// 附件插入当前会话草稿。
 func TestExternalComposerIconButtonDynamicSettingsNavAndMediaDraft(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.PermissionMode = string(agent.PermissionFull)
 
 	gestureMgr := pluginui.NewManager(pluginui.ManagerConfig{})

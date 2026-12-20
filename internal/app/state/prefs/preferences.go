@@ -76,16 +76,11 @@ type Preferences struct {
 	// StreamText 保存流式对话 5 种文字入场效果的独立参数、当前激活效果与等待态样式；nil 表示默认配置。
 	StreamText *syntax.StreamTextConfig `json:"streamText,omitempty"`
 
-	// Model 是输入框选着的模型（`magpie/<模型 id>`），空的时候用 Magpie 给 Plume 选的那个。
+	// Model 是输入框默认选中的模型（`<providerID>/<modelID>`）。
 	Model string `json:"model,omitempty"`
 	// ImageModel 是独立的默认生图模型；空值表示自动回退到第一个可用生图模型。
 	ImageModel    string   `json:"imageModel,omitempty"`
 	StarredModels []string `json:"starredModels,omitempty"`
-	// MagpieDefault 是最近一次照着换过的 Magpie 默认模型：Magpie 在 Agent 页换了模型才跟着换，
-	// 重启时不会把人后来在 Plume 里选的盖回去（和旧插件 plume.magpie 的 default-model.json 一样）。
-	MagpieDefault string `json:"magpieDefault,omitempty"`
-	// PreMagpieModel 记录进入 Magpie 前用户原本选用的非 Magpie 默认模型，用于断开或停用 Magpie 时跨重启恢复。
-	PreMagpieModel string `json:"preMagpieModel,omitempty"`
 	// ThinkingEffort 是默认思考档位（off / low / medium / high）。
 	ThinkingEffort string `json:"thinkingEffort,omitempty"`
 	// ShowThinking 控制对话里画不画模型的推理，默认不画（对齐旧 Plume conversation/prefs.ts）。

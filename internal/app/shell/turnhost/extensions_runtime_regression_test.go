@@ -22,6 +22,7 @@ import (
 	"plume/internal/core/agent/runtime/mcp/store"
 	"plume/internal/core/agent/runtime/websearch"
 	"plume/internal/core/commands/memory"
+	"plume/internal/core/commands/skills"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -380,52 +381,67 @@ func TestWave4B_MCPElicitationFIFOQueueAndCancelByToken(t *testing.T) {
 	}
 }
 
-// TestWave4B_ExtensionsHubCacheMagpieCountAndMemoryLimit 验证 UI P1-2（2s TTL 缓存）、UI P1-10（Magpie 技能统计与根目录）与 UI P1-11（512KiB 记忆截断）。
-func TestWave4B_ExtensionsHubCacheMagpieCountAndMemoryLimit(t *testing.T) {
+// TestWave4B_ExtensionsHubCachePluginDataSkillsAndMemoryLimit 验证 UI P1-2（2s TTL 缓存）、插件数据目录技能发现与 UI P1-11（512KiB 记忆截断）。
+func TestWave4B_ExtensionsHubCachePluginDataSkillsAndMemoryLimit(t *testing.T) {
 	dataDir := t.TempDir()
 	projDir := t.TempDir()
-	magpieSkillDir := filepath.Join(dataDir, "magpie", "skills", "magpie-demo")
-	if err := os.MkdirAll(magpieSkillDir, 0o755); err != nil {
-		t.Fatalf("mkdir magpie skill: %v", err)
+	pluginRoot := filepath.Join(dataDir, "plugins", "com.example.demo")
+	pluginSkillDir := filepath.Join(dataDir, "plugin-data", "com.example.demo", "skills", "plugin-demo")
+	if err := os.MkdirAll(pluginSkillDir, 0o755); err != nil {
+		t.Fatalf("mkdir plugin data skill: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(magpieSkillDir, "SKILL.md"), []byte("---\nname: magpie-demo\ndescription: Magpie 托管技能\n---\nbody\n"), 0o600); err != nil {
-		t.Fatalf("write magpie skill: %v", err)
+	if err := os.WriteFile(filepath.Join(pluginSkillDir, "SKILL.md"), []byte("---\nname: plugin-demo\ndescription: 插件数据目录托管技能描述长度足够通过校验。\n---\nbody\n"), 0o600); err != nil {
+		t.Fatalf("write plugin data skill: %v", err)
 	}
 
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	rt.Ext.PluginSkillSources = func() []state.PluginSkillSource {
+		return []state.PluginSkillSource{{
+			ID:    "com.example.demo",
+			Label: "Demo Plugin",
+			Root:  pluginRoot,
+		}}
+	}
 	s := &state.App{RT: rt, DataDir: dataDir}
 	th := &Host{}
 	InitExtensionsRuntime(s, th, nil)
 	defer CloseExtensionsRuntime(s)
 
-	// 1. 首次加载：应准确统计 SkillScopeMagpie 数量并取 b.MagpieRoot，并回写强类型 th.extHubCache。
-	snap1 := loadExtensionsHubSnapshot(s, th, projDir)
-	if snap1.magpieSum.SkillCount != 1 {
-		t.Fatalf("期望 Magpie SkillCount=1，实际=%d", snap1.magpieSum.SkillCount)
+	countPluginSkills := func(snap *extensionsHubSnapshot) int {
+		n := 0
+		for _, sk := range snap.skillRes.Visible {
+			if sk.Scope == skills.SkillScopePlugin && sk.Plugin != nil && sk.Plugin.ID == "com.example.demo" {
+				n++
+			}
+		}
+		return n
 	}
-	if snap1.magpieSum.RootDir != s.RT.Ext.ExtBundle.MagpieRoot {
-		t.Fatalf("期望 Magpie RootDir=%q，实际=%q", s.RT.Ext.ExtBundle.MagpieRoot, snap1.magpieSum.RootDir)
+
+	// 1. 首次加载：应准确发现 <dataDir>/plugin-data/com.example.demo/skills 中的技能，并回写强类型 th.extHubCache。
+	snap1 := loadExtensionsHubSnapshot(s, th, projDir)
+	if got := countPluginSkills(snap1); got != 1 {
+		t.Fatalf("期望插件数据目录技能数=1，实际=%d", got)
 	}
 	if th.extHubCache != snap1 || snap1.cacheGen != s.AgentRuntime.ExtHubCacheGen {
 		t.Fatalf("首次加载应写入 th.extHubCache 并对齐 ExtHubCacheGen=%d，实际 gen=%d", s.AgentRuntime.ExtHubCacheGen, snap1.cacheGen)
 	}
 
-	// 2. 在 2s TTL 内往磁盘新增第二个 Magpie 技能：未标脏前必须命中缓存不重扫磁盘。
-	magpieSkill2 := filepath.Join(dataDir, "magpie", "skills", "magpie-demo-2")
-	_ = os.MkdirAll(magpieSkill2, 0o755)
-	_ = os.WriteFile(filepath.Join(magpieSkill2, "SKILL.md"), []byte("---\nname: magpie-demo-2\ndescription: 第二个\n---\nbody\n"), 0o600)
+	// 2. 在 2s TTL 内往插件数据目录新增第二个技能：未标脏前必须命中缓存不重扫磁盘。
+	pluginSkill2 := filepath.Join(dataDir, "plugin-data", "com.example.demo", "skills", "plugin-demo-2")
+	_ = os.MkdirAll(pluginSkill2, 0o755)
+	_ = os.WriteFile(filepath.Join(pluginSkill2, "SKILL.md"), []byte("---\nname: plugin-demo-2\ndescription: 第二个插件数据目录托管技能描述长度足够通过校验。\n---\nbody\n"), 0o600)
 	snapCached := loadExtensionsHubSnapshot(s, th, projDir)
-	if snapCached != snap1 || snapCached.magpieSum.SkillCount != 1 {
-		t.Fatalf("2s TTL 内应命中缓存避免每帧扫盘，实际 SkillCount=%d", snapCached.magpieSum.SkillCount)
+	if snapCached != snap1 || countPluginSkills(snapCached) != 1 {
+		t.Fatalf("2s TTL 内应命中缓存避免每帧扫盘，实际 count=%d", countPluginSkills(snapCached))
 	}
 
-	// 标脏递增 ExtHubCacheGen 后立刻重新扫盘得到 2 个 Magpie 技能。
+	// 标脏递增 ExtHubCacheGen 后立刻重新扫盘得到 2 个插件技能。
 	InvalidateExtensionsHubCache(s)
 	snapFresh := loadExtensionsHubSnapshot(s, th, projDir)
-	if snapFresh == snap1 || snapFresh.magpieSum.SkillCount != 2 || snapFresh.cacheGen != s.AgentRuntime.ExtHubCacheGen {
+	if snapFresh == snap1 || countPluginSkills(snapFresh) != 2 || snapFresh.cacheGen != s.AgentRuntime.ExtHubCacheGen {
 		t.Fatalf("InvalidateExtensionsHubCache 后应刷新为 2 且对齐 ExtHubCacheGen=%d，实际 count=%d gen=%d",
-			s.AgentRuntime.ExtHubCacheGen, snapFresh.magpieSum.SkillCount, snapFresh.cacheGen)
+			s.AgentRuntime.ExtHubCacheGen, countPluginSkills(snapFresh), snapFresh.cacheGen)
 	}
 
 	// 3. 验证 OpenMemoryFilePreview 对超过 512KiB 的大文件进行有界截断并标明截断。

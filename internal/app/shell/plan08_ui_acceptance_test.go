@@ -131,7 +131,7 @@ func setupPlan08AcceptanceHarness(t *testing.T) (*harness, *pluginruntime.Runtim
 func setupPlan08AcceptanceHarnessWithPRCache(t *testing.T, newDiffCache func() *diffstream.DiffStateCache) (*harness, *pluginruntime.Runtime) {
 	t.Helper()
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.ReduceMotion = "on"
 
 	pluginRT := pluginruntime.NewWithOptions(h.app.DataDir, h.app.RT.Dispatch, func(id string) bool {

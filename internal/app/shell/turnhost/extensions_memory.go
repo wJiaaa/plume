@@ -90,16 +90,17 @@ type WorkspaceOps struct {
 
 // ExtensionOps 封装 turnhost 对外部插件目录扫描、启停、元数据、卸载与槽位查询的回调（10 字段）。
 type ExtensionOps struct {
-	RefreshPlugins      func(ctx context.Context) error
-	InspectLocalDir     func(dir string) (marketops.LocalInspectInfo, error)
-	PluginDetailMeta    func(pluginID string) (sidebarext.PluginDetailInfo, bool)
-	InstalledPluginMeta func() map[string]stateext.InstalledPluginMeta
-	SetPluginEnabled    func(pluginID string, enabled bool) error
-	OnPluginUninstalled func(pluginID string)
-	OpenPluginSettings  func(pluginID string)
-	HasPluginSettings   func(pluginID string) bool
-	BuildPluginSettings func(pluginID string)
-	CleanupRequestCard  func(requestID string)
+	RefreshPlugins        func(ctx context.Context) error
+	InspectLocalDir       func(dir string) (marketops.LocalInspectInfo, error)
+	PluginDetailMeta      func(pluginID string) (sidebarext.PluginDetailInfo, bool)
+	InstalledPluginMeta   func() map[string]stateext.InstalledPluginMeta
+	SetPluginEnabled      func(pluginID string, enabled bool) error
+	SetExternalMCPGranted func(pluginID string, granted bool) error
+	OnPluginUninstalled   func(pluginID string)
+	OpenPluginSettings    func(pluginID string)
+	HasPluginSettings     func(pluginID string) bool
+	BuildPluginSettings   func(pluginID string)
+	CleanupRequestCard    func(requestID string)
 }
 
 // Host 组合 turnhost 包所需的四个正交跨业务域子契约及主线程扩展中心快照缓存，取代隐式 state.Bus 与 any 缓存访问。
@@ -469,6 +470,18 @@ func buildPluginHubOps(s *state.App, th *Host, mktDeps marketops.Deps, notify fu
 			if err := th.SetPluginEnabled(pluginID, enabled); err != nil {
 				return err
 			}
+			InvalidateExtensionsHubCache(s)
+			notify()
+			return nil
+		}
+	}
+	if th != nil && th.SetExternalMCPGranted != nil {
+		ops.OnSetExternalMCPGranted = func(pluginID string, granted bool) error {
+			if err := th.SetExternalMCPGranted(pluginID, granted); err != nil {
+				return err
+			}
+			s.Prefs.SetPluginExternalMCPGranted(pluginID, granted)
+			s.SavePreferences()
 			InvalidateExtensionsHubCache(s)
 			notify()
 			return nil

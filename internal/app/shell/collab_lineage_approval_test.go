@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/ui/tokens/theme"
 	"slices"
 	"strings"
@@ -31,7 +30,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -143,7 +141,7 @@ func (p *m2CollabCardProbe) BuildDeliveryRow(_ locales.Messages, req stateplugin
 
 func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	ctx := context.Background()
 
 	parent, err := h.store.Create(ctx)
@@ -180,7 +178,7 @@ func TestCollabM2LineageScratchDirsTurnCauseWaitersAndStop(t *testing.T) {
 	h.app.RT.Agent.Registry().RegisterTool(probe)
 
 	toolModel := &m2ToolOnceModel{toolName: "m2_scope_probe"}
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return toolModel }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return toolModel }
 
 	// 预先登记子任务，验证 Waiters 已接线到 ChildTasks 并可被 PendingSummary 查询。
 	h.app.RT.Collab.ChildTasks().Enqueue(delivery.ChildTask{

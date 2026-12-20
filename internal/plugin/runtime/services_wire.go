@@ -82,6 +82,7 @@ func (rt *Runtime) wireHostCallbacks() {
 	})
 	rt.host.SetStateSyncCallback(rt.handlePluginStateSync)
 	rt.host.SetCatalogChangedCallback(rt.handleHostCatalogChanged)
+	rt.host.SetExternalMCPGrantCallback(rt.handleExternalMCPGrantChanged)
 	rt.host.SetDiagnosticCallback(func(op, pluginID string, err error) {
 		if op == "service_conflict" {
 			return // reconcileServices 已统一经 reportError("service-conflict", ...) 上报，避免重复触发。
@@ -449,6 +450,9 @@ func (rt *Runtime) callPlanService(ctx context.Context, caller capgate.CallerIde
 }
 
 func (rt *Runtime) callMCPService(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error) {
+	if req.Method == pluginapi.MCPServiceMethodSync {
+		return rt.callExternalMCPSync(caller, req)
+	}
 	var payload struct {
 		Name   string                `json:"name"`
 		Config mcpstore.ServerConfig `json:"config"`
@@ -573,71 +577,4 @@ func (rt *Runtime) DynamicMCPServers() []mcpstore.ServerConfig {
 	}
 	slices.SortFunc(out, func(a, b mcpstore.ServerConfig) int { return strings.Compare(a.ID, b.ID) })
 	return out
-}
-
-func (rt *Runtime) clearDynamicMCP(pluginID string) func() {
-	rt.mu.Lock()
-	had := len(rt.dynamicMCP[pluginID]) > 0
-	delete(rt.dynamicMCP, pluginID)
-	changed := rt.hostServices.Changed
-	rt.mu.Unlock()
-	if had {
-		return changed
-	}
-	return nil
-}
-
-func (rt *Runtime) clearDynamicMCPForInstanceEntry(pluginID string, instanceGen uint64, name string) {
-	if rt == nil || instanceGen == 0 {
-		return
-	}
-	rt.mu.Lock()
-	entries := rt.dynamicMCP[pluginID]
-	entry, ok := entries[name]
-	removed := false
-	if ok && entry.instanceGen == instanceGen {
-		delete(entries, name)
-		if len(entries) == 0 {
-			delete(rt.dynamicMCP, pluginID)
-		}
-		removed = true
-	}
-	changed := rt.hostServices.Changed
-	rt.mu.Unlock()
-	if removed && changed != nil {
-		changed()
-	}
-}
-
-func (rt *Runtime) clearDynamicMCPForInstance(pluginID string, instanceGen uint64) {
-	if rt == nil || instanceGen == 0 {
-		return
-	}
-	rt.mu.Lock()
-	entries := rt.dynamicMCP[pluginID]
-	removed := false
-	for name, entry := range entries {
-		if entry.instanceGen == instanceGen {
-			delete(entries, name)
-			removed = true
-		}
-	}
-	if removed && len(entries) == 0 {
-		delete(rt.dynamicMCP, pluginID)
-	}
-	changed := rt.hostServices.Changed
-	rt.mu.Unlock()
-	if removed && changed != nil {
-		changed()
-	}
-}
-
-// ClearPluginServiceResources 回收指定插件动态登记的全部连接器。
-func (rt *Runtime) ClearPluginServiceResources(pluginID string) {
-	if rt == nil {
-		return
-	}
-	if cb := rt.clearDynamicMCP(pluginID); cb != nil {
-		cb()
-	}
 }

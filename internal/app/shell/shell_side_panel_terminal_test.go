@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"testing"
 	"time"
@@ -297,7 +296,7 @@ func TestSidePanelEscapeFocusIsolationAndExitRestart(t *testing.T) {
 		}
 		return term, err
 	}
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Frame()
 
 	// 先启动一轮流式对话。

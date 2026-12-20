@@ -21,7 +21,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/plugin/runtime/extproviders"
@@ -167,7 +166,7 @@ func newEngineTestHarness(t *testing.T, runner turnengine.Runner) (*Controller, 
 		EngineCaps:      pluginapi.EngineCapabilities{Compact: true, AutoTitle: true, OneshotText: true, Revert: true, Fork: true, Steer: true, CWDCommands: true, MCPBridge: true, ContextEstimate: true},
 	}
 	a := &state.App{
-		RT: rt, DataDir: dir, NewModel: func(magpie.Gateway, string) agent.Model { return stubTitleModel{} },
+		RT: rt, DataDir: dir, NewProviderModel: func(state.ComposerModel) agent.Model { return stubTitleModel{} },
 		Prefs: state.DefaultPreferences(), Models: []state.ComposerModel{engModel},
 		Views: map[string]*state.SessionView{}, History: []string{""},
 	}

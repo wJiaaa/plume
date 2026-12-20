@@ -10,7 +10,6 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"slices"
 	"testing"
 	"time"
@@ -21,7 +20,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/infra/locales"
 )
 
@@ -99,7 +97,7 @@ func TestEnvironmentReferencesSendPersistToolImageAndReload(t *testing.T) {
 	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Signals.Notify()
 
 	cwd := t.TempDir()
@@ -129,7 +127,7 @@ func TestEnvironmentReferencesSendPersistToolImageAndReload(t *testing.T) {
 		}},
 	})
 	stepModel := &envRefToolStepModel{}
-	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model { return stepModel }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return stepModel }
 
 	h.app.turns.SendMessage("请检查设计文档并截一张图", []state.PendingAttachment{fileAtt, userImgAtt}, "")
 	h.applyUntil("等待含工具图片的对话轮次完成", func() bool {
@@ -198,7 +196,7 @@ func TestEnvironmentReferencesPaginationPreviewAndLightbox(t *testing.T) {
 	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Signals.Notify()
 
 	cwd := t.TempDir()
@@ -315,7 +313,7 @@ func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Signals.Notify()
 
 	cwd := t.TempDir()
@@ -389,7 +387,7 @@ func TestEnvironmentReferencesFrameBudget(t *testing.T) {
 	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Signals.Notify()
 
 	cwd := t.TempDir()

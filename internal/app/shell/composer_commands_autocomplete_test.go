@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"sync"
 	"testing"
 	"time"
@@ -18,7 +17,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/infra/locales"
 )
 
@@ -54,10 +52,10 @@ func TestComposerBusyDeliverySteerVsFollowUpAndCmdEnter(t *testing.T) {
 		release: make(chan struct{}),
 	}
 	t.Cleanup(func() { close(bm.release) })
-	h.app.NewModel = func(gateway magpie.Gateway, modelID string) agent.Model {
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return bm
 	}
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	workDir := t.TempDir()
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, workDir)
@@ -130,7 +128,7 @@ func TestComposerAutocompleteNoReopenBlurEscapeAndClickFocus(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	workDir := t.TempDir()
 	proj := sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, workDir)
 	writeTestCommandFile(t, filepath.Join(workDir, ".plume", "commands"), "review.md", "---\ndescription: 代码审查\nargument-hint: <file>\n---\nReview: $ARGUMENTS\n")
@@ -292,7 +290,7 @@ func TestComposerCacheIsolationLoadingHideAndPastedArgHint(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	dirA := t.TempDir()
 	dirB := t.TempDir()

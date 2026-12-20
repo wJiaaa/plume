@@ -135,12 +135,11 @@ type VarView struct {
 	Optional bool   `json:"optional,omitempty"`
 }
 
-// ServerOffer 表示外部应用（如 Magpie）经接管接口登记的一组 Claude 格式 mcpServers 配置。
+// ServerOffer 表示经授权外部托管源同步的一组强类型 MCP 服务器配置快照。
 type ServerOffer struct {
 	Owner   string
 	Label   string
-	Servers map[string]any
-	Known   bool
+	Servers []ServerConfig
 }
 
 // PluginDir 描述一个启用中的插件目录，用于扫描其根目录 .mcp.json。

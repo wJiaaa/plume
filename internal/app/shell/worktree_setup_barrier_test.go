@@ -2,14 +2,13 @@ package shell
 
 import (
 	"context"
-	setproviders "plume/internal/app/settings/providers"
 	"sync/atomic"
 	"testing"
 
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/workspace/project"
 	"plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
@@ -36,7 +35,7 @@ func TestFirstTurnRespectsWorktreeInitialization(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
-			setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 			autoTitle := false
 			h.app.Prefs.AutoTitle = &autoTitle
 			h.app.Projects = []project.Project{{ID: "project", Name: "Project", Path: initTempGitRepo(t)}}
@@ -54,7 +53,7 @@ func TestFirstTurnRespectsWorktreeInitialization(t *testing.T) {
 				premature.Store(!released.Load())
 				requested.Store(true)
 			}}
-			h.app.NewModel = func(magpie.Gateway, string) agent.Model { return model }
+			h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return model }
 			h.app.worktreeCoord.SetPickForProject("project", true)
 			h.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
 			h.settle()

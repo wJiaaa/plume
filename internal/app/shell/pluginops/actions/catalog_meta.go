@@ -156,6 +156,16 @@ func (h *Host) SetPluginEnabled(pluginID string, enabled bool) error {
 	return errors.New("plugin runtime unavailable")
 }
 
+// SetExternalMCPGranted 显式授予或撤销目标插件的外部托管 MCP 权限；运行时不可用时返回错误。
+func (h *Host) SetExternalMCPGranted(pluginID string, granted bool) error {
+	if h != nil {
+		if rt := h.pluginRT(); rt != nil {
+			return rt.SetExternalMCPGranted(pluginID, granted)
+		}
+	}
+	return errors.New("plugin runtime unavailable")
+}
+
 // RefreshPlugins 触发插件运行时重新扫描与同步目录；运行时未初始化时返回 nil。
 func (h *Host) RefreshPlugins(ctx context.Context) error {
 	if rt := h.pluginRT(); rt != nil {
@@ -271,19 +281,20 @@ func (h *Host) InstalledPluginMetaMap() map[string]turnhost.InstalledPluginMeta 
 			}
 		}
 		out[e.ID] = turnhost.InstalledPluginMeta{
-			ID:               e.ID,
-			Dir:              e.Dir,
-			Origin:           e.Origin,
-			Runtime:          e.Runtime,
-			Status:           e.Status,
-			DesiredEnabled:   e.DesiredEnabled,
-			Phase:            e.Phase,
-			Reason:           e.Reason,
-			Observe:          e.Observe,
-			Manage:           e.Manage,
-			Capabilities:     append([]string(nil), e.Capabilities...),
-			HasSettings:      e.HasSettings,
-			ServiceConflicts: conflicts,
+			ID:                 e.ID,
+			Dir:                e.Dir,
+			Origin:             e.Origin,
+			Runtime:            e.Runtime,
+			Status:             e.Status,
+			DesiredEnabled:     e.DesiredEnabled,
+			Phase:              e.Phase,
+			Reason:             e.Reason,
+			Observe:            e.Observe,
+			Manage:             e.Manage,
+			Capabilities:       append([]string(nil), e.Capabilities...),
+			ExternalMCPGranted: rt.ExternalMCPGranted(e.ID),
+			HasSettings:        e.HasSettings,
+			ServiceConflicts:   conflicts,
 		}
 	}
 	return out

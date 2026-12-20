@@ -6,5 +6,5 @@
 //  4. Elicitation 三出口契约（accept/decline/cancel）及多会话共享归属不明自动拒答；
 //  5. 多模态图片分级（200KiB 内联 / 5MB 落盘 mcp-images）、超长结果落盘 spill 与嵌入文档（≤16 份/≤64MiB、禁外链）及 DocumentPreviewOpener；
 //  6. 远程 OAuth 2.0 + PKCE（S256）、恒定时间 state 校验、单飞刷新与 vault 加密持久化；
-//  7. 用户/项目配置无损持久化（预留 plugins 段）与 Magpie 资源库连接器接管接口。
+//  7. 用户/项目配置无损持久化（预留 plugins 段）与外部托管连接器接管接口。
 package mcp

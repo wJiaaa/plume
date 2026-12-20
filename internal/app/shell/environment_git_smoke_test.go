@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +18,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
@@ -235,9 +233,9 @@ func TestEnvironmentGitFakeModelAutoCommit(t *testing.T) {
 	h.app.SidebarOpen = false
 	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
 	h.app.Signals.Notify()
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	const wantMsg = "feat(env): auto generated commit"
-	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model {
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return envCommitFakeModel{reply: "```\n" + wantMsg + "\n```"}
 	}
 

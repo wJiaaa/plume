@@ -166,7 +166,6 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 	a = &app{App: state.App{
 		RT:          rt,
 		DataDir:     dataDir,
-		NewModel:    setproviders.AnthropicModel,
 		Prefs:       pref,
 		Views:       map[string]*state.SessionView{},
 		SidebarOpen: true,
@@ -198,9 +197,6 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 	}}
 	a.PushHistory("")
 	rt.Ext.ShutdownPlugins = a.shutdownPluginsAndDevices
-	if pref.PreMagpieModel != "" {
-		a.MagpieFallback.Restore(setproviders.ParseModelRefString(pref.PreMagpieModel))
-	}
 	rt.Data.AlwaysAllow.SetOnChange(func() {
 		rt.Dispatch(func() { a.Signals.Notify(kit.DomainSettings, kit.DomainOverlays) })
 	})

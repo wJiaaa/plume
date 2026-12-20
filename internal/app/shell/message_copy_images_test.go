@@ -14,10 +14,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskmedia "plume/internal/app/desktop/media"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/infra/locales"
 )
 
@@ -55,8 +53,8 @@ func TestMessageCopyWithImagesMixedSelectionAndComposerRoundTrip(t *testing.T) {
 	h := newHarness(t)
 	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
-	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model {
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return staticEchoModel{reply: "已收到图片与指令。"}
 	}
 	h.settle()
@@ -214,8 +212,8 @@ func TestMessageCopyPureSingleAndMultiImages(t *testing.T) {
 	h := newHarness(t)
 	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
-	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model {
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return staticEchoModel{reply: "收到纯图。"}
 	}
 	h.settle()

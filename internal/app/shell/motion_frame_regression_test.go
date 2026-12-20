@@ -6,7 +6,6 @@ import (
 	"image/png"
 	"math"
 	"os"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/appearancehost"
 	"testing"
 	"time"
@@ -48,7 +47,7 @@ func regionMeanLuma(img *image.RGBA, x0, y0, x1, y1 int) float64 {
 
 func TestPhase1MotionFramesThemeTransitionMonotonic(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = true
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
 	h.notifyAll()
@@ -110,7 +109,7 @@ func TestPhase1MotionFramesThemeTransitionMonotonic(t *testing.T) {
 
 func TestPhase1MotionFramesSidebarStickyAndToastStability(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = true
 
 	projDir := t.TempDir()
@@ -167,7 +166,7 @@ func TestPhase1MotionFramesTerminalSyncWithTheme(t *testing.T) {
 
 	// 2. 在打开设置外观页 + 侧栏 + 右侧面板的完整窗口上推进 60fps 浅→深过渡，采样左/中/右三区亮度同步单调平滑。
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = true
 	h.setPanelOpen(true)
 	h.app.Settings.SettingsOpen = true

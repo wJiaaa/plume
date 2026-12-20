@@ -472,6 +472,9 @@ func (m Manifest) validateInner() error {
 	}
 	for _, cg := range m.Capabilities {
 		v.CapabilityGrant(string(cg.Name), ValidCapability(cg.Name), cg.Scope, cg.Reason, cg.Domains, cg.Binaries, cg.SearchHints != nil, len(cg.SearchHints))
+		if cg.Name == CapProviderDefaultModel && !m.Providers {
+			v.Check(fmt.Errorf("capability %q requires providers=true", CapProviderDefaultModel))
+		}
 		for _, h := range cg.SearchHints {
 			v.SearchHint(string(h.Root), h.Subpath, h.Glob, h.OS)
 		}

@@ -383,7 +383,7 @@ func buildSkillCard(lc extmarket.LiveColors, st *stateext.HubState, sig *extmark
 							},
 						})
 					}
-					if !sk.ReadOnly && !sk.Builtin && sk.Scope != skills.SkillScopePlugin && sk.Scope != skills.SkillScopeMagpie {
+					if !sk.ReadOnly && !sk.Builtin && sk.Scope != skills.SkillScopePlugin {
 						action.IconButton(action.IconSpec{
 							Key:      "ext-skill-trash-" + sk.Path,
 							Icon:     ic.Trash,

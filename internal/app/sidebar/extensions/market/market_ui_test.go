@@ -1084,3 +1084,91 @@ func TestBuildCatalogViewRefreshesIconSlotOnHubRev(t *testing.T) {
 	}
 	assertCleanMarketSignals(t, tester)
 }
+
+func TestDetailExternalMCPAuthorizationFlow(t *testing.T) {
+	p := testMarketPalette()
+	var hub stateext.HubState
+	hub.EnsureInit()
+	hub.SetTab(stateext.TabPlugins)
+	entry := coremarket.Entry{
+		ID:              "com.example.hub",
+		Kind:            coremarket.KindPlugin,
+		Name:            "External Hub",
+		Description:     "外部连接器桥接插件",
+		Version:         "1.0.0",
+		ProtocolVersion: coremarket.ProtocolVersionV2,
+		Runtime:         "native-bin",
+		Permissions:     []string{"mcp.external_manage"},
+	}
+	hub.Market.Catalog = coremarket.CatalogSnapshot{
+		Entries: []coremarket.Entry{entry},
+		Installed: map[string]coremarket.InstalledItem{
+			entry.ID: {ID: entry.ID, Kind: coremarket.KindPlugin, Name: entry.Name, Version: entry.Version, Dir: t.TempDir()},
+		},
+		Loaded: true,
+	}
+	hub.Market.OpenDetail(entry.ID)
+
+	granted := false
+	var calls []bool
+	onGrant := func(pluginID string, allow bool) error {
+		if pluginID != entry.ID {
+			t.Fatalf("unexpected pluginID %q", pluginID)
+		}
+		granted = allow
+		calls = append(calls, allow)
+		return nil
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
+			BuildDetailView(&hub, entry, "", false, "", "其他", DetailCallbacks{
+				PluginEnabled:           func() (bool, bool) { return true, true },
+				ExternalMCPGranted:      func() bool { return granted },
+				OnSetExternalMCPGranted: onGrant,
+			})
+		})
+		BuildExternalMCPConfirmDialog(&hub, onGrant)
+	}, 960, 760)
+	tester.Frame()
+
+	msgs := locales.In("zh-Hans")
+	if !tester.HasText(msgs.ExtExternalMCPSectionTitle()) || !tester.HasText(msgs.ExtExternalMCPStatusOff()) {
+		t.Fatalf("详情页应展示外部托管 MCP 未授权区块，texts=%v", tester.Texts())
+	}
+
+	// 1. 点击开启开关必须弹出二次确认框，不得直接放行。
+	if err := tester.Click(msgs.ExtExternalMCPStartLabel()); err != nil {
+		t.Fatalf("点击外部 MCP 授权开关失败：%v", err)
+	}
+	tester.Frame()
+	if granted || len(calls) != 0 {
+		t.Fatalf("点击开关未确认前不应授予外部 MCP 权限：granted=%v calls=%v", granted, calls)
+	}
+	if hub.ExternalMCPConfirmPluginID != entry.ID {
+		t.Fatalf("应打开外部 MCP 二次确认框，got=%q", hub.ExternalMCPConfirmPluginID)
+	}
+
+	// 2. 点击确认按钮后正式授权。
+	if err := tester.Click(msgs.ExtExternalMCPConfirmOk()); err != nil {
+		t.Fatalf("点击确认授权按钮失败：%v", err)
+	}
+	tester.Frame()
+	if !granted || len(calls) != 1 || !calls[0] {
+		t.Fatalf("确认后应授予外部 MCP 权限：granted=%v calls=%v", granted, calls)
+	}
+	if !tester.HasText(msgs.ExtExternalMCPStatusOn()) {
+		t.Fatalf("授权后应展示已授权状态徽章，texts=%v", tester.Texts())
+	}
+
+	// 3. 再次点击开关直接撤销授权，无需二次确认框。
+	if err := tester.Click(msgs.ExtExternalMCPStopLabel()); err != nil {
+		t.Fatalf("点击撤销外部 MCP 授权开关失败：%v", err)
+	}
+	tester.Frame()
+	if granted || len(calls) != 2 || calls[1] {
+		t.Fatalf("撤销后应关闭外部 MCP 权限：granted=%v calls=%v", granted, calls)
+	}
+	assertCleanMarketSignals(t, tester)
+}

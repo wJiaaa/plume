@@ -7,7 +7,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/app/state"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -23,7 +22,7 @@ func newEngineLockTestApp() *state.App {
 			{Id: "eng-com-plumeai-codex-codex/gpt-5-codex", ProviderID: "eng-com-plumeai-codex-codex", Provider: "Codex CLI", ModelID: "gpt-5-codex", Name: "GPT-5 Codex", ManagedBy: "com.plumeai.codex", PluginID: "com.plumeai.codex", AgentID: "codex", EngineCaps: lockedCaps},
 			{Id: "eng-com-plumeai-codex-codex/gpt-5-codex-mini", ProviderID: "eng-com-plumeai-codex-codex", Provider: "Codex CLI", ModelID: "gpt-5-codex-mini", Name: "GPT-5 Codex Mini", ManagedBy: "com.plumeai.codex", PluginID: "com.plumeai.codex", AgentID: "codex", EngineCaps: lockedCaps},
 		},
-		Gateway: magpie.Gateway{DefaultModel: "claude-sonnet"},
+		Prefs: state.Preferences{Model: "magpie/claude-sonnet"},
 	}
 	a.EnsurePanes()
 	return a

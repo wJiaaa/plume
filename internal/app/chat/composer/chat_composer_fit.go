@@ -41,7 +41,7 @@ type ComposerFitMetrics struct {
 	InnerW, PermFullW, PermIconW, ExternalLeftW   float32
 	HasMeter, HasModel                            bool
 	ModelNameW, ModelChromeW, ModelCompactChromeW float32
-	ThinkingW, ThinkingIconW, ConnectMagpieW      float32
+	ThinkingW, ThinkingIconW, ConfigureModelsW    float32
 }
 
 // composerFitSettle 从全量展示开始逐级试探，停在第一个不再紧迫或不再溢出的级别（纯函数，对齐 fit.ts settle）。
@@ -99,7 +99,7 @@ func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
 		addLeft(chromeW)
 		addLeft(thinkW)
 	} else {
-		addLeft(m.ConnectMagpieW)
+		addLeft(m.ConfigureModelsW)
 	}
 	permW := m.PermFullW
 	if level >= ComposerFitNoPermLabel {
@@ -137,7 +137,7 @@ func (a *view) measureComposerFitMetricsFor(c *ui.Context, m locales.Messages, p
 		options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
 		metrics.ThinkingW = 44 + measureW(options[kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.app, a.host.ModelMenu, pc.cp), options)].Label(m))
 	} else {
-		metrics.ConnectMagpieW = 34 + measureW(m.ChatConnectMagpie())
+		metrics.ConfigureModelsW = 34 + measureW(m.ChatConfigureModels())
 	}
 	return metrics
 }
@@ -219,7 +219,7 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 					modelmenu.BuildModelTriggerFor(a.app, a.host.ModelMenu, mk.thinkIconOnly, pc.cp)
 					chatrun.BuildThinkingTriggerFor(a.app, a.host.Running, mk.thinkIconOnly, pc.cp)
 				} else if !steer {
-					a.buildConnectMagpieButtonFor(pc)
+					a.buildConfigureModelsButtonFor(pc)
 				}
 			})
 		})

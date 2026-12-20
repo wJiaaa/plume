@@ -315,6 +315,12 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		ResolveImageEndpoint: func(want string) (string, string, string) {
 			return setproviders.ResolveImageModelEndpoint(&a.App, &a.settings.providers, want)
 		},
+		GetDefaultModel: func() string {
+			return a.Prefs.Model
+		},
+		SetDefaultModel: func(fullID string) error {
+			return setproviders.SetDefaultModelChecked(&a.App, &a.settings.providers, fullID)
+		},
 	})
 	unregCapabilities, bindErr := capabilities.Bind(capabilities.BindOptions{
 		Backend: backend,
@@ -338,6 +344,11 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		},
 		OnExternalEnginesBound: func(bridge capabilities.ExternalEngineBridge) error {
 			src := a.applyExternalEngineBridge(bridge)
+			origSnap := src.Snapshot
+			src.Snapshot = func() ([]setproviders.ExternalEngineModel, bool) {
+				items, unloaded := origSnap()
+				return items, unloaded || !pluginRT.InitialRefreshDone()
+			}
 			// 写入当刻即按实例指针登记清理，既保障 Bind 后半段失败回滚清空，也避免旧解绑句柄误清重绑的新实例。
 			addCleanup(func() {
 				if a.settings.providers.ExternalEngines == src {

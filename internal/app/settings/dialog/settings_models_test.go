@@ -14,7 +14,6 @@ import (
 	"plume/internal/core/llm/anthropic"
 	"plume/internal/core/llm/catalog"
 	"plume/internal/core/llm/openai"
-	"plume/internal/core/providers/magpie"
 )
 
 type testRoundTripper func(*http.Request) (*http.Response, error)
@@ -88,7 +87,7 @@ func TestSettingsModelsMultiProviderEditorFetchTestAndDialogs(t *testing.T) {
 		}
 	})}
 
-	// 预置 OpenAI、Anthropic 两个自有供应商 + 一个托管 Magpie 网关
+	// 预置 OpenAI、Anthropic 两个自有供应商 + 一个外部插件托管的 Magpie 供应商（只读连接）
 	if err := setproviders.AddProvider(&h.app.App, &h.app.providersHost, "OpenAI", "https://api.openai.com/v1", llm.APIOpenAIChat, "sk-openai", false); err != nil {
 		t.Fatal(err)
 	}
@@ -102,15 +101,19 @@ func TestSettingsModelsMultiProviderEditorFetchTestAndDialogs(t *testing.T) {
 	claudeSonnet.Name = "Claude Sonnet 4.5"
 	setproviders.SaveProviderModel(&h.app.App, &h.app.providersHost, "anthropic", claudeSonnet, "")
 
-	h.app.setGateway(magpie.Gateway{
-		Connected:    true,
-		BaseURL:      "http://127.0.0.1:1",
-		APIKey:       "k",
-		DefaultModel: "google/gemini-2.5-pro",
-		Models: []magpie.Model{
-			{ID: "google/gemini-2.5-pro", Name: "Gemini 2.5 Pro", Context: 1_000_000},
+	h.app.PluginProviders = []llm.ProviderConfig{{
+		ID:                 "magpie",
+		Name:               "Magpie",
+		API:                llm.APIAnthropicMessages,
+		BaseURL:            "http://127.0.0.1:1",
+		Enabled:            true,
+		ManagedBy:          "com.plumeai.magpie",
+		ReadOnlyConnection: true,
+		Models: []llm.ProviderModel{
+			{ModelID: "google/gemini-2.5-pro", Name: "Gemini 2.5 Pro", ContextWindow: 1_000_000},
 		},
-	})
+	}}
+	setproviders.RebuildModels(&h.app.App, &h.app.providersHost)
 	setproviders.SetDefaultModelID(&h.app.App, &h.app.providersHost, "openai/gpt-5.2-codex")
 	setproviders.SelectSettingsProvider(&h.app.App, "openai")
 

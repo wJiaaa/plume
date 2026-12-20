@@ -131,6 +131,7 @@ func BuildCapextDeps(opts BindOptions) (capext.Deps, error) {
 		deps.SessionOps = opts.Desktop
 		deps.PeerOps = opts.Desktop
 		deps.ModelOps = opts.Desktop
+		deps.DefaultModelOps = opts.Desktop
 		deps.ChangesOps = opts.Desktop
 	}
 	if opts.Steward != nil {
@@ -176,11 +177,14 @@ func Bind(opts BindOptions) (func(), error) {
 		return nil, cause
 	}
 
-	// 1. 绑定动态 MCP 列表、目录投影与传输工厂，并在回滚/解绑时恢复旧值。
+	// 1. 绑定动态 MCP 列表、外部托管 MCP、插件技能源、目录投影与传输工厂，并在回滚/解绑时恢复旧值。
 	if rt != nil && rt.Ext != nil {
 		prevDyn := rt.Ext.DynamicMCPServers
+		prevExtOffers := rt.Ext.ExternalMCPOffers
 		prevDirs := rt.Ext.PluginMCPDirs
+		prevSkillSources := rt.Ext.PluginSkillSources
 		rt.Ext.DynamicMCPServers = pluginRT.DynamicMCPServers
+		rt.Ext.ExternalMCPOffers = pluginRT.ExternalMCPOffers
 		rt.Ext.PluginMCPDirs = func() []mcpstore.PluginDir {
 			var dirs []mcpstore.PluginDir
 			for _, entry := range pluginRT.CatalogSnapshot() {
@@ -191,9 +195,30 @@ func Bind(opts BindOptions) (func(), error) {
 			}
 			return dirs
 		}
+		rt.Ext.PluginSkillSources = func() []state.PluginSkillSource {
+			var sources []state.PluginSkillSource
+			for _, entry := range pluginRT.CatalogSnapshot() {
+				if entry.Status != "enabled" || strings.TrimSpace(entry.Dir) == "" {
+					continue
+				}
+				label := strings.TrimSpace(entry.Name)
+				if label == "" {
+					label = entry.ID
+				}
+				sources = append(sources, state.PluginSkillSource{
+					ID:          entry.ID,
+					Label:       label,
+					Description: entry.Description,
+					Root:        entry.Dir,
+				})
+			}
+			return sources
+		}
 		addCleanup(func() {
 			rt.Ext.DynamicMCPServers = prevDyn
+			rt.Ext.ExternalMCPOffers = prevExtOffers
 			rt.Ext.PluginMCPDirs = prevDirs
+			rt.Ext.PluginSkillSources = prevSkillSources
 		})
 		if rt.Ext.ExtBundle != nil && rt.Ext.ExtBundle.MCP != nil {
 			mcpMgr := rt.Ext.ExtBundle.MCP

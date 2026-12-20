@@ -31,7 +31,7 @@ const (
 	HookNameHooks = "plume.hooks"
 	// HookNameLSP 是在 write/edit 成功后追加 ≤2s LSP 错误诊断的钩子标识。
 	HookNameLSP = "plume.lsp"
-	// HookNameContext 是每轮聚合 Magpie 指令、技能目录、冻结记忆与 MCP 目录的钩子标识。
+	// HookNameContext 是每轮聚合技能目录、冻结记忆与 MCP 目录的钩子标识。
 	HookNameContext = "plume.context"
 
 	// PluginSkills 是技能工具所属的内置命名空间。
@@ -64,7 +64,6 @@ type BundleConfig struct {
 	// 可选环境与权限依赖。
 	ClaudeHome  string
 	HomeDir     string
-	MagpieRoot  string
 	PluginsFn   func() []skills.PluginBundle
 	AlwaysAllow *agent.AlwaysAllowStore
 
@@ -107,7 +106,6 @@ type BundleConfig struct {
 // Bundle 聚合 Phase 6 全部 L1 引擎实例，并统一协调会话生命周期与退出回收。
 type Bundle struct {
 	DataDir     string
-	MagpieRoot  string
 	Vault       *vault.Vault
 	Scratch     *scratch.Manager
 	Diagnostics diagnostics.Observer
@@ -163,19 +161,9 @@ func NewBundle(cfg BundleConfig) (*Bundle, error) {
 		sc = scratch.NewManager(dataDir)
 	}
 
-	magpieRoot := strings.TrimSpace(cfg.MagpieRoot)
-	if magpieRoot == "" && dataDir != "" {
-		magpieRoot = filepath.Join(dataDir, "magpie")
-	}
-	magpieSkillDir := ""
-	if magpieRoot != "" {
-		magpieSkillDir = filepath.Join(magpieRoot, "skills")
-	}
-
 	skillMgr := skills.NewSkillManager(dataDir)
 	skillMgr.ClaudeHome = cfg.ClaudeHome
 	skillMgr.HomeDir = cfg.HomeDir
-	skillMgr.MagpieSkillDir = magpieSkillDir
 	skillMgr.PluginsFn = cfg.PluginsFn
 	skillMgr.Trash = cfg.TrashFunc
 
@@ -257,7 +245,6 @@ func NewBundle(cfg BundleConfig) (*Bundle, error) {
 
 	b := &Bundle{
 		DataDir:        dataDir,
-		MagpieRoot:     magpieRoot,
 		Vault:          v,
 		Scratch:        sc,
 		Diagnostics:    cfg.Diagnostics,

@@ -13,7 +13,6 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 )
 
@@ -38,10 +37,10 @@ func setupRevealHandoffEnv(t *testing.T, model agent.Model) (*Controller, *state
 	prefs := state.DefaultPreferences()
 	prefs.ReduceMotion = "off"
 	a := &state.App{
-		RT:       rt,
-		DataDir:  dir,
-		Prefs:    prefs,
-		NewModel: func(magpie.Gateway, string) agent.Model { return model },
+		RT:               rt,
+		DataDir:          dir,
+		Prefs:            prefs,
+		NewProviderModel: func(state.ComposerModel) agent.Model { return model },
 		Models: []state.ComposerModel{{
 			Id:         "magpie/fast",
 			Name:       "Fast Model",

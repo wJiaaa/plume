@@ -1347,18 +1347,6 @@ func (msgs Messages) SettingsModelsConnectionTitle() string {
 	return Catalog.Format(msgs.locale, "settingsModelsConnectionTitle", nil)
 }
 
-// SettingsModelsConnectionDetail says "模型都来自 Magpie 的网关：Magpie 在 Agent 页换了模型或改了网关，Plume 当场跟上"
-// in the language the app shows.
-func SettingsModelsConnectionDetail() string {
-	return Catalog.Say("settingsModelsConnectionDetail", nil)
-}
-
-// SettingsModelsConnectionDetail says "模型都来自 Magpie 的网关：Magpie 在 Agent 页换了模型或改了网关，Plume 当场跟上"
-// in the language of msgs.
-func (msgs Messages) SettingsModelsConnectionDetail() string {
-	return Catalog.Format(msgs.locale, "settingsModelsConnectionDetail", nil)
-}
-
 // SettingsModelsDisconnected says "未连接"
 // in the language the app shows.
 func SettingsModelsDisconnected() string {
@@ -1459,30 +1447,6 @@ func (msgs Messages) SettingsModelsHowToTitle() string {
 	return Catalog.Format(msgs.locale, "settingsModelsHowToTitle", nil)
 }
 
-// SettingsModelsHowToStep1 says "1. 打开 Magpie 的「设置 → 插件」，添加上面这个文件夹。"
-// in the language the app shows.
-func SettingsModelsHowToStep1() string {
-	return Catalog.Say("settingsModelsHowToStep1", nil)
-}
-
-// SettingsModelsHowToStep1 says "1. 打开 Magpie 的「设置 → 插件」，添加上面这个文件夹。"
-// in the language of msgs.
-func (msgs Messages) SettingsModelsHowToStep1() string {
-	return Catalog.Format(msgs.locale, "settingsModelsHowToStep1", nil)
-}
-
-// SettingsModelsHowToStep2 says "2. 在 Magpie 的 Agent 页给「Plume (mygo)」选一个模型。"
-// in the language the app shows.
-func SettingsModelsHowToStep2() string {
-	return Catalog.Say("settingsModelsHowToStep2", nil)
-}
-
-// SettingsModelsHowToStep2 says "2. 在 Magpie 的 Agent 页给「Plume (mygo)」选一个模型。"
-// in the language of msgs.
-func (msgs Messages) SettingsModelsHowToStep2() string {
-	return Catalog.Format(msgs.locale, "settingsModelsHowToStep2", nil)
-}
-
 // SettingsModelsGroupTitle says "模型"
 // in the language the app shows.
 func SettingsModelsGroupTitle() string {
@@ -1533,18 +1497,6 @@ func SettingsModelsContextSuffix(window string) string {
 // Context window size suffix for a model entry.
 func (msgs Messages) SettingsModelsContextSuffix(window string) string {
 	return Catalog.Format(msgs.locale, "settingsModelsContextSuffix", map[string]any{"window": window})
-}
-
-// SettingsModelsMagpieDefaultSuffix says "Magpie 给 Plume 选的"
-// in the language the app shows.
-func SettingsModelsMagpieDefaultSuffix() string {
-	return Catalog.Say("settingsModelsMagpieDefaultSuffix", nil)
-}
-
-// SettingsModelsMagpieDefaultSuffix says "Magpie 给 Plume 选的"
-// in the language of msgs.
-func (msgs Messages) SettingsModelsMagpieDefaultSuffix() string {
-	return Catalog.Format(msgs.locale, "settingsModelsMagpieDefaultSuffix", nil)
 }
 
 // SettingsStorageLoading says "读取中…"
@@ -2477,18 +2429,6 @@ func (msgs Messages) CommonSend() string {
 	return Catalog.Format(msgs.locale, "commonSend", nil)
 }
 
-// ErrorMagpieSetup says "写不了 Magpie 用的 Agent 插件文件夹：{reason}"
-// in the language the app shows.
-func ErrorMagpieSetup(reason string) string {
-	return Catalog.Say("errorMagpieSetup", map[string]any{"reason": reason})
-}
-
-// ErrorMagpieSetup says "写不了 Magpie 用的 Agent 插件文件夹：{reason}"
-// in the language of msgs.
-func (msgs Messages) ErrorMagpieSetup(reason string) string {
-	return Catalog.Format(msgs.locale, "errorMagpieSetup", map[string]any{"reason": reason})
-}
-
 // ErrorPrefsInvalidJSON says "{path} 不是有效的 JSON：{reason}"
 // in the language the app shows.
 func ErrorPrefsInvalidJSON(path string, reason string) string {
@@ -2919,18 +2859,6 @@ func WelcomeSubtitleProject(project string) string {
 // in the language of msgs.
 func (msgs Messages) WelcomeSubtitleProject(project string) string {
 	return Catalog.Format(msgs.locale, "welcomeSubtitleProject", map[string]any{"project": project})
-}
-
-// WelcomeSubtitleConnectMagpie says "先在设置 › 模型里把 Plume 接到 Magpie"
-// in the language the app shows.
-func WelcomeSubtitleConnectMagpie() string {
-	return Catalog.Say("welcomeSubtitleConnectMagpie", nil)
-}
-
-// WelcomeSubtitleConnectMagpie says "先在设置 › 模型里把 Plume 接到 Magpie"
-// in the language of msgs.
-func (msgs Messages) WelcomeSubtitleConnectMagpie() string {
-	return Catalog.Format(msgs.locale, "welcomeSubtitleConnectMagpie", nil)
 }
 
 // ModelBrandOther says "其他"
@@ -8237,16 +8165,16 @@ func (msgs Messages) ChatContextUsageLabel() string {
 	return Catalog.Format(msgs.locale, "chatContextUsageLabel", nil)
 }
 
-// ChatConnectMagpie says "连接 Magpie"
+// ChatConfigureModels says "配置模型"
 // in the language the app shows.
-func ChatConnectMagpie() string {
-	return Catalog.Say("chatConnectMagpie", nil)
+func ChatConfigureModels() string {
+	return Catalog.Say("chatConfigureModels", nil)
 }
 
-// ChatConnectMagpie says "连接 Magpie"
+// ChatConfigureModels says "配置模型"
 // in the language of msgs.
-func (msgs Messages) ChatConnectMagpie() string {
-	return Catalog.Format(msgs.locale, "chatConnectMagpie", nil)
+func (msgs Messages) ChatConfigureModels() string {
+	return Catalog.Format(msgs.locale, "chatConfigureModels", nil)
 }
 
 // MdContextOpen says "打开"
@@ -9891,30 +9819,6 @@ func GitErrEmptyCommitMessage() string {
 // in the language of msgs.
 func (msgs Messages) GitErrEmptyCommitMessage() string {
 	return Catalog.Format(msgs.locale, "gitErrEmptyCommitMessage", nil)
-}
-
-// MagpieReadFailed says "读不了 {path}：{reason}"
-// in the language the app shows.
-func MagpieReadFailed(path string, reason string) string {
-	return Catalog.Say("magpieReadFailed", map[string]any{"path": path, "reason": reason})
-}
-
-// MagpieReadFailed says "读不了 {path}：{reason}"
-// in the language of msgs.
-func (msgs Messages) MagpieReadFailed(path string, reason string) string {
-	return Catalog.Format(msgs.locale, "magpieReadFailed", map[string]any{"path": path, "reason": reason})
-}
-
-// MagpieInvalidJSON says "{path} 不是有效的 JSON"
-// in the language the app shows.
-func MagpieInvalidJSON(path string) string {
-	return Catalog.Say("magpieInvalidJSON", map[string]any{"path": path})
-}
-
-// MagpieInvalidJSON says "{path} 不是有效的 JSON"
-// in the language of msgs.
-func (msgs Messages) MagpieInvalidJSON(path string) string {
-	return Catalog.Format(msgs.locale, "magpieInvalidJSON", map[string]any{"path": path})
 }
 
 // ProjectErrReadList says "读项目列表失败：{reason}"
@@ -12713,18 +12617,6 @@ func (msgs Messages) SettingsModelsSelectRowLabel(name string) string {
 	return Catalog.Format(msgs.locale, "settingsModelsSelectRowLabel", map[string]any{"name": name})
 }
 
-// SettingsModelsMagpieDefaultBadge says "Magpie 默认"
-// in the language the app shows.
-func SettingsModelsMagpieDefaultBadge() string {
-	return Catalog.Say("settingsModelsMagpieDefaultBadge", nil)
-}
-
-// SettingsModelsMagpieDefaultBadge says "Magpie 默认"
-// in the language of msgs.
-func (msgs Messages) SettingsModelsMagpieDefaultBadge() string {
-	return Catalog.Format(msgs.locale, "settingsModelsMagpieDefaultBadge", nil)
-}
-
 // ModelSettingsAddProvider says "添加供应商"
 // in the language the app shows.
 func ModelSettingsAddProvider() string {
@@ -13395,18 +13287,6 @@ func ProviderClearKey() string {
 // in the language of msgs.
 func (msgs Messages) ProviderClearKey() string {
 	return Catalog.Format(msgs.locale, "providerClearKey", nil)
-}
-
-// ProviderMagpieDisconnect says "断开 Magpie"
-// in the language the app shows.
-func ProviderMagpieDisconnect() string {
-	return Catalog.Say("providerMagpieDisconnect", nil)
-}
-
-// ProviderMagpieDisconnect says "断开 Magpie"
-// in the language of msgs.
-func (msgs Messages) ProviderMagpieDisconnect() string {
-	return Catalog.Format(msgs.locale, "providerMagpieDisconnect", nil)
 }
 
 // ProviderLegacyImport says "从旧版 Plume（~/.plume）导入…"
@@ -39805,18 +39685,6 @@ func (msgs Messages) ExtConnectorDeleteDesc() string {
 	return Catalog.Format(msgs.locale, "extConnectorDeleteDesc", nil)
 }
 
-// ExtMagpieTitle says "Magpie 资源库接管"
-// in the language the app shows.
-func ExtMagpieTitle() string {
-	return Catalog.Say("extMagpieTitle", nil)
-}
-
-// ExtMagpieTitle says "Magpie 资源库接管"
-// in the language of msgs.
-func (msgs Messages) ExtMagpieTitle() string {
-	return Catalog.Format(msgs.locale, "extMagpieTitle", nil)
-}
-
 // ExtPluginsPhaseTitle says "v2 插件运行时（Node / Native 双轨）"
 // in the language the app shows.
 func ExtPluginsPhaseTitle() string {
@@ -41003,18 +40871,6 @@ func ExtScopeSkillUser(origin string) string {
 // in the language of msgs.
 func (msgs Messages) ExtScopeSkillUser(origin string) string {
 	return Catalog.Format(msgs.locale, "extScopeSkillUser", map[string]any{"origin": origin})
-}
-
-// ExtScopeSkillMagpie says "Magpie 只读"
-// in the language the app shows.
-func ExtScopeSkillMagpie() string {
-	return Catalog.Say("extScopeSkillMagpie", nil)
-}
-
-// ExtScopeSkillMagpie says "Magpie 只读"
-// in the language of msgs.
-func (msgs Messages) ExtScopeSkillMagpie() string {
-	return Catalog.Format(msgs.locale, "extScopeSkillMagpie", nil)
 }
 
 // ExtScopeSkillPlugin says "插件合集"
@@ -42707,6 +42563,174 @@ func ExtStewardErrHostUnavailable() string {
 // in the language of msgs.
 func (msgs Messages) ExtStewardErrHostUnavailable() string {
 	return Catalog.Format(msgs.locale, "extStewardErrHostUnavailable", nil)
+}
+
+// ExtExternalMCPSectionTitle says "托管外部 MCP 服务"
+// in the language the app shows.
+func ExtExternalMCPSectionTitle() string {
+	return Catalog.Say("extExternalMCPSectionTitle", nil)
+}
+
+// ExtExternalMCPSectionTitle says "托管外部 MCP 服务"
+// in the language of msgs.
+func (msgs Messages) ExtExternalMCPSectionTitle() string {
+	return Catalog.Format(msgs.locale, "extExternalMCPSectionTitle", nil)
+}
+
+// ExtExternalMCPStatusOff says "未授权"
+// in the language the app shows.
+func ExtExternalMCPStatusOff() string {
+	return Catalog.Say("extExternalMCPStatusOff", nil)
+}
+
+// ExtExternalMCPStatusOff says "未授权"
+// in the language of msgs.
+func (msgs Messages) ExtExternalMCPStatusOff() string {
+	return Catalog.Format(msgs.locale, "extExternalMCPStatusOff", nil)
+}
+
+// ExtExternalMCPStatusOn says "已授权"
+// in the language the app shows.
+func ExtExternalMCPStatusOn() string {
+	return Catalog.Say("extExternalMCPStatusOn", nil)
+}
+
+// ExtExternalMCPStatusOn says "已授权"
+// in the language of msgs.
+func (msgs Messages) ExtExternalMCPStatusOn() string {
+	return Catalog.Format(msgs.locale, "extExternalMCPStatusOn", nil)
+}
+
+// ExtExternalMCPSecurityNotice says "安全边界：开启后允许该插件将外部应用管理的 MCP …"
+// in the language the app shows.
+func ExtExternalMCPSecurityNotice() string {
+	return Catalog.Say("extExternalMCPSecurityNotice", nil)
+}
+
+// ExtExternalMCPSecurityNotice says "安全边界：开启后允许该插件将外部应用管理的 MCP …"
+// in the language of msgs.
+func (msgs Messages) ExtExternalMCPSecurityNotice() string {
+	return Catalog.Format(msgs.locale, "extExternalMCPSecurityNotice", nil)
+}
+
+// ExtExternalMCPInstallFirstHint says "请先安装并启用该插件后再开启外部 MCP 托管授权。"
+// in the language the app shows.
+func ExtExternalMCPInstallFirstHint() string {
+	return Catalog.Say("extExternalMCPInstallFirstHint", nil)
+}
+
+// ExtExternalMCPInstallFirstHint says "请先安装并启用该插件后再开启外部 MCP 托管授权。"
+// in the language of msgs.
+func (msgs Messages) ExtExternalMCPInstallFirstHint() string {
+	return Catalog.Format(msgs.locale, "extExternalMCPInstallFirstHint", nil)
+}
+
+// ExtExternalMCPStartLabel says "开启外部 MCP 托管"
+// in the language the app shows.
+func ExtExternalMCPStartLabel() string {
+	return Catalog.Say("extExternalMCPStartLabel", nil)
+}
+
+// ExtExternalMCPStartLabel says "开启外部 MCP 托管"
+// in the language of msgs.
+func (msgs Messages) ExtExternalMCPStartLabel() string {
+	return Catalog.Format(msgs.locale, "extExternalMCPStartLabel", nil)
+}
+
+// ExtExternalMCPStopLabel says "撤回外部 MCP 托管"
+// in the language the app shows.
+func ExtExternalMCPStopLabel() string {
+	return Catalog.Say("extExternalMCPStopLabel", nil)
+}
+
+// ExtExternalMCPStopLabel says "撤回外部 MCP 托管"
+// in the language of msgs.
+func (msgs Messages) ExtExternalMCPStopLabel() string {
+	return Catalog.Format(msgs.locale, "extExternalMCPStopLabel", nil)
+}
+
+// ExtExternalMCPRevokedNotice says "已撤回外部 MCP 托管授权。"
+// in the language the app shows.
+func ExtExternalMCPRevokedNotice() string {
+	return Catalog.Say("extExternalMCPRevokedNotice", nil)
+}
+
+// ExtExternalMCPRevokedNotice says "已撤回外部 MCP 托管授权。"
+// in the language of msgs.
+func (msgs Messages) ExtExternalMCPRevokedNotice() string {
+	return Catalog.Format(msgs.locale, "extExternalMCPRevokedNotice", nil)
+}
+
+// ExtExternalMCPConfirmAria says "确认开启外部 MCP 托管授权"
+// in the language the app shows.
+func ExtExternalMCPConfirmAria() string {
+	return Catalog.Say("extExternalMCPConfirmAria", nil)
+}
+
+// ExtExternalMCPConfirmAria says "确认开启外部 MCP 托管授权"
+// in the language of msgs.
+func (msgs Messages) ExtExternalMCPConfirmAria() string {
+	return Catalog.Format(msgs.locale, "extExternalMCPConfirmAria", nil)
+}
+
+// ExtExternalMCPConfirmTitle says "允许「{name}」托管外部 MCP 服务？"
+// in the language the app shows.
+func ExtExternalMCPConfirmTitle(name string) string {
+	return Catalog.Say("extExternalMCPConfirmTitle", map[string]any{"name": name})
+}
+
+// ExtExternalMCPConfirmTitle says "允许「{name}」托管外部 MCP 服务？"
+// in the language of msgs.
+func (msgs Messages) ExtExternalMCPConfirmTitle(name string) string {
+	return Catalog.Format(msgs.locale, "extExternalMCPConfirmTitle", map[string]any{"name": name})
+}
+
+// ExtExternalMCPConfirmDetail says "授权后该插件可将其外部配置文件中的本地命令或远程 MCP 服务批量登记到 Plume …"
+// in the language the app shows.
+func ExtExternalMCPConfirmDetail() string {
+	return Catalog.Say("extExternalMCPConfirmDetail", nil)
+}
+
+// ExtExternalMCPConfirmDetail says "授权后该插件可将其外部配置文件中的本地命令或远程 MCP 服务批量登记到 Plume …"
+// in the language of msgs.
+func (msgs Messages) ExtExternalMCPConfirmDetail() string {
+	return Catalog.Format(msgs.locale, "extExternalMCPConfirmDetail", nil)
+}
+
+// ExtExternalMCPConfirmOk says "确认授权"
+// in the language the app shows.
+func ExtExternalMCPConfirmOk() string {
+	return Catalog.Say("extExternalMCPConfirmOk", nil)
+}
+
+// ExtExternalMCPConfirmOk says "确认授权"
+// in the language of msgs.
+func (msgs Messages) ExtExternalMCPConfirmOk() string {
+	return Catalog.Format(msgs.locale, "extExternalMCPConfirmOk", nil)
+}
+
+// ExtExternalMCPGrantedNotice says "已授权「{name}」托管外部 MCP 服务。"
+// in the language the app shows.
+func ExtExternalMCPGrantedNotice(name string) string {
+	return Catalog.Say("extExternalMCPGrantedNotice", map[string]any{"name": name})
+}
+
+// ExtExternalMCPGrantedNotice says "已授权「{name}」托管外部 MCP 服务。"
+// in the language of msgs.
+func (msgs Messages) ExtExternalMCPGrantedNotice(name string) string {
+	return Catalog.Format(msgs.locale, "extExternalMCPGrantedNotice", map[string]any{"name": name})
+}
+
+// ExtExternalMCPErrHostUnavailable says "当前宿主尚未接入插件运行时"
+// in the language the app shows.
+func ExtExternalMCPErrHostUnavailable() string {
+	return Catalog.Say("extExternalMCPErrHostUnavailable", nil)
+}
+
+// ExtExternalMCPErrHostUnavailable says "当前宿主尚未接入插件运行时"
+// in the language of msgs.
+func (msgs Messages) ExtExternalMCPErrHostUnavailable() string {
+	return Catalog.Format(msgs.locale, "extExternalMCPErrHostUnavailable", nil)
 }
 
 // ExtMarketTryPromptsTitle says "试试这样问"

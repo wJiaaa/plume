@@ -331,13 +331,6 @@ func TestContextHookAggregationCompactionWorkspaceAndCloseZeroLeak(t *testing.T)
 	ws2 := t.TempDir()
 	claudeHome := filepath.Join(t.TempDir(), "empty-claude")
 	homeDir := filepath.Join(t.TempDir(), "empty-home")
-	magpieRoot := filepath.Join(dataDir, "magpie")
-	if err := os.MkdirAll(magpieRoot, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(magpieRoot, "instructions.md"), []byte("Magpie global rule: always keep changes atomic."), 0o644); err != nil {
-		t.Fatal(err)
-	}
 	writeTestSkill(
 		t,
 		filepath.Join(ws1, ".plume", "skills"),
@@ -387,7 +380,6 @@ func TestContextHookAggregationCompactionWorkspaceAndCloseZeroLeak(t *testing.T)
 		DataDir:               dataDir,
 		ClaudeHome:            claudeHome,
 		HomeDir:               homeDir,
-		MagpieRoot:            magpieRoot,
 		MCPEnvProvider:        os.Environ,
 		MCPTransportFactory:   makeMCPFactory(map[string]*memMCPTransport{"big": mcpTr}),
 		HooksExecutor:         hookExec,
@@ -425,7 +417,7 @@ func TestContextHookAggregationCompactionWorkspaceAndCloseZeroLeak(t *testing.T)
 	bundle.OnSessionWorkspaceChanged("s-ctx", ws1)
 	ctxHook := ext.BuildAgentHooks(bundle)[2]
 	prompt1 := ctxHook.SystemPrompt(ws1, nil)
-	for _, want := range []string{"<magpie_instructions", "always keep changes atomic", "<available_skills>", "release-check", "<memory>", "Lesson V1", "MCP tools to search for"} {
+	for _, want := range []string{"<available_skills>", "release-check", "<memory>", "Lesson V1", "MCP tools to search for"} {
 		if !strings.Contains(prompt1, want) {
 			t.Fatalf("expected plume.context SystemPrompt to contain %q, got:\n%s", want, prompt1)
 		}

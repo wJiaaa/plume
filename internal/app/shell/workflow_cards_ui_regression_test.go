@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"slices"
 	"strings"
 	"testing"
@@ -30,7 +29,7 @@ import (
 
 func TestWave4ChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
@@ -125,7 +124,7 @@ func TestWave4ChoiceCardScopingMultiDismissAndErrorState(t *testing.T) {
 
 func TestWave4HumanCardFocusGuardAndCollapsedEscape(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	s1, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create s1: %v", err)
@@ -199,7 +198,7 @@ func TestWave4HumanCardFocusGuardAndCollapsedEscape(t *testing.T) {
 
 func TestWave4PlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
@@ -300,7 +299,7 @@ func TestWave4PlanAutoOpenHandoffModelAndCleanup(t *testing.T) {
 
 func TestWave4ReviewPanelRefreshAfterUndo(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	cwd := t.TempDir()
 
 	_, view, absPath, _ := seedSessionWithFileChange(t, h, cwd, "src/config.go", "package src\nconst V = 1\n", "package src\nconst V = 2\n")
@@ -347,7 +346,7 @@ func TestWave4ReviewPanelRefreshAfterUndo(t *testing.T) {
 
 func TestWave4Round2AdversarialRegressions(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
@@ -516,7 +515,7 @@ func TestWave4Round2AdversarialRegressions(t *testing.T) {
 
 func TestMergeParityEditQueueItemRestoresInlineChipsAndFileRefs(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)

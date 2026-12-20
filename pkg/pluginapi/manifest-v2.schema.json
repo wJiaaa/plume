@@ -356,6 +356,7 @@
             "media.rw", "resources.register", "net.fetch", "system.trash",
             "ui.publish", "ui.host_action", "engine.list",
             "appearance.read", "appearance.write",
+            "provider.default_model", "mcp.external_manage",
             "global.shortcut", "screen.capture", "screen.pin", "clipboard.write", "files.export", "ops.ssh", "web.preview", "web.browser"
           ]
         },

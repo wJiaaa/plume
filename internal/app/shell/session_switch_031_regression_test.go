@@ -3,7 +3,6 @@ package shell
 
 import (
 	"math"
-	setproviders "plume/internal/app/settings/providers"
 	"testing"
 	"time"
 
@@ -107,7 +106,7 @@ func assertZeroCreep(t *testing.T, label string, frameIdx int, base, cur switchF
 // 3. mode==2 跨会话切换复用常驻底部输入框外壳且严格隔离草稿与撤销栈。
 func TestSessionSwitch031ZeroGhostingAndZeroFrameCreep(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.ReduceMotion = "off"
 	h.tester.Resize(1400, 860)
 	h.settle()
@@ -322,7 +321,7 @@ func TestSessionSwitch031ZeroGhostingAndZeroFrameCreep(t *testing.T) {
 // 同一会话内手动开关右侧面板、计划卡自动收起、审批卡弹出/关闭微动效 100% 完好，不被切会话瞬切门控误伤。
 func TestSessionSwitch031SameSessionAnimationsIntact(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.ReduceMotion = "off"
 	h.tester.Resize(1360, 820)
 	h.settle()

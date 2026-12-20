@@ -8,7 +8,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"testing"
 	"time"
 
@@ -61,7 +60,7 @@ func TestEmbeddedChildPaneApprovalAndAskCardNoLayoutPingPong(t *testing.T) {
 	heights := []float32{656, 700, 760}
 	for _, winH := range heights {
 		h := newHarness(t)
-		setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 		sess, err := h.app.RT.Data.Store.Create(context.Background())
 		if err != nil {
 			t.Fatalf("create session: %v", err)

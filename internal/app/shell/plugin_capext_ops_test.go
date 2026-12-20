@@ -24,7 +24,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -136,17 +135,16 @@ func TestCapextCompleteAndAgentRegistrySynthesisGuard(t *testing.T) {
 		Enabled: true,
 		Models:  []llm.ProviderModel{{ModelID: "gpt-5", Name: "GPT-5"}},
 	}}
-	a.Gateway = magpie.Gateway{
-		Connected: true,
-		Name:      "Magpie",
-		API:       string(llm.APIAnthropicMessages),
-		BaseURL:   "https://magpie.local/v1",
-		APIKey:    "sk-magpie",
-		Models:    []magpie.Model{{ID: "claude-sonnet", Name: "Claude Sonnet", Context: 200000}},
-	}
-	a.NewModel = func(_ magpie.Gateway, modelID string) agent.Model {
-		return stubDirectCompleteModel{label: "magpie/" + modelID}
-	}
+	a.PluginProviders = []llm.ProviderConfig{{
+		ID:                 "magpie",
+		Name:               "Magpie",
+		API:                llm.APIAnthropicMessages,
+		BaseURL:            "https://magpie.local/v1",
+		Enabled:            true,
+		ManagedBy:          "com.plumeai.magpie",
+		ReadOnlyConnection: true,
+		Models:             []llm.ProviderModel{{ModelID: "claude-sonnet", Name: "Claude Sonnet", ContextWindow: 200000}},
+	}}
 	a.NewProviderModel = func(cm state.ComposerModel) agent.Model {
 		return stubDirectCompleteModel{label: cm.Id}
 	}

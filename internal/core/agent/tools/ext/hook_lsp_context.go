@@ -1,10 +1,9 @@
-// hook_lsp_context.go 实现 plume.lsp 写后 ≤2s 诊断钩子、plume.context 四源动态上下文聚合钩子与 BuildAgentHooks 总装入口。
+// hook_lsp_context.go 实现 plume.lsp 写后 ≤2s 诊断钩子、plume.context 动态上下文聚合钩子与 BuildAgentHooks 总装入口。
 package ext
 
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"plume/internal/core/agent"
@@ -17,19 +16,18 @@ import (
 
 // TurnContextResult 汇总单轮聚合生成的动态系统上下文段落、工具可见性及记忆文件元数据。
 type TurnContextResult struct {
-	CombinedText      string
-	Sections          []prompt.Section
-	ExposeSkillTool   bool
-	ExposeLearnTool   bool
-	ExposedMCP        mcp.ExposedToolSet
-	MemoryFiles       []memory.MemoryFileRef
-	MagpieInstruction *skills.MagpieGlobalInstruction
+	CombinedText    string
+	Sections        []prompt.Section
+	ExposeSkillTool bool
+	ExposeLearnTool bool
+	ExposedMCP      mcp.ExposedToolSet
+	MemoryFiles     []memory.MemoryFileRef
 }
 
 // BuildAgentHooks 按确定性顺序构造并组装 Phase 6 全部 3 个 Agent 生命周期钩子：
 // 1. plume.hooks（9 事件 Claude 兼容钩子与安全护栏）
 // 2. plume.lsp（write/edit 成功后追加 ≤2s、≤10 条 Error 级 LSP 诊断）
-// 3. plume.context（Magpie 全局指令 + 技能目录 + 会话级冻结 <memory> + MCP 按需目录）
+// 3. plume.context（技能目录 + 会话级冻结 <memory> + MCP 按需目录）
 func BuildAgentHooks(bundle *Bundle) []agent.Hook {
 	if bundle == nil {
 		return nil
@@ -52,10 +50,9 @@ func RegisterHooks(reg *agent.Registry, bundle *Bundle) {
 }
 
 // BuildTurnContext 为指定会话与工作区聚合生成本轮动态上下文：
-// 1. Magpie 全局指令（只读，存在且非空时注入）
-// 2. 技能目录（无可用技能时同时隐藏目录与 skill 工具）
-// 3. 会话级冻结长期记忆 <memory>（首轮冻结并更新 LastPromptedAt）
-// 4. MCP 按需目录提示词（>3000 token 或锁定按需模式时生成）
+// 1. 技能目录（无可用技能时同时隐藏目录与 skill 工具）
+// 2. 会话级冻结长期记忆 <memory>（首轮冻结并更新 LastPromptedAt）
+// 3. MCP 按需目录提示词（>3000 token 或锁定按需模式时生成）
 func BuildTurnContext(bundle *Bundle, sessionID, cwd string) TurnContextResult {
 	res := TurnContextResult{}
 	if bundle == nil {
@@ -69,23 +66,7 @@ func BuildTurnContext(bundle *Bundle, sessionID, cwd string) TurnContextResult {
 		sid = bundle.SessionForWorkspace(cwd)
 	}
 
-	// 1. Magpie 全局指令。
-	if bundle.MagpieRoot != "" {
-		inst, err := skills.LoadMagpieGlobalInstruction(bundle.MagpieRoot, false)
-		if err != nil {
-			bundle.reportError(err)
-		} else if inst != nil && strings.TrimSpace(inst.Content) != "" {
-			res.MagpieInstruction = inst
-			res.Sections = append(res.Sections, prompt.Section{
-				ID:       "magpie_instructions",
-				Category: "conventions",
-				Text:     fmt.Sprintf("<magpie_instructions path=%q>\n%s\n</magpie_instructions>", inst.Path, inst.Content),
-				Files:    []prompt.SectionFile{{Path: inst.Path, Chars: len([]rune(inst.Content))}},
-			})
-		}
-	}
-
-	// 2. 技能目录（无可用技能时隐藏目录与工具）。
+	// 1. 技能目录（无可用技能时隐藏目录与工具）。
 	if bundle.Skills != nil {
 		enabled, err := bundle.Skills.EnabledFor(cwd)
 		if err != nil {

@@ -1,6 +1,6 @@
 // Package shell 是 Plume 桌面端应用主壳层（ADR-0005），作为唯一组合根负责应用启动退出、主窗装配与跨模块依赖注入。
 // 本包仅被根目录 main.go 调用，内部组合 state/panel/settings/desktop/sidebar/chat 垂直原子域与 pluginops/* 宿主，生产文件严格 ≤ 12。
-// run.go 负责桌面端主进程的启动编排、单实例锁、存储/插件/网关初始化、协议注册、主窗口创建与停机收尾。
+// run.go 负责桌面端主进程的启动编排、单实例锁、存储/插件初始化、协议注册、主窗口创建与停机收尾。
 package shell
 
 import (
@@ -28,7 +28,6 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands/market"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/project"
 	"plume/internal/core/workspace/sandbox"
@@ -40,7 +39,7 @@ import (
 )
 
 // Run 启动 Plume 桌面端主进程：完成单实例检测、数据目录与偏好加载、SQLite 会话库打开、
-// 插件与网关初始化、原生主窗口构建并阻塞运行 MyGo 事件循环直到应用退出。
+// 插件初始化、原生主窗口构建并阻塞运行 MyGo 事件循环直到应用退出。
 func Run() {
 	deepLinks := deskbridge.NewDeepLinkBuffer()
 	defer deepLinks.Close()
@@ -93,6 +92,9 @@ func Run() {
 	pluginRT := pluginruntime.NewWithOptions(dataDir, a.RT.Dispatch, func(id string) bool {
 		return a.RT.Config().IsPluginEnabled(id, true)
 	})
+	pluginRT.SetInitialExternalMCPGrants(func(id string) bool {
+		return a.RT.Config().IsPluginExternalMCPGranted(id)
+	})
 	a.pluginRT.Store(pluginRT)
 	a.PluginSurfaces.SetActionCallback(pluginRT.OnAction)
 	pluginRT.Attach(a.PluginSurfaces.SetSurfaces)
@@ -126,10 +128,7 @@ func Run() {
 	} else {
 		a.Projects = projects
 	}
-	if err := magpie.Setup(dataDir); err != nil {
-		a.ErrorText = locales.ErrorMagpieSetup(err.Error())
-	}
-	if provErr := setproviders.BootstrapProvidersAndGateway(&a.App, &a.settings.providers); provErr != nil && a.ErrorText == "" {
+	if provErr := setproviders.LoadProviders(&a.App, &a.settings.providers); provErr != nil && a.ErrorText == "" {
 		a.ErrorText = provErr.Error()
 	}
 	a.wirePluginProviders(pluginRT)
@@ -237,15 +236,6 @@ func Run() {
 			a.RT.Ext.MarketAutoUpdater = autoUpd
 			autoUpd.Start(appCtx)
 		}
-		go watchGateway(appCtx, dataDir, a.RT, func(gateway magpie.Gateway, readErr error) {
-			if readErr != nil {
-				a.GatewayError = readErr.Error()
-				a.Signals.Notify(kit.DomainSettings, kit.DomainComposer, kit.DomainOverlays)
-				return
-			}
-			a.GatewayError = ""
-			setproviders.SetGateway(&a.App, &a.settings.providers, gateway)
-		})
 		go sandbox.PrimeLoginEnv(false)
 		setproviders.StartModelCatalogSync(&a.App, &a.settings.providers, appCtx)
 	})
@@ -292,32 +282,6 @@ func openStore(dataDir string) (*session.Store, error) {
 		return nil, err
 	}
 	return session.Open(context.Background(), filepath.Join(sessionsDir, "sessions.db"))
-}
-
-// watchGateway 每秒看一眼 credentials.json，变了就重读：Magpie 换模型或改网关时下一轮即生效。
-// 读不了、读不懂时保留上一次读到的网关；后台协程仅经 rt.Dispatch 回调主线程。
-func watchGateway(ctx context.Context, dataDir string, rt *state.Runtime, apply func(magpie.Gateway, error)) {
-	path := magpie.CredentialsPath(dataDir)
-	var seen os.FileInfo
-	poll := func() {
-		info, err := os.Stat(path)
-		if changed := err == nil && (seen == nil || !info.ModTime().Equal(seen.ModTime()) || info.Size() != seen.Size()); changed || (err != nil && seen != nil) {
-			seen = info
-			gateway, readErr := magpie.Read(dataDir)
-			rt.Dispatch(func() { apply(gateway, readErr) })
-		}
-	}
-	poll()
-	ticker := time.NewTicker(time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-			poll()
-		}
-	}
 }
 
 // mygoSecretStore 将 mygo.Secrets 系统凭据库适配为 L0 vault.SecretStore（无锁纯桥接）。

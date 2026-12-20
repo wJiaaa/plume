@@ -22,7 +22,6 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 )
 
 // TestNoProductionMaskLinearGradient 防止生产 UI 引入会触发 MyGo CPU 软件 raster.(*clipMasker)
@@ -131,10 +130,16 @@ func TestModelMenuCacheInvalidationAndBrandPrecompute(t *testing.T) {
 	}
 
 	// 通过 rebuildModels 增加模型后缓存应自动重建。
-	a.Gateway = magpie.Gateway{
-		Connected: true,
-		Models:    []magpie.Model{{ID: "gemini-2.5-pro", Name: "Gemini 2.5 Pro", Context: 1000000}},
-	}
+	a.PluginProviders = []llm.ProviderConfig{{
+		ID:                 "magpie",
+		Name:               "Magpie",
+		API:                llm.APIAnthropicMessages,
+		BaseURL:            "http://127.0.0.1:1",
+		Enabled:            true,
+		ManagedBy:          "com.plumeai.magpie",
+		ReadOnlyConnection: true,
+		Models:             []llm.ProviderModel{{ModelID: "gemini-2.5-pro", Name: "Gemini 2.5 Pro", ContextWindow: 1000000}},
+	}}
 	setproviders.RebuildModels(&a.App, &a.settings.providers)
 	c3 := chatmodelmenu.EnsureModelMenuCache(&a.App)
 	if len(c3.Groups) != 3 || len(c3.ByHouse[kit.BrandGemini]) != 1 {
@@ -154,21 +159,26 @@ func TestModelMenuCacheInvalidationAndBrandPrecompute(t *testing.T) {
 // TestModelMenuVirtualizationAndKeyboardNavigation 验证大列表虚拟化只挂载视口附近行，且键盘环绕、搜索过滤、折叠与厂商筛选仍完整可用。
 func TestModelMenuVirtualizationAndKeyboardNavigation(t *testing.T) {
 	h := newHarness(t)
-	gwModels := make([]magpie.Model, 0, 120)
+	gwModels := make([]llm.ProviderModel, 0, 120)
 	prefixes := []string{"claude-opus", "gpt-5", "gemini-2.5", "deepseek-v4"}
 	for i := range 120 {
 		id := fmt.Sprintf("%s-%03d", prefixes[i%len(prefixes)], i)
-		gwModels = append(gwModels, magpie.Model{
-			ID:      id,
-			Name:    fmt.Sprintf("Model %03d · Long Name Suffix For Clipping", i),
-			Context: 200000,
+		gwModels = append(gwModels, llm.ProviderModel{
+			ModelID:       id,
+			Name:          fmt.Sprintf("Model %03d · Long Name Suffix For Clipping", i),
+			ContextWindow: 200000,
 		})
 	}
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, magpie.Gateway{
-		Connected:    true,
-		DefaultModel: gwModels[0].ID,
-		Models:       gwModels,
-	})
+	applyTestProvider(&h.app.App, &h.app.settings.providers, llm.ProviderConfig{
+		ID:                 "magpie",
+		Name:               "Magpie",
+		API:                llm.APIAnthropicMessages,
+		BaseURL:            "http://127.0.0.1:1",
+		Enabled:            true,
+		ManagedBy:          "com.plumeai.magpie",
+		ReadOnlyConnection: true,
+		Models:             gwModels,
+	}, gwModels[0].ModelID)
 	h.settle()
 
 	// 点击输入框模型触发器打开弹窗。

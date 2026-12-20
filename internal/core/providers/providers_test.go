@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 )
 
 func TestStoreVaultEncryptionStripsPlaintextAndProtectsUnreadable(t *testing.T) {
@@ -120,61 +119,67 @@ func TestStoreVaultEncryptionStripsPlaintextAndProtectsUnreadable(t *testing.T) 
 	}
 }
 
-func TestMagpieSourceWritableAndDisconnectFallback(t *testing.T) {
-	dir := t.TempDir()
-	if err := magpie.Setup(dir); err != nil {
-		t.Fatal(err)
-	}
-	if err := magpie.Write(dir, magpie.Gateway{
-		BaseURL:      "http://127.0.0.1:4310",
-		APIKey:       "mg-secret",
-		Models:       []magpie.Model{{ID: "company/gpt-5.4", Name: "GPT-5.4", Context: 256000}},
-		DefaultModel: "company/gpt-5.4",
-	}); err != nil {
-		t.Fatal(err)
-	}
+type stubManagedMagpieSource struct {
+	providers []llm.ProviderConfig
+}
 
+func (s *stubManagedMagpieSource) ID() string { return "com.plumeai.magpie" }
+
+func (s *stubManagedMagpieSource) List() ([]llm.ProviderConfig, error) {
+	return append([]llm.ProviderConfig(nil), s.providers...), nil
+}
+
+func (s *stubManagedMagpieSource) Save(p llm.ProviderConfig) error {
+	s.providers = []llm.ProviderConfig{p}
+	return nil
+}
+
+func (s *stubManagedMagpieSource) Remove(providerID string) error {
+	if len(s.providers) > 0 && s.providers[0].ID == providerID {
+		s.providers = nil
+	}
+	return nil
+}
+
+func (s *stubManagedMagpieSource) OnFailure(string, llm.Failure) (bool, error) { return false, nil }
+
+func TestExternalManagedSourceCanRegisterReservedMagpieID(t *testing.T) {
+	dir := t.TempDir()
 	store := NewStore(dir)
 	reg := NewRegistry(store)
-	if err := reg.RegisterSource(NewMagpieSource(dir)); err != nil {
-		t.Fatalf("RegisterSource magpie failed: %v", err)
+
+	// 自有供应商严禁占用保留 ID "magpie"。
+	if err := store.Save([]llm.ProviderConfig{{
+		ID:      MagpieProviderID,
+		Name:    "Fake Magpie",
+		API:     llm.APIAnthropicMessages,
+		BaseURL: "https://example.invalid/v1",
+		Enabled: true,
+	}}); err == nil || !strings.Contains(err.Error(), "reserved provider id") {
+		t.Fatalf("Store.Save must reject reserved own id magpie, got err=%v", err)
+	}
+	if loaded, err := store.Load(); err != nil || len(loaded) != 0 {
+		t.Fatalf("reserved own id magpie must not persist in providers.json: loaded=%+v err=%v", loaded, err)
+	}
+
+	// 外部插件托管源可以正常注册 ID="magpie" 并保持 ReadOnlyConnection。
+	src := &stubManagedMagpieSource{
+		providers: []llm.ProviderConfig{{
+			ID:                 MagpieProviderID,
+			Name:               "Magpie",
+			API:                llm.APIAnthropicMessages,
+			BaseURL:            "http://127.0.0.1:4310",
+			Enabled:            true,
+			ManagedBy:          "com.plumeai.magpie",
+			ReadOnlyConnection: true,
+			Models:             []llm.ProviderModel{{ModelID: "claude-sonnet", Name: "Claude Sonnet"}},
+		}},
+	}
+	if err := reg.RegisterSource(src); err != nil {
+		t.Fatalf("RegisterSource external magpie failed: %v", err)
 	}
 	list := reg.Providers()
-	if len(list) != 1 || list[0].ID != MagpieProviderID || list[0].ManagedBy != MagpieSourceID || !list[0].Enabled {
-		t.Fatalf("Magpie 列表加载不符：%+v", list)
-	}
-
-	// 修改名称、停用、新增模型（故意不传 apiKey）→ 应写回 magpie/credentials.json 且保留原 apiKey，绝不写主 providers.json。
-	edited := list[0]
-	edited.Name = "Work Magpie"
-	edited.Enabled = false
-	edited.APIKey = ""
-	edited.Models = append(edited.Models, llm.ProviderModel{ModelID: "company/claude-4", Name: "Claude 4", ContextWindow: 200000})
-	if err := reg.SaveProvider(edited); err != nil {
-		t.Fatalf("SaveProvider magpie failed: %v", err)
-	}
-	if _, err := os.Stat(llm.ProvidersPath(dir)); !os.IsNotExist(err) {
-		t.Fatalf("托管源修改不应创建主 providers.json")
-	}
-	gw, err := magpie.Read(dir)
-	if err != nil || gw.Name != "Work Magpie" || gw.IsEnabled() || gw.APIKey != "mg-secret" || len(gw.Models) != 2 {
-		t.Fatalf("magpie/credentials.json 未正确写回：%+v err=%v", gw, err)
-	}
-
-	// 断开回退原默认模型追踪。
-	tracker := &MagpieFallbackTracker{}
-	tracker.RememberBeforeMagpie(ModelRef{ProviderID: "anthropic", ModelID: "claude-sonnet-4-5"})
-	if err := reg.RemoveProvider(MagpieProviderID); err != nil {
-		t.Fatalf("RemoveProvider magpie failed: %v", err)
-	}
-	if len(reg.Providers()) != 0 {
-		t.Fatalf("断开后 Magpie 应从列表消失：%+v", reg.Providers())
-	}
-	ref, ok := tracker.ResolveAfterDisconnect([]ModelRef{
-		{ProviderID: "openai", ModelID: "gpt-5.4"},
-		{ProviderID: "anthropic", ModelID: "claude-sonnet-4-5"},
-	})
-	if !ok || ref.ProviderID != "anthropic" || ref.ModelID != "claude-sonnet-4-5" {
-		t.Fatalf("断开应恢复进入 Magpie 前的原默认模型，而非首项：ok=%v ref=%+v", ok, ref)
+	if len(list) != 1 || list[0].ID != MagpieProviderID || list[0].ManagedBy != "com.plumeai.magpie" || !list[0].ReadOnlyConnection {
+		t.Fatalf("external magpie provider mismatch: %+v", list)
 	}
 }

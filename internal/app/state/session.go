@@ -10,7 +10,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/ui/engines/markdown"
 	"strings"
@@ -218,7 +217,7 @@ func (a *App) sessionModelIDFor(sessionID string) string {
 	return a.Prefs.Model
 }
 
-// defaultModelIndexForSession 按「会话独立记忆 -> 项目默认 -> 全局偏好 -> 网关默认 -> 首项」确定性解析模型下标，绝不读取全局 a.ModelIdx。
+// defaultModelIndexForSession 按「会话独立记忆 -> 项目默认 -> 全局偏好 -> 首项」确定性解析模型下标，绝不读取全局 a.ModelIdx。
 func (a *App) defaultModelIndexForSession(sessionID string) int {
 	if len(a.Models) == 0 {
 		return -1
@@ -227,9 +226,6 @@ func (a *App) defaultModelIndexForSession(sessionID string) int {
 		return idx
 	}
 	if idx := a.ModelIndexByID(a.Prefs.Model); idx >= 0 {
-		return idx
-	}
-	if idx := a.ModelIndexByID("magpie/" + a.Gateway.DefaultModel); idx >= 0 {
 		return idx
 	}
 	return 0
@@ -447,9 +443,6 @@ type RevertConfirmState struct {
 	Preview   string
 	Restore   string
 }
-
-// modelFactory 按网关和模型 id 给出一轮用的模型，测试里换成假的。
-type ModelFactory func(gateway magpie.Gateway, modelID string) agent.Model
 
 // transcriptFollowFlow 跟踪转录内容长高速率，对齐 Electron useFollowBottom.ts 的自适应刚度公式
 // （FLOW_TAU=800ms、CHASE_LAG=36px、TAU_MIN=12ms、TAU_MAX=60ms、BOOST=1400）：

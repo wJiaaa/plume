@@ -4,7 +4,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"testing"
 	"time"
 
@@ -15,7 +14,6 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/ui/molecules/overlay"
 )
 
@@ -28,7 +26,7 @@ func assertNear(t *testing.T, name string, got, want float32) {
 
 func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	// 准备 Git 仓库项目与收紧配置，顺带验证项目选择、分支切换与权限菜单。
 	repo := initTempGitRepo(t)
@@ -141,11 +139,11 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 	assertNear(t, "上下文弹层底边与触发器顶边间距", ctxCard.Y+ctxCard.H, ctxBtn.Y-overlay.PopoverGap)
 
 	// 6. 模型菜单：输入框向上弹出（底边距 28px 高的模型按钮顶边 8px；模型按钮与权限按钮同处底栏同行）。
-	modelText, ok := h.tester.Find(testGateway.Models[0].Name)
+	modelText, ok := h.tester.Find(testProvider.Models[0].Name)
 	if !ok {
 		t.Fatalf("找不到模型触发按钮，画面上是 %q", h.tester.Texts())
 	}
-	if err := h.tester.Click(testGateway.Models[0].Name); err != nil {
+	if err := h.tester.Click(testProvider.Models[0].Name); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
@@ -164,7 +162,7 @@ func TestPopoverComposerAnchoringAndNoOverlap(t *testing.T) {
 
 func TestPopoverRailSidebarAndPointAnchors(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	projDir := filepath.Join(t.TempDir(), "side-proj")
 	if err := os.MkdirAll(projDir, 0o755); err != nil {
@@ -329,22 +327,25 @@ func TestPopoverFlipAndColumnBounds(t *testing.T) {
 
 	// 2. 右侧边面板打开时，输入框弹层应受主对话列边界约束，不溢进右侧面板。
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, magpie.Gateway{
-		Connected: true,
-		BaseURL:   "http://127.0.0.1:1",
-		APIKey:    "k",
-		Models: []magpie.Model{
-			{ID: "anthropic/claude-sonnet-4-6", Name: "Sonnet 4.6", Context: 200_000},
-			{ID: "openai/gpt-5", Name: "GPT-5", Context: 200_000},
-			{ID: "google/gemini-2.5-pro", Name: "Gemini 2.5 Pro", Context: 1_000_000},
-			{ID: "anthropic/claude-opus-4-6", Name: "Opus 4.6", Context: 200_000},
-			{ID: "openai/gpt-5-mini", Name: "GPT-5 Mini", Context: 200_000},
-			{ID: "deepseek/deepseek-r1", Name: "DeepSeek R1", Context: 128_000},
-			{ID: "anthropic/claude-haiku-4-5", Name: "Haiku 4.5", Context: 200_000},
-			{ID: "openai/o3", Name: "o3", Context: 200_000},
+	applyTestProvider(&h.app.App, &h.app.settings.providers, llm.ProviderConfig{
+		ID:                 "magpie",
+		Name:               "Magpie",
+		API:                llm.APIAnthropicMessages,
+		BaseURL:            "http://127.0.0.1:1",
+		Enabled:            true,
+		ManagedBy:          "com.plumeai.magpie",
+		ReadOnlyConnection: true,
+		Models: []llm.ProviderModel{
+			{ModelID: "anthropic/claude-sonnet-4-6", Name: "Sonnet 4.6", ContextWindow: 200_000},
+			{ModelID: "openai/gpt-5", Name: "GPT-5", ContextWindow: 200_000},
+			{ModelID: "google/gemini-2.5-pro", Name: "Gemini 2.5 Pro", ContextWindow: 1_000_000},
+			{ModelID: "anthropic/claude-opus-4-6", Name: "Opus 4.6", ContextWindow: 200_000},
+			{ModelID: "openai/gpt-5-mini", Name: "GPT-5 Mini", ContextWindow: 200_000},
+			{ModelID: "deepseek/deepseek-r1", Name: "DeepSeek R1", ContextWindow: 128_000},
+			{ModelID: "anthropic/claude-haiku-4-5", Name: "Haiku 4.5", ContextWindow: 200_000},
+			{ModelID: "openai/o3", Name: "o3", ContextWindow: 200_000},
 		},
-		DefaultModel: "anthropic/claude-sonnet-4-6",
-	})
+	}, "anthropic/claude-sonnet-4-6")
 	if err := h.tester.Click("打开面板"); err != nil {
 		t.Fatal(err)
 	}
@@ -371,7 +372,7 @@ func TestPopoverFlipAndColumnBounds(t *testing.T) {
 
 func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	projA := filepath.Join(t.TempDir(), "alpha-proj")
 	projB := filepath.Join(t.TempDir(), "beta-proj")
@@ -546,7 +547,7 @@ func TestSessionMoveSubmenuRightPlacementAndInteraction(t *testing.T) {
 
 func TestPopoverCloseDoesNotFocusComposer(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	repo := initTempGitRepo(t)
 	runTempGit(t, repo, "branch", "feature-focus")

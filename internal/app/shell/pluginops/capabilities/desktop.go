@@ -47,6 +47,8 @@ type DesktopDeps struct {
 	ResolveTurnModel     func(want string) (agent.Model, string)
 	RunTextCompletion    func(ctx context.Context, model agent.Model, system string, msgs []llm.Message, maxTokens int) (text string, inTok, outTok int, err error)
 	ResolveImageEndpoint func(want string) (baseURL, apiKey, modelID string)
+	GetDefaultModel      func() string
+	SetDefaultModel      func(fullID string) error
 }
 
 // Desktop 在纯后端 *Backend 之上叠加需经 Runtime.CallUI 切回主线程的桌面会话、模型与计划面板能力。
@@ -58,10 +60,11 @@ type Desktop struct {
 }
 
 var (
-	_ capext.SessionOps = (*Desktop)(nil)
-	_ capext.PeerOps    = (*Desktop)(nil)
-	_ capext.ModelOps   = (*Desktop)(nil)
-	_ capext.ChangesOps = (*Desktop)(nil)
+	_ capext.SessionOps      = (*Desktop)(nil)
+	_ capext.PeerOps         = (*Desktop)(nil)
+	_ capext.ModelOps        = (*Desktop)(nil)
+	_ capext.DefaultModelOps = (*Desktop)(nil)
+	_ capext.ChangesOps      = (*Desktop)(nil)
 )
 
 // NewDesktop 基于既有 *Backend 构造桌面能力宿主。若 backend 为 nil，将自动基于 deps.App 构造最小纯后端实例以防空指针解引用。
@@ -375,5 +378,28 @@ func (d *Desktop) queryOrOpenPlan(ctx context.Context, _, sid string, open bool)
 		"sessionId": sid,
 		"plan":      plan,
 		"opened":    open && plan != nil,
+	})
+}
+
+// GetDefaultModel 在主线程读取当前全局默认模型引用（provider/model）。
+func (d *Desktop) GetDefaultModel(ctx context.Context) (string, error) {
+	var cur string
+	err := d.ui(ctx, func() error {
+		if d.deps.GetDefaultModel == nil {
+			return ErrUIControllerUnavailable
+		}
+		cur = strings.TrimSpace(d.deps.GetDefaultModel())
+		return nil
+	})
+	return cur, err
+}
+
+// SetDefaultModel 在主线程校验并切换当前全局默认模型引用。
+func (d *Desktop) SetDefaultModel(ctx context.Context, modelID string) error {
+	return d.ui(ctx, func() error {
+		if d.deps.SetDefaultModel == nil {
+			return ErrUIControllerUnavailable
+		}
+		return d.deps.SetDefaultModel(strings.TrimSpace(modelID))
 	})
 }

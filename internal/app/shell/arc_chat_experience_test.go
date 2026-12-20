@@ -8,7 +8,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/appearancehost"
 	"strings"
 	"testing"
@@ -48,7 +47,7 @@ func saveArcCheckPNG(t *testing.T, dir, name string, tester *ui.Tester) {
 func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 	outDir := strings.TrimSpace(os.Getenv("PLUME_ARC_VISUAL_DIR"))
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ShowThinking = true
 	h.app.SidebarOpen = false
@@ -295,7 +294,7 @@ func TestArcChatBrandThinkingToolPillCodeBlockAndVersions(t *testing.T) {
 func TestArcPolishModelLogoToolOrderApprovalQueueAndTodo(t *testing.T) {
 	outDir := strings.TrimSpace(os.Getenv("PLUME_ARC_VISUAL_DIR"))
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ShowThinking = true
 	h.app.Prefs.TodoPosition = "transcript"

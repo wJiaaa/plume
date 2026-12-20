@@ -154,7 +154,6 @@ ALLOWED_MATRIX = {
         "plume/internal/core/llm/catalog",
         "plume/internal/core/llm/transfer",
         "plume/internal/core/providers",
-        "plume/internal/core/providers/magpie",
         "plume/internal/core/session",
         "plume/internal/core/appearance",
         "plume/internal/core/workspace",
@@ -590,9 +589,7 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "transfer": frozenset({""}),
     },
     "core/session": {},
-    "core/providers": {
-        "": frozenset({"magpie"}),
-    },
+    "core/providers": {},
     "core/appearance": {
         "": frozenset({"background"}),
     },

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"sync"
 	"testing"
@@ -19,7 +18,6 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 )
 
@@ -77,7 +75,7 @@ func writeProjectPermissionConfig(t *testing.T, dir, permMode string) {
 
 func TestConcurrentBackgroundTurnUsesTargetWorkspacePermission(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.PermissionMode = string(agent.PermissionAuto)
 
 	projA := t.TempDir()
@@ -113,7 +111,7 @@ func TestConcurrentBackgroundTurnUsesTargetWorkspacePermission(t *testing.T) {
 	}
 
 	// 在后台会话 B 跑一轮 write 工具：必须按项目 B 的 auto 权限免审批直接写入成功，不受激活会话 A 的 ask 收紧污染。
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+	h.app.NewProviderModel = func(_ state.ComposerModel) agent.Model {
 		return &scriptedToolModel{
 			toolName: "write",
 			input:    []byte(`{"path":"b_out.txt","content":"written-by-b"}`),
@@ -139,7 +137,7 @@ func TestConcurrentBackgroundTurnUsesTargetWorkspacePermission(t *testing.T) {
 
 func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
 
 	projA := t.TempDir()
@@ -175,7 +173,7 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 		"title": "会话 B 改造计划",
 		"plan":  "## Goal\nG\n## Approach\nA\n## Files\nF\n## Verification\nV\n## Risks\nR",
 	})
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+	h.app.NewProviderModel = func(_ state.ComposerModel) agent.Model {
 		return &scriptedToolModel{toolName: "submit_plan", input: planInput, finalTxt: "计划已批"}
 	}
 	mdl, _ := h.app.ActiveModel()
@@ -206,7 +204,7 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 	}
 
 	// 2. 验证全局仍是 ask：激活会话 A 执行 write 仍会弹审批卡，而会话 B 下一轮 write 免审批直接成功。
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+	h.app.NewProviderModel = func(_ state.ComposerModel) agent.Model {
 		return &scriptedToolModel{
 			toolName: "write",
 			input:    []byte(`{"path":"next.txt","content":"ok"}`),
@@ -236,7 +234,7 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 	h.applyUntil("等待会话 A 回合结束", func() bool { return h.app.Views[sA.ID].Cancel == nil })
 
 	// 3. 项目配置显式锁定 permissionMode=ask 的会话 sLocked：即使 EnableAuto=true 也不得获得 auto 覆写。
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+	h.app.NewProviderModel = func(_ state.ComposerModel) agent.Model {
 		return &scriptedToolModel{toolName: "submit_plan", input: planInput, finalTxt: "锁定项目已批"}
 	}
 	h.app.turns.StartTurn(h.app.Views[sLocked.ID], "锁定项目计划", nil, false, mdl)
@@ -265,7 +263,7 @@ func TestPlanApprovalInBackgroundSessionDoesNotPolluteGlobalPermission(t *testin
 
 func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	ctx := context.Background()
 
 	sA, err := h.store.Create(ctx)
@@ -294,9 +292,9 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 	// 1. 非激活会话 sB 行内编辑与提交使用 sB 自己的模型（company/b），不污染 sA。
 	var usedModelID string
 	var mu sync.Mutex
-	h.app.NewModel = func(_ magpie.Gateway, modelID string) agent.Model {
+	h.app.NewProviderModel = func(cm state.ComposerModel) agent.Model {
 		mu.Lock()
-		usedModelID = modelID
+		usedModelID = cm.ModelID
 		mu.Unlock()
 		return &scriptedToolModel{toolName: "", finalTxt: "重发完成"}
 	}
@@ -307,9 +305,9 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 		t.Fatalf("BeginInlineEdit 应仅开启 sB 消息编辑态：msgB=%v msgA=%v", msgB.InlineEditing, msgA.InlineEditing)
 	}
 	msgB.InlineEditDraft = "B 的编辑问题"
-	h.app.NewModel = func(_ magpie.Gateway, modelID string) agent.Model {
+	h.app.NewProviderModel = func(cm state.ComposerModel) agent.Model {
 		mu.Lock()
-		usedModelID = modelID
+		usedModelID = cm.ModelID
 		mu.Unlock()
 		return compactStubModel{}
 	}
@@ -389,8 +387,8 @@ func TestSessionScopedActionsAndQueueEditIsolateActiveSession(t *testing.T) {
 
 func TestExecuteCompactForNonActiveSessionIgnoresActiveAttachments(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return compactStubModel{} }
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return compactStubModel{} }
 	h.app.Models = []state.ComposerModel{
 		{Id: "magpie/m1", ProviderID: "magpie", ModelID: "m1", Name: "Model A", ContextTokens: 32_000},
 	}

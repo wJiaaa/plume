@@ -3,7 +3,6 @@ package shell
 
 import (
 	"context"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +13,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 )
 
@@ -38,8 +36,8 @@ func (compactStubModel) StreamWithOptions(_ context.Context, _ []llm.Message, _ 
 
 func TestPhase3DCompactSlashGuardsExecutionDividersAndMultiColorContext(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return compactStubModel{} }
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return compactStubModel{} }
 	h.app.Models = []state.ComposerModel{
 		{Id: "magpie/m1", ProviderID: "magpie", ModelID: "m1", Name: "Model A", ContextTokens: 32_000},
 	}
@@ -129,8 +127,8 @@ func TestPhase3DCompactSlashGuardsExecutionDividersAndMultiColorContext(t *testi
 
 func TestPhase3DContextUsageMeasuredVsCompactedAndPopoutCompact(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return compactStubModel{} }
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return compactStubModel{} }
 	h.app.Models = []state.ComposerModel{
 		{Id: "magpie/m1", ProviderID: "magpie", ModelID: "m1", Name: "Model A", ContextTokens: 32_000},
 	}

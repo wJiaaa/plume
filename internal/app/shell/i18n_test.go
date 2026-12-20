@@ -242,7 +242,7 @@ func TestMainUIEnglishRender(t *testing.T) {
 	h.settle()
 
 	// 1. 欢迎页与侧栏在英文模式下应完整渲染英文，且不再展示已移除的快捷建议按钮与 Plan 按钮。
-	for _, want := range []string{"Home", "Marketplace", "New chat", "No chats yet.", "Connect Magpie", "Auto-approve"} {
+	for _, want := range []string{"Home", "Marketplace", "New chat", "No chats yet.", "Configure Models", "Auto-approve"} {
 		if !h.tester.HasText(want) {
 			t.Fatalf("英文欢迎页/侧栏缺少 %q，当前文本：%q", want, h.tester.Texts())
 		}

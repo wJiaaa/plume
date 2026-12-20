@@ -12,7 +12,7 @@ import (
 	"plume/internal/core/workspace/resources"
 )
 
-func TestSkillSymlinkPolicyAllowsUserAndMagpieReadOnlyWhileBlockingWorkspaceAndPlugin(t *testing.T) {
+func TestSkillSymlinkPolicyAllowsUserReadOnlyWhileBlockingWorkspaceAndPlugin(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink test requires unix permissions")
 	}
@@ -22,10 +22,8 @@ func TestSkillSymlinkPolicyAllowsUserAndMagpieReadOnlyWhileBlockingWorkspaceAndP
 	ws := filepath.Join(root, "repo")
 	claudeHome := filepath.Join(root, "claude-home")
 	userHome := filepath.Join(root, "user-home")
-	magpieRoot := filepath.Join(appData, "magpie")
-	magpieSkillsDir := filepath.Join(magpieRoot, "skills")
 	pluginRoot := filepath.Join(root, "plugins", "ext-kit")
-	libraryDir := filepath.Join(root, "magpie-library", "skills")
+	libraryDir := filepath.Join(root, "shared-library", "skills")
 	outsideSecret := filepath.Join(root, "outside-secret.txt")
 
 	writeTestFile(t, outsideSecret, "TOP_SECRET_OUTSIDE")
@@ -46,10 +44,6 @@ func TestSkillSymlinkPolicyAllowsUserAndMagpieReadOnlyWhileBlockingWorkspaceAndP
 	libAgentsDir := filepath.Join(libraryDir, "agents-linked")
 	writeTestFile(t, filepath.Join(libAgentsDir, "SKILL.md"),
 		"---\ndescription: "+validSkillDesc+"\n---\nAgents linked body")
-
-	libMagpieDir := filepath.Join(libraryDir, "magpie-linked")
-	writeTestFile(t, filepath.Join(libMagpieDir, "SKILL.md"),
-		"---\ndescription: "+validSkillDesc+"\n---\nMagpie linked body")
 
 	libWorkspaceDir := filepath.Join(libraryDir, "ws-linked")
 	writeTestFile(t, filepath.Join(libWorkspaceDir, "SKILL.md"),
@@ -100,15 +94,7 @@ func TestSkillSymlinkPolicyAllowsUserAndMagpieReadOnlyWhileBlockingWorkspaceAndP
 		t.Fatal(err)
 	}
 
-	// 3. Magpie 级 <appData>/magpie/skills 的一级符号链接。
-	if err := os.MkdirAll(magpieSkillsDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(libMagpieDir, filepath.Join(magpieSkillsDir, "magpie-linked")); err != nil {
-		t.Fatal(err)
-	}
-
-	// 4. 工作区与插件目录的一级符号链接（必须继续拒绝）。
+	// 3. 工作区与插件目录的一级符号链接（必须继续拒绝）。
 	wsSkillsDir := filepath.Join(ws, ".plume", "skills")
 	if err := os.MkdirAll(wsSkillsDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -130,7 +116,6 @@ func TestSkillSymlinkPolicyAllowsUserAndMagpieReadOnlyWhileBlockingWorkspaceAndP
 	mgr := NewSkillManager(appData)
 	mgr.ClaudeHome = claudeHome
 	mgr.HomeDir = userHome
-	mgr.MagpieSkillDir = magpieSkillsDir
 	mgr.PluginsFn = func() []PluginBundle {
 		return []PluginBundle{{ID: "ext-kit", Label: "外部插件", Root: pluginRoot}}
 	}
@@ -149,8 +134,8 @@ func TestSkillSymlinkPolicyAllowsUserAndMagpieReadOnlyWhileBlockingWorkspaceAndP
 		byName[s.Name] = s
 	}
 
-	// 用户级与 Magpie 级的一级目录符号链接必须成功加载且标记为 ReadOnly。
-	for _, wantName := range []string{"check", "personal-linked", "agents-linked", "magpie-linked"} {
+	// 用户级的一级目录符号链接必须成功加载且标记为 ReadOnly。
+	for _, wantName := range []string{"check", "personal-linked", "agents-linked"} {
 		sk, ok := byName[wantName]
 		if !ok {
 			t.Fatalf("expected symlinked skill %q to load, got skills=%+v diags=%+v", wantName, res.Skills, res.Diagnostics)
@@ -199,7 +184,6 @@ func TestSkillSymlinkPolicyAllowsUserAndMagpieReadOnlyWhileBlockingWorkspaceAndP
 		filepath.Join(claudeSkillsDir, "link-to-file"),
 		filepath.Join(personalSkillsDir, "personal-linked"),
 		filepath.Join(agentsSkillsDir, "agents-linked"),
-		filepath.Join(magpieSkillsDir, "magpie-linked"),
 	} {
 		if got, exists := diagByPath[filepath.Clean(mustNotDiag)]; exists {
 			t.Fatalf("unexpected diagnostic %q for %s", got, mustNotDiag)
@@ -255,15 +239,71 @@ func TestSkillSymlinkPolicyAllowsUserAndMagpieReadOnlyWhileBlockingWorkspaceAndP
 	if _, err := router.Resolve(ctx, "skill://check/escape.txt", scope); err == nil {
 		t.Fatal("Resolve must still block internal symlink escape inside symlinked skill directory")
 	}
+}
 
-	// LoadMagpieResources 同样放行 Magpie 目录内的一级技能目录符号链接。
-	magpieRes, err := LoadMagpieResources(magpieRoot, false)
-	if err != nil {
-		t.Fatalf("LoadMagpieResources failed: %v", err)
+func TestPluginDataSkillsDirSupportsDirSymlinkReadOnlyAndDisablesCleanly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink test requires unix permissions")
 	}
-	if len(magpieRes.Skills) != 1 || magpieRes.Skills[0].Name != "magpie-linked" || !magpieRes.Skills[0].ReadOnly {
-		t.Fatalf("LoadMagpieResources must load symlinked magpie skill as ReadOnly, got skills=%+v diags=%+v",
-			magpieRes.Skills, magpieRes.Diagnostics)
+	root := t.TempDir()
+	appData := filepath.Join(root, "plume-data")
+	pluginRoot := filepath.Join(root, "plugins", "com.example.sync")
+	extLib := filepath.Join(root, "external-lib", "synced-skill")
+	writeTestFile(t, filepath.Join(extLib, "SKILL.md"),
+		"---\ndescription: "+validSkillDesc+"\n---\nSynced skill body from external library")
+
+	// 静态安装包内 <pluginRoot>/skills 仍禁止符号链接；但数据目录 <appData>/plugin-data/<id>/skills 允许目录级符号链接且强制 ReadOnly。
+	pluginDataSkills := filepath.Join(appData, "plugin-data", "com.example.sync", "skills")
+	if err := os.MkdirAll(pluginDataSkills, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(extLib, filepath.Join(pluginDataSkills, "synced-skill")); err != nil {
+		t.Fatal(err)
+	}
+
+	enabled := true
+	mgr := NewSkillManager(appData)
+	mgr.ClaudeHome = filepath.Join(root, "empty-claude")
+	mgr.HomeDir = filepath.Join(root, "empty-home")
+	mgr.PluginsFn = func() []PluginBundle {
+		if !enabled {
+			return nil
+		}
+		return []PluginBundle{{ID: "com.example.sync", Label: "Sync Plugin", Root: pluginRoot}}
+	}
+	mgr.Trash = func(string) error { return nil }
+
+	res, err := mgr.List("")
+	if err != nil {
+		t.Fatalf("List failed: %v", err)
+	}
+	var found *Skill
+	for i := range res.Visible {
+		if res.Visible[i].Name == "synced-skill" {
+			found = &res.Visible[i]
+			break
+		}
+	}
+	if found == nil {
+		t.Fatalf("expected plugin-data symlink skill loaded, got visible=%+v diags=%+v", res.Visible, res.Diagnostics)
+	}
+	if found.Scope != SkillScopePlugin || !found.ReadOnly || found.Collection != "plugin:com.example.sync" {
+		t.Fatalf("unexpected plugin-data skill metadata: %+v", *found)
+	}
+	if err := mgr.DeleteSkill("", found.Path); !errors.Is(err, ErrSkillReadOnly) {
+		t.Fatalf("plugin-data skill must be read-only on delete, got %v", err)
+	}
+
+	// 停用插件后，来自 <appData>/plugin-data/<id>/skills 的技能立即消失，不污染个人目录。
+	enabled = false
+	resAfter, err := mgr.List("")
+	if err != nil {
+		t.Fatalf("List after disable failed: %v", err)
+	}
+	for _, sk := range resAfter.Visible {
+		if sk.Name == "synced-skill" {
+			t.Fatalf("disabled plugin's data skills must disappear, still found %+v", sk)
+		}
 	}
 }
 

@@ -6,7 +6,6 @@ import (
 	"image/draw"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +20,7 @@ import (
 
 func TestShellOnboardingReplayAndModalGuard(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Frame()
 
 	if h.app.MainWindow().OnboardingOpen {
@@ -89,7 +88,7 @@ func TestGenerateOnboardingVisualSheet(t *testing.T) {
 
 	capture := func(frames int, setup func(h *harness)) *image.RGBA {
 		h := newHarness(t)
-		setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 		h.tester.SetLocale("zh-Hans")
 		h.tester.Frame()
 		deskonboarding.Open(&h.app.desktop.onboarding, &h.app.onboarding, h.now())

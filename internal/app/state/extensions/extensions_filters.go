@@ -18,7 +18,7 @@ type ConnectorItem struct {
 	AlwaysAllowed map[string]bool // key 为 ToolApprovalMeta.Subject（即 QualifiedName）
 	UsesOAuth     bool
 	OAuthSignedIn bool
-	ExternalLabel string // 托管来源标签（如 "Magpie"）
+	ExternalLabel string // 外部托管来源标签（由经授权插件在 sync 时声明）
 }
 
 // ToolCount 返回该连接器当前暴露的工具数量（优先取详细 ToolEntry 切片，否则回退 Status.Tools）。
@@ -34,12 +34,12 @@ func (c ConnectorItem) IsPluginManaged() bool {
 	return c.Config.ManagedBy == mcp.ManagedByPlugin
 }
 
-// CanToggleEnabled 报告是否允许在 Plume 中启停该连接器（插件与自有允许，Magpie 外部托管锁定）。
+// CanToggleEnabled 报告是否允许在 Plume 中启停该连接器（插件与自有允许，外部托管锁定）。
 func (c ConnectorItem) CanToggleEnabled() bool {
 	return store.CanToggleEnabled(c.Config)
 }
 
-// CanFillVars 报告是否允许在 Plume 中填写/替换/清除 ${NAME} 变量（插件与自有允许，Magpie 外部托管锁定）。
+// CanFillVars 报告是否允许在 Plume 中填写/替换/清除 ${NAME} 变量（插件与自有允许，外部托管锁定）。
 func (c ConnectorItem) CanFillVars() bool {
 	return store.CanFillVars(c.Config)
 }

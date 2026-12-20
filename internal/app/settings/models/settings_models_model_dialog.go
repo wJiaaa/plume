@@ -99,12 +99,7 @@ func (a *view) buildModelEditorDialogBody(d *state.ModelEditorModalState, m loca
 			next.ImageOutput = &on
 		}
 		next = llm.ApplyImageModelDefaults(next)
-		var errMsg string
-		if d.ProviderID == setproviders.MagpieVirtualProviderID {
-			errMsg = a.saveMagpieModel(next, d.OrigModelID)
-		} else {
-			errMsg = setproviders.SaveProviderModel(a.app, a.host.Providers, d.ProviderID, next, d.OrigModelID)
-		}
+		errMsg := setproviders.SaveProviderModel(a.app, a.host.Providers, d.ProviderID, next, d.OrigModelID)
 		if errMsg != "" {
 			d.ErrText = errMsg
 			ms.errText.Set(errMsg)

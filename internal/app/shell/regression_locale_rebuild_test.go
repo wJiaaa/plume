@@ -1,7 +1,6 @@
 package shell
 
 import (
-	setproviders "plume/internal/app/settings/providers"
 	"testing"
 	"time"
 
@@ -195,7 +194,7 @@ func TestRegressionLocaleSwitchKeepsWindowView(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
-			setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 			h.tester.SetLocale("zh-Hans")
 			t.Cleanup(func() { h.tester.SetLocale("") })
 			sum := session.Summary{ID: "s-locale", Title: "locale probe", UpdatedAt: time.Now().UnixMilli()}

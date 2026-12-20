@@ -263,33 +263,21 @@ func TestProjectConfigAndMagpieLibraryTakeover(t *testing.T) {
 		t.Fatalf("WriteProjectServers dropped unknown key:\n%s", string(reRaw))
 	}
 
-	// Magpie 资源库适配 + 重名让位用户配置 + 托管权限锁 + 不可读降级保留。
-	magpiePath := filepath.Join(t.TempDir(), "magpie-library.json")
-	if err := os.WriteFile(magpiePath, []byte(`{
-  "mcp": {
-    "servers": {
-      "proj-db": {"type": "http", "url": "https://conflict.invalid/mcp"},
-      "magpie-search": {"type": "http", "url": "https://search.magpie.local/mcp"}
-    }
-  }
-}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
+	// 强类型外部托管同步 + 重名让位项目配置 + 托管权限锁 + 撤回清空。
 	reg := store.NewExternalRegistry()
-	if err := store.SyncMagpieLibrary(reg, magpiePath); err != nil {
-		t.Fatalf("sync magpie: %v", err)
-	}
-	if !reg.AllKnown() {
-		t.Fatalf("expected AllKnown=true after valid sync")
+	if err := reg.Sync("com.plumeai.external", "External Hub", []store.ServerConfig{
+		{Name: "proj-db", Transport: store.TransportHTTP, URL: "https://conflict.invalid/mcp", Enabled: true},
+		{Name: "ext-search", Transport: store.TransportHTTP, URL: "https://search.example.local/mcp", Enabled: true, TrustReadOnly: true},
+	}); err != nil {
+		t.Fatalf("sync external servers: %v", err)
 	}
 	var warns []string
 	offered := store.OfferedServers(reg.Offers(), projServers, func(s string) { warns = append(warns, s) })
-	if len(offered) != 1 || offered[0].Name != "magpie-search" {
-		t.Fatalf("expected only non-conflicting magpie-search, got %+v", offered)
+	if len(offered) != 1 || offered[0].Name != "ext-search" || !offered[0].TrustReadOnly {
+		t.Fatalf("expected only non-conflicting ext-search, got %+v", offered)
 	}
-	if offered[0].ManagedBy != store.ManagedByExternal || offered[0].Plugin != "Magpie" {
-		t.Fatalf("unexpected magpie managed metadata: %+v", offered[0])
+	if offered[0].ManagedBy != store.ManagedByExternal || offered[0].Plugin != "External Hub" {
+		t.Fatalf("unexpected external managed metadata: %+v", offered[0])
 	}
 	if store.CanEditConfig(offered[0]) || store.CanToggleEnabled(offered[0]) || store.CanFillVars(offered[0]) {
 		t.Fatalf("external managed server should lock edit/toggle/fill")
@@ -298,19 +286,14 @@ func TestProjectConfigAndMagpieLibraryTakeover(t *testing.T) {
 		t.Fatalf("expected conflict warning for duplicate name")
 	}
 
-	// 模拟 Magpie 文件临时损坏：保留上一次快照并标记 AllKnown=false。
-	if err := os.WriteFile(magpiePath, []byte("{corrupted"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.SyncMagpieLibrary(reg, magpiePath); err == nil {
-		t.Fatalf("expected error on broken magpie json")
-	}
-	if reg.AllKnown() {
-		t.Fatalf("expected AllKnown=false when magpie unreadable")
-	}
+	// 外部源损坏时插件跳过调用 Sync，既有快照完整保留；显式撤回或同步空列表则立即清空。
 	preserved := store.OfferedServers(reg.Offers(), projServers, nil)
-	if len(preserved) != 1 || preserved[0].Name != "magpie-search" {
-		t.Fatalf("expected previous magpie offer preserved during read error, got %+v", preserved)
+	if len(preserved) != 1 || preserved[0].Name != "ext-search" {
+		t.Fatalf("expected previous external offer preserved, got %+v", preserved)
+	}
+	reg.Revoke("com.plumeai.external")
+	if got := store.OfferedServers(reg.Offers(), projServers, nil); len(got) != 0 {
+		t.Fatalf("expected empty external servers after Revoke, got %+v", got)
 	}
 }
 

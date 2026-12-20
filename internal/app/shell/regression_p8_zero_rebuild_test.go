@@ -4,7 +4,6 @@ package shell
 import (
 	"fmt"
 	"math"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/appearancehost"
 	"testing"
 	"time"
@@ -48,7 +47,7 @@ func seedZeroRebuildLongSession(t testing.TB, h *harness) string {
 // 触发 190ms 浅→深 Oklab 动画与 zh-Hans ↔ en 语言切换全程 0 节点重建、焦点不丢、菜单不关、滚动位不变且无信号违规。
 func TestP8RootZeroRebuildPreservesFocusMenuAndScrollAcrossThemeAndLocale(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
 	h.app.Prefs.ReduceMotion = "off"
 	h.app.Signals.Notify(kit.DomainTheme, kit.DomainSettings)

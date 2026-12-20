@@ -395,11 +395,7 @@ func partitionVisibleSkills(list []skills.Skill, personalDir string) (proj, pers
 		case sk.Scope == skills.SkillScopeUser && (sk.Origin == skills.SkillOriginPlume || (cleanPersonal != "" && filepath.Clean(sk.Root) == cleanPersonal)):
 			add(&personal, "per:"+sk.Root, "个人技能", sk.Root, sk)
 		default:
-			title := "其他目录"
-			if sk.Scope == skills.SkillScopeMagpie {
-				title = "Magpie 资源库"
-			}
-			add(&others, "oth:"+sk.Root, title, sk.Root, sk)
+			add(&others, "oth:"+sk.Root, "其他目录", sk.Root, sk)
 		}
 	}
 	return proj, personal, plugins, others

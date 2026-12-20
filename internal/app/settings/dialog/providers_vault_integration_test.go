@@ -13,7 +13,6 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	"plume/internal/core/providers"
-	"plume/internal/core/providers/magpie"
 )
 
 func TestRootProvidersVaultZeroPlaintextAndModelEditorImageOutputLabel(t *testing.T) {
@@ -212,86 +211,4 @@ func TestRootManagedChatGPTPlanReadOnlyAndAutoPause(t *testing.T) {
 		t.Fatal("暂停状态应已写回托管插件源")
 	}
 	assertCleanDialogTestSignals(t, h.tester)
-}
-
-func TestRootMagpieToggleWritebackAndDisconnectRestoresOriginalDefault(t *testing.T) {
-	h := newSettingsHarness(t)
-	if err := magpie.Setup(h.app.DataDir); err != nil {
-		t.Fatal(err)
-	}
-	if err := setproviders.AddProvider(&h.app.App, &h.app.providersHost, "OpenAI", "https://api.openai.com/v1", llm.APIOpenAIResponses, "k1", false); err != nil {
-		t.Fatal(err)
-	}
-	setproviders.SaveProviderModel(&h.app.App, &h.app.providersHost, "openai", catalog.DefaultProviderModel("https://api.openai.com/v1", "gpt-5.4"), "")
-	if err := setproviders.AddProvider(&h.app.App, &h.app.providersHost, "Anthropic", "https://api.anthropic.com", llm.APIAnthropicMessages, "k2", false); err != nil {
-		t.Fatal(err)
-	}
-	setproviders.SaveProviderModel(&h.app.App, &h.app.providersHost, "anthropic", catalog.DefaultProviderModel("https://api.anthropic.com", "claude-sonnet-4-5"), "")
-
-	// 用户原本选用的是排在第二位的 anthropic/claude-sonnet-4-5。
-	setproviders.SetDefaultModelID(&h.app.App, &h.app.providersHost, "anthropic/claude-sonnet-4-5")
-
-	gw := magpie.Gateway{
-		Connected:    true,
-		BaseURL:      "http://127.0.0.1:4321",
-		APIKey:       "mg-key",
-		DefaultModel: "company/gpt-5",
-		Models:       []magpie.Model{{ID: "company/gpt-5", Name: "GPT-5", Context: 200000}},
-	}
-	if err := magpie.Write(h.app.DataDir, gw); err != nil {
-		t.Fatal(err)
-	}
-	h.app.setGateway(gw)
-	if h.app.Prefs.Model != "magpie/company/gpt-5" {
-		t.Fatalf("接入 Magpie 后应切至 magpie/company/gpt-5，实际 %q", h.app.Prefs.Model)
-	}
-
-	// 停用 Magpie 应写回 magpie/credentials.json，模型退出列表，并自动恢复原默认模型 anthropic/claude-sonnet-4-5。
-	setproviders.ToggleMagpieEnabled(&h.app.App, &h.app.providersHost, false)
-	readBack, err := magpie.Read(h.app.DataDir)
-	if err != nil || readBack.IsEnabled() {
-		t.Fatalf("停用 Magpie 应持久化写回 credentials.json：%+v err=%v", readBack, err)
-	}
-	if h.app.ModelIndexByID("magpie/company/gpt-5") >= 0 {
-		t.Fatal("停用 Magpie 后其模型不应出现在对话模型列表")
-	}
-	if h.app.Prefs.Model != "anthropic/claude-sonnet-4-5" {
-		t.Fatalf("停用 Magpie 应恢复原默认模型 anthropic/claude-sonnet-4-5，实际 %q", h.app.Prefs.Model)
-	}
-
-	// 重新启用并手动切入 Magpie（验证 setDefaultModelID 持久化 PreMagpieModel），再断开 Magpie 恢复原默认模型。
-	setproviders.ToggleMagpieEnabled(&h.app.App, &h.app.providersHost, true)
-	setproviders.SetDefaultModelID(&h.app.App, &h.app.providersHost, "magpie/company/gpt-5")
-	if h.app.Prefs.PreMagpieModel != "anthropic/claude-sonnet-4-5" {
-		t.Fatalf("手动切入 Magpie 应持久化 PreMagpieModel，实际 %q", h.app.Prefs.PreMagpieModel)
-	}
-	// 验证重启顺序（bootstrapProvidersAndGateway）：重启期间 Magpie 断开时精准恢复 PreMagpieModel，仍连接时保留 magpie 模型。
-	if err := magpie.Write(h.app.DataDir, gw); err != nil {
-		t.Fatal(err)
-	}
-	h.app.setGateway(gw)
-	setproviders.SetDefaultModelID(&h.app.App, &h.app.providersHost, "magpie/company/gpt-5")
-	savedPrefs := h.app.Prefs
-
-	// 场景 A：重启期间 Magpie 仍连接，bootstrapProvidersAndGateway 不应把模型覆盖成首项 openai/gpt-5.4。
-	restartedConn := newSettingsApp(t, h.app.DataDir, savedPrefs, func(fn func()) { fn() })
-	if err := setproviders.BootstrapProvidersAndGateway(&restartedConn.App, &restartedConn.providersHost); err != nil {
-		t.Fatal(err)
-	}
-	if restartedConn.Prefs.Model != "magpie/company/gpt-5" {
-		t.Fatalf("重启期间 Magpie 仍连接，模型应保留 magpie/company/gpt-5，实际 %q", restartedConn.Prefs.Model)
-	}
-
-	// 场景 B：重启期间 Magpie 已断开，bootstrapProvidersAndGateway 应跨重启精准恢复 PreMagpieModel。
-	if err := magpie.Disconnect(h.app.DataDir); err != nil {
-		t.Fatal(err)
-	}
-	restartedDisc := newSettingsApp(t, h.app.DataDir, savedPrefs, func(fn func()) { fn() })
-	if err := setproviders.BootstrapProvidersAndGateway(&restartedDisc.App, &restartedDisc.providersHost); err != nil {
-		t.Fatal(err)
-	}
-	if restartedDisc.Prefs.Model != "anthropic/claude-sonnet-4-5" || restartedDisc.Prefs.PreMagpieModel != "" {
-		t.Fatalf("重启期间 Magpie 断开应跨重启恢复 anthropic/claude-sonnet-4-5：model=%q pre=%q",
-			restartedDisc.Prefs.Model, restartedDisc.Prefs.PreMagpieModel)
-	}
 }

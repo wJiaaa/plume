@@ -13,7 +13,6 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/appearancehost"
 	"strings"
 	"testing"
@@ -71,7 +70,7 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 			h.app.Prefs.ReduceMotion = "on"
 			h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
 			appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, tc.theme)
-			setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 			cwd := t.TempDir()
 			outlineFile := filepath.Join(cwd, "00-设定与大纲.md")

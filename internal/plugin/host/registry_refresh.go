@@ -94,13 +94,22 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 	}
 	h.mu.RUnlock()
 
-	// 锁外执行冷启动持久化禁用态回放查询、新候选 staging 核验与旧 staging 完整性校验（绝不持锁回调或磁盘散列）。
+	// 锁外执行冷启动持久化禁用态与外部 MCP 授权回放查询、新候选 staging 核验与旧 staging 完整性校验（绝不持锁回调或磁盘散列）。
 	var initialDisabled map[string]bool
 	if h.cfg.InitialEnabledFn != nil && len(newCandIDs) > 0 {
 		initialDisabled = make(map[string]bool, len(newCandIDs))
 		for _, id := range newCandIDs {
 			if !h.cfg.InitialEnabledFn(id) {
 				initialDisabled[id] = true
+			}
+		}
+	}
+	var initialExternalMCP map[string]bool
+	if initExtFn := loadCallback(&h.cbMu, &h.initialExternalMCPGrantsFn); initExtFn != nil && len(newCandIDs) > 0 {
+		initialExternalMCP = make(map[string]bool, len(newCandIDs))
+		for _, id := range newCandIDs {
+			if initExtFn(id) {
+				initialExternalMCP[id] = true
 			}
 		}
 	}
@@ -159,6 +168,12 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 			}
 			ep.state = ep.idleFallbackStateLocked()
 			h.externals[cand.ID] = ep
+			if !h.externalMCPGrantsInit[cand.ID] {
+				h.externalMCPGrantsInit[cand.ID] = true
+				if initialExternalMCP[cand.ID] && hasCapabilityGrant(cand.Manifest.Capabilities, pluginapi.CapMCPExternalManage) {
+					h.externalMCPGrants[cand.ID] = true
+				}
+			}
 			continue
 		}
 
@@ -191,6 +206,7 @@ func (h *Host) Refresh(_ context.Context) (Catalog, error) {
 
 	h.stopInstances(toCancels, toStop, toForceKill)
 	h.reconcileStewardAfterRefresh()
+	h.reconcileExternalMCPAfterRefresh()
 	h.notifyCatalogChanged()
 	if scheduleAutoStart {
 		go func() {

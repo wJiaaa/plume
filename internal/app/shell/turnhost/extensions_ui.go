@@ -268,7 +268,7 @@ func buildHubPluginsOps(
 	ops := buildPluginHubOps(s, th, mktDeps, notify)
 	if eager {
 		snap := loadSnap()
-		ops.Magpie, ops.Plugins = snap.magpieSum, snap.plugins
+		ops.Plugins = snap.plugins
 	}
 	if b != nil && b.MCP != nil {
 		ops.OnSavePluginVars = func(serverID string, vars []mcp.VarDraft) error {
@@ -287,7 +287,8 @@ func hubHasModalOpen(st *stateext.HubState) bool {
 		return false
 	}
 	return st.TrashTarget != nil || st.SkillEditor.Open || st.ServerEditor.Open ||
-		st.DeleteServerTarget != nil || st.LocalUpload.Open || st.StewardConfirmPluginID != ""
+		st.DeleteServerTarget != nil || st.LocalUpload.Open ||
+		st.StewardConfirmPluginID != "" || st.ExternalMCPConfirmPluginID != ""
 }
 
 // BuildExtensionsTopBar 在窗口顶行渲染 Electron 风格「插件市场」面包屑（轻量构建，不重复扫盘）。

@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"slices"
 	"strings"
 	"sync"
@@ -23,7 +22,6 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -32,7 +30,7 @@ func TestComposerClearInheritsProjectManagePreservesAttachmentsAndAsyncAbort(t *
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	dirA := t.TempDir()
 	dirB := t.TempDir()
 	projA := sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, dirA)
@@ -182,8 +180,8 @@ func TestComposerQueueOrderStoppedConsecutiveSteerAndResend(t *testing.T) {
 	var releaseOnce sync.Once
 	releaseAll := func() { releaseOnce.Do(func() { close(om.release) }) }
 	t.Cleanup(releaseAll)
-	h.app.NewModel = func(gateway magpie.Gateway, modelID string) agent.Model { return om }
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return om }
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	s1 := seedTestSession(t, h, "队列顺序会话", nil)
 	h.app.sessions.OpenSession(s1.ID)
@@ -254,7 +252,7 @@ func TestComposerQueueOrderStoppedConsecutiveSteerAndResend(t *testing.T) {
 	var release2Once sync.Once
 	release2 := func() { release2Once.Do(func() { close(om2.release) }) }
 	t.Cleanup(release2)
-	h.app.NewModel = func(gateway magpie.Gateway, modelID string) agent.Model { return om2 }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return om2 }
 
 	h.app.turns.SendFromComposer("待重发原始消息")
 	h.applyUntil("原始轮次启动", func() bool { return len(om2.promptsCopy()) == 1 })
@@ -340,7 +338,7 @@ func TestPopoutSessionWindowSlashCommands(t *testing.T) {
 	var releaseOnce sync.Once
 	releaseAll := func() { releaseOnce.Do(func() { close(om.release) }) }
 	t.Cleanup(releaseAll)
-	h.app.NewModel = func(gateway magpie.Gateway, modelID string) agent.Model { return om }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return om }
 
 	dirA := t.TempDir()
 	dirB := t.TempDir()
@@ -443,7 +441,7 @@ func TestPopoutSessionWindowSlashCommands(t *testing.T) {
 	}
 
 	// 3. 接上网关后：不可读命令失败保原稿；自定义命令展开发送；忙时支持 steer 与 ⌘+Enter 排队。
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	if os.Geteuid() != 0 {
 		brokenPath := writeTestCommandFile(t, cmdDirB, "broken.md", "secret")
 		if err := os.Chmod(brokenPath, 0o000); err != nil {

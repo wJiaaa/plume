@@ -6,7 +6,6 @@ import (
 	"image/color"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"slices"
 	"strings"
 	"testing"
@@ -26,7 +25,7 @@ import (
 
 func TestChatThinkingToolGroupAndApprovalInteractions(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	// 推理默认不画（对齐旧 Plume prefs.ts），这里要看思考块的交互，打开「显示思考过程」。
 	h.app.Prefs.ShowThinking = true
 	now := time.Now().UnixMilli()
@@ -209,7 +208,7 @@ func TestChatThinkingToolGroupAndApprovalInteractions(t *testing.T) {
 
 func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	now := time.Now().UnixMilli()
 
 	s := seedTestSession(t, h, "引文附件看图与恢复", []llm.Message{
@@ -348,7 +347,7 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 
 func TestChatPhase1MarkdownHooksTableAndLightboxZoomSave(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	projDir := t.TempDir()
 	goFile := filepath.Join(projDir, "demo.go")
 	_ = os.WriteFile(goFile, []byte("package demo\n\nfunc hello() {\n\tprintln(\"hi\")\n}\n"), 0o644)

@@ -49,6 +49,15 @@ func CheckAccess(caller CallerIdentity, cap pluginapi.Capability, action string,
 		if a := strings.ToLower(strings.TrimSpace(action)); a != "" && a != "list" {
 			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported engine.list action %q", action))
 		}
+	case pluginapi.CapProviderDefaultModel:
+		a := strings.ToLower(strings.TrimSpace(action))
+		if a != pluginapi.ProviderDefaultModelActionGet && a != pluginapi.ProviderDefaultModelActionSet {
+			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported provider.default_model action %q", action))
+		}
+	case pluginapi.CapMCPExternalManage:
+		if !caller.ExternalMCPGranted {
+			return pluginapi.NewError(pluginapi.CodePermissionDenied, "mcp.external_manage requires explicit user authorization")
+		}
 	case pluginapi.CapSessionsRead, pluginapi.CapSessionsWrite, pluginapi.CapSessionsSubsession, pluginapi.CapWorktree:
 		return checkSessionScopedAccess(cap, grant.Scope, action)
 	}
