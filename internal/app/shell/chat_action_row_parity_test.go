@@ -154,3 +154,85 @@ func findMainLastCopy(tt *ui.Tester, label string) (ui.Rect, bool) {
 	}
 	return best, found
 }
+
+// TestMainChatBottomGapMeasured 实测主对话在长消息流滚到底稳态下的净距（含常显操作行底边到输入框卡片顶边）。
+func TestMainChatBottomGapMeasured(t *testing.T) {
+	h := newHarness(t)
+	m := locales.In("zh-Hans")
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	base := h.now().Add(-20 * time.Minute)
+	var msgs []*state.ChatMessage
+	for i := range 24 {
+		mine := i%2 == 0
+		text := "这是一条用于撑满滚动区的长消息内容，确保滚到底时测得的是稳态真实净距。"
+		if i == 23 {
+			text = "最后一条回复，下面有常显操作行。"
+		}
+		msgs = append(msgs, &state.ChatMessage{
+			Id: i + 1, Seq: i, Mine: mine, Text: text, Done: true, CreatedAt: base.Add(time.Duration(i) * time.Second),
+		})
+	}
+	h.app.Sessions = []session.Summary{sess}
+	h.app.Views[sess.ID] = &state.SessionView{Id: sess.ID, Messages: msgs}
+	h.app.CommitActiveSession(sess.ID)
+	h.app.Signals.Notify()
+	for range 20 {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+	}
+	scroll := h.app.TranscriptViewportFor(h.app.ActivePane(), h.app.Views[sess.ID]).ScrollState
+	if scroll.MaxY() <= 0 {
+		t.Fatalf("长对话应撑出滚动区：maxY=%.2f", scroll.MaxY())
+	}
+	scroll.ScrollTo(0, scroll.MaxY())
+	for range 12 {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+	}
+	measure := func(label string) {
+		t.Helper()
+		cp := h.app.ActivePane()
+		dockH := cp.EnsureComposerDockH().Peek()
+		winH := float32(h.tester.Image().Bounds().Dy())
+		dockTop := winH - dockH
+		cardTop := cp.EnsureComposer().ComposerHandle.Bounds().Y
+		copyBtn, ok := findMainLastCopy(h.tester, m.CommonCopy())
+		if !ok {
+			t.Fatalf("%s 找不到最后一条复制按钮", label)
+		}
+		t.Logf("%s: copyBot=%.2f dockTop=%.2f cardTop=%.2f copy→dockTop=%.2f copy→cardTop=%.2f dockH=%.2f maxY=%.2f y=%.2f",
+			label, copyBtn.Y+copyBtn.H, dockTop, cardTop, dockTop-(copyBtn.Y+copyBtn.H), cardTop-(copyBtn.Y+copyBtn.H), dockH, scroll.MaxY(), scroll.Y())
+	}
+	measure("standard-1280x760")
+
+	// 窄窗
+	h.tester.Resize(520, 760)
+	for range 12 {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+	}
+	scroll.ScrollTo(0, scroll.MaxY())
+	for range 8 {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+	}
+	measure("narrow-520x760")
+
+	// 输入框换行变高
+	h.tester.Resize(1280, 760)
+	h.app.ActivePane().EnsureComposer().Input = "第一行\n第二行\n第三行\n第四行"
+	h.app.Signals.Notify()
+	for range 15 {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+	}
+	scroll.ScrollTo(0, scroll.MaxY())
+	for range 8 {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+	}
+	measure("multiline-input")
+}

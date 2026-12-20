@@ -26,6 +26,8 @@ const (
 	emptyPileSize    = 64
 	groupGap         = 18
 	continuedGap     = 7
+	// composerGap 对齐主对话长对话滚到底实测稳态净距（最后一条消息含操作行底边到输入框顶边 34px）。
+	composerGap = 34
 )
 
 type timeline struct {
@@ -115,7 +117,7 @@ func (t *timeline) build() {
 	ui.Column().Key("bots-tl-frame-"+c.gid).Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
 		layout.NativeScroll("bots-tl-"+c.gid, t.scroll, layout.NativeScrollOptions{ShowBarOnHover: true}, func() {
 			ui.Column().Key("bots-tl-outer-"+c.gid).Style(
-				s.Width(s.Fill), s.Align(s.Center), s.Padding(theme.Space20, theme.Space24, theme.Space12, theme.Space24),
+				s.Width(s.Fill), s.Align(s.Center), s.Padding(theme.Space20, theme.Space24, composerGap, theme.Space24),
 			).Children(func() {
 				ui.Column().Key("bots-tl-col-"+c.gid).Style(s.Width(s.Fill), s.MaxWidth(timelineMaxWidth)).Children(func() {
 					ui.Show(empty, t.buildEmpty)
