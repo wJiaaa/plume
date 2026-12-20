@@ -28,6 +28,8 @@ type askCardState struct {
 	customInput             ui.Element
 	scroll                  *ui.ScrollState
 	draft                   *askCardDraft
+	keyPress                *askKeycapPressState
+	reducedFn               func() bool
 	byFn                    func() string // 提问的拍档名（响应式）；为空时超时说法照旧
 }
 
@@ -81,6 +83,7 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 	collapsedSig := ui.NewSignal(collapsedPtr != nil && *collapsedPtr == reqID)
 	expiryReader := approvalExpirySignal(pa.ExpiresAt)
 	draft := a.host.askDraft(c, reqID, ap)
+	reducedMemo := ui.NewMemo(a.readEffectiveReduced)
 	st := &askCardState{
 		byFn: func() string {
 			if readSrc == nil {
@@ -89,8 +92,12 @@ func (a *view) buildAskUserCardFor(cp *state.ChatPane, pa *state.PendingApproval
 			return requestBy(readSrc())
 		},
 		selected: ui.NewSignalFunc(maps.Clone(draft.selected), maps.Equal), customOn: ui.NewSignal(draft.customOn),
-		customFocused: ui.NewSignal(false), customText: ui.NewSignal(draft.customText), focusTarget: ui.NewSignal(""), scroll: ui.NewScrollState(), draft: draft,
+		customFocused: ui.NewSignal(false), customText: ui.NewSignal(draft.customText), focusTarget: ui.NewSignal(""),
+		scroll: ui.NewScrollState(), draft: draft,
+		keyPress:  newAskKeycapPressState(c, len(ap.Options)),
+		reducedFn: reducedMemo.Get,
 	}
+	ui.OnCleanup(st.keyPress.dispose)
 	ui.Watch(st.customText.Get, func(v, _ string) { draft.customText = v })
 	isMulti := ap.SelectionMode == "multi"
 	submitAnswer := func() {
@@ -296,12 +303,12 @@ func (a *view) buildAskHeader(
 	})
 }
 
-func askChoiceAttr(p theme.Palette, selected bool) s.Attr {
+func askChoiceAttr(p theme.Palette, selected, reduced bool) s.Attr {
 	d := p.DarkMix
 	if selected {
 		return s.Of(
 			s.Radius(p.RBtn),
-			theme.HoverAttr(p.Animating),
+			theme.HoverAttr(p.Animating || reduced),
 			s.Background(p.Ink.Alpha(theme.Lerp(0.055, 0.10, d))),
 			s.BorderWidth(1),
 			s.BorderColor(p.Ink.Alpha(theme.Lerp(0.11, 0.17, d))),
@@ -309,50 +316,12 @@ func askChoiceAttr(p theme.Palette, selected bool) s.Attr {
 	}
 	return s.Of(
 		s.Radius(p.RBtn),
-		theme.HoverAttr(p.Animating),
+		theme.HoverAttr(p.Animating || reduced),
 		s.Background(s.Transparent),
 		s.BorderWidth(1),
 		s.BorderColor(s.Transparent),
 		s.Hover(s.Background(p.Ink.Alpha(theme.Lerp(0.035, 0.06, d)))),
 	)
-}
-
-func renderAskKeycap(pal ui.Reader[theme.Palette], digit string, isMulti bool, selected ui.Reader[bool], topMargin float32) {
-	showCheck := func() bool { return isMulti && selected.Get() }
-	attrs := []s.Attr{
-		s.Width(18), s.Height(18), s.Radius(5), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-		s.Dynamic(func() s.Attr {
-			cur, sel := pal.Get(), selected.Get()
-			if isMulti && sel {
-				return s.Of(s.Background(cur.Ink), s.BorderWidth(0))
-			}
-			bg := cur.Ink.Alpha(theme.Lerp(0.055, 0.10, cur.DarkMix))
-			if sel {
-				bg = cur.Ink.Alpha(theme.Lerp(0.12, 0.18, cur.DarkMix))
-			}
-			if isMulti {
-				return s.Of(s.Background(bg), s.BorderWidth(1), s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.11, 0.18, cur.DarkMix))))
-			}
-			return s.Background(bg)
-		}),
-	}
-	if topMargin > 0 {
-		attrs = append(attrs, s.Margin(topMargin, 0, 0, 0))
-	}
-	ui.Box().Style(attrs...).Children(func() {
-		ui.Show(showCheck, func() {
-			ui.Icon(icons.Check).Style(s.Width(11), s.Height(11), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })))
-		})
-		ui.Show(func() bool { return !showCheck() }, func() {
-			ui.Text(digit).Style(s.FontSize(11), s.FontWeight(theme.WeightMedium), s.FontFeatures("tnum"), s.SingleLine(true), s.TextColor(func() s.Color {
-				if cur := pal.Get(); selected.Get() {
-					return cur.Ink
-				} else {
-					return cur.InkMuted
-				}
-			}))
-		})
-	})
 }
 
 func (a *view) buildAskOptionRow(cp *state.ChatPane, reqID string, i int, o statewf.AskUserOption, isMulti bool, st *askCardState, pal ui.Reader[theme.Palette]) {
@@ -365,12 +334,15 @@ func (a *view) buildAskOptionRow(cp *state.ChatPane, reqID string, i int, o stat
 		Padding:  s.Padding(5, 7),
 		Selected: pickedMemo.Get,
 		ExtraStyle: []s.Attr{
-			s.Dynamic(func() s.Attr { return askChoiceAttr(pal.Get(), pickedMemo.Get()) }),
+			s.Dynamic(func() s.Attr { return askChoiceAttr(pal.Get(), pickedMemo.Get(), st.reducedFn()) }),
 		},
 		OnClick: func() { st.toggleOption(i, isMulti) },
 		Children: func(_ primitive.InteractiveState) {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(9), s.Align(s.Start)).Children(func() {
-				renderAskKeycap(pal, fmt.Sprintf("%d", i+1), isMulti, pickedMemo, 1)
+				renderAskKeycap(
+					paneScopedKey(cp, fmt.Sprintf("ask-key-%s-%d", reqID, i)),
+					pal, fmt.Sprintf("%d", i+1), isMulti, pickedMemo, st.keyPress.signal(i), st.reducedFn, 1,
+				)
 				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(1)).Children(func() {
 					ui.Text(o.Label).Style(s.FontSize(theme.FontControl), s.LineHeight(1.4), s.TextColor(palInk(pal)), s.Dynamic(func() s.Attr {
 						if pickedMemo.Get() {
@@ -393,9 +365,13 @@ func (a *view) buildAskOptionRow(cp *state.ChatPane, reqID string, i int, o stat
 					})
 				}
 				if !isMulti {
-					ui.Show(pickedMemo, func() {
-						ui.Box().Style(s.Margin(3, 2, 0, 0), s.NoShrink(true)).Children(func() {
-							ui.Icon(icons.Check).Style(s.Width(13), s.Height(13), s.TextColor(palMuted(pal)))
+					// 固定右侧对勾槽位，避免选中时挤窄选项文字导致长说明换行。
+					ui.Box().Style(s.Width(13), s.Height(13), s.Margin(3, 2, 0, 0), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						ui.Show(pickedMemo, func() {
+							renderAskCheckEnter(
+								paneScopedKey(cp, fmt.Sprintf("ask-check-%s-%d", reqID, i)),
+								13, palMuted(pal), st.reducedFn,
+							)
 						})
 					})
 				}
@@ -412,7 +388,7 @@ func (a *view) buildAskCustomRow(cp *state.ChatPane, reqID string, optCount int,
 	ui.OnCleanup(func() { st.customFocused.Set(false) })
 	ui.Box().Style(s.Width(s.Fill), s.Padding(0, 8, 0, 8)).Children(func() {
 		ui.Row().Key(paneScopedKey(cp, "ask-custom-"+reqID)).Style(
-			s.Width(s.Fill), s.Padding(5, 7), s.Gap(9), s.Align(s.Center), s.Dynamic(func() s.Attr { return askChoiceAttr(pal.Get(), st.customOn.Get()) }),
+			s.Width(s.Fill), s.Padding(5, 7), s.Gap(9), s.Align(s.Center), s.Dynamic(func() s.Attr { return askChoiceAttr(pal.Get(), st.customOn.Get(), st.reducedFn()) }),
 		).Children(func() {
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:        paneScopedKey(cp, "ask-other-lbl-"+reqID),
@@ -422,7 +398,10 @@ func (a *view) buildAskCustomRow(cp *state.ChatPane, reqID string, optCount int,
 				OnClick:    func() { st.selectCustom(isMulti, true) },
 				Children: func(_ primitive.InteractiveState) {
 					ui.Row().Style(s.Gap(9), s.Align(s.Center)).Children(func() {
-						renderAskKeycap(pal, digit, isMulti, st.customOn, 0)
+						renderAskKeycap(
+							paneScopedKey(cp, fmt.Sprintf("ask-key-%s-custom", reqID)),
+							pal, digit, isMulti, st.customOn, st.keyPress.signal(optCount), st.reducedFn, 0,
+						)
 						ui.Text(func() string { return readMsgs().AskUserOtherLabel() }).Style(s.FontSize(theme.FontControl), s.SingleLine(true), s.Dynamic(func() s.Attr {
 							cur := pal.Get()
 							if st.customOn.Get() {
@@ -598,14 +577,19 @@ func (a *view) registerAskCardShortcuts(reqID string, ap *statewf.AskUserPayload
 		i := idx
 		ui.Shortcut(0, keys[i], func() {
 			if i < len(ap.Options) {
+				st.keyPress.press(i, a.app.ReduceMotion())
 				st.toggleOption(i, isMulti)
 			} else if ap.AllowCustomInput && i == len(ap.Options) {
+				st.keyPress.press(len(ap.Options), a.app.ReduceMotion())
 				st.selectCustom(isMulti, false)
 			}
 		})
 	}
 	if ap.AllowCustomInput {
-		ui.Shortcut(0, ui.Key0, func() { st.selectCustom(isMulti, false) })
+		ui.Shortcut(0, ui.Key0, func() {
+			st.keyPress.press(len(ap.Options), a.app.ReduceMotion())
+			st.selectCustom(isMulti, false)
+		})
 	}
 	ui.Shortcut(0, ui.KeyEscape, func() {
 		if a.host.ResolveAskUser != nil {
