@@ -307,3 +307,98 @@ func TestGroupTimelineFollowsUntilUserScrollsUp(t *testing.T) {
 	}
 	e.assertClean()
 }
+
+func TestGroupTimelineConsecutiveRepliesMerge(t *testing.T) {
+	const (
+		gid  = "g000000000001"
+		botA = "b000000000001"
+		botB = "b000000000002"
+	)
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "攻关小组", botA, botB))
+	at := testNow.Add(-10 * time.Minute).UnixMilli()
+	gf.msgs[gid] = []groupMessage{
+		{Seq: 1, Author: authorUser, Text: "按顺序汇报", At: at},
+		{Seq: 2, Author: botA, Text: "A-1", At: at + 1000, Round: 1, ReplyTo: 1, By: authorUser},
+		{Seq: 3, Author: authorSystem, Notice: "unknown_hidden", At: at + 1500},
+		{Seq: 4, Author: botA, Text: "A-2", At: at + 2000, Round: 1, ReplyTo: 1, By: authorUser},
+		{Seq: 5, Author: botB, Text: "B-1", At: at + 3000, Round: 1, ReplyTo: 1, By: authorUser},
+		{Seq: 6, Author: botA, Text: "A-3", At: at + 4000, Round: 1, ReplyTo: 1, By: authorUser, Status: jobFailed, Reason: failError, Error: "网络中断"},
+		{Seq: 7, Author: botA, Text: "A-4-retry-ok", At: at + 5000, Round: 1, ReplyTo: 1, By: authorUser},
+		{Seq: 8, Author: authorSystem, Notice: noticeProjectAdded, Project: "/work/proj", At: at + 5500},
+		{Seq: 9, Author: botA, Text: "A-5-after-notice", At: at + 6000, Round: 2, ReplyTo: 1, By: authorUser},
+		{Seq: 10, Author: authorUser, Text: "再说一句", At: at + 7000},
+		{Seq: 11, Author: botA, Text: "A-6-after-user", At: at + 8000, Round: 3, ReplyTo: 10, By: authorUser},
+	}
+	gf.rounds[gid] = []replyRound{{Seq: 3, Goal: "再说一句", At: at + 7000, Jobs: []replyJob{
+		{ID: 10, Round: 3, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobRunning, StartedAt: at + 9000},
+		{ID: 11, Round: 3, BotID: botB, SessionID: "gs-b", By: authorUser, State: jobRunning, StartedAt: at + 9500},
+	}}}
+	bridge.groups = gf
+	host.setLive("gs-a", memberLive{Running: true, Text: "A-live", AwaitingApproval: true})
+	host.setLive("gs-b", memberLive{Running: true, Text: "B-live", Activity: "正在检查"})
+	e, _ := newHostedEnv(t, bridge, host)
+	e.click("攻关小组")
+	e.settle()
+
+	// 只统计消息流（用户首条消息之后）里的名字，排除左栏侧边栏。
+	allTexts := e.tt.Texts()
+	start := slices.Index(allTexts, "md:按顺序汇报")
+	if start < 0 {
+		t.Fatalf("找不到消息流起点，texts=%q", allTexts)
+	}
+	tlTexts := allTexts[start:]
+	countText := func(want string) int {
+		n := 0
+		for _, txt := range tlTexts {
+			if txt == want {
+				n++
+			}
+		}
+		return n
+	}
+	// A 应该只在这 4 组开头显示名字：A-1(2)、A-3(6)、A-5(9)、A-6(11)。
+	// A-2(4，跳过不可见系统消息合并)、A-4(7，紧随失败说明合并)、A-live(10，紧随 A-6 合并) 均不重复显示名字。
+	nameA := twoBots()[0].Name
+	nameB := twoBots()[1].Name
+	if got := countText(nameA); got != 4 {
+		t.Fatalf("拍档 A 的名字应只显示 4 次，实际 %d，tlTexts=%q", got, tlTexts)
+	}
+	// B 有 B-1(5) 和运行中 B-live(11)，共 2 次。
+	if got := countText(nameB); got != 2 {
+		t.Fatalf("拍档 B 的名字应显示 2 次，实际 %d，tlTexts=%q", got, tlTexts)
+	}
+	// A-live 是运行中续条，仍保留「等你确认」按钮。
+	if !e.tt.HasText(locales.In("zh-Hans").BotsStatusAwaiting()) {
+		t.Fatalf("运行中续条仍应保留「等你确认」，texts=%q", e.tt.Texts())
+	}
+	// 失败卡已被紧随的 A-4 重试成功替代，不应再显示「重试」按钮。
+	if e.tt.HasText(locales.In("zh-Hans").CommonRetry()) {
+		t.Fatalf("紧随重试成功后原失败卡不应再显示重试按钮，texts=%q", e.tt.Texts())
+	}
+	// 续条与首条正文左边对齐，且同人间距小于异人间距。
+	mustFind := func(s string) ui.Rect {
+		r, ok := e.tt.Find(s)
+		if !ok {
+			t.Fatalf("找不到 %q，texts=%q", s, e.tt.Texts())
+		}
+		return r
+	}
+	a1 := mustFind("md:A-1")
+	a2 := mustFind("md:A-2")
+	b1 := mustFind("md:B-1")
+	a6 := mustFind("md:A-6-after-user")
+	aLive := mustFind("md:A-live")
+	if a2.X != a1.X || b1.X != a1.X || aLive.X != a6.X {
+		t.Fatalf("正文左边未对齐：a1.X=%.1f a2.X=%.1f b1.X=%.1f a6.X=%.1f aLive.X=%.1f", a1.X, a2.X, b1.X, a6.X, aLive.X)
+	}
+	sameGap := a2.Y - (a1.Y + a1.H)
+	diffGap := b1.Y - (a2.Y + a2.H)
+	if sameGap < 6 || sameGap > 8 {
+		t.Fatalf("同人连续消息间距应在 6–8px，实际 %.1fpx", sameGap)
+	}
+	if diffGap <= sameGap+6 {
+		t.Fatalf("不同人之间间距应明显大于同人间距：same=%.1f diff=%.1f", sameGap, diffGap)
+	}
+	e.assertClean()
+}

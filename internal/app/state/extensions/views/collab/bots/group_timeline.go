@@ -5,7 +5,6 @@ package bots
 
 import (
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +25,8 @@ const (
 	timelineMaxWidth = 780
 	followSlack      = 48
 	emptyPileSize    = 64
+	groupGap         = 18
+	continuedGap     = 7
 )
 
 type timeline struct {
@@ -65,15 +66,6 @@ func (c *groupConv) jobSession(id int64) string {
 		}
 	}
 	return ""
-}
-
-// message 按序号取一条消息；消息写入后不再变化，取到的快照可以直接用于构建。
-func (c *groupConv) message(seq int64) (groupMessage, bool) {
-	i := sort.Search(len(c.msgs), func(i int) bool { return c.msgs[i].Seq >= seq })
-	if i < len(c.msgs) && c.msgs[i].Seq == seq {
-		return c.msgs[i], true
-	}
-	return groupMessage{}, false
 }
 
 // latestJobs 返回所有轮次里处于 state 的回复，按排队先后。
@@ -126,7 +118,7 @@ func (t *timeline) build() {
 			ui.Column().Key("bots-tl-outer-"+c.gid).Style(
 				s.Width(s.Fill), s.Align(s.Center), s.Padding(theme.Space20, theme.Space24, theme.Space12, theme.Space24),
 			).Children(func() {
-				ui.Column().Key("bots-tl-col-"+c.gid).Style(s.Width(s.Fill), s.MaxWidth(timelineMaxWidth), s.Gap(18)).Children(func() {
+				ui.Column().Key("bots-tl-col-"+c.gid).Style(s.Width(s.Fill), s.MaxWidth(timelineMaxWidth)).Children(func() {
 					ui.Show(empty, t.buildEmpty)
 					ui.For(seqs, func(seq int64) int64 { return seq }, t.buildMessage)
 					ui.For(running, func(j replyJob) int64 { return j.ID }, t.buildLive)
@@ -232,7 +224,9 @@ func (t *timeline) buildNotice(m groupMessage) {
 	default:
 		return
 	}
-	ui.Column().Key(key).Style(s.Width(s.Fill), s.Align(s.Center), s.GapY(theme.Space8), s.Padding(theme.Space4, 0)).Children(func() {
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Align(s.Center), s.GapY(theme.Space8), s.Dynamic(func() s.Attr {
+		return s.Padding(t.c.msgTopGap(m.Seq)+theme.Space4, 0, theme.Space4, 0)
+	})).Children(func() {
 		ui.Text(text).Style(
 			s.FontSize(theme.FontLabel), s.TextAlign(s.Center),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
@@ -258,7 +252,9 @@ func (t *timeline) buildNotice(m groupMessage) {
 func (t *timeline) buildUserBubble(m groupMessage) {
 	r := theme.Reader()
 	key := t.msgKey(m.Seq)
-	ui.Row().Key(key).Style(s.Width(s.Fill), s.Justify(s.End), s.Padding(0, 0, 0, 64)).Children(func() {
+	ui.Row().Key(key).Style(s.Width(s.Fill), s.Justify(s.End), s.Dynamic(func() s.Attr {
+		return s.Padding(t.c.msgTopGap(m.Seq), 0, 0, 64)
+	})).Children(func() {
 		ui.Column().Key(key+"-col").Style(s.MinWidth(0), s.Align(s.End), s.GapY(6)).Children(func() {
 			// 附件与主对话一样在气泡上方：图片是能点开看大图的缩略图，其它文件是能点开预览的芯片。
 			if len(m.Attachments) > 0 && t.p.deps.Attachments != nil {
@@ -283,12 +279,13 @@ func (t *timeline) msgKey(seq int64) string {
 	return "bots-msg-" + t.c.gid + "-" + itoa(seq)
 }
 
-// buildReply 渲染成员回复：头像、名字、接力来源与时间，正文 Markdown；悬停时出现「回复」「复制」。
+// buildReply 渲染成员回复：首条显示头像、名字、项目名与时间，同一拍档相邻续条省去头部并与首条正文左对齐。
 func (t *timeline) buildReply(m groupMessage) {
 	r := theme.Reader()
 	ws := t.p.ws
 	key := t.msgKey(m.Seq)
 	hovered := ui.NewSignal(false)
+	continued := ui.NewMemo(func() bool { return t.c.isContinuedMsg(m.Seq) })
 	bot := func() botRecord { return ws.readRecord(m.Author) }
 	name := func() string {
 		if n := bot().Name; n != "" {
@@ -296,38 +293,54 @@ func (t *timeline) buildReply(m groupMessage) {
 		}
 		return locales.BotsFormerMember()
 	}
-	ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start)).Children(func() {
-		buildAvatar(key+"-av", t.p.deps, func() string { return bot().Avatar }, replyAvatarSize)
+	jobFn := func() replyJob {
+		_ = t.c.rev.Get()
+		return replyJob{BotID: m.Author, SessionID: t.c.replySession(m.Seq), Project: m.Project}
+	}
+	ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
+		return s.Padding(t.c.msgTopGap(m.Seq), 0, 0, 0)
+	})).Children(func() {
+		ui.Box().Style(s.Width(replyAvatarSize), s.NoShrink(true)).Children(func() {
+			ui.Show(func() bool { return !continued.Get() }, func() {
+				buildAvatar(key+"-av", t.p.deps, func() string { return bot().Avatar }, replyAvatarSize)
+			})
+		})
 		ui.Column().Key(key+"-body").Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.MinHeight(22)).Children(func() {
-				ui.Text(name).Style(
-					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-				)
-				if m.Project != "" {
-					ui.Text(func() string { return "· " + ws.projectName(t.c.gid, m.Project) }).Key(key+"-project").Style(
-						s.FontSize(theme.FontLabel), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+			ui.Show(func() bool { return !continued.Get() }, func() {
+				ui.Row().Key(key+"-head").Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.MinHeight(22)).Children(func() {
+					ui.Text(name).Style(
+						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 					)
-				}
-				if m.By != "" && m.By != authorUser {
-					ui.Text(func() string { return locales.BotsRelayFrom(ws.botName(m.By)) }).Style(
-						s.FontSize(theme.FontLabel), s.SingleLine(true),
+					if m.Project != "" {
+						ui.Text(func() string { return "· " + ws.projectName(t.c.gid, m.Project) }).Key(key+"-project").Style(
+							s.FontSize(theme.FontLabel), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+						)
+					}
+					if m.By != "" && m.By != authorUser {
+						ui.Text(func() string { return locales.BotsRelayFrom(ws.botName(m.By)) }).Style(
+							s.FontSize(theme.FontLabel), s.SingleLine(true),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+						)
+					}
+					ui.Text(formatClock(m.At)).Style(
+						s.FontSize(theme.FontLabel), s.SingleLine(true), s.FontFeatures("tnum"),
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 					)
-				}
-				ui.Text(formatClock(m.At)).Style(
-					s.FontSize(theme.FontLabel), s.SingleLine(true), s.FontFeatures("tnum"),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-				)
-				ui.Box().Style(s.Grow(1))
-				if m.Text != "" {
-					t.buildReplyActions(key, name, m.Text, hovered, func() replyJob {
-						_ = t.c.rev.Get()
-						return replyJob{BotID: m.Author, SessionID: t.c.replySession(m.Seq), Project: m.Project}
-					})
-				}
+					ui.Box().Style(s.Grow(1))
+					if m.Text != "" {
+						t.buildReplyActions(key, name, m.Text, hovered, jobFn)
+					}
+				})
 			})
+			if m.Text != "" {
+				ui.Show(continued.Get, func() {
+					ui.Box().Style(s.Position(s.Absolute), s.Right(0), s.Top(0), s.ZIndex(2)).Children(func() {
+						t.buildReplyActions(key, name, m.Text, hovered, jobFn)
+					})
+				})
+			}
 			// 回复完也照主对话列出这一轮调过的工具，按这次回复的起止时间认出成员会话里对应的那一轮。回复和回复进度分两次读到，
 			// 写出它的会话可能晚一步才认得出，所以随群状态重新认。
 			if tools := t.p.deps.TurnTools; tools != nil && m.StartedAt > 0 {
@@ -500,14 +513,27 @@ func (t *timeline) buildLive(j replyJob) {
 	})
 	live := func() memberLive { return deps.live(sid.Get()) }
 	hovered := ui.NewSignal(false)
-	ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start)).Children(func() {
-		buildAvatar(key+"-av", deps, func() string { return ws.readRecord(j.BotID).Avatar }, replyAvatarSize)
-		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
+	continued := ui.NewMemo(func() bool {
+		cont, _ := t.c.jobContinuation(j.ID, j.BotID)
+		return cont
+	})
+	ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
+		_, gap := t.c.jobContinuation(j.ID, j.BotID)
+		return s.Padding(gap, 0, 0, 0)
+	})).Children(func() {
+		ui.Box().Style(s.Width(replyAvatarSize), s.NoShrink(true)).Children(func() {
+			ui.Show(func() bool { return !continued.Get() }, func() {
+				buildAvatar(key+"-av", deps, func() string { return ws.readRecord(j.BotID).Avatar }, replyAvatarSize)
+			})
+		})
+		ui.Column().Key(key+"-body").Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.MinHeight(22)).Children(func() {
-				ui.Text(func() string { return ws.botName(j.BotID) }).Style(
-					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-				)
+				ui.Show(func() bool { return !continued.Get() }, func() {
+					ui.Text(func() string { return ws.botName(j.BotID) }).Style(
+						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					)
+				})
 				// 「等你确认」把输入框上方的请求卡换成这位拍档的那条并聚焦过去，就地批准，不用去右侧面板。
 				ui.Show(func() bool { return live().AwaitingApproval }, func() {
 					action.Button(action.ButtonSpec{
@@ -557,7 +583,7 @@ func (t *timeline) buildLive(j replyJob) {
 func (t *timeline) buildQueued(names func() string) {
 	r := theme.Reader()
 	ui.Text(func() string { return locales.BotsQueued(names()) }).Key("bots-tl-queued-"+t.c.gid).Style(
-		s.FontSize(theme.FontCaption), s.Padding(0, 0, 0, replyAvatarSize+theme.Space10),
+		s.FontSize(theme.FontCaption), s.Padding(groupGap, 0, 0, replyAvatarSize+theme.Space10),
 		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 	)
 }

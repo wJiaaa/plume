@@ -5,6 +5,7 @@ package bots
 import (
 	"encoding/json"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -397,6 +398,86 @@ func (ws *botsWorkspace) canRetry(c *groupConv, m groupMessage) bool {
 		}
 	}
 	return true
+}
+
+// message 按序号取一条消息；消息写入后不再变化，取到的快照可以直接用于构建。
+func (c *groupConv) message(seq int64) (groupMessage, bool) {
+	i := sort.Search(len(c.msgs), func(i int) bool { return c.msgs[i].Seq >= seq })
+	if i < len(c.msgs) && c.msgs[i].Seq == seq {
+		return c.msgs[i], true
+	}
+	return groupMessage{}, false
+}
+
+// visibleMsg 报告消息是否会在群时间线中真正渲染（不可见的系统消息不打断相邻拍档的合并）。
+func visibleMsg(m groupMessage) bool {
+	return m.Author != authorSystem || m.Notice == noticeProjectAdded || m.Notice == noticeProjectSuggest
+}
+
+func (c *groupConv) prevVisibleMsg(seq int64) (groupMessage, bool) {
+	i := sort.Search(len(c.msgs), func(i int) bool { return c.msgs[i].Seq >= seq })
+	for j := i - 1; j >= 0; j-- {
+		if visibleMsg(c.msgs[j]) {
+			return c.msgs[j], true
+		}
+	}
+	return groupMessage{}, false
+}
+
+func (c *groupConv) lastVisibleMsg() (groupMessage, bool) {
+	for j := len(c.msgs) - 1; j >= 0; j-- {
+		if visibleMsg(c.msgs[j]) {
+			return c.msgs[j], true
+		}
+	}
+	return groupMessage{}, false
+}
+
+// isContinuedMsg 判断历史拍档回复是否与上一条可见消息同属一位拍档且中间没有用户、其他拍档或可见系统提示。
+func (c *groupConv) isContinuedMsg(seq int64) bool {
+	_ = c.rev.Get()
+	m, ok := c.message(seq)
+	if !ok || m.Author == authorUser || m.Author == authorSystem {
+		return false
+	}
+	prev, hasPrev := c.prevVisibleMsg(seq)
+	return hasPrev && prev.Author == m.Author
+}
+
+// msgTopGap 返回消息上间距：首条为 0，同一拍档连续消息为 continuedGap，其余切换分组为 groupGap。
+func (c *groupConv) msgTopGap(seq int64) float32 {
+	_ = c.rev.Get()
+	if _, hasPrev := c.prevVisibleMsg(seq); !hasPrev {
+		return 0
+	}
+	if c.isContinuedMsg(seq) {
+		return continuedGap
+	}
+	return groupGap
+}
+
+// jobContinuation 计算运行中回复是否为续条及对应的上间距。
+func (c *groupConv) jobContinuation(jobID int64, botID string) (continued bool, topGap float32) {
+	_ = c.rev.Get()
+	running := c.latestJobs(jobRunning)
+	idx := slices.IndexFunc(running, func(j replyJob) bool { return j.ID == jobID })
+	if idx < 0 {
+		return false, groupGap
+	}
+	if idx == 0 {
+		last, hasPrev := c.lastVisibleMsg()
+		if !hasPrev {
+			return false, 0
+		}
+		if last.Author == botID {
+			return true, continuedGap
+		}
+		return false, groupGap
+	}
+	if running[idx-1].BotID == botID {
+		return true, continuedGap
+	}
+	return false, groupGap
 }
 
 // superseded 报告这条失败的回复后来又回过一次（重试过）：之后有同一成员对同一条消息的回复。
