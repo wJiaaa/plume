@@ -338,6 +338,7 @@ func TestGroupTimelineConsecutiveRepliesMerge(t *testing.T) {
 	host.setLive("gs-a", memberLive{Running: true, Text: "A-live", AwaitingApproval: true})
 	host.setLive("gs-b", memberLive{Running: true, Text: "B-live", Activity: "正在检查"})
 	e, _ := newHostedEnv(t, bridge, host)
+	e.tt.Resize(1100, 1400)
 	e.click("攻关小组")
 	e.settle()
 
@@ -392,13 +393,209 @@ func TestGroupTimelineConsecutiveRepliesMerge(t *testing.T) {
 	if a2.X != a1.X || b1.X != a1.X || aLive.X != a6.X {
 		t.Fatalf("正文左边未对齐：a1.X=%.1f a2.X=%.1f b1.X=%.1f a6.X=%.1f aLive.X=%.1f", a1.X, a2.X, b1.X, a6.X, aLive.X)
 	}
-	sameGap := a2.Y - (a1.Y + a1.H)
-	diffGap := b1.Y - (a2.Y + a2.H)
-	if sameGap < 6 || sameGap > 8 {
-		t.Fatalf("同人连续消息间距应在 6–8px，实际 %.1fpx", sameGap)
+	// 从上一条消息操作行底边量到下一条正文顶边（排除每条自带的 4px gap + 30px 操作行）。
+	copyAfter := func(top, limit float32, label string) ui.Rect {
+		for _, info := range e.tt.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == locales.In("zh-Hans").CommonCopy() && info.Bounds.Y >= top && info.Bounds.Y < limit {
+				return info.Bounds
+			}
+		}
+		t.Fatalf("找不到 %s 的复制按钮（范围 %.1f..%.1f）", label, top, limit)
+		return ui.Rect{}
 	}
-	if diffGap <= sameGap+6 {
-		t.Fatalf("不同人之间间距应明显大于同人间距：same=%.1f diff=%.1f", sameGap, diffGap)
+	a1Copy := copyAfter(a1.Y+a1.H, a2.Y, "A-1")
+	a2Copy := copyAfter(a2.Y+a2.H, b1.Y, "A-2")
+	sameGap := a2.Y - (a1Copy.Y + a1Copy.H)
+	diffGap := b1.Y - (a2Copy.Y + a2Copy.H)
+	if sameGap < 6 || sameGap > 8 {
+		t.Fatalf("同人连续消息间距（操作行底→下条正文顶）应在 6–8px，实际 %.1fpx (a1=%+v copy=%+v a2=%+v)", sameGap, a1, a1Copy, a2)
+	}
+	// 不同人之间多了新组首条的头部行（22px minHeight + 4px gap），即 18 + 26 = 44px。
+	if diffGap < 43 || diffGap > 45 {
+		t.Fatalf("不同人之间间距（含 22px 头部行与 4px 间距）应在 44px 左右，实际 %.1fpx (a2=%+v copy=%+v b1=%+v)", diffGap, a2, a2Copy, b1)
+	}
+	e.assertClean()
+}
+
+// TestGroupTimelineActionRows 验收群聊操作行：拍档回复下方靠左（复制、查看过程、@ 这位拍档），
+// 运行中查看过程在正文下方，最新一条常显、旧的悬停淡入（减少动效首帧切换），用户纯附件消息也有时间和复制且无分叉/编辑/撤回。
+func TestGroupTimelineActionRows(t *testing.T) {
+	const (
+		gid  = "g000000000001"
+		botA = "b000000000001"
+		botB = "b000000000002"
+	)
+	m := locales.In("zh-Hans")
+	prevNow := nowFunc
+	nowFunc = func() time.Time { return testNow }
+	t.Cleanup(func() { nowFunc = prevNow })
+
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "攻关小组", botA, botB))
+	at := testNow.Add(-5 * time.Minute).UnixMilli()
+	gf.msgs[gid] = []groupMessage{
+		{Seq: 1, Author: authorUser, Attachments: []string{"/work/截图.png"}, At: at},
+		{Seq: 2, Author: botA, Text: "OLD-REPLY", At: at + 1000, Round: 1, ReplyTo: 1, By: authorUser},
+		{Seq: 3, Author: botB, Text: "LATEST-REPLY", At: at + 2000, Round: 1, ReplyTo: 1, By: authorUser},
+	}
+	gf.rounds[gid] = []replyRound{{Seq: 1, Goal: "", At: at, Jobs: []replyJob{
+		{ID: 1, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobDone, StartedAt: at, EndedAt: at + 1000, ReplySeq: 2},
+		{ID: 2, Round: 1, BotID: botB, SessionID: "gs-b", By: authorUser, State: jobDone, StartedAt: at + 1000, EndedAt: at + 2000, ReplySeq: 3},
+	}}}
+	bridge.groups = gf
+
+	reduced := ui.NewSignal(false)
+	cache := pluginsurface.NewMemoryViewCache()
+	e := &botsEnv{t: t, bridge: bridge, host: host, shown: ui.NewSignal(true), dark: ui.NewSignal(false)}
+	sideView := e.view("bots-sidebar", "ext:plume.bots:bots-sidebar", cache)
+	pageView := e.view("bots", "ext:plume.bots:bots", cache)
+	native := host.native()
+	native.Markdown = func(spec pluginsurface.MarkdownSpec) {
+		ui.Text(func() string { return "md:" + spec.Text }).Key(spec.Key)
+	}
+	native.Attachments = func(key string, paths []string) {
+		ui.Text("att:" + paths[0]).Key(key)
+	}
+	e.tt = ui.NewTester(func() {
+		theme.Bind(theme.NewResolver(func() theme.Target {
+			return theme.Target{Dark: false, Accent: theme.AccentBlue, Contrast: 0.6, Reduced: reduced.Get()}
+		}))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Style(s.Width(260), s.Height(s.Fill), s.NoShrink(true)).Children(func() {
+				BuildSidebar(sideView, native)
+			})
+			ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
+				BuildPage(pageView, native)
+			})
+		})
+	}, 1100, 760)
+	e.tt.SetLocale("zh-Hans")
+	t.Cleanup(e.tt.Close)
+	e.settle()
+	e.click("攻关小组")
+	e.settle()
+
+	// 1. 不加分叉、编辑、撤回。
+	for _, forbidden := range []string{m.ChatForkHere(), m.ChatEditResendLabel(), m.ChatRevertEditLabel()} {
+		if e.tt.HasText(forbidden) {
+			t.Fatalf("群聊不应包含 %q", forbidden)
+		}
+	}
+	// 2. 拍档操作行顺序：复制、查看过程、@ 这位拍档；尺寸 30×30；最新一条常显在正文下方。
+	latestMd, ok := e.tt.Find("md:LATEST-REPLY")
+	if !ok {
+		t.Fatal("missing LATEST-REPLY")
+	}
+	lastBtnY := func(label string) ui.Rect {
+		var best ui.Rect
+		for _, info := range e.tt.AccessAll() {
+			if info.Role == ui.RoleButton && info.Name == label && info.Bounds.Y >= best.Y {
+				best = info.Bounds
+			}
+		}
+		return best
+	}
+	cRect := lastBtnY(m.CommonCopy())
+	dRect := lastBtnY(m.BotsViewProcess())
+	rRect := lastBtnY(m.BotsReplyTo())
+	if cRect.W != 30 || cRect.H != 30 || dRect.W != 30 || rRect.W != 30 {
+		t.Fatalf("操作按钮应为 30×30：copy=%+v details=%+v reply=%+v", cRect, dRect, rRect)
+	}
+	if !(cRect.Y >= latestMd.Y+latestMd.H && cRect.X < dRect.X && dRect.X < rRect.X) {
+		t.Fatalf("最新回复操作行应在正文下方且顺序为 复制→查看过程→@：md=%+v copy=%+v details=%+v reply=%+v", latestMd, cRect, dRect, rRect)
+	}
+	if cRect.X != latestMd.X-8 {
+		t.Fatalf("操作行应相对正文左移 8px：copy.X=%.1f md.X=%.1f", cRect.X, latestMd.X)
+	}
+
+	// 3. 旧回复默认不可见，悬停时透明度单调淡入，下方正文 Y 恒定。
+	oldMd, _ := e.tt.Find("md:OLD-REPLY")
+	var oldCopy ui.Rect
+	for _, info := range e.tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == m.CommonCopy() && info.Bounds.Y > oldMd.Y && info.Bounds.Y < latestMd.Y {
+			oldCopy = info.Bounds
+		}
+	}
+	if oldCopy.W == 0 {
+		t.Fatal("找不到旧回复的复制按钮位置")
+	}
+	// 简易本地色差统计避免依赖 shell 包辅助。
+	imgInk := func(rect ui.Rect) int {
+		img := e.tt.Image()
+		ref := img.At(int(rect.X-12), int(rect.Y+rect.H/2))
+		rr, rg, rb, _ := ref.RGBA()
+		absInt := func(v int) int {
+			if v < 0 {
+				return -v
+			}
+			return v
+		}
+		n := 0
+		for y := int(rect.Y); y < int(rect.Y+rect.H); y++ {
+			for x := int(rect.X); x < int(rect.X+rect.W); x++ {
+				cr, cg, cb, _ := img.At(x, y).RGBA()
+				n += max(absInt(int(cr>>8)-int(rr>>8)), absInt(int(cg>>8)-int(rg>>8)), absInt(int(cb>>8)-int(rb>>8)))
+			}
+		}
+		return n
+	}
+	if ink := imgInk(oldCopy); ink != 0 {
+		t.Fatalf("旧回复默认应隐藏操作行，ink=%d", ink)
+	}
+	e.tt.MoveTo(oldMd.Center())
+	prev := 0
+	for range 10 {
+		e.tt.Advance(16 * time.Millisecond)
+		e.tt.Frame()
+		ink := imgInk(oldCopy)
+		if ink < prev {
+			t.Fatalf("悬停旧回复透明度应单调上升：%d→%d", prev, ink)
+		}
+		if cur, _ := e.tt.Find("md:LATEST-REPLY"); cur.Y != latestMd.Y {
+			t.Fatalf("悬停淡入期间下方正文不应挪动：%.1f→%.1f", latestMd.Y, cur.Y)
+		}
+		prev = ink
+	}
+	if prev == 0 {
+		t.Fatal("悬停旧回复后操作行应可见")
+	}
+
+	// 4. 减少动效时移出鼠标首帧即隐藏。
+	reduced.Set(true)
+	e.tt.MoveTo(ui.Point{X: 10, Y: 10})
+	e.tt.Frame()
+	if ink := imgInk(oldCopy); ink != 0 {
+		t.Fatalf("减少动效移出首帧应立即隐藏，ink=%d", ink)
+	}
+
+	// 5. 用户纯附件消息：左侧空白区不误触发悬停，悬停附件出现时间和复制，点击复制得到附件名。
+	attRect, ok := e.tt.Find("att:/work/截图.png")
+	if !ok {
+		t.Fatal("找不到纯附件节点")
+	}
+	var userCopy ui.Rect
+	for _, info := range e.tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == m.CommonCopy() && info.Bounds.Y > attRect.Y && info.Bounds.Y < oldMd.Y {
+			userCopy = info.Bounds
+		}
+	}
+	if userCopy.W == 0 {
+		t.Fatal("纯附件用户消息下方应有复制按钮")
+	}
+	e.tt.MoveTo(ui.Point{X: attRect.X - 180, Y: attRect.Y + 4})
+	e.tt.Frame()
+	if ink := imgInk(userCopy); ink != 0 {
+		t.Fatalf("纯附件消息左侧空白区不应触发操作行，ink=%d", ink)
+	}
+	e.tt.MoveTo(attRect.Center())
+	e.tt.Frame()
+	if ink := imgInk(userCopy); ink == 0 {
+		t.Fatal("悬停纯附件消息时应显示操作行")
+	}
+	e.tt.ClickAt(userCopy.Center())
+	e.settle()
+	if got := e.tt.Clipboard(); got != "截图.png" {
+		t.Fatalf("纯附件消息复制内容应为附件文件名，实际 %q", got)
 	}
 	e.assertClean()
 }

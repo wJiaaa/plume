@@ -12,7 +12,6 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
@@ -368,96 +367,101 @@ func (a *view) buildUserMessageActionsFor(
 	readRed := a.reducedReader(pal)
 	sid := paneSessionID(cp, view)
 	copiedSig := ui.NewSignal(false)
-	revealAlpha := anim.AnimateToOrJump(func() float32 {
-		return anim.FadeRevealOpacity(copiedSig.Get() || (targetHovered != nil && targetHovered()) || hoverTarget.FocusWithin())
-	}, anim.HoverFadeAnimation(), readRed)
-	ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("actions-%d", m.Id))).Style(s.Height(30), s.Gap(6), s.Align(s.Center), ui.LiveOpacity(revealAlpha)).Children(func() {
-		if !m.CreatedAt.IsZero() {
-			sentNow := c.Now()
-			ui.Text(func() string {
-				return kit.FormatSentAtFor(readMsgs(), m.CreatedAt, sentNow)
-			}).Style(
-				s.FontSize(12),
-				s.TextColor(palFaint(pal)),
-				s.FontFeatures("tnum"),
-			).Tooltip(m.CreatedAt.Format("2006/01/02 15:04:05"))
-		}
-		a.copyMiniButtonWithTipFor(view, cp, m, nil, copiedSig)
-		// 新发乐观消息落盘前 Seq 为 -1，回填 UserSeq 后仅响应式挂载操作钮，不重建整颗用户气泡。
-		ui.Show(func() bool {
-			a.watchDomains(kit.DomainChat)
-			return m.Seq >= 0
-		}, func() {
-			ui.DynamicOn(func() [2]bool {
-				return [2]bool{readLastUser != nil && readLastUser(), readRunning != nil && readRunning()}
-			}, func(st [2]bool) {
-				isLastUser, sessionRunning := st[0], st[1]
-				undoTipFn := func() string {
-					if sessionRunning {
-						return locales.ChatRevertDisabledRunning()
-					}
-					return locales.ChatRevertEditLabel()
-				}
-				editTipFn := func() string {
-					if sessionRunning {
-						return locales.ChatEditDisabledRunning()
-					}
-					if !isLastUser {
-						return locales.ChatEditDisabledNotLast()
-					}
-					return locales.ChatEditResendLabel()
-				}
-				action.IconButton(action.IconSpec{
-					Key:      paneScopedKey(cp, fmt.Sprintf("revert-%d", m.Id)),
-					Icon:     icons.Undo,
-					Label:    locales.ChatRevertEditLabel,
-					Tooltip:  undoTipFn,
-					Size:     26,
-					IconSize: 12.5,
-					Radius:   theme.Peek().RBtn,
-					Disabled: func() bool { return sessionRunning },
-					OnClick: func() {
-						a.app.WindowForPane(cp).SetConfirmTarget(paneID(cp), sid)
-						if a.host.RequestRevertMessage != nil {
-							a.host.RequestRevertMessage(cp, m, isLastUser)
-						}
-					},
-				})
-				action.IconButton(action.IconSpec{
-					Key:      paneScopedKey(cp, fmt.Sprintf("edit-%d", m.Id)),
-					Icon:     icons.Pencil,
-					Label:    locales.ChatEditResendLabel,
-					Tooltip:  editTipFn,
-					Size:     26,
-					IconSize: 12.5,
-					Radius:   theme.Peek().RBtn,
-					Disabled: func() bool { return sessionRunning || !isLastUser },
-					OnClick: func() {
-						if a.host.BeginInlineEdit != nil {
-							a.host.BeginInlineEdit(cp, m)
-						}
-						a.app.Signals.Notify(kit.DomainChat)
-					},
-				})
-			})
-			if cp == nil || !cp.IsChild() {
-				action.IconButton(action.IconSpec{
-					Key:      paneScopedKey(cp, fmt.Sprintf("fork-user-%d", m.Id)),
-					Icon:     icons.Split,
-					Label:    locales.ChatForkHere,
-					Tooltip:  locales.ChatForkHere,
-					Size:     26,
-					IconSize: 12.5,
-					Radius:   theme.Peek().RBtn,
-					Rotate90: true,
-					OnClick: func() {
-						if a.host.ForkAtMessage != nil {
-							a.host.ForkAtMessage(cp, m)
-						}
-					},
-				})
+	action.ActionRow(action.ActionRowSpec{
+		Key:         paneScopedKey(cp, fmt.Sprintf("actions-%d", m.Id)),
+		Gap:         action.ActionRowUserGap,
+		Hovered:     targetHovered,
+		FocusTarget: hoverTarget,
+		Copied:      copiedSig,
+		Reduced:     readRed,
+		Children: func() {
+			if !m.CreatedAt.IsZero() {
+				sentNow := c.Now()
+				ui.Text(func() string {
+					return kit.FormatSentAtFor(readMsgs(), m.CreatedAt, sentNow)
+				}).Style(
+					s.FontSize(12),
+					s.TextColor(palFaint(pal)),
+					s.FontFeatures("tnum"),
+				).Tooltip(m.CreatedAt.Format("2006/01/02 15:04:05"))
 			}
-		})
+			a.copyMiniButtonWithTipFor(view, cp, m, nil, copiedSig)
+			// 新发乐观消息落盘前 Seq 为 -1，回填 UserSeq 后仅响应式挂载操作钮，不重建整颗用户气泡。
+			ui.Show(func() bool {
+				a.watchDomains(kit.DomainChat)
+				return m.Seq >= 0
+			}, func() {
+				ui.DynamicOn(func() [2]bool {
+					return [2]bool{readLastUser != nil && readLastUser(), readRunning != nil && readRunning()}
+				}, func(st [2]bool) {
+					isLastUser, sessionRunning := st[0], st[1]
+					undoTipFn := func() string {
+						if sessionRunning {
+							return locales.ChatRevertDisabledRunning()
+						}
+						return locales.ChatRevertEditLabel()
+					}
+					editTipFn := func() string {
+						if sessionRunning {
+							return locales.ChatEditDisabledRunning()
+						}
+						if !isLastUser {
+							return locales.ChatEditDisabledNotLast()
+						}
+						return locales.ChatEditResendLabel()
+					}
+					action.IconButton(action.IconSpec{
+						Key:      paneScopedKey(cp, fmt.Sprintf("revert-%d", m.Id)),
+						Icon:     icons.Undo,
+						Label:    locales.ChatRevertEditLabel,
+						Tooltip:  undoTipFn,
+						Size:     26,
+						IconSize: 12.5,
+						Radius:   theme.Peek().RBtn,
+						Disabled: func() bool { return sessionRunning },
+						OnClick: func() {
+							a.app.WindowForPane(cp).SetConfirmTarget(paneID(cp), sid)
+							if a.host.RequestRevertMessage != nil {
+								a.host.RequestRevertMessage(cp, m, isLastUser)
+							}
+						},
+					})
+					action.IconButton(action.IconSpec{
+						Key:      paneScopedKey(cp, fmt.Sprintf("edit-%d", m.Id)),
+						Icon:     icons.Pencil,
+						Label:    locales.ChatEditResendLabel,
+						Tooltip:  editTipFn,
+						Size:     26,
+						IconSize: 12.5,
+						Radius:   theme.Peek().RBtn,
+						Disabled: func() bool { return sessionRunning || !isLastUser },
+						OnClick: func() {
+							if a.host.BeginInlineEdit != nil {
+								a.host.BeginInlineEdit(cp, m)
+							}
+							a.app.Signals.Notify(kit.DomainChat)
+						},
+					})
+				})
+				if cp == nil || !cp.IsChild() {
+					action.IconButton(action.IconSpec{
+						Key:      paneScopedKey(cp, fmt.Sprintf("fork-user-%d", m.Id)),
+						Icon:     icons.Split,
+						Label:    locales.ChatForkHere,
+						Tooltip:  locales.ChatForkHere,
+						Size:     26,
+						IconSize: 12.5,
+						Radius:   theme.Peek().RBtn,
+						Rotate90: true,
+						OnClick: func() {
+							if a.host.ForkAtMessage != nil {
+								a.host.ForkAtMessage(cp, m)
+							}
+						},
+					})
+				}
+			})
+		},
 	})
 }
 
@@ -482,16 +486,6 @@ func (a *view) buildReplyActionsFor(
 	_, verTotal := view.TurnVersionInfo(userSeq)
 	copiedSig := ui.NewSignal(false)
 	alwaysStatic := isLastRound || verTotal >= 2
-	var opacityAttr s.Attr
-	if !alwaysStatic {
-		revealAlpha := anim.AnimateToOrJump(func() float32 {
-			copied := copiedSig.Get()
-			hov := (targetHovered != nil && targetHovered()) || (turnHovered != nil && turnHovered())
-			vis := hov || hoverTarget.FocusWithin() || copied
-			return anim.FadeRevealOpacity(vis)
-		}, anim.HoverFadeAnimation(), readRed)
-		opacityAttr = ui.LiveOpacity(revealAlpha)
-	}
 
 	sentNow := c.Now()
 	metaTipFn := func() string {
@@ -510,37 +504,45 @@ func (a *view) buildReplyActionsFor(
 		return strings.Join(tipParts, " · ")
 	}
 
-	leftOffset := float32(-8)
+	leftOffset := action.ActionRowReplyOffsetX
 	if verTotal >= 2 {
 		leftOffset = -7
 	}
-	ui.Row().Key(paneScopedKey(cp, fmt.Sprintf("actions-%d", m.Id))).Style(
-		s.Height(30), s.Gap(4), s.Margin(0, 0, 0, leftOffset), s.Align(s.Center), opacityAttr,
-	).Children(func() {
-		a.buildArcReplyCoreControlsFor(view, cp, m, sid, userSeq, isLastRound, sessionRunning, metaTipFn, copiedSig)
-		hookSID := sid
-		if hookSID == "" {
-			hookSID = a.app.CurrentID
-		}
-		if a.host.OpenHookRunsModal != nil && a.app.RT != nil && a.app.RT.Ext != nil && a.app.RT.Ext.ExtBundle != nil && a.app.RT.Ext.ExtBundle.Hooks != nil &&
-			a.app.RT.Ext.ExtBundle.Hooks.Records() != nil && len(a.app.RT.Ext.ExtBundle.Hooks.Records().RecentBySession(hookSID)) > 0 {
-			action.IconButton(action.IconSpec{
-				Key:      paneScopedKey(cp, fmt.Sprintf("hooks-%d", m.Id)),
-				Icon:     icons.Webhook,
-				Label:    locales.SettingsNavHooks,
-				Tooltip:  locales.SettingsNavHooks,
-				Size:     26,
-				IconSize: 12.5,
-				Radius:   theme.Peek().RBtn,
-				OnClick: func() {
-					a.host.OpenHookRunsModal(hookSID)
-					a.focusMainIfPopout(cp)
-				},
-			})
-		}
-		if a.host.BuildReplyActions != nil {
-			a.host.BuildReplyActions(sid)
-		}
+	action.ActionRow(action.ActionRowSpec{
+		Key:          paneScopedKey(cp, fmt.Sprintf("actions-%d", m.Id)),
+		Gap:          action.ActionRowReplyGap,
+		OffsetX:      leftOffset,
+		AlwaysStatic: alwaysStatic,
+		Hovered:      func() bool { return (targetHovered != nil && targetHovered()) || (turnHovered != nil && turnHovered()) },
+		FocusTarget:  hoverTarget,
+		Copied:       copiedSig,
+		Reduced:      readRed,
+		Children: func() {
+			a.buildArcReplyCoreControlsFor(view, cp, m, sid, userSeq, isLastRound, sessionRunning, metaTipFn, copiedSig)
+			hookSID := sid
+			if hookSID == "" {
+				hookSID = a.app.CurrentID
+			}
+			if a.host.OpenHookRunsModal != nil && a.app.RT != nil && a.app.RT.Ext != nil && a.app.RT.Ext.ExtBundle != nil && a.app.RT.Ext.ExtBundle.Hooks != nil &&
+				a.app.RT.Ext.ExtBundle.Hooks.Records() != nil && len(a.app.RT.Ext.ExtBundle.Hooks.Records().RecentBySession(hookSID)) > 0 {
+				action.IconButton(action.IconSpec{
+					Key:      paneScopedKey(cp, fmt.Sprintf("hooks-%d", m.Id)),
+					Icon:     icons.Webhook,
+					Label:    locales.SettingsNavHooks,
+					Tooltip:  locales.SettingsNavHooks,
+					Size:     26,
+					IconSize: 12.5,
+					Radius:   theme.Peek().RBtn,
+					OnClick: func() {
+						a.host.OpenHookRunsModal(hookSID)
+						a.focusMainIfPopout(cp)
+					},
+				})
+			}
+			if a.host.BuildReplyActions != nil {
+				a.host.BuildReplyActions(sid)
+			}
+		},
 	})
 	a.buildExternalTurnFooterFor(cp, sid, m.Id)
 }

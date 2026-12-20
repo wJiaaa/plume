@@ -480,6 +480,32 @@ func (c *groupConv) jobContinuation(jobID int64, botID string) (continued bool, 
 	return false, groupGap
 }
 
+// isLatestReply 判断 seq 是否为群里最新一条拍档回复（且后面没有正在运行中的回复）。
+func (c *groupConv) isLatestReply(seq int64) bool {
+	_ = c.rev.Get()
+	if len(c.latestJobs(jobRunning)) > 0 {
+		return false
+	}
+	for i := len(c.msgs) - 1; i >= 0; i-- {
+		m := c.msgs[i]
+		if !visibleMsg(m) {
+			continue
+		}
+		if m.Author == authorUser || m.Author == authorSystem {
+			return false
+		}
+		return m.Seq == seq
+	}
+	return false
+}
+
+// isLatestLive 判断运行中的回复任务是否是当前最后一条。
+func (c *groupConv) isLatestLive(jobID int64) bool {
+	_ = c.rev.Get()
+	running := c.latestJobs(jobRunning)
+	return len(running) > 0 && running[len(running)-1].ID == jobID
+}
+
 // superseded 报告这条失败的回复后来又回过一次（重试过）：之后有同一成员对同一条消息的回复。
 func superseded(c *groupConv, m groupMessage) bool {
 	_ = c.rev.Get()

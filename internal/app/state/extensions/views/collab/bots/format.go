@@ -227,3 +227,51 @@ func projectTitle(pj groupProject, known []pluginsurface.ProjectInfo) string {
 	}
 	return filepath.Base(pj.Dir)
 }
+
+// failText 用一句话说明成员为什么没回复成功。
+func failText(m groupMessage) string {
+	switch m.Reason {
+	case failError:
+		if m.Error != "" {
+			return locales.BotsFailError(m.Error)
+		}
+		return locales.BotsJobFailed()
+	case failMaxTurns:
+		return locales.BotsFailMaxTurns()
+	case failStalled:
+		return locales.BotsFailStalled()
+	case failInterrupted:
+		return locales.BotsFailInterrupted()
+	case failNoReply:
+		return locales.BotsFailNoReply()
+	case failNotStarted:
+		return locales.BotsFailNotStarted()
+	case failUnavailable:
+		return locales.BotsFailUnavailable()
+	}
+	return locales.BotsReplyFailed()
+}
+
+// userCopyPayload 返回用户消息的复制内容：有正文时复制正文，纯附件时按界面显示的附件文件名换行拼接。
+func userCopyPayload(m groupMessage) string {
+	if strings.TrimSpace(m.Text) != "" {
+		return m.Text
+	}
+	names := make([]string, 0, len(m.Attachments))
+	for _, p := range m.Attachments {
+		names = append(names, filepath.Base(p))
+	}
+	return strings.Join(names, "\n")
+}
+
+// formatClock 把毫秒时间格式化为「15:04」，跨天时带上日期。
+func formatClock(ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	at, now := time.UnixMilli(ms), nowFunc()
+	if at.Year() == now.Year() && at.YearDay() == now.YearDay() {
+		return at.Format("15:04")
+	}
+	return at.Format("1/2 15:04")
+}

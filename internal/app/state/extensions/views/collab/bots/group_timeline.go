@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -252,25 +251,47 @@ func (t *timeline) buildNotice(m groupMessage) {
 func (t *timeline) buildUserBubble(m groupMessage) {
 	r := theme.Reader()
 	key := t.msgKey(m.Seq)
+	hovered := ui.NewSignal(false)
+	copied := ui.NewSignal(false)
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Justify(s.End), s.Dynamic(func() s.Attr {
 		return s.Padding(t.c.msgTopGap(m.Seq), 0, 0, 64)
 	})).Children(func() {
-		ui.Column().Key(key+"-col").Style(s.MinWidth(0), s.Align(s.End), s.GapY(6)).Children(func() {
+		// 悬停命中收敛在紧贴气泡/附件与操作行的内层列上，避免左侧空白区误触发时间与复制按钮。
+		content := ui.Column().Key(key+"-col").Style(s.MinWidth(0), s.Align(s.End), s.GapY(6))
+		content.OnHover(hovered.Set).Children(func() {
 			// 附件与主对话一样在气泡上方：图片是能点开看大图的缩略图，其它文件是能点开预览的芯片。
 			if len(m.Attachments) > 0 && t.p.deps.Attachments != nil {
 				t.p.deps.Attachments(key+"-att", m.Attachments)
 			}
-			if strings.TrimSpace(m.Text) == "" {
-				return
+			if strings.TrimSpace(m.Text) != "" {
+				ui.Column().Key(key+"-bubble").Style(
+					s.MinWidth(0), s.Padding(9, 14),
+					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+						return s.Of(s.Radius(cur.RBubble), s.Background(cur.BubbleUserBg))
+					}),
+				).Children(func() {
+					t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", Text: m.Text, Bubble: true})
+				})
 			}
-			ui.Column().Key(key+"-bubble").Style(
-				s.MinWidth(0), s.Padding(9, 14),
-				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-					return s.Of(s.Radius(cur.RBubble), s.Background(cur.BubbleUserBg))
-				}),
-			).Children(func() {
-				t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", Text: m.Text, Bubble: true})
-			})
+			if strings.TrimSpace(m.Text) != "" || len(m.Attachments) > 0 {
+				action.ActionRow(action.ActionRowSpec{
+					Key:         key + "-acts",
+					Gap:         action.ActionRowUserGap,
+					Hovered:     hovered.Get,
+					FocusTarget: content,
+					Copied:      copied,
+					Reduced:     theme.ReducedOf(r),
+					Children: func() {
+						if clk := formatClock(m.At); clk != "" {
+							ui.Text(clk).Style(
+								s.FontSize(12), s.FontFeatures("tnum"),
+								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+							)
+						}
+						buildTimelineCopyButton(key+"-copy", func() string { return userCopyPayload(m) }, copied)
+					},
+				})
+			}
 		})
 	})
 }
@@ -297,9 +318,10 @@ func (t *timeline) buildReply(m groupMessage) {
 		_ = t.c.rev.Get()
 		return replyJob{BotID: m.Author, SessionID: t.c.replySession(m.Seq), Project: m.Project}
 	}
-	ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
+	row := ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
 		return s.Padding(t.c.msgTopGap(m.Seq), 0, 0, 0)
-	})).Children(func() {
+	}))
+	row.OnHover(hovered.Set).Children(func() {
 		ui.Box().Style(s.Width(replyAvatarSize), s.NoShrink(true)).Children(func() {
 			ui.Show(func() bool { return !continued.Get() }, func() {
 				buildAvatar(key+"-av", t.p.deps, func() string { return bot().Avatar }, replyAvatarSize)
@@ -328,19 +350,8 @@ func (t *timeline) buildReply(m groupMessage) {
 						s.FontSize(theme.FontLabel), s.SingleLine(true), s.FontFeatures("tnum"),
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 					)
-					ui.Box().Style(s.Grow(1))
-					if m.Text != "" {
-						t.buildReplyActions(key, name, m.Text, hovered, jobFn)
-					}
 				})
 			})
-			if m.Text != "" {
-				ui.Show(continued.Get, func() {
-					ui.Box().Style(s.Position(s.Absolute), s.Right(0), s.Top(0), s.ZIndex(2)).Children(func() {
-						t.buildReplyActions(key, name, m.Text, hovered, jobFn)
-					})
-				})
-			}
 			// 回复完也照主对话列出这一轮调过的工具，按这次回复的起止时间认出成员会话里对应的那一轮。回复和回复进度分两次读到，
 			// 写出它的会话可能晚一步才认得出，所以随群状态重新认。
 			if tools := t.p.deps.TurnTools; tools != nil && m.StartedAt > 0 {
@@ -359,42 +370,71 @@ func (t *timeline) buildReply(m groupMessage) {
 			if m.Status != "" {
 				t.buildStatusNote(key, m)
 			}
-		})
-	}).OnHover(hovered.Set)
-}
-
-func (t *timeline) buildReplyActions(key string, name func() string, text string, hovered *ui.Signal[bool], job func() replyJob) {
-	ws := t.p.ws
-	hoverRow(key+"-acts", hovered).Children(func() {
-		t.buildDetailsButton(key, job)
-		action.IconButton(action.IconSpec{
-			Key: key + "-reply", Icon: icons.CornerUpRight, Label: locales.BotsReplyTo, Size: 24, IconSize: 13,
-			OnClick: func() {
-				ws.mentionReq.Set(mentionRequest{Seq: ws.mentionReq.Peek().Seq + 1, GID: t.c.gid, Name: name()})
-			},
-		})
-		action.IconButton(action.IconSpec{
-			Key: key + "-copy", Icon: icons.Copy, Label: locales.CommonCopy, Size: 24, IconSize: 13,
-			OnClick: func() {
-				if c := ui.Current(); c != nil {
-					c.WriteClipboard(text)
-				}
-			},
+			showActs := func() bool {
+				return m.Text != "" || (t.p.deps.OpenPanelTab != nil && jobFn().SessionID != "")
+			}
+			ui.Show(showActs, func() {
+				t.buildReplyActions(key, name, m.Text, row, hovered.Get, func() bool { return t.c.isLatestReply(m.Seq) }, jobFn, theme.ReducedOf(r))
+			})
 		})
 	})
 }
 
-// hoverRow 是消息右上角的操作条，悬停在消息上才显出来。
-func hoverRow(key string, hovered *ui.Signal[bool]) ui.Element {
-	return ui.Row().Key(key).Style(
-		s.Gap(2), s.Align(s.Center),
-		s.Dynamic(func() s.Attr {
-			if hovered.Get() {
-				return s.Opacity(1)
+func (t *timeline) buildReplyActions(
+	key string,
+	name func() string,
+	text string,
+	focusTarget ui.Element,
+	hovered, alwaysShown func() bool,
+	job func() replyJob,
+	reduced func() bool,
+) {
+	ws := t.p.ws
+	copied := ui.NewSignal(false)
+	action.ActionRow(action.ActionRowSpec{
+		Key:         key + "-acts",
+		Gap:         action.ActionRowReplyGap,
+		OffsetX:     action.ActionRowReplyOffsetX,
+		AlwaysShown: alwaysShown,
+		Hovered:     hovered,
+		FocusTarget: focusTarget,
+		Copied:      copied,
+		Reduced:     reduced,
+		Children: func() {
+			if text != "" {
+				buildTimelineCopyButton(key+"-copy", func() string { return text }, copied)
 			}
-			return s.Opacity(0)
-		}),
-	)
+			t.buildDetailsButton(key, job)
+			if text != "" {
+				action.IconButton(action.IconSpec{
+					Key:      key + "-reply",
+					Icon:     icons.CornerUpRight,
+					Label:    locales.BotsReplyTo,
+					Tooltip:  locales.BotsReplyTo,
+					Size:     action.ActionRowButtonSize,
+					IconSize: action.ActionRowIconSize,
+					Radius:   theme.Peek().RBtn,
+					OnClick: func() {
+						ws.mentionReq.Set(mentionRequest{Seq: ws.mentionReq.Peek().Seq + 1, GID: t.c.gid, Name: name()})
+					},
+				})
+			}
+		},
+	})
+}
+
+func buildTimelineCopyButton(key string, textFn func() string, copied *ui.Signal[bool]) {
+	btn, _ := action.CopyButton(action.CopySpec{
+		Key:      key,
+		Label:    locales.CommonCopy(),
+		Tooltip:  locales.CommonCopy(),
+		Text:     textFn,
+		Copied:   copied,
+		Size:     action.ActionRowButtonSize,
+		IconSize: action.ActionRowIconSize,
+		Radius:   theme.Peek().RBtn,
+	})
+	btn.Label(locales.CommonCopy).Tooltip(locales.CommonCopy)
 }
 
 // buildDetailsButton 是拍档消息上的「查看过程」：在右侧面板打开这位拍档那次所在会话的页签，看完整的工具调用和输出。
@@ -405,7 +445,13 @@ func (t *timeline) buildDetailsButton(key string, job func() replyJob) {
 	}
 	ui.Show(func() bool { return job().SessionID != "" }, func() {
 		action.IconButton(action.IconSpec{
-			Key: key + "-details", Icon: icons.Activity, Label: locales.BotsViewProcess, Size: 24, IconSize: 13,
+			Key:      key + "-details",
+			Icon:     icons.Activity,
+			Label:    locales.BotsViewProcess,
+			Tooltip:  locales.BotsViewProcess,
+			Size:     action.ActionRowButtonSize,
+			IconSize: action.ActionRowIconSize,
+			Radius:   theme.Peek().RBtn,
 			OnClick: func() {
 				if j := ui.Untrack(job); j.SessionID != "" {
 					t.p.openSessionTab(j)
@@ -474,30 +520,6 @@ func (t *timeline) retry(seq int64, retrying *ui.Signal[bool], retryErr *ui.Sign
 	})
 }
 
-// failText 用一句话说明成员为什么没回复成功。
-func failText(m groupMessage) string {
-	switch m.Reason {
-	case failError:
-		if m.Error != "" {
-			return locales.BotsFailError(m.Error)
-		}
-		return locales.BotsJobFailed()
-	case failMaxTurns:
-		return locales.BotsFailMaxTurns()
-	case failStalled:
-		return locales.BotsFailStalled()
-	case failInterrupted:
-		return locales.BotsFailInterrupted()
-	case failNoReply:
-		return locales.BotsFailNoReply()
-	case failNotStarted:
-		return locales.BotsFailNotStarted()
-	case failUnavailable:
-		return locales.BotsFailUnavailable()
-	}
-	return locales.BotsReplyFailed()
-}
-
 // buildLive 渲染正在回复的成员：名字、「回复中」与当前动作，下面是这一轮的工具卡片和流式正文。停止统一放在输入框的发送键上，这里不再单独放。
 func (t *timeline) buildLive(j replyJob) {
 	r := theme.Reader()
@@ -517,10 +539,11 @@ func (t *timeline) buildLive(j replyJob) {
 		cont, _ := t.c.jobContinuation(j.ID, j.BotID)
 		return cont
 	})
-	ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
+	row := ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
 		_, gap := t.c.jobContinuation(j.ID, j.BotID)
 		return s.Padding(gap, 0, 0, 0)
-	})).Children(func() {
+	}))
+	row.OnHover(hovered.Set).Children(func() {
 		ui.Box().Style(s.Width(replyAvatarSize), s.NoShrink(true)).Children(func() {
 			ui.Show(func() bool { return !continued.Get() }, func() {
 				buildAvatar(key+"-av", deps, func() string { return ws.readRecord(j.BotID).Avatar }, replyAvatarSize)
@@ -553,14 +576,6 @@ func (t *timeline) buildLive(j replyJob) {
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 					)
 				})
-				ui.Box().Style(s.Grow(1))
-				hoverRow(key+"-acts", hovered).Children(func() {
-					t.buildDetailsButton(key, func() replyJob {
-						cur := j
-						cur.SessionID = sid.Get()
-						return cur
-					})
-				})
 			})
 			// 这一轮调过的工具照主对话的工具卡片列出来；还没写出字时正文留空，顶部一行已经显示「回复中」或当前动作。
 			if tools := deps.TurnTools; tools != nil {
@@ -576,8 +591,28 @@ func (t *timeline) buildLive(j replyJob) {
 					Stream: func() string { return live().Text }, Done: func() bool { return !live().Running },
 				})
 			})
+			if t.p.deps.OpenPanelTab != nil {
+				ui.Show(func() bool { return sid.Get() != "" }, func() {
+					action.ActionRow(action.ActionRowSpec{
+						Key:         key + "-acts",
+						Gap:         action.ActionRowReplyGap,
+						OffsetX:     action.ActionRowReplyOffsetX,
+						AlwaysShown: func() bool { return t.c.isLatestLive(j.ID) },
+						Hovered:     hovered.Get,
+						FocusTarget: row,
+						Reduced:     theme.ReducedOf(r),
+						Children: func() {
+							t.buildDetailsButton(key, func() replyJob {
+								cur := j
+								cur.SessionID = sid.Get()
+								return cur
+							})
+						},
+					})
+				})
+			}
 		})
-	}).OnHover(hovered.Set)
+	})
 }
 
 func (t *timeline) buildQueued(names func() string) {
@@ -602,15 +637,3 @@ func (d hostKit) markdown(spec pluginsurface.MarkdownSpec) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
-
-// formatClock 把毫秒时间格式化为「15:04」，跨天时带上日期。
-func formatClock(ms int64) string {
-	if ms <= 0 {
-		return ""
-	}
-	at, now := time.UnixMilli(ms), nowFunc()
-	if at.Year() == now.Year() && at.YearDay() == now.YearDay() {
-		return at.Format("15:04")
-	}
-	return at.Format("1/2 15:04")
-}
