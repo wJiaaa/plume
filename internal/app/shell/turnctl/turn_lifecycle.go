@@ -17,6 +17,7 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -453,6 +454,8 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 		a.RT.Spawn(func() {
 			bgJobs.ProbeStanding(lifeCtx, sid)
 		})
+	} else {
+		t.prewarmDeliverySummary(view)
 	}
 
 	if view.Id != "" && !reply.Stopped {
@@ -499,6 +502,46 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 	}
 	a.Signals.Notify(kit.DomainChat, kit.DomainComposer, kit.DomainSidebar)
 	t.refreshPopoutAndTray()
+}
+
+// prewarmDeliverySummary 在回合结算后于后台协程预热末轮文件交付摘要，
+// 避免后台跑完的会话首次切入时因缓存未命中导致首帧缺席与列表上顶动画。
+func (t *Controller) prewarmDeliverySummary(view *state.SessionView) {
+	a := t.App
+	if a == nil || view == nil || view.Id == "" || view.Cancel != nil || a.RT == nil || !a.RT.HasDispatch() {
+		return
+	}
+	a.AgentRuntime.Workflow.EnsureInit()
+	mgr := a.AgentRuntime.Workflow.FileChanges
+	if mgr == nil && a.RT.Data != nil {
+		mgr = a.RT.Data.FileChanges
+	}
+	if mgr == nil {
+		return
+	}
+	refs := sessionops.LastSettledDeliveryRefsFromMessages(view.Messages)
+	if len(refs) == 0 {
+		return
+	}
+	sid := view.Id
+	cwd := a.SessionCWD(sid)
+	rev := a.AgentRuntime.Workflow.Delivery.Revision
+	contentKey, sig := statewf.DeliverySignature(sid, cwd, rev, refs)
+	if contentKey == "" || a.AgentRuntime.Workflow.Delivery.HasFreshPrewarmed(contentKey, sig) {
+		return
+	}
+	refsCopy := append([]*llm.FileChangeRef(nil), refs...)
+	rt := a.RT
+	rt.Spawn(func() {
+		collected := mgr.CollectTurnSummary(sid, cwd, refsCopy)
+		rt.Dispatch(func() {
+			if view.Disposed || a.Views[sid] != view || a.SessionList.PendingDeletes[sid] {
+				return
+			}
+			a.AgentRuntime.Workflow.EnsureInit()
+			a.AgentRuntime.Workflow.Delivery.StorePrewarmed(sid, contentKey, sig, collected)
+		})
+	})
 }
 
 // StopCurrent 停止当前活跃会话的流式生成。

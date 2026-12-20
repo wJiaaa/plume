@@ -12,6 +12,7 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/motion"
@@ -470,4 +471,46 @@ func watchTranscriptRevealSettle(
 			})
 		}
 	})
+}
+
+type followAnimCtrl struct {
+	arm  func(running bool)
+	sync func(running bool, an ui.Animation)
+}
+
+// newFollowAnimCtrl 按会话活跃态门控 ui.List.FollowAnimation：
+// 因为静态历史会话挂载首帧若无条件启用 180ms 弹簧，任何异步补齐的高度变化都会被演成假入场滑行，
+// 所以仅在运行中或流式显影未收敛时向 listEl 挂载跟底弹簧。
+func newFollowAnimCtrl(
+	view *state.SessionView,
+	listEl *ui.ListElement[state.TranscriptItem, string],
+	scrollSt *ui.ScrollState,
+	lastReplyRevealed *ui.Signal[bool],
+	readRed func() bool,
+) followAnimCtrl {
+	var lastFollow *ui.Animation
+	allowed := func(running bool) bool {
+		return running || (view != nil && view.Cancel != nil) || (lastReplyRevealed != nil && !lastReplyRevealed.Peek())
+	}
+	apply := func(an ui.Animation) {
+		if ui.Untrack(scrollSt.MaxY)-ui.Untrack(scrollSt.Y) > 0.5 && !shouldEscalateFollowAnim(lastFollow, an) {
+			return
+		}
+		if lastFollow == nil || kit.ShouldUpdateFollowAnim(true, *lastFollow, an) {
+			listEl.FollowAnimation(an)
+			lastFollow = &an
+		}
+	}
+	return followAnimCtrl{
+		arm: func(running bool) {
+			if lastFollow == nil && !ui.Untrack(readRed) && allowed(running) {
+				apply(ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}})
+			}
+		},
+		sync: func(running bool, an ui.Animation) {
+			if allowed(running) {
+				apply(an)
+			}
+		},
+	}
 }

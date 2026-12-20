@@ -288,29 +288,24 @@ func buildFallbackDeliveryRow(a *state.App, h *Host, spec DeliveryRowSpec) {
 	})
 }
 
-func collectTurnChangeRefs(turnMsgs []*state.ChatMessage, rev int) ([]*llm.FileChangeRef, string) {
+// CollectTurnChangeRefs 按稳定顺序收集回合内助手消息与工具调用上的全部文件变更引用。
+func CollectTurnChangeRefs(turnMsgs []*state.ChatMessage) []*llm.FileChangeRef {
 	var refs []*llm.FileChangeRef
-	var parts []string
 	for _, m := range turnMsgs {
 		if m == nil {
 			continue
 		}
 		if m.FileChanges != nil {
 			refs = append(refs, m.FileChanges)
-			parts = append(parts, strings.Join(m.FileChanges.IDs, "+"), m.FileChanges.Warning)
 		}
 		for _, tc := range m.ToolCalls {
 			if tc == nil || tc.Changes == nil {
 				continue
 			}
 			refs = append(refs, tc.Changes)
-			parts = append(parts, strings.Join(tc.Changes.IDs, "+"), tc.Changes.Warning)
 		}
 	}
-	if len(refs) == 0 {
-		return nil, ""
-	}
-	return refs, fmt.Sprintf("r%d:%s", rev, strings.Join(parts, "|"))
+	return refs
 }
 
 // FormatTurnStatsBadgeFor 按指定语言格式化轮次耗时、吞吐与悬停明细。

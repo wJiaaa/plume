@@ -15,6 +15,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -271,6 +272,12 @@ func (s *Controller) ShowSession(sessionID string) {
 	view.Loading = true
 	a.AgentRuntime.Workflow.EnsureInit()
 	startPlanRev := a.AgentRuntime.Workflow.PlanModeRev[sessionID]
+	startDeliveryRev := a.AgentRuntime.Workflow.Delivery.Revision
+	cwd := a.SessionCWD(sessionID)
+	fileChangesMgr := a.AgentRuntime.Workflow.FileChanges
+	if fileChangesMgr == nil && a.RT.Data != nil {
+		fileChangesMgr = a.RT.Data.FileChanges
+	}
 	rt, store := a.RT, a.RT.Data.Store
 	rt.Spawn(func() {
 		// 重开会话前先执行幂等对账：清理已落盘的残留队列项，并将引擎已受理但未落盘的插话按原锚点补存回 records。
@@ -281,6 +288,7 @@ func (s *Controller) ShowSession(sessionID string) {
 		records, err := store.Records(context.Background(), sessionID)
 		var queue []session.QueueItem
 		var ctxRec session.ContextRecord
+		var prewarmed *statewf.PrewarmedDelivery
 		if err == nil {
 			var qErr, cErr error
 			queue, qErr = store.ListQueue(context.Background(), sessionID)
@@ -292,6 +300,19 @@ func (s *Controller) ShowSession(sessionID string) {
 			if cErr != nil {
 				log.Printf("plume: 读取会话 %s 上下文记录失败: %v", sessionID, cErr)
 			}
+			// 在同一后台加载协程里顺带采集最末已结算回合的交付摘要，避免对话流挂载首帧才二次异步读盘引发 0→44px 迟到上顶。
+			if fileChangesMgr != nil && len(records) > 0 {
+				if refs := sessionops.LastSettledDeliveryRefsFromRecords(records); len(refs) > 0 {
+					if contentKey, sig := statewf.DeliverySignature(sessionID, cwd, startDeliveryRev, refs); contentKey != "" {
+						prewarmed = &statewf.PrewarmedDelivery{
+							SessionID:  sessionID,
+							ContentKey: contentKey,
+							Signature:  sig,
+							Summary:    fileChangesMgr.CollectTurnSummary(sessionID, cwd, refs),
+						}
+					}
+				}
+			}
 		}
 		rt.Dispatch(func() {
 			if view.Disposed || a.Views[sessionID] != view {
@@ -299,6 +320,10 @@ func (s *Controller) ShowSession(sessionID string) {
 			}
 			if recErr != nil && reconcileRes.Pending > 0 {
 				a.PushToast(ui.Toast{Title: locales.AppSteerPersistFailedToast(recErr.Error()), Type: "error"})
+			}
+			if err == nil && prewarmed != nil {
+				a.AgentRuntime.Workflow.EnsureInit()
+				a.AgentRuntime.Workflow.Delivery.StorePrewarmed(prewarmed.SessionID, prewarmed.ContentKey, prewarmed.Signature, prewarmed.Summary)
 			}
 			s.applyLoadedSession(sessionID, view, startPlanRev, records, queue, ctxRec, err)
 		})

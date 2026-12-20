@@ -70,12 +70,13 @@ func (a *view) bindTranscriptScrollAndMenu(
 	userDragging, followReleasedSig *ui.Signal[bool], focusedFrom *ui.Signal[string], quoteTick *ui.Signal[uint64],
 	chips *transcriptChipRegistry, readRed func() bool, readMsgs func() locales.Messages,
 	bumpWindow func(), stopHoldTimer func(), setHoldTimer func(time.Duration),
-	setFollowAnim func(ui.Animation), sid, sessionKey string, bottomInset func() float32,
+	followAnim followAnimCtrl, sid, sessionKey string, bottomInset func() float32,
 	turnTracker *turnAnchorTracker,
 ) {
 	bindTranscriptHoldGuard(c, vp, listEl, readRed, bumpWindow, stopHoldTimer, setHoldTimer)
 	followReleaseGen := uint64(0)
 	ui.WatchFunc(snapMemo.Get, func(sn, prev transcriptSnap) {
+		followAnim.arm(sn.tail.running)
 		if sn.holding {
 			stopHoldTimer()
 			if rem := vp.HoldUntil.Sub(c.Now()); rem > 0 {
@@ -189,7 +190,7 @@ func (a *view) bindTranscriptScrollAndMenu(
 		}
 		if !ui.Untrack(readRed) && followIdle && !followReleasedSig.Peek() && (dist <= 0.5 || ui.Untrack(listEl.AtEnd)) {
 			if animPtr := updateSessionFollowAnimation(vp, now); animPtr != nil {
-				setFollowAnim(*animPtr)
+				followAnim.sync(sn.tail.running, *animPtr)
 			}
 		}
 		if !sn.hasLater && (listEl.AtEnd() || dist <= 8) {
@@ -447,19 +448,8 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					listEl.Element.ScrollTo(0, prevY)
 				}
 			}
-			var lastFollow *ui.Animation
-			setFollowAnim := func(an ui.Animation) {
-				if ui.Untrack(scrollSt.MaxY)-ui.Untrack(scrollSt.Y) > 0.5 && !shouldEscalateFollowAnim(lastFollow, an) {
-					return
-				}
-				if lastFollow == nil || kit.ShouldUpdateFollowAnim(true, *lastFollow, an) {
-					listEl.FollowAnimation(an)
-					lastFollow = &an
-				}
-			}
-			if !initRed {
-				setFollowAnim(ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}})
-			}
+			followAnim := newFollowAnimCtrl(view, listEl, scrollSt, lastReplyRevealed, readRed)
+			followAnim.arm(ui.Untrack(snapMemo.Get).tail.running)
 			vp.ListEl = listEl
 			ui.OnCleanup(func() {
 				if vp.ListEl == listEl {
@@ -471,7 +461,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			a.bindTranscriptScrollAndMenu(
 				c, view, cp, vp, wrap, selectHost, listEl, scrollSt, snapMemo, resizeAnchor,
 				userDragging, followReleasedSig, focusedFrom, quoteTick, chips, readRed, readMsgs,
-				bumpWindow, stopHoldTimer, setHoldTimer, setFollowAnim, sid, sessionKey,
+				bumpWindow, stopHoldTimer, setHoldTimer, followAnim, sid, sessionKey,
 				func() float32 { return transcriptScrollbarBottomInset(floatingComposer, dockHSig.Get()) },
 				turnTracker,
 			)
