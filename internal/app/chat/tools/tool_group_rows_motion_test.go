@@ -151,6 +151,20 @@ func TestToolGroupRowsMotionAllTransitions(t *testing.T) {
 				tt.Frame()
 				cur, _ := tt.Find("SENTINEL")
 				deltas = append(deltas, cur.Y-base.Y)
+				if initN == 8 && i == 8 {
+					prevLast, okPrev := tt.Find("正在查看 file_08.go")
+					newQuery := fmt.Sprintf("正在修改 added_%02d.go", initN+1)
+					if varyH {
+						newQuery = "运行 rm -rf /outside/path"
+					}
+					newRect, okNew := tt.Find(newQuery)
+					if !okPrev || !okNew {
+						t.Fatalf("[%s] 第 %d 帧应同时存在正在查看 file_08.go 和 %s：%q", name, i+1, newQuery, tt.Texts())
+					}
+					if newRect.Y <= prevLast.Y+15 {
+						t.Fatalf("[%s] 第 %d 帧新末行 %s 叠印/错位（应在 file_08.go 下方）：prevLastY=%.1f newY=%.1f", name, i+1, newQuery, prevLast.Y, newRect.Y)
+					}
+				}
 				if dump {
 					switch i {
 					case 0:
@@ -207,8 +221,14 @@ func TestToolGroupRowsMotionAllTransitions(t *testing.T) {
 				t.Fatalf("第 %d 帧等高满 8 行窗口替换时 SENTINEL.Y 应保持稳定：base=%.2f cur=%.2f", i+1, base.Y, cur.Y)
 			}
 			if i == 8 {
-				if tt.HasText("file_02.go") && tt.HasText("added_10.go") {
+				oldTop, okOld := tt.Find("查看 file_02.go")
+				prevLast, okPrev := tt.Find("正在查看 file_09.go")
+				newRect, okNew := tt.Find("正在修改 added_10.go")
+				if okOld && okPrev && okNew {
 					sawBoth = true
+					if newRect.Y <= prevLast.Y+15 || oldTop.Y >= prevLast.Y {
+						t.Fatalf("9→10 中段旧首行/新末行错位叠印：oldTopY=%.1f prevLastY=%.1f newY=%.1f", oldTop.Y, prevLast.Y, newRect.Y)
+					}
 				}
 				b3SaveShot(t, "b3-after-9to10", "mid", tt)
 			}

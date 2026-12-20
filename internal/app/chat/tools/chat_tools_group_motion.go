@@ -215,33 +215,32 @@ func (w *toolWindowAnimator) attachToolRowWindowStyle(rowWrap ui.Element, d tool
 	roleMemo := ui.NewMemo(func() toolRowRole {
 		return w.rolesSig.Get()[d.key]
 	})
-	isAnimating := func() bool {
-		r := roleMemo.Get()
-		return r.exiting || r.entering
-	}
-	inner := ui.Column().Style(
-		s.Width(s.Fill), s.NoShrink(true),
-		s.When(isAnimating, s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0)),
-	)
-	innerSz := inner.Size()
-	ui.Watch(func() float32 { return innerSz.Get().Height }, func(h, _ float32) {
-		w.recordHeight(d.key, h)
+	var innerSz ui.Reader[ui.Size]
+	rowWrap.Children(func() {
+		// 必须挂在 rowWrap.Children 内作为子节点，配合 NoShrink(true) 与外层 Overflow(ClipY)+Height 原地裁切。
+		inner := ui.Column().Style(s.Width(s.Fill), s.NoShrink(true))
+		innerSz = inner.Size()
+		ui.Watch(func() float32 { return innerSz.Get().Height }, func(h, _ float32) {
+			w.recordHeight(d.key, h)
+		})
+		inner.Children(innerFn)
 	})
-	inner.Children(innerFn)
-	rowWrap.Style(s.Dynamic(func() s.Attr {
+	rowWrap.Style(s.NoShrink(true), s.Dynamic(func() s.Attr {
 		role := roleMemo.Get()
 		if !role.exiting && !role.entering {
 			return s.Attr{}
 		}
 		p := w.progressSig.Get()
 		if role.exiting {
-			return s.Of(s.Overflow(s.ClipY), s.Height(max(float32(0), role.startH*(1-p))), s.Opacity(max(float32(0), 1-p)))
+			h := max(float32(0), role.startH*(1-p))
+			return s.Of(s.Overflow(s.ClipY), s.Height(s.Px(h)), s.MaxHeight(s.Px(h)), s.Opacity(max(float32(0), 1-p)))
 		}
 		full := innerSz.Get().Height
 		if full <= 0 {
 			full = w.heights[d.key]
 		}
-		return s.Of(s.Overflow(s.ClipY), s.Height(max(float32(0), role.startH+(full-role.startH)*p)), s.Opacity(p))
+		h := max(float32(0), role.startH+(full-role.startH)*p)
+		return s.Of(s.Overflow(s.ClipY), s.Height(s.Px(h)), s.MaxHeight(s.Px(h)), s.Opacity(p))
 	}))
 }
 
@@ -260,10 +259,7 @@ func mountToolBranchMorph(key string, fromH float32, isReduced func() bool, fn f
 	clip := ui.Column().Key(key).Style(s.Width(s.Fill), s.NoShrink(true))
 	var inner ui.Element
 	clip.Children(func() {
-		inner = ui.Column().Style(
-			s.Width(s.Fill), s.NoShrink(true),
-			s.When(func() bool { return stSig.Get().active }, s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0)),
-		)
+		inner = ui.Column().Style(s.Width(s.Fill), s.NoShrink(true))
 		inner.Children(fn)
 	})
 	clip.Style(s.Dynamic(func() s.Attr {
