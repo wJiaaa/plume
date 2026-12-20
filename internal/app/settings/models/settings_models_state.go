@@ -33,6 +33,10 @@ func apiFormatIndex(api llm.APIFormat, fallback int) int {
 }
 
 func providerBrand(prov llm.ProviderConfig) kit.ModelBrand {
+	// 因为外部插件托管网关往往聚合多家模型，跳过按模型多数票反推厂商，避免 Magpie 等网关被误标为某单一厂商标。
+	if prov.ManagedBy != "" {
+		return kit.BrandOfProvider(prov.Name, prov.BaseURL, nil)
+	}
 	var modelIDs []string
 	if len(prov.Models) > 0 {
 		modelIDs = make([]string, len(prov.Models))

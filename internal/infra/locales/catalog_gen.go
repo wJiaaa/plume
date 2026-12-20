@@ -13265,18 +13265,6 @@ func (msgs Messages) ModelCapTools() string {
 	return Catalog.Format(msgs.locale, "modelCapTools", nil)
 }
 
-// ProviderReadOnlyHint says "连接由插件托管，地址与协议已锁定。"
-// in the language the app shows.
-func ProviderReadOnlyHint() string {
-	return Catalog.Say("providerReadOnlyHint", nil)
-}
-
-// ProviderReadOnlyHint says "连接由插件托管，地址与协议已锁定。"
-// in the language of msgs.
-func (msgs Messages) ProviderReadOnlyHint() string {
-	return Catalog.Format(msgs.locale, "providerReadOnlyHint", nil)
-}
-
 // ProviderClearKey says "清除已保存密钥"
 // in the language the app shows.
 func ProviderClearKey() string {

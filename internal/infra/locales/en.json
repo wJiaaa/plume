@@ -1092,7 +1092,6 @@
   "modelCapImages": "Vision",
   "modelCapImageOutput": "Image generation",
   "modelCapTools": "Tool use",
-  "providerReadOnlyHint": "Connection managed by plugin; URL and protocol are locked.",
   "providerClearKey": "Clear saved API key",
   "providerLegacyImport": "Import from legacy Plume (~/.plume)…",
   "providerLegacyImportDone": "Imported {count, plural, one {# provider} other {# providers}} ({keys, plural, one {# encrypted key} other {# encrypted keys}} migrated)",

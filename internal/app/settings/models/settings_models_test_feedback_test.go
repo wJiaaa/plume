@@ -20,6 +20,7 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
@@ -342,6 +343,70 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 	drainUpdates()
 	if a.Settings.SettingsModels.TestingModels["custom/m-one"] {
 		t.Fatal("取消单模型测试后 TestingModels 应清空")
+	}
+	assertCleanModelsSignals(t, tester)
+}
+
+func TestManagedProviderBrandDoesNotVoteByModels(t *testing.T) {
+	magpieProv := llm.ProviderConfig{
+		ID:                 "magpie",
+		Name:               "Magpie",
+		API:                llm.APIOpenAIResponses,
+		BaseURL:            "http://127.0.0.1:3425",
+		ManagedBy:          "com.plumeai.magpie",
+		ReadOnlyConnection: true,
+		Enabled:            true,
+		Models: []llm.ProviderModel{
+			{ModelID: "company/gpt-6.2-sol", Name: "GPT-6.2 Sol"},
+			{ModelID: "company/gpt-6.3-astra", Name: "GPT-6.3 Astra"},
+			{ModelID: "china-magpie/group/deepseek", Name: "DeepSeek"},
+		},
+	}
+	if got := providerBrand(magpieProv); got != kit.BrandOther {
+		t.Fatalf("托管聚合网关不应按模型多数票误判为 OpenAI，实际=%q", got)
+	}
+
+	chatgptProv := llm.ProviderConfig{
+		ID:                 "chatgpt",
+		Name:               "ChatGPT",
+		API:                llm.APIOpenAIResponses,
+		BaseURL:            "https://chatgpt.com/backend-api/codex",
+		ManagedBy:          "com.plumeai.chatgpt",
+		ReadOnlyConnection: true,
+		Enabled:            true,
+	}
+	if got := providerBrand(chatgptProv); got != kit.BrandOpenAI {
+		t.Fatalf("ChatGPT 托管通道应保持 OpenAI 品牌标，实际=%q", got)
+	}
+
+	a := &state.App{
+		DataDir:         t.TempDir(),
+		Prefs:           state.DefaultPreferences(),
+		PluginProviders: []llm.ProviderConfig{magpieProv},
+		RT:              &state.Runtime{},
+	}
+	a.Settings.SettingsOpen = true
+	a.Settings.SettingsSection = state.SecModels
+	a.Settings.SettingsModels.SelectedID = "magpie"
+	a.Prefs.Model = "magpie/china-magpie/group/deepseek"
+	setproviders.RebuildModels(a, &setproviders.Host{})
+
+	p := theme.Compute(true, theme.AccentBlue, 0.5)
+	p.Reduced = true
+	m := locales.In("zh-Hans")
+	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
+	tester := ui.NewTester(func() {
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12), s.Background(p.Shell)).Children(func() {
+				BuildModelsPage(a, host, m)
+			})
+		})
+	}, 1024, 680)
+	tester.Frame()
+	for _, want := range []string{"Base URL", "http://127.0.0.1:3425", "API Key", "••••••••••••", "Responses", "Chat Completions", "Messages", m.ProviderTest()} {
+		if !tester.HasText(want) {
+			t.Fatalf("Magpie 只读模型设置页应包含 %q，texts=%v", want, tester.Texts())
+		}
 	}
 	assertCleanModelsSignals(t, tester)
 }

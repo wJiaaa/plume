@@ -11,6 +11,8 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -290,7 +292,7 @@ func (a *view) handleManagedTurnFailure(providerID string, fail llm.Failure) {
 	}()
 }
 
-// buildReadOnlyProviderConnectionCard 渲染外部插件只读托管通道的连接信息卡片与测速入口。
+// buildReadOnlyProviderConnectionCard 按与普通供应商一致的三行表单骨架渲染只读托管连接配置（锁定不可编辑 + 同行测速入口）。
 func (a *view) buildReadOnlyProviderConnectionCard(
 	prov llm.ProviderConfig,
 	testing, hasTestRes bool,
@@ -299,21 +301,130 @@ func (a *view) buildReadOnlyProviderConnectionCard(
 ) {
 	r := theme.Reader()
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+
 	kit.SettingsSectionBlock(m.ProviderConnectionSection(), func() {
-		if prov.ManagedBy != "" {
-			kit.BuildProviderFieldRow(m.ModelSettingsPluginTag(), "", func() {
-				ui.Text(prov.ManagedBy).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(inkMuted), s.SingleLine(true))
+		kit.BuildProviderFieldRow("Base URL", "", func() {
+			buildLockedFieldBox("readonly-url-box-"+prov.ID, r, func() {
+				ui.Text(prov.BaseURL).Style(
+					s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(inkMuted),
+					s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+				).Selectable()
+				ui.Icon(icons.Lock).Style(s.Width(13), s.Height(13), s.TextColor(inkFaint), s.NoShrink(true))
+			})
+		})
+
+		winSize := ui.Current().Size()
+		kit.BuildProviderFieldRow(m.ProviderApiFormat(), "", func() {
+			ui.DynamicOn(func() bool {
+				_, detailW, _ := kit.SettingsModelsLayoutWidths(winSize.Get().Width)
+				return detailW < 440
+			}, func(compactSeg bool) {
+				buildReadOnlyAPISegmented("readonly-api-seg-"+prov.ID, prov.API, compactSeg, r)
+			})
+		})
+
+		kit.BuildProviderFieldRow("API Key", "", func() {
+			ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.GapX(theme.Space8), s.GapY(theme.Space8), s.Align(s.Center)).Children(func() {
+				ui.Row().Key("readonly-key-field-group-"+prov.ID).Style(
+					s.Grow(1), s.Basis(220), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Align(s.Center),
+				).Children(func() {
+					buildLockedFieldBox("readonly-key-box-"+prov.ID, r, func() {
+						ui.Text("••••••••••••").Style(
+							s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(inkMuted),
+							s.SingleLine(true), s.Grow(1), s.MinWidth(0),
+						)
+						ui.Icon(icons.Lock).Style(s.Width(13), s.Height(13), s.TextColor(inkFaint), s.NoShrink(true))
+					})
+				})
+				ui.Row().Key("readonly-key-actions-"+prov.ID).Style(
+					s.Wrap(true), s.Gap(theme.Space8), s.Align(s.Center), s.NoShrink(true), s.MaxWidth(s.Percent(100)),
+				).Children(func() {
+					a.buildProviderTestButton(prov.ID, testing, hasTestRes, testRes, m, nil)
+				})
+			})
+		})
+
+		a.buildProviderTestFeedback(prov.ID, testing, hasTestRes, testRes, m)
+	})
+}
+
+func buildLockedFieldBox(key string, r ui.Reader[theme.Palette], children func()) {
+	ui.Row().Key(key).Style(
+		s.Width(s.Fill), s.Height(theme.HeightForm), s.Padding(0, theme.Space8), s.Gap(theme.Space8),
+		s.BorderWidth(1), s.Align(s.Center), s.Opacity(0.76),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(
+				s.Radius(cur.RBtn),
+				s.Background(cur.Input),
+				s.BorderColor(cur.Line),
+			)
+		}),
+	).Children(children)
+}
+
+var readOnlyAPIFormats = []struct {
+	api   llm.APIFormat
+	label string
+}{
+	{llm.APIOpenAIResponses, "Responses"},
+	{llm.APIOpenAIChat, "Chat Completions"},
+	{llm.APIAnthropicMessages, "Messages"},
+}
+
+func buildReadOnlyAPISegmented(key string, active llm.APIFormat, compact bool, r ui.Reader[theme.Palette]) {
+	trackH := theme.HeightDefault
+	cellH := theme.HeightCompact
+	padX := theme.Space12
+	fontSize := theme.FontSmall
+	if compact {
+		trackH = theme.HeightSM
+		cellH = 20
+		padX = theme.Space8
+		fontSize = theme.FontLabel
+	}
+	outerRad := func(cur theme.Palette) float32 {
+		if compact {
+			return primitive.ResolveRadius(cur, primitive.RadiusSM)
+		}
+		return primitive.ResolveRadius(cur, primitive.RadiusBtn)
+	}
+	ui.Row().Key(key).Style(
+		s.Height(trackH), s.Padding(2), s.Gap(2), s.Align(s.Center),
+		s.BorderWidth(0.5), s.NoShrink(true), s.Opacity(0.72),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			d := cur.DarkMix
+			return s.Of(
+				s.Radius(outerRad(cur)),
+				s.Background(cur.Ink.Alpha(theme.Lerp(0.065, 0.09, d))),
+				s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.05, 0.06, d))),
+			)
+		}),
+	).Children(func() {
+		for _, opt := range readOnlyAPIFormats {
+			isActive := opt.api == active
+			ui.Row().Style(
+				s.Height(cellH), s.Padding(0, padX),
+				s.Align(s.Center), s.Justify(s.Center), s.BorderWidth(0.5),
+				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+					rad := max(float32(0), outerRad(cur)-2)
+					if isActive {
+						return s.Of(
+							s.Radius(rad),
+							s.Background(cur.SettingsCard),
+							s.BorderColor(cur.SettingsCardBorder),
+							s.TextColor(cur.Ink),
+						)
+					}
+					return s.Of(
+						s.Radius(rad),
+						s.BorderColor(s.Transparent),
+						s.TextColor(cur.IconMuted),
+					)
+				}),
+			).Children(func() {
+				ui.Text(opt.label).Style(s.FontSize(fontSize), s.FontWeight(theme.WeightMedium), s.SingleLine(true))
 			})
 		}
-		kit.BuildProviderFieldRow("Base URL", m.ProviderReadOnlyHint(), func() {
-			ui.Text(prov.BaseURL).Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(inkMuted), s.SingleLine(true))
-		})
-		kit.BuildProviderFieldRow(m.ProviderApiFormat(), "", func() {
-			ui.Text(llm.APIFormatLabel(prov.API)).Style(s.FontSize(theme.FontControl), s.TextColor(inkMuted), s.SingleLine(true))
-		})
-		ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-			a.buildProviderTestButton(prov.ID, testing, hasTestRes, testRes, m, nil)
-		})
-		a.buildProviderTestFeedback(prov.ID, testing, hasTestRes, testRes, m)
 	})
 }

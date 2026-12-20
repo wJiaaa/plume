@@ -69,12 +69,17 @@ func TestProviderUIWidgetsSignalsClean(t *testing.T) {
 	if _, ok := tester.Find("401 unauthorized"); !ok {
 		t.Fatalf("应渲染失败横幅文案，texts=%v", tester.Texts())
 	}
-	if _, ok := tester.Find("com.plumeai.chatgpt"); !ok {
-		t.Fatalf("只读托管供应商卡片应展示托管插件 ID，texts=%v", tester.Texts())
+	if tester.HasText("com.plumeai.chatgpt") {
+		t.Fatalf("只读托管供应商卡片不应在 API Key 栏裸露原始插件 ID，texts=%v", tester.Texts())
+	}
+	for _, want := range []string{"Base URL", "API Key", "Responses", "Chat Completions", "Messages", "••••••••••••"} {
+		if !tester.HasText(want) {
+			t.Fatalf("只读托管供应商卡片应沿用三行表单样式并包含 %q，texts=%v", want, tester.Texts())
+		}
 	}
 	assertCleanProviderSignals(t, tester)
 
-	// 验证只读托管卡片提示文案在 zh-Hans -> en -> zh-Hans 切换下正确更新且英文态无中文残留。
+	// 验证只读托管卡片标题与字段文案在 zh-Hans -> en -> zh-Hans 切换下正确更新且英文态无中文残留。
 	en := locales.In("en")
 	testerLocale := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
@@ -88,18 +93,18 @@ func TestProviderUIWidgetsSignalsClean(t *testing.T) {
 	defer testerLocale.SetLocale("")
 	testerLocale.SetLocale("zh-Hans")
 	testerLocale.Frame()
-	if !testerLocale.HasText(m.ProviderReadOnlyHint()) {
-		t.Fatalf("中文态应显示托管只读提示，texts=%v", testerLocale.Texts())
+	if !testerLocale.HasText(m.ProviderConnectionSection()) || !testerLocale.HasText(m.ProviderApiFormat()) {
+		t.Fatalf("中文态应显示连接配置与协议标签，texts=%v", testerLocale.Texts())
 	}
 	testerLocale.SetLocale("en")
 	testerLocale.Frame()
-	if !testerLocale.HasText(en.ProviderReadOnlyHint()) || testerLocale.HasText(m.ProviderReadOnlyHint()) {
-		t.Fatalf("英文态应切换为 %q 且不残留中文，texts=%v", en.ProviderReadOnlyHint(), testerLocale.Texts())
+	if !testerLocale.HasText(en.ProviderConnectionSection()) || !testerLocale.HasText(en.ProviderApiFormat()) || testerLocale.HasText(m.ProviderConnectionSection()) {
+		t.Fatalf("英文态应切换为 %q / %q 且不残留中文，texts=%v", en.ProviderConnectionSection(), en.ProviderApiFormat(), testerLocale.Texts())
 	}
 	testerLocale.SetLocale("zh-Hans")
 	testerLocale.Frame()
-	if !testerLocale.HasText(m.ProviderReadOnlyHint()) {
-		t.Fatalf("切回中文后应恢复托管只读提示，texts=%v", testerLocale.Texts())
+	if !testerLocale.HasText(m.ProviderConnectionSection()) || !testerLocale.HasText(m.ProviderApiFormat()) {
+		t.Fatalf("切回中文后应恢复连接配置与协议标签，texts=%v", testerLocale.Texts())
 	}
 	assertCleanProviderSignals(t, testerLocale)
 }
