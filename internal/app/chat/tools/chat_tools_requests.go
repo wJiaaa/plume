@@ -184,7 +184,8 @@ func composerFrame[K comparable](a *view, opts composerFrameOptions[K], render f
 	var curBlocked ui.Reader[bool]
 	return &anim.FloatCardFrame[K]{
 			Framed:      opts.framed,
-			Style:       styleComposerFloatFrame,
+			Style:       func(el ui.Element, on func() bool) { styleComposerFloatFrame(el, on, false) },
+			Overlay:     renderComposerFloatBorder,
 			InstantSwap: opts.instantSwap,
 			BindBlocked: func(b ui.Reader[bool]) { curBlocked = b },
 		}, func(k K) {
@@ -203,12 +204,12 @@ func composerFrame[K comparable](a *view, opts composerFrameOptions[K], render f
 func (a *view) styleComposerFloatCard(card ui.Element, label func() string) {
 	card.Style(s.Width(s.Fill)).Role(ui.RoleDialog).Label(label)
 	if !a.framedByHost {
-		styleComposerFloatFrame(card, func() bool { return true })
+		styleComposerFloatFrame(card, func() bool { return true }, true)
 	}
 }
 
-// styleComposerFloatFrame 是输入框上方浮卡的外框：圆角、柔和描边、轻投影与毛玻璃底；on 为假时不画。
-func styleComposerFloatFrame(el ui.Element, on func() bool) {
+// styleComposerFloatFrame 是输入框上方浮卡的外框：圆角、轻投影与毛玻璃底；withBorder 为真时附带布局 1px 描边。
+func styleComposerFloatFrame(el ui.Element, on func() bool, withBorder bool) {
 	pal := theme.Reader()
 	el.Style(s.Dynamic(func() s.Attr {
 		if !on() {
@@ -216,9 +217,15 @@ func styleComposerFloatFrame(el ui.Element, on func() bool) {
 		}
 		cur := pal.Get()
 		d := cur.DarkMix
-		return s.Of(s.BorderWidth(1), s.Overflow(s.Clip), s.Radius(cur.RCard), s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.11, 0.15, d))), s.Shadow(
-			s.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: s.RGBA(0, 0, 0, theme.Lerp(0.06, 0.28, d))},
-			s.BoxShadow{Y: 8, Blur: 24, Spread: -8, Color: s.RGBA(0, 0, 0, theme.Lerp(0.09, 0.40, d))}))
+		attrs := []s.Attr{
+			s.Overflow(s.Clip), s.Radius(cur.RCard), s.Shadow(
+				s.BoxShadow{Y: 2, Blur: 8, Spread: -2, Color: s.RGBA(0, 0, 0, theme.Lerp(0.06, 0.28, d))},
+				s.BoxShadow{Y: 8, Blur: 24, Spread: -8, Color: s.RGBA(0, 0, 0, theme.Lerp(0.09, 0.40, d))}),
+		}
+		if withBorder {
+			attrs = append(attrs, s.BorderWidth(1), s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.11, 0.15, d))))
+		}
+		return s.Of(attrs...)
 	}))
 	theme.RepaintOn(el, pal)
 	el.Draw(func(painter *ui.Painter, r ui.Rect) {
@@ -227,6 +234,19 @@ func styleComposerFloatFrame(el ui.Element, on func() bool) {
 		}
 		cur := pal.Peek()
 		kit.DrawFrostedSurface(painter, r, 14, cur.Float.Alpha(0.96), cur.Float, cur.RCard)
+	})
+}
+
+// renderComposerFloatBorder 在浮卡内容上层绘制不占布局宽度的 1px 圆角描边，避免内缩内部卡片。
+func renderComposerFloatBorder(on func() bool) {
+	pal := theme.Reader()
+	ui.Show(on, func() {
+		ui.Box().Style(
+			s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.Bottom(0), s.ZIndex(10),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				return s.Of(s.BorderWidth(1), s.Radius(cur.RCard), s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.11, 0.15, cur.DarkMix))))
+			}),
+		).IgnoreInput(true)
 	})
 }
 

@@ -34,8 +34,10 @@ var floatCardSwapHeight = ui.SpringOptions{Duration: display.CollapseSpringDurat
 type FloatCardFrame[K comparable] struct {
 	// Framed 说这条请求用不用这个外框；计划卡、插件卡、别处请求的提示条自带外框，返回 false。
 	Framed func(K) bool
-	// Style 给容器套上外框，on 为假时不画。
+	// Style 给容器套上外框（圆角、投影、毛玻璃底），on 为假时不画。
 	Style func(el ui.Element, on func() bool)
+	// Overlay 在内容之上叠加不占布局宽度的 1px 描边，避免 BorderWidth 内缩子卡片 1px。
+	Overlay func(on func() bool)
 	// SameItem 判断前后两个键是否代表同一条请求；为空时直接用 == 比较。
 	// 忽略来源文案、排队数等非身份字段变化，避免误触发重新入场或换卡。
 	SameItem func(a, b K) bool
@@ -292,6 +294,9 @@ func FloatCardPresence[K comparable](
 					})
 				})
 			})
+			if frame != nil && frame.Overlay != nil {
+				frame.Overlay(func() bool { return framed(shownKeySig.Get()) })
+			}
 		})
 	})
 }
