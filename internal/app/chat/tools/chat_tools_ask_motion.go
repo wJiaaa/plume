@@ -113,11 +113,8 @@ func renderAskKeycap(key string, pal ui.Reader[theme.Palette], digit string, isM
 			cur, sel := pal.Get(), selected.Get()
 			isDown := pressed != nil && pressed.Get() && (reducedFn == nil || !reducedFn())
 			if isMulti && sel {
-				bg := cur.Ink
-				if isDown {
-					bg = cur.Ink.Alpha(0.80)
-				}
-				return s.Of(s.Background(bg), s.BorderWidth(0))
+				// 已选实底键帽按压时保持实色，避免降透明度透出浅/深背景发灰发虚，按压反馈由缩放与下沉承担。
+				return s.Of(s.Background(cur.Ink), s.BorderWidth(0))
 			}
 			bg := cur.Ink.Alpha(theme.Lerp(0.055, 0.10, cur.DarkMix))
 			if sel {

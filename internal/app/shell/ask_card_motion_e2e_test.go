@@ -54,7 +54,7 @@ func inkAndArea(img image.Image, r image.Rectangle, bg color.Color) (ink, area i
 		for x := r.Min.X; x < r.Max.X; x++ {
 			if d := swapColorDiff(img.At(x, y), bg); d > 0 {
 				ink += d
-				if d >= 8 {
+				if d >= 32 {
 					area++
 				}
 			}
