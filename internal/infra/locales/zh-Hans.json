@@ -10027,5 +10027,7 @@
   "previewVideoSeekForward": "前进 5 秒",
   "previewVideoMuted": "已静音",
   "previewVideoUnmuted": "已取消静音",
-  "previewVideoKeySpace": "空格"
+  "previewVideoKeySpace": "空格",
+  "sideChatRequiresActiveSession": "请先发送消息建立对话后再使用侧边聊天",
+  "subagentsRequiresActiveSession": "请先发送消息建立对话后再使用子 Agent"
 }

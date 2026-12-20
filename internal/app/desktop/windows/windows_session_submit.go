@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 )
@@ -90,9 +91,14 @@ func (a *view) submitSessionWindowComposer(sw *state.SessionPopoutWindow, raw st
 			})
 			return
 		default:
-			if a.host.ExecutePluginSlashCommand != nil && a.host.ExecutePluginSlashCommand(sw.SessionID, inv.Name, inv.Rest) {
-				a.clearSessionWindowInput(sw, setText)
-				return
+			if a.host.ExecutePluginSlashCommand != nil {
+				switch a.host.ExecutePluginSlashCommand(sw.SessionID, inv.Name, inv.Rest) {
+				case stateplugins.CommandExecDispatched:
+					a.clearSessionWindowInput(sw, setText)
+					return
+				case stateplugins.CommandExecBlocked:
+					return
+				}
 			}
 		}
 	}

@@ -4573,5 +4573,7 @@
   "previewVideoSeekForward": "Forward 5s",
   "previewVideoMuted": "Muted",
   "previewVideoUnmuted": "Unmuted",
-  "previewVideoKeySpace": "Space"
+  "previewVideoKeySpace": "Space",
+  "sideChatRequiresActiveSession": "Start a conversation before using Side Chat",
+  "subagentsRequiresActiveSession": "Start a conversation before using Subagents"
 }

@@ -73,6 +73,9 @@ func (s *sideChatService) handleToggleCommand(
 		return pluginapi.CommandExecResponse{}, err
 	}
 	h := s.resolveHost(host)
+	if strings.TrimSpace(req.SessionID) == "" {
+		return pluginapi.CommandExecResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "side-chat command requires an active session")
+	}
 	parentID := s.resolveTopParentID(ctx, h, req.SessionID)
 	if parentID == "" {
 		return pluginapi.CommandExecResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "side-chat command requires an active session")
@@ -124,6 +127,9 @@ func (s *sideChatService) handleNewTabCommand(
 		return pluginapi.CommandExecResponse{}, err
 	}
 	h := s.resolveHost(host)
+	if strings.TrimSpace(req.SessionID) == "" {
+		return pluginapi.CommandExecResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "side-chat command requires an active session")
+	}
 	parentID := s.resolveTopParentID(ctx, h, req.SessionID)
 	if parentID == "" {
 		return pluginapi.CommandExecResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "side-chat command requires an active session")
@@ -159,6 +165,9 @@ func (s *sideChatService) handleSlashCommand(
 		return pluginapi.CommandExecResponse{}, err
 	}
 	h := s.resolveHost(host)
+	if strings.TrimSpace(req.SessionID) == "" {
+		return pluginapi.CommandExecResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "side-chat command requires an active session")
+	}
 	parentID := s.resolveTopParentID(ctx, h, req.SessionID)
 	if parentID == "" {
 		return pluginapi.CommandExecResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "side-chat command requires an active session")

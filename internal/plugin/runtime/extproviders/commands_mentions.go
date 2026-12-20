@@ -82,6 +82,28 @@ func (h *CommandHub) RemovePlugin(pluginID string) {
 	}
 }
 
+// ListCached 无阻塞返回当前已同步的静态与动态命令快照（不发起任何插件 RPC），供冷启动首帧校验兜底。
+func (h *CommandHub) ListCached() []CommandEntry {
+	if h == nil {
+		return nil
+	}
+	h.mu.RLock()
+	pluginIDs := slices.Sorted(maps.Keys(h.plugins))
+	if len(pluginIDs) == 0 {
+		h.mu.RUnlock()
+		return nil
+	}
+	statics := make([][]pluginapi.CommandDecl, len(pluginIDs))
+	dynamics := make([][]pluginapi.CommandDecl, len(pluginIDs))
+	for i, pid := range pluginIDs {
+		pc := h.plugins[pid]
+		statics[i] = slices.Clone(pc.static)
+		dynamics[i] = slices.Clone(pc.dynamic)
+	}
+	h.mu.RUnlock()
+	return mergeCommandEntries(pluginIDs, dynamics, statics)
+}
+
 // ListAll 合并全部已注册插件的静态声明与动态 ListCommands 结果；单插件失败或超时自动隔离降级。
 func (h *CommandHub) ListAll(ctx context.Context) []CommandEntry {
 	if h == nil {
@@ -113,8 +135,16 @@ func (h *CommandHub) ListAll(ctx context.Context) []CommandEntry {
 		h.mu.Unlock()
 	}
 
-	// 按 PluginID 升序先写入本插件动态命令再写入静态命令（不覆写已占用键），
-	// 一步完成“同插件动态覆盖静态”与“跨插件按 PluginID 字典序决胜”。
+	dynamics := make([][]pluginapi.CommandDecl, len(pluginIDs))
+	for i, pid := range pluginIDs {
+		dynamics[i] = dynamicByPlugin[pid]
+	}
+	return mergeCommandEntries(pluginIDs, dynamics, statics)
+}
+
+// mergeCommandEntries 按 PluginID 升序先写入本插件动态命令再写入静态命令（不覆写已占用键），
+// 一步完成“同插件动态覆盖静态”与“跨插件按 PluginID 字典序决胜”。
+func mergeCommandEntries(pluginIDs []string, dynamics, statics [][]pluginapi.CommandDecl) []CommandEntry {
 	resolved := make(map[string]CommandEntry)
 	add := func(pid string, decls []pluginapi.CommandDecl, dyn bool) {
 		for _, d := range decls {
@@ -125,7 +155,7 @@ func (h *CommandHub) ListAll(ctx context.Context) []CommandEntry {
 		}
 	}
 	for i, pid := range pluginIDs {
-		add(pid, dynamicByPlugin[pid], true)
+		add(pid, dynamics[i], true)
 		add(pid, statics[i], false)
 	}
 	out := slices.Collect(maps.Values(resolved))

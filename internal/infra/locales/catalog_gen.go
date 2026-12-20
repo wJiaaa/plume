@@ -50880,3 +50880,27 @@ func PreviewVideoKeySpace() string {
 func (msgs Messages) PreviewVideoKeySpace() string {
 	return Catalog.Format(msgs.locale, "previewVideoKeySpace", nil)
 }
+
+// SideChatRequiresActiveSession says "请先发送消息建立对话后再使用侧边聊天"
+// in the language the app shows.
+func SideChatRequiresActiveSession() string {
+	return Catalog.Say("sideChatRequiresActiveSession", nil)
+}
+
+// SideChatRequiresActiveSession says "请先发送消息建立对话后再使用侧边聊天"
+// in the language of msgs.
+func (msgs Messages) SideChatRequiresActiveSession() string {
+	return Catalog.Format(msgs.locale, "sideChatRequiresActiveSession", nil)
+}
+
+// SubagentsRequiresActiveSession says "请先发送消息建立对话后再使用子 Agent"
+// in the language the app shows.
+func SubagentsRequiresActiveSession() string {
+	return Catalog.Say("subagentsRequiresActiveSession", nil)
+}
+
+// SubagentsRequiresActiveSession says "请先发送消息建立对话后再使用子 Agent"
+// in the language of msgs.
+func (msgs Messages) SubagentsRequiresActiveSession() string {
+	return Catalog.Format(msgs.locale, "subagentsRequiresActiveSession", nil)
+}

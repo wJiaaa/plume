@@ -316,6 +316,27 @@ func TestH3CmdKCommandsAndLegacySeedMigration(t *testing.T) {
 	if !sawCollapse {
 		t.Fatalf("toggle_side_chat on mounted panel must emit closePanel(toggle=true), got %+v", h.HostActions())
 	}
+
+	// 即使存在活跃父会话，空白 SessionID 的命令也必须拒绝，不得静默挂载到旧会话（传空白串绕过 plugintest 默认填充）。
+	if _, err := h.ExecCommand(pluginapi.CommandExecRequest{Command: SlashCommandSide, Args: "orphan", SessionID: "   "}); err == nil {
+		t.Fatal("empty SessionID /side command must fail instead of falling back to activeParentID")
+	}
+
+	// 关闭活跃会话后（切回空白新对话），activeParentID 应清空且 Cmd+K 命令重新隐藏。
+	_ = h.UnmountUI(pluginapi.UIUnmountBody{SurfaceID: "ext:plume.side-chat:side-chat:1", MountSeq: 1})
+	_ = h.EmitHook(pluginapi.HookEvent{Name: pluginapi.EventSessionClosed, EventID: "ev-close-1", SessionID: "parent-1"})
+	waitForCondition(t, "Cmd+K commands hide after session.closed", func() bool {
+		listClosed, err := h.ListCommands()
+		if err != nil {
+			return false
+		}
+		for _, cmd := range listClosed.Commands {
+			if cmd.Name == CommandToggleSideChat || cmd.Name == CommandNewSideChatTab {
+				return false
+			}
+		}
+		return true
+	})
 }
 
 func TestH6PlanModeReadOnlyInterceptAndToolGuard(t *testing.T) {

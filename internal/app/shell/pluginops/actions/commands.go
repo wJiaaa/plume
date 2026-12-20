@@ -240,31 +240,33 @@ func (c *Commands) listCommands() []extproviders.CommandEntry {
 	if snap != nil && snap.epoch == epoch {
 		return snap.entries
 	}
-	return nil
+	// 冷启动首次异步 command.list 尚未回填时回退至已同步快照，避免手敲插件命令漏检直发模型。
+	return pluginRT.CommandHub().ListCached()
 }
 
-func (c *Commands) filterCommands(prefix string) (out []commands.Entry) {
+func (c *Commands) filterCommands(prefix, sessionID string) (out []commands.Entry) {
 	for _, e := range c.listCommands() {
-		if e.Prefix == prefix {
-			out = append(out, commands.Entry{
-				Name:         e.Name,
-				Description:  cmp.Or(e.Description, e.Title),
-				ArgumentHint: e.Usage,
-				Source:       e.PluginID,
-			})
+		if e.Prefix != prefix || !commandAvailableForSession(e, sessionID) {
+			continue
 		}
+		out = append(out, commands.Entry{
+			Name:         e.Name,
+			Description:  cmp.Or(e.Description, e.Title),
+			ArgumentHint: e.Usage,
+			Source:       e.PluginID,
+		})
 	}
 	return out
 }
 
-// SlashCommands 返回当前缓存的全部外部插件斜杠（/）命令条目。
-func (c *Commands) SlashCommands(_ locales.Messages) []commands.Entry {
-	return c.filterCommands("/")
+// SlashCommands 返回当前会话上下文下可用的外部插件斜杠（/）命令条目。
+func (c *Commands) SlashCommands(sessionID string, _ locales.Messages) []commands.Entry {
+	return c.filterCommands("/", sessionID)
 }
 
 // DollarCommands 返回当前缓存的全部外部插件美元（$）命令条目。
 func (c *Commands) DollarCommands(_ locales.Messages) []commands.Entry {
-	return c.filterCommands("$")
+	return c.filterCommands("$", "")
 }
 
 // EngineSlashCommands 查询指定外部引擎在目标工作目录下声明的斜杠命令列表。
@@ -307,36 +309,53 @@ func (c *Commands) CmdKEntries(sessionID string, _ locales.Messages) (out []stat
 		}
 	}
 	for _, e := range c.listCommands() {
+		if !commandAvailableForSession(e, sessionID) {
+			continue
+		}
 		item := e
 		out = append(out, buildExternalCmdKEntry(item, names[item.PluginID], iconNames[item.PluginID], func() {
-			c.executeExternalCommand(sessionID, item, "")
+			sid := cmp.Or(strings.TrimSpace(sessionID), c.host.activeSessionIDOnUI())
+			if reason := commandUnavailableReason(item, sid); reason != "" {
+				c.host.pushToastOnUI(ui.Toast{Title: reason, Type: "info"})
+				return
+			}
+			c.executeExternalCommand(sid, item, "")
 		}))
 	}
 	return out
 }
 
 // ExecuteSlashCommand 匹配并异步执行指定外部插件斜杠（/）命令（须在 UI 主线程调用）。
-func (c *Commands) ExecuteSlashCommand(sessionID, name, args string) bool {
+// 若命令依赖活跃会话但当前无会话，则推送温和提示并返回 CommandExecBlocked，由调用方保留草稿且不回退普通消息发送。
+func (c *Commands) ExecuteSlashCommand(sessionID, name, args string) stateplugins.CommandExecOutcome {
 	return c.matchAndExecute(sessionID, "/", name, args)
 }
 
 // ExecuteDollarCommand 匹配并异步执行指定外部插件美元（$）命令（须在 UI 主线程调用）。
 func (c *Commands) ExecuteDollarCommand(sessionID, name, args string) bool {
-	return c.matchAndExecute(sessionID, "$", name, args)
+	return c.matchAndExecute(sessionID, "$", name, args) == stateplugins.CommandExecDispatched
 }
 
-func (c *Commands) matchAndExecute(sessionID, prefix, name, args string) bool {
+func (c *Commands) matchAndExecute(sessionID, prefix, name, args string) stateplugins.CommandExecOutcome {
 	raw := strings.TrimSpace(name)
 	clean := strings.TrimLeft(raw, "/$")
 	if clean == "" {
-		return false
+		return stateplugins.CommandExecNotFound
 	}
 	for _, e := range c.listCommands() {
 		if strings.EqualFold(e.FullName(), raw) || (e.Prefix == prefix && strings.EqualFold(e.Name, clean)) {
-			return c.executeExternalCommand(sessionID, e, args)
+			sid := cmp.Or(strings.TrimSpace(sessionID), c.host.activeSessionIDOnUI())
+			if reason := commandUnavailableReason(e, sid); reason != "" {
+				c.host.pushToastOnUI(ui.Toast{Title: reason, Type: "info"})
+				return stateplugins.CommandExecBlocked
+			}
+			if c.executeExternalCommand(sid, e, args) {
+				return stateplugins.CommandExecDispatched
+			}
+			return stateplugins.CommandExecNotFound
 		}
 	}
-	return false
+	return stateplugins.CommandExecNotFound
 }
 
 func (c *Commands) executeExternalCommand(sessionID string, entry extproviders.CommandEntry, args string) bool {

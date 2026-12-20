@@ -14,6 +14,7 @@ import (
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/agent/delivery"
@@ -159,9 +160,15 @@ func (t *Controller) sendFromComposerCore(text string, later bool, setText func(
 			})
 			return outcome
 		default:
-			if t.ExecutePluginSlashCommand != nil && t.ExecutePluginSlashCommand(a.ActiveSessionID(), inv.Name, inv.Rest) {
-				chatcomposer.ClearComposerDraft(a, t.ChatComposer, setText)
-				return composerSubmitAccepted
+			if t.ExecutePluginSlashCommand != nil {
+				switch t.ExecutePluginSlashCommand(a.ActiveSessionID(), inv.Name, inv.Rest) {
+				case stateplugins.CommandExecDispatched:
+					chatcomposer.ClearComposerDraft(a, t.ChatComposer, setText)
+					return composerSubmitAccepted
+				case stateplugins.CommandExecBlocked:
+					a.ActivePane().EnsureComposer().ComposerFlightPending = false
+					return composerSubmitRejected
+				}
 			}
 		}
 	}
