@@ -303,6 +303,7 @@ func (a *view) renderToolGroupWrap(
 		}, 29)
 		cardShown = anim.PlumeCollapseDynamic(paneScopedKey(cp, "toolgrp-body-"+groupKey), openMemo, readRed, func() {
 			cardBodyEl = ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0))
+			var prevSingleID string
 			cardBodyEl.Children(func() {
 				ui.DynamicOn(func() string {
 					if sn := snapMemo.Get(); sn.single && len(sn.calls) > 0 {
@@ -311,15 +312,29 @@ func (a *view) renderToolGroupWrap(
 					return ""
 				}, func(sk string) {
 					if sn := ui.Untrack(snapMemo.Get); len(sn.calls) > 0 && sk != "" {
+						prevSingleID = sn.calls[0].Id
 						ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 8, 0)).Children(func() {
 							a.buildToolCallDetail(sid, paneScopedKey(cp, groupKey+"-single"), sn.calls[0], cwd)
 						})
 					} else if len(sn.calls) > 0 {
-						ui.Column().Key(paneScopedKey(cp, "toolgrp-card-"+groupKey)).Style(
-							s.Width(s.Fill), s.Gap(2), s.Padding(2, 0, 4, 0),
-						).Children(func() {
-							a.buildToolGroupRows(sv, cp, groupKey, cwd, snapMemo)
-						})
+						fromH, prevSingleKey := float32(0), ""
+						if prevSingleID != "" && sn.open && sn.isLive && !a.app.ReduceMotion() {
+							// 直接读取上一帧 cardBodyEl 的真实渲染高度（扣除顶 padding 6px），避免子分支 Size Watch 尚未落定导致跳变。
+							if bh := cardBodyEl.Bounds().H - 6; bh > 0.5 {
+								fromH = bh
+							}
+							prevSingleKey = "c:" + prevSingleID
+						}
+						prevSingleID = ""
+						renderMulti := func() {
+							// 去掉 Gap(2)，改由「展开全部」RevealEntrance 内部自带 2px 顶距，避免首帧 0 高时仍被父级 Gap 硬撑 2px。
+							ui.Column().Key(paneScopedKey(cp, "toolgrp-card-"+groupKey)).Style(
+								s.Width(s.Fill), s.Padding(2, 0, 4, 0),
+							).Children(func() {
+								a.buildToolGroupRows(sv, cp, groupKey, cwd, snapMemo, prevSingleKey)
+							})
+						}
+						mountToolBranchMorph(paneScopedKey(cp, "toolgrp-morph-"+groupKey), fromH, readRed, renderMulti)
 					}
 				})
 			})
@@ -327,9 +342,10 @@ func (a *view) renderToolGroupWrap(
 	})
 }
 
-func (a *view) buildToolGroupRows(sv *state.SessionView, cp *state.ChatPane, groupKey, cwd string, snapMemo *ui.Memo[toolGroupSnap]) {
+func (a *view) buildToolGroupRows(sv *state.SessionView, cp *state.ChatPane, groupKey, cwd string, snapMemo *ui.Memo[toolGroupSnap], prevSingleKey string) {
 	const defaultVisibleRows = 8
 	c, showAll := ui.Current(), ui.NewSignal(false)
+	readRed := func() bool { return a.app.ReduceMotion() || theme.Peek().Reduced }
 	rowsMemo := ui.NewMemoFunc(func() (res toolRowsView) {
 		sn := snapMemo.Get()
 		vis := make([]state.ToolGroupMember, 0, len(sn.members))
@@ -346,38 +362,91 @@ func (a *view) buildToolGroupRows(sv *state.SessionView, cp *state.ChatPane, gro
 				end = defaultVisibleRows
 			}
 		}
+		// 使用全量可见成员原始索引作为稳定 idx，防止满 8 行滑动时窗口内已有行的 key 整体漂移。
 		res.total, res.shown = len(vis), make([]indexedToolMember, 0, end-start)
 		for i, mb := range vis[start:end] {
-			res.shown = append(res.shown, indexedToolMember{i, mb})
+			res.shown = append(res.shown, indexedToolMember{start + i, mb})
 		}
 		return res
 	}, nil)
-	rowsAtOpen, initSn := len(ui.Untrack(rowsMemo.Get).shown), ui.Untrack(snapMemo.Get)
+	initRows, initSn := ui.Untrack(rowsMemo.Get), ui.Untrack(snapMemo.Get)
+	initKeys := make(map[string]bool, len(initRows.shown))
+	for _, it := range initRows.shown {
+		k := memberStableKey(it)
+		if prevSingleKey == "" || k == prevSingleKey {
+			initKeys[k] = true
+		}
+	}
+	initHasMore := initRows.total > defaultVisibleRows
+	win := newToolWindowAnimator(
+		initRows.shown,
+		func() bool {
+			sn := ui.Untrack(snapMemo.Get)
+			return sn.open && sn.isLive
+		},
+		readRed,
+		func() []indexedToolMember { return ui.Untrack(rowsMemo.Get).shown },
+	)
+	if prevSingleKey != "" {
+		win.seenKeys = initKeys
+	}
+	firstWatch := true
+	ui.Watch(func() string {
+		rows := rowsMemo.Get()
+		var b strings.Builder
+		if showAll.Get() {
+			b.WriteByte('1')
+		} else {
+			b.WriteByte('0')
+		}
+		for _, it := range rows.shown {
+			b.WriteByte('|')
+			b.WriteString(memberStableKey(it))
+		}
+		return b.String()
+	}, func(_, _ string) {
+		if firstWatch {
+			firstWatch = false
+			return
+		}
+		win.update(ui.Untrack(rowsMemo.Get).shown, showAll.Peek(), defaultVisibleRows)
+	})
 	anim.PlumeRevealRows(paneScopedKey(cp, "toolgrp-rows-"+groupKey), func() int { return len(rowsMemo.Get().shown) }, initSn.open && initSn.isLive, a.app.ReduceMotion(), func() {
-		ui.For(func() []indexedToolMember { return rowsMemo.Get().shown }, memberStableKey, func(item indexedToolMember) {
-			rowWrap := ui.Column().Key(paneScopedKey(cp, "toolgrp-row-"+groupKey+"-"+memberStableKey(item))).Style(s.Width(s.Fill))
-			if snNow := ui.Untrack(snapMemo.Get); snNow.open && snNow.isLive && item.idx >= rowsAtOpen {
-				anim.AnimateArrivalFade(rowWrap, anim.PlumeDurationSlow, anim.EasePlumeOut, a.app.ReduceMotion())
-			} else {
-				anim.AnimateArcStaggerItem(rowWrap, item.idx, a.app.ReduceMotion())
+		ui.For(win.itemsSig.Get, func(d toolRowDisplay) string { return d.key }, func(d toolRowDisplay) {
+			rowWrap := ui.Column().Key(paneScopedKey(cp, "toolgrp-row-"+groupKey+"-"+d.key)).Style(s.Width(s.Fill))
+			role := win.roleOf(d.key)
+			isNew := !initKeys[d.key] && !role.exiting
+			if snNow := ui.Untrack(snapMemo.Get); snNow.open && snNow.isLive && isNew {
+				// 窗口滑动入场行由 toolWindowAnimator 统一控制高度与透明度，避免叠乘 AnimateArrivalFade。
+				if !role.entering {
+					anim.AnimateArrivalFade(rowWrap, anim.PlumeDurationSlow, anim.EasePlumeOut, a.app.ReduceMotion())
+				}
+			} else if !role.exiting && !role.entering {
+				anim.AnimateArcStaggerItem(rowWrap, d.item.idx, a.app.ReduceMotion())
 			}
-			rowWrap.Children(func() {
-				if item.mb.Call != nil {
-					a.buildToolCallRow(sv, cp, groupKey, item.idx, item.mb.Call, cwd)
-				} else if item.mb.ThinkingMsg != nil {
-					a.buildInlineGroupThought(sv, cp, groupKey, item.idx, item.mb.ThinkingMsg, item.mb.ThinkingLive)
+			win.attachToolRowWindowStyle(rowWrap, d, func() {
+				if d.item.mb.Call != nil {
+					a.buildToolCallRow(sv, cp, groupKey, d.item.idx, d.item.mb.Call, cwd)
+				} else if d.item.mb.ThinkingMsg != nil {
+					a.buildInlineGroupThought(sv, cp, groupKey, d.item.idx, d.item.mb.ThinkingMsg, d.item.mb.ThinkingLive)
 				}
 			})
 		})
 	})
 	ui.Show(func() bool { return rowsMemo.Get().total > defaultVisibleRows }, func() {
-		codeview.BuildExpandToggleBar(paneScopedKey(cp, "toolgrp-more-"+groupKey), func() string {
-			if lb := codeviewLabelsForLocale(c.Locale()); showAll.Get() {
-				return lb.Collapse
-			} else {
-				return fmt.Sprintf(lb.ExpandAllItemsFmt, rowsMemo.Get().total)
-			}
-		}, showAll, false, a.app.ReduceMotion(), func() { showAll.Set(!showAll.Peek()) })
+		snNow := ui.Untrack(snapMemo.Get)
+		liveMore := snNow.open && snNow.isLive && !initHasMore
+		anim.PlumeRevealEntrance(paneScopedKey(cp, "toolgrp-more-rev-"+groupKey), liveMore, a.app.ReduceMotion(), func() {
+			ui.Box().Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0)).Children(func() {
+				codeview.BuildExpandToggleBar(paneScopedKey(cp, "toolgrp-more-"+groupKey), func() string {
+					if lb := codeviewLabelsForLocale(c.Locale()); showAll.Get() {
+						return lb.Collapse
+					} else {
+						return fmt.Sprintf(lb.ExpandAllItemsFmt, rowsMemo.Get().total)
+					}
+				}, showAll, false, a.app.ReduceMotion(), func() { showAll.Set(!showAll.Peek()) })
+			})
+		})
 	})
 }
 
