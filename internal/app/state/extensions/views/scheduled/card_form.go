@@ -76,7 +76,7 @@ func buildCardPromptField(
 				Label(func() string { return st.readCopy().PromptLabel }).
 				Ref(&draft.promptEl).
 				FocusBind(draft.focusSig, "prompt").
-				ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
+				ContextMenu(theme.EditContextMenu).
 				OnFocus(func(in bool) {
 					draft.promptFocused = in
 					if !in {

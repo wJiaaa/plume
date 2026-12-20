@@ -516,7 +516,7 @@ func ExpandingSearch(spec ExpandingSearchSpec) ui.Element {
 							return s.Of(s.PlaceholderColor(cur.InkFaint), s.TextColor(cur.Ink))
 						}),
 					).
-					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+					ContextMenu(theme.EditContextMenu)
 				if spec.InputRef != nil {
 					ti.Ref(spec.InputRef)
 				}

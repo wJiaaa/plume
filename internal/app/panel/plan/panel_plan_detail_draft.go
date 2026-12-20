@@ -183,7 +183,7 @@ func (dc *draftDetailCtx) buildTitleCard() {
 			})
 			ti.Key(dc.keyPrefix+"-title-in").Label(titlePH).Disabled(dc.isReviewing).
 				Style(s.Width(s.Fill), s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(dc.rc.ink), s.PlaceholderColor(dc.rc.inkFaint)).
-				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+				ContextMenu(theme.EditContextMenu)
 		})
 	})
 }
@@ -240,7 +240,7 @@ func (a *view) buildDraftDesignCard(dc *draftDetailCtx) {
 					})
 				ta.Key(dc.keyPrefix+"-detail-ta").Label(designPH).Disabled(dc.isReviewing).
 					Style(s.Width(s.Fill), s.MinHeight(94), s.FontSize(theme.FontSmall), s.LineHeight(1.5), s.TextColor(dc.rc.ink), s.PlaceholderColor(dc.rc.inkFaint)).
-					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+					ContextMenu(theme.EditContextMenu)
 			})
 		})
 	})

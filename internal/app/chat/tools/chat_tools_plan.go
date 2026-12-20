@@ -345,7 +345,7 @@ func (a *view) buildPlanReviseInput(st *planCardState) {
 		ta.Key(paneScopedKey(st.cp, "plan-fb-in-"+st.reqID)).Style(s.Width(s.Fill), s.FontSize(theme.FontBody), s.LineHeight(1.5), theme.StyleOf(st.pal, func(cur theme.Palette) s.Attr {
 			return s.Of(s.TextColor(cur.Ink), s.CaretColor(cur.Ink), s.PlaceholderColor(cur.InkFaint))
 		})).Ref(&st.rev.FeedbackInputHandle).FocusBind(st.fbFocusSig, "feedback").Label(func() string { return st.readMsgs().PlanReviseButton() }).
-			Disabled(st.pa.Answering).ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).OnFocus(st.fbFocusedSig.Set)
+			Disabled(st.pa.Answering).ContextMenu(theme.EditContextMenu).OnFocus(st.fbFocusedSig.Set)
 		ui.OnCleanup(func() { st.fbFocusedSig.Set(false) })
 	})
 }

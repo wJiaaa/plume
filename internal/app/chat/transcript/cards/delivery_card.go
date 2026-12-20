@@ -250,6 +250,7 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 		}
 		buildDeliveryDiffPopover(ctx, target, &diffCacheKey, ui.Untrack(ctx.readMsgs))
 	})
+	mountDeliveryRowContextMenu(ctx)
 }
 
 func buildDeliveryHeader(

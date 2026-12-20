@@ -219,6 +219,7 @@ func syncPaneMarkdownOptions(dst, src *markdown.Options) {
 	dst.Resolve = src.Resolve
 	dst.CodeLink = src.CodeLink
 	dst.FileLink = src.FileLink
+	dst.FileChoiceMenu = src.FileChoiceMenu
 	dst.FileActionBar = src.FileActionBar
 
 	dst.LoadImage = src.LoadImage

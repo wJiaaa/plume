@@ -160,6 +160,7 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		}
 		return cwd
 	}
+	opts.FileChoiceMenu = filelink.BindMarkdownFileChoiceMenu
 	opts.FileActionBar = func(link ui.Element, actions []markdown.FileLinkAction, start int, lineH float32) markdown.FileActionPlacement {
 		return filelink.MarkdownFileActionBar(link, actions, start, lineH, a.app.ReduceMotion())
 	}

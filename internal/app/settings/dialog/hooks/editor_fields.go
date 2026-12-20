@@ -57,7 +57,7 @@ func buildFocusInput[P ui.StringValue](
 			FocusBind(focusSig, focusVal).
 			Label(label).
 			Style(inAttrs...).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			ContextMenu(theme.EditContextMenu)
 	})
 }
 

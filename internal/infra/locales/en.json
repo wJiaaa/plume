@@ -3999,6 +3999,7 @@
   "updaterErrVerify": "Update package security verification failed. Installation was blocked; please retry.",
   "updaterErrPermission": "Cannot write to the app directory. Move Plume to a writable location and try again.",
   "updaterErrTranslocation": "Plume is running from a read-only or translocated location. Move it to Applications and try again.",
+  "updaterErrDowngrade": "Your current version is newer than the latest release, so downgrading was blocked.",
   "updaterErrGeneric": "Failed to check or download the update. Please check your network and try again.",
   "updaterRelaunchConfirmTitle": "Restart to Update?",
   "updaterRelaunchConfirmDetail": "Plume will upgrade from v{current} to v{target} and restart to finish installing.",

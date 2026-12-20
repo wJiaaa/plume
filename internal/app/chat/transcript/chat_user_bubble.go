@@ -23,9 +23,15 @@ import (
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+type userBubbleAttMenuPayload struct {
+	target         kit.SentAttachment
+	onPreviewImage func()
+}
 
 // BuildStaticMarkdown 使用应用当前的 Markdown 主题渲染一段只读静态 Markdown 正文（供子会话任务简报与报告卡复用）。
 func BuildStaticMarkdown(a *state.App, key, text string) {
@@ -143,14 +149,15 @@ func (a *view) buildUserBubbleFor(
 			content := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-hit-%d", m.Id))).Style(
 				s.Align(s.End), s.MaxWidth(s.Percent(100)),
 			).OnHover(contentHovered.Set)
+			attCtxMenu := overlay.NewPointMenuController[userBubbleAttMenuPayload]()
 			content.Children(func() {
 				if m.FromPlugin == "plume.side-chat" {
 					ui.Text(func() string { return readMsgs().ChatFromSideChat() }).Style(s.FontSize(11), s.TextColor(palFaint(pal)))
 				} else if m.FromPlugin != "" {
 					ui.Text(func() string { return readMsgs().StewardRelaySource(m.FromPlugin) }).Style(s.FontSize(11), s.TextColor(palFaint(pal)))
 				}
-				a.buildUserBubbleImagesFor(cp, m, bubble.Files, lbImages, readMsgs, pal)
-				a.buildUserBubbleBodyFor(view, cp, m, bubble, lbImages, cwd, readColW, readMsgs, readRed, pal, chipCopyMap, chipMediaMap)
+				a.buildUserBubbleImagesFor(cp, m, bubble.Files, lbImages, readMsgs, pal, attCtxMenu)
+				a.buildUserBubbleBodyFor(view, cp, m, bubble, lbImages, cwd, readColW, readMsgs, readRed, pal, chipCopyMap, chipMediaMap, attCtxMenu)
 				if key.persistErr {
 					ui.Row().Style(s.Padding(4, 4, 0, 0), s.Align(s.Center), s.Gap(4)).Children(func() {
 						ui.Text(func() string { return readMsgs().ChatSteerPersistPendingNote() }).Style(
@@ -163,6 +170,9 @@ func (a *view) buildUserBubbleFor(
 					a.buildUserMessageActionsFor(view, cp, m, content, contentHovered.Get, readLastUser, readRunning)
 				})
 			})
+			attCtxMenu.Host(paneScopedKey(cp, fmt.Sprintf("ub-att-ctx-%d", m.Id)), overlay.PopoverWidthCompact, func(p userBubbleAttMenuPayload, closeMenu func()) {
+				composer.RenderSentAttachmentMenu(a.app, a.host.Composer, p.target, p.onPreviewImage, closeMenu)
+			})
 		})
 	})
 }
@@ -174,6 +184,7 @@ func (a *view) buildUserBubbleImagesFor(
 	lbImages []state.LightboxImage,
 	readMsgs func() locales.Messages,
 	pal ui.Reader[theme.Palette],
+	attCtxMenu *overlay.PointMenuController[userBubbleAttMenuPayload],
 ) {
 	if len(m.Images) == 0 {
 		return
@@ -247,9 +258,11 @@ func (a *view) buildUserBubbleImagesFor(
 					})
 				},
 			})
-			tile.ContextMenu(func(menu *ui.Menu) {
-				composer.BuildSentAttachmentContextMenu(a.app, a.host.Composer, sentImg, previewImg, menu)
-			})
+			if attCtxMenu != nil {
+				overlay.BindRightClick(tile, func(pt ui.Point) {
+					attCtxMenu.Open(pt, sentImg.Label, userBubbleAttMenuPayload{target: sentImg, onPreviewImage: previewImg})
+				})
+			}
 		}
 	})
 }
@@ -267,6 +280,7 @@ func (a *view) buildUserBubbleBodyFor(
 	pal ui.Reader[theme.Palette],
 	chipCopyMap map[ui.Element]map[int]string,
 	chipMediaMap map[ui.Element]map[int]llm.Content,
+	attCtxMenu *overlay.PointMenuController[userBubbleAttMenuPayload],
 ) {
 	spoken := bubble.Spoken
 	if strings.TrimSpace(spoken) == "" {
@@ -343,8 +357,10 @@ func (a *view) buildUserBubbleBodyFor(
 							Key: paneScopedKey(cp, fmt.Sprintf("ubchip-%d-%d", m.Id, segIdx)), Label: file.Label,
 							Tooltip: tip, Icon: ic, IconColor: icCol, Muted: file.Bodiless,
 							OnClick: func() { composer.OpenSentAttachmentTargetFor(a.app, a.host.Composer, sid, file, previewFn) },
-							ContextMenu: func(menu *ui.Menu) {
-								composer.BuildSentAttachmentContextMenu(a.app, a.host.Composer, file, previewFn, menu)
+							OnContextMenu: func(pt ui.Point) {
+								if attCtxMenu != nil {
+									attCtxMenu.Open(pt, file.Label, userBubbleAttMenuPayload{target: file, onPreviewImage: previewFn})
+								}
 							},
 						},
 					})
@@ -455,7 +471,7 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 		in := ui.TextAreaBase(draftSig).Lines(1, 12)
 		in.Key(paneScopedKey(cp, fmt.Sprintf("msgedit-in-%d", m.Id))).Label(func() string { return readMsgs().ChatEditMessageLabel() }).Style(
 			s.FontSize(a.app.Prefs.FontSizeValue()), s.LineHeight(1.6), s.TextColor(palInk(pal)), s.CaretColor(palInk(pal)),
-		).AutoFocus().ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		).AutoFocus().ContextMenu(theme.EditContextMenu)
 		m.InlineEditHandle = in.Element
 		if m.InlineEditFocus {
 			m.InlineEditFocus = false

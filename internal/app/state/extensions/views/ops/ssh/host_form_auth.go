@@ -109,7 +109,7 @@ func buildSecretTextField(
 				s.FontSize(theme.FontControl), s.Grow(1), s.MinWidth(0),
 				s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-			).ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			).ContextMenu(theme.EditContextMenu)
 		})
 		ui.DynamicOn(revealSig.Get, func(revealed bool) {
 			ic := icons.Eye

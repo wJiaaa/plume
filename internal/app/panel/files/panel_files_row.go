@@ -16,6 +16,7 @@ import (
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -245,6 +246,7 @@ func (a *view) buildFilesTreeList(tabID int, st *TabState, panelRev *ui.Signal[u
 	c := ui.Current()
 	pal := theme.Reader()
 	rowEls := map[string]ui.Element{}
+	ctxMenu := overlay.NewPointMenuController[fileTreeCtxPayload]()
 	model := a.bindFileTreeModel(c, st, panelRev, false)
 
 	initialSel := ""
@@ -344,7 +346,7 @@ func (a *view) buildFilesTreeList(tabID int, st *TabState, panelRev *ui.Signal[u
 							treeEl.Focus()
 						}
 					}
-					a.buildFileTreeNodeRow(st, rowsLive, rowEls, it, r, selSig, model.setDirOpen, focusTree, panelRev, pal)
+					a.buildFileTreeNodeRow(st, rowsLive, rowEls, it, r, selSig, model.setDirOpen, focusTree, panelRev, pal, ctxMenu)
 				})
 			},
 		)
@@ -376,6 +378,7 @@ func (a *view) buildFilesTreeList(tabID int, st *TabState, panelRev *ui.Signal[u
 			TopInset:    4,
 			BottomInset: func() float32 { return 4 },
 		})
+		a.mountFileTreeContextMenu(fmt.Sprintf("files-tree-ctx-%d", tabID), st, ctxMenu)
 	})
 }
 
@@ -428,6 +431,7 @@ func (a *view) buildFileTreeNodeRow(
 	focusTree func(),
 	panelRev *ui.Signal[uint64],
 	pal ui.Reader[theme.Palette],
+	ctxMenu *overlay.PointMenuController[fileTreeCtxPayload],
 ) {
 	c := ui.Current()
 	nodePath := it.Path
@@ -571,6 +575,6 @@ func (a *view) buildFileTreeNodeRow(
 		}
 	})
 
-	a.attachFileTreeContextMenu(st, nodePath, it.IsDir, it.IsRoot, row)
+	a.attachFileTreeContextMenu(ctxMenu, st, nodePath, it.IsDir, it.IsRoot, row)
 	a.bindFileTreeRowDrag(st, rowsFn, rowEls, nodePath, it.IsRoot, row, &dragSuppressed)
 }

@@ -197,15 +197,22 @@ func TestComposerInlineAttachmentChipsSyncUndoAndStrip(t *testing.T) {
 	// 7. 右键点击图片 1 芯片弹出专属附件菜单，点击「移除」同步删除芯片并重编号；再按 Cmd+Z 撤回。
 	img1Rect = h.app.Composer.ComposerField.ChipRect(img1ID)
 	h.tester.RightClickAt(ui.Point{X: img1Rect.X + img1Rect.W/2, Y: img1Rect.Y + img1Rect.H/2})
-	h.tester.Frame()
-	menuItems := h.tester.Menu()
+	h.settle()
+	var menuItems []string
+	for _, acc := range h.tester.AccessAll() {
+		if acc.Role == ui.RoleMenuItem {
+			menuItems = append(menuItems, acc.Name)
+		}
+	}
 	if !strings.Contains(strings.Join(menuItems, "|"), m.ChatAttachmentMenuPreview()) ||
 		!strings.Contains(strings.Join(menuItems, "|"), m.CommonRemove()) {
 		t.Fatalf("右键图片芯片菜单项不符：got=%v", menuItems)
 	}
-	if err := h.tester.ChooseMenuItem(m.CommonRemove()); err != nil {
-		t.Fatalf("选择右键菜单移除失败：%v", err)
+	rmItem, okRM := h.tester.AccessByRole(ui.RoleMenuItem, m.CommonRemove())
+	if !okRM {
+		t.Fatalf("未找到右键菜单移除项：got=%v", menuItems)
 	}
+	h.tester.ClickAt(rmItem.Bounds.Center())
 	h.settle()
 	if len(h.app.Composer.Attachments) != 4 || strings.Contains(h.app.Composer.Input, "【图片 2】") || !strings.Contains(h.app.Composer.Input, "【图片 1】") {
 		t.Fatalf("右键移除后应同步删芯片并重编号：atts=%d input=%q", len(h.app.Composer.Attachments), h.app.Composer.Input)

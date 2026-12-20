@@ -209,7 +209,7 @@ func buildServerEditorFields(lc extmarket.LiveColors, ed *stateext.ServerEditorS
 								s.TextColor(lc.Ink), s.PlaceholderColor(lc.InkFaint),
 							).
 							Label(locales.ExtArgsLabel).
-							ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+							ContextMenu(theme.EditContextMenu)
 					})
 				})
 				return
@@ -379,7 +379,7 @@ func buildModalFocusInput(spec modalFocusInputSpec) *ui.Signal[string] {
 			Key(spec.Key+"-in").
 			FocusBind(spec.FocusSig, spec.FocusValue).
 			Style(styleAttrs...).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			ContextMenu(theme.EditContextMenu)
 		if spec.Label != nil {
 			el.Label(spec.Label)
 		}

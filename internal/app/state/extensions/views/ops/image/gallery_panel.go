@@ -400,7 +400,7 @@ func (st *galleryState) buildGalleryEditBar(item pluginapi.MediaGalleryItem) {
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 				s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 			).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			ContextMenu(theme.EditContextMenu)
 		inp.OnTextKey(func(k ui.TextKey) bool {
 			if k.Mods == 0 && k.Key == ui.KeyEscape {
 				st.editFocusedSig.Set(false)

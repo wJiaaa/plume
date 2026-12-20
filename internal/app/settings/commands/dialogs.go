@@ -261,7 +261,7 @@ func buildCreateDialog(m locales.Messages, st *State, choices []ProjectChoice, h
 							Style(s.Font("monospace"), s.FontSize(theme.FontControl), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
 							Disabled(isBusy).
 							Ref(&st.CreateInput).
-							ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+							ContextMenu(theme.EditContextMenu)
 						if st.CreateFocus {
 							st.CreateFocus = false
 							in.AutoFocus()

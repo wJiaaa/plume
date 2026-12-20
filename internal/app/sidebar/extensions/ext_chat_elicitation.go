@@ -363,7 +363,7 @@ func buildElicitationTextInput(
 			Label(f.Label).
 			Style(inStyle...).
 			Disabled(extmarket.OnRev(sig.rev, func() bool { return st.Submitting })).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			ContextMenu(theme.EditContextMenu)
 	})
 }
 

@@ -530,7 +530,7 @@ func (st *sidebarState) buildSearchBox(snapMemo *ui.Memo[*sidebarHostsSnap]) {
 				s.PlaceholderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 			).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			ContextMenu(theme.EditContextMenu)
 		in.Ref(&st.searchEl)
 
 		ui.Show(func() bool { return st.searchSig.Get() != "" }, func() {

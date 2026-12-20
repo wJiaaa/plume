@@ -434,7 +434,7 @@ func (a *view) buildAskCustomRow(cp *state.ChatPane, reqID string, optCount int,
 				})
 				inp.Key(paneScopedKey(cp, "ask-custom-in-"+reqID)).Style(s.Width(s.Fill), s.FontSize(theme.FontControl),
 					theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.TextColor(cur.Ink), s.PlaceholderColor(cur.InkFaint)) }),
-				).Ref(&st.customInput).FocusBind(st.focusTarget, "custom").ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).OnFocus(func(focused bool) {
+				).Ref(&st.customInput).FocusBind(st.focusTarget, "custom").ContextMenu(theme.EditContextMenu).OnFocus(func(focused bool) {
 					st.customFocused.Set(focused)
 					if focused && !st.customOn.Peek() {
 						st.selectCustom(isMulti, false)

@@ -362,7 +362,7 @@ func buildTraceSearchInput(st *statediag.TracePanelState, bridge *traceBridge) {
 		ti.Key("diag-trace-search-in").Ref(&st.SearchHandle).FocusBind(bridge.focusField, "trace-search").
 			Label(locales.DiagTraceSearch).
 			Style(s.PlaceholderColor(inkFaint), s.FontSize(theme.FontSmall), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })), s.Grow(1), s.MinWidth(0)).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			ContextMenu(theme.EditContextMenu)
 
 		ui.Show(func() bool { return bridge.query.Get() != "" }, func() {
 			action.IconButton(action.IconSpec{

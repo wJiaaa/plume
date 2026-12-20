@@ -467,7 +467,7 @@ func buildSidebarSearchBox(r ui.Reader[theme.Palette], kp string, ws *prWorkspac
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				return s.Of(s.TextColor(cur.Ink), s.PlaceholderColor(cur.InkFaint))
 			}),
-		).ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+		).ContextMenu(theme.EditContextMenu)
 		ui.Show(func() bool { return ws.filterQuerySig.Get() != "" }, func() {
 			action.IconButton(action.IconSpec{
 				Key:        kp + "pr-search-clear",

@@ -122,7 +122,7 @@ func buildReviewComposerBar(
 				).
 				Label(prWSLocFn(locales.Messages.PrReviewPlaceholder)).
 				Disabled(submittingFn).
-				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+				ContextMenu(theme.EditContextMenu)
 		})
 
 		// 按钮层级对齐 c9e681b7：左「批准」「请求修改」（克制无框 ghost），右唯一主按钮「发表评论」。

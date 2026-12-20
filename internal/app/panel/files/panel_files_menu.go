@@ -5,10 +5,12 @@ import (
 	"path/filepath"
 
 	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/overlay"
 )
 
 type flatFileRowKind uint8
@@ -163,66 +165,99 @@ func (a *view) bindFileTreeShortcuts(st *TabState, container ui.Element) {
 	container.OnShortcut(0, ui.KeyDelete, trashFn)
 }
 
-func (a *view) attachFileTreeContextMenu(st *TabState, nodePath string, nodeIsDir, rowIsRoot bool, row ui.Element) {
-	c := ui.Current()
+type fileTreeCtxPayload struct {
+	nodePath  string
+	targetDir string
+	nodeIsDir bool
+	isRoot    bool
+}
+
+func (a *view) attachFileTreeContextMenu(ctxMenu *overlay.PointMenuController[fileTreeCtxPayload], st *TabState, nodePath string, nodeIsDir, rowIsRoot bool, row ui.Element) {
+	if ctxMenu == nil {
+		return
+	}
 	targetDir := nodePath
 	if !nodeIsDir {
 		targetDir = filepath.Dir(nodePath)
 	}
-
 	// 将 workspace.IsProtectedRoot（内含 EvalSymlinks 磁盘系统调用）延后到实际右键展开菜单时执行，
 	// 避免渲染帧对每个可见行发起同步磁盘 IO。
-	row.ContextMenu(func(menu *ui.Menu) {
+	overlay.BindRightClick(row, func(pt ui.Point) {
 		isRoot := rowIsRoot || workspace.IsProtectedRoot(a.allowedFilesRoots(st), nodePath)
-		menu.Item(locales.FilesNewFileLabel()).OnClick(func() { a.startFilesCreate(st, targetDir, false) })
-		menu.Item(locales.FilesNewFolderLabel()).OnClick(func() { a.startFilesCreate(st, targetDir, true) })
-		if nodeIsDir {
-			menu.Item(locales.FilesSearchInFolder()).OnClick(func() {
-				st.SearchScope = nodePath
-				if st.Query != "" {
-					a.runFilesSearch(st)
-				}
-				a.notifyPanel()
-			})
-		}
-		menu.Separator()
-		if !isRoot {
-			menu.Item(locales.FilesRenameLabel()).OnClick(func() { a.startFilesRename(st, nodePath) })
-			menu.Item(locales.FilesCutLabel()).OnClick(func() {
-				a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, nodePath), true)
-			})
-		}
-		menu.Item(locales.FilesCopyLabel()).OnClick(func() {
-			a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, nodePath), false)
+		ctxMenu.Open(pt, filepath.Base(nodePath), fileTreeCtxPayload{
+			nodePath:  nodePath,
+			targetDir: targetDir,
+			nodeIsDir: nodeIsDir,
+			isRoot:    isRoot,
 		})
-		if len(st.Clipboard.Paths) > 0 {
-			menu.Item(locales.FilesPasteLabel()).OnClick(func() {
-				a.moveOrCopyFilePaths(st, st.Clipboard.Paths, targetDir, st.Clipboard.Cut, false)
+	})
+}
+
+func (a *view) mountFileTreeContextMenu(key string, st *TabState, ctxMenu *overlay.PointMenuController[fileTreeCtxPayload]) {
+	c := ui.Current()
+	ctxMenu.Host(key, overlay.PopoverWidthDefault, func(p fileTreeCtxPayload, closeMenu func()) {
+		add := func(id, title string, danger bool, run func()) {
+			overlay.MenuItem(overlay.MenuItemSpec{
+				Key:    id,
+				Title:  title,
+				Danger: danger,
+				OnClick: func() {
+					closeMenu()
+					run()
+				},
 			})
 		}
-		if !isRoot {
-			menu.Item(locales.FilesDuplicateLabel()).OnClick(func() {
-				a.duplicateFilePaths(st, a.filesEffectiveSelection(st, nodePath))
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+			add("new-file", locales.FilesNewFileLabel(), false, func() { a.startFilesCreate(st, p.targetDir, false) })
+			add("new-folder", locales.FilesNewFolderLabel(), false, func() { a.startFilesCreate(st, p.targetDir, true) })
+			if p.nodeIsDir {
+				add("search-dir", locales.FilesSearchInFolder(), false, func() {
+					st.SearchScope = p.nodePath
+					if st.Query != "" {
+						a.runFilesSearch(st)
+					}
+					a.notifyPanel()
+				})
+			}
+			overlay.MenuSeparator()
+			if !p.isRoot {
+				add("rename", locales.FilesRenameLabel(), false, func() { a.startFilesRename(st, p.nodePath) })
+				add("cut", locales.FilesCutLabel(), false, func() {
+					a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, p.nodePath), true)
+				})
+			}
+			add("copy", locales.FilesCopyLabel(), false, func() {
+				a.copyFilesToClipboard(st, a.filesEffectiveSelection(st, p.nodePath), false)
 			})
-		}
-		menu.Separator()
-		if !isRoot {
-			menu.Item(locales.FilesTrashLabel()).OnClick(func() {
-				a.trashFilePaths(st, a.filesEffectiveSelection(st, nodePath))
+			if len(st.Clipboard.Paths) > 0 {
+				add("paste", locales.FilesPasteLabel(), false, func() {
+					a.moveOrCopyFilePaths(st, st.Clipboard.Paths, p.targetDir, st.Clipboard.Cut, false)
+				})
+			}
+			if !p.isRoot {
+				add("dup", locales.FilesDuplicateLabel(), false, func() {
+					a.duplicateFilePaths(st, a.filesEffectiveSelection(st, p.nodePath))
+				})
+			}
+			overlay.MenuSeparator()
+			if !p.isRoot {
+				add("trash", locales.FilesTrashLabel(), true, func() {
+					a.trashFilePaths(st, a.filesEffectiveSelection(st, p.nodePath))
+				})
+				add("del-perm", locales.FilesDeletePermanentLabel(), true, func() {
+					a.requestPermanentDeleteFiles(st, a.filesEffectiveSelection(st, p.nodePath))
+				})
+				overlay.MenuSeparator()
+			}
+			add("open-default", locales.PreviewOpenDefault(), false, func() {
+				a.app.OpenLocalPath(p.nodePath)
 			})
-			menu.Item(locales.FilesDeletePermanentLabel()).OnClick(func() {
-				a.requestPermanentDeleteFiles(st, a.filesEffectiveSelection(st, nodePath))
+			add("reveal", locales.SettingsRevealInFinder(), false, func() { mygo.Shell.ShowItemInFolder(p.nodePath) })
+			add("open-term", locales.FilesOpenInTerminal(), false, func() { a.openDirInTerminalTab(p.targetDir) })
+			add("copy-path", locales.SettingsModelsCopyPath(), false, func() {
+				c.WriteClipboard(p.nodePath)
+				a.app.PushToast(ui.Toast{Title: locales.SettingsModelsCopiedPathToast(), Type: "success"})
 			})
-			menu.Separator()
-		}
-		menu.Item(locales.PreviewOpenDefault()).OnClick(func() {
-			a.app.OpenLocalPath(nodePath)
-		})
-		menu.Item(locales.SettingsRevealInFinder()).OnClick(func() { mygo.Shell.ShowItemInFolder(nodePath) })
-		menu.Item(locales.FilesOpenInTerminal()).OnClick(func() { a.openDirInTerminalTab(targetDir) })
-		menu.Item(locales.SettingsModelsCopyPath()).OnClick(func() {
-			c.WriteClipboard(nodePath)
-			a.app.PushToast(ui.Toast{Title: locales.SettingsModelsCopiedPathToast(), Type: "success"})
 		})
 	})
 }

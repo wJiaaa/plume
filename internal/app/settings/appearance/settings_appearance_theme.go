@@ -322,7 +322,7 @@ func (a *view) renderColorPickerPopover(anchor ui.Element, key, label string, he
 		Anchor:      anchor,
 		Placement:   overlay.PlacementBottom,
 		Align:       overlay.AlignEnd,
-		Width:       248,
+		Width:       260,
 		Surface:     overlay.SurfacePanel,
 		ClosePolicy: overlay.KeepOpen,
 		Role:        ui.RoleDialog,

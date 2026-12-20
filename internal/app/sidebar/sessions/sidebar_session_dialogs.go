@@ -124,7 +124,7 @@ func (a *view) buildSessionRenameDialog(win *state.WindowScope) {
 							ti.SetTextSelection(0, utf8.RuneCountInString(st.Draft))
 							ti.Key("rename-input").Label(locales.SessionRenameFieldLabel).
 								Style(s.PlaceholderColor(inkFaint), s.FontSize(theme.FontTitle), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
-								Disabled(savingFn).ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
+								Disabled(savingFn).ContextMenu(theme.EditContextMenu).
 								Ref(&st.Input).AutoFocus()
 						})
 					})

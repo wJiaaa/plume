@@ -224,7 +224,7 @@ func buildHookRunsFilters(lc extmarket.LiveColors, st *stateext.HookRunsModalSta
 				FocusBind(sig.focus, "search").
 				Label("筛选钩子运行记录").
 				Style(s.PlaceholderColor(lc.InkFaint), s.FontSize(theme.FontSmall), s.TextColor(lc.Ink), s.Grow(1), s.MinWidth(0)).
-				ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+				ContextMenu(theme.EditContextMenu)
 			ui.Show(func() bool { return sig.query.Get() != "" }, func() {
 				action.IconButton(action.IconSpec{
 					Key:      "ext-hr-search-clear",

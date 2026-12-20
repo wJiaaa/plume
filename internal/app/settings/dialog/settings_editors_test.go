@@ -102,15 +102,23 @@ func TestSettingsPreferredEditorShowsIconAndSwitches(t *testing.T) {
 	}
 
 	h.tester.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
-	menuItems := h.tester.Menu()
+	h.settle()
+	var menuItems []string
+	for _, acc := range h.tester.AccessAll() {
+		if acc.Role == ui.RoleMenuItem {
+			menuItems = append(menuItems, acc.Name)
+		}
+	}
 	for _, want := range []string{"自动（优先 Zed）", "VS Code", "Xcode"} {
 		if !slices.Contains(menuItems, want) {
 			t.Fatalf("下拉菜单缺少项 %q，实际=%v", want, menuItems)
 		}
 	}
-	if err := h.tester.ChooseMenuItem("Xcode"); err != nil {
-		t.Fatalf("选择 Xcode 菜单项失败：%v", err)
+	xcItem, okXC := h.tester.AccessByRole(ui.RoleMenuItem, "Xcode")
+	if !okXC {
+		t.Fatalf("未找到 Xcode 菜单项，实际=%v", menuItems)
 	}
+	h.tester.ClickAt(xcItem.Bounds.Center())
 	h.settle()
 
 	if h.app.Prefs.PreferredEditor != "xcode" {
@@ -121,9 +129,12 @@ func TestSettingsPreferredEditorShowsIconAndSwitches(t *testing.T) {
 	}
 
 	h.tester.ClickAt(ui.Point{X: box.X + box.W/2, Y: box.Y + box.H/2})
-	if err := h.tester.ChooseMenuItem("自动（优先 Zed）"); err != nil {
-		t.Fatalf("切换回自动模式失败：%v", err)
+	h.settle()
+	autoItem, okAuto := h.tester.AccessByRole(ui.RoleMenuItem, "自动（优先 Zed）")
+	if !okAuto {
+		t.Fatalf("未找到自动模式菜单项，texts=%v", h.tester.Texts())
 	}
+	h.tester.ClickAt(autoItem.Bounds.Center())
 	h.settle()
 	if h.app.Prefs.PreferredEditor != "" {
 		t.Fatalf("切回自动后 PreferredEditor = %q, want empty", h.app.Prefs.PreferredEditor)

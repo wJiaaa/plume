@@ -37,12 +37,14 @@ type deliveryHoverCtrl struct {
 	popHovered     bool
 	openCancel     func()
 	hideCancel     func()
+	ctxMenu        *overlay.PointMenuController[filechanges.ChangedFile]
 }
 
 func newDeliveryHoverCtrl(c *ui.Context, entry *statewf.DeliveryEntry) *deliveryHoverCtrl {
 	return &deliveryHoverCtrl{
 		c: c, entry: entry,
 		previewPathSig: ui.NewSignal(entry.PreviewPath),
+		ctxMenu:        overlay.NewPointMenuController[filechanges.ChangedFile](),
 	}
 }
 
@@ -324,33 +326,58 @@ func buildDeliveryDiffPopover(
 }
 
 func attachDeliveryRowContextMenu(ctx *deliveryCardCtx, row ui.Element, f filechanges.ChangedFile) {
+	ctrl := ctx.ctrl
+	openAt := func(pt ui.Point) {
+		ctrl.stopTimers()
+		if ctrl.previewPathSig.Peek() != "" {
+			ctrl.clear()
+		}
+		ctrl.ctxMenu.Open(pt, f.DisplayPath, f)
+	}
+	overlay.BindRightClick(row, openAt)
+	row.OnKey(func(k ui.KeyEvent) bool {
+		if k.Mods == ui.Shift && k.Key == ui.KeyF10 {
+			openAt(row.Bounds().Center())
+			return true
+		}
+		return false
+	})
+}
+
+func mountDeliveryRowContextMenu(ctx *deliveryCardCtx) {
 	h := ctx.host
 	ctrl := ctx.ctrl
 	c := ctrl.c
-	row.ContextMenu(func(menu *ui.Menu) {
-		// ContextMenu 构建回调运行在 reactive Watch 内，不可同步写信号；
-		// 指针右键已由 OnPointer 同步清态，此处通过 Post 兜底键盘菜单键/Ctrl+单击打开场景。
-		ctrl.stopTimers()
-		if ctrl.previewPathSig.Peek() != "" && c != nil {
-			c.Post(ctrl.clear)
-		}
+	ctrl.ctxMenu.Host("delivery-ctx-"+ctx.cacheKey, overlay.PopoverWidthCompact, func(f filechanges.ChangedFile, closeMenu func()) {
 		m := ui.Untrack(ctx.readMsgs)
-		if !f.IsDeleted {
-			if h.OpenFilePreview != nil {
-				menu.Item(m.MdContextOpenInFiles()).OnClick(func() {
-					h.OpenFilePreview(f.Path)
-				})
-			}
-			menu.Item(m.SettingsRevealInFinder()).OnClick(func() {
-				mygo.Shell.ShowItemInFolder(f.Path)
+		add := func(key, title string, run func()) {
+			overlay.MenuItem(overlay.MenuItemSpec{
+				Key:   key,
+				Title: title,
+				OnClick: func() {
+					closeMenu()
+					run()
+				},
 			})
-			menu.Separator()
 		}
-		menu.Item(m.MdContextCopyRelPath()).OnClick(func() {
-			c.WriteClipboard(f.DisplayPath)
-		})
-		menu.Item(m.MdContextCopyAbsPath()).OnClick(func() {
-			c.WriteClipboard(f.Path)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+			if !f.IsDeleted {
+				if h.OpenFilePreview != nil {
+					add("open-preview", m.MdContextOpenInFiles(), func() {
+						h.OpenFilePreview(f.Path)
+					})
+				}
+				add("reveal", m.SettingsRevealInFinder(), func() {
+					mygo.Shell.ShowItemInFolder(f.Path)
+				})
+				overlay.MenuSeparator()
+			}
+			add("copy-rel", m.MdContextCopyRelPath(), func() {
+				c.WriteClipboard(f.DisplayPath)
+			})
+			add("copy-abs", m.MdContextCopyAbsPath(), func() {
+				c.WriteClipboard(f.Path)
+			})
 		})
 	})
 }

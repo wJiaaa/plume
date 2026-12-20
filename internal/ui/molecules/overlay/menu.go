@@ -20,7 +20,9 @@ type MenuItemSpec struct {
 	Tooltip               string
 	Icon                  *ui.SVG
 	IconSize              float32
-	IconSlotWidth         float32 // 0 时单行默认 18，负值表示直接贴合图标宽度
+	LeadingImage          ui.ImageSource // 可选前置位图/矢量图像（如外部编辑器应用图标），优先于 Icon
+	LeadingImageSize      float32        // 0 时默认 15
+	IconSlotWidth         float32        // 0 时单行默认 18，负值表示直接贴合图标宽度
 	IconColor             s.Color
 	TitleSize             float32
 	TitleWeight           s.Weight
@@ -144,7 +146,41 @@ func menuItemRowMetrics(spec MenuItemSpec, twoLine bool) (height float32, pad s.
 	return 0, s.Padding(5, 8)
 }
 
+func hasValidMenuImage(src ui.ImageSource) bool {
+	if src == nil {
+		return false
+	}
+	switch img := src.(type) {
+	case *ui.Bitmap:
+		return img != nil
+	case *ui.SVG:
+		return img != nil
+	default:
+		w, h := ui.ImageSize(src)
+		return w > 0 && h > 0
+	}
+}
+
 func renderMenuItemLeadingIcon(r ui.Reader[theme.Palette], spec MenuItemSpec, twoLine bool) {
+	if hasValidMenuImage(spec.LeadingImage) {
+		imgSize := spec.LeadingImageSize
+		if imgSize <= 0 {
+			imgSize = 15
+		}
+		slotW := spec.IconSlotWidth
+		if slotW == 0 && !twoLine {
+			slotW = 18
+		}
+		boxAttrs := []s.Attr{s.NoShrink(true)}
+		if slotW > 0 {
+			boxAttrs = append(boxAttrs, s.Width(slotW), s.Align(s.Center), s.Justify(s.Center))
+		}
+		src := spec.LeadingImage
+		ui.Box().Style(boxAttrs...).Children(func() {
+			ui.Image(func() ui.ImageSource { return src }).Fit(ui.Contain).Style(s.Width(imgSize), s.Height(imgSize), s.NoShrink(true))
+		})
+		return
+	}
 	if spec.Icon == nil {
 		return
 	}

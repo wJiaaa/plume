@@ -197,7 +197,7 @@ func ColorField(spec ColorFieldSpec) (box, trigger ui.Element) {
 				s.Grow(1), s.MinWidth(0),
 			).
 			Disabled(spec.ReadOnly).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			ContextMenu(theme.EditContextMenu)
 		input.OnFocus(func(in bool) {
 			focused = in
 			if !in {

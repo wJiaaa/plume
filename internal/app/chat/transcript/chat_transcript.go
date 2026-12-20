@@ -141,6 +141,7 @@ func (a *view) bindTranscriptScrollAndMenu(
 	selectHost.CopyData(func(parts []ui.SelectedText) transfer.Data {
 		return a.copyDataForTranscriptSelection(parts, chips, ui.Untrack(readMsgs))
 	}).ContextMenu(func(menu *ui.Menu) {
+		theme.StylePopoverMenu(menu)
 		if selQuote := display.FormatSelectedTexts(selectHost.SelectedTexts(), chips.text); selQuote != "" {
 			menu.Item(ui.Untrack(readMsgs).ChatQuoteToComposer()).OnClick(func() {
 				a.addQuoteForPane(cp, selQuote, focusedFrom.Peek())

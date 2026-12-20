@@ -21,6 +21,9 @@ func FormatFriendlyUpdateError(m locales.Messages, err error) string {
 	}
 	log.Printf("plume: updater error: %v", err)
 
+	if errors.Is(err, ota.ErrDowngradeRejected) {
+		return m.UpdaterErrDowngrade()
+	}
 	if errors.Is(err, ota.ErrInvalidSignature) || errors.Is(err, ota.ErrDigestMismatch) || errors.Is(err, ota.ErrInsecurePublicKey) {
 		return m.UpdaterErrVerify()
 	}

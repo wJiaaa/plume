@@ -26,6 +26,7 @@ func (a *view) configureDocumentMarkdownOptions(opts *markdown.Options, p theme.
 	}
 	opts.StripEmoji = false
 	opts.HardBreaks = true
+	opts.FileChoiceMenu = nil
 	opts.FileActionBar = nil
 	opts.FileLink = nil
 	opts.CodeLink = nil

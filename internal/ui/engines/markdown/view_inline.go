@@ -8,6 +8,8 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
+
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -364,23 +366,34 @@ func (st *viewState) linkOf(el ui.Element, r *blockRow, row *pieceRow, isObject 
 		el.Style(attrs...)
 	}
 	if row.kind&pieceFileChoice != 0 {
-		el.Menu(func(m *ui.Menu) {
-			if row.link.file == nil {
-				return
-			}
-			for _, ch := range row.link.file.Choices {
-				choice := ch
-				item := m.Item(choice.Label)
-				if choice.OnClick != nil {
-					item.OnClick(choice.OnClick)
+		if st.o.FileChoiceMenu != nil {
+			st.o.FileChoiceMenu(el, func() []FileLinkChoice {
+				if row.link.file == nil {
+					return nil
 				}
-			}
-		})
+				return row.link.file.Choices
+			})
+		} else {
+			el.PopoverMenuButton(func(m *ui.Menu) {
+				theme.StylePopoverMenu(m)
+				if row.link.file == nil {
+					return
+				}
+				for _, ch := range row.link.file.Choices {
+					choice := ch
+					item := m.Item(choice.Label)
+					if choice.OnClick != nil {
+						item.OnClick(choice.OnClick)
+					}
+				}
+			})
+		}
 	} else {
 		el.OnClick(func() { st.follow(&row.link) })
 	}
 	if st.o.LinkMenu != nil {
 		el.ContextMenu(func(m *ui.Menu) {
+			theme.StylePopoverMenu(m)
 			if l := &row.link; l.note == "" && l.dest != "" && !strings.HasPrefix(l.dest, "#") {
 				st.o.LinkMenu(m, l.dest)
 			}

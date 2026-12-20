@@ -25,14 +25,15 @@ const (
 
 // InlineChipItem 描述嵌入只读富文本段落中的一枚交互式附件芯片。
 type InlineChipItem struct {
-	Key         string
-	Label       string
-	Tooltip     string
-	Icon        *ui.SVG
-	IconColor   s.Color
-	Muted       bool
-	OnClick     func()
-	ContextMenu func(*ui.Menu)
+	Key           string
+	Label         string
+	Tooltip       string
+	Icon          *ui.SVG
+	IconColor     s.Color
+	Muted         bool
+	OnClick       func()
+	ContextMenu   func(*ui.Menu)
+	OnContextMenu func(ui.Point) // 优先于 ContextMenu，由调用方以 overlay.Popover(FromPoint: true) 渲染右键菜单
 }
 
 // InlineChipSegment 表示段落中的一段纯文本或一枚内联芯片（二选一）。
@@ -159,7 +160,41 @@ func InlineChipParagraph(spec InlineChipParagraphSpec) (ui.Element, map[int]stri
 			if chip.OnClick != nil {
 				chipEl.OnClick(chip.OnClick)
 			}
-			if chip.ContextMenu != nil {
+			if chip.OnContextMenu != nil {
+				onCtx := chip.OnContextMenu
+				c := ui.Current()
+				var pressedAt ui.Point
+				hasPressedAt := false
+				// 因为 MyGo 在 pointerDown 中先于 OnPointer 派发 ContextMenu，且芯片常位于可选区祖先内，
+				// 所以走 OnMenuPress 记录窗口坐标并挂空 ContextMenu 截断冒泡；atoms 层不可依赖 molecules/overlay。
+				chipEl.OnMenuPress(func(at ui.Point) {
+					pressedAt = at
+					hasPressedAt = true
+					if c != nil {
+						c.Post(func() { hasPressedAt = false })
+					}
+				}).ContextMenu(func(*ui.Menu) {
+					pt := pressedAt
+					if !hasPressedAt {
+						r := ui.Untrack(chipEl.Bounds)
+						pt = ui.Point{X: r.X + r.W/2, Y: r.Y + min(r.H, 32)}
+					}
+					hasPressedAt = false
+					if c != nil {
+						// 因为 ContextMenu 回调运行在 MyGo 内部 reactive.NewWatch 计算阶段，延后到 c.Post 避免计算期写信号。
+						c.Post(func() {
+							if chipEl.Valid() {
+								onCtx(pt)
+							}
+						})
+						return
+					}
+					ui.Untrack(func() struct{} {
+						onCtx(pt)
+						return struct{}{}
+					})
+				})
+			} else if chip.ContextMenu != nil {
 				chipEl.ContextMenu(chip.ContextMenu)
 			}
 			if chip.Tooltip != "" {

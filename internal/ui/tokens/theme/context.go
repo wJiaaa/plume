@@ -134,6 +134,7 @@ func (cache *contextThemeSyncer) apply(c *ui.Context, p Palette, uiFont string) 
 	}
 	c.SetThemes(&cache.lightBuf[nextSlot], &cache.darkBuf[nextSlot])
 	c.SetTooltipStyle(tooltipCardStyle(p))
+	c.SetMenuPresentation(ui.PopoverMenus)
 }
 
 // windowSyncerFor 返回当前窗口上下文复用的双缓冲主题/字体同步器，并在作用域卸载时注销。

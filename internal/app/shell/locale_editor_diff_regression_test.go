@@ -101,11 +101,24 @@ func TestLocaleSwitchWithCodePreviewUpdatesContextMenuWithoutRemount(t *testing.
 	h.app.Signals.Notify(kit.DomainOverlays)
 	h.settle()
 
+	readDrawnMenu := func() []string {
+		if h.tester.SystemMenu() != nil {
+			t.Fatalf("源码预览右键不应弹出系统原生菜单：%v", h.tester.Menu())
+		}
+		var out []string
+		for _, acc := range h.tester.AccessAll() {
+			if acc.Role == ui.RoleMenuItem {
+				out = append(out, acc.Name)
+			}
+		}
+		return out
+	}
+
 	h.tester.RightClickAt(editorPt)
-	h.tester.Frame()
-	assertMenuContains(t, "源码预览-中文", h.tester.Menu(), "复制", "全选")
-	h.tester.CloseMenu()
-	h.tester.Frame()
+	h.settle()
+	assertMenuContains(t, "源码预览-中文", readDrawnMenu(), "复制", "全选")
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
 
 	h.app.Settings.SettingsOpen = true
 	h.app.Signals.Notify(kit.DomainOverlays)
@@ -129,10 +142,10 @@ func TestLocaleSwitchWithCodePreviewUpdatesContextMenuWithoutRemount(t *testing.
 	}
 	editorPt = ui.Point{X: panelRect.X + panelRect.W*0.5, Y: panelRect.Y + panelRect.H*0.5}
 	h.tester.RightClickAt(editorPt)
-	h.tester.Frame()
-	assertMenuContains(t, "源码预览-英文", h.tester.Menu(), "Copy", "Select All")
-	h.tester.CloseMenu()
-	h.tester.Frame()
+	h.settle()
+	assertMenuContains(t, "源码预览-英文", readDrawnMenu(), "Copy", "Select All")
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
 
 	h.tester.SetLocale("zh-Hans")
 	h.settle()
@@ -140,10 +153,10 @@ func TestLocaleSwitchWithCodePreviewUpdatesContextMenuWithoutRemount(t *testing.
 		t.Fatalf("打开源码预览切回中文发生整窗重载：viewRuns %d->%d", rootBefore, h.viewRuns)
 	}
 	h.tester.RightClickAt(editorPt)
-	h.tester.Frame()
-	assertMenuContains(t, "源码预览-回中文", h.tester.Menu(), "复制", "全选")
-	h.tester.CloseMenu()
-	h.tester.Frame()
+	h.settle()
+	assertMenuContains(t, "源码预览-回中文", readDrawnMenu(), "复制", "全选")
+	h.tester.Key(0, ui.KeyEscape)
+	h.settle()
 }
 
 // TestLocaleSwitchWithExpandedGitDiffAndGutterHoverWithoutRemount 回归云舟 #19：

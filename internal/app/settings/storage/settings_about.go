@@ -99,53 +99,70 @@ func (a *view) buildAboutPage(m locales.Messages, locale string) {
 		a.buildAboutUpdateRows(m, curVersion, locale)
 
 		kit.SettingsRowIcon(icons.GitBranch, m.UpdaterChannelTitle(), m.UpdaterChannelDetail(), func() {
-			sel := form.Select(form.SelectSpec{
-				Key:   "set-update-channel",
-				Label: m.UpdaterChannelTitle(),
-				Value: func() string {
-					_ = a.app.Signals.Watch(kit.DomainSettings)
-					return channelLabels[currentChannelIdx()]
+			form.SelectMenu(form.SelectMenuSpec{
+				Select: form.SelectSpec{
+					Key:   "set-update-channel",
+					Label: m.UpdaterChannelTitle(),
+					Value: func() string {
+						_ = a.app.Signals.Watch(kit.DomainSettings)
+						return channelLabels[currentChannelIdx()]
+					},
+					Width: 148,
 				},
-				Width: 148,
-			})
-			sel.Menu(func(menu *ui.Menu) {
-				idx := currentChannelIdx()
-				for i, lbl := range channelLabels {
-					ch := channelValues[i]
-					menu.Item(lbl).Checked(i == idx).OnClick(func() {
-						if a.host.SetUpdateChannel != nil {
-							a.host.SetUpdateChannel(ch)
-							return
-						}
-						a.app.Prefs.UpdateChannel = ch
-						a.app.HostRuntime.Upd.Channel = ch
-						a.app.SavePreferences()
-						a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
-					})
-				}
+				Options: func() []form.SelectOption {
+					idx := currentChannelIdx()
+					opts := make([]form.SelectOption, 0, len(channelLabels))
+					for i, lbl := range channelLabels {
+						ch := channelValues[i]
+						opts = append(opts, form.SelectOption{
+							Key:      "ch-" + ch,
+							Title:    lbl,
+							Selected: i == idx,
+							OnClick: func() {
+								if a.host.SetUpdateChannel != nil {
+									a.host.SetUpdateChannel(ch)
+									return
+								}
+								a.app.Prefs.UpdateChannel = ch
+								a.app.HostRuntime.Upd.Channel = ch
+								a.app.SavePreferences()
+								a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+							},
+						})
+					}
+					return opts
+				},
 			})
 		})
 
 		kit.SettingsRowIcon(icons.Clock, m.SettingsAboutUpdateFreqTitle(), m.SettingsAboutUpdateFreqDetail(), func() {
-			sel := form.Select(form.SelectSpec{
-				Key:   "set-update-freq",
-				Label: m.SettingsAboutUpdateFreqTitle(),
-				Value: func() string {
-					_ = a.app.Signals.Watch(kit.DomainSettings)
-					return freqLabels[currentFreqIdx()]
+			form.SelectMenu(form.SelectMenuSpec{
+				Select: form.SelectSpec{
+					Key:   "set-update-freq",
+					Label: m.SettingsAboutUpdateFreqTitle(),
+					Value: func() string {
+						_ = a.app.Signals.Watch(kit.DomainSettings)
+						return freqLabels[currentFreqIdx()]
+					},
+					Width: 148,
 				},
-				Width: 148,
-			})
-			sel.Menu(func(menu *ui.Menu) {
-				idx := currentFreqIdx()
-				for i, lbl := range freqLabels {
-					hours := freqHours[i]
-					menu.Item(lbl).Checked(i == idx).OnClick(func() {
-						a.app.Prefs.UpdateCheckHours = state.IntPtr(hours)
-						a.app.SavePreferences()
-						a.app.Signals.Notify(kit.DomainSettings)
-					})
-				}
+				Options: func() []form.SelectOption {
+					idx := currentFreqIdx()
+					opts := make([]form.SelectOption, 0, len(freqLabels))
+					for i, lbl := range freqLabels {
+						hours := freqHours[i]
+						opts = append(opts, form.SelectOption{
+							Title:    lbl,
+							Selected: i == idx,
+							OnClick: func() {
+								a.app.Prefs.UpdateCheckHours = state.IntPtr(hours)
+								a.app.SavePreferences()
+								a.app.Signals.Notify(kit.DomainSettings)
+							},
+						})
+					}
+					return opts
+				},
 			})
 		})
 
@@ -157,7 +174,7 @@ func (a *view) buildAboutPage(m locales.Messages, locale string) {
 			})
 		})
 
-		kit.SettingsRow(m.SettingsAboutDataDirTitle(), a.app.DataDir, func() {
+		kit.SettingsRowIcon(icons.FolderOpen, m.SettingsAboutDataDirTitle(), a.app.DataDir, func() {
 			kit.SettingsButton("show-data-dir", m.SettingsRevealInFinder(), func() { mygo.Shell.ShowItemInFolder(a.app.DataDir) })
 		})
 	})

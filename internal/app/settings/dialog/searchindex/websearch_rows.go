@@ -230,7 +230,7 @@ func buildKeyDrawer(st *WebSearchState, host WebSearchHost, spec providerMeta, n
 				in.Key("websearch-keyin-"+spec.ID).Ref(handle).FocusBind(st.focusSig, focusVal).
 					OnFocus(func(on bool) { inputFocused.Set(on) }).Label(name+" API Key").
 					Style(s.PlaceholderColor(inkFaint), s.Font("monospace"), s.FontSize(theme.FontSmall), s.TextColor(ink), s.Grow(1), s.MinWidth(0)).
-					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+					ContextMenu(theme.EditContextMenu)
 
 				ui.Show(func() bool { return draftSig.Get() != "" }, func() {
 					ui.DynamicOn(showPlainSig.Get, func(plain bool) {

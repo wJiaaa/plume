@@ -20,6 +20,7 @@ import (
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/richinput"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -117,23 +118,37 @@ func (a *view) removeQuoteChipFor(locale string, pc paneComposer, cardW float32,
 	a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 }
 
-func (a *view) buildQuoteChipContextMenuFor(pc paneComposer, cardW float32, q state.DraftQuote, menu *ui.Menu) {
+func (a *view) renderQuoteChipMenuFor(pc paneComposer, cardW float32, q state.DraftQuote, closeMenu func()) {
 	c := ui.Current()
 	loc := ui.Untrack(c.Locale)
 	m := locales.In(loc)
-	menu.Item(m.QuotePopoverLabel()).OnClick(func() { a.toggleQuotePreviewFor(pc, q.Id, pc.draft.ComposerField.ChipRect(pane.QuoteChipID(q.Id))) })
-	menu.Item(m.CommonCopy()).OnClick(func() {
-		c.WriteClipboard(q.Text)
-		a.app.PushToast(ui.Toast{Title: m.GalleryCopied(), Type: "success"})
+	add := func(key, title string, danger bool, run func()) {
+		overlay.MenuItem(overlay.MenuItemSpec{
+			Key: key, Title: title, Danger: danger,
+			OnClick: func() {
+				closeMenu()
+				run()
+			},
+		})
+	}
+	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+		add("quote-preview", m.QuotePopoverLabel(), false, func() {
+			a.toggleQuotePreviewFor(pc, q.Id, pc.draft.ComposerField.ChipRect(pane.QuoteChipID(q.Id)))
+		})
+		add("quote-copy", m.CommonCopy(), false, func() {
+			c.WriteClipboard(q.Text)
+			a.app.PushToast(ui.Toast{Title: m.GalleryCopied(), Type: "success"})
+		})
+		overlay.MenuSeparator()
+		add("quote-rm", m.ChatRemoveQuote(), true, func() { a.removeQuoteChipFor(loc, pc, cardW, q.Id) })
 	})
-	menu.Separator()
-	menu.Item(m.ChatRemoveQuote()).Danger().OnClick(func() { a.removeQuoteChipFor(loc, pc, cardW, q.Id) })
 }
 
 func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
 	c, pal := ui.Current(), theme.Reader()
 	readRed, readMsgs := a.reducedReader(pal), func() locales.Messages { return locales.In(c.Locale()) }
 	inkFaintCol, inkMutedCol := palFaint(pal), palMuted(pal)
+	stripCtxMenu := overlay.NewPointMenuController[string]()
 	// 按 AttachmentChips.Version + ui.For 按 att.Id 挂载，打字与流式吐 token 期间零重建、不重播弹出动画。
 	imgIDsMemo := ui.NewMemoFunc(func() []string {
 		a.watchDomains(kit.DomainComposer)
@@ -217,10 +232,8 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
 								})
 							},
 						})
-						tile.ContextMenu(func(menu *ui.Menu) {
-							if att, ok := findAttachmentByID(pc.draft.Attachments, attID); ok {
-								a.buildAttachmentContextMenuFor(pc, cardW(), att, menu)
-							}
+						overlay.BindRightClick(tile, func(pt ui.Point) {
+							stripCtxMenu.Open(pt, attMemo.Peek().name, attID)
 						})
 						rmAlpha := anim.AnimateToOrJump(func() float32 { return anim.FadeRevealOpacity(wrapHovered.Get()) }, anim.HoverFadeAnimation(), readRed)
 						primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -249,6 +262,11 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
 				})
 			})
 		})
+	stripCtxMenu.Host(pc.scoped("composer-att-ctx"), overlay.PopoverWidthCompact, func(attID string, closeMenu func()) {
+		if att, ok := findAttachmentByID(pc.draft.Attachments, attID); ok {
+			a.renderAttachmentMenuFor(pc, cardW(), att, closeMenu)
+		}
+	})
 }
 
 func pendingAsSentAttachment(att state.PendingAttachment) kit.SentAttachment {
@@ -287,16 +305,16 @@ func (a *view) openSentAttachmentTargetFor(sid string, target kit.SentAttachment
 	}
 	mygo.Shell.ShowItemInFolder(target.Path)
 }
-func (a *view) buildAttachmentContextMenuFor(pc paneComposer, cardW float32, att state.PendingAttachment, menu *ui.Menu) {
+func (a *view) renderAttachmentMenuFor(pc paneComposer, cardW float32, att state.PendingAttachment, closeMenu func()) {
 	loc := ui.Untrack(ui.Current().Locale)
-	a.buildSentAttachmentContextMenu(
+	a.renderSentAttachmentMenu(
 		pendingAsSentAttachment(att),
 		func() { a.previewImageAttachmentFor(pc.cp.ID, pc.draft.Attachments, att) },
 		func() { a.detachAttachmentFor(loc, pc, cardW, att.Id) },
-		menu,
+		closeMenu,
 	)
 }
-func (a *view) buildSentAttachmentContextMenu(target kit.SentAttachment, onPreviewImage, onRemove func(), menu *ui.Menu) {
+func (a *view) renderSentAttachmentMenu(target kit.SentAttachment, onPreviewImage, onRemove, closeMenu func()) {
 	c := ui.Current()
 	m := locales.In(ui.Untrack(c.Locale))
 	onDisk, canCopyImg := strings.TrimSpace(target.Path) != "", target.IsImage && strings.TrimSpace(target.MediaPath) != ""
@@ -321,49 +339,62 @@ func (a *view) buildSentAttachmentContextMenu(target kit.SentAttachment, onPrevi
 			copyPath()
 		}
 	}
-	hasTop := false
-	if canPreview {
-		hasTop = true
-		onPreview := onPreviewImage
-		if canPreviewVideo {
-			onPreview = func() { a.openVideoPreview(m, target) }
-		}
-		menu.Item(ui.Untrack(locales.ChatAttachmentMenuPreview)).OnClick(onPreview)
-	}
-	if onDisk {
-		hasTop = true
-		menu.Item(ui.Untrack(locales.ChatAttachmentMenuOpen)).OnClick(func() { a.openSentAttachmentExternal(m, target) })
-		menu.Item(kit.PreferredEditorRevealLabel(m)).OnClick(func() {
-			if a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
-				mygo.Shell.ShowItemInFolder(target.Path)
-			}
+	add := func(key, title string, danger bool, run func()) {
+		overlay.MenuItem(overlay.MenuItemSpec{
+			Key: key, Title: title, Danger: danger,
+			OnClick: func() {
+				if closeMenu != nil {
+					closeMenu()
+				}
+				run()
+			},
 		})
 	}
-	if canCopy {
-		if hasTop {
-			menu.Separator()
+	ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+		hasTop := false
+		if canPreview {
+			hasTop = true
+			onPreview := onPreviewImage
+			if canPreviewVideo {
+				onPreview = func() { a.openVideoPreview(m, target) }
+			}
+			add("att-preview", ui.Untrack(locales.ChatAttachmentMenuPreview), false, onPreview)
 		}
-		copyLabel := ui.Untrack(locales.SettingsModelsCopyPath)
-		if canCopyImg {
-			copyLabel = ui.Untrack(locales.ChatAttachmentMenuCopyImage)
-		}
-		menu.Item(copyLabel).OnClick(copyPrimary)
-		if canCopyImg && onDisk {
-			menu.Item(ui.Untrack(locales.SettingsModelsCopyPath)).OnClick(copyPath)
-		}
-	}
-	if onRemove != nil {
-		if hasTop || canCopy {
-			menu.Separator()
-		}
-		if canCopy {
-			menu.Item(ui.Untrack(locales.ChatAttachmentMenuCut)).OnClick(func() {
-				copyPrimary()
-				onRemove()
+		if onDisk {
+			hasTop = true
+			add("att-open", ui.Untrack(locales.ChatAttachmentMenuOpen), false, func() { a.openSentAttachmentExternal(m, target) })
+			add("att-reveal", kit.PreferredEditorRevealLabel(m), false, func() {
+				if a.checkSentPathExists(m, target.Label, target.Name, target.Path) {
+					mygo.Shell.ShowItemInFolder(target.Path)
+				}
 			})
 		}
-		menu.Item(ui.Untrack(locales.CommonRemove)).Danger().OnClick(onRemove)
-	}
+		if canCopy {
+			if hasTop {
+				overlay.MenuSeparator()
+			}
+			copyLabel := ui.Untrack(locales.SettingsModelsCopyPath)
+			if canCopyImg {
+				copyLabel = ui.Untrack(locales.ChatAttachmentMenuCopyImage)
+			}
+			add("att-copy", copyLabel, false, copyPrimary)
+			if canCopyImg && onDisk {
+				add("att-copy-path", ui.Untrack(locales.SettingsModelsCopyPath), false, copyPath)
+			}
+		}
+		if onRemove != nil {
+			if hasTop || canCopy {
+				overlay.MenuSeparator()
+			}
+			if canCopy {
+				add("att-cut", ui.Untrack(locales.ChatAttachmentMenuCut), false, func() {
+					copyPrimary()
+					onRemove()
+				})
+			}
+			add("att-remove", ui.Untrack(locales.CommonRemove), true, onRemove)
+		}
+	})
 }
 func (a *view) buildConfigureModelsButtonFor(pc paneComposer) {
 	pal, readLabel := theme.Reader(), locales.ChatConfigureModels

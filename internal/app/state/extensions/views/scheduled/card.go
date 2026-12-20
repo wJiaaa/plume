@@ -195,7 +195,7 @@ func buildCardHeader(
 			Label(func() string { return st.readCopy().NameAriaLabel }).
 			Ref(&draft.nameEl).
 			FocusBind(draft.focusSig, "name").
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() }).
+			ContextMenu(theme.EditContextMenu).
 			OnFocus(func(in bool) {
 				draft.nameFocused = in
 				if !in {

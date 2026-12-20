@@ -194,7 +194,7 @@ func (st *settingsState) buildEditorFields(
 						s.TextColor(settingsInk(r)), s.PlaceholderColor(settingsFaint(r)),
 					).
 					Label(func() string { return readSM().instructionsLbl }).
-					ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+					ContextMenu(theme.EditContextMenu)
 			})
 		})
 

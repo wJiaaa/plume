@@ -142,18 +142,26 @@ func TestUserBubbleFolderAndFilesRenderInlineChipsWithoutPromptLeak(t *testing.T
 	m := locales.In("zh-Hans")
 	folderRect, _ := h.tester.Find("文件")
 	h.tester.RightClickAt(ui.Point{X: folderRect.X + folderRect.W/2, Y: folderRect.Y + folderRect.H/2})
-	h.tester.Frame()
-	menuJoined := strings.Join(h.tester.Menu(), "|")
+	h.settle()
+	var bubbleMenu []string
+	for _, acc := range h.tester.AccessAll() {
+		if acc.Role == ui.RoleMenuItem {
+			bubbleMenu = append(bubbleMenu, acc.Name)
+		}
+	}
+	menuJoined := strings.Join(bubbleMenu, "|")
 	if !strings.Contains(menuJoined, m.ChatAttachmentMenuOpen()) || !strings.Contains(menuJoined, m.SettingsModelsCopyPath()) {
-		t.Fatalf("已发文件夹芯片右键菜单缺少打开或复制路径: %v", h.tester.Menu())
+		t.Fatalf("已发文件夹芯片右键菜单缺少打开或复制路径: %v", bubbleMenu)
 	}
 	if strings.Contains(menuJoined, m.CommonRemove()) || strings.Contains(menuJoined, m.ChatAttachmentMenuCut()) {
-		t.Fatalf("已发消息芯片右键菜单不应包含剪切或移除: %v", h.tester.Menu())
+		t.Fatalf("已发消息芯片右键菜单不应包含剪切或移除: %v", bubbleMenu)
 	}
 	// 点「复制路径」校验剪贴板并关菜单。
-	if err := h.tester.ChooseMenuItem(m.SettingsModelsCopyPath()); err != nil {
-		t.Fatalf("点击右键菜单复制路径失败: %v", err)
+	cpItem, okCP := h.tester.AccessByRole(ui.RoleMenuItem, m.SettingsModelsCopyPath())
+	if !okCP {
+		t.Fatalf("未找到复制路径菜单项: %v", bubbleMenu)
 	}
+	h.tester.ClickAt(cpItem.Bounds.Center())
 	h.settle()
 	if got := h.tester.Clipboard(); filepath.Clean(got) != filepath.Clean(folderPath) {
 		t.Fatalf("复制路径应写入文件夹绝对路径，got=%q want=%q", got, folderPath)

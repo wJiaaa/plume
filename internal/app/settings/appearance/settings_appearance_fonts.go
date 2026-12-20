@@ -218,48 +218,59 @@ func (a *view) buildCodeFontRows(m locales.Messages) {
 	ss := a.app.SettingsSignals()
 	probedSig := st.EnsureProbedSignal()
 	kit.SettingsRow(m.SettingsCodeFontTitle(), m.SettingsCodeFontDetail(), func() {
-		sel := form.Select(form.SelectSpec{
-			Key:   "set-code-font",
-			Label: m.SettingsCodeFontTitle(),
-			Value: func() string {
-				_ = ss.CodeStyle.Get()
-				_ = probedSig.Get()
+		form.SelectMenu(form.SelectMenuSpec{
+			Select: form.SelectSpec{
+				Key:   "set-code-font",
+				Label: m.SettingsCodeFontTitle(),
+				Value: func() string {
+					_ = ss.CodeStyle.Get()
+					_ = probedSig.Get()
+					savedRaw := a.app.Prefs.CodeFontRaw()
+					matchedOpt, matched := a.matchCodeFontOption(savedRaw)
+					showCustom := st.CodeCustomOpen || (savedRaw != "" && !matched)
+					if !showCustom && matched {
+						return optionLabel(matchedOpt)
+					}
+					return m.SettingsCodeFontCustom()
+				},
+				Width: 210,
+			},
+			Options: func() []form.SelectOption {
 				savedRaw := a.app.Prefs.CodeFontRaw()
 				matchedOpt, matched := a.matchCodeFontOption(savedRaw)
 				showCustom := st.CodeCustomOpen || (savedRaw != "" && !matched)
-				if !showCustom && matched {
-					return optionLabel(matchedOpt)
+				options := a.codeFontMenuOptions(matchedOpt, matched)
+				opts := make([]form.SelectOption, 0, len(options)+2)
+				for _, item := range options {
+					choice := item
+					checked := !showCustom && matched && choice.stack == matchedOpt.stack
+					opts = append(opts, form.SelectOption{
+						Title:    optionLabel(choice),
+						Selected: checked,
+						OnClick: func() {
+							st.CodeCustomOpen = false
+							st.CodeFontEditing = false
+							if choice.useSystem {
+								a.app.Prefs.CodeFont = ""
+							} else {
+								a.app.Prefs.CodeFont = choice.stack
+							}
+							a.saveAndNotify(kit.DomainSettings)
+						},
+					})
 				}
-				return m.SettingsCodeFontCustom()
-			},
-			Width: 210,
-		})
-		sel.Menu(func(menu *ui.Menu) {
-			savedRaw := a.app.Prefs.CodeFontRaw()
-			matchedOpt, matched := a.matchCodeFontOption(savedRaw)
-			showCustom := st.CodeCustomOpen || (savedRaw != "" && !matched)
-			options := a.codeFontMenuOptions(matchedOpt, matched)
-			for _, item := range options {
-				choice := item
-				checked := !showCustom && matched && choice.stack == matchedOpt.stack
-				menu.Item(optionLabel(choice)).Checked(checked).OnClick(func() {
-					st.CodeCustomOpen = false
-					st.CodeFontEditing = false
-					if choice.useSystem {
-						a.app.Prefs.CodeFont = ""
-					} else {
-						a.app.Prefs.CodeFont = choice.stack
-					}
-					a.saveAndNotify(kit.DomainSettings)
+				opts = append(opts, form.SelectOption{Separator: true})
+				opts = append(opts, form.SelectOption{
+					Key: "custom", Title: m.SettingsCodeFontCustom(), Selected: showCustom,
+					OnClick: func() {
+						st.CodeCustomOpen = true
+						st.CodeFontDraft = a.app.Prefs.CodeFontRaw()
+						a.app.SyncSettingsSignals()
+						a.app.Signals.Notify(kit.DomainSettings)
+					},
 				})
-			}
-			menu.Separator()
-			menu.Item(m.SettingsCodeFontCustom()).Checked(showCustom).OnClick(func() {
-				st.CodeCustomOpen = true
-				st.CodeFontDraft = a.app.Prefs.CodeFontRaw()
-				a.app.SyncSettingsSignals()
-				a.app.Signals.Notify(kit.DomainSettings)
-			})
+				return opts
+			},
 		})
 	})
 

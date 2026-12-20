@@ -98,6 +98,7 @@ func Bind(r ui.Reader[Palette]) {
 	windowBindings[c] = wb
 	boundMu.Unlock()
 	c.SetTooltipStyle(tooltipCardStyle(r.Peek()))
+	c.SetMenuPresentation(ui.PopoverMenus)
 	ui.OnCleanup(func() {
 		cleared := false
 		boundMu.Lock()
@@ -113,6 +114,7 @@ func Bind(r ui.Reader[Palette]) {
 		boundMu.Unlock()
 		if cleared {
 			c.SetTooltipStyle(s.Attr{})
+			c.SetMenuPresentation(ui.SystemMenus)
 		}
 	})
 }

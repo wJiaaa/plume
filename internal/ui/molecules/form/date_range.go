@@ -370,7 +370,7 @@ func buildDateSlotBox(r ui.Reader[theme.Palette], s dateSlotSpec) {
 					return style.Of(style.PlaceholderColor(cur.InkFaint), style.TextColor(cur.Ink))
 				}),
 			).
-			ContextMenu(func(menu *ui.Menu) { menu.EditItems() })
+			ContextMenu(theme.EditContextMenu)
 		in.OnFocus(func(focused bool) {
 			if focused {
 				s.onFocusOpen()

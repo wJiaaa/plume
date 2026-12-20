@@ -313,6 +313,15 @@ func e2eHasToolDef(reg *agent.Registry, sessionID, name string, filter agent.Ses
 	return slices.ContainsFunc(reg.DefinitionsForSession(sessionID, true, filter), func(d llm.ToolDefinition) bool { return d.Name == name })
 }
 
+func e2eProbeNode(bin string) (string, error) {
+	probeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	probe := exec.CommandContext(probeCtx, bin, "--version")
+	probe.Env = []string{}
+	out, err := probe.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
 func e2ePrepareManagedNode(t *testing.T, nodeSrcReal string) string {
 	t.Helper()
 	managedDir := filepath.Join(e2eEvalDir(t.TempDir()), "managed-node")
@@ -327,16 +336,39 @@ func e2ePrepareManagedNode(t *testing.T, nodeSrcReal string) string {
 	e2eMust(t, err, "copy managed node binary")
 	e2eMust(t, out.Chmod(0o500), "chmod managed node binary")
 	e2eMust(t, out.Close(), "close managed node binary")
-	// 因为生产托管 Node 是官方单文件自包含构建，而宿主 node 可能依赖相对路径 dylib（如 Homebrew 版经 @loader_path/../lib 加载 libnode），
-	// 所以复制后先以空环境探测能否独立启动；不能启动说明宿主不满足本 E2E 前提，按缺少 node 同等跳过，而非误报插件进程退出。
-	probeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	probe := exec.CommandContext(probeCtx, dst, "--version")
-	probe.Env = []string{}
-	if probeOut, err := probe.CombinedOutput(); err != nil {
-		t.Skipf("host node %s is not a relocatable self-contained build, cannot emulate managed node: %v\n%s", nodeSrcReal, err, probeOut)
+
+	// 因为生产托管 Node 是官方单文件自包含构建，复制后先以空环境探测能否独立启动。
+	copyOut, copyErr := e2eProbeNode(dst)
+	if copyErr == nil {
+		return dst
 	}
-	return dst
+	if runtime.GOOS == "darwin" {
+		// 因为 Apple Silicon 复制后的 Mach-O 可能缺失有效签名而被 AMFI 终止，先尝试 ad-hoc 重签。
+		if os.Chmod(dst, 0o700) == nil {
+			if csOut, csErr := exec.Command("codesign", "--force", "--sign", "-", dst).CombinedOutput(); csErr != nil {
+				t.Logf("ad-hoc codesign for copied node failed: %v (%s)", csErr, strings.TrimSpace(string(csOut)))
+			}
+			if chErr := os.Chmod(dst, 0o500); chErr != nil {
+				t.Logf("restore copied node mode failed: %v", chErr)
+			}
+			if _, reErr := e2eProbeNode(dst); reErr == nil {
+				return dst
+			}
+		}
+	}
+	// 因为 Homebrew 等动态链接的 node 依赖 @loader_path/../lib 相对路径共享库，单文件复制脱离原目录后无法运行；
+	// 为避免在 macOS CI Runner 上永久跳过本 E2E，在确认宿主真实二进制满足 launcher 普通非软链约束且空环境可执行后直接复用。
+	if absSrc, absErr := filepath.Abs(nodeSrcReal); absErr == nil {
+		nodeSrcReal = absSrc
+	}
+	if info, lerr := os.Lstat(nodeSrcReal); lerr == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+		if ver, srcErr := e2eProbeNode(nodeSrcReal); srcErr == nil {
+			t.Logf("managed node single-file copy cannot run standalone (%v: %s); reusing resolved host node %s (%s)", copyErr, copyOut, nodeSrcReal, ver)
+			return nodeSrcReal
+		}
+	}
+	t.Skipf("host node %s is not runnable in isolated environment (copy: %v\n%s)", nodeSrcReal, copyErr, copyOut)
+	return ""
 }
 
 func e2eSetupDirectLocal(t *testing.T, ctx context.Context, dataDir, stagingDir string, launcher *e2eTrackedLauncher, nodeRes func(context.Context) (string, error), pluginID, sessionID string, tools ...string) (*Runtime, *agent.Registry) {
