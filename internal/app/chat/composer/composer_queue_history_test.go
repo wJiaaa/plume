@@ -317,6 +317,53 @@ func TestComposerFitSettleAccountsForExternalLeftW(t *testing.T) {
 	}
 }
 
+func TestComposerFitOmitsThinkingWidthWhenButtonHidden(t *testing.T) {
+	noThink := ComposerFitMetrics{
+		PermFullW:           96,
+		PermIconW:           ComposerBarButtonSize,
+		HasModel:            true,
+		ModelNameW:          120,
+		ModelChromeW:        ComposerModelChromeWidth,
+		ModelCompactChromeW: ComposerModelCompactChromeWidth,
+		ThinkingW:           0,
+		ThinkingIconW:       0,
+	}
+	withThink := noThink
+	withThink.ThinkingW = 64
+	withThink.ThinkingIconW = ComposerBarButtonSize
+
+	// 隐藏推理强度按钮后，Level 0 与 Level 3 均不应为其保留宽度（含 28px 图标占位与间距）。
+	if got, want := composerFitFixedWidthAt(noThink, ComposerFitNoThinkLabel), composerFitFixedWidthAt(withThink, ComposerFitNoThinkLabel)-(ComposerBarButtonSize+composerBarGap); got != want {
+		t.Fatalf("Level 3 下隐藏推理按钮时固定宽度不符：got=%.1f want=%.1f", got, want)
+	}
+	noThink.InnerW = composerFitFixedWidthAt(noThink, ComposerFitAll) + ComposerMinModelNameWidth + 1
+	withThink.InnerW = noThink.InnerW
+	if got := ComposerFitSettle(noThink); got != ComposerFitAll {
+		t.Fatalf("隐藏推理按钮后可用宽度充足应停在 Level 0，实际=%d", got)
+	}
+	if got := ComposerFitSettle(withThink); got == ComposerFitAll {
+		t.Fatalf("同宽度带推理按钮时应触发降级退让，实际仍为 Level 0")
+	}
+
+	a := &state.App{
+		Models: []state.ComposerModel{
+			{Id: "agy/orchestrator", Name: "Orchestrator (Neon)", SupportsThinking: false},
+		},
+		ModelIdx: 0,
+	}
+	v := newView(a, &Host{})
+	pc := v.composerBinding(a.EnsurePanes().Primary)
+	var measured ComposerFitMetrics
+	tt := ui.NewTester(func() {
+		measured = v.measureComposerFitMetricsFor(ui.Current(), locales.In("zh-Hans"), pc, false, true, 0)
+	}, 400, 120)
+	defer tt.Close()
+	tt.Frame()
+	if measured.ThinkingW != 0 || measured.ThinkingIconW != 0 {
+		t.Fatalf("不可调推理模型测算宽度应为 0：ThinkingW=%.1f ThinkingIconW=%.1f", measured.ThinkingW, measured.ThinkingIconW)
+	}
+}
+
 func TestChildSteerModeComposerGuardsAndForcesSteer(t *testing.T) {
 	var sentDeliver commands.Delivery
 	var sentLater bool

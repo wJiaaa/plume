@@ -94,7 +94,10 @@ func composerFitFixedWidthAt(m ComposerFitMetrics, level int) float32 {
 			if m.ModelCompactChromeW > 0 {
 				chromeW = m.ModelCompactChromeW
 			}
-			thinkW = max(ComposerBarButtonSize, m.ThinkingIconW)
+			// 仅在当前模型实际展示推理强度按钮时才保留缩略图标宽度，避免隐藏按钮后仍占 28px 占位。
+			if m.ThinkingW > 0 {
+				thinkW = max(ComposerBarButtonSize, m.ThinkingIconW)
+			}
 		}
 		addLeft(chromeW)
 		addLeft(thinkW)
@@ -134,8 +137,12 @@ func (a *view) measureComposerFitMetricsFor(c *ui.Context, m locales.Messages, p
 	if hasModel {
 		model, modelLabel := modelmenu.ComposerModelTriggerLabelFor(a.app, a.host.ModelMenu, pc.cp)
 		metrics.ModelNameW = measureW(modelLabel)
-		options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
-		metrics.ThinkingW = 44 + measureW(options[kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.app, a.host.ModelMenu, pc.cp), options)].Label(m))
+		if kit.ModelHasAdjustableThinking(model.SupportsThinking, model.ThinkingOptions) {
+			options := kit.ThinkingOptionsForModel(model.SupportsThinking, model.ThinkingOptions)
+			metrics.ThinkingW = 44 + measureW(options[kit.ThinkingOptionIndex(modelmenu.ThinkingEffortForPane(a.app, a.host.ModelMenu, pc.cp), options)].Label(m))
+		} else {
+			metrics.ThinkingIconW = 0
+		}
 	} else {
 		metrics.ConfigureModelsW = 34 + measureW(m.ChatConfigureModels())
 	}
