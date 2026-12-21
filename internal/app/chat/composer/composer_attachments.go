@@ -22,11 +22,10 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/richinput"
+	uicomposer "plume/internal/ui/engines/richinput/composer"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
-
-const composerDefaultLineHeight float32 = 20.0 / 14.0
 
 func resolveAttachmentKind(att state.PendingAttachment) kit.AttachmentKind {
 	if att.Kind != "" {
@@ -90,9 +89,9 @@ func (a *view) buildInlineAttachmentChipsFor(draft *pane.ComposerDraftState, m l
 func (a *view) composerChipMetrics(cardW float32) (availW, fontSize, lineH float32) {
 	fontSize = a.app.Prefs.FontSizeValue()
 	if fontSize <= 0 {
-		fontSize = 14
+		fontSize = uicomposer.DefaultFontSize
 	}
-	lineH = composerDefaultLineHeight
+	lineH = uicomposer.DefaultLineHeight
 	if cardW > 36 {
 		availW = cardW - 36
 	}

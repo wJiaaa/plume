@@ -196,7 +196,13 @@ func (a *view) buildComposerToolbarFor(pc paneComposer, cardW func() float32, ha
 			ps.SyncContextPopoverSignals()
 		}
 	})
-	ui.Row().Key(pc.scoped("composer-bar")).Style(s.Width(s.Fill), s.Padding(2, 16, 10, 12), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(composerBarGap)).Children(func() {
+	ui.Row().Key(pc.scoped("composer-bar")).Style(
+		s.Width(s.Fill),
+		s.Padding(uicomposer.BarPadTop, uicomposer.BarPadRight, uicomposer.BarPadBottom, uicomposer.BarPadLeft),
+		s.Align(s.Center),
+		s.Justify(s.SpaceBetween),
+		s.Gap(composerBarGap),
+	).Children(func() {
 		ui.Row().Key(pc.scoped("composer-bar-left")).Style(s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip), s.Align(s.Center), s.Gap(composerBarGap)).Children(func() {
 			a.buildComposerAttachBtn(barCtx)
 			if !steer {

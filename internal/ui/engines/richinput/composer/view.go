@@ -14,9 +14,22 @@ import (
 )
 
 const (
-	defaultFontSize   float32 = 14
-	defaultLineHeight float32 = 20.0 / 14.0
-	defaultMaxLines           = 8
+	// DefaultFontSize 是输入框正文与占位文字的默认字号。
+	DefaultFontSize float32 = 14
+	// DefaultLineHeight 是输入框默认行高倍率（20px / 14px）。
+	DefaultLineHeight float32 = 20.0 / 14.0
+	// InputPadTop、InputPadRight、InputPadBottom、InputPadLeft 定义输入区的四向内边距。
+	// InputPadBottom 取 11px，叠加下方工具栏上边距 BarPadTop(2) 与按钮行内居中余量 1px 合计 14px，与 InputPadTop 对称。
+	InputPadTop    float32 = 14
+	InputPadRight  float32 = 18
+	InputPadBottom float32 = 11
+	InputPadLeft   float32 = 18
+	// BarPadTop、BarPadRight、BarPadBottom、BarPadLeft 定义输入框底部工具栏的四向内边距。
+	BarPadTop       float32 = 2
+	BarPadRight     float32 = 16
+	BarPadBottom    float32 = 10
+	BarPadLeft      float32 = 12
+	defaultMaxLines         = 8
 )
 
 // Spec 描述一个完整输入框。除 Key 和 Value 外都可省略。
@@ -184,7 +197,7 @@ func View(spec Spec) *Handle {
 func buildInput(spec Spec, h *Handle, focused *ui.Signal[bool], submit func()) {
 	fontSize := spec.FontSize
 	if fontSize <= 0 {
-		fontSize = defaultFontSize
+		fontSize = DefaultFontSize
 	}
 	maxLines := spec.MaxLines
 	if maxLines <= 0 {
@@ -195,17 +208,16 @@ func buildInput(spec Spec, h *Handle, focused *ui.Signal[bool], submit func()) {
 		Label:       spec.Label,
 		Placeholder: spec.Placeholder,
 		FontSize:    fontSize,
-		LineHeight:  defaultLineHeight,
+		LineHeight:  DefaultLineHeight,
 		MinLines:    1,
 		MaxLines:    maxLines,
 		MaxHeight:   spec.MaxHeight,
-		PadTop:      14,
-		PadRight:    18,
-		// 叠加工具栏上边距 2px 与按钮行内居中余量 1px 合计 14px，与 PadTop 对称。
-		PadBottom: 11,
-		PadLeft:   18,
-		AutoFocus: spec.AutoFocus,
-		Ref:       &h.editor,
+		PadTop:      InputPadTop,
+		PadRight:    InputPadRight,
+		PadBottom:   InputPadBottom,
+		PadLeft:     InputPadLeft,
+		AutoFocus:   spec.AutoFocus,
+		Ref:         &h.editor,
 		OnKey: func(key ui.Key, mods ui.Modifiers) bool {
 			return h.mentions != nil && h.mentions.onKey(key, mods)
 		},
@@ -216,7 +228,7 @@ func buildInput(spec Spec, h *Handle, focused *ui.Signal[bool], submit func()) {
 
 func buildBar(spec Spec, mode func() SendMode, submit func()) {
 	ui.Row().Key(spec.Key+"-bar").Style(
-		s.Width(s.Fill), s.Padding(2, 16, 10, 12), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(BarGap),
+		s.Width(s.Fill), s.Padding(BarPadTop, BarPadRight, BarPadBottom, BarPadLeft), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(BarGap),
 	).Children(func() {
 		ui.Row().Key(spec.Key+"-bar-left").Style(
 			s.Shrink(1), s.MinWidth(0), s.Overflow(s.Clip), s.Align(s.Center), s.Gap(BarGap),
