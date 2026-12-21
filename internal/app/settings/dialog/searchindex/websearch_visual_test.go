@@ -237,9 +237,16 @@ func TestWebSearchCardHoverFlushWithTopAndBottomBorders(t *testing.T) {
 		return max(abs(int(a.R)-int(b.R)), abs(int(a.G)-int(b.G)), abs(int(a.B)-int(b.B)))
 	}
 
+	// 取卡片内部空闲像素作基准；深色模式下 CardShadowAttr 会在底边外侧绘制偏蓝微投影（如 {24,24,27}），
+	// 因此以像素更接近 shellPx 而非卡片底色（且非边框）判定离开卡片，避免把投影算入 cardBotY。
+	cardPx := idleImg.RGBAAt(sampleX, int(exaRect.Y+exaRect.H/2))
+	outsideCard := func(px color.RGBA) bool {
+		return pxDist(px, shellPx) < pxDist(px, cardPx)
+	}
+
 	cardTopY := -1
 	for y := int(tavilyRect.Y); y >= 0; y-- {
-		if pxDist(idleImg.RGBAAt(sampleX, y), shellPx) <= 1 {
+		if outsideCard(idleImg.RGBAAt(sampleX, y)) {
 			cardTopY = y + 1
 			break
 		}
@@ -250,7 +257,7 @@ func TestWebSearchCardHoverFlushWithTopAndBottomBorders(t *testing.T) {
 
 	cardBotY := -1
 	for y := int(exaRect.Y + exaRect.H); y < idleImg.Bounds().Max.Y; y++ {
-		if pxDist(idleImg.RGBAAt(sampleX, y), shellPx) <= 1 {
+		if outsideCard(idleImg.RGBAAt(sampleX, y)) {
 			cardBotY = y - 1
 			break
 		}
@@ -259,34 +266,40 @@ func TestWebSearchCardHoverFlushWithTopAndBottomBorders(t *testing.T) {
 		t.Fatalf("未能从 Exa (y=%.1f) 向下定位卡片底边", exaRect.Y+exaRect.H)
 	}
 
-	// 1. 悬停首行 Tavily：紧贴顶边框内侧（cardTopY+2）必须已呈现悬停底色，不可残留 4px 空隙。
+	// 1. 悬停首行 Tavily：紧贴 1px 顶边框内侧（cardTopY+1 与 cardTopY+2）均须呈现悬停底色，不可残留空隙。
 	tester.MoveTo(ui.Point{X: float32(sampleX), Y: tavilyRect.Y + tavilyRect.H/2})
 	tester.Advance(250 * time.Millisecond)
 	tester.Frame()
 	hovTopImg := tester.Image()
 	topInterior := hovTopImg.RGBAAt(sampleX, cardTopY+10)
-	topNearBorder := hovTopImg.RGBAAt(sampleX, cardTopY+2)
 	if pxDist(topInterior, idleImg.RGBAAt(sampleX, cardTopY+10)) < 3 {
 		t.Fatalf("悬停首行后未观察到明显背景变色：idle=%v hover=%v", idleImg.RGBAAt(sampleX, cardTopY+10), topInterior)
 	}
-	if d := pxDist(topNearBorder, topInterior); d > 2 {
-		t.Fatalf("首行悬停顶部存在空隙：cardTopY=%d nearBorder(y=%d)=%v interior(y=%d)=%v dist=%d",
-			cardTopY, cardTopY+2, topNearBorder, cardTopY+10, topInterior, d)
+	for _, offset := range []int{1, 2} {
+		y := cardTopY + offset
+		nearBorder := hovTopImg.RGBAAt(sampleX, y)
+		if d := pxDist(nearBorder, topInterior); d > 2 {
+			t.Fatalf("首行悬停顶部存在空隙：cardTopY=%d nearBorder(y=%d)=%v interior(y=%d)=%v dist=%d",
+				cardTopY, y, nearBorder, cardTopY+10, topInterior, d)
+		}
 	}
 
-	// 2. 悬停末行 Exa：紧贴底边框内侧（cardBotY-2）必须已呈现悬停底色，不可残留 4px 空隙。
+	// 2. 悬停末行 Exa：紧贴 1px 底边框内侧（cardBotY-1 与 cardBotY-2）均须呈现悬停底色，不可残留空隙。
 	tester.MoveTo(ui.Point{X: float32(sampleX), Y: exaRect.Y + exaRect.H/2})
 	tester.Advance(250 * time.Millisecond)
 	tester.Frame()
 	hovBotImg := tester.Image()
 	botInterior := hovBotImg.RGBAAt(sampleX, cardBotY-10)
-	botNearBorder := hovBotImg.RGBAAt(sampleX, cardBotY-2)
 	if pxDist(botInterior, idleImg.RGBAAt(sampleX, cardBotY-10)) < 3 {
 		t.Fatalf("悬停末行后未观察到明显背景变色：idle=%v hover=%v", idleImg.RGBAAt(sampleX, cardBotY-10), botInterior)
 	}
-	if d := pxDist(botNearBorder, botInterior); d > 2 {
-		t.Fatalf("末行悬停底部存在空隙：cardBotY=%d nearBorder(y=%d)=%v interior(y=%d)=%v dist=%d",
-			cardBotY, cardBotY-2, botNearBorder, cardBotY-10, botInterior, d)
+	for _, offset := range []int{1, 2} {
+		y := cardBotY - offset
+		nearBorder := hovBotImg.RGBAAt(sampleX, y)
+		if d := pxDist(nearBorder, botInterior); d > 2 {
+			t.Fatalf("末行悬停底部存在空隙：cardBotY=%d nearBorder(y=%d)=%v interior(y=%d)=%v dist=%d",
+				cardBotY, y, nearBorder, cardBotY-10, botInterior, d)
+		}
 	}
 
 	assertNoReactiveIssues(t, tester)
