@@ -57,6 +57,7 @@ type shellViewState struct {
 	sidebarDragW, panelDragW         *ui.Signal[float32]
 	sidebarEdge, panelEdge           *ui.Signal[bool]
 	sidebarEdgeAlpha, panelEdgeAlpha ui.Reader[float32]
+	swipeNav                         *anim.SwipeNavController
 }
 
 func (vs *shellViewState) stageFrozen() bool {
@@ -125,6 +126,8 @@ func (a *app) view() {
 	ui.Watch(func() float32 { return palRes.Get().BackdropAlpha }, func(_, _ float32) { rootEl.Repaint() })
 
 	vs := a.initShellViewState(c, palRes, vibrancy)
+	vs.swipeNav = a.initMainSwipeNav(c, palRes, vs)
+	rootEl.OnScroll(vs.swipeNav.HandleScroll)
 	a.buildShellBody(palRes, vs)
 	deskoverlays.BuildGlobalOverlaysLive(&a.App, &a.desktop.overlays, func() float32 { return vs.layoutMemo.Get().topInsetH })
 	deskonboarding.BuildOnboardingLayer(&a.desktop.onboarding, &a.onboarding)
@@ -581,7 +584,10 @@ func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState
 						panelframe.BuildMainStageLayout(&a.App, &a.panels.frame, panelframe.MainStageLayout{
 							StageH: vs.stageH, PanelProgress: vs.panelProgress, MaxProgress: vs.maxProgress,
 							Stacked: vs.singleStacked, Compact: vs.narrowDrawer,
-						}, func() { a.buildChatStageContent(palRes, inCardChatTop, vs.geomMemo) })
+						}, func() {
+							a.buildChatStageContent(palRes, inCardChatTop, vs.geomMemo)
+							a.buildMainSwipeNavOverlay(vs)
+						})
 					})
 					ui.Show(func() bool { return !vs.singleStacked() }, func() {
 						panelframe.BuildPanelLive(&a.App, &a.panels.frame, panelframe.PanelLiveLayout{

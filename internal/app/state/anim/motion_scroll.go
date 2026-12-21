@@ -27,6 +27,17 @@ func BindWindowScrollClaim(c *ui.Context) {
 	layout.BindWindowScrollClaim(c)
 }
 
+// SwipeNavOptions 与 SwipeNavController 透传 L2 触控板双指水平导航手势控制器与边缘浮层原语。
+type (
+	SwipeNavOptions    = layout.SwipeNavOptions
+	SwipeNavController = layout.SwipeNavController
+)
+
+// NewSwipeNavController 透传 layout.NewSwipeNavController 创建触控板双指水平历史导航控制器。
+func NewSwipeNavController(opts SwipeNavOptions) *SwipeNavController {
+	return layout.NewSwipeNavController(opts)
+}
+
 // PlumeEdgeFadeGradient 透传 layout.EdgeFadeGradient。
 func PlumeEdgeFadeGradient(base s.Color, angle float32) ui.LinearGradient {
 	return layout.EdgeFadeGradient(base, angle)

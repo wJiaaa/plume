@@ -8,6 +8,7 @@ import (
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/theme"
@@ -105,7 +106,7 @@ func EditorView(st *editor.State) ui.Element {
 
 // EditorViewWithRef 将面板句柄绑定到真正接收键盘输入的元素。
 func EditorViewWithRef(st *editor.State, ref *ui.Element) ui.Element {
-	return localizedEditor(st.FitContent, nil, func() ui.Element {
+	host := localizedEditor(st.FitContent, nil, func() ui.Element {
 		focused := st.Focused()
 		ed := editor.View(st)
 		if ref != nil {
@@ -116,6 +117,13 @@ func EditorViewWithRef(st *editor.State, ref *ui.Element) ui.Element {
 		}
 		return ed
 	})
+	attachEditorHorizontalClaim(host, func() (float32, float32) {
+		if st == nil {
+			return 0, 0
+		}
+		return ui.Untrack(st.ScrollX), ui.Untrack(st.MaxScrollX)
+	})
+	return host
 }
 
 // DiffView 隔离差异视图在初次挂载及布局期挂载默认部件（分隔条、行号槽按钮、变更块操作）时的语言读取，
@@ -153,7 +161,7 @@ func DiffView(st *editor.DiffState) ui.Element {
 		}
 	}
 	var slot *diffLayoutSlot
-	return localizedEditor(st != nil && st.FitContent, func() {
+	host := localizedEditor(st != nil && st.FitContent, func() {
 		slot = bindDiffLayoutSlot(st)
 	}, func() ui.Element {
 		if slot != nil {
@@ -162,6 +170,54 @@ func DiffView(st *editor.DiffState) ui.Element {
 		}
 		return editor.DiffView(st)
 	})
+	attachDiffHorizontalClaim(host, st)
+	return host
+}
+
+func attachEditorHorizontalClaim(host ui.Element, readX func() (curX, maxX float32)) {
+	if readX == nil {
+		return
+	}
+	c := ui.Current()
+	host.OnScroll(func(ev ui.ScrollEvent) bool {
+		if ev.DX == 0 || !ev.Precise || ev.Momentum {
+			return false
+		}
+		if curX, maxX := readX(); canEditorScrollX(ev.DX, curX, maxX) {
+			layout.MarkHorizontalScrollClaim(c, c.Now(), ev)
+		}
+		return false
+	})
+}
+
+func attachDiffHorizontalClaim(host ui.Element, st *editor.DiffState) {
+	if st == nil {
+		return
+	}
+	c := ui.Current()
+	host.OnScroll(func(ev ui.ScrollEvent) bool {
+		if ev.DX == 0 || !ev.Precise || ev.Momentum {
+			return false
+		}
+		can := ui.Untrack(func() bool {
+			if canEditorScrollX(ev.DX, st.ScrollX(editor.DiffNew), st.MaxScrollX(editor.DiffNew)) {
+				return true
+			}
+			return st.Layout != editor.DiffUnified &&
+				canEditorScrollX(ev.DX, st.ScrollX(editor.DiffOld), st.MaxScrollX(editor.DiffOld))
+		})
+		if can {
+			layout.MarkHorizontalScrollClaim(c, c.Now(), ev)
+		}
+		return false
+	})
+}
+
+func canEditorScrollX(dx, curX, maxX float32) bool {
+	if maxX <= 0.5 {
+		return false
+	}
+	return (dx > 0 && curX < maxX-0.5) || (dx < 0 && curX > 0.5)
 }
 
 func localizedEditor(fitContent bool, init func(), mount func() ui.Element) ui.Element {
