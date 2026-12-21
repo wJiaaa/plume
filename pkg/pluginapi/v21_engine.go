@@ -199,11 +199,11 @@ func (r EngineTurnResult) Usage() EngineTurnUsage {
 	}
 }
 
-// ValidEngineTurnEventKind 报告 kind 是否为 v2.2 支持的引擎回合事件类型。
+// ValidEngineTurnEventKind 报告 kind 是否为支持的引擎回合事件类型。
 func ValidEngineTurnEventKind(kind string) bool {
 	switch kind {
 	case "thinking", "text", "tool_use_start", "tool_use_delta", "tool_start",
-		"tool_output_delta", "tool_done", "retry", "context_estimate", "step_start",
+		"tool_output_delta", "tool_done", "retry", "reset", "context_estimate", "step_start",
 		"compaction", "session_title", "warning", "file_will_write", "file_changed":
 		return true
 	}

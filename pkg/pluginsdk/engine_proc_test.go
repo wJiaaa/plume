@@ -621,6 +621,9 @@ func TestEngineModelsCommandsTurnActionResetAndDiffEvents(t *testing.T) {
 			}); err != nil {
 				return pluginapi.EngineTurnResult{}, err
 			}
+			if err := run.Emit(ctx, pluginapi.EngineTurnEvent{Kind: "reset"}); err != nil {
+				return pluginapi.EngineTurnResult{}, err
+			}
 			if err := run.Emit(ctx, pluginapi.EngineTurnEvent{Kind: "compaction", Text: "compacted"}); err != nil {
 				return pluginapi.EngineTurnResult{}, err
 			}
@@ -665,6 +668,10 @@ func TestEngineModelsCommandsTurnActionResetAndDiffEvents(t *testing.T) {
 	evDiff, err := pluginapi.DecodeEngineTurnEvent(h.read().Body)
 	if err != nil || evDiff.DiffPath != "pkg/a.go" || evDiff.DiffOld != "old\n" || evDiff.DiffNew != "new\n" {
 		t.Fatalf("unexpected diff event: %+v err=%v", evDiff, err)
+	}
+	evReset, err := pluginapi.DecodeEngineTurnEvent(h.read().Body)
+	if err != nil || evReset.Kind != "reset" {
+		t.Fatalf("unexpected reset event: %+v err=%v", evReset, err)
 	}
 	evCompact, err := pluginapi.DecodeEngineTurnEvent(h.read().Body)
 	if err != nil || evCompact.Kind != "compaction" || evCompact.Text != "compacted" {

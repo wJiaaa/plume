@@ -128,13 +128,15 @@ func (a *view) bindTranscriptScrollAndMenu(
 		return a.copyDataForTranscriptSelection(parts, chips, ui.Untrack(readMsgs))
 	}).ContextMenu(func(menu *ui.Menu) {
 		theme.StylePopoverMenu(menu)
-		if selQuote := display.FormatSelectedTexts(selectHost.SelectedTexts(), chips.text); selQuote != "" {
-			menu.Item(ui.Untrack(readMsgs).ChatQuoteToComposer()).OnClick(func() {
-				a.addQuoteForPane(cp, selQuote, focusedFrom.Peek())
-				vp.SelQuote.Dismiss()
-				quoteTick.Set(quoteTick.Peek() + 1)
-			})
-			menu.Separator()
+		if canQuoteToPaneComposer(cp) {
+			if selQuote := display.FormatSelectedTexts(selectHost.SelectedTexts(), chips.text); selQuote != "" {
+				menu.Item(ui.Untrack(readMsgs).ChatQuoteToComposer()).OnClick(func() {
+					a.addQuoteForPane(cp, selQuote, focusedFrom.Peek())
+					vp.SelQuote.Dismiss()
+					quoteTick.Set(quoteTick.Peek() + 1)
+				})
+				menu.Separator()
+			}
 		}
 		menu.EditItems()
 	})

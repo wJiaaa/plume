@@ -124,8 +124,8 @@ func TestChipAtomicEditClickAndClipboard(t *testing.T) {
 		clickedRect ui.Rect
 	)
 	chips := []InlineChip{
-		{ID: "img-1", Label: "图片 1", Icon: icons.Image, IconColor: theme.AttachmentKindColor("image", p)},
-		{ID: "img-2", Label: "图片 2", Icon: icons.Image, IconColor: theme.AttachmentKindColor("image", p)},
+		{ID: "img-1", Label: "图片 1", Icon: icons.Image, IconColor: func(cur theme.Palette) s.Color { return theme.AttachmentKindColor("image", cur) }},
+		{ID: "img-2", Label: "图片 2", Icon: icons.Image, IconColor: func(cur theme.Palette) s.Color { return theme.AttachmentKindColor("image", cur) }},
 	}
 
 	tt := ui.NewTester(func() {
@@ -350,7 +350,13 @@ func TestInlineChipsZeroBaselineAndHeightShift(t *testing.T) {
 		ed    ui.Element
 		value = ui.NewSignal("c 嗯问问")
 	)
-	fileChip := InlineChip{ID: "att-1", Label: "Clash.yaml", Style: ChipStylePill, Icon: icons.FileCode, IconColor: p.Warning}
+	fileChip := InlineChip{
+		ID:        "att-1",
+		Label:     "Clash.yaml",
+		Style:     ChipStylePill,
+		Icon:      icons.FileCode,
+		IconColor: func(cur theme.Palette) s.Color { return cur.Warning },
+	}
 	quoteChip := InlineChip{ID: "quote:q-1", Label: "第 35 行写 shell 含 bus_wire…", Token: "quote:q-1", Style: ChipStyleQuote, Icon: icons.QuoteOpen}
 	chips := []InlineChip{fileChip, quoteChip}
 
@@ -448,6 +454,82 @@ func TestInlineChipsZeroBaselineAndHeightShift(t *testing.T) {
 	backMinY, backMaxY := textYBounds()
 	if math.Abs(float64(backH-baseH)) > 0.001 || backMinY != plainMinY || backMaxY != plainMaxY {
 		t.Fatalf("删除芯片回到纯文本引起高度或文字 Y 偏移：H %.3f->%.3f, Y (%d,%d)->(%d,%d)", baseH, backH, plainMinY, plainMaxY, backMinY, backMaxY)
+	}
+	assertCleanReactive(t, tt)
+}
+
+func TestRichInputChipIconFollowsZeroRebuildThemeSwitch(t *testing.T) {
+	lightPal := theme.Compute(false, theme.AccentBlue, 0)
+	darkPal := theme.Compute(true, theme.AccentBlue, 0)
+	palSig := ui.NewSignal(lightPal)
+	var st State
+	value := ui.NewSignal("【main.go】检查这段代码")
+	chips := []InlineChip{
+		{
+			ID:        "f1",
+			Label:     "main.go",
+			Style:     ChipStylePill,
+			Icon:      icons.FileCode,
+			IconColor: func(cur theme.Palette) s.Color { return theme.FileExtColor(".go", cur) },
+		},
+	}
+
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Box().Style(
+			s.Width(s.Fill), s.Height(s.Fill),
+			s.Background(theme.ColorOf(palSig, func(cur theme.Palette) s.Color { return cur.Float })),
+		).Children(func() {
+			View(&st, value, palSig, Options{
+				Key:          "chip-theme-test",
+				Label:        func() string { return "主题芯片测试框" },
+				FontSize:     14,
+				LineHeight:   20.0 / 14.0,
+				MinLines:     2,
+				MaxLines:     4,
+				PadTop:       12,
+				PadRight:     16,
+				PadBottom:    12,
+				PadLeft:      16,
+				Chips:        func() []InlineChip { return chips },
+				ChipsVersion: func() int { return 1 },
+			})
+		})
+	}, 420, 100)
+	defer tt.Close()
+	tt.Frame()
+
+	chipRect := st.ChipRect("f1")
+	if chipRect.W <= 0 || chipRect.H <= 0 {
+		t.Fatalf("首次挂载后未记录到芯片绘制区域：%#v", chipRect)
+	}
+
+	// 不变更 ChipsVersion、不重建输入框，仅切至深色模式，验证芯片图标色与芯片文字均刷新为深色色板。
+	palSig.Set(darkPal)
+	tt.SetDark(true)
+	tt.Frame()
+
+	img := tt.Image()
+	b := img.Bounds()
+	iconPx, textPx := 0, 0
+	for y := max(b.Min.Y, int(chipRect.Y)); y < min(b.Max.Y, int(chipRect.Y+chipRect.H)); y++ {
+		for x := max(b.Min.X, int(chipRect.X)); x < min(b.Max.X, int(chipRect.X+chipRect.W)); x++ {
+			px := img.RGBAAt(x, y)
+			if x < int(chipRect.X+24) && px.G >= 150 && px.B >= 165 && int(px.B)-int(px.R) >= 40 {
+				iconPx++
+			}
+			if x >= int(chipRect.X+20) && px.R >= 160 && px.G >= 160 && px.B >= 160 &&
+				math.Abs(float64(int(px.R)-int(px.G))) <= 12 &&
+				math.Abs(float64(int(px.G)-int(px.B))) <= 12 {
+				textPx++
+			}
+		}
+	}
+	if iconPx < 8 {
+		t.Fatalf("零重建切深色后输入框芯片图标未刷新为深色青蓝：iconPx=%d chipRect=%+v", iconPx, chipRect)
+	}
+	if textPx < 12 {
+		t.Fatalf("零重建切深色后输入框芯片文字未刷新为亮色：textPx=%d chipRect=%+v", textPx, chipRect)
 	}
 	assertCleanReactive(t, tt)
 }

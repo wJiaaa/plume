@@ -113,6 +113,9 @@ func (a *ExternalUIAdapter) BuildPluginSettingsBody(pluginID string) {
 			if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotSettings, sessionID, nil, nil) {
 				continue
 			}
+			if a.mountTSXSlot(e, sid, uischema.SlotSettings, sessionID, nil, false) {
+				continue
+			}
 			if strings.TrimSpace(e.Origin) == "builtin" {
 				continue
 			}

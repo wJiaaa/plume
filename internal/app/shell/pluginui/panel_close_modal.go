@@ -106,6 +106,10 @@ func (a *ExternalUIAdapter) cleanupPanelTab(tabID int, kind string) {
 		}
 		unmountedCanonical = true
 	}
+	if found && e.Slot.Presentation == pluginapi.PresentationTSX {
+		a.cleanupTSXSurface(canonicalSID, "panel_closed")
+		unmountedCanonical = true
+	}
 	if seq := mgr.NativeViewMountSeq(tabSID); seq > 0 {
 		if mgr.UnmountNativeView(tabSID, seq, "panel_closed") && tabSID == canonicalSID {
 			unmountedCanonical = true

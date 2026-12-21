@@ -115,16 +115,6 @@ func BuildTranscriptFor(a *state.App, h *Host, sv *state.SessionView, cp *pane.C
 	newView(a, h).buildTranscriptForWithDock(sv, cp, nil, false)
 }
 
-// ObserveSelectionQuoteRootInput 将根指针事件分发到所有可见窗格的划词引用状态机。
-func ObserveSelectionQuoteRootInput(a *state.App, ev ui.InputEvent) {
-	newView(a, nil).observeSelectionQuoteRootInput(ev)
-}
-
-// ObserveSelectionQuotePopoutInput 将独立会话窗口的根指针事件分发到该窗口的划词引用状态机。
-func ObserveSelectionQuotePopoutInput(a *state.App, sw *state.SessionPopoutWindow, ev ui.InputEvent) {
-	newView(a, nil).observeSelectionQuotePopoutInput(sw, ev)
-}
-
 // ApplyCompactionProgressToView 将压缩阶段进度事件实时合入 SessionView.CompactionRuns（经 transcript 转发，满足 shell 导入白名单）。
 func ApplyCompactionProgressToView(
 	sv *state.SessionView,

@@ -3,6 +3,7 @@ package tools
 
 import (
 	"encoding/json"
+	"math"
 	"testing"
 	"time"
 
@@ -242,6 +243,116 @@ func TestToolCallDetailLiveOutputUpdatesInPlaceWithoutRebuild(t *testing.T) {
 	afterStats := tt.Stats()
 	if afterStats.Made > firstStats.Made {
 		t.Fatalf("实时输出增量更新不应重建任何节点：beforeMade=%d afterMade=%d", firstStats.Made, afterStats.Made)
+	}
+	assertNoReactiveDiagnosticsP4(t, tt)
+}
+
+func TestAskUserCustomRowVerticalAlignment(t *testing.T) {
+	a := &state.App{}
+	a.Prefs.ReduceMotion = "on"
+	cp := state.NewChatPane("primary", state.ModeFull)
+	cp.SessionID = "s-ask-align"
+	a.Composer.Panes.Primary = cp
+	a.CurrentID = cp.SessionID
+
+	pa := &state.PendingApproval{
+		Req:  agent.ApprovalRequest{ID: "req-ask-align", SessionID: cp.SessionID},
+		Kind: statewf.RequestKindQuestion,
+		AskPayload: &statewf.AskUserPayload{
+			Question:         "请选择方案",
+			AllowCustomInput: true,
+			Options: []statewf.AskUserOption{
+				{Label: "方案一"},
+				{Label: "方案二"},
+				{Label: "方案三"},
+			},
+		},
+	}
+
+	tt := ui.NewTester(func() {
+		p := theme.Compute(true, s.Hex("#339cff"), 0.5)
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Background(p.Shell)).Children(func() {
+				newView(a, &Host{}).buildAskUserCardFor(cp, pa, nil, nil)
+			})
+		})
+	}, 520, 360)
+	defer tt.Close()
+	tt.SetScale(2)
+
+	if err := tt.Click("其他"); err != nil {
+		t.Fatalf("点击 ask_user 自定义行失败: %v", err)
+	}
+	tt.Frame()
+
+	otherRect, ok := tt.Find("其他")
+	if !ok {
+		t.Fatalf("未找到「其他」标签区域")
+	}
+	caretRect, ok := tt.TextCaret()
+	if !ok {
+		t.Fatalf("聚焦自定义输入框后应存在可见文本光标")
+	}
+	otherMid := otherRect.Y + otherRect.H/2
+	caretMid := caretRect.Y + caretRect.H/2
+	if diff := math.Abs(float64(caretMid - otherMid)); diff > 0.5 {
+		t.Fatalf("自定义输入行未垂直对齐: otherRect=%+v(mid=%.2f) caretRect=%+v(mid=%.2f) diff=%.2fpt",
+			otherRect, otherMid, caretRect, caretMid, diff)
+	}
+
+	// 验证真渲染画面中「其他」与右侧占位文案的墨迹垂直中心一致（不依赖纯布局估算）。
+	img := tt.Image()
+	measureInkMidPt := func(x0Pt, x1Pt, y0Pt, y1Pt float32) (float64, bool) {
+		b := img.Bounds()
+		x0, x1 := max(b.Min.X, int(x0Pt*2)), min(b.Max.X, int(x1Pt*2))
+		y0, y1 := max(b.Min.Y, int(y0Pt*2)), min(b.Max.Y, int(y1Pt*2))
+		sampleX := min(b.Max.X-1, int((caretRect.X+160)*2))
+		sampleY := min(b.Max.Y-1, max(b.Min.Y, int(otherMid*2)))
+		bg := img.RGBAAt(sampleX, sampleY)
+		bgGray := (int(bg.R) + int(bg.G) + int(bg.B)) / 3
+		minY, maxY := b.Max.Y, b.Min.Y-1
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				c := img.RGBAAt(x, y)
+				if (int(c.R)+int(c.G)+int(c.B))/3 > bgGray+18 {
+					if y < minY {
+						minY = y
+					}
+					if y > maxY {
+						maxY = y
+					}
+				}
+			}
+		}
+		if maxY < minY {
+			return 0, false
+		}
+		return float64(minY+maxY) / 4.0, true
+	}
+	// 跳过左侧 18pt 键帽 + 9pt 间距，仅测「其他」文字与右侧「说说你的想法」占位字形。
+	bandTop, bandBot := otherMid-10, otherMid+10
+	otherInkMid, okOther := measureInkMidPt(otherRect.X+27, otherRect.X+otherRect.W, bandTop, bandBot)
+	inputInkMid, okInput := measureInkMidPt(caretRect.X+3, caretRect.X+120, bandTop, bandBot)
+	if !okOther || !okInput {
+		t.Fatalf("真渲染像素采样失败: okOther=%v okInput=%v", okOther, okInput)
+	}
+	if diff := math.Abs(inputInkMid - otherInkMid); diff > 1.0 {
+		t.Fatalf("真渲染字形垂直中心偏离: otherInkMid=%.2fpt inputInkMid=%.2fpt diff=%.2fpt",
+			otherInkMid, inputInkMid, diff)
+	}
+	saveToolVisualPNG(t, "ask-custom-aligned", tt)
+
+	// 键入正文后光标与正文行同样应保持垂直居中对齐。
+	tt.Type("自定义内容")
+	tt.Frame()
+	typedCaret, ok := tt.TextCaret()
+	if !ok {
+		t.Fatalf("输入自定义文本后应仍存在可见文本光标")
+	}
+	typedMid := typedCaret.Y + typedCaret.H/2
+	if diff := math.Abs(float64(typedMid - otherMid)); diff > 0.5 {
+		t.Fatalf("输入正文后光标未垂直对齐: otherMid=%.2f typedMid=%.2f diff=%.2fpt",
+			otherMid, typedMid, diff)
 	}
 	assertNoReactiveDiagnosticsP4(t, tt)
 }

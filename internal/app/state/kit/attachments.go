@@ -216,49 +216,51 @@ func AttachmentDisplayName(name string, kind AttachmentKind, kindIndex int, m lo
 	return name
 }
 
-// AttachmentIconAndColor 返回正文芯片前缀图标与语义颜色：
+// AttachmentIconAndColor 返回正文芯片前缀图标与按当前主题色板实时求值的颜色解析函数：
 // 源代码/配置扩展名优先使用精确代码图标色，其余按 Electron 13 种门类约定色呈现。
-func AttachmentIconAndColor(name string, kind AttachmentKind, p theme.Palette) (*ui.SVG, s.Color) {
+func AttachmentIconAndColor(name string, kind AttachmentKind) (*ui.SVG, func(theme.Palette) s.Color) {
 	if kind == AttachmentKindFolder {
-		return icons.Folder, theme.FolderIconColor(p.DarkMix)
+		return icons.Folder, func(p theme.Palette) s.Color { return theme.FolderIconColor(p.DarkMix) }
 	}
 	if kind == AttachmentKindText {
 		ext := strings.ToLower(filepath.Ext(name))
+		extColor := func(p theme.Palette) s.Color { return theme.FileExtColor(ext, p) }
 		switch ext {
 		case ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".rs", ".css", ".scss", ".less", ".html", ".htm", ".xml":
-			return icons.FileCode, theme.FileExtColor(ext, p)
+			return icons.FileCode, extColor
 		case ".json", ".jsonc", ".yaml", ".yml", ".toml":
-			return icons.FileJson, theme.FileExtColor(ext, p)
+			return icons.FileJson, extColor
 		case ".sh", ".bash", ".zsh":
-			return icons.Terminal, theme.FileExtColor(ext, p)
+			return icons.Terminal, extColor
 		case ".md", ".mdx", ".txt":
-			return icons.FileText, theme.FileExtColor(ext, p)
+			return icons.FileText, extColor
 		}
-		return icons.File, theme.AttachmentKindColor(string(kind), p)
+		return icons.File, func(p theme.Palette) s.Color { return theme.AttachmentKindColor(string(kind), p) }
 	}
-	col := theme.AttachmentKindColor(string(kind), p)
+	kindKey := string(kind)
+	colFn := func(p theme.Palette) s.Color { return theme.AttachmentKindColor(kindKey, p) }
 	switch kind {
 	case AttachmentKindImage:
-		return icons.Image, col
+		return icons.Image, colFn
 	case AttachmentKindVideo:
-		return icons.Film, col
+		return icons.Film, colFn
 	case AttachmentKindAudio:
-		return icons.Music, col
+		return icons.Music, colFn
 	case AttachmentKindPDF, AttachmentKindWord:
-		return icons.FileText, col
+		return icons.FileText, colFn
 	case AttachmentKindExcel:
-		return icons.FileSpreadsheet, col
+		return icons.FileSpreadsheet, colFn
 	case AttachmentKindPowerPoint:
-		return icons.Presentation, col
+		return icons.Presentation, colFn
 	case AttachmentKindArchive:
-		return icons.FileArchive, col
+		return icons.FileArchive, colFn
 	case AttachmentKindDesign:
-		return icons.Palette, col
+		return icons.Palette, colFn
 	case AttachmentKindFont:
-		return icons.FileType, col
+		return icons.FileType, colFn
 	case AttachmentKindBinary:
-		return icons.Binary, col
+		return icons.Binary, colFn
 	default:
-		return icons.File, col
+		return icons.File, colFn
 	}
 }

@@ -374,3 +374,129 @@ func (a *App) ValidateChatWorkspaceRoot(raw string) (string, error) {
 func (a *App) InspectChatWorkspace(dir string) workspace.ChatWorkspaceInfo {
 	return workspace.InspectChatWorkspace(dir)
 }
+
+type selectionQuoteObserver struct {
+	state   *SelectionQuoteState
+	scrollY func() float32
+}
+
+type selQuoteVisKey struct {
+	hasAnchor, dismissed, keyboardPending, pressing bool
+	ax, ay, ah                                      float32
+	readyNano                                       int64
+}
+
+func selQuoteStateKey(q *SelectionQuoteState) (selQuoteVisKey, bool) {
+	active := q.HasAnchor || q.KeyboardPending || q.Pressing || q.ClickingCard
+	return selQuoteVisKey{
+		hasAnchor:       q.HasAnchor,
+		dismissed:       q.Dismissed,
+		keyboardPending: q.KeyboardPending,
+		pressing:        q.Pressing,
+		ax:              q.AnchorLocalX,
+		ay:              q.AnchorTopDocY,
+		ah:              q.AnchorSpanH,
+		readyNano:       q.ReadyAt.UnixNano(),
+	}, active
+}
+
+func observeSelectionQuote(q *SelectionQuoteState, ev ui.InputEvent, now time.Time, scrollY, lineH float32) bool {
+	before, wasActive := selQuoteStateKey(q)
+	q.ObserveRootInput(ev, now, scrollY, lineH)
+	after, nowActive := selQuoteStateKey(q)
+	return (wasActive || nowActive) && before != after
+}
+
+// RegisterSelectionQuoteObserver 向当前窗口登记一个已挂载消息流的划词浮条观测项，返回幂等注销函数。
+// 因为主对话、分屏、侧边聊天、子智能体与独立弹出窗的消息流都挂载在各自 WindowScope 内，
+// 由消息流按组件生命周期自注册可确保根指针事件自动覆盖全部窗格且卸载零残留。
+func (w *WindowScope) RegisterSelectionQuoteObserver(q *SelectionQuoteState, scrollY func() float32) func() {
+	if w == nil || q == nil {
+		return func() {}
+	}
+	obs := &selectionQuoteObserver{state: q, scrollY: scrollY}
+	w.selQuoteObservers = append(w.selQuoteObservers, obs)
+	return func() {
+		for i, cur := range w.selQuoteObservers {
+			if cur == obs {
+				w.selQuoteObservers = append(w.selQuoteObservers[:i], w.selQuoteObservers[i+1:]...)
+				return
+			}
+		}
+	}
+}
+
+// ObserveRootInput 处理本窗口根节点捕获的输入事件：同步 Shift 键态并将指针按下/松手分发到本窗口内已挂载的划词观测项。
+func (w *WindowScope) ObserveRootInput(ev ui.InputEvent, now time.Time) {
+	if w == nil {
+		return
+	}
+	w.ShiftHeld = ev.Mods&ui.Shift != 0
+	if ev.Kind != ui.InputPointerDown && ev.Kind != ui.InputPointerUp {
+		return
+	}
+	if len(w.selQuoteObservers) == 0 {
+		return
+	}
+	lineH := float32(22.4)
+	if w.app != nil {
+		lineH = w.app.Prefs.FontSizeValue() * 1.6
+	}
+	var seen [4]*SelectionQuoteState
+	seenN := 0
+	var seenExtra []*SelectionQuoteState
+	for _, obs := range w.selQuoteObservers {
+		if obs == nil || obs.state == nil {
+			continue
+		}
+		q := obs.state
+		dup := false
+		for i := 0; i < seenN; i++ {
+			if seen[i] == q {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			for _, prev := range seenExtra {
+				if prev == q {
+					dup = true
+					break
+				}
+			}
+		}
+		if dup {
+			continue
+		}
+		if seenN < len(seen) {
+			seen[seenN] = q
+			seenN++
+		} else {
+			seenExtra = append(seenExtra, q)
+		}
+		var scrollY float32
+		if obs.scrollY != nil {
+			scrollY = obs.scrollY()
+		}
+		if observeSelectionQuote(q, ev, now, scrollY, lineH) {
+			q.Bump()
+		}
+	}
+}
+
+func (w *WindowScope) dismissSelectionQuoteObservers() {
+	if w == nil {
+		return
+	}
+	for _, obs := range w.selQuoteObservers {
+		if obs == nil || obs.state == nil {
+			continue
+		}
+		q := obs.state
+		wasActive := q.HasAnchor || q.KeyboardPending || q.Pressing || q.ClickingCard
+		q.Dismiss()
+		if wasActive {
+			q.Bump()
+		}
+	}
+}

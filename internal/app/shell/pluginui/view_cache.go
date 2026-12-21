@@ -3,13 +3,19 @@
 package pluginui
 
 import (
+	"context"
+	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/app/shell/pluginui/nativeslots"
+	"plume/internal/app/shell/pluginui/tsxhost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/ui/engines/pluginsurface"
 )
@@ -293,4 +299,117 @@ func (a *ExternalUIAdapter) BindNativeSlotsForApp(
 			appState.Signals.Notify(kit.DomainOverlays, kit.DomainPlugins)
 		},
 	})
+}
+
+func (a *ExternalUIAdapter) ensureTSXHost() *tsxhost.Controller {
+	if a == nil {
+		return nil
+	}
+	if a.tsxHost != nil {
+		return a.tsxHost
+	}
+	mgr := a.cfg.Manager
+	a.tsxHost = tsxhost.New(tsxhost.Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			if mgr == nil || mgr.cfg.Runtime == nil {
+				return "", "", nil, false
+			}
+			return mgr.cfg.Runtime.StagedUIAssets(pluginID)
+		},
+		AllocateMountSeq: func() uint64 {
+			if mgr == nil {
+				return 1
+			}
+			return mgr.mountSeqAtomic.Add(1)
+		},
+		MountUI: func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+			if mgr == nil || mgr.cfg.Runtime == nil {
+				return nil, "", ErrManagerClosed
+			}
+			return mgr.cfg.Runtime.MountUI(ctx, pluginID, req)
+		},
+		UnmountUI: func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error {
+			if mgr == nil || mgr.cfg.Runtime == nil {
+				return nil
+			}
+			return mgr.cfg.Runtime.UnmountUI(ctx, pluginID, instanceGeneration, body)
+		},
+		InvokeUIRPC: func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+			if mgr == nil || mgr.cfg.Runtime == nil {
+				return pluginapi.UIRPCResponse{}, ErrManagerClosed
+			}
+			return mgr.cfg.Runtime.InvokeUIRPC(ctx, pluginID, instanceGeneration, mountSeq, req)
+		},
+		Notify: func(pluginID, message, tone string) {
+			if mgr == nil {
+				return
+			}
+			if mgr.cfg.HostActionFn != nil {
+				go func() {
+					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+					defer cancel()
+					_, _ = mgr.cfg.HostActionFn(ctx, pluginID, uischema.HostAction{ // 通知展示失败不阻断界面交互
+						Kind:    uischema.HostActionNotify,
+						Payload: map[string]any{"message": message, "type": tone},
+					})
+				}()
+				return
+			}
+			if mgr.cfg.OnErrorToast != nil {
+				mgr.cfg.OnErrorToast(message)
+			}
+		},
+		Locale: locales.ActiveLocale,
+		OnError: func(pluginID string, err error) {
+			if mgr != nil {
+				mgr.reportError(pluginID, err)
+			}
+		},
+	})
+	return a.tsxHost
+}
+
+func (a *ExternalUIAdapter) mountTSXSlot(
+	e ExternalSlotEntry,
+	sid string,
+	uiSlot uischema.SlotKind,
+	sessionID string,
+	initCtx json.RawMessage,
+	fillHeight bool,
+) bool {
+	if e.Slot.Presentation != pluginapi.PresentationTSX {
+		return false
+	}
+	ctrl := a.ensureTSXHost()
+	if ctrl == nil {
+		return true
+	}
+	ctrl.Render(tsxhost.MountSpec{
+		PluginID:       e.PluginID,
+		DisplayName:    e.DisplayName,
+		Origin:         e.Origin,
+		Generation:     e.Generation,
+		SurfaceID:      sid,
+		SlotID:         e.Slot.ID,
+		SlotKind:       e.Slot.Kind,
+		UISlot:         uiSlot,
+		Entry:          e.Slot.Entry,
+		Title:          firstNonEmptyStr(e.Slot.Title, e.DisplayName, e.PluginID),
+		Icon:           e.Slot.Icon,
+		SessionID:      sessionID,
+		InitialContext: initCtx,
+	}, fillHeight)
+	return true
+}
+
+func (a *ExternalUIAdapter) cleanupTSXPlugin(pluginID, reason string) {
+	if a != nil && a.tsxHost != nil {
+		a.tsxHost.UnmountPlugin(pluginID, reason)
+	}
+}
+
+func (a *ExternalUIAdapter) cleanupTSXSurface(surfaceID, reason string) {
+	if a != nil && a.tsxHost != nil {
+		a.tsxHost.UnmountSurface(surfaceID, reason)
+	}
 }

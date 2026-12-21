@@ -202,10 +202,7 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 	palReader := a.windowPaletteReader()
 	a.app.BindPopoutWindowAppearance(palReader)
 	c.Root().Style(s.Background(func() s.Color { return palReader.Get().Shell })).ObserveInput(func(ev ui.InputEvent) {
-		swScope.ShiftHeld = ev.Mods&ui.Shift != 0
-		if a.host.ObserveSelectionQuotePopoutInput != nil {
-			a.host.ObserveSelectionQuotePopoutInput(sw, ev)
-		}
+		swScope.ObserveRootInput(ev, c.Now())
 	})
 	winSize := c.Size()
 	firstWinSync := true

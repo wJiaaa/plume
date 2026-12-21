@@ -25,55 +25,13 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-type selQuoteVisKey struct {
-	hasAnchor, dismissed, keyboardPending, pressing bool
-	ax, ay, ah                                      float32
-	readyNano                                       int64
-}
-
-func selQuoteStateKey(q *state.SelectionQuoteState) (selQuoteVisKey, bool) {
-	active := q.HasAnchor || q.KeyboardPending || q.Pressing || q.ClickingCard
-	return selQuoteVisKey{
-		q.HasAnchor, q.Dismissed, q.KeyboardPending, q.Pressing,
-		q.AnchorLocalX, q.AnchorTopDocY, q.AnchorSpanH, q.ReadyAt.UnixNano(),
-	}, active
-}
-
-func observeSelQuote(q *state.SelectionQuoteState, ev ui.InputEvent, now time.Time, scrollY, lineH float32) bool {
-	before, wasActive := selQuoteStateKey(q)
-	q.ObserveRootInput(ev, now, scrollY, lineH)
-	after, nowActive := selQuoteStateKey(q)
-	return (wasActive || nowActive) && before != after
-}
-
-func (a *view) observeSelectionQuoteRootInput(ev ui.InputEvent) {
-	now, lineH := ui.Current().Now(), a.app.Prefs.FontSizeValue()*1.6
-	seen, hitPane := map[*state.SessionView]bool{}, a.app.PaneAtPoint(ev.X, ev.Y)
-	for _, cp := range a.app.VisiblePanes() {
-		sv := a.app.ViewForPane(cp)
-		if sv == nil || seen[sv] || (ev.Kind == ui.InputPointerUp && !sv.SelQuote.Pressing && hitPane != nil && hitPane != cp) {
-			continue
-		}
-		seen[sv] = true
-		if observeSelQuote(&sv.SelQuote, ev, now, kit.ScrollY(sv.ScrollState), lineH) {
-			sv.SelQuote.Bump()
-		}
-	}
-	if sv := a.app.CurrentView(); sv != nil && !seen[sv] {
-		if observeSelQuote(&sv.SelQuote, ev, now, kit.ScrollY(sv.ScrollState), lineH) {
-			sv.SelQuote.Bump()
-		}
-	}
-}
-
-func (a *view) observeSelectionQuotePopoutInput(sw *state.SessionPopoutWindow, ev ui.InputEvent) {
-	if sw != nil && observeSelQuote(&sw.Viewport.SelQuote, ev, ui.Current().Now(), kit.ScrollY(sw.Viewport.ScrollState), a.app.Prefs.FontSizeValue()*1.6) {
-		sw.Viewport.SelQuote.Bump()
-	}
+func canQuoteToPaneComposer(cp *pane.ChatPane) bool {
+	return cp == nil || (!cp.Child.ReadOnly && !cp.Child.ComposerDisabled)
 }
 
 type selQuoteGeom struct {
 	visible               bool
+	canQuote              bool
 	readyAt               time.Time
 	side                  ui.Side
 	placement             overlay.PopoverPlacement
@@ -165,6 +123,10 @@ func (a *view) buildSelectionQuoteHostCore(
 	}
 	c := ui.Current()
 	q := &vp.SelQuote
+	winScope := a.app.CurrentWindow()
+	if winScope != nil {
+		ui.OnCleanup(winScope.RegisterSelectionQuoteObserver(q, readScrollY))
+	}
 	winSize := c.Size()
 	readMsgs := localeMsgsReader(c)
 	geomMemo := ui.NewMemo(func() selQuoteGeom {
@@ -181,13 +143,26 @@ func (a *view) buildSelectionQuoteHostCore(
 			q.Reset()
 			return selQuoteGeom{}
 		}
-		popoutBlocked := false
-		if cp != nil && cp.IsPopout() {
-			popWin := a.app.WindowForPane(cp)
-			popoutBlocked = a.app.HasPopoutModalOpen(cp.ID) || (popWin != nil && (popWin.AnchorPaneID == cp.ID || popWin.HasAnyPanePopoverOpen()))
+		paneOverlayOpen := cp != nil && cp.Composer != nil && (cp.Composer.Ac.Open || cp.Composer.QuotePreviewID != "")
+		isPopoutWin := (winScope != nil && winScope.Popout) || (cp != nil && cp.IsPopout())
+		blocked := paneOverlayOpen
+		if !blocked && isPopoutWin {
+			popWin := winScope
+			if (popWin == nil || !popWin.Popout) && cp != nil {
+				popWin = a.app.WindowForPane(cp)
+			}
+			winID := ""
+			if popWin != nil {
+				winID = popWin.WindowID
+			} else if cp != nil {
+				winID = cp.ID
+			}
+			blocked = a.app.HasPopoutModalOpen(winID) ||
+				(popWin != nil && (popWin.AnchorPaneID != "" || popWin.HasAnyPanePopoverOpen()))
+		} else if !blocked {
+			blocked = a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen()
 		}
-		mainBlocked := (cp == nil || !cp.IsPopout()) && a.host.HasAnyOverlayOpen != nil && a.host.HasAnyOverlayOpen()
-		if popoutBlocked || mainBlocked {
+		if blocked {
 			return selQuoteGeom{}
 		}
 		if !selectHost.FocusWithin() {
@@ -243,11 +218,16 @@ func (a *view) buildSelectionQuoteHostCore(
 			anchorWinX = min(max(anchorWinX, minX), maxX)
 		}
 		from, pSig := readFrom(), ""
-		for _, it := range a.pluginSelectionActions(cp, view, selQuote, from, readMsgs()) {
+		canQuote := canQuoteToPaneComposer(cp)
+		actions := a.pluginSelectionActions(cp, view, selQuote, from, readMsgs())
+		if !canQuote && len(actions) == 0 {
+			return selQuoteGeom{}
+		}
+		for _, it := range actions {
 			pSig += "|" + it.Key + ":" + it.Label
 		}
 		q.LastQuote = selQuote
-		return selQuoteGeom{true, time.Time{}, side, placement, anchorWinX, visTop, visBot - visTop, selQuote, from, pSig}
+		return selQuoteGeom{true, canQuote, time.Time{}, side, placement, anchorWinX, visTop, visBot - visTop, selQuote, from, pSig}
 	})
 	var readyCancel func()
 	stopReady := func() {
@@ -270,13 +250,14 @@ func (a *view) buildSelectionQuoteHostCore(
 	})
 	type barMountKey struct {
 		visible   bool
+		canQuote  bool
 		side      ui.Side
 		placement overlay.PopoverPlacement
 		pluginSig string
 	}
 	mountMemo := ui.NewMemo(func() barMountKey {
 		g := geomMemo.Get()
-		return barMountKey{g.visible, g.side, g.placement, g.pluginID}
+		return barMountKey{g.visible, g.canQuote, g.side, g.placement, g.pluginID}
 	})
 	ui.DynamicOn(mountMemo.Get, func(mk barMountKey) {
 		if !mk.visible {
@@ -317,14 +298,21 @@ func (a *view) buildSelectionQuoteHostCore(
 						}
 					})
 					card.Children(func() {
-						a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-quote-btn"), icons.QuoteOpen, locales.ChatQuoteToComposer, "", pal, func() {
-							g := geomMemo.Peek()
-							a.addQuoteForPane(cp, g.quote, g.from)
-							dismiss()
-						})
+						needSep := false
+						if mk.canQuote {
+							a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-quote-btn"), icons.QuoteOpen, locales.ChatQuoteToComposer, "", pal, func() {
+								g := geomMemo.Peek()
+								a.addQuoteForPane(cp, g.quote, g.from)
+								dismiss()
+							})
+							needSep = true
+						}
 						for _, item := range pluginActions {
 							act := item
-							ui.Box().Style(s.Width(1), s.Height(16), s.Background(palLine(pal)))
+							if needSep {
+								ui.Box().Style(s.Width(1), s.Height(16), s.Background(palLine(pal)))
+							}
+							needSep = true
 							a.selectionPopoverActionBtn(paneScopedKey(cp, "selection-plugin-"+act.Key), act.Icon, func() string { return act.Label }, act.Tooltip, pal, func() {
 								if act.OnClick != nil {
 									act.OnClick()

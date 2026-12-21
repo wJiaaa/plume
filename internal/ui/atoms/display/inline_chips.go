@@ -25,11 +25,12 @@ const (
 
 // InlineChipItem 描述嵌入只读富文本段落中的一枚交互式附件芯片。
 type InlineChipItem struct {
-	Key           string
-	Label         string
-	Tooltip       string
-	Icon          *ui.SVG
-	IconColor     s.Color
+	Key     string
+	Label   string
+	Tooltip string
+	Icon    *ui.SVG
+	// IconColor 可选：按当前主题色板实时解析图标颜色；为空或返回零色时回退当前主题 InkMuted。
+	IconColor     func(theme.Palette) s.Color
 	Muted         bool
 	OnClick       func()
 	ContextMenu   func(*ui.Menu)
@@ -42,13 +43,12 @@ type InlineChipSegment struct {
 	Chip *InlineChipItem
 }
 
-// InlineChipParagraphSpec 配置内联芯片段落的排版、主题与动效参数。
+// InlineChipParagraphSpec 配置内联芯片段落的排版与动效参数；文字与芯片前景统一随当前主题色板实时响应。
 type InlineChipParagraphSpec struct {
 	Key          string
 	FontSize     float32
 	LineHeight   float32
 	MaxChipW     float32
-	TextColor    s.Color
 	ReduceMotion bool
 	Segments     []InlineChipSegment
 }
@@ -58,6 +58,7 @@ type drawnInlineChip struct {
 	bg       s.Color
 	ink      s.Color
 	inkMuted s.Color
+	iconCol  s.Color
 	radius   float32
 }
 
@@ -81,13 +82,6 @@ func InlineChipParagraph(spec InlineChipParagraphSpec) (ui.Element, map[int]stri
 	lineHeight := spec.LineHeight
 	if lineHeight <= 0 {
 		lineHeight = 24.0 / 14.0
-	}
-	hasCustomText := spec.TextColor.IsSet() && spec.TextColor.A != 0
-	resolveInk := func(cur theme.Palette) s.Color {
-		if hasCustomText {
-			return spec.TextColor
-		}
-		return cur.Ink
 	}
 
 	var chipCache inlineChipCache
@@ -142,11 +136,16 @@ func InlineChipParagraph(spec InlineChipParagraphSpec) (ui.Element, map[int]stri
 					if bgAnim != nil {
 						bg = bgAnim.Peek()
 					}
+					var iconCol s.Color
+					if vis.iconColor != nil {
+						iconCol = vis.iconColor(cur)
+					}
 					paintInlineChip(pa, rect, drawnInlineChip{
 						vis:      vis,
 						bg:       bg,
-						ink:      resolveInk(cur),
+						ink:      cur.Ink,
 						inkMuted: cur.InkMuted,
+						iconCol:  iconCol,
 						radius:   rad,
 					})
 				})
@@ -213,11 +212,11 @@ func InlineChipParagraph(spec InlineChipParagraphSpec) (ui.Element, map[int]stri
 	if spec.Key != "" {
 		para.Key(spec.Key)
 	}
-	textColorAttr := s.TextColor(theme.ColorOf(palReader, resolveInk))
-	if hasCustomText {
-		textColorAttr = s.TextColor(spec.TextColor)
-	}
-	para.Style(s.FontSize(fontSize), s.LineHeight(lineHeight), textColorAttr)
+	para.Style(
+		s.FontSize(fontSize),
+		s.LineHeight(lineHeight),
+		s.TextColor(theme.ColorOf(palReader, func(cur theme.Palette) s.Color { return cur.Ink })),
+	)
 	return para, copyMap
 }
 

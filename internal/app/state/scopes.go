@@ -98,6 +98,9 @@ type WindowScope struct {
 	// 本窗口持有的持久窗格作用域表（按 paneID 持久存活，绝不每帧新建）
 	panes map[string]*PaneScope
 
+	// 本窗口内已挂载消息流的划词浮条观测项（按组件生命周期自动登记与注销）
+	selQuoteObservers []*selectionQuoteObserver
+
 	// 每窗口独立的细粒度响应式信号集与域桥接上下文
 	Reactive          *OverlayReactiveSignals
 	domainBridgeOwner *ui.Context
@@ -187,6 +190,7 @@ func (a *App) DisposeWindowIf(windowID string, expected *WindowScope) {
 	w.UICtx = nil
 	w.domainBridgeOwner = nil
 	w.SyncOverlaySignals()
+	w.selQuoteObservers = nil
 	clear(w.panes)
 	delete(a.windows, windowID)
 }

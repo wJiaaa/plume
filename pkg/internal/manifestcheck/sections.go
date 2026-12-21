@@ -200,8 +200,9 @@ func CheckUISlot(
 		return fmt.Errorf("uiSlot %q title or icon invalid", id)
 	}
 	if entry != "" {
-		if !IsSafeRelativePath(entry) || !strings.HasPrefix(entry, "ui/") || !strings.HasSuffix(entry, ".html") {
-			return fmt.Errorf("uiSlot %q entry must be a safe .html path under ui/", id)
+		validExt := strings.HasSuffix(entry, ".html") || strings.HasSuffix(entry, ".tsx") || strings.HasSuffix(entry, ".ts")
+		if !IsSafeRelativePath(entry) || !strings.HasPrefix(entry, "ui/") || !validExt {
+			return fmt.Errorf("uiSlot %q entry must be a safe .html/.tsx/.ts path under ui/", id)
 		}
 		if _, ok := uiAssets[entry]; !ok {
 			return fmt.Errorf("uiSlot %q entry %q must be declared in uiAssets", id, entry)

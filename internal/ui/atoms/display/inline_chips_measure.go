@@ -8,6 +8,8 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
 )
 
 type inlineChipVisual struct {
@@ -16,7 +18,7 @@ type inlineChipVisual struct {
 	layoutRef    any
 	paintText    func(pa *ui.Painter, x, y float32, col s.Color)
 	icon         *ui.SVG
-	iconCol      s.Color
+	iconColor    func(theme.Palette) s.Color
 	muted        bool
 	fontSize     float32
 	iconSize     float32
@@ -50,7 +52,7 @@ func (cache *inlineChipCache) get(chip *InlineChipItem, maxChipW, fontSize, line
 	key := inlineChipCacheKey{label: chip.Label, hasIcon: chip.Icon != nil}
 	if vis, ok := cache.entries[key]; ok {
 		vis.icon = chip.Icon
-		vis.iconCol = chip.IconColor
+		vis.iconColor = chip.IconColor
 		vis.muted = chip.Muted
 		return vis
 	}
@@ -114,7 +116,7 @@ func measureInlineChip(chip *InlineChipItem, maxChipW, fontSize, lineHeight floa
 		layoutRef:    shaped.ref,
 		paintText:    shaped.paint,
 		icon:         chip.Icon,
-		iconCol:      chip.IconColor,
+		iconColor:    chip.IconColor,
 		muted:        chip.Muted,
 		fontSize:     fontSize,
 		iconSize:     iconSize,
@@ -142,7 +144,7 @@ func paintInlineChip(pa *ui.Painter, r ui.Rect, obj drawnInlineChip) {
 
 	x := pill.X + inlineChipPadX
 	if obj.vis.icon != nil && obj.vis.iconSize > 0 {
-		icCol := obj.vis.iconCol
+		icCol := obj.iconCol
 		if !icCol.IsSet() || icCol.A == 0 {
 			icCol = obj.inkMuted
 		}

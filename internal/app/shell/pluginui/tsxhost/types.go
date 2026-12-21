@@ -1,0 +1,192 @@
+// types.go 定义 tsxhost 原生 TSX 插件宿主的来源安全门控、窄回调契约、挂载描述与内存只读资产文件系统。
+package tsxhost
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/uischema"
+)
+
+const (
+	// DefaultMemoryLimitBytes 限制单个 TSX 表面运行时的 JS 堆内存上限（32 MiB）。
+	DefaultMemoryLimitBytes int64 = 32 * 1024 * 1024
+	// MaxStagedTSXTotalBytes 限制单次加载进内存只读 FS 的 TSX/TS 资产总大小（4 MiB）。
+	MaxStagedTSXTotalBytes int64 = 4 * 1024 * 1024
+)
+
+// ErrOriginBlocked 表示当前插件来源不在试点期允许加载 presentation="tsx" 的信任轨道内。
+var ErrOriginBlocked = errors.New("tsx presentation is restricted to official market and local plugins")
+
+// IsAllowedOrigin 判定给定插件来源是否允许加载 presentation="tsx" 视图。
+// 在上游 mygo-tsx#2 死循环超时打断完备前，显式拒绝未审第三方社区源（community）与内置轨道（builtin）。
+func IsAllowedOrigin(origin string) bool {
+	switch strings.ToLower(strings.TrimSpace(origin)) {
+	case "market", "local", "env":
+		return true
+	default:
+		return false
+	}
+}
+
+// Host 封装 tsxhost 依赖的最小宿主窄回调集合（主 UI 线程装配，零互斥锁、零反向依赖）。
+type Host struct {
+	StagedUIAssets   func(pluginID string) (dir, generation string, assets []pluginapi.AssetDigest, ok bool)
+	AllocateMountSeq func() uint64
+	MountUI          func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error)
+	UnmountUI        func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error
+	InvokeUIRPC      func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error)
+	Notify           func(pluginID, message, tone string)
+	Locale           func() string
+	OnError          func(pluginID string, err error)
+}
+
+// MountSpec 描述一次外部插件 TSX 视图槽位的完整挂载参数。
+type MountSpec struct {
+	PluginID       string
+	DisplayName    string
+	Origin         string
+	Generation     string
+	SurfaceID      string
+	SlotID         string
+	SlotKind       pluginapi.UISlotKind
+	UISlot         uischema.SlotKind
+	Entry          string
+	Title          string
+	Icon           string
+	SessionID      string
+	InitialContext json.RawMessage
+}
+
+// SurfaceInfo 作为 PlumeHost.info() 返回给外部 TSX 插件的只读上下文元信息。
+type SurfaceInfo struct {
+	PluginID   string `json:"pluginId"`
+	SurfaceID  string `json:"surfaceId"`
+	SlotID     string `json:"slotId"`
+	Slot       string `json:"slot"`
+	Locale     string `json:"locale"`
+	Generation string `json:"generation"`
+}
+
+// stagedMemFS 实现只读内存 fs.FS，仅包含清单 uiAssets 白名单内经 SHA-256 校验暂存的文件。
+type stagedMemFS struct {
+	files map[string][]byte
+}
+
+func (m *stagedMemFS) Open(name string) (fs.File, error) {
+	if !fs.ValidPath(name) {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
+	}
+	data, ok := m.files[name]
+	if !ok {
+		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrNotExist}
+	}
+	return &stagedMemFile{
+		name: path.Base(name),
+		data: data,
+		r:    bytes.NewReader(data),
+	}, nil
+}
+
+type stagedMemFile struct {
+	name string
+	data []byte
+	r    *bytes.Reader
+}
+
+func (f *stagedMemFile) Stat() (fs.FileInfo, error) { return f, nil }
+func (f *stagedMemFile) Read(p []byte) (int, error) { return f.r.Read(p) }
+func (f *stagedMemFile) Close() error               { return nil }
+func (f *stagedMemFile) Name() string               { return f.name }
+func (f *stagedMemFile) Size() int64                { return int64(len(f.data)) }
+func (f *stagedMemFile) Mode() fs.FileMode          { return 0o444 }
+func (f *stagedMemFile) ModTime() time.Time         { return time.Time{} }
+func (f *stagedMemFile) IsDir() bool                { return false }
+func (f *stagedMemFile) Sys() any                   { return nil }
+
+// buildStagedTSXFS 仅将清单 uiAssets 声明的 ui/ 下非软链常规文件载入只读内存 FS，
+// 返回根相对于 ui/ 的入口路径（如 "Settings.tsx"）以防止越界导入目录外任何文件。
+func buildStagedTSXFS(stagedUIDir string, assets []pluginapi.AssetDigest, entry string) (*stagedMemFS, string, error) {
+	cleanRoot := filepath.Clean(strings.TrimSpace(stagedUIDir))
+	if cleanRoot == "" || cleanRoot == "." {
+		return nil, "", errors.New("staged ui directory unavailable")
+	}
+	realRoot, err := filepath.EvalSymlinks(cleanRoot)
+	if err != nil {
+		return nil, "", fmt.Errorf("resolve staging root: %w", err)
+	}
+	cleanEntry := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(strings.TrimSpace(entry), `\`, "/")), "/")
+	if !strings.HasPrefix(cleanEntry, "ui/") {
+		return nil, "", fmt.Errorf("invalid tsx entry %q", entry)
+	}
+	relEntry := strings.TrimPrefix(cleanEntry, "ui/")
+	if relEntry == "" || !fs.ValidPath(relEntry) {
+		return nil, "", fmt.Errorf("invalid tsx relative entry %q", entry)
+	}
+
+	files := make(map[string][]byte, len(assets))
+	var total int64
+	for _, a := range assets {
+		p := strings.TrimPrefix(path.Clean("/"+strings.ReplaceAll(strings.TrimSpace(a.Path), `\`, "/")), "/")
+		if !strings.HasPrefix(p, "ui/") {
+			continue
+		}
+		rel := strings.TrimPrefix(p, "ui/")
+		if rel == "" || !fs.ValidPath(rel) {
+			continue
+		}
+		full := filepath.Clean(filepath.Join(cleanRoot, filepath.FromSlash(rel)))
+		relCheck, relErr := filepath.Rel(cleanRoot, full)
+		if relErr != nil || relCheck == ".." || strings.HasPrefix(relCheck, ".."+string(filepath.Separator)) {
+			return nil, "", fmt.Errorf("staged asset %q escapes ui root", a.Path)
+		}
+		info, lerr := os.Lstat(full)
+		if lerr != nil {
+			return nil, "", fmt.Errorf("stat staged asset %q: %w", a.Path, lerr)
+		}
+		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			return nil, "", fmt.Errorf("staged asset %q must be a regular non-symlink file", a.Path)
+		}
+		realParent, perr := filepath.EvalSymlinks(filepath.Dir(full))
+		if perr != nil {
+			return nil, "", fmt.Errorf("resolve parent for %q: %w", a.Path, perr)
+		}
+		pRel, prErr := filepath.Rel(filepath.Clean(realRoot), filepath.Clean(realParent))
+		if prErr != nil || pRel == ".." || strings.HasPrefix(pRel, ".."+string(filepath.Separator)) {
+			return nil, "", fmt.Errorf("staged asset %q parent escapes staging root", a.Path)
+		}
+		remaining := MaxStagedTSXTotalBytes - total
+		if remaining <= 0 || info.Size() > remaining {
+			return nil, "", fmt.Errorf("staged tsx assets exceed %d bytes limit", MaxStagedTSXTotalBytes)
+		}
+		f, oerr := os.Open(full)
+		if oerr != nil {
+			return nil, "", fmt.Errorf("open staged asset %q: %w", a.Path, oerr)
+		}
+		raw, rerr := io.ReadAll(io.LimitReader(f, remaining+1))
+		_ = f.Close() // 只读快照文件关闭错误不影响已读内容
+		if rerr != nil {
+			return nil, "", fmt.Errorf("read staged asset %q: %w", a.Path, rerr)
+		}
+		total += int64(len(raw))
+		if total > MaxStagedTSXTotalBytes {
+			return nil, "", fmt.Errorf("staged tsx assets exceed %d bytes limit", MaxStagedTSXTotalBytes)
+		}
+		files[rel] = raw
+	}
+	if _, ok := files[relEntry]; !ok {
+		return nil, "", fmt.Errorf("tsx entry %q missing from staged uiAssets", entry)
+	}
+	return &stagedMemFS{files: files}, relEntry, nil
+}

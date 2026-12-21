@@ -78,14 +78,17 @@ func TestLooksBinaryAndPlaceholderDisplayName(t *testing.T) {
 }
 
 func TestAttachmentIconAndColor(t *testing.T) {
-	p := theme.Compute(false, theme.AccentBlue, 0)
-	if ic, _ := AttachmentIconAndColor("main.go", AttachmentKindText, p); ic != icons.FileCode {
-		t.Fatalf(".go 应返回 FileCode 图标")
+	light := theme.Compute(false, theme.AccentBlue, 0)
+	dark := theme.Compute(true, theme.AccentBlue, 0)
+	if ic, colFn := AttachmentIconAndColor("main.go", AttachmentKindText); ic != icons.FileCode ||
+		colFn(light) != theme.FileExtColor(".go", light) || colFn(dark) != theme.FileExtColor(".go", dark) {
+		t.Fatalf(".go 应返回 FileCode 图标与明暗响应式扩展名色")
 	}
-	if ic, _ := AttachmentIconAndColor("pack.zip", AttachmentKindArchive, p); ic != icons.FileArchive {
+	if ic, _ := AttachmentIconAndColor("pack.zip", AttachmentKindArchive); ic != icons.FileArchive {
 		t.Fatalf(".zip 应返回 FileArchive 图标")
 	}
-	if ic, col := AttachmentIconAndColor("docs", AttachmentKindFolder, p); ic != icons.Folder || col != theme.FolderIconColor(p.DarkMix) {
-		t.Fatalf("目录应返回 Folder 图标及语义文件夹蓝，got col=%+v", col)
+	if ic, colFn := AttachmentIconAndColor("docs", AttachmentKindFolder); ic != icons.Folder ||
+		colFn(light) != theme.FolderIconColor(light.DarkMix) || colFn(dark) != theme.FolderIconColor(dark.DarkMix) {
+		t.Fatalf("目录应返回 Folder 图标及明暗响应式文件夹蓝，got light=%+v dark=%+v", colFn(light), colFn(dark))
 	}
 }

@@ -33,6 +33,7 @@
   const bridgeURL = surfacePrefix + "/__plume_bridge";
   const gestureURL = surfacePrefix + "/__plume_gesture";
   const fileBaseURL = surfacePrefix + "/__plume_file";
+  const satinCssURL = surfacePrefix + "/__plume_satin.css";
 
   // 仅在捕获阶段记录浏览器原生 isTrusted 用户交互，敏感动作触发时向宿主 /__plume_gesture 申请一次性短期令牌。
   const GESTURE_WINDOW_MS = 2000;
@@ -309,6 +310,7 @@
   const plumeAPI = freeze({
     pluginId,
     surfaceId,
+    satinCssUrl: satinCssURL,
     remote: remoteAPI,
     settings: settingsAPI,
     store: storeAPI,

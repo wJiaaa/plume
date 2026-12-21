@@ -10,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chattools "plume/internal/app/chat/tools"
-	chattranscript "plume/internal/app/chat/transcript"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskonboarding "plume/internal/app/desktop/onboarding"
 	deskoverlays "plume/internal/app/desktop/overlays"
@@ -116,8 +115,7 @@ func (a *app) view() {
 
 	vibrancy := c.Vibrancy()
 	rootEl := c.Root().Style(s.Background(func() s.Color { return palRes.Get().WindowOuterColor(vibrancy.Get()) })).ObserveInput(func(ev ui.InputEvent) {
-		mainWin.ShiftHeld = ev.Mods&ui.Shift != 0
-		chattranscript.ObserveSelectionQuoteRootInput(&a.App, ev)
+		mainWin.ObserveRootInput(ev, c.Now())
 	}).OnFileDrop(a.handleRootFileDrop)
 	rootEl.Draw(func(painter *ui.Painter, r ui.Rect) {
 		if p := palRes.Peek(); p.BackdropAlpha > kit.ThemeTransitionSnapEpsilon {

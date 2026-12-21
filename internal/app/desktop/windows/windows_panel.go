@@ -337,7 +337,7 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 	palReader := a.windowPaletteReader()
 	a.app.BindPopoutWindowAppearance(palReader)
 	c.Root().Style(s.Background(func() s.Color { return palReader.Get().Shell })).ObserveInput(func(ev ui.InputEvent) {
-		winScope.ShiftHeld = ev.Mods&ui.Shift != 0
+		winScope.ObserveRootInput(ev, c.Now())
 	})
 	winSize := c.Size()
 	ui.Watch(func() float32 { return winSize.Get().Width }, func(winW, _ float32) {

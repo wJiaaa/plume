@@ -1,20 +1,24 @@
 // native_and_peer.go 定义可挂载视图槽位呈现形态校验与同伴会话互通能力（sessions.peer）强类型契约。
 package pluginapi
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
-// UISlotPresentation 表示可挂载视图槽位显式声明的宿主呈现形态（隔离 HTML 或零 HTML 声明式原生渲染）。
+// UISlotPresentation 表示可挂载视图槽位显式声明的宿主呈现形态（隔离 HTML、零 HTML 声明式原生渲染或原生 TSX 视图）。
 type UISlotPresentation string
 
-// PresentationHTML 与 PresentationDeclarative 定义视图槽位允许显式声明的呈现形态。
+// PresentationHTML、PresentationDeclarative 与 PresentationTSX 定义视图槽位允许显式声明的呈现形态。
 const (
 	PresentationHTML        UISlotPresentation = "html"
 	PresentationDeclarative UISlotPresentation = "declarative"
+	PresentationTSX         UISlotPresentation = "tsx"
 )
 
 // ValidUISlotPresentation 报告 p 是否为合法的视图槽位显式呈现形态枚举值。
 func ValidUISlotPresentation(p UISlotPresentation) bool {
-	return p == PresentationHTML || p == PresentationDeclarative
+	return p == PresentationHTML || p == PresentationDeclarative || p == PresentationTSX
 }
 
 // IsMountableViewSlot 报告 k 是否属于第一层可挂载视图槽位（外置插件须提供隔离 HTML 入口或声明 declarative 形态，内置可信插件由宿主静态绑定或声明式承载）。
@@ -37,9 +41,20 @@ func validateUISlotPresentation(s UISlotDecl) error {
 		if !IsMountableViewSlot(s.Kind) {
 			return fmt.Errorf("uiSlot %q (%s) does not support html presentation", s.ID, s.Kind)
 		}
-		if s.Entry == "" {
-			return fmt.Errorf("uiSlot %q (html) requires html entry", s.ID)
+		if s.Entry == "" || !strings.HasSuffix(s.Entry, ".html") {
+			return fmt.Errorf("uiSlot %q (html) requires .html entry", s.ID)
 		}
+	}
+	if s.Presentation == PresentationTSX {
+		if !IsMountableViewSlot(s.Kind) {
+			return fmt.Errorf("uiSlot %q (%s) does not support tsx presentation", s.ID, s.Kind)
+		}
+		if s.Entry == "" || (!strings.HasSuffix(s.Entry, ".tsx") && !strings.HasSuffix(s.Entry, ".ts")) {
+			return fmt.Errorf("uiSlot %q (tsx) requires .tsx or .ts entry under ui/", s.ID)
+		}
+	}
+	if s.Presentation == "" && s.Entry != "" && !strings.HasSuffix(s.Entry, ".html") {
+		return fmt.Errorf("uiSlot %q non-html entry %q requires explicit presentation", s.ID, s.Entry)
 	}
 	if s.Presentation == PresentationDeclarative {
 		if !IsMountableViewSlot(s.Kind) {
