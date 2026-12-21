@@ -32,6 +32,18 @@ type groupConv struct {
 	pending pendingProject
 	// want 是用户最近一次点「等你确认」：输入框上方的请求卡先显示这位拍档的，并把焦点移到卡上。
 	want *ui.Signal[requestFocus]
+
+	// 原地编辑状态与防迟到回包世代号，均仅在 UI 主线程访问。
+	editSeq     *ui.Signal[int64]
+	editDraft   *ui.Signal[string]
+	editAtts    []string
+	editReqID   string
+	editReqText string
+	editReqSeq  uint64
+	editBusy    *ui.Signal[bool]
+	editErr     *ui.Signal[string]
+	msgEpoch    int64
+	mGen, sGen  uint64
 }
 
 // requestFocus 记下要先处理哪个会话的请求；Seq 每点一次加一，同一位拍档再点也会重新聚焦。
@@ -187,6 +199,8 @@ func (ws *botsWorkspace) conv(gid string) *groupConv {
 			gid: gid, rev: ui.NewSignal(uint64(0)), draft: ui.NewSignal(ws.drafts[gid]),
 			atts:    ui.NewSignalFunc[[]string](nil, slices.Equal),
 			sending: ui.NewSignal(false), sendErr: ui.NewSignal(""), want: ui.NewSignal(requestFocus{}),
+			editSeq: ui.NewSignal(int64(0)), editDraft: ui.NewSignal(""),
+			editBusy: ui.NewSignal(false), editErr: ui.NewSignal(""),
 		}
 		ws.convs[gid] = c
 	}
@@ -212,7 +226,7 @@ func (ws *botsWorkspace) refreshConv(c *groupConv) {
 	ws.loadState(c)
 }
 
-// loadMessages 补拉序号大于已有最后一条的消息。
+// loadMessages 补拉序号大于已有最后一条的消息；服务端判定游标或 epoch 失效时返回 replace 整体替换。
 func (ws *botsWorkspace) loadMessages(c *groupConv) {
 	if c.mLoading {
 		c.mPending = true
@@ -220,12 +234,25 @@ func (ws *botsWorkspace) loadMessages(c *groupConv) {
 	}
 	c.mLoading = true
 	gen := ws.loadGen
+	reqGen := c.mGen
 	after := int64(0)
 	if n := len(c.msgs); n > 0 {
 		after = c.msgs[n-1].Seq
 	}
-	callRPC(ws.rpcView(), rpcGroupMessages, map[string]any{"id": c.gid, "after": after}, func(raw json.RawMessage, err error) {
-		if gen != ws.loadGen {
+	args := map[string]any{"id": c.gid, "after": after}
+	if c.msgEpoch > 0 {
+		args["epoch"] = c.msgEpoch
+	}
+	callRPC(ws.rpcView(), rpcGroupMessages, args, func(raw json.RawMessage, err error) {
+		if gen != ws.loadGen || ws.convs[c.gid] != c {
+			return
+		}
+		// 世代号已前进说明提交编辑等操作已废弃本次在途拉取；新请求在途时不得动它的 mLoading/mPending。
+		if reqGen != c.mGen {
+			if !c.mLoading && c.mPending {
+				c.mPending = false
+				ws.loadMessages(c)
+			}
 			return
 		}
 		c.mLoading = false
@@ -233,8 +260,14 @@ func (ws *botsWorkspace) loadMessages(c *groupConv) {
 		if err == nil {
 			err = decodeResult(raw, &res)
 		}
-		if err == nil {
-			c.msgs = mergeMessages(c.msgs, res.Messages)
+		if err == nil && res.Epoch >= c.msgEpoch {
+			if res.Replace {
+				c.msgs = slices.Clone(res.Messages)
+				c.reconcileEditAfterReplace()
+			} else {
+				c.msgs = mergeMessages(c.msgs, res.Messages)
+			}
+			c.msgEpoch = max(c.msgEpoch, res.Epoch)
 			c.loaded = true
 			c.bump()
 		}
@@ -262,8 +295,16 @@ func (ws *botsWorkspace) loadState(c *groupConv) {
 	}
 	c.sLoading = true
 	gen := ws.loadGen
+	reqGen := c.sGen
 	callRPC(ws.rpcView(), rpcGroupState, idArgs{ID: c.gid}, func(raw json.RawMessage, err error) {
-		if gen != ws.loadGen {
+		if gen != ws.loadGen || ws.convs[c.gid] != c {
+			return
+		}
+		if reqGen != c.sGen {
+			if !c.sLoading && c.sPending {
+				c.sPending = false
+				ws.loadState(c)
+			}
 			return
 		}
 		c.sLoading = false
@@ -271,13 +312,23 @@ func (ws *botsWorkspace) loadState(c *groupConv) {
 		if err == nil {
 			err = decodeResult(raw, &res)
 		}
-		if err == nil {
+		needMsgs := false
+		if err == nil && res.Epoch >= c.msgEpoch {
+			if res.Epoch > c.msgEpoch {
+				// 不提前抬高 c.msgEpoch，确保随后的 loadMessages 带着旧版本去触发服务端 replace 权威窗口。
+				c.mGen++
+				c.mLoading, c.mPending = false, false
+				needMsgs = true
+			}
 			c.rounds, c.active = res.Rounds, res.Active
 			c.pending = pendingProject{}
 			if res.PendingProject != nil {
 				c.pending = *res.PendingProject
 			}
 			c.bump()
+		}
+		if needMsgs {
+			ws.loadMessages(c)
 		}
 		if c.sPending {
 			c.sPending = false

@@ -1,9 +1,11 @@
-// group_composer.go 渲染群输入框：直接用基座共用输入框（与主对话同一外观和动效）。左下角是和主对话一样的添加附件按钮，
-// 选好的附件排在输入区上方、点一下移除；输入 @ 弹出成员候选，回车发送、Shift+回车换行，成员回复中发送键变成停止键。
-// 输入框上方是主对话同款的请求卡，拍档等用户批准、回答或确认计划时就地处理。谁来回复由插件决定，输入框不预告。
+// group_composer.go 渲染群输入框与用户消息的原地编辑卡片，并承载原地编辑状态机与防重复提交编排。
+// 底部输入框直接复用基座共用输入框（与主对话同一外观和动效），左下角是添加附件按钮，输入 @ 弹出成员候选。
+// 原地编辑卡片与底部输入框共用 groupMentionItems，但独立维护草稿、原附件与幂等请求号。
 package bots
 
 import (
+	"encoding/json"
+	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -41,14 +43,16 @@ func (cp *groupComposer) build() {
 		ui.Column().Style(s.Width(s.Fill), s.MaxWidth(timelineMaxWidth)).Children(func() {
 			cp.buildRequests()
 			cp.handle = composer.View(composer.Spec{
-				Key:           "bots-gc-" + c.gid,
-				Value:         c.draft,
-				Label:         placeholder,
-				Placeholder:   placeholder,
-				Header:        cp.buildAttachments,
-				HeaderShown:   func() bool { return len(c.atts.Get()) > 0 },
-				Leading:       cp.buildLeading,
-				Mentions:      cp.mentions,
+				Key:         "bots-gc-" + c.gid,
+				Value:       c.draft,
+				Label:       placeholder,
+				Placeholder: placeholder,
+				Header:      cp.buildAttachments,
+				HeaderShown: func() bool { return len(c.atts.Get()) > 0 },
+				Leading:     cp.buildLeading,
+				Mentions: func(q string) []composer.MentionItem {
+					return groupMentionItems(ws, cp.p.deps, c.gid, "bots-gc-"+c.gid, q)
+				},
 				MentionsLabel: locales.BotsGroupFieldMembers,
 				CanSend:       cp.canSend,
 				Running:       cp.active,
@@ -96,19 +100,6 @@ func (cp *groupComposer) buildRequests() {
 func (cp *groupComposer) active() bool {
 	_ = cp.c.rev.Get()
 	return cp.c.active
-}
-
-// editMessage 把历史用户消息的原文和附件放回输入框重新编辑。
-// 与主对话编辑排队消息（RestoreSessionDraft）保持一致：直接覆盖当前草稿和附件并聚焦输入框，不改动原消息与后续回复。
-func (cp *groupComposer) editMessage(m groupMessage) {
-	c := cp.c
-	c.sendErr.Set("")
-	c.atts.Set(slices.Clone(m.Attachments))
-	if cp.handle != nil {
-		cp.handle.RestoreDraft(m.Text)
-		return
-	}
-	c.draft.Set(m.Text)
 }
 
 // canSend 在有文字或有附件、且上一条没在发送时为真。
@@ -185,12 +176,12 @@ func (cp *groupComposer) buildSendError() {
 	)
 }
 
-// mentions 返回与查询匹配的成员（名字以查询开头的排前面），最后是「所有人」。
-func (cp *groupComposer) mentions(query string) []composer.MentionItem {
-	ws, deps := cp.p.ws, cp.p.deps
+// groupMentionItems 返回与查询匹配的群成员（名字以查询开头的排前面），最后是「所有人」。
+// keyPrefix 用于区分底部输入框和原地编辑框的头像元素键，防止同一页面同时挂载时冲突。
+func groupMentionItems(ws *botsWorkspace, deps hostKit, gid, keyPrefix, query string) []composer.MentionItem {
 	q := strings.ToLower(query)
 	var head, rest []composer.MentionItem
-	g, _ := ws.groupByID(cp.c.gid)
+	g, _ := ws.groupByID(gid)
 	for _, m := range g.Members {
 		b, ok := ws.botByID(m.BotID)
 		if !ok {
@@ -202,7 +193,7 @@ func (cp *groupComposer) mentions(query string) []composer.MentionItem {
 			Name:      b.Name,
 			AvatarKey: b.Avatar,
 			RenderAvatar: func(size float32) {
-				buildAvatar("bots-gc-mention-av-"+id, deps, func() string { return ws.readRecord(id).Avatar }, size)
+				buildAvatar(keyPrefix+"-mention-av-"+id, deps, func() string { return ws.readRecord(id).Avatar }, size)
 			},
 		}
 		name := strings.ToLower(b.Name)
@@ -218,4 +209,231 @@ func (cp *groupComposer) mentions(query string) []composer.MentionItem {
 		out = append(out, composer.MentionItem{Key: everyoneKey, Name: every, Description: locales.BotsEveryoneDesc(), Icon: icons.Users})
 	}
 	return out
+}
+
+func (c *groupConv) lastUserSeq() int64 {
+	for i := len(c.msgs) - 1; i >= 0; i-- {
+		if c.msgs[i].Author == authorUser {
+			return c.msgs[i].Seq
+		}
+	}
+	return 0
+}
+
+func (c *groupConv) readIsLastUser(seq int64) bool {
+	_ = c.rev.Get()
+	return c.lastUserSeq() == seq
+}
+
+func (c *groupConv) isRunning() bool {
+	if c.active {
+		return true
+	}
+	for _, r := range c.rounds {
+		if r.Route != nil && r.Route.State == routeJudging {
+			return true
+		}
+		for _, j := range r.Jobs {
+			if j.State == jobQueued || j.State == jobRunning {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (c *groupConv) readRunning() bool {
+	_ = c.rev.Get()
+	return c.isRunning()
+}
+
+func (c *groupConv) canEdit(seq int64) bool {
+	return seq > 0 && !c.isRunning() && c.lastUserSeq() == seq
+}
+
+func (c *groupConv) nextEditReqID() string {
+	c.editReqSeq++
+	return fmt.Sprintf("%s-edit-%d-%d", c.gid, c.editSeq.Peek(), c.editReqSeq)
+}
+
+func (c *groupConv) clearEdit() {
+	c.editSeq.Set(0)
+	c.editDraft.Set("")
+	c.editAtts = nil
+	c.editReqID = ""
+	c.editReqText = ""
+	c.editBusy.Set(false)
+	c.editErr.Set("")
+}
+
+func (c *groupConv) reconcileEditAfterReplace() {
+	editSeq := c.editSeq.Peek()
+	if editSeq <= 0 {
+		return
+	}
+	if !slices.ContainsFunc(c.msgs, func(m groupMessage) bool {
+		return m.Seq == editSeq && m.Author == authorUser
+	}) {
+		c.clearEdit()
+	}
+}
+
+func foldMsgsForEdit(msgs []groupMessage, editSeq int64, replacement groupMessage) []groupMessage {
+	out := make([]groupMessage, 0, len(msgs))
+	for _, m := range msgs {
+		if m.Seq < editSeq {
+			out = append(out, m)
+		}
+	}
+	if replacement.Seq > 0 {
+		out = append(out, replacement)
+	}
+	return out
+}
+
+// beginEdit 让指定用户消息在原地展开编辑框；只改独立编辑状态，不影响底部草稿与附件。
+func (ws *botsWorkspace) beginEdit(c *groupConv, m groupMessage) {
+	if m.Author != authorUser || !c.canEdit(m.Seq) || c.editBusy.Peek() {
+		return
+	}
+	c.editSeq.Set(m.Seq)
+	c.editDraft.Set(m.Text)
+	c.editAtts = slices.Clone(m.Attachments)
+	c.editErr.Set("")
+	c.editBusy.Set(false)
+	c.editReqText = m.Text
+	c.editReqID = c.nextEditReqID()
+}
+
+// cancelEdit 收起当前原地编辑框；提交中忽略取消，避免请求已发往后端时丢失反馈。
+func (ws *botsWorkspace) cancelEdit(c *groupConv) {
+	if c.editBusy.Peek() {
+		return
+	}
+	c.clearEdit()
+}
+
+// submitEdit 通过 bots.group.send 提交原地编辑；成功时立刻折叠旧后缀并推进世代号防迟到回包闪回。
+func (ws *botsWorkspace) submitEdit(c *groupConv) {
+	editSeq := c.editSeq.Peek()
+	if editSeq <= 0 || c.editBusy.Peek() {
+		return
+	}
+	if _, ok := ws.groupByID(c.gid); !ok {
+		return
+	}
+	text := strings.TrimSpace(c.editDraft.Peek())
+	atts := slices.Clone(c.editAtts)
+	if text == "" && len(atts) == 0 {
+		return
+	}
+	if atts == nil {
+		atts = []string{}
+	}
+	// 相同内容失败重发沿用原 requestId 保证幂等；文字变化时生成新值。
+	if text != c.editReqText || c.editReqID == "" {
+		c.editReqText = text
+		c.editReqID = c.nextEditReqID()
+	}
+	reqID := c.editReqID
+	gen := ws.loadGen
+	c.editBusy.Set(true)
+	c.editErr.Set("")
+	args := map[string]any{
+		"id":            c.gid,
+		"text":          text,
+		"attachments":   atts,
+		"knownProjects": ws.knownProjects(),
+		"editSeq":       editSeq,
+		"requestId":     reqID,
+	}
+	callRPC(ws.rpcView(), rpcGroupSend, args, func(raw json.RawMessage, err error) {
+		if gen != ws.loadGen || ws.convs[c.gid] != c {
+			return
+		}
+		var res sendResult
+		if err == nil {
+			err = decodeResult(raw, &res)
+		}
+		if err != nil {
+			c.editBusy.Set(false)
+			c.editErr.Set(err.Error())
+			return
+		}
+		c.msgs = foldMsgsForEdit(c.msgs, editSeq, res.Message)
+		c.rounds = slices.DeleteFunc(slices.Clone(c.rounds), func(r replyRound) bool { return r.Seq >= editSeq })
+		if c.pending.Seq >= editSeq {
+			c.pending = pendingProject{}
+		}
+		c.clearEdit()
+		c.msgEpoch = max(c.msgEpoch, res.Epoch)
+		// 推进世代号并复位在途标志，防止编辑前发出的慢回包复活旧消息或旧轮次。
+		c.mGen++
+		c.sGen++
+		c.mLoading, c.mPending = false, false
+		c.sLoading, c.sPending = false, false
+		c.bump()
+		ws.requestGroups()
+		ws.refreshConv(c)
+	})
+}
+
+func (t *timeline) buildInlineEditor(m groupMessage) {
+	r := theme.Reader()
+	ws, c := t.p.ws, t.c
+	key := t.msgKey(m.Seq)
+	editPrefix := "bots-edit-" + c.gid + "-" + itoa(m.Seq)
+	fontSize := float32(composer.DefaultFontSize)
+	if t.p.deps.FontSize != nil {
+		if v := ui.Untrack(t.p.deps.FontSize); v > 0 {
+			fontSize = v
+		}
+	}
+	ui.Column().Key(key+"-edit-wrap").Style(s.Width(s.Fill), s.GapY(6), s.Align(s.End)).Children(func() {
+		if len(c.editAtts) > 0 && t.p.deps.Attachments != nil {
+			t.p.deps.Attachments(key+"-edit-att", c.editAtts)
+		}
+		composer.View(composer.Spec{
+			Key:           editPrefix,
+			Value:         c.editDraft,
+			Label:         locales.ChatEditMessageLabel,
+			AutoFocus:     true,
+			FontSize:      fontSize,
+			MaxLines:      12,
+			StaticSurface: true,
+			Mentions: func(query string) []composer.MentionItem {
+				return groupMentionItems(ws, t.p.deps, c.gid, editPrefix, query)
+			},
+			MentionsLabel: locales.BotsGroupFieldMembers,
+			Leading: func() {
+				ui.Show(func() bool { return c.editErr.Get() != "" }, func() {
+					ui.Text(c.editErr).Style(
+						s.FontSize(theme.FontCaption), s.MinWidth(0), s.Shrink(1), s.SingleLine(true), s.Padding(0, 6),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+					)
+				})
+			},
+			Trailing: func() {
+				ui.DynamicOn(c.editBusy.Get, func(busy bool) {
+					composer.ToolButton(composer.ToolButtonSpec{
+						Key:      key + "-edit-cancel",
+						Icon:     icons.Close,
+						Label:    locales.CommonCancel,
+						Tooltip:  locales.ChatCancelShortcut,
+						Disabled: busy,
+						OnClick:  func() { ws.cancelEdit(c) },
+						Reduced:  theme.ReducedOf(r),
+					})
+				})
+			},
+			CanSend: func() bool {
+				return !c.editBusy.Get() && (strings.TrimSpace(c.editDraft.Get()) != "" || len(c.editAtts) > 0)
+			},
+			SendLabel:   locales.CommonSend,
+			SendTooltip: locales.ChatSendShortcut,
+			OnSend:      func() { ws.submitEdit(c) },
+			OnCancel:    func() { ws.cancelEdit(c) },
+			Reduced:     theme.ReducedOf(r),
+		})
+	})
 }

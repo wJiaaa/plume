@@ -225,8 +225,7 @@ func (p *pageCtrl) buildHeader(id string) {
 	avatarKey := func() string { return ws.readRecord(id).Avatar }
 	ui.Row().Key("bots-hdr-"+id).Style(
 		s.Width(s.Fill), s.Height(headerHeight), s.Padding(0, theme.Space16), s.Gap(theme.Space10),
-		s.Align(s.Center), s.NoShrink(true), s.BorderWidth(0, 0, 1, 0),
-		s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+		s.Align(s.Center), s.NoShrink(true),
 	).Children(func() {
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:     "bots-hdr-avatar-" + id,

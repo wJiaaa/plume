@@ -30,10 +30,14 @@ import (
 
 // scriptedModel 每收到 next 里的一段就吐一段，next 关掉时答完，ctx 取消时按停下收尾。
 type scriptedModel struct {
-	next chan string
+	next     chan string
+	onStream func([]llm.Message)
 }
 
 func (m *scriptedModel) Stream(ctx context.Context, history []llm.Message, onText func(string)) (llm.Message, error) {
+	if m.onStream != nil {
+		m.onStream(history)
+	}
 	text := ""
 	reply := func(stopReason string) (llm.Message, error) {
 		return llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: text}}, StopReason: stopReason, Timestamp: time.Now().UnixMilli()}, nil

@@ -333,7 +333,13 @@ func (p *botsPlugin) rpcGroupProjectConfirm(ctx context.Context, host *pluginsdk
 	if err := decodeArgs(raw, &in); err != nil {
 		return nil, err
 	}
-	_, bots, err := p.readGroup(ctx, host, strings.TrimSpace(in.ID))
+	gid := strings.TrimSpace(in.ID)
+	unlock, err := p.acquireGroupOp(ctx, gid)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	_, bots, err := p.readGroup(ctx, host, gid)
 	if err != nil {
 		return nil, err
 	}

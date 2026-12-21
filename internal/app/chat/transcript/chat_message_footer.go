@@ -465,7 +465,7 @@ func (a *view) buildUserMessageActionsFor(
 	})
 }
 
-// buildReplyActionsFor 完全对齐 Arc 参考图：最新回复常显、历史回复悬停/聚焦平滑淡入，
+// buildReplyActionsFor 完全对齐 Arc 参考图：多版本回复常显，单版本回复（含最新一轮）悬停/聚焦平滑淡入，
 // 仅保留纯净图标按钮（版本切换 / 复制 / 重试 / 分叉），将时间戳与耗时速率收进悬停提示，零灰字噪点。
 func (a *view) buildReplyActionsFor(
 	view *state.SessionView,
@@ -485,7 +485,7 @@ func (a *view) buildReplyActionsFor(
 	sid := paneSessionID(cp, view)
 	_, verTotal := view.TurnVersionInfo(userSeq)
 	copiedSig := ui.NewSignal(false)
-	alwaysStatic := isLastRound || verTotal >= 2
+	alwaysStatic := verTotal >= 2
 
 	sentNow := c.Now()
 	metaTipFn := func() string {

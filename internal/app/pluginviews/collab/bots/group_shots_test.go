@@ -250,25 +250,32 @@ func TestDumpEditAgainShots(t *testing.T) {
 		t.Run("hover-"+mode, func(t *testing.T) {
 			e := buildEnv(mode == "dark", false)
 			defer e.tt.Close()
-			target, ok := e.tt.Find("@小狐 帮我排查登录接口的 401 报错")
+			firstTarget, ok := e.tt.Find("@小狐 帮我排查登录接口的 401 报错")
 			if !ok {
-				t.Fatalf("找不到待悬停的用户消息")
+				t.Fatalf("找不到第一条用户消息")
 			}
-			e.tt.MoveTo(target.Center())
+			e.tt.MoveTo(firstTarget.Center())
 			e.tt.Advance(240 * time.Millisecond)
 			e.tt.Frame()
 			save("edit-again-hover-"+mode+".png", e.tt)
 
 			if mode == "light" {
+				lastTarget, ok := e.tt.Find("辛苦，补完回归测试叫我。")
+				if !ok {
+					t.Fatalf("找不到最后一条用户消息")
+				}
+				e.tt.MoveTo(lastTarget.Center())
+				e.tt.Advance(240 * time.Millisecond)
+				e.tt.Frame()
 				var editBtn ui.AccessInfo
 				for _, info := range e.tt.AccessAll() {
-					if info.Role == ui.RoleButton && info.Name == m.BotsEditAgain() && info.Bounds.Y > target.Y {
+					if info.Role == ui.RoleButton && info.Name == m.BotsEditAgain() && info.Bounds.Y > lastTarget.Y {
 						editBtn = info
 						break
 					}
 				}
 				if editBtn.Bounds.W == 0 {
-					t.Fatal("找不到「重新编辑」按钮")
+					t.Fatal("找不到最后一条用户消息的「重新编辑」按钮")
 				}
 				e.tt.ClickAt(editBtn.Bounds.Center())
 				e.tt.Advance(120 * time.Millisecond)

@@ -1,4 +1,5 @@
-// server.go 实现 plume.bots 服务端装配（NewServer / ContractSpec）、工具注册、界面挂载登记与记录变化通知。
+// server.go 实现 plume.bots 服务端装配（NewServer / ContractSpec）、工具注册、界面挂载登记、
+// 记录变化通知，以及插件 KV 读写内存缓存（kvCache，配合 RetryQuota 经得起群聊突发）。
 package bots
 
 import (
@@ -23,20 +24,23 @@ type botsPlugin struct {
 	run string
 
 	// mu 只保护下列内存状态，持锁期间绝不调用 host。
-	mu       sync.Mutex
-	host     *pluginsdk.Host
-	life     context.Context
-	mounted  map[string]mountedSurface
-	revs     map[string]uint64
-	runtimes map[string]*groupRuntime
+	mu         sync.Mutex
+	host       *pluginsdk.Host
+	life       context.Context
+	mounted    map[string]mountedSurface
+	revs       map[string]uint64
+	runtimes   map[string]*groupRuntime
+	groupLocks map[string]chan struct{}
 
 	// opMu 串行化记录的读改写与目录文件重写；持有期间只调用 Store 与文件系统，不与 mu 嵌套。
 	opMu sync.Mutex
 
-	// logMu 串行化群消息文件与安排日志的读写，并保护各群已分配的最大序号与安排摘要；持有期间只碰文件系统。
-	logMu  sync.Mutex
-	logSeq map[string]int64
-	plans  map[string]*groupPlan
+	// logMu 串行化群消息文件与安排日志的读写，并保护各群已分配的最大序号、编辑世代、撤回区间与安排摘要；持有期间只碰文件系统。
+	logMu      sync.Mutex
+	logSeq     map[string]int64
+	logEpoch   map[string]int64
+	logRevoked map[string][]seqRange
+	plans      map[string]*groupPlan
 	// gone 记着这次运行里删掉的群：之后迟到的写入（比如删群时正在回的成员回完了）一律丢掉，免得文件又被建回来。
 	gone map[string]bool
 
@@ -54,14 +58,17 @@ func NewServer(id pluginapi.Identity, opts Options) (*pluginsdk.Server, pluginap
 	manifest := buildManifest(normID)
 	srv := pluginsdk.New(normID)
 	p := &botsPlugin{
-		homeRoot: strings.TrimSpace(opts.HomeRoot),
-		run:      newRunID(),
-		mounted:  make(map[string]mountedSurface),
-		revs:     make(map[string]uint64),
-		runtimes: make(map[string]*groupRuntime),
-		logSeq:   make(map[string]int64),
-		plans:    make(map[string]*groupPlan),
-		gone:     make(map[string]bool),
+		homeRoot:   strings.TrimSpace(opts.HomeRoot),
+		run:        newRunID(),
+		mounted:    make(map[string]mountedSurface),
+		revs:       make(map[string]uint64),
+		runtimes:   make(map[string]*groupRuntime),
+		groupLocks: make(map[string]chan struct{}),
+		logSeq:     make(map[string]int64),
+		logEpoch:   make(map[string]int64),
+		logRevoked: make(map[string][]seqRange),
+		plans:      make(map[string]*groupPlan),
+		gone:       make(map[string]bool),
 	}
 	// 在未启动的新 Server 上注册已静态预校验的回调，不会返回注册错误。
 	_ = srv.OnStarted(p.handleStarted)
@@ -180,4 +187,73 @@ func (p *botsPlugin) notify(ctx context.Context, host *pluginsdk.Host, excludeSu
 			Payload:   payload,
 		})
 	}
+}
+
+// kvCache 记着每个键最近一次读到或写入的内容，「宿主里没有这个键」也记。
+// 插件是这份数据唯一的写入者，写入成功时同步更新缓存，所以缓存始终和宿主一致；
+// 读写都在锁内完成，不会出现旧的读结果覆盖新写入的情况。
+type kvCache struct {
+	mu      sync.Mutex
+	entries map[string]kvEntry
+}
+
+type kvEntry struct {
+	raw   json.RawMessage
+	found bool
+}
+
+// get 先查缓存，没有再向宿主读并记下；读失败不记。返回的内容只读，调用方不得修改。
+func (c *kvCache) get(ctx context.Context, host *pluginsdk.Host, key string) (json.RawMessage, bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.entries[key]; ok {
+		return e.raw, e.found, nil
+	}
+	var (
+		raw   json.RawMessage
+		found bool
+	)
+	err := pluginsdk.RetryQuota(ctx, func() (err error) {
+		raw, found, err = host.Store().Get(ctx, key)
+		return err
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	c.put(key, raw, found)
+	return raw, found, nil
+}
+
+// set 写入宿主，成功后更新缓存；失败时丢掉这个键的缓存，下次重新读。
+func (c *kvCache) set(ctx context.Context, host *pluginsdk.Host, key string, value any) error {
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := pluginsdk.RetryQuota(ctx, func() error { return host.Store().Set(ctx, key, json.RawMessage(raw)) }); err != nil {
+		delete(c.entries, key)
+		return err
+	}
+	c.put(key, raw, true)
+	return nil
+}
+
+func (c *kvCache) delete(ctx context.Context, host *pluginsdk.Host, key string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := pluginsdk.RetryQuota(ctx, func() error { return host.Store().Delete(ctx, key) }); err != nil {
+		delete(c.entries, key)
+		return err
+	}
+	c.put(key, nil, false)
+	return nil
+}
+
+func (c *kvCache) put(key string, raw json.RawMessage, found bool) {
+	if c.entries == nil {
+		c.entries = map[string]kvEntry{}
+	}
+	c.entries[key] = kvEntry{raw: raw, found: found}
 }

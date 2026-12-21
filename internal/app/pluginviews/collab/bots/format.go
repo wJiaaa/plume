@@ -379,13 +379,3 @@ func (c *groupConv) jobContinuation(jobID int64, botID string, paraGap float32) 
 	}
 	return false, groupGap
 }
-
-// isLatestSeg 判断 headSeq 是否为群里最新一段拍档回复（且后面没有正在运行中的回复）。
-func (c *groupConv) isLatestSeg(headSeq int64) bool {
-	_ = c.rev.Get()
-	if len(c.latestJobs(jobRunning)) > 0 {
-		return false
-	}
-	last, ok := c.lastVisibleMsg()
-	return ok && isReplyAuthor(last.Author) && slices.Contains(c.segmentSeqs(headSeq), last.Seq)
-}

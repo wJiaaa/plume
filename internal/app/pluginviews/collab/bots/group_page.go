@@ -30,9 +30,8 @@ func (p *pageCtrl) buildGroup(id string) {
 	}
 	p.buildGroupHeader(id, c)
 	ui.Column().Key("bots-group-chat-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), p.tabReveal.OpacityAttr()).Children(func() {
-		gc := newComposer(p, c)
-		newTimeline(p, c, gc.editMessage).build()
-		gc.build()
+		newTimeline(p, c).build()
+		newComposer(p, c).build()
 	})
 	ui.Show(func() bool { return ws.tab.Get() == tabConfig }, func() {
 		name := func() string { return ws.readGroup(id).Name }
@@ -46,8 +45,7 @@ func (p *pageCtrl) buildGroupHeader(id string, c *groupConv) {
 	group := func() groupRecord { return ws.readGroup(id) }
 	ui.Row().Key("bots-ghdr-"+id).Style(
 		s.Width(s.Fill), s.Height(headerHeight), s.Padding(0, theme.Space16), s.Gap(theme.Space10),
-		s.Align(s.Center), s.NoShrink(true), s.BorderWidth(0, 0, 1, 0),
-		s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+		s.Align(s.Center), s.NoShrink(true),
 	).Children(func() {
 		buildAvatarPile("bots-ghdr-pile-"+id, p.deps, func() []string { return pileKeys(ws, group()) }, pileHeaderSize,
 			func(cur theme.Palette) s.Color { return cur.WindowBg })

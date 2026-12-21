@@ -19,18 +19,64 @@ var embeddedReleaseNotes = map[string]string{
 - **修复配置好的模型报「鉴权失败（401）」**：v0.3.11 把密钥库主密钥改存到系统钥匙串，却没有迁移原有主密钥，导致已保存的 API Key 读不出来，对话和拍档群聊里配置好的模型都会报「missing or wrong API key」。现已恢复使用数据目录里的原主密钥，v0.3.11 之前保存的 API Key 和 SSH 主机升级后自动恢复，无需重新填写。
 - v0.3.11 期间填写或修改的 API Key、添加的 SSH 主机读不出来，需要重新填写。
 
+### 拍档（Partners）消息与界面对齐
+- **原地编辑重发与精简操作栏**：拍档群聊中自己发出的消息支持原地编辑后重新发送，自动撤回之后的回复并让拍档按新内容重新回答；拍档回复的操作栏仅保留「复制」，并改为悬停才显示（最后一轮也不再常驻），同一位拍档连续回复会合并头像、名称与时间并共用段末复制。
+- **对齐主对话视觉与排版**：拍档顶栏去掉分隔线，消息区增加与主对话一致的上下渐隐；正文、附件条、消息附件、工具卡片、流式节奏、失败重试卡片、看大图左右翻页与回到底部按钮全部对齐主对话，并消除打开右侧面板时的消息跳动。
+- **工作项目协作与就地处理请求**：群聊支持绑定多个工作项目（自动识别消息提到的项目并加入或先询问确认，多人同时改同一项目时各自在独立工作树中并行，同群共用已批准的网站来源）；拍档需要批准、提问或确认计划时，直接在群输入框上方就地处理。
+- **配置弹窗、侧栏与右侧面板**：群配置与拍档配置改为浅底白卡弹窗，移出成员与项目改成就地确认；左栏拍档与群组行对齐会话列表样式，支持悬停卡片、置顶、重命名、拖拽排序与群组归档；群聊借用主对话右侧面板，可按项目切换文件、Git 与预览，并在「后台任务」中分组汇总各拍档任务与开着的终端。
+
+### 主对话、权限与卡片交互
+- **编辑框与回复操作栏一致化**：主对话编辑消息的输入框改为与底部输入框同款的卡片、内边距与发送键，聚焦时不再加深描边；最后一轮回复的操作按钮也改为悬停才显示。
+- **权限档位即时生效与减少打扰**：「完全访问」与「帮我批准」不再弹出批准卡（「帮我批准」会自动拦下危险操作并在工具卡片标明原因），一轮进行中切换权限档位立即生效并重判挂起的批准卡。
+- **批准卡、提问卡与工具行微交互**：批准卡不再重复显示命令，无输入焦点时支持 Enter 允许、Esc 拒绝，排队提示「还有 N 条」随数量滚动更新；工具行新增等批准盾牌状态与完成对勾动效，修复工具组满 8 行滑动叠印；提问卡补齐选中对勾动效与按键反馈，并修复 ` + "`ask_user`" + ` 自定义输入行垂直未对齐的问题。
+- **修复深色模式显示与滚动抖动**：行内芯片正文与图标改用响应式主题色，修复切到深色模式时出现暗底暗字；以真实末行底边判定距底，消除「回到最新」按钮和底部渐隐闪烁；预热工作区文件索引与末轮交付摘要并收紧静态会话跟底动画，消除首次打开图标缺失、底部交付栏假入场与开关右侧面板时的列宽滞后。
+
+### 插件市场、闹钟与扩展生态
+- **多源插件市场与手动更新**：插件市场支持订阅自定义 HTTPS 源、GitHub 源与官方源镜像，新增多源筛选条、「管理插件源」与第三方插件安装前权限确认弹窗；第三方源与官方源隔离运行，后台不再静默覆盖更新，改为由你手动点击更新。
+- **通用闹钟与通知中心（移除内置定时任务）**：新增跨插件通用持久化闹钟与顶栏通知中心，SSH 待审批通知已统一迁入通知中心；原内置定时任务已移除，改为由市场插件承接。
+- **外部插件原生视图与样式统一**：外部插件现支持用声明式大表面控件和 TSX 原生视图直接渲染（无需加载 WebView），隔离 WebView 补齐官方 Satin 基础样式表与完整主题色令牌，并恢复插件浮层满宽分段条的常规高度。
+- **托管默认模型与 MCP 同步（移除内置 Magpie）**：支持外部插件读写全局默认模型、批量同步托管 MCP（可在市场详情页授权或撤销）及只读扫描技能目录；原内置 Magpie 网关已移除，改为由市场插件承接。
+
 ### 菜单与权限设置
 - **右键菜单悬停改成中性浅灰**：输入框和可选文字的右键菜单（剪切、复制、粘贴、全选）悬停时不再是蓝底白字，和其他菜单一致。
 - **「以后不再问」改成可管理的清单**：常规页新增「权限」分组，放「默认权限模式」和「以后不再问」。这一行只显示记住了几项，点「管理」打开完整清单：按网站、文件、命令、其他分组，用「访问 github.com」「读取 Downloads」这样的说法代替原始记录；路径以 ~ 开头、过长时省略中段（悬停看完整路径），并注明授权给了谁：Plume 自己、哪个插件或哪个 MCP 服务。授权多时可以搜索，「全部撤销」会先确认。
+
+### 多窗口、环境卡片与设置细节
+- **多窗口与侧聊划词引用隔离**：每个窗口与侧聊各自管理划词引用浮条的显示与收起，互不干扰；空会话下禁用侧边聊天与子 Agent 斜杠命令并给出提示。
+- **环境卡片精简与改动统计**：环境卡片的审查入口直接显示工作区增删行数，移除「已用技能」分节并修复主体滚动区域底部多余留白。
+- **托管供应商表单与引擎重试去重**：只读托管供应商卡片对齐普通供应商三行表单样式，修复聚合网关被误标为单一品牌图标；支持外部引擎在流式重试时先清空未保存的思考与正文草稿，避免重复输出。
 
 <!-- lang:en -->
 ### Saved API Keys & SSH Hosts
 - **Fixed "auth failed (401)" on configured models**: v0.3.11 moved the vault master key to the system keychain without migrating the existing key, so saved API keys could not be read and configured models failed with "missing or wrong API key" in chats and Partners groups. Plume uses the original master key in the data folder again, so API keys and SSH hosts saved before v0.3.11 come back automatically after updating, with nothing to re-enter.
 - API keys entered or changed on v0.3.11 and SSH hosts added on v0.3.11 can't be read and need to be entered again.
 
+### Partners Messages & Interface Alignment
+- **In-place edit & simplified actions**: Messages you send in Partners groups can now be edited in place and resent, automatically rolling back later replies so Partners respond to the updated prompt; Partner reply actions now keep only Copy and appear on hover (including the latest turn), while consecutive replies from the same Partner merge their avatar, name, and timestamp with one shared Copy button.
+- **Visual and layout parity with main chat**: Removed the divider under the Partners header and added matching top/bottom scroll fades; Markdown rendering, composer attachment strips, message attachments, tool cards, streaming cadence, failure retry cards, lightbox paging, and back-to-bottom controls now match main chat while eliminating message jumps when opening the right panel.
+- **Multi-project collaboration & inline requests**: Partners groups now support multiple working projects (auto-detecting mentioned projects to add or ask first, isolating concurrent Partners in separate Git worktrees, and sharing approved website origins within the same group); approval, question, and plan requests now appear inline above the group composer.
+- **Config modal, sidebar & right panel**: Group and Partner settings now open in light white-card modals with inline confirmation for removals; sidebar Partner and group rows share main-chat row styling with hover cards, pinning, renaming, drag-to-reorder, and group archiving; groups share the right panel with per-project Files, Git, and Preview tabs plus grouped Partner tasks and active terminals under Background Tasks.
+
+### Main Chat, Permissions & Card Interactions
+- **Consistent edit box & hover-only reply actions**: Editing a message in main chat now uses the same card, padding, and send button as the bottom composer without darkening the border on focus; action buttons on the latest reply also appear only on hover.
+- **Live permission changes & fewer prompts**: Full Access and Auto-Approve no longer show approval cards (Auto-Approve blocks risky actions automatically and shows the reason on the tool card), and switching permission modes mid-turn takes effect immediately and re-evaluates pending approval cards.
+- **Approval, question & tool-row polish**: Approval cards no longer repeat the command twice, support Enter to allow and Esc to deny when no input is focused, and roll the "N more" queue count smoothly; tool rows add a waiting-for-approval shield state and completion checkmarks while fixing 8-row sliding overlap; question cards add checkmark and keycap press feedback and fix vertical alignment in the ` + "`ask_user`" + ` custom input row.
+- **Dark-mode & scroll flicker fixes**: Inline chip text and icons now follow reactive theme colors, fixing dark text on dark backgrounds in dark mode; bottom detection uses the real last-row edge to stop "Back to latest" and bottom-fade flicker; prewarming workspace file indexes and last-turn delivery summaries while tightening static follow animations removes missing first-frame icons, false delivery-card entrances, and column-width lag when toggling the right panel.
+
+### Marketplace, Alarms & Extension Ecosystem
+- **Multi-source Marketplace & manual updates**: The Marketplace now supports custom HTTPS feeds, GitHub repositories, and official-feed mirrors with source filter tabs, a Manage Sources dialog, and pre-install permission confirmations for third-party plugins; third-party sources run isolated from official signed plugins and background checks no longer silently overwrite installed extensions.
+- **General alarms & notification center (built-in Scheduled Tasks removed)**: Added persistent cross-plugin alarms and a shared top-bar notification center (SSH approval notices now route through it); the built-in Scheduled Tasks plugin has been removed in favor of Marketplace plugins.
+- **Native plugin views & unified styling**: External plugins can now render directly with declarative rich controls and TSX native views without WebViews, isolated WebViews gain the official Satin base stylesheet and full theme tokens, and full-width segmented controls in plugin popovers return to regular height.
+- **Managed default model & MCP sync (built-in Magpie removed)**: External plugins can now read/write the global default model, batch-sync managed MCP servers (with explicit grant/revoke in Marketplace details), and expose read-only skill folders; the built-in Magpie gateway has been removed in favor of Marketplace plugins.
+
 ### Menus & Permission Settings
 - **Neutral hover in context menus**: The context menu of text fields and selectable text (Cut, Copy, Paste, Select All) no longer highlights in blue with white text; it uses the same soft gray as every other menu.
-- **"Always allow" is now a list you can manage**: General settings has a new Permissions group with the default permission mode and "Always allow". The row shows how many approvals are saved, and Manage opens the full list grouped into sites, files, commands and other, in plain words such as "Visit github.com" or "Read Downloads" instead of raw records. Paths start with ~ and shorten in the middle (hover for the full path), and each entry says who it was granted to: Plume itself, a plugin or an MCP server. Long lists can be searched, and Revoke all asks first.`,
+- **"Always allow" is now a list you can manage**: General settings has a new Permissions group with the default permission mode and "Always allow". The row shows how many approvals are saved, and Manage opens the full list grouped into sites, files, commands and other, in plain words such as "Visit github.com" or "Read Downloads" instead of raw records. Paths start with ~ and shorten in the middle (hover for the full path), and each entry says who it was granted to: Plume itself, a plugin or an MCP server. Long lists can be searched, and Revoke all asks first.
+
+### Multi-Window, Environment Card & Settings Polish
+- **Isolated selection-quote bars across windows**: Each window and side chat now independently manages showing and dismissing selection-quote popovers without cross-window interference; side-chat and sub-agent slash commands are disabled in empty sessions with clear hints.
+- **Streamlined environment card & diff stats**: The review entry on the environment card now displays workspace added/removed line counts, removes the Used Skills section, and trims extra bottom padding in the scrolling body.
+- **Managed provider form & retry deduplication**: Read-only managed provider cards match the standard three-row form and stop mislabeling aggregate gateways with a single brand icon; external engines can now clear unsaved thinking/text drafts on streaming retries to avoid duplicate output.`,
 	"0.3.11": `<!-- lang:zh-Hans -->
 ### 拍档（Partners）与多智能体协作
 - **新增「拍档」私聊与群聊**：左栏快捷列表默认提供「拍档」入口，支持为每个智能体独立配置模型、记忆开关与技能（含私聊内草稿处理与即时保存配置页）；群聊支持建群时选择成员或即建即用、不 @ 时由群主判断回复人选、按成员展示回复进度并落盘，以及重启后保留状态与一键重试。

@@ -19,21 +19,29 @@ import (
 
 // groupFake 是内存版的群组 RPC：@ 名字或「所有人」决定谁回复；没 @ 人时这一轮先由群主判断，测试用 judge 给出结果。
 type groupFake struct {
-	groups  []groupRecord
-	msgs    map[string][]groupMessage
-	rounds  map[string][]replyRound
-	active  map[string]bool
-	nextG   int
-	nextJob int64
+	groups   []groupRecord
+	msgs     map[string][]groupMessage
+	rounds   map[string][]replyRound
+	active   map[string]bool
+	epoch    map[string]int64
+	nextSeq  map[string]int64
+	editReqs map[string]map[string]sendResult
+	nextG    int
+	nextJob  int64
 	// pending 是各群等用户回答的「要把 X 加进工作项目吗」。
 	pending map[string]pendingProject
 }
 
 func newGroupFake(seed ...groupRecord) *groupFake {
 	return &groupFake{
-		groups: append([]groupRecord(nil), seed...),
-		msgs:   map[string][]groupMessage{}, rounds: map[string][]replyRound{}, active: map[string]bool{},
-		pending: map[string]pendingProject{},
+		groups:   append([]groupRecord(nil), seed...),
+		msgs:     map[string][]groupMessage{},
+		rounds:   map[string][]replyRound{},
+		active:   map[string]bool{},
+		epoch:    map[string]int64{},
+		nextSeq:  map[string]int64{},
+		editReqs: map[string]map[string]sendResult{},
+		pending:  map[string]pendingProject{},
 	}
 }
 
@@ -70,15 +78,19 @@ func fixOwner(rec *groupRecord) {
 }
 
 type groupReq struct {
-	ID      string   `json:"id"`
-	BotID   string   `json:"botId"`
-	Text    string   `json:"text"`
-	After   int64    `json:"after"`
-	Name    string   `json:"name"`
-	Members []string `json:"members"`
-	Owner   string   `json:"owner"`
-	Seq     int64    `json:"seq"`
-	Accept  bool     `json:"accept"`
+	ID          string   `json:"id"`
+	BotID       string   `json:"botId"`
+	Text        string   `json:"text"`
+	Attachments []string `json:"attachments"`
+	After       int64    `json:"after"`
+	Epoch       int64    `json:"epoch"`
+	EditSeq     int64    `json:"editSeq"`
+	RequestID   string   `json:"requestId"`
+	Name        string   `json:"name"`
+	Members     []string `json:"members"`
+	Owner       string   `json:"owner"`
+	Seq         int64    `json:"seq"`
+	Accept      bool     `json:"accept"`
 }
 
 func (g *groupFake) dispatch(b *fakeBridge, method string, raw json.RawMessage) (json.RawMessage, error, bool) {
@@ -116,23 +128,33 @@ func (g *groupFake) dispatch(b *fakeBridge, method string, raw json.RawMessage) 
 		g.groups = slices.DeleteFunc(g.groups, func(x groupRecord) bool { return x.ID == req.ID })
 		return json.RawMessage(`{"ok":true}`), nil, true
 	case rpcGroupMessages:
+		msgs := g.msgs[req.ID]
+		ep := g.epoch[req.ID]
+		var maxSeq int64
+		if len(msgs) > 0 {
+			maxSeq = msgs[len(msgs)-1].Seq
+		}
+		if req.Epoch < ep || req.After > maxSeq {
+			res, err := json.Marshal(messagesResult{Messages: slices.Clone(msgs), Replace: true, Epoch: ep})
+			return res, err, true
+		}
 		var out []groupMessage
-		for _, m := range g.msgs[req.ID] {
+		for _, m := range msgs {
 			if m.Seq > req.After {
 				out = append(out, m)
 			}
 		}
-		res, err := json.Marshal(messagesResult{Messages: out})
+		res, err := json.Marshal(messagesResult{Messages: out, Epoch: ep})
 		return res, err, true
 	case rpcGroupSend:
-		return g.send(b, i, req.Text)
+		return g.send(b, i, req)
 	case rpcGroupStop:
 		g.stop(req.ID, req.BotID)
 		return json.RawMessage(`{"ok":true}`), nil, true
 	case rpcGroupRetry:
 		return g.retry(b, req.ID, req.Seq)
 	case rpcGroupState:
-		st := stateResult{Rounds: g.rounds[req.ID], Active: g.active[req.ID]}
+		st := stateResult{Rounds: g.rounds[req.ID], Active: g.active[req.ID], Epoch: g.epoch[req.ID]}
 		if pp, ok := g.pending[req.ID]; ok {
 			st.PendingProject = &pp
 		}
@@ -212,17 +234,63 @@ func (g *groupFake) confirmProject(i int, req groupReq) (json.RawMessage, error,
 	return json.RawMessage(`{"ok":true}`), nil, true
 }
 
-func (g *groupFake) send(b *fakeBridge, i int, text string) (json.RawMessage, error, bool) {
+func (g *groupFake) recordMaxSeq(gid string) {
+	if msgs := g.msgs[gid]; len(msgs) > 0 {
+		g.nextSeq[gid] = max(g.nextSeq[gid], msgs[len(msgs)-1].Seq)
+	}
+}
+
+func (g *groupFake) allocSeq(gid string) int64 {
+	g.recordMaxSeq(gid)
+	next := g.nextSeq[gid] + 1
+	g.nextSeq[gid] = next
+	return next
+}
+
+func (g *groupFake) send(b *fakeBridge, i int, req groupReq) (json.RawMessage, error, bool) {
 	if i < 0 {
 		return nil, errors.New("not found"), true
 	}
 	rec := &g.groups[i]
-	seq := int64(len(g.msgs[rec.ID]) + 1)
-	msg := groupMessage{Seq: seq, Author: authorUser, Text: text, At: b.clockMs}
+	if req.EditSeq > 0 {
+		if req.RequestID != "" {
+			if prev, ok := g.editReqs[rec.ID][req.RequestID]; ok {
+				res, err := json.Marshal(prev)
+				return res, err, true
+			}
+		}
+		lastUser := int64(0)
+		for idx := len(g.msgs[rec.ID]) - 1; idx >= 0; idx-- {
+			if g.msgs[rec.ID][idx].Author == authorUser {
+				lastUser = g.msgs[rec.ID][idx].Seq
+				break
+			}
+		}
+		if lastUser != req.EditSeq {
+			return nil, errors.New("only last user message can be edited"), true
+		}
+		if g.active[rec.ID] {
+			return nil, errors.New("group is running"), true
+		}
+		// 撤回前先记录历史最大序号，确保新消息序号持续递增（与真实 JSONL 追加日志一致）。
+		g.recordMaxSeq(rec.ID)
+		g.msgs[rec.ID] = slices.DeleteFunc(slices.Clone(g.msgs[rec.ID]), func(m groupMessage) bool {
+			return m.Seq >= req.EditSeq
+		})
+		g.rounds[rec.ID] = slices.DeleteFunc(slices.Clone(g.rounds[rec.ID]), func(r replyRound) bool {
+			return r.Seq >= req.EditSeq
+		})
+		if pp, ok := g.pending[rec.ID]; ok && pp.Seq >= req.EditSeq {
+			delete(g.pending, rec.ID)
+		}
+		g.epoch[rec.ID]++
+	}
+	seq := g.allocSeq(rec.ID)
+	msg := groupMessage{Seq: seq, Author: authorUser, Text: req.Text, Attachments: slices.Clone(req.Attachments), At: b.clockMs}
 	g.msgs[rec.ID] = append(g.msgs[rec.ID], msg)
-	rec.LastSeq, rec.LastAt, rec.LastAuthor, rec.LastPreview = seq, b.clockMs, authorUser, text
-	ids := g.route(b, *rec, text)
-	round := replyRound{Seq: seq, Goal: text, At: b.clockMs}
+	rec.LastSeq, rec.LastAt, rec.LastAuthor, rec.LastPreview = seq, b.clockMs, authorUser, req.Text
+	ids := g.route(b, *rec, req.Text)
+	round := replyRound{Seq: seq, Goal: req.Text, At: b.clockMs}
 	for _, id := range ids {
 		g.nextJob++
 		round.Jobs = append(round.Jobs, replyJob{
@@ -236,7 +304,14 @@ func (g *groupFake) send(b *fakeBridge, i int, text string) (json.RawMessage, er
 	}
 	g.rounds[rec.ID] = append(g.rounds[rec.ID], round)
 	g.active[rec.ID] = true
-	res, err := json.Marshal(map[string]any{"message": msg, "recipients": ids})
+	out := sendResult{Message: msg, Recipients: ids, Epoch: g.epoch[rec.ID]}
+	if req.EditSeq > 0 && req.RequestID != "" {
+		if g.editReqs[rec.ID] == nil {
+			g.editReqs[rec.ID] = map[string]sendResult{}
+		}
+		g.editReqs[rec.ID][req.RequestID] = out
+	}
+	res, err := json.Marshal(out)
 	return res, err, true
 }
 

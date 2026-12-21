@@ -59,6 +59,8 @@ type Group struct {
 	ActiveProject string `json:"activeProject,omitempty"`
 	// PendingProject 是等用户确认要不要加进来的项目，对应的那条用户消息先挂起不派（见 recognize.go）。
 	PendingProject *PendingProject `json:"pendingProject,omitempty"`
+	// PendingEdit 是尚未收尾的群聊原地编辑记录，供重启后幂等恢复（见 group_edit.go）。
+	PendingEdit *PendingEdit `json:"pendingEdit,omitempty"`
 }
 
 // GroupMember 是群里的一个成员：拍档，加上它在这个群里专用的成员会话。
