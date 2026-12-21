@@ -475,8 +475,8 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 	box.Style(
 		s.Width(s.Fill), s.Overflow(s.Clip), s.BorderWidth(1), theme.HoverOf(pal),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			focused := box.Valid() && box.FocusWithin()
-			return uicomposer.CardSurface(cur, focused, hovered.Get())
+			// 编辑框打开即聚焦，外观按用户要求固定对齐底部输入框的静止态，不随聚焦加深描边或阴影。
+			return uicomposer.CardSurface(cur, false, hovered.Get())
 		}),
 	).OnHover(hovered.Set).OnKey(func(ev ui.KeyEvent) bool {
 		if ev.Key == ui.KeyEscape && ev.Mods == 0 {

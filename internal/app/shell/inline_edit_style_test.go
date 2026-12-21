@@ -111,12 +111,14 @@ func editStyleAbsInt(v int) int {
 }
 
 type cardVisualMetrics struct {
-	topBorderY   int
-	borderWidth  int
-	borderColor  color.RGBA
-	leftBorderX  int
-	bgColor      color.RGBA
-	cornerOffset []int
+	topBorderY    int
+	bottomBorderY int
+	borderWidth   int
+	borderColor   color.RGBA
+	leftBorderX   int
+	rightBorderX  int
+	bgColor       color.RGBA
+	cornerOffset  []int
 }
 
 func measureCardVisual(t *testing.T, img *image.RGBA, probeX, insideY int) cardVisualMetrics {
@@ -133,6 +135,17 @@ func measureCardVisual(t *testing.T, img *image.RGBA, probeX, insideY int) cardV
 	}
 	if topBorderY < 0 {
 		t.Fatalf("未找到卡片上边框：probeX=%d insideY=%d bg=%v", probeX, insideY, bg)
+	}
+	// 从卡片内部向下扫描，找到第一行明显不同于卡片底色的底边框像素。
+	bottomBorderY := -1
+	for y := insideY; y < min(img.Bounds().Dy(), insideY+80); y++ {
+		if editStyleColorDiff(img.RGBAAt(probeX, y), bg) > 20 {
+			bottomBorderY = y
+			break
+		}
+	}
+	if bottomBorderY < 0 {
+		t.Fatalf("未找到卡片下边框：probeX=%d insideY=%d bg=%v", probeX, insideY, bg)
 	}
 	borderColor := img.RGBAAt(probeX, topBorderY)
 	borderWidth := 0
@@ -154,6 +167,17 @@ func measureCardVisual(t *testing.T, img *image.RGBA, probeX, insideY int) cardV
 	if leftBorderX < 0 {
 		t.Fatalf("未找到卡片左边框：probeX=%d insideY=%d bg=%v", probeX, insideY, bg)
 	}
+	// 向右扫描找到内侧右边框。
+	rightBorderX := -1
+	for x := probeX; x < min(img.Bounds().Dx(), probeX+400); x++ {
+		if editStyleColorDiff(img.RGBAAt(x, insideY), bg) > 20 {
+			rightBorderX = x
+			break
+		}
+	}
+	if rightBorderX < 0 {
+		t.Fatalf("未找到卡片右边框：probeX=%d insideY=%d bg=%v", probeX, insideY, bg)
+	}
 	// 沿左上圆角区域逐行记录首处接近描边色的横向偏移，对比两张卡片的圆角弧度是否一致。
 	cornerOffset := make([]int, 15)
 	for dy := range cornerOffset {
@@ -169,12 +193,14 @@ func measureCardVisual(t *testing.T, img *image.RGBA, probeX, insideY int) cardV
 		cornerOffset[dy] = found
 	}
 	return cardVisualMetrics{
-		topBorderY:   topBorderY,
-		borderWidth:  borderWidth,
-		borderColor:  borderColor,
-		leftBorderX:  leftBorderX,
-		bgColor:      bg,
-		cornerOffset: cornerOffset,
+		topBorderY:    topBorderY,
+		bottomBorderY: bottomBorderY,
+		borderWidth:   borderWidth,
+		borderColor:   borderColor,
+		leftBorderX:   leftBorderX,
+		rightBorderX:  rightBorderX,
+		bgColor:       bg,
+		cornerOffset:  cornerOffset,
 	}
 }
 
@@ -215,11 +241,20 @@ func TestInlineEditMatchesComposerStyle(t *testing.T) {
 				t.Fatal("有文字时编辑框发送键应可点击")
 			}
 
-			// 失焦后在右侧空白区域（避开文字与占位文案）对比两张卡片的底色、描边宽度、描边色和圆角弧度。
-			h.tester.ClickAt(ui.Point{X: 900, Y: 300})
-			h.settle()
-			img := h.tester.Image()
+			editFields := findAccessByRoleName(h.tester, ui.RoleTextField, "编辑消息")
+			if len(editFields) != 1 {
+				t.Fatalf("期望 1 个编辑消息输入框，实际 %d", len(editFields))
+			}
+			compFields := findAccessByRoleName(h.tester, ui.RoleTextField, "消息")
+			if len(compFields) != 1 {
+				t.Fatalf("期望 1 个底部输入框，实际 %d", len(compFields))
+			}
+			if !editFields[0].Focused || compFields[0].Focused {
+				t.Fatalf("期望编辑框聚焦且底部输入框失焦：editFocused=%v compFocused=%v", editFields[0].Focused, compFields[0].Focused)
+			}
 
+			// 直接在「编辑框聚焦、底部输入框失焦」状态下对比两张卡片的底色、描边宽度、描边色、阴影与圆角弧度。
+			img := h.tester.Image()
 			editMetrics := measureCardVisual(t, img, 900, int(editSend.Bounds.Y+editSend.Bounds.H/2))
 			compMetrics := measureCardVisual(t, img, 900, int(compSend.Bounds.Y-10))
 
@@ -229,8 +264,26 @@ func TestInlineEditMatchesComposerStyle(t *testing.T) {
 			if editMetrics.borderWidth != 1 || compMetrics.borderWidth != 1 {
 				t.Fatalf("卡片描边宽度应均为 1px：edit=%d comp=%d", editMetrics.borderWidth, compMetrics.borderWidth)
 			}
-			if editStyleColorDiff(editMetrics.borderColor, compMetrics.borderColor) > 6 {
-				t.Fatalf("失焦态卡片描边色不一致：edit=%v comp=%v", editMetrics.borderColor, compMetrics.borderColor)
+			midX := (editMetrics.leftBorderX + editMetrics.rightBorderX) / 2
+			editMidBorder := img.RGBAAt(midX, editMetrics.topBorderY)
+			compMidBorder := img.RGBAAt(midX, compMetrics.topBorderY)
+			t.Logf("%s 上边框中点 x=%d: edit(y=%d)=%v comp(y=%d)=%v", themeMode, midX, editMetrics.topBorderY, editMidBorder, compMetrics.topBorderY, compMidBorder)
+			if editMidBorder != compMidBorder {
+				t.Fatalf("编辑框聚焦时上边框中点像素应与底部输入框静止态完全一致：edit=%v comp=%v", editMidBorder, compMidBorder)
+			}
+			for dy := 1; dy <= 10; dy++ {
+				ec := img.RGBAAt(midX, editMetrics.topBorderY-dy)
+				cc := img.RGBAAt(midX, compMetrics.topBorderY-dy)
+				if ec != cc {
+					t.Fatalf("上侧阴影不一致（dy=-%d）：edit=%v comp=%v", dy, ec, cc)
+				}
+			}
+			for dy := 1; dy <= 12; dy++ {
+				ec := img.RGBAAt(midX, editMetrics.bottomBorderY+dy)
+				cc := img.RGBAAt(midX, compMetrics.bottomBorderY+dy)
+				if ec != cc {
+					t.Fatalf("下侧阴影不一致（dy=+%d）：edit=%v comp=%v", dy, ec, cc)
+				}
 			}
 			if editMetrics.leftBorderX != compMetrics.leftBorderX {
 				t.Fatalf("卡片左边框未对齐：edit=%d comp=%d", editMetrics.leftBorderX, compMetrics.leftBorderX)
@@ -264,10 +317,6 @@ func TestInlineEditMatchesComposerStyle(t *testing.T) {
 			}
 
 			// 验证清空内容后发送键进入禁用淡色态，不影响原有交互。
-			editFields := findAccessByRoleName(h.tester, ui.RoleTextField, "编辑消息")
-			if len(editFields) != 1 {
-				t.Fatalf("期望 1 个编辑消息输入框，实际 %d", len(editFields))
-			}
 			h.tester.ClickAt(ui.Point{X: editFields[0].Bounds.X + 24, Y: editFields[0].Bounds.Y + 20})
 			h.tester.Key(ui.Cmd, ui.KeyA)
 			h.tester.Key(0, ui.KeyBackspace)
