@@ -11,7 +11,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/appearancehost"
 	"slices"
 	"testing"
@@ -30,7 +29,7 @@ import (
 
 func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)

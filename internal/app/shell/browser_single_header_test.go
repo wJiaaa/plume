@@ -13,7 +13,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"testing"
 	"time"
@@ -407,7 +406,7 @@ func TestBrowserSingleHeaderIntegratedAndStopButtons(t *testing.T) {
 func TestComposerRunningModeSwitchesToSendOnInputAndBackToStop(t *testing.T) {
 	h := newHarness(t)
 	h.app.Prefs.ReduceMotion = "on"
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	curSess := seedNamedSession(t, h, "运行态输入切发送按钮验证")
 	refreshHarnessSessions(t, h)
 	h.app.CurrentID = curSess.ID

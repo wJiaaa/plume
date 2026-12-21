@@ -12,7 +12,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"slices"
 	"strings"
 	"testing"
@@ -27,7 +26,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 )
 
@@ -77,14 +75,14 @@ func newPerfHarness(tb testing.TB, winW, winH int) *perfHarness {
 	})
 	h.app.RT.Ext.MarketClient = nil
 	h.app.Host.ReadClipboardFiles = nil
-	h.app.NewModel = func(gateway magpie.Gateway, modelID string) agent.Model { return &scriptedModel{} }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return &scriptedModel{} }
 	h.app.panels.terminal.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
 		opts.Command = []string{"/bin/sh"}
 		opts.Dir = dataDir
 		opts.ShellIntegration = false
 		return terminal.New(opts)
 	}
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	tb.Cleanup(func() { panelframe.CloseAll(&h.app.App, &h.app.panels.frame) })
 	tb.Cleanup(h.app.close)
 	h.tester = ui.NewTester(func() {

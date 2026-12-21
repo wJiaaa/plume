@@ -1,4 +1,4 @@
-// chat_session_reveal.go 编排跨会话切换 ContentReveal、面板滑行列宽锁定、发送上顶错峰显影、边缘 GPU 羽化与插入跟底结算。
+// chat_session_reveal.go 编排跨会话切换 ContentReveal、发送上顶错峰显影、边缘 GPU 羽化与插入跟底结算。
 package transcript
 
 import (
@@ -102,99 +102,6 @@ func setupTranscriptReveal(
 	return reveal
 }
 
-// newTranscriptColMetricsMemo 计算对话流列宽与左右内边距；在右侧面板普通开合滑行期间（0 < PanelProgress < 1）
-// 锁定正文折行宽为 min(当前宽, 终态宽) 并保持水平居中跟随，消除每帧重排换行与上下剧跳，仅在真正变宽/收窄那 1 帧轻呼吸淡入。
-func (a *view) newTranscriptColMetricsMemo(
-	cp *pane.ChatPane,
-	stageWSig, listW *ui.Signal[float32],
-	readDockW func() float32,
-	maxWMemo *ui.Memo[float32],
-	isChild bool,
-	readRed func() bool,
-) (*ui.Memo[transcriptColMetrics], *ui.Animated) {
-	var handoverSig *ui.Signal[pane.PanelHandoverState]
-	if cp != nil && !isChild && !cp.IsPopout() && !a.app.Composer.Panes.IsSplit() {
-		handoverSig = cp.EnsurePanelHandover()
-	}
-	var (
-		wasSliding     bool
-		lockedColW     float32
-		lastSteadyColW float32
-	)
-	colMetrics := ui.NewMemo(func() transcriptColMetrics {
-		a.watchDomains(kit.DomainLayout, kit.DomainPanel)
-		_ = stageWSig.Get()
-		w := a.paneInitialWidth(cp, 0)
-		if w <= 0 {
-			w = listW.Get()
-		}
-		dockW := safeDockWidth(readDockW)
-		maxW := maxWMemo.Get()
-		pl, pr, bw := kit.ComputeTranscriptColumnMetrics(w, dockW, maxW, isChild)
-		availW := max(float32(0), w-dockW)
-		minColW := float32(240)
-		curColW := min(maxW, max(minColW, availW-pl-(pr-dockW)))
-		if handoverSig == nil || w <= 0 {
-			return transcriptColMetrics{padLeft: pl, padRight: pr, bubbleMaxW: bw, colMaxW: maxW}
-		}
-		ho := handoverSig.Get()
-		sliding := ho.Active && ho.PanelProgress > 0.001 && ho.PanelProgress < 0.999
-		if !sliding {
-			wasSliding = false
-			lockedColW = 0
-			lastSteadyColW = curColW
-			return transcriptColMetrics{padLeft: pl, padRight: pr, bubbleMaxW: bw, colMaxW: maxW}
-		}
-		if !wasSliding {
-			wasSliding = true
-			// 使用滑行前最后稳态列宽 lastSteadyColW，避免首帧因 stageW 已推进一小步导致列宽突增 +1 帧跳行。
-			startColW := curColW
-			if lastSteadyColW > 0 {
-				startColW = lastSteadyColW
-			}
-			lockedColW = startColW
-			if ho.PanelOpen && ho.TargetStageW > 0 {
-				tPL, tPR, _ := kit.ComputeTranscriptColumnMetrics(ho.TargetStageW, 0, maxW, isChild)
-				tColW := min(maxW, max(minColW, ho.TargetStageW-tPL-tPR))
-				lockedColW = min(startColW, tColW)
-			}
-		}
-		if lockedColW <= 0 || lockedColW >= maxW-0.5 {
-			return transcriptColMetrics{padLeft: pl, padRight: pr, bubbleMaxW: bw, colMaxW: maxW, sliding: true}
-		}
-		useColW := min(lockedColW, max(minColW, availW-32))
-		side := max(float32(16), (availW-useColW)*0.5)
-		return transcriptColMetrics{
-			padLeft:    side,
-			padRight:   side + dockW,
-			bubbleMaxW: useColW,
-			colMaxW:    useColW,
-			sliding:    true,
-		}
-	})
-
-	reflowAlpha := ui.NewAnimated(float32(1), ui.Animation{Duration: 160 * time.Millisecond, Ease: motion.EaseOut})
-	first := true
-	ui.Watch(func() [2]float32 {
-		cm := colMetrics.Get()
-		sFlag := float32(0)
-		if cm.sliding {
-			sFlag = 1
-		}
-		return [2]float32{cm.bubbleMaxW, sFlag}
-	}, func(cur, prev [2]float32) {
-		if first {
-			first = false
-			return
-		}
-		if (cur[1] > 0.5 || prev[1] > 0.5) && math.Abs(float64(cur[0]-prev[0])) > 12 && !ui.Untrack(readRed) {
-			reflowAlpha.Jump(0.76)
-			reflowAlpha.Animate(1, ui.Animation{Duration: 160 * time.Millisecond, Ease: motion.EaseOut})
-		}
-	})
-	return colMetrics, reflowAlpha
-}
-
 func (a *view) buildWelcomeWithReveal(cp *pane.ChatPane, animate bool, pal ui.Reader[theme.Palette]) {
 	var revealAttr s.Attr
 	if animate {
@@ -214,13 +121,139 @@ func (a *view) buildWelcomeWithReveal(cp *pane.ChatPane, animate bool, pal ui.Re
 	})
 }
 
+type transcriptContentEndState struct {
+	tracked        bool
+	unmountedBelow bool
+	belowPx        float32
+	slackPx        float32
+}
+
+// transcriptContentBottomTracker 直接观测最后一条真实内容行（跳过 ItemSlack、穿透 ItemAnchoredTurn 最小高外框）的同帧屏幕底边，
+// 作为「回到最新」、底部渐隐与离底未读的唯一距底事实源，避免把尾部虚拟留白误判为视口外未读内容。
+type transcriptContentBottomTracker struct {
+	rows     map[string]ui.Element
+	slackEl  ui.Element
+	stateSig *ui.Signal[transcriptContentEndState]
+}
+
+func newTranscriptContentBottomTracker() *transcriptContentBottomTracker {
+	return &transcriptContentBottomTracker{
+		rows:     make(map[string]ui.Element),
+		stateSig: ui.NewSignal(transcriptContentEndState{}),
+	}
+}
+
+func (t *transcriptContentBottomTracker) trackRow(key string, el ui.Element) {
+	t.rows[key] = el
+	ui.OnCleanup(func() {
+		if t.rows[key] == el {
+			delete(t.rows, key)
+		}
+	})
+}
+
+func (t *transcriptContentBottomTracker) trackSlack(el ui.Element) {
+	t.slackEl = el
+	ui.OnCleanup(func() {
+		if t.slackEl == el {
+			t.slackEl = ui.Element{}
+		}
+	})
+}
+
+func lastRealTranscriptItemIndex(items []state.TranscriptItem) int {
+	for i := len(items) - 1; i >= 0; i-- {
+		if items[i].Kind != state.ItemSlack {
+			return i
+		}
+	}
+	return -1
+}
+
+func (t *transcriptContentBottomTracker) bind(
+	vp *state.TranscriptViewport,
+	listEl *ui.ListElement[state.TranscriptItem, string],
+	scrollSt *ui.ScrollState,
+	snapMemo *ui.Memo[transcriptSnap],
+	listItemsMemo *ui.Memo[[]state.TranscriptItem],
+	readBottomPad func() float32,
+) func() float32 {
+	ui.AfterFrame(func() {
+		slackPx := t.stateSig.Peek().slackPx
+		if t.slackEl.Valid() {
+			slackPx = t.slackEl.Bounds().H
+		} else if ui.Untrack(snapMemo.Get).slack <= 0.5 {
+			slackPx = 0
+		}
+		if !listEl.Valid() {
+			kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{slackPx: slackPx})
+			return
+		}
+		listRect := listEl.Bounds()
+		if listRect.H <= 0.5 {
+			kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{slackPx: slackPx})
+			return
+		}
+		items := ui.Untrack(listItemsMemo.Get)
+		lastRealIdx := lastRealTranscriptItemIndex(items)
+		if lastRealIdx < 0 {
+			kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{slackPx: slackPx})
+			return
+		}
+		if el, ok := t.rows[items[lastRealIdx].Key]; ok && el.Valid() {
+			if r := el.Bounds(); r.W > 0 || r.H > 0 {
+				viewBottom := listRect.Y + listRect.H - ui.Untrack(readBottomPad)
+				below := r.Y + r.H - viewBottom
+				if below < 0.5 {
+					below = 0
+				}
+				kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{
+					tracked: true,
+					belowPx: below,
+					slackPx: slackPx,
+				})
+				return
+			}
+		}
+		_, lastVis := listEl.Visible()
+		kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{
+			unmountedBelow: lastVis <= lastRealIdx,
+			slackPx:        slackPx,
+		})
+	})
+	belowMemo := ui.NewMemo(func() float32 {
+		st := t.stateSig.Get()
+		if st.tracked {
+			return st.belowPx
+		}
+		if st.unmountedBelow {
+			return max(0, scrollSt.MaxY()-scrollSt.Y()-st.slackPx)
+		}
+		return 0
+	})
+	// ui.Watch 挂载期会以初始 0 值同步回调一次；跳过首帧清零避免覆盖切回旧滚动位置时保留的未读红点。
+	first := true
+	ui.Watch(belowMemo.Get, func(v, _ float32) {
+		isFirst := first
+		first = false
+		if vp != nil {
+			vp.ContentBelowView = v
+			if !isFirst && !ui.Untrack(snapMemo.Get).hasLater && (ui.Untrack(listEl.AtEnd) || v <= 8) {
+				vp.UnreadWhileAway = 0
+			}
+		}
+	})
+	return belowMemo.Get
+}
+
 // buildTranscriptEdgeFades 用 GPU 渐变代替整层遮罩；输入框下方补实底避免消息从圆角底缝漏出，
-// 且仅在滚离底部（away）时开启底部渐隐，避免停留在底端时腰斩状态行与工具胶囊。
+// 且仅在真实内容掉出底边时开启底部渐隐，避免停留在底端或托底留白期腰斩状态行与工具胶囊。
 func buildTranscriptEdgeFades(
 	keyPrefix string,
 	vp *state.TranscriptViewport,
 	list *ui.ListElement[state.TranscriptItem, string],
 	scroll *ui.ScrollState,
+	readContentBelow func() float32,
 	floating bool,
 	dock *ui.Signal[float32],
 ) {
@@ -245,7 +278,7 @@ func buildTranscriptEdgeFades(
 
 	type bottomEdge struct{ fade, solid float32 }
 	bottom := ui.NewMemo(func() bottomEdge {
-		distance := max(0, scroll.MaxY()-scroll.Y())
+		distance := max(0, readContentBelow())
 		suppressAway := vp != nil && (vp.TurnAnchor.Gliding || vp.TurnAnchor.PendingScroll)
 		away := !list.AtEnd() && distance > 1 && !suppressAway
 		var edge bottomEdge
@@ -564,4 +597,46 @@ func watchTranscriptRevealSettle(
 			})
 		}
 	})
+}
+
+type followAnimCtrl struct {
+	arm  func(running bool)
+	sync func(running bool, an ui.Animation)
+}
+
+// newFollowAnimCtrl 按会话活跃态门控 ui.List.FollowAnimation：
+// 因为静态历史会话挂载首帧若无条件启用 180ms 弹簧，任何异步补齐的高度变化都会被演成假入场滑行，
+// 所以仅在运行中或流式显影未收敛时向 listEl 挂载跟底弹簧。
+func newFollowAnimCtrl(
+	view *state.SessionView,
+	listEl *ui.ListElement[state.TranscriptItem, string],
+	scrollSt *ui.ScrollState,
+	lastReplyRevealed *ui.Signal[bool],
+	readRed func() bool,
+) followAnimCtrl {
+	var lastFollow *ui.Animation
+	allowed := func(running bool) bool {
+		return running || (view != nil && view.Cancel != nil) || (lastReplyRevealed != nil && !lastReplyRevealed.Peek())
+	}
+	apply := func(an ui.Animation) {
+		if ui.Untrack(scrollSt.MaxY)-ui.Untrack(scrollSt.Y) > 0.5 && !shouldEscalateFollowAnim(lastFollow, an) {
+			return
+		}
+		if lastFollow == nil || kit.ShouldUpdateFollowAnim(true, *lastFollow, an) {
+			listEl.FollowAnimation(an)
+			lastFollow = &an
+		}
+	}
+	return followAnimCtrl{
+		arm: func(running bool) {
+			if lastFollow == nil && !ui.Untrack(readRed) && allowed(running) {
+				apply(ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}})
+			}
+		},
+		sync: func(running bool, an ui.Animation) {
+			if allowed(running) {
+				apply(an)
+			}
+		},
+	}
 }

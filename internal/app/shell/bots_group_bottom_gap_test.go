@@ -15,7 +15,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
@@ -36,7 +35,7 @@ func openScriptedBotsGroup(t *testing.T, groupName string) (h *harness, m locale
 		}
 		return false
 	})
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 	active, ok := h.app.ActiveModel()
 	if !ok {

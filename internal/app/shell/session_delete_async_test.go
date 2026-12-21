@@ -14,11 +14,11 @@ import (
 
 	"plume/internal/app/shell/pluginui"
 	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/workspace/project"
 )
 
@@ -51,7 +51,7 @@ func TestOpenSessionDeleteConfirmNonBlockingAndBackfillsRisk(t *testing.T) {
 	proj := project.Project{ID: "proj-del-async", Name: "DeleteAsyncRepo", Path: repo}
 	h.app.Projects = []project.Project{proj}
 	h.app.Prefs.SelectedProjectID = proj.ID
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return &captureReplyModel{} }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return &captureReplyModel{} }
 	h.app.worktreeCoord.SetPickForProject(proj.ID, true)
 	h.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer)
 	h.settle()

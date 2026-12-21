@@ -11,15 +11,16 @@ import (
 
 // CallerIdentity 描述发起 capability.request 的外部插件实时身份与清单权限范围。
 type CallerIdentity struct {
-	PluginID      string
-	Generation    string
-	InstanceGen   uint64
-	Origin        string
-	DirPath       string
-	Capabilities  []pluginapi.CapabilityGrant
-	Observe       pluginapi.StewardObserveScope
-	Manage        pluginapi.StewardManageScope
-	StewardActive bool
+	PluginID           string
+	Generation         string
+	InstanceGen        uint64
+	Origin             string
+	DirPath            string
+	Capabilities       []pluginapi.CapabilityGrant
+	Observe            pluginapi.StewardObserveScope
+	Manage             pluginapi.StewardManageScope
+	StewardActive      bool
+	ExternalMCPGranted bool
 }
 
 type instanceGenCtxKey struct{}

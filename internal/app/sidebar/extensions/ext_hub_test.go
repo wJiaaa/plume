@@ -433,15 +433,6 @@ func TestConnectorsTabPinnedPerSessionToolsOAuthAndAddDialog(t *testing.T) {
 
 	host := HubHost{
 		WorkspaceContextHost: WorkspaceContextHost{Reduced: true},
-		PluginsOpsHost: PluginsOpsHost{
-			Magpie: stateext.MagpieSummary{
-				Connected:                true,
-				RootDir:                  "/example/.plume/magpie",
-				SkillCount:               4,
-				GlobalInstructionPresent: true,
-				MCPServerCount:           2,
-			},
-		},
 		MCPConnectorsHost: MCPConnectorsHost{
 			Connectors: func() []stateext.ConnectorItem { return connectors },
 			OnTogglePinned: func(id string, pinned bool) error {
@@ -484,12 +475,7 @@ func TestConnectorsTabPinnedPerSessionToolsOAuthAndAddDialog(t *testing.T) {
 
 	tester.Frame()
 
-	// 1. 验证 Magpie 资源库摘要卡片展示。
-	if _, ok := tester.Find("Magpie 资源库接管"); !ok {
-		t.Fatal("应展示 Magpie 资源库接管卡片")
-	}
-
-	// 2. 点击「常驻」与「每会话独立」开关。
+	// 1. 点击「常驻」与「每会话独立」开关。
 	if err := tester.Click("常驻"); err != nil {
 		t.Fatalf("点击常驻开关失败：%v", err)
 	}

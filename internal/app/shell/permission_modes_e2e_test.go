@@ -12,10 +12,8 @@ import (
 	"testing"
 
 	chattools "plume/internal/app/chat/tools"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -31,7 +29,7 @@ type modeChat struct {
 func openModeChat(t *testing.T, mode agent.PermissionMode) *modeChat {
 	t.Helper()
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.PermissionMode = string(mode)
 	s := seedTestSession(t, h, "权限档位", nil)
 	dir := t.TempDir()
@@ -51,7 +49,7 @@ func openModeChat(t *testing.T, mode agent.PermissionMode) *modeChat {
 func (c *modeChat) run(cmd string) *state.ToolCallEntry {
 	c.t.Helper()
 	h := c.h
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return &approvalTestModel{command: cmd, reply: groupReply}
 	}
 	h.app.turns.StartTurn(h.app.CurrentView(), "跑一下", nil, false, h.app.Models[0])
@@ -183,7 +181,7 @@ func switchToFullAccess(t *testing.T, h *harness, from string) {
 func TestMainChatSwitchToFullAccessMidTurn(t *testing.T) {
 	c := openModeChat(t, agent.PermissionAsk)
 	h, m := c.h, locales.In("zh-Hans")
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return &approvalTestModel{command: "echo hi && printf ok > first.txt", more: []string{"printf ok > second.txt"}, reply: groupReply}
 	}
 	h.app.turns.StartTurn(h.app.CurrentView(), "跑两条", nil, false, h.app.Models[0])

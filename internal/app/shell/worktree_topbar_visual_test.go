@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"slices"
 	"strings"
 	"testing"
@@ -75,7 +74,7 @@ func TestWorktreeTopbarVisualParity(t *testing.T) {
 	repo := initTopbarTestRepo(t)
 
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	_ = attachContractPluginsForCollabE2E(t, h)
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
 	h.tester.SetDark(false)

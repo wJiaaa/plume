@@ -46,6 +46,7 @@ type Runtime struct {
 	svcRouter    *services.Router
 	hostServices HostServices
 	dynamicMCP   map[string]map[string]dynamicMCPEntry
+	externalMCP  map[string]externalMCPEntry
 	cmdHub       *extproviders.CommandHub
 	mentionHub   *extproviders.MentionHub
 	agentReg     *extproviders.AgentRegistry
@@ -108,13 +109,19 @@ type Runtime struct {
 	suppressHostCatalog    int32
 	suppressedCatalogDirty bool
 
-	catalogVersion    atomic.Uint64
-	stateSyncSeq      atomic.Uint64
-	hookSeq           atomic.Uint64
-	hookOnce          sync.Once
-	hookCh            chan pluginapi.HookEvent
-	managedNodeActive bool
-	nodePrewarming    atomic.Bool
+	catalogVersion     atomic.Uint64
+	stateSyncSeq       atomic.Uint64
+	hookSeq            atomic.Uint64
+	hookOnce           sync.Once
+	hookCh             chan pluginapi.HookEvent
+	managedNodeActive  bool
+	nodePrewarming     atomic.Bool
+	initialRefreshDone atomic.Bool
+}
+
+// InitialRefreshDone 报告外部插件冷启动首轮扫描是否已完成，供宿主避免过早覆写已持久化的插件默认模型。
+func (rt *Runtime) InitialRefreshDone() bool {
+	return rt != nil && rt.initialRefreshDone.Load()
 }
 
 // DefaultPluginRoots 按固定优先级（PLUME_PLUGIN_PATHS > <DataDir>/local-plugins > <DataDir>/plugins）
@@ -457,6 +464,7 @@ func (rt *Runtime) RefreshAndSync(ctx context.Context) error {
 		return err
 	}
 	rt.SyncAgentTools()
+	rt.initialRefreshDone.Store(true)
 	return nil
 }
 
@@ -466,6 +474,10 @@ func (rt *Runtime) StartAsync(ctx context.Context) {
 		return
 	}
 	go func() {
+		defer func() {
+			rt.initialRefreshDone.Store(true)
+			rt.notifyProvidersChanged("")
+		}()
 		if err := rt.withHostCatalogSuppressed(true, func() error {
 			_, err := rt.host.Refresh(ctx)
 			return err

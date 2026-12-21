@@ -123,7 +123,7 @@ func (s *Store) Load() ([]llm.ProviderConfig, error) {
 
 func isReservedOwnProviderID(id string) bool {
 	switch strings.ToLower(strings.TrimSpace(id)) {
-	case ChatGPTProviderID, "magpie":
+	case ChatGPTProviderID, MagpieProviderID:
 		return true
 	default:
 		return false

@@ -2,6 +2,7 @@
 package workflow
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -44,15 +45,49 @@ type DeliveryEntry struct {
 	RowHandles         map[string]*ui.Element
 }
 
-// DeliveryCache 按 sessionID:turnSeq 缓存文件交付卡状态。
+// PrewarmedDelivery 保存会话加载或回合结算阶段后台预热完成的交付摘要，供交付卡首帧直接命中。
+type PrewarmedDelivery struct {
+	SessionID  string
+	ContentKey string
+	Signature  string
+	Summary    filechanges.Summary
+}
+
+// DeliverySignature 基于变更引用生成稳定的内容键（不含 Revision）与含修订号签名。
+// 无任何变更引用时返回空串，确保与交付卡缓存校验规则完全一致。
+func DeliverySignature(sessionID, cwd string, rev int, refs []*llm.FileChangeRef) (contentKey, sig string) {
+	if len(refs) == 0 {
+		return "", ""
+	}
+	parts := make([]string, 0, len(refs)*2)
+	for _, r := range refs {
+		if r == nil {
+			continue
+		}
+		parts = append(parts, strings.Join(r.IDs, "+"), r.Warning)
+	}
+	if len(parts) == 0 {
+		return "", ""
+	}
+	refsKey := strings.Join(parts, "|")
+	contentKey = sessionID + "|" + cwd + "|" + refsKey
+	sig = fmt.Sprintf("%s|%s|r%d:%s", sessionID, cwd, rev, refsKey)
+	return contentKey, sig
+}
+
+// DeliveryCache 按 sessionID:turnSeq 缓存文件交付卡状态，并按稳定内容键缓存后台预热摘要。
 type DeliveryCache struct {
-	Entries  map[string]*DeliveryEntry
-	Revision int
+	Entries   map[string]*DeliveryEntry
+	Prewarmed map[string]*PrewarmedDelivery
+	Revision  int
 }
 
 // NewDeliveryCache 创建交付卡缓存。
 func NewDeliveryCache() *DeliveryCache {
-	return &DeliveryCache{Entries: map[string]*DeliveryEntry{}}
+	return &DeliveryCache{
+		Entries:   map[string]*DeliveryEntry{},
+		Prewarmed: map[string]*PrewarmedDelivery{},
+	}
 }
 
 // Entry 返回或创建指定回合键的交付卡状态条目。
@@ -68,14 +103,60 @@ func (c *DeliveryCache) Entry(key string) *DeliveryEntry {
 	return e
 }
 
-// CleanupSession 清除指定会话的交付卡缓存，防止会话关闭/删除后长期堆积。
+// StorePrewarmed 写入按稳定内容键索引的预热交付摘要，并驱逐同会话旧轮次的过期预热条目。
+func (c *DeliveryCache) StorePrewarmed(sessionID, contentKey, sig string, sum filechanges.Summary) {
+	if c == nil || contentKey == "" {
+		return
+	}
+	if c.Prewarmed == nil {
+		c.Prewarmed = map[string]*PrewarmedDelivery{}
+	}
+	// 因为每个会话仅最末已结算回合会挂出交付卡，所以覆盖时同步清理同会话旧轮次预热缓存，防止跨轮累积。
+	if sessionID != "" {
+		for k, p := range c.Prewarmed {
+			if k != contentKey && p != nil && p.SessionID == sessionID {
+				delete(c.Prewarmed, k)
+			}
+		}
+	}
+	c.Prewarmed[contentKey] = &PrewarmedDelivery{
+		SessionID:  sessionID,
+		ContentKey: contentKey,
+		Signature:  sig,
+		Summary:    sum,
+	}
+}
+
+// LookupPrewarmed 非破坏式查询指定内容键的预热交付摘要，兼容双分屏与独立副窗同会话挂载。
+func (c *DeliveryCache) LookupPrewarmed(contentKey string) (*PrewarmedDelivery, bool) {
+	if c == nil || contentKey == "" || len(c.Prewarmed) == 0 {
+		return nil, false
+	}
+	p, ok := c.Prewarmed[contentKey]
+	return p, ok && p != nil
+}
+
+// HasFreshPrewarmed 报告指定内容键的预热摘要是否已匹配最新修订签名。
+func (c *DeliveryCache) HasFreshPrewarmed(contentKey, sig string) bool {
+	p, ok := c.LookupPrewarmed(contentKey)
+	return ok && sig != "" && p.Signature == sig
+}
+
+// CleanupSession 清除指定会话的交付卡缓存与预热摘要，防止会话关闭/删除后长期堆积。
 func (c *DeliveryCache) CleanupSession(sessionID, uiKey string) {
-	if c == nil || len(c.Entries) == 0 {
+	if c == nil {
 		return
 	}
 	for k, e := range c.Entries {
 		if (sessionID != "" && e.SessionID == sessionID) || (uiKey != "" && strings.HasPrefix(k, uiKey+":")) {
 			delete(c.Entries, k)
+		}
+	}
+	if sessionID != "" {
+		for k, p := range c.Prewarmed {
+			if p != nil && p.SessionID == sessionID {
+				delete(c.Prewarmed, k)
+			}
 		}
 	}
 }

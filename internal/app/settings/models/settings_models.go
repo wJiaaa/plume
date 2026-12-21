@@ -21,9 +21,8 @@ import (
 )
 
 type detailPaneKey struct {
-	id        string
-	connected bool
-	hasAny    bool
+	id     string
+	hasAny bool
 }
 
 func (a *view) resolveSelectedProvider() ([]llm.ProviderConfig, *llm.ProviderConfig) {
@@ -269,17 +268,12 @@ func (a *view) buildProviderDetailPane(m locales.Messages) {
 				return detailPaneKey{}
 			}
 			return detailPaneKey{
-				id:        selected.ID,
-				connected: selected.ID == setproviders.MagpieVirtualProviderID && a.app.Gateway.Connected,
-				hasAny:    true,
+				id:     selected.ID,
+				hasAny: true,
 			}
 		}, func(k detailPaneKey) {
 			if !k.hasAny {
 				a.buildEmptyProvidersPane(m)
-				return
-			}
-			if k.id == setproviders.MagpieVirtualProviderID {
-				a.buildMagpieManagedEditor(m)
 				return
 			}
 			a.buildProviderEditor(k.id, m)

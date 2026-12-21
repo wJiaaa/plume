@@ -86,8 +86,11 @@ var V2_5Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 5}
 // V2_6Range 是 Plume v2.6 协议版本区间 [2.0, 2.6]（向后兼容 v2.0 至 v2.5 插件，新增 observe="owned" 归属观察与 owned 会话作用域）。
 var V2_6Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 6}
 
+// V2_7Range 是 Plume v2.7 协议版本区间 [2.0, 2.7]（向后兼容 v2.0 至 v2.6 插件，新增全局默认模型读写与受控外部 MCP 托管）。
+var V2_7Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 7}
+
 // HostAPIRange 是当前宿主支持的 v2 API 版本区间。
-var HostAPIRange = V2_6Range
+var HostAPIRange = V2_7Range
 
 // Version 表示协商后的主次协议版本。
 type Version struct {
@@ -244,52 +247,54 @@ type Capability string
 
 // CapToolsList 等常量定义插件在清单中声明并经宿主鉴权的全部能力位枚举。
 const (
-	CapToolsList          Capability = "tools.list"
-	CapToolsSync          Capability = "tools.sync"
-	CapApprovalRequest    Capability = "approval.request"
-	CapApprovalAskLayer   Capability = "approval.ask_layer"
-	CapHumanRequest       Capability = "human.request"
-	CapWorkspaceRead      Capability = "workspace.read"
-	CapWorkspaceWrite     Capability = "workspace.write"
-	CapWorkspaceFileLock  Capability = "workspace.file_read_lock"
-	CapWorkspaceFileWrite Capability = "workspace.file_commit"
-	CapWorkspaceGit       Capability = "workspace.git"
-	CapScratchWrite       Capability = "scratch.write"
-	CapArtifactSpill      Capability = "artifact.spill"
-	CapChangesInclude     Capability = "changes.include"
-	CapChangesManage      Capability = "changes.manage"
-	CapProcessExec        Capability = "process.exec"
-	CapProcessEscalate    Capability = "process.escalate"
-	CapProcessStdio       Capability = "process.stdio"
-	CapBgJobsTrack        Capability = "bgjobs.track"
-	CapWakeupsSchedule    Capability = "wakeups.schedule"
-	CapDeliverySend       Capability = "delivery.send"
-	CapParentEnqueue      Capability = "parent.enqueue"
-	CapSettingsRead       Capability = "settings.read"
-	CapSettingsWrite      Capability = "settings.write"
-	CapStoreRead          Capability = "store.read"
-	CapStoreWrite         Capability = "store.write"
-	CapSessionStoreRead   Capability = "session_store.read"
-	CapSessionStoreWrite  Capability = "session_store.write"
-	CapSecretsSeal        Capability = "secrets.seal"
-	CapSecretsUnseal      Capability = "secrets.unseal"
-	CapSessionsRead       Capability = "sessions.read"
-	CapSessionsWrite      Capability = "sessions.write"
-	CapSessionsSubsession Capability = "sessions.subsession"
-	CapSessionObserveAll  Capability = "session.observe.all"
-	CapSessionManage      Capability = "session.manage"
-	CapModelComplete      Capability = "model.complete"
-	CapModelImage         Capability = "model.image"
-	CapUsageScan          Capability = "usage.scan"
-	CapMediaRW            Capability = "media.rw"
-	CapResourcesRegister  Capability = "resources.register"
-	CapNetFetch           Capability = "net.fetch"
-	CapSystemTrash        Capability = "system.trash"
-	CapUIPublish          Capability = "ui.publish"
-	CapUIHostAction       Capability = "ui.host_action"
-	CapEngineList         Capability = "engine.list"
-	CapAppearanceRead     Capability = "appearance.read"
-	CapAppearanceWrite    Capability = "appearance.write"
+	CapToolsList            Capability = "tools.list"
+	CapToolsSync            Capability = "tools.sync"
+	CapApprovalRequest      Capability = "approval.request"
+	CapApprovalAskLayer     Capability = "approval.ask_layer"
+	CapHumanRequest         Capability = "human.request"
+	CapWorkspaceRead        Capability = "workspace.read"
+	CapWorkspaceWrite       Capability = "workspace.write"
+	CapWorkspaceFileLock    Capability = "workspace.file_read_lock"
+	CapWorkspaceFileWrite   Capability = "workspace.file_commit"
+	CapWorkspaceGit         Capability = "workspace.git"
+	CapScratchWrite         Capability = "scratch.write"
+	CapArtifactSpill        Capability = "artifact.spill"
+	CapChangesInclude       Capability = "changes.include"
+	CapChangesManage        Capability = "changes.manage"
+	CapProcessExec          Capability = "process.exec"
+	CapProcessEscalate      Capability = "process.escalate"
+	CapProcessStdio         Capability = "process.stdio"
+	CapBgJobsTrack          Capability = "bgjobs.track"
+	CapWakeupsSchedule      Capability = "wakeups.schedule"
+	CapDeliverySend         Capability = "delivery.send"
+	CapParentEnqueue        Capability = "parent.enqueue"
+	CapSettingsRead         Capability = "settings.read"
+	CapSettingsWrite        Capability = "settings.write"
+	CapStoreRead            Capability = "store.read"
+	CapStoreWrite           Capability = "store.write"
+	CapSessionStoreRead     Capability = "session_store.read"
+	CapSessionStoreWrite    Capability = "session_store.write"
+	CapSecretsSeal          Capability = "secrets.seal"
+	CapSecretsUnseal        Capability = "secrets.unseal"
+	CapSessionsRead         Capability = "sessions.read"
+	CapSessionsWrite        Capability = "sessions.write"
+	CapSessionsSubsession   Capability = "sessions.subsession"
+	CapSessionObserveAll    Capability = "session.observe.all"
+	CapSessionManage        Capability = "session.manage"
+	CapModelComplete        Capability = "model.complete"
+	CapModelImage           Capability = "model.image"
+	CapUsageScan            Capability = "usage.scan"
+	CapMediaRW              Capability = "media.rw"
+	CapResourcesRegister    Capability = "resources.register"
+	CapNetFetch             Capability = "net.fetch"
+	CapSystemTrash          Capability = "system.trash"
+	CapUIPublish            Capability = "ui.publish"
+	CapUIHostAction         Capability = "ui.host_action"
+	CapEngineList           Capability = "engine.list"
+	CapAppearanceRead       Capability = "appearance.read"
+	CapAppearanceWrite      Capability = "appearance.write"
+	CapProviderDefaultModel Capability = "provider.default_model"
+	CapMCPExternalManage    Capability = "mcp.external_manage"
 )
 
 // ValidCapability 报告 c 是否为 v2 支持的受控能力名称。
@@ -307,6 +312,7 @@ func ValidCapability(c Capability) bool {
 		CapMediaRW, CapResourcesRegister, CapNetFetch, CapSystemTrash,
 		CapUIPublish, CapUIHostAction, CapEngineList,
 		CapAppearanceRead, CapAppearanceWrite,
+		CapProviderDefaultModel, CapMCPExternalManage,
 		CapGlobalShortcut, CapScreenCapture, CapScreenPin, CapClipboardWrite, CapFilesExport, CapSSH,
 		CapWebPreview, CapBrowser:
 		return true

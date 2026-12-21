@@ -1,7 +1,6 @@
 package shell
 
 import (
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"testing"
 	"time"
@@ -14,7 +13,7 @@ import (
 // 同一会话从打开历史到实时输出和切换少动效，只在逐字播放时保留时间线。
 func TestReplyPaceLifecycleAndReducedMotion(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	now := time.Now().UnixMilli()
 	s := seedTestSession(t, h, "播放节奏", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "开始"}}, Timestamp: now - 2000},

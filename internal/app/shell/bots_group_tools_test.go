@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
+	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 )
 
 func TestBotsGroupMemberUsesFullToolsInProject(t *testing.T) {
@@ -53,7 +53,7 @@ func TestBotsGroupMemberUsesFullToolsInProject(t *testing.T) {
 		},
 		final: "计划写进 plan.md 了，待办也列好了。\n\n<handoff>\n做了：写计划、列待办\n改了：plan.md、where.txt\n决定：先修登录跳转\n</handoff>",
 	}
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return script }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return script }
 	// 消息里没提项目，群里只有一个工作项目，小猫就在它里面开会话干活。
 	call("bots.group.send", map[string]any{"id": g.ID, "text": "@小猫 把登录的活拆一下，计划写进项目里"}, nil)
 	deadline := time.Now().Add(12 * time.Second)

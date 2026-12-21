@@ -8,7 +8,6 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"testing"
 	"time"
 
@@ -162,7 +161,7 @@ func TestComposerToolbarMinThreeColumn760pxNoOverflow(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.PermissionMode = string(agent.PermissionFull)
 	h.app.Models = []state.ComposerModel{{
 		Id:               "deepseek/deepseek-reasoner-extremely-long",

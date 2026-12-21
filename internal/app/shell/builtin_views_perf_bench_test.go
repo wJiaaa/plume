@@ -16,7 +16,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"runtime"
 	"runtime/debug"
 	"slices"
@@ -770,7 +769,7 @@ func (p *perfPTYConn) Close() error {
 func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	t.Helper()
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.ReduceMotion = "on"
 
 	pluginRT := pluginruntime.NewWithOptions(h.app.DataDir, h.app.RT.Dispatch, func(id string) bool {
@@ -878,7 +877,7 @@ func TestBuiltinViewsPerfT10(t *testing.T) {
 // 场景 1：1,000 项列表连续滚动（高负载 30s×3 轮）。
 func benchScroll1000Items(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = true
 	h.tester.Resize(1440, 900)
 	h.tester.SetLocale("zh-Hans")
@@ -1347,7 +1346,7 @@ func benchGallery1000ThumbsZoom(t *testing.T, cfg perfBenchConfig) perfScenarioR
 // 场景 4：1,000 张工具卡中单卡变更（常规 5–10s ≥ 600 帧 × 3 轮）。
 func benchToolcards1000SingleUpdate(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
 	h.tester.Resize(1440, 900)
 	h.tester.SetLocale("zh-Hans")
@@ -1647,7 +1646,7 @@ func benchPRDiff200FilesLazy(t *testing.T, cfg perfBenchConfig) perfScenarioRepo
 // 场景 6：子对话流式更新（常规 5–10s ≥ 600 帧 × 3 轮）。
 func benchSubsessionStreamingUpdate(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Resize(1240, 760)
 	h.tester.SetLocale("zh-Hans")
 

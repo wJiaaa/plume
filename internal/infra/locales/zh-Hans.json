@@ -118,7 +118,6 @@
   "settingsLaunchAtLoginTitle": "开机时启动",
   "settingsLaunchAtLoginDetail": "登录系统后自动启动 Plume",
   "settingsModelsConnectionTitle": "连接状态",
-  "settingsModelsConnectionDetail": "模型都来自 Magpie 的网关：Magpie 在 Agent 页换了模型或改了网关，Plume 当场跟上",
   "settingsModelsDisconnected": "未连接",
   "settingsModelsConfigError": "读不了网关配置",
   "settingsModelsConnected": "已连接 · {count} 个模型",
@@ -136,8 +135,6 @@
   "settingsModelsCopiedPathToast": "已复制路径",
   "settingsRevealInFinder": "在访达中显示",
   "settingsModelsHowToTitle": "怎么连接",
-  "settingsModelsHowToStep1": "1. 打开 Magpie 的「设置 → 插件」，添加上面这个文件夹。",
-  "settingsModelsHowToStep2": "2. 在 Magpie 的 Agent 页给「Plume (mygo)」选一个模型。",
   "settingsModelsGroupTitle": "模型",
   "settingsModelsCurrentTitle": "当前模型",
   "settingsModelsCurrentDetail": "新对话和输入框默认使用此模型；也可直接在下方列表点击切换",
@@ -151,7 +148,6 @@
       }
     }
   },
-  "settingsModelsMagpieDefaultSuffix": "Magpie 给 Plume 选的",
   "settingsStorageLoading": "读取中…",
   "settingsStorageLoadFailed": "读取存储信息失败：{reason}",
   "@settingsStorageLoadFailed": {
@@ -433,14 +429,6 @@
   "commonDelete": "删除",
   "commonStop": "停止",
   "commonSend": "发送",
-  "errorMagpieSetup": "写不了 Magpie 用的 Agent 插件文件夹：{reason}",
-  "@errorMagpieSetup": {
-    "placeholders": {
-      "reason": {
-        "type": "String"
-      }
-    }
-  },
   "errorPrefsInvalidJSON": "{path} 不是有效的 JSON：{reason}",
   "@errorPrefsInvalidJSON": {
     "placeholders": {
@@ -553,7 +541,6 @@
       }
     }
   },
-  "welcomeSubtitleConnectMagpie": "先在设置 › 模型里把 Plume 接到 Magpie",
   "modelBrandOther": "其他",
   "modelTooltipWithWindow": "{provider} · {name} · {window} 上下文",
   "@modelTooltipWithWindow": {
@@ -1942,7 +1929,7 @@
     }
   },
   "chatContextUsageLabel": "上下文用量",
-  "chatConnectMagpie": "连接 Magpie",
+  "chatConfigureModels": "配置模型",
   "mdContextOpen": "打开",
   "mdContextOpenInFiles": "在文件面板中打开",
   "mdContextOpenDefault": "在默认应用中打开",
@@ -2333,25 +2320,6 @@
   "gitErrEmptyDir": "未指定目录",
   "gitErrEmptyBranch": "分支名不能为空",
   "gitErrEmptyCommitMessage": "提交信息不能为空",
-  "magpieReadFailed": "读不了 {path}：{reason}",
-  "@magpieReadFailed": {
-    "placeholders": {
-      "path": {
-        "type": "String"
-      },
-      "reason": {
-        "type": "String"
-      }
-    }
-  },
-  "magpieInvalidJSON": "{path} 不是有效的 JSON",
-  "@magpieInvalidJSON": {
-    "placeholders": {
-      "path": {
-        "type": "String"
-      }
-    }
-  },
   "projectErrReadList": "读项目列表失败：{reason}",
   "@projectErrReadList": {
     "placeholders": {
@@ -3333,7 +3301,6 @@
       }
     }
   },
-  "settingsModelsMagpieDefaultBadge": "Magpie 默认",
   "modelSettingsAddProvider": "添加供应商",
   "modelSettingsNoProviders": "还没有配置模型供应商",
   "modelSettingsNoProvidersHint": "添加 OpenAI、Anthropic 或任意兼容网关的 Base URL 与 API Key 即可开始对话",
@@ -3466,9 +3433,7 @@
   "modelCapImages": "视觉输入",
   "modelCapImageOutput": "图像生成",
   "modelCapTools": "工具调用",
-  "providerReadOnlyHint": "连接由插件托管，地址与协议已锁定。",
   "providerClearKey": "清除已保存密钥",
-  "providerMagpieDisconnect": "断开 Magpie",
   "providerLegacyImport": "从旧版 Plume（~/.plume）导入…",
   "providerLegacyImportDone": "已从旧版导入 {count} 个供应商（重加密迁移 {keys} 个密钥）",
   "@providerLegacyImportDone": {
@@ -8221,7 +8186,6 @@
   "extConnectorOAuthLogout": "退出登录",
   "extConnectorDeleteTitle": "删除 MCP 连接器？",
   "extConnectorDeleteDesc": "将从配置中移除该连接器并断开其当前连接，操作不可撤销。",
-  "extMagpieTitle": "Magpie 资源库接管",
   "extPluginsPhaseTitle": "v2 插件运行时（Node / Native 双轨）",
   "extPluginsPhaseDetail": "支持从市场安装、让 Agent 生成或从本地目录上传 v2 插件，经清单与完整性校验后以独立子进程运行。",
   "extPluginsSavedTitle": "配置文件已保留的 plugins 段条目",
@@ -8366,7 +8330,6 @@
       }
     }
   },
-  "extScopeSkillMagpie": "Magpie 只读",
   "extScopeSkillPlugin": "插件合集",
   "envRegSectionQuickPanels": "快捷入口",
   "envRegSectionScripts": "项目脚本",
@@ -8697,6 +8660,34 @@
     }
   },
   "extStewardErrHostUnavailable": "当前宿主尚未接入插件代管运行时",
+  "extExternalMCPSectionTitle": "托管外部 MCP 服务",
+  "extExternalMCPStatusOff": "未授权",
+  "extExternalMCPStatusOn": "已授权",
+  "extExternalMCPSecurityNotice": "安全边界：开启后允许该插件将外部应用管理的 MCP 服务批量同步到连接器列表（仅可查看与重连，在源应用中管理）；关闭或卸载插件后立即撤回。",
+  "extExternalMCPInstallFirstHint": "请先安装并启用该插件后再开启外部 MCP 托管授权。",
+  "extExternalMCPStartLabel": "开启外部 MCP 托管",
+  "extExternalMCPStopLabel": "撤回外部 MCP 托管",
+  "extExternalMCPRevokedNotice": "已撤回外部 MCP 托管授权。",
+  "extExternalMCPConfirmAria": "确认开启外部 MCP 托管授权",
+  "extExternalMCPConfirmTitle": "允许「{name}」托管外部 MCP 服务？",
+  "@extExternalMCPConfirmTitle": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extExternalMCPConfirmDetail": "授权后该插件可将其外部配置文件中的本地命令或远程 MCP 服务批量登记到 Plume 的连接器池。\n• 仅对你信任且需要同步外部 MCP 资源的插件开启\n• 随时可在此关闭或停用插件，立即撤回所有已登记连接器",
+  "extExternalMCPConfirmOk": "确认授权",
+  "extExternalMCPGrantedNotice": "已授权「{name}」托管外部 MCP 服务。",
+  "@extExternalMCPGrantedNotice": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extExternalMCPErrHostUnavailable": "当前宿主尚未接入插件运行时",
   "extMarketTryPromptsTitle": "试试这样问",
   "extMarketLoadingReadme": "正在加载详细介绍…",
   "extMarketReadmeError": "读取 README 失败：{reason}",
@@ -10243,5 +10234,7 @@
   "botsNoticeProjectDecline": "不用",
   "@botsGroupProjectHint": {
     "description": "项目目录下拉下面的说明"
-  }
+  },
+  "sideChatRequiresActiveSession": "请先发送消息建立对话后再使用侧边聊天",
+  "subagentsRequiresActiveSession": "请先发送消息建立对话后再使用子 Agent"
 }

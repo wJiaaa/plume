@@ -19,7 +19,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/infra/locales"
 )
 
@@ -42,8 +41,8 @@ func TestBotsGroupChatRendersLikeMainChat(t *testing.T) {
 		}
 		return false
 	})
-	// 成员会话经测试网关取模型，h.app.NewModel 再把它换成脚本模型。
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	// 成员会话经测试供应商取模型，h.app.NewProviderModel 再把它换成脚本模型。
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 	active, ok := h.app.ActiveModel()
 	if !ok {

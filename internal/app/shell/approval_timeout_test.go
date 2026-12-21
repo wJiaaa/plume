@@ -3,7 +3,6 @@ package shell
 import (
 	"context"
 	"encoding/json"
-	setproviders "plume/internal/app/settings/providers"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -15,7 +14,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -76,7 +74,7 @@ func lastToolFailed(history []llm.Message) bool {
 
 func TestApprovalTimeoutAutoDeniesAndPrioritizesNotifications(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.PermissionMode = string(agent.PermissionAsk)
 
 	s1 := seedTestSession(t, h, "待批准会话", nil)
@@ -134,7 +132,7 @@ func TestApprovalTimeoutAutoDeniesAndPrioritizesNotifications(t *testing.T) {
 	// 2. 验证真实 approver 计时器超时自动拒绝并清空待审批列表。
 	h.app.turns.ApprovalTimeout = 60 * time.Millisecond
 
-	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model { return &approvalTestModel{} }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return &approvalTestModel{} }
 	h.app.sessions.OpenSession(s1.ID)
 	h.settle()
 	view := h.app.CurrentView()

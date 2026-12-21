@@ -330,6 +330,47 @@ func (h *Host) NotifyProviderChanged(_ context.Context, reason string) error {
 	return h.peer.sendNotify(pluginapi.OpProviderChanged, raw, false)
 }
 
+// DefaultModel 经 provider.default_model/get 查询宿主当前全局默认模型引用（如 "provider/model"）。
+func (h *Host) DefaultModel(ctx context.Context) (string, error) {
+	var resp pluginapi.ProviderDefaultModelPayload
+	err := h.callCapabilityJSON(ctx, pluginapi.CapProviderDefaultModel, pluginapi.ProviderDefaultModelActionGet, "", "", nil, &resp)
+	return resp.ModelID, err
+}
+
+// SetDefaultModel 经 provider.default_model/set 请求宿主切换全局默认模型。
+func (h *Host) SetDefaultModel(ctx context.Context, modelID string) error {
+	return h.callCapabilityJSON(
+		ctx,
+		pluginapi.CapProviderDefaultModel,
+		pluginapi.ProviderDefaultModelActionSet,
+		"",
+		"",
+		pluginapi.ProviderDefaultModelPayload{ModelID: modelID},
+		nil,
+	)
+}
+
+// SyncExternalMCPServers 经 plume.mcp 服务 sync 方法批量同步强类型外部只读托管 MCP 服务器列表。
+// 传入空切片可清空该插件已托管的连接器；若外部源不可读，调用方应跳过调用以保留宿主既有快照与 OAuth 令牌。
+func (h *Host) SyncExternalMCPServers(ctx context.Context, sourceLabel string, servers []pluginapi.MCPServerSpec) error {
+	if servers == nil {
+		servers = []pluginapi.MCPServerSpec{}
+	}
+	raw, err := json.Marshal(pluginapi.MCPSyncRequest{
+		SourceLabel: sourceLabel,
+		Servers:     servers,
+	})
+	if err != nil {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode external mcp sync request")
+	}
+	_, err = h.CallService(ctx, pluginapi.ServiceCallRequest{
+		Service: pluginapi.MCPServiceName,
+		Method:  pluginapi.MCPServiceMethodSync,
+		Payload: raw,
+	})
+	return err
+}
+
 // CallService 经 service.call 调用另一插件暴露的命名服务。
 func (h *Host) CallService(ctx context.Context, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error) {
 	if h == nil || h.peer == nil {

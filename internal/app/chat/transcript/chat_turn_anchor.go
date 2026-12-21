@@ -331,6 +331,7 @@ func buildAnchoredTurnRow(
 	anchoredMsgID *int,
 	anchoredRowH, anchoredContentH *float32,
 	bumpWindow func(),
+	trackInner func(ui.Element),
 	renderContentRow func(state.TranscriptItem),
 ) {
 	boundID := vp.TurnAnchor.MsgID
@@ -361,6 +362,9 @@ func buildAnchoredTurnRow(
 	})
 	outer.Children(func() {
 		inner := ui.Column().Style(s.Width(s.Fill))
+		if trackInner != nil {
+			trackInner(inner)
+		}
 		innerSz := inner.Size()
 		firstInner := true
 		ui.Watch(func() float32 { return innerSz.Get().Height }, func(h, _ float32) {

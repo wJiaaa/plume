@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"sync"
 	"testing"
 	"time"
@@ -36,7 +35,7 @@ import (
 
 func TestAppPluginSurfaceProjectionAndAboutBrandLogo(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 
 	// 1. 空快照时不渲染插件停靠区，不影响原有主界面。
@@ -108,7 +107,7 @@ func TestAppPluginSurfaceProjectionAndAboutBrandLogo(t *testing.T) {
 
 func TestStewardBannerAndForbidAlwaysAllowInApprovalCard(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 
 	stopped := false
@@ -485,7 +484,7 @@ func TestExternalPluginDisablePersistsAcrossRestart(t *testing.T) {
 
 func TestLayeredModalOcclusionForPluginUI(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{
 		SessionIDFn: h.app.RT.CurrentSessionID,
 	})

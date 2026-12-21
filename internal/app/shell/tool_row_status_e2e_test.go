@@ -19,7 +19,6 @@ import (
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 )
@@ -44,7 +43,7 @@ func TestMainChatToolRowWaitsThenChecks(t *testing.T) {
 			}
 			// 批准后要真的跑成功才会换对勾；测试环境的沙箱不让往临时项目里写，命令只把输出丢掉。
 			const cmd = "sleep 1 && printf ok > /dev/null"
-			h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+			h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 				return &approvalTestModel{command: cmd, reply: groupReply}
 			}
 			h.app.turns.StartTurn(h.app.CurrentView(), "跑一下", nil, false, h.app.Models[0])

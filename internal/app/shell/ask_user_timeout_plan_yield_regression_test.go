@@ -11,7 +11,6 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"testing"
 	"time"
@@ -34,7 +33,7 @@ func TestAskUserFiveMinuteTimeoutAndRecommendedFallback(t *testing.T) {
 	}
 
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)
@@ -125,7 +124,7 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
 			h.tester.Resize(tc.w, tc.h)
-			setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 			sess, err := h.app.RT.Data.Store.Create(context.Background())
 			if err != nil {
 				t.Fatalf("create session: %v", err)
@@ -269,7 +268,7 @@ func TestAskUserDockedPlanYieldsAndTopBoundsStayVisible(t *testing.T) {
 func TestNonChatPageShowsPendingAskUserBannerAndJumps(t *testing.T) {
 	h := newHarness(t)
 	h.tester.Resize(1080, 680)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	sess, err := h.app.RT.Data.Store.Create(context.Background())
 	if err != nil {
 		t.Fatalf("create session: %v", err)

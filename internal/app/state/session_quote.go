@@ -35,7 +35,7 @@ func (vp *TranscriptViewport) RecordUnreadIfAway() {
 		return
 	}
 	atEnd := vp.ListEl != nil && vp.ListEl.AtEnd()
-	if vp.Window.HasLater(vp.WindowTotalTurns) || (!atEnd && kit.ScrollMaxY(vp.ScrollState)-kit.ScrollY(vp.ScrollState) > 8) {
+	if vp.Window.HasLater(vp.WindowTotalTurns) || (!atEnd && vp.ContentBelowView > 8) {
 		vp.UnreadWhileAway++
 	}
 }
@@ -51,7 +51,7 @@ func (vp *TranscriptViewport) ResetToLatest() {
 		vp.Window.Size = 0
 	}
 	vp.PendingJumpMsgID, vp.PendingAnchorKey, vp.PendingScrollToEnd = 0, "", true
-	vp.Returning, vp.UnreadWhileAway, vp.Slack = false, 0, 0
+	vp.Returning, vp.UnreadWhileAway, vp.Slack, vp.ContentBelowView = false, 0, 0, 0
 	vp.HoldUntil, vp.SlackHoldUntil = time.Time{}, time.Time{}
 	vp.ClearTurnAnchor()
 	if vp.ListEl != nil {

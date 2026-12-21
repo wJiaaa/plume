@@ -53,6 +53,38 @@ func TestPluginPrefsDefaultsAndRoundTrip(t *testing.T) {
 	}
 }
 
+func TestPluginExternalMCPGrantedRoundTrip(t *testing.T) {
+	p := DefaultPreferences()
+	if p.PluginExternalMCPGranted("com.plumeai.magpie") {
+		t.Fatal("unset plugin must default ExternalMCPGranted to false")
+	}
+	p.SetPluginExternalMCPGranted("com.plumeai.magpie", true)
+	if !p.PluginExternalMCPGranted("com.plumeai.magpie") {
+		t.Fatal("expected ExternalMCPGranted=true after grant")
+	}
+
+	raw, err := json.Marshal(p)
+	if err != nil {
+		t.Fatalf("marshal preferences failed: %v", err)
+	}
+	dir := t.TempDir()
+	if err := WritePreferences(dir, raw); err != nil {
+		t.Fatalf("WritePreferences failed: %v", err)
+	}
+	loaded, err := LoadPreferences(dir)
+	if err != nil {
+		t.Fatalf("LoadPreferences failed: %v", err)
+	}
+	if !loaded.PluginExternalMCPGranted("com.plumeai.magpie") {
+		t.Fatal("round-trip lost ExternalMCPGranted=true")
+	}
+
+	loaded.SetPluginExternalMCPGranted("com.plumeai.magpie", false)
+	if loaded.PluginExternalMCPGranted("com.plumeai.magpie") {
+		t.Fatal("expected ExternalMCPGranted=false after revoke")
+	}
+}
+
 func TestResolvedChatSplitRatioClamping(t *testing.T) {
 	cases := []struct {
 		name string

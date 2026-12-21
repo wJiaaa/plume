@@ -23,15 +23,14 @@ type Settings struct {
 
 // SkillManager 负责管理技能偏好文件持久化、实时加载、冲突覆写与安全删除。
 type SkillManager struct {
-	mu             sync.Mutex
-	AppDataDir     string
-	SettingsPath   string
-	ClaudeHome     string
-	HomeDir        string
-	MagpieSkillDir string
-	AllowSymlinks  bool
-	PluginsFn      func() []PluginBundle
-	Trash          TrashFunc
+	mu            sync.Mutex
+	AppDataDir    string
+	SettingsPath  string
+	ClaudeHome    string
+	HomeDir       string
+	AllowSymlinks bool
+	PluginsFn     func() []PluginBundle
+	Trash         TrashFunc
 }
 
 // NewSkillManager 创建绑定到 appDataDir 的技能管理器实例。
@@ -57,7 +56,7 @@ func (m *SkillManager) LoadSettings() (Settings, error) {
 	return m.readSettingsLocked()
 }
 
-// List 加载指定项目（可选）与个人/Magpie/插件的全部技能、诊断、冲突与合集状态。
+// List 加载指定项目（可选）与个人/插件的全部技能、诊断、冲突与合集状态。
 func (m *SkillManager) List(workspaceDir string) (SkillLoadResult, error) {
 	settings, err := m.LoadSettings()
 	if err != nil {
@@ -68,12 +67,11 @@ func (m *SkillManager) List(workspaceDir string) (SkillLoadResult, error) {
 		plugins = m.PluginsFn()
 	}
 	sources := SkillSources(SourceOptions{
-		AppDataDir:     m.AppDataDir,
-		WorkspaceDir:   workspaceDir,
-		ClaudeHome:     m.ClaudeHome,
-		HomeDir:        m.HomeDir,
-		MagpieSkillDir: m.MagpieSkillDir,
-		Plugins:        plugins,
+		AppDataDir:   m.AppDataDir,
+		WorkspaceDir: workspaceDir,
+		ClaudeHome:   m.ClaudeHome,
+		HomeDir:      m.HomeDir,
+		Plugins:      plugins,
 	})
 	return loadSkillsWithEmbedded(sources, LoadOptions{
 		Preferred:           settings.Preferred,
@@ -207,7 +205,7 @@ func (m *SkillManager) SetPreferred(workspaceDir, skillName, chosenPath string) 
 	})
 }
 
-// DeleteSkill 将指定技能的整个目录移至废纸篓；严格拒绝删除未加载路径及插件/内置/Magpie/符号链接只读技能。
+// DeleteSkill 将指定技能的整个目录移至废纸篓；严格拒绝删除未加载路径及插件/内置/符号链接只读技能。
 func (m *SkillManager) DeleteSkill(workspaceDir, skillMDPath string) error {
 	if m.Trash == nil {
 		return ErrTrashFuncMissing
@@ -221,7 +219,7 @@ func (m *SkillManager) DeleteSkill(workspaceDir, skillMDPath string) error {
 	if !found {
 		return fmt.Errorf("%w: %s", ErrNotLoadedSkill, skillMDPath)
 	}
-	if target.ReadOnly || target.Builtin || target.Scope == SkillScopePlugin || target.Scope == SkillScopeMagpie {
+	if target.ReadOnly || target.Builtin || target.Scope == SkillScopePlugin {
 		return fmt.Errorf("%w: %s", ErrSkillReadOnly, target.Name)
 	}
 	skillDir := filepath.Dir(clean)

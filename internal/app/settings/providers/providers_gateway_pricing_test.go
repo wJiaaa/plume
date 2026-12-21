@@ -1,4 +1,4 @@
-// providers_gateway_pricing_test.go 验证 Magpie 模型工厂、网关切换回滚与输入框模型计价解析契约。
+// providers_gateway_pricing_test.go 验证外部插件托管供应商（含保留 ID "magpie"）、默认模型校验切换与输入框模型计价解析契约。
 package providers_test
 
 import (
@@ -6,152 +6,79 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
-	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/llm/anthropic"
 	"plume/internal/core/llm/catalog"
-	"plume/internal/core/providers/magpie"
+	coreproviders "plume/internal/core/providers"
 )
 
-func TestAnthropicModelProtocolRouting(t *testing.T) {
-	defaultModel := setproviders.AnthropicModel(magpie.Gateway{
-		BaseURL: "https://magpie.example.com",
-		APIKey:  "magpie-key",
-		Models: []magpie.Model{
-			{ID: "claude-sonnet-4-5", MaxOutputTokens: 16384},
-		},
-	}, "claude-sonnet-4-5")
-	if _, ok := defaultModel.(*anthropic.Anthropic); !ok {
-		t.Fatalf("默认 Magpie 网关应构造 *anthropic.Anthropic，实际 %T", defaultModel)
-	}
-	if _, ok := defaultModel.(agent.RichModel); !ok {
-		t.Fatalf("默认 Magpie 模型应实现 agent.RichModel，实际 %T", defaultModel)
-	}
-
-	for _, api := range []llm.APIFormat{llm.APIOpenAIChat, llm.APIOpenAIResponses} {
-		mdl := setproviders.AnthropicModel(magpie.Gateway{
-			API:     string(api),
-			BaseURL: "https://magpie.example.com/v1",
-			APIKey:  "magpie-key",
-			Models:  []magpie.Model{{ID: "gpt-5", MaxOutputTokens: 32768}},
-		}, "gpt-5")
-		if mdl == nil {
-			t.Fatalf("api=%q 返回了 nil 模型", api)
-		}
-		if _, isAnthropic := mdl.(*anthropic.Anthropic); isAnthropic {
-			t.Fatalf("api=%q 不应走 Anthropic 客户端", api)
-		}
-		if _, ok := mdl.(agent.RichModel); !ok {
-			t.Fatalf("api=%q 模型应实现 agent.RichModel，实际 %T", api, mdl)
-		}
-	}
+type stubExternalMagpieSource struct {
+	list []llm.ProviderConfig
 }
 
-func TestSetGatewayConnectSwitchAndDisconnectRestoresPreMagpieModel(t *testing.T) {
-	// nil App 安全空操作。
-	setproviders.SetGateway(nil, nil, magpie.Gateway{Connected: true})
+func (s *stubExternalMagpieSource) ID() string                                  { return "com.plumeai.magpie" }
+func (s *stubExternalMagpieSource) List() ([]llm.ProviderConfig, error)         { return s.list, nil }
+func (s *stubExternalMagpieSource) Save(llm.ProviderConfig) error               { return nil }
+func (s *stubExternalMagpieSource) Remove(string) error                         { return nil }
+func (s *stubExternalMagpieSource) OnFailure(string, llm.Failure) (bool, error) { return false, nil }
+
+func TestExternalPluginCanRegisterMagpieIDAndSetDefaultModelChecked(t *testing.T) {
+	reg := coreproviders.NewRegistry(nil)
+	if err := reg.RegisterSource(&stubExternalMagpieSource{
+		list: []llm.ProviderConfig{{
+			ID:                 coreproviders.MagpieProviderID,
+			Name:               "Magpie",
+			API:                llm.APIAnthropicMessages,
+			BaseURL:            "http://127.0.0.1:4310",
+			Enabled:            true,
+			ManagedBy:          "com.plumeai.magpie",
+			ReadOnlyConnection: true,
+			Models: []llm.ProviderModel{
+				{ModelID: "claude-sonnet", Name: "Claude Sonnet", ContextWindow: 200000},
+				{ModelID: "claude-opus", Name: "Claude Opus", ContextWindow: 200000},
+			},
+		}},
+	}); err != nil {
+		t.Fatalf("RegisterSource failed: %v", err)
+	}
 
 	a := &state.App{
-		DataDir: t.TempDir(),
-		Prefs: state.Preferences{
-			Model: "openai/gpt-5",
-		},
-		Providers: []llm.ProviderConfig{
-			{
-				ID:      "openai",
-				Name:    "OpenAI",
-				API:     llm.APIOpenAIChat,
-				BaseURL: "https://api.openai.com/v1",
-				APIKey:  "sk-test",
-				Enabled: true,
-				Models: []llm.ProviderModel{
-					{ModelID: "gpt-5", Name: "GPT-5", ContextWindow: 128000},
-				},
-			},
-		},
+		DataDir:          t.TempDir(),
+		Prefs:            state.Preferences{Model: "openai/gpt-5"},
+		ProviderRegistry: reg,
+		Providers: []llm.ProviderConfig{{
+			ID:      "openai",
+			Name:    "OpenAI",
+			API:     llm.APIOpenAIChat,
+			BaseURL: "https://api.openai.com/v1",
+			APIKey:  "sk-test",
+			Enabled: true,
+			Models:  []llm.ProviderModel{{ModelID: "gpt-5", Name: "GPT-5", ContextWindow: 128000}},
+		}},
 	}
 	syncCalls := 0
-	popoutCalls := 0
 	h := &setproviders.Host{
 		SyncSessionModelAndEffortOnSwitch: func() { syncCalls++ },
-		NotifyPopoutWindows:               func() { popoutCalls++ },
 	}
 
-	composerBefore := a.Signals.Signal(kit.DomainComposer).Peek()
-	settingsBefore := a.Signals.Signal(kit.DomainSettings).Peek()
-	chatBefore := a.Signals.Signal(kit.DomainChat).Peek()
-
-	// 1. 首次连接 Magpie：记住切换前的非 Magpie 默认模型并切到 magpie/<default>。
-	setproviders.SetGateway(a, h, magpie.Gateway{
-		Connected:    true,
-		BaseURL:      "https://magpie.example.com",
-		APIKey:       "magpie-key",
-		DefaultModel: "claude-sonnet",
-		Models: []magpie.Model{
-			{ID: "claude-sonnet"},
-			{ID: "claude-opus"},
-		},
-	})
-	if a.Prefs.PreMagpieModel != "openai/gpt-5" {
-		t.Fatalf("接入 Magpie 应记录 PreMagpieModel=openai/gpt-5，实际 %q", a.Prefs.PreMagpieModel)
+	setproviders.SyncPluginProviders(a, h)
+	if got := setproviders.FindDisplayProvider(a, "magpie"); got == nil || got.ManagedBy != "com.plumeai.magpie" || !got.ReadOnlyConnection {
+		t.Fatalf("外部插件注册的 id=magpie 必须可见且保持只读连接：%+v", got)
 	}
-	if a.Prefs.MagpieDefault != "claude-sonnet" || a.Prefs.Model != "magpie/claude-sonnet" {
-		t.Fatalf("接入 Magpie 后默认模型异常：MagpieDefault=%q Model=%q", a.Prefs.MagpieDefault, a.Prefs.Model)
-	}
-	if syncCalls != 1 || popoutCalls == 0 {
-		t.Fatalf("接入 Magpie 应触发模型同步与副窗通知：sync=%d popout=%d", syncCalls, popoutCalls)
-	}
-	if a.Signals.Signal(kit.DomainComposer).Peek() == composerBefore ||
-		a.Signals.Signal(kit.DomainSettings).Peek() == settingsBefore ||
-		a.Signals.Signal(kit.DomainChat).Peek() == chatBefore {
-		t.Fatal("接入 Magpie 后应通知 Composer/Settings/Chat 信号域")
+	if a.ModelIndexByID("magpie/claude-sonnet") < 0 {
+		t.Fatalf("外部插件注册的 magpie/claude-sonnet 必须进入可用模型目录：%+v", a.Models)
 	}
 
-	// 2. Magpie 切换默认模型时不得用 magpie/* 覆盖先前记录的 PreMagpieModel。
-	setproviders.SetGateway(a, h, magpie.Gateway{
-		Connected:    true,
-		BaseURL:      "https://magpie.example.com",
-		APIKey:       "magpie-key",
-		DefaultModel: "claude-opus",
-		Models: []magpie.Model{
-			{ID: "claude-sonnet"},
-			{ID: "claude-opus"},
-		},
-	})
-	if a.Prefs.PreMagpieModel != "openai/gpt-5" {
-		t.Fatalf("切换 Magpie 默认模型不应覆盖 PreMagpieModel，实际 %q", a.Prefs.PreMagpieModel)
+	if err := setproviders.SetDefaultModelChecked(a, h, "magpie/claude-sonnet"); err != nil {
+		t.Fatalf("SetDefaultModelChecked 应允许切换至存在的插件模型：%v", err)
 	}
-	if a.Prefs.MagpieDefault != "claude-opus" || a.Prefs.Model != "magpie/claude-opus" {
-		t.Fatalf("切换 Magpie 默认模型失败：MagpieDefault=%q Model=%q", a.Prefs.MagpieDefault, a.Prefs.Model)
+	if a.Prefs.Model != "magpie/claude-sonnet" || syncCalls != 1 {
+		t.Fatalf("切换默认模型后状态不符：model=%q syncCalls=%d", a.Prefs.Model, syncCalls)
 	}
-	if syncCalls != 2 {
-		t.Fatalf("切换 Magpie 默认模型后 syncCalls = %d，期望 2", syncCalls)
+	if err := setproviders.SetDefaultModelChecked(a, h, "magpie/nonexistent"); err == nil {
+		t.Fatal("SetDefaultModelChecked 对不存在的模型必须返回错误")
 	}
-
-	// 3. 断开 Magpie：保留上次 MagpieDefault 记忆并恢复 PreMagpieModel。
-	setproviders.SetGateway(a, h, magpie.Gateway{Connected: false})
-	if a.Prefs.MagpieDefault != "claude-opus" {
-		t.Fatalf("断开 Magpie 应保留上次 MagpieDefault 记忆，实际 %q", a.Prefs.MagpieDefault)
-	}
-	if a.Prefs.Model != "openai/gpt-5" {
-		t.Fatalf("断开 Magpie 应恢复 PreMagpieModel=openai/gpt-5，实际 %q", a.Prefs.Model)
-	}
-	if a.Prefs.PreMagpieModel != "" {
-		t.Fatalf("恢复后应清空 PreMagpieModel，实际 %q", a.Prefs.PreMagpieModel)
-	}
-	if a.ModelIdx < 0 || a.ModelIdx >= len(a.Models) || a.Models[a.ModelIdx].Id != "openai/gpt-5" {
-		t.Fatalf("断开后 ModelIdx 应指向 openai/gpt-5，idx=%d models=%+v", a.ModelIdx, a.Models)
-	}
-	if syncCalls != 3 {
-		t.Fatalf("断开 Magpie 后 syncCalls = %d，期望 3", syncCalls)
-	}
-
-	// 4. Host 为 nil 时回落调用 state.App.SyncSessionModelAndEffortOnSwitch，不 panic 且正确更新 ModelIdx。
-	a.ModelIdx = 99
-	setproviders.SetGateway(a, nil, magpie.Gateway{Connected: false})
-	if a.ModelIdx != 0 {
-		t.Fatalf("nil Host 下断开网关应同步重置 ModelIdx=0，实际 %d", a.ModelIdx)
+	if a.Prefs.Model != "magpie/claude-sonnet" {
+		t.Fatalf("非法切换失败后原默认模型不应被修改：got=%q", a.Prefs.Model)
 	}
 }
 

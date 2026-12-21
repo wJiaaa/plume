@@ -20,6 +20,26 @@ import (
 
 const extMaxSchemeDescRunes = 256
 
+// ResourceBridge 抽象向插件后端转发只读自定义 scheme:// 列表与读取的桥接回调。
+type ResourceBridge interface {
+	ListResources(ctx context.Context, pluginID, scheme, prefix string) (json.RawMessage, error)
+	ReadResource(ctx context.Context, pluginID, uri string) (mime string, content []byte, err error)
+}
+
+// GitOps 抽象只读工作区 Git 状态/差异/日志查询。
+type GitOps interface {
+	Status(ctx context.Context, cwd string) (any, error)
+	Diff(ctx context.Context, cwd string, staged bool, path string) (string, error)
+	Log(ctx context.Context, cwd string, limit int) (any, error)
+}
+
+// ChangesOps 抽象会话文件变更追踪查询与撤销代理。
+type ChangesOps interface {
+	List(ctx context.Context, sessionID string) (any, error)
+	Include(ctx context.Context, sessionID, path string) error
+	Revert(ctx context.Context, sessionID, path string) error
+}
+
 // extRouterSlotBook 仅保存挂在 *resources.Router 上的可复用槽位表（不反向持有 router 强引用），
 // 使二次 BindExtendedCapabilities 重建 capext 处理器时可继承既有协议归属并支持热禁用注销。
 type extRouterSlotBook struct {

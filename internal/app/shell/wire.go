@@ -276,14 +276,15 @@ func (a *app) buildTurnHost() turnhost.Host {
 			OnWorkspaceMutated:  a.sessions.NotifyWorkspaceMutated,
 		},
 		ExtensionOps: turnhost.ExtensionOps{
-			RefreshPlugins:      a.actions.RefreshPlugins,
-			InspectLocalDir:     actions.InspectLocalPluginDir,
-			PluginDetailMeta:    a.actions.PluginDetailMeta,
-			InstalledPluginMeta: a.actions.InstalledPluginMetaMap,
-			SetPluginEnabled:    a.actions.SetPluginEnabled,
-			OnPluginUninstalled: a.actions.OnPluginUninstalled,
-			OpenPluginSettings:  bind1H(s, &a.settings.dialog, setdialog.OpenPluginSettings),
-			HasPluginSettings:   func(pluginID string) bool { return a.extUI != nil && a.extUI.HasPluginSettings(pluginID) },
+			RefreshPlugins:        a.actions.RefreshPlugins,
+			InspectLocalDir:       actions.InspectLocalPluginDir,
+			PluginDetailMeta:      a.actions.PluginDetailMeta,
+			InstalledPluginMeta:   a.actions.InstalledPluginMetaMap,
+			SetPluginEnabled:      a.actions.SetPluginEnabled,
+			SetExternalMCPGranted: a.actions.SetExternalMCPGranted,
+			OnPluginUninstalled:   a.actions.OnPluginUninstalled,
+			OpenPluginSettings:    bind1H(s, &a.settings.dialog, setdialog.OpenPluginSettings),
+			HasPluginSettings:     func(pluginID string) bool { return a.extUI != nil && a.extUI.HasPluginSettings(pluginID) },
 			BuildPluginSettings: func(pluginID string) {
 				if a.extUI != nil {
 					a.extUI.BuildPluginSettingsBody(pluginID)

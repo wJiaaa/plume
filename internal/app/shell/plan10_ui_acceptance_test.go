@@ -15,7 +15,6 @@ import (
 	"fmt"
 	"math"
 	"os"
-	setproviders "plume/internal/app/settings/providers"
 	"slices"
 	"strings"
 	"sync"
@@ -35,7 +34,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/project"
@@ -146,7 +144,7 @@ func TestPlan10ScenarioASpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 
 	h := newSplitE2EHarness(t)
 	h.tester.SetLocale("zh-Hans")
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	longPrefix := "P10-REPORT-HEAD:"
 	longTail := "P10-TAIL-BEYOND-400"
@@ -155,7 +153,7 @@ func TestPlan10ScenarioASpawnSessionApproveWorktreeAndReportBack(t *testing.T) {
 		t.Fatalf("测试长回复需超过 450 字符，实际=%d", utf8.RuneCountInString(longReply))
 	}
 	releaseSpawnReply := make(chan struct{})
-	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model {
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return plan10SpawnReplyModel{
 			spawnMarker: "请在隔离工作树中完成校验并汇报精简结论。",
 			replyText:   longReply,
@@ -540,7 +538,7 @@ func TestPlan10ScenarioBSideChatQuotePanelAndDispatchToParentQueue(t *testing.T)
 	h := newSplitE2EHarness(t)
 	_ = attachContractPluginsForCollabE2E(t, h)
 	h.tester.SetLocale("zh-Hans")
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	ctx := context.Background()
 	parentSum := seedTestSession(t, h, "Plan10 场景 B 父会话", []llm.Message{
@@ -707,7 +705,7 @@ func TestPlan10ScenarioCSubagentsLocalAndProviderNativeCapsuleAndDetailJump(t *t
 	_ = attachContractPluginsForCollabE2E(t, h)
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1360, 900)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	ctx := context.Background()
 	now := time.Now()
@@ -958,7 +956,7 @@ func TestPlan10ScenarioDParentTruncateCascadeClearsSubtasksAndQueue(t *testing.T
 	h := newSplitE2EHarness(t)
 	_ = attachContractPluginsForCollabE2E(t, h)
 	h.tester.SetLocale("zh-Hans")
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	ctx := context.Background()
 	parentSum := seedTestSession(t, h, "Plan10 场景 D 截断父会话", []llm.Message{
@@ -1058,7 +1056,7 @@ func TestPlan10ScenarioEThousandSubtasksPartialRefreshAnd120FPS(t *testing.T) {
 	h.model = spawnModel
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1360, 860)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	const (
 		histRounds     = 40

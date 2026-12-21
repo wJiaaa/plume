@@ -3,7 +3,6 @@ package shell
 
 import (
 	"os"
-	setproviders "plume/internal/app/settings/providers"
 	"testing"
 	"time"
 
@@ -279,7 +278,7 @@ func TestShellStructureAndTopBar(t *testing.T) {
 func TestBackToLatestButtonPositionAndGlide(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetDark(true)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	// 准备一段足够长、可滚多屏的对话，使列表初始停在底部。
 	view := &state.SessionView{Id: "long-chat"}

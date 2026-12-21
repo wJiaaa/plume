@@ -1,5 +1,5 @@
-// extensions_hub_modals.go 定义扩展中心的技能遮蔽对比、技能编辑/删除确认、连接器工具展开/OAuth 进行中、
-// Magpie 资源库同步摘要以及插件配置段预留提取方法。
+// extensions_hub_modals.go 定义扩展中心的技能遮蔽对比、技能编辑/删除确认、连接器工具展开/OAuth 进行中
+// 以及插件配置段预留提取方法。
 package extensions
 
 import (
@@ -12,18 +12,6 @@ import (
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/commands/skills"
 )
-
-// MagpieSummary 汇总 Magpie 资源库接管后的只读资源同步状态，供连接器与扩展页卡片展示。
-type MagpieSummary struct {
-	Connected                bool
-	RootDir                  string
-	SkillCount               int
-	GlobalInstructionPresent bool
-	GlobalInstructionPath    string
-	GlobalInstructionTrunc   bool
-	MCPServerCount           int
-	MCPSyncStatus            string
-}
 
 // PluginReserveEntry 汇总 servers.json 中预留 `plugins` 配置段的单条记录，供 P10 插件预留页只读展示。
 type PluginReserveEntry struct {

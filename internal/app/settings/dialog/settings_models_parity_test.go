@@ -176,7 +176,7 @@ func TestSettingsModelsImportKeepsLocalKeyAndReportsProblems(t *testing.T) {
 
 func TestSettingsModelsHeader(t *testing.T) {
 	h := newSettingsHarness(t)
-	h.app.setGateway(testGateway)
+	h.app.setTestProvider(testProvider)
 	h.app.Settings.SettingsSection = state.SecModels
 	h.app.Settings.SettingsOpen = true
 	for _, size := range [][2]int{{1240, 760}, {760, 500}} {
@@ -189,7 +189,7 @@ func TestSettingsModelsHeader(t *testing.T) {
 			t.Fatalf("%v 顶栏应左侧更新、右侧添加供应商：update=%v add=%v", size, update, add)
 		}
 		assertNear(t, "顶栏按钮中心高度", update.Y+update.H/2, add.Y+add.H/2)
-		if _, found := h.tester.Find("当前模型：" + testGateway.Models[0].Name); found || h.tester.HasText("当前模型") {
+		if _, found := h.tester.Find("当前模型：" + testProvider.Models[0].Name); found || h.tester.HasText("当前模型") {
 			t.Fatal("设置页不应显示当前模型选择框")
 		}
 	}

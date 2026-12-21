@@ -20,10 +20,10 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	panelframe "plume/internal/app/panel/frame"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -153,12 +153,33 @@ func (h *harness) resetPanelToStart() {
 	panelframe.OpenPanel(&h.app.App, &h.app.panels.frame)
 }
 
-var testGateway = magpie.Gateway{
-	Connected:    true,
-	BaseURL:      "http://127.0.0.1:1",
-	APIKey:       "k",
-	Models:       []magpie.Model{{ID: "company/a", Name: "模型 A", Context: 400_000}, {ID: "company/b", Name: "模型 B"}},
-	DefaultModel: "company/b",
+var testProvider = llm.ProviderConfig{
+	ID:                 "magpie",
+	Name:               "Test Gateway",
+	API:                llm.APIAnthropicMessages,
+	BaseURL:            "http://127.0.0.1:1",
+	Enabled:            true,
+	ManagedBy:          "test.gateway",
+	ReadOnlyConnection: true,
+	Models: []llm.ProviderModel{
+		{ModelID: "company/a", Name: "模型 A", ContextWindow: 400_000, SupportsThinking: true, SupportsImages: true, SupportsTools: true},
+		{ModelID: "company/b", Name: "模型 B", ContextWindow: 200_000, SupportsThinking: true, SupportsImages: true, SupportsTools: true},
+	},
+}
+
+func applyTestProvider(a *state.App, h *setproviders.Host, prov llm.ProviderConfig, defaultModelID string) {
+	if prov.ID == "" || !prov.Enabled {
+		a.PluginProviders = nil
+	} else {
+		a.PluginProviders = []llm.ProviderConfig{prov}
+	}
+	setproviders.RebuildModels(a, h)
+	if defaultModelID != "" {
+		_ = setproviders.SetDefaultModelChecked(a, h, prov.ID+"/"+defaultModelID)
+	} else {
+		a.SyncSessionModelAndEffortOnSwitch()
+	}
+	a.Signals.Notify(kit.DomainComposer, kit.DomainSettings, kit.DomainChat)
 }
 
 func newHarness(t *testing.T) *harness {
@@ -173,8 +194,8 @@ func newHarness(t *testing.T) *harness {
 	h.app = newApp(dataDir, store, state.DefaultPreferences(), func(fn func()) { h.updates <- fn })
 	h.app.RT.Ext.MarketClient = nil
 	h.app.Host.ReadClipboardFiles = nil
-	h.app.NewModel = func(gateway magpie.Gateway, modelID string) agent.Model {
-		h.usedIDs = append(h.usedIDs, modelID)
+	h.app.NewProviderModel = func(cm state.ComposerModel) agent.Model {
+		h.usedIDs = append(h.usedIDs, cm.ModelID)
 		return h.model
 	}
 	h.app.panels.terminal.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {
@@ -315,34 +336,31 @@ func (h *harness) sendByEnter(text string) {
 	}
 }
 
-func TestWithoutMagpie(t *testing.T) {
+func TestWithoutModels(t *testing.T) {
 	h := newHarness(t)
-	if h.tester.HasText("先在设置 › 模型里把 Plume 接到 Magpie") {
-		t.Errorf("欢迎页不应再展示旧副标题提示，画面上是 %q", h.tester.Texts())
-	}
-	if !h.tester.HasText("连接 Magpie") {
-		t.Errorf("没接 Magpie 时输入框底栏应展示连接 Magpie 按钮，画面上是 %q", h.tester.Texts())
+	if !h.tester.HasText("配置模型") {
+		t.Errorf("没有可用模型时输入框底栏应展示配置模型按钮，画面上是 %q", h.tester.Texts())
 	}
 	h.tester.Type("你好")
 	h.tester.Key(0, ui.KeyEnter)
 	if h.app.CurrentView() != nil {
 		t.Error("没有模型时不应发出消息")
 	}
-	if err := h.tester.Click("连接 Magpie"); err != nil {
+	if err := h.tester.Click("配置模型"); err != nil {
 		t.Fatal(err)
 	}
 	h.settle()
-	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecModels || h.tester.HasText(magpie.AgentDir(h.app.DataDir)) {
-		t.Errorf("应打开设置的模型页且不再渲染 Magpie 插件目录说明，open=%v sec=%v 画面上是 %q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection, h.tester.Texts())
+	if !h.app.Settings.SettingsOpen || h.app.Settings.SettingsSection != state.SecModels {
+		t.Errorf("应打开设置的模型页，open=%v sec=%v 画面上是 %q", h.app.Settings.SettingsOpen, h.app.Settings.SettingsSection, h.tester.Texts())
 	}
 }
 
 func TestSendFromWelcome(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Frame()
 	if !h.tester.HasText("模型 B") || h.app.Prefs.Model != "magpie/company/b" {
-		t.Errorf("应选上 Magpie 给的默认模型，偏好 %+v，画面上是 %q", h.app.Prefs, h.tester.Texts())
+		t.Errorf("应选上默认模型，偏好 %+v，画面上是 %q", h.app.Prefs, h.tester.Texts())
 	}
 
 	h.sendByEnter("第一句话")
@@ -391,7 +409,7 @@ func TestSendFromWelcome(t *testing.T) {
 
 func TestStop(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Frame()
 	h.sendByEnter("写长一点")
 	h.applyUntil("会话建好", func() bool { return h.app.CurrentID != "" })
@@ -413,7 +431,7 @@ func TestStop(t *testing.T) {
 
 func TestRunningIndicatorLifecycle(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Frame()
 
 	h.sendByEnter("讲一下运行行")
@@ -486,27 +504,26 @@ func TestRunningIndicatorLifecycle(t *testing.T) {
 	h.settle()
 }
 
-func TestGatewayModelChoice(t *testing.T) {
+func TestProviderModelChoice(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	chatmodelmenu.ChooseModel(&h.app.App, &h.app.chat.modelmenu, h.app.ModelIndexByID("magpie/company/a"))
 
-	// Magpie 没换默认模型时，重读网关不会把人选的盖回去。
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	// 重新构建模型目录时，不覆盖用户当前选中项。
+	setproviders.RebuildModels(&h.app.App, &h.app.settings.providers)
 	if model, _ := h.app.ActiveModel(); model.ModelID != "company/a" {
 		t.Errorf("人选的模型被盖掉了：%q", model.ModelID)
 	}
-	// Magpie 在 Agent 页换了模型，跟着换。
-	changed := testGateway
-	changed.DefaultModel = "company/a"
+	// 更新供应商模型并显式切换默认模型后立即生效并落盘。
+	changed := testProvider
 	changed.Models = changed.Models[:1]
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, changed)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, changed, "company/a")
 	if model, _ := h.app.ActiveModel(); model.ModelID != "company/a" || model.Window != "400K" {
 		t.Errorf("模型 %+v", model)
 	}
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, magpie.Gateway{})
+	applyTestProvider(&h.app.App, &h.app.settings.providers, llm.ProviderConfig{}, "")
 	if _, ok := h.app.ActiveModel(); ok {
-		t.Error("Magpie 断开后不应还有模型")
+		t.Error("移除供应商后不应还有模型")
 	}
 
 	// 偏好按顺序写盘。
@@ -515,7 +532,7 @@ func TestGatewayModelChoice(t *testing.T) {
 		raw, _ := os.ReadFile(state.PreferencesPath(h.app.DataDir))
 		lastRaw = raw
 		var saved state.Preferences
-		return json.Unmarshal(raw, &saved) == nil && saved.MagpieDefault == "company/a" && saved.Model == "magpie/company/a"
+		return json.Unmarshal(raw, &saved) == nil && saved.Model == "magpie/company/a"
 	}) {
 		t.Fatalf("偏好没写对：%s", lastRaw)
 	}

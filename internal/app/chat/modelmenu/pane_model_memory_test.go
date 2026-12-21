@@ -7,7 +7,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 )
 
@@ -17,7 +16,7 @@ func newTestModelApp() *state.App {
 			{Id: "magpie/company/a", ProviderID: "magpie", Provider: "Magpie", ModelID: "company/a", Name: "模型 A", ContextTokens: 400_000},
 			{Id: "magpie/company/b", ProviderID: "magpie", Provider: "Magpie", ModelID: "company/b", Name: "模型 B"},
 		},
-		Gateway: magpie.Gateway{DefaultModel: "company/b"},
+		Prefs: state.Preferences{Model: "magpie/company/b"},
 	}
 	a.EnsurePanes()
 	return a
@@ -25,7 +24,7 @@ func newTestModelApp() *state.App {
 
 func TestModelForSessionActiveVsInactiveFallback(t *testing.T) {
 	a := newTestModelApp()
-	a.Gateway.DefaultModel = "company/a"
+	a.Prefs.Model = "magpie/company/a"
 	a.Sessions = []session.Summary{
 		{ID: "s-active", Model: ""},
 		{ID: "s-other", Model: ""},

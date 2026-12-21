@@ -1,7 +1,6 @@
 package shell
 
 import (
-	setproviders "plume/internal/app/settings/providers"
 	"runtime"
 	"testing"
 	"time"
@@ -114,7 +113,7 @@ func mountRailPageHostFixture(t *testing.T, h *harness, pluginID, slotID, title 
 
 func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	plug := mountRailPageHostFixture(t, h, "plume.test-railpage-host", "scheduled", "定时任务")
 
 	now := time.Now().UnixMilli()
@@ -242,7 +241,7 @@ func TestRailPageHostOpenEscapeAndShortcutGating(t *testing.T) {
 
 func TestRailPageHostOpenSessionAndHotDisableFallback(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	plug := mountRailPageHostFixture(t, h, "plume.test-railpage-lifecycle", "scheduled", "定时任务")
 
 	now := time.Now().UnixMilli()

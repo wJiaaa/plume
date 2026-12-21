@@ -127,7 +127,7 @@ func TestCommandsInvalidateDropsStaleAsyncCommandFetch_A013(t *testing.T) {
 	cmds := h.Commands()
 
 	// 1. 发起第 1 次命令拉取并阻塞在 slow 插件的 command.list。
-	_ = cmds.SlashCommands(locales.Messages{})
+	_ = cmds.SlashCommands("", locales.Messages{})
 	select {
 	case <-firstEntered:
 	case <-time.After(2 * time.Second):
@@ -138,7 +138,7 @@ func TestCommandsInvalidateDropsStaleAsyncCommandFetch_A013(t *testing.T) {
 	pluginRT.CommandHub().RemovePlugin(slowManifest.ID)
 	pluginRT.CommandHub().SyncPluginCommands(fastManifest.ID, fastManifest.Commands)
 	cmds.Invalidate()
-	_ = cmds.SlashCommands(locales.Messages{})
+	_ = cmds.SlashCommands("", locales.Messages{})
 	waitUntil(t, "第 2 版命令进入缓存", func() bool {
 		return cmds.HasSlashCommand("fresh-v2")
 	})
@@ -154,7 +154,7 @@ func TestCommandsInvalidateDropsStaleAsyncCommandFetch_A013(t *testing.T) {
 		return cmds.cmdFetchEpoch.Load() == 0
 	})
 	if !cmds.HasSlashCommand("fresh-v2") || cmds.HasSlashCommand("stale-v1") {
-		t.Fatalf("A013 失败: 迟到旧命令结果污染缓存，当前=%+v", cmds.SlashCommands(locales.Messages{}))
+		t.Fatalf("A013 失败: 迟到旧命令结果污染缓存，当前=%+v", cmds.SlashCommands("", locales.Messages{}))
 	}
 }
 
@@ -363,13 +363,13 @@ func TestCommandsAutoSubmitOriginGuard_A014(t *testing.T) {
 	cmds := h.Commands()
 
 	// 预热命令缓存。
-	_ = cmds.SlashCommands(locales.Messages{})
+	_ = cmds.SlashCommands("", locales.Messages{})
 	waitUntil(t, "内置命令进入缓存", func() bool {
 		return cmds.HasSlashCommand("ship") && cmds.HasDollarCommand("deploy")
 	})
 
 	// 1. 内置插件 + autoSubmit=true -> 允许直接发送。
-	if !cmds.ExecuteSlashCommand("sess-builtin", "/ship", "") {
+	if cmds.ExecuteSlashCommand("sess-builtin", "/ship", "") != stateplugins.CommandExecDispatched {
 		t.Fatal("ExecuteSlashCommand(/ship) 应匹配执行")
 	}
 	waitUntil(t, "内置命令直发完成", func() bool { return sentCount.Load() == 1 })
@@ -425,7 +425,7 @@ func TestCommandsAutoSubmitOriginGuard_A014(t *testing.T) {
 			t.Error("命令回填丢失原项目的空白页身份")
 		}
 		app.CommitActiveSession("")
-		if !cmds.ExecuteSlashCommand("", "/ship", "") {
+		if cmds.ExecuteSlashCommand("", "/ship", "") != stateplugins.CommandExecDispatched {
 			t.Error("空白页自动提交命令未受理")
 		}
 		app.Prefs.SelectedProjectID = "next"
@@ -566,4 +566,123 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 	if normalizeCommandToastType("WARNING") != "warning" || normalizeCommandToastType("unknown") != "info" {
 		t.Fatal("normalizeCommandToastType 归一化结果异常")
 	}
+}
+
+func TestCommandsSessionAvailabilityGateAndColdStartCache(t *testing.T) {
+	dataDir := t.TempDir()
+	app, rt, uiLoop := newTestAppWithSerialUI(t, dataDir)
+	pluginRT := pluginruntime.NewWithOptions(dataDir, rt.Dispatch, func(string) bool { return true })
+	t.Cleanup(func() { _ = pluginRT.Close(context.Background()) })
+
+	var sideExecs, subExecs atomic.Int32
+	registerCmdPlugin := func(id string, decls []pluginapi.CommandDecl, counter *atomic.Int32) {
+		m := pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              id,
+			DisplayName:     id,
+			Version:         "1.0.0",
+			API:             pluginapi.V2_2Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			Commands:        decls,
+		}
+		if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+			Manifest: m,
+			RunStream: serveSimplePluginStream(m.ID, m.Version, nil, func(_ context.Context, _ pluginapi.CommandExecRequest) (pluginapi.CommandExecResponse, error) {
+				if counter != nil {
+					counter.Add(1)
+				}
+				return pluginapi.CommandExecResponse{Handled: true}, nil
+			}, nil),
+		}); err != nil {
+			t.Fatalf("RegisterBuiltinContractPlugin(%s): %v", id, err)
+		}
+	}
+	registerCmdPlugin(sideChatPluginID, []pluginapi.CommandDecl{
+		{Name: "side", Prefix: "/", Title: "Side", Description: "Side chat"},
+		{Name: "btw", Prefix: "/", Title: "Btw", Description: "Side chat alias"},
+		{Name: "sidechat-toggle", Prefix: "/", Title: "Toggle", Description: "Toggle side chat"},
+		{Name: "sidechat-new-tab", Prefix: "/", Title: "New tab", Description: "New side chat tab"},
+	}, &sideExecs)
+	registerCmdPlugin(subagentsPluginID, []pluginapi.CommandDecl{
+		{Name: "subagents-panel", Prefix: "/", Title: "Subagents", Description: "Toggle subagents"},
+		{Name: "subagents-stop-all", Prefix: "/", Title: "Stop", Description: "Stop subagents"},
+	}, &subExecs)
+	registerCmdPlugin("plume.review", []pluginapi.CommandDecl{
+		{Name: "review", Prefix: "/", Title: "Review", Description: "Code review"},
+	}, nil)
+	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
+		t.Fatalf("RefreshAndSync: %v", err)
+	}
+
+	h := New(Deps{
+		App:      app,
+		RT:       rt,
+		PluginRT: func() *pluginruntime.Runtime { return pluginRT },
+	})
+	defer h.Close()
+	cmds := h.Commands()
+
+	// 1. 冷启动尚未完成首次异步拉取时，通过 ListCached 即刻对空白会话隐藏侧聊与子 Agent 命令，并放行 /review。
+	blankSlash := cmds.SlashCommands("", locales.Messages{})
+	seenBlank := map[string]bool{}
+	for _, e := range blankSlash {
+		seenBlank[e.Name] = true
+	}
+	for _, hidden := range []string{"side", "btw", "sidechat-toggle", "sidechat-new-tab", "subagents-panel", "subagents-stop-all"} {
+		if seenBlank[hidden] {
+			t.Fatalf("空白会话不应暴露 /%s，got=%+v", hidden, blankSlash)
+		}
+	}
+	if !seenBlank["review"] {
+		t.Fatalf("空白会话应保留无需活跃会话的 /review，got=%+v", blankSlash)
+	}
+	for _, item := range cmds.CmdKEntries("", locales.Messages{}) {
+		if item.ID == "ext-cmd:plume.side-chat:/side" || item.ID == "ext-cmd:plume.subagents:/subagents-panel" {
+			t.Fatalf("空白会话 Cmd+K 不应暴露会话受限命令，got=%+v", item)
+		}
+	}
+
+	// 2. 空白会话手敲 /side 与 /subagents-panel：返回 CommandExecBlocked、推送温和 info 提示且绝不触达插件后端。
+	uiLoop.Run(func() {
+		if got := cmds.ExecuteSlashCommand("", "/side", "帮我看一下"); got != stateplugins.CommandExecBlocked {
+			t.Fatalf("空白会话执行 /side 应返回 CommandExecBlocked，got=%v", got)
+		}
+		if got := cmds.ExecuteSlashCommand("", "/subagents-panel", ""); got != stateplugins.CommandExecBlocked {
+			t.Fatalf("空白会话执行 /subagents-panel 应返回 CommandExecBlocked，got=%v", got)
+		}
+	})
+	rt.WaitTurns()
+	if sideExecs.Load() != 0 || subExecs.Load() != 0 {
+		t.Fatalf("空白会话受限命令不应派发到插件后端: side=%d sub=%d", sideExecs.Load(), subExecs.Load())
+	}
+	uiLoop.Run(func() {
+		if len(app.PendingToasts) != 2 {
+			t.Fatalf("应推送 2 条温和提示 Toast，got=%+v", app.PendingToasts)
+		}
+		if app.PendingToasts[0].Type != "info" || app.PendingToasts[0].Title != locales.SideChatRequiresActiveSession() {
+			t.Fatalf("侧聊受限提示异常: %+v", app.PendingToasts[0])
+		}
+		if app.PendingToasts[1].Type != "info" || app.PendingToasts[1].Title != locales.SubagentsRequiresActiveSession() {
+			t.Fatalf("子 Agent 受限提示异常: %+v", app.PendingToasts[1])
+		}
+	})
+
+	// 3. 切入真实会话后，补全、Cmd+K 与执行均恢复可用。
+	sessSlash := cmds.SlashCommands("sess-1", locales.Messages{})
+	seenSess := map[string]bool{}
+	for _, e := range sessSlash {
+		seenSess[e.Name] = true
+	}
+	for _, want := range []string{"side", "btw", "subagents-panel", "subagents-stop-all", "review"} {
+		if !seenSess[want] {
+			t.Fatalf("活跃会话应暴露 /%s，got=%+v", want, sessSlash)
+		}
+	}
+	uiLoop.Run(func() {
+		if got := cmds.ExecuteSlashCommand("sess-1", "/side", "排查日志"); got != stateplugins.CommandExecDispatched {
+			t.Fatalf("活跃会话执行 /side 应返回 CommandExecDispatched，got=%v", got)
+		}
+	})
+	waitUntil(t, "活跃会话 /side 到达插件后端", func() bool { return sideExecs.Load() == 1 })
 }

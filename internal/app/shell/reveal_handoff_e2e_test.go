@@ -8,11 +8,9 @@ import (
 	"testing"
 	"time"
 
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 )
 
 type fastBurstStreamModel struct {
@@ -70,7 +68,7 @@ func runMountedReplyRevealHandoffE2E(t *testing.T, steered bool) {
 	t.Helper()
 	h := newHarness(t)
 	h.app.Prefs.ReduceMotion = "off"
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	chunk1 := "12 月 13 日（周日）澳门多云有微风，以下是气象局预报与实况对比："
 	chunkRest := strings.Repeat("气象局四日预报、七日预报 XML 与实况站点读数对比说明，细节完整记录。", 16)
@@ -82,7 +80,7 @@ func runMountedReplyRevealHandoffE2E(t *testing.T, steered bool) {
 		chunk1:       chunk1,
 		chunkRest:    chunkRest,
 	}
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return bm }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return bm }
 
 	h.sendByEnter("12 月 13 号呢")
 	h.applyUntil("首片文本到达并挂载前台流式回复", func() bool {

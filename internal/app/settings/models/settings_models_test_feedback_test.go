@@ -10,7 +10,6 @@ import (
 	"image"
 	"io"
 	"net/http"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -21,8 +20,8 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
@@ -37,6 +36,19 @@ func fakeSSE(status int, body string) *http.Response {
 		Status:     http.StatusText(status),
 		Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
 		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+}
+
+func assertCleanModelsSignals(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("发现未追踪信号读取 Untracked: %v", u)
+	}
+	if w := tt.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("发现绑定/视图内非法写信号 OwnedWrites: %v", w)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("发现静态无依赖副作用 StaticEffects: %v", se)
 	}
 }
 
@@ -59,17 +71,7 @@ func waitUntil(t *testing.T, desc string, cond func() bool) {
 
 func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testing.T) {
 	dataDir := t.TempDir()
-	if err := magpie.Setup(dataDir); err != nil {
-		t.Fatal(err)
-	}
-	seed := `{"magpie":{"baseUrl":"http://127.0.0.1:4100","apiKey":"init-key","api":"openai-chat-completions","models":[{"id":"org/m1","name":"Model 1","context":128000}]}}`
-	if err := os.WriteFile(magpie.CredentialsPath(dataDir), []byte(seed), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	gw, err := magpie.Read(dataDir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	const provID = "acme"
 
 	var mu sync.Mutex
 	var pending []func()
@@ -93,11 +95,20 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 		RT:      &state.Runtime{},
 		DataDir: dataDir,
 		Prefs:   state.DefaultPreferences(),
-		Gateway: gw,
+		Providers: []llm.ProviderConfig{{
+			ID:      provID,
+			Name:    "Acme",
+			API:     llm.APIOpenAIChat,
+			BaseURL: "http://127.0.0.1:4100",
+			APIKey:  "init-key",
+			HasKey:  true,
+			Enabled: true,
+			Models:  []llm.ProviderModel{{ModelID: "org/m1", Name: "Model 1", ContextWindow: 128000}},
+		}},
 	}
 	a.Settings.SettingsOpen = true
 	a.Settings.SettingsSection = state.SecModels
-	a.Settings.SettingsModels.SelectedID = setproviders.MagpieVirtualProviderID
+	a.Settings.SettingsModels.SelectedID = provID
 	a.RT.BindDispatch(func(fn func()) {
 		mu.Lock()
 		pending = append(pending, fn)
@@ -143,7 +154,7 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 		t.Fatal("点击测试连接后未发出探测请求")
 	}
 
-	if !a.Settings.SettingsModels.TestingProviders[setproviders.MagpieVirtualProviderID] {
+	if !a.Settings.SettingsModels.TestingProviders[provID] {
 		t.Fatal("点击后应处于 TestingProviders 状态")
 	}
 	if _, ok := tester.Find(m.ProviderTesting()); !ok {
@@ -172,11 +183,11 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 		t.Fatal("取消测试后底层 HTTP 请求未被中止")
 	}
 	drainUpdates()
-	if a.Settings.SettingsModels.TestingProviders[setproviders.MagpieVirtualProviderID] {
+	if a.Settings.SettingsModels.TestingProviders[provID] {
 		t.Fatal("取消测试后 TestingProviders 应已清空")
 	}
-	if _, exists := a.Settings.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID]; exists {
-		t.Fatalf("取消测试不应写入错误结果：%+v", a.Settings.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID])
+	if _, exists := a.Settings.SettingsModels.ProviderTestResults[provID]; exists {
+		t.Fatalf("取消测试不应写入错误结果：%+v", a.Settings.SettingsModels.ProviderTestResults[provID])
 	}
 	if len(a.PendingToasts) != 0 {
 		t.Fatalf("用户主动取消不应弹 Toast，实际=%+v", a.PendingToasts)
@@ -189,9 +200,9 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 	if err := tester.Click(m.ProviderTest()); err != nil {
 		t.Fatalf("重测连接失败：%v", err)
 	}
-	waitUntil(t, "Magpie 连接测试成功回调", func() bool {
+	waitUntil(t, "供应商连接测试成功回调", func() bool {
 		drainUpdates()
-		res, ok := a.Settings.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID]
+		res, ok := a.Settings.SettingsModels.ProviderTestResults[provID]
 		return ok && res.OK
 	})
 	tester.Frame()
@@ -209,8 +220,8 @@ func TestProviderConnectionTestSpinnerCancelFeedbackToastAndInvalidate(t *testin
 		t.Fatalf("切换 API 格式失败：%v", err)
 	}
 	tester.Frame()
-	if _, exists := a.Settings.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID]; exists {
-		t.Fatalf("修改连接 API 格式后应清理旧测试结果，实际仍保留：%+v", a.Settings.SettingsModels.ProviderTestResults[setproviders.MagpieVirtualProviderID])
+	if _, exists := a.Settings.SettingsModels.ProviderTestResults[provID]; exists {
+		t.Fatalf("修改连接 API 格式后应清理旧测试结果，实际仍保留：%+v", a.Settings.SettingsModels.ProviderTestResults[provID])
 	}
 	assertCleanModelsSignals(t, tester)
 }
@@ -332,6 +343,70 @@ func TestRegularProviderFailureFeedbackBannerToastAndModelTestCancel(t *testing.
 	drainUpdates()
 	if a.Settings.SettingsModels.TestingModels["custom/m-one"] {
 		t.Fatal("取消单模型测试后 TestingModels 应清空")
+	}
+	assertCleanModelsSignals(t, tester)
+}
+
+func TestManagedProviderBrandDoesNotVoteByModels(t *testing.T) {
+	magpieProv := llm.ProviderConfig{
+		ID:                 "magpie",
+		Name:               "Magpie",
+		API:                llm.APIOpenAIResponses,
+		BaseURL:            "http://127.0.0.1:3425",
+		ManagedBy:          "com.plumeai.magpie",
+		ReadOnlyConnection: true,
+		Enabled:            true,
+		Models: []llm.ProviderModel{
+			{ModelID: "company/gpt-6.2-sol", Name: "GPT-6.2 Sol"},
+			{ModelID: "company/gpt-6.3-astra", Name: "GPT-6.3 Astra"},
+			{ModelID: "china-magpie/group/deepseek", Name: "DeepSeek"},
+		},
+	}
+	if got := providerBrand(magpieProv); got != kit.BrandOther {
+		t.Fatalf("托管聚合网关不应按模型多数票误判为 OpenAI，实际=%q", got)
+	}
+
+	chatgptProv := llm.ProviderConfig{
+		ID:                 "chatgpt",
+		Name:               "ChatGPT",
+		API:                llm.APIOpenAIResponses,
+		BaseURL:            "https://chatgpt.com/backend-api/codex",
+		ManagedBy:          "com.plumeai.chatgpt",
+		ReadOnlyConnection: true,
+		Enabled:            true,
+	}
+	if got := providerBrand(chatgptProv); got != kit.BrandOpenAI {
+		t.Fatalf("ChatGPT 托管通道应保持 OpenAI 品牌标，实际=%q", got)
+	}
+
+	a := &state.App{
+		DataDir:         t.TempDir(),
+		Prefs:           state.DefaultPreferences(),
+		PluginProviders: []llm.ProviderConfig{magpieProv},
+		RT:              &state.Runtime{},
+	}
+	a.Settings.SettingsOpen = true
+	a.Settings.SettingsSection = state.SecModels
+	a.Settings.SettingsModels.SelectedID = "magpie"
+	a.Prefs.Model = "magpie/china-magpie/group/deepseek"
+	setproviders.RebuildModels(a, &setproviders.Host{})
+
+	p := theme.Compute(true, theme.AccentBlue, 0.5)
+	p.Reduced = true
+	m := locales.In("zh-Hans")
+	host := &Host{Providers: &setproviders.Host{NotifyPopoutWindows: func() {}}}
+	tester := ui.NewTester(func() {
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12), s.Background(p.Shell)).Children(func() {
+				BuildModelsPage(a, host, m)
+			})
+		})
+	}, 1024, 680)
+	tester.Frame()
+	for _, want := range []string{"Base URL", "http://127.0.0.1:3425", "API Key", "••••••••••••", "Responses", "Chat Completions", "Messages", m.ProviderTest()} {
+		if !tester.HasText(want) {
+			t.Fatalf("Magpie 只读模型设置页应包含 %q，texts=%v", want, tester.Texts())
+		}
 	}
 	assertCleanModelsSignals(t, tester)
 }

@@ -4,7 +4,6 @@ package shell
 import (
 	"math"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"testing"
 
@@ -26,7 +25,7 @@ func TestSlashMenuVisualLayoutHierarchyAndNarrowViewport(t *testing.T) {
 			t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 			h := newHarness(t)
-			setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 			if dark {
 				h.app.Prefs.Theme = string(mygo.ThemeDark)
 				h.tester.SetDark(true)

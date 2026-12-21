@@ -327,16 +327,13 @@ func (a *view) renderSentAttachmentMenu(target kit.SentAttachment, onPreviewImag
 		}
 	})
 }
-func (a *view) buildConnectMagpieButtonFor(pc paneComposer) {
-	pal, readLabel := theme.Reader(), locales.ChatConnectMagpie
+func (a *view) buildConfigureModelsButtonFor(pc paneComposer) {
+	pal, readLabel := theme.Reader(), locales.ChatConfigureModels
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key: pc.scoped("connect-magpie"), Label: readLabel, Tone: primitive.ToneGhost,
+		Key: pc.scoped("configure-models"), Label: readLabel, Tone: primitive.ToneGhost,
 		Radius: primitive.RadiusBtn, Height: 28, Padding: s.Padding(0, 8), Gap: 5,
 		ExtraStyle: []s.Attr{s.Shrink(1), s.MinWidth(0)},
 		OnClick: func() {
-			if a.app.Gateway.Connected && a.host.SelectSettingsProvider != nil {
-				a.host.SelectSettingsProvider(state.MagpieVirtualProviderID)
-			}
 			a.app.OpenSettings(state.SecModels)
 			if pc.cp.IsPopout() {
 				if rt := a.app.RT; rt != nil && rt.HasDispatch() {

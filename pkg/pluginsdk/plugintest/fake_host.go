@@ -44,6 +44,7 @@ type fakeBackend struct {
 	subsessionSeq int
 	procSeq       int
 	defaultCWD    string
+	defaultModel  string
 	appearance    pluginapi.AppearanceStateResponse
 
 	approveFn       func(context.Context, pluginsdk.ApproveRequest) (pluginsdk.ApproveResult, error)
@@ -129,8 +130,35 @@ func (b *fakeBackend) handleCapability(ctx context.Context, req pluginapi.Capabi
 		return b.handleMedia(req)
 	case pluginapi.CapAppearanceRead, pluginapi.CapAppearanceWrite:
 		return b.handleAppearance(req)
+	case pluginapi.CapProviderDefaultModel:
+		return b.handleProviderDefaultModel(req)
 	default:
 		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeUnsupported, fmt.Sprintf("capability %q has no fake backend", req.Capability))
+	}
+}
+
+func (b *fakeBackend) handleProviderDefaultModel(req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+	switch req.Action {
+	case pluginapi.ProviderDefaultModelActionGet:
+		b.mu.Lock()
+		cur := b.defaultModel
+		b.mu.Unlock()
+		return marshalCapData(pluginapi.ProviderDefaultModelPayload{ModelID: cur})
+	case pluginapi.ProviderDefaultModelActionSet:
+		var body pluginapi.ProviderDefaultModelPayload
+		if err := json.Unmarshal(req.Payload, &body); err != nil {
+			return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid provider.default_model payload")
+		}
+		if strings.TrimSpace(body.ModelID) == "" {
+			return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "modelId is required")
+		}
+		b.mu.Lock()
+		b.defaultModel = strings.TrimSpace(body.ModelID)
+		cur := b.defaultModel
+		b.mu.Unlock()
+		return marshalCapData(pluginapi.ProviderDefaultModelPayload{ModelID: cur})
+	default:
+		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unsupported provider.default_model action")
 	}
 }
 

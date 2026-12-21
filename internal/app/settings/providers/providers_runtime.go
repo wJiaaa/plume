@@ -11,10 +11,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/ops"
-	"plume/internal/core/providers"
 )
-
-const MagpieVirtualProviderID = "magpie"
 
 // loadProviders 从数据目录经 Vault 加密加载自有供应商（绝不信任文件中的明文 apiKey）并刷新全局可用模型列表。
 func (a *view) loadProviders() error {
@@ -36,50 +33,16 @@ func (a *view) persistProviders(list []llm.ProviderConfig) error {
 	return nil
 }
 
-// allDisplayProviders 返回设置页左侧展示的全部供应商：用户自有供应商 + 外部插件托管供应商 + Magpie 网关。
+// allDisplayProviders 返回设置页左侧展示的全部供应商：用户自有供应商 + 外部插件托管供应商。
 func (a *view) allDisplayProviders() []llm.ProviderConfig {
 	pluginList := a.uniquePluginProviders()
-	out := make([]llm.ProviderConfig, 0, len(a.app.Providers)+len(pluginList)+1)
+	out := make([]llm.ProviderConfig, 0, len(a.app.Providers)+len(pluginList))
 	out = append(out, a.app.Providers...)
 	out = append(out, pluginList...)
-	if a.app.Gateway.Connected || a.app.GatewayError != "" {
-		models := make([]llm.ProviderModel, 0, len(a.app.Gateway.Models))
-		for _, m := range a.app.Gateway.Models {
-			spec := providers.ResolveMagpieProviderModel(a.app.Gateway.BaseURL, m)
-			models = append(models, llm.ProviderModel{
-				ModelID:          m.ID,
-				Name:             spec.Name,
-				ContextWindow:    spec.ContextWindow,
-				MaxOutputTokens:  spec.MaxOutputTokens,
-				SupportsThinking: true,
-				ThinkingOptions:  spec.ThinkingOptions,
-				SupportsImages:   true,
-				SupportsTools:    true,
-			})
-		}
-		name := strings.TrimSpace(a.app.Gateway.Name)
-		if name == "" {
-			name = "Magpie"
-		}
-		api := llm.APIFormat(strings.TrimSpace(a.app.Gateway.API))
-		if !llm.IsValidAPIFormat(api) {
-			api = llm.APIAnthropicMessages
-		}
-		out = append(out, llm.ProviderConfig{
-			ID:        MagpieVirtualProviderID,
-			Name:      name,
-			API:       api,
-			BaseURL:   a.app.Gateway.BaseURL,
-			APIKey:    a.app.Gateway.APIKey,
-			Enabled:   a.app.Gateway.Connected && a.app.Gateway.IsEnabled(),
-			Models:    models,
-			ManagedBy: "Magpie",
-		})
-	}
 	return out
 }
 
-// rebuildModels 单向合成直连真 API 供应商模型（含外部插件供应商与 Magpie 网关）及 AgentRegistry 外部引擎模型到全局 a.Models。
+// rebuildModels 单向合成直连真 API 供应商模型（含外部插件供应商）及 AgentRegistry 外部引擎模型到全局 a.Models。
 func (a *view) rebuildModels() {
 	a.app.Models = nil
 	seen := make(map[string]struct{})
@@ -99,19 +62,20 @@ func (a *view) rebuildModels() {
 	}
 	appendAll(buildDirectProviderComposerModels(a.app.Providers, hostCaps, hostTools))
 	appendAll(buildDirectProviderComposerModels(a.uniquePluginProviders(), hostCaps, hostTools))
-	appendAll(buildMagpieComposerModels(a.app.Gateway, hostCaps, hostTools))
 	extModels, extPending := a.collectExternalEngineModels()
 	appendAll(extModels)
 
 	a.app.ModelIdx = a.app.ModelIndexByID(a.app.Prefs.Model)
-	if a.app.ModelIdx < 0 && a.app.Gateway.DefaultModel != "" && a.app.Gateway.IsEnabled() {
-		a.app.ModelIdx = a.app.ModelIndexByID("magpie/" + a.app.Gateway.DefaultModel)
-	}
 	if a.app.ModelIdx < 0 {
 		a.app.ModelIdx = 0
 	}
 	if !extPending && len(a.app.Models) > 0 && a.app.Prefs.Model != "" && a.app.Prefs.Model != a.app.Models[a.app.ModelIdx].Id {
 		a.app.Prefs.Model = a.app.Models[a.app.ModelIdx].Id
+	}
+	if explicit := a.app.ExplicitSessionModelIDFor(a.app.CurrentID); explicit != "" {
+		if idx := a.app.ModelIndexByID(explicit); idx >= 0 {
+			a.app.ModelIdx = idx
+		}
 	}
 	a.app.ModelCatalogGen++
 	a.notifyPopoutWindows()
@@ -123,13 +87,6 @@ func (a *view) rebuildModels() {
 func (a *view) createTurnModel(model state.ComposerModel) agent.Model {
 	if !model.EngineMeta().CanDirectAPI() {
 		return nil
-	}
-	if model.ProviderID == MagpieVirtualProviderID || model.ManagedBy == "Magpie" {
-		nm := a.app.NewModel
-		if nm == nil {
-			return nil
-		}
-		return nm(a.app.Gateway, model.ModelID)
 	}
 	if npm := a.app.NewProviderModel; npm != nil {
 		return npm(model)

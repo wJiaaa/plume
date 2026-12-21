@@ -667,3 +667,81 @@ func TestDeliveryItemHiddenUntilLastReplyRevealedAndSettleHelpers(t *testing.T) 
 		t.Fatal("回合结算且 Slack 已过期时应触发回收")
 	}
 }
+
+func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
+	sv := makeMultiRoundView("sess-static-no-glide", 8, false)
+	a := newWiringTestApp()
+	a.Prefs.ReduceMotion = "off"
+	a.CurrentID = sv.Id
+	a.Sessions = []session.Summary{{ID: sv.Id, Title: "静态历史会话", CWD: "/tmp/proj"}}
+	a.Views[sv.Id] = sv
+
+	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
+	cp.SessionID = sv.Id
+	cp.StageW = 820
+	a.Composer.Panes.Primary = cp
+	a.Composer.Panes.ActiveID = cp.ID
+
+	p := theme.Compute(false, s.RGB(59, 130, 246), 0.5)
+	tt := ui.NewTester(func() {
+		theme.ApplyContextWithFont(p, "")
+		theme.Bind(ui.NewSignal(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			BuildTranscriptFor(a, &Host{}, sv, cp)
+		})
+	}, 820, 480)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	vp := a.TranscriptViewportFor(cp, sv)
+	beforeMaxY := kit.ScrollMaxY(vp.ScrollState)
+	if vp == nil || vp.ScrollState == nil || beforeMaxY < 200 {
+		t.Fatalf("前置历史会话应充分溢出，MaxY=%.1f", beforeMaxY)
+	}
+
+	// 静态历史会话（Cancel == nil）首帧后底部增高时，不应激活 180ms 弹簧留下滑行滞后。
+	sv.Messages = append(sv.Messages, &state.ChatMessage{
+		Id: 901, Seq: 901, Mine: false, Done: true,
+		Text: "静态迟到补齐段落一。\n\n静态迟到补齐段落二。\n\n静态迟到补齐段落三。",
+	})
+	a.Signals.Notify(kit.DomainChat)
+	tt.Frame()
+	afterStaticMaxY := kit.ScrollMaxY(vp.ScrollState)
+	if afterStaticMaxY <= beforeMaxY+20 {
+		t.Fatalf("静态增高前置未生效：before=%.1f after=%.1f", beforeMaxY, afterStaticMaxY)
+	}
+	if lag := afterStaticMaxY - kit.ScrollY(vp.ScrollState); lag > 0.5 {
+		t.Fatalf("静态历史会话不应触发 FollowAnimation 滑行滞后：lag=%.2f", lag)
+	}
+
+	// 一旦同一已挂载会话进入活跃运行态（Cancel != nil），流式增量应立刻激活 FollowAnimation 产生平滑滑行滞后。
+	now := time.Unix(1_700_000_000, 0)
+	liveReply := &state.ChatMessage{
+		Id: 999, Seq: 999, Mine: false, Done: false, ModelID: "model-a",
+		CreatedAt: now, StartedAt: now, FirstWordAt: now,
+		Text: "开始流式输出第一段。\n",
+	}
+	sv.Messages = append(sv.Messages, liveReply)
+	sv.Cancel = func() {}
+	liveReply.SyncStream(true)
+	a.Signals.Notify(kit.DomainChat)
+	tt.Frame()
+	sawGlide := false
+	for step := 1; step <= 24; step++ {
+		liveReply.Text += "\n- 流式新增条目：持续拉高正文验证激活跟底弹簧滑行，确保多行折行触发高度增长。"
+		liveReply.SyncStream(true)
+		a.Signals.Notify(kit.DomainChat)
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+		if kit.ScrollMaxY(vp.ScrollState)-kit.ScrollY(vp.ScrollState) > 0.5 {
+			sawGlide = true
+			break
+		}
+	}
+	if !sawGlide {
+		t.Fatalf("静态会话转入活跃流式输出后应自动激活 FollowAnimation 平滑滑行：Y=%.1f MaxY=%.1f",
+			kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState))
+	}
+	assertCleanReactive(t, tt)
+}

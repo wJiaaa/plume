@@ -21,7 +21,6 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/infra/locales"
 )
 
@@ -96,7 +95,7 @@ func openApprovalGroup(t *testing.T) *approvalGroup {
 		return h.app.PanelSessionID() != h.app.CurrentID
 	})
 	// 每一轮先要跑一条命令（问询模式下等批准），拿到结果后回一句话收尾。
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return &approvalTestModel{reply: groupReply} }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return &approvalTestModel{reply: groupReply} }
 	return g
 }
 
@@ -591,7 +590,7 @@ func TestBotsGroupSwitchToFullAccessRejudgesPerPartner(t *testing.T) {
 	h, m := g.h, g.m
 	g.call("bots.update", map[string]any{"id": g.foxID, "permission": "ask"}, nil)
 	marker := filepath.Join(t.TempDir(), "ran.txt")
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return &approvalTestModel{command: "echo hi && printf ok > " + marker, reply: groupReply}
 	}
 	g.send("@小猫 @小狐 都跑一下")
@@ -631,7 +630,7 @@ func TestBotsGroupSwitchToFullAccessRejudgesPerPartner(t *testing.T) {
 func TestBotsGroupSwitchToAutoBlocksRiskyCommand(t *testing.T) {
 	g := openApprovalGroup(t)
 	h, m := g.h, g.m
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return &approvalTestModel{command: "git push --force origin main", reply: groupReply}
 	}
 	g.send("@小猫 推一下")
@@ -796,7 +795,7 @@ func TestBotsGroupQuestionAndPlanInPlace(t *testing.T) {
 func (g *approvalGroup) runGroupCommand(cmd string) {
 	g.t.Helper()
 	h := g.h
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return &approvalTestModel{command: cmd, reply: groupReply}
 	}
 	g.send("@小猫 跑一下")

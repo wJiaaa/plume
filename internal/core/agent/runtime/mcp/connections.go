@@ -1,5 +1,5 @@
 // connections.go 实现 MCP Manager 连接总控：管理常驻/共享与每会话独立连接生命周期、配置同步、
-// OAuth 登录协调、嵌入文档预览挂接以及 Magpie 外部托管注册表。
+// OAuth 登录协调、嵌入文档预览挂接以及外部托管注册表。
 package mcp
 
 import (
@@ -109,7 +109,7 @@ func (m *Manager) Documents() *content.DocumentStore { return m.documents }
 // DeferredSessions 返回按需工具搜索会话持久化存储。
 func (m *Manager) DeferredSessions() *store.DeferredSessions { return m.deferred }
 
-// ExternalRegistry 返回外部应用（含 Magpie 资源库）接管注册表。
+// ExternalRegistry 返回外部托管连接器接管注册表。
 func (m *Manager) ExternalRegistry() *store.ExternalRegistry { return m.external }
 
 // Sync 将当前连接池增量对齐到最新服务器配置列表（异步在后台建立连接，不阻塞调用方）。

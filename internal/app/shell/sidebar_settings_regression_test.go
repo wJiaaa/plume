@@ -3,7 +3,6 @@ package shell
 
 import (
 	"context"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"strings"
@@ -147,7 +146,7 @@ func TestSessionMoveKeepsCWDBlocksRunningArchiveKeepsRunningAndDeleteDescendants
 
 func TestPerSessionModelAndEffortMemoryRetrySwitchConfirmAndCmdKProject(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	origGlobalModel := h.app.Prefs.Model
 	origGlobalEffort := h.app.Prefs.ThinkingEffort
 

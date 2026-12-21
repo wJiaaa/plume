@@ -7,7 +7,6 @@ import (
 
 	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
@@ -34,6 +33,10 @@ func apiFormatIndex(api llm.APIFormat, fallback int) int {
 }
 
 func providerBrand(prov llm.ProviderConfig) kit.ModelBrand {
+	// 因为外部插件托管网关往往聚合多家模型，跳过按模型多数票反推厂商，避免 Magpie 等网关被误标为某单一厂商标。
+	if prov.ManagedBy != "" {
+		return kit.BrandOfProvider(prov.Name, prov.BaseURL, nil)
+	}
 	var modelIDs []string
 	if len(prov.Models) > 0 {
 		modelIDs = make([]string, len(prov.Models))
@@ -103,34 +106,4 @@ func buildPasswordTextField(spec passwordFieldSpec) {
 			el.Ref(spec.ref)
 		}
 	})
-}
-
-func mergeMagpieFetchedModels(existing, fetched []magpie.Model) []magpie.Model {
-	byID := make(map[string]magpie.Model, len(existing))
-	for _, m := range existing {
-		byID[m.ID] = m
-	}
-	out := make([]magpie.Model, 0, len(fetched))
-	for _, m := range fetched {
-		if prev, ok := byID[m.ID]; ok {
-			if m.Context <= 0 && prev.Context > 0 {
-				m.Context = prev.Context
-			}
-			if m.Name == m.ID && prev.Name != "" && prev.Name != prev.ID {
-				m.Name = prev.Name
-			}
-		}
-		out = append(out, m)
-	}
-	return out
-}
-
-func (a *view) pickedMagpieModelIDs(prov llm.ProviderConfig) []string {
-	var out []string
-	for _, mod := range prov.Models {
-		if a.app.Settings.SettingsModels.SelectedModels[mod.ModelID] {
-			out = append(out, mod.ModelID)
-		}
-	}
-	return out
 }

@@ -9,7 +9,7 @@ import (
 	"plume/internal/core/llm"
 )
 
-// ProviderSource 定义外部或内置托管供应商源（如 Magpie、plume.chatgpt、插件 provider-probe）的统一接口。
+// ProviderSource 定义外部或内置托管供应商源（如外部插件托管供应商）的统一接口。
 type ProviderSource interface {
 	ID() string
 	List() ([]llm.ProviderConfig, error)
@@ -205,7 +205,6 @@ func (r *Registry) saveProviderLocked(p llm.ProviderConfig) error {
 	src := r.sources[ownerID]
 	existingManaged, hasManaged := findProviderByID(r.merged, p.ID)
 	own := cloneProviders(r.user)
-	hasMagpieSrc := r.sources[MagpieSourceID] != nil
 	r.mu.RUnlock()
 
 	if ownerID != "" {
@@ -228,9 +227,6 @@ func (r *Registry) saveProviderLocked(p llm.ProviderConfig) error {
 	}
 	if strings.TrimSpace(p.Route) == llm.ProviderRouteChatGPTPlan {
 		return ErrInvalidChatGPTPlan
-	}
-	if p.ID == MagpieProviderID && hasMagpieSrc {
-		return fmt.Errorf("provider id %q is reserved by a managed source", p.ID)
 	}
 
 	clean, err := llm.ValidateProvider(p)

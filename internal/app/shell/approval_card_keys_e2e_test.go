@@ -16,7 +16,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chattools "plume/internal/app/chat/tools"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
@@ -36,7 +35,7 @@ func TestApprovalCardEnterEscKeys(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newHarness(t)
 			m := locales.In("zh-Hans")
-			setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 			sess, err := h.app.RT.Data.Store.Create(context.Background())
 			if err != nil {
 				t.Fatalf("create session: %v", err)

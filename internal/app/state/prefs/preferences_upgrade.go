@@ -179,12 +179,12 @@ func extractLegacyPluginSettings(oldPlugins map[string]legacyPluginPrefOverlay, 
 		prefs.legacyPluginSettings[trimmedID] = bytes.Clone(cleaned)
 	}
 
-	// 归整带空白插件键并清理内存中的 Enabled==nil 空条目；有效待迁移设置仍由 MarshalJSON 保留至消费完成。
+	// 归整带空白插件键并清理内存中的空条目（Enabled 与 ExternalMCPGranted 均为空）；有效待迁移设置仍由 MarshalJSON 保留至消费完成。
 	var normalized map[string]PluginPref
 	for id, entry := range prefs.Plugins {
 		trimmedID := strings.TrimSpace(id)
 		_, fromRaw := stripRawKeys[id]
-		if entry.Enabled == nil {
+		if entry.Enabled == nil && entry.ExternalMCPGranted == nil {
 			upgraded = true
 			if !fromRaw {
 				rewriteDisk = true

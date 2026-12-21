@@ -1,5 +1,5 @@
-// providers_engine_route_test.go 验证 rebuildModels 单向合成（直连 API + Magpie + AgentRegistry 外部引擎）、
-// Magpie 默认 host_models 能力矩阵、ResolveTurnModel/CreateTurnModel 纯真 API 守卫以及 Force:true 强刷探测回调。
+// providers_engine_route_test.go 验证 rebuildModels 单向合成（直连 API + 外部插件供应商 + AgentRegistry 外部引擎）、
+// 插件托管 host_models 能力矩阵、ResolveTurnModel/CreateTurnModel 纯真 API 守卫以及 Force:true 强刷探测回调。
 package providers_test
 
 import (
@@ -20,7 +20,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	coreproviders "plume/internal/core/providers"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 )
 
@@ -68,16 +67,18 @@ func newSynthesisTestApp(t *testing.T, ext *setproviders.ExternalEngineSource) (
 			},
 		},
 	}}
-	a.Gateway = magpie.Gateway{
-		Connected: true,
-		Name:      "Magpie Gateway",
-		API:       string(llm.APIAnthropicMessages),
-		BaseURL:   "https://magpie.local/v1",
-		APIKey:    "sk-magpie",
-		Models: []magpie.Model{
-			{ID: "claude-sonnet-4", Name: "Claude Sonnet 4", Context: 200000},
+	a.PluginProviders = []llm.ProviderConfig{{
+		ID:                 "magpie",
+		Name:               "Magpie Gateway",
+		API:                llm.APIAnthropicMessages,
+		BaseURL:            "https://magpie.local/v1",
+		Enabled:            true,
+		ManagedBy:          "com.plumeai.magpie",
+		ReadOnlyConnection: true,
+		Models: []llm.ProviderModel{
+			{ModelID: "claude-sonnet-4", Name: "Claude Sonnet 4", ContextWindow: 200000, SupportsThinking: true, SupportsImages: true, SupportsTools: true},
 		},
-	}
+	}}
 	host := &setproviders.Host{ExternalEngines: ext}
 	return a, host, &httpCalls
 }
@@ -141,9 +142,6 @@ func TestRebuildModelsSynthesizesDirectMagpieAndExternalAgents(t *testing.T) {
 	setproviders.RebuildModels(a, host)
 
 	// 1. 供应商表 100% 纯净，不包含外部引擎假供应商。
-	if len(a.PluginProviders) != 0 {
-		t.Fatalf("外部引擎不得注入 PluginProviders：got %+v", a.PluginProviders)
-	}
 	for _, p := range setproviders.AllDisplayProviders(a) {
 		if p.ID == "codex" || p.ManagedBy == "com.plume.codex" {
 			t.Fatalf("设置供应商列表不得混入外部引擎假供应商：%+v", p)
@@ -373,10 +371,6 @@ func TestCreateAndResolveTurnModelDirectAPIGuard(t *testing.T) {
 	}
 	a, host, httpCalls := newSynthesisTestApp(t, ext)
 	var factoryCalls []string
-	a.NewModel = func(_ magpie.Gateway, modelID string) agent.Model {
-		factoryCalls = append(factoryCalls, "magpie/"+modelID)
-		return stubAgentModel{id: "magpie/" + modelID}
-	}
 	a.NewProviderModel = func(cm state.ComposerModel) agent.Model {
 		factoryCalls = append(factoryCalls, cm.Id)
 		return stubAgentModel{id: cm.Id}
@@ -423,9 +417,9 @@ func TestCreateAndResolveTurnModelDirectAPIGuard(t *testing.T) {
 		t.Fatalf("活跃模型为外部引擎时 ResolveTurnModel(\"\") 应回退至真 API 模型，实际 (%#v, %q)", m, id)
 	}
 
-	// 7. 仅存外部 CLI 引擎（零真 API / Magpie）时，ResolveTurnModel(\"\") 必须返回 (nil, "")。
+	// 7. 仅存外部 CLI 引擎（零真 API / 插件直连）时，ResolveTurnModel(\"\") 必须返回 (nil, "")。
 	a.Providers = nil
-	a.Gateway = magpie.Gateway{}
+	a.PluginProviders = nil
 	setproviders.RebuildModels(a, host)
 	if len(a.Models) != 1 || a.Models[0].Id != "codex/gpt-5" {
 		t.Fatalf("预期仅剩 1 个外部引擎模型，实际：%v", a.Models)

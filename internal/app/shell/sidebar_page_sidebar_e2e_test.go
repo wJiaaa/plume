@@ -9,7 +9,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,7 +50,7 @@ func TestSSHCustomSidebarFullShellE2EAndVisual(t *testing.T) {
 	t.Setenv(pluginapi.EnvPluginLocale, "zh-Hans")
 	h := newSplitE2EHarness(t)
 	_ = attachContractPluginsForCollabE2E(t, h)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = true
 
 	sshPageID := "ext:" + domainssh.PluginID + ":" + domainssh.RailPageID
@@ -213,7 +212,7 @@ func TestSSHCustomSidebarFullShellE2EAndVisual(t *testing.T) {
 func TestPullRequestsCustomSidebarFullShellE2E(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	pluginRT := attachContractPluginsForCollabE2E(t, h)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = true
 
 	prPageID := "ext:" + domainpr.PluginID + ":" + domainpr.RailPageID

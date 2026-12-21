@@ -5,7 +5,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"testing"
 	"time"
 
@@ -23,7 +22,7 @@ import (
 
 func TestChatWorkspaceUIPanelPromoteDeleteGuardAndSettings(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	chatRoot := filepath.Join(t.TempDir(), "workspaces")
 	h.app.Prefs.ChatWorkspaceRoot = chatRoot

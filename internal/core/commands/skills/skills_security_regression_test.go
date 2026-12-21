@@ -215,14 +215,6 @@ func TestBuiltinSkillPriorityNoOverrideNoUIConflictAndBoundedLoad(t *testing.T) 
 	if !foundOversizeDiag {
 		t.Fatalf("expected SkillProblemUnreadable diagnostic for oversized SKILL.md, got %+v", res.Diagnostics)
 	}
-
-	// 5. Magpie 全局指令超大文件通过 LimitReader 安全截断加载（不读取全文）。
-	magpieRoot := filepath.Join(root, "magpie")
-	writeTestFile(t, filepath.Join(magpieRoot, "instructions.md"), strings.Repeat("Rule line.\n", 50_000)) // ~550KB > 100KB
-	inst, err := LoadMagpieGlobalInstruction(magpieRoot, false)
-	if err != nil || inst == nil || !inst.Truncated {
-		t.Fatalf("expected truncated Magpie global instruction, got inst=%+v err=%v", inst, err)
-	}
 }
 
 func TestWorkspaceAncestorSymlinkBlockedAcrossCommandsAndSkills(t *testing.T) {

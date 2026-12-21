@@ -22,6 +22,7 @@ import (
 	sidebarproj "plume/internal/app/sidebar/projects"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/delivery"
@@ -53,7 +54,7 @@ type Controller struct {
 	OnWorktreeCWDChanged        func(sessionID, projectID, newCWD string)
 	WakeCollabSession           func(sessionID string)
 	HasPluginSlashCommand       func(name string) bool
-	ExecutePluginSlashCommand   func(sessionID, name, args string) bool
+	ExecutePluginSlashCommand   func(sessionID, name, args string) stateplugins.CommandExecOutcome
 	HasPluginDollarCommand      func(name string) bool
 	ExecutePluginDollarCommand  func(sessionID, name, args string) bool
 	OnSessionOpened             func(sessionID string)

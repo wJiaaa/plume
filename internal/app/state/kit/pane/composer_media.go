@@ -156,9 +156,9 @@ type MarkdownImageCache struct {
 	Entries map[string]*MarkdownImageEntry
 }
 
-// ComposerModel 是输入框模型菜单里的一个可用模型，来自用户配置的供应商或 Magpie 网关。
+// ComposerModel 是输入框模型菜单里的一个可用模型，来自用户配置的供应商或已启用的外部插件。
 type ComposerModel struct {
-	// Id 是 `<providerID>/<modelID>`（Magpie 为 `magpie/<modelID>`）。
+	// Id 是 `<providerID>/<modelID>`。
 	Id               string
 	ProviderID       string
 	ModelID          string

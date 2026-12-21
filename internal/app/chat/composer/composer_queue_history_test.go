@@ -246,18 +246,38 @@ func TestAutocompleteAtCompactAndSubsessionFiltering(t *testing.T) {
 		t.Fatalf("@ 补全应包含 @compact，got=%+v", atItems)
 	}
 
-	// 2. 侧边聊天保留 / 与 $，但屏蔽 /clear、/btw、/plan
+	// 2. 侧边聊天保留 / 与 $，但屏蔽 /clear、/plan 及侧聊自身命令（/btw、/side、/sidechat-toggle、/sidechat-new-tab）
+	sideView := newView(a, &Host{
+		PluginSlotsHost: PluginSlotsHost{
+			SlashCommands: func(_ string, _ locales.Messages) []commands.Entry {
+				return []commands.Entry{
+					{Name: "side", Source: "plume.side-chat"},
+					{Name: "btw", Source: "plume.side-chat"},
+					{Name: "sidechat-toggle", Source: "plume.side-chat"},
+					{Name: "sidechat-new-tab", Source: "plume.side-chat"},
+					{Name: "review", Source: "plume.review"},
+				}
+			},
+		},
+	})
 	sideCP := pane.NewChatPane("side", pane.ModeChild)
 	sideCP.SessionID = "side-1"
-	sideSlash := v.buildAutocompleteItemsFor(v.composerBinding(sideCP), m, state.ComposerTrigger{Kind: state.TriggerSlash, Query: ""}, now)
+	sideSlash := sideView.buildAutocompleteItemsFor(sideView.composerBinding(sideCP), m, state.ComposerTrigger{Kind: state.TriggerSlash, Query: ""}, now)
 	if len(sideSlash) == 0 {
 		t.Fatalf("侧边聊天应保留非屏蔽的 / 命令")
 	}
+	sawReview := false
 	for _, it := range sideSlash {
 		ins := strings.ToLower(strings.TrimSpace(it.Insert))
-		if ins == "/clear" || ins == "/btw" || ins == "/plan" {
+		switch ins {
+		case "/clear", "/btw", "/side", "/sidechat-toggle", "/sidechat-new-tab", "/plan":
 			t.Fatalf("侧边聊天应屏蔽 %q，got=%+v", ins, sideSlash)
+		case "/review":
+			sawReview = true
 		}
+	}
+	if !sawReview {
+		t.Fatalf("侧边聊天应保留 /review 等非屏蔽插件命令，got=%+v", sideSlash)
 	}
 
 	// 3. 子 Agent 等非侧边聊天子会话禁止 / 与 $，仅保留 @

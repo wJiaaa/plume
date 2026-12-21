@@ -59,6 +59,141 @@ func (h *Host) SetCatalogChangedCallback(fn func()) {
 	storeCallback(h, &h.onCatalogChanged, fn)
 }
 
+// SetExternalMCPGrantCallback 注册外部托管 MCP 显式授权变更回调（始终在释放全部宿主锁后触发）。
+func (h *Host) SetExternalMCPGrantCallback(fn func(pluginID string, granted bool)) {
+	storeCallback(h, &h.onExternalMCPGrantChanged, fn)
+}
+
+// SetInitialExternalMCPGrants 注入冷启动外部托管 MCP 授权持久化回放函数。
+func (h *Host) SetInitialExternalMCPGrants(fn func(pluginID string) bool) {
+	storeCallback(h, &h.initialExternalMCPGrantsFn, fn)
+}
+
+// ExternalMCPGranted 返回指定插件当前是否已获得用户显式授予的外部托管 MCP 权限。
+func (h *Host) ExternalMCPGranted(pluginID string) bool {
+	if h == nil || h.closed.Load() {
+		return false
+	}
+	id := strings.TrimSpace(pluginID)
+	if id == "" {
+		return false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if !h.externalMCPGrants[id] {
+		return false
+	}
+	entry, ok := h.findCatalogPluginLocked(id)
+	return ok && entry.Status == StatusEnabled && hasCapabilityGrant(entry.Capabilities, pluginapi.CapMCPExternalManage)
+}
+
+// SetExternalMCPGranted 显式授予或撤销指定插件的外部托管 MCP 权限（mcp.external_manage）。
+// 授权时校验插件已启用且声明该能力，并优雅重启已运行的 onStartup 实例使新权限即时生效；撤销时立即触发回调清理连接器。
+func (h *Host) SetExternalMCPGranted(pluginID string, granted bool) error {
+	if h == nil || h.closed.Load() {
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin host unavailable")
+	}
+	id := strings.TrimSpace(pluginID)
+	if id == "" {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "plugin id is required")
+	}
+
+	var (
+		toCancels         []context.CancelFunc
+		toStop            []*runningInstance
+		scheduleAutoStart bool
+	)
+
+	h.mu.Lock()
+	if h.closed.Load() {
+		h.mu.Unlock()
+		return pluginapi.NewError(pluginapi.CodeProcessExited, "plugin host unavailable")
+	}
+	wasGranted := h.externalMCPGrants[id]
+	if granted {
+		entry, ok := h.findCatalogPluginLocked(id)
+		if !ok {
+			h.mu.Unlock()
+			return pluginapi.NewError(pluginapi.CodeNotFound, "plugin not found in catalog")
+		}
+		if entry.Status != StatusEnabled {
+			h.mu.Unlock()
+			return pluginapi.NewError(pluginapi.CodePermissionDenied, "disabled or untrusted plugin cannot manage external MCP servers")
+		}
+		if !hasCapabilityGrant(entry.Capabilities, pluginapi.CapMCPExternalManage) {
+			h.mu.Unlock()
+			return pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin does not declare mcp.external_manage capability")
+		}
+		h.externalMCPGrants[id] = true
+		h.externalMCPGrantsInit[id] = true
+		if !wasGranted {
+			if ep := h.externals[id]; ep != nil {
+				ep.mu.Lock()
+				if ep.activeInst != nil || ep.startCancel != nil {
+					collectAndClearRunningLocked(ep, &toCancels, &toStop)
+					ep.state = ep.idleFallbackStateLocked()
+				}
+				if ep.isAutoStartCandidateLocked() && h.launcherAvailableFor(ep.current) {
+					scheduleAutoStart = true
+				}
+				ep.mu.Unlock()
+				if scheduleAutoStart {
+					h.startWG.Add(1)
+				}
+			}
+		}
+	} else {
+		delete(h.externalMCPGrants, id)
+		h.externalMCPGrantsInit[id] = true
+	}
+	h.rebuildCatalogLocked()
+	h.mu.Unlock()
+
+	if len(toCancels) > 0 || len(toStop) > 0 {
+		h.stopInstances(toCancels, toStop, nil)
+	}
+	if cb := loadCallback(&h.cbMu, &h.onExternalMCPGrantChanged); cb != nil {
+		cb(id, granted)
+	}
+	h.notifyCatalogChanged()
+	if scheduleAutoStart {
+		go func() {
+			defer h.startWG.Done()
+			h.StartAutoPlugins(h.lifeCtx)
+		}()
+	}
+	return nil
+}
+
+// reconcileExternalMCPAfterRefresh 在目录刷新后撤回已卸载或放弃 mcp.external_manage 声明的插件授权。
+func (h *Host) reconcileExternalMCPAfterRefresh() {
+	var revoked []string
+	h.mu.Lock()
+	for id := range h.externalMCPGrants {
+		ep := h.externals[id]
+		if ep == nil {
+			delete(h.externalMCPGrants, id)
+			delete(h.externalMCPGrantsInit, id)
+			revoked = append(revoked, id)
+			continue
+		}
+		entry, ok := h.findCatalogPluginLocked(id)
+		if !ok || !hasCapabilityGrant(entry.Capabilities, pluginapi.CapMCPExternalManage) {
+			delete(h.externalMCPGrants, id)
+			revoked = append(revoked, id)
+		}
+	}
+	h.mu.Unlock()
+	if len(revoked) == 0 {
+		return
+	}
+	if cb := loadCallback(&h.cbMu, &h.onExternalMCPGrantChanged); cb != nil {
+		for _, id := range revoked {
+			cb(id, false)
+		}
+	}
+}
+
 func (h *Host) notifyCatalogChanged() {
 	if h == nil || h.closed.Load() {
 		return

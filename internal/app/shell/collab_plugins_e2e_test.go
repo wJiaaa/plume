@@ -346,6 +346,106 @@ func TestCollabM3M4SlashCommandsBtwAndReviewEndToEnd(t *testing.T) {
 	}
 }
 
+func TestCollabSessionGatedSlashCommandsHiddenAndBlockedOnBlankChat(t *testing.T) {
+	h := newSplitE2EHarness(t)
+	_ = attachContractPluginsForCollabE2E(t, h)
+	m := locales.In("zh-Hans")
+
+	hasSlashItem := func(query, wantTitle string) bool {
+		items := chatcomposer.BuildAutocompleteItems(&h.app.App, &h.app.chat.composer, m, state.ComposerTrigger{
+			Kind:  state.TriggerSlash,
+			Query: query,
+		}, time.Now())
+		for _, it := range items {
+			if it.Title == wantTitle {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. 冷启动空白新对话：/review 可见，侧聊与子 Agent 命令在斜杠补全与 Cmd+K 均隐藏。
+	h.applyUntil("空白新对话 /review 进入斜杠补全菜单", func() bool {
+		return hasSlashItem("rev", "/review")
+	})
+	for _, pair := range [][2]string{
+		{"side", "/side"},
+		{"btw", "/btw"},
+		{"sidechat", "/sidechat-toggle"},
+		{"sidechat", "/sidechat-new-tab"},
+		{"sub", "/subagents-panel"},
+		{"sub", "/subagents-stop-all"},
+	} {
+		if hasSlashItem(pair[0], pair[1]) {
+			t.Fatalf("空白新对话斜杠补全不应展示 %s", pair[1])
+		}
+	}
+	for _, pe := range h.app.actions.MergedCmdKEntries("", m) {
+		if strings.HasPrefix(pe.ID, "ext-cmd:plume.side-chat:") || strings.HasPrefix(pe.ID, "ext-cmd:plume.subagents:") {
+			t.Fatalf("空白新对话 Cmd+K 不应展示会话受限命令: %+v", pe)
+		}
+	}
+
+	// 2. 空白新对话手敲 /side 回车：给温和 info 提示、保留输入框草稿、不建新会话也不弹 error。
+	h.app.PendingToasts = nil
+	draft := "/side 帮我排查下这个问题"
+	h.app.Composer.Input = draft
+	h.app.turns.SubmitComposer(draft, false, func(next string) { draft = next })
+	if draft != "/side 帮我排查下这个问题" || h.app.Composer.Input != "/side 帮我排查下这个问题" {
+		t.Fatalf("空白新对话手敲 /side 应保留草稿，draft=%q input=%q", draft, h.app.Composer.Input)
+	}
+	if len(h.app.PendingToasts) != 1 || h.app.PendingToasts[0].Type != "info" ||
+		h.app.PendingToasts[0].Title != locales.SideChatRequiresActiveSession() {
+		t.Fatalf("空白新对话手敲 /side 应推送温和提示，got=%+v", h.app.PendingToasts)
+	}
+	if len(h.app.Sessions) != 0 || h.app.panelCtrl.IsPanelOpen() {
+		t.Fatalf("空白新对话拦截 /side 不得创建会话或打开面板: sessions=%d panelOpen=%v", len(h.app.Sessions), h.app.panelCtrl.IsPanelOpen())
+	}
+
+	// 3. 空白新对话手敲 /subagents-panel 回车：同样温和提示并保留草稿。
+	h.app.PendingToasts = nil
+	subDraft := "/subagents-panel"
+	h.app.Composer.Input = subDraft
+	h.app.turns.SubmitComposer(subDraft, false, func(next string) { subDraft = next })
+	if subDraft != "/subagents-panel" || h.app.Composer.Input != "/subagents-panel" {
+		t.Fatalf("空白新对话手敲 /subagents-panel 应保留草稿，draft=%q input=%q", subDraft, h.app.Composer.Input)
+	}
+	if len(h.app.PendingToasts) != 1 || h.app.PendingToasts[0].Type != "info" ||
+		h.app.PendingToasts[0].Title != locales.SubagentsRequiresActiveSession() {
+		t.Fatalf("空白新对话手敲 /subagents-panel 应推送温和提示，got=%+v", h.app.PendingToasts)
+	}
+
+	// 4. 打开已有会话后命令恢复可见；再切回空白新对话后重新隐藏，且手敲 /side 不会串挂到旧会话。
+	s1 := seedTestSession(t, h, "已有主会话", nil)
+	h.app.sessions.OpenSession(s1.ID)
+	waitSessionLoaded(t, h, s1.ID)
+	h.applyUntil("切入活跃会话后 /side、/btw、/subagents-panel 恢复出现在斜杠补全", func() bool {
+		return hasSlashItem("side", "/side") && hasSlashItem("btw", "/btw") && hasSlashItem("sub", "/subagents-panel")
+	})
+
+	h.app.sessions.OpenSession("")
+	if hasSlashItem("side", "/side") || hasSlashItem("btw", "/btw") || hasSlashItem("sub", "/subagents-panel") {
+		t.Fatal("从已有会话切回空白新对话后，侧聊与子 Agent 命令必须重新隐藏")
+	}
+	h.app.PendingToasts = nil
+	draftAfterReturn := "/side 回到空白页后手敲"
+	h.app.Composer.Input = draftAfterReturn
+	h.app.turns.SubmitComposer(draftAfterReturn, false, func(next string) { draftAfterReturn = next })
+	if draftAfterReturn != "/side 回到空白页后手敲" || h.app.Composer.Input != "/side 回到空白页后手敲" {
+		t.Fatalf("切回空白页后手敲 /side 应保留草稿，draft=%q input=%q", draftAfterReturn, h.app.Composer.Input)
+	}
+	if len(h.app.PendingToasts) != 1 || h.app.PendingToasts[0].Type != "info" {
+		t.Fatalf("切回空白页后手敲 /side 应推送 info 提示而非报错，got=%+v", h.app.PendingToasts)
+	}
+	children, err := h.store.ListChildren(context.Background(), s1.ID)
+	if err != nil {
+		t.Fatalf("ListChildren: %v", err)
+	}
+	if len(children) != 0 {
+		t.Fatalf("切回空白页后手敲 /side 不得误挂载到旧会话 %s，got children=%+v", s1.ID, children)
+	}
+}
+
 func TestCollabM3M4DynamicRightPanelsCoexistWithSplitView(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	_ = attachContractPluginsForCollabE2E(t, h)

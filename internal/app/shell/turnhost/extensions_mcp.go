@@ -1,4 +1,4 @@
-// extensions_mcp.go 负责 MCP 用户/项目/Magpie 配置加载、无损持久化（保留 plugins 段）、视图模型构建与 OAuth/重连操作。
+// extensions_mcp.go 负责 MCP 用户/项目/外部插件配置加载、无损持久化（保留 plugins 段）、视图模型构建与 OAuth/重连操作。
 package turnhost
 
 import (
@@ -55,7 +55,7 @@ func readUserMCPConfigForRuntime(rt *state.Runtime, path string) (store.ConfigFi
 	return cfg, nil
 }
 
-// loadMCPConfigsFromRuntime 在无 *state.App 依赖的并发安全上下文中加载用户级、项目级、Magpie 与插件 MCP 配置。
+// loadMCPConfigsFromRuntime 在无 *state.App 依赖的并发安全上下文中加载用户级、项目级与外部插件 MCP 配置。
 func loadMCPConfigsFromRuntime(rt *state.Runtime, dataDir, cwd string) (store.ConfigFile, []store.ServerConfig, []store.ServerConfig) {
 	dir := strings.TrimSpace(dataDir)
 	if dir == "" && rt != nil && rt.Data != nil {
@@ -85,11 +85,8 @@ func loadMCPConfigsFromRuntime(rt *state.Runtime, dataDir, cwd string) (store.Co
 	if rt != nil && rt.Ext != nil && rt.Ext.ExtBundle != nil && rt.Ext.ExtBundle.MCP != nil {
 		b := rt.Ext.ExtBundle
 		if reg := b.MCP.ExternalRegistry(); reg != nil {
-			if strings.TrimSpace(b.MagpieRoot) != "" {
-				magpiePath := filepath.Join(b.MagpieRoot, "mcp.json")
-				if err := store.SyncMagpieLibrary(reg, magpiePath); err != nil {
-					log.Printf("plume: sync magpie mcp %q: %v", magpiePath, err)
-				}
+			if rt.Ext.ExternalMCPOffers != nil {
+				syncExternalMCPOffers(reg, rt.Ext.ExternalMCPOffers())
 			}
 			taken := make([]store.ServerConfig, 0, len(userCfg.Servers)+len(projSrvs))
 			taken = append(taken, userCfg.Servers...)
@@ -113,7 +110,7 @@ func loadMCPConfigsFromRuntime(rt *state.Runtime, dataDir, cwd string) (store.Co
 	return userCfg, projSrvs, extSrvs
 }
 
-// loadMCPConfigs 读取用户级 servers.json（经 Vault 解密并保留 plugins 段）、项目级 .plume/mcp.json|.mcp.json 与 Magpie 外部托管服务。
+// loadMCPConfigs 读取用户级 servers.json（经 Vault 解密并保留 plugins 段）、项目级 .plume/mcp.json|.mcp.json 与外部插件托管服务。
 func loadMCPConfigs(s *state.App) (store.ConfigFile, []store.ServerConfig, []store.ServerConfig) {
 	if s == nil {
 		return store.ConfigFile{}, nil, nil
@@ -160,7 +157,7 @@ func SyncMCPServersAsync(s *state.App, cwd string, retry bool) {
 	})
 }
 
-// SyncMCPServersForApp 将当前用户级、项目级与 Magpie 外部托管 MCP 配置全量增量同步至运行时连接池。
+// SyncMCPServersForApp 将当前用户级、项目级与外部插件托管 MCP 配置全量增量同步至运行时连接池。
 func SyncMCPServersForApp(s *state.App, retry bool) {
 	if s == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.ExtBundle == nil || s.RT.Ext.ExtBundle.MCP == nil {
 		return
@@ -216,7 +213,7 @@ func buildConnectorItems(s *state.App, b *toolsext.Bundle, userCfg store.ConfigF
 		}
 		extLabel := ""
 		if srv.ManagedBy == mcp.ManagedByExternal {
-			extLabel = "Magpie"
+			extLabel = strings.TrimSpace(srv.Plugin)
 		}
 		out = append(out, stateext.ConnectorItem{
 			Config:        sanitizeServerConfigForUI(srv),
@@ -462,6 +459,28 @@ func findMCPServerConfig(s *state.App, serverID string) (mcp.ServerConfig, bool)
 		}
 	}
 	return mcp.ServerConfig{}, false
+}
+
+// syncExternalMCPOffers 将已授权外部插件同步的强类型外部托管 MCP 快照原子同步至 ExternalRegistry，
+// 并撤回已停用或撤销授权的登记方。
+func syncExternalMCPOffers(reg *store.ExternalRegistry, offers []store.ServerOffer) {
+	if reg == nil {
+		return
+	}
+	active := make(map[string]struct{}, len(offers))
+	for _, offer := range offers {
+		owner := strings.TrimSpace(offer.Owner)
+		if owner == "" {
+			continue
+		}
+		active[owner] = struct{}{}
+		_ = reg.Sync(owner, offer.Label, offer.Servers) // owner 与 label 已在插件运行时边界校验非空
+	}
+	for _, existing := range reg.Offers() {
+		if _, ok := active[existing.Owner]; !ok {
+			reg.Revoke(existing.Owner)
+		}
+	}
 }
 
 func newMCPServerID() string {

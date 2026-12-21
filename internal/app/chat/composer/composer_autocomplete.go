@@ -236,7 +236,10 @@ func (a *view) appendPluginMentionItems(pc paneComposer, m locales.Messages, que
 	return out
 }
 func (a *view) slashCommandEntriesFor(sessionID string, m locales.Messages, disk []commands.DiskCommand) []commands.Entry {
-	targetSID := cmp.Or(sessionID, a.app.CurrentID)
+	targetSID := strings.TrimSpace(sessionID)
+	if targetSID == "" && !a.app.Composer.Panes.IsSplit() {
+		targetSID = strings.TrimSpace(a.app.CurrentID)
+	}
 	model, hasModel := a.contextTargetModel(targetSID)
 	all := kit.SlashCommandEntries(m, disk)
 	if hasModel && !model.EngineMeta().SupportsCompact() {
@@ -245,7 +248,7 @@ func (a *view) slashCommandEntriesFor(sessionID string, m locales.Messages, disk
 		})
 	}
 	if a.host.SlashCommands != nil {
-		if extra := a.host.SlashCommands(m); len(extra) > 0 {
+		if extra := a.host.SlashCommands(targetSID, m); len(extra) > 0 {
 			seen := make(map[string]struct{}, len(all))
 			for _, e := range all {
 				seen[strings.ToLower(strings.TrimSpace(e.Name))] = struct{}{}

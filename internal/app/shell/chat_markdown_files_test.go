@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -15,6 +14,8 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/core/llm"
+	"plume/internal/core/session"
+	"plume/internal/core/workspace/project"
 )
 
 func encodeTestFileLinkDest(absPath string, line int) string {
@@ -265,7 +266,7 @@ func TestToolDoneDoesNotFlickerRenderedFileLinks(t *testing.T) {
 
 	h := newHarness(t)
 	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	replyText := "进度小结：入口 `main.go` 与 `internal/app/shell/run.go`，核心状态目录 `internal/app/state`，稍后新增 `internal/app/shell/added.go`。\n\n后续锚点段落"
 	now := time.Now().UnixMilli()
@@ -357,6 +358,150 @@ func TestToolDoneDoesNotFlickerRenderedFileLinks(t *testing.T) {
 	waitFrameUntil("后台重扫完成后新增文件升格为短链", func() bool {
 		return h.tester.HasText("稍后新增 added.go。") && !h.tester.HasText("internal/app/shell/added.go")
 	})
+}
+
+func TestColdSessionOpenPrewarmsFileLinkIconsWithoutReflow(t *testing.T) {
+	dir := t.TempDir()
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
+	for _, rel := range []string{
+		"internal/app/shell/arc_chat_experience_test.go",
+		"internal/app/chat/transcript/chat_turn_anchor_test.go",
+		"internal/ui/atoms/action/btn.go",
+		"internal/ui/tokens/icons/icon.go",
+		"internal/app/shell/run.go",
+	} {
+		full := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte("package demo\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	h := newHarness(t)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
+
+	absLink := chatfilelink.EncodeFileLinkDest(filepath.Join(dir, "internal/app/shell/arc_chat_experience_test.go"), 0)
+	replyText := fmt.Sprintf(
+		"- 测试锚点：\n  - [arc_chat_experience_test.go](%s)：删除赞/踩互斥断言\n  - [chat_turn_anchor_test.go](internal/app/chat/transcript/chat_turn_anchor_test.go)：改为检查复制按钮\n- 验证：已检查 `internal/ui/atoms/action`、`internal/ui/tokens/icons` 与 `internal/app/shell/run.go`。\n\n后续锚点段落",
+		absLink,
+	)
+	now := time.Now().UnixMilli()
+	s := seedTestSession(t, h, "冷启动文件图标首帧防抖", []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "检查文件修改"}}, Timestamp: now - 2000},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: replyText}}, StopReason: llm.StopDone, Timestamp: now - 1000},
+	})
+	for i := range h.app.Sessions {
+		if h.app.Sessions[i].ID == s.ID {
+			h.app.Sessions[i].CWD = dir
+		}
+	}
+
+	// 冷切入：MarkdownWorkspaceIndexes 尚无 dir 快照。
+	// 只消费主线程加载回包直到消息落入视图，不提前触发 Frame，以便精确检验真正的首帧渲染。
+	h.app.sessions.OpenSession(s.ID)
+	loadDeadline := time.After(5 * time.Second)
+	for {
+		v := h.app.CurrentView()
+		if v != nil && !v.Loading && len(v.Messages) == 2 {
+			break
+		}
+		select {
+		case fn := <-h.updates:
+			fn()
+		case <-loadDeadline:
+			t.Fatal("等待冷加载会话回包超时")
+		}
+	}
+
+	// 在首帧渲染前暂停后台扫描槽，确保首帧命中预热快照而非依赖渲染期间才懒启动的扫描。
+	resumeScans := pauseWorkspaceScans(t, &chatfilelink.MarkdownWorkspaceIndexes)
+
+	const (
+		firstItemText  = "\uFFFC\u2060arc_chat_experience_test.go：删除赞/踩互斥断言"
+		secondItemText = "\uFFFC\u2060chat_turn_anchor_test.go：改为检查复制按钮"
+		verifyItemText = "验证：已检查 action、icons 与 run.go。"
+	)
+	h.tester.Frame()
+	if !h.tester.HasText(firstItemText) {
+		t.Fatalf("冷启动首帧 file:// 文件链接缺失文件图标，texts=%q", h.tester.Texts())
+	}
+	if !h.tester.HasText(secondItemText) {
+		t.Fatalf("冷启动首帧相对路径文件链接缺失文件图标，texts=%q", h.tester.Texts())
+	}
+	if !h.tester.HasText(verifyItemText) || h.tester.HasText("internal/app/shell/run.go") {
+		t.Fatalf("冷启动首帧行内代码路径尚未解析为短链，texts=%q", h.tester.Texts())
+	}
+	linkBefore, ok := h.tester.Find(firstItemText)
+	if !ok {
+		t.Fatalf("首帧未找到文件链接段落，texts=%q", h.tester.Texts())
+	}
+	verifyBefore, ok := h.tester.Find(verifyItemText)
+	if !ok {
+		t.Fatalf("首帧未找到验证段落，texts=%q", h.tester.Texts())
+	}
+	anchorBefore, ok := h.tester.Find("后续锚点段落")
+	if !ok {
+		t.Fatalf("首帧未找到后续锚点段落，texts=%q", h.tester.Texts())
+	}
+
+	// 放行扫描槽并推进后续帧，确认链接几何尺寸与下方段落纵坐标零抖动。
+	resumeScans()
+	h.settle()
+	for range 3 {
+		h.tester.Frame()
+	}
+	linkAfter, ok := h.tester.Find(firstItemText)
+	if !ok {
+		t.Fatalf("稳态帧未找到文件链接段落，texts=%q", h.tester.Texts())
+	}
+	verifyAfter, ok := h.tester.Find(verifyItemText)
+	if !ok {
+		t.Fatalf("稳态帧未找到验证段落，texts=%q", h.tester.Texts())
+	}
+	anchorAfter, ok := h.tester.Find("后续锚点段落")
+	if !ok {
+		t.Fatalf("稳态帧未找到后续锚点段落，texts=%q", h.tester.Texts())
+	}
+	if linkAfter != linkBefore {
+		t.Fatalf("文件链接首帧后发生抖动：before=%+v after=%+v", linkBefore, linkAfter)
+	}
+	if verifyAfter != verifyBefore {
+		t.Fatalf("验证段落首帧后发生重排抖动：before=%+v after=%+v", verifyBefore, verifyAfter)
+	}
+	if anchorAfter.Y != anchorBefore.Y {
+		t.Fatalf("后续段落首帧后发生纵向跳动：beforeY=%v afterY=%v", anchorBefore.Y, anchorAfter.Y)
+	}
+}
+
+func TestCollectStartupWorkspaceCWDsPrioritizesActiveSessionsAndDedups(t *testing.T) {
+	projects := []project.Project{
+		{Path: "/ws/proj-a"},
+		{Path: "/ws/proj-b"},
+		{Path: "/ws/proj-c"},
+		{Path: "/ws/proj-d"},
+	}
+	sessions := []session.Summary{
+		{ID: "s-arch", CWD: "/ws/archived", Archived: true},
+		{ID: "s-child", CWD: "/ws/child", ParentSessionID: "s-main", Owner: "subagent"},
+		{ID: "s-1", CWD: "/ws/proj-b/"},
+		{ID: "s-2", CWD: "/ws/recent"},
+		{ID: "s-dup", CWD: "/ws/proj-b"},
+	}
+	got := collectStartupWorkspaceCWDs(projects, sessions, 4)
+	want := []string{"/ws/proj-b", "/ws/recent", "/ws/proj-a", "/ws/proj-c"}
+	if len(got) != len(want) {
+		t.Fatalf("got=%v want=%v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("index %d: got=%q want=%q (all=%v)", i, got[i], want[i], got)
+		}
+	}
 }
 
 func pauseWorkspaceScans(t *testing.T, index *chatfilelink.WorkspaceIndexStore) func() {

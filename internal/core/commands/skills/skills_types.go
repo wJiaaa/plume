@@ -1,7 +1,6 @@
 // Package skills 实现 Plume Phase 6（P6-01）完整的自定义 `/` 命令系统、
-// 6 级目录技能发现与冲突覆写、合集启停持久化、每轮提示词目录生成、
-// `skill` 工具去重与压缩重载、`skill://` 只读资源处理器、`@`/`$` 模糊搜索索引
-// 以及 Magpie 资源库技能与全局指令只读加载（L1 核心包，零 GUI/cgo 依赖）。
+// 多级目录技能发现与冲突覆写、合集启停持久化、每轮提示词目录生成、
+// `skill` 工具去重与压缩重载、`skill://` 只读资源处理器与 `@`/`$` 模糊搜索索引（L1 核心包，零 GUI/cgo 依赖）。
 //
 // skills_types.go 定义技能系统的核心领域模型、诊断类型、合集元数据与多级目录源构造方法。
 package skills
@@ -32,7 +31,6 @@ type SkillScope string
 const (
 	SkillScopeWorkspace SkillScope = "workspace"
 	SkillScopeUser      SkillScope = "user"
-	SkillScopeMagpie    SkillScope = "magpie"
 	SkillScopePlugin    SkillScope = "plugin"
 )
 
@@ -43,7 +41,6 @@ const (
 	SkillOriginPlume  SkillOrigin = "plume"
 	SkillOriginClaude SkillOrigin = "claude"
 	SkillOriginAgents SkillOrigin = "agents"
-	SkillOriginMagpie SkillOrigin = "magpie"
 	SkillOriginPlugin SkillOrigin = "plugin"
 )
 
@@ -89,13 +86,14 @@ func (p PluginBundle) CollectionID() string {
 
 // SkillSource 描述一个待扫描的技能根目录及其来源、优先级与所属插件信息。
 type SkillSource struct {
-	Dir      string
-	BaseDir  string // 可选：祖先软链校验起点（工作区源默认为 workspaceDir）
-	Scope    SkillScope
-	Origin   SkillOrigin
-	Plugin   *PluginBundle
-	ReadOnly bool
-	Priority int
+	Dir             string
+	BaseDir         string // 可选：祖先软链校验起点（工作区源默认为 workspaceDir）
+	Scope           SkillScope
+	Origin          SkillOrigin
+	Plugin          *PluginBundle
+	ReadOnly        bool
+	AllowDirSymlink bool // 允许数据目录级与一级技能目录符号链接（仍禁止 SKILL.md 文件符号链接与内部逃逸）
+	Priority        int
 }
 
 // Skill 表示从磁盘成功加载的一条技能定义。
@@ -112,7 +110,7 @@ type Skill struct {
 	Collection  string // 合集 ID（插件技能为插件合集 ID，其余为来源分组 ID）
 	ManualOnly  bool   // disable-model-invocation: true，仅支持 `$` 菜单/点名，不进目录
 	Builtin     bool   // 来自内置插件：常驻隐藏且不可关停/删除
-	ReadOnly    bool   // 来自插件、内置、Magpie 或符号链接目录，禁止通过 Plume 内联编辑或删除
+	ReadOnly    bool   // 来自插件、内置或符号链接目录，禁止通过 Plume 内联编辑或删除
 	Enabled     bool   // 结合偏好设置计算出的当前启用状态
 }
 
@@ -159,12 +157,11 @@ type SkillLoadResult struct {
 
 // SourceOptions 控制构建多级技能扫描源的参数。
 type SourceOptions struct {
-	AppDataDir     string
-	WorkspaceDir   string
-	ClaudeHome     string
-	HomeDir        string
-	MagpieSkillDir string // 若留空且 <appDataDir>/magpie/skills 存在则自动挂载
-	Plugins        []PluginBundle
+	AppDataDir   string
+	WorkspaceDir string
+	ClaudeHome   string
+	HomeDir      string
+	Plugins      []PluginBundle
 }
 
 // LoadOptions 控制技能加载时的偏好覆写与软链策略。
@@ -175,15 +172,15 @@ type LoadOptions struct {
 	DisabledPaths map[string]bool
 	// DisabledCollections 为按合集 ID 整组禁用的集合。
 	DisabledCollections map[string]bool
-	// AllowSymlinks 允许全部来源（含工作区、插件与 SKILL.md 文件）使用符号链接；
-	// 默认 false 时仅放行用户级与 Magpie 来源的目录级符号链接，并强制标记 ReadOnly。
+	// AllowSymlinks 允许全部来源（含工作区、插件安装包与 SKILL.md 文件）使用符号链接；
+	// 默认 false 时仅放行用户级与已启用插件数据目录（<appDataDir>/plugin-data/<id>/skills）的目录级符号链接，并强制标记 ReadOnly。
 	AllowSymlinks bool
 }
 
 var (
 	// ErrNotLoadedSkill 表示目标路径不属于当前已发现的技能清单。
 	ErrNotLoadedSkill = errors.New("skills: path is not a loaded skill")
-	// ErrSkillReadOnly 表示插件、内置、Magpie 或符号链接技能为只读，禁止删除。
+	// ErrSkillReadOnly 表示插件、内置或符号链接技能为只读，禁止删除。
 	ErrSkillReadOnly = errors.New("skills: read-only skill cannot be deleted")
 	// ErrInvalidPreference 表示请求的「改用那个」目标不属于该技能名的冲突候选集合。
 	ErrInvalidPreference = errors.New("skills: preferred path does not match shadowed skill")
@@ -205,9 +202,8 @@ func PersonalSkillsDir(appDataDir string) string {
 // 3. 项目 `.agents/skills`（兼容 origin/main 多工具共用项目目录）
 // 4. 用户 `<appDataDir>/skills`（`~/.plume-mygo/skills`）
 // 5. 用户 `<claudeHome>/skills`（`~/.claude/skills`）
-// 6. Magpie 资源库技能目录（只读）
-// 7. 已安装插件 / 内置插件 `skills/`（只读）
-// 8. 共用 `~/.agents/skills`（兼容 origin/main 全局共用目录）
+// 6. 已安装插件 / 内置插件 `skills/` 及已启用插件数据目录 `<appDataDir>/plugin-data/<id>/skills`（只读）
+// 7. 共用 `~/.agents/skills`（兼容 origin/main 全局共用目录）
 func SkillSources(opts SourceOptions) []SkillSource {
 	seenDirs := make(map[string]bool)
 	var out []SkillSource
@@ -256,31 +252,36 @@ func SkillSources(opts SourceOptions) []SkillSource {
 	if ch != "" {
 		add(SkillSource{Dir: filepath.Join(ch, "skills"), Scope: SkillScopeUser, Origin: SkillOriginClaude})
 	}
-	magpieDir := strings.TrimSpace(opts.MagpieSkillDir)
-	magpieBase := ""
-	if magpieDir == "" && strings.TrimSpace(opts.AppDataDir) != "" {
-		candidate := filepath.Join(opts.AppDataDir, "magpie", "skills")
-		if st, err := os.Stat(candidate); err == nil && st.IsDir() {
-			magpieDir = candidate
-			magpieBase = filepath.Clean(opts.AppDataDir)
-		}
-	}
-	if magpieDir != "" {
-		add(SkillSource{Dir: magpieDir, BaseDir: magpieBase, Scope: SkillScopeMagpie, Origin: SkillOriginMagpie, ReadOnly: true})
+	cleanAppData := strings.TrimSpace(opts.AppDataDir)
+	if cleanAppData != "" {
+		cleanAppData = filepath.Clean(cleanAppData)
 	}
 	for i := range opts.Plugins {
 		p := opts.Plugins[i]
-		if p.Builtin || strings.TrimSpace(p.Root) == "" {
+		if p.Builtin {
 			continue
 		}
 		pCopy := p
-		add(SkillSource{
-			Dir:      filepath.Join(pCopy.Root, "skills"),
-			Scope:    SkillScopePlugin,
-			Origin:   SkillOriginPlugin,
-			Plugin:   &pCopy,
-			ReadOnly: true,
-		})
+		if strings.TrimSpace(pCopy.Root) != "" {
+			add(SkillSource{
+				Dir:      filepath.Join(pCopy.Root, "skills"),
+				Scope:    SkillScopePlugin,
+				Origin:   SkillOriginPlugin,
+				Plugin:   &pCopy,
+				ReadOnly: true,
+			})
+		}
+		if cleanAppData != "" && isSafePluginDataSegment(pCopy.ID) {
+			add(SkillSource{
+				Dir:             filepath.Join(cleanAppData, "plugin-data", strings.TrimSpace(pCopy.ID), "skills"),
+				BaseDir:         cleanAppData,
+				Scope:           SkillScopePlugin,
+				Origin:          SkillOriginPlugin,
+				Plugin:          &pCopy,
+				ReadOnly:        true,
+				AllowDirSymlink: true,
+			})
+		}
 	}
 	home := strings.TrimSpace(opts.HomeDir)
 	if home == "" {
@@ -292,4 +293,12 @@ func SkillSources(opts SourceOptions) []SkillSource {
 		add(SkillSource{Dir: filepath.Join(home, ".agents", "skills"), Scope: SkillScopeUser, Origin: SkillOriginAgents})
 	}
 	return out
+}
+
+func isSafePluginDataSegment(rawID string) bool {
+	id := strings.TrimSpace(rawID)
+	if id == "" || id == "." || id == ".." || strings.Contains(id, "..") {
+		return false
+	}
+	return !strings.ContainsAny(id, `/\:`+"\x00")
 }

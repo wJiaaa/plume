@@ -20,27 +20,19 @@ import (
 )
 
 func (a *view) setDefaultModelID(fullID string) {
+	_ = a.setDefaultModelIDChecked(fullID)
+}
+
+func (a *view) setDefaultModelIDChecked(fullID string) error {
 	idx := a.app.ModelIndexByID(fullID)
 	if idx < 0 {
-		return
+		return fmt.Errorf("default model %q not found", strings.TrimSpace(fullID))
 	}
-	prevModel := a.app.Prefs.Model
-	nextModel := a.app.Models[idx].Id
-	if strings.HasPrefix(nextModel, "magpie/") {
-		if !strings.HasPrefix(prevModel, "magpie/") {
-			if ref := ParseModelRefString(prevModel); ref.ProviderID != "" {
-				a.app.MagpieFallback.RememberBeforeMagpie(ref)
-				a.app.Prefs.PreMagpieModel = ref.ProviderID + "/" + ref.ModelID
-			}
-		}
-	} else if strings.HasPrefix(prevModel, "magpie/") || a.app.Prefs.PreMagpieModel != "" {
-		a.app.MagpieFallback.Clear()
-		a.app.Prefs.PreMagpieModel = ""
-	}
-	a.app.Prefs.Model = nextModel
+	a.app.Prefs.Model = a.app.Models[idx].Id
 	a.app.SavePreferences()
 	a.syncSessionModelAndEffort()
 	a.app.Signals.Notify(kit.DomainSettings, kit.DomainComposer)
+	return nil
 }
 
 func (a *view) providerTestElapsedSeconds(run *providerTestRun) int {

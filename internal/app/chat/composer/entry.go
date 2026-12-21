@@ -95,8 +95,8 @@ type PluginSlotsHost struct {
 	MentionRevision        func() uint64
 	MentionItems           func(stateplugins.MentionQuery, locales.Messages) []stateplugins.MentionItem
 	HasCommandProviders    func() bool
-	SlashCommands          func(locales.Messages) []commands.Entry
-	ExecuteSlashCommand    func(sessionID, name, args string) bool
+	SlashCommands          func(sessionID string, m locales.Messages) []commands.Entry
+	ExecuteSlashCommand    func(sessionID, name, args string) stateplugins.CommandExecOutcome
 	DollarCommands         func(locales.Messages) []commands.Entry
 	ExecuteDollarCommand   func(sessionID, name, args string) bool
 	QueueActions           func(stateplugins.QueueActionReq, locales.Messages) []stateplugins.QueueActionItem
@@ -192,9 +192,16 @@ func (a *view) submitComposerForPane(pc paneComposer, targetView *state.SessionV
 		a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 	}
 	if inv, ok := commands.ParseInvocation(strings.TrimSpace(raw)); ok {
-		slashHit := inv.Trigger == '/' && a.host.ExecuteSlashCommand != nil && a.host.ExecuteSlashCommand(sid, inv.Name, inv.Rest)
-		dollarHit := inv.Trigger == '$' && a.host.ExecutePluginDollarCommand(sid, inv.Name, inv.Rest)
-		if slashHit || dollarHit {
+		if inv.Trigger == '/' && a.host.ExecuteSlashCommand != nil {
+			switch a.host.ExecuteSlashCommand(sid, inv.Name, inv.Rest) {
+			case stateplugins.CommandExecDispatched:
+				clearDraft()
+				return
+			case stateplugins.CommandExecBlocked:
+				return
+			}
+		}
+		if inv.Trigger == '$' && a.host.ExecutePluginDollarCommand(sid, inv.Name, inv.Rest) {
 			clearDraft()
 			return
 		}

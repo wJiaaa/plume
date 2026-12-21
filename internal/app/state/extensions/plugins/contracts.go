@@ -106,6 +106,18 @@ type PluginCmdKEntry struct {
 	Run      func()
 }
 
+// CommandExecOutcome 表示宿主匹配并派发插件斜杠命令后的三态结果。
+type CommandExecOutcome uint8
+
+const (
+	// CommandExecNotFound 表示输入未命中任何已注册插件命令，可继续走常规消息或本地磁盘命令路径。
+	CommandExecNotFound CommandExecOutcome = iota
+	// CommandExecBlocked 表示输入命中了插件命令但前置会话条件不满足；宿主已给出温和提示，调用方应保留草稿且不再作为普通消息发送。
+	CommandExecBlocked
+	// CommandExecDispatched 表示命令已受理并派发给目标插件异步执行，调用方可清空输入框草稿。
+	CommandExecDispatched
+)
+
 // MentionQuery 描述输入框触发 @ 提及补全时的纯值查询上下文。
 type MentionQuery struct {
 	PaneID    string

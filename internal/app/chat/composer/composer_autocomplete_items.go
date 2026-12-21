@@ -393,13 +393,13 @@ func (a *view) activeFollowupSuggestionFor(view *state.SessionView, pc *paneComp
 	return sug
 }
 
-// isSidechatBlockedSlashCommand 侧边聊天保留大部分 / 与 $ 能力，但屏蔽 /clear、/btw、/plan。
+// isSidechatBlockedSlashCommand 侧边聊天保留大部分 / 与 $ 能力，但屏蔽 /clear、/plan 与侧聊自身命令。
 func isSidechatBlockedSlashCommand(name string, action commands.BuiltinAction) bool {
 	if action == commands.ActionClear || action == commands.ActionPlan {
 		return true
 	}
 	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "clear", "btw", "plan":
+	case "clear", "btw", "side", "sidechat-toggle", "sidechat-new-tab", "plan":
 		return true
 	}
 	return false

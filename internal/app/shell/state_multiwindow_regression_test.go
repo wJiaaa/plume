@@ -19,7 +19,6 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 )
@@ -34,7 +33,7 @@ func (w *focusablePopoutWindow) IsFocused() bool { return w.isFocused }
 // P1-6 & P1-7：StopAborted 不续发队列；删除运行中会话/切项目弃置草稿后 finishReply 绝不启幽灵 turn；adoptDraft 拒绝 disposed 草稿。
 func TestFinishReplyStoppedAndDisposedOrphanNeverRestartsTurn(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	// 1. StopAborted 不得自动续发队列。
 	s1 := seedTestSession(t, h, "停止不续发", nil)
@@ -129,20 +128,28 @@ func TestPopoutGitDialogIsolatedFromMainModalGuard(t *testing.T) {
 	deskwin.ClosePanelWindow(&h.app.App, &h.app.desktop.windows, pw, true)
 }
 
-// P1-14：断开 Magpie 后必须退出连接态并清零旧测速结果。
-func TestDisconnectMagpieClearsSetupExpandedAndTestResult(t *testing.T) {
+// P1-14：删除供应商后必须退出列表并清零旧测速结果。
+func TestDeleteProviderClearsTestResult(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	h.app.Providers = []llm.ProviderConfig{{
+		ID:      "acme",
+		Name:    "Acme",
+		API:     llm.APIOpenAIChat,
+		BaseURL: "https://api.example.com/v1",
+		Enabled: true,
+		Models:  []llm.ProviderModel{{ModelID: "m1", Name: "M1"}},
+	}}
+	setproviders.RebuildModels(&h.app.App, &h.app.settings.providers)
 	h.app.Settings.SettingsModels.ProviderTestResults = map[string]llm.ProviderTestResult{
-		state.MagpieVirtualProviderID: {OK: true},
+		"acme": {OK: true},
 	}
 
-	setproviders.DisconnectMagpie(&h.app.App, &h.app.settings.providers)
-	if h.app.Gateway.Connected {
-		t.Fatal("disconnectMagpie 应将 Gateway.Connected 置为 false")
+	setproviders.DeleteProvider(&h.app.App, &h.app.settings.providers, "acme")
+	if len(h.app.Providers) != 0 {
+		t.Fatal("DeleteProvider 应移除目标供应商")
 	}
-	if _, exists := h.app.Settings.SettingsModels.ProviderTestResults[state.MagpieVirtualProviderID]; exists {
-		t.Fatal("disconnectMagpie 应清除残留的 magpie 测速结果")
+	if _, exists := h.app.Settings.SettingsModels.ProviderTestResults["acme"]; exists {
+		t.Fatal("DeleteProvider 应清除残留的测速结果")
 	}
 }
 
@@ -209,7 +216,7 @@ func TestSettingsModelsAPIKeyEscapeClearsBufferAndBaseURLDraft(t *testing.T) {
 // P1-16：独立会话窗加载中不吞字、主窗草稿同步到独立窗、Toast 路由与关窗迁回、无归属草稿面板收回不污染正式会话。
 func TestSessionWindowLoadingNoSwallowBidirectionalDraftToastAndDock(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	var popouts []*focusablePopoutWindow
 	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow {
 		fw := &focusablePopoutWindow{fakePopoutWindow: &fakePopoutWindow{opts: opts}}
@@ -345,7 +352,7 @@ func TestSessionSpendPreferredAndTruncateRollbackOnStoreError(t *testing.T) {
 
 	// 2. truncateAndRunTurn 写库失败时必须回滚内存中的 view.messages。
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, magpie.Gateway{})
+	applyTestProvider(&h.app.App, &h.app.settings.providers, llm.ProviderConfig{}, "")
 	brokenStore, err := session.Open(context.Background(), filepath.Join(t.TempDir(), "broken.db"))
 	if err != nil {
 		t.Fatal(err)

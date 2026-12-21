@@ -549,26 +549,6 @@ type MediaOps interface {
 	List(ctx context.Context, sessionID string) ([]string, error)
 }
 
-// ResourceBridge 抽象向插件后端转发只读自定义 scheme:// 列表与读取的桥接回调。
-type ResourceBridge interface {
-	ListResources(ctx context.Context, pluginID, scheme, prefix string) (json.RawMessage, error)
-	ReadResource(ctx context.Context, pluginID, uri string) (mime string, content []byte, err error)
-}
-
-// GitOps 抽象只读工作区 Git 状态/差异/日志查询。
-type GitOps interface {
-	Status(ctx context.Context, cwd string) (any, error)
-	Diff(ctx context.Context, cwd string, staged bool, path string) (string, error)
-	Log(ctx context.Context, cwd string, limit int) (any, error)
-}
-
-// ChangesOps 抽象会话文件变更追踪查询与撤销代理。
-type ChangesOps interface {
-	List(ctx context.Context, sessionID string) (any, error)
-	Include(ctx context.Context, sessionID, path string) error
-	Revert(ctx context.Context, sessionID, path string) error
-}
-
 // ToolMetaSummary 描述 tools.list 能力返回的单条会话可用工具只读元数据。
 type ToolMetaSummary struct {
 	Name     string `json:"name"`
@@ -610,6 +590,7 @@ type Deps struct {
 	ListTools               func(ctx context.Context, sessionID string) ([]ToolMetaSummary, error)
 	StewardOps              StewardOps
 	ModelOps                ModelOps
+	DefaultModelOps         DefaultModelOps
 	MediaOps                MediaOps
 	Resources               *resources.Router
 	ResourceBridge          ResourceBridge
@@ -632,7 +613,7 @@ type Deps struct {
 	Appearance              *appearancehost.Deps
 }
 
-// RegisterAll 将 SessionAccess、同伴会话互通、Steward 代管、engine.list 及模型/媒体/资源/Git/变更/回收站全部能力处理器注册到 capimpl.Router。
+// RegisterAll 将全部 Phase 4 高阶能力处理器注册到 capimpl.Router。
 func RegisterAll(r *capimpl.Router, deps Deps) {
 	if r == nil {
 		return
@@ -642,6 +623,7 @@ func RegisterAll(r *capimpl.Router, deps Deps) {
 	registerStewardHandlers(r, deps)
 	registerEngineListHandler(r, deps)
 	registerModelMediaExtHandlers(r, deps)
+	registerProviderDefaultModelHandler(r, deps)
 	registerDesktopHandlers(r, deps)
 	registerWorktreeCollabHandlers(r, deps)
 	registerSSHHandlers(r, deps)

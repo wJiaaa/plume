@@ -20,8 +20,6 @@ import (
 
 func (a *view) buildProviderModelsSection(prov llm.ProviderConfig, m locales.Messages) {
 	st := &a.app.Settings.SettingsModels
-	// 仅 Magpie 外部网关同步的模型目录保持只读；ChatGPT 订阅通道允许正常增删改测模型。
-	managed := prov.ID == setproviders.MagpieVirtualProviderID
 	fetching := st.FetchingProviders[prov.ID]
 	testingProvider := st.TestingProviders[prov.ID]
 	r := theme.Reader()
@@ -46,15 +44,15 @@ func (a *view) buildProviderModelsSection(prov llm.ProviderConfig, m locales.Mes
 			})
 
 			ui.Row().Style(s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space6), s.NoShrink(true), s.MaxWidth(s.Percent(100))).Children(func() {
-				if !managed && st.SelectingModels {
+				if st.SelectingModels {
 					a.buildModelBatchSelectActions(prov, m)
-				} else if !managed {
+				} else {
 					a.buildModelSectionActions(prov, fetching, testingProvider, m)
 				}
 			})
 		})
 
-		if !managed && st.FetchError != "" {
+		if st.FetchError != "" {
 			feedback.Banner(feedback.BannerSpec{
 				Key:    "provider-fetch-error",
 				Tone:   feedback.BannerDanger,
@@ -77,7 +75,7 @@ func (a *view) buildProviderModelsSection(prov llm.ProviderConfig, m locales.Mes
 				return
 			}
 			for i, mod := range prov.Models {
-				a.buildProviderModelRow(prov, mod, i > 0, managed, m)
+				a.buildProviderModelRow(prov, mod, i > 0, false, m)
 			}
 		})
 	})

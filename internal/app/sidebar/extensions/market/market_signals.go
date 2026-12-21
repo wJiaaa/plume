@@ -44,8 +44,9 @@ type HubSignals struct {
 	DiagWarnOpen   *ui.Signal[bool]
 	ConflictsOpen  *ui.Signal[bool]
 
-	LocalUploadOpen  *ui.Signal[bool]
-	StewardConfirmID *ui.Signal[string]
+	LocalUploadOpen      *ui.Signal[bool]
+	StewardConfirmID     *ui.Signal[string]
+	ExternalMCPConfirmID *ui.Signal[string]
 
 	TrashOpen        *ui.Signal[bool]
 	SkillEditorOpen  *ui.Signal[bool]
@@ -90,45 +91,46 @@ func AcquireHubSignals(st *stateext.HubState) (*HubSignals, bool) {
 	} else {
 		st.EnsureInit()
 		cand := &HubSignals{
-			st:                  st,
-			Rev:                 ui.NewSignal[uint64](0),
-			ActiveTab:           ui.NewSignal(st.ActiveTab),
-			DrillCollectionID:   ui.NewSignal(st.DrillCollectionID),
-			SelectedServerID:    ui.NewSignal(st.SelectedServerID),
-			SkillsQuery:         ui.NewSignal(st.SkillsQuery),
-			ConnectorsQuery:     ui.NewSignal(st.ConnectorsQuery),
-			PluginsQuery:        ui.NewSignal(st.PluginsQuery),
-			SkillsFocus:         ui.NewSignal(st.SkillsFocusField),
-			ConnectorsFocus:     ui.NewSignal(st.ConnectorsFocusField),
-			PluginsFocus:        ui.NewSignal(st.PluginsFocusField),
-			SkillsFilter:        ui.NewSignal(st.Market.FilterFor(stateext.TabSkills)),
-			ConnectorsFilter:    ui.NewSignal(st.Market.FilterFor(stateext.TabConnectors)),
-			PluginsFilter:       ui.NewSignal(st.Market.FilterFor(stateext.TabPlugins)),
-			SelectedProjectPath: ui.NewSignal(st.Market.SelectedProjectPath),
-			FocusedEntryID:      ui.NewSignal(st.Market.FocusedEntryID),
-			OpenMenu:            ui.NewSignal(st.Market.OpenMenu),
-			DiagFailedOpen:      ui.NewSignal(st.Market.DiagFailedOpen),
-			DiagWarnOpen:        ui.NewSignal(st.Market.DiagWarnOpen),
-			ConflictsOpen:       ui.NewSignal(st.Market.ConflictsOpen || st.DiffConflict != nil),
-			LocalUploadOpen:     ui.NewSignal(st.LocalUpload.Open),
-			StewardConfirmID:    ui.NewSignal(strings.TrimSpace(st.StewardConfirmPluginID)),
-			TrashOpen:           ui.NewSignal(st.TrashTarget != nil),
-			SkillEditorOpen:     ui.NewSignal(st.SkillEditor.Open),
-			ServerEditorOpen:    ui.NewSignal(st.ServerEditor.Open),
-			DeleteServerOpen:    ui.NewSignal(st.DeleteServerTarget != nil),
-			SkillEditorContent:  ui.NewSignal(st.SkillEditor.Content),
-			SkillEditorFocus:    ui.NewSignal(st.SkillEditor.FocusField),
-			SkillEditorError:    ui.NewSignal(st.SkillEditor.Error),
-			SkillEditorSaving:   ui.NewSignal(st.SkillEditor.Saving),
-			ServerEditorFocus:   ui.NewSignal(st.ServerEditor.FocusField),
-			ServerEditorError:   ui.NewSignal(st.ServerEditor.Error),
-			ServerEditorSaving:  ui.NewSignal(st.ServerEditor.Saving),
-			ActionError:         ui.NewSignal(st.ActionError),
-			ActionNotice:        ui.NewSignal(st.ActionNotice),
-			ViewWidth:           ui.NewSignal(st.Market.LastWidth),
-			ScrollViewH:         ui.NewSignal(st.Market.ScrollViewH),
-			ScrollContentTop:    ui.NewSignal(st.Market.ScrollContentTop),
-			ScrollContentReady:  ui.NewSignal(st.Market.ScrollContentReady),
+			st:                   st,
+			Rev:                  ui.NewSignal[uint64](0),
+			ActiveTab:            ui.NewSignal(st.ActiveTab),
+			DrillCollectionID:    ui.NewSignal(st.DrillCollectionID),
+			SelectedServerID:     ui.NewSignal(st.SelectedServerID),
+			SkillsQuery:          ui.NewSignal(st.SkillsQuery),
+			ConnectorsQuery:      ui.NewSignal(st.ConnectorsQuery),
+			PluginsQuery:         ui.NewSignal(st.PluginsQuery),
+			SkillsFocus:          ui.NewSignal(st.SkillsFocusField),
+			ConnectorsFocus:      ui.NewSignal(st.ConnectorsFocusField),
+			PluginsFocus:         ui.NewSignal(st.PluginsFocusField),
+			SkillsFilter:         ui.NewSignal(st.Market.FilterFor(stateext.TabSkills)),
+			ConnectorsFilter:     ui.NewSignal(st.Market.FilterFor(stateext.TabConnectors)),
+			PluginsFilter:        ui.NewSignal(st.Market.FilterFor(stateext.TabPlugins)),
+			SelectedProjectPath:  ui.NewSignal(st.Market.SelectedProjectPath),
+			FocusedEntryID:       ui.NewSignal(st.Market.FocusedEntryID),
+			OpenMenu:             ui.NewSignal(st.Market.OpenMenu),
+			DiagFailedOpen:       ui.NewSignal(st.Market.DiagFailedOpen),
+			DiagWarnOpen:         ui.NewSignal(st.Market.DiagWarnOpen),
+			ConflictsOpen:        ui.NewSignal(st.Market.ConflictsOpen || st.DiffConflict != nil),
+			LocalUploadOpen:      ui.NewSignal(st.LocalUpload.Open),
+			StewardConfirmID:     ui.NewSignal(strings.TrimSpace(st.StewardConfirmPluginID)),
+			ExternalMCPConfirmID: ui.NewSignal(strings.TrimSpace(st.ExternalMCPConfirmPluginID)),
+			TrashOpen:            ui.NewSignal(st.TrashTarget != nil),
+			SkillEditorOpen:      ui.NewSignal(st.SkillEditor.Open),
+			ServerEditorOpen:     ui.NewSignal(st.ServerEditor.Open),
+			DeleteServerOpen:     ui.NewSignal(st.DeleteServerTarget != nil),
+			SkillEditorContent:   ui.NewSignal(st.SkillEditor.Content),
+			SkillEditorFocus:     ui.NewSignal(st.SkillEditor.FocusField),
+			SkillEditorError:     ui.NewSignal(st.SkillEditor.Error),
+			SkillEditorSaving:    ui.NewSignal(st.SkillEditor.Saving),
+			ServerEditorFocus:    ui.NewSignal(st.ServerEditor.FocusField),
+			ServerEditorError:    ui.NewSignal(st.ServerEditor.Error),
+			ServerEditorSaving:   ui.NewSignal(st.ServerEditor.Saving),
+			ActionError:          ui.NewSignal(st.ActionError),
+			ActionNotice:         ui.NewSignal(st.ActionNotice),
+			ViewWidth:            ui.NewSignal(st.Market.LastWidth),
+			ScrollViewH:          ui.NewSignal(st.Market.ScrollViewH),
+			ScrollContentTop:     ui.NewSignal(st.Market.ScrollContentTop),
+			ScrollContentReady:   ui.NewSignal(st.Market.ScrollContentReady),
 		}
 		if actual, loaded := hubSigMap.LoadOrStore(key, cand); loaded {
 			sig = actual.(*HubSignals)
@@ -219,6 +221,7 @@ func (s *HubSignals) SyncFromState() {
 	s.ConflictsOpen.Set(st.Market.ConflictsOpen || st.DiffConflict != nil)
 	s.LocalUploadOpen.Set(st.LocalUpload.Open)
 	s.StewardConfirmID.Set(strings.TrimSpace(st.StewardConfirmPluginID))
+	s.ExternalMCPConfirmID.Set(strings.TrimSpace(st.ExternalMCPConfirmPluginID))
 	s.TrashOpen.Set(st.TrashTarget != nil)
 	s.SkillEditorOpen.Set(st.SkillEditor.Open)
 	s.ServerEditorOpen.Set(st.ServerEditor.Open)

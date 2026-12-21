@@ -85,9 +85,6 @@ func buildConnectorsTab(st *stateext.HubState, sig *extmarket.HubSignals, host H
 	}, slices.Equal)
 
 	ui.Column().Key("ext-conn-installed").Style(s.Width(s.Fill), s.Padding(theme.Space20, 0, 0, 0), s.Gap(theme.Space16)).Children(func() {
-		if host.Magpie.Connected || host.Magpie.SkillCount > 0 || host.Magpie.GlobalInstructionPresent || host.Magpie.MCPServerCount > 0 {
-			buildMagpieSummaryCard(host.Magpie, ic)
-		}
 		ui.DynamicOn(emptyMemo.Get, func(ek connEmptyKey) {
 			if ek.mode == 1 {
 				feedback.EmptyState(feedback.EmptySpec{

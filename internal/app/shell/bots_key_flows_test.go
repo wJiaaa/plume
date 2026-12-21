@@ -15,9 +15,9 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 )
@@ -213,7 +213,7 @@ func TestBotsKeyFlowFromNewGroupToFirstTask(t *testing.T) {
 		return llm.Content{Type: "tool_use", ID: id, Name: "bash", Input: []byte(`{"command":"` + cmd + `","description":"` + desc + `"}`)}
 	}
 	hold := make(chan struct{})
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return &botsTurnScript{turns: []botsTurnStep{
 			{tool: bash("tc-1", "ls src", "看看 src 里有什么"), final: "登录页在 src/login.ts，入口是 login()。", hold: hold},
 		}}
@@ -234,7 +234,7 @@ func TestBotsKeyFlowFromNewGroupToFirstTask(t *testing.T) {
 
 	// E 只靠名字提到不在列表里的项目：先问要不要加进来，点「加入」后加进工作项目，挂起的那条消息照常派给小猫。
 	// 小猫在 admin 里是新开的会话，换一份只有这一轮的脚本（新会话里宿主会在用户消息后补上下文，按文字认轮次不可靠）。
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return &botsTurnScript{turns: []botsTurnStep{
 			{tool: bash("tc-2", "ls src", "看看 admin 的 src"), final: "admin 的登录也在 src/login.ts。"},
 		}}
@@ -285,7 +285,7 @@ func TestBotsKeyFlowRetryAndSidebar(t *testing.T) {
 	// H 出错：小猫第一次调模型时额度用完，群里出主对话同款的失败卡片，右边有「重试」；重试成功后失败卡收成一行淡色说明。
 	model := &flakyReply{when: "整理一下今天的改动", text: "好了，今天改了登录和注册两处。",
 		err: llm.ClassifyHTTPFailure(http.StatusPaymentRequired, "Payment Required", nil, "")}
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return model }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return model }
 	f.call("bots.group.send", map[string]any{"id": gid, "text": "@小猫 整理一下今天的改动"}, nil)
 	f.wait("失败卡和重试出现", func() bool {
 		_, ok := h.tester.AccessByRole(ui.RoleButton, m.CommonRetry())

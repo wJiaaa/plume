@@ -15,11 +15,10 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/turnhost/sessionops"
+	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 )
 
 func TestBotsGroupProjectSessionOpensInProject(t *testing.T) {
@@ -112,7 +111,7 @@ func openBotsShell(t *testing.T, h *harness) (func(method string, args any, out 
 		}
 		return false
 	})
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 	active, ok := h.app.ActiveModel()
 	if !ok {
@@ -185,7 +184,7 @@ func TestBotsGroupProjectSessionFollowsPartnerPermission(t *testing.T) {
 	g := created.Group
 	// 脚本模型的 next 关掉后只会空答，所以多轮都换成每次都答一句的模型。
 	model := &countedReply{}
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return model }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return model }
 	// round 让小猫在项目里干一轮，等它第 n 条回复进群，返回它项目会话此刻的基础权限档位。
 	round := func(n int) agent.PermissionMode {
 		t.Helper()

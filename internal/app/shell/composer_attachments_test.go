@@ -5,7 +5,6 @@ import (
 	"image"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"testing"
 
@@ -57,7 +56,7 @@ func TestComposerInlineAttachmentChipsSyncUndoAndStrip(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	workDir := t.TempDir()
 	codePath := filepath.Join(workDir, "alpha.go")
 	if err := os.WriteFile(codePath, []byte("package main\nfunc main() {}\n"), 0o600); err != nil {
@@ -277,7 +276,7 @@ func TestComposerAttachmentBatchLimitAndExternalDraftPreservesUnplaced(t *testin
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 
 	dir := t.TempDir()

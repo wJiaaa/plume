@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
+	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 )
 
 func TestBotsGroupFinishedRepliesKeepTurnTools(t *testing.T) {
@@ -52,7 +52,7 @@ func TestBotsGroupFinishedRepliesKeepTurnTools(t *testing.T) {
 		return llm.Content{Type: "tool_use", ID: id, Name: "bash", Input: json.RawMessage(`{"command":"` + cmd + `","description":"` + desc + `"}`)}
 	}
 	hold := make(chan struct{})
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model {
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 		return &botsTurnScript{turns: []botsTurnStep{
 			{when: "第一件事", tool: bash("tc-1", "echo first-turn", "第一轮的命令"), final: "第一件做完了", hold: hold},
 			{when: "第二件事", tool: bash("tc-2", "echo second-turn", "第二轮的命令"), final: "第二件做完了"},

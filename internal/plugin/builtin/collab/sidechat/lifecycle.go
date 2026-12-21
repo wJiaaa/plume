@@ -26,6 +26,8 @@ func (s *sideChatService) handleLifecycleHook(ctx context.Context, ev pluginapi.
 	switch ev.Name {
 	case pluginapi.EventSessionOpened:
 		return s.onSessionOpened(ctx, h, sid)
+	case pluginapi.EventSessionClosed:
+		return s.onSessionClosed(sid)
 	case pluginapi.EventSessionDeleted:
 		return s.onSessionDeleted(ctx, h, sid)
 	case pluginapi.EventSessionArchived:
@@ -109,6 +111,17 @@ func (s *sideChatService) onSessionOpened(ctx context.Context, host *pluginsdk.H
 
 	_ = s.publishPanelsForParent(ctx, host, parentID)
 	_ = s.publishStartPaneForParent(ctx, host, parentID)
+	return nil
+}
+
+func (s *sideChatService) onSessionClosed(sessionID string) error {
+	s.mu.Lock()
+	// 因为切回空白新对话只触发旧会话的 session.closed 而无新 session.opened，
+	// 所以仅在关闭对象仍为当前 activeParentID 时清空，避免与乱序到达的新会话 opened 竞态覆盖。
+	if s.activeParentID == sessionID {
+		s.activeParentID = ""
+	}
+	s.mu.Unlock()
 	return nil
 }
 

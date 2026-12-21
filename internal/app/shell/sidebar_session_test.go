@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
 	"runtime"
 	"slices"
@@ -20,7 +19,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 )
 
@@ -390,7 +388,7 @@ func (m failingModel) Stream(_ context.Context, _ []llm.Message, _ func(string))
 
 func TestSidebarNoActiveSectionAndStatusMarks(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	sOther := seedTestSession(t, h, "对照会话", []llm.Message{
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "占位"}}, Timestamp: time.Now().UnixMilli() - 10_000},
 	})
@@ -442,7 +440,7 @@ func TestSidebarNoActiveSectionAndStatusMarks(t *testing.T) {
 
 	// 验证后台出错记为 activityFailed（通过门控通道确保先切离当前会话再触发失败，消除并发抢跑）。
 	failGate := make(chan struct{})
-	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model { return failingModel{gate: failGate} }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return failingModel{gate: failGate} }
 	h.app.sessions.OpenSession("")
 	h.tester.Frame()
 	h.sendByEnter("会失败的问话")

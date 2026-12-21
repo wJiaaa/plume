@@ -6,7 +6,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"sync"
 	"testing"
@@ -20,7 +19,6 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/resources"
 	"plume/internal/infra/locales"
@@ -50,14 +48,14 @@ func (m *systemPromptCaptureModel) StreamWithOptions(_ context.Context, _ []llm.
 
 func TestTask53StewardHidesChoicesPromptUIAndSend(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
 	h.tester.Resize(1080, 760)
 	ctx := context.Background()
 
 	// 1. 提示词层：代管会话不注入 ChoicesPrompt。
 	capModel := &systemPromptCaptureModel{}
-	h.app.NewModel = func(magpie.Gateway, string) agent.Model { return capModel }
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return capModel }
 	sPrompt, err := h.store.Create(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +141,7 @@ func TestTask53StewardHidesChoicesPromptUIAndSend(t *testing.T) {
 
 func TestTask53MemorySummaryHintShowsInLatestSessionAndOpensPreview(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
 	h.tester.Resize(1080, 760)
 

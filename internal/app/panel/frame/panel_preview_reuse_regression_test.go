@@ -71,7 +71,6 @@ func regionDiffers(a, b *image.RGBA, r ui.Rect) bool {
 
 func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 	h := newPanelHarness(t)
-	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = false
 	h.app.Prefs.PanelWidth = 560
 	h.tester.Resize(1200, 760)
@@ -272,7 +271,6 @@ func TestPreviewReuseSameFileDoesNotFlickerOrResetState(t *testing.T) {
 
 func TestPreviewSeamlessManualReloadDoesNotFlashLoading(t *testing.T) {
 	h := newPanelHarness(t)
-	h.app.setGateway(testGateway)
 	h.app.SidebarOpen = false
 	h.app.Prefs.PanelWidth = 560
 	h.tester.Resize(1200, 760)

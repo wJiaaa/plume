@@ -155,10 +155,20 @@ func (c *CollabHub) Close() {
 	}
 }
 
+// PluginSkillSource 描述一个已启用外部插件向技能加载器提供的静态/数据目录技能来源摘要。
+type PluginSkillSource struct {
+	ID          string
+	Label       string
+	Description string
+	Root        string
+}
+
 // ExtensionHub 聚合后台任务、定时唤醒、仓库脚本/工作树、扩展包与插件市场句柄。
 type ExtensionHub struct {
 	PluginMCPDirs      func() []mcpstore.PluginDir
+	PluginSkillSources func() []PluginSkillSource
 	DynamicMCPServers  func() []mcpstore.ServerConfig
+	ExternalMCPOffers  func() []mcpstore.ServerOffer
 	BgJobs             *bgjobs.Manager
 	Wakeups            *wakeups.Manager
 	Scripts            *corescripts.Store

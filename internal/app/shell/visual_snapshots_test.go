@@ -11,7 +11,6 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"strings"
 	"testing"
 	"time"
@@ -100,7 +99,7 @@ func TestVisualSnapshotOverviewComposite(t *testing.T) {
 func renderSnapshotLightWelcome(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.SetDark(false)
 	h.settle()
 	return h.tester.Image()
@@ -109,7 +108,7 @@ func renderSnapshotLightWelcome(t *testing.T) *image.RGBA {
 func renderSnapshotDarkTerminal(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
 	h.tester.SetDark(true)
 	h.app.SidebarOpen = true
@@ -126,7 +125,7 @@ func renderSnapshotDarkTerminal(t *testing.T) *image.RGBA {
 func renderSnapshotSidebarHover(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
 	h.tester.SetDark(true)
 	now := time.Now().UnixMilli()
@@ -152,7 +151,7 @@ func renderSnapshotSidebarHover(t *testing.T) *image.RGBA {
 func renderSnapshotSettingsToast(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
 	h.tester.SetDark(true)
 	h.app.Settings.SettingsOpen = true
@@ -174,7 +173,7 @@ func renderSnapshotSettingsToast(t *testing.T) *image.RGBA {
 func renderSnapshotCompactDrawer(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Resize(680, 720)
 	h.app.SidebarOpen = true
 	now := time.Now().UnixMilli()
@@ -189,7 +188,7 @@ func renderSnapshotCompactDrawer(t *testing.T) *image.RGBA {
 func renderSnapshotFilesPanel(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	dir := t.TempDir()
 	_ = os.MkdirAll(filepath.Join(dir, "internal", "vault"), 0o755)
 	_ = os.WriteFile(filepath.Join(dir, "README.md"), []byte("# Plume\n"), 0o644)
@@ -218,7 +217,7 @@ func renderSnapshotFilesPanel(t *testing.T) *image.RGBA {
 func renderSnapshotChatMarkdown(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n"), 0o644)
 	s, err := h.store.Create(context.Background())
@@ -246,7 +245,7 @@ func renderSnapshotChatMarkdown(t *testing.T) *image.RGBA {
 func renderSnapshotSettingsArchived(t *testing.T) *image.RGBA {
 	t.Helper()
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.Theme = string(mygo.ThemeDark)
 	h.tester.SetDark(true)
 	dir := t.TempDir()

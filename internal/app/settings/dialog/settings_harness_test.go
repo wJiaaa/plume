@@ -5,7 +5,6 @@ import (
 	"image"
 	"math"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -20,19 +19,22 @@ import (
 	setstorage "plume/internal/app/settings/storage"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/providers/magpie"
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
-var testGateway = magpie.Gateway{
-	Connected:    true,
-	BaseURL:      "http://127.0.0.1:19999",
-	APIKey:       "test-key",
-	DefaultModel: "company/a",
-	Models: []magpie.Model{
-		{ID: "company/a", Name: "模型 A", Context: 200000},
-		{ID: "company/b", Name: "模型 B", Context: 128000},
+var testProvider = llm.ProviderConfig{
+	ID:      "acme",
+	Name:    "Acme",
+	API:     llm.APIOpenAIChat,
+	BaseURL: "http://127.0.0.1:19999",
+	APIKey:  "test-key",
+	HasKey:  true,
+	Enabled: true,
+	Models: []llm.ProviderModel{
+		{ModelID: "company/a", Name: "模型 A", ContextWindow: 200000},
+		{ModelID: "company/b", Name: "模型 B", ContextWindow: 128000},
 	},
 }
 
@@ -85,12 +87,7 @@ func newSettingsApp(t *testing.T, dataDir string, pref state.Preferences, dispat
 			},
 		},
 	}
-	if pref.PreMagpieModel != "" {
-		a.MagpieFallback.Restore(setproviders.ParseModelRefString(pref.PreMagpieModel))
-	}
-	a.providersHost = setproviders.Host{
-		SetGateway: func(gw magpie.Gateway) { a.setGateway(gw) },
-	}
+	a.providersHost = setproviders.Host{}
 	a.modelsHost = setmodels.Host{
 		Providers: &a.providersHost,
 		ToggleModelStar: func(id string) {
@@ -134,26 +131,8 @@ func newSettingsApp(t *testing.T, dataDir string, pref state.Preferences, dispat
 	return a
 }
 
-func (a *settingsTestApp) setGateway(gateway magpie.Gateway) {
-	wasMagpieModel := strings.HasPrefix(a.Prefs.Model, "magpie/")
-	a.Gateway = gateway
-	if gateway.Connected && gateway.IsEnabled() && gateway.DefaultModel != "" && gateway.DefaultModel != a.Prefs.MagpieDefault {
-		if prev := setproviders.ParseModelRefString(a.Prefs.Model); prev.ProviderID != "" && prev.ProviderID != state.MagpieVirtualProviderID {
-			a.MagpieFallback.RememberBeforeMagpie(prev)
-			a.Prefs.PreMagpieModel = prev.ProviderID + "/" + prev.ModelID
-		}
-		a.Prefs.MagpieDefault = gateway.DefaultModel
-		a.Prefs.Model = "magpie/" + gateway.DefaultModel
-		a.SavePreferences()
-	}
-	if !gateway.Connected {
-		setproviders.RebuildModels(&a.App, &a.providersHost)
-		if wasMagpieModel {
-			setproviders.RestorePreMagpieModel(&a.App, &a.providersHost)
-		}
-		a.Signals.Notify(kit.DomainSettings)
-		return
-	}
+func (a *settingsTestApp) setTestProvider(prov llm.ProviderConfig) {
+	a.Providers = []llm.ProviderConfig{prov}
 	setproviders.RebuildModels(&a.App, &a.providersHost)
 	a.Signals.Notify(kit.DomainSettings)
 }

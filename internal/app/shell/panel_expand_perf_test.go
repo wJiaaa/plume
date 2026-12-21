@@ -6,7 +6,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state/kit"
 	"strings"
 	"testing"
@@ -88,7 +87,7 @@ func TestPanelExpandSmoothReflowWithoutFreezing(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			h := newHarness(t)
 			h.app.Prefs.AutoTitle = state.BoolPtr(false)
-			setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 			reply := buildLongUniqueMarkdownReply(10)
 			now := time.Now().UnixMilli()
@@ -272,7 +271,7 @@ func TestMarkdownWorkspaceRefCacheInvalidation(t *testing.T) {
 func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 	h := newHarness(t)
 	h.app.Prefs.AutoTitle = state.BoolPtr(false)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 
 	longReply := buildLongUniqueMarkdownReply(10)
 	shortReply := "这是一条短回复，包含 **加粗** 与 `code`，不应拆块。"

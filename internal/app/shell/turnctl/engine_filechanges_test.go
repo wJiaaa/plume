@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -108,6 +109,7 @@ func TestPluginEngineFileChangesGitSnapshotAndUndo(t *testing.T) {
 		}
 
 		tc, _, a, st, updates, engModel := newEngineTestHarness(t, runner)
+		a.AgentRuntime.Workflow.FileChanges = a.RT.Data.FileChanges
 		sum, err := st.CreateInProject(context.Background(), "proj-1", ws)
 		if err != nil {
 			t.Fatal(err)
@@ -131,6 +133,16 @@ func TestPluginEngineFileChangesGitSnapshotAndUndo(t *testing.T) {
 		}
 		if a.AgentRuntime.Workflow.Delivery == nil || a.AgentRuntime.Workflow.Delivery.Revision == 0 {
 			t.Fatal("写入 FileChanges 后应在 FinishReply 触发 Delivery.Bump()")
+		}
+
+		// FinishReply 应在后台自动预热最末回合的交付摘要，便于后台跑完后首次切入首帧命中。
+		wantCK, wantSig := statewf.DeliverySignature(sum.ID, ws, a.AgentRuntime.Workflow.Delivery.Revision, []*llm.FileChangeRef{reply.FileChanges})
+		waitCond(t, updates, "FinishReply 后台预热交付摘要完成", func() bool {
+			return a.AgentRuntime.Workflow.Delivery.HasFreshPrewarmed(wantCK, wantSig)
+		})
+		pre, okPre := a.AgentRuntime.Workflow.Delivery.LookupPrewarmed(wantCK)
+		if !okPre || len(pre.Summary.Files) != 2 {
+			t.Fatalf("后台预热交付摘要应包含 2 个净变更文件：ok=%v pre=%+v", okPre, pre)
 		}
 
 		storedRefs := collectStoredChangeRefs(t, st, sum.ID)

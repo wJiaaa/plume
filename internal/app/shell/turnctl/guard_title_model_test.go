@@ -14,7 +14,6 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 )
 
@@ -40,12 +39,12 @@ func newTurnCtlHarness(t *testing.T) (*state.App, *session.Store, *sessionctl.Co
 	})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	a := &state.App{
-		RT:       rt,
-		DataDir:  dir,
-		NewModel: func(magpie.Gateway, string) agent.Model { return noopModel{} },
-		Prefs:    state.DefaultPreferences(),
-		Views:    map[string]*state.SessionView{},
-		History:  []string{""},
+		RT:               rt,
+		DataDir:          dir,
+		NewProviderModel: func(state.ComposerModel) agent.Model { return noopModel{} },
+		Prefs:            state.DefaultPreferences(),
+		Views:            map[string]*state.SessionView{},
+		History:          []string{""},
 	}
 	sc := sessionctl.New(a)
 	tc := turnctl.New(a, sc)

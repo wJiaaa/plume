@@ -23,30 +23,32 @@ import (
 
 // DetailCallbacks 定义详情页交互回调与已安装插件运行态元信息注入（单轨 StewardActivePluginID 函数读源）。
 type DetailCallbacks struct {
-	OnBack                func()
-	OnInstall             func(entry coremarket.Entry)
-	OnUninstall           func(entry coremarket.Entry)
-	OnUninstallLocal      func()
-	OnGoToInstalled       func(tab stateext.HubTab)
-	OnTryPrompt           func(prompt string)
-	OnOpenURL             func(rawURL string)
-	PluginDir             string
-	ActiveOrigin          func() coremarket.PluginOrigin
-	Runtime               string
-	ObserveScope          string
-	ManageScope           string
-	ExtraPermissions      []string
-	StewardActivePluginID func() string
-	StewardDisplayName    func() string
-	ReadmeFunc            func() (body string, loading bool, errText string)
-	HasSettings           bool
-	OnClaimSteward        func(pluginID string) error
-	OnStopSteward         func()
-	OnOpenPluginSettings  func(pluginID string)
-	BuildInlineSettings   func() bool
-	PluginEnabled         func() (enabled bool, canToggle bool)
-	OnTogglePlugin        func(enabled bool) error
-	ServiceConflicts      func() []stateext.PluginServiceConflict
+	OnBack                  func()
+	OnInstall               func(entry coremarket.Entry)
+	OnUninstall             func(entry coremarket.Entry)
+	OnUninstallLocal        func()
+	OnGoToInstalled         func(tab stateext.HubTab)
+	OnTryPrompt             func(prompt string)
+	OnOpenURL               func(rawURL string)
+	PluginDir               string
+	ActiveOrigin            func() coremarket.PluginOrigin
+	Runtime                 string
+	ObserveScope            string
+	ManageScope             string
+	ExtraPermissions        []string
+	StewardActivePluginID   func() string
+	StewardDisplayName      func() string
+	ReadmeFunc              func() (body string, loading bool, errText string)
+	HasSettings             bool
+	OnClaimSteward          func(pluginID string) error
+	OnStopSteward           func()
+	ExternalMCPGranted      func() bool
+	OnSetExternalMCPGranted func(pluginID string, granted bool) error
+	OnOpenPluginSettings    func(pluginID string)
+	BuildInlineSettings     func() bool
+	PluginEnabled           func() (enabled bool, canToggle bool)
+	OnTogglePlugin          func(enabled bool) error
+	ServiceConflicts        func() []stateext.PluginServiceConflict
 }
 
 func (cb DetailCallbacks) activeOrigin() coremarket.PluginOrigin {
@@ -140,6 +142,9 @@ func BuildDetailView(
 			buildDetailServiceConflictsSection(sig, cb)
 			if entry.Kind == coremarket.KindPlugin && detailHasManageSessions(entry, cb.ManageScope) {
 				buildDetailStewardSection(st, sig, entry, func() bool { return installMemo.Get().effectivelyInstalled }, cb)
+			}
+			if entry.Kind == coremarket.KindPlugin && detailHasExternalMCPManage(entry, cb.ExtraPermissions) {
+				buildDetailExternalMCPSection(st, sig, entry, func() bool { return installMemo.Get().effectivelyInstalled }, cb)
 			}
 			ui.Show(func() bool {
 				return installMemo.Get().effectivelyInstalled && len(entry.Prompts) > 0 && cb.OnTryPrompt != nil

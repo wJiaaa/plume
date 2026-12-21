@@ -89,7 +89,7 @@ type PluginSlotsHost struct {
 	HandlePluginGlobalShortcut func(activeSessionID string) bool
 	BuildPluginPanelOverlays   func(locales.Messages)
 	BuildSessionToolbar        func(sessionID string) bool
-	ExecutePluginSlashCommand  func(sessionID, name, args string) bool
+	ExecutePluginSlashCommand  func(sessionID, name, args string) stateplugins.CommandExecOutcome
 }
 
 // Host 组合独立会话窗与独立面板窗所需的正交子契约、插件槽位与独立面板窗运行表。

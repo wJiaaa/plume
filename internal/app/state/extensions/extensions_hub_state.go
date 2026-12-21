@@ -91,20 +91,21 @@ type PluginServiceConflict struct {
 
 // InstalledPluginMeta 汇总已安装插件的运行时轨道、运行状态、会话观察/代管权限与配置能力元数据。
 type InstalledPluginMeta struct {
-	ID                string
-	Dir               string
-	Origin            string
-	Runtime           string
-	Status            string // "enabled" | "disabled" | "unavailable"
-	DesiredEnabled    bool   // 用户持久启用意图，与运行阶段 Phase 严格分离
-	Phase             string // 当前运行健康阶段："stopped" | "starting" | "ready" | "degraded" | "faulted"
-	Reason            string
-	Observe           string
-	Manage            string
-	Capabilities      []string
-	HasSettings       bool
-	HasInlineSettings bool
-	ServiceConflicts  []PluginServiceConflict
+	ID                 string
+	Dir                string
+	Origin             string
+	Runtime            string
+	Status             string // "enabled" | "disabled" | "unavailable"
+	DesiredEnabled     bool   // 用户持久启用意图，与运行阶段 Phase 严格分离
+	Phase              string // 当前运行健康阶段："stopped" | "starting" | "ready" | "degraded" | "faulted"
+	Reason             string
+	Observe            string
+	Manage             string
+	Capabilities       []string
+	ExternalMCPGranted bool
+	HasSettings        bool
+	HasInlineSettings  bool
+	ServiceConflicts   []PluginServiceConflict
 }
 
 // HubState 汇总「扩展 / 插件市场」中心页的全部交互与浮层状态。
@@ -139,11 +140,13 @@ type HubState struct {
 	ServerEditor       ServerEditorState
 	DeleteServerTarget *mcp.ServerConfig
 
-	NewPluginMenuAnchor    ui.Element
-	LocalUpload            LocalPluginUploadState
-	StewardConfirmPluginID string
-	StewardConfirmName     string
-	InlineSettingsOpen     map[string]bool
+	NewPluginMenuAnchor        ui.Element
+	LocalUpload                LocalPluginUploadState
+	StewardConfirmPluginID     string
+	StewardConfirmName         string
+	ExternalMCPConfirmPluginID string
+	ExternalMCPConfirmName     string
+	InlineSettingsOpen         map[string]bool
 
 	ActionError  string
 	ActionNotice string
@@ -195,6 +198,7 @@ func (s *HubState) SetTab(tab HubTab) {
 	s.Market.CloseMenu()
 	s.Market.FocusedEntryID = ""
 	s.CloseStewardConfirm()
+	s.CloseExternalMCPConfirm()
 	if s.ActiveTab == next {
 		return
 	}
@@ -388,6 +392,24 @@ func (s *HubState) CloseStewardConfirm() {
 	}
 	s.StewardConfirmPluginID = ""
 	s.StewardConfirmName = ""
+}
+
+// OpenExternalMCPConfirm 打开指定插件的外部托管 MCP 显式授权二次确认弹窗。
+func (s *HubState) OpenExternalMCPConfirm(pluginID, name string) {
+	if s == nil {
+		return
+	}
+	s.ExternalMCPConfirmPluginID = strings.TrimSpace(pluginID)
+	s.ExternalMCPConfirmName = strings.TrimSpace(name)
+}
+
+// CloseExternalMCPConfirm 关闭外部托管 MCP 显式授权二次确认弹窗。
+func (s *HubState) CloseExternalMCPConfirm() {
+	if s == nil {
+		return
+	}
+	s.ExternalMCPConfirmPluginID = ""
+	s.ExternalMCPConfirmName = ""
 }
 
 // ToggleInlineSettings 切换详情页指定插件内联配置区的展开/收起状态。

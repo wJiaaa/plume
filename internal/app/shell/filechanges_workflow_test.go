@@ -4,18 +4,20 @@ package shell
 import (
 	"context"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -107,7 +109,7 @@ func seedSessionWithFileChange(t *testing.T, h *harness, cwd, relPath, beforeCon
 
 func TestDeliveryCardRenderAndReviewPanelOpen(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	cwd := t.TempDir()
 
 	_, view, absPath, _ := seedSessionWithFileChange(t, h, cwd, "cfg/app.toml", "mode = 'dev'\n", "mode = 'prod'\n")
@@ -179,7 +181,7 @@ func TestDeliveryCardRenderAndReviewPanelOpen(t *testing.T) {
 
 func TestDeliveryCardHiddenWhenNoNetFilesDespiteWarnings(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	cwd := t.TempDir()
 
 	sess, err := h.app.RT.Data.Store.Create(context.Background())
@@ -235,7 +237,7 @@ func TestDeliveryCardHiddenWhenNoNetFilesDespiteWarnings(t *testing.T) {
 func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 	outDir := strings.TrimSpace(os.Getenv("PLUME_DELIVERY_VISUAL_DIR"))
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
 	h.tester.SetDark(false)
@@ -391,7 +393,7 @@ func TestDeliveryCardVisualParityWithElectron(t *testing.T) {
 func TestRevertWithFilesAllOrNothingAndRestore(t *testing.T) {
 	t.Run("blocked_external_edit_keeps_messages", func(t *testing.T) {
 		h := newHarness(t)
-		setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 		cwd := t.TempDir()
 
 		_, view, absPath, _ := seedSessionWithFileChange(t, h, cwd, "main.go", "package main\n// v1\n", "package main\n// v2\n")
@@ -420,7 +422,7 @@ func TestRevertWithFilesAllOrNothingAndRestore(t *testing.T) {
 
 	t.Run("safe_revert_restores_disk_and_draft", func(t *testing.T) {
 		h := newHarness(t)
-		setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 		cwd := t.TempDir()
 
 		sid, view, absPath, userSeq := seedSessionWithFileChange(t, h, cwd, "main.go", "package main\n// v1\n", "package main\n// v2\n")
@@ -459,4 +461,110 @@ func TestRevertWithFilesAllOrNothingAndRestore(t *testing.T) {
 			t.Fatalf("数据库记录应同步截断，err=%v len=%d", err, len(msgs))
 		}
 	})
+}
+
+func TestColdSessionOpenPrewarmsDeliveryCardWithoutGlide(t *testing.T) {
+	h := newHarness(t)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
+	h.app.Prefs.ReduceMotion = "off"
+	cwd := t.TempDir()
+
+	absPath := filepath.Join(cwd, "src/todo.ts")
+	if err := os.MkdirAll(filepath.Dir(absPath), 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	if err := os.WriteFile(absPath, []byte("export const count = 1\n"), 0o644); err != nil {
+		t.Fatalf("write before: %v", err)
+	}
+	sess, err := h.app.RT.Data.Store.Create(context.Background())
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	sess.CWD = cwd
+	sess.Title = "冷切换交付卡首帧回归"
+	h.app.Sessions = []session.Summary{sess}
+
+	// 写入多轮历史记录确保列表明显溢出视口，复现切入底部有修改文件会话的真实滚动场景。
+	for round := 1; round <= 7; round++ {
+		if err := h.app.RT.Data.Store.Append(context.Background(), sess.ID, llm.Message{
+			Role:    llm.RoleUser,
+			Content: []llm.Content{{Type: "text", Text: fmt.Sprintf("第 %d 轮历史问题：用于撑满对话流视口。", round)}},
+		}); err != nil {
+			t.Fatalf("append history user: %v", err)
+		}
+		if err := h.app.RT.Data.Store.Append(context.Background(), sess.ID, llm.Message{
+			Role:       llm.RoleAssistant,
+			StopReason: llm.StopDone,
+			Content:    []llm.Content{{Type: "text", Text: fmt.Sprintf("第 %d 轮历史回复：确认前置内容高度足够撑开滚动条。", round)}},
+		}); err != nil {
+			t.Fatalf("append history assistant: %v", err)
+		}
+	}
+
+	mgr := h.app.AgentRuntime.Workflow.FileChanges
+	rel, beforePtr, beforeStat, warn, err := mgr.CaptureBeforeToolWrite(absPath, "")
+	if err != nil {
+		t.Fatalf("capture before: %v", err)
+	}
+	afterContent := "export const count = 2\nexport const ready = true\n"
+	if err := os.WriteFile(absPath, []byte(afterContent), 0o644); err != nil {
+		rel()
+		t.Fatalf("write after: %v", err)
+	}
+	ref := mgr.RecordAfterToolWrite(sess.ID, cwd, absPath, beforePtr, beforeStat, afterContent, warn)
+	rel()
+	if ref == nil || len(ref.IDs) == 0 {
+		t.Fatalf("expected recorded FileChangeRef, got %+v", ref)
+	}
+
+	for _, msg := range []llm.Message{
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "请更新 src/todo.ts"}}},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "tool_use", ID: "call-todo", Name: "write", Input: []byte(`{"path":"src/todo.ts"}`)}}},
+		{Role: llm.RoleUser, Content: []llm.Content{{Type: "tool_result", ToolUseID: "call-todo", Text: "ok", Changes: ref}}},
+		{Role: llm.RoleAssistant, StopReason: llm.StopDone, Content: []llm.Content{{Type: "text", Text: "已更新 src/todo.ts 并完成验证。"}}},
+	} {
+		if err := h.app.RT.Data.Store.Append(context.Background(), sess.ID, msg); err != nil {
+			t.Fatalf("append final round: %v", err)
+		}
+	}
+
+	// 冷切入：a.Views 中尚无该会话视图，DeliveryCache 也完全为空。
+	h.app.sessions.OpenSession(sess.ID)
+	h.applyUntil("冷加载会话完成", func() bool {
+		v := h.app.Views[sess.ID]
+		return v != nil && !v.Loading && len(v.Messages) > 0
+	})
+
+	// 仅推进首帧（不等任何第二轮异步读盘），交付卡必须已经直出且直接落稳在底端。
+	h.tester.Frame()
+	if !h.tester.HasText("已修改 1 个文件") {
+		t.Fatalf("冷切入首帧应直接命中预热摘要并渲染交付卡，当前画面=%q", h.tester.Texts())
+	}
+	cardRect1, ok := h.tester.Find("已修改 1 个文件")
+	if !ok {
+		t.Fatalf("首帧应能定位交付卡坐标，画面=%q", h.tester.Texts())
+	}
+	v := h.app.Views[sess.ID]
+	if lag := kit.ScrollMaxY(v.ScrollState) - kit.ScrollY(v.ScrollState); lag > 1.0 {
+		t.Fatalf("冷切入首帧不应存在 FollowEnd 滑行滞后：lag=%.2f", lag)
+	}
+
+	// 连续推进穿过原 180ms 弹簧窗，确认交付卡与列表零上顶位移动画。
+	for step := 0; step < 15; step++ {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+		rect, ok := h.tester.Find("已修改 1 个文件")
+		if !ok {
+			t.Fatalf("第 %d 帧交付卡不应消失", step)
+		}
+		if math.Abs(float64(rect.Y-cardRect1.Y)) > 1.0 {
+			t.Fatalf("冷切入后第 %d 帧交付卡纵坐标发生额外上顶位移：frame1Y=%.1f curY=%.1f", step, cardRect1.Y, rect.Y)
+		}
+	}
+	if untracked := h.tester.Untracked(); len(untracked) > 0 {
+		t.Fatalf("冷切入预热交付卡不应产生未追踪读取：%v", untracked)
+	}
+	if staticEff := h.tester.StaticEffects(); len(staticEff) > 0 {
+		t.Fatalf("冷切入预热交付卡不应产生静态副作用：%v", staticEff)
+	}
 }

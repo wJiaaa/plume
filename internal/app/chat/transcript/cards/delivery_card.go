@@ -49,17 +49,34 @@ func BuildDeliveryCard(a *state.App, h *Host, view *state.SessionView, turnKey s
 
 	resolveKey := func() deliveryRenderKey {
 		_ = a.Signals.Watch(kit.DomainChat)
-		refs, rawSig := collectTurnChangeRefs(turnMsgs, a.AgentRuntime.Workflow.Delivery.Revision)
+		refs := CollectTurnChangeRefs(turnMsgs)
 		if len(refs) == 0 {
 			return deliveryRenderKey{}
 		}
 		cwd := a.SessionCWD(view.Id)
-		sig := view.Id + "|" + cwd + "|" + rawSig
+		contentKey, sig := statewf.DeliverySignature(view.Id, cwd, a.AgentRuntime.Workflow.Delivery.Revision, refs)
 		entry := a.AgentRuntime.Workflow.Delivery.Entry(cacheKey)
+		if entry.Signature == "" && len(entry.Summary.Files) == 0 {
+			if pre, ok := a.AgentRuntime.Workflow.Delivery.LookupPrewarmed(contentKey); ok {
+				// 命中会话加载或回合结算预热缓存：首帧直接落位完整摘要，避免 0px→44px 迟到撑开触发列表上顶；
+				// 审核面板同步会通知 DomainPanel，不能在 DynamicOn 键函数内同步写信号，延后至 Post。
+				entry.Summary = pre.Summary
+				entry.Signature = pre.Signature
+				entry.SessionID = view.Id
+				entry.CWD = cwd
+				entry.PreviewDiff = nil
+				if h != nil && h.SyncDeliveryReviewSummary != nil && len(entry.Summary.Files) > 0 {
+					if cur := ui.Current(); cur != nil {
+						cur.Post(func() { hydrateRestoredReviewPanels(a, h, cacheKey, entry) })
+					}
+				}
+			}
+		}
 		if entry.Signature != sig {
 			if !a.RT.HasDispatch() {
 				entry.Summary, entry.Signature, entry.PendingSig = mgr.CollectTurnSummary(view.Id, cwd, refs), sig, ""
 				entry.SessionID, entry.CWD, entry.PreviewDiff = view.Id, cwd, nil
+				a.AgentRuntime.Workflow.Delivery.StorePrewarmed(view.Id, contentKey, sig, entry.Summary)
 				hydrateRestoredReviewPanels(a, h, cacheKey, entry)
 			} else if entry.PendingSig != sig {
 				// 在后台协程异步采集文件快照摘要，严禁在 UI 渲染主线程同步读盘。
@@ -74,6 +91,7 @@ func BuildDeliveryCard(a *state.App, h *Host, view *state.SessionView, turnKey s
 						}
 						entry.Summary, entry.Signature, entry.PendingSig = collected, sig, ""
 						entry.SessionID, entry.CWD, entry.PreviewDiff = sid, cwd, nil
+						a.AgentRuntime.Workflow.Delivery.StorePrewarmed(sid, contentKey, sig, collected)
 						hydrateRestoredReviewPanels(a, h, cacheKey, entry)
 						a.Signals.Notify(kit.DomainChat)
 					})

@@ -15,7 +15,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"slices"
 	"strings"
 	"testing"
@@ -36,7 +35,6 @@ import (
 	"plume/internal/app/state/prefs"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
@@ -92,8 +90,8 @@ func newPlan13HarnessWithPrefs(t *testing.T, dataDir string, initialPrefs state.
 	h.app = newApp(dataDir, store, initialPrefs, func(fn func()) { h.updates <- fn })
 	h.app.RT.Ext.MarketClient = nil
 	h.app.Host.ReadClipboardFiles = nil
-	h.app.NewModel = func(gateway magpie.Gateway, modelID string) agent.Model {
-		h.usedIDs = append(h.usedIDs, modelID)
+	h.app.NewProviderModel = func(cm state.ComposerModel) agent.Model {
+		h.usedIDs = append(h.usedIDs, cm.ModelID)
 		return h.model
 	}
 	t.Cleanup(h.app.close)
@@ -117,7 +115,7 @@ func newPlan13HarnessWithPrefs(t *testing.T, dataDir string, initialPrefs state.
 			h.tester.SetDark(true)
 		}
 	}
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { h.tester.SetLocale("") })
 	return h
@@ -240,7 +238,7 @@ func TestPlan13SettingsPluginsAll15HotToggleMatrix(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	h.tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { h.tester.SetLocale("") })
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Resize(1280, 820)
 	_ = attachContractPluginsForCollabE2E(t, h)
 	h.settle()
@@ -323,7 +321,7 @@ func TestPlan13CmdKAndStartPaneNavigationRegression(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	h.tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { h.tester.SetLocale("") })
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.Resize(1280, 820)
 	_ = attachContractPluginsForCollabE2E(t, h)
 	h.settle()
@@ -441,7 +439,7 @@ func TestPlan13All15PlusExternal120FPSFrameBudget(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	h.tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { h.tester.SetLocale("") })
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Prefs.ReduceMotion = "on"
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.tester.Resize(1360, 860)

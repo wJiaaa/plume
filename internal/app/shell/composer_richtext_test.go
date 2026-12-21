@@ -5,7 +5,6 @@ import (
 	"image"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"slices"
 	"strings"
 	"sync"
@@ -25,7 +24,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/richinput"
 )
@@ -110,8 +108,8 @@ func TestComposerRichTextLiveMarkdownEditAndSend(t *testing.T) {
 
 	h := newHarness(t)
 	cm := &captureReplyModel{notify: func() { h.app.RT.Dispatch(func() {}) }}
-	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model { return cm }
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return cm }
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.settle()
 
 	if err := h.tester.Focus("消息"); err != nil {
@@ -233,7 +231,7 @@ func TestComposerRichTextAutocompletePreservesFormatAndSkipsCode(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	workDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workDir, "alpha.go"), []byte("package main\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -292,7 +290,7 @@ func TestComposerRichTextNoEscapeAndTokenHighlightPixels(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	workDir := t.TempDir()
 	writeTestCommandFile(t, filepath.Join(workDir, ".plume", "commands"), "review.md", "---\ndescription: 审查\n---\nReview $ARGUMENTS\n")
 	skillDir := filepath.Join(workDir, ".plume", "skills", "code-audit")
@@ -390,8 +388,8 @@ func TestComposerRichTextDraftHistoryAndPopoutSync(t *testing.T) {
 
 	h := newHarness(t)
 	cm := &captureReplyModel{notify: func() { h.app.RT.Dispatch(func() {}) }}
-	h.app.NewModel = func(_ magpie.Gateway, _ string) agent.Model { return cm }
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return cm }
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow { return &fakePopoutWindow{opts: opts} }
 
 	now := time.Now().UnixMilli()
@@ -542,7 +540,7 @@ func TestComposerLongInputDoesNotOverflowCardBorder(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	sidebarproj.AddProjectPath(&h.app.App, &h.app.sidebar.projects, t.TempDir())
 	now := time.Now().UnixMilli()
 	s1 := seedTestSession(t, h, "长文本溢出验证", []llm.Message{

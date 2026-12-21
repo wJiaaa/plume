@@ -21,7 +21,6 @@ import (
 	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/theme"
@@ -40,17 +39,6 @@ func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
 	}
 }
 
-var testGateway = magpie.Gateway{
-	Connected:    true,
-	BaseURL:      "http://127.0.0.1:19999",
-	APIKey:       "test-key",
-	DefaultModel: "company/a",
-	Models: []magpie.Model{
-		{ID: "company/a", Name: "模型 A", Context: 200000},
-		{ID: "company/b", Name: "模型 B", Context: 128000},
-	},
-}
-
 type panelTestApp struct {
 	state.App
 	filesHost   panelfiles.Host
@@ -66,10 +54,6 @@ type panelHarness struct {
 	ctx     *ui.Context
 	updates chan func()
 	darkSig *ui.Signal[bool]
-}
-
-func (a *panelTestApp) setGateway(gw magpie.Gateway) {
-	a.Gateway = gw
 }
 
 func (a *panelTestApp) setThemeSource(src mygo.ThemeSource) {

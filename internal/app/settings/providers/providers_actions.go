@@ -213,7 +213,7 @@ func (a *view) runProviderTest(providerID, targetModelID string) {
 				return
 			}
 			delete(store.runs, key)
-			if snap.ManagedBy != "" && snap.ManagedBy != "Magpie" {
+			if snap.ManagedBy != "" {
 				a.syncPluginProvidersFromRegistry()
 			}
 			if targetModelID == "" {

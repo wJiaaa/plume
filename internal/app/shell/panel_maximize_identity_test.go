@@ -3,7 +3,6 @@ package shell
 
 import (
 	panelframe "plume/internal/app/panel/frame"
-	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/core/llm"
 	"testing"
 	"time"
@@ -13,7 +12,7 @@ func TestMaximizedPanelCloseKeepsVisibleTranscript(t *testing.T) {
 	for _, entry := range []string{"toggle", "last-tab", "shortcut"} {
 		t.Run(entry, func(t *testing.T) {
 			h := newHarness(t)
-			setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+			applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 			h.app.Prefs.ReduceMotion = "off"
 			h.tester.Resize(1240, 760)
 			const marker = "这是主会话的回归正文，关闭全屏面板时应持续显示。"

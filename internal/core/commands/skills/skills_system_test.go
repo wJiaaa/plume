@@ -28,11 +28,10 @@ func TestSkillsSixTierDiscoveryConflictsAndPreferOverride(t *testing.T) {
 	ws := filepath.Join(root, "repo")
 	claudeHome := filepath.Join(root, "claude-home")
 	userHome := filepath.Join(root, "user-home")
-	magpieDir := filepath.Join(appData, "magpie", "skills")
 	extPluginRoot := filepath.Join(root, "plugins", "git-kit")
 	builtinPluginRoot := filepath.Join(root, "builtin", "browser")
 
-	// 6+ 级优先级依次布置同名技能 `deploy` 与各层独有技能。
+	// 多级优先级依次布置同名技能 `deploy` 与各层独有技能。
 	wsPlumePath := writeSkill(t, filepath.Join(ws, ".plume", "skills"), "deploy",
 		"---\ndescription: "+validSkillDesc+"\n---\nFROM_WS_PLUME")
 	wsClaudePath := writeSkill(t, filepath.Join(ws, ".claude", "skills"), "deploy",
@@ -41,8 +40,6 @@ func TestSkillsSixTierDiscoveryConflictsAndPreferOverride(t *testing.T) {
 		"---\ndescription: "+validSkillDesc+"\n---\nFROM_USER_PLUME")
 	userClaudePath := writeSkill(t, filepath.Join(claudeHome, "skills"), "deploy",
 		"---\ndescription: "+validSkillDesc+"\n---\nFROM_USER_CLAUDE")
-	magpiePath := writeSkill(t, magpieDir, "deploy",
-		"---\ndescription: "+validSkillDesc+"\n---\nFROM_MAGPIE")
 	pluginPath := writeSkill(t, filepath.Join(extPluginRoot, "skills"), "deploy",
 		"---\ndescription: "+validSkillDesc+"\n---\nFROM_PLUGIN")
 
@@ -63,7 +60,6 @@ func TestSkillsSixTierDiscoveryConflictsAndPreferOverride(t *testing.T) {
 	mgr := NewSkillManager(appData)
 	mgr.ClaudeHome = claudeHome
 	mgr.HomeDir = userHome
-	mgr.MagpieSkillDir = magpieDir
 	mgr.PluginsFn = func() []PluginBundle {
 		return []PluginBundle{
 			{ID: "git-kit", Label: "Git 工具集", Description: "Git 技能合集", Root: extPluginRoot},
@@ -76,7 +72,7 @@ func TestSkillsSixTierDiscoveryConflictsAndPreferOverride(t *testing.T) {
 		t.Fatalf("List failed: %v", err)
 	}
 
-	// 验证 deploy 默认由项目 .plume 胜出，且有 5 个被遮蔽候选。
+	// 验证 deploy 默认由项目 .plume 胜出，且有 4 个被遮蔽候选。
 	var deployConflict *ConflictGroup
 	for i := range res.Conflicts {
 		if res.Conflicts[i].Name == "deploy" {
@@ -86,10 +82,10 @@ func TestSkillsSixTierDiscoveryConflictsAndPreferOverride(t *testing.T) {
 	if deployConflict == nil {
 		t.Fatalf("expected conflict group for deploy")
 	}
-	if deployConflict.Winner.Path != wsPlumePath || len(deployConflict.Shadowed) != 5 {
+	if deployConflict.Winner.Path != wsPlumePath || len(deployConflict.Shadowed) != 4 {
 		t.Fatalf("unexpected conflict winner=%s shadowed=%d", deployConflict.Winner.Path, len(deployConflict.Shadowed))
 	}
-	wantOrder := []string{wsClaudePath, userPlumePath, userClaudePath, magpiePath, pluginPath}
+	wantOrder := []string{wsClaudePath, userPlumePath, userClaudePath, pluginPath}
 	for i, wp := range wantOrder {
 		if deployConflict.Shadowed[i].Path != wp {
 			t.Fatalf("shadowed[%d] = %s, want %s", i, deployConflict.Shadowed[i].Path, wp)
@@ -102,8 +98,8 @@ func TestSkillsSixTierDiscoveryConflictsAndPreferOverride(t *testing.T) {
 		t.Fatalf("DiffSkillFiles failed: err=%v lines=%d", err, len(diffLines))
 	}
 
-	// 「改用那个」覆写选择 Magpie 版本。
-	if err := mgr.SetPreferred(ws, "deploy", magpiePath); err != nil {
+	// 「改用那个」覆写选择插件版本。
+	if err := mgr.SetPreferred(ws, "deploy", pluginPath); err != nil {
 		t.Fatalf("SetPreferred failed: %v", err)
 	}
 	res2, err := mgr.List(ws)
@@ -114,8 +110,8 @@ func TestSkillsSixTierDiscoveryConflictsAndPreferOverride(t *testing.T) {
 	for _, s := range res2.Skills {
 		if s.Name == "deploy" {
 			foundDeploy = true
-			if s.Path != magpiePath || s.Content != "FROM_MAGPIE" {
-				t.Fatalf("expected preferred deploy from magpie, got %+v", s)
+			if s.Path != pluginPath || s.Content != "FROM_PLUGIN" {
+				t.Fatalf("expected preferred deploy from plugin, got %+v", s)
 			}
 		}
 		if s.Name == "browser-agent" && !s.Builtin {
@@ -333,33 +329,22 @@ func TestSkillResourceHandlerAndBoundarySecurity(t *testing.T) {
 	}
 }
 
-func TestSkillSearchMentionsDeleteAndMagpieReadOnly(t *testing.T) {
+func TestSkillSearchMentionsDeleteAndPluginReadOnly(t *testing.T) {
 	root := t.TempDir()
 	appData := filepath.Join(root, "plume")
-	magpieRoot := filepath.Join(appData, "magpie")
+	pluginRoot := filepath.Join(root, "plugins", "lint-kit")
 
 	writeSkill(t, filepath.Join(appData, "skills"), "pdf-extract", "---\ndescription: "+validSkillDesc+"\n---\nbody")
-	writeSkill(t, filepath.Join(magpieRoot, "skills"), "magpie-lint", "---\ndescription: "+validSkillDesc+"\n---\nmagpie body")
-	// 超出 100KiB 的 Magpie 全局指令测试 UTF-8 截断。
-	bigInst := strings.Repeat("中文规范。", 10_000) // ~150KB
-	writeTestFile(t, filepath.Join(magpieRoot, "instructions.md"), bigInst)
-
-	magpieRes, err := LoadMagpieResources(magpieRoot, false)
-	if err != nil {
-		t.Fatalf("LoadMagpieResources failed: %v", err)
-	}
-	if len(magpieRes.Skills) != 1 || !magpieRes.Skills[0].ReadOnly {
-		t.Fatalf("expected 1 read-only magpie skill, got %+v", magpieRes.Skills)
-	}
-	if magpieRes.GlobalInstruction == nil || !magpieRes.GlobalInstruction.Truncated || !magpieRes.GlobalInstruction.ReadOnly {
-		t.Fatalf("expected truncated read-only global instruction, got %+v", magpieRes.GlobalInstruction)
-	}
+	pluginSkillMD := writeSkill(t, filepath.Join(pluginRoot, "skills"), "plugin-lint", "---\ndescription: "+validSkillDesc+"\n---\nplugin body")
 
 	// 测试 `@` / `$` 搜索索引生成 `$名` 插入文本。
-	idx := NewSearchIndex(append([]Skill{{Name: "code-review", Description: "review changes", Enabled: true}}, magpieRes.Skills...))
-	hits := idx.Search("@ml", 10)
-	if len(hits) != 1 || hits[0].InsertText != "$magpie-lint" {
-		t.Fatalf("expected fuzzy subsequence hit $magpie-lint, got %+v", hits)
+	idx := NewSearchIndex([]Skill{
+		{Name: "code-review", Description: "review changes", Enabled: true},
+		{Name: "plugin-lint", Description: validSkillDesc, Enabled: true, ReadOnly: true},
+	})
+	hits := idx.Search("@pl", 10)
+	if len(hits) != 1 || hits[0].InsertText != "$plugin-lint" {
+		t.Fatalf("expected fuzzy subsequence hit $plugin-lint, got %+v", hits)
 	}
 
 	// 测试 `$技能名` 句中点名跳过代码块和行内代码。
@@ -372,20 +357,21 @@ func TestSkillSearchMentionsDeleteAndMagpieReadOnly(t *testing.T) {
 		t.Fatalf("unexpected dollar expand: %+v err=%v", exp, err)
 	}
 
-	// 测试删除技能经 TrashFunc，且 Magpie 技能禁止删除。
+	// 测试删除技能经 TrashFunc，且插件技能禁止删除。
 	var trashedDirs []string
 	mgr := NewSkillManager(appData)
 	mgr.ClaudeHome = filepath.Join(root, "empty-claude")
 	mgr.HomeDir = filepath.Join(root, "empty-home")
-	mgr.MagpieSkillDir = filepath.Join(magpieRoot, "skills")
+	mgr.PluginsFn = func() []PluginBundle {
+		return []PluginBundle{{ID: "lint-kit", Label: "Lint Kit", Root: pluginRoot}}
+	}
 	mgr.Trash = func(p string) error {
 		trashedDirs = append(trashedDirs, p)
 		return os.RemoveAll(p)
 	}
 
-	magpieSkillMD := filepath.Join(magpieRoot, "skills", "magpie-lint", "SKILL.md")
-	if err := mgr.DeleteSkill("", magpieSkillMD); !errors.Is(err, ErrSkillReadOnly) {
-		t.Fatalf("expected ErrSkillReadOnly when deleting magpie skill, got %v", err)
+	if err := mgr.DeleteSkill("", pluginSkillMD); !errors.Is(err, ErrSkillReadOnly) {
+		t.Fatalf("expected ErrSkillReadOnly when deleting plugin skill, got %v", err)
 	}
 	userSkillMD := filepath.Join(appData, "skills", "pdf-extract", "SKILL.md")
 	if err := mgr.DeleteSkill("", userSkillMD); err != nil {

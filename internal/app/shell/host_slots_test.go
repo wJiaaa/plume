@@ -1,7 +1,6 @@
 package shell
 
 import (
-	setproviders "plume/internal/app/settings/providers"
 	"sync"
 	"testing"
 	"time"
@@ -86,7 +85,7 @@ func attachHostSlotTestHooks(a *app, h *hostSlotTestHarness) {
 
 func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	slots := &hostSlotTestHarness{}
 	attachHostSlotTestHooks(h.app, slots)
 
@@ -159,7 +158,7 @@ func TestHostSlotsSidebarMenuClickCmdKAndShortcuts(t *testing.T) {
 
 func TestHostSlotsStageLayoutTakeoverAndFallback(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1280, 760)
 	h.settle()
@@ -220,7 +219,7 @@ func TestHostSlotsStageLayoutTakeoverAndFallback(t *testing.T) {
 
 func TestOpenSessionSplitFocusSwapAndBlankAutoCollapse(t *testing.T) {
 	h := newHarness(t)
-	setproviders.SetGateway(&h.app.App, &h.app.settings.providers, testGateway)
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	slots := &hostSlotTestHarness{}
 	attachHostSlotTestHooks(h.app, slots)
 

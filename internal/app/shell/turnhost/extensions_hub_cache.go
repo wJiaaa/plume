@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -37,7 +36,6 @@ type extensionsHubSnapshot struct {
 	pluginSources []coremarket.ResolvedPluginSource
 	pluginMeta    map[string]stateext.InstalledPluginMeta
 	connectors    []stateext.ConnectorItem
-	magpieSum     stateext.MagpieSummary
 }
 
 func cachedHubSnapshot(th *Host) *extensionsHubSnapshot {
@@ -81,36 +79,6 @@ func loadExtensionsHubSnapshot(s *state.App, th *Host, cwd string) *extensionsHu
 	plugins := stateext.PluginEntriesFromConfig(userCfg)
 	connectors := buildConnectorItems(s, b, userCfg, projSrvs, extSrvs)
 
-	magpieRoot := filepath.Join(s.DataDir, "magpie")
-	if b != nil && strings.TrimSpace(b.MagpieRoot) != "" {
-		magpieRoot = b.MagpieRoot
-	}
-	magpieSkillCount := 0
-	for _, sk := range skillRes.Skills {
-		if sk.Scope == skills.SkillScopeMagpie && !sk.Builtin {
-			magpieSkillCount++
-		}
-	}
-	magpieServers := 0
-	for _, server := range extSrvs {
-		if server.ManagedBy == mcp.ManagedByExternal {
-			magpieServers++
-		}
-	}
-	magpieSum := stateext.MagpieSummary{
-		Connected:      s.Gateway.Connected || magpieServers > 0,
-		RootDir:        magpieRoot,
-		SkillCount:     magpieSkillCount,
-		MCPServerCount: magpieServers,
-	}
-	if b != nil {
-		if gi, err := skills.LoadMagpieGlobalInstruction(magpieRoot, false); err == nil && gi != nil && strings.TrimSpace(gi.Content) != "" {
-			magpieSum.GlobalInstructionPresent = true
-			magpieSum.GlobalInstructionPath = gi.Path
-			magpieSum.GlobalInstructionTrunc = gi.Truncated
-		}
-	}
-
 	pluginSources := coremarket.ResolvePluginSources(s.DataDir, os.Getenv("PLUME_PLUGIN_PATHS"), nil, coremarket.DefaultHostSDKVersion)
 	snap := &extensionsHubSnapshot{
 		cwd:           cleanCWD,
@@ -125,7 +93,6 @@ func loadExtensionsHubSnapshot(s *state.App, th *Host, cwd string) *extensionsHu
 		pluginSources: pluginSources,
 		pluginMeta:    collectInstalledPluginMeta(s, th, pluginSources),
 		connectors:    connectors,
-		magpieSum:     magpieSum,
 	}
 	if th != nil {
 		th.extHubCache = snap

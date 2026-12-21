@@ -15,7 +15,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/providers"
-	"plume/internal/core/providers/magpie"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
@@ -29,23 +28,20 @@ type App struct {
 	RT      *Runtime
 	Signals kit.UISignals
 
-	// 数据目录、偏好与模型网关（主线程独占）
-	DataDir, ErrorText, GatewayError string
-	AgentRuntime                     AgentRuntimeState
-	NewModel                         ModelFactory
-	PendingToasts                    []ui.Toast
-	Prefs                            Preferences
-	Gateway                          magpie.Gateway
-	MagpieFallback                   providers.MagpieFallbackTracker
-	Providers, PluginProviders       []llm.ProviderConfig
-	ProviderRegistry                 *providers.Registry
-	ProviderStore                    *providers.Store
-	ProviderHTTPClient               *http.Client
-	NewProviderModel                 func(ComposerModel) agent.Model
-	Models                           []ComposerModel
-	ModelCatalogGen                  uint64
-	ProjectModelOverrideFor          func(cwd string) ProjectModelOverride
-	ModelIdx                         int
+	// 数据目录、偏好与模型供应商（主线程独占）
+	DataDir, ErrorText         string
+	AgentRuntime               AgentRuntimeState
+	PendingToasts              []ui.Toast
+	Prefs                      Preferences
+	Providers, PluginProviders []llm.ProviderConfig
+	ProviderRegistry           *providers.Registry
+	ProviderStore              *providers.Store
+	ProviderHTTPClient         *http.Client
+	NewProviderModel           func(ComposerModel) agent.Model
+	Models                     []ComposerModel
+	ModelCatalogGen            uint64
+	ProjectModelOverrideFor    func(cwd string) ProjectModelOverride
+	ModelIdx                   int
 
 	// 会话摘要、正式视图登记、草稿归属和导航历史由 session_collections.go 在主线程统一变更。
 	Sessions              []session.Summary
@@ -185,23 +181,31 @@ func (a *App) CommitActiveSession(sessionID string) {
 	}
 }
 
-// BuildRuntimeConfig 从主线程偏好构造只读运行时配置快照，深拷贝插件显式启停状态供后台无锁并发读取。
+// BuildRuntimeConfig 从主线程偏好构造只读运行时配置快照，深拷贝插件显式启停与外部 MCP 授权状态供后台无锁并发读取。
 func BuildRuntimeConfig(p Preferences) RuntimeConfig {
 	cfg := RuntimeConfig{RetryPolicy: p.ResolvedRetryPolicy(), nativeUIDisabled: !p.IsNativeUIEnabled()}
 	if len(p.Plugins) == 0 {
 		return cfg
 	}
 	enabled := make(map[string]bool, len(p.Plugins))
+	extMCP := make(map[string]bool)
 	for id, pref := range p.Plugins {
-		if pref.Enabled == nil {
+		key := strings.TrimSpace(id)
+		if key == "" {
 			continue
 		}
-		if key := strings.TrimSpace(id); key != "" {
+		if pref.Enabled != nil {
 			enabled[key] = *pref.Enabled
+		}
+		if pref.ExternalMCPGranted != nil && *pref.ExternalMCPGranted {
+			extMCP[key] = true
 		}
 	}
 	if len(enabled) > 0 {
 		cfg.pluginEnabled = enabled
+	}
+	if len(extMCP) > 0 {
+		cfg.pluginExternalMCPGranted = extMCP
 	}
 	return cfg
 }
@@ -212,6 +216,11 @@ func (c RuntimeConfig) IsPluginEnabled(id string, defaultEnabled bool) bool {
 		return enabled
 	}
 	return defaultEnabled
+}
+
+// IsPluginExternalMCPGranted 查询配置快照中指定插件是否已持久化外部托管 MCP 显式授权。
+func (c RuntimeConfig) IsPluginExternalMCPGranted(id string) bool {
+	return c.pluginExternalMCPGranted[strings.TrimSpace(id)]
 }
 
 // SyncRuntimeConfig 将主线程当前偏好单向同步发布为后台协程可读的只读运行时配置快照。

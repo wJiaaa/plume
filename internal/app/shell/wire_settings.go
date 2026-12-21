@@ -35,7 +35,6 @@ func (a *app) wireSettingsHosts() {
 	a.settings.providers = setproviders.Host{
 		EffectiveProjectImageModel:        func(cwd string) string { return sidebarproj.EffectiveProjectConfigFor(s, cwd).Effective.ImageModel },
 		NotifyPopoutWindows:               func() { deskwin.NotifyPopoutWindowsWithHost(s, &a.desktop.windows) },
-		SetGateway:                        bind1H(s, &a.settings.providers, setproviders.SetGateway),
 		SyncSessionModelAndEffortOnSwitch: syncModelEffort,
 		ExternalEngines: &setproviders.ExternalEngineSource{
 			CatalogVersion: func() uint64 { return 0 },

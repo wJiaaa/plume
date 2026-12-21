@@ -15,7 +15,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	setproviders "plume/internal/app/settings/providers"
 	"slices"
 	"strings"
 	"sync"
@@ -1416,7 +1415,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			return false
 		})
 		// 为会话注入可立即收尾的测试网关与模型，支撑后续 /side 与 queue 转侧聊动作真实闭环。
-		setproviders.SetGateway(&env.h.app.App, &env.h.app.settings.providers, testGateway)
+		applyTestProvider(&env.h.app.App, &env.h.app.settings.providers, testProvider, "company/b")
 		close(env.h.model.next)
 		sCard := seedTestSession(t, env.h, "W32 状态卡片与命令回归会话", nil)
 		env.h.app.sessions.OpenSession(sCard.ID)

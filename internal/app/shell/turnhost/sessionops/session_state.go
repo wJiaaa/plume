@@ -10,6 +10,7 @@ import (
 	"time"
 
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
@@ -332,4 +333,134 @@ func FindTurnToolCall(view *state.SessionView, cur *state.ChatMessage, callID st
 		}
 	}
 	return cur, nil
+}
+
+// LastSettledDeliveryRefsFromMessages 按对话流一致的切轮与结算规则提取最末已结算回合的全部文件变更引用。
+// 若最末回合尚未结算或无任何带快照 ID 的文件变更，返回 nil。
+func LastSettledDeliveryRefsFromMessages(messages []*state.ChatMessage) []*llm.FileChangeRef {
+	if len(messages) == 0 {
+		return nil
+	}
+	roundStart := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		if isRegularDeliveryRoundUser(messages[i]) {
+			roundStart = i
+			break
+		}
+	}
+	round := messages[roundStart:]
+	if !isDeliveryRoundSettled(round) {
+		return nil
+	}
+	var roundAssts []*state.ChatMessage
+	for _, m := range round {
+		if m != nil && !m.Mine {
+			roundAssts = append(roundAssts, m)
+		}
+	}
+	refs := cards.CollectTurnChangeRefs(roundAssts)
+	for _, r := range refs {
+		if r != nil && len(r.IDs) > 0 {
+			return refs
+		}
+	}
+	return nil
+}
+
+// LastSettledDeliveryRefsFromRecords 在后台加载协程中直接从持久化记录提取最末已结算回合的文件变更引用，
+// 不访问任何 UI 状态，且与 applyLoadedSession 的消息还原和工具结果配对顺序保持一致。
+func LastSettledDeliveryRefsFromRecords(records []session.Record) []*llm.FileChangeRef {
+	if len(records) == 0 {
+		return nil
+	}
+	msgs := make([]*state.ChatMessage, 0, len(records))
+	for i := 0; i < len(records); i++ {
+		rec := records[i]
+		if rec.Message.Synthetic && rec.Delivery == nil && rec.Peer == nil {
+			continue
+		}
+		if rec.Message.IsToolResultOnly() {
+			continue
+		}
+		m := &state.ChatMessage{
+			Mine:     rec.Message.Role == llm.RoleUser,
+			Text:     rec.Message.Text(),
+			Steered:  rec.Message.Steered,
+			Images:   rec.Message.Images(),
+			Done:     true,
+			Stopped:  rec.Message.StopReason == llm.StopAborted,
+			Failed:   rec.Message.ErrorMessage,
+			Delivery: rec.Delivery,
+			Peer:     rec.Peer,
+		}
+		if len(rec.Message.Attachments) > 0 {
+			m.FileRefs = append([]llm.FileAttachment(nil), rec.Message.Attachments...)
+		}
+		if rec.Message.FileChanges != nil {
+			fc := *rec.Message.FileChanges
+			m.FileChanges = &fc
+		}
+		for _, tu := range rec.Message.ToolUses() {
+			m.ToolCalls = append(m.ToolCalls, &state.ToolCallEntry{
+				Id:   tu.ID,
+				Name: tu.Name,
+				Done: true,
+			})
+		}
+		if len(m.ToolCalls) > 0 && i+1 < len(records) && records[i+1].Message.IsToolResultOnly() {
+			resByID := map[string]*llm.FileChangeRef{}
+			for _, rb := range records[i+1].Message.ToolResults() {
+				if rb.Changes != nil {
+					resByID[rb.ToolUseID] = rb.Changes
+				}
+			}
+			for _, tc := range m.ToolCalls {
+				if chg, ok := resByID[tc.Id]; ok {
+					tc.Changes = chg
+				}
+			}
+			i++
+		}
+		msgs = append(msgs, m)
+	}
+	return LastSettledDeliveryRefsFromMessages(msgs)
+}
+
+func isRegularDeliveryRoundUser(m *state.ChatMessage) bool {
+	return m != nil && m.Mine && !m.Steered && m.Delivery == nil &&
+		!cards.IsBackgroundCommandDelivery(m) && !cards.IsSpawnedReportDelivery(m)
+}
+
+func isDeliveryRoundSettled(round []*state.ChatMessage) bool {
+	if len(round) == 0 {
+		return false
+	}
+	last := round[len(round)-1]
+	if last == nil || last.Mine {
+		return false
+	}
+	if isDeliveryReplySettled(last) {
+		return true
+	}
+	if isDeliverySilentTodoTick(last) && len(round) >= 2 {
+		prev := round[len(round)-2]
+		return prev != nil && !prev.Mine && isDeliveryReplySettled(prev)
+	}
+	return false
+}
+
+func isDeliveryReplySettled(m *state.ChatMessage) bool {
+	return m.Done && (len(m.ToolCalls) == 0 || m.Stopped || m.Failed != "")
+}
+
+func isDeliverySilentTodoTick(m *state.ChatMessage) bool {
+	if m == nil || m.Mine || !m.Done || m.Stopped || m.Failed != "" || strings.TrimSpace(m.Text) != "" || len(m.ToolCalls) == 0 {
+		return false
+	}
+	for _, tc := range m.ToolCalls {
+		if tc == nil || tc.Name != "todo_write" || !tc.Done {
+			return false
+		}
+	}
+	return true
 }

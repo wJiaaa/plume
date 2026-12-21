@@ -139,7 +139,7 @@ func allowSkillDirSymlink(src SkillSource, allowAll bool) bool {
 	if allowAll {
 		return true
 	}
-	return src.Scope == SkillScopeUser || src.Scope == SkillScopeMagpie
+	return src.Scope == SkillScopeUser || src.AllowDirSymlink
 }
 
 func scanSkillSource(src SkillSource, allowSymlinks bool) ([]skillCandidate, []SkillDiagnostic) {
@@ -307,7 +307,7 @@ func parseSkillDocument(
 		Collection:  collectionID,
 		ManualOnly:  manualOnly,
 		Builtin:     isBuiltin,
-		ReadOnly:    src.ReadOnly || isBuiltin || src.Scope == SkillScopePlugin || src.Scope == SkillScopeMagpie,
+		ReadOnly:    src.ReadOnly || isBuiltin || src.Scope == SkillScopePlugin,
 		Enabled:     true,
 	}
 	return skillCandidate{skill: skill, notes: notes}, nil, true

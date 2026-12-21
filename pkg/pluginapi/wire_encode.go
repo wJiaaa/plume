@@ -151,6 +151,39 @@ type ProviderTokenResponse struct {
 	ExpiresAt int64  `json:"expiresAt,omitempty"`
 }
 
+// ProviderDefaultModelActionGet 等常量定义 v2.7 全局默认模型读写与外部 MCP 托管服务的标准名称。
+const (
+	ProviderDefaultModelActionGet = "get"
+	ProviderDefaultModelActionSet = "set"
+	MCPServiceName                = "plume.mcp"
+	MCPServiceMethodSync          = "sync"
+)
+
+// ProviderDefaultModelPayload 是 provider.default_model 的 get 响应与 set 请求共享载荷。
+type ProviderDefaultModelPayload struct {
+	ModelID string `json:"modelId"`
+}
+
+// MCPServerSpec 描述经 plume.mcp/sync 声明的单台强类型外部托管 MCP 服务器规格。
+type MCPServerSpec struct {
+	Name          string            `json:"name"`
+	Transport     string            `json:"transport"` // "stdio" | "http" | "sse"
+	Command       string            `json:"command,omitempty"`
+	Args          []string          `json:"args,omitempty"`
+	Env           map[string]string `json:"env,omitempty"`
+	URL           string            `json:"url,omitempty"`
+	Headers       map[string]string `json:"headers,omitempty"`
+	Enabled       *bool             `json:"enabled,omitempty"`
+	TrustReadOnly bool              `json:"trustReadOnly,omitempty"`
+}
+
+// MCPSyncRequest 是插件调用 plume.mcp 服务 sync 方法批量同步外部只读托管 MCP 连接器的请求载荷。
+// 空切片清空该插件托管的连接器；外部源不可读时插件应跳过调用 sync 以保留宿主既有快照与 OAuth 令牌。
+type MCPSyncRequest struct {
+	SourceLabel string          `json:"sourceLabel"`
+	Servers     []MCPServerSpec `json:"servers"`
+}
+
 // ResourceEntry 描述插件暴露的单条自定义资源元信息。
 type ResourceEntry struct {
 	URI         string `json:"uri"`
