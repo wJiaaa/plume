@@ -50,6 +50,7 @@ func (t *timeline) replyParaGap() float32 {
 type timeline struct {
 	p      *pageCtrl
 	c      *groupConv
+	onEdit func(groupMessage)
 	scroll *ui.ScrollState
 	follow bool
 	// returning 表示点了「回到底部」正在滑回去，滑行途中的位置变化不算用户往上翻。
@@ -58,8 +59,8 @@ type timeline struct {
 	unread *ui.Signal[bool]
 }
 
-func newTimeline(p *pageCtrl, c *groupConv) *timeline {
-	return &timeline{p: p, c: c, scroll: ui.NewScrollState(), follow: true, unread: ui.NewSignal(false)}
+func newTimeline(p *pageCtrl, c *groupConv, onEdit func(groupMessage)) *timeline {
+	return &timeline{p: p, c: c, onEdit: onEdit, scroll: ui.NewScrollState(), follow: true, unread: ui.NewSignal(false)}
 }
 
 // replySession 返回写出这条回复的成员会话，宿主按它的工作区解析正文里的文件链接；找不到时为空。
@@ -308,6 +309,18 @@ func (t *timeline) buildUserBubble(m groupMessage) {
 							)
 						}
 						buildTimelineCopyButton(key+"-copy", func() string { return userCopyPayload(m) }, copied)
+						if t.onEdit != nil {
+							action.IconButton(action.IconSpec{
+								Key:      key + "-edit",
+								Icon:     icons.Pencil,
+								Label:    locales.BotsEditAgain,
+								Tooltip:  locales.BotsEditAgain,
+								Size:     action.ActionRowButtonSize,
+								IconSize: action.ActionRowIconSize,
+								Radius:   theme.Peek().RBtn,
+								OnClick:  func() { t.onEdit(m) },
+							})
+						}
 					},
 				})
 			}

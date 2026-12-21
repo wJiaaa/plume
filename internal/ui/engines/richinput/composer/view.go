@@ -82,6 +82,21 @@ func (h *Handle) Focus() {
 	}
 }
 
+// RestoreDraft 用 text 覆盖输入框内容，光标落在末尾、关闭 @ 候选并聚焦输入框。
+// 适用于把已发送消息放回输入框重新编辑。
+func (h *Handle) RestoreDraft(text string) {
+	if h.mentions != nil {
+		h.mentions.close()
+		// 仅在草稿文本确实变化时跳过紧接着的那次 watch 刷新，避免值不变时误吞用户后续手动输入的 @。
+		if h.value.Peek() != text {
+			h.mentions.suppressNext = true
+		}
+	}
+	h.st.SetMarkdown(text, nil)
+	h.value.Set(text)
+	h.Focus()
+}
+
 // InsertAtCaret 用 text 替换当前选区，光标落在插入内容之后，并把焦点留在输入框。
 func (h *Handle) InsertAtCaret(text string) {
 	anchor, caret := h.st.Selection()
@@ -154,6 +169,10 @@ func View(spec Spec) *Handle {
 		ui.Watch(spec.Value.Get, func(_, _ string) {
 			if first {
 				first = false
+				return
+			}
+			if h.mentions.suppressNext {
+				h.mentions.suppressNext = false
 				return
 			}
 			h.mentions.refresh()

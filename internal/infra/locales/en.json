@@ -665,6 +665,7 @@
   "chatRunningIdleQuiet": "Waiting for more output ({seconds}s)",
   "chatWaitingApproval": "Waiting for your approval",
   "botsWaitingInGroup": "Waiting for you in the group",
+  "botsEditAgain": "Edit again",
   "chatCopyMessageTooltip": "Copy message",
   "chatHistoryPosition": "History {current}/{total}",
   "chatComposerPlaceholder": "Just type it; / commands, $ skills, @ mentions",

@@ -98,6 +98,19 @@ func (cp *groupComposer) active() bool {
 	return cp.c.active
 }
 
+// editMessage 把历史用户消息的原文和附件放回输入框重新编辑。
+// 与主对话编辑排队消息（RestoreSessionDraft）保持一致：直接覆盖当前草稿和附件并聚焦输入框，不改动原消息与后续回复。
+func (cp *groupComposer) editMessage(m groupMessage) {
+	c := cp.c
+	c.sendErr.Set("")
+	c.atts.Set(slices.Clone(m.Attachments))
+	if cp.handle != nil {
+		cp.handle.RestoreDraft(m.Text)
+		return
+	}
+	c.draft.Set(m.Text)
+}
+
 // canSend 在有文字或有附件、且上一条没在发送时为真。
 func (cp *groupComposer) canSend() bool {
 	c := cp.c

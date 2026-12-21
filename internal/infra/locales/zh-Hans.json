@@ -1863,6 +1863,7 @@
   },
   "chatWaitingApproval": "等待你的确认",
   "botsWaitingInGroup": "在群里等你确认",
+  "botsEditAgain": "重新编辑",
   "chatCopyMessageTooltip": "复制这条消息",
   "chatHistoryPosition": "历史 {current}/{total}",
   "@chatHistoryPosition": {

@@ -8093,6 +8093,18 @@ func (msgs Messages) BotsWaitingInGroup() string {
 	return Catalog.Format(msgs.locale, "botsWaitingInGroup", nil)
 }
 
+// BotsEditAgain says "重新编辑"
+// in the language the app shows.
+func BotsEditAgain() string {
+	return Catalog.Say("botsEditAgain", nil)
+}
+
+// BotsEditAgain says "重新编辑"
+// in the language of msgs.
+func (msgs Messages) BotsEditAgain() string {
+	return Catalog.Format(msgs.locale, "botsEditAgain", nil)
+}
+
 // ChatCopyMessageTooltip says "复制这条消息"
 // in the language the app shows.
 func ChatCopyMessageTooltip() string {

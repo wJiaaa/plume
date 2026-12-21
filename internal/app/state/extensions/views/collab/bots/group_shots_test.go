@@ -162,3 +162,131 @@ func TestDumpA1ConsecutiveAndHoverShots(t *testing.T) {
 		save("a1-hover-user-msg-"+mode+".png", e.tt)
 	}
 }
+
+// TestDumpEditAgainShots 补拍 batch5「重新编辑」关键帧：浅/深色悬停自己消息操作行、点击放回输入框态、减少动效悬停首帧。
+func TestDumpEditAgainShots(t *testing.T) {
+	dir := strings.TrimSpace(os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS"))
+	if dir == "" {
+		t.Skip("未设置 PLUME_DUMP_BOTS_GROUP_SHOTS")
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	const gid = "g000000000001"
+	m := locales.In("zh-Hans")
+	prevNow := nowFunc
+	nowFunc = func() time.Time { return testNow }
+	t.Cleanup(func() { nowFunc = prevNow })
+
+	save := func(name string, tt *ui.Tester) {
+		t.Helper()
+		f, err := os.Create(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, tt.Image()); err != nil {
+			_ = f.Close()
+			t.Fatal(err)
+		}
+		_ = f.Close()
+	}
+
+	buildEnv := func(dark, reduced bool) *botsEnv {
+		bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+		gf := newGroupFake(seedGroup(gid, "攻关小组", "b000000000001", "b000000000002"))
+		at := testNow.Add(-8 * time.Minute).UnixMilli()
+		gf.msgs[gid] = []groupMessage{
+			{Seq: 1, Author: authorUser, Text: "@小狐 帮我排查登录接口的 401 报错", Attachments: []string{"/tmp/shots/报错截图.png"}, At: at},
+			{Seq: 2, Author: "b000000000001", Text: "看了日志，是令牌刷新存在竞态条件，已定位到 auth.go。", At: at + 1000, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at},
+			{Seq: 3, Author: authorUser, Text: "辛苦，补完回归测试叫我。", At: at + 2000},
+			{Seq: 4, Author: "b000000000001", Text: "好的，测试全部通过后第一时间告诉你。", At: at + 3000, Round: 2, ReplyTo: 3, By: authorUser, StartedAt: at + 2000},
+		}
+		gf.rounds[gid] = []replyRound{
+			{Seq: 1, Goal: "@小狐 帮我排查登录接口的 401 报错", At: at, Jobs: []replyJob{
+				{ID: 1, Round: 1, BotID: "b000000000001", SessionID: "gs-b1", By: authorUser, State: jobDone, StartedAt: at, EndedAt: at + 1000, ReplySeq: 2},
+			}},
+			{Seq: 2, Goal: "辛苦，补完回归测试叫我。", At: at + 2000, Jobs: []replyJob{
+				{ID: 2, Round: 2, BotID: "b000000000001", SessionID: "gs-b1", By: authorUser, State: jobDone, StartedAt: at + 2000, EndedAt: at + 3000, ReplySeq: 4},
+			}},
+		}
+		bridge.groups = gf
+		e := &botsEnv{t: t, bridge: bridge, host: host, shown: ui.NewSignal(true), dark: ui.NewSignal(dark)}
+		cache := pluginsurface.NewMemoryViewCache()
+		sideView := e.view("bots-sidebar", "ext:plume.bots:bots-sidebar", cache)
+		pageView := e.view("bots", "ext:plume.bots:bots", cache)
+		native := host.native()
+		native.Markdown = func(spec pluginsurface.MarkdownSpec) {
+			txt := spec.Text
+			if spec.Stream != nil {
+				txt = spec.Stream()
+			}
+			ui.Text(txt).Key(spec.Key).Style(s.FontSize(theme.FontBody), s.LineHeight(1.5), s.TextColor(theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.Ink })))
+		}
+		e.tt = ui.NewTester(func() {
+			theme.Bind(theme.NewResolver(func() theme.Target {
+				return theme.Target{Dark: e.dark.Get(), Accent: theme.AccentBlue, Contrast: 0.6, Reduced: reduced}
+			}))
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Column().Style(s.Width(260), s.Height(s.Fill), s.NoShrink(true)).Children(func() {
+					BuildSidebar(sideView, native)
+				})
+				ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.MinWidth(0)).Children(func() {
+					BuildPage(pageView, native)
+				})
+			})
+		}, 1100, 760)
+		e.tt.SetLocale("zh-Hans")
+		if dark {
+			e.tt.SetDark(true)
+		}
+		e.settle()
+		e.click("攻关小组")
+		e.tt.Advance(300 * time.Millisecond)
+		e.tt.Frame()
+		return e
+	}
+
+	for _, mode := range []string{"light", "dark"} {
+		t.Run("hover-"+mode, func(t *testing.T) {
+			e := buildEnv(mode == "dark", false)
+			defer e.tt.Close()
+			target, ok := e.tt.Find("@小狐 帮我排查登录接口的 401 报错")
+			if !ok {
+				t.Fatalf("找不到待悬停的用户消息")
+			}
+			e.tt.MoveTo(target.Center())
+			e.tt.Advance(240 * time.Millisecond)
+			e.tt.Frame()
+			save("edit-again-hover-"+mode+".png", e.tt)
+
+			if mode == "light" {
+				var editBtn ui.AccessInfo
+				for _, info := range e.tt.AccessAll() {
+					if info.Role == ui.RoleButton && info.Name == m.BotsEditAgain() && info.Bounds.Y > target.Y {
+						editBtn = info
+						break
+					}
+				}
+				if editBtn.Bounds.W == 0 {
+					t.Fatal("找不到「重新编辑」按钮")
+				}
+				e.tt.ClickAt(editBtn.Bounds.Center())
+				e.tt.Advance(120 * time.Millisecond)
+				e.tt.Frame()
+				save("edit-again-restored-light.png", e.tt)
+			}
+		})
+	}
+
+	t.Run("hover-reduced", func(t *testing.T) {
+		eReduced := buildEnv(false, true)
+		defer eReduced.tt.Close()
+		target, ok := eReduced.tt.Find("@小狐 帮我排查登录接口的 401 报错")
+		if !ok {
+			t.Fatalf("找不到减少动效待悬停的用户消息")
+		}
+		eReduced.tt.MoveTo(target.Center())
+		eReduced.tt.Frame()
+		save("edit-again-hover-reduced-first-frame-light.png", eReduced.tt)
+	})
+}
