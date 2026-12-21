@@ -12,11 +12,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	chatfilelink "plume/internal/app/chat/filelink"
 	deskbridge "plume/internal/app/desktop/bridge"
 	deskweb "plume/internal/app/desktop/bridge/web"
 	deskmedia "plume/internal/app/desktop/media"
@@ -237,11 +239,54 @@ func Run() {
 			autoUpd.Start(appCtx)
 		}
 		go sandbox.PrimeLoginEnv(false)
+		// 在主线程提取前几个常用工作区目录后交由后台单协程按序预热，减少冷启动首次点开会话时的索引等待与重排。
+		chatfilelink.MarkdownWorkspaceIndexes.PrewarmRootsAsync(
+			appCtx,
+			collectStartupWorkspaceCWDs(a.Projects, a.Sessions, startupPrewarmWorkspaceLimit),
+		)
 		setproviders.StartModelCatalogSync(&a.App, &a.settings.providers, appCtx)
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+const startupPrewarmWorkspaceLimit = 4
+
+// collectStartupWorkspaceCWDs 按最近活跃顶层会话优先、已登记项目补齐的顺序提取去重后的启动预热工作区目录。
+func collectStartupWorkspaceCWDs(projects []project.Project, sessions []session.Summary, limit int) []string {
+	if limit <= 0 {
+		return nil
+	}
+	out := make([]string, 0, limit)
+	seen := make(map[string]struct{}, limit)
+	add := func(raw string) bool {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			return false
+		}
+		clean := filepath.Clean(trimmed)
+		if _, dup := seen[clean]; dup {
+			return false
+		}
+		seen[clean] = struct{}{}
+		out = append(out, clean)
+		return len(out) >= limit
+	}
+	for _, s := range sessions {
+		if s.Archived || s.IsChild() {
+			continue
+		}
+		if add(s.CWD) {
+			return out
+		}
+	}
+	for _, p := range projects {
+		if add(p.Path) {
+			return out
+		}
+	}
+	return out
 }
 
 // linkBundledPluginCLI 在应用启动时将随安装包附带的 plume-plugin 二进制幂等链接至 <DataDir>/bin/plume-plugin。

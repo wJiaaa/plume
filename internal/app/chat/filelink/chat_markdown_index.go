@@ -2,6 +2,7 @@
 package filelink
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -46,6 +47,7 @@ type WorkspaceIndexEntry struct {
 	Waiters            map[*ui.Context]struct{}
 	lastInvalidateDone time.Time
 	pendingTimer       *time.Timer
+	scanDone           chan struct{}
 }
 
 type workspaceQueryEntry struct {
@@ -238,11 +240,120 @@ func (s *WorkspaceIndexStore) Locate(cwd, written string, ctx *ui.Context) ([]st
 	return nil, false
 }
 
+// StartRootPrewarm 在后台幂等启动指定工作区目录的根路径索引预热。
+// 若该目录已有可用快照（含过期但可服务首帧的旧快照），立即返回 nil 且仅在过期时静默刷新；
+// 若尚无快照，返回本轮首扫完成时关闭的通道，供会话加载协程在预算内等待以消除首帧图标缺失与二次重排。
+func (s *WorkspaceIndexStore) StartRootPrewarm(cwd string) <-chan struct{} {
+	if strings.TrimSpace(cwd) == "" {
+		return nil
+	}
+	root, err := filepath.Abs(cwd)
+	if err != nil {
+		return nil
+	}
+	root = filepath.Clean(root)
+	now := time.Now()
+
+	s.Mu.Lock()
+	if s.Roots == nil {
+		s.Roots = map[string]*WorkspaceIndexEntry{}
+	}
+	entry := s.Roots[root]
+	if entry == nil {
+		entry = &WorkspaceIndexEntry{}
+		s.Roots[root] = entry
+		s.pruneRootsLocked(root)
+	}
+	if entry.Snapshot != nil {
+		// 已有快照即可服务首帧渲染；仅在过 TTL 时静默刷新，不阻塞调用方。
+		if (entry.At.IsZero() || now.Sub(entry.At) >= workspaceIndexTTL) && !entry.Indexing && entry.pendingTimer == nil {
+			s.startRootIndexLocked(root, entry, false)
+		}
+		s.Mu.Unlock()
+		return nil
+	}
+	if entry.pendingTimer != nil {
+		entry.pendingTimer.Stop()
+		entry.pendingTimer = nil
+	}
+	if !entry.Indexing {
+		s.startRootIndexLocked(root, entry, false)
+	}
+	done := entry.scanDone
+	s.Mu.Unlock()
+	return done
+}
+
+// PrewarmRoot 预热指定工作区目录的根路径索引，并在 ctx 未取消前等待首份可用快照就绪。
+// 返回 true 表示索引已就绪或无需预热，返回 false 表示在快照落成前 ctx 已超时或取消。
+func (s *WorkspaceIndexStore) PrewarmRoot(ctx context.Context, cwd string) bool {
+	done := s.StartRootPrewarm(cwd)
+	if done == nil {
+		return true
+	}
+	select {
+	case <-done:
+		return true
+	default:
+	}
+	if ctx == nil {
+		<-done
+		return true
+	}
+	select {
+	case <-done:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
+// PrewarmRootsAsync 在单个后台协程中按序预热多个常用工作区目录，每次最多占用 1 个扫描槽，
+// 避免启动阶段磁盘风暴与用户即时打开会话争抢并发槽位；ctx 取消时停止后续目录预热。
+func (s *WorkspaceIndexStore) PrewarmRootsAsync(ctx context.Context, cwds []string) {
+	if len(cwds) == 0 {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	dirs := make([]string, 0, len(cwds))
+	seen := make(map[string]struct{}, len(cwds))
+	for _, raw := range cwds {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		clean := filepath.Clean(trimmed)
+		if _, dup := seen[clean]; dup {
+			continue
+		}
+		seen[clean] = struct{}{}
+		dirs = append(dirs, clean)
+	}
+	if len(dirs) == 0 {
+		return
+	}
+	go func() {
+		for _, dir := range dirs {
+			if ctx.Err() != nil {
+				return
+			}
+			if !s.PrewarmRoot(ctx, dir) {
+				return
+			}
+		}
+	}()
+}
+
 func (s *WorkspaceIndexStore) startRootIndexLocked(root string, entry *WorkspaceIndexEntry, fromInvalidate bool) {
 	if entry.Indexing {
 		return
 	}
 	entry.Indexing = true
+	if entry.scanDone == nil {
+		entry.scanDone = make(chan struct{})
+	}
 	go func() {
 		dirtyDebounce := s.dirtyDebounce()
 		invRun := fromInvalidate
@@ -262,6 +373,9 @@ func (s *WorkspaceIndexStore) startRootIndexLocked(root string, entry *Workspace
 			waiters := entry.Waiters
 			entry.Waiters = nil
 			onRefresh := entry.OnRefresh
+			// 因为首个可用快照已就位，在锁内原子摘除 scanDone 并于解锁后关闭，保证单次关闭且立即唤醒预热等待方。
+			done := entry.scanDone
+			entry.scanDone = nil
 			rescan := entry.Dirty
 			if rescan {
 				entry.Dirty = false
@@ -277,6 +391,9 @@ func (s *WorkspaceIndexStore) startRootIndexLocked(root string, entry *Workspace
 				entry.Indexing = false
 			}
 			s.Mu.Unlock()
+			if done != nil {
+				close(done)
+			}
 			s.notifyWorkspaceWaiters(waiters, rev)
 			if onRefresh != nil {
 				onRefresh()

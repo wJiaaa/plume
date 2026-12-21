@@ -1,6 +1,7 @@
 package filelink
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -314,5 +315,83 @@ func TestResolveAbsoluteLocalFileRefAsyncZeroMainThreadStat(t *testing.T) {
 	got, ready := v.resolveWorkspaceFileRefUncachedFor(dir, "", tok, nil)
 	if !ready || !got.Ok || got.AbsPath != target {
 		t.Fatalf("LocalLinkScheme 渲染热路径应纯内存词法复核零 lstat，got=%+v ready=%v", got, ready)
+	}
+}
+
+func TestPrewarmRootIdempotentAndRespectsContextTimeout(t *testing.T) {
+	dirA := t.TempDir()
+	dirB := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dirA, "a.go"), []byte("package a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dirB, "b.go"), []byte("package b\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var index WorkspaceIndexStore
+
+	// 1. 扫描槽被占满时，PrewarmRoot 必须在预算内按 ctx 超时返回 false，绝不阻塞调用方。
+	resume := pauseScans(t, &index)
+	shortCtx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if ok := index.PrewarmRoot(shortCtx, dirA); ok {
+		t.Fatal("扫描槽占满时 PrewarmRoot 不应提前报告就绪")
+	}
+
+	// 2. 并发多个调用方复用同一在途扫描，释放槽位后同时唤醒且总扫描次数仅记 1 次。
+	const callers = 4
+	results := make(chan bool, callers)
+	var wg sync.WaitGroup
+	for range callers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			waitCtx, waitCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer waitCancel()
+			results <- index.PrewarmRoot(waitCtx, dirA)
+		}()
+	}
+	resume()
+	wg.Wait()
+	close(results)
+	for ok := range results {
+		if !ok {
+			t.Fatal("释放扫描槽后并发等待 PrewarmRoot 应全部就绪")
+		}
+	}
+	if got := index.ScanCount.Load(); got != 1 {
+		t.Fatalf("并发预热同一目录应共享单次全盘扫描，got ScanCount=%d", got)
+	}
+	if matches, ready := index.Locate(dirA, "a.go", nil); !ready || len(matches) != 1 {
+		t.Fatalf("预热完成后 Locate 应首帧同步命中，got ready=%v matches=%v", ready, matches)
+	}
+
+	// 3. 已存在快照时再次 StartRootPrewarm 直接返回 nil 且不重复扫描。
+	if ch := index.StartRootPrewarm(dirA); ch != nil {
+		t.Fatal("已有可用快照时 StartRootPrewarm 应立即返回 nil")
+	}
+	if got := index.ScanCount.Load(); got != 1 {
+		t.Fatalf("已有快照不应触发重复扫描，got ScanCount=%d", got)
+	}
+
+	// 4. PrewarmRootsAsync 按序预热剩余未热目录，不重复扫描已热目录。
+	asyncCtx, asyncCancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer asyncCancel()
+	index.PrewarmRootsAsync(asyncCtx, []string{dirA, dirB, dirB, ""})
+	deadline := time.After(2 * time.Second)
+	ticker := time.NewTicker(5 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if matches, ready := index.Locate(dirB, "b.go", nil); ready && len(matches) == 1 {
+			break
+		}
+		select {
+		case <-ticker.C:
+		case <-deadline:
+			t.Fatal("等待 PrewarmRootsAsync 预热 dirB 超时")
+		}
+	}
+	if got := index.ScanCount.Load(); got != 2 {
+		t.Fatalf("去重后应仅新增扫描 dirB 一次，总 ScanCount=%d want 2", got)
 	}
 }

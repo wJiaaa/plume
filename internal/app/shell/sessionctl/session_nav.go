@@ -4,9 +4,11 @@ package sessionctl
 import (
 	"context"
 	"log"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	chatfilelink "plume/internal/app/chat/filelink"
 	chattools "plume/internal/app/chat/tools"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/shell/turnhost/sessionops"
@@ -252,6 +254,30 @@ func (s *Controller) StepHistory(delta int) {
 	s.commitSessionSwitch(a.CurrentID, targetID, targetID == "" || (ps != nil && ps.ComposerFocusedLast))
 }
 
+// sessionWorkspaceIndexPrewarmBudget 限制冷打开会话时等待首份工作区文件索引的最长预算，
+// 常规项目可在读库并发期间数毫秒内完成并实现首帧文件图标零抖动，超大仓库超时后直接上屏并由后台增量补齐。
+const sessionWorkspaceIndexPrewarmBudget = 250 * time.Millisecond
+
+func waitWorkspaceIndexPrewarm(done <-chan struct{}, budget time.Duration) {
+	if done == nil {
+		return
+	}
+	select {
+	case <-done:
+		return
+	default:
+	}
+	if budget <= 0 {
+		return
+	}
+	timer := time.NewTimer(budget)
+	defer timer.Stop()
+	select {
+	case <-done:
+	case <-timer.C:
+	}
+}
+
 // ShowSession 准备好要显示的会话：新对话重播欢迎页，没打开过的会话去会话库里读记录与排队消息。
 func (s *Controller) ShowSession(sessionID string) {
 	a := s.App
@@ -280,6 +306,11 @@ func (s *Controller) ShowSession(sessionID string) {
 	}
 	rt, store := a.RT, a.RT.Data.Store
 	rt.Spawn(func() {
+		// 与 SQLite 读盘和交付摘要采集并行预热工作区路径索引，避免首帧缺文件图标与代码短链触发二次重排抖动。
+		var indexDone <-chan struct{}
+		if cwd != "" {
+			indexDone = chatfilelink.MarkdownWorkspaceIndexes.StartRootPrewarm(cwd)
+		}
 		// 重开会话前先执行幂等对账：清理已落盘的残留队列项，并将引擎已受理但未落盘的插话按原锚点补存回 records。
 		reconcileRes, recErr := store.ReconcileAcceptedQueue(context.Background(), sessionID)
 		if recErr != nil {
@@ -313,6 +344,7 @@ func (s *Controller) ShowSession(sessionID string) {
 					}
 				}
 			}
+			waitWorkspaceIndexPrewarm(indexDone, sessionWorkspaceIndexPrewarmBudget)
 		}
 		rt.Dispatch(func() {
 			if view.Disposed || a.Views[sessionID] != view {
