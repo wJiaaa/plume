@@ -64,15 +64,14 @@ type mentionPop struct {
 }
 
 type mentionState struct {
-	key          string
-	source       func(query string) []MentionItem
-	st           *richinput.State
-	value        *ui.Signal[string]
-	focus        func()
-	pop          *ui.Signal[mentionPop]
-	scroll       *ui.ScrollState
-	gate         *overlay.PointerHoverGate
-	suppressNext bool
+	key    string
+	source func(query string) []MentionItem
+	st     *richinput.State
+	value  *ui.Signal[string]
+	focus  func()
+	pop    *ui.Signal[mentionPop]
+	scroll *ui.ScrollState
+	gate   *overlay.PointerHoverGate
 }
 
 func newMentionState(key string, source func(string) []MentionItem, st *richinput.State, value *ui.Signal[string], focus func()) *mentionState {
