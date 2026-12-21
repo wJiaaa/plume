@@ -164,8 +164,9 @@ func (st *State) renderSegmentedSelectNode(
 				ItemKeyPrefix: key + "-seg-" + initNode.ID + "-",
 				Selected:      segSig,
 				Options:       segOpts,
-				Compact:       mode.popover,
-				FillWidth:     mode.popover,
+				// 因为浮层内满宽分段条是主切换栏而非 24px 工具栏小开关，仅在显式 compact 模式才启用紧凑档。
+				Compact:   mode.compact,
+				FillWidth: mode.popover,
 				OnChange: func(idx int) {
 					if ui.Untrack(disabledFn) || ms.draft == nil {
 						if prev := findIdx(valSig.Peek()); segSig.Peek() != prev {

@@ -378,6 +378,33 @@ func TestFooterPopoverCompactLayoutAndSegmentedUnselected(t *testing.T) {
 	if darkRect.X < 180 {
 		t.Fatalf("popover segmented control must distribute evenly across full width, got darkRect=%+v", darkRect)
 	}
+	var segGroupBounds ui.Rect
+	foundSegGroup := false
+	radioHeights := map[string]float32{}
+	for _, node := range tt.AccessAll() {
+		switch node.Role {
+		case ui.RoleRadioGroup:
+			segGroupBounds = node.Bounds
+			foundSegGroup = true
+		case ui.RoleRadio:
+			radioHeights[node.Name] = node.Bounds.H
+		}
+	}
+	if !foundSegGroup {
+		t.Fatalf("missing segmented radio group in popover accessible tree: %+v", tt.AccessAll())
+	}
+	if math.Abs(float64(segGroupBounds.H-theme.HeightDefault)) > 0.5 {
+		t.Fatalf("popover segmented track height must use regular HeightDefault (%.1f), got %.1f (bounds=%+v)", theme.HeightDefault, segGroupBounds.H, segGroupBounds)
+	}
+	for _, label := range []string{"跟随系统", "浅色", "深色"} {
+		cellH, ok := radioHeights[label]
+		if !ok {
+			t.Fatalf("missing segmented radio option %q in accessible tree", label)
+		}
+		if math.Abs(float64(cellH-theme.HeightCompact)) > 0.5 {
+			t.Fatalf("popover segmented option %q height must match HeightCompact (%.1f), got %.1f", label, theme.HeightCompact, cellH)
+		}
+	}
 	saveVisualSnapshotIfRequested(t, tt, "popover_dark.png")
 
 	if err := tt.Click("深色"); err != nil {
