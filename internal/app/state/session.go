@@ -53,6 +53,7 @@ type TranscriptViewport struct {
 	Slack              float32
 	TurnAnchor         TranscriptTurnAnchor
 	OnHold             func()
+	ContentBelowView   float32
 	UnreadWhileAway    int
 	QnavHovered        int
 	QnavCenter         int

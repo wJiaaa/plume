@@ -21,6 +21,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -286,4 +287,197 @@ func TestToolGroupExpandCrossingViewportBottomAndThinkingHold(t *testing.T) {
 		}
 		assertTranscriptCleanReactive(t, tt)
 	})
+}
+
+func TestBackToLatestNeverFlickersOnSlackOrTurnAnchor(t *testing.T) {
+	now := time.Date(2026, 12, 21, 9, 20, 0, 0, time.Local)
+	msgs := make([]*state.ChatMessage, 0, 20)
+	seq := 0
+	for r := range 6 {
+		at := now.Add(-time.Duration(10-r) * time.Minute)
+		msgs = append(msgs,
+			&state.ChatMessage{
+				Id: seq + 1, Seq: seq, Mine: true, Done: true, CreatedAt: at,
+				Text: fmt.Sprintf("问题 %d：请检查当前仓库插件能力与环境。", r+1),
+			},
+			&state.ChatMessage{
+				Id: seq + 2, Seq: seq + 1, Mine: false, Done: true, CreatedAt: at.Add(2 * time.Second),
+				Text: fmt.Sprintf("答复 %d：已核对模块结构和运行时环境，一切正常。", r+1),
+			},
+		)
+		seq += 2
+	}
+	calls := make([]*state.ToolCallEntry, 0, 8)
+	for i := range 8 {
+		calls = append(calls, &state.ToolCallEntry{
+			Id: fmt.Sprintf("tc-flicker-%d", i+1), Name: "bash", Status: "done", Done: true,
+			Summary: fmt.Sprintf("检查第 %d 项环境与插件脚本", i+1),
+			Input:   json.RawMessage(`{"command":"ls"}`),
+			Result:  "ok",
+		})
+	}
+	longUserLines := strings.Repeat("这是一条超过十四行用于验证长气泡展开收起不会多垫空白的测试文本。\n", 20)
+	msgs = append(msgs,
+		&state.ChatMessage{Id: seq + 1, Seq: seq, Mine: true, Done: true, CreatedAt: now.Add(-50 * time.Second), Text: longUserLines},
+		&state.ChatMessage{Id: seq + 2, Seq: seq + 1, Mine: false, Done: true, CreatedAt: now.Add(-45 * time.Second), ToolCalls: calls},
+		&state.ChatMessage{Id: seq + 3, Seq: seq + 2, Mine: false, Done: true, CreatedAt: now.Add(-30 * time.Second), Text: "对，原生 Go 轨道已就绪。"},
+		&state.ChatMessage{Id: seq + 4, Seq: seq + 3, Mine: true, Done: true, CreatedAt: now.Add(-15 * time.Second), Text: "没事，算了，不跑了"},
+		&state.ChatMessage{Id: seq + 5, Seq: seq + 4, Mine: false, Done: true, CreatedAt: now.Add(-10 * time.Second), Text: "好的，那就不跑了，以后随时喊我再查。"},
+	)
+
+	sv := &state.SessionView{Id: "sess-back-latest-no-flicker", Messages: msgs}
+	a := newWiringTestApp()
+	a.Prefs.ReduceMotion = "off"
+	a.CurrentID = sv.Id
+	a.Sessions = []session.Summary{{ID: sv.Id, Title: "no-flicker", CWD: "/tmp/demo"}}
+	a.Views[sv.Id] = sv
+
+	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
+	cp.SessionID = sv.Id
+	cp.StageW = 1000
+	a.Composer.Panes.Primary = cp
+	a.Composer.Panes.ActiveID = cp.ID
+
+	host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
+	p := theme.Compute(true, s.RGB(59, 130, 246), 0.5)
+	tt := ui.NewTester(func() {
+		theme.ApplyContextWithFont(p, "")
+		theme.Bind(ui.NewSignal(p))
+		BuildChatPaneFor(a, host, cp)
+	}, 1000, 760)
+	tt.SetLocale("zh-Hans")
+	for range 6 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	vp := a.TranscriptViewportFor(cp, sv)
+	btnLabel := locales.In("zh-Hans").ChatScrollBottomLabel()
+
+	// 1. 展开 8 行工具组（约 268px > 160px），下方真实消息被顶出视口，按钮必须正常出现（配对正向断言）。
+	hdr := findButtonContaining(t, tt, "运行")
+	tt.ClickAt(ui.Point{X: hdr.X + hdr.W/2, Y: hdr.Y + hdr.H/2})
+	for range 24 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if _, ok := tt.Find(btnLabel); !ok {
+		t.Fatalf("前置正向校验：展开 8 行工具组将真实末条顶出底边超过 160px 后应显示「回到最新」按钮")
+	}
+
+	// 2. 滚回底部后点击收起 8 行工具组：标题保持原地，逐帧严禁闪现「回到最新」按钮，且期间不误记未读。
+	vp.ListEl.ScrollToEnd()
+	for range 12 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	hdrAtBottom := findButtonContaining(t, tt, "运行")
+	tt.ClickAt(ui.Point{X: hdrAtBottom.X + hdrAtBottom.W/2, Y: hdrAtBottom.Y + hdrAtBottom.H/2})
+	if _, ok := tt.Find(btnLabel); ok {
+		t.Fatalf("贴底点击收起 8 行工具组首帧不应闪现「回到最新」按钮（slack=%.1f Y=%.1f MaxY=%.1f）",
+			vp.Slack, vp.ScrollState.Y(), vp.ScrollState.MaxY())
+	}
+	vp.RecordUnreadIfAway()
+	if vp.UnreadWhileAway != 0 {
+		t.Fatalf("贴底收起期间真实末条仍在视口内，不应误计未读：got=%d", vp.UnreadWhileAway)
+	}
+	for f := 1; f <= 24; f++ {
+		tt.Advance(8 * time.Millisecond)
+		if _, ok := tt.Find(btnLabel); ok {
+			t.Fatalf("贴底收起动画第 %d 帧不应闪现「回到最新」按钮（slack=%.1f Y=%.1f MaxY=%.1f）",
+				f, vp.Slack, vp.ScrollState.Y(), vp.ScrollState.MaxY())
+		}
+	}
+	// 等收起护航与动画彻底收敛，确认稳态 0fps。
+	for range 50 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if vp.Slack < 200 {
+		t.Fatalf("前置：贴底收起 8 行工具组静置后应保留 >200px 托底 Slack，got=%.1f", vp.Slack)
+	}
+	if tt.FrameRequested() {
+		t.Fatalf("贴底收起稳态应恢复 0fps 停钟")
+	}
+
+	// 3. 在 268px Slack 留白内向上轻滑 200px（真实末条消息仍在视口内）：严禁闪现按钮。
+	listRect := vp.ListEl.Bounds()
+	center := ui.Point{X: listRect.X + listRect.W/2, Y: listRect.Y + listRect.H/2}
+	tt.Wheel(center, 0, -200, true, 0)
+	if _, ok := tt.Find(btnLabel); ok {
+		t.Fatalf("在 Slack 留白内上滑 200px 首帧不应闪现「回到最新」按钮（slack=%.1f Y=%.1f MaxY=%.1f）",
+			vp.Slack, vp.ScrollState.Y(), vp.ScrollState.MaxY())
+	}
+	for f := 1; f <= 6; f++ {
+		tt.Advance(16 * time.Millisecond)
+		if _, ok := tt.Find(btnLabel); ok {
+			t.Fatalf("在 Slack 留白内上滑 200px 第 %d 帧不应闪现「回到最新」按钮", f)
+		}
+	}
+
+	// 4. 继续大幅上滚让真实末条消息掉出底边超过 160px：按钮必须正常出现（配对正向断言）。
+	tt.Wheel(center, 0, -360, true, 0)
+	for range 4 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if _, ok := tt.Find(btnLabel); !ok {
+		t.Fatalf("继续上滚离开真实末条消息 >160px 后应显示「回到最新」按钮（Y=%.1f MaxY=%.1f slack=%.1f）",
+			vp.ScrollState.Y(), vp.ScrollState.MaxY(), vp.Slack)
+	}
+
+	// 5. 发送新消息激活 TurnAnchor 短回复留白，静置后在空白内上滑 200px：严禁闪现按钮。
+	newUser := &state.ChatMessage{Id: 901, Seq: 901, Mine: true, Done: true, CreatedAt: now, Text: "测试置顶留白"}
+	newReply := &state.ChatMessage{Id: 902, Seq: 902, Mine: false, Done: true, CreatedAt: now.Add(time.Second), Text: "收到。"}
+	sv.Messages = append(sv.Messages, newUser)
+	a.AnchorTranscriptToSentMessageForSession(sv, newUser.Id)
+	a.Signals.Notify(kit.DomainChat)
+	for range 25 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	sv.Messages = append(sv.Messages, newReply)
+	a.Signals.Notify(kit.DomainChat)
+	for range 10 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if vp.TurnAnchor.MinHeight < 250 {
+		t.Fatalf("前置：短回复置顶锚定应保留 >250px 最小高留白，got=%.1f", vp.TurnAnchor.MinHeight)
+	}
+	tt.Wheel(center, 0, -200, true, 0)
+	if _, ok := tt.Find(btnLabel); ok {
+		t.Fatalf("在 TurnAnchor 短回复留白内上滑 200px 首帧不应闪现「回到最新」按钮（minH=%.1f Y=%.1f MaxY=%.1f）",
+			vp.TurnAnchor.MinHeight, vp.ScrollState.Y(), vp.ScrollState.MaxY())
+	}
+	for f := 1; f <= 6; f++ {
+		tt.Advance(16 * time.Millisecond)
+		if _, ok := tt.Find(btnLabel); ok {
+			t.Fatalf("在 TurnAnchor 短回复留白内上滑 200px 第 %d 帧不应闪现「回到最新」按钮", f)
+		}
+	}
+
+	// 6. 校验长用户气泡展开后贴底收起：按钮不闪现，且 Slack 仅补偿净缩减高度（不叠加折叠后仍可见的 10 行高度）。
+	vp.ResetToLatest()
+	a.Signals.Notify(kit.DomainChat)
+	for range 6 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	msgsObj := locales.In("zh-Hans")
+	if expandRect, ok := tt.Find(msgsObj.ChatExpandFull()); ok {
+		tt.ClickAt(expandRect.Center())
+		for range 6 {
+			tt.Advance(16 * time.Millisecond)
+		}
+		vp.ListEl.ScrollToEnd()
+		for range 6 {
+			tt.Advance(16 * time.Millisecond)
+		}
+		if collapseRect, ok := tt.Find(msgsObj.ChatCollapse()); ok {
+			tt.ClickAt(collapseRect.Center())
+			if _, shown := tt.Find(btnLabel); shown {
+				t.Fatalf("长用户气泡贴底收起首帧不应闪现「回到最新」按钮（slack=%.1f Y=%.1f MaxY=%.1f）",
+					vp.Slack, vp.ScrollState.Y(), vp.ScrollState.MaxY())
+			}
+			for f := 1; f <= 6; f++ {
+				tt.Advance(16 * time.Millisecond)
+				if _, shown := tt.Find(btnLabel); shown {
+					t.Fatalf("长用户气泡贴底收起第 %d 帧不应闪现「回到最新」按钮", f)
+				}
+			}
+		}
+	}
+	assertTranscriptCleanReactive(t, tt)
 }

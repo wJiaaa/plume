@@ -121,13 +121,139 @@ func (a *view) buildWelcomeWithReveal(cp *pane.ChatPane, animate bool, pal ui.Re
 	})
 }
 
+type transcriptContentEndState struct {
+	tracked        bool
+	unmountedBelow bool
+	belowPx        float32
+	slackPx        float32
+}
+
+// transcriptContentBottomTracker 直接观测最后一条真实内容行（跳过 ItemSlack、穿透 ItemAnchoredTurn 最小高外框）的同帧屏幕底边，
+// 作为「回到最新」、底部渐隐与离底未读的唯一距底事实源，避免把尾部虚拟留白误判为视口外未读内容。
+type transcriptContentBottomTracker struct {
+	rows     map[string]ui.Element
+	slackEl  ui.Element
+	stateSig *ui.Signal[transcriptContentEndState]
+}
+
+func newTranscriptContentBottomTracker() *transcriptContentBottomTracker {
+	return &transcriptContentBottomTracker{
+		rows:     make(map[string]ui.Element),
+		stateSig: ui.NewSignal(transcriptContentEndState{}),
+	}
+}
+
+func (t *transcriptContentBottomTracker) trackRow(key string, el ui.Element) {
+	t.rows[key] = el
+	ui.OnCleanup(func() {
+		if t.rows[key] == el {
+			delete(t.rows, key)
+		}
+	})
+}
+
+func (t *transcriptContentBottomTracker) trackSlack(el ui.Element) {
+	t.slackEl = el
+	ui.OnCleanup(func() {
+		if t.slackEl == el {
+			t.slackEl = ui.Element{}
+		}
+	})
+}
+
+func lastRealTranscriptItemIndex(items []state.TranscriptItem) int {
+	for i := len(items) - 1; i >= 0; i-- {
+		if items[i].Kind != state.ItemSlack {
+			return i
+		}
+	}
+	return -1
+}
+
+func (t *transcriptContentBottomTracker) bind(
+	vp *state.TranscriptViewport,
+	listEl *ui.ListElement[state.TranscriptItem, string],
+	scrollSt *ui.ScrollState,
+	snapMemo *ui.Memo[transcriptSnap],
+	listItemsMemo *ui.Memo[[]state.TranscriptItem],
+	readBottomPad func() float32,
+) func() float32 {
+	ui.AfterFrame(func() {
+		slackPx := t.stateSig.Peek().slackPx
+		if t.slackEl.Valid() {
+			slackPx = t.slackEl.Bounds().H
+		} else if ui.Untrack(snapMemo.Get).slack <= 0.5 {
+			slackPx = 0
+		}
+		if !listEl.Valid() {
+			kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{slackPx: slackPx})
+			return
+		}
+		listRect := listEl.Bounds()
+		if listRect.H <= 0.5 {
+			kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{slackPx: slackPx})
+			return
+		}
+		items := ui.Untrack(listItemsMemo.Get)
+		lastRealIdx := lastRealTranscriptItemIndex(items)
+		if lastRealIdx < 0 {
+			kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{slackPx: slackPx})
+			return
+		}
+		if el, ok := t.rows[items[lastRealIdx].Key]; ok && el.Valid() {
+			if r := el.Bounds(); r.W > 0 || r.H > 0 {
+				viewBottom := listRect.Y + listRect.H - ui.Untrack(readBottomPad)
+				below := r.Y + r.H - viewBottom
+				if below < 0.5 {
+					below = 0
+				}
+				kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{
+					tracked: true,
+					belowPx: below,
+					slackPx: slackPx,
+				})
+				return
+			}
+		}
+		_, lastVis := listEl.Visible()
+		kit.SetSignalIfChanged(t.stateSig, transcriptContentEndState{
+			unmountedBelow: lastVis <= lastRealIdx,
+			slackPx:        slackPx,
+		})
+	})
+	belowMemo := ui.NewMemo(func() float32 {
+		st := t.stateSig.Get()
+		if st.tracked {
+			return st.belowPx
+		}
+		if st.unmountedBelow {
+			return max(0, scrollSt.MaxY()-scrollSt.Y()-st.slackPx)
+		}
+		return 0
+	})
+	// ui.Watch 挂载期会以初始 0 值同步回调一次；跳过首帧清零避免覆盖切回旧滚动位置时保留的未读红点。
+	first := true
+	ui.Watch(belowMemo.Get, func(v, _ float32) {
+		isFirst := first
+		first = false
+		if vp != nil {
+			vp.ContentBelowView = v
+			if !isFirst && !ui.Untrack(snapMemo.Get).hasLater && (ui.Untrack(listEl.AtEnd) || v <= 8) {
+				vp.UnreadWhileAway = 0
+			}
+		}
+	})
+	return belowMemo.Get
+}
+
 // buildTranscriptEdgeFades 用 GPU 渐变代替整层遮罩；输入框下方补实底避免消息从圆角底缝漏出，
-// 且仅在滚离底部（away）时开启底部渐隐，避免停留在底端时腰斩状态行与工具胶囊。
+// 且仅在真实内容掉出底边时开启底部渐隐，避免停留在底端或托底留白期腰斩状态行与工具胶囊。
 func buildTranscriptEdgeFades(
 	keyPrefix string,
 	vp *state.TranscriptViewport,
 	list *ui.ListElement[state.TranscriptItem, string],
 	scroll *ui.ScrollState,
+	readContentBelow func() float32,
 	floating bool,
 	dock *ui.Signal[float32],
 ) {
@@ -152,7 +278,7 @@ func buildTranscriptEdgeFades(
 
 	type bottomEdge struct{ fade, solid float32 }
 	bottom := ui.NewMemo(func() bottomEdge {
-		distance := max(0, scroll.MaxY()-scroll.Y())
+		distance := max(0, readContentBelow())
 		suppressAway := vp != nil && (vp.TurnAnchor.Gliding || vp.TurnAnchor.PendingScroll)
 		away := !list.AtEnd() && distance > 1 && !suppressAway
 		var edge bottomEdge

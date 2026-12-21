@@ -403,7 +403,7 @@ func (a *view) buildBackToLatestButton(
 	cp *pane.ChatPane,
 	vp *state.TranscriptViewport,
 	listEl *ui.ListElement[state.TranscriptItem, string],
-	scrollSt *ui.ScrollState,
+	readContentBelow func() float32,
 	readSnap func() transcriptSnap,
 	bumpWindow func(),
 	readRed func() bool,
@@ -424,7 +424,7 @@ func (a *view) buildBackToLatestButton(
 		if readSnap().hasLater {
 			return true
 		}
-		return !listEl.AtEnd() && scrollSt.MaxY()-scrollSt.Y() > backToLatestThreshold &&
+		return !listEl.AtEnd() && readContentBelow() > backToLatestThreshold &&
 			!vp.Returning && !vp.TurnAnchor.PendingScroll && !vp.TurnAnchor.Gliding
 	}
 	ui.Row().Key(paneScopedKey(cp, "scroll-bottom-wrap")).Style(

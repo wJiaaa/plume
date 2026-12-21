@@ -414,7 +414,7 @@ func (a *view) buildUserBubbleBodyFor(
 				OnClick: func() {
 					shrinking := float32(0)
 					if m.BubbleExpanded {
-						shrinking = bodyBox.Bounds().H
+						shrinking = max(0, bodyBox.Bounds().H-foldH)
 					}
 					a.app.HoldTranscriptFor(cp, view, c.Now(), shrinking)
 					m.BubbleExpanded = !m.BubbleExpanded
