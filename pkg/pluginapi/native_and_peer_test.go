@@ -92,11 +92,24 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 			Presentation: PresentationTSX,
 			Entry:        "ui/Settings.tsx",
 		},
+		{
+			Kind:         UISlotModal,
+			ID:           "tsx-modal",
+			Title:        "TSX Modal",
+			Presentation: PresentationTSX,
+			Entry:        "ui/StudioModal.tsx",
+		},
+		{
+			Kind:  UISlotModal,
+			ID:    "decl-modal",
+			Title: "Declarative Modal",
+		},
 	})
 	m.UIAssets = []AssetDigest{
 		{Path: "ui/panel.html", SHA256: strings.Repeat("b", 64)},
 		{Path: "ui/Panel.tsx", SHA256: strings.Repeat("c", 64)},
 		{Path: "ui/Settings.tsx", SHA256: strings.Repeat("d", 64)},
+		{Path: "ui/StudioModal.tsx", SHA256: strings.Repeat("e", 64)},
 	}
 	m.Capabilities = []CapabilityGrant{{Name: CapSessionPeer, Reason: "peer coordination"}}
 
@@ -108,11 +121,17 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ParseManifest valid html + declarative + tsx + start_pane_item failed: %v", err)
 	}
-	if len(parsed.UISlots) != 10 {
-		t.Fatalf("expected 10 slots, got %d", len(parsed.UISlots))
+	if len(parsed.UISlots) != 12 {
+		t.Fatalf("expected 12 slots, got %d", len(parsed.UISlots))
 	}
 	if parsed.UISlots[8].Presentation != PresentationTSX || parsed.UISlots[8].Entry != "ui/Panel.tsx" {
 		t.Fatalf("unexpected parsed tsx slot: %+v", parsed.UISlots[8])
+	}
+	if parsed.UISlots[10].Kind != UISlotModal || parsed.UISlots[10].Presentation != PresentationTSX || parsed.UISlots[10].Entry != "ui/StudioModal.tsx" {
+		t.Fatalf("unexpected parsed tsx modal slot: %+v", parsed.UISlots[10])
+	}
+	if parsed.UISlots[11].Kind != UISlotModal || parsed.UISlots[11].Presentation != "" || parsed.UISlots[11].Entry != "" {
+		t.Fatalf("unexpected parsed declarative modal slot: %+v", parsed.UISlots[11])
 	}
 	if parsed.UISlots[0].Presentation != PresentationHTML || parsed.UISlots[0].Entry != "ui/panel.html" {
 		t.Fatalf("unexpected parsed html slot: %+v", parsed.UISlots[0])
@@ -164,6 +183,26 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 		{
 			name: "tsx presentation on non-mountable slot",
 			slot: UISlotDecl{Kind: UISlotStartPaneItem, ID: "s1", Presentation: PresentationTSX, Entry: "ui/Panel.tsx"},
+		},
+		{
+			name: "tsx modal without entry",
+			slot: UISlotDecl{Kind: UISlotModal, ID: "m1", Presentation: PresentationTSX},
+		},
+		{
+			name: "tsx modal with html entry",
+			slot: UISlotDecl{Kind: UISlotModal, ID: "m1", Presentation: PresentationTSX, Entry: "ui/panel.html"},
+		},
+		{
+			name: "html presentation on modal slot",
+			slot: UISlotDecl{Kind: UISlotModal, ID: "m1", Presentation: PresentationHTML, Entry: "ui/panel.html"},
+		},
+		{
+			name: "modal with implicit html entry",
+			slot: UISlotDecl{Kind: UISlotModal, ID: "m1", Entry: "ui/panel.html"},
+		},
+		{
+			name: "modal with implicit tsx entry",
+			slot: UISlotDecl{Kind: UISlotModal, ID: "m1", Entry: "ui/StudioModal.tsx"},
 		},
 		{
 			name: "html presentation with tsx entry",
@@ -422,7 +461,7 @@ func TestCapSessionPeerTypesAndManifestSchema(t *testing.T) {
 		t.Fatalf("manifest-v2.schema.json invalid strict JSON: %v", err)
 	}
 	schemaText := string(schemaBytes)
-	for _, token := range []string{`"sessions.peer"`, `"start_pane_item"`, `"presentation"`, `"html"`, `"declarative"`} {
+	for _, token := range []string{`"sessions.peer"`, `"start_pane_item"`, `"presentation"`, `"html"`, `"declarative"`, `"tsx"`} {
 		if !strings.Contains(schemaText, token) {
 			t.Fatalf("manifest-v2.schema.json missing %s", token)
 		}

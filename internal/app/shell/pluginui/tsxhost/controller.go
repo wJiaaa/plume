@@ -2,11 +2,8 @@
 package tsxhost
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -15,6 +12,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/tokens/icons"
@@ -34,14 +32,20 @@ type mountedIdentity struct {
 }
 
 type surfaceRecord struct {
-	key      surfaceCacheKey
-	spec     MountSpec
-	app      *tsx.App
-	viewFn   func()
-	darkMode *ui.Signal[bool]
-	bridge   *pluginHostBridge
-	identity atomic.Pointer[mountedIdentity]
-	closed   atomic.Bool
+	key                  surfaceCacheKey
+	spec                 MountSpec
+	app                  *tsx.App
+	viewFn               func()
+	darkMode             *ui.Signal[bool]
+	locale               *ui.Signal[string]
+	pointerCursor        *ui.Signal[bool]
+	bridge               *pluginHostBridge
+	identity             atomic.Pointer[mountedIdentity]
+	mounting             atomic.Pointer[mountFlight]
+	modalStyle           atomic.Pointer[ModalStyle]
+	lastTrustedInputNano atomic.Int64
+	renderToken          atomic.Uint64
+	closed               atomic.Bool
 }
 
 // pluginHostBridge 通过 app.BindAs("PlumeHost", ...) 暴露给外部 TSX 插件调用宿主能力与后端 ui.rpc。
@@ -53,10 +57,10 @@ type pluginHostBridge struct {
 // Info 返回当前挂载表面的只读元信息（插件 ID、槽位、语言与代际）。
 func (b *pluginHostBridge) Info() SurfaceInfo {
 	loc := "zh-Hans"
-	if b.host != nil && b.host.Locale != nil {
-		if v := strings.TrimSpace(b.host.Locale()); v != "" {
-			loc = v
-		}
+	if b.rec != nil && b.rec.locale != nil {
+		loc = normalizeLocale(b.rec.locale.Peek())
+	} else if b.host != nil && b.host.Locale != nil {
+		loc = normalizeLocale(b.host.Locale())
 	}
 	return SurfaceInfo{
 		PluginID:   b.rec.spec.PluginID,
@@ -77,102 +81,30 @@ func (b *pluginHostBridge) Notify(message, tone string) {
 	b.host.Notify(b.rec.spec.PluginID, msg, strings.TrimSpace(tone))
 }
 
-// Rpc 异步经由宿主 MountUI + InvokeUIRPC 转发至插件 Go 子进程后端并返回解码后的 JSON 值。
-func (b *pluginHostBridge) Rpc(ctx context.Context, method string, args any) (any, error) {
-	if b.rec.closed.Load() {
-		return nil, errors.New("tsx surface closed")
-	}
-	if b.host == nil || b.host.InvokeUIRPC == nil {
-		return nil, errors.New("plugin runtime rpc unavailable")
-	}
-	method = strings.TrimSpace(method)
-	if method == "" {
-		return nil, errors.New("rpc method must not be empty")
-	}
-	id, err := b.ensureMounted(ctx)
-	if err != nil {
-		if b.host.OnError != nil {
-			b.host.OnError(b.rec.spec.PluginID, err)
-		}
-		return nil, err
-	}
-	rawArgs := json.RawMessage(`{}`)
-	if args != nil {
-		encoded, merr := json.Marshal(args)
-		if merr != nil {
-			return nil, fmt.Errorf("marshal rpc args: %w", merr)
-		}
-		if len(bytes.TrimSpace(encoded)) > 0 {
-			rawArgs = encoded
-		}
-	}
-	resp, err := b.host.InvokeUIRPC(ctx, b.rec.spec.PluginID, id.instanceGen, id.mountSeq, pluginapi.UIRPCRequest{
-		SurfaceID: b.rec.spec.SurfaceID,
-		Method:    method,
-		SessionID: b.rec.spec.SessionID,
-		Args:      rawArgs,
-	})
-	if err != nil {
-		if b.host.OnError != nil {
-			b.host.OnError(b.rec.spec.PluginID, err)
-		}
-		return nil, err
-	}
-	trimmed := bytes.TrimSpace(resp.Result)
-	if len(trimmed) == 0 {
-		return map[string]any{}, nil
-	}
-	var out any
-	if uerr := json.Unmarshal(trimmed, &out); uerr != nil {
-		return string(trimmed), nil
-	}
-	return out, nil
-}
-
-func (b *pluginHostBridge) ensureMounted(ctx context.Context) (*mountedIdentity, error) {
-	if cur := b.rec.identity.Load(); cur != nil {
-		return cur, nil
-	}
-	var seq uint64 = 1
-	if b.host.AllocateMountSeq != nil {
-		seq = b.host.AllocateMountSeq()
-	}
-	instGen := b.rec.spec.Generation
-	if b.host.MountUI != nil {
-		_, gen, err := b.host.MountUI(ctx, b.rec.spec.PluginID, pluginapi.UIMountRequest{
-			SurfaceID: b.rec.spec.SurfaceID,
-			SlotID:    b.rec.spec.SlotID,
-			Kind:      b.rec.spec.SlotKind,
-			SessionID: b.rec.spec.SessionID,
-			Context:   b.rec.spec.InitialContext,
-			MountSeq:  seq,
-		})
-		if err != nil {
-			return nil, err
-		}
-		if strings.TrimSpace(gen) != "" {
-			instGen = strings.TrimSpace(gen)
-		}
-	}
-	next := &mountedIdentity{instanceGen: instGen, mountSeq: seq}
-	if b.rec.identity.CompareAndSwap(nil, next) {
-		return next, nil
-	}
-	return b.rec.identity.Load(), nil
-}
-
-// Controller 仅在主 UI 线程读写，零互斥锁管理所有外部 TSX 视图表面的挂载缓存与清理。
+// Controller 仅在主 UI 线程读写，零互斥锁管理所有外部 TSX 视图表面的挂载缓存与清理；
+// liveSurfaces 以写时复制不可变快照暴露给后台事件推送与代际重置路径安全只读访问。
 type Controller struct {
-	host     Host
-	surfaces map[string]*surfaceRecord
+	host         Host
+	surfaces     map[string]*surfaceRecord
+	liveSurfaces atomic.Pointer[map[string]*surfaceRecord]
 }
 
 // New 构造主线程独占的 TSX 视图宿主控制器。
 func New(host Host) *Controller {
-	return &Controller{
+	ctrl := &Controller{
 		host:     host,
 		surfaces: make(map[string]*surfaceRecord),
 	}
+	ctrl.publishLiveSnapshot()
+	return ctrl
+}
+
+func (c *Controller) publishLiveSnapshot() {
+	snap := make(map[string]*surfaceRecord, len(c.surfaces))
+	for k, v := range c.surfaces {
+		snap[k] = v
+	}
+	c.liveSurfaces.Store(&snap)
 }
 
 // Render 挂载并渲染单个外部插件的 presentation="tsx" 视图；来源受限或资产缺失时安全降级为空态反馈。
@@ -193,7 +125,7 @@ func (c *Controller) Render(spec MountSpec, fillHeight bool) {
 		return
 	}
 
-	// 将当前窗口 Plume 主题明暗态同步至 TSX 共享 darkMode 信号，确保 Canvas 等自绘部件零重建跟随换肤。
+	// 将当前窗口 Plume 主题明暗态与活跃语言同步至 TSX 共享信号，确保自绘部件与文案零重建跟随换肤/切换语言。
 	r := theme.Reader()
 	ui.Watch(func() bool {
 		return r.Get().DarkMix >= 0.5
@@ -202,18 +134,63 @@ func (c *Controller) Render(spec MountSpec, fillHeight bool) {
 			rec.darkMode.Set(nextDark)
 		}
 	})
+	if c.host.Locale != nil {
+		ui.Watch(c.host.Locale, func(nextLoc, _ string) {
+			norm := normalizeLocale(nextLoc)
+			if rec.locale.Peek() != norm {
+				rec.locale.Set(norm)
+			}
+		})
+	}
+	ctrlCursor := theme.ControlCursor()
+	ui.Watch(func() bool {
+		return ctrlCursor() == s.CursorPointer
+	}, func(nextPtr, _ bool) {
+		if rec.pointerCursor.Peek() != nextPtr {
+			rec.pointerCursor.Set(nextPtr)
+		}
+	})
+	if spec.UISlot == uischema.SlotPage || spec.UISlot == uischema.SlotSettings {
+		token := rec.renderToken.Add(1)
+		sid := rec.key.surfaceID
+		ui.OnCleanup(func() {
+			c.unmountSurfaceIfToken(sid, token, "view_unmounted")
+		})
+	}
 
 	containerStyle := []s.Attr{s.Width(s.Fill)}
 	if fillHeight {
 		containerStyle = append(containerStyle, s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip))
 	}
-	ui.Column().Key("ext-tsx-" + rec.key.surfaceID + "-" + rec.key.generation).Style(containerStyle...).Children(func() {
+	container := ui.Column().Key("ext-tsx-" + rec.key.surfaceID + "-" + rec.key.generation).Style(containerStyle...)
+	// 捕获阶段观测容器及子树内全部真实点击与按键事件（先于子元素 onClick 触发，不截留事件、不响应悬停），用于受信任手势窗口鉴权。
+	container.OnPressInside(func() {
+		rec.markTrustedInput()
+	})
+	container.ObserveInput(func(ev ui.InputEvent) {
+		switch ev.Kind {
+		case ui.InputPointerDown, ui.InputPointerUp, ui.InputKeyDown, ui.InputKeyUp:
+			rec.markTrustedInput()
+		}
+	})
+	container.Children(func() {
 		// 用 Untrack 隔离外层动态容器（如面板/设置页切换）对 TSX 内部挂载信号的意外订阅。
 		ui.Untrack(func() int {
 			rec.viewFn()
 			return 0
 		})
 	})
+}
+
+func (c *Controller) unmountSurfaceIfToken(surfaceID string, token uint64, reason string) {
+	if c == nil {
+		return
+	}
+	rec, ok := c.surfaces[strings.TrimSpace(surfaceID)]
+	if !ok || rec == nil || rec.renderToken.Load() != token {
+		return
+	}
+	c.UnmountSurface(surfaceID, reason)
 }
 
 // UnmountSurface 关闭并清理指定表面 ID 的 TSX 实例，并异步通知插件后端执行 UnmountUI。
@@ -227,6 +204,7 @@ func (c *Controller) UnmountSurface(surfaceID, reason string) {
 		return
 	}
 	delete(c.surfaces, sid)
+	c.publishLiveSnapshot()
 	c.closeRecord(rec, reason)
 }
 
@@ -236,11 +214,19 @@ func (c *Controller) UnmountPlugin(pluginID, reason string) {
 		return
 	}
 	pid := strings.TrimSpace(pluginID)
+	removed := make([]*surfaceRecord, 0, 2)
 	for sid, rec := range c.surfaces {
 		if rec.spec.PluginID != pid {
 			continue
 		}
 		delete(c.surfaces, sid)
+		removed = append(removed, rec)
+	}
+	if len(removed) == 0 {
+		return
+	}
+	c.publishLiveSnapshot()
+	for _, rec := range removed {
 		c.closeRecord(rec, reason)
 	}
 }
@@ -250,8 +236,13 @@ func (c *Controller) Close() {
 	if c == nil {
 		return
 	}
+	removed := make([]*surfaceRecord, 0, len(c.surfaces))
 	for sid, rec := range c.surfaces {
 		delete(c.surfaces, sid)
+		removed = append(removed, rec)
+	}
+	c.publishLiveSnapshot()
+	for _, rec := range removed {
 		c.closeRecord(rec, "host_closed")
 	}
 }
@@ -280,6 +271,7 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 			return cur, nil
 		}
 		delete(c.surfaces, key.surfaceID)
+		c.publishLiveSnapshot()
 		c.closeRecord(cur, "generation_replaced")
 	}
 
@@ -292,6 +284,15 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 		darkInitial = r.Peek().DarkMix >= 0.5
 	}
 	darkSig := ui.NewSignal(darkInitial)
+	localeInitial := "zh-Hans"
+	if c.host.Locale != nil {
+		localeInitial = normalizeLocale(ui.Untrack(c.host.Locale))
+	}
+	localeSig := ui.NewSignal(localeInitial)
+	pointerInitial := ui.Untrack(func() bool {
+		return theme.ControlCursor()() == s.CursorPointer
+	})
+	pointerSig := ui.NewSignal(pointerInitial)
 
 	app := tsx.New(tsx.Options{
 		FS:          memFS,
@@ -304,19 +305,24 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 		},
 	})
 	rec := &surfaceRecord{
-		key:      key,
-		spec:     spec,
-		app:      app,
-		darkMode: darkSig,
+		key:           key,
+		spec:          spec,
+		app:           app,
+		darkMode:      darkSig,
+		locale:        localeSig,
+		pointerCursor: pointerSig,
 	}
 	rec.bridge = &pluginHostBridge{host: &c.host, rec: rec}
 
 	app.BindAs("PlumeHost", rec.bridge)
 	tsx.BindSignal(app, "darkMode", darkSig)
-	RegisterPlumeWidgets(app)
+	tsx.BindSignal(app, "locale", localeSig)
+	tsx.BindSignal(app, "pointerCursor", pointerSig)
+	registerPlumeWidgets(app, &c.host, rec)
 	rec.viewFn = app.ViewFunc(relEntry)
 
 	c.surfaces[key.surfaceID] = rec
+	c.publishLiveSnapshot()
 	return rec, nil
 }
 

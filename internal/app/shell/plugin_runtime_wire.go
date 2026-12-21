@@ -140,6 +140,7 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 	pluginRT.SetOnInstanceStoppedCallback(func(id string, instanceGen uint64) {
 		if a.extUI != nil {
 			a.extUI.InvalidateCatalogCache()
+			a.extUI.OnPluginInstanceStopped(id, instanceGen)
 		}
 		if a.pluginUIMgr != nil {
 			a.pluginUIMgr.ClearNativeMounts(id, instanceGen, pluginRT.InstanceGen(id))
@@ -230,6 +231,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	})
 	a.extUI = extUI
 	addCleanup(func() {
+		extUI.CloseTSXHost()
 		if a.extUI == extUI {
 			a.extUI = nil
 		}
@@ -238,6 +240,23 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		return deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge)
 	})
 	appearancehost.BindPluginSurfaceMedia(&a.App, &a.appearanceHost, extUI.IsNativeSlotSurfaceAlive)
+	extUI.BindTSXMedia(pluginui.TSXMediaHooks{
+		ResolveImageRef: func(_ string, ref string) (*ui.Bitmap, bool) {
+			return appearancehost.ResolvePluginImageRef(&a.App, &a.appearanceHost, ref)
+		},
+		ImageReadyRev: func() uint64 {
+			if a.PluginSurfaces == nil {
+				return 0
+			}
+			return a.PluginSurfaces.ImageReadyRev()
+		},
+		ImportImage: func(owner, generation, surfaceID string, droppedPaths []string, deliver func(status, imageRef, fileName, errMsg string)) {
+			appearancehost.StartAsyncPluginImageImport(&a.App, owner, generation, surfaceID, droppedPaths, extUI.IsAnyPluginSurfaceAlive, deliver)
+		},
+	})
+	addCleanup(func() {
+		extUI.BindTSXMedia(pluginui.TSXMediaHooks{})
+	})
 	if a.PluginSurfaces != nil {
 		// 因为媒体导入回调捕获了本次 extUI 实例，所以登记配对复位，避免失败回滚或解绑后残留悬空闭包。
 		addCleanup(func() {

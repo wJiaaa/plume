@@ -36,6 +36,7 @@ func (h *Host) Publish(pluginID, instanceGeneration string, body pluginapi.UIPub
 	if mgr := h.pluginUIMgr(); mgr != nil {
 		nativeMatched = mgr.DispatchNativeViewEvent(pluginID, instanceGeneration, body)
 		mgr.DispatchHTMLPublishEvent(pluginID, instanceGeneration, body)
+		mgr.DispatchTSXPublishEvent(pluginID, instanceGeneration, body)
 	}
 	trimmedTopic := strings.TrimSpace(body.Event)
 	if !strings.HasPrefix(trimmedTopic, "web_surface.") || !h.HasEnabledPluginCapability(pluginID, pluginapi.CapBrowser) {

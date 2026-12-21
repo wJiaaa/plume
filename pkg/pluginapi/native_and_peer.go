@@ -46,7 +46,7 @@ func validateUISlotPresentation(s UISlotDecl) error {
 		}
 	}
 	if s.Presentation == PresentationTSX {
-		if !IsMountableViewSlot(s.Kind) {
+		if !IsMountableViewSlot(s.Kind) && s.Kind != UISlotModal {
 			return fmt.Errorf("uiSlot %q (%s) does not support tsx presentation", s.ID, s.Kind)
 		}
 		if s.Entry == "" || (!strings.HasSuffix(s.Entry, ".tsx") && !strings.HasSuffix(s.Entry, ".ts")) {
@@ -65,9 +65,13 @@ func validateUISlotPresentation(s UISlotDecl) error {
 		}
 	}
 	switch s.Kind {
-	case UISlotStartPaneItem, UISlotSidebarFooter, UISlotModal:
+	case UISlotStartPaneItem, UISlotSidebarFooter:
 		if s.Entry != "" {
 			return fmt.Errorf("uiSlot %q (%s) must not declare html entry", s.ID, s.Kind)
+		}
+	case UISlotModal:
+		if s.Entry != "" && s.Presentation != PresentationTSX {
+			return fmt.Errorf("uiSlot %q (%s) must not declare non-tsx entry", s.ID, s.Kind)
 		}
 	}
 	return nil

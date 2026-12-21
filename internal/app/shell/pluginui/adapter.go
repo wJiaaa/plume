@@ -63,6 +63,7 @@ type ExternalUIAdapter struct {
 	pendingCloseCheck map[closeCheckKey]uint64
 	nativeSlots       *nativeslots.Controller
 	tsxHost           *tsxhost.Controller
+	tsxMedia          TSXMediaHooks
 }
 
 // NewExternalUIAdapter 构造插件双层 UI 预编译槽位适配器。

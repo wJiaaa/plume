@@ -44,13 +44,16 @@ func (f FooterSlotItem) SurfaceID() string {
 
 // ModalSlotItem 描述已启用插件清单静态声明的 modal 槽位元信息。
 type ModalSlotItem struct {
-	PluginID    string
-	DisplayName string
-	Generation  string
-	SlotID      string
-	Title       string
-	Icon        string
-	Order       int
+	PluginID     string
+	Origin       string
+	DisplayName  string
+	Generation   string
+	SlotID       string
+	Title        string
+	Icon         string
+	Presentation pluginapi.UISlotPresentation
+	Entry        string
+	Order        int
 }
 
 // SurfaceID 返回该模态窗槽位对应的规范表面标识。
@@ -78,6 +81,9 @@ type Host struct {
 	PrepareOpenModal       func()
 	ReduceMotion           func() bool
 	OnStateChanged         func()
+	RenderTSXModal         func(item ModalSlotItem)
+	UnmountTSXModal        func(surfaceID, reason string)
+	TSXModalStyle          func(surfaceID string) (maxW, maxH float32, backdropStyle string, ok bool)
 }
 
 type footerMountRec struct {
@@ -89,14 +95,51 @@ type footerMountRec struct {
 }
 
 type activeModalState struct {
-	PluginID    string
-	DisplayName string
-	Generation  string
-	SlotID      string
-	SurfaceID   string
-	Title       string
-	Icon        string
-	TimedOut    bool
+	PluginID     string
+	Origin       string
+	DisplayName  string
+	Generation   string
+	SlotID       string
+	SurfaceID    string
+	Title        string
+	Icon         string
+	Presentation pluginapi.UISlotPresentation
+	Entry        string
+	TimedOut     bool
+}
+
+func (m *activeModalState) toSlotItem() ModalSlotItem {
+	return ModalSlotItem{
+		PluginID:     m.PluginID,
+		Origin:       m.Origin,
+		DisplayName:  m.DisplayName,
+		Generation:   m.Generation,
+		SlotID:       m.SlotID,
+		Title:        m.Title,
+		Icon:         m.Icon,
+		Presentation: m.Presentation,
+		Entry:        m.Entry,
+	}
+}
+
+type closingModalSnapshot struct {
+	state         *activeModalState
+	reason        string
+	contentKey    modalContentKey
+	maxW          float32
+	maxH          float32
+	translucent   bool
+	pendingTSXEnd bool
+}
+
+type modalContentKey struct {
+	surfaceID string
+	docID     string
+	gen       string
+	entry     string
+	hasDoc    bool
+	isTSX     bool
+	timedOut  bool
 }
 
 // Controller 仅在主 UI 线程读写，零互斥锁地协调底栏插件悬停浮层与两层原生模态窗的完整生命周期。
@@ -122,6 +165,9 @@ type Controller struct {
 
 	// 原生模态窗与嵌入式子弹窗状态
 	activeModal           *activeModalState
+	closingModal          *closingModalSnapshot
+	modalMounted          bool
+	lastModalContentKey   modalContentKey
 	modalTrack            theme.DialogMotionTrack
 	subDialogTrack        theme.DialogMotionTrack
 	suppressBackdropPress bool
@@ -152,9 +198,17 @@ func (c *Controller) bump() {
 	}
 }
 
-// HasModalOpen 报告当前是否有声明式插件原生模态窗处于打开态（驱动暗幕压暗、WebView 遮挡与拖放拦截）。
+// HasModalOpen 报告当前是否有声明式或 TSX 插件原生模态窗处于打开态（驱动暗幕压暗、WebView 遮挡与拖放拦截）。
 func (c *Controller) HasModalOpen() bool {
 	return c != nil && c.activeModal != nil
+}
+
+// RefreshModalStyle 通知当前活跃原生模态窗重新读取尺寸上限与暗幕透明度偏好（如 TSX 模态窗调用 setModalStyle 后刷新）。
+func (c *Controller) RefreshModalStyle() {
+	if c == nil || c.activeModal == nil {
+		return
+	}
+	c.bump()
 }
 
 // HasPopoverOpen 报告当前是否有声明式侧栏底槽悬停浮层处于打开态。
@@ -196,25 +250,43 @@ func (c *Controller) OpenModal(pluginID, slotID string) bool {
 	if c.activeModal != nil {
 		if c.activeModal.PluginID == item.PluginID && c.activeModal.SurfaceID == surfID {
 			c.activeModal.TimedOut = false
-			c.mountModalSlot(c.activeModal)
+			if c.activeModal.Presentation != pluginapi.PresentationTSX {
+				c.mountModalSlot(c.activeModal)
+			}
 			c.bump()
 			return true
 		}
 		c.closeActiveModalInternal("replaced")
 	}
+	if cm := c.closingModal; cm != nil {
+		sameLiveTSX := cm.pendingTSXEnd && cm.state != nil &&
+			cm.state.SurfaceID == surfID && cm.state.Generation == item.Generation &&
+			item.Presentation == pluginapi.PresentationTSX
+		if sameLiveTSX {
+			// 退场动画中途重新打开同一 TSX 表面：直接取消待卸载状态并无缝逆转回打开态。
+			c.closingModal = nil
+		} else {
+			c.flushClosingModal()
+		}
+	}
 	c.stopSkeletonTimer()
 	c.dismissedSubDialogKey = ""
 	c.suppressBackdropPress = false
 	c.activeModal = &activeModalState{
-		PluginID:    item.PluginID,
-		DisplayName: item.DisplayName,
-		Generation:  item.Generation,
-		SlotID:      item.SlotID,
-		SurfaceID:   surfID,
-		Title:       firstNonEmpty(item.Title, item.DisplayName, item.PluginID),
-		Icon:        item.Icon,
+		PluginID:     item.PluginID,
+		Origin:       item.Origin,
+		DisplayName:  item.DisplayName,
+		Generation:   item.Generation,
+		SlotID:       item.SlotID,
+		SurfaceID:    surfID,
+		Title:        firstNonEmpty(item.Title, item.DisplayName, item.PluginID),
+		Icon:         item.Icon,
+		Presentation: item.Presentation,
+		Entry:        item.Entry,
 	}
-	c.mountModalSlot(c.activeModal)
+	if c.activeModal.Presentation != pluginapi.PresentationTSX {
+		c.mountModalSlot(c.activeModal)
+	}
 	c.bump()
 	return true
 }
@@ -249,6 +321,9 @@ func (c *Controller) OnPluginDisabled(pluginID string) {
 	changed := false
 	if c.activeModal != nil && c.activeModal.PluginID == pid {
 		c.closeActiveModalInternal("plugin_disabled")
+		changed = true
+	} else if c.closingModal != nil && c.closingModal.state != nil && c.closingModal.state.PluginID == pid {
+		c.flushClosingModal()
 		changed = true
 	}
 	if c.popoverOpenKey != "" && c.popoverOpenItem.PluginID == pid {
@@ -288,7 +363,12 @@ func (c *Controller) ReconcileCatalog() {
 			changed = true
 		} else if cur.Generation != "" && cur.Generation != m.Generation {
 			m.Generation = cur.Generation
-			c.mountModalSlot(m)
+			m.Origin = cur.Origin
+			m.Presentation = cur.Presentation
+			m.Entry = cur.Entry
+			if m.Presentation != pluginapi.PresentationTSX {
+				c.mountModalSlot(m)
+			}
 			changed = true
 		}
 	}

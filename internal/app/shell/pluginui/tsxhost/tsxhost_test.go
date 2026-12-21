@@ -6,8 +6,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"image"
+	"image/color"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -212,5 +215,362 @@ func TestControllerRejectsCommunityOriginInUI(t *testing.T) {
 
 	if !tt.HasText(ErrOriginBlocked.Error()) {
 		t.Fatalf("expected origin blocked notice, texts=%q", tt.Texts())
+	}
+}
+
+func TestControllerPublishEventResetLocaleAndCleanup(t *testing.T) {
+	src := `
+import { Column, Text, createSignal } from "mygo/ui"
+import { PlumeHost, PlumeButton, useSignal, onEvent } from "mygo/go"
+
+export default function Settings() {
+  const [loc] = useSignal<string>("locale")
+  const [status, setStatus] = createSignal("boot")
+  const [pushed, setPushed] = createSignal("none")
+
+  onEvent("studio.updated", (payload: any) => {
+    if (payload && typeof payload.skin === "string") {
+      setPushed("skin:" + payload.skin)
+    }
+  })
+
+  const burstLoad = async () => {
+    const [a, b] = await Promise.all([
+      PlumeHost.rpc("studio.state", { call: 1 }),
+      PlumeHost.rpc("studio.state", { call: 2 }),
+    ])
+    setStatus("gen:" + String(a?.gen || "") + "+" + String(b?.gen || ""))
+  }
+
+  return (
+    <Column style={{ width: "fill", gap: 6 }}>
+      <Text>{() => "loc:" + loc()}</Text>
+      <Text>{() => status()}</Text>
+      <Text>{() => pushed()}</Text>
+      <PlumeButton text="Burst RPC" tone="primary" onClick={() => { void burstLoad() }} />
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"Settings.tsx": src})
+
+	var mountCalls, unmountCalls atomic.Int32
+	var curGen atomic.Int64
+	curGen.Store(1)
+	var seq atomic.Uint64
+	locSig := ui.NewSignal("zh-Hans")
+	showSig := ui.NewSignal(true)
+
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.plumeai.test"
+		},
+		AllocateMountSeq: func() uint64 { return seq.Add(1) },
+		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+			time.Sleep(25 * time.Millisecond)
+			mountCalls.Add(1)
+			if curGen.Load() == 1 {
+				return nil, "1", nil
+			}
+			return nil, "2", nil
+		},
+		UnmountUI: func(_ context.Context, _ string, _ string, _ pluginapi.UIUnmountBody) error {
+			unmountCalls.Add(1)
+			return nil
+		},
+		InvokeUIRPC: func(_ context.Context, _ string, instGen string, _ uint64, _ pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"gen":"` + instGen + `"}`)}, nil
+		},
+		Locale: locSig.Get,
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.plumeai.test",
+		Origin:     "local",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.plumeai.test:settings",
+		SlotID:     "settings",
+		SlotKind:   pluginapi.UISlotSettings,
+		UISlot:     uischema.SlotSettings,
+		Entry:      "ui/Settings.tsx",
+		Title:      "Test Settings",
+	}
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.ApplyContext(pal.Peek())
+		ui.Show(showSig.Get, func() {
+			ctrl.Render(spec, true)
+		})
+	}, 520, 320)
+	defer tt.Close()
+
+	if !tt.HasText("loc:zh-Hans") {
+		t.Fatalf("expected initial locale zh-Hans; texts=%q", tt.Texts())
+	}
+
+	// 并发两次初次 RPC 应合并为单次 MountUI（单飞去重）。
+	if err := tt.Click("Burst RPC"); err != nil {
+		t.Fatalf("click Burst RPC: %v", err)
+	}
+	waitText := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			tt.Frame()
+			if tt.HasText(want) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %q; texts=%q", want, tt.Texts())
+	}
+	waitText("gen:1+1")
+	if mountCalls.Load() != 1 {
+		t.Fatalf("expected single-flight mountCalls=1, got %d", mountCalls.Load())
+	}
+
+	// 错误代际/挂载序号的 ui.publish 应被拒绝，合法代际应精准送达 TSX onEvent。
+	if ctrl.DispatchPublishEvent("com.plumeai.test", "999", pluginapi.UIPublishBody{
+		SurfaceID: spec.SurfaceID,
+		Event:     "studio.updated",
+		Payload:   json.RawMessage(`{"skin":"wrong"}`),
+	}) {
+		t.Fatal("expected mismatched instanceGen publish rejected")
+	}
+	if !ctrl.DispatchPublishEvent("com.plumeai.test", "1", pluginapi.UIPublishBody{
+		SurfaceID: spec.SurfaceID,
+		Event:     "studio.updated",
+		Payload:   json.RawMessage(`{"skin":"paper-ink"}`),
+	}) {
+		t.Fatal("expected valid publish accepted")
+	}
+	waitText("skin:paper-ink")
+
+	// 切换语言应通过响应式 locale 信号原地刷新，不重挂载丢失状态。
+	locSig.Set("en")
+	tt.Frame()
+	if !tt.HasText("loc:en") || !tt.HasText("skin:paper-ink") {
+		t.Fatalf("locale switch failed or remounted surface; texts=%q", tt.Texts())
+	}
+
+	// 模拟子进程重启：ResetInstance 清空旧挂载代际后，再次 RPC 应重新 MountUI 到 gen 2。
+	curGen.Store(2)
+	ctrl.ResetInstance("com.plumeai.test", 1)
+	if err := tt.Click("Burst RPC"); err != nil {
+		t.Fatalf("click Burst RPC after reset: %v", err)
+	}
+	waitText("gen:2+2")
+	if mountCalls.Load() != 2 {
+		t.Fatalf("expected second MountUI after ResetInstance, got %d", mountCalls.Load())
+	}
+
+	// 离开设置页分支应经 OnCleanup 自动卸载表面并通知 UnmountUI。
+	showSig.Set(false)
+	tt.Frame()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) && unmountCalls.Load() == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if unmountCalls.Load() != 1 {
+		t.Fatalf("expected OnCleanup to trigger UnmountUI once, got %d", unmountCalls.Load())
+	}
+}
+
+func TestControllerGestureModalStyleAndMediaWidgets(t *testing.T) {
+	src := `
+import { Column, Row, Text, createSignal } from "mygo/ui"
+import {
+  PlumeHost,
+  PlumeButton,
+  PlumeIconButton,
+  PlumeCallout,
+  PlumeSwitch,
+  PlumeSegmented,
+  PlumeImageRef,
+  PlumeFileDrop,
+} from "mygo/go"
+
+export default function ModalView() {
+  PlumeHost.setModalStyle({ maxWidth: 720, maxHeight: 780, backdropStyle: "translucent" })
+
+  const [bgErr, setBgErr] = createSignal("")
+  const [rpcState, setRpcState] = createSignal("idle")
+  const [imgRef, setImgRef] = createSignal("")
+  const [grain, setGrain] = createSignal(false)
+  const [segA, setSegA] = createSignal(0)
+  const [segB, setSegB] = createSignal(1)
+
+  // 未经用户交互直接发起受保护写操作必须被宿主拒绝。
+  void PlumeHost.rpcWithGesture("studio.apply", { skin: "bg-attempt" }).catch((err: any) => {
+    setBgErr(String(err || "rejected"))
+  })
+
+  const applyWithClick = async () => {
+    const res = await PlumeHost.rpcWithGesture("studio.apply", { skin: "tokyo" })
+    setRpcState("applied:" + String(res?.token || ""))
+  }
+
+  return (
+    <Column style={{ width: "fill", gap: 8, padding: 8 }}>
+      <PlumeCallout tone="info" icon="sparkles" title="Studio" text={() => bgErr() ? "blocked-ok" : "waiting"} />
+      <Text>{() => rpcState()}</Text>
+      <Text>{() => "img:" + imgRef()}</Text>
+      <Row style={{ width: "fill", gap: 8, align: "center" }}>
+        <PlumeButton text="Apply Skin" icon="palette" tone="primary" onClick={() => { void applyWithClick() }} />
+        <PlumeIconButton icon="close" label="Close Studio" onClick={() => PlumeHost.closeModal()} />
+        <PlumeSwitch key="grain-sw" label="Grain" checked={grain()} onChange={(v: boolean) => setGrain(v)} />
+      </Row>
+      <Row style={{ width: "fill", gap: 8 }}>
+        <PlumeSegmented labels="On,Off" selected={segA()} onChange={(i: number) => setSegA(i)} />
+        <PlumeSegmented labels="On,Off" selected={segB()} onChange={(i: number) => setSegB(i)} />
+      </Row>
+      <Row style={{ width: "fill", gap: 8, align: "center" }}>
+        <PlumeImageRef imageRef={imgRef()} width={48} height={32} fit="cover" />
+        <PlumeFileDrop
+          uploadLabel="Pick Wallpaper"
+          dropHint="Drop image"
+          compact
+          onResult={(res: any) => {
+            if (res && res.status === "ok") {
+              setImgRef(String(res.imageRef || ""))
+            }
+          }}
+        />
+      </Row>
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"ModalView.tsx": src})
+
+	imgRev := ui.NewSignal(uint64(0))
+	rgba := image.NewRGBA(image.Rect(0, 0, 8, 8))
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			rgba.SetRGBA(x, y, color.RGBA{R: 40, G: 120, B: 220, A: 255})
+		}
+	}
+	bmp := ui.NewBitmap(rgba)
+
+	var styleChanged, modalClosed atomic.Int32
+	var seq atomic.Uint64
+
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.plumeai.skin-studio"
+		},
+		AllocateMountSeq: func() uint64 { return seq.Add(1) },
+		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+			return nil, "inst-1", nil
+		},
+		InvokeUIRPC: func(_ context.Context, _ string, _ string, _ uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+			var body map[string]any
+			if err := json.Unmarshal(req.Args, &body); err != nil {
+				return pluginapi.UIRPCResponse{}, err
+			}
+			tok, _ := body["gestureToken"].(string)
+			if tok == "" || body["surfaceId"] != req.SurfaceID {
+				t.Errorf("missing gestureToken/surfaceId in rpc args: %s", string(req.Args))
+			}
+			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"token":"` + tok + `"}`)}, nil
+		},
+		IssueGesture: func(pluginID, instanceGen, surfaceID, actionID, _ string) string {
+			if pluginID != "com.plumeai.skin-studio" || instanceGen != "inst-1" || actionID != "studio.apply" {
+				t.Errorf("unexpected gesture mint params: %s %s %s %s", pluginID, instanceGen, surfaceID, actionID)
+			}
+			return "gest-tok-42"
+		},
+		CloseModal: func(pluginID, slotID string) {
+			if pluginID == "com.plumeai.skin-studio" && slotID == "studio" {
+				modalClosed.Add(1)
+			}
+		},
+		ImportImage: func(_ string, _ string, _ string, _ []string, deliver func(FileImportResult)) {
+			imgRev.Set(imgRev.Peek() + 1)
+			deliver(FileImportResult{Status: "ok", ImageRef: "bg-opaque-01.png", FileName: "wall.png"})
+		},
+		ResolveImageRef: func(_ string, ref string) (*ui.Bitmap, bool) {
+			if ref == "bg-opaque-01.png" {
+				return bmp, true
+			}
+			return nil, false
+		},
+		ImageReadyRev: imgRev.Get,
+		OnModalStyleChanged: func(_ string) {
+			styleChanged.Add(1)
+		},
+		Locale: func() string { return "en" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.plumeai.skin-studio",
+		Origin:     "local",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.plumeai.skin-studio:studio",
+		SlotID:     "studio",
+		SlotKind:   pluginapi.UISlotModal,
+		UISlot:     uischema.SlotModal,
+		Entry:      "ui/ModalView.tsx",
+		Title:      "Skin Studio",
+	}
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.ApplyContext(pal.Peek())
+		ctrl.Render(spec, true)
+	}, 640, 480)
+	defer tt.Close()
+
+	waitText := func(want string) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			tt.Frame()
+			if tt.HasText(want) {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %q; texts=%q", want, tt.Texts())
+	}
+
+	// 后台无用户手势调用必须被阻断。
+	waitText("blocked-ok")
+
+	// ModalStyle 应成功同步到宿主控制器。
+	ms, ok := ctrl.ModalStyle(spec.SurfaceID)
+	if !ok || ms.MaxWidth != 720 || ms.MaxHeight != 780 || ms.BackdropStyle != "translucent" {
+		t.Fatalf("unexpected modal style: ok=%v style=%+v", ok, ms)
+	}
+	if styleChanged.Load() < 1 {
+		t.Fatalf("expected OnModalStyleChanged invoked, got %d", styleChanged.Load())
+	}
+
+	// 点击按钮触发受信任手势 RPC，应成功签发并注入 gestureToken。
+	if err := tt.Click("Apply Skin"); err != nil {
+		t.Fatalf("click Apply Skin: %v", err)
+	}
+	waitText("applied:gest-tok-42")
+
+	// 点击受控选图按钮，应收到不透明 ImageRef（不含路径）并驱动缩略图位图挂载。
+	if err := tt.Click("Pick Wallpaper"); err != nil {
+		t.Fatalf("click Pick Wallpaper: %v", err)
+	}
+	waitText("img:bg-opaque-01.png")
+
+	// 点击关闭图标按钮应调用宿主 CloseModal。
+	if err := tt.Click("Close Studio"); err != nil {
+		t.Fatalf("click Close Studio: %v", err)
+	}
+	if modalClosed.Load() != 1 {
+		t.Fatalf("expected CloseModal called once, got %d", modalClosed.Load())
+	}
+	if !strings.Contains(strings.Join(tt.Texts(), " "), "Studio") {
+		t.Fatalf("expected callout title Studio in texts=%q", tt.Texts())
 	}
 }

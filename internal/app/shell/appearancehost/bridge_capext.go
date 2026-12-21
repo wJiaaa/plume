@@ -100,6 +100,15 @@ func NewCapextDeps(a *state.App, h *Host) *capextappearance.Deps {
 	}
 }
 
+// ResolvePluginImageRef 零同步 IO 查询插件壁纸缩略图位图（未就绪时由后台异步解码并在完成后通知 ImageReadyRev）。
+func ResolvePluginImageRef(a *state.App, h *Host, ref string) (*ui.Bitmap, bool) {
+	if a == nil || h == nil || !background.IsValidFileName(ref) {
+		return nil, false
+	}
+	bmp, _ := ThumbnailBitmap(a, h, ref)
+	return bmp, bmp != nil
+}
+
 // BindPluginSurfaceMedia 为 pluginsurface 注入受控壁纸缩略图查询器（零同步 IO）与异步本地选图/拖放导入回调。
 // 选图过程与文件落盘校验全程在后台异步执行（不受 5s RPC 超时限制），回到主线程前先核验表面/代际仍存活，
 // 再经 SubmitFileDropResult 回传不透明 ImageRef（绝不向插件暴露任何本地绝对路径）。
@@ -112,25 +121,25 @@ func BindPluginSurfaceMedia(
 		return
 	}
 	a.PluginSurfaces.SetImageResolver(func(_ string, ref string) (*ui.Bitmap, bool) {
-		if !background.IsValidFileName(ref) {
-			return nil, false
-		}
-		bmp, _ := ThumbnailBitmap(a, h, ref)
-		return bmp, bmp != nil
+		return ResolvePluginImageRef(a, h, ref)
 	})
 	a.PluginSurfaces.SetFileImportTrigger(func(surf pluginsurface.Surface, _, _, actionID string, droppedPaths []string) {
-		startAsyncPluginFileImport(a, surf, actionID, droppedPaths, isSurfaceAlive)
+		StartAsyncPluginImageImport(a, surf.Owner, surf.Generation, surf.SurfaceID, droppedPaths, isSurfaceAlive, func(status, imageRef, fileName, errMsg string) {
+			_ = a.PluginSurfaces.SubmitFileDropResult(surf, actionID, status, imageRef, fileName, errMsg)
+		})
 	})
 }
 
-func startAsyncPluginFileImport(
+// StartAsyncPluginImageImport 在后台协程执行系统选图或拖放落盘校验，回到主线程前先核验目标插件表面/代际仍存活，
+// 仅向回调回传不透明 ImageRef 与基本文件名（绝不向任何声明式或 TSX 插件暴露本地绝对路径）。
+func StartAsyncPluginImageImport(
 	a *state.App,
-	surf pluginsurface.Surface,
-	actionID string,
+	owner, generation, surfaceID string,
 	droppedPaths []string,
 	isSurfaceAlive func(owner, generation, surfaceID string) bool,
+	deliverResult func(status, imageRef, fileName, errMsg string),
 ) {
-	if a == nil || a.PluginSurfaces == nil {
+	if a == nil || deliverResult == nil {
 		return
 	}
 	dataDir := strings.TrimSpace(a.DataDir)
@@ -144,13 +153,13 @@ func startAsyncPluginFileImport(
 	}
 	title := locales.In(locales.ActiveLocale()).BackdropDialogTitle()
 	deliver := func(status, imageRef, fileName, errMsg string) {
-		if isSurfaceAlive != nil && !isSurfaceAlive(surf.Owner, surf.Generation, surf.SurfaceID) {
+		if isSurfaceAlive != nil && !isSurfaceAlive(owner, generation, surfaceID) {
 			if imageRef != "" {
 				PruneOrphanBackdrops(a)
 			}
 			return
 		}
-		_ = a.PluginSurfaces.SubmitFileDropResult(surf, actionID, status, imageRef, fileName, errMsg)
+		deliverResult(status, imageRef, fileName, errMsg)
 	}
 	runImport := func() (status, imageRef, fileName, errMsg string) {
 		var picked string

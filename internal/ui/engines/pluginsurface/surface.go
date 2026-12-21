@@ -132,6 +132,14 @@ func (st *State) NotifyImageReady() {
 	st.imageRev.Set(st.imageRev.Peek() + 1)
 }
 
+// ImageReadyRev 返回当前宿主受控缩略图异步就绪版本号（响应式读取，供声明式与 TSX 媒体组件共同订阅）。
+func (st *State) ImageReadyRev() uint64 {
+	if st == nil || st.imageRev == nil {
+		return 0
+	}
+	return st.imageRev.Get()
+}
+
 // SetFileImportTrigger 注入异步选图/拖放导入回调（供 NodeFileDrop 由 L3 宿主安全执行选图并回传 ActionEvent）。
 func (st *State) SetFileImportTrigger(fn FileImportTrigger) {
 	if st == nil {
