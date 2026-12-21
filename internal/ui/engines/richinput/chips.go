@@ -10,6 +10,8 @@ import (
 	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/richtext"
+
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -41,12 +43,11 @@ type InlineChip struct {
 	// Token 可选：写入外部 Markdown 占位符【Token】的内部标识；为空时回退 Label。
 	Token string
 	// CopyText 可选：剪贴板外拷时的纯文本替换；为空时回退 PlaceholderFor(PlaceholderToken())。
-	CopyText  string
-	Style     ChipStyle
-	Icon      *ui.SVG
-	IconColor style.Color
-	// TextColor 可选：芯片正文与默认图标颜色；为空时按 Style 使用主题默认色。
-	TextColor style.Color
+	CopyText string
+	Style    ChipStyle
+	Icon     *ui.SVG
+	// IconColor 可选：按当前主题色板实时解析图标颜色；为空或返回零色时按 Style 回退主题默认图标色。
+	IconColor func(theme.Palette) style.Color
 	// MaxWidth 可选：单枚芯片最大宽度上限；<=0 时按 Style 采用默认值。
 	MaxWidth float32
 	// Active 为 true 时保持悬停态底色高亮（例如预览弹层正锚定在该芯片上）。
@@ -78,6 +79,7 @@ type ChipPlaceholderHit struct {
 
 type chipVisual struct {
 	chip         InlineChip
+	iconCol      style.Color
 	display      string
 	drawText     func(p *ui.Painter, x, y float32, c style.Color)
 	fontSize     float32

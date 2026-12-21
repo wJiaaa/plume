@@ -133,6 +133,9 @@ func (s *State) ensureChipAttachment(chip InlineChip, availW, fontSize, lineHeig
 		s.chipAttachments = map[string]*richtext.Attachment{}
 	}
 	vis := measureChipVisual(chip, availW, fontSize, lineHeight)
+	if vis.chip.IconColor != nil {
+		vis.iconCol = vis.chip.IconColor(s.renderPalette)
+	}
 	prev, hadPrev := s.chipVisuals[chip.ID]
 	changed := !hadPrev ||
 		prev.chip.Label != vis.chip.Label ||
@@ -140,8 +143,7 @@ func (s *State) ensureChipAttachment(chip InlineChip, availW, fontSize, lineHeig
 		prev.chip.CopyText != vis.chip.CopyText ||
 		prev.chip.Style != vis.chip.Style ||
 		prev.chip.Icon != vis.chip.Icon ||
-		prev.chip.IconColor != vis.chip.IconColor ||
-		prev.chip.TextColor != vis.chip.TextColor ||
+		prev.iconCol != vis.iconCol ||
 		prev.chip.MaxWidth != vis.chip.MaxWidth ||
 		prev.chip.Active != vis.chip.Active ||
 		prev.chip.Muted != vis.chip.Muted ||
@@ -217,11 +219,9 @@ func (s *State) paintChip(p *ui.Painter, r ui.Rect, chipID string) {
 		H: fullH + 2*vis.pillPadY,
 	}
 	hovered := s.hoveredChipID == chipID
-	textCol := vis.chip.TextColor
+	var textCol style.Color
 	if vis.chip.Style == ChipStyleQuote {
-		if textCol.A == 0 {
-			textCol = accent.MixOklab(ink, theme.Lerp(0.18, 0.08, pal.DarkMix))
-		}
+		textCol = accent.MixOklab(ink, theme.Lerp(0.18, 0.08, pal.DarkMix))
 		if hovered || vis.chip.Active {
 			bgAlpha := theme.Lerp(0.10, 0.16, pal.DarkMix)
 			if vis.chip.Active {
@@ -230,9 +230,7 @@ func (s *State) paintChip(p *ui.Painter, r ui.Rect, chipID string) {
 			p.Fill(pill, accent.Alpha(bgAlpha), radius)
 		}
 	} else {
-		if textCol.A == 0 {
-			textCol = ink
-		}
+		textCol = ink
 		alpha := theme.Lerp(0.13, 0.22, pal.DarkMix)
 		if hovered || vis.chip.Active {
 			alpha = theme.Lerp(0.22, 0.34, pal.DarkMix)
@@ -242,7 +240,10 @@ func (s *State) paintChip(p *ui.Painter, r ui.Rect, chipID string) {
 
 	x := pill.X + padX
 	if vis.chip.Icon != nil && vis.iconSize > 0 {
-		icCol := vis.chip.IconColor
+		var icCol style.Color
+		if vis.chip.IconColor != nil {
+			icCol = vis.chip.IconColor(pal)
+		}
 		if icCol.A == 0 {
 			if vis.chip.Style == ChipStyleQuote {
 				icCol = textCol

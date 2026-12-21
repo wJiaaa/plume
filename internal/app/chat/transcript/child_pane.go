@@ -110,15 +110,14 @@ func BuildSentAttachments(a *state.App, h *Host, key, sessionID string, paths []
 }
 
 func (a *view) buildSentFileChips(key, sessionID string, sent []kit.SentAttachment) {
-	cur := theme.Peek()
 	segs := make([]display.InlineChipSegment, 0, len(sent))
 	for i, file := range sent {
 		if file.IsImage {
 			continue
 		}
-		ic, icCol := kit.AttachmentIconAndColor(file.Name, file.Kind, cur)
+		ic, iconColFn := kit.AttachmentIconAndColor(file.Name, file.Kind)
 		segs = append(segs, display.InlineChipSegment{Chip: &display.InlineChipItem{
-			Key: fmt.Sprintf("%s-chip-%d", key, i), Label: file.Label, Icon: ic, IconColor: icCol,
+			Key: fmt.Sprintf("%s-chip-%d", key, i), Label: file.Label, Icon: ic, IconColor: iconColFn,
 			OnClick: func() { composer.OpenSentAttachmentTargetFor(a.app, a.host.Composer, sessionID, file, nil) },
 		}})
 	}
@@ -126,7 +125,7 @@ func (a *view) buildSentFileChips(key, sessionID string, sent []kit.SentAttachme
 		return
 	}
 	display.InlineChipParagraph(display.InlineChipParagraphSpec{
-		Key: key + "-chips", FontSize: 14, LineHeight: 24.0 / 14.0, MaxChipW: 240, TextColor: cur.Ink, Segments: segs,
+		Key: key + "-chips", FontSize: 14, LineHeight: 24.0 / 14.0, MaxChipW: 240, Segments: segs,
 	})
 }
 

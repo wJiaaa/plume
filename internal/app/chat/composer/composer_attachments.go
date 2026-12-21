@@ -77,12 +77,11 @@ func (a *view) buildInlineAttachmentChipsFor(draft *pane.ComposerDraftState, m l
 	if draft == nil || len(draft.Attachments) == 0 {
 		return nil
 	}
-	p := theme.Reader().Peek()
 	ensureAttachmentLabelsFor(draft.Attachments, m)
 	chips := make([]richinput.InlineChip, len(draft.Attachments))
 	for i, att := range draft.Attachments {
-		ic, col := kit.AttachmentIconAndColor(att.Name, att.Kind, p)
-		chips[i] = richinput.InlineChip{ID: att.Id, Label: att.Label, Icon: ic, IconColor: col, Muted: att.Bodiless}
+		ic, colFn := kit.AttachmentIconAndColor(att.Name, att.Kind)
+		chips[i] = richinput.InlineChip{ID: att.Id, Label: att.Label, Icon: ic, IconColor: colFn, Muted: att.Bodiless}
 	}
 	return chips
 }
@@ -133,7 +132,6 @@ func (a *view) attachPendingAttachmentsFor(cp *pane.ChatPane, added []state.Pend
 	for _, att := range draft.Attachments {
 		seen[resolveAttachmentKind(att)]++
 	}
-	p := theme.Compute(false, theme.AccentBlue, 0)
 	newChips := make([]richinput.InlineChip, len(added))
 	if draft.AttachmentChips.Inserted == nil {
 		draft.AttachmentChips.Inserted = map[string]bool{}
@@ -147,8 +145,8 @@ func (a *view) attachPendingAttachmentsFor(cp *pane.ChatPane, added []state.Pend
 		}
 		draft.Attachments = append(draft.Attachments, added[i])
 		draft.AttachmentChips.Inserted[added[i].Id] = true
-		ic, col := kit.AttachmentIconAndColor(added[i].Name, kind, p)
-		newChips[i] = richinput.InlineChip{ID: added[i].Id, Label: added[i].Label, Icon: ic, IconColor: col, Muted: added[i].Bodiless}
+		ic, colFn := kit.AttachmentIconAndColor(added[i].Name, kind)
+		newChips[i] = richinput.InlineChip{ID: added[i].Id, Label: added[i].Label, Icon: ic, IconColor: colFn, Muted: added[i].Bodiless}
 	}
 	_, fontSize, lineH := a.composerChipMetrics(0)
 	draft.ComposerField.InsertChipsAtCaret(newChips, 0, fontSize, lineH, &draft.Input)
@@ -183,7 +181,6 @@ func (a *view) insertClipboardMessageFor(cp *pane.ChatPane, text string, added [
 	for _, att := range draft.Attachments {
 		seen[resolveAttachmentKind(att)]++
 	}
-	p := theme.Compute(false, theme.AccentBlue, 0)
 	newChips := make([]richinput.InlineChip, len(added))
 	if draft.AttachmentChips.Inserted == nil {
 		draft.AttachmentChips.Inserted = map[string]bool{}
@@ -195,8 +192,8 @@ func (a *view) insertClipboardMessageFor(cp *pane.ChatPane, text string, added [
 		added[i].Label = kit.AttachmentDisplayName(added[i].Name, kind, seen[kind], m)
 		draft.Attachments = append(draft.Attachments, added[i])
 		draft.AttachmentChips.Inserted[added[i].Id] = true
-		ic, col := kit.AttachmentIconAndColor(added[i].Name, kind, p)
-		newChips[i] = richinput.InlineChip{ID: added[i].Id, Label: added[i].Label, Icon: ic, IconColor: col, Muted: added[i].Bodiless}
+		ic, colFn := kit.AttachmentIconAndColor(added[i].Name, kind)
+		newChips[i] = richinput.InlineChip{ID: added[i].Id, Label: added[i].Label, Icon: ic, IconColor: colFn, Muted: added[i].Bodiless}
 	}
 	rewritten := rewritePastedChipPlaceholders(text, oldLabels, newChips)
 	_, fontSize, lineH := a.composerChipMetrics(0)

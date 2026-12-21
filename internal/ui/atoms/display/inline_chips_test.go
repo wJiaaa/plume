@@ -68,14 +68,13 @@ func TestInlineChipParagraphInteractCopyAndRender(t *testing.T) {
 					FontSize:     14,
 					LineHeight:   24.0 / 14.0,
 					MaxChipW:     240,
-					TextColor:    p.Ink,
 					ReduceMotion: true,
 					Segments: []InlineChipSegment{
 						{Chip: &InlineChipItem{
 							Key:       "chip-folder",
 							Label:     "文件",
 							Icon:      icons.Folder,
-							IconColor: theme.AttachmentKindColor("folder", p),
+							IconColor: func(cur theme.Palette) s.Color { return theme.AttachmentKindColor("folder", cur) },
 							OnClick:   func() { clicked = true },
 							ContextMenu: func(menu *ui.Menu) {
 								menuOpened = true
@@ -90,7 +89,7 @@ func TestInlineChipParagraphInteractCopyAndRender(t *testing.T) {
 							Label:     "very-long-archive-name-for-truncation-verification.zip",
 							Tooltip:   "仅文件名",
 							Icon:      icons.FileArchive,
-							IconColor: theme.AttachmentKindColor("archive", p),
+							IconColor: func(cur theme.Palette) s.Color { return theme.AttachmentKindColor("archive", cur) },
 							Muted:     true,
 						}},
 					},
@@ -169,6 +168,7 @@ func TestInlineChipParagraphInteractCopyAndRender(t *testing.T) {
 func TestInlineChipBaselineMatchesSurroundingText(t *testing.T) {
 	pal := theme.Compute(true, theme.AccentBlue, 0.5)
 	tt := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(pal))
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell), s.Padding(16), s.Align(s.Start)).Children(func() {
 			ui.Column().Style(s.Padding(10, 16), s.Radius(16), s.Background(pal.BubbleUserBg)).Children(func() {
 				InlineChipParagraph(InlineChipParagraphSpec{
@@ -176,14 +176,13 @@ func TestInlineChipBaselineMatchesSurroundingText(t *testing.T) {
 					FontSize:     14,
 					LineHeight:   24.0 / 14.0,
 					MaxChipW:     240,
-					TextColor:    pal.Ink,
 					ReduceMotion: true,
 					Segments: []InlineChipSegment{
 						{Chip: &InlineChipItem{
 							Key:       "align-chip",
 							Label:     "文件",
 							Icon:      icons.Folder,
-							IconColor: theme.FolderIconColor(pal.DarkMix),
+							IconColor: func(cur theme.Palette) s.Color { return theme.FolderIconColor(cur.DarkMix) },
 						}},
 						{Text: " 看下这个目录"},
 					},
@@ -299,7 +298,7 @@ func TestInlineChipVisualCacheReusesLayoutAndRefreshesColor(t *testing.T) {
 	chip := &InlineChipItem{
 		Label:     "very-long-quarterly-archive-filename-for-cache-test.zip",
 		Icon:      icons.FileArchive,
-		IconColor: lightCol,
+		IconColor: func(theme.Palette) s.Color { return lightCol },
 		Muted:     false,
 	}
 
@@ -307,15 +306,15 @@ func TestInlineChipVisualCacheReusesLayoutAndRefreshesColor(t *testing.T) {
 	if first.layoutRef == nil || first.paintText == nil {
 		t.Fatal("首次测量应生成文本排版句柄")
 	}
-	// 切换主题色与 Muted 态但几何参数未变时，复用同一排版对象并同步最新图标色。
-	chip.IconColor = darkCol
+	// 切换主题色回调与 Muted 态但几何参数未变时，复用同一排版对象并同步最新图标色回调。
+	chip.IconColor = func(theme.Palette) s.Color { return darkCol }
 	chip.Muted = true
 	second := cache.get(chip, 180, 14, 24.0/14.0)
 	if second.layoutRef != first.layoutRef {
 		t.Fatal("参数未变时应复用已缓存的文本排版对象，避免重复调 CoreText 整形")
 	}
-	if second.iconCol != darkCol || !second.muted {
-		t.Fatalf("命中缓存后应同步最新动态颜色与 Muted 状态: got col=%+v muted=%v", second.iconCol, second.muted)
+	if second.iconColor == nil || second.iconColor(theme.Palette{}) != darkCol || !second.muted {
+		t.Fatalf("命中缓存后应同步最新动态颜色回调与 Muted 状态: got fn=%v muted=%v", second.iconColor != nil, second.muted)
 	}
 	// 稳态命中零分配。
 	if allocs := testing.AllocsPerRun(50, func() {
@@ -331,4 +330,91 @@ func TestInlineChipVisualCacheReusesLayoutAndRefreshesColor(t *testing.T) {
 	if len(cache.entries) != 1 {
 		t.Fatalf("布局参数变化后旧缓存应被清空避免膨胀，got=%d", len(cache.entries))
 	}
+}
+
+func TestInlineChipParagraphZeroRebuildThemeSwitch(t *testing.T) {
+	lightPal := theme.Compute(false, theme.AccentBlue, 0)
+	darkPal := theme.Compute(true, theme.AccentBlue, 0)
+	palSig := ui.NewSignal(lightPal)
+	var paraEl ui.Element
+
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Column().Style(
+			s.Width(s.Fill), s.Height(s.Fill),
+			s.Background(theme.ColorOf(palSig, func(cur theme.Palette) s.Color { return cur.Shell })),
+			s.Padding(12), s.Align(s.Start),
+		).Children(func() {
+			ui.Column().Style(
+				s.Padding(10, 16), s.Radius(16),
+				s.Background(theme.ColorOf(palSig, func(cur theme.Palette) s.Color { return cur.BubbleUserBg })),
+			).Children(func() {
+				el, _ := InlineChipParagraph(InlineChipParagraphSpec{
+					Key:          "zero-rebuild-p",
+					FontSize:     14,
+					LineHeight:   24.0 / 14.0,
+					MaxChipW:     240,
+					ReduceMotion: true,
+					Segments: []InlineChipSegment{
+						{Chip: &InlineChipItem{
+							Key:       "zero-rebuild-chip",
+							Label:     "main.go",
+							Icon:      icons.FileCode,
+							IconColor: func(cur theme.Palette) s.Color { return theme.FileExtColor(".go", cur) },
+						}},
+						{Text: " 看下这个文件"},
+					},
+				})
+				paraEl = el
+			})
+		})
+	}, 360, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	chipRect, ok := tt.Find("main.go")
+	if !ok {
+		t.Fatalf("未找到内联文件芯片，texts=%q", tt.Texts())
+	}
+	paraRect := ui.Untrack(paraEl.Bounds)
+
+	countPixels := func(img *image.RGBA, x0, y0, x1, y1 int, match func(r, g, b uint8) bool) int {
+		b := img.Bounds()
+		x0, y0 = max(b.Min.X, x0), max(b.Min.Y, y0)
+		x1, y1 = min(b.Max.X, x1), min(b.Max.Y, y1)
+		n := 0
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				c := img.RGBAAt(x, y)
+				if match(c.R, c.G, c.B) {
+					n++
+				}
+			}
+		}
+		return n
+	}
+	isDarkGoIcon := func(r, g, b uint8) bool {
+		// 深色模式下 .go 图标色为 #5ec4d6（G/B 显著高于浅色 #1c7d8e）。
+		return g >= 150 && b >= 165 && int(b)-int(r) >= 40
+	}
+	isBrightNeutral := func(r, g, b uint8) bool {
+		return r >= 160 && g >= 160 && b >= 160 && absInt(int(r)-int(g)) <= 12 && absInt(int(g)-int(b)) <= 12
+	}
+
+	// 零重建切至深色模式：芯片图标色、芯片文字与正文必须全部切到深色色板。
+	palSig.Set(darkPal)
+	tt.SetDark(true)
+	tt.Frame()
+	img := tt.Image()
+
+	if px := countPixels(img, int(chipRect.X), int(chipRect.Y), int(chipRect.X+26), int(chipRect.Y+chipRect.H), isDarkGoIcon); px < 10 {
+		t.Fatalf("零重建切深色后芯片图标未切至深色青蓝：px=%d chipRect=%+v", px, chipRect)
+	}
+	if px := countPixels(img, int(chipRect.X+22), int(chipRect.Y), int(chipRect.X+chipRect.W), int(chipRect.Y+chipRect.H), isBrightNeutral); px < 15 {
+		t.Fatalf("零重建切深色后芯片文字未切至亮色：px=%d chipRect=%+v", px, chipRect)
+	}
+	if px := countPixels(img, int(chipRect.X+chipRect.W+4), int(paraRect.Y), int(paraRect.X+paraRect.W), int(paraRect.Y+paraRect.H), isBrightNeutral); px < 25 {
+		t.Fatalf("零重建切深色后段落正文未切至亮色：px=%d paraRect=%+v chipRect=%+v", px, paraRect, chipRect)
+	}
+	assertCleanReactive(t, tt)
 }

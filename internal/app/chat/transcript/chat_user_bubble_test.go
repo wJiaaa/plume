@@ -130,3 +130,111 @@ func TestUserBubbleHoverHitExcludesLeftBlankArea(t *testing.T) {
 	}
 	assertCleanReactive(t, tt)
 }
+
+func TestUserBubbleInlineChipsFollowZeroRebuildThemeSwitch(t *testing.T) {
+	app := newWiringTestApp()
+	app.Prefs.ReduceMotion = "on"
+	cp := app.Composer.Panes.Primary
+	cp.SessionID = "bubble-theme"
+	msg := &state.ChatMessage{
+		Id: 9, Seq: 1, Mine: true, Done: true,
+		Text:   "【图片 1】这个指示器的点赞和拉踩删掉吧",
+		Images: []llm.Content{{Type: "image", Name: "shot.png"}},
+	}
+	sv := &state.SessionView{Id: cp.SessionID, Messages: []*state.ChatMessage{msg}}
+	app.Views[sv.Id] = sv
+
+	lightPal := theme.Compute(false, theme.AccentBlue, 0)
+	darkPal := theme.Compute(true, theme.AccentBlue, 0)
+	palSig := ui.NewSignal(lightPal)
+	chips := map[ui.Element]map[int]string{}
+
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Column().Style(
+			s.Width(s.Fill), s.Height(s.Fill),
+			s.Background(theme.ColorOf(palSig, func(cur theme.Palette) s.Color { return cur.Shell })),
+		).Children(func() {
+			newView(app, &Host{}).buildUserBubbleFor(sv, cp, msg,
+				func() bool { return true }, func() bool { return false }, true, nil, nil,
+				func() float32 { return 560 }, chips, nil)
+		})
+	}, 640, 260)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	if len(chips) != 1 {
+		t.Fatalf("首次挂载应注册 1 个内联芯片段落，got=%d", len(chips))
+	}
+	var initPara ui.Element
+	for el := range chips {
+		initPara = el
+	}
+	chipRect, ok := tt.Find("图片 1")
+	if !ok || chipRect.W <= 0 || chipRect.H <= 0 {
+		t.Fatalf("未找到内联图片芯片，texts=%q", tt.Texts())
+	}
+	paraRect := ui.Untrack(initPara.Bounds)
+	if paraRect.W <= chipRect.W+20 {
+		t.Fatalf("芯片段落宽度异常：para=%+v chip=%+v", paraRect, chipRect)
+	}
+
+	// 不重建气泡，直接经响应式主题信号从浅色切至深色，验证芯片文字与正文均切换为亮色前景。
+	palSig.Set(darkPal)
+	tt.SetDark(true)
+	tt.Frame()
+
+	if _, reused := chips[initPara]; !reused {
+		t.Fatal("切换明暗主题不应重建用户消息气泡段落")
+	}
+
+	img := tt.Image()
+	b := img.Bounds()
+	countBrightGray := func(x0, y0, x1, y1 int) int {
+		x0, y0 = max(b.Min.X, x0), max(b.Min.Y, y0)
+		x1, y1 = min(b.Max.X, x1), min(b.Max.Y, y1)
+		n := 0
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				px := img.RGBAAt(x, y)
+				if px.R >= 160 && px.G >= 160 && px.B >= 160 &&
+					absDiffInt(int(px.R), int(px.G)) <= 12 &&
+					absDiffInt(int(px.G), int(px.B)) <= 12 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+
+	// 芯片右侧区域为「图片 1」标签文字（跳过左侧约 22px 图标与内边距）。
+	chipLabelBright := countBrightGray(
+		int(math.Floor(float64(chipRect.X+22))),
+		int(math.Floor(float64(chipRect.Y))),
+		int(math.Ceil(float64(chipRect.X+chipRect.W))),
+		int(math.Ceil(float64(chipRect.Y+chipRect.H))),
+	)
+	if chipLabelBright < 15 {
+		t.Fatalf("切至深色模式后芯片文字未切为亮色：brightPx=%d chipRect=%+v", chipLabelBright, chipRect)
+	}
+
+	// 芯片右方同段区域为用户消息正文。
+	bodyBright := countBrightGray(
+		int(math.Ceil(float64(chipRect.X+chipRect.W+4))),
+		int(math.Floor(float64(paraRect.Y))),
+		int(math.Ceil(float64(paraRect.X+paraRect.W))),
+		int(math.Ceil(float64(paraRect.Y+paraRect.H))),
+	)
+	if bodyBright < 40 {
+		t.Fatalf("切至深色模式后气泡正文未切为亮色：brightPx=%d paraRect=%+v chipRect=%+v", bodyBright, paraRect, chipRect)
+	}
+	assertCleanReactive(t, tt)
+}
+
+func absDiffInt(a, b int) int {
+	if a > b {
+		return a - b
+	}
+	return b - a
+}

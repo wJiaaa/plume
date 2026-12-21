@@ -348,7 +348,7 @@ func (a *view) buildUserBubbleBodyFor(
 						continue
 					}
 					file := *seg.File
-					ic, icCol := kit.AttachmentIconAndColor(file.Name, file.Kind, curP)
+					ic, iconColFn := kit.AttachmentIconAndColor(file.Name, file.Kind)
 					tip := ""
 					if file.Bodiless {
 						tip = msgs.ChatAttachmentFilenameOnly()
@@ -370,7 +370,7 @@ func (a *view) buildUserBubbleBodyFor(
 					chipSegs = append(chipSegs, display.InlineChipSegment{
 						Chip: &display.InlineChipItem{
 							Key: paneScopedKey(cp, fmt.Sprintf("ubchip-%d-%d", m.Id, segIdx)), Label: file.Label,
-							Tooltip: tip, Icon: ic, IconColor: icCol, Muted: file.Bodiless,
+							Tooltip: tip, Icon: ic, IconColor: iconColFn, Muted: file.Bodiless,
 							OnClick: func() { composer.OpenSentAttachmentTargetFor(a.app, a.host.Composer, sid, file, previewFn) },
 							OnContextMenu: func(pt ui.Point) {
 								if attCtxMenu != nil {
@@ -382,7 +382,7 @@ func (a *view) buildUserBubbleBodyFor(
 				}
 				paraEl, copyMap := display.InlineChipParagraph(display.InlineChipParagraphSpec{
 					Key: paneScopedKey(cp, fmt.Sprintf("ubchips-%d", m.Id)), FontSize: bodySize, LineHeight: 24.0 / 14.0,
-					MaxChipW: min(float32(240), max(float32(96), innerTextW-8)), TextColor: curP.Ink, ReduceMotion: ui.Untrack(readRed), Segments: chipSegs,
+					MaxChipW: min(float32(240), max(float32(96), innerTextW-8)), ReduceMotion: ui.Untrack(readRed), Segments: chipSegs,
 				})
 				if len(copyMap) > 0 && chipCopyMap != nil {
 					chipCopyMap[paraEl] = copyMap
