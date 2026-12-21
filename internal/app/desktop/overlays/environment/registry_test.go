@@ -247,9 +247,12 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 		t.Fatalf("点击带端口的运行中脚本应经 URLOpener 打开 URL，got=%q", openedURL)
 	}
 
-	// 4. 全部注册分节均隐藏时，必须仍保留「选择显示的内容」恢复管理入口。
+	// 4. 默认注册表不含「已用技能」分节，且全部注册分节均隐藏时，必须仍保留「选择显示的内容」恢复管理入口。
 	nextPrefs := prefsSig.Peek()
 	for _, prov := range reg.Providers() {
+		if prov.ID() == "skills" {
+			t.Fatal("默认环境卡片注册表不应再包含已移除的 skills 分节")
+		}
 		nextPrefs = nextPrefs.ToggleHidden(prov.ID())
 	}
 	prefsSig.Set(nextPrefs)

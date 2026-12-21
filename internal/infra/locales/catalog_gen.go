@@ -40945,18 +40945,6 @@ func (msgs Messages) EnvRegSectionWakeups() string {
 	return Catalog.Format(msgs.locale, "envRegSectionWakeups", nil)
 }
 
-// EnvRegSectionSkills says "已用技能"
-// in the language the app shows.
-func EnvRegSectionSkills() string {
-	return Catalog.Say("envRegSectionSkills", nil)
-}
-
-// EnvRegSectionSkills says "已用技能"
-// in the language of msgs.
-func (msgs Messages) EnvRegSectionSkills() string {
-	return Catalog.Format(msgs.locale, "envRegSectionSkills", nil)
-}
-
 // EnvRegSectionCompactions says "压缩记录"
 // in the language the app shows.
 func EnvRegSectionCompactions() string {

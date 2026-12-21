@@ -1,5 +1,5 @@
 // provider_context.go 实现概览/环境卡片实时会话上下文分节：
-// 子代理（subagents）、侧边提问（sideQuestions，带右侧「打开」交互标签）与已用技能（skills）。
+// 子代理（subagents）与侧边提问（sideQuestions，带右侧「打开」交互标签）。
 package registry
 
 import (
@@ -158,64 +158,6 @@ func (sideQuestionsProvider) Build(ctx ProviderContext) environment.SectionSnaps
 					running:     it.Running,
 					tooltip:     title,
 					onClick:     onClick,
-				})
-			}
-		})
-	}
-	return snap
-}
-
-type skillsProvider struct{}
-
-// NewSkillsProvider 返回概览卡片「已用技能」分节提供器（PlaceOutput, Order 95）。
-func NewSkillsProvider() SectionProvider { return skillsProvider{} }
-
-func (skillsProvider) ID() environment.SectionID { return SectionSkills }
-func (skillsProvider) Place() environment.Place  { return environment.PlaceOutput }
-func (skillsProvider) Order() int                { return 95 }
-func (skillsProvider) Title(ctx ProviderContext) string {
-	return ctx.Messages.EnvRegSectionSkills()
-}
-func (skillsProvider) Attention(ProviderContext) string { return "" }
-
-func (skillsProvider) Build(ctx ProviderContext) environment.SectionSnapshot {
-	snap := environment.SectionSnapshot{
-		ID:        SectionSkills,
-		Place:     environment.PlaceOutput,
-		Order:     95,
-		Label:     ctx.Messages.EnvRegSectionSkills(),
-		ShowCount: true,
-		ItemCount: len(ctx.Skills),
-	}
-	if len(ctx.Skills) == 0 {
-		return snap
-	}
-	snap.Label = untrackedSay(locales.EnvRegSectionSkills)
-	snap.HasContent = true
-	items := ctx.Skills
-	snap.Render = func() {
-		ui.Column().Key("env-skills-list").Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-			for idx, raw := range items {
-				sk := raw
-				name := strings.TrimSpace(sk.Name)
-				if name == "" {
-					continue
-				}
-				var onClick func()
-				if fp := strings.TrimSpace(sk.FilePath); fp != "" && ctx.OnOpenSkillFile != nil {
-					target := fp
-					onClick = func() { ctx.OnOpenSkillFile(target) }
-				}
-				tip := strings.TrimSpace(sk.DisplayPath)
-				if tip == "" {
-					tip = name
-				}
-				renderContextItemRow(contextItemRowSpec{
-					key:     "env-skill-" + strconv.Itoa(idx),
-					icon:    icons.FileText,
-					title:   name,
-					tooltip: tip,
-					onClick: onClick,
 				})
 			}
 		})

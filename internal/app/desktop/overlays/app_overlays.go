@@ -455,7 +455,7 @@ func (a *view) watchEnvBandVCSSig(c *ui.Context, win *state.WindowScope, cwd str
 	return mixGitStatusSig(h, a.resolvedGitStatusForCWD(cwd))
 }
 
-// watchEnvBandBodySig 仅聚合影响动态业务区的会话事实（子代理、侧边提问、后台任务、定时唤醒、引用、技能、计划与插件节），
+// watchEnvBandBodySig 仅聚合影响动态业务区的会话事实（子代理、侧边提问、后台任务、定时唤醒、引用、计划与插件节），
 // 绝不使用裸 len(sv.Messages)，避免普通对话流式输出时反复整区重建。
 func (a *view) watchEnvBandBodySig(c *ui.Context, win *state.WindowScope, sid string, sv *state.SessionView, envState *envview.State, envRt *envview.RuntimeState) uint64 {
 	for _, d := range []kit.UIDomain{kit.DomainChat, kit.DomainSettings, kit.DomainSidebar, kit.DomainPlugins, kit.DomainOverlays} {
@@ -502,9 +502,6 @@ func (a *view) watchEnvBandBodySig(c *ui.Context, win *state.WindowScope, sid st
 				for _, img := range msg.Images {
 					h = kit.FnvMixString(kit.FnvMixString(h, img.Path), img.Name)
 				}
-				for _, sk := range extractEnvDollarSkills(msg.Text) {
-					h = kit.FnvMixString(h, sk)
-				}
 			}
 			for _, img := range msg.ToolImages {
 				h = kit.FnvMixString(kit.FnvMixString(h, img.Path), img.Name)
@@ -515,10 +512,6 @@ func (a *view) watchEnvBandBodySig(c *ui.Context, win *state.WindowScope, sid st
 				}
 				if tc.Name == "submit_plan" && !tc.IsError && len(tc.Details) > 0 {
 					h = kit.FnvMixUint64(kit.FnvMixString(h, tc.Id), uint64(len(tc.Details)))
-				}
-				low := strings.ToLower(strings.TrimSpace(tc.Name))
-				if low == "skill" || low == "load_skill" || low == "use_skill" || strings.Contains(string(tc.Input), "SKILL.md") {
-					h = kit.FnvMixUint64(kit.FnvMixString(h, tc.Id), uint64(len(tc.Input)))
 				}
 			}
 		}

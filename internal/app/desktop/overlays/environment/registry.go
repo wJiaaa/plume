@@ -52,13 +52,6 @@ type SideQuestionItem struct {
 	Running   bool
 }
 
-// SkillItem 描述当前会话实际加载或调用过的单条技能摘要。
-type SkillItem struct {
-	Name        string
-	FilePath    string
-	DisplayPath string // 相对工作区或短路径，供 Tooltip 安全展示绝不裸露长临时路径
-}
-
 // ProviderContext 汇聚当前会话环境卡片渲染与 attention 计算所需的全部只读快照与宿主回调。
 type ProviderContext struct {
 	Messages locales.Messages
@@ -78,14 +71,12 @@ type ProviderContext struct {
 	PluginEntries      []PluginMenuEntry
 	OnOpenPluginMarket func()
 
-	// 实时会话上下文（子代理 / 侧边提问 / 已用技能）
+	// 实时会话上下文（子代理 / 侧边提问）
 	Subagents          []SubagentItem
 	OnOpenSubagent     func(sessionID, taskID string)
 	OnOpenAllSubagents func()
 	SideQuestions      []SideQuestionItem
 	OnOpenSideQuestion func(parentID, sideID string)
-	Skills             []SkillItem
-	OnOpenSkillFile    func(path string)
 
 	// 项目脚本（scripts 分节）
 	ProjectID         string
@@ -157,7 +148,6 @@ func NewDefaultRegistry() *Registry {
 	r.Register(NewSideQuestionsProvider())
 	r.Register(NewJobsProvider())
 	r.Register(NewWakeupsProvider())
-	r.Register(NewSkillsProvider())
 	r.Register(NewCompactionsProvider())
 	return r
 }
