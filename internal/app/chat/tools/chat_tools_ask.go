@@ -412,27 +412,27 @@ func (a *view) buildAskCustomRow(cp *state.ChatPane, reqID string, optCount int,
 					})
 				},
 			})
-			ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(22), s.Align(s.Center)).Children(func() {
-				inp := ui.TextInputBase(st.customText).Placeholder(func() string { return readMsgs().AskUserCustomPlaceholder() }).OnTextKey(func(k ui.TextKey) bool {
-					if k.Key == ui.KeyEnter && k.Mods == 0 {
-						st.customText.Set(k.Text())
-						submitAnswer()
-						return true
-					}
-					if k.Key == ui.KeyEscape && k.Mods == 0 {
-						st.focusTarget.Set("")
-						return true
-					}
-					return false
-				})
-				inp.Key(paneScopedKey(cp, "ask-custom-in-"+reqID)).Style(s.Width(s.Fill), s.FontSize(theme.FontControl),
-					theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.TextColor(cur.Ink), s.PlaceholderColor(cur.InkFaint)) }),
-				).Ref(&st.customInput).FocusBind(st.focusTarget, "custom").ContextMenu(theme.EditContextMenu).OnFocus(func(focused bool) {
-					st.customFocused.Set(focused)
-					if focused && !st.customOn.Peek() {
-						st.selectCustom(isMulti, false)
-					}
-				})
+			// 因为 TextInputBase 仅在自身高度大于单行行高时自动垂直居中文本与光标，所以直接作为外层 Row 子项承载 22px 高度，避免纵向 ui.Box 顶对齐造成偏移。
+			inp := ui.TextInputBase(st.customText).Placeholder(func() string { return readMsgs().AskUserCustomPlaceholder() }).OnTextKey(func(k ui.TextKey) bool {
+				if k.Key == ui.KeyEnter && k.Mods == 0 {
+					st.customText.Set(k.Text())
+					submitAnswer()
+					return true
+				}
+				if k.Key == ui.KeyEscape && k.Mods == 0 {
+					st.focusTarget.Set("")
+					return true
+				}
+				return false
+			})
+			inp.Key(paneScopedKey(cp, "ask-custom-in-"+reqID)).Style(
+				s.Grow(1), s.MinWidth(0), s.Height(22), s.FontSize(theme.FontControl),
+				theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.TextColor(cur.Ink), s.PlaceholderColor(cur.InkFaint)) }),
+			).Ref(&st.customInput).FocusBind(st.focusTarget, "custom").ContextMenu(theme.EditContextMenu).OnFocus(func(focused bool) {
+				st.customFocused.Set(focused)
+				if focused && !st.customOn.Peek() {
+					st.selectCustom(isMulti, false)
+				}
 			})
 		})
 	})
