@@ -4,6 +4,7 @@
 package bots
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -135,7 +136,7 @@ func (t *timeline) build() {
 	}
 	// 外面包一层给「回到底部」浮钮做绝对定位参照，尺寸与原来的滚动容器一致。
 	ui.Column().Key("bots-tl-frame-"+c.gid).Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
-		layout.NativeScroll("bots-tl-"+c.gid, t.scroll, layout.NativeScrollOptions{ShowBarOnHover: true}, func() {
+		layout.NativeScroll("bots-tl-"+c.gid, t.scroll, layout.NativeScrollOptions{ShowBarOnHover: true, FollowEnd: true}, func() {
 			ui.Column().Key("bots-tl-outer-"+c.gid).Style(
 				s.Width(s.Fill), s.Align(s.Center), s.Padding(theme.Space20, theme.Space24, composerGap, theme.Space24),
 			).Children(func() {
@@ -160,15 +161,11 @@ func (t *timeline) build() {
 	t.watchFollow(seqs)
 }
 
-// watchFollow 在用户停在底部时跟随新内容滚动（流式输出时一直贴底）；往上翻过就不再拉回，新消息只给「回到底部」加提示点。
-// 用户自己发了消息时重新贴底，和主对话发送后回到最新一致。
+// watchFollow 维护底部跟随状态与未读提示点；同一帧贴底由 ScrollView.FollowEnd 在布局 pass 内直接完成，
+// 避免 Watch(MaxY) 滞后一帧导致面板展开变窄时内容先往下掉再弹回。
+// 往上翻过就不再拉回，新消息只给「回到底部」加提示点；用户自己发消息时重新贴底。
 func (t *timeline) watchFollow(seqs *ui.Memo[[]int64]) {
 	st, c := t.scroll, t.c
-	ui.Watch(st.MaxY, func(maxY, _ float32) {
-		if t.follow {
-			st.ScrollTo(0, maxY)
-		}
-	})
 	ui.Watch(st.Y, func(y, _ float32) {
 		atEnd := y >= st.MaxY()-followSlack
 		if t.returning {
@@ -188,7 +185,7 @@ func (t *timeline) watchFollow(seqs *ui.Memo[[]int64]) {
 		}
 		if m, ok := c.message(seqs.Peek()[n-1]); ok && m.Author == authorUser {
 			t.follow = true
-			st.ScrollTo(0, st.MaxY())
+			st.ScrollTo(0, math.MaxFloat32)
 			return
 		}
 		if !t.follow {
