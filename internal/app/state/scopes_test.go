@@ -3,6 +3,7 @@ package state
 
 import (
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -324,5 +325,59 @@ func TestOverlaySignalsLazyInitAndResolveConfirmWindowIDIsolation(t *testing.T) 
 
 	if gotMain != MainWindowID || gotPanel != MainWindowID || gotPop1 != pop1ID {
 		t.Fatalf("ResolveConfirmWindowID 窗口归属异常：main=%q panel=%q pop1=%q", gotMain, gotPanel, gotPop1)
+	}
+}
+
+func TestWindowScopeSelectionQuoteObserversIsolationAndCleanup(t *testing.T) {
+	a := &App{}
+	mainWin := a.MainWindow()
+	panelID := PanelWindowID(12)
+	panelWin := a.EnsureWindow(panelID, true)
+
+	mainQ := &SelectionQuoteState{ListRect: ui.Rect{X: 0, Y: 0, W: 400, H: 400}}
+	panelQ := &SelectionQuoteState{ListRect: ui.Rect{X: 0, Y: 0, W: 400, H: 400}}
+	mainTick := mainQ.EnsureTick()
+	panelTick := panelQ.EnsureTick()
+
+	unregMain := mainWin.RegisterSelectionQuoteObserver(mainQ, func() float32 { return 0 })
+	_ = panelWin.RegisterSelectionQuoteObserver(panelQ, func() float32 { return 20 })
+
+	now := time.Now()
+	// 在面板弹出窗内完成一次拖拽划选：只更新 panelQ，绝不影响 mainQ。
+	panelQ.ObserveListInput(ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, Clicks: 1, X: 20, Y: 40}, 20)
+	panelWin.ObserveRootInput(ui.InputEvent{Kind: ui.InputPointerUp, Button: 0, X: 140, Y: 40}, now)
+	if !panelQ.HasAnchor || panelTick.Peek() == 0 {
+		t.Fatalf("panelWin.ObserveRootInput 应更新本窗格划词锚点并递增局部 tick：panelQ=%+v tick=%d", panelQ, panelTick.Peek())
+	}
+	if mainQ.HasAnchor || mainTick.Peek() != 0 {
+		t.Fatalf("panelWin 输入不得串扰 mainWin 划词状态：mainQ=%+v tick=%d", mainQ, mainTick.Peek())
+	}
+
+	// 在主窗完成划选后调用 mainWin.CloseTransientPopovers：仅收起并刷新 mainQ，不碰 panelQ。
+	mainQ.ObserveListInput(ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, Clicks: 1, X: 10, Y: 30}, 0)
+	mainWin.ObserveRootInput(ui.InputEvent{Kind: ui.InputPointerUp, Button: 0, X: 120, Y: 30}, now)
+	if !mainQ.HasAnchor {
+		t.Fatalf("mainWin 划选应建立锚点：%+v", mainQ)
+	}
+	beforeMainTick := mainTick.Peek()
+	mainWin.CloseTransientPopovers()
+	if mainQ.HasAnchor || !mainQ.Dismissed || mainTick.Peek() == beforeMainTick {
+		t.Fatalf("mainWin.CloseTransientPopovers 应同步收起并唤醒 mainQ：mainQ=%+v before=%d after=%d", mainQ, beforeMainTick, mainTick.Peek())
+	}
+	if !panelQ.HasAnchor || panelQ.Dismissed {
+		t.Fatalf("mainWin.CloseTransientPopovers 不得误关 panelWin 划词浮条：panelQ=%+v", panelQ)
+	}
+
+	// 注销与窗口销毁后均不再接收根指针事件。
+	unregMain()
+	mainQ.ObserveListInput(ui.InputEvent{Kind: ui.InputPointerDown, Button: 0, Clicks: 1, X: 10, Y: 30}, 0)
+	mainWin.ObserveRootInput(ui.InputEvent{Kind: ui.InputPointerUp, Button: 0, X: 120, Y: 30}, now)
+	if mainQ.HasAnchor {
+		t.Fatal("注销后的划词观测项不应再接收窗口根指针事件")
+	}
+
+	a.DisposeWindow(panelID)
+	if panelQ.HasAnchor || !panelQ.Dismissed {
+		t.Fatalf("DisposeWindow 应关闭该窗口残留的划词浮条：panelQ=%+v", panelQ)
 	}
 }

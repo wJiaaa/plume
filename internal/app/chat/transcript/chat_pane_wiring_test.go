@@ -524,7 +524,7 @@ func TestPluginSlotsComposerSelectionQueueAndMention(t *testing.T) {
 	selTester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().ObserveInput(func(ev ui.InputEvent) {
-			ObserveSelectionQuoteRootInput(a, ev)
+			a.MainWindow().ObserveRootInput(ev, c.Now())
 		})
 		host := ui.Box().Key("sel-host").Style(s.Width(s.Fill), s.Height(s.Fill)).Focusable().AutoFocus()
 		listRect := ui.Rect{X: 0, Y: 0, W: 640, H: 480}

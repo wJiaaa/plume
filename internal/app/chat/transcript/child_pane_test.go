@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
@@ -528,6 +529,155 @@ func TestChildPaneScrollbarAvoidsFloatingComposer(t *testing.T) {
 			after := tt.Image().RGBAAt(int(x), int(y))
 			if before != after {
 				t.Fatalf("子会话输入框右侧唤醒滚动条：%v→%v", before, after)
+			}
+			assertCleanReactive(t, tt)
+		})
+	}
+}
+
+func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
+	t.Run("popout-panel-child-pane", func(t *testing.T) {
+		a := newWiringTestApp()
+		a.Prefs.ReduceMotion = "on"
+		const sid = "child-popout-quote"
+		a.Sessions = []session.Summary{{ID: sid, Title: "独立弹出侧聊", Owner: "plume.side-chat"}}
+		replyLine := "独立弹出侧边聊天窗格的回复正文用于验证划词引用。"
+		sv := &state.SessionView{
+			Id: sid,
+			Messages: []*state.ChatMessage{
+				{Id: 1, Seq: 0, Mine: true, Text: "弹出侧聊提问", Done: true},
+				{Id: 2, Seq: 1, Mine: false, Text: replyLine, Done: true},
+			},
+		}
+		a.Views[sid] = sv
+
+		popWin := a.EnsureWindow(state.PanelWindowID(9), true)
+		// 模拟主窗口存在打开弹层，验证独立面板弹出窗内的子窗格绝不被主窗弹层误拦截。
+		host := &Host{HasAnyOverlayOpen: func() bool { return true }}
+		child := NewChildPane(host)
+		pal := theme.Compute(false, s.RGB(59, 130, 246), 1)
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			popWin.BindContext(c)
+			theme.With(pal, func() {
+				c.Root().Style(s.Background(pal.Shell)).ObserveInput(func(ev ui.InputEvent) {
+					popWin.ObserveRootInput(ev, c.Now())
+				})
+				child.Build(a, ChildPaneOptions{
+					PaneID:            "sidechat-popout-9",
+					SessionID:         sid,
+					Popout:            true,
+					Width:             460,
+					Height:            620,
+					AboveComposerSlot: func() { ui.Box().Style(s.Height(1)) },
+				})
+			})
+		}, 460, 620)
+		defer tt.Close()
+		tt.SetLocale("zh-Hans")
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+		tt.Frame()
+
+		rect, ok := tt.Find(replyLine)
+		if !ok {
+			t.Fatalf("找不到独立弹出侧聊回复正文，画面=%q", tt.Texts())
+		}
+		dragY := rect.Y + rect.H/2
+		tt.Press(ui.Point{X: rect.X + 8, Y: dragY}, 0)
+		tt.MoveTo(ui.Point{X: rect.X + min(rect.W-8, 120), Y: dragY})
+		tt.Frame()
+		tt.Release(ui.Point{X: rect.X + min(rect.W-8, 120), Y: dragY})
+		tt.Frame()
+		if !tt.HasText("引用到输入框") {
+			t.Fatalf("独立面板弹出窗内划词松手后应弹出「引用到输入框」，且不受主窗弹层误拦：selQuote=%+v", sv.SelQuote)
+		}
+
+		// 本弹出窗自身打开模态层时应隐藏浮条，关闭后恢复，随后 CloseTransientPopovers 应立刻收起。
+		popWin.CmdK.Open = true
+		a.Signals.Notify(kit.DomainOverlays)
+		tt.Frame()
+		if tt.HasText("引用到输入框") {
+			t.Fatal("独立弹出窗自身存在模态层时应隐藏划词浮条")
+		}
+		popWin.CmdK.Open = false
+		a.Signals.Notify(kit.DomainOverlays)
+		tt.Frame()
+		if !tt.HasText("引用到输入框") {
+			t.Fatal("本弹出窗模态层关闭后选区仍在，划词浮条应恢复展示")
+		}
+
+		if err := tt.Click("引用到输入框"); err != nil {
+			t.Fatalf("点击独立弹出窗「引用到输入框」失败：%v", err)
+		}
+		tt.Frame()
+		cp := child.Lookup("sidechat-popout-9")
+		if cp == nil || len(cp.Composer.Quotes) != 1 || cp.Composer.Quotes[0].From != "assistant" {
+			t.Fatalf("独立弹出侧聊应收到 1 条 assistant 引用：cp=%+v", cp)
+		}
+		if tt.HasText("引用到输入框") {
+			t.Fatal("点击引用后浮条应立刻收起")
+		}
+		assertCleanReactive(t, tt)
+	})
+
+	for _, tc := range []struct {
+		name     string
+		readOnly bool
+		disabled bool
+	}{
+		{name: "readonly", readOnly: true},
+		{name: "composer-disabled", disabled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newWiringTestApp()
+			a.Prefs.ReduceMotion = "on"
+			const sid = "child-ro-quote"
+			a.Sessions = []session.Summary{{ID: sid, Title: "只读子会话"}}
+			replyLine := "只读或禁用输入子窗格的普通正文内容。"
+			a.Views[sid] = &state.SessionView{
+				Id: sid,
+				Messages: []*state.ChatMessage{
+					{Id: 1, Seq: 0, Mine: false, Text: replyLine, Done: true},
+				},
+			}
+			child := NewChildPane(nil)
+			pal := theme.Compute(false, s.RGB(59, 130, 246), 1)
+			tt := ui.NewTester(func() {
+				c := ui.Current()
+				a.MainWindow().BindContext(c)
+				theme.With(pal, func() {
+					c.Root().Style(s.Background(pal.Shell)).ObserveInput(func(ev ui.InputEvent) {
+						a.MainWindow().ObserveRootInput(ev, c.Now())
+					})
+					child.Build(a, ChildPaneOptions{
+						PaneID:           "ro-child-pane",
+						SessionID:        sid,
+						Width:            460,
+						Height:           620,
+						ReadOnly:         tc.readOnly,
+						ComposerDisabled: tc.disabled,
+					})
+				})
+			}, 460, 620)
+			defer tt.Close()
+			tt.SetLocale("zh-Hans")
+			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+			tt.Frame()
+			tt.Frame()
+
+			rect, ok := tt.Find(replyLine)
+			if !ok {
+				t.Fatalf("找不到只读子窗格正文，画面=%q", tt.Texts())
+			}
+			dragY := rect.Y + rect.H/2
+			tt.Press(ui.Point{X: rect.X + 8, Y: dragY}, 0)
+			tt.MoveTo(ui.Point{X: rect.X + min(rect.W-8, 120), Y: dragY})
+			tt.Frame()
+			tt.Release(ui.Point{X: rect.X + min(rect.W-8, 120), Y: dragY})
+			tt.Frame()
+			if tt.HasText("引用到输入框") {
+				t.Fatalf("%s 子窗格无法输入，不应弹出「引用到输入框」浮条", tc.name)
 			}
 			assertCleanReactive(t, tt)
 		})

@@ -137,6 +137,7 @@ func (w *WindowScope) CloseTransientPopovers() {
 		}
 	}
 
+	w.dismissSelectionQuoteObservers()
 	w.NotifyOpen = false
 	w.FileCandidates = nil
 	w.EnvCard.CloseTransient()

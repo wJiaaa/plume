@@ -533,12 +533,11 @@ func (a *app) buildDesktopWindowsHost() deskwin.Host {
 					chatcomposer.BuildComposerFor(s, &a.chat.composer, ps.Pane)
 				}
 			},
-			ObserveSelectionQuotePopoutInput: bind2(s, chattranscript.ObserveSelectionQuotePopoutInput),
-			OpenCommandsSettings:             bind0H(s, &a.settings.dialog, setdialog.OpenCommandsSettings),
-			OpenSession:                      a.sessions.OpenSession,
-			ShowSession:                      a.sessions.ShowSession,
-			SessionTitleByID:                 a.sessions.SessionTitleByID,
-			DiscardDraft:                     a.sessions.DiscardDraft,
+			OpenCommandsSettings: bind0H(s, &a.settings.dialog, setdialog.OpenCommandsSettings),
+			OpenSession:          a.sessions.OpenSession,
+			ShowSession:          a.sessions.ShowSession,
+			SessionTitleByID:     a.sessions.SessionTitleByID,
+			DiscardDraft:         a.sessions.DiscardDraft,
 		},
 		SessionTurnHost: deskwin.SessionTurnHost{
 			ApplySessionProjectForClear: bind1(s, chatcomposer.ApplySessionProjectForClear),
