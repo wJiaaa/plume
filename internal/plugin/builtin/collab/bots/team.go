@@ -109,7 +109,7 @@ func cutHandoffField(line string) (string, string, bool) {
 
 // loadTeam 从最近的群消息里找出这一轮用户要做的事、每位成员各自最新的交接记录与定下的事。
 func (p *botsPlugin) loadTeam(g Group, round int64) (teamView, error) {
-	msgs, err := p.readLog(g.ID, max(0, g.LastSeq-teamWindow), 0)
+	msgs, err := p.readLog(g.ID, 0, teamWindow)
 	if err != nil {
 		return teamView{}, err
 	}

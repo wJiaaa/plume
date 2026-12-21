@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -55,8 +54,9 @@ type ReplyJob struct {
 	EndedAt   int64  `json:"endedAt,omitempty"`
 	ReplySeq  int64  `json:"replySeq,omitempty"`
 
-	stopReq bool
-	model   string
+	stopReq   bool
+	model     string
+	editEpoch int64
 	// attempt 是这次安排的编号，安排日志和写回群里的消息都带着它，重启后据此认出哪些回复已经收尾。
 	attempt string
 	// candidates 非空时，这条消息认出了几个项目，要成员先问用户是哪一个。
@@ -90,7 +90,8 @@ type roundState struct {
 	route       *RouteInfo
 	cancelRoute context.CancelFunc
 	// target 是从这一轮用户消息里认出的项目，群主派活时也按它落位。
-	target roundTarget
+	target    roundTarget
+	editEpoch int64
 }
 
 func (r *roundState) active() bool {
@@ -104,6 +105,7 @@ type groupRuntime struct {
 	run         string
 	concurrency int
 	nextJob     int64
+	editEpoch   int64
 	rounds      []*roundState
 	queue       []*ReplyJob
 	running     map[string]*ReplyJob
@@ -138,7 +140,7 @@ func (rt *groupRuntime) enqueueLocked(round *roundState, g Group, botID string, 
 	rt.nextJob++
 	job := &ReplyJob{
 		ID: rt.nextJob, Round: round.seq, BotID: botID, SessionID: seat.SessionID, Project: at.dir, Trigger: trigger, By: by,
-		State: JobQueued, QueuedAt: time.Now().UnixMilli(), model: rt.models[botID],
+		State: JobQueued, QueuedAt: time.Now().UnixMilli(), model: rt.models[botID], editEpoch: rt.editEpoch,
 		attempt: rt.run + "-" + strconv.FormatInt(rt.nextJob, 36), candidates: at.candidates,
 	}
 	round.jobs = append(round.jobs, job)
@@ -157,38 +159,20 @@ func (j *ReplyJob) plan(step string) *planJob {
 type SendResult struct {
 	Message    GroupMessage `json:"message"`
 	Recipients []string     `json:"recipients"`
+	Epoch      int64        `json:"epoch,omitempty"`
 }
 
 type sendArgs struct {
 	ID          string   `json:"id"`
 	Text        string   `json:"text"`
 	Attachments []string `json:"attachments,omitempty"`
+	EditSeq     int64    `json:"editSeq,omitempty"`
+	RequestID   string   `json:"requestId,omitempty"`
 	// KnownProjects 是视图从 Plume 项目列表传来的项目，只用来认这条消息说的是哪个项目。
 	KnownProjects []knownProject `json:"knownProjects,omitempty"`
 }
 
-const maxAttachments = 20
-
-// cleanAttachments 去掉空白与重复的附件路径；只收绝对路径，免得成员按自己的工作目录读错文件。
-func cleanAttachments(paths []string) ([]string, error) {
-	out := make([]string, 0, len(paths))
-	for _, p := range paths {
-		p = strings.TrimSpace(p)
-		if p == "" || slices.Contains(out, p) {
-			continue
-		}
-		if !filepath.IsAbs(p) {
-			return nil, invalid("attachment path must be absolute")
-		}
-		out = append(out, p)
-	}
-	if len(out) > maxAttachments {
-		return nil, invalid("too many attachments")
-	}
-	return out, nil
-}
-
-// rpcGroupSend 记下用户消息，认出它说的项目，按 @ 排好这一轮的回复并开始调度；没人被 @ 时先请群主判断，再排它选中的成员。
+// rpcGroupSend 记下用户消息（或原地编辑最后一条用户消息），认出项目后按 @ 排好回复并开始调度。
 func (p *botsPlugin) rpcGroupSend(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (SendResult, error) {
 	var in sendArgs
 	if err := decodeArgs(raw, &in); err != nil {
@@ -202,9 +186,18 @@ func (p *botsPlugin) rpcGroupSend(ctx context.Context, host *pluginsdk.Host, raw
 	if text == "" && len(atts) == 0 {
 		return SendResult{}, invalid("message is empty")
 	}
-	g, bots, err := p.readGroup(ctx, host, strings.TrimSpace(in.ID))
+	gid := strings.TrimSpace(in.ID)
+	unlock, err := p.acquireGroupOp(ctx, gid)
 	if err != nil {
 		return SendResult{}, err
+	}
+	defer unlock()
+	g, bots, err := p.readGroup(ctx, host, gid)
+	if err != nil {
+		return SendResult{}, err
+	}
+	if in.EditSeq != 0 {
+		return p.editGroup(ctx, host, g, bots, in, text, atts)
 	}
 	msg, err := p.postMessage(ctx, host, g.ID, GroupMessage{Author: AuthorUser, Text: text, Attachments: atts, At: time.Now().UnixMilli()})
 	if err != nil {
@@ -212,22 +205,22 @@ func (p *botsPlugin) rpcGroupSend(ctx context.Context, host *pluginsdk.Host, raw
 	}
 	g, target, ok := p.projectTarget(ctx, host, g, msg, in.KnownProjects)
 	if !ok {
-		return SendResult{Message: msg, Recipients: []string{}}, nil
+		return SendResult{Message: msg, Recipients: []string{}, Epoch: p.logEpochOf(g.ID)}, nil
 	}
-	return SendResult{Message: msg, Recipients: p.dispatch(ctx, host, g, bots, msg, target)}, nil
+	return SendResult{Message: msg, Recipients: p.dispatch(ctx, host, g, bots, msg, target), Epoch: p.logEpochOf(g.ID)}, nil
 }
 
 // dispatch 为用户消息 msg 开一轮：@ 到的成员按 target 落位排队，谁都没 @ 时交给群主判断；返回 @ 到的成员。
 func (p *botsPlugin) dispatch(ctx context.Context, host *pluginsdk.Host, g Group, bots []Bot, msg GroupMessage, target roundTarget) []string {
-	recipients := userRecipients(g, bots, msg.Text)
+	recipients, curEpoch := userRecipients(g, bots, msg.Text), p.logEpochOf(g.ID)
 	p.mu.Lock()
 	rt := p.runtimeLocked(g.ID)
-	rt.concurrency = g.concurrency()
+	rt.concurrency, rt.editEpoch = g.concurrency(), max(rt.editEpoch, curEpoch)
 	// 每轮都按记录取成员的模型，配置里改了模型，下一轮就用新的。
 	for _, b := range bots {
 		rt.models[b.ID] = b.Model
 	}
-	round := &roundState{seq: msg.Seq, goal: previewOf(msg.Text), at: msg.At, wakes: map[string]int{}, target: target}
+	round := &roundState{seq: msg.Seq, goal: previewOf(msg.Text), at: msg.At, wakes: map[string]int{}, target: target, editEpoch: rt.editEpoch}
 	rt.rounds = append(rt.rounds, round)
 	for _, id := range recipients {
 		rt.enqueueLocked(round, g, id, msg.Seq, AuthorUser, g.place(id, target))
@@ -332,6 +325,9 @@ func (p *botsPlugin) runJob(life context.Context, host *pluginsdk.Host, groupID 
 // executeJob 把这一轮输入发给成员在这次干活位置上的会话（项目里还没有就先开），等它回到空闲，再按这一轮怎么结束的
 // 判断回复是否成功。
 func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, groupID string, job *ReplyJob) jobOutcome {
+	if p.jobStale(groupID, job) {
+		return jobOutcome{state: JobStopped}
+	}
 	g, bots, err := p.readGroup(ctx, host, groupID)
 	if err != nil {
 		return failedBy(err)
@@ -370,7 +366,7 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 		switch {
 		case m.Seq == job.Trigger:
 			in.trigger, found = m, true
-		case m.Seq < job.Trigger && m.Author != job.BotID && m.Status != StatusFailed && !m.userOnly():
+		case m.Seq < job.Trigger && (seat.Seen == 0 || m.Author != job.BotID) && m.Status != StatusFailed && !m.userOnly():
 			in.history = append(in.history, m)
 		}
 	}
@@ -397,6 +393,9 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 		// 项目会话每轮带上拍档当前设的档位，拍档改了下一轮就按新的走；自己目录里的会话由那里的配置管。
 		start.PermissionMode = seatPermission(bots[self])
 	}
+	if p.jobStale(groupID, job) {
+		return jobOutcome{state: JobStopped}
+	}
 	if err := pluginsdk.RetryQuota(ctx, func() error {
 		_, err := host.Subsessions().Start(ctx, start)
 		return err
@@ -404,16 +403,18 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 		return failedBy(err)
 	}
 	// 输入送到了才记成看过；没送到时重试还能带上这段聊天。开工的项目记成成员和群最近用的项目。
-	_, _ = p.mutateGroup(ctx, host, groupID, func(g *Group) error {
-		for i := range g.Members {
-			if g.Members[i].BotID == job.BotID {
-				g.Members[i].markSeat(seat.SessionID, job.Trigger, ex.briefSum)
-				g.Members[i].Project = cmp.Or(job.Project, g.Members[i].Project)
+	if !p.jobStale(groupID, job) {
+		_, _ = p.mutateGroup(ctx, host, groupID, func(g *Group) error {
+			for i := range g.Members {
+				if g.Members[i].BotID == job.BotID {
+					g.Members[i].markSeat(seat.SessionID, job.Trigger, ex.briefSum)
+					g.Members[i].Project = cmp.Or(job.Project, g.Members[i].Project)
+				}
 			}
-		}
-		g.ActiveProject = cmp.Or(job.Project, g.ActiveProject)
-		return nil
-	})
+			g.ActiveProject = cmp.Or(job.Project, g.ActiveProject)
+			return nil
+		})
+	}
 	return p.awaitOutcome(ctx, host, job, seat.SessionID, base.MessageCount, baseSum)
 }
 
@@ -520,6 +521,10 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 
 // finishJob 把回复写回群里并在安排日志里记下收尾，按回复里的 @ 安排接力，再继续调度。
 func (p *botsPlugin) finishJob(ctx context.Context, host *pluginsdk.Host, groupID string, job *ReplyJob, out jobOutcome) {
+	if p.jobStale(groupID, job) {
+		p.finishStaleJob(groupID, job)
+		return
+	}
 	status := ""
 	if out.state != JobDone {
 		status = out.state

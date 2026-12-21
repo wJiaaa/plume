@@ -50,10 +50,11 @@ type planJob struct {
 	Project string `json:"project,omitempty"`
 }
 
-// roundPlan 是一轮留在安排日志里、消息文件里没有的东西：群主的判断，和还没开始就被撤掉的回复。
+// roundPlan 是一轮留在安排日志里、消息文件里没有的东西：群主的判断、还没开始就被撤掉的回复，及各次安排对应的真实会话。
 type roundPlan struct {
-	route   *RouteInfo
-	stopped []ReplyJob
+	route    *RouteInfo
+	stopped  []ReplyJob
+	sessions map[string]string
 }
 
 // groupPlan 是一个群的安排摘要，常驻内存，免得每次刷新回复进度都重读安排日志。
@@ -177,18 +178,27 @@ func readPlanIn(r *os.Root, groupID string) ([]planEntry, error) {
 	return out, err
 }
 
-// planSumLocked 返回群的安排摘要，第一次用到时从安排日志读出；调用方须持有 p.logMu。
+// planSumLocked 返回群的安排摘要，第一次用到时从安排日志读出并剔除已撤回轮次；调用方须持有 p.logMu。
 func (p *botsPlugin) planSumLocked(r *os.Root, groupID string) (*groupPlan, error) {
 	if sum := p.plans[groupID]; sum != nil {
 		return sum, nil
 	}
+	rawMsgs, err := readRawLogIn(r, groupID)
+	if err != nil {
+		return nil, err
+	}
+	_, _, revoked := foldLog(rawMsgs)
 	entries, err := readPlanIn(r, groupID)
 	if err != nil {
 		return nil, err
 	}
+	entries = filterPlanEntries(entries, revoked)
 	sum := &groupPlan{rounds: map[int64]*roundPlan{}}
 	for _, e := range entries {
 		sum.apply(e)
+	}
+	if p.plans == nil {
+		p.plans = map[string]*groupPlan{}
 	}
 	p.plans[groupID] = sum
 	return sum, nil
@@ -209,6 +219,15 @@ func (sum *groupPlan) apply(e planEntry) {
 			ID: -(planJobIDBase + sum.stops), Round: e.Round, BotID: e.Job.Bot, Trigger: e.Job.Trigger, By: e.Job.By,
 			Project: e.Job.Project, State: JobStopped, QueuedAt: e.At, EndedAt: e.At,
 		})
+	}
+	if e.Job != nil && e.Job.Attempt != "" && e.Job.Session != "" {
+		rp := sum.round(e.Round)
+		if rp.sessions == nil {
+			rp.sessions = map[string]string{}
+		}
+		if e.Job.Step == JobRunning || rp.sessions[e.Job.Attempt] == "" {
+			rp.sessions[e.Job.Attempt] = e.Job.Session
+		}
 	}
 }
 
@@ -240,8 +259,19 @@ func (p *botsPlugin) roundPlans(groupID string, from int64) map[int64]roundPlan 
 	}
 	for seq, rp := range sum.rounds {
 		if seq >= from {
-			out[seq] = roundPlan{route: rp.route, stopped: slices.Clone(rp.stopped)}
+			out[seq] = roundPlan{route: rp.route, stopped: slices.Clone(rp.stopped), sessions: cloneSessionMap(rp.sessions)}
 		}
+	}
+	return out
+}
+
+func cloneSessionMap(src map[string]string) map[string]string {
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(src))
+	for k, v := range src {
+		out[k] = v
 	}
 	return out
 }
@@ -251,6 +281,7 @@ type StateResult struct {
 	Rounds         []Round         `json:"rounds"`
 	Active         bool            `json:"active"`
 	PendingProject *PendingProject `json:"pendingProject,omitempty"`
+	Epoch          int64           `json:"epoch,omitempty"`
 }
 
 // rpcGroupState 合并内存里的调度记录、消息文件与安排日志：重启前的轮次按消息里的回复和安排摘要还原。
@@ -263,15 +294,19 @@ func (p *botsPlugin) rpcGroupState(ctx context.Context, host *pluginsdk.Host, ra
 	if err != nil {
 		return StateResult{}, err
 	}
-	msgs, err := p.readLog(g.ID, 0, maxListedMessage)
+	eff, epoch, revoked, err := p.readLogFolded(g.ID)
 	if err != nil {
 		return StateResult{}, err
 	}
+	msgs := tailMessages(eff, maxListedMessage)
 	live := map[int64]Round{}
-	res := StateResult{Rounds: []Round{}}
+	res := StateResult{Rounds: []Round{}, Epoch: epoch}
 	p.mu.Lock()
 	if rt := p.runtimes[g.ID]; rt != nil {
 		for _, r := range rt.rounds {
+			if seqRevoked(revoked, r.seq) {
+				continue
+			}
 			out := Round{Seq: r.seq, Goal: r.goal, At: r.at, Jobs: make([]ReplyJob, 0, len(r.jobs)), Route: cloneRoute(r.route)}
 			for _, j := range r.jobs {
 				out.Jobs = append(out.Jobs, *j)
@@ -345,9 +380,13 @@ func roundFromLog(g Group, msgs []GroupMessage, user GroupMessage, rp roundPlan)
 		if x.Status != "" {
 			state = x.Status
 		}
+		sid := rp.sessions[x.Attempt]
+		if sid == "" {
+			sid = session(x.Author, x.Project, x.Worktree)
+		}
 		// 从日志还原的回复用负的消息序号当 ID：稳定、唯一，也不会和运行时递增的正 ID 撞上。
 		r.Jobs = append(r.Jobs, ReplyJob{
-			ID: -x.Seq, Round: user.Seq, BotID: x.Author, SessionID: session(x.Author, x.Project, x.Worktree), Project: x.Project,
+			ID: -x.Seq, Round: user.Seq, BotID: x.Author, SessionID: sid, Project: x.Project,
 			Worktree: x.Worktree, Trigger: x.ReplyTo, By: x.By, State: state, StartedAt: x.StartedAt, EndedAt: x.At, ReplySeq: x.Seq,
 		})
 	}
@@ -410,9 +449,9 @@ func (p *botsPlugin) reconcile(ctx context.Context, host *pluginsdk.Host) {
 
 // reconcileGroup 收拾一个群；有改动时返回 true。
 func (p *botsPlugin) reconcileGroup(ctx context.Context, host *pluginsdk.Host, g Group) bool {
-	entries, err := p.readPlan(g.ID)
-	if err != nil || len(entries) == 0 {
-		return false
+	g, msgs, entries, changed, ok := p.prepareReconcile(ctx, host, g)
+	if !ok {
+		return changed
 	}
 	attempts, order, judging := p.pastPlan(entries)
 	fixes := judgingFixes(g, judging, attempts, &order)
@@ -424,11 +463,7 @@ func (p *botsPlugin) reconcileGroup(ctx context.Context, host *pluginsdk.Host, g
 		}
 	}
 	if len(open) == 0 {
-		return len(fixes) > 0
-	}
-	msgs, err := p.readLog(g.ID, 0, 0)
-	if err != nil {
-		return len(fixes) > 0
+		return changed || len(fixes) > 0
 	}
 	posted := map[string]bool{}
 	for _, m := range msgs {
@@ -568,7 +603,7 @@ func (p *botsPlugin) resumeJobs(ctx context.Context, host *pluginsdk.Host, g Gro
 		rt.nextJob++
 		job := &ReplyJob{
 			ID: rt.nextJob, Round: a.round, BotID: s.Bot, SessionID: s.Session, Project: s.Project, Trigger: s.Trigger, By: s.By,
-			State: JobRunning, QueuedAt: a.startAt, StartedAt: a.startAt, attempt: s.Attempt,
+			State: JobRunning, QueuedAt: a.startAt, StartedAt: a.startAt, attempt: s.Attempt, editEpoch: rt.editEpoch,
 		}
 		// 在自己工作树里干的照旧算隔离，干完照样交给群主合回。
 		if m, ok := g.member(s.Bot); ok {
