@@ -88,6 +88,7 @@ type Host struct {
 	streaming       *streamview.State
 	motion          *motionview.State
 	reading         *readingview.State
+	alwaysAllow     *alwaysAllowDialog
 }
 
 func (h *Host) orEmpty() *Host {
@@ -272,7 +273,7 @@ func BuildSetupStatusBar(a *state.App) {
 	newView(a, nil).buildSetupStatusBar()
 }
 
-// BuildSettingsExtOverlays 渲染 Phase 6 钩子、网页搜索、索引库、默认模型与记忆设置页的子浮层。
+// BuildSettingsExtOverlays 渲染常规页授权管理，以及钩子、网页搜索、索引库、默认模型与记忆设置页的子浮层。
 func BuildSettingsExtOverlays(a *state.App, h *Host) {
 	newView(a, h).buildExtSettingsOverlays()
 }

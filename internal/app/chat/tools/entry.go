@@ -27,7 +27,7 @@ type Host struct {
 	Markdown *chatmd.Host
 
 	BuildThinkingBlock      func(view *state.SessionView, m *state.ChatMessage, live bool)
-	EffectivePermission     func(cwd string) (mode agent.PermissionMode, tightened bool, warnings []string)
+	EffectivePermission     func(sessionID string) (mode agent.PermissionMode, tightened bool, warnings []string)
 	HasAnyOverlayOpen       func() bool
 	HasModalBackdropOpen    func() bool
 	OpenBrowserPanel        func(sessionID string)
@@ -38,6 +38,7 @@ type Host struct {
 	OpenURL                 func(rawURL, sessionID string, forceExternal bool) error
 	PanelFocusWithin        func() bool
 	RefreshProjectConfigFor func(cwd string)
+	PermissionModeChanged   func() // 用户切档后调用：进行中的轮次改按新档位走，已弹出的审批卡按新档位重判
 	ResolveAskUser          func(id string, reply statewf.AskUserReply)
 	ResolvePlanApproval     func(id string, reply statewf.PlanReply)
 	SessionTitleByID        func(id string) string
@@ -46,6 +47,9 @@ type Host struct {
 	CleanupRequestCard      func(requestID string)
 
 	askDrafts map[string]*askCardDraft
+	// otherRequestSlots 是此刻挂着的、会顺带显示别处请求的插件页请求位（SessionRequestsSpec.Others）；
+	// 大于 0 时非对话页底部不再浮出那条提示，免得压住插件页自己的输入框。
+	otherRequestSlots int
 }
 
 func (h *Host) orEmpty() *Host {
@@ -58,6 +62,10 @@ func (h *Host) orEmpty() *Host {
 type view struct {
 	app  *state.App
 	host *Host
+	// framedByHost 在出入场容器画卡期间为真：浮卡外框已由容器画好，卡片自己不再画（见 composerFrame）。
+	framedByHost bool
+	// swapBlocked 在换卡淡出或交接第 0 帧期间为真，供卡片门控窗口级快捷键防连按误触。
+	swapBlocked ui.Reader[bool]
 }
 
 func newView(a *state.App, h *Host) *view {
@@ -77,10 +85,10 @@ func BuildNonChatApprovalBanner(a *state.App, h *Host) {
 // BuildPlanApprovalCardFor 在指定 ChatPane 的消息流末尾渲染带焦点门控与分屏宽度自适应的计划审批卡。
 func BuildPlanApprovalCardFor(a *state.App, h *Host, cp *state.ChatPane, pa *state.PendingApproval, extraCount int) {
 	v, readExtra := newView(a, h), func() int { return extraCount }
-	if v.tryBuildPluginRequestCard(cp, pa, "", readExtra, false) {
+	if v.tryBuildPluginRequestCard(cp, pa, nil, readExtra, false) {
 		return
 	}
-	v.buildPlanApprovalCardFor(cp, pa, readExtra, true)
+	v.buildPlanApprovalCardFor(cp, pa, readExtra, true, "")
 }
 
 // BuildFullAccessConfirmDialog 在主窗口挂载「开启完全访问」确认弹窗（委托至 BuildFullAccessConfirmDialogFor）。
@@ -159,6 +167,11 @@ func RequestPermissionModeChange(a *state.App, h *Host, mode agent.PermissionMod
 }
 func ResolveApproval(a *state.App, id string, dec agent.ApprovalDecision) {
 	newView(a, nil).resolveApproval(id, dec)
+}
+
+// RejudgeApprovals 在用户切档后撤下 rejudge 认定新档位下不用再问的审批卡，交回发起方按新档位重判；提问卡和计划卡不动。
+func RejudgeApprovals(a *state.App, rejudge func(sessionID string) bool) {
+	newView(a, nil).rejudgeApprovals(rejudge)
 }
 
 // ResolveApprovalWithHost 结算指定审批决策并通过 Host 回调清理对应插件请求卡片。
@@ -314,7 +327,7 @@ func (a *view) hasPluginRequestCardMatch(cp *state.ChatPane, pa *state.PendingAp
 	return a.host.MatchRequestCard(a.baseRequestCardReq(cp, pa))
 }
 
-func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingApproval, srcLabel string, readExtra func() int, hostManagedMotion bool) bool {
+func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingApproval, readSrc func() string, readExtra func() int, hostManagedMotion bool) bool {
 	// 核心审批判定会顺带按应用语言组装风险说明，但结果与语言无关：Untrack 求值，避免构建体内读语言触发整窗重建。
 	if a.host.MatchRequestCard == nil || a.host.BuildRequestCard == nil || ui.Untrack(func() bool { return a.isProtectedRequestCard(pa) }) {
 		return false
@@ -349,13 +362,13 @@ func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingAp
 		return false
 	}
 	rendered, wrapAttrs := false, []s.Attr{s.Width(s.Fill)}
-	if srcLabel != "" {
+	if readSrc != nil {
 		wrapAttrs = append(wrapAttrs, s.Gap(4))
 	}
 	wrap := ui.Column().Key(paneScopedKey(cp, "plugin-reqcard-"+pa.Req.ID)).Style(wrapAttrs...)
 	wrap.Children(func() {
-		if srcLabel != "" {
-			buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+pa.Req.ID), srcLabel)
+		if readSrc != nil {
+			buildApprovalSourceBadge(paneScopedKey(cp, "approval-src-"+pa.Req.ID), readSrc)
 		}
 		rendered = a.host.BuildRequestCard(req)
 	})
@@ -364,7 +377,7 @@ func (a *view) tryBuildPluginRequestCard(cp *state.ChatPane, pa *state.PendingAp
 		wrap.Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			return theme.MotionAttr(anim.FloatCardTransition(a.app.ReduceMotion() || cur.Reduced))
 		}))
-	} else if !rendered && srcLabel != "" {
+	} else if !rendered && readSrc != nil {
 		wrap.Style(s.Height(0), s.Overflow(s.Clip))
 	}
 	return rendered

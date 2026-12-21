@@ -156,6 +156,7 @@ func useSettingsPrewarm(openReader, rawOpen func() bool, doneFlag *bool, onLateO
 
 func (a *view) deactivateAllSettingsSections() {
 	a.app.Settings.SettingsGeneralActive = false
+	a.host.closeAlwaysAllow()
 	a.deactivateDefaultModelsSettings()
 	a.deactivateCommandsSettings()
 	a.deactivatePersonalizationSettings()
@@ -179,6 +180,7 @@ func (a *view) syncSectionLifecycle(open bool, sec state.SettingsSectionID) {
 		}
 	} else {
 		a.app.Settings.SettingsGeneralActive = false
+		a.host.closeAlwaysAllow()
 	}
 	if !open || sec != state.SecDefaultModels {
 		a.deactivateDefaultModelsSettings()
@@ -401,6 +403,7 @@ func (a *view) hasSettingsChildOverlay() bool {
 	win := a.app.MainWindow()
 	cf := &win.Confirms
 	return win.HasAnyPaneModelMenuOpen() ||
+		(a.app.Settings.SettingsSection == state.SecGeneral && a.host.alwaysAllowOpen()) ||
 		(a.app.Settings.SettingsSection == state.SecModels && a.app.HasSettingsModelsOverlay()) ||
 		(a.app.Settings.SettingsSection == state.SecCommands && a.commandsState().HasChildOverlay()) ||
 		(a.app.Settings.SettingsSection == state.SecPersonalization && a.personalizationState().HasChildOverlay()) ||

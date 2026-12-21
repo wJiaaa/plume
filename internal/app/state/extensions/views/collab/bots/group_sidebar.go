@@ -1,16 +1,18 @@
-// group_sidebar.go 渲染「拍档」左栏的「群组」分区：分区标题带「+」新建群组，每行是叠放头像、群名、时间，
-// 第二行优先显示「某某回复中…」，其次是最后一条消息；未读时群名加粗，静音的群带铃铛图标且不加粗。
+// group_sidebar.go 渲染「拍档」左栏的「群组」分区：分区标题带「+」新建群组；每行由宿主的 ListRow 绘制，
+// 与会话列表同款，叠放头像、群名、时间，悬停卡片列出工作项目，优先显示「某某回复中…」，其次是最后一条消息。
+// 悬停浮出置顶、归档与「更多」，同一段里可以拖拽排序；归档的群收在分区末尾的「已归档」里，点开才列出。
 package bots
 
 import (
 	"slices"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -22,10 +24,15 @@ func (ctrl *sidebarCtrl) buildGroupSection() {
 		_ = ws.groupsRev.Get()
 		return sortedGroupIDs(ws.groups, ws.query.Get())
 	}, slices.Equal)
+	ctrl.groupIDs = ids.Get
+	archived := ui.NewMemoFunc(func() []string {
+		_ = ws.groupsRev.Get()
+		return archivedGroupIDs(ws.groups, ws.query.Get())
+	}, slices.Equal)
 	// 有群，或者还没搜索且已有拍档时显示分区标题；拍档不够 2 个时可在建群弹窗里直接新建。
 	shown := func() bool {
 		_ = ws.groupsRev.Get()
-		if len(ids.Get()) > 0 {
+		if len(ids.Get()) > 0 || len(archived.Get()) > 0 {
 			return true
 		}
 		return ws.groupsLoaded && ws.query.Get() == "" && len(ws.readBots()) > 0
@@ -49,97 +56,80 @@ func (ctrl *sidebarCtrl) buildGroupSection() {
 		})
 	})
 	ui.For(ids, func(id string) string { return id }, ctrl.buildGroupRow)
+	ui.Show(func() bool { return len(archived.Get()) > 0 }, func() {
+		action.Button(action.ButtonSpec{
+			Key:         "bots-groups-archived",
+			Label:       func() string { return locales.BotsArchivedGroups(len(archived.Get())) },
+			Icon:        icons.Archive,
+			Tone:        action.ToneGhost,
+			Size:        action.SizeXS,
+			HasExpanded: true,
+			Expanded:    ctrl.archivedOpen.Get,
+			OnClick:     func() { ctrl.archivedOpen.Set(!ctrl.archivedOpen.Peek()) },
+		})
+		ui.Show(ctrl.archivedOpen.Get, func() {
+			ui.For(archived, func(id string) string { return id }, ctrl.buildGroupRow)
+		})
+	})
 }
 
 func (ctrl *sidebarCtrl) buildGroupRow(id string) {
-	r := theme.Reader()
 	ws, deps := ctrl.ws, ctrl.deps
+	if deps.ListRow == nil {
+		return
+	}
 	group := func() groupRecord { return ws.readGroup(id) }
 	active := func() bool { return ws.selected.Get() == id }
-	unread := func() bool { return !active() && ws.groupUnread(group()) }
-	hovered := ui.NewSignal(false)
-	row := action.RowSurface(primitive.ClickableBoxSpec{
-		Key:      "bots-grow-" + id,
-		Label:    func() string { return group().Name },
-		Tone:     primitive.ToneBare,
-		Radius:   primitive.RadiusBtn,
-		Padding:  s.Padding(6, 8, 6, 8),
-		Selected: active,
-		OnHover:  func(in bool) { hovered.Set(in) },
-		ExtraStyle: []s.Attr{
-			s.Dynamic(func() s.Attr {
-				cur := r.Get()
-				bg := s.Transparent
-				switch hov, act := hovered.Get(), active(); {
-				case act && hov:
-					bg = cur.Ink.Alpha(theme.Lerp(0.085, 0.14, cur.DarkMix))
-				case act:
-					bg = cur.Ink.Alpha(theme.Lerp(0.06, 0.11, cur.DarkMix))
-				case hov:
-					bg = cur.CardHover
-				}
-				return s.Of(s.Radius(cur.RBtn), s.Background(bg))
-			}),
-			theme.HoverOf(r),
-			theme.LivePressMotion(),
-		},
-		OnClick: func() { ws.selectGroup(id) },
-		Children: func(primitive.InteractiveState) {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
-				buildAvatarPile("bots-grow-pile-"+id, deps, func() []string { return pileKeys(ws, group()) }, sidebarAvatarSize,
-					func(cur theme.Palette) s.Color { return cur.Sidebar })
-				ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(2)).Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-						ui.Text(func() string { return group().Name }).Style(
-							s.FontSize(13.5), s.MinWidth(0), s.Shrink(1), s.SingleLine(true),
-							s.Dynamic(func() s.Attr {
-								w := theme.WeightRegular
-								if unread() || active() {
-									w = theme.WeightSemibold
-								}
-								return s.Of(s.FontWeight(w), s.TextColor(r.Get().Ink))
-							}),
-						)
-						ui.Show(func() bool { return group().Muted }, func() {
-							ui.Icon(icons.BellOff).Label(locales.BotsMuted).Style(
-								s.Width(11), s.Height(11), s.NoShrink(true),
-								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.IconMuted })),
-							)
-						})
-						ui.Box().Style(s.Grow(1))
-						ui.Text(func() string {
-							g := group()
-							return formatWhen(max(g.LastAt, g.CreatedAt), nowFunc())
-						}).Style(
-							s.FontSize(11), s.NoShrink(true), s.SingleLine(true), s.FontFeatures("tnum"),
-							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-						)
-					})
-					ui.Text(func() string { return ctrl.groupSecondLine(group()) }).Style(
-						s.FontSize(11.5), s.SingleLine(true), s.MinWidth(0),
-						s.Dynamic(func() s.Attr {
-							cur := r.Get()
-							if st, _ := ctrl.groupStatus(group()); st == statusAwaiting {
-								return s.TextColor(cur.Accent)
-							}
-							return s.TextColor(cur.InkMuted)
-						}),
-					)
-				})
-			})
-		},
-	})
-	row.OnPointer(func(ev ui.PointerEvent) {
-		if ev.Kind == ui.PointerPress && ev.Button == 1 {
-			ctrl.menu.Set(rowMenu{BotID: id, Point: ev.Window})
+	// 归档的群在「已归档」里另起一行，不参与排序。
+	var drag *pluginsurface.ListRowDrag
+	if !ui.Untrack(group).Archived {
+		drag = &pluginsurface.ListRowDrag{
+			Group: "groups", ID: id,
+			IDs: func() []string {
+				return ctrl.dragSegment(ctrl.groupIDs, id, func(x string) bool { return ws.readGroup(x).Pinned })
+			},
+			OnReorder: func(ids []string) { ws.reorder(rpcReorderGroups, ids) },
 		}
-	})
-	openByKey := func() {
-		b := row.Bounds()
-		ctrl.menu.Set(rowMenu{BotID: id, Point: ui.Point{X: b.X + b.W/2, Y: b.Y + b.H}})
 	}
-	row.OnShortcut(0, ui.KeyContextMenu, openByKey)
-	row.OnShortcut(ui.Shift, ui.KeyF10, openByKey)
+	deps.ListRow(pluginsurface.ListRowSpec{
+		Key:   "bots-grow-" + id,
+		Title: func() string { return group().Name },
+		Card: func() pluginsurface.ListRowCard {
+			g := group()
+			return pluginsurface.ListRowCard{
+				Title: g.Name, UpdatedAt: max(g.LastAt, g.CreatedAt), Folder: ctrl.groupProjects(g), Summary: ctrl.groupSecondLine(g),
+			}
+		},
+		Pinned:    func() bool { return group().Pinned },
+		OnPin:     func(v bool) { ws.patchGroup(groupPatch{ID: id, Pinned: &v}, nil) },
+		Archived:  func() bool { return group().Archived },
+		OnArchive: func(v bool) { ws.patchGroup(groupPatch{ID: id, Archived: &v}, nil) },
+		Drag:      drag,
+		Leading: func() {
+			buildAvatarPile("bots-grow-pile-"+id, deps, func() []string { return pileKeys(ws, group()) }, sidebarAvatarSize,
+				func(cur theme.Palette) s.Color { return cur.Sidebar })
+		},
+		Status: func() pluginsurface.RowStatus {
+			st, _ := ctrl.groupStatus(group())
+			return listStatus(st, !active() && ws.groupUnread(group()))
+		},
+		UpdatedAt: func() int64 {
+			g := group()
+			return max(g.LastAt, g.CreatedAt)
+		},
+		Selected: active,
+		OnClick:  func() { ws.selectGroup(id) },
+		OnMenu:   func(at ui.Point) { ctrl.menu.Set(rowMenu{BotID: id, Point: at}) },
+	})
+}
+
+// groupProjects 返回群的工作项目名，用「·」连起来；没有项目时为空。
+func (ctrl *sidebarCtrl) groupProjects(g groupRecord) string {
+	names := make([]string, 0, len(g.Projects))
+	for _, pj := range g.Projects {
+		names = append(names, ctrl.ws.projectName(g.ID, pj.Dir))
+	}
+	return strings.Join(names, " · ")
 }
 
 // groupStatus 返回群行的状态：有成员等你审批时是等你确认，否则有人在跑就是回复中，并带上第一个回复者的名字。

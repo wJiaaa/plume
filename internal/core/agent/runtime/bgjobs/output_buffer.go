@@ -345,6 +345,60 @@ func ReadTailPreview(logPath, scratchRoot string) (text string, truncated bool, 
 	return string(raw[i:]), true, nil
 }
 
+// lastLineBytes 是读最新一行时从日志末尾读的字节数：一行输出很少比它长，读得少，界面每秒读一次也不费。
+const lastLineBytes = 8 * 1024
+
+// ReadLastLine 读日志末尾一段里最新的一行输出（见 LastOutputLine），给任务面板收起时标题下那一行用；还没有输出时返回空串。
+func ReadLastLine(logPath, scratchRoot string) (string, error) {
+	clean, err := verifyScratchLogPath(logPath, scratchRoot)
+	if err != nil {
+		return "", err
+	}
+	f, err := os.Open(clean)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = f.Close() }() // 只读预览句柄关闭错误无害。
+	st, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	off := max(0, st.Size()-lastLineBytes)
+	if _, err := f.Seek(off, io.SeekStart); err != nil {
+		return "", err
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, lastLineBytes))
+	if err != nil {
+		return "", err
+	}
+	if off > 0 {
+		// 从中间读起时开头那行不完整：有换行就从下一行算，一整段都没换行时只跳过残缺的 UTF-8 续字节。
+		if i := strings.IndexByte(string(raw), '\n'); i >= 0 && i < len(raw)-1 {
+			raw = raw[i+1:]
+		}
+		for len(raw) > 0 && !utf8.RuneStart(raw[0]) {
+			raw = raw[1:]
+		}
+	}
+	return LastOutputLine(string(raw)), nil
+}
+
+// LastOutputLine 取一段输出里最新的一行：去掉颜色控制符，进度条那种用 \r 覆盖的行取最后一次的内容，空行跳过。
+func LastOutputLine(text string) string {
+	for text != "" {
+		line := text
+		if i := strings.LastIndexByte(strings.TrimRight(text, "\n"), '\n'); i >= 0 {
+			line, text = text[i+1:], text[:i]
+		} else {
+			text = ""
+		}
+		if clean := strings.TrimSpace(CleanMonitorLine(strings.TrimRight(line, "\n"))); clean != "" {
+			return clean
+		}
+	}
+	return ""
+}
+
 // ReadFullLogHead 读取完整日志开头最多 FullOutputViewBytes（2 MiB）用于界面完整输出预览。
 func ReadFullLogHead(logPath, scratchRoot string) (text string, truncated bool, err error) {
 	clean, err := verifyScratchLogPath(logPath, scratchRoot)

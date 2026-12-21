@@ -206,16 +206,26 @@ func TestParseRoute(t *testing.T) {
 		{"格式不对", `{"pick":"2"}`, nil, ""},
 	}
 	for _, c := range cases {
-		got, reason := parseRoute(c.text, g, bots)
-		if !slices.Equal(got, c.want) || reason != c.reason {
-			t.Errorf("%s：got=%v %q，want=%v %q", c.name, got, reason, c.want, c.reason)
+		got, dirs, reason := parseRoute(c.text, g, bots)
+		if !slices.Equal(got, c.want) || reason != c.reason || len(dirs) != 0 {
+			t.Errorf("%s：got=%v %v %q，want=%v %q", c.name, got, dirs, reason, c.want, c.reason)
 		}
+	}
+	// 群里有工作项目时，群主可以给人指定项目：编号、名字、目录都认，对不上的项目不算，只写编号的照旧。
+	g.Projects = []GroupProject{{Dir: "/w/plume", Name: "plume"}, {Dir: "/w/web", Name: "Web"}}
+	got, dirs, _ := parseRoute(`{"pick":[{"member":2,"project":1},{"member":"Alice","project":"web"},3],"reason":"分头干"}`, g, bots)
+	if !slices.Equal(got, []string{"bb", "ba"}) || dirs["bb"] != "/w/plume" || dirs["ba"] != "/w/web" {
+		t.Fatalf("派活应带上项目：%v %v", got, dirs)
+	}
+	got, dirs, _ = parseRoute(`{"pick":[{"member":1,"project":9},{"member":2,"project":"/w/plume"}]}`, g, bots)
+	if !slices.Equal(got, []string{"ba", "bb"}) || dirs["ba"] != "" || dirs["bb"] != "/w/plume" {
+		t.Fatalf("越界的项目编号不算，按目录也认：%v %v", got, dirs)
 	}
 	if got := routeError(fmt.Errorf("complete: %w", context.DeadlineExceeded)); got != RouteTimedOut {
 		t.Errorf("超时应写成固定代码，got=%q", got)
 	}
 	long := `{"pick":[1],"reason":"` + strings.Repeat("长", routeReasonRunes+10) + `"}`
-	if _, reason := parseRoute(long, g, bots); len([]rune(reason)) > routeReasonRunes+1 {
+	if _, _, reason := parseRoute(long, g, bots); len([]rune(reason)) > routeReasonRunes+1 {
 		t.Errorf("理由应截短，got %d 字", len([]rune(reason)))
 	}
 }

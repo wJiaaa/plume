@@ -159,10 +159,16 @@ func TestRedTeamCommandBypassBlocked(t *testing.T) {
 		t.Fatalf("计划模式通过工作区内软链读外部文件应触发审批，实际=%+v", linkDec)
 	}
 
-	// 7. escalate=true 必须保留真实高危原因而非被模型自编理由覆盖。
-	escDec := EvaluateBash(scope, "sudo rm -rf /", PermissionAuto, false, true, "检查磁盘状态")
+	// 7. escalate=true 必须保留真实高危原因而非被模型自编理由覆盖：
+	// 请求批准下审批卡上拼接真实风险与模型理由；帮我批准下直接拦下，回给模型的只有真实风险原因。
+	escDec := EvaluateBash(scope, "sudo rm -rf /", PermissionAsk, false, true, "检查磁盘状态")
 	if !escDec.NeedAsk || !escDec.MustAskHuman || escDec.AllowAlways || !strings.Contains(escDec.Reason, "检查磁盘状态") || escDec.Reason == "检查磁盘状态" {
 		t.Fatalf("escalate 应保留真实风险原因并拼接模型理由，实际=%+v", escDec)
+	}
+	autoEsc := EvaluateBash(scope, "sudo rm -rf /", PermissionAuto, false, true, "检查磁盘状态")
+	requireBashBlocked(t, autoEsc, "PermissionAuto 高危 escalate")
+	if autoEsc.Reason == "" || strings.Contains(autoEsc.Reason, "检查磁盘状态") {
+		t.Fatalf("帮我批准拦下高危 escalate 时只回真实风险原因，不采信模型自编理由，实际=%+v", autoEsc)
 	}
 
 	// 8. 二轮红队全覆盖：ANSI-C $'\'' 注入、sh -c --、无参 cd + 目录软链子文件、sed/sort/go/fd/env、PowerShell、case a)、xargs、find -delete、curl/CLI。
@@ -280,13 +286,17 @@ func TestRedTeamRound3ShellOptionMultiArgsCasePrefixAndANSICPanic(t *testing.T) 
 	}
 	for _, cmd := range multiOptAutoCmds {
 		dec := EvaluateBash(scope, cmd, PermissionAuto, false, false, "")
-		if !dec.NeedAsk {
-			t.Errorf("PermissionAuto 应拦住多选项壳拆包绕过：%s", cmd)
+		if !dec.Blocked || dec.NeedAsk {
+			t.Errorf("PermissionAuto 应自动拦下多选项壳拆包绕过：%s，实际=%+v", cmd, dec)
 		}
 	}
-	fullOptDec := EvaluateBash(scope, `bash -oc errexit 'cd && rm -rf .plume'`, PermissionFull, false, false, "")
-	if !fullOptDec.NeedAsk {
-		t.Error("PermissionFull 应拦住 bash -oc errexit 'cd && rm -rf .plume'（内层 cd 未拆包绕过）")
+	// 内层 cd 拆包后命中删 DataDir 的硬红线：请求批准强制人审，帮我批准自动拦下。
+	optCmd := `bash -oc errexit 'cd && rm -rf .plume'`
+	if d := EvaluateBash(scope, optCmd, PermissionAsk, false, false, ""); !d.NeedAsk || !d.MustAskHuman {
+		t.Errorf("PermissionAsk 应拦住 %s（内层 cd 未拆包绕过），实际=%+v", optCmd, d)
+	}
+	if d := EvaluateBash(scope, optCmd, PermissionAuto, false, false, ""); !d.Blocked {
+		t.Errorf("PermissionAuto 应自动拦下 %s（内层 cd 未拆包绕过），实际=%+v", optCmd, d)
 	}
 
 	// 2. P0-2: case 分支紧贴环境变量赋值、取反或引号粘连均须持续迭代剥离。
@@ -301,8 +311,8 @@ func TestRedTeamRound3ShellOptionMultiArgsCasePrefixAndANSICPanic(t *testing.T) 
 	}
 	for _, cmd := range caseBypassCmds {
 		dec := EvaluateBash(scope, cmd, PermissionAuto, false, false, "")
-		if !dec.NeedAsk {
-			t.Errorf("PermissionAuto 应拦住 case 紧贴前缀绕过：%s", cmd)
+		if !dec.Blocked || dec.NeedAsk {
+			t.Errorf("PermissionAuto 应自动拦下 case 紧贴前缀绕过：%s，实际=%+v", cmd, dec)
 		}
 	}
 

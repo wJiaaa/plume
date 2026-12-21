@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -13,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
+	"plume/internal/ui/molecules/form"
 )
 
 // groupFake 是内存版的群组 RPC：@ 名字或「所有人」决定谁回复；没 @ 人时这一轮先由群主判断，测试用 judge 给出结果。
@@ -23,12 +25,15 @@ type groupFake struct {
 	active  map[string]bool
 	nextG   int
 	nextJob int64
+	// pending 是各群等用户回答的「要把 X 加进工作项目吗」。
+	pending map[string]pendingProject
 }
 
 func newGroupFake(seed ...groupRecord) *groupFake {
 	return &groupFake{
 		groups: append([]groupRecord(nil), seed...),
 		msgs:   map[string][]groupMessage{}, rounds: map[string][]replyRound{}, active: map[string]bool{},
+		pending: map[string]pendingProject{},
 	}
 }
 
@@ -73,6 +78,7 @@ type groupReq struct {
 	Members []string `json:"members"`
 	Owner   string   `json:"owner"`
 	Seq     int64    `json:"seq"`
+	Accept  bool     `json:"accept"`
 }
 
 func (g *groupFake) dispatch(b *fakeBridge, method string, raw json.RawMessage) (json.RawMessage, error, bool) {
@@ -80,6 +86,8 @@ func (g *groupFake) dispatch(b *fakeBridge, method string, raw json.RawMessage) 
 	_ = json.Unmarshal(raw, &req)
 	i := g.find(req.ID)
 	switch method {
+	case rpcReorder:
+		return g.reorder(b, raw)
 	case rpcGroupList:
 		res, err := json.Marshal(groupListResult{Groups: g.groups})
 		return res, err, true
@@ -124,8 +132,14 @@ func (g *groupFake) dispatch(b *fakeBridge, method string, raw json.RawMessage) 
 	case rpcGroupRetry:
 		return g.retry(b, req.ID, req.Seq)
 	case rpcGroupState:
-		res, err := json.Marshal(stateResult{Rounds: g.rounds[req.ID], Active: g.active[req.ID]})
+		st := stateResult{Rounds: g.rounds[req.ID], Active: g.active[req.ID]}
+		if pp, ok := g.pending[req.ID]; ok {
+			st.PendingProject = &pp
+		}
+		res, err := json.Marshal(st)
 		return res, err, true
+	case rpcGroupProjectConfirm:
+		return g.confirmProject(i, req)
 	case rpcGroupRoute:
 		if i < 0 {
 			return nil, errors.New("not found"), true
@@ -157,6 +171,45 @@ func (g *groupFake) apply(rec *groupRecord, p groupPatch) {
 	if p.Muted != nil {
 		rec.Muted = *p.Muted
 	}
+	if p.Projects != nil {
+		rec.Projects = slices.Clone(*p.Projects)
+	}
+	if p.Archived != nil {
+		rec.Archived = *p.Archived
+	}
+}
+
+// reorder 模拟插件按左栏拖拽后的顺序写位置。
+func (g *groupFake) reorder(b *fakeBridge, raw json.RawMessage) (json.RawMessage, error, bool) {
+	var req struct {
+		Kind string   `json:"kind"`
+		IDs  []string `json:"ids"`
+	}
+	_ = json.Unmarshal(raw, &req)
+	for n, id := range req.IDs {
+		if i := b.find(id); req.Kind == rpcReorderBots && i >= 0 {
+			b.bots[i].Order = n + 1
+		}
+		if i := g.find(id); req.Kind == rpcReorderGroups && i >= 0 {
+			g.groups[i].Order = n + 1
+		}
+	}
+	return json.RawMessage(`{"ok":true}`), nil, true
+}
+
+// confirmProject 模拟插件回答项目询问：同意时加进列表并留一条「已加入」提示；两种回答都清掉待确认项。
+func (g *groupFake) confirmProject(i int, req groupReq) (json.RawMessage, error, bool) {
+	pp, ok := g.pending[req.ID]
+	if i < 0 || !ok || pp.Seq != req.Seq {
+		return nil, errors.New("no pending project"), true
+	}
+	delete(g.pending, req.ID)
+	if req.Accept {
+		g.groups[i].Projects = append(g.groups[i].Projects, groupProject{Dir: pp.Dir, Name: filepath.Base(pp.Dir)})
+		msgs := g.msgs[req.ID]
+		g.msgs[req.ID] = append(msgs, groupMessage{Seq: msgs[len(msgs)-1].Seq + 1, Author: authorSystem, Notice: noticeProjectAdded, Project: pp.Dir})
+	}
+	return json.RawMessage(`{"ok":true}`), nil, true
 }
 
 func (g *groupFake) send(b *fakeBridge, i int, text string) (json.RawMessage, error, bool) {
@@ -349,8 +402,8 @@ func TestGroupComposerMentionSendAndStopAll(t *testing.T) {
 	bridge.groups = newGroupFake(seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002"))
 	e := newBotsEnv(t, bridge, host)
 	e.click("攻关小组")
-	if !e.tt.HasText(m.BotsHintOwner("小狐")) {
-		t.Fatalf("草稿没 @ 人时提示由群主判断，texts=%q", e.tt.Texts())
+	if e.tt.HasText(m.BotsHintOwner("小狐")) {
+		t.Fatalf("输入框上方不再预告由群主判断谁回复，texts=%q", e.tt.Texts())
 	}
 	e.focusField(m.BotsGroupPlaceholder("攻关小组"))
 	e.tt.Type("@")
@@ -368,9 +421,6 @@ func TestGroupComposerMentionSendAndStopAll(t *testing.T) {
 	e.tt.Type("看看这个")
 	e.tt.Advance(time.Second)
 	e.settle()
-	if !e.tt.HasText(m.BotsHintWillReply("小猫")) {
-		t.Fatalf("提示行应说明小猫会回复，texts=%q", e.tt.Texts())
-	}
 	e.tt.Key(0, ui.KeyEnter)
 	e.settle()
 	if got := bridge.lastArgs(rpcGroupSend); got["text"] != "@小猫 看看这个" {
@@ -381,17 +431,17 @@ func TestGroupComposerMentionSendAndStopAll(t *testing.T) {
 	}
 	host.setLive("gs-b000000000002", memberLive{Running: true, Activity: "读取 main.go"})
 	e.settle()
-	if !e.tt.HasText("读取 main.go") || !e.tt.HasText(m.BotsStopAll()) {
-		t.Fatalf("回复中应显示当前动作与「全部停止」，texts=%q", e.tt.Texts())
+	if _, ok := e.tt.AccessByRole(ui.RoleButton, m.BotsStopAll()); !e.tt.HasText("读取 main.go") || !ok {
+		t.Fatalf("回复中应显示当前动作，发送键变成「全部停止」，texts=%q", e.tt.Texts())
 	}
-	e.click(m.BotsStopAll())
+	e.clickAccess(ui.RoleButton, m.BotsStopAll())
 	if got := bridge.lastArgs(rpcGroupStop); got["id"] != "g000000000001" || got["botId"] != "" {
 		t.Fatalf("全部停止参数不对：%v", got)
 	}
 	e.assertClean()
 }
 
-func TestGroupTimelineRepliesAndFlowDetail(t *testing.T) {
+func TestGroupTimelineRepliesRelayAndReplyTo(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
 	gf := newGroupFake(seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002"))
@@ -412,28 +462,20 @@ func TestGroupTimelineRepliesAndFlowDetail(t *testing.T) {
 	if !e.tt.HasText(m.BotsRelayFrom("小狐")) || !e.tt.HasText(m.BotsReplyFailed()) || !e.tt.HasText("好的") {
 		t.Fatalf("消息流应显示回复、接力来源与失败，texts=%q", e.tt.Texts())
 	}
-	if !e.tt.HasText(m.BotsFlowProgress(2, 2)) {
-		t.Fatalf("回复进度应显示本轮进度，texts=%q", e.tt.Texts())
-	}
 	if err := e.tt.Hover("好的"); err != nil {
 		t.Fatal(err)
 	}
 	e.settle()
-	e.click(m.BotsReplyTo())
-	if d := e.workspace().conv("g000000000001").draft.Peek(); !strings.HasPrefix(d, "@") || !strings.HasSuffix(d, " ") {
-		t.Fatalf("「回复」应在输入框插入 @名字，draft=%q", d)
+	for _, removed := range []string{"回复", "查看过程"} {
+		if _, ok := e.tt.AccessByRole(ui.RoleButton, removed); ok {
+			t.Fatalf("拍档消息操作行不应再出现 %q", removed)
+		}
 	}
-	e.click(m.BotsFlowDetail("小猫"))
-	if !slices.Contains(host.readOnly, "gs-b000000000002") || !e.tt.HasText(m.CommonBack()) {
-		t.Fatalf("点卡片应只读打开成员会话，readOnly=%v", host.readOnly)
+	if _, ok := e.tt.AccessByRole(ui.RoleButton, m.CommonCopy()); !ok {
+		t.Fatal("拍档消息操作行应保留「复制」")
 	}
-	e.click(m.CommonBack())
-	if !e.tt.HasText(m.BotsFlowProgress(2, 2)) {
-		t.Fatalf("返回后应回到卡片列表，texts=%q", e.tt.Texts())
-	}
-	e.click(m.BotsFlowHide())
-	if e.workspace().flowOpen.Peek() || e.tt.HasText(m.BotsFlowProgress(2, 2)) {
-		t.Fatal("收起后回复进度面板应消失")
+	if d := e.workspace().conv("g000000000001").draft.Peek(); d != "" {
+		t.Fatalf("悬停拍档消息不应往输入框插入内容，draft=%q", d)
 	}
 	e.assertClean()
 }
@@ -472,7 +514,7 @@ func TestGroupFailedReplyShowsReasonAndRetries(t *testing.T) {
 	e.assertClean()
 }
 
-func TestGroupFlowCountsFailuresAndMergesRetries(t *testing.T) {
+func TestGroupRetryReplacesFailedReply(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
 	gid := "g000000000001"
@@ -491,17 +533,14 @@ func TestGroupFlowCountsFailuresAndMergesRetries(t *testing.T) {
 	bridge.groups = gf
 	e := newBotsEnv(t, bridge, host)
 	e.click("攻关小组")
-	if !e.tt.HasText(m.BotsFlowProgressFailed(1, 2, 1)) {
-		t.Fatalf("出错的不算已回复，单独说明，texts=%q", e.tt.Texts())
+	if !e.tt.HasText(m.BotsFailError("超时")) || !e.tt.HasText(m.CommonRetry()) {
+		t.Fatalf("出错的回复应写明原因并给出「重试」，texts=%q", e.tt.Texts())
 	}
 
-	// 重试：同一位成员对同一条消息只留一张卡，显示最新这次。
+	// 重试：插件给同一位成员排上新的一次。
 	e.click(m.CommonRetry())
-	if !e.tt.HasText(m.BotsFlowProgress(1, 2)) || len(e.workspace().conv(gid).rounds[0].Jobs) != 3 {
-		t.Fatalf("重试中应按两位成员算进度，texts=%q", e.tt.Texts())
-	}
-	if n := len(latestAttempts(e.workspace().conv(gid).rounds[0].Jobs)); n != 2 {
-		t.Fatalf("重试的那次应替换原来的卡片，得到 %d 张", n)
+	if len(e.workspace().conv(gid).rounds[0].Jobs) != 3 {
+		t.Fatalf("重试应排上新的一次，jobs=%+v", e.workspace().conv(gid).rounds[0].Jobs)
 	}
 	// 重试回来了：旧的失败说明变成历史，不再给「重试」。
 	gf.rounds[gid][0].Jobs[2].State, gf.rounds[gid][0].Jobs[2].ReplySeq = jobDone, 4
@@ -513,8 +552,8 @@ func TestGroupFlowCountsFailuresAndMergesRetries(t *testing.T) {
 		}
 	}
 	e.settle()
-	if !e.tt.HasText(m.BotsFlowProgress(2, 2)) || !e.tt.HasText("补上了") || e.tt.HasText(m.CommonRetry()) {
-		t.Fatalf("重试成功后两位都算已回复、不再有「重试」，texts=%q", e.tt.Texts())
+	if !e.tt.HasText("补上了") || e.tt.HasText(m.CommonRetry()) {
+		t.Fatalf("重试成功后回复进群、不再有「重试」，texts=%q", e.tt.Texts())
 	}
 	if !e.tt.HasText(m.BotsFailError("超时")) {
 		t.Fatalf("旧的失败说明作为历史保留，texts=%q", e.tt.Texts())
@@ -531,8 +570,8 @@ func TestGroupConfigEditsMembersOwnerAndName(t *testing.T) {
 	e.click("攻关小组")
 	e.click(m.BotsTabConfig())
 	e.click(m.BotsGroupRemoveMember("小狐"))
-	if bridge.count(rpcGroupUpdate) != 0 {
-		t.Fatal("只剩 2 个成员时不能移出")
+	if bridge.count(rpcGroupUpdate) != 0 || e.tt.HasText(m.BotsGroupRemoveOwnerAsk("小狐", "攻关小组", "小猫")) {
+		t.Fatal("只剩 2 个成员时不能移出，点 × 也不展开确认")
 	}
 	e.click(m.BotsGroupAddMember())
 	e.click("小熊")
@@ -544,7 +583,29 @@ func TestGroupConfigEditsMembersOwnerAndName(t *testing.T) {
 	if g, _ := ws.groupByID("g000000000001"); g.Owner != "b000000000001" || countText(e, m.BotsGroupOwner()) != 3 || !e.tt.HasText(m.BotsGroupOwnerHint()) {
 		t.Fatalf("群主小狐名字旁应有「群主」小标，并说明群主做什么，texts=%q", e.tt.Texts())
 	}
+	// 移出要就地确认：先在小熊这一行按 Esc 收回，焦点回到 ×；再移出群主小狐，问话里说明小猫接任。
+	updates := bridge.count(rpcGroupUpdate)
+	e.click(m.BotsGroupRemoveMember("小熊"))
+	if !e.tt.HasText(m.BotsGroupRemoveAsk("小熊", "攻关小组")) || !e.tt.Focused(m.BotsGroupRemoveConfirm()) {
+		t.Fatalf("点 × 后这一行变成问话和「取消 / 移出」，焦点在「移出」，texts=%q", e.tt.Texts())
+	}
+	e.tt.Key(0, ui.KeyEscape)
+	e.settle()
+	if e.tt.HasText(m.BotsGroupRemoveAsk("小熊", "攻关小组")) || !e.tt.Focused(m.BotsGroupRemoveMember("小熊")) || !e.tt.HasText(m.CommonDone()) {
+		t.Fatalf("Esc 只收回确认、焦点回到 ×，配置弹窗还开着，texts=%q", e.tt.Texts())
+	}
 	e.click(m.BotsGroupRemoveMember("小狐"))
+	if !e.tt.HasText(m.BotsGroupRemoveOwnerAsk("小狐", "攻关小组", "小猫")) {
+		t.Fatalf("移出群主时问话里说明谁接任，texts=%q", e.tt.Texts())
+	}
+	e.tt.Key(0, ui.KeyEnter)
+	e.settle()
+	if bridge.count(rpcGroupUpdate) != updates {
+		t.Fatal("刚展开的确认不接受回车，免得双击直接移出")
+	}
+	e.tt.Advance(form.InlineConfirmGuard)
+	e.tt.Key(0, ui.KeyEnter)
+	e.settle()
 	if got := bridge.lastArgs(rpcGroupUpdate); fmt.Sprint(got["members"]) != "[b000000000002 b000000000003]" {
 		t.Fatalf("移出成员参数不对：%v", got)
 	}
@@ -601,8 +662,8 @@ func TestGroupSidebarRowPreviewMuteAndDelete(t *testing.T) {
 	if !e.tt.HasText(m.BotsMenuUnmute()) {
 		t.Fatalf("静音的群右键菜单应提供「取消静音」，texts=%q", e.tt.Texts())
 	}
-	if e.tt.HasText(m.SessionMenuRename()) {
-		t.Fatal("群的右键菜单不再有「重命名」")
+	if !e.tt.HasText(m.SessionMenuRename()) {
+		t.Fatal("群的右键菜单应和会话列表一样有「重命名」")
 	}
 	e.click(m.CommonDelete())
 	if !e.tt.HasText(m.BotsGroupDeleteDetail()) {

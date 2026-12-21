@@ -112,7 +112,7 @@ func NewExecutorWithOptions(a *state.App, opts ExecutorOptions) *Executor {
 		ex.boundUI = true
 		ex.rt = a.RT
 		ex.signals = &a.Signals
-		ex.currentID = func() string { return a.CurrentID }
+		ex.currentID = func() string { return a.PanelSessionID() }
 		ex.startTermTab = func(st *TabState, extraEnv map[string]string, onExit func(code int)) {
 			newView(a, host).startTerminalWithEnvAndExit(st, extraEnv, onExit)
 		}

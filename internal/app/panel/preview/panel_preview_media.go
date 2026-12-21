@@ -65,7 +65,7 @@ func (a *view) ownerSessionForPreviewState(st *TabState) string {
 	if sid := st.ownerSession(); sid != "" {
 		return sid
 	}
-	return a.app.CurrentID
+	return a.app.PanelSessionID()
 }
 
 func (a *view) ensurePDFWebView(st *TabState) {

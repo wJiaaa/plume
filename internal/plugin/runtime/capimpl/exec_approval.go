@@ -86,11 +86,14 @@ func (r *Router) handleProcessExec(ctx context.Context, req capgate.Request, isE
 
 	dec := approval.EvaluateBash(tc.Scope, fullCmd, approval.PermissionMode(tc.Permission), tc.EffectiveReadOnly, isEscalate, in.Reason)
 	if dec.Denied {
+		if dec.Blocked {
+			tc.NoteAutoBlocked(approval.BlockedReason(dec.Reason))
+		}
 		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, dec.DenyMessage)
 	}
 
-	// 提权执行强制走人工审批且禁用 AllowAlways（绝不允许自动放行或跨命名空间放行）。
-	needAsk := dec.NeedAsk || isEscalate
+	// 提权要不要问人由权限矩阵按档位定（只有「请求批准」会问）；问人时禁用 AllowAlways，绝不跨命名空间放行。
+	needAsk := dec.NeedAsk
 	allowAlways := dec.AllowAlways && !dec.MustAskHuman && !isEscalate && !req.Caller.StewardActive
 	subject := dec.Subject
 	if !allowAlways {
@@ -169,6 +172,18 @@ func (r *Router) handleApprovalRequest(ctx context.Context, req capgate.Request)
 	}
 	if !eval.needAsk {
 		return marshalJSON(pluginapi.ApproveResult{Decision: pluginapi.ApproveDecisionAutoAllowed})
+	}
+	// 只有「请求批准」出审批卡：完全访问直接放行；帮我批准下普通确认放行，强制人审或提权的自动拦下。
+	switch agent.NormalizePermissionMode(tcCopy.Permission) {
+	case agent.PermissionFull:
+		return marshalJSON(pluginapi.ApproveResult{Decision: pluginapi.ApproveDecisionAutoAllowed})
+	case agent.PermissionAuto:
+		if !eval.mustAskHuman && !in.ForceHuman && !eval.isEscalation {
+			return marshalJSON(pluginapi.ApproveResult{Decision: pluginapi.ApproveDecisionAutoAllowed})
+		}
+		reason := approval.BlockedReason(firstNonEmpty(eval.reason, in.Reason))
+		tcCopy.NoteAutoBlocked(reason)
+		return marshalJSON(pluginapi.ApproveResult{Decision: pluginapi.ApproveDecisionPolicyDeny, Reason: approval.BlockedMessage(reason)})
 	}
 
 	title := firstNonEmpty(in.Title, in.Action, string(in.Op))

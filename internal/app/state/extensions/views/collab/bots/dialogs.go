@@ -1,5 +1,5 @@
 // dialogs.go 托管新建拍档弹窗、删除拍档的确认弹窗（记录移除、会话归档，目录留在磁盘上）与新建群组弹窗，
-// 全部用基座的 overlay.ModalDialog / ConfirmDialog，弹出、收起和焦点管理与应用其他弹窗一致。
+// 全部用基座的 overlay.ModalDialog / ConfirmDialog，弹出、收起和焦点管理与应用其他弹窗一致；拍档和群组共用的配置弹窗外框在 group_config.go。
 package bots
 
 import (
@@ -19,6 +19,7 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -106,11 +107,18 @@ func (p *pageCtrl) buildDeleteDialog() {
 }
 
 const (
-	newBotDialogWidth   = 480
-	newBotAvatarSize    = 56
-	newBotInstrMinH     = 120
-	newBotInstrMaxH     = 240
-	newGroupDialogWidth = 440
+	newBotDialogWidth = 480
+	configDialogWidth = 640
+	// botConfigMaxH 让拍档配置这种长表单尽量占满窗口高度；groupConfigMaxH 是群配置弹窗的高度上限。
+	botConfigMaxH    = 4096
+	groupConfigMaxH  = 600
+	newBotAvatarSize = 56
+	newBotInstrMinH  = 120
+	newBotInstrMaxH  = 240
+	// newGroupDialogWidth 放得下设置行里的名称、说明和 240 宽的控件，不用把控件挤到下一行。
+	newGroupDialogWidth = 520
+	// newGroupOwnerSelectWidth 是新建群里「群主」下拉的宽度，比群设置里的窄。
+	newGroupOwnerSelectWidth = 168
 )
 
 // buildNewBotDialog 在 ws.newBot 为真时弹出新建拍档：必须选一个文本模型（预选默认模型），
@@ -277,7 +285,7 @@ func (d *newBotDialog) build() {
 					})
 				})
 				d.buildModel(r)
-				buildInstructionsField("bots-newbot-instr", d.instr, newBotInstrMinH, newBotInstrMaxH)
+				buildInstructionsField("bots-newbot-instr", d.instr, newBotInstrMinH, newBotInstrMaxH, false)
 				ui.Show(d.failed.Get, func() {
 					ui.Text(locales.BotsCreateFailed).Style(
 						s.FontSize(theme.FontCaption),
@@ -441,58 +449,70 @@ func (d *newGroupDialog) build() {
 		BlockClose: d.creating.Get,
 		OnClose:    d.close,
 		Body: func() {
-			ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space20, 0, theme.Space20), s.Gap(theme.Space12)).Children(func() {
-				ui.Text(locales.BotsNewGroup).Style(
-					s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-				)
-				form.TextField(form.TextFieldSpec{
-					BoxKey:      "bots-newgroup-name-box",
-					InputKey:    "bots-newgroup-name",
-					Value:       d.name,
-					Label:       locales.BotsGroupNameLabel,
-					Placeholder: locales.BotsGroupNamePlaceholder,
-					Height:      theme.HeightLG,
-					AutoFocus:   true,
-					OnSubmit:    d.create,
-				})
-				ui.Text(locales.BotsGroupPickMembers).Style(
-					s.FontSize(theme.FontSmall),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-				)
-				layout.NativeScroll("bots-newgroup-list", nil, layout.NativeScrollOptions{MaxHeight: 300, FitContent: true}, func() {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-						ui.For(ids, func(id string) string { return id }, func(id string) { d.buildPick(r, id) })
+			// 和群配置一样：设置页的浅底上放白卡，先填群名，再勾成员，最后定群主。
+			ui.Column().Style(
+				s.Width(s.Fill), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.SettingsBg })),
+			).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space20, 0, theme.Space20), s.Gap(theme.Space16)).Children(func() {
+					ui.Text(locales.BotsNewGroup).Style(
+						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					)
+					table.ReactiveSectionBlock(nil, nil, func() {
+						table.ReactiveSettingRowWithIcon(icons.MessagesSquare, locales.BotsGroupNameLabel, nil, func() {
+							ui.Box().Style(s.Width(defaultSelectSize)).Children(func() {
+								form.TextField(form.TextFieldSpec{
+									BoxKey:      "bots-newgroup-name-box",
+									InputKey:    "bots-newgroup-name",
+									Value:       d.name,
+									Label:       locales.BotsGroupNameLabel,
+									Placeholder: locales.BotsGroupNamePlaceholder,
+									AutoFocus:   true,
+									OnSubmit:    d.create,
+								})
+							})
+						})
+					})
+					table.ReactiveSectionBlock(locales.BotsGroupPickMembers, nil, func() {
+						// 勾选行悬停时有浅色底，卡片两边留一点边距，底色不贴着卡片边。
+						ui.Column().Style(s.Width(s.Fill), s.Padding(0, theme.Space4), s.Gap(2)).Children(func() {
+							layout.NativeScroll("bots-newgroup-list", nil, layout.NativeScrollOptions{MaxHeight: 300, FitContent: true}, func() {
+								ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+									ui.For(ids, func(id string) string { return id }, func(id string) { d.buildPick(r, id) })
+								})
+							})
+							d.buildNewAgentRow(r)
+						})
+					})
+					table.ReactiveSectionBlock(nil, nil, func() {
+						table.ReactiveSettingRowWithIcon(icons.User, locales.BotsGroupOwner, locales.BotsGroupOwnerHint, func() {
+							// 新建群的弹窗窄，下拉收窄些，让「该谁回复」的说明留在一行。
+							buildOwnerSelect(ws, ownerSelectSpec{
+								key:     "bots-newgroup-owner",
+								value:   d.ownerOf,
+								members: d.picked.Get,
+								onPick:  d.owner.Set,
+								width:   newGroupOwnerSelectWidth,
+							})
+						})
+					})
+					ui.Show(func() bool { return d.errText.Get() != "" }, func() {
+						ui.Text(d.errText).Style(
+							s.FontSize(theme.FontCaption), s.Padding(0, theme.Space4),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
+						)
 					})
 				})
-				d.buildNewAgentRow(r)
-				ui.Text(locales.BotsGroupOwner).Style(
-					s.FontSize(theme.FontSmall), s.Padding(theme.Space4, 0, 0, 0),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-				)
-				buildOwnerSelect(ws, ownerSelectSpec{
-					key:     "bots-newgroup-owner",
-					value:   d.ownerOf,
-					members: d.picked.Get,
-					onPick:  d.owner.Set,
-				})
-				buildOwnerHint(r)
-				ui.Show(func() bool { return d.errText.Get() != "" }, func() {
-					ui.Text(d.errText).Style(
-						s.FontSize(theme.FontCaption),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })),
-					)
-				})
-			})
-			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Padding(theme.Space20), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-				action.Button(action.ButtonSpec{
-					Key: "bots-newgroup-cancel", Label: locales.CommonCancel, Tone: action.ToneSecondary, Size: action.SizeXL,
-					Disabled: d.creating.Get, OnClick: d.close,
-				})
-				action.Button(action.ButtonSpec{
-					Key: "bots-newgroup-ok", Label: locales.CommonCreate, Tone: action.TonePrimary, Size: action.SizeXL,
-					Disabled: func() bool { return d.creating.Get() || len(d.picked.Get()) < minMembers },
-					OnClick:  d.create,
+				ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Padding(theme.Space20), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+					action.Button(action.ButtonSpec{
+						Key: "bots-newgroup-cancel", Label: locales.CommonCancel, Tone: action.ToneOutline, Size: action.SizeXL,
+						Disabled: d.creating.Get, OnClick: d.close,
+					})
+					action.Button(action.ButtonSpec{
+						Key: "bots-newgroup-ok", Label: locales.CommonCreate, Tone: action.TonePrimary, Size: action.SizeXL,
+						Disabled: func() bool { return d.creating.Get() || len(d.picked.Get()) < minMembers },
+						OnClick:  d.create,
+					})
 				})
 			})
 		},
@@ -506,7 +526,7 @@ func (d *newGroupDialog) buildNewAgentRow(r ui.Reader[theme.Palette]) {
 		Label:      locales.BotsNewAgent,
 		Tone:       primitive.ToneGhost,
 		Radius:     primitive.RadiusBtn,
-		Padding:    s.Padding(6, 8),
+		Padding:    s.Padding(6, theme.Space12),
 		Gap:        theme.Space10,
 		Align:      s.Center,
 		ExtraStyle: []s.Attr{theme.HoverOf(r)},
@@ -537,17 +557,21 @@ func (d *newGroupDialog) buildPick(r ui.Reader[theme.Palette], id string) {
 	bot := func() botRecord { return ws.readRecord(id) }
 	picked := func() bool { return slices.Contains(d.picked.Get(), id) }
 	action.RowSurface(primitive.ClickableBoxSpec{
-		Key:        "bots-newgroup-pick-" + id,
-		Label:      func() string { return bot().Name },
-		Tone:       primitive.ToneGhost,
-		Radius:     primitive.RadiusBtn,
-		Padding:    s.Padding(6, 8),
-		Gap:        theme.Space10,
-		Align:      s.Center,
-		Role:       ui.RoleCheckBox,
-		Selected:   picked,
-		ExtraStyle: []s.Attr{theme.HoverOf(r)},
-		OnClick:    func() { d.toggle(id) },
+		Key:   "bots-newgroup-pick-" + id,
+		Label: func() string { return bot().Name },
+		// 选中只看右边的勾，行本身不铺底色；悬停时才浅浅高亮。
+		Tone:     primitive.ToneBare,
+		Radius:   primitive.RadiusBtn,
+		Padding:  s.Padding(6, theme.Space12),
+		Gap:      theme.Space10,
+		Align:    s.Center,
+		Role:     ui.RoleCheckBox,
+		Selected: picked,
+		ExtraStyle: []s.Attr{
+			theme.HoverOf(r),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr { return s.Hover(s.Background(cur.CardHover)) }),
+		},
+		OnClick: func() { d.toggle(id) },
 		Children: func(primitive.InteractiveState) {
 			buildAvatar("bots-newgroup-av-"+id, deps, func() string { return bot().Avatar }, memberAvatarSize)
 			ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space6), s.Align(s.Center)).Children(func() {
@@ -587,4 +611,14 @@ func (ws *botsWorkspace) ownedGroupNames(botID string) string {
 		}
 	}
 	return strings.Join(names, locales.BotsNameSeparator())
+}
+
+// dangerCard 是配置弹窗最底下的删除入口：和设置页一样一张白卡一行，左边垃圾桶，中间标题和一句后果，
+// 右边红框「删除」；点了仍弹确认框。
+func dangerCard(key string, title, consequence func() string, onClick func()) {
+	table.ReactiveSectionBlock(nil, nil, func() {
+		table.ReactiveSettingRowWithIcon(icons.Trash2, title, consequence, func() {
+			action.Button(action.ButtonSpec{Key: key, Label: locales.CommonDelete, Tone: action.ToneDangerOutline, OnClick: onClick})
+		})
+	})
 }

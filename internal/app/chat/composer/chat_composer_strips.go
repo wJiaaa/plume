@@ -13,7 +13,6 @@ import (
 
 	"plume/internal/app/chat/transcript/cards"
 	"plume/internal/app/state"
-	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
@@ -145,9 +144,8 @@ func (a *view) renderQuoteChipMenuFor(pc paneComposer, cardW float32, q state.Dr
 }
 
 func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
-	c, pal := ui.Current(), theme.Reader()
-	readRed, readMsgs := a.reducedReader(pal), func() locales.Messages { return locales.In(c.Locale()) }
-	inkFaintCol, inkMutedCol := palFaint(pal), palMuted(pal)
+	c := ui.Current()
+	readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 	stripCtxMenu := overlay.NewPointMenuController[string]()
 	// 按 AttachmentChips.Version + ui.For 按 att.Id 挂载，打字与流式吐 token 期间零重建、不重播弹出动画。
 	imgIDsMemo := ui.NewMemoFunc(func() []string {
@@ -161,14 +159,6 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
 		}
 		return ids
 	}, slices.Equal)
-	type attThumbSnap struct {
-		name, mediaPath string
-		loading         bool
-	}
-	type thumbKey struct {
-		loading, imgLoad bool
-		bmp              *ui.Bitmap
-	}
 	layout.NativeScrollHorizontal(
 		pc.scoped("composer-attachments-scroll"),
 		pc.draft.AttachmentChips.EnsureStripScroll(),
@@ -184,80 +174,21 @@ func (a *view) buildAttachmentStripFor(pc paneComposer, cardW func() float32) {
 						}
 						return attThumbSnap{}
 					})
-					wrapHovered := ui.NewSignal(false)
-					ui.Box().Key(pc.scoped("att-wrap-"+attID)).Style(s.NoShrink(true), theme.MotionAttr(motion.TagPopSpec())).OnHover(wrapHovered.Set).Children(func() {
-						tile := primitive.ClickableBox(primitive.ClickableBoxSpec{
-							Key: pc.scoped("att-tile-" + attID), Tone: primitive.ToneBare,
-							Radius: primitive.RadiusBtn, Width: 56, Height: 56, Justify: s.Center,
-							Label: func() string { return readMsgs().ChatPreviewImageLabel(attMemo.Get().name) },
-							Tooltip: func() string {
-								return attMemo.Get().name + "\n" + kit.AttachmentKindLabel(readMsgs(), kit.AttachmentKindImage)
-							},
-							ExtraStyle: []s.Attr{
-								s.BorderWidth(1), s.Overflow(s.Clip), theme.HoverOf(pal),
-								theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-									return s.Of(s.BorderColor(cur.Line), s.Background(cur.Card), s.Hover(s.BorderColor(cur.LineFloat), s.Opacity(0.92)))
-								}),
-							},
-							OnClick: func() {
-								if att, ok := findAttachmentByID(pc.draft.Attachments, attID); ok && !att.Loading && att.MediaPath != "" {
-									a.previewImageAttachmentFor(pc.cp.ID, pc.draft.Attachments, att)
-								}
-							},
-							Children: func(_ primitive.InteractiveState) {
-								thumbMemo := ui.NewMemo(func() thumbKey {
-									_ = a.app.Composer.MediaBitmaps.EnsureVersion().Get()
-									sn := attMemo.Get()
-									if sn.loading {
-										return thumbKey{loading: true}
-									}
-									var bmp *ui.Bitmap
-									var imgLoad bool
-									if a.host.MediaThumbBitmapState != nil && sn.mediaPath != "" {
-										bmp, imgLoad = a.host.MediaThumbBitmapState(sn.mediaPath, state.MediaThumbSmallMax)
-									}
-									return thumbKey{imgLoad: imgLoad, bmp: bmp}
-								})
-								ui.DynamicOn(thumbMemo.Get, func(tk thumbKey) {
-									switch {
-									case tk.loading:
-										anim.DrawStatusSpinner(15, inkFaintCol, ui.Untrack(readRed))
-									case tk.bmp != nil:
-										ui.Image(tk.bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-									case tk.imgLoad:
-										ui.Icon(icons.Image).Style(s.Width(16), s.Height(16), s.TextColor(inkFaintCol))
-									default:
-										ui.Icon(icons.Image).Style(s.Width(16), s.Height(16), s.TextColor(inkMutedCol))
-									}
-								})
-							},
-						})
-						overlay.BindRightClick(tile, func(pt ui.Point) {
-							stripCtxMenu.Open(pt, attMemo.Peek().name, attID)
-						})
-						rmAlpha := anim.AnimateToOrJump(func() float32 { return anim.FadeRevealOpacity(wrapHovered.Get()) }, anim.HoverFadeAnimation(), readRed)
-						primitive.ClickableBox(primitive.ClickableBoxSpec{
-							Key: pc.scoped("att-rm-" + attID), Tone: primitive.ToneBare,
-							Width: 18, Height: 18, CustomRadius: 9, Justify: s.Center,
-							Label:   func() string { return readMsgs().ChatRemoveAttachmentLabel(attMemo.Get().name) },
-							Tooltip: func() string { return readMsgs().ChatRemoveAttachmentTooltip(attMemo.Get().name) },
-							ExtraStyle: []s.Attr{
-								s.Position(s.Absolute), s.Top(s.Offset(-6)), s.Right(s.Offset(-6)), s.BorderWidth(1), ui.LiveOpacity(rmAlpha),
-								theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-									return s.Of(s.Background(cur.Float), s.BorderColor(cur.Line), s.Hover(s.Background(cur.CardHover)))
-								}),
-							},
-							OnClick: func() { a.detachAttachmentFor(ui.Untrack(c.Locale), pc, cardW(), attID) },
-							Children: func(st primitive.InteractiveState) {
-								ui.Icon(icons.Close).Style(s.Width(10), s.Height(10), s.TextColor(func() s.Color {
-									cur := pal.Get()
-									if st.Hovered() {
-										return cur.Ink
-									}
-									return cur.InkMuted
-								}))
-							},
-						})
+					a.buildAttachmentTile(attTileSpec{
+						key:     func(part string) string { return pc.scoped(part + attID) },
+						snap:    attMemo.Get,
+						isImage: true,
+						label:   func() string { return readMsgs().ChatPreviewImageLabel(attMemo.Get().name) },
+						tooltip: func() string {
+							return attMemo.Get().name + "\n" + kit.AttachmentKindLabel(readMsgs(), kit.AttachmentKindImage)
+						},
+						onOpen: func() {
+							if att, ok := findAttachmentByID(pc.draft.Attachments, attID); ok && !att.Loading && att.MediaPath != "" {
+								a.previewImageAttachmentFor(pc.cp.ID, pc.draft.Attachments, att)
+							}
+						},
+						onRemove: func() { a.detachAttachmentFor(ui.Untrack(c.Locale), pc, cardW(), attID) },
+						onMenu:   func(pt ui.Point) { stripCtxMenu.Open(pt, attMemo.Peek().name, attID) },
 					})
 				})
 			})

@@ -72,6 +72,7 @@ type Controller struct {
 	activeTurnIDs               sync.Map
 	turnSeq                     atomic.Uint64
 	pendingTransfers            sync.Map
+	livePerms                   map[string]*livePermission // 进行中轮次的实时档位，只在主线程读写
 
 	engineOnce      sync.Once
 	sessionSyncOnce sync.Once
@@ -125,6 +126,20 @@ func (t *Controller) EffectivePermissionFor(cwd string) (mode agent.PermissionMo
 	}
 	cfg := sidebarproj.EffectiveProjectConfigFor(a, cwd)
 	eff, tight := project.EffectivePermission(string(global), cfg.PermissionMode)
+	return agent.NormalizePermissionMode(agent.PermissionMode(eff)), tight, cfg.Warnings
+}
+
+// EffectivePermissionForSession 按会话解析实际生效的权限档位：会话级覆写（计划批准「开启自动」或交接继承）与拍档自己的设置
+// 先定基础档，再叠加项目收紧，和开轮时用的一致，输入框显示的就是真正生效的档位。
+func (t *Controller) EffectivePermissionForSession(sessionID string) (mode agent.PermissionMode, tightened bool, warnings []string) {
+	a := t.App
+	base := sessionops.ResolveSessionBasePermission(a, sessionID)
+	cwd := strings.TrimSpace(a.SessionCWD(sessionID))
+	if cwd == "" {
+		return base, false, nil
+	}
+	cfg := sidebarproj.EffectiveProjectConfigFor(a, cwd)
+	eff, tight := project.EffectivePermission(string(base), cfg.PermissionMode)
 	return agent.NormalizePermissionMode(agent.PermissionMode(eff)), tight, cfg.Warnings
 }
 

@@ -30,6 +30,8 @@ const (
 	RPCUpdate = "bots.update"
 	// RPCDelete 删除拍档记录并归档其私聊会话，目录保留在磁盘上。
 	RPCDelete = "bots.delete"
+	// RPCReorder 按左栏拖拽后的顺序重排拍档或群组：kind 为 bots 或 groups，ids 是那一段按新顺序排好的全部 ID。
+	RPCReorder = "bots.reorder"
 	// EventChanged 在拍档或群组记录变化后推送给其余已挂载界面，提示重新拉取列表。
 	EventChanged = "bots.changed"
 
@@ -53,6 +55,9 @@ const (
 	RPCGroupState = "bots.group.state"
 	// RPCGroupRoute 预览一条草稿会由谁回复；谁都没 @ 时为空（发出后由群主判断），群里只剩一个成员时就是它。
 	RPCGroupRoute = "bots.group.route"
+	// RPCGroupProjectConfirm 回应待确认的项目（见 bots.group.state 的 pendingProject）：accept 时加进工作项目并把挂起的
+	// 消息派到那里，否则照常派、不带这个项目。
+	RPCGroupProjectConfirm = "bots.group.project.confirm"
 	// EventGroupActivity 在群消息或回复调度变化后推送，载荷带 groupId。
 	EventGroupActivity = "bots.group.activity"
 

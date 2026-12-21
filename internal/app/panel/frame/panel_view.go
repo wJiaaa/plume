@@ -473,7 +473,7 @@ func (c *Controller) buildPanelPane(bodyW, frozenTermW func() float32) {
 			id.startCWD = c.app.SessionCWD(sid)
 			id.catalogSig = c.startCatalogSignature(sid)
 		case state.PanelTasks:
-			id.diagSID = c.app.CurrentID
+			id.diagSID = c.app.PanelSessionID()
 		case state.PanelTrace:
 			id.diagSID = c.traceSessionID()
 		default:

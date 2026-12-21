@@ -54,6 +54,9 @@ type App struct {
 	History               []string
 	HistoryIdx, NextMsgID int
 
+	// panelScope 是插件独立页借给右侧面板的作用域：非 nil 时面板跟随它而不是 CurrentID，见 PanelSessionID。
+	panelScope *PanelScope
+
 	// 侧栏与主内容列宽布局
 	SidebarOpen                                  bool
 	SidebarResizer                               kit.EdgeResizerState

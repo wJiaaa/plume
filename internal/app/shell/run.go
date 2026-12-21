@@ -6,7 +6,6 @@ package shell
 import (
 	"cmp"
 	"context"
-	"errors"
 	"io"
 	"log"
 	"os"
@@ -37,7 +36,6 @@ import (
 	"plume/internal/infra/platform"
 	"plume/internal/infra/platform/noderuntime"
 	"plume/internal/infra/storage/applog"
-	"plume/internal/infra/storage/vault"
 	pluginruntime "plume/internal/plugin/runtime"
 )
 
@@ -55,7 +53,6 @@ func Run() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	configureVaultSecretStore()
 	if hostLog, logErr := applog.Open(dataDir, applog.DefaultMaxBytes); logErr == nil {
 		log.SetOutput(io.MultiWriter(os.Stderr, hostLog.StandardWriter()))
 		defer func() { _ = hostLog.Close() }()
@@ -362,30 +359,6 @@ func openStore(dataDir string) (*session.Store, error) {
 		return nil, err
 	}
 	return session.Open(context.Background(), filepath.Join(sessionsDir, "sessions.db"))
-}
-
-// mygoSecretStore 将 mygo.Secrets 系统凭据库适配为 L0 vault.SecretStore（无锁纯桥接）。
-type mygoSecretStore struct{}
-
-func (mygoSecretStore) Get(key string) ([]byte, error) {
-	val, err := mygo.Secrets.Get(key)
-	if errors.Is(err, mygo.ErrSecretNotFound) {
-		return nil, vault.ErrSecretNotFound
-	}
-	return val, err
-}
-
-func (mygoSecretStore) Set(key string, value []byte) error {
-	return mygo.Secrets.Set(key, value)
-}
-
-// configureVaultSecretStore 在正式桌面启动时将 Vault 主密钥托管至系统钥匙串（mygo.Secrets）；
-// 仅隐藏后台自动化 E2E（PLUME_E2E_HIDDEN=1）跳过系统钥匙串，避免隔离临时目录污染宿主登录钥匙串或触发未签名弹窗阻塞。
-func configureVaultSecretStore() {
-	if os.Getenv("PLUME_E2E_HIDDEN") == "1" {
-		return
-	}
-	vault.SetDefaultSecretStore(mygoSecretStore{})
 }
 
 // shutdownPluginsAndDevices 按「插件运行时 → UI 挂载管理器 → 设备宿主服务」唯一顺序幂等收尾，

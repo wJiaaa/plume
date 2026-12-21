@@ -42,6 +42,9 @@ type ScopeAuthorizer struct {
 // AuthorizeRead 按 read 工具完全一致的边界与三档审批矩阵校验读权限。
 func (a *ScopeAuthorizer) AuthorizeRead(ctx context.Context, rawPath string) (string, error) {
 	dec := approval.EvaluateRead(a.Scope, rawPath, a.Permission)
+	if dec.Denied {
+		return "", fmt.Errorf("%w: %s", ErrUnauthorized, dec.DenyMessage)
+	}
 	if !dec.NeedAsk {
 		return dec.Path, nil
 	}
@@ -91,7 +94,8 @@ func (a *ScopeAuthorizer) AuthorizeWrite(ctx context.Context, rawPath string, re
 
 // CanReadQuiet 无弹窗判断降级搜索能否静默读取某文件（拦截密钥与受保护数据目录，防止越权泄漏）。
 func (a *ScopeAuthorizer) CanReadQuiet(absPath string) bool {
-	return !approval.EvaluateRead(a.Scope, absPath, a.Permission).NeedAsk
+	dec := approval.EvaluateRead(a.Scope, absPath, a.Permission)
+	return !dec.NeedAsk && !dec.Denied
 }
 
 func isReadOnlyAuthorizer(auth Authorizer) bool {

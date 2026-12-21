@@ -175,6 +175,10 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 	var lastReqAt time.Time
 
 	for step := 0; step < maxSteps; step++ {
+		// 用户在这一轮里切了档：从这一步起按新档位走（同一批里的工具调用在执行前还会各自再对一次）。
+		if tc.SyncPermission() {
+			perm = tc.Permission
+		}
 		rawHistory, err := store.Messages(ctx, req.SessionID)
 		if err != nil {
 			result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonError, err.Error())

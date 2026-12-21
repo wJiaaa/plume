@@ -13,6 +13,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
+	"plume/internal/core/workspace/approval"
 	"plume/internal/plugin/harness"
 )
 
@@ -104,56 +105,60 @@ func TestPreToolUse_AllowAndAskApprovalIntegration(t *testing.T) {
 		t.Fatalf("expected locked secret guard to force human approval, dec=%q calls=%d", dec, humanCalls.Load())
 	}
 
-	// 3. PreToolUse 返回 ask：即使在 PermissionFull 下也通过 SendTurn 立即触发人工审批；拒绝时拦截执行且工具不被调用。
+	// 3. PreToolUse 返回 ask：只有「请求批准」出审批卡。完全访问下直接执行工具；帮我批准下自动拦下，
+	// 不出审批卡、工具不被调用，工具卡写「已拦下：钩子给的原因」。
 	preDecision.Store("ask")
-	var askHits atomic.Int32
-	var toolExecuted atomic.Int32
 	sessStore, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
 	if err != nil {
 		t.Fatalf("open session store: %v", err)
 	}
 	defer func() { _ = sessStore.Close() }()
-	sum, err := sessStore.Create(ctx)
-	if err != nil {
-		t.Fatalf("create session: %v", err)
-	}
-	reg := agent.NewRegistry()
-	reg.RegisterHook(ah)
-	reg.RegisterTool(dummyEchoTool{onRun: func() { toolExecuted.Add(1) }})
-	ag := agent.NewKernel(sessStore, reg)
-	step := 0
-	mdl := fakeTurnModel(func(_ context.Context, _ []llm.Message) llm.Message {
-		step++
-		if step == 1 {
-			return llm.Message{
-				Role:       llm.RoleAssistant,
-				StopReason: llm.StopToolUse,
-				Content:    []llm.Content{{Type: "tool_use", ID: "call-ask", Name: "dummy_echo", Input: json.RawMessage(`{}`)}},
+	runAskTurn := func(perm agent.PermissionMode) (cards, runs int32, done llm.Content) {
+		var askHits, toolExecuted atomic.Int32
+		sum, err := sessStore.Create(ctx)
+		if err != nil {
+			t.Fatalf("create session: %v", err)
+		}
+		reg := agent.NewRegistry()
+		reg.RegisterHook(ah)
+		reg.RegisterTool(dummyEchoTool{onRun: func() { toolExecuted.Add(1) }})
+		ag := agent.NewKernel(sessStore, reg)
+		step := 0
+		mdl := fakeTurnModel(func(_ context.Context, _ []llm.Message) llm.Message {
+			step++
+			if step == 1 {
+				return llm.Message{
+					Role:       llm.RoleAssistant,
+					StopReason: llm.StopToolUse,
+					Content:    []llm.Content{{Type: "tool_use", ID: "call-ask-" + string(perm), Name: "dummy_echo", Input: json.RawMessage(`{}`)}},
+				}
 			}
+			return llm.Message{Role: llm.RoleAssistant, StopReason: llm.StopDone, Content: []llm.Content{{Type: "text", Text: "done"}}}
+		})
+		approver := hb.WrapApprover(&agent.ToolContext{SessionID: sum.ID, Scope: workspace.Scope{CWD: wsDir, DataDir: dataDir}, Permission: perm}, nil, func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+			askHits.Add(1)
+			return agent.DecisionDeny, nil
+		})
+		if _, err := harness.NewDefaultHarness(ag).RunTurn(ctx, mdl, agent.TurnRequest{
+			SessionID:  sum.ID,
+			Text:       "run tool",
+			Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
+			Permission: perm,
+			Approver:   approver,
+		}, agent.TurnCallbacks{OnToolDone: func(_ llm.Content, result llm.Content) { done = result }}); err != nil {
+			t.Fatalf("SendTurn error (%s): %v", perm, err)
 		}
-		return llm.Message{Role: llm.RoleAssistant, StopReason: llm.StopDone, Content: []llm.Content{{Type: "text", Text: "done"}}}
-	})
-	approver := hb.WrapApprover(&agent.ToolContext{SessionID: sum.ID, Scope: workspace.Scope{CWD: wsDir, DataDir: dataDir}, Permission: agent.PermissionFull}, nil, func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
-		askHits.Add(1)
-		if req.AllowAlways {
-			t.Errorf("PreToolUse ask must disable AllowAlways")
-		}
-		return agent.DecisionDeny, nil
-	})
-	if _, err := harness.NewDefaultHarness(ag).RunTurn(ctx, mdl, agent.TurnRequest{
-		SessionID:  sum.ID,
-		Text:       "run tool",
-		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
-		Permission: agent.PermissionFull,
-		Approver:   approver,
-	}, agent.TurnCallbacks{}); err != nil {
-		t.Fatalf("SendTurn error: %v", err)
+		return askHits.Load(), toolExecuted.Load(), done
 	}
-	if askHits.Load() != 1 {
-		t.Fatalf("expected PreToolUse ask to invoke human approver once, got %d", askHits.Load())
+	if cards, runs, _ := runAskTurn(agent.PermissionFull); cards != 0 || runs != 1 {
+		t.Fatalf("完全访问下 PreToolUse ask 不出审批卡、直接执行工具，got cards=%d runs=%d", cards, runs)
 	}
-	if toolExecuted.Load() != 0 {
-		t.Fatalf("denied PreToolUse ask must block tool execution, got %d runs", toolExecuted.Load())
+	cards, runs, done := runAskTurn(agent.PermissionAuto)
+	if cards != 0 || runs != 0 {
+		t.Fatalf("帮我批准下 PreToolUse ask 自动拦下：不出审批卡、不执行工具，got cards=%d runs=%d", cards, runs)
+	}
+	if !done.IsError || done.Status != "denied" || done.Summary != approval.BlockedSummary("policy:ask") || done.Result != approval.BlockedMessage("policy:ask") {
+		t.Fatalf("帮我批准拦下 PreToolUse ask 时工具卡应写「已拦下：钩子原因」，got %+v", done)
 	}
 
 	// 4. PreToolUse ask 在 PermissionAsk 下经真实 SendTurn 同意后：首张卡带 Detail，且工具内部再次调 tc.Approve 不得二次弹窗。

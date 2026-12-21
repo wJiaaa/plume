@@ -1,5 +1,5 @@
-// group_page.go 渲染选中群组的主区：顶栏（叠放头像、名称、人数、对话 | 设置、回复进度开关、更多菜单），
-// 下方是消息与输入框，右侧可收起的回复进度面板；也托管删除群组的确认弹窗与叠放头像。
+// group_page.go 渲染选中群组的主区：顶栏（叠放头像、名称、人数、配置），下方是消息与输入框；
+// 每位拍档干活的完整过程在主对话的右侧面板里按会话分页签查看。也托管删除群组的确认弹窗与叠放头像。
 package bots
 
 import (
@@ -10,18 +10,14 @@ import (
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
-	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-const (
-	pileHeaderSize  = 32
-	narrowPageWidth = 760
-)
+const pileHeaderSize = 32
 
-// buildGroup 渲染选中群组：对话与设置同时挂载、按标签页隐藏，切换时保留滚动位置与草稿。
+// buildGroup 渲染选中群组：正文是消息流和输入框；配置在弹窗里，关掉弹窗就回到对话。
 func (p *pageCtrl) buildGroup(id string) {
 	ws := p.ws
 	c := ws.conv(id)
@@ -33,30 +29,15 @@ func (p *pageCtrl) buildGroup(id string) {
 		})
 	}
 	p.buildGroupHeader(id, c)
-	ui.Row().Key("bots-group-body-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), p.tabReveal.OpacityAttr()).Children(func() {
-		ui.Column().Key("bots-group-chat-"+id).
-			Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).
-			Hidden(func() bool { return ws.tab.Get() != tabChat || (p.flowShown() && p.narrow()) }).
-			Children(func() {
-				newTimeline(p, c).build()
-				newComposer(p, c).build()
-			})
-		ui.Show(p.flowShown, func() { newFlowPanel(p, c).build() })
-		ui.Column().Key("bots-group-config-"+id).
-			Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).
-			Hidden(func() bool { return ws.tab.Get() != tabConfig }).
-			Children(func() { newGroupConfig(p, id).build() })
+	ui.Column().Key("bots-group-chat-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), p.tabReveal.OpacityAttr()).Children(func() {
+		gc := newComposer(p, c)
+		newTimeline(p, c, gc.editMessage).build()
+		gc.build()
 	})
-}
-
-// flowShown 报告回复进度面板此刻是否显示：只在对话页、且用户没收起时显示。
-func (p *pageCtrl) flowShown() bool {
-	return p.ws.tab.Get() == tabChat && p.ws.flowOpen.Get()
-}
-
-// narrow 报告主区是否窄到放不下消息和面板并排；此时面板改为占满主区。
-func (p *pageCtrl) narrow() bool {
-	return p.view.Width != nil && p.view.Width.Get() > 0 && p.view.Width.Get() < narrowPageWidth
+	ui.Show(func() bool { return ws.tab.Get() == tabConfig }, func() {
+		name := func() string { return ws.readGroup(id).Name }
+		p.buildConfigDialog("bots-gcfg-dialog-"+id, groupConfigMaxH, name, func() { newGroupConfig(p, id).build() })
+	})
 }
 
 func (p *pageCtrl) buildGroupHeader(id string, c *groupConv) {
@@ -80,31 +61,14 @@ func (p *pageCtrl) buildGroupHeader(id string, c *groupConv) {
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 			)
 		})
-		form.SegmentedOptions("bots-ghdr-tabs-"+id, ws.tab, []form.SegmentedOption{
-			{Label: locales.BotsTabChat},
-			{Label: locales.BotsTabConfig},
-		}, true)
 		action.IconButton(action.IconSpec{
-			Key:  "bots-ghdr-flow-" + id,
-			Icon: icons.Workflow,
-			Label: func() string {
-				if ws.flowOpen.Get() {
-					return locales.BotsFlowHide()
-				}
-				return locales.BotsFlowShow()
-			},
-			Tooltip: func() string {
-				if ws.flowOpen.Get() {
-					return locales.BotsFlowHide()
-				}
-				return locales.BotsFlowShow()
-			},
-			Size:        28,
-			IconSize:    15,
-			HasExpanded: true,
-			Expanded:    ws.flowOpen.Get,
-			Disabled:    func() bool { return ws.tab.Get() != tabChat },
-			OnClick:     func() { ws.flowOpen.Set(!ws.flowOpen.Peek()) },
+			Key:      "bots-ghdr-config-" + id,
+			Icon:     icons.Settings,
+			Label:    locales.BotsTabConfig,
+			Tooltip:  locales.BotsTabConfig,
+			Size:     28,
+			IconSize: 15,
+			OnClick:  func() { ws.tab.Set(tabConfig) },
 		})
 	})
 }

@@ -97,6 +97,9 @@ func (a *view) buildRunningIndicatorReactive(
 			ensureTurnRunIdentity(run, turnMsgs, m, now)
 			run.BeginHumanWait(now)
 			waitText := customWait
+			if waitText == "" && cp != nil && cp.Child.WaitingText != nil {
+				waitText = cp.Child.WaitingText()
+			}
 			if waitText == "" {
 				waitText = locales.ChatWaitingApproval()
 				if reqKind == statewf.RequestKindQuestion {

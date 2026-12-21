@@ -43,7 +43,11 @@ func (a *app) wireChatHosts() {
 	s := &a.App
 	notifyPopout := bind0H(s, &a.desktop.windows, deskwin.NotifyPopoutWindowsWithHost)
 	openFilePreview := bind1H(s, &a.panels.preview, panelpreview.OpenFilePreview)
-	openFilePreviewAtLine := bind2H(s, &a.panels.preview, panelpreview.OpenFilePreviewAtLine)
+	openFilePreviewAtLine := func(path string, line int) {
+		// 插件页借用面板时，先把面板切到文件所在的项目，预览才和文件树、git 落在同一个项目里。
+		a.followRailPanelToFile(path)
+		panelpreview.OpenFilePreviewAtLine(s, &a.panels.preview, path, line)
+	}
 	mediaThumb := bind2R2(s, deskmedia.MediaThumbBitmapState)
 	hasModalBackdrop := bind0HR(s, &a.desktop.bridge, deskbridge.HasModalBackdropOpen)
 	resolvePlanApproval := bind2H(s, &a.turnHost, turnhost.ResolvePlanApproval)
@@ -122,13 +126,14 @@ func (a *app) wireChatHosts() {
 	}
 	a.chat.tools = chattools.Host{
 		Markdown: &a.chat.markdown, BuildThinkingBlock: bind3H(s, &a.chat.transcript, chattranscript.BuildThinkingBlock),
-		EffectivePermission: a.turns.EffectivePermissionFor, HasAnyOverlayOpen: a.hasAnyOverlayOpen,
+		EffectivePermission: a.turns.EffectivePermissionForSession, HasAnyOverlayOpen: a.hasAnyOverlayOpen,
 		HasModalBackdropOpen: hasModalBackdrop, OpenBrowserPanel: a.web.OpenBrowserPanel,
 		OpenFilePreview: openFilePreview, OpenPlanPanel: openPlanPanel, OpenSession: a.sessions.OpenSession,
 		OpenTasksPanel:          bind1H(s, &a.panels.frame, panelframe.OpenTasksPanel),
 		OpenURL:                 a.actions.OpenURL,
 		PanelFocusWithin:        bind0HR(s, &a.panels.frame, panelframe.PanelFocusWithin),
 		RefreshProjectConfigFor: bind1H(s, &a.sidebar.projects, sidebarproj.RefreshProjectConfigFor),
+		PermissionModeChanged:   a.turns.ApplyPermissionChange,
 		ResolveAskUser:          bind2H(s, &a.turnHost, turnhost.ResolveAskUser),
 		ResolvePlanApproval:     resolvePlanApproval, SessionTitleByID: a.sessions.SessionTitleByID,
 		MatchRequestCard:   func(req stateplugins.RequestCardReq) bool { return a.extUI.MatchRequestCard(req) },

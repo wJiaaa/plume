@@ -8,12 +8,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/agent"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/approval"
+	"plume/internal/infra/locales"
 	"plume/internal/plugin/host/capgate"
 )
 
@@ -340,108 +342,82 @@ func TestApprovalDifferentialBashEnforcementAndNetwork(t *testing.T) {
 		}
 	}
 
-	// 验证 PermissionAuto 下 EnforcementUnsandboxed / EnforcementNativeAutoEscalated 收紧，以及 ForceHuman / Network / 非法 Op。
+	// 请求批准档：外部引擎审批卡的形态不变——简单命令可记住，复合命令与截断路径不可记住，提权、凭据与强制人审必须人审。
 	r := New(Config{DataDir: fx.dataDir})
 	var seen []agent.ApprovalRequest
 	approver := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		seen = append(seen, req)
 		return agent.DecisionAllowOnce, nil
 	}
-	runWithAgentToolContext(t, fx.scope, agent.PermissionAuto, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
+	credPath := "~/.codex/auth.json"
+	incompleteFlag := false
+	runWithAgentToolContext(t, fx.scope, agent.PermissionAsk, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
 		r.BindCall(tc.CallID, caller.PluginID, "", caller.InstanceGen, tc)
 		defer r.UnbindCall(tc.CallID)
 
-		// 1. unsandboxed + auto: 只读命令放行，非只读命令收紧询问（简单命令允许 AllowAlways，复合命令禁 AllowAlways）。
+		// 1. unsandboxed 只读命令不问；非只读简单命令出卡且可按命令记住，复合命令出卡但不可记住。
 		resRO, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
 			Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementUnsandboxed, Command: "git status", Title: "ro",
 		})
 		if err != nil || resRO.Decision != pluginapi.ApproveDecisionAutoAllowed || len(seen) != 0 {
-			t.Fatalf("unsandboxed read-only in auto should auto-allow: res=%+v seen=%d err=%v", resRO, len(seen), err)
+			t.Fatalf("unsandboxed read-only in ask should auto-allow: res=%+v seen=%d err=%v", resRO, len(seen), err)
 		}
-
 		resNonRO, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
 			Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementUnsandboxed, Command: "npm test", Title: "test",
 		})
 		if err != nil || resNonRO.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 1 || !seen[0].AllowAlways || seen[0].Subject != "bash:npm test" {
-			t.Fatalf("unsandboxed non-ro in auto must ask with safe bash subject: res=%+v seen=%+v err=%v", resNonRO, seen, err)
+			t.Fatalf("unsandboxed non-ro in ask must ask with safe bash subject: res=%+v seen=%+v err=%v", resNonRO, seen, err)
 		}
-
 		resCompound, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
 			Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementUnsandboxed, Command: "npm test && echo done", Title: "compound",
 		})
 		if err != nil || resCompound.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 2 || seen[1].AllowAlways {
-			t.Fatalf("unsandboxed compound in auto must ask with AllowAlways=false: res=%+v seen=%+v err=%v", resCompound, seen, err)
+			t.Fatalf("unsandboxed compound in ask must ask with AllowAlways=false: res=%+v seen=%+v err=%v", resCompound, seen, err)
 		}
 
-		// 2. native_auto_escalated + auto: read/write/bash 即使普通安全目标也必须人工审批且禁 AllowAlways。
-		resNative, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
-			Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementNativeAutoEscalated, Command: "git status", Title: "cli escalated",
-		})
-		if err != nil || resNative.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 3 || seen[2].AllowAlways {
-			t.Fatalf("native_auto_escalated bash in auto must ask without AllowAlways: res=%+v seen=%+v err=%v", resNative, seen, err)
-		}
-
-		resNativeRead, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
-			Op: pluginapi.ApproveOpRead, Enforcement: pluginapi.EnforcementNativeAutoEscalated, Paths: []string{filepath.Join(fx.outsideRepo, "lib.go")}, Title: "cli escalated read",
-		})
-		if err != nil || resNativeRead.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 4 || seen[3].AllowAlways {
-			t.Fatalf("native_auto_escalated read in auto must ask without AllowAlways: res=%+v seen=%+v err=%v", resNativeRead, seen, err)
-		}
-
-		resNativeWrite, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
-			Op: pluginapi.ApproveOpWrite, Enforcement: pluginapi.EnforcementNativeAutoEscalated, Paths: []string{filepath.Join(fx.outsideRepo, "lib.go")}, Title: "cli escalated write",
-		})
-		if err != nil || resNativeWrite.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 5 || seen[4].AllowAlways {
-			t.Fatalf("native_auto_escalated write in auto must ask without AllowAlways: res=%+v seen=%+v err=%v", resNativeWrite, seen, err)
-		}
-
-		// 2b. 空 Enforcement 在 PermissionAuto 下对非只读命令按 fail-closed（unsandboxed）收紧询问。
-		resEmptyEnf, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
-			Op: pluginapi.ApproveOpBash, Command: "npm test", Title: "empty enforcement",
-		})
-		if err != nil || resEmptyEnf.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 6 {
-			t.Fatalf("empty enforcement non-ro bash in auto must fail-closed and ask: res=%+v seen=%d err=%v", resEmptyEnf, len(seen), err)
-		}
-
-		// 2c. bash 携带截断或不完整路径时，非只读必问且置 MustAskHuman，只读在 auto 下保守询问并禁 AllowAlways。
+		// 2. 命令关联路径被截断或不完整：非只读命令强制 MustAskHuman 且不可记住；只读命令出卡但不可记住。
 		resTruncBash, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
 			Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementSandboxed, Command: "npm test", PathsTruncated: 2, Title: "truncated bash",
 		})
-		if err != nil || resTruncBash.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 7 || !seen[6].MustAskHuman || seen[6].AllowAlways {
+		if err != nil || resTruncBash.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 3 || !seen[2].MustAskHuman || seen[2].AllowAlways {
 			t.Fatalf("truncated bash paths must force MustAskHuman without AllowAlways: res=%+v seen=%+v err=%v", resTruncBash, seen, err)
 		}
-		incompleteFlag := false
 		resIncompRO, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
 			Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementSandboxed, Command: "git status", PathsComplete: &incompleteFlag, Title: "incomplete ro bash",
 		})
-		if err != nil || resIncompRO.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 8 || seen[7].AllowAlways {
-			t.Fatalf("incomplete read-only bash in auto must ask without AllowAlways: res=%+v seen=%+v err=%v", resIncompRO, seen, err)
+		if err != nil || resIncompRO.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 4 || seen[3].AllowAlways {
+			t.Fatalf("incomplete read-only bash in ask must ask without AllowAlways: res=%+v seen=%+v err=%v", resIncompRO, seen, err)
 		}
 
-		// 2d. write 路径为空/截断早退分支仍须保留 Escalate -> IsEscalation=true。
+		// 3. 写入路径为空的早退分支仍须保留 Escalate -> IsEscalation=true，并强制人审。
 		resIncompEsc, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
 			Op: pluginapi.ApproveOpWrite, Escalate: true, Title: "incomplete write escalate",
 		})
-		if err != nil || resIncompEsc.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 9 || !seen[8].MustAskHuman || !seen[8].IsEscalation || seen[8].AllowAlways {
+		if err != nil || resIncompEsc.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 5 || !seen[4].MustAskHuman || !seen[4].IsEscalation || seen[4].AllowAlways {
 			t.Fatalf("incomplete write with Escalate must preserve IsEscalation: res=%+v seen=%+v err=%v", resIncompEsc, seen, err)
 		}
 
-		// 3. ApproveOpNetwork 在 auto 档必问，带 subject 时支持 AllowAlways；ForceHuman 强置 MustAskHuman=true, AllowAlways=false。
+		// 4. 联网：带 subject 可记住；带 CLI 凭据路径与 ForceHuman 强制 MustAskHuman=true、AllowAlways=false。
 		resNet, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
 			Op: pluginapi.ApproveOpNetwork, Title: "fetch api", Subject: "net:api.example.com", AllowAlways: true,
 		})
-		if err != nil || resNet.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 10 || !seen[9].AllowAlways || seen[9].MustAskHuman {
-			t.Fatalf("network in auto unexpected: res=%+v seen=%+v err=%v", resNet, seen, err)
+		if err != nil || resNet.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 6 || !seen[5].AllowAlways || seen[5].MustAskHuman {
+			t.Fatalf("network in ask unexpected: res=%+v seen=%+v err=%v", resNet, seen, err)
 		}
-
+		resNetCred, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
+			Op: pluginapi.ApproveOpNetwork, Title: "upload cred", Paths: []string{credPath},
+		})
+		if err != nil || resNetCred.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 7 || !seen[6].MustAskHuman || seen[6].AllowAlways {
+			t.Fatalf("network with CLI cred redline in ask must require MustAskHuman: res=%+v seen=%+v err=%v", resNetCred, seen, err)
+		}
 		resForce, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
 			Op: pluginapi.ApproveOpRead, Paths: []string{filepath.Join(fx.ws, "a.go")}, Title: "forced", ForceHuman: true, AllowAlways: true, Subject: "read:ws",
 		})
-		if err != nil || resForce.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 11 || !seen[10].MustAskHuman || seen[10].AllowAlways {
+		if err != nil || resForce.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 8 || !seen[7].MustAskHuman || seen[7].AllowAlways {
 			t.Fatalf("ForceHuman must enforce MustAskHuman=true AllowAlways=false: res=%+v seen=%+v err=%v", resForce, seen, err)
 		}
 
-		// 4. 缺失或非法 Op 一律返回 CodeInvalidArgument。
+		// 5. 缺失或非法 Op 一律返回 CodeInvalidArgument。
 		for _, badOp := range []pluginapi.ApproveOpKind{"", "other"} {
 			_, badErr := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
 				Op: badOp, Title: "invalid op",
@@ -450,24 +426,83 @@ func TestApprovalDifferentialBashEnforcementAndNetwork(t *testing.T) {
 		}
 	})
 
-	// 5. ApproveOpNetwork 在 PermissionFull 下无红线自动放行，但 ForceHuman 或携带敏感凭据红线仍强制人审。
+	// 帮我批准档：一张审批卡都不出。外部引擎的普通请求（unsandboxed / native_auto_escalated / 空 Enforcement / 普通联网）直接放行；
+	// 截断路径的写命令、空写入路径提权、带凭据路径的联网与确认、强制人审自动拦下，原因以「已拦下」回给插件。
+	seen = nil
+	runWithAgentToolContext(t, fx.scope, agent.PermissionAuto, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
+		r.BindCall(tc.CallID, caller.PluginID, "", caller.InstanceGen, tc)
+		defer r.UnbindCall(tc.CallID)
+
+		allowed := []pluginapi.ApproveRequest{
+			{Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementUnsandboxed, Command: "git status", Title: "unsandboxed ro"},
+			{Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementUnsandboxed, Command: "npm test", Title: "unsandboxed test"},
+			{Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementUnsandboxed, Command: "npm test && echo done", Title: "unsandboxed compound"},
+			{Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementNativeAutoEscalated, Command: "git status", Title: "cli escalated bash"},
+			{Op: pluginapi.ApproveOpRead, Enforcement: pluginapi.EnforcementNativeAutoEscalated, Paths: []string{filepath.Join(fx.outsideRepo, "lib.go")}, Title: "cli escalated read"},
+			{Op: pluginapi.ApproveOpWrite, Enforcement: pluginapi.EnforcementNativeAutoEscalated, Paths: []string{filepath.Join(fx.outsideRepo, "lib.go")}, Title: "cli escalated write"},
+			{Op: pluginapi.ApproveOpBash, Command: "npm test", Title: "empty enforcement"},
+			{Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementSandboxed, Command: "git status", PathsComplete: &incompleteFlag, Title: "incomplete ro bash"},
+			{Op: pluginapi.ApproveOpNetwork, Title: "fetch api", Subject: "net:api.example.com", AllowAlways: true},
+		}
+		for _, req := range allowed {
+			res, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, req)
+			if err != nil || res.Decision != pluginapi.ApproveDecisionAutoAllowed {
+				t.Fatalf("%s in auto should run without a card: res=%+v err=%v", req.Title, res, err)
+			}
+		}
+
+		credReason := approval.EvaluateRead(fx.scope, credPath, approval.PermissionAuto).Reason
+		blocked := []struct {
+			req    pluginapi.ApproveRequest
+			reason string // 为空时只校验「已拦下」前缀
+		}{
+			{pluginapi.ApproveRequest{Op: pluginapi.ApproveOpBash, Enforcement: pluginapi.EnforcementSandboxed, Command: "npm test", PathsTruncated: 2, Title: "truncated bash"}, ""},
+			{pluginapi.ApproveRequest{Op: pluginapi.ApproveOpWrite, Escalate: true, Title: "incomplete write escalate"}, ""},
+			{pluginapi.ApproveRequest{Op: pluginapi.ApproveOpNetwork, Title: "upload cred", Paths: []string{credPath}}, credReason},
+			{pluginapi.ApproveRequest{Op: pluginapi.ApproveOpConfirm, Title: "confirm cred", Paths: []string{credPath}}, credReason},
+			{pluginapi.ApproveRequest{Op: pluginapi.ApproveOpRead, Paths: []string{filepath.Join(fx.ws, "a.go")}, Title: "forced", ForceHuman: true, AllowAlways: true, Subject: "read:ws", Reason: "插件要求人工确认"}, "插件要求人工确认"},
+		}
+		for _, c := range blocked {
+			res, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, c.req)
+			if err != nil || res.Decision != pluginapi.ApproveDecisionPolicyDeny || !strings.HasPrefix(res.Reason, locales.ToolSummaryBlocked("")) {
+				t.Fatalf("%s in auto must be blocked: res=%+v err=%v", c.req.Title, res, err)
+			}
+			if c.reason != "" && res.Reason != approval.BlockedMessage(c.reason) {
+				t.Fatalf("%s in auto: reason=%q want %q", c.req.Title, res.Reason, approval.BlockedMessage(c.reason))
+			}
+		}
+		if len(seen) != 0 {
+			t.Fatalf("auto must never show an approval card, got %d: %+v", len(seen), seen)
+		}
+
+		for _, badOp := range []pluginapi.ApproveOpKind{"", "other"} {
+			_, badErr := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
+				Op: badOp, Title: "invalid op",
+			})
+			assertPluginErrCode(t, badErr, pluginapi.CodeInvalidArgument)
+		}
+	})
+
+	// 完全访问档：一张审批卡都不出，带 CLI 凭据路径的联网/确认、ForceHuman 与空写入路径提权也直接放行。
 	seen = nil
 	runWithAgentToolContext(t, fx.scope, agent.PermissionFull, false, approver, nil, func(ctx context.Context, tc *agent.ToolContext) {
 		r.BindCall(tc.CallID, caller.PluginID, "", caller.InstanceGen, tc)
 		defer r.UnbindCall(tc.CallID)
 
-		resAuto, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
-			Op: pluginapi.ApproveOpNetwork, Title: "fetch docs",
-		})
-		if err != nil || resAuto.Decision != pluginapi.ApproveDecisionAutoAllowed || len(seen) != 0 {
-			t.Fatalf("network in full without redline should auto-allow: res=%+v seen=%d err=%v", resAuto, len(seen), err)
+		for _, req := range []pluginapi.ApproveRequest{
+			{Op: pluginapi.ApproveOpNetwork, Title: "fetch docs"},
+			{Op: pluginapi.ApproveOpNetwork, Title: "upload cred", Paths: []string{credPath}},
+			{Op: pluginapi.ApproveOpConfirm, Title: "confirm cred", Paths: []string{credPath}},
+			{Op: pluginapi.ApproveOpRead, Paths: []string{filepath.Join(fx.ws, "a.go")}, Title: "forced", ForceHuman: true},
+			{Op: pluginapi.ApproveOpWrite, Escalate: true, Title: "incomplete write escalate"},
+		} {
+			res, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, req)
+			if err != nil || res.Decision != pluginapi.ApproveDecisionAutoAllowed {
+				t.Fatalf("%s in full should auto-allow: res=%+v err=%v", req.Title, res, err)
+			}
 		}
-
-		resCred, err := invokeApproval(t, ctx, r, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
-			Op: pluginapi.ApproveOpNetwork, Title: "upload cred", Paths: []string{"~/.codex/auth.json"},
-		})
-		if err != nil || resCred.Decision != pluginapi.ApproveDecisionAllowOnce || len(seen) != 1 || !seen[0].MustAskHuman || seen[0].AllowAlways {
-			t.Fatalf("network in full with CLI cred redline must require MustAskHuman: res=%+v seen=%+v err=%v", resCred, seen, err)
+		if len(seen) != 0 {
+			t.Fatalf("full must never show an approval card, got %d: %+v", len(seen), seen)
 		}
 	})
 }
@@ -475,6 +510,18 @@ func TestApprovalDifferentialBashEnforcementAndNetwork(t *testing.T) {
 func TestApprovalMultiPathTruncatedAndIndependentCWD(t *testing.T) {
 	fx := newApprovalFixture(t)
 	caller := capgate.CallerIdentity{PluginID: "com.plumeai.acp", InstanceGen: 4}
+	incompleteFlag := false
+	// 截断/空写入路径：请求批准档强制 MustAskHuman，帮我批准档自动拦下，完全访问档直接放行。
+	truncatedWrites := []pluginapi.ApproveRequest{
+		{Op: pluginapi.ApproveOpWrite, Title: "empty write"},
+		{Op: pluginapi.ApproveOpWrite, Paths: []string{filepath.Join(fx.ws, "a.go")}, PathsTruncated: 2, Escalate: true, Title: "truncated write"},
+		{Op: pluginapi.ApproveOpWrite, Paths: []string{filepath.Join(fx.ws, "a.go")}, PathsComplete: &incompleteFlag, Title: "incomplete write"},
+	}
+	// 独立 in.CWD 只作相对路径的解析基准：~/.codex + "cat auth.json" 命中 CLI 凭据红线，outsideRepo + ".env" 是工作区外 .env。
+	codexBash := pluginapi.ApproveRequest{Op: pluginapi.ApproveOpBash, CWD: "~/.codex", Command: "cat auth.json", Title: "relative codex auth"}
+	outsideEnv := pluginapi.ApproveRequest{Op: pluginapi.ApproveOpRead, CWD: fx.outsideRepo, Paths: []string{".env"}, Title: "outside relative .env"}
+	outsideLib := pluginapi.ApproveRequest{Op: pluginapi.ApproveOpRead, CWD: fx.outsideRepo, Paths: []string{"lib.go"}, Title: "outside relative read"}
+	wantRoot := "read:" + approval.ReadGrantRoot(filepath.Join(fx.outsideRepo, "lib.go"))
 
 	// 1. PermissionAsk: 多路径混合读取/写入禁止合并宽泛 AllowAlways；同 .git 根多路径读取允许按仓库根 AllowAlways。
 	rAsk := New(Config{DataDir: fx.dataDir})
@@ -503,7 +550,6 @@ func TestApprovalMultiPathTruncatedAndIndependentCWD(t *testing.T) {
 			Paths: []string{filepath.Join(fx.outsideRepo, "lib.go"), filepath.Join(fx.outsideSub, "more.go")},
 			Title: "same git root read",
 		})
-		wantRoot := "read:" + approval.ReadGrantRoot(filepath.Join(fx.outsideRepo, "lib.go"))
 		if err != nil || len(seenAsk) != 2 || !seenAsk[1].AllowAlways || seenAsk[1].Subject != wantRoot {
 			t.Fatalf("same .git root read must allow always with %q: seen=%+v err=%v", wantRoot, seenAsk, err)
 		}
@@ -519,7 +565,6 @@ func TestApprovalMultiPathTruncatedAndIndependentCWD(t *testing.T) {
 		}
 
 		// 不完整读取路径（PathsTruncated>0 / PathsComplete=false）在非 full 模式必问且禁 AllowAlways。
-		incompleteFlag := false
 		_, err = invokeApproval(t, ctx, rAsk, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
 			Op:            pluginapi.ApproveOpRead,
 			Paths:         []string{filepath.Join(fx.ws, "a.go")},
@@ -529,9 +574,40 @@ func TestApprovalMultiPathTruncatedAndIndependentCWD(t *testing.T) {
 		if err != nil || len(seenAsk) != 4 || seenAsk[3].AllowAlways {
 			t.Fatalf("incomplete read in ask must prompt without AllowAlways: seen=%+v err=%v", seenAsk, err)
 		}
+
+		// 截断/空写入路径强制 MustAskHuman、禁 AllowAlways，并保留 Escalate -> IsEscalation。
+		for i, req := range truncatedWrites {
+			before := len(seenAsk)
+			res, err := invokeApproval(t, ctx, rAsk, caller, tc.SessionID, tc.CallID, req)
+			if err != nil || res.Decision != pluginapi.ApproveDecisionAllowOnce || len(seenAsk) != before+1 {
+				t.Fatalf("case %d: truncated write in ask must prompt: res=%+v err=%v", i, res, err)
+			}
+			if !seenAsk[before].MustAskHuman || seenAsk[before].AllowAlways || seenAsk[before].IsEscalation != req.Escalate {
+				t.Fatalf("case %d: truncated write must set MustAskHuman=true AllowAlways=false IsEscalation=%v: %+v", i, req.Escalate, seenAsk[before])
+			}
+		}
+
+		// 独立 in.CWD = outsideRepo 读 "lib.go"：解析到工作区外仓库文件，按仓库根出卡可记住。
+		before := len(seenAsk)
+		if _, err := invokeApproval(t, ctx, rAsk, caller, tc.SessionID, tc.CallID, outsideLib); err != nil || len(seenAsk) != before+1 || seenAsk[before].Subject != wantRoot {
+			t.Fatalf("in.CWD=outsideRepo + lib.go must resolve outside workspace with %q: seen=%+v err=%v", wantRoot, seenAsk, err)
+		}
+		// 独立 in.CWD = outsideRepo 读 ".env"：仍按 Scope.CWD 判为工作区外 .env，强制 MustAskHuman 且不可记住。
+		before = len(seenAsk)
+		if _, err := invokeApproval(t, ctx, rAsk, caller, tc.SessionID, tc.CallID, outsideEnv); err != nil || len(seenAsk) != before+1 || !seenAsk[before].MustAskHuman || seenAsk[before].AllowAlways {
+			t.Fatalf("in.CWD=outsideRepo + .env in ask must trigger MustAskHuman: seen=%+v err=%v", seenAsk, err)
+		}
+		// 独立 in.CWD = ~/.codex + bash "cat auth.json"：命中 CLI 凭据红线，强制 MustAskHuman。
+		before = len(seenAsk)
+		if _, err := invokeApproval(t, ctx, rAsk, caller, tc.SessionID, tc.CallID, codexBash); err != nil || len(seenAsk) != before+1 || !seenAsk[before].MustAskHuman {
+			t.Fatalf("in.CWD=~/.codex + cat auth.json in ask must trigger MustAskHuman: seen=%+v err=%v", seenAsk, err)
+		}
+		if tc.Scope.CWD != fx.ws {
+			t.Fatalf("tc.Scope.CWD was mutated to %q, want %q", tc.Scope.CWD, fx.ws)
+		}
 	})
 
-	// 2. PermissionFull: 截断/空写入路径强制 MustAskHuman；独立 in.CWD 绝不改写 Scope.CWD。
+	// 2. PermissionFull: 不出审批卡——截断/空写入路径、工作区内外 .env 与 CLI 凭据命令都直接放行；独立 in.CWD 绝不改写 Scope.CWD。
 	rFull := New(Config{DataDir: fx.dataDir})
 	var seenFull []agent.ApprovalRequest
 	approverFull := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
@@ -542,60 +618,48 @@ func TestApprovalMultiPathTruncatedAndIndependentCWD(t *testing.T) {
 		rFull.BindCall(tc.CallID, caller.PluginID, "claude", caller.InstanceGen, tc)
 		defer rFull.UnbindCall(tc.CallID)
 
-		incompleteFlag := false
-		truncatedCases := []pluginapi.ApproveRequest{
-			{Op: pluginapi.ApproveOpWrite, Title: "empty write"},
-			{Op: pluginapi.ApproveOpWrite, Paths: []string{filepath.Join(fx.ws, "a.go")}, PathsTruncated: 2, Escalate: true, Title: "truncated write"},
-			{Op: pluginapi.ApproveOpWrite, Paths: []string{filepath.Join(fx.ws, "a.go")}, PathsComplete: &incompleteFlag, Title: "incomplete write"},
-		}
-		for i, req := range truncatedCases {
-			before := len(seenFull)
+		wsSubEnv := pluginapi.ApproveRequest{Op: pluginapi.ApproveOpRead, CWD: fx.wsSub, Paths: []string{".env"}, Title: "ws sub relative .env"}
+		reqs := append(append([]pluginapi.ApproveRequest{}, truncatedWrites...), outsideEnv, wsSubEnv, codexBash, outsideLib)
+		for _, req := range reqs {
 			res, err := invokeApproval(t, ctx, rFull, caller, tc.SessionID, tc.CallID, req)
-			if err != nil || res.Decision != pluginapi.ApproveDecisionAllowOnce || len(seenFull) != before+1 {
-				t.Fatalf("case %d: truncated write in full must prompt: res=%+v err=%v", i, res, err)
-			}
-			if !seenFull[before].MustAskHuman || seenFull[before].AllowAlways || seenFull[before].IsEscalation != req.Escalate {
-				t.Fatalf("case %d: truncated write must set MustAskHuman=true AllowAlways=false IsEscalation=%v: %+v", i, req.Escalate, seenFull[before])
+			if err != nil || res.Decision != pluginapi.ApproveDecisionAutoAllowed {
+				t.Fatalf("%s in full should auto-allow: res=%+v err=%v", req.Title, res, err)
 			}
 		}
-
-		// 独立 in.CWD = outsideRepo 读取 ".env"：不得篡改 Scope.CWD，因此仍判定为工作区外 .env 并强制 MustAskHuman！
-		beforeOut := len(seenFull)
-		resOutEnv, err := invokeApproval(t, ctx, rFull, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
-			Op:    pluginapi.ApproveOpRead,
-			CWD:   fx.outsideRepo,
-			Paths: []string{".env"},
-			Title: "outside relative .env",
-		})
-		if err != nil || resOutEnv.Decision != pluginapi.ApproveDecisionAllowOnce || len(seenFull) != beforeOut+1 || !seenFull[beforeOut].MustAskHuman {
-			t.Fatalf("in.CWD=outsideRepo + .env in full must trigger MustAskHuman: res=%+v seen=%+v err=%v", resOutEnv, seenFull, err)
+		if len(seenFull) != 0 {
+			t.Fatalf("full must never show an approval card, got %d: %+v", len(seenFull), seenFull)
 		}
 		if tc.Scope.CWD != fx.ws {
 			t.Fatalf("tc.Scope.CWD was mutated to %q, want %q", tc.Scope.CWD, fx.ws)
 		}
+	})
 
-		// 独立 in.CWD = ws/sub 读取 ".env"：位于工作区内，在 full 档自动放行。
-		beforeIn := len(seenFull)
-		resInEnv, err := invokeApproval(t, ctx, rFull, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
-			Op:    pluginapi.ApproveOpRead,
-			CWD:   fx.wsSub,
-			Paths: []string{".env"},
-			Title: "ws sub relative .env",
-		})
-		if err != nil || resInEnv.Decision != pluginapi.ApproveDecisionAutoAllowed || len(seenFull) != beforeIn {
-			t.Fatalf("in.CWD=ws/sub + .env in full should auto-allow: res=%+v err=%v", resInEnv, err)
+	// 3. PermissionAuto: 不出审批卡——截断/空写入路径、工作区外 .env 与 CLI 凭据命令自动拦下；工作区外普通文件直接放行。
+	rAuto := New(Config{DataDir: fx.dataDir})
+	var seenAuto []agent.ApprovalRequest
+	approverAuto := func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+		seenAuto = append(seenAuto, req)
+		return agent.DecisionAllowOnce, nil
+	}
+	runWithAgentToolContext(t, fx.scope, agent.PermissionAuto, false, approverAuto, nil, func(ctx context.Context, tc *agent.ToolContext) {
+		rAuto.BindCall(tc.CallID, caller.PluginID, "claude", caller.InstanceGen, tc)
+		defer rAuto.UnbindCall(tc.CallID)
+
+		reqs := append(append([]pluginapi.ApproveRequest{}, truncatedWrites...), outsideEnv, codexBash)
+		for _, req := range reqs {
+			res, err := invokeApproval(t, ctx, rAuto, caller, tc.SessionID, tc.CallID, req)
+			if err != nil || res.Decision != pluginapi.ApproveDecisionPolicyDeny || !strings.HasPrefix(res.Reason, locales.ToolSummaryBlocked("")) {
+				t.Fatalf("%s in auto must be blocked: res=%+v err=%v", req.Title, res, err)
+			}
 		}
-
-		// 独立 in.CWD = ~/.codex + bash "cat auth.json"：在 full 档仍命中 CLI 凭据红线。
-		beforeCLI := len(seenFull)
-		resCLIBash, err := invokeApproval(t, ctx, rFull, caller, tc.SessionID, tc.CallID, pluginapi.ApproveRequest{
-			Op:      pluginapi.ApproveOpBash,
-			CWD:     "~/.codex",
-			Command: "cat auth.json",
-			Title:   "relative codex auth",
-		})
-		if err != nil || resCLIBash.Decision != pluginapi.ApproveDecisionAllowOnce || len(seenFull) != beforeCLI+1 || !seenFull[beforeCLI].MustAskHuman {
-			t.Fatalf("in.CWD=~/.codex + cat auth.json must trigger MustAskHuman: res=%+v seen=%+v err=%v", resCLIBash, seenFull, err)
+		if res, err := invokeApproval(t, ctx, rAuto, caller, tc.SessionID, tc.CallID, outsideLib); err != nil || res.Decision != pluginapi.ApproveDecisionAutoAllowed {
+			t.Fatalf("in.CWD=outsideRepo + lib.go in auto should auto-allow: res=%+v err=%v", res, err)
+		}
+		if len(seenAuto) != 0 {
+			t.Fatalf("auto must never show an approval card, got %d: %+v", len(seenAuto), seenAuto)
+		}
+		if tc.Scope.CWD != fx.ws {
+			t.Fatalf("tc.Scope.CWD was mutated to %q, want %q", tc.Scope.CWD, fx.ws)
 		}
 	})
 }

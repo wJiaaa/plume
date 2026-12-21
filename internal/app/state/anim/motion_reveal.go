@@ -119,6 +119,22 @@ func PlumeRevealRows[N motion.IntValue](key string, rowCount N, live, reduced bo
 	display.RevealRows(key, rowCount, live, reduced, fn)
 }
 
+// PlumeRevealEntrance 透传 display.RevealEntrance，为实时新挂载块提供首帧 0 高起步弹簧高度缓释。
+func PlumeRevealEntrance(key string, live, reduced bool, fn func()) {
+	display.RevealEntrance(key, live, reduced, fn)
+}
+
+// RevealRowsTauMs 与 display.RevealRows 保持同一临界阻尼弹簧时间常数（毫秒）。
+const RevealRowsTauMs = 70.0
+
+// Spring 透传 display.Spring，供业务包复用临界阻尼弹簧推进。
+type Spring = display.Spring
+
+// AdvanceSpring 透传 display.AdvanceSpring。
+func AdvanceSpring(sp *Spring, target, omega, dtMs float64) {
+	display.AdvanceSpring(sp, target, omega, dtMs)
+}
+
 // ChevronHoverColor 以 200ms --plume-e-out 平滑过渡折叠箭头在静息与悬停/激活态之间的前景色，
 // 主题渐变期与 Epoch 切换时通过 theme.AnimateColorTo 瞬切零回闪。
 func ChevronHoverColor[H ui.BoolValue](pal ui.Reader[theme.Palette], hot H, idle, active func(theme.Palette) s.Color) *ui.AnimatedColor {

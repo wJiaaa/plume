@@ -18,10 +18,11 @@ func TestToolContextApproveDecisionAndInvariants(t *testing.T) {
 
 	var nextDec ApprovalDecision
 	humanCalls := 0
+	// 只有「请求批准」出审批卡：这里测的是出卡后人工裁决与永久授权的不变量。
 	tc := &ToolContext{
 		SessionID:   "sess-dec",
 		Scope:       workspace.Scope{CWD: wsDir, DataDir: dataDir},
-		Permission:  PermissionAuto,
+		Permission:  PermissionAsk,
 		alwaysStore: store,
 	}
 	tc.SetApprover(func(_ context.Context, _ ApprovalRequest) (ApprovalDecision, error) {
@@ -190,10 +191,11 @@ func TestMustAskHumanBlocksHookAutoAllowAndAlwaysAllow(t *testing.T) {
 	humanCalls := 0
 	var humanSeenReq ApprovalRequest
 	humanReturn := DecisionAlwaysAllow
+	// 只有「请求批准」出审批卡：强制人审的安全不变量在请求批准档下验证（完全访问与帮我批准不出卡，另有用例覆盖）。
 	tc := &ToolContext{
 		SessionID:   "sess-must-ask",
 		Scope:       workspace.Scope{CWD: wsDir, DataDir: dataDir},
-		Permission:  PermissionFull,
+		Permission:  PermissionAsk,
 		alwaysStore: store,
 	}
 	tc.SetRegistry(reg)
@@ -273,7 +275,7 @@ func TestMustAskHumanBlocksHookAutoAllowAndAlwaysAllow(t *testing.T) {
 	memTC := &ToolContext{
 		SessionID:   "sess-mem-must-ask",
 		Scope:       workspace.Scope{CWD: wsDir, DataDir: dataDir},
-		Permission:  PermissionFull,
+		Permission:  PermissionAsk,
 		alwaysMu:    &memMu,
 		alwaysAllow: map[string]bool{ns + "\x00" + req.Subject: true},
 	}

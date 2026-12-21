@@ -172,6 +172,7 @@ func newSettingsHarness(t *testing.T) *settingsHarness {
 		).Children(func() {
 			setdialog.BuildSettingsOverlay(&h.app.App, &h.app.dialogHost)
 			setmodels.BuildSettingsModelsOverlays(&h.app.App, &h.app.modelsHost)
+			setdialog.BuildSettingsExtOverlays(&h.app.App, &h.app.dialogHost)
 		})
 	}, 1240, 760, ui.TesterOptions{Now: time.Now()})
 	h.tester.SetLocale("zh-Hans")

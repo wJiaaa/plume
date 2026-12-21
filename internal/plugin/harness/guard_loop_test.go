@@ -97,6 +97,8 @@ func TestSendTurnGuardSelfHealingAndValidation(t *testing.T) {
 	res, err := NewDefaultHarness(ag).RunTurn(ctx, model, agent.TurnRequest{
 		SessionID: s.ID,
 		Text:      "test self heal",
+		// 只有「请求批准」出审批卡，这里要数到那一次审批。
+		Permission: agent.PermissionAsk,
 		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 			approvals++
 			return agent.DecisionAllowOnce, nil
@@ -123,6 +125,8 @@ func TestSendTurnGuardSelfHealingAndValidation(t *testing.T) {
 	_, err = NewDefaultHarness(ag2).RunTurn(ctx, m2, agent.TurnRequest{
 		SessionID: s2.ID,
 		Text:      "missing arg",
+		// 在会出审批卡的「请求批准」档下确认：参数校验失败时既不执行也不弹卡。
+		Permission: agent.PermissionAsk,
 		Approver: func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 			badApprovals++
 			return agent.DecisionAllowOnce, nil

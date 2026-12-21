@@ -58,6 +58,8 @@ func (p *botsPlugin) handleUIRPC(ctx context.Context, req pluginapi.UIRPCRequest
 		out, err = p.rpcMemory(ctx, host, req.Args)
 	case RPCMemorySet:
 		out, err = p.rpcMemorySet(ctx, host, req.Args)
+	case RPCReorder:
+		out, err = p.rpcReorder(ctx, host, req.Args)
 	default:
 		out, err = p.handleGroupRPC(ctx, host, req)
 	}
@@ -74,7 +76,7 @@ func (p *botsPlugin) handleUIRPC(ctx context.Context, req pluginapi.UIRPCRequest
 		if req.Method == RPCCreate || req.Method == RPCDelete {
 			p.syncTools(ctx, host)
 		}
-	case req.Method == RPCGroupSend || req.Method == RPCGroupRetry:
+	case req.Method == RPCGroupSend || req.Method == RPCGroupRetry || req.Method == RPCGroupProjectConfirm:
 		var in idArgs
 		_ = json.Unmarshal(req.Args, &in)
 		p.notify(ctx, host, "", EventGroupActivity, strings.TrimSpace(in.ID))
@@ -105,6 +107,8 @@ func (p *botsPlugin) handleGroupRPC(ctx context.Context, host *pluginsdk.Host, r
 		return p.rpcGroupState(ctx, host, req.Args)
 	case RPCGroupRoute:
 		return p.rpcGroupRoute(ctx, host, req.Args)
+	case RPCGroupProjectConfirm:
+		return p.rpcGroupProjectConfirm(ctx, host, req.Args)
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "unknown ui rpc method")
 	}
@@ -113,7 +117,7 @@ func (p *botsPlugin) handleGroupRPC(ctx context.Context, host *pluginsdk.Host, r
 func isMutation(method string) bool {
 	switch method {
 	case RPCCreate, RPCUpdate, RPCDelete, RPCGroupCreate, RPCGroupUpdate, RPCGroupDelete, RPCSkillSet, RPCSkillDraft, RPCSkillSave, RPCSkillDelete,
-		RPCMemorySet:
+		RPCMemorySet, RPCReorder:
 		return true
 	}
 	return false

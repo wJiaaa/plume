@@ -58,7 +58,7 @@ func (a *view) openFilePreviewAtLine(filePath string, line int) {
 			ref = statewf.PanelTabRef{
 				ID:    a.host.allocLocalTabID(),
 				Kind:  string(state.PanelPreview),
-				Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.app.CurrentID},
+				Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.app.PanelSessionID()},
 			}
 		}
 	}

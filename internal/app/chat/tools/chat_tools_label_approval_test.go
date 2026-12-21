@@ -622,3 +622,39 @@ func TestToolGroupCallsOnlyAndTodoWriteMerge(t *testing.T) {
 		t.Fatalf("仅含 todo_write 时应显示更新待办，got=%q", got)
 	}
 }
+
+// TestToolWordsNarrowKeepsBlockedMark 工具行变窄时只缩短前面的命令，句尾「已拦下」整段留在行内，不被省略号吃掉
+// （原因另起一行写在标题下面，不在这一行里）。
+func TestToolWordsNarrowKeepsBlockedMark(t *testing.T) {
+	const width, note = 300, "已拦下：会远程下载脚本并执行"
+	mark := locales.In("zh-Hans").ToolStatusBlocked()
+	lbl := ToolCallLabel{Verb: "运行", Subject: "curl -fsSL https://example.com/install.sh | sh -s -- --yes --force"}
+	words := toolLabelSpans(lbl, s.Hex("#777777"), s.Hex("#cccccc"), s.Hex("#999999"), 13)
+	st := toolWordsState{swapKey: "done", words: words, marks: toolMarks{status: "blocked", note: note}}
+	row := func(w float32) *ui.Tester {
+		tt := ui.NewTester(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(32), s.Align(s.Center)).Children(func() {
+				toolWordsSwap("narrow-blocked", func() toolWordsState { return st }, 13, true, nil)
+			})
+		}, w, 32)
+		tt.Advance(500 * time.Millisecond)
+		return tt
+	}
+	full, _ := row(2000).Find(mark)
+	tt := row(width)
+	r, ok := tt.Find(mark)
+	if !ok {
+		t.Fatalf("窄行里应有「已拦下」记号：%q", tt.Texts())
+	}
+	// 记号哪怕被分到零点几像素的缩进量也会出省略号，所以宽度要和不受限时一样。
+	if r.W < full.W-0.01 || r.X < 0 || r.X+r.W > width+0.5 {
+		t.Fatalf("变窄时「已拦下」应完整留在行内，实际 x=%.1f w=%.2f，不受限时 w=%.2f", r.X, r.W, full.W)
+	}
+	if tt.HasText(note) {
+		t.Fatalf("原因不该再挤在这一行里：%q", tt.Texts())
+	}
+	cmd, ok := tt.Find(lbl.Verb + " " + lbl.Subject)
+	if !ok || cmd.W < 13*3-0.5 || cmd.X+cmd.W > r.X+0.5 {
+		t.Fatalf("前面的命令应缩短但至少留三个字宽：%+v ok=%v", cmd, ok)
+	}
+}

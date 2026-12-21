@@ -28,6 +28,9 @@ except ImportError:  # Windows 等无 fcntl 平台降级为无锁原子替换
 
 MYGO_MODULE = "github.com/egoist/mygo"
 EXPECTED_VERSION = "v1.0.0-beta.14"
+# 因为菜单高亮主题项（Theme.MenuHighlight）要等上游 egoist/mygo 合入发版，go.mod 暂时 replace 到 fork 的这个提交
+# （beta.14 加该补丁）。只放行这一个精确版本：MyGo 再有任何变化，仍须复核下面两份补丁。
+EXPECTED_REPLACEMENT = ("github.com/kittors/mygo", "v1.0.0-beta.14.0.20261218153539-a1b22b435909")
 
 
 def _resolve_patch_cache_root() -> Path:
@@ -76,7 +79,7 @@ def _ensure_patched_source(module: dict, patches: list[Path]) -> Path:
     key = _compute_cache_key(version, str(module.get("Sum", "")), patches)
     target_dir = cache_root / key
     ready_marker = target_dir / ".ready"
-    source_dir = target_dir / (MYGO_MODULE + "@" + version)
+    source_dir = target_dir / (module["Path"] + "@" + version)
 
     if ready_marker.is_file() and source_dir.is_dir():
         return source_dir
@@ -97,7 +100,7 @@ def _ensure_patched_source(module: dict, patches: list[Path]) -> Path:
             # 使用 go.sum 验证过的原始归档。保留模块版本目录供 MyGo 发现其原生依赖清单。
             with zipfile.ZipFile(module["Zip"]) as archive:
                 archive.extractall(stage_dir)
-            stage_source = stage_dir / (MYGO_MODULE + "@" + version)
+            stage_source = stage_dir / (module["Path"] + "@" + version)
             lf_patches: list[str] = []
             for idx, p in enumerate(patches):
                 lf_patch = stage_dir / f".patch-{idx}-{p.name}"
@@ -135,7 +138,9 @@ def _ensure_patched_source(module: dict, patches: list[Path]) -> Path:
 def prepare_module(root: Path) -> Path:
     env = dict(os.environ, GOWORK="off")
     module = json.loads(subprocess.check_output(["go", "mod", "download", "-json", MYGO_MODULE], env=env))
-    if module["Version"] != EXPECTED_VERSION or "Replace" in module:
+    # 带 replace 时 go mod download 返回的是替换模块本身，Path 为 fork 路径。
+    found = (module["Path"], module["Version"])
+    if found not in ((MYGO_MODULE, EXPECTED_VERSION), EXPECTED_REPLACEMENT) or "Replace" in module:
         raise SystemExit("MyGo 依赖已变化，请复核跨线程语言回归并移除或更新 mygo-locale.patch")
 
     script_dir = Path(__file__).resolve().parent

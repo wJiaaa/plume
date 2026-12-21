@@ -1,14 +1,17 @@
-// format.go 提供「拍档」视图的纯函数：左栏排序与过滤、时间格式、状态档位、头像轮换与权限档位换算。
+// format.go 提供「拍档」视图的纯函数：左栏排序与过滤、状态档位、头像轮换、权限档位换算、
+// 群主接任与项目显示名，以及群消息时间线分段聚合、整段复制正文与间距判断。
 package bots
 
 import (
 	"cmp"
-	"fmt"
+	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
 	"plume/internal/infra/locales"
+	"plume/internal/ui/engines/pluginsurface"
 )
 
 // nowFunc 供测试固定当前时间。
@@ -72,60 +75,53 @@ func lastActivity(b botRecord, m sessionMeta) int64 {
 	return max(m.UpdatedAt, b.CreatedAt)
 }
 
-// sortedBotIDs 置顶在前，其余按最近活动时间倒序返回拍档 ID；query 非空时只保留名称包含它的项（不区分大小写）。
+// sidebarKey 是左栏一行的排序依据。
+type sidebarKey struct {
+	id     string
+	pinned bool
+	order  int
+	at     int64
+}
+
+// compareSidebar 是左栏的排序：置顶的在前；同一段里没拖过的（order 为 0）在前、按最近活动倒序，拖过的按拖出来的位置排。
+func compareSidebar(a, b sidebarKey) int {
+	if a.pinned != b.pinned {
+		if a.pinned {
+			return -1
+		}
+		return 1
+	}
+	if (a.order == 0) != (b.order == 0) {
+		if a.order == 0 {
+			return -1
+		}
+		return 1
+	}
+	if c := cmp.Compare(a.order, b.order); c != 0 {
+		return c
+	}
+	if c := cmp.Compare(b.at, a.at); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.id, b.id)
+}
+
+// sortedBotIDs 按左栏排序（见 compareSidebar）返回拍档 ID；query 非空时只保留名称包含它的项（不区分大小写）。
 func sortedBotIDs(bots []botRecord, meta func(string) sessionMeta, query string) []string {
 	q := strings.ToLower(strings.TrimSpace(query))
-	type item struct {
-		id     string
-		at     int64
-		pinned bool
-	}
-	items := make([]item, 0, len(bots))
+	items := make([]sidebarKey, 0, len(bots))
 	for _, b := range bots {
 		if q != "" && !strings.Contains(strings.ToLower(b.Name), q) {
 			continue
 		}
-		items = append(items, item{id: b.ID, at: lastActivity(b, meta(b.SessionID)), pinned: b.Pinned})
+		items = append(items, sidebarKey{id: b.ID, pinned: b.Pinned, order: b.Order, at: lastActivity(b, meta(b.SessionID))})
 	}
-	slices.SortStableFunc(items, func(a, b item) int {
-		if a.pinned != b.pinned {
-			if a.pinned {
-				return -1
-			}
-			return 1
-		}
-		if c := cmp.Compare(b.at, a.at); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.id, b.id)
-	})
+	slices.SortStableFunc(items, compareSidebar)
 	out := make([]string, len(items))
 	for i, it := range items {
 		out[i] = it.id
 	}
 	return out
-}
-
-// formatWhen 把 Unix 毫秒格式化为左栏时间：今天显示时分，昨天显示「昨天」，30 天内显示「N 天前」，更早显示月/日。
-func formatWhen(ms int64, now time.Time) string {
-	if ms <= 0 {
-		return ""
-	}
-	t := time.UnixMilli(ms).In(now.Location())
-	ty, tm, td := t.Date()
-	ny, nm, nd := now.Date()
-	if ty == ny && tm == nm && td == nd {
-		return t.Format("15:04")
-	}
-	days := int(time.Date(ny, nm, nd, 0, 0, 0, 0, time.UTC).Sub(time.Date(ty, tm, td, 0, 0, 0, 0, time.UTC)).Hours() / 24)
-	switch {
-	case days == 1:
-		return locales.SessionCardYesterday()
-	case days > 1 && days < 30:
-		return locales.SessionCardDaysAgo(days)
-	default:
-		return fmt.Sprintf("%d/%d", int(tm), td)
-	}
 }
 
 // nextAvatar 给新拍档分一只还没被用过的小动物；全部用过后按数量轮换。
@@ -167,7 +163,229 @@ func permAllowed(p, global string) bool {
 	return !(global == permAsk && p == permAuto)
 }
 
+// effectivePerm 是拍档实际生效的档位：跟随全局就是全局档位，否则取拍档自己和全局里更严的，和宿主开轮时的算法一致。
+// 项目设置还能按项目再收紧，那要看在哪个项目里干活，这里不算。
+func effectivePerm(own, global string) string {
+	if global != permAsk && global != permAuto && global != permFull {
+		global = permAuto // 和核心一样，没设过就是「帮我批准」
+	}
+	if own == permFollow || permRank(own) >= permRank(global) {
+		return global
+	}
+	return own
+}
+
+// permRank 是档位的宽松程度：请求批准最严，完全访问最宽。
+func permRank(p string) int {
+	switch p {
+	case permAsk:
+		return 0
+	case permAuto:
+		return 1
+	default:
+		return 2
+	}
+}
+
+// permLabel 是档位在界面上的叫法，和设置页、输入框的权限菜单一致。
+func permLabel(p string) string {
+	switch p {
+	case permAsk:
+		return locales.SettingsPermissionAsk()
+	case permAuto:
+		return locales.SettingsPermissionAuto()
+	default:
+		return locales.SettingsPermissionFull()
+	}
+}
+
 // charCount 按字符（而非字节）统计指令长度。
 func charCount(text string) int {
 	return len([]rune(text))
+}
+
+// heir 返回移出 botID 后接任的群主；botID 不是群主时返回空串。和插件同一条规则：排在最前（最早入群）的成员接任。
+func heir(g groupRecord, botID string) string {
+	if g.Owner != botID {
+		return ""
+	}
+	for _, m := range g.Members {
+		if m.BotID != botID {
+			return m.BotID
+		}
+	}
+	return ""
+}
+
+// projectTitle 是项目的显示名：先用 Plume 里的项目名（改名后跟着变），再用加入时记下的名字，最后用目录名。
+func projectTitle(pj groupProject, known []pluginsurface.ProjectInfo) string {
+	for _, k := range known {
+		if (pj.ID != "" && k.ID == pj.ID) || k.Path == pj.Dir {
+			return k.Name
+		}
+	}
+	if pj.Name != "" {
+		return pj.Name
+	}
+	return filepath.Base(pj.Dir)
+}
+
+// failText 用一句话说明成员为什么没回复成功。
+func failText(m groupMessage) string {
+	switch m.Reason {
+	case failError:
+		if m.Error != "" {
+			return locales.BotsFailError(m.Error)
+		}
+		return locales.BotsJobFailed()
+	case failMaxTurns:
+		return locales.BotsFailMaxTurns()
+	case failStalled:
+		return locales.BotsFailStalled()
+	case failInterrupted:
+		return locales.BotsFailInterrupted()
+	case failNoReply:
+		return locales.BotsFailNoReply()
+	case failNotStarted:
+		return locales.BotsFailNotStarted()
+	case failUnavailable:
+		return locales.BotsFailUnavailable()
+	}
+	return locales.BotsReplyFailed()
+}
+
+// userCopyPayload 返回用户消息的复制内容：有正文时复制正文，纯附件时按界面显示的附件文件名换行拼接。
+func userCopyPayload(m groupMessage) string {
+	if strings.TrimSpace(m.Text) != "" {
+		return m.Text
+	}
+	names := make([]string, 0, len(m.Attachments))
+	for _, p := range m.Attachments {
+		names = append(names, filepath.Base(p))
+	}
+	return strings.Join(names, "\n")
+}
+
+// formatClock 把毫秒时间格式化为「15:04」，跨天时带上日期。
+func formatClock(ms int64) string {
+	if ms <= 0 {
+		return ""
+	}
+	at, now := time.UnixMilli(ms), nowFunc()
+	if at.Year() == now.Year() && at.YearDay() == now.YearDay() {
+		return at.Format("15:04")
+	}
+	return at.Format("1/2 15:04")
+}
+
+func isReplyAuthor(author string) bool {
+	return author != authorUser && author != authorSystem
+}
+
+// segmentHeadSeqs 按时间线顺序返回每段的首条消息序号：用户消息与可见系统提示各自独立一段，
+// 同一位拍档连续发出的可见回复（含失败后收成淡色说明的条目，忽略不可见系统消息）合并为一段。
+func (c *groupConv) segmentHeadSeqs() []int64 {
+	var out []int64
+	lastAuthor := ""
+	for _, m := range c.msgs {
+		if !visibleMsg(m) {
+			continue
+		}
+		if isReplyAuthor(m.Author) && isReplyAuthor(lastAuthor) && m.Author == lastAuthor {
+			continue
+		}
+		out = append(out, m.Seq)
+		lastAuthor = m.Author
+	}
+	return out
+}
+
+// segmentSeqs 返回以 headSeq 开头的这一段里的全部可见消息序号（保持时间顺序）。
+func (c *groupConv) segmentSeqs(headSeq int64) []int64 {
+	i := sort.Search(len(c.msgs), func(i int) bool { return c.msgs[i].Seq >= headSeq })
+	if i >= len(c.msgs) || c.msgs[i].Seq != headSeq || !visibleMsg(c.msgs[i]) {
+		return nil
+	}
+	head := c.msgs[i]
+	if !isReplyAuthor(head.Author) {
+		return []int64{head.Seq}
+	}
+	out := []int64{head.Seq}
+	for j := i + 1; j < len(c.msgs); j++ {
+		m := c.msgs[j]
+		if !visibleMsg(m) {
+			continue
+		}
+		if m.Author != head.Author {
+			break
+		}
+		out = append(out, m.Seq)
+	}
+	return out
+}
+
+// segmentCopyText 拼接整段内的非空正文（以空行分隔），跳过淡色失败说明与状态说明。
+func (c *groupConv) segmentCopyText(headSeq int64) string {
+	_ = c.rev.Get()
+	var parts []string
+	for _, seq := range c.segmentSeqs(headSeq) {
+		if m, ok := c.message(seq); ok && strings.TrimSpace(m.Text) != "" {
+			parts = append(parts, m.Text)
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// msgTopGap 返回段首消息的上间距：首条可见消息为 0，其余段之间为 groupGap。
+func (c *groupConv) msgTopGap(seq int64) float32 {
+	_ = c.rev.Get()
+	if _, hasPrev := c.prevVisibleMsg(seq); !hasPrev {
+		return 0
+	}
+	return groupGap
+}
+
+// hasLiveContinuation 报告 headSeq 这段末尾是否紧跟着同一位拍档正在生成的回复。
+func (c *groupConv) hasLiveContinuation(headSeq int64) bool {
+	_ = c.rev.Get()
+	running := c.latestJobs(jobRunning)
+	if len(running) == 0 {
+		return false
+	}
+	last, ok := c.lastVisibleMsg()
+	return ok && isReplyAuthor(last.Author) && running[0].BotID == last.Author && slices.Contains(c.segmentSeqs(headSeq), last.Seq)
+}
+
+// jobContinuation 计算运行中回复是否为续条及对应的上间距。
+func (c *groupConv) jobContinuation(jobID int64, botID string, paraGap float32) (continued bool, topGap float32) {
+	_ = c.rev.Get()
+	running := c.latestJobs(jobRunning)
+	idx := slices.IndexFunc(running, func(j replyJob) bool { return j.ID == jobID })
+	if idx < 0 {
+		return false, groupGap
+	}
+	if idx == 0 {
+		last, hasPrev := c.lastVisibleMsg()
+		if !hasPrev {
+			return false, 0
+		}
+		if last.Author == botID {
+			return true, paraGap
+		}
+		return false, groupGap
+	}
+	if running[idx-1].BotID == botID {
+		return true, paraGap
+	}
+	return false, groupGap
+}
+
+// isLatestSeg 判断 headSeq 是否为群里最新一段拍档回复（且后面没有正在运行中的回复）。
+func (c *groupConv) isLatestSeg(headSeq int64) bool {
+	_ = c.rev.Get()
+	if len(c.latestJobs(jobRunning)) > 0 {
+		return false
+	}
+	last, ok := c.lastVisibleMsg()
+	return ok && isReplyAuthor(last.Author) && slices.Contains(c.segmentSeqs(headSeq), last.Seq)
 }

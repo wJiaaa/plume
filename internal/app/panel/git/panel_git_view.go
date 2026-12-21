@@ -2,6 +2,7 @@
 package git
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
@@ -20,7 +21,7 @@ import (
 )
 
 type gitRootKey struct {
-	hasCwd, broken, isRepo bool
+	hasCwd, broken, isRepo, allProjects bool
 }
 
 type gitSyncRowKey struct {
@@ -46,10 +47,20 @@ func (a *view) buildGitPane(ref statewf.PanelTabRef) {
 	rootKeyMemo := ui.NewMemo(func() gitRootKey {
 		_ = panelRev.Get()
 		st.EnsureMaps()
-		return gitRootKey{hasCwd: strings.TrimSpace(st.Cwd) != "", broken: st.BrokenRepo && st.ErrText != "", isRepo: st.Loading || st.Status.IsRepo}
+		hasCwd := strings.TrimSpace(st.Cwd) != ""
+		return gitRootKey{
+			hasCwd: hasCwd, broken: st.BrokenRepo && st.ErrText != "", isRepo: st.Loading || st.Status.IsRepo,
+			allProjects: a.app.PanelScopeAllProjects(cmp.Or(st.Owner.SessionID, a.app.PanelSessionID())),
+		}
 	})
 
 	ui.DynamicOn(rootKeyMemo.Get, func(rk gitRootKey) {
+		// 拍档群这类页面借用面板时选了「全部项目」：没有仓库可看，提示去顶部选一个。切回全部项目时面板不会重绑目录，
+		// 所以提示要盖过上一个项目留下的改动列表。
+		if rk.allProjects {
+			kit.PanelPlaceholder(kit.PlaceholderSpec{Key: fmt.Sprintf("git-pick-project-%d", tabID), Subtitle: locales.PanelScopePickProjectGit})
+			return
+		}
 		if !rk.hasCwd {
 			return
 		}
@@ -455,7 +466,7 @@ func (a *view) buildGitRepoPickerBar(tabID int, st *TabState) {
 	}
 	snapMemo := ui.NewMemo(func() pickerSnap {
 		_ = panelRev.Get()
-		entries := gitRepoPickerEntries(st, a.app.CurrentSessionCWD())
+		entries := gitRepoPickerEntries(st, a.app.PanelSessionCWD())
 		if len(entries) <= 1 {
 			return pickerSnap{}
 		}

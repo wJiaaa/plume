@@ -234,6 +234,18 @@ type fakeHost struct {
 	bmp        *ui.Bitmap
 	readOnly   []string
 	lives      map[string]memberLive
+	// picks 是选择文件对话框要「选中」的路径；为空时视作用户取消。
+	picks []string
+	// strip 是宿主的附件条；为 nil 时群输入框退回文件名芯片。
+	strip func(spec pluginsurface.AttachmentStripSpec)
+	// projects 是 Plume 里的项目；folder 是选择文件夹对话框要「选中」的目录，为空时视作取消。
+	projects []pluginsurface.ProjectInfo
+	folder   string
+	// panelScopes 记下页面每次声明的面板作用域；panelTabs 记下每次在右侧面板打开的页签。
+	panelScopes []pluginsurface.PanelScope
+	panelTabs   []pluginsurface.PanelTabSpec
+	// requests 按 Key 记下页面挂上的请求卡。
+	requests map[string]pluginsurface.RequestsSpec
 }
 
 func newFakeHost() *fakeHost {
@@ -247,6 +259,7 @@ func newFakeHost() *fakeHost {
 		pickerPick: map[string]func(string){},
 		bmp:        ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 8, 8))),
 		lives:      map[string]memberLive{},
+		requests:   map[string]pluginsurface.RequestsSpec{},
 	}
 }
 
@@ -263,6 +276,7 @@ func (h *fakeHost) setMeta(sid string, m sessionMeta) {
 // native 返回宿主交给视图的通用能力；kit 是视图内部包了一层判空与默认值的同一份能力。
 func (h *fakeHost) native() pluginsurface.NativeHost {
 	return pluginsurface.NativeHost{
+		ListRow:    fakeListRow,
 		AvatarKeys: testAvatarKeys,
 		Avatar: func(key string) *ui.Bitmap {
 			if slices.Contains(testAvatarKeys, key) {
@@ -301,11 +315,26 @@ func (h *fakeHost) native() pluginsurface.NativeHost {
 			h.pickerPick[o.Key] = o.OnSelect
 			ui.Text(func() string { return "model:" + o.Selected })
 		},
-		Permission: h.global.Get,
+		Permission:      h.global.Get,
+		AttachmentStrip: h.strip,
+		Projects:        func() []pluginsurface.ProjectInfo { return h.projects },
+		PickFolder: func(done func(string)) {
+			if h.folder != "" {
+				done(h.folder)
+			}
+		},
+		PickFiles: func(done func([]string)) {
+			if len(h.picks) > 0 {
+				done(h.picks)
+			}
+		},
 		Live: func(sid string) memberLive {
 			_ = h.metaRev.Get()
 			return h.lives[sid]
 		},
+		PanelScope:   func(sc pluginsurface.PanelScope) { h.panelScopes = append(h.panelScopes, sc) },
+		OpenPanelTab: func(spec pluginsurface.PanelTabSpec) { h.panelTabs = append(h.panelTabs, spec) },
+		Requests:     func(spec pluginsurface.RequestsSpec) { h.requests[spec.Key] = spec },
 	}
 }
 

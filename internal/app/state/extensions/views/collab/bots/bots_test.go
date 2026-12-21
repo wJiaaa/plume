@@ -285,7 +285,7 @@ func TestConfigAutoSavesChangedFieldsAndClampsPermission(t *testing.T) {
 	e.focusField(m.BotsDescriptionPlaceholder())
 	e.tt.Type("写周报")
 	e.settle()
-	e.click(m.BotsTabChat())
+	e.click(m.CommonDone())
 	if got := bridge.lastArgs(rpcUpdate); got["description"] != "写周报" {
 		t.Fatalf("离开配置页时应保存没存的改动：%v", got)
 	}
@@ -357,6 +357,9 @@ func TestConfigSavesPendingChangeWhenSwitchingAgent(t *testing.T) {
 	e.focusField(m.BotsDescriptionPlaceholder())
 	e.tt.Type("写周报")
 	e.settle()
+	// 配置在弹窗里，换拍档前先关掉它（Esc）。
+	e.tt.Key(0, ui.KeyEscape)
+	e.settle()
 	e.click("Beta")
 	if got := bridge.lastArgs(rpcUpdate); got["id"] != "b000000000001" || got["description"] != "写周报" {
 		t.Fatalf("换到别的拍档时应保存没存的改动：%v", got)
@@ -387,8 +390,8 @@ func TestRowMenuPinMuteAndDelete(t *testing.T) {
 			t.Fatalf("右键失败: %v", err)
 		}
 		e.settle()
-		if e.tt.HasText(m.SessionMenuRename()) {
-			t.Fatal("菜单里不再有「重命名」，改名在「配置」里")
+		if !e.tt.HasText(m.SessionMenuRename()) {
+			t.Fatal("菜单应和会话列表一样有「重命名」")
 		}
 	}
 	openMenu("Beta")
@@ -426,11 +429,14 @@ func TestRowMenuPinMuteAndDelete(t *testing.T) {
 		t.Fatal("删除成功后确认框应关闭")
 	}
 
-	// 配置页底部也能删。
+	// 配置页底部也能删：「删除拍档」那张卡右边的「删除」按钮。
 	e.click(m.BotsTabConfig())
 	e.tt.Scroll(ui.Point{X: 680, Y: 400}, 0, 4000)
 	e.settle()
-	e.click(m.BotsDeleteAgent())
+	if !e.tt.HasText(m.BotsDeleteAgent()) || !e.tt.HasText(m.BotsDeleteAgentHint()) {
+		t.Fatalf("配置页底部应有「删除拍档」卡片和一句后果，texts=%q", e.tt.Texts())
+	}
+	e.clickAccess(ui.RoleButton, m.CommonDelete())
 	if !e.tt.HasText(m.BotsDeleteTitle("Beta")) {
 		t.Fatalf("配置页的「删除拍档」应弹出同一个确认，texts=%q", e.tt.Texts())
 	}
@@ -458,19 +464,6 @@ func TestChangedEventReloadsAndCloseReleases(t *testing.T) {
 }
 
 func TestPureHelpers(t *testing.T) {
-	now := time.Date(2026, 12, 17, 15, 30, 0, 0, time.Local)
-	cases := map[int64]string{
-		now.Add(-time.Hour).UnixMilli():                              "14:30",
-		time.Date(2026, 12, 16, 23, 0, 0, 0, time.Local).UnixMilli(): locales.SessionCardYesterday(),
-		time.Date(2026, 12, 12, 9, 0, 0, 0, time.Local).UnixMilli():  locales.SessionCardDaysAgo(5),
-		time.Date(2026, 10, 3, 9, 0, 0, 0, time.Local).UnixMilli():   "10/3",
-		0: "",
-	}
-	for ms, want := range cases {
-		if got := formatWhen(ms, now); got != want {
-			t.Fatalf("formatWhen(%d)=%q want %q", ms, got, want)
-		}
-	}
 	bots := []botRecord{{Avatar: "fox"}, {Avatar: "cat"}}
 	if got := nextAvatar(testAvatarKeys, bots); got != "shiba" {
 		t.Fatalf("应分到第一只没被用过的头像，got=%q", got)
@@ -487,6 +480,15 @@ func TestPureHelpers(t *testing.T) {
 	}
 	if permValue(permIndex(permAsk)) != permAsk || permValue(9) != permFollow || permIndex("weird") != 0 {
 		t.Fatal("权限档位换算不对")
+	}
+	// 实际生效：跟随全局就是全局档（没设过按帮我批准），自己设了就取和全局里更严的。
+	for _, c := range []struct{ own, global, want string }{
+		{permFollow, permFull, permFull}, {permFollow, "", permAuto}, {permAuto, permFull, permAuto},
+		{permAuto, permAsk, permAsk}, {permAsk, permFull, permAsk}, {permAsk, permAuto, permAsk},
+	} {
+		if got := effectivePerm(c.own, c.global); got != c.want {
+			t.Fatalf("拍档 %q、全局 %q 时实际生效应是 %q，got=%q", c.own, c.global, c.want, got)
+		}
 	}
 	if statusOf(sessionMeta{Running: true, AwaitingApproval: true, Failed: true}) != statusAwaiting ||
 		statusOf(sessionMeta{Running: true, Failed: true}) != statusReplying ||

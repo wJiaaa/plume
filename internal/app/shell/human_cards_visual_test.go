@@ -24,6 +24,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 )
 
 func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) {
@@ -201,8 +202,9 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 	}
 	h.app.Signals.Notify()
 	h.settle()
-	if !h.tester.HasText("1/2") {
-		t.Fatalf("有排队问题时右上角应展示 1/2 分页计数，texts=%q", h.tester.Texts())
+	wantMore := locales.In("zh-Hans").ApprovalQueuedMore(1)
+	if !queuedMoreShown(h.tester.Texts(), wantMore) {
+		t.Fatalf("有排队问题时右上角应展示 %q，texts=%q", wantMore, h.tester.Texts())
 	}
 	// 点击第 3 项（模拟截图 1 第 3 行高亮态）并把光标悬停在「确认选择」上。
 	if err := h.tester.Click("恢复并扩展昨天选定的 Lucide Animated 路径级分段微动效方案"); err != nil {
@@ -236,6 +238,9 @@ func TestCompactApprovalAndAskUserCardsInteractiveAndVisualParity(t *testing.T) 
 		t.Fatal("单选选中后点击确认选择应提交响应")
 	}
 
+	if queuedMoreShown(h.tester.Texts(), wantMore) {
+		t.Fatalf("处理完排队问题后不应再显示 %q，texts=%q", wantMore, h.tester.Texts())
+	}
 	// 3. 多选问答弹窗（浅色 + 勾选 2 项 + 自定义输入 + 窄窗边界验证 + 取消关闭交互）。
 	appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeLight)
 	h.tester.SetDark(false)

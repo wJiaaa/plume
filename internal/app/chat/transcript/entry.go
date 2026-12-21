@@ -74,6 +74,9 @@ type Host struct {
 	OnOpenTask                                           func(sessionID, taskID string)
 	OnStopTask                                           func(sessionID, taskID string)
 	SelectedTaskID                                       func(sessionID string) string
+
+	// replyPaces 按会话记插件正文正在放字的时间线（见 session_markdown.go），只在 UI 主线程读写。
+	replyPaces map[string]*replyPace
 }
 
 func (h *Host) orEmpty() *Host {

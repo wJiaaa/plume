@@ -181,11 +181,14 @@ func (p *browserPlugin) handleOpenTool(ctx context.Context, run pluginsdk.ToolRu
 		}
 		if !askedOrigins[retryTarget.origin] {
 			askedOrigins[retryTarget.origin] = true
-			ok, errRes := p.requestTargetApproval(ctx, run, sid, retryTarget, resp.DenyReason)
-			if !ok {
-				return errRes, nil
+			// 跳到的站点在同一批准共享域里已批准过时不再问，直接打开它（宿主打开时会给这个会话放行）。
+			if !p.isTargetApproved(sid, retryTarget) {
+				ok, errRes := p.requestTargetApproval(ctx, run, sid, retryTarget, resp.DenyReason)
+				if !ok {
+					return errRes, nil
+				}
+				p.markTargetApproved(sid, retryTarget)
 			}
-			p.markTargetApproved(sid, retryTarget)
 			openReq.URL = retryTarget.normalizedURL
 			resp, err = run.WebBrowser().Open(ctx, openReq)
 			if err != nil {

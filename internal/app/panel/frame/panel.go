@@ -74,7 +74,7 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			tailKey:      ui.KeyP,
 			multiple:     false,
 			available: func(ctx stateplugins.PanelAvailabilityContext) bool {
-				return ctx.Session && strings.TrimSpace(ctx.CWD) != ""
+				return (ctx.Session || ctx.PluginPage) && strings.TrimSpace(ctx.CWD) != ""
 			},
 		},
 		{
@@ -94,7 +94,7 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			shortcutHint: tasksHint,
 			tailKey:      ui.KeyJ,
 			multiple:     false,
-			available:    func(ctx stateplugins.PanelAvailabilityContext) bool { return ctx.Session },
+			available:    func(ctx stateplugins.PanelAvailabilityContext) bool { return ctx.Session || ctx.ScopeSessions },
 		},
 		{
 			kind:         state.PanelTrace,

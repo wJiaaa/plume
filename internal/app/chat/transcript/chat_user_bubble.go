@@ -67,6 +67,17 @@ func isChildFirstUserMsg(view *state.SessionView, cp *pane.ChatPane, m *state.Ch
 	return false
 }
 
+// paneUserText 返回用户消息在这个窗格里给人看的正文：宿主给了 UserText 时按它改写，改写成空串时照原文。
+func paneUserText(cp *pane.ChatPane, m *state.ChatMessage) string {
+	text := m.SpokenText()
+	if cp != nil && cp.Child.UserText != nil {
+		if shown := cp.Child.UserText(text); strings.TrimSpace(shown) != "" {
+			return shown
+		}
+	}
+	return text
+}
+
 // isLastAssistantMsg 判断 msgID 是否为当前会话视图中最后一条非用户消息。
 func isLastAssistantMsg(view *state.SessionView, msgID int) bool {
 	if view == nil {
@@ -135,7 +146,11 @@ func (a *view) buildUserBubbleFor(
 				return
 			}
 			messages := ui.Untrack(readMsgs)
-			bubble := kit.ResolveSentBubble(m.Text, m.DisplayText, m.Images, m.FileRefs, messages)
+			display := m.DisplayText
+			if cp != nil && cp.Child.UserText != nil {
+				display = paneUserText(cp, m)
+			}
+			bubble := kit.ResolveSentBubble(m.Text, display, m.Images, m.FileRefs, messages)
 			lbImages := make([]state.LightboxImage, 0, len(m.Images))
 			for _, image := range m.Images {
 				name := image.Name

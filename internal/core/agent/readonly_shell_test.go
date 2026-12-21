@@ -52,7 +52,7 @@ func TestApproveBlocksOuterAutoAllowOnProcessEscalate(t *testing.T) {
 	tc := &ToolContext{
 		SessionID:  "s-esc",
 		Scope:      scope,
-		Permission: PermissionAuto,
+		Permission: PermissionAsk, // 只有「请求批准」出审批卡
 	}
 	tc.SetRegistry(reg)
 	tc.SetApprover(func(_ context.Context, req ApprovalRequest) (ApprovalDecision, error) {

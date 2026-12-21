@@ -57,34 +57,23 @@ func TestPermissionMatrixCorrections(t *testing.T) {
 	if rAutoOut.NeedAsk {
 		t.Fatalf("auto 档读项目外普通非密钥文件不应询问：%+v", rAutoOut)
 	}
-	rAutoSecret := EvaluateRead(scope, envSecret, PermissionAuto)
-	if !rAutoSecret.NeedAsk || rAutoSecret.AllowAlways {
-		t.Fatalf("auto 档读密钥文件必须询问且禁永久授权：%+v", rAutoSecret)
-	}
+	// 帮我批准不出审批卡：读密钥文件自动拦下，原因回给模型。
+	requireFileBlocked(t, EvaluateRead(scope, envSecret, PermissionAuto), "auto 档读密钥文件")
 	wAutoOut := EvaluateWrite(scope, outsideFile, PermissionAuto, false)
 	if wAutoOut.NeedAsk {
 		t.Fatalf("auto 档写项目外普通目录不应询问：%+v", wAutoOut)
 	}
-	wAutoData := EvaluateWrite(scope, dataNonSecret, PermissionAuto, false)
-	if !wAutoData.NeedAsk || !wAutoData.MustAskHuman || wAutoData.AllowAlways {
-		t.Fatalf("auto 档写 DataDir 必须强制人工确认：%+v", wAutoData)
-	}
+	requireFileBlocked(t, EvaluateWrite(scope, dataNonSecret, PermissionAuto, false), "auto 档写 DataDir")
 	// 同脉 scratch 目录虽在 DataDir 内，读写均应放行。
 	scratchFile := filepath.Join(scratchDir, "plan.md")
 	if d := EvaluateWrite(scope, scratchFile, PermissionAuto, false); d.NeedAsk {
 		t.Fatalf("同脉 scratch 目录写入不应拦截：%+v", d)
 	}
 
-	// 3. 「完全访问」(full)：只读 <dataDir> 非密钥不问、写 <dataDir> 与读密钥强拦。
-	if d := EvaluateRead(scope, dataNonSecret, PermissionFull); d.NeedAsk {
-		t.Fatalf("full 档只读 DataDir 非密钥文件不应拦截：%+v", d)
-	}
-	if d := EvaluateRead(scope, dataSecret, PermissionFull); !d.NeedAsk || !d.MustAskHuman {
-		t.Fatalf("full 档读 DataDir 密钥文件必须强制确认：%+v", d)
-	}
-	if d := EvaluateWrite(scope, dataNonSecret, PermissionFull, false); !d.NeedAsk || !d.MustAskHuman {
-		t.Fatalf("full 档写 DataDir 必须强制确认：%+v", d)
-	}
+	// 3. 「完全访问」(full)：不出审批卡，读写 <dataDir>（含密钥）都直接放行。
+	requireFileAllowed(t, EvaluateRead(scope, dataNonSecret, PermissionFull), "full 档只读 DataDir 非密钥文件")
+	requireFileAllowed(t, EvaluateRead(scope, dataSecret, PermissionFull), "full 档读 DataDir 密钥文件")
+	requireFileAllowed(t, EvaluateWrite(scope, dataNonSecret, PermissionFull, false), "full 档写 DataDir")
 
 	// 4. 计划模式 readOnly=true 强制拒写与锁死只读沙箱且禁提权。
 	if d := EvaluateWrite(scope, filepath.Join(ws, "a.go"), PermissionFull, true); !d.Denied {

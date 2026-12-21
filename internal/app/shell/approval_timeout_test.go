@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -19,26 +20,56 @@ import (
 
 type approvalTestModel struct {
 	step atomic.Int32
+	// command 是第一步要跑的命令，空时跑 "echo hi && touch x"；more 是之后每一步再跑的一条；
+	// reply 按最后一条命令是否没跑成（被拒、被拦或出错）定收尾那句话，空时回 "denied handled"。
+	command string
+	more    []string
+	reply   func(failed bool) string
 }
 
 func (m *approvalTestModel) Stream(ctx context.Context, history []llm.Message, onText func(string)) (llm.Message, error) {
 	return m.StreamWithOptions(ctx, history, llm.StreamOptions{}, llm.StreamCallbacks{OnText: onText})
 }
 
-func (m *approvalTestModel) StreamWithOptions(_ context.Context, _ []llm.Message, _ llm.StreamOptions, _ llm.StreamCallbacks) (llm.Message, error) {
-	if m.step.Add(1) == 1 {
-		in, _ := json.Marshal(map[string]any{"command": "echo hi && touch x"})
+func (m *approvalTestModel) StreamWithOptions(_ context.Context, history []llm.Message, _ llm.StreamOptions, cb llm.StreamCallbacks) (llm.Message, error) {
+	if n := int(m.step.Add(1)); n <= 1+len(m.more) {
+		cmd := m.command
+		if n > 1 {
+			cmd = m.more[n-2]
+		} else if cmd == "" {
+			cmd = "echo hi && touch x"
+		}
+		in, _ := json.Marshal(map[string]any{"command": cmd})
 		return llm.Message{
 			Role:       llm.RoleAssistant,
-			Content:    []llm.Content{{Type: "tool_use", ID: "call-approval-1", Name: "bash", Input: in}},
+			Content:    []llm.Content{{Type: "tool_use", ID: "call-approval-" + strconv.Itoa(n), Name: "bash", Input: in}},
 			StopReason: llm.StopToolUse,
 		}, nil
 	}
+	text := "denied handled"
+	if m.reply != nil {
+		text = m.reply(lastToolFailed(history))
+		if cb.OnText != nil {
+			cb.OnText(text)
+		}
+	}
 	return llm.Message{
 		Role:       llm.RoleAssistant,
-		Content:    []llm.Content{{Type: "text", Text: "denied handled"}},
+		Content:    []llm.Content{{Type: "text", Text: text}},
 		StopReason: llm.StopDone,
 	}, nil
+}
+
+// lastToolFailed 报告历史里最后一条工具结果是否没跑成。
+func lastToolFailed(history []llm.Message) bool {
+	for i := len(history) - 1; i >= 0; i-- {
+		for _, c := range history[i].Content {
+			if c.Type == "tool_result" {
+				return c.IsError || c.Status == "denied"
+			}
+		}
+	}
+	return false
 }
 
 func TestApprovalTimeoutAutoDeniesAndPrioritizesNotifications(t *testing.T) {

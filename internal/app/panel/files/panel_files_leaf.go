@@ -184,14 +184,14 @@ func (l *Leaf) Restore(ref statewf.PanelTabRef, version int, blob json.RawMessag
 	owner := ref.Owner.Normalized()
 	sid := owner.SessionID
 	if sid == "" {
-		sid = l.v.app.CurrentID
+		sid = l.v.app.PanelSessionID()
 	}
 	dir := strings.TrimSpace(payload.Dir)
 	if dir == "" {
 		if sid != "" {
 			dir = l.v.app.SessionCWD(sid)
 		} else {
-			dir = l.v.app.CurrentSessionCWD()
+			dir = l.v.app.PanelSessionCWD()
 		}
 	}
 	var extra []string
@@ -526,7 +526,7 @@ func (a *view) ownerSessionID(st *TabState) string {
 			return sid
 		}
 	}
-	return a.app.CurrentID
+	return a.app.PanelSessionID()
 }
 
 func (a *view) closePanelAddMenu() {

@@ -125,6 +125,7 @@ func (k *Kernel) buildBaseToolContext(req *TurnRequest, perm PermissionMode, eff
 		HumanRequester:      req.HumanRequester,
 		LaunchPlanSession:   req.LaunchPlanSession,
 		approver:            req.Approver,
+		livePermission:      req.LivePermission,
 		alwaysStore:         alwaysStore,
 		alwaysMu:            &k.alwaysMu,
 		alwaysAllow:         k.sessionAlwaysMap(req.SessionID),

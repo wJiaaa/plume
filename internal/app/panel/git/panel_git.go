@@ -26,7 +26,7 @@ func GitChangeDiffKey(path string, staged bool) string {
 }
 
 func (a *view) openGitPanel() {
-	a.openGitPanelFor(a.app.CurrentSessionCWD())
+	a.openGitPanelFor(a.app.PanelSessionCWD())
 }
 
 func (a *view) openGitPanelFor(cwd string) {
@@ -45,7 +45,7 @@ func (a *view) openGitPanelFor(cwd string) {
 		ref = statewf.PanelTabRef{
 			ID:    a.host.allocLocalTabID(),
 			Kind:  string(state.PanelGit),
-			Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.app.CurrentID},
+			Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: a.app.PanelSessionID()},
 		}
 	}
 	if st := a.host.tabState(ref.ID); st != nil {
@@ -148,7 +148,7 @@ func (a *view) refreshGitPanel(st *TabState) {
 	cacheGen := a.app.BeginGitStatusProbe(cwd, false)
 	tabCtx := a.tabLifeCtx(st)
 	prevSubRepos := append([]string(nil), st.SubRepos...)
-	baseCWD := strings.TrimSpace(a.app.CurrentSessionCWD())
+	baseCWD := strings.TrimSpace(a.app.PanelSessionCWD())
 	go func() {
 		res, err := gitutil.Inspect(tabCtx, cwd)
 		var worktrees []gitutil.WorktreeRef

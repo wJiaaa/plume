@@ -305,6 +305,8 @@ func (a *view) buildExtSettingsOverlays() {
 			return
 		}
 		switch k.sec {
+		case state.SecGeneral:
+			a.buildAlwaysAllowOverlays(locales.In(k.loc))
 		case state.SecDefaultModels:
 			a.buildDefaultModelsSettingsOverlays()
 		case state.SecHooks:

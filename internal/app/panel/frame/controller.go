@@ -164,7 +164,7 @@ func NewController(a *state.App, h *Host) *Controller {
 	ctrl := &Controller{
 		app:         a,
 		host:        host,
-		activeScope: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: strings.TrimSpace(a.CurrentID)},
+		activeScope: statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: strings.TrimSpace(a.PanelSessionID())},
 		layouts:     map[string]*scopeLayout{},
 		detached:    map[int]*detachedTab{},
 		tabShell:    map[int]*tabShellMeta{},

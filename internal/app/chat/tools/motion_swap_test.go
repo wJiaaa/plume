@@ -180,8 +180,16 @@ func TestToolRowSwapsWhenDoneAndSpinsOnlyWhenStarted(t *testing.T) {
 		t.Fatalf("跑完失败的行句尾应有「失败」，画面上是 %q", tt.Texts())
 	}
 	tt.Advance(400 * time.Millisecond)
-	if !hasTextContaining(tt, "motion.go失败") {
-		t.Fatalf("「失败」应与标签连成一句（旧 LabelWords + Marks），画面上是 %q", tt.Texts())
+	// 「失败」紧跟在标签后面、同一行，读起来是一句（旧 LabelWords + Marks）；
+	// 分成两段字是为了变窄时先缩短标签，记号留到最后。
+	texts, follows := tt.Texts(), false
+	for i := 1; i < len(texts); i++ {
+		follows = follows || texts[i-1] == "查看 motion.go" && texts[i] == "失败"
+	}
+	mark, _ := tt.Find("失败")
+	row, _ := tt.Find("查看 motion.go")
+	if !follows || mark.X <= row.X || mark.Y < row.Y-0.5 || mark.Y+mark.H > row.Y+row.H+0.5 {
+		t.Fatalf("「失败」应紧跟标签、同一行连成一句，画面上是 %q（标签 %+v，记号 %+v）", texts, row, mark)
 	}
 	assertCleanReactiveExt(t, tt)
 }

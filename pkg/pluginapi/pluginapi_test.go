@@ -663,3 +663,19 @@ func TestDecodeUIPublishBodyMountSeq(t *testing.T) {
 		t.Fatal("DecodeUIPublishBody with null mountSeq must fail")
 	}
 }
+
+// TestDecodeToolCallApprovalScope 验证 tool.call 可选的批准共享域能往返：有值才编码进去，不带时解出来为空。
+func TestDecodeToolCallApprovalScope(t *testing.T) {
+	for _, scope := range []string{"plume.bots/bots:g1", ""} {
+		raw, err := json.Marshal(ToolCall{CallID: "h:1", Tool: "browser_open", Input: json.RawMessage(`{}`), ApprovalScope: scope})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "approvalScope") != (scope != "") {
+			t.Fatalf("approvalScope 应只在有值时编码：%s", raw)
+		}
+		if tc, err := DecodeToolCall(raw); err != nil || tc.ApprovalScope != scope {
+			t.Fatalf("DecodeToolCall(%s) = %+v, %v", raw, tc, err)
+		}
+	}
+}

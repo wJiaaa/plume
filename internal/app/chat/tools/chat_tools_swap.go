@@ -14,17 +14,58 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/theme"
 )
 
-// toolMarks 是句尾的记号：失败、人按的停、取消，和改了几行。
+// toolMarks 是句尾的记号：失败、人按的停、取消、自动拦下（note 是「已拦下：原因」），和改了几行。
 type toolMarks struct {
-	status         string
+	status, note   string
 	added, removed int
+}
+
+// toolMarkText 是句尾记号的字：自动拦下的只写「已拦下」，原因由 blockedReason 另起一行写在标题下面，免得和命令挤在一行被省略号吃掉。
+func toolMarkText(m locales.Messages, marks toolMarks) string {
+	if marks.status == "blocked" {
+		return m.ToolStatusBlocked()
+	}
+	return toolMarkStatusText(m, marks.status)
+}
+
+// blockedReason 从「已拦下：原因」里取出原因，写在工具行标题下面那一行；不是拦下的回空。
+func blockedReason(m locales.Messages, marks toolMarks) string {
+	if marks.status != "blocked" {
+		return ""
+	}
+	return strings.TrimSpace(strings.TrimPrefix(marks.note, m.ToolSummaryBlocked("")))
+}
+
+// buildToolReasonLine 在工具行标题下面另起一行写拦下的原因：弱色，窄时换行，最多两行。indent 让它和标题文字左对齐。
+func buildToolReasonLine(key string, read func() string, indent float32) {
+	pal := theme.Reader()
+	ui.Show(func() bool { return read() != "" }, func() {
+		ui.Text(read).Key(key).Style(
+			s.Width(s.Fill), s.MinWidth(0), s.Padding(2, 10, 2, indent),
+			s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.MaxLines(2), s.TextColor(palFaint(pal)),
+		)
+	})
+}
+
+// autoBlockedNote 认出「帮我批准」自动拦下的那次调用，返回卡上那句「已拦下：原因」；别的返回空。
+// 拦下的结果记为 denied，靠这句话的开头和用户自己拒绝的区分开。
+func autoBlockedNote(m locales.Messages, tc *state.ToolCallEntry) string {
+	if tc == nil || tc.Status != "denied" {
+		return ""
+	}
+	if sum := strings.TrimSpace(tc.Summary); strings.HasPrefix(sum, m.ToolSummaryBlocked("")) {
+		return sum
+	}
+	return ""
 }
 
 func toolMarkStatusText(m locales.Messages, status string) string {
@@ -52,7 +93,7 @@ func toolMarkSpans(m locales.Messages, p theme.Palette, marks toolMarks, fontSiz
 		}
 		spans = append(spans, ui.Span{Text: text, Style: s.Of(attrs...)})
 	}
-	if stText := toolMarkStatusText(m, marks.status); stText != "" {
+	if stText := toolMarkText(m, marks); stText != "" {
 		col := p.InkFaint
 		if marks.status == "failed" {
 			col = p.Danger
@@ -87,7 +128,7 @@ func toolMarkSignLift(c *ui.Context, fontSize float32, isMinus bool) float32 {
 func renderToolMarkRuns(c *ui.Context, pal ui.Reader[theme.Palette], read func() toolMarks, fontSize float32) {
 	ui.Show(func() bool { return read().status != "" }, func() {
 		ui.Text(func() string {
-			return toolMarkStatusText(locales.In(c.Locale()), read().status)
+			return toolMarkText(locales.In(c.Locale()), read())
 		}).Style(
 			s.FontSize(fontSize),
 			s.Padding(0, 0, 0, 6),
@@ -217,23 +258,32 @@ func toolWordsSwap(key string, read func() toolWordsState, fontSize float32, red
 				})
 				return
 			}
-			// 将主文案与句尾状态/增删行记号合入同一 RichText 段落：
-			// 1. 显式设置段落自身 FontSize，避免继承默认主题字号导致行框偏高与基线下沉；
-			// 2. +/− 符号以独立 posed run 抬升至数字中线，既不撑高行框又保持整句连贯可读。
-			ui.RichText(func() {
-				ui.Spans(func() []ui.Span { return same().words })
-				renderToolMarkRuns(c, pal, readMarks, fontSize)
-			}).Style(
-				s.FontSize(fontSize),
-				s.FontFeatures("tnum"),
-				opticalMargin,
-				s.Dynamic(func() s.Attr {
+			// 主文案和句尾记号分成两段：变窄时只缩短前面的命令或路径（至少留三个字宽），「已拦下」、失败、+N −M
+			// 这些记号都是短字，整段不缩，免得按比例分到一点点缩进量就被省略号吃掉（拦下的原因另起一行写在标题下面）。
+			// 两段各自显式设字号，行框不偏高、基线不下沉；+/− 符号仍以独立 posed run 抬升至数字中线。
+			wordsMin := ui.NewMemo(func() float32 {
+				words := same().words
+				if len(words) == 0 {
+					return 0
+				}
+				return min(c.ShapeRichText(words, baseStyle, 0).Width, fontSize*3)
+			})
+			fit := func(shrink float32, minW func() float32) s.Attr {
+				return s.Dynamic(func() s.Attr {
 					if moving.Get() {
 						return s.NoWrap(true)
 					}
-					return s.Of(s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
-				}),
-			)
+					return s.Of(s.SingleLine(true), s.Shrink(shrink), s.MinWidth(minW()))
+				})
+			}
+			ui.RichText(func() {
+				ui.Spans(func() []ui.Span { return same().words })
+			}).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), opticalMargin, fit(1000, wordsMin.Get))
+			ui.Show(hasMarks, func() {
+				ui.RichText(func() {
+					renderToolMarkRuns(c, pal, readMarks, fontSize)
+				}).Style(s.FontSize(fontSize), s.FontFeatures("tnum"), opticalMargin, fit(0, func() float32 { return 0 }))
+			})
 		})
 	})
 }
@@ -389,18 +439,21 @@ func (a *view) approvalSourceLabel(paneSID, reqSID string) string {
 	return reqSID
 }
 
-func buildApprovalSourceBadge(key, label string) {
-	if label = strings.TrimSpace(label); label == "" {
+func buildApprovalSourceBadge(key string, labelFn func() string) {
+	if labelFn == nil {
 		return
 	}
+	read := func() string { return strings.TrimSpace(labelFn()) }
 	c, pal := ui.Current(), theme.Reader()
-	ui.Box().Key(key).Style(
-		s.Height(18), s.Padding(0, 6), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RSM), s.Background(cur.AccentDim)) }),
-	).Children(func() {
-		ui.Text(func() string {
-			return locales.In(c.Locale()).ApprovalFromSource(label)
-		}).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(palAccent(pal)), s.SingleLine(true))
+	ui.Show(func() bool { return read() != "" }, func() {
+		ui.Box().Key(key).Style(
+			s.Height(18), s.Padding(0, 6), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Of(s.Radius(cur.RSM), s.Background(cur.AccentDim)) }),
+		).Children(func() {
+			ui.Text(func() string {
+				return locales.In(c.Locale()).ApprovalFromSource(read())
+			}).Style(s.FontSize(11), s.FontWeight(500), s.TextColor(palAccent(pal)), s.SingleLine(true))
+		})
 	})
 }
 
@@ -433,21 +486,36 @@ func (a *view) collectPaneApprovals(cp *state.ChatPane, sid string, isActive boo
 	return current, other
 }
 
-func (a *view) paneApprovalExtraCount(cp *state.ChatPane) int {
-	if len(a.app.AgentRuntime.Approvals) <= 1 {
+// paneApprovalExtraCount 数这个窗格里除了 reqID 自己还排着几条。按「除了自己」数而不是「总数减一」：
+// 换下一条时旧卡还要淡出 100ms，它那条已经处理掉了，总数减一会让它的「还有 N 条」在淡出第一帧就变掉。
+func (a *view) paneApprovalExtraCount(cp *state.ChatPane, reqID string) int {
+	if len(a.app.AgentRuntime.Approvals) == 0 {
 		return 0
 	}
 	sid, isActive := a.paneSessionID(cp), a.app.IsActivePane(cp)
 	current, _ := a.collectPaneApprovals(cp, sid, isActive)
-	return max(0, len(current)-1)
+	return countOtherRequests(current, reqID)
+}
+
+// countOtherRequests 数 list 里不是 reqID 的请求。
+func countOtherRequests(list []*state.PendingApproval, reqID string) int {
+	n := 0
+	for _, pa := range list {
+		if pa != nil && pa.Req.ID != reqID {
+			n++
+		}
+	}
+	return n
 }
 
 func approvalExpirySignal(expiresAt time.Time) ui.Reader[string] {
 	if expiresAt.IsZero() {
 		return ui.NewSignal("")
 	}
-	sample := func(now time.Time) (string, time.Duration) {
-		rem := expiresAt.Sub(now)
+	// 到期时刻按墙上时钟记，所以剩余时间也按墙上时钟算：无头测试的虚拟时钟从 1970 年起，直接相减会显示几千万分钟。
+	c := ui.Current()
+	sample := func(time.Time) (string, time.Duration) {
+		rem := expiresAt.Sub(kit.WallNow(c))
 		if rem <= 0 {
 			return "", 0
 		}
@@ -458,7 +526,7 @@ func approvalExpirySignal(expiresAt time.Time) ui.Reader[string] {
 		secs := int(rem.Seconds())
 		return fmt.Sprintf("%d:%02d", secs/60, secs%60), wait
 	}
-	initVal, wait := sample(ui.Current().Now())
+	initVal, wait := sample(time.Time{})
 	clock := startTickerSignal(initVal, wait, sample)
 	return ui.NewMemo(func() string {
 		left := clock.Get()
@@ -486,6 +554,29 @@ func (a *view) canConsumeHumanCardShortcutForPane(cp *state.ChatPane) bool {
 		(a.host.PanelFocusWithin == nil || !a.host.PanelFocusWithin())
 }
 
+// registerApprovalCardShortcuts 和提问卡一致：卡片展开、没有输入框获焦时 Enter 允许一次、Esc 拒绝。
+// ui.Shortcut 命中即吞键，所以在任何输入框里打字时整组卸载；卡片出现时也不挪走输入框的焦点。
+func (a *view) registerApprovalCardShortcuts(cp *state.ChatPane, pa *state.PendingApproval, sid string, card ui.Element, collapsed *ui.Signal[bool]) {
+	c, blocked := ui.Current(), a.swapBlocked
+	canConsume := ui.NewMemo(func() bool {
+		_, _ = a.app.Signals.Watch(kit.DomainLayout), a.app.Signals.Watch(kit.DomainOverlays)
+		_, _ = card.FocusWithin(), c.Root().FocusWithin()
+		return !collapsed.Get() && !pa.Answering && (blocked == nil || !blocked.Get()) && a.canConsumeHumanCardShortcutForPane(cp) && !c.FocusTakesText()
+	})
+	ui.Show(canConsume, func() {
+		ui.Shortcut(0, ui.KeyEnter, func() { a.decideApproval(cp, pa.Req.ID, sid, agent.DecisionAllowOnce) })
+		ui.Shortcut(0, ui.KeyEscape, func() { a.decideApproval(cp, pa.Req.ID, sid, agent.DecisionDeny) })
+	})
+}
+
+// decideApproval 回应一条批准请求；这个会话（或全部）没有待批准的了就把焦点还给输入框。
+func (a *view) decideApproval(cp *state.ChatPane, reqID, sid string, dec agent.ApprovalDecision) {
+	a.resolveApproval(reqID, dec)
+	if (!a.hasPendingApprovalForSession(sid) && len(a.app.AgentRuntime.Approvals) == 0) || (sid != "" && !a.hasPendingApprovalForSession(sid)) {
+		a.focusPaneComposerInput(cp)
+	}
+}
+
 // ActiveHumanRequestWaitingForSession 返回指定会话队首待响应请求类型及可选自定义等待文案（供运行行展示）。
 func ActiveHumanRequestWaitingForSession(a *state.App, sessionID string) (statewf.HumanRequestKind, string) {
 	if a == nil {
@@ -505,7 +596,9 @@ func ActiveHumanRequestKindForSession(a *state.App, sessionID string) statewf.Hu
 	return kind
 }
 
-// HasActiveHumanCardForCurrent 报告当前会话是否正展开（未折叠）ask_user、submit_plan 或活跃的 MCP Elicitation 交互卡（阻止全局 Esc 抢跑停机）。
+// HasActiveHumanCardForCurrent 报告当前会话是否正展开（未折叠）ask_user、submit_plan、活跃的 MCP Elicitation 交互卡，
+// 或输入框没有焦点时展开的批准卡（阻止全局 Esc 抢跑停机：这时 Esc 归卡片，是拒绝）。
+// 输入框有焦点时批准卡不吞键，Esc 照旧停下这一轮，和输入框里写的「Esc 取消」一致；读焦点会跟踪，焦点一变调用方重算。
 func HasActiveHumanCardForCurrent(a *state.App) bool {
 	if a == nil {
 		return false
@@ -517,11 +610,21 @@ func HasActiveHumanCardForCurrent(a *state.App) bool {
 	for _, pa := range a.AgentRuntime.Approvals {
 		if pa.Req.SessionID == "" || pa.Req.SessionID == a.CurrentID {
 			collapsed := pa.Req.ID != "" && activePane != nil && pa.Req.ID == activePane.CollapsedApprovalID
-			return pa.Kind == statewf.RequestKindPlan || (pa.Kind == statewf.RequestKindQuestion && !collapsed)
+			switch cmp.Or(pa.Kind, statewf.RequestKindApproval) {
+			case statewf.RequestKindPlan:
+				return true
+			case statewf.RequestKindQuestion:
+				return !collapsed
+			case statewf.RequestKindApproval:
+				return !collapsed && !composerFocused(a.Composer.InputHandle) && (activePane == nil || !composerFocused(activePane.Composer.InputHandle))
+			}
+			return false
 		}
 	}
 	return false
 }
+
+func composerFocused(input ui.Element) bool { return input != (ui.Element{}) && input.Focused() }
 
 type groupBadgeSig struct {
 	ids string

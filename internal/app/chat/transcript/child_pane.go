@@ -1,17 +1,23 @@
 // child_pane.go 提供面向子会话嵌入式面板（如 subagents、side-chat 与只读观测视图）的通用原生聊天窗格组件。
 // 核心入口为 NewChildPane、ChildPane.Build 与 BuildChildMarkdown，直接复用 ModeChild 消息流、输入与拖放管线。
+// 插件页（拍档群聊）借 BuildSessionTurnTools、BuildSentAttachments 与 BuildSessionRequests 复用主对话的工具卡、附件和请求卡。
 package transcript
 
 import (
+	"fmt"
+	"path/filepath"
 	"slices"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/chat/composer"
+	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/core/llm"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -37,8 +43,12 @@ type ChildPaneOptions struct {
 	RenderFirstUserMsg func(msgText string, msgID int, maxW float32) bool
 	RenderTurnFooter   func(maxW float32)
 	FilterReplyText    func(msgID int, isLastReply bool, text string) string
-	ClaimApprovals     bool
-	OnClaim            func(sessionID, owner string) func()
+	// UserText 非 nil 时改写用户消息显示的正文（气泡、复制与问题导航），见 pane.ChildHooks.UserText。
+	UserText func(text string) string
+	// WaitingText 非 nil 时替换等用户回应期间运行行的默认说法，见 pane.ChildHooks.WaitingText。
+	WaitingText    func() string
+	ClaimApprovals bool
+	OnClaim        func(sessionID, owner string) func()
 }
 
 // childPaneEntry 记录单个嵌入式子会话窗格的隔离状态；仅持有窄子状态指针与窗格回收回调，不持有 *state.App。
@@ -69,6 +79,184 @@ func NewChildPane(h *Host) *ChildPane {
 // BuildChildMarkdown 复用主会话当前主题渲染静态只读 Markdown 正文（供子会话任务简报与最终报告卡片使用）。
 func BuildChildMarkdown(a *state.App, key, text string) {
 	BuildStaticMarkdown(a, key, text)
+}
+
+// BuildSentAttachments 按主对话用户气泡的样子画一条消息随附的本机文件：图片是能点开看大图的缩略图，
+// 其它文件是带类型图标的芯片，点开与主对话的已发附件相同（工作区文件、视频进预览）。供插件页的用户消息使用。
+func BuildSentAttachments(a *state.App, h *Host, key, sessionID string, paths []string) {
+	v := newView(a, h)
+	c, pal := ui.Current(), theme.Reader()
+	readMsgs := localeMsgsReader(c)
+	m := &state.ChatMessage{}
+	var refs []llm.FileAttachment
+	for _, path := range paths {
+		name := filepath.Base(path)
+		kind := kit.DetectAttachmentKind(name, "")
+		if kind == kit.AttachmentKindImage {
+			m.Images = append(m.Images, llm.Content{Type: "image", Name: name, Path: path, SourcePath: path})
+			continue
+		}
+		refs = append(refs, llm.FileAttachment{Name: name, Label: name, Path: path, Kind: string(kind)})
+	}
+	sent := kit.ResolveSentAttachments(m.Images, refs, "", ui.Untrack(readMsgs))
+	lbImages := make([]state.LightboxImage, 0, len(m.Images))
+	for _, img := range m.Images {
+		lbImages = append(lbImages, state.LightboxImage{Title: img.Name, Path: img.Path, FromBubble: true})
+	}
+	ui.Column().Key(key).Style(s.Align(s.End), s.MaxWidth(s.Percent(100))).Children(func() {
+		v.buildUserBubbleImagesFor(nil, m, sent, lbImages, readMsgs, pal, nil)
+		v.buildSentFileChips(key, sessionID, sent)
+	})
+}
+
+func (a *view) buildSentFileChips(key, sessionID string, sent []kit.SentAttachment) {
+	cur := theme.Peek()
+	segs := make([]display.InlineChipSegment, 0, len(sent))
+	for i, file := range sent {
+		if file.IsImage {
+			continue
+		}
+		ic, icCol := kit.AttachmentIconAndColor(file.Name, file.Kind, cur)
+		segs = append(segs, display.InlineChipSegment{Chip: &display.InlineChipItem{
+			Key: fmt.Sprintf("%s-chip-%d", key, i), Label: file.Label, Icon: ic, IconColor: icCol,
+			OnClick: func() { composer.OpenSentAttachmentTargetFor(a.app, a.host.Composer, sessionID, file, nil) },
+		}})
+	}
+	if len(segs) == 0 {
+		return
+	}
+	display.InlineChipParagraph(display.InlineChipParagraphSpec{
+		Key: key + "-chips", FontSize: 14, LineHeight: 24.0 / 14.0, MaxChipW: 240, TextColor: cur.Ink, Segments: segs,
+	})
+}
+
+// BuildSessionTurnTools 用主对话的工具卡片渲染会话里一轮的工具调用，随回复推进实时更新，供插件原生视图在消息流里
+// 展示成员做了什么；分组规则、键与流式动画都和主对话一致。from、to 是这一轮的起止时间（Unix 毫秒），规则见 turnSpan。
+// 会话还没载入、或窗内找不到这一轮时不渲染。
+func BuildSessionTurnTools(a *state.App, h *Host, key, sessionID string, from, to int64) {
+	if a == nil || sessionID == "" {
+		return
+	}
+	var toolsHost *chattools.Host
+	if h != nil {
+		toolsHost = h.Tools
+	}
+	ui.DynamicOn(func() *state.SessionView {
+		_ = a.Signals.Watch(kit.DomainChat)
+		return a.Views[sessionID]
+	}, func(view *state.SessionView) {
+		if view == nil {
+			return
+		}
+		snap := ui.NewMemoFunc(func() turnToolSnap {
+			_ = a.Signals.Watch(kit.DomainChat)
+			return turnToolGroups(view, a.IsRunning(sessionID), from, to)
+		}, nil)
+		keys := ui.NewMemoFunc(func() []string { return snap.Get().keys }, slices.Equal)
+		ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+			ui.For(keys, func(gk string) string { return gk }, func(gk string) {
+				chattools.BuildToolGroupForLive(a, toolsHost, view, nil, gk,
+					func() []state.ToolGroupMember { return snap.Get().groups[gk].members },
+					func() bool { return snap.Get().groups[gk].tailLive },
+				)
+			})
+		})
+	})
+}
+
+// SessionRequestsSpec 描述插件页里一组会话的请求卡怎么排、怎么标来源，字段含义见 chattools.SessionRequestsSpec。
+type SessionRequestsSpec = chattools.SessionRequestsSpec
+
+// BuildSessionRequests 在插件原生视图里渲染主对话同款的请求卡（批准、提问、确认计划），让拍档群聊在输入框上方就地处理。
+// 外壳的插件叶子包只能经由本包复用聊天域的卡片，所以在这里转一层。
+func BuildSessionRequests(a *state.App, h *Host, spec SessionRequestsSpec) {
+	var toolsHost *chattools.Host
+	if h != nil {
+		toolsHost = h.Tools
+	}
+	chattools.BuildSessionRequests(a, toolsHost, spec)
+}
+
+// SessionToolActivity 用主对话工具行的说法描述会话这一轮正在调用的工具（比如「正在读取 main.go」），供插件页在
+// 「回复中」那一行显示当前动作，不露出内部工具名；没有进行中的工具调用时为空。
+func SessionToolActivity(a *state.App, sessionID string) string {
+	view := a.Views[sessionID]
+	if view == nil {
+		return ""
+	}
+	for i := len(view.Messages) - 1; i >= 0; i-- {
+		m := view.Messages[i]
+		if m == nil {
+			continue
+		}
+		if m.Mine {
+			break
+		}
+		for j := len(m.ToolCalls) - 1; j >= 0; j-- {
+			if tc := m.ToolCalls[j]; tc != nil && !tc.Done {
+				return chattools.FormatToolCallLabel(tc, true, a.SessionCWD(sessionID)).Text()
+			}
+		}
+	}
+	return ""
+}
+
+// turnToolSnap 是会话这一轮的工具分组：按出现先后的分组键，以及各组成员与是否仍在流式追加。
+type turnToolSnap struct {
+	keys   []string
+	groups map[string]liveToolGroup
+}
+
+// turnToolGroups 只拿这一轮的消息分组，长会话流式输出时不必每次重排整段历史。只有最后一轮会随会话运行继续追加，
+// 更早的轮次已经结束，卡片按收尾的样式显示。
+func turnToolGroups(view *state.SessionView, running bool, from, to int64) turnToolSnap {
+	out := turnToolSnap{groups: map[string]liveToolGroup{}}
+	lo, hi, ok := turnSpan(view.Messages, from, to)
+	if !ok {
+		return out
+	}
+	running = running && hi == len(view.Messages)
+	for _, it := range BuildTranscriptItems(view.Messages[lo:hi], running, false) {
+		if it.Kind == state.ItemToolGroup {
+			out.keys = append(out.keys, it.GroupKey)
+			out.groups[it.GroupKey] = liveToolGroup{it.GroupMembers, it.SessionActive}
+		}
+	}
+	return out
+}
+
+// turnSpan 返回一轮在消息列表里的范围 [lo, hi)，不含开头那条用户消息。from 为 0 时取最后一条用户消息之后的全部；
+// 否则取开始时间落在 [from, to] 里的第一条用户消息，到窗后的下一条用户消息为止：窗内的插话仍算这一轮。
+// 窗内没有用户消息（比如这次回复没来得及把输入发出去）时 ok 为 false，不能拿后面别的轮次充数。
+func turnSpan(msgs []*state.ChatMessage, from, to int64) (lo, hi int, ok bool) {
+	if from <= 0 {
+		for i := len(msgs) - 1; i >= 0; i-- {
+			if m := msgs[i]; m != nil && m.Mine {
+				return i + 1, len(msgs), true
+			}
+		}
+		return 0, len(msgs), true
+	}
+	lo = -1
+	for i, m := range msgs {
+		if m == nil || !m.Mine || m.CreatedAt.IsZero() {
+			continue
+		}
+		at := m.CreatedAt.UnixMilli()
+		inWindow := at >= from && (to <= 0 || at <= to)
+		switch {
+		case lo < 0 && inWindow:
+			lo = i + 1
+		case lo < 0 && at > from:
+			return 0, 0, false
+		case lo >= 0 && to > 0 && at > to:
+			return lo, i, true
+		}
+	}
+	if lo < 0 {
+		return 0, 0, false
+	}
+	return lo, len(msgs), true
 }
 
 func normalizeChildPaneID(id string) string {
@@ -231,6 +419,10 @@ func (cp *ChildPane) syncClaim(a *state.App, entry *childPaneEntry, paneID strin
 	if oldRelease != nil {
 		oldRelease()
 	}
+	// 非对话页底部的全局审批条按认领挑选要显示的审批，认领变了要让它重挑，免得同一条审批在窗格里和底部各出现一次。
+	if c := ui.Current(); c != nil {
+		c.Post(func() { a.Signals.Notify(kit.DomainOverlays) })
+	}
 }
 
 // Build 以 pane.ModeChild 模式渲染子会话完整聊天区（含可选头部插槽、消息流、输入框上方插槽、拖放与富文本输入）。
@@ -263,6 +455,7 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 	}
 	chatPane.Composer.PlaceholderOverride = opts.Placeholder
 	chatPane.Child = pane.ChildHooks{
+		ReadOnly:           opts.ReadOnly,
 		SteerMode:          opts.SteerMode,
 		ComposerDisabled:   opts.ComposerDisabled,
 		ReadOnlyModelBadge: opts.ReadOnlyModelBadge,
@@ -271,6 +464,8 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 		RenderFirstUserMsg: opts.RenderFirstUserMsg,
 		RenderTurnFooter:   opts.RenderTurnFooter,
 		FilterReplyText:    opts.FilterReplyText,
+		UserText:           opts.UserText,
+		WaitingText:        opts.WaitingText,
 	}
 	if opts.Width > 0 {
 		chatPane.StageW = opts.Width
@@ -404,6 +599,11 @@ func (cp *ChildPane) buildCustomChildPaneBody(
 				compHost = cp.host.Composer
 			}
 			composer.BuildComposerFor(a, compHost, chatPane)
+		} else if opts.ClaimApprovals && cp.host != nil {
+			// 只读窗格认领了这个会话的审批，就得能在这里当场批准或拒绝：没有输入框，审批卡单独放在底部。
+			ui.Column().Key(chatPane.ScopedKey("readonly-approval")).Style(
+				s.Width(s.Fill), s.NoShrink(true), s.Padding(0, theme.Space12, theme.Space12, theme.Space12),
+			).Children(func() { chattools.BuildApprovalBannerFor(a, cp.host.Tools, chatPane) })
 		}
 		ui.Show(dragOver, func() {
 			BuildFileDropOverlay(chatPane.ScopedKey("chat-drop-overlay"))

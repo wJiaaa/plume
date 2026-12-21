@@ -50,9 +50,9 @@ func JumpOrAnimate(a *ui.Animated, target float32, anim ui.Animation, instant bo
 	theme.JumpOrAnimate(a, target, anim, instant)
 }
 
-// HoverFadeAnimation 返回悬停显隐与次要元素淡入淡出的标准非零即时动画（永远不返回零时长动画）。
+// HoverFadeAnimation 转发 theme.HoverFadeAnimation，返回悬停显隐标准 120ms 动画。
 func HoverFadeAnimation() ui.Animation {
-	return ui.Animation{Duration: motion.DurationInstant, Ease: motion.EaseOut}
+	return theme.HoverFadeAnimation()
 }
 
 // FadeRevealOpacity 返回常驻占位元素的悬停显隐目标透明度（visible=true 为 1，否则 0）。

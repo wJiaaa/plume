@@ -110,9 +110,12 @@ func (a *view) buildFilesPane(ref statewf.PanelTabRef) {
 		}
 	})
 
+	// 拍档群这类页面借用面板时选了「全部项目」：没有目录可看，提示去顶部选一个。切回全部项目时面板不会重绑目录，
+	// 所以提示要盖过上一个项目留下的文件树，免得顶部写着全部项目、下面还是某个项目。
+	allProjects := func() bool { return a.app.PanelScopeAllProjects(a.ownerSessionID(st)) }
 	ui.Show(func() bool {
 		_ = panelRev.Get()
-		return len(st.Roots) > 0
+		return len(st.Roots) > 0 && !allProjects()
 	}, func() {
 		ui.Column().Key(fmt.Sprintf("files-pane-%d", tabID)).Style(s.Grow(1), s.MinHeight(0), s.Width(s.Fill)).OnFileDrop(func(files []string) {
 			if len(files) == 0 {
@@ -133,6 +136,13 @@ func (a *view) buildFilesPane(ref statewf.PanelTabRef) {
 				}
 				a.buildFilesTreeList(tabID, st, panelRev)
 			})
+		})
+	}, func() {
+		ui.Show(func() bool {
+			_ = panelRev.Get()
+			return allProjects()
+		}, func() {
+			kit.PanelPlaceholder(kit.PlaceholderSpec{Key: fmt.Sprintf("files-pick-project-%d", tabID), Subtitle: locales.PanelScopePickProjectFiles})
 		})
 	})
 }

@@ -143,6 +143,9 @@ type fakeMembers struct {
 	next     int
 	launches []pluginapi.SubsessionLaunchRequest
 	prompts  map[string][]string
+	perms    map[string][]string // 每个会话每次开轮带的权限档位
+	changed  map[string][]string // 每个会话最近一轮宿主记下的改动文件，开轮时清空
+	scopes   map[string][]string // 每个会话每次开轮带的批准共享域
 	models   map[string]string
 	count    map[string]int
 	text     map[string]string
@@ -156,6 +159,14 @@ type fakeMembers struct {
 	// judge 回答群主的判断请求，judged 记下收到过的请求；judge 为空时回一句选不出人的话。
 	judge  func(context.Context, pluginsdk.ModelCompleteRequest) (pluginsdk.ModelCompleteResult, error)
 	judged []pluginsdk.ModelCompleteRequest
+	// draining 模拟插件正在关闭、life 还没取消的那一段：对已开始回复的会话，汇报和等待都报 process_exited。
+	draining bool
+}
+
+func (f *fakeMembers) setDraining(on bool) {
+	f.mu.Lock()
+	f.draining = on
+	f.mu.Unlock()
 }
 
 // complete 代替宿主的模型补全，只有群主判断会用到。
@@ -172,7 +183,7 @@ func (f *fakeMembers) complete(ctx context.Context, req pluginsdk.ModelCompleteR
 
 func newFakeMembers() *fakeMembers {
 	return &fakeMembers{
-		prompts: map[string][]string{}, models: map[string]string{}, count: map[string]int{}, text: map[string]string{},
+		prompts: map[string][]string{}, perms: map[string][]string{}, changed: map[string][]string{}, scopes: map[string][]string{}, models: map[string]string{}, count: map[string]int{}, text: map[string]string{},
 		running: map[string]bool{}, idle: map[string]chan struct{}{}, started: make(chan string, 32),
 		ends: map[string][2]string{},
 	}
@@ -180,13 +191,19 @@ func newFakeMembers() *fakeMembers {
 
 func (f *fakeMembers) subsession(ctx context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
 	var in struct {
-		SessionID string `json:"sessionId"`
-		Prompt    string `json:"prompt"`
-		Model     string `json:"model"`
-		CWD       string `json:"cwd"`
+		SessionID      string `json:"sessionId"`
+		Prompt         string `json:"prompt"`
+		Model          string `json:"model"`
+		CWD            string `json:"cwd"`
+		PermissionMode string `json:"permissionMode"`
+		ApprovalScope  string `json:"approvalScope"`
 	}
 	_ = json.Unmarshal(req.Payload, &in)
 	f.mu.Lock()
+	if f.draining && f.running[in.SessionID] && (req.Action == "report" || req.Action == "wait") {
+		f.mu.Unlock()
+		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin session is not ready")
+	}
 	var out any
 	switch req.Action {
 	case "launch":
@@ -194,10 +211,17 @@ func (f *fakeMembers) subsession(ctx context.Context, req pluginapi.CapabilityRe
 		_ = json.Unmarshal(req.Payload, &full)
 		f.launches = append(f.launches, full)
 		f.next++
-		out = pluginapi.SubsessionLaunchResponse{OK: true, SessionID: fmt.Sprintf("sess-%d", f.next), CWD: in.CWD}
+		res := pluginapi.SubsessionLaunchResponse{OK: true, SessionID: fmt.Sprintf("sess-%d", f.next), CWD: in.CWD}
+		if full.UseWorktree {
+			res.WorktreeBranch = "plume/session-" + res.SessionID
+		}
+		out = res
 	case "start":
 		f.prompts[in.SessionID] = append(f.prompts[in.SessionID], in.Prompt)
+		f.perms[in.SessionID] = append(f.perms[in.SessionID], in.PermissionMode)
+		f.scopes[in.SessionID] = append(f.scopes[in.SessionID], in.ApprovalScope)
 		f.models[in.SessionID] = in.Model
+		delete(f.changed, in.SessionID)
 		f.count[in.SessionID]++
 		f.running[in.SessionID] = true
 		f.idle[in.SessionID] = make(chan struct{})
@@ -212,7 +236,7 @@ func (f *fakeMembers) subsession(ctx context.Context, req pluginapi.CapabilityRe
 		rep, _ := json.Marshal(map[string]any{
 			"status": status, "messageCount": f.count[in.SessionID], "stopReason": end[0], "stopError": end[1],
 		})
-		out = pluginapi.SubsessionReportResponse{SessionID: in.SessionID, ResultText: f.text[in.SessionID], Report: rep}
+		out = pluginapi.SubsessionReportResponse{SessionID: in.SessionID, ResultText: f.text[in.SessionID], Report: rep, ChangedFiles: f.changed[in.SessionID]}
 	case "wait":
 		ch := f.idle[in.SessionID]
 		f.mu.Unlock()
@@ -247,6 +271,14 @@ func (f *fakeMembers) write(_ context.Context, req pluginapi.CapabilityRequest) 
 // finish 让成员这一轮正常结束；text 为空表示这一轮没写出回复。
 func (f *fakeMembers) finish(sid, text string) {
 	f.end(sid, text, "done", "")
+}
+
+// finishChanged 让成员答完这一轮，并像宿主那样记下这一轮改动的文件。
+func (f *fakeMembers) finishChanged(sid, text string, files ...string) {
+	f.mu.Lock()
+	f.changed[sid] = files
+	f.mu.Unlock()
+	f.finish(sid, text)
 }
 
 // end 让成员这一轮按 reason 结束，text 是结束前写出的部分。
@@ -397,7 +429,7 @@ func TestGroupCreateNeedsTwoMembersAndLaunchesMemberSessions(t *testing.T) {
 		t.Fatalf("群记录异常: %+v", g)
 	}
 	launches := env.fake.launches[2:] // 前两次是私聊会话
-	if len(launches) != 2 || launches[0].Title != "周会 · A" || launches[0].Owner != SessionOwnerID ||
+	if len(launches) != 2 || launches[0].Title != "A · 周会" || launches[0].Owner != SessionOwnerID ||
 		launches[0].Model != "model-A" || !strings.HasSuffix(launches[0].CWD, env.bots["A"].ID) {
 		t.Fatalf("成员会话应在各自目录、用拍档自己的模型: %+v", launches)
 	}

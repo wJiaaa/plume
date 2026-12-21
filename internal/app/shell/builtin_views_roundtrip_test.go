@@ -1602,7 +1602,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		}
 	})
 
-	t.Run("W34_W35_All29ColdStartMountRPCUnmountAndRaces", func(t *testing.T) {
+	t.Run("W34_W35_All30ColdStartMountRPCUnmountAndRaces", func(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
 		s1 := seedTestSession(t, env.h, "W35 全量29键冷启动会话", nil)
 

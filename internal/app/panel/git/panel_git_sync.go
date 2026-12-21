@@ -320,7 +320,7 @@ func (a *view) resolveGitTabOwnerSessionID(st *TabState) (sessionID string, popo
 			return sid, popout
 		}
 	}
-	return a.app.CurrentID, popout
+	return a.app.PanelSessionID(), popout
 }
 
 func (a *view) resolveCommitGenPlan(instantiate bool) commitGenPlan {

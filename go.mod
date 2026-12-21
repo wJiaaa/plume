@@ -33,3 +33,7 @@ require (
 )
 
 replace github.com/wJiaaa/plume/pkg => ./pkg
+
+// 临时指向 fork：MyGo v1.0.0-beta.14 加 Theme.MenuHighlight（菜单高亮主题项），
+// 上游 egoist/mygo 合入并发版后删除这行，改为直接升级 MyGo。
+replace github.com/egoist/mygo => github.com/kittors/mygo v1.0.0-beta.14.0.20261218153539-a1b22b435909

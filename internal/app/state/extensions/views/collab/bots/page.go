@@ -1,4 +1,5 @@
 // page.go 提供拍档主区入口 BuildPage：空状态，或选中拍档的「对话 | 配置」原地切换；新建走弹窗。
+// 拍档和群组共用的配置弹窗外框也在这里。
 package bots
 
 import (
@@ -10,7 +11,7 @@ import (
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/pluginsurface"
-	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
@@ -67,6 +68,7 @@ func BuildPage(v pluginsurface.View, host pluginsurface.NativeHost) {
 		})
 	}
 	p.watchSeen(c)
+	p.watchPanel(c)
 
 	pageReveal := p.watchReveals()
 	ui.Column().Key("bots-page").Style(
@@ -244,31 +246,36 @@ func (p *pageCtrl) buildHeader(id string) {
 			s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.Grow(1), s.MinWidth(0), s.SingleLine(true),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 		)
-		form.SegmentedOptions("bots-hdr-tabs-"+id, ws.tab, []form.SegmentedOption{
-			{Label: locales.BotsTabChat},
-			{Label: func() string {
-				if n := ws.readRecord(id).PendingSkills; n > 0 {
-					return locales.BotsTabConfigPending(n)
-				}
-				return locales.BotsTabConfig()
-			}},
-		}, true)
+		// 有待确认的技能草稿时，按钮带数字角标，无障碍名称也写明条数。
+		configLabel := func() string {
+			if n := ws.readRecord(id).PendingSkills; n > 0 {
+				return locales.BotsTabConfigPending(n)
+			}
+			return locales.BotsTabConfig()
+		}
+		action.IconButton(action.IconSpec{
+			Key:      "bots-hdr-config-" + id,
+			Icon:     icons.Settings,
+			Label:    configLabel,
+			Tooltip:  configLabel,
+			Size:     28,
+			IconSize: 15,
+			Badge:    func() int { return ws.readRecord(id).PendingSkills },
+			OnClick:  func() { ws.tab.Set(tabConfig) },
+		})
 	})
 }
 
-// buildBot 渲染选中拍档：对话与配置同时挂载、按标签页隐藏，切换时保留聊天滚动位置和配置页的状态。
+// buildBot 渲染选中拍档：正文是对话；配置在弹窗里，关掉弹窗就回到对话，聊天滚动位置不受影响。
 func (p *pageCtrl) buildBot(id string) {
 	ws := p.ws
 	p.buildHeader(id)
 	ui.Column().Key("bots-body-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), p.tabReveal.OpacityAttr()).Children(func() {
-		ui.Column().Key("bots-chat-wrap-"+id).
-			Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0)).
-			Hidden(func() bool { return ws.tab.Get() != tabChat }).
-			Children(func() { p.buildChat(id) })
-		ui.Column().Key("bots-config-wrap-"+id).
-			Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0)).
-			Hidden(func() bool { return ws.tab.Get() != tabConfig }).
-			Children(func() { newConfigForm(p, id).build() })
+		p.buildChat(id)
+	})
+	ui.Show(func() bool { return ws.tab.Get() == tabConfig }, func() {
+		name := func() string { return ws.readRecord(id).Name }
+		p.buildConfigDialog("bots-cfg-dialog-"+id, botConfigMaxH, name, func() { newConfigForm(p, id).build() })
 	})
 }
 
@@ -284,7 +291,7 @@ func (p *pageCtrl) buildChat(id string) {
 		return chatKey{sessionID: b.SessionID, name: b.Name}
 	}, func(k chatKey) {
 		if k.sessionID == "" || p.deps.Chat == nil {
-			p.buildChatUnavailable()
+			buildChatUnavailable()
 			return
 		}
 		// 模型和权限以配置为准：输入框只读显示模型，不放权限开关，免得两处设置对不上。
@@ -292,11 +299,36 @@ func (p *pageCtrl) buildChat(id string) {
 			SessionID:      k.sessionID,
 			Placeholder:    ui.Untrack(func() string { return locales.BotsChatPlaceholder(k.name) }),
 			EmptySlot:      func() { p.buildChatEmpty(id) },
-			AboveComposer:  func() { p.buildDraftCard(id) },
-			Unavailable:    p.buildChatUnavailable,
+			AboveComposer:  func() { p.buildAboveComposer(id) },
+			Unavailable:    buildChatUnavailable,
 			Model:          func() string { return ws.readRecord(id).Model },
 			ModelTip:       locales.BotsModelTip(),
 			HidePermission: true,
+		})
+	})
+}
+
+// buildAboveComposer 是私聊输入框上方的一栏：它提的技能草稿，以及别处没人处理的请求。
+func (p *pageCtrl) buildAboveComposer(id string) {
+	p.buildDraftCard(id)
+	p.buildOtherRequests(id)
+}
+
+// buildOtherRequests 在私聊输入框上方接住别处没人处理的请求（比如群里的拍档要批准），不让非对话页底部的浮条压住输入框。
+// 这位拍档自己会话的请求由对话窗格自己处理，这里不接。
+func (p *pageCtrl) buildOtherRequests(id string) {
+	if p.deps.Requests == nil {
+		return
+	}
+	// 和技能草稿卡一样居中、限宽，跟输入框对齐；没有请求时不占地方。
+	ui.Row().Key("bots-dm-requests-dock-"+id).Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(0, 16)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(chatColumnMaxWidth)).Children(func() {
+			p.deps.Requests(pluginsurface.RequestsSpec{
+				Key:        "bots-dm-requests-" + id,
+				SessionIDs: func() []string { return nil },
+				Source:     func(sid string) string { return p.ws.otherGroupSource("", sid) },
+				Others:     true,
+			})
 		})
 	})
 }
@@ -323,7 +355,8 @@ func (p *pageCtrl) buildChatEmpty(id string) {
 	})
 }
 
-func (p *pageCtrl) buildChatUnavailable() {
+// buildChatUnavailable 是会话不可用（已删除或不归拍档所有）时的占位。
+func buildChatUnavailable() {
 	r := theme.Reader()
 	ui.Column().Key("bots-chat-missing").Style(
 		s.Width(s.Fill), s.Grow(1), s.Align(s.Center), s.Justify(s.Center), s.Padding(theme.Space24),
@@ -332,5 +365,47 @@ func (p *pageCtrl) buildChatUnavailable() {
 			s.FontSize(theme.FontSmall), s.TextAlign(s.Center),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 		)
+	})
+}
+
+// buildConfigDialog 把拍档或群组的配置表单放进弹窗：标题是「配置」和名字，表单在弹窗里滚动，点「完成」、Esc 或空白处关掉就回到对话。
+func (p *pageCtrl) buildConfigDialog(key string, maxH float32, name func() string, body func()) {
+	r := theme.Reader()
+	win := ui.Current().Size()
+	ws := p.ws
+	closeDialog := func() { ws.tab.Set(tabChat) }
+	overlay.ModalDialog(overlay.ModalDialogSpec{
+		DialogKey: key,
+		Label:     locales.BotsTabConfig,
+		Width:     configDialogWidth,
+		EstHeight: maxH,
+		OnClose:   closeDialog,
+		Body: func() {
+			// 弹窗高度取 maxH 与窗口高度留白后的较小值，表单在里面滚动。
+			height := func() s.Length { return s.Px(max(float32(320), min(maxH, win.Get().Height-96))) }
+			// 底色和设置弹窗一样，表单分组是上面的白卡。
+			ui.Column().Style(
+				s.Width(s.Fill), s.Height(height), s.Shrink(1), s.MinHeight(0),
+				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.SettingsBg })),
+			).Children(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.Padding(theme.Space20, theme.Space20, theme.Space8, theme.Space20)).Children(func() {
+					ui.Text(locales.BotsTabConfig).Style(
+						s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.NoShrink(true),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+					)
+					ui.Text(name).Style(
+						s.FontSize(theme.FontSmall), s.SingleLine(true), s.Shrink(1), s.MinWidth(0),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					)
+				})
+				ui.Column().Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(body)
+				ui.Row().Style(
+					s.Width(s.Fill), s.Justify(s.End), s.Padding(theme.Space12, theme.Space20, theme.Space16, theme.Space20), s.BorderWidth(1, 0, 0, 0),
+					s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+				).Children(func() {
+					action.Button(action.ButtonSpec{Key: key + "-done", Label: locales.CommonDone, Tone: action.TonePrimary, OnClick: closeDialog})
+				})
+			})
+		},
 	})
 }

@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/core/workspace/project"
 )
 
 var nextQueueItemSeq atomic.Uint64
@@ -56,15 +57,22 @@ func ClearSessionPermissionOverride(a *state.App, sessionID string) {
 	}
 }
 
-// ResolveSessionBasePermission 计算目标会话的基础权限档位：存在会话级权限覆写（含计划批准或交接继承）时优先采用，否则取全局偏好。
+// ResolveSessionBasePermission 计算目标会话的基础权限档位：存在会话级权限覆写（含计划批准或交接继承）时优先采用，否则取全局偏好；
+// 插件启动会话时给过权限档位的（如拍档自己设的权限），再与它取更严的。
 func ResolveSessionBasePermission(a *state.App, sessionID string) agent.PermissionMode {
 	if a == nil {
 		return agent.PermissionAuto
 	}
+	base := a.Prefs.ResolvedPermissionMode()
 	if override, ok := SessionPermissionOverride(a, sessionID); ok {
-		return agent.NormalizePermissionMode(override)
+		base = agent.NormalizePermissionMode(override)
 	}
-	return a.Prefs.ResolvedPermissionMode()
+	// 因为启动方给的档位只能收紧不能放宽（计划批准等提档也越不过它），所以在这里统一取更严的；不认识的档位不起作用。
+	if sum, ok := a.FindSession(sessionID); ok && sum.PermissionMode != "" {
+		eff, _ := project.EffectivePermission(string(base), sum.PermissionMode)
+		base = agent.NormalizePermissionMode(agent.PermissionMode(eff))
+	}
+	return base
 }
 
 // SessionHasDraftAttachments 判断指定会话自身草稿上下文是否包含待发送附件或引用，不串读其他会话的输入框草稿。

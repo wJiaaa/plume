@@ -12,6 +12,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	uiaction "plume/internal/ui/atoms/action"
@@ -65,7 +66,7 @@ func (a *view) buildPermissionTriggerFor(iconOnly bool, cp *state.ChatPane) {
 		_ = a.app.Signals.Watch(kit.DomainOverlays)
 		_ = a.app.Signals.Watch(kit.DomainSettings)
 		_ = a.app.Signals.Watch(kit.DomainChat)
-		eff, tightened, _ := a.effectivePermissionForCWD(a.app.SessionCWD(a.paneSessionID(cp)))
+		eff, tightened, _ := a.effectivePermissionForSession(a.paneSessionID(cp))
 		menuOpen := paneSig != nil && paneSig.PermOpen.Get()
 		return permSnap{eff, tightened, menuOpen}
 	})
@@ -191,8 +192,8 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 			targetPane = win.AnchorPane()
 		}
 		sid := a.paneSessionID(targetPane)
-		eff, tightened, warnings := a.effectivePermissionForCWD(a.app.SessionCWD(sid))
-		globalMode := a.app.Prefs.ResolvedPermissionMode()
+		eff, tightened, warnings := a.effectivePermissionForSession(sid)
+		chosen := a.sessionPermissionChoice(sid)
 		opts := []agent.PermissionMode{agent.PermissionAsk, agent.PermissionAuto, agent.PermissionFull}
 		anchorBtn := ps.AnchorButtonHandle(func(cp *state.ChatPane) ui.Element { return cp.PermBtnHandle })
 		overlay.Popover(overlay.PopoverSpec{
@@ -241,7 +242,7 @@ func (a *view) buildPermissionMenuFor(win *state.WindowScope, ps *state.PaneScop
 								Subtitle:          permissionModeDescFor(m, mode),
 								MultilineSubtitle: true,
 								TitleSize:         13.5,
-								Selected:          func() bool { return mode == globalMode },
+								Selected:          func() bool { return mode == chosen },
 								ReserveCheckSlot:  true,
 								Danger:            mode == agent.PermissionFull,
 								OnClick: func() {
@@ -350,12 +351,12 @@ func (a *view) requestPermissionModeChange(mode agent.PermissionMode) {
 
 func (a *view) requestPermissionModeChangeFor(win *state.WindowScope, paneID, sid string, mode agent.PermissionMode) {
 	mode = agent.NormalizePermissionMode(mode)
-	cur := a.app.Prefs.ResolvedPermissionMode()
-	if mode == cur {
-		return
-	}
 	if sid == "" {
 		sid = a.app.ActiveSessionID()
+	}
+	cur := a.sessionPermissionChoice(sid)
+	if mode == cur {
+		return
 	}
 	if a.app.IsSessionStewardActive(sid) && permModeRank(mode) > permModeRank(cur) {
 		a.app.PushToast(ui.Toast{Title: "远程代管期间仅允许收紧权限，禁止提升为自动或完全访问", Type: "warning"})
@@ -373,10 +374,40 @@ func (a *view) requestPermissionModeChangeFor(win *state.WindowScope, paneID, si
 	}
 	a.app.Prefs.PermissionMode = string(mode)
 	a.app.SavePreferences()
+	a.clearSessionPermissionChoice(sid)
 	if cwd := a.app.SessionCWD(sid); cwd != "" && a.host.RefreshProjectConfigFor != nil {
 		a.host.RefreshProjectConfigFor(cwd)
 	}
+	a.permissionModeChanged()
 	a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
+}
+
+// permissionModeChanged 让切档立刻生效：进行中的轮次后面的调用按新档位判，已弹出的审批卡按新档位重判。
+func (a *view) permissionModeChanged() {
+	if a.host.PermissionModeChanged != nil {
+		a.host.PermissionModeChanged()
+	}
+}
+
+// rejudgeApprovals 把 rejudge 认定新档位下不用再问的审批卡撤下，回给发起方「重判」，由它按新档位从头判一次。
+func (a *view) rejudgeApprovals(rejudge func(sessionID string) bool) {
+	for i := len(a.app.AgentRuntime.Approvals) - 1; i >= 0; i-- {
+		pa := a.app.AgentRuntime.Approvals[i]
+		isToolApproval := pa.RespCh != nil && (pa.Kind == "" || pa.Kind == statewf.RequestKindApproval)
+		if !isToolApproval || rejudge == nil || !rejudge(pa.Req.SessionID) {
+			continue
+		}
+		settled := false
+		pa.SettleOnce.Do(func() { pa.Answering, settled = true, true })
+		if !settled {
+			continue
+		}
+		a.removeApprovalAt(i, pa.Req.ID)
+		select {
+		case pa.RespCh <- agent.DecisionRejudge:
+		default:
+		}
+	}
 }
 
 func (a *view) confirmEnableFullAccessFor(win *state.WindowScope) {
@@ -397,9 +428,11 @@ func (a *view) confirmEnableFullAccessFor(win *state.WindowScope) {
 	}
 	a.app.Prefs.PermissionMode = string(agent.PermissionFull)
 	a.app.SavePreferences()
+	a.clearSessionPermissionChoice(sid)
 	if cwd := a.app.SessionCWD(sid); cwd != "" && a.host.RefreshProjectConfigFor != nil {
 		a.host.RefreshProjectConfigFor(cwd)
 	}
+	a.permissionModeChanged()
 	a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
 	a.app.PushToast(ui.Toast{Title: locales.PermFullEnabledToast()})
 }
@@ -482,9 +515,25 @@ func buildAskActionURLRow(cp *state.ChatPane, a *view, pa *state.PendingApproval
 	})
 }
 
-func (a *view) effectivePermissionForCWD(cwd string) (agent.PermissionMode, bool, []string) {
+func (a *view) effectivePermissionForSession(sid string) (agent.PermissionMode, bool, []string) {
 	if a.host.EffectivePermission != nil {
-		return a.host.EffectivePermission(cwd)
+		return a.host.EffectivePermission(sid)
 	}
-	return a.app.Prefs.ResolvedPermissionMode(), false, nil
+	return a.sessionPermissionChoice(sid), false, nil
+}
+
+// sessionPermissionChoice 是这个会话选中的档位：计划批准「开启自动」或交接继承留下的会话级覆写优先，否则是全局设置。
+func (a *view) sessionPermissionChoice(sid string) agent.PermissionMode {
+	if v := a.app.Views[sid]; v != nil && v.PermOverride != "" {
+		return agent.NormalizePermissionMode(v.PermOverride)
+	}
+	return a.app.Prefs.ResolvedPermissionMode()
+}
+
+// clearSessionPermissionChoice 在用户亲手切档后去掉这个会话的覆写，让刚选的档位立刻对它生效。
+func (a *view) clearSessionPermissionChoice(sid string) {
+	if v := a.app.Views[sid]; v != nil && v.PermOverride != "" {
+		v.PermOverride = ""
+		a.app.Signals.Notify(kit.DomainComposer)
+	}
 }

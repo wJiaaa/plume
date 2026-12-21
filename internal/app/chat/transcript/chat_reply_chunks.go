@@ -321,7 +321,7 @@ func (a *view) formatMessageForCopy(view *state.SessionView, cp *pane.ChatPane, 
 		return ""
 	}
 	if m.Mine {
-		return m.SpokenText()
+		return paneUserText(cp, m)
 	}
 	text := m.Text
 	if a.shouldHideFollowupFor(view, cp, m) {

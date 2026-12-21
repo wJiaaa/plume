@@ -85,6 +85,10 @@ func (h *Host) CallToolWithContext(
 	if _, lerr := h.selectLauncherFor(&candSnap); lerr != nil {
 		return pluginapi.ToolResult{}, lerr
 	}
+	// 批准共享域只发给内置插件：旧版外部插件严格解码 tool.call，多一个不认识的字段就会拒收这次调用。
+	if candSnap.Origin != OriginBuiltin {
+		call.ApprovalScope = ""
+	}
 	if err := pluginapi.ValidateJSONValue(td.InputSchema, call.Input); err != nil {
 		return pluginapi.ToolResult{}, err
 	}

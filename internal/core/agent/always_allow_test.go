@@ -90,6 +90,7 @@ func TestAlwaysAllowRespectsMustAskHumanAndConcurrentRace(t *testing.T) {
 
 	asked := 0
 	tc := &ToolContext{
+		Permission:  PermissionAsk, // 只有「请求批准」出审批卡
 		alwaysStore: s,
 		approver: func(context.Context, ApprovalRequest) (ApprovalDecision, error) {
 			asked++
@@ -164,6 +165,7 @@ func TestFormatPluginGrantNamespaceAndEngineIsolation(t *testing.T) {
 	asked := 0
 	tc := &ToolContext{
 		SessionID:   "sess-multi-engine",
+		Permission:  PermissionAsk, // 只有「请求批准」出审批卡
 		alwaysStore: store,
 		approver: func(context.Context, ApprovalRequest) (ApprovalDecision, error) {
 			asked++
@@ -232,6 +234,7 @@ func TestFormatPluginGrantNamespaceAndEngineIsolation(t *testing.T) {
 	var memMu sync.Mutex
 	memTC := &ToolContext{
 		SessionID:   "sess-mem-multi-engine",
+		Permission:  PermissionAsk, // 只有「请求批准」出审批卡
 		alwaysMu:    &memMu,
 		alwaysAllow: map[string]bool{},
 		approver: func(context.Context, ApprovalRequest) (ApprovalDecision, error) {

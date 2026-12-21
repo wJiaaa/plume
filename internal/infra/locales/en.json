@@ -285,6 +285,10 @@
   "sidebarUnpinSessionLabel": "Unpin \"{title}\"",
   "sidebarArchiveSession": "Archive chat",
   "sidebarArchiveSessionLabel": "Archive chat \"{title}\"",
+  "sidebarRowPinLabel": "Pin \"{title}\"",
+  "sidebarRowArchiveLabel": "Archive \"{title}\"",
+  "sidebarRowUnarchive": "Unarchive",
+  "sidebarRowUnarchiveLabel": "Unarchive \"{title}\"",
   "sidebarSessionActions": "Chat actions",
   "sidebarSessionActionsLabel": "Actions for \"{title}\"",
   "sidebarProjectLabel": "Project {name}",
@@ -346,6 +350,10 @@
   "workspaceOpenGitPanel": "View and commit in Git panel",
   "workspaceOpenGitPanelTooltip": "View and commit in Git panel ({shortcut})",
   "projectPickerLabel": "Switch project",
+  "panelScopeAllProjects": "All projects",
+  "panelScopePickProjectFiles": "Pick a project at the top to see its files",
+  "panelScopePickProjectGit": "Pick a project at the top to see its changes",
+  "panelScopeAddProject": "Add project",
   "projectPickerSearchPlaceholder": "Search projects",
   "projectPickerEmpty": "No projects yet",
   "projectPickerNoMatch": "No matching projects",
@@ -650,6 +658,7 @@
   "chatRunningIdleInitial": "Waiting for response",
   "chatRunningIdleQuiet": "Waiting for more output ({seconds}s)",
   "chatWaitingApproval": "Waiting for your approval",
+  "botsEditAgain": "Edit again",
   "chatCopyMessageTooltip": "Copy message",
   "chatHistoryPosition": "History {current}/{total}",
   "chatComposerPlaceholder": "Just type it; / commands, $ skills, @ mentions",
@@ -684,7 +693,7 @@
   "mdCopyCode": "Copy code",
   "permAskDetail": "Always ask before editing files or running mutating commands",
   "permFullDetail": "Unrestricted access to the network and any file on your computer",
-  "permAutoDetail": "Only ask for approval on detected risky operations",
+  "permAutoDetail": "Runs everyday actions directly and blocks risky ones without bothering you",
   "permFullEnabledToast": "Switched to Full access mode",
   "toolReadingFile": "Reading file",
   "toolReadFile": "Read file",
@@ -717,7 +726,9 @@
   "toolVerbRun": "Run",
   "toolVerbRunning": "Running",
   "toolVerbRunningGeneric": "{verb}…",
+  "toolAwaitingApproval": "Awaiting approval: {action}",
   "toolStatusFailed": "Failed",
+  "toolStatusBlocked": "Blocked",
   "toolStatusStopped": "Stopped",
   "toolStatusCanceled": "Canceled",
   "toolDiffTruncatedNotice": "{lines, plural, one {Diff is long (# trailing line omitted). Click the path above to view the full file.} other {Diff is long (# trailing lines omitted). Click the path above to view the full file.}}",
@@ -750,7 +761,7 @@
   "permSectionTitle": "Permission mode",
   "permProjectConstraintNote": "This project's .plume/config.json requires \"{mode}\"; chats here follow it.",
   "permFullConfirmTitle": "Enable Full access?",
-  "permFullConfirmDetail": "Plume will run actions directly (including workspace .env files) without asking each time; host key directories, Plume's app data directory, and system startup files still require confirmation.",
+  "permFullConfirmDetail": "Runs every action directly without asking you. Use it only in projects you trust.",
   "permFullScopeFilesTitle": "Files and folders",
   "permFullScopeFilesDetail": "Read, write, upload, or delete files anywhere on this computer, not just inside the current project.",
   "permFullScopeTerminalTitle": "Terminal & Git",
@@ -871,6 +882,9 @@
   "toolSummaryDeniedRead": "Denied reading {name}",
   "toolSummaryDeniedEdit": "Denied editing {name}",
   "toolSummaryDeniedRun": "Denied running {label}",
+  "toolSummaryBlocked": "Blocked: {reason}",
+  "toolAutoBlocked": "Blocked: {reason}. Auto-approve mode does not run this kind of action. Try another way, or tell the user why it is needed so they can decide whether to change the permission mode.",
+  "toolBlockedDefaultReason": "This action is risky",
   "toolSummaryInvalidArgs": "Invalid {tool} arguments",
   "toolSummaryReadFailed": "Read failed: {name}",
   "toolSummaryBinaryUnreadable": "Cannot read binary file: {name}",
@@ -1461,6 +1475,26 @@
   "settingsAlwaysAllowCore": "Plume",
   "settingsAlwaysAllowRead": "Read {path}",
   "settingsAlwaysAllowWrite": "Write {path}",
+  "settingsGeneralPermissionsGroup": "Permissions",
+  "settingsAlwaysAllowCount": "{count, plural, one {# saved approval. Plume won't ask again for it.} other {# saved approvals. Plume won't ask again for them.}}",
+  "settingsAlwaysAllowManage": "Manage",
+  "settingsAlwaysAllowSearch": "Search sites, files or commands",
+  "settingsAlwaysAllowNoMatch": "No matching approvals",
+  "settingsAlwaysAllowNone": "No saved approvals left",
+  "settingsAlwaysAllowGroupSites": "Sites",
+  "settingsAlwaysAllowGroupFiles": "Files",
+  "settingsAlwaysAllowGroupCommands": "Commands",
+  "settingsAlwaysAllowGroupOther": "Other",
+  "settingsAlwaysAllowVisit": "Visit {host}",
+  "settingsAlwaysAllowOpen": "Open {name}",
+  "settingsAlwaysAllowRunScript": "Run page scripts on {site}",
+  "settingsAlwaysAllowRunScriptCurrentTab": "Run page scripts on the current tab",
+  "settingsAlwaysAllowMcpTool": "Call {tool} on {server}",
+  "settingsAlwaysAllowMcpOwner": "MCP server",
+  "settingsAlwaysAllowMcpServer": "MCP · {server}",
+  "settingsAlwaysAllowClearTitle": "{count, plural, one {Revoke # approval?} other {Revoke all # approvals?}}",
+  "settingsAlwaysAllowClearDetail": "Plume will ask again the next time each of these comes up.",
+  "settingsAlwaysAllowSaveFailed": "Couldn't revoke — the change wasn't saved: {reason}",
   "settingsProjectConfigTitle": "Project config: {name}",
   "settingsProjectConfigNoOverrides": "Project config found, but no global settings are overridden.",
   "settingsProjectConfigProjectVal": "Project: ",
@@ -1550,6 +1584,14 @@
   "envSectionReferences": "References",
   "envOpenInApp": "Open in {app}",
   "envMoreItems": "{count} more",
+  "approvalQueuedMore": "{count} more",
+  "@approvalQueuedMore": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "envGitInit": "Initialize Git",
   "envGitInitializing": "Initializing Git…",
   "envGitWorktreeTip": "Session worktree branch: {branch}",
@@ -1691,8 +1733,6 @@
   "planModeReadOnlyWriteDenied": "Plan mode is read-only and blocks creating or editing files. Submit your plan with submit_plan for approval first.",
   "planModeReadOnlyBashDenied": "Plan mode is read-only and only allows read-only inspection commands.",
   "planModeReadOnlyEscalateDenied": "Plan mode is read-only and forbids escalating outside the sandbox.",
-  "settingsAlwaysAllowBash": "Command {cmd}",
-  "settingsAlwaysAllowTools": "Built-in tools",
   "fileUndoFailedToast": "Failed to undo files: {reason}",
   "fileUndoSuccessToast": "{count, plural, one{Restored 1 file} other{Restored {count} files}}",
   "deliveryUndoAllTitle": "Undo all file changes in this turn?",
@@ -1737,6 +1777,7 @@
   "askUserSkipWithDefault": "Skipping uses: {label}",
   "askUserTimeoutDefault": "Timeout uses recommended: {label}",
   "askUserTimeoutAuto": "Assistant continues on timeout",
+  "askUserTimeoutAutoBy": "If you don't answer in time, {name} will decide",
   "askUserJumpButton": "Go answer",
   "askUserSubmitButton": "Confirm selection",
   "askUserSendButton": "Send the answer",
@@ -1757,6 +1798,7 @@
   "planPanelTab": "Plan",
   "planPanelEmpty": "No plan to display in this session yet",
   "planApprovalHeading": "Plume proposed a plan",
+  "planApprovalHeadingBy": "{name} proposed a plan",
   "planOpenPanelButton": "Open plan",
   "planOpenExternalTip": "Open plan file in external editor",
   "planViewSourceTip": "View Markdown source",
@@ -4222,6 +4264,7 @@
   "botsFieldPermission": "Permission",
   "botsPermissionFollow": "Follow global",
   "botsPermissionNoLooser": "The global setting is “Ask for approval”, so this can't be looser",
+  "botsPermissionEffective": "Actually runs as “{mode}”",
   "botsSaveFailed": "Save failed",
   "botsSaveFailedDetail": "Couldn't save: {error}",
   "botsCreating": "Creating…",
@@ -4232,6 +4275,7 @@
   "botsDeleteDetail": "It leaves all its groups and its memory is cleared. Your chat with it moves to Settings › Archived chats.",
   "botsDeleteFailed": "Couldn't delete: {error}",
   "botsDeleteAgent": "Delete partner",
+  "botsDeleteAgentHint": "Leaves all groups and clears its memory; your chat is archived",
   "botsChatPlaceholder": "Message {name}",
   "botsChatUnavailable": "This partner's chat can't be found",
   "botsLoadFailed": "Couldn't load partners: {error}",
@@ -4245,6 +4289,7 @@
       }
     }
   },
+  "botsArchivedGroups": "Archived · {count}",
   "botsGroupReplying": "{name} is replying…",
   "@botsGroupReplying": {
     "placeholders": {
@@ -4281,9 +4326,9 @@
       }
     }
   },
-  "botsFlowTitle": "Activity",
-  "botsFlowShow": "Show activity",
-  "botsFlowHide": "Hide activity",
+  "botsFlowTitle": "Trace",
+  "botsFlowShow": "Show trace",
+  "botsFlowHide": "Hide trace",
   "botsGroupEmpty": "Send a message to get started. @ someone to pick who replies, or let the owner decide.",
   "botsGroupPlaceholder": "Message {name}, @ to mention members",
   "@botsGroupPlaceholder": {
@@ -4314,7 +4359,6 @@
   "botsEveryoneMention": "everyone",
   "botsEveryoneDesc": "Ask every member to reply",
   "botsStopAll": "Stop all",
-  "botsReplyTo": "Reply",
   "botsQueued": "{names} queued",
   "@botsQueued": {
     "placeholders": {
@@ -4364,7 +4408,7 @@
     }
   },
   "botsFormerMember": "Former member",
-  "botsFlowEmpty": "Each member's progress shows up here after you send a message",
+  "botsFlowEmpty": "After you send a message, this shows what each partner is doing",
   "botsFlowProgress": "{done} of {total} replied",
   "@botsFlowProgress": {
     "placeholders": {
@@ -4404,6 +4448,11 @@
   "botsFlowPrevRound": "Previous round",
   "botsFlowNextRound": "Next round",
   "botsFlowDetail": "{name}'s full reply",
+  "botsTraceStep": "Now: {step}",
+  "botsTraceTool": "{tool}: {activity}",
+  "botsTraceCompacting": "Compacting context",
+  "botsTraceCompacted": "Context compacted",
+  "botsTraceTodos": "To-dos {done} / {total}",
   "@botsFlowDetail": {
     "placeholders": {
       "name": {
@@ -4427,8 +4476,19 @@
   },
   "botsGroupOwner": "Owner",
   "botsGroupOwnerHint": "When no one is mentioned, the owner decides who replies",
+  "botsMemberPermission": "Permission: {mode}",
+  "@botsMemberPermission": {
+    "placeholders": {
+      "mode": {
+        "type": "String"
+      }
+    }
+  },
   "botsGroupOwnerPickFirst": "Pick members first",
   "botsGroupRemoveOwner": "Remove {name}; {next} becomes owner",
+  "botsGroupRemoveAsk": "Remove {name} from {group}?",
+  "botsGroupRemoveOwnerAsk": "Remove {name} from {group}? {next} becomes owner",
+  "botsGroupRemoveConfirm": "Remove",
   "@botsGroupRemoveOwner": {
     "placeholders": {
       "name": {
@@ -4527,6 +4587,7 @@
   },
   "botsGroupDeleteDetail": "The group's messages are deleted too. The partners themselves stay.",
   "botsGroupDelete": "Delete group",
+  "botsGroupDeleteHint": "Its messages are deleted; the partners stay",
   "botsMemoryTitle": "Memory",
   "botsMemoryHint": "It remembers important things from your chats and recalls them next time. This memory belongs only to this partner, and you can edit it here.",
   "botsMemoryToggle": "Remember chats",
@@ -4637,6 +4698,16 @@
   "previewVideoMuted": "Muted",
   "previewVideoUnmuted": "Unmuted",
   "previewVideoKeySpace": "Space",
+  "commonChooseFolder": "Choose Folder",
+  "botsGroupProject": "Projects",
+  "botsGroupProjectAdd": "Add project",
+  "botsGroupProjectRemove": "Remove {name}",
+  "botsGroupProjectPick": "Choose another folder…",
+  "botsGroupProjectHint": "Partners read code and run commands in the project each task is about; when the group mentions a new project, you'll be asked first.",
+  "botsNoticeProjectAdded": "Added to projects: {name}",
+  "botsNoticeProjectSuggest": "Add “{name}” to this group’s projects?",
+  "botsNoticeProjectAccept": "Add",
+  "botsNoticeProjectDecline": "No",
   "sideChatRequiresActiveSession": "Start a conversation before using Side Chat",
   "subagentsRequiresActiveSession": "Start a conversation before using Subagents"
 }

@@ -21,6 +21,10 @@ type ToolCall struct {
 	PermissionMode string          `json:"permissionMode,omitempty"`
 	Shell          string          `json:"shell,omitempty"`
 	Input          json.RawMessage `json:"input"`
+	// ApprovalScope 是发起调用的会话所属的批准共享域（见 SubsessionLaunchRequest.ApprovalScope），可选；
+	// 同一域里的会话可以共用批准过的东西，空值表示这个会话单独批准。宿主只发给内置插件，旧插件的严格解码不认这个字段。
+	// 使用方：浏览器插件共享批准过的网站。
+	ApprovalScope string `json:"approvalScope,omitempty"`
 }
 
 // ToolProgress 是插件发往宿主的 tool.progress 流式进度通知载荷。

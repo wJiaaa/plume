@@ -3,9 +3,9 @@
 package bots
 
 import (
-	"cmp"
 	"encoding/json"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -23,14 +23,30 @@ type groupConv struct {
 	mLoading, mPending bool
 	sLoading, sPending bool
 
-	draft   *ui.Signal[string]
+	draft *ui.Signal[string]
+	// atts 是输入框里待发送的附件（本机绝对路径），发送成功后清空。
+	atts    *ui.Signal[[]string]
 	sending *ui.Signal[bool]
 	sendErr *ui.Signal[string]
-	// detail 是回复进度面板里正在看完整过程的回复 ID；0 表示列表。消息流里「等你确认」也会跳到这里。
-	detail *ui.Signal[int64]
+	// pending 是等用户回答的项目询问，随群状态一起刷新；Seq 为 0 表示没有。
+	pending pendingProject
+	// want 是用户最近一次点「等你确认」：输入框上方的请求卡先显示这位拍档的，并把焦点移到卡上。
+	want *ui.Signal[requestFocus]
+}
+
+// requestFocus 记下要先处理哪个会话的请求；Seq 每点一次加一，同一位拍档再点也会重新聚焦。
+type requestFocus struct {
+	SessionID string
+	Seq       int
 }
 
 func (c *groupConv) bump() { c.rev.Set(c.rev.Peek() + 1) }
+
+// asking 报告序号为 seq 的项目询问是否还在等用户回答。
+func (c *groupConv) asking(seq int64) bool {
+	_ = c.rev.Get()
+	return c.pending.Seq == seq
+}
 
 // judging 返回正在判断最新一条消息该谁回复的群主；没在判断时返回 false。
 func (c *groupConv) judging() (string, bool) {
@@ -157,13 +173,20 @@ func (ws *botsWorkspace) selectGroup(id string) {
 	ws.tab.Set(tabChat)
 }
 
+// openConfig 选中拍档或群组并打开它的配置弹窗。
+func (ws *botsWorkspace) openConfig(id string) {
+	ws.selected.Set(id)
+	ws.tab.Set(tabConfig)
+}
+
 // conv 返回（必要时新建）群的会话状态；草稿从快照里恢复。
 func (ws *botsWorkspace) conv(gid string) *groupConv {
 	c := ws.convs[gid]
 	if c == nil {
 		c = &groupConv{
 			gid: gid, rev: ui.NewSignal(uint64(0)), draft: ui.NewSignal(ws.drafts[gid]),
-			sending: ui.NewSignal(false), sendErr: ui.NewSignal(""), detail: ui.NewSignal(int64(0)),
+			atts:    ui.NewSignalFunc[[]string](nil, slices.Equal),
+			sending: ui.NewSignal(false), sendErr: ui.NewSignal(""), want: ui.NewSignal(requestFocus{}),
 		}
 		ws.convs[gid] = c
 	}
@@ -250,6 +273,10 @@ func (ws *botsWorkspace) loadState(c *groupConv) {
 		}
 		if err == nil {
 			c.rounds, c.active = res.Rounds, res.Active
+			c.pending = pendingProject{}
+			if res.PendingProject != nil {
+				c.pending = *res.PendingProject
+			}
 			c.bump()
 		}
 		if c.sPending {
@@ -259,15 +286,64 @@ func (ws *botsWorkspace) loadState(c *groupConv) {
 	})
 }
 
+// knownProject 是随消息带给插件的一个 Plume 项目，插件据此认出用户在消息里提到的项目。
+type knownProject struct {
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name"`
+	Path string `json:"path"`
+}
+
+// knownProjects 列出 Plume 里的项目；宿主不提供时为空列表。
+func (ws *botsWorkspace) knownProjects() []knownProject {
+	infos := ui.Untrack(ws.deps.projects)
+	out := make([]knownProject, 0, len(infos))
+	for _, pj := range infos {
+		out = append(out, knownProject{ID: pj.ID, Name: pj.Name, Path: pj.Path})
+	}
+	return out
+}
+
+// confirmProject 回答「要把 X 加进工作项目吗」：accept 时插件把它加进列表，再把挂起的那条消息派过去；否则照常派活。
+// 先收起按钮防止连点，失败时重读群状态把按钮放回来。
+func (ws *botsWorkspace) confirmProject(c *groupConv, seq int64, accept bool) {
+	if c.pending.Seq != seq {
+		return
+	}
+	c.pending = pendingProject{}
+	c.bump()
+	args := map[string]any{"id": c.gid, "seq": seq, "accept": accept}
+	callRPC(ws.rpcView(), rpcGroupProjectConfirm, args, func(_ json.RawMessage, err error) {
+		if ws.convs[c.gid] != c {
+			return
+		}
+		if err != nil {
+			c.sendErr.Set(err.Error())
+		}
+		ws.refreshConv(c)
+	})
+}
+
+// projectName 是项目在群里显示的名字：群项目、Plume 里的项目、目录名依次退。
+func (ws *botsWorkspace) projectName(gid, dir string) string {
+	g, _ := ws.groupByID(gid)
+	known := ws.deps.projects()
+	for _, pj := range g.Projects {
+		if pj.Dir == dir {
+			return projectTitle(pj, known)
+		}
+	}
+	return projectTitle(groupProject{Dir: dir}, known)
+}
+
 // send 发出草稿；成功后清空草稿，失败时保留草稿并给出原因。
 func (ws *botsWorkspace) send(c *groupConv) {
-	text := strings.TrimSpace(c.draft.Peek())
-	if _, ok := ws.groupByID(c.gid); text == "" || !ok || c.sending.Peek() {
+	text, atts := strings.TrimSpace(c.draft.Peek()), c.atts.Peek()
+	if _, ok := ws.groupByID(c.gid); (text == "" && len(atts) == 0) || !ok || c.sending.Peek() {
 		return
 	}
 	c.sending.Set(true)
 	c.sendErr.Set("")
-	args := map[string]any{"id": c.gid, "text": text}
+	args := map[string]any{"id": c.gid, "text": text, "attachments": atts, "knownProjects": ws.knownProjects()}
 	callRPC(ws.rpcView(), rpcGroupSend, args, func(_ json.RawMessage, err error) {
 		if ws.convs[c.gid] != c {
 			return
@@ -278,6 +354,7 @@ func (ws *botsWorkspace) send(c *groupConv) {
 			return
 		}
 		c.draft.Set("")
+		c.atts.Set(nil)
 		delete(ws.drafts, c.gid)
 		ws.refreshConv(c)
 	})
@@ -321,6 +398,39 @@ func (ws *botsWorkspace) canRetry(c *groupConv, m groupMessage) bool {
 		}
 	}
 	return true
+}
+
+// message 按序号取一条消息；消息写入后不再变化，取到的快照可以直接用于构建。
+func (c *groupConv) message(seq int64) (groupMessage, bool) {
+	i := sort.Search(len(c.msgs), func(i int) bool { return c.msgs[i].Seq >= seq })
+	if i < len(c.msgs) && c.msgs[i].Seq == seq {
+		return c.msgs[i], true
+	}
+	return groupMessage{}, false
+}
+
+// visibleMsg 报告消息是否会在群时间线中真正渲染（不可见的系统消息不打断相邻拍档的合并）。
+func visibleMsg(m groupMessage) bool {
+	return m.Author != authorSystem || m.Notice == noticeProjectAdded || m.Notice == noticeProjectSuggest
+}
+
+func (c *groupConv) prevVisibleMsg(seq int64) (groupMessage, bool) {
+	i := sort.Search(len(c.msgs), func(i int) bool { return c.msgs[i].Seq >= seq })
+	for j := i - 1; j >= 0; j-- {
+		if visibleMsg(c.msgs[j]) {
+			return c.msgs[j], true
+		}
+	}
+	return groupMessage{}, false
+}
+
+func (c *groupConv) lastVisibleMsg() (groupMessage, bool) {
+	for j := len(c.msgs) - 1; j >= 0; j-- {
+		if visibleMsg(c.msgs[j]) {
+			return c.msgs[j], true
+		}
+	}
+	return groupMessage{}, false
 }
 
 // superseded 报告这条失败的回复后来又回过一次（重试过）：之后有同一成员对同一条消息的回复。
@@ -400,27 +510,33 @@ func (ws *botsWorkspace) groupUnread(g groupRecord) bool {
 	return ok && !g.Muted && g.LastAt > at
 }
 
-// sortedGroupIDs 置顶在前，其余按最近消息时间倒序。
+// sortedGroupIDs 按左栏排序（见 compareSidebar）返回没归档的群组 ID；query 非空时只保留名称包含它的项（不区分大小写）。
 func sortedGroupIDs(groups []groupRecord, query string) []string {
+	return groupIDs(groups, query, false)
+}
+
+// archivedGroupIDs 返回已归档的群组 ID，按最近消息倒序。
+func archivedGroupIDs(groups []groupRecord, query string) []string {
+	return groupIDs(groups, query, true)
+}
+
+func groupIDs(groups []groupRecord, query string, archived bool) []string {
 	q := strings.ToLower(strings.TrimSpace(query))
-	list := make([]groupRecord, 0, len(groups))
+	list := make([]sidebarKey, 0, len(groups))
 	for _, g := range groups {
-		if q == "" || strings.Contains(strings.ToLower(g.Name), q) {
-			list = append(list, g)
+		if g.Archived != archived || (q != "" && !strings.Contains(strings.ToLower(g.Name), q)) {
+			continue
 		}
+		k := sidebarKey{id: g.ID, at: max(g.LastAt, g.CreatedAt)}
+		if !archived {
+			k.pinned, k.order = g.Pinned, g.Order
+		}
+		list = append(list, k)
 	}
-	slices.SortStableFunc(list, func(a, b groupRecord) int {
-		if a.Pinned != b.Pinned {
-			if a.Pinned {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Compare(max(b.LastAt, b.CreatedAt), max(a.LastAt, a.CreatedAt))
-	})
+	slices.SortStableFunc(list, compareSidebar)
 	ids := make([]string, len(list))
-	for i, g := range list {
-		ids[i] = g.ID
+	for i, k := range list {
+		ids[i] = k.id
 	}
 	return ids
 }

@@ -96,6 +96,7 @@ type turnLaunchSnapshot struct {
 	chatWSSnap          turnChatWorkspaceSnap
 	sessionsSnap        []session.Summary
 	basePermSnap        agent.PermissionMode
+	livePerm            *livePermission
 	defaultPermSnap     agent.PermissionMode
 	permTightenedSnap   bool
 	globalProjectSnap   project.GlobalSnapshot
@@ -346,6 +347,7 @@ func (t *Controller) captureTurnLaunchSnapshot(
 		chatWSSnap:          chatWSSnap,
 		sessionsSnap:        append([]session.Summary(nil), a.Sessions...),
 		basePermSnap:        basePermSnap,
+		livePerm:            newLivePermission(basePermSnap),
 		defaultPermSnap:     a.Prefs.ResolvedPermissionMode(),
 		permTightenedSnap:   permTightenedSnap,
 		globalProjectSnap:   globalProjectSnap,
@@ -467,10 +469,13 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 	promptCfg.ReadOnly = snap.planModeSnap
 	promptCfg.IsSubsession = snap.isSubsessionSnap
 	promptCfg.IsStewarded = snap.isStewardedSnap
-	sessionops.PopulateLineageScratchDirs(snap.rt.Data.ScratchMgr, store, snap.sessionsSnap, &snap.scopeSnap, sessionID, promptCfg.ScratchDir)
+	// 拍档自己的文件夹不算 Plume 数据目录：并入临时目录，任何档位下写它都不拦不问。
+	botsHome := state.BotsHomeRoot(snap.scopeSnap.DataDir)
+	sessionops.PopulateLineageScratchDirs(snap.rt.Data.ScratchMgr, store, snap.sessionsSnap, &snap.scopeSnap, sessionID, promptCfg.ScratchDir, botsHome)
 	sessionops.EnsureTurnCauseForStart(snap.rt, sessionID)
 	snap.streamOpts.RetrySource = retrySrc
 	snap.UpdateAndNotify(func() {
+		t.trackLivePermission(sessionID, snap.livePerm)
 		if snap.onTurnStarted != nil {
 			snap.onTurnStarted(sessionID, snap.parentIDSnap, snap.scopeSnap.CWD)
 		}
@@ -496,6 +501,7 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 	persistedChatCWD, wsErr := finalizeTurnChatWorkspace(store, sessionID, snap.scopeSnap, snap.chatWSSnap)
 	snap.UpdateAndNotify(func() {
 		a := t.App
+		t.untrackLivePermission(sessionID, snap.livePerm)
 		state.CloseThinkingTimer(curReply)
 		if snap.user != nil && res.UserSeq >= 0 {
 			snap.user.Seq = res.UserSeq
@@ -565,6 +571,7 @@ func (t *Controller) buildTurnExecutionRequest(
 		Scope:               snap.scopeSnap,
 		Permission:          effPerm,
 		PermissionTightened: snap.permTightenedSnap || projTightened || effPerm != snap.basePermSnap,
+		LivePermission:      snap.livePerm.source(snap.globalProjectSnap),
 		Prompt:              promptCfg,
 		WindowTokens:        snap.modelSnap.ContextTokens,
 		Waiters:             snap.rt.Collab.Waiters,

@@ -451,7 +451,8 @@ func (a *view) buildArcReplyCoreControlsFor(
 	a.copyMiniButtonWithTipFor(view, cp, m, metaTipFn, copiedSig)
 	hasTailStopRow := m.Stopped || m.Failed != "" ||
 		(view != nil && view.LastStop != nil && view.LastStop.Reason != "" && view.LastStop.Reason != session.StopReasonDone)
-	if isLastRound && !sessionRunning && !hasTailStopRow && a.host.RetryLastTurnFor != nil && sid != "" {
+	// 只读窗格只供查看，不放重试。
+	if isLastRound && !sessionRunning && !hasTailStopRow && a.host.RetryLastTurnFor != nil && sid != "" && (cp == nil || !cp.Child.ReadOnly) {
 		action.IconButton(action.IconSpec{
 			Key:      paneScopedKey(cp, fmt.Sprintf("reply-retry-%d", m.Id)),
 			Icon:     icons.RotateCcw,

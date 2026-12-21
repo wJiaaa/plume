@@ -34,8 +34,10 @@ type Spec struct {
 	// MaxHeight 可选，返回输入区最大高度；不设时只按 MaxLines 限高。
 	MaxHeight func() float32
 
-	// Header 在输入区上方渲染一行（例如「谁会回复」提示），nil 不渲染。
+	// Header 在输入区上方渲染一行（例如待发送的附件），nil 不渲染。
 	Header func()
+	// HeaderShown 非 nil 时只在它返回真时渲染 Header 那一行，免得没内容时多出一截空白。
+	HeaderShown func() bool
 	// Leading 在工具栏左侧渲染（附件、模型、推理强度等胶囊）。
 	Leading func()
 	// Trailing 在发送键左边渲染额外按钮。
@@ -78,6 +80,21 @@ func (h *Handle) Focus() {
 	if h.editor.Valid() {
 		h.editor.Focus()
 	}
+}
+
+// RestoreDraft 用 text 覆盖输入框内容，光标落在末尾、关闭 @ 候选并聚焦输入框。
+// 适用于把已发送消息放回输入框重新编辑。
+func (h *Handle) RestoreDraft(text string) {
+	if h.mentions != nil {
+		h.mentions.close()
+		// 仅在草稿文本确实变化时跳过紧接着的那次 watch 刷新，避免值不变时误吞用户后续手动输入的 @。
+		if h.value.Peek() != text {
+			h.mentions.suppressNext = true
+		}
+	}
+	h.st.SetMarkdown(text, nil)
+	h.value.Set(text)
+	h.Focus()
 }
 
 // InsertAtCaret 用 text 替换当前选区，光标落在插入内容之后，并把焦点留在输入框。
@@ -131,9 +148,16 @@ func View(spec Spec) *Handle {
 	).OnHover(hovered.Set)
 	card.Children(func() {
 		if spec.Header != nil {
-			ui.Row().Key(spec.Key+"-header").Style(
-				s.Width(s.Fill), s.Padding(10, 18, 0, 18), s.Gap(theme.Space8), s.Align(s.Center),
-			).Children(spec.Header)
+			header := func() {
+				ui.Row().Key(spec.Key+"-header").Style(
+					s.Width(s.Fill), s.Padding(10, 18, 0, 18), s.Gap(theme.Space8), s.Align(s.Center),
+				).Children(spec.Header)
+			}
+			if spec.HeaderShown != nil {
+				ui.Show(spec.HeaderShown, header)
+			} else {
+				header()
+			}
 		}
 		buildInput(spec, h, focused, submit)
 		buildBar(spec, mode, submit)
@@ -145,6 +169,10 @@ func View(spec Spec) *Handle {
 		ui.Watch(spec.Value.Get, func(_, _ string) {
 			if first {
 				first = false
+				return
+			}
+			if h.mentions.suppressNext {
+				h.mentions.suppressNext = false
 				return
 			}
 			h.mentions.refresh()

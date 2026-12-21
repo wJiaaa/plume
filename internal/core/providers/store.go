@@ -2,6 +2,7 @@
 package providers
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -90,6 +91,11 @@ func (s *Store) Load() ([]llm.ProviderConfig, error) {
 	}
 	list = filtered
 	keys, hydrateErr := s.tracker.Hydrate(ids)
+	// 个别 Key 解不开（多是 v0.3.11 期间用另一把主密钥存的）不算凭据库不可读：tracker 已按不可读保护盘上密文，
+	// 其余 Key 照常可用，所以不报错、不在设置页提示，用户重新填写即可覆盖。
+	if errors.Is(hydrateErr, vault.ErrSecretUndecryptable) {
+		hydrateErr = nil
+	}
 
 	s.mu.Lock()
 	s.unreadableErr = hydrateErr
@@ -102,9 +108,9 @@ func (s *Store) Load() ([]llm.ProviderConfig, error) {
 			list[i].HasKey = true
 		} else {
 			list[i].APIKey = ""
-			// Vault 不可读时磁盘上极可能仍保留该供应商密文，保守标记 HasKey=true，
+			// Vault 不可读或该条密文暂时解不开时磁盘上仍保留该供应商密文，保守标记 HasKey=true，
 			// 使导入预览准确触发 KeepsLocalKey && HostChanged 跨源告警，防止静默密钥劫持。
-			list[i].HasKey = hydrateErr != nil
+			list[i].HasKey = s.tracker.Unreadable(list[i].ID)
 		}
 	}
 

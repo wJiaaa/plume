@@ -110,8 +110,15 @@ func (a *view) resolveGroupHead(
 	}
 	marks = toolMarks{added: sn.totalAdded, removed: sn.totalRemoved}
 	if cur != nil {
+		if !cur.Done && cur.Id == sn.waitingID {
+			lbl = awaitingApprovalLabel(m, cur, cwd)
+			return cur, false, lbl.plainText(), cur.Id + ":wait", lbl, toolMarks{}
+		}
 		if marks.status = a.effectiveToolCallStatus(sid, cur); cur.IsRealFailure() {
 			marks.status = "failed"
+		}
+		if note := autoBlockedNote(m, cur); note != "" {
+			marks.status, marks.note = "blocked", note
 		}
 		glide = !cur.Done || (sn.single && sn.singleBgLive)
 		lbl = FormatToolCallLabelFor(m, cur, glide, cwd)
@@ -215,17 +222,17 @@ func (a *view) renderToolGroupWrap(
 				},
 				Children: func(_ primitive.InteractiveState) {
 					ui.Row().Style(s.Gap(6), s.Align(s.Center), s.MaxWidth(s.Percent(100))).Children(func() {
-						ui.DynamicOn(func() string { return groupLeadingIconKey(snapMemo.Get()) }, func(ik string) {
-							if sn := ui.Untrack(snapMemo.Get); len(sn.calls) > 0 {
-								var badge *icons.BrandBadge
-								if ik == "badge:"+icons.BadgeBrowser.ID {
-									badge = icons.BadgeBrowser
-								} else if badges := CollectGroupBrandBadges(sn.calls, 4); len(badges) == 1 {
-									badge = badges[0]
+						toolLeadingGlyph(paneScopedKey(cp, "toolgrp-glyph-"+groupKey),
+							func() toolGlyph { return groupLeadingIconKey(snapMemo.Get(), heldKey.Get()) },
+							func() string {
+								if sn := snapMemo.Get(); len(sn.calls) > 0 {
+									return sn.calls[0].Name
 								}
-								renderToolLeadingIcon(ik, sn.calls[0].Name, badge, a.app.ReduceMotion())
-							}
-						})
+								return ""
+							},
+							func() *icons.BrandBadge { return groupGlyphBadge(snapMemo.Get()) },
+							a.app.ReduceMotion,
+						)
 						toolWordsSwap(paneScopedKey(cp, "grp-swap-"+groupKey), func() toolWordsState {
 							curP, curM := pal.Get(), readMsgs()
 							cur, glide, text, swKey, lbl, marks := a.resolveGroupHead(sid, cwd, curM, snapMemo.Get(), heldKey.Get())
@@ -288,8 +295,15 @@ func (a *view) renderToolGroupWrap(
 				})
 			})
 		})
+		// 拦下的原因写在标题胶囊下面，和胶囊里的字左对齐（胶囊左内边距 9 + 图标 14 + 间距 6）。
+		buildToolReasonLine(paneScopedKey(cp, "toolgrp-reason-"+groupKey), func() string {
+			m := readMsgs()
+			_, _, _, _, _, marks := a.resolveGroupHead(sid, cwd, m, snapMemo.Get(), heldKey.Get())
+			return blockedReason(m, marks)
+		}, 29)
 		cardShown = anim.PlumeCollapseDynamic(paneScopedKey(cp, "toolgrp-body-"+groupKey), openMemo, readRed, func() {
 			cardBodyEl = ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 0, 0))
+			var prevSingleID string
 			cardBodyEl.Children(func() {
 				ui.DynamicOn(func() string {
 					if sn := snapMemo.Get(); sn.single && len(sn.calls) > 0 {
@@ -298,15 +312,29 @@ func (a *view) renderToolGroupWrap(
 					return ""
 				}, func(sk string) {
 					if sn := ui.Untrack(snapMemo.Get); len(sn.calls) > 0 && sk != "" {
+						prevSingleID = sn.calls[0].Id
 						ui.Box().Style(s.Width(s.Fill), s.Padding(6, 0, 8, 0)).Children(func() {
 							a.buildToolCallDetail(sid, paneScopedKey(cp, groupKey+"-single"), sn.calls[0], cwd)
 						})
 					} else if len(sn.calls) > 0 {
-						ui.Column().Key(paneScopedKey(cp, "toolgrp-card-"+groupKey)).Style(
-							s.Width(s.Fill), s.Gap(2), s.Padding(2, 0, 4, 0),
-						).Children(func() {
-							a.buildToolGroupRows(sv, cp, groupKey, cwd, snapMemo)
-						})
+						fromH, prevSingleKey := float32(0), ""
+						if prevSingleID != "" && sn.open && sn.isLive && !a.app.ReduceMotion() {
+							// 直接读取上一帧 cardBodyEl 的真实渲染高度（扣除顶 padding 6px），避免子分支 Size Watch 尚未落定导致跳变。
+							if bh := cardBodyEl.Bounds().H - 6; bh > 0.5 {
+								fromH = bh
+							}
+							prevSingleKey = "c:" + prevSingleID
+						}
+						prevSingleID = ""
+						renderMulti := func() {
+							// 去掉 Gap(2)，改由「展开全部」RevealEntrance 内部自带 2px 顶距，避免首帧 0 高时仍被父级 Gap 硬撑 2px。
+							ui.Column().Key(paneScopedKey(cp, "toolgrp-card-"+groupKey)).Style(
+								s.Width(s.Fill), s.Padding(2, 0, 4, 0),
+							).Children(func() {
+								a.buildToolGroupRows(sv, cp, groupKey, cwd, snapMemo, prevSingleKey)
+							})
+						}
+						mountToolBranchMorph(paneScopedKey(cp, "toolgrp-morph-"+groupKey), fromH, readRed, renderMulti)
 					}
 				})
 			})
@@ -314,9 +342,10 @@ func (a *view) renderToolGroupWrap(
 	})
 }
 
-func (a *view) buildToolGroupRows(sv *state.SessionView, cp *state.ChatPane, groupKey, cwd string, snapMemo *ui.Memo[toolGroupSnap]) {
+func (a *view) buildToolGroupRows(sv *state.SessionView, cp *state.ChatPane, groupKey, cwd string, snapMemo *ui.Memo[toolGroupSnap], prevSingleKey string) {
 	const defaultVisibleRows = 8
 	c, showAll := ui.Current(), ui.NewSignal(false)
+	readRed := func() bool { return a.app.ReduceMotion() || theme.Peek().Reduced }
 	rowsMemo := ui.NewMemoFunc(func() (res toolRowsView) {
 		sn := snapMemo.Get()
 		vis := make([]state.ToolGroupMember, 0, len(sn.members))
@@ -333,38 +362,91 @@ func (a *view) buildToolGroupRows(sv *state.SessionView, cp *state.ChatPane, gro
 				end = defaultVisibleRows
 			}
 		}
+		// 使用全量可见成员原始索引作为稳定 idx，防止满 8 行滑动时窗口内已有行的 key 整体漂移。
 		res.total, res.shown = len(vis), make([]indexedToolMember, 0, end-start)
 		for i, mb := range vis[start:end] {
-			res.shown = append(res.shown, indexedToolMember{i, mb})
+			res.shown = append(res.shown, indexedToolMember{start + i, mb})
 		}
 		return res
 	}, nil)
-	rowsAtOpen, initSn := len(ui.Untrack(rowsMemo.Get).shown), ui.Untrack(snapMemo.Get)
+	initRows, initSn := ui.Untrack(rowsMemo.Get), ui.Untrack(snapMemo.Get)
+	initKeys := make(map[string]bool, len(initRows.shown))
+	for _, it := range initRows.shown {
+		k := memberStableKey(it)
+		if prevSingleKey == "" || k == prevSingleKey {
+			initKeys[k] = true
+		}
+	}
+	initHasMore := initRows.total > defaultVisibleRows
+	win := newToolWindowAnimator(
+		initRows.shown,
+		func() bool {
+			sn := ui.Untrack(snapMemo.Get)
+			return sn.open && sn.isLive
+		},
+		readRed,
+		func() []indexedToolMember { return ui.Untrack(rowsMemo.Get).shown },
+	)
+	if prevSingleKey != "" {
+		win.seenKeys = initKeys
+	}
+	firstWatch := true
+	ui.Watch(func() string {
+		rows := rowsMemo.Get()
+		var b strings.Builder
+		if showAll.Get() {
+			b.WriteByte('1')
+		} else {
+			b.WriteByte('0')
+		}
+		for _, it := range rows.shown {
+			b.WriteByte('|')
+			b.WriteString(memberStableKey(it))
+		}
+		return b.String()
+	}, func(_, _ string) {
+		if firstWatch {
+			firstWatch = false
+			return
+		}
+		win.update(ui.Untrack(rowsMemo.Get).shown, showAll.Peek(), defaultVisibleRows)
+	})
 	anim.PlumeRevealRows(paneScopedKey(cp, "toolgrp-rows-"+groupKey), func() int { return len(rowsMemo.Get().shown) }, initSn.open && initSn.isLive, a.app.ReduceMotion(), func() {
-		ui.For(func() []indexedToolMember { return rowsMemo.Get().shown }, memberStableKey, func(item indexedToolMember) {
-			rowWrap := ui.Column().Key(paneScopedKey(cp, "toolgrp-row-"+groupKey+"-"+memberStableKey(item))).Style(s.Width(s.Fill))
-			if snNow := ui.Untrack(snapMemo.Get); snNow.open && snNow.isLive && item.idx >= rowsAtOpen {
-				anim.AnimateArrivalFade(rowWrap, anim.PlumeDurationSlow, anim.EasePlumeOut, a.app.ReduceMotion())
-			} else {
-				anim.AnimateArcStaggerItem(rowWrap, item.idx, a.app.ReduceMotion())
+		ui.For(win.itemsSig.Get, func(d toolRowDisplay) string { return d.key }, func(d toolRowDisplay) {
+			rowWrap := ui.Column().Key(paneScopedKey(cp, "toolgrp-row-"+groupKey+"-"+d.key)).Style(s.Width(s.Fill))
+			role := win.roleOf(d.key)
+			isNew := !initKeys[d.key] && !role.exiting
+			if snNow := ui.Untrack(snapMemo.Get); snNow.open && snNow.isLive && isNew {
+				// 窗口滑动入场行由 toolWindowAnimator 统一控制高度与透明度，避免叠乘 AnimateArrivalFade。
+				if !role.entering {
+					anim.AnimateArrivalFade(rowWrap, anim.PlumeDurationSlow, anim.EasePlumeOut, a.app.ReduceMotion())
+				}
+			} else if !role.exiting && !role.entering {
+				anim.AnimateArcStaggerItem(rowWrap, d.item.idx, a.app.ReduceMotion())
 			}
-			rowWrap.Children(func() {
-				if item.mb.Call != nil {
-					a.buildToolCallRow(sv, cp, groupKey, item.idx, item.mb.Call, cwd)
-				} else if item.mb.ThinkingMsg != nil {
-					a.buildInlineGroupThought(sv, cp, groupKey, item.idx, item.mb.ThinkingMsg, item.mb.ThinkingLive)
+			win.attachToolRowWindowStyle(rowWrap, d, func() {
+				if d.item.mb.Call != nil {
+					a.buildToolCallRow(sv, cp, groupKey, d.item.idx, d.item.mb.Call, cwd)
+				} else if d.item.mb.ThinkingMsg != nil {
+					a.buildInlineGroupThought(sv, cp, groupKey, d.item.idx, d.item.mb.ThinkingMsg, d.item.mb.ThinkingLive)
 				}
 			})
 		})
 	})
 	ui.Show(func() bool { return rowsMemo.Get().total > defaultVisibleRows }, func() {
-		codeview.BuildExpandToggleBar(paneScopedKey(cp, "toolgrp-more-"+groupKey), func() string {
-			if lb := codeviewLabelsForLocale(c.Locale()); showAll.Get() {
-				return lb.Collapse
-			} else {
-				return fmt.Sprintf(lb.ExpandAllItemsFmt, rowsMemo.Get().total)
-			}
-		}, showAll, false, a.app.ReduceMotion(), func() { showAll.Set(!showAll.Peek()) })
+		snNow := ui.Untrack(snapMemo.Get)
+		liveMore := snNow.open && snNow.isLive && !initHasMore
+		anim.PlumeRevealEntrance(paneScopedKey(cp, "toolgrp-more-rev-"+groupKey), liveMore, a.app.ReduceMotion(), func() {
+			ui.Box().Style(s.Width(s.Fill), s.Padding(2, 0, 0, 0)).Children(func() {
+				codeview.BuildExpandToggleBar(paneScopedKey(cp, "toolgrp-more-"+groupKey), func() string {
+					if lb := codeviewLabelsForLocale(c.Locale()); showAll.Get() {
+						return lb.Collapse
+					} else {
+						return fmt.Sprintf(lb.ExpandAllItemsFmt, rowsMemo.Get().total)
+					}
+				}, showAll, false, a.app.ReduceMotion(), func() { showAll.Set(!showAll.Peek()) })
+			})
+		})
 	})
 }
 
@@ -382,17 +464,24 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 		if snap, ok := a.activeBgJobForCall(sid, tc); ok {
 			live, bgID = true, snap.ID
 		}
-		running := live && (!tc.StartedAt.IsZero() || bgID != "")
+		// 等批准时工具还没开始跑：不转圈、不计时，标题写「等你批准：…」。
+		waiting := live && a.hasPendingApprovalForCall(tc.Id)
+		running := live && !waiting && (!tc.StartedAt.IsZero() || bgID != "")
 		realFail := tc.IsRealFailure()
-		stMark := ""
+		stMark, stNote := "", ""
 		ik := "icon:" + tc.Name
 		if !live {
 			if stMark = a.effectiveToolCallStatus(sid, tc); realFail {
 				stMark = "failed"
 			}
+			if stNote = autoBlockedNote(readMsgs(), tc); stNote != "" {
+				stMark = "blocked"
+			}
 		}
 		if realFail {
 			ik = "fail"
+		} else if waiting {
+			ik = "wait"
 		} else if isBrowserToolName(tc.Name) {
 			if b := ToolCallColoredBadge(tc); b != nil {
 				ik = "badge:" + b.ID
@@ -404,23 +493,28 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 		} else if b := ToolCallColoredBadge(tc); b != nil {
 			ik = "badge:" + b.ID
 		}
+		lbl := FormatToolCallLabelFor(readMsgs(), tc, live, cwd)
+		if waiting {
+			lbl = awaitingApprovalLabel(readMsgs(), tc, cwd)
+		}
 		return toolRowSnap{
 			live:            live,
 			running:         running,
 			expandable:      !tc.Pending || tc.Done,
 			expanded:        tc.Expanded,
-			waitingApproval: live && a.hasPendingApprovalForCall(tc.Id),
+			waitingApproval: waiting,
 			bgLiveJobID:     bgID,
 			statusMark:      stMark,
-			iconKey:         ik,
+			statusNote:      stNote,
+			glyph:           toolGlyph{key: ik, ok: !live && stMark == ""},
 			added:           tc.DiffAdded,
 			removed:         tc.DiffRemoved,
-			lbl:             FormatToolCallLabelFor(readMsgs(), tc, live, cwd),
+			lbl:             lbl,
 		}
 	})
 	verbCol := func() s.Color {
 		cur := pal.Get()
-		if rs := rMemo.Get(); rs.running || rs.expanded || (rs.expandable && rowHovered.Get()) {
+		if rs := rMemo.Get(); rs.running || rs.waitingApproval || rs.expanded || (rs.expandable && rowHovered.Get()) {
 			return cur.Ink
 		}
 		return cur.InkMuted
@@ -469,24 +563,20 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 			},
 			Children: func(_ primitive.InteractiveState) {
 				ui.Row().Style(s.MaxWidth(s.Percent(100)), s.Gap(6), s.Align(s.Center)).Children(func() {
-					ui.DynamicOn(func() string { return rMemo.Get().iconKey }, func(ik string) {
-						renderToolLeadingIcon(ik, tc.Name, ToolCallColoredBadge(tc), a.app.ReduceMotion())
-					})
+					toolLeadingGlyph(itemKey+"-glyph", func() toolGlyph { return rMemo.Get().glyph },
+						func() string { return tc.Name }, func() *icons.BrandBadge { return ToolCallColoredBadge(tc) }, a.app.ReduceMotion)
 					toolWordsSwap(itemKey+"-swap", func() toolWordsState {
 						curP, rs := pal.Get(), rMemo.Get()
 						var marks toolMarks
 						if !rs.live {
-							marks = toolMarks{rs.statusMark, rs.added, rs.removed}
+							marks = toolMarks{status: rs.statusMark, note: rs.statusNote, added: rs.added, removed: rs.removed}
 						}
-						return toolWordsState{toolSwapKey("row", rs.live, rs.lbl), rs.lbl.plainText(), rs.live, toolLabelSpans(rs.lbl, verbCol(), curP.Ink, curP.InkFaint, 13), marks}
+						swapKey, glide := toolSwapKey("row", rs.live, rs.lbl), rs.live
+						if rs.waitingApproval {
+							swapKey, glide = "row:wait", false
+						}
+						return toolWordsState{swapKey, rs.lbl.plainText(), glide, toolLabelSpans(rs.lbl, verbCol(), curP.Ink, curP.InkFaint, 13), marks}
 					}, 13, a.app.ReduceMotion(), nil)
-					ui.Show(func() bool { return rMemo.Get().waitingApproval }, func() {
-						ui.Text(func() string { return readMsgs().ApprovalWaitingTag() }).Style(
-							s.FontSize(12), s.FontWeight(500),
-							s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Warning })),
-							s.SingleLine(true), s.NoShrink(true), anim.OpticalSingleLineMarginAttr(c, 12),
-						)
-					})
 					anim.ToolChevron(
 						itemKey+"-chev",
 						func() bool { return rMemo.Get().expanded },
@@ -507,6 +597,11 @@ func (a *view) buildToolCallRow(sv *state.SessionView, cp *state.ChatPane, group
 				})
 			},
 		})
+		// 拦下的原因写在这一行标题下面，和标题文字左对齐（行左内边距 10 + 图标 14 + 间距 6）。
+		buildToolReasonLine(itemKey+"-reason", func() string {
+			rs := rMemo.Get()
+			return blockedReason(readMsgs(), toolMarks{status: rs.statusMark, note: rs.statusNote})
+		}, 30)
 		detailOpen := func() bool {
 			rs := rMemo.Get()
 			return rs.expandable && rs.expanded

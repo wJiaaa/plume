@@ -1,12 +1,14 @@
 package providers
 
 import (
+	"bytes"
 	"os"
 	"runtime"
 	"strings"
 	"testing"
 
 	"plume/internal/core/llm"
+	"plume/internal/infra/storage/vault"
 )
 
 func TestStoreVaultEncryptionStripsPlaintextAndProtectsUnreadable(t *testing.T) {
@@ -181,5 +183,63 @@ func TestExternalManagedSourceCanRegisterReservedMagpieID(t *testing.T) {
 	list := reg.Providers()
 	if len(list) != 1 || list[0].ID != MagpieProviderID || list[0].ManagedBy != "com.plumeai.magpie" || !list[0].ReadOnlyConnection {
 		t.Fatalf("external magpie provider mismatch: %+v", list)
+	}
+}
+
+// v0.3.11 期间用另一把主密钥存下的 Key 解不开：只按不可读保护，Load 不报错、设置页不出横幅；重新填写后照常读出。
+func TestStoreLoadKeepsUndecryptableKeySilent(t *testing.T) {
+	dir := t.TempDir()
+	stale := llm.ProviderConfig{
+		ID:      "openai",
+		Name:    "OpenAI",
+		API:     llm.APIOpenAIResponses,
+		BaseURL: "https://api.openai.com/v1",
+		APIKey:  "sk-old",
+		Enabled: true,
+		Models:  []llm.ProviderModel{{ModelID: "gpt-5.4", Name: "GPT-5.4"}},
+	}
+	seed := NewStore(dir)
+	if err := seed.Save([]llm.ProviderConfig{stale}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(seed.Vault().KeyFile(), bytes.Repeat([]byte{7}, vault.KeyBytes), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// 与界面一致：同一个 Store 先 Load 再 Save，tracker 才知道哪些旧密文要保留。
+	load := func() (*Store, map[string]llm.ProviderConfig) {
+		t.Helper()
+		st := NewStore(dir)
+		list, err := st.Load()
+		if err != nil || st.UnreadableError() != nil {
+			t.Fatalf("个别 Key 解不开不应报错，err=%v unreadable=%v", err, st.UnreadableError())
+		}
+		out := map[string]llm.ProviderConfig{}
+		for _, p := range list {
+			out[p.ID] = p
+		}
+		return st, out
+	}
+
+	st, got := load()
+	if p := got["openai"]; p.APIKey != "" || !p.HasKey {
+		t.Fatalf("解不开的 Key 应读不出但仍按已有密文保护：%+v", p)
+	}
+	fresh := stale
+	fresh.ID, fresh.Name, fresh.APIKey = "openai-2", "OpenAI 2", "sk-new"
+	if err := st.Save([]llm.ProviderConfig{got["openai"], fresh}); err != nil {
+		t.Fatalf("保存其他供应商不应失败：%v", err)
+	}
+	st, got = load()
+	if got["openai"].APIKey != "" || !got["openai"].HasKey || got["openai-2"].APIKey != "sk-new" {
+		t.Fatalf("保存其他供应商后旧密文应原样保留、新 Key 照常读出：%+v", got)
+	}
+
+	refilled := got["openai"]
+	refilled.APIKey = "sk-again"
+	if err := st.Save([]llm.ProviderConfig{refilled, got["openai-2"]}); err != nil {
+		t.Fatal(err)
+	}
+	if _, got = load(); got["openai"].APIKey != "sk-again" {
+		t.Fatalf("重新填写后应读出新 Key：%+v", got["openai"])
 	}
 }

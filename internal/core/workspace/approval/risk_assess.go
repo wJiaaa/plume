@@ -156,7 +156,8 @@ func assessSecretsAndDataDir(cmd string, scope workspace.Scope, perm PermissionM
 	}
 	if commandTouchesDataDir(cmd, scope, homeDir) {
 		if isSessionMediaNonDestructiveAccess(cmd, scope, homeDir) {
-			if perm == PermissionFull {
+			// 会话截图和媒体缓存里没有密钥和配置，看一眼、拷到项目里是日常操作：完全访问和帮我批准直接执行，请求批准时问一次、可记住。
+			if perm == PermissionFull || perm == PermissionAuto {
 				return CommandRisk{}
 			}
 			mediaRoot := filepath.Join(workspace.Canonical(scope.DataDir), "session-media")

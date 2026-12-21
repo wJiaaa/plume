@@ -14,7 +14,8 @@ import (
 )
 
 const (
-	cacheKey  = "bots-ws"
+	cacheKey = "bots-ws"
+	// tabChat 与 tabConfig 是 ws.tab 的两个取值：tabConfig 表示选中拍档或群组的配置弹窗开着。
 	tabChat   = 0
 	tabConfig = 1
 )
@@ -26,7 +27,6 @@ type workspaceSnapshot struct {
 	Selected string
 	Tab      int
 	Seen     map[string]int64
-	FlowShut bool
 	Drafts   map[string]string
 }
 
@@ -68,18 +68,9 @@ type botsWorkspace struct {
 	convs        map[string]*groupConv
 	drafts       map[string]string
 	groupsRev    *ui.Signal[uint64]
-	flowOpen     *ui.Signal[bool]
 	newGroup     *ui.Signal[bool]
 	groupDraft   *groupDraft
 	groupDelete  *ui.Signal[string]
-	mentionReq   *ui.Signal[mentionRequest]
-}
-
-// mentionRequest 让群 GID 的输入框在光标处插入「@名字 」；Seq 递增保证同一名字也能重复触发。
-type mentionRequest struct {
-	Seq  uint64
-	GID  string
-	Name string
 }
 
 // newWorkspace 用视图缓存里的快照作为初值新建工作区，信号建好后不再整体替换。
@@ -93,7 +84,7 @@ func newWorkspace(key string, cache *pluginsurface.ViewCache) *botsWorkspace {
 		listRev:      ui.NewSignal(uint64(0)),
 		loadErr:      ui.NewSignal(""),
 		selected:     ui.NewSignal(snap.Selected),
-		tab:          ui.NewSignal(snap.Tab),
+		tab:          ui.NewSignal(tabChat),
 		query:        ui.NewSignal(""),
 		newBot:       ui.NewSignal(false),
 		seenRev:      ui.NewSignal(uint64(0)),
@@ -101,10 +92,8 @@ func newWorkspace(key string, cache *pluginsurface.ViewCache) *botsWorkspace {
 		convs:        map[string]*groupConv{},
 		drafts:       map[string]string{},
 		groupsRev:    ui.NewSignal(uint64(0)),
-		flowOpen:     ui.NewSignal(!snap.FlowShut),
 		newGroup:     ui.NewSignal(false),
 		groupDelete:  ui.NewSignal(""),
-		mentionReq:   ui.NewSignal(mentionRequest{}),
 	}
 	for id, text := range snap.Drafts {
 		ws.drafts[id] = text
@@ -200,7 +189,7 @@ func (ws *botsWorkspace) saveSnapshot() {
 	}
 	snap := workspaceSnapshot{
 		Selected: ws.selected.Peek(), Tab: ws.tab.Peek(), Seen: make(map[string]int64, len(ws.seen)),
-		FlowShut: !ws.flowOpen.Peek(), Drafts: map[string]string{},
+		Drafts: map[string]string{},
 	}
 	for id, text := range ws.drafts {
 		if _, open := ws.convs[id]; !open {

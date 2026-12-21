@@ -34,12 +34,12 @@ type Vault struct {
 // Option 配置 Vault 可选行为（如外部密钥后端或测试时钟）。
 type Option func(*Vault)
 
-// WithKeyBackend 注入自定义主密钥后端（如系统钥匙串托管）。
+// WithKeyBackend 注入自定义主密钥后端，生产环境不注入（原因见包注释）。
 func WithKeyBackend(b KeyBackend) Option {
 	return func(v *Vault) { v.backend = b }
 }
 
-// New 创建绑定到 dataDir 的加密密钥库实例；未显式传入 WithKeyBackend 时自动使用已注册的默认外部凭据后端，主密钥按需惰性创建。
+// New 创建绑定到 dataDir 的加密密钥库实例；目录与 vault.key 均为惰性创建。
 func New(dataDir string, opts ...Option) *Vault {
 	v := &Vault{
 		dir:        dataDir,
@@ -52,9 +52,6 @@ func New(dataDir string, opts ...Option) *Vault {
 		if opt != nil {
 			opt(v)
 		}
-	}
-	if v.backend == nil {
-		v.backend = defaultBackendFor(dataDir)
 	}
 	return v
 }

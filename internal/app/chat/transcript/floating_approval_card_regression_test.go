@@ -19,6 +19,7 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -380,7 +381,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 		t.Fatalf("未找到提问卡选项「方案甲」")
 	}
 
-	// 1. 连续触发多次 kit.DomainPlugins 与 extraCount 增减：卡片零重建、零动画闪动、焦点不丢、角标实时变 1/2 -> 1/3 -> 1/2。
+	// 1. 连续触发多次 kit.DomainPlugins 与 extraCount 增减：卡片零重建、零动画闪动、焦点不丢、排队数实时变「还有 1 条」→「还有 2 条」→「还有 1 条」。
 	for range 3 {
 		a.Signals.Notify(kit.DomainPlugins)
 		tt.Frame()
@@ -399,8 +400,8 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	})
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	tt.Frame()
-	if !tt.HasText("1/2") {
-		t.Fatalf("追加第 2 条排队审批后提问卡应实时显示 1/2 角标，texts=%q", tt.Texts())
+	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(1)) {
+		t.Fatalf("追加第 2 条排队审批后提问卡应和批准卡一样实时显示「还有 1 条」，texts=%q", tt.Texts())
 	}
 	if active, _ := tt.TextInputActive(); !active {
 		t.Fatalf("extraCount 变更后提问卡自定义输入框不应丢失焦点")
@@ -414,14 +415,14 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	})
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	tt.Frame()
-	if !tt.HasText("1/3") {
-		t.Fatalf("追加第 3 条排队审批后提问卡应实时显示 1/3 角标，texts=%q", tt.Texts())
+	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(2)) {
+		t.Fatalf("追加第 3 条排队审批后提问卡应实时显示「还有 2 条」，texts=%q", tt.Texts())
 	}
 	if got := tt.TextInputState().Text; got != "保留草稿" {
 		t.Fatalf("提问卡草稿输入不应因排队数变更丢失，got=%q", got)
 	}
 
-	// 2. 切换为带长 DiffView 的普通工具审批卡，验证 DomainPlugins 与 extraCount 变更期间零重建、Diff 像素稳定不归零且实时更新 +1。
+	// 2. 切换为带长 DiffView 的普通工具审批卡，验证 DomainPlugins 与 extraCount 变更期间零重建、Diff 像素稳定不归零且实时更新「还有 1 条」。
 	var oldLines, newLines strings.Builder
 	for i := 1; i <= 40; i++ {
 		oldLines.WriteString("old line content before edit\n")
@@ -450,7 +451,7 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	diffRegion := ui.Rect{X: diffCardInfo.Bounds.X + 16, Y: diffCardInfo.Bounds.Y + 48, W: diffCardInfo.Bounds.W - 32, H: diffCardInfo.Bounds.H - 96}
 	diffBeforePix := cloneRGBA(tt.Image())
 
-	// 高频触发 DomainPlugins + 新增排队项使 extraCount 0 -> 1：验证 +1 刷新且 Diff 区域像素 0 跳动（未重建复位滚动位）。
+	// 高频触发 DomainPlugins + 新增排队项使 extraCount 0 -> 1：验证「还有 1 条」刷新且 Diff 区域像素 0 跳动（未重建复位滚动位）。
 	for range 3 {
 		a.Signals.Notify(kit.DomainPlugins)
 		tt.Frame()
@@ -460,8 +461,8 @@ func TestFloatingApprovalCardZeroRebuildOnPluginsAndExtraCount(t *testing.T) {
 	})
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat)
 	tt.Frame()
-	if !tt.HasText("+1") {
-		t.Fatalf("工具审批卡应响应式刷新 +1 排队角标，texts=%q", tt.Texts())
+	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(1)) {
+		t.Fatalf("工具审批卡应响应式刷新「还有 1 条」排队角标，texts=%q", tt.Texts())
 	}
 	if d := countRectPixelDiff(diffBeforePix, cloneRGBA(tt.Image()), tt.Image().Stride, diffRegion, 10); d > 0 {
 		t.Fatalf("DomainPlugins 与 extraCount 变化不得重建 Diff 审批卡或重置滚动位：diffPixels=%d", d)
@@ -560,14 +561,14 @@ func TestFallbackComposerStackPlanCardMotionAndDarkCollapseFade(t *testing.T) {
 		t.Fatalf("回退挂载点问答卡应正常渲染，texts=%q", tt.Texts())
 	}
 
-	// 追加排队项：角标响应显示 1/2，且不触发重建动画。
+	// 追加排队项：响应式显示「还有 1 条」，且不触发重建动画。
 	a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, &state.PendingApproval{
 		Req: agent.ApprovalRequest{ID: "apr-plan-q2", SessionID: sv.Id, ToolName: "bash", Title: "计划后审批"},
 	})
 	a.Signals.Notify(kit.DomainOverlays, kit.DomainChat, kit.DomainPlugins)
 	tt.Frame()
-	if !tt.HasText("1/2") {
-		t.Fatalf("问答卡应响应式显示 1/2 排队角标，texts=%q", tt.Texts())
+	if !queuedMoreShown(tt.Texts(), locales.ApprovalQueuedMore(1)) {
+		t.Fatalf("问答卡应响应式显示「还有 1 条」，texts=%q", tt.Texts())
 	}
 
 	// 清空审批：验证问答卡播放多帧退场动画。
@@ -741,4 +742,17 @@ func TestScrollBackToRunningToolGroupNoReenterAnimation(t *testing.T) {
 	advanceFrames(tt, 30, 20*time.Millisecond)
 	assertScrollBackStable("newly_streamed_live_group")
 	assertCleanReactive(t, tt)
+}
+
+// queuedMoreShown 看窗口里有没有相邻几段文字连起来正好是 want：「还有 N 条」前后的字和中间滚动的数字是相邻的三段。
+func queuedMoreShown(texts []string, want string) bool {
+	for i := range texts {
+		joined := ""
+		for _, x := range texts[i:min(i+3, len(texts))] {
+			if joined += x; joined == want {
+				return true
+			}
+		}
+	}
+	return false
 }

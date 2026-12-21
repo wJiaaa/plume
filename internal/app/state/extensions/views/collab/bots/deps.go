@@ -18,24 +18,28 @@ const (
 	rpcGet       = "bots.get"
 	rpcCreate    = "bots.create"
 	rpcUpdate    = "bots.update"
+	rpcReorder   = "bots.reorder"
 	rpcDelete    = "bots.delete"
 	topicChanged = "bots.changed"
 
 	permFollow = ""
 	permAuto   = "auto"
 	permAsk    = "ask"
+	permFull   = "full" // 只出现在全局档位里，拍档自己不能选
 
-	rpcGroupList       = "bots.groups.list"
-	rpcGroupCreate     = "bots.groups.create"
-	rpcGroupUpdate     = "bots.groups.update"
-	rpcGroupDelete     = "bots.groups.delete"
-	rpcGroupMessages   = "bots.group.messages"
-	rpcGroupSend       = "bots.group.send"
-	rpcGroupStop       = "bots.group.stop"
-	rpcGroupRetry      = "bots.group.retry"
-	rpcGroupState      = "bots.group.state"
-	rpcGroupRoute      = "bots.group.route"
-	topicGroupActivity = "bots.group.activity"
+	rpcGroupList     = "bots.groups.list"
+	rpcGroupCreate   = "bots.groups.create"
+	rpcGroupUpdate   = "bots.groups.update"
+	rpcGroupDelete   = "bots.groups.delete"
+	rpcGroupMessages = "bots.group.messages"
+	rpcGroupSend     = "bots.group.send"
+	// rpcGroupProjectConfirm 回答插件「要把这个项目加进工作项目吗」的询问。
+	rpcGroupProjectConfirm = "bots.group.project.confirm"
+	rpcGroupStop           = "bots.group.stop"
+	rpcGroupRetry          = "bots.group.retry"
+	rpcGroupState          = "bots.group.state"
+	rpcGroupRoute          = "bots.group.route"
+	topicGroupActivity     = "bots.group.activity"
 
 	rpcSkills      = "bots.skills.list"
 	rpcSkillSet    = "bots.skills.set"
@@ -47,12 +51,17 @@ const (
 	rpcMemorySet = "bots.memory.set"
 
 	authorUser = "user"
-	jobQueued  = "queued"
-	jobRunning = "running"
-	jobDone    = "done"
-	jobStopped = "stopped"
-	jobFailed  = "failed"
-	minMembers = 2
+	// authorSystem 是插件发的系统提示，按 notice 渲染成一行说明，不当成拍档的回复。
+	authorSystem = "system"
+	// noticeProjectAdded 与 noticeProjectSuggest 是系统提示的种类：项目已自动加入；用户提到的项目不在列表里，问要不要加。
+	noticeProjectAdded   = "project_added"
+	noticeProjectSuggest = "project_suggest"
+	jobQueued            = "queued"
+	jobRunning           = "running"
+	jobDone              = "done"
+	jobStopped           = "stopped"
+	jobFailed            = "failed"
+	minMembers           = 2
 )
 
 // hostKit 包一层宿主给原生视图的通用能力（会话状态、对话窗格、模型、权限与头像），补上判空与默认值。
@@ -85,6 +94,8 @@ type botRecord struct {
 	UpdatedAt int64  `json:"updatedAt"`
 	// PendingSkills 是等你确认的技能草稿数，只有列表接口带。
 	PendingSkills int `json:"pendingSkills,omitempty"`
+	// Order 是用户在左栏拖出来的位置，从 1 起；0 表示没拖过。
+	Order int `json:"order,omitempty"`
 }
 
 type listResult struct {
@@ -118,6 +129,9 @@ type groupRecord struct {
 	ID      string        `json:"id"`
 	Name    string        `json:"name"`
 	Members []groupMember `json:"members"`
+	// Order 同拍档；Archived 表示收进左栏的「已归档」里，用户在群里发消息时插件会自动取消。
+	Order    int  `json:"order,omitempty"`
+	Archived bool `json:"archived,omitempty"`
 	// Owner 是群主：没人被 @ 时由它判断该谁回复。插件读写时都会把它校正成群里的成员。
 	Owner       string `json:"owner,omitempty"`
 	Pinned      bool   `json:"pinned,omitempty"`
@@ -128,27 +142,52 @@ type groupRecord struct {
 	LastAt      int64  `json:"lastAt,omitempty"`
 	LastAuthor  string `json:"lastAuthor,omitempty"`
 	LastPreview string `json:"lastPreview,omitempty"`
+	// Projects 是群的工作项目，按加入顺序；拍档接到哪个项目的活就在那个项目里干。为空表示还没有项目。
+	Projects []groupProject `json:"projects,omitempty"`
+	// ActiveProject 是群里最近有拍档开工的项目目录，右侧面板默认选它。
+	ActiveProject string `json:"activeProject,omitempty"`
+}
+
+// groupProject 是群里的一个工作项目：Dir 是绝对路径；ID 是对应的 Plume 项目，Name 是加入时的项目名，两者都可为空。
+type groupProject struct {
+	Dir  string `json:"dir"`
+	ID   string `json:"id,omitempty"`
+	Name string `json:"name,omitempty"`
 }
 
 type groupMember struct {
-	BotID     string `json:"botId"`
+	BotID string `json:"botId"`
+	// SessionID 是成员在拍档自己目录里的会话。
+	SessionID string `json:"sessionId"`
+	// Sessions 是成员在各工作项目里的会话，第一次在某个项目里干活时才开。
+	Sessions []memberSession `json:"sessions,omitempty"`
+}
+
+// memberSession 是成员在一个工作项目里的会话，Dir 是项目目录。
+type memberSession struct {
+	Dir       string `json:"dir"`
 	SessionID string `json:"sessionId"`
 }
 
 // groupMessage 对应一条群消息。
 type groupMessage struct {
-	Seq       int64  `json:"seq"`
-	Author    string `json:"author"`
-	Text      string `json:"text"`
-	At        int64  `json:"at"`
-	Round     int64  `json:"round,omitempty"`
-	ReplyTo   int64  `json:"replyTo,omitempty"`
-	By        string `json:"by,omitempty"`
-	StartedAt int64  `json:"startedAt,omitempty"`
-	Status    string `json:"status,omitempty"`
+	Seq    int64  `json:"seq"`
+	Author string `json:"author"`
+	Text   string `json:"text"`
+	// Attachments 是用户随消息附上的本机文件路径。
+	Attachments []string `json:"attachments,omitempty"`
+	At          int64    `json:"at"`
+	Round       int64    `json:"round,omitempty"`
+	ReplyTo     int64    `json:"replyTo,omitempty"`
+	By          string   `json:"by,omitempty"`
+	StartedAt   int64    `json:"startedAt,omitempty"`
+	Status      string   `json:"status,omitempty"`
 	// Reason 是没回复成功的原因，Error 是出错原文。
 	Reason string `json:"reason,omitempty"`
 	Error  string `json:"error,omitempty"`
+	// Notice 是系统提示的种类（只在 Author 为 system 时有值）；Project 是提示或回复涉及的项目目录，拍档回复里表示它在哪个项目干的活。
+	Notice  string `json:"notice,omitempty"`
+	Project string `json:"project,omitempty"`
 }
 
 // 没回复成功的原因，与插件写进群消息的一致。
@@ -168,6 +207,8 @@ type replyJob struct {
 	Round     int64  `json:"round"`
 	BotID     string `json:"botId"`
 	SessionID string `json:"sessionId"`
+	// Project 是这次在哪个工作项目里干活（目录），空表示拍档自己的目录。
+	Project   string `json:"project,omitempty"`
 	Trigger   int64  `json:"trigger"`
 	By        string `json:"by"`
 	State     string `json:"state"`
@@ -223,6 +264,14 @@ type messagesResult struct {
 type stateResult struct {
 	Rounds []replyRound `json:"rounds"`
 	Active bool         `json:"active"`
+	// PendingProject 是还在等用户回答的「要把 X 加进工作项目吗」；没有时为空。
+	PendingProject *pendingProject `json:"pendingProject,omitempty"`
+}
+
+// pendingProject 指向等用户回答的那条 project_suggest 提示：Seq 是提示的序号，Dir 是问的项目目录。
+type pendingProject struct {
+	Seq int64  `json:"seq"`
+	Dir string `json:"dir"`
 }
 
 type routeResult struct {
@@ -237,6 +286,10 @@ type groupPatch struct {
 	Owner   *string   `json:"owner,omitempty"`
 	Pinned  *bool     `json:"pinned,omitempty"`
 	Muted   *bool     `json:"muted,omitempty"`
+	// Projects 是整份工作项目列表；传空列表表示清空。
+	Projects *[]groupProject `json:"projects,omitempty"`
+	// Archived 收进或拿出左栏的「已归档」。
+	Archived *bool `json:"archived,omitempty"`
 }
 
 // skillItem 对应拍档目录里的一个技能。
@@ -327,7 +380,33 @@ func (d hostKit) live(sessionID string) memberLive {
 	if d.Live == nil || sessionID == "" {
 		return memberLive{}
 	}
-	return d.Live(sessionID)
+	l := d.Live(sessionID)
+	l.Text = stripHandoff(l.Text)
+	return l
+}
+
+// handoffTag 是拍档回复结尾交接记录的开头。插件在回复落库时把它收走；流式显示时视图也从这里截掉。
+const handoffTag = "<handoff>"
+
+// stripHandoff 去掉回复里从 <handoff> 起的交接记录；流式中途只露出半个标签时，也先把这半截藏起来。
+func stripHandoff(text string) string {
+	if i := strings.Index(text, handoffTag); i >= 0 {
+		return strings.TrimRight(text[:i], " \t\r\n")
+	}
+	for n := min(len(handoffTag)-1, len(text)); n > 0; n-- {
+		if strings.HasSuffix(text, handoffTag[:n]) {
+			return text[:len(text)-n]
+		}
+	}
+	return text
+}
+
+// projects 列出 Plume 里的项目；宿主不提供时为空。
+func (d hostKit) projects() []pluginsurface.ProjectInfo {
+	if d.Projects == nil {
+		return nil
+	}
+	return d.Projects()
 }
 
 // models 列出拍档能用的文本模型：不含外部拍档引擎，它们不读拍档的指令与工具。

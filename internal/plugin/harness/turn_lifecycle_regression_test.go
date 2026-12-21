@@ -313,6 +313,8 @@ func TestSendTurnUpdatedToolInputPropagatesToAfterToolObserveApproveAndRepWatch(
 		SessionID: summary.ID,
 		Text:      "run mutations",
 		Scope:     workspace.Scope{CWD: t.TempDir()},
+		// 只有「请求批准」出审批卡，审批请求才会带上改写后的 ToolInput。
+		Permission: agent.PermissionAsk,
 		Approver: func(_ context.Context, req agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 			approveInputs = append(approveInputs, string(req.ToolInput))
 			return agent.DecisionAllowOnce, nil

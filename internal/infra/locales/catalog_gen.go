@@ -3533,6 +3533,54 @@ func (msgs Messages) SidebarArchiveSessionLabel(title string) string {
 	return Catalog.Format(msgs.locale, "sidebarArchiveSessionLabel", map[string]any{"title": title})
 }
 
+// SidebarRowPinLabel says "置顶「{title}」"
+// in the language the app shows.
+func SidebarRowPinLabel(title string) string {
+	return Catalog.Say("sidebarRowPinLabel", map[string]any{"title": title})
+}
+
+// SidebarRowPinLabel says "置顶「{title}」"
+// in the language of msgs.
+func (msgs Messages) SidebarRowPinLabel(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarRowPinLabel", map[string]any{"title": title})
+}
+
+// SidebarRowArchiveLabel says "归档「{title}」"
+// in the language the app shows.
+func SidebarRowArchiveLabel(title string) string {
+	return Catalog.Say("sidebarRowArchiveLabel", map[string]any{"title": title})
+}
+
+// SidebarRowArchiveLabel says "归档「{title}」"
+// in the language of msgs.
+func (msgs Messages) SidebarRowArchiveLabel(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarRowArchiveLabel", map[string]any{"title": title})
+}
+
+// SidebarRowUnarchive says "取消归档"
+// in the language the app shows.
+func SidebarRowUnarchive() string {
+	return Catalog.Say("sidebarRowUnarchive", nil)
+}
+
+// SidebarRowUnarchive says "取消归档"
+// in the language of msgs.
+func (msgs Messages) SidebarRowUnarchive() string {
+	return Catalog.Format(msgs.locale, "sidebarRowUnarchive", nil)
+}
+
+// SidebarRowUnarchiveLabel says "取消归档「{title}」"
+// in the language the app shows.
+func SidebarRowUnarchiveLabel(title string) string {
+	return Catalog.Say("sidebarRowUnarchiveLabel", map[string]any{"title": title})
+}
+
+// SidebarRowUnarchiveLabel says "取消归档「{title}」"
+// in the language of msgs.
+func (msgs Messages) SidebarRowUnarchiveLabel(title string) string {
+	return Catalog.Format(msgs.locale, "sidebarRowUnarchiveLabel", map[string]any{"title": title})
+}
+
 // SidebarSessionActions says "会话操作"
 // in the language the app shows.
 func SidebarSessionActions() string {
@@ -4263,6 +4311,54 @@ func ProjectPickerLabel() string {
 // in the language of msgs.
 func (msgs Messages) ProjectPickerLabel() string {
 	return Catalog.Format(msgs.locale, "projectPickerLabel", nil)
+}
+
+// PanelScopeAllProjects says "全部项目"
+// in the language the app shows.
+func PanelScopeAllProjects() string {
+	return Catalog.Say("panelScopeAllProjects", nil)
+}
+
+// PanelScopeAllProjects says "全部项目"
+// in the language of msgs.
+func (msgs Messages) PanelScopeAllProjects() string {
+	return Catalog.Format(msgs.locale, "panelScopeAllProjects", nil)
+}
+
+// PanelScopePickProjectFiles says "在顶部选一个项目查看文件"
+// in the language the app shows.
+func PanelScopePickProjectFiles() string {
+	return Catalog.Say("panelScopePickProjectFiles", nil)
+}
+
+// PanelScopePickProjectFiles says "在顶部选一个项目查看文件"
+// in the language of msgs.
+func (msgs Messages) PanelScopePickProjectFiles() string {
+	return Catalog.Format(msgs.locale, "panelScopePickProjectFiles", nil)
+}
+
+// PanelScopePickProjectGit says "在顶部选一个项目查看改动"
+// in the language the app shows.
+func PanelScopePickProjectGit() string {
+	return Catalog.Say("panelScopePickProjectGit", nil)
+}
+
+// PanelScopePickProjectGit says "在顶部选一个项目查看改动"
+// in the language of msgs.
+func (msgs Messages) PanelScopePickProjectGit() string {
+	return Catalog.Format(msgs.locale, "panelScopePickProjectGit", nil)
+}
+
+// PanelScopeAddProject says "添加工作项目"
+// in the language the app shows.
+func PanelScopeAddProject() string {
+	return Catalog.Say("panelScopeAddProject", nil)
+}
+
+// PanelScopeAddProject says "添加工作项目"
+// in the language of msgs.
+func (msgs Messages) PanelScopeAddProject() string {
+	return Catalog.Format(msgs.locale, "panelScopeAddProject", nil)
 }
 
 // ProjectPickerSearchPlaceholder says "搜索项目"
@@ -7913,6 +8009,18 @@ func (msgs Messages) ChatWaitingApproval() string {
 	return Catalog.Format(msgs.locale, "chatWaitingApproval", nil)
 }
 
+// BotsEditAgain says "重新编辑"
+// in the language the app shows.
+func BotsEditAgain() string {
+	return Catalog.Say("botsEditAgain", nil)
+}
+
+// BotsEditAgain says "重新编辑"
+// in the language of msgs.
+func (msgs Messages) BotsEditAgain() string {
+	return Catalog.Format(msgs.locale, "botsEditAgain", nil)
+}
+
 // ChatCopyMessageTooltip says "复制这条消息"
 // in the language the app shows.
 func ChatCopyMessageTooltip() string {
@@ -8321,13 +8429,13 @@ func (msgs Messages) PermFullDetail() string {
 	return Catalog.Format(msgs.locale, "permFullDetail", nil)
 }
 
-// PermAutoDetail says "仅对检测到的风险操作请求批准"
+// PermAutoDetail says "日常操作直接执行，危险操作自动拦下，不打扰你"
 // in the language the app shows.
 func PermAutoDetail() string {
 	return Catalog.Say("permAutoDetail", nil)
 }
 
-// PermAutoDetail says "仅对检测到的风险操作请求批准"
+// PermAutoDetail says "日常操作直接执行，危险操作自动拦下，不打扰你"
 // in the language of msgs.
 func (msgs Messages) PermAutoDetail() string {
 	return Catalog.Format(msgs.locale, "permAutoDetail", nil)
@@ -8717,6 +8825,18 @@ func (msgs Messages) ToolVerbRunningGeneric(verb string) string {
 	return Catalog.Format(msgs.locale, "toolVerbRunningGeneric", map[string]any{"verb": verb})
 }
 
+// ToolAwaitingApproval says "等你批准：{action}"
+// in the language the app shows.
+func ToolAwaitingApproval(action string) string {
+	return Catalog.Say("toolAwaitingApproval", map[string]any{"action": action})
+}
+
+// ToolAwaitingApproval says "等你批准：{action}"
+// in the language of msgs.
+func (msgs Messages) ToolAwaitingApproval(action string) string {
+	return Catalog.Format(msgs.locale, "toolAwaitingApproval", map[string]any{"action": action})
+}
+
 // ToolStatusFailed says "失败"
 // in the language the app shows.
 func ToolStatusFailed() string {
@@ -8727,6 +8847,18 @@ func ToolStatusFailed() string {
 // in the language of msgs.
 func (msgs Messages) ToolStatusFailed() string {
 	return Catalog.Format(msgs.locale, "toolStatusFailed", nil)
+}
+
+// ToolStatusBlocked says "已拦下"
+// in the language the app shows.
+func ToolStatusBlocked() string {
+	return Catalog.Say("toolStatusBlocked", nil)
+}
+
+// ToolStatusBlocked says "已拦下"
+// in the language of msgs.
+func (msgs Messages) ToolStatusBlocked() string {
+	return Catalog.Format(msgs.locale, "toolStatusBlocked", nil)
 }
 
 // ToolStatusStopped says "已停止"
@@ -9113,13 +9245,13 @@ func (msgs Messages) PermFullConfirmTitle() string {
 	return Catalog.Format(msgs.locale, "permFullConfirmTitle", nil)
 }
 
-// PermFullConfirmDetail says "Plume 将直接执行常规操作（含项目内 .env …"
+// PermFullConfirmDetail says "开启后直接执行所有操作，不再请你批准，只在信任的项目里用"
 // in the language the app shows.
 func PermFullConfirmDetail() string {
 	return Catalog.Say("permFullConfirmDetail", nil)
 }
 
-// PermFullConfirmDetail says "Plume 将直接执行常规操作（含项目内 .env …"
+// PermFullConfirmDetail says "开启后直接执行所有操作，不再请你批准，只在信任的项目里用"
 // in the language of msgs.
 func (msgs Messages) PermFullConfirmDetail() string {
 	return Catalog.Format(msgs.locale, "permFullConfirmDetail", nil)
@@ -10563,6 +10695,42 @@ func ToolSummaryDeniedRun(label string) string {
 // in the language of msgs.
 func (msgs Messages) ToolSummaryDeniedRun(label string) string {
 	return Catalog.Format(msgs.locale, "toolSummaryDeniedRun", map[string]any{"label": label})
+}
+
+// ToolSummaryBlocked says "已拦下：{reason}"
+// in the language the app shows.
+func ToolSummaryBlocked(reason string) string {
+	return Catalog.Say("toolSummaryBlocked", map[string]any{"reason": reason})
+}
+
+// ToolSummaryBlocked says "已拦下：{reason}"
+// in the language of msgs.
+func (msgs Messages) ToolSummaryBlocked(reason string) string {
+	return Catalog.Format(msgs.locale, "toolSummaryBlocked", map[string]any{"reason": reason})
+}
+
+// ToolAutoBlocked says "已拦下：{reason}…"
+// in the language the app shows.
+func ToolAutoBlocked(reason string) string {
+	return Catalog.Say("toolAutoBlocked", map[string]any{"reason": reason})
+}
+
+// ToolAutoBlocked says "已拦下：{reason}…"
+// in the language of msgs.
+func (msgs Messages) ToolAutoBlocked(reason string) string {
+	return Catalog.Format(msgs.locale, "toolAutoBlocked", map[string]any{"reason": reason})
+}
+
+// ToolBlockedDefaultReason says "这个操作有风险"
+// in the language the app shows.
+func ToolBlockedDefaultReason() string {
+	return Catalog.Say("toolBlockedDefaultReason", nil)
+}
+
+// ToolBlockedDefaultReason says "这个操作有风险"
+// in the language of msgs.
+func (msgs Messages) ToolBlockedDefaultReason() string {
+	return Catalog.Format(msgs.locale, "toolBlockedDefaultReason", nil)
 }
 
 // ToolSummaryInvalidArgs says "{tool} 参数错误"
@@ -17773,6 +17941,256 @@ func (msgs Messages) SettingsAlwaysAllowWrite(path string) string {
 	return Catalog.Format(msgs.locale, "settingsAlwaysAllowWrite", map[string]any{"path": path})
 }
 
+// SettingsGeneralPermissionsGroup says "权限"
+// in the language the app shows.
+func SettingsGeneralPermissionsGroup() string {
+	return Catalog.Say("settingsGeneralPermissionsGroup", nil)
+}
+
+// SettingsGeneralPermissionsGroup says "权限"
+// in the language of msgs.
+func (msgs Messages) SettingsGeneralPermissionsGroup() string {
+	return Catalog.Format(msgs.locale, "settingsGeneralPermissionsGroup", nil)
+}
+
+// SettingsAlwaysAllowCount says "已记住 {count} 项授权，遇到这些操作不会再弹出审批。"
+// in the language the app shows.
+//
+// Summary of saved always-allow approvals on the General settings page.
+func SettingsAlwaysAllowCount(count int) string {
+	return Catalog.Say("settingsAlwaysAllowCount", map[string]any{"count": count})
+}
+
+// SettingsAlwaysAllowCount says "已记住 {count} 项授权，遇到这些操作不会再弹出审批。"
+// in the language of msgs.
+//
+// Summary of saved always-allow approvals on the General settings page.
+func (msgs Messages) SettingsAlwaysAllowCount(count int) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowCount", map[string]any{"count": count})
+}
+
+// SettingsAlwaysAllowManage says "管理"
+// in the language the app shows.
+func SettingsAlwaysAllowManage() string {
+	return Catalog.Say("settingsAlwaysAllowManage", nil)
+}
+
+// SettingsAlwaysAllowManage says "管理"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowManage() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowManage", nil)
+}
+
+// SettingsAlwaysAllowSearch says "搜索网站、文件或命令"
+// in the language the app shows.
+func SettingsAlwaysAllowSearch() string {
+	return Catalog.Say("settingsAlwaysAllowSearch", nil)
+}
+
+// SettingsAlwaysAllowSearch says "搜索网站、文件或命令"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowSearch() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowSearch", nil)
+}
+
+// SettingsAlwaysAllowNoMatch says "没有匹配的授权"
+// in the language the app shows.
+func SettingsAlwaysAllowNoMatch() string {
+	return Catalog.Say("settingsAlwaysAllowNoMatch", nil)
+}
+
+// SettingsAlwaysAllowNoMatch says "没有匹配的授权"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowNoMatch() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowNoMatch", nil)
+}
+
+// SettingsAlwaysAllowNone says "已没有记住的授权"
+// in the language the app shows.
+func SettingsAlwaysAllowNone() string {
+	return Catalog.Say("settingsAlwaysAllowNone", nil)
+}
+
+// SettingsAlwaysAllowNone says "已没有记住的授权"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowNone() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowNone", nil)
+}
+
+// SettingsAlwaysAllowGroupSites says "网站"
+// in the language the app shows.
+func SettingsAlwaysAllowGroupSites() string {
+	return Catalog.Say("settingsAlwaysAllowGroupSites", nil)
+}
+
+// SettingsAlwaysAllowGroupSites says "网站"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowGroupSites() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowGroupSites", nil)
+}
+
+// SettingsAlwaysAllowGroupFiles says "文件"
+// in the language the app shows.
+func SettingsAlwaysAllowGroupFiles() string {
+	return Catalog.Say("settingsAlwaysAllowGroupFiles", nil)
+}
+
+// SettingsAlwaysAllowGroupFiles says "文件"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowGroupFiles() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowGroupFiles", nil)
+}
+
+// SettingsAlwaysAllowGroupCommands says "命令"
+// in the language the app shows.
+func SettingsAlwaysAllowGroupCommands() string {
+	return Catalog.Say("settingsAlwaysAllowGroupCommands", nil)
+}
+
+// SettingsAlwaysAllowGroupCommands says "命令"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowGroupCommands() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowGroupCommands", nil)
+}
+
+// SettingsAlwaysAllowGroupOther says "其他"
+// in the language the app shows.
+func SettingsAlwaysAllowGroupOther() string {
+	return Catalog.Say("settingsAlwaysAllowGroupOther", nil)
+}
+
+// SettingsAlwaysAllowGroupOther says "其他"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowGroupOther() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowGroupOther", nil)
+}
+
+// SettingsAlwaysAllowVisit says "访问 {host}"
+// in the language the app shows.
+func SettingsAlwaysAllowVisit(host string) string {
+	return Catalog.Say("settingsAlwaysAllowVisit", map[string]any{"host": host})
+}
+
+// SettingsAlwaysAllowVisit says "访问 {host}"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowVisit(host string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowVisit", map[string]any{"host": host})
+}
+
+// SettingsAlwaysAllowOpen says "打开 {name}"
+// in the language the app shows.
+func SettingsAlwaysAllowOpen(name string) string {
+	return Catalog.Say("settingsAlwaysAllowOpen", map[string]any{"name": name})
+}
+
+// SettingsAlwaysAllowOpen says "打开 {name}"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowOpen(name string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowOpen", map[string]any{"name": name})
+}
+
+// SettingsAlwaysAllowRunScript says "在 {site} 运行网页脚本"
+// in the language the app shows.
+func SettingsAlwaysAllowRunScript(site string) string {
+	return Catalog.Say("settingsAlwaysAllowRunScript", map[string]any{"site": site})
+}
+
+// SettingsAlwaysAllowRunScript says "在 {site} 运行网页脚本"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowRunScript(site string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowRunScript", map[string]any{"site": site})
+}
+
+// SettingsAlwaysAllowRunScriptCurrentTab says "在当前标签页运行网页脚本"
+// in the language the app shows.
+func SettingsAlwaysAllowRunScriptCurrentTab() string {
+	return Catalog.Say("settingsAlwaysAllowRunScriptCurrentTab", nil)
+}
+
+// SettingsAlwaysAllowRunScriptCurrentTab says "在当前标签页运行网页脚本"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowRunScriptCurrentTab() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowRunScriptCurrentTab", nil)
+}
+
+// SettingsAlwaysAllowMcpTool says "调用 {server} 的 {tool}"
+// in the language the app shows.
+func SettingsAlwaysAllowMcpTool(tool string, server string) string {
+	return Catalog.Say("settingsAlwaysAllowMcpTool", map[string]any{"tool": tool, "server": server})
+}
+
+// SettingsAlwaysAllowMcpTool says "调用 {server} 的 {tool}"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowMcpTool(tool string, server string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowMcpTool", map[string]any{"tool": tool, "server": server})
+}
+
+// SettingsAlwaysAllowMcpOwner says "MCP 服务"
+// in the language the app shows.
+func SettingsAlwaysAllowMcpOwner() string {
+	return Catalog.Say("settingsAlwaysAllowMcpOwner", nil)
+}
+
+// SettingsAlwaysAllowMcpOwner says "MCP 服务"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowMcpOwner() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowMcpOwner", nil)
+}
+
+// SettingsAlwaysAllowMcpServer says "MCP · {server}"
+// in the language the app shows.
+func SettingsAlwaysAllowMcpServer(server string) string {
+	return Catalog.Say("settingsAlwaysAllowMcpServer", map[string]any{"server": server})
+}
+
+// SettingsAlwaysAllowMcpServer says "MCP · {server}"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowMcpServer(server string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowMcpServer", map[string]any{"server": server})
+}
+
+// SettingsAlwaysAllowClearTitle says "撤销全部 {count} 项授权？"
+// in the language the app shows.
+//
+// Title of the confirmation before revoking every saved always-allow
+// approval.
+func SettingsAlwaysAllowClearTitle(count int) string {
+	return Catalog.Say("settingsAlwaysAllowClearTitle", map[string]any{"count": count})
+}
+
+// SettingsAlwaysAllowClearTitle says "撤销全部 {count} 项授权？"
+// in the language of msgs.
+//
+// Title of the confirmation before revoking every saved always-allow
+// approval.
+func (msgs Messages) SettingsAlwaysAllowClearTitle(count int) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowClearTitle", map[string]any{"count": count})
+}
+
+// SettingsAlwaysAllowClearDetail says "撤销后，这些操作下次都会重新弹出审批。"
+// in the language the app shows.
+func SettingsAlwaysAllowClearDetail() string {
+	return Catalog.Say("settingsAlwaysAllowClearDetail", nil)
+}
+
+// SettingsAlwaysAllowClearDetail says "撤销后，这些操作下次都会重新弹出审批。"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowClearDetail() string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowClearDetail", nil)
+}
+
+// SettingsAlwaysAllowSaveFailed says "没能撤销，改动没有保存：{reason}"
+// in the language the app shows.
+func SettingsAlwaysAllowSaveFailed(reason string) string {
+	return Catalog.Say("settingsAlwaysAllowSaveFailed", map[string]any{"reason": reason})
+}
+
+// SettingsAlwaysAllowSaveFailed says "没能撤销，改动没有保存：{reason}"
+// in the language of msgs.
+func (msgs Messages) SettingsAlwaysAllowSaveFailed(reason string) string {
+	return Catalog.Format(msgs.locale, "settingsAlwaysAllowSaveFailed", map[string]any{"reason": reason})
+}
+
 // SettingsProjectConfigTitle says "项目配置：{name}"
 // in the language the app shows.
 func SettingsProjectConfigTitle(name string) string {
@@ -18839,6 +19257,18 @@ func EnvMoreItems(count int) string {
 // in the language of msgs.
 func (msgs Messages) EnvMoreItems(count int) string {
 	return Catalog.Format(msgs.locale, "envMoreItems", map[string]any{"count": count})
+}
+
+// ApprovalQueuedMore says "还有 {count} 条"
+// in the language the app shows.
+func ApprovalQueuedMore(count int) string {
+	return Catalog.Say("approvalQueuedMore", map[string]any{"count": count})
+}
+
+// ApprovalQueuedMore says "还有 {count} 条"
+// in the language of msgs.
+func (msgs Messages) ApprovalQueuedMore(count int) string {
+	return Catalog.Format(msgs.locale, "approvalQueuedMore", map[string]any{"count": count})
 }
 
 // EnvGitInit says "初始化 Git"
@@ -20533,30 +20963,6 @@ func (msgs Messages) PlanModeReadOnlyEscalateDenied() string {
 	return Catalog.Format(msgs.locale, "planModeReadOnlyEscalateDenied", nil)
 }
 
-// SettingsAlwaysAllowBash says "命令 {cmd}"
-// in the language the app shows.
-func SettingsAlwaysAllowBash(cmd string) string {
-	return Catalog.Say("settingsAlwaysAllowBash", map[string]any{"cmd": cmd})
-}
-
-// SettingsAlwaysAllowBash says "命令 {cmd}"
-// in the language of msgs.
-func (msgs Messages) SettingsAlwaysAllowBash(cmd string) string {
-	return Catalog.Format(msgs.locale, "settingsAlwaysAllowBash", map[string]any{"cmd": cmd})
-}
-
-// SettingsAlwaysAllowTools says "内置工具"
-// in the language the app shows.
-func SettingsAlwaysAllowTools() string {
-	return Catalog.Say("settingsAlwaysAllowTools", nil)
-}
-
-// SettingsAlwaysAllowTools says "内置工具"
-// in the language of msgs.
-func (msgs Messages) SettingsAlwaysAllowTools() string {
-	return Catalog.Format(msgs.locale, "settingsAlwaysAllowTools", nil)
-}
-
 // FileUndoFailedToast says "文件撤销失败：{reason}"
 // in the language the app shows.
 func FileUndoFailedToast(reason string) string {
@@ -21085,6 +21491,18 @@ func (msgs Messages) AskUserTimeoutAuto() string {
 	return Catalog.Format(msgs.locale, "askUserTimeoutAuto", nil)
 }
 
+// AskUserTimeoutAutoBy says "超时后{name}会自己决定"
+// in the language the app shows.
+func AskUserTimeoutAutoBy(name string) string {
+	return Catalog.Say("askUserTimeoutAutoBy", map[string]any{"name": name})
+}
+
+// AskUserTimeoutAutoBy says "超时后{name}会自己决定"
+// in the language of msgs.
+func (msgs Messages) AskUserTimeoutAutoBy(name string) string {
+	return Catalog.Format(msgs.locale, "askUserTimeoutAutoBy", map[string]any{"name": name})
+}
+
 // AskUserJumpButton says "前往回答"
 // in the language the app shows.
 func AskUserJumpButton() string {
@@ -21323,6 +21741,18 @@ func PlanApprovalHeading() string {
 // in the language of msgs.
 func (msgs Messages) PlanApprovalHeading() string {
 	return Catalog.Format(msgs.locale, "planApprovalHeading", nil)
+}
+
+// PlanApprovalHeadingBy says "{name}提出了一个计划"
+// in the language the app shows.
+func PlanApprovalHeadingBy(name string) string {
+	return Catalog.Say("planApprovalHeadingBy", map[string]any{"name": name})
+}
+
+// PlanApprovalHeadingBy says "{name}提出了一个计划"
+// in the language of msgs.
+func (msgs Messages) PlanApprovalHeadingBy(name string) string {
+	return Catalog.Format(msgs.locale, "planApprovalHeadingBy", map[string]any{"name": name})
 }
 
 // PlanOpenPanelButton says "打开计划"
@@ -49633,6 +50063,18 @@ func (msgs Messages) BotsPermissionNoLooser() string {
 	return Catalog.Format(msgs.locale, "botsPermissionNoLooser", nil)
 }
 
+// BotsPermissionEffective says "实际按「{mode}」执行"
+// in the language the app shows.
+func BotsPermissionEffective(mode string) string {
+	return Catalog.Say("botsPermissionEffective", map[string]any{"mode": mode})
+}
+
+// BotsPermissionEffective says "实际按「{mode}」执行"
+// in the language of msgs.
+func (msgs Messages) BotsPermissionEffective(mode string) string {
+	return Catalog.Format(msgs.locale, "botsPermissionEffective", map[string]any{"mode": mode})
+}
+
 // BotsSaveFailed says "保存失败"
 // in the language the app shows.
 func BotsSaveFailed() string {
@@ -49753,6 +50195,18 @@ func (msgs Messages) BotsDeleteAgent() string {
 	return Catalog.Format(msgs.locale, "botsDeleteAgent", nil)
 }
 
+// BotsDeleteAgentHint says "退出所有群并清掉记忆，私聊移到已归档"
+// in the language the app shows.
+func BotsDeleteAgentHint() string {
+	return Catalog.Say("botsDeleteAgentHint", nil)
+}
+
+// BotsDeleteAgentHint says "退出所有群并清掉记忆，私聊移到已归档"
+// in the language of msgs.
+func (msgs Messages) BotsDeleteAgentHint() string {
+	return Catalog.Format(msgs.locale, "botsDeleteAgentHint", nil)
+}
+
 // BotsChatPlaceholder says "给 {name} 发消息"
 // in the language the app shows.
 func BotsChatPlaceholder(name string) string {
@@ -49823,6 +50277,18 @@ func BotsGroupMembers(count int) string {
 // in the language of msgs.
 func (msgs Messages) BotsGroupMembers(count int) string {
 	return Catalog.Format(msgs.locale, "botsGroupMembers", map[string]any{"count": count})
+}
+
+// BotsArchivedGroups says "已归档 · {count}"
+// in the language the app shows.
+func BotsArchivedGroups(count int) string {
+	return Catalog.Say("botsArchivedGroups", map[string]any{"count": count})
+}
+
+// BotsArchivedGroups says "已归档 · {count}"
+// in the language of msgs.
+func (msgs Messages) BotsArchivedGroups(count int) string {
+	return Catalog.Format(msgs.locale, "botsArchivedGroups", map[string]any{"count": count})
 }
 
 // BotsGroupReplying says "{name} 回复中…"
@@ -49969,37 +50435,37 @@ func (msgs Messages) BotsGroupCreateFailed(error string) string {
 	return Catalog.Format(msgs.locale, "botsGroupCreateFailed", map[string]any{"error": error})
 }
 
-// BotsFlowTitle says "回复进度"
+// BotsFlowTitle says "轨迹"
 // in the language the app shows.
 func BotsFlowTitle() string {
 	return Catalog.Say("botsFlowTitle", nil)
 }
 
-// BotsFlowTitle says "回复进度"
+// BotsFlowTitle says "轨迹"
 // in the language of msgs.
 func (msgs Messages) BotsFlowTitle() string {
 	return Catalog.Format(msgs.locale, "botsFlowTitle", nil)
 }
 
-// BotsFlowShow says "显示回复进度"
+// BotsFlowShow says "显示轨迹"
 // in the language the app shows.
 func BotsFlowShow() string {
 	return Catalog.Say("botsFlowShow", nil)
 }
 
-// BotsFlowShow says "显示回复进度"
+// BotsFlowShow says "显示轨迹"
 // in the language of msgs.
 func (msgs Messages) BotsFlowShow() string {
 	return Catalog.Format(msgs.locale, "botsFlowShow", nil)
 }
 
-// BotsFlowHide says "收起回复进度"
+// BotsFlowHide says "收起轨迹"
 // in the language the app shows.
 func BotsFlowHide() string {
 	return Catalog.Say("botsFlowHide", nil)
 }
 
-// BotsFlowHide says "收起回复进度"
+// BotsFlowHide says "收起轨迹"
 // in the language of msgs.
 func (msgs Messages) BotsFlowHide() string {
 	return Catalog.Format(msgs.locale, "botsFlowHide", nil)
@@ -50111,18 +50577,6 @@ func BotsStopAll() string {
 // in the language of msgs.
 func (msgs Messages) BotsStopAll() string {
 	return Catalog.Format(msgs.locale, "botsStopAll", nil)
-}
-
-// BotsReplyTo says "回复"
-// in the language the app shows.
-func BotsReplyTo() string {
-	return Catalog.Say("botsReplyTo", nil)
-}
-
-// BotsReplyTo says "回复"
-// in the language of msgs.
-func (msgs Messages) BotsReplyTo() string {
-	return Catalog.Format(msgs.locale, "botsReplyTo", nil)
 }
 
 // BotsQueued says "{names} 排队中"
@@ -50293,13 +50747,13 @@ func (msgs Messages) BotsFormerMember() string {
 	return Catalog.Format(msgs.locale, "botsFormerMember", nil)
 }
 
-// BotsFlowEmpty says "发出消息后，这里会显示每位成员的回复进度"
+// BotsFlowEmpty says "发出消息后，这里会实时显示每位拍档在做什么"
 // in the language the app shows.
 func BotsFlowEmpty() string {
 	return Catalog.Say("botsFlowEmpty", nil)
 }
 
-// BotsFlowEmpty says "发出消息后，这里会显示每位成员的回复进度"
+// BotsFlowEmpty says "发出消息后，这里会实时显示每位拍档在做什么"
 // in the language of msgs.
 func (msgs Messages) BotsFlowEmpty() string {
 	return Catalog.Format(msgs.locale, "botsFlowEmpty", nil)
@@ -50375,6 +50829,66 @@ func BotsFlowDetail(name string) string {
 // in the language of msgs.
 func (msgs Messages) BotsFlowDetail(name string) string {
 	return Catalog.Format(msgs.locale, "botsFlowDetail", map[string]any{"name": name})
+}
+
+// BotsTraceStep says "当前：{step}"
+// in the language the app shows.
+func BotsTraceStep(step string) string {
+	return Catalog.Say("botsTraceStep", map[string]any{"step": step})
+}
+
+// BotsTraceStep says "当前：{step}"
+// in the language of msgs.
+func (msgs Messages) BotsTraceStep(step string) string {
+	return Catalog.Format(msgs.locale, "botsTraceStep", map[string]any{"step": step})
+}
+
+// BotsTraceTool says "{tool}：{activity}"
+// in the language the app shows.
+func BotsTraceTool(tool string, activity string) string {
+	return Catalog.Say("botsTraceTool", map[string]any{"tool": tool, "activity": activity})
+}
+
+// BotsTraceTool says "{tool}：{activity}"
+// in the language of msgs.
+func (msgs Messages) BotsTraceTool(tool string, activity string) string {
+	return Catalog.Format(msgs.locale, "botsTraceTool", map[string]any{"tool": tool, "activity": activity})
+}
+
+// BotsTraceCompacting says "正在压缩上下文"
+// in the language the app shows.
+func BotsTraceCompacting() string {
+	return Catalog.Say("botsTraceCompacting", nil)
+}
+
+// BotsTraceCompacting says "正在压缩上下文"
+// in the language of msgs.
+func (msgs Messages) BotsTraceCompacting() string {
+	return Catalog.Format(msgs.locale, "botsTraceCompacting", nil)
+}
+
+// BotsTraceCompacted says "已压缩上下文"
+// in the language the app shows.
+func BotsTraceCompacted() string {
+	return Catalog.Say("botsTraceCompacted", nil)
+}
+
+// BotsTraceCompacted says "已压缩上下文"
+// in the language of msgs.
+func (msgs Messages) BotsTraceCompacted() string {
+	return Catalog.Format(msgs.locale, "botsTraceCompacted", nil)
+}
+
+// BotsTraceTodos says "待办 {done} / {total}"
+// in the language the app shows.
+func BotsTraceTodos(done int, total int) string {
+	return Catalog.Say("botsTraceTodos", map[string]any{"done": done, "total": total})
+}
+
+// BotsTraceTodos says "待办 {done} / {total}"
+// in the language of msgs.
+func (msgs Messages) BotsTraceTodos(done int, total int) string {
+	return Catalog.Format(msgs.locale, "botsTraceTodos", map[string]any{"done": done, "total": total})
 }
 
 // BotsJobQueued says "排队中"
@@ -50485,6 +50999,18 @@ func (msgs Messages) BotsGroupOwnerHint() string {
 	return Catalog.Format(msgs.locale, "botsGroupOwnerHint", nil)
 }
 
+// BotsMemberPermission says "权限：{mode}"
+// in the language the app shows.
+func BotsMemberPermission(mode string) string {
+	return Catalog.Say("botsMemberPermission", map[string]any{"mode": mode})
+}
+
+// BotsMemberPermission says "权限：{mode}"
+// in the language of msgs.
+func (msgs Messages) BotsMemberPermission(mode string) string {
+	return Catalog.Format(msgs.locale, "botsMemberPermission", map[string]any{"mode": mode})
+}
+
 // BotsGroupOwnerPickFirst says "先选成员"
 // in the language the app shows.
 func BotsGroupOwnerPickFirst() string {
@@ -50507,6 +51033,42 @@ func BotsGroupRemoveOwner(name string, next string) string {
 // in the language of msgs.
 func (msgs Messages) BotsGroupRemoveOwner(name string, next string) string {
 	return Catalog.Format(msgs.locale, "botsGroupRemoveOwner", map[string]any{"name": name, "next": next})
+}
+
+// BotsGroupRemoveAsk says "把{name}移出{group}？"
+// in the language the app shows.
+func BotsGroupRemoveAsk(name string, group string) string {
+	return Catalog.Say("botsGroupRemoveAsk", map[string]any{"name": name, "group": group})
+}
+
+// BotsGroupRemoveAsk says "把{name}移出{group}？"
+// in the language of msgs.
+func (msgs Messages) BotsGroupRemoveAsk(name string, group string) string {
+	return Catalog.Format(msgs.locale, "botsGroupRemoveAsk", map[string]any{"name": name, "group": group})
+}
+
+// BotsGroupRemoveOwnerAsk says "把{name}移出{group}？{next}接任群主"
+// in the language the app shows.
+func BotsGroupRemoveOwnerAsk(name string, group string, next string) string {
+	return Catalog.Say("botsGroupRemoveOwnerAsk", map[string]any{"name": name, "group": group, "next": next})
+}
+
+// BotsGroupRemoveOwnerAsk says "把{name}移出{group}？{next}接任群主"
+// in the language of msgs.
+func (msgs Messages) BotsGroupRemoveOwnerAsk(name string, group string, next string) string {
+	return Catalog.Format(msgs.locale, "botsGroupRemoveOwnerAsk", map[string]any{"name": name, "group": group, "next": next})
+}
+
+// BotsGroupRemoveConfirm says "移出"
+// in the language the app shows.
+func BotsGroupRemoveConfirm() string {
+	return Catalog.Say("botsGroupRemoveConfirm", nil)
+}
+
+// BotsGroupRemoveConfirm says "移出"
+// in the language of msgs.
+func (msgs Messages) BotsGroupRemoveConfirm() string {
+	return Catalog.Format(msgs.locale, "botsGroupRemoveConfirm", nil)
 }
 
 // BotsGroupOwnerMoved says "群主已转给「{name}」"
@@ -50687,6 +51249,18 @@ func BotsGroupDelete() string {
 // in the language of msgs.
 func (msgs Messages) BotsGroupDelete() string {
 	return Catalog.Format(msgs.locale, "botsGroupDelete", nil)
+}
+
+// BotsGroupDeleteHint says "群里的聊天记录一起清掉，拍档本身不受影响"
+// in the language the app shows.
+func BotsGroupDeleteHint() string {
+	return Catalog.Say("botsGroupDeleteHint", nil)
+}
+
+// BotsGroupDeleteHint says "群里的聊天记录一起清掉，拍档本身不受影响"
+// in the language of msgs.
+func (msgs Messages) BotsGroupDeleteHint() string {
+	return Catalog.Format(msgs.locale, "botsGroupDeleteHint", nil)
 }
 
 // BotsMemoryTitle says "记忆"
@@ -51299,6 +51873,142 @@ func PreviewVideoKeySpace() string {
 // in the language of msgs.
 func (msgs Messages) PreviewVideoKeySpace() string {
 	return Catalog.Format(msgs.locale, "previewVideoKeySpace", nil)
+}
+
+// CommonChooseFolder says "选择文件夹"
+// in the language the app shows.
+//
+// 系统选择文件夹对话框的标题
+func CommonChooseFolder() string {
+	return Catalog.Say("commonChooseFolder", nil)
+}
+
+// CommonChooseFolder says "选择文件夹"
+// in the language of msgs.
+//
+// 系统选择文件夹对话框的标题
+func (msgs Messages) CommonChooseFolder() string {
+	return Catalog.Format(msgs.locale, "commonChooseFolder", nil)
+}
+
+// BotsGroupProject says "工作项目"
+// in the language the app shows.
+//
+// 群配置里绑定项目目录的小节标题
+func BotsGroupProject() string {
+	return Catalog.Say("botsGroupProject", nil)
+}
+
+// BotsGroupProject says "工作项目"
+// in the language of msgs.
+//
+// 群配置里绑定项目目录的小节标题
+func (msgs Messages) BotsGroupProject() string {
+	return Catalog.Format(msgs.locale, "botsGroupProject", nil)
+}
+
+// BotsGroupProjectAdd says "添加项目"
+// in the language the app shows.
+func BotsGroupProjectAdd() string {
+	return Catalog.Say("botsGroupProjectAdd", nil)
+}
+
+// BotsGroupProjectAdd says "添加项目"
+// in the language of msgs.
+func (msgs Messages) BotsGroupProjectAdd() string {
+	return Catalog.Format(msgs.locale, "botsGroupProjectAdd", nil)
+}
+
+// BotsGroupProjectRemove says "移出「{name}」"
+// in the language the app shows.
+func BotsGroupProjectRemove(name string) string {
+	return Catalog.Say("botsGroupProjectRemove", map[string]any{"name": name})
+}
+
+// BotsGroupProjectRemove says "移出「{name}」"
+// in the language of msgs.
+func (msgs Messages) BotsGroupProjectRemove(name string) string {
+	return Catalog.Format(msgs.locale, "botsGroupProjectRemove", map[string]any{"name": name})
+}
+
+// BotsGroupProjectPick says "选择其他文件夹…"
+// in the language the app shows.
+//
+// 项目目录下拉里打开系统选择文件夹对话框的选项
+func BotsGroupProjectPick() string {
+	return Catalog.Say("botsGroupProjectPick", nil)
+}
+
+// BotsGroupProjectPick says "选择其他文件夹…"
+// in the language of msgs.
+//
+// 项目目录下拉里打开系统选择文件夹对话框的选项
+func (msgs Messages) BotsGroupProjectPick() string {
+	return Catalog.Format(msgs.locale, "botsGroupProjectPick", nil)
+}
+
+// BotsGroupProjectHint says "拍档在对应项目里看代码、跑命令，群里提到新项目时会先问你。"
+// in the language the app shows.
+//
+// 项目目录下拉下面的说明
+func BotsGroupProjectHint() string {
+	return Catalog.Say("botsGroupProjectHint", nil)
+}
+
+// BotsGroupProjectHint says "拍档在对应项目里看代码、跑命令，群里提到新项目时会先问你。"
+// in the language of msgs.
+//
+// 项目目录下拉下面的说明
+func (msgs Messages) BotsGroupProjectHint() string {
+	return Catalog.Format(msgs.locale, "botsGroupProjectHint", nil)
+}
+
+// BotsNoticeProjectAdded says "已加入工作项目：{name}"
+// in the language the app shows.
+func BotsNoticeProjectAdded(name string) string {
+	return Catalog.Say("botsNoticeProjectAdded", map[string]any{"name": name})
+}
+
+// BotsNoticeProjectAdded says "已加入工作项目：{name}"
+// in the language of msgs.
+func (msgs Messages) BotsNoticeProjectAdded(name string) string {
+	return Catalog.Format(msgs.locale, "botsNoticeProjectAdded", map[string]any{"name": name})
+}
+
+// BotsNoticeProjectSuggest says "要把「{name}」加进工作项目吗？"
+// in the language the app shows.
+func BotsNoticeProjectSuggest(name string) string {
+	return Catalog.Say("botsNoticeProjectSuggest", map[string]any{"name": name})
+}
+
+// BotsNoticeProjectSuggest says "要把「{name}」加进工作项目吗？"
+// in the language of msgs.
+func (msgs Messages) BotsNoticeProjectSuggest(name string) string {
+	return Catalog.Format(msgs.locale, "botsNoticeProjectSuggest", map[string]any{"name": name})
+}
+
+// BotsNoticeProjectAccept says "加入"
+// in the language the app shows.
+func BotsNoticeProjectAccept() string {
+	return Catalog.Say("botsNoticeProjectAccept", nil)
+}
+
+// BotsNoticeProjectAccept says "加入"
+// in the language of msgs.
+func (msgs Messages) BotsNoticeProjectAccept() string {
+	return Catalog.Format(msgs.locale, "botsNoticeProjectAccept", nil)
+}
+
+// BotsNoticeProjectDecline says "不用"
+// in the language the app shows.
+func BotsNoticeProjectDecline() string {
+	return Catalog.Say("botsNoticeProjectDecline", nil)
+}
+
+// BotsNoticeProjectDecline says "不用"
+// in the language of msgs.
+func (msgs Messages) BotsNoticeProjectDecline() string {
+	return Catalog.Format(msgs.locale, "botsNoticeProjectDecline", nil)
 }
 
 // SideChatRequiresActiveSession says "请先发送消息建立对话后再使用侧边聊天"

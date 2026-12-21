@@ -44,21 +44,7 @@ type transcriptRowCtx struct {
 
 func (a *view) buildTranscriptMarkdownOpts(cp *pane.ChatPane, pal ui.Reader[theme.Palette], cwd string, initRed bool) *markdown.Options {
 	mdOpts := chatmd.OptionsForPane(a.app, a.host.Markdown, cp, pal.Peek(), cwd, 0, chatmd.KindReply)
-	revealFade := anim.PaceFade
-	if initRed {
-		revealFade = -1
-	}
-	mdOpts.Reveal = &markdown.Reveal{
-		Unit:         markdown.ByCharacter,
-		Fade:         revealFade,
-		Phrase:       32 * time.Millisecond,
-		Rush:         120 * time.Millisecond,
-		Direct:       true,
-		CompleteTail: true,
-		StreamEffect: func() markdown.StreamTextConfig {
-			return a.app.Prefs.ResolvedStreamText()
-		},
-	}
+	mdOpts.Reveal = replyReveal(a.app, initRed)
 	syncPaneMarkdownOptions(&cp.EnsureComposer().Md, mdOpts)
 	return mdOpts
 }

@@ -58,6 +58,13 @@ type JobOutputCache struct {
 	Done      bool
 	UpdatedAt time.Time
 	Scroll    *ui.ScrollState
+
+	// LastLine 是收起时标题下那一行最新输出；LastLineAt 是上次读它的时刻（最多每秒读一次）。换成新的一行要做换行动画时
+	// LastLineSeq 加一，LastLineSwapAt 记下这次动画的时刻；来得比动画还快就只换字、不加一。
+	LastLine       string
+	LastLineAt     time.Time
+	LastLineSeq    uint64
+	LastLineSwapAt time.Time
 }
 
 // ForceKillConfirm 保存停止中后台任务再次触发强停前的二次确认上下文。
@@ -71,12 +78,16 @@ type ForceKillConfirm struct {
 type JobsPanelState struct {
 	SessionID string
 	Filter    JobFilter
+	// Source 是汇总多个会话的任务时选中的来源键（成员或项目），空串看全部；换会话时清空。
+	Source    string
 	EndedOpen bool
 	endedInit bool
 
 	SelectedJobID string
 	ExpandedJobs  map[string]bool
 	Outputs       map[string]*JobOutputCache
+	// TermOpen 记下用户在汇总的终端卡片上点出来的展开状态（按面板标签 ID）；没点过的跟默认走，见 TerminalExpanded。
+	TermOpen map[int]bool
 
 	FullLogDrawerOpen bool
 	FullLogJobID      string
@@ -138,8 +149,10 @@ func (s *JobsPanelState) ResetForSession(sessionID string) {
 		return
 	}
 	s.SessionID = sessionID
+	s.Source = ""
 	s.SelectedJobID = ""
 	s.ExpandedJobs = map[string]bool{}
+	s.TermOpen = nil
 	s.Outputs = map[string]*JobOutputCache{}
 	s.CloseFullLog()
 	s.Endpoints = map[string][]bgjobs.ServiceEndpoint{}
@@ -180,6 +193,30 @@ func (s *JobsPanelState) IsExpanded(jobID string) bool {
 	return s.ExpandedJobs[jobID]
 }
 
+// TerminalExpanded 报告汇总里面板标签 tabID 的终端卡片此刻是否展开：用户点过就按点的；没点过时前台有进程在跑才展开，
+// 跑着的终端直接看得到输出，空闲的收起来不占地方。
+func (s *JobsPanelState) TerminalExpanded(tabID int, running bool) bool {
+	if s != nil {
+		if open, ok := s.TermOpen[tabID]; ok {
+			return open
+		}
+	}
+	return running
+}
+
+// ToggleTerminal 把终端卡片 tabID 切到和此刻相反的展开状态并记住，返回切换后是否展开。
+func (s *JobsPanelState) ToggleTerminal(tabID int, running bool) bool {
+	if s == nil || tabID <= 0 {
+		return false
+	}
+	open := !s.TerminalExpanded(tabID, running)
+	if s.TermOpen == nil {
+		s.TermOpen = map[int]bool{}
+	}
+	s.TermOpen[tabID] = open
+	return open
+}
+
 // OutputCacheFor 返回指定任务的输出缓存槽位，不存在时自动创建。
 func (s *JobsPanelState) OutputCacheFor(jobID string) *JobOutputCache {
 	if s == nil || jobID == "" {
@@ -218,6 +255,7 @@ func (s *JobsPanelState) ConsumeLocate(jobs []bgjobs.JobSnapshot, now time.Time)
 		}
 		s.SelectedJobID = job.ID
 		s.ExpandedJobs[job.ID] = true
+		s.Source = ""
 		if job.FinishedAt != nil {
 			s.EndedOpen = true
 			if s.Filter == JobFilterRunning {
@@ -361,6 +399,15 @@ func (s *JobsPanelState) EndpointsFor(job bgjobs.JobSnapshot) []bgjobs.ServiceEn
 
 // PartitionJobs 按启动时间降序将任务分为运行中与已结束两组，并结合当前 Filter 裁剪展示切片。
 func (s *JobsPanelState) PartitionJobs(jobs []bgjobs.JobSnapshot) (running, ended []bgjobs.JobSnapshot) {
+	filter := JobFilterAll
+	if s != nil {
+		filter = s.Filter
+	}
+	return PartitionJobsBy(jobs, filter)
+}
+
+// PartitionJobsBy 按启动时间降序将任务分为运行中与已结束两组，并按 filter 裁剪展示切片。
+func PartitionJobsBy(jobs []bgjobs.JobSnapshot, filter JobFilter) (running, ended []bgjobs.JobSnapshot) {
 	for _, job := range jobs {
 		if job.FinishedAt == nil {
 			running = append(running, job)
@@ -374,10 +421,7 @@ func (s *JobsPanelState) PartitionJobs(jobs []bgjobs.JobSnapshot) (running, ende
 	sort.SliceStable(ended, func(i, j int) bool {
 		return ended[i].StartedAt.After(ended[j].StartedAt)
 	})
-	if s == nil {
-		return running, ended
-	}
-	switch s.Filter {
+	switch filter {
 	case JobFilterRunning:
 		return running, nil
 	case JobFilterEnded:

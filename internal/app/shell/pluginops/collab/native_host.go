@@ -6,15 +6,19 @@ package collab
 import (
 	"cmp"
 	"context"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
+	corewf "plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	"plume/internal/infra/assets"
 	"plume/internal/infra/locales"
@@ -25,6 +29,9 @@ const (
 	nativePreviewMaxRunes = 120
 	nativeStoreLookup     = 250 * time.Millisecond
 )
+
+// ListRowFunc 是组合根注入的侧栏会话行绘制（与主对话会话列表同款），原样转给插件视图的 NativeHost.ListRow。
+type ListRowFunc = func(pluginsurface.ListRowSpec)
 
 // NativeHost 为视图 v 构造宿主通用能力；对话窗格随调用所在的视图构建体卸载回收。须在 UI 主线程的视图构建体内调用。
 func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
@@ -39,9 +46,14 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 	out.Avatar = h.avatar
 	out.Session = func(sessionID string) pluginsurface.SessionInfo { return sessionInfo(a, owner, sessionID) }
 	out.Live = func(sessionID string) pluginsurface.SessionLive { return sessionLive(a, owner, sessionID) }
+	out.ListRow = h.deps.ListRow
+	out.Trace = func(sessionID string) pluginsurface.SessionTrace { return sessionTrace(a, owner, sessionID) }
 	out.Permission = func() string {
 		_ = a.Signals.Signal(kit.DomainSettings).Get()
 		return string(a.Prefs.ResolvedPermissionMode())
+	}
+	out.FontSize = func() float32 {
+		return cmp.Or(a.SettingsSignals().FontSize.Get(), a.Prefs.FontSizeValue())
 	}
 	out.Models = func() []pluginsurface.ModelInfo {
 		_ = a.Signals.Signal(kit.DomainSettings).Get()
@@ -54,6 +66,26 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 		}
 		return ""
 	}
+	if open := a.Host.OpenFileDialog; open != nil {
+		out.PickFiles = func(done func(paths []string)) { pickFiles(a, open, done) }
+	}
+	out.Projects = func() []pluginsurface.ProjectInfo {
+		_ = a.Signals.Signal(kit.DomainSidebar).Get()
+		return projectInfos(a)
+	}
+	if open := a.Host.OpenFileDialog; open != nil {
+		out.PickFolder = func(done func(path string)) { pickFolder(a, open, done) }
+	}
+	if strip := h.deps.AttachmentStrip; strip != nil {
+		out.AttachmentStrip = func(spec pluginsurface.AttachmentStripSpec) { strip(spec.Key, spec.Paths, spec.OnRemove) }
+	}
+	if declare := h.deps.Panels.DeclarePageScope; declare != nil {
+		page := strings.TrimSpace(v.SurfaceID)
+		out.PanelScope = func(sc pluginsurface.PanelScope) { declare(page, panelScopeState(owner, sc)) }
+	}
+	if open := h.deps.Panels.OpenTab; open != nil && owner != "" {
+		out.OpenPanelTab = func(spec pluginsurface.PanelTabSpec) { openPluginPanelTab(open, owner, spec) }
+	}
 	render := h.newPickerRenderer(v)
 	out.ModelMenu = func(spec pluginsurface.ModelMenuSpec) {
 		render(pickerReq{
@@ -64,8 +96,47 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 	}
 	if h.transcript != nil {
 		out.Chat = h.chatRenderer(v, owner)
+		out.Requests = h.requestsRenderer(v, owner)
+	}
+	out.Markdown = h.markdownRenderer(owner)
+	out.TurnTools = func(key, sessionID string, from, to int64) {
+		sid := strings.TrimSpace(sessionID)
+		if !ownsLoaded(a, owner, sid) {
+			return
+		}
+		// 重启后成员会话还没载入时在后台载入历史，回复完的消息才找得到自己那一轮的工具调用。
+		if a.Views[sid] == nil && h.sessions != nil {
+			h.sessions.ShowSession(sid)
+		}
+		chattranscript.BuildSessionTurnTools(a, h.transcript, key, sid, from, to)
+	}
+	out.Attachments = func(key string, paths []string) {
+		chattranscript.BuildSentAttachments(a, h.transcript, key, "", absolutePaths(paths))
+	}
+	out.BackToBottom = func(spec pluginsurface.BackToBottomSpec) {
+		chattranscript.BuildBackToBottom(a, spec.Key, spec.Scroll, spec.Unread, spec.OnReturn)
 	}
 	return out
+}
+
+// ownsLoaded 报告会话是 owner 自己的、且摘要已在内存里（只读校验，不补载任何状态）。
+func ownsLoaded(a *state.App, owner, sessionID string) bool {
+	_, ok := ownedSummary(a, owner, sessionID)
+	return ok
+}
+
+// markdownRenderer 返回按主对话正文样式渲染插件正文的函数；只有 owner 自己的会话才按其工作区解析文件链接与图片。
+func (h *Host) markdownRenderer(owner string) func(pluginsurface.MarkdownSpec) {
+	a := h.app
+	return func(spec pluginsurface.MarkdownSpec) {
+		sid, cwd := strings.TrimSpace(spec.SessionID), ""
+		if _, ok := ownedSummary(a, owner, sid); ok {
+			cwd = a.SessionCWD(sid)
+		} else {
+			sid = ""
+		}
+		chattranscript.BuildSessionMarkdown(a, h.transcript, spec.Key, sid, cwd, spec.Text, spec.Stream, spec.Done, spec.Bubble)
+	}
 }
 
 // chatRenderer 返回只认 owner 自己会话的对话窗格渲染函数；同一视图里的可写窗格与只读窗格各占一个窗格 ID。
@@ -90,7 +161,8 @@ func (h *Host) chatRenderer(v pluginsurface.View, owner string) func(pluginsurfa
 			if spec.ReadOnly {
 				cp.Build(a, chattranscript.ChildPaneOptions{
 					PaneID: readOnlyPaneID, SessionID: sid, Popout: v.Popout, ReadOnly: true, ReadOnlyModelBadge: true,
-					EmptySlot: spec.EmptySlot, ClaimApprovals: true,
+					EmptySlot: spec.EmptySlot, ClaimApprovals: !spec.NoRequests, UserText: spec.UserText,
+					FilterReplyText: replyFilter(spec.ReplyText), WaitingText: spec.WaitingText,
 				})
 				return
 			}
@@ -99,9 +171,49 @@ func (h *Host) chatRenderer(v pluginsurface.View, owner string) func(pluginsurfa
 			}
 			cp.Build(a, chattranscript.ChildPaneOptions{
 				PaneID: paneID, SessionID: sid, Popout: v.Popout, Placeholder: spec.Placeholder,
-				EmptySlot: spec.EmptySlot, AboveComposerSlot: spec.AboveComposer, ClaimApprovals: true,
+				EmptySlot: spec.EmptySlot, AboveComposerSlot: spec.AboveComposer, ClaimApprovals: !spec.NoRequests,
 				ReadOnlyModelBadge: spec.Model != nil, ModelBadgeTip: spec.ModelTip, HidePermission: spec.HidePermission,
+				UserText: spec.UserText, FilterReplyText: replyFilter(spec.ReplyText), WaitingText: spec.WaitingText,
 			})
+		})
+	}
+}
+
+// replyFilter 把插件给的回复改写函数接到窗格上；改写成空串时照原文，免得整条回复被当成该隐藏的。
+func replyFilter(rewrite func(text string) string) func(int, bool, string) string {
+	if rewrite == nil {
+		return nil
+	}
+	return func(_ int, _ bool, text string) string {
+		if out := rewrite(text); strings.TrimSpace(out) != "" {
+			return out
+		}
+		return text
+	}
+}
+
+// requestsRenderer 返回只认 owner 自己会话的请求卡渲染函数：别的插件或主对话的会话即使列进来也不承接。
+func (h *Host) requestsRenderer(v pluginsurface.View, owner string) func(pluginsurface.RequestsSpec) {
+	a := h.app
+	surface := cmp.Or(strings.TrimSpace(v.SurfaceID), strings.TrimSpace(v.PaneID), strings.TrimSpace(v.WindowID))
+	return func(spec pluginsurface.RequestsSpec) {
+		if spec.SessionIDs == nil || owner == "" {
+			return
+		}
+		chattranscript.BuildSessionRequests(a, h.transcript, chattranscript.SessionRequestsSpec{
+			Key: owner + "-requests|" + surface + "|" + spec.Key,
+			SessionIDs: func() []string {
+				// 会话归属看侧栏域：会话新建、归档或删掉时重算。
+				_ = a.Signals.Signal(kit.DomainSidebar).Get()
+				var ids []string
+				for _, id := range spec.SessionIDs() {
+					if id = strings.TrimSpace(id); ownsLoaded(a, owner, id) {
+						ids = append(ids, id)
+					}
+				}
+				return ids
+			},
+			Source: spec.Source, Prefer: spec.Prefer, Focus: spec.Focus, Others: spec.Others,
 		})
 	}
 }
@@ -174,14 +286,9 @@ func modelInfos(models []state.ComposerModel) []pluginsurface.ModelInfo {
 	return out
 }
 
-// ownedSummary 返回内存里归 owner 所有的独立会话摘要。
+// ownedSummary 返回内存里归 owner 所有的独立会话摘要，规则与面板作用域共用 state.App.OwnedSession。
 func ownedSummary(a *state.App, owner, sessionID string) (session.Summary, bool) {
-	sum, ok := a.FindSession(sessionID)
-	if !ok || sum.Archived || strings.TrimSpace(sum.ParentSessionID) != "" ||
-		!strings.EqualFold(strings.TrimSpace(sum.Owner), owner) {
-		return session.Summary{}, false
-	}
-	return sum, true
+	return a.OwnedSession(owner, sessionID)
 }
 
 // sessionLive 读取会话此刻的回复：是否在跑、是否等审批、当前动作、最新正文（流式时读流）与这一轮的失败原因。
@@ -202,7 +309,9 @@ func sessionLive(a *state.App, owner, sessionID string) pluginsurface.SessionLiv
 		msgs = view.Messages
 	}
 	meta := state.DeriveChildSessionLiveMeta(sid, a.AgentRuntime.Approvals, msgs)
-	live.AwaitingApproval, live.Activity = meta.WaitingApproval, meta.CurrentActivity
+	// 当前动作照主对话工具行的说法写，不用工具的内部名字（read、todo_write 这类）。
+	live.AwaitingApproval = meta.WaitingApproval
+	live.Activity = cmp.Or(chattranscript.SessionToolActivity(a, sid), meta.CurrentActivity)
 	for i := len(msgs) - 1; i >= 0; i-- {
 		msg := msgs[i]
 		if msg == nil {
@@ -219,6 +328,59 @@ func sessionLive(a *state.App, owner, sessionID string) pluginsurface.SessionLiv
 		}
 	}
 	return live
+}
+
+// sessionTrace 读取会话此刻的执行轨迹：计划里的待办与进行中的那一步、正在调用的工具、上下文压缩。
+// 订阅对话信号与该会话的计划信号，在响应式上下文里调用会随执行推进重算；待办与主对话待办卡同一来源。
+func sessionTrace(a *state.App, owner, sessionID string) pluginsurface.SessionTrace {
+	sid := strings.TrimSpace(sessionID)
+	if a == nil || sid == "" || owner == "" {
+		return pluginsurface.SessionTrace{}
+	}
+	_ = a.Signals.Signal(kit.DomainChat).Get()
+	if _, ok := ownedSummary(a, owner, sid); !ok {
+		return pluginsurface.SessionTrace{}
+	}
+	var tr pluginsurface.SessionTrace
+	// 因为计划管理器可能还没建，先补建再订阅，否则拿到的是不会再变的临时信号。
+	a.AgentRuntime.Workflow.EnsureInit()
+	plans := a.AgentRuntime.Workflow.Plans
+	_ = plans.SessionSignal(sid).Get()
+	if plan := plans.ActivePlan(sid); plan != nil {
+		for _, st := range plan.Steps {
+			tr.Todos = append(tr.Todos, pluginsurface.TraceTodo{Title: strings.TrimSpace(st.Title), State: string(st.State)})
+			if tr.Step == "" && st.State == corewf.TodoInProgress {
+				tr.Step = cmp.Or(strings.TrimSpace(st.ActiveForm), strings.TrimSpace(st.Title))
+			}
+		}
+	}
+	view := a.Views[sid]
+	if view == nil {
+		return tr
+	}
+	// Compacting 由压缩阶段回调统一置位与清除，是唯一可信的「正在压缩」；完成的记录只取最近一次时间。
+	tr.Compacting = view.Compacting
+	for _, run := range view.CompactionRuns {
+		if run.Status == "done" {
+			tr.CompactedAt = max(tr.CompactedAt, run.At)
+		}
+	}
+	for i := len(view.Messages) - 1; i >= 0 && tr.Tool == ""; i-- {
+		msg := view.Messages[i]
+		if msg == nil {
+			continue
+		}
+		if msg.Mine {
+			break
+		}
+		for j := len(msg.ToolCalls) - 1; j >= 0; j-- {
+			if tc := msg.ToolCalls[j]; tc != nil && !tc.Done {
+				tr.Tool = tc.Name
+				break
+			}
+		}
+	}
+	return tr
 }
 
 // replyText 返回一条回复的正文；还在流式输出时读流信号，正文随之逐字更新。
@@ -317,4 +479,63 @@ func lastMessage(msgs []*state.ChatMessage) (string, bool) {
 		}
 	}
 	return "", failed
+}
+
+// pickFiles 在后台线程弹出与主对话相同标题的选择文件对话框，避免阻塞 UI；选好后回到 UI 主线程交给 done。
+func pickFiles(a *state.App, open func(mygo.OpenDialogOptions) ([]string, error), done func(paths []string)) {
+	go func() {
+		paths, err := open(mygo.OpenDialogOptions{Title: locales.AppAttachDialogTitle(), Multiple: true})
+		if err != nil || len(paths) == 0 || a.RT == nil {
+			return
+		}
+		a.RT.Dispatch(func() { done(paths) })
+	}()
+}
+
+// pickFolder 在后台线程弹出选择文件夹对话框，避免阻塞 UI；选好后回到 UI 主线程交给 done。
+func pickFolder(a *state.App, open func(mygo.OpenDialogOptions) ([]string, error), done func(path string)) {
+	go func() {
+		paths, err := open(mygo.OpenDialogOptions{Title: locales.CommonChooseFolder(), Directory: true})
+		if err != nil || len(paths) == 0 || a.RT == nil {
+			return
+		}
+		a.RT.Dispatch(func() { done(paths[0]) })
+	}()
+}
+
+// projectInfos 按会话列表的顺序列出项目的标识、名称与主目录。
+func projectInfos(a *state.App) []pluginsurface.ProjectInfo {
+	out := make([]pluginsurface.ProjectInfo, 0, len(a.Projects))
+	for _, p := range a.Projects {
+		out = append(out, pluginsurface.ProjectInfo{ID: p.ID, Name: p.Name, Path: p.Path})
+	}
+	return out
+}
+
+// absolutePaths 只留本机绝对路径：附件来自插件数据，相对路径没有可靠的解析基准。
+func absolutePaths(paths []string) []string {
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p = strings.TrimSpace(p); filepath.IsAbs(p) {
+			out = append(out, filepath.Clean(p))
+		}
+	}
+	return out
+}
+
+// openPluginPanelTab 在右侧面板打开插件 owner 的 panel 槽位标签并展开面板：同槽位同 Key 只开一个，再次打开即聚焦并更新标题。
+func openPluginPanelTab(open func(PanelOpenRequest) (statewf.PanelTabRef, bool), owner string, spec pluginsurface.PanelTabSpec) {
+	slot := strings.TrimSpace(spec.Slot)
+	if slot == "" {
+		return
+	}
+	kind := "ext:" + owner + ":" + slot
+	key := kind
+	if k := strings.TrimSpace(spec.Key); k != "" {
+		key = kind + ":" + k
+	}
+	open(PanelOpenRequest{
+		Kind: state.PanelTabKind(kind), Key: key, PluginID: owner, Title: strings.TrimSpace(spec.Title),
+		Multiple: true, OpenPanel: true,
+	})
 }

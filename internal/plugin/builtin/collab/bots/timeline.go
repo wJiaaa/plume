@@ -1,4 +1,4 @@
-// timeline.go 在 <拍档根目录>/groups/<群组 ID>.jsonl 里按行追加与读取群消息。
+// timeline.go 在 <拍档根目录>/groups/<群组 ID>.jsonl 里按行追加与读取群消息，并提供列出群消息的 RPC。
 // 每行一条 JSON；末行写到一半（崩溃或断电）时读取会跳过它，下一次追加从合法的最大序号继续。
 // 同目录下的安排日志（见 journal.go）沿用这里的按行读写。
 package bots
@@ -6,18 +6,27 @@ package bots
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 )
 
 const (
 	groupsDirName = "groups"
 	// AuthorUser 是用户在群里发的消息的作者标识。
 	AuthorUser = "user"
+	// AuthorSystem 是群里系统提示的作者标识，提示内容见 Notice。
+	AuthorSystem = "system"
+	// NoticeProjectAdded 表示 Project 这个目录刚被自动加进群的工作项目。
+	NoticeProjectAdded = "project_added"
+	// NoticeProjectSuggest 表示 ReplyTo 那条用户消息只提到了 Project 这个还不在群里的项目，正等用户确认要不要加进来。
+	NoticeProjectSuggest = "project_suggest"
 
 	// StatusStopped 表示回复被用户停止，正文是停止前已经写出的部分。
 	StatusStopped = "stopped"
@@ -31,12 +40,14 @@ const (
 
 var errGroupGone = errors.New("bots: group was deleted")
 
-// GroupMessage 是群里的一条消息：用户发的，或成员的回复。
+// GroupMessage 是群里的一条消息：用户发的、成员的回复，或系统提示。
 type GroupMessage struct {
 	Seq    int64  `json:"seq"`
 	Author string `json:"author"`
 	Text   string `json:"text"`
-	At     int64  `json:"at"`
+	// Attachments 是用户随消息附上的本机文件绝对路径，成员按路径用工具读取。
+	Attachments []string `json:"attachments,omitempty"`
+	At          int64    `json:"at"`
 	// Round 是这条消息所属那一轮的用户消息序号。
 	Round int64 `json:"round,omitempty"`
 	// ReplyTo 是这条回复针对的消息序号。
@@ -50,7 +61,20 @@ type GroupMessage struct {
 	Error  string `json:"error,omitempty"`
 	// Attempt 是写下这条回复的那次安排（见 journal.go），重启后据此认出哪些回复已经写回群里。
 	Attempt string `json:"attempt,omitempty"`
+	// Handoff 是成员这条回复结尾交的交接记录（见 team.go）：只进团队上下文，不在群里显示。
+	Handoff string `json:"handoff,omitempty"`
+	// Project 是这条回复在哪个工作项目里干的活（目录，空表示拍档自己的目录）；系统提示里是提到的项目。
+	Project string `json:"project,omitempty"`
+	// Notice 是系统提示的种类（见 Notice* 常量），只在 Author 为 AuthorSystem 时有，正文由界面按种类翻译。
+	Notice string `json:"notice,omitempty"`
+	// Worktree 非空时这条回复是拍档在自己的工作树里干的（别的拍档正占着项目目录），是那棵工作树的分支，由群主合回。
+	Worktree string `json:"worktree,omitempty"`
+	// Changed 是宿主记下的这一轮改动的文件（不是拍档自报的），团队上下文里的「改了」优先用它。
+	Changed []string `json:"changed,omitempty"`
 }
+
+// userOnly 判断消息是否只给用户看：等用户确认项目的提示不进拍档和群主的上下文。
+func (m GroupMessage) userOnly() bool { return m.Notice == NoticeProjectSuggest }
 
 func logRel(groupID string) string {
 	return groupsDirName + "/" + groupID + ".jsonl"
@@ -241,4 +265,29 @@ func previewOf(text string) string {
 		return string([]rune(line)[:maxPreviewRunes]) + "…"
 	}
 	return line
+}
+
+type messagesArgs struct {
+	ID    string `json:"id"`
+	After int64  `json:"after,omitempty"`
+}
+
+// rpcGroupMessages 返回序号大于 after 的群消息，最多最近 400 条。
+func (p *botsPlugin) rpcGroupMessages(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (map[string][]GroupMessage, error) {
+	var in messagesArgs
+	if err := decodeArgs(raw, &in); err != nil {
+		return nil, err
+	}
+	g, _, err := p.readGroup(ctx, host, strings.TrimSpace(in.ID))
+	if err != nil {
+		return nil, err
+	}
+	msgs, err := p.readLog(g.ID, in.After, maxListedMessage)
+	if err != nil {
+		return nil, err
+	}
+	if msgs == nil {
+		msgs = []GroupMessage{}
+	}
+	return map[string][]GroupMessage{"messages": msgs}, nil
 }

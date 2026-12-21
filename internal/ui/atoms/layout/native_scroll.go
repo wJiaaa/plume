@@ -26,6 +26,7 @@ type NativeScrollOptions struct {
 	DisableBounce bool // 禁用越界橡皮筋回弹（常用于内嵌小容器）
 	DisableWheel  bool // 禁用自定义鼠标滚轮策略（退回 MyGo 默认滚轮）
 	GuardNested   bool // 内嵌防穿透锁：不回弹、自身可滚时认领不让外层抢跑、单次滑到底不穿透外层
+	FollowEnd     bool // 启用 ui.ScrollView().FollowEnd()，在内容变高或容器变窄的同一帧布局内贴底跟随
 
 	// 独立 Overlay 滚动条样式与内缩。
 	HideScrollbar  bool           // 隐藏独立 Overlay 滚动条
@@ -234,6 +235,9 @@ func NativeScroll(key string, st *ui.ScrollState, opts NativeScrollOptions, chil
 	}
 	wrap.Children(func() {
 		sc := ui.ScrollView().Key(key).TrackScroll(st).Scrollbars(false).Style(nativeInnerStyle(opts)...)
+		if opts.FollowEnd {
+			sc.FollowEnd()
+		}
 		if opts.Label != "" {
 			sc.Label(opts.Label)
 		}

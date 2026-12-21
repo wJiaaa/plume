@@ -2,7 +2,10 @@ package collab
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -50,6 +53,33 @@ func TestNativeHostOnlyServesTheViewsOwnSessions(t *testing.T) {
 	}
 }
 
+// TestNativeHostLiveActivityUsesToolWording 确认「回复中」旁边的当前动作照主对话工具行的说法写：读文件写成读哪个文件，
+// 命令带说明时直接说说明，不露出 read 这类内部工具名。
+func TestNativeHostLiveActivityUsesToolWording(t *testing.T) {
+	a, _, _ := newCollabTestState(t, newCollabTestStore(t))
+	a.Sessions = []session.Summary{{ID: "own", Owner: "plume.bots"}}
+	call := func(name, input string) *state.ToolCallEntry {
+		return &state.ToolCallEntry{Id: "t-" + name, Name: name, Status: "running", Input: json.RawMessage(input)}
+	}
+	reading := &state.ChatMessage{Id: 2, ToolCalls: []*state.ToolCallEntry{call("read", `{"path":"/work/main.go"}`)}}
+	a.Views["own"] = &state.SessionView{Id: "own", Messages: []*state.ChatMessage{{Id: 1, Mine: true, Text: "看看", Done: true}, reading}}
+	h := New(Deps{App: a})
+	t.Cleanup(h.Close)
+	kit := h.NativeHost(pluginsurface.View{PluginID: "plume.bots"})
+
+	if got := kit.Live("own").Activity; got == "read" || !strings.Contains(got, "main.go") {
+		t.Fatalf("读文件时当前动作应写读哪个文件，不露出工具名：%q", got)
+	}
+	reading.ToolCalls = []*state.ToolCallEntry{call("bash", `{"command":"go test ./...","description":"跑一遍测试"}`)}
+	if got := kit.Live("own").Activity; got != "跑一遍测试" {
+		t.Fatalf("命令带说明时当前动作就是说明：%q", got)
+	}
+	reading.ToolCalls[0].Done = true
+	if got := kit.Live("own").Activity; got != "" {
+		t.Fatalf("没有进行中的工具调用时不应有当前动作：%q", got)
+	}
+}
+
 // TestPinSessionModelWritesOnlyTheSession 确认把会话固定在某个模型上只改会话自己的选择，不动全局默认模型。
 func TestPinSessionModelWritesOnlyTheSession(t *testing.T) {
 	store := newCollabTestStore(t)
@@ -78,5 +108,56 @@ func TestPinSessionModelWritesOnlyTheSession(t *testing.T) {
 	settle()
 	if sum, _ := a.FindSession(own.ID); sum.Model != "anthropic/opus" {
 		t.Fatalf("模型已不存在时不应改会话：%q", sum.Model)
+	}
+}
+
+// TestNativeHostRendersMarkdownAndTurnTools 确认宿主按主对话的 Markdown 渲染插件正文，并且只为插件自己的会话列出
+// 一轮的工具卡片：不给时间窗时是最后一轮，给了就是开始时间落在窗内的那一轮，窗内没有用户消息时什么都不列。
+func TestNativeHostRendersMarkdownAndTurnTools(t *testing.T) {
+	a, _, _ := newCollabTestState(t, newCollabTestStore(t))
+	a.Sessions = []session.Summary{{ID: "own", Owner: "plume.bots"}, {ID: "other", Owner: "plume.ssh"}}
+	turn := func(sid string) *state.SessionView {
+		bash := func(id, cmd string) *state.ToolCallEntry {
+			return &state.ToolCallEntry{Id: id, Name: "Bash", Status: "done", Done: true, Input: json.RawMessage(`{"command":"` + cmd + `"}`)}
+		}
+		return &state.SessionView{Id: sid, Messages: []*state.ChatMessage{
+			{Id: 1, Mine: true, Text: "上一轮", Done: true, CreatedAt: time.UnixMilli(1000)},
+			{Id: 2, Done: true, ToolCalls: []*state.ToolCallEntry{bash("t1", "echo old-turn")}},
+			{Id: 3, Mine: true, Text: "这一轮", Done: true, CreatedAt: time.UnixMilli(5000)},
+			{Id: 4, Done: true, ToolCalls: []*state.ToolCallEntry{bash("t2", "echo this-turn")}},
+		}}
+	}
+	a.Views["own"], a.Views["other"] = turn("own"), turn("other")
+	h := New(Deps{App: a})
+	t.Cleanup(h.Close)
+	kit := h.NativeHost(pluginsurface.View{PluginID: "plume.bots"})
+	render := func(build func()) []string {
+		tt := ui.NewTester(build, 800, 600)
+		defer tt.Close()
+		for range 3 {
+			tt.Frame()
+		}
+		return tt.Texts()
+	}
+
+	md := strings.Join(render(func() {
+		kit.Markdown(pluginsurface.MarkdownSpec{Key: "md", SessionID: "own", Text: "**加粗正文**"})
+	}), "|")
+	if !strings.Contains(md, "加粗正文") || strings.Contains(md, "**") {
+		t.Fatalf("正文应按 Markdown 渲染：%q", md)
+	}
+	own := strings.Join(render(func() { kit.TurnTools("own-tools", "own", 0, 0) }), "|")
+	if !strings.Contains(own, "this-turn") || strings.Contains(own, "old-turn") {
+		t.Fatalf("不给时间窗时应只列出最后一轮的工具卡片：%q", own)
+	}
+	old := strings.Join(render(func() { kit.TurnTools("old-tools", "own", 900, 4000) }), "|")
+	if !strings.Contains(old, "old-turn") || strings.Contains(old, "this-turn") {
+		t.Fatalf("按上一轮的起止时间应只列出上一轮的工具卡片：%q", old)
+	}
+	if gap := render(func() { kit.TurnTools("gap-tools", "own", 2000, 4000) }); len(gap) != 0 {
+		t.Fatalf("窗内没有用户消息时不应拿别的轮次充数：%q", gap)
+	}
+	if other := render(func() { kit.TurnTools("other-tools", "other", 0, 0) }); len(other) != 0 {
+		t.Fatalf("别的插件的会话不应列出工具卡片：%q", other)
 	}
 }

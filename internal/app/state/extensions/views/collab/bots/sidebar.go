@@ -24,6 +24,12 @@ type sidebarCtrl struct {
 	disposed bool
 	searchEl ui.Element
 	menu     *ui.Signal[rowMenu]
+	// renaming 是改名框的目标（拍档或群组 ID），空表示关闭；renameDraft 是框里的名字。
+	renaming, renameDraft *ui.Signal[string]
+	// botIDs、groupIDs 是左栏此刻按顺序显示的拍档与没归档的群组，拖拽排序时取同一段的顺序。
+	botIDs, groupIDs func() []string
+	// archivedOpen 表示「已归档」的群组展开着。
+	archivedOpen *ui.Signal[bool]
 }
 
 // BuildSidebar 渲染「拍档」左栏。须在 MyGo UI 主线程调用；与 BuildPage 经同窗口共享工作区实时同步。
@@ -32,7 +38,10 @@ func BuildSidebar(v pluginsurface.View, host pluginsurface.NativeHost) {
 	deps := hostKit{host}
 	r := theme.Reader()
 	ws, release := acquireWorkspace(v, deps)
-	ctrl := &sidebarCtrl{ws: ws, deps: deps, menu: ui.NewSignal(rowMenu{})}
+	ctrl := &sidebarCtrl{
+		ws: ws, deps: deps, menu: ui.NewSignal(rowMenu{}), renaming: ui.NewSignal(""), renameDraft: ui.NewSignal(""),
+		archivedOpen: ui.NewSignal(false),
+	}
 	ui.OnCleanup(func() {
 		ctrl.disposed = true
 		release()
@@ -56,6 +65,7 @@ func BuildSidebar(v pluginsurface.View, host pluginsurface.NativeHost) {
 		_ = ws.listRev.Get()
 		return sortedBotIDs(ws.bots, deps.meta, ws.query.Get())
 	}, slices.Equal)
+	ctrl.botIDs = idsMemo.Get
 	scroll := ui.NewScrollState()
 
 	ui.Column().Key("bots-sidebar-root").Style(
@@ -101,6 +111,7 @@ func BuildSidebar(v pluginsurface.View, host pluginsurface.NativeHost) {
 		})
 	})
 	ctrl.buildRowMenu()
+	ctrl.buildRenameDialog()
 }
 
 func (ctrl *sidebarCtrl) buildNewCapsule() {

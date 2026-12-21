@@ -400,6 +400,9 @@ func (p *browserPlugin) recordShortCircuit(sessionID, reason string) {
 func (p *browserPlugin) isTargetApproved(sessionID string, target classifiedTarget) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if target.kind == targetHTTP && p.scopeApprovedLocked(sessionID, target.origin) {
+		return true
+	}
 	st, ok := p.sessions[normalizeSessionKey(sessionID)]
 	if !ok {
 		return false
@@ -415,6 +418,7 @@ func (p *browserPlugin) markTargetApproved(sessionID string, target classifiedTa
 	st := p.getOrCreateSessionLocked(sessionID)
 	if target.kind == targetHTTP {
 		st.approvedOrigins[target.origin] = true
+		p.shareApprovalLocked(sessionID, target.origin)
 	} else {
 		st.approvedFiles[target.normalizedURL] = true
 	}

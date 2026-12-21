@@ -37,7 +37,7 @@ type shellLayoutSnap struct {
 	topInsetH, headerStart, headerEnd, navStartX, collapsedPad      float32
 	bar                                                             ui.TitleBar
 	narrowDrawer, inlineSidebarOpen, panelOpen, wantPanelMax        bool
-	inExtensions, inStandalonePage                                  bool
+	inExtensions, inStandalonePage, railPanel                       bool
 	railPageID, sessionID                                           string
 }
 
@@ -165,13 +165,15 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 			winW: winW, winH: winH, bar: bar, narrowDrawer: narrowDrawer, inlineSidebarOpen: inlineOpen,
 			sidebarW: sidebarW, maxSidebarW: maxSidebarW, panelW: panelW, minPanelW: minPanelW, maxPanelW: maxPanelW,
 			panelOpen: a.panelCtrl.IsPanelOpen(), wantPanelMax: a.panelCtrl.IsPanelOpen() && a.panelCtrl.IsMaximized(),
-			inExtensions: inExtensions, railPageID: railPageID, sessionID: a.CurrentID, inStandalonePage: inExtensions || railPageID != "",
+			inExtensions: inExtensions, railPageID: railPageID, sessionID: a.PanelSessionID(), inStandalonePage: inExtensions || railPageID != "",
+			railPanel:        !inExtensions && a.railPanelFor(railPageID) != "",
 			panelToggleRight: max(kit.CardInset+8, bar.Right+8), panelTogglePad: max(kit.PanelToggleRoom, bar.Right+8+28+6-kit.CardInset),
 			topInsetH: max(bar.Height, topBase), headerStart: max(bar.Left, float32(12)), headerEnd: bar.Right,
 			navStartX: navStartX, collapsedPad: max(float32(10), navStartX+sidebarrail.TopToolbarWidth+10),
 		}
 	})
 
+	a.watchRailPanelScope(layoutMemo)
 	var prevStandalone, prevNarrow bool
 	ui.Watch(func() [3]float32 {
 		ls := layoutMemo.Get()
@@ -407,7 +409,7 @@ func (a *app) buildShellBody(palRes ui.Reader[theme.Palette], vs *shellViewState
 		})
 		ui.Show(func() bool {
 			ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
-			return !ls.inStandalonePage && !g.slide.SingleStacked &&
+			return (!ls.inStandalonePage || ls.railPanel) && !g.slide.SingleStacked &&
 				a.panelCtrl.IsPanelOpen() && !a.panelCtrl.IsMaximized() &&
 				g.slide.PanelProgress >= 0.99 && g.slide.MaxProgress <= 0.01 &&
 				ls.panelW >= 1 && ls.maxPanelW > ls.minPanelW
@@ -433,7 +435,7 @@ func (a *app) buildShellBody(palRes ui.Reader[theme.Palette], vs *shellViewState
 	}
 	framePad := s.Padding(func() s.Edges { return s.Pad(0, kit.CardInset, kit.CardInset, vs.geomMemo.Get().leftInset) })
 	buildPanelToggle := func() {
-		ui.Show(func() bool { return !vs.layoutMemo.Get().inStandalonePage }, func() {
+		ui.Show(func() bool { return !vs.layoutMemo.Get().inStandalonePage || vs.layoutMemo.Get().railPanel }, func() {
 			ui.DynamicOn(func() [2]float32 {
 				ls := vs.layoutMemo.Get()
 				if vs.hasHeaderBar {
@@ -575,15 +577,7 @@ func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState
 				case "ext":
 					turnhost.BuildExtensionsHubPage(&a.App, &a.turnHost)
 				case "rail":
-					m := locales.In(ui.Untrack(ui.Current().Locale))
-					if a.extUI != nil && a.extUI.HasRailPage(pk.railID) {
-						// 因为内置原生页经 mountNativeView.box.Size() 响应式更新宽高、外置 HTML 页经 Fill/Grow 弹性铺满，
-						// 所以不再按 frameInnerW/stageH 重建子树，防止拖窗或开关侧栏时反复重建页面。
-						ui.Box().Key("plugin-rail-page-"+pk.railID).Style(
-							s.Grow(1), s.MinWidth(0), s.Height(s.Fill),
-							s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })),
-						).Children(func() { a.extUI.BuildRailPage(m, pk.railID, 0, 0) })
-					}
+					a.buildRailPage(palRes, vs, pk.railID)
 				default:
 					a.buildStageBodySlot(palRes, vs.stageW, vs.stageFrozen, vs.stageVeilProgress, func() {
 						panelframe.BuildMainStageLayout(&a.App, &a.panels.frame, panelframe.MainStageLayout{

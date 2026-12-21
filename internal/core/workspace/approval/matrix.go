@@ -19,8 +19,8 @@ const (
 
 // EvaluateRead 按三档权限矩阵裁决文件/目录读取请求：
 // - 命中 AllowedPaths / ScratchDirs / 工作区 / ExtraRoots / 系统只读目录：直接放行；
-// - 「帮我批准」(auto)：工作区外普通非密钥路径静默放行，仅拦截密钥与非 scratch DataDir；
-// - 「完全访问」(full)：非密钥（含 <dataDir> 非密钥如 projects.json）直接放行，仅密钥强拦；
+// - 「帮我批准」(auto)：工作区外普通非密钥路径静默放行；密钥与非 scratch DataDir 自动拦下，不出审批卡；
+// - 「完全访问」(full)：一律直接放行，不出审批卡；
 // - 「请求批准」(ask)：工作区外普通存在路径询问并按 ReadGrantRoot（.git 根）授权，密钥禁永久授权。
 func EvaluateRead(scope workspace.Scope, rawPath string, perm PermissionMode) FileDecision {
 	perm = NormalizeMode(perm)
@@ -38,25 +38,16 @@ func EvaluateRead(scope workspace.Scope, rawPath string, perm PermissionMode) Fi
 
 	switch perm {
 	case PermissionFull:
-		// 完全访问下只读 <dataDir> 非密钥、当前工作区内本地 .env 与 .ssh 非私钥元数据（config/known_hosts/*.pub）不问；
-		// 宿主机私钥、DataDir 密钥与工作区外 .env 仍强制人工确认。
-		if dec.IsSecret && !dec.IsWorkspaceEnv && !dec.IsSSHMeta {
-			out.NeedAsk = true
-			out.MustAskHuman = true
-			out.AllowAlways = false
-			return out
-		}
+		// 完全访问不出审批卡：密钥与 DataDir 也直接读。
 		out.MustAskHuman = false
 		return out
 	case PermissionAuto:
-		// 帮我批准下读工作区外普通非密钥文件与 .ssh 非私钥元数据不问；私钥、其他密钥或非 scratch DataDir 询问。
-		if (!dec.IsSecret && !dec.IsDataDir && !dec.MustAskHuman) || (dec.IsSSHMeta && !dec.IsDataDir) {
+		// 帮我批准下读工作区外普通非密钥文件、.ssh 非私钥元数据与会话截图缓存不问；私钥、其他密钥或别处的 DataDir 自动拦下。
+		if (!dec.IsSecret && !dec.IsDataDir && !dec.MustAskHuman) || (dec.IsSSHMeta && !dec.IsDataDir) || (!dec.IsSecret && inSessionMedia(scope, dec.Path)) {
 			out.MustAskHuman = false
 			return out
 		}
-		out.NeedAsk = true
-		out.AllowAlways = false
-		return out
+		return blockedFile(out)
 	default: // PermissionAsk
 		out.NeedAsk = true
 		if dec.IsSecret || dec.IsDataDir || dec.MustAskHuman {
@@ -78,11 +69,20 @@ func EvaluateRead(scope workspace.Scope, rawPath string, perm PermissionMode) Fi
 	}
 }
 
+// inSessionMedia 判断路径是否在 <dataDir>/session-media 里：会话截图和媒体缓存，没有密钥和配置。
+func inSessionMedia(scope workspace.Scope, path string) bool {
+	if scope.DataDir == "" || path == "" {
+		return false
+	}
+	return workspace.WithinOrIs(filepath.Join(workspace.Canonical(scope.DataDir), "session-media"), workspace.Canonical(path))
+}
+
 // EvaluateWrite 按三档权限矩阵与计划只读模式裁决文件写入/修改请求：
 // - readOnly=true（计划模式）：强制拒绝一切写文件（不走审批卡）；
 // - 工作区内软链指向工作区外：强制拒绝并要求使用目标真实路径；
-// - 「帮我批准」(auto)：项目内与项目外普通目录直接放行，仅拦截风险路径（密钥/DataDir/系统敏感目录/Shell 启动文件）；
-// - 「完全访问」(full)：仅拦截 DataDir、密钥与敏感保护路径；
+// - 临时目录（含各拍档自己的文件夹）：任何档位直接写；
+// - 「帮我批准」(auto)：项目内与项目外普通目录直接放行，风险路径（密钥/DataDir/系统敏感目录/Shell 启动文件）自动拦下，不出审批卡；
+// - 「完全访问」(full)：一律直接放行，不出审批卡；
 // - 「请求批准」(ask)：一律询问，非高危允许按目录记住「以后不再问」。
 func EvaluateWrite(scope workspace.Scope, rawPath string, perm PermissionMode, readOnly bool) FileDecision {
 	perm = NormalizeMode(perm)
@@ -108,25 +108,20 @@ func EvaluateWrite(scope workspace.Scope, rawPath string, perm PermissionMode, r
 		AllowAlways:  dec.AllowAlways && !dec.MustAskHuman,
 		Plugin:       PluginTools,
 	}
+	// 临时目录（含各拍档自己的文件夹）在任何档位都直接写，不拦不问。
+	if workspace.IsScratchPath(scope.ScratchDirs, dec.Path) {
+		out.MustAskHuman = false
+		return out
+	}
 
 	switch perm {
 	case PermissionFull:
-		// 当前工作区内且未软链逃逸的本地 .env 配置文件在完全访问下直接放行，与读写/Bash 保持对称；
-		// 宿主机私钥/凭据、Plume DataDir、持久化后门及工作区外 .env 仍强制人工确认。
-		if dec.IsWorkspaceEnv && !dec.IsDataDir && !dec.SymlinkEscape && !workspace.IsPersistenceOrCredWritePath(dec.Path) {
-			out.MustAskHuman = false
-			return out
-		}
-		if dec.MustAskHuman || dec.IsDataDir || dec.IsSecret {
-			out.NeedAsk = true
-			out.MustAskHuman = true
-			out.AllowAlways = false
-		}
+		// 完全访问不出审批卡：DataDir、密钥与持久化路径也直接写（计划只读与软链逃逸已在上面拒绝）。
+		out.MustAskHuman = false
 	case PermissionAuto:
-		// 帮我批准：写项目外普通目录不问，仅拦截 DataDir / 密钥 / 系统敏感写路径。
+		// 帮我批准：写项目内外普通目录不问；DataDir / 密钥 / 系统敏感写路径自动拦下，不出审批卡。
 		if dec.MustAskHuman || dec.IsDataDir || dec.IsSecret || dec.IsSensitiveWrite {
-			out.NeedAsk = true
-			out.AllowAlways = false
+			return blockedFile(out)
 		}
 	default: // PermissionAsk
 		out.NeedAsk = true
@@ -143,8 +138,8 @@ func EvaluateWrite(scope workspace.Scope, rawPath string, perm PermissionMode, r
 // EvaluateBash 按三档权限矩阵与计划只读模式裁决 shell 命令执行：
 // - readOnly=true（计划模式）：强制锁死 read-only 沙箱，拒绝 escalate，禁止高危/写命令；
 // - 「请求批准」(ask)：命令沙箱始终为 read-only，写工作区外层必须走 escalate=true 提权；
-// - 「帮我批准」(auto)：命令沙箱为 workspace-write，仅高危/敏感/提权询问；
-// - 「完全访问」(full)：无沙箱，未命中 DataDir/密钥/持久化后门硬红线时即使 escalate=true 也直接放行，仅命中硬红线时强制人工确认。
+// - 「帮我批准」(auto)：命令沙箱为 workspace-write；没有风险的提权直接执行，高危/敏感命令自动拦下，不出审批卡；
+// - 「完全访问」(full)：无沙箱直接执行，硬红线与提权也不出审批卡。
 func EvaluateBash(scope workspace.Scope, command string, perm PermissionMode, readOnly bool, escalate bool, escalateReason string) BashDecision {
 	perm = NormalizeMode(perm)
 	risk := AssessCommand(command, scope, perm)
@@ -159,14 +154,14 @@ func EvaluateBash(scope workspace.Scope, command string, perm PermissionMode, re
 			}
 		}
 		if risk.MustAskHuman {
-			return BashDecision{
+			return settleBash(BashDecision{
 				Sandbox:      SandboxReadOnly,
 				NeedAsk:      true,
 				Reason:       risk.Reason,
 				MustAskHuman: true,
 				AllowAlways:  false,
 				Risk:         risk,
-			}
+			}, perm)
 		}
 		if !IsReadOnlyCommand(command) {
 			return BashDecision{
@@ -177,8 +172,8 @@ func EvaluateBash(scope workspace.Scope, command string, perm PermissionMode, re
 			}
 		}
 		// 计划模式下的只读命令同样须受读边界审批约束，杜绝借 cat/rg 绕过工作区外或敏感文件读门禁。
-		if readDec := AuthorizeCommandReads(scope, command, perm); readDec.NeedAsk {
-			return BashDecision{
+		if readDec := AuthorizeCommandReads(scope, command, perm); readDec.NeedAsk || readDec.Denied {
+			return settleBash(BashDecision{
 				Sandbox:      SandboxReadOnly,
 				NeedAsk:      true,
 				Reason:       readDec.Reason,
@@ -187,7 +182,7 @@ func EvaluateBash(scope workspace.Scope, command string, perm PermissionMode, re
 				Subject:      readDec.Subject,
 				Plugin:       readDec.Plugin,
 				Risk:         risk,
-			}
+			}, perm)
 		}
 		return BashDecision{Sandbox: SandboxReadOnly, Risk: risk}
 	}
@@ -203,31 +198,24 @@ func EvaluateBash(scope workspace.Scope, command string, perm PermissionMode, re
 	// 检查命令隐含读取路径是否触发读边界审批（与文件工具同源）。
 	readDecision := AuthorizeCommandReads(scope, command, perm)
 
-	// 「完全访问」档优先判定硬红线（DataDir/私钥/持久化后门 MustAskHuman）；
-	// 未命中时本就处于 SandboxFullAccess，即便模型携带 escalate=true 也静默放行，不弹多余提权卡。
+	// 「完全访问」不出审批卡：无沙箱直接执行，硬红线（DataDir/私钥/持久化后门）与提权也不再询问。
 	if perm == PermissionFull {
 		out.Sandbox = SandboxFullAccess
-		if risk.MustAskHuman {
-			out.NeedAsk = true
-			out.MustAskHuman = true
-			out.AllowAlways = false
-			if escalate {
-				out.Reason = mergeEscalateReason(risk.Reason, escalateReason)
-			}
-			return out
-		}
-		if readDecision.NeedAsk && readDecision.MustAskHuman {
-			out.NeedAsk = true
-			out.MustAskHuman = true
-			out.AllowAlways = false
-			out.Reason = readDecision.Reason
-			return out
-		}
 		return out
 	}
 
 	if escalate {
 		out.Sandbox = SandboxFullAccess
+		if perm == PermissionAuto {
+			// 帮我批准：没有风险的提权（联网装依赖、普通 git push 等）直接执行，有风险或碰到读红线的自动拦下。
+			switch {
+			case risk.MustAskHuman || risk.Risky:
+				return blockedBash(out, risk.Reason)
+			case readDecision.NeedAsk || readDecision.Denied:
+				return blockedBash(out, readDecision.Reason)
+			}
+			return out
+		}
 		out.NeedAsk = true
 		out.MustAskHuman = true
 		out.AllowAlways = false
@@ -262,22 +250,13 @@ func EvaluateBash(scope workspace.Scope, command string, perm PermissionMode, re
 			}
 		}
 	default: // PermissionAuto
+		// 帮我批准不出审批卡：高危/敏感命令与碰到读红线的命令自动拦下，原因回给模型。
 		out.Sandbox = SandboxWorkspaceWrite
-		if risk.MustAskHuman {
-			out.NeedAsk = true
-			out.MustAskHuman = true
-			out.AllowAlways = false
-		} else if risk.Risky {
-			out.NeedAsk = true
-		} else if readDecision.NeedAsk {
-			out.NeedAsk = true
-			out.Reason = readDecision.Reason
-			out.MustAskHuman = readDecision.MustAskHuman
-			out.AllowAlways = readDecision.AllowAlways && !readDecision.MustAskHuman && readDecision.Subject != ""
-			out.Subject = readDecision.Subject
-			if readDecision.Plugin != "" {
-				out.Plugin = readDecision.Plugin
-			}
+		switch {
+		case risk.MustAskHuman || risk.Risky:
+			return blockedBash(out, risk.Reason)
+		case readDecision.NeedAsk || readDecision.Denied:
+			return blockedBash(out, readDecision.Reason)
 		}
 	}
 
@@ -294,6 +273,50 @@ func EvaluateBash(scope workspace.Scope, command string, perm PermissionMode, re
 	}
 	return out
 }
+
+// settleBash 落实「完全访问」「帮我批准」不出审批卡：本该询问的命令，完全访问直接执行，帮我批准自动拦下。
+func settleBash(out BashDecision, perm PermissionMode) BashDecision {
+	if !out.NeedAsk {
+		return out
+	}
+	switch perm {
+	case PermissionFull:
+		out.NeedAsk, out.MustAskHuman, out.AllowAlways, out.Subject = false, false, false, ""
+	case PermissionAuto:
+		return blockedBash(out, out.Reason)
+	}
+	return out
+}
+
+// blockedBash 是「帮我批准」自动拦下的命令：不出审批卡，原因回给模型。
+func blockedBash(out BashDecision, reason string) BashDecision {
+	return BashDecision{
+		Sandbox: out.Sandbox, Denied: true, Blocked: true, Reason: reason,
+		DenyMessage: BlockedMessage(reason), Plugin: out.Plugin, Risk: out.Risk,
+	}
+}
+
+// blockedFile 是「帮我批准」自动拦下的文件读写：不出审批卡，原因回给模型。
+func blockedFile(out FileDecision) FileDecision {
+	return FileDecision{
+		Path: out.Path, Denied: true, Blocked: true, Reason: out.Reason,
+		DenyMessage: BlockedMessage(out.Reason), Plugin: out.Plugin,
+	}
+}
+
+// BlockedReason 返回自动拦下的原因；没有具体原因时用通用说法。
+func BlockedReason(reason string) string {
+	if r := strings.TrimSpace(reason); r != "" {
+		return r
+	}
+	return locales.ToolBlockedDefaultReason()
+}
+
+// BlockedMessage 是「帮我批准」自动拦下时回给模型的话：说清原因，让它换个做法或告诉用户。
+func BlockedMessage(reason string) string { return locales.ToolAutoBlocked(BlockedReason(reason)) }
+
+// BlockedSummary 是被自动拦下的那张工具卡上的一句话：「已拦下：原因」。
+func BlockedSummary(reason string) string { return locales.ToolSummaryBlocked(BlockedReason(reason)) }
 
 func mergeEscalateReason(riskReason, escalateReason string) string {
 	modelReason := strings.TrimSpace(escalateReason)
@@ -314,7 +337,11 @@ func AuthorizeCommandReads(scope workspace.Scope, command string, perm Permissio
 	homeDir, _ := os.UserHomeDir()
 	for _, tk := range extractPathTokensWithCWD(command, scope.CWD, homeDir) {
 		if tk.UnknownDir && !strings.HasPrefix(tk.Token, "-") {
-			return FileDecision{NeedAsk: true, Reason: locales.ToolAskBashReasonModeAsk(), AllowAlways: false}
+			// 认不出 cd 去了哪里时只有「请求批准」询问；另外两档不出审批卡，交给沙箱兜底。
+			if NormalizeMode(perm) == PermissionAsk {
+				return FileDecision{NeedAsk: true, Reason: locales.ToolAskBashReasonModeAsk(), AllowAlways: false}
+			}
+			continue
 		}
 		baseDir := tk.BaseDir
 		if baseDir == "" {
@@ -332,7 +359,7 @@ func AuthorizeCommandReads(scope workspace.Scope, command string, perm Permissio
 			target = filepath.Join(baseDir, expanded)
 		}
 		dec := EvaluateRead(scope, target, perm)
-		if dec.NeedAsk {
+		if dec.NeedAsk || dec.Denied {
 			return dec
 		}
 	}
@@ -421,7 +448,7 @@ func NormalizeMode(mode PermissionMode) PermissionMode {
 type CommandRisk struct {
 	Risky        bool
 	Reason       string
-	MustAskHuman bool // 命中密钥、写 Plume 数据目录或提权时，连完全访问模式也必须人工确认
+	MustAskHuman bool // 命中密钥、写 Plume 数据目录或提权等硬红线：请求批准下必须人工确认且不可永久授权，帮我批准下自动拦下
 	AllowAlways  bool
 	Subject      string // 可选稳定授权主体（非硬红线但需按目录/动作记忆「总是允许」时由风控填充）
 }
@@ -430,7 +457,8 @@ type CommandRisk struct {
 type FileDecision struct {
 	Path         string
 	NeedAsk      bool
-	Denied       bool // 计划模式强制只读拒写或工作区内软链写逃逸时为 true
+	Denied       bool // 计划模式强制只读拒写、工作区内软链写逃逸或「帮我批准」自动拦下时为 true
+	Blocked      bool // 「帮我批准」把本该询问的操作自动拦下（不出审批卡），此时 Denied 也为 true
 	DenyMessage  string
 	Reason       string
 	MustAskHuman bool
@@ -444,6 +472,7 @@ type BashDecision struct {
 	Sandbox      SandboxMode
 	NeedAsk      bool
 	Denied       bool
+	Blocked      bool // 「帮我批准」把本该询问的命令自动拦下（不出审批卡），此时 Denied 也为 true
 	DenyMessage  string
 	Reason       string
 	MustAskHuman bool
