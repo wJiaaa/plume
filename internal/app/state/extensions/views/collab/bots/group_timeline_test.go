@@ -454,7 +454,7 @@ func TestGroupTimelineConsecutiveRepliesMerge(t *testing.T) {
 }
 
 // TestGroupTimelineActionRows 验收群聊操作行：拍档回复下方靠左只留「复制」，
-// 按无障碍名字找不到「查看过程」「回复」；最新一条常显、旧的悬停淡入（减少动效首帧切换），用户纯附件消息也有时间和复制且无分叉/编辑/撤回。
+// 按无障碍名字找不到「查看过程」「回复」；最新一段与旧段一样悬停/聚焦淡入（位置始终占位，减少动效首帧切换），用户纯附件消息也有时间和复制且无分叉/编辑/撤回。
 func TestGroupTimelineActionRows(t *testing.T) {
 	const (
 		gid  = "g000000000001"
@@ -520,7 +520,7 @@ func TestGroupTimelineActionRows(t *testing.T) {
 			t.Fatalf("群聊不应包含无障碍按钮 %q", forbidden)
 		}
 	}
-	// 2. 拍档操作行只有「复制」，尺寸 30×30；最新一条常显在正文下方（排除输入框的附件/发送按钮）。
+	// 2. 拍档操作行只有「复制」，尺寸 30×30；最新一段同样占位在正文下方，未悬停时隐藏，悬停时淡入可见且不推动下方输入框（排除输入框的附件/发送按钮）。
 	latestMd, ok := e.tt.Find("md:LATEST-REPLY")
 	if !ok {
 		t.Fatal("missing LATEST-REPLY")
@@ -550,17 +550,6 @@ func TestGroupTimelineActionRows(t *testing.T) {
 		t.Fatalf("操作行应相对正文左移 8px：copy.X=%.1f md.X=%.1f", cRect.X, latestMd.X)
 	}
 
-	// 3. 旧回复默认不可见，悬停时透明度单调淡入，下方正文 Y 恒定。
-	oldMd, _ := e.tt.Find("md:OLD-REPLY")
-	var oldCopy ui.Rect
-	for _, info := range e.tt.AccessAll() {
-		if info.Role == ui.RoleButton && info.Name == m.CommonCopy() && info.Bounds.Y > oldMd.Y && info.Bounds.Y < latestMd.Y {
-			oldCopy = info.Bounds
-		}
-	}
-	if oldCopy.W == 0 {
-		t.Fatal("找不到旧回复的复制按钮位置")
-	}
 	// 简易本地色差统计避免依赖 shell 包辅助。
 	imgInk := func(rect ui.Rect) int {
 		img := e.tt.Image()
@@ -580,6 +569,73 @@ func TestGroupTimelineActionRows(t *testing.T) {
 			}
 		}
 		return n
+	}
+
+	inputBefore, ok := e.tt.AccessByRole(ui.RoleTextField, m.BotsGroupPlaceholder("攻关小组"))
+	if !ok {
+		t.Fatal("找不到群输入框")
+	}
+	if ink := imgInk(cRect); ink != 0 {
+		t.Fatalf("最新一段回复未悬停时应隐藏操作行，ink=%d", ink)
+	}
+	e.tt.MoveTo(latestMd.Center())
+	prevLatest := 0
+	for range 10 {
+		e.tt.Advance(16 * time.Millisecond)
+		e.tt.Frame()
+		ink := imgInk(cRect)
+		if ink < prevLatest {
+			t.Fatalf("悬停最新一段回复透明度应单调上升：%d→%d", prevLatest, ink)
+		}
+		if cur, ok := e.tt.AccessByRole(ui.RoleTextField, m.BotsGroupPlaceholder("攻关小组")); !ok || cur.Bounds.Y != inputBefore.Bounds.Y {
+			t.Fatalf("悬停最新一段淡入期间下方输入框不应挪动：%.1f→%.1f", inputBefore.Bounds.Y, cur.Bounds.Y)
+		}
+		prevLatest = ink
+	}
+	if prevLatest == 0 {
+		t.Fatal("悬停最新一段回复后「复制」应可见")
+	}
+	e.tt.MoveTo(ui.Point{X: 10, Y: 10})
+	for range 12 {
+		e.tt.Advance(16 * time.Millisecond)
+		e.tt.Frame()
+	}
+	if ink := imgInk(cRect); ink != 0 {
+		t.Fatalf("移出最新一段回复后操作行应淡出隐藏，ink=%d", ink)
+	}
+	// 键盘聚焦到最新一段的「复制」按钮时保持可见，失焦后隐藏。
+	if err := e.tt.Focus(m.BotsGroupPlaceholder("攻关小组")); err != nil {
+		t.Fatalf("聚焦群输入框失败：%v", err)
+	}
+	e.tt.Key(ui.Shift, ui.KeyTab)
+	for range 12 {
+		e.tt.Advance(16 * time.Millisecond)
+		e.tt.Frame()
+	}
+	if ink := imgInk(cRect); ink == 0 {
+		t.Fatalf("键盘聚焦最新一段「复制」按钮后操作行应可见（copyFocused=%v inputFocused=%v）", e.tt.Focused(m.CommonCopy()), e.tt.Focused(m.BotsGroupPlaceholder("攻关小组")))
+	}
+	if err := e.tt.Focus(m.BotsGroupPlaceholder("攻关小组")); err != nil {
+		t.Fatal(err)
+	}
+	for range 12 {
+		e.tt.Advance(16 * time.Millisecond)
+		e.tt.Frame()
+	}
+	if ink := imgInk(cRect); ink != 0 {
+		t.Fatalf("键盘失焦后最新一段操作行应隐藏，ink=%d", ink)
+	}
+
+	// 3. 旧回复默认不可见，悬停时透明度单调淡入，下方正文 Y 恒定。
+	oldMd, _ := e.tt.Find("md:OLD-REPLY")
+	var oldCopy ui.Rect
+	for _, info := range e.tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == m.CommonCopy() && info.Bounds.Y > oldMd.Y && info.Bounds.Y < latestMd.Y {
+			oldCopy = info.Bounds
+		}
+	}
+	if oldCopy.W == 0 {
+		t.Fatal("找不到旧回复的复制按钮位置")
 	}
 	if ink := imgInk(oldCopy); ink != 0 {
 		t.Fatalf("旧回复默认应隐藏操作行，ink=%d", ink)

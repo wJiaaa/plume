@@ -1,4 +1,4 @@
-// bots_group_bottom_gap_test.go 真渲染测量群聊 A3 滚到底时最后一条消息（含常显操作行）底边到输入框顶边的净距（34px，对齐主对话），
+// bots_group_bottom_gap_test.go 真渲染测量群聊 A3 滚到底时最后一条消息（含占位操作行）底边到输入框顶边的净距（34px，对齐主对话），
 // 覆盖长对话、窄窗、输入框换行变高、请求卡出现与退场；同时用同一段对话在主对话和群聊输出浅色/深色并排对比截图。
 package shell
 
@@ -135,7 +135,7 @@ func TestBotsGroupBottomGapMatchesMainChat(t *testing.T) {
 		t.Helper()
 		copyBtn, ok := findMainLastCopy(h.tester, m.CommonCopy())
 		if !ok {
-			t.Fatalf("%s 找不到最后一条常显复制按钮", scene)
+			t.Fatalf("%s 找不到最后一条复制按钮", scene)
 		}
 		gap := targetY - (copyBtn.Y + copyBtn.H)
 		t.Logf("%s: copyBot=%.2f targetY=%.2f gap=%.2f", scene, copyBtn.Y+copyBtn.H, targetY, gap)
@@ -266,7 +266,7 @@ func TestBotsGroupSideBySideComparisonShots(t *testing.T) {
 		dumpMenuShot(t, shotDir, "side-main-"+tc.name, h.tester)
 		h.tester.Close()
 	}
-	// 2. 群聊：同一段 5 条对话（含连续两句合并、最新常显操作行、34px 底部留白）。
+	// 2. 群聊：同一段 5 条对话（含连续两句合并、占位操作行、34px 底部留白）。
 	h, m, call, gid, _, _, waitUI := openScriptedBotsGroup(t, "对照群")
 	sendScriptedTurn(t, h, m, call, gid, "@小狐 请看看登录页在哪", "登录页在 `internal/auth/login.go`，我顺便整理了入口。", waitUI, "login.go")
 	sendScriptedTurn(t, h, m, call, gid, "@小狐 再补充一句", "另外表单校验已经抽成纯函数。", waitUI, "纯函数")

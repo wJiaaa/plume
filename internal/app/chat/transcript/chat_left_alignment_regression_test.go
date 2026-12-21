@@ -266,7 +266,7 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 		t.Fatalf("输出结果卡片内部应保持纯净画布底色 %v，实际 %v", pLight.Shell, outBgSample)
 	}
 
-	// 5. 验证回复底部复制按钮（位于正文下方，排除上方用户气泡隐藏操作栏）图标光学左缘对齐正文左缘。
+	// 5. 验证回复底部操作栏默认隐藏；悬停正文后显示，复制图标光学左缘对齐正文左缘，且下方交付卡纵坐标不变。
 	var copyRect ui.Rect
 	okCopy := false
 	for _, acc := range tt.AccessAll() {
@@ -279,10 +279,26 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 	if !okCopy {
 		t.Fatalf("未找到回复底部复制按钮（Y > %.1f），texts=%q", bodyRect.Y, tt.Texts())
 	}
-	copyIconLeft := firstNonBgX(img, pLight.Shell, int(copyRect.X), int(copyRect.X+copyRect.W), int(copyRect.Y)+4, int(copyRect.Y+copyRect.H)-4, 14)
-	if math.Abs(float64(copyIconLeft-colLeft)) > 2 {
-		t.Fatalf("底部操作栏复制图标左缘应与正文左缘齐平：copyIconLeft=%d colLeft=%d copyRect=%+v", copyIconLeft, colLeft, copyRect)
+	if idleLeft := firstNonBgX(img, pLight.Shell, int(copyRect.X), int(copyRect.X+copyRect.W), int(copyRect.Y)+4, int(copyRect.Y+copyRect.H)-4, 14); idleLeft != -1 {
+		t.Fatalf("未悬停时最后一轮回复底部操作栏应隐藏：idleLeft=%d copyRect=%+v", idleLeft, copyRect)
 	}
+	delivTitleBefore, okDT := tt.Find(m.DeliveryCardTitle(1))
+	if !okDT {
+		t.Fatalf("未找到文件交付卡标题：texts=%q", tt.Texts())
+	}
+	tt.MoveTo(bodyRect.Center())
+	tt.Frame()
+	if delivTitleAfter, okAfter := tt.Find(m.DeliveryCardTitle(1)); !okAfter || delivTitleAfter.Y != delivTitleBefore.Y {
+		t.Fatalf("悬停显示操作栏前后下方交付卡纵坐标应保持不变：before=%+v after=%+v ok=%v", delivTitleBefore, delivTitleAfter, okAfter)
+	}
+	hoveredImg := tt.Image()
+	copyIconLeft := firstNonBgX(hoveredImg, pLight.Shell, int(copyRect.X), int(copyRect.X+copyRect.W), int(copyRect.Y)+4, int(copyRect.Y+copyRect.H)-4, 14)
+	if math.Abs(float64(copyIconLeft-colLeft)) > 2 {
+		t.Fatalf("悬停后底部操作栏复制图标左缘应与正文左缘齐平：copyIconLeft=%d colLeft=%d copyRect=%+v", copyIconLeft, colLeft, copyRect)
+	}
+	tt.MoveTo(ui.Point{X: 2, Y: 2})
+	tt.Frame()
+	img = tt.Image()
 
 	// 6. 验证底部文件交付卡外框左缘对齐正文、右缘与 shell 卡片对齐；点击顶栏展开后标题文字与下方文件名左缘齐平。
 	delivTitleRect, okDT := tt.Find(m.DeliveryCardTitle(1))

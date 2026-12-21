@@ -395,7 +395,6 @@ func (t *timeline) buildReply(head groupMessage) {
 						func() string { return c.segmentCopyText(head.Seq) },
 						row,
 						hovered.Get,
-						func() bool { return c.isLatestSeg(head.Seq) },
 						theme.ReducedOf(r),
 					)
 				})
@@ -436,7 +435,7 @@ func (t *timeline) buildReplyActions(
 	key string,
 	textFn func() string,
 	focusTarget ui.Element,
-	hovered, alwaysShown func() bool,
+	hovered func() bool,
 	reduced func() bool,
 ) {
 	copied := ui.NewSignal(false)
@@ -444,7 +443,6 @@ func (t *timeline) buildReplyActions(
 		Key:         key + "-acts",
 		Gap:         action.ActionRowReplyGap,
 		OffsetX:     action.ActionRowReplyOffsetX,
-		AlwaysShown: alwaysShown,
 		Hovered:     hovered,
 		FocusTarget: focusTarget,
 		Copied:      copied,

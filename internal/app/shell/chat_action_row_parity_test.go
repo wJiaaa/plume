@@ -1,5 +1,5 @@
 // chat_action_row_parity_test.go 用于 A2 改动前后主对话像素比对（证明抽取共享操作行后主对话外观零变化）
-// 以及测量 A3 主对话稳态下最后一条消息（含常显操作行）底边到输入框顶边的真实净距。
+// 以及测量 A3 主对话稳态下最后一条消息（含占位操作行）底边到输入框顶边的真实净距。
 package shell
 
 import (
@@ -102,7 +102,7 @@ func TestMainChatActionRowPixelParity(t *testing.T) {
 				}
 			}
 
-			// 默认态（最新回复操作行常显）。
+			// 默认态（最新单版本回复操作行占位隐藏）。
 			check("main-default")
 			if mode == "compare-after" {
 				dumpMenuShot(t, dir, "a2-after-main-default-"+tc.name, h.tester)
@@ -155,7 +155,7 @@ func findMainLastCopy(tt *ui.Tester, label string) (ui.Rect, bool) {
 	return best, found
 }
 
-// TestMainChatBottomGapMeasured 实测主对话在长消息流滚到底稳态下的净距（含常显操作行底边到输入框卡片顶边）。
+// TestMainChatBottomGapMeasured 实测主对话在长消息流滚到底稳态下的净距（含占位操作行底边到输入框卡片顶边）。
 func TestMainChatBottomGapMeasured(t *testing.T) {
 	h := newHarness(t)
 	m := locales.In("zh-Hans")
@@ -169,7 +169,7 @@ func TestMainChatBottomGapMeasured(t *testing.T) {
 		mine := i%2 == 0
 		text := "这是一条用于撑满滚动区的长消息内容，确保滚到底时测得的是稳态真实净距。"
 		if i == 23 {
-			text = "最后一条回复，下面有常显操作行。"
+			text = "最后一条回复，下面有占位操作行。"
 		}
 		msgs = append(msgs, &state.ChatMessage{
 			Id: i + 1, Seq: i, Mine: mine, Text: text, Done: true, CreatedAt: base.Add(time.Duration(i) * time.Second),
