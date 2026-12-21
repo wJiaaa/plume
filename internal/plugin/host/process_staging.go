@@ -86,15 +86,14 @@ type VerifiedImage struct {
 	Size           int64
 }
 
-// LaunchPolicy 描述拉起外部插件独立子进程所需的目录、运行时路径与界面语言。
+// LaunchPolicy 描述拉起外部插件独立子进程所需的目录、运行时与界面语言。
 type LaunchPolicy struct {
-	PluginID       string
-	Generation     string
-	Runtime        pluginapi.RuntimeKind
-	TempDir        string
-	PluginDataDir  string
-	NodeBinaryPath string
-	Locale         string
+	PluginID      string
+	Generation    string
+	Runtime       pluginapi.RuntimeKind
+	TempDir       string
+	PluginDataDir string
+	Locale        string
 }
 
 // Child 复用 transport.Child，抽象启动器返回的外部进程及其 stdio 管道与进程树回收接口。
@@ -123,9 +122,6 @@ func verifyStagedImage(img VerifiedImage) bool {
 		return false
 	}
 	maxSize := int64(pluginapi.MaxBinaryBytes)
-	if img.Runtime == pluginapi.RuntimeNode {
-		maxSize = int64(pluginapi.MaxNodeBundleBytes)
-	}
 	info, err := os.Lstat(img.StagedPath)
 	if err != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
 		return false
@@ -146,7 +142,7 @@ func verifyStagedImage(img VerifiedImage) bool {
 	return true
 }
 
-// prepareStagedImage 将双轨后端产物（native-bin 或 node）及可选 manifest.UIAssets
+// prepareStagedImage 将原生二进制后端产物（native-bin）及可选 manifest.UIAssets
 // 逐字节复制到仅宿主可写的私有 staging 目录，边复制边复核 SHA-256 与总字节上限后设为只读并原子发布。
 func prepareStagedImage(stagingRoot string, cand *trust.DiscoveredPlugin) (VerifiedImage, error) {
 	if stagingRoot == "" {
@@ -184,10 +180,10 @@ func prepareStagedImage(stagingRoot string, cand *trust.DiscoveredPlugin) (Verif
 }
 
 func stageBackendArtifact(genDir string, runtimeKind pluginapi.RuntimeKind, cand *trust.DiscoveredPlugin) (string, int64, string, error) {
-	art := cand.Artifact
-	if art.Path == "" && runtimeKind == pluginapi.RuntimeNode {
-		art = cand.Manifest.Artifacts["any"]
+	if runtimeKind != pluginapi.RuntimeNativeBin {
+		return "", 0, "", pluginapi.NewError(pluginapi.CodeInvalidManifest, fmt.Sprintf("unsupported runtime %q", runtimeKind))
 	}
+	art := cand.Artifact
 	if art.Path == "" || art.SHA256 == "" {
 		return "", 0, "", pluginapi.NewError(pluginapi.CodeInvalidManifest, "plugin artifact path or sha256 missing")
 	}
@@ -195,11 +191,6 @@ func stageBackendArtifact(genDir string, runtimeKind pluginapi.RuntimeKind, cand
 	stagedName := stagedNativeBinaryName(cand.ID, art.Path)
 	maxSize := int64(pluginapi.MaxBinaryBytes)
 	stagedMode := os.FileMode(0o500)
-	if runtimeKind == pluginapi.RuntimeNode {
-		stagedName = "index.mjs"
-		maxSize = int64(pluginapi.MaxNodeBundleBytes)
-		stagedMode = 0o400
-	}
 
 	finalPath := filepath.Join(genDir, stagedName)
 	if size, ok := tryReuseStagedFile(finalPath, art.SHA256, art.Size, maxSize, false); ok {
@@ -212,9 +203,7 @@ func stageBackendArtifact(genDir string, runtimeKind pluginapi.RuntimeKind, cand
 	if err != nil {
 		return "", 0, "", err
 	}
-	if runtimeKind == pluginapi.RuntimeNativeBin {
-		cleanupLegacyStagedBinaries(genDir, stagedName)
-	}
+	cleanupLegacyStagedBinaries(genDir, stagedName)
 	return finalPath, written, art.SHA256, nil
 }
 

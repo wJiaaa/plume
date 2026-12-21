@@ -517,7 +517,7 @@ func makeTestPNGBytes(t *testing.T) []byte {
 
 func TestLocalUploadInspectFingerprintAndReviewDialogFlow(t *testing.T) {
 	dir := t.TempDir()
-	manifestRaw := `{"manifestVersion":2,"id":"acme.reviewer","version":"2.1.0","displayName":"Acme Reviewer","runtime":"node","observe":"all","manage":"sessions","capabilities":[{"name":"network","scope":"outbound","domains":["api.acme.dev"]}]}`
+	manifestRaw := `{"manifestVersion":2,"id":"acme.reviewer","version":"2.1.0","displayName":"Acme Reviewer","runtime":"native-bin","observe":"all","manage":"sessions","capabilities":[{"name":"network","scope":"outbound","domains":["api.acme.dev"]}]}`
 	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifestRaw), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -567,14 +567,14 @@ func TestLocalUploadInspectFingerprintAndReviewDialogFlow(t *testing.T) {
 		ID:              "acme.reviewer",
 		Version:         "2.1.0",
 		DisplayName:     "Acme Reviewer",
-		Runtime:         coremarket.RuntimeNode,
+		Runtime:         coremarket.RuntimeNativeBin,
 		ProtocolVersion: coremarket.ProtocolVersionV2,
 		Capabilities:    []stateext.LocalPluginCapPreview{{Name: "network", Scope: "outbound", Domains: []string{"api.acme.dev"}}},
 		NetworkDomains:  []string{"api.acme.dev"},
 		Observe:         "all",
 		Manage:          "sessions",
 		ManifestSHA256:  wantManSHA,
-		ArtifactPath:    "dist/main.mjs",
+		ArtifactPath:    "bin/darwin-arm64/plugin",
 		ArtifactSHA256:  wantArtSHA,
 		UIAssetsDigest:  wantUIDigest,
 	}
@@ -583,10 +583,10 @@ func TestLocalUploadInspectFingerprintAndReviewDialogFlow(t *testing.T) {
 	tester.Frame()
 
 	for _, want := range []string{
-		"Acme Reviewer", "Node", "Protocol v2", "api.acme.dev",
+		"Acme Reviewer", "Native", "Protocol v2", "api.acme.dev",
 		"observe: all（观察全部会话）", "manage: sessions（会话代管）",
 		"manifest.json: " + wantManSHA,
-		"dist/main.mjs: " + wantArtSHA,
+		"bin/darwin-arm64/plugin: " + wantArtSHA,
 		"uiAssets: " + wantUIDigest,
 	} {
 		if _, ok := tester.Find(want); !ok {
@@ -650,7 +650,7 @@ func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
 	entry := coremarket.Entry{
 		ID: "vendor.steward", Kind: coremarket.KindPlugin, Name: "Steward Agent",
 		Description: "具备会话代管能力的 v2 插件", Version: "1.0.0", Author: "Plume",
-		Runtime: coremarket.RuntimeNode, ProtocolVersion: coremarket.ProtocolVersionV2,
+		Runtime: coremarket.RuntimeNativeBin, ProtocolVersion: coremarket.ProtocolVersionV2,
 		Permissions: []string{"storage", "network"},
 	}
 	hub.Market.Catalog = coremarket.CatalogSnapshot{
@@ -675,7 +675,7 @@ func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16)).Children(func() {
 				BuildDetailView(&hub, entry, "# 说明\n\n![合法截图](assets/shot.png)\n\n![越界图](../outside.png)", false, "", "其他", DetailCallbacks{
 					PluginDir:             pluginDir,
-					Runtime:               coremarket.RuntimeNode,
+					Runtime:               coremarket.RuntimeNativeBin,
 					ObserveScope:          "all",
 					ManageScope:           "sessions",
 					StewardActivePluginID: activeSteward.Get,
@@ -699,7 +699,7 @@ func TestDetailViewSafeReadmeImageObserveAllAndStewardFlow(t *testing.T) {
 	}, 960, 960)
 	tester.Frame()
 
-	for _, want := range []string{"Node", "Protocol v2", "可观察全部会话（observe: all）", "独占代管会话（Steward）"} {
+	for _, want := range []string{"Native", "Protocol v2", "可观察全部会话（observe: all）", "独占代管会话（Steward）"} {
 		if _, ok := tester.Find(want); !ok {
 			t.Fatalf("详情页应展示 %q，texts=%v", want, tester.Texts())
 		}
@@ -842,7 +842,7 @@ func TestDetailViewEnableToggleAndServiceConflicts(t *testing.T) {
 	entry := coremarket.Entry{
 		ID: "vendor.beta", Kind: coremarket.KindPlugin, Name: "Beta Plugin",
 		Description: "验证详情页启停开关与命名服务冲突横幅", Version: "1.0.0",
-		Runtime: coremarket.RuntimeNode, ProtocolVersion: coremarket.ProtocolVersionV2,
+		Runtime: coremarket.RuntimeNativeBin, ProtocolVersion: coremarket.ProtocolVersionV2,
 	}
 	hub.Market.Catalog = coremarket.CatalogSnapshot{
 		Entries: []coremarket.Entry{entry},

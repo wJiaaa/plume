@@ -82,7 +82,7 @@ func TestWebCapabilitiesAndConstants(t *testing.T) {
 		t.Fatalf("unexpected parsed manifest: %+v", parsed)
 	}
 
-	badRaw := `{"manifestVersion":2,"id":"com.acme.web","version":"1.0.0","displayName":"Web","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"web-surface-panel","presentation":"host_native","nativeView":"web_surface"}]}`
+	badRaw := `{"manifestVersion":2,"id":"com.acme.web","version":"1.0.0","displayName":"Web","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"web-surface-panel","presentation":"host_native","nativeView":"web_surface"}]}`
 	if _, err := ParseManifest([]byte(badRaw)); err == nil {
 		t.Fatal("expected retired host_native/web_surface rejected")
 	}

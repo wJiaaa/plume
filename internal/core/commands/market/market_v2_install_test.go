@@ -180,7 +180,7 @@ func TestPluginInstallRejectsNonV2ProtocolAndManifest(t *testing.T) {
 			ID:              "com.plume.v2pkg",
 			Kind:            KindPlugin,
 			Version:         "2.0.0",
-			Runtime:         RuntimeNode,
+			Runtime:         RuntimeNativeBin,
 			ProtocolVersion: protoVer,
 			BuildURL:        srv.URL + "/pkgs/v2.tgz",
 			BuildSHA256:     sha256Of(validV2Pkg),

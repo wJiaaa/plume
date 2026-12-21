@@ -20,6 +20,21 @@ import (
 	"plume/internal/plugin/host/trust"
 )
 
+const samplePingSchemaJSON = `{"type":"object","additionalProperties":false,"properties":{"message":{"type":"string","description":"Optional message to echo back"}},"required":[]}`
+
+func writeTemplateFiles(absDir string, files map[string][]byte) error {
+	for rel, content := range files {
+		full := filepath.Join(absDir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
+			return err
+		}
+		if err := writeFileAtomic(full, content, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func initGoProject(absDir, pluginID, displayName, baseSlug, sdkReplace string) error {
 	target := trust.CurrentPlatform()
 	artPath := "bin/" + target + "/plugin"

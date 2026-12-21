@@ -19,12 +19,17 @@ func writeEngineManifestPluginDir(
 	engines []pluginapi.EngineDecl,
 ) []byte {
 	t.Helper()
-	bundle := []byte("export default {};\n")
-	distPath := filepath.Join(pluginDir, "dist", "index.mjs")
+	target := CurrentPlatform()
+	artPath := "bin/" + target + "/plugin"
+	if strings.HasPrefix(target, "windows-") {
+		artPath += ".exe"
+	}
+	bundle := []byte("native-engine-stub\n")
+	distPath := filepath.Join(pluginDir, filepath.FromSlash(artPath))
 	if err := os.MkdirAll(filepath.Dir(distPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(distPath, bundle, 0o600); err != nil {
+	if err := os.WriteFile(distPath, bundle, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	m := pluginapi.Manifest{
@@ -33,10 +38,10 @@ func writeEngineManifestPluginDir(
 		Version:         "1.0.0",
 		DisplayName:     "Engine Fixture " + id,
 		API:             apiRange,
-		Runtime:         pluginapi.RuntimeNode,
+		Runtime:         pluginapi.RuntimeNativeBin,
 		Artifacts: map[string]pluginapi.Artifact{
-			"any": {
-				Path:   "dist/index.mjs",
+			target: {
+				Path:   artPath,
 				SHA256: sha256HexBytes(bundle),
 				Size:   int64(len(bundle)),
 			},

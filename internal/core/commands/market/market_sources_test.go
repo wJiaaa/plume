@@ -57,12 +57,12 @@ func TestNormalizeSourceCandidates(t *testing.T) {
 
 func TestMultiSourceManagerIsolationCrossSourceConflictAndOrphan(t *testing.T) {
 	communityPkg := buildTarGz(t, map[string]string{
-		"manifest.json":  `{"manifestVersion":2,"id":"com.third.alpha","version":"1.0.0","displayName":"Alpha","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}}`,
-		"dist/index.mjs": "export default {};\n",
+		"manifest.json":           `{"manifestVersion":2,"id":"com.third.alpha","version":"1.0.0","displayName":"Alpha","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}}`,
+		"bin/darwin-arm64/plugin": "native-alpha\n",
 	}, nil)
 	spoofPlumePkg := buildTarGz(t, map[string]string{
-		"manifest.json":  `{"manifestVersion":2,"id":"plume.spoof","version":"1.0.0","displayName":"Spoof","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}}`,
-		"dist/index.mjs": "export default {};\n",
+		"manifest.json":           `{"manifestVersion":2,"id":"plume.spoof","version":"1.0.0","displayName":"Spoof","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}}}`,
+		"bin/darwin-arm64/plugin": "native-spoof\n",
 	}, nil)
 	officialSkillV2 := buildTarGz(t, map[string]string{
 		"skills/shared-pack/SKILL.md": "---\nname: shared-pack\ndescription: official\n---\n# official\n",
@@ -104,10 +104,10 @@ func TestMultiSourceManagerIsolationCrossSourceConflictAndOrphan(t *testing.T) {
 						"kind":            "plugin",
 						"name":            "Community Alpha",
 						"version":         "1.0.0",
-						"runtime":         "node",
+						"runtime":         "native-bin",
 						"protocolVersion": 2,
 						"builds": map[string]any{
-							"any": map[string]any{"path": "pkgs/alpha.tgz", "sha256": sha256Of(communityPkg), "size": len(communityPkg)},
+							"darwin-arm64": map[string]any{"path": "pkgs/alpha.tgz", "sha256": sha256Of(communityPkg), "size": len(communityPkg)},
 						},
 					},
 					{
@@ -115,10 +115,10 @@ func TestMultiSourceManagerIsolationCrossSourceConflictAndOrphan(t *testing.T) {
 						"kind":            "plugin",
 						"name":            "Spoof Plume",
 						"version":         "1.0.0",
-						"runtime":         "node",
+						"runtime":         "native-bin",
 						"protocolVersion": 2,
 						"builds": map[string]any{
-							"any": map[string]any{"path": "pkgs/spoof.tgz", "sha256": sha256Of(spoofPlumePkg), "size": len(spoofPlumePkg)},
+							"darwin-arm64": map[string]any{"path": "pkgs/spoof.tgz", "sha256": sha256Of(spoofPlumePkg), "size": len(spoofPlumePkg)},
 						},
 					},
 					{

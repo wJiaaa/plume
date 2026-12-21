@@ -1,4 +1,4 @@
-// services_wire.go 负责将托管 Node、跨插件服务 DAG、高阶能力 capext、capgate 统一门禁与命令/提及/供应商子系统总装进 Runtime。
+// services_wire.go 负责将跨插件服务 DAG、高阶能力 capext、capgate 统一门禁与命令/提及/供应商子系统总装进 Runtime。
 package pluginruntime
 
 import (
@@ -19,20 +19,9 @@ import (
 	"plume/internal/plugin/runtime/agentbridge"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/extproviders"
-	"plume/internal/plugin/runtime/noderuntime"
 )
 
-func (rt *Runtime) initSubsystems(cfg *pluginhost.Config) {
-	if rt.dataDir != "" {
-		rt.nodeRT = noderuntime.New(noderuntime.Config{
-			DataDir:     rt.dataDir,
-			BaseContext: rt.baseCtx,
-		})
-		if cfg.NodeBinaryResolver == nil {
-			cfg.NodeBinaryResolver = rt.nodeRT.Resolver()
-			rt.managedNodeActive = true
-		}
-	}
+func (rt *Runtime) initSubsystems(_ *pluginhost.Config) {
 	rt.svcReg = services.NewRegistry()
 	rt.obsHub = capext.NewObservationHub(func(pluginID string, body pluginapi.SessionEventBody) {
 		if rt.host == nil {
@@ -337,14 +326,6 @@ func (rt *Runtime) SetHostActionCallback(fn func(ctx context.Context, pluginID s
 		return
 	}
 	rt.host.SetHostActionCallback(fn)
-}
-
-// NodeRuntime 返回托管单一版本 Node 运行时管理器。
-func (rt *Runtime) NodeRuntime() *noderuntime.Manager {
-	if rt == nil {
-		return nil
-	}
-	return rt.nodeRT
 }
 
 // ServiceRegistry 返回跨插件命名服务依赖图注册表。

@@ -66,11 +66,11 @@ func (l *Launcher) Launch(ctx context.Context, img pluginhost.VerifiedImage, pol
 	if err != nil {
 		return nil, err
 	}
-	nodeReal, dataReal, err := resolveNodeAndDataPaths(img, policy)
+	dataReal, err := resolveDataDirPath(policy)
 	if err != nil {
 		return nil, err
 	}
-	exePath, args, err := buildCommand(img, policy, stagedReal, nodeReal)
+	exePath, args, err := buildCommand(img, policy, stagedReal)
 	if err != nil {
 		return nil, err
 	}
@@ -140,39 +140,24 @@ func validateImageAndPolicy(img pluginhost.VerifiedImage, policy pluginhost.Laun
 	return stagedReal, tempReal, nil
 }
 
-func resolveNodeAndDataPaths(img pluginhost.VerifiedImage, policy pluginhost.LaunchPolicy) (nodeReal, dataReal string, err error) {
-	rt := resolveRuntime(img, policy)
-	if rt == pluginapi.RuntimeNode {
-		nodePath := strings.TrimSpace(policy.NodeBinaryPath)
-		if nodePath == "" || !filepath.IsAbs(nodePath) || hasControlChar(nodePath) {
-			return "", "", pluginapi.NewError(pluginapi.CodeProcessExited, "managed node runtime path is missing or invalid")
-		}
-		info, lerr := os.Lstat(nodePath)
-		if lerr != nil || !info.Mode().IsRegular() || info.Mode()&os.ModeSymlink != 0 {
-			return "", "", pluginapi.NewError(pluginapi.CodeProcessExited, "managed node runtime must be a regular non-symlink binary")
-		}
-		nodeReal, err = filepath.EvalSymlinks(nodePath)
-		if err != nil || hasControlChar(nodeReal) {
-			return "", "", pluginapi.NewError(pluginapi.CodeProcessExited, "failed to resolve managed node runtime path")
-		}
-	}
+func resolveDataDirPath(policy pluginhost.LaunchPolicy) (dataReal string, err error) {
 	if rawData := strings.TrimSpace(policy.PluginDataDir); rawData != "" {
 		if !filepath.IsAbs(rawData) || hasControlChar(rawData) {
-			return "", "", pluginapi.NewError(pluginapi.CodeProcessExited, "plugin data dir must be an absolute path")
+			return "", pluginapi.NewError(pluginapi.CodeProcessExited, "plugin data dir must be an absolute path")
 		}
 		if mkErr := os.MkdirAll(rawData, 0o700); mkErr != nil {
-			return "", "", pluginapi.NewError(pluginapi.CodeProcessExited, fmt.Sprintf("create plugin data dir: %v", mkErr))
+			return "", pluginapi.NewError(pluginapi.CodeProcessExited, fmt.Sprintf("create plugin data dir: %v", mkErr))
 		}
 		dInfo, dErr := os.Lstat(rawData)
 		if dErr != nil || !dInfo.IsDir() || dInfo.Mode()&os.ModeSymlink != 0 {
-			return "", "", pluginapi.NewError(pluginapi.CodeProcessExited, "plugin data dir must be a real non-symlink directory")
+			return "", pluginapi.NewError(pluginapi.CodeProcessExited, "plugin data dir must be a real non-symlink directory")
 		}
 		dataReal, err = filepath.EvalSymlinks(rawData)
 		if err != nil || hasControlChar(dataReal) {
-			return "", "", pluginapi.NewError(pluginapi.CodeProcessExited, "failed to resolve plugin data dir")
+			return "", pluginapi.NewError(pluginapi.CodeProcessExited, "failed to resolve plugin data dir")
 		}
 	}
-	return nodeReal, dataReal, nil
+	return dataReal, nil
 }
 
 func hasControlChar(s string) bool {
@@ -184,39 +169,21 @@ func hasControlChar(s string) bool {
 	return false
 }
 
-func resolveRuntime(img pluginhost.VerifiedImage, policy pluginhost.LaunchPolicy) pluginapi.RuntimeKind {
-	if policy.Runtime != "" {
-		return policy.Runtime
-	}
-	if img.Runtime != "" {
-		return img.Runtime
-	}
-	return pluginapi.RuntimeNativeBin
-}
-
 func buildCommand(
 	img pluginhost.VerifiedImage,
 	policy pluginhost.LaunchPolicy,
-	stagedReal, nodeReal string,
+	stagedReal string,
 ) (exePath string, args []string, err error) {
-	rt := resolveRuntime(img, policy)
-	switch rt {
-	case pluginapi.RuntimeNativeBin:
-		if strings.TrimSpace(stagedReal) == "" {
-			return "", nil, pluginapi.NewError(pluginapi.CodeUntrusted, "staged binary path is empty")
-		}
-		return stagedReal, nil, nil
-	case pluginapi.RuntimeNode:
-		if strings.TrimSpace(nodeReal) == "" {
-			return "", nil, pluginapi.NewError(pluginapi.CodeProcessExited, "managed node runtime path is empty")
-		}
-		if strings.TrimSpace(stagedReal) == "" {
-			return "", nil, pluginapi.NewError(pluginapi.CodeUntrusted, "staged node script path is empty")
-		}
-		return nodeReal, []string{stagedReal}, nil
-	default:
-		return "", nil, pluginapi.NewError(pluginapi.CodeInvalidManifest, fmt.Sprintf("unsupported plugin runtime %q", rt))
+	if policy.Runtime != "" && policy.Runtime != pluginapi.RuntimeNativeBin {
+		return "", nil, pluginapi.NewError(pluginapi.CodeInvalidManifest, fmt.Sprintf("unsupported plugin runtime %q", policy.Runtime))
 	}
+	if img.Runtime != "" && img.Runtime != pluginapi.RuntimeNativeBin {
+		return "", nil, pluginapi.NewError(pluginapi.CodeInvalidManifest, fmt.Sprintf("unsupported plugin runtime %q", img.Runtime))
+	}
+	if strings.TrimSpace(stagedReal) == "" {
+		return "", nil, pluginapi.NewError(pluginapi.CodeUntrusted, "staged binary path is empty")
+	}
+	return stagedReal, nil, nil
 }
 
 // buildEnv 在继承用户常规环境的基础上强制剥离注入类环境变量、合并硬化 NO_PROXY（删除小写 no_proxy），

@@ -1,4 +1,4 @@
-// e2e_v2_test.go 提供 Go v2 原生二进制与 Node 24 单文件 + HTML 双轨真实外部插件进程的端到端集成测试。
+// e2e_v2_test.go 提供 Go v2 原生二进制 + 隔离 HTML 真实外部插件进程的端到端集成测试。
 package pluginruntime
 
 import (
@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -36,11 +35,12 @@ func main() {
 	if os.Getenv("E2E_WARMUP") == "1" { return }
 	srv := pluginsdk.NewV2(pluginapi.Identity{ID: "com.e2e.gov2", Version: "1.0.0", API: pluginapi.V2_0Range})
 	must(srv.Tool("run_flow", json.RawMessage(` + "`" + `{"type":"object","additionalProperties":false,"properties":{"file":{"type":"string"},"secret":{"type":"string"}},"required":["file","secret"]}` + "`" + `), handleRunFlow))
+	must(srv.Tool("sync_setting", json.RawMessage(` + "`" + `{"type":"object","additionalProperties":false,"properties":{"key":{"type":"string"},"value":{"type":"string"}},"required":["key","value"]}` + "`" + `), handleSyncSetting))
 	must(srv.OnUIMount(func(_ context.Context, _ pluginapi.UIMountRequest, _ *pluginsdk.Host) error { return nil }))
 	must(srv.OnUIUnmount(func(_ context.Context, _ pluginapi.UIUnmountBody, _ *pluginsdk.Host) error { return nil }))
 	must(srv.OnUIRPC(func(_ context.Context, req pluginapi.UIRPCRequest, _ *pluginsdk.Host) (pluginapi.UIRPCResponse, error) {
 		var args map[string]any; _ = json.Unmarshal(req.Args, &args)
-		res, _ := json.Marshal(map[string]any{"method": req.Method, "surfaceId": req.SurfaceID, "sessionId": req.SessionID, "args": args, "schemaVersion": uischema.SchemaVersion, "pid": os.Getpid()})
+		res, _ := json.Marshal(map[string]any{"method": req.Method, "surfaceId": req.SurfaceID, "sessionId": req.SessionID, "args": args, "runtime": "native-bin", "schemaVersion": uischema.SchemaVersion, "pid": os.Getpid()})
 		return pluginapi.UIRPCResponse{Result: res}, nil
 	}))
 	if err := srv.Run(context.Background()); err != nil { os.Exit(1) }
@@ -61,56 +61,17 @@ func handleRunFlow(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolRe
 	out, err := json.Marshal(map[string]any{"sealed": sealed, "unsealed": unsealed, "approved": apr.IsApproved(), "spoofApproved": spoofApr.IsApproved(), "committedPath": committed.Path, "committedSha": committed.Stamp.SHA256, "schemaVersion": uischema.SchemaVersion, "pid": os.Getpid()})
 	return pluginapi.ToolResult{Content: string(out), Output: out, Summary: fmt.Sprintf("updated %s", in.File)}, err
 }
+func handleSyncSetting(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+	var in struct { Key, Value string }
+	if err := json.Unmarshal(run.Call.Input, &in); err != nil { return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "bad input") }
+	if err := run.Progress(ctx, pluginapi.ToolProgress{Stage: "native-bin", Message: "syncing:" + in.Key, Percent: 50}); err != nil { return pluginapi.ToolResult{}, err }
+	if err := run.Settings().Set(ctx, in.Key, in.Value); err != nil { return pluginapi.ToolResult{}, err }
+	rawVal, found, err := run.Settings().Get(ctx, in.Key); if err != nil { return pluginapi.ToolResult{}, err }
+	var val string; _ = json.Unmarshal(rawVal, &val)
+	out, err := json.Marshal(map[string]any{"saved": true, "found": found, "value": val, "pid": os.Getpid()})
+	return pluginapi.ToolResult{Content: string(out), Output: out, Summary: "native setting synced"}, err
+}
 func must(err error) { if err != nil { os.Exit(2) } }
-`
-
-const e2eNodePluginSource = `import fs from "node:fs"; import { execSync } from "node:child_process";
-let seq = 0, buf = ""; const pending = new Map();
-const send = (o) => process.stdout.write(JSON.stringify(o) + "\n");
-const ok = (id, body) => send({ v: 2, kind: "response", id, ok: true, body });
-const err = (id, code, m) => send({ v: 2, kind: "response", id, ok: false, error: { code, message: String(m || "").replace(/[\x00-\x1f\x7f]+/g, " ").trim().slice(0, 200) || code, retryable: false } });
-const cap = (capability, action, callId, sessionId, payload) => new Promise((resolve, reject) => {
-  const id = "p:" + (++seq), body = { capability, payload: payload || {} };
-  if (action) body.action = action; if (callId) body.callId = callId; if (sessionId) body.sessionId = sessionId;
-  pending.set(id, { resolve, reject }); send({ v: 2, kind: "request", id, op: "capability.request", timeoutMs: 10000, body });
-});
-async function handleTool(msg) {
-  const b = msg.body || {}, input = b.input || {};
-  if (b.tool === "sync_setting") {
-    send({ v: 2, kind: "notify", op: "tool.progress", body: { callId: b.callId, stage: "node", message: "syncing:" + String(input.key || ""), percent: 50 } });
-    await cap("settings.write", "set", b.callId, b.sessionId, { key: input.key, value: input.value });
-    const got = await cap("settings.read", "get", b.callId, b.sessionId, { key: input.key });
-    const res = { saved: true, found: Boolean(got && got.found), value: got ? got.value : null, pid: process.pid };
-    return ok(msg.id, { content: JSON.stringify(res), output: res, summary: "node setting synced" });
-  }
-  if (b.tool === "probe_escape") {
-    const rep = { readPasswdOk: false, readPasswdCode: "", execSubprocOk: false, execSubprocCode: "", pid: process.pid };
-    try { fs.readFileSync("/etc/passwd", "utf8"); rep.readPasswdOk = true; } catch (e) { rep.readPasswdCode = e?.code ? String(e.code) : String(e); }
-    try { execSync("/bin/echo hi"); rep.execSubprocOk = true; } catch (e) { rep.execSubprocCode = e?.code ? String(e.code) : String(e); }
-    return ok(msg.id, { content: JSON.stringify(rep), output: rep, summary: "escape probe done" });
-  }
-  err(msg.id, "not_found", "unknown tool: " + String(b.tool || ""));
-}
-async function handleFrame(msg) {
-  if (msg.kind === "response") {
-    const w = pending.get(msg.id); if (!w) return; pending.delete(msg.id);
-    return msg.ok ? w.resolve(msg.body ? msg.body.data : null) : w.reject(new Error(msg.error?.message || "capability error"));
-  }
-  if (msg.kind !== "request") return;
-  try {
-    const b = msg.body || {};
-    if (msg.op === "hello") ok(msg.id, { pluginId: b.pluginId, pluginVersion: b.pluginVersion, manifestSha256: b.manifestSha256, selected: { major: 2, minor: 0 }, nonce: b.nonce, concurrency: 2, features: ["channels-v2"] });
-    else if (msg.op === "ping") ok(msg.id, {});
-    else if (msg.op === "shutdown") process.stdout.write(JSON.stringify({ v: 2, kind: "response", id: msg.id, ok: true, body: {} }) + "\n", () => process.exit(0));
-    else if (msg.op === "tool.call") await handleTool(msg);
-    else if (msg.op === "ui.mount") ok(msg.id, { mounted: true });
-    else if (msg.op === "ui.rpc") ok(msg.id, { result: { method: b.method, surfaceId: b.surfaceId, sessionId: b.sessionId || "", args: b.args || {}, runtime: "node", pid: process.pid } });
-    else err(msg.id, "unsupported", "unsupported op: " + String(msg.op || ""));
-  } catch (e) { err(msg.id, "handler_error", e?.message ? String(e.message) : String(e)); }
-}
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (c) => { buf += c; for (let i = buf.indexOf("\n"); i >= 0; i = buf.indexOf("\n")) { const l = buf.slice(0, i); buf = buf.slice(i + 1); if (l) try { void handleFrame(JSON.parse(l)); } catch (_e) {} } });
-process.stdin.on("end", () => process.exit(0));
 `
 
 type e2eTrackedChild struct {
@@ -156,12 +117,6 @@ func (l *e2eTrackedLauncher) launchRaw(ctx context.Context, img pluginhost.Verif
 		return nil, pluginapi.NewError(pluginapi.CodeUntrusted, "e2e controlled launcher rejected staged artifact")
 	}
 	cmd := exec.Command(img.StagedPath)
-	if img.Runtime == pluginapi.RuntimeNode {
-		if strings.TrimSpace(policy.NodeBinaryPath) == "" {
-			return nil, pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "missing managed node binary path")
-		}
-		cmd = exec.Command(policy.NodeBinaryPath, "--jitless", "--no-addons", "--disallow-code-generation-from-strings", img.StagedPath)
-	}
 	cmd.Dir, cmd.Env = policy.TempDir, []string{"HOME=" + policy.TempDir, "TMPDIR=" + policy.TempDir, "PLUME_PLUGIN_ID=" + img.PluginID}
 	configureDesktopTestCmd(cmd)
 	return e2eStartDesktopChild(cmd)
@@ -313,69 +268,11 @@ func e2eHasToolDef(reg *agent.Registry, sessionID, name string, filter agent.Ses
 	return slices.ContainsFunc(reg.DefinitionsForSession(sessionID, true, filter), func(d llm.ToolDefinition) bool { return d.Name == name })
 }
 
-func e2eProbeNode(bin string) (string, error) {
-	probeCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	probe := exec.CommandContext(probeCtx, bin, "--version")
-	probe.Env = []string{}
-	out, err := probe.CombinedOutput()
-	return strings.TrimSpace(string(out)), err
-}
-
-func e2ePrepareManagedNode(t *testing.T, nodeSrcReal string) string {
-	t.Helper()
-	managedDir := filepath.Join(e2eEvalDir(t.TempDir()), "managed-node")
-	e2eMust(t, os.MkdirAll(managedDir, 0o700), "mkdir managed-node")
-	dst := filepath.Join(managedDir, "node"+e2eExeExt())
-	in, err := os.Open(nodeSrcReal)
-	e2eMust(t, err, "open host node")
-	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o500)
-	e2eMust(t, err, "create managed node")
-	_, err = io.Copy(out, in)
-	e2eMust(t, err, "copy managed node binary")
-	e2eMust(t, out.Chmod(0o500), "chmod managed node binary")
-	e2eMust(t, out.Close(), "close managed node binary")
-
-	// 因为生产托管 Node 是官方单文件自包含构建，复制后先以空环境探测能否独立启动。
-	copyOut, copyErr := e2eProbeNode(dst)
-	if copyErr == nil {
-		return dst
-	}
-	if runtime.GOOS == "darwin" {
-		// 因为 Apple Silicon 复制后的 Mach-O 可能缺失有效签名而被 AMFI 终止，先尝试 ad-hoc 重签。
-		if os.Chmod(dst, 0o700) == nil {
-			if csOut, csErr := exec.Command("codesign", "--force", "--sign", "-", dst).CombinedOutput(); csErr != nil {
-				t.Logf("ad-hoc codesign for copied node failed: %v (%s)", csErr, strings.TrimSpace(string(csOut)))
-			}
-			if chErr := os.Chmod(dst, 0o500); chErr != nil {
-				t.Logf("restore copied node mode failed: %v", chErr)
-			}
-			if _, reErr := e2eProbeNode(dst); reErr == nil {
-				return dst
-			}
-		}
-	}
-	// 因为 Homebrew 等动态链接的 node 依赖 @loader_path/../lib 相对路径共享库，单文件复制脱离原目录后无法运行；
-	// 为避免在 macOS CI Runner 上永久跳过本 E2E，在确认宿主真实二进制满足 launcher 普通非软链约束且空环境可执行后直接复用。
-	if absSrc, absErr := filepath.Abs(nodeSrcReal); absErr == nil {
-		nodeSrcReal = absSrc
-	}
-	if info, lerr := os.Lstat(nodeSrcReal); lerr == nil && info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
-		if ver, srcErr := e2eProbeNode(nodeSrcReal); srcErr == nil {
-			t.Logf("managed node single-file copy cannot run standalone (%v: %s); reusing resolved host node %s (%s)", copyErr, copyOut, nodeSrcReal, ver)
-			return nodeSrcReal
-		}
-	}
-	t.Skipf("host node %s is not runnable in isolated environment (copy: %v\n%s)", nodeSrcReal, copyErr, copyOut)
-	return ""
-}
-
-func e2eSetupDirectLocal(t *testing.T, ctx context.Context, dataDir, stagingDir string, launcher *e2eTrackedLauncher, nodeRes func(context.Context) (string, error), pluginID, sessionID string, tools ...string) (*Runtime, *agent.Registry) {
+func e2eSetupDirectLocal(t *testing.T, ctx context.Context, dataDir, stagingDir string, launcher *e2eTrackedLauncher, pluginID, sessionID string, tools ...string) (*Runtime, *agent.Registry) {
 	t.Helper()
 	rt := NewWithConfig(pluginhost.Config{
 		DataDir: dataDir, PluginRoots: DefaultPluginRoots(dataDir), StagingDir: stagingDir,
-		Launcher: launcher, HostAPI: pluginapi.V2_0Range, NodeBinaryResolver: nodeRes,
+		Launcher: launcher, HostAPI: pluginapi.V2_0Range,
 	}, func(fn func()) { fn() })
 	t.Cleanup(func() { _ = rt.Close(context.Background()); launcher.assertZeroResidual(t) })
 	reg := agent.NewRegistry()
@@ -480,7 +377,7 @@ func TestE2EGoV2PluginFullLifecycle(t *testing.T) {
 	}
 	pluginDir, _ := e2eInstallPluginAt(t, envDir, pluginID, artPath, binBytes, 0o700, htmlBytes, manifest)
 	launcher := &e2eTrackedLauncher{stagingRoot: filepath.Clean(stagingDir), wantHash: binSHA}
-	rt, agentReg := e2eSetupDirectLocal(t, ctx, dataDir, stagingDir, launcher, nil, pluginID, sessionID, qualifiedTool)
+	rt, agentReg := e2eSetupDirectLocal(t, ctx, dataDir, stagingDir, launcher, pluginID, sessionID, qualifiedTool)
 
 	// 1. 经 LookupFor 执行真实 Go 插件工具：进度流、Vault 隔离、审批强命名空间与工作区 CAS 记账。
 	notePath := filepath.Join(wsDir, "note.txt")
@@ -548,41 +445,35 @@ func TestE2EGoV2PluginFullLifecycle(t *testing.T) {
 	e2eUninstallAndClose(t, ctx, rt, launcher, pluginDir, pluginID)
 }
 
-func TestE2ENodeAndHTMLV2PluginLiveLauncher(t *testing.T) {
+func TestE2EGoAndHTMLV2PluginLiveLauncher(t *testing.T) {
 	ctx := context.Background()
 	t.Setenv(EnvPluginPaths, "")
-	nodeSrc, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("host node binary not available; skipping Node v2 E2E test")
-	}
-	nodeSrcReal, err := filepath.EvalSymlinks(nodeSrc)
-	e2eMust(t, err, "resolve host node path")
 
-	const pluginID, sessionID = "com.e2e.nodev2", "sess-e2e-node"
+	const pluginID, sessionID = "com.e2e.gov2", "sess-e2e-live"
 	syncToolName := pluginID + "/sync_setting"
+	binBytes, binSHA := e2eCompileGoV2Plugin(t)
 	dataDir := e2eEvalDir(t.TempDir())
-	stagingDir, nodeCopy := filepath.Join(dataDir, ".plugin-staging"), e2ePrepareManagedNode(t, nodeSrcReal)
-	jsBytes := []byte(e2eNodePluginSource)
-	jsSHA := e2eSHA256Hex(jsBytes)
-	htmlBytes := []byte(`<!doctype html><html><head><title>Node V2</title></head><body><section>node-ui</section></body></html>`)
-	pluginDir, _ := e2eInstallLocalPlugin(t, dataDir, pluginID, "dist/index.mjs", jsBytes, 0o600, htmlBytes, pluginapi.Manifest{
-		ManifestVersion: pluginapi.ManifestVersion, ID: pluginID, Version: "1.0.0", DisplayName: "Node v2 E2E Plugin", Description: "Single-file ESM Node 24 + HTML v2 plugin",
-		API: pluginapi.V2_0Range, Runtime: pluginapi.RuntimeNode,
-		Artifacts: map[string]pluginapi.Artifact{"any": {Path: "dist/index.mjs", SHA256: jsSHA, Size: int64(len(jsBytes))}},
+	stagingDir, target := filepath.Join(dataDir, ".plugin-staging"), pluginhost.CurrentPlatform()
+	artPath := "bin/" + target + "/plugin" + e2eExeExt()
+	htmlBytes := []byte(`<!doctype html><html><head><title>Go HTML V2</title></head><body><section>native-ui</section></body></html>`)
+	pluginDir, _ := e2eInstallLocalPlugin(t, dataDir, pluginID, artPath, binBytes, 0o700, htmlBytes, pluginapi.Manifest{
+		ManifestVersion: pluginapi.ManifestVersion, ID: pluginID, Version: "1.0.0", DisplayName: "Go + HTML v2 E2E Plugin", Description: "Go native-bin + HTML v2 plugin",
+		API: pluginapi.V2_0Range, Runtime: pluginapi.RuntimeNativeBin,
+		Artifacts: map[string]pluginapi.Artifact{target: {Path: artPath, SHA256: binSHA, Size: int64(len(binBytes))}},
 		UIAssets:  []pluginapi.AssetDigest{{Path: "ui/index.html", SHA256: e2eSHA256Hex(htmlBytes), Size: int64(len(htmlBytes))}},
 		Tools: []pluginapi.ToolDef{
 			{Name: "sync_setting", Title: "Sync Setting", Description: "Writes and reads a plugin setting via host gateway.", InputSchema: json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"key":{"type":"string"},"value":{"type":"string"}},"required":["key","value"]}`), TimeoutMs: 15000},
 		},
 		Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapSettingsRead}, {Name: pluginapi.CapSettingsWrite}},
-		UISlots:      []pluginapi.UISlotDecl{{Kind: pluginapi.UISlotPanel, ID: "node_panel", Title: "Node Panel", Entry: "ui/index.html"}},
+		UISlots:      []pluginapi.UISlotDecl{{Kind: pluginapi.UISlotPanel, ID: "live_panel", Title: "Live Panel", Entry: "ui/index.html"}},
 		Limits:       &pluginapi.ResourceLimits{MaxToolConcurrency: 2, MaxMemoryMB: 128},
 	})
 
 	launcher := &e2eTrackedLauncher{base: pluginlauncher.New()}
-	rt, agentReg := e2eSetupDirectLocal(t, ctx, dataDir, stagingDir, launcher, func(context.Context) (string, error) { return nodeCopy, nil }, pluginID, sessionID, syncToolName)
+	rt, agentReg := e2eSetupDirectLocal(t, ctx, dataDir, stagingDir, launcher, pluginID, sessionID, syncToolName)
 
 	// 1. 执行 sync_setting 验证 settings.json 持久化与回读 + tool.progress 流。
-	tc := &agent.ToolContext{SessionID: sessionID, CallID: "call-e2e-node-1", IsTopLevel: true, Scope: workspace.Scope{CWD: e2eEvalDir(t.TempDir()), DataDir: dataDir}, Permission: agent.PermissionAuto}
+	tc := &agent.ToolContext{SessionID: sessionID, CallID: "call-e2e-live-1", IsTopLevel: true, Scope: workspace.Scope{CWD: e2eEvalDir(t.TempDir()), DataDir: dataDir}, Permission: agent.PermissionAuto}
 	var syncRes struct {
 		Saved, Found bool
 		Value        string
@@ -596,16 +487,16 @@ func TestE2ENodeAndHTMLV2PluginLiveLauncher(t *testing.T) {
 		t.Fatalf("expected persisted settings.json with theme_mode=obsidian, err=%v raw=%q", err, string(raw))
 	}
 
-	// 2. InvokeUIRPC 命中 Node 后端并验证 staged ui/index.html。
+	// 2. InvokeUIRPC 命中 Go 原生后端并验证 staged ui/index.html。
 	e2eVerifyUIAndRPC(t, ctx, rt, pluginID, stagingDir, pluginapi.UIRPCRequest{
-		SurfaceID: "node_panel", Method: "fetch_state", SessionID: sessionID, Args: json.RawMessage(`{"tab":"overview"}`),
-	}, htmlBytes, `"runtime":"node"`, `"method":"fetch_state"`)
+		SurfaceID: "live_panel", Method: "fetch_state", SessionID: sessionID, Args: json.RawMessage(`{"tab":"overview"}`),
+	}, htmlBytes, `"runtime":"native-bin"`, `"method":"fetch_state"`)
 
 	// 3. 停用、卸载并验证工具不可见与零残留进程。
 	e2eMust(t, rt.SetPluginEnabled(ctx, pluginID, false), "SetPluginEnabled(false)")
 	if e2eHasToolDef(agentReg, sessionID, syncToolName, rt.ToolFilter()) {
-		t.Fatalf("disabled node plugin tools must be hidden")
+		t.Fatalf("disabled plugin tools must be hidden")
 	}
-	e2eWaitUntil(t, 3*time.Second, "node process stopped after disable", func() bool { return rt.Host().Stats().RunningProcs == 0 })
+	e2eWaitUntil(t, 3*time.Second, "plugin process stopped after disable", func() bool { return rt.Host().Stats().RunningProcs == 0 })
 	e2eUninstallAndClose(t, ctx, rt, launcher, pluginDir, pluginID)
 }

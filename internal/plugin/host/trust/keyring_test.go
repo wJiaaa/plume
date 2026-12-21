@@ -262,7 +262,7 @@ func TestReleasePolicyInjectedValidKeysAndDefaultFailClosed(t *testing.T) {
 	}
 
 	// 验证真实 Ed25519 验签闭环（合法前缀放行，越权前缀拒绝）。
-	rawManifest := []byte(`{"manifestVersion":2,"id":"com.plume.demo","version":"1.0.0","displayName":"Demo","api":{"major":2,"minMinor":0,"maxMinor":0},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + strings.Repeat("a", 64) + `"}}}`)
+	rawManifest := []byte(`{"manifestVersion":2,"id":"com.plume.demo","version":"1.0.0","displayName":"Demo","api":{"major":2,"minMinor":0,"maxMinor":0},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}}}`)
 	sig, err := SignManifest(rawManifest, "plume-release-2026", priv)
 	if err != nil {
 		t.Fatalf("SignManifest 失败：%v", err)
@@ -375,7 +375,7 @@ func TestReleasePolicyHardRejectsForbiddenTestKeysAndRevokedEntries(t *testing.T
 	}
 
 	// 验证被吊销密钥签出的清单在 ReleasePolicy 下必被拒绝。
-	rawManifest := []byte(`{"manifestVersion":2,"id":"com.plume.demo","version":"1.0.0","displayName":"Demo","api":{"major":2,"minMinor":0,"maxMinor":0},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + strings.Repeat("b", 64) + `"}}}`)
+	rawManifest := []byte(`{"manifestVersion":2,"id":"com.plume.demo","version":"1.0.0","displayName":"Demo","api":{"major":2,"minMinor":0,"maxMinor":0},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("b", 64) + `"}}}`)
 	revSig, err := SignManifest(rawManifest, "official-revoked", privRevoked)
 	if err != nil {
 		t.Fatal(err)

@@ -194,10 +194,10 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 
 	// 3. 显式空串 presentation 与废弃字段 nativeView / host_native 在严格解码与校验期一律拒绝。
 	for _, badRaw := range []string{
-		`{"manifestVersion":2,"id":"com.acme.empty","version":"1.0.0","displayName":"Empty","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"p1","presentation":""}]}`,
-		`{"manifestVersion":2,"id":"com.acme.empty","version":"1.0.0","displayName":"Empty","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"p1","nativeView":""}]}`,
-		`{"manifestVersion":2,"id":"com.acme.legacy","version":"1.0.0","displayName":"Legacy","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"p1","presentation":"host_native","nativeView":"diff"}]}`,
-		`{"manifestVersion":2,"id":"com.acme.legacy2","version":"1.0.0","displayName":"Legacy2","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"tool_card","id":"c1","nativeView":"summary_card"}]}`,
+		`{"manifestVersion":2,"id":"com.acme.empty","version":"1.0.0","displayName":"Empty","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"p1","presentation":""}]}`,
+		`{"manifestVersion":2,"id":"com.acme.empty","version":"1.0.0","displayName":"Empty","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"p1","nativeView":""}]}`,
+		`{"manifestVersion":2,"id":"com.acme.legacy","version":"1.0.0","displayName":"Legacy","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"p1","presentation":"host_native","nativeView":"diff"}]}`,
+		`{"manifestVersion":2,"id":"com.acme.legacy2","version":"1.0.0","displayName":"Legacy2","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"tool_card","id":"c1","nativeView":"summary_card"}]}`,
 	} {
 		_, err := ParseManifest([]byte(badRaw))
 		var perr *Error

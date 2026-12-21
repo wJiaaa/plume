@@ -39673,13 +39673,13 @@ func (msgs Messages) ExtConnectorDeleteDesc() string {
 	return Catalog.Format(msgs.locale, "extConnectorDeleteDesc", nil)
 }
 
-// ExtPluginsPhaseTitle says "v2 插件运行时（Node / Native 双轨）"
+// ExtPluginsPhaseTitle says "v2 插件运行时（Go 原生）"
 // in the language the app shows.
 func ExtPluginsPhaseTitle() string {
 	return Catalog.Say("extPluginsPhaseTitle", nil)
 }
 
-// ExtPluginsPhaseTitle says "v2 插件运行时（Node / Native 双轨）"
+// ExtPluginsPhaseTitle says "v2 插件运行时（Go 原生）"
 // in the language of msgs.
 func (msgs Messages) ExtPluginsPhaseTitle() string {
 	return Catalog.Format(msgs.locale, "extPluginsPhaseTitle", nil)
@@ -42109,13 +42109,13 @@ func (msgs Messages) ExtLocalUploadErrMissingID() string {
 	return Catalog.Format(msgs.locale, "extLocalUploadErrMissingID", nil)
 }
 
-// ExtLocalUploadErrUnsupportedRuntime says "不支持的插件运行轨道：{runtime}（仅支持 node 或 native-bin）"
+// ExtLocalUploadErrUnsupportedRuntime says "不支持的插件运行轨道：{runtime}（仅支持 native-bin）"
 // in the language the app shows.
 func ExtLocalUploadErrUnsupportedRuntime(runtime string) string {
 	return Catalog.Say("extLocalUploadErrUnsupportedRuntime", map[string]any{"runtime": runtime})
 }
 
-// ExtLocalUploadErrUnsupportedRuntime says "不支持的插件运行轨道：{runtime}（仅支持 node 或 native-bin）"
+// ExtLocalUploadErrUnsupportedRuntime says "不支持的插件运行轨道：{runtime}（仅支持 native-bin）"
 // in the language of msgs.
 func (msgs Messages) ExtLocalUploadErrUnsupportedRuntime(runtime string) string {
 	return Catalog.Format(msgs.locale, "extLocalUploadErrUnsupportedRuntime", map[string]any{"runtime": runtime})

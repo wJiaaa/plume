@@ -381,8 +381,6 @@ func externalRuntimeLabel(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
 	case "":
 		return ""
-	case "node":
-		return "Node"
 	case "native-bin":
 		return "Native"
 	default:

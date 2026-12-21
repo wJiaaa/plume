@@ -1,9 +1,10 @@
-// process_staging_test.go 验证外部插件 staging 二进制短名命名规则、Node 轨兼容以及升级旧副本安全清理。
+// process_staging_test.go 验证外部插件 staging 二进制短名命名规则、退役 Node 轨道拒载以及升级旧副本安全清理。
 package pluginhost
 
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -135,22 +136,9 @@ func TestPrepareStagedImageUsesShortNameAndCleansLegacyBinary(t *testing.T) {
 	}
 }
 
-func TestPrepareStagedImageKeepsNodeEntryName(t *testing.T) {
+func TestPrepareStagedImageRejectsRetiredNodeRuntime(t *testing.T) {
 	srcRoot := t.TempDir()
 	stagingRoot := t.TempDir()
-
-	script := []byte("export default {};\n")
-	sum := sha256.Sum256(script)
-	shaHex := hex.EncodeToString(sum[:])
-
-	artRel := "dist/index.mjs"
-	artFull := filepath.Join(srcRoot, filepath.FromSlash(artRel))
-	if err := os.MkdirAll(filepath.Dir(artFull), 0o755); err != nil {
-		t.Fatalf("mkdir dist dir: %v", err)
-	}
-	if err := os.WriteFile(artFull, script, 0o644); err != nil {
-		t.Fatalf("write script: %v", err)
-	}
 
 	cand := &trust.DiscoveredPlugin{
 		ID:         "com.plumeai.demo-node",
@@ -159,22 +147,13 @@ func TestPrepareStagedImageKeepsNodeEntryName(t *testing.T) {
 		Manifest: pluginapi.Manifest{
 			ID:      "com.plumeai.demo-node",
 			Version: "1.0.0",
-			Runtime: pluginapi.RuntimeNode,
-			Artifacts: map[string]pluginapi.Artifact{
-				"any": {
-					Path:   artRel,
-					SHA256: shaHex,
-					Size:   int64(len(script)),
-				},
-			},
+			Runtime: pluginapi.RuntimeKind("node"),
 		},
 	}
 
-	img, err := prepareStagedImage(stagingRoot, cand)
-	if err != nil {
-		t.Fatalf("prepareStagedImage(node) failed: %v", err)
-	}
-	if got := filepath.Base(img.StagedPath); got != "index.mjs" {
-		t.Fatalf("node staged basename = %q, want index.mjs", got)
+	_, err := prepareStagedImage(stagingRoot, cand)
+	var perr *pluginapi.Error
+	if !errors.As(err, &perr) || perr.Code != pluginapi.CodeInvalidManifest {
+		t.Fatalf("prepareStagedImage(node) must return CodeInvalidManifest, got %v", err)
 	}
 }

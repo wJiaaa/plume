@@ -705,7 +705,7 @@ def resolve_go_expr(
 
 
 def iter_prod_files(root: Path) -> list[tuple[Path, str]]:
-    """遍历待扫描的生产代码文件（.go 非 _test.go、sdk/ts/src/*.ts、manifest-v2.schema.json）。"""
+    """遍历待扫描的生产代码文件（.go 非 _test.go、manifest-v2.schema.json）。"""
     out: list[tuple[Path, str]] = []
     skip_dirs = {".git", "node_modules", "build", "dist", ".cache", "testdata", "vendor"}
     for dirpath, dirnames, filenames in os.walk(root):
@@ -714,8 +714,6 @@ def iter_prod_files(root: Path) -> list[tuple[Path, str]]:
             full = Path(dirpath) / fn
             rel = full.relative_to(root).as_posix()
             if fn.endswith(".go") and not fn.endswith("_test.go"):
-                out.append((full, rel))
-            elif rel.startswith("sdk/ts/src/") and fn.endswith(".ts") and not fn.endswith(".test.ts"):
                 out.append((full, rel))
             elif rel == "pkg/pluginapi/manifest-v2.schema.json":
                 out.append((full, rel))
@@ -1320,7 +1318,6 @@ def _build_valid_synthetic_repo(root: Path) -> None:
         ),
     )
     _write_text(root / "pkg/pluginapi/manifest-v2.schema.json", '{"title":"manifest"}\n')
-    _write_text(root / "sdk/ts/src/protocol.ts", "// valid ts\nexport const OK = 1;\n")
 
     # 5. 关键验收测试文件（含注释与字符串提及 t.Skip() 及测试内提及 UIFiles，验证零误报）。
     for rel_test, fn_name in REQUIRED_TEST_FILES:

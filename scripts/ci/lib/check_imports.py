@@ -184,6 +184,10 @@ ALLOWED_MATRIX = {
     "plume/internal/infra/platform": {
         "plume/internal/infra/storage/atomicfile",
     },
+    "plume/internal/infra/platform/noderuntime": {
+        "plume/internal/infra/netguard",
+        "plume/internal/infra/storage/atomicfile",
+    },
     "plume/internal/infra/platform/ota": {
         "plume/internal/infra/storage/atomicfile",
         "plume/internal/infra/storage/jsonstore",
@@ -670,7 +674,6 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "capimpl",
             "extproviders",
             "mcpbridge",
-            "noderuntime",
             "procstdio",
         }),
         "capext": frozenset({"capext/sshhost", "capext/appearancehost", "capext/scheduled", "capimpl", "extproviders"}),

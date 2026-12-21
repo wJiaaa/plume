@@ -165,21 +165,21 @@ func TestDiscoverPluginRootsPriorityShadowsAndDirectEnvDir(t *testing.T) {
 	}
 }
 
-func TestDiscoverPluginRootsLocalAndEnvDefaultTrustAndNodeRuntime(t *testing.T) {
+func TestDiscoverPluginRootsLocalAndEnvDefaultTrustAndNativeRuntime(t *testing.T) {
 	base := t.TempDir()
 	localRoot := filepath.Join(base, "local-plugins")
 	localDir := filepath.Join(localRoot, "vendor.localdirect")
-	localRaw, localArtSHA, localUIDigest := writeNodePluginDir(t, localDir, "vendor.localdirect", "1.0.0",
-		[]byte("export default { direct: true };\n"),
+	localRaw, localArtSHA, localUIDigest := writeNativePluginDir(t, localDir, "vendor.localdirect", "1.0.0",
+		[]byte("native-direct-stub\n"),
 		map[string][]byte{"ui/index.html": []byte("<div>direct</div>")},
 	)
 	localManSHA := sha256HexBytes(localRaw)
 
 	envRoot := filepath.Join(base, "env-plugins")
-	pluginDir := filepath.Join(envRoot, "vendor.nodeui")
+	pluginDir := filepath.Join(envRoot, "vendor.nativeui")
 
-	rawManifest, artSHA, uiDigest := writeNodePluginDir(t, pluginDir, "vendor.nodeui", "1.2.0",
-		[]byte("export default {};\n"),
+	rawManifest, artSHA, uiDigest := writeNativePluginDir(t, pluginDir, "vendor.nativeui", "1.2.0",
+		[]byte("native-ui-stub\n"),
 		map[string][]byte{"ui/index.html": []byte("<div>ok</div>")},
 	)
 	manifestSHA := sha256HexBytes(rawManifest)
@@ -207,8 +207,9 @@ func TestDiscoverPluginRootsLocalAndEnvDefaultTrustAndNodeRuntime(t *testing.T) 
 		t.Fatalf("expected 1 plugin, got %d", len(got))
 	}
 	p := got[0]
-	if p.Disabled() || !p.LocalTrusted || !p.Unsigned || p.Artifact.Path != "dist/index.mjs" || p.UIAssetsDigest != uiDigest {
-		t.Fatalf("expected enabled env node plugin, got %+v", p)
+	wantArtPath := nativeTestArtifactPath(CurrentPlatform())
+	if p.Disabled() || !p.LocalTrusted || !p.Unsigned || p.Artifact.Path != wantArtPath || p.UIAssetsDigest != uiDigest {
+		t.Fatalf("expected enabled env native plugin, got %+v", p)
 	}
 	if wantGen := manifestSHA + ":" + artSHA + ":" + uiDigest; p.Generation != wantGen {
 		t.Fatalf("generation mismatch: got=%q want=%q", p.Generation, wantGen)
@@ -407,16 +408,20 @@ func TestDiscoverPluginRootsRejectsExternalEmptyEntryAndRetiredFields(t *testing
 	base := t.TempDir()
 	localRoot := filepath.Join(base, "local")
 	marketRoot := filepath.Join(base, "market")
-	jsBytes := []byte("export default {};\n")
-	jsSum := sha256.Sum256(jsBytes)
-	jsSHA := hex.EncodeToString(jsSum[:])
+	target := CurrentPlatform()
+	artPath := nativeTestArtifactPath(target)
+	binBytes := []byte("native-stub\n")
+	binSum := sha256.Sum256(binBytes)
+	binSHA := hex.EncodeToString(binSum[:])
+	nativeArtJSON := `"runtime":"native-bin","artifacts":{"` + target + `":{"path":"` + artPath + `","sha256":"` + binSHA + `"}}`
 
-	writeNodePkg := func(dir string, rawManifest string, sign bool) {
+	writeNativePkg := func(dir string, rawManifest string, sign bool) {
 		t.Helper()
-		if err := os.MkdirAll(filepath.Join(dir, "dist"), 0o700); err != nil {
+		fullBin := filepath.Join(dir, filepath.FromSlash(artPath))
+		if err := os.MkdirAll(filepath.Dir(fullBin), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(dir, "dist", "index.mjs"), jsBytes, 0o600); err != nil {
+		if err := os.WriteFile(fullBin, binBytes, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(rawManifest), 0o600); err != nil {
@@ -433,19 +438,19 @@ func TestDiscoverPluginRootsRejectsExternalEmptyEntryAndRetiredFields(t *testing
 		}
 	}
 
-	writeNodePkg(
+	writeNativePkg(
 		filepath.Join(localRoot, "com.acme.noentry"),
-		`{"manifestVersion":2,"id":"com.acme.noentry","version":"1.0.0","displayName":"NoEntry","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"`+jsSHA+`"}},"uiSlots":[{"kind":"page","id":"ops","title":"Ops"}]}`,
+		`{"manifestVersion":2,"id":"com.acme.noentry","version":"1.0.0","displayName":"NoEntry","api":{"major":2,"minMinor":0,"maxMinor":2},`+nativeArtJSON+`,"uiSlots":[{"kind":"page","id":"ops","title":"Ops"}]}`,
 		false,
 	)
-	writeNodePkg(
+	writeNativePkg(
 		filepath.Join(localRoot, "com.acme.legacy"),
-		`{"manifestVersion":2,"id":"com.acme.legacy","version":"1.0.0","displayName":"Legacy","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"`+jsSHA+`"}},"uiSlots":[{"kind":"panel","id":"p1","presentation":"host_native","nativeView":"diff_workspace"}]}`,
+		`{"manifestVersion":2,"id":"com.acme.legacy","version":"1.0.0","displayName":"Legacy","api":{"major":2,"minMinor":0,"maxMinor":2},`+nativeArtJSON+`,"uiSlots":[{"kind":"panel","id":"p1","presentation":"host_native","nativeView":"diff_workspace"}]}`,
 		false,
 	)
-	writeNodePkg(
+	writeNativePkg(
 		filepath.Join(marketRoot, "plume.noentry"),
-		`{"manifestVersion":2,"id":"plume.noentry","version":"2.0.0","displayName":"Plume NoEntry","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"`+jsSHA+`"}},"uiSlots":[{"kind":"settings","id":"prefs","title":"Prefs"}]}`,
+		`{"manifestVersion":2,"id":"plume.noentry","version":"2.0.0","displayName":"Plume NoEntry","api":{"major":2,"minMinor":0,"maxMinor":2},`+nativeArtJSON+`,"uiSlots":[{"kind":"settings","id":"prefs","title":"Prefs"}]}`,
 		true,
 	)
 

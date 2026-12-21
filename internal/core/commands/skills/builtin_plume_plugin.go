@@ -1,4 +1,4 @@
-// builtin_plume_plugin.go 通过 //go:embed 嵌入内置双轨 `$plume-plugin` 技能与参考文档，
+// builtin_plume_plugin.go 通过 //go:embed 嵌入内置 Go 原生 `$plume-plugin` 技能与参考文档，
 // 在无磁盘技能的冷启动环境下向 SkillManager 提供默认兜底可见的只读技能条目与参考文件读取。
 package skills
 
@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	// BuiltinPlumePluginName 是随应用内置的双轨插件开发技能名（对应 `$plume-plugin`）。
+	// BuiltinPlumePluginName 是随应用内置的 Go 原生插件开发技能名（对应 `$plume-plugin`）。
 	BuiltinPlumePluginName = "plume-plugin"
 
 	builtinPlumePluginEmbedDir = "builtin/plume-plugin"

@@ -13,7 +13,7 @@ import (
 const validSHA = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 const validNonce = "0123456789abcdef0123456789abcdef"
 
-func goldenNodeManifestJSON() string {
+func goldenFullNativeManifestJSON() string {
 	return `{
   "manifestVersion": 2,
   "id": "com.example.jira",
@@ -21,9 +21,9 @@ func goldenNodeManifestJSON() string {
   "displayName": "Jira Workspace",
   "description": "Manage Jira issues inside Plume.",
   "api": {"major": 2, "minMinor": 0, "maxMinor": 0},
-  "runtime": "node",
+  "runtime": "native-bin",
   "artifacts": {
-    "any": {"path": "dist/index.mjs", "sha256": "` + validSHA + `", "size": 4096}
+    "darwin-arm64": {"path": "bin/darwin-arm64/plugin", "sha256": "` + validSHA + `", "size": 4096}
   },
   "uiAssets": [
     {"path": "ui/panel.html", "sha256": "` + validSHA + `", "size": 1024},
@@ -159,14 +159,15 @@ func TestV2ConstantsAndSignatureDomain(t *testing.T) {
 		V2_5Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 5}) ||
 		V2_6Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 6}) ||
 		V2_7Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 7}) ||
-		HostAPIRange != V2_7Range {
-		t.Fatalf("unexpected v2 ranges: V2_0Range=%+v V2_1Range=%+v V2_2Range=%+v V2_3Range=%+v V2_4Range=%+v V2_5Range=%+v V2_6Range=%+v V2_7Range=%+v HostAPIRange=%+v", V2_0Range, V2_1Range, V2_2Range, V2_3Range, V2_4Range, V2_5Range, V2_6Range, V2_7Range, HostAPIRange)
+		V2_8Range != (VersionRange{Major: 2, MinMinor: 0, MaxMinor: 8}) ||
+		HostAPIRange != V2_8Range {
+		t.Fatalf("unexpected v2 ranges: V2_7Range=%+v V2_8Range=%+v HostAPIRange=%+v", V2_7Range, V2_8Range, HostAPIRange)
 	}
 	if ManifestSignatureDomainV2 != "plume.plugin.manifest.v2\x00" {
 		t.Fatalf("unexpected signature domain: %q", ManifestSignatureDomainV2)
 	}
 	if MaxFrameBytes != 1024*1024 || MaxManifestBytes != 128*1024 || MaxSigBytes != 1024 ||
-		MaxPayloadBytes != 256*1024 || MaxNodeBundleBytes != 32*1024*1024 ||
+		MaxPayloadBytes != 256*1024 ||
 		MaxUIAssetsTotalBytes != 32*1024*1024 || MaxBinaryBytes != 256*1024*1024 || MaxJSONDepth != 16 ||
 		MaxTimeoutMs != 1800000 {
 		t.Fatal("v2 size/depth/timeout constants do not match specification")
@@ -174,18 +175,18 @@ func TestV2ConstantsAndSignatureDomain(t *testing.T) {
 }
 
 func TestParseManifestV2GoldenAndRoundtrip(t *testing.T) {
-	mNode, err := ParseManifest([]byte(goldenNodeManifestJSON()))
+	mFull, err := ParseManifest([]byte(goldenFullNativeManifestJSON()))
 	if err != nil {
-		t.Fatalf("ParseManifest node golden failed: %v", err)
+		t.Fatalf("ParseManifest full native-bin golden failed: %v", err)
 	}
-	if mNode.Runtime != RuntimeNode || len(mNode.UIAssets) != 2 || len(mNode.UISlots) != 3 ||
-		len(mNode.UISlots[2].ToolLine) == 0 ||
-		mNode.Limits == nil || mNode.Limits.MaxToolConcurrency != 6 || mNode.Limits.MaxMemoryMB != 384 {
-		t.Fatalf("unexpected node manifest: %+v", mNode)
+	if mFull.Runtime != RuntimeNativeBin || len(mFull.UIAssets) != 2 || len(mFull.UISlots) != 3 ||
+		len(mFull.UISlots[2].ToolLine) == 0 ||
+		mFull.Limits == nil || mFull.Limits.MaxToolConcurrency != 6 || mFull.Limits.MaxMemoryMB != 384 {
+		t.Fatalf("unexpected full native-bin manifest: %+v", mFull)
 	}
-	marshaled, err := json.Marshal(mNode)
+	marshaled, err := json.Marshal(mFull)
 	if err != nil {
-		t.Fatalf("Marshal node manifest failed: %v", err)
+		t.Fatalf("Marshal manifest failed: %v", err)
 	}
 	if _, err := ParseManifest(marshaled); err != nil {
 		t.Fatalf("ParseManifest roundtrip failed: %v\nraw=%s", err, string(marshaled))
@@ -199,18 +200,18 @@ func TestParseManifestV2GoldenAndRoundtrip(t *testing.T) {
 		t.Fatalf("unexpected native-bin manifest: %+v", mBin)
 	}
 
-	minimalNode := `{
-		"manifestVersion":2,"id":"fixture.node","version":"0.0.1","displayName":"Node Minimal",
-		"api":{"major":2,"minMinor":0,"maxMinor":0},"runtime":"node",
-		"artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + validSHA + `"}}
+	minimalBin := `{
+		"manifestVersion":2,"id":"fixture.native","version":"0.0.1","displayName":"Native Minimal",
+		"api":{"major":2,"minMinor":0,"maxMinor":0},"runtime":"native-bin",
+		"artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + validSHA + `"}}
 	}`
-	if _, err := ParseManifest([]byte(minimalNode)); err != nil {
-		t.Fatalf("minimal node manifest failed: %v", err)
+	if _, err := ParseManifest([]byte(minimalBin)); err != nil {
+		t.Fatalf("minimal native-bin manifest failed: %v", err)
 	}
 }
 
 func TestParseManifestRejectsV1AndInvalidCases(t *testing.T) {
-	baseNode := goldenNodeManifestJSON()
+	baseFull := goldenFullNativeManifestJSON()
 	baseBin := goldenNativeBinManifestJSON()
 	v1Manifest := `{
 		"manifestVersion": 1,
@@ -221,55 +222,63 @@ func TestParseManifestRejectsV1AndInvalidCases(t *testing.T) {
 		"artifacts": {"darwin-arm64": {"path": "bin/darwin-arm64/plugin", "sha256": "` + validSHA + `"}},
 		"tools": [], "hooks": [], "capabilities": []
 	}`
+	retiredNodeManifest := `{
+		"manifestVersion": 2,
+		"id": "com.example.node",
+		"version": "1.0.0",
+		"displayName": "Retired Node",
+		"api": {"major": 2, "minMinor": 0, "maxMinor": 0},
+		"runtime": "node",
+		"artifacts": {"any": {"path": "dist/index.mjs", "sha256": "` + validSHA + `"}}
+	}`
 
 	cases := []struct {
 		name string
 		raw  []byte
 	}{
 		{"v1_full_manifest", []byte(v1Manifest)},
-		{"v1_manifest_version", []byte(strings.Replace(baseNode, `"manifestVersion": 2`, `"manifestVersion": 1`, 1))},
-		{"v1_api_major", []byte(strings.Replace(baseNode, `"major": 2`, `"major": 1`, 1))},
+		{"v1_manifest_version", []byte(strings.Replace(baseFull, `"manifestVersion": 2`, `"manifestVersion": 1`, 1))},
+		{"v1_api_major", []byte(strings.Replace(baseFull, `"major": 2`, `"major": 1`, 1))},
+		{"retired_node_runtime", []byte(retiredNodeManifest)},
 		{"empty", nil},
 		{"too_large", []byte(strings.Repeat(" ", MaxManifestBytes+1))},
 		{"invalid_utf8", []byte("{\"manifestVersion\":2,\"id\":\"\xff\"}")},
-		{"trailing_value", []byte(baseNode + " {}")},
+		{"trailing_value", []byte(baseFull + " {}")},
 		{"duplicate_key", []byte(`{"manifestVersion":2,"manifestVersion":2}`)},
 		{"escaped_duplicate_key", []byte(`{"manifestVersion":2,"id":"com.a.b","\u0069d":"com.a.b"}`)},
 		{"unknown_field_legacy_hooks", []byte(strings.Replace(baseBin, `"capabilities":`, `"hooks":[],"capabilities":`, 1))},
-		{"null_field", []byte(strings.Replace(baseNode, `"providers": true`, `"providers": null`, 1))},
-		{"float_manifest_version", []byte(strings.Replace(baseNode, `"manifestVersion": 2`, `"manifestVersion": 2.0`, 1))},
-		{"reserved_plume_namespace", []byte(strings.Replace(baseNode, `"com.example.jira"`, `"plume.builtin"`, 1))},
-		{"version_leading_zero", []byte(strings.Replace(baseNode, `"2.1.0"`, `"02.1.0"`, 1))},
-		{"version_prerelease", []byte(strings.Replace(baseNode, `"2.1.0"`, `"2.1.0-alpha.1"`, 1))},
-		{"api_min_gt_max", []byte(strings.Replace(baseNode, `"minMinor": 0, "maxMinor": 0`, `"minMinor": 2, "maxMinor": 1`, 1))},
-		{"unknown_runtime", []byte(strings.Replace(baseNode, `"runtime": "node"`, `"runtime": "python"`, 1))},
-		{"node_wrong_key", []byte(strings.Replace(baseNode, `"any":`, `"darwin-arm64":`, 1))},
-		{"node_path_not_mjs", []byte(strings.Replace(baseNode, `"dist/index.mjs"`, `"dist/index.js"`, 1))},
-		{"node_path_traversal", []byte(strings.Replace(baseNode, `"dist/index.mjs"`, `"dist/../evil.mjs"`, 1))},
-		{"node_size_too_large", []byte(strings.Replace(baseNode, `"size": 4096`, `"size": 33554433`, 1))},
+		{"null_field", []byte(strings.Replace(baseFull, `"providers": true`, `"providers": null`, 1))},
+		{"float_manifest_version", []byte(strings.Replace(baseFull, `"manifestVersion": 2`, `"manifestVersion": 2.0`, 1))},
+		{"reserved_plume_namespace", []byte(strings.Replace(baseFull, `"com.example.jira"`, `"plume.builtin"`, 1))},
+		{"version_leading_zero", []byte(strings.Replace(baseFull, `"2.1.0"`, `"02.1.0"`, 1))},
+		{"version_prerelease", []byte(strings.Replace(baseFull, `"2.1.0"`, `"2.1.0-alpha.1"`, 1))},
+		{"api_min_gt_max", []byte(strings.Replace(baseFull, `"minMinor": 0, "maxMinor": 0`, `"minMinor": 2, "maxMinor": 1`, 1))},
+		{"unknown_runtime", []byte(strings.Replace(baseFull, `"runtime": "native-bin"`, `"runtime": "python"`, 1))},
+		{"native_any_key_rejected", []byte(strings.Replace(baseFull, `"darwin-arm64":`, `"any":`, 1))},
+		{"native_size_too_large", []byte(strings.Replace(baseFull, `"size": 4096`, `"size": 268435457`, 1))},
 		{"native_path_target_mismatch", []byte(strings.Replace(baseBin, `"bin/darwin-arm64/plugin"`, `"bin/linux-amd64/plugin"`, 1))},
 		{"native_windows_missing_exe", []byte(strings.Replace(baseBin, `"bin/windows-amd64/plugin.exe"`, `"bin/windows-amd64/plugin"`, 1))},
 		{"uppercase_sha256", []byte(strings.Replace(baseBin, validSHA, strings.ToUpper(validSHA), 1))},
-		{"ui_asset_traversal", []byte(strings.Replace(baseNode, `"ui/app.js"`, `"ui/../secret.js"`, 1))},
-		{"ui_asset_backslash", []byte(strings.Replace(baseNode, `"ui/app.js"`, `"ui\\app.js"`, 1))},
-		{"ui_asset_abs_path", []byte(strings.Replace(baseNode, `"ui/app.js"`, `"/ui/app.js"`, 1))},
-		{"ui_asset_empty_seg", []byte(strings.Replace(baseNode, `"ui/app.js"`, `"ui//app.js"`, 1))},
-		{"ui_asset_total_overflow", []byte(strings.Replace(baseNode, `"size": 2048`, `"size": 33554432`, 1))},
-		{"ui_slot_unlisted_entry", []byte(strings.Replace(baseNode, `"entry": "ui/panel.html"`, `"entry": "ui/missing.html"`, 1))},
-		{"ui_slot_tool_line_not_object", []byte(strings.Replace(baseNode, `"toolLine": {
+		{"ui_asset_traversal", []byte(strings.Replace(baseFull, `"ui/app.js"`, `"ui/../secret.js"`, 1))},
+		{"ui_asset_backslash", []byte(strings.Replace(baseFull, `"ui/app.js"`, `"ui\\app.js"`, 1))},
+		{"ui_asset_abs_path", []byte(strings.Replace(baseFull, `"ui/app.js"`, `"/ui/app.js"`, 1))},
+		{"ui_asset_empty_seg", []byte(strings.Replace(baseFull, `"ui/app.js"`, `"ui//app.js"`, 1))},
+		{"ui_asset_total_overflow", []byte(strings.Replace(baseFull, `"size": 2048`, `"size": 33554432`, 1))},
+		{"ui_slot_unlisted_entry", []byte(strings.Replace(baseFull, `"entry": "ui/panel.html"`, `"entry": "ui/missing.html"`, 1))},
+		{"ui_slot_tool_line_not_object", []byte(strings.Replace(baseFull, `"toolLine": {
         "tool": "issue_query",
         "verb": "Query issue",
         "verbByLang": {"zh": "查询工单"},
         "targetExpr": "args.project"
       }`, `"toolLine": "bad"`, 1))},
-		{"self_provide_inject", []byte(strings.Replace(baseNode, `"com.example.auth"`, `"com.example.jira.service"`, 1))},
-		{"duplicate_event", []byte(strings.Replace(baseNode, `"context.reset"`, `"session.opened"`, 1))},
-		{"invalid_interceptor_phase", []byte(strings.Replace(baseNode, `"phase": "both"`, `"phase": "around"`, 1))},
-		{"net_fetch_missing_domains", []byte(strings.Replace(baseNode, `"domains": ["api.example.com", "*.atlassian.net"], `, ``, 1))},
-		{"net_fetch_bad_domain", []byte(strings.Replace(baseNode, `"api.example.com"`, `"https://api.example.com"`, 1))},
-		{"non_net_fetch_with_domains", []byte(strings.Replace(baseNode, `{"name": "ui.publish"}`, `{"name": "ui.publish", "domains": ["example.com"]}`, 1))},
-		{"limits_concurrency_high", []byte(strings.Replace(baseNode, `"maxToolConcurrency": 6`, `"maxToolConcurrency": 9`, 1))},
-		{"limits_memory_high", []byte(strings.Replace(baseNode, `"maxMemoryMB": 384`, `"maxMemoryMB": 513`, 1))},
+		{"self_provide_inject", []byte(strings.Replace(baseFull, `"com.example.auth"`, `"com.example.jira.service"`, 1))},
+		{"duplicate_event", []byte(strings.Replace(baseFull, `"context.reset"`, `"session.opened"`, 1))},
+		{"invalid_interceptor_phase", []byte(strings.Replace(baseFull, `"phase": "both"`, `"phase": "around"`, 1))},
+		{"net_fetch_missing_domains", []byte(strings.Replace(baseFull, `"domains": ["api.example.com", "*.atlassian.net"], `, ``, 1))},
+		{"net_fetch_bad_domain", []byte(strings.Replace(baseFull, `"api.example.com"`, `"https://api.example.com"`, 1))},
+		{"non_net_fetch_with_domains", []byte(strings.Replace(baseFull, `{"name": "ui.publish"}`, `{"name": "ui.publish", "domains": ["example.com"]}`, 1))},
+		{"limits_concurrency_high", []byte(strings.Replace(baseFull, `"maxToolConcurrency": 6`, `"maxToolConcurrency": 9`, 1))},
+		{"limits_memory_high", []byte(strings.Replace(baseFull, `"maxMemoryMB": 384`, `"maxMemoryMB": 513`, 1))},
 		{"deep_nesting", []byte(strings.Repeat(`{"a":`, 18) + `1` + strings.Repeat(`}`, 18))},
 	}
 
@@ -295,9 +304,9 @@ func TestManifestReservedNamespaceAndDuplicateTools(t *testing.T) {
 		Version:         "2.0.0",
 		DisplayName:     "Echo Tool",
 		API:             V2_0Range,
-		Runtime:         RuntimeNode,
+		Runtime:         RuntimeNativeBin,
 		Artifacts: map[string]Artifact{
-			"any": {Path: "dist/index.mjs", SHA256: validSHA, Size: 128},
+			"darwin-arm64": {Path: "bin/darwin-arm64/plugin", SHA256: validSHA, Size: 128},
 		},
 		Tools: []ToolDef{
 			{Name: "echo", Description: "Echo", InputSchema: schema},

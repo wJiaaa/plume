@@ -1,5 +1,5 @@
 // manager.go 实现托管单一版本 Node 运行时的进程内单飞按需下载、本地完整性复核、
-// 原子安装落位、启动期残留暂存目录清理与 pluginhost.Config.NodeBinaryResolver 适配器。
+// 原子安装落位与启动期残留暂存目录清理（专供桌面随包 TypeScript LSP 复用）。
 package noderuntime
 
 import (

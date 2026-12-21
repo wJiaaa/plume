@@ -1,8 +1,8 @@
-# ADR-0006：Plume 插件体系 v2、Node/Go 双轨、双层 UI 与受控进程启动器
+# ADR-0006：Plume 插件体系 v2、Go 原生单轨、双层 UI 与受控进程启动器
 
-- 状态：已采纳并修订（全面取代 v1/v1.1 协议与旧版 Electron 市场；后续修订移除了外部插件 OS 硬沙箱层、`execution` 双轨字段与 `trusted-local.json` 授权表，统一收敛为单轨 `internal/plugin/launcher` 受控启动器 + 本地/开发目录无签名默认信任）
+- 状态：已采纳并修订（全面取代 v1/v1.1 协议与旧版 Electron 市场；后续修订移除了外部插件 OS 硬沙箱层、`execution` 双轨字段、`trusted-local.json` 授权表以及 `runtime: "node"` 插件轨道与 `@plumeai/plugin-sdk`，统一收敛为 Go 原生二进制 `runtime: "native-bin"` + 单轨 `internal/plugin/launcher` 受控启动器 + 本地/开发目录无签名默认信任；托管 `internal/infra/platform/noderuntime` 仅专供桌面随包 TypeScript LSP 使用，与插件运行时彻底解耦）
 - 关联决策：修订 [ADR-0002（原生插件化微内核与双模块边界）](0002-native-plugin-boundary.md)，承接 [ADR-0005（全仓原子化分层架构与低耦合高内聚目录规范）](0005-atomic-modular-architecture.md)
-- 适用范围：Plume 原生桌面端（`module plume`）、独立纯标准库契约子模块（`module github.com/wJiaaa/plume/pkg`）、TypeScript SDK（`@plumeai/plugin-sdk`）、`plume-plugin` CLI 与 v2 插件市场生态
+- 适用范围：Plume 原生桌面端（`module plume`）、独立纯标准库契约子模块（`module github.com/wJiaaa/plume/pkg`）、`plume-plugin` CLI 与 v2 插件市场生态
 
 ## 背景与演进动因
 
@@ -14,7 +14,7 @@ ADR-0002 建立的双模块隔离与三道安全防线为 Plume 原生桌面端�
 4. **跨平台 OS 沙箱未闭环**：Linux 在禁止子进程时缺少内嵌 seccomp 过滤，Windows 缺少 AppContainer 隔离边界，正式 Keyring 默认空表亦未建立本地插件显式授权轨道。
 5. **旧协议与旧 Electron 市场历史包袱**：继续维持 v1/v1.1 协议与旧 `plume-plugins/marketplace.json` / `package.json` 兼容分支，将在清单解析、线协议编解码、UI Schema、信任校验与市场安装全链路引入长期双轨复杂度与旧实现残留。
 
-因此，本决策一次性定型 **Plume 插件体系 v2**，在不牺牲宿主稳定性与 OS 级安全边界的前提下，补齐双轨运行时、双层 UI、四通道并发协议、能力网关与三端硬沙箱，并彻底清场 v1 协议与旧 Electron 市场。
+因此，本决策一次性定型 **Plume 插件体系 v2**，在不牺牲宿主稳定性与安全边界的前提下，收敛为 Go 原生二进制单轨运行时、双层 UI、四通道并发协议、能力网关与受控进程启动器，并彻底清场 v1 协议与旧 Electron 市场。
 
 ## 定型决策
 
@@ -35,16 +35,9 @@ ADR-0002 建立的双模块隔离与三道安全防线为 Plume 原生桌面端�
 
 ### 3. 对 ADR-0002 的两项受控修订
 
-#### 修订一：后端运行轨道扩展（`native-bin` + 托管单文件 `node` 双轨）
+#### 修订一：后端运行轨道收敛为纯 Go 原生二进制单轨（`runtime: "native-bin"`）
 
-修订 ADR-0002「外部插件仅允许独立原生可执行文件」的限制，形成共享同一套 v2 stdio 线协议的双轨后端：
-
-- **轨道 A：`runtime: "node"`（TypeScript / Node 主力外部生态）**
-  - **托管单一版本运行时**：宿主按需下载经过官方 SHA-256 校验的单一固定版本 Node 二进制至 `<DataDir>/runtimes/node-<ver>/`，仅在安装或开发 Node 插件时拉取，不拖大基础安装包，绝不依赖用户 `$PATH` 中的随机 Node。
-  - **不可变单文件产物**：仅允许运行清单 `artifacts["any"]` 声明并经 SHA-256 核验的单文件 ESM 产物 `dist/index.mjs`（≤ 32 MiB），严禁加载散落 `node_modules` 与平台相关 C++ `.node` 原生扩展。
-  - **受控进程启动**：同样以独立子进程经 `ProcessLauncher` 从不可变 staging 运行（绝不嵌入主进程 JS 引擎）。一份构建产物直接跨 macOS、Linux、Windows 运行，终端用户零 Go 编译器即可现场由 Agent 生成、测试并热加载。
-- **轨道 B：`runtime: "native-bin"`（Go 原生二进制轨道）**
-  - 延续纯 Go 标准库 `pkg/pluginsdk` 与新增内存测试套件 `pkg/pluginsdk/plugintest`，按平台键 `artifacts["<os>-<arch>"]` 分发不可变原生二进制（≤ 256 MiB），适合低内存常驻服务、系统级计算与闭源原生分发。
+早期草案曾尝试并行维护 `runtime: "node"`（`@plumeai/plugin-sdk` + `esbuild` 单文件 ESM）与 `runtime: "native-bin"` 双轨，但双语协议与测试维护税过高；现已正式移除 `runtime: "node"` 与 TypeScript 插件 SDK，回归并定型单一 Go 原生二进制轨道（保留纯标准库 `pkg/pluginsdk` v2 与内存测试套件 `pkg/pluginsdk/plugintest`，按平台键 `artifacts["<os>-<arch>"]` 分发不可变原生二进制，≤ 256 MiB）。宿主的托管 `internal/infra/platform/noderuntime` 仅专供桌面内置随包 TypeScript LSP 复用，已从插件运行时彻底剥离。
 
 #### 修订二：页面渲染轨道扩展（隔离 HTML WebView + 原生轻槽位双层 UI）
 
@@ -89,8 +82,8 @@ pkg/                                        ← 独立纯 Go 标准库契约子�
 internal/plugin/
 ├── host/{.,transport,trust,uibatch,capgate,services}  ← L1 微内核（5 子包 ≤ 7，零 GUI/agent/session）
 ├── launcher/                               ← L1 单轨受控进程启动器（不可变 staging、环境净化与进程树回收）
-├── runtime/                                ← L3 装配桥接（ExternalAgentBridge/CapabilityRouter实装/UIBatch/热重载/托管Node）
-└── cli/{.,plume-plugin}                    ← 开发者 CLI（TS+HTML 与 Go 双轨脚手架/检查/测试/打包/签名）
+├── runtime/                                ← L3 装配桥接（ExternalAgentBridge/CapabilityRouter实装/UIBatch/热重载）
+└── cli/{.,plume-plugin}                    ← 开发者 CLI（Go 原生二进制脚手架/检查/测试/打包/签名）
 
 internal/ui/engines/
 ├── nativeui/                               ← L2 统一原生 AST 渲染引擎（Markdown ui 块 + 插件 uischema）

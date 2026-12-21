@@ -1,5 +1,5 @@
-// Package plugincli 实现纯 Go 的 Plume v2 双轨插件开发者命令行工具（plume-plugin），
-// 支持 Node+HTML 与 Go 原生二进制双轨，覆盖 init / check / test / build / sign / pack / install / dev / link 全生命周期子命令，
+// Package plugincli 实现纯 Go 的 Plume v2 插件开发者命令行工具（plume-plugin），
+// 面向 Go 原生二进制（native-bin）与可选隔离 HTML 视图，覆盖 init / check / test / build / sign / pack / install / dev / link 全生命周期子命令，
 // 零 cgo、零 GUI 依赖。
 package plugincli
 
@@ -74,10 +74,10 @@ func printUsage(w io.Writer) {
 	fmt.Fprintln(w, "用法: plume-plugin <command> [options]")
 	fmt.Fprintln(w, "")
 	fmt.Fprintln(w, "子命令:")
-	fmt.Fprintln(w, "  init [dir]     初始化 v2 插件脚手架（默认 --runtime=node，支持 --runtime=go）")
+	fmt.Fprintln(w, "  init [dir]     初始化 Go 原生（native-bin）v2 插件脚手架")
 	fmt.Fprintln(w, "  check [dir]    严格校验 manifest.json、无软链目录树、artifacts/uiAssets SHA-256 与 manifest.sig")
-	fmt.Fprintln(w, "  test [dir]     按 runtime 自动运行插件测试（node --test 或 GOWORK=off go test ./...）")
-	fmt.Fprintln(w, "  build [dir]    构建/校验双轨产物、扫描 ui/ 回写 uiAssets 与 artifacts SHA-256 并生成 dist/build.json")
+	fmt.Fprintln(w, "  test [dir]     运行 Go 插件单测（GOWORK=off go test ./...）")
+	fmt.Fprintln(w, "  build [dir]    构建 Go 原生产物、扫描 ui/ 回写 uiAssets 与 artifacts SHA-256 并生成 dist/build.json")
 	fmt.Fprintln(w, "  sign [dir]     使用 Ed25519 私钥按 v2 签名域生成 manifest.sig（支持 --gen-key）")
 	fmt.Fprintln(w, "  pack [dir]     生成确定性防穿越 tar.gz 发布包与 release.json，并输出包 SHA-256")
 	fmt.Fprintln(w, "  install [dir]  原子安装至 <DataDir>/local-plugins/<id>（默认 ~/.plume-mygo）")

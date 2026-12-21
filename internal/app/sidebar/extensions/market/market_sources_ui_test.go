@@ -100,7 +100,7 @@ func TestCommunityConfirmDialogAndOrphanConflictStates(t *testing.T) {
 		Kind:            coremarket.KindPlugin,
 		Name:            "Acme Helper",
 		Version:         "1.2.0",
-		Runtime:         coremarket.RuntimeNode,
+		Runtime:         coremarket.RuntimeNativeBin,
 		ProtocolVersion: coremarket.ProtocolVersionV2,
 		SourceID:        "acme-team",
 		SourceName:      "Acme Team",

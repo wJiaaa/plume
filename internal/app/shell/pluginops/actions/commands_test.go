@@ -281,14 +281,14 @@ func TestCommandsAutoSubmitOriginGuard_A014(t *testing.T) {
 	if err := os.MkdirAll(localDir, 0o700); err != nil {
 		t.Fatalf("mkdir local plugin: %v", err)
 	}
-	localManifest := `{"manifestVersion":2,"id":"com.example.ext-cmd","displayName":"Ext Cmd","version":"1.0.0","api":{"min":"2.0","max":"2.99"},"runtime":"node","entry":"dist/index.mjs","activation":{"mode":"on_demand"}}`
+	localManifest := `{"manifestVersion":2,"id":"com.example.ext-cmd","displayName":"Ext Cmd","version":"1.0.0","api":{"min":"2.0","max":"2.99"},"runtime":"native-bin","entry":"bin/darwin-arm64/plugin","activation":{"mode":"on_demand"}}`
 	if err := os.WriteFile(filepath.Join(localDir, "manifest.json"), []byte(localManifest), 0o600); err != nil {
 		t.Fatalf("write local manifest: %v", err)
 	}
-	if err := os.MkdirAll(filepath.Join(localDir, "dist"), 0o700); err != nil {
-		t.Fatalf("mkdir dist: %v", err)
+	if err := os.MkdirAll(filepath.Join(localDir, "bin", "darwin-arm64"), 0o700); err != nil {
+		t.Fatalf("mkdir bin: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(localDir, "dist", "index.mjs"), []byte("export {};\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(localDir, "bin", "darwin-arm64", "plugin"), []byte("native-stub\n"), 0o700); err != nil {
 		t.Fatalf("write entry: %v", err)
 	}
 

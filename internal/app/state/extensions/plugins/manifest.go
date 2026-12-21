@@ -56,7 +56,7 @@ type PluginOverview struct {
 	Version        string
 	Source         PluginSource
 	Origin         string // 插件发现来源："builtin" | "market" | "local" | "env"
-	Runtime        string // 插件运行轨道："builtin-contract" | "node" | "native-bin"
+	Runtime        string // 插件运行轨道："builtin-contract" | "native-bin"
 	Category       PluginCategory
 	Icon           *ui.SVG
 	Status         PluginStatus

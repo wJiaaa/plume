@@ -1,5 +1,5 @@
 // Package market 实现 Plume「插件市场」v2 在线目录（registry-v2.json）拉取、5 分钟缓存、
-// 安全校验解包以及插件（kind="plugin"，runtime="node"|"native-bin"）、技能合集（kind="skill"）
+// 安全校验解包以及插件（kind="plugin"，runtime="native-bin"）、技能合集（kind="skill"）
 // 与 MCP 连接器（kind="connector"）的安装、列举、卸载与来源优先级解析。
 // 本包属于 L1 核心业务层：严格零 GUI 依赖、零 cgo、零外部 tar 进程依赖。
 //
@@ -25,11 +25,9 @@ const (
 	RegistryVersionV2 = 2
 	// ProtocolVersionV2 是 v2 插件要求的宿主协议版本号。
 	ProtocolVersionV2 = 2
-	// BuildTargetAny 是跨平台构建包（如 runtime="node" 插件、技能合集与连接器）使用的平台键。
+	// BuildTargetAny 是跨平台构建包（如技能合集与连接器）使用的平台键。
 	BuildTargetAny = "any"
 
-	// RuntimeNode 标识基于跨平台 Node 运行时执行的 v2 插件。
-	RuntimeNode = "node"
 	// RuntimeNativeBin 标识按平台编译的原生二进制 v2 插件。
 	RuntimeNativeBin = "native-bin"
 
@@ -38,7 +36,7 @@ const (
 )
 
 func isValidPluginRuntime(rt string) bool {
-	return rt == RuntimeNode || rt == RuntimeNativeBin
+	return rt == RuntimeNativeBin
 }
 
 // NormalizeKind 将缺失或未知的 kind 归一化为 KindPlugin。

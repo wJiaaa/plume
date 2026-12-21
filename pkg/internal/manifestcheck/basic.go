@@ -24,7 +24,6 @@ const (
 	MinToolConcurrency         = 1
 	MaxToolConcurrency         = 8
 	MaxMemoryMB                = 512
-	MaxNodeBundleBytes         = 32 * 1024 * 1024
 	MaxUIAssetsTotalBytes      = 32 * 1024 * 1024
 	MaxBinaryBytes             = 256 * 1024 * 1024
 	MaxToolsPerManifest        = 64

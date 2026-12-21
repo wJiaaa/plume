@@ -27,7 +27,6 @@ import (
 	"plume/internal/plugin/runtime/capimpl"
 	"plume/internal/plugin/runtime/extproviders"
 	"plume/internal/plugin/runtime/mcpbridge"
-	"plume/internal/plugin/runtime/noderuntime"
 	"plume/internal/plugin/runtime/procstdio"
 	"plume/internal/ui/engines/pluginsurface"
 )
@@ -41,7 +40,6 @@ type Runtime struct {
 	host         *pluginhost.Host
 	capRouter    *capimpl.Router
 	capGate      *capgate.Gate
-	nodeRT       *noderuntime.Manager
 	svcReg       *services.Registry
 	svcRouter    *services.Router
 	hostServices HostServices
@@ -114,8 +112,6 @@ type Runtime struct {
 	hookSeq            atomic.Uint64
 	hookOnce           sync.Once
 	hookCh             chan pluginapi.HookEvent
-	managedNodeActive  bool
-	nodePrewarming     atomic.Bool
 	initialRefreshDone atomic.Bool
 }
 

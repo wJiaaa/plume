@@ -94,7 +94,7 @@ func parseCatalogJSON(raw []byte, base *url.URL, target string) ([]Entry, error)
 			}
 			protoVer = r.ProtocolVersion
 		}
-		build, ok := pickBuild(r.Builds, target)
+		build, ok := pickBuild(kind, r.Builds, target)
 		if !ok {
 			continue
 		}
@@ -175,7 +175,7 @@ func isValidRawBuild(b rawBuild) bool {
 		b.Size > 0 && b.Size <= maxPackageBytes
 }
 
-func pickBuild(builds map[string]rawBuild, target string) (rawBuild, bool) {
+func pickBuild(kind Kind, builds map[string]rawBuild, target string) (rawBuild, bool) {
 	if len(builds) == 0 {
 		return rawBuild{}, false
 	}
@@ -183,6 +183,10 @@ func pickBuild(builds map[string]rawBuild, target string) (rawBuild, bool) {
 		if b, ok := builds[t]; ok {
 			return b, isValidRawBuild(b)
 		}
+	}
+	// 原生二进制插件严格按目标平台键分发，不回退 builds["any"]；仅技能合集与连接器允许跨平台 "any"。
+	if kind == KindPlugin {
+		return rawBuild{}, false
 	}
 	if b, ok := builds[BuildTargetAny]; ok {
 		return b, isValidRawBuild(b)

@@ -1,4 +1,4 @@
-// Package noderuntime 管理插件体系 v2 托管的单一锁定版本 Node.js 运行时：
+// Package noderuntime 管理宿主托管的单一锁定版本 Node.js 运行时（专供桌面随包 TypeScript LSP 复用）：
 // 负责六大官方平台（darwin/linux/windows × amd64/arm64）锁定清单、抗 SSRF/DNS Rebinding HTTPS 下载、
 // 精确 SHA-256 核验、防路径穿越/防软链单二进制提取与 <DataDir>/runtimes/node-<ver>/ 只读原子托管，
 // 严禁回退或读取用户 $PATH 中的任意 node 可执行文件。

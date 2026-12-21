@@ -1,6 +1,6 @@
 # 插件体系 v2、插件市场与受控启动器
 
-Plume 采用纯契约内置插件与外部插件同构 v2（Node/Go 双轨、双层 UI、四通道并发协议、单轨受控进程启动器）架构（ADR-0002、ADR-0006）。外部插件来源验真、不可变 staging 受控启动与能力授权三道防线严格正交，任何修改不得削弱其中任一道。
+Plume 采用纯契约内置插件与外部插件同构 v2（Go 原生单轨、双层 UI、四通道并发协议、单轨受控进程启动器）架构（ADR-0002、ADR-0006）。外部插件来源验真、不可变 staging 受控启动与能力授权三道防线严格正交，任何修改不得削弱其中任一道。
 
 ## 开发准则
 
@@ -24,10 +24,9 @@ Plume 采用纯契约内置插件与外部插件同构 v2（Node/Go 双轨、双
   - 所有宿主能力统一经 `internal/plugin/host/capgate` 的 `CapabilityRouter` 裁决，插件无权自报审批；6 大分阶段洋葱拦截钩子必须保持 `readOnly` 单向收紧、数据目录保护与 `ToolOutput.changes` 完整性。
   - Steward 独占代管会话期间，界面常驻代管标识与一键「停止代管」，前后端双重硬拦截「以后不再问 / 总是允许」及权限向上提权。
 
-### 3. Node/Go 双轨后端与双层 UI
+### 3. Go 原生单轨后端与双层 UI
 
-- **Node 轨道（`runtime: "node"`）**：只运行宿主按官方 SHA-256 托管的固定版本 Node + 单文件不可变 ESM `dist/index.mjs`（≤ 32 MiB），默认 `--jitless`，严禁散落 `node_modules` 或 `.node` 原生扩展，不依赖用户 `$PATH` 中的随机 Node。
-- **Go 轨道（`runtime: "native-bin"`）与 15 个纯契约内置插件**：消费纯标准库 `pkg/pluginsdk` v2 与 `pkg/pluginsdk/plugintest`（≤ 256 MiB）。全部 15 个纯契约内置插件后端均归口 `internal/plugin/builtin/**` 并登记于 `APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS`（`collab/{bots,review,sessions,sidechat,spawnsession,subagents}`、`ops/{image,sessioncards,ssh,usage}`、`scheduled`、`vcs/{pullrequests,worktree}`、`web/{browser,preview}`，由 `check_imports.py` 双向紧致校验；`internal/plugin/builtin/documents` 保留为不导入 `pkg/pluginsdk` 的纯后端文档工具库），零 `plume/internal/...` 依赖，在宿主内经 `RegisterBuiltinContractPlugin`（纯 `InMemoryTransport`，彻底移除内嵌 `embed.FS` HTML UI 资产）运行，内置清单省略 `presentation`/`entry` 且严禁携带静态 UI 资产；复制至仓库外独立模块注入非保留发行身份后可零源码改动直接作为外部二进制经 `ProcessLauncher` 运行；应用壳层 `internal/app/**` 严禁直引 `pkg/pluginsdk`，统一经 `ContractSpec` 包装与 `internal/plugin/runtime` 装配，历史旧式目录 `internal/app/shell/builtin/` 已永久退役并由 CI 禁止回潮。
+- **Go 原生二进制轨道（`runtime: "native-bin"`，唯一外部后端轨道）与 15 个纯契约内置插件**：消费纯标准库 `pkg/pluginsdk` v2 与 `pkg/pluginsdk/plugintest`（≤ 256 MiB），已移除 `runtime: "node"` 与 TypeScript 插件 SDK（托管 `internal/infra/platform/noderuntime` 仅专供桌面随包 TypeScript LSP 使用，与插件体系完全解耦）。全部 15 个纯契约内置插件后端均归口 `internal/plugin/builtin/**` 并登记于 `APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS`（`collab/{bots,review,sessions,sidechat,spawnsession,subagents}`、`ops/{image,sessioncards,ssh,usage}`、`scheduled`、`vcs/{pullrequests,worktree}`、`web/{browser,preview}`，由 `check_imports.py` 双向紧致校验；`internal/plugin/builtin/documents` 保留为不导入 `pkg/pluginsdk` 的纯后端文档工具库），零 `plume/internal/...` 依赖，在宿主内经 `RegisterBuiltinContractPlugin`（纯 `InMemoryTransport`，彻底移除内嵌 `embed.FS` HTML UI 资产）运行，内置清单省略 `presentation`/`entry` 且严禁携带静态 UI 资产；复制至仓库外独立模块注入非保留发行身份后可零源码改动直接作为外部二进制经 `ProcessLauncher` 运行；应用壳层 `internal/app/**` 严禁直引 `pkg/pluginsdk`，统一经 `ContractSpec` 包装与 `internal/plugin/runtime` 装配，历史旧式目录 `internal/app/shell/builtin/` 已永久退役并由 CI 禁止回潮。
 - **内置原生视图双层承载与隔离 HTML 视图层（`internal/app/state/extensions/views/` + `internal/app/shell/pluginui`）**：
   - **内置原生视图与排他绑定**：15 个内置插件的 **29** 个复杂/专属槽位（覆盖 `V01`–`V27` 及 `V15b` `plume.pull-requests/page_sidebar/pull-requests-sidebar`、`V13b` `plume.subagents/agent_delivery/subagent-delivery`）归口 `internal/app/state/extensions/views/` 下 **14** 个原生视图叶子包；`internal/app/shell/wire_builtin_views.go` 是全部 29 项静态原生绑定的**唯一生产登记点**（各视图的 `New*Deps` 工厂留在对应 `pluginops/*` 叶子包内），主壳在启动期一次性静态登记 `(PluginID, Slot, SlotID)` 绑定，将待登记清单与已有内置目录合并交给 `ValidateBuiltinViewBindings` 双向核验（禁缺槽、禁重复、禁错来源、禁多生产者）。宿主验证整批清单并在提交锁内复核 ID 冲突，成功后一次发布目录，失败保留原目录和原实例；保留的声明式轻槽位（`session_mark`、`delete_note`、`environment_section` 与轻量 `native_settings` 等）继续走 `pluginsurface`，同槽位严格单所有者排他渲染。已彻底物理清除内嵌 `embed.FS` HTML 资产及退役的通用整页渲染器（`native_*`、`host_native`、`nativeView`、`NativeViewKind`）；外置来源（`market`/`local`/`env`）绝不命中内置视图函数，且外置插件声明废弃字段或空入口的第一层槽位在 `ParseManifest` 与发现/安装边界直接拒载。
   - **主壳插件宿主五叶子分工（`internal/app/shell/pluginops/*`）**：主壳组合根不再直接堆砌插件业务逻辑，按职责拆分为 5 个零互引、零互斥锁的宿主叶子：`capabilities`（独立无窗口 `NewBackend` + 桌面叠加 `NewDesktop` + 单次原子 `Bind` + `Steward` + 启动期只读种子导入）、`actions`（HostAction/URL/发布路由、命令与提及代际缓存、可见卡片、PR/图库/用量导出）、`collab`（角色策略、父子协作、任务投影与 `Scheduled` 定时任务宿主）、`ssh`（SSH 租约/服务与复用 `pluginui.Manager` 的受管终端）、`web`（`deskweb.Service`、单顶栏浏览器控制器、预览读写守卫与元素检视轮询）。

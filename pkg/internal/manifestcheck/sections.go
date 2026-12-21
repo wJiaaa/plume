@@ -30,20 +30,6 @@ func ValidateActivationAndScopes(mode, reason, observe, manage string) error {
 	return nil
 }
 
-// ValidateNodeArtifact 校验 node 轨道的单一 any 产物路径、摘要与体积上限。
-func ValidateNodeArtifact(path, sha256 string, size int64) error {
-	if !IsSafeRelativePath(path) || !strings.HasPrefix(path, "dist/") || !strings.HasSuffix(path, ".mjs") {
-		return fmt.Errorf("node artifact path must be a safe relative .mjs file under dist/")
-	}
-	if !IsLowerHex(sha256, 64) {
-		return fmt.Errorf("node artifact sha256 must be 64 lowercase hex chars")
-	}
-	if size < 0 || size > MaxNodeBundleBytes {
-		return fmt.Errorf("node artifact size out of 0..32 MiB range")
-	}
-	return nil
-}
-
 // ValidateNativeArtifact 校验 native-bin 轨道的单平台目标、规范路径、摘要与体积上限。
 func ValidateNativeArtifact(target, path, sha256 string, size int64) error {
 	if !IsSupportedTarget(target) {

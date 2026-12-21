@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -257,14 +258,20 @@ func TestCapextCompleteAndAgentRegistrySynthesisGuard(t *testing.T) {
 func TestBindPluginExtendedCapabilitiesEnrichesCatalogEnginesAndSurfacesErrors(t *testing.T) {
 	dataDir := t.TempDir()
 	pluginDir := filepath.Join(dataDir, "local-plugins", "com.plume.agy")
-	if err := os.MkdirAll(filepath.Join(pluginDir, "dist"), 0o700); err != nil {
+	platformTarget := runtime.GOOS + "-" + runtime.GOARCH
+	artPath := "bin/" + platformTarget + "/plugin"
+	if runtime.GOOS == "windows" {
+		artPath += ".exe"
+	}
+	binFull := filepath.Join(pluginDir, filepath.FromSlash(artPath))
+	if err := os.MkdirAll(filepath.Dir(binFull), 0o700); err != nil {
 		t.Fatalf("mkdir local plugin dir: %v", err)
 	}
-	jsBytes := []byte("export default {};\n")
-	if err := os.WriteFile(filepath.Join(pluginDir, "dist", "index.mjs"), jsBytes, 0o600); err != nil {
+	binBytes := []byte("native-agy-stub\n")
+	if err := os.WriteFile(binFull, binBytes, 0o700); err != nil {
 		t.Fatalf("write local plugin entry: %v", err)
 	}
-	sum := sha256.Sum256(jsBytes)
+	sum := sha256.Sum256(binBytes)
 	rawManifest, err := json.Marshal(pluginapi.Manifest{
 		ManifestVersion: pluginapi.ManifestVersion,
 		ID:              "com.plume.agy",
@@ -272,10 +279,10 @@ func TestBindPluginExtendedCapabilitiesEnrichesCatalogEnginesAndSurfacesErrors(t
 		DisplayName:     "AGY Plugin",
 		Description:     "验证外部引擎目录聚合与强刷报错",
 		API:             pluginapi.V2_0Range,
-		Runtime:         pluginapi.RuntimeNode,
+		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Artifacts: map[string]pluginapi.Artifact{
-			"any": {Path: "dist/index.mjs", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(jsBytes))},
+			platformTarget: {Path: artPath, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(binBytes))},
 		},
 	})
 	if err != nil {

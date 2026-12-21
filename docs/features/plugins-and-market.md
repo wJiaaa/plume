@@ -1,10 +1,10 @@
 # 插件市场、插件体系 v2 生态与自动更新（MyGo 原生版）
 
-本文档记录 Plume MyGo 原生桌面端的插件体系 v2、全新 v2 插件市场、Node/Go 双轨与双层 UI 生态、开发者 CLI、运行日志与全平台发布更新体系。架构决策与协议细节见 [ADR-0006](../adr/0006-plugin-v2-architecture.md) 与 [插件体系 v2 规范](../plugins/v2.md)。
+本文档记录 Plume MyGo 原生桌面端的插件体系 v2、全新 v2 插件市场、Go 原生单轨与双层 UI 生态、开发者 CLI、运行日志与全平台发布更新体系。架构决策与协议细节见 [ADR-0006](../adr/0006-plugin-v2-architecture.md) 与 [插件体系 v2 规范](../plugins/v2.md)。
 
 ## 1. 全新 v2 插件市场与统一发现
 
-- **v2 多源插件市场索引协议（`registryVersion: 2`）与抗 SSRF 缓存**（`internal/core/commands/market`）：已彻底移除旧版 Electron 市场 `plume-plugins/marketplace.json` 与 `package.json` 插件兼容分支，市场统一按 v2 索引协议收录三类原生兼容产物：技能合集（`kind: "skill"`）、MCP 连接器（`kind: "connector"`）以及 v2 插件（`kind: "plugin"`，携带 `runtime: "node" | "native-bin"`、`protocolVersion: 2`、安装包地址、SHA-256、权限摘要与 `prompts`）。市场采用「预置官方默认源（可停用或配置镜像 URL）+ 用户自定义多源（`<DataDir>/market/sources.json`，支持静态 HTTPS URL 与 GitHub `owner/repo[@ref]` 简写自动探测）」架构，由 `market.Manager` 并发拉取并隔离单源错误；安装记录绑定 `sourceId` 防止跨源同名覆盖或更新劫持，删除自定义源后已装扩展保留并进入孤立态（隐藏更新，重加同源自动恢复）。公网目录仅放行 HTTPS 与全球单播公网 IP，经 `netip` 语义网段校验与自定义 `DialContext` DNS 解析后 IP 复核阻断回环/私网/链路本地/IPv4-mapped IPv6/`*.localhost` 及 DNS Rebinding（仅在显式配置本机回环目录地址时允许本机回环调试），内置 5 分钟内存缓存、256 项容量上限与断网保旧兜底。
+- **v2 多源插件市场索引协议（`registryVersion: 2`）与抗 SSRF 缓存**（`internal/core/commands/market`）：已彻底移除旧版 Electron 市场 `plume-plugins/marketplace.json` 与 `package.json` 插件兼容分支，市场统一按 v2 索引协议收录三类原生兼容产物：技能合集（`kind: "skill"`）、MCP 连接器（`kind: "connector"`）以及 v2 插件（`kind: "plugin"`，携带 `runtime: "native-bin"`、`protocolVersion: 2`、安装包地址、SHA-256、权限摘要与 `prompts`）。市场采用「预置官方默认源（可停用或配置镜像 URL）+ 用户自定义多源（`<DataDir>/market/sources.json`，支持静态 HTTPS URL 与 GitHub `owner/repo[@ref]` 简写自动探测）」架构，由 `market.Manager` 并发拉取并隔离单源错误；安装记录绑定 `sourceId` 防止跨源同名覆盖或更新劫持，删除自定义源后已装扩展保留并进入孤立态（隐藏更新，重加同源自动恢复）。公网目录仅放行 HTTPS 与全球单播公网 IP，经 `netip` 语义网段校验与自定义 `DialContext` DNS 解析后 IP 复核阻断回环/私网/链路本地/IPv4-mapped IPv6/`*.localhost` 及 DNS Rebinding（仅在显式配置本机回环目录地址时允许本机回环调试），内置 5 分钟内存缓存、256 项容量上限与断网保旧兜底。
 - **真实 PNG 图标并发加载与语义兜底**：拉取目录后并发（上限 8 路，带 `iconFlights` 去重与失败负缓存）下载验证全部条目的 `assets/<id>/icon.png` 并经 `ui.DecodeBitmap` 解码渲染为 40px（卡片）/ 56px（详情）圆角图标；本机已安装技能合集、v2 插件与市场连接器（编辑配置后完整保留 `Plugin` / `ManagedBy` 元数据）统一渲染真图标，强制刷新或缓存失效时清理失败负缓存与旧本地图；无自定义 `icon.png` 的本地技能自动按语义匹配内嵌设计师 PNG 图标，仅最终缺失或损坏时回退单色首字母标记。
 - **连接器托管与 OAuth 取消**：支持 `.mcp.json` 插件托管连接器的独立启停与卡片内 `${NAME}` 占位符变量填写/替换/清除；OAuth 授权流支持即时取消，并经递增世代号（`gen`）隔离取消后立即重连的旧协程回调防竞态。
 - **统一五级发现、多源管理与市场交互闭环**：
@@ -14,11 +14,9 @@
   - 「设置 › 插件」开放外部插件启停开关、内联 HTML 设置区或 `uischema` 轻表单以及错误码/SDK 版本展开诊断；
   - 后台 30 分钟空闲只检查更新调度器（绑 `context.Context`、`time.Timer`）仅增量校验目录并刷新「可更新」角标（绝不后台静默覆盖代码），由用户显式点击单卡「更新」或「全部更新」执行升级。
 
-## 2. Node/Go 双轨运行、双层 UI、受控启动器与 Steward 代管
+## 2. Go 原生单轨、双层 UI、受控启动器与 Steward 代管
 
-- **纯 v2 协议、Node/Go 双轨与能力网关**：全面切换至 `manifestVersion: 2`（签名域 `plume.plugin.manifest.v2\x00`、四通道并发线协议 `v: 2`、标准 JSON Schema 富工具结果、6 大分阶段洋葱拦截钩子、跨插件 `provides`/`inject` 服务拓扑与 12 类 `CapabilityRouter` 原语），不再兼容 v1/v1.1 协议。支持两条后端轨道：
-  - **托管 Node 轨道（`runtime: "node"`）**：宿主按需下载经官方 SHA-256 校验的单一固定版本 Node 至 `<DataDir>/runtimes/node-<ver>/`，经宿主不可变 staging 与受控启动器运行单文件 `dist/index.mjs`（禁止 `node_modules` 与 `.node`），一份产物跨 macOS/Linux/Windows 且零 Go 工具链即可现场生成热加载；
-  - **Go 原生二进制轨道（`runtime: "native-bin"`）**：沿用纯标准库 `pkg/pluginsdk` v2 与 `pkg/pluginsdk/plugintest`，适合低内存常驻服务、重计算或闭源分发。
+- **纯 v2 协议、Go 原生单轨与能力网关**：全面切换至 `manifestVersion: 2`（签名域 `plume.plugin.manifest.v2\x00`、四通道并发线协议 `v: 2`、标准 JSON Schema 富工具结果、6 大分阶段洋葱拦截钩子、跨插件 `provides`/`inject` 服务拓扑与 12 类 `CapabilityRouter` 原语），不再兼容 v1/v1.1 协议，亦不再提供 `runtime: "node"` 插件轨道；外部插件统一走 **Go 原生二进制轨道（`runtime: "native-bin"`）**，消费纯标准库 `pkg/pluginsdk` v2 与 `pkg/pluginsdk/plugintest`。
 - **双层 UI 宿主（内置原生视图 + 外置隔离 HTML WebView + 原生轻槽位）**：
   - **内置原生视图与排他绑定**（`internal/app/state/extensions/views/` + `internal/app/shell/pluginui`）：14 个纯契约内置插件零内嵌 HTML 资产，27 个复杂/专属槽位归口 13 个原生视图叶子包（由主壳静态登记 `(PluginID, Slot, SlotID)` 绑定并经 `ValidateBuiltinViewBindings` 双向核验），保留轻槽位走声明式渲染，单槽单所有者；
   - **隔离 HTML 视图层**（`internal/app/shell/pluginui`，仅服务外置插件）：外置插件的大块交互页面（`page`、`panel`、`settings`、`tool_card`、`request_card`、`code_block`、`document_viewer`、`agent_delivery`、`conversation_card`，须具非空 `entry` 与受验 `uiAssets`；空入口与已退役 `host_native`/`nativeView` 在 `ParseManifest` 与发现边界直接拒载）在独立临时会话、`Untrusted: true` 的 `mygo.WebView` 中经 `plume-plugin-ui://` 内存协议渲染，强制校验 `mygo.CallerPage` 归属、清单 `uiAssets` SHA-256 白名单、统一 `MountSeq`/`InstanceGeneration` 代际与严格 CSP，由宿主注入实时主题 CSS 变量与 `window.plume` Bridge（敏感动作校验单次手势登记表签发的 `gestureToken`），并受单窗对话流卡片上限（默认 4）、全局面板/独立页 LRU 上限（默认 6）与弹窗遮挡规则管控；
@@ -29,10 +27,10 @@
 - **热重载与 `plugin://` 只读资源**（`internal/plugin/runtime/watcher.go`、`internal/core/commands/market/market_resource.go`）：窗口启动前确保创建 `<DataDir>/plugins`、`<DataDir>/local-plugins` 与 `<DataDir>/community-plugins`，通过 `mygo.WatchFiles` 递归监听上述目录与 `PLUME_PLUGIN_PATHS`（绑定 `Runtime.Close` 生命周期），经 200ms 防抖合批自动触发 `Host.Refresh()`；`plugin://` 协议统一接入 `resources.Router` 并经 `resources.ReadOnly` 剥离写权，支持按五级优先级列举与有界读取插件内文档（512 KiB 有界读 + O(1) UTF-8 截断边界回退）。
 - **v2 Steward 代管会话**：通过 v2 受控能力 `session.observe.all`（`observe: "all"`）与独占 `session.manage`（`manage: "sessions"`）支持跨会话观察与受限代管；需用户在插件详情页显式确认授权后激活，代管期间会话顶部常驻「由 X 代管转话（未核实）」与一键「停止代管」按钮，前后端双重硬拦截「以后不再问 / 总是允许」（审批卡片、`resolveApproval`、`BuildApprover`、`OnToggleToolAlwaysAllow`、`ResolvePlanApproval`、`OnPlanApproved`）以及权限模式向上提权（`requestPermissionModeChange`、`confirmEnableFullAccess` 仅允许收紧降权）。
 
-## 3. 双轨开发者工具链、`plume-plugin` CLI 与宿主运行日志
+## 3. Go 开发者工具链、`plume-plugin` CLI 与宿主运行日志
 
-- **双语 SDK 与测试框架**：提供纯 TypeScript 零宿主依赖 `@plumeai/plugin-sdk`（后端逻辑 + 前端 `window.plume` 类型 + 内存假宿主测试）与纯 Go 标准库 `pkg/pluginsdk` v2 + `pkg/pluginsdk/plugintest`，均可脱离桌面窗口独立完成自动化测试。
-- **`plume-plugin` CLI 与内置 `$plume-plugin` 技能**（`internal/plugin/cli` + `internal/plugin/cli/plume-plugin`）：纯 Go 零 cgo 实现 `init`、`check`、`test`、`build`、`sign`、`pack`、`install`、`dev`、`link` 9 个子命令，支持 TS/Node + HTML（默认）与 Go 原生二进制两种模板；应用启动时自动在 `<DataDir>/bin/plume-plugin`（默认 `~/.plume-mygo/bin/plume-plugin`，Windows 为 `.cmd`）生成入口，系统提示词按运行期 `DataDir` 动态生成路径；内置完整双轨 `$plume-plugin` 技能支撑 Agent 现场编写、验证与热加载插件。
+- **纯标准库 Go SDK 与测试框架**：提供纯 Go 标准库 `pkg/pluginsdk` v2 + `pkg/pluginsdk/plugintest`（Go 1.22+、零第三方依赖、零 cgo），可脱离桌面窗口独立完成自动化测试，并可选搭配隔离 HTML WebView（`ui/` + `window.plume` Bridge）或声明式原生轻槽位（`pkg/uischema`）。
+- **`plume-plugin` CLI 与内置 `$plume-plugin` 技能**（`internal/plugin/cli` + `internal/plugin/cli/plume-plugin`）：纯 Go 零 cgo 实现 `init`、`check`、`test`、`build`、`sign`、`pack`、`install`、`dev`、`link` 9 个子命令，默认生成 Go 原生二进制插件模板；应用启动时自动在 `<DataDir>/bin/plume-plugin`（默认 `~/.plume-mygo/bin/plume-plugin`，Windows 为 `.cmd`）生成入口，系统提示词按运行期 `DataDir` 动态生成路径；内置 `$plume-plugin` 技能支撑 Agent 现场编写、验证与热加载插件。
 - **运行日志轮转**（`internal/infra/storage/applog`）：持久化到 `<DataDir>/logs/plume.log`，支持启动与运行期超 5 MiB 原子轮转为 `plume.log.1`，拒绝符号链接目标、转义内部 `\r`/`\n` 防日志注入，并显式过滤 `webview` 网页内控制台报错。
 
 ## 4. 全平台发布 CI、双套应用图标与自动更新

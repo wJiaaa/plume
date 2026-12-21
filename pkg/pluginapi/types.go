@@ -25,7 +25,6 @@ const (
 	// MaxStdioChunkBytes 为 process.stdio 单块原始字节上限（180 KiB 对应 base64 240 KiB < 256 KiB MaxPayloadBytes）。
 	MaxStdioChunkBytes    = 180 * 1024
 	MaxFrameBytes         = 1024 * 1024
-	MaxNodeBundleBytes    = 32 * 1024 * 1024
 	MaxUIAssetsTotalBytes = 32 * 1024 * 1024
 	MaxBinaryBytes        = 256 * 1024 * 1024
 	MaxJSONDepth          = 16

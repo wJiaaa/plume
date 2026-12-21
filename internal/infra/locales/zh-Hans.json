@@ -8067,7 +8067,7 @@
   "extConnectorOAuthLogout": "退出登录",
   "extConnectorDeleteTitle": "删除 MCP 连接器？",
   "extConnectorDeleteDesc": "将从配置中移除该连接器并断开其当前连接，操作不可撤销。",
-  "extPluginsPhaseTitle": "v2 插件运行时（Node / Native 双轨）",
+  "extPluginsPhaseTitle": "v2 插件运行时（Go 原生）",
   "extPluginsPhaseDetail": "支持从市场安装、让 Agent 生成或从本地目录上传 v2 插件，经清单与完整性校验后以独立子进程运行。",
   "extPluginsSavedTitle": "配置文件已保留的 plugins 段条目",
   "extPluginsSavedEmpty": "当前 servers.json 中尚未保存任何 plugins 配置条目。",
@@ -8469,7 +8469,7 @@
     }
   },
   "extLocalUploadErrMissingID": "manifest.json 缺少合法插件 id",
-  "extLocalUploadErrUnsupportedRuntime": "不支持的插件运行轨道：{runtime}（仅支持 node 或 native-bin）",
+  "extLocalUploadErrUnsupportedRuntime": "不支持的插件运行轨道：{runtime}（仅支持 native-bin）",
   "@extLocalUploadErrUnsupportedRuntime": {
     "placeholders": {
       "runtime": {

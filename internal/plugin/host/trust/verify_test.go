@@ -66,7 +66,7 @@ func TestVerifyV2DomainRejectsV1SignatureAndBadSigNeverFallback(t *testing.T) {
 	}
 	t.Setenv(DevAllowUnsignedEnv, "1")
 
-	rawV2 := mustMarshalNodeManifest(t, "vendor.v2demo", "1.0.0", []byte("export default {};"), nil)
+	rawV2 := mustMarshalNativeManifest(t, "vendor.v2demo", "1.0.0", []byte("native-bin-stub"), nil)
 
 	// 1) 合法 v2 签名通过。
 	sigV2, err := SignManifest(rawV2, "k-v2", priv)
@@ -102,7 +102,7 @@ func TestVerifyV2DomainRejectsV1SignatureAndBadSigNeverFallback(t *testing.T) {
 	}
 
 	// 4) manifestVersion == 1 的旧清单必须拒绝。
-	rawV1 := []byte(`{"manifestVersion":1,"id":"vendor.old","version":"1.0.0","displayName":"Old","api":{"major":1,"minMinor":0,"maxMinor":1},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + strings.Repeat("a", 64) + `"}}}`)
+	rawV1 := []byte(`{"manifestVersion":1,"id":"vendor.old","version":"1.0.0","displayName":"Old","api":{"major":1,"minMinor":0,"maxMinor":1},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}}}`)
 	v1ManifestSig, err := SignManifest(rawV1, "k-v2", priv)
 	if err != nil {
 		t.Fatal(err)
@@ -117,13 +117,13 @@ func TestVerifyForOriginTrustAndTamperProtection(t *testing.T) {
 		t.Fatal(err)
 	}
 	base := t.TempDir()
-	pluginDir := filepath.Join(base, "vendor.dual")
-	bundleBytes := []byte("export default { ok: true };\n")
+	pluginDir := filepath.Join(base, "vendor.nativeext")
+	bundleBytes := []byte("native-bin-stub\n")
 	uiFiles := map[string][]byte{
 		"ui/index.html": []byte("<h1>hello</h1>"),
 		"ui/app.js":     []byte("console.log('hi');"),
 	}
-	rawManifest, artSHA, uiDigest := writeNodePluginDir(t, pluginDir, "vendor.dual", "1.0.0", bundleBytes, uiFiles)
+	rawManifest, artSHA, uiDigest := writeNativePluginDir(t, pluginDir, "vendor.nativeext", "1.0.0", bundleBytes, uiFiles)
 	validSig, err := SignManifest(rawManifest, "k-market", priv)
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +183,7 @@ func TestVerifyForOriginTrustAndTamperProtection(t *testing.T) {
 		"ui/index.html": []byte("<h1>mutated</h1>"),
 		"ui/app.js":     []byte("console.log('hi');"),
 	}
-	rawManifestV2, _, uiDigestV2 := writeNodePluginDir(t, pluginDir, "vendor.dual", "1.0.1", bundleBytes, uiFilesV2)
+	rawManifestV2, _, uiDigestV2 := writeNativePluginDir(t, pluginDir, "vendor.nativeext", "1.0.1", bundleBytes, uiFilesV2)
 	for _, origin := range []PluginOrigin{OriginLocal, OriginEnvPath} {
 		vmV2, verr := VerifyForOrigin(origin, pluginDir, rawManifestV2, nil, policy)
 		if verr != nil || !vmV2.LocalTrusted || vmV2.UIAssetsDigest != uiDigestV2 {
@@ -192,7 +192,7 @@ func TestVerifyForOriginTrustAndTamperProtection(t *testing.T) {
 	}
 
 	// 7) 磁盘资产被篡改（与 manifest 摘要不一致）时，即便默认信任也必须拒绝。
-	if err := os.WriteFile(filepath.Join(pluginDir, "dist", "index.mjs"), []byte("tampered"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(pluginDir, filepath.FromSlash(nativeTestArtifactPath(CurrentPlatform()))), []byte("tampered"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	for _, origin := range []PluginOrigin{OriginLocal, OriginEnvPath} {
@@ -240,7 +240,7 @@ func TestVerifyUIAssetsSecurityAndDeterministicDigest(t *testing.T) {
 	assertPluginErr(t, err, pluginapi.CodeUntrusted, "")
 
 	// 路径越出 ui/ 与穿越段必须拦截。
-	_, err = VerifyUIAssets(dir, []pluginapi.AssetDigest{{Path: "dist/index.mjs", SHA256: assetA.SHA256}})
+	_, err = VerifyUIAssets(dir, []pluginapi.AssetDigest{{Path: "bin/darwin-arm64/plugin", SHA256: assetA.SHA256}})
 	assertPluginErr(t, err, pluginapi.CodeUntrusted, "")
 	_, err = VerifyUIAssets(dir, []pluginapi.AssetDigest{{Path: "ui/../secret.txt", SHA256: assetA.SHA256}})
 	assertPluginErr(t, err, pluginapi.CodeUntrusted, "")
@@ -261,33 +261,11 @@ func TestVerifyUIAssetsSecurityAndDeterministicDigest(t *testing.T) {
 	assertPluginErr(t, err, pluginapi.CodeUntrusted, "")
 }
 
-func TestVerifyArtifactFileNodeAndNativeBin(t *testing.T) {
-	// Node 运行时校验 dist/index.mjs。
-	nodeDir := t.TempDir()
-	bundle := []byte("export const x = 42;\n")
-	rawNode, wantSHA, _ := writeNodePluginDir(t, nodeDir, "vendor.node", "1.0.0", bundle, nil)
-	nodeManifest, err := pluginapi.ParseManifest(rawNode)
-	if err != nil {
-		t.Fatal(err)
-	}
-	rel, gotSHA, err := VerifyArtifactFile(nodeDir, nodeManifest)
-	if err != nil || rel != "dist/index.mjs" || gotSHA != wantSHA {
-		t.Fatalf("VerifyArtifactFile node failed: rel=%q sha=%q err=%v", rel, gotSHA, err)
-	}
-	// 篡改磁盘文件内容必须拦截。
-	if err := os.WriteFile(filepath.Join(nodeDir, "dist", "index.mjs"), []byte("tampered"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	_, _, err = VerifyArtifactFile(nodeDir, nodeManifest)
-	assertPluginErr(t, err, pluginapi.CodeUntrusted, "")
-
-	// Native-bin 运行时校验当前平台二进制。
+func TestVerifyArtifactFileNativeBinAndRejectsRetiredNode(t *testing.T) {
+	// Native-bin 运行时校验当前平台二进制与防篡改。
 	binDir := t.TempDir()
 	target := CurrentPlatform()
-	artPath := "bin/" + target + "/plugin"
-	if strings.HasPrefix(target, "windows-") {
-		artPath += ".exe"
-	}
+	artPath := nativeTestArtifactPath(target)
 	binBytes := []byte("native-stub")
 	binSHA := sha256HexBytes(binBytes)
 	fullBin := filepath.Join(binDir, filepath.FromSlash(artPath))
@@ -308,10 +286,22 @@ func TestVerifyArtifactFileNodeAndNativeBin(t *testing.T) {
 			target: {Path: artPath, SHA256: binSHA, Size: int64(len(binBytes))},
 		},
 	}
-	rel, gotSHA, err = VerifyArtifactFile(binDir, nativeManifest)
+	rel, gotSHA, err := VerifyArtifactFile(binDir, nativeManifest)
 	if err != nil || rel != artPath || gotSHA != binSHA {
 		t.Fatalf("VerifyArtifactFile native failed: rel=%q sha=%q err=%v", rel, gotSHA, err)
 	}
+	// 篡改磁盘文件内容必须拦截。
+	if err := os.WriteFile(fullBin, []byte("tampered"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = VerifyArtifactFile(binDir, nativeManifest)
+	assertPluginErr(t, err, pluginapi.CodeUntrusted, "")
+
+	// 已移除的 node 运行时在校验边界直接返 CodeInvalidManifest。
+	nodeManifest := nativeManifest
+	nodeManifest.Runtime = pluginapi.RuntimeKind("node")
+	_, _, err = VerifyArtifactFile(binDir, nodeManifest)
+	assertPluginErr(t, err, pluginapi.CodeInvalidManifest, "")
 
 	// 缺失当前平台产物返 CodeIncompatible。
 	otherTarget := "linux-amd64"
@@ -328,21 +318,30 @@ func TestVerifyArtifactFileNodeAndNativeBin(t *testing.T) {
 	}
 }
 
-func mustMarshalNodeManifest(t *testing.T, id, version string, bundle []byte, uiAssets []pluginapi.AssetDigest) []byte {
+func nativeTestArtifactPath(target string) string {
+	artPath := "bin/" + target + "/plugin"
+	if strings.HasPrefix(target, "windows-") {
+		artPath += ".exe"
+	}
+	return artPath
+}
+
+func mustMarshalNativeManifest(t *testing.T, id, version string, binBytes []byte, uiAssets []pluginapi.AssetDigest) []byte {
 	t.Helper()
-	sum := sha256.Sum256(bundle)
+	target := CurrentPlatform()
+	sum := sha256.Sum256(binBytes)
 	m := pluginapi.Manifest{
 		ManifestVersion: pluginapi.ManifestVersion,
 		ID:              id,
 		Version:         version,
 		DisplayName:     "Test " + id,
 		API:             pluginapi.V2_0Range,
-		Runtime:         pluginapi.RuntimeNode,
+		Runtime:         pluginapi.RuntimeNativeBin,
 		Artifacts: map[string]pluginapi.Artifact{
-			"any": {
-				Path:   "dist/index.mjs",
+			target: {
+				Path:   nativeTestArtifactPath(target),
 				SHA256: hex.EncodeToString(sum[:]),
-				Size:   int64(len(bundle)),
+				Size:   int64(len(binBytes)),
 			},
 		},
 		UIAssets: uiAssets,
@@ -354,13 +353,14 @@ func mustMarshalNodeManifest(t *testing.T, id, version string, bundle []byte, ui
 	return raw
 }
 
-func writeNodePluginDir(t *testing.T, pluginDir, id, version string, bundle []byte, uiFiles map[string][]byte) (rawManifest []byte, artSHA, uiDigest string) {
+func writeNativePluginDir(t *testing.T, pluginDir, id, version string, binBytes []byte, uiFiles map[string][]byte) (rawManifest []byte, artSHA, uiDigest string) {
 	t.Helper()
-	distPath := filepath.Join(pluginDir, "dist", "index.mjs")
-	if err := os.MkdirAll(filepath.Dir(distPath), 0o700); err != nil {
+	artPath := nativeTestArtifactPath(CurrentPlatform())
+	binPath := filepath.Join(pluginDir, filepath.FromSlash(artPath))
+	if err := os.MkdirAll(filepath.Dir(binPath), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(distPath, bundle, 0o600); err != nil {
+	if err := os.WriteFile(binPath, binBytes, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	var assets []pluginapi.AssetDigest
@@ -378,11 +378,11 @@ func writeNodePluginDir(t *testing.T, pluginDir, id, version string, bundle []by
 			Size:   int64(len(content)),
 		})
 	}
-	rawManifest = mustMarshalNodeManifest(t, id, version, bundle, assets)
+	rawManifest = mustMarshalNativeManifest(t, id, version, binBytes, assets)
 	if err := os.WriteFile(filepath.Join(pluginDir, "manifest.json"), rawManifest, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	artSHA = sha256HexBytes(bundle)
+	artSHA = sha256HexBytes(binBytes)
 	var err error
 	uiDigest, err = VerifyUIAssets(pluginDir, assets)
 	if err != nil {
@@ -415,21 +415,23 @@ func TestVerifyReservedPlumeNamespaceDecisionMatrix(t *testing.T) {
 
 	base := t.TempDir()
 	pluginDir := filepath.Join(base, "plume.usage")
-	bundleBytes := []byte("export default { ok: true };\n")
+	bundleBytes := []byte("native-usage-stub\n")
 	uiFiles := map[string][]byte{"ui/index.html": []byte("<h1>usage</h1>")}
-	_, artSHA, uiDigest := writeNodePluginDir(t, pluginDir, "plume.usage", "2.0.0", bundleBytes, uiFiles)
+	_, artSHA, uiDigest := writeNativePluginDir(t, pluginDir, "plume.usage", "2.0.0", bundleBytes, uiFiles)
 
 	// 刻意使用非紧凑缩进格式清单并写盘，验证 Ed25519 验签始终严格基于原始未改字节而非改写后 JSON。
+	target := CurrentPlatform()
+	artPath := nativeTestArtifactPath(target)
 	prettyManifest := []byte("{\n" +
 		"  \"manifestVersion\": 2,\n" +
 		"  \"id\": \"plume.usage\",\n" +
 		"  \"version\": \"2.0.0\",\n" +
 		"  \"displayName\": \"Plume Usage <v2>\",\n" +
 		"  \"api\": { \"major\": 2, \"minMinor\": 0, \"maxMinor\": 0 },\n" +
-		"  \"runtime\": \"node\",\n" +
+		"  \"runtime\": \"native-bin\",\n" +
 		"  \"artifacts\": {\n" +
-		"    \"any\": {\n" +
-		"      \"path\": \"dist/index.mjs\",\n" +
+		"    \"" + target + "\": {\n" +
+		"      \"path\": \"" + artPath + "\",\n" +
 		"      \"sha256\": \"" + artSHA + "\",\n" +
 		"      \"size\": " + jsonNumber(len(bundleBytes)) + "\n" +
 		"    }\n" +
@@ -523,7 +525,7 @@ func TestVerifyReservedPlumeNamespaceDecisionMatrix(t *testing.T) {
 	assertPluginErr(t, err, pluginapi.CodeUntrusted, "")
 
 	// 3. 官方键签发非保留域 com.plumeai.acp → 放行但 ReservedPlumeAuthorized=false。
-	rawNormal := mustMarshalNodeManifest(t, "com.plumeai.acp", "1.0.0", bundleBytes, nil)
+	rawNormal := mustMarshalNativeManifest(t, "com.plumeai.acp", "1.0.0", bundleBytes, nil)
 	normalSig, err := SignManifest(rawNormal, "k-official", officialPriv)
 	if err != nil {
 		t.Fatal(err)
@@ -567,13 +569,14 @@ func TestVerifyReservedPlumeNamespaceDecisionMatrix(t *testing.T) {
 	assertPluginErr(t, err, pluginapi.CodeInvalidManifest, wantReservedMsg)
 
 	// 7. 官方密钥签发的非法 v2.2 清单（非法 SemVer / 未知字段 / 重复键 / I21 外置空入口大页及废弃 host_native/nativeView）仍必须被 ParseManifest 拦截返 CodeInvalidManifest。
+	nativeArtJSON := `"runtime":"native-bin","artifacts":{"` + target + `":{"path":"` + artPath + `","sha256":"` + artSHA + `"}}`
 	badManifests := [][]byte{
-		mustMarshalNodeManifest(t, "plume.badver", "1.0", bundleBytes, nil),
-		[]byte(`{"manifestVersion":2,"id":"plume.dup","id":"plume.dup","version":"1.0.0","displayName":"Dup","api":{"major":2,"minMinor":0,"maxMinor":0},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + artSHA + `"}}}`),
-		[]byte(`{"manifestVersion":2,"id":"plume.unk","version":"1.0.0","displayName":"Unk","extraField":1,"api":{"major":2,"minMinor":0,"maxMinor":0},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + artSHA + `"}}}`),
-		[]byte(`{"manifestVersion":2,"id":"plume.noentry","version":"1.0.0","displayName":"NoEntry","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + artSHA + `"}},"uiSlots":[{"kind":"page","id":"ops","title":"Ops"}]}`),
-		[]byte(`{"manifestVersion":2,"id":"plume.legacy","version":"1.0.0","displayName":"Legacy","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + artSHA + `"}},"uiSlots":[{"kind":"panel","id":"p1","presentation":"host_native","nativeView":"diff_workspace"}]}`),
-		[]byte(`{"manifestVersion":2,"id":"plume.legacy2","version":"1.0.0","displayName":"Legacy2","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + artSHA + `"}},"uiSlots":[{"kind":"panel","id":"p1","presentation":"host_native"}]}`),
+		mustMarshalNativeManifest(t, "plume.badver", "1.0", bundleBytes, nil),
+		[]byte(`{"manifestVersion":2,"id":"plume.dup","id":"plume.dup","version":"1.0.0","displayName":"Dup","api":{"major":2,"minMinor":0,"maxMinor":0},` + nativeArtJSON + `}`),
+		[]byte(`{"manifestVersion":2,"id":"plume.unk","version":"1.0.0","displayName":"Unk","extraField":1,"api":{"major":2,"minMinor":0,"maxMinor":0},` + nativeArtJSON + `}`),
+		[]byte(`{"manifestVersion":2,"id":"plume.noentry","version":"1.0.0","displayName":"NoEntry","api":{"major":2,"minMinor":0,"maxMinor":2},` + nativeArtJSON + `,"uiSlots":[{"kind":"page","id":"ops","title":"Ops"}]}`),
+		[]byte(`{"manifestVersion":2,"id":"plume.legacy","version":"1.0.0","displayName":"Legacy","api":{"major":2,"minMinor":0,"maxMinor":2},` + nativeArtJSON + `,"uiSlots":[{"kind":"panel","id":"p1","presentation":"host_native","nativeView":"diff_workspace"}]}`),
+		[]byte(`{"manifestVersion":2,"id":"plume.legacy2","version":"1.0.0","displayName":"Legacy2","api":{"major":2,"minMinor":0,"maxMinor":2},` + nativeArtJSON + `,"uiSlots":[{"kind":"panel","id":"p1","presentation":"host_native"}]}`),
 	}
 	for i, badRaw := range badManifests {
 		sig, serr := SignManifest(badRaw, "k-official", officialPriv)
@@ -586,8 +589,8 @@ func TestVerifyReservedPlumeNamespaceDecisionMatrix(t *testing.T) {
 	}
 	// 非保留外置包（OriginLocal）携带空入口面板或废弃 host_native/nativeView 同样在 VerifyForOrigin 边界返 CodeInvalidManifest。
 	for _, badExt := range [][]byte{
-		[]byte(`{"manifestVersion":2,"id":"com.acme.noentry","version":"1.0.0","displayName":"NoEntry","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + artSHA + `"}},"uiSlots":[{"kind":"panel","id":"p1","title":"Panel"}]}`),
-		[]byte(`{"manifestVersion":2,"id":"com.acme.legacy","version":"1.0.0","displayName":"Legacy","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + artSHA + `"}},"uiSlots":[{"kind":"tool_card","id":"c1","presentation":"host_native","nativeView":"summary_card"}]}`),
+		[]byte(`{"manifestVersion":2,"id":"com.acme.noentry","version":"1.0.0","displayName":"NoEntry","api":{"major":2,"minMinor":0,"maxMinor":2},` + nativeArtJSON + `,"uiSlots":[{"kind":"panel","id":"p1","title":"Panel"}]}`),
+		[]byte(`{"manifestVersion":2,"id":"com.acme.legacy","version":"1.0.0","displayName":"Legacy","api":{"major":2,"minMinor":0,"maxMinor":2},` + nativeArtJSON + `,"uiSlots":[{"kind":"tool_card","id":"c1","presentation":"host_native","nativeView":"summary_card"}]}`),
 	} {
 		_, verr := VerifyForOrigin(OriginLocal, pluginDir, badExt, nil, policy)
 		assertPluginErr(t, verr, pluginapi.CodeInvalidManifest, "")
@@ -625,15 +628,17 @@ func TestVerifyForOrigin_CommunityUnsignedAndReservedPlume(t *testing.T) {
 	}
 
 	dir := t.TempDir()
-	bundle := []byte("export default {};\n")
-	if err := os.MkdirAll(filepath.Join(dir, "dist"), 0o700); err != nil {
+	bundle := []byte("native-community-stub\n")
+	artPath := nativeTestArtifactPath(CurrentPlatform())
+	fullBin := filepath.Join(dir, filepath.FromSlash(artPath))
+	if err := os.MkdirAll(filepath.Dir(fullBin), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "dist", "index.mjs"), bundle, 0o600); err != nil {
+	if err := os.WriteFile(fullBin, bundle, 0o700); err != nil {
 		t.Fatal(err)
 	}
 
-	raw := mustMarshalNodeManifest(t, "com.community.demo", "1.0.0", bundle, nil)
+	raw := mustMarshalNativeManifest(t, "com.community.demo", "1.0.0", bundle, nil)
 	vm, err := VerifyForOrigin(OriginCommunity, dir, raw, nil, policy)
 	if err != nil || !vm.Unsigned || !vm.LocalTrusted || vm.ReservedPlumeAuthorized {
 		t.Fatalf("OriginCommunity unsigned should pass: vm=%+v err=%v", vm, err)
@@ -650,7 +655,7 @@ func TestVerifyForOrigin_CommunityUnsignedAndReservedPlume(t *testing.T) {
 	}
 
 	// 严禁 OriginCommunity 占用保留命名空间 plume.*（即使带官方签名亦不允许）。
-	reservedRaw := mustMarshalNodeManifest(t, "plume.spoof", "2.0.0", bundle, nil)
+	reservedRaw := mustMarshalNativeManifest(t, "plume.spoof", "2.0.0", bundle, nil)
 	officialSig, err := SignManifest(reservedRaw, "k-official", priv)
 	if err != nil {
 		t.Fatal(err)
@@ -661,7 +666,7 @@ func TestVerifyForOrigin_CommunityUnsignedAndReservedPlume(t *testing.T) {
 	assertPluginErr(t, err, pluginapi.CodeInvalidManifest, "plume.*")
 
 	// 磁盘产物篡改必须仍被 SHA-256 完整性校验拦下。
-	if err := os.WriteFile(filepath.Join(dir, "dist", "index.mjs"), []byte("tampered"), 0o600); err != nil {
+	if err := os.WriteFile(fullBin, []byte("tampered"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := VerifyForOrigin(OriginCommunity, dir, raw, nil, policy); err == nil {

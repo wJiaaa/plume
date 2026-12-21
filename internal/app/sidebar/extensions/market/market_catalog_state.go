@@ -363,11 +363,9 @@ func buildCatalogCardFooter(r ui.Reader[theme.Palette], item coremarket.Entry, o
 	}
 }
 
-// RuntimeDisplayLabel 将清单运行轨道键归一化为可读徽标文案（Node / Native）。
+// RuntimeDisplayLabel 将清单运行轨道键归一化为可读徽标文案（Native）。
 func RuntimeDisplayLabel(raw string) string {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case coremarket.RuntimeNode:
-		return "Node"
 	case coremarket.RuntimeNativeBin:
 		return "Native"
 	default:
