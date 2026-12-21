@@ -164,7 +164,7 @@ func TestDecodeDocumentRejectsV1AndInvalidCases(t *testing.T) {
 		{"reject_schema_v1", `{"schemaVersion":1,"slot":"composer_chip","id":"old","title":"旧版"}`},
 		{"reject_schema_v3", `{"schemaVersion":3,"slot":"composer_chip","id":"future","title":"新版"}`},
 		{"reject_v1_kind_field", `{"schemaVersion":2,"kind":"card","slot":"composer_chip","id":"old","title":"旧"}`},
-		{"reject_html_slot_in_doc", `{"schemaVersion":2,"slot":"panel","id":"p1","title":"面板"}`},
+		{"reject_large_slot_without_nodes", `{"schemaVersion":2,"slot":"panel","id":"p1","title":"面板"}`},
 		{"reject_unknown_slot", `{"schemaVersion":2,"slot":"sidebar","id":"p1","title":"未知"}`},
 		{"reject_legacy_env_section", `{"schemaVersion":2,"slot":"env_section","id":"es","title":"旧槽位"}`},
 		{"too_large", `{"schemaVersion":2,"slot":"welcome_line","id":"big","title":"大","nodes":[{"kind":"text","text":"` + strings.Repeat("a", MaxDocumentBytes) + `"}]}`},
@@ -310,10 +310,10 @@ func TestDecodeAndValidateActionEvent(t *testing.T) {
 		})
 	}
 
-	// DecodeActionEvent 必须拒绝缺失 slot、HTML slot、未知字段与非法 gestureToken。
+	// DecodeActionEvent 必须拒绝缺失 slot、未知 slot、未知字段与非法 gestureToken。
 	badRawEvents := []string{
 		`{"documentId":"cfg","revision":1,"actionId":"submit","values":{}}`,
-		`{"documentId":"cfg","slot":"panel","revision":1,"actionId":"submit","values":{}}`,
+		`{"documentId":"cfg","slot":"unknown_slot","revision":1,"actionId":"submit","values":{}}`,
 		`{"documentId":"cfg","slot":"composer_chip","revision":1,"actionId":"ok","values":{},"extra":1}`,
 		`{"documentId":"cfg","slot":"composer_chip","revision":1,"actionId":"ok","values":{},"gestureToken":"bad token"}`,
 	}

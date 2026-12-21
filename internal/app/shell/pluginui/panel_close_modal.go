@@ -99,6 +99,13 @@ func (a *ExternalUIAdapter) cleanupPanelTab(tabID int, kind string) {
 	if !multi {
 		mgr.UnmountSurface(kind, "panel_closed")
 	}
+	if found && e.Slot.Presentation == pluginapi.PresentationDeclarative {
+		mgr.UnmountNativeSlot(e.PluginID, canonicalSID, "panel_closed")
+		if a.cfg.Surfaces != nil {
+			a.cfg.Surfaces.ClearDraftsForSurface(e.PluginID, "", canonicalSID)
+		}
+		unmountedCanonical = true
+	}
 	if seq := mgr.NativeViewMountSeq(tabSID); seq > 0 {
 		if mgr.UnmountNativeView(tabSID, seq, "panel_closed") && tabSID == canonicalSID {
 			unmountedCanonical = true

@@ -11,12 +11,37 @@ type docValidateState struct {
 	controlCount     int
 	interactiveCount int
 	cardGridItems    int
+	diffAnnotations  int
+	maxNodes         int
+	maxDepth         int
+	maxControls      int
 	controlIDs       map[string]struct{}
 }
 
+func (st *docValidateState) nodeLimit() int {
+	if st.maxNodes > 0 {
+		return st.maxNodes
+	}
+	return MaxNodes
+}
+
+func (st *docValidateState) depthLimit() int {
+	if st.maxDepth > 0 {
+		return st.maxDepth
+	}
+	return MaxNodeDepth
+}
+
+func (st *docValidateState) controlLimit() int {
+	if st.maxControls > 0 {
+		return st.maxControls
+	}
+	return MaxControls
+}
+
 func validateNodeSlice(nodes []Node, depth int, prefix string, st *docValidateState) error {
-	if depth > MaxNodeDepth {
-		return fmt.Errorf("%s: node nesting depth exceeds %d", prefix, MaxNodeDepth)
+	if depth > st.depthLimit() {
+		return fmt.Errorf("%s: node nesting depth exceeds %d", prefix, st.depthLimit())
 	}
 	for i, nd := range nodes {
 		path := fmt.Sprintf("%s[%d]", prefix, i)
@@ -28,12 +53,12 @@ func validateNodeSlice(nodes []Node, depth int, prefix string, st *docValidateSt
 }
 
 func validateNode(n Node, depth int, path string, st *docValidateState) error {
-	if depth > MaxNodeDepth {
-		return fmt.Errorf("%s: node nesting depth exceeds %d", path, MaxNodeDepth)
+	if depth > st.depthLimit() {
+		return fmt.Errorf("%s: node nesting depth exceeds %d", path, st.depthLimit())
 	}
 	st.totalNodes++
-	if st.totalNodes > MaxNodes {
-		return fmt.Errorf("%s: total node count exceeds %d", path, MaxNodes)
+	if st.totalNodes > st.nodeLimit() {
+		return fmt.Errorf("%s: total node count exceeds %d", path, st.nodeLimit())
 	}
 	if !n.Kind.Valid() {
 		return fmt.Errorf("%s: unsupported node kind %q", path, n.Kind)
@@ -112,6 +137,20 @@ func validateNode(n Node, depth int, path string, st *docValidateState) error {
 		return validateImageNode(n, path)
 	case NodeFileDrop:
 		return validateFileDropNode(n, path, st)
+	case NodeHeading:
+		return validateHeadingNode(n, path)
+	case NodeStat:
+		return validateStatNode(n, path)
+	case NodeTabs:
+		return validateTabsNode(n, depth, path, st)
+	case NodeTable:
+		return validateTableNode(n, path, st)
+	case NodeCodeView:
+		return validateCodeViewNode(n, path)
+	case NodeDiffView:
+		return validateDiffViewNode(n, path, st)
+	case NodeRichInput:
+		return validateRichInputNode(n, path, st)
 	}
 	return nil
 }
@@ -121,8 +160,8 @@ func registerControlID(id, path string, st *docValidateState) error {
 		return fmt.Errorf("%s: invalid control id %q", path, id)
 	}
 	st.controlCount++
-	if st.controlCount > MaxControls {
-		return fmt.Errorf("%s: total control count exceeds %d", path, MaxControls)
+	if st.controlCount > st.controlLimit() {
+		return fmt.Errorf("%s: total control count exceeds %d", path, st.controlLimit())
 	}
 	return registerInteractiveID(id, path, st)
 }
@@ -148,6 +187,9 @@ func validateInputNode(n Node, path string) error {
 	}
 	if n.Placeholder != "" && !isValidTooltip(n.Placeholder) {
 		return fmt.Errorf("%s: input %q invalid placeholder", path, n.ID)
+	}
+	if n.BindState != "" && !isValidID(n.BindState) {
+		return fmt.Errorf("%s: input %q invalid bindState %q", path, n.ID, n.BindState)
 	}
 	if n.Value != nil {
 		s, ok := n.Value.(string)
@@ -310,11 +352,19 @@ func checkDisallowedNodeFields(n Node, path string) error {
 		{"align", n.Align != ""},
 		{"wrap", n.Wrap},
 		{"presentation", n.Presentation != ""},
+		{"bindState", n.BindState != ""},
+		{"level", n.Level != 0},
 		{"options", len(n.Options) > 0},
 		{"children", len(n.Children) > 0},
 		{"cardGrid", n.CardGrid != nil},
 		{"image", n.Image != nil},
 		{"fileDrop", n.FileDrop != nil},
+		{"stat", n.Stat != nil},
+		{"tabs", n.Tabs != nil},
+		{"table", n.Table != nil},
+		{"codeView", n.CodeView != nil},
+		{"diffView", n.DiffView != nil},
+		{"richInput", n.RichInput != nil},
 	}
 	for _, c := range checks {
 		if c.set && !allowed[c.name] {

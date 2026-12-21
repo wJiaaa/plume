@@ -13,6 +13,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/engines/pluginsurface/widgets"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -93,6 +94,16 @@ func nodeStructuralKey(n uischema.Node, pos int) string {
 		return fmt.Sprintf("file_drop:p%d", pos)
 	case uischema.NodeImage:
 		return fmt.Sprintf("image:p%d", pos)
+	case uischema.NodeTabs:
+		if n.Tabs != nil && n.Tabs.ID != "" {
+			return "tabs:" + n.Tabs.ID
+		}
+		return fmt.Sprintf("tabs:p%d", pos)
+	case uischema.NodeRichInput:
+		if n.RichInput != nil {
+			return "rich_input:" + n.RichInput.ID
+		}
+		return fmt.Sprintf("rich_input:p%d", pos)
 	default:
 		if n.ID != "" {
 			return string(n.Kind) + ":id:" + n.ID
@@ -210,7 +221,37 @@ func (st *State) renderKeyedNode(nKey string, ms *mountedSurface, initNode uisch
 		st.renderImageNodeReactive(nKey, ms, nodeFn)
 	case uischema.NodeFileDrop:
 		st.renderFileDropNodeReactive(nKey, ms, initNode, nodeFn, mode)
+	case uischema.NodeHeading, uischema.NodeStat, uischema.NodeTabs,
+		uischema.NodeTable, uischema.NodeCodeView, uischema.NodeDiffView, uischema.NodeRichInput:
+		st.renderRichNodeReactive(nKey, ms, initNode, nodeFn, mode)
 	}
+}
+
+func (st *State) renderRichNodeReactive(nKey string, ms *mountedSurface, initNode uischema.Node, nodeFn func() uischema.Node, mode nodeRenderMode) {
+	childMode := mode
+	childMode.inRow = false
+	host := widgets.RenderHost{
+		LocalState: func(key, initial string) *ui.Signal[string] {
+			return st.localStateSignal(ms, key, initial)
+		},
+		RenderChildren: func(keyPrefix string, nodesFn func() []uischema.Node) {
+			st.buildNodesReactive(keyPrefix, ms, nodesFn, childMode)
+		},
+		DispatchAction: func(actionID string) {
+			if ms != nil && ms.st != nil {
+				_ = ms.st.SubmitActionForRevision(ms.displayed, ms.mountID, actionID)
+			}
+		},
+		DispatchPayloadAction: func(actionID string, payload map[string]string) {
+			if ms != nil && ms.st != nil {
+				_ = ms.st.SubmitStructuredAction(ms.displayed, actionID, payload)
+			}
+		},
+		Disabled: func() bool {
+			return ms != nil && ms.surf().Document.Disabled
+		},
+	}
+	widgets.Render(nKey, initNode, nodeFn, host)
 }
 
 func renderTextNodeReactive(key string, nodeFn func() uischema.Node, compact bool) {

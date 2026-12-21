@@ -7,17 +7,17 @@ import (
 	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
-// DecodeDocument 严格解析并校验一份 v2 原生轻槽位 UI 文档。
-// 分配前先按全局上限 128 KiB 拦截，解出 slot 后按 MaxDocumentBytesForSlot(slot) 复核（SlotModal 128 KiB，其余 64 KiB），
-// 拒绝无效 UTF-8、重复键、尾随值、未知字段、null 字段与非 v2 版本号。
+// DecodeDocument 严格解析并校验一份 v2 声明式 UI 文档（覆盖原生轻槽位与声明式大表面槽位）。
+// 分配前先按全局上限 256 KiB 拦截，解出 slot 后按 MaxDocumentBytesForSlot(slot) 复核
+// （大表面 256 KiB，SlotModal 128 KiB，其余原生轻槽位 64 KiB），拒绝无效 UTF-8、重复键、尾随值、未知字段、null 字段与非 v2 版本号。
 func DecodeDocument(raw []byte) (Document, error) {
 	if len(raw) == 0 {
 		return Document{}, fmt.Errorf("ui document is empty")
 	}
-	if len(raw) > MaxModalDocumentBytes {
-		return Document{}, fmt.Errorf("ui document exceeds %d byte limit", MaxModalDocumentBytes)
+	if len(raw) > MaxLargeSurfaceDocumentBytes {
+		return Document{}, fmt.Errorf("ui document exceeds %d byte limit", MaxLargeSurfaceDocumentBytes)
 	}
-	root, err := strictjson.Parse(raw, MaxJSONDepth)
+	root, err := strictjson.Parse(raw, MaxLargeSurfaceJSONDepth)
 	if err != nil {
 		return Document{}, err
 	}
@@ -83,7 +83,10 @@ func DecodeDocument(raw []byte) (Document, error) {
 	if err := decodeDocumentMeta(root, &doc); err != nil {
 		return Document{}, err
 	}
-	nodeSt := &nodeDecodeState{}
+	nodeSt := &nodeDecodeState{
+		maxNodes: maxNodesForSlot(doc.Slot),
+		maxDepth: maxNodeDepthForSlot(doc.Slot),
+	}
 	if nn := root.Get("nodes"); nn != nil {
 		nodes, err := decodeNodeList(nn, 1, nodeSt)
 		if err != nil {
@@ -287,8 +290,8 @@ func (d Document) Validate() error {
 	if d.SchemaVersion != SchemaVersion {
 		return fmt.Errorf("schemaVersion must be %d", SchemaVersion)
 	}
-	if !d.Slot.IsNativeSlot() {
-		return fmt.Errorf("document slot %q must be a native light slot", d.Slot)
+	if !d.Slot.IsDeclarativeSurface() {
+		return fmt.Errorf("document slot %q must be a supported declarative slot", d.Slot)
 	}
 	if !isValidDocumentID(d.Slot, d.ID) {
 		return fmt.Errorf("invalid document id %q", d.ID)
@@ -357,12 +360,20 @@ func (d Document) Validate() error {
 	if d.Slot == SlotGeneralSettings && !d.Disabled && len(d.Nodes) == 0 {
 		return fmt.Errorf("general_settings document requires at least one node when enabled")
 	}
+	if d.Slot.IsHTMLSurface() && len(d.Nodes) == 0 {
+		return fmt.Errorf("declarative %q document requires at least one node", d.Slot)
+	}
 	if d.Title == "" && d.Badge == "" && d.Icon == "" && len(d.Nodes) == 0 &&
 		d.SessionMark == nil && d.StartPaneItem == nil && d.Footer == nil && d.Modal == nil && d.SubDialog == nil {
 		return fmt.Errorf("document must provide at least title, badge, icon, nodes, sessionMark, startPaneItem, footer, modal, or subDialog")
 	}
 
-	st := &docValidateState{controlIDs: make(map[string]struct{})}
+	st := &docValidateState{
+		maxNodes:    maxNodesForSlot(d.Slot),
+		maxDepth:    maxNodeDepthForSlot(d.Slot),
+		maxControls: maxControlsForSlot(d.Slot),
+		controlIDs:  make(map[string]struct{}),
+	}
 	if err := validateNodeSlice(d.Nodes, 1, "nodes", st); err != nil {
 		return err
 	}

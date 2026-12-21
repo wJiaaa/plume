@@ -53,6 +53,7 @@ type State struct {
 	surfaces          []Surface
 	bySlot            map[uischema.SlotKind][]Surface
 	drafts            map[draftIdentity]*draftState
+	localStates       map[localStateKey]*ui.Signal[string]
 	settingsUI        map[surfaceIdentity]*nativeSettingsUIState
 	toolRulesByOwner  map[string][]uischema.ToolLineRule
 	toolRuleOwners    []string
@@ -139,9 +140,30 @@ func (st *State) SetFileImportTrigger(fn FileImportTrigger) {
 	st.fileImportTrigger = fn
 }
 
-// ClearDraftsForSurface 清理指定表面已缓存的全部挂载草稿与安全凭据，防止模态窗关闭重开后残留旧草稿与旧校验错误。
+type localStateKey struct {
+	surface surfaceIdentity
+	name    string
+}
+
+func (st *State) localStateSignal(ms *mountedSurface, name, initial string) *ui.Signal[string] {
+	if st == nil || ms == nil || name == "" {
+		return ui.NewSignal(initial)
+	}
+	if st.localStates == nil {
+		st.localStates = make(map[localStateKey]*ui.Signal[string])
+	}
+	k := localStateKey{surface: surfaceIdentityOf(ms.surfPeek()), name: name}
+	if sig := st.localStates[k]; sig != nil {
+		return sig
+	}
+	sig := ui.NewSignal(initial)
+	st.localStates[k] = sig
+	return sig
+}
+
+// ClearDraftsForSurface 清理指定表面已缓存的全部挂载草稿、本地状态与安全凭据，防止模态窗关闭重开后残留旧草稿与旧校验错误。
 func (st *State) ClearDraftsForSurface(owner, generation, surfaceID string) {
-	if st == nil || len(st.drafts) == 0 {
+	if st == nil {
 		return
 	}
 	for id, d := range st.drafts {
@@ -151,6 +173,11 @@ func (st *State) ClearDraftsForSurface(owner, generation, surfaceID string) {
 				d.clearAllErrors()
 			}
 			delete(st.drafts, id)
+		}
+	}
+	for lk := range st.localStates {
+		if lk.surface.owner == owner && lk.surface.surfaceID == surfaceID && (generation == "" || lk.surface.generation == generation) {
+			delete(st.localStates, lk)
 		}
 	}
 }
@@ -214,6 +241,7 @@ func (st *State) SetSurfaces(surfaces []Surface) {
 		st.surfaces = nil
 		st.bySlot = nil
 		st.drafts = nil
+		st.localStates = nil
 		st.settingsUI = nil
 		st.bumpRev()
 		st.syncScopeRevs()
@@ -244,6 +272,11 @@ func (st *State) SetSurfaces(surfaces []Surface) {
 	for sid := range st.settingsUI {
 		if _, ok := aliveByID[sid]; !ok {
 			delete(st.settingsUI, sid)
+		}
+	}
+	for lk := range st.localStates {
+		if _, ok := aliveByID[lk.surface]; !ok {
+			delete(st.localStates, lk)
 		}
 	}
 	st.surfaces = next

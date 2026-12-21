@@ -153,9 +153,19 @@ func renderInputNodeReactive(key string, ms *mountedSurface, initNode uischema.N
 		errFn = errSig.Get
 		hasErr = func() bool { return errSig.Get() != "" }
 	}
+	var boundLocal *ui.Signal[string]
+	if initNode.BindState != "" && ms != nil && ms.st != nil {
+		boundLocal = ms.st.localStateSignal(ms, initNode.BindState, valSig.Peek())
+	}
 	onEdit := func() {
 		if !ui.Untrack(disabledFn) && ms.draft != nil {
 			ms.draft.markFieldEdited(fieldKey)
+		}
+		if boundLocal != nil {
+			curVal := valSig.Peek()
+			if boundLocal.Peek() != curVal {
+				boundLocal.Set(curVal)
+			}
 		}
 	}
 

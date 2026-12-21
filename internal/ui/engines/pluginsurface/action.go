@@ -112,6 +112,45 @@ func (st *State) SubmitFileDropResult(surf Surface, actionID, status, imageRef, 
 	return nil
 }
 
+// SubmitStructuredAction 将复合/重型原生控件（tabs/diff_view/rich_input）的结构化字符串载荷经修订与代际核验后回传插件。
+func (st *State) SubmitStructuredAction(surf Surface, actionID string, fields map[string]string) error {
+	if st == nil {
+		return fmt.Errorf("plugin surface state is nil")
+	}
+	if actionID == "" {
+		return fmt.Errorf("plugin surface structured action id is empty")
+	}
+	target, err := st.matchSurfaceForRevision(surf)
+	if err != nil {
+		return err
+	}
+	if target.Document.Disabled {
+		return fmt.Errorf("plugin surface %s/%s is disabled", target.Owner, target.Document.ID)
+	}
+	vals := make(map[string]json.RawMessage, len(fields))
+	for k, v := range fields {
+		b, mErr := json.Marshal(v)
+		if mErr != nil {
+			return mErr
+		}
+		vals[k] = b
+	}
+	ev := uischema.ActionEvent{
+		DocumentID: target.Document.ID,
+		Slot:       target.Document.Slot,
+		Revision:   target.Revision,
+		ActionID:   actionID,
+		Values:     vals,
+	}
+	if err := uischema.ValidateAction(target.Document, ev); err != nil {
+		return err
+	}
+	if st.onAction != nil {
+		return st.onAction(target.Owner, target.Generation, target.SurfaceID, target.SessionID, ev)
+	}
+	return nil
+}
+
 // SubmitActionForRevision 按绘制/按下时刻的完整表面快照身份与修订号核验并提交动作。
 // 若表面已替换、代际/表面标识/会话/修订失配、文档已禁用、手势签发失败或表单校验未通过，则拒绝派发回调。
 // 投递回调返回 nil 仅记录提交版本快照（submittedSeq），不直接清除草稿脏标记。
@@ -326,6 +365,20 @@ func collectActionNodes(nodes []uischema.Node, actions map[string]resolvedAction
 					actions[n.CardGrid.AddCard.ID] = resolvedActionInfo{requiresGesture: n.CardGrid.AddCard.RequiresGesture}
 				}
 			}
+		case uischema.NodeTabs:
+			if n.Tabs != nil {
+				for _, tab := range n.Tabs.Items {
+					collectActionNodes(tab.Children, actions, autoSub)
+				}
+			}
+		case uischema.NodeTable:
+			if n.Table != nil {
+				for _, row := range n.Table.Rows {
+					if row.ActionID != "" {
+						actions[row.ActionID] = resolvedActionInfo{requiresGesture: row.RequiresGesture}
+					}
+				}
+			}
 		}
 		if len(n.Children) > 0 {
 			collectActionNodes(n.Children, actions, autoSub)
@@ -370,6 +423,13 @@ func validateNodeFieldValues(nodes []uischema.Node, values map[string]json.RawMe
 			}
 			if !valid {
 				return fmt.Errorf("select %q value %q is not a declared option", n.ID, val)
+			}
+		}
+		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
+			for _, tab := range n.Tabs.Items {
+				if err := validateNodeFieldValues(tab.Children, values); err != nil {
+					return err
+				}
 			}
 		}
 		if len(n.Children) > 0 {
@@ -427,6 +487,11 @@ func populateFieldErrors(nodes []uischema.Node, draft *draftState) {
 				draft.setFieldError(k, "请选择有效选项")
 			}
 		}
+		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
+			for _, tab := range n.Tabs.Items {
+				populateFieldErrors(tab.Children, draft)
+			}
+		}
 		if len(n.Children) > 0 {
 			populateFieldErrors(n.Children, draft)
 		}
@@ -475,6 +540,13 @@ func collectDraftValues(
 			}
 			values[n.ID] = raw
 			captured[k] = submittedFieldSnapshot{editSeq: seq, boolVal: val}
+		}
+		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
+			for _, tab := range n.Tabs.Items {
+				if err := collectDraftValues(tab.Children, draft, values, captured); err != nil {
+					return err
+				}
+			}
 		}
 		if len(n.Children) > 0 {
 			if err := collectDraftValues(n.Children, draft, values, captured); err != nil {

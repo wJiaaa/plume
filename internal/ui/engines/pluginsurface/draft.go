@@ -138,6 +138,11 @@ func initDraftNodes(d *draftState, nodes []uischema.Node) {
 			k := draftFieldKey{id: n.ID, kind: n.Kind}
 			d.fields[k] = newDraftField(n)
 		}
+		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
+			for _, tab := range n.Tabs.Items {
+				initDraftNodes(d, tab.Children)
+			}
+		}
 		if len(n.Children) > 0 {
 			initDraftNodes(d, n.Children)
 		}
@@ -492,6 +497,11 @@ func collectFieldNodes(nodes []uischema.Node, out map[draftFieldKey]uischema.Nod
 		if isDraftFieldKind(n.Kind) {
 			out[draftFieldKey{id: n.ID, kind: n.Kind}] = n
 		}
+		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
+			for _, tab := range n.Tabs.Items {
+				collectFieldNodes(tab.Children, out)
+			}
+		}
 		if len(n.Children) > 0 {
 			collectFieldNodes(n.Children, out)
 		}
@@ -530,6 +540,13 @@ func draftNodesDirty(nodes []uischema.Node, draft *draftState) bool {
 					if f.dirty || cur != f.publishedText {
 						return true
 					}
+				}
+			}
+		}
+		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
+			for _, tab := range n.Tabs.Items {
+				if draftNodesDirty(tab.Children, draft) {
+					return true
 				}
 			}
 		}
@@ -584,6 +601,11 @@ func resetDraftNodes(nodes []uischema.Node, draft *draftState) {
 						f.textSig = ui.NewSignal(orig)
 					}
 				}
+			}
+		}
+		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
+			for _, tab := range n.Tabs.Items {
+				resetDraftNodes(tab.Children, draft)
 			}
 		}
 		if len(n.Children) > 0 {

@@ -110,6 +110,9 @@ func (a *ExternalUIAdapter) BuildPluginSettingsBody(pluginID string) {
 			if a.mountNativeView(e, nvCtx) {
 				continue
 			}
+			if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotSettings, sessionID, nil, nil) {
+				continue
+			}
 			if strings.TrimSpace(e.Origin) == "builtin" {
 				continue
 			}
@@ -196,6 +199,9 @@ func (a *ExternalUIAdapter) BuildRequestCard(req stateplugins.RequestCardReq) bo
 	if a.mountNativeView(e, nvCtx) {
 		return true
 	}
+	if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotRequestCard, req.SessionID, ctxRaw, req.BuildFallback) {
+		return true
+	}
 	if strings.TrimSpace(e.Origin) == "builtin" {
 		if req.BuildFallback != nil {
 			req.BuildFallback()
@@ -231,6 +237,9 @@ func (a *ExternalUIAdapter) BuildCodeBlock(req stateplugins.CodeBlockReq) bool {
 	ctxRaw, _ := json.Marshal(map[string]any{
 		"sessionId": req.SessionID, "blockId": req.BlockID, "language": req.Language, "code": req.Code,
 	})
+	if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotCodeBlock, req.SessionID, ctxRaw, req.BuildFallback) {
+		return true
+	}
 	return a.mountExtraHTML(e, sid, uischema.SlotCodeBlock, req.SessionID, "", req.Popout, req.WindowID, req.NewWebView,
 		ctxRaw, req.Width, req.Height, defaultCardHeight, req.BuildFallback)
 }
@@ -269,6 +278,9 @@ func (a *ExternalUIAdapter) BuildDocumentViewer(req stateplugins.DocumentViewerR
 		"sessionId": req.SessionID, "viewerId": req.ViewerID,
 		"filePath": cleanPath, "fileName": filepath.Base(cleanPath), "fileUrl": fileURL,
 	})
+	if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotDocumentViewer, req.SessionID, ctxRaw, req.BuildFallback) {
+		return true
+	}
 	return a.mountExtraHTML(e, sid, uischema.SlotDocumentViewer, req.SessionID, cleanPath, req.Popout, req.WindowID, req.NewWebView,
 		ctxRaw, req.Width, req.Height, 0, req.BuildFallback)
 }
@@ -334,6 +346,9 @@ func (a *ExternalUIAdapter) BuildConversationCard(req stateplugins.ConversationC
 	nvCtx.Popout = req.Popout
 	nvCtx.WindowID = winID
 	if a.mountNativeView(e, nvCtx) {
+		return true
+	}
+	if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotConversationCard, req.SessionID, ctxRaw, req.BuildFallback) {
 		return true
 	}
 	if strings.TrimSpace(e.Origin) == "builtin" {

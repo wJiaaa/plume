@@ -7,7 +7,7 @@
   "required": ["schemaVersion", "slot", "id"],
   "properties": {
     "schemaVersion": {"const": 2},
-    "slot": {"$ref": "#/$defs/nativeSlot"},
+    "slot": {"oneOf": [{"$ref": "#/$defs/nativeSlot"}, {"$ref": "#/$defs/htmlSlot"}]},
     "id": {"oneOf": [{"$ref": "#/$defs/id"}, {"$ref": "#/$defs/sessionMarkRowId"}]},
     "title": {"$ref": "#/$defs/label"},
     "subtitle": {"$ref": "#/$defs/tooltip"},
@@ -17,7 +17,7 @@
     "icon": {"$ref": "#/$defs/icon"},
     "tooltip": {"$ref": "#/$defs/tooltip"},
     "disabled": {"type": "boolean"},
-    "nodes": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/node"}},
+    "nodes": {"type": "array", "maxItems": 512, "items": {"$ref": "#/$defs/node"}},
     "sessionMark": {"$ref": "#/$defs/sessionMarkSpec"},
     "startPaneItem": {"$ref": "#/$defs/startPaneItem"},
     "footer": {"$ref": "#/$defs/footerSpec"},
@@ -208,7 +208,8 @@
             "disabled": {"type": "boolean"},
             "multiline": {"type": "boolean"},
             "secret": {"type": "boolean"},
-            "tooltip": {"$ref": "#/$defs/tooltip"}
+            "tooltip": {"$ref": "#/$defs/tooltip"},
+            "bindState": {"$ref": "#/$defs/id"}
           }
         },
         {
@@ -338,6 +339,68 @@
             "disabled": {"type": "boolean"},
             "tooltip": {"$ref": "#/$defs/tooltip"}
           }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "text"],
+          "properties": {
+            "kind": {"const": "heading"},
+            "text": {"$ref": "#/$defs/label"},
+            "level": {"type": "integer", "minimum": 1, "maximum": 3},
+            "tone": {"$ref": "#/$defs/tone"},
+            "icon": {"$ref": "#/$defs/icon"},
+            "tooltip": {"$ref": "#/$defs/tooltip"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "stat"],
+          "properties": {
+            "kind": {"const": "stat"},
+            "stat": {"$ref": "#/$defs/statSpec"},
+            "tooltip": {"$ref": "#/$defs/tooltip"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "tabs"],
+          "properties": {
+            "kind": {"const": "tabs"},
+            "tabs": {"$ref": "#/$defs/tabsSpec"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "table"],
+          "properties": {
+            "kind": {"const": "table"},
+            "table": {"$ref": "#/$defs/tableSpec"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "codeView"],
+          "properties": {
+            "kind": {"const": "code_view"},
+            "codeView": {"$ref": "#/$defs/codeViewSpec"},
+            "tooltip": {"$ref": "#/$defs/tooltip"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "diffView"],
+          "properties": {
+            "kind": {"const": "diff_view"},
+            "diffView": {"$ref": "#/$defs/diffViewSpec"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "richInput"],
+          "properties": {
+            "kind": {"const": "rich_input"},
+            "richInput": {"$ref": "#/$defs/richInputSpec"}
+          }
         }
       ]
     },
@@ -433,6 +496,148 @@
         "actionId": {"$ref": "#/$defs/id"}
       }
     },
+    "statSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "value"],
+      "properties": {
+        "label": {"$ref": "#/$defs/label"},
+        "value": {"$ref": "#/$defs/label"},
+        "delta": {"$ref": "#/$defs/label"},
+        "tone": {"$ref": "#/$defs/tone"},
+        "icon": {"$ref": "#/$defs/icon"},
+        "mono": {"type": "boolean"}
+      }
+    },
+    "tabSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label", "children"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "label": {"$ref": "#/$defs/label"},
+        "icon": {"$ref": "#/$defs/icon"},
+        "badge": {"$ref": "#/$defs/label"},
+        "children": {"type": "array", "minItems": 1, "maxItems": 512, "items": {"$ref": "#/$defs/node"}}
+      }
+    },
+    "tabsSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["items"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "active": {"$ref": "#/$defs/id"},
+        "bindState": {"$ref": "#/$defs/id"},
+        "submitOnChange": {"type": "boolean"},
+        "items": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"$ref": "#/$defs/tabSpec"}}
+      }
+    },
+    "tableColumn": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "title": {"$ref": "#/$defs/label"},
+        "align": {"enum": ["left", "center", "right"]},
+        "width": {"type": "integer", "minimum": 40, "maximum": 600},
+        "sortable": {"type": "boolean"},
+        "mono": {"type": "boolean"}
+      }
+    },
+    "tableRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "cells"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "cells": {"type": "array", "maxItems": 16, "items": {"$ref": "#/$defs/text"}},
+        "tone": {"$ref": "#/$defs/tone"},
+        "actionId": {"$ref": "#/$defs/id"},
+        "requiresGesture": {"type": "boolean"}
+      }
+    },
+    "tableSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["columns", "rows"],
+      "properties": {
+        "columns": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"$ref": "#/$defs/tableColumn"}},
+        "rows": {"type": "array", "maxItems": 200, "items": {"$ref": "#/$defs/tableRow"}},
+        "filterBy": {"$ref": "#/$defs/id"},
+        "emptyText": {"$ref": "#/$defs/tooltip"},
+        "compact": {"type": "boolean"}
+      }
+    },
+    "codeViewSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code"],
+      "properties": {
+        "title": {"$ref": "#/$defs/label"},
+        "language": {"type": "string", "minLength": 1, "maxLength": 32},
+        "code": {"type": "string", "maxLength": 65536},
+        "maxHeight": {"type": "integer", "minimum": 80, "maximum": 960},
+        "wrap": {"type": "boolean"}
+      }
+    },
+    "diffAnnotationSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["side", "line", "text"],
+      "properties": {
+        "side": {"enum": ["old", "new"]},
+        "line": {"type": "integer", "minimum": 1},
+        "text": {"$ref": "#/$defs/text"},
+        "tone": {"$ref": "#/$defs/tone"}
+      }
+    },
+    "diffFileSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": {"$ref": "#/$defs/tooltip"},
+        "status": {"enum": ["modified", "added", "deleted", "renamed"]},
+        "patch": {"type": "string", "maxLength": 65536},
+        "oldText": {"type": "string", "maxLength": 65536},
+        "newText": {"type": "string", "maxLength": 65536},
+        "language": {"type": "string", "minLength": 1, "maxLength": 32},
+        "added": {"type": "integer", "minimum": 0},
+        "removed": {"type": "integer", "minimum": 0},
+        "annotations": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/diffAnnotationSpec"}}
+      }
+    },
+    "diffViewSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files"],
+      "properties": {
+        "mode": {"enum": ["unified", "split"]},
+        "files": {"type": "array", "maxItems": 32, "items": {"$ref": "#/$defs/diffFileSpec"}},
+        "lineActionId": {"$ref": "#/$defs/id"},
+        "emptyText": {"$ref": "#/$defs/tooltip"}
+      }
+    },
+    "richInputSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "submitActionId"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "label": {"$ref": "#/$defs/label"},
+        "value": {"$ref": "#/$defs/text"},
+        "placeholder": {"$ref": "#/$defs/tooltip"},
+        "maxLines": {"type": "integer", "minimum": 1, "maximum": 16},
+        "sendLabel": {"$ref": "#/$defs/label"},
+        "stopLabel": {"$ref": "#/$defs/label"},
+        "running": {"type": "boolean"},
+        "disabled": {"type": "boolean"},
+        "submitActionId": {"$ref": "#/$defs/id"},
+        "stopActionId": {"$ref": "#/$defs/id"}
+      }
+    },
     "footerSpec": {
       "type": "object",
       "additionalProperties": false,
@@ -470,7 +675,7 @@
         "confirmLabel": {"$ref": "#/$defs/label"},
         "cancelLabel": {"$ref": "#/$defs/label"},
         "danger": {"type": "boolean"},
-        "nodes": {"type": "array", "maxItems": 128, "items": {"$ref": "#/$defs/node"}},
+        "nodes": {"type": "array", "maxItems": 512, "items": {"$ref": "#/$defs/node"}},
         "submitActionId": {"$ref": "#/$defs/id"},
         "dismissActionId": {"$ref": "#/$defs/id"},
         "requiresGesture": {"type": "boolean"}
@@ -580,12 +785,12 @@
       "required": ["documentId", "slot", "revision", "actionId", "values"],
       "properties": {
         "documentId": {"$ref": "#/$defs/id"},
-        "slot": {"$ref": "#/$defs/nativeSlot"},
+        "slot": {"oneOf": [{"$ref": "#/$defs/nativeSlot"}, {"$ref": "#/$defs/htmlSlot"}]},
         "revision": {"type": "integer", "minimum": 1, "maximum": 9007199254740991},
         "actionId": {"$ref": "#/$defs/id"},
         "values": {
           "type": "object",
-          "maxProperties": 64,
+          "maxProperties": 128,
           "additionalProperties": {"type": ["string", "boolean"]}
         },
         "gestureToken": {"$ref": "#/$defs/gestureToken"}

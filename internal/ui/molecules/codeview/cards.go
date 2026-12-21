@@ -53,11 +53,12 @@ type OutputCardSpec struct {
 	Labels     Labels
 }
 
-// CodeBoxSpec 描述独立命令框或 JSON 参数框（供审批卡与通用工具参数区复用）的参数。
+// CodeBoxSpec 描述独立命令框、JSON 参数框或通用语法高亮代码块的参数。
 type CodeBoxSpec struct {
 	Key        string
 	Title      string
 	Raw        string
+	Language   string
 	IsShell    bool
 	IsJSON     bool
 	SoftFill   bool
@@ -226,6 +227,8 @@ func CodeBox(spec CodeBoxSpec) ui.Element {
 			return TokenizeShell(src, spec.FontFamily, size, spec.CodeTheme, cur)
 		case spec.IsJSON:
 			return TokenizeJSON(src, spec.FontFamily, size, spec.CodeTheme, cur)
+		case spec.Language != "":
+			return tokenizeByLanguage(src, spec.Language, spec.FontFamily, size, spec.CodeTheme, cur)
 		default:
 			return []ui.Span{{Text: src, Style: s.Of(s.Font(spec.FontFamily), s.FontSize(size), s.TextColor(codeInkOf(spec.CodeTheme, cur)))}}
 		}
