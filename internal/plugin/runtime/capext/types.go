@@ -29,7 +29,6 @@ import (
 	"plume/internal/core/workspace/resources"
 	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/plugin/runtime/capext/appearancehost"
-	"plume/internal/plugin/runtime/capext/scheduled"
 	"plume/internal/plugin/runtime/capext/sshhost"
 	"plume/internal/plugin/runtime/capimpl"
 	"plume/internal/plugin/runtime/extproviders"
@@ -133,6 +132,7 @@ type SessionOps interface {
 	StopSession(ctx context.Context, sessionID string) error
 	ListModels(ctx context.Context) (any, error)
 	ListProjects(ctx context.Context) (any, error)
+	ActiveSession(ctx context.Context) (pluginapi.ActiveSessionContext, error)
 	PendingApproval(ctx context.Context, sessionID string) (any, error)
 }
 
@@ -562,6 +562,7 @@ type ToolMetaSummary struct {
 type PeerLiveInfo struct {
 	Running         bool
 	WaitingApproval bool
+	SubsessionsBusy bool
 	WaitingReason   string
 	CurrentTodo     string
 	WorktreeBranch  string
@@ -605,7 +606,8 @@ type Deps struct {
 	RegisterInstanceCleanup func(pluginID string, instanceGen uint64, key string, cleanup func()) bool
 	DataDir                 string
 	WorktreeOps             WorktreeOps
-	ScheduledOps            scheduled.Ops
+	AlarmOps                AlarmOps
+	NotificationOps         NotificationOps
 	TaskLedger              *delivery.TaskLedger
 	SpawnedReports          *delivery.SpawnedReportTracker
 	CollabSubsessionOps     CollabSubsessionOps

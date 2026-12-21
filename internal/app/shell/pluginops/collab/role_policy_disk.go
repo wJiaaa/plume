@@ -56,7 +56,7 @@ func (r rolePolicyRecord) policy(sessionID string) capext.RoleToolPolicy {
 	}
 }
 
-// collabDataDir 按「显式配置、App、Runtime」的顺序取协作域的数据目录，定时任务与角色策略共用这一取法。
+// collabDataDir 按「显式配置、App、Runtime」的顺序取协作域的数据目录。
 func collabDataDir(explicit string, app *state.App, rt *state.Runtime) string {
 	if dir := strings.TrimSpace(explicit); dir != "" {
 		return dir

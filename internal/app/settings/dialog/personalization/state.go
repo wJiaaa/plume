@@ -24,7 +24,6 @@ type State struct {
 	PresetsError  string
 
 	ToneMenuOpen bool
-	ToneAnchor   ui.Element
 
 	Editor       *EditorSession
 	Drafts       map[string]PresetDraft
@@ -213,16 +212,6 @@ func (s *State) Notify() {
 		s.deleteRev.Set(s.deleteRev.Peek() + 1)
 	}
 	s.presetsRev.Set(s.presetsRev.Peek() + 1)
-}
-
-func (s *State) setToneMenuOpen(open bool) {
-	if s == nil {
-		return
-	}
-	s.ToneMenuOpen = open
-	if s.toneMenuOpenSig != nil {
-		s.toneMenuOpenSig.Set(open)
-	}
 }
 
 func (s *State) closeEditor() {

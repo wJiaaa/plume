@@ -192,7 +192,7 @@ func newHarness(t *testing.T) *harness {
 	t.Cleanup(func() { store.Close() })
 	h := &harness{t: t, store: store, model: &scriptedModel{next: make(chan string)}, updates: make(chan func(), 256)}
 	h.app = newApp(dataDir, store, state.DefaultPreferences(), func(fn func()) { h.updates <- fn })
-	h.app.RT.Ext.MarketClient = nil
+	h.app.RT.Ext.MarketManager = nil
 	h.app.Host.ReadClipboardFiles = nil
 	h.app.NewProviderModel = func(cm state.ComposerModel) agent.Model {
 		h.usedIDs = append(h.usedIDs, cm.ModelID)

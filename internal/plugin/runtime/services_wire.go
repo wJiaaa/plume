@@ -1,4 +1,4 @@
-// services_wire.go 负责将托管 Node、跨插件服务 DAG、高阶能力 capext、capgate 统一门禁与命令/提及/供应商子系统总装进 Runtime。
+// services_wire.go 负责将跨插件服务 DAG、高阶能力 capext、capgate 统一门禁与命令/提及/供应商子系统总装进 Runtime。
 package pluginruntime
 
 import (
@@ -19,20 +19,9 @@ import (
 	"plume/internal/plugin/runtime/agentbridge"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/extproviders"
-	"plume/internal/plugin/runtime/noderuntime"
 )
 
-func (rt *Runtime) initSubsystems(cfg *pluginhost.Config) {
-	if rt.dataDir != "" {
-		rt.nodeRT = noderuntime.New(noderuntime.Config{
-			DataDir:     rt.dataDir,
-			BaseContext: rt.baseCtx,
-		})
-		if cfg.NodeBinaryResolver == nil {
-			cfg.NodeBinaryResolver = rt.nodeRT.Resolver()
-			rt.managedNodeActive = true
-		}
-	}
+func (rt *Runtime) initSubsystems(_ *pluginhost.Config) {
 	rt.svcReg = services.NewRegistry()
 	rt.obsHub = capext.NewObservationHub(func(pluginID string, body pluginapi.SessionEventBody) {
 		if rt.host == nil {
@@ -160,6 +149,28 @@ func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 	if deps.RegisterInstanceCleanup == nil {
 		deps.RegisterInstanceCleanup = rt.registerLeaseCleanupUnique
 	}
+	if deps.AlarmOps == nil && rt.alarms != nil {
+		deps.AlarmOps = rt.alarms
+	}
+	if deps.NotificationOps == nil && rt.notifs != nil {
+		deps.NotificationOps = rt.notifs
+	}
+	origOnSessionWrite := deps.OnSessionWrite
+	deps.OnSessionWrite = func(change capext.SessionWrite) {
+		if change.Created != nil {
+			if creator := strings.TrimSpace(change.CreatorPluginID); creator != "" && strings.TrimSpace(change.Created.ID) != "" {
+				rt.ownedSessCache.Store(strings.TrimSpace(change.Created.ID), creator)
+			}
+		}
+		for _, delID := range change.DeletedIDs {
+			if sid := strings.TrimSpace(delID); sid != "" {
+				rt.ownedSessCache.Delete(sid)
+			}
+		}
+		if origOnSessionWrite != nil {
+			origOnSessionWrite(change)
+		}
+	}
 	if deps.Appearance != nil {
 		if deps.Appearance.DataDir == "" {
 			deps.Appearance.DataDir = deps.DataDir
@@ -182,7 +193,21 @@ func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 			if err != nil {
 				return ""
 			}
-			return strings.TrimSpace(summary.Owner)
+			owner := strings.TrimSpace(summary.Owner)
+			if owner != "" {
+				rt.ownedSessCache.Store(sid, owner)
+			}
+			return owner
+		}
+		rt.mu.Lock()
+		rt.sessionOwnerFn = ownerLookup
+		rt.mu.Unlock()
+		if sums, lErr := store.List(context.Background()); lErr == nil {
+			for _, sum := range sums {
+				if owner := strings.TrimSpace(sum.Owner); owner != "" {
+					rt.ownedSessCache.Store(sum.ID, owner)
+				}
+			}
 		}
 		rt.capGate.SetSessionSteward(lookup)
 		if rt.obsHub != nil {
@@ -193,6 +218,9 @@ func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 			rt.host.SetSessionOwnerLookup(ownerLookup)
 		}
 	} else {
+		rt.mu.Lock()
+		rt.sessionOwnerFn = nil
+		rt.mu.Unlock()
 		if rt.obsHub != nil {
 			rt.obsHub.SetSessionOwnerLookup(nil)
 		}
@@ -337,14 +365,6 @@ func (rt *Runtime) SetHostActionCallback(fn func(ctx context.Context, pluginID s
 		return
 	}
 	rt.host.SetHostActionCallback(fn)
-}
-
-// NodeRuntime 返回托管单一版本 Node 运行时管理器。
-func (rt *Runtime) NodeRuntime() *noderuntime.Manager {
-	if rt == nil {
-		return nil
-	}
-	return rt.nodeRT
 }
 
 // ServiceRegistry 返回跨插件命名服务依赖图注册表。

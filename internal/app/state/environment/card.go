@@ -411,19 +411,15 @@ func buildCardBody(r ui.Reader[theme.Palette], st *State, host Host, sections []
 		attrs = append(attrs, s.BorderWidth(1, 0, 0, 0), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })))
 	}
 	ui.Column().Key("env-card-body-wrap").Style(attrs...).Children(func() {
-		buildCardBodyScroll(r, st, host, sections, readReduced, nil, "", "")
+		buildCardBodyScroll(r, st, func() {
+			for i, sec := range sections {
+				buildGroupWithReveal(r, host, sec, i > 0, readReduced, false)
+			}
+		})
 	})
 }
 
-func buildCardBodyScroll(
-	r ui.Reader[theme.Palette],
-	st *State,
-	host Host,
-	sections []SectionSnapshot,
-	readReduced func() bool,
-	revealIDs map[SectionID]bool,
-	prevSID, curSID string,
-) {
+func buildCardBodyScroll(r ui.Reader[theme.Palette], st *State, children func()) {
 	bodyScroll := st.EnsureBodyScroll()
 	layout.NativeScroll("env-card-body", bodyScroll, layout.NativeScrollOptions{
 		FitContent:  true,
@@ -431,12 +427,8 @@ func buildCardBodyScroll(
 		TopInset:    2,
 		BottomInset: func() float32 { return 6 },
 	}, func() {
-		ui.Column().Key("env-card-body-inner").Style(s.Width(s.Fill), s.Padding(0, 0, theme.Space8, 0)).Children(func() {
-			for i, sec := range sections {
-				reveal := revealIDs != nil && shouldRevealSessionSection(true, prevSID, curSID, revealIDs, sec.ID)
-				buildGroupWithReveal(r, host, sec, i > 0, readReduced, reveal)
-			}
-		})
+		// 因为每个分组自身已持有对称上下内边距，所以这里不追加底距，避免末组在收起或接页脚时视觉偏上。
+		ui.Column().Key("env-card-body-inner").Style(s.Width(s.Fill)).Children(children)
 	})
 	buildCardBodyBottomFade(r, bodyScroll)
 }

@@ -123,7 +123,7 @@ func readLightweightLocalPreview(srcDir string) (stateext.LocalPluginPreview, er
 		return stateext.LocalPluginPreview{}, errors.New(msgs.ExtLocalUploadErrMissingID())
 	}
 	rt := strings.TrimSpace(doc.Runtime)
-	if rt != coremarket.RuntimeNode && rt != coremarket.RuntimeNativeBin {
+	if rt != coremarket.RuntimeNativeBin {
 		return stateext.LocalPluginPreview{}, errors.New(msgs.ExtLocalUploadErrUnsupportedRuntime(rt))
 	}
 

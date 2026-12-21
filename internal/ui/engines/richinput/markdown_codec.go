@@ -1,5 +1,5 @@
-// markdown_codec.go 实现输入框专用的无损友好 Markdown 序列化器与代码块语言 ID 转换。
-// 核心入口为 SerializeMarkdown、CodeBlockLang 与 CodeBlockLangID；纯文本原样直出不加反斜杠转义。
+// markdown_codec.go 实现输入框专用的无损友好 Markdown 序列化器。
+// 核心入口为 SerializeMarkdown；纯文本原样直出不加反斜杠转义，代码块语言元数据读取原生 ParagraphStyle.CodeInfo。
 package richinput
 
 import (
@@ -9,26 +9,6 @@ import (
 
 	"github.com/egoist/mygo/ui/richtext"
 )
-
-const codeBlockLangPrefix = "lang:"
-
-// CodeBlockLang 从 ParagraphStyle.ID 中解析围栏代码块语言名（格式为 "lang:<name>"）。
-func CodeBlockLang(id string) string {
-	lang, ok := strings.CutPrefix(id, codeBlockLangPrefix)
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(lang)
-}
-
-// CodeBlockLangID 将代码块语言名编码为 ParagraphStyle.ID 字符串；语言为空时返回空串。
-func CodeBlockLangID(lang string) string {
-	lang = strings.TrimSpace(lang)
-	if lang == "" {
-		return ""
-	}
-	return codeBlockLangPrefix + lang
-}
 
 // SerializeMarkdown 将 richtext.Text 序列化为无损友好的输入框 Markdown 文本。
 // 连续正文段落以单个 "\n" 连接以保留 Shift+Enter 换行，未加格式的纯文本不做反斜杠转义。
@@ -69,11 +49,15 @@ func SerializeMarkdown(t richtext.Text) string {
 
 		switch {
 		case st.CodeBlock:
+			lang := strings.TrimSpace(st.CodeInfo)
 			end := i + 1
-			for end < len(paras) && paras[end].Style.CodeBlock && effectiveQuoteDepth(paras[end].Style) == qDepth {
+			for end < len(paras) &&
+				paras[end].Style.CodeBlock &&
+				effectiveQuoteDepth(paras[end].Style) == qDepth &&
+				strings.TrimSpace(paras[end].Style.CodeInfo) == lang {
 				end++
 			}
-			writeFencedCodeBlock(&b, paras[i:end], quote)
+			writeFencedCodeBlock(&b, paras[i:end], quote, lang)
 			i = end - 1
 		case st.Heading > 0:
 			level := min(max(st.Heading, 1), 6)
@@ -128,13 +112,9 @@ func effectiveQuoteDepth(st richtext.ParagraphStyle) int {
 	return 1
 }
 
-func writeFencedCodeBlock(b *strings.Builder, block []richtext.Paragraph, quote string) {
-	lang := ""
+func writeFencedCodeBlock(b *strings.Builder, block []richtext.Paragraph, quote, lang string) {
 	fenceLen := 3
 	for _, p := range block {
-		if lang == "" {
-			lang = CodeBlockLang(p.Style.ID)
-		}
 		if longest := longestBacktickRun(plainParagraphText(p)); longest >= fenceLen {
 			fenceLen = longest + 1
 		}

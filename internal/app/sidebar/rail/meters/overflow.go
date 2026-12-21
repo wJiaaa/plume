@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"math"
 	"strings"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -19,9 +18,10 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func (a *view) buildTopRightMeterOverflowButton(r ui.Reader[theme.Palette], keyPrefix string, hidden []stateplugins.RailMeterItem) ui.Element {
+func (a *view) buildTopRightMeterOverflowButton(r ui.Reader[theme.Palette], keyPrefix string, hidden []stateplugins.RailMeterItem) {
 	rm := a.meter
 	hiddenLen := len(hidden)
+	openSig := ui.NewSignal(rm.ShownID == OverflowID && !a.blocked())
 	isActive := func() bool {
 		_ = a.signals.Watch(kit.DomainOverlays)
 		return rm.ShownID == OverflowID
@@ -49,27 +49,18 @@ func (a *view) buildTopRightMeterOverflowButton(r ui.Reader[theme.Palette], keyP
 			}),
 		},
 		OnHover: func(in bool) {
-			if in {
-				a.enterRailMeterHover(OverflowID)
-				return
-			}
-			a.leaveRailMeterHover(OverflowID)
+			a.trackMeterTriggerHover(OverflowID, in)
 		},
 		OnClick: func() {
-			if rm.ShownID == OverflowID {
-				rm.ShownID = ""
+			if openSig.Peek() || rm.ShownID == OverflowID {
 				rm.Suppressed = OverflowID
-				rm.HoverSince = time.Time{}
-				rm.LeaveSince = time.Time{}
+				rm.ShownID = ""
+				openSig.Set(false)
 				a.signals.Notify(kit.DomainOverlays)
 				return
 			}
-			a.closePopovers()
 			rm.Suppressed = ""
-			rm.ShownID = OverflowID
-			rm.HoverSince = time.Time{}
-			rm.LeaveSince = time.Time{}
-			a.signals.Notify(kit.DomainOverlays)
+			openSig.Set(true)
 		},
 		Children: func(_ primitive.InteractiveState) {
 			ui.Icon(icons.MoreHorizontal).Style(s.Width(14), s.Height(14))
@@ -85,12 +76,7 @@ func (a *view) buildTopRightMeterOverflowButton(r ui.Reader[theme.Palette], keyP
 			}
 		},
 	})
-	btn.OnPress(func(down bool) {
-		if down {
-			a.leaveRailMeterHover(OverflowID)
-		}
-	})
-	return btn
+	a.attachOverflowPreviewCard(r, btn, hidden, openSig)
 }
 
 // overflowMeterAlertColor 检查被折叠的用量环是否存在低余量预警（<=25%）或降级告警，用于 `···` 右上角微状态点提示。
@@ -119,57 +105,22 @@ func overflowMeterAlertColor(items []stateplugins.RailMeterItem, p theme.Palette
 	return s.Transparent, false
 }
 
-func (a *view) buildRailMeterOverflowPopover(
+func (a *view) attachOverflowPreviewCard(
 	r ui.Reader[theme.Palette],
-	items []stateplugins.RailMeterItem,
-	placement overlay.PopoverPlacement,
-	align overlay.PopoverAlign,
+	trigger ui.Element,
+	hidden []stateplugins.RailMeterItem,
+	openSig *ui.Signal[bool],
 ) {
-	rm := a.meter
-	start := rm.VisibleCount
-	if start < 0 || start >= len(items) {
-		return
-	}
-	hidden := items[start:]
-	handle := rm.Handles[OverflowID]
-	if !handle.Valid() {
-		return
-	}
-
-	dismiss := func() {
-		if rm.HoveredID == OverflowID {
-			rm.Suppressed = OverflowID
-		}
-		rm.ShownID = ""
-		rm.HoverSince = time.Time{}
-		rm.LeaveSince = time.Time{}
-		a.signals.Notify(kit.DomainOverlays)
-	}
-
-	overlay.Popover(overlay.PopoverSpec{
-		Key:       "rail-meter-popover-overflow",
-		Anchor:    handle,
-		Placement: placement,
-		Align:     align,
-		Width:     288,
-		MaxHeight: 420,
-		Surface:   overlay.SurfacePanel,
-		NoScroll:  true,
-		Role:      ui.RoleDialog,
-		Label:     locales.RailMeterMoreStatus,
-		OnClose:   dismiss,
-		OnCard: func(card ui.Element) {
-			card.OnHover(func(in bool) {
-				if in {
-					a.host.cancelClose()
-					rm.LeaveSince = time.Time{}
-					return
-				}
-				a.scheduleRailMeterClose()
-			})
-		},
-		Header: func() { a.buildOverflowMeterHeader(r, hidden) },
-		Body:   func(_ ui.Element) { a.buildOverflowMeterBody(r, hidden) },
+	a.attachMeterPreviewCard(r, meterPreviewCardSpec{
+		id:       OverflowID,
+		key:      "rail-meter-popover-overflow",
+		trigger:  trigger,
+		topRight: true,
+		width:    288,
+		label:    locales.RailMeterMoreStatus,
+		openSig:  openSig,
+		header:   func() { a.buildOverflowMeterHeader(r, hidden) },
+		body:     func() { a.buildOverflowMeterBody(r, hidden) },
 	})
 }
 

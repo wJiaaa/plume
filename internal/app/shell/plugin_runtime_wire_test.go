@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -977,15 +978,21 @@ func TestPublishTurnFinishedNotifiesSidebarDomain(t *testing.T) {
 
 func TestMapPluginOverviewPreservesDesiredEnabledAndPhase(t *testing.T) {
 	h := newHarness(t)
+	target := runtime.GOOS + "-" + runtime.GOARCH
+	artPath := "bin/" + target + "/plugin"
+	if runtime.GOOS == "windows" {
+		artPath += ".exe"
+	}
 	pluginDir := filepath.Join(h.app.DataDir, "local-plugins", "vendor.faulty")
-	if err := os.MkdirAll(filepath.Join(pluginDir, "dist"), 0o700); err != nil {
+	binFull := filepath.Join(pluginDir, filepath.FromSlash(artPath))
+	if err := os.MkdirAll(filepath.Dir(binFull), 0o700); err != nil {
 		t.Fatalf("mkdir local plugin dir: %v", err)
 	}
-	jsBytes := []byte("export default {};\n")
-	if err := os.WriteFile(filepath.Join(pluginDir, "dist", "index.mjs"), jsBytes, 0o600); err != nil {
+	binBytes := []byte("native-faulty-stub\n")
+	if err := os.WriteFile(binFull, binBytes, 0o700); err != nil {
 		t.Fatalf("write local plugin entry: %v", err)
 	}
-	sum := sha256.Sum256(jsBytes)
+	sum := sha256.Sum256(binBytes)
 	rawManifest, err := json.Marshal(pluginapi.Manifest{
 		ManifestVersion: pluginapi.ManifestVersion,
 		ID:              "vendor.faulty",
@@ -993,10 +1000,10 @@ func TestMapPluginOverviewPreservesDesiredEnabledAndPhase(t *testing.T) {
 		DisplayName:     "Faulty Worker",
 		Description:     "验证隔离受阻外部插件的目录投影字段透传",
 		API:             pluginapi.V2_0Range,
-		Runtime:         pluginapi.RuntimeNode,
+		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Artifacts: map[string]pluginapi.Artifact{
-			"any": {Path: "dist/index.mjs", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(jsBytes))},
+			target: {Path: artPath, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(binBytes))},
 		},
 	})
 	if err != nil {
@@ -1325,8 +1332,8 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 		CatalogFn: func() []pluginui.ExternalSlotEntry {
 			return []pluginui.ExternalSlotEntry{
 				{
-					PluginID: "plume.scheduled", Origin: "builtin", DisplayName: "Scheduled", Generation: "g1",
-					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "scheduled", Title: "Scheduled"},
+					PluginID: "plume.image", Origin: "builtin", DisplayName: "Image", Generation: "g1",
+					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery", Title: "Image"},
 				},
 				{
 					PluginID: webbrowser.PluginID, Origin: "builtin", DisplayName: "Browser", Generation: "g1",
@@ -1342,27 +1349,27 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 
 	// 1. Commands.ApplyExternalCommandOpenPage：空 pluginID、非 open_page 动作与跨插件 ext:<other>:<slot> 全部拒绝。
 	cmds := h.app.actions.Commands()
-	cmds.ApplyExternalCommandOpenPage("", "open_page", "ext:plume.scheduled:scheduled")
-	cmds.ApplyExternalCommandOpenPage("plume.scheduled", "noop", "scheduled")
-	cmds.ApplyExternalCommandOpenPage("plume.scheduled", "", "scheduled")
-	cmds.ApplyExternalCommandOpenPage("ext.evil", "open_page", "ext:plume.scheduled:scheduled")
+	cmds.ApplyExternalCommandOpenPage("", "open_page", "ext:plume.image:gallery")
+	cmds.ApplyExternalCommandOpenPage("plume.image", "noop", "gallery")
+	cmds.ApplyExternalCommandOpenPage("plume.image", "", "gallery")
+	cmds.ApplyExternalCommandOpenPage("ext.evil", "open_page", "ext:plume.image:gallery")
 	if got := h.app.MainWindow().ActivePluginRailPage; got != "" {
 		t.Fatalf("越权或缺失 action=open_page 的命令不得打开独立页，实际=%q", got)
 	}
-	cmds.ApplyExternalCommandOpenPage("plume.scheduled", "open_page", "scheduled")
-	if got := h.app.MainWindow().ActivePluginRailPage; got != "ext:plume.scheduled:scheduled" {
+	cmds.ApplyExternalCommandOpenPage("plume.image", "open_page", "gallery")
+	if got := h.app.MainWindow().ActivePluginRailPage; got != "ext:plume.image:gallery" {
 		t.Fatalf("本插件合法 action=open_page 应打开自有独立页，实际=%q", got)
 	}
 	h.app.LeavePluginRailPage()
 
 	// 2. OpenHostRailPageIfRegistered 与 HostActionOpenPanel：跨插件 ext:<other>:<slot> 与未注册页（即使伪造 slotKind=page）全部拒绝。
-	if h.app.actions.OpenHostRailPageIfRegistered("ext.evil", "ext:plume.scheduled:scheduled") {
+	if h.app.actions.OpenHostRailPageIfRegistered("ext.evil", "ext:plume.image:gallery") {
 		t.Fatal("跨插件 OpenHostRailPageIfRegistered 必须拒绝跳转其他插件独立页")
 	}
 	if h.app.actions.OpenHostRailPageIfRegistered("ext.evil", "ghost-page") {
 		t.Fatal("未注册独立页必须拒绝")
 	}
-	if !h.app.actions.OpenHostRailPageIfRegistered("plume.scheduled", "scheduled") {
+	if !h.app.actions.OpenHostRailPageIfRegistered("plume.image", "gallery") {
 		t.Fatal("本插件已注册独立页应放行")
 	}
 	h.app.LeavePluginRailPage()
@@ -1388,13 +1395,13 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 		})
 		return err
 	}
-	if err := runHostOpenWithPayload("ext.evil", "ext:plume.scheduled:scheduled", map[string]any{"slotKind": "page"}); err == nil {
+	if err := runHostOpenWithPayload("ext.evil", "ext:plume.image:gallery", map[string]any{"slotKind": "page"}); err == nil {
 		t.Fatal("跨插件 HostActionOpenPanel(slotKind=page) 必须拒绝跳转其他插件独立页")
 	}
 	if err := runHostOpenWithPayload("ext.evil", "ghost-page", map[string]any{"slotKind": "page"}); err == nil {
 		t.Fatal("未注册独立页即使携带 slotKind=page 也必须拒绝")
 	}
-	if err := runHostOpenWithPayload("plume.scheduled", "scheduled", map[string]any{}); err != nil {
+	if err := runHostOpenWithPayload("plume.image", "gallery", map[string]any{}); err != nil {
 		t.Fatalf("本插件已注册独立页经 HostActionOpenPanel 应放行，err=%v", err)
 	}
 	h.app.LeavePluginRailPage()

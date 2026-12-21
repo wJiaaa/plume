@@ -154,7 +154,7 @@ type Options[T any] struct {
 
 - **必须全量收口至 `jsonstore` / `atomicfile` 的 23 处生产代码点**：
   1. `internal/infra/storage/prefs/store.go`（`preferences.json`：修复漏 `fsync` 与漏 Windows 重试）；
-  2. `internal/infra/storage/applog/applog.go`（日志轮转改用 `atomicfile.RenameWithRetry`）；
+  2. `internal/infra/storage/applog/applog.go`（日志轮转改用 `atomicfile.RenameWithRetry`）与 `internal/infra/platform/noderuntime/download.go`；
   3. `internal/core/workspace/project/project.go`（`projects.json`）；
   4. `internal/core/workspace/project/scripts/store.go`（项目脚本配置）；
   5. `internal/core/workspace/gitutil/worktree/store.go`（Worktree 元数据）；
@@ -168,7 +168,7 @@ type Options[T any] struct {
   13. `internal/core/commands/skills/skills_commands_crud.go`；
   14. `internal/core/skinstudio/store.go` & `background/background_io.go`（`skins.json` 与背景清单）；
   15. `internal/plugin/host/{process_staging.go, trust/local_trust.go}`；
-  16. `internal/plugin/runtime/{extproviders/engines_catalog_cache.go, noderuntime/download.go, procstdio/spawn_paths.go}`；
+  16. `internal/plugin/runtime/{extproviders/engines_catalog_cache.go, procstdio/spawn_paths.go}`；
   17. `internal/plugin/cli/{cli.go, cli_dev_link.go, cli_pack_install.go}`；
   18. 内置插件持久化层：`plugin/builtin/{scheduled/store_io.go, collab/subagents/store_io.go, collab/sidechat/bindings.go, collab/review/brief_store.go, vcs/pullrequests/store.go, ops/image/media.go, ops/ssh/store*.go, web/browser/settings.go, web/preview/store_io.go}`；
   19. 应用壳配置导出：`app/shell/{turnhost/runtime_extensions.go, screenhost/export_clipboard.go:195}`。
@@ -298,7 +298,7 @@ type Options[T any] struct {
 1. **`Runtime.UI`（`*UIDispatcher`）**：独占管理 `ExpectAsyncDispatch`、`BindDispatch`、`Dispatch`、`PostUI`、`CallUI`、启动 FIFO 缓冲以及从 `OverlayUIState` 迁入的跨线程副窗焦点追踪器 `PopoutFocusTracker`（`sync.Map` + `atomic.Int32`）。
 2. **`Runtime.Data`（`*DataHub`）**：集中持有 `DataDir`、`Store *session.Store`、`Diagnostics *diagnostics.Store`、`PrefsWriter *prefs.Writer`、`AlwaysAllow *agent.AlwaysAllowStore`、`PromptPresets *prompt.PresetStore`、`ScratchMgr`、`FileChanges`、`MediaGC` 以及通用串行写队列，统一在 `Close()` 阶段按依赖逆序排空刷盘。
 3. **`Runtime.Collab`（`*delivery.Coordinator`，下沉至 `internal/core/agent/delivery`）**：将原本散露在 `state.Runtime` 顶层的 `CollabHub`、`TurnCauses`、`LetterLedger`、`SpawnedReports`、`ChildTasks`、`PeerPacer`、`Waiters` 7 个协作组件收口进 L1 `delivery.Coordinator` 单一高内聚领域对象——`app/state` 不再感知信件账本与子任务等待表的内部拼装细节。
-4. **`Runtime.Ext`（`*ExtensionHub`）**：聚合 `BgJobs`、`Wakeups`、`Scripts`、`WorktreeInit`、`TermExec`、`ExtBundle`、`MarketClient/Store/AutoUpdater` 与 `Plugins` 注册表。
+4. **`Runtime.Ext`（`*ExtensionHub`）**：聚合 `BgJobs`、`Wakeups`、`Scripts`、`WorktreeInit`、`TermExec`、`ExtBundle`、`MarketManager/Store/AutoUpdater` 与 `Plugins` 注册表。
 
 ### 6.2 `state.OverlayUIState` 纯主线程化与五子域拆分（根治结构债 `SD-3`）
 

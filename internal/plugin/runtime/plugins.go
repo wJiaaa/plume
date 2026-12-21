@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
@@ -27,7 +28,6 @@ import (
 	"plume/internal/plugin/runtime/capimpl"
 	"plume/internal/plugin/runtime/extproviders"
 	"plume/internal/plugin/runtime/mcpbridge"
-	"plume/internal/plugin/runtime/noderuntime"
 	"plume/internal/plugin/runtime/procstdio"
 	"plume/internal/ui/engines/pluginsurface"
 )
@@ -41,7 +41,6 @@ type Runtime struct {
 	host         *pluginhost.Host
 	capRouter    *capimpl.Router
 	capGate      *capgate.Gate
-	nodeRT       *noderuntime.Manager
 	svcReg       *services.Registry
 	svcRouter    *services.Router
 	hostServices HostServices
@@ -53,6 +52,8 @@ type Runtime struct {
 	procMgr      *procstdio.Manager
 	mcpBridge    *mcpbridge.Server
 	obsHub       *capext.ObservationHub
+	alarms       *AlarmManager
+	notifs       *NotificationManager
 	dataDir      string
 	baseCtx      context.Context
 	baseCancel   context.CancelFunc
@@ -90,6 +91,8 @@ type Runtime struct {
 	restartRunning            bool
 	needAutoStart             bool
 	stateSyncFn               func(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error
+	sessionOwnerFn            func(ctx context.Context, sessionID string) string
+	ownedSessCache            sync.Map // sessionID(string) -> pluginID(string)
 
 	// toggleMu 串行化外部用户启停事务（SetPluginEnabled），位于 syncMu 之外，防止快速停用/重启用交错覆写偏好或误清资源。
 	toggleMu sync.Mutex
@@ -114,8 +117,6 @@ type Runtime struct {
 	hookSeq            atomic.Uint64
 	hookOnce           sync.Once
 	hookCh             chan pluginapi.HookEvent
-	managedNodeActive  bool
-	nodePrewarming     atomic.Bool
 	initialRefreshDone atomic.Bool
 }
 
@@ -124,7 +125,7 @@ func (rt *Runtime) InitialRefreshDone() bool {
 	return rt != nil && rt.initialRefreshDone.Load()
 }
 
-// DefaultPluginRoots 按固定优先级（PLUME_PLUGIN_PATHS > <DataDir>/local-plugins > <DataDir>/plugins）
+// DefaultPluginRoots 按固定优先级（PLUME_PLUGIN_PATHS > <DataDir>/local-plugins > <DataDir>/plugins > <DataDir>/community-plugins）
 // 组装默认外部插件发现目录列表，与桌面壳层 WatchPluginDirs 监听目录集合保持一致。
 func DefaultPluginRoots(dataDir string) []pluginhost.PluginRoot {
 	return buildPluginRoots(dataDir, os.Getenv(EnvPluginPaths))
@@ -151,6 +152,7 @@ func buildPluginRoots(dataDir, envPaths string) []pluginhost.PluginRoot {
 	if cleanData := strings.TrimSpace(dataDir); cleanData != "" {
 		addRoot(pluginhost.OriginLocal, filepath.Join(cleanData, "local-plugins"))
 		addRoot(pluginhost.OriginMarket, filepath.Join(cleanData, "plugins"))
+		addRoot(pluginhost.OriginCommunity, filepath.Join(cleanData, "community-plugins"))
 	}
 	return roots
 }
@@ -307,6 +309,18 @@ func NewWithConfig(cfg pluginhost.Config, update func(fn func())) *Runtime {
 	rt.initSubsystems(&cfg)
 	rt.host = pluginhost.New(cfg)
 	rt.host.SetDynamicNetFetchDomains(rt.capRouter.DynamicNetFetchDomains)
+	var alarmClock func() time.Time
+	if cfg.Clock != nil {
+		clk := cfg.Clock
+		alarmClock = clk.Now
+	}
+	rt.notifs = NewNotificationManager(rt.dataDir)
+	rt.alarms = NewAlarmManager(AlarmManagerOptions{
+		DataDir:         rt.dataDir,
+		Clock:           alarmClock,
+		IsPluginEnabled: rt.isPluginEnabledForAlarm,
+		OnFire:          rt.firePluginAlarm,
+	})
 	rt.wireHostCallbacks()
 	rt.host.SetToolsSyncCallback(func(pluginID string, instanceGen, syncSeq uint64, tools []pluginapi.ToolDef) {
 		rt.handleToolsSync(pluginID, instanceGen, syncSeq, tools)
@@ -486,6 +500,9 @@ func (rt *Runtime) StartAsync(ctx context.Context) {
 			return
 		}
 		rt.SyncAgentTools()
+		if rt.alarms != nil {
+			rt.alarms.Start(ctx)
+		}
 	}()
 }
 
@@ -532,13 +549,16 @@ func (rt *Runtime) IsClosed() bool {
 	return rt == nil || (rt.baseCtx != nil && rt.baseCtx.Err() != nil)
 }
 
-// Close 在应用退出前有界关闭宿主与合批器，按「阻断新调度 → 停宿主并触发实例租约撤销 → 兜底清残余租约 → 关内部子系统」顺序幂等回收。
+// Close 在应用退出前有界关闭宿主与合批器，按「阻断新调度 → 停闹钟 → 停宿主并触发实例租约撤销 → 兜底清残余租约 → 关内部子系统」顺序幂等回收。
 func (rt *Runtime) Close(ctx context.Context) error {
 	if rt == nil || rt.host == nil {
 		return nil
 	}
 	if rt.baseCancel != nil {
 		rt.baseCancel()
+	}
+	if rt.alarms != nil {
+		rt.alarms.Close()
 	}
 	rt.clearServiceLifecycleQueue()
 	err := rt.host.Close(ctx)

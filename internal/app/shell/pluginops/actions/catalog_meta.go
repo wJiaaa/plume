@@ -180,6 +180,14 @@ func (h *Host) OnPluginUninstalled(pluginID string) {
 	if h == nil || pluginID == "" {
 		return
 	}
+	if pRT := h.pluginRT(); pRT != nil {
+		if alarms := pRT.Alarms(); alarms != nil {
+			_, _ = alarms.ClearAlarms(pluginID, "", true)
+		}
+		if notifs := pRT.Notifications(); notifs != nil {
+			_, _ = notifs.ClearNotifications(pluginID)
+		}
+	}
 	mgr := h.pluginUIMgr()
 	if mgr == nil {
 		return
@@ -324,45 +332,94 @@ func (h *Host) MergedCmdKEntries(sessionID string, m locales.Messages) []statepl
 	return out
 }
 
-// NotificationItems 聚合定时任务失败通知与启用态 SSH 待审批命令通知（须在 UI 主线程调用）。
-func (h *Host) NotificationItems(m locales.Messages) []stateplugins.NotificationItem {
-	if h == nil {
+// NotificationItems 从宿主通用通知注册表（ui.notifications）聚合全部已启用插件的顶栏通知条目（须在 UI 主线程调用）。
+func (h *Host) NotificationItems(_ locales.Messages) []stateplugins.NotificationItem {
+	if h == nil || h.deps.PluginRT == nil {
 		return nil
 	}
-	var items []stateplugins.NotificationItem
-	if h.deps.ScheduledNotifications != nil {
-		items = h.deps.ScheduledNotifications(m)
+	rt := h.deps.PluginRT()
+	if rt == nil || rt.Notifications() == nil {
+		return nil
 	}
-	if !h.IsPluginEnabled("plume.ssh") || h.deps.PendingSSHApprovals == nil {
-		return items
+	entries := rt.Notifications().SnapshotEnabled(h.IsPluginEnabled)
+	if len(entries) == 0 {
+		return nil
 	}
-	rawPageID, pending := h.deps.PendingSSHApprovals()
-	if len(pending) == 0 {
-		return items
+	pal := theme.Peek()
+	activePage := ""
+	if h.deps.App != nil {
+		activePage = strings.TrimSpace(h.deps.App.MainWindow().ActivePluginRailPage)
 	}
-	pageID := strings.TrimSpace(rawPageID)
-	// 仅在 pageID 非空且与当前独立页一致时判为已读，避免主窗位于普通对话视图（ActivePluginRailPage==""）且 pageID 为空时误判为已读。
-	onSSHPage := pageID != "" && h.deps.App != nil && h.deps.App.MainWindow().ActivePluginRailPage == pageID
-	status := m.SshNotifyPendingStatus()
-	col := theme.Peek().Danger
-	for _, req := range pending {
-		item := req
-		item.Status = status
-		item.Color = col
-		item.Unread = !onSSHPage
-		item.Priority = 1
-		item.OnClick = func() {
-			// 因为 overlays_popovers 在 OnClick==nil 时会回退打开原始 SessionID，所以保留非空闭包并在空 pageID 时安全短路。
-			if pageID == "" {
-				return
-			}
-			if h.deps.App != nil {
-				h.deps.App.MainWindow().NotifyOpen = false
-			}
-			h.OpenRailPage(pageID)
-			h.notifySignalsOnUI(kit.DomainOverlays, kit.DomainPlugins, kit.DomainSidebar)
+	items := make([]stateplugins.NotificationItem, 0, len(entries))
+	for _, entry := range entries {
+		pid := entry.PluginID
+		spec := entry.Spec
+		pageKey := ""
+		if spec.PageSlotID != "" {
+			pageKey = "ext:" + pid + ":" + spec.PageSlotID
 		}
-		items = append(items, item)
+		unread := spec.Unread
+		if unread && spec.AutoReadOnPage && pageKey != "" && activePage == pageKey {
+			unread = false
+		}
+		col := pal.Accent
+		switch spec.Tone {
+		case pluginapi.NotificationToneDanger:
+			col = pal.Danger
+		case pluginapi.NotificationToneWarning:
+			col = pal.Warning
+		case pluginapi.NotificationToneSuccess:
+			col = pal.Ok
+		}
+		targetSID := spec.SessionID
+		actionID := spec.ActionID
+		payload := append([]byte(nil), spec.Payload...)
+		notifID := spec.ID
+		slotID := spec.PageSlotID
+		autoReadOnPage := spec.AutoReadOnPage
+		items = append(items, stateplugins.NotificationItem{
+			ID:        pid + ":" + notifID,
+			SessionID: targetSID,
+			Title:     spec.Title,
+			Status:    spec.Status,
+			Color:     col,
+			Unread:    unread,
+			Priority:  spec.Priority,
+			OnClick: func() {
+				openPage := func() {
+					if h.deps.App != nil {
+						h.deps.App.CloseSettings()
+						mainWin := h.deps.App.MainWindow()
+						mainWin.CmdK.Open = false
+						mainWin.CloseTransientPopovers()
+					}
+					h.OpenRailPage(pageKey)
+				}
+				if h.deps.App != nil {
+					h.deps.App.MainWindow().NotifyOpen = false
+				}
+				switch {
+				case autoReadOnPage && pageKey != "":
+					openPage()
+				case targetSID != "":
+					if h.deps.OpenSession != nil {
+						h.deps.OpenSession(targetSID)
+					}
+				case pageKey != "":
+					openPage()
+				}
+				if actionID != "" {
+					rt.DispatchNotificationClick(pid, pluginapi.NotificationClickedPayload{
+						NotificationID: notifID,
+						ActionID:       actionID,
+						SessionID:      targetSID,
+						PageSlotID:     slotID,
+						Payload:        payload,
+					})
+				}
+				h.notifySignalsOnUI(kit.DomainOverlays, kit.DomainPlugins, kit.DomainSidebar)
+			},
+		})
 	}
 	return items
 }

@@ -1,4 +1,4 @@
-// motion_scroll.go 透传滚动锚点与两级吸顶原语，并提供换句防闪保持与数字递增显示。
+// motion_scroll.go 透传滚动锚点与两级吸顶原语，并提供换句防闪保持。
 package anim
 
 import (
@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -108,26 +107,4 @@ func PlumeHeldKey[T ui.StringValue](current T, hold time.Duration, reduced bool)
 		})
 	})
 	return shown
-}
-
-// PlumeCountUp 对齐旧 Plume useCountUp：驱动 token 数单调缓走（520ms）与 tok/s 双向缓走（240ms）。
-func PlumeCountUp[V motion.Float32Value](target V, dur time.Duration, bidirectional, reduced bool) ui.Reader[float32] {
-	readTarget, staticTarget, isStatic := motion.Float32ValueReader(target)
-	if isStatic || dur <= 0 {
-		if isStatic {
-			return ui.NewSignal(staticTarget)
-		}
-		return ui.NewMemo(readTarget)
-	}
-	high := ui.Untrack(readTarget)
-	return theme.AnimateToOrJump(func() float32 {
-		v := readTarget()
-		if !bidirectional {
-			if v < high {
-				return high
-			}
-			high = v
-		}
-		return v
-	}, ui.Animation{Duration: dur, Ease: EasePlumeOut, NonMotion: true}, reducedReader(reduced))
 }

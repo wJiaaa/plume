@@ -20,6 +20,23 @@ func (t *HostTransport) SendHookEvent(ctx context.Context, ev pluginapi.HookEven
 	return t.sendNotify(ctx, pluginapi.OpHookEvent, raw, false)
 }
 
+// InvokeHookEvent 在界面与事件通道以请求/应答模式投递生命周期或宿主回调事件（如 alarm.fired / notification.clicked）。
+func (t *HostTransport) InvokeHookEvent(ctx context.Context, ev pluginapi.HookEvent) error {
+	if err := ev.Validate(); err != nil {
+		return err
+	}
+	raw, err := json.Marshal(ev)
+	if err != nil {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "failed to encode hook.event")
+	}
+	budget := EffectiveBudgetMs(ctx, 30000)
+	if budget <= 0 {
+		return pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "hook.event deadline exceeded")
+	}
+	_, _, err = t.Request(ctx, pluginapi.OpHookEvent, raw, budget, false, nil, nil)
+	return err
+}
+
 // SendSessionEvent 在界面与事件通道向观察者插件推送会话观察事件（含节流草稿）。
 func (t *HostTransport) SendSessionEvent(ctx context.Context, body pluginapi.SessionEventBody) error {
 	raw, err := json.Marshal(body)

@@ -66,14 +66,13 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	m := locales.In("zh-Hans")
 
-	// 1. 校验全部 15 个纯契约内置插件统一在唯一目录与设置页呈现（零旧式内置插件注册表）。
+	// 1. 校验全部 14 个纯契约内置插件统一在唯一目录与设置页呈现（零旧式内置插件注册表）。
 	wantAllPlugins := []string{
 		"plume.session-status-cards",
 		"plume.usage",
 		"plume.review",
 		"plume.sessions",
 		"plume.worktree",
-		"plume.scheduled",
 		"plume.spawn-session",
 		"plume.side-chat",
 		"plume.subagents",

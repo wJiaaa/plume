@@ -310,9 +310,9 @@ func renderSettingsInputRowReactive(
 	).Children(func() {
 		renderSettingsFieldHeaderReactive(labelFn, func() string { return nodeFn().Tooltip }, func() bool { return nodeFn().Required })
 		if initNode.Multiline && !initNode.Secret {
-			renderMultilineInput(inPrefix, labelFn, placeholderFn, disabledFn, valSig, hasErr, field, onEdit)
+			renderMultilineInput(inPrefix, labelFn, placeholderFn, disabledFn, valSig, hasErr, field, onEdit, nil)
 		} else {
-			renderSingleLineInput(inPrefix, labelFn, placeholderFn, disabledFn, valSig, hasErr, initNode.Secret, field, onEdit)
+			renderSingleLineInput(inPrefix, initNode.Icon, labelFn, placeholderFn, disabledFn, valSig, hasErr, initNode.Secret, field, onEdit, nil)
 		}
 		renderInlineFieldError(errSig)
 	})

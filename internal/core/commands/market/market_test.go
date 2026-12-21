@@ -128,7 +128,7 @@ func TestFetchCatalogCacheStaleFallbackAndInstallSkillConnector(t *testing.T) {
 	nativePluginPkg := buildTarGz(t, map[string]string{
 		"manifest.json": `{"id":"native-demo","manifestVersion":2,"version":"0.1.0"}`,
 	}, nil)
-	nodePluginPkg := buildTarGz(t, map[string]string{
+	retiredNodePkg := buildTarGz(t, map[string]string{
 		"manifest.json": `{"id":"node-demo","manifestVersion":2,"version":"0.2.0"}`,
 	}, nil)
 
@@ -196,7 +196,7 @@ func TestFetchCatalogCacheStaleFallbackAndInstallSkillConnector(t *testing.T) {
 						"protocolVersion": 2,
 						"permissions":     []string{"workspace.read"},
 						"builds": map[string]any{
-							"any": map[string]any{"path": "pkgs/node-demo.tgz", "sha256": sha256Of(nodePluginPkg), "size": len(nodePluginPkg)},
+							"any": map[string]any{"path": "pkgs/node-demo.tgz", "sha256": sha256Of(retiredNodePkg), "size": len(retiredNodePkg)},
 						},
 					},
 				},
@@ -211,7 +211,7 @@ func TestFetchCatalogCacheStaleFallbackAndInstallSkillConnector(t *testing.T) {
 		case "/pkgs/native-demo.tgz":
 			_, _ = w.Write(nativePluginPkg)
 		case "/pkgs/node-demo.tgz":
-			_, _ = w.Write(nodePluginPkg)
+			_, _ = w.Write(retiredNodePkg)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -229,8 +229,11 @@ func TestFetchCatalogCacheStaleFallbackAndInstallSkillConnector(t *testing.T) {
 	if err != nil {
 		t.Fatalf("首次拉取目录失败：%v", err)
 	}
-	if len(snap.Entries) != 4 {
-		t.Fatalf("期望 4 条 v2 目录记录（含 any 跨平台构建），got=%d", len(snap.Entries))
+	if len(snap.Entries) != 3 {
+		t.Fatalf("期望 3 条合法 v2 目录记录（已过滤退役 node 插件），got=%d", len(snap.Entries))
+	}
+	if _, found := snap.FindEntry("node-demo"); found {
+		t.Fatal("已移除的 runtime=node 插件条目必须被市场目录解析过滤")
 	}
 
 	// 5 分钟缓存命中不应重复请求。
@@ -247,7 +250,7 @@ func TestFetchCatalogCacheStaleFallbackAndInstallSkillConnector(t *testing.T) {
 	if err == nil {
 		t.Fatal("502 时应返回错误")
 	}
-	if len(stale.Entries) != 4 || stale.CatalogError == "" {
+	if len(stale.Entries) != 3 || stale.CatalogError == "" {
 		t.Fatalf("失败时应保旧并记录 CatalogError：entries=%d err=%q", len(stale.Entries), stale.CatalogError)
 	}
 
@@ -281,20 +284,13 @@ func TestFetchCatalogCacheStaleFallbackAndInstallSkillConnector(t *testing.T) {
 		t.Fatalf("连接器解析异常：%+v", resConn.MCPServers)
 	}
 
-	// 3. 原生二进制与 Node v2 插件均可直装解包至 <DataDir>/plugins/<id>，并完整保留元数据字段。
+	// 3. 原生二进制 v2 插件可直装解包至 <DataDir>/plugins/<id>，并完整保留元数据字段。
 	pluginEntry, ok := snap.FindEntry("native-demo")
 	if !ok || pluginEntry.Runtime != RuntimeNativeBin || pluginEntry.ProtocolVersion != ProtocolVersionV2 || len(pluginEntry.Permissions) != 2 {
 		t.Fatalf("native-demo v2 元数据解析异常：ok=%v entry=%+v", ok, pluginEntry)
 	}
 	if resPlug, err := st.Install(context.Background(), client, pluginEntry); err != nil || resPlug.Item.Kind != KindPlugin {
 		t.Fatalf("原生插件应正常安装至 plugins/<id>，err=%v res=%+v", err, resPlug)
-	}
-	nodeEntry, ok := snap.FindEntry("node-demo")
-	if !ok || nodeEntry.Runtime != RuntimeNode || nodeEntry.ProtocolVersion != ProtocolVersionV2 || len(nodeEntry.Permissions) != 1 || nodeEntry.Permissions[0] != "workspace.read" {
-		t.Fatalf("node-demo v2 元数据解析异常：ok=%v entry=%+v", ok, nodeEntry)
-	}
-	if resNode, err := st.Install(context.Background(), client, nodeEntry); err != nil || resNode.Item.Kind != KindPlugin {
-		t.Fatalf("Node v2 插件应正常安装至 plugins/<id>，err=%v res=%+v", err, resNode)
 	}
 
 	// 4. 卸载技能合集清理磁盘与登记。
@@ -339,24 +335,36 @@ func TestParseCatalogV2StrictRejectsLegacyAndSelectsBuild(t *testing.T) {
 		}
 	}
 
-	// 3. v2 索引内严格校验 builds[target] > builds["any"] 优先级、runtime、protocolVersion、路径安全与 SSRF。
+	// 3. v2 索引内严格校验：plugin 仅接受当前平台键（禁止回退 builds["any"]），skill/connector 允许回退 builds["any"]，
+	// 并校验 runtime、protocolVersion、路径安全与 SSRF。
 	doc, _ := json.Marshal(map[string]any{
 		"registryVersion": 2,
 		"entries": []map[string]any{
 			{
 				"id": "prefer-target", "name": "Prefer Target", "kind": "plugin", "version": "1.0.0",
-				"runtime": "node", "protocolVersion": 2, "permissions": []string{"fs.read"},
+				"runtime": "native-bin", "protocolVersion": 2, "permissions": []string{"fs.read"},
 				"builds": map[string]any{
 					"windows-amd64": map[string]any{"path": "pkgs/win.tgz", "sha256": validSHA, "size": 100},
 					"any":           map[string]any{"path": "pkgs/any.tgz", "sha256": validSHA, "size": 100},
 				},
 			},
 			{
-				"id": "fallback-any", "name": "Fallback Any", "kind": "plugin", "version": "1.0.0",
-				"runtime": "node", "protocolVersion": 2,
+				"id": "plugin-any-only", "name": "Plugin Any Only", "kind": "plugin", "version": "1.0.0",
+				"runtime": "native-bin", "protocolVersion": 2,
+				"builds": map[string]any{
+					"any": map[string]any{"path": "pkgs/any-only.tgz", "sha256": validSHA, "size": 100},
+				},
+			},
+			{
+				"id": "fallback-any", "name": "Fallback Any", "kind": "skill", "version": "1.0.0",
 				"builds": map[string]any{
 					"any": map[string]any{"path": "pkgs/any.tgz", "sha256": validSHA, "size": 100},
 				},
+			},
+			{
+				"id": "retired-node", "name": "Retired Node", "kind": "plugin", "version": "1.0.0",
+				"runtime": "node", "protocolVersion": 2,
+				"builds": map[string]any{"windows-amd64": map[string]any{"path": "pkgs/node.tgz", "sha256": validSHA, "size": 100}},
 			},
 			{
 				"id": "legacy-win32", "name": "Legacy Win32", "kind": "plugin", "version": "1.0.0",
@@ -367,13 +375,13 @@ func TestParseCatalogV2StrictRejectsLegacyAndSelectsBuild(t *testing.T) {
 			},
 			{
 				"id": "bad-proto", "name": "Bad Proto", "kind": "plugin", "version": "1.0.0",
-				"runtime": "node", "protocolVersion": 1,
-				"builds": map[string]any{"any": map[string]any{"path": "pkgs/p.tgz", "sha256": validSHA, "size": 100}},
+				"runtime": "native-bin", "protocolVersion": 1,
+				"builds": map[string]any{"windows-amd64": map[string]any{"path": "pkgs/p.tgz", "sha256": validSHA, "size": 100}},
 			},
 			{
 				"id": "bad-runtime", "name": "Bad Runtime", "kind": "plugin", "version": "1.0.0",
 				"runtime": "electron", "protocolVersion": 2,
-				"builds": map[string]any{"any": map[string]any{"path": "pkgs/r.tgz", "sha256": validSHA, "size": 100}},
+				"builds": map[string]any{"windows-amd64": map[string]any{"path": "pkgs/r.tgz", "sha256": validSHA, "size": 100}},
 			},
 			{
 				"id": "bad-kind", "name": "Bad Kind", "kind": "theme", "version": "1.0.0",
@@ -447,7 +455,7 @@ func TestRejectsLegacyElectronPackageJSONAndUnknownKind(t *testing.T) {
 	// 1. 仅含旧 Electron package.json 的插件包必须拒绝。
 	_, err := st.Install(context.Background(), client, Entry{
 		ID: "legacy-electron", Kind: KindPlugin, Version: "1.0.0",
-		Runtime: RuntimeNode, ProtocolVersion: ProtocolVersionV2,
+		Runtime: RuntimeNativeBin, ProtocolVersion: ProtocolVersionV2,
 		BuildURL: srv.URL + "/pkgs/legacy.tgz", BuildSHA256: sha256Of(legacyPkg), BuildSize: int64(len(legacyPkg)),
 	})
 	if err == nil || !strings.Contains(err.Error(), "manifest.json") {
@@ -614,6 +622,7 @@ func TestSafeHTTPClientAllowsTUNFakeIPForPublicDomainsAndBlocksLiteralFakeIP(t *
 
 func TestRevalidateCatalogIncremental304AndDeltaUpdate(t *testing.T) {
 	const sha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	target := TargetPlatform()
 	var (
 		mu      sync.Mutex
 		etag    = `"v1"`
@@ -621,7 +630,7 @@ func TestRevalidateCatalogIncremental304AndDeltaUpdate(t *testing.T) {
 			{
 				"id": "p-alpha", "name": "Alpha", "kind": "plugin", "version": "1.0.0",
 				"runtime": "native-bin", "protocolVersion": 2,
-				"builds": map[string]any{"any": map[string]any{"path": "pkgs/a.tgz", "sha256": sha, "size": 100}},
+				"builds": map[string]any{target: map[string]any{"path": "pkgs/a.tgz", "sha256": sha, "size": 100}},
 			},
 		}
 		hits int
@@ -673,7 +682,7 @@ func TestRevalidateCatalogIncremental304AndDeltaUpdate(t *testing.T) {
 	entries = append(entries, map[string]any{
 		"id": "p-beta", "name": "Beta", "kind": "plugin", "version": "1.1.0",
 		"runtime": "native-bin", "protocolVersion": 2,
-		"builds": map[string]any{"any": map[string]any{"path": "pkgs/b.tgz", "sha256": sha, "size": 100}},
+		"builds": map[string]any{target: map[string]any{"path": "pkgs/b.tgz", "sha256": sha, "size": 100}},
 	})
 	mu.Unlock()
 	now = now.Add(RevalidateMinInterval + time.Second)

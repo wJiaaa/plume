@@ -182,7 +182,7 @@ func TestProtocolExternalStagedAssetsInjectionCSPSymlinkTraversalAndSizeLimits(t
 	}
 	assertStrictSecurityHeaders(t, recBig)
 
-	if rc, _, status := mgr.OpenUIAsset("plume.scheduled", "surf-builtin", "ui/index.html"); rc != nil || status != http.StatusNotFound {
+	if rc, _, status := mgr.OpenUIAsset("plume.image", "surf-builtin", "ui/index.html"); rc != nil || status != http.StatusNotFound {
 		t.Fatalf("unstaged builtin plugin must return 404 from OpenUIAsset, got status=%d rc=%v", status, rc)
 	}
 

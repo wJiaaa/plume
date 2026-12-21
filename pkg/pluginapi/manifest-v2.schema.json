@@ -40,12 +40,31 @@
         "maxMinor": { "type": "integer", "minimum": 0, "maximum": 65535 }
       }
     },
-    "runtime": { "enum": ["node", "native-bin"] },
+    "runtime": { "const": "native-bin" },
     "artifacts": {
       "type": "object",
       "minProperties": 1,
       "maxProperties": 6,
-      "additionalProperties": { "$ref": "#/$defs/artifact" }
+      "propertyNames": {
+        "enum": [
+          "darwin-arm64",
+          "darwin-amd64",
+          "windows-amd64",
+          "windows-arm64",
+          "linux-amd64",
+          "linux-arm64"
+        ]
+      },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "sha256"],
+        "properties": {
+          "path": { "type": "string", "pattern": "^bin/(darwin|windows|linux)-(arm64|amd64)/plugin(\\.exe)?$" },
+          "sha256": { "$ref": "#/$defs/sha256" },
+          "size": { "type": "integer", "minimum": 0, "maximum": 268435456 }
+        }
+      }
     },
     "uiAssets": {
       "type": "array",
@@ -90,7 +109,9 @@
           "session.archived",
           "session.stopped",
           "context.reset",
-          "turn.finished"
+          "turn.finished",
+          "alarm.fired",
+          "notification.clicked"
         ]
       }
     },
@@ -134,76 +155,11 @@
       }
     }
   },
-  "allOf": [
-    {
-      "if": { "properties": { "runtime": { "const": "node" } } },
-      "then": {
-        "properties": {
-          "artifacts": {
-            "required": ["any"],
-            "minProperties": 1,
-            "maxProperties": 1,
-            "properties": {
-              "any": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["path", "sha256"],
-                "properties": {
-                  "path": { "type": "string", "pattern": "^dist/.+\\.mjs$" },
-                  "sha256": { "$ref": "#/$defs/sha256" },
-                  "size": { "type": "integer", "minimum": 0, "maximum": 33554432 }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "if": { "properties": { "runtime": { "const": "native-bin" } } },
-      "then": {
-        "properties": {
-          "artifacts": {
-            "propertyNames": {
-              "enum": [
-                "darwin-arm64",
-                "darwin-amd64",
-                "windows-amd64",
-                "windows-arm64",
-                "linux-amd64",
-                "linux-arm64"
-              ]
-            },
-            "additionalProperties": {
-              "type": "object",
-              "additionalProperties": false,
-              "required": ["path", "sha256"],
-              "properties": {
-                "path": { "type": "string", "pattern": "^bin/(darwin|windows|linux)-(arm64|amd64)/plugin(\\.exe)?$" },
-                "sha256": { "$ref": "#/$defs/sha256" },
-                "size": { "type": "integer", "minimum": 0, "maximum": 268435456 }
-              }
-            }
-          }
-        }
-      }
-    }
-  ],
   "$defs": {
     "sha256": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[0-9a-f]{64}$" },
     "localName": { "type": "string", "maxLength": 32, "pattern": "^[a-z][a-z0-9_]{0,31}$" },
     "tagName": { "type": "string", "maxLength": 32, "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
     "serviceName": { "type": "string", "maxLength": 64, "pattern": "^[a-z][a-z0-9._-]{0,63}$" },
-    "artifact": {
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["path", "sha256"],
-      "properties": {
-        "path": { "type": "string", "minLength": 1, "maxLength": 256 },
-        "sha256": { "$ref": "#/$defs/sha256" },
-        "size": { "type": "integer", "minimum": 0 }
-      }
-    },
     "assetDigest": {
       "type": "object",
       "additionalProperties": false,
@@ -354,9 +310,9 @@
             "sessions.read", "sessions.write", "sessions.subsession", "sessions.peer", "session.observe.all", "session.manage",
             "model.complete", "model.image", "usage.scan",
             "media.rw", "resources.register", "net.fetch", "system.trash",
-            "ui.publish", "ui.host_action", "engine.list",
+            "ui.publish", "ui.host_action", "ui.notifications", "engine.list",
             "appearance.read", "appearance.write",
-            "provider.default_model", "mcp.external_manage",
+            "provider.default_model", "mcp.external_manage", "alarms.manage",
             "global.shortcut", "screen.capture", "screen.pin", "clipboard.write", "files.export", "ops.ssh", "web.preview", "web.browser"
           ]
         },
@@ -417,7 +373,7 @@
           }
         },
         "entry": { "type": "string", "pattern": "^ui/.+\\.html$" },
-        "presentation": { "enum": ["html"] },
+        "presentation": { "enum": ["html", "declarative"] },
         "icon": { "type": "string", "minLength": 1, "maxLength": 64 },
         "pageId": { "$ref": "#/$defs/tagName" },
         "modalSlotId": { "$ref": "#/$defs/tagName" },

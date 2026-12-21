@@ -182,3 +182,49 @@ func TestPersonalizationEditorScrollsAndKeepsFooterVisibleInShortViewport(t *tes
 	}
 	assertNoReactiveIssues(t, tester)
 }
+
+func TestPersonalizationToneSelectMenuOverlayLifecycle(t *testing.T) {
+	store := prompt.NewPresetStore(t.TempDir(), nil)
+	st := NewState()
+	host := Host{
+		Tone:        prompt.ToneFriendly,
+		Reduced:     true,
+		LoadPresets: func() prompt.PresetsView { return store.View() },
+	}
+	m := locales.In("zh")
+	p := theme.Compute(false, s.Hex("#3B82F6"), 0)
+
+	tester := ui.NewTester(func() {
+		theme.With(p, func() {
+			BuildPage(m, st, host)
+			BuildOverlays(m, st, host)
+		})
+	}, 800, 720)
+	defer tester.Close()
+
+	tester.Frame()
+	if err := tester.Click(m.PersonalizationToneTitle()); err != nil {
+		t.Fatalf("点击语气下拉失败: %v", err)
+	}
+	tester.Frame()
+	if !st.ToneMenuOpen || !st.HasChildOverlay() {
+		t.Fatalf("展开语气菜单后状态异常：open=%v overlay=%v", st.ToneMenuOpen, st.HasChildOverlay())
+	}
+
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+	if st.ToneMenuOpen || st.HasChildOverlay() {
+		t.Fatalf("按 Esc 后语气菜单应关闭并同步状态：open=%v overlay=%v", st.ToneMenuOpen, st.HasChildOverlay())
+	}
+
+	if err := tester.Click(m.PersonalizationToneTitle()); err != nil {
+		t.Fatalf("再次点击语气下拉失败: %v", err)
+	}
+	tester.Frame()
+	st.ResetOverlays()
+	tester.Frame()
+	if st.ToneMenuOpen || st.HasChildOverlay() {
+		t.Fatalf("ResetOverlays 后语气菜单应关闭：open=%v overlay=%v", st.ToneMenuOpen, st.HasChildOverlay())
+	}
+	assertNoReactiveIssues(t, tester)
+}

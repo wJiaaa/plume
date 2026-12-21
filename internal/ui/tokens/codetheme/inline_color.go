@@ -4,7 +4,6 @@ package codetheme
 import (
 	"fmt"
 	"math"
-	"strconv"
 
 	"github.com/egoist/mygo/style"
 
@@ -53,19 +52,11 @@ func ReadableInk(background string) string {
 }
 
 func parseHexRGB(hex string) (inlineRGBColor, bool) {
-	norm, ok := theme.CanonicalHex(hex)
+	c, ok := theme.ParseHex(hex)
 	if !ok {
 		return inlineRGBColor{}, false
 	}
-	v, err := strconv.ParseUint(norm[1:], 16, 32)
-	if err != nil {
-		return inlineRGBColor{}, false
-	}
-	return inlineRGBColor{
-		r: int((v >> 16) & 0xff),
-		g: int((v >> 8) & 0xff),
-		b: int(v & 0xff),
-	}, true
+	return inlineRGBColor{r: int(c.R), g: int(c.G), b: int(c.B)}, true
 }
 
 func formatHexRGB(c inlineRGBColor) string {

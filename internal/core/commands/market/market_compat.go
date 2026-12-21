@@ -154,7 +154,7 @@ func readBoundedRegularNoSymlink(root, relPath string, limit int64) ([]byte, err
 	return raw, nil
 }
 
-func validateStagedPluginDir(staging, expectedID string) error {
+func validateStagedPluginDir(staging, expectedID string, allowReservedPlume bool) error {
 	raw, err := readBoundedRegularNoSymlink(staging, "manifest.json", maxManifestBytes)
 	if err != nil {
 		return errors.New("插件包缺少有效的 manifest.json")
@@ -171,6 +171,9 @@ func validateStagedPluginDir(staging, expectedID string) error {
 	}
 	if !validEntryID(doc.ID) {
 		return errors.New("插件包 manifest.json 缺少合法 id")
+	}
+	if !allowReservedPlume && strings.HasPrefix(doc.ID, "plume.") {
+		return fmt.Errorf("非官方插件禁止占用保留命名空间 plume.*（%q）", doc.ID)
 	}
 	if expectedID != "" && doc.ID != expectedID {
 		return fmt.Errorf("插件包 manifest.id (%q) 与市场条目 (%q) 不一致", doc.ID, expectedID)

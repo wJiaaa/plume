@@ -36,9 +36,12 @@ type HubSignals struct {
 	ConnectorsFilter *ui.Signal[string]
 	PluginsFilter    *ui.Signal[string]
 
-	SelectedProjectPath *ui.Signal[string]
-	FocusedEntryID      *ui.Signal[string]
-	OpenMenu            *ui.Signal[string]
+	SelectedProjectPath  *ui.Signal[string]
+	SelectedSourceID     *ui.Signal[string]
+	FocusedEntryID       *ui.Signal[string]
+	OpenMenu             *ui.Signal[string]
+	SourcesModalOpen     *ui.Signal[bool]
+	CommunityConfirmOpen *ui.Signal[bool]
 
 	DiagFailedOpen *ui.Signal[bool]
 	DiagWarnOpen   *ui.Signal[bool]
@@ -106,8 +109,11 @@ func AcquireHubSignals(st *stateext.HubState) (*HubSignals, bool) {
 			ConnectorsFilter:     ui.NewSignal(st.Market.FilterFor(stateext.TabConnectors)),
 			PluginsFilter:        ui.NewSignal(st.Market.FilterFor(stateext.TabPlugins)),
 			SelectedProjectPath:  ui.NewSignal(st.Market.SelectedProjectPath),
+			SelectedSourceID:     ui.NewSignal(st.Market.SelectedSourceID),
 			FocusedEntryID:       ui.NewSignal(st.Market.FocusedEntryID),
 			OpenMenu:             ui.NewSignal(st.Market.OpenMenu),
+			SourcesModalOpen:     ui.NewSignal(st.Market.SourcesModal.Open),
+			CommunityConfirmOpen: ui.NewSignal(st.Market.CommunityConfirm.Open),
 			DiagFailedOpen:       ui.NewSignal(st.Market.DiagFailedOpen),
 			DiagWarnOpen:         ui.NewSignal(st.Market.DiagWarnOpen),
 			ConflictsOpen:        ui.NewSignal(st.Market.ConflictsOpen || st.DiffConflict != nil),
@@ -214,8 +220,11 @@ func (s *HubSignals) SyncFromState() {
 	s.ConnectorsFilter.Set(st.Market.FilterFor(stateext.TabConnectors))
 	s.PluginsFilter.Set(st.Market.FilterFor(stateext.TabPlugins))
 	s.SelectedProjectPath.Set(st.Market.SelectedProjectPath)
+	s.SelectedSourceID.Set(st.Market.SelectedSourceID)
 	s.FocusedEntryID.Set(st.Market.FocusedEntryID)
 	s.OpenMenu.Set(st.Market.OpenMenu)
+	s.SourcesModalOpen.Set(st.Market.SourcesModal.Open)
+	s.CommunityConfirmOpen.Set(st.Market.CommunityConfirm.Open)
 	s.DiagFailedOpen.Set(st.Market.DiagFailedOpen)
 	s.DiagWarnOpen.Set(st.Market.DiagWarnOpen)
 	s.ConflictsOpen.Set(st.Market.ConflictsOpen || st.DiffConflict != nil)

@@ -1,5 +1,5 @@
-// market_autoupdate.go 实现 30 分钟空闲自动更新调度器（忙时按分钟级回退重试）与「全部更新」批量升级逻辑，
-// 严格绑定 context.Context 与单一 time.Timer，退出可干净回收无协程泄漏。
+// market_autoupdate.go 实现 30 分钟空闲只检查更新调度器（永不在后台静默覆盖代码）
+// 与用户显式触发的「全部更新」批量升级逻辑，严格绑定 context.Context 与单一 time.Timer。
 package market
 
 import (
@@ -12,31 +12,31 @@ import (
 )
 
 const (
-	// DefaultAutoUpdateInterval 为正常空闲轮询周期（30 分钟）。
+	// DefaultAutoUpdateInterval 为正常空闲轮询检查周期（30 分钟）。
 	DefaultAutoUpdateInterval = 30 * time.Minute
 	// DefaultAutoUpdateRetryInterval 为定时触发时应用繁忙的分钟级重试间隔（1 分钟）。
 	DefaultAutoUpdateRetryInterval = time.Minute
 )
 
-// UpdateAllSummary 汇总一次批量检查/更新的结果（包含连接器更新后的 MCP 服务器定义）。
+// UpdateAllSummary 汇总一次用户显式触发批量更新的结果（包含连接器更新后的 MCP 服务器定义）。
 type UpdateAllSummary struct {
 	Updated    []InstalledItem
 	MCPServers []store.ServerConfig
 	Failed     map[string]error
 }
 
-// AutoUpdaterConfig 配置空闲自动更新调度器与忙时重试间隔。
+// AutoUpdaterConfig 配置空闲更新检查调度器、多源管理器与忙时重试间隔。
 type AutoUpdaterConfig struct {
-	Client        *Client
+	Manager       *Manager
 	Store         *Store
 	Interval      time.Duration
 	RetryInterval time.Duration
 	IsIdle        func() bool
 	Enabled       bool
-	OnUpdated     func(UpdateAllSummary)
+	OnChecked     func(snap CatalogSnapshot, outdated int)
 }
 
-// AutoUpdater 管理插件市场条目的后台空闲自动更新。
+// AutoUpdater 管理插件市场条目的后台只检更新与用户显式批量升级。
 type AutoUpdater struct {
 	cfg     AutoUpdaterConfig
 	enabled atomic.Bool
@@ -45,7 +45,7 @@ type AutoUpdater struct {
 	mu      sync.Mutex
 }
 
-// NewAutoUpdater 构造市场空闲自动更新调度器。
+// NewAutoUpdater 构造市场空闲更新检查调度器。
 func NewAutoUpdater(cfg AutoUpdaterConfig) *AutoUpdater {
 	if cfg.Interval <= 0 {
 		cfg.Interval = DefaultAutoUpdateInterval
@@ -58,7 +58,7 @@ func NewAutoUpdater(cfg AutoUpdaterConfig) *AutoUpdater {
 	return u
 }
 
-// Enabled 报告当前自动更新开关是否开启。
+// Enabled 报告当前后台自动检查开关是否开启。
 func (u *AutoUpdater) Enabled() bool {
 	if u == nil {
 		return false
@@ -66,7 +66,7 @@ func (u *AutoUpdater) Enabled() bool {
 	return u.enabled.Load()
 }
 
-// SetEnabled 切换自动更新开关。
+// SetEnabled 切换后台自动检查更新开关。
 func (u *AutoUpdater) SetEnabled(on bool) {
 	if u == nil {
 		return
@@ -74,9 +74,9 @@ func (u *AutoUpdater) SetEnabled(on bool) {
 	u.enabled.Store(on)
 }
 
-// Start 启动绑定到 ctx 的定时空闲检查协程（单次防重入）；忙时按 RetryInterval 回退重查，空闲执行后恢复正常周期。
+// Start 启动绑定到 ctx 的定时空闲检查协程（单次防重入）；仅增量拉取目录刷新角标，绝不在后台静默覆盖安装。
 func (u *AutoUpdater) Start(ctx context.Context) {
-	if u == nil || u.cfg.Client == nil || u.cfg.Store == nil {
+	if u == nil || u.cfg.Manager == nil || u.cfg.Store == nil {
 		return
 	}
 	if !u.started.CompareAndSwap(false, true) {
@@ -99,9 +99,9 @@ func (u *AutoUpdater) Start(ctx context.Context) {
 					if u.cfg.IsIdle != nil && !u.cfg.IsIdle() {
 						nextDelay = u.cfg.RetryInterval
 					} else {
-						sum := u.RunOnce(ctx, false)
-						if len(sum.Updated) > 0 && u.cfg.OnUpdated != nil {
-							u.cfg.OnUpdated(sum)
+						snap, outdated := u.CheckUpdatesOnce(ctx)
+						if u.cfg.OnChecked != nil {
+							u.cfg.OnChecked(snap, outdated)
 						}
 					}
 				}
@@ -114,10 +114,37 @@ func (u *AutoUpdater) Start(ctx context.Context) {
 	}()
 }
 
-// RunOnce 立即扫描所有已安装条目并升级存在新版且具备合法构建包的目标，返回汇总结果。
+// CheckUpdatesOnce 增量校验全部已启用市场源并统计可更新条目数（只检查，不静默下载覆盖）。
+func (u *AutoUpdater) CheckUpdatesOnce(ctx context.Context) (CatalogSnapshot, int) {
+	if u == nil || u.cfg.Manager == nil || u.cfg.Store == nil {
+		return CatalogSnapshot{}, 0
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if !u.running.CompareAndSwap(false, true) {
+		return u.cfg.Manager.Cached(), 0
+	}
+	defer u.running.Store(false)
+
+	u.mu.Lock()
+	defer u.mu.Unlock()
+
+	snap, _, _ := u.cfg.Manager.RevalidateAll(ctx, false)
+	snap.Installed = u.cfg.Store.ListInstalled()
+	outdated := 0
+	for _, entry := range snap.Entries {
+		if snap.IsOutdated(entry) && entry.CanDirectInstall() && entry.BuildURL != "" {
+			outdated++
+		}
+	}
+	return snap, outdated
+}
+
+// RunOnce 由用户显式触发「全部更新」时调用：按原所属来源校验并升级全部可更新条目，返回汇总结果。
 func (u *AutoUpdater) RunOnce(ctx context.Context, forceCatalog bool) UpdateAllSummary {
 	sum := UpdateAllSummary{Failed: map[string]error{}}
-	if u == nil || u.cfg.Client == nil || u.cfg.Store == nil {
+	if u == nil || u.cfg.Manager == nil || u.cfg.Store == nil {
 		return sum
 	}
 	if ctx == nil {
@@ -131,7 +158,7 @@ func (u *AutoUpdater) RunOnce(ctx context.Context, forceCatalog bool) UpdateAllS
 	u.mu.Lock()
 	defer u.mu.Unlock()
 
-	snap, err := u.cfg.Client.FetchCatalog(ctx, forceCatalog)
+	snap, err := u.cfg.Manager.FetchAll(ctx, forceCatalog)
 	if err != nil && len(snap.Entries) == 0 {
 		return sum
 	}
@@ -143,7 +170,11 @@ func (u *AutoUpdater) RunOnce(ctx context.Context, forceCatalog bool) UpdateAllS
 		if !snap.IsOutdated(entry) || !entry.CanDirectInstall() || entry.BuildURL == "" {
 			continue
 		}
-		res, ierr := u.cfg.Store.Install(ctx, u.cfg.Client, entry)
+		cli := u.cfg.Manager.ClientFor(entry.EffectiveSourceID())
+		if cli == nil {
+			continue
+		}
+		res, ierr := u.cfg.Store.Install(ctx, cli, entry)
 		if ierr != nil {
 			sum.Failed[entry.ID] = ierr
 			continue

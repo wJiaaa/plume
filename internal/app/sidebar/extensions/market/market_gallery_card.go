@@ -217,6 +217,13 @@ func buildArcGalleryTopBadge(r ui.Reader[theme.Palette], st CatalogItemState) {
 
 func buildArcGalleryFooterMeta(r ui.Reader[theme.Palette], item coremarket.Entry) {
 	ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
+		if !item.IsOfficial() {
+			srcName := strings.TrimSpace(item.SourceName)
+			if srcName == "" {
+				srcName = item.EffectiveSourceID()
+			}
+			BuildGalleryMetaTag(r, icons.Globe, func() string { return srcName }, nil, true)
+		}
 		if author := strings.TrimSpace(item.Author); author != "" {
 			BuildGalleryMetaTag(r, icons.User, func() string { return author }, nil, true)
 		}
@@ -276,10 +283,17 @@ func buildArcGalleryFooterAction(
 	onInstall func(coremarket.Entry),
 	onOpen func(coremarket.Entry),
 ) {
+	itemKey := item.EntryKey()
 	if !st.Installed {
+		if st.InstalledOtherSource != "" {
+			owner := st.InstalledOtherSource
+			r := theme.Reader()
+			BuildGalleryMetaTag(r, icons.Check, func() string { return locales.ExtMarketInstalledOtherSource(owner) }, nil, false)
+			return
+		}
 		if !item.CanDirectInstall() {
-			BuildGalleryActionReveal("market-card-act-"+item.ID, false, func() {
-				buildArcGalleryHoverButton("market-card-view-"+item.ID, locales.ExtMarketActionView, false, func() {
+			BuildGalleryActionReveal("market-card-act-"+itemKey, false, func() {
+				buildArcGalleryHoverButton("market-card-view-"+itemKey, locales.ExtMarketActionView, false, func() {
 					if onOpen != nil {
 						onOpen(item)
 					}
@@ -291,8 +305,8 @@ func buildArcGalleryFooterAction(
 		if busy {
 			lblFn = locales.ExtMarketInstalling
 		}
-		BuildGalleryActionReveal("market-card-act-"+item.ID, busy, func() {
-			buildArcGalleryHoverButton("market-card-install-"+item.ID, lblFn, busy, func() {
+		BuildGalleryActionReveal("market-card-act-"+itemKey, busy, func() {
+			buildArcGalleryHoverButton("market-card-install-"+itemKey, lblFn, busy, func() {
 				if onInstall != nil {
 					onInstall(item)
 				}
@@ -305,9 +319,9 @@ func buildArcGalleryFooterAction(
 		if busy {
 			lblFn = locales.ExtMarketUpdating
 		}
-		BuildGalleryActionReveal("market-card-act-"+item.ID, true, func() {
+		BuildGalleryActionReveal("market-card-act-"+itemKey, true, func() {
 			action.Button(action.ButtonSpec{
-				Key:      "market-card-update-" + item.ID,
+				Key:      "market-card-update-" + itemKey,
 				Label:    lblFn,
 				Tone:     action.ToneAccent,
 				Size:     action.SizeSM,
@@ -342,7 +356,8 @@ func buildArcGalleryCatalogCard(
 		}
 	}
 
-	card := ui.Column().Key("market-card-"+item.ID).Group().Style(
+	itemKey := item.EntryKey()
+	card := ui.Column().Key("market-card-"+itemKey).Group().Style(
 		s.Width(s.Fill), s.Height(ArcGalleryCardH),
 		s.Padding(16, 18, 14, 18),
 		s.Radius(func() float32 { return r.Get().RCard }),
@@ -352,7 +367,7 @@ func buildArcGalleryCatalogCard(
 		// Band 1：顶部行（左 24×24 精致小图标，右仅在已安装态按需展示轻量状态微标）。
 		ui.Row().Style(s.Width(s.Fill), s.Height(24), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space8)).Children(func() {
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:        "market-card-ico-" + item.ID,
+				Key:        "market-card-ico-" + itemKey,
 				Label:      func() string { return locales.ExtMarketViewDetailNamed(item.Name) },
 				Tone:       primitive.ToneBare,
 				ShrinkZero: true,
@@ -374,7 +389,7 @@ func buildArcGalleryCatalogCard(
 		// Band 2：左对齐 Semibold 标题 + 2 行说明（独占全宽，与左上图标左缘严格齐平）。
 		ui.Column().Style(s.Width(s.Fill), s.Padding(12, 0, 0, 0), s.Gap(5)).Children(func() {
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:       "market-card-open-" + item.ID,
+				Key:       "market-card-open-" + itemKey,
 				Label:     func() string { return item.Name },
 				Tone:      primitive.ToneBare,
 				FillWidth: true,
@@ -389,7 +404,7 @@ func buildArcGalleryCatalogCard(
 			})
 			rawDesc := strings.TrimSpace(item.Description)
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:       "market-card-desc-" + item.ID,
+				Key:       "market-card-desc-" + itemKey,
 				Label:     func() string { return locales.ExtMarketViewDetailNamed(item.Name) },
 				Tone:      primitive.ToneBare,
 				FillWidth: true,

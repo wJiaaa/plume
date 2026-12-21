@@ -142,6 +142,7 @@ type deliveryCardCtx struct {
 	detailSize        float32
 	captionSize       float32
 	pal               ui.Reader[theme.Palette]
+	inScope           func(func())
 	readRed           func() bool
 	readMsgs          func() locales.Messages
 	resolvedCodeFont  func() string
@@ -155,6 +156,12 @@ type deliveryCardCtx struct {
 func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView, entry *statewf.DeliveryEntry, cacheKey string, sum filechanges.Summary, allCanUndo bool) {
 	c, pal := ui.Current(), theme.Reader()
 	uiSize := a.Prefs.FontSizeValue()
+	if entry.PreviewPath != "" {
+		if _, ok := findChangedFile(sum.Files, entry.PreviewPath); !ok {
+			entry.PreviewPath = ""
+			entry.PreviewFocus = false
+		}
+	}
 	ctrl := newDeliveryHoverCtrl(c, entry)
 	ui.OnCleanup(ctrl.dispose)
 
@@ -168,6 +175,7 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 		detailSize:       max(float32(11.5), uiSize-1),
 		captionSize:      max(float32(10.5), uiSize-2),
 		pal:              pal,
+		inScope:          theme.CaptureScope(),
 		readRed:          reducedReader(a, pal, false),
 		readMsgs:         localeMsgsReader(c, locales.Messages{}),
 		resolvedCodeFont: a.ResolvedCodeFont,
@@ -191,7 +199,6 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 
 	expandedSig := ui.NewSignal(entry.Expanded)
 	showAllSig := ui.NewSignal(entry.ShowAll)
-	diffCacheKey := ""
 	popoutPane := ctx.windowPopoutPane()
 	var bodyShown ui.Reader[float32]
 
@@ -239,17 +246,6 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 		})
 	})
 
-	ui.DynamicOn(ctrl.previewPathSig.Get, func(previewPath string) {
-		if previewPath == "" {
-			return
-		}
-		target, ok := findChangedFile(sum.Files, previewPath)
-		if !ok {
-			entry.PreviewPath = ""
-			return
-		}
-		buildDeliveryDiffPopover(ctx, target, &diffCacheKey, ui.Untrack(ctx.readMsgs))
-	})
 	mountDeliveryRowContextMenu(ctx)
 }
 
@@ -425,16 +421,16 @@ func buildDeliveryFileRow(ctx *deliveryCardCtx, idx int, f filechanges.ChangedFi
 	captionSize := ctx.captionSize
 	pal := ctx.pal
 	popoutPane := ctx.windowPopoutPane()
-	if entry.RowHandles == nil {
-		entry.RowHandles = map[string]*ui.Element{}
-	}
+	openSig := ctrl.registerRow(f.Path)
+	ui.OnCleanup(func() { ctrl.unregisterRow(f.Path, openSig) })
+
 	rowKey := fmt.Sprintf("delivery-row-%s-%d", cacheKey, idx)
 	row := ui.Row().Key(rowKey).Focusable().Style(
 		s.Width(s.Fill), s.Height(theme.HeightMD), s.Padding(0, theme.Space8),
 		s.Gap(theme.Space10), s.Align(s.Center), s.Cursor(theme.ControlCursor()), theme.HoverOf(pal),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			bg := s.Transparent
-			if ctrl.previewPathSig.Get() == f.Path {
+			if openSig.Get() {
 				bg = cur.CardHover
 			}
 			return s.Of(
@@ -445,20 +441,22 @@ func buildDeliveryFileRow(ctx *deliveryCardCtx, idx int, f filechanges.ChangedFi
 			)
 		}),
 	)
-	anchor := row
-	entry.RowHandles[f.Path] = &anchor
 
-	row.OnHover(func(in bool) { ctrl.setRowHover(f.Path, in) })
-	row.OnFocus(func(in bool) { ctrl.setRowFocus(f.Path, in) })
+	row.OnHover(func(in bool) { ctrl.trackRowHover(f.Path, in) })
+	row.OnFocus(func(in bool) {
+		// 因为 Element.FocusVisible 是响应式信号读取，在事件回调内须用 ui.Untrack 隔离，避免触发未追踪告警。
+		visible := in && ui.Untrack(row.FocusVisible)
+		ctrl.setRowFocus(f.Path, openSig, in, visible)
+	})
 	row.OnPointer(func(ev ui.PointerEvent) {
 		if ev.Kind == ui.PointerPress && (ev.Button == 0 || ev.Button == 1) {
-			ctrl.clear()
+			ctrl.suppressAndClear(f.Path)
 		}
 	})
 	attachDeliveryRowContextMenu(ctx, row, f)
 	if h.OpenReviewPanel != nil {
 		row.OnClick(func() {
-			ctrl.clear()
+			ctrl.suppressAndClear(f.Path)
 			h.OpenReviewPanel(entry.SessionID, entry.CWD, entry.TurnKey, filepath.Base(f.DisplayPath), f.Path, entry.Summary)
 			ctx.focusMain(popoutPane)
 		})
@@ -468,6 +466,7 @@ func buildDeliveryFileRow(ctx *deliveryCardCtx, idx int, f filechanges.ChangedFi
 		buildDeliveryFileName(pal, f.DisplayPath, detailSize)
 		buildDeliveryCounts(pal, f.Added, f.Removed, captionSize)
 	})
+	attachDeliveryPreviewCard(ctx, row, idx, f, openSig)
 }
 
 func buildDeliveryExpandFooter(
@@ -547,4 +546,36 @@ func hydrateRestoredReviewPanels(a *state.App, h *Host, turnKey string, entry *s
 		return
 	}
 	h.SyncDeliveryReviewSummary(entry.SessionID, turnKey, entry.Summary, entry.Undoing)
+}
+
+func findChangedFile(files []filechanges.ChangedFile, path string) (filechanges.ChangedFile, bool) {
+	for _, f := range files {
+		if f.Path == path {
+			return f, true
+		}
+	}
+	return filechanges.ChangedFile{}, false
+}
+
+func focusMainFromPopoutPane(a *state.App, popoutPane *state.ChatPane) {
+	if a == nil || popoutPane == nil {
+		return
+	}
+	if a.RT.HasDispatch() {
+		a.RT.Dispatch(func() {})
+	}
+	if a.Host.FocusMainWindow != nil {
+		a.Host.FocusMainWindow()
+	}
+}
+
+func markConfirmTargetForPane(a *state.App, popoutPane *state.ChatPane, sessionID string) {
+	if a == nil {
+		return
+	}
+	if popoutPane != nil {
+		a.WindowForPane(popoutPane).SetConfirmTarget(popoutPane.ID, sessionID)
+		return
+	}
+	a.CurrentWindow().SetConfirmTarget("", sessionID)
 }

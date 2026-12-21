@@ -213,36 +213,6 @@ class TestTwoTierImportRules(unittest.TestCase):
                 errs = ci.check_dependency_edge(src, dst)
                 self.assertTrue(errs, f"期望拒绝越界/逆向/GUI 边 {src} -> {dst}，但被放行")
 
-    def test_capext_scheduled_boundary_and_zero_gui(self):
-        sched = "plume/internal/plugin/runtime/capext/scheduled"
-        self.assertTrue(ci.is_zero_gui_package(sched))
-        self.assertEqual(ci.classify_package(sched), ("B", "plugin/runtime", "capext/scheduled"))
-
-        positive = [
-            ("plume/internal/plugin/runtime/capext", sched),
-            ("plume/internal/app/shell/pluginops/collab", sched),
-            (sched, f"{ci.P}/pluginapi"),
-            (sched, "plume/internal/infra/storage/jsonstore"),
-        ]
-        for src, dst in positive:
-            with self.subTest(positive=f"{src} -> {dst}"):
-                errs = ci.check_dependency_edge(src, dst)
-                self.assertEqual(errs, [], f"期望放行合法边 {src} -> {dst}，却报错: {errs}")
-
-        negative = [
-            (sched, "plume/internal/plugin/runtime"),
-            (sched, "plume/internal/plugin/runtime/capext"),
-            (sched, "plume/internal/plugin/runtime/capimpl"),
-            (sched, "plume/internal/app/state"),
-            (sched, "plume/internal/app/shell"),
-            (sched, "github.com/egoist/mygo/ui"),
-            ("plume/internal/plugin/builtin/scheduled", sched),
-        ]
-        for src, dst in negative:
-            with self.subTest(negative=f"{src} -> {dst}"):
-                errs = ci.check_dependency_edge(src, dst)
-                self.assertTrue(errs, f"期望拒绝越界/逆向/GUI 边 {src} -> {dst}，但被放行")
-
     def test_retired_shell_builtin_permanently_forbidden(self):
         # 1. TIER_B_SAME_DOMAIN_DAG["app/shell"] 严禁残留 builtin 节点或边。
         shell_dag = ci.TIER_B_SAME_DOMAIN_DAG["app/shell"]
@@ -482,7 +452,6 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
             "plume/internal/plugin/builtin/ops/sessioncards",
             "plume/internal/plugin/builtin/ops/ssh",
             "plume/internal/plugin/builtin/ops/usage",
-            "plume/internal/plugin/builtin/scheduled",
             "plume/internal/plugin/builtin/vcs/pullrequests",
             "plume/internal/plugin/builtin/vcs/worktree",
             "plume/internal/plugin/builtin/web/browser",
@@ -510,7 +479,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         sdk = f"{ci.P}/pluginsdk"
         api = f"{ci.P}/pluginapi"
 
-        # 精确匹配 15 个纯契约内置包（+ 纯后端工具库 documents 与 pkg/pluginsdk/plugintest）必须 PASS。
+        # 精确匹配 14 个纯契约内置包（+ 纯后端工具库 documents 与 pkg/pluginsdk/plugintest）必须 PASS。
         base_seen = set(ci.APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS) | {
             "plume/internal/plugin/builtin/documents",
             f"{ci.P}/pluginsdk/plugintest",
@@ -531,7 +500,7 @@ class TestPerPlatformTransitiveChecks(unittest.TestCase):
         self.assertIn(missing_pkg, errs_ghost[0])
 
         # 反向 2：包存在但未导入 pkg/pluginsdk（过期残留条目）-> FAIL。
-        stale_pkg = "plume/internal/plugin/builtin/scheduled"
+        stale_pkg = "plume/internal/plugin/builtin/vcs/worktree"
         stale_union = {k: set(v) for k, v in base_union.items()}
         stale_union[stale_pkg] = {api}
         errs_stale, failed_stale = ci.check_builtin_contract_plugin_pkgs(base_seen, stale_union)

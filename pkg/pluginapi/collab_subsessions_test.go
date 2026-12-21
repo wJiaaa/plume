@@ -118,7 +118,7 @@ func TestCollabSubsessionsConstantsAndManifestCompat(t *testing.T) {
 		t.Fatalf("ParseManifest failed: %v", err)
 	}
 
-	badRaw := `{"manifestVersion":2,"id":"com.acme.child","version":"1.0.0","displayName":"Child","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"child_panel","presentation":"host_native","nativeView":"child_session"}]}`
+	badRaw := `{"manifestVersion":2,"id":"com.acme.child","version":"1.0.0","displayName":"Child","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"child_panel","presentation":"host_native","nativeView":"child_session"}]}`
 	if _, err := ParseManifest([]byte(badRaw)); err == nil {
 		t.Fatal("expected retired host_native/child_session rejected")
 	}

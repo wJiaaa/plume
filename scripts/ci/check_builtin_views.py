@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Plume 内置插件原生视图机械门禁（T05）：
 1. 物理清旧校验（D01–D39 已删文件/目录与退役符号零残留）；
-2. internal/app/state/extensions/views/... 14 叶子包直接依赖隔离、零锁与包级 GoDoc；
-3. 15 份内置契约清单槽位排他性、shell/*.go 全量 29 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
+2. internal/app/state/extensions/views/... 13 叶子包直接依赖隔离、零锁与包级 GoDoc；
+3. 14 份内置契约清单槽位排他性、shell/*.go 全量 28 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
 4. 支持 --self-test（临时隔离目录全覆盖正反例自测，零 git 历史依赖）与 --root <dir>。
 """
 
@@ -30,7 +30,7 @@ RETIRED_PATHS: tuple[str, ...] = (
     "internal/app/shell/pluginui/native_web_surface.go",
     "internal/ui/engines/pluginsurface/rich_diff_view.go",
     "internal/ui/engines/pluginsurface/rich_gallery_view.go",
-    "internal/plugin/builtin/scheduled/ui",
+    "internal/plugin/builtin/scheduled",
     "internal/plugin/builtin/ops/usage/ui",
     "internal/plugin/builtin/vcs/worktree/ui_docs.go",
     "internal/plugin/builtin/collab/sidechat/ui_settings.go",
@@ -39,6 +39,8 @@ RETIRED_PATHS: tuple[str, ...] = (
     "internal/plugin/builtin/web/browser/settings_actions.go",
     "internal/app/shell/builtin",
     "internal/app/state/extensions/plugins/registry.go",
+    "internal/app/state/extensions/views/scheduled",
+    "internal/plugin/runtime/capext/scheduled",
 )
 
 # 生产代码中严禁残留的全局退役标识符。
@@ -68,7 +70,7 @@ RETIRED_GLOBAL_SYMBOLS: tuple[str, ...] = (
     "NativeViewPayloadSeq",
 )
 
-# 14 个内置原生视图叶子包（相对 internal/app/state/extensions/views）。
+# 13 个内置原生视图叶子包（相对 internal/app/state/extensions/views；scheduled 已迁声明式大表面）。
 EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
     "collab/bots",
     "collab/review",
@@ -83,10 +85,9 @@ EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
     "ops/usage",
     "web/browser",
     "web/preview",
-    "scheduled",
 )
 
-# 15 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
+# 14 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
 BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "collab/bots": "plume.bots",
     "collab/review": "plume.review",
@@ -98,18 +99,16 @@ BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "ops/sessioncards": "plume.session-status-cards",
     "ops/ssh": "plume.ssh",
     "ops/usage": "plume.usage",
-    "scheduled": "plume.scheduled",
     "vcs/pullrequests": "plume.pull-requests",
     "vcs/worktree": "plume.worktree",
     "web/browser": "plume.browser",
     "web/preview": "plume.preview",
 }
 
-# 全部 29 项内置原生视图静态绑定键（V01–V25 + V15b + Stage 3.5 subagent-delivery + Bots 页面与左栏）。
+# 全部 28 项内置原生视图静态绑定键（V01–V25 + V15b + Stage 3.5 subagent-delivery + Bots 页面与左栏，V03 scheduled 已迁声明式）。
 EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.worktree", "composer_chip", "worktree_chip"),
     ("plume.worktree", "native_settings", "settings"),
-    ("plume.scheduled", "page", "scheduled"),
     ("plume.review", "tool_card", "review-brief-card"),
     ("plume.sessions", "tool_card", "send-message-card"),
     ("plume.spawn-session", "request_card", "offer-request"),
@@ -706,7 +705,7 @@ def resolve_go_expr(
 
 
 def iter_prod_files(root: Path) -> list[tuple[Path, str]]:
-    """遍历待扫描的生产代码文件（.go 非 _test.go、sdk/ts/src/*.ts、manifest-v2.schema.json）。"""
+    """遍历待扫描的生产代码文件（.go 非 _test.go、manifest-v2.schema.json）。"""
     out: list[tuple[Path, str]] = []
     skip_dirs = {".git", "node_modules", "build", "dist", ".cache", "testdata", "vendor"}
     for dirpath, dirnames, filenames in os.walk(root):
@@ -715,8 +714,6 @@ def iter_prod_files(root: Path) -> list[tuple[Path, str]]:
             full = Path(dirpath) / fn
             rel = full.relative_to(root).as_posix()
             if fn.endswith(".go") and not fn.endswith("_test.go"):
-                out.append((full, rel))
-            elif rel.startswith("sdk/ts/src/") and fn.endswith(".ts") and not fn.endswith(".test.ts"):
                 out.append((full, rel))
             elif rel == "pkg/pluginapi/manifest-v2.schema.json":
                 out.append((full, rel))
@@ -896,7 +893,7 @@ def check_views_isolation(root: Path, errors: list[str]) -> int:
 
 
 def load_builtin_pkg_consts(root: Path) -> dict[str, dict[str, str]]:
-    """收集 15 个内置契约插件包的全部简单字符串常量（按完整 import 路径索引）。"""
+    """收集 14 个内置契约插件包的全部简单字符串常量（按完整 import 路径索引）。"""
     out: dict[str, dict[str, str]] = {}
     for rel_pkg in BUILTIN_MANIFEST_PLUGINS:
         pkg_dir = root / "internal/plugin/builtin" / rel_pkg
@@ -914,7 +911,7 @@ def load_builtin_pkg_consts(root: Path) -> dict[str, dict[str, str]]:
 
 
 def check_manifests_and_bindings(root: Path, errors: list[str]) -> tuple[int, int]:
-    """③ 15 份内置清单槽位排他性 + shell wire_*.go 29 项静态原生绑定 + 关键测试存在性核查。"""
+    """③ 14 份内置清单槽位排他性 + shell wire_*.go 28 项静态原生绑定 + 关键测试存在性核查。"""
     pkg_consts_by_import = load_builtin_pkg_consts(root)
     manifest_slots_by_plugin: dict[str, set[tuple[str, str]]] = {}
     manifest_count = 0
@@ -974,9 +971,14 @@ def check_manifests_and_bindings(root: Path, errors: list[str]) -> tuple[int, in
 
         seen_pairs: set[tuple[str, str]] = set()
         for idx, blk in enumerate(slot_blocks, 1):
-            for forbidden_field in ("Presentation", "Entry", "NativeView", "UIAssets"):
+            for forbidden_field in ("Entry", "NativeView", "UIAssets"):
                 if re.search(rf"\b{forbidden_field}\s*:", blk):
                     errors.append(f"[Manifest] 内置清单槽位 #{idx} 严禁声明 {forbidden_field}: {rel_m}")
+            mp = re.search(r"\bPresentation\s*:\s*([^,\n]+)", blk)
+            if mp:
+                pres_val = mp.group(1).strip()
+                if pres_val not in ("pluginapi.PresentationDeclarative", "PresentationDeclarative", '"declarative"'):
+                    errors.append(f"[Manifest] 内置清单槽位 #{idx} 仅允许声明 PresentationDeclarative，禁止 {pres_val}: {rel_m}")
             mk = re.search(r"\bKind\s*:\s*([^,\n]+)", blk)
             mi = re.search(r"\bID\s*:\s*([^,\n]+)", blk)
             if not mk or not mi:
@@ -996,7 +998,7 @@ def check_manifests_and_bindings(root: Path, errors: list[str]) -> tuple[int, in
                 seen_pairs.add(pair)
         manifest_slots_by_plugin[expected_pid] = seen_pairs
 
-    # 校验全部 29 项原生绑定键在对应内置清单中均有声明。
+    # 校验全部 28 项原生绑定键在对应内置清单中均有声明。
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         slots = manifest_slots_by_plugin.get(pid)
         if slots is not None and (kind, sid) not in slots:
@@ -1233,21 +1235,26 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 2. 15 份内置契约插件清单（含全部 29 个原生绑定对应槽位 + session-status-cards）。
-    slots_by_pid: dict[str, list[tuple[str, str]]] = {pid: [] for pid in BUILTIN_MANIFEST_PLUGINS.values()}
+    # 2. 14 份内置契约插件清单（含全部 28 个原生绑定对应槽位 + session-status-cards）。
+    slots_by_pid: dict[str, list[tuple[str, str, str]]] = {pid: [] for pid in BUILTIN_MANIFEST_PLUGINS.values()}
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
-        slots_by_pid[pid].append((kind, sid))
-    slots_by_pid["plume.session-status-cards"].append(("session_mark", "session-cards-mark"))
-    slots_by_pid["plume.session-status-cards"].append(("native_settings", "settings"))
+        slots_by_pid[pid].append((kind, sid, ""))
+    slots_by_pid["plume.session-status-cards"].append(("session_mark", "session-cards-mark", ""))
+    slots_by_pid["plume.session-status-cards"].append(("native_settings", "settings", ""))
 
     rev_enum = {v: k for k, v in UISLOT_ENUM_MAP.items()}
     for rel_pkg, pid in BUILTIN_MANIFEST_PLUGINS.items():
         pkg_name = rel_pkg.rsplit("/", 1)[-1]
         slot_lines = []
-        for kind, sid in slots_by_pid[pid]:
-            slot_lines.append(
-                f'\t\t\t{{Kind: pluginapi.{rev_enum[kind]}, ID: "{sid}"}},'
-            )
+        for kind, sid, pres in slots_by_pid[pid]:
+            if pres:
+                slot_lines.append(
+                    f'\t\t\t{{Kind: pluginapi.{rev_enum[kind]}, ID: "{sid}", Presentation: {pres}}},'
+                )
+            else:
+                slot_lines.append(
+                    f'\t\t\t{{Kind: pluginapi.{rev_enum[kind]}, ID: "{sid}"}},'
+                )
         _write_text(
             root / "internal/plugin/builtin" / rel_pkg / "manifest.go",
             (
@@ -1266,7 +1273,7 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 3. shell wire_views.go 注册全部 29 项原生绑定键。
+    # 3. shell wire_views.go 注册全部 28 项原生绑定键。
     reg_lines = []
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         reg_lines.append(
@@ -1310,7 +1317,6 @@ def _build_valid_synthetic_repo(root: Path) -> None:
         ),
     )
     _write_text(root / "pkg/pluginapi/manifest-v2.schema.json", '{"title":"manifest"}\n')
-    _write_text(root / "sdk/ts/src/protocol.ts", "// valid ts\nexport const OK = 1;\n")
 
     # 5. 关键验收测试文件（含注释与字符串提及 t.Skip() 及测试内提及 UIFiles，验证零误报）。
     for rel_test, fn_name in REQUIRED_TEST_FILES:
@@ -1373,15 +1379,15 @@ def run_self_test() -> int:
     # 反例 2：缺少视图叶子目录。
     run_case(
         "missing_view_leaf_dir",
-        lambda r: shutil.rmtree(r / "internal/app/state/extensions/views/scheduled"),
+        lambda r: shutil.rmtree(r / "internal/app/state/extensions/views/ops/usage"),
         expect_ok=False,
-        want_substr="views/scheduled",
+        want_substr="views/ops/usage",
     )
 
     # 反例 3：视图叶子目录无生产文件（仅留空目录）。
     run_case(
         "empty_view_leaf_dir",
-        lambda r: (r / "internal/app/state/extensions/views/scheduled/view.go").unlink(),
+        lambda r: (r / "internal/app/state/extensions/views/ops/usage/view.go").unlink(),
         expect_ok=False,
         want_substr="缺少生产 .go 文件",
     )
@@ -1414,7 +1420,7 @@ def run_self_test() -> int:
     def _dup_binding(r: Path) -> None:
         p = r / "internal/app/shell/wire_builtin_views.go"
         txt = p.read_text(encoding="utf-8")
-        dup_line = '\t_ = mgr.RegisterNativeView(pluginui.NativeViewKey{PluginID: "plume.scheduled", Slot: pluginapi.UISlotPage, SlotID: "scheduled"}, noop)\n'
+        dup_line = '\t_ = mgr.RegisterNativeView(pluginui.NativeViewKey{PluginID: "plume.usage", Slot: pluginapi.UISlotSettings, SlotID: "usage"}, noop)\n'
         p.write_text(txt.replace("}\n", dup_line + "}\n"), encoding="utf-8")
 
     run_case("duplicate_binding_key", _dup_binding, expect_ok=False, want_substr="重复静态原生绑定键")
@@ -1429,17 +1435,17 @@ def run_self_test() -> int:
 
     # 反例 9：同一内置清单内重复槽位。
     def _dup_manifest_slot(r: Path) -> None:
-        p = r / "internal/plugin/builtin/scheduled/manifest.go"
+        p = r / "internal/plugin/builtin/ops/usage/manifest.go"
         txt = p.read_text(encoding="utf-8")
         txt = txt.replace(
-            '{Kind: pluginapi.UISlotPage, ID: "scheduled"},',
-            '{Kind: pluginapi.UISlotPage, ID: "scheduled"},\n\t\t\t{Kind: pluginapi.UISlotPage, ID: "scheduled"},',
+            '{Kind: pluginapi.UISlotSettings, ID: "usage"},',
+            '{Kind: pluginapi.UISlotSettings, ID: "usage"},\n\t\t\t{Kind: pluginapi.UISlotSettings, ID: "usage"},',
         )
         p.write_text(txt, encoding="utf-8")
 
     run_case("duplicate_manifest_slot", _dup_manifest_slot, expect_ok=False, want_substr="重复槽位")
 
-    # 反例 10：内置清单残留 Entry / Presentation。
+    # 反例 10：内置清单残留 Entry 或非声明式 Presentation。
     def _manifest_entry(r: Path) -> None:
         p = r / "internal/plugin/builtin/ops/usage/manifest.go"
         txt = p.read_text(encoding="utf-8")
@@ -1448,12 +1454,20 @@ def run_self_test() -> int:
 
     run_case("manifest_forbidden_entry", _manifest_entry, expect_ok=False, want_substr="严禁声明 Entry")
 
+    def _manifest_html_presentation(r: Path) -> None:
+        p = r / "internal/plugin/builtin/ops/usage/manifest.go"
+        txt = p.read_text(encoding="utf-8")
+        txt = txt.replace('ID: "usage"', 'ID: "usage", Presentation: pluginapi.PresentationHTML')
+        p.write_text(txt, encoding="utf-8")
+
+    run_case("manifest_forbidden_html_presentation", _manifest_html_presentation, expect_ok=False, want_substr="PresentationDeclarative")
+
     # 反例 11：越界直接导入 internal/core/session。
     run_case(
         "illegal_import_core",
         lambda r: _write_text(
-            r / "internal/app/state/extensions/views/scheduled/bad.go",
-            'package scheduled\nimport _ "plume/internal/core/session"\n',
+            r / "internal/app/state/extensions/views/ops/usage/bad.go",
+            'package usage\nimport _ "plume/internal/core/session"\n',
         ),
         expect_ok=False,
         want_substr="internal/core",
@@ -1463,8 +1477,8 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_uischema",
         lambda r: _write_text(
-            r / "internal/app/state/extensions/views/scheduled/bad.go",
-            f'package scheduled\nimport _ "{PKG_MODULE}/uischema"\n',
+            r / "internal/app/state/extensions/views/ops/usage/bad.go",
+            f'package usage\nimport _ "{PKG_MODULE}/uischema"\n',
         ),
         expect_ok=False,
         want_substr="pkg/uischema",
@@ -1474,8 +1488,8 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_os",
         lambda r: _write_text(
-            r / "internal/app/state/extensions/views/scheduled/bad.go",
-            'package scheduled\nimport _ "os"\n',
+            r / "internal/app/state/extensions/views/ops/usage/bad.go",
+            'package usage\nimport _ "os"\n',
         ),
         expect_ok=False,
         want_substr="IO/系统标准库",
@@ -1485,8 +1499,8 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_cross_view",
         lambda r: _write_text(
-            r / "internal/app/state/extensions/views/scheduled/bad.go",
-            'package scheduled\nimport _ "plume/internal/app/state/extensions/views/ops/usage"\n',
+            r / "internal/app/state/extensions/views/ops/usage/bad.go",
+            'package usage\nimport _ "plume/internal/app/state/extensions/views/ops/ssh"\n',
         ),
         expect_ok=False,
         want_substr="app/state",
@@ -1605,8 +1619,8 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_io_ioutil",
         lambda r: _write_text(
-            r / "internal/app/state/extensions/views/scheduled/bad_ioutil.go",
-            'package scheduled\nimport _ "io/ioutil"\n',
+            r / "internal/app/state/extensions/views/ops/usage/bad_ioutil.go",
+            'package usage\nimport _ "io/ioutil"\n',
         ),
         expect_ok=False,
         want_substr="io/ioutil",
@@ -1672,12 +1686,23 @@ def run_self_test() -> int:
                 "package shell\n"
                 f'import (\n\t"{PKG_MODULE}/pluginapi"\n\t"plume/internal/app/shell/pluginui"\n)\n'
                 "func sneaky(mgr *pluginui.Manager, noop pluginui.NativeViewRenderer) {\n"
-                '\t_ = mgr.RegisterNativeView(pluginui.NativeViewKey{PluginID: "plume.scheduled", Slot: pluginapi.UISlotPage, SlotID: "scheduled"}, noop)\n'
+                '\t_ = mgr.RegisterNativeView(pluginui.NativeViewKey{PluginID: "plume.usage", Slot: pluginapi.UISlotSettings, SlotID: "usage"}, noop)\n'
                 "}\n"
             ),
         ),
         expect_ok=False,
         want_substr="sneaky_native_bind.go",
+    )
+
+    # 反例 25：已迁声明式的 views/scheduled 目录回流残留。
+    run_case(
+        "retired_views_scheduled_residual",
+        lambda r: _write_text(
+            r / "internal/app/state/extensions/views/scheduled/page.go",
+            "// Package scheduled residual\npackage scheduled\n",
+        ),
+        expect_ok=False,
+        want_substr="views/scheduled",
     )
 
     if failures:

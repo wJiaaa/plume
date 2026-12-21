@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -456,36 +455,27 @@ func BuildCardLive(st *State, spec CardLiveSpec) {
 			})
 
 			ui.Show(func() bool { return bodyKey.Get().HasVisible }, func() {
-				bodyScroll := st.EnsureBodyScroll()
 				ui.Column().Key("env-card-body-wrap").Style(
 					s.Width(s.Fill), s.Shrink(1), s.MinHeight(0),
 					bandTopBorderAttr(r, func() bool {
 						return quickKey.Get().HasVisible || headKey.Get().HasVisible || vcsKey.Get().HasVisible
 					}),
 				).Children(func() {
-					layout.NativeScroll("env-card-body", bodyScroll, layout.NativeScrollOptions{
-						FitContent:  true,
-						GuardNested: true,
-						TopInset:    2,
-						BottomInset: func() float32 { return 6 },
-					}, func() {
-						ui.Column().Key("env-card-body-inner").Style(s.Width(s.Fill), s.Padding(0, 0, theme.Space8, 0)).Children(func() {
-							ui.DynamicOn(bodyKey.Get, func(k CardBandKey) {
-								if !k.HasVisible || spec.Body.Build == nil {
-									return
-								}
-								secs := ui.Untrack(spec.Body.Build)
-								host := Host{ContextHost: ui.Untrack(spec.Context)}
-								for i, sec := range secs {
-									reveal := shouldRevealSessionSection(cardMounted, prevBodySID, k.SessionID, prevBodyIDs, sec.ID)
-									buildGroupWithReveal(r, host, sec, i > 0, readReduced, reveal)
-								}
-								prevBodySID = k.SessionID
-								prevBodyIDs = recordBandSectionIDs(secs)
-							})
+					buildCardBodyScroll(r, st, func() {
+						ui.DynamicOn(bodyKey.Get, func(k CardBandKey) {
+							if !k.HasVisible || spec.Body.Build == nil {
+								return
+							}
+							secs := ui.Untrack(spec.Body.Build)
+							host := Host{ContextHost: ui.Untrack(spec.Context)}
+							for i, sec := range secs {
+								reveal := shouldRevealSessionSection(cardMounted, prevBodySID, k.SessionID, prevBodyIDs, sec.ID)
+								buildGroupWithReveal(r, host, sec, i > 0, readReduced, reveal)
+							}
+							prevBodySID = k.SessionID
+							prevBodyIDs = recordBandSectionIDs(secs)
 						})
 					})
-					buildCardBodyBottomFade(r, bodyScroll)
 				})
 			})
 

@@ -1,5 +1,5 @@
 // cli_check_i18n.go 实现 plume-plugin check 的硬编码中文（汉字与中文标点）静态门禁，
-// 规则对齐 Electron 版 lint/i18n.mjs：排除词表文件（*messages*/*i18n*）、注释、日志调用及 // i18n-exempt 块。
+// 排除词表文件（*messages*/*i18n*）、注释、日志调用及 // i18n-exempt 块。
 package plugincli
 
 import (

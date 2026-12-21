@@ -30,10 +30,12 @@ const (
 	sessMaxApprovedPlanBody = 4000
 )
 
-// SessionWrite 通知宿主对账已提交的会话变更。归档和删除额外携带生命周期收尾所需的目标。
+// SessionWrite 通知宿主对账已提交的会话变更。新建、归档和删除额外携带生命周期收尾所需的目标。
 type SessionWrite struct {
-	Archive    *session.ArchiveChange
-	DeletedIDs []string
+	Created         *session.Summary
+	CreatorPluginID string
+	Archive         *session.ArchiveChange
+	DeletedIDs      []string
 }
 
 func (h *sessionHandler) committed(change SessionWrite) {
@@ -104,6 +106,8 @@ func (h *sessionHandler) handleRead(ctx context.Context, req capgate.Request) (j
 		return h.readGlobalOp(ctx, req, "models", func(ops SessionOps) (any, error) { return ops.ListModels(ctx) })
 	case "projects":
 		return h.readGlobalOp(ctx, req, "projects", func(ops SessionOps) (any, error) { return ops.ListProjects(ctx) })
+	case "active":
+		return h.readActiveSession(ctx)
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown sessions.read action %q", req.Action))
 	}
@@ -176,6 +180,9 @@ type sessionGetDetail struct {
 	WorktreeSupported *bool    `json:"worktreeSupported,omitempty"`
 	PlanMode          bool     `json:"planMode,omitempty"`
 	Running           bool     `json:"running,omitempty"`
+	WaitingApproval   bool     `json:"waitingApproval,omitempty"`
+	SubsessionsBusy   bool     `json:"subsessionsBusy,omitempty"`
+	LastError         string   `json:"lastError,omitempty"`
 	IsTopLevel        bool     `json:"isTopLevel"`
 }
 
@@ -213,6 +220,9 @@ func (h *sessionHandler) readGet(ctx context.Context, req capgate.Request) (json
 	}
 	if rec, cErr := store.Context(ctx, sid); cErr == nil {
 		detail.PlanMode = rec.PlanMode
+		if rec.Stop != nil && strings.TrimSpace(rec.Stop.Error) != "" {
+			detail.LastError = clipSessionTextRunes(strings.TrimSpace(rec.Stop.Error), 512)
+		}
 	}
 	if h.deps.CauseTracker != nil {
 		canAuto := h.deps.CauseTracker.CanAutoSpawn(sid)
@@ -223,7 +233,10 @@ func (h *sessionHandler) readGet(ctx context.Context, req capgate.Request) (json
 	}
 	if h.deps.PeerOps != nil {
 		if statuses := h.deps.PeerOps.LiveStatuses(ctx, []string{sid}); len(statuses) > 0 {
-			detail.Running = statuses[sid].Running
+			st := statuses[sid]
+			detail.Running = st.Running
+			detail.WaitingApproval = st.WaitingApproval
+			detail.SubsessionsBusy = st.SubsessionsBusy
 		}
 	}
 	if h.deps.WorktreeOps != nil {
@@ -494,8 +507,10 @@ func (h *sessionHandler) writeCreate(ctx context.Context, req capgate.Request) (
 		ProjectID      string `json:"projectId,omitempty"`
 		CWD            string `json:"cwd,omitempty"`
 		Model          string `json:"model,omitempty"`
+		HarnessID      string `json:"harnessId,omitempty"`
 		ThinkingEffort string `json:"thinkingEffort,omitempty"`
 		PinModel       bool   `json:"pinModel,omitempty"`
+		Owned          bool   `json:"owned,omitempty"`
 	}
 	if err := DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
@@ -506,19 +521,26 @@ func (h *sessionHandler) writeCreate(ctx context.Context, req capgate.Request) (
 			return nil, err
 		}
 	}
+	owner := ""
+	if in.Owned {
+		owner = strings.TrimSpace(req.Caller.PluginID)
+	}
 	sum, err := store.CreateWithOptions(ctx, session.CreateOptions{
 		Title:          title,
 		TitleEdited:    title != "",
 		ProjectID:      strings.TrimSpace(in.ProjectID),
 		CWD:            strings.TrimSpace(in.CWD),
 		Model:          strings.TrimSpace(in.Model),
+		HarnessID:      strings.TrimSpace(in.HarnessID),
 		ThinkingEffort: strings.TrimSpace(in.ThinkingEffort),
 		PinModel:       in.PinModel,
+		Owner:          owner,
 	})
 	if err != nil {
 		return nil, MapErr(ctx, err)
 	}
-	h.committed(SessionWrite{})
+	created := sum
+	h.committed(SessionWrite{Created: &created, CreatorPluginID: strings.TrimSpace(req.Caller.PluginID)})
 	return MarshalJSON(map[string]any{"session": sum})
 }
 
@@ -543,7 +565,8 @@ func (h *sessionHandler) writeSetTitle(ctx context.Context, req capgate.Request)
 	if err != nil {
 		return nil, MapErr(ctx, err)
 	}
-	h.committed(SessionWrite{})
+	created := sum
+	h.committed(SessionWrite{Created: &created})
 	return MarshalJSON(map[string]any{"session": sum})
 }
 

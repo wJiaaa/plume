@@ -85,7 +85,7 @@ func (p *externalPlugin) launchExternalProcess(
 	callerCtx, callCtx, startCtx context.Context,
 	snap trust.DiscoveredPlugin,
 	img VerifiedImage,
-	childTmp, pluginDataDir, nodeBinPath string,
+	childTmp, pluginDataDir string,
 	startDone chan struct{},
 	isProbe bool,
 ) (Child, *pluginapi.Error) {
@@ -98,13 +98,12 @@ func (p *externalPlugin) launchExternalProcess(
 	}
 	h.launchAttempts.Add(1)
 	child, err := launcher.Launch(startCtx, img, LaunchPolicy{
-		PluginID:       p.id,
-		Generation:     img.Generation,
-		Runtime:        img.Runtime,
-		TempDir:        childTmp,
-		PluginDataDir:  pluginDataDir,
-		NodeBinaryPath: nodeBinPath,
-		Locale:         h.CurrentLocale(),
+		PluginID:      p.id,
+		Generation:    img.Generation,
+		Runtime:       img.Runtime,
+		TempDir:       childTmp,
+		PluginDataDir: pluginDataDir,
+		Locale:        h.CurrentLocale(),
 	})
 	if err == nil {
 		return child, nil

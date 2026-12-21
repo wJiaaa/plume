@@ -1,4 +1,4 @@
-// v2 插件产物文件（node/native-bin 双轨）与 uiAssets 静态资源的防穿越、防软链与 SHA-256 完整性核验。
+// v2 插件原生产物文件（native-bin）与 uiAssets 静态资源的防穿越、防软链与 SHA-256 完整性核验。
 package trust
 
 import (
@@ -86,7 +86,7 @@ func VerifyUIAssets(pluginDir string, assets []pluginapi.AssetDigest) (string, e
 	return hex.EncodeToString(agg.Sum(nil)), nil
 }
 
-// VerifyArtifactFile 按清单的 Runtime（node 取 "any"，native-bin 取当前平台 GOOS-GOARCH）
+// VerifyArtifactFile 按清单的 native-bin 运行轨道（当前平台 GOOS-GOARCH）
 // 校验目标执行产物非软链、大小在轨上限内且 SHA-256 精确匹配。
 func VerifyArtifactFile(pluginDir string, m pluginapi.Manifest) (relPath string, sha256Hex string, err error) {
 	return verifyArtifactFileForTarget(pluginDir, m, CurrentPlatform())
@@ -102,9 +102,6 @@ func verifyArtifactFileForTarget(pluginDir string, m pluginapi.Manifest, target 
 	}
 	if !pluginapi.IsSafeRelativePath(art.Path) {
 		return "", "", pluginapi.NewError(pluginapi.CodeUntrusted, "artifact path must be a safe relative slash path")
-	}
-	if m.Runtime == pluginapi.RuntimeNode && (!strings.HasPrefix(art.Path, "dist/") || !strings.HasSuffix(art.Path, ".mjs")) {
-		return "", "", pluginapi.NewError(pluginapi.CodeInvalidManifest, "node artifact path must be a .mjs file under dist/")
 	}
 	if !isLowerHex64(art.SHA256) {
 		return "", "", pluginapi.NewError(pluginapi.CodeInvalidManifest, "artifact sha256 must be 64 lowercase hex chars")
@@ -131,26 +128,18 @@ func verifyArtifactFileForTarget(pluginDir string, m pluginapi.Manifest, target 
 }
 
 func resolveArtifactForTarget(m pluginapi.Manifest, target string) (pluginapi.Artifact, int64, error) {
-	switch m.Runtime {
-	case pluginapi.RuntimeNode:
-		art, ok := m.Artifacts["any"]
-		if !ok {
-			return pluginapi.Artifact{}, 0, pluginapi.NewError(pluginapi.CodeIncompatible, `manifest has no "any" artifact for node runtime`)
-		}
-		return art, int64(pluginapi.MaxNodeBundleBytes), nil
-	case pluginapi.RuntimeNativeBin:
-		key := strings.TrimSpace(target)
-		if key == "" {
-			key = CurrentPlatform()
-		}
-		art, ok := m.Artifacts[key]
-		if !ok {
-			return pluginapi.Artifact{}, 0, pluginapi.NewError(pluginapi.CodeIncompatible, fmt.Sprintf("manifest has no artifact for target %s", key))
-		}
-		return art, MaxBinaryBytes, nil
-	default:
+	if m.Runtime != pluginapi.RuntimeNativeBin {
 		return pluginapi.Artifact{}, 0, pluginapi.NewError(pluginapi.CodeInvalidManifest, fmt.Sprintf("unsupported runtime %q", m.Runtime))
 	}
+	key := strings.TrimSpace(target)
+	if key == "" {
+		key = CurrentPlatform()
+	}
+	art, ok := m.Artifacts[key]
+	if !ok {
+		return pluginapi.Artifact{}, 0, pluginapi.NewError(pluginapi.CodeIncompatible, fmt.Sprintf("manifest has no artifact for target %s", key))
+	}
+	return art, MaxBinaryBytes, nil
 }
 
 // CheckArtifactPathNoSymlink 逐段检查 relPath，禁止绝对路径、.. 与任意层级符号链接，确认末端为合法大小普通文件。

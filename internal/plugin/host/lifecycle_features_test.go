@@ -2,12 +2,8 @@ package pluginhost
 
 import (
 	"context"
-	"crypto/ed25519"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
@@ -37,43 +33,6 @@ func manifestWithLifecycle(
 		m.Capabilities = []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionObserveAll}}
 	}
 	return m
-}
-
-func installSignedNodePlugin(t *testing.T, pluginDir, id, keyID string, priv ed25519.PrivateKey) string {
-	t.Helper()
-	script := []byte("export default {};\n")
-	sum := sha256.Sum256(script)
-	artPath := "dist/index.mjs"
-	fullArt := filepath.Join(pluginDir, filepath.FromSlash(artPath))
-	if err := os.MkdirAll(filepath.Dir(fullArt), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(fullArt, script, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	m := versionedEchoManifest(id, "1.0.0", "Node Plugin")
-	m.Runtime = pluginapi.RuntimeNode
-	m.Artifacts = map[string]pluginapi.Artifact{
-		"any": {
-			Path:   artPath,
-			SHA256: hex.EncodeToString(sum[:]),
-		},
-	}
-	raw, err := json.Marshal(m)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(pluginDir, "manifest.json"), raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	sig, err := SignManifest(raw, keyID, priv)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(pluginDir, "manifest.sig"), sig, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return pluginDir
 }
 
 func TestInitialEnabledFnReplaysDisabledStateOnColdStart(t *testing.T) {
@@ -427,63 +386,6 @@ func TestRestartPluginOnDemandAndOnStartup(t *testing.T) {
 	}
 	if _, alive := host.RunningPID("vendor.resident"); alive {
 		t.Fatal("waiting_deps plugin must not relaunch during RestartPlugin")
-	}
-}
-
-func TestNodeBinaryResolverContextInterruptedByHostClose(t *testing.T) {
-	pub, priv := generateTestKeypair(t)
-
-	// NodeBinaryResolver(ctx) 必须透传启动 startCtx，Host.Close() 可即时打断阻塞下载。
-	dataDir := t.TempDir()
-	pluginsDir := filepath.Join(dataDir, "plugins")
-	installSignedNodePlugin(t, filepath.Join(pluginsDir, "vendor.node"), "vendor.node", "k1", priv)
-
-	resolverEntered := make(chan struct{})
-	resolverCtxCancelled := make(chan struct{})
-	host := New(Config{
-		DataDir:  dataDir,
-		Launcher: &inProcMockLauncher{apiRange: pluginapi.V2_0Range},
-		TrustPolicy: TrustPolicy{
-			Keys: []TrustedKey{{KeyID: "k1", PublicKey: pub, AllowedPrefixes: []string{"vendor."}}},
-		},
-	})
-	host.SetNodeBinaryResolver(func(ctx context.Context) (string, error) {
-		close(resolverEntered)
-		<-ctx.Done()
-		close(resolverCtxCancelled)
-		return "", ctx.Err()
-	})
-
-	if _, err := host.Refresh(context.Background()); err != nil {
-		t.Fatalf("Refresh failed: %v", err)
-	}
-	callErrCh := make(chan error, 1)
-	go func() {
-		_, err := host.Call(context.Background(), "vendor.node/echo", json.RawMessage(`{}`))
-		callErrCh <- err
-	}()
-
-	select {
-	case <-resolverEntered:
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for NodeBinaryResolver(ctx) to be invoked")
-	}
-
-	if err := host.Close(context.Background()); err != nil {
-		t.Fatalf("Host.Close during blocked NodeBinaryResolver failed: %v", err)
-	}
-	select {
-	case <-resolverCtxCancelled:
-	case <-time.After(2 * time.Second):
-		t.Fatal("NodeBinaryResolver ctx was not cancelled by Host.Close")
-	}
-	callErr := <-callErrCh
-	var perr *pluginapi.Error
-	if !errors.As(callErr, &perr) || perr.Code != pluginapi.CodeProcessExited {
-		t.Fatalf("expected CodeProcessExited after Host.Close, got %v", callErr)
-	}
-	if host.Stats().LaunchAttempts != 0 {
-		t.Fatalf("aborted node resolution must have 0 launch attempts, got %d", host.Stats().LaunchAttempts)
 	}
 }
 

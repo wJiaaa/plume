@@ -4,6 +4,7 @@ package pluginsurface
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -95,6 +96,45 @@ func (st *State) SubmitFileDropResult(surf Surface, actionID, status, imageRef, 
 		if err := put(uischema.FileDropFieldErrorMessage, errMsg); err != nil {
 			return err
 		}
+	}
+	ev := uischema.ActionEvent{
+		DocumentID: target.Document.ID,
+		Slot:       target.Document.Slot,
+		Revision:   target.Revision,
+		ActionID:   actionID,
+		Values:     vals,
+	}
+	if err := uischema.ValidateAction(target.Document, ev); err != nil {
+		return err
+	}
+	if st.onAction != nil {
+		return st.onAction(target.Owner, target.Generation, target.SurfaceID, target.SessionID, ev)
+	}
+	return nil
+}
+
+// SubmitStructuredAction 将复合/重型原生控件（tabs/diff_view/rich_input）的结构化字符串载荷经修订与代际核验后回传插件。
+func (st *State) SubmitStructuredAction(surf Surface, actionID string, fields map[string]string) error {
+	if st == nil {
+		return fmt.Errorf("plugin surface state is nil")
+	}
+	if actionID == "" {
+		return fmt.Errorf("plugin surface structured action id is empty")
+	}
+	target, err := st.matchSurfaceForRevision(surf)
+	if err != nil {
+		return err
+	}
+	if target.Document.Disabled {
+		return fmt.Errorf("plugin surface %s/%s is disabled", target.Owner, target.Document.ID)
+	}
+	vals := make(map[string]json.RawMessage, len(fields))
+	for k, v := range fields {
+		b, mErr := json.Marshal(v)
+		if mErr != nil {
+			return mErr
+		}
+		vals[k] = b
 	}
 	ev := uischema.ActionEvent{
 		DocumentID: target.Document.ID,
@@ -310,7 +350,7 @@ func collectActionNodes(nodes []uischema.Node, actions map[string]resolvedAction
 		switch n.Kind {
 		case uischema.NodeButton:
 			actions[n.ID] = resolvedActionInfo{disabled: n.Disabled, requiresGesture: n.RequiresGesture}
-		case uischema.NodeInput, uischema.NodeToggle, uischema.NodeSelect, uischema.NodeShortcut:
+		case uischema.NodeInput, uischema.NodeNumber, uischema.NodeToggle, uischema.NodeSelect, uischema.NodeShortcut:
 			if n.SubmitOnChange {
 				autoSub[n.ID] = n
 			}
@@ -324,6 +364,20 @@ func collectActionNodes(nodes []uischema.Node, actions map[string]resolvedAction
 				}
 				if n.CardGrid.AddCard != nil {
 					actions[n.CardGrid.AddCard.ID] = resolvedActionInfo{requiresGesture: n.CardGrid.AddCard.RequiresGesture}
+				}
+			}
+		case uischema.NodeTabs:
+			if n.Tabs != nil {
+				for _, tab := range n.Tabs.Items {
+					collectActionNodes(tab.Children, actions, autoSub)
+				}
+			}
+		case uischema.NodeTable:
+			if n.Table != nil {
+				for _, row := range n.Table.Rows {
+					if row.ActionID != "" {
+						actions[row.ActionID] = resolvedActionInfo{requiresGesture: row.RequiresGesture}
+					}
 				}
 			}
 		}
@@ -353,6 +407,14 @@ func validateNodeFieldValues(nodes []uischema.Node, values map[string]json.RawMe
 			if n.Required && strings.TrimSpace(val) == "" {
 				return fmt.Errorf("required input %q must not be blank", n.ID)
 			}
+		case uischema.NodeNumber:
+			var val float64
+			if err := json.Unmarshal(values[n.ID], &val); err != nil || math.IsNaN(val) || math.IsInf(val, 0) {
+				return fmt.Errorf("number %q requires finite numeric value", n.ID)
+			}
+			if n.Number != nil && (val < n.Number.Min || val > n.Number.Max) {
+				return fmt.Errorf("number %q value %v out of range [%v..%v]", n.ID, val, n.Number.Min, n.Number.Max)
+			}
 		case uischema.NodeSelect:
 			var val string
 			if err := json.Unmarshal(values[n.ID], &val); err != nil {
@@ -370,6 +432,13 @@ func validateNodeFieldValues(nodes []uischema.Node, values map[string]json.RawMe
 			}
 			if !valid {
 				return fmt.Errorf("select %q value %q is not a declared option", n.ID, val)
+			}
+		}
+		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
+			for _, tab := range n.Tabs.Items {
+				if err := validateNodeFieldValues(tab.Children, values); err != nil {
+					return err
+				}
 			}
 		}
 		if len(n.Children) > 0 {
@@ -407,6 +476,15 @@ func populateFieldErrors(nodes []uischema.Node, draft *draftState) {
 			if n.Required && strings.TrimSpace(val) == "" {
 				draft.setFieldError(k, "此项为必填")
 			}
+		case uischema.NodeNumber:
+			k := draftFieldKey{id: n.ID, kind: n.Kind}
+			cur := 0.0
+			if f := draft.fields[k]; f != nil && f.numSig != nil {
+				cur = f.numSig.Peek()
+			}
+			if n.Number != nil && (cur < n.Number.Min || cur > n.Number.Max) {
+				draft.setFieldError(k, "数值超出允许范围")
+			}
 		case uischema.NodeSelect:
 			k := draftFieldKey{id: n.ID, kind: n.Kind}
 			cur := ""
@@ -425,6 +503,11 @@ func populateFieldErrors(nodes []uischema.Node, draft *draftState) {
 			}
 			if !valid {
 				draft.setFieldError(k, "请选择有效选项")
+			}
+		}
+		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
+			for _, tab := range n.Tabs.Items {
+				populateFieldErrors(tab.Children, draft)
 			}
 		}
 		if len(n.Children) > 0 {
@@ -475,6 +558,30 @@ func collectDraftValues(
 			}
 			values[n.ID] = raw
 			captured[k] = submittedFieldSnapshot{editSeq: seq, boolVal: val}
+		case uischema.NodeNumber:
+			k := draftFieldKey{id: n.ID, kind: n.Kind}
+			val := 0.0
+			var seq uint64
+			if draft != nil && draft.fields[k] != nil && draft.fields[k].numSig != nil {
+				f := draft.fields[k]
+				val = f.numSig.Peek()
+				seq = f.editSeq
+			} else if nv, ok := n.NumberValue(); ok {
+				val = nv
+			}
+			raw, err := json.Marshal(val)
+			if err != nil {
+				return err
+			}
+			values[n.ID] = raw
+			captured[k] = submittedFieldSnapshot{editSeq: seq, numVal: val}
+		}
+		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
+			for _, tab := range n.Tabs.Items {
+				if err := collectDraftValues(tab.Children, draft, values, captured); err != nil {
+					return err
+				}
+			}
 		}
 		if len(n.Children) > 0 {
 			if err := collectDraftValues(n.Children, draft, values, captured); err != nil {

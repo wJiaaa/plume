@@ -65,8 +65,8 @@ func TestDeviceViewRPCConstantsAndManifestSchema(t *testing.T) {
 
 	// 反例：外置包声明废弃 host_native / nativeView 或空入口大页/面板必须被 ParseManifest 拒载。
 	for _, bad := range []string{
-		`{"manifestVersion":2,"id":"com.acme.diff","version":"1.0.0","displayName":"Diff","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"page","id":"diff-bench","presentation":"host_native","nativeView":"diff_workspace"}]}`,
-		`{"manifestVersion":2,"id":"com.acme.gallery","version":"1.0.0","displayName":"Gallery","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"media-lib","presentation":"host_native","nativeView":"media_gallery"}]}`,
+		`{"manifestVersion":2,"id":"com.acme.diff","version":"1.0.0","displayName":"Diff","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"page","id":"diff-bench","presentation":"host_native","nativeView":"diff_workspace"}]}`,
+		`{"manifestVersion":2,"id":"com.acme.gallery","version":"1.0.0","displayName":"Gallery","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"media-lib","presentation":"host_native","nativeView":"media_gallery"}]}`,
 	} {
 		if _, err := ParseManifest([]byte(bad)); err == nil {
 			t.Fatalf("expected retired nativeView manifest rejected: %s", bad)

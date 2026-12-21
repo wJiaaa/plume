@@ -153,9 +153,6 @@ func readLocalManifestNoSymlink(path string) ([]byte, error) {
 }
 
 func resolveLocalArtifactPath(m pluginapi.Manifest) string {
-	if m.Runtime == pluginapi.RuntimeNode {
-		return m.Artifacts["any"].Path
-	}
 	return m.Artifacts[pluginhost.CurrentPlatform()].Path
 }
 

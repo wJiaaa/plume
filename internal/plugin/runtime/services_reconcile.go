@@ -285,7 +285,7 @@ func (rt *Runtime) syncPluginSubsystems(
 		}
 	}
 	meta := extproviders.EnginePluginMeta{Version: p.Version, ManifestSHA256: p.Generation}
-	if changed, err := rt.syncPluginEngine(p.ID, active, p.Runtime, meta, p.Engines); err != nil {
+	if changed, err := rt.syncPluginEngine(p.ID, active, meta, p.Engines); err != nil {
 		op := "engine unregister"
 		if active && len(p.Engines) > 0 {
 			op = "engine register"

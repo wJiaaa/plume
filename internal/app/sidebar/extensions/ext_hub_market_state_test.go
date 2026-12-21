@@ -33,22 +33,22 @@ func TestMarketCatalogShowsInstalledStateForLocalPluginsAndSuppressesShadowedUpd
 			{
 				ID: "vendor.devpath", Kind: coremarket.KindPlugin, Name: "Dev Env Plugin",
 				Description: "通过 PLUME_PLUGIN_PATHS 加载的开发插件", Version: "1.0.0", Author: "Plume", Category: "引擎",
-				Runtime: coremarket.RuntimeNode, ProtocolVersion: coremarket.ProtocolVersionV2,
+				Runtime: coremarket.RuntimeNativeBin, ProtocolVersion: coremarket.ProtocolVersionV2,
 			},
 			{
 				ID: "vendor.marketok", Kind: coremarket.KindPlugin, Name: "Market Current",
 				Description: "已从市场安装且为最新版的插件", Version: "1.0.0", Author: "Plume", Category: "引擎",
-				Runtime: coremarket.RuntimeNode, ProtocolVersion: coremarket.ProtocolVersionV2,
+				Runtime: coremarket.RuntimeNativeBin, ProtocolVersion: coremarket.ProtocolVersionV2,
 			},
 			{
 				ID: "vendor.marketonly", Kind: coremarket.KindPlugin, Name: "Market Outdated",
 				Description: "仅从市场安装且有新版本的插件", Version: "2.0.0", Author: "Plume", Category: "引擎",
-				Runtime: coremarket.RuntimeNode, ProtocolVersion: coremarket.ProtocolVersionV2,
+				Runtime: coremarket.RuntimeNativeBin, ProtocolVersion: coremarket.ProtocolVersionV2,
 			},
 			{
 				ID: "vendor.uninstalled", Kind: coremarket.KindPlugin, Name: "Fresh Plugin",
 				Description: "尚未安装的在线市场插件", Version: "1.0.0", Author: "Plume", Category: "引擎",
-				Runtime: coremarket.RuntimeNode, ProtocolVersion: coremarket.ProtocolVersionV2,
+				Runtime: coremarket.RuntimeNativeBin, ProtocolVersion: coremarket.ProtocolVersionV2,
 			},
 		},
 		Installed: map[string]coremarket.InstalledItem{

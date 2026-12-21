@@ -41,7 +41,7 @@ func TestHubKindHeaderTrailingZeroJumpAcrossAllTabsAndFilters(t *testing.T) {
 	entries := []coremarket.Entry{
 		{ID: "p-1", Kind: coremarket.KindPlugin, Name: "Arc Plugin", Description: "插件测试", Version: "2.0.0", Author: "Plume", Category: "工具", Runtime: "native-bin"},
 		{ID: "s-1", Kind: coremarket.KindSkill, Name: "Arc Skill", Description: "技能测试", Version: "1.0.0", Author: "Plume", Category: "效率", SkillsCount: 2},
-		{ID: "c-1", Kind: coremarket.KindConnector, Name: "Arc Connector", Description: "连接器测试", Version: "1.0.0", Author: "Plume", Category: "数据", Runtime: "node"},
+		{ID: "c-1", Kind: coremarket.KindConnector, Name: "Arc Connector", Description: "连接器测试", Version: "1.0.0", Author: "Plume", Category: "数据"},
 	}
 	hub.Market.Catalog = coremarket.CatalogSnapshot{
 		Entries: entries,
@@ -302,7 +302,7 @@ func TestArcGalleryCardThreeBandGeometryHoverRevealAndMarketSkeletonCrossFade(t 
 		{
 			ID: "arc-short", Kind: coremarket.KindPlugin, Name: "Minimal Tool",
 			Description: "单行短说明",
-			Version:     "0.9.0", Author: "Acme", Category: "工具", Runtime: "node",
+			Version:     "0.9.0", Author: "Acme", Category: "工具", Runtime: "native-bin",
 		},
 	}
 
@@ -337,7 +337,7 @@ func TestArcGalleryCardThreeBandGeometryHoverRevealAndMarketSkeletonCrossFade(t 
 	if hasRoleStatusNode(tester) {
 		t.Fatal("市场首屏 120ms 宽限期内不应快闪骨架屏")
 	}
-	if tester.HasText("v2 插件运行时（Node / Native 双轨）") || tester.HasText("该分类暂无条目") {
+	if tester.HasText("v2 插件运行时（Go 原生）") || tester.HasText("该分类暂无条目") {
 		t.Fatalf("市场首帧加载期不得误闪预留页或空分类，texts=%v", tester.Texts())
 	}
 	if !catalogRequested {
@@ -367,7 +367,7 @@ func TestArcGalleryCardThreeBandGeometryHoverRevealAndMarketSkeletonCrossFade(t 
 	if tester.Animating() {
 		t.Fatal("市场卡片揭幕收敛后应严格 0fps 停钟")
 	}
-	for _, noise := range []string{"Native", "Node", "v1.2.0", "v0.9.0"} {
+	for _, noise := range []string{"Native", "v1.2.0", "v0.9.0"} {
 		if tester.HasText(noise) {
 			t.Fatalf("未安装市场卡片不应展示无区分度右上标签 %q，texts=%v", noise, tester.Texts())
 		}

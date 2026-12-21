@@ -281,14 +281,14 @@ func TestCommandsAutoSubmitOriginGuard_A014(t *testing.T) {
 	if err := os.MkdirAll(localDir, 0o700); err != nil {
 		t.Fatalf("mkdir local plugin: %v", err)
 	}
-	localManifest := `{"manifestVersion":2,"id":"com.example.ext-cmd","displayName":"Ext Cmd","version":"1.0.0","api":{"min":"2.0","max":"2.99"},"runtime":"node","entry":"dist/index.mjs","activation":{"mode":"on_demand"}}`
+	localManifest := `{"manifestVersion":2,"id":"com.example.ext-cmd","displayName":"Ext Cmd","version":"1.0.0","api":{"min":"2.0","max":"2.99"},"runtime":"native-bin","entry":"bin/darwin-arm64/plugin","activation":{"mode":"on_demand"}}`
 	if err := os.WriteFile(filepath.Join(localDir, "manifest.json"), []byte(localManifest), 0o600); err != nil {
 		t.Fatalf("write local manifest: %v", err)
 	}
-	if err := os.MkdirAll(filepath.Join(localDir, "dist"), 0o700); err != nil {
-		t.Fatalf("mkdir dist: %v", err)
+	if err := os.MkdirAll(filepath.Join(localDir, "bin", "darwin-arm64"), 0o700); err != nil {
+		t.Fatalf("mkdir bin: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(localDir, "dist", "index.mjs"), []byte("export {};\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(localDir, "bin", "darwin-arm64", "plugin"), []byte("native-stub\n"), 0o700); err != nil {
 		t.Fatalf("write entry: %v", err)
 	}
 
@@ -456,8 +456,8 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 	t.Cleanup(mgr.Close)
 	extUI := newTestExtUI(t, mgr, []pluginui.ExternalSlotEntry{
 		{
-			PluginID: "plume.scheduled", Origin: "builtin", DisplayName: "Scheduled", Generation: "g1",
-			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "scheduled", Title: "Scheduled"},
+			PluginID: "plume.image", Origin: "builtin", DisplayName: "Image", Generation: "g1",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery", Title: "Image"},
 		},
 		{
 			PluginID: "ext.demo", Origin: "local", DisplayName: "Demo", Generation: "g1",
@@ -490,17 +490,17 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 	cmds := h.Commands()
 
 	// 1. ApplyExternalCommandOpenPage 跨插件与缺失 action=open_page 全部拒绝。
-	cmds.ApplyExternalCommandOpenPage("", "open_page", "ext:plume.scheduled:scheduled")
-	cmds.ApplyExternalCommandOpenPage("plume.scheduled", "noop", "scheduled")
-	cmds.ApplyExternalCommandOpenPage("plume.scheduled", "", "scheduled")
-	cmds.ApplyExternalCommandOpenPage("ext.demo", "open_page", "ext:plume.scheduled:scheduled")
+	cmds.ApplyExternalCommandOpenPage("", "open_page", "ext:plume.image:gallery")
+	cmds.ApplyExternalCommandOpenPage("plume.image", "noop", "gallery")
+	cmds.ApplyExternalCommandOpenPage("plume.image", "", "gallery")
+	cmds.ApplyExternalCommandOpenPage("ext.demo", "open_page", "ext:plume.image:gallery")
 	if got := app.MainWindow().ActivePluginRailPage; got != "" {
 		t.Fatalf("越权命令不得打开其他插件独立页，实际=%q", got)
 	}
 	app.MainWindow().CmdK.Open = true
 	app.MainWindow().NotifyOpen = true
-	cmds.ApplyExternalCommandOpenPage("plume.scheduled", " OPEN_PAGE ", " scheduled ")
-	if got := app.MainWindow().ActivePluginRailPage; got != "ext:plume.scheduled:scheduled" {
+	cmds.ApplyExternalCommandOpenPage("plume.image", " OPEN_PAGE ", " gallery ")
+	if got := app.MainWindow().ActivePluginRailPage; got != "ext:plume.image:gallery" {
 		t.Fatalf("本插件合法 open_page 应打开自有页，实际=%q", got)
 	}
 	if app.MainWindow().CmdK.Open || app.MainWindow().NotifyOpen {
@@ -531,7 +531,7 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 		t.Fatalf("含冒号的 panelSlotId 必须拦截: %v", launched)
 	}
 	cmds.applyCommandExecResultOnUI("/panel", app.DraftTarget(""), "ext.demo", pluginapi.CommandExecResponse{
-		Data: json.RawMessage(`{"panelSlotId":"demo-panel","action":"open_page","pageId":"ext:plume.scheduled:scheduled"}`),
+		Data: json.RawMessage(`{"panelSlotId":"demo-panel","action":"open_page","pageId":"ext:plume.image:gallery"}`),
 	}, nil)
 	if len(launched) != 1 || launched[0] != "ext:ext.demo:demo-panel" {
 		t.Fatalf("本插件 panelSlotId 应打开面板，实际=%v", launched)
@@ -543,13 +543,13 @@ func TestCommandsApplyDataOpenPageAndMapEngine(t *testing.T) {
 	// 4. 面板与页面共用单次解码时，即使面板处理器修改了 payload，仍按修改前保存的 action/pageId 打开自有独立页。
 	mutatePanelPayload = true
 	app.MainWindow().CmdK.Open = true
-	cmds.applyCommandExecResultOnUI("/combo", app.DraftTarget(""), "plume.scheduled", pluginapi.CommandExecResponse{
-		Data: json.RawMessage(`{"panelSlotId":"sub","action":"open_page","pageId":"scheduled"}`),
+	cmds.applyCommandExecResultOnUI("/combo", app.DraftTarget(""), "plume.image", pluginapi.CommandExecResponse{
+		Data: json.RawMessage(`{"panelSlotId":"sub","action":"open_page","pageId":"gallery"}`),
 	}, nil)
 	if panelHandlerCalls != 1 {
 		t.Fatalf("期望面板处理器执行 1 次，实际=%d", panelHandlerCalls)
 	}
-	if got := app.MainWindow().ActivePluginRailPage; got != "ext:plume.scheduled:scheduled" {
+	if got := app.MainWindow().ActivePluginRailPage; got != "ext:plume.image:gallery" {
 		t.Fatalf("面板处理器改写 payload 后仍应按原 action/pageId 打开独立页，实际=%q", got)
 	}
 	if app.MainWindow().CmdK.Open {

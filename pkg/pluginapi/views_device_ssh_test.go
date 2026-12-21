@@ -82,7 +82,7 @@ func TestSSHCapabilityAndConstants(t *testing.T) {
 		t.Fatalf("unexpected parsed capabilities: %+v", parsed.Capabilities)
 	}
 
-	badRaw := `{"manifestVersion":2,"id":"com.acme.ssh","version":"1.0.0","displayName":"SSH","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"page","id":"ssh-console","presentation":"host_native","nativeView":"terminal_session"}]}`
+	badRaw := `{"manifestVersion":2,"id":"com.acme.ssh","version":"1.0.0","displayName":"SSH","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"page","id":"ssh-console","presentation":"host_native","nativeView":"terminal_session"}]}`
 	if _, err := ParseManifest([]byte(badRaw)); err == nil {
 		t.Fatal("expected retired host_native/terminal_session rejected")
 	}

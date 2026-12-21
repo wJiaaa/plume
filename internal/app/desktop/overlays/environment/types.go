@@ -20,7 +20,6 @@ const (
 	SectionSideQuestions environment.SectionID = "sideQuestions"
 	SectionJobs          environment.SectionID = "jobs"
 	SectionWakeups       environment.SectionID = "wakeups"
-	SectionSkills        environment.SectionID = "skills"
 	SectionCompactions   environment.SectionID = "compactions"
 )
 

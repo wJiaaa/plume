@@ -15,17 +15,25 @@ type actionTargetSpec struct {
 }
 
 type collectedControls struct {
-	actions   map[string]actionTargetSpec
-	autoSub   map[string]Node
-	fileDrops map[string]bool
-	fields    []Node
+	actions     map[string]actionTargetSpec
+	autoSub     map[string]Node
+	fileDrops   map[string]bool
+	tabsActions map[string]*TabsSpec
+	diffActions map[string]struct{}
+	richSubmits map[string]*RichInputSpec
+	richStops   map[string]*RichInputSpec
+	fields      []Node
 }
 
 func newCollectedControls() collectedControls {
 	return collectedControls{
-		actions:   make(map[string]actionTargetSpec),
-		autoSub:   make(map[string]Node),
-		fileDrops: make(map[string]bool),
+		actions:     make(map[string]actionTargetSpec),
+		autoSub:     make(map[string]Node),
+		fileDrops:   make(map[string]bool),
+		tabsActions: make(map[string]*TabsSpec),
+		diffActions: make(map[string]struct{}),
+		richSubmits: make(map[string]*RichInputSpec),
+		richStops:   make(map[string]*RichInputSpec),
 	}
 }
 
@@ -34,7 +42,7 @@ func collectDocumentControls(nodes []Node, out *collectedControls) {
 		switch nd.Kind {
 		case NodeButton:
 			out.actions[nd.ID] = actionTargetSpec{disabled: nd.Disabled, requiresGesture: nd.RequiresGesture}
-		case NodeInput, NodeToggle, NodeSelect, NodeShortcut:
+		case NodeInput, NodeNumber, NodeToggle, NodeSelect, NodeShortcut:
 			out.fields = append(out.fields, nd)
 			if nd.SubmitOnChange {
 				out.autoSub[nd.ID] = nd
@@ -54,6 +62,34 @@ func collectDocumentControls(nodes []Node, out *collectedControls) {
 		case NodeFileDrop:
 			if nd.FileDrop != nil {
 				out.fileDrops[nd.FileDrop.ActionID] = nd.Disabled
+			}
+		case NodeTabs:
+			if nd.Tabs != nil {
+				if nd.Tabs.SubmitOnChange && nd.Tabs.ID != "" {
+					out.tabsActions[nd.Tabs.ID] = nd.Tabs
+				}
+				for _, tab := range nd.Tabs.Items {
+					collectDocumentControls(tab.Children, out)
+				}
+			}
+		case NodeTable:
+			if nd.Table != nil {
+				for _, row := range nd.Table.Rows {
+					if row.ActionID != "" {
+						out.actions[row.ActionID] = actionTargetSpec{requiresGesture: row.RequiresGesture}
+					}
+				}
+			}
+		case NodeDiffView:
+			if nd.DiffView != nil && nd.DiffView.LineActionID != "" {
+				out.diffActions[nd.DiffView.LineActionID] = struct{}{}
+			}
+		case NodeRichInput:
+			if nd.RichInput != nil {
+				out.richSubmits[nd.RichInput.SubmitActionID] = nd.RichInput
+				if nd.RichInput.StopActionID != "" {
+					out.richStops[nd.RichInput.StopActionID] = nd.RichInput
+				}
 			}
 		}
 		if len(nd.Children) > 0 {
@@ -123,7 +159,10 @@ func ValidateAction(doc Document, event ActionEvent) error {
 		return err
 	}
 
-	if len(mainCtrl.actions) == 0 && len(mainCtrl.autoSub) == 0 && len(mainCtrl.fileDrops) == 0 {
+	hasDedicatedTargets := len(mainCtrl.actions) > 0 || len(mainCtrl.autoSub) > 0 ||
+		len(mainCtrl.fileDrops) > 0 || len(mainCtrl.tabsActions) > 0 ||
+		len(mainCtrl.diffActions) > 0 || len(mainCtrl.richSubmits) > 0 || len(mainCtrl.richStops) > 0
+	if !hasDedicatedTargets {
 		// start_pane_item 允许声明独立于文档 ID 的点击动作标识 actionId。
 		if doc.StartPaneItem != nil && doc.StartPaneItem.ActionID != "" && event.ActionID == doc.StartPaneItem.ActionID {
 			return validateActionValues(mainCtrl.fields, event.Values)
@@ -142,6 +181,27 @@ func tryValidateScopedAction(event ActionEvent, ctrl collectedControls) (bool, e
 			return true, fmt.Errorf("file drop %q is disabled", event.ActionID)
 		}
 		return true, validateFileDropResultValues(event.ActionID, event.Values)
+	}
+	if spec, ok := ctrl.tabsActions[event.ActionID]; ok {
+		return true, validateTabsActionValues(event.ActionID, spec, event.Values)
+	}
+	if _, ok := ctrl.diffActions[event.ActionID]; ok {
+		return true, validateDiffActionValues(event.ActionID, event.Values)
+	}
+	if spec, ok := ctrl.richSubmits[event.ActionID]; ok {
+		if spec.Disabled {
+			return true, fmt.Errorf("richInput %q is disabled", event.ActionID)
+		}
+		return true, validateRichInputActionValues(event.ActionID, event.Values)
+	}
+	if spec, ok := ctrl.richStops[event.ActionID]; ok {
+		if spec.Disabled {
+			return true, fmt.Errorf("richInput %q is disabled", event.ActionID)
+		}
+		if len(event.Values) != 0 {
+			return true, fmt.Errorf("richInput stop action %q must carry empty values", event.ActionID)
+		}
+		return true, nil
 	}
 	if act, ok := ctrl.actions[event.ActionID]; ok {
 		if act.disabled {
@@ -252,6 +312,14 @@ func validateActionValues(fields []Node, values map[string]json.RawMessage) erro
 			if valNode.Kind != strictjson.KindBool {
 				return fmt.Errorf("toggle %q requires boolean value", fld.ID)
 			}
+		case NodeNumber:
+			fv, err := valNode.AsFloat64()
+			if err != nil {
+				return fmt.Errorf("number %q requires finite numeric value", fld.ID)
+			}
+			if fld.Number != nil && (fv < fld.Number.Min || fv > fld.Number.Max) {
+				return fmt.Errorf("number %q value %v out of range [%v..%v]", fld.ID, fv, fld.Number.Min, fld.Number.Max)
+			}
 		case NodeSelect:
 			s, err := valNode.AsString()
 			if err != nil {
@@ -288,8 +356,8 @@ func DecodeActionEvent(raw []byte) (ActionEvent, error) {
 	if len(raw) == 0 {
 		return ActionEvent{}, fmt.Errorf("action event is empty")
 	}
-	if len(raw) > MaxDocumentBytes {
-		return ActionEvent{}, fmt.Errorf("action event exceeds 64 KiB limit")
+	if len(raw) > MaxLargeSurfaceDocumentBytes {
+		return ActionEvent{}, fmt.Errorf("action event exceeds %d byte limit", MaxLargeSurfaceDocumentBytes)
 	}
 	root, err := strictjson.Parse(raw, MaxJSONDepth)
 	if err != nil {
@@ -325,8 +393,12 @@ func DecodeActionEvent(raw []byte) (ActionEvent, error) {
 		return ActionEvent{}, fmt.Errorf("invalid action documentId")
 	}
 	slotStr, err := root.Get("slot").AsString()
-	if err != nil || !SlotKind(slotStr).IsNativeSlot() {
+	slot := SlotKind(slotStr)
+	if err != nil || !slot.IsDeclarativeSurface() {
 		return ActionEvent{}, fmt.Errorf("invalid action slot %q", slotStr)
+	}
+	if maxBytes := MaxDocumentBytesForSlot(slot); len(raw) > maxBytes {
+		return ActionEvent{}, fmt.Errorf("action event for slot %q exceeds %d byte limit", slot, maxBytes)
 	}
 	rev, err := root.Get("revision").AsUint64()
 	if err != nil || rev < 1 || rev > MaxRevision {
@@ -348,16 +420,17 @@ func DecodeActionEvent(raw []byte) (ActionEvent, error) {
 	if valsNode.Kind != strictjson.KindObject {
 		return ActionEvent{}, fmt.Errorf("action values must be an object")
 	}
-	if len(valsNode.Fields) > MaxControls {
-		return ActionEvent{}, fmt.Errorf("action values exceeds %d fields", MaxControls)
+	maxFields := maxControlsForSlot(slot)
+	if len(valsNode.Fields) > maxFields {
+		return ActionEvent{}, fmt.Errorf("action values exceeds %d fields", maxFields)
 	}
 	vals := make(map[string]json.RawMessage, len(valsNode.Fields))
 	for _, vf := range valsNode.Fields {
 		if !isValidID(vf.Key) {
 			return ActionEvent{}, fmt.Errorf("invalid action value field id %q", vf.Key)
 		}
-		if vf.Value.Kind != strictjson.KindString && vf.Value.Kind != strictjson.KindBool {
-			return ActionEvent{}, fmt.Errorf("action value %q must be string or boolean", vf.Key)
+		if vf.Value.Kind != strictjson.KindString && vf.Value.Kind != strictjson.KindBool && vf.Value.Kind != strictjson.KindNumber {
+			return ActionEvent{}, fmt.Errorf("action value %q must be string, boolean, or number", vf.Key)
 		}
 		vals[vf.Key] = vf.Value.CloneRaw()
 	}

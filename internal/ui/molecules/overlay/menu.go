@@ -422,10 +422,124 @@ func MenuItem(spec MenuItemSpec) ui.Element {
 	return btn
 }
 
+// BindMenuItem 为既有菜单项宿主元素（如 MyGo MenuBase 返回的 m.Item()）绑定 Plume 统一菜单外观、
+// 焦点/按下反馈、图标文字排布与右侧勾选槽；保留宿主自带的 OnHover 焦点跟随与选后关层语义。
+func BindMenuItem(el ui.Element, spec MenuItemSpec) ui.Element {
+	if !el.Valid() {
+		return el
+	}
+	r := theme.Reader()
+	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	if spec.Title == "" && spec.Label != "" {
+		spec.Title = spec.Label
+	}
+	label := spec.Label
+	if label == "" {
+		label = spec.Title
+	}
+	twoLine := spec.Subtitle != ""
+	height, pad := menuItemRowMetrics(spec, twoLine)
+	controlCursor := theme.ControlCursor()
+
+	attrs := []s.Attr{
+		s.Width(s.Fill),
+		s.Align(s.Center),
+		pad,
+		s.Radius(PopoverRowRadius()),
+		s.Cursor(func() s.CursorShape {
+			if spec.Disabled {
+				return s.CursorDefault
+			}
+			return controlCursor()
+		}),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			mc := resolveMenuItemColors(cur, spec)
+			parts := []s.Attr{
+				s.Background(mc.baseBg),
+				s.TextColor(mc.textCol),
+				theme.HoverAttr(cur.Animating),
+			}
+			if !spec.Disabled {
+				// 因为 MenuBase 悬停与方向键统一通过移动焦点驱动高亮，所以仅用 Focused 着色，避免键鼠双重高亮。
+				if mc.hoverBg.IsSet() {
+					parts = append(parts, s.Focused(s.Background(mc.hoverBg)))
+				}
+				if mc.pressBg.IsSet() {
+					parts = append(parts, s.Pressed(s.Background(mc.pressBg)))
+				}
+			}
+			return s.Of(parts...)
+		}),
+	}
+	if height > 0 {
+		attrs = append(attrs, s.Height(height))
+	}
+	if spec.Disabled {
+		attrs = append(attrs, s.Opacity(0.45))
+	}
+
+	if spec.Key != "" {
+		el.Key(spec.Key)
+	}
+	// MenuBase 菜单项以 Satin 背景填充表达焦点高亮，关闭默认外轮廓聚焦环。
+	el.Style(attrs...).Label(func() string { return label }).Group().FocusRing(false)
+	if spec.Disabled {
+		el.Disabled(true).DimDisabled(false)
+	}
+	if spec.Selected != nil {
+		el.Checked(spec.Selected)
+	}
+	if !spec.Disabled && spec.Tooltip != "" {
+		tip := spec.Tooltip
+		el.Tooltip(func() string { return tip })
+	}
+	if spec.Ref != nil {
+		el.Ref(spec.Ref)
+	}
+	// 仅在存在业务点击回调时覆写 OnClick，避免清空 m.Item() 默认 clickable 行为；
+	// m.Item() 的选后关层挂在内部 choose 钩子中，始终先于 OnClick 执行。
+	if !spec.Disabled && spec.OnClick != nil {
+		el.OnClick(spec.OnClick)
+	}
+	// 因为 MyGo popupBase.key 导航滚动触发 rehover 时不会刷新 p.rest，静止鼠标下条目会经 OnHover 抢走焦点，
+	// 所以改由真实指针移动（OnPointerMove）同步焦点高亮，彻底免疫滚动重算抢焦。
+	el.OnHover(nil)
+	if !spec.Disabled {
+		el.OnPointerMove(func(_, _ float32) {
+			el.Focus(ui.FocusOptions{PreventScroll: true, NoRing: true})
+		})
+	}
+	rowAlign := s.Center
+	if spec.MultilineSubtitle {
+		rowAlign = s.Start
+	}
+	el.Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(rowAlign)).Children(func() {
+			renderMenuItemLeadingIcon(r, spec, twoLine)
+			renderMenuItemLabels(r, spec, twoLine, inkFaint)
+			renderMenuItemTrailing(r, spec, twoLine, inkFaint)
+		})
+	})
+	return el
+}
+
+// StyleMenuSeparator 为菜单分隔线元素（如 MenuBase 的 m.Separator()）应用统一 1px 细分隔线样式。
+func StyleMenuSeparator(el ui.Element) ui.Element {
+	if !el.Valid() {
+		return el
+	}
+	r := theme.Reader()
+	return el.Style(
+		s.Width(s.Fill),
+		s.Height(1),
+		s.Margin(5, 8),
+		s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.60) })),
+	)
+}
+
 // MenuSeparator 渲染菜单分组间的 1px 细分隔线。
 func MenuSeparator() {
-	r := theme.Reader()
-	ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Margin(5, 8), s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.60) })))
+	StyleMenuSeparator(ui.Box().Role(ui.RoleSeparator))
 }
 
 // MenuSection 渲染菜单分组小标题，title 支持静态字符串与响应式读取器。

@@ -34,6 +34,7 @@ import (
 	"plume/internal/core/workspace/sandbox"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform"
+	"plume/internal/infra/platform/noderuntime"
 	"plume/internal/infra/storage/applog"
 	pluginruntime "plume/internal/plugin/runtime"
 )
@@ -56,9 +57,27 @@ func Run() {
 		log.SetOutput(io.MultiWriter(os.Stderr, hostLog.StandardWriter()))
 		defer func() { _ = hostLog.Close() }()
 	}
-	if crashLog, crashErr := applog.EnableCrashOutput(dataDir); crashErr == nil {
-		defer func() { _ = crashLog.Close() }()
+	var crashLog *os.File
+	rebindCrashOutput := func() {
+		next, crashErr := applog.EnableCrashOutput(dataDir)
+		if crashErr != nil {
+			log.Printf("enable crash output warning: %v", crashErr)
+			return
+		}
+		if crashLog != nil {
+			// 旧句柄已由新的 debug.SetCrashOutput 接管，关闭以防句柄泄漏；忽略关闭错误。
+			_ = crashLog.Close()
+		}
+		crashLog = next
 	}
+	defer func() {
+		if crashLog != nil {
+			// 进程退出收尾关闭崩溃日志文件句柄，忽略关闭错误。
+			_ = crashLog.Close()
+		}
+	}()
+	// 因为早期配置、数据库与插件初始化阶段也可能发生致命崩溃，所以先在 App.Run 之前启用崩溃日志。
+	rebindCrashOutput()
 	prefs, prefsErr := state.LoadPreferences(dataDir)
 	// 必须在 mygo 初始化 CoreText 引擎之前写入应用域 AppleFontSmoothing，重启后的新偏好才能在首帧生效。
 	platform.ApplyMacFontSmoothing(prefs.FontSmoothingEnabled())
@@ -68,6 +87,9 @@ func Run() {
 	if storeErr != nil {
 		// 会话库无法打开或 PRAGMA user_version 高于当前版本时，弹窗说明并安全退出，绝不改写磁盘库文件。
 		mygo.App.WhenReady(func() {
+			// 因为 mygo.App.Run 内部会调用 logCrashes 覆盖 debug.SetCrashOutput 到系统默认 PathLogs/crash.log，
+			// 所以这里在 WhenReady 开头重设回 <dataDir>/logs/crash.log。
+			rebindCrashOutput()
 			mygo.Dialog.Error(locales.SessionDBFatalTitle(), storeErr.Error())
 			mygo.App.Quit()
 		})
@@ -88,6 +110,13 @@ func Run() {
 		a.Host.SetFontSmoothing = platform.ApplyMacFontSmoothing
 	}
 	appCtx, cancelApp := context.WithCancel(context.Background())
+	if a.RT.Ext.ExtBundle != nil && a.RT.Ext.ExtBundle.LSP != nil {
+		nodeRT := noderuntime.New(noderuntime.Config{
+			DataDir:     dataDir,
+			BaseContext: appCtx,
+		})
+		a.RT.Ext.ExtBundle.LSP.SetTypeScriptNodeResolver(nodeRT.Resolver())
+	}
 	pluginRT := pluginruntime.NewWithOptions(dataDir, a.RT.Dispatch, func(id string) bool {
 		return a.RT.Config().IsPluginEnabled(id, true)
 	})
@@ -100,9 +129,6 @@ func Run() {
 	builtinInitErr := a.bootstrapBuiltinPlugins(pluginRT, dataDir)
 	if builtinInitErr == nil {
 		_, builtinInitErr = a.wirePluginRuntimeV2(pluginRT, store)
-		if builtinInitErr == nil {
-			a.RT.Ext.ExtBundle.LSP.SetTypeScriptNodeResolver(pluginRT.NodeRuntime().Resolver())
-		}
 	}
 	if builtinInitErr != nil {
 		// 插件装配失败时撤销该实例，桌面主窗仍可显示错误并处理普通会话。
@@ -116,7 +142,6 @@ func Run() {
 		}
 		cancel()
 		a.rollbackPluginUIManager(pluginRT)
-		a.collab.Scheduled().Close()
 		a.ssh.Close()
 		a.web.Close()
 		pluginRT = nil
@@ -152,6 +177,9 @@ func Run() {
 	defer cancelApp()
 
 	mygo.App.WhenReady(func() {
+		// 因为 mygo.App.Run 内部会调用 logCrashes 覆盖 debug.SetCrashOutput 到系统默认 PathLogs/crash.log，
+		// 所以这里在 WhenReady 开头重新绑定回 <dataDir>/logs/crash.log 并释放早期句柄。
+		rebindCrashOutput()
 		options := mygo.WindowOptions{
 			Title:          "Plume",
 			Width:          1240,
@@ -205,30 +233,37 @@ func Run() {
 			pluginRT.StartAsync(appCtx)
 			pluginsDir := filepath.Join(dataDir, "plugins")
 			localPluginsDir := filepath.Join(dataDir, "local-plugins")
+			communityPluginsDir := filepath.Join(dataDir, "community-plugins")
 			if mkErr := os.MkdirAll(pluginsDir, 0o700); mkErr != nil {
 				log.Printf("create plugins dir warning: %v", mkErr)
 			}
 			if mkErr := os.MkdirAll(localPluginsDir, 0o700); mkErr != nil {
 				log.Printf("create local-plugins dir warning: %v", mkErr)
 			}
-			watchDirs := append([]string{pluginsDir, localPluginsDir}, filepath.SplitList(os.Getenv("PLUME_PLUGIN_PATHS"))...)
+			if mkErr := os.MkdirAll(communityPluginsDir, 0o700); mkErr != nil {
+				log.Printf("create community-plugins dir warning: %v", mkErr)
+			}
+			watchDirs := append(
+				[]string{pluginsDir, localPluginsDir, communityPluginsDir},
+				filepath.SplitList(os.Getenv("PLUME_PLUGIN_PATHS"))...,
+			)
 			pluginRT.WatchPluginDirs(appCtx, watchDirs, func() {
 				a.RT.Dispatch(func() {
 					turnhost.InvalidateExtensionsHubCache(&a.App)
 				})
 			})
 		}
-		if a.RT.Ext.MarketClient != nil && a.RT.Ext.MarketStore != nil {
+		if a.RT.Ext.MarketManager != nil && a.RT.Ext.MarketStore != nil {
 			autoUpd := market.NewAutoUpdater(market.AutoUpdaterConfig{
-				Client:        a.RT.Ext.MarketClient,
+				Manager:       a.RT.Ext.MarketManager,
 				Store:         a.RT.Ext.MarketStore,
 				Interval:      market.DefaultAutoUpdateInterval,
 				RetryInterval: market.DefaultAutoUpdateRetryInterval,
 				Enabled:       a.Prefs.MarketAutoUpdateEnabled(),
 				IsIdle:        func() bool { return turnhost.IsAppIdleOnUI(appCtx, &a.App) },
-				OnUpdated: func(sum market.UpdateAllSummary) {
+				OnChecked: func(snap market.CatalogSnapshot, _ int) {
 					a.RT.Dispatch(func() {
-						turnhost.SyncMarketAutoUpdateResult(&a.App, &a.turnHost, sum)
+						turnhost.SyncMarketUpdateCheckResult(&a.App, &a.turnHost, snap)
 					})
 				},
 			})

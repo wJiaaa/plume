@@ -12,8 +12,8 @@ import (
 )
 
 func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
-	if !ValidUISlotPresentation(PresentationHTML) {
-		t.Fatal("expected html presentation valid")
+	if !ValidUISlotPresentation(PresentationHTML) || !ValidUISlotPresentation(PresentationDeclarative) {
+		t.Fatal("expected html and declarative presentation valid")
 	}
 	for _, bad := range []UISlotPresentation{"", "host_native", "native", "webview"} {
 		if ValidUISlotPresentation(bad) {
@@ -54,6 +54,30 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 			ID:    "prefs",
 			Title: "Preferences",
 		},
+		{
+			Kind:         UISlotPage,
+			ID:           "decl-page",
+			Title:        "Declarative Page",
+			Presentation: PresentationDeclarative,
+		},
+		{
+			Kind:         UISlotPanel,
+			ID:           "decl-panel",
+			Title:        "Declarative Panel",
+			Presentation: PresentationDeclarative,
+		},
+		{
+			Kind:         UISlotSettings,
+			ID:           "decl-settings",
+			Title:        "Declarative Settings",
+			Presentation: PresentationDeclarative,
+		},
+		{
+			Kind:         UISlotToolCard,
+			ID:           "decl-card",
+			Presentation: PresentationDeclarative,
+			Tools:        []string{"demo_tool"},
+		},
 	})
 	m.UIAssets = []AssetDigest{{Path: "ui/panel.html", SHA256: strings.Repeat("b", 64)}}
 	m.Capabilities = []CapabilityGrant{{Name: CapSessionPeer, Reason: "peer coordination"}}
@@ -64,13 +88,16 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 	}
 	parsed, err := ParseManifest(raw)
 	if err != nil {
-		t.Fatalf("ParseManifest valid html + start_pane_item failed: %v", err)
+		t.Fatalf("ParseManifest valid html + declarative + start_pane_item failed: %v", err)
 	}
-	if len(parsed.UISlots) != 4 {
-		t.Fatalf("expected 4 slots, got %d", len(parsed.UISlots))
+	if len(parsed.UISlots) != 8 {
+		t.Fatalf("expected 8 slots, got %d", len(parsed.UISlots))
 	}
 	if parsed.UISlots[0].Presentation != PresentationHTML || parsed.UISlots[0].Entry != "ui/panel.html" {
 		t.Fatalf("unexpected parsed html slot: %+v", parsed.UISlots[0])
+	}
+	if parsed.UISlots[4].Presentation != PresentationDeclarative || parsed.UISlots[4].Entry != "" {
+		t.Fatalf("unexpected parsed declarative slot: %+v", parsed.UISlots[4])
 	}
 	if parsed.UISlots[2].Kind != UISlotStartPaneItem {
 		t.Fatalf("unexpected start_pane_item slot: %+v", parsed.UISlots[2])
@@ -96,6 +123,14 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 		{
 			name: "html presentation on non-mountable slot",
 			slot: UISlotDecl{Kind: UISlotStartPaneItem, ID: "s1", Presentation: PresentationHTML},
+		},
+		{
+			name: "declarative presentation with html entry",
+			slot: UISlotDecl{Kind: UISlotPanel, ID: "s1", Presentation: PresentationDeclarative, Entry: "ui/panel.html"},
+		},
+		{
+			name: "declarative presentation on non-mountable slot",
+			slot: UISlotDecl{Kind: UISlotStartPaneItem, ID: "s1", Presentation: PresentationDeclarative},
 		},
 		{
 			name: "start_pane_item with html entry",
@@ -159,10 +194,10 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 
 	// 3. 显式空串 presentation 与废弃字段 nativeView / host_native 在严格解码与校验期一律拒绝。
 	for _, badRaw := range []string{
-		`{"manifestVersion":2,"id":"com.acme.empty","version":"1.0.0","displayName":"Empty","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"p1","presentation":""}]}`,
-		`{"manifestVersion":2,"id":"com.acme.empty","version":"1.0.0","displayName":"Empty","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"p1","nativeView":""}]}`,
-		`{"manifestVersion":2,"id":"com.acme.legacy","version":"1.0.0","displayName":"Legacy","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"p1","presentation":"host_native","nativeView":"diff"}]}`,
-		`{"manifestVersion":2,"id":"com.acme.legacy2","version":"1.0.0","displayName":"Legacy2","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"tool_card","id":"c1","nativeView":"summary_card"}]}`,
+		`{"manifestVersion":2,"id":"com.acme.empty","version":"1.0.0","displayName":"Empty","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"p1","presentation":""}]}`,
+		`{"manifestVersion":2,"id":"com.acme.empty","version":"1.0.0","displayName":"Empty","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"p1","nativeView":""}]}`,
+		`{"manifestVersion":2,"id":"com.acme.legacy","version":"1.0.0","displayName":"Legacy","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"panel","id":"p1","presentation":"host_native","nativeView":"diff"}]}`,
+		`{"manifestVersion":2,"id":"com.acme.legacy2","version":"1.0.0","displayName":"Legacy2","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"native-bin","artifacts":{"darwin-arm64":{"path":"bin/darwin-arm64/plugin","sha256":"` + strings.Repeat("a", 64) + `"}},"uiSlots":[{"kind":"tool_card","id":"c1","nativeView":"summary_card"}]}`,
 	} {
 		_, err := ParseManifest([]byte(badRaw))
 		var perr *Error
@@ -346,7 +381,7 @@ func TestCapSessionPeerTypesAndManifestSchema(t *testing.T) {
 		t.Fatalf("manifest-v2.schema.json invalid strict JSON: %v", err)
 	}
 	schemaText := string(schemaBytes)
-	for _, token := range []string{`"sessions.peer"`, `"start_pane_item"`, `"presentation"`, `"html"`} {
+	for _, token := range []string{`"sessions.peer"`, `"start_pane_item"`, `"presentation"`, `"html"`, `"declarative"`} {
 		if !strings.Contains(schemaText, token) {
 			t.Fatalf("manifest-v2.schema.json missing %s", token)
 		}

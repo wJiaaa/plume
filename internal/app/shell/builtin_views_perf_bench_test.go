@@ -37,7 +37,6 @@ import (
 	viewssidechat "plume/internal/app/state/extensions/views/collab/sidechat"
 	viewsimage "plume/internal/app/state/extensions/views/ops/image"
 	viewsssh "plume/internal/app/state/extensions/views/ops/ssh"
-	viewscheduled "plume/internal/app/state/extensions/views/scheduled"
 	viewspr "plume/internal/app/state/extensions/views/vcs/pullrequests"
 	viewworktree "plume/internal/app/state/extensions/views/vcs/worktree"
 	viewsbrowser "plume/internal/app/state/extensions/views/web/browser"
@@ -48,7 +47,6 @@ import (
 	"plume/internal/infra/locales"
 	opsimage "plume/internal/plugin/builtin/ops/image"
 	opsssh "plume/internal/plugin/builtin/ops/ssh"
-	scheduledplugin "plume/internal/plugin/builtin/scheduled"
 	vcspr "plume/internal/plugin/builtin/vcs/pullrequests"
 	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
@@ -2159,7 +2157,7 @@ func benchMenuPanelSessionHotDisable(t *testing.T, cfg perfBenchConfig) perfScen
 			case desired := <-reqCh:
 				callCtx, cancel := context.WithTimeout(workerCtx, 3*time.Second)
 				t0 := time.Now()
-				err := pluginRT.SetPluginEnabled(callCtx, scheduledplugin.PluginID, desired)
+				err := pluginRT.SetPluginEnabled(callCtx, opsimage.PluginID, desired)
 				durMS := float64(time.Since(t0).Nanoseconds()) / 1e6
 				cancel()
 				select {
@@ -2514,7 +2512,6 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 				}
 				ui.Column().Key(fmt.Sprintf("t11-stage-%d", r)).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 					viewworktree.BuildChip(makeTrackedView(vcsworktree.PluginID, vcsworktree.ComposerChipSlotID, fmt.Sprintf("t11-wt-%d", r), r), viewworktree.Deps{})
-					viewscheduled.BuildPage(makeTrackedView(scheduledplugin.PluginID, scheduledplugin.RailPageID, fmt.Sprintf("t11-sched-%d", r), r))
 					viewspr.BuildPage(makeTrackedView(vcspr.PluginID, vcspr.RailPageID, fmt.Sprintf("t11-pr-%d", r), r), viewspr.Deps{})
 					viewsimage.BuildGallery(makeTrackedView(opsimage.PluginID, "gallery", fmt.Sprintf("t11-img-%d", r), r), viewsimage.Deps{})
 					viewspreview.BuildPanel(makeTrackedView(webpreview.PluginID, webpreview.PanelSlotID, fmt.Sprintf("t11-pv-%d", r), r), viewspreview.Deps{
@@ -2597,8 +2594,8 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		mgr := h.app.pluginUIMgr
 		surfID := fmt.Sprintf("t11-native-surf-%d", round)
 		seq, ok := mgr.EnsureNativeViewMounted(pluginui.NativeViewContext{
-			PluginID:   scheduledplugin.PluginID,
-			SlotID:     scheduledplugin.RailPageID,
+			PluginID:   opsimage.PluginID,
+			SlotID:     "gallery",
 			SurfaceID:  surfID,
 			Slot:       pluginapi.UISlotPage,
 			SessionID:  sess.ID,
@@ -2610,12 +2607,12 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 			t.Fatalf("round %d EnsureNativeViewMounted(%s) 失败：seq=%d ok=%v", round, surfID, seq, ok)
 		}
 
-		// 因为 plume.scheduled 按需冷启挂载期间会经 CallUI/Dispatch 向 h.updates 派发主线程更新，
+		// 因为插件按需冷启挂载期间会经 CallUI/Dispatch 向 h.updates 派发主线程更新，
 		// 所以将 WaitSurfaceMounted 放入后台协程，测试主协程用有界 Ticker 持续泵送 h.updates 与帧推进，避免自锁超时。
 		mountWaitCtx, mountWaitCancel := context.WithTimeout(context.Background(), 3*time.Second)
 		mountErrCh := make(chan error, 1)
 		go func(ctx context.Context, m *pluginui.Manager, id string) {
-			_, _, err := m.WaitSurfaceMounted(ctx, scheduledplugin.PluginID, id)
+			_, _, err := m.WaitSurfaceMounted(ctx, opsimage.PluginID, id)
 			mountErrCh <- err
 		}(mountWaitCtx, mgr, surfID)
 		mountTick := time.NewTicker(2 * time.Millisecond)
@@ -2642,15 +2639,15 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 			t.Fatalf("round %d WaitSurfaceMounted(%s) 失败: %v", round, surfID, mountErr)
 		}
 
-		instGen := pluginRT.InstanceGen(scheduledplugin.PluginID)
+		instGen := pluginRT.InstanceGen(opsimage.PluginID)
 		if instGen == 0 {
-			t.Fatalf("round %d 插件 %s 挂载后实例代际仍为 0", round, scheduledplugin.PluginID)
+			t.Fatalf("round %d 插件 %s 挂载后实例代际仍为 0", round, opsimage.PluginID)
 		}
 		revokedFlag := &atomic.Bool{}
-		if !pluginRT.RegisterInstanceCleanup(scheduledplugin.PluginID, instGen, fmt.Sprintf("t11-lease-%d", round), func() {
+		if !pluginRT.RegisterInstanceCleanup(opsimage.PluginID, instGen, fmt.Sprintf("t11-lease-%d", round), func() {
 			revokedFlag.Store(true)
 		}) {
-			t.Fatalf("round %d RegisterInstanceCleanup(%s, gen=%d) 失败", round, scheduledplugin.PluginID, instGen)
+			t.Fatalf("round %d RegisterInstanceCleanup(%s, gen=%d) 失败", round, opsimage.PluginID, instGen)
 		}
 		registeredLeaseDone = append(registeredLeaseDone, revokedFlag)
 		leasesRegistered++
@@ -2712,7 +2709,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 			t.Fatalf("round %d UnmountNativeView(%s, seq=%d) 返回 false", round, surfID, seq)
 		}
 		// 校验已卸载原生表面绝不再接收宿主事件投递。
-		if mgr.DispatchHostNativeViewEvent(surfID, scheduledplugin.RailPageID, "t11.post_unmount_probe", json.RawMessage(`{}`)) {
+		if mgr.DispatchHostNativeViewEvent(surfID, "gallery", "t11.post_unmount_probe", json.RawMessage(`{}`)) {
 			staleEventAccepts++
 		}
 		mgr.ReleaseTerminalRelay(opsssh.PluginID, connID)
@@ -2729,13 +2726,13 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 
 		// 3. 插件热停用与重新启用（严禁忽略 error；停用必须自动撤销真实 Runtime 实例租约）。
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		if err := pluginRT.SetPluginEnabled(ctx, scheduledplugin.PluginID, false); err != nil {
+		if err := pluginRT.SetPluginEnabled(ctx, opsimage.PluginID, false); err != nil {
 			cancel()
-			t.Fatalf("round %d SetPluginEnabled(%s, false) 失败: %v", round, scheduledplugin.PluginID, err)
+			t.Fatalf("round %d SetPluginEnabled(%s, false) 失败: %v", round, opsimage.PluginID, err)
 		}
-		if err := pluginRT.SetPluginEnabled(ctx, scheduledplugin.PluginID, true); err != nil {
+		if err := pluginRT.SetPluginEnabled(ctx, opsimage.PluginID, true); err != nil {
 			cancel()
-			t.Fatalf("round %d SetPluginEnabled(%s, true) 失败: %v", round, scheduledplugin.PluginID, err)
+			t.Fatalf("round %d SetPluginEnabled(%s, true) 失败: %v", round, opsimage.PluginID, err)
 		}
 		cancel()
 		drainHarnessUpdates(h)

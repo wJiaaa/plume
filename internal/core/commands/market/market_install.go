@@ -129,6 +129,13 @@ func (s *Store) Install(ctx context.Context, client *Client, entry Entry) (Insta
 	if !validEntryID(entry.ID) {
 		return InstallResult{}, fmt.Errorf("market: unsafe entry id %q", entry.ID)
 	}
+	if existing, ok := s.ListInstalled()[entry.ID]; ok && existing.EffectiveSourceID() != entry.EffectiveSourceID() {
+		owner := strings.TrimSpace(existing.SourceName)
+		if owner == "" {
+			owner = existing.EffectiveSourceID()
+		}
+		return InstallResult{}, fmt.Errorf("条目 %q 已由来源「%s」安装，请先卸载后再从当前来源安装", entry.ID, owner)
+	}
 	u, err := AllowedURLForBase(entry.BuildURL, client.allowLoopback)
 	if err != nil {
 		return InstallResult{}, err
@@ -192,6 +199,8 @@ func (s *Store) commitSkillInstall(entry Entry, staging string) (InstallResult, 
 		Version:     entry.Version,
 		Author:      entry.Author,
 		Category:    entry.Category,
+		SourceID:    entry.EffectiveSourceID(),
+		SourceName:  effectiveEntrySourceName(entry),
 		Dir:         dest,
 		InstalledAt: time.Now().UnixMilli(),
 	}
@@ -226,6 +235,8 @@ func (s *Store) commitConnectorInstall(entry Entry, staging string) (InstallResu
 		Version:     entry.Version,
 		Author:      entry.Author,
 		Category:    entry.Category,
+		SourceID:    entry.EffectiveSourceID(),
+		SourceName:  effectiveEntrySourceName(entry),
 		ServerIDs:   ids,
 		InstalledAt: time.Now().UnixMilli(),
 	}
@@ -252,11 +263,14 @@ func (s *Store) Uninstall(id string) (InstalledItem, error) {
 	}
 	if (it.Kind == KindSkill || it.Kind == KindPlugin) && strings.TrimSpace(it.Dir) != "" {
 		cleanDir := filepath.Clean(it.Dir)
-		expectedRoot := filepath.Clean(filepath.Join(s.rootDir, "skills"))
+		allowedRoots := []string{filepath.Clean(filepath.Join(s.rootDir, "skills"))}
 		if it.Kind == KindPlugin {
-			expectedRoot = filepath.Clean(s.pluginsDir())
+			allowedRoots = []string{
+				filepath.Clean(s.pluginsDir()),
+				filepath.Clean(s.communityPluginsDir()),
+			}
 		}
-		if rel, err := filepath.Rel(expectedRoot, cleanDir); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+		if isInsideAnyRoot(cleanDir, allowedRoots) {
 			if err := os.RemoveAll(cleanDir); err != nil {
 				return InstalledItem{}, err
 			}
@@ -303,6 +317,26 @@ func (s *Store) writeIndexLocked(items map[string]InstalledItem) error {
 
 func validEntryID(id string) bool {
 	return id != "" && !strings.HasPrefix(id, ".") && id != ".." && safeEntryIDRe.MatchString(id)
+}
+
+func effectiveEntrySourceName(e Entry) string {
+	if name := strings.TrimSpace(e.SourceName); name != "" {
+		return name
+	}
+	if e.IsOfficial() {
+		return OfficialSourceDefaultName
+	}
+	return e.EffectiveSourceID()
+}
+
+func isInsideAnyRoot(cleanDir string, roots []string) bool {
+	for _, root := range roots {
+		rel, err := filepath.Rel(root, cleanDir)
+		if err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+			return true
+		}
+	}
+	return false
 }
 
 func slugServerName(name string, idx int) string {

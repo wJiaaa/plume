@@ -39,11 +39,11 @@ func (stubBuiltinPromptHook) DynamicPromptSections(agent.PromptHookContext) []pr
 func TestExternalRuntimeRefreshPreservesBuiltinPluginsInSharedRegistry(t *testing.T) {
 	dir := t.TempDir()
 
-	// 1. 复现生产数据目录：plume.subagents / plume.side-chat / plume.scheduled 在 <DataDir>/plugins/<id> 下落盘状态文件（无 manifest.json）。
+	// 1. 复现生产数据目录：plume.subagents / plume.side-chat / plume.worktree 在 <DataDir>/plugins/<id> 下落盘状态文件（无 manifest.json）。
 	for path, body := range map[string]string{
 		filepath.Join(dir, "plugins", "plume.subagents", "subagents.json"): `{"tasks":[]}`,
 		filepath.Join(dir, "plugins", "plume.side-chat", "bindings.json"):  `{}`,
-		filepath.Join(dir, "plugins", "plume.scheduled", "tasks.json"):     `[]`,
+		filepath.Join(dir, "plugins", "plume.worktree", "worktrees.json"):  `[]`,
 	} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			t.Fatal(err)
@@ -61,7 +61,7 @@ func TestExternalRuntimeRefreshPreservesBuiltinPluginsInSharedRegistry(t *testin
 	agentReg.SetPluginEnabled("plume.subagents", true)
 	agentReg.RegisterPluginTool("plume.side-chat", stubBuiltinAgentTool{name: "read_main_chat"})
 	agentReg.SetPluginEnabled("plume.side-chat", true)
-	agentReg.SetPluginEnabled("plume.scheduled", true)
+	agentReg.SetPluginEnabled("plume.worktree", true)
 
 	rt := NewWithOptions(dir, nil, func(string) bool { return true })
 	t.Cleanup(func() { _ = rt.Close(context.Background()) })
@@ -72,7 +72,7 @@ func TestExternalRuntimeRefreshPreservesBuiltinPluginsInSharedRegistry(t *testin
 		t.Fatalf("RefreshAndSync failed: %v", err)
 	}
 
-	for _, id := range []string{"plume.subagents", "plume.side-chat", "plume.scheduled"} {
+	for _, id := range []string{"plume.subagents", "plume.side-chat", "plume.worktree"} {
 		if !agentReg.IsPluginEnabled(id) {
 			t.Fatalf("builtin plugin %q was unexpectedly disabled in shared agent.Registry after external refresh", id)
 		}
@@ -104,7 +104,7 @@ func TestExternalRuntimeRefreshPreservesBuiltinPluginsInSharedRegistry(t *testin
 	}
 
 	for _, entry := range rt.CatalogSnapshot() {
-		if entry.ID == "plume.subagents" || entry.ID == "plume.side-chat" || entry.ID == "plume.scheduled" {
+		if entry.ID == "plume.subagents" || entry.ID == "plume.side-chat" || entry.ID == "plume.worktree" {
 			t.Fatalf("builtin data dir leaked into external CatalogSnapshot: %+v", entry)
 		}
 	}

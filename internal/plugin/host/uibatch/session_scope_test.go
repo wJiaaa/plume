@@ -146,7 +146,7 @@ func TestUIBatchGlobalComposerAboveClearAndWelcomeLinePreserved(t *testing.T) {
 		Icon:          "clock",
 		Disabled:      true,
 	}
-	if !b.PublishForSession("plume.scheduled", "定时任务", "g1", "alert", "", "alert", 1, emptyAlert, 96) {
+	if !b.PublishForSession("com.plumeai.scheduled", "定时任务", "g1", "alert", "", "alert", 1, emptyAlert, 96) {
 		t.Fatal("expected initial empty global composer_above clear ok")
 	}
 	if st := b.Stats(); st.ActiveDocs != 0 {
@@ -162,13 +162,13 @@ func TestUIBatchGlobalComposerAboveClearAndWelcomeLinePreserved(t *testing.T) {
 		Badge:         "1",
 		Nodes:         []uischema.Node{{Kind: uischema.NodeText, Text: "定时任务失败：巡检"}},
 	}
-	if !b.PublishForSession("plume.scheduled", "定时任务", "g1", "alert", "", "alert", 2, activeAlert, 160) {
+	if !b.PublishForSession("com.plumeai.scheduled", "定时任务", "g1", "alert", "", "alert", 2, activeAlert, 160) {
 		t.Fatal("expected active global composer_above publish ok")
 	}
 	if st := b.Stats(); st.ActiveDocs != 1 {
 		t.Fatalf("ActiveDocs after alert activation = %d, want 1", st.ActiveDocs)
 	}
-	if !b.PublishForSession("plume.scheduled", "定时任务", "g1", "alert", "", "alert", 3, emptyAlert, 96) {
+	if !b.PublishForSession("com.plumeai.scheduled", "定时任务", "g1", "alert", "", "alert", 3, emptyAlert, 96) {
 		t.Fatal("expected global composer_above clear at rev=3 ok")
 	}
 	if st := b.Stats(); st.ActiveDocs != 0 {
@@ -177,7 +177,7 @@ func TestUIBatchGlobalComposerAboveClearAndWelcomeLinePreserved(t *testing.T) {
 	if last := snapshots[len(snapshots)-1]; len(last) != 0 {
 		t.Fatalf("expected flushed empty snapshot after clear, got %+v", last)
 	}
-	if b.PublishForSession("plume.scheduled", "定时任务", "g1", "alert", "", "alert", 2, activeAlert, 160) {
+	if b.PublishForSession("com.plumeai.scheduled", "定时任务", "g1", "alert", "", "alert", 2, activeAlert, 160) {
 		t.Fatal("stale revision after global composer_above clear must be dropped")
 	}
 

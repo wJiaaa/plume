@@ -194,3 +194,69 @@ func TestSyncAutoUpdateResultLocaleToast(t *testing.T) {
 		t.Fatalf("切回中文后市场自动更新 Toast 未恢复：%+v", appBack.PendingToasts)
 	}
 }
+
+func TestSyncUpdateCheckResultAndRemoveSourceAsync(t *testing.T) {
+	dir := t.TempDir()
+	st := coremarket.NewStore(dir)
+	src, err := st.SaveCustomSource(coremarket.SourceConfig{
+		Name:    "Local Custom",
+		URL:     "http://127.0.0.1:18080/registry-v2.json",
+		Enabled: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mgr := coremarket.NewManager(st, coremarket.ManagerOptions{})
+
+	uiCh := make(chan func(), 64)
+	pumpDone := make(chan struct{})
+	go func() {
+		defer close(pumpDone)
+		for fn := range uiCh {
+			fn()
+		}
+	}()
+	rt := state.NewRuntime(state.RuntimeOptions{
+		DataDir: dir,
+		Dispatch: func(fn func()) {
+			defer func() { _ = recover() }()
+			uiCh <- fn
+		},
+	})
+	t.Cleanup(func() {
+		rt.Close(time.Second, nil, nil)
+		close(uiCh)
+		<-pumpDone
+	})
+	rt.Ext.MarketStore = st
+	rt.Ext.MarketManager = mgr
+	app := &state.App{RT: rt}
+	app.AgentRuntime.ExtensionsHub.Market.SelectedSourceID = src.ID
+
+	syncHits := 0
+	deps := Deps{SyncHubState: func() { syncHits++ }}
+	rt.CallUI(context.Background(), func() {
+		SyncUpdateCheckResult(app, deps, mgr.Cached())
+	})
+	if len(app.AgentRuntime.ExtensionsHub.Market.Catalog.Sources) != 2 || syncHits == 0 {
+		t.Fatalf("SyncUpdateCheckResult 应同步多源快照：sources=%+v syncHits=%d",
+			app.AgentRuntime.ExtensionsHub.Market.Catalog.Sources, syncHits)
+	}
+
+	rt.CallUI(context.Background(), func() {
+		RemoveSourceAsync(app, deps, src.ID)
+	})
+	rt.WaitTurns()
+
+	var (
+		selectedAfter string
+		sourceCount   int
+	)
+	rt.CallUI(context.Background(), func() {
+		selectedAfter = app.AgentRuntime.ExtensionsHub.Market.SelectedSourceID
+		sourceCount = len(app.AgentRuntime.ExtensionsHub.Market.Catalog.Sources)
+	})
+	if selectedAfter != "" || sourceCount != 1 {
+		t.Fatalf("移除选中自定义源后应清空 SelectedSourceID 并仅剩官方源：selected=%q count=%d", selectedAfter, sourceCount)
+	}
+}

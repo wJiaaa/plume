@@ -250,12 +250,12 @@ func TestLauncherAvailableAndValidation(t *testing.T) {
 		assertPluginCode(t, err, pluginapi.CodeProcessExited)
 	}
 
-	_, nodeMissingErr := l.Launch(context.Background(), pluginhost.VerifiedImage{
+	_, nodeRetiredErr := l.Launch(context.Background(), pluginhost.VerifiedImage{
 		PluginID:   "com.plumeai.node",
-		Runtime:    pluginapi.RuntimeNode,
+		Runtime:    pluginapi.RuntimeKind("node"),
 		StagedPath: stagedFile,
-	}, pluginhost.LaunchPolicy{TempDir: tempDir, Runtime: pluginapi.RuntimeNode})
-	assertPluginCode(t, nodeMissingErr, pluginapi.CodeProcessExited)
+	}, pluginhost.LaunchPolicy{TempDir: tempDir, Runtime: pluginapi.RuntimeKind("node")})
+	assertPluginCode(t, nodeRetiredErr, pluginapi.CodeInvalidManifest)
 
 	_, badRuntimeErr := l.Launch(context.Background(), pluginhost.VerifiedImage{
 		PluginID:   "com.plumeai.unknown",
@@ -455,41 +455,6 @@ func TestLauncherExecutesStagedNativeAndNodeWithSanitizedEnv(t *testing.T) {
 		kv[pluginapi.EnvPluginLocale] != pluginapi.LocaleEn {
 		t.Fatalf("子进程 Plume 上下文变量不符：id=%q data=%q tmp=%q locale=%q",
 			kv[envPlumePluginID], kv[envPlumePluginDataDir], kv[envPlumeTempDir], kv[pluginapi.EnvPluginLocale])
-	}
-
-	stagedScript := filepath.Join(t.TempDir(), "index.mjs")
-	if err := os.WriteFile(stagedScript, []byte("export default 1;\n"), 0o400); err != nil {
-		t.Fatal(err)
-	}
-	wantScriptReal, _ := filepath.EvalSymlinks(stagedScript)
-	nodeChild, err := l.Launch(context.Background(), pluginhost.VerifiedImage{
-		PluginID:   "com.plumeai.node",
-		Generation: "g-node",
-		Runtime:    pluginapi.RuntimeNode,
-		StagedPath: stagedScript,
-	}, pluginhost.LaunchPolicy{
-		PluginID:       "com.plumeai.node",
-		Generation:     "g-node",
-		Runtime:        pluginapi.RuntimeNode,
-		TempDir:        t.TempDir(),
-		NodeBinaryPath: stagedBin,
-		Locale:         "zh-Hans",
-	})
-	if err != nil {
-		t.Fatalf("Launcher 启动 node 模式失败：%v", err)
-	}
-	nodeOut, _ := io.ReadAll(nodeChild.Stdout())
-	if err := nodeChild.Wait(); err != nil {
-		t.Fatalf("node 模式探针退出失败：%v", err)
-	}
-	var nodeRep struct {
-		Args []string `json:"args"`
-	}
-	if err := json.Unmarshal(bytes.TrimSpace(nodeOut), &nodeRep); err != nil {
-		t.Fatalf("解析 node 探针输出失败：%v raw=%q", err, string(nodeOut))
-	}
-	if len(nodeRep.Args) != 2 || nodeRep.Args[1] != wantScriptReal {
-		t.Fatalf("RuntimeNode 应以 [nodeBinary, stagedScript] 启动，got args=%v want arg1=%q", nodeRep.Args, wantScriptReal)
 	}
 }
 

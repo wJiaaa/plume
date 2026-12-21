@@ -142,21 +142,21 @@ func (st *browserSettingsState) setDefaultOpenLinks(on bool) {
 }
 
 func (st *browserSettingsState) setSearchEngine(id string) {
-	st.setEngineMenuOpen(false)
+	st.engineMenuOpenSig.Set(false)
 	next := st.settings
 	next.SearchEngine = id
 	st.updateSettings(next, "", nil)
 }
 
 func (st *browserSettingsState) setDefaultZoom(zoom float64) {
-	st.setZoomMenuOpen(false)
+	st.zoomMenuOpenSig.Set(false)
 	next := st.settings
 	next.DefaultZoom = zoom
 	st.updateSettings(next, "", nil)
 }
 
 func (st *browserSettingsState) setChromeProfile(dir string) {
-	st.setProfileMenuOpen(false)
+	st.profileMenuOpenSig.Set(false)
 	next := st.settings
 	next.ChromeProfile = strings.TrimSpace(dir)
 	st.updateSettings(next, "", nil)

@@ -355,3 +355,24 @@ func TestMascotVariantMappingLegacyCompatAndPickerInteraction(t *testing.T) {
 	}
 	assertCleanReactive(t, tt)
 }
+
+func TestDesaturateHex(t *testing.T) {
+	cases := []struct {
+		hex  string
+		sat  float64
+		want string
+	}{
+		{"#ff0000", 0.25, "#682929"},
+		{"  #339CFF  ", 1, "#339cff"},
+		{"339cff", 0, "#8d8d8d"},
+		{"#abc", 0.25, "#abc"},
+		{"", 0.25, ""},
+		{"#zzzzzz", 0.25, "#zzzzzz"},
+		{"#12345678", 0.25, "#12345678"},
+	}
+	for _, tc := range cases {
+		if got := desaturateHex(tc.hex, tc.sat); got != tc.want {
+			t.Fatalf("desaturateHex(%q, %v) = %q, want %q", tc.hex, tc.sat, got, tc.want)
+		}
+	}
+}

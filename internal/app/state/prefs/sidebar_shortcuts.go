@@ -11,8 +11,6 @@ const (
 	SidebarTopNavHome = "home"
 	// SidebarShortcutExtensions 是侧栏「插件市场 / 扩展」快捷入口的固定标识。
 	SidebarShortcutExtensions = "extensions"
-	// SidebarShortcutScheduled 是内置定时任务独立页的规范快捷标识。
-	SidebarShortcutScheduled = "ext:plume.scheduled:scheduled"
 	// SidebarShortcutGallery 是内置画廊独立页的规范快捷标识。
 	SidebarShortcutGallery = "ext:plume.image:gallery"
 	// SidebarShortcutSSH 是内置 SSH 主机独立页的规范快捷标识。
@@ -35,7 +33,7 @@ const (
 func DefaultSidebarTopNav() []string {
 	return []string{
 		SidebarTopNavHome,
-		SidebarShortcutScheduled,
+		SidebarShortcutPullRequests,
 		SidebarShortcutSSH,
 	}
 }
@@ -48,12 +46,10 @@ func DefaultSidebarShortcuts() []string {
 	}
 }
 
-// canonicalizeSidebarNavID 在加载归一化边界将历史持久化到 preferences.json 的 4 个裸 ID 一次性映射为规范 ext:<pluginID>:<slotID>。
+// canonicalizeSidebarNavID 在加载归一化边界将历史持久化到 preferences.json 的内置裸 ID 一次性映射为规范 ext:<pluginID>:<slotID>。
 func canonicalizeSidebarNavID(raw string) string {
 	id := strings.TrimSpace(raw)
 	switch id {
-	case "scheduled":
-		return SidebarShortcutScheduled
 	case "gallery":
 		return SidebarShortcutGallery
 	case "ssh":

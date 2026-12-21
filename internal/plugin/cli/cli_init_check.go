@@ -1,4 +1,4 @@
-// cli_init_check.go 实现 plume-plugin 的 init（双轨脚手架）、check（严格 v2 静态与哈希校验）与 test 子命令。
+// cli_init_check.go 实现 plume-plugin 的 init（Go 原生脚手架）、check（严格 v2 静态与哈希校验）与 test 子命令。
 package plugincli
 
 import (
@@ -29,7 +29,6 @@ type checkSummary struct {
 func cmdInit(args []string, stdout io.Writer) error {
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	runtimeFlag := fs.String("runtime", "node", "plugin runtime track: node (default) or go")
 	idFlag := fs.String("id", "", "plugin id (e.g. com.example.hello)")
 	nameFlag := fs.String("name", "", "display name")
 	sdkDirFlag := fs.String("sdk-replace", "", "optional local path to plume/pkg for offline Go development")
@@ -58,23 +57,11 @@ func cmdInit(args []string, stdout io.Writer) error {
 		displayName = filepath.Base(absDir)
 	}
 
-	track := strings.ToLower(strings.TrimSpace(*runtimeFlag))
-	switch track {
-	case "", "node":
-		if err := initNodeProject(absDir, pluginID, displayName, baseSlug); err != nil {
-			return err
-		}
-		fmt.Fprintf(stdout, "已初始化 Node+HTML v2 插件项目 %s（ID: %s）\n", absDir, pluginID)
-		return nil
-	case "go", string(pluginapi.RuntimeNativeBin):
-		if err := initGoProject(absDir, pluginID, displayName, baseSlug, *sdkDirFlag); err != nil {
-			return err
-		}
-		fmt.Fprintf(stdout, "已初始化 Go 原生 v2 插件项目 %s（ID: %s）\n", absDir, pluginID)
-		return nil
-	default:
-		return fmt.Errorf("不支持的 --runtime=%q（仅支持 node 或 go）", *runtimeFlag)
+	if err := initGoProject(absDir, pluginID, displayName, baseSlug, *sdkDirFlag); err != nil {
+		return err
 	}
+	fmt.Fprintf(stdout, "已初始化 Go 原生 v2 插件项目 %s（ID: %s）\n", absDir, pluginID)
+	return nil
 }
 
 func cmdCheck(args []string, stdout io.Writer) error {
@@ -122,16 +109,7 @@ func checkPluginDir(absDir string, requireSig bool) (checkSummary, error) {
 	}
 
 	var primaryArtSHA string
-	if m.Runtime == pluginapi.RuntimeNode {
-		if err := verifyNodeDistClean(absDir); err != nil {
-			return checkSummary{}, err
-		}
-		_, sha, err := trust.VerifyArtifactFile(absDir, m)
-		if err != nil {
-			return checkSummary{}, fmt.Errorf("Node 产物 SHA-256 校验失败：%w", err)
-		}
-		primaryArtSHA = sha
-	} else if _, hasCurrent := m.Artifacts[trust.CurrentPlatform()]; hasCurrent {
+	if _, hasCurrent := m.Artifacts[trust.CurrentPlatform()]; hasCurrent {
 		_, sha, err := trust.VerifyArtifactFile(absDir, m)
 		if err != nil {
 			return checkSummary{}, fmt.Errorf("当前平台产物 SHA-256 校验失败：%w", err)
@@ -174,9 +152,6 @@ func verifyAllDeclaredArtifacts(absDir string, m pluginapi.Manifest) (int, strin
 		return 0, "", errors.New("manifest.json 未声明任何有效运行产物")
 	}
 	maxBytes := trust.MaxBinaryBytes
-	if m.Runtime == pluginapi.RuntimeNode {
-		maxBytes = int64(pluginapi.MaxNodeBundleBytes)
-	}
 	targets := make([]string, 0, len(m.Artifacts))
 	for target := range m.Artifacts {
 		targets = append(targets, target)
@@ -277,82 +252,14 @@ func cmdTest(args []string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	switch m.Runtime {
-	case pluginapi.RuntimeNativeBin:
-		goArgs := append([]string{"test", "./..."}, extra...)
-		cmd := exec.Command("go", goArgs...)
-		cmd.Dir = absDir
-		cmd.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
-		cmd.Stdout = stdout
-		cmd.Stderr = stderr
-		return cmd.Run()
-	case pluginapi.RuntimeNode:
-		return runNodePluginTests(absDir, extra, stdout, stderr)
-	default:
+	if m.Runtime != pluginapi.RuntimeNativeBin {
 		return fmt.Errorf("不支持的插件运行轨道 %q", m.Runtime)
 	}
-}
-
-func runNodePluginTests(absDir string, extra []string, stdout, stderr io.Writer) error {
-	if _, err := exec.LookPath("node"); err != nil {
-		return errors.New("未找到 node 可执行文件，请安装 Node.js >= 22 后重试")
-	}
-	for _, pattern := range []string{"*.test.mjs", "*.test.js"} {
-		matches, err := filepath.Glob(filepath.Join(absDir, "test", pattern))
-		if err != nil {
-			return err
-		}
-		if len(matches) > 0 {
-			sort.Strings(matches)
-			nodeArgs := []string{"--test"}
-			for _, full := range matches {
-				if rel, rerr := filepath.Rel(absDir, full); rerr == nil {
-					nodeArgs = append(nodeArgs, filepath.ToSlash(rel))
-				} else {
-					nodeArgs = append(nodeArgs, full)
-				}
-			}
-			nodeArgs = append(nodeArgs, extra...)
-			cmd := exec.Command("node", nodeArgs...)
-			cmd.Dir = absDir
-			cmd.Stdout = stdout
-			cmd.Stderr = stderr
-			return cmd.Run()
-		}
-	}
-	if hasPackageTestScript(absDir) {
-		if _, err := exec.LookPath("npm"); err == nil {
-			npmArgs := []string{"test"}
-			if len(extra) > 0 {
-				npmArgs = append(npmArgs, "--")
-				npmArgs = append(npmArgs, extra...)
-			}
-			cmd := exec.Command("npm", npmArgs...)
-			cmd.Dir = absDir
-			cmd.Stdout = stdout
-			cmd.Stderr = stderr
-			return cmd.Run()
-		}
-	}
-	nodeArgs := append([]string{"--test"}, extra...)
-	cmd := exec.Command("node", nodeArgs...)
+	goArgs := append([]string{"test", "./..."}, extra...)
+	cmd := exec.Command("go", goArgs...)
 	cmd.Dir = absDir
+	cmd.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0")
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
 	return cmd.Run()
-}
-
-func hasPackageTestScript(absDir string) bool {
-	raw, err := os.ReadFile(filepath.Join(absDir, "package.json"))
-	if err != nil {
-		return false
-	}
-	var pkg struct {
-		Scripts map[string]string `json:"scripts"`
-	}
-	if err := json.Unmarshal(raw, &pkg); err != nil {
-		return false
-	}
-	script := strings.TrimSpace(pkg.Scripts["test"])
-	return script != "" && !strings.Contains(script, "no test specified")
 }

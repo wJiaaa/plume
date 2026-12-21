@@ -110,6 +110,9 @@ func (a *ExternalUIAdapter) BuildPluginSettingsBody(pluginID string) {
 			if a.mountNativeView(e, nvCtx) {
 				continue
 			}
+			if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotSettings, sessionID, nil, nil) {
+				continue
+			}
 			if strings.TrimSpace(e.Origin) == "builtin" {
 				continue
 			}
@@ -196,6 +199,9 @@ func (a *ExternalUIAdapter) BuildRequestCard(req stateplugins.RequestCardReq) bo
 	if a.mountNativeView(e, nvCtx) {
 		return true
 	}
+	if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotRequestCard, req.SessionID, ctxRaw, req.BuildFallback) {
+		return true
+	}
 	if strings.TrimSpace(e.Origin) == "builtin" {
 		if req.BuildFallback != nil {
 			req.BuildFallback()
@@ -231,6 +237,9 @@ func (a *ExternalUIAdapter) BuildCodeBlock(req stateplugins.CodeBlockReq) bool {
 	ctxRaw, _ := json.Marshal(map[string]any{
 		"sessionId": req.SessionID, "blockId": req.BlockID, "language": req.Language, "code": req.Code,
 	})
+	if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotCodeBlock, req.SessionID, ctxRaw, req.BuildFallback) {
+		return true
+	}
 	return a.mountExtraHTML(e, sid, uischema.SlotCodeBlock, req.SessionID, "", req.Popout, req.WindowID, req.NewWebView,
 		ctxRaw, req.Width, req.Height, defaultCardHeight, req.BuildFallback)
 }
@@ -269,6 +278,9 @@ func (a *ExternalUIAdapter) BuildDocumentViewer(req stateplugins.DocumentViewerR
 		"sessionId": req.SessionID, "viewerId": req.ViewerID,
 		"filePath": cleanPath, "fileName": filepath.Base(cleanPath), "fileUrl": fileURL,
 	})
+	if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotDocumentViewer, req.SessionID, ctxRaw, req.BuildFallback) {
+		return true
+	}
 	return a.mountExtraHTML(e, sid, uischema.SlotDocumentViewer, req.SessionID, cleanPath, req.Popout, req.WindowID, req.NewWebView,
 		ctxRaw, req.Width, req.Height, 0, req.BuildFallback)
 }
@@ -336,6 +348,9 @@ func (a *ExternalUIAdapter) BuildConversationCard(req stateplugins.ConversationC
 	if a.mountNativeView(e, nvCtx) {
 		return true
 	}
+	if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotConversationCard, req.SessionID, ctxRaw, req.BuildFallback) {
+		return true
+	}
 	if strings.TrimSpace(e.Origin) == "builtin" {
 		if req.BuildFallback != nil {
 			req.BuildFallback()
@@ -375,7 +390,7 @@ func (a *ExternalUIAdapter) BuildComposerChips(sessionID, paneID, windowID strin
 	a.buildDeclarativeSlotExcludingNative(pluginapi.UISlotComposerChip, uischema.SlotComposerChip, sessionID, nil)
 }
 
-// BuildComposerAbove 渲染 composer_above 槽位：先挂载已登记内置原生视图，再渲染保留声明式状态条（如定时任务提醒）。
+// BuildComposerAbove 渲染 composer_above 槽位：先挂载已登记内置原生视图，再渲染保留声明式状态条（如扩展告警横幅）。
 func (a *ExternalUIAdapter) BuildComposerAbove(_ locales.Messages, req stateplugins.ComposerAboveReq) {
 	winID := a.resolveWindowID(req.WindowID, false)
 	paneSeg := sanitizeSurfaceSegment(firstNonEmptyStr(req.PaneID, "main"))
@@ -400,7 +415,7 @@ func (a *ExternalUIAdapter) BuildComposerAbove(_ locales.Messages, req stateplug
 	}
 	var extraFilter func(pluginsurface.Surface) bool
 	if req.IsChild {
-		// 因为子会话窗格已由专属子会话条承载状态，所以跳过全局 composer_above 提醒（如定时任务告警），仅保留绑定到本子会话的声明式文档。
+		// 因为子会话窗格已由专属子会话条承载状态，所以跳过全局 composer_above 提醒横幅，仅保留绑定到本子会话的声明式文档。
 		extraFilter = func(surf pluginsurface.Surface) bool {
 			return strings.TrimSpace(surf.SessionID) != ""
 		}

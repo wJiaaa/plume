@@ -7,15 +7,14 @@ import (
 )
 
 func TestSidebarShortcutsDefaultToggleEmptyAndPersist(t *testing.T) {
-	if SidebarShortcutScheduled != "ext:plume.scheduled:scheduled" ||
-		SidebarShortcutGallery != "ext:plume.image:gallery" ||
+	if SidebarShortcutGallery != "ext:plume.image:gallery" ||
 		SidebarShortcutSSH != "ext:plume.ssh:ssh" ||
 		SidebarShortcutPullRequests != "ext:plume.pull-requests:pull-requests" {
-		t.Fatalf("内置侧栏独立页常量必须使用规范 ext:<pluginID>:<slotID> 格式：scheduled=%q gallery=%q ssh=%q pr=%q",
-			SidebarShortcutScheduled, SidebarShortcutGallery, SidebarShortcutSSH, SidebarShortcutPullRequests)
+		t.Fatalf("内置侧栏独立页常量必须使用规范 ext:<pluginID>:<slotID> 格式：gallery=%q ssh=%q pr=%q",
+			SidebarShortcutGallery, SidebarShortcutSSH, SidebarShortcutPullRequests)
 	}
 	var p Preferences
-	wantTopDefault := []string{SidebarTopNavHome, SidebarShortcutScheduled, SidebarShortcutSSH}
+	wantTopDefault := []string{SidebarTopNavHome, SidebarShortcutPullRequests, SidebarShortcutSSH}
 	wantListDefault := []string{SidebarShortcutExtensions, SidebarShortcutGallery}
 	if got := p.ResolvedSidebarTopNav(); !slices.Equal(got, wantTopDefault) {
 		t.Fatalf("未自定义时应返回默认顶部导航集 %v，实际=%v", wantTopDefault, got)
@@ -54,17 +53,17 @@ func TestSidebarShortcutsDefaultToggleEmptyAndPersist(t *testing.T) {
 	}
 
 	// 全局互斥：将默认位于顶部导航的 ssh 加入快捷列表时，应自动从顶部导航迁出。
-	if !loaded.ToggleSidebarShortcut(SidebarShortcutPullRequests) || !loaded.ToggleSidebarShortcut(SidebarShortcutSSH) {
-		t.Fatal("添加 pull-requests 与 ssh 应返回 true")
+	if !loaded.ToggleSidebarShortcut(SidebarShortcutGallery) || !loaded.ToggleSidebarShortcut(SidebarShortcutSSH) {
+		t.Fatal("添加 gallery 与 ssh 应返回 true")
 	}
 	if loaded.IsSidebarTopNavPinned(SidebarShortcutSSH) {
 		t.Fatal("ssh 加入快捷列表后必须自动从顶部导航迁出以保持全局互斥")
 	}
 	loaded.ToggleSidebarShortcut("hidden-plugin")
-	if !loaded.MoveSidebarShortcut([]string{SidebarShortcutPullRequests, SidebarShortcutSSH}, 1, 0) {
+	if !loaded.MoveSidebarShortcut([]string{SidebarShortcutGallery, SidebarShortcutSSH}, 1, 0) {
 		t.Fatal("MoveSidebarShortcut 应成功交换顺序")
 	}
-	wantMoved := []string{SidebarShortcutSSH, SidebarShortcutPullRequests, "hidden-plugin"}
+	wantMoved := []string{SidebarShortcutSSH, SidebarShortcutGallery, "hidden-plugin"}
 	if got := loaded.ResolvedSidebarShortcuts(); !slices.Equal(got, wantMoved) {
 		t.Fatalf("拖拽排序应保留暂不可见的已固定项：want=%v got=%v", wantMoved, got)
 	}
@@ -82,13 +81,13 @@ func TestSidebarShortcutsDefaultToggleEmptyAndPersist(t *testing.T) {
 	if loaded.IsSidebarShortcutPinned(SidebarShortcutSSH) {
 		t.Fatal("ssh 迁回顶部导航后应从快捷列表自动移除")
 	}
-	if loaded.MoveSidebarTopNav([]string{SidebarTopNavHome, SidebarShortcutScheduled, SidebarShortcutSSH}, 0, 2) {
+	if loaded.MoveSidebarTopNav([]string{SidebarTopNavHome, SidebarShortcutPullRequests, SidebarShortcutSSH}, 0, 2) {
 		t.Fatal("内置 home 不可被拖拽离首位")
 	}
-	if !loaded.MoveSidebarTopNav([]string{SidebarTopNavHome, SidebarShortcutScheduled, SidebarShortcutSSH}, 2, 1) {
+	if !loaded.MoveSidebarTopNav([]string{SidebarTopNavHome, SidebarShortcutPullRequests, SidebarShortcutSSH}, 2, 1) {
 		t.Fatal("顶部导航非 home 项应支持拖拽重排")
 	}
-	if got := loaded.ResolvedSidebarTopNav(); !slices.Equal(got, []string{SidebarTopNavHome, SidebarShortcutSSH, SidebarShortcutScheduled}) {
+	if got := loaded.ResolvedSidebarTopNav(); !slices.Equal(got, []string{SidebarTopNavHome, SidebarShortcutSSH, SidebarShortcutPullRequests}) {
 		t.Fatalf("顶部导航重排结果不符：got=%v", got)
 	}
 
@@ -100,8 +99,8 @@ func TestSidebarShortcutsDefaultToggleEmptyAndPersist(t *testing.T) {
 }
 
 func TestSidebarTopNavLegacyMigrationAvoidsDuplicates(t *testing.T) {
-	// 模拟老版本仅配置过 sidebarShortcuts（包含 scheduled、ssh），升级后 sidebarTopNav 为 nil 时不得出现重复项。
-	legacy := []string{SidebarShortcutExtensions, SidebarShortcutScheduled, SidebarShortcutSSH}
+	// 模拟老版本仅配置过 sidebarShortcuts（包含 pull-requests、ssh），升级后 sidebarTopNav 为 nil 时不得出现重复项。
+	legacy := []string{SidebarShortcutExtensions, SidebarShortcutPullRequests, SidebarShortcutSSH}
 	p := Preferences{SidebarShortcuts: &legacy}
 	if got := p.ResolvedSidebarTopNav(); !slices.Equal(got, []string{SidebarTopNavHome}) {
 		t.Fatalf("旧配置迁移时默认顶部导航应剔除快捷列表已有项，避免重复：got=%v", got)
@@ -114,7 +113,7 @@ func TestSidebarTopNavLegacyMigrationAvoidsDuplicates(t *testing.T) {
 func TestSidebarNavLegacyBareIDsDeserializeAndNormalize(t *testing.T) {
 	// 1. 反序列化包含旧版裸 ID 与规范 ID 混排的 preferences.json，验证一次性映射、原序保留、去重与双栏互斥。
 	rawJSON := `{
-		"sidebarTopNav": ["home", "pull-requests", "scheduled", "ext:plume.scheduled:scheduled", "ssh", "  "],
+		"sidebarTopNav": ["home", "pull-requests", "ext:plume.pull-requests:pull-requests", "ssh", "  "],
 		"sidebarShortcuts": ["extensions", "gallery", "ext:plume.image:gallery", "ssh", "pull-requests", "ext:com.acme.demo:board"]
 	}`
 	var p Preferences
@@ -124,7 +123,6 @@ func TestSidebarNavLegacyBareIDsDeserializeAndNormalize(t *testing.T) {
 	wantTop := []string{
 		SidebarTopNavHome,
 		SidebarShortcutPullRequests,
-		SidebarShortcutScheduled,
 		SidebarShortcutSSH,
 	}
 	if got := p.ResolvedSidebarTopNav(); !slices.Equal(got, wantTop) {
@@ -144,20 +142,20 @@ func TestSidebarNavLegacyBareIDsDeserializeAndNormalize(t *testing.T) {
 
 	// 2. 历史仅配置过裸 ID sidebarShortcuts（sidebarTopNav 为 nil）时，默认顶部导航须正确识别并剔除重复项。
 	var onlyShortcuts Preferences
-	if err := json.Unmarshal([]byte(`{"sidebarShortcuts":["extensions","scheduled","ssh"]}`), &onlyShortcuts); err != nil {
+	if err := json.Unmarshal([]byte(`{"sidebarShortcuts":["extensions","pull-requests","ssh"]}`), &onlyShortcuts); err != nil {
 		t.Fatalf("反序列化仅含旧快捷列表的偏好失败: %v", err)
 	}
 	if got := onlyShortcuts.ResolvedSidebarTopNav(); !slices.Equal(got, []string{SidebarTopNavHome}) {
 		t.Fatalf("旧裸 ID 快捷列表迁移时默认顶部导航应剔除重复项：got=%v", got)
 	}
-	wantOnlyList := []string{SidebarShortcutExtensions, SidebarShortcutScheduled, SidebarShortcutSSH}
+	wantOnlyList := []string{SidebarShortcutExtensions, SidebarShortcutPullRequests, SidebarShortcutSSH}
 	if got := onlyShortcuts.ResolvedSidebarShortcuts(); !slices.Equal(got, wantOnlyList) {
 		t.Fatalf("旧裸 ID 快捷列表应按原序映射为规范常量：want=%v got=%v", wantOnlyList, got)
 	}
 
 	// 3. 旧版出厂默认裸 ID 集合反序列化后不应误判为自定义偏离。
 	var legacyDefault Preferences
-	if err := json.Unmarshal([]byte(`{"sidebarTopNav":["home","scheduled","ssh"],"sidebarShortcuts":["extensions","gallery"]}`), &legacyDefault); err != nil {
+	if err := json.Unmarshal([]byte(`{"sidebarTopNav":["home","pull-requests","ssh"],"sidebarShortcuts":["extensions","gallery"]}`), &legacyDefault); err != nil {
 		t.Fatalf("反序列化旧版默认偏好失败: %v", err)
 	}
 	if legacyDefault.HasCustomSidebarTopNav() || legacyDefault.HasCustomSidebarShortcuts() || legacyDefault.HasCustomSidebarNav() {
@@ -168,10 +166,10 @@ func TestSidebarNavLegacyBareIDsDeserializeAndNormalize(t *testing.T) {
 func TestPlaceSidebarNavAtReorderCrossZoneAndHiddenPreservation(t *testing.T) {
 	var p Preferences
 	// 1. 顶部导航内同区重排 + 保护 home 置首（即使传入 insertIdx=0）。
-	if !p.PlaceSidebarTopNavAt([]string{SidebarTopNavHome, SidebarShortcutScheduled, SidebarShortcutSSH}, SidebarShortcutSSH, 0) {
+	if !p.PlaceSidebarTopNavAt([]string{SidebarTopNavHome, SidebarShortcutPullRequests, SidebarShortcutSSH}, SidebarShortcutSSH, 0) {
 		t.Fatal("PlaceSidebarTopNavAt 应允许将 ssh 移至 home 之后首位")
 	}
-	wantTop := []string{SidebarTopNavHome, SidebarShortcutSSH, SidebarShortcutScheduled}
+	wantTop := []string{SidebarTopNavHome, SidebarShortcutSSH, SidebarShortcutPullRequests}
 	if got := p.ResolvedSidebarTopNav(); !slices.Equal(got, wantTop) {
 		t.Fatalf("home 必须始终置首：want=%v got=%v", wantTop, got)
 	}

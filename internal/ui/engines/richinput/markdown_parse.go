@@ -166,23 +166,19 @@ func isFenceClose(line string, fenceChar byte, minLen int) bool {
 func appendFencedCodeParagraphs(paras []richtext.Paragraph, body []string, qDepth int, lang string) []richtext.Paragraph {
 	base := makeQuoteStyle(qDepth)
 	base.CodeBlock = true
-	firstStyle := base
-	firstStyle.ID = CodeBlockLangID(lang)
+	// MyGo richtext 布局与序列化以相邻段落 CodeInfo 一致判定同一代码块，因此逐行写入一致的 CodeInfo。
+	base.CodeInfo = strings.TrimSpace(lang)
 	if len(body) == 0 {
-		return append(paras, richtext.Paragraph{Style: firstStyle})
+		return append(paras, richtext.Paragraph{Style: base})
 	}
-	for idx, raw := range body {
+	for _, raw := range body {
 		line := raw
 		if qDepth > 0 {
 			if stripped, ok := stripExactQuotes(raw, qDepth); ok {
 				line = stripped
 			}
 		}
-		st := base
-		if idx == 0 {
-			st = firstStyle
-		}
-		p := richtext.Paragraph{Style: st}
+		p := richtext.Paragraph{Style: base}
 		if line != "" {
 			p.Runs = []richtext.Run{{Text: line}}
 		}

@@ -9,6 +9,7 @@ import (
 
 	stateext "plume/internal/app/state/extensions"
 	coremarket "plume/internal/core/commands/market"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
@@ -27,6 +28,7 @@ type filterBarKey struct {
 func computeFilterBarKey(st *stateext.HubState, sig *HubSignals, tab stateext.HubTab) filterBarKey {
 	normTab := stateext.NormalizeHubTab(tab)
 	vw := sig.ViewWidth.Get()
+	srcID := sig.SelectedSourceID.Get()
 	_ = sig.Rev.Get()
 	kind := coremarket.KindPlugin
 	switch normTab {
@@ -35,7 +37,7 @@ func computeFilterBarKey(st *stateext.HubState, sig *HubSignals, tab stateext.Hu
 	case stateext.TabConnectors:
 		kind = coremarket.KindConnector
 	}
-	shelves := coremarket.Shelves(coremarket.EntriesByKind(st.Market.Catalog.Entries, kind))
+	shelves := coremarket.Shelves(coremarket.EntriesByKindAndSource(st.Market.Catalog.Entries, kind, srcID))
 	names := make([]string, 0, len(shelves))
 	for _, sh := range shelves {
 		names = append(names, sh.Category)
@@ -82,6 +84,83 @@ func BuildFilterBar(
 	}
 	sig, _ := AcquireHubSignals(st)
 	buildFilterBarWithSignals(st, sig, tab, shelves, installedLabel, allLabel, moreLabel, otherLabel, maxInline, true, nil)
+}
+
+// BuildSourceFilterStrip 在用户配置了多个市场源时渲染紧凑的来源切换条（「全部源」+ 各已启用源），
+// 默认仅含内置官方源时不占位渲染（零视觉噪音）。
+func BuildSourceFilterStrip(st *stateext.HubState, interactive bool) {
+	if st == nil {
+		return
+	}
+	sig, _ := AcquireHubSignals(st)
+	ui.DynamicOn(func() string {
+		_ = sig.Rev.Get()
+		if len(st.Market.Catalog.Sources) <= 1 {
+			return ""
+		}
+		var b strings.Builder
+		for i, src := range st.Market.Catalog.Sources {
+			if !src.Enabled {
+				continue
+			}
+			if i > 0 {
+				b.WriteByte('|')
+			}
+			b.WriteString(src.ID)
+			b.WriteByte(':')
+			b.WriteString(src.Name)
+		}
+		return b.String()
+	}, func(key string) {
+		if key == "" {
+			return
+		}
+		var enabled []coremarket.SourceStatus
+		for _, src := range st.Market.Catalog.Sources {
+			if src.Enabled {
+				enabled = append(enabled, src)
+			}
+		}
+		if len(enabled) <= 1 {
+			return
+		}
+		items := make([]form.TabItem, 0, len(enabled)+1)
+		items = append(items, form.TabItem{
+			ID:    "",
+			Key:   "market-src-filter-all",
+			Label: locales.ExtMarketSourcesAll,
+			Icon:  icons.Globe,
+		})
+		for _, src := range enabled {
+			sid, sname := src.ID, src.Name
+			items = append(items, form.TabItem{
+				ID:    sid,
+				Key:   "market-src-filter-" + sid,
+				Label: func() string { return sname },
+			})
+		}
+		ui.Box().Key("market-src-filter-wrap").Style(style.Width(style.Fill), style.Padding(theme.Space8, 0, 0, 0)).Children(func() {
+			form.TabStrip(form.TabStripSpec{
+				Key:        "market-src-filter-strip",
+				Variant:    form.TabVariantGhostPill,
+				Items:      items,
+				Height:     theme.HeightSM,
+				FontSize:   marketFontCaption,
+				FontWeight: theme.WeightMedium,
+				Gap:        theme.Space4,
+				ItemPadX:   9,
+				ReadOnly:   !interactive,
+				ActiveID:   sig.SelectedSourceID.Get,
+				OnSelect: func(id string) {
+					if !interactive {
+						return
+					}
+					st.Market.SetSelectedSource(id)
+					sig.SyncFromState()
+				},
+			})
+		})
+	})
 }
 
 func buildFilterBarWithSignals(
@@ -208,7 +287,12 @@ func buildOverflowShelvesButton(
 		_, ok := activeCat()
 		return ok
 	}
-	menuOpenFn := func() bool { return sig.OpenMenu.Get() == "more-shelves" }
+	var openSig *ui.Signal[bool]
+	menuOpenFn := func() bool { return false }
+	if interactive {
+		openSig = bindHubMenuOpen(st, sig, "more-shelves")
+		menuOpenFn = openSig.Get
+	}
 	hoveredSig := ui.NewSignal(false)
 	moreHovFn := func() bool { return interactive && (hoveredSig.Get() || menuOpenFn()) }
 
@@ -279,45 +363,56 @@ func buildOverflowShelvesButton(
 	}
 	if interactive {
 		moreSpec.Ref = &st.Market.MoreShelvesAnchor
+		moreSpec.Expanded = menuOpenFn
 		moreSpec.OnHover = hoveredSig.Set
-		moreSpec.OnClick = func() {
-			st.Market.ToggleMenu("more-shelves")
-			sig.SyncFromState()
-		}
 	}
 	btnEl := primitive.ClickableBox(moreSpec)
 
 	if !interactive {
 		return btnEl
 	}
-	overlay.PopoverHost(menuOpenFn, overlay.PopoverHostOptions{}, func() {
-		cur := filterSig.Peek()
-		overlay.Popover(overlay.PopoverSpec{
-			Key: "market-more-shelves-pop", Anchor: st.Market.MoreShelvesAnchor,
-			Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
-			Width: overlay.PopoverWidthCompact, MaxHeight: overlay.PopoverMaxHeight,
-			HandleEscape: true,
-			OnClose:      WithSync(st.Market.CloseMenu, sig.SyncFromState),
-			Body: func(_ ui.Element) {
-				ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
-					for _, cat := range overflow {
-						shelf := cat
-						overlay.MenuItem(overlay.MenuItemSpec{
-							Key:              "market-more-" + shelf,
-							Title:            nameOf(shelf),
-							Icon:             shelfIconFor(shelf),
-							Selected:         func() bool { return cur == shelf },
-							ReserveCheckSlot: true,
-							OnClick: func() {
-								st.Market.ToggleFilter(tab, shelf)
-								sig.SyncFromState()
-							},
-						})
-					}
-				})
-			},
+	scopedPal, hasScoped := theme.Scoped()
+	m := btnEl.MenuBase(openSig)
+	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
+	btnEl.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
+
+	renderPopup := func(panel ui.Element) {
+		panel.Label(moreLabel)
+		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
+			Key:       "market-more-shelves-pop",
+			Anchor:    btnEl,
+			Align:     overlay.AlignStart,
+			Width:     overlay.PopoverWidthCompact,
+			MaxHeight: overlay.PopoverMaxHeight,
+		}, func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
+				for _, cat := range overflow {
+					shelf := cat
+					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+						Key:              "market-more-" + shelf,
+						Title:            nameOf(shelf),
+						Icon:             shelfIconFor(shelf),
+						Selected:         func() bool { return filterSig.Get() == shelf },
+						ReserveCheckSlot: true,
+						OnClick: func() {
+							st.Market.ToggleFilter(tab, shelf)
+							st.Market.CloseMenu()
+							sig.SyncFromState()
+						},
+					})
+				}
+			})
 		})
-	})
+	}
+
+	m.Popup(func(panel ui.Element) {
+		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
+		if hasScoped {
+			theme.With(scopedPal, func() { renderPopup(panel) })
+			return
+		}
+		renderPopup(panel)
+	}, overlay.MenuPopupPlacement(overlay.AlignStart, false))
 	return btnEl
 }
 

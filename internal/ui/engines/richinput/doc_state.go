@@ -210,8 +210,8 @@ func (s *State) ReplaceMarkdownWithChips(md string, value *string, chips []Inlin
 	end := parsed.Len()
 	doc.Edit(func(e *richtext.Edit) {
 		e.Replace(0, e.Text().Len(), parsed)
-		// richtext.Text.Replace 不继承替换文本的 ParagraphStyle.ID，且空替换会保留旧段样式；
-		// 在同一步撤销内逐段回写目标样式（含代码块语言 ID），保证替换与撤销均无损。
+		// richtext.Text.Replace 在空替换时会保留旧段样式；
+		// 在同一步撤销内逐段回写目标样式（含代码块语言 CodeInfo），保证替换与撤销均无损。
 		for start, para := range parsed.Paragraphs() {
 			targetStyle := para.Style
 			e.FormatParagraphs(start, start, func(ps *richtext.ParagraphStyle) {
@@ -385,7 +385,7 @@ func handleShiftEnter(doc *richtext.Document) bool {
 			e.ReplaceString(ps, pe, "", richtext.Attributes{})
 			e.FormatParagraphs(ps, ps, func(s *richtext.ParagraphStyle) {
 				s.CodeBlock = false
-				s.ID = ""
+				s.CodeInfo = ""
 			})
 			e.Select(ps, ps)
 		})
@@ -400,10 +400,11 @@ func handleShiftEnter(doc *richtext.Document) bool {
 				e.FormatParagraphs(ps, ps, func(s *richtext.ParagraphStyle) {
 					*s = richtext.ParagraphStyle{
 						CodeBlock:  true,
+						CodeInfo:   lang,
 						Indent:     s.Indent,
 						Quote:      s.Quote,
 						QuoteDepth: s.QuoteDepth,
-						ID:         CodeBlockLangID(lang),
+						ID:         s.ID,
 					}
 				})
 				e.Select(ps, ps)

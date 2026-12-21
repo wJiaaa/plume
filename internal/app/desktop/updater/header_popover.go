@@ -210,31 +210,20 @@ func (a *view) buildHeaderPopoverTransfer(r ui.Reader[theme.Palette], statusMemo
 	}, ui.Animation{Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0}}, reducedFn)
 
 	ui.Column().Key("header-upd-pop-progress").Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
-		var track ui.Element
-		track = ui.Box().Key("header-upd-pop-track").Style(s.Width(s.Fill), s.Height(5)).Ref(&track).Draw(func(painter *ui.Painter, rect ui.Rect) {
-			cur := r.Peek()
-			ratio := progAnim.Peek()
-			barCol := cur.Accent
-			if a.app.HostRuntime.Upd.Status == state.UpdatePaused {
-				barCol = cur.Warning
-			}
-			painter.Fill(rect, cur.Ink.Alpha(theme.Lerp(0.10, 0.18, cur.DarkMix)), 2.5)
-			if ratio > 0 {
-				painter.Fill(ui.Rect{X: rect.X, Y: rect.Y, W: rect.W * min(ratio, 1), H: rect.H}, barCol, 2.5)
-			}
-		})
-		theme.RepaintOn(track, r)
-		first := true
-		ui.Watch(func() [2]float32 {
-			_ = a.app.Signals.Watch(kit.DomainOverlays)
-			return [2]float32{progAnim.Get(), float32(a.app.HostRuntime.Upd.Status)}
-		}, func(_, _ [2]float32) {
-			if first {
-				first = false
-				return
-			}
-			track.Repaint()
-		})
+		ui.ProgressBar(func() float64 {
+			return max(0, min(1, float64(progAnim.Get())))
+		}).Key("header-upd-pop-track").Style(
+			s.Width(s.Fill), s.MinWidth(0), s.Height(5), s.Radius(2.5),
+			s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+				return cur.Ink.Alpha(theme.Lerp(0.10, 0.18, cur.DarkMix))
+			})),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+				if statusMemo.Get() == state.UpdatePaused {
+					return cur.Warning
+				}
+				return cur.Accent
+			})),
+		)
 
 		ui.Row().Key("header-upd-pop-transfer-row").Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
 			ui.Text(func() string {

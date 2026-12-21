@@ -189,11 +189,7 @@ func (p *externalPlugin) runSingleflightStart(
 			return nil, serr
 		}
 
-		// 3. 按需解析托管 Node 可执行路径、准备临时/数据目录并派生外部子进程。
-		nodeBinPath, nerr := p.resolveManagedNodeBinary(callerCtx, callCtx, startCtx, img, startDone, isProbe)
-		if nerr != nil {
-			return nil, nerr
-		}
+		// 3. 准备临时/数据目录并派生外部子进程。
 		var (
 			pluginDataDir string
 			derr          *pluginapi.Error
@@ -203,7 +199,7 @@ func (p *externalPlugin) runSingleflightStart(
 			return nil, derr
 		}
 		var lerr *pluginapi.Error
-		child, lerr = p.launchExternalProcess(callerCtx, callCtx, startCtx, snap, img, childTmp, pluginDataDir, nodeBinPath, startDone, isProbe)
+		child, lerr = p.launchExternalProcess(callerCtx, callCtx, startCtx, snap, img, childTmp, pluginDataDir, startDone, isProbe)
 		if lerr != nil {
 			return nil, lerr
 		}
@@ -412,46 +408,6 @@ func (p *externalPlugin) stageAndVerifyImage(
 		return VerifiedImage{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin candidate superseded or untrusted after staging")
 	}
 	return img, nil
-}
-
-func (p *externalPlugin) resolveManagedNodeBinary(
-	callerCtx, callCtx, startCtx context.Context,
-	img VerifiedImage,
-	startDone chan struct{},
-	isProbe bool,
-) (string, *pluginapi.Error) {
-	if img.Runtime != pluginapi.RuntimeNode {
-		return "", nil
-	}
-	h := p.host
-	h.cbMu.RLock()
-	resolver := h.nodeBinaryResolver
-	h.cbMu.RUnlock()
-	if resolver == nil {
-		p.finishOwnedStart(startDone, isProbe, "")
-		return "", pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "managed node runtime resolver is not configured")
-	}
-	resolved, rerr := resolver(startCtx)
-	if rerr != nil || strings.TrimSpace(resolved) == "" {
-		p.finishOwnedStart(startDone, isProbe, "")
-		if rerr != nil {
-			if errors.Is(callerCtx.Err(), context.Canceled) {
-				return "", pluginapi.NewError(pluginapi.CodeCancelled, "node runtime resolution cancelled by caller")
-			}
-			if h.closed.Load() {
-				return "", pluginapi.NewError(pluginapi.CodeProcessExited, "host closed during node runtime resolution")
-			}
-			if errors.Is(rerr, context.DeadlineExceeded) || errors.Is(callCtx.Err(), context.DeadlineExceeded) {
-				return "", pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "node runtime resolution timed out")
-			}
-			if errors.Is(rerr, context.Canceled) {
-				return "", pluginapi.NewError(pluginapi.CodeCancelled, "node runtime resolution cancelled")
-			}
-			return "", transport.ToHostPluginErr(rerr, pluginapi.CodeIsolationUnavailable)
-		}
-		return "", pluginapi.NewError(pluginapi.CodeIsolationUnavailable, "managed node binary path is empty")
-	}
-	return resolved, nil
 }
 
 func resolveRequestedToolConcurrency(snap trust.DiscoveredPlugin) int {

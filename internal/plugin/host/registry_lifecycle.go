@@ -217,11 +217,6 @@ func (h *Host) refreshCatalogAfterStateChange() {
 	h.notifyCatalogChanged()
 }
 
-// SetNodeBinaryResolver 注入托管 Node 可执行文件解析器（透传启动 ctx 供 Node 轨插件按需下载并填充 LaunchPolicy.NodeBinaryPath）。
-func (h *Host) SetNodeBinaryResolver(fn func(context.Context) (string, error)) {
-	storeCallback(h, &h.nodeBinaryResolver, fn)
-}
-
 // SetUserEnabled 按用户意图启用或停用指定外部插件。
 // 停用时立即切换为 StateDisabledByUser、撤销在途启动、优雅回收运行进程并同步刷新目录与 Steward 状态。
 func (h *Host) SetUserEnabled(_ context.Context, pluginID string, enabled bool) error {

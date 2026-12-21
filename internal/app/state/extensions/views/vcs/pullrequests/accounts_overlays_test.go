@@ -91,6 +91,12 @@ func TestAccountsSecretDraftClearedOnCancelCloseAndUnmount(t *testing.T) {
 	if !tester.HasText(m.PrSettingsVerifying()) {
 		t.Fatal("验证飞行期按 Escape 不应关闭弹窗")
 	}
+	// 验证飞行期点击平台下拉不得展开菜单。
+	acctClickAccessByRoleAndName(t, tester, ui.RoleButton, m.PrSettingsPlatform())
+	tester.Frame()
+	if _, menuOpen := tester.AccessByRole(ui.RoleMenu, m.PrSettingsPlatform()); menuOpen {
+		t.Fatal("验证飞行期点击平台选择按钮不得展开平台下拉菜单")
+	}
 
 	c.Post(func() { mounted.Set(false) })
 	tester.Frame()

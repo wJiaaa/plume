@@ -382,3 +382,55 @@ func assertNoReactiveIssues(t *testing.T, tester *ui.Tester) {
 		t.Fatalf("期望 StaticEffects() 为空，实际=%v", got)
 	}
 }
+
+func TestHooksProjectSelectMenuOverlayLifecycle(t *testing.T) {
+	store := corehooks.NewStore(t.TempDir())
+	st := NewState()
+	st.SelectProject("pa")
+	host := Host{
+		Store:   store,
+		Reduced: true,
+		Projects: []ProjectChoice{
+			{ID: "pa", Name: "Alpha", RootPath: t.TempDir()},
+			{ID: "pb", Name: "Beta", RootPath: t.TempDir()},
+		},
+	}
+	p := theme.Compute(true, theme.AccentViolet, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		theme.With(p, func() {
+			BuildPage(st, host)
+			BuildOverlays(st, host)
+		})
+	}, 900, 960)
+	defer tester.Close()
+	tester.Frame()
+
+	if err := tester.Click("项目工作区"); err != nil {
+		t.Fatalf("打开项目下拉失败：%v", err)
+	}
+	tester.Frame()
+	if !st.ProjectMenuOpen || !st.HasChildOverlay() {
+		t.Fatalf("展开项目下拉后状态异常：open=%v overlay=%v", st.ProjectMenuOpen, st.HasChildOverlay())
+	}
+
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+	if st.ProjectMenuOpen || st.HasChildOverlay() {
+		t.Fatalf("按 Esc 后项目下拉应关闭：open=%v overlay=%v", st.ProjectMenuOpen, st.HasChildOverlay())
+	}
+
+	if err := tester.Click("项目工作区"); err != nil {
+		t.Fatalf("重开项目下拉失败：%v", err)
+	}
+	tester.Frame()
+	st.ResetOverlays()
+	tester.Frame()
+	if st.ProjectMenuOpen || st.HasChildOverlay() {
+		t.Fatalf("ResetOverlays 后项目下拉应关闭：open=%v overlay=%v", st.ProjectMenuOpen, st.HasChildOverlay())
+	}
+	assertNoReactiveIssues(t, tester)
+}

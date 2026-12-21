@@ -366,6 +366,9 @@ func (a *ExternalUIAdapter) BuildToolCard(_ locales.Messages, req stateplugins.T
 	if a.mountNativeView(e, nvCtx) {
 		return
 	}
+	if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotToolCard, req.SessionID, initCtx, req.BuildFallback) {
+		return
+	}
 	if strings.TrimSpace(e.Origin) == "builtin" {
 		if req.BuildFallback != nil {
 			req.BuildFallback()
@@ -398,6 +401,9 @@ func (a *ExternalUIAdapter) BuildDeliveryRow(_ locales.Messages, req stateplugin
 		nvCtx.Shown = true
 		nvCtx.WindowID = winID
 		if a.mountNativeView(e, nvCtx) {
+			return
+		}
+		if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotAgentDelivery, req.SessionID, initCtx, nil) {
 			return
 		}
 		if strings.TrimSpace(e.Origin) == "builtin" {

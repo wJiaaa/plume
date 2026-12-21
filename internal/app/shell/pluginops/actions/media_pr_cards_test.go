@@ -22,7 +22,6 @@ import (
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	stateplugins "plume/internal/app/state/extensions/plugins"
 	viewsimage "plume/internal/app/state/extensions/views/ops/image"
 	viewspr "plume/internal/app/state/extensions/views/vcs/pullrequests"
 	"plume/internal/core/agent/delivery"
@@ -412,24 +411,33 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 	if len(railPages) != 1 || railPages[0].ID != "ext:plume.ssh:ssh" {
 		t.Fatalf("期望 extUI 注册真实 SSH 独立页槽位，实际=%+v", railPages)
 	}
-	sshPageID := "  " + railPages[0].ID + "  "
+	sshPageID := railPages[0].ID
 	verbatimTitle := "prod-box: " + strings.Repeat("a", 60)
+	if _, err := pluginRT.Notifications().UpsertNotification(vcsworktree.PluginID, pluginapi.NotificationSpec{
+		ID:       "sched-1",
+		Title:    "Nightly",
+		Tone:     pluginapi.NotificationToneDanger,
+		Unread:   true,
+		Priority: 2,
+	}); err != nil {
+		t.Fatalf("UpsertNotification: %v", err)
+	}
+	pluginRT.Notifications().ReplacePluginNotifications("plume.ssh", []pluginapi.NotificationSpec{{
+		ID:             "ssh-apr-apr-1",
+		Title:          verbatimTitle,
+		Tone:           pluginapi.NotificationToneWarning,
+		Unread:         true,
+		Priority:       1,
+		PageSlotID:     "ssh",
+		SessionID:      "sess-1",
+		AutoReadOnPage: true,
+	}}, false)
 	h := New(Deps{
-		App:         app,
-		RT:          rt,
-		PluginRT:    func() *pluginruntime.Runtime { return pluginRT },
-		PluginUIMgr: func() *pluginui.Manager { return mgr },
-		ExtUI:       func() *pluginui.ExternalUIAdapter { return extUI },
-		ScheduledNotifications: func(_ locales.Messages) []stateplugins.NotificationItem {
-			return []stateplugins.NotificationItem{{ID: "sched-1", Title: "Nightly"}}
-		},
-		PendingSSHApprovals: func() (string, []stateplugins.NotificationItem) {
-			return sshPageID, []stateplugins.NotificationItem{{
-				ID:        "ssh-apr-apr-1",
-				SessionID: "sess-1",
-				Title:     verbatimTitle,
-			}}
-		},
+		App:                    app,
+		RT:                     rt,
+		PluginRT:               func() *pluginruntime.Runtime { return pluginRT },
+		PluginUIMgr:            func() *pluginui.Manager { return mgr },
+		ExtUI:                  func() *pluginui.ExternalUIAdapter { return extUI },
 		HasWorktreeCoordinator: func() bool { return hasCoord },
 	})
 	defer h.Close()
@@ -448,38 +456,52 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 		t.Fatalf("InstalledPluginMetaMap 缺少 plume.ssh")
 	}
 
-	// 2. NotificationItems 聚合定时与 SSH 通知：原样保留标题、普通对话页 Unread==true、点击去空白后跳转 SSH 页，切到 SSH 页后 Unread==false。
+	// 2. NotificationItems 聚合通用通知与 SSH 审批通知：按优先级排序、普通对话页 Unread==true、点击跳转 SSH 页，切到 SSH 页后 Unread==false。
 	notifs := h.NotificationItems(locales.Messages{})
-	if len(notifs) != 2 || notifs[0].ID != "sched-1" || notifs[1].ID != "ssh-apr-apr-1" {
+	if len(notifs) != 2 || notifs[0].ID != "plume.ssh:ssh-apr-apr-1" || notifs[1].ID != "plume.worktree:sched-1" {
 		t.Fatalf("NotificationItems 结果异常: %+v", notifs)
 	}
-	if !notifs[1].Unread || notifs[1].Title != verbatimTitle || notifs[1].SessionID != "sess-1" || notifs[1].Priority != 1 {
-		t.Fatalf("SSH 通知未读态或字段透传异常: %+v", notifs[1])
+	if !notifs[0].Unread || notifs[0].Title != verbatimTitle || notifs[0].SessionID != "sess-1" || notifs[0].Priority != 1 {
+		t.Fatalf("SSH 通知未读态或字段透传异常: %+v", notifs[0])
 	}
 	app.MainWindow().NotifyOpen = true
-	notifs[1].OnClick()
-	if app.MainWindow().NotifyOpen || app.MainWindow().ActivePluginRailPage != railPages[0].ID {
+	notifs[0].OnClick()
+	if app.MainWindow().NotifyOpen || app.MainWindow().ActivePluginRailPage != sshPageID {
 		t.Fatalf("点击 SSH 通知应关闭弹窗并打开 SSH 页: notify=%v page=%q", app.MainWindow().NotifyOpen, app.MainWindow().ActivePluginRailPage)
 	}
-	if onPageNotifs := h.NotificationItems(locales.Messages{}); len(onPageNotifs) != 2 || onPageNotifs[1].Unread {
+	if onPageNotifs := h.NotificationItems(locales.Messages{}); len(onPageNotifs) != 2 || onPageNotifs[0].Unread {
 		t.Fatalf("位于 SSH 独立页时通知应判为已读: %+v", onPageNotifs)
 	}
 
-	// 2b. 空/空白 pageID 保护：主窗位于普通对话视图（ActivePluginRailPage==""）不得误判为已读，且点击不得关浮层或导航。
+	// 2b. 空 pageSlotId 保护：主窗位于普通对话视图（ActivePluginRailPage==""）不得误判为已读，且无 pageSlotId/sessionID 时点击不导航。
 	app.LeavePluginRailPage()
-	for _, emptyPage := range []string{"", "   "} {
-		sshPageID = emptyPage
-		emptyNotifs := h.NotificationItems(locales.Messages{})
-		if len(emptyNotifs) != 2 || !emptyNotifs[1].Unread {
-			t.Fatalf("空 pageID(%q) 在普通对话页下必须保持 Unread==true: %+v", emptyPage, emptyNotifs)
-		}
-		app.MainWindow().NotifyOpen = true
-		emptyNotifs[1].OnClick()
-		if !app.MainWindow().NotifyOpen || app.MainWindow().ActivePluginRailPage != "" {
-			t.Fatalf("空 pageID(%q) 点击不得关闭浮层或导航: notify=%v page=%q", emptyPage, app.MainWindow().NotifyOpen, app.MainWindow().ActivePluginRailPage)
-		}
+	pluginRT.Notifications().ReplacePluginNotifications("plume.ssh", []pluginapi.NotificationSpec{{
+		ID:             "ssh-apr-empty",
+		Title:          verbatimTitle,
+		Tone:           pluginapi.NotificationToneWarning,
+		Unread:         true,
+		Priority:       1,
+		AutoReadOnPage: true,
+	}}, false)
+	emptyNotifs := h.NotificationItems(locales.Messages{})
+	if len(emptyNotifs) != 2 || !emptyNotifs[0].Unread {
+		t.Fatalf("空 pageSlotId 在普通对话页下必须保持 Unread==true: %+v", emptyNotifs)
 	}
-	sshPageID = railPages[0].ID
+	app.MainWindow().NotifyOpen = true
+	emptyNotifs[0].OnClick()
+	if app.MainWindow().ActivePluginRailPage != "" {
+		t.Fatalf("空 pageSlotId 点击不得误导航独立页: page=%q", app.MainWindow().ActivePluginRailPage)
+	}
+	pluginRT.Notifications().ReplacePluginNotifications("plume.ssh", []pluginapi.NotificationSpec{{
+		ID:             "ssh-apr-apr-1",
+		Title:          verbatimTitle,
+		Tone:           pluginapi.NotificationToneWarning,
+		Unread:         true,
+		Priority:       1,
+		PageSlotID:     "ssh",
+		SessionID:      "sess-1",
+		AutoReadOnPage: true,
+	}}, false)
 
 	// 3. CollectStartPanePlugins 汇总子代理任务与去重活动栏页。
 	startSnap := h.CollectStartPanePlugins("sess-parent", "", locales.Messages{})
@@ -505,7 +527,11 @@ func TestCatalogNotificationsWorktreeWarningAndStartPane(t *testing.T) {
 	if h.IsPluginEnabled("plume.ssh") {
 		t.Fatal("停用后 IsPluginEnabled 应返回 false")
 	}
-	if afterDisable := h.NotificationItems(locales.Messages{}); len(afterDisable) != 1 {
+	// OnPluginUninstalled 已清空 plume.ssh 通知，停用后再补一条验证 SnapshotEnabled 按启用状态过滤。
+	pluginRT.Notifications().ReplacePluginNotifications("plume.ssh", []pluginapi.NotificationSpec{{
+		ID: "ssh-after-disable", Title: "hidden", Unread: true, Priority: 1,
+	}}, false)
+	if afterDisable := h.NotificationItems(locales.Messages{}); len(afterDisable) != 1 || afterDisable[0].ID != "plume.worktree:sched-1" {
 		t.Fatalf("plume.ssh 停用后应隐藏 SSH 审批通知，实际=%+v", afterDisable)
 	}
 	if err := h.RefreshPlugins(context.Background()); err != nil {

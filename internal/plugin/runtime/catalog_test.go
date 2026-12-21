@@ -566,6 +566,7 @@ func TestDefaultPluginRootsPriorityDirectEnvAndRestore(t *testing.T) {
 	envParentDir := filepath.Join(base, "env-parent")
 	localDir := filepath.Join(dataDir, "local-plugins")
 	marketDir := filepath.Join(dataDir, "plugins")
+	communityDir := filepath.Join(dataDir, "community-plugins")
 
 	t.Setenv(EnvPluginPaths, directEnvDir+string(os.PathListSeparator)+envParentDir)
 
@@ -575,6 +576,7 @@ func TestDefaultPluginRootsPriorityDirectEnvAndRestore(t *testing.T) {
 		{Origin: pluginhost.OriginEnvPath, Dir: envParentDir},
 		{Origin: pluginhost.OriginLocal, Dir: localDir},
 		{Origin: pluginhost.OriginMarket, Dir: marketDir},
+		{Origin: pluginhost.OriginCommunity, Dir: communityDir},
 	}
 	if !slices.Equal(roots, wantRoots) {
 		t.Fatalf("DefaultPluginRoots mismatch:\ngot =%#v\nwant=%#v", roots, wantRoots)

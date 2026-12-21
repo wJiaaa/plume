@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -397,15 +398,21 @@ func TestSettingsPluginsPageAndShellEventWiring(t *testing.T) {
 
 func TestExternalPluginDisablePersistsAcrossRestart(t *testing.T) {
 	dataDir := t.TempDir()
+	target := runtime.GOOS + "-" + runtime.GOARCH
+	artPath := "bin/" + target + "/plugin"
+	if runtime.GOOS == "windows" {
+		artPath += ".exe"
+	}
 	pluginDir := filepath.Join(dataDir, "local-plugins", "vendor.persist")
-	if err := os.MkdirAll(filepath.Join(pluginDir, "dist"), 0o700); err != nil {
+	binFull := filepath.Join(pluginDir, filepath.FromSlash(artPath))
+	if err := os.MkdirAll(filepath.Dir(binFull), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	jsBytes := []byte("export default {};\n")
-	if err := os.WriteFile(filepath.Join(pluginDir, "dist", "index.mjs"), jsBytes, 0o600); err != nil {
+	binBytes := []byte("native-persist-stub\n")
+	if err := os.WriteFile(binFull, binBytes, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(jsBytes)
+	sum := sha256.Sum256(binBytes)
 	manifest := pluginapi.Manifest{
 		ManifestVersion: pluginapi.ManifestVersion,
 		ID:              "vendor.persist",
@@ -413,10 +420,10 @@ func TestExternalPluginDisablePersistsAcrossRestart(t *testing.T) {
 		DisplayName:     "Persist Demo",
 		Description:     "验证停用状态经 InitialEnabledFn 跨重启持久化",
 		API:             pluginapi.V2_0Range,
-		Runtime:         pluginapi.RuntimeNode,
+		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
 		Artifacts: map[string]pluginapi.Artifact{
-			"any": {Path: "dist/index.mjs", SHA256: hex.EncodeToString(sum[:]), Size: int64(len(jsBytes))},
+			target: {Path: artPath, SHA256: hex.EncodeToString(sum[:]), Size: int64(len(binBytes))},
 		},
 	}
 	rawMan, err := json.Marshal(manifest)

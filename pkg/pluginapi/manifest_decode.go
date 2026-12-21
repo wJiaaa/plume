@@ -505,13 +505,6 @@ func validateManifestArtifacts(rt RuntimeKind, arts map[string]Artifact) error {
 	if !ValidRuntimeKind(rt) {
 		return fmt.Errorf("unsupported runtime %q", rt)
 	}
-	if rt == RuntimeNode {
-		art, ok := arts["any"]
-		if !ok || len(arts) != 1 {
-			return fmt.Errorf("node runtime must declare exactly one \"any\" artifact")
-		}
-		return manifestcheck.ValidateNodeArtifact(art.Path, art.SHA256, art.Size)
-	}
 	if len(arts) < 1 || len(arts) > 6 {
 		return fmt.Errorf("native-bin artifacts must declare 1..6 platform entries")
 	}

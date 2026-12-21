@@ -93,16 +93,6 @@ func Notify(st *statediag.ScriptsSettingsState) {
 	sig.pageRev.Set(sig.pageRev.Peek() + 1)
 }
 
-func setScopeMenuOpen(st *statediag.ScriptsSettingsState, open bool) {
-	if st == nil {
-		return
-	}
-	st.ScopeMenuOpen = open
-	if sig := lookupSignals(st); sig != nil {
-		sig.scopeMenuSig.Set(open)
-	}
-}
-
 func openEditorCreate(st *statediag.ScriptsSettingsState) {
 	if st == nil {
 		return

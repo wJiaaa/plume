@@ -209,6 +209,8 @@ func (a *view) populateEnvironmentOverviewCtx(ctx *envreg.ProviderContext, loc s
 	}
 	if host.GitStatus != nil && host.GitStatus.IsRepo {
 		ctx.ReviewBadgeCount = len(host.GitStatus.Changes)
+		ctx.ReviewAdded = host.GitStatus.Added
+		ctx.ReviewRemoved = host.GitStatus.Removed
 	}
 	ctx.OnOpenReview = func() {
 		if a.host.OpenGitPanel != nil {
@@ -248,11 +250,6 @@ func (a *view) populateEnvironmentOverviewCtx(ctx *envreg.ProviderContext, loc s
 	ctx.PluginEntries = a.buildOverviewPluginEntries(loc, m, plugSnap, fromPopout)
 	ctx.Subagents = a.collectOverviewSubagents(sid, plugSnap)
 	ctx.SideQuestions = a.collectOverviewSideQuestions(sid)
-	var sv *state.SessionView
-	if sid != "" {
-		sv = a.app.Views[sid]
-	}
-	ctx.Skills = collectOverviewSkillsUsed(sv, host.CWD)
 
 	if a.host.OpenSubagentTask != nil {
 		ctx.OnOpenSubagent = func(targetSID, taskID string) {
@@ -269,12 +266,6 @@ func (a *view) populateEnvironmentOverviewCtx(ctx *envreg.ProviderContext, loc s
 	if a.host.OpenSideChatSession != nil {
 		ctx.OnOpenSideQuestion = func(parentID, sideID string) {
 			a.host.OpenSideChatSession(parentID, sideID)
-			a.focusMainWindowIf(fromPopout)
-		}
-	}
-	if a.host.OpenFilePreview != nil {
-		ctx.OnOpenSkillFile = func(fp string) {
-			a.host.OpenFilePreview(fp)
 			a.focusMainWindowIf(fromPopout)
 		}
 	}

@@ -52,7 +52,7 @@ func (a *view) buildRunningIndicatorFor(sv *state.SessionView, cp *state.ChatPan
 // - 等审批时切为 6 段虚线环 +「等待你的确认」；
 // - 正在流式输出正文时占 28px 透明槽不晃动，断流满 2 秒重新浮现；
 // - 思考与流式工具参数均驱动进展、心电图、估算 token 与速率；
-// - 9 情绪 ThinkingOrb + SwapText(650ms 防闪) + CountUp 缓走。
+// - 9 情绪 ThinkingOrb + SwapText(650ms 防闪) + ContentTransition 数值滚动。
 func (a *view) buildRunningIndicatorReactive(
 	sv *state.SessionView,
 	cp *state.ChatPane,
@@ -334,8 +334,18 @@ func (a *view) renderRunningActiveRow(
 		return phraseSnap{key: "mood:" + idle, text: idle}
 	})
 
-	tokensAnim := anim.PlumeCountUp(func() float32 { return float32(snapMemo.Get().tokens) }, 520*time.Millisecond, false, reduced)
-	rateAnim := anim.PlumeCountUp(func() float32 { return float32(snapMemo.Get().liveRate) }, 240*time.Millisecond, true, reduced)
+	// tokens 保留单调高水位防估算波动回退跳小；数字变更交由 MyGo ContentTransition{Numeric: true} 在绘制阶段滚字。
+	tokensHigh := 0
+	tokensVal := ui.NewMemo(func() int {
+		v := snapMemo.Get().tokens
+		if v > tokensHigh {
+			tokensHigh = v
+		}
+		return tokensHigh
+	})
+	rateVal := ui.NewMemo(func() float32 {
+		return float32(snapMemo.Get().liveRate)
+	})
 	var lastStatus runningStatus
 	statusMemo := ui.NewMemo(func() runningStatus {
 		sn := snapMemo.Get()
@@ -349,6 +359,17 @@ func (a *view) renderRunningActiveRow(
 	readoutText := func(fn func() string) func() {
 		return func() {
 			ui.Text(fn).Style(s.FontSize(13), s.TextColor(inkFaintCol), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+		}
+	}
+	numericReadoutText := func(fn func() string) func() {
+		return func() {
+			el := ui.Text(fn).Style(s.FontSize(13), s.TextColor(inkFaintCol), s.FontFeatures("tnum"), s.SingleLine(true), s.NoShrink(true))
+			if !reduced {
+				el.ContentTransition(ui.ContentTransition{
+					Numeric:   true,
+					Animation: ui.Animation{Duration: anim.PlumeDurationBase, Ease: anim.EasePlumeOut},
+				})
+			}
 		}
 	}
 	initSn := ui.Untrack(snapMemo.Get)
@@ -382,12 +403,12 @@ func (a *view) renderRunningActiveRow(
 			sn := ui.Untrack(snapMemo.Get)
 			tokensText := ""
 			if k.tokens > 0 {
-				shownTokens := max(1, int(math.Round(float64(ui.Untrack(tokensAnim.Get)))))
+				shownTokens := max(1, ui.Untrack(tokensVal.Get))
 				tokensText = "↓ " + kit.FormatTokens(shownTokens) + " tokens"
 			}
 			rateText := ""
 			if k.showRate {
-				if r := ui.Untrack(rateAnim.Get); r >= 0.05 {
+				if r := ui.Untrack(rateVal.Get); r >= 0.05 {
 					rateText = fmt.Sprintf("%.1f tok/s", r)
 				}
 			}
@@ -488,8 +509,8 @@ func (a *view) renderRunningActiveRow(
 			true,
 			sep,
 			reduced,
-			readoutText(func() string {
-				return "↓ " + kit.FormatTokens(max(1, int(math.Round(float64(tokensAnim.Get()))))) + " tokens"
+			numericReadoutText(func() string {
+				return "↓ " + kit.FormatTokens(max(1, tokensVal.Get())) + " tokens"
 			}),
 		)
 		renderRunningTail(runningTailSpec{
@@ -499,11 +520,11 @@ func (a *view) renderRunningActiveRow(
 			readRed:      readRed,
 			accent:       curPal.Accent,
 			sep:          sep,
-			readoutText:  readoutText,
+			readoutText:  numericReadoutText,
 			snapMemo:     snapMemo,
 			budgetMemo:   budgetMemo,
 			statusMemo:   statusMemo,
-			rateAnim:     rateAnim,
+			rateAnim:     rateVal,
 			stageBaseCol: stageBaseCol,
 			stageLitCol:  stageLitCol,
 		})

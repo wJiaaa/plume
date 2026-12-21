@@ -21,8 +21,14 @@ import (
 // ToolHandler 处理来自宿主的单次 v2 工具调用。
 type ToolHandler func(context.Context, ToolRun) (pluginapi.ToolResult, error)
 
-// HookHandler 处理来自宿主的异步只读生命周期事件（hook.event）。
+// HookHandler 处理来自宿主的生命周期或回调事件（hook.event）。
 type HookHandler func(context.Context, pluginapi.HookEvent) error
+
+// AlarmHandler 处理宿主在闹钟到点时按需派发的 alarm.fired 回调（可直接经 Host 读写存储与会话）。
+type AlarmHandler func(context.Context, pluginapi.AlarmFiredPayload, *Host) error
+
+// NotificationClickHandler 处理用户点击顶栏持久通知时宿主派发的 notification.clicked 回调。
+type NotificationClickHandler func(context.Context, pluginapi.NotificationClickedPayload, *Host) error
 
 // InterceptHandler 处理同步分阶段洋葱拦截请求（hook.intercept）。
 type InterceptHandler func(context.Context, pluginapi.HookInterceptRequest, *Host) (pluginapi.HookInterceptResponse, error)
@@ -91,28 +97,30 @@ type Server struct {
 	uiEventConcurrency  int
 	features            []string
 
-	tools            map[string]ToolHandler
-	toolSchemas      map[string]json.RawMessage
-	toolAliases      map[string]string
-	hooks            map[pluginapi.EventHook]HookHandler
-	interceptors     map[interceptKey]InterceptHandler
-	commands         map[string]CommandHandler
-	onCommandList    CommandListHandler
-	manifestCommands []pluginapi.CommandDecl
-	onMention        MentionHandler
-	providers        *ProviderHandlers
-	resources        map[string]ResourceHandlers
-	services         map[string]ServiceHandler
-	engines          map[string]EngineHandler
-	onSessionEvent   SessionEventHandler
-	onStateSync      StateSyncHandler
-	onLocaleChanged  LocaleChangeHandler
-	onStarted        StartedHandler
-	onShortcut       ShortcutHandler
-	onUIMount        UIMountHandler
-	onUIUnmount      UIUnmountHandler
-	onUIRPC          UIRPCHandler
-	onUIAction       UIActionHandler
+	tools               map[string]ToolHandler
+	toolSchemas         map[string]json.RawMessage
+	toolAliases         map[string]string
+	hooks               map[pluginapi.EventHook]HookHandler
+	interceptors        map[interceptKey]InterceptHandler
+	commands            map[string]CommandHandler
+	onCommandList       CommandListHandler
+	manifestCommands    []pluginapi.CommandDecl
+	onMention           MentionHandler
+	providers           *ProviderHandlers
+	resources           map[string]ResourceHandlers
+	services            map[string]ServiceHandler
+	engines             map[string]EngineHandler
+	onSessionEvent      SessionEventHandler
+	onStateSync         StateSyncHandler
+	onLocaleChanged     LocaleChangeHandler
+	onStarted           StartedHandler
+	onShortcut          ShortcutHandler
+	onAlarm             AlarmHandler
+	onNotificationClick NotificationClickHandler
+	onUIMount           UIMountHandler
+	onUIUnmount         UIUnmountHandler
+	onUIRPC             UIRPCHandler
+	onUIAction          UIActionHandler
 
 	locale        atomic.Value
 	droppedEvents atomic.Uint64

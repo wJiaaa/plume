@@ -1,10 +1,8 @@
 // plan09_ui_acceptance_test.go 在无头 ui.NewTester + 虚拟时钟中端到端验证 Plan 09 全部验收标准：
 //  1. 临时真实 Git 仓库：开启工作树首轮自动建树并按新工作树 .plume/config.json 重算收紧权限、归档收回/取消归档恢复、
 //     脏树删会话警告（含停用 plume.worktree 后仍生效）、停用插件后既有工作树会话继续正常聊天与 Git 面板 Diff 评论直连投递；
-//  2. 在 plume.scheduled 未冷启动前提下，虚拟时钟驱动宿主 ScheduledTaskScheduler 准时触发到期任务、同 TaskID 并发单飞零叠跑，
-//     以及定时任务失败在宿主活动栏通知中心产生未读条目并支持点击消红；
-//  3. 窗口与面板连续缩放期间零 Git 进程调用与零磁盘重新探测；
-//  4. 1,000 个工作树与 1,000 个定时任务无头连续滚动基准，记录 P50/P95/P99 并断言 P95 ≤ 8.33ms；
+//  2. 窗口与面板连续缩放期间零 Git 进程调用与零磁盘重新探测；
+//  3. 1,000 个工作树无头连续滚动基准，记录 P50/P95/P99 并断言 P95 ≤ 8.33ms；
 //
 // 全程零 time.Sleep，逐项断言 Untracked / OwnedWrites / StaticEffects 诊断为空。
 package shell
@@ -20,32 +18,24 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	chattools "plume/internal/app/chat/tools"
-	deskoverlays "plume/internal/app/desktop/overlays"
-	"plume/internal/app/shell/pluginops/collab"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
-	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/core/workspace/project"
-	"plume/internal/infra/locales"
-	scheduledplugin "plume/internal/plugin/builtin/scheduled"
 	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/plugin/runtime/capext/scheduled"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/theme"
 )
@@ -93,10 +83,6 @@ func (m *plan09ToolCallModel) StreamWithOptions(_ context.Context, _ []llm.Messa
 		Timestamp:  time.Now().UnixMilli(),
 	}, nil
 }
-
-type noopTimerStopper struct{}
-
-func (noopTimerStopper) Stop() bool { return true }
 
 func initPlan09GitRepoWithConfig(t *testing.T, permMode string) string {
 	t.Helper()
@@ -361,218 +347,6 @@ func TestPlan09WorktreeLifecyclePermissionDiffCommentsAndPluginDisabled(t *testi
 	assertTesterDiagnosticsClean(t, h.tester)
 }
 
-func TestPlan09ScheduledColdStartGuardVirtualClockSingleFlightAndNotifications(t *testing.T) {
-	baseTime := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
-	var nowUnixNano atomic.Int64
-	nowUnixNano.Store(baseTime.UnixNano())
-	clock := func() time.Time { return time.Unix(0, nowUnixNano.Load()).UTC() }
-
-	tickCh := make(chan time.Time, 8)
-	checkDoneCh := make(chan int, 8)
-
-	var startTurnOverride collab.StartTurnFunc
-	h, pluginRT := setupPlan09Harness(t, func(a *app) error {
-		return a.collab.ConfigureScheduled(scheduled.SchedulerOptions{
-			Clock:               clock,
-			StartupCatchupDelay: -1,
-			AfterFunc:           func(time.Duration, func()) scheduled.TimerStopper { return noopTimerStopper{} },
-			TickCh:              tickCh,
-			OnCheckDone:         func(n int) { checkDoneCh <- n },
-		}, func(view *state.SessionView, text string, imgs []llm.Content, isContinue bool, mdl state.ComposerModel, files ...llm.FileAttachment) bool {
-			if startTurnOverride != nil {
-				return startTurnOverride(view, text, imgs, isContinue, mdl, files...)
-			}
-			return a.turns.StartTurn(view, text, imgs, isContinue, mdl, files...)
-		})
-	})
-	m := locales.In("zh-Hans")
-
-	// 1. 明确断言 plume.scheduled 未冷启动（Phase == "stopped"，InstanceGen == 0），宿主调度器已独立运行。
-	assertScheduledNotColdStarted := func(stage string) {
-		t.Helper()
-		snap := pluginRT.CatalogSnapshot()
-		idx := slices.IndexFunc(snap, func(e pluginruntime.PluginEntry) bool { return e.ID == scheduledplugin.PluginID })
-		if idx < 0 || snap[idx].Status != "enabled" {
-			t.Fatalf("%s: plume.scheduled 应为已启用目录项，idx=%d snap=%+v", stage, idx, snap)
-		}
-		entry := snap[idx]
-		if entry.Phase != "stopped" || pluginRT.InstanceGen(scheduledplugin.PluginID) != 0 {
-			t.Fatalf("%s: plume.scheduled 绝不应冷启动，phase=%q gen=%d", stage, entry.Phase, pluginRT.InstanceGen(scheduledplugin.PluginID))
-		}
-	}
-	assertScheduledNotColdStarted("启动完成")
-	if !h.app.collab.Scheduled().Scheduler().IsRunning() {
-		t.Fatal("宿主 ScheduledTaskScheduler 应在 plume.scheduled 未冷启动时正常运行")
-	}
-
-	// 消耗启动即刻触发的首次空检查（StartupCatchupDelay < 0）。
-	select {
-	case <-checkDoneCh:
-	case <-time.After(3 * time.Second):
-		t.Fatal("等待调度器启动补跑检查超时")
-	}
-
-	// 2. 注入定时任务并推进虚拟时钟：在插件保持未冷启动前提下准时触发到期任务。
-	var turnMu sync.Mutex
-	var launchedSIDs []string
-	var keepRunningOnStart atomic.Bool
-	startTurnOverride = func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) bool {
-		if keepRunningOnStart.Load() && view != nil {
-			view.Cancel = func() {}
-		}
-		turnMu.Lock()
-		launchedSIDs = append(launchedSIDs, view.Id)
-		turnMu.Unlock()
-		return true
-	}
-
-	saveRes, err := h.app.collab.Scheduled().Scheduler().SaveTask(pluginapi.ScheduledTaskSaveRequest{
-		Task: pluginapi.ScheduledTask{
-			Name:            "虚拟时钟巡检",
-			Prompt:          "执行定时健康检查",
-			Enabled:         true,
-			Kind:            pluginapi.ScheduledTaskKindInterval,
-			IntervalMinutes: 10,
-			LastRunAt:       baseTime.Add(-2 * time.Minute).UnixMilli(),
-		},
-	})
-	if err != nil || saveRes.Task.ID == "" {
-		t.Fatalf("保存定时任务失败: res=%+v err=%v", saveRes, err)
-	}
-	taskID := saveRes.Task.ID
-
-	// 未到期时不触发。
-	tickCh <- clock()
-	select {
-	case n := <-checkDoneCh:
-		if n != 0 {
-			t.Fatalf("未到期任务不应触发，triggered=%d", n)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("等待未到期检查超时")
-	}
-
-	// 推进虚拟时钟 +12 分钟超过间隔，发送 tick 触发到期执行。
-	nowUnixNano.Store(baseTime.Add(12 * time.Minute).UnixNano())
-	tickCh <- clock()
-	var triggered int
-	h.applyUntil("虚拟时钟到期任务准时拉起顶层会话", func() bool {
-		select {
-		case triggered = <-checkDoneCh:
-			return true
-		default:
-			return false
-		}
-	})
-	if triggered != 1 {
-		t.Fatalf("虚拟时钟推进后应精准触发 1 次，实际=%d", triggered)
-	}
-	turnMu.Lock()
-	firstSID := ""
-	if len(launchedSIDs) == 1 {
-		firstSID = launchedSIDs[0]
-	}
-	turnMu.Unlock()
-	if firstSID == "" {
-		t.Fatalf("应拉起恰好 1 个定时任务会话，实际=%v", launchedSIDs)
-	}
-	cause, hasCause := h.app.RT.Collab.Causes().Current(firstSID)
-	if !hasCause || cause.By != delivery.CauseRuntime || cause.PluginID != scheduled.PluginID {
-		t.Fatalf("定时任务会话应标记 CauseRuntime，got has=%v cause=%+v", hasCause, cause)
-	}
-	assertScheduledNotColdStarted("虚拟时钟触发后")
-
-	// 3. 同 TaskID 并发 RunNow + CheckDue 单飞互斥：零叠跑。
-	nowUnixNano.Store(baseTime.Add(30 * time.Minute).UnixNano())
-	turnMu.Lock()
-	launchedSIDs = nil
-	turnMu.Unlock()
-	keepRunningOnStart.Store(true)
-
-	const contenders = 6
-	var wg sync.WaitGroup
-	var runNowOK, runNowBusy atomic.Int32
-	var checkDueTriggered atomic.Int32
-	startBarrier := make(chan struct{})
-	for i := range contenders {
-		wg.Add(1)
-		go func(idx int) {
-			defer wg.Done()
-			<-startBarrier
-			if idx%2 == 0 {
-				_, runErr := h.app.collab.Scheduled().Scheduler().RunNow(context.Background(), taskID)
-				if runErr == nil {
-					runNowOK.Add(1)
-				} else if errors.Is(runErr, scheduled.ErrTaskAlreadyRunning) {
-					runNowBusy.Add(1)
-				}
-			} else {
-				n := h.app.collab.Scheduled().Scheduler().CheckDue(context.Background())
-				checkDueTriggered.Add(int32(n))
-			}
-		}(i)
-	}
-	close(startBarrier)
-	doneConc := make(chan struct{})
-	go func() {
-		wg.Wait()
-		close(doneConc)
-	}()
-	h.applyUntil("并发单飞竞争全部结束", func() bool {
-		select {
-		case <-doneConc:
-			return true
-		default:
-			return false
-		}
-	})
-	turnMu.Lock()
-	concurrentLaunches := len(launchedSIDs)
-	latestSID := ""
-	if concurrentLaunches > 0 {
-		latestSID = launchedSIDs[0]
-	}
-	turnMu.Unlock()
-	if concurrentLaunches != 1 || runNowOK.Load()+checkDueTriggered.Load() != 1 {
-		t.Fatalf("同 TaskID 并发 RunNow/CheckDue 必须严格单飞零叠跑：launches=%d runNowOK=%d checkDue=%d busy=%d",
-			concurrentLaunches, runNowOK.Load(), checkDueTriggered.Load(), runNowBusy.Load())
-	}
-	assertScheduledNotColdStarted("并发单飞竞争后")
-
-	// 4. 模拟失败：在 plume.scheduled 仍未冷启动前提下，宿主活动栏通知中心产生未读条目且支持点击跳转与消红。
-	if v := h.app.Views[latestSID]; v != nil {
-		v.Cancel = nil
-		v.Messages = append(v.Messages, &state.ChatMessage{Mine: false, Failed: "scheduled backend failure"})
-	}
-	h.app.publishTurnFinished(latestSID, "failed")
-	h.settle()
-	assertScheduledNotColdStarted("任务失败写入未看告警后")
-
-	if unread := deskoverlays.UnreadNotificationCount(&h.app.App, &h.app.desktop.overlays); unread < 1 {
-		t.Fatalf("未冷启动插件时活动栏通知中心仍应计入失败未读数，实际=%d", unread)
-	}
-	h.app.MainWindow().NotifyOpen = true
-	h.app.Signals.Notify(kit.DomainOverlays)
-	h.settle()
-	if !h.tester.HasText("虚拟时钟巡检") || !h.tester.HasText(m.NotifyStatusFailed()) {
-		t.Fatalf("通知中心应展示定时任务名称与失败状态，texts=%q", h.tester.Texts())
-	}
-	items := h.app.desktop.overlays.NotificationItems(m)
-	if len(items) == 0 || items[0].OnClick == nil {
-		t.Fatalf("通知中心应提供可点击的定时任务失败条目，items=%+v", items)
-	}
-	items[0].OnClick()
-	h.settle()
-	if len(h.app.collab.Scheduled().Scheduler().UnseenFailures()) != 0 {
-		t.Fatalf("点击通知条目后应标记已看，剩余未看=%d", len(h.app.collab.Scheduled().Scheduler().UnseenFailures()))
-	}
-	if h.app.CurrentID != latestSID {
-		t.Fatalf("点击通知条目应跳转至失败任务会话 %q，实际=%q", latestSID, h.app.CurrentID)
-	}
-	assertScheduledNotColdStarted("点击通知消红后")
-	assertTesterDiagnosticsClean(t, h.tester)
-}
-
 func TestPlan09ResizeZeroGitTraversalAndZeroDiskIO(t *testing.T) {
 	realGit, err := exec.LookPath("git")
 	if err != nil {
@@ -676,36 +450,6 @@ func computePlan09Percentiles(samples []time.Duration) (p50, p95, p99 float64) {
 	return at(0.50), at(0.95), at(0.99)
 }
 
-func seedPlan09ThousandScheduledTasksFile(t *testing.T, dataDir string, count int) {
-	t.Helper()
-	tasks := make([]pluginapi.ScheduledTask, 0, count)
-	baseMs := time.Date(2026, 6, 1, 8, 0, 0, 0, time.UTC).UnixMilli()
-	for i := range count {
-		tasks = append(tasks, pluginapi.ScheduledTask{
-			ID:              fmt.Sprintf("sched-p09-%04d", i),
-			Name:            fmt.Sprintf("巡检任务 #%04d", i),
-			Prompt:          fmt.Sprintf("检查服务 #%04d 状态与错误日志", i),
-			Enabled:         i%3 != 0,
-			Kind:            pluginapi.ScheduledTaskKindInterval,
-			IntervalMinutes: 15 + (i % 45),
-			LastStatus:      pluginapi.ScheduledTaskStatusDone,
-			CreatedAt:       baseMs + int64(i)*1000,
-			UpdatedAt:       baseMs + int64(i)*1000,
-		})
-	}
-	path := scheduled.StorePath(dataDir)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	payload, err := json.Marshal(map[string]any{"version": 1, "tasks": tasks})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, payload, 0o600); err != nil {
-		t.Fatal(err)
-	}
-}
-
 func measureVirtualizedScroll(
 	t *testing.T,
 	name string,
@@ -769,7 +513,7 @@ func measureVirtualizedScroll(
 	return p50, p95, p99
 }
 
-func TestPlan09Scroll1000WorktreesAndScheduledTasksP95(t *testing.T) {
+func TestPlan09Scroll1000WorktreesP95(t *testing.T) {
 	const itemCount = 1000
 	dataDir := t.TempDir()
 
@@ -817,43 +561,6 @@ func TestPlan09Scroll1000WorktreesAndScheduledTasksP95(t *testing.T) {
 			listEl.Key("p09-wt-list").Style(s.Width(s.Fill), s.Height(s.Fill))
 			listEl.TrackScroll(scrollSt).Scrollbars(false)
 			layout.AttachNativeListPhysics("p09-wt-list", wrap, listEl.Element, scrollSt, layout.NativeScrollOptions{})
-		})
-	})
-
-	// 2. 1,000 个持久化定时任务（真实磁盘 1,000 条 tasks.json 加载到 ScheduledTaskScheduler）。
-	seedPlan09ThousandScheduledTasksFile(t, dataDir, itemCount)
-	sched, err := scheduled.NewScheduler(dataDir, nil, scheduled.SchedulerOptions{
-		StartupCatchupDelay: -1,
-		AfterFunc:           func(time.Duration, func()) scheduled.TimerStopper { return noopTimerStopper{} },
-	})
-	if err != nil {
-		t.Fatalf("加载 1,000 条定时任务失败: %v", err)
-	}
-	tasks := sched.ListTasks()
-	if len(tasks) != itemCount {
-		t.Fatalf("加载定时任务数量不符：got=%d want=%d", len(tasks), itemCount)
-	}
-	measureVirtualizedScroll(t, "1,000 定时任务虚拟列表滚动", func(scrollSt *ui.ScrollState) {
-		r := theme.Reader()
-		wrap := ui.Box().Key("p09-sched-wrap").Style(s.Width(s.Fill), s.Height(s.Fill), s.Overflow(s.Clip))
-		wrap.Children(func() {
-			listEl := ui.List(func() []pluginapi.ScheduledTask { return tasks }, func(task pluginapi.ScheduledTask) string { return task.ID }, func(task pluginapi.ScheduledTask, _ ui.ListRow) {
-				stateText := "已停用"
-				if task.Enabled {
-					stateText = fmt.Sprintf("每 %d 分钟", task.IntervalMinutes)
-				}
-				p := r.Peek()
-				ui.Row().Key("sched-row-"+task.ID).Style(
-					s.Width(s.Fill), s.Height(40), s.Padding(0, 12), s.Align(s.Center), s.Justify(s.SpaceBetween),
-					s.BorderWidth(1), s.BorderColor(p.LineSoft),
-				).Children(func() {
-					ui.Text(task.Name).Style(s.FontSize(theme.FontSmall), s.TextColor(p.Ink), s.SingleLine(true))
-					ui.Text(stateText).Style(s.FontSize(theme.FontCaption), s.TextColor(p.InkMuted), s.SingleLine(true))
-				})
-			})
-			listEl.Key("p09-sched-list").Style(s.Width(s.Fill), s.Height(s.Fill))
-			listEl.TrackScroll(scrollSt).Scrollbars(false)
-			layout.AttachNativeListPhysics("p09-sched-list", wrap, listEl.Element, scrollSt, layout.NativeScrollOptions{})
 		})
 	})
 }

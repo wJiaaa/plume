@@ -83,13 +83,20 @@ func buildHubSearchItems(st *stateext.HubState, host HubHost, tab stateext.HubTa
 		items := make([]form.ExpandingSearchItem, 0, len(sorted))
 		for _, e := range sorted {
 			icon, bmp := resolveSearchItemIcon(st, e.ID, e.Name, e.IconURL, fallbackIcon)
+			srcTag := ""
+			if !e.IsOfficial() {
+				srcTag = strings.TrimSpace(e.SourceName)
+				if srcTag == "" {
+					srcTag = e.EffectiveSourceID()
+				}
+			}
 			items = append(items, form.ExpandingSearchItem{
-				ID:       e.ID,
+				ID:       e.EntryKey(),
 				Title:    e.Name,
-				Meta:     joinSearchMeta(e.Author, e.EffectiveCategory()),
+				Meta:     joinSearchMeta(srcTag, e.Author, e.EffectiveCategory()),
 				Icon:     icon,
 				Bitmap:   bmp,
-				Keywords: []string{e.ID, e.Description, e.Author, e.EffectiveCategory()},
+				Keywords: []string{e.ID, srcTag, e.Description, e.Author, e.EffectiveCategory()},
 			})
 		}
 		return items
@@ -157,8 +164,20 @@ func handleHubSearchSelect(st *stateext.HubState, sig *extmarket.HubSignals, hos
 	if st == nil || strings.TrimSpace(item.ID) == "" {
 		return
 	}
+	if !strings.HasPrefix(item.ID, "local-") {
+		if srcID, entryID, hasSep := strings.Cut(item.ID, ":"); hasSep && entryID != "" {
+			if entry, ok := st.Market.Catalog.FindEntryByKey(srcID, entryID); ok {
+				st.Market.OpenDetailFromSource(entry.EffectiveSourceID(), entry.ID)
+				sig.SyncFromState()
+				if host.OnLoadMarketReadme != nil {
+					host.OnLoadMarketReadme(entry)
+				}
+				return
+			}
+		}
+	}
 	if entry, ok := resolveDetailEntry(st, host, item.ID); ok {
-		st.Market.OpenDetail(entry.ID)
+		st.Market.OpenDetailFromSource(entry.SourceID, entry.ID)
 		sig.SyncFromState()
 		if host.OnLoadMarketReadme != nil {
 			host.OnLoadMarketReadme(entry)

@@ -19,6 +19,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/commands"
+	"plume/internal/infra/locales"
 	opsssh "plume/internal/plugin/builtin/ops/ssh"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext/sshhost"
@@ -56,8 +57,8 @@ type AssistantPane struct {
 	ReleaseAll    func()
 }
 
-// PendingApprovalItem 描述可供通知中心渲染的单条 SSH 待人工确认命令摘要（零明文凭据、零 sshhost 类型泄漏）。
-type PendingApprovalItem struct {
+// pendingApprovalItem 描述可供通知中心渲染的单条 SSH 待人工确认命令摘要（零明文凭据、零 sshhost 类型泄漏）。
+type pendingApprovalItem struct {
 	ID        string
 	SessionID string
 	Title     string
@@ -82,7 +83,7 @@ type Deps struct {
 }
 
 // Host 独占持有特权 SSH 宿主服务句柄、页面终端挂载代际协作与资源关闭生命周期（全程零互斥锁）。
-// 服务级方法（Service/EnsureService/Lease/AuthorizeLocalDir/RevokePluginBefore/PendingApprovals/Close）支持并发安全调用；
+// 服务级方法（Service/EnsureService/Lease/AuthorizeLocalDir/RevokePluginBefore/Close）支持并发安全调用；
 // NativeDeps 与 BuildTerminal 须在 UI 主线程调用。
 type Host struct {
 	app                 *state.App
@@ -177,6 +178,7 @@ func (h *Host) EnsureService(dataDir string) *sshhost.Service {
 			if mgr := mgrPtr.Load(); mgr != nil {
 				mgr.SetSlotBadge(opsssh.PluginID, RailBadgeTarget, pending)
 			}
+			h.syncApprovalNotifications()
 		},
 		OnReleaseRelay: func(pluginID, connectionID string) {
 			if mgr := mgrPtr.Load(); mgr != nil {
@@ -243,12 +245,50 @@ func (h *Host) RevokePluginBefore(pluginID string, cutoffGen uint64, disabled bo
 		if mgr := h.manager(); mgr != nil {
 			mgr.ReleasePluginTerminalRelays(pid)
 		}
+		if pid == opsssh.PluginID && h.pluginRT != nil {
+			if rt := h.pluginRT(); rt != nil && rt.Notifications() != nil {
+				rt.Notifications().ReplacePluginNotifications(opsssh.PluginID, nil, false)
+			}
+		}
 		h.mountedPlugins.Delete(pid)
 	}
 }
 
-// PendingApprovals 返回当前等待人工确认的 SSH 远端命令摘要列表，供通知中心组装通知项而无需直接依赖 sshhost。
-func (h *Host) PendingApprovals() []PendingApprovalItem {
+// syncApprovalNotifications 将当前待人工确认的 SSH 远端命令同步到宿主通用通知中心（ui.notifications），
+// 采用非持久化运行态通知，应用重启或停用插件后自动清零。
+func (h *Host) syncApprovalNotifications() {
+	if h == nil || h.pluginRT == nil {
+		return
+	}
+	rt := h.pluginRT()
+	if rt == nil || rt.Notifications() == nil {
+		return
+	}
+	pending := h.pendingApprovals()
+	if len(pending) == 0 {
+		rt.Notifications().ReplacePluginNotifications(opsssh.PluginID, nil, false)
+		return
+	}
+	status := locales.SshNotifyPendingStatus()
+	specs := make([]pluginapi.NotificationSpec, 0, len(pending))
+	for _, req := range pending {
+		specs = append(specs, pluginapi.NotificationSpec{
+			ID:             req.ID,
+			Title:          req.Title,
+			Status:         status,
+			Tone:           pluginapi.NotificationToneDanger,
+			Unread:         true,
+			Priority:       1,
+			SessionID:      req.SessionID,
+			PageSlotID:     opsssh.RailPageID,
+			AutoReadOnPage: true,
+		})
+	}
+	rt.Notifications().ReplacePluginNotifications(opsssh.PluginID, specs, false)
+}
+
+// pendingApprovals 返回当前等待人工确认的 SSH 远端命令摘要列表，供宿主同步至通用通知中心。
+func (h *Host) pendingApprovals() []pendingApprovalItem {
 	svc := h.Service()
 	if svc == nil || svc.Gate() == nil {
 		return nil
@@ -257,14 +297,14 @@ func (h *Host) PendingApprovals() []PendingApprovalItem {
 	if len(pending) == 0 {
 		return nil
 	}
-	items := make([]PendingApprovalItem, 0, len(pending))
+	items := make([]pendingApprovalItem, 0, len(pending))
 	for _, req := range pending {
 		cmd := strings.TrimSpace(req.ProposedCommand)
 		if runes := []rune(cmd); len(runes) > maxApprovalCommandPreviewRunes {
 			cmd = string(runes[:maxApprovalCommandPreviewRunes-1]) + "…"
 		}
 		hostLabel := cmp.Or(strings.TrimSpace(req.HostName), strings.TrimSpace(req.HostID))
-		items = append(items, PendingApprovalItem{
+		items = append(items, pendingApprovalItem{
 			ID:        "ssh-apr-" + req.ApprovalID,
 			SessionID: req.SessionID,
 			Title:     hostLabel + ": " + cmd,
@@ -284,6 +324,11 @@ func (h *Host) Close() {
 	}
 	if svc := h.svc.Swap(nil); svc != nil {
 		svc.Close()
+	}
+	if h.pluginRT != nil {
+		if rt := h.pluginRT(); rt != nil && rt.Notifications() != nil {
+			rt.Notifications().ReplacePluginNotifications(opsssh.PluginID, nil, false)
+		}
 	}
 	if mgr := h.manager(); mgr != nil {
 		mgr.ReleasePluginTerminalRelays(opsssh.PluginID)

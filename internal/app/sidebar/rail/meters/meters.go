@@ -22,28 +22,6 @@ type Host struct {
 	ClosePopovers        func()
 	OpenPluginSettings   func(pluginID string)
 	RailMeters           func() []stateplugins.RailMeterItem
-
-	openCancel  func()
-	closeCancel func()
-}
-
-func (h *Host) cancelOpen() {
-	if h != nil && h.openCancel != nil {
-		h.openCancel()
-		h.openCancel = nil
-	}
-}
-
-func (h *Host) cancelClose() {
-	if h != nil && h.closeCancel != nil {
-		h.closeCancel()
-		h.closeCancel = nil
-	}
-}
-
-func (h *Host) cancelTimers() {
-	h.cancelOpen()
-	h.cancelClose()
 }
 
 func (h *Host) orEmpty() *Host {
@@ -96,6 +74,7 @@ func newView(meter *kit.RailMeterPopoverState, signals *kit.UISignals, host *Hos
 
 func (a *view) openSettings(meterID, pluginID string) {
 	a.closePopovers()
+	a.meter.ShownID = ""
 	a.meter.Suppressed = meterID
 	a.signals.Notify(kit.DomainOverlays, kit.DomainSidebar)
 	if a.host.OpenPluginSettings != nil && pluginID != "" {
@@ -134,17 +113,10 @@ func BuildTopRightInline(meter *kit.RailMeterPopoverState, signals *kit.UISignal
 	newView(meter, signals, h).buildTopRightMetersInline(winW, withSeparator)
 }
 
-// BuildPopover 渲染环形配额指示器的悬停详情浮层（顶栏模式向下右对齐，兼容竖条模式向右弹出）。
-func BuildPopover(meter *kit.RailMeterPopoverState, signals *kit.UISignals, h *Host) {
-	newView(meter, signals, h).buildRailMeterPopover()
-}
-
 func (a *view) resetRailMeterState() {
 	rm := a.meter
 	rm.HoveredID = ""
 	rm.ShownID = ""
-	rm.HoverSince = time.Time{}
-	rm.LeaveSince = time.Time{}
 	rm.VisibleCount = 0
 }
 
@@ -188,13 +160,21 @@ func (a *view) buildRailMeters() {
 		rm := a.meter
 		rm.TopRight = false
 		rm.VisibleCount = len(items)
-		if rm.Handles == nil {
-			rm.Handles = make(map[string]ui.Element, len(items))
+		if rm.ShownID != "" {
+			foundShown := false
+			for _, it := range items {
+				if it.ID == rm.ShownID {
+					foundShown = true
+					break
+				}
+			}
+			if !foundShown {
+				rm.ShownID = ""
+			}
 		}
 		ui.Column().Key("rail-meters").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(4)).Children(func() {
 			for _, item := range items {
-				it := item
-				rm.Handles[it.ID] = a.buildRailMeterButton(r, it, false)
+				a.buildRailMeterButton(r, item, false)
 			}
 			ui.Box().Key("rail-meters-sep").Style(
 				s.Width(22), s.Height(1), s.Margin(2, 0),
@@ -299,20 +279,27 @@ func (a *view) buildTopRightMetersContent(r ui.Reader[theme.Palette], keyPrefix 
 	visibleCount, hasOverflow := computeTopRightMeterLayout(len(items), winW)
 	rm.TopRight = true
 	rm.VisibleCount = visibleCount
-	if rm.Handles == nil {
-		rm.Handles = make(map[string]ui.Element, len(items)+1)
+	if rm.ShownID != "" {
+		foundShown := hasOverflow && rm.ShownID == OverflowID
+		for _, it := range items[:visibleCount] {
+			if it.ID == rm.ShownID {
+				foundShown = true
+				break
+			}
+		}
+		if !foundShown {
+			rm.ShownID = ""
+		}
 	}
 
 	ui.Row().Key(keyPrefix+"top-right-meters").Style(
 		s.NoShrink(true), s.Align(s.Center), s.Gap(topMeterSlotGap),
 	).Children(func() {
 		for _, item := range items[:visibleCount] {
-			it := item
-			rm.Handles[it.ID] = a.buildRailMeterButton(r, it, true)
+			a.buildRailMeterButton(r, item, true)
 		}
 		if hasOverflow {
-			hidden := items[visibleCount:]
-			rm.Handles[OverflowID] = a.buildTopRightMeterOverflowButton(r, keyPrefix, hidden)
+			a.buildTopRightMeterOverflowButton(r, keyPrefix, items[visibleCount:])
 		}
 		if withSeparator {
 			ui.Box().Key(keyPrefix+"top-meters-sep").Style(
@@ -323,7 +310,7 @@ func (a *view) buildTopRightMetersContent(r ui.Reader[theme.Palette], keyPrefix 
 	})
 }
 
-func (a *view) buildRailMeterButton(r ui.Reader[theme.Palette], item stateplugins.RailMeterItem, compact bool) ui.Element {
+func (a *view) buildRailMeterButton(r ui.Reader[theme.Palette], item stateplugins.RailMeterItem, compact bool) {
 	dual := !item.Disabled && len(item.Rings) >= 2
 	size, radius := float32(36), float32(18)
 	iconSize := float32(14)
@@ -353,11 +340,7 @@ func (a *view) buildRailMeterButton(r ui.Reader[theme.Palette], item stateplugin
 			return a.meter.ShownID == item.ID
 		},
 		OnHover: func(in bool) {
-			if in {
-				a.enterRailMeterHover(item.ID)
-				return
-			}
-			a.leaveRailMeterHover(item.ID)
+			a.trackMeterTriggerHover(item.ID, in)
 		},
 		OnClick: func() {
 			a.openSettings(item.ID, item.PluginID)
@@ -374,9 +357,10 @@ func (a *view) buildRailMeterButton(r ui.Reader[theme.Palette], item stateplugin
 			ui.Image(svg).Fit(ui.Contain).Style(attrs...)
 		},
 	})
+	openSig := a.attachRailMeterPreviewCard(r, btn, item, compact)
 	btn.OnPress(func(down bool) {
 		if down {
-			a.leaveRailMeterHover(item.ID)
+			openSig.Set(false)
 		}
 	})
 
@@ -386,7 +370,6 @@ func (a *view) buildRailMeterButton(r ui.Reader[theme.Palette], item stateplugin
 		drawMeterRingGlyph(painter, rect, item, trackCol, cur, compact)
 	})
 	theme.RepaintOn(btn, r)
-	return btn
 }
 
 func drawMeterRingGlyph(painter *ui.Painter, r ui.Rect, item stateplugins.RailMeterItem, trackCol s.Color, p theme.Palette, compact bool) {

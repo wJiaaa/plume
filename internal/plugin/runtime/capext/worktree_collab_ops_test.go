@@ -1,11 +1,10 @@
 // worktree_collab_ops_test.go 覆盖 workspace.worktree 9 动作真实 Git 仓库闭环、
-// scheduled.Store 兼容落盘/回滚、scheduled.Scheduler 零休眠单飞调度与 wakeups.schedule 5 动作路由。
+// 会话级 wakeups.schedule 路由，以及通用 alarms.manage / ui.notifications 能力网关路由。
 package capext
 
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,7 +20,6 @@ import (
 	"plume/internal/core/workspace/gitutil"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/plugin/host/capgate"
-	"plume/internal/plugin/runtime/capext/scheduled"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
@@ -31,6 +29,8 @@ func testWorktreeCollabCaller(pluginID string) capgate.CallerIdentity {
 		Capabilities: []pluginapi.CapabilityGrant{
 			{Name: pluginapi.CapWorktree},
 			{Name: pluginapi.CapWakeupsSchedule},
+			{Name: pluginapi.CapAlarmsManage},
+			{Name: pluginapi.CapUINotifications},
 		},
 	}
 }
@@ -353,542 +353,182 @@ func TestCapWorktreeAllNineActionsRealGitRepo(t *testing.T) {
 	assertSessErrCode(t, err, pluginapi.CodeUnsupported)
 }
 
-type fakeTimerStopper struct {
-	stopped atomic.Bool
+type stubAlarmOps struct {
+	mu     sync.Mutex
+	alarms map[string]pluginapi.AlarmRecord
 }
 
-func (f *fakeTimerStopper) Stop() bool {
-	return f.stopped.CompareAndSwap(false, true)
+func (s *stubAlarmOps) SetAlarm(pluginID string, spec pluginapi.AlarmSpec) (pluginapi.AlarmSetResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.alarms == nil {
+		s.alarms = map[string]pluginapi.AlarmRecord{}
+	}
+	rec := pluginapi.AlarmRecord{AlarmSpec: spec, NextRunAtUnixMs: 1700000000000}
+	s.alarms[pluginID+":"+spec.ID] = rec
+	return pluginapi.AlarmSetResponse{Alarm: rec, ServerNowUnixMs: 1700000000000}, nil
 }
 
-type stubScheduledHost struct {
-	mu         sync.Mutex
-	busy       map[string]bool
-	launchFn   func(ctx context.Context, task pluginapi.ScheduledTask) (string, string, error)
-	launches   []string
-	changedCnt atomic.Int32
+func (s *stubAlarmOps) GetAlarm(pluginID, id string) (pluginapi.AlarmGetResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rec, ok := s.alarms[pluginID+":"+id]
+	var ptr *pluginapi.AlarmRecord
+	if ok {
+		cp := rec
+		ptr = &cp
+	}
+	return pluginapi.AlarmGetResponse{Found: ok, Alarm: ptr, ServerNowUnixMs: 1700000000000}, nil
 }
 
-func (h *stubScheduledHost) IsSessionBusy(_ context.Context, sessionID string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.busy[sessionID]
-}
-
-func (h *stubScheduledHost) LaunchScheduledTask(ctx context.Context, task pluginapi.ScheduledTask) (string, string, error) {
-	h.mu.Lock()
-	h.launches = append(h.launches, task.ID)
-	fn := h.launchFn
-	h.mu.Unlock()
-	if fn != nil {
-		return fn(ctx, task)
-	}
-	return "sess-" + task.ID, "agent-default", nil
-}
-
-func (h *stubScheduledHost) OnTasksChanged() { h.changedCnt.Add(1) }
-
-func (h *stubScheduledHost) launchCount() int {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return len(h.launches)
-}
-
-func TestScheduledTaskStoreLegacyCompatAndAtomicRollback(t *testing.T) {
-	dataDir := t.TempDir()
-	path := scheduled.StorePath(dataDir)
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// 写入包含历史格式任务 + 损坏条目的 tasks.json，验证无损兼容并忽略坏条目。
-	legacy := `{
-  "version": 1,
-  "tasks": [
-    {
-      "id": "sched-daily-1",
-      "name": "晨报",
-      "prompt": "总结昨日进展",
-      "projectId": "proj-a",
-      "agentId": "claude-code",
-      "kind": "daily",
-      "dailyTime": "09:30",
-      "enabled": true,
-      "createdAt": 1700000000000,
-      "updatedAt": 1700000000000,
-      "lastRunAt": 1700003600000,
-      "lastSessionId": "s-old-1",
-      "lastStatus": "failed",
-      "lastError": "network timeout",
-      "unseenFailure": true
-    },
-    {"id": "corrupt-bad-time", "name": "Bad", "prompt": "p", "kind": "daily", "dailyTime": "99:99"},
-    {"id": "", "name": "NoID", "prompt": "p", "kind": "interval", "intervalMinutes": 5}
-  ]
-}`
-	if err := os.WriteFile(path, []byte(legacy), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	now := time.Date(2026, 4, 10, 8, 0, 0, 0, time.Local)
-	store, err := scheduled.NewStore(dataDir, func() time.Time { return now })
-	if err != nil {
-		t.Fatalf("scheduled.NewStore: %v", err)
-	}
-	list := store.ListTasks()
-	if len(list) != 1 {
-		t.Fatalf("expected 1 valid legacy task, got %d (%+v)", len(list), list)
-	}
-	got := list[0]
-	if got.ID != "sched-daily-1" || got.AgentID != "claude-code" || got.LastSessionID != "s-old-1" || !got.UnseenFailure || got.NextRunAt <= 0 {
-		t.Fatalf("legacy task fields mismatch: %+v", got)
-	}
-
-	// 将目标文件替换为非空目录以稳定触发原子写盘失败，验证内存状态严格回滚。
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.MkdirAll(filepath.Join(path, "blocker"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := store.Save(pluginapi.ScheduledTask{
-		Name: "WillFail", Prompt: "ping", Kind: pluginapi.ScheduledTaskKindInterval, IntervalMinutes: 10, Enabled: true,
-	}); err == nil {
-		t.Fatal("expected Save to fail when target path is a non-empty directory")
-	}
-	if len(store.ListTasks()) != 1 {
-		t.Fatalf("Save failure must roll back in-memory tasks, got %d", len(store.ListTasks()))
-	}
-	if err := store.Delete("sched-daily-1"); err == nil {
-		t.Fatal("expected Delete to fail when target path is blocked")
-	}
-	if _, ok := store.Get("sched-daily-1"); !ok {
-		t.Fatal("Delete failure must roll back in-memory task")
-	}
-}
-
-func TestScheduledTaskSchedulerSingleFlightZeroSleepAndPluginIndependent(t *testing.T) {
-	var clockMu sync.Mutex
-	curTime := time.Date(2026, 4, 10, 9, 0, 0, 0, time.Local)
-	nowFn := func() time.Time {
-		clockMu.Lock()
-		defer clockMu.Unlock()
-		return curTime
-	}
-	advance := func(d time.Duration) {
-		clockMu.Lock()
-		curTime = curTime.Add(d)
-		clockMu.Unlock()
-	}
-
-	var (
-		afterMu   sync.Mutex
-		catchupFn func()
-		stopper   = &fakeTimerStopper{}
-	)
-	tickCh := make(chan time.Time, 4)
-	checkDoneCh := make(chan int, 8)
-	host := &stubScheduledHost{busy: map[string]bool{}}
-
-	// 独立宿主调度器：未加载/未冷启动任何插件。
-	sched, err := scheduled.NewScheduler(t.TempDir(), host, scheduled.SchedulerOptions{
-		Clock:               nowFn,
-		StartupCatchupDelay: 5 * time.Second,
-		AfterFunc: func(_ time.Duration, fn func()) scheduled.TimerStopper {
-			afterMu.Lock()
-			catchupFn = fn
-			afterMu.Unlock()
-			return stopper
-		},
-		TickCh:      tickCh,
-		OnCheckDone: func(n int) { checkDoneCh <- n },
-	})
-	if err != nil {
-		t.Fatalf("scheduled.NewScheduler: %v", err)
-	}
-
-	created, err := sched.SaveTask(pluginapi.ScheduledTaskSaveRequest{
-		Task: pluginapi.ScheduledTask{
-			Name: "每 10 分钟巡检", Prompt: "check status", Kind: pluginapi.ScheduledTaskKindInterval,
-			IntervalMinutes: 10, Enabled: true,
-		},
-	})
-	if err != nil {
-		t.Fatalf("SaveTask: %v", err)
-	}
-	taskID := created.Task.ID
-
-	// 1. 后台循环启动后，推进 35 分钟（跳过 3 个周期），仅在启动补跑时补跑 1 次。
-	advance(35 * time.Minute)
-	sched.Start(context.Background())
-	if !sched.IsRunning() {
-		t.Fatal("expected scheduler IsRunning=true")
-	}
-	afterMu.Lock()
-	fn := catchupFn
-	afterMu.Unlock()
-	if fn == nil {
-		t.Fatal("expected startup AfterFunc registered synchronously during Start")
-	}
-	fn()
-	select {
-	case n := <-checkDoneCh:
-		if n != 1 {
-			t.Fatalf("startup catchup should trigger once after missed periods, got %d", n)
+func (s *stubAlarmOps) ListAlarms(pluginID string) (pluginapi.AlarmListResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var list []pluginapi.AlarmRecord
+	prefix := pluginID + ":"
+	for k, v := range s.alarms {
+		if strings.HasPrefix(k, prefix) {
+			list = append(list, v)
 		}
-	case <-time.After(2 * time.Second):
-		t.Fatal("timed out waiting for startup catchup")
 	}
-	// 立即补发 tick 不得重跑（尚未到下一个 10 分钟周期）。
-	tickCh <- nowFn()
-	if n := <-checkDoneCh; n != 0 {
-		t.Fatalf("same period tick should trigger 0, got %d", n)
-	}
-
-	// 2. 会话处于忙碌/等待审批态时，即使到期也必须跳过，不得叠跑。
-	advance(11 * time.Minute)
-	snap, _ := sched.Get(taskID)
-	host.mu.Lock()
-	host.busy[snap.LastSessionID] = true
-	host.mu.Unlock()
-	tickCh <- nowFn()
-	if n := <-checkDoneCh; n != 0 {
-		t.Fatalf("busy session should skip trigger, got %d", n)
-	}
-	if _, err := sched.RunNow(context.Background(), taskID); !errors.Is(err, scheduled.ErrTaskAlreadyRunning) {
-		t.Fatalf("RunNow on busy session should return scheduled.ErrTaskAlreadyRunning, got %v", err)
-	}
-
-	// 3. 并发 RunNow + CheckDue 同 TaskID 严格单飞互斥（用通道精确同步，零 sleep）。
-	host.mu.Lock()
-	host.busy[snap.LastSessionID] = false
-	entered := make(chan struct{})
-	release := make(chan struct{})
-	var seq atomic.Int32
-	host.launchFn = func(_ context.Context, task pluginapi.ScheduledTask) (string, string, error) {
-		if seq.Add(1) == 1 {
-			close(entered)
-			<-release
-		}
-		return "sess-singleflight", "claude-code", nil
-	}
-	host.mu.Unlock()
-
-	var wg sync.WaitGroup
-	wg.Add(1)
-	var firstErr error
-	go func() {
-		defer wg.Done()
-		_, firstErr = sched.RunNow(context.Background(), taskID)
-	}()
-	<-entered
-	if _, err := sched.RunNow(context.Background(), taskID); !errors.Is(err, scheduled.ErrTaskAlreadyRunning) {
-		t.Fatalf("concurrent RunNow must fail with scheduled.ErrTaskAlreadyRunning, got %v", err)
-	}
-	if got := sched.CheckDue(context.Background()); got != 0 {
-		t.Fatalf("concurrent CheckDue must skip in-flight task, got %d", got)
-	}
-	close(release)
-	wg.Wait()
-	if firstErr != nil {
-		t.Fatalf("first RunNow failed: %v", firstErr)
-	}
-	if seq.Load() != 1 {
-		t.Fatalf("expected exactly 1 launch under single-flight, got %d", seq.Load())
-	}
-
-	// 4. 宿主预登记 + 快失败竞态保护，以及删会话时保留 AgentID。
-	host.mu.Lock()
-	host.launchFn = func(_ context.Context, task pluginapi.ScheduledTask) (string, string, error) {
-		if _, err := sched.RecordRunStarted(task.ID, "sess-fastfail", "codex"); err != nil {
-			return "", "", err
-		}
-		if _, _, err := sched.OnTurnFinished("sess-fastfail", true, "provider down"); err != nil {
-			return "", "", err
-		}
-		return "sess-fastfail", "codex", nil
-	}
-	host.mu.Unlock()
-
-	resTask, err := sched.RunNow(context.Background(), taskID)
-	if err != nil {
-		t.Fatalf("RunNow fast-fail race: %v", err)
-	}
-	if resTask.LastStatus != pluginapi.ScheduledTaskStatusFailed || !resTask.UnseenFailure || resTask.AgentID != "codex" {
-		t.Fatalf("fast-fail status must not be overwritten to running: %+v", resTask)
-	}
-	// 快失败结算后重复送达完成通知不得覆盖既有失败状态、时间或错误原因。
-	fastFailChangedBefore := host.changedCnt.Load()
-	if _, matched, dupErr := sched.OnTurnFinished("sess-fastfail", false, ""); dupErr != nil || matched {
-		t.Fatalf("duplicate finish after fast-fail must be ignored: matched=%v err=%v", matched, dupErr)
-	}
-	if host.changedCnt.Load() != fastFailChangedBefore {
-		t.Fatalf("duplicate finish must not emit OnTasksChanged: before=%d after=%d", fastFailChangedBefore, host.changedCnt.Load())
-	}
-	afterDupFastFail, _ := sched.Get(taskID)
-	if afterDupFastFail.LastStatus != pluginapi.ScheduledTaskStatusFailed || afterDupFastFail.LastError != "provider down" ||
-		!afterDupFastFail.UnseenFailure || afterDupFastFail.LastRunAt != resTask.LastRunAt {
-		t.Fatalf("duplicate finish altered fast-fail record: got=%+v want=%+v", afterDupFastFail, resTask)
-	}
-
-	// 同会话 ID 复用且预登记+快失败时，commitRunStarted 仍不得把终态写回 running。
-	advance(time.Minute)
-	host.mu.Lock()
-	host.launchFn = func(_ context.Context, task pluginapi.ScheduledTask) (string, string, error) {
-		if _, err := sched.RecordRunStarted(task.ID, "sess-fastfail", "codex"); err != nil {
-			return "", "", err
-		}
-		if _, _, err := sched.OnTurnFinished("sess-fastfail", true, "reused sid fastfail"); err != nil {
-			return "", "", err
-		}
-		return "sess-fastfail", "codex", nil
-	}
-	host.mu.Unlock()
-	reusedRes, err := sched.RunNow(context.Background(), taskID)
-	if err != nil {
-		t.Fatalf("RunNow reused-session fast-fail: %v", err)
-	}
-	if reusedRes.LastStatus != pluginapi.ScheduledTaskStatusFailed || reusedRes.LastError != "reused sid fastfail" || !reusedRes.UnseenFailure {
-		t.Fatalf("reused-session fast-fail must not be overwritten to running: %+v", reusedRes)
-	}
-
-	cleared, err := sched.OnSessionDeleted("sess-fastfail")
-	if err != nil || cleared != 1 {
-		t.Fatalf("OnSessionDeleted: cleared=%d err=%v", cleared, err)
-	}
-	afterDel, _ := sched.Get(taskID)
-	if afterDel.LastSessionID != "" || afterDel.AgentID != "codex" {
-		t.Fatalf("OnSessionDeleted must clear LastSessionID and keep AgentID: %+v", afterDel)
-	}
-
-	// 5. 同名任务再触发：上轮迟到结果与本轮重复通知均不得覆盖最近运行结果和未读提醒。
-	advance(time.Minute)
-	host.mu.Lock()
-	host.launchFn = func(_ context.Context, _ pluginapi.ScheduledTask) (string, string, error) {
-		return "sess-run-old", "codex", nil
-	}
-	host.mu.Unlock()
-	runOld, err := sched.RunNow(context.Background(), taskID)
-	if err != nil || runOld.LastSessionID != "sess-run-old" || runOld.LastStatus != pluginapi.ScheduledTaskStatusRunning {
-		t.Fatalf("RunNow old run unexpected: task=%+v err=%v", runOld, err)
-	}
-
-	advance(time.Minute)
-	host.mu.Lock()
-	host.launchFn = func(_ context.Context, _ pluginapi.ScheduledTask) (string, string, error) {
-		return "sess-run-new", "codex", nil
-	}
-	host.mu.Unlock()
-	runNew, err := sched.RunNow(context.Background(), taskID)
-	if err != nil || runNew.LastSessionID != "sess-run-new" || runNew.LastStatus != pluginapi.ScheduledTaskStatusRunning {
-		t.Fatalf("RunNow new run unexpected: task=%+v err=%v", runNew, err)
-	}
-
-	changedBeforeLate := host.changedCnt.Load()
-	if _, matched, lateErr := sched.OnTurnFinished("sess-run-old", true, "late old failure"); lateErr != nil || matched {
-		t.Fatalf("late finish from previous run must be ignored: matched=%v err=%v", matched, lateErr)
-	}
-	if host.changedCnt.Load() != changedBeforeLate {
-		t.Fatalf("late finish must not emit OnTasksChanged: before=%d after=%d", changedBeforeLate, host.changedCnt.Load())
-	}
-	midNew, _ := sched.Get(taskID)
-	if midNew.LastSessionID != "sess-run-new" || midNew.LastStatus != pluginapi.ScheduledTaskStatusRunning || midNew.LastRunAt != runNew.LastRunAt {
-		t.Fatalf("late finish corrupted current running task: got=%+v", midNew)
-	}
-
-	doneNew, matched, finErr := sched.OnTurnFinished("sess-run-new", false, "")
-	if finErr != nil || !matched || doneNew.LastStatus != pluginapi.ScheduledTaskStatusDone || doneNew.UnseenFailure {
-		t.Fatalf("current run finish should settle once to done: task=%+v matched=%v err=%v", doneNew, matched, finErr)
-	}
-	changedBeforeDup := host.changedCnt.Load()
-	if _, dupMatched, dupErr := sched.OnTurnFinished("sess-run-new", true, "duplicate late error"); dupErr != nil || dupMatched {
-		t.Fatalf("duplicate finish for settled run must be ignored: matched=%v err=%v", dupMatched, dupErr)
-	}
-	if host.changedCnt.Load() != changedBeforeDup {
-		t.Fatalf("duplicate finish must not emit OnTasksChanged: before=%d after=%d", changedBeforeDup, host.changedCnt.Load())
-	}
-	afterDupNew, _ := sched.Get(taskID)
-	if afterDupNew.LastStatus != pluginapi.ScheduledTaskStatusDone || afterDupNew.LastError != "" ||
-		afterDupNew.UnseenFailure || afterDupNew.LastRunAt != runNew.LastRunAt {
-		t.Fatalf("duplicate finish altered settled run: got=%+v", afterDupNew)
-	}
-
-	// 6. 任务运行中被删除后，迟到收尾通知必须安全忽略，不得复活任务或新增未读失败。
-	advance(time.Minute)
-	host.mu.Lock()
-	host.launchFn = func(_ context.Context, _ pluginapi.ScheduledTask) (string, string, error) {
-		return "sess-before-delete", "codex", nil
-	}
-	host.mu.Unlock()
-	if _, err := sched.RunNow(context.Background(), taskID); err != nil {
-		t.Fatalf("RunNow before delete: %v", err)
-	}
-	if err := sched.RemoveTask(taskID); err != nil {
-		t.Fatalf("RemoveTask: %v", err)
-	}
-	changedBeforePostDel := host.changedCnt.Load()
-	if _, matched, delFinErr := sched.OnTurnFinished("sess-before-delete", true, "after delete"); delFinErr != nil || matched {
-		t.Fatalf("finish after task deletion must be ignored: matched=%v err=%v", matched, delFinErr)
-	}
-	if host.changedCnt.Load() != changedBeforePostDel {
-		t.Fatalf("finish after delete must not emit OnTasksChanged: before=%d after=%d", changedBeforePostDel, host.changedCnt.Load())
-	}
-	if _, exists := sched.Get(taskID); exists || len(sched.UnseenFailures()) != 0 {
-		t.Fatalf("finish after delete must not resurrect task or unseen failure: unseen=%d", len(sched.UnseenFailures()))
-	}
-
-	// 7. 模拟重启重载磁盘遗留 running 状态：旧进程会话的后续轮次不得误结算，重启后新发起的调度仍可正常单次结算。
-	restartDir := t.TempDir()
-	restartHost := &stubScheduledHost{busy: map[string]bool{}}
-	preRestart, err := scheduled.NewScheduler(restartDir, restartHost, scheduled.SchedulerOptions{Clock: nowFn})
-	if err != nil {
-		t.Fatalf("scheduled.NewScheduler preRestart: %v", err)
-	}
-	savedRestart, err := preRestart.SaveTask(pluginapi.ScheduledTaskSaveRequest{
-		Task: pluginapi.ScheduledTask{
-			Name: "重启隔离验证", Prompt: "check", Kind: pluginapi.ScheduledTaskKindInterval, IntervalMinutes: 15, Enabled: true,
-		},
-	})
-	if err != nil {
-		t.Fatalf("SaveTask restart: %v", err)
-	}
-	restartHost.mu.Lock()
-	restartHost.launchFn = func(_ context.Context, _ pluginapi.ScheduledTask) (string, string, error) {
-		return "sess-pre-restart", "codex", nil
-	}
-	restartHost.mu.Unlock()
-	if _, err := preRestart.RunNow(context.Background(), savedRestart.Task.ID); err != nil {
-		t.Fatalf("RunNow preRestart: %v", err)
-	}
-	postRestart, err := scheduled.NewScheduler(restartDir, restartHost, scheduled.SchedulerOptions{Clock: nowFn})
-	if err != nil {
-		t.Fatalf("scheduled.NewScheduler postRestart: %v", err)
-	}
-	if _, matched, err := postRestart.OnTurnFinished("sess-pre-restart", true, "manual after restart"); err != nil || matched {
-		t.Fatalf("stale running task reloaded from disk must not settle on post-restart turn: matched=%v err=%v", matched, err)
-	}
-	reloadedSnap, _ := postRestart.Get(savedRestart.Task.ID)
-	if reloadedSnap.UnseenFailure || reloadedSnap.LastError != "" || reloadedSnap.LastStatus != pluginapi.ScheduledTaskStatusRunning {
-		t.Fatalf("post-restart turn altered stale reloaded task: %+v", reloadedSnap)
-	}
-	restartHost.mu.Lock()
-	restartHost.launchFn = func(_ context.Context, _ pluginapi.ScheduledTask) (string, string, error) {
-		return "sess-post-restart", "codex", nil
-	}
-	restartHost.mu.Unlock()
-	if _, err := postRestart.RunNow(context.Background(), savedRestart.Task.ID); err != nil {
-		t.Fatalf("RunNow postRestart: %v", err)
-	}
-	if settled, matched, err := postRestart.OnTurnFinished("sess-post-restart", false, ""); err != nil || !matched || settled.LastStatus != pluginapi.ScheduledTaskStatusDone {
-		t.Fatalf("fresh post-restart run should settle once: task=%+v matched=%v err=%v", settled, matched, err)
-	}
-
-	sched.Stop()
-	if sched.IsRunning() {
-		t.Fatal("expected scheduler stopped cleanly")
-	}
+	return pluginapi.AlarmListResponse{Alarms: list, ServerNowUnixMs: 1700000000000}, nil
 }
 
-func TestCapWakeupsScheduleFiveTaskActionsAndLegacySessionWakeupCompat(t *testing.T) {
-	now := time.Date(2026, 4, 10, 10, 0, 0, 0, time.Local)
-	host := &stubScheduledHost{busy: map[string]bool{}}
-	sched, err := scheduled.NewScheduler(t.TempDir(), host, scheduled.SchedulerOptions{
-		Clock: func() time.Time { return now },
-	})
-	if err != nil {
-		t.Fatal(err)
+func (s *stubAlarmOps) ClearAlarms(pluginID, id string, all bool) (pluginapi.AlarmClearResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := 0
+	if all {
+		prefix := pluginID + ":"
+		for k := range s.alarms {
+			if strings.HasPrefix(k, prefix) {
+				delete(s.alarms, k)
+				removed++
+			}
+		}
+	} else if _, ok := s.alarms[pluginID+":"+id]; ok {
+		delete(s.alarms, pluginID+":"+id)
+		removed = 1
 	}
+	return pluginapi.AlarmClearResponse{OK: true, Removed: removed}, nil
+}
 
-	// 1. 即使 SessionOps 为 nil，5 个持久化任务动作仍正常工作。
-	routerTasksOnly := capimpl.New(capimpl.Config{})
-	RegisterAll(routerTasksOnly, Deps{ScheduledOps: sched})
-	caller := testWorktreeCollabCaller(scheduled.PluginID)
+type stubNotifOps struct {
+	mu    sync.Mutex
+	items map[string]pluginapi.NotificationSpec
+}
 
-	// save (create)
-	raw, err := invokeSess(t, routerTasksOnly, caller, pluginapi.CapWakeupsSchedule, pluginapi.WakeupActionSave, "", pluginapi.ScheduledTaskSaveRequest{
-		Task: pluginapi.ScheduledTask{
-			Name: "日报", Prompt: "生成日报", Kind: pluginapi.ScheduledTaskKindDaily, DailyTime: "09:30", Enabled: true,
-		},
-	})
-	if err != nil {
-		t.Fatalf("wakeups.schedule save create: %v", err)
+func (s *stubNotifOps) UpsertNotification(pluginID string, spec pluginapi.NotificationSpec) (pluginapi.NotificationUpsertResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.items == nil {
+		s.items = map[string]pluginapi.NotificationSpec{}
 	}
-	var saveResp pluginapi.ScheduledTaskSaveResponse
-	if err := json.Unmarshal(raw, &saveResp); err != nil || saveResp.Task.ID == "" || saveResp.Task.NextRunAt <= 0 {
-		t.Fatalf("unexpected save resp: %+v err=%v", saveResp, err)
-	}
-	tid := saveResp.Task.ID
+	s.items[pluginID+":"+spec.ID] = spec
+	return pluginapi.NotificationUpsertResponse{Notification: spec}, nil
+}
 
-	// list (scope=="tasks")
-	raw, err = invokeSess(t, routerTasksOnly, caller, pluginapi.CapWakeupsSchedule, pluginapi.WakeupActionList, "", pluginapi.ScheduledTaskListRequest{
-		Scope: pluginapi.WakeupScopeTasks,
-	})
-	if err != nil {
-		t.Fatalf("wakeups.schedule list tasks: %v", err)
+func (s *stubNotifOps) RemoveNotification(pluginID, id string) (pluginapi.NotificationRemoveResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := 0
+	if _, ok := s.items[pluginID+":"+id]; ok {
+		delete(s.items, pluginID+":"+id)
+		removed = 1
 	}
-	var listResp pluginapi.ScheduledTaskListResponse
-	if err := json.Unmarshal(raw, &listResp); err != nil || len(listResp.Tasks) != 1 || listResp.ServerNowUnixMs != now.UnixMilli() {
-		t.Fatalf("unexpected list tasks resp: %+v err=%v", listResp, err)
-	}
+	return pluginapi.NotificationRemoveResponse{OK: true, Removed: removed}, nil
+}
 
-	// run_now
-	raw, err = invokeSess(t, routerTasksOnly, caller, pluginapi.CapWakeupsSchedule, pluginapi.WakeupActionRunNow, "", pluginapi.ScheduledTaskRunNowRequest{
-		TaskID: tid,
-	})
-	if err != nil {
-		t.Fatalf("wakeups.schedule run_now: %v", err)
+func (s *stubNotifOps) ListNotifications(pluginID string) (pluginapi.NotificationListResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var list []pluginapi.NotificationSpec
+	prefix := pluginID + ":"
+	for k, v := range s.items {
+		if strings.HasPrefix(k, prefix) {
+			list = append(list, v)
+		}
 	}
-	var runResp pluginapi.ScheduledTaskRunNowResponse
-	if err := json.Unmarshal(raw, &runResp); err != nil || runResp.SessionID == "" || runResp.Task.LastStatus != pluginapi.ScheduledTaskStatusRunning {
-		t.Fatalf("unexpected run_now resp: %+v err=%v", runResp, err)
-	}
+	return pluginapi.NotificationListResponse{Notifications: list}, nil
+}
 
-	// 标记失败后测 save(markSeen) 与 save(toggleEnabled) 与 check_due
-	_, _, _ = sched.OnTurnFinished(runResp.SessionID, true, "oops")
-	raw, err = invokeSess(t, routerTasksOnly, caller, pluginapi.CapWakeupsSchedule, pluginapi.WakeupActionCheckDue, "", pluginapi.ScheduledTaskCheckDueRequest{})
-	if err != nil {
-		t.Fatalf("wakeups.schedule check_due: %v", err)
+func (s *stubNotifOps) ClearNotifications(pluginID string) (pluginapi.NotificationClearResponse, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	removed := 0
+	prefix := pluginID + ":"
+	for k := range s.items {
+		if strings.HasPrefix(k, prefix) {
+			delete(s.items, k)
+			removed++
+		}
 	}
-	var dueResp pluginapi.ScheduledTaskCheckDueResponse
-	if err := json.Unmarshal(raw, &dueResp); err != nil || dueResp.UnseenFailureCount != 1 {
-		t.Fatalf("unexpected check_due resp: %+v err=%v", dueResp, err)
-	}
-	toggleOff := false
-	raw, err = invokeSess(t, routerTasksOnly, caller, pluginapi.CapWakeupsSchedule, pluginapi.WakeupActionSave, "", pluginapi.ScheduledTaskSaveRequest{
-		Task: pluginapi.ScheduledTask{ID: tid}, MarkSeen: true, ToggleEnabled: &toggleOff,
-	})
-	saveResp = pluginapi.ScheduledTaskSaveResponse{}
-	if err != nil || json.Unmarshal(raw, &saveResp) != nil || saveResp.MarkedCount != 1 || saveResp.Task.Enabled || saveResp.Task.UnseenFailure {
-		t.Fatalf("unexpected markSeen+toggle resp: %+v err=%v", saveResp, err)
-	}
+	return pluginapi.NotificationClearResponse{OK: true, Removed: removed}, nil
+}
 
-	// 校验错误码映射
-	_, err = invokeSess(t, routerTasksOnly, caller, pluginapi.CapWakeupsSchedule, pluginapi.WakeupActionSave, "", pluginapi.ScheduledTaskSaveRequest{
-		Task: pluginapi.ScheduledTask{Name: "Bad", Prompt: "p", Kind: pluginapi.ScheduledTaskKindDaily, DailyTime: "25:00"},
-	})
-	assertSessErrCode(t, err, pluginapi.CodeInvalidArgument)
-	_, err = invokeSess(t, routerTasksOnly, caller, pluginapi.CapWakeupsSchedule, pluginapi.WakeupActionRemove, "", pluginapi.ScheduledTaskRemoveRequest{
-		TaskID: "missing-id",
-	})
-	assertSessErrCode(t, err, pluginapi.CodeNotFound)
-
-	// remove
-	raw, err = invokeSess(t, routerTasksOnly, caller, pluginapi.CapWakeupsSchedule, pluginapi.WakeupActionRemove, "", pluginapi.ScheduledTaskRemoveRequest{
-		TaskID: tid,
-	})
-	if err != nil {
-		t.Fatalf("wakeups.schedule remove: %v", err)
-	}
-	var rmResp pluginapi.ScheduledTaskRemoveResponse
-	if err := json.Unmarshal(raw, &rmResp); err != nil || !rmResp.OK || rmResp.TaskID != tid {
-		t.Fatalf("unexpected remove resp: %+v err=%v", rmResp, err)
-	}
-
-	// 2. 会话级 wakeups.schedule（无 scope 的 list / schedule / cancel）100% 保持原语义不回归。
+func TestCapAlarmsNotificationsAndSessionWakeupsRouting(t *testing.T) {
+	alarmOps := &stubAlarmOps{}
+	notifOps := &stubNotifOps{}
 	fakeOps := &fakeSessionOps{}
-	routerBoth := capimpl.New(capimpl.Config{})
-	RegisterAll(routerBoth, Deps{SessionOps: fakeOps, ScheduledOps: sched})
+	router := capimpl.New(capimpl.Config{})
+	RegisterAll(router, Deps{SessionOps: fakeOps, AlarmOps: alarmOps, NotificationOps: notifOps})
+	caller := testWorktreeCollabCaller("com.plumeai.demo")
 
-	raw, err = invokeSess(t, routerBoth, caller, pluginapi.CapWakeupsSchedule, "schedule", "sess-legacy", map[string]any{
+	// 1. alarms.manage 四动作：set / get / list / clear。
+	raw, err := invokeSess(t, router, caller, pluginapi.CapAlarmsManage, pluginapi.AlarmActionSet, "", pluginapi.AlarmSetRequest{
+		Alarm: pluginapi.AlarmSpec{ID: "daily-1", Kind: pluginapi.AlarmKindDaily, DailyTime: "09:30", MisfirePolicy: pluginapi.AlarmMisfireFireOnce},
+	})
+	if err != nil {
+		t.Fatalf("alarms.manage set: %v", err)
+	}
+	var setResp pluginapi.AlarmSetResponse
+	if err := json.Unmarshal(raw, &setResp); err != nil || setResp.Alarm.ID != "daily-1" {
+		t.Fatalf("unexpected alarm set resp: %+v err=%v", setResp, err)
+	}
+	raw, err = invokeSess(t, router, caller, pluginapi.CapAlarmsManage, pluginapi.AlarmActionGet, "", pluginapi.AlarmGetRequest{ID: "daily-1"})
+	var getResp pluginapi.AlarmGetResponse
+	if err != nil || json.Unmarshal(raw, &getResp) != nil || !getResp.Found || getResp.Alarm == nil {
+		t.Fatalf("unexpected alarm get resp: %+v err=%v", getResp, err)
+	}
+	raw, err = invokeSess(t, router, caller, pluginapi.CapAlarmsManage, pluginapi.AlarmActionList, "", map[string]any{})
+	var listResp pluginapi.AlarmListResponse
+	if err != nil || json.Unmarshal(raw, &listResp) != nil || len(listResp.Alarms) != 1 {
+		t.Fatalf("unexpected alarm list resp: %+v err=%v", listResp, err)
+	}
+	raw, err = invokeSess(t, router, caller, pluginapi.CapAlarmsManage, pluginapi.AlarmActionClear, "", pluginapi.AlarmClearRequest{ID: "daily-1"})
+	var clrResp pluginapi.AlarmClearResponse
+	if err != nil || json.Unmarshal(raw, &clrResp) != nil || !clrResp.OK || clrResp.Removed != 1 {
+		t.Fatalf("unexpected alarm clear resp: %+v err=%v", clrResp, err)
+	}
+
+	// 2. ui.notifications 四动作：upsert / list / remove / clear。
+	raw, err = invokeSess(t, router, caller, pluginapi.CapUINotifications, pluginapi.NotificationActionUpsert, "", pluginapi.NotificationUpsertRequest{
+		Notification: pluginapi.NotificationSpec{ID: "n-1", Title: "Alert", Tone: pluginapi.NotificationToneDanger, Unread: true},
+	})
+	if err != nil {
+		t.Fatalf("ui.notifications upsert: %v", err)
+	}
+	raw, err = invokeSess(t, router, caller, pluginapi.CapUINotifications, pluginapi.NotificationActionList, "", map[string]any{})
+	var nList pluginapi.NotificationListResponse
+	if err != nil || json.Unmarshal(raw, &nList) != nil || len(nList.Notifications) != 1 {
+		t.Fatalf("unexpected notif list resp: %+v err=%v", nList, err)
+	}
+	raw, err = invokeSess(t, router, caller, pluginapi.CapUINotifications, pluginapi.NotificationActionRemove, "", pluginapi.NotificationRemoveRequest{ID: "n-1"})
+	var nRm pluginapi.NotificationRemoveResponse
+	if err != nil || json.Unmarshal(raw, &nRm) != nil || !nRm.OK || nRm.Removed != 1 {
+		t.Fatalf("unexpected notif remove resp: %+v err=%v", nRm, err)
+	}
+	_, _ = invokeSess(t, router, caller, pluginapi.CapUINotifications, pluginapi.NotificationActionUpsert, "", pluginapi.NotificationUpsertRequest{
+		Notification: pluginapi.NotificationSpec{ID: "n-2", Title: "Alert 2", Unread: true},
+	})
+	raw, err = invokeSess(t, router, caller, pluginapi.CapUINotifications, pluginapi.NotificationActionClear, "", map[string]any{})
+	var nClr pluginapi.NotificationClearResponse
+	if err != nil || json.Unmarshal(raw, &nClr) != nil || !nClr.OK || nClr.Removed != 1 {
+		t.Fatalf("unexpected notif clear resp: %+v err=%v", nClr, err)
+	}
+
+	// 3. 会话级 wakeups.schedule（list / schedule / cancel）保持原语义不回归。
+	raw, err = invokeSess(t, router, caller, pluginapi.CapWakeupsSchedule, "schedule", "sess-legacy", map[string]any{
 		"prompt": "check build", "delaySeconds": 60, "reason": "ci",
 	})
 	if err != nil {
@@ -902,7 +542,7 @@ func TestCapWakeupsScheduleFiveTaskActionsAndLegacySessionWakeupCompat(t *testin
 	if err := json.Unmarshal(raw, &legSched); err != nil || !legSched.OK || legSched.WakeupID == "" {
 		t.Fatalf("unexpected legacy schedule resp: %s err=%v", raw, err)
 	}
-	raw, err = invokeSess(t, routerBoth, caller, pluginapi.CapWakeupsSchedule, "list", "sess-legacy", map[string]any{})
+	raw, err = invokeSess(t, router, caller, pluginapi.CapWakeupsSchedule, "list", "sess-legacy", map[string]any{})
 	if err != nil {
 		t.Fatalf("legacy wakeups.schedule list: %v", err)
 	}
@@ -913,153 +553,12 @@ func TestCapWakeupsScheduleFiveTaskActionsAndLegacySessionWakeupCompat(t *testin
 	if err := json.Unmarshal(raw, &legList); err != nil || legList.SessionID != "sess-legacy" || len(legList.Wakeups) == 0 {
 		t.Fatalf("unexpected legacy list resp: %s err=%v", raw, err)
 	}
-	if _, err := invokeSess(t, routerBoth, caller, pluginapi.CapWakeupsSchedule, "cancel", "sess-legacy", map[string]any{"wakeupId": legSched.WakeupID}); err != nil {
+	if _, err := invokeSess(t, router, caller, pluginapi.CapWakeupsSchedule, "cancel", "sess-legacy", map[string]any{"wakeupId": legSched.WakeupID}); err != nil {
 		t.Fatalf("legacy wakeups.schedule cancel: %v", err)
 	}
 }
 
-func TestScheduledTaskCheckDueTOCTOUAndEditPreservesProjectID(t *testing.T) {
-	var clockMu sync.Mutex
-	curTime := time.Date(2026, 4, 10, 9, 0, 0, 0, time.Local)
-	nowFn := func() time.Time {
-		clockMu.Lock()
-		defer clockMu.Unlock()
-		return curTime
-	}
-	advance := func(d time.Duration) {
-		clockMu.Lock()
-		curTime = curTime.Add(d)
-		clockMu.Unlock()
-	}
-
-	dataDir := t.TempDir()
-	host := &stubScheduledHost{busy: map[string]bool{}}
-	sched, err := scheduled.NewScheduler(dataDir, host, scheduled.SchedulerOptions{Clock: nowFn})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// 1. 编辑存量任务：未改 CWD 且未传 ProjectID 时兜底保留原 ProjectID；改动 CWD 后不再沿用旧 ProjectID。
-	saved, err := sched.SaveTask(pluginapi.ScheduledTaskSaveRequest{
-		Task: pluginapi.ScheduledTask{
-			Name: "项目巡检", Prompt: "check", ProjectID: "proj-keep", CWD: "/repo/alpha",
-			Kind: pluginapi.ScheduledTaskKindInterval, IntervalMinutes: 10, Enabled: true,
-		},
-	})
-	if err != nil || saved.Task.ProjectID != "proj-keep" {
-		t.Fatalf("create task with projectId failed: %+v err=%v", saved, err)
-	}
-	editedSameCWD, err := sched.SaveTask(pluginapi.ScheduledTaskSaveRequest{
-		Task: pluginapi.ScheduledTask{
-			ID: saved.Task.ID, Name: "项目巡检-改名", Prompt: "check v2", ProjectID: "", CWD: "/repo/alpha",
-			Kind: pluginapi.ScheduledTaskKindInterval, IntervalMinutes: 15, Enabled: true,
-		},
-	})
-	if err != nil || editedSameCWD.Task.ProjectID != "proj-keep" {
-		t.Fatalf("editing task with unchanged CWD must preserve ProjectID, got %+v err=%v", editedSameCWD.Task, err)
-	}
-	// 重载磁盘确认 ProjectID 已真实持久化。
-	reloaded, err := scheduled.NewStore(dataDir, nowFn)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, ok := reloaded.Get(saved.Task.ID); !ok || got.ProjectID != "proj-keep" {
-		t.Fatalf("reloaded task must preserve ProjectID, got %+v ok=%v", got, ok)
-	}
-	editedNewCWD, err := sched.SaveTask(pluginapi.ScheduledTaskSaveRequest{
-		Task: pluginapi.ScheduledTask{
-			ID: saved.Task.ID, Name: "项目巡检-换目录", Prompt: "check v3", ProjectID: "", CWD: "/repo/beta",
-			Kind: pluginapi.ScheduledTaskKindInterval, IntervalMinutes: 15, Enabled: true,
-		},
-	})
-	if err != nil || editedNewCWD.Task.ProjectID != "" {
-		t.Fatalf("editing task with new CWD and empty ProjectID should clear stale ProjectID, got %+v err=%v", editedNewCWD.Task, err)
-	}
-	if err := sched.RemoveTask(saved.Task.ID); err != nil {
-		t.Fatal(err)
-	}
-
-	// 2. TOCTOU 回归：CheckDue 已拍齐 [gate, fastFail, fastDone, midDisabled] 四个到期任务快照后：
-	//    在 gate 执行期间，并发抢先对 fastFail 执行 RunNow（失败且 LastSessionID==""）、
-	//    对 fastDone 执行 RunNow（立即 OnTurnFinished 结束且 IsSessionBusy==false）、
-	//    并将 midDisabled 停用；CheckDue 继续扫描剩余三项时全部必须跳过（零双跑、不误触发停用任务）。
-	makeTask := func(id, name string) string {
-		res, sErr := sched.SaveTask(pluginapi.ScheduledTaskSaveRequest{
-			Task: pluginapi.ScheduledTask{
-				ID: id, Name: name, Prompt: "run " + name,
-				Kind: pluginapi.ScheduledTaskKindInterval, IntervalMinutes: 5, Enabled: true,
-			},
-		})
-		if sErr != nil {
-			t.Fatalf("create %s: %v", id, sErr)
-		}
-		advance(time.Second)
-		return res.Task.ID
-	}
-	idGate := makeTask("t-1-gate", "Gate")
-	idFastFail := makeTask("t-2-fastfail", "FastFail")
-	idFastDone := makeTask("t-3-fastdone", "FastDone")
-	idDisabled := makeTask("t-4-disabled", "DisabledMidScan")
-
-	advance(10 * time.Minute)
-	var countsMu sync.Mutex
-	launchCounts := map[string]int{}
-	host.mu.Lock()
-	host.launchFn = func(ctx context.Context, task pluginapi.ScheduledTask) (string, string, error) {
-		countsMu.Lock()
-		launchCounts[task.ID]++
-		countsMu.Unlock()
-		switch task.ID {
-		case idGate:
-			// 并发执行 RunNow(fastFail) 与 RunNow(fastDone)，并中途停用 midDisabled。
-			var wg sync.WaitGroup
-			wg.Add(2)
-			go func() {
-				defer wg.Done()
-				_, _ = sched.RunNow(ctx, idFastFail)
-			}()
-			go func() {
-				defer wg.Done()
-				if _, rErr := sched.RunNow(ctx, idFastDone); rErr != nil {
-					t.Errorf("RunNow(fastDone) failed: %v", rErr)
-				}
-			}()
-			wg.Wait()
-			off := false
-			if _, sErr := sched.SaveTask(pluginapi.ScheduledTaskSaveRequest{
-				Task: pluginapi.ScheduledTask{ID: idDisabled}, ToggleEnabled: &off,
-			}); sErr != nil {
-				t.Errorf("disable midDisabled failed: %v", sErr)
-			}
-			return "sess-gate", "agent-1", nil
-		case idFastFail:
-			return "", "", errors.New("immediate provider failure")
-		case idFastDone:
-			if _, recErr := sched.RecordRunStarted(task.ID, "sess-fastdone", "agent-1"); recErr != nil {
-				return "", "", recErr
-			}
-			if _, _, finErr := sched.OnTurnFinished("sess-fastdone", false, ""); finErr != nil {
-				return "", "", finErr
-			}
-			return "sess-fastdone", "agent-1", nil
-		default:
-			return "sess-" + task.ID, "agent-1", nil
-		}
-	}
-	host.mu.Unlock()
-
-	triggered := sched.CheckDue(context.Background())
-	if triggered != 1 {
-		t.Fatalf("CheckDue should count only gate (1), got %d (counts=%v)", triggered, launchCounts)
-	}
-	countsMu.Lock()
-	defer countsMu.Unlock()
-	if launchCounts[idGate] != 1 || launchCounts[idFastFail] != 1 || launchCounts[idFastDone] != 1 || launchCounts[idDisabled] != 0 {
-		t.Fatalf("TOCTOU violation: expected gate=1 fastFail=1 fastDone=1 disabled=0, got %v", launchCounts)
-	}
-}
-
-func TestWorktreeMustFixStatusHooksStartupCleanDirtyPayloadAndScheduledEnvSessionStatus(t *testing.T) {
+func TestWorktreeMustFixStatusHooksStartupCleanDirtyPayload(t *testing.T) {
 	ctx := context.Background()
 	repo := initTestGitRepo(t)
 	dataDir := t.TempDir()
@@ -1169,78 +668,5 @@ func TestWorktreeMustFixStatusHooksStartupCleanDirtyPayloadAndScheduledEnvSessio
 	}
 	if _, ok := LookupWorktreeRecord(coord, keptSess.ID); !ok {
 		t.Fatalf("StartupMaintainWorktrees must keep existing session %s", keptSess.ID)
-	}
-
-	// 4. 定时任务：新建空环境任务捕获当前会话环境，且 List 透传宿主精确 SessionStatuses。
-	captureCalls := 0
-	now := time.Date(2026, 6, 10, 9, 0, 0, 0, time.Local)
-	host := &stubScheduledHost{busy: map[string]bool{}}
-	sched, err := scheduled.NewScheduler(t.TempDir(), host, scheduled.SchedulerOptions{
-		Clock: func() time.Time { return now },
-		CaptureNewTaskEnv: func() (string, string, string) {
-			captureCalls++
-			return "proj-live", "/workspace/live-repo", "claude-code"
-		},
-		InspectTaskSessions: func(_ context.Context, ids []string) map[string]pluginapi.ScheduledTaskSessionStatus {
-			out := make(map[string]pluginapi.ScheduledTaskSessionStatus, len(ids))
-			for _, id := range ids {
-				out[id] = pluginapi.ScheduledTaskSessionStatus{Exists: true, Running: true, WaitingApproval: true}
-			}
-			return out
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	schedRouter := capimpl.New(capimpl.Config{})
-	RegisterAll(schedRouter, Deps{ScheduledOps: sched})
-	schedCaller := testWorktreeCollabCaller(scheduled.PluginID)
-
-	created, err := sched.SaveTask(pluginapi.ScheduledTaskSaveRequest{
-		Task: pluginapi.ScheduledTask{
-			Name: "新任务", Prompt: "check", Kind: pluginapi.ScheduledTaskKindDaily, DailyTime: "09:00",
-		},
-	})
-	if err != nil {
-		t.Fatalf("SaveTask create: %v", err)
-	}
-	if created.Task.ProjectID != "proj-live" || created.Task.CWD != "/workspace/live-repo" || created.Task.AgentID != "claude-code" || captureCalls != 1 {
-		t.Fatalf("new empty-env task should capture active session env once, got task=%+v calls=%d", created.Task, captureCalls)
-	}
-	// 编辑已有任务或显式指定 CWD 时不再调用 CaptureNewTaskEnv。
-	if _, err := sched.SaveTask(pluginapi.ScheduledTaskSaveRequest{
-		Task: pluginapi.ScheduledTask{
-			ID: created.Task.ID, Name: "改名", Prompt: "check", Kind: pluginapi.ScheduledTaskKindDaily, DailyTime: "09:00",
-		},
-	}); err != nil {
-		t.Fatalf("SaveTask edit: %v", err)
-	}
-	if _, err := sched.SaveTask(pluginapi.ScheduledTaskSaveRequest{
-		Task: pluginapi.ScheduledTask{
-			Name: "显式目录", Prompt: "check", CWD: "/custom/dir", Kind: pluginapi.ScheduledTaskKindDaily, DailyTime: "09:00",
-		},
-	}); err != nil {
-		t.Fatalf("SaveTask explicit CWD: %v", err)
-	}
-	if captureCalls != 1 {
-		t.Fatalf("CaptureNewTaskEnv should only run for new tasks with empty env, calls=%d", captureCalls)
-	}
-
-	if _, err := sched.RecordRunStarted(created.Task.ID, "sess-beyond-200", "claude-code"); err != nil {
-		t.Fatalf("RecordRunStarted: %v", err)
-	}
-	raw, err = invokeSess(t, schedRouter, schedCaller, pluginapi.CapWakeupsSchedule, pluginapi.WakeupActionList, "", pluginapi.ScheduledTaskListRequest{
-		Scope: pluginapi.WakeupScopeTasks,
-	})
-	if err != nil {
-		t.Fatalf("wakeups.schedule list: %v", err)
-	}
-	var schedList pluginapi.ScheduledTaskListResponse
-	if err := json.Unmarshal(raw, &schedList); err != nil {
-		t.Fatalf("unmarshal list: %v", err)
-	}
-	st := schedList.SessionStatuses["sess-beyond-200"]
-	if !st.Exists || !st.Running || !st.WaitingApproval {
-		t.Fatalf("expected host-projected SessionStatuses for sess-beyond-200, got %+v", schedList.SessionStatuses)
 	}
 }

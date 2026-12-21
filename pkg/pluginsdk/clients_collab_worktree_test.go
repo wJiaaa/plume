@@ -199,139 +199,138 @@ func TestWorktreeClientEndToEndAndValidation(t *testing.T) {
 	}
 }
 
-func TestWakeupsClientEndToEndAndValidation(t *testing.T) {
-	var seenActions []string
-	var seenListScope string
+func TestAlarmsAndNotificationsClientsEndToEnd(t *testing.T) {
+	var seenAlarmActions []string
+	var seenNotifActions []string
 
-	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.wakeups", Version: "1.0.0"})
-	if err := srv.Tool("wakeup_probe", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
-		// 1. 必填字段与空客户端防御（不得触达宿主）。
-		_, err := run.Wakeups().RemoveTask(ctx, pluginapi.ScheduledTaskRemoveRequest{TaskID: "  "})
-		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "empty taskId in RemoveTask")
-		_, err = run.Wakeups().RunNow(ctx, pluginapi.ScheduledTaskRunNowRequest{TaskID: ""})
-		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "empty taskId in RunNow")
-		_, err = run.Wakeups().SaveTask(ctx, pluginapi.ScheduledTaskSaveRequest{Task: pluginapi.ScheduledTask{Name: " ", Prompt: "p"}})
-		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "empty task.name in SaveTask")
-		_, err = run.Wakeups().SaveTask(ctx, pluginapi.ScheduledTaskSaveRequest{Task: pluginapi.ScheduledTask{Name: "n", Prompt: "  "}})
-		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "empty task.prompt in SaveTask")
-		_, err = run.Wakeups().SaveTask(ctx, pluginapi.ScheduledTaskSaveRequest{MarkSeen: true})
-		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "empty task.id with MarkSeen")
-		toggle := false
-		_, err = run.Wakeups().SaveTask(ctx, pluginapi.ScheduledTaskSaveRequest{ToggleEnabled: &toggle})
-		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "empty task.id with ToggleEnabled")
+	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.alarms", Version: "1.0.0", API: pluginapi.V2_8Range})
+	if err := srv.Tool("probe_v28", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+		// 1. 客户端参数前置校验与 nil 防御（不得触达宿主）。
+		_, err := run.Alarms().Get(ctx, " ")
+		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "empty id in Alarms.Get")
+		_, err = run.Alarms().Clear(ctx, "")
+		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "empty id in Alarms.Clear")
+		_, err = run.Alarms().Set(ctx, pluginapi.AlarmSpec{ID: "bad", Kind: pluginapi.AlarmKindInterval, IntervalSeconds: 5})
+		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "interval < 60s in Alarms.Set")
+		_, err = run.Notifications().Remove(ctx, " ")
+		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "empty id in Notifications.Remove")
+		_, err = run.Notifications().Upsert(ctx, pluginapi.NotificationSpec{ID: "n1", Title: ""})
+		assertPluginErrCode(t, err, pluginapi.CodeInvalidArgument, "empty title in Notifications.Upsert")
 
-		var nilWakeups *pluginsdk.WakeupsClient
-		_, err = nilWakeups.ListTasks(ctx)
-		assertPluginErrCode(t, err, pluginapi.CodeProcessExited, "nil WakeupsClient")
+		var nilAlarms *pluginsdk.AlarmsClient
+		_, err = nilAlarms.List(ctx)
+		assertPluginErrCode(t, err, pluginapi.CodeProcessExited, "nil AlarmsClient")
+		var nilNotifs *pluginsdk.NotificationsClient
+		_, err = nilNotifs.List(ctx)
+		assertPluginErrCode(t, err, pluginapi.CodeProcessExited, "nil NotificationsClient")
 
-		// 2. 完整 5 动作 + MarkAllSeen / ToggleEnabled 路径。
-		listed, err := run.Wakeups().ListTasks(ctx)
-		if err != nil {
-			return pluginapi.ToolResult{}, err
-		}
-		saved, err := run.Wakeups().SaveTask(ctx, pluginapi.ScheduledTaskSaveRequest{
-			Task: pluginapi.ScheduledTask{
-				Name:      "Daily Digest",
-				Prompt:    "summarize updates",
-				Enabled:   true,
-				Kind:      pluginapi.ScheduledTaskKindDaily,
-				DailyTime: "09:00",
-			},
+		// 2. 完整 alarms.manage 4 动作。
+		setRes, err := run.Alarms().Set(ctx, pluginapi.AlarmSpec{
+			ID:            "morning",
+			Kind:          pluginapi.AlarmKindDaily,
+			DailyTime:     "09:00",
+			MisfirePolicy: pluginapi.AlarmMisfireFireOnce,
 		})
 		if err != nil {
 			return pluginapi.ToolResult{}, err
 		}
-		markedAll, err := run.Host.Wakeups().SaveTask(ctx, pluginapi.ScheduledTaskSaveRequest{MarkAllSeen: true})
+		getRes, err := run.Host.Alarms().Get(ctx, "morning")
 		if err != nil {
 			return pluginapi.ToolResult{}, err
 		}
-		toggled, err := run.Host.Wakeups().SaveTask(ctx, pluginapi.ScheduledTaskSaveRequest{
-			Task:          pluginapi.ScheduledTask{ID: saved.Task.ID},
-			ToggleEnabled: &toggle,
+		listRes, err := run.Alarms().List(ctx)
+		if err != nil {
+			return pluginapi.ToolResult{}, err
+		}
+		clrRes, err := run.Alarms().Clear(ctx, "morning")
+		if err != nil {
+			return pluginapi.ToolResult{}, err
+		}
+
+		// 3. 完整 ui.notifications 4 动作。
+		upRes, err := run.Notifications().Upsert(ctx, pluginapi.NotificationSpec{
+			ID:         "alert-1",
+			Title:      "检查失败",
+			Status:     "失败",
+			Tone:       pluginapi.NotificationToneDanger,
+			Unread:     true,
+			PageSlotID: "scheduled",
 		})
 		if err != nil {
 			return pluginapi.ToolResult{}, err
 		}
-		runRes, err := run.Wakeups().RunNow(ctx, pluginapi.ScheduledTaskRunNowRequest{TaskID: saved.Task.ID})
+		nList, err := run.Host.Notifications().List(ctx)
 		if err != nil {
 			return pluginapi.ToolResult{}, err
 		}
-		dueRes, err := run.Host.Wakeups().CheckDue(ctx)
+		nRem, err := run.Notifications().Remove(ctx, "alert-1")
 		if err != nil {
 			return pluginapi.ToolResult{}, err
 		}
-		remRes, err := run.Wakeups().RemoveTask(ctx, pluginapi.ScheduledTaskRemoveRequest{TaskID: saved.Task.ID})
+		nClr, err := run.Host.Notifications().Clear(ctx)
 		if err != nil {
 			return pluginapi.ToolResult{}, err
 		}
 
 		out, _ := json.Marshal(map[string]any{
-			"listed":    listed,
-			"saved":     saved,
-			"markedAll": markedAll,
-			"toggled":   toggled,
-			"runNow":    runRes,
-			"checkDue":  dueRes,
-			"removed":   remRes,
+			"set":   setRes,
+			"get":   getRes,
+			"list":  listRes,
+			"clear": clrRes,
+			"up":    upRes,
+			"nList": nList,
+			"nRem":  nRem,
+			"nClr":  nClr,
 		})
 		return pluginapi.ToolResult{Output: out}, nil
 	}); err != nil {
 		t.Fatalf("Tool register: %v", err)
 	}
 
-	sampleTask := pluginapi.ScheduledTask{
-		ID:        "task-42",
-		Name:      "Daily Digest",
-		Prompt:    "summarize updates",
-		Enabled:   true,
-		Kind:      pluginapi.ScheduledTaskKindDaily,
-		DailyTime: "09:00",
-		CreatedAt: 1700000000000,
-		UpdatedAt: 1700000000000,
-		NextRunAt: 1700086400000,
+	sampleAlarm := pluginapi.AlarmRecord{
+		AlarmSpec:       pluginapi.AlarmSpec{ID: "morning", Kind: pluginapi.AlarmKindDaily, DailyTime: "09:00", MisfirePolicy: pluginapi.AlarmMisfireFireOnce},
+		NextRunAtUnixMs: 1700086400000,
+	}
+	sampleNotif := pluginapi.NotificationSpec{
+		ID: "alert-1", Title: "检查失败", Status: "失败", Tone: pluginapi.NotificationToneDanger, Unread: true, PageSlotID: "scheduled",
 	}
 
 	h := plugintest.New(t, srv,
 		plugintest.WithSessionID("sess-2"),
-		plugintest.WithCapabilities(pluginapi.CapWakeupsSchedule),
-		plugintest.WithCapabilityHandler(pluginapi.CapWakeupsSchedule, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
-			seenActions = append(seenActions, req.Action)
+		plugintest.WithCapabilities(pluginapi.CapAlarmsManage, pluginapi.CapUINotifications),
+		plugintest.WithCapabilityHandler(pluginapi.CapAlarmsManage, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			seenAlarmActions = append(seenAlarmActions, req.Action)
 			switch req.Action {
-			case pluginapi.WakeupActionList:
-				var in pluginapi.ScheduledTaskListRequest
-				if err := json.Unmarshal(req.Payload, &in); err != nil {
-					return pluginapi.CapabilityResult{}, err
-				}
-				seenListScope = in.Scope
-				b, _ := json.Marshal(pluginapi.ScheduledTaskListResponse{
-					Tasks:              []pluginapi.ScheduledTask{sampleTask},
-					UnseenFailureCount: 1,
-					ServerNowUnixMs:    1700000050000,
-				})
+			case pluginapi.AlarmActionSet:
+				b, _ := json.Marshal(pluginapi.AlarmSetResponse{Alarm: sampleAlarm, ServerNowUnixMs: 1700000000000})
 				return pluginapi.CapabilityResult{Data: b}, nil
-			case pluginapi.WakeupActionSave:
-				var in pluginapi.ScheduledTaskSaveRequest
-				if err := json.Unmarshal(req.Payload, &in); err != nil {
-					return pluginapi.CapabilityResult{}, err
-				}
-				if in.MarkAllSeen {
-					b, _ := json.Marshal(pluginapi.ScheduledTaskSaveResponse{MarkedCount: 2})
-					return pluginapi.CapabilityResult{Data: b}, nil
-				}
-				outTask := sampleTask
-				if in.ToggleEnabled != nil {
-					outTask.Enabled = *in.ToggleEnabled
-				}
-				b, _ := json.Marshal(pluginapi.ScheduledTaskSaveResponse{Task: outTask})
+			case pluginapi.AlarmActionGet:
+				b, _ := json.Marshal(pluginapi.AlarmGetResponse{Found: true, Alarm: &sampleAlarm, ServerNowUnixMs: 1700000000000})
 				return pluginapi.CapabilityResult{Data: b}, nil
-			case pluginapi.WakeupActionRunNow:
-				b, _ := json.Marshal(pluginapi.ScheduledTaskRunNowResponse{Task: sampleTask, SessionID: "sess-run-1"})
+			case pluginapi.AlarmActionList:
+				b, _ := json.Marshal(pluginapi.AlarmListResponse{Alarms: []pluginapi.AlarmRecord{sampleAlarm}, ServerNowUnixMs: 1700000000000})
 				return pluginapi.CapabilityResult{Data: b}, nil
-			case pluginapi.WakeupActionCheckDue:
-				b, _ := json.Marshal(pluginapi.ScheduledTaskCheckDueResponse{Triggered: 1, Tasks: []pluginapi.ScheduledTask{sampleTask}, UnseenFailureCount: 0})
+			case pluginapi.AlarmActionClear:
+				b, _ := json.Marshal(pluginapi.AlarmClearResponse{OK: true, Removed: 1})
 				return pluginapi.CapabilityResult{Data: b}, nil
-			case pluginapi.WakeupActionRemove:
-				b, _ := json.Marshal(pluginapi.ScheduledTaskRemoveResponse{OK: true, TaskID: "task-42"})
+			default:
+				return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unexpected action")
+			}
+		}),
+		plugintest.WithCapabilityHandler(pluginapi.CapUINotifications, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			seenNotifActions = append(seenNotifActions, req.Action)
+			switch req.Action {
+			case pluginapi.NotificationActionUpsert:
+				b, _ := json.Marshal(pluginapi.NotificationUpsertResponse{Notification: sampleNotif})
+				return pluginapi.CapabilityResult{Data: b}, nil
+			case pluginapi.NotificationActionList:
+				b, _ := json.Marshal(pluginapi.NotificationListResponse{Notifications: []pluginapi.NotificationSpec{sampleNotif}})
+				return pluginapi.CapabilityResult{Data: b}, nil
+			case pluginapi.NotificationActionRemove:
+				b, _ := json.Marshal(pluginapi.NotificationRemoveResponse{OK: true, Removed: 1})
+				return pluginapi.CapabilityResult{Data: b}, nil
+			case pluginapi.NotificationActionClear:
+				b, _ := json.Marshal(pluginapi.NotificationClearResponse{OK: true, Removed: 0})
 				return pluginapi.CapabilityResult{Data: b}, nil
 			default:
 				return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unexpected action")
@@ -339,43 +338,36 @@ func TestWakeupsClientEndToEndAndValidation(t *testing.T) {
 		}),
 	)
 
-	res, err := h.CallTool("wakeup_probe", json.RawMessage(`{}`))
+	res, err := h.CallTool("probe_v28", json.RawMessage(`{}`))
 	if err != nil {
-		t.Fatalf("CallTool wakeup_probe failed: %v", err)
+		t.Fatalf("CallTool probe_v28 failed: %v", err)
 	}
-	if seenListScope != pluginapi.WakeupScopeTasks {
-		t.Fatalf("ListTasks sent scope=%q, want %q", seenListScope, pluginapi.WakeupScopeTasks)
+	if len(seenAlarmActions) != 4 || seenAlarmActions[0] != "set" || seenAlarmActions[3] != "clear" {
+		t.Fatalf("unexpected alarm actions: %v", seenAlarmActions)
 	}
-	wantActions := []string{"list", "save", "save", "save", "run_now", "check_due", "remove"}
-	if len(seenActions) != len(wantActions) {
-		t.Fatalf("seenActions = %v, want %v", seenActions, wantActions)
+	if len(seenNotifActions) != 4 || seenNotifActions[0] != "upsert" || seenNotifActions[3] != "clear" {
+		t.Fatalf("unexpected notif actions: %v", seenNotifActions)
 	}
-	for i, a := range wantActions {
-		if seenActions[i] != a {
-			t.Fatalf("seenActions[%d] = %q, want %q", i, seenActions[i], a)
-		}
-	}
-
 	var decoded struct {
-		Listed    pluginapi.ScheduledTaskListResponse     `json:"listed"`
-		Saved     pluginapi.ScheduledTaskSaveResponse     `json:"saved"`
-		MarkedAll pluginapi.ScheduledTaskSaveResponse     `json:"markedAll"`
-		Toggled   pluginapi.ScheduledTaskSaveResponse     `json:"toggled"`
-		RunNow    pluginapi.ScheduledTaskRunNowResponse   `json:"runNow"`
-		CheckDue  pluginapi.ScheduledTaskCheckDueResponse `json:"checkDue"`
-		Removed   pluginapi.ScheduledTaskRemoveResponse   `json:"removed"`
+		Set   pluginapi.AlarmSetResponse           `json:"set"`
+		Get   pluginapi.AlarmGetResponse           `json:"get"`
+		List  pluginapi.AlarmListResponse          `json:"list"`
+		Clear pluginapi.AlarmClearResponse         `json:"clear"`
+		Up    pluginapi.NotificationUpsertResponse `json:"up"`
+		NList pluginapi.NotificationListResponse   `json:"nList"`
+		NRem  pluginapi.NotificationRemoveResponse `json:"nRem"`
+		NClr  pluginapi.NotificationClearResponse  `json:"nClr"`
 	}
 	if err := json.Unmarshal(res.Result.Output, &decoded); err != nil {
 		t.Fatalf("unmarshal output: %v", err)
 	}
-	if len(decoded.Listed.Tasks) != 1 || decoded.Saved.Task.ID != "task-42" ||
-		decoded.MarkedAll.MarkedCount != 2 || decoded.Toggled.Task.Enabled ||
-		decoded.RunNow.SessionID != "sess-run-1" || decoded.CheckDue.Triggered != 1 || !decoded.Removed.OK {
-		t.Fatalf("unexpected decoded wakeups results: %+v", decoded)
+	if decoded.Set.Alarm.ID != "morning" || !decoded.Get.Found || len(decoded.List.Alarms) != 1 || !decoded.Clear.OK ||
+		decoded.Up.Notification.ID != "alert-1" || len(decoded.NList.Notifications) != 1 || !decoded.NRem.OK || !decoded.NClr.OK {
+		t.Fatalf("unexpected decoded v2.8 results: %+v", decoded)
 	}
 }
 
-func TestWorktreeAndWakeupsRequireCapabilityGrant(t *testing.T) {
+func TestWorktreeAlarmsAndNotificationsRequireCapabilityGrant(t *testing.T) {
 	srv := pluginsdk.New(pluginapi.Identity{ID: "com.example.collabdeny", Version: "1.0.0"})
 	if err := srv.Tool("try_wt", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 		_, err := run.Worktree().GetConfig(ctx)
@@ -383,8 +375,14 @@ func TestWorktreeAndWakeupsRequireCapabilityGrant(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("Tool register: %v", err)
 	}
-	if err := srv.Tool("try_wakeups", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
-		_, err := run.Wakeups().ListTasks(ctx)
+	if err := srv.Tool("try_alarms", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+		_, err := run.Alarms().List(ctx)
+		return pluginapi.ToolResult{}, err
+	}); err != nil {
+		t.Fatalf("Tool register: %v", err)
+	}
+	if err := srv.Tool("try_notifs", json.RawMessage(`{"type":"object"}`), func(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
+		_, err := run.Notifications().List(ctx)
 		return pluginapi.ToolResult{}, err
 	}); err != nil {
 		t.Fatalf("Tool register: %v", err)
@@ -393,6 +391,8 @@ func TestWorktreeAndWakeupsRequireCapabilityGrant(t *testing.T) {
 	h := plugintest.New(t, srv)
 	_, err := h.CallTool("try_wt", json.RawMessage(`{}`))
 	assertPluginErrCode(t, err, pluginapi.CodePermissionDenied, "worktree without grant")
-	_, err = h.CallTool("try_wakeups", json.RawMessage(`{}`))
-	assertPluginErrCode(t, err, pluginapi.CodePermissionDenied, "wakeups without grant")
+	_, err = h.CallTool("try_alarms", json.RawMessage(`{}`))
+	assertPluginErrCode(t, err, pluginapi.CodePermissionDenied, "alarms without grant")
+	_, err = h.CallTool("try_notifs", json.RawMessage(`{}`))
+	assertPluginErrCode(t, err, pluginapi.CodePermissionDenied, "notifications without grant")
 }

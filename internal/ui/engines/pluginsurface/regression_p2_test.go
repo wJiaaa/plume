@@ -1,10 +1,14 @@
 package pluginsurface
 
 import (
+	"image/color"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/uischema"
+
+	"plume/internal/ui/tokens/theme"
 )
 
 func TestP2CrossPluginSetSurfacesPreservesUnrelatedInputFocus(t *testing.T) {
@@ -71,4 +75,103 @@ func TestP2CrossPluginSetSurfacesPreservesUnrelatedInputFocus(t *testing.T) {
 	if ow := tt.OwnedWrites(); len(ow) > 0 {
 		t.Fatalf("unexpected owned writes: %v", ow)
 	}
+}
+
+func TestSectionCardFullBleedDivider(t *testing.T) {
+	// 1. 纯逻辑验证：仅无标签 NodeDivider 切分卡片分区，带标签分割线保留在分区内部。
+	secs := splitCardBodySections([]uischema.Node{
+		{Kind: uischema.NodeText, Text: "A"},
+		{Kind: uischema.NodeDivider, Label: "分组"},
+		{Kind: uischema.NodeText, Text: "B"},
+		{Kind: uischema.NodeDivider},
+		{Kind: uischema.NodeText, Text: "C"},
+	})
+	if len(secs) != 2 || len(secs[0]) != 3 || len(secs[1]) != 1 {
+		t.Fatalf("unexpected split sections: len=%d secs=%+v", len(secs), secs)
+	}
+
+	// 2. 真渲染像素验证：卡片正文保持左右 16px 内边距，而无标签分割线通栏延伸至左右 1px 边框内缘。
+	st := NewState(nil)
+	surf := Surface{
+		Owner: "com.plumeai.scheduled", Generation: "g1", SurfaceID: "card-div", SlotID: "scheduled", Revision: 1,
+		Document: uischema.Document{
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotModal,
+			ID:            "card_div_doc",
+			Modal:         &uischema.ModalSpec{},
+			Nodes: []uischema.Node{
+				{
+					Kind: uischema.NodeCallout,
+					Key:  "task_card",
+					Tone: uischema.ToneNeutral,
+					Children: []uischema.Node{
+						{Kind: uischema.NodeText, Text: "顶部标题"},
+						{Kind: uischema.NodeDivider},
+						{Kind: uischema.NodeText, Text: "正文内容"},
+					},
+				},
+			},
+		},
+	}
+	st.SetSurfaces([]Surface{surf})
+
+	const canvasW = 400
+	pal := testPalette(false)
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.Shell)).Children(func() {
+				st.BuildPopoverBody(surf)
+			})
+		})
+	}, canvasW, 200)
+	defer tt.Close()
+	tt.Frame()
+	tt.Frame()
+
+	topRect, okTop := tt.Find("顶部标题")
+	bodyRect, okBody := tt.Find("正文内容")
+	if !okTop || !okBody {
+		t.Fatalf("missing card texts: top=%v body=%v texts=%q", okTop, okBody, tt.Texts())
+	}
+	// PopoverBody 左右 padding=12 + 卡片边框=1 + 卡片分区 padding=16 => 文本起点 X 约 29px。
+	if topRect.X < 25 || bodyRect.X < 25 {
+		t.Fatalf("card section content should preserve horizontal padding: top=%+v body=%+v", topRect, bodyRect)
+	}
+
+	img := tt.Image()
+	bounds := img.Bounds()
+	scale := bounds.Dx() / canvasW
+	if scale < 1 {
+		scale = 1
+	}
+	// 卡片左右内缘在 logical X ∈ [13, canvasW-14]（PopoverBody 左右 padding=12 + 1px 边框）；
+	// 取文本区背景作基准色，检查左侧缩进带（X=18）、中点（X=200）与右侧缩进带（X=canvasW-19）在同一扫描行均绘制了分割线。
+	bgY := int(topRect.Y+topRect.H/2) * scale
+	bgPx := color.NRGBAModel.Convert(img.At(18*scale, bgY)).(color.NRGBA)
+	pxDiff := func(a, b color.NRGBA) int {
+		abs := func(v int) int {
+			if v < 0 {
+				return -v
+			}
+			return v
+		}
+		return abs(int(a.R)-int(b.R)) + abs(int(a.G)-int(b.G)) + abs(int(a.B)-int(b.B))
+	}
+
+	yStart := int(topRect.Y+topRect.H) * scale
+	yEnd := int(bodyRect.Y) * scale
+	foundFullBleed := false
+	for y := yStart; y <= yEnd && y < bounds.Max.Y; y++ {
+		leftPx := color.NRGBAModel.Convert(img.At(18*scale, y)).(color.NRGBA)
+		midPx := color.NRGBAModel.Convert(img.At((canvasW/2)*scale, y)).(color.NRGBA)
+		rightPx := color.NRGBAModel.Convert(img.At((canvasW-19)*scale, y)).(color.NRGBA)
+		if pxDiff(leftPx, bgPx) >= 8 && pxDiff(midPx, bgPx) >= 8 && pxDiff(rightPx, bgPx) >= 8 {
+			foundFullBleed = true
+			break
+		}
+	}
+	if !foundFullBleed {
+		t.Fatalf("expected full-bleed 1px divider spanning into left/right card inset bands (y=%d..%d, bg=%+v)", yStart, yEnd, bgPx)
+	}
+	assertCleanReactive(t, tt)
 }

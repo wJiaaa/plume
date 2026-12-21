@@ -13,6 +13,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/engines/pluginsurface/widgets"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -70,7 +71,9 @@ func nodeStructuralKey(n uischema.Node, pos int) string {
 	switch n.Kind {
 	case uischema.NodeInput:
 		variant := "s"
-		if n.Secret {
+		if n.Presentation == "inline" {
+			variant = "i"
+		} else if n.Secret {
 			variant = "p"
 		} else if n.Multiline {
 			variant = "m"
@@ -78,7 +81,11 @@ func nodeStructuralKey(n uischema.Node, pos int) string {
 		return "in:" + variant + ":" + n.ID
 	case uischema.NodeSelect:
 		return "select:" + n.Presentation + ":" + n.ID
-	case uischema.NodeButton, uischema.NodeToggle, uischema.NodeShortcut:
+	case uischema.NodeButton:
+		return "button:" + n.Presentation + ":" + n.ID
+	case uischema.NodeToggle:
+		return "toggle:" + n.Presentation + ":" + n.ID
+	case uischema.NodeNumber, uischema.NodeShortcut:
 		return string(n.Kind) + ":" + n.ID
 	case uischema.NodeCardGrid:
 		layout := "card"
@@ -93,6 +100,16 @@ func nodeStructuralKey(n uischema.Node, pos int) string {
 		return fmt.Sprintf("file_drop:p%d", pos)
 	case uischema.NodeImage:
 		return fmt.Sprintf("image:p%d", pos)
+	case uischema.NodeTabs:
+		if n.Tabs != nil && n.Tabs.ID != "" {
+			return "tabs:" + n.Tabs.ID
+		}
+		return fmt.Sprintf("tabs:p%d", pos)
+	case uischema.NodeRichInput:
+		if n.RichInput != nil {
+			return "rich_input:" + n.RichInput.ID
+		}
+		return fmt.Sprintf("rich_input:p%d", pos)
 	default:
 		if n.ID != "" {
 			return string(n.Kind) + ":id:" + n.ID
@@ -187,7 +204,9 @@ func (st *State) renderKeyedNode(nKey string, ms *mountedSurface, initNode uisch
 	case uischema.NodeToggle:
 		st.renderToggleNodeReactive(nKey, ms, initNode, nodeFn, mode)
 	case uischema.NodeInput:
-		renderInputNodeReactive(nKey, ms, initNode, nodeFn)
+		renderInputNodeReactive(nKey, ms, initNode, nodeFn, mode)
+	case uischema.NodeNumber:
+		st.renderNumberNodeReactive(nKey, ms, initNode, nodeFn, mode)
 	case uischema.NodeSelect:
 		st.renderSelectNodeReactive(nKey, ms, initNode, nodeFn, mode)
 	case uischema.NodeShortcut:
@@ -210,28 +229,63 @@ func (st *State) renderKeyedNode(nKey string, ms *mountedSurface, initNode uisch
 		st.renderImageNodeReactive(nKey, ms, nodeFn)
 	case uischema.NodeFileDrop:
 		st.renderFileDropNodeReactive(nKey, ms, initNode, nodeFn, mode)
+	case uischema.NodeHeading, uischema.NodeStat, uischema.NodeTabs,
+		uischema.NodeTable, uischema.NodeCodeView, uischema.NodeDiffView, uischema.NodeRichInput:
+		st.renderRichNodeReactive(nKey, ms, initNode, nodeFn, mode)
 	}
+}
+
+func (st *State) renderRichNodeReactive(nKey string, ms *mountedSurface, initNode uischema.Node, nodeFn func() uischema.Node, mode nodeRenderMode) {
+	childMode := mode
+	childMode.inRow = false
+	host := widgets.RenderHost{
+		LocalState: func(key, initial string) *ui.Signal[string] {
+			return st.localStateSignal(ms, key, initial)
+		},
+		RenderChildren: func(keyPrefix string, nodesFn func() []uischema.Node) {
+			st.buildNodesReactive(keyPrefix, ms, nodesFn, childMode)
+		},
+		DispatchAction: func(actionID string) {
+			if ms != nil && ms.st != nil {
+				_ = ms.st.SubmitActionForRevision(ms.displayed, ms.mountID, actionID)
+			}
+		},
+		DispatchPayloadAction: func(actionID string, payload map[string]string) {
+			if ms != nil && ms.st != nil {
+				_ = ms.st.SubmitStructuredAction(ms.displayed, actionID, payload)
+			}
+		},
+		Disabled: func() bool {
+			return ms != nil && ms.surf().Document.Disabled
+		},
+	}
+	widgets.Render(nKey, initNode, nodeFn, host)
 }
 
 func renderTextNodeReactive(key string, nodeFn func() uischema.Node, compact bool) {
 	r := theme.Reader()
-	fontSize := theme.FontControl
-	if compact {
-		fontSize = theme.FontSmall
-	}
 	el := ui.Text(func() string { return nodeFn().Text }).Key(key).Style(
-		s.FontSize(fontSize),
 		s.LineHeight(1.45),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			n := nodeFn()
-			col := nodeTextColor(cur, n.Tone, n.Muted)
-			if n.Href != "" && n.Tone == "" && !n.Muted {
-				col = cur.Accent
+			isCaption := compact || n.Presentation == "caption"
+			fontSize := theme.FontControl
+			if isCaption {
+				fontSize = theme.FontSmall
+			}
+			var col s.Color
+			if isCaption && n.Muted && n.Tone == "" && n.Href == "" {
+				col = cur.InkFaint
+			} else {
+				col = nodeTextColor(cur, n.Tone, n.Muted)
+				if n.Href != "" && n.Tone == "" && !n.Muted {
+					col = cur.Accent
+				}
 			}
 			if n.Mono {
-				return s.Of(s.TextColor(col), s.Font("monospace"))
+				return s.Of(s.FontSize(fontSize), s.TextColor(col), s.Font("monospace"))
 			}
-			return s.TextColor(col)
+			return s.Of(s.FontSize(fontSize), s.TextColor(col))
 		}),
 	)
 	el.Tooltip(func() string {
@@ -284,14 +338,22 @@ func (st *State) renderRowNodeReactive(key string, ms *mountedSurface, nodeFn fu
 }
 
 func (st *State) renderStackNodeReactive(key string, ms *mountedSurface, nodeFn func() uischema.Node, mode nodeRenderMode) {
-	ui.Column().Key(key).Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+	baseAttrs := []s.Attr{s.MinWidth(0)}
+	if mode.inRow {
+		// 行内嵌套 Stack 时按弹性列占满剩余空间，避免 Width(Fill) 把同行右侧操作按钮挤到下一行。
+		baseAttrs = append(baseAttrs, s.Grow(1), s.Shrink(1))
+	} else {
+		baseAttrs = append(baseAttrs, s.Width(s.Fill))
+	}
+	baseAttrs = append(baseAttrs, s.Dynamic(func() s.Attr {
 		n := nodeFn()
 		gap := theme.Space6
 		if n.Gap > 0 {
 			gap = float32(n.Gap)
 		}
 		return s.Of(s.Gap(gap), stackAlignAttr(n.Align))
-	})).Children(func() {
+	}))
+	ui.Column().Key(key).Style(baseAttrs...).Children(func() {
 		childMode := mode
 		childMode.inRow = false
 		st.buildNodesReactive(key, ms, func() []uischema.Node { return nodeFn().Children }, childMode)

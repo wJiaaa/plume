@@ -91,7 +91,7 @@ type decodedIconItem struct {
 
 // EnsureMissingIconsAsync 按当前标签优先流式拉取并解码缺失的市场远程图标，完成后通过 syncHub 递增 HubSignals.Rev。
 func EnsureMissingIconsAsync(s *state.App, entries []coremarket.Entry, syncHub func()) {
-	if s == nil || s.RT == nil || !s.RT.HasDispatch() || s.RT.Ext.MarketClient == nil || len(entries) == 0 {
+	if s == nil || s.RT == nil || !s.RT.HasDispatch() || s.RT.Ext.MarketManager == nil || len(entries) == 0 {
 		return
 	}
 	mkt := &s.AgentRuntime.ExtensionsHub.Market
@@ -120,11 +120,11 @@ func EnsureMissingIconsAsync(s *state.App, entries []coremarket.Entry, syncHub f
 	if len(missing) == 0 {
 		return
 	}
-	client, pctx := s.RT.Ext.MarketClient, lifeCtxOrBg(s)
+	mgr, pctx := s.RT.Ext.MarketManager, lifeCtxOrBg(s)
 	ch := make(chan decodedIconItem, 16)
 	spawnBG(s, func() {
 		defer close(ch)
-		client.FetchIconsStream(pctx, missing, func(u string, raw []byte) {
+		mgr.FetchIconsStream(pctx, missing, func(u string, raw []byte) {
 			if isSVGIconPayload(u, raw) {
 				if svg, err := ui.ParseSVG(raw); err == nil && svg != nil {
 					ch <- decodedIconItem{url: u, svg: svg}

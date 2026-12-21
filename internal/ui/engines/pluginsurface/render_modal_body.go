@@ -2,6 +2,7 @@
 package pluginsurface
 
 import (
+	"fmt"
 	"runtime"
 	"strings"
 
@@ -131,6 +132,152 @@ func (st *State) buildFooterPopoverHeader(kp string, pal ui.Reader[theme.Palette
 			guard.attachPress(btn, ms, actIDFn)
 		})
 	})
+}
+
+// BuildDeclarativeSurface 挂载指定声明式大表面槽位（page/panel/settings/tool_card/request_card 等）的响应式渲染器。
+// 文档尚未发布时渲染 fallback（例如宿主加载骨架），待 ui.publish 落盘进入 State 后原地切换为原生声明式组件树。
+func (st *State) BuildDeclarativeSurface(
+	owner, slotID, surfaceID string,
+	slot uischema.SlotKind,
+	sessionID string,
+	fallback func(),
+) bool {
+	if st == nil || !slot.IsDeclarativeSurface() {
+		if fallback != nil {
+			fallback()
+		}
+		return false
+	}
+	find := func() (Surface, bool) {
+		return st.DeclarativeSurface(owner, slotID, surfaceID, slot, sessionID)
+	}
+	fetchList := func() []Surface {
+		if surf, ok := find(); ok {
+			return []Surface{surf}
+		}
+		return nil
+	}
+	_, has := find()
+	scopeKey := fmt.Sprintf("decl:%s\x00%s\x00%s\x00%s\x00%s", slot, owner, slotID, surfaceID, sessionID)
+	scopeRev := st.watchScope(scopeKey, fetchList)
+	docKeyMemo := ui.NewMemo(func() string {
+		_ = scopeRev.Get()
+		if surf, ok := find(); ok {
+			return surfaceDocKey(surf)
+		}
+		return ""
+	})
+	ui.DynamicOn(docKeyMemo.Get, func(dk string) {
+		if dk == "" {
+			if fallback != nil {
+				fallback()
+			}
+			return
+		}
+		initial, ok := find()
+		if !ok {
+			if fallback != nil {
+				fallback()
+			}
+			return
+		}
+		ms := st.mountSurface(scopeKey, initial, find)
+		st.buildDeclarativeSurfaceBody(ms, slot)
+	})
+	return has
+}
+
+func (st *State) buildDeclarativeSurfaceBody(ms *mountedSurface, slot uischema.SlotKind) {
+	pal := theme.Reader()
+	initSurf := ms.surfPeek()
+	kp := surfaceKeyPrefix(initSurf)
+
+	isCardSlot := slot == uischema.SlotToolCard || slot == uischema.SlotRequestCard ||
+		slot == uischema.SlotCodeBlock || slot == uischema.SlotAgentDelivery || slot == uischema.SlotConversationCard
+	if isCardSlot {
+		card := ui.Column().Key(kp+"-decl-card").Style(
+			s.Width(s.Fill), s.Padding(theme.Space10, theme.Space12), s.Gap(theme.Space8), s.BorderWidth(1),
+			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+				attrs := []s.Attr{s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.LineSoft)}
+				if ms.surf().Document.Disabled {
+					attrs = append(attrs, s.Opacity(0.55))
+				}
+				return s.Of(attrs...)
+			}),
+		)
+		card.Children(func() {
+			ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
+				ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Title) }).Style(
+					s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(pal, colorInk)),
+				)
+			})
+			st.buildNodesReactive(kp, ms, func() []uischema.Node { return ms.surf().Document.Nodes }, nodeRenderMode{})
+			st.buildValidationSummary(ms)
+		})
+		bindDisplayedSurface(card, ms)
+		return
+	}
+
+	scrollSt := ui.NewScrollState()
+	c := ui.Current()
+	isPage := slot == uischema.SlotPage
+	rootAttrs := []s.Attr{
+		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
+		s.Dynamic(func() s.Attr {
+			if ms.surf().Document.Disabled {
+				return s.Opacity(0.55)
+			}
+			return s.Of()
+		}),
+	}
+	if isPage {
+		rootAttrs = append(rootAttrs, s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })))
+	}
+	root := ui.Column().Key(kp + "-decl-root").Style(rootAttrs...)
+	root.Children(func() {
+		layout.NativeScroll(kp+"-decl-scroll", scrollSt, layout.NativeScrollOptions{
+			TopInset:    6,
+			BottomInset: func() float32 { return 12 },
+		}, func() {
+			renderContent := func() {
+				contentAttrs := []s.Attr{s.Width(s.Fill), s.Gap(12)}
+				if isPage {
+					contentAttrs = append(contentAttrs,
+						s.MaxWidth(880),
+						s.Dynamic(func() s.Attr {
+							padX := theme.Space32
+							if c != nil && c.Size().Get().Width > 0 && c.Size().Get().Width < 760 {
+								padX = theme.Space16
+							}
+							return s.Padding(theme.Space24, padX, theme.Space24, padX)
+						}),
+					)
+				} else {
+					contentAttrs = append(contentAttrs, s.Padding(16, 20, 24, 20))
+				}
+				ui.Column().Key(kp + "-decl-content").Style(contentAttrs...).Children(func() {
+					ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
+						ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Title) }).Style(
+							s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(pal, colorInk)),
+						)
+					})
+					ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Subtitle) != "" }, func() {
+						ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Subtitle) }).Style(
+							s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(pal, colorInkMuted)),
+						)
+					})
+					st.buildNodesReactive(kp, ms, func() []uischema.Node { return ms.surf().Document.Nodes }, nodeRenderMode{})
+					st.buildValidationSummary(ms)
+				})
+			}
+			if isPage {
+				ui.Column().Key(kp+"-decl-center").Style(s.Width(s.Fill), s.Align(s.Center)).Children(renderContent)
+				return
+			}
+			renderContent()
+		})
+	})
+	bindDisplayedSurface(root, ms)
 }
 
 // BuildModalBody 在宿主模态弹窗卡片内渲染 modal 槽位文档的标题栏、可滚动主体区与校验反馈；

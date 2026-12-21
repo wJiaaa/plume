@@ -58,7 +58,7 @@ func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
 	pages := []stateplugins.RailPageSpec{
 		{ID: state.SidebarShortcutPullRequests, Title: "拉取请求", Tooltip: "拉取请求", Icon: icons.GitPullRequestArrow, Order: 10},
 		{ID: state.SidebarShortcutSSH, Title: "SSH 主机", Tooltip: "SSH 主机", Icon: icons.Server, Order: 20},
-		{ID: state.SidebarShortcutScheduled, Title: "定时任务", Tooltip: "定时任务", Icon: icons.Clock, Order: 30},
+		{ID: testSidebarShortcutScheduled, Title: "定时任务", Tooltip: "定时任务", Icon: icons.Clock, Order: 30},
 	}
 	sidebars := map[string]*slideStubSidebarSpec{
 		pr.pageID:  pr,
@@ -75,7 +75,7 @@ func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
 	}
 	fx := &slideTestFixture{pr: pr, ssh: ssh}
 	fx.app = &state.App{SidebarOpen: true, Sessions: sessions}
-	fx.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, state.SidebarShortcutSSH, state.SidebarShortcutScheduled})
+	fx.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, state.SidebarShortcutSSH, testSidebarShortcutScheduled})
 	fx.app.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions})
 	fx.host = &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},

@@ -155,8 +155,6 @@ func TestBuiltinPlumePluginContentV2OnlyAndReferenceRead(t *testing.T) {
 	}
 	skillText := string(skillRaw)
 	for _, want := range []string{
-		"@plumeai/plugin-sdk",
-		`"node"`,
 		`"native-bin"`,
 		"pkg/pluginsdk",
 		"plugintest",
@@ -169,12 +167,14 @@ func TestBuiltinPlumePluginContentV2OnlyAndReferenceRead(t *testing.T) {
 		}
 	}
 
-	// 检查全部嵌入文档均无旧 ~/.plume/bin/plume-plugin 或 manifestVersion: 1 残留。
+	// 检查全部嵌入文档均无旧 ~/.plume/bin/plume-plugin、manifestVersion: 1 或已移除的 TS/Node SDK 残留。
 	banned := []string{
 		"~/.plume/bin/plume-plugin",
 		"manifestVersion: 1",
 		`"manifestVersion": 1`,
 		"plume.plugin.manifest.v1",
+		"@plumeai/plugin-sdk",
+		"ts-sdk.md",
 	}
 	for _, rel := range files {
 		raw, rErr := ReadBuiltinSkillFile(BuiltinPlumePluginName, rel)
@@ -190,7 +190,7 @@ func TestBuiltinPlumePluginContentV2OnlyAndReferenceRead(t *testing.T) {
 	}
 
 	// 拒绝路径穿越、绝对路径与反斜杠。
-	for _, bad := range []string{"", "../SKILL.md", "/etc/passwd", `references\ts-sdk.md`, "references/../SKILL.md"} {
+	for _, bad := range []string{"", "../SKILL.md", "/etc/passwd", `references\go-sdk.md`, "references/../SKILL.md"} {
 		if _, err := ReadBuiltinSkillFile(BuiltinPlumePluginName, bad); err == nil {
 			t.Fatalf("ReadBuiltinSkillFile must reject invalid path %q", bad)
 		}

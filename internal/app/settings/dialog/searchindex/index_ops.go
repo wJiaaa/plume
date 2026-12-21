@@ -1,4 +1,4 @@
-// index_ops.go 实现工作区符号索引统计加载、一键重建索引、试搜 ≥ 2 字符校验与工作区选择浮层挂载。
+// index_ops.go 实现工作区符号索引统计加载、一键重建索引与试搜 ≥ 2 字符校验。
 package searchindex
 
 import (
@@ -8,12 +8,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui"
-
 	"plume/internal/core/commands/symbols"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
-	"plume/internal/ui/molecules/overlay"
 )
 
 func activeWorkspace(st *IndexState, host IndexHost) (root, displayName string) {
@@ -264,50 +261,6 @@ func RunInteractiveSearch(st *IndexState, host IndexHost, wsRoot string) error {
 		})
 	})
 	return nil
-}
-
-// BuildIndexOverlays 挂载索引库设置页的工作区选择 Popover。
-func BuildIndexOverlays(st *IndexState, host IndexHost) {
-	if st == nil || len(host.Projects) == 0 {
-		return
-	}
-	st.ensureSignals()
-	ic := host.Icons.Resolve()
-
-	overlay.PopoverHost(st.projectMenuSig.Get, overlay.PopoverHostOptions{}, func() {
-		wsRoot, _ := activeWorkspace(st, host)
-		overlay.Popover(overlay.PopoverSpec{
-			Key:       "index-ws-popover",
-			Anchor:    st.ProjectAnchor,
-			Placement: overlay.PlacementBottom,
-			Align:     overlay.AlignStart,
-			Width:     260,
-			MaxHeight: overlay.PopoverMaxHeight,
-			Surface:   overlay.SurfaceMenu,
-			Role:      ui.RoleMenu,
-			Label:     locales.SidxWorkspaceLabel,
-			OnClose: func() {
-				st.setProjectMenu(false)
-			},
-			Body: func(ui.Element) {
-				for _, raw := range host.Projects {
-					pr := raw
-					overlay.MenuItem(overlay.MenuItemSpec{
-						Key:              "index-ws-opt-" + pr.ID,
-						Title:            pr.Name,
-						Label:            locales.SidxWorkspaceLabel() + " · " + pr.Name,
-						Icon:             ic.Folder,
-						IconSize:         14,
-						Selected:         func() bool { return pr.RootPath == wsRoot },
-						ReserveCheckSlot: true,
-						OnClick: func() {
-							st.SelectWorkspace(pr.RootPath)
-						},
-					})
-				}
-			},
-		})
-	})
 }
 
 func kindBadgeTone(k symbols.SymbolKind) display.BadgeTone {

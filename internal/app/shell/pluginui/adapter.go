@@ -211,6 +211,9 @@ func (a *ExternalUIAdapter) IsNativeRailPage(pageID string) bool {
 	if !ok {
 		return false
 	}
+	if e.Slot.Presentation == pluginapi.PresentationDeclarative {
+		return true
+	}
 	_, hasNative := a.cfg.Manager.LookupNativeView(e)
 	return hasNative
 }
@@ -223,6 +226,9 @@ func (a *ExternalUIAdapter) BuildRailPage(_ locales.Messages, pageID string, wid
 		nvCtx.WindowID = winID
 		nvCtx.Shown = true
 		if a.mountNativeView(e, nvCtx) {
+			return
+		}
+		if a.mountDeclarativeLargeSlot(e, pageID, uischema.SlotPage, "", json.RawMessage(`{"shown":true}`), nil) {
 			return
 		}
 		if strings.TrimSpace(e.Origin) == "builtin" {
@@ -341,6 +347,9 @@ func (a *ExternalUIAdapter) BuildPanelBody(_ locales.Messages, req stateplugins.
 		nvCtx.Popout = req.Popout
 		nvCtx.WindowID = winID
 		if a.mountNativeView(e, nvCtx) {
+			return
+		}
+		if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotPanel, sessID, initCtx, nil) {
 			return
 		}
 		if strings.TrimSpace(e.Origin) == "builtin" {

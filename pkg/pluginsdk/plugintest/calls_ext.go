@@ -173,7 +173,7 @@ func (h *Harness) TriggerUIAction(req pluginapi.UIActionRequest) error {
 
 // EmitHook 向插件推送异步只读生命周期事件通知（hook.event）。
 func (h *Harness) EmitHook(ev pluginapi.HookEvent) error {
-	if ev.SessionID == "" {
+	if ev.SessionID == "" && ev.Name != pluginapi.EventAlarmFired && ev.Name != pluginapi.EventNotificationClicked {
 		ev.SessionID = h.sessionID
 	}
 	if ev.EventID == "" {
@@ -184,6 +184,24 @@ func (h *Harness) EmitHook(ev pluginapi.HookEvent) error {
 		return err
 	}
 	return h.sendNotify(pluginapi.OpHookEvent, body)
+}
+
+// DeliverHookEvent 以同步请求模式投递 hook.event（如 alarm.fired / notification.clicked），等待处理器返回确认或错误。
+func (h *Harness) DeliverHookEvent(ev pluginapi.HookEvent) error {
+	if ev.SessionID == "" && ev.Name != pluginapi.EventAlarmFired && ev.Name != pluginapi.EventNotificationClicked {
+		ev.SessionID = h.sessionID
+	}
+	if ev.EventID == "" {
+		ev.EventID = "ev:req:1"
+	}
+	body, err := json.Marshal(ev)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := h.defaultTimeoutCtx()
+	defer cancel()
+	_, err = h.sendRequest(ctx, pluginapi.OpHookEvent, body)
+	return err
 }
 
 // EmitSessionEvent 向插件推送会话观察通知（session.event）。

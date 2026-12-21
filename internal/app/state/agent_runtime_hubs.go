@@ -175,7 +175,7 @@ type ExtensionHub struct {
 	WorktreeInit       corescripts.WorktreeInitRunner
 	TermExec           bgjobs.TerminalExecutor
 	ExtBundle          *toolsext.Bundle
-	MarketClient       *market.Client
+	MarketManager      *market.Manager
 	MarketStore        *market.Store
 	MarketAutoUpdater  *market.AutoUpdater
 	stewardActiveFn    atomic.Pointer[func() bool]

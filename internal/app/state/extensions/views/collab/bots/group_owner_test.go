@@ -119,3 +119,51 @@ func TestDeletingAnOwnerSaysWhoTakesOver(t *testing.T) {
 	}
 	e.assertClean()
 }
+
+func TestOwnerSelectStaysClosedWhenNoMembersPicked(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	bridge.groups = newGroupFake()
+	e := newBotsEnv(t, bridge, host)
+
+	e.click(m.BotsNewGroup())
+	ownerBtn, ok := e.tt.AccessByRole(ui.RoleButton, m.BotsGroupOwner())
+	if !ok {
+		t.Fatalf("未找到群主下拉按钮，access=%+v", e.tt.AccessAll())
+	}
+	e.tt.ClickAt(ownerBtn.Bounds.Center())
+	e.tt.Frame()
+	if _, menuOpen := e.tt.AccessByRole(ui.RoleMenu, m.BotsGroupOwner()); menuOpen {
+		t.Fatal("未选择任何成员时点击群主下拉不得展开菜单")
+	}
+	if !e.tt.HasText(m.BotsGroupOwnerPickFirst()) {
+		t.Fatalf("未选成员时应继续显示先选成员占位文案，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}
+
+func TestGroupConfigAddMemberMenuBaseEmptyStateAndEscape(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	bridge.groups = newGroupFake(seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002"))
+	e := newBotsEnv(t, bridge, host)
+
+	e.click("攻关小组")
+	e.click(m.BotsTabConfig())
+
+	addBtn, ok := e.tt.AccessByRole(ui.RoleButton, m.BotsGroupAddMember())
+	if !ok || addBtn.HasPopup != ui.PopupMenu {
+		t.Fatalf("添加成员按钮须保持 RoleButton + PopupMenu 契约，got ok=%v hasPopup=%v", ok, addBtn.HasPopup)
+	}
+	e.tt.ClickAt(addBtn.Bounds.Center())
+	e.settle()
+	if !e.tt.HasText(m.BotsGroupNoMoreBots()) {
+		t.Fatalf("所有拍档均在群内时应显示空候选提示，texts=%q", e.tt.Texts())
+	}
+	e.tt.Key(0, ui.KeyEscape)
+	e.settle()
+	if e.tt.HasText(m.BotsGroupNoMoreBots()) {
+		t.Fatalf("按 Esc 应关闭添加成员菜单，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}

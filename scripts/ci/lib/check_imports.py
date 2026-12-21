@@ -50,6 +50,7 @@ SDK_PKGS = frozenset({
     f"{P}/uischema",
     f"{P}/pluginsdk",
     f"{P}/pluginsdk/plugintest",
+    f"{P}/pluginsdk/uibuild",
 })
 
 ALLOWED_HOST_NONSTD = frozenset({
@@ -92,7 +93,6 @@ APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS: frozenset[str] = frozenset({
     "plume/internal/plugin/builtin/ops/sessioncards",
     "plume/internal/plugin/builtin/ops/ssh",
     "plume/internal/plugin/builtin/ops/usage",
-    "plume/internal/plugin/builtin/scheduled",
     "plume/internal/plugin/builtin/vcs/pullrequests",
     "plume/internal/plugin/builtin/vcs/worktree",
     "plume/internal/plugin/builtin/web/browser",
@@ -118,6 +118,11 @@ ALLOWED_MATRIX = {
         f"{P}/uischema",
     },
     f"{P}/pluginsdk/plugintest": {
+        f"{P}/pluginapi",
+        f"{P}/pluginsdk",
+        f"{P}/uischema",
+    },
+    f"{P}/pluginsdk/uibuild": {
         f"{P}/pluginapi",
         f"{P}/pluginsdk",
         f"{P}/uischema",
@@ -176,6 +181,10 @@ ALLOWED_MATRIX = {
     "plume/internal/infra/locales": set(),
     "plume/internal/infra/netguard": set(),
     "plume/internal/infra/platform": {
+        "plume/internal/infra/storage/atomicfile",
+    },
+    "plume/internal/infra/platform/noderuntime": {
+        "plume/internal/infra/netguard",
         "plume/internal/infra/storage/atomicfile",
     },
     "plume/internal/infra/platform/ota": {
@@ -312,9 +321,23 @@ ALLOWED_MATRIX = {
         "plume/internal/ui/atoms/edgefade",
         "plume/internal/ui/atoms/layout",
         "plume/internal/ui/atoms/primitive",
+        "plume/internal/ui/engines/pluginsurface/widgets",
         "plume/internal/ui/molecules/form",
         "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/motion",
+        "plume/internal/ui/tokens/theme",
+    },
+    "plume/internal/ui/engines/pluginsurface/widgets": {
+        f"{P}/uischema",
+        "plume/internal/ui/atoms/action",
+        "plume/internal/ui/atoms/display",
+        "plume/internal/ui/engines/richinput/composer",
+        "plume/internal/ui/molecules/codeview",
+        "plume/internal/ui/molecules/diffstream",
+        "plume/internal/ui/molecules/form",
+        "plume/internal/ui/molecules/table",
+        "plume/internal/ui/tokens/codetheme",
+        "plume/internal/ui/tokens/icons",
         "plume/internal/ui/tokens/theme",
     },
     "plume/internal/ui/engines/richinput": {
@@ -556,7 +579,6 @@ PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW: dict[str, frozenset[str]] = {
         "plume/internal/plugin/builtin/collab/sidechat",
         "plume/internal/plugin/builtin/collab/spawnsession",
         "plume/internal/plugin/builtin/collab/subagents",
-        "plume/internal/plugin/builtin/scheduled",
     }),
     "pluginops/ssh": frozenset({
         "plume/internal/plugin/builtin/ops/ssh",
@@ -650,13 +672,11 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "capimpl",
             "extproviders",
             "mcpbridge",
-            "noderuntime",
             "procstdio",
         }),
-        "capext": frozenset({"capext/sshhost", "capext/appearancehost", "capext/scheduled", "capimpl", "extproviders"}),
+        "capext": frozenset({"capext/sshhost", "capext/appearancehost", "capimpl", "extproviders"}),
         "capext/sshhost": frozenset(),
         "capext/appearancehost": frozenset({"capimpl"}),
-        "capext/scheduled": frozenset(),
         "mcpbridge": frozenset({"procstdio"}),
     },
     "app/state/*": {
@@ -882,7 +902,7 @@ def is_approved_builtin_contract_dep(imp_path: str, dep: str) -> bool:
     return (
         imp_path.startswith("plume/internal/plugin/builtin/")
         and imp_path in APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS
-        and dep in (f"{P}/pluginsdk", f"{P}/pluginapi", f"{P}/uischema")
+        and dep in (f"{P}/pluginsdk", f"{P}/pluginsdk/uibuild", f"{P}/pluginapi", f"{P}/uischema")
     )
 
 

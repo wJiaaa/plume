@@ -51,6 +51,7 @@ const (
 	OriginEnvPath          = trust.OriginEnvPath
 	OriginLocal            = trust.OriginLocal
 	OriginMarket           = trust.OriginMarket
+	OriginCommunity        = trust.OriginCommunity
 	StatusEnabled          = trust.StatusEnabled
 	StatusDisabled         = trust.StatusDisabled
 	PhaseStopped           = trust.PhaseStopped
@@ -107,7 +108,6 @@ type Config struct {
 	OnDiagnostic               func(op, pluginID string, err error)
 	InitialEnabledFn           func(pluginID string) bool
 	InitialExternalMCPGrantsFn func(pluginID string) bool
-	NodeBinaryResolver         func(context.Context) (string, error)
 }
 
 // HostStats 汇报宿主生命周期与流控观测指标（不含任何敏感业务内容）。
@@ -232,7 +232,6 @@ type Host struct {
 	initialExternalMCPGrantsFn func(pluginID string) bool
 	onDiagnostic               func(op, pluginID string, err error)
 	sessionOwnerLookup         func(ctx context.Context, sessionID string) string
-	nodeBinaryResolver         func(context.Context) (string, error)
 
 	closed atomic.Bool
 	locale atomic.Value
@@ -284,6 +283,7 @@ func New(cfg Config) *Host {
 			cfg.PluginRoots = []PluginRoot{
 				{Origin: OriginLocal, Dir: filepath.Join(cfg.DataDir, "local-plugins")},
 				{Origin: OriginMarket, Dir: filepath.Join(cfg.DataDir, "plugins")},
+				{Origin: OriginCommunity, Dir: filepath.Join(cfg.DataDir, "community-plugins")},
 			}
 		}
 	} else {
@@ -364,7 +364,6 @@ func New(cfg Config) *Host {
 		onCatalogChanged:           cfg.OnCatalogChanged,
 		initialExternalMCPGrantsFn: cfg.InitialExternalMCPGrantsFn,
 		onDiagnostic:               cfg.OnDiagnostic,
-		nodeBinaryResolver:         cfg.NodeBinaryResolver,
 		builtinSpecs:               make(map[string]*builtinSpecRecord),
 		externals:                  make(map[string]*externalPlugin),
 		serviceConflicts:           make(map[string]string),

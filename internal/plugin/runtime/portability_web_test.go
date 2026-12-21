@@ -3410,37 +3410,40 @@ func main() {
 // TestPortabilityWebRejectsEmptyEntryAndRetiredHostNative 验证 I21 边界：
 // 外置包声明无 Entry 的大页/面板/工具卡，或携带已退役 host_native / nativeView 字段，均被显式拒载。
 func TestPortabilityWebRejectsEmptyEntryAndRetiredHostNative(t *testing.T) {
-	jsBytes := []byte("export default {};\n")
-	jsSHA := e2eSHA256Hex(jsBytes)
+	target := pluginhost.CurrentPlatform()
+	artPath := localTestArtifactPath(target)
+	binBytes := []byte("native-web-stub\n")
+	binSHA := e2eSHA256Hex(binBytes)
+	nativeArtJSON := `"runtime":"native-bin","artifacts":{"` + target + `":{"path":"` + artPath + `","sha256":"` + binSHA + `"}}`
 	cases := []struct {
 		name string
 		raw  string
 	}{
 		{
 			name: "external_empty_entry_page",
-			raw:  `{"manifestVersion":2,"id":"vendor.web.noentry.page","version":"1.0.0","displayName":"NoEntryPage","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + jsSHA + `"}},"uiSlots":[{"kind":"page","id":"web-page","title":"Web Page"}]}`,
+			raw:  `{"manifestVersion":2,"id":"vendor.web.noentry.page","version":"1.0.0","displayName":"NoEntryPage","api":{"major":2,"minMinor":0,"maxMinor":2},` + nativeArtJSON + `,"uiSlots":[{"kind":"page","id":"web-page","title":"Web Page"}]}`,
 		},
 		{
 			name: "external_empty_entry_panel",
-			raw:  `{"manifestVersion":2,"id":"vendor.web.noentry.panel","version":"1.0.0","displayName":"NoEntryPanel","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + jsSHA + `"}},"uiSlots":[{"kind":"panel","id":"browser-panel","title":"Browser"}]}`,
+			raw:  `{"manifestVersion":2,"id":"vendor.web.noentry.panel","version":"1.0.0","displayName":"NoEntryPanel","api":{"major":2,"minMinor":0,"maxMinor":2},` + nativeArtJSON + `,"uiSlots":[{"kind":"panel","id":"browser-panel","title":"Browser"}]}`,
 		},
 		{
 			name: "external_empty_entry_tool_card",
-			raw:  `{"manifestVersion":2,"id":"vendor.web.noentry.card","version":"1.0.0","displayName":"NoEntryCard","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + jsSHA + `"}},"uiSlots":[{"kind":"tool_card","id":"preview-card","tools":["preview"]}]}`,
+			raw:  `{"manifestVersion":2,"id":"vendor.web.noentry.card","version":"1.0.0","displayName":"NoEntryCard","api":{"major":2,"minMinor":0,"maxMinor":2},` + nativeArtJSON + `,"uiSlots":[{"kind":"tool_card","id":"preview-card","tools":["preview"]}]}`,
 		},
 		{
 			name: "external_retired_host_native",
-			raw:  `{"manifestVersion":2,"id":"vendor.web.hostnative","version":"1.0.0","displayName":"HostNative","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + jsSHA + `"}},"uiSlots":[{"kind":"panel","id":"browser-panel","presentation":"host_native"}]}`,
+			raw:  `{"manifestVersion":2,"id":"vendor.web.hostnative","version":"1.0.0","displayName":"HostNative","api":{"major":2,"minMinor":0,"maxMinor":2},` + nativeArtJSON + `,"uiSlots":[{"kind":"panel","id":"browser-panel","presentation":"host_native"}]}`,
 		},
 		{
 			name: "external_retired_native_view",
-			raw:  `{"manifestVersion":2,"id":"vendor.web.nativeview","version":"1.0.0","displayName":"NativeView","api":{"major":2,"minMinor":0,"maxMinor":2},"runtime":"node","artifacts":{"any":{"path":"dist/index.mjs","sha256":"` + jsSHA + `"}},"uiSlots":[{"kind":"panel","id":"preview-panel","presentation":"host_native","nativeView":"web_surface"}]}`,
+			raw:  `{"manifestVersion":2,"id":"vendor.web.nativeview","version":"1.0.0","displayName":"NativeView","api":{"major":2,"minMinor":0,"maxMinor":2},` + nativeArtJSON + `,"uiSlots":[{"kind":"panel","id":"preview-panel","presentation":"host_native","nativeView":"web_surface"}]}`,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := filepath.Join(t.TempDir(), tc.name)
-			e2eWriteFile(t, filepath.Join(dir, "dist", "index.mjs"), jsBytes, 0o600)
+			e2eWriteFile(t, filepath.Join(dir, filepath.FromSlash(artPath)), binBytes, 0o700)
 			e2eWriteFile(t, filepath.Join(dir, "manifest.json"), []byte(tc.raw), 0o600)
 			_, err := InspectLocalDir(dir)
 			var perr *pluginapi.Error

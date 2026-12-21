@@ -247,9 +247,12 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 		t.Fatalf("点击带端口的运行中脚本应经 URLOpener 打开 URL，got=%q", openedURL)
 	}
 
-	// 4. 全部注册分节均隐藏时，必须仍保留「选择显示的内容」恢复管理入口。
+	// 4. 默认注册表不含「已用技能」分节，且全部注册分节均隐藏时，必须仍保留「选择显示的内容」恢复管理入口。
 	nextPrefs := prefsSig.Peek()
 	for _, prov := range reg.Providers() {
+		if prov.ID() == "skills" {
+			t.Fatal("默认环境卡片注册表不应再包含已移除的 skills 分节")
+		}
 		nextPrefs = nextPrefs.ToggleHidden(prov.ID())
 	}
 	prefsSig.Set(nextPrefs)
@@ -331,6 +334,209 @@ func TestWakeupsSectionLiveTimerTicksAndCleansUpOnUnmount(t *testing.T) {
 	if tester.Timers() != 0 {
 		t.Fatalf("隐藏 wakeups 分节卸载后应取消整秒刷新定时器，got timers=%d", tester.Timers())
 	}
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if st := tester.StaticEffects(); len(st) > 0 {
+		t.Fatalf("static effects: %v", st)
+	}
+	if ow := tester.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+}
+
+func TestQuickPanelsReviewDisplaysDiffStatAndBadge(t *testing.T) {
+	reg := NewDefaultRegistry()
+	m := locales.In("zh-Hans")
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	envSt := &environment.State{}
+	rt := &environment.RuntimeState{}
+	ctxRev := ui.NewSignal(uint64(0))
+	ctx := ProviderContext{
+		Messages:           m,
+		EnvState:           envSt,
+		Runtime:            rt,
+		QuickPanelsEnabled: true,
+		ReviewBadgeCount:   39,
+		ReviewAdded:        15,
+		ReviewRemoved:      231,
+		Host: environment.Host{
+			ContextHost: environment.ContextHost{
+				SessionID:  "s-quick-review",
+				CWD:        "/repo/plume",
+				HasProject: true,
+				Reduced:    true,
+				Prefs:      func() environment.Prefs { return environment.Prefs{Open: true} },
+			},
+		},
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		theme.With(p, func() {
+			ui.DynamicOn(ctxRev.Get, func(uint64) {
+				reg.BuildCard(ctx, 420)
+			})
+		})
+	}, 460, 420)
+	defer tester.Close()
+	defer tester.SetLocale("")
+
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	// 1. 常规文本改动：审查标题紧跟绿红 +15 −231，同时保留最右侧变更文件数胶囊 39 且互不重叠。
+	rowRect, okRow := tester.Find("审查")
+	addRect, okAdd := tester.Find("+15")
+	remRect, okRem := tester.Find("−231")
+	badgeRect, okBadge := tester.Find("39")
+	if !okRow || !okAdd || !okRem || !okBadge {
+		t.Fatalf("审查行缺少预期元素：row=%v add=%v rem=%v badge=%v texts=%v", okRow, okAdd, okRem, okBadge, tester.Texts())
+	}
+	if addRect.X <= rowRect.X || addRect.X+addRect.W > remRect.X || remRect.X+remRect.W > badgeRect.X {
+		t.Fatalf("审查行水平排布错乱或重叠：row=%+v add=%+v rem=%+v badge=%+v", rowRect, addRect, remRect, badgeRect)
+	}
+	if remRect.X-addRect.X >= badgeRect.X-remRect.X {
+		t.Fatalf("增删统计应紧跟审查标题而非与右侧胶囊挤在一起：add=%+v rem=%+v badge=%+v", addRect, remRect, badgeRect)
+	}
+
+	// 2. 单侧大数改动：千分位格式化 +1,280，且不渲染多余的 −0。
+	ctx.ReviewBadgeCount = 3
+	ctx.ReviewAdded = 1280
+	ctx.ReviewRemoved = 0
+	ctxRev.Set(ctxRev.Peek() + 1)
+	tester.Frame()
+	if !tester.HasText("+1,280") || !tester.HasText("3") || tester.HasText("−0") {
+		t.Fatalf("单侧大数改动渲染异常，texts=%v", tester.Texts())
+	}
+
+	// 3. 仅二进制/空文件改动（Added=0, Removed=0）：保留右侧文件数胶囊，不画 +0 −0。
+	ctx.ReviewBadgeCount = 2
+	ctx.ReviewAdded = 0
+	ctx.ReviewRemoved = 0
+	ctxRev.Set(ctxRev.Peek() + 1)
+	tester.Frame()
+	if !tester.HasText("2") || tester.HasText("+0") || tester.HasText("−0") {
+		t.Fatalf("无文本行变更时应仅显示文件数胶囊，texts=%v", tester.Texts())
+	}
+
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if st := tester.StaticEffects(); len(st) > 0 {
+		t.Fatalf("static effects: %v", st)
+	}
+	if ow := tester.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+}
+
+func TestQuickPanelsPluginsMenuBaseOpenSelectAndEsc(t *testing.T) {
+	reg := NewDefaultRegistry()
+	m := locales.In("zh-Hans")
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	envSt := &environment.State{}
+	rt := &environment.RuntimeState{}
+	var pickedPlugin string
+	marketOpened := false
+
+	ctx := ProviderContext{
+		Messages:           m,
+		EnvState:           envSt,
+		Runtime:            rt,
+		QuickPanelsEnabled: true,
+		PluginEntries: []PluginMenuEntry{
+			{Key: "charts", Title: "图表扩展", Group: "panel", OnClick: func() { pickedPlugin = "charts" }},
+			{Key: "gallery", Title: "AI 画廊", Group: "page", OnClick: func() { pickedPlugin = "gallery" }},
+		},
+		OnOpenPluginMarket: func() { marketOpened = true },
+		Host: environment.Host{
+			ContextHost: environment.ContextHost{
+				SessionID:  "s-quick-plugins",
+				CWD:        "/repo/plume",
+				HasProject: true,
+				Reduced:    true,
+				Prefs:      func() environment.Prefs { return environment.Prefs{Open: true} },
+			},
+		},
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		theme.With(p, func() {
+			secs := reg.BuildCard(ctx, 420)
+			reg.BuildOverlays(ctx, secs)
+		})
+	}, 460, 480)
+	defer tester.Close()
+	defer tester.SetLocale("")
+
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	plugBtn, ok := tester.AccessByRole(ui.RoleButton, locales.EnvRegQuickPlugins())
+	if !ok {
+		t.Fatalf("插件入口按钮应保持 RoleButton，access=%+v", tester.AccessAll())
+	}
+
+	// 1. 点击展开，展示分组插件条目与插件市场，点击条目后回调并关闭。
+	tester.ClickAt(plugBtn.Bounds.Center())
+	tester.Frame()
+	if !rt.PluginsMenuOpen {
+		t.Fatal("点击插件入口应打开插件子菜单并同步 rt.PluginsMenuOpen")
+	}
+	if !tester.HasText("图表扩展") || !tester.HasText("AI 画廊") || !tester.HasText(locales.EnvRegPluginsMarket()) {
+		t.Fatalf("插件子菜单缺少预期条目，texts=%v", tester.Texts())
+	}
+	if err := tester.Click("图表扩展"); err != nil {
+		t.Fatalf("点击插件菜单项失败：%v", err)
+	}
+	tester.Frame()
+	if pickedPlugin != "charts" || rt.PluginsMenuOpen {
+		t.Fatalf("选择插件项后应触发回调并关闭菜单：picked=%q open=%v", pickedPlugin, rt.PluginsMenuOpen)
+	}
+
+	// 2. 再次打开后按 Esc 关闭并归还焦点；键盘 Down+End+Enter 选中「插件市场」。
+	tester.ClickAt(plugBtn.Bounds.Center())
+	tester.Frame()
+	if !rt.PluginsMenuOpen {
+		t.Fatal("再次点击应重新打开插件子菜单")
+	}
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+	if rt.PluginsMenuOpen {
+		t.Fatal("按 Esc 应关闭插件子菜单")
+	}
+	tester.Key(0, ui.KeyDown)
+	tester.Frame()
+	if !rt.PluginsMenuOpen {
+		t.Fatal("按 Down 应展开插件子菜单")
+	}
+	tester.Key(0, ui.KeyEnd)
+	tester.Frame()
+	tester.Key(0, ui.KeyEnter)
+	tester.Frame()
+	if !marketOpened || rt.PluginsMenuOpen {
+		t.Fatalf("按 End+Enter 应触发插件市场并关闭菜单：marketOpened=%v open=%v", marketOpened, rt.PluginsMenuOpen)
+	}
+
+	// 3. 外部直接修改字段 + Touch / CloseMenus 与 MenuBase 信号双向同步。
+	rt.PluginsMenuOpen = true
+	rt.Touch()
+	tester.Frame()
+	if !tester.HasText("图表扩展") {
+		t.Fatalf("外部置位 PluginsMenuOpen + Touch 应展开菜单，texts=%v", tester.Texts())
+	}
+	rt.CloseMenus()
+	tester.Frame()
+	if rt.PluginsMenuOpen || tester.HasText("图表扩展") {
+		t.Fatalf("CloseMenus 应同步关闭 MenuBase 弹层：open=%v texts=%v", rt.PluginsMenuOpen, tester.Texts())
+	}
+
 	if u := tester.Untracked(); len(u) > 0 {
 		t.Fatalf("untracked signal reads: %v", u)
 	}

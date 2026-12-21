@@ -141,7 +141,7 @@ func computeDevWatchFingerprint(rootDir string) (string, error) {
 		slash := filepath.ToSlash(rel)
 		top := strings.SplitN(slash, "/", 2)[0]
 		if d.IsDir() {
-			if top == ".git" || top == "release" || top == "node_modules" || top == "bin" || strings.HasPrefix(d.Name(), ".") {
+			if top == ".git" || top == "release" || top == "bin" || strings.HasPrefix(d.Name(), ".") {
 				return filepath.SkipDir
 			}
 			return nil

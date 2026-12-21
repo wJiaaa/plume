@@ -1,5 +1,14 @@
-// collab_worktree.go 定义受管工作树能力（workspace.worktree）与持久化定时唤醒能力（wakeups.schedule）的动作常量与强类型 DTO。
+// collab_worktree.go 定义受管工作树能力（workspace.worktree）与通用闹钟能力（alarms.manage）的动作常量、强类型 DTO 及参数校验。
 package pluginapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
+)
 
 // CapWorktree 授权插件读取配置、探测状态及执行受管 Git 工作树同步、合并、移除与清理操作（workspace.worktree）。
 // 与只读工作区 Git 查询能力 CapWorkspaceGit（"workspace.git"）相互正交，互不放宽权限边界。
@@ -18,31 +27,42 @@ const (
 	WorktreeActionClean          = "clean"
 )
 
-// WakeupScopeTasks 用于在 wakeups.schedule/list 请求中显式声明查询持久化定时任务列表，
-// 以兼容既有的会话级一次性 wakeup list 协议语义。
-const WakeupScopeTasks = "tasks"
-
-// WakeupActionList 等常量定义 wakeups.schedule 持久化定时回合管理支持的全部 5 个动作名。
+// AlarmActionSet 等常量定义通用闹钟能力（alarms.manage）支持的全部动作名。
 const (
-	WakeupActionList     = "list"
-	WakeupActionSave     = "save"
-	WakeupActionRemove   = "remove"
-	WakeupActionRunNow   = "run_now"
-	WakeupActionCheckDue = "check_due"
+	AlarmActionSet   = "set"
+	AlarmActionGet   = "get"
+	AlarmActionList  = "list"
+	AlarmActionClear = "clear"
 )
 
-// ScheduledTaskKindDaily 与 ScheduledTaskKindInterval 定义持久化定时任务的调度周期类型枚举值。
+// AlarmKind 表示通用闹钟的触发模式（一次性、固定间隔秒或每日本地时刻）。
+type AlarmKind string
+
+// AlarmKindOnce 等常量定义通用闹钟支持的 3 种触发模式。
 const (
-	ScheduledTaskKindDaily    = "daily"
-	ScheduledTaskKindInterval = "interval"
+	AlarmKindOnce     AlarmKind = "once"
+	AlarmKindInterval AlarmKind = "interval"
+	AlarmKindDaily    AlarmKind = "daily"
 )
 
-// ScheduledTaskStatusIdle 等常量定义持久化定时任务最近一次运行的状态枚举值。
+// AlarmMisfirePolicy 表示应用休眠或重启后错过触发时间点时的补发策略。
+type AlarmMisfirePolicy string
+
+// AlarmMisfireSkip 与 AlarmMisfireFireOnce 定义错过触发时刻时的跳过或补跑一次策略。
 const (
-	ScheduledTaskStatusIdle    = "idle"
-	ScheduledTaskStatusRunning = "running"
-	ScheduledTaskStatusDone    = "done"
-	ScheduledTaskStatusFailed  = "failed"
+	AlarmMisfireSkip     AlarmMisfirePolicy = "skip"
+	AlarmMisfireFireOnce AlarmMisfirePolicy = "fire_once"
+)
+
+const (
+	// MinAlarmIntervalSeconds 是固定间隔闹钟允许的最小间隔秒数（60 秒）。
+	MinAlarmIntervalSeconds = 60
+	// MaxAlarmIntervalSeconds 是固定间隔闹钟允许的最大间隔秒数（30 天）。
+	MaxAlarmIntervalSeconds = 30 * 24 * 60 * 60
+	// MaxAlarmPayloadBytes 是单条闹钟附带不透明业务载荷的最大字节数（16 KiB）。
+	MaxAlarmPayloadBytes = 16 * 1024
+	// MaxAlarmsPerPlugin 是单个插件可同时登记的持久化闹钟数量上限。
+	MaxAlarmsPerPlugin = 256
 )
 
 // WorktreeConfig 描述受管工作树的持久化全局配置（与 worktree.json 字段 1:1 对齐）。
@@ -218,92 +238,143 @@ type WorktreeCleanResponse struct {
 	SkippedActive     int      `json:"skippedActive,omitempty"`
 }
 
-// ScheduledTask 描述一条持久化定时唤醒任务配置与最近运行快照，
-// 字段与 plugins/plume.scheduled/tasks.json 1:1 无损兼容，并附带计算后的下一次计划运行时间 NextRunAt。
-type ScheduledTask struct {
-	ID              string `json:"id"`
-	Name            string `json:"name"`
-	Prompt          string `json:"prompt"`
-	ProjectID       string `json:"projectId,omitempty"`
-	CWD             string `json:"cwd,omitempty"`
-	AgentID         string `json:"agentId,omitempty"`
-	Enabled         bool   `json:"enabled"`
-	Kind            string `json:"kind"`
-	DailyTime       string `json:"dailyTime,omitempty"`
-	IntervalMinutes int    `json:"intervalMinutes,omitempty"`
-	LastRunAt       int64  `json:"lastRunAt,omitempty"`
-	LastSessionID   string `json:"lastSessionId,omitempty"`
-	LastStatus      string `json:"lastStatus,omitempty"`
-	LastError       string `json:"lastError,omitempty"`
-	UnseenFailure   bool   `json:"unseenFailure,omitempty"`
-	CreatedAt       int64  `json:"createdAt"`
-	UpdatedAt       int64  `json:"updatedAt"`
-	NextRunAt       int64  `json:"nextRunAt,omitempty"`
+// AlarmSpec 描述插件通过 alarms.manage/set 注册的一条通用定时唤醒规则（与具体业务零耦合）。
+type AlarmSpec struct {
+	ID              string             `json:"id"`
+	Kind            AlarmKind          `json:"kind"`
+	AtUnixMs        int64              `json:"atUnixMs,omitempty"`
+	IntervalSeconds int                `json:"intervalSeconds,omitempty"`
+	DailyTime       string             `json:"dailyTime,omitempty"`
+	MisfirePolicy   AlarmMisfirePolicy `json:"misfirePolicy,omitempty"`
+	Payload         json.RawMessage    `json:"payload,omitempty"`
 }
 
-// ScheduledTaskListRequest 描述列举持久化定时任务的请求载荷（wakeups.schedule/list）。
-// Scope 固定传 "tasks"（WakeupScopeTasks），以兼容既有的会话一次性 wakeup list 动作。
-type ScheduledTaskListRequest struct {
-	Scope string `json:"scope"`
+// ValidateAlarmSpec 规范化并严格校验通用闹钟规格。
+func ValidateAlarmSpec(spec *AlarmSpec) error {
+	if spec == nil {
+		return NewError(CodeInvalidArgument, "alarm spec is required")
+	}
+	spec.ID = strings.TrimSpace(spec.ID)
+	if !manifestcheck.IsValidOpaqueRef(spec.ID) {
+		return NewError(CodeInvalidArgument, "invalid alarm id")
+	}
+	spec.Kind = AlarmKind(strings.ToLower(strings.TrimSpace(string(spec.Kind))))
+	switch spec.Kind {
+	case AlarmKindOnce:
+		if spec.AtUnixMs <= 0 {
+			return NewError(CodeInvalidArgument, "once alarm requires positive atUnixMs")
+		}
+		spec.IntervalSeconds = 0
+		spec.DailyTime = ""
+	case AlarmKindInterval:
+		if spec.IntervalSeconds < MinAlarmIntervalSeconds || spec.IntervalSeconds > MaxAlarmIntervalSeconds {
+			return NewError(CodeInvalidArgument, fmt.Sprintf("intervalSeconds must be between %d and %d", MinAlarmIntervalSeconds, MaxAlarmIntervalSeconds))
+		}
+		spec.AtUnixMs = 0
+		spec.DailyTime = ""
+	case AlarmKindDaily:
+		norm, ok := normalizeDailyHHMM(spec.DailyTime)
+		if !ok {
+			return NewError(CodeInvalidArgument, "daily alarm requires 24-hour HH:MM dailyTime")
+		}
+		spec.DailyTime = norm
+		spec.AtUnixMs = 0
+		spec.IntervalSeconds = 0
+	default:
+		return NewError(CodeInvalidArgument, fmt.Sprintf("unsupported alarm kind %q", spec.Kind))
+	}
+	spec.MisfirePolicy = AlarmMisfirePolicy(strings.ToLower(strings.TrimSpace(string(spec.MisfirePolicy))))
+	if spec.MisfirePolicy == "" {
+		spec.MisfirePolicy = AlarmMisfireSkip
+	}
+	if spec.MisfirePolicy != AlarmMisfireSkip && spec.MisfirePolicy != AlarmMisfireFireOnce {
+		return NewError(CodeInvalidArgument, fmt.Sprintf("unsupported alarm misfirePolicy %q", spec.MisfirePolicy))
+	}
+	if len(spec.Payload) > MaxAlarmPayloadBytes {
+		return NewError(CodeInvalidArgument, "alarm payload exceeds 16 KiB limit")
+	}
+	if len(spec.Payload) > 0 && !json.Valid(spec.Payload) {
+		return NewError(CodeInvalidArgument, "alarm payload must be valid JSON")
+	}
+	return nil
 }
 
-// ScheduledTaskSessionStatus 描述定时任务最近运行会话在宿主侧的实时存在性、运行忙碌态与待审批状态。
-type ScheduledTaskSessionStatus struct {
-	Exists          bool `json:"exists"`
-	Running         bool `json:"running,omitempty"`
-	WaitingApproval bool `json:"waitingApproval,omitempty"`
+func normalizeDailyHHMM(raw string) (string, bool) {
+	s := strings.TrimSpace(raw)
+	if len(s) != 5 || s[2] != ':' {
+		return "", false
+	}
+	for _, idx := range []int{0, 1, 3, 4} {
+		if s[idx] < '0' || s[idx] > '9' {
+			return "", false
+		}
+	}
+	h, errH := strconv.Atoi(s[:2])
+	m, errM := strconv.Atoi(s[3:])
+	if errH != nil || errM != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+		return "", false
+	}
+	return fmt.Sprintf("%02d:%02d", h, m), true
 }
 
-// ScheduledTaskListResponse 描述持久化定时任务列表、未查看失败数、宿主毫秒时间戳及关联会话实时状态（wakeups.schedule/list）。
-type ScheduledTaskListResponse struct {
-	Tasks              []ScheduledTask                       `json:"tasks"`
-	UnseenFailureCount int                                   `json:"unseenFailureCount"`
-	ServerNowUnixMs    int64                                 `json:"serverNowUnixMs"`
-	SessionStatuses    map[string]ScheduledTaskSessionStatus `json:"sessionStatuses,omitempty"`
+// AlarmRecord 描述宿主持久化并维护下次触发时刻的单条通用闹钟快照。
+type AlarmRecord struct {
+	AlarmSpec
+	NextRunAtUnixMs int64 `json:"nextRunAtUnixMs,omitempty"`
+	LastFiredAtMs   int64 `json:"lastFiredAtUnixMs,omitempty"`
+	UpdatedAtUnixMs int64 `json:"updatedAtUnixMs,omitempty"`
 }
 
-// ScheduledTaskSaveRequest 描述创建/更新定时任务、切换启停或标记失败已查看的请求载荷（wakeups.schedule/save）。
-type ScheduledTaskSaveRequest struct {
-	Task          ScheduledTask `json:"task"`
-	MarkSeen      bool          `json:"markSeen,omitempty"`
-	MarkAllSeen   bool          `json:"markAllSeen,omitempty"`
-	ToggleEnabled *bool         `json:"toggleEnabled,omitempty"`
+// AlarmSetRequest 描述创建或覆写单条闹钟的请求载荷（alarms.manage/set）。
+type AlarmSetRequest struct {
+	Alarm AlarmSpec `json:"alarm"`
 }
 
-// ScheduledTaskSaveResponse 描述保存定时任务或批量标记失败已查看后的响应载荷（wakeups.schedule/save）。
-type ScheduledTaskSaveResponse struct {
-	Task        ScheduledTask `json:"task"`
-	MarkedCount int           `json:"markedCount,omitempty"`
+// AlarmSetResponse 描述设置闹钟后的持久化快照（alarms.manage/set）。
+type AlarmSetResponse struct {
+	Alarm           AlarmRecord `json:"alarm"`
+	ServerNowUnixMs int64       `json:"serverNowUnixMs"`
 }
 
-// ScheduledTaskRemoveRequest 描述删除指定持久化定时任务的请求载荷（wakeups.schedule/remove）。
-type ScheduledTaskRemoveRequest struct {
-	TaskID string `json:"taskId"`
+// AlarmGetRequest 描述查询单条闹钟的请求载荷（alarms.manage/get）。
+type AlarmGetRequest struct {
+	ID string `json:"id"`
 }
 
-// ScheduledTaskRemoveResponse 描述删除持久化定时任务后的确认响应（wakeups.schedule/remove）。
-type ScheduledTaskRemoveResponse struct {
-	OK     bool   `json:"ok"`
-	TaskID string `json:"taskId"`
+// AlarmGetResponse 描述查询单条闹钟的结果（alarms.manage/get）。
+type AlarmGetResponse struct {
+	Found           bool         `json:"found"`
+	Alarm           *AlarmRecord `json:"alarm,omitempty"`
+	ServerNowUnixMs int64        `json:"serverNowUnixMs"`
 }
 
-// ScheduledTaskRunNowRequest 描述立即触发执行指定持久化定时任务的请求载荷（wakeups.schedule/run_now）。
-type ScheduledTaskRunNowRequest struct {
-	TaskID string `json:"taskId"`
+// AlarmListRequest 描述列举当前插件全部闹钟的空请求载荷（alarms.manage/list）。
+type AlarmListRequest struct{}
+
+// AlarmListResponse 描述当前插件全部持久化闹钟与宿主时钟（alarms.manage/list）。
+type AlarmListResponse struct {
+	Alarms          []AlarmRecord `json:"alarms"`
+	ServerNowUnixMs int64         `json:"serverNowUnixMs"`
 }
 
-// ScheduledTaskRunNowResponse 描述手动立即触发定时任务后的更新快照与新会话 ID（wakeups.schedule/run_now）。
-type ScheduledTaskRunNowResponse struct {
-	Task      ScheduledTask `json:"task"`
-	SessionID string        `json:"sessionId,omitempty"`
+// AlarmClearRequest 描述清除单条或全部闹钟的请求载荷（alarms.manage/clear）。
+// 当 All 为 true 时清空调用插件的全部闹钟；否则按 ID 精准删除。
+type AlarmClearRequest struct {
+	ID  string `json:"id,omitempty"`
+	All bool   `json:"all,omitempty"`
 }
 
-// ScheduledTaskCheckDueRequest 描述立即扫描并补跑到期持久化定时任务的空请求载荷（wakeups.schedule/check_due）。
-type ScheduledTaskCheckDueRequest struct{}
+// AlarmClearResponse 描述清除闹钟后的确认载荷（alarms.manage/clear）。
+type AlarmClearResponse struct {
+	OK      bool `json:"ok"`
+	Removed int  `json:"removed"`
+}
 
-// ScheduledTaskCheckDueResponse 描述到期任务扫描补跑后的触发计数、任务快照与未查看失败总数（wakeups.schedule/check_due）。
-type ScheduledTaskCheckDueResponse struct {
-	Triggered          int             `json:"triggered"`
-	Tasks              []ScheduledTask `json:"tasks"`
-	UnseenFailureCount int             `json:"unseenFailureCount"`
+// AlarmFiredPayload 是宿主通过 alarm.fired 事件唤醒插件时携带在 HookEvent.Payload 中的触发上下文。
+type AlarmFiredPayload struct {
+	AlarmID            string          `json:"alarmId"`
+	ScheduledForUnixMs int64           `json:"scheduledForUnixMs"`
+	FiredAtUnixMs      int64           `json:"firedAtUnixMs"`
+	CatchUp            bool            `json:"catchUp,omitempty"`
+	Payload            json.RawMessage `json:"payload,omitempty"`
 }

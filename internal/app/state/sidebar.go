@@ -305,10 +305,8 @@ func (a *App) DismissSidebarHoverCard() {
 	hc.SeenThisFrame = false
 
 	rm := &a.SessionList.RailMeter
-	hadRail := rm.ShownID != "" || !rm.HoverSince.IsZero() || !rm.LeaveSince.IsZero()
+	hadRail := rm.ShownID != ""
 	rm.ShownID = ""
-	rm.HoverSince = time.Time{}
-	rm.LeaveSince = time.Time{}
 
 	if hadHover {
 		if mainWin := a.MainWindow(); mainWin != nil && mainWin.Reactive != nil {

@@ -9,10 +9,8 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -26,75 +24,66 @@ func runCLI(args ...string) (string, string, int) {
 	return out.String(), errBuf.String(), code
 }
 
-func TestCLINodeTrackFullLifecycleAndDevOnce(t *testing.T) {
-	plugDir := filepath.Join(t.TempDir(), "node-sample")
-	dataDir := t.TempDir()
-	keyPrefix := filepath.Join(t.TempDir(), "nodekey")
-
-	// 1. init 默认 --runtime=node，生成零构建开箱即用的 Node+HTML v2 脚手架。
-	if out, errOut, code := runCLI("init", "--id", "com.example.nodehello", "--name", "Node Hello", plugDir); code != 0 {
-		t.Fatalf("init --runtime=node 失败 code=%d out=%s err=%s", code, out, errOut)
-	}
-	assertNodeScaffoldFiles(t, plugDir, "com.example.nodehello")
-
-	// 2. 零构建状态下直接 check 必须通过。
-	if out, errOut, code := runCLI("check", plugDir); code != 0 || !strings.Contains(out, "com.example.nodehello") {
-		t.Fatalf("零构建 check 失败 code=%d out=%s err=%s", code, out, errOut)
-	}
-
-	// 若本机已安装 Node >= 20，同步验证 plume-plugin test 走 node --test 通过。
-	if hasModernNode() {
-		if out, errOut, code := runCLI("test", plugDir); code != 0 {
-			t.Fatalf("node 轨道 test 失败 code=%d out=%s err=%s", code, out, errOut)
-		}
-	}
-
-	// 3. 修改 dist/index.mjs 并新增 ui/app.css，旧清单 check 应拦截，随后 build 回写最新 SHA-256 与 uiAssets。
-	distPath := filepath.Join(plugDir, "dist", "index.mjs")
-	origDist, err := os.ReadFile(distPath)
+func TestCLIGoFullLifecyclePackInstallDevAndRejectsNode(t *testing.T) {
+	wd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(distPath, append(origDist, []byte("\n// updated\n")...), 0o600); err != nil {
+	pkgDir := filepath.Clean(filepath.Join(wd, "..", "..", "..", "pkg"))
+
+	// 1. 已移除的 --runtime 标志必须被拒绝，init 默认直接生成 Go 原生二进制 v2 脚手架。
+	if _, errOut, code := runCLI("init", "--runtime=node", filepath.Join(t.TempDir(), "bad-node")); code == 0 || !strings.Contains(errOut, "runtime") {
+		t.Fatalf("init --runtime=node 必须作为未知参数被拒绝：code=%d err=%s", code, errOut)
+	}
+
+	plugDir := filepath.Join(t.TempDir(), "go-sample")
+	dataDir := t.TempDir()
+	keyPrefix := filepath.Join(t.TempDir(), "gokey-full")
+	if out, errOut, code := runCLI("init", "--id", "com.example.gohello", "--name", "Go Hello", "--sdk-replace", pkgDir, plugDir); code != 0 {
+		t.Fatalf("默认 init 失败 code=%d out=%s err=%s", code, out, errOut)
+	}
+
+	// 2. 增加隔离 HTML WebView 静态资源 ui/index.html 与 ui/app.css，验证 build 同步扫描并回写 uiAssets。
+	if err := os.MkdirAll(filepath.Join(plugDir, "ui"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plugDir, "ui", "index.html"), []byte("<!doctype html><html><body>ok</body></html>\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(plugDir, "ui", "app.css"), []byte("body { color: var(--plume-ink); }\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, errOut, code := runCLI("check", plugDir); code == 0 || !strings.Contains(errOut, "SHA-256") {
-		t.Fatalf("修改 dist/index.mjs 后未 build 前 check 必须失败：code=%d err=%s", code, errOut)
-	}
-
 	if out, errOut, code := runCLI("build", plugDir); code != 0 {
-		t.Fatalf("node build 失败 code=%d out=%s err=%s", code, out, errOut)
+		t.Fatalf("go build 失败 code=%d out=%s err=%s", code, out, errOut)
 	}
 	updatedManifest := mustParseManifestFile(t, filepath.Join(plugDir, "manifest.json"))
-	wantDistSHA, wantDistSize, err := fileSHA256AndSize(distPath)
-	if err != nil {
-		t.Fatal(err)
+	target := runtime.GOOS + "-" + runtime.GOARCH
+	artRel := "bin/" + target + "/plugin"
+	if runtime.GOOS == "windows" {
+		artRel += ".exe"
 	}
-	artAny, ok := updatedManifest.Artifacts["any"]
-	if !ok || artAny.Path != "dist/index.mjs" || artAny.SHA256 != wantDistSHA || artAny.Size != wantDistSize {
-		t.Fatalf("build 未正确回写 artifacts.any：got=%+v wantSHA=%s wantSize=%d", artAny, wantDistSHA, wantDistSize)
+	artEntry, ok := updatedManifest.Artifacts[target]
+	if !ok || artEntry.Path != artRel || artEntry.SHA256 == "" || artEntry.Size <= 0 {
+		t.Fatalf("build 未正确回写 artifacts[%s]：got=%+v", target, artEntry)
 	}
 	if len(updatedManifest.UIAssets) != 2 || updatedManifest.UIAssets[0].Path != "ui/app.css" || updatedManifest.UIAssets[1].Path != "ui/index.html" {
 		t.Fatalf("build 未正确回写 uiAssets：%+v", updatedManifest.UIAssets)
 	}
-	assertBuildMeta(t, filepath.Join(plugDir, "dist", "build.json"), DefaultSDKVersion, "node")
+	assertBuildMeta(t, filepath.Join(plugDir, "dist", "build.json"), DefaultSDKVersion, "native-bin")
 
-	// 4. sign --gen-key 与 sign 使用 v2 签名域签发 manifest.sig，并经 check --require-sig 通过。
+	// 3. sign --gen-key 与 sign 使用 v2 签名域签发 manifest.sig，并经 check --require-sig 通过。
 	if out, errOut, code := runCLI("sign", "--gen-key", keyPrefix); code != 0 {
 		t.Fatalf("gen-key 失败 code=%d out=%s err=%s", code, out, errOut)
 	}
-	if out, errOut, code := runCLI("sign", "--key", keyPrefix+".priv", "--key-id", "dev-node-v2", plugDir); code != 0 {
+	if out, errOut, code := runCLI("sign", "--key", keyPrefix+".priv", "--key-id", "dev-go-v2", plugDir); code != 0 {
 		t.Fatalf("sign 失败 code=%d out=%s err=%s", code, out, errOut)
 	}
-	verifyManifestSigV2(t, filepath.Join(plugDir, "manifest.json"), filepath.Join(plugDir, "manifest.sig"), keyPrefix+".pub", "dev-node-v2")
+	verifyManifestSigV2(t, filepath.Join(plugDir, "manifest.json"), filepath.Join(plugDir, "manifest.sig"), keyPrefix+".pub", "dev-go-v2")
 	if out, errOut, code := runCLI("check", "--require-sig", plugDir); code != 0 {
 		t.Fatalf("check --require-sig 失败 code=%d out=%s err=%s", code, out, errOut)
 	}
 
-	// 5. pack 确定性归档校验（纳入 .mcp.json、skills/、ui/、dist/index.mjs、dist/build.json 等）。
+	// 4. pack 确定性归档校验（纳入 .mcp.json、skills/、ui/、bin/<target>/plugin、dist/build.json 等）。
 	if err := os.WriteFile(filepath.Join(plugDir, ".mcp.json"), []byte(`{"mcpServers":{}}`+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +96,7 @@ func TestCLINodeTrackFullLifecycleAndDevOnce(t *testing.T) {
 	if out, errOut, code := runCLI("pack", plugDir); code != 0 || !strings.Contains(out, "sha256=") {
 		t.Fatalf("首次 pack 失败 code=%d out=%s err=%s", code, out, errOut)
 	}
-	relJSONPath := filepath.Join(plugDir, "release", "com.example.nodehello", "release.json")
+	relJSONPath := filepath.Join(plugDir, "release", "com.example.gohello", "release.json")
 	sum1 := mustReadPackSummary(t, relJSONPath)
 	if out, errOut, code := runCLI("pack", plugDir); code != 0 {
 		t.Fatalf("二次 pack 失败 code=%d out=%s err=%s", code, out, errOut)
@@ -116,31 +105,26 @@ func TestCLINodeTrackFullLifecycleAndDevOnce(t *testing.T) {
 	if sum1.SHA256 == "" || sum1.SHA256 != sum2.SHA256 {
 		t.Fatalf("pack 必须产出确定性 tar.gz：first=%s second=%s", sum1.SHA256, sum2.SHA256)
 	}
-	archivePath := filepath.Join(plugDir, "release", "com.example.nodehello", sum1.Archive)
+	archivePath := filepath.Join(plugDir, "release", "com.example.gohello", sum1.Archive)
 	entries := mustListTarGzEntries(t, archivePath)
-	for _, want := range []string{"manifest.json", "manifest.sig", "dist/index.mjs", "dist/build.json", "ui/index.html", "ui/app.css", "README.md", ".mcp.json", "skills/demo/SKILL.md"} {
+	for _, want := range []string{"manifest.json", "manifest.sig", artRel, "dist/build.json", "ui/index.html", "ui/app.css", "README.md", ".mcp.json", "skills/demo/SKILL.md"} {
 		if !entries[want] {
 			t.Fatalf("tar.gz 缺少应纳入文件 %q，实际条目：%v", want, entries)
 		}
 	}
-	for _, forbidden := range []string{"src/index.ts", "package.json", "test/plugin.test.mjs"} {
-		if entries[forbidden] {
-			t.Fatalf("tar.gz 不应纳入开发源码文件 %q", forbidden)
-		}
-	}
 
-	// 6. install 原子落盘至 <DataDir>/local-plugins/<id>。
+	// 5. install 原子落盘至 <DataDir>/local-plugins/<id>。
 	if out, errOut, code := runCLI("install", "--data-dir", dataDir, plugDir); code != 0 {
 		t.Fatalf("install 失败 code=%d out=%s err=%s", code, out, errOut)
 	}
-	installedDir := filepath.Join(dataDir, "local-plugins", "com.example.nodehello")
-	for _, rel := range []string{"manifest.json", "dist/index.mjs", "ui/index.html", "ui/app.css"} {
+	installedDir := filepath.Join(dataDir, "local-plugins", "com.example.gohello")
+	for _, rel := range []string{"manifest.json", artRel, "ui/index.html", "ui/app.css"} {
 		if _, err := os.Stat(filepath.Join(installedDir, filepath.FromSlash(rel))); err != nil {
 			t.Fatalf("install 缺少文件 %s：%v", rel, err)
 		}
 	}
 
-	// 7. dev --once 完成 build+check+install 至默认信任的 local-plugins，不再生成 trusted-local.json。
+	// 6. dev --once 完成 build+check+install 至默认信任的 local-plugins，不再生成 trusted-local.json。
 	if out, errOut, code := runCLI("dev", "--once", "--data-dir", dataDir, plugDir); code != 0 {
 		t.Fatalf("dev --once 失败 code=%d out=%s err=%s", code, out, errOut)
 	}
@@ -151,28 +135,7 @@ func TestCLINodeTrackFullLifecycleAndDevOnce(t *testing.T) {
 		t.Fatalf("dev --once 未更新 installedDir/manifest.json：%v", err)
 	}
 
-	// 8. 负例安全拦截：禁止 .node 原生扩展、dist/node_modules 与目录软链。
-	nativeAddon := filepath.Join(plugDir, "dist", "addon.node")
-	if err := os.WriteFile(nativeAddon, []byte("fake"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, code := runCLI("build", plugDir); code == 0 {
-		t.Fatal("build 必须拦截 dist/*.node 原生扩展")
-	}
-	if _, _, code := runCLI("check", plugDir); code == 0 {
-		t.Fatal("check 必须拦截 dist/*.node 原生扩展")
-	}
-	_ = os.Remove(nativeAddon)
-
-	distNM := filepath.Join(plugDir, "dist", "node_modules", "bad")
-	if err := os.MkdirAll(distNM, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, code := runCLI("build", plugDir); code == 0 {
-		t.Fatal("build 必须拦截 dist/node_modules")
-	}
-	_ = os.RemoveAll(filepath.Join(plugDir, "dist", "node_modules"))
-
+	// 7. 负例安全拦截：禁止目录树符号链接。
 	if runtime.GOOS != "windows" {
 		symPath := filepath.Join(plugDir, "ui", "escape.html")
 		if err := os.Symlink(filepath.Join(plugDir, "manifest.json"), symPath); err != nil {
@@ -195,9 +158,9 @@ func TestCLIGoTrackInitTestBuildSignAndCheck(t *testing.T) {
 	plugDir := filepath.Join(t.TempDir(), "hello-go")
 	keyPrefix := filepath.Join(t.TempDir(), "gokey")
 
-	// 1. init --runtime=go 生成 v2 清单、pluginsdk.NewV2 main.go 与 plugintest main_test.go。
-	if out, errOut, code := runCLI("init", "--runtime=go", "--id", "com.example.hello", "--name", "Hello Go", "--sdk-replace", pkgDir, plugDir); code != 0 {
-		t.Fatalf("init --runtime=go 失败 code=%d out=%s err=%s", code, out, errOut)
+	// 1. init 生成 Go 原生 v2 清单、pluginsdk.NewV2 main.go 与 plugintest main_test.go。
+	if out, errOut, code := runCLI("init", "--id", "com.example.hello", "--name", "Hello Go", "--sdk-replace", pkgDir, plugDir); code != 0 {
+		t.Fatalf("init 失败 code=%d out=%s err=%s", code, out, errOut)
 	}
 	parsedManifest := mustParseManifestFile(t, filepath.Join(plugDir, "manifest.json"))
 	if parsedManifest.ManifestVersion != pluginapi.ManifestVersion ||
@@ -212,7 +175,7 @@ func TestCLIGoTrackInitTestBuildSignAndCheck(t *testing.T) {
 	}
 	for _, want := range []string{"pluginsdk.NewV2", "pluginapi.V2_0Range", `srv.Tool("ping"`, "pluginsdk.ToolRun"} {
 		if !strings.Contains(string(mainSrc), want) {
-			t.Fatalf("init --runtime=go 生成的 main.go 缺少符号 %q", want)
+			t.Fatalf("init 生成的 main.go 缺少符号 %q", want)
 		}
 	}
 	testSrc, err := os.ReadFile(filepath.Join(plugDir, "main_test.go"))
@@ -221,7 +184,7 @@ func TestCLIGoTrackInitTestBuildSignAndCheck(t *testing.T) {
 	}
 	for _, want := range []string{"github.com/wJiaaa/plume/pkg/pluginsdk/plugintest", "plugintest.New", `CallTool("ping"`} {
 		if !strings.Contains(string(testSrc), want) {
-			t.Fatalf("init --runtime=go 生成的 main_test.go 缺少 plugintest 符号 %q", want)
+			t.Fatalf("init 生成的 main_test.go 缺少 plugintest 符号 %q", want)
 		}
 	}
 
@@ -319,51 +282,6 @@ func TestCLILinkCommand(t *testing.T) {
 	}
 }
 
-func assertNodeScaffoldFiles(t *testing.T, plugDir, wantID string) {
-	t.Helper()
-	m := mustParseManifestFile(t, filepath.Join(plugDir, "manifest.json"))
-	if m.ManifestVersion != pluginapi.ManifestVersion || m.API != pluginapi.V2_0Range || m.Runtime != pluginapi.RuntimeNode {
-		t.Fatalf("Node init manifest 不符合 v2 预期：%+v", m)
-	}
-	if m.ID != wantID {
-		t.Fatalf("manifest id mismatch: got=%q want=%q", m.ID, wantID)
-	}
-	if _, ok := m.Artifacts["any"]; !ok || len(m.UIAssets) != 1 || m.UIAssets[0].Path != "ui/index.html" {
-		t.Fatalf("Node init artifacts/uiAssets 不完整：art=%+v ui=%+v", m.Artifacts, m.UIAssets)
-	}
-	var hasPanel, hasSettings bool
-	for _, s := range m.UISlots {
-		if s.Kind == pluginapi.UISlotPanel {
-			hasPanel = true
-		}
-		if s.Kind == pluginapi.UISlotSettings {
-			hasSettings = true
-		}
-	}
-	if !hasPanel || !hasSettings {
-		t.Fatalf("Node init manifest uiSlots 应同时声明 panel 与 settings：%+v", m.UISlots)
-	}
-
-	pkgRaw, err := os.ReadFile(filepath.Join(plugDir, "package.json"))
-	if err != nil || !strings.Contains(string(pkgRaw), "@plumeai/plugin-sdk") {
-		t.Fatalf("package.json 缺失或未引用 @plumeai/plugin-sdk：err=%v", err)
-	}
-	uiRaw, err := os.ReadFile(filepath.Join(plugDir, "ui", "index.html"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"--plume-bg", "--plume-ink", "window.plume.remote.call"} {
-		if !strings.Contains(string(uiRaw), want) {
-			t.Fatalf("ui/index.html 缺少关键引用 %q", want)
-		}
-	}
-	for _, rel := range []string{"src/index.ts", "dist/index.mjs", "dist/build.json", "test/plugin.test.mjs", "README.md"} {
-		if _, err := os.Stat(filepath.Join(plugDir, filepath.FromSlash(rel))); err != nil {
-			t.Fatalf("Node init 缺少脚手架文件 %s：%v", rel, err)
-		}
-	}
-}
-
 func mustParseManifestFile(t *testing.T, path string) pluginapi.Manifest {
 	t.Helper()
 	raw, err := os.ReadFile(path)
@@ -433,21 +351,6 @@ func mustListTarGzEntries(t *testing.T, archivePath string) map[string]bool {
 		out[hdr.Name] = true
 	}
 	return out
-}
-
-func hasModernNode() bool {
-	nodeBin, err := exec.LookPath("node")
-	if err != nil {
-		return false
-	}
-	out, err := exec.Command(nodeBin, "-v").Output()
-	if err != nil {
-		return false
-	}
-	ver := strings.TrimPrefix(strings.TrimSpace(string(out)), "v")
-	majorStr, _, _ := strings.Cut(ver, ".")
-	major, err := strconv.Atoi(majorStr)
-	return err == nil && major >= 20
 }
 
 func verifyManifestSigV2(t *testing.T, manifestPath, sigPath, pubPath, wantKeyID string) {

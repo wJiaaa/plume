@@ -222,17 +222,22 @@ func DecodeToolResult(raw json.RawMessage) (ToolResult, error) {
 	return tr, nil
 }
 
-// DecodeHookEvent 严格解码并校验 v2 hook.event 通知载荷。
+// DecodeHookEvent 严格解码并校验 v2 hook.event 通知或请求载荷。
 func DecodeHookEvent(raw json.RawMessage) (HookEvent, error) {
-	root, err := parseWireObject(raw, CodeInvalidArgument, "hook.event", []string{"name", "eventId", "sessionId"}, []string{"turnId", "outcome", "payload"})
+	optKeys := []string{"sessionId", "turnId", "outcome", "error", "payload"}
+	root, err := parseWireObject(raw, CodeInvalidArgument, "hook.event", []string{"name", "eventId"}, optKeys)
 	if err != nil {
 		return HookEvent{}, err
 	}
 	r := strictjson.FieldReader{Node: root}
 	ev := HookEvent{
-		Name: EventHook(r.ReqStr("name")), EventID: r.ReqStr("eventId"), SessionID: r.ReqStr("sessionId"),
-		TurnID: r.OptStr("turnId"), Outcome: HookOutcome(r.OptStr("outcome")),
-		Payload: r.RawMax("payload", false, false, MaxPayloadBytes),
+		Name:      EventHook(r.ReqStr("name")),
+		EventID:   r.ReqStr("eventId"),
+		SessionID: r.OptStr("sessionId"),
+		TurnID:    r.OptStr("turnId"),
+		Outcome:   HookOutcome(r.OptStr("outcome")),
+		Error:     r.OptStr("error"),
+		Payload:   r.RawMax("payload", false, false, MaxPayloadBytes),
 	}
 	if r.Err != nil {
 		return HookEvent{}, NewError(CodeInvalidArgument, "hook.event: "+r.Err.Error())

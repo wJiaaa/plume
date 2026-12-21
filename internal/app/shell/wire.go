@@ -159,7 +159,6 @@ func (a *app) wireHosts() {
 		BuildFilesConfirmDialogs:             bind1H(s, &a.panels.files, panelfiles.BuildFilesConfirmDialogsFor),
 		BuildFileCandidatesPopover:           bind1H(s, &a.chat.filelink, chatfilelink.BuildFileCandidatesPopoverFor),
 		BuildModelSwitchConfirmDialog:        bind1H(s, &a.chat.modelmenu, chatmodelmenu.BuildModelSwitchConfirmDialogFor),
-		BuildRailMeterPopover:                bind0H(s, &a.sidebar.rail, sidebarrail.BuildRailMeterPopover),
 		BuildPluginNativeOverlays:            func() { a.extUI.BuildNativeSlotOverlays() },
 		BuildSidebarHoverCard:                bind1H(s, &a.sidebar.sessions, sidebarsess.BuildSidebarHoverCard),
 		BuildSidebarCarriedPill:              bind0(s, sidebarproj.BuildSidebarCarriedPill),
@@ -202,11 +201,7 @@ func (a *app) wireSessionControllerCallbacks() {
 	}
 	a.sessions.PublishLifecycleHook = a.publishLifecycle
 	a.sessions.PublishObservation = a.publishObservation
-	a.sessions.OnSessionOpenedNotify = func(sid string) {
-		a.collab.Scheduled().OnSessionOpened(sid)
-	}
 	a.sessions.OnSessionDeletedNotify = func(sid string) {
-		a.collab.Scheduled().OnSessionDeleted(a.pluginRT.Load(), sid)
 		a.web.OnSessionDeleted(sid)
 	}
 	a.sessions.RunWorktreeInit = bind2R2(s, turnhost.RunWorktreeInitForSession)

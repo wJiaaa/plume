@@ -16,18 +16,22 @@ import (
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
-// BuildPage 渲染「设置 › 代码与版本控制 › 项目脚本」管理页主体内容（子浮层与弹窗由 BuildOverlays 挂载）。
+// BuildPage 渲染「设置 › 代码与版本控制 › 项目脚本」管理页主体内容（模态弹窗由 BuildOverlays 挂载）。
 func BuildPage(st *statediag.ScriptsSettingsState, host Host) {
 	if st == nil {
 		return
 	}
 	st.EnsureInit()
 	sig := bindSignals(st)
+	ui.Watch(sig.scopeMenuSig.Get, func(open, _ bool) {
+		st.ScopeMenuOpen = open
+	})
 	ic := host.Icons.Resolve()
 	r := theme.Reader()
 	inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
@@ -40,7 +44,7 @@ func BuildPage(st *statediag.ScriptsSettingsState, host Host) {
 			Subtitle: locales.ScriptsSubtitle,
 		})
 
-		// 顶部作用域切换栏保持常驻，稳定 ScopeAnchor 引用。
+		// 顶部作用域切换栏保持常驻，避免作用域切换时重建 MenuBase 弹层宿主。
 		buildScopeBar(st, sig, host, ic)
 
 		// 作用域相关的继承说明、导入横幅、脚本列表与仓库候选区随 pageRev 增量更新。
@@ -112,22 +116,7 @@ func BuildPage(st *statediag.ScriptsSettingsState, host Host) {
 
 func buildScopeBar(st *statediag.ScriptsSettingsState, sig *stateSignals, host Host, ic Icons) {
 	ui.Row().Key("scripts-scope-bar").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
-		form.Select(form.SelectSpec{
-			Key: "scripts-scope-select",
-			Value: func() string {
-				_ = sig.pageRev.Get()
-				if proj := selectedProject(st, host.Projects); proj != nil {
-					return proj.Name
-				}
-				return locales.ScriptsGlobalDefaults()
-			},
-			Width: 220,
-			Open:  sig.scopeMenuSig.Get,
-			Ref:   &st.ScopeAnchor,
-			OnClick: func() {
-				setScopeMenuOpen(st, !st.ScopeMenuOpen)
-			},
-		}).Label(locales.ScriptsScopeLabel)
+		buildScopeSelectMenu(st, sig, host, ic)
 		ui.Show(func() bool {
 			_ = sig.pageRev.Get()
 			proj := selectedProject(st, host.Projects)
@@ -149,6 +138,84 @@ func buildScopeBar(st *statediag.ScriptsSettingsState, sig *stateSignals, host H
 			})
 		})
 	})
+}
+
+func buildScopeSelectMenu(st *statediag.ScriptsSettingsState, sig *stateSignals, host Host, ic Icons) {
+	scopedPal, hasScoped := theme.Scoped()
+	sel := form.Select(form.SelectSpec{
+		Key: "scripts-scope-select",
+		Value: func() string {
+			_ = sig.pageRev.Get()
+			if proj := selectedProject(st, host.Projects); proj != nil {
+				return proj.Name
+			}
+			return locales.ScriptsGlobalDefaults()
+		},
+		Width: 220,
+		Open:  sig.scopeMenuSig.Get,
+	}).Label(locales.ScriptsScopeLabel)
+	m := sel.MenuBase(sig.scopeMenuSig)
+	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
+	sel.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
+	place := overlay.MenuPopupPlacement(overlay.AlignStart, false)
+
+	renderPopup := func(panel ui.Element) {
+		panel.Label(locales.ScriptsScopeLabel)
+		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
+			Key:       "scripts-scope-popover",
+			Anchor:    sel,
+			Align:     overlay.AlignStart,
+			Width:     240,
+			MaxHeight: overlay.PopoverMaxHeight,
+		}, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				isGlobal := st.Scope == statediag.ScopeGlobal
+				overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+					Key:              "scripts-scope-global",
+					Title:            locales.ScriptsGlobalDefaults(),
+					Label:            locales.ScriptsScopeLabel() + " · " + locales.ScriptsGlobalDefaults(),
+					Icon:             ic.Global,
+					IconSize:         14,
+					Selected:         func() bool { return isGlobal },
+					ReserveCheckSlot: true,
+					OnClick: func() {
+						st.SelectGlobal()
+						Notify(st)
+					},
+				})
+				if len(host.Projects) > 0 {
+					overlay.StyleMenuSeparator(m.Separator())
+					overlay.MenuSection("scripts-scope-projects-head", locales.ScriptsProjectsGroup(), theme.Space4)
+					for _, raw := range host.Projects {
+						pr := raw
+						selected := st.Scope == statediag.ScopeProject && st.SelectedProjectID == pr.ID
+						overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+							Key:              "scripts-scope-proj-" + pr.ID,
+							Title:            pr.Name,
+							Label:            locales.ScriptsScopeLabel() + " · " + pr.Name,
+							Icon:             ic.Project,
+							IconSize:         14,
+							Selected:         func() bool { return selected },
+							ReserveCheckSlot: true,
+							OnClick: func() {
+								st.SelectProject(pr.ID)
+								Notify(st)
+							},
+						})
+					}
+				}
+			})
+		})
+	}
+
+	m.Popup(func(panel ui.Element) {
+		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
+		if hasScoped {
+			theme.With(scopedPal, func() { renderPopup(panel) })
+			return
+		}
+		renderPopup(panel)
+	}, place)
 }
 
 func buildScriptsListHeader(st *statediag.ScriptsSettingsState, host Host, proj *statediag.ProjectChoice, count int, ic Icons) {

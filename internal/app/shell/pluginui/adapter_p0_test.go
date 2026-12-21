@@ -792,7 +792,6 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 	var catalogVer atomic.Uint64
 	catalogVer.Store(1)
 	slots := []ExternalSlotEntry{
-		{PluginID: "plume.scheduled", Origin: "builtin", DisplayName: "定时任务", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "scheduled", Title: "定时任务", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Scheduled"}}, Order: 10}},
 		{PluginID: "plume.image", Origin: "builtin", DisplayName: "AI 生图与画廊", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery", Title: "画廊", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Gallery"}}, Order: 20}},
 		{PluginID: "plume.ssh", Origin: "builtin", DisplayName: "SSH", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "ssh", Title: "SSH", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "SSH Hosts"}}, Order: 30}},
 		{PluginID: "plume.pull-requests", Origin: "builtin", DisplayName: "拉取请求", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "pull-requests", Title: "拉取请求", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Pull Requests"}}, Order: 40}},
@@ -822,11 +821,10 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 	zhPages := adapter.RailPages(zh)
 	enPages1 := adapter.RailPages(en)
 	enPages2 := adapter.RailPages(en)
-	if len(enPages1) != 5 || &enPages1[0] != &enPages2[0] || cap(enPages1) != len(enPages1) {
+	if len(enPages1) != 4 || &enPages1[0] != &enPages2[0] || cap(enPages1) != len(enPages1) {
 		t.Fatalf("English RailPages must reuse clipped backing array: len=%d cap=%d", len(enPages1), cap(enPages1))
 	}
 	wantZHPage := map[string]string{
-		stateprefs.SidebarShortcutScheduled:    "定时任务",
 		stateprefs.SidebarShortcutGallery:      "画廊",
 		stateprefs.SidebarShortcutSSH:          "SSH",
 		stateprefs.SidebarShortcutPullRequests: "拉取请求",
@@ -838,7 +836,6 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 		}
 	}
 	wantENPage := map[string]string{
-		stateprefs.SidebarShortcutScheduled:    "Scheduled",
 		stateprefs.SidebarShortcutGallery:      "Gallery",
 		stateprefs.SidebarShortcutSSH:          "SSH Hosts",
 		stateprefs.SidebarShortcutPullRequests: "Pull Requests",

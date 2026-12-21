@@ -1883,7 +1883,7 @@
   "settingsPluginsSectionBuiltin": "Built-in",
   "settingsPluginsSectionExternal": "External",
   "settingsPluginsEmptyBuiltin": "No built-in plugins are registered.",
-  "settingsPluginsEmptyExternal": "No external plugins found. External extensions live in the plugins or local-plugins folder under the app data directory; marketplace plugins require signature verification.",
+  "settingsPluginsEmptyExternal": "No external plugins found. External extensions live in the plugins, community-plugins, or local-plugins folder under the app data directory; official marketplace plugins verify Ed25519 signatures.",
   "settingsPluginsStatusEnabled": "Enabled",
   "settingsPluginsStatusDisabled": "Disabled",
   "settingsPluginsStatusUnavailable": "Unavailable",
@@ -3307,7 +3307,7 @@
   "extConnectorOAuthLogout": "Sign out",
   "extConnectorDeleteTitle": "Delete MCP Connector?",
   "extConnectorDeleteDesc": "Removes this connector from configuration and disconnects it. This cannot be undone.",
-  "extPluginsPhaseTitle": "v2 Plugin Runtime (Node / Native)",
+  "extPluginsPhaseTitle": "v2 Plugin Runtime (Go Native)",
   "extPluginsPhaseDetail": "Install from Marketplace, create with Agent, or upload v2 plugins from a local folder. External plugins run as isolated child processes after integrity verification.",
   "extPluginsSavedTitle": "Preserved plugins entries in config",
   "extPluginsSavedEmpty": "No plugins configuration entries saved in servers.json.",
@@ -3413,7 +3413,6 @@
   "envRegSectionSideQuestions": "Side Questions",
   "envRegSectionJobs": "Background Tasks",
   "envRegSectionWakeups": "Scheduled",
-  "envRegSectionSkills": "Skills Used",
   "envRegSectionCompactions": "Compactions",
   "envRegQuickReview": "Review",
   "envRegQuickFiles": "Files",
@@ -3511,7 +3510,7 @@
   "extLocalUploadErrParseManifest": "Failed to parse manifest.json: {reason}",
   "extLocalUploadErrUnsupportedVersion": "Only v2 plugin manifests are supported (manifestVersion must be 2, got {version})",
   "extLocalUploadErrMissingID": "manifest.json is missing a valid plugin id",
-  "extLocalUploadErrUnsupportedRuntime": "Unsupported plugin runtime: {runtime} (only node or native-bin supported)",
+  "extLocalUploadErrUnsupportedRuntime": "Unsupported plugin runtime: {runtime} (only native-bin supported)",
   "extLocalUploadErrSymlinkForbidden": "Local plugins must not contain symlinks",
   "extLocalUploadErrManifestNotRegular": "manifest.json is not a regular file",
   "extLocalUploadErrManifestTooLarge": "manifest.json exceeds the {limit}-byte limit",
@@ -3782,8 +3781,70 @@
   "diagOpenInEditor": "Open in editor",
   "diagExportTraceTitle": "Export call trace",
   "extMarketUpdatedToast": "{count, plural, one {Updated 1 extension} other {Updated # extensions}}",
-  "settingsPluginsAutoUpdateTitle": "Auto-update external extensions",
-  "settingsPluginsAutoUpdateDetail": "Automatically check and update marketplace extensions every 30 minutes when idle, retrying every minute while busy.",
+  "settingsPluginsAutoUpdateTitle": "Check extension updates in background",
+  "settingsPluginsAutoUpdateDetail": "Automatically check enabled marketplaces every 30 minutes when idle and highlight available updates without silent background installs.",
+  "extMarketManageSources": "Manage sources…",
+  "extMarketManageSourcesDesc": "Add custom registries or configure official mirror URL",
+  "extMarketSourcesTitle": "Manage Marketplace Sources",
+  "extMarketSourcesSubtitle": "Add any static registry-v2.json URL or GitHub owner/repo shorthand. Official plugins verify Ed25519 signatures; third-party sources require review before install.",
+  "extMarketSourcesAll": "All sources",
+  "extMarketSourcesOfficialBadge": "Official",
+  "extMarketSourcesThirdPartyBadge": "Third-party",
+  "extMarketSourcesAddTitle": "Add custom source",
+  "extMarketSourcesURLPlaceholder": "https://.../registry-v2.json or owner/repo",
+  "extMarketSourcesNamePlaceholder": "Display name (optional)",
+  "extMarketSourcesAddAction": "Add",
+  "extMarketSourcesAdding": "Checking…",
+  "extMarketSourcesRefresh": "Refresh",
+  "extMarketSourcesRemove": "Remove",
+  "extMarketSourcesRemoveHint": "Removing a source keeps installed extensions intact (updates paused).",
+  "extMarketSourcesMirrorEdit": "Mirror URL",
+  "extMarketSourcesMirrorSave": "Save & refresh",
+  "extMarketSourcesMirrorReset": "Reset default",
+  "extMarketSourcesMirrorPlaceholder": "Leave blank to use default official URL",
+  "extMarketSourcesEntryCount": "{count, plural, one {1 item} other {# items}}",
+  "@extMarketSourcesEntryCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "extMarketSourceAddedToast": "Added source: {name}",
+  "@extMarketSourceAddedToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extMarketSourceRemovedToast": "Removed source (installed extensions kept)",
+  "extMarketOfficialURLUpdatedToast": "Updated official marketplace URL",
+  "extMarketOriginBadgeCommunity": "Community",
+  "extMarketBannerCommunity": "Third-party source",
+  "extMarketSourceCommunity": "Third-party",
+  "extMarketInstalledOtherSource": "Installed from {source}",
+  "@extMarketInstalledOtherSource": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "extMarketOrphanedNotice": "Original marketplace source was removed. This installed version still works and can be uninstalled; re-add the source to restore update checks.",
+  "extMarketCommunityConfirmTitle": "Install third-party plugin",
+  "extMarketCommunityConfirmNotice": "This plugin comes from a third-party source without Plume official signature verification and will not auto-update in the background. Review its source and permissions before installing.",
+  "extMarketCommunityConfirmSource": "Source",
+  "extMarketCommunityConfirmHost": "Download host",
+  "extMarketCommunityConfirmInstall": "Confirm install",
+  "extMarketPartialSourceError": "{count, plural, one {1 marketplace source failed to sync} other {# marketplace sources failed to sync}}. Check Manage Sources for details.",
+  "@extMarketPartialSourceError": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "extMarketDetailToggleLabel": "Enable plugin",
   "extMarketConflictShadowed": "Service \"{service}\" is currently provided by {winner}; this plugin's declaration is overridden.",
   "@extMarketConflictShadowed": {

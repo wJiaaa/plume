@@ -190,7 +190,6 @@ type settingsEditorState struct {
 	initialScope     string
 	scope            string
 	avatarBtn        ui.Element
-	scopeBtn         ui.Element
 	nameHandle       ui.Element
 	descHandle       ui.Element
 	scroll           *ui.ScrollState
@@ -308,44 +307,35 @@ type settingsState struct {
 	notice              string
 	errText             string
 	highlightName       string
-	modelMenuAgent      string
-	thinkingMenuAgent   string
-	scopeMenuOpen       bool
 	hostModelPickerOpen bool
 	lastChildOverlay    bool
 	deleteFromEditor    bool
 
-	revSig        *ui.Signal[uint64]
-	overlaySig    *ui.Signal[uint64]
-	querySig      *ui.Signal[string]
-	activeMenuSig *ui.Signal[string]
+	revSig      *ui.Signal[uint64]
+	overlaySig  *ui.Signal[uint64]
+	querySig    *ui.Signal[string]
+	openMenuSig *ui.Signal[bool]
 
-	scopeBtn        ui.Element
-	searchHandle    ui.Element
-	modelAnchors    map[string]*ui.Element
-	thinkingAnchors map[string]*ui.Element
-	editor          *settingsEditorState
-	deleteTarget    *settingsRoleSpec
-	drafts          map[string]settingsStashedDraft
+	searchHandle ui.Element
+	editor       *settingsEditorState
+	deleteTarget *settingsRoleSpec
+	drafts       map[string]settingsStashedDraft
 }
 
 func newSettingsState(v pluginsurface.View, deps Deps, c *ui.Context) *settingsState {
 	st := &settingsState{
-		view:            v,
-		deps:            deps,
-		ctx:             c,
-		alive:           true,
-		disabled:        map[string]bool{},
-		choices:         map[string]settingsChoice{},
-		tools:           slices.Clone(settingsDefaultTools),
-		scopeMode:       settingsSourceUser,
-		revSig:          ui.NewSignal[uint64](0),
-		overlaySig:      ui.NewSignal[uint64](0),
-		querySig:        ui.NewSignal(""),
-		activeMenuSig:   ui.NewSignal(""),
-		modelAnchors:    map[string]*ui.Element{},
-		thinkingAnchors: map[string]*ui.Element{},
-		drafts:          map[string]settingsStashedDraft{},
+		view:       v,
+		deps:       deps,
+		ctx:        c,
+		alive:      true,
+		disabled:   map[string]bool{},
+		choices:    map[string]settingsChoice{},
+		tools:      slices.Clone(settingsDefaultTools),
+		scopeMode:  settingsSourceUser,
+		revSig:     ui.NewSignal[uint64](0),
+		overlaySig: ui.NewSignal[uint64](0),
+		querySig:   ui.NewSignal(""),
+		drafts:     map[string]settingsStashedDraft{},
 	}
 	var initCtx settingsInitialContext
 	if decodeJSON(v.InitialContext, &initCtx) {
@@ -374,6 +364,7 @@ func newSettingsState(v pluginsurface.View, deps Deps, c *ui.Context) *settingsS
 
 func (st *settingsState) cleanup() {
 	st.alive = false
+	st.openMenuSig = nil
 	st.hostModelPickerOpen = false
 	st.syncChildOverlay()
 	if st.unsub != nil {
@@ -385,9 +376,7 @@ func (st *settingsState) cleanup() {
 func (st *settingsState) hasChildOverlay() bool {
 	return st.editor != nil ||
 		st.deleteTarget != nil ||
-		st.scopeMenuOpen ||
-		st.modelMenuAgent != "" ||
-		st.thinkingMenuAgent != "" ||
+		(st.openMenuSig != nil && st.openMenuSig.Peek()) ||
 		st.hostModelPickerOpen
 }
 
@@ -415,26 +404,46 @@ func (st *settingsState) bumpOverlay() {
 	}
 }
 
-func (st *settingsState) syncMenus() {
-	val := ""
-	switch {
-	case st.scopeMenuOpen:
-		val = "scope"
-	case st.modelMenuAgent != "":
-		val = "model:" + st.modelMenuAgent
-	case st.thinkingMenuAgent != "":
-		val = "think:" + st.thinkingMenuAgent
-	}
-	if st.activeMenuSig.Peek() != val {
-		st.activeMenuSig.Set(val)
-	}
+func (st *settingsState) trackMenuOpen(openSig *ui.Signal[bool]) {
+	first := true
+	// 因为 ui.Watch 挂载期会同步触发首帧，所以用 first 守卫跳过首帧，仅在菜单实际开关时维护互斥与子浮层通知。
+	ui.Watch(openSig.Get, func(open, _ bool) {
+		if first {
+			first = false
+			return
+		}
+		if open {
+			prev := st.openMenuSig
+			st.openMenuSig = openSig
+			if prev != nil && prev != openSig && prev.Peek() {
+				prev.Set(false)
+			}
+			st.syncChildOverlay()
+			return
+		}
+		if st.openMenuSig == openSig {
+			st.openMenuSig = nil
+			st.syncChildOverlay()
+		}
+	})
+	ui.OnCleanup(func() {
+		if st.openMenuSig == openSig {
+			st.openMenuSig = nil
+			st.syncChildOverlay()
+		}
+	})
 }
 
 func (st *settingsState) closeAllMenus() {
-	st.scopeMenuOpen = false
-	st.modelMenuAgent = ""
-	st.thinkingMenuAgent = ""
-	st.syncMenus()
+	if st.openMenuSig == nil {
+		return
+	}
+	sig := st.openMenuSig
+	st.openMenuSig = nil
+	if sig.Peek() {
+		sig.Set(false)
+	}
+	st.syncChildOverlay()
 }
 
 func (st *settingsState) closeTransientOverlays() {
@@ -449,23 +458,6 @@ func (st *settingsState) closeTransientOverlays() {
 func (st *settingsState) clearDeleteTarget() {
 	st.deleteTarget = nil
 	st.deleteFromEditor = false
-}
-
-func (st *settingsState) anchorFor(m map[string]*ui.Element, name string) *ui.Element {
-	el := m[name]
-	if el == nil {
-		el = &ui.Element{}
-		m[name] = el
-	}
-	return el
-}
-
-func (st *settingsState) modelAnchor(name string) *ui.Element {
-	return st.anchorFor(st.modelAnchors, name)
-}
-
-func (st *settingsState) thinkingAnchor(name string) *ui.Element {
-	return st.anchorFor(st.thinkingAnchors, name)
 }
 
 func (st *settingsState) stashEditorDraft() {

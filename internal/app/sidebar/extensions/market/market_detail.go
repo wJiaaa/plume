@@ -66,6 +66,8 @@ type detailInstallSnap struct {
 	installedVersion     string
 	outdated             bool
 	busy                 bool
+	otherSource          string
+	orphaned             bool
 }
 
 // BuildDetailView 渲染单个市场条目的居中 760px 详情视图。
@@ -84,21 +86,33 @@ func BuildDetailView(
 	installMemo := ui.NewMemo(func() detailInstallSnap {
 		_ = sig.Rev.Get()
 		curSnap := st.Market.Catalog
+		if other, conflict := curSnap.IsInstalledFromOtherSource(entry); conflict {
+			owner := strings.TrimSpace(other.SourceName)
+			if owner == "" {
+				owner = other.EffectiveSourceID()
+			}
+			return detailInstallSnap{
+				otherSource: owner,
+				busy:        st.Market.BusyEntryID == entry.ID,
+			}
+		}
 		curItem, curInstalled := curSnap.IsInstalled(entry.ID)
+		orphaned := curInstalled && curSnap.IsOrphaned(curItem)
 		curOrigin := cb.activeOrigin()
 		curDir := strings.TrimSpace(cb.PluginDir)
 		if curDir == "" {
 			curDir = strings.TrimSpace(curItem.Dir)
 		}
-		marketActive := curOrigin == "" || curOrigin == coremarket.OriginMarket
+		marketActive := curOrigin == "" || curOrigin == coremarket.OriginMarket || curOrigin == coremarket.OriginCommunity
 		return detailInstallSnap{
 			installed:            curInstalled,
 			effectivelyInstalled: curInstalled || curDir != "" || curOrigin != "",
 			activeOrigin:         curOrigin,
 			pluginDir:            curDir,
 			installedVersion:     curItem.Version,
-			outdated:             curInstalled && marketActive && curSnap.IsOutdated(entry),
+			outdated:             curInstalled && !orphaned && marketActive && curSnap.IsOutdated(entry),
 			busy:                 st.Market.BusyEntryID == entry.ID,
+			orphaned:             orphaned,
 		}
 	})
 	initSnap := installMemo.Peek()
@@ -123,7 +137,7 @@ func BuildDetailView(
 							style.TextColor(ink), style.SingleLine(true), style.Grow(1), style.MinWidth(0),
 						)
 						ui.DynamicOn(installMemo.Get, func(cur detailInstallSnap) {
-							buildDetailActionRow(entry, cur.installed, cur.effectivelyInstalled, cur.outdated, cur.busy, cur.activeOrigin, cb)
+							buildDetailActionRow(entry, cur, cb)
 						})
 					})
 					if desc := strings.TrimSpace(entry.Description); desc != "" {
@@ -134,6 +148,14 @@ func BuildDetailView(
 			})
 
 			buildDetailPermissionsSection(entry, cb)
+			ui.Show(func() bool { return installMemo.Get().orphaned }, func() {
+				feedback.Banner(feedback.BannerSpec{
+					Key:    "market-detail-orphaned",
+					Tone:   feedback.BannerWarning,
+					Icon:   icons.TriangleAlert,
+					Detail: locales.ExtMarketOrphanedNotice,
+				})
+			})
 			ui.Show(func() bool {
 				return installMemo.Get().effectivelyInstalled && entry.CanDirectInstall()
 			}, func() {
@@ -156,12 +178,21 @@ func BuildDetailView(
 	})
 }
 
-func buildDetailActionRow(
-	entry coremarket.Entry,
-	installed, effectivelyInstalled, outdated, busy bool, activeOrigin coremarket.PluginOrigin, cb DetailCallbacks,
-) {
+func buildDetailActionRow(entry coremarket.Entry, cur detailInstallSnap, cb DetailCallbacks) {
+	installed, effectivelyInstalled := cur.installed, cur.effectivelyInstalled
+	outdated, busy, activeOrigin := cur.outdated, cur.busy, cur.activeOrigin
 	ui.Row().Style(style.Align(style.Center), style.Gap(theme.Space6), style.NoShrink(true)).Children(func() {
-		nonMarketActive := activeOrigin != "" && activeOrigin != coremarket.OriginMarket
+		if cur.otherSource != "" {
+			owner := cur.otherSource
+			display.Badge(display.BadgeSpec{
+				Key:      "market-detail-other-source",
+				Text:     func() string { return locales.ExtMarketInstalledOtherSource(owner) },
+				Tone:     display.BadgeNeutral,
+				Outlined: true,
+			})
+			return
+		}
+		nonMarketActive := activeOrigin != "" && activeOrigin != coremarket.OriginMarket && activeOrigin != coremarket.OriginCommunity
 		if !installed || nonMarketActive {
 			if effectivelyInstalled {
 				if cb.OnUninstallLocal != nil && (!nonMarketActive || activeOrigin == coremarket.OriginLocal) {
@@ -247,6 +278,18 @@ func buildDetailMetaBadges(
 		protoVer = coremarket.ProtocolVersionV2
 	}
 	ui.Row().Style(style.Width(style.Fill), style.Wrap(true), style.Align(style.Center), style.Gap(theme.Space6), style.Padding(theme.Space2, 0, 0, 0)).Children(func() {
+		if !entry.IsOfficial() {
+			srcName := strings.TrimSpace(entry.SourceName)
+			if srcName == "" {
+				srcName = entry.EffectiveSourceID()
+			}
+			display.Badge(display.BadgeSpec{
+				Key:      "market-detail-source-badge",
+				Text:     func() string { return srcName },
+				Tone:     display.BadgeWarning,
+				Outlined: true,
+			})
+		}
 		if entry.Author != "" {
 			author := entry.Author
 			display.Badge(display.BadgeSpec{Text: func() string { return author }, Tone: display.BadgeNeutral})

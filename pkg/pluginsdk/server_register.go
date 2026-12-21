@@ -89,6 +89,40 @@ func (s *Server) OnHook(event string, fn HookHandler) error {
 	return nil
 }
 
+// OnAlarm 注册宿主闹钟到期回调（alarm.fired），回调直接接收解码后的 AlarmFiredPayload 与 *Host。
+func (s *Server) OnAlarm(fn AlarmHandler) error {
+	if fn == nil {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "nil alarm handler")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureMutableLocked("alarm handler"); err != nil {
+		return err
+	}
+	if s.onAlarm != nil {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "duplicate alarm handler")
+	}
+	s.onAlarm = fn
+	return nil
+}
+
+// OnNotificationClicked 注册用户点击顶栏持久通知的回调（notification.clicked），直接接收解码载荷与 *Host。
+func (s *Server) OnNotificationClicked(fn NotificationClickHandler) error {
+	if fn == nil {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "nil notification click handler")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.ensureMutableLocked("notification click handler"); err != nil {
+		return err
+	}
+	if s.onNotificationClick != nil {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "duplicate notification click handler")
+	}
+	s.onNotificationClick = fn
+	return nil
+}
+
 // OnIntercept 注册同步分阶段洋葱拦截处理函数（hook.intercept）。
 func (s *Server) OnIntercept(hook pluginapi.InterceptorHook, phase pluginapi.InterceptorPhase, fn InterceptHandler) error {
 	if !pluginapi.ValidInterceptorHook(hook) || !pluginapi.ValidInterceptorPhase(phase) || fn == nil {

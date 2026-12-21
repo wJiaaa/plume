@@ -11,16 +11,15 @@ import (
 // RuntimeKind 表示 v2 插件后端运行轨道。
 type RuntimeKind string
 
-// RuntimeNativeBin 与 RuntimeNode 定义插件清单声明的进程运行时形态。
+// RuntimeNativeBin 定义插件清单声明的原生二进制进程运行时形态。
 const (
 	RuntimeNativeBin RuntimeKind = "native-bin"
-	RuntimeNode      RuntimeKind = "node"
 )
 
-// ValidRuntimeKind 报告 r 是否为合法的 v2 运行轨道。
-func ValidRuntimeKind(r RuntimeKind) bool { return r == RuntimeNativeBin || r == RuntimeNode }
+// ValidRuntimeKind 报告 r 是否为合法的 v2 运行轨道（仅支持 native-bin）。
+func ValidRuntimeKind(r RuntimeKind) bool { return r == RuntimeNativeBin }
 
-// Artifact 描述单个执行产物（Node 单文件 ESM 或平台原生二进制）及其小写 SHA-256 摘要。
+// Artifact 描述单个平台原生二进制执行产物及其小写 SHA-256 摘要。
 type Artifact struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`

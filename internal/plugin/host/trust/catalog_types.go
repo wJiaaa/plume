@@ -19,15 +19,16 @@ func CurrentPlatform() string {
 	return runtime.GOOS + "-" + runtime.GOARCH
 }
 
-// PluginOrigin 标识插件目录的发现来源优先级层级（内置 > 环境变量 > 本地 > 市场）。
+// PluginOrigin 标识插件目录的发现来源优先级层级（内置 > 环境变量 > 本地 > 官方市场 > 第三方源）。
 type PluginOrigin string
 
-// OriginBuiltin 等常量定义插件目录的四个来源优先级层级。
+// OriginBuiltin 等常量定义插件目录的五个来源优先级层级。
 const (
-	OriginBuiltin PluginOrigin = "builtin"
-	OriginEnvPath PluginOrigin = "env"
-	OriginLocal   PluginOrigin = "local"
-	OriginMarket  PluginOrigin = "market"
+	OriginBuiltin   PluginOrigin = "builtin"
+	OriginEnvPath   PluginOrigin = "env"
+	OriginLocal     PluginOrigin = "local"
+	OriginMarket    PluginOrigin = "market"
+	OriginCommunity PluginOrigin = "community"
 )
 
 // PluginRoot 描述单个待扫描的外部插件目录及其来源层级。

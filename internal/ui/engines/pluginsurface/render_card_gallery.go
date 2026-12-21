@@ -1,9 +1,12 @@
-// render_card_gallery.go 渲染 card_grid 的 84px 预览卡画廊项（缩略图、元信息行与防穿透角标按钮）以及 image/file_drop 原生原子节点。
+// render_card_gallery.go 渲染 card_grid 的 84px 预览卡画廊项、image 节点及带全宽分割线分区的中性分组卡片（file_drop 见 render_atomic.go）。
 package pluginsurface
 
 import (
+	"fmt"
+	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -347,10 +350,68 @@ func findDescendantFileDrop(nodes []uischema.Node) (*uischema.FileDropSpec, bool
 	return nil, false
 }
 
+func isFullBleedCardDivider(n uischema.Node) bool {
+	return n.Kind == uischema.NodeDivider && strings.TrimSpace(n.Label) == ""
+}
+
+// splitCardBodySections 按无标签 NodeDivider 将卡片子节点切分为多个内容分区，
+// 使卡片外框无需统一水平内边距，分割线可通栏贴合左右边框；带标签的分组分割线保留在分区内部渲染。
+func splitCardBodySections(nodes []uischema.Node) [][]uischema.Node {
+	if len(nodes) == 0 {
+		return nil
+	}
+	var sections [][]uischema.Node
+	start := 0
+	seenDivider := false
+	for i, n := range nodes {
+		if !isFullBleedCardDivider(n) {
+			continue
+		}
+		seg := nodes[start:i]
+		if !seenDivider || len(seg) > 0 {
+			sections = append(sections, seg)
+		}
+		seenDivider = true
+		start = i + 1
+	}
+	tail := nodes[start:]
+	if !seenDivider || len(tail) > 0 {
+		sections = append(sections, tail)
+	}
+	return sections
+}
+
+func cardBodySectionsEqual(a, b [][]uischema.Node) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if !reflect.DeepEqual(a[i], b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func cardBodySectionAt(secs [][]uischema.Node, idx int) []uischema.Node {
+	if idx < 0 || idx >= len(secs) {
+		return nil
+	}
+	return secs[idx]
+}
+
 func (st *State) renderNeutralSectionCardReactive(key string, ms *mountedSurface, nodeFn func() uischema.Node, mode nodeRenderMode) {
 	pal := theme.Reader()
 	dragOverSig := ui.NewSignal(false)
 	disabledFn := func() bool { return ms.surf().Document.Disabled }
+	reducedFn := theme.ReducedOf(pal)
+	cardKey := strings.TrimSpace(ui.Untrack(nodeFn).Key)
+	focusedFn := func() bool {
+		if cardKey == "" {
+			return false
+		}
+		return ms.surf().Document.FocusKey == cardKey
+	}
 	iconMemo := ui.NewMemo(func() string { return strings.TrimSpace(nodeFn().Icon) })
 	titleFn := func() string { return strings.TrimSpace(nodeFn().Title) }
 	hasTrailingHeaderRow := ui.NewMemo(func() bool {
@@ -361,16 +422,25 @@ func (st *State) renderNeutralSectionCardReactive(key string, ms *mountedSurface
 			n.Children[0].Align == "end"
 	})
 
+	borderAnim := theme.AnimateColorTo(pal, func() s.Color {
+		cur := pal.Get()
+		if dragOverSig.Get() || focusedFn() {
+			return cur.Accent
+		}
+		return cur.Line
+	}, ui.Animation{Duration: 300 * time.Millisecond, Ease: ui.CubicBezier(0.4, 0, 0.2, 1)})
+
+	// 外层卡片仅保留圆角裁剪与边框，内边距下沉到各分区容器，保证无标签 NodeDivider 贴合左右内边通栏绘制。
 	card := ui.Column().Key(key).Style(
 		s.Width(s.Fill),
-		s.Padding(theme.Space8, theme.Space12),
-		s.Gap(theme.Space8),
+		s.Overflow(s.Clip),
 		s.BorderWidth(1),
+		s.BorderColor(borderAnim.Get),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			if dragOverSig.Get() {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.AccentDim), s.BorderColor(cur.Accent))
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.AccentDim))
 			}
-			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.Line))
+			return s.Of(s.Radius(cur.RCard), s.Background(cur.SettingsCard))
 		}),
 	).OnFileDragOver(func(over bool) {
 		if ui.Untrack(disabledFn) {
@@ -394,198 +464,130 @@ func (st *State) renderNeutralSectionCardReactive(key string, ms *mountedSurface
 		st.fileImportTrigger(ms.displayed, ms.mountID, fd.ID, fd.ActionID, files)
 	})
 
+	if cardKey != "" {
+		ui.Watch(focusedFn, func(focused, prev bool) {
+			if focused && !prev {
+				var scrollAnim *ui.Animation
+				if !ui.Untrack(reducedFn) {
+					smooth := ui.Smooth
+					scrollAnim = &smooth
+				}
+				card.ScrollIntoView(ui.ScrollIntoViewOptions{Animation: scrollAnim})
+			}
+		})
+	}
+
+	bodyMode := mode
+	bodyMode.inRow = false
+	sectionsMemo := ui.NewMemoFunc(func() [][]uischema.Node {
+		n := nodeFn()
+		children := n.Children
+		if hasTrailingHeaderRow.Get() && len(children) > 0 {
+			children = children[1:]
+		}
+		return splitCardBodySections(children)
+	}, cardBodySectionsEqual)
+	tailIdxMemo := ui.NewMemoFunc(func() []int {
+		secs := sectionsMemo.Get()
+		if len(secs) <= 1 {
+			return nil
+		}
+		out := make([]int, len(secs)-1)
+		for i := range out {
+			out[i] = i + 1
+		}
+		return out
+	}, slices.Equal)
+	hasHeadSection := ui.NewMemo(func() bool {
+		return titleFn() != "" || dragOverSig.Get() || len(cardBodySectionAt(sectionsMemo.Get(), 0)) > 0
+	})
+
 	card.Children(func() {
-		ui.Show(func() bool { return titleFn() != "" }, func() {
-			ui.Row().Key(key+"-card-hd").Style(
-				s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space8),
+		ui.Show(hasHeadSection.Get, func() {
+			ui.Column().Key(key+"-sec-0").Style(
+				s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space10),
 			).Children(func() {
-				ui.DynamicOn(iconMemo.Get, func(iconName string) {
-					if iconName == "" {
-						return
-					}
-					ui.Icon(icons.ByName(iconName)).Style(
-						s.Width(14), s.Height(14),
-						s.TextColor(theme.ColorOf(pal, colorInkMuted)),
-						s.NoShrink(true),
+				ui.Show(func() bool { return titleFn() != "" }, func() {
+					ui.Row().Key(key+"-card-hd").Style(
+						s.Width(s.Fill), s.Wrap(true), s.Align(s.Center), s.Gap(theme.Space8),
+					).Children(func() {
+						ui.DynamicOn(iconMemo.Get, func(iconName string) {
+							if iconName == "" {
+								return
+							}
+							ui.Icon(icons.ByName(iconName)).Style(
+								s.Width(14), s.Height(14),
+								s.TextColor(theme.ColorOf(pal, colorInkMuted)),
+								s.NoShrink(true),
+							)
+						})
+						ui.Text(titleFn).Style(
+							s.FontSize(theme.FontControl),
+							s.FontWeight(theme.WeightSemibold),
+							s.TextColor(theme.ColorOf(pal, colorInk)),
+							s.NoShrink(true),
+						)
+						ui.Spacer()
+						ui.Show(hasTrailingHeaderRow.Get, func() {
+							hdrMode := mode
+							hdrMode.inRow = true
+							st.buildNodesReactive(key+"-hdr", ms, func() []uischema.Node {
+								n := nodeFn()
+								if len(n.Children) > 0 && n.Children[0].Kind == uischema.NodeRow && n.Children[0].Align == "end" {
+									return n.Children[0].Children
+								}
+								return nil
+							}, hdrMode)
+						})
+					})
+				})
+
+				ui.Show(dragOverSig.Get, func() {
+					ui.Row().Key(key+"-drop-hint").Style(
+						s.Width(s.Fill), s.Padding(theme.Space6, theme.Space10), s.Gap(theme.Space6),
+						s.Align(s.Center), s.Justify(s.Center),
+						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card.Alpha(0.75)))
+						}),
+					).Children(func() {
+						accentFn := theme.ColorOf(pal, colorAccent)
+						ui.Icon(icons.FileImage).Style(s.Width(13), s.Height(13), s.TextColor(accentFn), s.NoShrink(true))
+						ui.Text(func() string {
+							if fd := findDescendantFileDropOrNil(nodeFn().Children); fd != nil && fd.DropHint != "" {
+								return fd.DropHint
+							}
+							return ""
+						}).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(accentFn))
+					})
+				})
+
+				st.buildNodesReactive(key+"-body-s0", ms, func() []uischema.Node {
+					return cardBodySectionAt(sectionsMemo.Get(), 0)
+				}, bodyMode)
+			})
+		})
+
+		ui.For(tailIdxMemo, func(idx int) string { return fmt.Sprintf("s%d", idx) }, func(idx int) {
+			secTag := fmt.Sprintf("s%d", idx)
+			ui.Column().Key(key + "-tail-" + secTag).Style(s.Width(s.Fill)).Children(func() {
+				ui.Show(func() bool { return idx > 1 || hasHeadSection.Get() }, func() {
+					ui.Box().Key(key+"-sep-"+secTag).Style(
+						s.Width(s.Fill), s.Height(1), s.Background(theme.ColorOf(pal, colorLineSoft)),
 					)
 				})
-				ui.Text(titleFn).Style(
-					s.FontSize(theme.FontControl),
-					s.FontWeight(theme.WeightSemibold),
-					s.TextColor(theme.ColorOf(pal, colorInk)),
-					s.NoShrink(true),
-				)
-				ui.Spacer()
-				ui.Show(hasTrailingHeaderRow.Get, func() {
-					hdrMode := mode
-					hdrMode.inRow = true
-					st.buildNodesReactive(key+"-hdr", ms, func() []uischema.Node {
-						n := nodeFn()
-						if len(n.Children) > 0 && n.Children[0].Kind == uischema.NodeRow && n.Children[0].Align == "end" {
-							return n.Children[0].Children
-						}
-						return nil
-					}, hdrMode)
+				ui.Column().Key(key+"-sec-"+secTag).Style(
+					s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space10),
+				).Children(func() {
+					st.buildNodesReactive(key+"-body-"+secTag, ms, func() []uischema.Node {
+						return cardBodySectionAt(sectionsMemo.Get(), idx)
+					}, bodyMode)
 				})
 			})
 		})
-
-		ui.Show(dragOverSig.Get, func() {
-			ui.Row().Key(key+"-drop-hint").Style(
-				s.Width(s.Fill), s.Padding(theme.Space6, theme.Space10), s.Gap(theme.Space6),
-				s.Align(s.Center), s.Justify(s.Center),
-				theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-					return s.Of(s.Radius(cur.RBtn), s.Background(cur.Card.Alpha(0.75)))
-				}),
-			).Children(func() {
-				accentFn := theme.ColorOf(pal, colorAccent)
-				ui.Icon(icons.FileImage).Style(s.Width(13), s.Height(13), s.TextColor(accentFn), s.NoShrink(true))
-				ui.Text(func() string {
-					if fd, ok := findDescendantFileDrop(nodeFn().Children); ok && fd.DropHint != "" {
-						return fd.DropHint
-					}
-					return ""
-				}).Style(s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium), s.TextColor(accentFn))
-			})
-		})
-
-		bodyMode := mode
-		bodyMode.inRow = false
-		st.buildNodesReactive(key+"-body", ms, func() []uischema.Node {
-			n := nodeFn()
-			if hasTrailingHeaderRow.Get() && len(n.Children) > 0 {
-				return n.Children[1:]
-			}
-			return n.Children
-		}, bodyMode)
 	})
 }
 
-func (st *State) renderFileDropNodeReactive(nKey string, ms *mountedSurface, initNode uischema.Node, nodeFn func() uischema.Node, mode nodeRenderMode) {
-	pal := theme.Reader()
-	dragOverSig := ui.NewSignal(false)
-	disabledFn := func() bool { return ms.surf().Document.Disabled || nodeFn().Disabled }
-
-	trigger := func(paths []string) {
-		if st == nil || st.fileImportTrigger == nil || ui.Untrack(disabledFn) {
-			return
-		}
-		fd := ui.Untrack(nodeFn).FileDrop
-		if fd == nil {
-			return
-		}
-		st.fileImportTrigger(ms.displayed, ms.mountID, fd.ID, fd.ActionID, paths)
-	}
-
-	dropKey := nKey + "-drop"
-	if initNode.FileDrop != nil {
-		dropKey = nKey + "-drop-" + initNode.FileDrop.ID
-	}
-
-	if mode.inRow {
-		size := action.SizeMD
-		if mode.compact {
-			size = action.SizeSM
-		}
-		btn := action.Button(action.ButtonSpec{
-			Key: dropKey + "-upload",
-			Label: func() string {
-				if fd := nodeFn().FileDrop; fd != nil {
-					return fd.UploadLabel
-				}
-				return ""
-			},
-			Tooltip: func() string {
-				n := nodeFn()
-				if n.Tooltip != "" {
-					return n.Tooltip
-				}
-				if n.FileDrop != nil {
-					return n.FileDrop.DropHint
-				}
-				return ""
-			},
-			Tone:     action.ToneCard,
-			Size:     size,
-			Disabled: disabledFn,
-			OnClick:  func() { trigger(nil) },
-		})
-		btn.OnFileDrop(func(files []string) {
-			if len(files) > 0 {
-				trigger(files)
-			}
-		})
-		return
-	}
-
-	zone := ui.Column().Key(dropKey).Style(
-		s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space6),
-		s.BorderWidth(1),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			if dragOverSig.Get() {
-				return s.Of(s.Radius(cur.RCard), s.BorderStyle(s.Dashed), s.Background(cur.AccentDim), s.BorderColor(cur.Accent))
-			}
-			attrs := []s.Attr{s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.Line)}
-			if disabledFn() {
-				attrs = append(attrs, s.Opacity(0.50))
-			}
-			return s.Of(attrs...)
-		}),
-	).OnFileDragOver(func(over bool) {
-		if ui.Untrack(disabledFn) {
-			dragOverSig.Set(false)
-			return
-		}
-		dragOverSig.Set(over)
-	}).OnFileDrop(func(files []string) {
-		dragOverSig.Set(false)
-		if len(files) == 0 {
-			return
-		}
-		trigger(files)
-	})
-	zone.Tooltip(func() string { return nodeFn().Tooltip })
-
-	zone.Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space8)).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Grow(1), s.MinWidth(0)).Children(func() {
-				ui.Icon(icons.FileImage).Style(
-					s.Width(14), s.Height(14), s.NoShrink(true),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-						if dragOverSig.Get() {
-							return cur.Accent
-						}
-						return cur.InkMuted
-					})),
-				)
-				ui.Text(func() string {
-					if fd := nodeFn().FileDrop; fd != nil && fd.DropHint != "" {
-						return fd.DropHint
-					}
-					return ""
-				}).Style(
-					s.FontSize(theme.FontCaption), s.Grow(1), s.MinWidth(0),
-					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
-						if dragOverSig.Get() {
-							return cur.Accent
-						}
-						return cur.InkMuted
-					})),
-				)
-			})
-			action.Button(action.ButtonSpec{
-				Key: dropKey + "-upload",
-				Label: func() string {
-					if fd := nodeFn().FileDrop; fd != nil {
-						return fd.UploadLabel
-					}
-					return ""
-				},
-				Tone:     action.ToneCard,
-				Size:     action.SizeSM,
-				Disabled: disabledFn,
-				OnClick:  func() { trigger(nil) },
-			})
-		})
-	})
+func findDescendantFileDropOrNil(nodes []uischema.Node) *uischema.FileDropSpec {
+	fd, _ := findDescendantFileDrop(nodes)
+	return fd
 }

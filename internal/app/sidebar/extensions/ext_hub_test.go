@@ -127,7 +127,7 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 	if hub.ActiveTab != stateext.TabPlugins {
 		t.Fatalf("点击插件市场按钮默认应选中插件页签，got=%q", hub.ActiveTab)
 	}
-	if _, ok := tester.Find("v2 插件运行时（Node / Native 双轨）"); !ok {
+	if _, ok := tester.Find("v2 插件运行时（Go 原生）"); !ok {
 		t.Fatalf("默认进入插件市场应渲染插件页内容，texts=%v", tester.Texts())
 	}
 
@@ -175,8 +175,8 @@ func TestRailNavAndThreeIndependentHubSearchesWithFocusBind(t *testing.T) {
 		t.Fatalf("切换到插件标签失败：%v", err)
 	}
 	tester.Frame()
-	if _, ok := tester.Find("v2 插件运行时（Node / Native 双轨）"); !ok {
-		t.Fatalf("插件页应展示 v2 双轨运行时说明，texts=%v", tester.Texts())
+	if _, ok := tester.Find("v2 插件运行时（Go 原生）"); !ok {
+		t.Fatalf("插件页应展示 v2 运行时说明，texts=%v", tester.Texts())
 	}
 	for _, txt := range tester.Texts() {
 		if strings.Contains(strings.ToLower(txt), "phase 10") {
@@ -624,7 +624,7 @@ func TestPluginsTabNewPluginDropdownLocalUploadAndUninstallRestore(t *testing.T)
 	}
 	artSum := sha256.Sum256([]byte("export default {};\n"))
 	uiSum := sha256.Sum256([]byte("<html></html>"))
-	manifestRaw := `{"manifestVersion":2,"id":"vendor.localdemo","version":"1.2.0","displayName":"Local Demo","runtime":"node","observe":"all","manage":"sessions","capabilities":[{"name":"network","domains":["api.example.com"]}]}`
+	manifestRaw := `{"manifestVersion":2,"id":"vendor.localdemo","version":"1.2.0","displayName":"Local Demo","runtime":"native-bin","observe":"all","manage":"sessions","capabilities":[{"name":"network","domains":["api.example.com"]}]}`
 	if err := os.WriteFile(filepath.Join(localDir, "manifest.json"), []byte(manifestRaw), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -735,14 +735,14 @@ func TestPluginsTabNewPluginDropdownLocalUploadAndUninstallRestore(t *testing.T)
 		ID:              "vendor.localdemo",
 		Version:         "1.2.0",
 		DisplayName:     "Local Demo",
-		Runtime:         coremarket.RuntimeNode,
+		Runtime:         coremarket.RuntimeNativeBin,
 		ProtocolVersion: coremarket.ProtocolVersionV2,
 		Capabilities:    []stateext.LocalPluginCapPreview{{Name: "network", Domains: []string{"api.example.com"}}},
 		NetworkDomains:  []string{"api.example.com"},
 		Observe:         "all",
 		Manage:          "sessions",
 		ManifestSHA256:  wantManSHA,
-		ArtifactPath:    "dist/index.mjs",
+		ArtifactPath:    "bin/darwin-arm64/plugin",
 		ArtifactSHA256:  wantArtSHA,
 		UIAssetsDigest:  wantUIDigest,
 	})
@@ -810,7 +810,7 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 						ID:                "vendor.purelocal",
 						Dir:               localDir,
 						Origin:            "local",
-						Runtime:           coremarket.RuntimeNode,
+						Runtime:           coremarket.RuntimeNativeBin,
 						Observe:           "all",
 						Manage:            "sessions",
 						Capabilities:      []string{"storage"},
@@ -828,7 +828,7 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 					Name:              "Pure Local Helper",
 					Description:       "仅保存在本地目录的 v2 助手插件",
 					Version:           "0.4.2",
-					Runtime:           coremarket.RuntimeNode,
+					Runtime:           coremarket.RuntimeNativeBin,
 					ProtocolVersion:   coremarket.ProtocolVersionV2,
 					Observe:           "all",
 					Manage:            "sessions",
@@ -882,7 +882,7 @@ func TestPureLocalPluginSourceCardOpensDetailWithStewardReadmeAndOverlayConfirm(
 	if loadedEntry.ID != "vendor.purelocal" || loadedEntry.Kind != coremarket.KindPlugin || loadedEntry.Version != "0.4.2" {
 		t.Fatalf("进入详情页应以合成 Entry 触发 README 加载：got=%+v", loadedEntry)
 	}
-	for _, want := range []string{"Pure Local Helper", "v0.4.2", "Node", "Protocol v2", "可观察全部会话（observe: all）", "独占代管会话（Steward）", "本地插件文档", "卸载本地版"} {
+	for _, want := range []string{"Pure Local Helper", "v0.4.2", "Native", "Protocol v2", "可观察全部会话（observe: all）", "独占代管会话（Steward）", "本地插件文档", "卸载本地版"} {
 		if _, ok := tester.Find(want); !ok {
 			t.Fatalf("纯本地插件详情页缺少预期元素 %q，texts=%v", want, tester.Texts())
 		}

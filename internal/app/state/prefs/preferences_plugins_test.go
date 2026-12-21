@@ -14,7 +14,7 @@ func TestPluginPrefsDefaultsAndRoundTrip(t *testing.T) {
 	if !p.PluginEnabled("plume.side-chat", true) {
 		t.Fatal("unset plugin should inherit defaultEnabled=true")
 	}
-	if p.PluginEnabled("plume.scheduled", false) {
+	if p.PluginEnabled("plume.worktree", false) {
 		t.Fatal("unset plugin should inherit defaultEnabled=false")
 	}
 

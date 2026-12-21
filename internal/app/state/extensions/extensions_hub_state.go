@@ -20,7 +20,7 @@ const (
 	TabSkills HubTab = "skills"
 	// TabConnectors 表示「连接器（MCP）」管理页（开放）。
 	TabConnectors HubTab = "connectors"
-	// TabPlugins 表示「插件市场」管理页（支持市场安装、Agent 创建与本地上传的 v2 双轨插件）。
+	// TabPlugins 表示「插件市场」管理页（支持市场安装、Agent 创建与本地上传的 Go 原生 v2 插件）。
 	TabPlugins HubTab = "plugins"
 )
 

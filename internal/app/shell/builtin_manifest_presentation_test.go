@@ -1,4 +1,4 @@
-// builtin_manifest_presentation_test.go 锁定 15 个内置插件改由清单声明后的目录分类、图标与入口中英文文案，和改由清单声明前的展示一致。
+// builtin_manifest_presentation_test.go 锁定 14 个内置插件改由清单声明后的目录分类、图标与入口中英文文案，和改由清单声明前的展示一致。
 package shell
 
 import (
@@ -23,7 +23,6 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 		"plume.review":               {pluginapi.CategoryWorkflow, "file-search"},
 		"plume.sessions":             {pluginapi.CategoryCollaboration, "messages-square"},
 		"plume.worktree":             {pluginapi.CategoryWorkspace, "git-fork"},
-		"plume.scheduled":            {pluginapi.CategoryWorkflow, "clock"},
 		"plume.spawn-session":        {pluginapi.CategoryCollaboration, "git-fork"},
 		"plume.side-chat":            {pluginapi.CategoryCollaboration, "messages-square"},
 		"plume.subagents":            {pluginapi.CategoryCollaboration, "bot"},
@@ -75,14 +74,12 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 		}
 	}
 	checkPages("zh-Hans", map[string]entryCopy{
-		"ext:plume.scheduled:scheduled":         {"定时任务", "定时自动化任务与执行记录"},
 		"ext:plume.image:gallery":               {"画廊", "AI 生图作品相册与改图"},
 		"ext:plume.ssh:ssh":                     {"SSH", "远程服务器监控与终端会话"},
 		"ext:plume.pull-requests:pull-requests": {"拉取请求", "代码托管 PR 列表与审查"},
 		"ext:plume.bots:bots":                   {"拍档", ""},
 	})
 	checkPages("en", map[string]entryCopy{
-		"ext:plume.scheduled:scheduled":         {"Scheduled", "Scheduled automation and run history"},
 		"ext:plume.image:gallery":               {"Gallery", "Generated images and editing"},
 		"ext:plume.ssh:ssh":                     {"SSH Hosts", "Remote monitoring and terminals"},
 		"ext:plume.pull-requests:pull-requests": {"Pull Requests", "Pull requests and reviews"},

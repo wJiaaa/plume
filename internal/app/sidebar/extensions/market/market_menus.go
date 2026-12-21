@@ -57,6 +57,40 @@ func BuildSecondaryFilterActions(st *stateext.HubState, tab stateext.HubTab, int
 	})
 }
 
+// bindHubMenuOpen 为单个 MenuBase 触发器创建与 st.Market.OpenMenu 双向同步的开关信号。
+func bindHubMenuOpen(st *stateext.HubState, sig *HubSignals, menuID string) *ui.Signal[bool] {
+	openSig := ui.NewSignal(sig.OpenMenu.Peek() == menuID)
+	syncing := false
+	WatchAfterInit(sig.OpenMenu.Get, func(cur string) {
+		if syncing {
+			return
+		}
+		want := cur == menuID
+		if openSig.Peek() != want {
+			syncing = true
+			openSig.Set(want)
+			syncing = false
+		}
+	})
+	WatchAfterInit(openSig.Get, func(open bool) {
+		if syncing {
+			return
+		}
+		syncing = true
+		if open {
+			if st.Market.OpenMenu != menuID {
+				st.Market.OpenMenu = menuID
+				sig.SyncFromState()
+			}
+		} else if st.Market.OpenMenu == menuID {
+			st.Market.CloseMenu()
+			sig.SyncFromState()
+		}
+		syncing = false
+	})
+	return openSig
+}
+
 func buildProjectScopeButton(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
@@ -68,7 +102,8 @@ func buildProjectScopeButton(st *stateext.HubState, sig *HubSignals, spec KindHe
 		}
 		return nil
 	}
-	menuOpenFn := func() bool { return sig.OpenMenu.Get() == "project" }
+	openSig := bindHubMenuOpen(st, sig, "project")
+	menuOpenFn := openSig.Get
 	type scopeSnap struct {
 		label  string
 		isProj bool
@@ -81,7 +116,7 @@ func buildProjectScopeButton(st *stateext.HubState, sig *HubSignals, spec KindHe
 		}
 		return scopeSnap{label: readLabel(spec.PersonalLabel), isProj: false}
 	})
-	primitive.ClickableBox(primitive.ClickableBoxSpec{
+	btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:      "market-project-scope",
 		Label:    labelReader(spec.PersonalLabel),
 		Ref:      &st.Market.ProjectMenuAnchor,
@@ -91,10 +126,7 @@ func buildProjectScopeButton(st *stateext.HubState, sig *HubSignals, spec KindHe
 		MaxWidth: 240,
 		Padding:  s.Padding(0, theme.Space12),
 		Active:   menuOpenFn,
-		OnClick: func() {
-			st.Market.ToggleMenu("project")
-			sig.SyncFromState()
-		},
+		Expanded: menuOpenFn,
 		Children: func(_ primitive.InteractiveState) {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MinWidth(0)).Children(func() {
 				ui.DynamicOn(func() bool { return scopeMemo.Get().isProj }, func(isProj bool) {
@@ -110,62 +142,76 @@ func buildProjectScopeButton(st *stateext.HubState, sig *HubSignals, spec KindHe
 		},
 	})
 
-	overlay.PopoverHost(menuOpenFn, overlay.PopoverHostOptions{}, func() {
-		list := projects()
-		chosen := st.Market.ResolveProject(list)
-		overlay.Popover(overlay.PopoverSpec{
-			Key: "market-project-popover", Anchor: st.Market.ProjectMenuAnchor,
-			Placement: overlay.PlacementBottom, Align: overlay.AlignEnd,
-			Width: overlay.PopoverWidthCompact, MaxHeight: overlay.PopoverMaxHeight,
-			HandleEscape: true,
-			OnClose:      WithSync(st.Market.CloseMenu, sig.SyncFromState),
-			Body: func(_ ui.Element) {
-				ui.DynamicOn(locales.ActiveLocale, func(_ string) {
-					personalTitle := ui.Untrack(func() string { return readLabel(spec.PersonalLabel) })
-					projectsTitle := ui.Untrack(func() string { return readLabel(spec.ProjectsLabel) })
-					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-						overlay.MenuItem(overlay.MenuItemSpec{
-							Key:              "market-proj-personal",
-							Title:            personalTitle,
-							Icon:             icons.Monitor,
-							Selected:         func() bool { return chosen == nil },
-							ReserveCheckSlot: true,
-							OnClick: func() {
-								st.Market.SelectedProjectPath = ""
-								st.Market.CloseMenu()
-								sig.SyncFromState()
-								if spec.OnSelectProject != nil {
-									spec.OnSelectProject("")
-								}
-							},
-						})
-						if len(list) > 0 {
-							overlay.MenuSeparator()
-							overlay.MenuSection("market-proj-sec", projectsTitle, 4)
-							for _, proj := range list {
-								pr := proj
-								overlay.MenuItem(overlay.MenuItemSpec{
-									Key:              "market-proj-" + pr.ID,
-									Title:            pr.Name,
-									Icon:             icons.Folder,
-									Selected:         func() bool { return chosen != nil && chosen.Path == pr.Path },
-									ReserveCheckSlot: true,
-									OnClick: func() {
-										st.Market.SelectedProjectPath = pr.Path
-										st.Market.CloseMenu()
-										sig.SyncFromState()
-										if spec.OnSelectProject != nil {
-											spec.OnSelectProject(pr.Path)
-										}
-									},
-								})
+	scopedPal, hasScoped := theme.Scoped()
+	m := btn.MenuBase(openSig)
+	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
+	btn.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
+
+	renderPopup := func(panel ui.Element) {
+		panel.Label(labelReader(spec.PersonalLabel))
+		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
+			Key:       "market-project-popover",
+			Anchor:    btn,
+			Align:     overlay.AlignEnd,
+			Width:     overlay.PopoverWidthCompact,
+			MaxHeight: overlay.PopoverMaxHeight,
+		}, func() {
+			ui.DynamicOn(locales.ActiveLocale, func(_ string) {
+				list := ui.Untrack(projects)
+				chosen := st.Market.ResolveProject(list)
+				personalTitle := ui.Untrack(func() string { return readLabel(spec.PersonalLabel) })
+				projectsTitle := ui.Untrack(func() string { return readLabel(spec.ProjectsLabel) })
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+						Key:              "market-proj-personal",
+						Title:            personalTitle,
+						Icon:             icons.Monitor,
+						Selected:         func() bool { return chosen == nil },
+						ReserveCheckSlot: true,
+						OnClick: func() {
+							st.Market.SelectedProjectPath = ""
+							st.Market.CloseMenu()
+							sig.SyncFromState()
+							if spec.OnSelectProject != nil {
+								spec.OnSelectProject("")
 							}
-						}
+						},
 					})
+					if len(list) > 0 {
+						overlay.StyleMenuSeparator(m.Separator())
+						overlay.MenuSection("market-proj-sec", projectsTitle, 4)
+						for _, proj := range list {
+							pr := proj
+							overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+								Key:              "market-proj-" + pr.ID,
+								Title:            pr.Name,
+								Icon:             icons.Folder,
+								Selected:         func() bool { return chosen != nil && chosen.Path == pr.Path },
+								ReserveCheckSlot: true,
+								OnClick: func() {
+									st.Market.SelectedProjectPath = pr.Path
+									st.Market.CloseMenu()
+									sig.SyncFromState()
+									if spec.OnSelectProject != nil {
+										spec.OnSelectProject(pr.Path)
+									}
+								},
+							})
+						}
+					}
 				})
-			},
+			})
 		})
-	})
+	}
+
+	m.Popup(func(panel ui.Element) {
+		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
+		if hasScoped {
+			theme.With(scopedPal, func() { renderPopup(panel) })
+			return
+		}
+		renderPopup(panel)
+	}, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
 }
 
 func primaryMenuIDForTab(tab stateext.HubTab) string {
@@ -302,6 +348,7 @@ func buildAddSkillMenuItems(st *stateext.HubState, sig *HubSignals, spec KindHea
 			},
 		})
 	}
+	appendManageSourcesMenuItem(st, sig, spec)
 }
 
 func buildAddConnectorMenuItems(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
@@ -337,6 +384,7 @@ func buildAddConnectorMenuItems(st *stateext.HubState, sig *HubSignals, spec Kin
 			},
 		})
 	}
+	appendManageSourcesMenuItem(st, sig, spec)
 }
 
 func buildNewPluginMenuItems(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
@@ -361,4 +409,24 @@ func buildNewPluginMenuItems(st *stateext.HubState, sig *HubSignals, spec KindHe
 			},
 		})
 	}
+	appendManageSourcesMenuItem(st, sig, spec)
+}
+
+func appendManageSourcesMenuItem(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
+	if spec.OnOpenSources == nil {
+		return
+	}
+	msgs := locales.In(ui.Untrack(locales.ActiveLocale))
+	overlay.MenuSeparator()
+	overlay.MenuItem(overlay.MenuItemSpec{
+		Key:      "market-manage-sources",
+		Title:    msgs.ExtMarketManageSources(),
+		Subtitle: msgs.ExtMarketManageSourcesDesc(),
+		Icon:     icons.Globe,
+		OnClick: func() {
+			st.Market.CloseMenu()
+			sig.SyncFromState()
+			spec.OnOpenSources()
+		},
+	})
 }

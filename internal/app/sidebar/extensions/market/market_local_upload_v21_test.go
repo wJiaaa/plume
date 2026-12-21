@@ -21,7 +21,7 @@ func TestLocalUploadV21EnginesAndProcessStdioReview(t *testing.T) {
 		"version": "2.1.0",
 		"displayName": "V21 Engine Runner",
 		"api": {"major": 2, "minMinor": 0, "maxMinor": 3},
-		"runtime": "node",
+		"runtime": "native-bin",
 		"engines": [
 			{"id": "alpha-eng", "displayName": "Alpha Engine"},
 			{"id": "beta-eng", "displayName": "beta-eng"},
@@ -85,7 +85,7 @@ func TestLocalUploadV21EnginesAndProcessStdioReview(t *testing.T) {
 		SrcDir:          dir,
 		ID:              "vendor.plain",
 		DisplayName:     "Plain Plugin",
-		Runtime:         "node",
+		Runtime:         "native-bin",
 		ProtocolVersion: 2,
 	})
 	SyncHubState(&hub)

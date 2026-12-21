@@ -218,10 +218,11 @@ type PluginsOpsHost struct {
 	OnSavePluginVars          func(serverID string, vars []mcp.VarDraft) error
 }
 
-// HubHost 通过 5 个 ≤12 字段正交子契约组合，向「插件市场」中心页注入响应式数据源与业务回调，完全解耦 *state.App。
+// HubHost 通过 6 个 ≤12 字段正交子契约组合，向「插件市场」中心页注入响应式数据源与业务回调，完全解耦 *state.App。
 type HubHost struct {
 	WorkspaceContextHost
 	MarketOpsHost
+	MarketSourcesHost
 	SkillsOpsHost
 	MCPConnectorsHost
 	PluginsOpsHost
@@ -383,6 +384,7 @@ func buildHubMainContainer(st *stateext.HubState, sig *extmarket.HubSignals, hos
 					extmarket.BuildSecondaryFilterActions(st, tab, interactive, headerSpec)
 				},
 			)
+			extmarket.BuildSourceFilterStrip(st, interactive)
 			if interactive {
 				buildHubNotices(st, sig, ic)
 			}
@@ -503,6 +505,11 @@ func buildMarketKindHeaderSpec(st *stateext.HubState, sig *extmarket.HubSignals,
 		OnPickLocalPlugin: func() {
 			if host.OnPickLocalPluginDir != nil {
 				host.OnPickLocalPluginDir(func(dir string) { extmarket.StartLocalPluginReview(st, dir, host.OnInspectLocalDir) })
+			}
+		},
+		OnOpenSources: func() {
+			if host.hasSourcesManager() {
+				openMarketSourcesModal(st, sig, host)
 			}
 		},
 		OnUpdateAll: host.OnUpdateAllMarket,

@@ -140,18 +140,7 @@ func (st *settingsState) buildEditorFields(
 						)
 					})
 				} else {
-					ui.DynamicOn(st.localeTag, func(loc string) {
-						smLoc := settingsTextFor(locales.In(loc))
-						form.Select(form.SelectSpec{
-							Key: "subagents-ed-scope-sel", Label: smLoc.scopeLabel,
-							Value:     func() string { return scopeLabel(ed.scopeSig.Get()) },
-							FillWidth: true, Height: theme.HeightForm, Open: ed.scopeOpenSig.Get, Ref: &ed.scopeBtn,
-							OnClick: func() {
-								ed.setScopeOpen(!ed.scopeOpenSig.Peek())
-								ed.setAvatarPickerOpen(false)
-							},
-						})
-					})
+					st.buildEditorScopeSelect(ed, scopeLabel)
 				}
 			})
 		})
@@ -209,6 +198,83 @@ func (st *settingsState) buildEditorFields(
 		ui.Show(func() bool { return ed.errSig.Get() != "" }, func() {
 			ui.Text(ed.errSig).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(settingsDanger(r)))
 		})
+	})
+}
+
+func (st *settingsState) buildEditorScopeSelect(ed *settingsEditorState, scopeLabel func(string) string) {
+	// 因为 ui.Watch 挂载期会同步触发首帧，所以用 firstScopeOpen 守卫跳过首帧，仅在菜单实际展开时互斥关闭形象选择器。
+	firstScopeOpen := true
+	ui.Watch(ed.scopeOpenSig.Get, func(open, _ bool) {
+		if firstScopeOpen {
+			firstScopeOpen = false
+			return
+		}
+		ed.scopeOpen = open
+		if open {
+			ed.setAvatarPickerOpen(false)
+		}
+	})
+
+	ui.DynamicOn(st.localeTag, func(loc string) {
+		smLoc := settingsTextFor(locales.In(loc))
+		scopedPal, hasScoped := theme.Scoped()
+		sel := form.Select(form.SelectSpec{
+			Key:       "subagents-ed-scope-sel",
+			Label:     smLoc.scopeLabel,
+			Value:     func() string { return scopeLabel(ed.scopeSig.Get()) },
+			FillWidth: true,
+			Height:    theme.HeightForm,
+			Open:      ed.scopeOpenSig.Get,
+		})
+		m := sel.MenuBase(ed.scopeOpenSig)
+		// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
+		sel.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
+
+		choose := func(sc string) {
+			ed.setScope(sc)
+			ed.setLeaving(false)
+		}
+		renderPopup := func(panel ui.Element) {
+			panel.Label(smLoc.scopeLabel)
+			overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
+				Key:    "subagents-ed-scope-popover",
+				Anchor: sel,
+				Align:  overlay.AlignEnd,
+				Width:  200,
+			}, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+						Key:              "subagents-ed-scope-user",
+						Title:            smLoc.allProjects,
+						Icon:             icons.Monitor,
+						IconSize:         14,
+						Selected:         func() bool { return ed.scopeSig.Get() == settingsSourceUser },
+						ReserveCheckSlot: true,
+						OnClick:          func() { choose(settingsSourceUser) },
+					})
+					if ed.project != "" {
+						projTitle := settingsChooseStr(ed.projectName != "", ed.projectName, smLoc.currentProject)
+						overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+							Key:              "subagents-ed-scope-project",
+							Title:            projTitle,
+							Icon:             icons.Folder,
+							IconSize:         14,
+							Selected:         func() bool { return ed.scopeSig.Get() == settingsSourceWorkspace },
+							ReserveCheckSlot: true,
+							OnClick:          func() { choose(settingsSourceWorkspace) },
+						})
+					}
+				})
+			})
+		}
+		m.Popup(func(panel ui.Element) {
+			// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
+			if hasScoped {
+				theme.With(scopedPal, func() { renderPopup(panel) })
+				return
+			}
+			renderPopup(panel)
+		}, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
 	})
 }
 

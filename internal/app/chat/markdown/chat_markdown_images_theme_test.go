@@ -98,6 +98,8 @@ func TestReplyVsDocumentRemoteImagePolicyAndSafeHTTPSFetch(t *testing.T) {
 			_, _ = w.Write([]byte(testSampleSVG))
 		case "/downgrade":
 			http.Redirect(w, r, httpTarget.URL+"/ok.svg", http.StatusFound)
+		case "/loop":
+			http.Redirect(w, r, "/loop", http.StatusFound)
 		case "/huge":
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(bytes.Repeat([]byte("A"), maxRemoteDocImageBytes+32))
@@ -117,6 +119,9 @@ func TestReplyVsDocumentRemoteImagePolicyAndSafeHTTPSFetch(t *testing.T) {
 	if _, err := fetchSafeHTTPSImageWithClient(tlsSrv.Client(), tlsSrv.URL+"/downgrade"); err == nil || !strings.Contains(err.Error(), "downgrade") {
 		t.Fatalf("HTTPS→HTTP 降级重定向必须被拦截，got err=%v", err)
 	}
+	if _, err := fetchSafeHTTPSImageWithClient(tlsSrv.Client(), tlsSrv.URL+"/loop"); err == nil || !strings.Contains(err.Error(), "too many redirects") {
+		t.Fatalf("超过重定向次数上限必须被拦截，got err=%v", err)
+	}
 	if _, err := fetchSafeHTTPSImageWithClient(tlsSrv.Client(), tlsSrv.URL+"/huge"); err == nil {
 		t.Fatalf("超过 10 MiB 的远程图片必须被拒绝")
 	}
@@ -133,6 +138,10 @@ func TestFetchSafeHTTPSImageBlocksPrivateAndLoopbackSSRF(t *testing.T) {
 		"https://10.0.0.1/internal.png",
 		"https://192.168.1.10/internal.png",
 		"https://100.64.0.1/cgnat.png",
+		"https://0.0.0.0/zero.png",
+		"https://198.18.0.1/fakeip.png",
+		"https://service.internal/meta.png",
+		"https://user:pass@example.com/secret.png",
 		"https://localhost/local.png",
 	}
 	for _, u := range blocked {

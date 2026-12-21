@@ -259,22 +259,16 @@ func collectPackFiles(srcRoot, excludeAbs string, m pluginapi.Manifest) ([]strin
 			return nil
 		}
 		if d.IsDir() {
-			if top == "dist" && d.Name() == "node_modules" {
-				return fmt.Errorf("插件包 dist 目录禁止包含 node_modules：%s", slash)
-			}
-			if top == ".git" || top == "release" || top == "node_modules" || top == "src" || top == "test" || strings.HasPrefix(d.Name(), ".") {
+			if top == ".git" || top == "release" || strings.HasPrefix(d.Name(), ".") {
 				return filepath.SkipDir
 			}
-			if (top != "dist" && top != "ui" && top != "skills" && top != "bin") || (top == "bin" && m.Runtime != pluginapi.RuntimeNativeBin) {
+			if top != "dist" && top != "ui" && top != "skills" && top != "bin" {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if !d.Type().IsRegular() || d.Name() == ".DS_Store" || !shouldIncludePackFile(slash, top, m.Runtime, declaredArtifacts) {
+		if !d.Type().IsRegular() || d.Name() == ".DS_Store" || !shouldIncludePackFile(slash, top, declaredArtifacts) {
 			return nil
-		}
-		if top == "dist" && strings.EqualFold(filepath.Ext(d.Name()), ".node") {
-			return fmt.Errorf("插件包禁止包含原生 .node 扩展：%s", slash)
 		}
 		if !pluginapi.IsSafeRelativePath(slash) {
 			return fmt.Errorf("插件包存在非法相对路径：%s", slash)
@@ -299,14 +293,14 @@ func isPackManagedTop(top, slash string) bool {
 	return slash == "manifest.json" || slash == "manifest.sig" || slash == "README.md" || slash == "icon.png" || slash == ".mcp.json"
 }
 
-func shouldIncludePackFile(slash, top string, rt pluginapi.RuntimeKind, declaredArtifacts map[string]struct{}) bool {
+func shouldIncludePackFile(slash, top string, declaredArtifacts map[string]struct{}) bool {
 	if slash == "manifest.json" || slash == "manifest.sig" || slash == "README.md" || slash == "icon.png" || slash == ".mcp.json" || slash == "dist/build.json" {
 		return true
 	}
 	if _, ok := declaredArtifacts[slash]; ok {
 		return true
 	}
-	return top == "ui" || top == "skills" || (top == "bin" && rt == pluginapi.RuntimeNativeBin)
+	return top == "ui" || top == "skills" || top == "bin"
 }
 
 func copyPluginPayload(srcRoot, dstRoot string, m pluginapi.Manifest) error {

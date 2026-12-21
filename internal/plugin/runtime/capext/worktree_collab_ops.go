@@ -1,5 +1,4 @@
-// worktree_collab_ops.go 注册并实现受管工作树能力（workspace.worktree）全部 9 个动作、
-// 持久化定时唤醒能力（wakeups.schedule）5 个动作路由以及基于 *wt.Coordinator 的默认适配器。
+// worktree_collab_ops.go 注册并实现受管工作树（workspace.worktree）、通用闹钟（alarms.manage）与通用通知中心（ui.notifications）能力路由。
 package capext
 
 import (
@@ -13,9 +12,24 @@ import (
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/plugin/host/capgate"
-	"plume/internal/plugin/runtime/capext/scheduled"
 	"plume/internal/plugin/runtime/capimpl"
 )
+
+// AlarmOps 抽象宿主级通用持久化闹钟引擎（alarms.manage，按调用插件 ID 隔离）。
+type AlarmOps interface {
+	SetAlarm(pluginID string, spec pluginapi.AlarmSpec) (pluginapi.AlarmSetResponse, error)
+	GetAlarm(pluginID, alarmID string) (pluginapi.AlarmGetResponse, error)
+	ListAlarms(pluginID string) (pluginapi.AlarmListResponse, error)
+	ClearAlarms(pluginID, alarmID string, all bool) (pluginapi.AlarmClearResponse, error)
+}
+
+// NotificationOps 抽象宿主顶栏通知中心通用持久化注册表（ui.notifications，按调用插件 ID 隔离）。
+type NotificationOps interface {
+	UpsertNotification(pluginID string, spec pluginapi.NotificationSpec) (pluginapi.NotificationUpsertResponse, error)
+	RemoveNotification(pluginID, id string) (pluginapi.NotificationRemoveResponse, error)
+	ListNotifications(pluginID string) (pluginapi.NotificationListResponse, error)
+	ClearNotifications(pluginID string) (pluginapi.NotificationClearResponse, error)
+}
 
 // WorktreeOps 抽象宿主侧受管工作树能力（workspace.worktree）的全部 9 个领域操作。
 type WorktreeOps interface {
@@ -40,10 +54,6 @@ type CoordinatorWorktreeHooks struct {
 	OnChanged         func(ctx context.Context, sessionID string)
 }
 
-type scheduledSessionStatusProvider interface {
-	InspectTaskSessions(ctx context.Context, tasks []pluginapi.ScheduledTask) map[string]pluginapi.ScheduledTaskSessionStatus
-}
-
 type coordinatorWorktreeOps struct {
 	coord *wt.Coordinator
 	hooks CoordinatorWorktreeHooks
@@ -58,11 +68,18 @@ func NewCoordinatorWorktreeOps(coord *wt.Coordinator, hooks CoordinatorWorktreeH
 }
 
 func registerWorktreeCollabHandlers(r *capimpl.Router, deps Deps) {
-	if r != nil {
-		registerAudited(r, deps, pluginapi.CapWorktree, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-			return handleWorktreeAction(ctx, deps, req)
-		})
+	if r == nil {
+		return
 	}
+	registerAudited(r, deps, pluginapi.CapWorktree, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+		return handleWorktreeAction(ctx, deps, req)
+	})
+	registerAudited(r, deps, pluginapi.CapAlarmsManage, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+		return handleAlarmsManageAction(ctx, deps.AlarmOps, req)
+	})
+	registerAudited(r, deps, pluginapi.CapUINotifications, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+		return handleUINotificationsAction(ctx, deps.NotificationOps, req)
+	})
 }
 
 func invokeWorktreeOp[Req any, Resp any](ctx context.Context, raw json.RawMessage, fn func(context.Context, Req) (Resp, error)) (json.RawMessage, error) {
@@ -181,67 +198,99 @@ func handleWorktreeAction(ctx context.Context, deps Deps, req capgate.Request) (
 	}
 }
 
-func isScheduledTasksListPayload(raw json.RawMessage) bool {
-	var probe struct {
-		Scope string `json:"scope"`
-	}
-	return DecodePayload(raw, &probe) == nil && strings.EqualFold(strings.TrimSpace(probe.Scope), pluginapi.WakeupScopeTasks)
-}
-
-func handleScheduledWakeupAction(ctx context.Context, ops scheduled.Ops, action string, req capgate.Request) (json.RawMessage, error) {
+func handleAlarmsManageAction(ctx context.Context, ops AlarmOps, req capgate.Request) (json.RawMessage, error) {
 	if err := capgate.ContextError(ctx); err != nil {
 		return nil, err
 	}
 	if ops == nil {
-		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "scheduled tasks capability is not configured")
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "alarms.manage capability is not configured")
 	}
-	switch action {
-	case pluginapi.WakeupActionList:
-		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ScheduledTaskListRequest) (pluginapi.ScheduledTaskListResponse, error) {
-			if !strings.EqualFold(strings.TrimSpace(in.Scope), pluginapi.WakeupScopeTasks) {
-				return pluginapi.ScheduledTaskListResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, `wakeups.schedule tasks list requires scope "tasks"`)
-			}
-			tasks, statuses := scheduled.NonNilTasks(ops.ListTasks()), map[string]pluginapi.ScheduledTaskSessionStatus(nil)
-			if p, ok := ops.(scheduledSessionStatusProvider); ok {
-				statuses = p.InspectTaskSessions(c, tasks)
-			}
-			unseen := scheduled.CountUnseenFailures(tasks)
-			return pluginapi.ScheduledTaskListResponse{Tasks: tasks, UnseenFailureCount: unseen, ServerNowUnixMs: ops.Now().UnixMilli(), SessionStatuses: statuses}, nil
-		})
-	case pluginapi.WakeupActionSave:
-		return invokeWorktreeOp(ctx, req.Payload, func(_ context.Context, in pluginapi.ScheduledTaskSaveRequest) (pluginapi.ScheduledTaskSaveResponse, error) {
-			if tid := strings.TrimSpace(in.Task.ID); tid != "" && !IsSafeID(tid) {
-				return pluginapi.ScheduledTaskSaveResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid scheduled task id")
-			}
-			if !in.MarkAllSeen && (in.MarkSeen || in.ToggleEnabled != nil) && strings.TrimSpace(in.Task.ID) == "" {
-				return pluginapi.ScheduledTaskSaveResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "wakeups.schedule save requires non-empty task.id")
-			}
-			return ops.SaveTask(in)
-		})
-	case pluginapi.WakeupActionRemove:
-		return invokeWorktreeOp(ctx, req.Payload, func(_ context.Context, in pluginapi.ScheduledTaskRemoveRequest) (pluginapi.ScheduledTaskRemoveResponse, error) {
-			tid := strings.TrimSpace(in.TaskID)
-			if !IsSafeID(tid) {
-				return pluginapi.ScheduledTaskRemoveResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "wakeups.schedule remove requires valid taskId")
-			}
-			return pluginapi.ScheduledTaskRemoveResponse{OK: true, TaskID: tid}, ops.RemoveTask(tid)
-		})
-	case pluginapi.WakeupActionRunNow:
-		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, in pluginapi.ScheduledTaskRunNowRequest) (pluginapi.ScheduledTaskRunNowResponse, error) {
-			tid := strings.TrimSpace(in.TaskID)
-			if !IsSafeID(tid) {
-				return pluginapi.ScheduledTaskRunNowResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "wakeups.schedule run_now requires valid taskId")
-			}
-			task, err := ops.RunNow(c, tid)
-			return pluginapi.ScheduledTaskRunNowResponse{Task: task, SessionID: task.LastSessionID}, err
-		})
-	case pluginapi.WakeupActionCheckDue:
-		return invokeWorktreeOp(ctx, req.Payload, func(c context.Context, _ pluginapi.ScheduledTaskCheckDueRequest) (pluginapi.ScheduledTaskCheckDueResponse, error) {
-			triggered, tasks := ops.CheckDue(c), scheduled.NonNilTasks(ops.ListTasks())
-			return pluginapi.ScheduledTaskCheckDueResponse{Triggered: triggered, Tasks: tasks, UnseenFailureCount: scheduled.CountUnseenFailures(tasks)}, nil
-		})
+	pid := strings.TrimSpace(req.Caller.PluginID)
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case pluginapi.AlarmActionSet:
+		var in pluginapi.AlarmSetRequest
+		if err := DecodePayload(req.Payload, &in); err != nil {
+			return nil, err
+		}
+		res, err := ops.SetAlarm(pid, in.Alarm)
+		if err != nil {
+			return nil, MapErr(ctx, err)
+		}
+		return MarshalJSON(res)
+	case pluginapi.AlarmActionGet:
+		var in pluginapi.AlarmGetRequest
+		if err := DecodePayload(req.Payload, &in); err != nil {
+			return nil, err
+		}
+		res, err := ops.GetAlarm(pid, in.ID)
+		if err != nil {
+			return nil, MapErr(ctx, err)
+		}
+		return MarshalJSON(res)
+	case "", pluginapi.AlarmActionList:
+		res, err := ops.ListAlarms(pid)
+		if err != nil {
+			return nil, MapErr(ctx, err)
+		}
+		return MarshalJSON(res)
+	case pluginapi.AlarmActionClear:
+		var in pluginapi.AlarmClearRequest
+		if err := DecodePayload(req.Payload, &in); err != nil {
+			return nil, err
+		}
+		res, err := ops.ClearAlarms(pid, in.ID, in.All)
+		if err != nil {
+			return nil, MapErr(ctx, err)
+		}
+		return MarshalJSON(res)
 	default:
-		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown wakeups.schedule action %q", action))
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown alarms.manage action %q", req.Action))
+	}
+}
+
+func handleUINotificationsAction(ctx context.Context, ops NotificationOps, req capgate.Request) (json.RawMessage, error) {
+	if err := capgate.ContextError(ctx); err != nil {
+		return nil, err
+	}
+	if ops == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "ui.notifications capability is not configured")
+	}
+	pid := strings.TrimSpace(req.Caller.PluginID)
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case pluginapi.NotificationActionUpsert:
+		var in pluginapi.NotificationUpsertRequest
+		if err := DecodePayload(req.Payload, &in); err != nil {
+			return nil, err
+		}
+		res, err := ops.UpsertNotification(pid, in.Notification)
+		if err != nil {
+			return nil, MapErr(ctx, err)
+		}
+		return MarshalJSON(res)
+	case pluginapi.NotificationActionRemove:
+		var in pluginapi.NotificationRemoveRequest
+		if err := DecodePayload(req.Payload, &in); err != nil {
+			return nil, err
+		}
+		res, err := ops.RemoveNotification(pid, in.ID)
+		if err != nil {
+			return nil, MapErr(ctx, err)
+		}
+		return MarshalJSON(res)
+	case "", pluginapi.NotificationActionList:
+		res, err := ops.ListNotifications(pid)
+		if err != nil {
+			return nil, MapErr(ctx, err)
+		}
+		return MarshalJSON(res)
+	case pluginapi.NotificationActionClear:
+		res, err := ops.ClearNotifications(pid)
+		if err != nil {
+			return nil, MapErr(ctx, err)
+		}
+		return MarshalJSON(res)
+	default:
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown ui.notifications action %q", req.Action))
 	}
 }
 
@@ -249,15 +298,11 @@ func mapWorktreeCollabErr(ctx context.Context, err error) error {
 	switch {
 	case err == nil:
 		return nil
-	case errors.Is(err, scheduled.ErrEmptyName), errors.Is(err, scheduled.ErrEmptyPrompt),
-		errors.Is(err, scheduled.ErrInvalidKind), errors.Is(err, scheduled.ErrInvalidDailyTime),
-		errors.Is(err, scheduled.ErrInvalidInterval):
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, err.Error())
-	case errors.Is(err, scheduled.ErrTaskNotFound), errors.Is(err, wt.ErrWorktreeMissing), errors.Is(err, wt.ErrBaseMissing):
+	case errors.Is(err, wt.ErrWorktreeMissing), errors.Is(err, wt.ErrBaseMissing):
 		return pluginapi.NewError(pluginapi.CodeNotFound, err.Error())
-	case errors.Is(err, scheduled.ErrTaskAlreadyRunning), errors.Is(err, wt.ErrSessionRunning), errors.Is(err, wt.ErrMainRepoBusy):
+	case errors.Is(err, wt.ErrSessionRunning), errors.Is(err, wt.ErrMainRepoBusy):
 		return pluginapi.NewError(pluginapi.CodeBusy, err.Error())
-	case errors.Is(err, scheduled.ErrHostUnavailable), errors.Is(err, wt.ErrGitTooOldForMergeTree):
+	case errors.Is(err, wt.ErrGitTooOldForMergeTree):
 		return pluginapi.NewError(pluginapi.CodeUnsupported, err.Error())
 	default:
 		return MapErr(ctx, err)

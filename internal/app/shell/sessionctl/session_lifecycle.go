@@ -209,9 +209,6 @@ func (s *Controller) PublishSessionOpened(sessionID string) {
 		s.PublishLifecycleHook(pluginapi.HookEvent{Name: pluginapi.EventSessionOpened, SessionID: sid})
 	}
 	s.OnWorktreeSessionOpened(sid)
-	if s.OnSessionOpenedNotify != nil {
-		s.OnSessionOpenedNotify(sid)
-	}
 }
 
 // PublishSessionClosed 发布会话关闭生命周期事件。

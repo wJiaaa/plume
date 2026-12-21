@@ -1,6 +1,6 @@
 // overview_plan_015_regression_test.go 全链路回归验证：
 //  1. 右上角「概览 / 环境」浮卡在临时工作区也完整呈现概览顶栏 + ⋮ 菜单、审查/文件/终端/插件 > 快捷入口、
-//     零抖动插件子菜单（Esc 优先关子菜单不误关概览卡），以及实时会话上下文（子代理、侧边提问+打开、后台任务、上传文件、已用技能）；
+//     零抖动插件子菜单（Esc 优先关子菜单不误关概览卡），以及实时会话上下文（子代理、侧边提问+打开、后台任务、上传文件）；
 //  2. 宽屏（stageW >= 1000）下执行态 Task Plan 自动停靠在右上角概览浮卡正下方对齐呈现，支持一键收起成紧凑摘要条；
 //  3. 点击「详情」打开右侧充实「计划」详情面板后，Task Plan 无缝回落至输入框正上方停靠区（绝无双卡重影），
 //     右侧「计划」面板展示完整计划目标、进度条、当前步执行摘要/执行记录/产出文件与全部步骤大纲导航；
@@ -189,11 +189,14 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 			}
 			h.settle()
 
-			// 1. 核验右上角「概览 / 环境」浮卡完整内容（彻底告别孤零零一行）。
-			for _, want := range []string{"概览", "审查", "文件", "终端", "插件", "子代理", "校对前五章人物称谓一致性", "侧边提问", "预计完成时间咨询", "打开", "后台任务", "统计各章节字数与词频", "引用", "创作参考大纲.md", "已用技能", "poteto-mode", "mygo-maintenance"} {
+			// 1. 核验右上角「概览 / 环境」浮卡完整内容（彻底告别孤零零一行），且不再展示「已用技能」分节。
+			for _, want := range []string{"概览", "审查", "文件", "终端", "插件", "子代理", "校对前五章人物称谓一致性", "侧边提问", "预计完成时间咨询", "打开", "后台任务", "统计各章节字数与词频", "引用", "创作参考大纲.md"} {
 				if !h.tester.HasText(want) {
 					t.Fatalf("[%s] 右上角概览浮卡缺少关键内容 %q，画面=%q", tc.name, want, h.tester.Texts())
 				}
+			}
+			if h.tester.HasText("已用技能") {
+				t.Fatalf("[%s] 环境卡片不应再展示「已用技能」分节，画面=%q", tc.name, h.tester.Texts())
 			}
 
 			// 2. 核验宽屏下 Task Plan 自动停靠在右上角概览卡正下方对齐，且不占底部输入框空间。
@@ -241,7 +244,7 @@ func TestOverviewCardAndWideTaskPlanFullInteractionAnd2xVisuals(t *testing.T) {
 			if err := h.tester.Click("收起计划"); err != nil {
 				t.Fatalf("[%s] 点击收起计划失败: %v", tc.name, err)
 			}
-			// 将指针移出卡片区域避免停留在刚伸展出的技能项上误触静态截图悬停 Tooltip。
+			// 将指针移出卡片区域避免停留在下方条目上误触静态截图悬停 Tooltip。
 			h.tester.MoveTo(ui.Point{X: 12, Y: 12})
 			h.settle()
 			if h.app.AgentRuntime.Workflow.TodoOpen[sid] {

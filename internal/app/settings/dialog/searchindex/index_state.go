@@ -16,7 +16,6 @@ import (
 type IndexState struct {
 	SelectedWorkspace string
 	ProjectMenuOpen   bool
-	ProjectAnchor     ui.Element
 
 	LoadedWorkspace string
 	Stats           symbols.IndexStats
@@ -128,12 +127,6 @@ func (s *IndexState) notifyLSP() {
 		return
 	}
 	s.lspRev.Set(s.lspRev.Peek() + 1)
-}
-
-func (s *IndexState) setProjectMenu(open bool) {
-	s.ensureSignals()
-	s.ProjectMenuOpen = open
-	s.projectMenuSig.Set(open)
 }
 
 func (s *IndexState) setFocus(val string) {

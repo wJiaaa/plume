@@ -2,7 +2,6 @@
 package pluginsurface
 
 import (
-	"fmt"
 	"slices"
 
 	s "github.com/egoist/mygo/style"
@@ -10,6 +9,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/ui/atoms/primitive"
+	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -26,6 +26,10 @@ func (st *State) renderSelectNodeReactive(key string, ms *mountedSurface, initNo
 	commitField := st.fieldChangeCommitter(ms, fieldKey, nodeFn)
 	if initNode.Presentation == "segmented" {
 		st.renderSegmentedSelectNode(key, ms, initNode, nodeFn, valSig, errFn, disabledFn, commitField, mode)
+		return
+	}
+	if initNode.Presentation == "dropdown" {
+		st.renderDropdownSelectNode(key, ms, initNode, nodeFn, valSig, errFn, disabledFn, commitField, mode)
 		return
 	}
 
@@ -103,7 +107,6 @@ func (st *State) renderSegmentedSelectNode(
 	commitField func(),
 	mode nodeRenderMode,
 ) {
-	pal := theme.Reader()
 	initOpts := ui.Untrack(nodeFn).Options
 	findIdx := func(id string) int {
 		opts := ui.Untrack(nodeFn).Options
@@ -126,117 +129,58 @@ func (st *State) renderSegmentedSelectNode(
 		}
 	})
 
+	segOpts := make([]form.SegmentedOption, len(initOpts))
+	for i := range initOpts {
+		idx := i
+		segOpts[i] = form.SegmentedOption{
+			Label: func() string {
+				opts := nodeFn().Options
+				if idx < len(opts) {
+					return opts[idx].Label
+				}
+				return ""
+			},
+		}
+	}
+
 	renderBar := func() {
-		parts := ui.SegmentedBase(segSig)
-		groupAttrs := []s.Attr{
-			s.Align(s.Center),
-			s.BorderWidth(1),
-			s.Overflow(s.Clip),
-			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RBtn), s.BorderColor(cur.Line))
+		wrapAttrs := []s.Attr{
+			s.Dynamic(func() s.Attr {
+				if disabledFn() {
+					return s.Opacity(0.45)
+				}
+				return s.Of()
 			}),
 		}
 		if mode.popover {
-			groupAttrs = append(groupAttrs, s.Width(s.Fill))
+			wrapAttrs = append(wrapAttrs, s.Width(s.Fill))
 		} else {
-			groupAttrs = append(groupAttrs, s.NoShrink(true))
+			wrapAttrs = append(wrapAttrs, s.NoShrink(true))
 		}
-		group := parts.Group.Key(key + "-seg-" + initNode.ID).Style(groupAttrs...)
-		group.OnChange(func() {
-			idx := segSig.Peek()
-			if ui.Untrack(disabledFn) || ms.draft == nil {
-				if prev := findIdx(valSig.Peek()); segSig.Peek() != prev {
-					segSig.Set(prev)
-				}
-				return
-			}
-			opts := ui.Untrack(nodeFn).Options
-			if idx < 0 || idx >= len(opts) {
-				return
-			}
-			valSig.Set(opts[idx].ID)
-			commitField()
-		})
-
-		segH := theme.HeightDefault
-		padX := float32(12)
-		fontSize := theme.FontTitle
-		if mode.popover {
-			segH = theme.HeightMD
-			padX = 6
-			fontSize = theme.FontCaption
-		}
-		controlCursor := theme.ControlCursor()
-		group.Children(func() {
-			for i := range initOpts {
-				idx := i
-				labelFn := func() string {
-					opts := nodeFn().Options
-					if idx < len(opts) {
-						return opts[idx].Label
+		ui.Box().Key(key + "-seg-wrap-" + initNode.ID).Style(wrapAttrs...).Children(func() {
+			form.SegmentedWithSpec(form.SegmentedSpec{
+				Key:           key + "-seg-" + initNode.ID,
+				Label:         func() string { return nodeFn().Label },
+				ItemKeyPrefix: key + "-seg-" + initNode.ID + "-",
+				Selected:      segSig,
+				Options:       segOpts,
+				Compact:       mode.popover,
+				FillWidth:     mode.popover,
+				OnChange: func(idx int) {
+					if ui.Untrack(disabledFn) || ms.draft == nil {
+						if prev := findIdx(valSig.Peek()); segSig.Peek() != prev {
+							segSig.Set(prev)
+						}
+						return
 					}
-					return ""
-				}
-				segAttrs := []s.Attr{
-					s.Height(segH),
-					s.Padding(0, padX),
-					s.Align(s.Center),
-					s.Justify(s.Center),
-					s.Cursor(controlCursor),
-				}
-				if mode.popover {
-					segAttrs = append(segAttrs, s.Grow(1), s.Basis(0), s.MinWidth(0))
-				}
-				segAttrs = append(segAttrs, theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-					disabled := disabledFn()
-					selected := segSig.Get() == idx
-					attrs := []s.Attr{theme.HoverAttr(cur.Animating)}
-					if idx > 0 {
-						attrs = append(attrs, s.BorderWidth(0, 0, 0, 1), s.BorderColor(cur.Line))
+					opts := ui.Untrack(nodeFn).Options
+					if idx < 0 || idx >= len(opts) {
+						return
 					}
-					switch {
-					case disabled:
-						attrs = append(attrs, s.Background(s.Transparent), s.Opacity(0.45))
-					case selected:
-						attrs = append(attrs, s.Background(cur.AccentDim))
-					default:
-						attrs = append(attrs,
-							s.Background(s.Transparent),
-							s.Hover(s.Background(cur.CardHover)),
-							s.Pressed(s.Background(cur.Elevated)),
-						)
-					}
-					return s.Of(attrs...)
-				}))
-				seg := parts.Segment().Key(fmt.Sprintf("%s-seg-%s-%d", key, initNode.ID, idx)).Group().Style(segAttrs...)
-				primitive.ApplyFocusRing(seg, primitive.FocusRingSpec{})
-				seg.Label(labelFn).Disabled(disabledFn)
-				seg.Children(func() {
-					ui.Text(labelFn).Style(
-						s.FontSize(fontSize),
-						s.SingleLine(true),
-						theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-							disabled := disabledFn()
-							selected := segSig.Get() == idx
-							if !disabled && selected {
-								return s.Of(s.FontWeight(theme.WeightSemibold), s.TextColor(cur.Accent))
-							}
-							if disabled {
-								return s.Of(s.FontWeight(theme.WeightRegular), s.TextColor(cur.InkMuted))
-							}
-							if mode.popover {
-								return s.Of(
-									s.FontWeight(theme.WeightRegular),
-									s.TextColor(cur.InkMuted),
-									s.GroupHover(s.TextColor(cur.Ink)),
-									s.GroupPressed(s.TextColor(cur.Ink)),
-								)
-							}
-							return s.Of(s.FontWeight(theme.WeightRegular), s.TextColor(cur.Ink))
-						}),
-					)
-				})
-			}
+					valSig.Set(opts[idx].ID)
+					commitField()
+				},
+			})
 		})
 	}
 
@@ -278,6 +222,194 @@ func findOptionLabel(opts []uischema.Option, id string) string {
 		}
 	}
 	return id
+}
+
+type dropdownSelectMeta struct {
+	label    string
+	disabled bool
+	mono     bool
+}
+
+func (st *State) renderDropdownSelectNode(
+	key string,
+	ms *mountedSurface,
+	initNode uischema.Node,
+	nodeFn func() uischema.Node,
+	valSig *ui.Signal[string],
+	errFn func() string,
+	disabledFn func() bool,
+	commitField func(),
+	mode nodeRenderMode,
+) {
+	metaMemo := ui.NewMemo(func() dropdownSelectMeta {
+		n := nodeFn()
+		return dropdownSelectMeta{
+			label:    n.Label,
+			disabled: disabledFn(),
+			mono:     n.Mono,
+		}
+	})
+
+	renderMenu := func() {
+		ui.DynamicOn(metaMemo.Get, func(m dropdownSelectMeta) {
+			selSpec := form.SelectSpec{
+				Key:       key + "-dd-" + initNode.ID,
+				Label:     m.label,
+				Value:     func() string { return findOptionLabel(nodeFn().Options, valSig.Get()) },
+				Height:    theme.HeightDefault,
+				Monospace: m.mono,
+				Disabled:  m.disabled,
+			}
+			var menuWidth, minWidth float32
+			if mode.inRow {
+				if m.mono {
+					selSpec.Width = 68
+					menuWidth = 96
+				} else {
+					minWidth = 112
+				}
+			} else {
+				selSpec.FillWidth = true
+			}
+			form.SelectMenu(form.SelectMenuSpec{
+				Select:    selSpec,
+				MenuWidth: menuWidth,
+				MinWidth:  minWidth,
+				Options: func() []form.SelectOption {
+					curVal := valSig.Peek()
+					opts := ui.Untrack(nodeFn).Options
+					out := make([]form.SelectOption, len(opts))
+					for i, opt := range opts {
+						optID := opt.ID
+						out[i] = form.SelectOption{
+							Key:       key + "-dd-" + initNode.ID + "-" + optID,
+							Title:     opt.Label,
+							Monospace: m.mono,
+							Selected:  optID == curVal,
+							Disabled:  m.disabled,
+							OnClick: func() {
+								if ui.Untrack(disabledFn) || ms.draft == nil {
+									return
+								}
+								if valSig.Peek() != optID {
+									valSig.Set(optID)
+								}
+								commitField()
+							},
+						}
+					}
+					return out
+				},
+			})
+		})
+	}
+
+	if mode.inRow {
+		if errFn == nil {
+			renderMenu()
+			return
+		}
+		ui.Column().Key(key+"-fld-"+initNode.ID).Style(s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
+			renderMenu()
+			ui.Show(func() bool { return errFn() != "" }, func() {
+				ui.Text(errFn).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Danger))
+			})
+		})
+		return
+	}
+
+	renderReactiveField(
+		key+"-fld-"+initNode.ID,
+		func() string { return nodeFn().Label },
+		func() bool { return nodeFn().Required },
+		func() string { return nodeFn().Tooltip },
+		errFn,
+		renderMenu,
+	)
+}
+
+type numberFieldMeta struct {
+	label        string
+	unit         string
+	min          float64
+	max          float64
+	step         float64
+	width        int
+	hideSteppers bool
+	disabled     bool
+}
+
+func (st *State) renderNumberNodeReactive(key string, ms *mountedSurface, initNode uischema.Node, nodeFn func() uischema.Node, mode nodeRenderMode) {
+	fieldKey := draftFieldKey{id: initNode.ID, kind: uischema.NodeNumber}
+	valSig := ms.draft.numberSignal(initNode)
+	errSig := ms.draft.errorSignal(fieldKey)
+	disabledFn := func() bool { return ms.surf().Document.Disabled || nodeFn().Disabled }
+	var errFn func() string
+	if errSig != nil {
+		errFn = errSig.Get
+	}
+	commitField := st.fieldChangeCommitter(ms, fieldKey, nodeFn)
+
+	metaMemo := ui.NewMemo(func() numberFieldMeta {
+		n := nodeFn()
+		m := numberFieldMeta{
+			label:    n.Label,
+			disabled: disabledFn(),
+		}
+		if n.Number != nil {
+			m.min = n.Number.Min
+			m.max = n.Number.Max
+			m.step = n.Number.Step
+			m.unit = n.Number.Unit
+			m.width = n.Number.Width
+			m.hideSteppers = n.Number.HideSteppers
+		}
+		return m
+	})
+
+	renderControl := func() {
+		ui.DynamicOn(metaMemo.Get, func(m numberFieldMeta) {
+			form.NumberField(form.NumberFieldSpec{
+				Key:          key + "-num-" + initNode.ID,
+				Label:        m.label,
+				Value:        valSig,
+				Min:          m.min,
+				Max:          m.max,
+				Step:         m.step,
+				Width:        float32(m.width),
+				Height:       theme.HeightDefault,
+				Unit:         m.unit,
+				HideSteppers: m.hideSteppers,
+				Disabled:     m.disabled,
+				OnChange: func(_ float64) {
+					commitField()
+				},
+			})
+		})
+	}
+
+	if mode.inRow {
+		if errFn == nil {
+			renderControl()
+			return
+		}
+		ui.Column().Key(key+"-fld-"+initNode.ID).Style(s.Gap(theme.Space4), s.NoShrink(true)).Children(func() {
+			renderControl()
+			ui.Show(func() bool { return errFn() != "" }, func() {
+				ui.Text(errFn).Style(s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(s.Palette.Danger))
+			})
+		})
+		return
+	}
+
+	renderReactiveField(
+		key+"-fld-"+initNode.ID,
+		func() string { return nodeFn().Label },
+		func() bool { return nodeFn().Required },
+		func() string { return nodeFn().Tooltip },
+		errFn,
+		renderControl,
+	)
 }
 
 func renderReactiveOptionChip(

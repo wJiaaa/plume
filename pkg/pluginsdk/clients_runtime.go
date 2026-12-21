@@ -10,12 +10,19 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
 
-// SessionSummary 描述宿主返回的会话元信息摘要。
+// SessionSummary 描述宿主返回的会话元信息与实时运行摘要。
 type SessionSummary struct {
 	ID                string   `json:"id"`
 	Title             string   `json:"title,omitempty"`
 	CWD               string   `json:"cwd,omitempty"`
+	Model             string   `json:"model,omitempty"`
+	HarnessID         string   `json:"harnessId,omitempty"`
+	Owner             string   `json:"owner,omitempty"`
 	Status            string   `json:"status,omitempty"`
+	Running           bool     `json:"running,omitempty"`
+	WaitingApproval   bool     `json:"waitingApproval,omitempty"`
+	SubsessionsBusy   bool     `json:"subsessionsBusy,omitempty"`
+	LastError         string   `json:"lastError,omitempty"`
 	Updated           int64    `json:"updatedAtUnix,omitempty"`
 	UserUtterances    []string `json:"userUtterances,omitempty"`
 	ApprovedPlanTitle string   `json:"approvedPlanTitle,omitempty"`
@@ -25,6 +32,19 @@ type SessionSummary struct {
 	IsTopLevel        bool     `json:"isTopLevel,omitempty"`
 	ProjectID         string   `json:"projectId,omitempty"`
 	ProjectName       string   `json:"projectName,omitempty"`
+}
+
+// SessionCreateRequest 描述通过 sessions.write/create 新建会话的通用请求载荷。
+// 当 Owned 为 true 时，宿主将该会话归属标记为调用插件，使其在休眠态也可定向唤醒接收该会话的生命周期事件。
+type SessionCreateRequest struct {
+	Title          string `json:"title,omitempty"`
+	ProjectID      string `json:"projectId,omitempty"`
+	CWD            string `json:"cwd,omitempty"`
+	Model          string `json:"model,omitempty"`
+	HarnessID      string `json:"harnessId,omitempty"`
+	ThinkingEffort string `json:"thinkingEffort,omitempty"`
+	PinModel       bool   `json:"pinModel,omitempty"`
+	Owned          bool   `json:"owned,omitempty"`
 }
 
 // SessionSendRequest 描述向目标会话写入消息或草稿的请求（sessions.write）。
@@ -64,7 +84,7 @@ func (c *SessionsClient) List(ctx context.Context) ([]SessionSummary, error) {
 	return resp.Sessions, err
 }
 
-// Get 读取指定会话的元信息摘要（sessions.read）。
+// Get 读取指定会话的元信息与实时运行摘要（sessions.read/get）。
 func (c *SessionsClient) Get(ctx context.Context, sessionID string) (SessionSummary, error) {
 	var resp struct {
 		Session SessionSummary `json:"session"`
@@ -73,7 +93,31 @@ func (c *SessionsClient) Get(ctx context.Context, sessionID string) (SessionSumm
 	return resp.Session, err
 }
 
-// Send 向指定会话发送消息或草稿（sessions.write）。
+// Active 读取宿主当前激活窗口的会话、工作区项目、目录与当前模型引擎上下文（sessions.read/active）。
+func (c *SessionsClient) Active(ctx context.Context) (pluginapi.ActiveSessionContext, error) {
+	var resp pluginapi.ActiveSessionContext
+	err := c.host.callCapabilityJSON(ctx, pluginapi.CapSessionsRead, "active", c.callID, c.sessionID, nil, &resp)
+	return resp, err
+}
+
+// Create 在宿主会话库新建一条会话记录并返回新建摘要（sessions.write/create）。
+func (c *SessionsClient) Create(ctx context.Context, req SessionCreateRequest) (SessionSummary, error) {
+	var resp struct {
+		Session SessionSummary `json:"session"`
+	}
+	err := c.host.callCapabilityJSON(ctx, pluginapi.CapSessionsWrite, "create", c.callID, c.sessionID, req, &resp)
+	return resp.Session, err
+}
+
+// Delete 删除指定会话记录（sessions.write/delete）。
+func (c *SessionsClient) Delete(ctx context.Context, sessionID string) error {
+	var out struct {
+		OK bool `json:"ok"`
+	}
+	return c.host.callCapabilityJSON(ctx, pluginapi.CapSessionsWrite, "delete", c.callID, c.sessionID, map[string]any{"sessionId": sessionID}, &out)
+}
+
+// Send 向指定会话发送消息或草稿（sessions.write/send）。
 func (c *SessionsClient) Send(ctx context.Context, req SessionSendRequest) (SessionSendResult, error) {
 	var out SessionSendResult
 	err := c.host.callCapabilityJSON(ctx, pluginapi.CapSessionsWrite, "send", c.callID, c.sessionID, req, &out)

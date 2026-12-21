@@ -30,14 +30,16 @@ type testRailPagesFixture struct {
 	entries []*testRailPageEntry
 }
 
+const testSidebarShortcutScheduled = "ext:com.plumeai.scheduled:scheduled"
+
 func newShortcutTestFixture(extra ...testRailPageEntry) *testRailPagesFixture {
 	fx := &testRailPagesFixture{
 		entries: []*testRailPageEntry{
 			{
-				id:      "plume.scheduled",
+				id:      "com.plumeai.scheduled",
 				enabled: true,
-				specs:   []stateplugins.RailPageSpec{{ID: state.SidebarShortcutScheduled, Title: "定时任务", Description: "定时自动化任务与执行记录", Icon: icons.Clock, BadgeCount: 2, Order: 30}},
-				enSpecs: []stateplugins.RailPageSpec{{ID: state.SidebarShortcutScheduled, Title: "Scheduled", Description: "Scheduled automation and run history", Icon: icons.Clock, BadgeCount: 2, Order: 30}},
+				specs:   []stateplugins.RailPageSpec{{ID: testSidebarShortcutScheduled, Title: "定时任务", Description: "定时自动化任务与执行记录", Icon: icons.Clock, BadgeCount: 2, Order: 30}},
+				enSpecs: []stateplugins.RailPageSpec{{ID: testSidebarShortcutScheduled, Title: "Scheduled", Description: "Scheduled automation and run history", Icon: icons.Clock, BadgeCount: 2, Order: 30}},
 			},
 			{
 				id:      "plume.image",
@@ -186,7 +188,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	if !ok4 {
 		t.Fatal("未找到统一「自定义侧栏导航」浮层")
 	}
-	for _, clickLabel := range []string{"拉取请求 · 加入快捷列表", "移至快捷列表 SSH 主机", "从侧栏移出 画廊"} {
+	for _, clickLabel := range []string{"定时任务 · 加入快捷列表", "移至快捷列表 SSH 主机", "从侧栏移出 画廊"} {
 		if err := tester.Click(clickLabel); err != nil {
 			t.Fatalf("在浮层点击 %q 失败: %v", clickLabel, err)
 		}
@@ -263,20 +265,20 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	}
 	a.SessionList.Shortcuts.PickerOpen = false
 	a.Prefs.ResetAllSidebarNav()
-	a.Prefs.ToggleSidebarShortcut(state.SidebarShortcutPullRequests)
+	a.Prefs.ToggleSidebarShortcut(testSidebarShortcutScheduled)
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 
 	// 7. 静息态短按直接切页、再点切回；按住拖动直接重排且不误触发长按或切页。
-	if err := tester.Click("定时任务"); err != nil {
-		t.Fatalf("短按「定时任务」失败: %v", err)
+	if err := tester.Click("拉取请求"); err != nil {
+		t.Fatalf("短按「拉取请求」失败: %v", err)
 	}
 	tester.Frame()
-	if a.MainWindow().ActivePluginRailPage != state.SidebarShortcutScheduled {
-		t.Fatalf("短按应打开 scheduled 页，实际=%q", a.MainWindow().ActivePluginRailPage)
+	if a.MainWindow().ActivePluginRailPage != state.SidebarShortcutPullRequests {
+		t.Fatalf("短按应打开 pull-requests 页，实际=%q", a.MainWindow().ActivePluginRailPage)
 	}
-	if err := tester.Click("定时任务"); err != nil {
-		t.Fatalf("再次短按「定时任务」失败: %v", err)
+	if err := tester.Click("拉取请求"); err != nil {
+		t.Fatalf("再次短按「拉取请求」失败: %v", err)
 	}
 	tester.Frame()
 	if a.MainWindow().ActivePluginRailPage != "" {
@@ -284,17 +286,17 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	}
 
 	rExt, ok1 := tester.Find("插件市场")
-	rPR, ok2 := tester.Find("拉取请求")
+	rSched, ok2 := tester.Find("定时任务")
 	if !ok1 || !ok2 {
 		t.Fatalf("未找到拖拽起止项：ok=%v/%v", ok1, ok2)
 	}
 	tester.MoveTo(ui.Point{X: rExt.X + 24, Y: rExt.Y + rExt.H/2})
 	tester.Press(ui.Point{X: rExt.X + 24, Y: rExt.Y + rExt.H/2}, 0)
-	tester.MoveTo(ui.Point{X: rExt.X + 24, Y: rPR.Y + rPR.H - 2})
+	tester.MoveTo(ui.Point{X: rExt.X + 24, Y: rSched.Y + rSched.H - 2})
 	tester.Frame()
-	tester.Release(ui.Point{X: rExt.X + 24, Y: rPR.Y + rPR.H - 2})
+	tester.Release(ui.Point{X: rExt.X + 24, Y: rSched.Y + rSched.H - 2})
 	tester.Frame()
-	wantReordered := []string{state.SidebarShortcutGallery, state.SidebarShortcutPullRequests, state.SidebarShortcutExtensions}
+	wantReordered := []string{state.SidebarShortcutGallery, testSidebarShortcutScheduled, state.SidebarShortcutExtensions}
 	if got := a.Prefs.ResolvedSidebarShortcuts(); !slices.Equal(got, wantReordered) {
 		t.Fatalf("拖拽重排顺序不匹配：want=%v got=%v", wantReordered, got)
 	}
@@ -522,13 +524,13 @@ func TestSidebarShortcutsPickerMinimalSingleLineStyle(t *testing.T) {
 			t.Fatalf("dark=%v 统一自定义侧栏浮层不应残留蓝色底托块装饰，检测到蓝色像素=%d", dark, bluePixels)
 		}
 
-		// 验证显式点击「拉取请求 · 加入快捷列表」立即生效。
-		if err := tester.Click("拉取请求 · 加入快捷列表"); err != nil {
+		// 验证显式点击「定时任务 · 加入快捷列表」立即生效。
+		if err := tester.Click("定时任务 · 加入快捷列表"); err != nil {
 			t.Fatalf("dark=%v 点击加入快捷列表失败: %v", dark, err)
 		}
 		tester.Frame()
-		if !a.Prefs.IsSidebarShortcutPinned(state.SidebarShortcutPullRequests) {
-			t.Fatalf("dark=%v 点击后应将拉取请求固定到快捷列表", dark)
+		if !a.Prefs.IsSidebarShortcutPinned(testSidebarShortcutScheduled) {
+			t.Fatalf("dark=%v 点击后应将定时任务固定到快捷列表", dark)
 		}
 		assertCleanRailSignals(t, tester)
 		a.Prefs.ResetAllSidebarNav()
@@ -550,7 +552,7 @@ func TestSidebarFreshDefaultPrefsCanonicalExtCatalogAndEnglishLocale(t *testing.
 	for i, it := range topNav {
 		gotTop[i] = it.ID
 	}
-	wantTop := []string{state.SidebarTopNavHome, state.SidebarShortcutScheduled, state.SidebarShortcutSSH}
+	wantTop := []string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, state.SidebarShortcutSSH}
 	if !slices.Equal(gotTop, wantTop) {
 		t.Fatalf("全新默认 Preferences 顶部导航解析不符：want=%v got=%v", wantTop, gotTop)
 	}
@@ -573,7 +575,7 @@ func TestSidebarFreshDefaultPrefsCanonicalExtCatalogAndEnglishLocale(t *testing.
 		title string
 		desc  string
 	}{
-		state.SidebarShortcutScheduled:    {title: "Scheduled", desc: "Scheduled automation and run history"},
+		testSidebarShortcutScheduled:      {title: "Scheduled", desc: "Scheduled automation and run history"},
 		state.SidebarShortcutGallery:      {title: "Gallery", desc: "Generated images and editing"},
 		state.SidebarShortcutSSH:          {title: "SSH Hosts", desc: "Remote monitoring and terminals"},
 		state.SidebarShortcutPullRequests: {title: "Pull Requests", desc: "Pull requests and reviews"},

@@ -25,7 +25,6 @@ const (
 	// MaxStdioChunkBytes 为 process.stdio 单块原始字节上限（180 KiB 对应 base64 240 KiB < 256 KiB MaxPayloadBytes）。
 	MaxStdioChunkBytes    = 180 * 1024
 	MaxFrameBytes         = 1024 * 1024
-	MaxNodeBundleBytes    = 32 * 1024 * 1024
 	MaxUIAssetsTotalBytes = 32 * 1024 * 1024
 	MaxBinaryBytes        = 256 * 1024 * 1024
 	MaxJSONDepth          = 16
@@ -89,8 +88,11 @@ var V2_6Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 6}
 // V2_7Range 是 Plume v2.7 协议版本区间 [2.0, 2.7]（向后兼容 v2.0 至 v2.6 插件，新增全局默认模型读写与受控外部 MCP 托管）。
 var V2_7Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 7}
 
+// V2_8Range 是 Plume v2.8 协议版本区间 [2.0, 2.8]（向后兼容 v2.0 至 v2.7 插件，新增通用闹钟 alarms.manage、通用通知中心 ui.notifications 与活动会话上下文查询）。
+var V2_8Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 8}
+
 // HostAPIRange 是当前宿主支持的 v2 API 版本区间。
-var HostAPIRange = V2_7Range
+var HostAPIRange = V2_8Range
 
 // Version 表示协商后的主次协议版本。
 type Version struct {
@@ -168,20 +170,23 @@ type EventHook string
 
 // EventSessionOpened 等常量定义宿主广播给插件的只读生命周期事件名。
 const (
-	EventSessionOpened   EventHook = "session.opened"
-	EventSessionClosed   EventHook = "session.closed"
-	EventSessionDeleted  EventHook = "session.deleted"
-	EventSessionArchived EventHook = "session.archived"
-	EventSessionStopped  EventHook = "session.stopped"
-	EventContextReset    EventHook = "context.reset"
-	EventTurnFinished    EventHook = "turn.finished"
+	EventSessionOpened       EventHook = "session.opened"
+	EventSessionClosed       EventHook = "session.closed"
+	EventSessionDeleted      EventHook = "session.deleted"
+	EventSessionArchived     EventHook = "session.archived"
+	EventSessionStopped      EventHook = "session.stopped"
+	EventContextReset        EventHook = "context.reset"
+	EventTurnFinished        EventHook = "turn.finished"
+	EventAlarmFired          EventHook = "alarm.fired"
+	EventNotificationClicked EventHook = "notification.clicked"
 )
 
-// ValidEventHook 报告 h 是否为 v2 支持的异步只读事件名称。
+// ValidEventHook 报告 h 是否为 v2 支持的生命周期或宿主回调事件名称。
 func ValidEventHook(h EventHook) bool {
 	switch h {
 	case EventSessionOpened, EventSessionClosed, EventSessionDeleted,
-		EventSessionArchived, EventSessionStopped, EventContextReset, EventTurnFinished:
+		EventSessionArchived, EventSessionStopped, EventContextReset, EventTurnFinished,
+		EventAlarmFired, EventNotificationClicked:
 		return true
 	default:
 		return false
@@ -295,6 +300,8 @@ const (
 	CapAppearanceWrite      Capability = "appearance.write"
 	CapProviderDefaultModel Capability = "provider.default_model"
 	CapMCPExternalManage    Capability = "mcp.external_manage"
+	CapAlarmsManage         Capability = "alarms.manage"
+	CapUINotifications      Capability = "ui.notifications"
 )
 
 // ValidCapability 报告 c 是否为 v2 支持的受控能力名称。
@@ -310,9 +317,9 @@ func ValidCapability(c Capability) bool {
 		CapSessionsRead, CapSessionsWrite, CapSessionsSubsession, CapSessionPeer, CapSessionObserveAll, CapSessionManage,
 		CapModelComplete, CapModelImage, CapUsageScan,
 		CapMediaRW, CapResourcesRegister, CapNetFetch, CapSystemTrash,
-		CapUIPublish, CapUIHostAction, CapEngineList,
+		CapUIPublish, CapUIHostAction, CapUINotifications, CapEngineList,
 		CapAppearanceRead, CapAppearanceWrite,
-		CapProviderDefaultModel, CapMCPExternalManage,
+		CapProviderDefaultModel, CapMCPExternalManage, CapAlarmsManage,
 		CapGlobalShortcut, CapScreenCapture, CapScreenPin, CapClipboardWrite, CapFilesExport, CapSSH,
 		CapWebPreview, CapBrowser:
 		return true
@@ -321,30 +328,40 @@ func ValidCapability(c Capability) bool {
 	}
 }
 
-// HookEvent 是宿主发往插件的异步只读生命周期事件载荷。
+// HookEvent 是宿主发往插件的生命周期或回调事件载荷（支持 notify 广播与按需 request 唤醒）。
 type HookEvent struct {
 	Name      EventHook       `json:"name"`
 	EventID   string          `json:"eventId"`
-	SessionID string          `json:"sessionId"`
+	SessionID string          `json:"sessionId,omitempty"`
 	TurnID    string          `json:"turnId,omitempty"`
 	Outcome   HookOutcome     `json:"outcome,omitempty"`
+	Error     string          `json:"error,omitempty"`
 	Payload   json.RawMessage `json:"payload,omitempty"`
 }
 
-// Validate 校验钩子事件结构及 turn.finished 专属字段约束。
+// Validate 校验钩子事件结构及各事件专属字段约束。
 func (e HookEvent) Validate() error {
 	if !ValidEventHook(e.Name) {
 		return NewError(CodeInvalidArgument, "unsupported hook event name")
 	}
-	if !manifestcheck.IsValidOpaqueRef(e.EventID) || !manifestcheck.IsValidOpaqueRef(e.SessionID) {
-		return NewError(CodeInvalidArgument, "invalid eventId or sessionId")
+	if !manifestcheck.IsValidOpaqueRef(e.EventID) {
+		return NewError(CodeInvalidArgument, "invalid eventId")
+	}
+	globalEvent := e.Name == EventAlarmFired || e.Name == EventNotificationClicked
+	if !globalEvent || e.SessionID != "" {
+		if !manifestcheck.IsValidOpaqueRef(e.SessionID) {
+			return NewError(CodeInvalidArgument, "invalid sessionId")
+		}
 	}
 	if e.Name == EventTurnFinished {
 		if !manifestcheck.IsValidOpaqueRef(e.TurnID) || !ValidHookOutcome(e.Outcome) {
 			return NewError(CodeInvalidArgument, "turn.finished requires valid turnId and outcome")
 		}
-	} else if e.TurnID != "" || e.Outcome != "" {
-		return NewError(CodeInvalidArgument, "turnId and outcome are only valid for turn.finished")
+		if len([]rune(e.Error)) > 1024 {
+			return NewError(CodeInvalidArgument, "turn.finished error exceeds 1024 runes")
+		}
+	} else if e.TurnID != "" || e.Outcome != "" || e.Error != "" {
+		return NewError(CodeInvalidArgument, "turnId, outcome and error are only valid for turn.finished")
 	}
 	if len(e.Payload) > MaxPayloadBytes {
 		return NewError(CodeInvalidArgument, "hook.event payload exceeds 256 KiB limit")

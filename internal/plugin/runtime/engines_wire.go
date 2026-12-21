@@ -60,7 +60,6 @@ func (rt *Runtime) closeEngineAndProcSubsystems() {
 func (rt *Runtime) syncPluginEngine(
 	pluginID string,
 	active bool,
-	runtimeKind pluginapi.RuntimeKind,
 	meta extproviders.EnginePluginMeta,
 	engines []pluginapi.EngineDecl,
 ) (changed bool, err error) {
@@ -71,42 +70,9 @@ func (rt *Runtime) syncPluginEngine(
 		return false, nil
 	}
 	if active && len(engines) > 0 {
-		if runtimeKind == pluginapi.RuntimeNode {
-			rt.maybePrewarmManagedNode()
-		}
 		return rt.agentReg.SyncPlugin(pluginID, meta, engines)
 	}
 	return rt.removePluginEngine(pluginID)
-}
-
-// maybePrewarmManagedNode 在首次启用托管 Node 引擎插件且本地尚无锁定运行时时，以应用生命周期上下文后台单飞预热下载，
-// 避免首次下载被 5s/10s 短 RPC 超时反复掐断，并在落位后自动刷新 AgentRegistry 使模型立即出现在会话页。
-func (rt *Runtime) maybePrewarmManagedNode() {
-	if rt == nil || !rt.managedNodeActive || rt.nodeRT == nil {
-		return
-	}
-	if _, ok := rt.nodeRT.InstalledPath(); ok {
-		return
-	}
-	if !rt.nodePrewarming.CompareAndSwap(false, true) {
-		return
-	}
-	ctx := rt.workerBaseCtx()
-	go func() {
-		defer rt.nodePrewarming.Store(false)
-		if _, err := rt.nodeRT.EnsureInstalled(ctx); err != nil {
-			if !errors.Is(err, context.Canceled) {
-				rt.reportError("noderuntime", err)
-			}
-			return
-		}
-		if rt.agentReg == nil || ctx.Err() != nil {
-			return
-		}
-		for _, pid := range rt.agentReg.RefreshAll() {
-			rt.notifyProvidersChanged(pid)
-		}
-	}()
 }
 
 func (rt *Runtime) prunePluginEngine(pluginID string) (bool, error) {

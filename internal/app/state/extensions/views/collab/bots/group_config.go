@@ -15,7 +15,6 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/molecules/table"
@@ -44,7 +43,6 @@ type groupConfig struct {
 	errText  *ui.Signal[string]
 	notice   *ui.Signal[string] // 上一次改动的附带说明，比如群主转给了谁
 	addOpen  *ui.Signal[bool]
-	addEl    ui.Element
 	disposed bool
 	// confirming 是正在就地确认移出的那一行（"m:" 加拍档 ID，或 "p:" 加项目目录），同一时刻只有一行。
 	confirming *ui.Signal[string]
@@ -97,8 +95,8 @@ func cardNote(r ui.Reader[theme.Palette], text func() string) ui.Element {
 }
 
 // headerAddButton 是分组标题右边的「添加…」轮廓小按钮，点开下面的菜单。
-func headerAddButton(key string, label func() string, icon *ui.SVG, open *ui.Signal[bool], ref *ui.Element) {
-	action.Button(action.ButtonSpec{
+func headerAddButton(key string, label func() string, icon *ui.SVG, open *ui.Signal[bool], onClick func()) ui.Element {
+	return action.Button(action.ButtonSpec{
 		Key:         key,
 		Label:       label,
 		Icon:        icon,
@@ -107,8 +105,8 @@ func headerAddButton(key string, label func() string, icon *ui.SVG, open *ui.Sig
 		Size:        action.SizeSM,
 		HasExpanded: true,
 		Expanded:    open.Get,
-		OnClick:     func() { open.Set(!open.Peek()) },
-	}).Ref(ref)
+		OnClick:     onClick,
+	})
 }
 
 // watchName 在没有编辑时让输入框跟着群名走（别处改名、首次载入）。
@@ -203,7 +201,8 @@ func (gc *groupConfig) buildMembers() {
 	ids := ui.NewMemoFunc(func() []string { return gc.shown(gc.memberIDs(), "m:") }, slices.Equal)
 	ui.Column().Key("bots-gcfg-members-"+gc.id).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		table.ReactiveSectionBlock(locales.BotsGroupFieldMembers, func() {
-			headerAddButton("bots-gcfg-add-"+gc.id, locales.BotsGroupAddMember, icons.UserPlus, gc.addOpen, &gc.addEl)
+			addBtn := headerAddButton("bots-gcfg-add-"+gc.id, locales.BotsGroupAddMember, icons.UserPlus, gc.addOpen, nil)
+			gc.bindAddMenu(addBtn)
 		}, func() {
 			ui.For(ids, func(id string) string { return id }, func(botID string) { gc.buildMemberRow(r, botID, ids) })
 		})
@@ -211,7 +210,6 @@ func (gc *groupConfig) buildMembers() {
 			cardNote(r, gc.notice.Get).Key("bots-gcfg-notice-" + gc.id)
 		})
 	})
-	gc.buildAddPopover()
 }
 
 // buildMemberRow 是成员卡片里的一行：头像、名字（群主带小标）、这位拍档在群里实际生效的权限，和移出按钮。
@@ -342,23 +340,26 @@ func (gc *groupConfig) candidates() []string {
 	return out
 }
 
-func (gc *groupConfig) buildAddPopover() {
-	r := theme.Reader()
+func (gc *groupConfig) bindAddMenu(anchor ui.Element) {
 	ws, deps := gc.p.ws, gc.p.deps
-	overlay.PopoverHost(gc.addOpen.Get, overlay.PopoverHostOptions{}, func() {
-		overlay.Popover(overlay.PopoverSpec{
+	scopedPal, hasScoped := theme.Scoped()
+
+	m := anchor.MenuBase(gc.addOpen)
+	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
+	anchor.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
+
+	renderPopup := func(panel ui.Element) {
+		r := theme.Reader()
+		panel.Label(locales.BotsGroupAddMember)
+		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
 			Key:       "bots-gcfg-add-pop-" + gc.id,
-			Anchor:    gc.addEl,
-			Placement: overlay.PlacementBottom,
+			Anchor:    anchor,
 			Align:     overlay.AlignEnd,
 			Width:     overlay.PopoverWidthCompact,
 			MaxHeight: 320,
-			Surface:   overlay.SurfaceMenu,
-			Role:      ui.RoleMenu,
-			Label:     locales.BotsGroupAddMember,
-			OnClose:   func() { gc.addOpen.Set(false) },
-			Body: func(_ ui.Element) {
-				ids := ui.NewMemoFunc(gc.candidates, slices.Equal)
+		}, func() {
+			ids := ui.NewMemoFunc(gc.candidates, slices.Equal)
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 				ui.Show(func() bool { return len(ids.Get()) == 0 }, func() {
 					ui.Text(locales.BotsGroupNoMoreBots).Style(
 						s.FontSize(theme.FontSmall), s.Padding(theme.Space10, theme.Space12),
@@ -366,29 +367,30 @@ func (gc *groupConfig) buildAddPopover() {
 					)
 				})
 				ui.For(ids, func(id string) string { return id }, func(botID string) {
-					bot := func() botRecord { return ws.readRecord(botID) }
-					action.RowSurface(primitive.ClickableBoxSpec{
-						Key:        "bots-gcfg-add-row-" + botID,
-						Label:      func() string { return bot().Name },
-						Tone:       primitive.ToneGhost,
-						Radius:     primitive.RadiusBtn,
-						Padding:    s.Padding(5, 8),
-						Gap:        theme.Space8,
-						Align:      s.Center,
-						ExtraStyle: []s.Attr{theme.HoverOf(r)},
-						OnClick:    func() { gc.addMember(botID) },
-						Children: func(primitive.InteractiveState) {
-							buildAvatar("bots-gcfg-add-av-"+botID, deps, func() string { return bot().Avatar }, memberRowAvatarSize)
-							ui.Text(func() string { return bot().Name }).Style(
-								s.FontSize(theme.FontControl), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
-								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-							)
-						},
+					rec := ui.Untrack(func() botRecord { return ws.readRecord(botID) })
+					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+						Key:              "bots-gcfg-add-row-" + botID,
+						Title:            rec.Name,
+						Label:            rec.Name,
+						LeadingImage:     deps.avatar(rec.Avatar),
+						LeadingImageSize: memberRowAvatarSize,
+						IconSlotWidth:    memberRowAvatarSize,
+						TitleSize:        theme.FontControl,
+						OnClick:          func() { gc.addMember(botID) },
 					})
 				})
-			},
+			})
 		})
-	})
+	}
+
+	m.Popup(func(panel ui.Element) {
+		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
+		if hasScoped {
+			theme.With(scopedPal, func() { renderPopup(panel) })
+			return
+		}
+		renderPopup(panel)
+	}, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
 }
 
 // addMember 把拍档加进群；它在群里用的也是自己配置的模型。
@@ -421,7 +423,9 @@ func (gc *groupConfig) buildProjects() {
 	open := ui.NewSignal(false)
 	var anchor ui.Element
 	addButton := func() {
-		headerAddButton("bots-gcfg-project-add-"+gc.id, locales.BotsGroupProjectAdd, icons.FolderPlus, open, &anchor)
+		headerAddButton("bots-gcfg-project-add-"+gc.id, locales.BotsGroupProjectAdd, icons.FolderPlus, open, func() {
+			open.Set(!open.Peek())
+		}).Ref(&anchor)
 	}
 	ui.Column().Key("bots-gcfg-projects-"+gc.id).Style(s.Width(s.Fill), s.Gap(theme.Space8)).Children(func() {
 		// 还没有项目时只留标题和「添加项目」，不放一张空卡片。
@@ -571,52 +575,49 @@ type ownerSelectSpec struct {
 // buildOwnerSelect 渲染「群主」下拉：列出成员；还没选成员时提示先选，点了也不展开。
 func buildOwnerSelect(ws *botsWorkspace, sp ownerSelectSpec) {
 	open := ui.NewSignal(false)
-	var anchor ui.Element
-	form.Select(form.SelectSpec{
-		Key:         sp.key,
-		Label:       locales.BotsGroupOwner(),
-		Value:       func() string { return ws.botName(sp.value()) },
-		Placeholder: locales.BotsGroupOwnerPickFirst(),
-		Width:       cmp.Or(sp.width, defaultSelectSize),
-		Open:        open.Get,
-		Ref:         &anchor,
-		OnClick: func() {
-			if len(ui.Untrack(sp.members)) > 0 {
-				open.Set(!open.Peek())
+	sel := form.SelectMenu(form.SelectMenuSpec{
+		Select: form.SelectSpec{
+			Key:         sp.key,
+			Label:       locales.BotsGroupOwner(),
+			Value:       func() string { return ws.botName(sp.value()) },
+			Placeholder: locales.BotsGroupOwnerPickFirst(),
+			Width:       cmp.Or(sp.width, defaultSelectSize),
+		},
+		Open:      open,
+		MaxHeight: 320,
+		Align:     overlay.AlignStart,
+		Options: func() []form.SelectOption {
+			// 菜单只在打开期间存在，选项按打开时的成员生成即可。
+			members := ui.Untrack(sp.members)
+			cur := ui.Untrack(sp.value)
+			opts := make([]form.SelectOption, 0, len(members))
+			for _, id := range members {
+				value := id
+				opts = append(opts, form.SelectOption{
+					Key:      sp.key + "-opt-" + value,
+					Title:    ui.Untrack(func() string { return ws.botName(value) }),
+					Selected: cur == value,
+					OnClick: func() {
+						if value != ui.Untrack(sp.value) {
+							sp.onPick(value)
+						}
+					},
+				})
 			}
+			return opts
 		},
 	})
-	overlay.PopoverHost(open.Get, overlay.PopoverHostOptions{}, func() {
-		overlay.Popover(overlay.PopoverSpec{
-			Key:       sp.key + "-pop",
-			Anchor:    anchor,
-			Placement: overlay.PlacementBottom,
-			Align:     overlay.AlignStart,
-			WidthMode: overlay.WidthMatchAnchor,
-			MaxHeight: 320,
-			Surface:   overlay.SurfaceMenu,
-			Role:      ui.RoleMenu,
-			Label:     locales.BotsGroupOwner,
-			OnClose:   func() { open.Set(false) },
-			Body: func(_ ui.Element) {
-				// 菜单只在打开期间存在，选项按打开时的成员生成即可。
-				for _, id := range ui.Untrack(sp.members) {
-					value := id
-					overlay.MenuItem(overlay.MenuItemSpec{
-						Key:              sp.key + "-opt-" + value,
-						Title:            ui.Untrack(func() string { return ws.botName(value) }),
-						Selected:         func() bool { return sp.value() == value },
-						ReserveCheckSlot: true,
-						OnClick: func() {
-							open.Set(false)
-							if value != ui.Untrack(sp.value) {
-								sp.onPick(value)
-							}
-						},
-					})
-				}
-			},
-		})
+	// 因为成员为空时须禁止展开但保持控件外观不变灰，所以经无头 Disabled + DimDisabled(false) 阻断交互且不闪空浮层。
+	sel.Disabled(func() bool { return len(sp.members()) == 0 }).DimDisabled(false)
+	firstEmptyWatch := true
+	ui.Watch(func() bool { return len(sp.members()) == 0 }, func(empty, _ bool) {
+		if firstEmptyWatch {
+			firstEmptyWatch = false
+			return
+		}
+		if empty && open.Peek() {
+			open.Set(false)
+		}
 	})
 }
 

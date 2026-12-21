@@ -226,7 +226,7 @@ func (h *Host) DispatchActionForGeneration(
 		return pluginapi.NewError(pluginapi.CodeProcessExited, "target ui document generation is no longer active")
 	}
 	if cur.Revision != event.Revision {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "stale ui document revision")
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("stale ui document revision (action=%s event=%d current=%d)", event.ActionID, event.Revision, cur.Revision))
 	}
 	if err := uischema.ValidateAction(cur.Document, event); err != nil {
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, err.Error())

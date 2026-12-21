@@ -45,7 +45,6 @@ func TestPopoverDelegatesToRenderPopoverWithoutHostDuplicateRefresh(t *testing.T
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
 		BuildTopRight(&meter, &signals, h, 40, 16, 900, false)
-		BuildPopover(&meter, &signals, h)
 	}, 900, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -102,7 +101,6 @@ func TestOverflowPopoverUsesGenericStatusLabels(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
 		BuildTopRight(&meter, &signals, h, 40, 16, 640, false)
-		BuildPopover(&meter, &signals, h)
 	}, 640, 560)
 	tester.SetLocale("zh-Hans")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -153,7 +151,6 @@ func TestOverflowPopoverEnglishLocale(t *testing.T) {
 		ui.Current().Root().Style(s.Background(p.WindowBg))
 		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
 		BuildTopRight(&meter, &signals, h, 40, 16, 640, false)
-		BuildPopover(&meter, &signals, h)
 	}, 640, 560)
 	tester.SetLocale("en")
 	t.Cleanup(func() { tester.SetLocale("") })
@@ -173,5 +170,123 @@ func TestOverflowPopoverEnglishLocale(t *testing.T) {
 	}
 	if _, ok := tester.Find("Refresh all"); !ok {
 		t.Fatalf("expected English 'Refresh all' button in overflow header")
+	}
+}
+
+func TestPreviewCardHoverLifecycleBlockAndSettingsSuppress(t *testing.T) {
+	blocked := true
+	closePopoversCalls := 0
+	openedPlugin := ""
+	items := []stateplugins.RailMeterItem{{
+		ID:       "m1",
+		PluginID: "com.acme.quota",
+		Title:    "Quota",
+		Order:    10,
+		Rings:    []stateplugins.RailMeterRing{{Label: "Weekly", RemainingPercent: 64}},
+	}}
+
+	var meter kit.RailMeterPopoverState
+	var signals kit.UISignals
+	h := &Host{
+		IsBlocked:          func() bool { return blocked },
+		ClosePopovers:      func() { closePopoversCalls++ },
+		OpenPluginSettings: func(id string) { openedPlugin = id },
+		RailMeters:         func() []stateplugins.RailMeterItem { return items },
+	}
+	p := kit.PlumePalette(false, s.RGB(0, 122, 255), 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.WindowBg))
+		ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell))
+		BuildTopRight(&meter, &signals, h, 40, 16, 900, false)
+	}, 900, 560)
+	tester.SetLocale("zh-Hans")
+	t.Cleanup(func() { tester.SetLocale("") })
+	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tester.Frame()
+
+	btnRect, ok := tester.Find("Quota")
+	if !ok {
+		t.Fatal("未找到 Quota 顶栏按钮")
+	}
+	btnCenter := ui.Point{X: btnRect.X + btnRect.W/2, Y: btnRect.Y + btnRect.H/2}
+	away := ui.Point{X: 20, Y: 200}
+
+	// 1. blocked=true 时悬停满 140ms 不应弹出浮层。
+	tester.MoveTo(btnCenter)
+	tester.Frame()
+	tester.Advance(140 * time.Millisecond)
+	tester.Frame()
+	if meter.ShownID != "" || tester.HasText("Weekly") {
+		t.Fatalf("blocked=true 时不应弹出浮层：shown=%q texts=%v", meter.ShownID, tester.Texts())
+	}
+
+	// 2. 离开并解除阻塞后再悬停：0ms 未弹，140ms 弹出并触发 ClosePopovers 互斥。
+	tester.MoveTo(away)
+	tester.Frame()
+	blocked = false
+	tester.MoveTo(btnCenter)
+	tester.Frame()
+	if meter.ShownID != "" {
+		t.Fatalf("悬停 0ms 不应立即弹出：shown=%q", meter.ShownID)
+	}
+	tester.Advance(140 * time.Millisecond)
+	tester.Frame()
+	if meter.ShownID != "m1" || !tester.HasText("Weekly") {
+		t.Fatalf("悬停 140ms 后应弹出详情卡：shown=%q texts=%v", meter.ShownID, tester.Texts())
+	}
+	if closePopoversCalls != 1 {
+		t.Fatalf("打开浮层时应调用 ClosePopovers 一次，got=%d", closePopoversCalls)
+	}
+
+	// 3. 移出按钮与卡片外等待 240ms（超过 200ms CloseDelay）后自动关闭。
+	tester.MoveTo(away)
+	tester.Frame()
+	tester.Advance(240 * time.Millisecond)
+	tester.Frame()
+	if meter.ShownID != "" || tester.HasText("Weekly") {
+		t.Fatalf("移出超过 CloseDelay 后应自动关闭：shown=%q texts=%v", meter.ShownID, tester.Texts())
+	}
+
+	// 4. 再次悬停打开，点击卡片头部「打开插件设置」后应关闭并置位 Suppressed，立即移回按钮不重弹。
+	tester.MoveTo(btnCenter)
+	tester.Frame()
+	tester.Advance(140 * time.Millisecond)
+	tester.Frame()
+	if err := tester.Click("打开插件设置"); err != nil {
+		t.Fatalf("点击浮层头部「打开插件设置」失败: %v", err)
+	}
+	tester.Frame()
+	if openedPlugin != "com.acme.quota" || meter.ShownID != "" || meter.Suppressed != "m1" {
+		t.Fatalf("点击设置后应关闭并抑制重弹：opened=%q shown=%q suppressed=%q", openedPlugin, meter.ShownID, meter.Suppressed)
+	}
+	tester.MoveTo(btnCenter)
+	tester.Frame()
+	tester.Advance(140 * time.Millisecond)
+	tester.Frame()
+	if meter.ShownID != "" || tester.HasText("Weekly") {
+		t.Fatalf("Suppressed 期间悬停按钮不应立刻重弹：shown=%q texts=%v", meter.ShownID, tester.Texts())
+	}
+
+	// 5. 离开按钮清除 Suppressed 后再悬停可恢复正常弹出。
+	tester.MoveTo(away)
+	tester.Frame()
+	tester.MoveTo(btnCenter)
+	tester.Frame()
+	tester.Advance(140 * time.Millisecond)
+	tester.Frame()
+	if meter.ShownID != "m1" || !tester.HasText("Weekly") {
+		t.Fatalf("离开并重新悬停后应恢复正常弹出：shown=%q texts=%v", meter.ShownID, tester.Texts())
+	}
+
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("存在未追踪信号读取: %v", u)
+	}
+	if w := tester.OwnedWrites(); len(w) > 0 {
+		t.Fatalf("存在非法 OwnedWrites: %v", w)
+	}
+	if se := tester.StaticEffects(); len(se) > 0 {
+		t.Fatalf("存在静态无效 Effect/Watch: %v", se)
 	}
 }

@@ -2,6 +2,7 @@ package form
 
 import (
 	"image"
+	"slices"
 	"testing"
 
 	s "github.com/egoist/mygo/style"
@@ -425,4 +426,127 @@ func TestSwitchReactiveLabelUpdatesInPlace(t *testing.T) {
 		t.Fatal("切换后开关无障碍标签应原位更新为 Auto save")
 	}
 	assertNoReactiveIssues(t, tester)
+}
+
+func TestFieldNativeAccessibilityBindings(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	emailSig := ui.NewSignal("")
+	errSig := ui.NewSignal("")
+	errOnlySig := ui.NewSignal("")
+	segSig := ui.NewSignal(0)
+	var errOnlyCol, plainCol ui.Element
+
+	tt := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
+				Field(FieldSpec{
+					Key:      "fld-email",
+					Label:    "邮箱地址",
+					Required: true,
+					Hint:     "用于接收账单通知",
+					Error:    errSig.Get,
+				}, func() {
+					TextField(TextFieldSpec{
+						BoxKey:   "fld-email-box",
+						InputKey: "fld-email-in",
+						Value:    emailSig,
+					})
+				})
+				errOnlyCol = Field(FieldSpec{
+					Key:   "fld-err-only",
+					Label: "接口地址",
+					Error: errOnlySig.Get,
+				}, func() {
+					TextField(TextFieldSpec{
+						BoxKey:   "fld-err-only-box",
+						InputKey: "fld-err-only-in",
+						Value:    ui.NewSignal(""),
+					})
+				})
+				plainCol = Field(FieldSpec{
+					Key:   "fld-plain",
+					Label: "普通字段",
+				}, func() {
+					TextField(TextFieldSpec{
+						BoxKey:   "fld-plain-box",
+						InputKey: "fld-plain-in",
+						Value:    ui.NewSignal(""),
+					})
+				})
+				Field(FieldSpec{
+					Key:   "fld-proto",
+					Label: "协议格式",
+				}, func() {
+					Segmented("fld-proto-seg", segSig, []string{"OpenAI", "Anthropic"}, false)
+				})
+			})
+		})
+	}, 460, 420)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+
+	// 1. 无错误时：LabelledBy 命名控件（不含星标）、DescribedBy 指向 Hint、Invalid 为 false。
+	emailInfo, ok := tt.AccessByRole(ui.RoleTextField, "邮箱地址")
+	if !ok {
+		t.Fatalf("未通过 LabelledBy 找到邮箱输入框，access=%+v", tt.AccessAll())
+	}
+	if emailInfo.Invalid || len(emailInfo.ErrorMessage) != 0 {
+		t.Fatalf("无错误时邮箱输入框不应为 Invalid：invalid=%v errMsg=%v", emailInfo.Invalid, emailInfo.ErrorMessage)
+	}
+	if !slices.Equal(emailInfo.DescribedBy, []string{"用于接收账单通知"}) || emailInfo.Description != "用于接收账单通知" {
+		t.Fatalf("无错误时 DescribedBy/Description 异常：describedBy=%v desc=%q", emailInfo.DescribedBy, emailInfo.Description)
+	}
+
+	// 2. 点击标签文本聚焦关联输入框并可正常输入。
+	lblRect, ok := tt.Find("邮箱地址")
+	if !ok {
+		t.Fatal("未找到邮箱地址标签文本")
+	}
+	tt.ClickAt(lblRect.Center())
+	tt.Frame()
+	if info, ok := tt.AccessByRole(ui.RoleTextField, "邮箱地址"); !ok || !info.Focused {
+		t.Fatalf("点击 Field 标签文本应聚焦关联输入框：ok=%v focused=%v", ok, info.Focused)
+	}
+	tt.Type("a@example.com")
+	if emailSig.Peek() != "a@example.com" {
+		t.Fatalf("点击标签聚焦后输入未写入信号：got=%q", emailSig.Peek())
+	}
+
+	// 3. 出现错误时：Error 覆盖 Hint，Invalid=true，ErrorMessage 与 Description 同步更新。
+	errSig.Set("邮箱格式不正确")
+	tt.Frame()
+	emailInfo, ok = tt.AccessByRole(ui.RoleTextField, "邮箱地址")
+	if !ok {
+		t.Fatal("出现错误后未找到邮箱输入框")
+	}
+	if !emailInfo.Invalid || !slices.Equal(emailInfo.ErrorMessage, []string{"邮箱格式不正确"}) || emailInfo.Description != "邮箱格式不正确" {
+		t.Fatalf("错误态无障碍属性异常：invalid=%v errMsg=%v desc=%q", emailInfo.Invalid, emailInfo.ErrorMessage, emailInfo.Description)
+	}
+	if len(emailInfo.DescribedBy) != 0 || tt.HasText("用于接收账单通知") {
+		t.Fatalf("错误态应覆盖 Hint：describedBy=%v texts=%q", emailInfo.DescribedBy, tt.Texts())
+	}
+
+	// 4. 错误清零后恢复有效态与 Hint。
+	errSig.Set("")
+	tt.Frame()
+	emailInfo, _ = tt.AccessByRole(ui.RoleTextField, "邮箱地址")
+	if emailInfo.Invalid || len(emailInfo.ErrorMessage) != 0 || !slices.Equal(emailInfo.DescribedBy, []string{"用于接收账单通知"}) {
+		t.Fatalf("错误恢复后无障碍属性异常：invalid=%v errMsg=%v describedBy=%v", emailInfo.Invalid, emailInfo.ErrorMessage, emailInfo.DescribedBy)
+	}
+
+	// 5. 隐藏错误文案不得多占布局高度或额外 Gap。
+	if dh := errOnlyCol.Bounds().H - plainCol.Bounds().H; dh < -0.5 || dh > 0.5 {
+		t.Fatalf("隐藏 Error 节点不应改变字段高度：errOnly=%.1f plain=%.1f", errOnlyCol.Bounds().H, plainCol.Bounds().H)
+	}
+
+	// 6. 包裹 Segmented 时 LabelledBy 命名 RoleRadioGroup，不覆写单选项文案。
+	if _, ok := tt.AccessByRole(ui.RoleRadioGroup, "协议格式"); !ok {
+		t.Fatalf("Segmented 外层 RoleRadioGroup 应由 Field 标签命名，access=%+v", tt.AccessAll())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleRadio, "OpenAI"); !ok {
+		t.Fatal("Segmented 选项「OpenAI」名称不应被覆写")
+	}
+	assertNoReactiveIssues(t, tt)
 }

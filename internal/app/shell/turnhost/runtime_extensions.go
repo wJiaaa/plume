@@ -65,10 +65,10 @@ func InitExtensionsRuntime(s *state.App, h *Host, reg *agent.Registry) {
 		return
 	}
 	mktStore := coremarket.NewStore(s.DataDir)
-	mktClient := coremarket.NewClient(coremarket.ClientOptions{})
+	mktMgr := coremarket.NewManager(mktStore, coremarket.ManagerOptions{})
 	s.RT.Ext.MarketStore = mktStore
-	s.RT.Ext.MarketClient = mktClient
-	s.AgentRuntime.ExtensionsHub.Market.Catalog.Installed = mktStore.ListInstalled()
+	s.RT.Ext.MarketManager = mktMgr
+	s.AgentRuntime.ExtensionsHub.Market.Catalog = mktMgr.Cached()
 
 	host := h.orEmpty()
 	cfg := toolsext.BundleConfig{
@@ -374,9 +374,9 @@ func marketOpsDeps(s *state.App, th *Host) marketops.Deps {
 	}
 }
 
-// SyncMarketAutoUpdateResult 在主线程同步后台/手动批量市场更新结果（包含连接器 MCP 配置同步与缓存失效）。
-func SyncMarketAutoUpdateResult(s *state.App, h *Host, sum coremarket.UpdateAllSummary) {
-	marketops.SyncAutoUpdateResult(s, marketOpsDeps(s, h), sum)
+// SyncMarketUpdateCheckResult 在主线程同步后台只检更新目录快照并刷新可更新角标（绝不静默覆盖代码）。
+func SyncMarketUpdateCheckResult(s *state.App, h *Host, snap coremarket.CatalogSnapshot) {
+	marketops.SyncUpdateCheckResult(s, marketOpsDeps(s, h), snap)
 }
 
 func registerSessionResourceProvider(s *state.App) {

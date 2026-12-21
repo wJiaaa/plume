@@ -271,3 +271,73 @@ func TestSettingsStaleListResponseSubscribeAndCleanup(t *testing.T) {
 	}
 	settingsAssertCleanReactive(t, tt)
 }
+
+func TestSettingsMenuBasePopupContractsEscapeAndChildOverlay(t *testing.T) {
+	be := newSettingsTestBackend()
+	v := be.newView(settingsInitialContext{
+		Projects:        []settingsProjectChoice{{ID: "p1", Name: "RepoX", Path: "/ws/repo-x"}},
+		Models:          settingsTestModels(),
+		DefaultModel:    "anthropic/claude-sonnet",
+		DefaultThinking: "medium",
+	})
+	var overlayHistory []bool
+	deps := Deps{
+		OnChildOverlayChange: func(open bool) {
+			overlayHistory = append(overlayHistory, open)
+		},
+	}
+
+	darkSig := ui.NewSignal(false)
+	tt := newSettingsViewTester(t, v, deps, darkSig)
+	tt.Frame()
+	tt.Frame()
+
+	scopeBtn, okS := tt.AccessByRole(ui.RoleButton, "查看的项目")
+	modelBtn, okM := tt.AccessByRole(ui.RoleButton, "general 跟随主会话 · Claude Sonnet")
+	thinkBtn, okT := tt.AccessByRole(ui.RoleButton, "general 默认 · 中")
+	if !okS || scopeBtn.HasPopup != ui.PopupMenu ||
+		!okM || modelBtn.HasPopup != ui.PopupMenu ||
+		!okT || thinkBtn.HasPopup != ui.PopupMenu {
+		t.Fatalf("3 处菜单触发器均须保持 RoleButton + PopupMenu：scope=(%v,%v) model=(%v,%v) think=(%v,%v)",
+			okS, scopeBtn.HasPopup, okM, modelBtn.HasPopup, okT, thinkBtn.HasPopup)
+	}
+
+	// 展开作用域菜单 -> 通知 OnChildOverlayChange(true) -> 按 Esc 关闭通知 false。
+	tt.ClickAt(scopeBtn.Bounds.Center())
+	tt.Frame()
+	if _, open := tt.AccessByRole(ui.RoleMenu, "查看的项目"); !open {
+		t.Fatalf("点击作用域按钮应展开 MenuBase 菜单，access=%+v", tt.AccessAll())
+	}
+	if len(overlayHistory) == 0 || !overlayHistory[len(overlayHistory)-1] {
+		t.Fatalf("展开作用域菜单应通知 OnChildOverlayChange(true)，history=%v", overlayHistory)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if _, open := tt.AccessByRole(ui.RoleMenu, "查看的项目"); open {
+		t.Fatal("按 Esc 应关闭作用域菜单")
+	}
+	if overlayHistory[len(overlayHistory)-1] {
+		t.Fatalf("关闭作用域菜单应通知 OnChildOverlayChange(false)，history=%v", overlayHistory)
+	}
+
+	// 展开行内思考菜单后直接切点回退模型菜单：前者关闭且后者正常展开，随后按 Esc 收起。
+	tt.ClickAt(thinkBtn.Bounds.Center())
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleMenuItem, "高"); !ok {
+		t.Fatalf("展开思考菜单应渲染「高」菜单项，access=%+v", tt.AccessAll())
+	}
+	tt.ClickAt(modelBtn.Bounds.Center())
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleMenuItem, "GPT-5"); !ok {
+		t.Fatalf("切换点击回退模型按钮应展开模型菜单，access=%+v", tt.AccessAll())
+	}
+	if _, still := tt.AccessByRole(ui.RoleMenuItem, "高"); still {
+		t.Fatal("切点模型菜单时旧的思考菜单必须已关闭")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if overlayHistory[len(overlayHistory)-1] {
+		t.Fatalf("按 Esc 关闭模型菜单后应通知 OnChildOverlayChange(false)，history=%v", overlayHistory)
+	}
+	settingsAssertCleanReactive(t, tt)
+}

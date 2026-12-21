@@ -562,7 +562,7 @@ func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState
 			firstPage = false
 			return
 		}
-		// 仅对原生插件独立页（如拉取请求/定时任务/SSH）触发柔和入场微升；
+		// 仅对原生插件独立页（如拉取请求/画廊/SSH）触发柔和入场微升；
 		// 切回对话/欢迎页严守首帧输入框零垂直跳变契约，插件市场与 WebView 页各自托管过渡，均直接归零。
 		if next.mode != "rail" || a.extUI == nil || !a.extUI.IsNativeRailPage(next.railID) {
 			pageReveal.Reset()

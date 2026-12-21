@@ -242,6 +242,16 @@ func (h *Host) CallService(ctx context.Context, pluginID string, req pluginapi.S
 // Emit 向当前已 Ready 且订阅该事件的外部实例异步广播只读生命周期事件（hook.event）。
 // 绝不冷启动未运行的外部子进程，绝不阻塞广播者。
 func (h *Host) Emit(ev pluginapi.HookEvent) {
+	h.emitWithOwner(context.Background(), ev, "")
+}
+
+// EmitWithOwnerWake 向已运行订阅者广播生命周期事件；若指定了会话归属插件 ownerPluginID 且其已订阅该事件但处于休眠态，
+// 则额外以请求模式按需唤醒该单一归属插件（普通会话 ownerPluginID 为空，绝不冷启动任何插件）。
+func (h *Host) EmitWithOwnerWake(ctx context.Context, ev pluginapi.HookEvent, ownerPluginID string) {
+	h.emitWithOwner(ctx, ev, ownerPluginID)
+}
+
+func (h *Host) emitWithOwner(ctx context.Context, ev pluginapi.HookEvent, ownerPluginID string) {
 	if err := ev.Validate(); err != nil {
 		return
 	}
@@ -251,12 +261,21 @@ func (h *Host) Emit(ev pluginapi.HookEvent) {
 		return
 	}
 	var readyInsts []*runningInstance
+	ownerDelivered := false
+	ownerShouldWake := false
 	for _, ep := range h.externals {
 		ep.mu.Lock()
-		if ep.current != nil && !ep.current.Disabled() && !ep.userDisabled && !ep.waitingDeps && ep.state == StateReady && ep.activeInst != nil {
-			if _, ok := ep.events[ev.Name]; ok {
-				readyInsts = append(readyInsts, ep.activeInst)
+		subscribed := false
+		if ep.current != nil && !ep.current.Disabled() && !ep.userDisabled && !ep.waitingDeps {
+			_, subscribed = ep.events[ev.Name]
+		}
+		if subscribed && ep.state == StateReady && ep.activeInst != nil {
+			readyInsts = append(readyInsts, ep.activeInst)
+			if ownerPluginID != "" && ep.id == ownerPluginID {
+				ownerDelivered = true
 			}
+		} else if subscribed && ownerPluginID != "" && ep.id == ownerPluginID && ep.state != StateQuarantined {
+			ownerShouldWake = true
 		}
 		ep.mu.Unlock()
 	}
@@ -267,6 +286,41 @@ func (h *Host) Emit(ev pluginapi.HookEvent) {
 			h.droppedHooks.Add(1)
 		}
 	}
+	if ownerShouldWake && !ownerDelivered {
+		wakeCtx := ctx
+		if wakeCtx == nil {
+			wakeCtx = context.Background()
+		}
+		wakeCtx, cancel := context.WithTimeout(wakeCtx, 15*time.Second)
+		defer cancel()
+		_ = h.DeliverHookEvent(wakeCtx, ownerPluginID, ev)
+	}
+}
+
+// DeliverHookEvent 在界面与事件通道向指定插件定向投递生命周期或回调事件（如 alarm.fired / notification.clicked），
+// 若目标插件已启用且在清单 events 中订阅了该事件但处于休眠态，将按需受控唤醒并等待处理器确认。
+func (h *Host) DeliverHookEvent(ctx context.Context, pluginID string, ev pluginapi.HookEvent) error {
+	if err := ev.Validate(); err != nil {
+		return err
+	}
+	ep, err := h.lookupExternal(pluginID)
+	if err != nil {
+		return err
+	}
+	ep.mu.Lock()
+	if _, cerr := ep.checkCallableLocked(); cerr != nil {
+		ep.mu.Unlock()
+		return cerr
+	}
+	_, subscribed := ep.events[ev.Name]
+	ep.mu.Unlock()
+	if !subscribed {
+		return pluginapi.NewError(pluginapi.CodeNotFound, fmt.Sprintf("plugin %q does not subscribe to event %q", pluginID, ev.Name))
+	}
+	_, callErr := dispatchChannelRPC(h, ctx, pluginID, slotUIEvent, 30000, "hook", func(c context.Context, inst *runningInstance) (struct{}, error) {
+		return struct{}{}, inst.transport.InvokeHookEvent(c, ev)
+	})
+	return callErr
 }
 
 // EmitSessionEvent 向当前已 Ready 且声明 observe="all" 或 session.observe.all 的外部实例异步推送会话观察事件（session.event）。

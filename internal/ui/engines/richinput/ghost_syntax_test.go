@@ -77,6 +77,14 @@ func TestActiveMarkdownSyntaxHintPreservesChineseIME(t *testing.T) {
 		t.Fatalf("syntax hint must never mutate document: got %q want %q", st.Markdown(), val)
 	}
 
+	// 验证多行代码块各行均通过原生 CodeInfo 提示语言标记。
+	codeVal := "```go\nx := 1\ny := 2\n```"
+	st.SetMarkdown(codeVal, &codeVal)
+	st.SetCaret(len([]rune("x := 1\ny")))
+	if hint := ActiveMarkdownSyntaxHint(st.EnsureDoc()); hint != "```go" {
+		t.Fatalf("code block line 2 caret hint = %q, want %q", hint, "```go")
+	}
+
 	// 验证行内未转换标记字节扫描不越界、保 UTF-8 边界
 	spans := FindMarkdownSyntaxByteRanges("## **中文** `x`")
 	if len(spans) < 4 {

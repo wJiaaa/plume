@@ -4,6 +4,7 @@ package pluginui
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -465,4 +466,59 @@ func (a *ExternalUIAdapter) renderNativeSettingsSkeleton(pluginID string, native
 	}, func() {
 		feedback.SkeletonCard("ext-native-settings-loading-"+pluginID, 2)
 	})
+}
+
+// mountDeclarativeLargeSlot 为显式声明 presentation="declarative" 的第一层槽位执行零 WebView 声明式挂载。
+// 异步触发 MountUI（含 SessionID/Context），在首推文档落地前渲染加载骨架或 fallback，文档到达后由 pluginsurface 原地渲染。
+func (a *ExternalUIAdapter) mountDeclarativeLargeSlot(
+	e ExternalSlotEntry,
+	sid string,
+	uiSlot uischema.SlotKind,
+	sessionID string,
+	initCtx json.RawMessage,
+	fallback func(),
+) bool {
+	if e.Slot.Presentation != pluginapi.PresentationDeclarative {
+		return false
+	}
+	if a == nil || a.cfg.Surfaces == nil {
+		if fallback != nil {
+			fallback()
+		}
+		return true
+	}
+	if a.cfg.Manager != nil {
+		a.cfg.Manager.EnsureDeclarativeSurfaceMounted(e.PluginID, e.Generation, e.Slot.ID, sid, e.Slot.Kind, sessionID, initCtx)
+		if uiSlot == uischema.SlotPage {
+			mgrForCleanup := a.cfg.Manager
+			pluginID := e.PluginID
+			// 离开独立主舞台页时注销声明式表面挂载，保证再次进入时重新 MountUI 拉取最新后端快照并允许 onDemand 空闲回收。
+			ui.OnCleanup(func() {
+				mgrForCleanup.UnmountNativeSlot(pluginID, sid, "view_unmounted")
+			})
+		}
+	}
+	mgr := a.cfg.Manager
+	loadingFallback := func() {
+		if fallback != nil {
+			fallback()
+			return
+		}
+		if mgr == nil {
+			return
+		}
+		ver := ui.NewSignal(mgr.UIVersion())
+		ui.OnCleanup(mgr.watchUI(ui.Current(), func() { ver.Set(mgr.UIVersion()) }))
+		ui.Show(func() bool {
+			_ = ver.Get()
+			return mgr.IsNativeSlotLoading(sid, e.Generation)
+		}, func() {
+			feedback.SkeletonCard("ext-decl-loading-"+sid, 3)
+		})
+	}
+	a.cfg.Surfaces.BuildDeclarativeSurface(e.PluginID, e.Slot.ID, sid, uiSlot, sessionID, loadingFallback)
+	if a.nativeSlots != nil {
+		a.nativeSlots.BuildSurfaceSubDialog(e.PluginID, e.Slot.ID, sid, uiSlot, sessionID)
+	}
+	return true
 }
