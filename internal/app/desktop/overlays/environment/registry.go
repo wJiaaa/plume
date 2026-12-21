@@ -65,6 +65,8 @@ type ProviderContext struct {
 	// 快捷面板入口与「插件 >」子菜单（quickPanels 分节）
 	QuickPanelsEnabled bool
 	ReviewBadgeCount   int
+	ReviewAdded        int
+	ReviewRemoved      int
 	OnOpenReview       func()
 	OnOpenFiles        func()
 	OnOpenTerminal     func()

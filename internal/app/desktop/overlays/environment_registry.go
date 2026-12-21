@@ -209,6 +209,8 @@ func (a *view) populateEnvironmentOverviewCtx(ctx *envreg.ProviderContext, loc s
 	}
 	if host.GitStatus != nil && host.GitStatus.IsRepo {
 		ctx.ReviewBadgeCount = len(host.GitStatus.Changes)
+		ctx.ReviewAdded = host.GitStatus.Added
+		ctx.ReviewRemoved = host.GitStatus.Removed
 	}
 	ctx.OnOpenReview = func() {
 		if a.host.OpenGitPanel != nil {

@@ -391,6 +391,8 @@ func (a *view) watchEnvBandQuickSig(c *ui.Context, win *state.WindowScope, cwd s
 	h = kit.FnvMixBool(h, prefs.IsHidden(envreg.SectionQuickPanels))
 	if st := a.resolvedGitStatusForCWD(cwd); st != nil && st.IsRepo {
 		h = kit.FnvMixUint64(h, uint64(len(st.Changes)))
+		h = kit.FnvMixUint64(h, uint64(st.Added))
+		h = kit.FnvMixUint64(h, uint64(st.Removed))
 	}
 	if a.host.PluginSnapshotVersion != nil {
 		h = kit.FnvMixUint64(h, a.host.PluginSnapshotVersion())

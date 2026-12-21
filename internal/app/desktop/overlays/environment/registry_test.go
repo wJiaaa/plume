@@ -344,3 +344,91 @@ func TestWakeupsSectionLiveTimerTicksAndCleansUpOnUnmount(t *testing.T) {
 		t.Fatalf("owned writes: %v", ow)
 	}
 }
+
+func TestQuickPanelsReviewDisplaysDiffStatAndBadge(t *testing.T) {
+	reg := NewDefaultRegistry()
+	m := locales.In("zh-Hans")
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	envSt := &environment.State{}
+	rt := &environment.RuntimeState{}
+	ctxRev := ui.NewSignal(uint64(0))
+	ctx := ProviderContext{
+		Messages:           m,
+		EnvState:           envSt,
+		Runtime:            rt,
+		QuickPanelsEnabled: true,
+		ReviewBadgeCount:   39,
+		ReviewAdded:        15,
+		ReviewRemoved:      231,
+		Host: environment.Host{
+			ContextHost: environment.ContextHost{
+				SessionID:  "s-quick-review",
+				CWD:        "/repo/plume",
+				HasProject: true,
+				Reduced:    true,
+				Prefs:      func() environment.Prefs { return environment.Prefs{Open: true} },
+			},
+		},
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		theme.With(p, func() {
+			ui.DynamicOn(ctxRev.Get, func(uint64) {
+				reg.BuildCard(ctx, 420)
+			})
+		})
+	}, 460, 420)
+	defer tester.Close()
+	defer tester.SetLocale("")
+
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	// 1. 常规文本改动：审查标题紧跟绿红 +15 −231，同时保留最右侧变更文件数胶囊 39 且互不重叠。
+	rowRect, okRow := tester.Find("审查")
+	addRect, okAdd := tester.Find("+15")
+	remRect, okRem := tester.Find("−231")
+	badgeRect, okBadge := tester.Find("39")
+	if !okRow || !okAdd || !okRem || !okBadge {
+		t.Fatalf("审查行缺少预期元素：row=%v add=%v rem=%v badge=%v texts=%v", okRow, okAdd, okRem, okBadge, tester.Texts())
+	}
+	if addRect.X <= rowRect.X || addRect.X+addRect.W > remRect.X || remRect.X+remRect.W > badgeRect.X {
+		t.Fatalf("审查行水平排布错乱或重叠：row=%+v add=%+v rem=%+v badge=%+v", rowRect, addRect, remRect, badgeRect)
+	}
+	if remRect.X-addRect.X >= badgeRect.X-remRect.X {
+		t.Fatalf("增删统计应紧跟审查标题而非与右侧胶囊挤在一起：add=%+v rem=%+v badge=%+v", addRect, remRect, badgeRect)
+	}
+
+	// 2. 单侧大数改动：千分位格式化 +1,280，且不渲染多余的 −0。
+	ctx.ReviewBadgeCount = 3
+	ctx.ReviewAdded = 1280
+	ctx.ReviewRemoved = 0
+	ctxRev.Set(ctxRev.Peek() + 1)
+	tester.Frame()
+	if !tester.HasText("+1,280") || !tester.HasText("3") || tester.HasText("−0") {
+		t.Fatalf("单侧大数改动渲染异常，texts=%v", tester.Texts())
+	}
+
+	// 3. 仅二进制/空文件改动（Added=0, Removed=0）：保留右侧文件数胶囊，不画 +0 −0。
+	ctx.ReviewBadgeCount = 2
+	ctx.ReviewAdded = 0
+	ctx.ReviewRemoved = 0
+	ctxRev.Set(ctxRev.Peek() + 1)
+	tester.Frame()
+	if !tester.HasText("2") || tester.HasText("+0") || tester.HasText("−0") {
+		t.Fatalf("无文本行变更时应仅显示文件数胶囊，texts=%v", tester.Texts())
+	}
+
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if st := tester.StaticEffects(); len(st) > 0 {
+		t.Fatalf("static effects: %v", st)
+	}
+	if ow := tester.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+}

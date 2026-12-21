@@ -9,10 +9,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	deskbridge "plume/internal/app/desktop/bridge"
 	panelgit "plume/internal/app/panel/git"
+	"plume/internal/app/shell/appearancehost"
+	sidebarproj "plume/internal/app/sidebar/projects"
 	"plume/internal/app/state"
 	envview "plume/internal/app/state/environment"
 	"plume/internal/app/state/kit"
@@ -479,5 +482,76 @@ func TestEnvironmentGitSingleFlightAndFrameBudget(t *testing.T) {
 	t.Logf("ENV_GIT_FRAME_BUDGET avg=%.2fms max=%.2fms (frames=%d)", avgMs, maxMs, frames)
 	if perfStrictWallClock() && (avgMs >= 16.0 || maxMs >= 16.0) {
 		t.Fatalf("环境卡片 Git 分节稳态单帧构建超出 16ms 预算: avg=%.2fms max=%.2fms", avgMs, maxMs)
+	}
+}
+
+// TestEnvironmentGitReviewRowShowsRealDiffCountsAndRefreshes 验证：
+// 真实 Git 仓库产生增删改动后，环境卡片「审查」行紧跟标题展示 +N −M 并保留右侧文件数胶囊，且同文件数续改可热刷新。
+func TestEnvironmentGitReviewRowShowsRealDiffCountsAndRefreshes(t *testing.T) {
+	outDir := strings.TrimSpace(os.Getenv("PLUME_ENV_REVIEW_VISUAL_DIR"))
+	for _, tc := range []struct {
+		name  string
+		theme mygo.ThemeSource
+	}{
+		{name: "light", theme: mygo.ThemeLight},
+		{name: "dark", theme: mygo.ThemeDark},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			h.tester.Resize(1280, 760)
+			if outDir != "" {
+				h.tester.SetScale(2)
+			}
+			h.app.Prefs.AutoTitle = state.BoolPtr(false)
+			h.app.Prefs.ReduceMotion = "on"
+			h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+			h.app.SidebarOpen = false
+			h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+			appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, tc.theme)
+			h.app.Signals.Notify()
+
+			cwd := initEnvTestRepo(t, "main")
+			if err := os.WriteFile(filepath.Join(cwd, "README.md"), []byte("line-1\nline-2\nline-3\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(cwd, "notes.txt"), []byte("note-a\nnote-b\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			seedEnvProjectSession(t, h, "审查行真实 Diff 统计", cwd, true)
+			h.applyUntil("等待真实 Git 增删统计加载完成", func() bool {
+				st, ok := h.app.GitStatusFor(cwd)
+				return !h.app.GitStatusBusyFor(cwd) && ok && st.IsRepo && len(st.Changes) == 2 && st.Added == 5 && st.Removed == 1
+			})
+			h.settle()
+
+			for _, want := range []string{"审查", "+5", "−1", "2"} {
+				if !h.tester.HasText(want) {
+					t.Fatalf("[%s] 环境卡片审查行缺少 %q，画面=%q", tc.name, want, h.tester.Texts())
+				}
+			}
+			if outDir != "" {
+				saveOverview015PNG(t, outDir, "env_review_diff_"+tc.name+"_2x.png", h.tester.Image())
+			}
+
+			// 仅修改既有脏文件（文件数仍为 2），验证增删行数实时热刷新为 +7 −1。
+			if err := os.WriteFile(filepath.Join(cwd, "README.md"), []byte("line-1\nline-2\nline-3\nline-4\nline-5\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			sidebarproj.RefreshGitStatusFor(&h.app.App, cwd, true)
+			h.applyUntil("等待同文件数续改后的 Git 增删统计刷新", func() bool {
+				st, ok := h.app.GitStatusFor(cwd)
+				return !h.app.GitStatusBusyFor(cwd) && ok && st.Added == 7 && st.Removed == 1
+			})
+			h.settle()
+
+			for _, want := range []string{"+7", "−1", "2"} {
+				if !h.tester.HasText(want) {
+					t.Fatalf("[%s] 同文件数续改后审查行未刷新 %q，画面=%q", tc.name, want, h.tester.Texts())
+				}
+			}
+			if h.tester.HasText("+5") {
+				t.Fatalf("[%s] 刷新后审查行不应残留旧行数 +5，画面=%q", tc.name, h.tester.Texts())
+			}
+		})
 	}
 }

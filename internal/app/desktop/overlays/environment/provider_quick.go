@@ -10,6 +10,7 @@ import (
 	"plume/internal/app/state/environment"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -53,16 +54,52 @@ func (quickPanelsProvider) Build(ctx ProviderContext) environment.SectionSnapsho
 	return snap
 }
 
+type quickPanelRowSpec struct {
+	key        string
+	icon       *ui.SVG
+	title      string
+	badge      string
+	inline     func()
+	hasSubmenu bool
+	anchor     *ui.Element
+	openFn     func() bool
+	onClick    func()
+}
+
 func renderQuickPanelsSection(ctx ProviderContext) {
 	rt := ctx.Runtime
 	badge := ""
 	if ctx.ReviewBadgeCount > 0 {
 		badge = strconv.Itoa(ctx.ReviewBadgeCount)
 	}
+	var reviewInline func()
+	if ctx.ReviewAdded > 0 || ctx.ReviewRemoved > 0 {
+		added, removed := ctx.ReviewAdded, ctx.ReviewRemoved
+		reviewInline = func() {
+			display.DiffStat(added, removed, theme.FontCaption, theme.Space4, true, false)
+		}
+	}
 	ui.Column().Key("env-quick-panels").Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-		renderQuickPanelRow("env-quick-review", icons.FileDiff, locales.EnvRegQuickReview(), badge, false, nil, nil, ctx.OnOpenReview)
-		renderQuickPanelRow("env-quick-files", icons.FolderOpen, locales.EnvRegQuickFiles(), "", false, nil, nil, ctx.OnOpenFiles)
-		renderQuickPanelRow("env-quick-terminal", icons.SquareTerminal, locales.EnvRegQuickTerminal(), "", false, nil, nil, ctx.OnOpenTerminal)
+		renderQuickPanelRow(quickPanelRowSpec{
+			key:     "env-quick-review",
+			icon:    icons.FileDiff,
+			title:   locales.EnvRegQuickReview(),
+			badge:   badge,
+			inline:  reviewInline,
+			onClick: ctx.OnOpenReview,
+		})
+		renderQuickPanelRow(quickPanelRowSpec{
+			key:     "env-quick-files",
+			icon:    icons.FolderOpen,
+			title:   locales.EnvRegQuickFiles(),
+			onClick: ctx.OnOpenFiles,
+		})
+		renderQuickPanelRow(quickPanelRowSpec{
+			key:     "env-quick-terminal",
+			icon:    icons.SquareTerminal,
+			title:   locales.EnvRegQuickTerminal(),
+			onClick: ctx.OnOpenTerminal,
+		})
 
 		var anchor *ui.Element
 		var openFn func() bool
@@ -73,35 +110,35 @@ func renderQuickPanelsSection(ctx ProviderContext) {
 				return rt.PluginsMenuOpen
 			}
 		}
-		renderQuickPanelRow("env-quick-plugins", icons.Puzzle, locales.EnvRegQuickPlugins(), "", true, anchor, openFn, func() {
-			if ctx.EnvState != nil {
-				ctx.EnvState.CloseMenus()
-			}
-			if rt != nil {
-				next := !rt.PluginsMenuOpen
-				rt.CloseMenus()
-				rt.PluginsMenuOpen = next
-				rt.Touch()
-			} else if ctx.OnOpenPluginMarket != nil {
-				ctx.OnOpenPluginMarket()
-			}
+		renderQuickPanelRow(quickPanelRowSpec{
+			key:        "env-quick-plugins",
+			icon:       icons.Puzzle,
+			title:      locales.EnvRegQuickPlugins(),
+			hasSubmenu: true,
+			anchor:     anchor,
+			openFn:     openFn,
+			onClick: func() {
+				if ctx.EnvState != nil {
+					ctx.EnvState.CloseMenus()
+				}
+				if rt != nil {
+					next := !rt.PluginsMenuOpen
+					rt.CloseMenus()
+					rt.PluginsMenuOpen = next
+					rt.Touch()
+				} else if ctx.OnOpenPluginMarket != nil {
+					ctx.OnOpenPluginMarket()
+				}
+			},
 		})
 	})
 }
 
 // renderQuickPanelRow 渲染概览卡片顶部高频快捷入口行；严格禁挂载 PressScale，防止「插件 >」子菜单弹出抖动。
-func renderQuickPanelRow(
-	key string,
-	ic *ui.SVG,
-	title, badge string,
-	hasSubmenu bool,
-	anchor *ui.Element,
-	openFn func() bool,
-	onClick func(),
-) {
+func renderQuickPanelRow(spec quickPanelRowSpec) {
 	r := theme.Reader()
 	btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key: key, Label: func() string { return title },
+		Key: spec.key, Label: func() string { return spec.title },
 		Tone: primitive.ToneGhost, Radius: primitive.RadiusBtn,
 	}).Group().Style(
 		s.Width(s.Fill), s.Height(quickPanelRowHeight),
@@ -109,7 +146,7 @@ func renderQuickPanelRow(
 		s.Cursor(theme.ControlCursor()), s.Background(s.Transparent),
 		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			baseBg := s.Transparent
-			if openFn != nil && openFn() {
+			if spec.openFn != nil && spec.openFn() {
 				baseBg = cur.CardHover
 			}
 			return s.Of(
@@ -120,14 +157,14 @@ func renderQuickPanelRow(
 			)
 		}),
 	)
-	if anchor != nil {
-		btn.Ref(anchor)
+	if spec.anchor != nil {
+		btn.Ref(spec.anchor)
 	}
-	if openFn != nil {
-		btn.Expanded(openFn)
+	if spec.openFn != nil {
+		btn.Expanded(spec.openFn)
 	}
-	if onClick != nil {
-		btn.OnClick(onClick)
+	if spec.onClick != nil {
+		btn.OnClick(spec.onClick)
 	}
 	btn.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10), s.MinWidth(0)).Children(func() {
@@ -143,9 +180,9 @@ func renderQuickPanelRow(
 					)
 				}),
 			).Children(func() {
-				action.AnimatedIconGroup(key+"-ic", ic, quickPanelIconSize, s.Color{})
+				action.AnimatedIconGroup(spec.key+"-ic", spec.icon, quickPanelIconSize, s.Color{})
 			})
-			ui.Text(title).Style(
+			titleStyle := []s.Attr{
 				s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium),
 				theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 					return s.Of(
@@ -155,21 +192,33 @@ func renderQuickPanelRow(
 						theme.HoverAttr(cur.Animating),
 					)
 				}),
-				s.SingleLine(true), s.Ellipsis("…"), s.Grow(1), s.MinWidth(0),
-			)
-			if badge != "" {
+				s.SingleLine(true), s.Ellipsis("…"),
+			}
+			if spec.inline != nil {
+				// 增删统计紧跟标题并与右侧文件数胶囊隔离，避免宽卡片下统计被推远或窄卡片下挤破胶囊。
+				ui.Row().Style(
+					s.Align(s.Center), s.Gap(theme.Space6),
+					s.Grow(1), s.MinWidth(0), s.Overflow(s.Clip),
+				).Children(func() {
+					ui.Text(spec.title).Style(append(titleStyle, s.NoShrink(true))...)
+					spec.inline()
+				})
+			} else {
+				ui.Text(spec.title).Style(append(titleStyle, s.Grow(1), s.MinWidth(0))...)
+			}
+			if spec.badge != "" {
 				ui.Box().Style(
 					s.Padding(1, 6), s.Radius(999), s.NoShrink(true),
 					s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Elevated })),
 				).Children(func() {
-					ui.Text(badge).Style(
+					ui.Text(spec.badge).Style(
 						s.FontSize(theme.FontMicro), s.FontFeatures("tnum"), s.FontWeight(theme.WeightMedium),
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 						s.SingleLine(true),
 					)
 				})
 			}
-			if hasSubmenu {
+			if spec.hasSubmenu {
 				ui.Icon(icons.Chevron).Style(
 					s.Width(12), s.Height(12), s.NoShrink(true),
 					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
