@@ -8081,18 +8081,6 @@ func (msgs Messages) ChatWaitingApproval() string {
 	return Catalog.Format(msgs.locale, "chatWaitingApproval", nil)
 }
 
-// BotsWaitingInGroup says "在群里等你确认"
-// in the language the app shows.
-func BotsWaitingInGroup() string {
-	return Catalog.Say("botsWaitingInGroup", nil)
-}
-
-// BotsWaitingInGroup says "在群里等你确认"
-// in the language of msgs.
-func (msgs Messages) BotsWaitingInGroup() string {
-	return Catalog.Format(msgs.locale, "botsWaitingInGroup", nil)
-}
-
 // BotsEditAgain says "重新编辑"
 // in the language the app shows.
 func BotsEditAgain() string {

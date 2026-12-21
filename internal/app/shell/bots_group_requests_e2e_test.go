@@ -1,7 +1,7 @@
 // bots_group_requests_e2e_test.go 在真实壳里验收拍档的请求就地处理：成员会话要批准时，主对话同款的卡出现在群输入框上方，
 // 写着是哪位拍档；点「允许一次」命令真的执行，点「拒绝」命令不跑、拍档接着回复；两位拍档同时等时一张一张排着并标出还剩几条，
 // 点消息上的「等你确认」把那位的排到最前并聚焦；拍档问用户问题、请用户确认计划也在同一处处理，计划能在群的右侧面板里打开。
-// 卡片入场、退场逐帧检查；拍档消息下只留「复制」，直接打开的成员会话页签只显示用户原话、不重复出卡。完全访问和帮我批准下不出批准卡，帮我批准拦下危险命令；
+// 卡片入场、退场逐帧检查；拍档消息下只留「复制」。完全访问和帮我批准下不出批准卡，帮我批准拦下危险命令；
 // 卡挂着时切到完全访问，各拍档按自己实际生效的档位重判。
 package shell
 
@@ -17,9 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chattools "plume/internal/app/chat/tools"
-	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/workflow"
@@ -297,22 +295,6 @@ func dumpTheme() string {
 	return "light"
 }
 
-// openSessionTab 在右侧面板打开拍档成员会话的只读页签（供验证页签内容与面板开关动效）。
-func (g *approvalGroup) openSessionTab(sid, title string) {
-	g.t.Helper()
-	const kind = "ext:plume.bots:session"
-	if _, ok := g.h.app.openCollabPanelTab(collab.PanelOpenRequest{
-		Kind:      state.PanelTabKind(kind),
-		Key:       kind + ":" + sid,
-		PluginID:  "plume.bots",
-		Title:     title,
-		Multiple:  true,
-		OpenPanel: true,
-	}); !ok {
-		g.t.Fatalf("打开拍档会话页签失败：sid=%s", sid)
-	}
-}
-
 func TestBotsGroupApprovalAllowRunsCommandInPlace(t *testing.T) {
 	g := openApprovalGroup(t)
 	h, m := g.h, g.m
@@ -352,38 +334,6 @@ func TestBotsGroupApprovalAllowRunsCommandInPlace(t *testing.T) {
 			t.Fatalf("拍档消息操作行不应再出现 %q", removed)
 		}
 	}
-	// 直接经宿主面板槽位打开小猫的会话页签，验证用户消息只显示群里那句原话、页签里不再出第二张卡。
-	g.openSessionTab(g.catSID, "小猫")
-	h.settle()
-	tab, ok := h.findPanelTab("ext:plume.bots:session")
-	if !ok || !h.app.panelCtrl.IsPanelOpen() {
-		t.Fatalf("右侧面板应打开拍档会话页签：%+v", h.panelTabs())
-	}
-	if meta, _ := h.app.panelTabMeta(tab.ID, tab.Kind, m); meta.Title != "小猫" {
-		t.Fatalf("页签标题应是拍档名：%+v", meta)
-	}
-	for range 40 {
-		h.tester.Advance(16 * time.Millisecond)
-		h.tester.Frame()
-	}
-	h.applyUntil("页签里显示用户原话", func() bool {
-		h.tester.Frame()
-		n := 0
-		for _, text := range h.tester.Texts() {
-			if text == "@小猫 跑一下" {
-				n++
-			}
-		}
-		return n >= 2
-	})
-	for _, leak := range []string{"[群聊「审批群」]", "现在请回复这条消息", "直接写你要发到群里的话", "【用户】"} {
-		if h.tester.HasText(leak) {
-			t.Fatalf("页签不应露出插件拼进去的上下文 %q", leak)
-		}
-	}
-	if all := g.buttons(m.ApprovalAllowOnce()); len(all) != 1 {
-		t.Fatalf("打开页签后「允许一次」仍应只在群里出现一次，实际 %d 处", len(all))
-	}
 	g.dump("bots-group-approval")
 
 	// 点「允许一次」：卡片逐帧退场，命令真的执行，这一轮收尾。
@@ -395,7 +345,7 @@ func TestBotsGroupApprovalAllowRunsCommandInPlace(t *testing.T) {
 		t.Fatal("批准后命令应真的跑起来（输出里有 hi）")
 	}
 
-	// 逐帧：收起面板时宽度只减不增直到收起，再展开时只增不减。
+	// 逐帧：展开群右侧面板后再收起时宽度只减不增直到收起，重新展开时只增不减。
 	clickToggle := func(label string) {
 		t.Helper()
 		info, ok := h.tester.AccessByRole(ui.RoleButton, label)
@@ -403,6 +353,14 @@ func TestBotsGroupApprovalAllowRunsCommandInPlace(t *testing.T) {
 			t.Fatalf("找不到面板开关 %q", label)
 		}
 		h.tester.ClickAt(info.Bounds.Center())
+	}
+	clickToggle(m.PanelToggleOpen())
+	for range 40 {
+		h.tester.Advance(16 * time.Millisecond)
+		h.tester.Frame()
+	}
+	if !h.app.panelCtrl.IsPanelOpen() {
+		t.Fatal("点击展开后群右侧面板应打开")
 	}
 	var closing []float32
 	clickToggle(m.PanelToggleClose())
@@ -423,9 +381,6 @@ func TestBotsGroupApprovalAllowRunsCommandInPlace(t *testing.T) {
 		opening = append(opening, h.app.panelCtrl.LastPanelBodyWidth())
 	}
 	assertMonotonicGrowth(t, opening)
-	if _, ok := h.findPanelTab("ext:plume.bots:session"); !ok {
-		t.Fatal("重新展开后拍档会话页签应还在")
-	}
 }
 
 func TestBotsGroupApprovalQueuesTwoPartners(t *testing.T) {
@@ -870,7 +825,7 @@ func TestBotsGroupFullAndAutoRunWithoutCards(t *testing.T) {
 }
 
 // TestBotsGroupAutoBlocksRiskyWithoutCard 帮我批准下，拍档要跑下载即执行的脚本时直接拦下：不出卡，工具卡写「已拦下」、
-// 原因另起一行，拍档拿到原因接着在群里回复。成员会话页签拉到最窄时原因换成两行。另存群里和页签的截图。
+// 原因另起一行，拍档拿到原因接着在群里回复。另存群里截图。
 func TestBotsGroupAutoBlocksRiskyWithoutCard(t *testing.T) {
 	g := openApprovalGroup(t)
 	h, m := g.h, g.m
@@ -896,42 +851,4 @@ func TestBotsGroupAutoBlocksRiskyWithoutCard(t *testing.T) {
 			t.Fatalf("拍档消息操作行不应再出现 %q", removed)
 		}
 	}
-	g.openSessionTab(g.catSID, "小猫")
-	for range 40 {
-		h.tester.Advance(16 * time.Millisecond)
-		h.tester.Frame()
-	}
-	deadline := time.Now().Add(5 * time.Second)
-	reason := strings.TrimPrefix(blocked.Summary, m.ToolSummaryBlocked(""))
-	h.applyUntil("页签里的工具卡写着已拦下", func() bool {
-		h.tester.Frame()
-		if time.Now().After(deadline) {
-			t.Fatalf("页签里找不到「已拦下」和原因 %q：%q", reason, h.tester.Texts())
-		}
-		return h.tester.HasExactText(m.ToolStatusBlocked()) && h.tester.HasExactText(reason)
-	})
-	// 窗口收窄、页签拉到最窄（并排时对话列压到最小宽）：群里那一行还够宽，原因一行写完；页签窄，原因换成两行。
-	h.app.Prefs.PanelWidth = kit.PanelMinWidth
-	h.tester.Resize(980, 760)
-	h.settle()
-	var inGroup, inTab ui.AccessInfo
-	for _, ai := range h.tester.AccessAll() {
-		if ai.Role != ui.RoleText || ai.Name != reason {
-			continue
-		}
-		if inGroup.Name == "" || ai.Bounds.X < inGroup.Bounds.X {
-			inGroup = ai
-		}
-		if ai.Bounds.X > inTab.Bounds.X {
-			inTab = ai
-		}
-	}
-	if inTab.Bounds.X <= inGroup.Bounds.X || inTab.Bounds.H < inGroup.Bounds.H*1.5 || inTab.Bounds.H > inGroup.Bounds.H*2.4 {
-		t.Fatalf("页签最窄时原因应换成两行：群里 %+v，页签 %+v", inGroup.Bounds, inTab.Bounds)
-	}
-	// 页签只读：回复下面只留复制，不放重试；要重来回到群里说。
-	if _, ok := h.tester.AccessByRole(ui.RoleButton, m.RetryConfirmButton()); ok {
-		t.Fatal("拍档页签是只读的，回复下面不应有「重试」")
-	}
-	g.dump("bots-group-auto-blocked-detail")
 }

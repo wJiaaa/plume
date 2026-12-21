@@ -1,84 +1,15 @@
 // panel.go 衔接拍档页与主对话的右侧面板：群页把群的工作项目与成员会话声明成面板的作用域，
-// 成员会话只读页签（标签写「拍档 · 项目」）仍可由宿主面板打开，要用户处理的请求在群输入框上方处理，
-// 页签里不重复，用户消息只显示群里那句原话，回复里写给其他拍档的交接记录也不显示。
+// 并为请求卡提供本群与跨群拍档的来源标签。
 package bots
 
 import (
-	"encoding/json"
 	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
 )
-
-// sessionPanelSlot 是右侧面板会话页签的槽位 ID，须与 plume.bots 清单里的 SessionPanelSlotID 一致。
-const sessionPanelSlot = "session"
-
-// BuildSessionPanel 渲染右侧面板里的一个拍档会话页签。须在 MyGo UI 主线程调用；跟随的会话取自页签的 Key。
-func BuildSessionPanel(v pluginsurface.View, host pluginsurface.NativeHost) {
-	sid := sessionOfTab(v)
-	if sid == "" || host.Chat == nil {
-		buildChatUnavailable()
-		return
-	}
-	host.Chat(chatSpec{
-		SessionID: sid, ReadOnly: true, NoRequests: true, WaitingText: locales.BotsWaitingInGroup, UserText: triggerText, ReplyText: dropHandoff,
-		Unavailable: buildChatUnavailable,
-	})
-}
-
-// dropHandoff 去掉回复末尾写给其他拍档接力用的交接记录（<handoff>…</handoff>，群里也不显示，见插件的 team.go）；
-// 没有交接记录或回复里只有它时返回空串，宿主照原文显示。
-func dropHandoff(text string) string {
-	i := strings.LastIndex(text, "<handoff>")
-	if i < 0 {
-		return ""
-	}
-	clean := strings.TrimSpace(text[:i])
-	if j := strings.Index(text[i:], "</handoff>"); j >= 0 {
-		if tail := strings.TrimSpace(text[i+j+len("</handoff>"):]); tail != "" {
-			clean = strings.TrimSpace(clean + "\n\n" + tail)
-		}
-	}
-	return clean
-}
-
-// 插件发给成员会话的每一轮输入里，群里要回复的那条消息夹在这几句之间（见插件的 prompt.go 与 team.go，
-// 那边有测试守着这几句不变）。两种界面语言各一套。
-var triggerMarks = []struct{ open, close, merge, attach, user string }{
-	{"\n现在请回复这条消息：\n", "\n\n直接写你要发到群里的话", "\n\n合回任务：", "\n附件（本机文件，用工具读取）：", "用户"},
-	{"\nReply to this message now:\n", "\n\nWrite only what you want to post", "\n\nMerge-back task: ", "\nAttachments (local files, read them with your tools): ", "User"},
-}
-
-// triggerText 从插件拼好的一轮输入里取出群里要回复的那条消息：用户的话照原文，别人的话前面带上名字和冒号。
-// 认不出格式（例如用户在页签外直接和会话说话）时返回空串，宿主照原文显示。
-func triggerText(text string) string {
-	for _, mk := range triggerMarks {
-		i, j := strings.Index(text, mk.open), strings.LastIndex(text, mk.close)
-		if i < 0 || j < i+len(mk.open) {
-			continue
-		}
-		body := text[i+len(mk.open) : j]
-		body, _, _ = strings.Cut(body, mk.merge)
-		body, _, _ = strings.Cut(body, mk.attach)
-		rest, ok := strings.CutPrefix(body, "【")
-		if !ok {
-			return strings.TrimSpace(body)
-		}
-		author, said, ok := strings.Cut(rest, "】")
-		if !ok {
-			return strings.TrimSpace(body)
-		}
-		if said = strings.TrimSpace(said); author == mk.user {
-			return said
-		}
-		return author + "：" + said
-	}
-	return ""
-}
 
 // groupSessions 列出群里各位拍档的会话和给用户看的叫法（「拍档」或「拍档 · 项目」）：群记录里的，
 // 加上正在回复、群记录还没刷新到的那几次所在的会话。响应式。
@@ -104,21 +35,6 @@ func (ws *botsWorkspace) groupSessions(c *groupConv) map[string]string {
 		}
 	}
 	return out
-}
-
-// sessionOfTab 从页签的初始上下文取出它跟随的会话：宿主给的 tabKey 形如 ext:<插件>:<槽位>:<会话 ID>。
-func sessionOfTab(v pluginsurface.View) string {
-	var ctx struct {
-		TabKey string `json:"tabKey"`
-	}
-	if json.Unmarshal(v.InitialContext, &ctx) != nil {
-		return ""
-	}
-	sid, ok := strings.CutPrefix(ctx.TabKey, "ext:"+v.PluginID+":"+v.SlotID+":")
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(sid)
 }
 
 // sessionLabel 是成员会话给用户看的名字：拍档自己目录里的会话只写拍档名，项目里的写「拍档 · 项目名」。

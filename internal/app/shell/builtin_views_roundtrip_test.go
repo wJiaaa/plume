@@ -1,7 +1,7 @@
 // builtin_views_roundtrip_test.go 实现 T04 与 W01–W35 全链路验收测试：
 // 覆盖 SQLite v6 级联删除与账本保留、真实主壳目录缓存与受保护审批拦截、
 // 14 个内置契约插件经真实 Runtime + Store + pluginsdk.Server + pluginui.Manager 的写/读/错/重启重读闭环、
-// 声明式/命令与 session-status-cards 双槽回归、身份防错投，以及全部 30 项原生绑定冷启动 Mount/RPC/Unmount 与竞态边界。
+// 声明式/命令与 session-status-cards 双槽回归、身份防错投，以及全部 29 项原生绑定冷启动 Mount/RPC/Unmount 与竞态边界。
 package shell
 
 import (
@@ -246,7 +246,7 @@ func queryTableCount(t *testing.T, eng *sqlitedb.Engine, table, sessionID string
 	return sqlitedb.RowOf(rows.Values[0]).Int(0)
 }
 
-// TestBuiltinViewRoundTrip 按 T04 验收规程完整覆盖 W01–W35 数据库、缓存、主壳入口、14 插件真实 RPC 往返与 30 键冷启动生命周期。
+// TestBuiltinViewRoundTrip 按 T04 验收规程完整覆盖 W01–W35 数据库、缓存、主壳入口、14 插件真实 RPC 往返与 29 键冷启动生命周期。
 func TestBuiltinViewRoundTrip(t *testing.T) {
 	// W30 与全链路浏览器测试隔离：将 Chrome 用户数据目录指向空临时目录，绝不触碰宿主机真实 Chrome Local State。
 	t.Setenv("PLUME_CHROME_USER_DATA_DIR", t.TempDir())
@@ -459,7 +459,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 
 	t.Run("W03_W04_CatalogCacheAndOriginIsolation", func(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
-		// W03：真实目录含 15 份内置清单与 30 项静态原生键。
+		// W03：真实目录含 15 份内置清单与 29 项静态原生键。
 		cat := collectBuiltinSlotCatalog(env.pluginRT)
 		if err := env.h.app.pluginUIMgr.ValidateBuiltinViewBindings(cat); err != nil {
 			t.Fatalf("W03 ValidateBuiltinViewBindings 失败: %v", err)
@@ -1685,9 +1685,9 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 
 	t.Run("W34_W35_All30ColdStartMountRPCUnmountAndRaces", func(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
-		s1 := seedTestSession(t, env.h, "W35 全量30键冷启动会话", nil)
+		s1 := seedTestSession(t, env.h, "W35 全量29键冷启动会话", nil)
 
-		// 为全部 30 项静态原生键指定真实插件后端实现的 RPC 探测方法（严禁返回 CodeUnsupported）。
+		// 为全部 29 项静态原生键指定真实插件后端实现的 RPC 探测方法（严禁返回 CodeUnsupported）。
 		rpcProbeFor := map[string]struct {
 			method string
 			args   func(mountSeq uint64) string
@@ -1708,8 +1708,8 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			"plume.bots":          {method: "bots.list", args: func(uint64) string { return `{}` }},
 		}
 
-		// W35 Part 1：对全部 30 项静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> InvokeUIRPC -> OnUIUnmount。
-		for idx, item := range expected30BuiltinNativeKeys {
+		// W35 Part 1：对全部 29 项静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> InvokeUIRPC -> OnUIUnmount。
+		for idx, item := range expected29BuiltinNativeKeys {
 			surfID := fmt.Sprintf("w35:%s:%s:%s:%d", item.code, item.key.PluginID, item.key.SlotID, idx+1)
 			mountSeq := uint64(idx + 1)
 			var instGen string
@@ -1771,7 +1771,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		}
 
 		// W35 Part 1b：直连全部 14 个真实内置插件的 ContractSpec（真实 pluginsdk.Server），
-		// 以同步 KindRequest(OpUIUnmount) 证明全部 30 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
+		// 以同步 KindRequest(OpUIUnmount) 证明全部 29 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
 		// 并对有状态事件广播插件实证卸载后不再向已卸载 surfaceId 发布新事件（同步 ContractSpec 通道 + 真实 Runtime 通知通道双层验证）。
 		t.Run("all_14_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
 			contractRunners := map[string]func(context.Context, io.Reader, io.Writer) error{
@@ -1798,7 +1798,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				code string
 				key  pluginui.NativeViewKey
 			}, 14)
-			for _, item := range expected30BuiltinNativeKeys {
+			for _, item := range expected29BuiltinNativeKeys {
 				keysByPlugin[item.key.PluginID] = append(keysByPlugin[item.key.PluginID], item)
 			}
 
@@ -1808,7 +1808,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			for pid, runStream := range contractRunners {
 				items := keysByPlugin[pid]
 				if len(items) == 0 {
-					t.Fatalf("W35 插件 %s 在 30 键清单中无条目", pid)
+					t.Fatalf("W35 插件 %s 在 29 键清单中无条目", pid)
 				}
 				testedPlugins[pid] = true
 
@@ -1931,7 +1931,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				}
 				peer.close()
 			}
-			if len(testedPlugins) != 14 || pluginSideUnmounts.Load() != 30 {
+			if len(testedPlugins) != 14 || pluginSideUnmounts.Load() != 29 {
 				t.Fatalf("W35-direct 插件侧真实卸载统计不完整: plugins=%d unmounts=%d", len(testedPlugins), pluginSideUnmounts.Load())
 			}
 

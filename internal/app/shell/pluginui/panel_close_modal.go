@@ -28,8 +28,6 @@ import (
 const (
 	canonicalPanelKindBrowser = "ext:plume.browser:browser-panel"
 	canonicalPanelKindPreview = "ext:plume.preview:preview-panel"
-	// canonicalPanelKindBotsSession 是拍档的会话页签，只由拍档页按需打开。
-	canonicalPanelKindBotsSession = "ext:plume.bots:session"
 )
 
 type closeCheckKey struct {
@@ -377,9 +375,6 @@ func applyBuiltinPanelSpecMetadata(_ ExternalSlotEntry, spec *stateplugins.Plugi
 		spec.TailKey = ui.KeyB
 	case canonicalPanelKindPreview:
 		spec.Available = needSession
-	case canonicalPanelKindBotsSession:
-		// 页签要带上具体的成员会话才有内容，所以不进开始页和「+」菜单。
-		spec.Available = func(stateplugins.PanelAvailabilityContext) bool { return false }
 	}
 }
 

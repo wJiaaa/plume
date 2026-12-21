@@ -137,43 +137,6 @@ func TestTurnInputSignsHistoryAndKeepsRecentPart(t *testing.T) {
 	}
 }
 
-// TestTurnInputKeepsMarksTheSessionTabReads 守着宿主拍档视图认的那几句：会话页签按它们从一轮输入里取出群里要回复的那句话，
-// 只显示用户原话、不显示交接记录（见 internal/app/state/extensions/views/collab/bots/panel.go）。改了这里要同步改那边。
-func TestTurnInputKeepsMarksTheSessionTabReads(t *testing.T) {
-	bots := []Bot{{ID: "ba", Name: "A"}, {ID: "bb", Name: "B"}}
-	in := turnInput{
-		group:   Group{Name: "周会", Members: []GroupMember{{BotID: "ba"}, {BotID: "bb"}}},
-		self:    bots[0],
-		bots:    bots,
-		trigger: GroupMessage{Author: AuthorUser, Text: "@A 你来总结", Attachments: []string{"/tmp/a.png"}},
-	}
-	zh := in.render()
-	for _, want := range []string{"\n现在请回复这条消息：\n【用户】@A 你来总结", "\n附件（本机文件，用工具读取）：", "\n\n直接写你要发到群里的话"} {
-		if !strings.Contains(zh, want) {
-			t.Fatalf("中文输入缺少页签认的 %q:\n%s", want, zh)
-		}
-	}
-	in.locale = "en"
-	en := in.render()
-	for _, want := range []string{"\nReply to this message now:\n【User】@A 你来总结", "\nAttachments (local files, read them with your tools): ", "\n\nWrite only what you want to post"} {
-		if !strings.Contains(en, want) {
-			t.Fatalf("英文输入缺少页签认的 %q:\n%s", want, en)
-		}
-	}
-	in.merge, in.trigger.Worktree = true, "bots/b-1"
-	if out := in.render(); !strings.Contains(out, "\n\nMerge-back task: ") {
-		t.Fatalf("英文合回任务的开头变了:\n%s", out)
-	}
-	in.locale = ""
-	if out := in.render(); !strings.Contains(out, "\n\n合回任务：") {
-		t.Fatalf("中文合回任务的开头变了:\n%s", out)
-	}
-	// 页签按这对标记去掉回复里的交接记录（见宿主拍档视图 panel.go 的 dropHandoff）。
-	if handoffOpen != "<handoff>" || handoffClose != "</handoff>" {
-		t.Fatalf("交接记录的标记变了：%q %q", handoffOpen, handoffClose)
-	}
-}
-
 // fakeMembers 模拟宿主的成员会话：启动后进入运行，测试调用 finish 交卷或经 stop 打断。
 type fakeMembers struct {
 	mu       sync.Mutex
