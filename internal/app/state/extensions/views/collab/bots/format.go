@@ -1,10 +1,12 @@
-// format.go 提供「拍档」视图的纯函数：左栏排序与过滤、状态档位、头像轮换、权限档位换算，以及群主接任和项目显示名。
+// format.go 提供「拍档」视图的纯函数：左栏排序与过滤、状态档位、头像轮换、权限档位换算、
+// 群主接任与项目显示名，以及群消息时间线分段聚合、整段复制正文与间距判断。
 package bots
 
 import (
 	"cmp"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 
@@ -274,4 +276,116 @@ func formatClock(ms int64) string {
 		return at.Format("15:04")
 	}
 	return at.Format("1/2 15:04")
+}
+
+func isReplyAuthor(author string) bool {
+	return author != authorUser && author != authorSystem
+}
+
+// segmentHeadSeqs 按时间线顺序返回每段的首条消息序号：用户消息与可见系统提示各自独立一段，
+// 同一位拍档连续发出的可见回复（含失败后收成淡色说明的条目，忽略不可见系统消息）合并为一段。
+func (c *groupConv) segmentHeadSeqs() []int64 {
+	var out []int64
+	lastAuthor := ""
+	for _, m := range c.msgs {
+		if !visibleMsg(m) {
+			continue
+		}
+		if isReplyAuthor(m.Author) && isReplyAuthor(lastAuthor) && m.Author == lastAuthor {
+			continue
+		}
+		out = append(out, m.Seq)
+		lastAuthor = m.Author
+	}
+	return out
+}
+
+// segmentSeqs 返回以 headSeq 开头的这一段里的全部可见消息序号（保持时间顺序）。
+func (c *groupConv) segmentSeqs(headSeq int64) []int64 {
+	i := sort.Search(len(c.msgs), func(i int) bool { return c.msgs[i].Seq >= headSeq })
+	if i >= len(c.msgs) || c.msgs[i].Seq != headSeq || !visibleMsg(c.msgs[i]) {
+		return nil
+	}
+	head := c.msgs[i]
+	if !isReplyAuthor(head.Author) {
+		return []int64{head.Seq}
+	}
+	out := []int64{head.Seq}
+	for j := i + 1; j < len(c.msgs); j++ {
+		m := c.msgs[j]
+		if !visibleMsg(m) {
+			continue
+		}
+		if m.Author != head.Author {
+			break
+		}
+		out = append(out, m.Seq)
+	}
+	return out
+}
+
+// segmentCopyText 拼接整段内的非空正文（以空行分隔），跳过淡色失败说明与状态说明。
+func (c *groupConv) segmentCopyText(headSeq int64) string {
+	_ = c.rev.Get()
+	var parts []string
+	for _, seq := range c.segmentSeqs(headSeq) {
+		if m, ok := c.message(seq); ok && strings.TrimSpace(m.Text) != "" {
+			parts = append(parts, m.Text)
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// msgTopGap 返回段首消息的上间距：首条可见消息为 0，其余段之间为 groupGap。
+func (c *groupConv) msgTopGap(seq int64) float32 {
+	_ = c.rev.Get()
+	if _, hasPrev := c.prevVisibleMsg(seq); !hasPrev {
+		return 0
+	}
+	return groupGap
+}
+
+// hasLiveContinuation 报告 headSeq 这段末尾是否紧跟着同一位拍档正在生成的回复。
+func (c *groupConv) hasLiveContinuation(headSeq int64) bool {
+	_ = c.rev.Get()
+	running := c.latestJobs(jobRunning)
+	if len(running) == 0 {
+		return false
+	}
+	last, ok := c.lastVisibleMsg()
+	return ok && isReplyAuthor(last.Author) && running[0].BotID == last.Author && slices.Contains(c.segmentSeqs(headSeq), last.Seq)
+}
+
+// jobContinuation 计算运行中回复是否为续条及对应的上间距。
+func (c *groupConv) jobContinuation(jobID int64, botID string, paraGap float32) (continued bool, topGap float32) {
+	_ = c.rev.Get()
+	running := c.latestJobs(jobRunning)
+	idx := slices.IndexFunc(running, func(j replyJob) bool { return j.ID == jobID })
+	if idx < 0 {
+		return false, groupGap
+	}
+	if idx == 0 {
+		last, hasPrev := c.lastVisibleMsg()
+		if !hasPrev {
+			return false, 0
+		}
+		if last.Author == botID {
+			return true, paraGap
+		}
+		return false, groupGap
+	}
+	if running[idx-1].BotID == botID {
+		return true, paraGap
+	}
+	return false, groupGap
+}
+
+// isLatestSeg 判断 headSeq 是否为群里最新一段拍档回复（且后面没有正在运行中的回复）。
+func (c *groupConv) isLatestSeg(headSeq int64) bool {
+	_ = c.rev.Get()
+	if len(c.latestJobs(jobRunning)) > 0 {
+		return false
+	}
+	last, ok := c.lastVisibleMsg()
+	return ok && isReplyAuthor(last.Author) && slices.Contains(c.segmentSeqs(headSeq), last.Seq)
 }

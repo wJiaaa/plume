@@ -16,19 +16,35 @@ import (
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/markdownstyle"
 	"plume/internal/ui/tokens/theme"
 )
 
 const (
-	replyAvatarSize  = 28
-	timelineMaxWidth = 780
-	followSlack      = 48
-	emptyPileSize    = 64
-	groupGap         = 18
-	continuedGap     = 7
+	replyAvatarSize      = 28
+	timelineMaxWidth     = 780
+	followSlack          = 48
+	emptyPileSize        = 64
+	groupGap             = 18
+	defaultReplyFontSize = 14
 	// composerGap 对齐主对话长对话滚到底实测稳态净距（最后一条消息含操作行底边到输入框顶边 34px）。
 	composerGap = 34
 )
+
+// replyParaGap 返回一条回复正文内两段话之间的像素间距（跟随阅读排版方案与正文字号）。
+func (t *timeline) replyParaGap() float32 {
+	bs := markdownstyle.Reader().Get().BlockSpacing
+	if bs <= 0 {
+		bs = markdownstyle.DefaultProfile().BlockSpacing
+	}
+	fs := float32(defaultReplyFontSize)
+	if t.p.deps.FontSize != nil {
+		if v := t.p.deps.FontSize(); v > 0 {
+			fs = v
+		}
+	}
+	return bs * fs
+}
 
 type timeline struct {
 	p      *pageCtrl
@@ -93,6 +109,10 @@ func (t *timeline) build() {
 		}
 		return out
 	}, slices.Equal)
+	segHeads := ui.NewMemoFunc(func() []int64 {
+		_ = c.rev.Get()
+		return c.segmentHeadSeqs()
+	}, slices.Equal)
 	running := ui.NewMemoFunc(func() []replyJob {
 		_ = c.rev.Get()
 		return c.latestJobs(jobRunning)
@@ -121,7 +141,7 @@ func (t *timeline) build() {
 			).Children(func() {
 				ui.Column().Key("bots-tl-col-"+c.gid).Style(s.Width(s.Fill), s.MaxWidth(timelineMaxWidth)).Children(func() {
 					ui.Show(empty, t.buildEmpty)
-					ui.For(seqs, func(seq int64) int64 { return seq }, t.buildMessage)
+					ui.For(segHeads, func(seq int64) int64 { return seq }, t.buildMessage)
 					ui.For(running, func(j replyJob) int64 { return j.ID }, t.buildLive)
 					ui.Show(func() bool { return queued() != "" }, func() { t.buildQueued(queued) })
 				})
@@ -302,82 +322,109 @@ func (t *timeline) msgKey(seq int64) string {
 	return "bots-msg-" + t.c.gid + "-" + itoa(seq)
 }
 
-// buildReply 渲染成员回复：首条显示头像、名字、项目名与时间，同一拍档相邻续条省去头部并与首条正文左对齐。
-func (t *timeline) buildReply(m groupMessage) {
+// buildReply 把同一位拍档连着发出的消息（含失败后收成淡色说明的条目）渲染为同一段：
+// 头部只在段首显示一次，段内条与条之间采用正文段落间距，悬停区域覆盖整段，操作行只在段末放一个「复制」。
+func (t *timeline) buildReply(head groupMessage) {
 	r := theme.Reader()
-	ws := t.p.ws
-	key := t.msgKey(m.Seq)
+	ws, c := t.p.ws, t.c
+	headKey := t.msgKey(head.Seq)
+	segKey := "bots-seg-" + c.gid + "-" + itoa(head.Seq)
 	hovered := ui.NewSignal(false)
-	continued := ui.NewMemo(func() bool { return t.c.isContinuedMsg(m.Seq) })
-	bot := func() botRecord { return ws.readRecord(m.Author) }
+	bot := func() botRecord { return ws.readRecord(head.Author) }
 	name := func() string {
 		if n := bot().Name; n != "" {
 			return n
 		}
 		return locales.BotsFormerMember()
 	}
-	row := ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
-		return s.Padding(t.c.msgTopGap(m.Seq), 0, 0, 0)
+	memberSeqs := ui.NewMemoFunc(func() []int64 {
+		_ = c.rev.Get()
+		return c.segmentSeqs(head.Seq)
+	}, slices.Equal)
+	row := ui.Row().Key(segKey).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
+		return s.Padding(c.msgTopGap(head.Seq), 0, 0, 0)
 	}))
 	row.OnHover(hovered.Set).Children(func() {
 		ui.Box().Style(s.Width(replyAvatarSize), s.NoShrink(true)).Children(func() {
-			ui.Show(func() bool { return !continued.Get() }, func() {
-				buildAvatar(key+"-av", t.p.deps, func() string { return bot().Avatar }, replyAvatarSize)
-			})
+			buildAvatar(headKey+"-av", t.p.deps, func() string { return bot().Avatar }, replyAvatarSize)
 		})
-		ui.Column().Key(key+"-body").Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
-			ui.Show(func() bool { return !continued.Get() }, func() {
-				ui.Row().Key(key+"-head").Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.MinHeight(22)).Children(func() {
-					ui.Text(name).Style(
-						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+		ui.Column().Key(segKey+"-body").Style(s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Row().Key(headKey+"-head").Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.MinHeight(22), s.Margin(0, 0, theme.Space4, 0)).Children(func() {
+				ui.Text(name).Style(
+					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				)
+				if head.Project != "" {
+					ui.Text(func() string { return "· " + ws.projectName(c.gid, head.Project) }).Key(headKey+"-project").Style(
+						s.FontSize(theme.FontLabel), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 					)
-					if m.Project != "" {
-						ui.Text(func() string { return "· " + ws.projectName(t.c.gid, m.Project) }).Key(key+"-project").Style(
-							s.FontSize(theme.FontLabel), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
-							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-						)
-					}
-					if m.By != "" && m.By != authorUser {
-						ui.Text(func() string { return locales.BotsRelayFrom(ws.botName(m.By)) }).Style(
-							s.FontSize(theme.FontLabel), s.SingleLine(true),
-							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-						)
-					}
-					ui.Text(formatClock(m.At)).Style(
-						s.FontSize(theme.FontLabel), s.SingleLine(true), s.FontFeatures("tnum"),
+				}
+				if head.By != "" && head.By != authorUser {
+					ui.Text(func() string { return locales.BotsRelayFrom(ws.botName(head.By)) }).Style(
+						s.FontSize(theme.FontLabel), s.SingleLine(true),
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 					)
-				})
+				}
+				ui.Text(formatClock(head.At)).Style(
+					s.FontSize(theme.FontLabel), s.SingleLine(true), s.FontFeatures("tnum"),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+				)
 			})
-			// 回复完也照主对话列出这一轮调过的工具，按这次回复的起止时间认出成员会话里对应的那一轮。回复和回复进度分两次读到，
-			// 写出它的会话可能晚一步才认得出，所以随群状态重新认。
-			if tools := t.p.deps.TurnTools; tools != nil && m.StartedAt > 0 {
-				ui.DynamicOn(func() string {
-					_ = t.c.rev.Get()
-					return t.c.replySession(m.Seq)
-				}, func(sid string) {
-					if sid != "" {
-						tools(key+"-tools", sid, m.StartedAt, m.At)
-					}
+			ui.Column().Key(segKey+"-items").Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+				return s.Gap(t.replyParaGap())
+			})).Children(func() {
+				ui.For(memberSeqs, func(seq int64) int64 { return seq }, t.buildReplyItem)
+			})
+			ui.Show(func() bool {
+				return c.segmentCopyText(head.Seq) != "" && !c.hasLiveContinuation(head.Seq)
+			}, func() {
+				ui.Box().Style(s.Margin(theme.Space4, 0, 0, 0)).Children(func() {
+					t.buildReplyActions(
+						segKey,
+						func() string { return c.segmentCopyText(head.Seq) },
+						row,
+						hovered.Get,
+						func() bool { return c.isLatestSeg(head.Seq) },
+						theme.ReducedOf(r),
+					)
 				})
-			}
-			if m.Text != "" {
-				t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", SessionID: t.c.replySession(m.Seq), Text: m.Text})
-			}
-			if m.Status != "" {
-				t.buildStatusNote(key, m)
-			}
-			ui.Show(func() bool { return m.Text != "" }, func() {
-				t.buildReplyActions(key, m.Text, row, hovered.Get, func() bool { return t.c.isLatestReply(m.Seq) }, theme.ReducedOf(r))
 			})
 		})
 	})
 }
 
+func (t *timeline) buildReplyItem(seq int64) {
+	m, ok := t.c.message(seq)
+	if !ok {
+		return
+	}
+	key := t.msgKey(m.Seq)
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+		// 回复完也照主对话列出这一轮调过的工具，按这次回复的起止时间认出成员会话里对应的那一轮。回复和回复进度分两次读到，
+		// 写出它的会话可能晚一步才认得出，所以随群状态重新认。
+		if tools := t.p.deps.TurnTools; tools != nil && m.StartedAt > 0 {
+			ui.DynamicOn(func() string {
+				_ = t.c.rev.Get()
+				return t.c.replySession(m.Seq)
+			}, func(sid string) {
+				if sid != "" {
+					tools(key+"-tools", sid, m.StartedAt, m.At)
+				}
+			})
+		}
+		if m.Text != "" {
+			t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", SessionID: t.c.replySession(m.Seq), Text: m.Text})
+		}
+		if m.Status != "" {
+			t.buildStatusNote(key, m)
+		}
+	})
+}
+
 func (t *timeline) buildReplyActions(
 	key string,
-	text string,
+	textFn func() string,
 	focusTarget ui.Element,
 	hovered, alwaysShown func() bool,
 	reduced func() bool,
@@ -393,7 +440,7 @@ func (t *timeline) buildReplyActions(
 		Copied:      copied,
 		Reduced:     reduced,
 		Children: func() {
-			buildTimelineCopyButton(key+"-copy", func() string { return text }, copied)
+			buildTimelineCopyButton(key+"-copy", textFn, copied)
 		},
 	})
 }
@@ -486,11 +533,11 @@ func (t *timeline) buildLive(j replyJob) {
 	})
 	live := func() memberLive { return deps.live(sid.Get()) }
 	continued := ui.NewMemo(func() bool {
-		cont, _ := t.c.jobContinuation(j.ID, j.BotID)
+		cont, _ := t.c.jobContinuation(j.ID, j.BotID, t.replyParaGap())
 		return cont
 	})
 	row := ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
-		_, gap := t.c.jobContinuation(j.ID, j.BotID)
+		_, gap := t.c.jobContinuation(j.ID, j.BotID, t.replyParaGap())
 		return s.Padding(gap, 0, 0, 0)
 	}))
 	row.Children(func() {

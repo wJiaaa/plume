@@ -87,6 +87,8 @@ type NativeHost struct {
 	ModelMenu func(spec ModelMenuSpec)
 	// Permission 返回全局权限档位（ask / auto / full）；响应式。
 	Permission func() string
+	// FontSize 返回界面正文字号（px）；响应式，为空时按默认 14px。
+	FontSize func() float32
 	// AvatarKeys 按固定顺序列出内置的动物头像键。
 	AvatarKeys []string
 	// Avatar 返回头像位图，未知键返回 nil。

@@ -381,7 +381,7 @@ func TestGroupTimelineConsecutiveRepliesMerge(t *testing.T) {
 	if e.tt.HasText(locales.In("zh-Hans").CommonRetry()) {
 		t.Fatalf("紧随重试成功后原失败卡不应再显示重试按钮，texts=%q", e.tt.Texts())
 	}
-	// 续条与首条正文左边对齐，且同人间距小于异人间距。
+	// 续条与首条正文左边对齐；同人段内不插操作行，段内条间距等于默认正文两段间距（0.86 * 14 = 12.04px）。
 	mustFind := func(s string) ui.Rect {
 		r, ok := e.tt.Find(s)
 		if !ok {
@@ -392,31 +392,63 @@ func TestGroupTimelineConsecutiveRepliesMerge(t *testing.T) {
 	a1 := mustFind("md:A-1")
 	a2 := mustFind("md:A-2")
 	b1 := mustFind("md:B-1")
+	a3 := mustFind("md:A-3")
+	a4 := mustFind("md:A-4-retry-ok")
+	a5 := mustFind("md:A-5-after-notice")
 	a6 := mustFind("md:A-6-after-user")
 	aLive := mustFind("md:A-live")
 	if a2.X != a1.X || b1.X != a1.X || aLive.X != a6.X {
 		t.Fatalf("正文左边未对齐：a1.X=%.1f a2.X=%.1f b1.X=%.1f a6.X=%.1f aLive.X=%.1f", a1.X, a2.X, b1.X, a6.X, aLive.X)
 	}
-	// 从上一条消息操作行底边量到下一条正文顶边（排除每条自带的 4px gap + 30px 操作行）。
-	copyAfter := func(top, limit float32, label string) ui.Rect {
+	copyBetween := func(top, limit float32) []ui.Rect {
+		var out []ui.Rect
 		for _, info := range e.tt.AccessAll() {
 			if info.Role == ui.RoleButton && info.Name == locales.In("zh-Hans").CommonCopy() && info.Bounds.Y >= top && info.Bounds.Y < limit {
-				return info.Bounds
+				out = append(out, info.Bounds)
 			}
 		}
-		t.Fatalf("找不到 %s 的复制按钮（范围 %.1f..%.1f）", label, top, limit)
-		return ui.Rect{}
+		return out
 	}
-	a1Copy := copyAfter(a1.Y+a1.H, a2.Y, "A-1")
-	a2Copy := copyAfter(a2.Y+a2.H, b1.Y, "A-2")
-	sameGap := a2.Y - (a1Copy.Y + a1Copy.H)
-	diffGap := b1.Y - (a2Copy.Y + a2Copy.H)
-	if sameGap < 6 || sameGap > 8 {
-		t.Fatalf("同人连续消息间距（操作行底→下条正文顶）应在 6–8px，实际 %.1fpx (a1=%+v copy=%+v a2=%+v)", sameGap, a1, a1Copy, a2)
+	// A-1 与 A-2 之间不应再有操作行；段末只有 A-2 下方一个复制按钮。
+	if between := copyBetween(a1.Y+a1.H, a2.Y); len(between) != 0 {
+		t.Fatalf("同一段 A-1 与 A-2 之间不应预留操作行：%v", between)
 	}
-	// 不同人之间多了新组首条的头部行（22px minHeight + 4px gap），即 18 + 26 = 44px。
+	a2Copies := copyBetween(a2.Y+a2.H, b1.Y)
+	if len(a2Copies) != 1 {
+		t.Fatalf("第一段末尾应恰好有一个复制按钮：%v", a2Copies)
+	}
+	sameGap := a2.Y - (a1.Y + a1.H)
+	if sameGap < 11.5 || sameGap > 12.6 {
+		t.Fatalf("同人段内条间距应等于默认正文两段间距（~12.0px），实际 %.2fpx (a1=%+v a2=%+v)", sameGap, a1, a2)
+	}
+	// 不同人之间保持不变（操作行底→下段正文顶含 18px 段间距 + 22px 头部行 + 4px 间距 = 44px）。
+	diffGap := b1.Y - (a2Copies[0].Y + a2Copies[0].H)
 	if diffGap < 43 || diffGap > 45 {
-		t.Fatalf("不同人之间间距（含 22px 头部行与 4px 间距）应在 44px 左右，实际 %.1fpx (a2=%+v copy=%+v b1=%+v)", diffGap, a2, a2Copy, b1)
+		t.Fatalf("不同人之间间距（含 22px 头部行与 4px 间距）应在 44px 左右，实际 %.1fpx (copy=%+v b1=%+v)", diffGap, a2Copies[0], b1)
+	}
+	// A-3（淡色失败说明）与 A-4 重试成功合并：中间无复制按钮，A-4 下方恰好一个复制按钮。
+	if between := copyBetween(a3.Y+a3.H, a4.Y); len(between) != 0 {
+		t.Fatalf("失败说明与重试成功之间不应有操作行：%v", between)
+	}
+	a4Copies := copyBetween(a4.Y+a4.H, a5.Y)
+	if len(a4Copies) != 1 {
+		t.Fatalf("失败说明+重试成功段末应恰好有一个复制按钮：%v", a4Copies)
+	}
+	// A-6 末尾正跟着同一位拍档的运行中回复 A-live，中间不留操作行空隙。
+	if between := copyBetween(a6.Y+a6.H, aLive.Y); len(between) != 0 {
+		t.Fatalf("紧跟同位拍档运行中回复时不应插操作行空隙：%v", between)
+	}
+	// 点击 A-1/A-2 段末复制，应拼接整段正文（以空行分隔）。
+	e.tt.ClickAt(a2Copies[0].Center())
+	e.settle()
+	if got := e.tt.Clipboard(); got != "A-1\n\nA-2" {
+		t.Fatalf("整段复制应拼接 A-1 和 A-2，实际 %q", got)
+	}
+	// 点击 A-3/A-4 段末复制，应只拼接正文并跳过淡色失败说明「出错了：网络中断」。
+	e.tt.ClickAt(a4Copies[0].Center())
+	e.settle()
+	if got := e.tt.Clipboard(); got != "A-3\n\nA-4-retry-ok" {
+		t.Fatalf("失败说明+重试成功整段复制应跳过淡色说明，实际 %q", got)
 	}
 	e.assertClean()
 }

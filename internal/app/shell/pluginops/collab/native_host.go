@@ -52,6 +52,9 @@ func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
 		_ = a.Signals.Signal(kit.DomainSettings).Get()
 		return string(a.Prefs.ResolvedPermissionMode())
 	}
+	out.FontSize = func() float32 {
+		return cmp.Or(a.SettingsSignals().FontSize.Get(), a.Prefs.FontSizeValue())
+	}
 	out.Models = func() []pluginsurface.ModelInfo {
 		_ = a.Signals.Signal(kit.DomainSettings).Get()
 		return modelInfos(a.Models)
