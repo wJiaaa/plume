@@ -202,3 +202,107 @@ func TestViewStopWhenRunningAndInsertAtCaret(t *testing.T) {
 	e.settle()
 	assertClean(t, e.tt)
 }
+
+func TestViewStaticSurfaceAndOnCancel(t *testing.T) {
+	newEnv := func(static bool, onCancel func()) *composerEnv {
+		e := &composerEnv{value: ui.NewSignal(""), running: ui.NewSignal(false), dark: ui.NewSignal(false)}
+		people := []MentionItem{
+			{Key: "a", Name: "Alice", Icon: icons.User},
+		}
+		e.tt = ui.NewTester(func() {
+			theme.Bind(theme.NewResolver(func() theme.Target {
+				return theme.Target{Dark: e.dark.Get(), Accent: theme.AccentBlue, Contrast: 0.6, Reduced: true}
+			}))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Justify(s.End), s.Padding(16)).Children(func() {
+				e.handle = View(Spec{
+					Key:           "cmp",
+					Value:         e.value,
+					Label:         func() string { return "Message" },
+					Placeholder:   func() string { return "Say something" },
+					AutoFocus:     true,
+					StaticSurface: static,
+					Mentions: func(q string) []MentionItem {
+						if strings.HasPrefix("alice", strings.ToLower(q)) {
+							return people
+						}
+						return nil
+					},
+					MentionsLabel: func() string { return "Members" },
+					OnCancel:      onCancel,
+					SendLabel:     func() string { return "Send" },
+					SendTooltip:   func() string { return "Send (Enter)" },
+				})
+			})
+		}, 640, 480)
+		t.Cleanup(e.tt.Close)
+		e.settle()
+		return e
+	}
+
+	// 1. StaticSurface 下聚焦与非聚焦的边框/阴影像素应完全一致，且不会跟随聚焦加深；普通模式聚焦应更深。
+	pixelSum := func(e *composerEnv) int {
+		card := e.handle.Card().Bounds()
+		img := e.tt.Image()
+		absInt := func(v int) int {
+			if v < 0 {
+				return -v
+			}
+			return v
+		}
+		sum := 0
+		y := int(card.Y)
+		for x := int(card.X + 24); x < int(card.X+card.W-24); x++ {
+			r, g, b, _ := img.At(x, y).RGBA()
+			sum += absInt(255-int(r>>8)) + absInt(255-int(g>>8)) + absInt(255-int(b>>8))
+		}
+		return sum
+	}
+	normal := newEnv(false, nil)
+	staticCancels := 0
+	static := newEnv(true, func() { staticCancels++ })
+	if static.tt.Focused("Message") != true || normal.tt.Focused("Message") != true {
+		t.Fatal("AutoFocus should focus both inputs")
+	}
+	if got, want := pixelSum(static), pixelSum(normal); got >= want {
+		t.Fatalf("StaticSurface focused border darkness = %d, normal focused = %d, want StaticSurface lighter", got, want)
+	}
+	assertClean(t, static.tt)
+	assertClean(t, normal.tt)
+
+	// 2. @ 候选打开时 Esc 先关闭候选菜单，再按一次 Esc 才触发 OnCancel。
+	static.tt.Type("@a")
+	static.settle()
+	if !static.popOpen() {
+		t.Fatal("@a should open mention menu")
+	}
+	static.tt.Key(0, ui.KeyEscape)
+	static.settle()
+	if static.popOpen() {
+		t.Fatal("first Esc should close mention menu")
+	}
+	if staticCancels != 0 {
+		t.Fatalf("first Esc must not trigger OnCancel, got %d", staticCancels)
+	}
+	static.tt.Key(0, ui.KeyEscape)
+	static.settle()
+	if staticCancels != 1 {
+		t.Fatalf("second Esc should trigger OnCancel once, got %d", staticCancels)
+	}
+
+	// 3. 焦点落在发送键上时按 Esc 也能触发 OnCancel。
+	static.value.Set("hello")
+	static.settle()
+	if sendInfo, ok := static.tt.AccessByRole(ui.RoleButton, "Send"); !ok {
+		t.Fatal("cannot find Send button")
+	} else {
+		static.tt.Key(0, ui.KeyTab)
+		static.settle()
+		_ = sendInfo
+	}
+	static.tt.Key(0, ui.KeyEscape)
+	static.settle()
+	if staticCancels != 2 {
+		t.Fatalf("Esc with focus on card button should trigger OnCancel, got %d", staticCancels)
+	}
+	assertClean(t, static.tt)
+}

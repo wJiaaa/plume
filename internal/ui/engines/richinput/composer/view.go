@@ -64,11 +64,15 @@ type Spec struct {
 	// CanSend 为 nil 时，有非空白文字就能发送。
 	CanSend func() bool
 	// Running 为真且没有可发内容时，发送键变成停止键。
-	Running   func() bool
-	OnSend    func()
-	OnStop    func()
-	SendLabel func() string
-	StopLabel func() string
+	Running     func() bool
+	OnSend      func()
+	OnStop      func()
+	OnCancel    func()
+	SendLabel   func() string
+	SendTooltip func() string
+	StopLabel   func() string
+	// StaticSurface 为真时卡片固定使用静止态描边与阴影，不随聚焦加深；悬停照常。
+	StaticSurface bool
 	// Reduced 为真时按钮缩放瞬切；nil 时跟随系统「减弱动效」。
 	Reduced func() bool
 }
@@ -93,21 +97,6 @@ func (h *Handle) Focus() {
 	if h.editor.Valid() {
 		h.editor.Focus()
 	}
-}
-
-// RestoreDraft 用 text 覆盖输入框内容，光标落在末尾、关闭 @ 候选并聚焦输入框。
-// 适用于把已发送消息放回输入框重新编辑。
-func (h *Handle) RestoreDraft(text string) {
-	if h.mentions != nil {
-		h.mentions.close()
-		// 仅在草稿文本确实变化时跳过紧接着的那次 watch 刷新，避免值不变时误吞用户后续手动输入的 @。
-		if h.value.Peek() != text {
-			h.mentions.suppressNext = true
-		}
-	}
-	h.st.SetMarkdown(text, nil)
-	h.value.Set(text)
-	h.Focus()
 }
 
 // InsertAtCaret 用 text 替换当前选区，光标落在插入内容之后，并把焦点留在输入框。
@@ -156,9 +145,23 @@ func View(spec Spec) *Handle {
 	card.Style(
 		s.Width(s.Fill), s.Overflow(s.Clip), s.BorderWidth(1), theme.HoverOf(pal),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return CardSurface(cur, focused.Get() || (card.Valid() && card.FocusWithin()), hovered.Get())
+			focusedVisual := !spec.StaticSurface && (focused.Get() || (card.Valid() && card.FocusWithin()))
+			return CardSurface(cur, focusedVisual, hovered.Get())
 		}),
 	).OnHover(hovered.Set)
+	if spec.OnCancel != nil {
+		// 焦点落在工具栏按钮上时不会经过输入框 OnKey，在这里先关 @ 候选再触发取消。
+		card.OnKey(func(ev ui.KeyEvent) bool {
+			if h.mentions != nil && h.mentions.onKey(ev.Key, ev.Mods) {
+				return true
+			}
+			if ev.Key == ui.KeyEscape && ev.Mods == 0 {
+				spec.OnCancel()
+				return true
+			}
+			return false
+		})
+	}
 	card.Children(func() {
 		if spec.Header != nil {
 			header := func() {
@@ -177,15 +180,11 @@ func View(spec Spec) *Handle {
 	})
 	if h.mentions != nil {
 		h.mentions.build(card, spec.MentionsLabel)
-		// ui.Watch 挂载时会先同步回调一次；恢复的草稿结尾恰好是「@xx」时不该一打开就弹列表，所以跳过首次。
+		// ui.Watch 挂载时会先同步回调一次；初值结尾恰好是「@xx」时不该一打开就弹列表，所以跳过首次。
 		first := true
 		ui.Watch(spec.Value.Get, func(_, _ string) {
 			if first {
 				first = false
-				return
-			}
-			if h.mentions.suppressNext {
-				h.mentions.suppressNext = false
 				return
 			}
 			h.mentions.refresh()
@@ -219,7 +218,14 @@ func buildInput(spec Spec, h *Handle, focused *ui.Signal[bool], submit func()) {
 		AutoFocus:   spec.AutoFocus,
 		Ref:         &h.editor,
 		OnKey: func(key ui.Key, mods ui.Modifiers) bool {
-			return h.mentions != nil && h.mentions.onKey(key, mods)
+			if h.mentions != nil && h.mentions.onKey(key, mods) {
+				return true
+			}
+			if spec.OnCancel != nil && key == ui.KeyEscape && mods == 0 {
+				spec.OnCancel()
+				return true
+			}
+			return false
 		},
 		OnSubmit: func(bool) { submit() },
 	})
@@ -242,13 +248,14 @@ func buildBar(spec Spec, mode func() SendMode, submit func()) {
 				spec.Trailing()
 			}
 			SendButton(SendButtonSpec{
-				Key:       spec.Key + "-send",
-				Mode:      mode,
-				SendLabel: spec.SendLabel,
-				StopLabel: spec.StopLabel,
-				OnSend:    submit,
-				OnStop:    spec.OnStop,
-				Reduced:   spec.Reduced,
+				Key:         spec.Key + "-send",
+				Mode:        mode,
+				SendLabel:   spec.SendLabel,
+				SendTooltip: spec.SendTooltip,
+				StopLabel:   spec.StopLabel,
+				OnSend:      submit,
+				OnStop:      spec.OnStop,
+				Reduced:     spec.Reduced,
 			})
 		})
 	})

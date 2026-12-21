@@ -50,7 +50,6 @@ func (t *timeline) replyParaGap() float32 {
 type timeline struct {
 	p      *pageCtrl
 	c      *groupConv
-	onEdit func(groupMessage)
 	scroll *ui.ScrollState
 	follow bool
 	// returning 表示点了「回到底部」正在滑回去，滑行途中的位置变化不算用户往上翻。
@@ -59,8 +58,8 @@ type timeline struct {
 	unread *ui.Signal[bool]
 }
 
-func newTimeline(p *pageCtrl, c *groupConv, onEdit func(groupMessage)) *timeline {
-	return &timeline{p: p, c: c, onEdit: onEdit, scroll: ui.NewScrollState(), follow: true, unread: ui.NewSignal(false)}
+func newTimeline(p *pageCtrl, c *groupConv) *timeline {
+	return &timeline{p: p, c: c, scroll: ui.NewScrollState(), follow: true, unread: ui.NewSignal(false)}
 }
 
 // replySession 返回写出这条回复的成员会话，宿主按它的工作区解析正文里的文件链接；找不到时为空。
@@ -270,37 +269,45 @@ func (t *timeline) buildNotice(m groupMessage) {
 
 func (t *timeline) buildUserBubble(m groupMessage) {
 	r := theme.Reader()
-	key := t.msgKey(m.Seq)
-	hovered := ui.NewSignal(false)
-	copied := ui.NewSignal(false)
+	c, key := t.c, t.msgKey(m.Seq)
+	editing := func() bool { return c.editSeq.Get() == m.Seq }
 	ui.Row().Key(key).Style(s.Width(s.Fill), s.Justify(s.End), s.Dynamic(func() s.Attr {
-		return s.Padding(t.c.msgTopGap(m.Seq), 0, 0, 64)
+		padLeft := float32(64)
+		if editing() {
+			padLeft = 0
+		}
+		return s.Padding(c.msgTopGap(m.Seq), 0, 0, padLeft)
 	})).Children(func() {
-		// 悬停命中收敛在紧贴气泡/附件与操作行的内层列上，避免左侧空白区误触发时间与复制按钮。
-		content := ui.Column().Key(key+"-col").Style(s.MinWidth(0), s.Align(s.End), s.GapY(6))
-		content.OnHover(hovered.Set).Children(func() {
-			// 附件与主对话一样在气泡上方：图片是能点开看大图的缩略图，其它文件是能点开预览的芯片。
-			if len(m.Attachments) > 0 && t.p.deps.Attachments != nil {
-				t.p.deps.Attachments(key+"-att", m.Attachments)
+		ui.DynamicOn(editing, func(isEditing bool) {
+			if isEditing {
+				t.buildInlineEditor(m)
+				return
 			}
-			if strings.TrimSpace(m.Text) != "" {
-				ui.Column().Key(key+"-bubble").Style(
-					s.MinWidth(0), s.Padding(9, 14),
-					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-						return s.Of(s.Radius(cur.RBubble), s.Background(cur.BubbleUserBg))
-					}),
-				).Children(func() {
-					t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", Text: m.Text, Bubble: true})
-				})
-			}
-			if strings.TrimSpace(m.Text) != "" || len(m.Attachments) > 0 {
+			hovered, copied := ui.NewSignal(false), ui.NewSignal(false)
+			// 悬停命中收敛在紧贴气泡/附件与操作行的内层列上，避免左侧空白区误触发时间与复制按钮。
+			content := ui.Column().Key(key+"-col").Style(s.MinWidth(0), s.Align(s.End), s.GapY(6))
+			content.OnHover(hovered.Set).Children(func() {
+				if len(m.Attachments) > 0 && t.p.deps.Attachments != nil {
+					t.p.deps.Attachments(key+"-att", m.Attachments)
+				}
+				if strings.TrimSpace(m.Text) != "" {
+					ui.Column().Key(key+"-bubble").Style(
+						s.MinWidth(0), s.Padding(9, 14),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							return s.Of(s.Radius(cur.RBubble), s.Background(cur.BubbleUserBg))
+						}),
+					).Children(func() {
+						t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", Text: m.Text, Bubble: true})
+					})
+				}
+				if strings.TrimSpace(m.Text) == "" && len(m.Attachments) == 0 {
+					return
+				}
+				isLast := func() bool { return c.readIsLastUser(m.Seq) }
+				running := c.readRunning
 				action.ActionRow(action.ActionRowSpec{
-					Key:         key + "-acts",
-					Gap:         action.ActionRowUserGap,
-					Hovered:     hovered.Get,
-					FocusTarget: content,
-					Copied:      copied,
-					Reduced:     theme.ReducedOf(r),
+					Key: key + "-acts", Gap: action.ActionRowUserGap, Hovered: hovered.Get,
+					FocusTarget: content, Copied: copied, Reduced: theme.ReducedOf(r),
 					Children: func() {
 						if clk := formatClock(m.At); clk != "" {
 							ui.Text(clk).Style(
@@ -309,21 +316,28 @@ func (t *timeline) buildUserBubble(m groupMessage) {
 							)
 						}
 						buildTimelineCopyButton(key+"-copy", func() string { return userCopyPayload(m) }, copied)
-						if t.onEdit != nil {
-							action.IconButton(action.IconSpec{
-								Key:      key + "-edit",
-								Icon:     icons.Pencil,
-								Label:    locales.BotsEditAgain,
-								Tooltip:  locales.BotsEditAgain,
-								Size:     action.ActionRowButtonSize,
-								IconSize: action.ActionRowIconSize,
-								Radius:   theme.Peek().RBtn,
-								OnClick:  func() { t.onEdit(m) },
-							})
-						}
+						action.IconButton(action.IconSpec{
+							Key:      key + "-edit",
+							Icon:     icons.Pencil,
+							Label:    locales.BotsEditAgain,
+							Size:     action.ActionRowButtonSize,
+							IconSize: action.ActionRowIconSize,
+							Radius:   theme.Peek().RBtn,
+							Disabled: func() bool { return running() || !isLast() },
+							Tooltip: func() string {
+								if running() {
+									return locales.ChatEditDisabledRunning()
+								}
+								if !isLast() {
+									return locales.ChatEditDisabledNotLast()
+								}
+								return locales.BotsEditAgain()
+							},
+							OnClick: func() { t.p.ws.beginEdit(c, m) },
+						})
 					},
 				})
-			}
+			})
 		})
 	})
 }

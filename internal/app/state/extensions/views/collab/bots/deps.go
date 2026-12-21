@@ -257,8 +257,16 @@ type groupResult struct {
 	Group groupRecord `json:"group"`
 }
 
+type sendResult struct {
+	Message    groupMessage `json:"message"`
+	Recipients []string     `json:"recipients"`
+	Epoch      int64        `json:"epoch,omitempty"`
+}
+
 type messagesResult struct {
 	Messages []groupMessage `json:"messages"`
+	Replace  bool           `json:"replace,omitempty"`
+	Epoch    int64          `json:"epoch,omitempty"`
 }
 
 type stateResult struct {
@@ -266,6 +274,7 @@ type stateResult struct {
 	Active bool         `json:"active"`
 	// PendingProject 是还在等用户回答的「要把 X 加进工作项目吗」；没有时为空。
 	PendingProject *pendingProject `json:"pendingProject,omitempty"`
+	Epoch          int64           `json:"epoch,omitempty"`
 }
 
 // pendingProject 指向等用户回答的那条 project_suggest 提示：Seq 是提示的序号，Dir 是问的项目目录。

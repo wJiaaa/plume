@@ -30,9 +30,8 @@ func (p *pageCtrl) buildGroup(id string) {
 	}
 	p.buildGroupHeader(id, c)
 	ui.Column().Key("bots-group-chat-"+id).Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0), s.MinWidth(0), p.tabReveal.OpacityAttr()).Children(func() {
-		gc := newComposer(p, c)
-		newTimeline(p, c, gc.editMessage).build()
-		gc.build()
+		newTimeline(p, c).build()
+		newComposer(p, c).build()
 	})
 	ui.Show(func() bool { return ws.tab.Get() == tabConfig }, func() {
 		name := func() string { return ws.readGroup(id).Name }
