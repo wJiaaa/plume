@@ -1,6 +1,7 @@
 package environment
 
 import (
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -248,5 +249,176 @@ func TestCardSurfaceColorAndStateReset(t *testing.T) {
 	}
 	if st.ActiveSessionID != "sess-2" || st.ActiveCWD != "/repo/b" {
 		t.Fatalf("ActiveSessionID/ActiveCWD 未更新: %q %q", st.ActiveSessionID, st.ActiveCWD)
+	}
+}
+
+func TestCardBodyLastSectionVerticalSymmetry(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.6)
+	p.Reduced = true
+
+	type rowRefs struct {
+		subRow    ui.Element
+		linkedRow ui.Element
+		footRow   ui.Element
+	}
+
+	makeSections := func(refs *rowRefs, withFoot bool) []SectionSnapshot {
+		secs := []SectionSnapshot{
+			{
+				ID:         "bg/subagents",
+				Place:      PlaceBackground,
+				Order:      5,
+				Label:      "子代理",
+				HasContent: true,
+				Render: func() {
+					ui.Box().Key("sub-row").Ref(&refs.subRow).Style(s.Width(s.Fill), s.Height(26)).Children(func() {
+						ui.Text("列出规范索引与验证命令").Style(s.FontSize(theme.FontCaption), s.TextColor(p.Ink))
+					})
+				},
+			},
+			{
+				ID:         "bg/linked",
+				Place:      PlaceBackground,
+				Order:      20,
+				Label:      "关联会话",
+				HasContent: true,
+				Render: func() {
+					ui.Box().Key("linked-row").Ref(&refs.linkedRow).Style(s.Width(s.Fill), s.Height(26)).Children(func() {
+						ui.Text("关联会话条目").Style(s.FontSize(theme.FontCaption), s.TextColor(p.Ink))
+					})
+				},
+			},
+		}
+		if withFoot {
+			secs = append(secs, SectionSnapshot{
+				ID:         "foot/compactions",
+				Place:      PlaceFoot,
+				Order:      10,
+				Label:      "压缩记录",
+				HasContent: true,
+				Render: func() {
+					ui.Box().Key("foot-row").Ref(&refs.footRow).Style(s.Width(s.Fill), s.Height(26)).Children(func() {
+						ui.Text("已压缩 1 次").Style(s.FontSize(theme.FontCaption), s.TextColor(p.Ink))
+					})
+				},
+			})
+		}
+		return secs
+	}
+
+	renderCase := func(t *testing.T, live, collapsedLast, withFoot bool) (*State, *rowRefs, *ui.Tester) {
+		t.Helper()
+		m := testMessages()
+		st := &State{DockedActive: live}
+		refs := &rowRefs{}
+		prefs := Prefs{Open: true}
+		if collapsedLast {
+			prefs.Collapsed = []string{"bg/linked"}
+		}
+		secs := makeSections(refs, withFoot)
+		bodySecs := append(VisibleSectionsByPlace(prefs, secs, PlaceBackground), VisibleSectionsByPlace(prefs, secs, PlaceOutput)...)
+		footSecs := VisibleSectionsByPlace(prefs, secs, PlaceFoot)
+
+		tt := ui.NewTester(func() {
+			ui.Current().Root().Style(s.Background(p.Shell))
+			ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				if live {
+					ui.Column().Key("dock-col").Style(s.Width(280)).Children(func() {
+						BuildCardLive(st, CardLiveSpec{
+							Context: func() ContextHost {
+								return ContextHost{
+									SessionID: "sess-sym",
+									CWD:       "/work/plume",
+									Reduced:   true,
+									Mode:      ModeDocked,
+									Prefs:     func() Prefs { return prefs },
+								}
+							},
+							MaxAvailHeight: func() float32 { return 500 },
+							Quick:          CardBandSource{Key: func() CardBandKey { return CardBandKey{} }},
+							Head:           CardBandSource{Key: func() CardBandKey { return CardBandKey{} }},
+							VCS:            CardBandSource{Key: func() CardBandKey { return CardBandKey{} }},
+							Body: CardBandSource{
+								Key:   func() CardBandKey { return CardBandKey{Sig: 1, HasVisible: len(bodySecs) > 0, SessionID: "sess-sym"} },
+								Build: func() []SectionSnapshot { return bodySecs },
+							},
+							Foot: CardBandSource{
+								Key:   func() CardBandKey { return CardBandKey{Sig: 1, HasVisible: len(footSecs) > 0, SessionID: "sess-sym"} },
+								Build: func() []SectionSnapshot { return footSecs },
+							},
+						})
+					})
+					return
+				}
+				host := Host{
+					ContextHost: ContextHost{
+						SessionID: "sess-sym",
+						CWD:       "/work/plume",
+						Reduced:   true,
+						Mode:      ModeFloating,
+						Prefs:     func() Prefs { return prefs },
+					},
+				}
+				BuildCard(m, st, host, 800, secs)
+			})
+		}, 800, 560)
+		tt.Frame()
+		tt.Frame()
+		return st, refs, tt
+	}
+
+	assertNear := func(t *testing.T, name string, got, want float32) {
+		t.Helper()
+		if math.Abs(float64(got-want)) > 0.5 {
+			t.Fatalf("%s = %.2f, want %.2f (±0.5)", name, got, want)
+		}
+	}
+
+	for _, mode := range []struct {
+		name string
+		live bool
+	}{
+		{name: "floating", live: false},
+		{name: "docked_live", live: true},
+	} {
+		t.Run(mode.name+"/collapsed_last_without_foot", func(t *testing.T) {
+			st, refs, tt := renderCase(t, mode.live, true, false)
+			cardRect := st.CardHandle.Bounds()
+			subRow := refs.subRow.Bounds()
+			linkedHdr, ok := tt.Find("关联会话")
+			if !ok {
+				t.Fatalf("未找到收起末组标题，texts=%q", tt.Texts())
+			}
+			// 上一组内容行底 -> env-sec(2) + group1(4) + group2顶边框(1) = 7px 后进入 group2 内边距。
+			dividerInnerY := subRow.Y + subRow.H + theme.Space2 + theme.Space4 + 1
+			topGap := linkedHdr.Y - dividerInnerY
+			bottomGap := (cardRect.Y + cardRect.H - 1) - (linkedHdr.Y + linkedHdr.H)
+			assertNear(t, "收起末组标题顶部到分隔线内距", topGap, theme.Space4)
+			assertNear(t, "收起末组标题底部到卡片底边框内距", bottomGap, topGap)
+			assertCleanTester(t, tt)
+		})
+
+		t.Run(mode.name+"/collapsed_last_with_foot", func(t *testing.T) {
+			_, refs, tt := renderCase(t, mode.live, true, true)
+			linkedHdr, ok := tt.Find("关联会话")
+			if !ok {
+				t.Fatalf("未找到收起末组标题")
+			}
+			footRow := refs.footRow.Bounds()
+			// 末组底距(4) + 页脚顶边框(1) + 页脚顶距(4) = 9px，不应夹带额外滚动体底白。
+			gapToFoot := footRow.Y - (linkedHdr.Y + linkedHdr.H)
+			assertNear(t, "收起末组标题底部到页脚首行间距", gapToFoot, theme.Space4+1+theme.Space4)
+			assertCleanTester(t, tt)
+		})
+
+		t.Run(mode.name+"/expanded_last_without_foot", func(t *testing.T) {
+			st, refs, tt := renderCase(t, mode.live, false, false)
+			cardRect := st.CardHandle.Bounds()
+			linkedRow := refs.linkedRow.Bounds()
+			// 展开末组内容行底 -> env-sec(2) + group(4) = 6px，与组间分隔线上方底距一致。
+			bottomGap := (cardRect.Y + cardRect.H - 1) - (linkedRow.Y + linkedRow.H)
+			assertNear(t, "展开末组内容行到底边框内距", bottomGap, theme.Space2+theme.Space4)
+			assertCleanTester(t, tt)
+		})
 	}
 }
