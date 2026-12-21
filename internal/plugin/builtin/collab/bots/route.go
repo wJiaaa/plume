@@ -83,7 +83,7 @@ func (p *botsPlugin) judge(ctx context.Context, host *pluginsdk.Host, rt *groupR
 	p.mu.Lock()
 	round.cancelRoute()
 	route := round.route
-	if route.State != RouteJudging || p.runtimes[g.ID] != rt || gone || (life != nil && life.Err() != nil) {
+	if route.State != RouteJudging || p.runtimes[g.ID] != rt || (rt.editEpoch != round.editEpoch && round.seq < rt.editEpoch) || gone || (life != nil && life.Err() != nil) {
 		p.mu.Unlock()
 		return
 	}
@@ -117,7 +117,7 @@ func (p *botsPlugin) judge(ctx context.Context, host *pluginsdk.Host, rt *groupR
 
 // askOwner 把成员、工作项目、最近的群消息和这条新消息交给群主的模型，取回它选的成员、给各人指定的项目与理由。
 func (p *botsPlugin) askOwner(ctx context.Context, host *pluginsdk.Host, g Group, bots []Bot, owner string, trigger GroupMessage) ([]string, map[string]string, string, error) {
-	msgs, err := p.readLog(g.ID, max(0, trigger.Seq-routeHistory-1), 0)
+	msgs, err := p.readLogBefore(g.ID, trigger.Seq, routeHistory)
 	if err != nil {
 		return nil, nil, "", err
 	}

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -38,7 +39,31 @@ const (
 	maxListedMessage = 400
 )
 
-var errGroupGone = errors.New("bots: group was deleted")
+var (
+	errGroupGone    = errors.New("bots: group was deleted")
+	errRoundRevoked = errors.New("bots: round was revoked")
+)
+
+type seqRange struct {
+	from   int64
+	before int64
+}
+
+func (r seqRange) contains(seq int64) bool {
+	return seq >= r.from && seq < r.before
+}
+
+func seqRevoked(revoked []seqRange, seq int64) bool {
+	if seq <= 0 {
+		return false
+	}
+	for _, r := range revoked {
+		if r.contains(seq) {
+			return true
+		}
+	}
+	return false
+}
 
 // GroupMessage 是群里的一条消息：用户发的、成员的回复，或系统提示。
 type GroupMessage struct {
@@ -71,6 +96,10 @@ type GroupMessage struct {
 	Worktree string `json:"worktree,omitempty"`
 	// Changed 是宿主记下的这一轮改动的文件（不是拍档自报的），团队上下文里的「改了」优先用它。
 	Changed []string `json:"changed,omitempty"`
+	// ReplacesFrom 非空时表示这条用户消息逻辑撤回了序号 >= ReplacesFrom 的旧记录。
+	ReplacesFrom int64 `json:"replacesFrom,omitempty"`
+	// EditRequestID 是原地编辑请求的幂等标识，重复请求据此直接返回原结果。
+	EditRequestID string `json:"editRequestId,omitempty"`
 }
 
 // userOnly 判断消息是否只给用户看：等用户确认项目的提示不进拍档和群主的上下文。
@@ -100,14 +129,38 @@ func (p *botsPlugin) appendLog(groupID string, msg GroupMessage) (GroupMessage, 
 	}
 	defer r.Close()
 	last, ok := p.logSeq[groupID]
-	if !ok {
-		msgs, err := readLogIn(r, groupID)
+	var revoked []seqRange
+	if ok && p.logRevoked != nil {
+		revoked = p.logRevoked[groupID]
+	}
+	if !ok || p.logSeq == nil || p.logRevoked == nil || p.logEpoch == nil {
+		raw, err := readRawLogIn(r, groupID)
 		if err != nil {
 			return GroupMessage{}, err
 		}
-		if n := len(msgs); n > 0 {
-			last = msgs[n-1].Seq
+		if n := len(raw); n > 0 {
+			last = raw[n-1].Seq
+		} else {
+			last = 0
 		}
+		_, epoch, rv := foldLog(raw)
+		revoked = rv
+		if p.logSeq == nil {
+			p.logSeq = map[string]int64{}
+		}
+		if p.logEpoch == nil {
+			p.logEpoch = map[string]int64{}
+		}
+		if p.logRevoked == nil {
+			p.logRevoked = map[string][]seqRange{}
+		}
+		p.logSeq[groupID] = last
+		p.logEpoch[groupID] = epoch
+		p.logRevoked[groupID] = rv
+	}
+	// 拦住已撤回轮次的迟到回复，避免在内存世代以外重新污染有效历史。
+	if msg.Author != AuthorUser && msg.Round > 0 && seqRevoked(revoked, msg.Round) {
+		return GroupMessage{}, errRoundRevoked
 	}
 	msg.Seq = last + 1
 	line, err := json.Marshal(msg)
@@ -116,9 +169,17 @@ func (p *botsPlugin) appendLog(groupID string, msg GroupMessage) (GroupMessage, 
 	}
 	if err := appendLines(r, logRel(groupID), append(line, '\n')); err != nil {
 		delete(p.logSeq, groupID)
+		delete(p.logEpoch, groupID)
+		delete(p.logRevoked, groupID)
+		delete(p.plans, groupID)
 		return GroupMessage{}, err
 	}
 	p.logSeq[groupID] = msg.Seq
+	if msg.Author == AuthorUser && msg.ReplacesFrom > 0 && msg.ReplacesFrom < msg.Seq {
+		p.logEpoch[groupID] = msg.Seq
+		p.logRevoked[groupID] = append(slices.Clone(p.logRevoked[groupID]), seqRange{from: msg.ReplacesFrom, before: msg.Seq})
+		delete(p.plans, groupID)
+	}
 	return msg, nil
 }
 
@@ -163,8 +224,33 @@ func endsWithNewline(f *os.File) bool {
 	return last[0] == '\n'
 }
 
-// readLog 读取群里序号大于 after 的消息，最多返回最近的 limit 条。
+// readLog 读取群里序号大于 after 的有效消息，最多返回最近的 limit 条。
 func (p *botsPlugin) readLog(groupID string, after int64, limit int) ([]GroupMessage, error) {
+	msgs, _, _, err := p.readLogFolded(groupID)
+	if err != nil || len(msgs) == 0 {
+		return nil, err
+	}
+	return afterMessages(msgs, after, limit), nil
+}
+
+// readLogBefore 读取序号小于 beforeSeq 的有效消息，按有效条数返回最近的 limit 条。
+func (p *botsPlugin) readLogBefore(groupID string, beforeSeq int64, limit int) ([]GroupMessage, error) {
+	msgs, _, _, err := p.readLogFolded(groupID)
+	if err != nil || len(msgs) == 0 {
+		return nil, err
+	}
+	if beforeSeq > 0 {
+		end := len(msgs)
+		for end > 0 && msgs[end-1].Seq >= beforeSeq {
+			end--
+		}
+		msgs = msgs[:end]
+	}
+	return tailMessages(msgs, limit), nil
+}
+
+// readRawLog 读取未折叠的原始群消息，供编辑识别受影响后缀与崩溃恢复使用。
+func (p *botsPlugin) readRawLog(groupID string) ([]GroupMessage, error) {
 	if p.homeRoot == "" || !validGroupID(groupID) {
 		return nil, nil
 	}
@@ -178,23 +264,73 @@ func (p *botsPlugin) readLog(groupID string, after int64, limit int) ([]GroupMes
 		return nil, err
 	}
 	defer r.Close()
-	msgs, err := readLogIn(r, groupID)
+	return readRawLogIn(r, groupID)
+}
+
+// readLogFolded 读取并折叠群消息，同时返回当前编辑版本号（epoch）和所有被撤回区间。
+func (p *botsPlugin) readLogFolded(groupID string) ([]GroupMessage, int64, []seqRange, error) {
+	raw, err := p.readRawLog(groupID)
 	if err != nil {
-		return nil, err
+		return nil, 0, nil, err
 	}
+	eff, epoch, revoked := foldLog(raw)
+	return eff, epoch, revoked, nil
+}
+
+// logEpochOf 返回群当前的编辑版本号，无编辑或读取失败时返回 0。
+func (p *botsPlugin) logEpochOf(groupID string) int64 {
+	_, epoch, _, err := p.readLogFolded(groupID)
+	if err != nil {
+		return 0
+	}
+	return epoch
+}
+
+// foldLog 按顺序折叠 ReplacesFrom 逻辑撤回记录，返回有效消息、最新替换版本号与被撤回区间。
+func foldLog(raw []GroupMessage) (effective []GroupMessage, epoch int64, revoked []seqRange) {
+	effective = make([]GroupMessage, 0, len(raw))
+	for _, m := range raw {
+		if m.Author == AuthorUser && m.ReplacesFrom > 0 && m.ReplacesFrom < m.Seq {
+			n := len(effective)
+			for n > 0 && effective[n-1].Seq >= m.ReplacesFrom {
+				n--
+			}
+			effective = effective[:n]
+			revoked = append(revoked, seqRange{from: m.ReplacesFrom, before: m.Seq})
+			epoch = m.Seq
+		}
+		effective = append(effective, m)
+	}
+	return effective, epoch, revoked
+}
+
+func afterMessages(msgs []GroupMessage, after int64, limit int) []GroupMessage {
 	start := len(msgs)
 	for start > 0 && msgs[start-1].Seq > after {
 		start--
 	}
-	msgs = msgs[start:]
+	return tailMessages(msgs[start:], limit)
+}
+
+func tailMessages(msgs []GroupMessage, limit int) []GroupMessage {
 	if limit > 0 && len(msgs) > limit {
 		msgs = msgs[len(msgs)-limit:]
 	}
-	return msgs, nil
+	return msgs
 }
 
-// readLogIn 读出整份消息文件，跳过无法解析或序号倒退的行。
+// readLogIn 读出折叠后的有效群消息。
 func readLogIn(r *os.Root, groupID string) ([]GroupMessage, error) {
+	raw, err := readRawLogIn(r, groupID)
+	if err != nil {
+		return nil, err
+	}
+	eff, _, _ := foldLog(raw)
+	return eff, nil
+}
+
+// readRawLogIn 读出整份原始消息文件，跳过无法解析或序号倒退的行。
+func readRawLogIn(r *os.Root, groupID string) ([]GroupMessage, error) {
 	var out []GroupMessage
 	err := scanLines(r, logRel(groupID), func(line []byte) {
 		var m GroupMessage
@@ -241,6 +377,8 @@ func (p *botsPlugin) removeLog(groupID string) {
 	}
 	p.gone[groupID] = true
 	delete(p.logSeq, groupID)
+	delete(p.logEpoch, groupID)
+	delete(p.logRevoked, groupID)
 	delete(p.plans, groupID)
 	r, err := os.OpenRoot(p.homeRoot)
 	if err != nil {
@@ -270,24 +408,43 @@ func previewOf(text string) string {
 type messagesArgs struct {
 	ID    string `json:"id"`
 	After int64  `json:"after,omitempty"`
+	Epoch int64  `json:"epoch,omitempty"`
 }
 
-// rpcGroupMessages 返回序号大于 after 的群消息，最多最近 400 条。
-func (p *botsPlugin) rpcGroupMessages(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (map[string][]GroupMessage, error) {
+// MessagesResult 是 bots.group.messages 的返回值；游标失效时 Replace 为 true 并返回最新权威窗口。
+type MessagesResult struct {
+	Messages []GroupMessage `json:"messages"`
+	Replace  bool           `json:"replace,omitempty"`
+	Epoch    int64          `json:"epoch,omitempty"`
+}
+
+// rpcGroupMessages 返回序号大于 after 的有效群消息（最多最近 400 条）；游标失效时下发权威窗口与最新 epoch。
+func (p *botsPlugin) rpcGroupMessages(ctx context.Context, host *pluginsdk.Host, raw json.RawMessage) (MessagesResult, error) {
 	var in messagesArgs
 	if err := decodeArgs(raw, &in); err != nil {
-		return nil, err
+		return MessagesResult{}, err
 	}
 	g, _, err := p.readGroup(ctx, host, strings.TrimSpace(in.ID))
 	if err != nil {
-		return nil, err
+		return MessagesResult{}, err
 	}
-	msgs, err := p.readLog(g.ID, in.After, maxListedMessage)
+	eff, epoch, revoked, err := p.readLogFolded(g.ID)
 	if err != nil {
-		return nil, err
+		return MessagesResult{}, err
+	}
+	lastSeq := int64(0)
+	if n := len(eff); n > 0 {
+		lastSeq = eff[n-1].Seq
+	}
+	replace := (epoch > 0 && in.Epoch != epoch) || in.After > lastSeq || (in.After > 0 && seqRevoked(revoked, in.After))
+	var msgs []GroupMessage
+	if replace {
+		msgs = tailMessages(eff, maxListedMessage)
+	} else {
+		msgs = afterMessages(eff, in.After, maxListedMessage)
 	}
 	if msgs == nil {
 		msgs = []GroupMessage{}
 	}
-	return map[string][]GroupMessage{"messages": msgs}, nil
+	return MessagesResult{Messages: msgs, Replace: replace, Epoch: epoch}, nil
 }
