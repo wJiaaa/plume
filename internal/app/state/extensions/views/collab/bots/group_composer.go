@@ -385,7 +385,7 @@ func (t *timeline) buildInlineEditor(m groupMessage) {
 	editPrefix := "bots-edit-" + c.gid + "-" + itoa(m.Seq)
 	fontSize := float32(composer.DefaultFontSize)
 	if t.p.deps.FontSize != nil {
-		if v := t.p.deps.FontSize(); v > 0 {
+		if v := ui.Untrack(t.p.deps.FontSize); v > 0 {
 			fontSize = v
 		}
 	}

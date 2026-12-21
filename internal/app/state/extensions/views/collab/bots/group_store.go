@@ -315,7 +315,9 @@ func (ws *botsWorkspace) loadState(c *groupConv) {
 		needMsgs := false
 		if err == nil && res.Epoch >= c.msgEpoch {
 			if res.Epoch > c.msgEpoch {
-				c.msgEpoch = res.Epoch
+				// 不提前抬高 c.msgEpoch，确保随后的 loadMessages 带着旧版本去触发服务端 replace 权威窗口。
+				c.mGen++
+				c.mLoading, c.mPending = false, false
 				needMsgs = true
 			}
 			c.rounds, c.active = res.Rounds, res.Active
