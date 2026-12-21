@@ -2,7 +2,6 @@
 package transcript
 
 import (
-	"math"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -15,6 +14,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/session"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
@@ -246,8 +246,8 @@ func (t *transcriptContentBottomTracker) bind(
 	return belowMemo.Get
 }
 
-// buildTranscriptEdgeFades 用 GPU 渐变代替整层遮罩；输入框下方补实底避免消息从圆角底缝漏出，
-// 且仅在真实内容掉出底边时开启底部渐隐，避免停留在底端或托底留白期腰斩状态行与工具胶囊。
+// buildTranscriptEdgeFades 复用 layout.BuildScrollEdgeFades 绘制主对话边缘渐隐；
+// 输入框浮动时补实底避免消息从圆角底缝漏出，且仅在真实内容掉出底边且未处锚点滑行期时开启底部渐隐。
 func buildTranscriptEdgeFades(
 	keyPrefix string,
 	vp *state.TranscriptViewport,
@@ -257,62 +257,25 @@ func buildTranscriptEdgeFades(
 	floating bool,
 	dock *ui.Signal[float32],
 ) {
-	pal := theme.Reader()
-	topHeight := ui.NewMemo(func() float32 {
-		offset := scroll.Y()
-		if offset <= 0.5 {
-			return 0
-		}
-		return float32(math.Round(float64(min(20, offset))))
-	})
-	ui.Show(func() bool { return topHeight.Get() > 0.5 }, func() {
-		topBox := ui.Box().Key(keyPrefix+"-edge-fade-top").Style(
-			s.Position(s.Absolute), s.Top(0), s.Left(0), s.Right(0), s.ZIndex(10),
-			s.Height(func() s.Length { return s.Px(topHeight.Get()) }),
-		).IgnoreInput(true)
-		topBox.Draw(func(painter *ui.Painter, rect ui.Rect) {
-			painter.FillGradient(rect, anim.PlumeEdgeFadeGradient(pal.Peek().Shell, 180), 0)
-		})
-		theme.RepaintOn(topBox, pal)
-	})
-
-	type bottomEdge struct{ fade, solid float32 }
-	bottom := ui.NewMemo(func() bottomEdge {
-		distance := max(0, readContentBelow())
-		suppressAway := vp != nil && (vp.TurnAnchor.Gliding || vp.TurnAnchor.PendingScroll)
-		away := !list.AtEnd() && distance > 1 && !suppressAway
-		var edge bottomEdge
-		if floating && dock.Get() > 24 {
-			edge.solid = float32(math.Round(float64(dock.Get() - 6)))
-			if away {
-				edge.fade = float32(math.Round(float64(min(72, 24+distance*0.75))))
-			}
-		} else if away {
-			edge.fade = float32(math.Round(float64(min(26, distance))))
-		}
-		return edge
-	})
-	bottomHeight := func() float32 {
-		edge := bottom.Get()
-		return edge.fade + edge.solid
+	var readDock func() float32
+	if floating && dock != nil {
+		readDock = dock.Get
 	}
-	ui.Show(func() bool { return bottomHeight() > 0.5 }, func() {
-		bottomBox := ui.Box().Key(keyPrefix+"-edge-fade-bot").Style(
-			s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.ZIndex(10),
-			s.Height(func() s.Length { return s.Px(bottomHeight()) }),
-		).IgnoreInput(true)
-		bottomBox.Draw(func(painter *ui.Painter, rect ui.Rect) {
-			shell := pal.Peek().Shell
-			fadeHeight := min(rect.H, bottom.Peek().fade)
-			if fadeHeight > 0.5 {
-				painter.FillGradient(ui.Rect{X: rect.X, Y: rect.Y, W: rect.W, H: fadeHeight}, anim.PlumeEdgeFadeGradient(shell, 0), 0)
+	layout.BuildScrollEdgeFades(layout.ScrollEdgeFadeSpec{
+		Key:          keyPrefix,
+		ScrollOffset: scroll.Y,
+		ContentBelow: readContentBelow,
+		AtEnd:        list.AtEnd,
+		SuppressBottom: func() bool {
+			return vp != nil && (vp.TurnAnchor.Gliding || vp.TurnAnchor.PendingScroll)
+		},
+		BottomMode: func() layout.BottomEdgeFadeMode {
+			if readDock != nil && readDock() > 24 {
+				return layout.BottomEdgeFadeDeep
 			}
-			if solidHeight := rect.H - fadeHeight; solidHeight > 0.5 {
-				painter.Fill(ui.Rect{X: rect.X, Y: rect.Y + fadeHeight, W: rect.W, H: solidHeight}, shell, 0)
-			}
-		})
-		ui.Watch(bottom.Get, func(_, _ bottomEdge) { bottomBox.Repaint() })
-		theme.RepaintOn(bottomBox, pal)
+			return layout.BottomEdgeFadeCompact
+		},
+		DockHeight: readDock,
 	})
 }
 
