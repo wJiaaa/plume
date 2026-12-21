@@ -150,6 +150,10 @@ func TestDarkWindowBgLighterThanShell(t *testing.T) {
 		DarkFg: s.Hex(DefaultDarkFgHex),
 	})
 	defBuiltIn := Compute(true, AccentBlue, 0.6)
+	if defBuiltIn.Ink != s.Hex(DefaultDarkFgHex) || defCustom.Ink != defBuiltIn.Ink {
+		t.Fatalf("默认深色前景应与 DefaultDarkFgHex(%s) 一致：builtin=%+v custom=%+v",
+			DefaultDarkFgHex, defBuiltIn.Ink, defCustom.Ink)
+	}
 	if defCustom.WindowBg != defBuiltIn.WindowBg || defCustom.WindowTint != defBuiltIn.WindowTint {
 		t.Fatalf("默认深色经 ComputeWithColors 与 Compute 派生的外圈色应一致：custom=(%+v,%+v) builtin=(%+v,%+v)",
 			defCustom.WindowBg, defCustom.WindowTint, defBuiltIn.WindowBg, defBuiltIn.WindowTint)

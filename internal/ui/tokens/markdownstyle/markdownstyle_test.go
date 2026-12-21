@@ -90,3 +90,21 @@ func TestSpacingTierRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestBodyTextColor(t *testing.T) {
+	light := theme.Compute(false, theme.AccentBlue, 0.5)
+	dark := theme.Compute(true, theme.AccentBlue, 0.5)
+	if got, want := BodyTextColor(light), light.Shell.Mix(light.Ink, 0.88); got != want {
+		t.Fatalf("浅色正文色应保持 88%% 混合：got=%+v want=%+v", got, want)
+	}
+	if got, want := BodyTextColor(dark), dark.Shell.Mix(dark.Ink, 0.92); got != want {
+		t.Fatalf("深色正文色应为 92%% 混合：got=%+v want=%+v", got, want)
+	}
+	if got := theme.ColorToHex(BodyTextColor(dark)); got != "#E3E3E3" {
+		t.Fatalf("默认深色正文色应为 #E3E3E3，got=%s", got)
+	}
+	mid := theme.Mix(light, dark, 0.5)
+	if got, want := BodyTextColor(mid), mid.Shell.Mix(mid.Ink, 0.90); got != want {
+		t.Fatalf("明暗中点正文色应按 DarkMix 连续插值：got=%+v want=%+v", got, want)
+	}
+}

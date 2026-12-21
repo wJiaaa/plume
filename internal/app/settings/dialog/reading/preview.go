@@ -230,7 +230,7 @@ func previewMarkdownTheme(st *State, r ui.Reader[theme.Palette], prof markdownst
 		LineHeight:            prof.LineHeight,
 		CodeLineHeight:        cs.LineHeight,
 		LetterSpacing:         prof.LetterSpacing,
-		Text:                  p.Shell.Mix(p.Ink, 0.88),
+		Text:                  markdownstyle.BodyTextColor(p),
 		Muted:                 p.InkMuted,
 		Link:                  p.Accent,
 		Strong:                p.Ink,

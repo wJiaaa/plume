@@ -19,8 +19,8 @@ func (b BaseColors) HasCustom() bool {
 // ResolvePair 返回指定明暗模式下的最终基底背景色与前景色。
 func (b BaseColors) ResolvePair(dark bool) (bg, fg s.Color) {
 	if dark {
-		bg = s.Hex("#191919")
-		fg = s.Hex("#eeeeee")
+		bg = s.Hex(DefaultDarkBgHex)
+		fg = s.Hex(DefaultDarkFgHex)
 		if b.DarkBg.A > 0 {
 			bg = b.DarkBg
 		}

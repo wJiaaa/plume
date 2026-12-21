@@ -14,7 +14,7 @@ const (
 	DefaultLightBgHex = "#FFFFFF"
 	DefaultLightFgHex = "#262626"
 	DefaultDarkBgHex  = "#191919"
-	DefaultDarkFgHex  = "#EEEEEE"
+	DefaultDarkFgHex  = "#F5F5F5"
 )
 
 // CanonicalHex 将 #RGB / #RRGGBB（可省前导 #）规范化为大写 #RRGGBB；无法解析时返回 false。
