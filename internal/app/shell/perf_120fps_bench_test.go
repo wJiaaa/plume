@@ -73,7 +73,7 @@ func newPerfHarness(tb testing.TB, winW, winH int) *perfHarness {
 			go func() { h.updates <- fn }()
 		}
 	})
-	h.app.RT.Ext.MarketClient = nil
+	h.app.RT.Ext.MarketManager = nil
 	h.app.Host.ReadClipboardFiles = nil
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return &scriptedModel{} }
 	h.app.panels.terminal.NewTerminal = func(opts terminal.Options) (*terminal.Terminal, error) {

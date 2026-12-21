@@ -1163,7 +1163,7 @@ func newBoundaryCompositionApp(t *testing.T) (*app, *session.Store, *pluginrunti
 
 	disp := newBoundaryDispatcher()
 	a := newApp(dataDir, store, state.DefaultPreferences(), disp.dispatch)
-	a.RT.Ext.MarketClient = nil
+	a.RT.Ext.MarketManager = nil
 	t.Cleanup(func() {
 		disp.drain()
 		a.close()

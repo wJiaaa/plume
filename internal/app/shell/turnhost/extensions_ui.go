@@ -48,6 +48,7 @@ func buildExtensionsHubHost(s *state.App, th *Host, eager bool) sidebarext.HubHo
 	return sidebarext.HubHost{
 		WorkspaceContextHost: buildHubWorkspaceContext(s, currentSkillCWD(), notify, invalidateHub, invalidateSkills),
 		MarketOpsHost:        buildHubMarketOps(s, th, mktDeps, loadSnap, notify),
+		MarketSourcesHost:    buildHubMarketSources(s, mktDeps),
 		SkillsOpsHost:        buildHubSkillsOps(s, b, personalSkillsDir, mktDeps, currentSkillCWD, loadSnap, notify, invalidateSkills),
 		MCPConnectorsHost:    buildHubMCPConnectors(s, b, loadSnap, notify, invalidateHub),
 		PluginsOpsHost:       buildHubPluginsOps(s, th, b, mktDeps, eager, loadSnap, notify, invalidateHub),
@@ -120,6 +121,23 @@ func buildHubMarketOps(
 		ops.PluginDetailMeta = th.PluginDetailMeta
 	}
 	return ops
+}
+
+func buildHubMarketSources(s *state.App, mktDeps marketops.Deps) sidebarext.MarketSourcesHost {
+	return sidebarext.MarketSourcesHost{
+		OfficialURLOverride: func() string {
+			if s == nil || s.RT == nil || s.RT.Ext == nil || s.RT.Ext.MarketManager == nil {
+				return ""
+			}
+			return s.RT.Ext.MarketManager.OfficialURLOverride()
+		},
+		OnAddMarketSource:         func(rawInput, displayName string) { marketops.AddSourceAsync(s, mktDeps, rawInput, displayName) },
+		OnRemoveMarketSource:      func(sourceID string) { marketops.RemoveSourceAsync(s, mktDeps, sourceID) },
+		OnToggleMarketSource:      func(sourceID string, enabled bool) { marketops.ToggleSourceAsync(s, mktDeps, sourceID, enabled) },
+		OnRefreshMarketSource:     func(sourceID string) { marketops.RefreshSourceAsync(s, mktDeps, sourceID) },
+		OnSetOfficialMarketURL:    func(rawURL string) { marketops.SetOfficialURLAsync(s, mktDeps, rawURL) },
+		OnConfirmCommunityInstall: func(entry coremarket.Entry) { marketops.InstallEntryAsync(s, mktDeps, entry) },
+	}
 }
 
 func buildHubSkillsOps(

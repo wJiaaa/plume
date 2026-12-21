@@ -59,7 +59,7 @@ func (rt *Runtime) SetStewardSummaryCallback(fn func(active bool, pluginID, disp
 	})
 }
 
-// WatchPluginDirs 监听给定的插件目录集合（如 <DataDir>/plugins、<DataDir>/local-plugins 与 PLUME_PLUGIN_PATHS），
+// WatchPluginDirs 监听给定的插件目录集合（如 <DataDir>/plugins、<DataDir>/community-plugins、<DataDir>/local-plugins 与 PLUME_PLUGIN_PATHS），
 // 检测到文件变动后经 200ms 防抖合批触发 Host.Refresh 并回调 onRefreshed。
 // 目录不存在时自动跳过；当 ctx 取消或 Runtime 关闭时干净退出所有监听协程。
 func (rt *Runtime) WatchPluginDirs(ctx context.Context, dirs []string, onRefreshed func()) {

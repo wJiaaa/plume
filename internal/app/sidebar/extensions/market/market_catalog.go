@@ -114,7 +114,7 @@ func BuildCatalogView(
 			if i > 0 {
 				b.WriteByte('\x00')
 			}
-			b.WriteString(e.ID)
+			b.WriteString(e.EntryKey())
 			b.WriteByte('@')
 			b.WriteString(e.Version)
 		}
@@ -143,6 +143,33 @@ func BuildCatalogView(
 					Tone:   feedback.BannerWarning,
 					Icon:   icons.TriangleAlert,
 					Detail: func() string { return locales.ExtMarketOfflineCached(errMsg) },
+				})
+			})
+		})
+
+		ui.DynamicOn(func() int {
+			_ = sig.Rev.Get()
+			if strings.TrimSpace(st.Market.Catalog.CatalogError) != "" {
+				return 0
+			}
+			failed := 0
+			for _, src := range st.Market.Catalog.Sources {
+				if src.Enabled && strings.TrimSpace(src.Error) != "" {
+					failed++
+				}
+			}
+			return failed
+		}, func(failed int) {
+			if failed <= 0 {
+				return
+			}
+			cnt := failed
+			ui.Box().Key("market-catalog-partial-err-wrap").Style(s.Width(s.Fill), s.Padding(theme.Space12, 0, 0, 0)).Children(func() {
+				feedback.Banner(feedback.BannerSpec{
+					Key:    "market-catalog-partial-err",
+					Tone:   feedback.BannerWarning,
+					Icon:   icons.TriangleAlert,
+					Detail: func() string { return locales.ExtMarketPartialSourceError(cnt) },
 				})
 			})
 		})
@@ -320,7 +347,8 @@ func buildCatalogCardFrame(
 ) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-	card := ui.Row().Key("market-card-"+item.ID).Style(
+	itemKey := item.EntryKey()
+	card := ui.Row().Key("market-card-"+itemKey).Style(
 		s.Width(s.Fill), s.Height(defaultMarketGridRowH),
 		s.Padding(theme.Space12, theme.Space12+2), s.Gap(theme.Space12),
 		s.Radius(func() float32 { return r.Get().RCard }), s.Align(s.Start),
@@ -333,7 +361,7 @@ func buildCatalogCardFrame(
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(theme.Space4)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.MinHeight(26)).Children(func() {
 				primitive.ClickableBox(primitive.ClickableBoxSpec{
-					Key:        "market-card-open-" + item.ID,
+					Key:        "market-card-open-" + itemKey,
 					Label:      func() string { return item.Name },
 					Tone:       primitive.ToneBare,
 					ExtraStyle: []s.Attr{s.Grow(1), s.MinWidth(0)},
@@ -350,7 +378,7 @@ func buildCatalogCardFrame(
 			})
 			rawDesc := strings.TrimSpace(item.Description)
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:       "market-card-desc-" + item.ID,
+				Key:       "market-card-desc-" + itemKey,
 				Label:     func() string { return item.Name },
 				Tone:      primitive.ToneBare,
 				FillWidth: true,
@@ -381,9 +409,20 @@ func buildCatalogCardAction(
 	onInstall func(coremarket.Entry), onOpen func(coremarket.Entry),
 ) {
 	if !st.Installed {
+		if st.InstalledOtherSource != "" {
+			owner := st.InstalledOtherSource
+			inkFaint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+			ui.Row().Style(s.Align(s.Center), s.NoShrink(true), s.Height(theme.HeightSM)).Children(func() {
+				ui.Text(func() string { return locales.ExtMarketInstalledOtherSource(owner) }).Style(
+					s.FontSize(marketFontCaption), s.TextColor(inkFaint), s.SingleLine(true),
+				)
+			})
+			return
+		}
+		itemKey := item.EntryKey()
 		if !item.CanDirectInstall() {
 			action.Button(action.ButtonSpec{
-				Key:   "market-card-view-" + item.ID,
+				Key:   "market-card-view-" + itemKey,
 				Label: locales.ExtMarketActionView,
 				Tone:  action.ToneOutline,
 				Size:  action.SizeSM,
@@ -398,7 +437,7 @@ func buildCatalogCardAction(
 		if item.Kind == coremarket.KindSkill {
 			itemName := item.Name
 			action.IconButton(action.IconSpec{
-				Key:      "market-card-plus-" + item.ID,
+				Key:      "market-card-plus-" + itemKey,
 				Icon:     icons.Plus,
 				Label:    func() string { return locales.ExtMarketInstallNamed(itemName) },
 				Tooltip:  locales.ExtMarketActionInstall,
@@ -420,7 +459,7 @@ func buildCatalogCardAction(
 			lblFn = locales.ExtMarketInstalling
 		}
 		action.Button(action.ButtonSpec{
-			Key:      "market-card-install-" + item.ID,
+			Key:      "market-card-install-" + itemKey,
 			Label:    lblFn,
 			Tone:     action.ToneOutline,
 			Size:     action.SizeSM,
@@ -440,7 +479,7 @@ func buildCatalogCardAction(
 			lblFn = locales.ExtMarketUpdating
 		}
 		action.Button(action.ButtonSpec{
-			Key:      "market-card-update-" + item.ID,
+			Key:      "market-card-update-" + item.EntryKey(),
 			Label:    lblFn,
 			Tone:     action.ToneAccent,
 			Size:     action.SizeSM,

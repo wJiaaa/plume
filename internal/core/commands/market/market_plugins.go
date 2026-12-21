@@ -1,6 +1,6 @@
 // market_plugins.go 实现 v2 插件市场完整安装与本地发现能力：
 // v2 插件原子替换（含 Windows 改名重试）、本地上传插件目录（<DataDir>/local-plugins）、
-// 优先级合并（内置 > PLUME_PLUGIN_PATHS > 本地 > 市场）、卸载本地自动恢复市场版本、
+// 优先级合并（内置 > PLUME_PLUGIN_PATHS > 本地 > 官方市场 > 第三方源）、卸载本地自动恢复市场版本、
 // dist/build.json SDK 版本分级提示（绝不因版本差异拒绝加载）以及 README 相对图片 5MiB 安全读取。
 package market
 
@@ -22,10 +22,11 @@ import (
 type PluginOrigin string
 
 const (
-	OriginBuiltin PluginOrigin = "builtin"
-	OriginEnvPath PluginOrigin = "env"
-	OriginLocal   PluginOrigin = "local"
-	OriginMarket  PluginOrigin = "market"
+	OriginBuiltin   PluginOrigin = "builtin"
+	OriginEnvPath   PluginOrigin = "env"
+	OriginLocal     PluginOrigin = "local"
+	OriginMarket    PluginOrigin = "market"
+	OriginCommunity PluginOrigin = "community"
 )
 
 // ResolvedPluginSource 描述按优先级去重后的单一有效插件目录来源。
@@ -49,16 +50,25 @@ func (s *Store) pluginsDir() string {
 	return filepath.Join(s.dataDir(), "plugins")
 }
 
+func (s *Store) communityPluginsDir() string {
+	return filepath.Join(s.dataDir(), "community-plugins")
+}
+
 func (s *Store) localPluginsDir() string {
 	return filepath.Join(s.dataDir(), "local-plugins")
 }
 
 func (s *Store) commitPluginInstall(entry Entry, staging string) (InstallResult, error) {
-	// 强核验插件目录含合法且与 entry.ID 匹配的 v2 manifest.json 清单。
-	if err := validateStagedPluginDir(staging, entry.ID); err != nil {
+	isOfficial := entry.IsOfficial()
+	// 强核验插件目录含合法且与 entry.ID 匹配的 v2 manifest.json 清单；第三方源严禁占用 plume.* 保留命名空间。
+	if err := validateStagedPluginDir(staging, entry.ID, isOfficial); err != nil {
 		return InstallResult{}, err
 	}
-	dest := filepath.Join(s.pluginsDir(), entry.ID)
+	destRoot := s.pluginsDir()
+	if !isOfficial {
+		destRoot = s.communityPluginsDir()
+	}
+	dest := filepath.Join(destRoot, entry.ID)
 	s.mu.Lock()
 	if err := atomicSwapDirWithRetry(staging, dest); err != nil {
 		s.mu.Unlock()
@@ -73,6 +83,8 @@ func (s *Store) commitPluginInstall(entry Entry, staging string) (InstallResult,
 		Version:     entry.Version,
 		Author:      entry.Author,
 		Category:    entry.Category,
+		SourceID:    entry.EffectiveSourceID(),
+		SourceName:  effectiveEntrySourceName(entry),
 		Dir:         dest,
 		InstalledAt: time.Now().UnixMilli(),
 	}
@@ -93,7 +105,7 @@ func (s *Store) InstallLocalPlugin(srcDir string) (ResolvedPluginSource, error) 
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return ResolvedPluginSource{}, errors.New("所选本地插件路径无效或不是真实目录")
 	}
-	if err := validateStagedPluginDir(cleanSrc, ""); err != nil {
+	if err := validateStagedPluginDir(cleanSrc, "", false); err != nil {
 		return ResolvedPluginSource{}, err
 	}
 	pluginID := detectPluginDirID(cleanSrc)
@@ -114,7 +126,7 @@ func (s *Store) InstallLocalPlugin(srcDir string) (ResolvedPluginSource, error) 
 	if err := copyDirNoSymlinks(cleanSrc, staging); err != nil {
 		return ResolvedPluginSource{}, fmt.Errorf("复制本地插件目录失败：%w", err)
 	}
-	if err := validateStagedPluginDir(staging, pluginID); err != nil {
+	if err := validateStagedPluginDir(staging, pluginID, false); err != nil {
 		return ResolvedPluginSource{}, err
 	}
 	dest := filepath.Join(localRoot, pluginID)
@@ -149,14 +161,15 @@ func (s *Store) UninstallLocalPlugin(id string) (restoredMarket bool, err error)
 	if err := os.RemoveAll(target); err != nil {
 		return false, err
 	}
-	marketDir := filepath.Join(s.pluginsDir(), id)
-	if st, err := os.Stat(marketDir); err == nil && st.IsDir() {
-		return true, nil
+	for _, dir := range []string{filepath.Join(s.pluginsDir(), id), filepath.Join(s.communityPluginsDir(), id)} {
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			return true, nil
+		}
 	}
 	return false, nil
 }
 
-// ResolvePluginSources 按固定优先级（内置 > PLUME_PLUGIN_PATHS > 本地上传 > 市场安装）扫描并去重插件来源。
+// ResolvePluginSources 按固定优先级（内置 > PLUME_PLUGIN_PATHS > 本地上传 > 官方市场 > 第三方源）扫描并去重插件来源。
 func ResolvePluginSources(dataDir string, envPaths string, builtinIDs []string, hostSDK string) []ResolvedPluginSource {
 	if strings.TrimSpace(hostSDK) == "" {
 		hostSDK = DefaultHostSDKVersion
@@ -214,8 +227,10 @@ func ResolvePluginSources(dataDir string, envPaths string, builtinIDs []string, 
 	// 3. 本地上传（<DataDir>/local-plugins）
 	if strings.TrimSpace(dataDir) != "" {
 		scanOriginDir(filepath.Join(dataDir, "local-plugins"), OriginLocal, register)
-		// 4. 市场安装（<DataDir>/plugins）
+		// 4. 官方市场安装（<DataDir>/plugins）
 		scanOriginDir(filepath.Join(dataDir, "plugins"), OriginMarket, register)
+		// 5. 第三方源安装（<DataDir>/community-plugins）
+		scanOriginDir(filepath.Join(dataDir, "community-plugins"), OriginCommunity, register)
 	}
 
 	sort.Strings(order)

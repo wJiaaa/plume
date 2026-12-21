@@ -166,7 +166,9 @@ func (Verifier) verifySignedWithReservedPolicy(rawManifest []byte, signature []b
 // VerifyForOrigin 按插件来源分流执行 v2 清单解析、当前平台目标产物与 UI 资产核验及信任校验。
 // OriginMarket 强制 Ed25519 签名（仅开发标签+环境变量允许缺失签名，坏签永不放行）；
 // OriginLocal 与 OriginEnvPath 带 manifest.sig 时走严格 Keyring 验签（坏签永不放行），
-// 无签名时在完成清单、最低协议版本与磁盘资产 SHA-256 校验后默认信任。
+// 无签名时在完成清单、最低协议版本与磁盘资产 SHA-256 校验后默认信任；
+// OriginCommunity 属于用户主动添加的第三方源轨道，不要求官方 Ed25519 签名（亦不因携带第三方自签 manifest.sig 而拒载），
+// 但仍强制禁止占用 plume.* 保留命名空间并完成清单、最低协议版本与磁盘资产完整性核验。
 func (v Verifier) VerifyForOrigin(origin PluginOrigin, dirPath string, rawManifest, signature []byte, policy TrustPolicy) (VerifiedManifest, error) {
 	return v.verifyForOriginWithTarget(origin, dirPath, rawManifest, signature, policy, CurrentPlatform())
 }
@@ -204,6 +206,25 @@ func (v Verifier) verifyForOriginWithTarget(origin PluginOrigin, dirPath string,
 			return VerifiedManifest{}, err
 		}
 		// <DataDir>/local-plugins 与 PLUME_PLUGIN_PATHS 下的无签名插件默认信任，仍强制核验产物与 UI 资产完整性。
+		verified := VerifiedManifest{
+			Manifest:       manifest,
+			ManifestSHA256: sha256HexBytes(rawManifest),
+			Unsigned:       true,
+			LocalTrusted:   true,
+		}
+		return verifyDiskAssetsInto(dirPath, verified, target)
+
+	case OriginCommunity:
+		// 因为第三方市场源采用用户显式审阅安装信任模型且不由 Plume 官方私钥签发，
+		// 所以跳过官方 Keyring 验签（同时容忍第三方作者自带非官方 manifest.sig），
+		// 但严禁占用 plume.* 保留命名空间，并继续强制核验产物与 UI 资产完整性。
+		manifest, err := parseV2Manifest(rawManifest)
+		if err != nil {
+			return VerifiedManifest{}, err
+		}
+		if err := checkEnginePluginMinAPI(manifest); err != nil {
+			return VerifiedManifest{}, err
+		}
 		verified := VerifiedManifest{
 			Manifest:       manifest,
 			ManifestSHA256: sha256HexBytes(rawManifest),

@@ -124,7 +124,7 @@ func (rt *Runtime) InitialRefreshDone() bool {
 	return rt != nil && rt.initialRefreshDone.Load()
 }
 
-// DefaultPluginRoots 按固定优先级（PLUME_PLUGIN_PATHS > <DataDir>/local-plugins > <DataDir>/plugins）
+// DefaultPluginRoots 按固定优先级（PLUME_PLUGIN_PATHS > <DataDir>/local-plugins > <DataDir>/plugins > <DataDir>/community-plugins）
 // 组装默认外部插件发现目录列表，与桌面壳层 WatchPluginDirs 监听目录集合保持一致。
 func DefaultPluginRoots(dataDir string) []pluginhost.PluginRoot {
 	return buildPluginRoots(dataDir, os.Getenv(EnvPluginPaths))
@@ -151,6 +151,7 @@ func buildPluginRoots(dataDir, envPaths string) []pluginhost.PluginRoot {
 	if cleanData := strings.TrimSpace(dataDir); cleanData != "" {
 		addRoot(pluginhost.OriginLocal, filepath.Join(cleanData, "local-plugins"))
 		addRoot(pluginhost.OriginMarket, filepath.Join(cleanData, "plugins"))
+		addRoot(pluginhost.OriginCommunity, filepath.Join(cleanData, "community-plugins"))
 	}
 	return roots
 }

@@ -302,6 +302,7 @@ func buildAddSkillMenuItems(st *stateext.HubState, sig *HubSignals, spec KindHea
 			},
 		})
 	}
+	appendManageSourcesMenuItem(st, sig, spec)
 }
 
 func buildAddConnectorMenuItems(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
@@ -337,6 +338,7 @@ func buildAddConnectorMenuItems(st *stateext.HubState, sig *HubSignals, spec Kin
 			},
 		})
 	}
+	appendManageSourcesMenuItem(st, sig, spec)
 }
 
 func buildNewPluginMenuItems(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
@@ -361,4 +363,24 @@ func buildNewPluginMenuItems(st *stateext.HubState, sig *HubSignals, spec KindHe
 			},
 		})
 	}
+	appendManageSourcesMenuItem(st, sig, spec)
+}
+
+func appendManageSourcesMenuItem(st *stateext.HubState, sig *HubSignals, spec KindHeaderSpec) {
+	if spec.OnOpenSources == nil {
+		return
+	}
+	msgs := locales.In(ui.Untrack(locales.ActiveLocale))
+	overlay.MenuSeparator()
+	overlay.MenuItem(overlay.MenuItemSpec{
+		Key:      "market-manage-sources",
+		Title:    msgs.ExtMarketManageSources(),
+		Subtitle: msgs.ExtMarketManageSourcesDesc(),
+		Icon:     icons.Globe,
+		OnClick: func() {
+			st.Market.CloseMenu()
+			sig.SyncFromState()
+			spec.OnOpenSources()
+		},
+	})
 }

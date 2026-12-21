@@ -45,6 +45,7 @@ func BuildHubOverlays(st *stateext.HubState, host HubHost) {
 	extmarket.BuildLocalUploadReviewDialog(st, confirmLocalUploadCallback(host))
 	extmarket.BuildStewardConfirmDialog(st, host.OnClaimSteward)
 	extmarket.BuildExternalMCPConfirmDialog(st, host.OnSetExternalMCPGranted)
+	buildSourcesOverlays(st, host)
 }
 
 func buildSkillTrashConfirm(r ui.Reader[theme.Palette], st *stateext.HubState, sig *extmarket.HubSignals, host HubHost, ic Icons) {
@@ -247,8 +248,10 @@ func detailCallbacksFor(st *stateext.HubState, sig *extmarket.HubSignals, host H
 	pluginDir := firstNonEmpty(meta.Dir, info.Dir, src.Dir)
 	hasInlineSettings := meta.HasInlineSettings || info.HasInlineSettings
 	cb := extmarket.DetailCallbacks{
-		OnBack:      extmarket.WithSync(st.Market.CloseDetail, sig.SyncFromState),
-		OnInstall:   host.OnInstallMarketEntry,
+		OnBack: extmarket.WithSync(st.Market.CloseDetail, sig.SyncFromState),
+		OnInstall: func(target coremarket.Entry) {
+			handleMarketInstallClick(st, sig, host, target)
+		},
 		OnUninstall: host.OnUninstallMarketEntry,
 		OnGoToInstalled: func(tab stateext.HubTab) {
 			st.SetTab(tab)
@@ -388,9 +391,9 @@ func resolveBreadcrumbLeaf(st *stateext.HubState, host HubHost) string {
 	return ""
 }
 
-// resolveDetailEntry 优先从在线市场目录查找条目；未命中时从已发现本地/开发插件来源与元数据合成 coremarket.Entry。
+// resolveDetailEntry 优先按焦点来源与条目 ID 从在线市场目录查找；未命中时从本机来源与已装记录合成。
 func resolveDetailEntry(st *stateext.HubState, host HubHost, focusedID string) (coremarket.Entry, bool) {
-	if entry, ok := st.Market.Catalog.FindEntry(focusedID); ok {
+	if entry, ok := st.Market.Catalog.FindEntryByKey(st.Market.FocusedSourceID, focusedID); ok {
 		return entry, true
 	}
 	_, hasSrc := findPluginSource(host.pluginSources(), focusedID)
@@ -415,6 +418,8 @@ func resolveDetailEntry(st *stateext.HubState, host HubHost, focusedID string) (
 		Description: firstNonEmpty(info.Description, inst.Description),
 		Version:     firstNonEmpty(info.Version, inst.Version),
 		Author:      firstNonEmpty(info.Author, inst.Author),
+		SourceID:    inst.SourceID,
+		SourceName:  inst.SourceName,
 		Homepage:    strings.TrimSpace(info.Homepage),
 		License:     strings.TrimSpace(info.License),
 		Runtime:     rt, ProtocolVersion: proto,
@@ -458,17 +463,20 @@ func catalogCallbacksForTab(st *stateext.HubState, sig *extmarket.HubSignals, ho
 		PluginMeta:     host.pluginMeta,
 		CanLoadCatalog: host.OnEnsureMarketCatalog != nil,
 		EntriesFunc: func() []coremarket.Entry {
+			srcID := sig.SelectedSourceID.Get()
 			_ = sig.Rev.Get()
-			return coremarket.EntriesByKind(st.Market.Catalog.Entries, kind)
+			return coremarket.EntriesByKindAndSource(st.Market.Catalog.Entries, kind, srcID)
 		},
 		OnOpenDetail: func(entry coremarket.Entry) {
-			st.Market.OpenDetail(entry.ID)
+			st.Market.OpenDetailFromSource(entry.EffectiveSourceID(), entry.ID)
 			if host.OnLoadMarketReadme != nil {
 				host.OnLoadMarketReadme(entry)
 			}
 			sig.SyncFromState()
 		},
-		OnInstall: host.OnInstallMarketEntry,
+		OnInstall: func(entry coremarket.Entry) {
+			handleMarketInstallClick(st, sig, host, entry)
+		},
 		OnBrowseAll: func() {
 			st.Market.SetFilter(st.ActiveTab, stateext.FilterAll)
 			sig.SyncFromState()

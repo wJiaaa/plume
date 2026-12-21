@@ -71,11 +71,32 @@ type Entry struct {
 	ProtocolVersion int      `json:"protocolVersion,omitempty"`
 	Permissions     []string `json:"permissions,omitempty"`
 
+	SourceID   string `json:"sourceId,omitempty"`
+	SourceName string `json:"sourceName,omitempty"`
+
 	IconURL     string `json:"iconUrl,omitempty"`
 	ReadmeURL   string `json:"readmeUrl,omitempty"`
 	BuildURL    string `json:"buildUrl,omitempty"`
 	BuildSHA256 string `json:"buildSha256,omitempty"`
 	BuildSize   int64  `json:"buildSize,omitempty"`
+}
+
+// EffectiveSourceID 返回条目所属市场源 ID（空值按内置官方源归一化，兼容单源构造与历史测试）。
+func (e Entry) EffectiveSourceID() string {
+	if sid := strings.TrimSpace(e.SourceID); sid != "" {
+		return sid
+	}
+	return OfficialSourceID
+}
+
+// IsOfficial 报告条目是否归属内置官方市场源。
+func (e Entry) IsOfficial() bool {
+	return e.EffectiveSourceID() == OfficialSourceID
+}
+
+// EntryKey 返回跨多源全局唯一的条目键（sourceId:id），避免同名条目在 UI 渲染中发生 Key 碰撞。
+func (e Entry) EntryKey() string {
+	return e.EffectiveSourceID() + ":" + e.ID
 }
 
 // EffectiveCategory 返回条目的货架键；空值回退 UnfiledCategory。
@@ -100,9 +121,31 @@ type InstalledItem struct {
 	Version     string   `json:"version"`
 	Author      string   `json:"author,omitempty"`
 	Category    string   `json:"category,omitempty"`
+	SourceID    string   `json:"sourceId,omitempty"`
+	SourceName  string   `json:"sourceName,omitempty"`
 	Dir         string   `json:"dir,omitempty"`
 	ServerIDs   []string `json:"serverIds,omitempty"`
 	InstalledAt int64    `json:"installedAt"`
+}
+
+// EffectiveSourceID 返回已安装条目所属来源 ID（历史存量记录缺省时自动归一化为 OfficialSourceID）。
+func (it InstalledItem) EffectiveSourceID() string {
+	if sid := strings.TrimSpace(it.SourceID); sid != "" {
+		return sid
+	}
+	return OfficialSourceID
+}
+
+// SourceStatus 汇总单个市场源的运行期配置、加载条目数、同步时间与隔离错误状态。
+type SourceStatus struct {
+	ID         string    `json:"id"`
+	Name       string    `json:"name"`
+	URL        string    `json:"url"`
+	Enabled    bool      `json:"enabled"`
+	Builtin    bool      `json:"builtin,omitempty"`
+	EntryCount int       `json:"entryCount"`
+	FetchedAt  time.Time `json:"fetchedAt,omitempty"`
+	Error      string    `json:"error,omitempty"`
 }
 
 // ShelfGroup 按货架分组后的有序条目切片（非空货架按名字排序，未分类排最后）。
@@ -114,20 +157,67 @@ type ShelfGroup struct {
 // CatalogSnapshot 是供 UI 层安全只读消费的市场目录快照。
 type CatalogSnapshot struct {
 	Entries      []Entry
+	Sources      []SourceStatus
 	Installed    map[string]InstalledItem
 	FetchedAt    time.Time
 	Loaded       bool
 	CatalogError string
 }
 
-// FindEntry 按条目 ID 查找目录记录。
+// FindEntry 按条目 ID 查找目录记录；多源同名时优先匹配已安装归属源，其次官方源，最后首条命中。
 func (s CatalogSnapshot) FindEntry(id string) (Entry, bool) {
+	installedSource := ""
+	if it, ok := s.IsInstalled(id); ok {
+		installedSource = it.EffectiveSourceID()
+	}
+	var fallback Entry
+	hasFallback := false
+	var official Entry
+	hasOfficial := false
 	for _, e := range s.Entries {
-		if e.ID == id {
+		if e.ID != id {
+			continue
+		}
+		if installedSource != "" && e.EffectiveSourceID() == installedSource {
+			return e, true
+		}
+		if !hasOfficial && e.IsOfficial() {
+			official = e
+			hasOfficial = true
+		}
+		if !hasFallback {
+			fallback = e
+			hasFallback = true
+		}
+	}
+	if hasOfficial {
+		return official, true
+	}
+	return fallback, hasFallback
+}
+
+// FindEntryByKey 按来源 ID 与条目 ID 精确查找目录记录；未指定 sourceID 时回退 FindEntry。
+func (s CatalogSnapshot) FindEntryByKey(sourceID, id string) (Entry, bool) {
+	sid := strings.TrimSpace(sourceID)
+	if sid == "" {
+		return s.FindEntry(id)
+	}
+	for _, e := range s.Entries {
+		if e.ID == id && e.EffectiveSourceID() == sid {
 			return e, true
 		}
 	}
-	return Entry{}, false
+	return s.FindEntry(id)
+}
+
+// SourceByID 返回快照中指定来源 ID 的状态摘要。
+func (s CatalogSnapshot) SourceByID(id string) (SourceStatus, bool) {
+	for _, src := range s.Sources {
+		if src.ID == id {
+			return src, true
+		}
+	}
+	return SourceStatus{}, false
 }
 
 // IsInstalled 报告指定 ID 条目是否已安装到本地。
@@ -139,10 +229,34 @@ func (s CatalogSnapshot) IsInstalled(id string) (InstalledItem, bool) {
 	return it, ok
 }
 
-// IsOutdated 报告已安装条目在远端目录中是否存在更高版本更新（按语义版本严格递增判断，防范远端回滚降级）。
+// IsInstalledFromOtherSource 报告目标条目的 ID 是否已被另一个不同市场源安装（防跨源覆盖与更新劫持）。
+func (s CatalogSnapshot) IsInstalledFromOtherSource(e Entry) (InstalledItem, bool) {
+	it, ok := s.IsInstalled(e.ID)
+	if !ok {
+		return InstalledItem{}, false
+	}
+	if it.EffectiveSourceID() == e.EffectiveSourceID() {
+		return InstalledItem{}, false
+	}
+	return it, true
+}
+
+// IsOrphaned 报告已安装条目原本所属的市场源是否已被移除（孤立态保留使用与卸载，但隐藏更新）。
+func (s CatalogSnapshot) IsOrphaned(it InstalledItem) bool {
+	if len(s.Sources) == 0 {
+		return false
+	}
+	_, exists := s.SourceByID(it.EffectiveSourceID())
+	return !exists
+}
+
+// IsOutdated 报告已安装条目在原所属远端源中是否存在更高版本更新（严格同源且按语义版本严格递增判断）。
 func (s CatalogSnapshot) IsOutdated(e Entry) bool {
 	it, ok := s.IsInstalled(e.ID)
 	if !ok {
+		return false
+	}
+	if it.EffectiveSourceID() != e.EffectiveSourceID() {
 		return false
 	}
 	v1, v2 := strings.TrimSpace(it.Version), strings.TrimSpace(e.Version)
@@ -150,6 +264,25 @@ func (s CatalogSnapshot) IsOutdated(e Entry) bool {
 		return false
 	}
 	return compareSemverTriplet(v2, v1) > 0
+}
+
+// EntriesByKindAndSource 按分类与可选来源 ID 过滤市场条目并按显示名稳定排序。
+func EntriesByKindAndSource(entries []Entry, kind Kind, sourceID string) []Entry {
+	sid := strings.TrimSpace(sourceID)
+	out := make([]Entry, 0)
+	for _, e := range entries {
+		if e.Kind != kind {
+			continue
+		}
+		if sid != "" && e.EffectiveSourceID() != sid {
+			continue
+		}
+		out = append(out, e)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+	})
+	return out
 }
 
 // EntriesByKind 过滤指定分类下的全部市场条目并按显示名稳定排序。

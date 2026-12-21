@@ -51,6 +51,7 @@ const (
 	OriginEnvPath          = trust.OriginEnvPath
 	OriginLocal            = trust.OriginLocal
 	OriginMarket           = trust.OriginMarket
+	OriginCommunity        = trust.OriginCommunity
 	StatusEnabled          = trust.StatusEnabled
 	StatusDisabled         = trust.StatusDisabled
 	PhaseStopped           = trust.PhaseStopped
@@ -284,6 +285,7 @@ func New(cfg Config) *Host {
 			cfg.PluginRoots = []PluginRoot{
 				{Origin: OriginLocal, Dir: filepath.Join(cfg.DataDir, "local-plugins")},
 				{Origin: OriginMarket, Dir: filepath.Join(cfg.DataDir, "plugins")},
+				{Origin: OriginCommunity, Dir: filepath.Join(cfg.DataDir, "community-plugins")},
 			}
 		}
 	} else {

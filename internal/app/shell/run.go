@@ -208,30 +208,37 @@ func Run() {
 			pluginRT.StartAsync(appCtx)
 			pluginsDir := filepath.Join(dataDir, "plugins")
 			localPluginsDir := filepath.Join(dataDir, "local-plugins")
+			communityPluginsDir := filepath.Join(dataDir, "community-plugins")
 			if mkErr := os.MkdirAll(pluginsDir, 0o700); mkErr != nil {
 				log.Printf("create plugins dir warning: %v", mkErr)
 			}
 			if mkErr := os.MkdirAll(localPluginsDir, 0o700); mkErr != nil {
 				log.Printf("create local-plugins dir warning: %v", mkErr)
 			}
-			watchDirs := append([]string{pluginsDir, localPluginsDir}, filepath.SplitList(os.Getenv("PLUME_PLUGIN_PATHS"))...)
+			if mkErr := os.MkdirAll(communityPluginsDir, 0o700); mkErr != nil {
+				log.Printf("create community-plugins dir warning: %v", mkErr)
+			}
+			watchDirs := append(
+				[]string{pluginsDir, localPluginsDir, communityPluginsDir},
+				filepath.SplitList(os.Getenv("PLUME_PLUGIN_PATHS"))...,
+			)
 			pluginRT.WatchPluginDirs(appCtx, watchDirs, func() {
 				a.RT.Dispatch(func() {
 					turnhost.InvalidateExtensionsHubCache(&a.App)
 				})
 			})
 		}
-		if a.RT.Ext.MarketClient != nil && a.RT.Ext.MarketStore != nil {
+		if a.RT.Ext.MarketManager != nil && a.RT.Ext.MarketStore != nil {
 			autoUpd := market.NewAutoUpdater(market.AutoUpdaterConfig{
-				Client:        a.RT.Ext.MarketClient,
+				Manager:       a.RT.Ext.MarketManager,
 				Store:         a.RT.Ext.MarketStore,
 				Interval:      market.DefaultAutoUpdateInterval,
 				RetryInterval: market.DefaultAutoUpdateRetryInterval,
 				Enabled:       a.Prefs.MarketAutoUpdateEnabled(),
 				IsIdle:        func() bool { return turnhost.IsAppIdleOnUI(appCtx, &a.App) },
-				OnUpdated: func(sum market.UpdateAllSummary) {
+				OnChecked: func(snap market.CatalogSnapshot, _ int) {
 					a.RT.Dispatch(func() {
-						turnhost.SyncMarketAutoUpdateResult(&a.App, &a.turnHost, sum)
+						turnhost.SyncMarketUpdateCheckResult(&a.App, &a.turnHost, snap)
 					})
 				},
 			})

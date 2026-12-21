@@ -299,7 +299,7 @@ func (h *Host) isIdentityStillTrustedLocked(
 		return ok && rec != nil && rec.template.ManifestSHA256 == manifestSHA && rec.template.UIAssetsDigest == uiDigest
 	}
 	if localTrusted {
-		return origin == OriginLocal || origin == OriginEnvPath
+		return origin == OriginLocal || origin == OriginEnvPath || origin == OriginCommunity
 	}
 	return trust.IsPolicyTrustingManifest(h.cfg.TrustPolicy, keyID, pluginID, unsigned)
 }

@@ -37,10 +37,15 @@ type HubMarketState struct {
 	ConflictsOpen       bool
 
 	FocusedEntryID     string
+	FocusedSourceID    string
+	SelectedSourceID   string
 	OpenMenu           string
 	ProjectMenuAnchor  ui.Element
 	AddSkillMenuAnchor ui.Element
 	MoreShelvesAnchor  ui.Element
+
+	SourcesModal     MarketSourcesModalState
+	CommunityConfirm CommunityInstallConfirmState
 
 	Catalog            market.CatalogSnapshot
 	CatalogLoading     bool
@@ -117,6 +122,7 @@ func (m *HubMarketState) SetFilter(tab HubTab, value string) {
 		m.PluginsFilter = value
 	}
 	m.FocusedEntryID = ""
+	m.FocusedSourceID = ""
 	m.OpenMenu = ""
 }
 
@@ -134,10 +140,16 @@ func (m *HubMarketState) ToggleFilter(tab HubTab, value string) {
 
 // OpenDetail 进入指定市场条目的详情页视图。
 func (m *HubMarketState) OpenDetail(entryID string) {
+	m.OpenDetailFromSource("", entryID)
+}
+
+// OpenDetailFromSource 进入指定市场源与条目 ID 的详情页视图，避免多源同名条目焦点歧义。
+func (m *HubMarketState) OpenDetailFromSource(sourceID, entryID string) {
 	if m == nil {
 		return
 	}
 	m.EnsureInit()
+	m.FocusedSourceID = strings.TrimSpace(sourceID)
 	m.FocusedEntryID = strings.TrimSpace(entryID)
 	m.OpenMenu = ""
 	m.ReadmeError = ""
@@ -149,6 +161,7 @@ func (m *HubMarketState) CloseDetail() {
 		return
 	}
 	m.FocusedEntryID = ""
+	m.FocusedSourceID = ""
 	m.OpenMenu = ""
 }
 

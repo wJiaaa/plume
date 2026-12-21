@@ -7,7 +7,7 @@ Plume 采用纯契约内置插件与外部插件同构 v2（Node/Go 双轨、双
 ### 1. 纯 v2 协议与市场（零历史兼容层）
 
 - 宿主与 `pkg/` 契约子模块统一仅接受 **v2**（`manifestVersion: 2`、线协议 `v: 2`、签名域 `plume.plugin.manifest.v2\x00`），严禁回添 v1/v1.1 协议或旧 Electron 市场（`marketplace.json` / `package.json` 插件）兼容分支。
-- 市场索引协议固定为 `registryVersion: 2`，仅收录 `skill`、`connector`、`plugin` 三类原生兼容产物；公网目录拉取必须经过抗 SSRF 校验（仅 HTTPS + 全球单播公网 IP + DNS 解析后复核），解包严格防路径穿越与软链逃逸。
+- 市场索引协议固定为 `registryVersion: 2`，仅收录 `skill`、`connector`、`plugin` 三类原生兼容产物，采用「内置官方默认源 + 用户自定义多源（`<DataDir>/market/sources.json`，支持 HTTPS URL 与 GitHub `owner/repo[@ref]` 简写，支持官方镜像覆写）」架构；单源失败隔离保旧，安装记录绑定 `sourceId` 防跨源覆盖，删除自定义源保留已装扩展进入孤立态（隐藏更新）；后台 30 分钟空闲任务仅增量检查目录刷新角标，绝不静默覆盖代码。公网目录拉取必须经过抗 SSRF 校验（仅 HTTPS + 全球单播公网 IP + DNS 解析后复核），解包严格防路径穿越与软链逃逸。
 - 运行期插件路径与 `plume-plugin` 入口链接统一由 L0 `internal/infra/platform/cli_link.go`（`DefaultDataDir`、`EnsureCLILink`）按当前 `DataDir` 动态解析（默认 `~/.plume-mygo`，支持 `PLUME_MYGO_HOME`），严禁硬编码旧 `~/.plume`。
 
 ### 2. 三道安全防线（生产硬红线）
@@ -16,8 +16,9 @@ Plume 采用纯契约内置插件与外部插件同构 v2（Node/Go 双轨、双
   - 全部外部插件统一经 `ProcessLauncher.Launch` 启动，不再区分 `"sandbox"` / `"direct"` 执行模式，清单中遗留 `"execution"` 字段在 `ParseManifest` 边界直接拒载；未注入启动器时默认使用拒绝型 `DenyProcessLauncher`（在首条指令前返回 `isolation_unavailable`、零 PID）。
   - 启动前宿主只执行私有只读 staging 中经 SHA-256 核验的不可变产物，强制剥离 `DYLD_*`/`LD_*`/`NODE_OPTIONS`/`BASH_ENV`/`ENV`/`IFS` 等注入类环境变量并补齐回环 `NO_PROXY`，通过 Unix 单进程组（Linux 附 `Pdeathsig`）/ Windows `KILL_ON_JOB_CLOSE` Job Object 原子回收整棵子进程树。
 - **来源与完整性校验**：
-  - 四级发现优先级：内置 > `PLUME_PLUGIN_PATHS` > `<DataDir>/local-plugins` > `<DataDir>/plugins`，保留 `Origin` 与 `Shadows` 遮蔽回落。
-  - 市场轨道（`OriginMarket`，`<DataDir>/plugins`）强制校验正式发行 Ed25519 Keyring 与不可复活吊销表，严禁内嵌 RFC 8032 或测试公钥；开发未签名开关仅在 `-tags plumeplugindev` 且 `PLUME_ALLOW_UNSIGNED_PLUGINS=1` 时生效。
+  - 五级发现优先级：内置 > `PLUME_PLUGIN_PATHS` > `<DataDir>/local-plugins` > `<DataDir>/plugins`（官方市场） > `<DataDir>/community-plugins`（第三方源），保留 `Origin` 与 `Shadows` 遮蔽回落。
+  - 官方市场轨道（`OriginMarket`，`<DataDir>/plugins`）强制校验正式发行 Ed25519 Keyring 与不可复活吊销表，严禁内嵌 RFC 8032 或测试公钥；开发未签名开关仅在 `-tags plumeplugindev` 且 `PLUME_ALLOW_UNSIGNED_PLUGINS=1` 时生效。
+  - 第三方源轨道（`OriginCommunity`，`<DataDir>/community-plugins`）用于用户主动添加的自定义源，跳过官方 Keyring 验签（含容忍第三方自签 `manifest.sig`），首次安装可执行插件前须弹出权限审阅确认框，仍严格禁止占用 `plume.*` 保留命名空间、禁止触发内置插件热替换并强制完成清单与磁盘资产完整性核验。
   - 本地轨道（`OriginLocal`，`<DataDir>/local-plugins`）与环境变量开发轨道（`OriginEnvPath`，`PLUME_PLUGIN_PATHS`）无 `manifest.sig` 时经完整清单校验、防软链常规文件校验与产物/UI 资产 SHA-256 核验后默认信任并支持无感热重载，不再维护 `trusted-local.json` 授权表；**若目录中存在 `manifest.sig` 则强制走严格 Ed25519 验签，坏签名在任何模式下绝不当作未签放行**。
 - **能力网关与 Steward 代管护栏**：
   - 所有宿主能力统一经 `internal/plugin/host/capgate` 的 `CapabilityRouter` 裁决，插件无权自报审批；6 大分阶段洋葱拦截钩子必须保持 `readOnly` 单向收紧、数据目录保护与 `ToolOutput.changes` 完整性。

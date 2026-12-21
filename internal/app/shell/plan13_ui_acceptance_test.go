@@ -88,7 +88,7 @@ func newPlan13HarnessWithPrefs(t *testing.T, dataDir string, initialPrefs state.
 		updates: make(chan func(), 256),
 	}
 	h.app = newApp(dataDir, store, initialPrefs, func(fn func()) { h.updates <- fn })
-	h.app.RT.Ext.MarketClient = nil
+	h.app.RT.Ext.MarketManager = nil
 	h.app.Host.ReadClipboardFiles = nil
 	h.app.NewProviderModel = func(cm state.ComposerModel) agent.Model {
 		h.usedIDs = append(h.usedIDs, cm.ModelID)

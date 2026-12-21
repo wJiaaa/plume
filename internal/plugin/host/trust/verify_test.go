@@ -611,6 +611,64 @@ func TestVerifyReservedPlumeNamespaceDecisionMatrix(t *testing.T) {
 	}
 }
 
+func TestVerifyForOrigin_CommunityUnsignedAndReservedPlume(t *testing.T) {
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, otherPriv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	policy := TrustPolicy{
+		Keys: []TrustedKey{{KeyID: "k-official", PublicKey: pub, AllowedPrefixes: []string{"com.plumeai", "plume"}, AllowReservedPlume: true}},
+	}
+
+	dir := t.TempDir()
+	bundle := []byte("export default {};\n")
+	if err := os.MkdirAll(filepath.Join(dir, "dist"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "dist", "index.mjs"), bundle, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	raw := mustMarshalNodeManifest(t, "com.community.demo", "1.0.0", bundle, nil)
+	vm, err := VerifyForOrigin(OriginCommunity, dir, raw, nil, policy)
+	if err != nil || !vm.Unsigned || !vm.LocalTrusted || vm.ReservedPlumeAuthorized {
+		t.Fatalf("OriginCommunity unsigned should pass: vm=%+v err=%v", vm, err)
+	}
+
+	// 第三方作者使用非官方私钥自签 manifest.sig 时，OriginCommunity 不得因官方 Keyring 不匹配而拒载。
+	thirdSig, err := SignManifest(raw, "k-third-party", otherPriv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	vmSigned, err := VerifyForOrigin(OriginCommunity, dir, raw, thirdSig, policy)
+	if err != nil || !vmSigned.Unsigned || !vmSigned.LocalTrusted {
+		t.Fatalf("OriginCommunity with third-party sig should still pass: vm=%+v err=%v", vmSigned, err)
+	}
+
+	// 严禁 OriginCommunity 占用保留命名空间 plume.*（即使带官方签名亦不允许）。
+	reservedRaw := mustMarshalNodeManifest(t, "plume.spoof", "2.0.0", bundle, nil)
+	officialSig, err := SignManifest(reservedRaw, "k-official", priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = VerifyForOrigin(OriginCommunity, dir, reservedRaw, nil, policy)
+	assertPluginErr(t, err, pluginapi.CodeInvalidManifest, "plume.*")
+	_, err = VerifyForOrigin(OriginCommunity, dir, reservedRaw, officialSig, policy)
+	assertPluginErr(t, err, pluginapi.CodeInvalidManifest, "plume.*")
+
+	// 磁盘产物篡改必须仍被 SHA-256 完整性校验拦下。
+	if err := os.WriteFile(filepath.Join(dir, "dist", "index.mjs"), []byte("tampered"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := VerifyForOrigin(OriginCommunity, dir, raw, nil, policy); err == nil {
+		t.Fatal("OriginCommunity must still reject tampered artifact SHA-256")
+	}
+}
+
 func jsonNumber(n int) string {
 	b, _ := json.Marshal(n)
 	return string(b)

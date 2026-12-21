@@ -5153,7 +5153,7 @@
   "settingsPluginsSectionBuiltin": "内置插件",
   "settingsPluginsSectionExternal": "外部插件",
   "settingsPluginsEmptyBuiltin": "当前没有已注册的内置插件。",
-  "settingsPluginsEmptyExternal": "未发现外部插件。外部扩展可放置于应用数据目录的 plugins / local-plugins 文件夹中，市场插件受官方签名校验保护。",
+  "settingsPluginsEmptyExternal": "未发现外部插件。外部扩展可放置于应用数据目录的 plugins / community-plugins / local-plugins 文件夹中，官方市场插件受 Ed25519 签名校验保护。",
   "settingsPluginsStatusEnabled": "已启用",
   "settingsPluginsStatusDisabled": "已停用",
   "settingsPluginsStatusUnavailable": "不可用",
@@ -9014,8 +9014,70 @@
       }
     }
   },
-  "settingsPluginsAutoUpdateTitle": "自动更新外部扩展",
-  "settingsPluginsAutoUpdateDetail": "应用空闲时每 30 分钟自动检查并更新市场扩展，忙时按分钟等待空闲后补更。",
+  "settingsPluginsAutoUpdateTitle": "后台自动检查扩展更新",
+  "settingsPluginsAutoUpdateDetail": "应用空闲时每 30 分钟自动检查市场目录并提示可更新版本，不会在后台静默覆盖安装。",
+  "extMarketManageSources": "管理插件源…",
+  "extMarketManageSourcesDesc": "添加自定义市场源或配置官方镜像地址",
+  "extMarketSourcesTitle": "管理插件源",
+  "extMarketSourcesSubtitle": "支持添加静态 registry-v2.json 链接或 GitHub owner/repo 简写；官方源保持 Ed25519 验签，第三方源安装前需确认权限。",
+  "extMarketSourcesAll": "全部源",
+  "extMarketSourcesOfficialBadge": "官方",
+  "extMarketSourcesThirdPartyBadge": "第三方源",
+  "extMarketSourcesAddTitle": "添加自定义市场源",
+  "extMarketSourcesURLPlaceholder": "https://.../registry-v2.json 或 owner/repo",
+  "extMarketSourcesNamePlaceholder": "显示名称（可选）",
+  "extMarketSourcesAddAction": "添加",
+  "extMarketSourcesAdding": "校验中…",
+  "extMarketSourcesRefresh": "刷新",
+  "extMarketSourcesRemove": "移除",
+  "extMarketSourcesRemoveHint": "移除来源仅停止更新发现，已安装的扩展会保留。",
+  "extMarketSourcesMirrorEdit": "配置镜像",
+  "extMarketSourcesMirrorSave": "保存并刷新",
+  "extMarketSourcesMirrorReset": "恢复默认",
+  "extMarketSourcesMirrorPlaceholder": "留空使用官方默认地址",
+  "extMarketSourcesEntryCount": "{count} 项",
+  "@extMarketSourcesEntryCount": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "extMarketSourceAddedToast": "已添加市场源：{name}",
+  "@extMarketSourceAddedToast": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "extMarketSourceRemovedToast": "已移除市场源（已安装的扩展已保留）",
+  "extMarketOfficialURLUpdatedToast": "已更新官方市场源地址",
+  "extMarketOriginBadgeCommunity": "第三方源",
+  "extMarketBannerCommunity": "第三方源版本",
+  "extMarketSourceCommunity": "第三方源",
+  "extMarketInstalledOtherSource": "已由「{source}」安装",
+  "@extMarketInstalledOtherSource": {
+    "placeholders": {
+      "source": {
+        "type": "String"
+      }
+    }
+  },
+  "extMarketOrphanedNotice": "原所属市场源已移除，当前版本仍可正常使用或卸载；重新添加该来源后恢复更新检查。",
+  "extMarketCommunityConfirmTitle": "安装第三方源插件",
+  "extMarketCommunityConfirmNotice": "该插件来自第三方市场源，不经过 Plume 官方签名校验，且不会在后台自动更新。请确认来源与以下权限声明可信后再安装。",
+  "extMarketCommunityConfirmSource": "所属来源",
+  "extMarketCommunityConfirmHost": "下载主机",
+  "extMarketCommunityConfirmInstall": "确认安装",
+  "extMarketPartialSourceError": "部分市场源同步失败（共 {count} 个），可在「管理插件源」查看详情。",
+  "@extMarketPartialSourceError": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "extMarketDetailToggleLabel": "启用插件",
   "extMarketConflictShadowed": "服务「{service}」当前由 {winner} 提供，本插件声明已被覆盖。",
   "@extMarketConflictShadowed": {

@@ -263,7 +263,7 @@ func detailHasObserveAll(entry coremarket.Entry, observeScope string) bool {
 	}
 	for _, raw := range entry.Permissions {
 		norm := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(raw), " ", ""))
-		if norm == "observe:all" || norm == "observe=all" || norm == "session.observe" || norm == "sessions.observe" {
+		if norm == "observe:all" || norm == "observe=all" || norm == "session.observe" || norm == "session.observe.all" || norm == "sessions.observe" {
 			return true
 		}
 	}

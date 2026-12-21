@@ -22333,13 +22333,13 @@ func (msgs Messages) SettingsPluginsEmptyBuiltin() string {
 	return Catalog.Format(msgs.locale, "settingsPluginsEmptyBuiltin", nil)
 }
 
-// SettingsPluginsEmptyExternal says "未发现外部插件。外部扩展可放置于应用数据目录的 plugins / local-plugins …"
+// SettingsPluginsEmptyExternal says "未发现外部插件。外部扩展可放置于应用数据目录的 plugins / community-plugins / local-plugins …"
 // in the language the app shows.
 func SettingsPluginsEmptyExternal() string {
 	return Catalog.Say("settingsPluginsEmptyExternal", nil)
 }
 
-// SettingsPluginsEmptyExternal says "未发现外部插件。外部扩展可放置于应用数据目录的 plugins / local-plugins …"
+// SettingsPluginsEmptyExternal says "未发现外部插件。外部扩展可放置于应用数据目录的 plugins / community-plugins / local-plugins …"
 // in the language of msgs.
 func (msgs Messages) SettingsPluginsEmptyExternal() string {
 	return Catalog.Format(msgs.locale, "settingsPluginsEmptyExternal", nil)
@@ -44521,28 +44521,436 @@ func (msgs Messages) ExtMarketUpdatedToast(count int) string {
 	return Catalog.Format(msgs.locale, "extMarketUpdatedToast", map[string]any{"count": count})
 }
 
-// SettingsPluginsAutoUpdateTitle says "自动更新外部扩展"
+// SettingsPluginsAutoUpdateTitle says "后台自动检查扩展更新"
 // in the language the app shows.
 func SettingsPluginsAutoUpdateTitle() string {
 	return Catalog.Say("settingsPluginsAutoUpdateTitle", nil)
 }
 
-// SettingsPluginsAutoUpdateTitle says "自动更新外部扩展"
+// SettingsPluginsAutoUpdateTitle says "后台自动检查扩展更新"
 // in the language of msgs.
 func (msgs Messages) SettingsPluginsAutoUpdateTitle() string {
 	return Catalog.Format(msgs.locale, "settingsPluginsAutoUpdateTitle", nil)
 }
 
-// SettingsPluginsAutoUpdateDetail says "应用空闲时每 30 分钟自动检查并更新市场扩展，忙时按分钟等待空闲后补更。"
+// SettingsPluginsAutoUpdateDetail says "应用空闲时每 30 分钟自动检查市场目录并提示可更新版本，不会在后台静默覆盖安装。"
 // in the language the app shows.
 func SettingsPluginsAutoUpdateDetail() string {
 	return Catalog.Say("settingsPluginsAutoUpdateDetail", nil)
 }
 
-// SettingsPluginsAutoUpdateDetail says "应用空闲时每 30 分钟自动检查并更新市场扩展，忙时按分钟等待空闲后补更。"
+// SettingsPluginsAutoUpdateDetail says "应用空闲时每 30 分钟自动检查市场目录并提示可更新版本，不会在后台静默覆盖安装。"
 // in the language of msgs.
 func (msgs Messages) SettingsPluginsAutoUpdateDetail() string {
 	return Catalog.Format(msgs.locale, "settingsPluginsAutoUpdateDetail", nil)
+}
+
+// ExtMarketManageSources says "管理插件源…"
+// in the language the app shows.
+func ExtMarketManageSources() string {
+	return Catalog.Say("extMarketManageSources", nil)
+}
+
+// ExtMarketManageSources says "管理插件源…"
+// in the language of msgs.
+func (msgs Messages) ExtMarketManageSources() string {
+	return Catalog.Format(msgs.locale, "extMarketManageSources", nil)
+}
+
+// ExtMarketManageSourcesDesc says "添加自定义市场源或配置官方镜像地址"
+// in the language the app shows.
+func ExtMarketManageSourcesDesc() string {
+	return Catalog.Say("extMarketManageSourcesDesc", nil)
+}
+
+// ExtMarketManageSourcesDesc says "添加自定义市场源或配置官方镜像地址"
+// in the language of msgs.
+func (msgs Messages) ExtMarketManageSourcesDesc() string {
+	return Catalog.Format(msgs.locale, "extMarketManageSourcesDesc", nil)
+}
+
+// ExtMarketSourcesTitle says "管理插件源"
+// in the language the app shows.
+func ExtMarketSourcesTitle() string {
+	return Catalog.Say("extMarketSourcesTitle", nil)
+}
+
+// ExtMarketSourcesTitle says "管理插件源"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesTitle() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesTitle", nil)
+}
+
+// ExtMarketSourcesSubtitle says "支持添加静态 registry-v2.json 链接或 GitHub owner/repo 简写；官方源保持 Ed25519 …"
+// in the language the app shows.
+func ExtMarketSourcesSubtitle() string {
+	return Catalog.Say("extMarketSourcesSubtitle", nil)
+}
+
+// ExtMarketSourcesSubtitle says "支持添加静态 registry-v2.json 链接或 GitHub owner/repo 简写；官方源保持 Ed25519 …"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesSubtitle() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesSubtitle", nil)
+}
+
+// ExtMarketSourcesAll says "全部源"
+// in the language the app shows.
+func ExtMarketSourcesAll() string {
+	return Catalog.Say("extMarketSourcesAll", nil)
+}
+
+// ExtMarketSourcesAll says "全部源"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesAll() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesAll", nil)
+}
+
+// ExtMarketSourcesOfficialBadge says "官方"
+// in the language the app shows.
+func ExtMarketSourcesOfficialBadge() string {
+	return Catalog.Say("extMarketSourcesOfficialBadge", nil)
+}
+
+// ExtMarketSourcesOfficialBadge says "官方"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesOfficialBadge() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesOfficialBadge", nil)
+}
+
+// ExtMarketSourcesThirdPartyBadge says "第三方源"
+// in the language the app shows.
+func ExtMarketSourcesThirdPartyBadge() string {
+	return Catalog.Say("extMarketSourcesThirdPartyBadge", nil)
+}
+
+// ExtMarketSourcesThirdPartyBadge says "第三方源"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesThirdPartyBadge() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesThirdPartyBadge", nil)
+}
+
+// ExtMarketSourcesAddTitle says "添加自定义市场源"
+// in the language the app shows.
+func ExtMarketSourcesAddTitle() string {
+	return Catalog.Say("extMarketSourcesAddTitle", nil)
+}
+
+// ExtMarketSourcesAddTitle says "添加自定义市场源"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesAddTitle() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesAddTitle", nil)
+}
+
+// ExtMarketSourcesURLPlaceholder says "https://.../registry-v2.json 或 owner/repo"
+// in the language the app shows.
+func ExtMarketSourcesURLPlaceholder() string {
+	return Catalog.Say("extMarketSourcesURLPlaceholder", nil)
+}
+
+// ExtMarketSourcesURLPlaceholder says "https://.../registry-v2.json 或 owner/repo"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesURLPlaceholder() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesURLPlaceholder", nil)
+}
+
+// ExtMarketSourcesNamePlaceholder says "显示名称（可选）"
+// in the language the app shows.
+func ExtMarketSourcesNamePlaceholder() string {
+	return Catalog.Say("extMarketSourcesNamePlaceholder", nil)
+}
+
+// ExtMarketSourcesNamePlaceholder says "显示名称（可选）"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesNamePlaceholder() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesNamePlaceholder", nil)
+}
+
+// ExtMarketSourcesAddAction says "添加"
+// in the language the app shows.
+func ExtMarketSourcesAddAction() string {
+	return Catalog.Say("extMarketSourcesAddAction", nil)
+}
+
+// ExtMarketSourcesAddAction says "添加"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesAddAction() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesAddAction", nil)
+}
+
+// ExtMarketSourcesAdding says "校验中…"
+// in the language the app shows.
+func ExtMarketSourcesAdding() string {
+	return Catalog.Say("extMarketSourcesAdding", nil)
+}
+
+// ExtMarketSourcesAdding says "校验中…"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesAdding() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesAdding", nil)
+}
+
+// ExtMarketSourcesRefresh says "刷新"
+// in the language the app shows.
+func ExtMarketSourcesRefresh() string {
+	return Catalog.Say("extMarketSourcesRefresh", nil)
+}
+
+// ExtMarketSourcesRefresh says "刷新"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesRefresh() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesRefresh", nil)
+}
+
+// ExtMarketSourcesRemove says "移除"
+// in the language the app shows.
+func ExtMarketSourcesRemove() string {
+	return Catalog.Say("extMarketSourcesRemove", nil)
+}
+
+// ExtMarketSourcesRemove says "移除"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesRemove() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesRemove", nil)
+}
+
+// ExtMarketSourcesRemoveHint says "移除来源仅停止更新发现，已安装的扩展会保留。"
+// in the language the app shows.
+func ExtMarketSourcesRemoveHint() string {
+	return Catalog.Say("extMarketSourcesRemoveHint", nil)
+}
+
+// ExtMarketSourcesRemoveHint says "移除来源仅停止更新发现，已安装的扩展会保留。"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesRemoveHint() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesRemoveHint", nil)
+}
+
+// ExtMarketSourcesMirrorEdit says "配置镜像"
+// in the language the app shows.
+func ExtMarketSourcesMirrorEdit() string {
+	return Catalog.Say("extMarketSourcesMirrorEdit", nil)
+}
+
+// ExtMarketSourcesMirrorEdit says "配置镜像"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesMirrorEdit() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesMirrorEdit", nil)
+}
+
+// ExtMarketSourcesMirrorSave says "保存并刷新"
+// in the language the app shows.
+func ExtMarketSourcesMirrorSave() string {
+	return Catalog.Say("extMarketSourcesMirrorSave", nil)
+}
+
+// ExtMarketSourcesMirrorSave says "保存并刷新"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesMirrorSave() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesMirrorSave", nil)
+}
+
+// ExtMarketSourcesMirrorReset says "恢复默认"
+// in the language the app shows.
+func ExtMarketSourcesMirrorReset() string {
+	return Catalog.Say("extMarketSourcesMirrorReset", nil)
+}
+
+// ExtMarketSourcesMirrorReset says "恢复默认"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesMirrorReset() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesMirrorReset", nil)
+}
+
+// ExtMarketSourcesMirrorPlaceholder says "留空使用官方默认地址"
+// in the language the app shows.
+func ExtMarketSourcesMirrorPlaceholder() string {
+	return Catalog.Say("extMarketSourcesMirrorPlaceholder", nil)
+}
+
+// ExtMarketSourcesMirrorPlaceholder says "留空使用官方默认地址"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesMirrorPlaceholder() string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesMirrorPlaceholder", nil)
+}
+
+// ExtMarketSourcesEntryCount says "{count} 项"
+// in the language the app shows.
+func ExtMarketSourcesEntryCount(count int) string {
+	return Catalog.Say("extMarketSourcesEntryCount", map[string]any{"count": count})
+}
+
+// ExtMarketSourcesEntryCount says "{count} 项"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourcesEntryCount(count int) string {
+	return Catalog.Format(msgs.locale, "extMarketSourcesEntryCount", map[string]any{"count": count})
+}
+
+// ExtMarketSourceAddedToast says "已添加市场源：{name}"
+// in the language the app shows.
+func ExtMarketSourceAddedToast(name string) string {
+	return Catalog.Say("extMarketSourceAddedToast", map[string]any{"name": name})
+}
+
+// ExtMarketSourceAddedToast says "已添加市场源：{name}"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourceAddedToast(name string) string {
+	return Catalog.Format(msgs.locale, "extMarketSourceAddedToast", map[string]any{"name": name})
+}
+
+// ExtMarketSourceRemovedToast says "已移除市场源（已安装的扩展已保留）"
+// in the language the app shows.
+func ExtMarketSourceRemovedToast() string {
+	return Catalog.Say("extMarketSourceRemovedToast", nil)
+}
+
+// ExtMarketSourceRemovedToast says "已移除市场源（已安装的扩展已保留）"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourceRemovedToast() string {
+	return Catalog.Format(msgs.locale, "extMarketSourceRemovedToast", nil)
+}
+
+// ExtMarketOfficialURLUpdatedToast says "已更新官方市场源地址"
+// in the language the app shows.
+func ExtMarketOfficialURLUpdatedToast() string {
+	return Catalog.Say("extMarketOfficialURLUpdatedToast", nil)
+}
+
+// ExtMarketOfficialURLUpdatedToast says "已更新官方市场源地址"
+// in the language of msgs.
+func (msgs Messages) ExtMarketOfficialURLUpdatedToast() string {
+	return Catalog.Format(msgs.locale, "extMarketOfficialURLUpdatedToast", nil)
+}
+
+// ExtMarketOriginBadgeCommunity says "第三方源"
+// in the language the app shows.
+func ExtMarketOriginBadgeCommunity() string {
+	return Catalog.Say("extMarketOriginBadgeCommunity", nil)
+}
+
+// ExtMarketOriginBadgeCommunity says "第三方源"
+// in the language of msgs.
+func (msgs Messages) ExtMarketOriginBadgeCommunity() string {
+	return Catalog.Format(msgs.locale, "extMarketOriginBadgeCommunity", nil)
+}
+
+// ExtMarketBannerCommunity says "第三方源版本"
+// in the language the app shows.
+func ExtMarketBannerCommunity() string {
+	return Catalog.Say("extMarketBannerCommunity", nil)
+}
+
+// ExtMarketBannerCommunity says "第三方源版本"
+// in the language of msgs.
+func (msgs Messages) ExtMarketBannerCommunity() string {
+	return Catalog.Format(msgs.locale, "extMarketBannerCommunity", nil)
+}
+
+// ExtMarketSourceCommunity says "第三方源"
+// in the language the app shows.
+func ExtMarketSourceCommunity() string {
+	return Catalog.Say("extMarketSourceCommunity", nil)
+}
+
+// ExtMarketSourceCommunity says "第三方源"
+// in the language of msgs.
+func (msgs Messages) ExtMarketSourceCommunity() string {
+	return Catalog.Format(msgs.locale, "extMarketSourceCommunity", nil)
+}
+
+// ExtMarketInstalledOtherSource says "已由「{source}」安装"
+// in the language the app shows.
+func ExtMarketInstalledOtherSource(source string) string {
+	return Catalog.Say("extMarketInstalledOtherSource", map[string]any{"source": source})
+}
+
+// ExtMarketInstalledOtherSource says "已由「{source}」安装"
+// in the language of msgs.
+func (msgs Messages) ExtMarketInstalledOtherSource(source string) string {
+	return Catalog.Format(msgs.locale, "extMarketInstalledOtherSource", map[string]any{"source": source})
+}
+
+// ExtMarketOrphanedNotice says "原所属市场源已移除，当前版本仍可正常使用或卸载；重新添加该来源后恢复更新检查。"
+// in the language the app shows.
+func ExtMarketOrphanedNotice() string {
+	return Catalog.Say("extMarketOrphanedNotice", nil)
+}
+
+// ExtMarketOrphanedNotice says "原所属市场源已移除，当前版本仍可正常使用或卸载；重新添加该来源后恢复更新检查。"
+// in the language of msgs.
+func (msgs Messages) ExtMarketOrphanedNotice() string {
+	return Catalog.Format(msgs.locale, "extMarketOrphanedNotice", nil)
+}
+
+// ExtMarketCommunityConfirmTitle says "安装第三方源插件"
+// in the language the app shows.
+func ExtMarketCommunityConfirmTitle() string {
+	return Catalog.Say("extMarketCommunityConfirmTitle", nil)
+}
+
+// ExtMarketCommunityConfirmTitle says "安装第三方源插件"
+// in the language of msgs.
+func (msgs Messages) ExtMarketCommunityConfirmTitle() string {
+	return Catalog.Format(msgs.locale, "extMarketCommunityConfirmTitle", nil)
+}
+
+// ExtMarketCommunityConfirmNotice says "该插件来自第三方市场源，不经过 Plume …"
+// in the language the app shows.
+func ExtMarketCommunityConfirmNotice() string {
+	return Catalog.Say("extMarketCommunityConfirmNotice", nil)
+}
+
+// ExtMarketCommunityConfirmNotice says "该插件来自第三方市场源，不经过 Plume …"
+// in the language of msgs.
+func (msgs Messages) ExtMarketCommunityConfirmNotice() string {
+	return Catalog.Format(msgs.locale, "extMarketCommunityConfirmNotice", nil)
+}
+
+// ExtMarketCommunityConfirmSource says "所属来源"
+// in the language the app shows.
+func ExtMarketCommunityConfirmSource() string {
+	return Catalog.Say("extMarketCommunityConfirmSource", nil)
+}
+
+// ExtMarketCommunityConfirmSource says "所属来源"
+// in the language of msgs.
+func (msgs Messages) ExtMarketCommunityConfirmSource() string {
+	return Catalog.Format(msgs.locale, "extMarketCommunityConfirmSource", nil)
+}
+
+// ExtMarketCommunityConfirmHost says "下载主机"
+// in the language the app shows.
+func ExtMarketCommunityConfirmHost() string {
+	return Catalog.Say("extMarketCommunityConfirmHost", nil)
+}
+
+// ExtMarketCommunityConfirmHost says "下载主机"
+// in the language of msgs.
+func (msgs Messages) ExtMarketCommunityConfirmHost() string {
+	return Catalog.Format(msgs.locale, "extMarketCommunityConfirmHost", nil)
+}
+
+// ExtMarketCommunityConfirmInstall says "确认安装"
+// in the language the app shows.
+func ExtMarketCommunityConfirmInstall() string {
+	return Catalog.Say("extMarketCommunityConfirmInstall", nil)
+}
+
+// ExtMarketCommunityConfirmInstall says "确认安装"
+// in the language of msgs.
+func (msgs Messages) ExtMarketCommunityConfirmInstall() string {
+	return Catalog.Format(msgs.locale, "extMarketCommunityConfirmInstall", nil)
+}
+
+// ExtMarketPartialSourceError says "部分市场源同步失败（共 {count} 个），可在「管理插件源」查看详情。"
+// in the language the app shows.
+func ExtMarketPartialSourceError(count int) string {
+	return Catalog.Say("extMarketPartialSourceError", map[string]any{"count": count})
+}
+
+// ExtMarketPartialSourceError says "部分市场源同步失败（共 {count} 个），可在「管理插件源」查看详情。"
+// in the language of msgs.
+func (msgs Messages) ExtMarketPartialSourceError(count int) string {
+	return Catalog.Format(msgs.locale, "extMarketPartialSourceError", map[string]any{"count": count})
 }
 
 // ExtMarketDetailToggleLabel says "启用插件"

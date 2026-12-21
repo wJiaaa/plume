@@ -61,6 +61,7 @@ type KindHeaderSpec struct {
 	OnToggleConnectorFilter func()
 	OnCreatePlugin          func()
 	OnPickLocalPlugin       func()
+	OnOpenSources           func()
 	OnUpdateAll             func()
 }
 

@@ -275,12 +275,16 @@ func TestResolveSafeReadmeImageAndAutoUpdater(t *testing.T) {
 
 	dataDir := t.TempDir()
 	st := NewStore(dataDir)
+	if err := st.SetOfficialURL(srv.URL + "/registry-v2.json"); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.saveInstalledItem(InstalledItem{ID: "auto-pack", Kind: KindSkill, Name: "自动更新合集", Version: "1.0.0"}); err != nil {
 		t.Fatal(err)
 	}
 	client := NewClient(ClientOptions{CatalogURL: srv.URL + "/registry-v2.json", Target: "darwin-arm64"})
+	mgr := NewManager(st, ManagerOptions{Target: "darwin-arm64"})
 	updater := NewAutoUpdater(AutoUpdaterConfig{
-		Client:   client,
+		Manager:  mgr,
 		Store:    st,
 		Interval: 30 * time.Minute,
 		Enabled:  true,
@@ -357,6 +361,7 @@ func TestAutoUpdaterBusyRetryAndSetEnabled(t *testing.T) {
 		"skills/retry-skill/SKILL.md": "---\nname: retry-skill\ndescription: Retry skill\n---\n# v2\n",
 	}, nil)
 	var catalogReq atomic.Int32
+	var pkgReq atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/registry-v2.json":
@@ -374,6 +379,7 @@ func TestAutoUpdaterBusyRetryAndSetEnabled(t *testing.T) {
 				}},
 			})
 		case "/pkgs/v2.tgz":
+			pkgReq.Add(1)
 			_, _ = w.Write(v2Pkg)
 		default:
 			w.WriteHeader(http.StatusNotFound)
@@ -383,23 +389,26 @@ func TestAutoUpdaterBusyRetryAndSetEnabled(t *testing.T) {
 
 	dataDir := t.TempDir()
 	st := NewStore(dataDir)
+	if err := st.SetOfficialURL(srv.URL + "/registry-v2.json"); err != nil {
+		t.Fatalf("设置官方测试源失败：%v", err)
+	}
 	if err := st.saveInstalledItem(InstalledItem{ID: "retry-skill", Kind: KindSkill, Name: "Retry Skill", Version: "1.0.0"}); err != nil {
 		t.Fatalf("预装 v1 失败：%v", err)
 	}
-	client := NewClient(ClientOptions{CatalogURL: srv.URL + "/registry-v2.json", Target: "darwin-arm64"})
+	mgr := NewManager(st, ManagerOptions{Target: "darwin-arm64"})
 
 	var idleFlag atomic.Bool
 	var busyChecked atomic.Int32
 	busyHitCh := make(chan time.Time, 1)
 	idleCheckCh := make(chan time.Time, 8)
-	updatedCh := make(chan UpdateAllSummary, 1)
+	checkedCh := make(chan int, 1)
 
 	const (
 		longInterval  = 220 * time.Millisecond
 		retryInterval = 15 * time.Millisecond
 	)
 	upd := NewAutoUpdater(AutoUpdaterConfig{
-		Client:        client,
+		Manager:       mgr,
 		Store:         st,
 		Interval:      longInterval,
 		RetryInterval: retryInterval,
@@ -421,9 +430,9 @@ func TestAutoUpdaterBusyRetryAndSetEnabled(t *testing.T) {
 			}
 			return true
 		},
-		OnUpdated: func(sum UpdateAllSummary) {
+		OnChecked: func(_ CatalogSnapshot, outdated int) {
 			select {
-			case updatedCh <- sum:
+			case checkedCh <- outdated:
 			default:
 			}
 		},
@@ -439,10 +448,10 @@ func TestAutoUpdaterBusyRetryAndSetEnabled(t *testing.T) {
 		t.Fatal("等待首次忙态检测超时")
 	}
 	if catalogReq.Load() != 0 {
-		t.Fatalf("应用繁忙时不得发起市场目录更新请求，got=%d", catalogReq.Load())
+		t.Fatalf("应用繁忙时不得发起市场目录检查请求，got=%d", catalogReq.Load())
 	}
 
-	// 切回空闲后，应在短重试周期内自动补更，而无需苦等长周期。
+	// 切回空闲后，应在短重试周期内自动完成目录检查且绝不静默下载覆盖安装包。
 	idleFlag.Store(true)
 	var firstIdleAt time.Time
 	select {
@@ -454,12 +463,18 @@ func TestAutoUpdaterBusyRetryAndSetEnabled(t *testing.T) {
 		t.Fatalf("忙态转空闲补查耗时 %v 超过长周期 %v，未按短重试间隔触发", retryElapsed, longInterval)
 	}
 	select {
-	case sum := <-updatedCh:
-		if len(sum.Updated) != 1 || sum.Updated[0].Version != "2.0.0" {
-			t.Fatalf("忙后补更版本不符：%+v", sum)
+	case outdated := <-checkedCh:
+		if outdated != 1 {
+			t.Fatalf("忙后补检可更新数不符：got=%d want=1", outdated)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("应用转空闲后未在重试周期内触发自动补更")
+		t.Fatal("应用转空闲后未在重试周期内回调 OnChecked")
+	}
+	if pkgReq.Load() != 0 {
+		t.Fatalf("后台只检查模式绝不得静默下载覆盖包，pkgReq=%d", pkgReq.Load())
+	}
+	if got := st.ListInstalled()["retry-skill"].Version; got != "1.0.0" {
+		t.Fatalf("后台只检查后已安装版本必须仍为 1.0.0，got=%q", got)
 	}
 
 	// 完成补更后，下一次轮询必须恢复为长周期 Interval（不得卡在短 RetryInterval 持续高频轮询）。

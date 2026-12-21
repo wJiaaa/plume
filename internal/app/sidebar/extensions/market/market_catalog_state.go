@@ -21,30 +21,46 @@ import (
 
 // CatalogItemState 描述单张市场目录卡片合并市场记录、本机来源与运行态后的生效状态。
 type CatalogItemState struct {
-	Installed bool
-	Origin    coremarket.PluginOrigin
-	CanUpdate bool
-	Disabled  bool
-	Failed    bool
+	Installed            bool
+	Origin               coremarket.PluginOrigin
+	CanUpdate            bool
+	Disabled             bool
+	Failed               bool
+	InstalledOtherSource string
+	Orphaned             bool
 }
 
 // ResolveCatalogItemState 合并在线市场 installed.json、ResolvePluginSources 与宿主 PluginMeta，
-// 返回目录卡片应展示的安装、更新与启停/加载失败状态。
+// 返回目录卡片应展示的安装、更新、跨源冲突与启停/加载失败状态。
 func ResolveCatalogItemState(
 	snap coremarket.CatalogSnapshot,
 	entry coremarket.Entry,
 	sources []coremarket.ResolvedPluginSource,
 	pluginMeta map[string]stateext.InstalledPluginMeta,
 ) CatalogItemState {
-	_, marketInstalled := snap.IsInstalled(entry.ID)
+	if other, conflict := snap.IsInstalledFromOtherSource(entry); conflict {
+		owner := strings.TrimSpace(other.SourceName)
+		if owner == "" {
+			owner = other.EffectiveSourceID()
+		}
+		return CatalogItemState{InstalledOtherSource: owner}
+	}
+
+	instItem, marketInstalled := snap.IsInstalled(entry.ID)
+	orphaned := marketInstalled && snap.IsOrphaned(instItem)
 	if entry.Kind != coremarket.KindPlugin {
 		if !marketInstalled {
 			return CatalogItemState{}
 		}
+		origin := coremarket.OriginMarket
+		if !entry.IsOfficial() {
+			origin = coremarket.OriginCommunity
+		}
 		return CatalogItemState{
 			Installed: true,
-			Origin:    coremarket.OriginMarket,
-			CanUpdate: snap.IsOutdated(entry) && entry.CanDirectInstall(),
+			Origin:    origin,
+			CanUpdate: !orphaned && snap.IsOutdated(entry) && entry.CanDirectInstall(),
+			Orphaned:  orphaned,
 		}
 	}
 
@@ -59,12 +75,13 @@ func ResolveCatalogItemState(
 		return CatalogItemState{}
 	}
 
-	origin := resolveActivePluginOrigin(src, hasSrc, meta, hasMeta, marketInstalled)
-	marketActive := origin == "" || origin == coremarket.OriginMarket
+	origin := resolveActivePluginOrigin(src, hasSrc, meta, hasMeta, marketInstalled, entry.IsOfficial())
+	marketActive := origin == "" || origin == coremarket.OriginMarket || origin == coremarket.OriginCommunity
 	out := CatalogItemState{
 		Installed: true,
 		Origin:    origin,
-		CanUpdate: marketInstalled && marketActive && snap.IsOutdated(entry) && entry.CanDirectInstall(),
+		CanUpdate: marketInstalled && !orphaned && marketActive && snap.IsOutdated(entry) && entry.CanDirectInstall(),
+		Orphaned:  orphaned,
 	}
 	if hasMeta {
 		status := strings.ToLower(strings.TrimSpace(meta.Status))
@@ -105,10 +122,13 @@ func CountOutdatedEntriesForSources(snap coremarket.CatalogSnapshot, sources []c
 }
 
 func hasCatalogOriginBadge(origin coremarket.PluginOrigin) bool {
-	return origin == coremarket.OriginLocal || origin == coremarket.OriginEnvPath || origin == coremarket.OriginBuiltin
+	return origin == coremarket.OriginLocal ||
+		origin == coremarket.OriginEnvPath ||
+		origin == coremarket.OriginBuiltin ||
+		origin == coremarket.OriginCommunity
 }
 
-// CatalogOriginLabel 返回非市场来源在目录卡片上的区分徽标文案；市场版或未知来源返回空字符串。
+// CatalogOriginLabel 返回非官方市场来源在目录卡片上的区分徽标文案；官方市场版或未知来源返回空字符串。
 func CatalogOriginLabel(origin coremarket.PluginOrigin) string {
 	switch origin {
 	case coremarket.OriginLocal:
@@ -117,6 +137,8 @@ func CatalogOriginLabel(origin coremarket.PluginOrigin) string {
 		return locales.ExtMarketOriginBadgeDev()
 	case coremarket.OriginBuiltin:
 		return locales.ExtMarketOriginBadgeBuiltin()
+	case coremarket.OriginCommunity:
+		return locales.ExtMarketOriginBadgeCommunity()
 	default:
 		return ""
 	}
@@ -131,6 +153,8 @@ func DetailInstalledBannerText(origin coremarket.PluginOrigin) string {
 		return locales.ExtMarketBannerDevPath()
 	case coremarket.OriginBuiltin:
 		return locales.ExtMarketBannerBuiltin()
+	case coremarket.OriginCommunity:
+		return locales.ExtMarketBannerCommunity()
 	default:
 		return locales.ExtMarketBannerInstalled()
 	}
@@ -139,7 +163,7 @@ func DetailInstalledBannerText(origin coremarket.PluginOrigin) string {
 func resolveActivePluginOrigin(
 	src coremarket.ResolvedPluginSource, hasSrc bool,
 	meta stateext.InstalledPluginMeta, hasMeta bool,
-	marketInstalled bool,
+	marketInstalled, entryOfficial bool,
 ) coremarket.PluginOrigin {
 	if hasSrc && src.Origin != "" {
 		return src.Origin
@@ -150,6 +174,9 @@ func resolveActivePluginOrigin(
 		}
 	}
 	if marketInstalled {
+		if !entryOfficial {
+			return coremarket.OriginCommunity
+		}
 		return coremarket.OriginMarket
 	}
 	return ""
@@ -157,7 +184,7 @@ func resolveActivePluginOrigin(
 
 func isShadowedByNonMarket(sources []coremarket.ResolvedPluginSource, id string) bool {
 	src, ok := findResolvedPluginSource(sources, id)
-	return ok && src.Origin != "" && src.Origin != coremarket.OriginMarket
+	return ok && src.Origin != "" && src.Origin != coremarket.OriginMarket && src.Origin != coremarket.OriginCommunity
 }
 
 func findResolvedPluginSource(sources []coremarket.ResolvedPluginSource, id string) (coremarket.ResolvedPluginSource, bool) {
@@ -188,10 +215,13 @@ func BuildPluginSourceCard(
 		originFn = locales.ExtMarketSourceDevPath
 	case coremarket.OriginBuiltin:
 		originFn = locales.ExtMarketSourceBuiltin
+	case coremarket.OriginCommunity:
+		originFn = locales.ExtMarketSourceCommunity
 	}
 	shadowsMarket := false
 	for _, sh := range src.Shadows {
-		if strings.HasPrefix(sh, string(coremarket.OriginMarket)+":") {
+		if strings.HasPrefix(sh, string(coremarket.OriginMarket)+":") ||
+			strings.HasPrefix(sh, string(coremarket.OriginCommunity)+":") {
 			shadowsMarket = true
 			break
 		}

@@ -148,7 +148,7 @@ type Preferences struct {
 	Plugins map[string]PluginPref `json:"plugins,omitempty"`
 	// legacyPluginSettings 携带尚未确认迁入插件 KV 的历史设置；由 MarshalJSON 在消费前合并回写以防中断丢失。
 	legacyPluginSettings map[string]json.RawMessage
-	// MarketAutoUpdate 控制是否开启插件市场空闲自动更新（缺省 nil 表示开启）。
+	// MarketAutoUpdate 控制是否开启插件市场空闲自动检查更新（缺省 nil 表示开启，仅提示不静默安装）。
 	MarketAutoUpdate *bool `json:"marketAutoUpdate,omitempty"`
 	// ChatSplitRatio 记住双会话分屏的左右宽度比例（默认 0.5，合法区间 [0.2, 0.8]）。
 	ChatSplitRatio float32 `json:"chatSplitRatio,omitempty"`
@@ -296,7 +296,7 @@ func (p Preferences) ResolvedProjectSortMode() string {
 	}
 }
 
-// MarketAutoUpdateEnabled 返回是否开启插件市场空闲自动更新（缺省开启）。
+// MarketAutoUpdateEnabled 返回是否开启插件市场空闲自动检查更新（缺省开启）。
 func (p Preferences) MarketAutoUpdateEnabled() bool {
 	return p.MarketAutoUpdate == nil || *p.MarketAutoUpdate
 }

@@ -298,7 +298,7 @@ type Options[T any] struct {
 1. **`Runtime.UI`（`*UIDispatcher`）**：独占管理 `ExpectAsyncDispatch`、`BindDispatch`、`Dispatch`、`PostUI`、`CallUI`、启动 FIFO 缓冲以及从 `OverlayUIState` 迁入的跨线程副窗焦点追踪器 `PopoutFocusTracker`（`sync.Map` + `atomic.Int32`）。
 2. **`Runtime.Data`（`*DataHub`）**：集中持有 `DataDir`、`Store *session.Store`、`Diagnostics *diagnostics.Store`、`PrefsWriter *prefs.Writer`、`AlwaysAllow *agent.AlwaysAllowStore`、`PromptPresets *prompt.PresetStore`、`ScratchMgr`、`FileChanges`、`MediaGC` 以及通用串行写队列，统一在 `Close()` 阶段按依赖逆序排空刷盘。
 3. **`Runtime.Collab`（`*delivery.Coordinator`，下沉至 `internal/core/agent/delivery`）**：将原本散露在 `state.Runtime` 顶层的 `CollabHub`、`TurnCauses`、`LetterLedger`、`SpawnedReports`、`ChildTasks`、`PeerPacer`、`Waiters` 7 个协作组件收口进 L1 `delivery.Coordinator` 单一高内聚领域对象——`app/state` 不再感知信件账本与子任务等待表的内部拼装细节。
-4. **`Runtime.Ext`（`*ExtensionHub`）**：聚合 `BgJobs`、`Wakeups`、`Scripts`、`WorktreeInit`、`TermExec`、`ExtBundle`、`MarketClient/Store/AutoUpdater` 与 `Plugins` 注册表。
+4. **`Runtime.Ext`（`*ExtensionHub`）**：聚合 `BgJobs`、`Wakeups`、`Scripts`、`WorktreeInit`、`TermExec`、`ExtBundle`、`MarketManager/Store/AutoUpdater` 与 `Plugins` 注册表。
 
 ### 6.2 `state.OverlayUIState` 纯主线程化与五子域拆分（根治结构债 `SD-3`）
 
