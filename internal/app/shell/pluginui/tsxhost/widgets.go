@@ -52,11 +52,14 @@ type plumeBadgeProps struct {
 }
 
 type plumeCardProps struct {
+	Key      string  `json:"key,omitempty"`
 	Variant  string  `json:"variant,omitempty"`
 	PadX     float64 `json:"padX,omitempty"`
 	PadY     float64 `json:"padY,omitempty"`
 	Gap      float64 `json:"gap,omitempty"`
 	Dividers bool    `json:"dividers,omitempty"`
+	Flush    bool    `json:"flush,omitempty"`
+	Focused  bool    `json:"focused,omitempty"`
 }
 
 type plumeCalloutProps struct {
@@ -112,6 +115,8 @@ func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
 	tsx.TypedComponent[plumeSegmentedProps](app, "PlumeSegmented", func(p tsx.Props) { mountPlumeSegmented(p, rec) })
 	tsx.TypedComponent[plumeSegmentedBarProps](app, "PlumeSegmentedBar", mountPlumeSegmentedBar)
 	tsx.TypedComponent[plumeMarkdownProps](app, "PlumeMarkdown", mountPlumeMarkdown)
+	registerPlumeFormWidgets(app, rec)
+	registerPlumeDialogWidgets(app, rec)
 	registerPlumeMediaWidgets(app, host, rec)
 }
 
@@ -158,9 +163,15 @@ func mountPlumeButton(p tsx.Props, rec *surfaceRecord) {
 func mountPlumeIconButton(p tsx.Props, rec *surfaceRecord) {
 	onClick := p.Callback("onClick")
 	icon := icons.ByName(strings.TrimSpace(p.String("icon")))
+	labelFn := p.StringFunc("label")
 	var tipFn func() string
 	if p.Has("tooltip") {
 		tipFn = p.StringFunc("tooltip")
+	}
+	disabledFn := p.BoolFunc("disabled", false)
+	if strings.EqualFold(strings.TrimSpace(p.String("tone")), "outline") {
+		mountOutlineIconButton(p, rec, icon, labelFn, tipFn, disabledFn, onClick)
+		return
 	}
 	var activeFn func() bool
 	if p.Has("active") {
@@ -169,13 +180,13 @@ func mountPlumeIconButton(p tsx.Props, rec *surfaceRecord) {
 	el := action.IconButton(action.IconSpec{
 		Key:        strings.TrimSpace(p.String("key")),
 		Icon:       icon,
-		Label:      p.StringFunc("label"),
+		Label:      labelFn,
 		Tooltip:    tipFn,
 		Tone:       parseIconTone(p.String("tone")),
 		Size:       float32(p.Float("size", 28)),
 		IconSize:   float32(p.Float("iconSize", 0)),
 		Active:     activeFn,
-		Disabled:   p.BoolFunc("disabled", false),
+		Disabled:   disabledFn,
 		ShrinkZero: true,
 		OnClick: func() {
 			rec.markTrustedInput()
@@ -206,7 +217,12 @@ func mountPlumeBadge(p tsx.Props) {
 }
 
 func mountPlumeCard(p tsx.Props) {
+	if p.Bool("flush", false) || p.Has("focused") || strings.EqualFold(strings.TrimSpace(p.String("variant")), "settings") {
+		mountPlumeSectionCard(p)
+		return
+	}
 	el := display.Card(display.CardSpec{
+		Key:      strings.TrimSpace(p.String("key")),
 		Variant:  parseCardVariant(p.String("variant")),
 		PadX:     float32(p.Float("padX", 14)),
 		PadY:     float32(p.Float("padY", 14)),

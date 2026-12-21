@@ -1,0 +1,443 @@
+// form_widgets_test.go 验证 tsxhost 暴露的 PlumeSlider、PlumeTextField（单行/多行/行内）、PlumeSelect 与 PlumeNumberField 交互闭环。
+package tsxhost
+
+import (
+	"context"
+	"encoding/json"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/uischema"
+
+	"plume/internal/ui/tokens/theme"
+)
+
+func TestPlumeFormWidgetsInteractionAndSync(t *testing.T) {
+	src := `
+import { Column, Row, Text, createSignal } from "mygo/ui"
+import {
+  PlumeSlider,
+  PlumeTextField,
+  PlumeSelect,
+  PlumeNumberField,
+} from "mygo/go"
+
+export default function FormShowcase() {
+  const [sliderVal, setSliderVal] = createSignal(24)
+  const [name, setName] = createSignal("Morning Audit")
+  const [prompt, setPrompt] = createSignal("Check diffs")
+  const [inlineTitle, setInlineTitle] = createSignal("Daily Check")
+  const [hour, setHour] = createSignal("09")
+  const [interval, setInterval] = createSignal(30)
+  const [submitted, setSubmitted] = createSignal("none")
+
+  return (
+    <Column style={{ width: "fill", gap: 8, padding: 12 }}>
+      <Text>{() => "state:" + sliderVal() + "|" + name() + "|" + prompt() + "|" + inlineTitle() + "|" + hour() + "|" + interval() + "|" + submitted()}</Text>
+      <PlumeSlider
+        key="test-slider"
+        label="Opacity"
+        value={() => sliderVal()}
+        min={5}
+        max={65}
+        step={1}
+        onPreview={(v: number) => setSliderVal(Math.round(v))}
+        onCommit={(v: number) => setSliderVal(Math.round(v))}
+      />
+      <PlumeTextField
+        key="test-single"
+        label="Skin Name"
+        value={() => name()}
+        placeholder="Enter name"
+        focusAccent
+        onChange={(v: string) => setName(v)}
+        onSubmit={(v: string) => setSubmitted("single:" + v)}
+      />
+      <PlumeTextField
+        key="test-multi"
+        label="Prompt Area"
+        value={() => prompt()}
+        multiline
+        minLines={2}
+        maxLines={4}
+        onChange={(v: string) => setPrompt(v)}
+      />
+      <Row style={{ width: "fill", align: "center", gap: 6 }}>
+        <PlumeTextField
+          key="test-inline"
+          label="Task Title"
+          prefixIcon="clock"
+          inline
+          value={() => inlineTitle()}
+          onChange={(v: string) => setInlineTitle(v)}
+          onSubmit={(v: string) => setSubmitted("inline:" + v)}
+        />
+      </Row>
+      <Row style={{ width: "fill", align: "center", gap: 8 }}>
+        <PlumeSelect
+          key="test-select"
+          label="Run Hour"
+          value={() => hour()}
+          options="08,09,10"
+          width={68}
+          menuWidth={96}
+          monospace
+          onChange={(v: string) => setHour(v)}
+        />
+        <PlumeNumberField
+          key="test-num"
+          label="Interval"
+          value={() => interval()}
+          min={1}
+          max={1440}
+          step={5}
+          width={76}
+          unit="min"
+          onChange={(v: number) => setInterval(Math.round(v))}
+        />
+      </Row>
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"FormShowcase.tsx": src})
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.plumeai.form-test"
+		},
+		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+			return nil, "inst-1", nil
+		},
+		Locale: func() string { return "en" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.plumeai.form-test",
+		Origin:     "local",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.plumeai.form-test:page",
+		SlotID:     "page",
+		SlotKind:   pluginapi.UISlotPage,
+		UISlot:     uischema.SlotPage,
+		Entry:      "ui/FormShowcase.tsx",
+		Title:      "Forms",
+	}
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.ApplyContext(pal.Peek())
+		ctrl.Render(spec, true)
+	}, 640, 480)
+	defer tt.Close()
+
+	if !tt.HasText("state:24|Morning Audit|Check diffs|Daily Check|09|30|none") {
+		t.Fatalf("unexpected initial form state; texts=%q", tt.Texts())
+	}
+
+	// 1. 测试 PlumeSelect 下拉弹出与选项点击同步回 TSX 信号。
+	if err := tt.Click("Run Hour"); err != nil {
+		t.Fatalf("click Run Hour select: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("10"); err != nil {
+		t.Fatalf("click option 10: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("|10|30|") {
+		t.Fatalf("expected PlumeSelect to update hour to 10; texts=%q", tt.Texts())
+	}
+
+	// 2. 测试 PlumeNumberField 步进按钮增量更新（30 + 5 = 35）。
+	if err := tt.Click("Interval +"); err != nil {
+		t.Fatalf("click Interval +: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("|10|35|") {
+		t.Fatalf("expected PlumeNumberField stepper to update interval to 35; texts=%q", tt.Texts())
+	}
+
+	// 3. 验证单行输入框聚焦键入与回车提交。
+	if err := tt.Click("Skin Name"); err != nil {
+		t.Fatalf("focus Skin Name: %v", err)
+	}
+	tt.Type("!")
+	tt.Key(0, ui.KeyEnter)
+	tt.Advance(50 * time.Millisecond)
+	if !tt.HasText("single:Morning Audit!") {
+		t.Fatalf("expected PlumeTextField typing & submit synced; texts=%q", tt.Texts())
+	}
+
+	// 4. 验证行内标题输入框键入与回车提交。
+	if err := tt.Click("Task Title"); err != nil {
+		t.Fatalf("focus Task Title: %v", err)
+	}
+	tt.Type(" 2")
+	tt.Key(0, ui.KeyEnter)
+	tt.Advance(50 * time.Millisecond)
+	if !tt.HasText("inline:Daily Check 2") {
+		t.Fatalf("expected inline PlumeTextField typing & submit synced; texts=%q", tt.Texts())
+	}
+}
+
+func TestPlumeConfirmDialogAndSectionCardAndSegmentedHeight(t *testing.T) {
+	src := `
+import { Column, Row, Text, For, createSignal } from "mygo/ui"
+import {
+  PlumeCard,
+  PlumeButton,
+  PlumeIconButton,
+  PlumeSegmented,
+  PlumeConfirmDialog,
+} from "mygo/go"
+
+export default function DialogAndCardDemo() {
+  const [open, setOpen] = createSignal(false)
+  const [status, setStatus] = createSignal("idle")
+  const [focused, setFocused] = createSignal(false)
+  const [kind, setKind] = createSignal("daily")
+  const [ids] = createSignal(["t1"])
+
+  return (
+    <Column style={{ width: "fill", gap: 12, padding: 12 }}>
+      <Text>{() => "status:" + status() + "|kind:" + kind()}</Text>
+      <Row style={{ gap: 8, align: "center" }}>
+        <PlumeIconButton icon="plus" label="Add" tone="outline" size={26} iconSize={13} onClick={() => setFocused(!focused())} />
+        <PlumeButton text="Ask Delete" tone="danger" size="sm" onClick={() => setOpen(true)} />
+      </Row>
+      <For each={ids()}>
+        {(id: string) => (
+          <PlumeCard key={"card-" + id} variant="settings" flush dividers focused={() => focused()}>
+            <Row style={{ width: "fill", padding: [12, 16, 12, 16], align: "center" }}>
+              <Text>Header</Text>
+            </Row>
+            <Row style={{ width: "fill", padding: [12, 16, 12, 16], align: "center", gap: 12 }}>
+              <PlumeSegmented
+                key="seg-kind"
+                labels="Daily,Every"
+                selected={() => (kind() === "interval" ? 1 : 0)}
+                fillWidth={false}
+                onChange={(idx: number) => setKind(idx === 1 ? "interval" : "daily")}
+              />
+            </Row>
+          </PlumeCard>
+        )}
+      </For>
+      <PlumeConfirmDialog
+        key="demo-del"
+        open={() => open()}
+        title="Delete Task?"
+        detail="This task will stop running."
+        cancelLabel="Cancel"
+        confirmLabel="Confirm Delete"
+        confirmTone="danger"
+        onCancel={() => {
+          setOpen(false)
+          setStatus("cancelled")
+        }}
+        onConfirm={() => {
+          setOpen(false)
+          setStatus("deleted")
+        }}
+      />
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"DialogAndCardDemo.tsx": src})
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.plumeai.dialog-test"
+		},
+		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+			return nil, "inst-1", nil
+		},
+		Locale: func() string { return "en" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.plumeai.dialog-test",
+		Origin:     "local",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.plumeai.dialog-test:page",
+		SlotID:     "page",
+		SlotKind:   pluginapi.UISlotPage,
+		UISlot:     uischema.SlotPage,
+		Entry:      "ui/DialogAndCardDemo.tsx",
+		Title:      "Dialog",
+	}
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.ApplyContext(pal.Peek())
+		ctrl.Render(spec, true)
+	}, 640, 480)
+	defer tt.Close()
+
+	// 校验非 compact 的 PlumeSegmented 选项高度为标准 26px（compact 为 20px，外框总高 30px）。
+	if r, ok := tt.Find("Daily"); !ok || r.H < 25 || r.H > 27 {
+		t.Fatalf("expected non-compact PlumeSegmented option height ~26px, got ok=%v rect=%+v", ok, r)
+	}
+	if err := tt.Click("Every"); err != nil {
+		t.Fatalf("click Every: %v", err)
+	}
+	tt.Advance(40 * time.Millisecond)
+	if !tt.HasText("kind:interval") {
+		t.Fatalf("expected kind switched to interval; texts=%q", tt.Texts())
+	}
+
+	// 打开原生窗口级确认弹窗并验证 Escape 关闭。
+	if err := tt.Click("Ask Delete"); err != nil {
+		t.Fatalf("click Ask Delete: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if !tt.HasText("Delete Task?") || !tt.HasText("This task will stop running.") {
+		t.Fatalf("expected PlumeConfirmDialog rendered; texts=%q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(260 * time.Millisecond)
+	if !tt.HasText("status:cancelled") || tt.HasText("Delete Task?") {
+		t.Fatalf("expected Escape to cancel and close PlumeConfirmDialog; texts=%q", tt.Texts())
+	}
+
+	// 再次打开并点击确认按钮。
+	if err := tt.Click("Ask Delete"); err != nil {
+		t.Fatalf("click Ask Delete #2: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if err := tt.Click("Confirm Delete"); err != nil {
+		t.Fatalf("click Confirm Delete: %v", err)
+	}
+	tt.Advance(260 * time.Millisecond)
+	if !tt.HasText("status:deleted") || tt.HasText("Delete Task?") {
+		t.Fatalf("expected Confirm Delete to confirm and close dialog; texts=%q", tt.Texts())
+	}
+}
+
+func TestPlumeDialogWithChildrenAndScrollView(t *testing.T) {
+	src := `
+import { Column, Text, createSignal } from "mygo/ui"
+import {
+  PlumeDialog,
+  PlumeScrollView,
+  PlumeButton,
+  PlumeTextField,
+} from "mygo/go"
+
+export default function FormDialogDemo() {
+  const [open, setOpen] = createSignal(false)
+  const [name, setName] = createSignal("Tokyo")
+  const [saved, setSaved] = createSignal("none")
+
+  return (
+    <Column style={{ width: "fill", height: "fill", padding: 12, gap: 8 }}>
+      <Text>{() => "saved:" + saved()}</Text>
+      <PlumeButton text="Open Save" tone="primary" size="sm" onClick={() => setOpen(true)} />
+      <PlumeScrollView key="demo-scroll">
+        <Column style={{ width: "fill", gap: 6 }}>
+          <Text>Scrollable Content</Text>
+        </Column>
+      </PlumeScrollView>
+      <PlumeDialog
+        key="save-dlg"
+        open={() => open()}
+        title="Save Look"
+        closeLabel="Dismiss Dialog"
+        cancelLabel="Cancel"
+        confirmLabel="Save Now"
+        confirmTone="primary"
+        confirmDisabled={() => name().trim().length === 0}
+        onClose={() => setOpen(false)}
+        onConfirm={() => {
+          setSaved(name())
+          setOpen(false)
+        }}
+      >
+        <Text style={{ fontSize: 12, color: "textMuted" }}>Pick a display name.</Text>
+        <PlumeTextField
+          key="dlg-name-in"
+          label="Look Name"
+          value={() => name()}
+          focusAccent
+          onChange={(v: string) => setName(v)}
+        />
+      </PlumeDialog>
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"FormDialogDemo.tsx": src})
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.plumeai.dlg-child"
+		},
+		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+			return nil, "inst-1", nil
+		},
+		Locale: func() string { return "en" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.plumeai.dlg-child",
+		Origin:     "local",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.plumeai.dlg-child:page",
+		SlotID:     "page",
+		SlotKind:   pluginapi.UISlotPage,
+		UISlot:     uischema.SlotPage,
+		Entry:      "ui/FormDialogDemo.tsx",
+		Title:      "Dialog",
+	}
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.ApplyContext(pal.Peek())
+		ctrl.Render(spec, true)
+	}, 640, 480)
+	defer tt.Close()
+
+	if !tt.HasText("Scrollable Content") {
+		t.Fatalf("expected PlumeScrollView content; texts=%q", tt.Texts())
+	}
+	if err := tt.Click("Open Save"); err != nil {
+		t.Fatalf("click Open Save: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if !tt.HasText("Save Look") || !tt.HasText("Pick a display name.") {
+		t.Fatalf("expected PlumeDialog title and children; texts=%q", tt.Texts())
+	}
+
+	// 验证右上角 × 按钮可关闭弹窗。
+	if err := tt.Click("Dismiss Dialog"); err != nil {
+		t.Fatalf("click close icon: %v", err)
+	}
+	tt.Advance(260 * time.Millisecond)
+	if tt.HasText("Save Look") {
+		t.Fatalf("expected PlumeDialog closed by X icon; texts=%q", tt.Texts())
+	}
+
+	// 再次打开并在子 PlumeTextField 输入后点击确认保存。
+	if err := tt.Click("Open Save"); err != nil {
+		t.Fatalf("click Open Save #2: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if err := tt.Click("Look Name"); err != nil {
+		t.Fatalf("click Look Name: %v", err)
+	}
+	tt.Type(" Night")
+	tt.Frame()
+	if err := tt.Click("Save Now"); err != nil {
+		t.Fatalf("click Save Now: %v", err)
+	}
+	tt.Advance(260 * time.Millisecond)
+	if !tt.HasText("saved:Tokyo Night") || tt.HasText("Save Look") {
+		t.Fatalf("expected PlumeDialog saved updated text and closed; texts=%q", tt.Texts())
+	}
+}
