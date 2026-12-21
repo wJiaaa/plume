@@ -4,6 +4,7 @@ package pluginsurface
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -349,7 +350,7 @@ func collectActionNodes(nodes []uischema.Node, actions map[string]resolvedAction
 		switch n.Kind {
 		case uischema.NodeButton:
 			actions[n.ID] = resolvedActionInfo{disabled: n.Disabled, requiresGesture: n.RequiresGesture}
-		case uischema.NodeInput, uischema.NodeToggle, uischema.NodeSelect, uischema.NodeShortcut:
+		case uischema.NodeInput, uischema.NodeNumber, uischema.NodeToggle, uischema.NodeSelect, uischema.NodeShortcut:
 			if n.SubmitOnChange {
 				autoSub[n.ID] = n
 			}
@@ -405,6 +406,14 @@ func validateNodeFieldValues(nodes []uischema.Node, values map[string]json.RawMe
 			}
 			if n.Required && strings.TrimSpace(val) == "" {
 				return fmt.Errorf("required input %q must not be blank", n.ID)
+			}
+		case uischema.NodeNumber:
+			var val float64
+			if err := json.Unmarshal(values[n.ID], &val); err != nil || math.IsNaN(val) || math.IsInf(val, 0) {
+				return fmt.Errorf("number %q requires finite numeric value", n.ID)
+			}
+			if n.Number != nil && (val < n.Number.Min || val > n.Number.Max) {
+				return fmt.Errorf("number %q value %v out of range [%v..%v]", n.ID, val, n.Number.Min, n.Number.Max)
 			}
 		case uischema.NodeSelect:
 			var val string
@@ -466,6 +475,15 @@ func populateFieldErrors(nodes []uischema.Node, draft *draftState) {
 			}
 			if n.Required && strings.TrimSpace(val) == "" {
 				draft.setFieldError(k, "此项为必填")
+			}
+		case uischema.NodeNumber:
+			k := draftFieldKey{id: n.ID, kind: n.Kind}
+			cur := 0.0
+			if f := draft.fields[k]; f != nil && f.numSig != nil {
+				cur = f.numSig.Peek()
+			}
+			if n.Number != nil && (cur < n.Number.Min || cur > n.Number.Max) {
+				draft.setFieldError(k, "数值超出允许范围")
 			}
 		case uischema.NodeSelect:
 			k := draftFieldKey{id: n.ID, kind: n.Kind}
@@ -540,6 +558,23 @@ func collectDraftValues(
 			}
 			values[n.ID] = raw
 			captured[k] = submittedFieldSnapshot{editSeq: seq, boolVal: val}
+		case uischema.NodeNumber:
+			k := draftFieldKey{id: n.ID, kind: n.Kind}
+			val := 0.0
+			var seq uint64
+			if draft != nil && draft.fields[k] != nil && draft.fields[k].numSig != nil {
+				f := draft.fields[k]
+				val = f.numSig.Peek()
+				seq = f.editSeq
+			} else if nv, ok := n.NumberValue(); ok {
+				val = nv
+			}
+			raw, err := json.Marshal(val)
+			if err != nil {
+				return err
+			}
+			values[n.ID] = raw
+			captured[k] = submittedFieldSnapshot{editSeq: seq, numVal: val}
 		}
 		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
 			for _, tab := range n.Tabs.Items {

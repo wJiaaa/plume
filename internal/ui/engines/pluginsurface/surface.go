@@ -347,8 +347,30 @@ func (st *State) FooterSurface(owner, slotID string) (Surface, bool) {
 }
 
 // ModalSurface 查找指定插件已发布的 modal 原生模态窗快照。
+// ModalSurface 返回目标插件指定 modal 槽位的当前已发布表面文档。
 func (st *State) ModalSurface(owner, slotID string) (Surface, bool) {
 	return st.findOwnedSlotSurface(uischema.SlotModal, owner, slotID)
+}
+
+// DeclarativeSurface 返回指定槽位、插件与表面标识的当前声明式已发布表面文档（兼容轻槽位与大表面）。
+func (st *State) DeclarativeSurface(owner, slotID, surfaceID string, slot uischema.SlotKind, sessionID string) (Surface, bool) {
+	if st == nil || !slot.IsDeclarativeSurface() {
+		return Surface{}, false
+	}
+	src := st.slotSurfacesForSession(slot, sessionID)
+	for i := range src {
+		surf := src[i]
+		if owner != "" && surf.Owner != owner {
+			continue
+		}
+		if surfaceID != "" && surf.SurfaceID == surfaceID {
+			return surf, true
+		}
+		if slotID != "" && (surf.SlotID == slotID || surf.Document.ID == slotID) {
+			return surf, true
+		}
+	}
+	return Surface{}, false
 }
 
 func (st *State) findOwnedSlotSurface(slot uischema.SlotKind, owner, targetID string) (Surface, bool) {

@@ -28,24 +28,34 @@ func (st *nodeDecodeState) depthLimit() int {
 }
 
 var nodeAllowedFields = map[NodeKind]map[string]bool{
-	NodeText:   {"kind": true, "text": true, "tone": true, "muted": true, "mono": true, "href": true, "tooltip": true},
-	NodeBadge:  {"kind": true, "text": true, "tone": true, "icon": true, "tooltip": true},
-	NodeButton: {"kind": true, "id": true, "label": true, "style": true, "icon": true, "tooltip": true, "disabled": true, "href": true, "requiresGesture": true},
-	NodeToggle: {"kind": true, "id": true, "label": true, "value": true, "required": true, "disabled": true, "tooltip": true, "submitOnChange": true, "requiresGesture": true},
+	NodeText:  {"kind": true, "text": true, "tone": true, "muted": true, "mono": true, "presentation": true, "href": true, "tooltip": true},
+	NodeBadge: {"kind": true, "text": true, "tone": true, "icon": true, "tooltip": true},
+	NodeButton: {
+		"kind": true, "id": true, "label": true, "style": true, "icon": true,
+		"presentation": true, "tooltip": true, "disabled": true, "href": true, "requiresGesture": true,
+	},
+	NodeToggle: {
+		"kind": true, "id": true, "label": true, "value": true, "presentation": true,
+		"required": true, "disabled": true, "tooltip": true, "submitOnChange": true, "requiresGesture": true,
+	},
 	NodeInput: {
-		"kind": true, "id": true, "label": true, "value": true,
+		"kind": true, "id": true, "label": true, "value": true, "icon": true, "presentation": true,
 		"placeholder": true, "required": true, "disabled": true,
-		"multiline": true, "secret": true, "tooltip": true, "bindState": true,
+		"multiline": true, "secret": true, "tooltip": true, "bindState": true, "submitOnChange": true, "requiresGesture": true,
+	},
+	NodeNumber: {
+		"kind": true, "id": true, "label": true, "value": true, "number": true,
+		"required": true, "disabled": true, "tooltip": true, "submitOnChange": true, "requiresGesture": true,
 	},
 	NodeSelect: {
-		"kind": true, "id": true, "label": true, "value": true, "options": true,
+		"kind": true, "id": true, "label": true, "value": true, "options": true, "mono": true,
 		"presentation": true, "required": true, "disabled": true, "tooltip": true, "submitOnChange": true, "requiresGesture": true,
 	},
 	NodeShortcut:  {"kind": true, "id": true, "label": true, "value": true, "placeholder": true, "tone": true, "disabled": true, "tooltip": true, "submitOnChange": true},
-	NodeRow:       {"kind": true, "gap": true, "align": true, "wrap": true, "children": true},
-	NodeStack:     {"kind": true, "gap": true, "align": true, "children": true},
+	NodeRow:       {"kind": true, "key": true, "gap": true, "align": true, "wrap": true, "children": true},
+	NodeStack:     {"kind": true, "key": true, "gap": true, "align": true, "children": true},
 	NodeProgress:  {"kind": true, "label": true, "value": true, "max": true, "tone": true, "indeterminate": true, "tooltip": true},
-	NodeCallout:   {"kind": true, "title": true, "text": true, "tone": true, "icon": true, "children": true},
+	NodeCallout:   {"kind": true, "key": true, "title": true, "text": true, "tone": true, "icon": true, "children": true},
 	NodeDivider:   {"kind": true, "label": true},
 	NodeKV:        {"kind": true, "key": true, "value": true, "tone": true, "mono": true, "icon": true, "href": true, "tooltip": true},
 	NodeCardGrid:  {"kind": true, "cardGrid": true},
@@ -119,7 +129,7 @@ func decodeNode(n *strictjson.Node, depth int, st *nodeDecodeState) (Node, error
 	switch kind {
 	case NodeText, NodeBadge, NodeDivider, NodeKV, NodeProgress:
 		return decodeDisplayNode(n, nd)
-	case NodeButton, NodeToggle, NodeInput, NodeSelect, NodeShortcut:
+	case NodeButton, NodeToggle, NodeInput, NodeNumber, NodeSelect, NodeShortcut:
 		return decodeControlNode(n, nd)
 	case NodeRow, NodeStack, NodeCallout:
 		return decodeContainerNode(n, nd, depth, st)
@@ -248,6 +258,25 @@ func decodeControlNode(n *strictjson.Node, nd Node) (Node, error) {
 		} else {
 			nd.Value = ""
 		}
+	case NodeNumber:
+		vn := n.Get("value")
+		if vn == nil {
+			return Node{}, fmt.Errorf("number node requires numeric \"value\"")
+		}
+		fv, err := vn.AsFloat64()
+		if err != nil {
+			return Node{}, fmt.Errorf("number value must be number")
+		}
+		nd.Value = fv
+		nn := n.Get("number")
+		if nn == nil {
+			return Node{}, fmt.Errorf("number node requires \"number\" spec")
+		}
+		spec, err := decodeNumberSpec(nn)
+		if err != nil {
+			return Node{}, fmt.Errorf("number: %w", err)
+		}
+		nd.Number = spec
 	case NodeSelect:
 		vn := n.Get("value")
 		if vn == nil {
@@ -306,8 +335,8 @@ func decodeOptionList(optNode *strictjson.Node) ([]Option, error) {
 	if optNode.Kind != strictjson.KindArray {
 		return nil, fmt.Errorf("select options must be an array")
 	}
-	if len(optNode.Elems) < 1 || len(optNode.Elems) > MaxOptions {
-		return nil, fmt.Errorf("select options must contain 1..%d items", MaxOptions)
+	if len(optNode.Elems) < 1 || len(optNode.Elems) > MaxDropdownOptions {
+		return nil, fmt.Errorf("select options must contain 1..%d items", MaxDropdownOptions)
 	}
 	opts := make([]Option, len(optNode.Elems))
 	for i, elem := range optNode.Elems {
@@ -346,6 +375,70 @@ func decodeOptionNode(n *strictjson.Node) (Option, error) {
 		return Option{}, fmt.Errorf("option label must be string")
 	}
 	return Option{ID: idStr, Label: labelStr}, nil
+}
+
+func decodeNumberSpec(n *strictjson.Node) (*NumberSpec, error) {
+	if n.Kind != strictjson.KindObject {
+		return nil, fmt.Errorf("must be an object")
+	}
+	allowed := map[string]bool{
+		"min":          false,
+		"max":          false,
+		"step":         false,
+		"unit":         false,
+		"width":        false,
+		"hideSteppers": false,
+	}
+	for _, f := range n.Fields {
+		if _, ok := allowed[f.Key]; !ok {
+			return nil, fmt.Errorf("unknown field %q", f.Key)
+		}
+		if f.Value.Kind == strictjson.KindNull {
+			return nil, fmt.Errorf("field %q must not be null", f.Key)
+		}
+		allowed[f.Key] = true
+	}
+	if !allowed["min"] || !allowed["max"] {
+		return nil, fmt.Errorf("requires \"min\" and \"max\"")
+	}
+	minV, err := n.Get("min").AsFloat64()
+	if err != nil {
+		return nil, fmt.Errorf("min must be number")
+	}
+	maxV, err := n.Get("max").AsFloat64()
+	if err != nil {
+		return nil, fmt.Errorf("max must be number")
+	}
+	spec := &NumberSpec{Min: minV, Max: maxV}
+	if sn := n.Get("step"); sn != nil {
+		sv, err := sn.AsFloat64()
+		if err != nil {
+			return nil, fmt.Errorf("step must be number")
+		}
+		spec.Step = sv
+	}
+	if un := n.Get("unit"); un != nil {
+		uv, err := un.AsString()
+		if err != nil {
+			return nil, fmt.Errorf("unit must be string")
+		}
+		spec.Unit = uv
+	}
+	if wn := n.Get("width"); wn != nil {
+		wv, err := wn.AsInt64()
+		if err != nil {
+			return nil, fmt.Errorf("width must be integer")
+		}
+		spec.Width = int(wv)
+	}
+	if hn := n.Get("hideSteppers"); hn != nil {
+		hv, err := hn.AsBool()
+		if err != nil {
+			return nil, fmt.Errorf("hideSteppers must be boolean")
+		}
+		spec.HideSteppers = hv
+	}
+	return spec, nil
 }
 
 func decodeCommonStringProps(n *strictjson.Node, nd *Node) error {

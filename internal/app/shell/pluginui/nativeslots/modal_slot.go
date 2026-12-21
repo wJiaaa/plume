@@ -8,6 +8,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
@@ -384,27 +385,101 @@ func (c *Controller) renderSubDialogLayer(
 	openReader func() bool,
 	activeSubDialog func() (pluginsurface.Surface, bool),
 ) {
+	c.renderSubDialogOverlay("plugin-subdialog", dialog, pal, winSize, openReader, activeSubDialog, func(sk string) {
+		c.dismissedSubDialogKey = sk
+		c.suppressBackdropPress = true
+		c.bump()
+	})
+}
+
+// BuildSurfaceSubDialog 为声明式大表面（page/panel/settings 等）挂载独立的原生 SubDialog 浮层，
+// 随所属表面生命周期自动启停，点击遮罩或按 Esc 先走独立取消通道并立即释放浮层。
+func (c *Controller) BuildSurfaceSubDialog(owner, slotID, surfaceID string, slot uischema.SlotKind, sessionID string) {
+	if c == nil || c.host.Surfaces == nil || !slot.IsDeclarativeSurface() {
+		return
+	}
+	ctx := ui.Current()
+	pal := theme.Reader()
+	winSize := ctx.Size()
+	reducedOfPal := theme.ReducedOf(pal)
+	reducedFn := func() bool {
+		return (c.host.ReduceMotion != nil && c.host.ReduceMotion()) || reducedOfPal()
+	}
+
+	localRev := ui.NewSignal(uint64(0))
+	dismissedKey := ""
+	var track theme.DialogMotionTrack
+
+	ui.Watch(c.host.Surfaces.Rev, func(_, _ uint64) {
+		surf, ok := c.host.Surfaces.DeclarativeSurface(owner, slotID, surfaceID, slot, sessionID)
+		if !ok || surf.Document.SubDialog == nil {
+			dismissedKey = ""
+			return
+		}
+		if sk := subDialogIdentity(surf); dismissedKey != "" && dismissedKey != sk {
+			dismissedKey = ""
+		}
+	})
+
+	activeSubDialog := func() (pluginsurface.Surface, bool) {
+		surf, ok := c.host.Surfaces.DeclarativeSurface(owner, slotID, surfaceID, slot, sessionID)
+		if !ok || surf.Document.SubDialog == nil {
+			return pluginsurface.Surface{}, false
+		}
+		if subDialogIdentity(surf) == dismissedKey {
+			return pluginsurface.Surface{}, false
+		}
+		return surf, true
+	}
+	subOpenReader := func() bool {
+		_ = localRev.Get()
+		_ = c.host.Surfaces.Rev()
+		_, ok := activeSubDialog()
+		return ok
+	}
+
+	subDialog := overlay.BindDialogHost(&track, subOpenReader, reducedFn)
+	keyPrefix := "plugin-surf-subdialog-" + slotID
+	if surfaceID != "" {
+		keyPrefix = "plugin-surf-subdialog-" + surfaceID
+	}
+	ui.Show(subDialog.Mounted.Get, func() {
+		c.renderSubDialogOverlay(keyPrefix, subDialog, pal, winSize, subOpenReader, activeSubDialog, func(sk string) {
+			dismissedKey = sk
+			localRev.Set(localRev.Peek() + 1)
+		})
+	})
+}
+
+func (c *Controller) renderSubDialogOverlay(
+	keyPrefix string,
+	dialog *overlay.DialogHost,
+	pal ui.Reader[theme.Palette],
+	winSize ui.Reader[ui.Size],
+	openReader func() bool,
+	activeSubDialog func() (pluginsurface.Surface, bool),
+	markDismissed func(subKey string),
+) {
 	dismissSub := func() {
 		if surf, ok := activeSubDialog(); ok {
-			c.dismissedSubDialogKey = subDialogIdentity(surf)
-			c.suppressBackdropPress = true
+			sk := subDialogIdentity(surf)
 			if surf.Document.SubDialog != nil && surf.Document.SubDialog.DismissActionID != "" {
 				_ = c.host.Surfaces.SubmitDismissAction(surf, surf.Document.SubDialog.DismissActionID)
 			}
-			c.bump()
+			markDismissed(sk)
 		}
 	}
 
 	dialog.Build(overlay.DialogHostSpec{
-		BackdropKey: "plugin-subdialog-backdrop",
-		HostKey:     "plugin-subdialog-host",
+		BackdropKey: keyPrefix + "-backdrop",
+		HostKey:     keyPrefix + "-host",
 		OnBackdropPress: func(down bool) {
 			if down {
 				dismissSub()
 			}
 		},
 	}, func() {
-		subCard := ui.Column().Key("plugin-subdialog-card").Style(
+		subCard := ui.Column().Key(keyPrefix+"-card").Style(
 			s.Width(func() s.Length {
 				return s.Px(min(float32(420), max(float32(300), winSize.Get().Width-32)))
 			}),
@@ -423,8 +498,7 @@ func (c *Controller) renderSubDialogLayer(
 		})
 
 		subKeyMemo := ui.NewMemo(func() string {
-			_ = c.rev.Get()
-			_ = c.host.Surfaces.Rev()
+			_ = openReader()
 			if surf, ok := activeSubDialog(); ok {
 				return subDialogIdentity(surf)
 			}
@@ -437,9 +511,7 @@ func (c *Controller) renderSubDialogLayer(
 				}
 				if surf, ok := activeSubDialog(); ok {
 					c.host.Surfaces.BuildSubDialogBody(surf, func() {
-						c.dismissedSubDialogKey = sk
-						c.suppressBackdropPress = true
-						c.bump()
+						markDismissed(sk)
 					})
 				}
 			})

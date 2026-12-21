@@ -17,7 +17,8 @@
     "icon": {"$ref": "#/$defs/icon"},
     "tooltip": {"$ref": "#/$defs/tooltip"},
     "disabled": {"type": "boolean"},
-    "nodes": {"type": "array", "maxItems": 512, "items": {"$ref": "#/$defs/node"}},
+    "focusKey": {"$ref": "#/$defs/id"},
+    "nodes": {"type": "array", "maxItems": 2048, "items": {"$ref": "#/$defs/node"}},
     "sessionMark": {"$ref": "#/$defs/sessionMarkSpec"},
     "startPaneItem": {"$ref": "#/$defs/startPaneItem"},
     "footer": {"$ref": "#/$defs/footerSpec"},
@@ -150,6 +151,7 @@
             "tone": {"$ref": "#/$defs/tone"},
             "muted": {"type": "boolean"},
             "mono": {"type": "boolean"},
+            "presentation": {"enum": ["caption"]},
             "href": {"$ref": "#/$defs/safeUri"},
             "tooltip": {"$ref": "#/$defs/tooltip"}
           }
@@ -174,6 +176,7 @@
             "label": {"$ref": "#/$defs/label"},
             "style": {"$ref": "#/$defs/actionStyle"},
             "icon": {"$ref": "#/$defs/icon"},
+            "presentation": {"enum": ["icon"]},
             "tooltip": {"$ref": "#/$defs/tooltip"},
             "disabled": {"type": "boolean"},
             "href": {"$ref": "#/$defs/safeUri"},
@@ -188,6 +191,7 @@
             "id": {"$ref": "#/$defs/id"},
             "label": {"$ref": "#/$defs/label"},
             "value": {"type": "boolean"},
+            "presentation": {"enum": ["switch"]},
             "required": {"type": "boolean"},
             "disabled": {"type": "boolean"},
             "tooltip": {"$ref": "#/$defs/tooltip"},
@@ -203,13 +207,45 @@
             "id": {"$ref": "#/$defs/id"},
             "label": {"$ref": "#/$defs/label"},
             "value": {"$ref": "#/$defs/text"},
+            "icon": {"$ref": "#/$defs/icon"},
+            "presentation": {"enum": ["inline"]},
             "placeholder": {"$ref": "#/$defs/tooltip"},
             "required": {"type": "boolean"},
             "disabled": {"type": "boolean"},
             "multiline": {"type": "boolean"},
             "secret": {"type": "boolean"},
             "tooltip": {"$ref": "#/$defs/tooltip"},
-            "bindState": {"$ref": "#/$defs/id"}
+            "bindState": {"$ref": "#/$defs/id"},
+            "submitOnChange": {"type": "boolean"},
+            "requiresGesture": {"type": "boolean"}
+          }
+        },
+        {
+          "additionalProperties": false,
+          "required": ["kind", "id", "label", "value", "number"],
+          "properties": {
+            "kind": {"const": "number"},
+            "id": {"$ref": "#/$defs/id"},
+            "label": {"$ref": "#/$defs/label"},
+            "value": {"type": "number"},
+            "number": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["min", "max"],
+              "properties": {
+                "min": {"type": "number"},
+                "max": {"type": "number"},
+                "step": {"type": "number", "minimum": 0},
+                "unit": {"$ref": "#/$defs/label"},
+                "width": {"type": "integer", "minimum": 0, "maximum": 400},
+                "hideSteppers": {"type": "boolean"}
+              }
+            },
+            "required": {"type": "boolean"},
+            "disabled": {"type": "boolean"},
+            "tooltip": {"$ref": "#/$defs/tooltip"},
+            "submitOnChange": {"type": "boolean"},
+            "requiresGesture": {"type": "boolean"}
           }
         },
         {
@@ -220,8 +256,9 @@
             "id": {"$ref": "#/$defs/id"},
             "label": {"type": "string", "maxLength": 120},
             "value": {"type": "string", "maxLength": 64},
-            "options": {"type": "array", "minItems": 1, "maxItems": 32, "items": {"$ref": "#/$defs/option"}},
-            "presentation": {"enum": ["segmented", "chips"]},
+            "options": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/option"}},
+            "mono": {"type": "boolean"},
+            "presentation": {"enum": ["segmented", "chips", "dropdown"]},
             "required": {"type": "boolean"},
             "disabled": {"type": "boolean"},
             "tooltip": {"$ref": "#/$defs/tooltip"},
@@ -249,6 +286,7 @@
           "required": ["kind", "children"],
           "properties": {
             "kind": {"const": "row"},
+            "key": {"$ref": "#/$defs/id"},
             "gap": {"type": "integer", "minimum": 0, "maximum": 32},
             "align": {"$ref": "#/$defs/align"},
             "wrap": {"type": "boolean"},
@@ -260,6 +298,7 @@
           "required": ["kind", "children"],
           "properties": {
             "kind": {"const": "stack"},
+            "key": {"$ref": "#/$defs/id"},
             "gap": {"type": "integer", "minimum": 0, "maximum": 32},
             "align": {"$ref": "#/$defs/align"},
             "children": {"type": "array", "minItems": 1, "maxItems": 128, "items": {"$ref": "#/$defs/node"}}
@@ -284,6 +323,7 @@
           "anyOf": [{"required": ["text"]}, {"required": ["children"]}],
           "properties": {
             "kind": {"const": "callout"},
+            "key": {"$ref": "#/$defs/id"},
             "title": {"$ref": "#/$defs/label"},
             "text": {"$ref": "#/$defs/text"},
             "tone": {"$ref": "#/$defs/tone"},

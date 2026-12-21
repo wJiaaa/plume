@@ -25,6 +25,7 @@ type SelectSpec struct {
 	Width            float32        // >0 固定宽，否则按内容自适应或填满父容器
 	FillWidth        bool
 	Height           float32     // 0 时默认 HeightDefault (30)
+	Monospace        bool        // 为真时触发器数字采用等宽对齐（tnum），适用于时间与数值下拉
 	Open             func() bool // 可选弹层展开态读取器（nil 表示未展开）
 	Disabled         bool
 	Ref              *ui.Element // 可选触发按钮元素引用捕获
@@ -113,7 +114,7 @@ func Select(spec SelectSpec) ui.Element {
 					src := spec.LeadingImage
 					ui.Image(func() ui.ImageSource { return src }).Fit(ui.Contain).Style(style.Width(imgSize), style.Height(imgSize), style.NoShrink(true))
 				}
-				primitive.Text(primitive.TextSpec{
+				txtSpec := primitive.TextSpec{
 					Value:      displayText,
 					Size:       primitive.SizeControl,
 					Tone:       primitive.TextCustom,
@@ -126,7 +127,11 @@ func Select(spec SelectSpec) ui.Element {
 						}
 						return cur.Ink
 					},
-				})
+				}
+				if spec.Monospace {
+					txtSpec.ExtraStyle = []style.Attr{style.FontFeatures("tnum")}
+				}
+				primitive.Text(txtSpec)
 				chevKey := spec.Key
 				if chevKey == "" {
 					chevKey = spec.Label
@@ -147,6 +152,7 @@ type SelectOption struct {
 	Key          string
 	Title        string
 	LeadingImage ui.ImageSource
+	Monospace    bool
 	Selected     bool
 	Disabled     bool
 	Separator    bool
@@ -236,15 +242,19 @@ func SelectMenu(spec SelectMenuSpec) ui.Element {
 						itemKey = fmt.Sprintf("%s-opt-%d", baseKey, i)
 					}
 					selected := opt.Selected
-					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+					menuItem := overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
 						Key:              itemKey,
 						Title:            opt.Title,
 						LeadingImage:     opt.LeadingImage,
+						Monospace:        opt.Monospace,
 						Selected:         func() bool { return selected },
 						ReserveCheckSlot: true,
 						Disabled:         opt.Disabled,
 						OnClick:          opt.OnClick,
 					})
+					if selected {
+						menuItem.ScrollIntoView(ui.ScrollIntoViewOptions{Align: style.Center})
+					}
 				}
 			})
 		})

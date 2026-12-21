@@ -149,20 +149,7 @@ func (st *State) BuildDeclarativeSurface(
 		return false
 	}
 	find := func() (Surface, bool) {
-		src := st.slotSurfacesForSession(slot, sessionID)
-		for i := range src {
-			surf := src[i]
-			if owner != "" && surf.Owner != owner {
-				continue
-			}
-			if surfaceID != "" && surf.SurfaceID == surfaceID {
-				return surf, true
-			}
-			if slotID != "" && (surf.SlotID == slotID || surf.Document.ID == slotID) {
-				return surf, true
-			}
-		}
-		return Surface{}, false
+		return st.DeclarativeSurface(owner, slotID, surfaceID, slot, sessionID)
 	}
 	fetchList := func() []Surface {
 		if surf, ok := find(); ok {
@@ -232,36 +219,62 @@ func (st *State) buildDeclarativeSurfaceBody(ms *mountedSurface, slot uischema.S
 	}
 
 	scrollSt := ui.NewScrollState()
-	root := ui.Column().Key(kp+"-decl-root").Style(
-		s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0),
+	c := ui.Current()
+	isPage := slot == uischema.SlotPage
+	rootAttrs := []s.Attr{
+		s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0),
 		s.Dynamic(func() s.Attr {
 			if ms.surf().Document.Disabled {
 				return s.Opacity(0.55)
 			}
 			return s.Of()
 		}),
-	)
+	}
+	if isPage {
+		rootAttrs = append(rootAttrs, s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Shell })))
+	}
+	root := ui.Column().Key(kp + "-decl-root").Style(rootAttrs...)
 	root.Children(func() {
 		layout.NativeScroll(kp+"-decl-scroll", scrollSt, layout.NativeScrollOptions{
 			TopInset:    6,
 			BottomInset: func() float32 { return 12 },
 		}, func() {
-			ui.Column().Key(kp+"-decl-content").Style(
-				s.Width(s.Fill), s.Padding(16, 20, 24, 20), s.Gap(12),
-			).Children(func() {
-				ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
-					ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Title) }).Style(
-						s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(pal, colorInk)),
+			renderContent := func() {
+				contentAttrs := []s.Attr{s.Width(s.Fill), s.Gap(12)}
+				if isPage {
+					contentAttrs = append(contentAttrs,
+						s.MaxWidth(880),
+						s.Dynamic(func() s.Attr {
+							padX := theme.Space32
+							if c != nil && c.Size().Get().Width > 0 && c.Size().Get().Width < 760 {
+								padX = theme.Space16
+							}
+							return s.Padding(theme.Space24, padX, theme.Space24, padX)
+						}),
 					)
+				} else {
+					contentAttrs = append(contentAttrs, s.Padding(16, 20, 24, 20))
+				}
+				ui.Column().Key(kp + "-decl-content").Style(contentAttrs...).Children(func() {
+					ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
+						ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Title) }).Style(
+							s.FontSize(theme.FontH2), s.FontWeight(theme.WeightSemibold), s.TextColor(theme.ColorOf(pal, colorInk)),
+						)
+					})
+					ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Subtitle) != "" }, func() {
+						ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Subtitle) }).Style(
+							s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(pal, colorInkMuted)),
+						)
+					})
+					st.buildNodesReactive(kp, ms, func() []uischema.Node { return ms.surf().Document.Nodes }, nodeRenderMode{})
+					st.buildValidationSummary(ms)
 				})
-				ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Subtitle) != "" }, func() {
-					ui.Text(func() string { return strings.TrimSpace(ms.surf().Document.Subtitle) }).Style(
-						s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(theme.ColorOf(pal, colorInkMuted)),
-					)
-				})
-				st.buildNodesReactive(kp, ms, func() []uischema.Node { return ms.surf().Document.Nodes }, nodeRenderMode{})
-				st.buildValidationSummary(ms)
-			})
+			}
+			if isPage {
+				ui.Column().Key(kp+"-decl-center").Style(s.Width(s.Fill), s.Align(s.Center)).Children(renderContent)
+				return
+			}
+			renderContent()
 		})
 	})
 	bindDisplayedSurface(root, ms)

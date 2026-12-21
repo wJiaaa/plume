@@ -44,6 +44,7 @@ func (s *scheduledService) registerMountedPage(req pluginapi.UIMountRequest) {
 		slotID:    slotID,
 		mountSeq:  req.MountSeq,
 	}
+	delete(s.lastPageDocJSON, sid)
 }
 
 func (s *scheduledService) unregisterMountedPage(surfaceID string, mountSeq uint64) {
@@ -62,6 +63,7 @@ func (s *scheduledService) unregisterMountedPage(surfaceID string, mountSeq uint
 		return
 	}
 	delete(s.mountedPages, sid)
+	delete(s.lastPageDocJSON, sid)
 }
 
 func (s *scheduledService) notifyMountedPagesChanged(ctx context.Context, host *pluginsdk.Host, excludeSurfaceID string) {

@@ -489,6 +489,14 @@ func (a *ExternalUIAdapter) mountDeclarativeLargeSlot(
 	}
 	if a.cfg.Manager != nil {
 		a.cfg.Manager.EnsureDeclarativeSurfaceMounted(e.PluginID, e.Generation, e.Slot.ID, sid, e.Slot.Kind, sessionID, initCtx)
+		if uiSlot == uischema.SlotPage {
+			mgrForCleanup := a.cfg.Manager
+			pluginID := e.PluginID
+			// 离开独立主舞台页时注销声明式表面挂载，保证再次进入时重新 MountUI 拉取最新后端快照并允许 onDemand 空闲回收。
+			ui.OnCleanup(func() {
+				mgrForCleanup.UnmountNativeSlot(pluginID, sid, "view_unmounted")
+			})
+		}
 	}
 	mgr := a.cfg.Manager
 	loadingFallback := func() {
@@ -509,5 +517,8 @@ func (a *ExternalUIAdapter) mountDeclarativeLargeSlot(
 		})
 	}
 	a.cfg.Surfaces.BuildDeclarativeSurface(e.PluginID, e.Slot.ID, sid, uiSlot, sessionID, loadingFallback)
+	if a.nativeSlots != nil {
+		a.nativeSlots.BuildSurfaceSubDialog(e.PluginID, e.Slot.ID, sid, uiSlot, sessionID)
+	}
 	return true
 }

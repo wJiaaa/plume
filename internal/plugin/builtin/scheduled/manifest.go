@@ -51,7 +51,7 @@ func BuildManifest(id pluginapi.Identity) (pluginapi.Manifest, error) {
 			},
 			{
 				Name:   pluginapi.CapUIPublish,
-				Reason: "Publish composer-above failure alert banner and native settings overview",
+				Reason: "Publish declarative scheduled page, composer-above failure alert banner, and native settings overview",
 			},
 			{
 				Name:   pluginapi.CapUIHostAction,
@@ -66,11 +66,12 @@ func BuildManifest(id pluginapi.Identity) (pluginapi.Manifest, error) {
 		Commands: buildCommandDecls(pluginapi.LocaleZhHans, nil),
 		UISlots: []pluginapi.UISlotDecl{
 			{
-				Kind:        pluginapi.UISlotPage,
-				ID:          RailPageID,
-				Title:       "定时任务",
-				Description: "定时自动化任务与执行记录",
-				Icon:        "clock",
+				Kind:         pluginapi.UISlotPage,
+				ID:           RailPageID,
+				Presentation: pluginapi.PresentationDeclarative,
+				Title:        "定时任务",
+				Description:  "定时自动化任务与执行记录",
+				Icon:         "clock",
 				Locales: map[string]pluginapi.UISlotText{
 					pluginapi.LocaleEn: {Title: "Scheduled", Description: "Scheduled automation and run history"},
 				},

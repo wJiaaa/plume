@@ -22,11 +22,11 @@ const (
 	// MaxLargeSurfaceJSONDepth 是声明式大表面严格 JSON 解析的最大嵌套深度（覆盖 12 层节点树及内嵌数组对象）。
 	MaxLargeSurfaceJSONDepth = 36
 	// MaxLargeSurfaceNodes 是声明式大表面单份文档允许的最大节点总数。
-	MaxLargeSurfaceNodes = 512
+	MaxLargeSurfaceNodes = 2048
 	// MaxLargeSurfaceDepth 是声明式大表面节点树允许的最大嵌套深度。
 	MaxLargeSurfaceDepth = 12
 	// MaxLargeSurfaceControls 是声明式大表面单份文档允许的最大交互控件总数。
-	MaxLargeSurfaceControls = 128
+	MaxLargeSurfaceControls = 512
 	// MaxTableColumns 是单个 table 节点允许的最大列数。
 	MaxTableColumns = 16
 	// MaxTableRows 是单个 table 节点允许的最大行数。
@@ -57,8 +57,10 @@ const (
 	MaxNodes = 128
 	// MaxControls 是单份文档允许的最大交互控件总数（button/input/toggle/select）。
 	MaxControls = 64
-	// MaxOptions 是单个 select 节点允许的最大选项数。
+	// MaxOptions 是常规/芯片 select 节点允许的最大选项数。
 	MaxOptions = 32
+	// MaxDropdownOptions 是下拉菜单（presentation="dropdown"）select 节点允许的最大选项数（覆盖分钟 00..59、时区与模型列表）。
+	MaxDropdownOptions = 128
 	// MaxRevision 是 revision 允许的最大安全整数 2^53 - 1。
 	MaxRevision uint64 = 9007199254740991
 
@@ -138,6 +140,7 @@ const (
 	NodeButton    NodeKind = "button"
 	NodeToggle    NodeKind = "toggle"
 	NodeInput     NodeKind = "input"
+	NodeNumber    NodeKind = "number"
 	NodeSelect    NodeKind = "select"
 	NodeRow       NodeKind = "row"
 	NodeStack     NodeKind = "stack"
@@ -200,7 +203,7 @@ func maxControlsForSlot(slot SlotKind) int {
 // Valid 报告节点类型是否属于 v2 支持的全部原生组件。
 func (k NodeKind) Valid() bool {
 	switch k {
-	case NodeText, NodeBadge, NodeButton, NodeToggle, NodeInput, NodeSelect,
+	case NodeText, NodeBadge, NodeButton, NodeToggle, NodeInput, NodeNumber, NodeSelect,
 		NodeRow, NodeStack, NodeProgress, NodeCallout, NodeDivider, NodeKV, NodeShortcut,
 		NodeCardGrid, NodeImage, NodeFileDrop,
 		NodeHeading, NodeStat, NodeTabs, NodeTable, NodeCodeView, NodeDiffView, NodeRichInput:
@@ -213,7 +216,7 @@ func (k NodeKind) Valid() bool {
 // IsControl 报告节点是否为带全局唯一 ID 的交互控件。
 func (k NodeKind) IsControl() bool {
 	switch k {
-	case NodeButton, NodeToggle, NodeInput, NodeSelect, NodeShortcut:
+	case NodeButton, NodeToggle, NodeInput, NodeNumber, NodeSelect, NodeShortcut:
 		return true
 	default:
 		return false
@@ -258,6 +261,7 @@ type Document struct {
 	Icon          string           `json:"icon,omitempty"`
 	Tooltip       string           `json:"tooltip,omitempty"`
 	Disabled      bool             `json:"disabled,omitempty"`
+	FocusKey      string           `json:"focusKey,omitempty"`
 	Nodes         []Node           `json:"nodes,omitempty"`
 	SessionMark   *SessionMarkSpec `json:"sessionMark,omitempty"`
 	StartPaneItem *StartPaneItem   `json:"startPaneItem,omitempty"`
@@ -280,8 +284,27 @@ type Option struct {
 	Label string `json:"label"`
 }
 
+// NumberSpec 描述 number 数值步进输入控件的上下界、步长、单位与展示宽度。
+type NumberSpec struct {
+	Min          float64 `json:"min"`
+	Max          float64 `json:"max"`
+	Step         float64 `json:"step,omitempty"`
+	Unit         string  `json:"unit,omitempty"`
+	Width        int     `json:"width,omitempty"`
+	HideSteppers bool    `json:"hideSteppers,omitempty"`
+}
+
+// Clone 返回 NumberSpec 的值拷贝副本。
+func (n *NumberSpec) Clone() *NumberSpec {
+	if n == nil {
+		return nil
+	}
+	cp := *n
+	return &cp
+}
+
 // Node 表示原生轻槽位声明式树中的单个节点。
-// Value 按节点类型承载强类型标量：input/select/kv 为 string，toggle 为 bool，progress 为有限数值。
+// Value 按节点类型承载强类型标量：input/select/kv 为 string，toggle 为 bool，number/progress 为有限数值。
 type Node struct {
 	Kind            NodeKind       `json:"kind"`
 	ID              string         `json:"id,omitempty"`
@@ -314,6 +337,7 @@ type Node struct {
 	Level           int            `json:"level,omitempty"`
 	Options         []Option       `json:"options,omitempty"`
 	Children        []Node         `json:"children,omitempty"`
+	Number          *NumberSpec    `json:"number,omitempty"`
 	CardGrid        *CardGridSpec  `json:"cardGrid,omitempty"`
 	Image           *ImageSpec     `json:"image,omitempty"`
 	FileDrop        *FileDropSpec  `json:"fileDrop,omitempty"`
@@ -412,6 +436,9 @@ func (n Node) Clone() Node {
 		for i := range n.Children {
 			out.Children[i] = n.Children[i].Clone()
 		}
+	}
+	if n.Number != nil {
+		out.Number = n.Number.Clone()
 	}
 	if n.CardGrid != nil {
 		out.CardGrid = n.CardGrid.Clone()

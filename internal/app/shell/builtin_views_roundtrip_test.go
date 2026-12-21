@@ -562,12 +562,19 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		tt.Frame()
 		env.h.drainUpdates()
 
-		// 断言各入口均在真实 Manager 中登记活跃原生表面（覆盖四大主入口 + 对话流四入口）。
-		for _, pid := range []string{"plume.scheduled", "plume.ssh", "plume.worktree", "plume.side-chat", "plume.review", "plume.spawn-session"} {
+		// 断言各入口均在真实 Manager 中登记活跃原生表面（覆盖四大主入口 + 对话流四入口），
+		// 声明式独立页 plume.scheduled 则通过 PluginSurfaces 零原生视图直接落地 SlotPage 文档。
+		for _, pid := range []string{"plume.ssh", "plume.worktree", "plume.side-chat", "plume.review", "plume.spawn-session"} {
 			if len(env.h.app.pluginUIMgr.ActiveNativeSurfaces(pid)) == 0 {
 				t.Fatalf("W05 主壳真实入口未能激活插件 %s 的原生表面", pid)
 			}
 		}
+		env.h.applyUntil("W05 声明式定时任务独立页已发布 SlotPage 文档", func() bool {
+			tt.Frame()
+			env.h.drainUpdates()
+			_, ok := env.h.app.PluginSurfaces.DeclarativeSurface("plume.scheduled", "scheduled", "ext:plume.scheduled:scheduled", uischema.SlotPage, "")
+			return ok
+		})
 		assertTesterDiagnosticsClean(t, tt)
 		tt.Close()
 
@@ -1707,8 +1714,12 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			"plume.bots":          {method: "bots.list", args: func(uint64) string { return `{}` }},
 		}
 
-		// W35 Part 1：对全部 29 项静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> InvokeUIRPC -> OnUIUnmount。
-		for idx, item := range expected29BuiltinNativeKeys {
+		// W35 Part 1：对全部 28 项静态原生键 + 已迁声明式的 V03 定时任务独立页逐一走冷启动真实 pluginsdk.Server：OnUIMount -> InvokeUIRPC -> OnUIUnmount。
+		w35MountKeys := append(slices.Clone(expected28BuiltinNativeKeys), struct {
+			code string
+			key  pluginui.NativeViewKey
+		}{"V03", pluginui.NativeViewKey{PluginID: "plume.scheduled", Slot: pluginapi.UISlotPage, SlotID: "scheduled"}})
+		for idx, item := range w35MountKeys {
 			surfID := fmt.Sprintf("w35:%s:%s:%s:%d", item.code, item.key.PluginID, item.key.SlotID, idx+1)
 			mountSeq := uint64(idx + 1)
 			var instGen string
@@ -1797,7 +1808,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				code string
 				key  pluginui.NativeViewKey
 			}, 14)
-			for _, item := range expected29BuiltinNativeKeys {
+			for _, item := range w35MountKeys {
 				keysByPlugin[item.key.PluginID] = append(keysByPlugin[item.key.PluginID], item)
 			}
 

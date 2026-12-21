@@ -92,6 +92,9 @@ func validateNode(n Node, depth int, path string, st *docValidateState) error {
 		if !isValidText(n.Text) {
 			return fmt.Errorf("%s: invalid text content", path)
 		}
+		if n.Presentation != "" && n.Presentation != "caption" {
+			return fmt.Errorf("%s: text has unsupported presentation %q", path, n.Presentation)
+		}
 	case NodeBadge:
 		if !isValidLabel(n.Text) {
 			return fmt.Errorf("%s: badge text must be valid label (1..%d runes)", path, MaxLabelRunes)
@@ -100,15 +103,29 @@ func validateNode(n Node, depth int, path string, st *docValidateState) error {
 		if !isValidLabel(n.Label) {
 			return fmt.Errorf("%s: button %q invalid label", path, n.ID)
 		}
+		switch n.Presentation {
+		case "":
+		case "icon":
+			if n.Icon == "" {
+				return fmt.Errorf("%s: icon button %q requires icon", path, n.ID)
+			}
+		default:
+			return fmt.Errorf("%s: button %q has unsupported presentation %q", path, n.ID, n.Presentation)
+		}
 	case NodeToggle:
 		if !isValidLabel(n.Label) {
 			return fmt.Errorf("%s: toggle %q invalid label", path, n.ID)
+		}
+		if n.Presentation != "" && n.Presentation != "switch" {
+			return fmt.Errorf("%s: toggle %q has unsupported presentation %q", path, n.ID, n.Presentation)
 		}
 		if _, ok := n.Value.(bool); !ok {
 			return fmt.Errorf("%s: toggle %q value must be boolean", path, n.ID)
 		}
 	case NodeInput:
 		return validateInputNode(n, path)
+	case NodeNumber:
+		return validateNumberNode(n, path)
 	case NodeSelect:
 		return validateSelectNode(n, path)
 	case NodeShortcut:
@@ -185,6 +202,15 @@ func validateInputNode(n Node, path string) error {
 	if !isValidLabel(n.Label) {
 		return fmt.Errorf("%s: input %q invalid label", path, n.ID)
 	}
+	switch n.Presentation {
+	case "":
+	case "inline":
+		if n.Multiline || n.Secret {
+			return fmt.Errorf("%s: inline input %q cannot be multiline or secret", path, n.ID)
+		}
+	default:
+		return fmt.Errorf("%s: input %q has unsupported presentation %q", path, n.ID, n.Presentation)
+	}
 	if n.Placeholder != "" && !isValidTooltip(n.Placeholder) {
 		return fmt.Errorf("%s: input %q invalid placeholder", path, n.ID)
 	}
@@ -196,6 +222,36 @@ func validateInputNode(n Node, path string) error {
 		if !ok || !isValidText(s) {
 			return fmt.Errorf("%s: input %q value must be valid string", path, n.ID)
 		}
+	}
+	return nil
+}
+
+func validateNumberNode(n Node, path string) error {
+	if !isValidLabel(n.Label) {
+		return fmt.Errorf("%s: number %q invalid label", path, n.ID)
+	}
+	if n.Number == nil {
+		return fmt.Errorf("%s: number %q requires number spec", path, n.ID)
+	}
+	sp := n.Number
+	if math.IsNaN(sp.Min) || math.IsInf(sp.Min, 0) || math.IsNaN(sp.Max) || math.IsInf(sp.Max, 0) || sp.Min > sp.Max {
+		return fmt.Errorf("%s: number %q min/max bounds are invalid", path, n.ID)
+	}
+	if math.IsNaN(sp.Step) || math.IsInf(sp.Step, 0) || sp.Step < 0 {
+		return fmt.Errorf("%s: number %q step must be finite non-negative", path, n.ID)
+	}
+	if sp.Unit != "" && !isValidLabel(sp.Unit) {
+		return fmt.Errorf("%s: number %q invalid unit", path, n.ID)
+	}
+	if sp.Width < 0 || sp.Width > 400 {
+		return fmt.Errorf("%s: number %q width %d out of range [0..400]", path, n.ID, sp.Width)
+	}
+	v, ok := n.NumberValue()
+	if !ok {
+		return fmt.Errorf("%s: number %q value must be a finite number", path, n.ID)
+	}
+	if v < sp.Min || v > sp.Max {
+		return fmt.Errorf("%s: number %q value %v out of range [%v..%v]", path, n.ID, v, sp.Min, sp.Max)
 	}
 	return nil
 }
@@ -231,6 +287,8 @@ func validateSelectNode(n Node, path string) error {
 		minOpts, maxOpts = 2, 5
 	case "chips":
 		minOpts, maxOpts = 2, 16
+	case "dropdown":
+		minOpts, maxOpts = 1, MaxDropdownOptions
 	default:
 		return fmt.Errorf("%s: select %q has unsupported presentation %q", path, n.ID, n.Presentation)
 	}
@@ -264,6 +322,9 @@ func validateSelectNode(n Node, path string) error {
 }
 
 func validateLayoutNode(n Node, depth int, path string, st *docValidateState) error {
+	if n.Key != "" && !isValidID(n.Key) {
+		return fmt.Errorf("%s: invalid container key %q", path, n.Key)
+	}
 	if n.Gap < 0 || n.Gap > MaxGapPx {
 		return fmt.Errorf("%s: gap %d out of range [0..%d]", path, n.Gap, MaxGapPx)
 	}
@@ -304,6 +365,9 @@ func validateProgressNode(n Node, path string) error {
 }
 
 func validateCalloutNode(n Node, depth int, path string, st *docValidateState) error {
+	if n.Key != "" && !isValidID(n.Key) {
+		return fmt.Errorf("%s: invalid callout key %q", path, n.Key)
+	}
 	if n.Title != "" && !isValidLabel(n.Title) {
 		return fmt.Errorf("%s: callout title invalid", path)
 	}
@@ -356,6 +420,7 @@ func checkDisallowedNodeFields(n Node, path string) error {
 		{"level", n.Level != 0},
 		{"options", len(n.Options) > 0},
 		{"children", len(n.Children) > 0},
+		{"number", n.Number != nil},
 		{"cardGrid", n.CardGrid != nil},
 		{"image", n.Image != nil},
 		{"fileDrop", n.FileDrop != nil},

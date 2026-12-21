@@ -1,4 +1,4 @@
-// render_atomic.go 实现 v2.5 card_grid 的行虚拟化容器、紧凑双栏色块芯片与虚线新增卡片（画廊卡片与媒体节点见 render_card_gallery.go）。
+// render_atomic.go 实现 v2.5 card_grid 的行虚拟化容器、紧凑双栏色块芯片、虚线新增卡片与 file_drop 拖拽上传节点（画廊卡片与中性分组卡见 render_card_gallery.go）。
 package pluginsurface
 
 import (
@@ -482,4 +482,133 @@ func cardGridItemEqual(a, b uischema.CardGridItem) bool {
 		return false
 	}
 	return slices.Equal(a.CornerActions, b.CornerActions)
+}
+
+func (st *State) renderFileDropNodeReactive(nKey string, ms *mountedSurface, initNode uischema.Node, nodeFn func() uischema.Node, mode nodeRenderMode) {
+	pal := theme.Reader()
+	dragOverSig := ui.NewSignal(false)
+	disabledFn := func() bool { return ms.surf().Document.Disabled || nodeFn().Disabled }
+
+	trigger := func(paths []string) {
+		if st == nil || st.fileImportTrigger == nil || ui.Untrack(disabledFn) {
+			return
+		}
+		fd := ui.Untrack(nodeFn).FileDrop
+		if fd == nil {
+			return
+		}
+		st.fileImportTrigger(ms.displayed, ms.mountID, fd.ID, fd.ActionID, paths)
+	}
+
+	dropKey := nKey + "-drop"
+	if initNode.FileDrop != nil {
+		dropKey = nKey + "-drop-" + initNode.FileDrop.ID
+	}
+
+	if mode.inRow {
+		size := action.SizeMD
+		if mode.compact {
+			size = action.SizeSM
+		}
+		btn := action.Button(action.ButtonSpec{
+			Key: dropKey + "-upload",
+			Label: func() string {
+				if fd := nodeFn().FileDrop; fd != nil {
+					return fd.UploadLabel
+				}
+				return ""
+			},
+			Tooltip: func() string {
+				n := nodeFn()
+				if n.Tooltip != "" {
+					return n.Tooltip
+				}
+				if n.FileDrop != nil {
+					return n.FileDrop.DropHint
+				}
+				return ""
+			},
+			Tone:     action.ToneCard,
+			Size:     size,
+			Disabled: disabledFn,
+			OnClick:  func() { trigger(nil) },
+		})
+		btn.OnFileDrop(func(files []string) {
+			if len(files) > 0 {
+				trigger(files)
+			}
+		})
+		return
+	}
+
+	zone := ui.Column().Key(dropKey).Style(
+		s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space6),
+		s.BorderWidth(1),
+		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+			if dragOverSig.Get() {
+				return s.Of(s.Radius(cur.RCard), s.BorderStyle(s.Dashed), s.Background(cur.AccentDim), s.BorderColor(cur.Accent))
+			}
+			attrs := []s.Attr{s.Radius(cur.RCard), s.Background(cur.Card), s.BorderColor(cur.Line)}
+			if disabledFn() {
+				attrs = append(attrs, s.Opacity(0.50))
+			}
+			return s.Of(attrs...)
+		}),
+	).OnFileDragOver(func(over bool) {
+		if ui.Untrack(disabledFn) {
+			dragOverSig.Set(false)
+			return
+		}
+		dragOverSig.Set(over)
+	}).OnFileDrop(func(files []string) {
+		dragOverSig.Set(false)
+		if len(files) == 0 {
+			return
+		}
+		trigger(files)
+	})
+	zone.Tooltip(func() string { return nodeFn().Tooltip })
+
+	zone.Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(theme.Space8)).Children(func() {
+			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.Grow(1), s.MinWidth(0)).Children(func() {
+				ui.Icon(icons.FileImage).Style(
+					s.Width(14), s.Height(14), s.NoShrink(true),
+					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+						if dragOverSig.Get() {
+							return cur.Accent
+						}
+						return cur.InkMuted
+					})),
+				)
+				ui.Text(func() string {
+					if fd := nodeFn().FileDrop; fd != nil && fd.DropHint != "" {
+						return fd.DropHint
+					}
+					return ""
+				}).Style(
+					s.FontSize(theme.FontCaption), s.Grow(1), s.MinWidth(0),
+					s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color {
+						if dragOverSig.Get() {
+							return cur.Accent
+						}
+						return cur.InkMuted
+					})),
+				)
+			})
+			action.Button(action.ButtonSpec{
+				Key: dropKey + "-upload",
+				Label: func() string {
+					if fd := nodeFn().FileDrop; fd != nil {
+						return fd.UploadLabel
+					}
+					return ""
+				},
+				Tone:     action.ToneCard,
+				Size:     action.SizeSM,
+				Disabled: disabledFn,
+				OnClick:  func() { trigger(nil) },
+			})
+		})
+	})
 }

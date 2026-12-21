@@ -371,7 +371,9 @@ func (s *scheduledService) handleSlotInvokeRPC(ctx context.Context, req pluginap
 			s.mu.Lock()
 			s.focusTaskID = focusID
 			s.mu.Unlock()
+			_ = s.syncNativeUIAndBadge(ctx, host, false)
 			s.notifyMountedPagesChanged(ctx, host, "")
+			s.scheduleFocusClear(host, focusID)
 		}
 		return encodeJSONResult(map[string]any{"ok": true, "actionId": actionID, "focusTaskId": focusID})
 	case "refresh", "":

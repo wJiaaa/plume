@@ -228,7 +228,7 @@ func (a *ExternalUIAdapter) BuildRailPage(_ locales.Messages, pageID string, wid
 		if a.mountNativeView(e, nvCtx) {
 			return
 		}
-		if a.mountDeclarativeLargeSlot(e, pageID, uischema.SlotPage, "", nil, nil) {
+		if a.mountDeclarativeLargeSlot(e, pageID, uischema.SlotPage, "", json.RawMessage(`{"shown":true}`), nil) {
 			return
 		}
 		if strings.TrimSpace(e.Origin) == "builtin" {

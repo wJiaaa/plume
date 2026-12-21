@@ -78,6 +78,21 @@ func MutedText(text string) uischema.Node {
 	return uischema.Node{Kind: uischema.NodeText, Text: text, Muted: true}
 }
 
+// Caption 构造小号元信息/脚注文本节点（11.5px；未传 tone 时采用弱化 InkFaint 色阶）。
+func Caption(text string, tone ...uischema.Tone) uischema.Node {
+	n := uischema.Node{
+		Kind:         uischema.NodeText,
+		Text:         text,
+		Presentation: "caption",
+	}
+	if len(tone) > 0 {
+		n.Tone = tone[0]
+	} else {
+		n.Muted = true
+	}
+	return n
+}
+
 // Badge 构造语义状态徽标节点。
 func Badge(text string, tone uischema.Tone) uischema.Node {
 	return uischema.Node{Kind: uischema.NodeBadge, Text: text, Tone: tone}
@@ -92,6 +107,21 @@ func Button(id, label string, style ...uischema.ActionStyle) uischema.Node {
 	return n
 }
 
+// IconButton 构造纯图标操作按钮节点（Label 用作无障碍名称与默认悬停提示）。
+func IconButton(id, icon, label string, style ...uischema.ActionStyle) uischema.Node {
+	n := uischema.Node{
+		Kind:         uischema.NodeButton,
+		ID:           id,
+		Icon:         icon,
+		Label:        label,
+		Presentation: "icon",
+	}
+	if len(style) > 0 {
+		n.Style = style[0]
+	}
+	return n
+}
+
 // Input 构造单行文本输入控件节点。
 func Input(id, label, value, placeholder string) uischema.Node {
 	return uischema.Node{
@@ -100,6 +130,42 @@ func Input(id, label, value, placeholder string) uischema.Node {
 		Label:       label,
 		Value:       value,
 		Placeholder: placeholder,
+	}
+}
+
+// InlineInput 构造无标签头、适合卡片顶栏的紧凑单行就地输入框节点（支持失焦/回车提交）。
+func InlineInput(id, label, value, placeholder string) uischema.Node {
+	return uischema.Node{
+		Kind:         uischema.NodeInput,
+		ID:           id,
+		Label:        label,
+		Value:        value,
+		Placeholder:  placeholder,
+		Presentation: "inline",
+	}
+}
+
+// MultilineInput 构造多行文本输入控件节点。
+func MultilineInput(id, label, value, placeholder string) uischema.Node {
+	return uischema.Node{
+		Kind:        uischema.NodeInput,
+		ID:          id,
+		Label:       label,
+		Value:       value,
+		Placeholder: placeholder,
+		Multiline:   true,
+	}
+}
+
+// Number 构造带上下界与步进器的数值输入控件节点。
+func Number(id, label string, value float64, spec uischema.NumberSpec) uischema.Node {
+	sp := spec
+	return uischema.Node{
+		Kind:   uischema.NodeNumber,
+		ID:     id,
+		Label:  label,
+		Value:  value,
+		Number: &sp,
 	}
 }
 
@@ -120,7 +186,18 @@ func Toggle(id, label string, value bool) uischema.Node {
 	return uischema.Node{Kind: uischema.NodeToggle, ID: id, Label: label, Value: value}
 }
 
-// Select 构造单选下拉控件节点。
+// Switch 构造仅展示滑块、无外显文字标签的紧凑布尔开关节点（Label 用作无障碍名与提示）。
+func Switch(id, label string, value bool) uischema.Node {
+	return uischema.Node{
+		Kind:         uischema.NodeToggle,
+		ID:           id,
+		Label:        label,
+		Value:        value,
+		Presentation: "switch",
+	}
+}
+
+// Select 构造单选芯片组控件节点。
 func Select(id, label, value string, opts ...uischema.Option) uischema.Node {
 	return uischema.Node{
 		Kind:    uischema.NodeSelect,
@@ -128,6 +205,40 @@ func Select(id, label, value string, opts ...uischema.Option) uischema.Node {
 		Label:   label,
 		Value:   value,
 		Options: opts,
+	}
+}
+
+// Segmented 构造边框连通的分段单选条控件节点。
+func Segmented(id, label, value string, opts ...uischema.Option) uischema.Node {
+	return uischema.Node{
+		Kind:         uischema.NodeSelect,
+		ID:           id,
+		Label:        label,
+		Value:        value,
+		Presentation: "segmented",
+		Options:      opts,
+	}
+}
+
+// Dropdown 构造基于宿主 MenuBase 弹层的下拉选择控件节点（支持最多 128 项与自动滚入选中项）。
+func Dropdown(id, label, value string, opts ...uischema.Option) uischema.Node {
+	return uischema.Node{
+		Kind:         uischema.NodeSelect,
+		ID:           id,
+		Label:        label,
+		Value:        value,
+		Presentation: "dropdown",
+		Options:      opts,
+	}
+}
+
+// SectionCard 构造带稳定键的中性分组卡片容器节点（配合 Document.FocusKey 自动滚入并高亮边框）。
+func SectionCard(key string, children ...uischema.Node) uischema.Node {
+	return uischema.Node{
+		Kind:     uischema.NodeCallout,
+		Key:      key,
+		Tone:     uischema.ToneNeutral,
+		Children: children,
 	}
 }
 

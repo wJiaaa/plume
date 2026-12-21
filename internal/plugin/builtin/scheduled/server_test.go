@@ -71,8 +71,8 @@ func TestManifestAndExternalIdentityPortability(t *testing.T) {
 		slots[sl.Kind] = sl
 	}
 	pageSlot := slots[pluginapi.UISlotPage]
-	if pageSlot.ID != RailPageID || pageSlot.Entry != "" || pageSlot.Presentation != "" || pageSlot.Icon != "clock" || pageSlot.Order != 30 {
-		t.Fatalf("UISlotPage 声明异常（应省略 Entry 与 Presentation）: %+v", pageSlot)
+	if pageSlot.ID != RailPageID || pageSlot.Entry != "" || pageSlot.Presentation != pluginapi.PresentationDeclarative || pageSlot.Icon != "clock" || pageSlot.Order != 30 {
+		t.Fatalf("UISlotPage 声明异常（应声明 presentation=declarative 且省略 Entry）: %+v", pageSlot)
 	}
 	if slots[pluginapi.UISlotNativeSettings].ID != SettingsSlotID {
 		t.Fatalf("UISlotNativeSettings 声明异常: %+v", slots[pluginapi.UISlotNativeSettings])
@@ -81,7 +81,7 @@ func TestManifestAndExternalIdentityPortability(t *testing.T) {
 		t.Fatalf("UISlotComposerAbove 声明异常: %+v", slots[pluginapi.UISlotComposerAbove])
 	}
 
-	// 验证注入外部非保留发行身份后可通过结构校验，且外置 ParseManifest 边界明确拒绝无 Entry 的 UISlotPage（I21）。
+	// 验证注入外部非保留发行身份后可通过结构校验，且外置 ParseManifest 接受零 HTML 声明式 UISlotPage（内置与市场同构）。
 	extID := pluginapi.Identity{
 		ID:      "vendor.scheduled",
 		Version: "2.3.0",
@@ -105,8 +105,8 @@ func TestManifestAndExternalIdentityPortability(t *testing.T) {
 	if err != nil {
 		t.Fatalf("序列化外部清单失败: %v", err)
 	}
-	if _, err := pluginapi.ParseManifest(rawExt); err == nil {
-		t.Fatal("外置 ParseManifest 必须拒绝空 Entry 的 UISlotPage")
+	if parsed, err := pluginapi.ParseManifest(rawExt); err != nil || parsed.ID != extID.ID {
+		t.Fatalf("外置 ParseManifest 应允许零 HTML 声明式 UISlotPage: parsed=%+v err=%v", parsed, err)
 	}
 
 	// 验证 ContractSpec 与 BuildManifest 新签名（无 UIFiles）。

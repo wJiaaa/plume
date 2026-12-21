@@ -37,6 +37,7 @@ func DecodeDocument(raw []byte) (Document, error) {
 		"icon":          false,
 		"tooltip":       false,
 		"disabled":      false,
+		"focusKey":      false,
 		"nodes":         false,
 		"sessionMark":   false,
 		"startPaneItem": false,
@@ -145,6 +146,7 @@ func decodeDocumentMeta(root *strictjson.Node, doc *Document) error {
 		{"badge", &doc.Badge},
 		{"icon", &doc.Icon},
 		{"tooltip", &doc.Tooltip},
+		{"focusKey", &doc.FocusKey},
 	}
 	for _, sf := range strFields {
 		if f := root.Get(sf.key); f != nil {
@@ -322,6 +324,9 @@ func (d Document) Validate() error {
 	if d.Tooltip != "" && !isValidTooltip(d.Tooltip) {
 		return fmt.Errorf("invalid document tooltip")
 	}
+	if d.FocusKey != "" && !isValidID(d.FocusKey) {
+		return fmt.Errorf("invalid document focusKey %q", d.FocusKey)
+	}
 	if d.SessionMark != nil {
 		if d.Slot != SlotSessionMark {
 			return fmt.Errorf("sessionMark is only valid for session_mark slot, got %q", d.Slot)
@@ -346,8 +351,8 @@ func (d Document) Validate() error {
 	if d.Modal != nil && d.Slot != SlotModal {
 		return fmt.Errorf("modal is only valid for modal slot, got %q", d.Slot)
 	}
-	if d.SubDialog != nil && d.Slot != SlotModal {
-		return fmt.Errorf("subDialog is only valid for modal slot, got %q", d.Slot)
+	if d.SubDialog != nil && d.Slot != SlotModal && !d.Slot.IsHTMLSurface() {
+		return fmt.Errorf("subDialog is only valid for modal or declarative large surface slot, got %q", d.Slot)
 	}
 	if d.Slot == SlotNativeSettings {
 		if d.Title == "" {

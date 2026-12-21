@@ -212,3 +212,121 @@ func TestLargeSurfaceQuotasAndRichNodeRejections(t *testing.T) {
 		})
 	}
 }
+
+func TestDeclarativeInlineControlsNumberDropdownAndPageSubDialog(t *testing.T) {
+	minuteOpts := make([]Option, 60)
+	for i := range minuteOpts {
+		lbl := string([]byte{byte('0' + i/10), byte('0' + i%10)})
+		minuteOpts[i] = Option{ID: "m" + lbl, Label: lbl}
+	}
+
+	doc := Document{
+		SchemaVersion: SchemaVersion,
+		Slot:          SlotPage,
+		ID:            "scheduled",
+		FocusKey:      "card_1",
+		Nodes: []Node{
+			{
+				Kind: NodeCallout,
+				Key:  "card_1",
+				Tone: ToneNeutral,
+				Children: []Node{
+					{
+						Kind: NodeRow,
+						Key:  "hdr_1",
+						Gap:  8,
+						Children: []Node{
+							{Kind: NodeInput, ID: "name_1", Label: "Task name", Value: "Nightly", Icon: "clock", Presentation: "inline", SubmitOnChange: true},
+							{Kind: NodeToggle, ID: "en_1", Label: "Enabled", Value: true, Presentation: "switch", SubmitOnChange: true},
+							{Kind: NodeButton, ID: "del_1", Label: "Delete", Icon: "trash-2", Presentation: "icon", Style: StyleDanger},
+						},
+					},
+					{
+						Kind: NodeRow,
+						Key:  "sched_1",
+						Gap:  8,
+						Children: []Node{
+							{Kind: NodeSelect, ID: "min_1", Label: "Minutes", Value: "m55", Presentation: "dropdown", Mono: true, Options: minuteOpts, SubmitOnChange: true},
+							{Kind: NodeNumber, ID: "int_1", Label: "Interval", Value: float64(60), Number: &NumberSpec{Min: 1, Max: 1440, Step: 1, Unit: "minutes", Width: 76}, SubmitOnChange: true},
+						},
+					},
+				},
+			},
+		},
+		SubDialog: &SubDialogSpec{
+			ID:              "confirm_del",
+			Title:           "Delete task?",
+			ConfirmLabel:    "Delete",
+			CancelLabel:     "Cancel",
+			Danger:          true,
+			SubmitActionID:  "confirm_delete",
+			DismissActionID: "cancel_delete",
+			Nodes:           []Node{{Kind: NodeText, Text: "Cannot be undone."}},
+		},
+	}
+
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatalf("marshal failed: %v", err)
+	}
+	decoded, err := DecodeDocument(raw)
+	if err != nil {
+		t.Fatalf("DecodeDocument failed: %v", err)
+	}
+	if decoded.FocusKey != "card_1" || decoded.SubDialog == nil || decoded.SubDialog.ID != "confirm_del" {
+		t.Fatalf("decoded metadata mismatch: %+v", decoded)
+	}
+	cloned := decoded.Clone()
+	if cloned.Nodes[0].Children[1].Children[1].Number == nil || cloned.Nodes[0].Children[1].Children[1].Number.Max != 1440 {
+		t.Fatalf("cloned number spec mismatch: %+v", cloned.Nodes[0].Children[1].Children[1])
+	}
+
+	// 验证 number 控件动作载荷支持 JSON number 并校验上下界。
+	ev := ActionEvent{
+		DocumentID: "scheduled",
+		Slot:       SlotPage,
+		Revision:   1,
+		ActionID:   "int_1",
+		Values: map[string]json.RawMessage{
+			"name_1": json.RawMessage(`"Nightly"`),
+			"en_1":   json.RawMessage(`true`),
+			"min_1":  json.RawMessage(`"m54"`),
+			"int_1":  json.RawMessage(`30`),
+		},
+	}
+	evRaw, err := json.Marshal(ev)
+	if err != nil {
+		t.Fatalf("marshal action event failed: %v", err)
+	}
+	decEv, err := DecodeActionEvent(evRaw)
+	if err != nil {
+		t.Fatalf("DecodeActionEvent failed: %v", err)
+	}
+	if err := ValidateAction(decoded, decEv); err != nil {
+		t.Fatalf("ValidateAction valid number event failed: %v", err)
+	}
+
+	// 负例：number 越界必须被 ValidateAction 拦截。
+	badEv := decEv
+	badEv.Values = map[string]json.RawMessage{
+		"name_1": json.RawMessage(`"Nightly"`),
+		"en_1":   json.RawMessage(`true`),
+		"min_1":  json.RawMessage(`"m54"`),
+		"int_1":  json.RawMessage(`9999`),
+	}
+	if err := ValidateAction(decoded, badEv); err == nil {
+		t.Fatal("expected out-of-range number action to be rejected")
+	}
+
+	// 负例：轻槽位（composer_chip）仍不允许挂载 SubDialog。
+	lightWithSub := Document{
+		SchemaVersion: SchemaVersion,
+		Slot:          SlotComposerChip,
+		ID:            "chip_1",
+		Title:         "Chip",
+		SubDialog:     doc.SubDialog,
+	}
+	if err := lightWithSub.Validate(); err == nil {
+		t.Fatal("expected SubDialog on composer_chip to be rejected")
+	}
+}

@@ -902,7 +902,7 @@ def is_approved_builtin_contract_dep(imp_path: str, dep: str) -> bool:
     return (
         imp_path.startswith("plume/internal/plugin/builtin/")
         and imp_path in APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS
-        and dep in (f"{P}/pluginsdk", f"{P}/pluginapi", f"{P}/uischema")
+        and dep in (f"{P}/pluginsdk", f"{P}/pluginsdk/uibuild", f"{P}/pluginapi", f"{P}/uischema")
     )
 
 

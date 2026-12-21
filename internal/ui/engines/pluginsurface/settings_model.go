@@ -395,3 +395,127 @@ func shouldUseSegmentedSelect(n uischema.Node) bool {
 	}
 	return true
 }
+
+// draftIsDirty 递归检查本地草稿态是否存在未确认修改（同时订阅 dirtyRev 与字段信号，确保保存栏响应式显隐）。
+func draftIsDirty(nodes []uischema.Node, draft *draftState) bool {
+	if draft == nil {
+		return false
+	}
+	if draft.dirtyRev != nil {
+		_ = draft.dirtyRev.Get()
+	}
+	return draftNodesDirty(nodes, draft)
+}
+
+func draftNodesDirty(nodes []uischema.Node, draft *draftState) bool {
+	for _, n := range nodes {
+		if isDraftFieldKind(n.Kind) {
+			k := draftFieldKey{id: n.ID, kind: n.Kind}
+			if f := draft.fields[k]; f != nil {
+				switch n.Kind {
+				case uischema.NodeToggle:
+					cur := f.publishedBool
+					if f.boolSig != nil {
+						cur = f.boolSig.Get()
+					}
+					if f.dirty || cur != f.publishedBool {
+						return true
+					}
+				case uischema.NodeNumber:
+					cur := f.publishedNum
+					if f.numSig != nil {
+						cur = f.numSig.Get()
+					}
+					if f.dirty || math.Abs(cur-f.publishedNum) > 1e-9 {
+						return true
+					}
+				default:
+					cur := f.publishedText
+					if f.textSig != nil {
+						cur = f.textSig.Get()
+					}
+					if f.dirty || cur != f.publishedText {
+						return true
+					}
+				}
+			}
+		}
+		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
+			for _, tab := range n.Tabs.Items {
+				if draftNodesDirty(tab.Children, draft) {
+					return true
+				}
+			}
+		}
+		if len(n.Children) > 0 && draftNodesDirty(n.Children, draft) {
+			return true
+		}
+	}
+	return false
+}
+
+// resetDraftToDoc 将本地草稿态原地还原为文档快照发布值，清除脏标记、待确认提交态、安全输入值与校验错误。
+func resetDraftToDoc(nodes []uischema.Node, draft *draftState) {
+	if draft == nil {
+		return
+	}
+	if draft.fields == nil {
+		draft.fields = make(map[draftFieldKey]*draftField)
+	}
+	resetDraftNodes(nodes, draft)
+	draft.clearAllErrors()
+	draft.bumpDirty()
+}
+
+func resetDraftNodes(nodes []uischema.Node, draft *draftState) {
+	for _, n := range nodes {
+		if isDraftFieldKind(n.Kind) {
+			k := draftFieldKey{id: n.ID, kind: n.Kind}
+			f := draft.fields[k]
+			if f == nil {
+				draft.fields[k] = newDraftField(n)
+			} else {
+				f.secret = n.Secret
+				f.dirty = false
+				f.clearPendingSubmission()
+				switch n.Kind {
+				case uischema.NodeToggle:
+					orig, _ := n.BoolValue()
+					f.publishedBool = orig
+					if f.boolSig != nil {
+						f.boolSig.Set(orig)
+					} else {
+						f.boolSig = ui.NewSignal(orig)
+					}
+				case uischema.NodeNumber:
+					orig, _ := n.NumberValue()
+					f.publishedNum = orig
+					if f.numSig != nil {
+						f.numSig.Set(orig)
+					} else {
+						f.numSig = ui.NewSignal(orig)
+					}
+				default:
+					orig, _ := n.StringValue()
+					if n.Secret {
+						orig = ""
+					}
+					f.publishedText = orig
+					if f.textSig != nil {
+						f.textSig.Set(orig)
+					} else {
+						f.textSig = ui.NewSignal(orig)
+					}
+				}
+			}
+		}
+		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
+			for _, tab := range n.Tabs.Items {
+				resetDraftNodes(tab.Children, draft)
+			}
+		}
+		if len(n.Children) > 0 {
+			resetDraftNodes(n.Children, draft)
+		}
+	}
+}

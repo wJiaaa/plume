@@ -37,7 +37,6 @@ import (
 	viewssidechat "plume/internal/app/state/extensions/views/collab/sidechat"
 	viewsimage "plume/internal/app/state/extensions/views/ops/image"
 	viewsssh "plume/internal/app/state/extensions/views/ops/ssh"
-	viewscheduled "plume/internal/app/state/extensions/views/scheduled"
 	viewspr "plume/internal/app/state/extensions/views/vcs/pullrequests"
 	viewworktree "plume/internal/app/state/extensions/views/vcs/worktree"
 	viewsbrowser "plume/internal/app/state/extensions/views/web/browser"
@@ -2514,7 +2513,6 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 				}
 				ui.Column().Key(fmt.Sprintf("t11-stage-%d", r)).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 					viewworktree.BuildChip(makeTrackedView(vcsworktree.PluginID, vcsworktree.ComposerChipSlotID, fmt.Sprintf("t11-wt-%d", r), r), viewworktree.Deps{})
-					viewscheduled.BuildPage(makeTrackedView(scheduledplugin.PluginID, scheduledplugin.RailPageID, fmt.Sprintf("t11-sched-%d", r), r))
 					viewspr.BuildPage(makeTrackedView(vcspr.PluginID, vcspr.RailPageID, fmt.Sprintf("t11-pr-%d", r), r), viewspr.Deps{})
 					viewsimage.BuildGallery(makeTrackedView(opsimage.PluginID, "gallery", fmt.Sprintf("t11-img-%d", r), r), viewsimage.Deps{})
 					viewspreview.BuildPanel(makeTrackedView(webpreview.PluginID, webpreview.PanelSlotID, fmt.Sprintf("t11-pv-%d", r), r), viewspreview.Deps{

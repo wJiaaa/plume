@@ -10,6 +10,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
@@ -37,6 +38,14 @@ type scheduledService struct {
 	mountedPages        map[string]mountedPageSurface // surfaceID -> 已挂载 UISlotPage 身份
 	lastBadgeCount      int
 	hasBadgeSynced      bool
+	pageError           string
+	pendingDeleteID     string
+	deleteDialogSeq     uint64
+	cardErrors          map[string]string
+	cardNameDrafts      map[string]string
+	cardPromptDrafts    map[string]string
+	lastPageDocJSON     map[string][]byte
+	focusTimer          *time.Timer
 }
 
 // NewServer 构造发行身份参数化的定时任务纯契约服务端与对应 v2 清单。
@@ -55,6 +64,10 @@ func NewServer(id pluginapi.Identity) (*pluginsdk.Server, pluginapi.Manifest) {
 		notifiedFailures: make(map[string]string),
 		revs:             make(map[string]uint64),
 		mountedPages:     make(map[string]mountedPageSurface),
+		cardErrors:       make(map[string]string),
+		cardNameDrafts:   make(map[string]string),
+		cardPromptDrafts: make(map[string]string),
+		lastPageDocJSON:  make(map[string][]byte),
 	}
 
 	// 以下注册在新构造且未启动的 Server 上仅校验静态非空回调，恒定成功。
@@ -159,6 +172,16 @@ func (s *scheduledService) handleUIMount(ctx context.Context, req pluginapi.UIMo
 		}
 		return nil
 	case pluginapi.UISlotPage:
+		if parseMountShown(req.Context) {
+			s.mu.Lock()
+			hasUnseen := s.unseenCount > 0
+			s.mu.Unlock()
+			if hasUnseen {
+				if res, err := targetHost.Wakeups().SaveTask(ctx, pluginapi.ScheduledTaskSaveRequest{MarkAllSeen: true}); err == nil {
+					s.applyMarkAllSeenLocally(res.MarkedCount)
+				}
+			}
+		}
 		return s.syncNativeUIAndBadge(ctx, targetHost, false)
 	default:
 		return nil
@@ -270,6 +293,9 @@ func (s *scheduledService) handleUIAction(ctx context.Context, req pluginapi.UIA
 		_, err := s.runCheckDue(ctx, targetHost, true)
 		return err
 	default:
+		if hasEv {
+			return s.handlePageUIAction(ctx, targetHost, actionID, ev)
+		}
 		return nil
 	}
 }
@@ -489,6 +515,13 @@ func (s *scheduledService) syncNativeUIAndBadge(ctx context.Context, host *plugi
 	if host == nil {
 		return nil
 	}
+	// 在获取 pubMu 与 mu 之前读取会话状态快照，严格遵守锁序（禁止持锁调 host.Sessions）。
+	hasPages, snapTasks, hostStatuses := s.snapshotPageSessionInputs()
+	var sessionStatus map[string]sessionInfoSnapshot
+	if hasPages {
+		sessionStatus = fetchTaskSessionStatus(ctx, host, snapTasks, hostStatuses)
+	}
+
 	s.pubMu.Lock()
 	defer s.pubMu.Unlock()
 
@@ -497,10 +530,29 @@ func (s *scheduledService) syncNativeUIAndBadge(ctx context.Context, host *plugi
 	tasks := append([]pluginapi.ScheduledTask(nil), s.tasks...)
 	unseen := s.unseenCount
 	needBadge := forceBadge || !s.hasBadgeSynced || s.lastBadgeCount != unseen
+	pages := make([]mountedPageSurface, 0, len(s.mountedPages))
+	for _, p := range s.mountedPages {
+		if p.surfaceID != "" {
+			pages = append(pages, p)
+		}
+	}
+	pageSnap := pageRenderSnapshot{
+		locale:          locale,
+		tasks:           tasks,
+		sessionStatus:   sessionStatus,
+		focusTaskID:     s.focusTaskID,
+		pageError:       s.pageError,
+		pendingDeleteID: s.pendingDeleteID,
+		deleteDialogSeq: s.deleteDialogSeq,
+		cardErrors:      cloneStringMap(s.cardErrors),
+		cardNameDrafts:  cloneStringMap(s.cardNameDrafts),
+		cardPromptDraft: cloneStringMap(s.cardPromptDrafts),
+	}
 	s.mu.Unlock()
 
 	if locale == "" {
 		locale = host.Locale()
+		pageSnap.locale = locale
 	}
 
 	alertDoc := buildAlertDocument(locale, tasks)
@@ -510,6 +562,14 @@ func (s *scheduledService) syncNativeUIAndBadge(ctx context.Context, host *plugi
 	settingsDoc := buildSettingsDocument(locale, tasks)
 	if err := s.publishDocLocked(ctx, host, settingsDoc); err != nil {
 		return err
+	}
+	if len(pages) > 0 {
+		pageDoc := buildPageDocument(pageSnap)
+		for _, target := range pages {
+			if err := s.publishPageDocLocked(ctx, host, target, pageDoc); err != nil {
+				return err
+			}
+		}
 	}
 	if needBadge {
 		if err := host.HostAction(ctx, uischema.HostAction{
@@ -540,8 +600,8 @@ func (s *scheduledService) publishDocLocked(ctx context.Context, host *pluginsdk
 	if err != nil {
 		return err
 	}
-	if len(rawDoc) > uischema.MaxDocumentBytes {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "ui document exceeds 64 KiB limit")
+	if maxBytes := uischema.MaxDocumentBytesForSlot(doc.Slot); len(rawDoc) > maxBytes {
+		return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("ui document exceeds %d byte limit", maxBytes))
 	}
 	s.mu.Lock()
 	s.revs[doc.ID]++

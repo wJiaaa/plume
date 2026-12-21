@@ -89,7 +89,7 @@ func botsHomeRoot(dataDir string) string {
 	return filepath.Join(dataDir, "bots")
 }
 
-// initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 29 项内置原生视图并绑定停用卸载回调。
+// initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 28 项内置原生视图并绑定停用卸载回调。
 func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir string) error {
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir}
 	a.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{

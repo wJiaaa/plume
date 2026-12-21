@@ -42,7 +42,7 @@ func collectDocumentControls(nodes []Node, out *collectedControls) {
 		switch nd.Kind {
 		case NodeButton:
 			out.actions[nd.ID] = actionTargetSpec{disabled: nd.Disabled, requiresGesture: nd.RequiresGesture}
-		case NodeInput, NodeToggle, NodeSelect, NodeShortcut:
+		case NodeInput, NodeNumber, NodeToggle, NodeSelect, NodeShortcut:
 			out.fields = append(out.fields, nd)
 			if nd.SubmitOnChange {
 				out.autoSub[nd.ID] = nd
@@ -312,6 +312,14 @@ func validateActionValues(fields []Node, values map[string]json.RawMessage) erro
 			if valNode.Kind != strictjson.KindBool {
 				return fmt.Errorf("toggle %q requires boolean value", fld.ID)
 			}
+		case NodeNumber:
+			fv, err := valNode.AsFloat64()
+			if err != nil {
+				return fmt.Errorf("number %q requires finite numeric value", fld.ID)
+			}
+			if fld.Number != nil && (fv < fld.Number.Min || fv > fld.Number.Max) {
+				return fmt.Errorf("number %q value %v out of range [%v..%v]", fld.ID, fv, fld.Number.Min, fld.Number.Max)
+			}
 		case NodeSelect:
 			s, err := valNode.AsString()
 			if err != nil {
@@ -348,8 +356,8 @@ func DecodeActionEvent(raw []byte) (ActionEvent, error) {
 	if len(raw) == 0 {
 		return ActionEvent{}, fmt.Errorf("action event is empty")
 	}
-	if len(raw) > MaxDocumentBytes {
-		return ActionEvent{}, fmt.Errorf("action event exceeds 64 KiB limit")
+	if len(raw) > MaxLargeSurfaceDocumentBytes {
+		return ActionEvent{}, fmt.Errorf("action event exceeds %d byte limit", MaxLargeSurfaceDocumentBytes)
 	}
 	root, err := strictjson.Parse(raw, MaxJSONDepth)
 	if err != nil {
@@ -389,6 +397,9 @@ func DecodeActionEvent(raw []byte) (ActionEvent, error) {
 	if err != nil || !slot.IsDeclarativeSurface() {
 		return ActionEvent{}, fmt.Errorf("invalid action slot %q", slotStr)
 	}
+	if maxBytes := MaxDocumentBytesForSlot(slot); len(raw) > maxBytes {
+		return ActionEvent{}, fmt.Errorf("action event for slot %q exceeds %d byte limit", slot, maxBytes)
+	}
 	rev, err := root.Get("revision").AsUint64()
 	if err != nil || rev < 1 || rev > MaxRevision {
 		return ActionEvent{}, fmt.Errorf("invalid action revision")
@@ -418,8 +429,8 @@ func DecodeActionEvent(raw []byte) (ActionEvent, error) {
 		if !isValidID(vf.Key) {
 			return ActionEvent{}, fmt.Errorf("invalid action value field id %q", vf.Key)
 		}
-		if vf.Value.Kind != strictjson.KindString && vf.Value.Kind != strictjson.KindBool {
-			return ActionEvent{}, fmt.Errorf("action value %q must be string or boolean", vf.Key)
+		if vf.Value.Kind != strictjson.KindString && vf.Value.Kind != strictjson.KindBool && vf.Value.Kind != strictjson.KindNumber {
+			return ActionEvent{}, fmt.Errorf("action value %q must be string, boolean, or number", vf.Key)
 		}
 		vals[vf.Key] = vf.Value.CloneRaw()
 	}
