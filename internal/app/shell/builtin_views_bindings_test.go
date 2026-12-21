@@ -1,6 +1,6 @@
 // builtin_views_bindings_test.go 验证 T03 内置插件原生视图静态绑定全集与负例拒载：
-// 经真实主壳装配（initPluginUIManager + RegisterBuiltinContractPlugins + CatalogSnapshot）核验全部 15 份内置清单
-// 与 29 项静态原生键（V01–V27 + V15b + subagent-delivery）一一对应，并逐项拒绝缺失、重复、错来源、未知槽位、孤儿键与双生产者。
+// 经真实主壳装配（initPluginUIManager + RegisterBuiltinContractPlugins + CatalogSnapshot）核验全部 14 份内置清单
+// 与 28 项静态原生键一一对应，并逐项拒绝缺失、重复、错来源、未知槽位、孤儿键与双生产者。
 package shell
 
 import (
@@ -23,15 +23,14 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// expected15BuiltinPluginIDs 列出全部 15 个内置纯契约插件标识。
-var expected15BuiltinPluginIDs = []string{
+// expected14BuiltinPluginIDs 列出全部 14 个内置纯契约插件标识。
+var expected14BuiltinPluginIDs = []string{
 	"plume.bots",
 	"plume.browser",
 	"plume.image",
 	"plume.preview",
 	"plume.pull-requests",
 	"plume.review",
-	"plume.scheduled",
 	"plume.session-status-cards",
 	"plume.sessions",
 	"plume.side-chat",
@@ -128,7 +127,7 @@ func newBuiltinPluginsHarness(t *testing.T) (*harness, *pluginruntime.Runtime) {
 func TestBuiltinViewBindings(t *testing.T) {
 	h, pluginRT := newBuiltinPluginsHarness(t)
 
-	// 1. 核验真实 CatalogSnapshot 恰好发现 15 个 OriginBuiltin 契约插件且全部处于启用可发现状态。
+	// 1. 核验真实 CatalogSnapshot 恰好发现 14 个 OriginBuiltin 契约插件且全部处于启用可发现状态。
 	snap := pluginRT.CatalogSnapshot()
 	var builtinIDs []string
 	for _, entry := range snap {
@@ -141,14 +140,14 @@ func TestBuiltinViewBindings(t *testing.T) {
 		}
 	}
 	slices.Sort(builtinIDs)
-	if !slices.Equal(builtinIDs, expected15BuiltinPluginIDs) {
-		t.Fatalf("内置契约插件全集不符：\ngot (%d): %v\nwant(%d): %v", len(builtinIDs), builtinIDs, len(expected15BuiltinPluginIDs), expected15BuiltinPluginIDs)
+	if !slices.Equal(builtinIDs, expected14BuiltinPluginIDs) {
+		t.Fatalf("内置契约插件全集不符：\ngot (%d): %v\nwant(%d): %v", len(builtinIDs), builtinIDs, len(expected14BuiltinPluginIDs), expected14BuiltinPluginIDs)
 	}
 
-	// 2. 核验真实目录与 28 项静态原生键精确一一对应，V03 scheduled 为声明式大表面且 ValidateBuiltinViewBindings 返回 nil。
+	// 2. 核验真实目录与 28 项静态原生键精确一一对应，ValidateBuiltinViewBindings 返回 nil。
 	catalog := collectBuiltinSlotCatalog(pluginRT)
 	if err := h.app.pluginUIMgr.ValidateBuiltinViewBindings(catalog); err != nil {
-		t.Fatalf("ValidateBuiltinViewBindings 应通过真实 15 清单 + 28 键装配，实际错误: %v", err)
+		t.Fatalf("ValidateBuiltinViewBindings 应通过真实 14 清单 + 28 键装配，实际错误: %v", err)
 	}
 
 	expectedSet := make(map[pluginui.NativeViewKey]string, len(expected28BuiltinNativeKeys))
@@ -160,15 +159,8 @@ func TestBuiltinViewBindings(t *testing.T) {
 	}
 
 	catalogNativeCount := make(map[pluginui.NativeViewKey]int, len(expected28BuiltinNativeKeys))
-	foundDeclarativeScheduled := false
 	for _, entry := range catalog {
 		key := pluginui.NativeViewKey{PluginID: entry.PluginID, Slot: entry.Slot.Kind, SlotID: entry.Slot.ID}
-		if entry.PluginID == "plume.scheduled" && entry.Slot.Kind == pluginapi.UISlotPage && entry.Slot.ID == "scheduled" {
-			if entry.Slot.Presentation != pluginapi.PresentationDeclarative {
-				t.Fatalf("V03 plume.scheduled/page/scheduled 应声明 presentation=declarative，got=%q", entry.Slot.Presentation)
-			}
-			foundDeclarativeScheduled = true
-		}
 		_, wantNative := expectedSet[key]
 		hasKey := h.app.pluginUIMgr.HasNativeViewKey(key)
 		fn, ok := h.app.pluginUIMgr.LookupNativeView(entry)
@@ -180,9 +172,6 @@ func TestBuiltinViewBindings(t *testing.T) {
 		} else if hasKey || ok {
 			t.Fatalf("保留声明式/命令槽位 %s/%s/%s 不应注册为原生视图键", key.PluginID, key.Slot, key.SlotID)
 		}
-	}
-	if !foundDeclarativeScheduled {
-		t.Fatal("真实内置目录应包含声明式 V03 plume.scheduled/page/scheduled")
 	}
 	if len(catalogNativeCount) != 28 {
 		t.Fatalf("期望在真实内置清单中命中 28 项静态原生键，实际=%d", len(catalogNativeCount))
@@ -222,7 +211,7 @@ func TestBuiltinViewBindings(t *testing.T) {
 		mgr := pluginui.NewManager(pluginui.ManagerConfig{})
 		defer mgr.Close()
 
-		key := pluginui.NativeViewKey{PluginID: "plume.scheduled", Slot: pluginapi.UISlotPage, SlotID: "scheduled"}
+		key := pluginui.NativeViewKey{PluginID: "plume.ssh", Slot: pluginapi.UISlotPage, SlotID: "ssh"}
 		firstCalled := false
 		secondCalled := false
 		if err := mgr.RegisterNativeView(key, func(pluginsurface.View) { firstCalled = true }); err != nil {
@@ -275,12 +264,12 @@ func TestBuiltinViewBindings(t *testing.T) {
 		defer mgr.Close()
 
 		badSlotKeys := []pluginui.NativeViewKey{
-			{PluginID: "plume.scheduled", Slot: pluginapi.UISlotKind("unknown_slot"), SlotID: "scheduled"},
+			{PluginID: "plume.ssh", Slot: pluginapi.UISlotKind("unknown_slot"), SlotID: "ssh"},
 			{PluginID: "plume.side-chat", Slot: pluginapi.UISlotQuoteAction, SlotID: "ask-side-chat"},
 			{PluginID: "plume.pull-requests", Slot: pluginapi.UISlotEnvironmentSection, SlotID: "env-pr"},
 			{PluginID: "plume.session-status-cards", Slot: pluginapi.UISlotSessionMark, SlotID: "session-cards-mark"},
-			{PluginID: "", Slot: pluginapi.UISlotPage, SlotID: "scheduled"},
-			{PluginID: "plume.scheduled", Slot: pluginapi.UISlotPage, SlotID: ""},
+			{PluginID: "", Slot: pluginapi.UISlotPage, SlotID: "ssh"},
+			{PluginID: "plume.ssh", Slot: pluginapi.UISlotPage, SlotID: ""},
 		}
 		for _, k := range badSlotKeys {
 			if err := mgr.RegisterNativeView(k, func(pluginsurface.View) {}); err == nil {
@@ -300,7 +289,7 @@ func TestBuiltinViewBindings(t *testing.T) {
 			t.Fatalf("注册孤儿键前置失败: %v", err)
 		}
 		if err := mgr.RegisterNativeView(pluginui.NativeViewKey{
-			PluginID: "plume.scheduled", Slot: pluginapi.UISlotPanel, SlotID: "scheduled",
+			PluginID: "plume.ssh", Slot: pluginapi.UISlotPanel, SlotID: "ssh",
 		}, func(pluginsurface.View) {}); err != nil {
 			t.Fatalf("注册错槽位键前置失败: %v", err)
 		}

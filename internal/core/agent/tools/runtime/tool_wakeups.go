@@ -118,7 +118,7 @@ func (cronCreateTool) Definition() llm.ToolDefinition {
 		Name: "cron_create",
 		Description: "Create a 5-field local-time cron schedule in this conversation: recurring=true (default) for RECURRING POLLING until settled (expires after 3 days), or recurring=false for a ONE-TIME CLOCK SCHEDULE. " +
 			"Distinct from schedule_wakeup (relative one-time delay) and monitor (continuous streaming process output). " +
-			"Not the app's Scheduled page (定时任务): for permanent schedules across restarts, ask the user to create it there. Top-level conversations only.",
+			"Not for permanent cross-restart schedules (install a scheduled-tasks plugin for those). Top-level conversations only.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{

@@ -194,7 +194,7 @@ type EnvironmentSectionReq struct {
 	IsChild   bool
 }
 
-// RailPageSpec 声明插件向左侧侧栏贡献的一个顶层页面入口（如定时任务页）。
+// RailPageSpec 声明插件向左侧侧栏贡献的一个顶层页面入口（如拉取请求或扩展独立页）。
 type RailPageSpec struct {
 	ID             string
 	Title          string

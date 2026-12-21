@@ -32,7 +32,6 @@ import (
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
-	capextscheduled "plume/internal/plugin/runtime/capext/scheduled"
 )
 
 // StartTurnFunc 描述在 UI 主线程启动单轮对话的唯一发轮入口，通常由组合根直接绑定 turnctl.Controller.StartTurn。
@@ -79,31 +78,30 @@ type PanelBridge struct {
 
 // Deps 汇集构造协作宿主所需的共享状态、控制器与薄回调依赖。
 type Deps struct {
-	App                        *state.App
-	Runtime                    *state.Runtime
-	DataDir                    string
-	Sessions                   *sessionctl.Controller
-	Turns                      *turnctl.Controller
-	Transcript                 *chattranscript.Host
-	ChooseModelForPane         func(pane *state.ChatPane, modelIndex int)
-	SubagentTabs               *turnhost.SubagentTabBinder
-	WorktreeCoord              *wt.Coordinator
-	PluginRuntime              func() *pluginruntime.Runtime
-	StartTurn                  StartTurnFunc
-	Panels                     PanelBridge
-	ResolveFilePreviewPath     func(sessionID, relPath string) (string, error)
-	OpenFilePreview            func(absPath string)
-	OpenSplitSession           func(sessionID string) bool
-	OpenRailPage               func(pageID string)
-	ReloadSessions             func()
-	NotifyScheduledPageChanged func(payload json.RawMessage)
+	App                    *state.App
+	Runtime                *state.Runtime
+	DataDir                string
+	Sessions               *sessionctl.Controller
+	Turns                  *turnctl.Controller
+	Transcript             *chattranscript.Host
+	ChooseModelForPane     func(pane *state.ChatPane, modelIndex int)
+	SubagentTabs           *turnhost.SubagentTabBinder
+	WorktreeCoord          *wt.Coordinator
+	PluginRuntime          func() *pluginruntime.Runtime
+	StartTurn              StartTurnFunc
+	Panels                 PanelBridge
+	ResolveFilePreviewPath func(sessionID, relPath string) (string, error)
+	OpenFilePreview        func(absPath string)
+	OpenSplitSession       func(sessionID string) bool
+	OpenRailPage           func(pageID string)
+	ReloadSessions         func()
 }
 
 // HubControllerBinder 由组合根提供，在单代 CollabHub 接线确立后绑定外部控制器回调，
 // 并返回在同代仍持有所有权时执行的对称清理函数。
 type HubControllerBinder func(isActive func() bool, hub *delivery.CollabHub) func()
 
-// Host 统一持有协作域唯一的 RolePolicyStore、TaskProjection、Scheduled 定时任务宿主与运行时订阅句柄。
+// Host 统一持有协作域唯一的 RolePolicyStore、TaskProjection 与运行时订阅句柄。
 // 所有并发可见句柄均以 atomic 维护，无互斥锁。
 type Host struct {
 	deps                 Deps
@@ -116,7 +114,6 @@ type Host struct {
 	subagentTabs         *turnhost.SubagentTabBinder
 	roles                *RolePolicyStore
 	projection           *TaskProjection
-	scheduled            *Scheduled
 	hubWireGen           atomic.Uint64
 	detachHub            atomic.Pointer[func()]
 	detachRuntime        atomic.Pointer[func()]
@@ -127,8 +124,7 @@ type Host struct {
 	avatars map[string]*ui.Bitmap
 }
 
-// New 构造协作宿主，初始化唯一的 RolePolicyStore、TaskProjection 与持久化 Scheduled 定时宿主。
-// 若定时任务存储加载失败则记录警告日志并降级为空调度器，不阻断其余协作能力构造。
+// New 构造协作宿主，初始化唯一的 RolePolicyStore 与 TaskProjection。
 func New(deps Deps) *Host {
 	rt := deps.Runtime
 	if rt == nil && deps.App != nil {
@@ -138,7 +134,7 @@ func New(deps Deps) *Host {
 	if reloadSessions == nil && deps.Sessions != nil {
 		reloadSessions = deps.Sessions.ReloadSessions
 	}
-	h := &Host{
+	return &Host{
 		deps:           deps,
 		app:            deps.App,
 		rt:             rt,
@@ -150,42 +146,6 @@ func New(deps Deps) *Host {
 		roles:          newPersistentRolePolicyStore(rolePolicyPath(collabDataDir(deps.DataDir, deps.App, rt))),
 		projection:     NewTaskProjection(rt),
 	}
-	if err := h.ConfigureScheduled(capextscheduled.SchedulerOptions{}, deps.StartTurn); err != nil {
-		logCollabErr("scheduled task scheduler init", "", err)
-		h.scheduled = newInactiveScheduled(h.scheduledDeps(capextscheduled.SchedulerOptions{}, deps.StartTurn))
-	}
-	return h
-}
-
-func (h *Host) scheduledDeps(opts capextscheduled.SchedulerOptions, startTurn StartTurnFunc) ScheduledDeps {
-	return ScheduledDeps{
-		App:              h.app,
-		Runtime:          h.rt,
-		DataDir:          h.deps.DataDir,
-		Sessions:         h.sessions,
-		ReloadSessions:   h.reloadSessions,
-		PluginRuntime:    h.deps.PluginRuntime,
-		StartTurn:        startTurn,
-		SchedulerOptions: opts,
-		OpenRailPage:     h.deps.OpenRailPage,
-		NotifyPageChange: h.deps.NotifyScheduledPageChanged,
-	}
-}
-
-// ConfigureScheduled 关闭旧调度器并以指定选项和唯一发轮回调重新装配定时任务宿主。
-func (h *Host) ConfigureScheduled(opts capextscheduled.SchedulerOptions, startTurn StartTurnFunc) error {
-	if h == nil {
-		return errors.New("collab host unavailable")
-	}
-	if h.scheduled != nil {
-		h.scheduled.Close()
-	}
-	sched, err := NewScheduled(h.scheduledDeps(opts, startTurn))
-	if err != nil {
-		return err
-	}
-	h.scheduled = sched
-	return nil
 }
 
 // RolePolicies 返回协作宿主唯一持有的角色工具策略存储。
@@ -194,14 +154,6 @@ func (h *Host) RolePolicies() *RolePolicyStore {
 		return nil
 	}
 	return h.roles
-}
-
-// Scheduled 返回协作宿主唯一持有的定时任务宿主。
-func (h *Host) Scheduled() *Scheduled {
-	if h == nil {
-		return nil
-	}
-	return h.scheduled
 }
 
 // TaskProjection 返回面向对话流任务胶囊的只读任务投影适配器。
@@ -568,7 +520,7 @@ func (h *Host) scheduleSideChatDefaultModelSync(modelID string) {
 	})
 }
 
-// Close 幂等撤销运行时 Hook、工具过滤器包装与存储订阅，断开协作中心回调并等待定时任务调度循环退出。
+// Close 幂等撤销运行时 Hook、工具过滤器包装与存储订阅并断开协作中心回调。
 func (h *Host) Close() {
 	if h == nil {
 		return
@@ -580,9 +532,6 @@ func (h *Host) Close() {
 	if h.roles != nil {
 		h.roles.ClearAll()
 		h.roles.Close()
-	}
-	if h.scheduled != nil {
-		h.scheduled.Close()
 	}
 }
 

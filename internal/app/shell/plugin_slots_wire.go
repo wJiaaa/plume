@@ -3,7 +3,6 @@ package shell
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 
 	"github.com/egoist/mygo/ui"
@@ -40,7 +39,6 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
-	scheduledplugin "plume/internal/plugin/builtin/scheduled"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -120,11 +118,6 @@ func (a *app) wirePluginOpsHosts() {
 		OpenFilePreview:        bind1H(s, &a.panels.preview, panelpreview.OpenFilePreview),
 		OpenSplitSession:       func(sid string) bool { return a.stage != nil && a.stage.OpenSplit(sid) },
 		OpenRailPage:           func(pageID string) { a.actions.OpenRailPage(pageID) },
-		NotifyScheduledPageChanged: func(payload json.RawMessage) {
-			if a.pluginUIMgr != nil {
-				a.pluginUIMgr.DispatchHostEventToSlot(pluginapi.UISlotPage, scheduledplugin.PluginID, "scheduled.changed", payload)
-			}
-		},
 	})
 	a.actions = actions.New(actions.Deps{
 		App:                    s,
@@ -172,24 +165,6 @@ func (a *app) wirePluginOpsHosts() {
 		HandleSubagentPanelToggle:       a.collab.HandleSubagentPanelToggle,
 		HandleWebPublishEvent: func(pid string, instGen uint64, body pluginapi.UIPublishBody, nativeMatched bool) {
 			a.web.HandlePublishedBrowserSurface(pid, instGen, body, nativeMatched)
-		},
-		ScheduledNotifications: func(m locales.Messages) []stateplugins.NotificationItem {
-			return a.collab.Scheduled().NotificationItems(m)
-		},
-		PendingSSHApprovals: func() (pageID string, items []stateplugins.NotificationItem) {
-			raw := a.ssh.PendingApprovals()
-			if len(raw) == 0 {
-				return sshops.RailBadgeTarget, nil
-			}
-			items = make([]stateplugins.NotificationItem, len(raw))
-			for i, item := range raw {
-				items[i] = stateplugins.NotificationItem{
-					ID:        item.ID,
-					SessionID: item.SessionID,
-					Title:     item.Title,
-				}
-			}
-			return sshops.RailBadgeTarget, items
 		},
 		HasWorktreeCoordinator: func() bool { return a.worktreeCoord != nil },
 	})

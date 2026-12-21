@@ -93,7 +93,6 @@ APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS: frozenset[str] = frozenset({
     "plume/internal/plugin/builtin/ops/sessioncards",
     "plume/internal/plugin/builtin/ops/ssh",
     "plume/internal/plugin/builtin/ops/usage",
-    "plume/internal/plugin/builtin/scheduled",
     "plume/internal/plugin/builtin/vcs/pullrequests",
     "plume/internal/plugin/builtin/vcs/worktree",
     "plume/internal/plugin/builtin/web/browser",
@@ -580,7 +579,6 @@ PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW: dict[str, frozenset[str]] = {
         "plume/internal/plugin/builtin/collab/sidechat",
         "plume/internal/plugin/builtin/collab/spawnsession",
         "plume/internal/plugin/builtin/collab/subagents",
-        "plume/internal/plugin/builtin/scheduled",
     }),
     "pluginops/ssh": frozenset({
         "plume/internal/plugin/builtin/ops/ssh",
@@ -676,10 +674,9 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "mcpbridge",
             "procstdio",
         }),
-        "capext": frozenset({"capext/sshhost", "capext/appearancehost", "capext/scheduled", "capimpl", "extproviders"}),
+        "capext": frozenset({"capext/sshhost", "capext/appearancehost", "capimpl", "extproviders"}),
         "capext/sshhost": frozenset(),
         "capext/appearancehost": frozenset({"capimpl"}),
-        "capext/scheduled": frozenset(),
         "mcpbridge": frozenset({"procstdio"}),
     },
     "app/state/*": {

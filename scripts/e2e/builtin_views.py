@@ -54,11 +54,10 @@ from bg_driver import (  # noqa: E402
 )
 
 
-# 全部 27 个已静态登记的内置原生视图入口（V01–V25 + V15b PR 侧栏 + V13b subagent-delivery）。
+# 全部 26 个已静态登记的内置原生视图入口（V01–V25 不含已迁至市场的定时任务 + V15b PR 侧栏 + V13b subagent-delivery）。
 BUILTIN_VIEW_CATALOG: list[dict[str, Any]] = [
     {"id": "V01", "plugin_id": "plume.worktree", "slot": "composer_chip", "slot_id": "worktree_chip", "web_slot": False},
     {"id": "V02", "plugin_id": "plume.worktree", "slot": "native_settings", "slot_id": "settings", "web_slot": False},
-    {"id": "V03", "plugin_id": "plume.scheduled", "slot": "page", "slot_id": "scheduled", "web_slot": False},
     {"id": "V04", "plugin_id": "plume.review", "slot": "tool_card", "slot_id": "review-brief-card", "web_slot": False},
     {"id": "V05", "plugin_id": "plume.sessions", "slot": "tool_card", "slot_id": "send-message-card", "web_slot": False},
     {"id": "V06", "plugin_id": "plume.spawn-session", "slot": "request_card", "slot_id": "offer-request", "web_slot": False},
@@ -953,7 +952,7 @@ def seed_isolated_environment(
     now_ms = int(time.time() * 1000)
 
     # 2. 写基础偏好、项目列表与本地无密钥 Mock LLM Provider。
-    # 刻意不覆写 sidebarTopNav / sidebarShortcuts，直接验收全新出厂默认侧栏呈现 scheduled / ssh / gallery。
+    # 刻意不覆写 sidebarTopNav / sidebarShortcuts，直接验收全新出厂默认侧栏呈现 pull-requests / ssh / gallery。
     prefs = {
         "onboardingCompleted": True,
         "theme": "light",
@@ -1101,50 +1100,6 @@ def seed_isolated_environment(
     legacy_gallery_dir.mkdir(parents=True, exist_ok=True)
     (legacy_gallery_dir / "index.json").write_text(
         json.dumps({"records": gallery_records}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-
-    # 6. 写入定时任务种子（<home>/plugins/plume.scheduled/tasks.json，含 1 正常任务 + 1 未读失败任务）。
-    sched_dir = home_dir / "plugins" / "plume.scheduled"
-    sched_dir.mkdir(parents=True, exist_ok=True)
-    (sched_dir / "tasks.json").write_text(
-        json.dumps(
-            {
-                "version": 1,
-                "tasks": [
-                    {
-                        "id": "sched-e2e-daily",
-                        "name": "E2E 每日健康巡检",
-                        "prompt": "检查合成测试目录状态并输出摘要",
-                        "enabled": True,
-                        "kind": "daily",
-                        "dailyTime": "09:30",
-                        "projectId": project_id,
-                        "cwd": str(repo_dir),
-                        "createdAt": now_ms - 86_400_000,
-                        "updatedAt": now_ms - 3600_000,
-                    },
-                    {
-                        "id": "sched-e2e-failed",
-                        "name": "E2E 失败提醒回归任务",
-                        "prompt": "模拟上次运行失败以验收未读红点与已读清理",
-                        "enabled": False,
-                        "kind": "interval",
-                        "intervalMinutes": 60,
-                        "projectId": project_id,
-                        "cwd": str(repo_dir),
-                        "lastStatus": "failed",
-                        "lastError": "synthetic timeout",
-                        "lastRunAt": now_ms - 1800_000,
-                        "unseenFailure": True,
-                        "createdAt": now_ms - 86_000_000,
-                        "updatedAt": now_ms - 1800_000,
-                    },
-                ],
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
         encoding="utf-8",
     )
 
@@ -2374,100 +2329,6 @@ def run_views_suite(
 
     record_view("V02", "worktree settings list & config", v02_pos, "cancel destructive confirm & unmount", v02_neg)
 
-    # --- V03: scheduled page ---
-    def _scheduled_card_names() -> list[dict[str, Any]]:
-        # 真实卡片键前缀为 sched-card-<taskID>（scheduled/card.go:56,193），按 -name 精确统计 1 卡 1 项。
-        return [
-            n
-            for n in ui_h.nodes()
-            if str(n.get("key") or "").startswith("sched-card-")
-            and str(n.get("key") or "").endswith("-name")
-        ]
-
-    def v03_pos() -> dict[str, Any]:
-        ui_h.open_rail_page(("定时任务", "Scheduled"), slot_key_contains="plume.scheduled")
-        ui_h.wait_for(
-            "V03 scheduled page header",
-            5.0,
-            lambda: ui_h.find(keys=("scheduled-page-header", "scheduled-new-task-btn")),
-        )
-        seeded = ui_h.wait_for("seeded scheduled task", 5.0, lambda: ui_h.find(contains=("E2E 每日健康巡检",)))
-        add_btn = ui_h.wait_for("scheduled-new-task-btn", 5.0, lambda: ui_h.find(keys=("scheduled-new-task-btn",)))
-        ui_h.wait_for("V03 seeded scheduled cards loaded", 5.0, lambda: len(_scheduled_card_names()) >= 2)
-        before_cards = len(_scheduled_card_names())
-        ui_h.click(add_btn)
-        ui_h.tick_animation(0.30)
-        after_nodes = ui_h.wait_for(
-            "V03 scheduled card count increases after create",
-            6.0,
-            lambda: _scheduled_card_names() if len(_scheduled_card_names()) > before_cards else None,
-        )
-        after_cards = len(after_nodes)
-        created_titles = [str(n.get("value") or n.get("label") or "").strip() for n in after_nodes]
-        new_title_visible = any(t in ("新任务", "New task") for t in created_titles)
-        if not (after_cards > before_cards and new_title_visible):
-            raise AssertionError(
-                f"V03 create task failed: before={before_cards}, after={after_cards}, titles={created_titles!r}"
-            )
-        return {
-            "seeded_visible": seeded is not None,
-            "cards_before": before_cards,
-            "cards_after_create": after_cards,
-            "new_task_title_visible": new_title_visible,
-        }
-
-    def v03_neg() -> dict[str, Any]:
-        before_cancel = len(_scheduled_card_names())
-        del_btn = ui_h.wait_for(
-            "V03 scheduled card delete button",
-            5.0,
-            lambda: next(
-                (
-                    n
-                    for n in ui_h.nodes()
-                    if str(n.get("key") or "").startswith("sched-card-")
-                    and str(n.get("key") or "").endswith("-delete")
-                ),
-                None,
-            ),
-        )
-        ui_h.click(del_btn)
-        ui_h.tick_animation(0.25)
-        cancel_btn = ui_h.wait_for(
-            "V03 scheduled delete confirm cancel button",
-            5.0,
-            lambda: ui_h.find(keys=("scheduled-delete-cancel",)) or ui_h.find(labels=("取消", "Cancel")),
-        )
-        ui_h.click(cancel_btn)
-        ui_h.tick_animation(0.25)
-        ui_h.wait_for(
-            "V03 delete confirm closed",
-            5.0,
-            lambda: ui_h.find(keys=("scheduled-delete-confirm",)) is None,
-        )
-        after_cancel = len(_scheduled_card_names())
-        if after_cancel != before_cancel:
-            raise AssertionError(f"V03 cancel delete altered card count: {before_cancel} -> {after_cancel}")
-        home_btn = ui_h.wait_for(
-            "V03 home nav button",
-            5.0,
-            lambda: ui_h.find(keys=("topnav-home-btn",)) or ui_h.find(labels=("主页", "Home")),
-        )
-        ui_h.click(home_btn)
-        ui_h.tick_animation(0.25)
-        unmounted = ui_h.wait_for(
-            "V03 scheduled page unmounted",
-            5.0,
-            lambda: ui_h.find(keys=("scheduled-page-header", "scheduled-new-task-btn")) is None,
-        )
-        return {
-            "delete_cancelled": True,
-            "cards_preserved_after_cancel": after_cancel == before_cancel,
-            "page_unmounted": bool(unmounted),
-        }
-
-    record_view("V03", "scheduled page load & create task", v03_pos, "cancel delete confirm & leave unmount", v03_neg)
-
     # --- V04: collab/review tool_card ---
     def v04_pos() -> dict[str, Any]:
         ui_h.go_home_and_select_session("E2E 27视图总控主会话")
@@ -2847,8 +2708,7 @@ def run_views_suite(
 
     # --- V15 & V15b: vcs/pullrequests page + page_sidebar ---
     def v15b_pos() -> dict[str, Any]:
-        # 出厂默认侧栏仅置顶 home/scheduled/ssh 与 shortcuts extensions/gallery，pull-requests 留在目录中；
-        # 若侧栏未固定则通过真实「设置 → 代码托管 → 打开拉取请求」手势打开独立页与专属侧栏。
+        # 优先点击出厂默认侧栏上的 pull-requests 入口；若侧栏未固定则回退通过设置手势打开。
         pr_rail = next(
             (
                 n
@@ -3582,22 +3442,22 @@ def run_matrix_suite(ui_h: UIHelper, home_dir: Path) -> dict[str, Any]:
             raise AssertionError(f"Usage refresh button did not switch to English: {en_refresh}")
         f_en = ui_h.snap("matrix_locale_en")
 
-        # 必须先关闭设置弹窗暴露主窗侧栏，再强制断言英文态下 scheduled 与 gallery 侧栏入口均存在、非空且零中文残留！
+        # 必须先关闭设置弹窗暴露主窗侧栏，再强制断言英文态下 pull-requests 与 gallery 侧栏入口均存在、非空且零中文残留！
         ui_h.close_settings()
-        en_sched = ui_h.wait_for(
-            "T07 English scheduled rail button",
+        en_pr = ui_h.wait_for(
+            "T07 English pull-requests rail button",
             5.0,
-            lambda: ui_h.find(keys=("topnav-ext:plume.scheduled:scheduled-btn",)),
+            lambda: ui_h.find(keys=("topnav-ext:plume.pull-requests:pull-requests-btn",)),
         )
         en_gallery = ui_h.wait_for(
             "T07 English gallery rail button",
             5.0,
             lambda: ui_h.find(keys=("shortcut-ext:plume.image:gallery-btn",)),
         )
-        en_sched_label = str(en_sched.get("label") or "").strip()
+        en_pr_label = str(en_pr.get("label") or "").strip()
         en_gallery_label = str(en_gallery.get("label") or "").strip()
-        if not en_sched_label or any("\u4e00" <= ch <= "\u9fff" for ch in en_sched_label):
-            raise AssertionError(f"scheduled rail button empty or kept Chinese in English locale: {en_sched!r}")
+        if not en_pr_label or any("\u4e00" <= ch <= "\u9fff" for ch in en_pr_label):
+            raise AssertionError(f"pull-requests rail button empty or kept Chinese in English locale: {en_pr!r}")
         if not en_gallery_label or any("\u4e00" <= ch <= "\u9fff" for ch in en_gallery_label):
             raise AssertionError(f"gallery rail button empty or kept Chinese in English locale: {en_gallery!r}")
 
@@ -3610,7 +3470,7 @@ def run_matrix_suite(ui_h: UIHelper, home_dir: Path) -> dict[str, Any]:
             raise AssertionError("locale switch frame hash unchanged")
         return {
             "en_usage_refreshed": en_usage_ok,
-            "en_scheduled_label": en_sched_label,
+            "en_pr_label": en_pr_label,
             "en_gallery_label": en_gallery_label,
             "en_rail_labels_zero_cjk": True,
             "zh_sha": f_zh["sha256"],
@@ -4471,7 +4331,7 @@ def run_preview_suite(
         )
         ui_h.settle(ui_h.main_wid)
 
-        # 2. 返回对话流并切到原生业务页（定时任务），强制断言网页视口实例严格归零。
+        # 2. 返回对话流并切到原生业务页（拉取请求），强制断言网页视口实例严格归零。
         ret_btn = ui_h.wait_for(
             "T09 preview panel return-to-chat button",
             6.0,
@@ -4497,11 +4357,11 @@ def run_preview_suite(
             ui_h.click(toggle)
             ui_h.tick_animation(0.35)
 
-        ui_h.open_rail_page(("定时任务", "Scheduled"), slot_key_contains="plume.scheduled")
+        ui_h.open_rail_page(("拉取请求", "Pull Requests"), slot_key_contains="plume.pull-requests")
         ui_h.wait_for(
-            "scheduled-page zero webview check",
+            "pr-page zero webview check",
             5.0,
-            lambda: ui_h.find(keys=("scheduled-page-header", "scheduled-new-task-btn")),
+            lambda: ui_h.find(keys=("pr-refresh-btn", "pr-list-scroll")),
         )
         ui_h.wait_for("T09 native business page webview count == 0", 5.0, lambda: ui_h.webview_count() == 0)
         wv_on_native = ui_h.webview_count()

@@ -1,4 +1,4 @@
-// wire_builtin_views.go 是全部 28 项内置原生视图（V01–V27，含 V13b 与 V15b，V03 定时任务已迁至声明式大表面）在生产代码中的唯一静态注册位置。
+// wire_builtin_views.go 是全部 28 项内置原生视图（V01–V27 不含已迁出市场的原 V03，另含 V13b 与 V15b）在生产代码中的唯一静态注册位置。
 // 每个槽位只声明 (PluginID, Slot, SlotID) 键并绑定对应宿主包导出的受控依赖工厂与真实渲染函数，不承载任何业务逻辑。
 package shell
 
@@ -37,7 +37,7 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 28 项内置插件原生视图入口（V01–V27 + V13b + V15b，V03 已迁至声明式）。
+// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 28 项内置插件原生视图入口（V01–V27 不含已迁出市场的原 V03，另含 V13b + V15b）。
 func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 	if a == nil || mgr == nil {
 		return pluginui.ErrManagerClosed
@@ -60,7 +60,7 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 	}
 
 	return errors.Join(
-		// V01–V02：工作树（V03 定时任务已迁移为 presentation="declarative" 零原生视图绑定）
+		// V01–V02：工作树
 		reg(vcsworktree.PluginID, pluginapi.UISlotComposerChip, vcsworktree.ComposerChipSlotID, func(v pluginsurface.View) {
 			viewworktree.BuildChip(v, wtDeps)
 		}),

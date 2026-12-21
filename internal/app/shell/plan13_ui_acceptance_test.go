@@ -28,7 +28,6 @@ import (
 
 	deskoverlays "plume/internal/app/desktop/overlays"
 	panelframe "plume/internal/app/panel/frame"
-	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
@@ -46,7 +45,6 @@ var plan13BuiltinContractPluginIDs = []string{
 	"plume.review",
 	"plume.sessions",
 	"plume.worktree",
-	"plume.scheduled",
 	"plume.spawn-session",
 	"plume.side-chat",
 	"plume.subagents",
@@ -303,7 +301,7 @@ func TestPlan13SettingsPluginsAll15HotToggleMatrix(t *testing.T) {
 		h.tester.Frame()
 	}
 	h.applyUntil("全量热启用后预编译槽位与目录恢复", func() bool {
-		return h.app.extUI.HasRailPage(collab.ScheduledRailPageKey) &&
+		return h.app.extUI.HasRailPage(state.SidebarShortcutGallery) &&
 			h.app.extUI.HasPanelKind(prefs.CanonicalPanelKindSideChat) &&
 			len(h.app.settings.dialog.Plugins.Catalog(m)) == len(plan13BuiltinContractPluginIDs)
 	})
@@ -336,48 +334,48 @@ func TestPlan13CmdKAndStartPaneNavigationRegression(t *testing.T) {
 
 	m := locales.In("zh-Hans")
 
-	// 1. 验证 Cmd+K 收录纯契约插件独立页与异步缓存的插件命令条目，并在真实命令面板中导航打开定时任务页后按 Esc 退出。
-	var scheduledEntry *deskoverlays.CmdKEntry
-	var foundGalleryPage, foundPluginCmd bool
+	// 1. 验证 Cmd+K 收录纯契约插件独立页与异步缓存的插件命令条目，并在真实命令面板中导航打开画廊页后按 Esc 退出。
+	var galleryEntry *deskoverlays.CmdKEntry
+	var foundSSHPage, foundPluginCmd bool
 	h.applyUntil("Cmd+K 汇总纯契约插件独立页与命令条目", func() bool {
-		scheduledEntry, foundGalleryPage, foundPluginCmd = nil, false, false
+		galleryEntry, foundSSHPage, foundPluginCmd = nil, false, false
 		entries := deskoverlays.CmdKEntries(&h.app.App, &h.app.desktop.overlays, m, "")
 		for i := range entries {
 			e := entries[i]
-			if strings.Contains(e.Title, "定时任务") && strings.Contains(e.ID, "scheduled") {
-				cp := e
-				scheduledEntry = &cp
-			}
 			if strings.Contains(e.ID, "plume.image:gallery") || e.Title == "画廊" {
-				foundGalleryPage = true
+				cp := e
+				galleryEntry = &cp
+			}
+			if strings.Contains(e.ID, "plume.ssh:ssh") || e.Title == "SSH" {
+				foundSSHPage = true
 			}
 			if strings.HasPrefix(e.ID, "plugin-ext-cmd:") {
 				foundPluginCmd = true
 			}
 		}
-		return scheduledEntry != nil && foundGalleryPage && foundPluginCmd
+		return galleryEntry != nil && foundSSHPage && foundPluginCmd
 	})
 	if err := h.tester.Click("搜索"); err != nil {
 		t.Fatalf("打开 Cmd+K 失败: %v", err)
 	}
 	h.settle()
-	h.tester.Type("定时任务")
+	h.tester.Type("画廊")
 	h.settle()
-	if !h.tester.HasText("定时任务") {
-		t.Fatalf("Cmd+K 搜索应展示「定时任务」，texts=%q", h.tester.Texts())
+	if !h.tester.HasText("画廊") {
+		t.Fatalf("Cmd+K 搜索应展示「画廊」，texts=%q", h.tester.Texts())
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
 	// 移开停留在顶栏「搜索」按钮上的指针，避免原生 Tooltip 在 settle 停留后弹出并以 layerEscape 拦截后续独立页退出键。
 	h.tester.MoveTo(ui.Point{X: 640, Y: 410})
 	h.settle()
-	if scheduledEntry.Run == nil {
-		t.Fatal("定时任务 Cmd+K 条目缺少 Run 回调")
+	if galleryEntry.Run == nil {
+		t.Fatal("画廊 Cmd+K 条目缺少 Run 回调")
 	}
-	scheduledEntry.Run()
+	galleryEntry.Run()
 	h.settle()
-	if h.app.MainWindow().ActivePluginRailPage != collab.ScheduledRailPageKey {
-		t.Fatalf("通过 Cmd+K 导航应打开定时任务独立页 %q，实际=%q", collab.ScheduledRailPageKey, h.app.MainWindow().ActivePluginRailPage)
+	if h.app.MainWindow().ActivePluginRailPage != state.SidebarShortcutGallery {
+		t.Fatalf("通过 Cmd+K 导航应打开画廊独立页 %q，实际=%q", state.SidebarShortcutGallery, h.app.MainWindow().ActivePluginRailPage)
 	}
 	h.tester.Key(0, ui.KeyEscape)
 	h.settle()
@@ -389,15 +387,15 @@ func TestPlan13CmdKAndStartPaneNavigationRegression(t *testing.T) {
 	panelframe.OpenPanel(&h.app.App, &h.app.panels.frame)
 	h.settle()
 	startSnap := h.app.actions.CollectStartPanePlugins(s1.ID, "", m)
-	foundScheduledInStart := false
+	foundGalleryInStart := false
 	for _, rp := range startSnap.RailPages {
-		if rp.ID == collab.ScheduledRailPageKey {
-			foundScheduledInStart = true
+		if rp.ID == state.SidebarShortcutGallery {
+			foundGalleryInStart = true
 			break
 		}
 	}
-	if !foundScheduledInStart {
-		t.Fatalf("StartPanePluginSnapshot 应包含纯契约独立页 %q，实际=%+v", collab.ScheduledRailPageKey, startSnap.RailPages)
+	if !foundGalleryInStart {
+		t.Fatalf("StartPanePluginSnapshot 应包含纯契约独立页 %q，实际=%+v", state.SidebarShortcutGallery, startSnap.RailPages)
 	}
 
 	h.app.actions.OpenPluginSlot("plume.side-chat", "side-chat")
@@ -406,10 +404,10 @@ func TestPlan13CmdKAndStartPaneNavigationRegression(t *testing.T) {
 		t.Fatalf("openPluginSlot(side-chat) 应打开右侧侧边聊天面板，实际=%+v (ok=%v)", tab, ok)
 	}
 
-	h.app.actions.OpenPluginSlot("plume.scheduled", "scheduled")
+	h.app.actions.OpenPluginSlot("plume.image", "gallery")
 	h.settle()
-	if h.app.MainWindow().ActivePluginRailPage != collab.ScheduledRailPageKey {
-		t.Fatalf("openPluginSlot(scheduled) 应打开独立页 %q，实际=%q", collab.ScheduledRailPageKey, h.app.MainWindow().ActivePluginRailPage)
+	if h.app.MainWindow().ActivePluginRailPage != state.SidebarShortcutGallery {
+		t.Fatalf("openPluginSlot(gallery) 应打开独立页 %q，实际=%q", state.SidebarShortcutGallery, h.app.MainWindow().ActivePluginRailPage)
 	}
 	assertPlan13DiagnosticsClean(t, "场景3-CmdK与开始页导航", h.tester)
 }

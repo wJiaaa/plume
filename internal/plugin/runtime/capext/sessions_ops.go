@@ -173,31 +173,31 @@ func (h *sessionHandler) handleBgJobsTrack(ctx context.Context, req capgate.Requ
 	}
 }
 
+func (h *sessionHandler) readActiveSession(ctx context.Context) (json.RawMessage, error) {
+	ops, err := h.requireOps()
+	if err != nil {
+		return nil, err
+	}
+	active, err := ops.ActiveSession(ctx)
+	if err != nil {
+		return nil, MapErr(ctx, err)
+	}
+	return MarshalJSON(active)
+}
+
 func (h *sessionHandler) handleWakeupsSchedule(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 	if err := capgate.ContextError(ctx); err != nil {
 		return nil, err
 	}
-	action := strings.ToLower(strings.TrimSpace(req.Action))
-	switch action {
-	case pluginapi.WakeupActionSave, pluginapi.WakeupActionRemove, pluginapi.WakeupActionRunNow, pluginapi.WakeupActionCheckDue:
-		return handleScheduledWakeupAction(ctx, h.deps.ScheduledOps, action, req)
-	case "", pluginapi.WakeupActionList:
-		if isScheduledTasksListPayload(req.Payload) {
-			return handleScheduledWakeupAction(ctx, h.deps.ScheduledOps, pluginapi.WakeupActionList, req)
-		}
-		if _, err := h.requireOps(); err != nil {
-			return nil, err
-		}
+	if _, err := h.requireOps(); err != nil {
+		return nil, err
+	}
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case "", "list":
 		return h.readSessionOp(ctx, req, "wakeups", func(ops SessionOps, sid string) (any, error) { return ops.ListWakeups(ctx, sid) })
 	case "schedule", "create":
-		if _, err := h.requireOps(); err != nil {
-			return nil, err
-		}
 		return h.writeScheduleWakeup(ctx, req)
 	case "cancel", "cancelwakeup", "cancel_wakeup":
-		if _, err := h.requireOps(); err != nil {
-			return nil, err
-		}
 		return h.writeCancelWakeup(ctx, req)
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown wakeups.schedule action %q", req.Action))

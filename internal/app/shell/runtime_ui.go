@@ -214,13 +214,12 @@ func (a *app) activeTurnID(sessionID string) string {
 	return a.turns.ActiveTurnID(sessionID)
 }
 
-// publishTurnStarted 在后台安全广播回合开始观察载荷并通知定时任务与浏览器宿主（严禁访问非线程安全 UI 状态）。
+// publishTurnStarted 在后台安全广播回合开始观察载荷并通知浏览器宿主（严禁访问非线程安全 UI 状态）。
 func (a *app) publishTurnStarted(sessionID, parentID, _ string) {
 	sid := strings.TrimSpace(sessionID)
 	if a == nil || sid == "" {
 		return
 	}
-	a.collab.Scheduled().OnTurnStarted(sid)
 	a.web.OnTurnStarted(sid)
 	a.publishObservation("turn.started", sid, pluginruntime.SessionLifecyclePayload{
 		TurnID:   a.activeTurnID(sid),
@@ -233,15 +232,36 @@ func (a *app) publishTurnFinished(sessionID, outcome string) {
 	if a == nil || sid == "" {
 		return
 	}
-	rt := a.pluginRT.Load()
+	normOutcome := capabilities.NormalizeHookOutcome(outcome)
+	errMsg := ""
+	if normOutcome == pluginapi.OutcomeFailed {
+		errMsg = a.lastSessionFailureMessage(sid)
+	}
 	a.publishLifecycle(pluginapi.HookEvent{
 		Name:      pluginapi.EventTurnFinished,
 		SessionID: sid,
 		TurnID:    a.activeTurnID(sid),
-		Outcome:   capabilities.NormalizeHookOutcome(outcome),
+		Outcome:   normOutcome,
+		Error:     errMsg,
 	})
 	a.sessions.OnWorktreeTurnFinished(sid)
-	a.collab.Scheduled().OnTurnFinished(rt, sid, outcome)
 	a.web.OnTurnFinished(sid)
 	a.Signals.Notify(kit.DomainPlugins, kit.DomainOverlays, kit.DomainSidebar)
+}
+
+func (a *app) lastSessionFailureMessage(sid string) string {
+	v := a.Views[sid]
+	if v == nil {
+		return ""
+	}
+	for i := len(v.Messages) - 1; i >= 0; i-- {
+		if msg := v.Messages[i]; msg != nil && strings.TrimSpace(msg.Failed) != "" {
+			runes := []rune(strings.TrimSpace(msg.Failed))
+			if len(runes) > 1024 {
+				runes = runes[:1024]
+			}
+			return string(runes)
+		}
+	}
+	return ""
 }

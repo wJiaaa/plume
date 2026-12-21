@@ -565,7 +565,7 @@ func (a *view) renderOtherSessionApprovalBanner(rowKey, btnKey string, other *st
 	})
 }
 
-// buildNonChatApprovalBanner 在主页、插件市场、拉取请求、定时任务等非对话舞台页面底部渲染全局待处理请求跳转条，
+// buildNonChatApprovalBanner 在主页、插件市场、拉取请求、画廊、SSH 等非对话舞台页面底部渲染全局待处理请求跳转条，
 // 避免用户在非聊天页停留时漏掉后台会话发出的 ask_user 提问或权限审批。
 func (a *view) buildNonChatApprovalBanner() {
 	pal := theme.Reader()

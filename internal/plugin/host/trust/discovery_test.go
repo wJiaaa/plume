@@ -252,7 +252,7 @@ func TestDiscoverPluginRootsSkipsBuiltinDataDirsInMarketRoot(t *testing.T) {
 	for _, rel := range []string{
 		filepath.Join("plume.subagents", "subagents.json"),
 		filepath.Join("plume.side-chat", "bindings.json"),
-		filepath.Join("plume.scheduled", "tasks.json"),
+		filepath.Join("plume.worktree", "worktrees.json"),
 	} {
 		full := filepath.Join(marketDir, rel)
 		if err := os.MkdirAll(filepath.Dir(full), 0o700); err != nil {
@@ -298,7 +298,7 @@ func TestDiscoverPluginRootsSkipsBuiltinDataDirsInMarketRoot(t *testing.T) {
 	for _, cand := range got {
 		byID[cand.ID] = cand
 	}
-	for _, skipped := range []string{"plume.subagents", "plume.side-chat", "plume.scheduled"} {
+	for _, skipped := range []string{"plume.subagents", "plume.side-chat", "plume.worktree"} {
 		if cand, exists := byID[skipped]; exists {
 			t.Fatalf("expected builtin data dir %q in market root to be skipped, got %+v", skipped, cand)
 		}

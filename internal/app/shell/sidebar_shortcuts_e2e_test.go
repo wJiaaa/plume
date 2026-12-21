@@ -1,7 +1,9 @@
 package shell
 
 import (
+	"context"
 	"image/png"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -9,12 +11,14 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 
-	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/state"
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
+	pluginruntime "plume/internal/plugin/runtime"
 )
 
 func dumpShortcutShot(t *testing.T, h *harness, name string) {
@@ -38,17 +42,42 @@ func dumpShortcutShot(t *testing.T, h *harness, name string) {
 
 func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	h := newSplitE2EHarness(t)
-	_ = attachContractPluginsForCollabE2E(t, h)
+	pluginRT := attachContractPluginsForCollabE2E(t, h)
+	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              "com.plumeai.test-notes",
+			Version:         "1.0.0",
+			DisplayName:     "便签",
+			Description:     "侧栏导航溢出测试用扩展独立页",
+			API:             pluginapi.V2_8Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			UISlots: []pluginapi.UISlotDecl{{
+				Kind: pluginapi.UISlotPage, ID: "notes", Title: "便签", Icon: "clock", Order: 10,
+			}},
+		},
+		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-notes", Version: "1.0.0", API: pluginapi.V2_8Range})
+			return srv.RunStream(ctx, r, w)
+		},
+	}); err != nil {
+		t.Fatalf("注册测试扩展独立页失败: %v", err)
+	}
+	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
+		t.Fatalf("刷新测试扩展目录失败: %v", err)
+	}
+	h.app.extUI.InvalidateCatalogCache()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = true
-	// 画廊、拉取请求与 SSH 已迁入纯契约运行时，按外部独立页槽位 ID 装配默认导航以验证双导航交互全链路。
+	// 扩展独立页、画廊、拉取请求与 SSH 均走纯契约运行时，按外部独立页槽位 ID 装配默认导航以验证双导航交互全链路。
 	const (
-		extScheduledPageID = collab.ScheduledRailPageKey
-		extGalleryPageID   = "ext:plume.image:gallery"
-		extPRPageID        = "ext:plume.pull-requests:pull-requests"
-		extSSHPageID       = "ext:plume.ssh:ssh"
+		extNotesPageID   = "ext:com.plumeai.test-notes:notes"
+		extGalleryPageID = "ext:plume.image:gallery"
+		extPRPageID      = "ext:plume.pull-requests:pull-requests"
+		extSSHPageID     = "ext:plume.ssh:ssh"
 	)
-	h.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, extScheduledPageID, extSSHPageID})
+	h.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, extNotesPageID, extSSHPageID})
 	h.app.Prefs.SetSidebarShortcuts([]string{extGalleryPageID, state.SidebarShortcutExtensions})
 	h.notifyAll()
 	h.tester.Resize(1240, 760)
@@ -87,15 +116,15 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	}
 	dumpShortcutShot(t, h, "01_light_idle_hover_clean")
 
-	// 态 1b：点击顶部胶囊导航「定时任务」图标，验证胶囊平滑展开切换至「定时任务」且「主页」收缩为纯图标。
-	if err := h.tester.Click("定时任务"); err != nil {
-		t.Fatalf("点击顶部导航「定时任务」失败: %v", err)
+	// 态 1b：点击顶部胶囊导航「便签」图标，验证胶囊平滑展开切换至「便签」且「主页」收缩为纯图标。
+	if err := h.tester.Click("便签"); err != nil {
+		t.Fatalf("点击顶部导航「便签」失败: %v", err)
 	}
 	h.settle()
-	if h.app.MainWindow().ActivePluginRailPage != extScheduledPageID {
-		t.Fatalf("点击顶部导航「定时任务」应进入定时任务页，实际=%q", h.app.MainWindow().ActivePluginRailPage)
+	if h.app.MainWindow().ActivePluginRailPage != extNotesPageID {
+		t.Fatalf("点击顶部导航「便签」应进入便签页，实际=%q", h.app.MainWindow().ActivePluginRailPage)
 	}
-	dumpShortcutShot(t, h, "01b_light_topnav_capsule_scheduled")
+	dumpShortcutShot(t, h, "01b_light_topnav_capsule_notes")
 	if err := h.tester.Click("主页"); err != nil {
 		t.Fatalf("点击顶部导航「主页」返回对话失败: %v", err)
 	}
@@ -126,8 +155,8 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	}
 	dumpShortcutShot(t, h, "04_light_edit_picker_dual_nav")
 
-	// 态 5：在浮层里连续把「拉取请求」「SSH」「定时任务」归入快捷列表使其达到 5 项，验证浮层 Y 坐标 0px 移动！
-	for _, label := range []string{"拉取请求 · 加入快捷列表", "移至快捷列表 SSH", "移至快捷列表 定时任务"} {
+	// 态 5：在浮层里连续把「拉取请求」「SSH」「便签」归入快捷列表使其达到 5 项，验证浮层 Y 坐标 0px 移动！
+	for _, label := range []string{"拉取请求 · 加入快捷列表", "移至快捷列表 SSH", "移至快捷列表 便签"} {
 		if err := h.tester.Click(label); err != nil {
 			t.Fatalf("操作 %q 失败: %v", label, err)
 		}
@@ -159,7 +188,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	h.settle()
 
 	// 恢复双入口默认，并将 5 项全部放入顶部导航测试入口一「更多顶部导航」溢出菜单。
-	h.app.Prefs.SetSidebarTopNav([]string{"home", "extensions", extScheduledPageID, extGalleryPageID, extPRPageID, extSSHPageID})
+	h.app.Prefs.SetSidebarTopNav([]string{"home", "extensions", extNotesPageID, extGalleryPageID, extPRPageID, extSSHPageID})
 	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("更多顶部导航"); err != nil {
@@ -175,15 +204,15 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	if h.app.Prefs.HasCustomSidebarNav() {
 		t.Fatal("ResetAllSidebarNav 后 HasCustomSidebarNav 应归零")
 	}
-	// 纯契约独立页使用 ext:<pluginID>:<slotID> 标识，重置后按默认双入口重新挂回定时任务与插件市场以便验证态 3 与态 7/8。
-	h.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, extScheduledPageID, extSSHPageID})
+	// 纯契约独立页使用 ext:<pluginID>:<slotID> 标识，重置后按默认双入口重新挂回便签与插件市场以便验证态 3 与态 7/8。
+	h.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, extNotesPageID, extSSHPageID})
 	h.app.Prefs.SetSidebarShortcuts([]string{extGalleryPageID, state.SidebarShortcutExtensions})
 	h.app.Signals.Notify()
 	h.settle()
 
-	// 态 3：右键顶部导航「定时任务」弹出精致上下文菜单（含统一自定义与跨入口迁移）。
-	if err := h.tester.RightClick("定时任务"); err != nil {
-		t.Fatalf("右键「定时任务」失败: %v", err)
+	// 态 3：右键顶部导航「便签」弹出精致上下文菜单（含统一自定义与跨入口迁移）。
+	if err := h.tester.RightClick("便签"); err != nil {
+		t.Fatalf("右键「便签」失败: %v", err)
 	}
 	h.settle()
 	if h.app.SessionList.Shortcuts.ContextMenu == nil || !h.tester.HasText("自定义侧栏导航") || !h.tester.HasText("移至快捷列表") {
@@ -228,8 +257,8 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	h.tester.SetDark(true)
 	h.settle()
 	dumpShortcutShot(t, h, "08a_dark_topnav_idle")
-	if err := h.tester.RightClick("定时任务"); err != nil {
-		t.Fatalf("深色模式下右键「定时任务」失败: %v", err)
+	if err := h.tester.RightClick("便签"); err != nil {
+		t.Fatalf("深色模式下右键「便签」失败: %v", err)
 	}
 	h.settle()
 	if err := h.tester.Click("自定义侧栏导航"); err != nil {

@@ -1,5 +1,5 @@
 // host_test.go 脱离完整 *shell.app 独立验证 ssh.Host 的服务单例与 Close 幂等拒新任务、
-// AuthorizeLocalDir/RevokePluginBefore、PendingApprovals 摘要、BuildTerminalTheme/TerminalFont
+// AuthorizeLocalDir/RevokePluginBefore、待审批摘要同步、BuildTerminalTheme/TerminalFont
 // 以及按租约与实例代际定向投递宿主实时事件。
 package ssh
 
@@ -96,8 +96,8 @@ func TestHostEnsureServiceIdempotentAndCloseRejectsNewWork(t *testing.T) {
 	if err := h.AuthorizeLocalDir(opsssh.PluginID, dataDir); !errors.Is(err, sshhost.ErrServiceClosed) {
 		t.Fatalf("Close 后 AuthorizeLocalDir 应返回 ErrServiceClosed，got=%v", err)
 	}
-	if items := h.PendingApprovals(); len(items) != 0 {
-		t.Fatalf("Close 后 PendingApprovals 应为空，got=%+v", items)
+	if items := h.pendingApprovals(); len(items) != 0 {
+		t.Fatalf("Close 后 pendingApprovals 应为空，got=%+v", items)
 	}
 
 	pickErrCh := make(chan error, 1)
@@ -218,8 +218,8 @@ func TestHostPendingApprovalsFormattingAndTruncation(t *testing.T) {
 	if svc == nil {
 		t.Fatal("EnsureService 应返回非 nil")
 	}
-	if got := h.PendingApprovals(); len(got) != 0 {
-		t.Fatalf("无审批单时 PendingApprovals 应为空，got=%+v", got)
+	if got := h.pendingApprovals(); len(got) != 0 {
+		t.Fatalf("无审批单时 pendingApprovals 应为空，got=%+v", got)
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -285,11 +285,11 @@ func TestHostPendingApprovalsFormattingAndTruncation(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 
-	items := h.PendingApprovals()
+	items := h.pendingApprovals()
 	if len(items) != len(reqs) {
-		t.Fatalf("PendingApprovals 应返回 %d 条摘要，got=%d", len(reqs), len(items))
+		t.Fatalf("pendingApprovals 应返回 %d 条摘要，got=%d", len(reqs), len(items))
 	}
-	byID := map[string]PendingApprovalItem{}
+	byID := map[string]pendingApprovalItem{}
 	for _, it := range items {
 		byID[it.ID] = it
 	}
@@ -311,8 +311,8 @@ func TestHostPendingApprovalsFormattingAndTruncation(t *testing.T) {
 	for _, ch := range doneChs {
 		<-ch
 	}
-	if got := h.PendingApprovals(); len(got) != 0 {
-		t.Fatalf("取消后 PendingApprovals 应清空，got=%+v", got)
+	if got := h.pendingApprovals(); len(got) != 0 {
+		t.Fatalf("取消后 pendingApprovals 应清空，got=%+v", got)
 	}
 }
 

@@ -425,17 +425,62 @@ func (p *peer) execUIAction(reqCtx context.Context, env pluginapi.Envelope) (jso
 	return json.RawMessage(`{}`), nil
 }
 
+func (p *peer) dispatchHookEvent(ctx context.Context, ev pluginapi.HookEvent) (bool, *pluginapi.Error) {
+	if ev.Name == pluginapi.EventAlarmFired {
+		p.server.mu.RLock()
+		fn := p.server.onAlarm
+		p.server.mu.RUnlock()
+		if fn != nil {
+			var payload pluginapi.AlarmFiredPayload
+			if len(ev.Payload) > 0 {
+				if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+					return true, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid alarm.fired payload")
+				}
+			}
+			if err := fn(ctx, payload, p.host); err != nil {
+				return true, mapHandlerError(ctx, err)
+			}
+			return true, nil
+		}
+	}
+	if ev.Name == pluginapi.EventNotificationClicked {
+		p.server.mu.RLock()
+		fn := p.server.onNotificationClick
+		p.server.mu.RUnlock()
+		if fn != nil {
+			var payload pluginapi.NotificationClickedPayload
+			if len(ev.Payload) > 0 {
+				if err := json.Unmarshal(ev.Payload, &payload); err != nil {
+					return true, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid notification.clicked payload")
+				}
+			}
+			if err := fn(ctx, payload, p.host); err != nil {
+				return true, mapHandlerError(ctx, err)
+			}
+			return true, nil
+		}
+	}
+	fn := p.server.lookupHook(ev.Name)
+	if fn == nil {
+		return false, nil
+	}
+	if err := fn(ctx, ev); err != nil {
+		return true, mapHandlerError(ctx, err)
+	}
+	return true, nil
+}
+
 func (p *peer) execHookEventRequest(reqCtx context.Context, env pluginapi.Envelope) (json.RawMessage, *pluginapi.Error) {
 	ev, err := pluginapi.DecodeHookEvent(env.Body)
 	if err != nil {
 		return nil, toPluginError(err, pluginapi.CodeInvalidArgument)
 	}
-	fn := p.server.lookupHook(ev.Name)
-	if fn == nil {
+	handled, perr := p.dispatchHookEvent(reqCtx, ev)
+	if !handled {
 		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "hook handler not registered")
 	}
-	if err := fn(reqCtx, ev); err != nil {
-		return nil, mapHandlerError(reqCtx, err)
+	if perr != nil {
+		return nil, perr
 	}
 	return json.RawMessage(`{}`), nil
 }
@@ -456,9 +501,7 @@ func (p *peer) dispatchNotify(env pluginapi.Envelope, ch channelKind) {
 		if err != nil {
 			return
 		}
-		if fn := p.server.lookupHook(ev.Name); fn != nil {
-			_ = fn(p.sessionCtx, ev)
-		}
+		_, _ = p.dispatchHookEvent(p.sessionCtx, ev)
 	case pluginapi.OpSessionEvent:
 		ev, err := pluginapi.DecodeSessionEventBody(env.Body)
 		if err != nil {

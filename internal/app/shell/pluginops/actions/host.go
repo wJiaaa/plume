@@ -16,7 +16,6 @@ import (
 
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
-	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
@@ -89,9 +88,7 @@ type Deps struct {
 	// 网页事件转发回调（由组合根绑定 pluginops/web）。
 	HandleWebPublishEvent func(pluginID string, instanceGen uint64, body pluginapi.UIPublishBody, nativeMatched bool)
 
-	// 通知来源与工作树协调器状态查询（由组合根绑定 collab、ssh 与 worktreeCoord）。
-	ScheduledNotifications func(m locales.Messages) []stateplugins.NotificationItem
-	PendingSSHApprovals    func() (pageID string, items []stateplugins.NotificationItem)
+	// 工作树协调器状态查询（由组合根绑定 worktreeCoord）。
 	HasWorktreeCoordinator func() bool
 }
 

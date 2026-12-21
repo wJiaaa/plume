@@ -74,7 +74,7 @@ func TestSchemaV1ThroughV5ToV6MigrationAndProjectionSync(t *testing.T) {
 		sessionBaselineDDL[12],
 		sessionBaselineDDL[13],
 		sessionBaselineDDL[14],
-		`INSERT INTO sessions (id, updated_at, summary, parent_id) VALUES ('s-v5-a', 5000, '{"id":"s-v5-a","title":"V5置顶归档","projectId":"proj-beta","owner":"plume.scheduled","archived":true,"pinned":true,"createdAt":4000,"updatedAt":5000}', '')`,
+		`INSERT INTO sessions (id, updated_at, summary, parent_id) VALUES ('s-v5-a', 5000, '{"id":"s-v5-a","title":"V5置顶归档","projectId":"proj-beta","owner":"plume.bots","archived":true,"pinned":true,"createdAt":4000,"updatedAt":5000}', '')`,
 		`INSERT INTO sessions (id, updated_at, summary, parent_id) VALUES ('s-v5-b', 5100, '{"id":"s-v5-b","title":"V5活跃","projectId":"proj-beta","createdAt":4100,"updatedAt":5100}', '')`,
 		`PRAGMA user_version = 5`,
 	}
@@ -90,7 +90,7 @@ func TestSchemaV1ThroughV5ToV6MigrationAndProjectionSync(t *testing.T) {
 	if _, err := os.Stat(v5Path + ".v5.bak"); err != nil {
 		t.Fatalf("v5 升级前应生成 .v5.bak 热备：%v", err)
 	}
-	assertProjectionCols(t, ctx, stV5, "s-v5-a", "", "proj-beta", "plume.scheduled", 1, 1)
+	assertProjectionCols(t, ctx, stV5, "s-v5-a", "", "proj-beta", "plume.bots", 1, 1)
 	assertProjectionCols(t, ctx, stV5, "s-v5-b", "", "proj-beta", "", 0, 0)
 
 	// 3. 验证写路径（CreateWithOptions / MoveToProject / SetPinned / SetArchived / DeleteAllArchived）实时同步 4 个投影列。

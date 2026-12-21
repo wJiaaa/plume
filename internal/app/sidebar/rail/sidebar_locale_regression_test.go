@@ -17,7 +17,7 @@ import (
 func TestSidebarEnglishCustomizerActionsAndLocaleSwitch(t *testing.T) {
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
-	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutScheduled, state.SidebarShortcutSSH})
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutScheduled, state.SidebarShortcutSSH})
 	h := &Host{PluginSlotsHost: fx.pluginSlotsHost()}
 	rootBuilds := 0
 	tt := ui.NewTester(func() {
@@ -159,7 +159,7 @@ func TestSidebarEnglishOverflowMenusAndCompactDrawer(t *testing.T) {
 		h := &Host{PluginSlotsHost: fx.pluginSlotsHost()}
 		a.Prefs.SetSidebarTopNav([]string{
 			state.SidebarTopNavHome,
-			state.SidebarShortcutScheduled,
+			testSidebarShortcutScheduled,
 			state.SidebarShortcutSSH,
 			state.SidebarShortcutGallery,
 			state.SidebarShortcutPullRequests,

@@ -69,7 +69,7 @@ func BuildApprovalBannerFor(a *state.App, h *Host, cp *state.ChatPane) {
 	newView(a, h).buildApprovalBannerFor(cp)
 }
 
-// BuildNonChatApprovalBanner 在主页、插件市场、拉取请求、定时任务等非对话页面底部渲染全局待审批/待回答跳转条。
+// BuildNonChatApprovalBanner 在主页、插件市场、拉取请求、画廊、SSH 等非对话页面底部渲染全局待审批/待回答跳转条。
 func BuildNonChatApprovalBanner(a *state.App, h *Host) {
 	newView(a, h).buildNonChatApprovalBanner()
 }

@@ -143,8 +143,8 @@ func TestStage1SingleSourceOneShotGestureRegistry(t *testing.T) {
 	}
 
 	// 3. 收紧单源手势核验：拒绝已退役 cmd:*、原生视图非精确 actionID/targetID 绕过，以及非对话/请求卡槽位伪造 send。
-	if mgr.VerifyHostActionGesture("plume.scheduled", instGen, "", string(uischema.HostActionOpenPanel), "ext:plume.scheduled:scheduled", "cmd:scheduled") {
-		t.Fatal("已退役的 cmd:scheduled 令牌必须被单源手势登记表拒绝")
+	if mgr.VerifyHostActionGesture("plume.image", instGen, "", string(uischema.HostActionOpenPanel), "ext:plume.image:gallery", "cmd:gallery") {
+		t.Fatal("已退役的 cmd:gallery 令牌必须被单源手势登记表拒绝")
 	}
 	// 等 SyncNativeViewMountSeq 的重挂提交后再签发新序号原生视图手势。
 	instGen2, curSeq2, _, err := mgr.WaitSurfaceIdentity(context.Background(), "com.demo.g", "surf-native")

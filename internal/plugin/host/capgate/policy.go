@@ -58,6 +58,18 @@ func CheckAccess(caller CallerIdentity, cap pluginapi.Capability, action string,
 		if !caller.ExternalMCPGranted {
 			return pluginapi.NewError(pluginapi.CodePermissionDenied, "mcp.external_manage requires explicit user authorization")
 		}
+	case pluginapi.CapAlarmsManage:
+		switch strings.ToLower(strings.TrimSpace(action)) {
+		case pluginapi.AlarmActionSet, pluginapi.AlarmActionGet, pluginapi.AlarmActionList, pluginapi.AlarmActionClear:
+		default:
+			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported alarms.manage action %q", action))
+		}
+	case pluginapi.CapUINotifications:
+		switch strings.ToLower(strings.TrimSpace(action)) {
+		case pluginapi.NotificationActionUpsert, pluginapi.NotificationActionRemove, pluginapi.NotificationActionList, pluginapi.NotificationActionClear:
+		default:
+			return pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unsupported ui.notifications action %q", action))
+		}
 	case pluginapi.CapSessionsRead, pluginapi.CapSessionsWrite, pluginapi.CapSessionsSubsession, pluginapi.CapWorktree:
 		return checkSessionScopedAccess(cap, grant.Scope, action)
 	}

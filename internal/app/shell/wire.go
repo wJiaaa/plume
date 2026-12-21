@@ -201,11 +201,7 @@ func (a *app) wireSessionControllerCallbacks() {
 	}
 	a.sessions.PublishLifecycleHook = a.publishLifecycle
 	a.sessions.PublishObservation = a.publishObservation
-	a.sessions.OnSessionOpenedNotify = func(sid string) {
-		a.collab.Scheduled().OnSessionOpened(sid)
-	}
 	a.sessions.OnSessionDeletedNotify = func(sid string) {
-		a.collab.Scheduled().OnSessionDeleted(a.pluginRT.Load(), sid)
 		a.web.OnSessionDeleted(sid)
 	}
 	a.sessions.RunWorktreeInit = bind2R2(s, turnhost.RunWorktreeInitForSession)

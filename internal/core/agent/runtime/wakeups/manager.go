@@ -119,7 +119,7 @@ func (m *Manager) ScheduleWakeup(sessionID, toolCallID string, delaySec int, pro
 		return Entry{}, false, err
 	}
 	if delaySec > MaxDelaySeconds {
-		return Entry{}, false, fmt.Errorf("delay_seconds (%d) exceeds 24h (86400s); use Scheduled Tasks for longer schedules", delaySec)
+		return Entry{}, false, fmt.Errorf("delay_seconds (%d) exceeds 24h (86400s); use a scheduled-tasks plugin for longer schedules", delaySec)
 	}
 	clamped := false
 	if delaySec < MinDelaySeconds {

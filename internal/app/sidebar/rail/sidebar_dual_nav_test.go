@@ -47,10 +47,10 @@ func TestSidebarTopNavCapsuleExpandAnimationAndSwitch(t *testing.T) {
 
 	// 1. 入口一位于「新对话」正上方；默认聊天态「主页」为完整展开 Pill 胶囊（宽>=74，不截断），未选中项呈 34px 纯图标态。
 	homeRect, okHome := tester.Find("主页")
-	schedRect, okSched := tester.Find("定时任务")
+	schedRect, okSched := tester.Find("拉取请求")
 	newChatRect, okNew := tester.Find("新对话")
 	if !okHome || !okSched || !okNew {
-		t.Fatalf("顶部胶囊导航关键控件缺失：home=%v sched=%v newChat=%v", okHome, okSched, okNew)
+		t.Fatalf("顶部胶囊导航关键控件缺失：home=%v pr=%v newChat=%v", okHome, okSched, okNew)
 	}
 	if homeRect.Y+homeRect.H > newChatRect.Y+1 {
 		t.Fatalf("顶部胶囊导航栏必须位于「新对话」正上方：home=%+v newChat=%+v", homeRect, newChatRect)
@@ -62,26 +62,26 @@ func TestSidebarTopNavCapsuleExpandAnimationAndSwitch(t *testing.T) {
 		t.Fatalf("未选中顶部导航项应收缩为紧凑纯图标（宽<=36），实际=%v", schedRect.W)
 	}
 
-	// 2. 点击「定时任务」图标：动画中段两者宽度平滑过渡，稳定后「定时任务」展开成胶囊、「主页」收起为纯图标。
-	if err := tester.Click("定时任务"); err != nil {
-		t.Fatalf("点击顶部导航「定时任务」失败: %v", err)
+	// 2. 点击「拉取请求」图标：动画中段两者宽度平滑过渡，稳定后「拉取请求」展开成胶囊、「主页」收起为纯图标。
+	if err := tester.Click("拉取请求"); err != nil {
+		t.Fatalf("点击顶部导航「拉取请求」失败: %v", err)
 	}
 	tester.Frame()
-	if a.MainWindow().ActivePluginRailPage != state.SidebarShortcutScheduled {
-		t.Fatalf("点击顶部导航应切换至 scheduled 页，实际=%q", a.MainWindow().ActivePluginRailPage)
+	if a.MainWindow().ActivePluginRailPage != state.SidebarShortcutPullRequests {
+		t.Fatalf("点击顶部导航应切换至 pull-requests 页，实际=%q", a.MainWindow().ActivePluginRailPage)
 	}
 	tester.Advance(60 * time.Millisecond)
 	tester.Frame()
 	homeMid, _ := tester.Find("主页")
-	schedMid, _ := tester.Find("定时任务")
+	schedMid, _ := tester.Find("拉取请求")
 	if !(homeMid.W < homeRect.W-1 && schedMid.W > schedRect.W+1) {
-		t.Fatalf("胶囊切换应呈现平滑过渡中段：home %v->%v, sched %v->%v", homeRect.W, homeMid.W, schedRect.W, schedMid.W)
+		t.Fatalf("胶囊切换应呈现平滑过渡中段：home %v->%v, pr %v->%v", homeRect.W, homeMid.W, schedRect.W, schedMid.W)
 	}
 
 	tester.Advance(420 * time.Millisecond)
 	tester.Frame()
 	homeDone, _ := tester.Find("主页")
-	schedDone, _ := tester.Find("定时任务")
+	schedDone, _ := tester.Find("拉取请求")
 	if homeDone.W > 36 || schedDone.W < 92 {
 		t.Fatalf("动画稳定后应完成胶囊完整展开切换：homeW=%v schedW=%v", homeDone.W, schedDone.W)
 	}
@@ -123,10 +123,10 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	t.Cleanup(func() { tester.SetLocale("") })
 	tester.Frame()
 
-	// 1. 长按顶部导航「定时任务」满 420ms 直接弹出统一「自定义侧栏导航」浮层，绝不进入挤走图标的顶栏编辑态，也不误切页！
-	rSched, ok := tester.Find("定时任务")
+	// 1. 长按顶部导航「拉取请求」满 420ms 直接弹出统一「自定义侧栏导航」浮层，绝不进入挤走图标的顶栏编辑态，也不误切页！
+	rSched, ok := tester.Find("拉取请求")
 	if !ok {
-		t.Fatal("未找到顶部导航「定时任务」")
+		t.Fatal("未找到顶部导航「拉取请求」")
 	}
 	sx, sy := rSched.X+rSched.W/2, rSched.Y+rSched.H/2
 	tester.MoveTo(ui.Point{X: sx, Y: sy})
@@ -161,11 +161,11 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	if _, legacyBtn := tester.Find("上移 SSH 主机"); legacyBtn {
 		t.Fatal("重做后的自定义浮层绝不应保留杂乱的常驻上移按钮")
 	}
-	// 在统一浮层内直接通过原生指针拖拽将「SSH 主机」拖到「定时任务」上方调序。
+	// 在统一浮层内直接通过原生指针拖拽将「SSH 主机」拖到「拉取请求」上方调序。
 	sshRow, okS := tester.AccessByRole(ui.RoleListItem, "SSH 主机")
-	schedRow, okT := tester.AccessByRole(ui.RoleListItem, "定时任务")
+	schedRow, okT := tester.AccessByRole(ui.RoleListItem, "拉取请求")
 	if !okS || !okT {
-		t.Fatalf("未找到浮层内可拖拽行：ssh=%v sched=%v", okS, okT)
+		t.Fatalf("未找到浮层内可拖拽行：ssh=%v pr=%v", okS, okT)
 	}
 	dragStart := ui.Point{X: sshRow.Bounds.X + 48, Y: sshRow.Bounds.Y + sshRow.Bounds.H/2}
 	dragEnd := ui.Point{X: schedRow.Bounds.X + 48, Y: schedRow.Bounds.Y + 4}
@@ -177,7 +177,7 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	tester.Frame()
 	tester.Release(dragEnd)
 	tester.Frame()
-	if got := a.Prefs.ResolvedSidebarTopNav(); !slices.Equal(got, []string{stateprefs.SidebarTopNavHome, state.SidebarShortcutSSH, state.SidebarShortcutScheduled}) {
+	if got := a.Prefs.ResolvedSidebarTopNav(); !slices.Equal(got, []string{stateprefs.SidebarTopNavHome, state.SidebarShortcutSSH, state.SidebarShortcutPullRequests}) {
 		t.Fatalf("浮层内拖拽后顶部导航顺序不符：got=%v", got)
 	}
 	tester.Key(0, ui.KeyEscape)
@@ -193,8 +193,8 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 
-	// 3. 横向拖拽重排顶部导航非 home 项（「SSH 主机」拖到「定时任务」左侧）。
-	rSched2, _ := tester.Find("定时任务")
+	// 3. 横向拖拽重排顶部导航非 home 项（「SSH 主机」拖到「拉取请求」左侧）。
+	rSched2, _ := tester.Find("拉取请求")
 	rSSH, okSSH := tester.Find("SSH 主机")
 	if !okSSH {
 		t.Fatal("未找到顶部导航「SSH 主机」")
@@ -205,7 +205,7 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	tester.Frame()
 	tester.Release(ui.Point{X: rSched2.X + 2, Y: rSched2.Y + rSched2.H/2})
 	tester.Frame()
-	wantTop := []string{stateprefs.SidebarTopNavHome, state.SidebarShortcutSSH, state.SidebarShortcutScheduled}
+	wantTop := []string{stateprefs.SidebarTopNavHome, state.SidebarShortcutSSH, state.SidebarShortcutPullRequests}
 	if got := a.Prefs.ResolvedSidebarTopNav(); !slices.Equal(got, wantTop) {
 		t.Fatalf("横向拖拽后顶部导航顺序不符：want=%v got=%v", wantTop, got)
 	}
@@ -235,7 +235,7 @@ func TestSidebarDualNavOverflowMoreMenus(t *testing.T) {
 	a := &state.App{SidebarOpen: true}
 	// 给顶部导航放 6 项触发横向宽度/数量溢出，同时给快捷列表放 5 项触发纵向数量溢出（>4）。
 	fx.add(testRailPageEntry{id: "plume.docs", specs: []stateplugins.RailPageSpec{{ID: "docs", Title: "知识库", Icon: icons.BookOpen, BadgeCount: 4}}})
-	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, state.SidebarShortcutScheduled, state.SidebarShortcutSSH, "notes", "metrics", "deploy"})
+	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutScheduled, state.SidebarShortcutSSH, "notes", "metrics", "deploy"})
 	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, state.SidebarShortcutGallery, state.SidebarShortcutPullRequests, "audit", "docs"})
 
 	h := &Host{
@@ -444,7 +444,7 @@ func TestSidebarShortcutAddRemoveAndOverflowSmoothNoBounce(t *testing.T) {
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
 	a.AgentRuntime.SidebarNav.SwitchTo("extensions")
-	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, state.SidebarShortcutScheduled, state.SidebarShortcutPullRequests, state.SidebarShortcutGallery})
+	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutScheduled, state.SidebarShortcutPullRequests, state.SidebarShortcutGallery})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),

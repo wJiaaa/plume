@@ -103,14 +103,14 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 	sshClicked := 0
 	pages := []stateplugins.RailPageSpec{
 		{ID: state.SidebarShortcutSSH, Title: "SSH 主机", Tooltip: "SSH 主机", Icon: icons.Server, Order: 10},
-		{ID: state.SidebarShortcutScheduled, Title: "定时任务", Tooltip: "定时任务", Icon: icons.Clock, Order: 20},
+		{ID: testSidebarShortcutScheduled, Title: "定时任务", Tooltip: "定时任务", Icon: icons.Clock, Order: 20},
 	}
 
 	a := &state.App{
 		SidebarOpen: true,
 		Sessions:    []session.Summary{{ID: "s1", Title: "普通聊天记录"}},
 	}
-	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutSSH, state.SidebarShortcutScheduled})
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutSSH, testSidebarShortcutScheduled})
 	h := &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: PluginSlotsHost{

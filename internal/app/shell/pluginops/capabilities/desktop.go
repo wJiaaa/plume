@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
@@ -160,6 +162,23 @@ func (d *Desktop) LiveStatuses(ctx context.Context, sessionIDs []string) map[str
 				out[sid] = info
 			}
 		}
+		for _, item := range d.app.Sessions {
+			parent := strings.TrimSpace(item.ParentSessionID)
+			if parent == "" || !slices.Contains(sessionIDs, parent) {
+				continue
+			}
+			cv := d.app.Views[item.ID]
+			if cv != nil && (cv.Cancel != nil || cv.Loading) {
+				info := out[parent]
+				info.SubsessionsBusy = true
+				out[parent] = info
+			}
+			if state.HasPendingApproval(d.app.AgentRuntime.Approvals, item.ID) {
+				info := out[parent]
+				info.WaitingApproval = true
+				out[parent] = info
+			}
+		}
 	}); err != nil {
 		return d.Backend.LiveStatuses(ctx, sessionIDs)
 	}
@@ -226,6 +245,24 @@ func (d *Desktop) CompactSession(ctx context.Context, sid, inst string) (any, er
 // ListProjects 在主线程复制并返回当前已登记的工作区项目列表快照。
 func (d *Desktop) ListProjects(ctx context.Context) (out any, err error) {
 	err = d.runUI(ctx, func() { out = slices.Clone(d.app.Projects) })
+	return out, err
+}
+
+// ActiveSession 在主线程读取当前激活会话、项目、工作目录与活跃模型引擎上下文（sessions.read/active）。
+func (d *Desktop) ActiveSession(ctx context.Context) (out pluginapi.ActiveSessionContext, err error) {
+	err = d.runUI(ctx, func() {
+		sid := strings.TrimSpace(d.app.ActiveSessionID())
+		out.SessionID = sid
+		if proj := d.app.ProjectForSession(sid); proj != nil {
+			out.ProjectID, out.CWD = proj.ID, proj.Path
+		} else if sid != "" {
+			out.CWD = strings.TrimSpace(d.app.SessionCWD(sid))
+		}
+		if active, ok := d.app.ActiveModel(); ok {
+			out.Model = active.Id
+			out.HarnessID = active.EngineMeta().HarnessID()
+		}
+	})
 	return out, err
 }
 

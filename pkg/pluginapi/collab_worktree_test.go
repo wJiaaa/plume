@@ -1,4 +1,4 @@
-// collab_worktree_test.go 验证 CapWorktree、CapWakeupsSchedule 动作常量、Manifest Schema 及全部 DTO 的 JSON 往返契约。
+// collab_worktree_test.go 验证 CapWorktree、CapAlarmsManage、CapUINotifications 动作常量、Manifest Schema 及全部 DTO 的 JSON 往返契约。
 package pluginapi
 
 import (
@@ -19,8 +19,14 @@ func TestCapWorktreeAndWakeupsCapabilitiesAndSchema(t *testing.T) {
 	if CapWorkspaceGit != "workspace.git" || !ValidCapability(CapWorkspaceGit) {
 		t.Fatalf("unexpected CapWorkspaceGit: %q valid=%v", CapWorkspaceGit, ValidCapability(CapWorkspaceGit))
 	}
-	if CapWakeupsSchedule != "wakeups.schedule" || !ValidCapability(CapWakeupsSchedule) {
-		t.Fatalf("unexpected CapWakeupsSchedule: %q valid=%v", CapWakeupsSchedule, ValidCapability(CapWakeupsSchedule))
+	if CapAlarmsManage != "alarms.manage" || !ValidCapability(CapAlarmsManage) {
+		t.Fatalf("unexpected CapAlarmsManage: %q valid=%v", CapAlarmsManage, ValidCapability(CapAlarmsManage))
+	}
+	if CapUINotifications != "ui.notifications" || !ValidCapability(CapUINotifications) {
+		t.Fatalf("unexpected CapUINotifications: %q valid=%v", CapUINotifications, ValidCapability(CapUINotifications))
+	}
+	if !ValidEventHook(EventAlarmFired) || !ValidEventHook(EventNotificationClicked) {
+		t.Fatalf("expected alarm.fired and notification.clicked hooks valid")
 	}
 
 	wantWorktreeActions := []string{
@@ -42,25 +48,21 @@ func TestCapWorktreeAndWakeupsCapabilitiesAndSchema(t *testing.T) {
 		t.Fatalf("worktree action constants mismatch: got=%v want=%v", wantWorktreeActions, expectWorktreeActions)
 	}
 
-	wantWakeupActions := []string{
-		WakeupActionList,
-		WakeupActionSave,
-		WakeupActionRemove,
-		WakeupActionRunNow,
-		WakeupActionCheckDue,
+	wantAlarmActions := []string{AlarmActionSet, AlarmActionGet, AlarmActionList, AlarmActionClear}
+	if !reflect.DeepEqual(wantAlarmActions, []string{"set", "get", "list", "clear"}) {
+		t.Fatalf("alarm actions mismatch: %v", wantAlarmActions)
 	}
-	expectWakeupActions := []string{"list", "save", "remove", "run_now", "check_due"}
-	if !reflect.DeepEqual(wantWakeupActions, expectWakeupActions) {
-		t.Fatalf("wakeup action constants mismatch: got=%v want=%v", wantWakeupActions, expectWakeupActions)
-	}
-	if WakeupScopeTasks != "tasks" {
-		t.Fatalf("unexpected WakeupScopeTasks: %q", WakeupScopeTasks)
+	wantNotifActions := []string{NotificationActionUpsert, NotificationActionRemove, NotificationActionList, NotificationActionClear}
+	if !reflect.DeepEqual(wantNotifActions, []string{"upsert", "remove", "list", "clear"}) {
+		t.Fatalf("notification actions mismatch: %v", wantNotifActions)
 	}
 
 	m := baseManifestForSlotTest(nil)
+	m.Events = []EventHook{EventAlarmFired, EventNotificationClicked, EventTurnFinished}
 	m.Capabilities = []CapabilityGrant{
 		{Name: CapWorktree, Reason: "manage isolated git worktrees"},
-		{Name: CapWakeupsSchedule, Reason: "manage persistent scheduled turns"},
+		{Name: CapAlarmsManage, Reason: "schedule generic background alarms"},
+		{Name: CapUINotifications, Reason: "publish top-bar notifications"},
 	}
 	raw, err := json.Marshal(m)
 	if err != nil {
@@ -68,9 +70,9 @@ func TestCapWorktreeAndWakeupsCapabilitiesAndSchema(t *testing.T) {
 	}
 	parsed, err := ParseManifest(raw)
 	if err != nil {
-		t.Fatalf("ParseManifest with CapWorktree + CapWakeupsSchedule failed: %v", err)
+		t.Fatalf("ParseManifest with v2.8 capabilities failed: %v", err)
 	}
-	if len(parsed.Capabilities) != 2 || parsed.Capabilities[0].Name != CapWorktree || parsed.Capabilities[1].Name != CapWakeupsSchedule {
+	if len(parsed.Capabilities) != 3 || parsed.Capabilities[1].Name != CapAlarmsManage || parsed.Capabilities[2].Name != CapUINotifications {
 		t.Fatalf("unexpected parsed capabilities: %+v", parsed.Capabilities)
 	}
 
@@ -82,7 +84,7 @@ func TestCapWorktreeAndWakeupsCapabilitiesAndSchema(t *testing.T) {
 		t.Fatalf("manifest-v2.schema.json invalid strict JSON: %v", err)
 	}
 	schemaText := string(schemaBytes)
-	for _, token := range []string{`"workspace.worktree"`, `"workspace.git"`, `"wakeups.schedule"`} {
+	for _, token := range []string{`"workspace.worktree"`, `"workspace.git"`, `"alarms.manage"`, `"ui.notifications"`, `"alarm.fired"`, `"notification.clicked"`} {
 		if !strings.Contains(schemaText, token) {
 			t.Fatalf("manifest-v2.schema.json missing %s", token)
 		}
@@ -318,129 +320,66 @@ func TestWorktreeDTOJSONRoundtrip(t *testing.T) {
 	}
 }
 
-func TestScheduledTaskDTOJSONRoundtripAndTasksJSONCompat(t *testing.T) {
-	// 1. 验证与既有 plugins/plume.scheduled/tasks.json 磁盘条目 1:1 无损兼容。
-	diskJSON := `{
-		"id": "task-1",
-		"name": "每日汇总",
-		"prompt": "总结昨日进展",
-		"projectId": "proj-1",
-		"cwd": "/workspace/app",
-		"agentId": "native",
-		"enabled": true,
-		"kind": "daily",
-		"dailyTime": "09:30",
-		"intervalMinutes": 0,
-		"lastRunAt": 1700000100000,
-		"lastSessionId": "sess-99",
-		"lastStatus": "failed",
-		"lastError": "provider timeout",
-		"unseenFailure": true,
-		"createdAt": 1700000000000,
-		"updatedAt": 1700000100500
-	}`
-	var fromDisk ScheduledTask
-	if err := json.Unmarshal([]byte(diskJSON), &fromDisk); err != nil {
-		t.Fatalf("unmarshal tasks.json payload: %v", err)
+func TestAlarmNotificationAndGlobalHookEventContracts(t *testing.T) {
+	alarm := AlarmSpec{
+		ID:            "daily_digest",
+		Kind:          AlarmKindDaily,
+		DailyTime:     "09:30",
+		MisfirePolicy: AlarmMisfireFireOnce,
+		Payload:       json.RawMessage(`{"tag":"morning"}`),
 	}
-	if fromDisk.ID != "task-1" || fromDisk.Kind != ScheduledTaskKindDaily || fromDisk.DailyTime != "09:30" ||
-		fromDisk.LastStatus != ScheduledTaskStatusFailed || !fromDisk.UnseenFailure || fromDisk.LastSessionID != "sess-99" ||
-		fromDisk.CreatedAt != 1700000000000 || fromDisk.UpdatedAt != 1700000100500 || fromDisk.NextRunAt != 0 {
-		t.Fatalf("unexpected decoded tasks.json task: %+v", fromDisk)
+	if err := ValidateAlarmSpec(&alarm); err != nil {
+		t.Fatalf("ValidateAlarmSpec daily failed: %v", err)
+	}
+	badAlarm := AlarmSpec{ID: "bad", Kind: AlarmKindInterval, IntervalSeconds: 10}
+	if err := ValidateAlarmSpec(&badAlarm); err == nil {
+		t.Fatal("interval < 60s must be rejected")
 	}
 
-	fromDisk.NextRunAt = 1700086400000
-	reEncoded, err := json.Marshal(fromDisk)
+	notif := NotificationSpec{
+		ID:             "fail-1",
+		Title:          "巡检任务",
+		Status:         "失败",
+		Tone:           NotificationToneDanger,
+		Unread:         true,
+		Priority:       1,
+		PageSlotID:     "scheduled",
+		AutoReadOnPage: true,
+		ActionID:       "open_task",
+		Payload:        json.RawMessage(`{"taskId":"t1"}`),
+	}
+	if err := ValidateNotificationSpec(&notif); err != nil {
+		t.Fatalf("ValidateNotificationSpec failed: %v", err)
+	}
+
+	evAlarm := HookEvent{
+		Name:    EventAlarmFired,
+		EventID: "ev-alarm-1",
+		Payload: json.RawMessage(`{"alarmId":"daily_digest","scheduledForUnixMs":1700000000000,"firedAtUnixMs":1700000005000,"catchUp":true}`),
+	}
+	rawAlarm, err := json.Marshal(evAlarm)
 	if err != nil {
-		t.Fatalf("marshal ScheduledTask: %v", err)
+		t.Fatalf("marshal alarm hook event: %v", err)
 	}
-	for _, key := range []string{
-		"id", "name", "prompt", "projectId", "cwd", "agentId", "enabled", "kind",
-		"dailyTime", "lastRunAt", "lastSessionId", "lastStatus", "lastError",
-		"unseenFailure", "createdAt", "updatedAt", "nextRunAt",
-	} {
-		if !strings.Contains(string(reEncoded), `"`+key+`"`) {
-			t.Fatalf("ScheduledTask missing key %q: %s", key, string(reEncoded))
-		}
-	}
-	var roundtripped ScheduledTask
-	if err := json.Unmarshal(reEncoded, &roundtripped); err != nil {
-		t.Fatalf("unmarshal roundtripped ScheduledTask: %v", err)
-	}
-	if roundtripped != fromDisk {
-		t.Fatalf("ScheduledTask roundtrip mismatch: got=%+v want=%+v", roundtripped, fromDisk)
+	decodedAlarm, err := DecodeHookEvent(rawAlarm)
+	if err != nil || decodedAlarm.Name != EventAlarmFired || decodedAlarm.SessionID != "" {
+		t.Fatalf("DecodeHookEvent(alarm.fired) failed: got=%+v err=%v", decodedAlarm, err)
 	}
 
-	// 2. 验证 5 组持久化定时唤醒 DTO 往返与 ToggleEnabled 三态编码。
-	listReq := ScheduledTaskListRequest{Scope: WakeupScopeTasks}
-	listReqBytes, err := json.Marshal(listReq)
-	if err != nil || string(listReqBytes) != `{"scope":"tasks"}` {
-		t.Fatalf("unexpected ScheduledTaskListRequest json: %s err=%v", string(listReqBytes), err)
+	evTurn := HookEvent{
+		Name:      EventTurnFinished,
+		EventID:   "ev-turn-1",
+		SessionID: "sess-1",
+		TurnID:    "turn-1",
+		Outcome:   OutcomeFailed,
+		Error:     "provider timeout",
 	}
-
-	listResp := ScheduledTaskListResponse{
-		Tasks:              []ScheduledTask{fromDisk},
-		UnseenFailureCount: 1,
-		ServerNowUnixMs:    1700000200000,
-		SessionStatuses: map[string]ScheduledTaskSessionStatus{
-			"sess-99": {Exists: true, Running: true, WaitingApproval: true},
-		},
-	}
-	listRespBytes, err := json.Marshal(listResp)
+	rawTurn, err := json.Marshal(evTurn)
 	if err != nil {
-		t.Fatalf("marshal ScheduledTaskListResponse: %v", err)
+		t.Fatalf("marshal turn hook event: %v", err)
 	}
-	var gotListResp ScheduledTaskListResponse
-	if err := json.Unmarshal(listRespBytes, &gotListResp); err != nil || !reflect.DeepEqual(gotListResp, listResp) {
-		t.Fatalf("ScheduledTaskListResponse mismatch: got=%+v err=%v", gotListResp, err)
-	}
-
-	disabled := false
-	saveReq := ScheduledTaskSaveRequest{
-		Task:          ScheduledTask{ID: "task-1", Kind: ScheduledTaskKindInterval, IntervalMinutes: 30},
-		MarkSeen:      true,
-		MarkAllSeen:   false,
-		ToggleEnabled: &disabled,
-	}
-	saveReqBytes, err := json.Marshal(saveReq)
-	if err != nil {
-		t.Fatalf("marshal ScheduledTaskSaveRequest: %v", err)
-	}
-	if !strings.Contains(string(saveReqBytes), `"toggleEnabled":false`) || !strings.Contains(string(saveReqBytes), `"markSeen":true`) {
-		t.Fatalf("unexpected ScheduledTaskSaveRequest json: %s", string(saveReqBytes))
-	}
-	var gotSaveReq ScheduledTaskSaveRequest
-	if err := json.Unmarshal(saveReqBytes, &gotSaveReq); err != nil || gotSaveReq.ToggleEnabled == nil || *gotSaveReq.ToggleEnabled != false {
-		t.Fatalf("ScheduledTaskSaveRequest ToggleEnabled mismatch: got=%+v err=%v", gotSaveReq, err)
-	}
-
-	saveResp := ScheduledTaskSaveResponse{Task: fromDisk, MarkedCount: 3}
-	saveRespBytes, _ := json.Marshal(saveResp)
-	var gotSaveResp ScheduledTaskSaveResponse
-	if err := json.Unmarshal(saveRespBytes, &gotSaveResp); err != nil || gotSaveResp != saveResp {
-		t.Fatalf("ScheduledTaskSaveResponse mismatch: got=%+v err=%v", gotSaveResp, err)
-	}
-
-	remReq := ScheduledTaskRemoveRequest{TaskID: "task-1"}
-	remResp := ScheduledTaskRemoveResponse{OK: true, TaskID: "task-1"}
-	runReq := ScheduledTaskRunNowRequest{TaskID: "task-1"}
-	runResp := ScheduledTaskRunNowResponse{Task: fromDisk, SessionID: "sess-100"}
-	dueResp := ScheduledTaskCheckDueResponse{Triggered: 2, Tasks: []ScheduledTask{fromDisk}, UnseenFailureCount: 1}
-
-	for name, pair := range map[string][2]any{
-		"RemoveRequest":   {remReq, &ScheduledTaskRemoveRequest{}},
-		"RemoveResponse":  {remResp, &ScheduledTaskRemoveResponse{}},
-		"RunNowRequest":   {runReq, &ScheduledTaskRunNowRequest{}},
-		"RunNowResponse":  {runResp, &ScheduledTaskRunNowResponse{}},
-		"CheckDueRequest": {ScheduledTaskCheckDueRequest{}, &ScheduledTaskCheckDueRequest{}},
-		"CheckDueResp":    {dueResp, &ScheduledTaskCheckDueResponse{}},
-	} {
-		b, err := json.Marshal(pair[0])
-		if err != nil {
-			t.Fatalf("marshal %s: %v", name, err)
-		}
-		if err := json.Unmarshal(b, pair[1]); err != nil {
-			t.Fatalf("unmarshal %s: %v", name, err)
-		}
+	decodedTurn, err := DecodeHookEvent(rawTurn)
+	if err != nil || decodedTurn.Error != "provider timeout" {
+		t.Fatalf("DecodeHookEvent(turn.finished) failed: got=%+v err=%v", decodedTurn, err)
 	}
 }

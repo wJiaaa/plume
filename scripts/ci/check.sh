@@ -303,7 +303,7 @@ fi
 # 以下 5 个测试包含严格 wall-clock / 120fps（8.33ms）帧预算硬断言，
 # 并发混跑阶段先跳过并在阶段 2c 零并发独占顺序执行，避免 3 核虚拟化 CI 抢占导致假阳性，同时保持原阈值一字不改。
 PERF_SESSION_RE='^TestPreviewPurgeBeforePerformance1000Sessions$'
-PERF_SHELL_RE='^(TestPlan09Scroll1000WorktreesAndScheduledTasksP95|TestPlan10ScenarioEThousandSubtasksPartialRefreshAnd120FPS|TestPlan13All[0-9]+PlusExternal120FPSFrameBudget|TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget)$'
+PERF_SHELL_RE='^(TestPlan09Scroll1000WorktreesP95|TestPlan10ScenarioEThousandSubtasksPartialRefreshAnd120FPS|TestPlan13All[0-9]+PlusExternal120FPSFrameBudget|TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget)$'
 
 non_shell_pkgs=()
 while IFS= read -r pkg; do

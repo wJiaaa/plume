@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -176,6 +178,11 @@ func (*Backend) StartSession(context.Context, string, string) (any, error) {
 // ListProjects 在独立纯后端模式下无桌面项目列表状态，固定返回 ErrUIControllerUnavailable。
 func (*Backend) ListProjects(context.Context) (any, error) {
 	return nil, ErrUIControllerUnavailable
+}
+
+// ActiveSession 在独立纯后端模式下无桌面窗口激活上下文，返回空上下文。
+func (*Backend) ActiveSession(context.Context) (pluginapi.ActiveSessionContext, error) {
+	return pluginapi.ActiveSessionContext{}, nil
 }
 
 // PendingApproval 在独立纯后端模式下无桌面待审批队列，固定返回 ErrUIControllerUnavailable。

@@ -28,7 +28,7 @@ func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 		{ID: stateprefs.SidebarTopNavHome, Title: "主页", Locked: true},
 		{ID: state.SidebarShortcutSSH, Title: "SSH 主机"},
 		{ID: state.SidebarShortcutGallery, Title: "画廊"},
-		{ID: state.SidebarShortcutScheduled, Title: "定时任务"},
+		{ID: testSidebarShortcutScheduled, Title: "定时任务"},
 		{ID: state.SidebarShortcutPullRequests, Title: "拉取请求"},
 	}
 	for _, availW := range []float32{220, 216, 200, 180} {
@@ -53,7 +53,7 @@ func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 	// 所有 4 项始终全部可见、绝不挤走左侧或自身且不越出侧栏右缘。
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
-	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, state.SidebarShortcutSSH, state.SidebarShortcutGallery, state.SidebarShortcutScheduled})
+	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, state.SidebarShortcutSSH, state.SidebarShortcutGallery, testSidebarShortcutScheduled})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
@@ -103,7 +103,7 @@ func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSidebarSwitch(t *testing.T) {
 	pages := []stateplugins.RailPageSpec{
 		{ID: state.SidebarShortcutSSH, Title: "SSH 主机", Icon: icons.Server, Order: 20},
-		{ID: state.SidebarShortcutScheduled, Title: "定时任务", Icon: icons.Clock, Order: 30},
+		{ID: testSidebarShortcutScheduled, Title: "定时任务", Icon: icons.Clock, Order: 30},
 	}
 	a := &state.App{SidebarOpen: true}
 	h := &Host{
@@ -181,8 +181,8 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 	}
 
 	// 3. ISS-07：打开统一自定义浮层再关闭，在关闭后 0ms/30ms/80ms/200ms 任意帧顶栏均绝不闪现任何「×」移出钮。
-	if err := tester.RightClick("定时任务"); err != nil {
-		t.Fatalf("右键「定时任务」失败: %v", err)
+	if err := tester.RightClick("SSH 主机"); err != nil {
+		t.Fatalf("右键「SSH 主机」失败: %v", err)
 	}
 	tester.Frame()
 	if err := tester.Click("自定义侧栏导航"); err != nil {

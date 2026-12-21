@@ -149,6 +149,28 @@ func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 	if deps.RegisterInstanceCleanup == nil {
 		deps.RegisterInstanceCleanup = rt.registerLeaseCleanupUnique
 	}
+	if deps.AlarmOps == nil && rt.alarms != nil {
+		deps.AlarmOps = rt.alarms
+	}
+	if deps.NotificationOps == nil && rt.notifs != nil {
+		deps.NotificationOps = rt.notifs
+	}
+	origOnSessionWrite := deps.OnSessionWrite
+	deps.OnSessionWrite = func(change capext.SessionWrite) {
+		if change.Created != nil {
+			if creator := strings.TrimSpace(change.CreatorPluginID); creator != "" && strings.TrimSpace(change.Created.ID) != "" {
+				rt.ownedSessCache.Store(strings.TrimSpace(change.Created.ID), creator)
+			}
+		}
+		for _, delID := range change.DeletedIDs {
+			if sid := strings.TrimSpace(delID); sid != "" {
+				rt.ownedSessCache.Delete(sid)
+			}
+		}
+		if origOnSessionWrite != nil {
+			origOnSessionWrite(change)
+		}
+	}
 	if deps.Appearance != nil {
 		if deps.Appearance.DataDir == "" {
 			deps.Appearance.DataDir = deps.DataDir
@@ -171,7 +193,21 @@ func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 			if err != nil {
 				return ""
 			}
-			return strings.TrimSpace(summary.Owner)
+			owner := strings.TrimSpace(summary.Owner)
+			if owner != "" {
+				rt.ownedSessCache.Store(sid, owner)
+			}
+			return owner
+		}
+		rt.mu.Lock()
+		rt.sessionOwnerFn = ownerLookup
+		rt.mu.Unlock()
+		if sums, lErr := store.List(context.Background()); lErr == nil {
+			for _, sum := range sums {
+				if owner := strings.TrimSpace(sum.Owner); owner != "" {
+					rt.ownedSessCache.Store(sum.ID, owner)
+				}
+			}
 		}
 		rt.capGate.SetSessionSteward(lookup)
 		if rt.obsHub != nil {
@@ -182,6 +218,9 @@ func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 			rt.host.SetSessionOwnerLookup(ownerLookup)
 		}
 	} else {
+		rt.mu.Lock()
+		rt.sessionOwnerFn = nil
+		rt.mu.Unlock()
 		if rt.obsHub != nil {
 			rt.obsHub.SetSessionOwnerLookup(nil)
 		}

@@ -186,7 +186,6 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 				"plume/internal/plugin/builtin/collab/sidechat",
 				"plume/internal/plugin/builtin/collab/spawnsession",
 				"plume/internal/plugin/builtin/collab/subagents",
-				"plume/internal/plugin/builtin/scheduled",
 			),
 			"pluginops/ssh": stringSet(
 				"plume/internal/plugin/builtin/ops/ssh",

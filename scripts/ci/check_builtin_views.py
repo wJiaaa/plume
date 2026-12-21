@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Plume 内置插件原生视图机械门禁（T05）：
 1. 物理清旧校验（D01–D39 已删文件/目录与退役符号零残留）；
-2. internal/app/state/extensions/views/... 14 叶子包直接依赖隔离、零锁与包级 GoDoc；
-3. 15 份内置契约清单槽位排他性、shell/*.go 全量 29 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
+2. internal/app/state/extensions/views/... 13 叶子包直接依赖隔离、零锁与包级 GoDoc；
+3. 14 份内置契约清单槽位排他性、shell/*.go 全量 28 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
 4. 支持 --self-test（临时隔离目录全覆盖正反例自测，零 git 历史依赖）与 --root <dir>。
 """
 
@@ -30,7 +30,7 @@ RETIRED_PATHS: tuple[str, ...] = (
     "internal/app/shell/pluginui/native_web_surface.go",
     "internal/ui/engines/pluginsurface/rich_diff_view.go",
     "internal/ui/engines/pluginsurface/rich_gallery_view.go",
-    "internal/plugin/builtin/scheduled/ui",
+    "internal/plugin/builtin/scheduled",
     "internal/plugin/builtin/ops/usage/ui",
     "internal/plugin/builtin/vcs/worktree/ui_docs.go",
     "internal/plugin/builtin/collab/sidechat/ui_settings.go",
@@ -40,6 +40,7 @@ RETIRED_PATHS: tuple[str, ...] = (
     "internal/app/shell/builtin",
     "internal/app/state/extensions/plugins/registry.go",
     "internal/app/state/extensions/views/scheduled",
+    "internal/plugin/runtime/capext/scheduled",
 )
 
 # 生产代码中严禁残留的全局退役标识符。
@@ -86,7 +87,7 @@ EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
     "web/preview",
 )
 
-# 15 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
+# 14 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
 BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "collab/bots": "plume.bots",
     "collab/review": "plume.review",
@@ -98,7 +99,6 @@ BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "ops/sessioncards": "plume.session-status-cards",
     "ops/ssh": "plume.ssh",
     "ops/usage": "plume.usage",
-    "scheduled": "plume.scheduled",
     "vcs/pullrequests": "plume.pull-requests",
     "vcs/worktree": "plume.worktree",
     "web/browser": "plume.browser",
@@ -893,7 +893,7 @@ def check_views_isolation(root: Path, errors: list[str]) -> int:
 
 
 def load_builtin_pkg_consts(root: Path) -> dict[str, dict[str, str]]:
-    """收集 15 个内置契约插件包的全部简单字符串常量（按完整 import 路径索引）。"""
+    """收集 14 个内置契约插件包的全部简单字符串常量（按完整 import 路径索引）。"""
     out: dict[str, dict[str, str]] = {}
     for rel_pkg in BUILTIN_MANIFEST_PLUGINS:
         pkg_dir = root / "internal/plugin/builtin" / rel_pkg
@@ -911,7 +911,7 @@ def load_builtin_pkg_consts(root: Path) -> dict[str, dict[str, str]]:
 
 
 def check_manifests_and_bindings(root: Path, errors: list[str]) -> tuple[int, int]:
-    """③ 15 份内置清单槽位排他性 + shell wire_*.go 29 项静态原生绑定 + 关键测试存在性核查。"""
+    """③ 14 份内置清单槽位排他性 + shell wire_*.go 28 项静态原生绑定 + 关键测试存在性核查。"""
     pkg_consts_by_import = load_builtin_pkg_consts(root)
     manifest_slots_by_plugin: dict[str, set[tuple[str, str]]] = {}
     manifest_count = 0
@@ -998,7 +998,7 @@ def check_manifests_and_bindings(root: Path, errors: list[str]) -> tuple[int, in
                 seen_pairs.add(pair)
         manifest_slots_by_plugin[expected_pid] = seen_pairs
 
-    # 校验全部 29 项原生绑定键在对应内置清单中均有声明。
+    # 校验全部 28 项原生绑定键在对应内置清单中均有声明。
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         slots = manifest_slots_by_plugin.get(pid)
         if slots is not None and (kind, sid) not in slots:
@@ -1235,11 +1235,10 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 2. 15 份内置契约插件清单（含全部 28 个原生绑定对应槽位 + 声明式 scheduled + session-status-cards）。
+    # 2. 14 份内置契约插件清单（含全部 28 个原生绑定对应槽位 + session-status-cards）。
     slots_by_pid: dict[str, list[tuple[str, str, str]]] = {pid: [] for pid in BUILTIN_MANIFEST_PLUGINS.values()}
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         slots_by_pid[pid].append((kind, sid, ""))
-    slots_by_pid["plume.scheduled"].append(("page", "scheduled", "pluginapi.PresentationDeclarative"))
     slots_by_pid["plume.session-status-cards"].append(("session_mark", "session-cards-mark", ""))
     slots_by_pid["plume.session-status-cards"].append(("native_settings", "settings", ""))
 
@@ -1274,7 +1273,7 @@ def _build_valid_synthetic_repo(root: Path) -> None:
             ),
         )
 
-    # 3. shell wire_views.go 注册全部 29 项原生绑定键。
+    # 3. shell wire_views.go 注册全部 28 项原生绑定键。
     reg_lines = []
     for pid, kind, sid in EXPECTED_NATIVE_BINDINGS:
         reg_lines.append(
@@ -1436,11 +1435,11 @@ def run_self_test() -> int:
 
     # 反例 9：同一内置清单内重复槽位。
     def _dup_manifest_slot(r: Path) -> None:
-        p = r / "internal/plugin/builtin/scheduled/manifest.go"
+        p = r / "internal/plugin/builtin/ops/usage/manifest.go"
         txt = p.read_text(encoding="utf-8")
         txt = txt.replace(
-            '{Kind: pluginapi.UISlotPage, ID: "scheduled", Presentation: pluginapi.PresentationDeclarative},',
-            '{Kind: pluginapi.UISlotPage, ID: "scheduled", Presentation: pluginapi.PresentationDeclarative},\n\t\t\t{Kind: pluginapi.UISlotPage, ID: "scheduled", Presentation: pluginapi.PresentationDeclarative},',
+            '{Kind: pluginapi.UISlotSettings, ID: "usage"},',
+            '{Kind: pluginapi.UISlotSettings, ID: "usage"},\n\t\t\t{Kind: pluginapi.UISlotSettings, ID: "usage"},',
         )
         p.write_text(txt, encoding="utf-8")
 

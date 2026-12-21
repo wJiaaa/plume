@@ -97,6 +97,9 @@ type portabilityReviewSessionOps struct {
 func (o *portabilityReviewSessionOps) ScratchDir(_ context.Context, sessionID string) (string, error) {
 	return o.scratchMgr.EnsureSessionDir(sessionID)
 }
+func (o *portabilityReviewSessionOps) ActiveSession(context.Context) (pluginapi.ActiveSessionContext, error) {
+	return pluginapi.ActiveSessionContext{}, nil
+}
 
 func (o *portabilityReviewSessionOps) ListJobs(context.Context, string) (any, error) {
 	return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "unused")

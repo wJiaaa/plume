@@ -30,13 +30,10 @@ import (
 	"plume/internal/plugin/runtime/capext"
 )
 
-// BindCapextDeps 将唯一 RolePolicyStore、子会话原子网关、父队列事务与定时调度器接入 capext.Deps。
+// BindCapextDeps 将唯一 RolePolicyStore、子会话原子网关与父队列事务接入 capext.Deps。
 func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 	if h == nil || deps == nil {
 		return
-	}
-	if h.scheduled != nil {
-		h.scheduled.BindCapextDeps(deps)
 	}
 	cfg := capext.CollabSubsessionConfig{
 		Store:           store,
@@ -471,10 +468,6 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 		store = rt.Data.Store
 	}
 	h.roles.Restore(store)
-	unregSched := func() {}
-	if h.scheduled != nil {
-		unregSched = h.scheduled.AttachRuntime(pluginRT)
-	}
 
 	var prevFilter agent.SessionToolFilter
 	hookRegistered := false
@@ -569,7 +562,6 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 		unsubTasks()
 		unsubTrunc()
 		unsubDel()
-		unregSched()
 		h.roles.ClearAll()
 		if rt.Agent != nil {
 			// 无论 prevFilter 是否为 nil 都原样恢复，避免卸载后残留角色策略包装层。

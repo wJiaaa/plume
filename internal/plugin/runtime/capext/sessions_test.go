@@ -193,6 +193,9 @@ type fakeSessionOps struct {
 func (f *fakeSessionOps) ListJobs(_ context.Context, _ string) (any, error) {
 	return []string{"j1"}, nil
 }
+func (f *fakeSessionOps) ActiveSession(_ context.Context) (pluginapi.ActiveSessionContext, error) {
+	return pluginapi.ActiveSessionContext{SessionID: "active-1", ProjectID: "proj-1", CWD: "/work/demo", Model: "gpt-5"}, nil
+}
 func (f *fakeSessionOps) StopJob(_ context.Context, _, _ string) error { return nil }
 func (f *fakeSessionOps) JobOutput(_ context.Context, _, _ string) (string, error) {
 	return "stdout", nil

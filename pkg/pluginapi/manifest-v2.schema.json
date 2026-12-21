@@ -109,7 +109,9 @@
           "session.archived",
           "session.stopped",
           "context.reset",
-          "turn.finished"
+          "turn.finished",
+          "alarm.fired",
+          "notification.clicked"
         ]
       }
     },
@@ -308,9 +310,9 @@
             "sessions.read", "sessions.write", "sessions.subsession", "sessions.peer", "session.observe.all", "session.manage",
             "model.complete", "model.image", "usage.scan",
             "media.rw", "resources.register", "net.fetch", "system.trash",
-            "ui.publish", "ui.host_action", "engine.list",
+            "ui.publish", "ui.host_action", "ui.notifications", "engine.list",
             "appearance.read", "appearance.write",
-            "provider.default_model", "mcp.external_manage",
+            "provider.default_model", "mcp.external_manage", "alarms.manage",
             "global.shortcut", "screen.capture", "screen.pin", "clipboard.write", "files.export", "ops.ssh", "web.preview", "web.browser"
           ]
         },

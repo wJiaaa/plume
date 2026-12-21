@@ -92,11 +92,11 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 		t.Fatal("仅顶栏插件拖向快捷列表时必须被唯一入口约束拦截")
 	}
 
-	// 3. 拖入未固定区取消固定：将快捷列表「SSH 主机」拖到未固定功能区「拉取请求」上，完成取消固定。
+	// 3. 拖入未固定区取消固定：将快捷列表「SSH 主机」拖到未固定功能区「定时任务」上，完成取消固定。
 	sshInList, ok5 := tester.AccessByRole(ui.RoleListItem, "SSH 主机")
-	prRect, ok6 := tester.Find("拉取请求")
+	prRect, ok6 := tester.Find("定时任务")
 	if !ok5 || !ok6 {
-		t.Fatalf("未找到取消固定起止行：ssh=%v pr=%v", ok5, ok6)
+		t.Fatalf("未找到取消固定起止行：ssh=%v sched=%v", ok5, ok6)
 	}
 	dragBetween(
 		ui.Point{X: sshInList.Bounds.X + 48, Y: sshInList.Bounds.Y + sshInList.Bounds.H/2},
@@ -108,13 +108,13 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 
 	// 4. 从未固定区直接拖回顶部导航（放在 home 之上也应被安全钳制到 home 后首位）。
 	sshAvail, ok7 := tester.Find("SSH 主机")
-	schedTop, ok8 := tester.AccessByRole(ui.RoleListItem, "定时任务")
+	prTop, ok8 := tester.AccessByRole(ui.RoleListItem, "拉取请求")
 	if !ok7 || !ok8 {
-		t.Fatalf("未找到未固定区 SSH 或顶栏定时任务：ssh=%v sched=%v", ok7, ok8)
+		t.Fatalf("未找到未固定区 SSH 或顶栏拉取请求：ssh=%v pr=%v", ok7, ok8)
 	}
 	dragBetween(
 		ui.Point{X: sshAvail.X + 24, Y: sshAvail.Y + sshAvail.H/2},
-		ui.Point{X: schedTop.Bounds.X + 48, Y: schedTop.Bounds.Y - 12},
+		ui.Point{X: prTop.Bounds.X + 48, Y: prTop.Bounds.Y - 12},
 	)
 	gotTop := a.Prefs.ResolvedSidebarTopNav()
 	if len(gotTop) < 3 || gotTop[0] != stateprefs.SidebarTopNavHome || gotTop[1] != state.SidebarShortcutSSH {
@@ -166,7 +166,7 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 	// 模拟启动首帧插件尚未挂载，随后异步加载挂载（复刻真机启动路径）。
 	fx.setEnabled("plume.ssh", false)
 	fx.setEnabled("plume.image", false)
-	fx.setEnabled("plume.scheduled", false)
+	fx.setEnabled("com.plumeai.scheduled", false)
 	fx.setEnabled("plume.pr", false)
 
 	a := &state.App{SidebarOpen: true}
@@ -191,7 +191,7 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 	// 插件异步挂载完成
 	fx.setEnabled("plume.ssh", true)
 	fx.setEnabled("plume.image", true)
-	fx.setEnabled("plume.scheduled", true)
+	fx.setEnabled("com.plumeai.scheduled", true)
 	fx.setEnabled("plume.pr", true)
 	a.Signals.Notify(kit.DomainPlugins, kit.DomainSidebar)
 	tester.Frame()

@@ -25,7 +25,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func buildFull27BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
+func buildFull26BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
 	type slotDef struct {
 		pid, id, pageID string
 		kind            pluginapi.UISlotKind
@@ -33,10 +33,9 @@ func buildFull27BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
 		native          bool
 	}
 	defs := []slotDef{
-		// 27 项内置原生视图（V01–V25 + V15b + Stage 3.5 subagent-delivery）
+		// 26 项内置原生视图（V01–V25 不含已迁出市场的定时任务 + V15b + Stage 3.5 subagent-delivery）
 		{pid: "plume.worktree", kind: pluginapi.UISlotComposerChip, id: "worktree_chip", native: true},
 		{pid: "plume.worktree", kind: pluginapi.UISlotNativeSettings, id: "settings", native: true},
-		{pid: "plume.scheduled", kind: pluginapi.UISlotPage, id: "scheduled", native: true},
 		{pid: "plume.review", kind: pluginapi.UISlotToolCard, id: "review-brief-card", tools: []string{"review_brief"}, native: true},
 		{pid: "plume.sessions", kind: pluginapi.UISlotToolCard, id: "send-message-card", tools: []string{"send_message"}, native: true},
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotRequestCard, id: "offer-request", tools: []string{"spawn_session"}, native: true},
@@ -65,8 +64,6 @@ func buildFull27BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
 		// 保留的声明式轻槽位与命令入口
 		{pid: "plume.review", kind: pluginapi.UISlotNativeSettings, id: "settings"},
 		{pid: "plume.sessions", kind: pluginapi.UISlotNativeSettings, id: "settings"},
-		{pid: "plume.scheduled", kind: pluginapi.UISlotNativeSettings, id: "settings"},
-		{pid: "plume.scheduled", kind: pluginapi.UISlotComposerAbove, id: "alert"},
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotNativeSettings, id: "settings"},
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotGeneralSettings, id: "general-settings"},
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotEnvironmentSection, id: "started-sessions"},
@@ -114,15 +111,15 @@ func TestRegisterLookupAndValidateBuiltinViewBindings(t *testing.T) {
 			t.Fatalf("RegisterNativeView(%+v) must fail", k)
 		}
 	}
-	validKey := NativeViewKey{PluginID: "plume.scheduled", Slot: pluginapi.UISlotPage, SlotID: "scheduled"}
+	validKey := NativeViewKey{PluginID: "plume.image", Slot: pluginapi.UISlotPage, SlotID: "gallery"}
 	if err := mgr.RegisterNativeView(validKey, nil); err == nil {
 		t.Fatal("RegisterNativeView with nil renderer must fail")
 	}
 
-	// 2. 全量 27 项内置绑定 + 全部保留声明式槽位 + 同名外置条目共存，ValidateBuiltinViewBindings 必须通过。
-	catalog, keys := buildFull27BuiltinCatalogAndKeys()
-	if len(keys) != 27 {
-		t.Fatalf("expected 27 builtin native view keys, got %d", len(keys))
+	// 2. 全量 26 项内置绑定 + 全部保留声明式槽位 + 同名外置条目共存，ValidateBuiltinViewBindings 必须通过。
+	catalog, keys := buildFull26BuiltinCatalogAndKeys()
+	if len(keys) != 26 {
+		t.Fatalf("expected 26 builtin native view keys, got %d", len(keys))
 	}
 	for _, k := range keys {
 		if err := mgr.RegisterNativeView(k, noop); err != nil {
@@ -135,28 +132,28 @@ func TestRegisterLookupAndValidateBuiltinViewBindings(t *testing.T) {
 
 	// 追加外置同名同槽条目，核验 ValidateBuiltinViewBindings 不受外置干扰且 LookupNativeView 严禁命中外置。
 	extSame := ExternalSlotEntry{
-		PluginID: "plume.scheduled",
+		PluginID: "plume.image",
 		Origin:   "market",
-		Slot:     pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "scheduled", Entry: "ui/index.html", Presentation: pluginapi.PresentationHTML},
+		Slot:     pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery", Entry: "ui/index.html", Presentation: pluginapi.PresentationHTML},
 	}
 	if err := mgr.ValidateBuiltinViewBindings(append(slices.Clone(catalog), extSame)); err != nil {
-		t.Fatalf("ValidateBuiltinViewBindings failed on valid 27-entry catalog: %v", err)
+		t.Fatalf("ValidateBuiltinViewBindings failed on valid 26-entry catalog: %v", err)
 	}
 
 	// 3. LookupNativeView 仅 Origin == "builtin" 命中，任何外置或空来源均返回 false。
 	for _, origin := range []string{"market", "marketplace", "local", "env", ""} {
 		if fn, ok := mgr.LookupNativeView(ExternalSlotEntry{
-			PluginID: "plume.scheduled",
+			PluginID: "plume.image",
 			Origin:   origin,
-			Slot:     pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "scheduled"},
+			Slot:     pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery"},
 		}); ok || fn != nil {
 			t.Fatalf("LookupNativeView must reject non-builtin origin %q", origin)
 		}
 	}
 	if fn, ok := mgr.LookupNativeView(ExternalSlotEntry{
-		PluginID: "plume.scheduled",
+		PluginID: "plume.image",
 		Origin:   "builtin",
-		Slot:     pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "scheduled"},
+		Slot:     pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery"},
 	}); !ok || fn == nil {
 		t.Fatal("LookupNativeView must hit registered builtin slot")
 	}
@@ -181,7 +178,7 @@ func TestRegisterLookupAndValidateBuiltinViewBindings(t *testing.T) {
 	t.Run("slot_kind_mismatch_and_orphan_key_fail", func(t *testing.T) {
 		m2, _, _ := newTestHarness(t)
 		if err := m2.RegisterNativeView(NativeViewKey{
-			PluginID: "plume.scheduled", Slot: pluginapi.UISlotPanel, SlotID: "scheduled",
+			PluginID: "plume.image", Slot: pluginapi.UISlotPanel, SlotID: "gallery",
 		}, noop); err != nil {
 			t.Fatal(err)
 		}
@@ -191,8 +188,8 @@ func TestRegisterLookupAndValidateBuiltinViewBindings(t *testing.T) {
 			t.Fatal(err)
 		}
 		err := m2.ValidateBuiltinViewBindings([]ExternalSlotEntry{{
-			PluginID: "plume.scheduled", Origin: "builtin",
-			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "scheduled"},
+			PluginID: "plume.image", Origin: "builtin",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery"},
 		}})
 		if err == nil || !strings.Contains(err.Error(), "slot kind mismatch") || !strings.Contains(err.Error(), "plume.ghost") {
 			t.Fatalf("expected kind mismatch + orphan errors, got %v", err)
@@ -419,7 +416,7 @@ func TestAdapterRoutesBuiltinNativeSlotsExclusivelyWithoutDualProducer(t *testin
 			Document: uischema.Document{SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotNativeSettings, ID: "settings", Title: "KEEP-REVIEW-DECL"},
 		},
 		{
-			Owner: "plume.scheduled", OwnerName: "Scheduled", Generation: "g1", SurfaceID: "ext:plume.scheduled:alert",
+			Owner: "com.plumeai.scheduled", OwnerName: "Scheduled", Generation: "g1", SurfaceID: "ext:com.plumeai.scheduled:alert",
 			Document: uischema.Document{SchemaVersion: uischema.SchemaVersion, Slot: uischema.SlotComposerAbove, ID: "alert", Title: "KEEP-SCHED-ALERT"},
 		},
 	})
@@ -438,7 +435,7 @@ func TestAdapterRoutesBuiltinNativeSlotsExclusivelyWithoutDualProducer(t *testin
 				{PluginID: "plume.spawn-session", Origin: "builtin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotRequestCard, ID: "offer-request", Tools: []string{"spawn_session"}}},
 				{PluginID: "plume.worktree", Origin: "builtin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotComposerChip, ID: "worktree_chip"}},
 				{PluginID: "plume.spawn-session", Origin: "builtin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotComposerAbove, ID: "spawn-composer-above"}},
-				{PluginID: "plume.scheduled", Origin: "builtin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotComposerAbove, ID: "alert"}},
+				{PluginID: "com.plumeai.scheduled", Origin: "market", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotComposerAbove, ID: "alert"}},
 			}
 		},
 	})
@@ -519,7 +516,7 @@ func TestNativeViewUIThreadPostReactiveCleanAndExternalSameIDRejected(t *testing
 	var builtinHits atomic.Int32
 	rpcReady := make(chan struct{}, 1)
 	if err := mgr.RegisterNativeView(NativeViewKey{
-		PluginID: "plume.scheduled", Slot: pluginapi.UISlotPage, SlotID: "scheduled",
+		PluginID: "plume.image", Slot: pluginapi.UISlotPage, SlotID: "gallery",
 	}, func(v pluginsurface.View) {
 		builtinHits.Add(1)
 		statusSig := ui.NewSignal("init")
@@ -530,7 +527,7 @@ func TestNativeViewUIThreadPostReactiveCleanAndExternalSameIDRejected(t *testing
 		ui.OnCleanup(unsub)
 		c := ui.Current()
 		c.Post(func() {
-			v.Call("scheduled.list", json.RawMessage(`{}`), func(res json.RawMessage, err error) {
+			v.Call("gallery.list", json.RawMessage(`{}`), func(res json.RawMessage, err error) {
 				if err != nil {
 					statusSig.Set("err:" + err.Error())
 				} else {
@@ -542,7 +539,7 @@ func TestNativeViewUIThreadPostReactiveCleanAndExternalSameIDRejected(t *testing
 				}
 			})
 		})
-		ui.Column().Key("sched-test-root").Children(func() {
+		ui.Column().Key("gallery-test-root").Children(func() {
 			ui.Text(statusSig.Get)
 			ui.Text(eventSig.Get)
 		})
@@ -556,8 +553,8 @@ func TestNativeViewUIThreadPostReactiveCleanAndExternalSameIDRejected(t *testing
 		WindowIDFn: func() string { return "win-main" },
 		CatalogFn: func() []ExternalSlotEntry {
 			return []ExternalSlotEntry{{
-				PluginID: "plume.scheduled", Origin: curOrigin, Generation: "g1",
-				Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "scheduled", Entry: "ui/index.html"},
+				PluginID: "plume.image", Origin: curOrigin, Generation: "g1",
+				Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery", Entry: "ui/index.html"},
 			}}
 		},
 	})
@@ -566,7 +563,7 @@ func TestNativeViewUIThreadPostReactiveCleanAndExternalSameIDRejected(t *testing
 	pal.Reduced = true
 	tt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(pal))
-		adapter.BuildRailPage(locales.Messages{}, "ext:plume.scheduled:scheduled", 800, 600)
+		adapter.BuildRailPage(locales.Messages{}, "ext:plume.image:gallery", 800, 600)
 	}, 800, 600)
 	tt.Frame()
 	tt.Frame()
@@ -588,16 +585,16 @@ waitRPC:
 		}
 	}
 	tt.Frame()
-	if !tt.HasText(`{"status":"loaded:scheduled.list"}`) {
+	if !tt.HasText(`{"status":"loaded:gallery.list"}`) {
 		t.Fatal("UI-thread Call callback did not update reactive text")
 	}
 
 	// 验证插件事件与宿主事件均经 uiCtx.Post 投递且零反应式违例。
-	if !mgr.DispatchHostNativeViewEvent("ext:plume.scheduled:scheduled", "scheduled", "scheduled.changed", json.RawMessage(`{"refresh":true}`)) {
+	if !mgr.DispatchHostNativeViewEvent("ext:plume.image:gallery", "gallery", "gallery.changed", json.RawMessage(`{"refresh":true}`)) {
 		t.Fatal("DispatchHostNativeViewEvent failed for active page")
 	}
 	tt.Frame()
-	if !tt.HasText(`scheduled.changed:{"refresh":true}`) {
+	if !tt.HasText(`gallery.changed:{"refresh":true}`) {
 		t.Fatal("UI-thread Subscribe callback did not deliver host event")
 	}
 	if u := tt.Untracked(); len(u) > 0 {
@@ -617,7 +614,7 @@ waitRPC:
 	hitsBefore := builtinHits.Load()
 	ttExt := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(pal))
-		adapter.BuildRailPage(locales.Messages{}, "ext:plume.scheduled:scheduled", 800, 600)
+		adapter.BuildRailPage(locales.Messages{}, "ext:plume.image:gallery", 800, 600)
 	}, 800, 600)
 	ttExt.Frame()
 	ttExt.Close()
@@ -641,7 +638,7 @@ func TestBuildComposerAboveHidesDisabledAlertUpdatesReactivelyAndSkipsChild(t *t
 
 	surfState := pluginsurface.NewState(nil)
 	surfState.SetSurfaces([]pluginsurface.Surface{{
-		Owner: "plume.scheduled", OwnerName: "定时任务", Generation: "g1", SurfaceID: "alert", Revision: 1,
+		Owner: "com.plumeai.scheduled", OwnerName: "定时任务", Generation: "g1", SurfaceID: "alert", Revision: 1,
 		Document: uischema.Document{
 			SchemaVersion: uischema.SchemaVersion,
 			Slot:          uischema.SlotComposerAbove,
@@ -659,7 +656,7 @@ func TestBuildComposerAboveHidesDisabledAlertUpdatesReactivelyAndSkipsChild(t *t
 		CatalogFn: func() []ExternalSlotEntry {
 			return []ExternalSlotEntry{
 				{PluginID: "plume.spawn-session", Origin: "builtin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotComposerAbove, ID: "spawn-composer-above"}},
-				{PluginID: "plume.scheduled", Origin: "builtin", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotComposerAbove, ID: "alert"}},
+				{PluginID: "com.plumeai.scheduled", Origin: "market", Generation: "g1", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotComposerAbove, ID: "alert"}},
 			}
 		},
 	})
@@ -684,7 +681,7 @@ func TestBuildComposerAboveHidesDisabledAlertUpdatesReactivelyAndSkipsChild(t *t
 	// 变为活跃失败提醒后应响应式出现，不带「插件 · 定时任务」卡片表头。
 	surfState.SetSurfaces([]pluginsurface.Surface{
 		{
-			Owner: "plume.scheduled", OwnerName: "定时任务", Generation: "g1", SurfaceID: "alert", Revision: 2,
+			Owner: "com.plumeai.scheduled", OwnerName: "定时任务", Generation: "g1", SurfaceID: "alert", Revision: 2,
 			Document: uischema.Document{
 				SchemaVersion: uischema.SchemaVersion,
 				Slot:          uischema.SlotComposerAbove,
@@ -733,7 +730,7 @@ func TestBuildComposerAboveHidesDisabledAlertUpdatesReactivelyAndSkipsChild(t *t
 
 	// 主会话再次清空回 Disabled + 空 Nodes 时立即消失。
 	surfState.SetSurfaces([]pluginsurface.Surface{{
-		Owner: "plume.scheduled", OwnerName: "定时任务", Generation: "g1", SurfaceID: "alert", Revision: 3,
+		Owner: "com.plumeai.scheduled", OwnerName: "定时任务", Generation: "g1", SurfaceID: "alert", Revision: 3,
 		Document: uischema.Document{
 			SchemaVersion: uischema.SchemaVersion,
 			Slot:          uischema.SlotComposerAbove,

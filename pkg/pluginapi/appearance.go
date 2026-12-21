@@ -1,5 +1,14 @@
-// appearance.go 定义 Plume v2.5 宿主运行期外观读写能力（appearance.read / appearance.write）的强类型载荷契约。
+// appearance.go 定义宿主运行期外观读写能力（appearance.read / appearance.write）、
+// 通用顶栏通知中心能力（ui.notifications）与活动会话上下文（sessions.read/active）的强类型载荷契约。
 package pluginapi
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
+)
 
 // AppearanceActionGetState 等常量定义 appearance.read 与 appearance.write 能力支持的受控动作名。
 const (
@@ -134,4 +143,155 @@ type AppearanceSystemThemeRequest struct {
 	ThemeSource  string `json:"themeSource"`
 	SurfaceID    string `json:"surfaceId,omitempty"`
 	GestureToken string `json:"gestureToken"`
+}
+
+// NotificationActionUpsert 等常量定义通用通知中心能力（ui.notifications）支持的动作名。
+const (
+	NotificationActionUpsert = "upsert"
+	NotificationActionRemove = "remove"
+	NotificationActionList   = "list"
+	NotificationActionClear  = "clear"
+)
+
+// NotificationTone 定义顶栏通知条目的语义色调枚举。
+const (
+	NotificationToneInfo    = "info"
+	NotificationToneSuccess = "success"
+	NotificationToneWarning = "warning"
+	NotificationToneDanger  = "danger"
+)
+
+const (
+	// MaxNotificationTitleRunes 是单条通知标题的最大字符数。
+	MaxNotificationTitleRunes = 200
+	// MaxNotificationStatusRunes 是单条通知状态标签的最大字符数。
+	MaxNotificationStatusRunes = 64
+	// MaxNotificationPayloadBytes 是单条通知附带点击回传载荷的最大字节数（8 KiB）。
+	MaxNotificationPayloadBytes = 8 * 1024
+	// MaxNotificationsPerPlugin 是单个插件可同时维护的持久通知条目上限。
+	MaxNotificationsPerPlugin = 64
+)
+
+// NotificationSpec 描述插件向宿主顶栏通知中心发布的一条持久化通知条目（按插件 ID 自动命名空间隔离）。
+type NotificationSpec struct {
+	ID             string          `json:"id"`
+	Title          string          `json:"title"`
+	Status         string          `json:"status,omitempty"`
+	Tone           string          `json:"tone,omitempty"`
+	Unread         bool            `json:"unread"`
+	Priority       int             `json:"priority,omitempty"`
+	SessionID      string          `json:"sessionId,omitempty"`
+	PageSlotID     string          `json:"pageSlotId,omitempty"`
+	AutoReadOnPage bool            `json:"autoReadOnPage,omitempty"`
+	ActionID       string          `json:"actionId,omitempty"`
+	Payload        json.RawMessage `json:"payload,omitempty"`
+}
+
+// ValidateNotificationSpec 规范化并严格校验通用通知条目。
+func ValidateNotificationSpec(spec *NotificationSpec) error {
+	if spec == nil {
+		return NewError(CodeInvalidArgument, "notification spec is required")
+	}
+	spec.ID = strings.TrimSpace(spec.ID)
+	if !manifestcheck.IsValidOpaqueRef(spec.ID) {
+		return NewError(CodeInvalidArgument, "invalid notification id")
+	}
+	spec.Title = strings.TrimSpace(spec.Title)
+	if spec.Title == "" || len([]rune(spec.Title)) > MaxNotificationTitleRunes {
+		return NewError(CodeInvalidArgument, "notification title must be 1..200 runes")
+	}
+	spec.Status = strings.TrimSpace(spec.Status)
+	if len([]rune(spec.Status)) > MaxNotificationStatusRunes {
+		return NewError(CodeInvalidArgument, "notification status exceeds 64 runes")
+	}
+	spec.Tone = strings.ToLower(strings.TrimSpace(spec.Tone))
+	if spec.Tone == "" {
+		spec.Tone = NotificationToneInfo
+	}
+	switch spec.Tone {
+	case NotificationToneInfo, NotificationToneSuccess, NotificationToneWarning, NotificationToneDanger:
+	default:
+		return NewError(CodeInvalidArgument, fmt.Sprintf("unsupported notification tone %q", spec.Tone))
+	}
+	if spec.Priority < 0 {
+		spec.Priority = 0
+	}
+	if spec.Priority > 10 {
+		spec.Priority = 10
+	}
+	spec.SessionID = strings.TrimSpace(spec.SessionID)
+	if spec.SessionID != "" && !manifestcheck.IsValidOpaqueRef(spec.SessionID) {
+		return NewError(CodeInvalidArgument, "invalid notification sessionId")
+	}
+	spec.PageSlotID = strings.TrimSpace(spec.PageSlotID)
+	if spec.PageSlotID != "" && !manifestcheck.IsValidOpaqueRef(spec.PageSlotID) {
+		return NewError(CodeInvalidArgument, "invalid notification pageSlotId")
+	}
+	spec.ActionID = strings.TrimSpace(spec.ActionID)
+	if spec.ActionID != "" && !manifestcheck.IsValidOpaqueRef(spec.ActionID) {
+		return NewError(CodeInvalidArgument, "invalid notification actionId")
+	}
+	if len(spec.Payload) > MaxNotificationPayloadBytes {
+		return NewError(CodeInvalidArgument, "notification payload exceeds 8 KiB limit")
+	}
+	if len(spec.Payload) > 0 && !json.Valid(spec.Payload) {
+		return NewError(CodeInvalidArgument, "notification payload must be valid JSON")
+	}
+	return nil
+}
+
+// NotificationUpsertRequest 描述创建或更新单条通知的请求载荷（ui.notifications/upsert）。
+type NotificationUpsertRequest struct {
+	Notification NotificationSpec `json:"notification"`
+}
+
+// NotificationUpsertResponse 描述写入通知后的确认载荷（ui.notifications/upsert）。
+type NotificationUpsertResponse struct {
+	Notification NotificationSpec `json:"notification"`
+}
+
+// NotificationRemoveRequest 描述删除单条通知的请求载荷（ui.notifications/remove）。
+type NotificationRemoveRequest struct {
+	ID string `json:"id"`
+}
+
+// NotificationRemoveResponse 描述删除单条通知后的确认载荷（ui.notifications/remove）。
+type NotificationRemoveResponse struct {
+	OK      bool `json:"ok"`
+	Removed int  `json:"removed"`
+}
+
+// NotificationListRequest 描述列举当前插件全部通知的空请求载荷（ui.notifications/list）。
+type NotificationListRequest struct{}
+
+// NotificationListResponse 描述当前插件全部通知列表（ui.notifications/list）。
+type NotificationListResponse struct {
+	Notifications []NotificationSpec `json:"notifications"`
+}
+
+// NotificationClearRequest 描述清空当前插件全部通知的空请求载荷（ui.notifications/clear）。
+type NotificationClearRequest struct{}
+
+// NotificationClearResponse 描述清空当前插件全部通知后的确认载荷（ui.notifications/clear）。
+type NotificationClearResponse struct {
+	OK      bool `json:"ok"`
+	Removed int  `json:"removed"`
+}
+
+// NotificationClickedPayload 是用户点击带 actionId 的插件通知时经 notification.clicked 回传给插件的载荷。
+type NotificationClickedPayload struct {
+	NotificationID string          `json:"notificationId"`
+	ActionID       string          `json:"actionId,omitempty"`
+	SessionID      string          `json:"sessionId,omitempty"`
+	PageSlotID     string          `json:"pageSlotId,omitempty"`
+	Payload        json.RawMessage `json:"payload,omitempty"`
+}
+
+// ActiveSessionContext 描述宿主当前激活窗口的会话、工作区项目、工作目录与当前模型引擎上下文（sessions.read/active）。
+type ActiveSessionContext struct {
+	SessionID string `json:"sessionId,omitempty"`
+	ProjectID string `json:"projectId,omitempty"`
+	CWD       string `json:"cwd,omitempty"`
+	Model     string `json:"model,omitempty"`
+	HarnessID string `json:"harnessId,omitempty"`
 }

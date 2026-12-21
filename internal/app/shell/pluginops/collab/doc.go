@@ -1,4 +1,4 @@
-// Package collab 承载主壳层协作子会话、角色工具策略、任务投影、协作面板路由与持久化定时任务宿主。
+// Package collab 承载主壳层协作子会话、角色工具策略、任务投影与协作面板路由。
 //
 // 依赖边界：
 //   - 同域仅单向依赖 internal/app/shell/sessionctl、internal/app/shell/turnctl 与 internal/app/shell/turnhost；

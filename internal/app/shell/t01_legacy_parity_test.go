@@ -1,5 +1,5 @@
-// t01_legacy_parity_test.go 补齐 T01（c9e681b7）主壳层 6 项历史防回归测试缺口：
-// #10 IsSessionRunning 超时/取消/无 RT 时 fail-closed、#22 定时任务叠跑守卫（子智能体/BgJobs/审批）、
+// t01_legacy_parity_test.go 补齐 T01（c9e681b7）主壳层 5 项历史防回归测试缺口：
+// #10 IsSessionRunning 超时/取消/无 RT 时 fail-closed、
 // #122 预览复制整页缺写入器拒报成功/写合法 PNG/离屏抓图失败回退缓存静帧、
 // #164/#165 浏览器标题与面板变更信号收窄（零 DomainPlugins、面板关闭无副窗零通知）、
 // #167 独立弹出浏览器窗更新标签标题补发 DomainPanel 驱动副窗原地刷新。
@@ -23,13 +23,6 @@ import (
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
-	"plume/internal/core/agent"
-	"plume/internal/core/agent/delivery"
-	"plume/internal/core/agent/runtime/bgjobs"
-	"plume/internal/core/agent/runtime/wakeups"
-	"plume/internal/core/agent/workflow"
-	"plume/internal/core/session"
-	"plume/internal/core/workspace/scratch"
 	"plume/internal/infra/locales"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	webpreview "plume/internal/plugin/builtin/web/preview"
@@ -94,124 +87,6 @@ func TestIsSessionRunningAsync_FailClosedOnTimeoutOrCancel(t *testing.T) {
 	}
 	if resp, err := nilRTOps.Status(context.Background(), pluginapi.WorktreeStatusRequest{SessionID: ""}); err != nil || resp.Running {
 		t.Fatalf("a.RT == nil 但 sid == \"\" 时应返回 false：resp=%+v err=%v", resp, err)
-	}
-}
-
-// #22: 通过 evalScheduledSessionLive、shellScheduledTurnHost.IsSessionBusy 与 inspectScheduledTaskSessions 校验：
-// 子智能体（ChildTasks/子会话）、一次性后台命令（KindCommand）与待审批阻塞叠跑，
-// 而 schedule_wakeup 与 monitor（KindMonitor）常驻任务不阻塞。
-func TestOverlapGuardSubagentsBgJobsAndWaitingApprovalBadge(t *testing.T) {
-	h := newHarness(t)
-	h.app.RT.BindDispatch(func(fn func()) { fn() })
-	t.Cleanup(func() { h.app.RT.BindDispatch(func(fn func()) { h.updates <- fn }) })
-
-	ctx := context.Background()
-	sess, err := h.store.Create(ctx)
-	if err != nil {
-		t.Fatalf("Create session: %v", err)
-	}
-	sid := sess.ID
-	turnHost := h.app.collab.Scheduled()
-
-	if running, waiting := turnHost.EvalSessionLive(ctx, sid); running || waiting {
-		t.Fatalf("idle session should not be running/waiting: running=%v waiting=%v", running, waiting)
-	}
-	if turnHost.IsSessionBusy(ctx, sid) {
-		t.Fatal("idle session should not be considered busy")
-	}
-	if st := turnHost.InspectTaskSessions(ctx, []string{sid})[sid]; !st.Exists || st.Running || st.WaitingApproval {
-		t.Fatalf("idle session inspect mismatch: %+v", st)
-	}
-
-	// 1. 未结束的子智能体（ChildTasks running）阻塞叠跑，完成后放行。
-	h.app.RT.Collab.ChildTasks().Enqueue(delivery.ChildTask{
-		ID: "ct-sub-1", ParentID: sid, ChildID: "sub-child-1", Title: "后台审阅", Status: delivery.ChildTaskRunning,
-	})
-	if running, _ := turnHost.EvalSessionLive(ctx, sid); !running || !turnHost.IsSessionBusy(ctx, sid) {
-		t.Fatal("active subagent task must mark parent session running for overlap guard")
-	}
-	if st := turnHost.InspectTaskSessions(ctx, []string{sid})[sid]; !st.Running {
-		t.Fatalf("InspectTaskSessions must report running for active subagent: %+v", st)
-	}
-	h.app.RT.Collab.ChildTasks().Complete("ct-sub-1")
-	if running, waiting := turnHost.EvalSessionLive(ctx, sid); running || waiting || turnHost.IsSessionBusy(ctx, sid) {
-		t.Fatal("completed subagent task should release overlap guard")
-	}
-
-	// 2. 独立子智能体会话（Owner=plume.subagents）待审批时必须阻塞并标记 waiting=true。
-	childSID := "sub-child-approval"
-	h.app.Sessions = append(h.app.Sessions, session.Summary{
-		ID: childSID, ParentSessionID: sid, Owner: "plume.subagents",
-	})
-	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
-		Req: agent.ApprovalRequest{SessionID: childSID, ToolName: "bash", Title: "子智能体命令审批"},
-	})
-	if running, waiting := turnHost.EvalSessionLive(ctx, sid); running || !waiting || !turnHost.IsSessionBusy(ctx, sid) {
-		t.Fatalf("subagent pending approval must mark waiting=true and busy: running=%v waiting=%v", running, waiting)
-	}
-	if st := turnHost.InspectTaskSessions(ctx, []string{sid})[sid]; st.Running || !st.WaitingApproval {
-		t.Fatalf("InspectTaskSessions must report waiting=true for subagent approval: %+v", st)
-	}
-	h.app.AgentRuntime.Approvals = nil
-
-	// 3. schedule_wakeup 唤醒定时器不阻塞叠跑。
-	wMgr := wakeups.NewManager(nil, nil)
-	t.Cleanup(func() { wMgr.Close() })
-	h.app.RT.Ext.Wakeups = wMgr
-	_, _, _ = wMgr.ScheduleWakeup(sid, "wc-1", 3600, "check status", "poll")
-	if running, waiting := turnHost.EvalSessionLive(ctx, sid); running || waiting || turnHost.IsSessionBusy(ctx, sid) {
-		t.Fatal("schedule_wakeup must NOT block scheduled overlap guard")
-	}
-
-	// 4. monitor 常驻后台任务（KindMonitor）不阻塞叠跑。
-	bgMgr := bgjobs.NewManager(scratch.NewManager(t.TempDir()), nil, nil)
-	bgMgr.SetSoftStopGrace(50 * time.Millisecond)
-	t.Cleanup(func() { bgMgr.CloseAll() })
-	h.app.RT.Ext.BgJobs = bgMgr
-
-	monJob, err := bgMgr.Launch(bgjobs.LaunchRequest{
-		SessionID: sid, Kind: bgjobs.KindMonitor, Command: "exec sleep 5", CWD: t.TempDir(),
-	})
-	if err != nil {
-		t.Fatalf("launch monitor job: %v", err)
-	}
-	if running, waiting := turnHost.EvalSessionLive(ctx, sid); running || waiting || turnHost.IsSessionBusy(ctx, sid) {
-		t.Fatal("monitor background job must NOT block scheduled overlap guard")
-	}
-	_ = bgMgr.Kill(monJob.ID, true)
-
-	// 5. 一次性后台命令（KindCommand）运行中必须阻塞叠跑，结束后放行。
-	cmdJob, err := bgMgr.Launch(bgjobs.LaunchRequest{
-		SessionID: sid, Kind: bgjobs.KindCommand, Command: "exec sleep 5", CWD: t.TempDir(),
-	})
-	if err != nil {
-		t.Fatalf("launch one-shot command job: %v", err)
-	}
-	if running, _ := turnHost.EvalSessionLive(ctx, sid); !running || !turnHost.IsSessionBusy(ctx, sid) {
-		t.Fatal("running one-shot background command must block scheduled overlap guard")
-	}
-	_ = bgMgr.Kill(cmdJob.ID, true)
-	deadline := time.After(3 * time.Second)
-	tick := time.NewTicker(15 * time.Millisecond)
-	defer tick.Stop()
-	for turnHost.IsSessionBusy(ctx, sid) {
-		select {
-		case <-tick.C:
-		case <-deadline:
-			t.Fatal("stopped one-shot command should release overlap guard")
-		}
-	}
-
-	// 6. 父会话 ask_user 审批/问答请求必须标记 waiting=true 并阻塞叠跑。
-	h.app.AgentRuntime.Approvals = append(h.app.AgentRuntime.Approvals, &state.PendingApproval{
-		Req:      agent.ApprovalRequest{SessionID: sid, ToolName: "ask_user", Title: "请确认发布环境"},
-		HumanReq: &workflow.HumanRequest{SessionID: sid},
-	})
-	if _, waiting := turnHost.EvalSessionLive(ctx, sid); !waiting || !turnHost.IsSessionBusy(ctx, sid) {
-		t.Fatal("pending ask_user approval on parent session must mark waiting=true and block overlap")
-	}
-	if st := turnHost.InspectTaskSessions(ctx, []string{sid})[sid]; !st.WaitingApproval {
-		t.Fatalf("InspectTaskSessions must report waiting=true for ask_user: %+v", st)
 	}
 }
 

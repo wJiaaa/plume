@@ -145,7 +145,6 @@ func Run() {
 		}
 		cancel()
 		a.rollbackPluginUIManager(pluginRT)
-		a.collab.Scheduled().Close()
 		a.ssh.Close()
 		a.web.Close()
 		pluginRT = nil

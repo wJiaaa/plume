@@ -709,7 +709,7 @@ func TestPageSidebarPaneReactiveMount(t *testing.T) {
 func TestComposerAboveHiddenDisabledAndReactiveBanner(t *testing.T) {
 	st := NewState(nil)
 	st.SetSurfaces([]Surface{{
-		Owner: "plume.scheduled", OwnerName: "定时任务", Generation: "g1", SurfaceID: "alert", Revision: 1,
+		Owner: "com.plumeai.scheduled", OwnerName: "定时任务", Generation: "g1", SurfaceID: "alert", Revision: 1,
 		Document: uischema.Document{
 			SchemaVersion: uischema.SchemaVersion,
 			Slot:          uischema.SlotComposerAbove,
@@ -734,7 +734,7 @@ func TestComposerAboveHiddenDisabledAndReactiveBanner(t *testing.T) {
 
 	// 切为活跃失败提醒后应响应式出现，且走紧凑横幅样式（不显示「插件 · 定时任务」卡片头）。
 	st.SetSurfaces([]Surface{{
-		Owner: "plume.scheduled", OwnerName: "定时任务", Generation: "g1", SurfaceID: "alert", Revision: 2,
+		Owner: "com.plumeai.scheduled", OwnerName: "定时任务", Generation: "g1", SurfaceID: "alert", Revision: 2,
 		Document: uischema.Document{
 			SchemaVersion: uischema.SchemaVersion,
 			Slot:          uischema.SlotComposerAbove,
@@ -757,7 +757,7 @@ func TestComposerAboveHiddenDisabledAndReactiveBanner(t *testing.T) {
 
 	// 再次清空回 Disabled + 空 Nodes：非减动效下先保留最近快照平稳折叠，260ms 收起完成后完全卸载。
 	st.SetSurfaces([]Surface{{
-		Owner: "plume.scheduled", OwnerName: "定时任务", Generation: "g1", SurfaceID: "alert", Revision: 3,
+		Owner: "com.plumeai.scheduled", OwnerName: "定时任务", Generation: "g1", SurfaceID: "alert", Revision: 3,
 		Document: uischema.Document{
 			SchemaVersion: uischema.SchemaVersion,
 			Slot:          uischema.SlotComposerAbove,
@@ -783,7 +783,7 @@ func TestComposerAboveHiddenDisabledAndReactiveBanner(t *testing.T) {
 func TestComposerAboveReduceMotionCollapsesImmediately(t *testing.T) {
 	st := NewState(nil)
 	st.SetSurfaces([]Surface{{
-		Owner: "plume.scheduled", OwnerName: "定时任务", Generation: "g1", SurfaceID: "alert", Revision: 1,
+		Owner: "com.plumeai.scheduled", OwnerName: "定时任务", Generation: "g1", SurfaceID: "alert", Revision: 1,
 		Document: uischema.Document{
 			SchemaVersion: uischema.SchemaVersion,
 			Slot:          uischema.SlotComposerAbove,
@@ -808,7 +808,7 @@ func TestComposerAboveReduceMotionCollapsesImmediately(t *testing.T) {
 	}
 
 	st.SetSurfaces([]Surface{{
-		Owner: "plume.scheduled", OwnerName: "定时任务", Generation: "g1", SurfaceID: "alert", Revision: 2,
+		Owner: "com.plumeai.scheduled", OwnerName: "定时任务", Generation: "g1", SurfaceID: "alert", Revision: 2,
 		Document: uischema.Document{
 			SchemaVersion: uischema.SchemaVersion,
 			Slot:          uischema.SlotComposerAbove,

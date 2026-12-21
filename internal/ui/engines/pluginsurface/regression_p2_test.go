@@ -93,7 +93,7 @@ func TestSectionCardFullBleedDivider(t *testing.T) {
 	// 2. 真渲染像素验证：卡片正文保持左右 16px 内边距，而无标签分割线通栏延伸至左右 1px 边框内缘。
 	st := NewState(nil)
 	surf := Surface{
-		Owner: "plume.scheduled", Generation: "g1", SurfaceID: "card-div", SlotID: "scheduled", Revision: 1,
+		Owner: "com.plumeai.scheduled", Generation: "g1", SurfaceID: "card-div", SlotID: "scheduled", Revision: 1,
 		Document: uischema.Document{
 			SchemaVersion: uischema.SchemaVersion,
 			Slot:          uischema.SlotModal,

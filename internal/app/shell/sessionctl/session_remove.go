@@ -68,6 +68,9 @@ func (s *Controller) CleanupDeletedSessions(ids []string, settled map[string]boo
 
 // ApplyPluginSessionWrite 在主线程结清插件已提交的生命周期操作，再重读以淘汰在途旧列表。
 func (s *Controller) ApplyPluginSessionWrite(change capext.SessionWrite) {
+	if change.Created != nil && !s.deletedSessionIDs[change.Created.ID] {
+		s.App.InsertSessionSummary(*change.Created, 0)
+	}
 	if change.Archive != nil && !s.deletedSessionIDs[change.Archive.ID] {
 		sidebarsess.ApplyCommittedArchive(s.App, s.SidebarSess, *change.Archive)
 	}

@@ -240,7 +240,6 @@ const (
 	MaxFontStackLen                      = stateprefs.MaxFontStackLen
 	SidebarTopNavHome                    = stateprefs.SidebarTopNavHome
 	SidebarShortcutExtensions            = stateprefs.SidebarShortcutExtensions
-	SidebarShortcutScheduled             = stateprefs.SidebarShortcutScheduled
 	SidebarShortcutGallery               = stateprefs.SidebarShortcutGallery
 	SidebarShortcutSSH                   = stateprefs.SidebarShortcutSSH
 	SidebarShortcutPullRequests          = stateprefs.SidebarShortcutPullRequests

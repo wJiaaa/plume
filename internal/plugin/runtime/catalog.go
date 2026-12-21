@@ -334,7 +334,7 @@ func (rt *Runtime) PublishLifecycle(ctx context.Context, ev pluginapi.HookEvent)
 		return
 	}
 	if rt.baseCtx == nil {
-		rt.host.Emit(ev)
+		rt.host.EmitWithOwnerWake(ctx, ev, rt.resolveEventSessionOwner(ctx, ev))
 		return
 	}
 	rt.ensureHookWorker()
@@ -345,6 +345,39 @@ func (rt *Runtime) PublishLifecycle(ctx context.Context, ev pluginapi.HookEvent)
 	default:
 		// 转发队列已满时按有界策略丢弃，绝不阻塞 UI 线程或事件广播者。
 	}
+}
+
+func (rt *Runtime) resolveEventSessionOwner(ctx context.Context, ev pluginapi.HookEvent) string {
+	sid := strings.TrimSpace(ev.SessionID)
+	if sid == "" {
+		return ""
+	}
+	switch ev.Name {
+	case pluginapi.EventTurnFinished, pluginapi.EventSessionOpened, pluginapi.EventSessionDeleted:
+	default:
+		return ""
+	}
+	rt.mu.RLock()
+	fn := rt.sessionOwnerFn
+	rt.mu.RUnlock()
+	var owner string
+	if fn != nil {
+		owner = strings.TrimSpace(fn(ctx, sid))
+	}
+	if owner == "" {
+		if v, ok := rt.ownedSessCache.Load(sid); ok {
+			if s, okStr := v.(string); okStr {
+				owner = strings.TrimSpace(s)
+			}
+		}
+	}
+	if owner == "" && rt.notifs != nil {
+		owner = rt.notifs.FindPluginBySession(sid)
+	}
+	if ev.Name == pluginapi.EventSessionDeleted {
+		rt.ownedSessCache.Delete(sid)
+	}
+	return owner
 }
 
 func (rt *Runtime) ensureHookWorker() {
@@ -359,7 +392,7 @@ func (rt *Runtime) ensureHookWorker() {
 					if rt.baseCtx.Err() != nil {
 						return
 					}
-					rt.host.Emit(ev)
+					rt.host.EmitWithOwnerWake(rt.baseCtx, ev, rt.resolveEventSessionOwner(rt.baseCtx, ev))
 				}
 			}
 		}()

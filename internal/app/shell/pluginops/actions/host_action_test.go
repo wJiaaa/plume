@@ -123,8 +123,8 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 	t.Cleanup(mgr.Close)
 	extUI := newTestExtUI(t, mgr, []pluginui.ExternalSlotEntry{
 		{
-			PluginID: "plume.scheduled", Origin: "builtin", DisplayName: "Scheduled", Generation: "g1",
-			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "scheduled", Title: "Scheduled"},
+			PluginID: "plume.image", Origin: "builtin", DisplayName: "Image", Generation: "g1",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery", Title: "Image"},
 		},
 		{
 			PluginID: "plume.browser", Origin: "builtin", DisplayName: "Browser", Generation: "g1",
@@ -201,7 +201,7 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 	// 1. 跨插件面板与独立页劫持全部拒绝。
 	for _, bad := range []string{
 		"ext:plume.browser:browser-panel",
-		"ext:plume.scheduled:scheduled",
+		"ext:plume.image:gallery",
 		"terminal",
 		"files",
 		"unregistered",
@@ -231,16 +231,16 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 		t.Fatalf("期望打开 ext:ext.evil:evil-panel，实际=%v", launched)
 	}
 
-	if _, err := h.Handle(context.Background(), "plume.scheduled", uischema.HostAction{
+	if _, err := h.Handle(context.Background(), "plume.image", uischema.HostAction{
 		Kind:         uischema.HostActionOpenPanel,
-		Target:       "scheduled",
+		Target:       "gallery",
 		GestureToken: "g3",
 	}); err != nil {
 		t.Fatalf("本插件自有独立页应放行: %v", err)
 	}
 	var activeRail string
 	uiLoop.Run(func() { activeRail = app.MainWindow().ActivePluginRailPage })
-	if activeRail != "ext:plume.scheduled:scheduled" {
+	if activeRail != "ext:plume.image:gallery" {
 		t.Fatalf("期望切换到自有独立页，实际=%q", activeRail)
 	}
 

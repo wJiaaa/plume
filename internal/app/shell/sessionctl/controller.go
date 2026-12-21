@@ -45,7 +45,6 @@ type Controller struct {
 	OnStageSessionArchived   func(sessionID string, archived bool)
 	PublishLifecycleHook     func(ev pluginapi.HookEvent)
 	PublishObservation       func(topic, sessionID string, payload any)
-	OnSessionOpenedNotify    func(sessionID string)
 	OnSessionDeletedNotify   func(sessionID string)
 
 	// 受管工作树单实例协调器与可选初始化回调。

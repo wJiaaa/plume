@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
@@ -51,6 +52,8 @@ type Runtime struct {
 	procMgr      *procstdio.Manager
 	mcpBridge    *mcpbridge.Server
 	obsHub       *capext.ObservationHub
+	alarms       *AlarmManager
+	notifs       *NotificationManager
 	dataDir      string
 	baseCtx      context.Context
 	baseCancel   context.CancelFunc
@@ -88,6 +91,8 @@ type Runtime struct {
 	restartRunning            bool
 	needAutoStart             bool
 	stateSyncFn               func(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error
+	sessionOwnerFn            func(ctx context.Context, sessionID string) string
+	ownedSessCache            sync.Map // sessionID(string) -> pluginID(string)
 
 	// toggleMu 串行化外部用户启停事务（SetPluginEnabled），位于 syncMu 之外，防止快速停用/重启用交错覆写偏好或误清资源。
 	toggleMu sync.Mutex
@@ -304,6 +309,18 @@ func NewWithConfig(cfg pluginhost.Config, update func(fn func())) *Runtime {
 	rt.initSubsystems(&cfg)
 	rt.host = pluginhost.New(cfg)
 	rt.host.SetDynamicNetFetchDomains(rt.capRouter.DynamicNetFetchDomains)
+	var alarmClock func() time.Time
+	if cfg.Clock != nil {
+		clk := cfg.Clock
+		alarmClock = clk.Now
+	}
+	rt.notifs = NewNotificationManager(rt.dataDir)
+	rt.alarms = NewAlarmManager(AlarmManagerOptions{
+		DataDir:         rt.dataDir,
+		Clock:           alarmClock,
+		IsPluginEnabled: rt.isPluginEnabledForAlarm,
+		OnFire:          rt.firePluginAlarm,
+	})
 	rt.wireHostCallbacks()
 	rt.host.SetToolsSyncCallback(func(pluginID string, instanceGen, syncSeq uint64, tools []pluginapi.ToolDef) {
 		rt.handleToolsSync(pluginID, instanceGen, syncSeq, tools)
@@ -483,6 +500,9 @@ func (rt *Runtime) StartAsync(ctx context.Context) {
 			return
 		}
 		rt.SyncAgentTools()
+		if rt.alarms != nil {
+			rt.alarms.Start(ctx)
+		}
 	}()
 }
 
@@ -529,13 +549,16 @@ func (rt *Runtime) IsClosed() bool {
 	return rt == nil || (rt.baseCtx != nil && rt.baseCtx.Err() != nil)
 }
 
-// Close 在应用退出前有界关闭宿主与合批器，按「阻断新调度 → 停宿主并触发实例租约撤销 → 兜底清残余租约 → 关内部子系统」顺序幂等回收。
+// Close 在应用退出前有界关闭宿主与合批器，按「阻断新调度 → 停闹钟 → 停宿主并触发实例租约撤销 → 兜底清残余租约 → 关内部子系统」顺序幂等回收。
 func (rt *Runtime) Close(ctx context.Context) error {
 	if rt == nil || rt.host == nil {
 		return nil
 	}
 	if rt.baseCancel != nil {
 		rt.baseCancel()
+	}
+	if rt.alarms != nil {
+		rt.alarms.Close()
 	}
 	rt.clearServiceLifecycleQueue()
 	err := rt.host.Close(ctx)

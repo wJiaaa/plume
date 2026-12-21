@@ -1,4 +1,4 @@
-// plugin_runtime_wire.go 负责 15 个纯契约内置插件的静态登记、UI 管理器装配、
+// plugin_runtime_wire.go 负责 14 个纯契约内置插件的静态登记、UI 管理器装配、
 // 单次提交的能力宿主绑定（capabilities.Bind）以及幂等 LIFO 反注册。
 package shell
 
@@ -40,7 +40,6 @@ import (
 	opsessioncards "plume/internal/plugin/builtin/ops/sessioncards"
 	opsssh "plume/internal/plugin/builtin/ops/ssh"
 	opsusage "plume/internal/plugin/builtin/ops/usage"
-	scheduledplugin "plume/internal/plugin/builtin/scheduled"
 	vcspr "plume/internal/plugin/builtin/vcs/pullrequests"
 	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
@@ -51,7 +50,7 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// RegisterBuiltinContractPlugins 静态登记 15 个内置契约。桌面启动时先核对完整槽位集合，再一次发布。
+// RegisterBuiltinContractPlugins 静态登记 14 个内置契约。桌面启动时先核对完整槽位集合，再一次发布。
 // dataDir 为空时 Bots 不落智能体主目录，只能列出不能新建。
 func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui.Manager, seeds capabilities.StartupSeeds, dataDir string) error {
 	var specs []pluginruntime.BuiltinContractSpec
@@ -64,7 +63,6 @@ func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui
 	register(collabreview.ContractSpec(pluginapi.Identity{ID: collabreview.PluginID, Version: "1.0.0"}, nil))
 	register(collabsessions.ContractSpec(pluginapi.Identity{ID: collabsessions.PluginID, Version: "1.0.0"}))
 	register(vcsworktree.ContractSpec(pluginapi.Identity{ID: vcsworktree.PluginID, Version: vcsworktree.DefaultVersion}))
-	register(scheduledplugin.ContractSpec(pluginapi.Identity{ID: scheduledplugin.PluginID, Version: scheduledplugin.DefaultVersion}))
 	register(collabspawnsession.ContractSpec(pluginapi.Identity{ID: collabspawnsession.PluginID, Version: collabspawnsession.DefaultVersion}))
 	register(collabsidechat.ContractSpec(pluginapi.Identity{ID: collabsidechat.PluginID, Version: collabsidechat.DefaultVersion}, sideSeed))
 	register(collabsubagents.ContractSpec(pluginapi.Identity{ID: collabsubagents.PluginID, Version: collabsubagents.DefaultVersion}))
@@ -133,7 +131,6 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 			if a.screenHost != nil {
 				a.screenHost.ClosePlugin(ev.PluginID)
 			}
-			a.collab.Scheduled().OnPluginDisabled(ev.PluginID)
 		}
 		a.ssh.RevokePluginBefore(ev.PluginID, ev.CutoffInstanceGen, stillDisabled)
 		a.web.RevokePluginBefore(ev.PluginID, ev.CutoffInstanceGen)
@@ -386,7 +383,6 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	pluginRT.SetOnCatalogChangedCallback(func() {
 		a.actions.Commands().Invalidate()
 		extUI.InvalidateCatalogCache()
-		a.collab.Scheduled().SyncEnabledState(pluginRT)
 		a.web.SyncBrowserSearchRunner()
 		// 因为目录变更回调可能由 UI 线程按需激活同步触发，所以把 MCP 同步放入受控后台协程避免阻塞主线程；
 		// 通过无锁单槽门控与 WaitGroup 确保卸载期先等在途 MCP 同步退出再还原 rt.Ext 钩子。
@@ -471,6 +467,16 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	})
 	pluginRT.SetHostActionBridge(a.actions.Handle)
 	addCleanup(func() { pluginRT.SetHostActionBridge(nil) })
+	if notifs := pluginRT.Notifications(); notifs != nil {
+		notifs.SetChangedCallback(func() {
+			if rt != nil {
+				rt.PostUI(func() { a.Signals.Notify(kit.DomainOverlays, kit.DomainPlugins, kit.DomainSidebar) })
+				return
+			}
+			a.Signals.Notify(kit.DomainOverlays, kit.DomainPlugins, kit.DomainSidebar)
+		})
+		addCleanup(func() { notifs.SetChangedCallback(nil) })
+	}
 
 	var released atomic.Bool
 	var unregFn func()
