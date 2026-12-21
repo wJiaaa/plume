@@ -129,6 +129,31 @@ func BuildTracePanel(st *statediag.TracePanelState, host TraceHost) {
 
 	// FocusBind 写入焦点信号时同步写回 st.FocusField，保持普通状态字段一致。
 	ui.Watch(bridge.focusField.Get, func(cur, _ string) { st.FocusField = cur })
+	// MenuBase 开关信号变更时同步写回普通状态字段并保持筛选/导出两菜单互斥；跳过首帧避免构建期写信号。
+	firstFilterWatch := true
+	ui.Watch(bridge.filterMenuOpen.Get, func(open, _ bool) {
+		st.FilterMenuOpen = open
+		if firstFilterWatch {
+			firstFilterWatch = false
+			return
+		}
+		if open && bridge.exportMenuOpen.Peek() {
+			st.Export.MenuOpen = false
+			bridge.exportMenuOpen.Set(false)
+		}
+	})
+	firstExportWatch := true
+	ui.Watch(bridge.exportMenuOpen.Get, func(open, _ bool) {
+		st.Export.MenuOpen = open
+		if firstExportWatch {
+			firstExportWatch = false
+			return
+		}
+		if open && bridge.filterMenuOpen.Peek() {
+			st.FilterMenuOpen = false
+			bridge.filterMenuOpen.Set(false)
+		}
+	})
 	allMemo, timelineMemo, filteredMemo := newTraceMemos(st, host, bridge)
 
 	root := ui.Column().Key("diag-trace-panel").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinHeight(0), s.MinWidth(0))
@@ -249,17 +274,12 @@ func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *tr
 			IconSize:    14,
 			HasExpanded: true,
 			Ref:         &st.FilterMenuAnchor,
-			OnClick: func() {
-				st.Export.MenuOpen = false
-				st.FilterMenuOpen = !st.FilterMenuOpen
-				bridge.exportMenuOpen.Set(false)
-				bridge.filterMenuOpen.Set(st.FilterMenuOpen)
-			},
 		})
-		filterBtn.Expanded(bridge.filterMenuOpen).Style(activeAttr(func() bool {
+		filterBtn.Style(activeAttr(func() bool {
 			_ = bridge.rev.Get()
 			return bridge.filterMenuOpen.Get() || len(st.SelectedSources) > 0 || st.SelectedStatus != ""
 		}))
+		bindTraceFilterMenu(st, host, bridge, filterBtn)
 
 		if host.OnRefresh != nil {
 			action.IconButton(action.IconSpec{
@@ -322,14 +342,9 @@ func buildTraceToolbar(st *statediag.TracePanelState, host TraceHost, bridge *tr
 			IconSize:    14,
 			HasExpanded: true,
 			Ref:         &st.Export.MenuAnchor,
-			OnClick: func() {
-				st.FilterMenuOpen = false
-				st.Export.MenuOpen = !st.Export.MenuOpen
-				bridge.filterMenuOpen.Set(false)
-				bridge.exportMenuOpen.Set(st.Export.MenuOpen)
-			},
 		})
-		exportBtn.Expanded(bridge.exportMenuOpen).Style(activeAttr(bridge.exportMenuOpen.Get))
+		exportBtn.Style(activeAttr(bridge.exportMenuOpen.Get))
+		bindTraceExportMenu(st, host, bridge, exportBtn)
 	})
 }
 

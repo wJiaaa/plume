@@ -1,4 +1,4 @@
-// provider_quick.go 实现概览/环境卡片顶部的快捷面板入口（审查、文件、终端、插件 >）与零位移「插件」子菜单浮层。
+// provider_quick.go 实现概览/环境卡片顶部的快捷面板入口（审查、文件、终端、插件 >）与基于 MyGo MenuBase 的「插件」子菜单。
 package registry
 
 import (
@@ -20,7 +20,6 @@ import (
 const (
 	quickPanelRowHeight float32 = 28
 	quickPanelIconSize  float32 = 15
-	pluginsPopoverWidth float32 = 268
 	pluginsPopoverMaxH  float32 = 340
 )
 
@@ -101,41 +100,31 @@ func renderQuickPanelsSection(ctx ProviderContext) {
 			onClick: ctx.OnOpenTerminal,
 		})
 
-		var anchor *ui.Element
-		var openFn func() bool
-		if rt != nil {
-			anchor = &rt.PluginsAnchor
-			openFn = func() bool {
-				_ = rt.Version()
-				return rt.PluginsMenuOpen
-			}
+		if rt == nil {
+			renderQuickPanelRow(quickPanelRowSpec{
+				key:        "env-quick-plugins",
+				icon:       icons.Puzzle,
+				title:      locales.EnvRegQuickPlugins(),
+				hasSubmenu: true,
+				onClick:    ctx.OnOpenPluginMarket,
+			})
+			return
 		}
-		renderQuickPanelRow(quickPanelRowSpec{
+		openSig := rt.PluginsMenuSignal()
+		pluginsBtn := renderQuickPanelRow(quickPanelRowSpec{
 			key:        "env-quick-plugins",
 			icon:       icons.Puzzle,
 			title:      locales.EnvRegQuickPlugins(),
 			hasSubmenu: true,
-			anchor:     anchor,
-			openFn:     openFn,
-			onClick: func() {
-				if ctx.EnvState != nil {
-					ctx.EnvState.CloseMenus()
-				}
-				if rt != nil {
-					next := !rt.PluginsMenuOpen
-					rt.CloseMenus()
-					rt.PluginsMenuOpen = next
-					rt.Touch()
-				} else if ctx.OnOpenPluginMarket != nil {
-					ctx.OnOpenPluginMarket()
-				}
-			},
+			anchor:     &rt.PluginsAnchor,
+			openFn:     openSig.Get,
 		})
+		bindPluginsMenu(ctx, pluginsBtn, openSig)
 	})
 }
 
 // renderQuickPanelRow 渲染概览卡片顶部高频快捷入口行；严格禁挂载 PressScale，防止「插件 >」子菜单弹出抖动。
-func renderQuickPanelRow(spec quickPanelRowSpec) {
+func renderQuickPanelRow(spec quickPanelRowSpec) ui.Element {
 	r := theme.Reader()
 	btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key: spec.key, Label: func() string { return spec.title },
@@ -232,71 +221,102 @@ func renderQuickPanelRow(spec quickPanelRowSpec) {
 			}
 		})
 	})
+	return btn
 }
 
-func buildPluginsMenuPopover(ctx ProviderContext) {
+func bindPluginsMenu(ctx ProviderContext, anchor ui.Element, openSig *ui.Signal[bool]) {
 	rt := ctx.Runtime
-	if rt == nil {
+	if rt == nil || openSig == nil {
 		return
 	}
-	closeMenu := func() {
-		rt.PluginsMenuOpen = false
-		rt.Touch()
-	}
-	overlay.Popover(overlay.PopoverSpec{
-		Key:       "env-plugins-popover",
-		Anchor:    rt.PluginsAnchor,
-		Placement: overlay.PlacementBottom,
-		Align:     overlay.AlignStart,
-		Width:     pluginsPopoverWidth,
-		WidthMode: overlay.WidthMatchAnchor,
-		MaxHeight: pluginsPopoverMaxH,
-		Surface:   overlay.SurfaceMenu,
-		Role:      ui.RoleMenu,
-		Label:     locales.EnvRegQuickPlugins,
-		OnClose:   closeMenu,
-		Body: func(ui.Element) {
-			if len(ctx.PluginEntries) == 0 {
-				overlay.MenuEmpty(locales.EnvRegPluginsEmpty())
-			} else {
-				prevGroup := ""
-				for _, raw := range ctx.PluginEntries {
-					item := raw
-					if prevGroup != "" && item.Group != "" && item.Group != prevGroup {
-						overlay.MenuSeparator()
-					}
-					prevGroup = item.Group
-					ic := item.Icon
-					if ic == nil {
-						ic = icons.Puzzle
-					}
-					overlay.MenuItem(overlay.MenuItemSpec{
-						Key:      "env-plug-item-" + item.Key,
-						Title:    item.Title,
-						Icon:     ic,
-						IconSize: 14,
-						OnClick: func() {
-							closeMenu()
-							if item.OnClick != nil {
-								item.OnClick()
-							}
-						},
-					})
-				}
+	scopedPal, hasScoped := theme.Scoped()
+	firstWatch := true
+	ui.Watch(openSig.Get, func(open, _ bool) {
+		if firstWatch {
+			firstWatch = false
+			rt.PluginsMenuOpen = open
+			return
+		}
+		if open {
+			if ctx.EnvState != nil {
+				ctx.EnvState.CloseMenus()
 			}
-			if ctx.OnOpenPluginMarket != nil {
-				overlay.MenuSeparator()
-				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:      "env-plug-market",
-					Title:    locales.EnvRegPluginsMarket(),
-					Icon:     icons.Puzzle,
-					IconSize: 14,
-					OnClick: func() {
-						closeMenu()
-						ctx.OnOpenPluginMarket()
-					},
-				})
-			}
-		},
+			rt.ScriptsMenuOpen = false
+		}
+		if rt.PluginsMenuOpen != open {
+			rt.PluginsMenuOpen = open
+			rt.Touch()
+		}
 	})
+
+	m := anchor.MenuBase(openSig)
+	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
+	anchor.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
+	place := overlay.MenuPopupPlacement(overlay.AlignStart, true)
+
+	renderPopup := func(panel ui.Element) {
+		panel.Label(locales.EnvRegQuickPlugins)
+		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
+			Key:        "env-plugins-popover",
+			Anchor:     anchor,
+			Align:      overlay.AlignStart,
+			MaxHeight:  pluginsPopoverMaxH,
+			MatchWidth: true,
+		}, func() {
+			c := ui.Current()
+			ui.DynamicOn(c.Locale, func(loc string) {
+				lm := locales.In(loc)
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					if len(ctx.PluginEntries) == 0 {
+						overlay.MenuEmpty(lm.EnvRegPluginsEmpty())
+					} else {
+						prevGroup := ""
+						for _, raw := range ctx.PluginEntries {
+							item := raw
+							if prevGroup != "" && item.Group != "" && item.Group != prevGroup {
+								overlay.StyleMenuSeparator(m.Separator())
+							}
+							prevGroup = item.Group
+							ic := item.Icon
+							if ic == nil {
+								ic = icons.Puzzle
+							}
+							overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+								Key:      "env-plug-item-" + item.Key,
+								Title:    item.Title,
+								Icon:     ic,
+								IconSize: 14,
+								OnClick: func() {
+									if item.OnClick != nil {
+										item.OnClick()
+									}
+								},
+							})
+						}
+					}
+					if ctx.OnOpenPluginMarket != nil {
+						overlay.StyleMenuSeparator(m.Separator())
+						overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+							Key:      "env-plug-market",
+							Title:    lm.EnvRegPluginsMarket(),
+							Icon:     icons.Puzzle,
+							IconSize: 14,
+							OnClick: func() {
+								ctx.OnOpenPluginMarket()
+							},
+						})
+					}
+				})
+			})
+		})
+	}
+
+	m.Popup(func(panel ui.Element) {
+		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
+		if hasScoped {
+			theme.With(scopedPal, func() { renderPopup(panel) })
+			return
+		}
+		renderPopup(panel)
+	}, place)
 }

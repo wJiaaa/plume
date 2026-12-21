@@ -287,7 +287,12 @@ func buildOverflowShelvesButton(
 		_, ok := activeCat()
 		return ok
 	}
-	menuOpenFn := func() bool { return sig.OpenMenu.Get() == "more-shelves" }
+	var openSig *ui.Signal[bool]
+	menuOpenFn := func() bool { return false }
+	if interactive {
+		openSig = bindHubMenuOpen(st, sig, "more-shelves")
+		menuOpenFn = openSig.Get
+	}
 	hoveredSig := ui.NewSignal(false)
 	moreHovFn := func() bool { return interactive && (hoveredSig.Get() || menuOpenFn()) }
 
@@ -358,45 +363,56 @@ func buildOverflowShelvesButton(
 	}
 	if interactive {
 		moreSpec.Ref = &st.Market.MoreShelvesAnchor
+		moreSpec.Expanded = menuOpenFn
 		moreSpec.OnHover = hoveredSig.Set
-		moreSpec.OnClick = func() {
-			st.Market.ToggleMenu("more-shelves")
-			sig.SyncFromState()
-		}
 	}
 	btnEl := primitive.ClickableBox(moreSpec)
 
 	if !interactive {
 		return btnEl
 	}
-	overlay.PopoverHost(menuOpenFn, overlay.PopoverHostOptions{}, func() {
-		cur := filterSig.Peek()
-		overlay.Popover(overlay.PopoverSpec{
-			Key: "market-more-shelves-pop", Anchor: st.Market.MoreShelvesAnchor,
-			Placement: overlay.PlacementBottom, Align: overlay.AlignStart,
-			Width: overlay.PopoverWidthCompact, MaxHeight: overlay.PopoverMaxHeight,
-			HandleEscape: true,
-			OnClose:      WithSync(st.Market.CloseMenu, sig.SyncFromState),
-			Body: func(_ ui.Element) {
-				ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
-					for _, cat := range overflow {
-						shelf := cat
-						overlay.MenuItem(overlay.MenuItemSpec{
-							Key:              "market-more-" + shelf,
-							Title:            nameOf(shelf),
-							Icon:             shelfIconFor(shelf),
-							Selected:         func() bool { return cur == shelf },
-							ReserveCheckSlot: true,
-							OnClick: func() {
-								st.Market.ToggleFilter(tab, shelf)
-								sig.SyncFromState()
-							},
-						})
-					}
-				})
-			},
+	scopedPal, hasScoped := theme.Scoped()
+	m := btnEl.MenuBase(openSig)
+	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
+	btnEl.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
+
+	renderPopup := func(panel ui.Element) {
+		panel.Label(moreLabel)
+		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
+			Key:       "market-more-shelves-pop",
+			Anchor:    btnEl,
+			Align:     overlay.AlignStart,
+			Width:     overlay.PopoverWidthCompact,
+			MaxHeight: overlay.PopoverMaxHeight,
+		}, func() {
+			ui.Column().Style(style.Width(style.Fill), style.Gap(2)).Children(func() {
+				for _, cat := range overflow {
+					shelf := cat
+					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+						Key:              "market-more-" + shelf,
+						Title:            nameOf(shelf),
+						Icon:             shelfIconFor(shelf),
+						Selected:         func() bool { return filterSig.Get() == shelf },
+						ReserveCheckSlot: true,
+						OnClick: func() {
+							st.Market.ToggleFilter(tab, shelf)
+							st.Market.CloseMenu()
+							sig.SyncFromState()
+						},
+					})
+				}
+			})
 		})
-	})
+	}
+
+	m.Popup(func(panel ui.Element) {
+		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
+		if hasScoped {
+			theme.With(scopedPal, func() { renderPopup(panel) })
+			return
+		}
+		renderPopup(panel)
+	}, overlay.MenuPopupPlacement(overlay.AlignStart, false))
 	return btnEl
 }
 

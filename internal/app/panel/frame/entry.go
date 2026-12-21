@@ -88,10 +88,6 @@ func (c *Controller) hasDiagnosticsModalOpen() bool {
 	return c != nil && (c.app.AgentRuntime.JobsPanel.ConfirmForceKill != nil || c.app.AgentRuntime.JobsPanel.FullLogDrawerOpen)
 }
 
-func (c *Controller) hasDiagnosticsPopoverOpen() bool {
-	return c != nil && (c.app.AgentRuntime.TracePanel.FilterMenuOpen || c.app.AgentRuntime.TracePanel.Export.MenuOpen)
-}
-
 // AddTerminalTab 打开面板并新建一个终端标签页（或委托给已启用终端插件）。
 func AddTerminalTab(a *state.App, h *Host) {
 	h.Ctrl.addTerminalTab()
@@ -401,19 +397,6 @@ func (c *Controller) buildDiagnosticsOverlays() {
 	}, func(k diagOverlayKey) {
 		if k.open {
 			diagpanel.BuildTasksOverlays(&c.app.AgentRuntime.JobsPanel, c.tasksHost(false))
-		}
-	})
-	ui.DynamicOn(func() diagOverlayKey {
-		_ = c.app.Signals.Watch(kit.DomainPanel)
-		_ = c.app.Signals.Watch(kit.DomainOverlays)
-		_ = c.app.Signals.Watch(kit.DomainChat)
-		if !c.hasDiagnosticsPopoverOpen() {
-			return diagOverlayKey{}
-		}
-		return diagOverlayKey{open: true, sid: c.traceSessionID()}
-	}, func(k diagOverlayKey) {
-		if k.open {
-			diagpanel.BuildTraceOverlays(&c.app.AgentRuntime.TracePanel, c.traceHost(false, 0))
 		}
 	})
 	c.buildPluginPanelOverlays()

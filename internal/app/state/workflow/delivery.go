@@ -4,7 +4,6 @@ package workflow
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
@@ -23,7 +22,7 @@ type ReviewImageDiff struct {
 	NewSizeBytes int64
 }
 
-// DeliveryEntry 保存单个回合末尾「文件交付卡」的折叠态、异步采集签名、悬停预览计时与撤销锁。
+// DeliveryEntry 保存单个回合末尾「文件交付卡」的折叠态、异步采集签名、预览状态与撤销锁。
 type DeliveryEntry struct {
 	TurnKey            string
 	SessionID          string
@@ -34,10 +33,7 @@ type DeliveryEntry struct {
 	Expanded           bool // 顶栏整卡是否展开显示文件列表（默认 false，收起为单行摘要栏）
 	ShowAll            bool // 文件数超过阈值时，展开态内是否已二次展开全部剩余文件
 	Undoing            bool
-	HoverPath          string
-	HoverSince         time.Time
 	PreviewPath        string
-	LeaveSince         time.Time
 	PreviewFocus       bool
 	DismissedFocusPath string
 	PreviewDiff        *editor.DiffState

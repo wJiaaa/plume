@@ -176,3 +176,29 @@ func TestOwnerSelectStaysClosedWhenNoMembersPicked(t *testing.T) {
 	}
 	e.assertClean()
 }
+
+func TestGroupConfigAddMemberMenuBaseEmptyStateAndEscape(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	bridge.groups = newGroupFake(seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002"))
+	e := newBotsEnv(t, bridge, host)
+
+	e.click("攻关小组")
+	e.click(m.BotsTabConfig())
+
+	addBtn, ok := e.tt.AccessByRole(ui.RoleButton, m.BotsGroupAddMember())
+	if !ok || addBtn.HasPopup != ui.PopupMenu {
+		t.Fatalf("添加成员按钮须保持 RoleButton + PopupMenu 契约，got ok=%v hasPopup=%v", ok, addBtn.HasPopup)
+	}
+	e.tt.ClickAt(addBtn.Bounds.Center())
+	e.settle()
+	if !e.tt.HasText(m.BotsGroupNoMoreBots()) {
+		t.Fatalf("所有拍档均在群内时应显示空候选提示，texts=%q", e.tt.Texts())
+	}
+	e.tt.Key(0, ui.KeyEscape)
+	e.settle()
+	if e.tt.HasText(m.BotsGroupNoMoreBots()) {
+		t.Fatalf("按 Esc 应关闭添加成员菜单，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}

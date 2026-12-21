@@ -13,7 +13,6 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
-	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -37,7 +36,6 @@ type groupConfig struct {
 	errText  *ui.Signal[string]
 	notice   *ui.Signal[string] // 上一次改动的附带说明，比如群主转给了谁
 	addOpen  *ui.Signal[bool]
-	addEl    ui.Element
 	disposed bool
 }
 
@@ -182,7 +180,7 @@ func (gc *groupConfig) buildMembers() {
 		ui.For(ids, func(id string) string { return id }, func(botID string) { gc.buildMemberRow(r, botID, ids) })
 	})
 	ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space12)).Children(func() {
-		action.Button(action.ButtonSpec{
+		addBtn := action.Button(action.ButtonSpec{
 			Key:         "bots-gcfg-add-" + gc.id,
 			Label:       locales.BotsGroupAddMember,
 			Icon:        icons.UserPlus,
@@ -190,14 +188,13 @@ func (gc *groupConfig) buildMembers() {
 			Size:        action.SizeSM,
 			HasExpanded: true,
 			Expanded:    gc.addOpen.Get,
-			OnClick:     func() { gc.addOpen.Set(!gc.addOpen.Peek()) },
-		}).Ref(&gc.addEl)
+		})
+		gc.bindAddMenu(addBtn)
 		ui.Text(gc.notice).Key("bots-gcfg-notice-"+gc.id).Style(
 			s.FontSize(theme.FontCaption), s.MinWidth(0), s.Shrink(1), s.SingleLine(true),
 			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 		)
 	})
-	gc.buildAddPopover()
 }
 
 func (gc *groupConfig) buildMemberRow(r ui.Reader[theme.Palette], botID string, ids *ui.Memo[[]string]) {
@@ -267,23 +264,26 @@ func (gc *groupConfig) candidates() []string {
 	return out
 }
 
-func (gc *groupConfig) buildAddPopover() {
-	r := theme.Reader()
+func (gc *groupConfig) bindAddMenu(anchor ui.Element) {
 	ws, deps := gc.p.ws, gc.p.deps
-	overlay.PopoverHost(gc.addOpen.Get, overlay.PopoverHostOptions{}, func() {
-		overlay.Popover(overlay.PopoverSpec{
+	scopedPal, hasScoped := theme.Scoped()
+
+	m := anchor.MenuBase(gc.addOpen)
+	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
+	anchor.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
+
+	renderPopup := func(panel ui.Element) {
+		r := theme.Reader()
+		panel.Label(locales.BotsGroupAddMember)
+		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
 			Key:       "bots-gcfg-add-pop-" + gc.id,
-			Anchor:    gc.addEl,
-			Placement: overlay.PlacementBottom,
+			Anchor:    anchor,
 			Align:     overlay.AlignStart,
 			Width:     overlay.PopoverWidthCompact,
 			MaxHeight: 320,
-			Surface:   overlay.SurfaceMenu,
-			Role:      ui.RoleMenu,
-			Label:     locales.BotsGroupAddMember,
-			OnClose:   func() { gc.addOpen.Set(false) },
-			Body: func(_ ui.Element) {
-				ids := ui.NewMemoFunc(gc.candidates, slices.Equal)
+		}, func() {
+			ids := ui.NewMemoFunc(gc.candidates, slices.Equal)
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 				ui.Show(func() bool { return len(ids.Get()) == 0 }, func() {
 					ui.Text(locales.BotsGroupNoMoreBots).Style(
 						s.FontSize(theme.FontSmall), s.Padding(theme.Space10, theme.Space12),
@@ -291,29 +291,30 @@ func (gc *groupConfig) buildAddPopover() {
 					)
 				})
 				ui.For(ids, func(id string) string { return id }, func(botID string) {
-					bot := func() botRecord { return ws.readRecord(botID) }
-					action.RowSurface(primitive.ClickableBoxSpec{
-						Key:        "bots-gcfg-add-row-" + botID,
-						Label:      func() string { return bot().Name },
-						Tone:       primitive.ToneGhost,
-						Radius:     primitive.RadiusBtn,
-						Padding:    s.Padding(5, 8),
-						Gap:        theme.Space8,
-						Align:      s.Center,
-						ExtraStyle: []s.Attr{theme.HoverOf(r)},
-						OnClick:    func() { gc.addMember(botID) },
-						Children: func(primitive.InteractiveState) {
-							buildAvatar("bots-gcfg-add-av-"+botID, deps, func() string { return bot().Avatar }, memberRowAvatarSize)
-							ui.Text(func() string { return bot().Name }).Style(
-								s.FontSize(theme.FontControl), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
-								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-							)
-						},
+					rec := ui.Untrack(func() botRecord { return ws.readRecord(botID) })
+					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+						Key:              "bots-gcfg-add-row-" + botID,
+						Title:            rec.Name,
+						Label:            rec.Name,
+						LeadingImage:     deps.avatar(rec.Avatar),
+						LeadingImageSize: memberRowAvatarSize,
+						IconSlotWidth:    memberRowAvatarSize,
+						TitleSize:        theme.FontControl,
+						OnClick:          func() { gc.addMember(botID) },
 					})
 				})
-			},
+			})
 		})
-	})
+	}
+
+	m.Popup(func(panel ui.Element) {
+		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
+		if hasScoped {
+			theme.With(scopedPal, func() { renderPopup(panel) })
+			return
+		}
+		renderPopup(panel)
+	}, overlay.MenuPopupPlacement(overlay.AlignStart, false))
 }
 
 // addMember 把拍档加进群；它在群里用的也是自己配置的模型。

@@ -1,4 +1,4 @@
-// settings_overlays.go 挂载子智能体设置页的全部独立顶层浮层：作用域菜单、回退模型与思考档位菜单、编辑器弹窗、形象选择器与删除确认框。
+// settings_overlays.go 挂载子智能体设置页的 MenuBase 动作菜单（作用域、回退模型、思考档位）及顶层弹窗（编辑器、形象选择器、删除确认框）。
 package subagents
 
 import (
@@ -26,16 +26,14 @@ type settingsCompactTriggerSpec struct {
 	MutedFn func() bool
 	Open    func() bool
 	MaxW    float32
-	Anchor  *ui.Element
-	OnClick func()
 }
 
-func settingsBuildCompactTrigger(r ui.Reader[theme.Palette], spec settingsCompactTriggerSpec) {
+func settingsBuildCompactTrigger(r ui.Reader[theme.Palette], spec settingsCompactTriggerSpec) ui.Element {
 	fgFn := func() s.Color {
 		cur := r.Get()
 		return settingsChooseColor(spec.MutedFn(), cur.InkMuted, cur.Ink)
 	}
-	primitive.ClickableBox(primitive.ClickableBoxSpec{
+	return primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:      spec.Key,
 		Label:    spec.AriaFn,
 		Tone:     primitive.ToneBare,
@@ -45,7 +43,6 @@ func settingsBuildCompactTrigger(r ui.Reader[theme.Palette], spec settingsCompac
 		Padding:  s.Padding(0, theme.Space8),
 		Align:    s.Center,
 		Expanded: spec.Open,
-		Ref:      spec.Anchor,
 		ExtraStyle: []s.Attr{
 			s.BorderWidth(1),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -57,7 +54,6 @@ func settingsBuildCompactTrigger(r ui.Reader[theme.Palette], spec settingsCompac
 			}),
 			theme.HoverOf(r),
 		},
-		OnClick: spec.OnClick,
 		Children: func(_ primitive.InteractiveState) {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space4), s.MinWidth(0)).Children(func() {
 				if spec.Lead != nil {
@@ -76,15 +72,22 @@ func settingsBuildCompactTrigger(r ui.Reader[theme.Palette], spec settingsCompac
 	})
 }
 
-func settingsBuildIconMenuItem(key, title, subtitle string, icon *ui.SVG, selected bool, onClick func()) {
-	overlay.MenuItem(overlay.MenuItemSpec{
-		Key:      key,
-		Title:    title,
-		Subtitle: subtitle,
-		Icon:     icon,
-		IconSize: 14,
-		Selected: func() bool { return selected },
-		OnClick:  onClick,
+func settingsBindIconMenuItem(
+	m *ui.MenuParts,
+	key, title, subtitle string,
+	icon *ui.SVG,
+	selected bool,
+	onClick func(),
+) {
+	overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+		Key:              key,
+		Title:            title,
+		Subtitle:         subtitle,
+		Icon:             icon,
+		IconSize:         14,
+		Selected:         func() bool { return selected },
+		ReserveCheckSlot: true,
+		OnClick:          onClick,
 	})
 }
 
@@ -169,55 +172,6 @@ func (st *settingsState) buildOverlays(
 	readM func() locales.Messages,
 	readSM func() settingsTextSet,
 ) {
-	type scopeKey struct {
-		open bool
-		loc  string
-	}
-	scopeMemo := ui.NewMemo(func() scopeKey {
-		_ = st.overlaySig.Get()
-		if !st.scopeMenuOpen {
-			return scopeKey{}
-		}
-		return scopeKey{open: true, loc: st.localeTag()}
-	})
-	ui.DynamicOn(scopeMemo.Get, func(k scopeKey) {
-		if k.open {
-			st.buildScopePopover(settingsTextFor(locales.In(k.loc)))
-		}
-	})
-
-	type agentMenuKey struct {
-		agent string
-		loc   string
-	}
-	modelMemo := ui.NewMemo(func() agentMenuKey {
-		_ = st.overlaySig.Get()
-		if st.modelMenuAgent == "" {
-			return agentMenuKey{}
-		}
-		return agentMenuKey{agent: st.modelMenuAgent, loc: st.localeTag()}
-	})
-	ui.DynamicOn(modelMemo.Get, func(k agentMenuKey) {
-		if k.agent != "" {
-			m := locales.In(k.loc)
-			st.buildFallbackModelPopover(m, settingsTextFor(m), k.agent)
-		}
-	})
-
-	thinkMemo := ui.NewMemo(func() agentMenuKey {
-		_ = st.overlaySig.Get()
-		if st.thinkingMenuAgent == "" {
-			return agentMenuKey{}
-		}
-		return agentMenuKey{agent: st.thinkingMenuAgent, loc: st.localeTag()}
-	})
-	ui.DynamicOn(thinkMemo.Get, func(k agentMenuKey) {
-		if k.agent != "" {
-			m := locales.In(k.loc)
-			st.buildThinkingPopover(m, settingsTextFor(m), k.agent)
-		}
-	})
-
 	editorMemo := ui.NewMemo(func() *settingsEditorState {
 		_ = st.overlaySig.Get()
 		return st.editor
@@ -251,79 +205,105 @@ func (st *settingsState) buildOverlays(
 	})
 }
 
-func (st *settingsState) buildScopePopover(sm settingsTextSet) {
-	activeProj := st.activeProject()
+type settingsMenuPopupKey struct {
+	rev uint64
+	loc string
+}
+
+func (st *settingsState) bindScopeMenu(
+	anchor ui.Element,
+	openSig *ui.Signal[bool],
+	readSM func() settingsTextSet,
+) {
+	st.trackMenuOpen(openSig)
+	scopedPal, hasScoped := theme.Scoped()
+
+	m := anchor.MenuBase(openSig)
+	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
+	anchor.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
+
 	choose := func(mode, nextPath string) {
 		st.scopeMode = mode
 		st.projectPath = nextPath
-		st.scopeMenuOpen = false
 		st.errText = ""
 		st.notice = ""
-		st.syncMenus()
-		st.bumpOverlay()
 		st.bumpData()
 		st.fetchRoles(false)
 	}
 
-	overlay.Popover(overlay.PopoverSpec{
-		Key:       "subagents-scope-popover",
-		Anchor:    st.scopeBtn,
-		Placement: overlay.PlacementBottom,
-		Align:     overlay.AlignStart,
-		Width:     overlay.PopoverWidthDefault,
-		MaxHeight: overlay.PopoverMaxHeight,
-		Surface:   overlay.SurfaceMenu,
-		Role:      ui.RoleMenu,
-		Label:     func() string { return sm.projectScope },
-		OnClose: func() {
-			st.scopeMenuOpen = false
-			st.syncMenus()
-			st.bumpOverlay()
-		},
-		Body: func(_ ui.Element) {
-			settingsBuildIconMenuItem(
-				"subagents-scope-user",
-				sm.user,
-				"",
-				icons.Monitor,
-				st.scopeMode == settingsSourceUser,
-				func() { choose(settingsSourceUser, "") },
-			)
-			settingsBuildIconMenuItem(
-				"subagents-scope-builtin",
-				sm.builtinScope,
-				"",
-				icons.Bot,
-				st.scopeMode == settingsSourceBuiltin,
-				func() { choose(settingsSourceBuiltin, "") },
-			)
-			overlay.MenuSeparator()
-			overlay.MenuSection("subagents-scope-ws", sm.workspace, theme.Space4)
-			if len(st.projects) > 0 {
-				for idx, ch := range st.projects {
-					p := ch.Path
-					selected := st.scopeMode == settingsSourceWorkspace && activeProj != nil && activeProj.Path == p
-					settingsBuildIconMenuItem(
-						fmt.Sprintf("subagents-scope-proj-%d", idx),
-						ch.Name,
+	renderPopup := func(panel ui.Element) {
+		panel.Label(func() string { return readSM().projectScope })
+		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
+			Key:       "subagents-scope-popover",
+			Anchor:    anchor,
+			Align:     overlay.AlignStart,
+			Width:     overlay.PopoverWidthDefault,
+			MaxHeight: overlay.PopoverMaxHeight,
+		}, func() {
+			ui.DynamicOn(func() settingsMenuPopupKey {
+				return settingsMenuPopupKey{rev: st.revSig.Get(), loc: st.localeTag()}
+			}, func(k settingsMenuPopupKey) {
+				sm := settingsTextFor(locales.In(k.loc))
+				activeProj := st.activeProject()
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					settingsBindIconMenuItem(
+						m,
+						"subagents-scope-user",
+						sm.user,
 						"",
-						icons.Folder,
-						selected,
-						func() { choose(settingsSourceWorkspace, p) },
+						icons.Monitor,
+						st.scopeMode == settingsSourceUser,
+						func() { choose(settingsSourceUser, "") },
 					)
-				}
-			} else {
-				settingsBuildIconMenuItem(
-					"subagents-scope-ws-current",
-					sm.currentWS,
-					"",
-					icons.Folder,
-					st.scopeMode == settingsSourceWorkspace,
-					func() { choose(settingsSourceWorkspace, st.activeCWD) },
-				)
-			}
-		},
-	})
+					settingsBindIconMenuItem(
+						m,
+						"subagents-scope-builtin",
+						sm.builtinScope,
+						"",
+						icons.Bot,
+						st.scopeMode == settingsSourceBuiltin,
+						func() { choose(settingsSourceBuiltin, "") },
+					)
+					overlay.StyleMenuSeparator(m.Separator())
+					overlay.MenuSection("subagents-scope-ws", sm.workspace, theme.Space4)
+					if len(st.projects) > 0 {
+						for idx, ch := range st.projects {
+							p := ch.Path
+							selected := st.scopeMode == settingsSourceWorkspace && activeProj != nil && activeProj.Path == p
+							settingsBindIconMenuItem(
+								m,
+								fmt.Sprintf("subagents-scope-proj-%d", idx),
+								ch.Name,
+								"",
+								icons.Folder,
+								selected,
+								func() { choose(settingsSourceWorkspace, p) },
+							)
+						}
+					} else {
+						settingsBindIconMenuItem(
+							m,
+							"subagents-scope-ws-current",
+							sm.currentWS,
+							"",
+							icons.Folder,
+							st.scopeMode == settingsSourceWorkspace,
+							func() { choose(settingsSourceWorkspace, st.activeCWD) },
+						)
+					}
+				})
+			})
+		})
+	}
+
+	m.Popup(func(panel ui.Element) {
+		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
+		if hasScoped {
+			theme.With(scopedPal, func() { renderPopup(panel) })
+			return
+		}
+		renderPopup(panel)
+	}, overlay.MenuPopupPlacement(overlay.AlignStart, false))
 }
 
 func (st *settingsState) roleByName(name string) settingsRoleSpec {
@@ -335,142 +315,172 @@ func (st *settingsState) roleByName(name string) settingsRoleSpec {
 	return settingsRoleSpec{Name: name}
 }
 
-func (st *settingsState) buildFallbackModelPopover(m locales.Messages, sm settingsTextSet, name string) {
-	role := st.roleByName(name)
-	ch := st.choices[name]
-	mt := settingsResolveModelThinking(st, role, ch, m, sm)
-	inheritTitle := settingsChooseStr(mt.definedModel != nil || mt.definedModelID != "", sm.followDef, sm.followMain)
-	inheritSub := ""
-	if mt.inheritedModel != nil {
-		inheritSub = mt.inheritedModel.Name
-	}
+func (st *settingsState) bindFallbackModelMenu(anchor ui.Element, openSig *ui.Signal[bool], name string) {
+	st.trackMenuOpen(openSig)
+	scopedPal, hasScoped := theme.Scoped()
+
+	m := anchor.MenuBase(openSig)
+	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
+	anchor.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
 
 	pick := func(modelID string) {
-		st.modelMenuAgent = ""
-		st.syncMenus()
-		st.bumpOverlay()
 		// 切换模型时清空思考强度覆盖，防止不兼容档位残留。
 		st.setChoice(name, strings.TrimSpace(modelID), "")
 	}
 
-	overlay.Popover(overlay.PopoverSpec{
-		Key:       "subagents-model-popover",
-		Anchor:    *st.modelAnchor(name),
-		Placement: overlay.PlacementBottom,
-		Align:     overlay.AlignEnd,
-		Width:     overlay.PopoverWidthWide,
-		MaxHeight: overlay.PopoverMaxHeight,
-		Surface:   overlay.SurfaceMenu,
-		Role:      ui.RoleMenu,
-		Label:     func() string { return name },
-		OnClose: func() {
-			st.modelMenuAgent = ""
-			st.syncMenus()
-			st.bumpOverlay()
-		},
-		Body: func(_ ui.Element) {
-			settingsBuildIconMenuItem(
-				"subagents-model-opt-default",
-				inheritTitle,
-				inheritSub,
-				icons.Sparkles,
-				ch.Model == "",
-				func() { pick("") },
-			)
-			if len(st.models) > 0 {
-				overlay.MenuSeparator()
-				for idx, opt := range st.models {
-					mdl := opt
-					title := settingsChooseStr(strings.TrimSpace(mdl.Name) != "", mdl.Name, mdl.ID)
-					sub := strings.TrimSpace(mdl.Provider)
-					ic := icons.Bot
-					if prov := settingsProviderOfModel(mdl.ID, &mdl); prov != "" && st.deps.EngineMeta != nil {
-						if disp, iconName, ok := st.deps.EngineMeta(prov); ok {
-							if disp != "" {
-								sub = disp
+	renderPopup := func(panel ui.Element) {
+		panel.Label(name)
+		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
+			Key:       "subagents-model-popover-" + name,
+			Anchor:    anchor,
+			Align:     overlay.AlignEnd,
+			Width:     overlay.PopoverWidthWide,
+			MaxHeight: overlay.PopoverMaxHeight,
+		}, func() {
+			ui.DynamicOn(func() settingsMenuPopupKey {
+				return settingsMenuPopupKey{rev: st.revSig.Get(), loc: st.localeTag()}
+			}, func(k settingsMenuPopupKey) {
+				msgs := locales.In(k.loc)
+				sm := settingsTextFor(msgs)
+				role := st.roleByName(name)
+				ch := st.choices[name]
+				mt := settingsResolveModelThinking(st, role, ch, msgs, sm)
+				inheritTitle := settingsChooseStr(mt.definedModel != nil || mt.definedModelID != "", sm.followDef, sm.followMain)
+				inheritSub := ""
+				if mt.inheritedModel != nil {
+					inheritSub = mt.inheritedModel.Name
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					settingsBindIconMenuItem(
+						m,
+						"subagents-model-opt-default",
+						inheritTitle,
+						inheritSub,
+						icons.Sparkles,
+						ch.Model == "",
+						func() { pick("") },
+					)
+					if len(st.models) > 0 {
+						overlay.StyleMenuSeparator(m.Separator())
+						for idx, opt := range st.models {
+							mdl := opt
+							title := settingsChooseStr(strings.TrimSpace(mdl.Name) != "", mdl.Name, mdl.ID)
+							sub := strings.TrimSpace(mdl.Provider)
+							ic := icons.Bot
+							if prov := settingsProviderOfModel(mdl.ID, &mdl); prov != "" && st.deps.EngineMeta != nil {
+								if disp, iconName, ok := st.deps.EngineMeta(prov); ok {
+									if disp != "" {
+										sub = disp
+									}
+									ic = settingsEngineIcon(iconName)
+								}
 							}
-							ic = settingsEngineIcon(iconName)
+							selected := ch.Model == mdl.ID || (mdl.ModelID != "" && ch.Model == mdl.ModelID)
+							settingsBindIconMenuItem(
+								m,
+								fmt.Sprintf("subagents-model-opt-%d", idx),
+								title,
+								sub,
+								ic,
+								selected,
+								func() { pick(mdl.ID) },
+							)
 						}
 					}
-					selected := ch.Model == mdl.ID || (mdl.ModelID != "" && ch.Model == mdl.ModelID)
-					settingsBuildIconMenuItem(
-						fmt.Sprintf("subagents-model-opt-%d", idx),
-						title,
-						sub,
-						ic,
-						selected,
-						func() { pick(mdl.ID) },
-					)
-				}
-			}
-		},
-	})
+				})
+			})
+		})
+	}
+
+	m.Popup(func(panel ui.Element) {
+		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
+		if hasScoped {
+			theme.With(scopedPal, func() { renderPopup(panel) })
+			return
+		}
+		renderPopup(panel)
+	}, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
 }
 
-func (st *settingsState) buildThinkingPopover(m locales.Messages, sm settingsTextSet, name string) {
-	role := st.roleByName(name)
-	ch := st.choices[name]
-	mt := settingsResolveModelThinking(st, role, ch, m, sm)
-	if len(mt.thinkingLevels) == 0 {
-		return
-	}
+func (st *settingsState) bindThinkingMenu(anchor ui.Element, openSig *ui.Signal[bool], name string) {
+	st.trackMenuOpen(openSig)
+	scopedPal, hasScoped := theme.Scoped()
 
-	pick := func(thinking string) {
-		st.thinkingMenuAgent = ""
-		st.syncMenus()
-		st.bumpOverlay()
-		st.setChoice(name, ch.Model, thinking)
-	}
+	m := anchor.MenuBase(openSig)
+	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
+	anchor.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
 
-	overlay.Popover(overlay.PopoverSpec{
-		Key:       "subagents-think-popover",
-		Anchor:    *st.thinkingAnchor(name),
-		Placement: overlay.PlacementBottom,
-		Align:     overlay.AlignEnd,
-		Width:     overlay.PopoverWidthDefault,
-		MaxHeight: overlay.PopoverMaxHeight,
-		Surface:   overlay.SurfaceMenu,
-		Role:      ui.RoleMenu,
-		Label:     func() string { return name },
-		OnClose: func() {
-			st.thinkingMenuAgent = ""
-			st.syncMenus()
-			st.bumpOverlay()
-		},
-		Body: func(_ ui.Element) {
-			defaultTitle := fmt.Sprintf(sm.defaultThinking, mt.fallbackThinkingLabel)
-			settingsBuildIconMenuItem(
-				"subagents-think-opt-default",
-				defaultTitle,
-				"",
-				icons.Brain,
-				ch.Thinking == "",
-				func() { pick("") },
-			)
-			if mt.invalidThinking && ch.Thinking != "" {
-				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:      "subagents-think-opt-invalid",
-					Title:    sm.levelUnavailable,
-					Subtitle: ch.Thinking,
-					Selected: func() bool { return true },
-					Disabled: true,
+	renderPopup := func(panel ui.Element) {
+		panel.Label(name)
+		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
+			Key:       "subagents-think-popover-" + name,
+			Anchor:    anchor,
+			Align:     overlay.AlignEnd,
+			Width:     overlay.PopoverWidthDefault,
+			MaxHeight: overlay.PopoverMaxHeight,
+		}, func() {
+			ui.DynamicOn(func() settingsMenuPopupKey {
+				return settingsMenuPopupKey{rev: st.revSig.Get(), loc: st.localeTag()}
+			}, func(k settingsMenuPopupKey) {
+				msgs := locales.In(k.loc)
+				sm := settingsTextFor(msgs)
+				role := st.roleByName(name)
+				ch := st.choices[name]
+				mt := settingsResolveModelThinking(st, role, ch, msgs, sm)
+				if len(mt.thinkingLevels) == 0 {
+					return
+				}
+				pick := func(thinking string) {
+					st.setChoice(name, ch.Model, thinking)
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					defaultTitle := fmt.Sprintf(sm.defaultThinking, mt.fallbackThinkingLabel)
+					settingsBindIconMenuItem(
+						m,
+						"subagents-think-opt-default",
+						defaultTitle,
+						"",
+						icons.Brain,
+						ch.Thinking == "",
+						func() { pick("") },
+					)
+					if mt.invalidThinking && ch.Thinking != "" {
+						overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+							Key:              "subagents-think-opt-invalid",
+							Title:            sm.levelUnavailable,
+							Subtitle:         ch.Thinking,
+							Selected:         func() bool { return true },
+							ReserveCheckSlot: true,
+							Disabled:         true,
+						})
+					}
+					overlay.StyleMenuSeparator(m.Separator())
+					for idx, lv := range mt.thinkingLevels {
+						opt := lv
+						id := opt.ID
+						settingsBindIconMenuItem(
+							m,
+							fmt.Sprintf("subagents-think-opt-%d", idx),
+							settingsThinkingOptionLabel(opt, msgs, sm),
+							opt.Detail,
+							icons.Brain,
+							ch.Thinking == id,
+							func() { pick(id) },
+						)
+					}
 				})
-			}
-			overlay.MenuSeparator()
-			for idx, lv := range mt.thinkingLevels {
-				opt := lv
-				id := opt.ID
-				settingsBuildIconMenuItem(
-					fmt.Sprintf("subagents-think-opt-%d", idx),
-					settingsThinkingOptionLabel(opt, m, sm),
-					opt.Detail,
-					icons.Brain,
-					ch.Thinking == id,
-					func() { pick(id) },
-				)
-			}
-		},
-	})
+			})
+		})
+	}
+
+	m.Popup(func(panel ui.Element) {
+		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
+		if hasScoped {
+			theme.With(scopedPal, func() { renderPopup(panel) })
+			return
+		}
+		renderPopup(panel)
+	}, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
 }
 
 func (st *settingsState) buildAvatarPickerPopover(

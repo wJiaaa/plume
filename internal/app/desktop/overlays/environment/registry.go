@@ -304,12 +304,6 @@ func (r *Registry) BuildOverlays(ctx ProviderContext, sections []environment.Sec
 		}, func() {
 			buildScriptsMenuPopover(ctx)
 		})
-		ui.Show(func() bool {
-			_ = rt.Version()
-			return rt.PluginsMenuOpen
-		}, func() {
-			buildPluginsMenuPopover(ctx)
-		})
 	}
 }
 

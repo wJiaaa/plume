@@ -94,7 +94,6 @@ func TestTracePanelFilterFocusBindResizeKeyboardAndSafeExport(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Current().Root().Style(s.Background(p.Shell))
 		BuildTracePanel(st, host)
-		BuildTraceOverlays(st, host)
 	}, 960, 680)
 
 	// 1. 搜索框经 FocusBind 聚焦后，按 Esc 必须真正清空 FocusField 实现真失焦。
@@ -215,6 +214,123 @@ func TestTracePanelFilterFocusBindResizeKeyboardAndSafeExport(t *testing.T) {
 	}
 	if _, ok := tester.Find("2/2"); !ok {
 		t.Fatalf("清空搜索后过滤计数应恢复 2/2，texts=%v", tester.Texts())
+	}
+	assertNoReactiveIssues(t, tester)
+}
+
+func TestTracePanelMenuBaseKeepOpenKeyboardAndMutualExclusion(t *testing.T) {
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+	st := &statediag.TracePanelState{}
+	st.EnsureInit()
+
+	entries := []corediag.Entry{
+		{
+			ID: "e-req", Seq: 1, Turn: 1, TS: 10_000, StartedAt: 10_000, FinishedAt: 10_300, DurationMs: 300,
+			Source: corediag.SourceRequest, Summary: "claude-sonnet-4", Status: corediag.StatusDone,
+		},
+		{
+			ID: "e-tool", Seq: 2, Turn: 1, TS: 10_500, StartedAt: 10_500, FinishedAt: 10_800, DurationMs: 300,
+			Source: corediag.SourceToolCall, Summary: "bash go test", Status: corediag.StatusError,
+		},
+	}
+
+	var exportedFmt string
+	host := TraceHost{
+		SessionID:    func() string { return "sess-menu-base" },
+		SessionTitle: func() string { return "菜单验证" },
+		PanelWidth:   func() float32 { return 960 },
+		Shown:        true,
+		Reduced:      true,
+		Entries:      func() []corediag.Entry { return entries },
+		Version:      "v1",
+		OnExport: func(format, _ string, _ []byte) error {
+			exportedFmt = format
+			return nil
+		},
+	}
+
+	tester := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		theme.With(p, func() {
+			BuildTracePanel(st, host)
+		})
+	}, 960, 680)
+	t.Cleanup(tester.Close)
+	tester.Frame()
+
+	// 1. 触发按钮保持 RoleButton 契约。
+	filterBtn, ok := tester.AccessByRole(ui.RoleButton, "筛选")
+	if !ok {
+		t.Fatalf("筛选按钮应保持 RoleButton，access=%+v", tester.AccessAll())
+	}
+	exportBtn, ok := tester.AccessByRole(ui.RoleButton, "导出")
+	if !ok {
+		t.Fatalf("导出按钮应保持 RoleButton，access=%+v", tester.AccessAll())
+	}
+
+	// 2. 筛选菜单 KeepOpen：连续勾选两个来源与状态期间菜单保持展开，Esc 后关闭。
+	tester.ClickAt(filterBtn.Bounds.Center())
+	tester.Frame()
+	if !st.FilterMenuOpen {
+		t.Fatal("点击筛选按钮应同步置位 st.FilterMenuOpen")
+	}
+	if err := tester.Click("筛选 · 模型请求"); err != nil {
+		t.Fatalf("勾选模型请求来源失败：%v", err)
+	}
+	tester.Frame()
+	if !st.FilterMenuOpen {
+		t.Fatal("筛选菜单项带 KeepOpen，点击模型请求后菜单应保持展开")
+	}
+	if err := tester.Click("筛选 · 工具调用"); err != nil {
+		t.Fatalf("连续勾选工具调用来源失败：%v", err)
+	}
+	tester.Frame()
+	if !st.FilterMenuOpen || len(st.SelectedSources) != 2 {
+		t.Fatalf("连续勾选后菜单应保持展开且保留两项来源：open=%v selected=%v", st.FilterMenuOpen, st.SelectedSources)
+	}
+	// 键盘 End + 3 次 Up 滚动聚焦到底部「状态 · 失败」并按 Enter 勾选，验证长菜单自动滚入可视区且 KeepOpen 对键盘同样生效。
+	tester.Key(0, ui.KeyEnd)
+	tester.Key(0, ui.KeyUp)
+	tester.Key(0, ui.KeyUp)
+	tester.Key(0, ui.KeyUp)
+	tester.Frame()
+	if !tester.Focused("状态 · 失败") {
+		t.Fatalf("键盘 End + 3×Up 应将焦点滚至「状态 · 失败」")
+	}
+	tester.Key(0, ui.KeyEnter)
+	tester.Frame()
+	if !st.FilterMenuOpen || st.SelectedStatus != corediag.StatusError {
+		t.Fatalf("键盘回车勾选状态后菜单应保持展开并更新 SelectedStatus：open=%v status=%q", st.FilterMenuOpen, st.SelectedStatus)
+	}
+	if _, ok := tester.Find("1/2"); !ok {
+		t.Fatalf("来源+状态组合筛选后计数应为 1/2，texts=%v", tester.Texts())
+	}
+
+	// 3. 筛选菜单展开时直接点击导出按钮：关闭筛选、打开导出（互斥）；再点导出关闭不重开。
+	tester.ClickAt(exportBtn.Bounds.Center())
+	tester.Frame()
+	if st.FilterMenuOpen || !st.Export.MenuOpen {
+		t.Fatalf("切换至导出菜单时应关闭筛选并打开导出：filter=%v export=%v", st.FilterMenuOpen, st.Export.MenuOpen)
+	}
+	tester.ClickAt(exportBtn.Bounds.Center())
+	tester.Frame()
+	if st.Export.MenuOpen {
+		t.Fatal("再次点击导出按钮应关闭导出菜单且不瞬间重开")
+	}
+
+	// 4. 键盘导航：Down 展开导出菜单聚焦第一项，再 Down 移至第二项（Markdown）并 Enter 触发导出且关闭菜单。
+	tester.Key(0, ui.KeyDown)
+	tester.Frame()
+	if !st.Export.MenuOpen {
+		t.Fatal("聚焦导出按钮按 Down 应展开导出菜单")
+	}
+	tester.Key(0, ui.KeyDown)
+	tester.Frame()
+	tester.Key(0, ui.KeyEnter)
+	tester.Frame()
+	if exportedFmt != "md" || st.Export.MenuOpen {
+		t.Fatalf("键盘回车应触发 Markdown 导出并关闭菜单：fmt=%q open=%v", exportedFmt, st.Export.MenuOpen)
 	}
 	assertNoReactiveIssues(t, tester)
 }

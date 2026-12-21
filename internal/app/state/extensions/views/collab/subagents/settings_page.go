@@ -210,7 +210,8 @@ func (st *settingsState) buildToolbar(
 	readSM func() settingsTextSet,
 	snapMemo *ui.Memo[settingsListSnap],
 ) {
-	scopeOpen := func() bool { return st.activeMenuSig.Get() == "scope" }
+	scopeOpenSig := ui.NewSignal(false)
+	scopeOpen := scopeOpenSig.Get
 	scopeIconKind := ui.NewMemo(func() string { return snapMemo.Get().scopeMode })
 	scopeTitleFn := func() string {
 		sn := snapMemo.Get()
@@ -232,18 +233,11 @@ func (st *settingsState) buildToolbar(
 		s.Width(s.Fill), s.Wrap(true), s.Justify(s.SpaceBetween), s.Align(s.Center),
 		s.GapX(theme.Space10), s.GapY(theme.Space8),
 	).Children(func() {
-		primitive.ClickableBox(primitive.ClickableBoxSpec{
+		scopeBtn := primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key: "subagents-scope-btn", Label: func() string { return readSM().projectScope },
 			Tone: primitive.ToneOutline, Radius: primitive.RadiusBtn,
 			Height: theme.HeightDefault, MaxWidth: 220, Padding: s.Padding(0, theme.Space10),
-			Align: s.Center, Active: scopeOpen, Expanded: scopeOpen, Ref: &st.scopeBtn,
-			OnClick: func() {
-				st.scopeMenuOpen = !st.scopeMenuOpen
-				st.modelMenuAgent = ""
-				st.thinkingMenuAgent = ""
-				st.syncMenus()
-				st.bumpOverlay()
-			},
+			Align: s.Center, Active: scopeOpen, Expanded: scopeOpen,
 			Children: func(_ primitive.InteractiveState) {
 				ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MinWidth(0)).Children(func() {
 					ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6), s.MinWidth(0), s.Shrink(1)).Children(func() {
@@ -275,6 +269,7 @@ func (st *settingsState) buildToolbar(
 				})
 			},
 		})
+		st.bindScopeMenu(scopeBtn, scopeOpenSig, readSM)
 
 		ui.Box().Style(s.Grow(1), s.Basis(180), s.MinWidth(120), s.MaxWidth(220)).Children(func() {
 			ui.DynamicOn(st.localeTag, func(loc string) {
@@ -505,32 +500,23 @@ func (st *settingsState) buildAgentRowControls(
 		s.NoShrink(true), s.Wrap(true), s.MaxWidth(s.Percent(100)),
 		s.Align(s.Center), s.Gap(theme.Space6), s.Padding(theme.Space6, theme.Space12, theme.Space6, theme.Space16),
 	).Children(func() {
-		toggleMenu := func(target, other *string) {
-			if *target == name {
-				*target = ""
-			} else {
-				*target = name
-				*other = ""
-				st.scopeMenuOpen = false
-			}
-			st.syncMenus()
-			st.bumpOverlay()
-		}
-
-		st.buildRowModelControl(r, ctrlMemo, name, func() { toggleMenu(&st.modelMenuAgent, &st.thinkingMenuAgent) })
+		st.buildRowModelControl(r, ctrlMemo, name)
 
 		ui.Show(func() bool { return ctrlMemo.Get().hasThinking }, func() {
+			thinkOpenSig := ui.NewSignal(false)
 			thinkLead := func(fg func() s.Color) {
 				ui.Icon(icons.Brain).Style(s.Width(13), s.Height(13), s.TextColor(fg), s.NoShrink(true))
 			}
-			settingsBuildCompactTrigger(r, settingsCompactTriggerSpec{
-				Key: "subagents-think-btn-" + name, AriaFn: func() string { return name + " " + ctrlMemo.Get().thinkLabel },
-				TextFn: func() string { return ctrlMemo.Get().thinkLabel }, Lead: thinkLead,
+			thinkBtn := settingsBuildCompactTrigger(r, settingsCompactTriggerSpec{
+				Key:     "subagents-think-btn-" + name,
+				AriaFn:  func() string { return name + " " + ctrlMemo.Get().thinkLabel },
+				TextFn:  func() string { return ctrlMemo.Get().thinkLabel },
+				Lead:    thinkLead,
 				MutedFn: func() bool { return ctrlMemo.Get().thinkMuted },
-				Open:    func() bool { return st.activeMenuSig.Get() == "think:"+name },
-				MaxW:    132, Anchor: st.thinkingAnchor(name),
-				OnClick: func() { toggleMenu(&st.thinkingMenuAgent, &st.modelMenuAgent) },
+				Open:    thinkOpenSig.Get,
+				MaxW:    132,
 			})
+			st.bindThinkingMenu(thinkBtn, thinkOpenSig, name)
 		})
 
 		ui.Show(func() bool { return ctrlMemo.Get().invalid }, func() {
@@ -560,7 +546,6 @@ func (st *settingsState) buildRowModelControl(
 	r ui.Reader[theme.Palette],
 	ctrlMemo *ui.Memo[settingsRowCtrlSnap],
 	name string,
-	onFallbackToggle func(),
 ) {
 	if st.deps.ModelPicker != nil {
 		ui.Box().Key("subagents-model-host-"+name).Style(s.MaxWidth(168), s.NoShrink(true)).Children(func() {
@@ -574,7 +559,6 @@ func (st *settingsState) buildRowModelControl(
 					FollowDefaultHint:  func() string { return ctrlMemo.Get().followDefHint },
 					OnBeforeOpen: func() {
 						st.closeAllMenus()
-						st.bumpOverlay()
 					},
 					OnOpenChange: func(open bool) {
 						st.hostModelPickerOpen = open
@@ -590,6 +574,7 @@ func (st *settingsState) buildRowModelControl(
 		return
 	}
 
+	modelOpenSig := ui.NewSignal(false)
 	modelLead := func(fg func() s.Color) {
 		leadKeyFn := func() [2]string {
 			c := ctrlMemo.Get()
@@ -602,11 +587,14 @@ func (st *settingsState) buildRowModelControl(
 			ui.Icon(settingsEngineIcon(k[1])).Style(s.Width(13), s.Height(13), s.TextColor(fg), s.NoShrink(true))
 		})
 	}
-	settingsBuildCompactTrigger(r, settingsCompactTriggerSpec{
-		Key: "subagents-model-btn-" + name, AriaFn: func() string { return name + " " + ctrlMemo.Get().modelLabel },
-		TextFn: func() string { return ctrlMemo.Get().modelLabel }, Lead: modelLead,
+	modelBtn := settingsBuildCompactTrigger(r, settingsCompactTriggerSpec{
+		Key:     "subagents-model-btn-" + name,
+		AriaFn:  func() string { return name + " " + ctrlMemo.Get().modelLabel },
+		TextFn:  func() string { return ctrlMemo.Get().modelLabel },
+		Lead:    modelLead,
 		MutedFn: func() bool { return ctrlMemo.Get().modelMuted },
-		Open:    func() bool { return st.activeMenuSig.Get() == "model:"+name },
-		MaxW:    168, Anchor: st.modelAnchor(name), OnClick: onFallbackToggle,
+		Open:    modelOpenSig.Get,
+		MaxW:    168,
 	})
+	st.bindFallbackModelMenu(modelBtn, modelOpenSig, name)
 }
