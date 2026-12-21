@@ -105,7 +105,7 @@ func (a *app) view() {
 			firstFlushPanel = false
 			return
 		}
-		panelframe.FlushPendingPanelHeaderActions(&a.App, &a.panels.frame)
+		panelframe.FlushPendingPanelHeaderActions(&a.panels.frame)
 	})
 	ui.Effect(func() {
 		a.watchDomains(kit.DomainOverlays, kit.DomainSettings, kit.DomainPlugins, kit.DomainLayout)
@@ -153,7 +153,7 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 		narrowDrawer := winW > 0 && winW < kit.CompactWindowWidth
 		inlineOpen := a.SidebarOpen && !narrowDrawer
 		sidebarW, maxSidebarW := sidebarrail.SidebarWidthFor(&a.App, winW)
-		panelW, minPanelW, maxPanelW := panelframe.PanelWidthFor(&a.App, &a.panels.frame, winW, sidebarW*boolToFloat32(inlineOpen))
+		panelW, minPanelW, maxPanelW := panelframe.PanelWidthFor(&a.panels.frame, winW, sidebarW*boolToFloat32(inlineOpen))
 		inExtensions, railPageID := a.AgentRuntime.SidebarNav.IsExtensions(), a.actions.ResolveActiveRailPageID()
 		topBase, navStartX := kit.MainToolbarHeight, float32(86)
 		if hasHeaderBar {
@@ -417,7 +417,7 @@ func (a *app) buildShellBody(palRes ui.Reader[theme.Palette], vs *shellViewState
 		}, func() {
 			ls, g := vs.layoutMemo.Peek(), vs.geomMemo.Peek()
 			panelframe.BuildPanelResizer(
-				&a.App, &a.panels.frame, ls.winW, ls.sidebarW*boolToFloat32(ls.inlineSidebarOpen),
+				&a.panels.frame, ls.winW, ls.sidebarW*boolToFloat32(ls.inlineSidebarOpen),
 				ls.panelW, ls.minPanelW, ls.maxPanelW, g.slide.PanelProgress, g.slide.MaxProgress,
 				topInset, vs.panelDragW, vs.panelEdge,
 			)
@@ -443,7 +443,7 @@ func (a *app) buildShellBody(palRes ui.Reader[theme.Palette], vs *shellViewState
 					return [2]float32{ls.topInsetH + (kit.MainToolbarHeight-28)/2, kit.CardInset + 8}
 				}
 				return [2]float32{(ls.topInsetH - 28) / 2, ls.panelToggleRight}
-			}, func(pos [2]float32) { panelframe.BuildPanelToggle(&a.App, &a.panels.frame, pos[0], pos[1]) })
+			}, func(pos [2]float32) { panelframe.BuildPanelToggle(&a.panels.frame, pos[0], pos[1]) })
 		})
 	}
 	if vs.hasHeaderBar {
@@ -590,7 +590,7 @@ func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState
 						})
 					})
 					ui.Show(func() bool { return !vs.singleStacked() }, func() {
-						panelframe.BuildPanelLive(&a.App, &a.panels.frame, panelframe.PanelLiveLayout{
+						panelframe.BuildPanelLive(&a.panels.frame, panelframe.PanelLiveLayout{
 							InnerPanelW:   func() float32 { return vs.geomMemo.Get().geom.TargetInnerW },
 							PanelProgress: vs.panelProgress, MaxProgress: vs.maxProgress,
 							InCardHeader: vs.hasHeaderBar, Compact: vs.narrowDrawer,

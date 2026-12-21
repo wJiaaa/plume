@@ -129,7 +129,7 @@ func (a *app) buildRailPage(palRes ui.Reader[theme.Palette], vs *shellViewState,
 		s.Background(theme.ColorOf(palRes, func(cur theme.Palette) s.Color { return cur.Shell })),
 	).Children(func() { a.extUI.BuildRailPage(m, railID, 0, 0) })
 	ui.Show(func() bool { return vs.layoutMemo.Get().railPanel }, func() {
-		panelframe.BuildPanelLive(&a.App, &a.panels.frame, panelframe.PanelLiveLayout{
+		panelframe.BuildPanelLive(&a.panels.frame, panelframe.PanelLiveLayout{
 			InnerPanelW:   func() float32 { return vs.geomMemo.Get().geom.TargetInnerW },
 			PanelProgress: vs.panelProgress, MaxProgress: vs.maxProgress,
 			InCardHeader: vs.hasHeaderBar, Compact: vs.narrowDrawer,

@@ -132,17 +132,11 @@ func (c *Controller) wireLeafHosts(a *state.App) {
 	h := c.host
 
 	if fh := h.Files; fh != nil {
-		if fh.ClosePanelAddMenu == nil {
-			fh.ClosePanelAddMenu = c.CloseAddMenu
-		}
 		if fh.EnsureFilesTab == nil {
 			fh.EnsureFilesTab = c.ensureFilesTab
 		}
 		if fh.OnPersistNeeded == nil {
 			fh.OnPersistNeeded = c.persistForTabID
-		}
-		if fh.OpenFilePreview == nil && a != nil {
-			fh.OpenFilePreview = func(filePath string) { preview.OpenFilePreview(a, h.Preview, filePath) }
 		}
 		if fh.PreviewRelPath == nil && a != nil {
 			fh.PreviewRelPath = func(clean string) string { return preview.PreviewRelPath(a, clean) }
@@ -162,9 +156,6 @@ func (c *Controller) wireLeafHosts(a *state.App) {
 	}
 
 	if gh := h.Git; gh != nil {
-		if gh.ClosePanelAddMenu == nil {
-			gh.ClosePanelAddMenu = c.CloseAddMenu
-		}
 		if gh.EnsureGitTab == nil {
 			gh.EnsureGitTab = c.ensureGitTab
 		}
@@ -177,15 +168,9 @@ func (c *Controller) wireLeafHosts(a *state.App) {
 		if gh.VisibleTabIDs == nil {
 			gh.VisibleTabIDs = func() []int { return c.VisibleTabIDsByKind(state.PanelGit) }
 		}
-		if gh.OpenFilePreview == nil && a != nil {
-			gh.OpenFilePreview = func(filePath string) { preview.OpenFilePreview(a, h.Preview, filePath) }
-		}
 	}
 
 	if ph := h.Preview; ph != nil {
-		if ph.ClosePanelAddMenu == nil {
-			ph.ClosePanelAddMenu = c.CloseAddMenu
-		}
 		if ph.EnsurePreviewTab == nil {
 			ph.EnsurePreviewTab = c.ensurePreviewTab
 		}
@@ -243,9 +228,6 @@ func (c *Controller) wireLeafHosts(a *state.App) {
 	}
 
 	if plh := h.Plan; plh != nil {
-		if plh.ClosePanelAddMenu == nil {
-			plh.ClosePanelAddMenu = c.CloseAddMenu
-		}
 		if plh.EnsurePlanTab == nil {
 			plh.EnsurePlanTab = c.ensurePlanTab
 		}
@@ -258,9 +240,6 @@ func (c *Controller) wireLeafHosts(a *state.App) {
 	}
 
 	if th := h.Terminal; th != nil {
-		if th.ClosePanelAddMenu == nil {
-			th.ClosePanelAddMenu = c.CloseAddMenu
-		}
 		if th.ForceClosePanelTab == nil {
 			th.ForceClosePanelTab = func(tabID int) { c.Close(tabID, true) }
 		}

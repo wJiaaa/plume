@@ -142,7 +142,7 @@ func TestMainWindowTrackpadSwipeNavAnimationCancelAndBoundaries(t *testing.T) {
 	}
 
 	// 6. 指针位于右侧面板区域时不触发会话导航。
-	panelframe.TogglePanelKindShortcut(&h.app.App, &h.app.panels.frame, state.PanelTasks)
+	panelframe.TogglePanelKindShortcut(&h.app.panels.frame, state.PanelTasks)
 	h.settle()
 	if !h.app.panelCtrl.IsPanelOpen() {
 		t.Fatal("测试前置失败：右侧任务面板应已展开")

@@ -40,11 +40,11 @@ func TestPanelMaximizeKeepsShellAndHeader(t *testing.T) {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(36)).Children(func() {
 				ui.Box().Style(s.Grow(1))
-				BuildPanelTopRowLive(a, h, PanelTopRowLiveLayout{PanelW: width.Get, PanelProgress: func() float32 { return 1 }, MaxProgress: maxP.Get, LeftPad: func() float32 { return 10 }, RightPad: func() float32 { return 42 }})
+				BuildPanelTopRowLive(h, PanelTopRowLiveLayout{PanelW: width.Get, PanelProgress: func() float32 { return 1 }, MaxProgress: maxP.Get, LeftPad: func() float32 { return 10 }, RightPad: func() float32 { return 42 }})
 			})
 			ui.Row().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 				ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
-				BuildPanelLive(a, h, PanelLiveLayout{InnerPanelW: width.Get, PanelProgress: func() float32 { return 1 }, MaxProgress: maxP.Get, InCardHeader: false, ToggleRightPad: func() float32 { return 42 }})
+				BuildPanelLive(h, PanelLiveLayout{InnerPanelW: width.Get, PanelProgress: func() float32 { return 1 }, MaxProgress: maxP.Get, InCardHeader: false, ToggleRightPad: func() float32 { return 42 }})
 			})
 		})
 	}, 1280, 760)
@@ -57,7 +57,7 @@ func TestPanelMaximizeKeepsShellAndHeader(t *testing.T) {
 	if !shell0.Valid() || !add0.Valid() {
 		t.Fatal("初始句柄无效")
 	}
-	SetPanelMaximized(a, h, true)
+	SetPanelMaximized(h, true)
 	for i := 1; i <= 20; i++ {
 		maxP.Set(float32(i) / 20)
 		width.Set(460 + (1280-460)*float32(i)/20)
@@ -68,7 +68,7 @@ func TestPanelMaximizeKeepsShellAndHeader(t *testing.T) {
 		}
 	}
 	shell1, add1 := ctrl.PanelHandle(), ctrl.AddBtnHandle()
-	SetPanelMaximized(a, h, false)
+	SetPanelMaximized(h, false)
 	tester.Frame()
 	if ctrl.PanelHandle() != shell1 || ctrl.AddBtnHandle() != add1 {
 		t.Errorf("还原首帧重建 panel-shell=%v 顶栏加号=%v，旧句柄 valid=%v/%v", ctrl.PanelHandle() != shell1, ctrl.AddBtnHandle() != add1, shell1.Valid(), add1.Valid())
@@ -115,7 +115,7 @@ func TestPanelMaximizeSmoothlyReflowsMarkdownWithoutRebuild(t *testing.T) {
 		theme.Bind(sig)
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.MinWidth(0))
-			BuildPanelLive(a, h, PanelLiveLayout{InnerPanelW: width.Get, PanelProgress: func() float32 { return 1 }, MaxProgress: maxP.Get})
+			BuildPanelLive(h, PanelLiveLayout{InnerPanelW: width.Get, PanelProgress: func() float32 { return 1 }, MaxProgress: maxP.Get})
 		})
 	}, 1280, 760)
 	defer tester.Close()
@@ -133,7 +133,7 @@ func TestPanelMaximizeSmoothlyReflowsMarkdownWithoutRebuild(t *testing.T) {
 	initialShell := ctrl.PanelHandle()
 
 	prevW := initial.W
-	SetPanelMaximized(a, h, true)
+	SetPanelMaximized(h, true)
 	for i := 1; i <= 10; i++ {
 		maxP.Set(float32(i) / 10)
 		tester.Advance(16 * time.Millisecond)
@@ -156,7 +156,7 @@ func TestPanelMaximizeSmoothlyReflowsMarkdownWithoutRebuild(t *testing.T) {
 	}
 
 	tester.Frame()
-	SetPanelMaximized(a, h, false)
+	SetPanelMaximized(h, false)
 	for i := 9; i >= 0; i-- {
 		maxP.Set(float32(i) / 10)
 		tester.Advance(16 * time.Millisecond)
@@ -214,7 +214,7 @@ func TestPanelMaximizeFreezesLargeSoftWrapCodeEditorOnly(t *testing.T) {
 		theme.Bind(sig)
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.MinWidth(0))
-			BuildPanelLive(a, h, PanelLiveLayout{InnerPanelW: width.Get, PanelProgress: func() float32 { return 1 }, MaxProgress: maxP.Get})
+			BuildPanelLive(h, PanelLiveLayout{InnerPanelW: width.Get, PanelProgress: func() float32 { return 1 }, MaxProgress: maxP.Get})
 		})
 	}, 1280, 760)
 	defer tester.Close()
@@ -241,7 +241,7 @@ func TestPanelMaximizeFreezesLargeSoftWrapCodeEditorOnly(t *testing.T) {
 		}
 	}
 
-	SetPanelMaximized(a, h, true)
+	SetPanelMaximized(h, true)
 	startExpand := time.Now()
 	for i := 1; i < 10; i++ {
 		maxP.Set(float32(i) / 10)
@@ -267,7 +267,7 @@ func TestPanelMaximizeFreezesLargeSoftWrapCodeEditorOnly(t *testing.T) {
 		t.Fatalf("全屏落停后编辑器应解除冻结并重排至全宽，before=%.1f full=%.1f", beforeW, fullW)
 	}
 
-	SetPanelMaximized(a, h, false)
+	SetPanelMaximized(h, false)
 	startRestore := time.Now()
 	for i := 9; i >= 1; i-- {
 		maxP.Set(float32(i) / 10)
@@ -324,7 +324,7 @@ func TestPanelMaximizeAndRestoreKeepsStartPaneCentered(t *testing.T) {
 		theme.Bind(sig)
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.MinWidth(0))
-			BuildPanelLive(a, h, PanelLiveLayout{
+			BuildPanelLive(h, PanelLiveLayout{
 				InnerPanelW:   width.Get,
 				PanelProgress: func() float32 { return 1 },
 				MaxProgress:   maxP.Get,
@@ -371,7 +371,7 @@ func TestPanelMaximizeAndRestoreKeepsStartPaneCentered(t *testing.T) {
 	assertCentered("初始分栏态")
 
 	// 全屏展开全过程（0.1 -> 1.0）。
-	SetPanelMaximized(a, h, true)
+	SetPanelMaximized(h, true)
 	for i := 1; i <= 10; i++ {
 		p := float32(i) / 10
 		maxP.Set(p)
@@ -384,7 +384,7 @@ func TestPanelMaximizeAndRestoreKeepsStartPaneCentered(t *testing.T) {
 	}
 	// 全屏稳态更新 panelLastBodyW 后再折叠还原（0.9 -> 0.0）。
 	tester.Frame()
-	SetPanelMaximized(a, h, false)
+	SetPanelMaximized(h, false)
 	for i := 9; i >= 0; i-- {
 		p := float32(i) / 10
 		maxP.Set(p)

@@ -606,6 +606,7 @@ func (t *Controller) buildTurnExecutionRequest(
 // NotifyQueueChanged 通知主窗口与所有独立会话弹出窗口重绘排队条。
 func (t *Controller) NotifyQueueChanged() {
 	t.App.Signals.Notify(kit.DomainChat, kit.DomainComposer)
+	// 排队条仅归属会话输入框，不涉及独立面板弹出窗，因此直接调用无 Host 的会话窗通知即可。
 	deskwin.NotifyPopoutWindows(t.App)
 	if t.App.RT != nil && t.App.RT.HasDispatch() {
 		t.App.RT.Dispatch(func() {})

@@ -524,11 +524,13 @@ func TestCollabM2ApprovalBubblingClaimAndReleaseHeadless(t *testing.T) {
 	a.EnsurePanes()
 	a.Composer.Panes.Primary.SessionID = "sess-parent"
 	toolsHost := &chattools.Host{
-		SessionTitleByID: func(id string) string {
-			if s, ok := a.FindSession(id); ok {
-				return s.Title
-			}
-			return id
+		SessionActions: &stubToolsSessionActions{
+			titleByID: func(id string) string {
+				if s, ok := a.FindSession(id); ok {
+					return s.Title
+				}
+				return id
+			},
 		},
 	}
 
@@ -780,3 +782,18 @@ func TestCollabM2ChatCardSlotsAndCollabRowsHeadless(t *testing.T) {
 		t.Fatalf("插件停用后应保留通用投递行与 AnsweredBy 注脚，实际=%q", tester.Texts())
 	}
 }
+
+type stubToolsSessionActions struct {
+	titleByID func(string) string
+}
+
+func (*stubToolsSessionActions) OpenSession(string) {}
+func (*stubToolsSessionActions) ShowSession(string) {}
+func (s *stubToolsSessionActions) SessionTitleByID(id string) string {
+	if s.titleByID != nil {
+		return s.titleByID(id)
+	}
+	return ""
+}
+func (*stubToolsSessionActions) ReloadSessions()    {}
+func (*stubToolsSessionActions) DiscardDraft() bool { return false }

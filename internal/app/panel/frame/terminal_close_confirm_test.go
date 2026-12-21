@@ -84,7 +84,7 @@ func TestTerminalProcessTitleLinksAndCloseConfirm(t *testing.T) {
 		Preview:  &panelpreview.Host{},
 	}
 	ctrl := panelframe.NewController(a, frameHost)
-	t.Cleanup(func() { panelframe.CloseAll(a, frameHost) })
+	t.Cleanup(func() { panelframe.CloseAll(frameHost) })
 
 	mainFile := filepath.Join(mainDir, "hello.go")
 	extraFile := filepath.Join(extraDir, "sub", "extra.go")
@@ -144,14 +144,14 @@ func TestTerminalProcessTitleLinksAndCloseConfirm(t *testing.T) {
 		t.Fatalf("应解析额外源目录文件与行号：ok=%v path=%q line=%d", ok, gotPath, gotLine)
 	}
 
-	panelframe.ClosePanelTab(a, frameHost, realRef.ID)
+	panelframe.ClosePanelTab(frameHost, realRef.ID)
 	if a.MainWindow().Confirms.TerminalClose == nil || a.MainWindow().Confirms.TerminalClose.TabID != realRef.ID {
 		t.Fatalf("运行中终端关闭应弹出确认框，got=%+v", a.MainWindow().Confirms.TerminalClose)
 	}
 	if snap := ctrl.LayoutSnapshot(""); len(snap.Tabs) != 1 {
 		t.Fatalf("确认前不应直接移除终端标签，got=%d", len(snap.Tabs))
 	}
-	panelframe.ForceClosePanelTab(a, frameHost, realRef.ID)
+	panelframe.ForceClosePanelTab(frameHost, realRef.ID)
 	if snap := ctrl.LayoutSnapshot(""); len(snap.Tabs) != 0 {
 		t.Fatalf("ForceClosePanelTab 应直接移除标签，got=%d", len(snap.Tabs))
 	}
@@ -161,7 +161,7 @@ func TestTerminalProcessTitleLinksAndCloseConfirm(t *testing.T) {
 		t.Fatal("打开 Git 标签失败")
 	}
 	panelpreview.OpenFilePreview(a, frameHost.Preview, mainFile)
-	panelframe.CloseAll(a, frameHost)
+	panelframe.CloseAll(frameHost)
 	if snap := ctrl.LayoutSnapshot(""); len(snap.Tabs) != 0 || ctrl.IsPanelOpen() {
 		t.Fatalf("CloseAll 后应清空全部标签并关闭面板：tabs=%d open=%v", len(snap.Tabs), ctrl.IsPanelOpen())
 	}

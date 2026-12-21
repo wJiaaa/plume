@@ -53,27 +53,26 @@ type Host struct {
 	Storage    *storage.Host
 	Plugins    *PluginSlotsHost
 
-	ChangeLocale                      func(tag string)
-	CurrentChosenLocale               func() string
-	HasBlockingNavModal               func(allowSettings, allowCmdK bool) bool
-	HasPluginModalOpen                func() bool
-	InvalidateAutocompleteCaches      func()
-	IsOpenAtLogin                     func() bool
-	MemorySummarizeDisabledReason     func() string
-	NotifyPopoutWindows               func()
-	OpenFilePreviewAtLine             func(filePath string, line int)
-	OpenOnboarding                    func()
-	OpenSession                       func(sessionID string)
-	OpenSessionDeleteConfirm          func(s session.Summary)
-	RefreshPendingHooks               func(cwd string)
-	RequestPermissionModeChange       func(mode agent.PermissionMode)
-	SetSessionArchived                func(id string, archived bool)
-	SetSideChatDefaultModel           func(modelID string) error
-	SetSplitViewEnabled               func(enabled bool)
-	SideChatDefaultModel              func() (modelID string, enabled bool)
-	SyncSessionModelAndEffortOnSwitch func()
-	ToggleCmdK                        func()
-	ToggleOpenAtLogin                 func(enabled bool)
+	ChangeLocale                  func(tag string)
+	CurrentChosenLocale           func() string
+	HasBlockingNavModal           func(allowSettings, allowCmdK bool) bool
+	HasPluginModalOpen            func() bool
+	InvalidateAutocompleteCaches  func()
+	IsOpenAtLogin                 func() bool
+	MemorySummarizeDisabledReason func() string
+	NotifyPopoutWindows           func()
+	OpenFilePreviewAtLine         func(filePath string, line int)
+	OpenOnboarding                func()
+	OpenSession                   func(sessionID string)
+	OpenSessionDeleteConfirm      func(s session.Summary)
+	RefreshPendingHooks           func(cwd string)
+	RequestPermissionModeChange   func(mode agent.PermissionMode)
+	SetSessionArchived            func(id string, archived bool)
+	SetSideChatDefaultModel       func(modelID string) error
+	SetSplitViewEnabled           func(enabled bool)
+	SideChatDefaultModel          func() (modelID string, enabled bool)
+	ToggleCmdK                    func()
+	ToggleOpenAtLogin             func(enabled bool)
 
 	overlayTrack    theme.DialogMotionTrack
 	prewarmDone     bool

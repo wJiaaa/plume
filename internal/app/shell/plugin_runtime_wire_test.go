@@ -1424,7 +1424,7 @@ func TestCrossPluginPageAndPanelHijackRejected(t *testing.T) {
 
 	// 4. HostActionOpenPanel 与 ClosePanel 跨插件隔离验证。
 	browserKind := state.PanelTabKind("ext:" + webbrowser.PluginID + ":" + webbrowser.PanelSlotID)
-	panelframe.LaunchPanelKind(&h.app.App, &h.app.panels.frame, browserKind)
+	panelframe.LaunchPanelKind(&h.app.panels.frame, browserKind)
 	if len(h.app.panelCtrl.MainTabIDsByKind(browserKind)) != 1 {
 		t.Fatal("应先打开浏览器面板用于关闭隔离测试")
 	}

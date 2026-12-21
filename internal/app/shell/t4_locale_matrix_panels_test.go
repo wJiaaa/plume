@@ -436,7 +436,7 @@ func TestT4Matrix4BuiltinPagesSD1AndPopoutSessionPanelWindows(t *testing.T) {
 		h.app.AgentRuntime.SidebarNav.SwitchTo(stateext.PageChats)
 		h.app.Signals.Notify(kit.DomainSidebar, kit.DomainChat, kit.DomainPanel)
 		h.settle()
-		panelframe.LaunchPanelKind(&h.app.App, &h.app.panels.frame, state.PanelTabKind(prefs.CanonicalPanelKindSubagents))
+		panelframe.LaunchPanelKind(&h.app.panels.frame, state.PanelTabKind(prefs.CanonicalPanelKindSubagents))
 		h.applyUntil("子智能体面板中文文案渲染就绪", func() bool {
 			h.tester.Advance(16 * time.Millisecond)
 			return h.tester.HasText("暂无子智能体任务")

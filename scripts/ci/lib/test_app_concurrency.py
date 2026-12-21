@@ -308,6 +308,20 @@ func (c *Controller) goodControllerDispatchFn() {
     )
     write_file(
         root,
+        "internal/app/state/workflow/session_actions.go",
+        """package workflow
+
+type SessionActions interface {
+	OpenSession(sessionID string)
+	ShowSession(sessionID string)
+	SessionTitleByID(id string) string
+	ReloadSessions()
+	DiscardDraft() bool
+}
+""",
+    )
+    write_file(
+        root,
         "internal/app/state/agent_runtime.go",
         """package state
 
@@ -1089,6 +1103,122 @@ type view struct {
 }
 func (v *view) saveOnMainThread() {
 	v.a.SavePreferences()
+}
+""",
+            },
+        ),
+        (
+            "POS-R4-session-actions-main-dispatch-and-unrelated-fields",
+            "internal/app/state/app.go",
+            {
+                "internal/app/chat/otherwf/other.go": """package otherwf
+type SessionActions interface {
+	OpenSession(sessionID string)
+}
+""",
+                "internal/app/chat/composer/good_session_actions.go": """package composer
+import (
+	"time"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
+	"plume/internal/app/chat/otherwf"
+	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
+)
+
+type SessionSyncHost struct {
+	SessionActions statewf.SessionActions
+	SyncTag        string
+	OnSyncDone     func()
+}
+
+type Host struct {
+	SessionSyncHost
+	UnrelatedFn func()
+	Label       string
+}
+
+type ShadowedHost struct {
+	SessionSyncHost
+	SessionActions string
+}
+
+type EmbeddedDirectActionsHost struct {
+	statewf.SessionActions
+	OtherFn func()
+}
+
+func safeNoop() {}
+
+func goodSessionActionsMainThread(h *Host, direct *EmbeddedDirectActionsHost) {
+	h.SessionActions.OpenSession("s1")
+	h.SessionActions.ShowSession("s1")
+	_ = h.SessionActions.SessionTitleByID("s1")
+	h.SessionActions.ReloadSessions()
+	_ = h.SessionActions.DiscardDraft()
+
+	fn := h.SessionActions.OpenSession
+	fn("s2")
+	direct.SessionActions.ReloadSessions()
+}
+
+func goodSessionActionsInDispatch(
+	rt *state.Runtime,
+	nativeWin *mygo.Window,
+	uiCtx *ui.Context,
+	h *Host,
+) {
+	cur := ui.Current()
+	fn := h.SessionActions.ReloadSessions
+	rt.Spawn(func() {
+		if h.SessionActions != nil {
+			rt.Dispatch(func() {
+				h.SessionActions.OpenSession("s1")
+			})
+			rt.Dispatch(h.SessionActions.ReloadSessions)
+			rt.Dispatch(fn)
+		}
+		nativeWin.Update(func() {
+			h.SessionActions.ShowSession("s1")
+		})
+		uiCtx.Post(func() {
+			_ = h.SessionActions.DiscardDraft()
+		})
+		cur.Post(func() {
+			_ = h.SessionActions.SessionTitleByID("s1")
+		})
+	})
+	time.AfterFunc(time.Second, func() {
+		localFn := h.SessionActions.ReloadSessions
+		rt.Dispatch(localFn)
+	})
+}
+
+func goodUnrelatedFieldsAndNonWorkflowIface(
+	rt *state.Runtime,
+	h *Host,
+	shadow *ShadowedHost,
+	direct *EmbeddedDirectActionsHost,
+	other otherwf.SessionActions,
+) {
+	go func() {
+		_ = h.Label
+		_ = h.SyncTag
+		h.UnrelatedFn()
+		h.OnSyncDone()
+		_ = shadow.SessionActions
+		direct.OtherFn()
+		other.OpenSession("not-state-workflow")
+	}()
+	go h.UnrelatedFn()
+	rt.Spawn(h.OnSyncDone)
+	time.AfterFunc(time.Second, direct.OtherFn)
+
+	reassigned := h.SessionActions.ReloadSessions
+	reassigned = safeNoop
+	go reassigned()
+	rt.Spawn(reassigned)
 }
 """,
             },
@@ -2262,6 +2392,342 @@ func badStageInGoroutine(c *stage.Controller) {
 """,
             "调用主线程 UI 状态方法 .SyncFocus()",
             "internal/app/shell/bad_stage_ctrl.go:5:",
+            False,
+        ),
+        (
+            "R4ab-goroutine-session-actions-closure",
+            "internal/app/sidebar/projects/bad_sa_go_closure.go",
+            """package projects
+import statewf "plume/internal/app/state/workflow"
+type Host struct {
+	SessionActions statewf.SessionActions
+}
+func bad(h *Host) {
+	go func() {
+		h.SessionActions.OpenSession("s1")
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .OpenSession()",
+            "internal/app/sidebar/projects/bad_sa_go_closure.go:8:",
+            False,
+        ),
+        (
+            "R4ac-spawn-session-actions-closure",
+            "internal/app/sidebar/projects/bad_sa_spawn_closure.go",
+            """package projects
+import (
+	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
+)
+type Host struct {
+	SessionActions statewf.SessionActions
+}
+func bad(rt *state.Runtime, h *Host) {
+	rt.Spawn(func() {
+		h.SessionActions.ReloadSessions()
+	})
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .ReloadSessions()",
+            "internal/app/sidebar/projects/bad_sa_spawn_closure.go:11:",
+            False,
+        ),
+        (
+            "R4ad-afterfunc-session-actions-closure",
+            "internal/app/sidebar/projects/bad_sa_afterfunc_closure.go",
+            """package projects
+import (
+	"time"
+	statewf "plume/internal/app/state/workflow"
+)
+type Host struct {
+	SessionActions statewf.SessionActions
+}
+func bad(h *Host) {
+	time.AfterFunc(time.Second, func() {
+		_ = h.SessionActions.SessionTitleByID("s1")
+	})
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .SessionTitleByID()",
+            "internal/app/sidebar/projects/bad_sa_afterfunc_closure.go:11:",
+            False,
+        ),
+        (
+            "R4ae-session-actions-github-import-path",
+            "internal/app/desktop/stage/bad_sa_github_import.go",
+            """package stage
+import wf "github.com/wJiaaa/plume/internal/app/state/workflow"
+type Host struct {
+	SessionActions wf.SessionActions
+}
+func bad(h *Host) {
+	go func() {
+		h.SessionActions.ShowSession("s1")
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .ShowSession()",
+            "internal/app/desktop/stage/bad_sa_github_import.go:8:",
+            False,
+        ),
+        (
+            "R4af-session-actions-else-fallback",
+            "internal/app/sidebar/projects/bad_sa_else_fallback.go",
+            """package projects
+import (
+	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
+)
+func bad(a *state.App, sa statewf.SessionActions) {
+	update := a.RT.DispatchFn()
+	go func() {
+		if update != nil {
+			update(func() { sa.OpenSession("s1") })
+		} else {
+			sa.OpenSession("s1")
+		}
+	}()
+}
+""",
+            "通过 else 回退分支调用主线程 UI 动作接口方法 .OpenSession()",
+            "internal/app/sidebar/projects/bad_sa_else_fallback.go:12:",
+            False,
+        ),
+        (
+            "R4ag-go-direct-session-actions-call",
+            "internal/app/sidebar/projects/bad_sa_go_direct.go",
+            """package projects
+import statewf "plume/internal/app/state/workflow"
+type Host struct {
+	SessionActions statewf.SessionActions
+}
+func bad(h *Host) {
+	go h.SessionActions.OpenSession("s1")
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .OpenSession()",
+            "internal/app/sidebar/projects/bad_sa_go_direct.go:7:",
+            False,
+        ),
+        (
+            "R4ah-spawn-direct-session-actions-method",
+            "internal/app/sidebar/projects/bad_sa_spawn_direct.go",
+            """package projects
+import (
+	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
+)
+type Host struct {
+	SessionActions statewf.SessionActions
+}
+func bad(rt *state.Runtime, h *Host) {
+	rt.Spawn(h.SessionActions.ReloadSessions)
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .ReloadSessions()",
+            "internal/app/sidebar/projects/bad_sa_spawn_direct.go:10:",
+            False,
+        ),
+        (
+            "R4ai-afterfunc-direct-session-actions-method",
+            "internal/app/sidebar/projects/bad_sa_afterfunc_direct.go",
+            """package projects
+import (
+	"time"
+	statewf "plume/internal/app/state/workflow"
+)
+type Host struct {
+	SessionActions statewf.SessionActions
+}
+func bad(h *Host) {
+	time.AfterFunc(time.Second, h.SessionActions.ReloadSessions)
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .ReloadSessions()",
+            "internal/app/sidebar/projects/bad_sa_afterfunc_direct.go:10:",
+            False,
+        ),
+        (
+            "R4aj-go-session-actions-method-value",
+            "internal/app/chat/tools/bad_sa_go_method_val.go",
+            """package tools
+import statewf "plume/internal/app/state/workflow"
+type Host struct {
+	SessionActions statewf.SessionActions
+}
+func bad(h *Host) {
+	fn := h.SessionActions.OpenSession
+	go fn("s1")
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .OpenSession()",
+            "internal/app/chat/tools/bad_sa_go_method_val.go:8:",
+            False,
+        ),
+        (
+            "R4ak-spawn-session-actions-method-value",
+            "internal/app/chat/tools/bad_sa_spawn_method_val.go",
+            """package tools
+import (
+	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
+)
+type Host struct {
+	SessionActions statewf.SessionActions
+}
+func bad(rt *state.Runtime, h *Host) {
+	fn := h.SessionActions.ReloadSessions
+	rt.Spawn(fn)
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .ReloadSessions()",
+            "internal/app/chat/tools/bad_sa_spawn_method_val.go:11:",
+            False,
+        ),
+        (
+            "R4al-afterfunc-session-actions-method-value",
+            "internal/app/chat/tools/bad_sa_afterfunc_method_val.go",
+            """package tools
+import (
+	"time"
+	statewf "plume/internal/app/state/workflow"
+)
+type Host struct {
+	SessionActions statewf.SessionActions
+}
+func bad(h *Host) {
+	var fn func()
+	fn = h.SessionActions.ReloadSessions
+	time.AfterFunc(time.Second, fn)
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .ReloadSessions()",
+            "internal/app/chat/tools/bad_sa_afterfunc_method_val.go:12:",
+            False,
+        ),
+        (
+            "R4am-closure-and-alias-session-actions-method-value",
+            "internal/app/chat/tools/bad_sa_closure_method_val.go",
+            """package tools
+import statewf "plume/internal/app/state/workflow"
+type Host struct {
+	SessionActions statewf.SessionActions
+}
+func bad(h *Host) {
+	fn := h.SessionActions.OpenSession
+	fn2 := fn
+	go func() {
+		fn2("s1")
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .OpenSession()",
+            "internal/app/chat/tools/bad_sa_closure_method_val.go:10:",
+            False,
+        ),
+        (
+            "R4an-helper-arg-session-actions-method-value",
+            "internal/app/chat/tools/bad_sa_helper_arg_method_val.go",
+            """package tools
+import statewf "plume/internal/app/state/workflow"
+type Host struct {
+	SessionActions statewf.SessionActions
+}
+func runTask(fn func()) {
+	fn()
+}
+func bad(h *Host) {
+	go runTask(h.SessionActions.ReloadSessions)
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .ReloadSessions()",
+            "internal/app/chat/tools/bad_sa_helper_arg_method_val.go:7:",
+            False,
+        ),
+        (
+            "R4ao-embedded-subhost-closure-session-actions",
+            "internal/app/chat/composer/bad_sa_embed_closure.go",
+            """package composer
+import statewf "plume/internal/app/state/workflow"
+type SessionSyncHost struct {
+	SessionActions statewf.SessionActions
+}
+type Host struct {
+	SessionSyncHost
+}
+func bad(h *Host) {
+	go func() {
+		h.SessionActions.OpenSession("s1")
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .OpenSession()",
+            "internal/app/chat/composer/bad_sa_embed_closure.go:11:",
+            False,
+        ),
+        (
+            "R4ap-embedded-subhost-direct-go-and-multilevel",
+            "internal/app/desktop/windows/bad_sa_embed_direct.go",
+            """package windows
+import statewf "plume/internal/app/state/workflow"
+type SessionPopoutHost struct {
+	SessionActions statewf.SessionActions
+}
+type Host struct {
+	SessionPopoutHost
+}
+type OuterHost struct {
+	*Host
+}
+func bad(o *OuterHost) {
+	go o.SessionActions.OpenSession("s1")
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .OpenSession()",
+            "internal/app/desktop/windows/bad_sa_embed_direct.go:13:",
+            False,
+        ),
+        (
+            "R4aq-embedded-subhost-method-value-spawn",
+            "internal/app/chat/composer/bad_sa_embed_method_val.go",
+            """package composer
+import (
+	"plume/internal/app/state"
+	statewf "plume/internal/app/state/workflow"
+)
+type SessionSyncHost struct {
+	SessionActions statewf.SessionActions
+}
+type Host struct {
+	SessionSyncHost
+}
+func bad(rt *state.Runtime, h *Host) {
+	fn := h.SessionActions.ReloadSessions
+	rt.Spawn(fn)
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .ReloadSessions()",
+            "internal/app/chat/composer/bad_sa_embed_method_val.go:14:",
+            False,
+        ),
+        (
+            "R4ar-bg-opaque-call-session-actions-method-value",
+            "internal/app/chat/composer/bad_sa_bg_opaque.go",
+            """package composer
+import statewf "plume/internal/app/state/workflow"
+type Host struct {
+	SessionActions statewf.SessionActions
+}
+func bad(h *Host, runOnUI func(func())) {
+	go func() {
+		runOnUI(h.SessionActions.ReloadSessions)
+	}()
+}
+""",
+            "后台协程严禁在 Dispatch 外调用主线程 UI 动作接口方法 .ReloadSessions()",
+            "internal/app/chat/composer/bad_sa_bg_opaque.go:8:",
             False,
         ),
         # Rule 5: state.App 非 app.go 匿名嵌入、总线回流与 CurrentID 单写入口

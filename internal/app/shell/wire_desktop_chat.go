@@ -17,7 +17,6 @@ import (
 	chatrun "plume/internal/app/chat/running"
 	chattools "plume/internal/app/chat/tools"
 	chattranscript "plume/internal/app/chat/transcript"
-	deskbridge "plume/internal/app/desktop/bridge"
 	deskmedia "plume/internal/app/desktop/media"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskwin "plume/internal/app/desktop/windows"
@@ -41,19 +40,8 @@ import (
 
 func (a *app) wireChatHosts() {
 	s := &a.App
-	notifyPopout := bind0H(s, &a.desktop.windows, deskwin.NotifyPopoutWindowsWithHost)
-	openFilePreview := bind1H(s, &a.panels.preview, panelpreview.OpenFilePreview)
-	openFilePreviewAtLine := func(path string, line int) {
-		// 插件页借用面板时，先把面板切到文件所在的项目，预览才和文件树、git 落在同一个项目里。
-		a.followRailPanelToFile(path)
-		panelpreview.OpenFilePreviewAtLine(s, &a.panels.preview, path, line)
-	}
 	mediaThumb := bind2R2(s, deskmedia.MediaThumbBitmapState)
-	hasModalBackdrop := bind0HR(s, &a.desktop.bridge, deskbridge.HasModalBackdropOpen)
 	resolvePlanApproval := bind2H(s, &a.turnHost, turnhost.ResolvePlanApproval)
-	openPlanPanel := func(sid, reqID, title, filePath, md string) {
-		turnhost.OpenPlanPanel(s, a.panelCtrl, &a.panels.plan, sid, reqID, title, filePath, md)
-	}
 	paneSID := func(cp *state.ChatPane) string {
 		if cp != nil && cp.SessionID != "" {
 			return cp.SessionID
@@ -62,8 +50,8 @@ func (a *app) wireChatHosts() {
 	}
 
 	a.chat.filelink = chatfilelink.Host{
-		IsPluginEnabled: a.actions.IsPluginEnabled, NotifyPopoutWindows: notifyPopout,
-		OpenFilePreviewAtLine: openFilePreviewAtLine, OpenURL: a.actions.OpenURL,
+		IsPluginEnabled: a.actions.IsPluginEnabled, NotifyPopoutWindows: a.notifyPopoutWindows,
+		OpenFilePreviewAtLine: a.openChatFilePreviewAtLine, OpenURL: a.actions.OpenURL,
 		PreviewRelPath: bind1R(s, panelpreview.PreviewRelPath),
 	}
 	s.ProjectModelOverrideFor = func(cwd string) state.ProjectModelOverride {
@@ -82,7 +70,7 @@ func (a *app) wireChatHosts() {
 		MatchCodeBlock:            func(req stateplugins.CodeBlockReq) bool { return a.extUI != nil && a.extUI.MatchCodeBlock(req) },
 		BuildCodeBlock:            func(req stateplugins.CodeBlockReq) bool { return a.extUI != nil && a.extUI.BuildCodeBlock(req) },
 		DismissChoiceCard:         bind2(s, turnhost.DismissChoiceCard),
-		OpenFilePreviewAtLine:     openFilePreviewAtLine,
+		OpenFilePreviewAtLine:     a.openChatFilePreviewAtLine,
 		OnPluginCodeBlockRendered: a.actions.RecordVisiblePluginCodeBlock,
 		OpenMarkdownImageLightbox: func(sid, paneID, cwd string, msgID int, clickedDest, clickedAlt string) {
 			deskmedia.OpenMarkdownImageLightbox(s, sid, paneID, cwd, msgID, clickedDest, clickedAlt)
@@ -106,7 +94,7 @@ func (a *app) wireChatHosts() {
 		MediaInlineThumbBitmapState: func(p, d, mt string, maxSide int) (ui.ImageSource, bool) {
 			return deskmedia.MediaInlineThumbBitmapState(s, p, d, mt, maxSide)
 		},
-		OpenFilePreview: openFilePreview, OpenPlanPanel: openPlanPanel,
+		OpenFilePreview: a.openFilePreview, OpenPlanPanel: a.openPlanPanel,
 		OpenReviewPanel: func(sid, cwd, turnKey, title, singleFile string, sum filechanges.Summary) {
 			panelpreview.OpenReviewPanel(s, &a.panels.preview, sid, cwd, turnKey, title, singleFile, sum)
 		},
@@ -127,15 +115,15 @@ func (a *app) wireChatHosts() {
 	a.chat.tools = chattools.Host{
 		Markdown: &a.chat.markdown, BuildThinkingBlock: bind3H(s, &a.chat.transcript, chattranscript.BuildThinkingBlock),
 		EffectivePermission: a.turns.EffectivePermissionForSession, HasAnyOverlayOpen: a.hasAnyOverlayOpen,
-		HasModalBackdropOpen: hasModalBackdrop, OpenBrowserPanel: a.web.OpenBrowserPanel,
-		OpenFilePreview: openFilePreview, OpenPlanPanel: openPlanPanel, OpenSession: a.sessions.OpenSession,
-		OpenTasksPanel:          bind1H(s, &a.panels.frame, panelframe.OpenTasksPanel),
+		HasModalBackdropOpen: a.hasModalBackdropOpen, OpenBrowserPanel: a.web.OpenBrowserPanel,
+		OpenFilePreview: a.openFilePreview, OpenPlanPanel: a.openPlanPanel,
+		OpenTasksPanel:          func(id string) { panelframe.OpenTasksPanel(&a.panels.frame, id) },
 		OpenURL:                 a.actions.OpenURL,
-		PanelFocusWithin:        bind0HR(s, &a.panels.frame, panelframe.PanelFocusWithin),
+		PanelFocusWithin:        func() bool { return panelframe.PanelFocusWithin(&a.panels.frame) },
 		RefreshProjectConfigFor: bind1H(s, &a.sidebar.projects, sidebarproj.RefreshProjectConfigFor),
 		PermissionModeChanged:   a.turns.ApplyPermissionChange,
 		ResolveAskUser:          bind2H(s, &a.turnHost, turnhost.ResolveAskUser),
-		ResolvePlanApproval:     resolvePlanApproval, SessionTitleByID: a.sessions.SessionTitleByID,
+		ResolvePlanApproval:     resolvePlanApproval, SessionActions: a.sessions,
 		MatchRequestCard:   func(req stateplugins.RequestCardReq) bool { return a.extUI.MatchRequestCard(req) },
 		BuildRequestCard:   func(req stateplugins.RequestCardReq) bool { return a.extUI.BuildRequestCard(req) },
 		CleanupRequestCard: func(id string) { a.extUI.CleanupRequestCard(id) },
@@ -147,13 +135,13 @@ func (a *app) wireChatHosts() {
 		CurrentWelcomeLine: func(locale string) (string, bool) { return a.extUI.CurrentWelcomeLine(locale) },
 		RefreshWelcomeLine: func(ctx context.Context, locale string) { a.extUI.RefreshWelcomeLine(ctx, locale) },
 	}
-	a.chat.composer = a.buildComposerHost(notifyPopout, openFilePreview, mediaThumb, paneSID)
+	a.chat.composer = a.buildComposerHost(mediaThumb, paneSID)
 	a.chat.transcript = chattranscript.Host{
 		FocusPane: a.sessions.FocusPane, Composer: &a.chat.composer, Markdown: &a.chat.markdown,
 		Running: &a.chat.running, Tools: &a.chat.tools, Cards: &a.chat.cards,
 		AddQuote: a.sessions.AddQuote, BuildBackdropLayer: bind1H(s, &a.appearanceHost, appearancehost.BuildBackdropLayer),
 		SyncSessionWindowDraft: bind1(s, deskwin.SyncSessionWindowDraftByID),
-		HasModalBackdropOpen:   hasModalBackdrop, HasAnyOverlayOpen: a.hasAnyOverlayOpen,
+		HasModalBackdropOpen:   a.hasModalBackdropOpen, HasAnyOverlayOpen: a.hasAnyOverlayOpen,
 		AttachFilePaths:      a.sessions.AttachFilePathsFor,
 		BuildEnvironmentCard: bind2H(s, &a.desktop.overlays, deskoverlays.BuildEnvironmentCard),
 		OpenSession:          a.sessions.OpenSession, ContinueSession: a.turns.ContinueSession, ContinueCurrent: a.turns.ContinueCurrent,
@@ -190,11 +178,9 @@ func (a *app) wireChatHosts() {
 		OnStopTask:      a.collab.StopSubagentTask,
 		PluginSlotsHost: a.chatTranscriptPluginSlots(),
 	}
-	a.sessions.ChatComposer, a.turns.ChatComposer, a.turns.TurnHost = &a.chat.composer, &a.chat.composer, &a.turnHost
 }
 
 func (a *app) buildComposerHost(
-	notifyPopout func(), openFilePreview func(string),
 	mediaThumb func(string, int) (*ui.Bitmap, bool), paneSID func(*state.ChatPane) string,
 ) chatcomposer.Host {
 	s := &a.App
@@ -215,7 +201,7 @@ func (a *app) buildComposerHost(
 			AddAttachmentsFromDialog: a.sessions.AddAttachmentsFromDialogFor,
 			TryPasteClipboardImage:   a.sessions.TryPasteClipboardImageFor,
 			RemoveQuote:              a.sessions.RemoveQuote, MediaThumbBitmapState: mediaThumb,
-			OpenFilePreview: openFilePreview,
+			OpenFilePreview: a.openFilePreview,
 			CopyImageToClipboard: func(relPath string) error {
 				c := currentUIContext()
 				if c == nil {
@@ -239,9 +225,8 @@ func (a *app) buildComposerHost(
 			EngineSlashCommands: a.actions.Commands().EngineSlashCommands,
 		},
 		SessionSyncHost: chatcomposer.SessionSyncHost{
-			FocusPane: a.sessions.FocusPane, NotifyPopoutWindows: notifyPopout,
-			ShowSession: a.sessions.ShowSession, OpenSession: a.sessions.OpenSession,
-			DiscardDraft:             a.sessions.DiscardDraft,
+			FocusPane: a.sessions.FocusPane, NotifyPopoutWindows: a.notifyPopoutWindows,
+			SessionActions:           a.sessions,
 			SyncSessionWindowDraft:   bind1(s, deskwin.SyncSessionWindowDraftByID),
 			PushDraftToSessionWindow: bind2(s, deskwin.PushDraftToSessionWindow),
 			TogglePlanMode:           func(cp *state.ChatPane) { turnhost.TogglePlanModeFor(s, paneSID(cp)) },

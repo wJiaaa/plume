@@ -29,7 +29,6 @@ import (
 // Host 定义 Git 面板与环境卡片提交弹窗所需的最小跨大域回调契约，并按 tabID 自治持有私有运行态。
 type Host struct {
 	AppendComposerPrompt        func(prompt string)
-	ClosePanelAddMenu           func()
 	CreateAndSwitchGitBranch    func(cwd, target string)
 	CreateTurnModel             func(model state.ComposerModel) agent.Model
 	EnsureGitTab                func() (statewf.PanelTabRef, bool)
@@ -134,8 +133,8 @@ func newView(a *state.App, h *Host) *view {
 }
 
 func (a *view) closePanelAddMenu() {
-	if a != nil && a.host != nil && a.host.ClosePanelAddMenu != nil {
-		a.host.ClosePanelAddMenu()
+	if a != nil && a.app != nil && a.app.Host.ClosePanelAddMenu != nil {
+		a.app.Host.ClosePanelAddMenu()
 	}
 }
 

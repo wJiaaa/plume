@@ -178,9 +178,9 @@ func TestGitHostHelpersEnvCommitAndVisibleLookup(t *testing.T) {
 	a := &state.App{}
 	persistedID := 0
 	menuClosed := false
+	a.Host.ClosePanelAddMenu = func() { menuClosed = true }
 	h := &Host{
-		ClosePanelAddMenu: func() { menuClosed = true },
-		OnPersistNeeded:   func(tabID int) { persistedID = tabID },
+		OnPersistNeeded: func(tabID int) { persistedID = tabID },
 		EnsureGitTab: func() (statewf.PanelTabRef, bool) {
 			return statewf.PanelTabRef{
 				ID:    5,

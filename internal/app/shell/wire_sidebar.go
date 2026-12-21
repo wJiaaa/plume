@@ -27,7 +27,6 @@ import (
 func (a *app) wireSidebarHosts() {
 	s := &a.App
 	syncOpenPanels := a.turns.MakeSyncOpenPanelsWithBarrier(a.panelCtrl.SyncOpenPanelsWorkspace, a.sessions.NotifyBranchWorkspaceMutated)
-	syncModelEffort := s.SyncSessionModelAndEffortOnSwitch
 	a.sidebar.sessions = sidebarsess.Host{
 		AllDisplayProviders:          bind0R(s, setproviders.AllDisplayProviders),
 		CleanupDeletedSessions:       a.sessions.CleanupDeletedSessions,
@@ -49,7 +48,7 @@ func (a *app) wireSidebarHosts() {
 				a.stage.OpenSplit(sid)
 			}
 		},
-		OpenTracePanel:           func(sid string) { panelframe.OpenTracePanel(s, &a.panels.frame, sid) },
+		OpenTracePanel:           func(sid string) { panelframe.OpenTracePanel(&a.panels.frame, sid) },
 		ReloadSessions:           a.sessions.ReloadSessions,
 		ResetActiveSession:       a.sessions.ResetActiveSession,
 		SetAllProjectsCollapsed:  bind1(s, sidebarproj.SetAllProjectsCollapsed),
@@ -58,7 +57,8 @@ func (a *app) wireSidebarHosts() {
 		PrepareDeleteWarning:     a.actions.PrepareDeleteWarning,
 	}
 	a.sidebar.projects = sidebarproj.Host{
-		Sessions: &a.sidebar.sessions,
+		Sessions:       &a.sidebar.sessions,
+		SessionActions: a.sessions,
 		BuildSessionTreeNodes: func(kp, pid string, nodes []state.SessionTreeNode, roots []string, drag bool, now time.Time) {
 			sidebarrail.BuildSessionTreeNodes(s, &a.sidebar.rail, kp, pid, nodes, roots, drag, now)
 		},
@@ -72,9 +72,8 @@ func (a *app) wireSidebarHosts() {
 		WorktreePickForProject:       a.worktreeCoord.PickForProject,
 		SetWorktreePickForProject:    a.worktreeCoord.SetPickForProject,
 		IsPluginEnabled:              a.actions.IsPluginEnabled,
-		DiscardDraft:                 a.sessions.DiscardDraft,
 		InvalidateAutocompleteCaches: bind0(s, chatcomposer.InvalidateAutocompleteCaches),
-		NotifyPopoutWindows:          func() { deskwin.NotifyPopoutWindowsWithHost(s, &a.desktop.windows) },
+		NotifyPopoutWindows:          a.notifyPopoutWindows,
 		OpenFilesPanelFor:            func(cwd string, extra []string) { panelfiles.OpenFilesPanelFor(s, &a.panels.files, cwd, extra) },
 		OpenGitPanel: func(cwd string) {
 			if cwd != "" {
@@ -83,18 +82,14 @@ func (a *app) wireSidebarHosts() {
 			}
 			panelgit.OpenGitPanel(s, &a.panels.git)
 		},
-		OpenSession:                       a.sessions.OpenSession,
-		ReloadSessions:                    a.sessions.ReloadSessions,
-		ShowSession:                       a.sessions.ShowSession,
-		SyncOpenPanelsWorkspace:           syncOpenPanels,
-		SyncSessionModelAndEffortOnSwitch: syncModelEffort,
-		OnWorkspaceMutated:                a.sessions.NotifyWorkspaceMutated,
+		SyncOpenPanelsWorkspace: syncOpenPanels,
+		OnWorkspaceMutated:      a.sessions.NotifyWorkspaceMutated,
 	}
 	a.sidebar.rail = sidebarrail.Host{
 		Projects:                      &a.sidebar.projects,
 		Sessions:                      &a.sidebar.sessions,
 		PluginSlotsHost:               a.sidebarRailPluginSlots(),
-		HasModalBackdropOpen:          func() bool { return deskbridge.HasModalBackdropOpen(s, &a.desktop.bridge) },
+		HasModalBackdropOpen:          a.hasModalBackdropOpen,
 		IsSessionHighlightedInSidebar: bind1R(s, deskwin.IsSessionHighlightedInSidebar),
 		OpenPluginSettings:            bind1H(s, &a.settings.dialog, setdialog.OpenPluginSettings),
 		OpenSession:                   a.sessions.OpenSession,
@@ -105,7 +100,4 @@ func (a *app) wireSidebarHosts() {
 		ToggleSidebarClean:            bind0(s, deskbridge.ToggleSidebarClean),
 		UnreadNotificationCount:       func() int { return deskoverlays.UnreadNotificationCount(s, &a.desktop.overlays) },
 	}
-	a.sessions.SidebarProj = &a.sidebar.projects
-	a.sessions.SidebarSess = &a.sidebar.sessions
-	a.turns.SidebarSess = &a.sidebar.sessions
 }

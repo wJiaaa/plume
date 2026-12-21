@@ -69,7 +69,7 @@ func TestT1PopoutToastOwnershipLifecycleAllCases(t *testing.T) {
 	}
 	h := &Host{
 		SessionPopoutHost: SessionPopoutHost{
-			SessionTitleByID: func(string) string { return "会话 A" },
+			SessionActions: &stubSessionActions{titleByID: func(string) string { return "会话 A" }},
 		},
 		PanelPopoutMetaHost: PanelPopoutMetaHost{
 			PanelTabIcon:         func(statewf.PanelTabRef) *ui.SVG { return icons.Folder },

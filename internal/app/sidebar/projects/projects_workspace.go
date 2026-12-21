@@ -130,11 +130,11 @@ func (a *view) newChatInProject(projectID string) {
 	} else {
 		a.app.ResetDraftModelSelection()
 	}
-	if changed && a.app.CurrentID == "" {
-		a.host.DiscardDraft()
+	if changed && a.app.CurrentID == "" && a.host.SessionActions != nil {
+		a.host.SessionActions.DiscardDraft()
 	}
-	if a.host.OpenSession != nil {
-		a.host.OpenSession("")
+	if a.host.SessionActions != nil {
+		a.host.SessionActions.OpenSession("")
 	}
 	a.onWorkspaceChanged()
 }
@@ -149,15 +149,15 @@ func (a *view) selectWorkspaceProject(projectID string) {
 		a.app.ResetDraftModelSelection()
 	}
 	if a.app.CurrentID != "" {
-		a.host.DiscardDraft()
-		if a.host.OpenSession != nil {
-			a.host.OpenSession("")
+		if a.host.SessionActions != nil {
+			a.host.SessionActions.DiscardDraft()
+			a.host.SessionActions.OpenSession("")
 		}
 		a.app.Signals.Notify(kit.DomainSidebar, kit.DomainComposer, kit.DomainOverlays)
 		return
 	}
-	if a.host.DiscardDraft() && a.host.ShowSession != nil {
-		a.host.ShowSession("")
+	if a.host.SessionActions != nil && a.host.SessionActions.DiscardDraft() {
+		a.host.SessionActions.ShowSession("")
 	}
 	a.onWorkspaceChanged()
 }
@@ -226,8 +226,8 @@ func (a *view) moveSessionToProject(sessionID, projectID string) {
 		})
 		if err != nil {
 			a.app.PushToast(ui.Toast{Title: locales.ProjectMoveSessionFailedToast(err.Error()), Type: "error"})
-			if a.host.ReloadSessions != nil {
-				a.host.ReloadSessions()
+			if a.host.SessionActions != nil {
+				a.host.SessionActions.ReloadSessions()
 			}
 		}
 		if patched {
@@ -342,11 +342,20 @@ func (a *view) refreshGitStatusFor(cwd string, force bool) {
 	}()
 }
 
+func safeCurrentUIContext() (c *ui.Context) {
+	defer func() { _ = recover() }()
+	return ui.Current()
+}
+
 func (a *view) refreshProjectConfigFor(cwd string) {
+	a.refreshProjectConfig(cwd, false)
+}
+
+func (a *view) refreshProjectConfig(cwd string, inRender bool) {
 	cwd = strings.TrimSpace(cwd)
 	if cwd == "" {
-		if a.host.SyncSessionModelAndEffortOnSwitch != nil {
-			a.host.SyncSessionModelAndEffortOnSwitch()
+		if a.app != nil {
+			a.app.SyncSessionModelAndEffortOnSwitch()
 		}
 		return
 	}
@@ -362,7 +371,7 @@ func (a *view) refreshProjectConfigFor(cwd string) {
 	e.ProjectCfgGen++
 	gen := e.ProjectCfgGen
 	update := a.app.RT.DispatchFn()
-	applyCfg := func(cfg project.ProjectConfig) {
+	applyCfg := func(cfg project.ProjectConfig, deferSync bool) {
 		cur := a.app.WorkspaceCacheEntryFor(cwd)
 		if cur == nil || cur.ProjectCfgGen != gen {
 			return
@@ -372,18 +381,26 @@ func (a *view) refreshProjectConfigFor(cwd string) {
 		cur.HasCfg = true
 		cur.CfgSnapSig = snapSig
 		a.emitProjectConfigNoticeIfChanged(cwd, cfg)
-		if cwd == a.app.CurrentSessionCWD() && a.host.SyncSessionModelAndEffortOnSwitch != nil {
-			a.host.SyncSessionModelAndEffortOnSwitch()
+		if cwd != a.app.CurrentSessionCWD() {
+			return
 		}
+		// 因为渲染期同步回落（update == nil）位于 MyGo DynamicOn 反应体内，直接写信号会触发 OwnedWrites，所以延后到帧外 UI 队列同步模型与思考档位。
+		if deferSync {
+			if c := safeCurrentUIContext(); c != nil {
+				c.Post(a.app.SyncSessionModelAndEffortOnSwitch)
+			}
+			return
+		}
+		a.app.SyncSessionModelAndEffortOnSwitch()
 	}
 	if update == nil {
-		applyCfg(project.LoadProjectConfigWithGlobal(cwd, snap))
+		applyCfg(project.LoadProjectConfigWithGlobal(cwd, snap), inRender)
 		return
 	}
 	go func() {
 		cfg := project.LoadProjectConfigWithGlobal(cwd, snap)
 		update(func() {
-			applyCfg(cfg)
+			applyCfg(cfg, false)
 			a.app.Signals.Notify(kit.DomainComposer, kit.DomainOverlays)
 		})
 	}()

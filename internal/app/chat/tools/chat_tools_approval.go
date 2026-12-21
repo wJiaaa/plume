@@ -534,8 +534,8 @@ func (a *view) renderOtherSessionApprovalBanner(rowKey, btnKey string, other *st
 		ui.Text(func() string {
 			// 会话标题缺省回落为本地化占位文案，须在绑定内取，避免构建体读语言触发整窗重建。
 			title := ""
-			if a.host.SessionTitleByID != nil {
-				title = a.host.SessionTitleByID(jumpSID)
+			if a.host.SessionActions != nil {
+				title = a.host.SessionActions.SessionTitleByID(jumpSID)
 			}
 			return locales.ApprovalOtherSessionBanner(title, other.Req.Title)
 		}).Style(s.FontSize(13), s.TextColor(palInk(pal)), s.SingleLine(true), s.Grow(1), s.MinWidth(0))
@@ -546,8 +546,8 @@ func (a *view) renderOtherSessionApprovalBanner(rowKey, btnKey string, other *st
 			Tone:  action.ToneCard,
 			Size:  action.SizeXS,
 			OnClick: func() {
-				if a.host.OpenSession != nil {
-					a.host.OpenSession(jumpSID)
+				if a.host.SessionActions != nil {
+					a.host.SessionActions.OpenSession(jumpSID)
 				}
 			},
 		})

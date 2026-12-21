@@ -461,7 +461,7 @@ func TestSessionWindowHeaderRendersPluginToolbarSlotAndModeAppearance(t *testing
 			ActiveSkinOverride:  func() *theme.SkinOverride { return nil },
 		},
 		SessionPopoutHost: SessionPopoutHost{
-			SessionTitleByID: func(string) string { return "独立窗会话" },
+			SessionActions: &stubSessionActions{titleByID: func(string) string { return "独立窗会话" }},
 		},
 		PluginSlotsHost: PluginSlotsHost{
 			BuildSessionToolbar: plug.buildSessionToolbar,

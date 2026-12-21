@@ -17,7 +17,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	chattools "plume/internal/app/chat/tools"
-	deskbridge "plume/internal/app/desktop/bridge"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/shell/pluginops/capabilities"
@@ -236,9 +235,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			a.extUI = nil
 		}
 	})
-	extUI.BindNativeSlotsForApp(&a.App, pluginRT, func() bool {
-		return deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge)
-	})
+	extUI.BindNativeSlotsForApp(&a.App, pluginRT, a.hasModalBackdropOpen)
 	appearancehost.BindPluginSurfaceMedia(&a.App, &a.appearanceHost, extUI.IsNativeSlotSurfaceAlive)
 	extUI.BindTSXMedia(pluginui.TSXMediaHooks{
 		ResolveImageRef: func(_ string, ref string) (*ui.Bitmap, bool) {
@@ -311,10 +308,8 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			a.turns.ExecuteCompactForSession(sid, inst, nil, a.PushToast)
 		},
 		ReloadSessions: a.sessions.ReloadSessions,
-		OpenPlanPanel: func(sid, reqID, title, filePath, md string) {
-			turnhost.OpenPlanPanel(&a.App, a.panelCtrl, &a.panels.plan, sid, reqID, title, filePath, md)
-		},
-		FormatModels: setproviders.FormatCapextModels,
+		OpenPlanPanel:  a.openPlanPanel,
+		FormatModels:   setproviders.FormatCapextModels,
 		ResolveTurnModel: func(want string) (agent.Model, string) {
 			return setproviders.ResolveTurnModel(&a.App, want)
 		},

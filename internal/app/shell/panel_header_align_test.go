@@ -151,7 +151,7 @@ func TestSidePanelTabsPlainWheelAutoRevealAndMiddleClickClose(t *testing.T) {
 	}
 
 	// 2. 切回第一个标签时，自动滚回左端视野。
-	panelframe.SelectPanelTab(&h.app.App, &h.app.panels.frame, tabs[0].ID)
+	panelframe.SelectPanelTab(&h.app.panels.frame, tabs[0].ID)
 	h.settle()
 	if tabScroll.X() > 1 {
 		t.Fatalf("切换到首标签后应自动滚回最左端，实际 X=%v", tabScroll.X())
@@ -162,10 +162,10 @@ func TestSidePanelTabsPlainWheelAutoRevealAndMiddleClickClose(t *testing.T) {
 	if !ok {
 		t.Fatal("找不到首标签")
 	}
-	if panelframe.HandlePanelTabScrollInput(&h.app.App, &h.app.panels.frame, ui.ScrollEvent{DY: 90, Mods: ui.Ctrl}, false) {
+	if panelframe.HandlePanelTabScrollInput(&h.app.panels.frame, ui.ScrollEvent{DY: 90, Mods: ui.Ctrl}, false) {
 		t.Fatal("Ctrl+滚轮应放行给缩放，不应被标签条消费")
 	}
-	if panelframe.HandlePanelTabScrollInput(&h.app.App, &h.app.panels.frame, ui.ScrollEvent{DY: 90, Mods: ui.Shift}, false) {
+	if panelframe.HandlePanelTabScrollInput(&h.app.panels.frame, ui.ScrollEvent{DY: 90, Mods: ui.Shift}, false) {
 		t.Fatal("Shift+滚轮应放行给 MyGo 原生横滚，避免重复滚动")
 	}
 	wheelX, wheelY := firstRect.X+20, firstRect.Y+firstRect.H/2
@@ -304,7 +304,7 @@ func TestSidePanelFullScreenEscapeAndPerSessionLifecycle(t *testing.T) {
 	}
 
 	// 5. 终端全屏且焦点在终端 PTY 时，按 Esc 交给终端而不强制退出全屏。
-	panelframe.AddTerminalTab(&h.app.App, &h.app.panels.frame)
+	panelframe.AddTerminalTab(&h.app.panels.frame)
 	h.settle()
 	if err := h.tester.Click("全屏"); err != nil {
 		t.Fatalf("终端标签点击全屏失败：%v", err)

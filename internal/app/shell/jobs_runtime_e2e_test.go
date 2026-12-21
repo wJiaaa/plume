@@ -56,13 +56,13 @@ func TestPhase5EndToEndWiring(t *testing.T) {
 	}
 
 	// 1. 打开后台任务面板（PanelTasks）与调用轨迹面板（PanelTrace）真渲染。
-	panelframe.OpenTasksPanel(&h.app.App, &h.app.panels.frame, "")
+	panelframe.OpenTasksPanel(&h.app.panels.frame, "")
 	h.settle()
 	if tab, ok := h.activePanelTab(); !ok || tab.Kind != string(state.PanelTasks) {
 		t.Fatalf("期望激活 PanelTasks，实际=%+v (ok=%v)", tab, ok)
 	}
 
-	panelframe.OpenTracePanel(&h.app.App, &h.app.panels.frame, sid)
+	panelframe.OpenTracePanel(&h.app.panels.frame, sid)
 	h.applyUntil("加载调用轨迹缓存", func() bool {
 		return len(h.app.AgentRuntime.TracePanel.SessionCache(sid).Entries) > 0
 	})

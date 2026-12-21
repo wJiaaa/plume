@@ -31,7 +31,6 @@ type Host struct {
 	BuildDocumentViewer              func(req stateplugins.DocumentViewerReq) bool
 	BuildPreviewFileTree             func(keyPrefix, treeKey, openPath string, onPick func(path string))
 	CleanupDocumentViewer            func(viewerID string)
-	ClosePanelAddMenu                func()
 	ConfigureDocumentMarkdownOptions func(opts *markdown.Options, p theme.Palette, docDir, docText string)
 	DisposePreviewFileTree           func(treeKey string)
 	EnsureMemoryDocTab               func(sessionID, docID string) (ref statewf.PanelTabRef, active bool)
@@ -197,8 +196,8 @@ func newView(a *state.App, h *Host) *view {
 }
 
 func (a *view) closePanelAddMenu() {
-	if a != nil && a.host != nil && a.host.ClosePanelAddMenu != nil {
-		a.host.ClosePanelAddMenu()
+	if a != nil && a.app != nil && a.app.Host.ClosePanelAddMenu != nil {
+		a.app.Host.ClosePanelAddMenu()
 	}
 }
 

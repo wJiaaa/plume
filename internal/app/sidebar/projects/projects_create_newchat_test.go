@@ -32,7 +32,7 @@ func TestSubmitProjectCreateOpensNewChatInCreatedProject(t *testing.T) {
 	a.Workspace.ProjectCreate = &state.ProjectCreateState{Name: "FreshProj", Folders: []string{projDir}}
 
 	var opened []string
-	h := &Host{OpenSession: func(sessionID string) { opened = append(opened, sessionID) }}
+	h := &Host{SessionActions: &stubSessionActions{openSession: func(sessionID string) { opened = append(opened, sessionID) }}}
 	v := newView(a, h)
 	v.submitProjectCreate()
 
@@ -57,4 +57,40 @@ func TestSubmitProjectCreateOpensNewChatInCreatedProject(t *testing.T) {
 	if len(opened) != 1 || opened[0] != "" {
 		t.Fatalf("创建完成后应打开一次新对话，got=%v", opened)
 	}
+}
+
+type stubSessionActions struct {
+	openSession    func(string)
+	showSession    func(string)
+	titleByID      func(string) string
+	reloadSessions func()
+	discardDraft   func() bool
+}
+
+func (s *stubSessionActions) OpenSession(id string) {
+	if s.openSession != nil {
+		s.openSession(id)
+	}
+}
+func (s *stubSessionActions) ShowSession(id string) {
+	if s.showSession != nil {
+		s.showSession(id)
+	}
+}
+func (s *stubSessionActions) SessionTitleByID(id string) string {
+	if s.titleByID != nil {
+		return s.titleByID(id)
+	}
+	return ""
+}
+func (s *stubSessionActions) ReloadSessions() {
+	if s.reloadSessions != nil {
+		s.reloadSessions()
+	}
+}
+func (s *stubSessionActions) DiscardDraft() bool {
+	if s.discardDraft != nil {
+		return s.discardDraft()
+	}
+	return false
 }

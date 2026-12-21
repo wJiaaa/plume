@@ -12,8 +12,6 @@ import (
 	deskonboarding "plume/internal/app/desktop/onboarding"
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskupdater "plume/internal/app/desktop/updater"
-	deskwin "plume/internal/app/desktop/windows"
-	panelpreview "plume/internal/app/panel/preview"
 	setappearance "plume/internal/app/settings/appearance"
 	setdialog "plume/internal/app/settings/dialog"
 	setmodels "plume/internal/app/settings/models"
@@ -31,11 +29,9 @@ import (
 
 func (a *app) wireSettingsHosts() {
 	s := &a.App
-	syncModelEffort := s.SyncSessionModelAndEffortOnSwitch
 	a.settings.providers = setproviders.Host{
-		EffectiveProjectImageModel:        func(cwd string) string { return sidebarproj.EffectiveProjectConfigFor(s, cwd).Effective.ImageModel },
-		NotifyPopoutWindows:               func() { deskwin.NotifyPopoutWindowsWithHost(s, &a.desktop.windows) },
-		SyncSessionModelAndEffortOnSwitch: syncModelEffort,
+		EffectiveProjectImageModel: func(cwd string) string { return sidebarproj.EffectiveProjectConfigFor(s, cwd).Effective.ImageModel },
+		NotifyPopoutWindows:        a.notifyPopoutWindows,
 		ExternalEngines: &setproviders.ExternalEngineSource{
 			CatalogVersion: func() uint64 { return 0 },
 			RegistryGen:    func() uint64 { return 0 },
@@ -48,7 +44,7 @@ func (a *app) wireSettingsHosts() {
 		Providers:       &a.settings.providers,
 	}
 	a.appearanceHost = appearancehost.Host{
-		NotifyPopoutWindows: func() { deskwin.NotifyPopoutWindowsWithHost(s, &a.desktop.windows) },
+		NotifyPopoutWindows: a.notifyPopoutWindows,
 		ResolvedDarkTarget:  bind0R(s, appearancehost.ResolvedDarkTarget),
 		SetThemeSource:      bind1H(s, &a.appearanceHost, appearancehost.SetThemeSource),
 	}
@@ -58,7 +54,7 @@ func (a *app) wireSettingsHosts() {
 		ApplySkinStudioID: func(id *string) bool {
 			return appearancehost.ApplyOrClearSkinID(s, &a.appearanceHost, id)
 		},
-		NotifyPopoutWindows:        func() { deskwin.NotifyPopoutWindowsWithHost(s, &a.desktop.windows) },
+		NotifyPopoutWindows:        a.notifyPopoutWindows,
 		ResolvedDarkTarget:         bind0R(s, appearancehost.ResolvedDarkTarget),
 		SetFontSmoothingPreference: bind2(s, appearancehost.SetFontSmoothingPreference),
 		SetThemeSource:             bind1H(s, &a.appearanceHost, appearancehost.SetThemeSource),
@@ -98,8 +94,8 @@ func (a *app) wireSettingsHosts() {
 			turnhost.ResolveMemorySummarizeCapability(s, &a.turnHost, "")
 			return s.AgentRuntime.MemoryPreview.SummarizeDisabledReason()
 		},
-		NotifyPopoutWindows:   func() { deskwin.NotifyPopoutWindowsWithHost(s, &a.desktop.windows) },
-		OpenFilePreviewAtLine: func(p string, line int) { panelpreview.OpenFilePreviewAtLine(s, &a.panels.preview, p, line) },
+		NotifyPopoutWindows:   a.notifyPopoutWindows,
+		OpenFilePreviewAtLine: a.openFilePreviewAtLine,
 		OpenOnboarding: func() {
 			deskonboarding.Open(&a.desktop.onboarding, &a.onboarding, time.Now())
 			if a.screenHost != nil {
@@ -117,9 +113,8 @@ func (a *app) wireSettingsHosts() {
 				a.stage.SetEnabled(on)
 			}
 		},
-		SideChatDefaultModel:              a.collab.SideChatDefaultModel,
-		SyncSessionModelAndEffortOnSwitch: syncModelEffort,
-		ToggleCmdK:                        bind0(s, deskoverlays.ToggleCmdK),
-		ToggleOpenAtLogin:                 bind1(s, deskupdater.ToggleOpenAtLogin),
+		SideChatDefaultModel: a.collab.SideChatDefaultModel,
+		ToggleCmdK:           bind0(s, deskoverlays.ToggleCmdK),
+		ToggleOpenAtLogin:    bind1(s, deskupdater.ToggleOpenAtLogin),
 	}
 }

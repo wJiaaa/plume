@@ -7,6 +7,7 @@ import (
 	"image/png"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -18,9 +19,14 @@ import (
 	panelfiles "plume/internal/app/panel/files"
 	panelframe "plume/internal/app/panel/frame"
 	panelgit "plume/internal/app/panel/git"
+	panelplan "plume/internal/app/panel/plan"
 	panelpreview "plume/internal/app/panel/preview"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/session"
+	"plume/internal/core/workspace/project"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/theme"
@@ -43,6 +49,7 @@ type panelTestApp struct {
 	state.App
 	filesHost   panelfiles.Host
 	gitHost     panelgit.Host
+	planHost    panelplan.Host
 	previewHost panelpreview.Host
 	frameHost   panelframe.Host
 }
@@ -120,14 +127,22 @@ func newPanelHarness(t *testing.T) *panelHarness {
 		},
 	}
 	a.frameHost = panelframe.Host{
-		Files:            &a.filesHost,
-		Git:              &a.gitHost,
-		Preview:          &a.previewHost,
-		PopoutPanelTab:   func(int) {},
-		SessionTitleByID: func(string) string { return "" },
-		StopSession:      func(string) {},
+		Files:          &a.filesHost,
+		Git:            &a.gitHost,
+		Plan:           &a.planHost,
+		Preview:        &a.previewHost,
+		PopoutPanelTab: func(int) {},
+		SessionActions: &stubHarnessSessionActions{},
+		StopSession:    func(string) {},
+		OpenFilePreview: func(filePath string) {
+			panelpreview.OpenFilePreview(&a.App, &a.previewHost, filePath)
+		},
+		OpenPlanPanel: func(sid, reqID, title, filePath, md string) {
+			panelplan.OpenPlanPanel(&a.App, &a.planHost, sid, reqID, title, filePath, md)
+		},
 	}
 	ctrl := panelframe.NewController(&a.App, &a.frameHost)
+	a.Host.ClosePanelAddMenu = ctrl.CloseAddMenu
 
 	type rootKey struct {
 		open   bool
@@ -168,7 +183,7 @@ func newPanelHarness(t *testing.T) *panelHarness {
 				p.Reduced = a.ReduceMotion()
 				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 					if rk.open {
-						panelframe.BuildPanel(&a.App, &a.frameHost, rk.panelW, 1, 0, false, false, 0)
+						panelframe.BuildPanel(&a.frameHost, rk.panelW, 1, 0, false, false, 0)
 					}
 				})
 			})
@@ -283,3 +298,51 @@ func runTempGit(t *testing.T, dir string, args ...string) string {
 	}
 	return string(out)
 }
+
+func TestPanelHarnessCloseAddMenuViaAppHost(t *testing.T) {
+	h := newPanelHarness(t)
+	root := t.TempDir()
+	samplePath := filepath.Join(root, "readme.md")
+	if err := os.WriteFile(samplePath, []byte("# Hello\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.app.Projects = []project.Project{{ID: "p-pop", Name: "demo", Path: root}}
+	h.app.Sessions = []session.Summary{{ID: "s-pop", ProjectID: "p-pop", CWD: root, Title: "popover-test"}}
+	h.app.CurrentID = "s-pop"
+	h.ctrl().ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-pop"})
+
+	panelpreview.OpenFilePreview(&h.app.App, &h.app.previewHost, samplePath)
+	prevRef, ok := h.ctrl().ActiveTab()
+	if !ok || prevRef.Kind != string(state.PanelPreview) {
+		t.Fatalf("打开预览后应激活预览标签：ref=%+v ok=%v", prevRef, ok)
+	}
+	h.settle()
+
+	treeBtnLabel := locales.In("zh-Hans").MenuProjectFiles()
+	if err := h.tester.Click(treeBtnLabel); err != nil {
+		t.Fatalf("点击预览顶栏快捷文件树按钮 %q 失败：%v", treeBtnLabel, err)
+	}
+	h.tester.Frame()
+
+	h.ctrl().StartPane().CustomizeMenuOpen = true
+	h.ctrl().StartPane().PluginsMenuOpen = true
+	if !h.ctrl().HasStartPaneMenuOpen() || !panelpreview.HasOpenTreePopover(&h.app.previewHost, prevRef.ID) {
+		t.Fatalf("前置条件未满足：startMenu=%v treePopover=%v",
+			h.ctrl().HasStartPaneMenuOpen(), panelpreview.HasOpenTreePopover(&h.app.previewHost, prevRef.ID))
+	}
+
+	// 叶子面板经由 app.Host.ClosePanelAddMenu 触发 CloseAddMenu，应同步关闭开始页浮层与预览文件树浮层。
+	panelfiles.OpenFilesPanel(&h.app.App, &h.app.filesHost)
+	if h.ctrl().HasStartPaneMenuOpen() || panelpreview.HasOpenTreePopover(&h.app.previewHost, prevRef.ID) {
+		t.Fatalf("经 app.Host.ClosePanelAddMenu 触发后浮层仍未关闭：startMenu=%v treePopover=%v",
+			h.ctrl().HasStartPaneMenuOpen(), panelpreview.HasOpenTreePopover(&h.app.previewHost, prevRef.ID))
+	}
+}
+
+type stubHarnessSessionActions struct{}
+
+func (*stubHarnessSessionActions) OpenSession(string)             {}
+func (*stubHarnessSessionActions) ShowSession(string)             {}
+func (*stubHarnessSessionActions) SessionTitleByID(string) string { return "" }
+func (*stubHarnessSessionActions) ReloadSessions()                {}
+func (*stubHarnessSessionActions) DiscardDraft() bool             { return false }

@@ -224,7 +224,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 
 	// 3c. 右侧面板最大化时，药丸自动回落至右上角 ◧ 紧左侧且不与还原按钮重叠。
 	h.app.HostRuntime.Upd.Status = state.UpdateAvailable
-	panelframe.SetPanelMaximized(&h.app.App, &h.app.panels.frame, true)
+	panelframe.SetPanelMaximized(&h.app.panels.frame, true)
 	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel, kit.DomainOverlays)
 	h.settle()
 	pillMax, okMax := h.tester.Find("更新 v0.4.2")
@@ -239,7 +239,7 @@ func TestHeaderUpdatePillShellLayoutAvoidsOverlapAndOpensPopover(t *testing.T) {
 		t.Logf("h02c panel max pill->toggle gap=%.1fpx pill=%+v", gap, pillMax)
 	}
 	dumpHeaderUpdateShot(t, h, "h02c_panel_maximized_light")
-	panelframe.SetPanelMaximized(&h.app.App, &h.app.panels.frame, false)
+	panelframe.SetPanelMaximized(&h.app.panels.frame, false)
 	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 	h.settle()
 

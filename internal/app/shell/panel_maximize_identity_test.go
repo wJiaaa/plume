@@ -26,7 +26,7 @@ func TestMaximizedPanelCloseKeepsVisibleTranscript(t *testing.T) {
 			if !input.Valid() {
 				t.Fatal("缺少主输入框句柄")
 			}
-			panelframe.SetPanelMaximized(&h.app.App, &h.app.panels.frame, true)
+			panelframe.SetPanelMaximized(&h.app.panels.frame, true)
 			h.settle()
 			if !input.Valid() {
 				t.Error("最大化销毁了主输入框")
@@ -41,7 +41,7 @@ func TestMaximizedPanelCloseKeepsVisibleTranscript(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "shortcut":
-				panelframe.TogglePanelKindShortcut(&h.app.App, &h.app.panels.frame, "preview")
+				panelframe.TogglePanelKindShortcut(&h.app.panels.frame, "preview")
 			}
 			sawVisible := false
 			for range 26 {

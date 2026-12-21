@@ -293,7 +293,7 @@ func TestSessionPopoutViewBackdropAndShiftHeld(t *testing.T) {
 			},
 		},
 		SessionPopoutHost: SessionPopoutHost{
-			SessionTitleByID: func(string) string { return "独立窗会话" },
+			SessionActions: &stubSessionActions{titleByID: func(string) string { return "独立窗会话" }},
 			BuildComposerFor: func(_ *state.WindowScope, _ *state.PaneScope) {
 				ui.Box().Key("stub-composer").Style(s.Height(40), s.Width(s.Fill))
 			},
@@ -353,8 +353,7 @@ func TestSessionPopoutReopenLateOnClosedDoesNotKillNewWindowScope(t *testing.T) 
 	}
 	h := &Host{
 		SessionPopoutHost: SessionPopoutHost{
-			ShowSession:      func(string) {},
-			SessionTitleByID: func(string) string { return "重开会话" },
+			SessionActions: &stubSessionActions{titleByID: func(string) string { return "重开会话" }},
 		},
 	}
 

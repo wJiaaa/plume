@@ -568,7 +568,7 @@ func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	genBefore := codeSnapBefore.LoadGen
 
 	h.app.onMainWindowFocused()
-	panelframe.SyncOpenPanelsWorkspace(&h.app.App, &h.app.panels.frame, false)
+	panelframe.SyncOpenPanelsWorkspace(&h.app.panels.frame, false)
 	h.settle()
 	codeSnapNoChange, _ := panelpreview.InspectTab(&h.app.panels.preview, codeTab.ID)
 	if codeSnapNoChange.LoadGen != genBefore {
@@ -611,7 +611,7 @@ func TestPreviewZeroFDAutoRefreshOnDiskChange(t *testing.T) {
 	if err := os.Chtimes(imgPath, futureImg, futureImg); err != nil {
 		t.Fatal(err)
 	}
-	panelframe.SyncOpenPanelsWorkspace(&h.app.App, &h.app.panels.frame, false)
+	panelframe.SyncOpenPanelsWorkspace(&h.app.panels.frame, false)
 	h.applyUntil("图片预览自动热刷新为 128x96", func() bool {
 		snap, ok := panelpreview.InspectTab(&h.app.panels.preview, imgTab.ID)
 		return ok && snap.Mode == panelpreview.ModeImage && snap.ImgW == 128 && snap.ImgH == 96

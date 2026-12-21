@@ -8,6 +8,7 @@ import (
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
@@ -18,26 +19,22 @@ import (
 
 // Host 定义侧栏项目分组与工作区条所需的最小跨大域回调契约。
 type Host struct {
-	Sessions *sidebarsess.Host
-	Worktree *wt.Coordinator
+	Sessions       *sidebarsess.Host
+	SessionActions statewf.SessionActions
+	Worktree       *wt.Coordinator
 
-	BuildSessionTreeNodes             func(keyPrefix, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time)
-	BuildWorktreeComposerBar          func(sessionID, paneID, windowID string)
-	SessionHasWorktree                func(sessionID string) bool
-	WorktreePickForProject            func(projectID string) bool
-	SetWorktreePickForProject         func(projectID string, on bool)
-	DiscardDraft                      func() bool
-	InvalidateAutocompleteCaches      func()
-	IsPluginEnabled                   func(pluginID string) bool
-	NotifyPopoutWindows               func()
-	OpenFilesPanelFor                 func(cwd string, extra []string)
-	OpenGitPanel                      func(cwd string)
-	OpenSession                       func(sessionID string)
-	ReloadSessions                    func()
-	ShowSession                       func(sessionID string)
-	SyncOpenPanelsWorkspace           func(force bool)
-	SyncSessionModelAndEffortOnSwitch func()
-	OnWorkspaceMutated                func(cwd string, paths ...string)
+	BuildSessionTreeNodes        func(keyPrefix, projectID string, nodes []state.SessionTreeNode, rootIDs []string, draggable bool, now time.Time)
+	BuildWorktreeComposerBar     func(sessionID, paneID, windowID string)
+	SessionHasWorktree           func(sessionID string) bool
+	WorktreePickForProject       func(projectID string) bool
+	SetWorktreePickForProject    func(projectID string, on bool)
+	InvalidateAutocompleteCaches func()
+	IsPluginEnabled              func(pluginID string) bool
+	NotifyPopoutWindows          func()
+	OpenFilesPanelFor            func(cwd string, extra []string)
+	OpenGitPanel                 func(cwd string)
+	SyncOpenPanelsWorkspace      func(force bool)
+	OnWorkspaceMutated           func(cwd string, paths ...string)
 
 	moves map[string]*sessionMove
 }

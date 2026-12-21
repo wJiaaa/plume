@@ -42,17 +42,16 @@ const DefaultApprovalTimeout = 5 * time.Minute
 // defaultDraftAdoptTimeout 是首轮建库后等待主线程接管草稿会话与面板归属的默认超时上限。
 const defaultDraftAdoptTimeout = 2 * time.Second
 
-// Controller 封装无窗口依赖的轮次与发送队列核心状态机。
-type Controller struct {
-	App                         *state.App
-	Sessions                    *sessionctl.Controller
-	SidebarSess                 *sidebarsess.Host
-	ChatComposer                *chatcomposer.Host
-	TurnHost                    *turnhost.Host
+// Deps 封装 turnctl 控制器所需的静态跨垂直域宿主指针、复用工作树协调器与只读/通知回调，
+// 由主壳 wireHosts() 在全量构造完成后单点一次性赋值。
+type Deps struct {
+	SidebarSess  *sidebarsess.Host
+	ChatComposer *chatcomposer.Host
+	TurnHost     *turnhost.Host
+	// Worktree 复用 sessionctl.Controller.Worktree 同一协调器实例。
 	Worktree                    *wt.Coordinator
 	RunWorktreeInit             func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
 	OnWorktreeCWDChanged        func(sessionID, projectID, newCWD string)
-	WakeCollabSession           func(sessionID string)
 	HasPluginSlashCommand       func(name string) bool
 	ExecutePluginSlashCommand   func(sessionID, name, args string) stateplugins.CommandExecOutcome
 	HasPluginDollarCommand      func(name string) bool
@@ -62,17 +61,34 @@ type Controller struct {
 	SnapshotWorkspacePanelState func(sessionID string) turnhost.WorkspacePanelStateSnapshot
 	SnapshotBrowserPanelContext func(sessionID string) []turnhost.BrowserPanelTabSnapshot
 	ResolveComposerModelPricing func(model state.ComposerModel) *llm.ModelPricing
-	NotifyPopoutWindows         func()
-	OnTurnStarted               func(sessionID, parentID, cwd string)
-	OnTurnFinished              func(sessionID, outcome string)
-	ApprovalTimeout             time.Duration
-	draftAdoptTimeout           time.Duration
-	EngineRunner                turnengine.Runner
-	activeEngines               sync.Map
-	activeTurnIDs               sync.Map
-	turnSeq                     atomic.Uint64
-	pendingTransfers            sync.Map
-	livePerms                   map[string]*livePermission // 进行中轮次的实时档位，只在主线程读写
+	// NotifyPopoutWindows 刷新全部弹出窗（独立会话窗 + 独立面板窗）；
+	// 仅变更会话队列或输入框草稿时，由调用点直接调用无 Host 的 deskwin.NotifyPopoutWindows 仅刷新独立会话窗。
+	NotifyPopoutWindows func()
+	OnTurnStarted       func(sessionID, parentID, cwd string)
+	OnTurnFinished      func(sessionID, outcome string)
+}
+
+// Controller 封装无窗口依赖的轮次与发送队列核心状态机。
+type Controller struct {
+	// 1. 构造期依赖：由 New 注入，严禁放进静态 Deps。
+	App             *state.App
+	Sessions        *sessionctl.Controller
+	ApprovalTimeout time.Duration
+
+	// 2. 静态跨垂直域依赖：由主壳 wireHosts() 末尾单点赋值，绝不重建 Controller 实例。
+	Deps
+
+	// 3. 动态生命周期钩子：由主壳 wireCollabHub() / wirePluginRuntimeV2() 对称挂载与卸载，不纳入静态 Deps。
+	WakeCollabSession func(sessionID string)
+	EngineRunner      turnengine.Runner
+
+	// 4. 运行期内部状态。
+	draftAdoptTimeout time.Duration
+	activeEngines     sync.Map
+	activeTurnIDs     sync.Map
+	turnSeq           atomic.Uint64
+	pendingTransfers  sync.Map
+	livePerms         map[string]*livePermission // 进行中轮次的实时档位，只在主线程读写
 
 	engineOnce      sync.Once
 	sessionSyncOnce sync.Once

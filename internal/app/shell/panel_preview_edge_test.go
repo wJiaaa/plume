@@ -72,7 +72,7 @@ func TestPreviewImageResizeConvergesWithoutRepaintLoop(t *testing.T) {
 	}
 
 	// 1. 一键全屏放大面板（窗口宽度不变），验证 Services.Invalidate 驱动 1 帧后底栏百分比与面板宽度同步收敛且停止重绘。
-	panelframe.SetPanelMaximized(&h.app.App, &h.app.panels.frame, true)
+	panelframe.SetPanelMaximized(&h.app.panels.frame, true)
 	for range 6 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

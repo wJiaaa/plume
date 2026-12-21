@@ -14,10 +14,9 @@ import (
 
 // Host 定义供应商管理包所需的最小跨大域回调契约，并持有本域运行态连接探测句柄。
 type Host struct {
-	EffectiveProjectImageModel        func(cwd string) string
-	NotifyPopoutWindows               func()
-	SyncSessionModelAndEffortOnSwitch func()
-	ExternalEngines                   *ExternalEngineSource
+	EffectiveProjectImageModel func(cwd string) string
+	NotifyPopoutWindows        func()
+	ExternalEngines            *ExternalEngineSource
 
 	// activeTests 仅在主线程读写，持有运行态连接探测的取消句柄与防竞态世代序号。
 	activeTests *providerTestStore
@@ -43,14 +42,6 @@ func (a *view) notifyPopoutWindows() {
 	if a.host != nil && a.host.NotifyPopoutWindows != nil {
 		a.host.NotifyPopoutWindows()
 	}
-}
-
-func (a *view) syncSessionModelAndEffort() {
-	if a.host != nil && a.host.SyncSessionModelAndEffortOnSwitch != nil {
-		a.host.SyncSessionModelAndEffortOnSwitch()
-		return
-	}
-	a.app.SyncSessionModelAndEffortOnSwitch()
 }
 
 func AddProvider(a *state.App, h *Host, name, baseURL string, api llm.APIFormat, apiKey string, autoFetch bool) error {

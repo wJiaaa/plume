@@ -19,7 +19,6 @@ import (
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskwin "plume/internal/app/desktop/windows"
 	panelframe "plume/internal/app/panel/frame"
-	panelpreview "plume/internal/app/panel/preview"
 	setdialog "plume/internal/app/settings/dialog"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/pluginops/actions"
@@ -105,15 +104,16 @@ func (a *app) wirePluginOpsHosts() {
 			MainTabIDsByKind:        func(k state.PanelTabKind) []int { return a.panelCtrl.MainTabIDsByKind(k) },
 			RebindTabKey:            func(tabID int, key string) bool { return a.panelCtrl.RebindTabKey(tabID, key) },
 			OpenTab:                 a.openCollabPanelTab,
-			TogglePanelKindShortcut: bind1H(s, &a.panels.frame, panelframe.TogglePanelKindShortcut),
-			ForceCloseMainTab:       bind1H(s, &a.panels.frame, panelframe.ForceClosePanelTab),
+			TogglePanelKindShortcut: func(kind state.PanelTabKind) { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) },
+			ForceCloseMainTab:       func(id int) { panelframe.ForceClosePanelTab(&a.panels.frame, id) },
 			PopoutTabRefs:           func() []statewf.PanelTabRef { return deskwin.PopoutTabRefs(&a.desktop.windows) },
 			CloseTab:                func(tabID int, force bool) { a.panelCtrl.Close(tabID, force) },
 			OpenSubagentTab: func(sid, tid string) (statewf.PanelTabRef, string, bool) {
 				return turnhost.OpenSubagentTask(s, a.panelCtrl, a.panels.subagentTabs, sid, tid)
 			},
 			ToggleSubagentTab: func(openTask func(string, string)) {
-				turnhost.ToggleSubagentPanel(s, a.panelCtrl, a.panels.subagentTabs, bind1H(s, &a.panels.frame, panelframe.TogglePanelKindShortcut), openTask)
+				toggleKind := func(kind state.PanelTabKind) { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) }
+				turnhost.ToggleSubagentPanel(s, a.panelCtrl, a.panels.subagentTabs, toggleKind, openTask)
 			},
 			AttachSubagentAutoReveal: func(isEnabled func() bool, openTask func(string, string)) func() {
 				return turnhost.AttachSubagentAutoRevealListener(s, a.RT, a.panelCtrl, a.panels.subagentTabs, isEnabled, openTask)
@@ -121,7 +121,7 @@ func (a *app) wirePluginOpsHosts() {
 			DeclarePageScope: a.declareRailPanelScope,
 		},
 		ResolveFilePreviewPath: func(sid, rel string) (string, error) { return capabilities.ResolveFilePreviewPath(s, sid, rel) },
-		OpenFilePreview:        bind1H(s, &a.panels.preview, panelpreview.OpenFilePreview),
+		OpenFilePreview:        a.openFilePreview,
 		OpenSplitSession:       func(sid string) bool { return a.stage != nil && a.stage.OpenSplit(sid) },
 		OpenRailPage:           func(pageID string) { a.actions.OpenRailPage(pageID) },
 	})
@@ -133,13 +133,13 @@ func (a *app) wirePluginOpsHosts() {
 		PluginUIMgr:            func() *pluginui.Manager { return a.pluginUIMgr },
 		ExtUI:                  func() *pluginui.ExternalUIAdapter { return a.extUI },
 		MainWindow:             a.mainWin.Load,
-		LaunchPanelKind:        bind1H(s, &a.panels.frame, panelframe.LaunchPanelKind),
-		ClosePanelTab:          bind1H(s, &a.panels.frame, panelframe.ClosePanelTab),
-		ForceClosePanelTab:     bind1H(s, &a.panels.frame, panelframe.ForceClosePanelTab),
+		LaunchPanelKind:        func(kind state.PanelTabKind) { panelframe.LaunchPanelKind(&a.panels.frame, kind) },
+		ClosePanelTab:          func(id int) { panelframe.ClosePanelTab(&a.panels.frame, id) },
+		ForceClosePanelTab:     func(id int) { panelframe.ForceClosePanelTab(&a.panels.frame, id) },
 		TabByID:                func(tabID int) (statewf.PanelTabRef, bool) { return a.panelCtrl.TabByID(tabID) },
 		MainTabIDsByKind:       func(k state.PanelTabKind) []int { return a.panelCtrl.MainTabIDsByKind(k) },
 		ResolveFilePreviewPath: func(sid, raw string) (string, error) { return capabilities.ResolveFilePreviewPath(s, sid, raw) },
-		OpenFilePreview:        bind1H(s, &a.panels.preview, panelpreview.OpenFilePreview),
+		OpenFilePreview:        a.openFilePreview,
 		OpenPluginSettings:     bind1H(s, &a.settings.dialog, setdialog.OpenPluginSettings),
 		NewExternalEngineProbeAction: func(name string, probe func(context.Context, string) (int, error)) func(func(error)) {
 			return setproviders.NewExternalEngineProbeAction(s, &a.settings.providers, name, probe)

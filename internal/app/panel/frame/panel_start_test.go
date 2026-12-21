@@ -140,8 +140,8 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Show(localeReady, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildPanel(a, h, winW, 1, 0, true, false, 10)
-				BuildStartPaneOverlays(a, h)
+				BuildPanel(h, winW, 1, 0, true, false, 10)
+				BuildStartPaneOverlays(h)
 			})
 		})
 	}, winW, winH)
@@ -225,7 +225,7 @@ func TestPanelStartEndToEndHarvestingAndCenteredWideRender(t *testing.T) {
 	if !ctrl.StartPane().CustomizeMenuOpen {
 		t.Fatal("点击 ⋮ 后自定义分区菜单应展开")
 	}
-	if !PanelConsumesEscapeWithHost(a, h) {
+	if !PanelConsumesEscapeWithHost(h) {
 		t.Fatal("自定义分区菜单展开时 PanelConsumesEscapeWithHost 应返回 true")
 	}
 	lbl := startpane.LabelsFor("zh-Hans")
@@ -262,9 +262,9 @@ func TestPanelAddMenuPopoverAndScrollWheelFilter(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Show(localeReady, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildPanel(a, h, 420, 1, 0, true, false, 10)
+				BuildPanel(h, 420, 1, 0, true, false, 10)
 			})
-			BuildPanelAddMenu(a, h)
+			BuildPanelAddMenu(h)
 		})
 	}, 420, 620)
 	tester.SetLocale("zh-Hans")
@@ -301,10 +301,10 @@ func TestPanelAddMenuPopoverAndScrollWheelFilter(t *testing.T) {
 	}
 
 	// 验证 HandlePanelTabScrollInput 过滤 Ctrl/Shift 滚轮。
-	if HandlePanelTabScrollInput(a, h, ui.ScrollEvent{DY: 90, Mods: ui.Ctrl}, false) {
+	if HandlePanelTabScrollInput(h, ui.ScrollEvent{DY: 90, Mods: ui.Ctrl}, false) {
 		t.Fatal("Ctrl+滚轮应放行缩放，不应被标签条消费")
 	}
-	if HandlePanelTabScrollInput(a, h, ui.ScrollEvent{DY: 90, Mods: ui.Shift}, false) {
+	if HandlePanelTabScrollInput(h, ui.ScrollEvent{DY: 90, Mods: ui.Shift}, false) {
 		t.Fatal("Shift+滚轮应放行原生横滚，不应重复消费")
 	}
 	assertNoReactiveIssues(t, tester)

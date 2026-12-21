@@ -92,8 +92,8 @@ func (a *view) popoutPanelTab(tabID int) {
 	if ref.Owner.WindowID == "" {
 		ref = ref.WithWindow(winID)
 	}
-	if a.host.ClosePanelAddMenu != nil {
-		a.host.ClosePanelAddMenu()
+	if a.app != nil && a.app.Host.ClosePanelAddMenu != nil {
+		a.app.Host.ClosePanelAddMenu()
 	}
 
 	pw := &PanelPopoutWindow{
@@ -286,8 +286,8 @@ func (a *view) dockPanelWindow(pw *PanelPopoutWindow) {
 
 	ownerSID := ref.Owner.SessionID
 	if ownerSID != "" && ownerSID != a.app.CurrentID {
-		if _, ok := a.app.FindSession(ownerSID); ok && a.host.OpenSession != nil {
-			a.host.OpenSession(ownerSID)
+		if _, ok := a.app.FindSession(ownerSID); ok && a.host.SessionActions != nil {
+			a.host.SessionActions.OpenSession(ownerSID)
 		}
 	}
 	if a.host.DockPanelTab != nil {

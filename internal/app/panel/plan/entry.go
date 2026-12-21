@@ -26,7 +26,6 @@ type Host struct {
 	// 面板宿主窄回调，由右侧面板框架在装配期注入。
 	NotifyPopoutWindows func()
 	OnPersistNeeded     func(tabID int)
-	ClosePanelAddMenu   func()
 	EnsurePlanTab       func(sessionID string) (ref statewf.PanelTabRef, poppedOut bool)
 	ActivePlanTabID     func() int
 

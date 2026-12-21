@@ -21,7 +21,7 @@ func TestPanelWidthForReservesDualSplitWidthWithoutAffectingSingleScreen(t *test
 	avail1500 := float32(1500) - kit.RailWidth - kit.CardInset - 248
 
 	// 1. 单屏模式：100% 保持既有计算公式。
-	wSingle, minSingle, maxSingle := PanelWidthFor(a, h, 1500, 248)
+	wSingle, minSingle, maxSingle := PanelWidthFor(h, 1500, 248)
 	if wSingle != 500 || minSingle != kit.PanelMinWidth || maxSingle != avail1500-kit.ContentMinWidth {
 		t.Fatalf("单屏公式不应变化：got=(%v, %v, %v)", wSingle, minSingle, maxSingle)
 	}
@@ -29,7 +29,7 @@ func TestPanelWidthForReservesDualSplitWidthWithoutAffectingSingleScreen(t *test
 	// 2. 双分屏激活：在 1240px（avail=936 >= 642+260）下为中央双屏预留 2*320+2 = 642px，右侧面板最小压到 260px，三栏仍可共存。
 	a.EnsureSplitStage().OpenSplit("", "s2", 1240)
 	avail1240 := float32(1240) - kit.RailWidth - kit.CardInset - 248
-	wSplit, minSplit, maxSplit := PanelWidthFor(a, h, 1240, 248)
+	wSplit, minSplit, maxSplit := PanelWidthFor(h, 1240, 248)
 	wantMax := avail1240 - (splitPaneMinWidth*2 + 2)
 	if wSplit != wantMax || minSplit != splitPanelMinWidth || maxSplit != wantMax {
 		t.Fatalf("1240px 双分屏下应为两屏预留 642px 并允许面板压到 260px：got=(%v, %v, %v) wantMax=%v", wSplit, minSplit, maxSplit, wantMax)
@@ -40,7 +40,7 @@ func TestPanelWidthForReservesDualSplitWidthWithoutAffectingSingleScreen(t *test
 
 	// 3. 更窄窗口（1112px, available=856 < 642+260）无法同时容纳双屏与 260px 面板，优雅退回常规单屏最小内容宽公式。
 	avail1112 := float32(1112) - kit.CardInset - 248
-	wNarrow, minNarrow, maxNarrow := PanelWidthFor(a, h, 1112, 248)
+	wNarrow, minNarrow, maxNarrow := PanelWidthFor(h, 1112, 248)
 	if minNarrow != kit.PanelMinWidth || maxNarrow != avail1112-kit.ContentMinWidth || wNarrow != maxNarrow {
 		t.Fatalf("过窄窗口回落常规公式不符：got=(%v, %v, %v) wantMax=%v", wNarrow, minNarrow, maxNarrow, avail1112-kit.ContentMinWidth)
 	}
@@ -99,7 +99,7 @@ func TestClosePanelReturnsFocusToActiveSplitPaneOrLegacyInput(t *testing.T) {
 	tester.Frame()
 	panelInputHandle.Focus()
 	tester.Frame()
-	ForceClosePanelTab(a, h, ref2.ID)
+	ForceClosePanelTab(h, ref2.ID)
 	tester.Frame()
 	if !isElementFocused(a.Composer.InputHandle) {
 		t.Fatal("单屏关闭最后一个面板标签应回焦 a.InputHandle")

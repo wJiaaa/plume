@@ -6,6 +6,7 @@ import (
 
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	coreproviders "plume/internal/core/providers"
@@ -33,7 +34,7 @@ func TestExternalPluginCanRegisterMagpieIDAndSetDefaultModelChecked(t *testing.T
 			ManagedBy:          "com.plumeai.magpie",
 			ReadOnlyConnection: true,
 			Models: []llm.ProviderModel{
-				{ModelID: "claude-sonnet", Name: "Claude Sonnet", ContextWindow: 200000},
+				{ModelID: "claude-sonnet", Name: "Claude Sonnet", ContextWindow: 200000, SupportsThinking: true},
 				{ModelID: "claude-opus", Name: "Claude Opus", ContextWindow: 200000},
 			},
 		}},
@@ -43,7 +44,7 @@ func TestExternalPluginCanRegisterMagpieIDAndSetDefaultModelChecked(t *testing.T
 
 	a := &state.App{
 		DataDir:          t.TempDir(),
-		Prefs:            state.Preferences{Model: "openai/gpt-5"},
+		Prefs:            state.Preferences{Model: "openai/gpt-5", ThinkingEffort: string(llm.ThinkingHigh)},
 		ProviderRegistry: reg,
 		Providers: []llm.ProviderConfig{{
 			ID:      "openai",
@@ -55,24 +56,33 @@ func TestExternalPluginCanRegisterMagpieIDAndSetDefaultModelChecked(t *testing.T
 			Models:  []llm.ProviderModel{{ModelID: "gpt-5", Name: "GPT-5", ContextWindow: 128000}},
 		}},
 	}
-	syncCalls := 0
-	h := &setproviders.Host{
-		SyncSessionModelAndEffortOnSwitch: func() { syncCalls++ },
-	}
+	h := &setproviders.Host{}
 
 	setproviders.SyncPluginProviders(a, h)
 	if got := setproviders.FindDisplayProvider(a, "magpie"); got == nil || got.ManagedBy != "com.plumeai.magpie" || !got.ReadOnlyConnection {
 		t.Fatalf("外部插件注册的 id=magpie 必须可见且保持只读连接：%+v", got)
 	}
-	if a.ModelIndexByID("magpie/claude-sonnet") < 0 {
+	wantIdx := a.ModelIndexByID("magpie/claude-sonnet")
+	if wantIdx < 0 {
 		t.Fatalf("外部插件注册的 magpie/claude-sonnet 必须进入可用模型目录：%+v", a.Models)
 	}
 
+	ps := a.ActivePaneScope()
+	ps.ThinkingSliderVal = -1
 	if err := setproviders.SetDefaultModelChecked(a, h, "magpie/claude-sonnet"); err != nil {
 		t.Fatalf("SetDefaultModelChecked 应允许切换至存在的插件模型：%v", err)
 	}
-	if a.Prefs.Model != "magpie/claude-sonnet" || syncCalls != 1 {
-		t.Fatalf("切换默认模型后状态不符：model=%q syncCalls=%d", a.Prefs.Model, syncCalls)
+	wantModel := a.CurrentComposerModel(wantIdx)
+	wantSlider := float64(kit.ThinkingOptionIndex(
+		a.ThinkingEffortForSession(a.CurrentID),
+		kit.ThinkingOptionsForModel(wantModel.SupportsThinking, wantModel.ThinkingOptions),
+	))
+	if wantSlider <= 0 {
+		t.Fatalf("预置高思考档位应映射到非零滑杆位置：got=%v", wantSlider)
+	}
+	if a.Prefs.Model != "magpie/claude-sonnet" || a.ModelIdx != wantIdx || ps.ThinkingSliderVal != wantSlider {
+		t.Fatalf("切换默认模型后会话模型下标与思考档位未同步：model=%q idx=%d(want=%d) slider=%v(want=%v)",
+			a.Prefs.Model, a.ModelIdx, wantIdx, ps.ThinkingSliderVal, wantSlider)
 	}
 	if err := setproviders.SetDefaultModelChecked(a, h, "magpie/nonexistent"); err == nil {
 		t.Fatal("SetDefaultModelChecked 对不存在的模型必须返回错误")

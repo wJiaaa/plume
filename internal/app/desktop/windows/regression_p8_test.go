@@ -151,7 +151,7 @@ func TestP8SessionPopoutZeroRebuildOnThemeLocaleAndPinStable(t *testing.T) {
 			EffectiveDarkTarget: func() bool { return darkTarget },
 		},
 		SessionPopoutHost: SessionPopoutHost{
-			SessionTitleByID: func(string) string { return sessTitle },
+			SessionActions: &stubSessionActions{titleByID: func(string) string { return sessTitle }},
 			BuildChatPaneFor: func(_ *state.WindowScope, _ *state.PaneScope) {
 				paneMounts++
 				ui.Box().Key("sw-pane-probe").Ref(&paneEl).Style(s.Grow(1), s.Height(s.Fill))

@@ -49,7 +49,7 @@ func (a *view) ensureWorkspaceConfigFor(cwd string) {
 	if e != nil && (e.CfgLoading || (e.HasCfg && e.CfgSnapSig == snapSig)) {
 		return
 	}
-	a.refreshProjectConfigFor(cwd)
+	a.refreshProjectConfig(cwd, true)
 }
 
 func (a *view) loadBranchesFor(cwd string) {

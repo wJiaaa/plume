@@ -22,8 +22,7 @@ func TestSidebarDeleteDiscardsDirtyPopoutBeforeClosing(t *testing.T) {
 	win := &racePopoutWin{}
 	a.Host.NewPopoutWindow = func(mygo.WindowOptions) state.PopoutWindow { return win }
 	h := &Host{SessionPopoutHost: SessionPopoutHost{
-		ShowSession:      func(string) {},
-		SessionTitleByID: func(string) string { return "会话" },
+		SessionActions: &stubSessionActions{titleByID: func(string) string { return "会话" }},
 	}}
 	OpenSessionWindow(a, h, sid)
 	sw := a.SessionWindows[sid]
@@ -73,8 +72,7 @@ func TestSessionPopoutCloseAndArchiveKeepDirtyDraft(t *testing.T) {
 			win := &racePopoutWin{}
 			a.Host.NewPopoutWindow = func(mygo.WindowOptions) state.PopoutWindow { return win }
 			h := &Host{SessionPopoutHost: SessionPopoutHost{
-				ShowSession:      func(string) {},
-				SessionTitleByID: func(string) string { return "会话" },
+				SessionActions: &stubSessionActions{titleByID: func(string) string { return "会话" }},
 			}}
 			OpenSessionWindow(a, h, sid)
 			sw := a.SessionWindows[sid]

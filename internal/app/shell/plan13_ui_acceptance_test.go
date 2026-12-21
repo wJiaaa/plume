@@ -384,7 +384,7 @@ func TestPlan13CmdKAndStartPaneNavigationRegression(t *testing.T) {
 	}
 
 	// 2. 验证开始页快照收集纯契约独立页列表，以及 openPluginSlot 精确路由面板与独立页两类目标。
-	panelframe.OpenPanel(&h.app.App, &h.app.panels.frame)
+	panelframe.OpenPanel(&h.app.panels.frame)
 	h.settle()
 	startSnap := h.app.actions.CollectStartPanePlugins(s1.ID, "", m)
 	foundGalleryInStart := false
@@ -517,7 +517,7 @@ func TestPlan13All15PlusExternal120FPSFrameBudget(t *testing.T) {
 	}
 	h.app.sessions.OpenSession(mainSess.ID)
 	waitSessionLoaded(t, h, mainSess.ID)
-	panelframe.OpenPanel(&h.app.App, &h.app.panels.frame)
+	panelframe.OpenPanel(&h.app.panels.frame)
 	h.settle()
 
 	m := locales.In("zh-Hans")

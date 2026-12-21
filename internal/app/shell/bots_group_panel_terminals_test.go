@@ -144,7 +144,7 @@ func TestBotsGroupPanelAggregatesMemberTerminals(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = h.app.RT.Ext.BgJobs.Kill(job.ID, true) })
 
-	panelframe.OpenTasksPanel(&h.app.App, &h.app.panels.frame, "")
+	panelframe.OpenTasksPanel(&h.app.panels.frame, "")
 	for range 40 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()
@@ -232,7 +232,7 @@ func TestBotsGroupPanelAggregatesMemberTerminals(t *testing.T) {
 			return h.tester.HasText("login.ts")
 		})
 		dumpBotsLightDark(t, h, dir, "bots-panel-git")
-		panelframe.OpenTasksPanel(&h.app.App, &h.app.panels.frame, "")
+		panelframe.OpenTasksPanel(&h.app.panels.frame, "")
 		h.settle()
 	}
 

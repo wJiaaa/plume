@@ -168,6 +168,7 @@ const (
 	kindApp
 	kindSessionView
 	kindUISubstatePtr
+	kindUIActionIface // 主线程 UI 动作接口（如 state/workflow.SessionActions），不向匿名嵌入外层结构体传播
 	kindRuntime
 	kindWindow
 	kindUIContext
@@ -195,6 +196,8 @@ type structInfo struct {
 	embedsApp        bool
 	embedsUISubstate bool
 	hasUIPtr         bool
+	directFields     map[string]bool
+	embeddedStructs  []string // 匿名嵌入的结构体名或 "pkgDir#StructName"
 	fieldKinds       map[string]valKind
 	fieldType        map[string]string // 同包结构体名或 "pkgDir#StructName"（已剥离 *）
 }
@@ -592,10 +595,11 @@ func (c *checker) collectPackageDecls(pf *parsedFile) {
 					continue
 				}
 				si := &structInfo{
-					pf:         pf,
-					name:       ts.Name.Name,
-					fieldKinds: map[string]valKind{},
-					fieldType:  map[string]string{},
+					pf:           pf,
+					name:         ts.Name.Name,
+					directFields: map[string]bool{},
+					fieldKinds:   map[string]valKind{},
+					fieldType:    map[string]string{},
 				}
 				smap[ts.Name.Name] = si
 
@@ -714,6 +718,15 @@ func isImportPathMatch(impPath, suffix string) bool {
 	return impPath == suffix || strings.HasSuffix(impPath, "/"+suffix)
 }
 
+func internalAppPkgDir(impPath string) (string, bool) {
+	for _, prefix := range []string{"plume/", "github.com/wJiaaa/plume/"} {
+		if strings.HasPrefix(impPath, prefix+"internal/app/") {
+			return strings.TrimPrefix(impPath, prefix), true
+		}
+	}
+	return "", false
+}
+
 func (pf *parsedFile) resolvePkgPath(alias string) string {
 	if p, ok := pf.imports[alias]; ok {
 		return p
@@ -776,6 +789,8 @@ func (c *checker) resolveStateTypeName(pf *parsedFile, expr ast.Expr) (pkgCatego
 		switch {
 		case impPath == "plume/internal/app/state" || isImportPathMatch(impPath, "internal/app/state"):
 			return "state", x.Sel.Name, isPtr
+		case impPath == "plume/internal/app/state/workflow" || isImportPathMatch(impPath, "internal/app/state/workflow"):
+			return "stateworkflow", x.Sel.Name, isPtr
 		case impPath == "plume/internal/app/state/extensions/plugins" || isImportPathMatch(impPath, "internal/app/state/extensions/plugins"):
 			return "stateplugins", x.Sel.Name, isPtr
 		case impPath == "plume/internal/app/state/kit/pane" || isImportPathMatch(impPath, "internal/app/state/kit/pane"):
@@ -795,6 +810,8 @@ func (c *checker) resolveStateTypeName(pf *parsedFile, expr ast.Expr) (pkgCatego
 		switch {
 		case pf.pkgDir == "internal/app/state" || pf.hasDotImport("internal/app/state"):
 			return "state", x.Name, isPtr
+		case pf.pkgDir == "internal/app/state/workflow" || pf.hasDotImport("internal/app/state/workflow"):
+			return "stateworkflow", x.Name, isPtr
 		case pf.pkgDir == "internal/app/state/extensions/plugins" || pf.hasDotImport("internal/app/state/extensions/plugins"):
 			return "stateplugins", x.Name, isPtr
 		case pf.pkgDir == "internal/app/state/kit/pane" || pf.hasDotImport("internal/app/state/kit/pane"):
@@ -928,6 +945,10 @@ func (c *checker) classifyTypeExpr(pf *parsedFile, expr ast.Expr) (valKind, stri
 				return kindUISubstatePtr, ""
 			}
 		}
+	case "stateworkflow":
+		if name == "SessionActions" {
+			return kindUIActionIface, ""
+		}
 	case "pane":
 		if isPtr && name == "ChatPane" {
 			return kindUISubstatePtr, ""
@@ -975,8 +996,7 @@ func (c *checker) classifyTypeExpr(pf *parsedFile, expr ast.Expr) (valKind, stri
 	case *ast.SelectorExpr:
 		if pkgIdent, ok := x.X.(*ast.Ident); ok {
 			impPath := pf2.resolvePkgPath(pkgIdent.Name)
-			if strings.HasPrefix(impPath, "plume/internal/app/") {
-				targetDir := strings.TrimPrefix(impPath, "plume/")
+			if targetDir, ok := internalAppPkgDir(impPath); ok {
 				if si := c.pkgStructs[targetDir][x.Sel.Name]; si != nil {
 					ref := targetDir + "#" + x.Sel.Name
 					if si.embedsApp {
@@ -1001,6 +1021,109 @@ func (c *checker) lookupStruct(curPkgDir, name string) *structInfo {
 		return c.pkgStructs[pkgDir][sname]
 	}
 	return c.pkgStructs[curPkgDir][name]
+}
+
+func qualifyStructRef(callerPkgDir, ownerPkgDir, ref string) string {
+	if ref == "" || strings.Contains(ref, "#") || ownerPkgDir == callerPkgDir {
+		return ref
+	}
+	return ownerPkgDir + "#" + ref
+}
+
+// lookupStructField 按 Go 浅层优先（BFS）规则解析结构体直接字段及匿名嵌入子结构体的提升字段，
+// 并遵守外层同名直接字段对嵌入字段的遮蔽语义。
+func (c *checker) lookupStructField(callerPkgDir string, root *structInfo, field string) (valKind, string, bool) {
+	if root == nil || field == "" {
+		return kindUnknown, "", false
+	}
+	visited := map[*structInfo]bool{root: true}
+	queue := []*structInfo{root}
+	for len(queue) > 0 {
+		levelSize := len(queue)
+		var nextLevel []*structInfo
+		for i := 0; i < levelSize; i++ {
+			si := queue[i]
+			if si.directFields[field] {
+				if fk, ok := si.fieldKinds[field]; ok {
+					return fk, qualifyStructRef(callerPkgDir, si.pf.pkgDir, si.fieldType[field]), true
+				}
+				if ft, ok := si.fieldType[field]; ok {
+					qft := qualifyStructRef(callerPkgDir, si.pf.pkgDir, ft)
+					if target := c.lookupStruct(si.pf.pkgDir, ft); target != nil {
+						if target.embedsApp {
+							return kindApp, qft, true
+						}
+						if target.embedsUISubstate {
+							return kindUISubstatePtr, qft, true
+						}
+					}
+					return kindUnknown, qft, true
+				}
+				// 显式同名直接字段遮蔽匿名嵌入字段，停止向下展开防止误报
+				return kindUnknown, "", true
+			}
+			if fk, ok := si.fieldKinds[field]; ok {
+				return fk, qualifyStructRef(callerPkgDir, si.pf.pkgDir, si.fieldType[field]), true
+			}
+			if ft, ok := si.fieldType[field]; ok {
+				qft := qualifyStructRef(callerPkgDir, si.pf.pkgDir, ft)
+				if target := c.lookupStruct(si.pf.pkgDir, ft); target != nil {
+					if target.embedsApp {
+						return kindApp, qft, true
+					}
+					if target.embedsUISubstate {
+						return kindUISubstatePtr, qft, true
+					}
+				}
+				return kindUnknown, qft, true
+			}
+			for _, embRef := range si.embeddedStructs {
+				if emb := c.lookupStruct(si.pf.pkgDir, embRef); emb != nil && !visited[emb] {
+					visited[emb] = true
+					nextLevel = append(nextLevel, emb)
+				}
+			}
+		}
+		queue = nextLevel
+	}
+	return kindUnknown, "", false
+}
+
+// lookupSamePkgStructMethod 在同包内按 BFS 解析结构体自身及匿名嵌入子结构体提升的方法声明。
+func (c *checker) lookupSamePkgStructMethod(pkgDir, structRef, methodName string) *funcInfo {
+	fmap := c.pkgFuncs[pkgDir]
+	if len(fmap) == 0 || structRef == "" || methodName == "" {
+		return nil
+	}
+	if fi := fmap[structRef+"."+methodName]; fi != nil {
+		return fi
+	}
+	root := c.lookupStruct(pkgDir, structRef)
+	if root == nil || root.pf.pkgDir != pkgDir {
+		return nil
+	}
+	visited := map[*structInfo]bool{root: true}
+	queue := []*structInfo{root}
+	for len(queue) > 0 {
+		levelSize := len(queue)
+		var nextLevel []*structInfo
+		for i := 0; i < levelSize; i++ {
+			si := queue[i]
+			if si.pf.pkgDir == pkgDir {
+				if fi := fmap[si.name+"."+methodName]; fi != nil {
+					return fi
+				}
+			}
+			for _, embRef := range si.embeddedStructs {
+				if emb := c.lookupStruct(si.pf.pkgDir, embRef); emb != nil && emb.pf.pkgDir == pkgDir && !visited[emb] {
+					visited[emb] = true
+					nextLevel = append(nextLevel, emb)
+				}
+			}
+		}
+		queue = nextLevel
+	}
+	return nil
 }
 
 // computeStructClosures 以不动点方式计算全包结构体的 embedsApp、embedsUISubstate、hasUIPtr（支持跨包与任意深度嵌套字段）与字段所有权分类。
@@ -1028,10 +1151,12 @@ func (c *checker) computeStructClosures() {
 					si.hasUIPtr = true
 				}
 				kind, structName := c.classifyTypeExpr(si.pf, field.Type)
+				// 因为 kindUIActionIface 仅约束接口方法本身，所以绝不复用 kindUISubstatePtr 的匿名嵌入传播语义，避免外层 Host 无关字段误报。
 				if len(field.Names) == 0 && kind == kindUISubstatePtr {
 					si.embedsUISubstate = true
 				}
 				for _, fn := range field.Names {
+					si.directFields[fn.Name] = true
 					if kind != kindUnknown {
 						si.fieldKinds[fn.Name] = kind
 					} else if isDispatchFnType(field.Type) && (fn.Name == "Update" || fn.Name == "UpdateAndNotify" || fn.Name == "Dispatch") {
@@ -1048,6 +1173,7 @@ func (c *checker) computeStructClosures() {
 							embName = sname
 						}
 						si.fieldType[embName] = structName
+						si.embeddedStructs = append(si.embeddedStructs, structName)
 					}
 					if kind != kindUnknown && tname != "" {
 						si.fieldKinds[tname] = kind
@@ -4430,6 +4556,7 @@ type binding struct {
 	structName     string // 若为同包结构体值/指针，记录结构体名
 	fromDispatchFn bool
 	trustedDisp    bool
+	uiActionMethod string // 若为源自 kindUIActionIface 的方法值/方法表达式，记录对应方法名
 	closure        *ast.FuncLit
 	closurePF      *parsedFile
 	closureScope   *lexScope
@@ -4611,26 +4738,10 @@ func (c *checker) evalExprKind(pf *parsedFile, sc *lexScope, expr ast.Expr) (val
 		}
 		if baseStruct != "" {
 			if si := c.lookupStruct(pf.pkgDir, baseStruct); si != nil {
-				qualify := func(ft string) string {
-					if ft == "" || strings.Contains(ft, "#") || si.pf.pkgDir == pf.pkgDir {
-						return ft
+				if fk, ft, found := c.lookupStructField(pf.pkgDir, si, field); found {
+					if fk != kindUnknown || ft != "" {
+						return fk, ft
 					}
-					return si.pf.pkgDir + "#" + ft
-				}
-				if fk, ok := si.fieldKinds[field]; ok {
-					return fk, qualify(si.fieldType[field])
-				}
-				if ft, ok := si.fieldType[field]; ok {
-					qft := qualify(ft)
-					if target := c.lookupStruct(si.pf.pkgDir, ft); target != nil {
-						if target.embedsApp {
-							return kindApp, qft
-						}
-						if target.embedsUISubstate {
-							return kindUISubstatePtr, qft
-						}
-					}
-					return kindUnknown, qft
 				}
 			}
 		}
@@ -4675,6 +4786,15 @@ func (c *checker) evalExprKind(pf *parsedFile, sc *lexScope, expr ast.Expr) (val
 			if c.exprRootsInAppMainField(pf, sc, x.X) {
 				return kindUISubstatePtr, ""
 			}
+		}
+		return kindUnknown, ""
+
+	case *ast.StarExpr:
+		return c.evalExprKind(pf, sc, x.X)
+
+	case *ast.TypeAssertExpr:
+		if x.Type != nil {
+			return c.classifyTypeExpr(pf, x.Type)
 		}
 		return kindUnknown, ""
 
@@ -4740,8 +4860,7 @@ func (c *checker) evalExprKind(pf *parsedFile, sc *lexScope, expr ast.Expr) (val
 			if sel, ok := stripParens(x.Fun).(*ast.SelectorExpr); ok {
 				if pkgIdent, ok := stripParens(sel.X).(*ast.Ident); ok {
 					impPath := pf.resolvePkgPath(pkgIdent.Name)
-					if strings.HasPrefix(impPath, "plume/internal/app/") {
-						targetDir := strings.TrimPrefix(impPath, "plume/")
+					if targetDir, ok := internalAppPkgDir(impPath); ok {
 						fi = c.pkgFuncs[targetDir][sel.Sel.Name]
 					}
 				}
@@ -4775,13 +4894,41 @@ func (c *checker) exprRootsInAppMainField(pf *parsedFile, sc *lexScope, expr ast
 	}
 }
 
+// uiActionMethodExpr 判断表达式是否指向或中转自 kindUIActionIface 的方法值/方法表达式，命中时返回方法名。
+func (c *checker) uiActionMethodExpr(pf *parsedFile, sc *lexScope, expr ast.Expr) string {
+	if expr == nil {
+		return ""
+	}
+	expr = stripParens(expr)
+	switch x := expr.(type) {
+	case *ast.Ident:
+		if sc != nil {
+			if b := sc.lookup(x.Name); b != nil && b.uiActionMethod != "" {
+				return b.uiActionMethod
+			}
+		}
+	case *ast.SelectorExpr:
+		baseKind, _ := c.evalExprKind(pf, sc, x.X)
+		if baseKind == kindUIActionIface {
+			return x.Sel.Name
+		}
+		cat, tname, _ := c.resolveStateTypeName(pf, x.X)
+		if cat == "stateworkflow" && tname == "SessionActions" {
+			return x.Sel.Name
+		}
+	}
+	return ""
+}
+
 func (c *checker) applyRHSInfoToBinding(pf *parsedFile, sc *lexScope, b *binding, rhs ast.Expr) {
 	if b == nil || rhs == nil {
 		return
 	}
 	rhs = stripParens(rhs)
+	prevKind := b.kind
 	b.fromDispatchFn = false
 	b.trustedDisp = false
+	b.uiActionMethod = ""
 	b.closure = nil
 	b.closurePF = nil
 	b.closureScope = nil
@@ -4804,13 +4951,27 @@ func (c *checker) applyRHSInfoToBinding(pf *parsedFile, sc *lexScope, b *binding
 			b.structName = src.structName
 			b.fromDispatchFn = src.fromDispatchFn
 			b.trustedDisp = src.trustedDisp
+			b.uiActionMethod = src.uiActionMethod
 			b.closure = src.closure
 			b.closurePF = src.closurePF
 			b.closureScope = src.closureScope
+			if b.kind == kindUnknown && prevKind == kindUIActionIface && b.uiActionMethod == "" && b.closure == nil && !b.trustedDisp {
+				b.kind = kindUIActionIface
+			}
 			return
 		}
 	}
+	if method := c.uiActionMethodExpr(pf, sc, rhs); method != "" {
+		b.kind = kindUnknown
+		b.structName = ""
+		b.uiActionMethod = method
+		return
+	}
 	k, sname := c.evalExprKind(pf, sc, rhs)
+	if k == kindUnknown && prevKind == kindUIActionIface {
+		// 显式声明为 state/workflow.SessionActions 的变量经外部返回值赋值时保留静态接口分类
+		k = kindUIActionIface
+	}
 	b.kind = k
 	b.structName = sname
 	if k == kindTrustedDispatch {
@@ -4832,7 +4993,7 @@ func (c *checker) resolvePkgFuncCall(pf *parsedFile, sc *lexScope, call *ast.Cal
 	case *ast.SelectorExpr:
 		_, sname := c.evalExprKind(pf, sc, fn.X)
 		if sname != "" {
-			return fmap[sname+"."+fn.Sel.Name]
+			return c.lookupSamePkgStructMethod(pf.pkgDir, sname, fn.Sel.Name)
 		}
 	}
 	return nil
@@ -5611,6 +5772,10 @@ func (c *checker) launchBackgroundCallable(pf *parsedFile, sc *lexScope, callee 
 		visitingNodes: map[ast.Node]bool{},
 	}
 	callee = stripParens(callee)
+	if method := c.uiActionMethodExpr(pf, sc, callee); method != "" {
+		c.addErr(callee.Pos(), pf.rel, fmt.Sprintf("%s调用主线程 UI 动作接口方法 .%s()", c.bgErrPrefix(ctx), method))
+		return
+	}
 	switch fn := callee.(type) {
 	case *ast.FuncLit:
 		c.enterBgFuncLit(ctx, pf, sc, fn, args)
@@ -5629,7 +5794,7 @@ func (c *checker) launchBackgroundCallable(pf *parsedFile, sc *lexScope, callee 
 	case *ast.SelectorExpr:
 		_, sname := c.evalExprKind(pf, sc, fn.X)
 		if sname != "" {
-			if fi := c.pkgFuncs[pf.pkgDir][sname+"."+fn.Sel.Name]; fi != nil && fi.decl != nil && fi.decl.Body != nil {
+			if fi := c.lookupSamePkgStructMethod(pf.pkgDir, sname, fn.Sel.Name); fi != nil && fi.decl != nil && fi.decl.Body != nil {
 				c.enterBgPkgFunc(ctx, fi, args)
 			}
 		}
@@ -5728,6 +5893,9 @@ func (c *checker) bindBgCallArg(caller *bgContext, param *binding, arg ast.Expr,
 				param.trustedDisp = true
 				param.kind = kindTrustedDispatch
 			}
+			if src.uiActionMethod != "" {
+				param.uiActionMethod = src.uiActionMethod
+			}
 			if param.kind == kindUnknown {
 				param.kind = src.kind
 			}
@@ -5736,6 +5904,10 @@ func (c *checker) bindBgCallArg(caller *bgContext, param *binding, arg ast.Expr,
 			}
 			return
 		}
+	}
+	if method := c.uiActionMethodExpr(caller.pf, caller.scope, arg); method != "" {
+		param.uiActionMethod = method
+		return
 	}
 	if c.isExprTrustedDispatcher(caller.pf, caller.scope, arg, caller.knownBools) {
 		param.trustedDisp = true
@@ -6081,6 +6253,20 @@ func (c *checker) checkBgSelector(ctx *bgContext, sel *ast.SelectorExpr, isCallF
 		}
 		c.addErr(sel.Pos(), ctx.pf.rel, fmt.Sprintf("%s直接读写主线程 UI 状态字段 .%s", c.bgErrPrefix(ctx), member))
 		return
+
+	case kindUIActionIface:
+		if isCallFun {
+			c.addErr(sel.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 UI 动作接口方法 .%s()", c.bgErrPrefix(ctx), member))
+			return
+		}
+		// 仅捕获方法值（如 fn := h.SessionActions.ReloadSessions 随后交由 RT.Dispatch(fn)）不在此处报错，由实际调用或后台调度入口拦截。
+	}
+
+	if isCallFun {
+		if cat, tname, _ := c.resolveStateTypeName(ctx.pf, sel.X); cat == "stateworkflow" && tname == "SessionActions" {
+			c.addErr(sel.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 UI 动作接口方法 .%s()", c.bgErrPrefix(ctx), member))
+			return
+		}
 	}
 
 	// 始终递归遍历接收者/基础表达式（修复原代码跳过普通方法调用接收者如 a.Prefs.Mode() / a.Host.Focus() 的漏检）
@@ -6131,6 +6317,12 @@ func (c *checker) inspectBgCall(ctx *bgContext, call *ast.CallExpr) {
 	switch f := fun.(type) {
 	case *ast.SelectorExpr:
 		c.checkBgSelector(ctx, f, true)
+	case *ast.Ident:
+		if b := ctx.scope.lookup(f.Name); b != nil && b.uiActionMethod != "" {
+			c.addErr(f.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 UI 动作接口方法 .%s()", c.bgErrPrefix(ctx), b.uiActionMethod))
+		} else {
+			c.inspectBgExpr(ctx, fun)
+		}
 	case *ast.FuncLit:
 		// 立即自调用闭包 (func(){...})() 直接沿后台路径展开
 		for _, arg := range call.Args {
@@ -6148,7 +6340,7 @@ func (c *checker) inspectBgCall(ctx *bgContext, call *ast.CallExpr) {
 	}
 
 	// 5. 沿实际后台调用链跟进局部闭包变量与同包函数/方法（解决 rt.Spawn(func() { run(true) })、未核实 runOnUI 等）；
-	//    若被调者为未核实的外部函数/形参（无法跟入函数体），则将其闭包实参一律按后台同步执行检查，杜绝凭任意同名 runOnUI 绕过。
+	//    若被调者为未核实的外部函数/形参（无法跟入函数体），则将其闭包与主线程 UI 动作方法值实参一律按后台同步执行检查，杜绝凭任意同名 runOnUI 绕过。
 	steppedIntoCallee := false
 	switch f := fun.(type) {
 	case *ast.Ident:
@@ -6162,8 +6354,8 @@ func (c *checker) inspectBgCall(ctx *bgContext, call *ast.CallExpr) {
 			c.enterBgPkgFunc(ctx, fi, call.Args)
 		}
 	case *ast.SelectorExpr:
-		// 接收者已判定为 kindUISubstatePtr 时，前序 checkBgSelector 已在调用点报错，不再重复展开同包方法体造成级联噪音。
-		if recvKind, _ := c.evalExprKind(ctx.pf, ctx.scope, f.X); recvKind != kindUISubstatePtr {
+		// 接收者已判定为 kindUISubstatePtr 或 kindUIActionIface 时，前序 checkBgSelector 已在调用点报错，不再重复展开同包方法体造成级联噪音。
+		if recvKind, _ := c.evalExprKind(ctx.pf, ctx.scope, f.X); recvKind != kindUISubstatePtr && recvKind != kindUIActionIface {
 			if fi := c.resolvePkgFuncCall(ctx.pf, ctx.scope, call); fi != nil && fi.decl != nil && fi.decl.Body != nil {
 				steppedIntoCallee = true
 				c.enterBgPkgFunc(ctx, fi, call.Args)
@@ -6176,9 +6368,15 @@ func (c *checker) inspectBgCall(ctx *bgContext, call *ast.CallExpr) {
 			if fl, ok := a.(*ast.FuncLit); ok {
 				c.enterBgFuncLit(ctx, ctx.pf, ctx.scope, fl, nil)
 			} else if id, ok := a.(*ast.Ident); ok && ctx.scope != nil {
-				if b := ctx.scope.lookup(id.Name); b != nil && b.closure != nil {
-					c.enterBgFuncLit(ctx, b.closurePF, b.closureScope, b.closure, nil)
+				if b := ctx.scope.lookup(id.Name); b != nil {
+					if b.closure != nil {
+						c.enterBgFuncLit(ctx, b.closurePF, b.closureScope, b.closure, nil)
+					} else if b.uiActionMethod != "" {
+						c.addErr(a.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 UI 动作接口方法 .%s()", c.bgErrPrefix(ctx), b.uiActionMethod))
+					}
 				}
+			} else if method := c.uiActionMethodExpr(ctx.pf, ctx.scope, a); method != "" {
+				c.addErr(a.Pos(), ctx.pf.rel, fmt.Sprintf("%s调用主线程 UI 动作接口方法 .%s()", c.bgErrPrefix(ctx), method))
 			}
 		}
 	}

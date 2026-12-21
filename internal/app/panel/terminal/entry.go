@@ -19,7 +19,6 @@ import (
 type Host struct {
 	NewTerminal           TerminalFactory
 	ForceClosePanelTab    func(tabID int)
-	ClosePanelAddMenu     func()
 	NotifyPopoutWindows   func()
 	OnPersistNeeded       func(tabID int)
 	IsDraggingResizer     func() bool

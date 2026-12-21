@@ -67,7 +67,7 @@ func TestTasksPanelRowsMotion(t *testing.T) {
 			}
 			h.settle()
 			r := startTasksRows(t, h, c.sid, c.dir, name)
-			panelframe.OpenTasksPanel(&h.app.App, &h.app.panels.frame, "")
+			panelframe.OpenTasksPanel(&h.app.panels.frame, "")
 			h.applyUntil("面板列出三条在跑的任务和它们的最新一行", func() bool {
 				h.tester.Frame()
 				return h.tester.HasExactText(tasksLine0) && h.tester.HasExactText(tasksLintLine) && h.tester.HasExactText(tasksWatchLine)

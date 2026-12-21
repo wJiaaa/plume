@@ -89,7 +89,7 @@ func (a *app) registerGlobalShortcuts() {
 		a.LeavePluginRailPage()
 		a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
 	}
-	modalOpen := func() bool { return deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) }
+	modalOpen := a.hasModalBackdropOpen
 	canLeaveSettingsModal := func() bool {
 		return a.Settings.SettingsOpen && !deskbridge.HasBlockingNavModal(&a.App, &a.desktop.bridge, true, true)
 	}
@@ -102,7 +102,7 @@ func (a *app) registerGlobalShortcuts() {
 		fn()
 	}
 	bindPanelToggle := func(mods ui.Modifiers, key ui.Key, kind state.PanelTabKind) {
-		ui.Shortcut(mods, key, func() { runPanelAction(func() { panelframe.TogglePanelKindShortcut(&a.App, &a.panels.frame, kind) }) })
+		ui.Shortcut(mods, key, func() { runPanelAction(func() { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) }) })
 	}
 
 	ui.Show(func() bool {
@@ -145,7 +145,7 @@ func (a *app) registerGlobalShortcuts() {
 	ui.Shortcut(ui.Cmd|ui.Alt, ui.KeyP, func() { runPanelAction(func() { panelpreview.FocusPreviewPanel(&a.App, &a.panels.preview) }) })
 	bindPanelToggle(ui.Cmd, ui.KeyP, state.PanelFiles)
 	registerGitPanelToggleShortcut(runtime.GOOS, func() {
-		runPanelAction(func() { panelframe.TogglePanelKindShortcut(&a.App, &a.panels.frame, state.PanelGit) })
+		runPanelAction(func() { panelframe.TogglePanelKindShortcut(&a.panels.frame, state.PanelGit) })
 	})
 	bindPanelToggle(ui.Cmd, ui.KeyJ, state.PanelTasks)
 	bindPanelToggle(ui.Cmd, ui.KeyL, state.PanelTrace)
@@ -176,7 +176,7 @@ func (a *app) registerGlobalShortcuts() {
 		return !a.hasAnyOverlayOpen() && mainWin.ActivePluginRailPage == ""
 	}, func() {
 		step := func(delta int) {
-			if !a.hasAnyOverlayOpen() && mainWin.ActivePluginRailPage == "" && !panelframe.PanelFocusWithin(&a.App, &a.panels.frame) {
+			if !a.hasAnyOverlayOpen() && mainWin.ActivePluginRailPage == "" && !panelframe.PanelFocusWithin(&a.panels.frame) {
 				a.sessions.StepHistory(delta)
 			}
 		}
@@ -215,9 +215,9 @@ func (a *app) registerGlobalShortcuts() {
 			case inPlugin:
 				a.LeavePluginRailPage()
 				a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
-			case !inExt && a.panelCtrl.IsPanelOpen() && a.panelCtrl.IsMaximized() && !panelframe.PanelConsumesEscapeWithHost(&a.App, &a.panels.frame):
-				panelframe.SetPanelMaximized(&a.App, &a.panels.frame, false)
-			case !inExt && !panelframe.PanelFocusWithin(&a.App, &a.panels.frame) && a.Composer.InputHistoryCursor < 0 && !chattools.HasActiveHumanCardForCurrent(&a.App):
+			case !inExt && a.panelCtrl.IsPanelOpen() && a.panelCtrl.IsMaximized() && !panelframe.PanelConsumesEscapeWithHost(&a.panels.frame):
+				panelframe.SetPanelMaximized(&a.panels.frame, false)
+			case !inExt && !panelframe.PanelFocusWithin(&a.panels.frame) && a.Composer.InputHistoryCursor < 0 && !chattools.HasActiveHumanCardForCurrent(&a.App):
 				a.turns.StopCurrent()
 			}
 		})
@@ -234,7 +234,7 @@ func registerGitPanelToggleShortcut(goos string, onTrigger func()) {
 
 func (a *app) triggerCmdKShortcut() {
 	mainWin := a.MainWindow()
-	if deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) {
+	if a.hasModalBackdropOpen() {
 		if mainWin.CmdK.Open {
 			deskoverlays.ToggleCmdK(&a.App)
 		} else if a.Settings.SettingsOpen && !deskbridge.HasBlockingNavModal(&a.App, &a.desktop.bridge, true, true) {
@@ -247,7 +247,7 @@ func (a *app) triggerCmdKShortcut() {
 }
 
 func (a *app) triggerToggleSidebarShortcut() {
-	if !deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) && !a.MainWindow().CmdK.Open && !a.Settings.SettingsOpen {
+	if !a.hasModalBackdropOpen() && !a.MainWindow().CmdK.Open && !a.Settings.SettingsOpen {
 		deskbridge.ToggleSidebarClean(&a.App)
 	}
 }
@@ -265,7 +265,7 @@ func (a *app) handleRichInputConflictShortcut(mods ui.Modifiers, key ui.Key) boo
 		a.triggerCmdKShortcut()
 		return true
 	case ui.KeyBracketLeft, ui.KeyBracketRight:
-		if runtime.GOOS == "darwin" && !a.hasAnyOverlayOpen() && mainWin.ActivePluginRailPage == "" && !panelframe.PanelFocusWithin(&a.App, &a.panels.frame) {
+		if runtime.GOOS == "darwin" && !a.hasAnyOverlayOpen() && mainWin.ActivePluginRailPage == "" && !panelframe.PanelFocusWithin(&a.panels.frame) {
 			delta := 1
 			if key == ui.KeyBracketLeft {
 				delta = -1
@@ -274,12 +274,12 @@ func (a *app) handleRichInputConflictShortcut(mods ui.Modifiers, key ui.Key) boo
 			return true
 		}
 	case ui.KeyL:
-		if runtime.GOOS != "darwin" && !deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) && !mainWin.CmdK.Open {
+		if runtime.GOOS != "darwin" && !a.hasModalBackdropOpen() && !mainWin.CmdK.Open {
 			mainWin.CloseTransientPopovers()
 			a.AgentRuntime.LeaveExtensions()
 			a.LeavePluginRailPage()
 			a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
-			panelframe.TogglePanelKindShortcut(&a.App, &a.panels.frame, state.PanelTrace)
+			panelframe.TogglePanelKindShortcut(&a.panels.frame, state.PanelTrace)
 			return true
 		}
 	}
