@@ -14,6 +14,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/app/shell/pluginui/nativeslots"
+	"plume/internal/app/shell/pluginui/tsxhost"
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/infra/locales"
@@ -61,6 +62,7 @@ type ExternalUIAdapter struct {
 	closeCheckSeq     uint64
 	pendingCloseCheck map[closeCheckKey]uint64
 	nativeSlots       *nativeslots.Controller
+	tsxHost           *tsxhost.Controller
 }
 
 // NewExternalUIAdapter 构造插件双层 UI 预编译槽位适配器。
@@ -211,7 +213,7 @@ func (a *ExternalUIAdapter) IsNativeRailPage(pageID string) bool {
 	if !ok {
 		return false
 	}
-	if e.Slot.Presentation == pluginapi.PresentationDeclarative {
+	if e.Slot.Presentation == pluginapi.PresentationDeclarative || e.Slot.Presentation == pluginapi.PresentationTSX {
 		return true
 	}
 	_, hasNative := a.cfg.Manager.LookupNativeView(e)
@@ -229,6 +231,9 @@ func (a *ExternalUIAdapter) BuildRailPage(_ locales.Messages, pageID string, wid
 			return
 		}
 		if a.mountDeclarativeLargeSlot(e, pageID, uischema.SlotPage, "", json.RawMessage(`{"shown":true}`), nil) {
+			return
+		}
+		if a.mountTSXSlot(e, pageID, uischema.SlotPage, "", json.RawMessage(`{"shown":true}`), true) {
 			return
 		}
 		if strings.TrimSpace(e.Origin) == "builtin" {
@@ -313,6 +318,7 @@ func (a *ExternalUIAdapter) CleanupPlugin(pluginID string, maxMountSeq uint64) b
 	}
 	if clearedAll {
 		a.onNativePluginDisabled(pluginID)
+		a.cleanupTSXPlugin(pluginID, "plugin_disabled")
 	}
 	a.InvalidateCatalogCache()
 	return clearedAll
@@ -350,6 +356,9 @@ func (a *ExternalUIAdapter) BuildPanelBody(_ locales.Messages, req stateplugins.
 			return
 		}
 		if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotPanel, sessID, initCtx, nil) {
+			return
+		}
+		if a.mountTSXSlot(e, sid, uischema.SlotPanel, sessID, initCtx, true) {
 			return
 		}
 		if strings.TrimSpace(e.Origin) == "builtin" {

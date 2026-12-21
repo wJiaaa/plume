@@ -731,7 +731,7 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "pluginops/collab": frozenset({"sessionctl", "turnctl", "turnhost"}),
         "pluginops/ssh": frozenset({"pluginui"}),
         "pluginops/web": frozenset({"pluginui", "turnhost", "turnhost/sessionops"}),
-        "pluginui": frozenset({"pluginui/nativeslots"}),
+        "pluginui": frozenset({"pluginui/nativeslots", "pluginui/tsxhost"}),
         "turnctl": frozenset({
             "sessionctl",
             "turnhost",

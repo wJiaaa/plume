@@ -12,8 +12,8 @@ import (
 )
 
 func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
-	if !ValidUISlotPresentation(PresentationHTML) || !ValidUISlotPresentation(PresentationDeclarative) {
-		t.Fatal("expected html and declarative presentation valid")
+	if !ValidUISlotPresentation(PresentationHTML) || !ValidUISlotPresentation(PresentationDeclarative) || !ValidUISlotPresentation(PresentationTSX) {
+		t.Fatal("expected html, declarative and tsx presentation valid")
 	}
 	for _, bad := range []UISlotPresentation{"", "host_native", "native", "webview"} {
 		if ValidUISlotPresentation(bad) {
@@ -78,8 +78,26 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 			Presentation: PresentationDeclarative,
 			Tools:        []string{"demo_tool"},
 		},
+		{
+			Kind:         UISlotPanel,
+			ID:           "tsx-panel",
+			Title:        "TSX Panel",
+			Presentation: PresentationTSX,
+			Entry:        "ui/Panel.tsx",
+		},
+		{
+			Kind:         UISlotSettings,
+			ID:           "tsx-settings",
+			Title:        "TSX Settings",
+			Presentation: PresentationTSX,
+			Entry:        "ui/Settings.tsx",
+		},
 	})
-	m.UIAssets = []AssetDigest{{Path: "ui/panel.html", SHA256: strings.Repeat("b", 64)}}
+	m.UIAssets = []AssetDigest{
+		{Path: "ui/panel.html", SHA256: strings.Repeat("b", 64)},
+		{Path: "ui/Panel.tsx", SHA256: strings.Repeat("c", 64)},
+		{Path: "ui/Settings.tsx", SHA256: strings.Repeat("d", 64)},
+	}
 	m.Capabilities = []CapabilityGrant{{Name: CapSessionPeer, Reason: "peer coordination"}}
 
 	raw, err := json.Marshal(m)
@@ -88,10 +106,13 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 	}
 	parsed, err := ParseManifest(raw)
 	if err != nil {
-		t.Fatalf("ParseManifest valid html + declarative + start_pane_item failed: %v", err)
+		t.Fatalf("ParseManifest valid html + declarative + tsx + start_pane_item failed: %v", err)
 	}
-	if len(parsed.UISlots) != 8 {
-		t.Fatalf("expected 8 slots, got %d", len(parsed.UISlots))
+	if len(parsed.UISlots) != 10 {
+		t.Fatalf("expected 10 slots, got %d", len(parsed.UISlots))
+	}
+	if parsed.UISlots[8].Presentation != PresentationTSX || parsed.UISlots[8].Entry != "ui/Panel.tsx" {
+		t.Fatalf("unexpected parsed tsx slot: %+v", parsed.UISlots[8])
 	}
 	if parsed.UISlots[0].Presentation != PresentationHTML || parsed.UISlots[0].Entry != "ui/panel.html" {
 		t.Fatalf("unexpected parsed html slot: %+v", parsed.UISlots[0])
@@ -131,6 +152,26 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 		{
 			name: "declarative presentation on non-mountable slot",
 			slot: UISlotDecl{Kind: UISlotStartPaneItem, ID: "s1", Presentation: PresentationDeclarative},
+		},
+		{
+			name: "tsx presentation without entry",
+			slot: UISlotDecl{Kind: UISlotPanel, ID: "s1", Presentation: PresentationTSX},
+		},
+		{
+			name: "tsx presentation with html entry",
+			slot: UISlotDecl{Kind: UISlotPanel, ID: "s1", Presentation: PresentationTSX, Entry: "ui/panel.html"},
+		},
+		{
+			name: "tsx presentation on non-mountable slot",
+			slot: UISlotDecl{Kind: UISlotStartPaneItem, ID: "s1", Presentation: PresentationTSX, Entry: "ui/Panel.tsx"},
+		},
+		{
+			name: "html presentation with tsx entry",
+			slot: UISlotDecl{Kind: UISlotPanel, ID: "s1", Presentation: PresentationHTML, Entry: "ui/Panel.tsx"},
+		},
+		{
+			name: "implicit presentation with tsx entry",
+			slot: UISlotDecl{Kind: UISlotPanel, ID: "s1", Entry: "ui/Panel.tsx"},
 		},
 		{
 			name: "start_pane_item with html entry",
