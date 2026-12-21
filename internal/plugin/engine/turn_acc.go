@@ -184,6 +184,14 @@ func (acc *TurnAcc) applyEventLocked(ctx context.Context, ev pluginapi.EngineTur
 			Infinite: ev.MaxAttempts <= 0, Delay: time.Duration(max(0, ev.RetryAfterMs)) * time.Millisecond, Reason: ev.Text,
 		}
 		return func() { callIf(acc.cb.OnRetry, n) }
+	case "reset":
+		// 因为工具执行完成后在下一段正文到来前仍挂在当前步，只有当前步无工具且确有未落盘的思考/正文时才清空并回调 OnReset，避免误删已完成工具卡。
+		if len(acc.toolOrder) == 0 && (acc.thinking.Len() > 0 || acc.text.Len() > 0) {
+			acc.thinking.Reset()
+			acc.text.Reset()
+			acc.firstWordAt = 0
+			return acc.cb.OnReset
+		}
 	case "context_estimate":
 		if ev.UsedTokens > 0 || ev.WindowTokens > 0 {
 			est := MergeContextEstimate(acc.lastEstimate, ev.UsedTokens, ev.WindowTokens)

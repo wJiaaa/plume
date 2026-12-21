@@ -56,4 +56,12 @@ func TestDecodeEngineTurnRequestExtensionsAndWarningEvent(t *testing.T) {
 	if err != nil || ev.Kind != "warning" || ev.Text != "Model rerouted" {
 		t.Fatalf("warning event should decode cleanly: %+v err=%v", ev, err)
 	}
+
+	if !ValidEngineTurnEventKind("reset") {
+		t.Fatal("expected reset event kind valid")
+	}
+	resetEv, err := DecodeEngineTurnEvent(json.RawMessage(`{"turnId":"t-1","sessionId":"s-1","kind":"reset"}`))
+	if err != nil || resetEv.Kind != "reset" || resetEv.TurnID != "t-1" || resetEv.SessionID != "s-1" {
+		t.Fatalf("reset event should decode cleanly: %+v err=%v", resetEv, err)
+	}
 }
