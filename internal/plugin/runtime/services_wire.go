@@ -18,6 +18,7 @@ import (
 	"plume/internal/plugin/host/services"
 	"plume/internal/plugin/runtime/agentbridge"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capimpl"
 	"plume/internal/plugin/runtime/extproviders"
 )
 
@@ -452,11 +453,11 @@ func (rt *Runtime) callPlanService(ctx context.Context, caller capgate.CallerIde
 	if err := capgate.CheckAccess(caller, pluginapi.CapSessionsRead, "get", nil); err != nil {
 		return pluginapi.ServiceCallResponse{}, err
 	}
-	if req.SessionID != "" && !capext.IsSafeID(req.SessionID) {
+	if req.SessionID != "" && !capimpl.IsSafeID(req.SessionID) {
 		return pluginapi.ServiceCallResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sessionId is required")
 	}
 	var payload struct{}
-	if err := capext.DecodePayload(req.Payload, &payload); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &payload); err != nil {
 		return pluginapi.ServiceCallResponse{}, err
 	}
 	rt.mu.RLock()
@@ -477,10 +478,10 @@ func (rt *Runtime) callMCPService(ctx context.Context, caller capgate.CallerIden
 		Name   string                `json:"name"`
 		Config mcpstore.ServerConfig `json:"config"`
 	}
-	if err := capext.DecodePayload(req.Payload, &payload); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &payload); err != nil {
 		return pluginapi.ServiceCallResponse{}, err
 	}
-	if !capext.IsSafeID(payload.Name) {
+	if !capimpl.IsSafeID(payload.Name) {
 		return pluginapi.ServiceCallResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "connector name is required")
 	}
 	if req.Method != "register" && req.Method != "remove" {

@@ -32,8 +32,8 @@ func (a *view) transformReplyText(view *state.SessionView, cp *pane.ChatPane, m 
 			out = nativeui.StripFollowup(out)
 		}
 	}
-	if ps := a.getPluginSurfaces(); ps != nil {
-		out = ps.ApplyReplyTransforms(out)
+	if a != nil && a.app != nil {
+		out = a.app.PluginRules.ApplyReplyTransforms(out)
 	}
 	if !streaming && cp != nil && cp.Child.FilterReplyText != nil {
 		out = cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), out)

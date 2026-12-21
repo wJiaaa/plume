@@ -18,6 +18,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	"plume/internal/app/desktop/bridge/web/chromesync"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
@@ -28,7 +29,7 @@ import (
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	webpreview "plume/internal/plugin/builtin/web/preview"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/webhost"
 )
 
 const (
@@ -85,7 +86,7 @@ type Deps struct {
 	ResolveApproval    func(reqID string, approved, always bool)
 }
 
-// Host 统一承载浏览器与交互网页预览宿主能力（capext.WebHost）、面板控制器与检视轮询生命周期。
+// Host 统一承载浏览器与交互网页预览宿主能力（webhost.WebHost）、面板控制器与检视轮询生命周期。
 // 内部全部跨线程状态使用 atomic 与纯 string 键 sync.Map，严禁持有互斥锁。
 type Host struct {
 	deps           Deps
@@ -97,7 +98,7 @@ type Host struct {
 	detachRuntime  atomic.Pointer[func()]
 }
 
-var _ capext.WebHost = (*Host)(nil)
+var _ webhost.WebHost = (*Host)(nil)
 
 // New 构造稳定地址的 web.Host 实例；若 Deps.Driver 非空则立即初始化桌面 WebView 服务。
 func New(deps Deps) *Host {
@@ -211,7 +212,7 @@ func (h *Host) EnsureServiceWithDriver(driver deskweb.PageDriver) *deskweb.Servi
 				h.deps.RT.PostUI(func() { h.RevealBrowserPanelPolite(sessionID) })
 			}
 		},
-		OnChromeSyncStatus: func(_ deskweb.ChromeSyncStatus) {
+		OnChromeSyncStatus: func(_ chromesync.ChromeSyncStatus) {
 			h.DispatchWebHostNativeEvent(webbrowser.PluginID, "", "", "web_surface.settings_updated", map[string]any{
 				"refresh": true,
 			})
@@ -304,7 +305,7 @@ func (h *Host) Close() {
 }
 
 // RevokeLease 撤销指定插件实例租约并回收其关联的页面句柄与本地令牌。
-func (h *Host) RevokeLease(lease capext.WebLease) {
+func (h *Host) RevokeLease(lease webhost.WebLease) {
 	if h == nil {
 		return
 	}
@@ -314,7 +315,7 @@ func (h *Host) RevokeLease(lease capext.WebLease) {
 }
 
 // IsLeaseRevoked 判断指定插件租约是否已被撤销或宿主已进入关闭态。
-func (h *Host) IsLeaseRevoked(lease capext.WebLease) bool {
+func (h *Host) IsLeaseRevoked(lease webhost.WebLease) bool {
 	if h == nil || h.closing.Load() {
 		return true
 	}

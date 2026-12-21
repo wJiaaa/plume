@@ -439,7 +439,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	pluginRT.AttachToolLineRules(func(owner string, rules []uischema.ToolLineRule) {
 		if copied := slices.Clone(rules); rt != nil {
 			rt.PostUI(func() {
-				a.PluginSurfaces.SetToolLineRules(owner, copied)
+				a.PluginRules.SetToolLineRules(owner, copied)
 				a.Signals.Notify(kit.DomainChat, kit.DomainPlugins)
 			})
 		}
@@ -456,13 +456,13 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	pluginRT.AttachReplyTransformRules(func(owner string, rules []uischema.ReplyTransformRule) {
 		if copied := slices.Clone(rules); rt != nil {
 			rt.PostUI(func() {
-				a.PluginSurfaces.SetReplyTransformRules(owner, copied)
+				a.PluginRules.SetReplyTransformRules(owner, copied)
 				a.Signals.Notify(kit.DomainChat, kit.DomainPlugins)
 			})
 		}
 	})
 	chattools.SetToolLineEvaluator(func(toolName, lang string, args, details map[string]any) (string, string, string, []chattools.ToolLineExpandField, bool) {
-		ev, hit := a.PluginSurfaces.EvalToolLineFor(toolName, lang, args, details)
+		ev, hit := a.PluginRules.EvalToolLineFor(toolName, lang, args, details)
 		var expand []chattools.ToolLineExpandField
 		for _, f := range ev.ExpandFields {
 			expand = append(expand, chattools.ToolLineExpandField{Label: f.Label, Value: f.Value, Kind: string(f.Kind)})

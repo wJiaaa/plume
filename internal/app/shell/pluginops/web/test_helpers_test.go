@@ -18,6 +18,7 @@ import (
 	"github.com/egoist/mygo"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	"plume/internal/app/desktop/bridge/web/chromesync"
 	"plume/internal/app/state"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
@@ -295,11 +296,11 @@ func (d *fakeWebDriver) NewBrowserPage(ctx context.Context, req deskweb.BrowserP
 	return bp, nil
 }
 
-func (d *fakeWebDriver) BrowserSession() *mygo.Session         { return nil }
-func (d *fakeWebDriver) SetCookie(deskweb.SyncCookie) error    { return nil }
-func (d *fakeWebDriver) DeleteCookie(deskweb.SyncCookie) error { return nil }
-func (d *fakeWebDriver) ClearSiteData() error                  { return nil }
-func (d *fakeWebDriver) Close()                                {}
+func (d *fakeWebDriver) BrowserSession() *mygo.Session            { return nil }
+func (d *fakeWebDriver) SetCookie(chromesync.SyncCookie) error    { return nil }
+func (d *fakeWebDriver) DeleteCookie(chromesync.SyncCookie) error { return nil }
+func (d *fakeWebDriver) ClearSiteData() error                     { return nil }
+func (d *fakeWebDriver) Close()                                   {}
 
 type fakePanelController struct {
 	open         bool

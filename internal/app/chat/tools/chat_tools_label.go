@@ -15,7 +15,7 @@ import (
 	"plume/internal/infra/locales"
 )
 
-// ToolLineEvaluator 抽象外部插件零 IPC 工具行摘要求值回调（由壳层注入 pluginsurface.State.EvalToolLineFor）。
+// ToolLineEvaluator 抽象外部插件零 IPC 工具行摘要求值回调（由壳层注入 plugin/runtime/rules.Store.EvalToolLineFor）。
 type ToolLineEvaluator func(toolName, lang string, args, details map[string]any) (verb, subject, note string, expandFields []ToolLineExpandField, ok bool)
 
 var toolLineEval atomic.Pointer[ToolLineEvaluator]

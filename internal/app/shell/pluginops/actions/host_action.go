@@ -21,7 +21,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/media"
 )
 
 // Handle 统一处理隔离 HTML 视图与原生槽位发起的 HostAction 请求（线程安全，可在后台协程调用）。
@@ -420,7 +420,7 @@ func ResolveAuthorizedAttachMediaPaths(dataDir, sessionID string, rawRefs []any)
 		}
 	}
 	store := sessionops.PluginMediaStore{DataDir: strings.TrimSpace(dataDir)}
-	return capext.ResolveAuthorizedAttachMediaPaths(sessionID, refs, store.ResolveMediaFile)
+	return media.ResolveAuthorizedAttachMediaPaths(sessionID, refs, store.ResolveMediaFile)
 }
 
 // MarshalHostActionJSON 将 HostAction 执行结果编码为 JSON 原始字节。

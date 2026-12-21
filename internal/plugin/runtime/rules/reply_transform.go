@@ -1,6 +1,6 @@
 // reply_transform.go 实现零 IPC 的助手回复展示副本正则改写引擎（线性时间 Go RE2），
 // 按 prose/code/all 作用域切分围栏代码块与行内代码跨度，严格限制规则数与文本字节上限。
-package pluginsurface
+package rules
 
 import (
 	"regexp"
@@ -17,14 +17,13 @@ const (
 )
 
 type compiledReplyRule struct {
-	id      string
 	scope   uischema.ReplyTransformScope
 	re      *regexp.Regexp
 	replace string
 }
 
 // SetReplyTransformRules 注册或替换指定插件的零 IPC 回复改写规则集合；传空等价于清除该插件规则。
-func (st *State) SetReplyTransformRules(owner string, rules []uischema.ReplyTransformRule) {
+func (st *Store) SetReplyTransformRules(owner string, rules []uischema.ReplyTransformRule) {
 	if st == nil || owner == "" {
 		return
 	}
@@ -42,7 +41,6 @@ func (st *State) SetReplyTransformRules(owner string, rules []uischema.ReplyTran
 			continue
 		}
 		compiled = append(compiled, compiledReplyRule{
-			id:      r.ID,
 			scope:   r.EffectiveScope(),
 			re:      re,
 			replace: r.Replace,
@@ -61,7 +59,7 @@ func (st *State) SetReplyTransformRules(owner string, rules []uischema.ReplyTran
 }
 
 // RemoveReplyTransformRules 移除指定插件注册的全部回复改写规则。
-func (st *State) RemoveReplyTransformRules(owner string) {
+func (st *Store) RemoveReplyTransformRules(owner string) {
 	if st == nil || owner == "" || st.replyRulesByOwner == nil {
 		return
 	}
@@ -73,7 +71,7 @@ func (st *State) RemoveReplyTransformRules(owner string) {
 	st.rebuildReplyRules()
 }
 
-func (st *State) rebuildReplyRules() {
+func (st *Store) rebuildReplyRules() {
 	st.replyRuleVersion++
 	if len(st.replyRuleOwners) == 0 {
 		st.replyRules = nil
@@ -93,7 +91,7 @@ func (st *State) rebuildReplyRules() {
 }
 
 // ReplyTransformVersion 返回当前回复改写规则集的单调版本号，供转录拆块签名缓存失效。
-func (st *State) ReplyTransformVersion() uint64 {
+func (st *Store) ReplyTransformVersion() uint64 {
 	if st == nil {
 		return 0
 	}
@@ -101,12 +99,12 @@ func (st *State) ReplyTransformVersion() uint64 {
 }
 
 // HasReplyTransforms 报告当前是否存在至少一条已生效的零 IPC 回复改写规则。
-func (st *State) HasReplyTransforms() bool {
+func (st *Store) HasReplyTransforms() bool {
 	return st != nil && len(st.replyRules) > 0
 }
 
 // ApplyReplyTransforms 仅对助手回复展示副本顺序执行全部已启用改写规则；无规则或超过 256 KiB 时零分配原样返回。
-func (st *State) ApplyReplyTransforms(text string) string {
+func (st *Store) ApplyReplyTransforms(text string) string {
 	if st == nil || len(st.replyRules) == 0 || text == "" || len(text) > MaxReplyTransformInputBytes {
 		return text
 	}

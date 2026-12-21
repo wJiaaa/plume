@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+
+	"plume/internal/app/desktop/bridge/web/chromesync"
 )
 
 func TestBrowserNavigationGuardPrivateCloudMetadataAndOpenURL(t *testing.T) {
@@ -276,27 +278,7 @@ func TestPopupSecurityGuardAndLoginWriteback(t *testing.T) {
 	}
 }
 
-type fakeChromeReader struct {
-	mu      sync.Mutex
-	cookies []SyncCookie
-	err     error
-}
-
-func (r *fakeChromeReader) CheckAccess(string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.err
-}
-func (r *fakeChromeReader) ReadCookies(_ context.Context, _ string) ([]SyncCookie, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.err != nil {
-		return nil, r.err
-	}
-	return append([]SyncCookie(nil), r.cookies...), nil
-}
-
-func TestBrowserSettingsAndChromeSyncPersistence(t *testing.T) {
+func TestBrowserSettingsPersistence(t *testing.T) {
 	dataDir := t.TempDir()
 	stStore := NewBrowserSettingsStore(dataDir)
 	if _, err := stStore.Update(func(s *BrowserSettings) {
@@ -314,49 +296,6 @@ func TestBrowserSettingsAndChromeSyncPersistence(t *testing.T) {
 	got := reloaded.Get()
 	if got.SearchEngine != "google" || got.DefaultZoom != 1.25 || got.ChromeProfile != "Profile 1" {
 		t.Fatalf("lossy browser.json roundtrip: %+v", got)
-	}
-
-	// ChromeSyncer：单向同步含删、跳过分区 Cookie、保留 Plume 自建 Cookie、清理索引落盘、脱敏不泄密。
-	sink := newFakePageDriver()
-	plumeOnly := SyncCookie{Domain: ".plume.local", Path: "/", Name: "plume_sid", Value: "keep-me"}
-	_ = sink.SetCookie(plumeOnly)
-
-	secretVal := "TOP_SECRET_COOKIE_TOKEN_999"
-	reader := &fakeChromeReader{
-		cookies: []SyncCookie{
-			{Domain: ".example.com", Path: "/", Name: "sid", Value: secretVal, Secure: true, HTTPOnly: true},
-			{Domain: ".example.com", Path: "/", Name: "part", Value: "skip-part", Partitioned: true},
-		},
-	}
-	if strings.Contains(reader.cookies[0].String(), secretVal) {
-		t.Fatalf("SyncCookie.String leaked plaintext secret value")
-	}
-
-	syncer := NewChromeSyncer(reader, sink)
-	cleanupPath := filepath.Join(filepath.Dir(diskPath), "chrome-cleanup.json")
-	if err := syncer.LoadCleanupIndex(cleanupPath); err != nil {
-		t.Fatalf("LoadCleanupIndex failed: %v", err)
-	}
-	if err := syncer.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("SyncOnce 1 failed: %v", err)
-	}
-	st := syncer.Status()
-	if st.SyncedCount != 1 || st.SkippedPart != 1 {
-		t.Fatalf("unexpected sync status: %+v", st)
-	}
-	if raw, err := os.ReadFile(cleanupPath); err != nil || strings.Contains(string(raw), secretVal) {
-		t.Fatalf("cleanup index missing or leaked secret: err=%v", err)
-	}
-
-	// 关闭同步清除曾同步项，但完整保留 Plume 独有 Cookie。
-	if err := syncer.ClearSynced(); err != nil {
-		t.Fatalf("ClearSynced failed: %v", err)
-	}
-	if _, stillHasChrome := sink.cookies[reader.cookies[0].Key()]; stillHasChrome {
-		t.Fatalf("synced Chrome cookie should be deleted on ClearSynced")
-	}
-	if _, keptPlume := sink.cookies[plumeOnly.Key()]; !keptPlume {
-		t.Fatalf("Plume-only cookie must be preserved on ClearSynced")
 	}
 }
 
@@ -439,7 +378,7 @@ func TestBrowserAgentModeOrderingAndSizedPopupGuard(t *testing.T) {
 type fakeChromeSyncReader struct {
 	mu      sync.Mutex
 	err     error
-	cookies []SyncCookie
+	cookies []chromesync.SyncCookie
 	reads   int
 }
 
@@ -449,20 +388,20 @@ func (r *fakeChromeSyncReader) CheckAccess(_ string) error {
 	return r.err
 }
 
-func (r *fakeChromeSyncReader) ReadCookies(_ context.Context, _ string) ([]SyncCookie, error) {
+func (r *fakeChromeSyncReader) ReadCookies(_ context.Context, _ string) ([]chromesync.SyncCookie, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.reads++
 	if r.err != nil {
 		return nil, r.err
 	}
-	return append([]SyncCookie(nil), r.cookies...), nil
+	return append([]chromesync.SyncCookie(nil), r.cookies...), nil
 }
 
 func TestBrowserUserNavigateNonBlockingAndChromeSyncRecovery(t *testing.T) {
 	drv := newFakePageDriver()
 	reader := &fakeChromeSyncReader{
-		cookies: []SyncCookie{{Domain: ".example.com", Path: "/", Name: "sid", Value: "secret-val"}},
+		cookies: []chromesync.SyncCookie{{Domain: ".example.com", Path: "/", Name: "sid", Value: "secret-val"}},
 	}
 	dataDir := t.TempDir()
 	// 1. 损坏的清理索引必须暴露错误并将同步置为 Paused，不再静默吞错。
@@ -532,7 +471,7 @@ func TestBrowserUserNavigateNonBlockingAndChromeSyncRecovery(t *testing.T) {
 	// 模拟失败进入 Paused 并停止轮询后，RetryOrSync 必须重建 15s 周期轮询。
 	svc.ChromeSyncer().Stop()
 	reader.mu.Lock()
-	reader.err = ErrFDARequired
+	reader.err = chromesync.ErrFDARequired
 	reader.mu.Unlock()
 	_ = svc.ChromeSyncer().SyncOnce(context.Background())
 	if !svc.ChromeSyncer().Status().Paused || svc.ChromeSyncer().IsPolling() {
@@ -546,85 +485,5 @@ func TestBrowserUserNavigateNonBlockingAndChromeSyncRecovery(t *testing.T) {
 	}
 	if svc.ChromeSyncer().Status().Paused || !svc.ChromeSyncer().IsPolling() {
 		t.Fatalf("expected RetryOrSync to clear Paused and restart polling, status=%+v polling=%v", svc.ChromeSyncer().Status(), svc.ChromeSyncer().IsPolling())
-	}
-}
-
-type selectiveCookieSink struct {
-	setFn func(SyncCookie) error
-	saved map[string]SyncCookie
-}
-
-func (s *selectiveCookieSink) SetCookie(c SyncCookie) error {
-	if s.setFn != nil {
-		if err := s.setFn(c); err != nil {
-			return err
-		}
-	}
-	if s.saved == nil {
-		s.saved = map[string]SyncCookie{}
-	}
-	s.saved[c.Key()] = c
-	return nil
-}
-
-func (s *selectiveCookieSink) DeleteCookie(c SyncCookie) error {
-	delete(s.saved, c.Key())
-	return nil
-}
-
-func TestChromeSyncSkipsIncompatibleCookieWithoutPausing(t *testing.T) {
-	for _, raw := range []error{
-		errors.New("mygo: cookies: invalid value"),
-		errors.New("mygo: cookies: invalid SameSite=None without Secure"),
-		errors.New("mygo: cookies: Set could not construct NSHTTPCookie"),
-		errors.New("mygo: cookies: Set made NSHTTPCookie {} of {}"),
-	} {
-		if !errors.Is(normalizeSetCookieErr(raw), errSkipInvalidCookie) {
-			t.Fatalf("expected %q normalized to errSkipInvalidCookie", raw)
-		}
-	}
-	for _, fatal := range []error{
-		ErrDriverUnavailable,
-		errors.New("mygo: cookies: requires macOS 10.15 or newer"),
-		errors.New("unexpected sink failure"),
-	} {
-		if errors.Is(normalizeSetCookieErr(fatal), errSkipInvalidCookie) {
-			t.Fatalf("fatal error %q must not be normalized to errSkipInvalidCookie", fatal)
-		}
-	}
-
-	reader := &fakeChromeSyncReader{
-		cookies: []SyncCookie{
-			{Domain: ".good.example.com", Path: "/", Name: "sid", Value: "ok-token", Secure: true},
-			{Domain: ".bad.example.com", Path: "/", Name: "quirky", Value: "bad;val"},
-		},
-	}
-	sink := &selectiveCookieSink{
-		setFn: func(c SyncCookie) error {
-			if c.Name == "quirky" {
-				return normalizeSetCookieErr(errors.New("mygo: cookies: invalid value"))
-			}
-			return nil
-		},
-	}
-	syncer := NewChromeSyncer(reader, sink)
-	if err := syncer.SyncOnce(context.Background()); err != nil {
-		t.Fatalf("SyncOnce should skip single incompatible cookie without error, got %v", err)
-	}
-	st := syncer.Status()
-	if st.Paused || st.SyncedCount != 1 {
-		t.Fatalf("expected Paused=false and SyncedCount=1, got %+v", st)
-	}
-
-	// 致命驱动错误仍必须触发暂停并暴露错误，绝不静默吞错。
-	fatalSink := &selectiveCookieSink{
-		setFn: func(SyncCookie) error { return ErrDriverUnavailable },
-	}
-	fatalSyncer := NewChromeSyncer(reader, fatalSink)
-	if err := fatalSyncer.SyncOnce(context.Background()); !errors.Is(err, ErrDriverUnavailable) {
-		t.Fatalf("expected ErrDriverUnavailable on fatal sink failure, got %v", err)
-	}
-	if !fatalSyncer.Status().Paused {
-		t.Fatalf("expected Paused=true on fatal sink failure, got %+v", fatalSyncer.Status())
 	}
 }

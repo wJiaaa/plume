@@ -145,7 +145,7 @@ func (r *Router) handleWorkspaceFileReadLock(ctx context.Context, req capgate.Re
 	if err != nil {
 		return nil, err
 	}
-	return marshalJSON(FileReadResult{Path: target.abs, Content: content, Stamp: stamp})
+	return MarshalJSON(FileReadResult{Path: target.abs, Content: content, Stamp: stamp})
 }
 
 func (r *Router) handleWorkspaceFileCommit(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -230,5 +230,5 @@ func (r *Router) handleWorkspaceFileCommit(ctx context.Context, req capgate.Requ
 	if err != nil {
 		return nil, err
 	}
-	return marshalJSON(FileCommitResult{Path: target.abs, Stamp: newStamp})
+	return MarshalJSON(FileCommitResult{Path: target.abs, Stamp: newStamp})
 }

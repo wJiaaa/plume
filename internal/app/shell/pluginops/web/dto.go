@@ -13,12 +13,13 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	"plume/internal/app/desktop/bridge/web/chromesync"
 	"plume/internal/infra/locales"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/webhost"
 )
 
 // ToDeskWebLease 将能力层 WebLease 规范化转换为桌面桥接层租约值。
-func ToDeskWebLease(l capext.WebLease) deskweb.Lease {
+func ToDeskWebLease(l webhost.WebLease) deskweb.Lease {
 	norm := l.Normalized()
 	return deskweb.Lease{PluginID: norm.PluginID, InstanceGen: norm.InstanceGen}
 }
@@ -31,19 +32,19 @@ func MapWebHostErr(err error) error {
 	var schemeErr *deskweb.SchemeBlockedError
 	switch {
 	case errors.Is(err, deskweb.ErrLeaseRevoked):
-		return fmt.Errorf("%w: %v", capext.ErrLeaseRevoked, err)
+		return fmt.Errorf("%w: %v", webhost.ErrLeaseRevoked, err)
 	case errors.Is(err, deskweb.ErrSnapshotNotFound), errors.Is(err, deskweb.ErrTabNotFound):
-		return fmt.Errorf("%w: %v", capext.ErrWebNotFound, err)
-	case errors.Is(err, deskweb.ErrDriverUnavailable), errors.Is(err, deskweb.ErrChromeSyncUnsupported):
-		return fmt.Errorf("%w: %v", capext.ErrWebUnsupported, err)
+		return fmt.Errorf("%w: %v", webhost.ErrWebNotFound, err)
+	case errors.Is(err, deskweb.ErrDriverUnavailable), errors.Is(err, chromesync.ErrChromeSyncUnsupported):
+		return fmt.Errorf("%w: %v", webhost.ErrWebUnsupported, err)
 	case errors.Is(err, deskweb.ErrCaptureBusy):
-		return fmt.Errorf("%w: %v", capext.ErrWebBusy, err)
+		return fmt.Errorf("%w: %v", webhost.ErrWebBusy, err)
 	case errors.As(err, &schemeErr), errors.Is(err, deskweb.ErrSensitivePath), errors.Is(err, deskweb.ErrPathTraversal),
 		errors.Is(err, deskweb.ErrSendUntrusted), errors.Is(err, deskweb.ErrSendReadOnly),
-		errors.Is(err, deskweb.ErrFDARequired), errors.Is(err, deskweb.ErrKeychainUnavailable):
-		return fmt.Errorf("%w: %v", capext.ErrWebPermissionDenied, err)
+		errors.Is(err, chromesync.ErrFDARequired), errors.Is(err, chromesync.ErrKeychainUnavailable):
+		return fmt.Errorf("%w: %v", webhost.ErrWebPermissionDenied, err)
 	case errors.Is(err, deskweb.ErrSnapshotTooTall):
-		return fmt.Errorf("%w: %s", capext.ErrWebInvalidArgument, locales.In(locales.ActiveLocale()).PreviewWebCopyTooTall())
+		return fmt.Errorf("%w: %s", webhost.ErrWebInvalidArgument, locales.In(locales.ActiveLocale()).PreviewWebCopyTooTall())
 	case errors.Is(err, deskweb.ErrInvalidSnapshotID), errors.Is(err, deskweb.ErrInvalidSource),
 		errors.Is(err, deskweb.ErrLocalHTMLRejected), errors.Is(err, deskweb.ErrStateTooLarge),
 		errors.Is(err, deskweb.ErrInvalidStateJSON), errors.Is(err, deskweb.ErrTweakLimitExceeded),
@@ -51,7 +52,7 @@ func MapWebHostErr(err error) error {
 		errors.Is(err, deskweb.ErrSnapshotTooLarge),
 		errors.Is(err, deskweb.ErrEmptyTarget), errors.Is(err, deskweb.ErrInvalidLocalHTML),
 		errors.Is(err, deskweb.ErrTabLimitReached):
-		return fmt.Errorf("%w: %v", capext.ErrWebInvalidArgument, err)
+		return fmt.Errorf("%w: %v", webhost.ErrWebInvalidArgument, err)
 	default:
 		return err
 	}
@@ -338,8 +339,8 @@ func buildActFailResp(
 
 func toAPIBrowserSettings(
 	st deskweb.BrowserSettings,
-	syncSt deskweb.ChromeSyncStatus,
-	profiles []deskweb.ChromeProfileInfo,
+	syncSt chromesync.ChromeSyncStatus,
+	profiles []chromesync.ChromeProfileInfo,
 ) pluginapi.BrowserSettingsView {
 	profs := make([]pluginapi.BrowserChromeProfileView, 0, len(profiles))
 	for _, p := range profiles {

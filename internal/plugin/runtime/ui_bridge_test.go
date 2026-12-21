@@ -23,7 +23,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	pluginhost "plume/internal/plugin/host"
-	"plume/internal/ui/engines/pluginsurface"
+	pluginrules "plume/internal/plugin/runtime/rules"
 )
 
 func writeSignedPluginWithSlots(t *testing.T, dir, id string, slots []pluginapi.UISlotDecl, priv ed25519.PrivateKey) {
@@ -108,7 +108,7 @@ func TestUIBridgeToolLineSyncAndGeneration(t *testing.T) {
 		t.Fatalf("expected CatalogSnapshot to carry non-empty Generation, got %+v", snap)
 	}
 
-	st := pluginsurface.NewState(nil)
+	var st pluginrules.Store
 	rt.AttachToolLineRules(st.SetToolLineRules)
 
 	got, ok := st.EvalToolLineFor("jira_query", "zh-Hans", map[string]any{"key": "PLM-7"}, nil)

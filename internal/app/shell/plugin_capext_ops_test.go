@@ -29,6 +29,7 @@ import (
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capimpl"
 	"plume/internal/plugin/runtime/extproviders"
 )
 
@@ -386,7 +387,7 @@ func TestBuildCapextDepsInjectsSanitizedAuditLog(t *testing.T) {
 	log.SetOutput(&buf)
 	t.Cleanup(func() { log.SetOutput(origOut) })
 
-	entry := capext.AuditEntry{
+	entry := capimpl.AuditEntry{
 		PluginID:   "com.vendor.audit",
 		Capability: string(pluginapi.CapEngineList),
 		Action:     "list",
@@ -396,7 +397,7 @@ func TestBuildCapextDepsInjectsSanitizedAuditLog(t *testing.T) {
 	}
 	deps.AuditLog(entry)
 	got := buf.String()
-	want := capext.FormatAuditEntry(entry)
+	want := capimpl.FormatAuditEntry(entry)
 	if !strings.Contains(got, want) {
 		t.Fatalf("AuditLog must emit sanitized FormatAuditEntry %q, got %q", want, got)
 	}

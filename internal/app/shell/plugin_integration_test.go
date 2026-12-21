@@ -30,7 +30,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capimpl"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -545,8 +545,8 @@ func TestStewardRespondApprovalBlocksEscalationAndDataDir(t *testing.T) {
 			t.Fatalf("%s: expected os.ErrPermission wrap, got %v", name, err)
 		}
 		var pe *pluginapi.Error
-		if !errors.As(capext.MapErr(ctx, err), &pe) || pe.Code != pluginapi.CodePermissionDenied {
-			t.Fatalf("%s: expected mapped CodePermissionDenied, got %v", name, capext.MapErr(ctx, err))
+		if !errors.As(capimpl.MapErr(ctx, err), &pe) || pe.Code != pluginapi.CodePermissionDenied {
+			t.Fatalf("%s: expected mapped CodePermissionDenied, got %v", name, capimpl.MapErr(ctx, err))
 		}
 	}
 

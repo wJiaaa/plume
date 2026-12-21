@@ -13,6 +13,11 @@ ESBUILD_PREFIX = "github.com/evanw/esbuild"
 AUTOMATION_PKG = "github.com/egoist/mygo/plugins/automation"
 FIXTURE_ROOT = "example.invalid/plume-fixture"
 RETIRED_SHELL_BUILTIN_PREFIX = "plume/internal/app/shell/builtin"
+RETIRED_STATE_VIEWS_PREFIX = "plume/internal/app/state/extensions/views"
+PLUGINVIEWS_PREFIX = "plume/internal/app/pluginviews"
+PLUGINVIEWS_ALLOWED_EXACT_DEPS: frozenset[str] = frozenset({
+    "plume/internal/infra/locales",
+})
 PLUGINOPS_PREFIX = "plume/internal/app/shell/pluginops"
 PLUGINOPS_LEAVES = frozenset({
     "pluginops/capabilities",
@@ -170,6 +175,7 @@ ALLOWED_MATRIX = {
         "plume/internal/infra/locales",
         "plume/internal/infra/storage/actor",
         "plume/internal/infra/storage/prefs",
+        "plume/internal/plugin/runtime/rules",
         "plume/internal/ui/engines/markdown",
         "plume/internal/ui/engines/nativeui",
         "plume/internal/ui/engines/pluginsurface",
@@ -251,6 +257,9 @@ ALLOWED_MATRIX = {
         f"{P}/pluginapi",
         "plume/internal/plugin/host",
     },
+    "plume/internal/plugin/runtime/rules": frozenset({
+        f"{P}/uischema",
+    }),
     "plume/internal/ui/atoms/action": {
         "plume/internal/ui/atoms/primitive",
         "plume/internal/ui/tokens/icons",
@@ -473,6 +482,7 @@ TIER_B_ALLOWED_TARGET_DOMAINS: dict[str, frozenset[str]] = {
         "plugin/launcher",
     }) | CORE_DOMAINS,
     "app/state/*": frozenset({"infra", "ui", "pkg:pluginapi"}) | CORE_DOMAINS,
+    "app/pluginviews": frozenset({"ui", "pkg:pluginapi"}),
     "app/chat": frozenset({"infra", "ui", "app/state", "app/state/*"}) | CORE_DOMAINS,
     "app/desktop": frozenset({"infra", "ui", "app/state", "app/state/*"}) | CORE_DOMAINS,
     "app/panel": frozenset({"infra", "ui", "app/state", "app/state/*", "pkg:pluginapi"}) | CORE_DOMAINS,
@@ -505,6 +515,21 @@ TIER_B_EXACT_CROSS_DOMAIN_ALLOW: frozenset[tuple[str, str]] = frozenset({
     ("plume/internal/core/appearance", f"{P}/uischema"),
     ("plume/internal/plugin/cli", "plume/internal/plugin/host/trust"),
     ("plume/internal/plugin/runtime", "plume/internal/ui/engines/pluginsurface"),
+    ("plume/internal/app/shell", "plume/internal/plugin/runtime/rules"),
+    ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/bots"),
+    ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/review"),
+    ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/sessions"),
+    ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/sidechat"),
+    ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/spawnsession"),
+    ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/subagents"),
+    ("plume/internal/app/shell", "plume/internal/app/pluginviews/ops/image"),
+    ("plume/internal/app/shell", "plume/internal/app/pluginviews/ops/ssh"),
+    ("plume/internal/app/shell", "plume/internal/app/pluginviews/ops/usage"),
+    ("plume/internal/app/shell", "plume/internal/app/pluginviews/vcs/pullrequests"),
+    ("plume/internal/app/shell", "plume/internal/app/pluginviews/vcs/worktree"),
+    ("plume/internal/app/shell", "plume/internal/app/pluginviews/web/browser"),
+    ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/sidechat"),
+    ("plume/internal/app/shell/turnhost", "plume/internal/app/pluginviews/collab/subagents"),
     ("plume/internal/app/desktop/bridge", "plume/internal/plugin/runtime"),
     ("plume/internal/app/panel/preview", "plume/internal/plugin/builtin/documents"),
 })
@@ -566,6 +591,9 @@ PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW: dict[str, frozenset[str]] = {
     "pluginops/actions": frozenset({
         "plume/internal/app/desktop/media",
         "plume/internal/app/desktop/bridge/web",
+        "plume/internal/app/pluginviews/ops/image",
+        "plume/internal/app/pluginviews/ops/usage",
+        "plume/internal/app/pluginviews/vcs/pullrequests",
         "plume/internal/plugin/builtin/ops/image",
         "plume/internal/plugin/builtin/ops/usage",
         "plume/internal/plugin/builtin/vcs/pullrequests",
@@ -573,6 +601,11 @@ PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW: dict[str, frozenset[str]] = {
     }),
     "pluginops/collab": frozenset({
         "plume/internal/app/chat/transcript",
+        "plume/internal/app/pluginviews/collab/review",
+        "plume/internal/app/pluginviews/collab/sessions",
+        "plume/internal/app/pluginviews/collab/sidechat",
+        "plume/internal/app/pluginviews/collab/spawnsession",
+        "plume/internal/app/pluginviews/collab/subagents",
         "plume/internal/plugin/engine",
         "plume/internal/plugin/builtin/collab/review",
         "plume/internal/plugin/builtin/collab/sessions",
@@ -582,16 +615,17 @@ PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW: dict[str, frozenset[str]] = {
     }),
     "pluginops/ssh": frozenset({
         "plume/internal/plugin/builtin/ops/ssh",
-        "plume/internal/app/state/extensions/views/ops/ssh",
+        "plume/internal/app/pluginviews/ops/ssh",
         "plume/internal/app/state/kit",
         "plume/internal/app/state/kit/pane",
     }),
     "pluginops/web": frozenset({
         "plume/internal/app/desktop/bridge/web",
+        "plume/internal/app/desktop/bridge/web/chromesync",
         "plume/internal/plugin/builtin/web/browser",
         "plume/internal/plugin/builtin/web/preview",
-        "plume/internal/app/state/extensions/views/web/browser",
-        "plume/internal/app/state/extensions/views/web/preview",
+        "plume/internal/app/pluginviews/web/browser",
+        "plume/internal/app/pluginviews/web/preview",
         "plume/internal/app/state/extensions/browserdata",
         "plume/internal/app/state/extensions/plugins",
         "plume/internal/app/state/kit",
@@ -674,9 +708,20 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "mcpbridge",
             "procstdio",
         }),
-        "capext": frozenset({"capext/sshhost", "capext/appearancehost", "capimpl", "extproviders"}),
+        "capext": frozenset({
+            "capext/sshhost",
+            "capext/appearancehost",
+            "capext/webhost",
+            "capext/media",
+            "capext/worktree",
+            "capimpl",
+            "extproviders",
+        }),
         "capext/sshhost": frozenset(),
         "capext/appearancehost": frozenset({"capimpl"}),
+        "capext/webhost": frozenset({"capimpl"}),
+        "capext/media": frozenset({"capimpl"}),
+        "capext/worktree": frozenset(),
         "mcpbridge": frozenset({"procstdio"}),
     },
     "app/state/*": {
@@ -685,6 +730,7 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "kit/pane": frozenset({"kit"}),
         "prefs": frozenset({"environment", "kit"}),
     },
+    "app/pluginviews": {},
     "app/chat": {
         "transcript": frozenset({"composer", "running", "tools", "markdown", "transcript/cards"}),
         "composer": frozenset({"running", "tools", "modelmenu", "transcript/cards"}),
@@ -697,6 +743,8 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "windows": frozenset({"bridge", "overlays"}),
         "overlays": frozenset({"annotate", "media", "overlays/*"}),
         "annotate": frozenset({"media"}),
+        "bridge/web": frozenset({"bridge/web/chromesync"}),
+        "bridge/web/chromesync": frozenset(),
     },
     "app/panel": {
         "frame": frozenset({"files", "git", "plan", "preview", "terminal", "frame/*"}),
@@ -748,9 +796,14 @@ def is_retired_shell_builtin_package(pkg: str) -> bool:
     return pkg == RETIRED_SHELL_BUILTIN_PREFIX or pkg.startswith(RETIRED_SHELL_BUILTIN_PREFIX + "/")
 
 
+def is_retired_state_views_package(pkg: str) -> bool:
+    """判定包路径是否落入已迁出并永久退役的旧原生视图目录 plume/internal/app/state/extensions/views/...。"""
+    return pkg == RETIRED_STATE_VIEWS_PREFIX or pkg.startswith(RETIRED_STATE_VIEWS_PREFIX + "/")
+
+
 def classify_package(pkg: str) -> tuple[str, str, str] | None:
     """将项目包路径归类为 (tier, domain, rel_path)；未匹配任何已知域或属已退役目录则返回 None（默认拒绝）。"""
-    if is_retired_shell_builtin_package(pkg):
+    if is_retired_shell_builtin_package(pkg) or is_retired_state_views_package(pkg):
         return None
     if pkg == "plume":
         return ("A", "root", "")
@@ -772,6 +825,8 @@ def classify_package(pkg: str) -> tuple[str, str, str] | None:
         return ("A", "plugin/host", pkg[len("plume/internal/plugin/host"):].lstrip("/"))
     if pkg == "plume/internal/plugin/launcher" or pkg.startswith("plume/internal/plugin/launcher/"):
         return ("A", "plugin/launcher", pkg[len("plume/internal/plugin/launcher"):].lstrip("/"))
+    if pkg == "plume/internal/plugin/runtime/rules" or pkg.startswith("plume/internal/plugin/runtime/rules/"):
+        return ("A", "plugin/runtime/rules", pkg[len("plume/internal/plugin/runtime/rules"):].lstrip("/"))
 
     for sub in ("agent", "appearance", "commands", "llm", "providers", "session", "workspace"):
         base = f"plume/internal/core/{sub}"
@@ -785,6 +840,10 @@ def classify_package(pkg: str) -> tuple[str, str, str] | None:
             return ("B", f"plugin/{sub}", pkg[len(base):].lstrip("/"))
     if pkg.startswith("plume/internal/app/state/"):
         return ("B", "app/state/*", pkg[len("plume/internal/app/state/"):])
+    if pkg == PLUGINVIEWS_PREFIX:
+        return None
+    if pkg.startswith(PLUGINVIEWS_PREFIX + "/"):
+        return ("B", "app/pluginviews", pkg[len(PLUGINVIEWS_PREFIX) + 1:])
     for dom in ("chat", "desktop", "panel", "settings", "sidebar"):
         base = f"plume/internal/app/{dom}/"
         if pkg.startswith(base):
@@ -913,6 +972,10 @@ def check_dependency_edge(imp_path: str, dep: str) -> list[str]:
         return [
             f"禁止存在已永久退役的旧式内置插件包（须走 plume/internal/plugin/builtin 纯契约轨道）: {imp_path}"
         ]
+    if is_retired_state_views_package(imp_path):
+        return [
+            f"禁止存在已永久退役的旧原生视图包（须迁至 plume/internal/app/pluginviews/...）: {imp_path}"
+        ]
     src_cls = classify_package(imp_path)
     if src_cls is None:
         return [f"未知或未分类生产包（默认拒绝）: {imp_path}"]
@@ -923,6 +986,11 @@ def check_dependency_edge(imp_path: str, dep: str) -> list[str]:
     if is_retired_shell_builtin_package(dep):
         errs.append(
             f"{imp_path} 禁止导入已永久退役的旧式内置插件包（须走 plume/internal/plugin/builtin 纯契约轨道）: {dep}"
+        )
+        return errs
+    if is_retired_state_views_package(dep):
+        errs.append(
+            f"{imp_path} 禁止导入已永久退役的旧原生视图包（须迁至 plume/internal/app/pluginviews/...）: {dep}"
         )
         return errs
 
@@ -948,8 +1016,8 @@ def check_dependency_edge(imp_path: str, dep: str) -> list[str]:
     if imp_path.startswith("plume/internal/app/") and dep.startswith("plume/internal/app/"):
         src_dom = imp_path.split("/")[3] if len(imp_path.split("/")) > 3 else ""
         dst_dom = dep.split("/")[3] if len(dep.split("/")) > 3 else ""
-        if src_dom == "state" and dst_dom in (BIZ_DOMAINS | {"shell"}):
-            errs.append(f"状态底座包 {imp_path} 禁止反向依赖业务域或壳层: {dep}")
+        if src_dom == "state" and dst_dom in (BIZ_DOMAINS | {"shell", "pluginviews"}):
+            errs.append(f"状态底座包 {imp_path} 禁止反向依赖业务域、原生视图域或壳层: {dep}")
             return errs
         if src_dom in BIZ_DOMAINS and dst_dom in BIZ_DOMAINS and src_dom != dst_dom:
             errs.append(f"垂直业务域横向越界互引（ADR-0005 须经显式 Host 结构体由 shell 装配）: {imp_path} -> {dep}")
@@ -1013,6 +1081,7 @@ def check_dependency_edge(imp_path: str, dep: str) -> list[str]:
                         )
                 elif (
                     (imp_path, dep) not in TIER_B_EXACT_CROSS_DOMAIN_ALLOW
+                    and not (src_domain == "app/pluginviews" and dep in PLUGINVIEWS_ALLOWED_EXACT_DEPS)
                     and not is_approved_builtin_contract_dep(imp_path, dep)
                 ):
                     allowed_domains = TIER_B_ALLOWED_TARGET_DOMAINS.get(src_domain, frozenset())
@@ -1023,6 +1092,20 @@ def check_dependency_edge(imp_path: str, dep: str) -> list[str]:
 
     if is_zero_gui_package(imp_path) and is_forbidden_ui_import(dep):
         errs.append(f"领域/基础包 {imp_path} 禁止依赖 UI/动效库: {dep}")
+    if (
+        imp_path == "plume/internal/plugin/runtime/rules"
+        and not is_project_import(dep)
+        and "." in dep.split("/", 1)[0]
+    ):
+        errs.append(f"纯计算包 {imp_path} 仅允许 Go 标准库与 {P}/uischema，禁止第三方依赖: {dep}")
+    if (
+        src_domain == "app/pluginviews"
+        and not is_project_import(dep)
+        and "." in dep.split("/", 1)[0]
+        and dep != "github.com/egoist/mygo"
+        and not dep.startswith("github.com/egoist/mygo/")
+    ):
+        errs.append(f"原生视图包 {imp_path} 仅允许 MyGo 与 Go 标准库，禁止未授权第三方依赖: {dep}")
     if dep == "github.com/egoist/mygo/plugins/sqlite" or dep.startswith("github.com/egoist/mygo/plugins/sqlite/"):
         if imp_path not in ALLOWED_SQLITE_PKGS:
             errs.append(f"包 {imp_path} 禁止直引 SQLite（须经 plume/internal/infra/storage/sqlitedb）: {dep}")
@@ -1052,6 +1135,11 @@ def check_package_object(obj: dict, expected_mod: str) -> tuple[list[str], set[s
     if is_retired_shell_builtin_package(imp_path):
         errs.append(
             f"禁止存在已永久退役的旧式内置插件包（须走 plume/internal/plugin/builtin 纯契约轨道）: {imp_path}"
+        )
+        return errs, proj_used
+    if is_retired_state_views_package(imp_path):
+        errs.append(
+            f"禁止存在已永久退役的旧原生视图包（须迁至 plume/internal/app/pluginviews/...）: {imp_path}"
         )
         return errs, proj_used
 

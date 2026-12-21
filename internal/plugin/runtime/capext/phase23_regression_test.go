@@ -11,10 +11,11 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/capext/worktree"
 )
 
 type stubWorktreeOps struct {
-	WorktreeOps
+	worktree.WorktreeOps
 	items []pluginapi.WorktreeManagedItem
 }
 

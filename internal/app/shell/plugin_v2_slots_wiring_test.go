@@ -348,7 +348,7 @@ func TestPluginV2ReplyTransformDisplayOnlyAndOriginalPreserved(t *testing.T) {
 	_ = chattranscript.SessionTranscriptItemsCachedForApp(&h.app.App, sv, false, false, false)
 	sigBefore := sv.TranscriptCacheSig
 
-	h.app.PluginSurfaces.SetReplyTransformRules("vendor.mask", []uischema.ReplyTransformRule{
+	h.app.PluginRules.SetReplyTransformRules("vendor.mask", []uischema.ReplyTransformRule{
 		{ID: "mask-secret", Match: "SECRET_VAL", Replace: "MASKED_VAL", Scope: uischema.ReplyScopeProse},
 	})
 	h.app.Signals.Notify()

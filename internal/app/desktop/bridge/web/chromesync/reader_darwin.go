@@ -1,8 +1,8 @@
 //go:build darwin
 
-// browser_chrome_darwin.go 在 macOS 下以零 cgo、零互斥锁方式实现 Chrome Cookies 临时副本解析
+// reader_darwin.go 在 macOS 下以零 cgo、零互斥锁方式实现 Chrome Cookies 临时副本解析
 // （统一经 internal/infra/storage/sqlitedb 打开与只读查询）与 Keychain AES-128-CBC 解密。
-package web
+package chromesync
 
 import (
 	"bytes"
@@ -24,6 +24,7 @@ import (
 
 	"golang.org/x/crypto/pbkdf2"
 
+	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/infra/storage/sqlitedb"
 )
 
@@ -99,7 +100,7 @@ func resolveChromeCookieSourceInDir(root, requestedProfile string) (string, stri
 	if strings.ContainsAny(req, "/\\\x00") || strings.Contains(req, "..") {
 		return "", "", errors.New("browser: invalid chrome profile")
 	}
-	if isSafeChromeProfileDir(req) {
+	if browserdata.IsSafeChromeProfileDir(req) {
 		cPath, err := resolveProfileCookiesPath(root, req)
 		if err == nil {
 			return req, cPath, nil

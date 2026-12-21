@@ -14,7 +14,7 @@ import (
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/core/workspace/scratch"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/worktree"
 )
 
 // SessionLinksFromSummaries 将存活会话摘要切片转换为 scratch.LineageDirs 所需的血缘连接列表。
@@ -343,7 +343,7 @@ func AutoCleanArchivedWorktrees(ctx context.Context, coord *wt.Coordinator, stor
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	_, activeIDs, err := capext.CollectWorktreeSessionSets(ctx, store)
+	_, activeIDs, err := worktree.CollectWorktreeSessionSets(ctx, store)
 	if err != nil {
 		return wt.CleanResult{}, err
 	}

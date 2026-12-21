@@ -153,7 +153,7 @@ func (r *Router) handleApprovalRequest(ctx context.Context, req capgate.Request)
 
 	tcCopy := cloneToolContextForRequest(binding.ToolCtx, req.CallID, in.RequestID)
 	if r.isMCPVerifiedBypass(req, binding, tcCopy, in) {
-		return marshalJSON(pluginapi.ApproveResult{Decision: pluginapi.ApproveDecisionAutoAllowed})
+		return MarshalJSON(pluginapi.ApproveResult{Decision: pluginapi.ApproveDecisionAutoAllowed})
 	}
 
 	scope := tcCopy.Scope
@@ -165,25 +165,25 @@ func (r *Router) handleApprovalRequest(ctx context.Context, req capgate.Request)
 		return nil, err
 	}
 	if eval.denied {
-		return marshalJSON(pluginapi.ApproveResult{
+		return MarshalJSON(pluginapi.ApproveResult{
 			Decision: pluginapi.ApproveDecisionPolicyDeny,
 			Reason:   eval.denyReason,
 		})
 	}
 	if !eval.needAsk {
-		return marshalJSON(pluginapi.ApproveResult{Decision: pluginapi.ApproveDecisionAutoAllowed})
+		return MarshalJSON(pluginapi.ApproveResult{Decision: pluginapi.ApproveDecisionAutoAllowed})
 	}
 	// 只有「请求批准」出审批卡：完全访问直接放行；帮我批准下普通确认放行，强制人审或提权的自动拦下。
 	switch agent.NormalizePermissionMode(tcCopy.Permission) {
 	case agent.PermissionFull:
-		return marshalJSON(pluginapi.ApproveResult{Decision: pluginapi.ApproveDecisionAutoAllowed})
+		return MarshalJSON(pluginapi.ApproveResult{Decision: pluginapi.ApproveDecisionAutoAllowed})
 	case agent.PermissionAuto:
 		if !eval.mustAskHuman && !in.ForceHuman && !eval.isEscalation {
-			return marshalJSON(pluginapi.ApproveResult{Decision: pluginapi.ApproveDecisionAutoAllowed})
+			return MarshalJSON(pluginapi.ApproveResult{Decision: pluginapi.ApproveDecisionAutoAllowed})
 		}
 		reason := approval.BlockedReason(firstNonEmpty(eval.reason, in.Reason))
 		tcCopy.NoteAutoBlocked(reason)
-		return marshalJSON(pluginapi.ApproveResult{Decision: pluginapi.ApproveDecisionPolicyDeny, Reason: approval.BlockedMessage(reason)})
+		return MarshalJSON(pluginapi.ApproveResult{Decision: pluginapi.ApproveDecisionPolicyDeny, Reason: approval.BlockedMessage(reason)})
 	}
 
 	title := firstNonEmpty(in.Title, in.Action, string(in.Op))
@@ -223,7 +223,7 @@ func (r *Router) handleApprovalRequest(ctx context.Context, req capgate.Request)
 	case agent.DecisionAllowOnce:
 		outDec = pluginapi.ApproveDecisionAllowOnce
 	}
-	return marshalJSON(pluginapi.ApproveResult{Decision: outDec})
+	return MarshalJSON(pluginapi.ApproveResult{Decision: outDec})
 }
 
 func (r *Router) handleHumanRequest(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -270,7 +270,7 @@ func (r *Router) handleHumanRequest(ctx context.Context, req capgate.Request) (j
 			return nil, capgate.ContextError(ctx)
 		}
 		if errors.Is(err, context.DeadlineExceeded) || errors.Is(askCtx.Err(), context.DeadlineExceeded) {
-			return marshalJSON(humanRespResult{Answered: false, Expired: true})
+			return MarshalJSON(humanRespResult{Answered: false, Expired: true})
 		}
 		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "human.request failed: "+err.Error())
 	}
@@ -284,7 +284,7 @@ func (r *Router) handleHumanRequest(ctx context.Context, req capgate.Request) (j
 		applyHumanPayloadReply(&out, resp.Payload)
 	}
 	out.Answered = !out.Declined && !out.Expired && !out.Skipped
-	return marshalJSON(out)
+	return MarshalJSON(out)
 }
 
 func buildHumanRequestPayload(rawReq json.RawMessage, in humanReqPayload, kind workflow.HumanRequestKind, title string) (json.RawMessage, error) {

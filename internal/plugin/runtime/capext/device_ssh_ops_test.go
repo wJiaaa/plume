@@ -517,7 +517,7 @@ func waitSSHCond(t *testing.T, timeout time.Duration, desc string, cond func() b
 	}
 }
 
-func newCapSSHTestEnv(t *testing.T) (*capimpl.Router, *sshhost.Service, *capTestSSHServer, *[]AuditEntry) {
+func newCapSSHTestEnv(t *testing.T) (*capimpl.Router, *sshhost.Service, *capTestSSHServer, *[]capimpl.AuditEntry) {
 	t.Helper()
 	srv := startCapTestSSHServer(t, "s3cr3t-pass!")
 	svc, err := sshhost.NewService(sshhost.ServiceOptions{
@@ -531,11 +531,11 @@ func newCapSSHTestEnv(t *testing.T) (*capimpl.Router, *sshhost.Service, *capTest
 	t.Cleanup(svc.Close)
 
 	var auditMu sync.Mutex
-	var audits []AuditEntry
+	var audits []capimpl.AuditEntry
 	r := capimpl.New(capimpl.Config{})
 	RegisterAll(r, Deps{
 		SSHHost: svc,
-		AuditLog: func(e AuditEntry) {
+		AuditLog: func(e capimpl.AuditEntry) {
 			auditMu.Lock()
 			audits = append(audits, e)
 			auditMu.Unlock()
@@ -904,7 +904,7 @@ func TestCapSSHCoreActionsTOFUApprovalEditAndSFTP(t *testing.T) {
 		t.Fatalf("expected audit entries for CapSSH")
 	}
 	for _, e := range *audits {
-		if strings.Contains(FormatAuditEntry(e), "s3cr3t-pass!") {
+		if strings.Contains(capimpl.FormatAuditEntry(e), "s3cr3t-pass!") {
 			t.Fatalf("audit entry leaked password: %+v", e)
 		}
 	}

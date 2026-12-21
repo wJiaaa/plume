@@ -33,7 +33,7 @@
 | **L2-3 Engines** | `engines/annotate/` | 双向像素映射 8 工具标注画布引擎（实时马赛克分块缓存、按需挂载行内文字框、纯 Go CJK 导出与撤销栈） | `Document`、`CanvasState`、`BuildCanvasWithOptions`、`ViewportMapping`、`ExportPNG` |
 | **L2-3 Engines** | `engines/backdrop/` (+`liquidglass`) | 首页背景图 7 滤镜纯 Go 离屏烘焙缓存、GIF 动效保留、无偏色微噪点与 Kage 光学折射流光玻璃引擎（2 包） | `Cache`、`BakeEffect`、`BuildBackdropOverlay`、`DrawGrain`、`liquidglass.BuildEffectHost` |
 | **L2-3 Engines** | `engines/thinking/` | 9 种 Mood 3D 球面点阵思考球几何投影与帧缓冲复用绘制引擎 | `ResolvePreset`、`BuildFrameInto`、`PaintFrameWithScratch` |
-| **L2-3 Engines** | `engines/pluginsurface/` | 编译期隔离的插件 v2 原生轻槽位 60Hz 快照渲染引擎、本地草稿隔离与零 IPC `ToolLineRule` 求值器 | `State`、`NewState`、`SetSurfaces`、`EvalToolLine` |
+| **L2-3 Engines** | `engines/pluginsurface/` | 编译期隔离的插件 v2 原生轻槽位 60Hz 快照渲染引擎与本地草稿隔离（零 IPC 工具行与回复改写规则已归口 `internal/plugin/runtime/rules`） | `State`、`NewState`、`SetSurfaces`、`BuildSurfaceCard` |
 | **L2-3 Engines** | `engines/richinput/` (+`composer`) | 实时 Markdown 富文本对话输入器、Markdown↔`@` 胶囊双向编解码、双代际 IME 守卫、`:followup` 幽灵续写与 `2..8` 行增高；`composer` 子包把卡片、@ 候选、工具栏与发送/停止键拼成主对话、群聊和插件页共用的完整输入框 | `State`、`View`、`ParseMarkdownWithChips`、`SerializeMarkdown`、`InlineChip`、`composer.View`、`composer.SendButton`、`composer.ToolButton`、`composer.CardSurface` |
 | **L2-3 Engines** | `engines/nativeui/` | ```` ```ui ```` 22 类白名单组件声明式原生界面 DSL 解析求值器、8 项硬门限守卫与复制转 Markdown | `Render`、`BlockState`、`RenderOptions`、`RenderMarkdownForCopy` |
 | **L2-3 Engines** | `engines/markdown/` (+4 子包) | 单 `ViewElement` 跨流式零闪白增量排版引擎（主包 + `diagram`/`tail`/`syntax`/`spans` 共 5 包，含纯离线 LaTeX 公式与 Mermaid 六类图表） | `View`、`Stream`、`StreamFrom`、`Options`、`diagram.RenderMath`、`diagram.RenderMermaid` |
@@ -87,7 +87,7 @@ Tier 3 · engines (13)  : thinking (0) | backdrop (0) | backdrop/liquidglass (->
 
 ## 四、内置插件原生视图常用组件速查
 
-内置插件的原生视图叶子（`internal/app/state/extensions/views/**`）只能导入 MyGo、`internal/ui/**`、`internal/infra/locales` 与 `pkg/pluginapi`（`scripts/ci/check_builtin_views.py` 强制）。写界面时先在下表找现成组件，找不到再组合 `primitive.ClickableBox` 与令牌，不要在视图里手写第二套。
+内置插件的原生视图叶子（`internal/app/pluginviews/**`）只能导入 MyGo、`internal/ui/**`、`internal/infra/locales` 与 `pkg/pluginapi`（`scripts/ci/check_builtin_views.py` 强制）。写界面时先在下表找现成组件，找不到再组合 `primitive.ClickableBox` 与令牌，不要在视图里手写第二套。
 
 | 需求 | 组件 | 包 | 说明 |
 | :--- | :--- | :--- | :--- |

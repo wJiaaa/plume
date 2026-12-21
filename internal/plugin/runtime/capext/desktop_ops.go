@@ -1,10 +1,11 @@
-// desktop_ops.go 实现 v2.2 全局快捷键、原生屏幕采集/贴图、剪贴板写入与受控目录导出能力处理器。
+// desktop_ops.go 实现全局快捷键、原生屏幕采集/贴图、剪贴板写入、受控目录导出、通用持久化闹钟与顶栏通知中心能力处理器。
 package capext
 
 import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -12,6 +13,22 @@ import (
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/capimpl"
 )
+
+// AlarmOps 抽象宿主级通用持久化闹钟引擎（alarms.manage，按调用插件 ID 隔离）。
+type AlarmOps interface {
+	SetAlarm(pluginID string, spec pluginapi.AlarmSpec) (pluginapi.AlarmSetResponse, error)
+	GetAlarm(pluginID, alarmID string) (pluginapi.AlarmGetResponse, error)
+	ListAlarms(pluginID string) (pluginapi.AlarmListResponse, error)
+	ClearAlarms(pluginID, alarmID string, all bool) (pluginapi.AlarmClearResponse, error)
+}
+
+// NotificationOps 抽象宿主顶栏通知中心通用持久化注册表（ui.notifications，按调用插件 ID 隔离）。
+type NotificationOps interface {
+	UpsertNotification(pluginID string, spec pluginapi.NotificationSpec) (pluginapi.NotificationUpsertResponse, error)
+	RemoveNotification(pluginID, id string) (pluginapi.NotificationRemoveResponse, error)
+	ListNotifications(pluginID string) (pluginapi.NotificationListResponse, error)
+	ClearNotifications(pluginID string) (pluginapi.NotificationClearResponse, error)
+}
 
 // ShortcutStatus 描述宿主侧单条全局快捷键的注册与冲突状态。
 type ShortcutStatus struct {
@@ -122,6 +139,12 @@ func registerDesktopHandlers(r *capimpl.Router, deps Deps) {
 	registerAudited(r, deps, pluginapi.CapFilesExport, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 		return handleFilesExport(ctx, ops, req)
 	})
+	registerAudited(r, deps, pluginapi.CapAlarmsManage, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+		return handleAlarmsManageAction(ctx, deps.AlarmOps, req)
+	})
+	registerAudited(r, deps, pluginapi.CapUINotifications, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+		return handleUINotificationsAction(ctx, deps.NotificationOps, req)
+	})
 }
 
 func handleGlobalShortcut(
@@ -141,11 +164,11 @@ func handleGlobalShortcut(
 			ID          string `json:"id"`
 			Accelerator string `json:"accelerator"`
 		}
-		if err := DecodePayload(req.Payload, &in); err != nil {
+		if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 			return nil, err
 		}
 		id := strings.TrimSpace(in.ID)
-		if !IsSafeID(id) {
+		if !capimpl.IsSafeID(id) {
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "global.shortcut register requires valid id")
 		}
 		cleanupKey := "screenhost.shortcut:" + id
@@ -162,7 +185,7 @@ func handleGlobalShortcut(
 		}
 		res, err := ops.RegisterShortcut(ctx, pid, id, strings.TrimSpace(in.Accelerator), gen)
 		if err != nil {
-			return nil, MapErr(ctx, err)
+			return nil, capimpl.MapErr(ctx, err)
 		}
 		if gen > 0 && regCleanup != nil {
 			// 注册完成后复检租约（活跃态按 key 原地更新幂等，撤销态返回 false）：
@@ -172,34 +195,34 @@ func handleGlobalShortcut(
 				return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance stopped")
 			}
 		}
-		return marshalResult(ctx, res, `{}`, nil)
+		return capimpl.MarshalResult(ctx, res, `{}`, nil)
 	case "unregister":
 		var in struct {
 			ID string `json:"id"`
 		}
-		if err := DecodePayload(req.Payload, &in); err != nil {
+		if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 			return nil, err
 		}
 		id := strings.TrimSpace(in.ID)
-		if !IsSafeID(id) {
+		if !capimpl.IsSafeID(id) {
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "global.shortcut unregister requires valid id")
 		}
 		if err := ops.UnregisterShortcut(ctx, pid, id, gen); err != nil {
-			return nil, MapErr(ctx, err)
+			return nil, capimpl.MapErr(ctx, err)
 		}
 		return json.RawMessage(`{"ok":true}`), nil
 	case "status":
 		var in struct {
 			ID string `json:"id"`
 		}
-		if err := DecodePayload(req.Payload, &in); err != nil {
+		if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 			return nil, err
 		}
-		if !IsSafeID(strings.TrimSpace(in.ID)) {
+		if !capimpl.IsSafeID(strings.TrimSpace(in.ID)) {
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "global.shortcut status requires valid id")
 		}
 		res, err := ops.ShortcutStatus(ctx, pid, strings.TrimSpace(in.ID))
-		return marshalResult(ctx, res, `{}`, err)
+		return capimpl.MarshalResult(ctx, res, `{}`, err)
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unsupported global.shortcut action")
 	}
@@ -213,20 +236,20 @@ func handleScreenCapture(ctx context.Context, ops DesktopOps, req capgate.Reques
 	switch strings.TrimSpace(req.Action) {
 	case "permission_check":
 		res, err := ops.ScreenPermissionCheck(ctx)
-		return marshalResult(ctx, res, `{}`, err)
+		return capimpl.MarshalResult(ctx, res, `{}`, err)
 	case "permission_guide":
 		res, err := ops.ScreenPermissionGuide(ctx)
-		return marshalResult(ctx, res, `{}`, err)
+		return capimpl.MarshalResult(ctx, res, `{}`, err)
 	case "interactive":
 		var in CaptureInteractiveRequest
-		if err := DecodePayload(req.Payload, &in); err != nil {
+		if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 			return nil, err
 		}
 		res, err := ops.CaptureInteractive(ctx, pid, in)
-		return marshalResult(ctx, res, `{}`, err)
+		return capimpl.MarshalResult(ctx, res, `{}`, err)
 	case "toast":
 		var in OverlayToastRequest
-		if err := DecodePayload(req.Payload, &in); err != nil {
+		if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 			return nil, err
 		}
 		in.Title = strings.TrimSpace(in.Title)
@@ -234,7 +257,7 @@ func handleScreenCapture(ctx context.Context, ops DesktopOps, req capgate.Reques
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "screen.capture toast requires non-empty title")
 		}
 		if err := ops.ShowOverlayToast(ctx, in); err != nil {
-			return nil, MapErr(ctx, err)
+			return nil, capimpl.MapErr(ctx, err)
 		}
 		return json.RawMessage(`{"ok":true}`), nil
 	default:
@@ -255,7 +278,7 @@ func handleScreenPin(
 	switch strings.TrimSpace(req.Action) {
 	case "open":
 		var in ScreenPinOpenRequest
-		if err := DecodePayload(req.Payload, &in); err != nil {
+		if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 			return nil, err
 		}
 		in.MediaRef = strings.TrimSpace(in.MediaRef)
@@ -264,7 +287,7 @@ func handleScreenPin(
 		}
 		pinID, err := ops.OpenPin(ctx, pid, in)
 		if err != nil {
-			return nil, MapErr(ctx, err)
+			return nil, capimpl.MapErr(ctx, err)
 		}
 		if gen := req.Caller.InstanceGen; gen > 0 && regCleanup != nil {
 			closedPinID := pinID
@@ -277,24 +300,24 @@ func handleScreenPin(
 				return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance stopped")
 			}
 		}
-		return MarshalJSON(map[string]string{"pinId": pinID})
+		return capimpl.MarshalJSON(map[string]string{"pinId": pinID})
 	case "close":
 		var in struct {
 			PinID string `json:"pinId"`
 		}
-		if err := DecodePayload(req.Payload, &in); err != nil {
+		if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 			return nil, err
 		}
-		if !IsSafeID(strings.TrimSpace(in.PinID)) {
+		if !capimpl.IsSafeID(strings.TrimSpace(in.PinID)) {
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "screen.pin close requires valid pinId")
 		}
 		if err := ops.ClosePin(ctx, pid, strings.TrimSpace(in.PinID)); err != nil {
-			return nil, MapErr(ctx, err)
+			return nil, capimpl.MapErr(ctx, err)
 		}
 		return json.RawMessage(`{"ok":true}`), nil
 	case "close_all":
 		if err := ops.CloseAllPins(ctx, pid); err != nil {
-			return nil, MapErr(ctx, err)
+			return nil, capimpl.MapErr(ctx, err)
 		}
 		return json.RawMessage(`{"ok":true}`), nil
 	default:
@@ -311,18 +334,18 @@ func handleClipboardWrite(ctx context.Context, ops DesktopOps, req capgate.Reque
 		var in struct {
 			Text string `json:"text"`
 		}
-		if err := DecodePayload(req.Payload, &in); err != nil {
+		if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 			return nil, err
 		}
 		if err := ops.WriteClipboardText(ctx, in.Text); err != nil {
-			return nil, MapErr(ctx, err)
+			return nil, capimpl.MapErr(ctx, err)
 		}
 		return json.RawMessage(`{"ok":true}`), nil
 	case "image":
 		var in struct {
 			MediaRef string `json:"mediaRef"`
 		}
-		if err := DecodePayload(req.Payload, &in); err != nil {
+		if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 			return nil, err
 		}
 		ref := strings.TrimSpace(in.MediaRef)
@@ -330,7 +353,7 @@ func handleClipboardWrite(ctx context.Context, ops DesktopOps, req capgate.Reque
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "clipboard.write image requires media:// mediaRef")
 		}
 		if err := ops.WriteClipboardImage(ctx, ref); err != nil {
-			return nil, MapErr(ctx, err)
+			return nil, capimpl.MapErr(ctx, err)
 		}
 		return json.RawMessage(`{"ok":true}`), nil
 	default:
@@ -351,7 +374,7 @@ func handleFilesExport(ctx context.Context, ops DesktopOps, req capgate.Request)
 		Dir           string `json:"dir"`
 		Filename      string `json:"filename"`
 	}
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	ref := strings.TrimSpace(in.MediaRef)
@@ -367,7 +390,7 @@ func handleFilesExport(ctx context.Context, ops DesktopOps, req capgate.Request)
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "files.export save requires media:// mediaRef")
 		}
 		res, err := ops.ExportMediaFile(ctx, pid, ref, dir, filename)
-		return marshalResult(ctx, res, `{}`, err)
+		return capimpl.MarshalResult(ctx, res, `{}`, err)
 	}
 	if filename == "" {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "files.export save with contentBase64 requires filename")
@@ -377,5 +400,101 @@ func handleFilesExport(ctx context.Context, ops DesktopOps, req capgate.Request)
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "files.export save requires valid non-empty contentBase64")
 	}
 	res, err := ops.ExportFileBytes(ctx, pid, dir, filename, data)
-	return marshalResult(ctx, res, `{}`, err)
+	return capimpl.MarshalResult(ctx, res, `{}`, err)
+}
+
+func handleAlarmsManageAction(ctx context.Context, ops AlarmOps, req capgate.Request) (json.RawMessage, error) {
+	if err := capgate.ContextError(ctx); err != nil {
+		return nil, err
+	}
+	if ops == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "alarms.manage capability is not configured")
+	}
+	pid := strings.TrimSpace(req.Caller.PluginID)
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case pluginapi.AlarmActionSet:
+		var in pluginapi.AlarmSetRequest
+		if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
+			return nil, err
+		}
+		res, err := ops.SetAlarm(pid, in.Alarm)
+		if err != nil {
+			return nil, capimpl.MapErr(ctx, err)
+		}
+		return capimpl.MarshalJSON(res)
+	case pluginapi.AlarmActionGet:
+		var in pluginapi.AlarmGetRequest
+		if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
+			return nil, err
+		}
+		res, err := ops.GetAlarm(pid, in.ID)
+		if err != nil {
+			return nil, capimpl.MapErr(ctx, err)
+		}
+		return capimpl.MarshalJSON(res)
+	case "", pluginapi.AlarmActionList:
+		res, err := ops.ListAlarms(pid)
+		if err != nil {
+			return nil, capimpl.MapErr(ctx, err)
+		}
+		return capimpl.MarshalJSON(res)
+	case pluginapi.AlarmActionClear:
+		var in pluginapi.AlarmClearRequest
+		if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
+			return nil, err
+		}
+		res, err := ops.ClearAlarms(pid, in.ID, in.All)
+		if err != nil {
+			return nil, capimpl.MapErr(ctx, err)
+		}
+		return capimpl.MarshalJSON(res)
+	default:
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown alarms.manage action %q", req.Action))
+	}
+}
+
+func handleUINotificationsAction(ctx context.Context, ops NotificationOps, req capgate.Request) (json.RawMessage, error) {
+	if err := capgate.ContextError(ctx); err != nil {
+		return nil, err
+	}
+	if ops == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "ui.notifications capability is not configured")
+	}
+	pid := strings.TrimSpace(req.Caller.PluginID)
+	switch strings.ToLower(strings.TrimSpace(req.Action)) {
+	case pluginapi.NotificationActionUpsert:
+		var in pluginapi.NotificationUpsertRequest
+		if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
+			return nil, err
+		}
+		res, err := ops.UpsertNotification(pid, in.Notification)
+		if err != nil {
+			return nil, capimpl.MapErr(ctx, err)
+		}
+		return capimpl.MarshalJSON(res)
+	case pluginapi.NotificationActionRemove:
+		var in pluginapi.NotificationRemoveRequest
+		if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
+			return nil, err
+		}
+		res, err := ops.RemoveNotification(pid, in.ID)
+		if err != nil {
+			return nil, capimpl.MapErr(ctx, err)
+		}
+		return capimpl.MarshalJSON(res)
+	case "", pluginapi.NotificationActionList:
+		res, err := ops.ListNotifications(pid)
+		if err != nil {
+			return nil, capimpl.MapErr(ctx, err)
+		}
+		return capimpl.MarshalJSON(res)
+	case pluginapi.NotificationActionClear:
+		res, err := ops.ClearNotifications(pid)
+		if err != nil {
+			return nil, capimpl.MapErr(ctx, err)
+		}
+		return capimpl.MarshalJSON(res)
+	default:
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown ui.notifications action %q", req.Action))
+	}
 }

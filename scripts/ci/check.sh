@@ -4,7 +4,7 @@
 #   1. 根模块仅调用 1 次 go tool mygo vet .（其内部已递归执行 go vet ./... 与全包 uivet）；
 #   2. 本地默认走本机独占排队槽（run_with_slot.py --mode exclusive，可设 PLUME_NO_LOCK=1 跳过），
 #      并限制阶段 1/阶段 2 并发槽与 Windows 交叉编译顺延至阶段 2b，避免多会话叠加把本机打满；
-#   3. 本地未改 scripts/ci/ 时跳过 5 项门禁自测（--self-test），CI 与 PLUME_CHECK_FULL=1 仍全量必跑；
+#   3. 本地未改 scripts/ci/ 时跳过未改动门禁自测（--self-test），CI 与 PLUME_CHECK_FULL=1 仍全量必跑；
 #   4. Windows 测试目标交叉编译采用一次性并行 go build + go test -exec=true；
 #   5. CI 环境（CI 非空）或 PLUME_CHECK_FULL=1 强制无缓存并必跑全部自测与 check-plugin-sdk.sh，确保 CI 门禁零削弱。
 
@@ -85,6 +85,7 @@ fi
 
 run_sdk_gate=0
 run_imports_selftest=0
+run_layout_selftest=0
 run_concurrency_selftest=0
 run_readability_selftest=0
 run_ui_comp_selftest=0
@@ -94,6 +95,7 @@ run_builtin_views_selftest=0
 if [ -n "${CI:-}" ] || [ "${PLUME_CHECK_FULL:-0}" = "1" ]; then
 	run_sdk_gate=1
 	run_imports_selftest=1
+	run_layout_selftest=1
 	run_concurrency_selftest=1
 	run_readability_selftest=1
 	run_ui_comp_selftest=1
@@ -108,6 +110,9 @@ else
 		case "$f" in
 			scripts/ci/check-imports.sh|scripts/ci/lib/check_imports.py|scripts/ci/lib/test_imports.py)
 				run_imports_selftest=1
+				;;
+			scripts/ci/check-package-layout.sh|scripts/ci/lib/check_package_layout.py|scripts/ci/lib/test_package_layout.py)
+				run_layout_selftest=1
 				;;
 			scripts/ci/lib/run_ast_checker.sh)
 				run_concurrency_selftest=1
@@ -243,6 +248,11 @@ if [ "$run_imports_selftest" -eq 1 ]; then
 	launch_p1 "check-imports-selftest" python3 scripts/ci/lib/test_imports.py
 else
 	skipped_selftests="${skipped_selftests:+${skipped_selftests} }imports"
+fi
+if [ "$run_layout_selftest" -eq 1 ]; then
+	launch_p1 "check-layout-selftest" python3 scripts/ci/lib/test_package_layout.py
+else
+	skipped_selftests="${skipped_selftests:+${skipped_selftests} }layout"
 fi
 if [ "$run_concurrency_selftest" -eq 1 ]; then
 	launch_p1 "check-concurrency-selftest" bash scripts/ci/check-app-concurrency.sh --self-test

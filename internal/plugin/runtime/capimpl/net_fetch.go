@@ -317,14 +317,14 @@ func (r *Router) handleNetFetch(ctx context.Context, req capgate.Request) (json.
 			if putErr != nil {
 				return nil, putErr
 			}
-			return marshalJSON(fetchResult{
+			return MarshalJSON(fetchResult{
 				Status: resp.StatusCode, Headers: headers,
 				BodyBase64: base64.StdEncoding.EncodeToString(rawBody[:chunkSize]),
 				BodyToken:  token, TotalBytes: len(rawBody), HasMore: true, NextOffset: chunkSize,
 			})
 		}
 	}
-	return marshalJSON(fetchResult{Status: resp.StatusCode, Headers: headers, Body: string(rawBody), TotalBytes: len(rawBody)})
+	return MarshalJSON(fetchResult{Status: resp.StatusCode, Headers: headers, Body: string(rawBody), TotalBytes: len(rawBody)})
 }
 
 func (r *Router) handleNetFetchReadChunk(pluginID string, in fetchRequest) (json.RawMessage, error) {
@@ -368,7 +368,7 @@ func (r *Router) handleNetFetchReadChunk(pluginID string, in fetchRequest) (json
 		st.chunks[token] = entry
 	}
 	st.mu.Unlock()
-	return marshalJSON(fetchResult{
+	return MarshalJSON(fetchResult{
 		Status: entry.status, BodyBase64: base64.StdEncoding.EncodeToString(chunk),
 		BodyToken: token, TotalBytes: total, HasMore: hasMore, NextOffset: end,
 	})

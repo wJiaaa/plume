@@ -29,10 +29,10 @@ func registerProviderDefaultModelHandler(r *capimpl.Router, deps Deps) {
 		switch strings.ToLower(strings.TrimSpace(req.Action)) {
 		case pluginapi.ProviderDefaultModelActionGet:
 			cur, err := deps.DefaultModelOps.GetDefaultModel(ctx)
-			return marshalResult(ctx, pluginapi.ProviderDefaultModelPayload{ModelID: strings.TrimSpace(cur)}, `{"modelId":""}`, err)
+			return capimpl.MarshalResult(ctx, pluginapi.ProviderDefaultModelPayload{ModelID: strings.TrimSpace(cur)}, `{"modelId":""}`, err)
 		case pluginapi.ProviderDefaultModelActionSet:
 			var body pluginapi.ProviderDefaultModelPayload
-			if err := DecodePayload(req.Payload, &body); err != nil {
+			if err := capimpl.DecodePayload(req.Payload, &body); err != nil {
 				return nil, err
 			}
 			target := strings.TrimSpace(body.ModelID)
@@ -40,9 +40,9 @@ func registerProviderDefaultModelHandler(r *capimpl.Router, deps Deps) {
 				return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "modelId is required")
 			}
 			if err := deps.DefaultModelOps.SetDefaultModel(ctx, target); err != nil {
-				return nil, MapErr(ctx, err)
+				return nil, capimpl.MapErr(ctx, err)
 			}
-			return marshalResult(ctx, pluginapi.ProviderDefaultModelPayload{ModelID: target}, "{}", nil)
+			return capimpl.MarshalResult(ctx, pluginapi.ProviderDefaultModelPayload{ModelID: target}, "{}", nil)
 		default:
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown provider.default_model action %q", req.Action))
 		}

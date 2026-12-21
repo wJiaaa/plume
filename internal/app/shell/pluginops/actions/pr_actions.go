@@ -11,7 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	viewspr "plume/internal/app/state/extensions/views/vcs/pullrequests"
+	viewspr "plume/internal/app/pluginviews/vcs/pullrequests"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"

@@ -16,6 +16,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/workspace/resources"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/capimpl"
 )
 
 const extMaxSchemeDescRunes = 256
@@ -139,7 +140,7 @@ type extResourceRegistry struct {
 
 func (reg *extResourceRegistry) handle(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 	var in struct{ Action, Scheme, Description string }
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	pluginID := strings.TrimSpace(req.Caller.PluginID)
@@ -163,9 +164,9 @@ func (reg *extResourceRegistry) handle(ctx context.Context, req capgate.Request)
 		if utf8.RuneCountInString(desc) > extMaxSchemeDescRunes {
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "resource scheme description exceeds limit")
 		}
-		return marshalResult(ctx, map[string]any{"registered": true, "scheme": scheme, "readOnly": true}, "{}", reg.register(pluginID, scheme, desc))
+		return capimpl.MarshalResult(ctx, map[string]any{"registered": true, "scheme": scheme, "readOnly": true}, "{}", reg.register(pluginID, scheme, desc))
 	case "unregister":
-		return marshalResult(ctx, map[string]any{"unregistered": true, "scheme": scheme}, "{}", reg.unregister(pluginID, scheme))
+		return capimpl.MarshalResult(ctx, map[string]any{"unregistered": true, "scheme": scheme}, "{}", reg.unregister(pluginID, scheme))
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown resources.register action %q", action))
 	}
@@ -271,7 +272,7 @@ func (g *extGateway) handleChanges(ctx context.Context, req capgate.Request) (js
 		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "changes capability is not configured")
 	}
 	var in struct{ SessionID, Path string }
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	action := strings.ToLower(strings.TrimSpace(req.Action))
@@ -288,12 +289,12 @@ func (g *extGateway) handleChanges(ctx context.Context, req capgate.Request) (js
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown changes action %q", action))
 	}
 	sid := g.boundSessionID(req, in.SessionID)
-	if !IsSafeID(sid) {
+	if !capimpl.IsSafeID(sid) {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "changes capability requires valid sessionId")
 	}
 	if action == "list" {
 		res, err := g.deps.ChangesOps.List(ctx, sid)
-		return marshalResult(ctx, res, "[]", err)
+		return capimpl.MarshalResult(ctx, res, "[]", err)
 	}
 	rawPath := strings.TrimSpace(in.Path)
 	if rawPath == "" || strings.ContainsRune(rawPath, '\x00') {
@@ -305,9 +306,9 @@ func (g *extGateway) handleChanges(ctx context.Context, req capgate.Request) (js
 		return nil, err
 	}
 	if action == "include" {
-		return marshalResult(ctx, map[string]any{"included": true, "sessionId": sid, "path": absPath}, "{}", g.deps.ChangesOps.Include(ctx, sid, absPath))
+		return capimpl.MarshalResult(ctx, map[string]any{"included": true, "sessionId": sid, "path": absPath}, "{}", g.deps.ChangesOps.Include(ctx, sid, absPath))
 	}
-	return marshalResult(ctx, map[string]any{"reverted": true, "sessionId": sid, "path": absPath}, "{}", g.deps.ChangesOps.Revert(ctx, sid, absPath))
+	return capimpl.MarshalResult(ctx, map[string]any{"reverted": true, "sessionId": sid, "path": absPath}, "{}", g.deps.ChangesOps.Revert(ctx, sid, absPath))
 }
 
 func (g *extGateway) boundSessionID(req capgate.Request, payloadSessionID string) string {

@@ -94,31 +94,31 @@ func TestEngineListCapabilityAuthSanitizationAndZeroSubprocessSpawn(t *testing.T
 		PluginID:     "com.example.observer",
 		Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapSessionsRead}},
 	}
-	_, err := r.Invoke(ctx, capgate.Request{Caller: noGrantCaller, Capability: CapEngineList, Action: "list"})
+	_, err := r.Invoke(ctx, capgate.Request{Caller: noGrantCaller, Capability: pluginapi.CapEngineList, Action: "list"})
 	assertSessErrCode(t, err, pluginapi.CodePermissionDenied)
 
 	badIDCaller := capgate.CallerIdentity{
 		PluginID:     "../evil",
-		Capabilities: []pluginapi.CapabilityGrant{{Name: CapEngineList}},
+		Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapEngineList}},
 	}
-	_, err = r.Invoke(ctx, capgate.Request{Caller: badIDCaller, Capability: CapEngineList, Action: "list"})
+	_, err = r.Invoke(ctx, capgate.Request{Caller: badIDCaller, Capability: pluginapi.CapEngineList, Action: "list"})
 	assertSessErrCode(t, err, pluginapi.CodePermissionDenied)
 
 	validCaller := capgate.CallerIdentity{
 		PluginID:     "com.example.observer",
-		Capabilities: []pluginapi.CapabilityGrant{{Name: CapEngineList}},
+		Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapEngineList}},
 	}
-	_, err = r.Invoke(ctx, capgate.Request{Caller: validCaller, Capability: CapEngineList, Action: "delete"})
+	_, err = r.Invoke(ctx, capgate.Request{Caller: validCaller, Capability: pluginapi.CapEngineList, Action: "delete"})
 	assertSessErrCode(t, err, pluginapi.CodeInvalidArgument)
 
 	// 未配置 Agents 时返回 CodeUnsupported。
 	unwired := capimpl.New(capimpl.Config{})
 	RegisterAll(unwired, Deps{})
-	_, err = unwired.Invoke(ctx, capgate.Request{Caller: validCaller, Capability: CapEngineList, Action: "list"})
+	_, err = unwired.Invoke(ctx, capgate.Request{Caller: validCaller, Capability: pluginapi.CapEngineList, Action: "list"})
 	assertSessErrCode(t, err, pluginapi.CodeUnsupported)
 
 	// 2. 正常调用：返回只读脱敏清单，且严禁拉起未加载插件子进程。
-	raw, err := r.Invoke(ctx, capgate.Request{Caller: validCaller, Capability: CapEngineList, Action: "list"})
+	raw, err := r.Invoke(ctx, capgate.Request{Caller: validCaller, Capability: pluginapi.CapEngineList, Action: "list"})
 	if err != nil {
 		t.Fatalf("engine.list failed: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestEngineListCapabilityAuthSanitizationAndZeroSubprocessSpawn(t *testing.T
 
 	// 3. includeModels=false 与 agentId 过滤。
 	filteredRaw, err := r.Invoke(ctx, capgate.Request{
-		Caller: validCaller, Capability: CapEngineList, Action: "",
+		Caller: validCaller, Capability: pluginapi.CapEngineList, Action: "",
 		Payload: json.RawMessage(`{"includeModels":false,"agentId":"` + codex.ID + `"}`),
 	})
 	if err != nil {
@@ -206,13 +206,13 @@ func TestCapextAuditLoggingRedactsSecretsAndResolvesTurnAndRootSessionID(t *test
 		t.Fatalf("create child session: %v", err)
 	}
 
-	var entries []AuditEntry
+	var entries []capimpl.AuditEntry
 	ar := extproviders.NewAgentRegistry(extproviders.AgentRegistryConfig{})
 	r := capimpl.New(capimpl.Config{})
 	RegisterAll(r, Deps{
 		Store:    store,
 		Agents:   ar,
-		AuditLog: func(e AuditEntry) { entries = append(entries, e) },
+		AuditLog: func(e capimpl.AuditEntry) { entries = append(entries, e) },
 	})
 
 	// 绑定活跃 ToolContext，验证审计日志准确提取 turnId 并向上归约 rootSessionID。
@@ -224,12 +224,12 @@ func TestCapextAuditLoggingRedactsSecretsAndResolvesTurnAndRootSessionID(t *test
 
 	caller := capgate.CallerIdentity{
 		PluginID:     "com.example.audit",
-		Capabilities: []pluginapi.CapabilityGrant{{Name: CapEngineList}},
+		Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapEngineList}},
 	}
 	// 即使请求载荷中夹带明文敏感字段，审计日志绝不记录明文载荷。
 	_, err = r.Invoke(ctx, capgate.Request{
 		Caller:     caller,
-		Capability: CapEngineList,
+		Capability: pluginapi.CapEngineList,
 		Action:     "list",
 		CallID:     "call-99",
 		SessionID:  childSess.ID,
@@ -242,19 +242,19 @@ func TestCapextAuditLoggingRedactsSecretsAndResolvesTurnAndRootSessionID(t *test
 		t.Fatalf("expected 1 audit entry, got %d", len(entries))
 	}
 	got := entries[0]
-	if !got.OK || got.Capability != string(CapEngineList) || got.RootSessionID != rootSess.ID || got.SessionID != childSess.ID {
+	if !got.OK || got.Capability != string(pluginapi.CapEngineList) || got.RootSessionID != rootSess.ID || got.SessionID != childSess.ID {
 		t.Fatalf("unexpected audit entry: %+v (want root=%q)", got, rootSess.ID)
 	}
 	if strings.Contains(got.TurnID, "sk-proj-1234567890abcdefghij") || !strings.Contains(got.TurnID, "[secret]") {
 		t.Fatalf("turnId must be redacted in audit entry, got %q", got.TurnID)
 	}
-	line := FormatAuditEntry(got)
+	line := capimpl.FormatAuditEntry(got)
 	if !strings.Contains(line, "rootSessionId="+rootSess.ID) || strings.Contains(line, "sk-proj-1234567890abcdefghij") {
 		t.Fatalf("unexpected formatted audit line: %q", line)
 	}
 
 	// 验证 MapErr 对底层报错中的明文密钥执行脱敏，绝不透出到能力错误响应与审计摘要。
-	mapped := MapErr(ctx, errors.New("upstream failed: Authorization: Bearer sk-ant-api03-verysecretvalue1234567890"))
+	mapped := capimpl.MapErr(ctx, errors.New("upstream failed: Authorization: Bearer sk-ant-api03-verysecretvalue1234567890"))
 	if strings.Contains(mapped.Error(), "sk-ant-api03-verysecretvalue1234567890") || !strings.Contains(mapped.Error(), "[secret]") {
 		t.Fatalf("MapErr must redact secrets, got %q", mapped.Error())
 	}

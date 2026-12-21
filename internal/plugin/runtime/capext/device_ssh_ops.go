@@ -166,12 +166,12 @@ func (h *sshCapHandler) runStateful(lease sshhost.Lease, fn func() (json.RawMess
 
 func (h *sshCapHandler) listHosts(raw json.RawMessage) (json.RawMessage, error) {
 	return withSSHReq(raw, func(in pluginapi.SSHHostListRequest) (json.RawMessage, error) {
-		limit, offset, err := clampPage(in.Limit, in.Offset, pluginapi.MaxViewListLimit, pluginapi.MaxViewListLimit)
+		limit, offset, err := capimpl.ClampPage(in.Limit, in.Offset, pluginapi.MaxViewListLimit, pluginapi.MaxViewListLimit)
 		if err != nil {
 			return nil, err
 		}
 		all := h.svc.Store().ListPublic(in.Group, in.Query)
-		items := mapSSHSlice(slicePage(all, offset, limit), publicHostToView)
+		items := mapSSHSlice(capimpl.SlicePage(all, offset, limit), publicHostToView)
 		return marshalValidatedSSH(pluginapi.SSHHostListResponse{
 			Items: items, Groups: capSlice(h.svc.Store().Groups(), pluginapi.MaxViewListLimit),
 			Total: len(all), Offset: offset, Limit: limit, HasMore: offset+len(items) < len(all),
@@ -367,7 +367,7 @@ func (h *sshCapHandler) resolveApproval(ctx context.Context, lease sshhost.Lease
 
 func (h *sshCapHandler) listFiles(ctx context.Context, lease sshhost.Lease, raw json.RawMessage) (json.RawMessage, error) {
 	return withSSHReq(raw, func(in pluginapi.SSHFileListRequest) (json.RawMessage, error) {
-		limit, offset, err := clampPage(in.Limit, in.Offset, pluginapi.MaxViewListLimit, pluginapi.MaxViewListLimit)
+		limit, offset, err := capimpl.ClampPage(in.Limit, in.Offset, pluginapi.MaxViewListLimit, pluginapi.MaxViewListLimit)
 		if err != nil {
 			return nil, err
 		}
@@ -393,7 +393,7 @@ func (h *sshCapHandler) listFiles(ctx context.Context, lease sshhost.Lease, raw 
 				all = append(all, item)
 			}
 		}
-		page := slicePage(all, offset, limit)
+		page := capimpl.SlicePage(all, offset, limit)
 		return marshalValidatedSSH(pluginapi.SSHFileListResponse{
 			ConnectionID: in.ConnectionID, Path: dir, HomeDir: homeDir, Items: page,
 			Total: len(all), Offset: offset, Limit: limit, HasMore: offset+len(page) < len(all),
@@ -457,7 +457,7 @@ func (h *sshCapHandler) setMetricsActive(ctx context.Context, lease sshhost.Leas
 		if err := h.svc.SetMetricsActive(lease, in.Active, in.ConnectionID); err != nil {
 			return nil, h.mapErr(ctx, err)
 		}
-		return MarshalJSON(map[string]any{"ok": true, "paused": h.svc.MetricsPaused()})
+		return capimpl.MarshalJSON(map[string]any{"ok": true, "paused": h.svc.MetricsPaused()})
 	})
 }
 
@@ -483,7 +483,7 @@ func (h *sshCapHandler) mapErr(ctx context.Context, err error) error {
 			}
 		}
 	}
-	mapped := MapErr(ctx, err)
+	mapped := capimpl.MapErr(ctx, err)
 	if errors.As(mapped, &apiErr) && apiErr != nil {
 		return pluginapi.NewError(apiErr.Code, clean(apiErr.Message))
 	}
@@ -492,7 +492,7 @@ func (h *sshCapHandler) mapErr(ctx context.Context, err error) error {
 
 func withSSHReq[T sshValidatable](raw json.RawMessage, fn func(T) (json.RawMessage, error)) (json.RawMessage, error) {
 	var in T
-	if err := DecodePayload(raw, &in); err != nil {
+	if err := capimpl.DecodePayload(raw, &in); err != nil {
 		return nil, err
 	}
 	if err := in.Validate(); err != nil {
@@ -530,7 +530,7 @@ func marshalValidatedSSH(v sshValidatable) (json.RawMessage, error) {
 	if err := v.Validate(); err != nil {
 		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "invalid ops.ssh response: "+err.Error())
 	}
-	return MarshalJSON(v)
+	return capimpl.MarshalJSON(v)
 }
 
 func capSlice[T any](s []T, maxLen int) []T {

@@ -24,6 +24,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/images"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/media"
 )
 
 // UIDispatchErr 在受控 UI 调度器不可用或调用上下文已取消时返回统一错误。
@@ -362,9 +363,9 @@ func (d *Desktop) Complete(ctx context.Context, req capext.ModelCompleteRequest)
 }
 
 // GenerateImage 在主线程解析生效的图像生成端点与 HTTP 客户端，并在后台执行受控参考图校验与落盘生成。
-func (d *Desktop) GenerateImage(ctx context.Context, req capext.ModelImageRequest) (capext.ModelImageResponse, error) {
+func (d *Desktop) GenerateImage(ctx context.Context, req media.ModelImageRequest) (media.ModelImageResponse, error) {
 	if d == nil || d.deps.ResolveImageEndpoint == nil {
-		return capext.ModelImageResponse{}, ErrNoImageModelConfigured
+		return media.ModelImageResponse{}, ErrNoImageModelConfigured
 	}
 	var (
 		client                   *images.Client
@@ -376,10 +377,10 @@ func (d *Desktop) GenerateImage(ctx context.Context, req capext.ModelImageReques
 			client = images.NewClient(d.app.ProviderHTTPClient)
 		}
 	}); err != nil || client == nil {
-		return capext.ModelImageResponse{}, cmp.Or(err, ErrNoImageModelConfigured)
+		return media.ModelImageResponse{}, cmp.Or(err, ErrNoImageModelConfigured)
 	}
 	mediaStore := sessionops.PluginMediaStore{DataDir: d.dataDir}
-	return capext.ExecuteImageGeneration(ctx, req, client, baseURL, apiKey, modelID, sessionops.ImageGenMediaSessionID, mediaStore)
+	return media.ExecuteImageGeneration(ctx, req, client, baseURL, apiKey, modelID, sessionops.ImageGenMediaSessionID, mediaStore)
 }
 
 func (d *Desktop) queryOrOpenPlan(ctx context.Context, _, sid string, open bool) (json.RawMessage, error) {

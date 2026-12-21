@@ -10,10 +10,10 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskmedia "plume/internal/app/desktop/media"
+	viewsimage "plume/internal/app/pluginviews/ops/image"
+	viewsusage "plume/internal/app/pluginviews/ops/usage"
+	viewspr "plume/internal/app/pluginviews/vcs/pullrequests"
 	"plume/internal/app/shell/turnhost/sessionops"
-	viewsimage "plume/internal/app/state/extensions/views/ops/image"
-	viewsusage "plume/internal/app/state/extensions/views/ops/usage"
-	viewspr "plume/internal/app/state/extensions/views/vcs/pullrequests"
 	"plume/internal/app/state/kit"
 	vcspr "plume/internal/plugin/builtin/vcs/pullrequests"
 	"plume/internal/ui/engines/pluginsurface"

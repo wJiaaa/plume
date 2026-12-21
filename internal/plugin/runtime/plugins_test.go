@@ -252,7 +252,7 @@ func compileDesktopFixture(t *testing.T) ([]byte, string, string) {
 	return binBytes, hex.EncodeToString(sum[:]), string(tpl)
 }
 
-func desktopTestPalette() pluginsurface.Palette {
+func desktopTestPalette() theme.Palette {
 	return theme.Compute(false, s.Hex("#339cff"), 0.6)
 }
 

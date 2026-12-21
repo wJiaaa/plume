@@ -19,6 +19,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/redact"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/capimpl"
 )
 
 const (
@@ -93,12 +94,12 @@ func (c *DefaultCollabSubsessionCoordinator) OfferPending(
 	if req.OfferID == "" || req.SessionID == "" {
 		return SubsessionOfferPendingResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "offerId and sessionId are required")
 	}
-	if !IsSafeID(req.OfferID) || !IsSafeID(req.SessionID) {
+	if !capimpl.IsSafeID(req.OfferID) || !capimpl.IsSafeID(req.SessionID) {
 		return SubsessionOfferPendingResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid offerId or sessionId")
 	}
 	if c != nil && c.cfg.OnOfferPending != nil {
 		if err := c.cfg.OnOfferPending(ctx, req); err != nil {
-			return SubsessionOfferPendingResponse{}, MapErr(ctx, err)
+			return SubsessionOfferPendingResponse{}, capimpl.MapErr(ctx, err)
 		}
 	}
 	return SubsessionOfferPendingResponse{OK: true, OfferID: req.OfferID}, nil
@@ -117,7 +118,7 @@ func (c *DefaultCollabSubsessionCoordinator) OfferResolved(
 	}
 	if c != nil && c.cfg.OnOfferResolved != nil {
 		if err := c.cfg.OnOfferResolved(ctx, req); err != nil {
-			return SubsessionOfferResolvedResponse{}, MapErr(ctx, err)
+			return SubsessionOfferResolvedResponse{}, capimpl.MapErr(ctx, err)
 		}
 	}
 	return SubsessionOfferResolvedResponse{OK: true, OfferID: req.OfferID}, nil
@@ -211,7 +212,7 @@ func dispatchSpawnedReportBack(
 	req SubsessionReportBackRequest,
 ) (SubsessionReportBackResponse, error) {
 	sid := strings.TrimSpace(req.SessionID)
-	if sid == "" || !IsSafeID(sid) {
+	if sid == "" || !capimpl.IsSafeID(sid) {
 		return SubsessionReportBackResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "valid sessionId is required")
 	}
 	if d.store == nil {
@@ -219,7 +220,7 @@ func dispatchSpawnedReportBack(
 	}
 	sum, err := d.store.Get(ctx, sid)
 	if err != nil {
-		return SubsessionReportBackResponse{}, MapErr(ctx, err)
+		return SubsessionReportBackResponse{}, capimpl.MapErr(ctx, err)
 	}
 	if sum.IsChild() || sum.SpawnedFromMeta == nil || !sum.SpawnedFromMeta.ReportBack {
 		return SubsessionReportBackResponse{OK: true, Reported: false, Reason: "not_report_back"}, nil
@@ -253,7 +254,7 @@ func dispatchSpawnedReportBack(
 	}
 	recs, rErr := d.store.Records(ctx, sid)
 	if rErr != nil {
-		return SubsessionReportBackResponse{}, MapErr(ctx, rErr)
+		return SubsessionReportBackResponse{}, capimpl.MapErr(ctx, rErr)
 	}
 	if d.hub == nil {
 		return SubsessionReportBackResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "collaboration delivery hub unavailable")
@@ -402,7 +403,7 @@ func normalizeSpawnedStopReason(outcome string) string {
 // combineLaunchRollbackErr 在保留原始主错误码的前提下附带 LIFO 回滚补偿错误，
 // 保证直接调用与经 MapErr 传输后均能识别主错误码及补偿失败明细。
 func combineLaunchRollbackErr(ctx context.Context, cause error, rollbackErrs []error) error {
-	mapped := MapErr(ctx, cause)
+	mapped := capimpl.MapErr(ctx, cause)
 	if len(rollbackErrs) == 0 {
 		return mapped
 	}
@@ -446,7 +447,7 @@ func normalizeLaunchRequest(req pluginapi.SubsessionLaunchRequest) (pluginapi.Su
 		{"forkFromSessionId", req.ForkFromSessionID}, {"callIn", req.CallIn},
 		{"taskId", req.TaskID}, {"toolCallId", req.ToolCallID},
 	} {
-		if pair[1] != "" && !IsSafeID(pair[1]) {
+		if pair[1] != "" && !capimpl.IsSafeID(pair[1]) {
 			return req, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid "+pair[0])
 		}
 	}

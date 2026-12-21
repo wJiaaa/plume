@@ -1,6 +1,6 @@
-// device_web_ops_test.go 验证 web.preview 与 web.browser 能力网关的全部动作路由、
+// gateway_test.go 验证 web.preview 与 web.browser 能力网关的全部动作路由、
 // 租约校验与停用回滚、请求/响应 Validate 契约门禁及哨兵错误码脱敏映射。
-package capext
+package webhost
 
 import (
 	"context"
@@ -318,15 +318,17 @@ func assertWebErrCode(t *testing.T, err error, want pluginapi.Code) *pluginapi.E
 
 func TestCapWebPreviewAndBrowserAllActions(t *testing.T) {
 	host := newFakeWebHost()
-	var audits []AuditEntry
+	var audits []capimpl.AuditEntry
 	var cleanups []string
 	var cleanupFns []func()
 
 	r := capimpl.New(capimpl.Config{})
-	RegisterAll(r, Deps{
-		WebHost: host,
-		AuditLog: func(e AuditEntry) {
-			audits = append(audits, e)
+	Register(r, Deps{
+		Host: host,
+		Audit: capimpl.AuditConfig{
+			Log: func(e capimpl.AuditEntry) {
+				audits = append(audits, e)
+			},
 		},
 		RegisterInstanceCleanup: func(pluginID string, gen uint64, key string, fn func()) bool {
 			cleanups = append(cleanups, pluginID+":"+key)
@@ -408,7 +410,7 @@ func TestCapWebPreviewAndBrowserAllActions(t *testing.T) {
 func TestCapWebLeaseRollbackAndValidation(t *testing.T) {
 	// 1. WebHost 未注入 -> CodeUnsupported
 	rNil := capimpl.New(capimpl.Config{})
-	RegisterAll(rNil, Deps{})
+	Register(rNil, Deps{})
 	caller := capgate.CallerIdentity{PluginID: "com.demo.web", InstanceGen: 1}
 	_, err := invokeWebCap(t, rNil, pluginapi.CapWebPreview, pluginapi.WebPreviewActionList, caller, "s1", map[string]any{})
 	assertWebErrCode(t, err, pluginapi.CodeUnsupported)
@@ -418,7 +420,7 @@ func TestCapWebLeaseRollbackAndValidation(t *testing.T) {
 	// 2. 空/非法 PluginID -> CodePermissionDenied
 	host := newFakeWebHost()
 	r := capimpl.New(capimpl.Config{})
-	RegisterAll(r, Deps{WebHost: host})
+	Register(r, Deps{Host: host})
 	_, err = invokeWebCap(t, r, pluginapi.CapWebPreview, pluginapi.WebPreviewActionList, capgate.CallerIdentity{PluginID: ""}, "s1", map[string]any{})
 	assertWebErrCode(t, err, pluginapi.CodePermissionDenied)
 	_, err = invokeWebCap(t, r, pluginapi.CapBrowser, pluginapi.WebBrowserActionTabs, capgate.CallerIdentity{PluginID: "../escape"}, "s1", pluginapi.WebBrowserTabsRequest{Op: "list"})
@@ -447,8 +449,8 @@ func TestCapWebLeaseRollbackAndValidation(t *testing.T) {
 	allowFirstOnly := true
 	host2 := newFakeWebHost()
 	r2 := capimpl.New(capimpl.Config{})
-	RegisterAll(r2, Deps{
-		WebHost: host2,
+	Register(r2, Deps{
+		Host: host2,
 		RegisterInstanceCleanup: func(_ string, _ uint64, _ string, _ func()) bool {
 			regCalls++
 			if allowFirstOnly {
@@ -480,7 +482,7 @@ func TestCapWebLeaseRollbackAndValidation(t *testing.T) {
 func TestCapWebSentinelErrorMappingAndRedaction(t *testing.T) {
 	host := newFakeWebHost()
 	r := capimpl.New(capimpl.Config{})
-	RegisterAll(r, Deps{WebHost: host})
+	Register(r, Deps{Host: host})
 	caller := capgate.CallerIdentity{PluginID: "com.demo.web", InstanceGen: 5}
 
 	cases := []struct {
@@ -524,7 +526,7 @@ func TestCapWebSessionIDContextPropagation(t *testing.T) {
 
 	host := newFakeWebHost()
 	r := capimpl.New(capimpl.Config{})
-	RegisterAll(r, Deps{WebHost: host})
+	Register(r, Deps{Host: host})
 	caller := capgate.CallerIdentity{PluginID: "com.demo.web", InstanceGen: 11}
 
 	checks := []struct {

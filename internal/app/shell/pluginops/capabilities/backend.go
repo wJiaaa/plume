@@ -21,6 +21,7 @@ import (
 	"plume/internal/core/session"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capimpl"
 )
 
 var (
@@ -95,8 +96,8 @@ func (b *Backend) BuildCapextDeps() capext.Deps {
 		MediaOps:   sessionops.PluginMediaStore{DataDir: b.dataDir},
 		GitOps:     GitOps{},
 		ChangesOps: b,
-		AuditLog: func(entry capext.AuditEntry) {
-			log.Printf("plume: capext %s", capext.FormatAuditEntry(entry))
+		AuditLog: func(entry capimpl.AuditEntry) {
+			log.Printf("plume: capext %s", capimpl.FormatAuditEntry(entry))
 		},
 	}
 	if b.rt != nil && b.rt.Collab != nil {

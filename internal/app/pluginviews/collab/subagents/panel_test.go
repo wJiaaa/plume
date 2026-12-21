@@ -407,7 +407,7 @@ func TestPanelNarrowHeaderNoOverlapAndHighFreqStability(t *testing.T) {
 		"subtitle":        "explore",
 		"state":           pluginapi.CollabTaskStateRunning,
 		"origin":          pluginapi.CollabTaskOriginLocal,
-		"currentActivity": "正在读取超长路径 internal/app/state/extensions/views/collab/subagents/panel.go",
+		"currentActivity": "正在读取超长路径 internal/app/pluginviews/collab/subagents/panel.go",
 	}
 
 	tt := mountPanelTester(t, h.view("sess-narrow", initPayload, nil), h.deps(), 320, 560, darkSig, &outerBuilds)

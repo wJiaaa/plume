@@ -18,6 +18,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/capext/media"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
@@ -63,7 +64,7 @@ func (g *extGateway) handleModelComplete(ctx context.Context, req capgate.Reques
 		return nil, err
 	}
 	resp, err := g.deps.ModelOps.Complete(ctx, in)
-	return marshalResult(ctx, resp, "{}", err)
+	return capimpl.MarshalResult(ctx, resp, "{}", err)
 }
 
 func extDecodeModelComplete(raw json.RawMessage) (ModelCompleteRequest, error) {
@@ -73,7 +74,7 @@ func extDecodeModelComplete(raw json.RawMessage) (ModelCompleteRequest, error) {
 		MaxTokens     int
 		Temperature   *float64
 	}
-	if err := DecodePayload(raw, &wire); err != nil {
+	if err := capimpl.DecodePayload(raw, &wire); err != nil {
 		return ModelCompleteRequest{}, err
 	}
 	if len(wire.Messages) == 0 {
@@ -118,8 +119,8 @@ func (g *extGateway) handleModelImage(ctx context.Context, req capgate.Request) 
 	if a := strings.ToLower(strings.TrimSpace(req.Action)); a != "" && a != "generate" {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown model.image action %q", a))
 	}
-	var in ModelImageRequest
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	var in media.ModelImageRequest
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	in.Prompt = strings.TrimSpace(in.Prompt)
@@ -138,7 +139,7 @@ func (g *extGateway) handleModelImage(ctx context.Context, req capgate.Request) 
 		in.Count = 4
 	}
 	sid := g.boundSessionID(req, in.SessionID)
-	if sid != "" && !IsSafeID(sid) {
+	if sid != "" && !capimpl.IsSafeID(sid) {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid model.image sessionId")
 	}
 	in.SessionID = sid
@@ -152,7 +153,7 @@ func (g *extGateway) handleModelImage(ctx context.Context, req capgate.Request) 
 			if ref == "" {
 				continue
 			}
-			if _, _, err := ValidateAuthorizedMediaRef(sid, ref); err != nil {
+			if _, _, err := media.ValidateAuthorizedMediaRef(sid, ref); err != nil {
 				return nil, err
 			}
 			cleanedRefs = append(cleanedRefs, ref)
@@ -185,13 +186,13 @@ func (g *extGateway) handleModelImage(ctx context.Context, req capgate.Request) 
 	}
 	resp, err := g.deps.ModelOps.GenerateImage(ctx, in)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 	return normalizeModelImageResponse(resp, sid)
 }
 
-func normalizeModelImageResponse(resp ModelImageResponse, sessionID string) (json.RawMessage, error) {
-	items := make([]ImageResult, 0, max(len(resp.Images), 1))
+func normalizeModelImageResponse(resp media.ModelImageResponse, sessionID string) (json.RawMessage, error) {
+	items := make([]media.ImageResult, 0, max(len(resp.Images), 1))
 	if len(resp.Images) > 0 {
 		for _, img := range resp.Images {
 			ref := ensureSessionMediaRef(img.Ref, sessionID)
@@ -205,7 +206,7 @@ func normalizeModelImageResponse(resp ModelImageResponse, sessionID string) (jso
 			items = append(items, img)
 		}
 	} else if ref := ensureSessionMediaRef(resp.MediaRef, sessionID); ref != "" {
-		items = append(items, ImageResult{
+		items = append(items, media.ImageResult{
 			Ref:  ref,
 			MIME: strings.TrimSpace(resp.MIME),
 		})
@@ -217,7 +218,7 @@ func normalizeModelImageResponse(resp ModelImageResponse, sessionID string) (jso
 	if p := strings.TrimSpace(resp.Protocol); p != "" {
 		out["protocol"] = p
 	}
-	return MarshalJSON(out)
+	return capimpl.MarshalJSON(out)
 }
 
 func ensureSessionMediaRef(rawRef, sessionID string) string {
@@ -241,14 +242,14 @@ func (g *extGateway) handleUsageScan(ctx context.Context, req capgate.Request) (
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown usage.scan action %q", a))
 	}
 	var in UsageScanRequest
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	in.SessionID = strings.TrimSpace(in.SessionID)
 	in.SinceRFC = strings.TrimSpace(in.SinceRFC)
 	in.UntilRFC = strings.TrimSpace(in.UntilRFC)
 	in.Cursor = strings.TrimSpace(in.Cursor)
-	if in.SessionID != "" && !IsSafeID(in.SessionID) {
+	if in.SessionID != "" && !capimpl.IsSafeID(in.SessionID) {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid usage.scan sessionId")
 	}
 	if in.Limit < 0 {
@@ -275,7 +276,7 @@ func (g *extGateway) handleUsageScan(ctx context.Context, req capgate.Request) (
 	}
 	raw, err := g.deps.ModelOps.ScanUsage(ctx, in)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 	return normalizeUsageScanResponse(raw)
 }
@@ -404,7 +405,7 @@ func BuildUsageScanResponse(recs []session.SpendRecord, req UsageScanRequest) (j
 		Records:          pageRecords,
 		NextCursor:       nextCursor,
 	}
-	return MarshalJSON(resp)
+	return capimpl.MarshalJSON(resp)
 }
 
 func isJSONNumber(raw json.RawMessage) bool {
@@ -455,7 +456,7 @@ func normalizeUsageScanResponse(raw json.RawMessage) (json.RawMessage, error) {
 			delete(obj, "nextCursor")
 		}
 	}
-	out, err := MarshalJSON(obj)
+	out, err := capimpl.MarshalJSON(obj)
 	if err != nil {
 		return nil, err
 	}
@@ -471,8 +472,8 @@ func (g *extGateway) handleMediaRW(ctx context.Context, req capgate.Request) (js
 	}
 	sessionID := g.boundSessionID(req, "")
 	// 因为独立画廊等无活跃会话界面仍需只读访问受控共享命名空间，所以仅在非空且非法时前置拒绝；
-	// 写操作 save 强制要求非空会话，其余动作交由 AuthorizeMediaSession / ValidateAuthorizedMediaRef 统一裁决。
-	if sessionID != "" && !IsSafeID(sessionID) {
+	// 写操作 save 强制要求非空会话，其余动作交由 media.AuthorizeMediaSession / ValidateAuthorizedMediaRef 统一裁决。
+	if sessionID != "" && !capimpl.IsSafeID(sessionID) {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "media.rw requires valid sessionId")
 	}
 	switch action := strings.ToLower(strings.TrimSpace(req.Action)); action {
@@ -484,22 +485,22 @@ func (g *extGateway) handleMediaRW(ctx context.Context, req capgate.Request) (js
 	case "read":
 		return extMediaRead(ctx, g.deps.MediaOps, sessionID, req.Payload)
 	case "list":
-		return extMediaList(ctx, g.deps.MediaOps, sessionID, req.Payload)
+		return media.HandleList(ctx, g.deps.MediaOps, sessionID, req.Payload)
 	case "list_meta":
-		return extMediaListMeta(ctx, g.deps.MediaOps, sessionID, req.Payload)
+		return media.HandleListMeta(ctx, g.deps.MediaOps, sessionID, req.Payload)
 	case "validate_attach":
-		return extMediaValidateAttach(sessionID, req.Payload)
+		return media.HandleValidateAttach(sessionID, req.Payload)
 	case "validate_clipboard":
-		return extMediaValidateClipboard(sessionID, req.Payload)
+		return media.HandleValidateClipboard(sessionID, req.Payload)
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown media.rw action %q", action))
 	}
 }
 
-func extMediaSave(ctx context.Context, ops MediaOps, sessionID string, payload json.RawMessage) (json.RawMessage, error) {
+func extMediaSave(ctx context.Context, ops media.MediaOps, sessionID string, payload json.RawMessage) (json.RawMessage, error) {
 	var in struct{ MIME, MimeType, DataBase64, Data string }
 	// 媒体写入最大允许 16 MiB 原始字节对应的 Base64 载荷，使用专属体积上限避免被常规 256 KiB 载荷限制误拒。
-	if err := decodePayloadMax(payload, &in, extMaxMediaB64Bytes+4096); err != nil {
+	if err := capimpl.DecodePayloadMax(payload, &in, extMaxMediaB64Bytes+4096); err != nil {
 		return nil, err
 	}
 	mediaType, err := extValidateMediaMIME(pickFirst(in.MIME, in.MimeType))
@@ -515,19 +516,15 @@ func extMediaSave(ctx context.Context, ops MediaOps, sessionID string, payload j
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid or oversized base64 media payload")
 	}
 	ref, err := ops.Save(ctx, sessionID, mediaType, data)
-	return marshalResult(ctx, map[string]any{"mediaRef": ref, "uri": ref, "mime": mediaType, "mimeType": mediaType, "size": len(data)}, "{}", err)
+	return capimpl.MarshalResult(ctx, map[string]any{"mediaRef": ref, "uri": ref, "mime": mediaType, "mimeType": mediaType, "size": len(data)}, "{}", err)
 }
 
-type mediaRangeReader interface {
-	ReadRange(ctx context.Context, sessionID, mediaRef string, offset, maxBytes int) (mimeType string, chunk []byte, totalSize int, err error)
-}
-
-func extMediaRead(ctx context.Context, ops MediaOps, sessionID string, payload json.RawMessage) (json.RawMessage, error) {
+func extMediaRead(ctx context.Context, ops media.MediaOps, sessionID string, payload json.RawMessage) (json.RawMessage, error) {
 	var in struct {
 		MediaRef, URI    string
 		Offset, MaxBytes int
 	}
-	if err := DecodePayload(payload, &in); err != nil {
+	if err := capimpl.DecodePayload(payload, &in); err != nil {
 		return nil, err
 	}
 	if in.Offset < 0 || in.MaxBytes < 0 {
@@ -535,7 +532,7 @@ func extMediaRead(ctx context.Context, ops MediaOps, sessionID string, payload j
 	}
 	ref := strings.TrimSpace(pickFirst(in.MediaRef, in.URI))
 	// 因为底层 MediaOps 实现可能是自定义存储或测试替身，所以在网关层强制执行跨会话授权校验，杜绝越权读盘。
-	if _, _, err := ValidateAuthorizedMediaRef(sessionID, ref); err != nil {
+	if _, _, err := media.ValidateAuthorizedMediaRef(sessionID, ref); err != nil {
 		return nil, err
 	}
 	var (
@@ -549,7 +546,7 @@ func extMediaRead(ctx context.Context, ops MediaOps, sessionID string, payload j
 		if limit <= 0 || limit > extMediaReadChunkBytes {
 			limit = extMediaReadChunkBytes
 		}
-		if rr, ok := ops.(mediaRangeReader); ok {
+		if rr, ok := ops.(media.RangeReader); ok {
 			mediaType, chunk, total, err = rr.ReadRange(ctx, sessionID, ref, in.Offset, limit)
 		} else {
 			mediaType, chunk, err = ops.Read(ctx, sessionID, ref)
@@ -564,14 +561,14 @@ func extMediaRead(ctx context.Context, ops MediaOps, sessionID string, payload j
 		total = len(chunk)
 	}
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 	if total > extMaxMediaBytes {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "media object exceeds 16 MiB limit")
 	}
 	start := min(in.Offset, total)
 	nextOffset := start + len(chunk)
-	return marshalResult(ctx, map[string]any{
+	return capimpl.MarshalResult(ctx, map[string]any{
 		"mediaRef": ref, "uri": ref, "mime": mediaType, "mimeType": mediaType,
 		"dataBase64": base64.StdEncoding.EncodeToString(chunk), "size": total,
 		"offset": start, "chunkBytes": len(chunk), "nextOffset": nextOffset, "eof": nextOffset >= total,
@@ -607,7 +604,7 @@ func (g *extGateway) handleSystemTrash(ctx context.Context, req capgate.Request)
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown system.trash action %q", a))
 	}
 	var in struct{ Path string }
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	rawPath := strings.TrimSpace(in.Path)
@@ -619,26 +616,5 @@ func (g *extGateway) handleSystemTrash(ctx context.Context, req capgate.Request)
 	if err != nil {
 		return nil, err
 	}
-	return marshalResult(ctx, map[string]any{"trashed": true, "path": abs}, "{}", g.deps.TrashFn(ctx, abs))
-}
-
-// ResolveAuthorizedAttachMediaPaths 对草稿附加的 media:// 引用批量执行跨会话授权校验并解析为本地路径列表。
-func ResolveAuthorizedAttachMediaPaths(sessionID string, rawRefs []string, resolve func(string) (string, string, error)) []string {
-	refs := make([]string, 0, len(rawRefs))
-	for _, item := range rawRefs {
-		if t := strings.TrimSpace(item); t != "" {
-			refs = append(refs, t)
-		}
-	}
-	validated, err := ValidateAttachMediaRefs(strings.TrimSpace(sessionID), refs, 0)
-	if len(refs) == 0 || err != nil || resolve == nil {
-		return nil
-	}
-	paths := make([]string, 0, len(validated))
-	for _, ref := range validated {
-		if absPath, _, resolveErr := resolve(ref); resolveErr == nil && absPath != "" {
-			paths = append(paths, absPath)
-		}
-	}
-	return paths
+	return capimpl.MarshalResult(ctx, map[string]any{"trashed": true, "path": abs}, "{}", g.deps.TrashFn(ctx, abs))
 }

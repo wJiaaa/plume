@@ -16,6 +16,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/media"
 )
 
 // GitOps 实现面向插件能力网关的只读 Git 状态、日志与有界差异查询（capext.GitOps）。
@@ -91,7 +92,7 @@ func ResolveFilePreviewPath(a *state.App, sessionID, rawPath string) (string, er
 	}
 
 	if strings.HasPrefix(trimmed, "media://") {
-		if _, _, err := capext.ValidateAuthorizedMediaRef(sid, trimmed); err != nil {
+		if _, _, err := media.ValidateAuthorizedMediaRef(sid, trimmed); err != nil {
 			return "", err
 		}
 		absPath, _, err := (sessionops.PluginMediaStore{DataDir: dataDir}).ResolveMediaFile(trimmed)

@@ -11,9 +11,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chattranscript "plume/internal/app/chat/transcript"
+	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
+	viewssubagents "plume/internal/app/pluginviews/collab/subagents"
 	"plume/internal/app/state"
-	viewssidechat "plume/internal/app/state/extensions/views/collab/sidechat"
-	viewssubagents "plume/internal/app/state/extensions/views/collab/subagents"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"

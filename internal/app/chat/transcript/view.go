@@ -11,7 +11,6 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
-	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -72,13 +71,6 @@ func (a *view) setChatPaneHandle(el ui.Element) {
 	if a != nil {
 		a.app.ChatPaneHandle = el
 	}
-}
-
-func (a *view) getPluginSurfaces() *pluginsurface.State {
-	if a == nil {
-		return nil
-	}
-	return a.app.PluginSurfaces
 }
 
 func (a *view) addQuoteForPane(cp *pane.ChatPane, rawText, from string) {

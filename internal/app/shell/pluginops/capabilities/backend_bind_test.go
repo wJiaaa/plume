@@ -30,6 +30,8 @@ import (
 	"plume/internal/core/workspace/project"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/media"
+	"plume/internal/plugin/runtime/capimpl"
 	"plume/internal/plugin/runtime/extproviders"
 )
 
@@ -90,9 +92,9 @@ func TestNewBackendWithoutWindowAndDesktopOpErrors(t *testing.T) {
 	origLog := log.Writer()
 	log.SetOutput(&logBuf)
 	t.Cleanup(func() { log.SetOutput(origLog) })
-	entry := capext.AuditEntry{PluginID: "com.example.audit", Capability: "sessions.read", Action: "get", OK: true}
+	entry := capimpl.AuditEntry{PluginID: "com.example.audit", Capability: "sessions.read", Action: "get", OK: true}
 	deps.AuditLog(entry)
-	if !strings.Contains(logBuf.String(), capext.FormatAuditEntry(entry)) {
+	if !strings.Contains(logBuf.String(), capimpl.FormatAuditEntry(entry)) {
 		t.Fatalf("AuditLog 输出缺少脱敏格式: %q", logBuf.String())
 	}
 
@@ -185,7 +187,7 @@ func TestNewBackendWithoutWindowAndDesktopOpErrors(t *testing.T) {
 	if _, err := backend.Complete(ctx, capext.ModelCompleteRequest{}); !errors.Is(err, ErrNoModelConfigured) {
 		t.Fatalf("Complete got %v, want ErrNoModelConfigured", err)
 	}
-	if _, err := backend.GenerateImage(ctx, capext.ModelImageRequest{}); !errors.Is(err, ErrNoImageModelConfigured) {
+	if _, err := backend.GenerateImage(ctx, media.ModelImageRequest{}); !errors.Is(err, ErrNoImageModelConfigured) {
 		t.Fatalf("GenerateImage got %v, want ErrNoImageModelConfigured", err)
 	}
 }

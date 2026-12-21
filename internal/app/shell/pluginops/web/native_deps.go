@@ -20,9 +20,9 @@ import (
 	_ "golang.org/x/image/webp"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	viewsbrowser "plume/internal/app/pluginviews/web/browser"
+	viewspreview "plume/internal/app/pluginviews/web/preview"
 	"plume/internal/app/state/extensions/browserdata"
-	viewsbrowser "plume/internal/app/state/extensions/views/web/browser"
-	viewspreview "plume/internal/app/state/extensions/views/web/preview"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
 	webbrowser "plume/internal/plugin/builtin/web/browser"

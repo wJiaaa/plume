@@ -38,6 +38,7 @@ import (
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capext/sshhost"
+	"plume/internal/plugin/runtime/capimpl"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -1422,7 +1423,7 @@ func main() {
 		RegisterInstanceCleanup: func(pluginID string, instanceGen uint64, key string, cleanup func()) bool {
 			return rt.registerLeaseCleanupUnique(pluginID, instanceGen, key, cleanup)
 		},
-		AuditLog: func(entry capext.AuditEntry) {
+		AuditLog: func(entry capimpl.AuditEntry) {
 			if entry.Capability == string(pluginapi.CapSSH) && entry.Action == pluginapi.SSHActionConnect {
 				hostSSHConnects.Add(1)
 			}

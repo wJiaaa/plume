@@ -125,17 +125,17 @@ func (h *sessionHandler) readList(ctx context.Context, req capgate.Request) (jso
 		ParentID        string `json:"parentId,omitempty"`
 		IncludeArchived *bool  `json:"includeArchived,omitempty"`
 	}
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
-	limit, offset, err := clampPage(in.Limit, in.Offset, sessDefaultListLimit, sessMaxListLimit)
+	limit, offset, err := capimpl.ClampPage(in.Limit, in.Offset, sessDefaultListLimit, sessMaxListLimit)
 	if err != nil {
 		return nil, err
 	}
 
 	var all []session.Summary
 	if pid := strings.TrimSpace(in.ParentID); pid != "" {
-		if !IsSafeID(pid) {
+		if !capimpl.IsSafeID(pid) {
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid parentId")
 		}
 		all, err = store.ListChildren(ctx, pid)
@@ -143,7 +143,7 @@ func (h *sessionHandler) readList(ctx context.Context, req capgate.Request) (jso
 		all, err = store.List(ctx)
 	}
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 
 	projectID := strings.TrimSpace(in.ProjectID)
@@ -156,8 +156,8 @@ func (h *sessionHandler) readList(ctx context.Context, req capgate.Request) (jso
 		filtered = append(filtered, s)
 	}
 	total := len(filtered)
-	page := slicePage(filtered, offset, limit)
-	return MarshalJSON(map[string]any{
+	page := capimpl.SlicePage(filtered, offset, limit)
+	return capimpl.MarshalJSON(map[string]any{
 		"sessions": page,
 		"total":    total,
 		"limit":    limit,
@@ -197,7 +197,7 @@ func (h *sessionHandler) readGet(ctx context.Context, req capgate.Request) (json
 	}
 	sum, err := store.Get(ctx, sid)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 	detail := sessionGetDetail{
 		Summary:    sum,
@@ -253,7 +253,7 @@ func (h *sessionHandler) readGet(ctx context.Context, req capgate.Request) (json
 		wtSupported := strings.TrimSpace(sum.ProjectID) != "" && isGit
 		detail.WorktreeSupported = &wtSupported
 	}
-	return MarshalJSON(map[string]any{"session": detail})
+	return capimpl.MarshalJSON(map[string]any{"session": detail})
 }
 
 func clipSessionTextRunes(raw string, maxRunes int) string {
@@ -306,27 +306,27 @@ func (h *sessionHandler) handleToolsList(ctx context.Context, req capgate.Reques
 	var in struct {
 		SessionID *string `json:"sessionId,omitempty"`
 	}
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	sid := strings.TrimSpace(req.SessionID)
 	if in.SessionID != nil {
 		sid = strings.TrimSpace(*in.SessionID)
-		if sid != "" && !IsSafeID(sid) {
+		if sid != "" && !capimpl.IsSafeID(sid) {
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid sessionId")
 		}
 	}
 	if h.deps.ListTools == nil {
-		return MarshalJSON(map[string]any{"tools": []ToolMetaSummary{}})
+		return capimpl.MarshalJSON(map[string]any{"tools": []ToolMetaSummary{}})
 	}
 	tools, err := h.deps.ListTools(ctx, sid)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 	if tools == nil {
 		tools = []ToolMetaSummary{}
 	}
-	return MarshalJSON(map[string]any{"tools": tools})
+	return capimpl.MarshalJSON(map[string]any{"tools": tools})
 }
 
 func extractSessionUserUtterances(msgs []llm.Message) []string {
@@ -381,28 +381,28 @@ func (h *sessionHandler) readMessages(ctx context.Context, req capgate.Request) 
 		Limit     int     `json:"limit,omitempty"`
 		Offset    int     `json:"offset,omitempty"`
 	}
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	sid, err := resolveSessionID(in.SessionID, req.SessionID)
 	if err != nil {
 		return nil, err
 	}
-	limit, offset, err := clampPage(in.Limit, in.Offset, sessDefaultMsgLimit, sessMaxMsgLimit)
+	limit, offset, err := capimpl.ClampPage(in.Limit, in.Offset, sessDefaultMsgLimit, sessMaxMsgLimit)
 	if err != nil {
 		return nil, err
 	}
 	// 先校验会话存在性，避免对不存在会话返回假空消息列表。
 	if _, err := store.Get(ctx, sid); err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 	msgs, err := store.Messages(ctx, sid)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 	total := len(msgs)
-	page := slicePage(msgs, offset, limit)
-	return MarshalJSON(map[string]any{
+	page := capimpl.SlicePage(msgs, offset, limit)
+	return capimpl.MarshalJSON(map[string]any{
 		"sessionId": sid,
 		"messages":  page,
 		"total":     total,
@@ -428,9 +428,9 @@ func (h *sessionHandler) readSessionOp(
 	}
 	val, err := call(ops, sid)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(map[string]any{"sessionId": sid, field: val})
+	return capimpl.MarshalJSON(map[string]any{"sessionId": sid, field: val})
 }
 
 func (h *sessionHandler) readGlobalOp(
@@ -444,14 +444,14 @@ func (h *sessionHandler) readGlobalOp(
 		return nil, err
 	}
 	var unused struct{}
-	if err := DecodePayload(req.Payload, &unused); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &unused); err != nil {
 		return nil, err
 	}
 	val, err := call(ops)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(map[string]any{field: val})
+	return capimpl.MarshalJSON(map[string]any{field: val})
 }
 
 func (h *sessionHandler) handleWrite(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -512,7 +512,7 @@ func (h *sessionHandler) writeCreate(ctx context.Context, req capgate.Request) (
 		PinModel       bool   `json:"pinModel,omitempty"`
 		Owned          bool   `json:"owned,omitempty"`
 	}
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	title := strings.TrimSpace(in.Title)
@@ -537,11 +537,11 @@ func (h *sessionHandler) writeCreate(ctx context.Context, req capgate.Request) (
 		Owner:          owner,
 	})
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 	created := sum
 	h.committed(SessionWrite{Created: &created, CreatorPluginID: strings.TrimSpace(req.Caller.PluginID)})
-	return MarshalJSON(map[string]any{"session": sum})
+	return capimpl.MarshalJSON(map[string]any{"session": sum})
 }
 
 func (h *sessionHandler) writeSetTitle(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -550,7 +550,7 @@ func (h *sessionHandler) writeSetTitle(ctx context.Context, req capgate.Request)
 		return nil, err
 	}
 	var in sessMutatePayload
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	sid, err := resolveSessionID(in.SessionID, req.SessionID)
@@ -563,11 +563,11 @@ func (h *sessionHandler) writeSetTitle(ctx context.Context, req capgate.Request)
 	}
 	sum, err := store.Rename(ctx, sid, title)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 	created := sum
 	h.committed(SessionWrite{Created: &created})
-	return MarshalJSON(map[string]any{"session": sum})
+	return capimpl.MarshalJSON(map[string]any{"session": sum})
 }
 
 func (h *sessionHandler) writeArchive(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -576,7 +576,7 @@ func (h *sessionHandler) writeArchive(ctx context.Context, req capgate.Request) 
 		return nil, err
 	}
 	var in sessMutatePayload
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	sid, err := resolveSessionID(in.SessionID, req.SessionID)
@@ -586,10 +586,10 @@ func (h *sessionHandler) writeArchive(ctx context.Context, req capgate.Request) 
 	archived := in.Archived == nil || *in.Archived
 	change, err := store.SetArchived(ctx, sid, archived)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 	h.committed(SessionWrite{Archive: &change})
-	return MarshalJSON(map[string]any{"session": change.Summary})
+	return capimpl.MarshalJSON(map[string]any{"session": change.Summary})
 }
 
 func (h *sessionHandler) writeDelete(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -598,7 +598,7 @@ func (h *sessionHandler) writeDelete(ctx context.Context, req capgate.Request) (
 		return nil, err
 	}
 	var in sessMutatePayload
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	sid, err := resolveSessionID(in.SessionID, req.SessionID)
@@ -606,21 +606,21 @@ func (h *sessionHandler) writeDelete(ctx context.Context, req capgate.Request) (
 		return nil, err
 	}
 	if _, err := store.Get(ctx, sid); err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 	if in.Tree {
 		deletedIDs, dErr := store.DeleteTree(ctx, sid)
 		if dErr != nil {
-			return nil, MapErr(ctx, dErr)
+			return nil, capimpl.MapErr(ctx, dErr)
 		}
 		h.committed(SessionWrite{DeletedIDs: deletedIDs})
-		return MarshalJSON(map[string]any{"ok": true, "deleted": true, "sessionId": sid, "deletedIds": deletedIDs})
+		return capimpl.MarshalJSON(map[string]any{"ok": true, "deleted": true, "sessionId": sid, "deletedIds": deletedIDs})
 	}
 	if err := store.Delete(ctx, sid); err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 	h.committed(SessionWrite{DeletedIDs: []string{sid}})
-	return MarshalJSON(map[string]any{"ok": true, "deleted": true, "sessionId": sid})
+	return capimpl.MarshalJSON(map[string]any{"ok": true, "deleted": true, "sessionId": sid})
 }
 
 func requireOwnedSessionByStore(ctx context.Context, store *session.Store, caller capgate.CallerIdentity, sessionID string) error {

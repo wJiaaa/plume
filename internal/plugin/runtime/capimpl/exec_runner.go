@@ -119,7 +119,7 @@ func (r *Router) runSandboxedCommand(
 			exitCode = -1
 		}
 	}
-	return marshalJSON(execResult{
+	return MarshalJSON(execResult{
 		ExitCode: exitCode,
 		Stdout:   stdoutBuf.String(),
 		Stderr:   stderrBuf.String(),

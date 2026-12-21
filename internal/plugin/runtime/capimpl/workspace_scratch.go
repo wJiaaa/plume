@@ -72,7 +72,7 @@ func (r *Router) handleScratchWrite(_ context.Context, req capgate.Request) (jso
 		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "write scratch file failed: "+err.Error())
 	}
 	cleanRel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean(rel)), "./")
-	return marshalJSON(map[string]string{
+	return MarshalJSON(map[string]string{
 		"uri":  "scratch://" + cleanRel,
 		"path": target,
 	})
@@ -131,7 +131,7 @@ func (r *Router) handleArtifactSpill(_ context.Context, req capgate.Request) (js
 	if err != nil {
 		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "spill artifact failed: "+err.Error())
 	}
-	return marshalJSON(map[string]any{
+	return MarshalJSON(map[string]any{
 		"uri":        "artifact://" + meta.ID,
 		"id":         meta.ID,
 		"characters": meta.Characters,

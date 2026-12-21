@@ -17,7 +17,7 @@ import (
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/media"
 )
 
 // WebPayloadMap 解析 web_surface 负载 JSON 对象，空串或非法 JSON 返回 nil。
@@ -290,7 +290,7 @@ func (h *Host) ApplyWebSurfaceActionEffects(
 	}
 	if (draft != "" || len(refs) > 0) && h.deps.ApplyComposerDraft != nil {
 		store := sessionops.PluginMediaStore{DataDir: h.dataDir()}
-		attachPaths := capext.ResolveAuthorizedAttachMediaPaths(targetSID, refs, store.ResolveMediaFile)
+		attachPaths := media.ResolveAuthorizedAttachMediaPaths(targetSID, refs, store.ResolveMediaFile)
 		h.deps.ApplyComposerDraft(targetSID, draft, out.AppendDraft, attachPaths)
 	}
 	if u := strings.TrimSpace(out.OpenURL); u != "" && h.deps.OpenURL != nil {

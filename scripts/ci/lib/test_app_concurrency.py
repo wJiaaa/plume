@@ -873,7 +873,7 @@ func goodReadsAndValueMethods(a *state.App, id string, target *state.SessionView
             "POS-R5-independent-same-name-struct-and-external-fields",
             "internal/app/state/app.go",
             {
-                "internal/app/state/extensions/views/ops/ssh/good_independent.go": """package ssh
+                "internal/app/pluginviews/ops/ssh/good_independent.go": """package ssh
 import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/app/state"

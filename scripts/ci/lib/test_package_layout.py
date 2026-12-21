@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""scripts/ci/lib/check_package_layout.py 目录布局与精确应用域白名单门禁单元测试。"""
+
+from __future__ import annotations
+
+import io
+import os
+import shutil
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import check_package_layout as cpl
+
+
+def _write_file(root: str, rel: str, content: str) -> None:
+    full = os.path.join(root, *rel.split("/"))
+    os.makedirs(os.path.dirname(full), exist_ok=True)
+    with open(full, "w", encoding="utf-8") as f:
+        f.write(content)
+
+
+def _build_minimal_valid_repo(root: str) -> None:
+    """构造满足 ADR-0005 全量红线的最小合法合成仓库（含 5 大域与 internal/app 精确 8 域）。"""
+    _write_file(root, "main.go", "package main\n\nfunc main() {}\n")
+    _write_file(root, "automation_e2e.go", "//go:build e2e\n\npackage main\n")
+    _write_file(root, "resources/icon.png", "PNG")
+
+    for dom in sorted(cpl.ALLOWED_INTERNAL_DOMAINS):
+        os.makedirs(os.path.join(root, "internal", dom), exist_ok=True)
+
+    for app_dom in sorted(cpl.ALLOWED_APP_DOMAINS):
+        if app_dom == "shell":
+            _write_file(root, "internal/app/shell/app.go", "package shell\n")
+        elif app_dom == "pluginviews":
+            _write_file(root, "internal/app/pluginviews/ops/usage/view.go", "package usage\n")
+        else:
+            os.makedirs(os.path.join(root, "internal", "app", app_dom), exist_ok=True)
+
+
+class TestPackageLayoutGate(unittest.TestCase):
+    def test_app_domain_whitelist_constants(self):
+        expected = {
+            "chat",
+            "desktop",
+            "panel",
+            "pluginviews",
+            "settings",
+            "shell",
+            "sidebar",
+            "state",
+        }
+        self.assertEqual(cpl.ALLOWED_APP_DOMAINS, expected)
+        self.assertNotIn("internal/app", cpl.EXACT_RELAXED_FANOUT_DIRS)
+        self.assertIn("internal/app/state/extensions/views", cpl.RETIRED_FORBIDDEN_DIRS)
+        self.assertIn("internal/app/shell/builtin", cpl.RETIRED_FORBIDDEN_DIRS)
+
+    def test_valid_eight_app_domains_pass(self):
+        with tempfile.TemporaryDirectory(prefix="plume-layout-ok-") as root:
+            _build_minimal_valid_repo(root)
+            errors, stats = cpl.check_layout(root)
+            self.assertEqual(errors, [], f"期望最小合法 8 应用域仓库通过，但报错: {errors}")
+            self.assertEqual(stats["pkg_count"], 2)
+
+    def test_rejects_unknown_ninth_app_domain(self):
+        with tempfile.TemporaryDirectory(prefix="plume-layout-extra-") as root:
+            _build_minimal_valid_repo(root)
+            os.makedirs(os.path.join(root, "internal", "app", "foo"), exist_ok=True)
+            errors, _ = cpl.check_layout(root)
+            self.assertTrue(errors, "期望拒绝第 9 个未登记目录 internal/app/foo")
+            joined = "\n".join(errors)
+            self.assertIn("foo", joined)
+            self.assertIn("internal/app/", joined)
+
+    def test_rejects_missing_app_domain(self):
+        with tempfile.TemporaryDirectory(prefix="plume-layout-missing-") as root:
+            _build_minimal_valid_repo(root)
+            shutil.rmtree(os.path.join(root, "internal", "app", "pluginviews"))
+            errors, _ = cpl.check_layout(root)
+            self.assertTrue(errors, "期望拒绝缺失必需应用域 internal/app/pluginviews")
+            self.assertIn("pluginviews", "\n".join(errors))
+
+    def test_rejects_retired_state_extensions_views_dir_and_files(self):
+        with tempfile.TemporaryDirectory(prefix="plume-layout-retired-empty-") as root:
+            _build_minimal_valid_repo(root)
+            os.makedirs(os.path.join(root, "internal", "app", "state", "extensions", "views"), exist_ok=True)
+            errors, _ = cpl.check_layout(root)
+            self.assertTrue(errors, "期望拒绝已退役空目录 internal/app/state/extensions/views")
+            self.assertIn("internal/app/state/extensions/views", "\n".join(errors))
+
+        with tempfile.TemporaryDirectory(prefix="plume-layout-retired-go-") as root:
+            _build_minimal_valid_repo(root)
+            _write_file(
+                root,
+                "internal/app/state/extensions/views/ops/ssh/legacy.go",
+                "package ssh\n",
+            )
+            errors, _ = cpl.check_layout(root)
+            self.assertTrue(errors, "期望拒绝已退役目录及 Go 文件回添")
+            joined = "\n".join(errors)
+            self.assertIn("internal/app/state/extensions/views", joined)
+            self.assertIn("legacy.go", joined)
+
+    def test_rejects_flat_go_file_in_pluginviews_root(self):
+        with tempfile.TemporaryDirectory(prefix="plume-layout-flat-") as root:
+            _build_minimal_valid_repo(root)
+            _write_file(root, "internal/app/pluginviews/root.go", "package pluginviews\n")
+            errors, _ = cpl.check_layout(root)
+            self.assertTrue(errors, "期望拒绝 internal/app/pluginviews/ 根目录平铺 .go 文件")
+            self.assertIn("internal/app/pluginviews", "\n".join(errors))
+
+    def test_enforces_fanout_limit_on_non_relaxed_subdirs(self):
+        with tempfile.TemporaryDirectory(prefix="plume-layout-fanout-") as root:
+            _build_minimal_valid_repo(root)
+            for idx in range(8):
+                os.makedirs(os.path.join(root, "internal", "app", "pluginviews", f"g{idx}"), exist_ok=True)
+            errors, _ = cpl.check_layout(root)
+            self.assertTrue(errors, "期望拒绝非放宽目录 internal/app/pluginviews/ 扇出超 7")
+            self.assertIn("扇出宽度", "\n".join(errors))
+
+    def test_rejects_retired_phase2_deleted_files(self):
+        samples = (
+            ("internal/ui/engines/pluginsurface/toolline.go", "package pluginsurface\n"),
+            ("internal/plugin/runtime/capext/device_web_ops.go", "package capext\n"),
+            ("internal/app/desktop/bridge/web/browser_chrome_sync.go", "package web\n"),
+        )
+        for rel_path, content in samples:
+            with self.subTest(retired_file=rel_path):
+                with tempfile.TemporaryDirectory(prefix="plume-layout-retired-file-") as root:
+                    _build_minimal_valid_repo(root)
+                    _write_file(root, rel_path, content)
+                    errors, _ = cpl.check_layout(root)
+                    self.assertTrue(errors, f"期望拒绝已退役旧文件回添: {rel_path}")
+                    self.assertIn(rel_path, "\n".join(errors))
+
+
+def run_cli() -> int:
+    suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
+    result = unittest.TextTestRunner(verbosity=0, stream=io.StringIO()).run(suite)
+    if not result.wasSuccessful():
+        for test, tb in result.failures + result.errors:
+            print(f"FAIL: {test}\n{tb}", file=sys.stderr)
+        return 1
+    print(f"OK  check-package-layout 单元测试通过（{result.testsRun} 个测试项）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(run_cli())

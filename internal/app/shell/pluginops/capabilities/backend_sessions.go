@@ -21,6 +21,7 @@ import (
 	"plume/internal/core/workspace/filechanges"
 	"plume/internal/infra/redact"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/media"
 )
 
 func (b *Backend) createSessionRecord(ctx context.Context, params json.RawMessage) (session.Summary, string, string, error) {
@@ -196,8 +197,8 @@ func (*Backend) Complete(context.Context, capext.ModelCompleteRequest) (capext.M
 }
 
 // GenerateImage 在独立纯后端模式下不持有桌面生图模型端点，返回 ErrNoImageModelConfigured。
-func (*Backend) GenerateImage(context.Context, capext.ModelImageRequest) (capext.ModelImageResponse, error) {
-	return capext.ModelImageResponse{}, ErrNoImageModelConfigured
+func (*Backend) GenerateImage(context.Context, media.ModelImageRequest) (media.ModelImageResponse, error) {
+	return media.ModelImageResponse{}, ErrNoImageModelConfigured
 }
 
 func parseUsageMs(raw string, unixSec int64) int64 {

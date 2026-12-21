@@ -14,6 +14,7 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/infra/storage/sqlitedb"
+	"plume/internal/plugin/runtime/capimpl"
 )
 
 func TestCollabSubsessionLaunchDeleteRollbackFailurePreservesErrorAndReconciles(t *testing.T) {
@@ -128,7 +129,7 @@ func TestCollabSubsessionLaunchDeleteRollbackFailurePreservesErrorAndReconciles(
 			t.Fatalf("返回错误必须支持 errors.Is 解包删库补偿错误 sqlitedb.ErrClosed，got=%v", launchErr)
 		}
 		var mappedPE *pluginapi.Error
-		if !errors.As(MapErr(ctx, launchErr), &mappedPE) ||
+		if !errors.As(capimpl.MapErr(ctx, launchErr), &mappedPE) ||
 			mappedPE.Code != pluginapi.CodePermissionDenied ||
 			!strings.Contains(mappedPE.Message, "rollback failed:") {
 			t.Fatalf("经 MapErr 传输后仍须保留主错误码与补偿错误，got=%v", mappedPE)

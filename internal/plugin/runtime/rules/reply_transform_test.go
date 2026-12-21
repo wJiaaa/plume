@@ -1,5 +1,5 @@
 // reply_transform_test.go 验证零 IPC 回复文本改写引擎的 prose/code/all 作用域隔离、版本递增、卸载恢复与超大文本保护。
-package pluginsurface
+package rules
 
 import (
 	"strings"
@@ -9,8 +9,25 @@ import (
 )
 
 func TestReplyTransformScopesProseCodeAndAll(t *testing.T) {
-	st := NewState(nil)
+	var nilStore *Store
+	nilStore.SetReplyTransformRules("vendor.nil", nil)
+	nilStore.RemoveReplyTransformRules("vendor.nil")
+	if nilStore.ReplyTransformVersion() != 0 || nilStore.HasReplyTransforms() {
+		t.Fatal("nil store must report version 0 and HasReplyTransforms=false")
+	}
+	if got := nilStore.ApplyReplyTransforms("ISSUE-42"); got != "ISSUE-42" {
+		t.Fatalf("nil store ApplyReplyTransforms must passthrough, got %q", got)
+	}
+
+	var st Store
+	if st.ReplyTransformVersion() != 0 || st.HasReplyTransforms() {
+		t.Fatal("zero-value store must report version 0 and HasReplyTransforms=false")
+	}
+	st.RemoveReplyTransformRules("missing")
 	src := "See ISSUE-42 and inline `ISSUE-42`.\n```go\nconst id = \"ISSUE-42\"\n```\nEnd ISSUE-42."
+	if got := st.ApplyReplyTransforms(src); got != src {
+		t.Fatalf("zero-value store must passthrough, got:\n%s", got)
+	}
 
 	// 1. 默认 prose 作用域只改散文，不改行内代码与围栏代码块。
 	st.SetReplyTransformRules("vendor.jira", []uischema.ReplyTransformRule{
@@ -47,13 +64,17 @@ func TestReplyTransformScopesProseCodeAndAll(t *testing.T) {
 	st.SetReplyTransformRules("vendor.jira", []uischema.ReplyTransformRule{
 		{ID: "all-scope", Match: `ISSUE-(\d+)`, Replace: `ALL-$1`, Scope: uischema.ReplyScopeAll},
 	})
+	vBeforeRemove := st.ReplyTransformVersion()
 	gotAll := st.ApplyReplyTransforms(src)
 	if strings.Contains(gotAll, "ISSUE-42") || strings.Count(gotAll, "ALL-42") != 4 {
 		t.Fatalf("expected all 4 occurrences rewritten in all scope, got:\n%s", gotAll)
 	}
 
-	// 4. 移除插件规则后恢复原文透传。
+	// 4. 移除插件规则后递增版本号并恢复原文透传。
 	st.RemoveReplyTransformRules("vendor.jira")
+	if st.ReplyTransformVersion() <= vBeforeRemove {
+		t.Fatal("expected ReplyTransformVersion to increase on rule removal")
+	}
 	if st.HasReplyTransforms() {
 		t.Fatal("expected HasReplyTransforms false after removal")
 	}
@@ -63,7 +84,7 @@ func TestReplyTransformScopesProseCodeAndAll(t *testing.T) {
 }
 
 func TestReplyTransformOversizedInputPassthroughAndInvalidRuleSkipped(t *testing.T) {
-	st := NewState(nil)
+	var st Store
 	st.SetReplyTransformRules("vendor.test", []uischema.ReplyTransformRule{
 		{ID: "bad-empty-match", Match: ".*", Replace: "X"},
 		{ID: "valid", Match: "FOO", Replace: "BAR"},

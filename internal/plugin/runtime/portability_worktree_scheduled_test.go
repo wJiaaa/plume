@@ -23,6 +23,7 @@ import (
 	"plume/internal/plugin/builtin/vcs/worktree"
 	pluginhost "plume/internal/plugin/host"
 	"plume/internal/plugin/runtime/capext"
+	capworktree "plume/internal/plugin/runtime/capext/worktree"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -180,7 +181,7 @@ func main() {
 		worktreeMainSrc,
 	)
 
-	// 2. 初始化临时真实 Git 仓库、*wt.Coordinator、capext.NewCoordinatorWorktreeOps 与真实 SandboxLauncher。
+	// 2. 初始化临时真实 Git 仓库、*wt.Coordinator、capworktree.NewCoordinatorWorktreeOps 与真实 SandboxLauncher。
 	repo := initPortabilityGitRepo(t)
 	dataDir := e2eEvalDir(t.TempDir())
 	pluginsDir := filepath.Join(dataDir, "plugins")
@@ -194,7 +195,7 @@ func main() {
 		activeSessions[sid] = active
 		activeMu.Unlock()
 	}
-	worktreeOps := capext.NewCoordinatorWorktreeOps(coord, capext.CoordinatorWorktreeHooks{
+	worktreeOps := capworktree.NewCoordinatorWorktreeOps(coord, capworktree.CoordinatorWorktreeHooks{
 		ActiveSessionIDs: func(context.Context) map[string]bool {
 			activeMu.Lock()
 			defer activeMu.Unlock()

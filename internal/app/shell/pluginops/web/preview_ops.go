@@ -1,4 +1,4 @@
-// preview_ops.go 实现 capext.WebHost 交互网页预览侧（CapWebPreview）全部 8 项受控能力操作，
+// preview_ops.go 实现 webhost.WebHost 交互网页预览侧（CapWebPreview）全部 8 项受控能力操作，
 // 强制执行只读会话与计划模式的写操作阻断（A018）以及过期 MountSeq 拦截。
 package web
 
@@ -12,18 +12,18 @@ import (
 
 	deskweb "plume/internal/app/desktop/bridge/web"
 	webpreview "plume/internal/plugin/builtin/web/preview"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/webhost"
 )
 
 // PreviewCreate 创建或更新交互网页预览快照，可选执行离屏预检并保存首帧海报媒体。
 func (h *Host) PreviewCreate(
 	ctx context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebPreviewCreateRequest,
 ) (pluginapi.WebPreviewCreateResponse, error) {
 	svc := h.EnsureService()
 	if svc == nil {
-		return pluginapi.WebPreviewCreateResponse{}, capext.ErrWebHostClosed
+		return pluginapi.WebPreviewCreateResponse{}, webhost.ErrWebHostClosed
 	}
 	sid := h.activeSessionID(req.SessionID)
 	snap, checkRes, err := svc.PreviewHost().CreateOrUpdate(ctx, ToDeskWebLease(lease), deskweb.PreviewCreateRequest{
@@ -68,16 +68,16 @@ func (h *Host) PreviewCreate(
 // PreviewGet 按快照 ID 读取脱敏后的预览产物视图与当前会话只读标记。
 func (h *Host) PreviewGet(
 	_ context.Context,
-	_ capext.WebLease,
+	_ webhost.WebLease,
 	req pluginapi.WebPreviewGetRequest,
 ) (pluginapi.PreviewArtifactView, error) {
 	svc := h.EnsureService()
 	if svc == nil {
-		return pluginapi.PreviewArtifactView{}, capext.ErrWebHostClosed
+		return pluginapi.PreviewArtifactView{}, webhost.ErrWebHostClosed
 	}
 	snap, ok := svc.PreviewStore().Get(req.SnapshotID)
 	if !ok {
-		return pluginapi.PreviewArtifactView{}, capext.ErrWebNotFound
+		return pluginapi.PreviewArtifactView{}, webhost.ErrWebNotFound
 	}
 	ro := h.IsSessionReadOnly(snap.SessionID)
 	return toAPIPreviewArtifactWithHost(svc, snap, ro), nil
@@ -86,12 +86,12 @@ func (h *Host) PreviewGet(
 // PreviewList 分页列出目标会话下的交互网页预览产物并附带会话只读态。
 func (h *Host) PreviewList(
 	_ context.Context,
-	_ capext.WebLease,
+	_ webhost.WebLease,
 	req pluginapi.WebPreviewListRequest,
 ) (pluginapi.WebPreviewListResponse, error) {
 	svc := h.EnsureService()
 	if svc == nil {
-		return pluginapi.WebPreviewListResponse{}, capext.ErrWebHostClosed
+		return pluginapi.WebPreviewListResponse{}, webhost.ErrWebHostClosed
 	}
 	sid := h.activeSessionID(req.SessionID)
 	ro := h.IsSessionReadOnly(sid)
@@ -121,16 +121,16 @@ func (h *Host) PreviewList(
 // 只读会话或计划模式下严格阻断全部写操作（A018），保证不产生部分写入或脏状态污染。
 func (h *Host) PreviewSetTweaks(
 	ctx context.Context,
-	_ capext.WebLease,
+	_ webhost.WebLease,
 	req pluginapi.WebPreviewSetTweaksRequest,
 ) (pluginapi.PreviewArtifactView, error) {
 	svc := h.EnsureService()
 	if svc == nil {
-		return pluginapi.PreviewArtifactView{}, capext.ErrWebHostClosed
+		return pluginapi.PreviewArtifactView{}, webhost.ErrWebHostClosed
 	}
 	snap, ok := svc.PreviewStore().Get(req.SnapshotID)
 	if !ok {
-		return pluginapi.PreviewArtifactView{}, capext.ErrWebNotFound
+		return pluginapi.PreviewArtifactView{}, webhost.ErrWebNotFound
 	}
 	hasMutation := req.Schema != nil ||
 		req.Reset ||
@@ -185,16 +185,16 @@ func (h *Host) PreviewSetTweaks(
 // PreviewCapture 截取交互网页海报或整页 PNG 存入插件媒体库，整页截图时同步写入系统剪贴板。
 func (h *Host) PreviewCapture(
 	ctx context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebPreviewCaptureRequest,
 ) (pluginapi.WebPreviewCaptureResponse, error) {
 	svc := h.EnsureService()
 	if svc == nil {
-		return pluginapi.WebPreviewCaptureResponse{}, capext.ErrWebHostClosed
+		return pluginapi.WebPreviewCaptureResponse{}, webhost.ErrWebHostClosed
 	}
 	snap, ok := svc.PreviewStore().Get(req.SnapshotID)
 	if !ok {
-		return pluginapi.WebPreviewCaptureResponse{}, capext.ErrWebNotFound
+		return pluginapi.WebPreviewCaptureResponse{}, webhost.ErrWebNotFound
 	}
 	var pngBytes []byte
 	var err error
@@ -229,12 +229,12 @@ func (h *Host) PreviewCapture(
 // PreviewDrainDirty 原子取出指定会话待注入下一轮模型上下文的预览状态变更。
 func (h *Host) PreviewDrainDirty(
 	_ context.Context,
-	_ capext.WebLease,
+	_ webhost.WebLease,
 	req pluginapi.WebPreviewDrainDirtyRequest,
 ) (pluginapi.WebPreviewDrainDirtyResponse, error) {
 	svc := h.EnsureService()
 	if svc == nil {
-		return pluginapi.WebPreviewDrainDirtyResponse{}, capext.ErrWebHostClosed
+		return pluginapi.WebPreviewDrainDirtyResponse{}, webhost.ErrWebHostClosed
 	}
 	sid := h.activeSessionID(req.SessionID)
 	raw := svc.PreviewStore().DrainDirtyStates(sid)
@@ -254,23 +254,23 @@ func (h *Host) PreviewDrainDirty(
 // 过期 MountSeq 一律拒绝；写类销毁动作（close）在只读或计划模式下严格阻断（A018）。
 func (h *Host) PreviewControl(
 	ctx context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebPreviewControlRequest,
 ) (pluginapi.PreviewArtifactView, error) {
 	svc := h.EnsureService()
 	if svc == nil {
-		return pluginapi.PreviewArtifactView{}, capext.ErrWebHostClosed
+		return pluginapi.PreviewArtifactView{}, webhost.ErrWebHostClosed
 	}
 	snap, ok := svc.PreviewStore().Get(req.SnapshotID)
 	if !ok {
-		return pluginapi.PreviewArtifactView{}, capext.ErrWebNotFound
+		return pluginapi.PreviewArtifactView{}, webhost.ErrWebNotFound
 	}
 	dl := ToDeskWebLease(lease)
 	surfID := strings.TrimSpace(req.SurfaceID)
 	if cur := svc.CurrentSurfaceMountSeq(dl, surfID); cur > 0 && req.MountSeq > 0 && req.MountSeq < cur {
 		return pluginapi.PreviewArtifactView{}, fmt.Errorf(
 			"%w: stale mountSeq %d < %d",
-			capext.ErrWebInvalidArgument,
+			webhost.ErrWebInvalidArgument,
 			req.MountSeq,
 			cur,
 		)
@@ -314,12 +314,12 @@ func isPreviewControlWriteOp(op string) bool {
 // PreviewDeleteSession 级联释放并删除指定会话下的全部交互网页预览快照。
 func (h *Host) PreviewDeleteSession(
 	_ context.Context,
-	_ capext.WebLease,
+	_ webhost.WebLease,
 	req pluginapi.WebPreviewDeleteSessionRequest,
 ) error {
 	svc := h.EnsureService()
 	if svc == nil {
-		return capext.ErrWebHostClosed
+		return webhost.ErrWebHostClosed
 	}
 	snaps := svc.PreviewStore().ListForSession(req.SessionID)
 	ids := make([]string, 0, len(snaps))

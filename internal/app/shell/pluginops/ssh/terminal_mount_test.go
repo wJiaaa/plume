@@ -17,8 +17,8 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	viewsssh "plume/internal/app/pluginviews/ops/ssh"
 	"plume/internal/app/shell/pluginui"
-	viewsssh "plume/internal/app/state/extensions/views/ops/ssh"
 	opsssh "plume/internal/plugin/builtin/ops/ssh"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"

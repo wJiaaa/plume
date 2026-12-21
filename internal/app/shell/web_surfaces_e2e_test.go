@@ -28,6 +28,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	"plume/internal/app/desktop/bridge/web/chromesync"
 	webops "plume/internal/app/shell/pluginops/web"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
@@ -445,11 +446,11 @@ func (d *e2eFakeWebDriver) NewBrowserPage(ctx context.Context, req deskweb.Brows
 	return bp, nil
 }
 
-func (d *e2eFakeWebDriver) BrowserSession() *mygo.Session         { return nil }
-func (d *e2eFakeWebDriver) SetCookie(deskweb.SyncCookie) error    { return nil }
-func (d *e2eFakeWebDriver) DeleteCookie(deskweb.SyncCookie) error { return nil }
-func (d *e2eFakeWebDriver) ClearSiteData() error                  { return nil }
-func (d *e2eFakeWebDriver) Close()                                {}
+func (d *e2eFakeWebDriver) BrowserSession() *mygo.Session            { return nil }
+func (d *e2eFakeWebDriver) SetCookie(chromesync.SyncCookie) error    { return nil }
+func (d *e2eFakeWebDriver) DeleteCookie(chromesync.SyncCookie) error { return nil }
+func (d *e2eFakeWebDriver) ClearSiteData() error                     { return nil }
+func (d *e2eFakeWebDriver) Close()                                   {}
 
 func attachWebSurfacesRuntime(t *testing.T, h *harness, drv *e2eFakeWebDriver) (*pluginruntime.Runtime, *deskweb.Service) {
 	t.Helper()

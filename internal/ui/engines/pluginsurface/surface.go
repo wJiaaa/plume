@@ -1,7 +1,7 @@
-// Package pluginsurface 承载编译期隔离的原生轻槽位插件 UI 投影状态、最终态原生视图输入契约 View、渲染引擎与零 IPC 工具行求值器。
+// Package pluginsurface 承载编译期隔离的原生轻槽位插件 UI 投影状态、最终态原生视图输入契约 View 与渲染引擎。
 // 本包仅依赖 mygo/ui、internal/ui/{tokens,atoms,molecules} 与 pkg/uischema，严禁引用 *app、业务领域包、plugin/host、pluginapi 或 pluginsdk；
 // 原生视图契约见 view.go，草稿状态机见 draft.go，动作校验与手势提交见 action.go，
-// 原生槽位与节点渲染见 render.go、render_nodes.go、render_controls.go，设置页模型与渲染见 settings_model.go、render_settings.go、render_settings_controls.go，零 IPC 工具行求值见 toolline.go。
+// 原生槽位与节点渲染见 render.go、render_nodes.go、render_controls.go，设置页模型与渲染见 settings_model.go、render_settings.go、render_settings_controls.go。
 package pluginsurface
 
 import (
@@ -11,7 +11,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/wJiaaa/plume/pkg/uischema"
-	"plume/internal/ui/tokens/theme"
 )
 
 // Surface 是宿主按帧合批器投递给 UI 层的不可变原生轻槽位声明式快照。
@@ -39,11 +38,7 @@ type ImageResolver func(owner, ref string) (*ui.Bitmap, bool)
 // FileImportTrigger 是宿主注入的异步本地选图/拖放导入回调（点击上传按钮时 droppedPaths 为 nil）。
 type FileImportTrigger func(surf Surface, mountID, nodeID, actionID string, droppedPaths []string)
 
-// Palette 直接复用全站统一的 theme.Palette，确保插件轻槽位与主窗口色板及明暗动效完全同频。
-// 注：internal/plugin/runtime/plugins_test.go 仍依赖此导出别名，待跨 L1/L3 统一收口后再移除。
-type Palette = theme.Palette
-
-// State 持有主窗口上的原生轻槽位快照索引、本地表单草稿态与零 IPC 工具行规则索引。
+// State 持有主窗口上的原生轻槽位快照索引与本地表单草稿态。
 // 仅在主 UI 线程读写，草稿态绝不写入全局 preferences.json。
 type State struct {
 	rev               *ui.Signal[uint64]
@@ -55,13 +50,6 @@ type State struct {
 	drafts            map[draftIdentity]*draftState
 	localStates       map[localStateKey]*ui.Signal[string]
 	settingsUI        map[surfaceIdentity]*nativeSettingsUIState
-	toolRulesByOwner  map[string][]uischema.ToolLineRule
-	toolRuleOwners    []string
-	toolRuleIndex     map[string]uischema.ToolLineRule
-	replyRulesByOwner map[string][]compiledReplyRule
-	replyRuleOwners   []string
-	replyRules        []compiledReplyRule
-	replyRuleVersion  uint64
 	onAction          ActionCallback
 	gestureIssuer     HostGestureIssuer
 	imageResolver     ImageResolver
@@ -481,58 +469,4 @@ func (st *State) nativeSettingsSurfaces(owner string) []Surface {
 		}
 	}
 	return out
-}
-
-// SetToolLineRules 注册或替换指定插件的零 IPC 工具行摘要规则集合。
-// 后注册的插件覆盖同名工具或别名；传入空切片等价于清除该插件的规则。
-func (st *State) SetToolLineRules(owner string, rules []uischema.ToolLineRule) {
-	if st == nil || owner == "" {
-		return
-	}
-	if len(rules) == 0 {
-		st.RemoveToolLineRules(owner)
-		return
-	}
-	valid := make([]uischema.ToolLineRule, 0, len(rules))
-	for _, r := range rules {
-		if r.Validate() != nil {
-			continue
-		}
-		valid = append(valid, cloneToolLineRule(r))
-	}
-	if len(valid) == 0 {
-		st.RemoveToolLineRules(owner)
-		return
-	}
-	if st.toolRulesByOwner == nil {
-		st.toolRulesByOwner = make(map[string][]uischema.ToolLineRule)
-	}
-	st.toolRulesByOwner[owner] = valid
-	st.toolRuleOwners = moveOwnerToTail(st.toolRuleOwners, owner)
-	st.rebuildToolRuleIndex()
-}
-
-// RemoveToolLineRules 移除指定插件注册的全部工具行摘要规则，并自动恢复被其遮蔽的前序插件规则。
-func (st *State) RemoveToolLineRules(owner string) {
-	if st == nil || owner == "" || st.toolRulesByOwner == nil {
-		return
-	}
-	if _, exists := st.toolRulesByOwner[owner]; !exists {
-		return
-	}
-	delete(st.toolRulesByOwner, owner)
-	st.toolRuleOwners = removeOwner(st.toolRuleOwners, owner)
-	st.rebuildToolRuleIndex()
-}
-
-// LookupToolLineRule 按主工具名或已声明别名查找当前生效的零 IPC 工具行规则副本。
-func (st *State) LookupToolLineRule(toolName string) (uischema.ToolLineRule, bool) {
-	if st == nil || toolName == "" || len(st.toolRuleIndex) == 0 {
-		return uischema.ToolLineRule{}, false
-	}
-	rule, ok := st.toolRuleIndex[toolName]
-	if !ok {
-		return uischema.ToolLineRule{}, false
-	}
-	return cloneToolLineRule(rule), true
 }

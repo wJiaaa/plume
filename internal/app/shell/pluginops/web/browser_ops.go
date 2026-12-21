@@ -1,4 +1,4 @@
-// browser_ops.go 实现 capext.WebHost 浏览器侧（CapBrowser）全部 7 项能力操作：
+// browser_ops.go 实现 webhost.WebHost 浏览器侧（CapBrowser）全部 7 项能力操作：
 // BrowserOpen、BrowserAct、BrowserTabs、BrowserViewport、BrowserScreenshot、BrowserSettings 与 BrowserLinkRoute。
 package web
 
@@ -12,24 +12,24 @@ import (
 
 	deskweb "plume/internal/app/desktop/bridge/web"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/webhost"
 )
 
 func (h *Host) resolveBrowserSession(ctx context.Context, mgr *deskweb.BrowserManager, tabID string) string {
-	return mgr.ResolveSessionForTab(h.activeSessionID(capext.WebSessionIDFromContext(ctx)), tabID)
+	return mgr.ResolveSessionForTab(h.activeSessionID(webhost.WebSessionIDFromContext(ctx)), tabID)
 }
 
 // BrowserOpen 打开或复用受控浏览器标签页并按需等待页面落稳与校验跨源跳转。
 func (h *Host) BrowserOpen(
 	ctx context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebBrowserOpenRequest,
 ) (pluginapi.WebBrowserOpenResponse, error) {
 	svc := h.EnsureService()
 	if svc == nil {
-		return pluginapi.WebBrowserOpenResponse{}, capext.ErrWebHostClosed
+		return pluginapi.WebBrowserOpenResponse{}, webhost.ErrWebHostClosed
 	}
-	sid := h.activeSessionID(cmp.Or(req.SessionID, capext.WebSessionIDFromContext(ctx)))
+	sid := h.activeSessionID(cmp.Or(req.SessionID, webhost.WebSessionIDFromContext(ctx)))
 	mgr := svc.BrowserManager()
 	poolSID, actor := mgr.ResolveActor(sid, req.AgentID, req.AgentLabel)
 	target, err := deskweb.ResolveTarget(req.URL, deskweb.PolicyOptions{
@@ -111,12 +111,12 @@ func (h *Host) BrowserOpen(
 // BrowserAct 在受控浏览器标签页上执行单步读取、用户导航或 Agent 批量交互动作。
 func (h *Host) BrowserAct(
 	ctx context.Context,
-	_ capext.WebLease,
+	_ webhost.WebLease,
 	req pluginapi.WebBrowserActRequest,
 ) (pluginapi.WebBrowserActResponse, error) {
 	svc := h.EnsureService()
 	if svc == nil {
-		return pluginapi.WebBrowserActResponse{}, capext.ErrWebHostClosed
+		return pluginapi.WebBrowserActResponse{}, webhost.ErrWebHostClosed
 	}
 	mgr := svc.BrowserManager()
 	sid := h.resolveBrowserSession(ctx, mgr, req.TabID)
@@ -234,15 +234,15 @@ func (h *Host) BrowserAct(
 // BrowserTabs 列出、新建、切换、关闭或清空会话池内的受控浏览器标签页。
 func (h *Host) BrowserTabs(
 	ctx context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebBrowserTabsRequest,
 ) (pluginapi.WebBrowserTabsResponse, error) {
 	svc := h.EnsureService()
 	if svc == nil {
-		return pluginapi.WebBrowserTabsResponse{}, capext.ErrWebHostClosed
+		return pluginapi.WebBrowserTabsResponse{}, webhost.ErrWebHostClosed
 	}
 	mgr := svc.BrowserManager()
-	sid := h.activeSessionID(cmp.Or(req.SessionID, capext.WebSessionIDFromContext(ctx)))
+	sid := h.activeSessionID(cmp.Or(req.SessionID, webhost.WebSessionIDFromContext(ctx)))
 	poolSID, actor := mgr.ResolveActor(sid, req.AgentID, req.AgentLabel)
 	var closedID string
 	switch req.Op {
@@ -301,12 +301,12 @@ func (h *Host) BrowserTabs(
 // BrowserViewport 更新指定标签页的视口预设、尺寸与缩放比例。
 func (h *Host) BrowserViewport(
 	ctx context.Context,
-	_ capext.WebLease,
+	_ webhost.WebLease,
 	req pluginapi.WebBrowserViewportRequest,
 ) (pluginapi.BrowserTabView, error) {
 	svc := h.EnsureService()
 	if svc == nil {
-		return pluginapi.BrowserTabView{}, capext.ErrWebHostClosed
+		return pluginapi.BrowserTabView{}, webhost.ErrWebHostClosed
 	}
 	mgr := svc.BrowserManager()
 	sid := h.resolveBrowserSession(ctx, mgr, req.TabID)
@@ -321,12 +321,12 @@ func (h *Host) BrowserViewport(
 // BrowserScreenshot 截取目标标签页 PNG 并存入插件媒体库，可选原子落盘至工作区安全路径。
 func (h *Host) BrowserScreenshot(
 	ctx context.Context,
-	_ capext.WebLease,
+	_ webhost.WebLease,
 	req pluginapi.WebBrowserScreenshotRequest,
 ) (pluginapi.WebBrowserScreenshotResponse, error) {
 	svc := h.EnsureService()
 	if svc == nil {
-		return pluginapi.WebBrowserScreenshotResponse{}, capext.ErrWebHostClosed
+		return pluginapi.WebBrowserScreenshotResponse{}, webhost.ErrWebHostClosed
 	}
 	mgr := svc.BrowserManager()
 	sid := h.resolveBrowserSession(ctx, mgr, req.TabID)
@@ -351,7 +351,7 @@ func (h *Host) BrowserScreenshot(
 	var savedPath string
 	if sp := strings.TrimSpace(req.SavePath); sp != "" {
 		if h.IsSessionReadOnly(sid) {
-			return pluginapi.WebBrowserScreenshotResponse{}, capext.ErrWebPermissionDenied
+			return pluginapi.WebBrowserScreenshotResponse{}, webhost.ErrWebPermissionDenied
 		}
 		savedPath, err = SaveBrowserScreenshotToFile(h.ResolveSessionCWD(poolSID), sp, shot.PNG)
 		if err != nil {
@@ -380,15 +380,15 @@ func (h *Host) BrowserScreenshot(
 // BrowserSettings 读取或变更浏览器设置、Chrome Cookie 同步与站点数据清理。
 func (h *Host) BrowserSettings(
 	ctx context.Context,
-	_ capext.WebLease,
+	_ webhost.WebLease,
 	req pluginapi.WebBrowserSettingsRequest,
 ) (pluginapi.WebBrowserSettingsResponse, error) {
 	svc := h.EnsureService()
 	if svc == nil {
-		return pluginapi.WebBrowserSettingsResponse{}, capext.ErrWebHostClosed
+		return pluginapi.WebBrowserSettingsResponse{}, webhost.ErrWebHostClosed
 	}
 	if req.Op == "update" && req.Settings == nil {
-		return pluginapi.WebBrowserSettingsResponse{}, capext.ErrWebInvalidArgument
+		return pluginapi.WebBrowserSettingsResponse{}, webhost.ErrWebInvalidArgument
 	}
 	var spawn func(func())
 	var lifeCtx func() context.Context
@@ -410,12 +410,12 @@ func (h *Host) BrowserSettings(
 // BrowserLinkRoute 按协议白名单和默认外链设置路由链接至应用内浏览器、外部浏览器或拦截。
 func (h *Host) BrowserLinkRoute(
 	ctx context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebBrowserLinkRouteRequest,
 ) (pluginapi.WebBrowserLinkRouteResponse, error) {
 	svc := h.EnsureService()
 	if svc == nil {
-		return pluginapi.WebBrowserLinkRouteResponse{}, capext.ErrWebHostClosed
+		return pluginapi.WebBrowserLinkRouteResponse{}, webhost.ErrWebHostClosed
 	}
 	scheme, isLocal, err := deskweb.ValidateOpenURLScheme(req.URL)
 	if err != nil {
@@ -437,7 +437,7 @@ func (h *Host) BrowserLinkRoute(
 	if !isLocal && !deskweb.ShouldRouteExternalLinkInApp(req.URL, svc.BrowserSettings().Get(), req.ForceExternal) {
 		return pluginapi.WebBrowserLinkRouteResponse{Route: "external", Scheme: scheme, Handled: false}, nil
 	}
-	sid := h.activeSessionID(capext.WebSessionIDFromContext(ctx))
+	sid := h.activeSessionID(webhost.WebSessionIDFromContext(ctx))
 	target, err := deskweb.ResolveTarget(req.URL, deskweb.PolicyOptions{
 		CWD:     h.ResolveSessionCWD(sid),
 		DataDir: h.dataDir(),

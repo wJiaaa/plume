@@ -22,7 +22,7 @@ import (
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/worktree"
 )
 
 const worktreeProbeRefreshTTL = 10 * time.Second
@@ -61,7 +61,7 @@ func (s *Controller) InitWorktree(dataDir string) *wt.Coordinator {
 		app := s.App
 		store := app.RT.Data.Store
 		s.spawnWorktreeOp(20*time.Second, func(ctx context.Context, rt *state.Runtime) {
-			changed, err := capext.StartupMaintainWorktrees(ctx, coord, store)
+			changed, err := worktree.StartupMaintainWorktrees(ctx, coord, store)
 			reportWorktreeErr("worktree startup maintain", "", err)
 			if changed {
 				rt.Dispatch(func() {
@@ -78,7 +78,7 @@ func (s *Controller) RevealWorktreePath(sessionID string, preferRoot bool) error
 	if s == nil || s.App == nil {
 		return errors.New("worktree unavailable")
 	}
-	rec, ok := capext.LookupWorktreeRecord(s.Worktree, strings.TrimSpace(sessionID))
+	rec, ok := worktree.LookupWorktreeRecord(s.Worktree, strings.TrimSpace(sessionID))
 	if !ok {
 		return errors.New("managed worktree not found")
 	}
@@ -149,8 +149,8 @@ func (s *Controller) ArchiveWorktreeSession(sessionID string) error {
 	return nil
 }
 
-// WorktreeOps 基于单实例 *wt.Coordinator 构造 capext.WorktreeOps 适配器，保留 fail-closed 运行态核验与变更回流。
-func (s *Controller) WorktreeOps(store *session.Store) capext.WorktreeOps {
+// WorktreeOps 基于单实例 *wt.Coordinator 构造 worktree.WorktreeOps 适配器，保留 fail-closed 运行态核验与变更回流。
+func (s *Controller) WorktreeOps(store *session.Store) worktree.WorktreeOps {
 	if s == nil || s.Worktree == nil {
 		return nil
 	}
@@ -160,7 +160,7 @@ func (s *Controller) WorktreeOps(store *session.Store) capext.WorktreeOps {
 		rt = app.RT
 	}
 	coord := s.Worktree
-	return capext.NewCoordinatorWorktreeOps(coord, capext.CoordinatorWorktreeHooks{
+	return worktree.NewCoordinatorWorktreeOps(coord, worktree.CoordinatorWorktreeHooks{
 		Store: store,
 		ActiveSessionIDs: func(ctx context.Context) map[string]bool {
 			return activeSessionIDsForWorktree(ctx, app, rt, coord, store)
@@ -220,7 +220,7 @@ func activeSessionIDsForWorktree(
 	}
 	storeFailed := false
 	if store != nil {
-		if _, out, err := capext.CollectWorktreeSessionSets(ctx, store); err == nil {
+		if _, out, err := worktree.CollectWorktreeSessionSets(ctx, store); err == nil {
 			return out
 		} else {
 			storeFailed = true
@@ -321,7 +321,7 @@ func (s *Controller) OnWorktreeSessionDeleted(sid string) {
 		return
 	}
 	hasPending := s.worktreeSessionTail != nil && s.worktreeSessionTail[sid] != nil
-	_, hasRecord := capext.LookupWorktreeRecord(coord, sid)
+	_, hasRecord := worktree.LookupWorktreeRecord(coord, sid)
 	if !hasPending && !hasRecord {
 		return
 	}
@@ -343,7 +343,7 @@ func (s *Controller) OnWorktreeSessionDeleted(sid string) {
 				return
 			}
 		}
-		if _, ok := capext.LookupWorktreeRecord(coord, sid); ok {
+		if _, ok := worktree.LookupWorktreeRecord(coord, sid); ok {
 			reportWorktreeErr("worktree delete cleanup", sid, coord.RemoveOnDelete(ctx, sid))
 			rt.Dispatch(func() {
 				if s.worktreeSessionTail[sid] == done {
@@ -594,7 +594,7 @@ func (s *Controller) OnWorktreeCWDChanged(sessionID, _ string, newCWD string) {
 		if cwd != "" {
 			sidebarproj.RefreshGitStatusFor(s.App, cwd, true)
 		}
-		if rec, ok := capext.LookupWorktreeRecord(s.Worktree, sid); ok {
+		if rec, ok := worktree.LookupWorktreeRecord(s.Worktree, sid); ok {
 			if repoRoot := strings.TrimSpace(rec.RepoRoot); repoRoot != "" && repoRoot != cwd {
 				sidebarproj.RefreshGitStatusFor(s.App, repoRoot, true)
 			}

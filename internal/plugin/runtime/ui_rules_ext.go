@@ -148,7 +148,7 @@ func (rt *Runtime) AttachSkinManifests(fn func(owner string, skins []uischema.Sk
 	attachManifestRules(rt, &rt.uiBridge.skins, fn, rt.extractSkinManifests)
 }
 
-// AttachReplyTransformRules 绑定外部插件零 IPC 回复文本改写规则的同步目标（通常接入 pluginsurface.State.SetReplyTransformRules）。
+// AttachReplyTransformRules 绑定外部插件零 IPC 回复文本改写规则的同步目标（通常接入 plugin/runtime/rules.Store.SetReplyTransformRules）。
 // 传入非 nil 回调时立即同步一次当前已验证目录的全部 reply_transform 规则。
 func (rt *Runtime) AttachReplyTransformRules(fn func(owner string, rules []uischema.ReplyTransformRule)) {
 	attachManifestRules(rt, &rt.uiBridge.replyTransforms, fn, rt.extractReplyTransformRules)

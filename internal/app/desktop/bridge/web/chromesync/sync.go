@@ -1,7 +1,7 @@
-// browser_chrome_sync.go 实现零互斥锁 macOS Chrome 登录态 Cookie 单向同步调度器与差量同步引擎：
+// sync.go 实现零互斥锁 macOS Chrome 登录态 Cookie 单向同步调度器与差量同步引擎：
 // 默认关闭、15s 轮询、单向含删、保留仅 Plume 站点 Cookie、跳过分区 Cookie、关闭时清除已同步项，
 // 严禁任何 Cookie 值进入日志、错误消息或模型上下文。
-package web
+package chromesync
 
 import (
 	"context"
@@ -65,14 +65,6 @@ type ChromeCookieReader interface {
 type SessionCookieSink interface {
 	SetCookie(c SyncCookie) error
 	DeleteCookie(c SyncCookie) error
-}
-
-// ChromeProfileInfo 描述从 Chrome Local State 或配置目录解析出的单个配置文件脱敏元数据。
-type ChromeProfileInfo struct {
-	Dir         string
-	DisplayName string
-	Active      bool
-	CookiesPath string
 }
 
 // ChromeSyncStatus 描述当前 Chrome Cookie 同步的脱敏运行状态（不含任何 Cookie 值）。
@@ -536,7 +528,7 @@ func (s *ChromeSyncer) syncOnce(ctx context.Context, manual bool) error {
 		}
 		if err := sink.SetCookie(c); err != nil {
 			// 单条遗留或格式不兼容的 Chrome Cookie 仅跳过，避免拖垮整条 15s 轮询链路。
-			if errors.Is(err, errSkipInvalidCookie) {
+			if errors.Is(err, ErrSkipInvalidCookie) {
 				continue
 			}
 			if firstErr == nil {

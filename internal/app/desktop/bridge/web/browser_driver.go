@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"plume/internal/app/desktop/bridge/web/chromesync"
 	"plume/internal/app/state/extensions/browserdata"
 )
 
@@ -86,7 +87,7 @@ func (h *realWVHandle) Destroy() {
 	}
 }
 
-// MyGoDriver 实现 PageDriver 与 SessionCookieSink，将预览与内置浏览器分别绑定到物理隔离的 MyGo Session。
+// MyGoDriver 实现 PageDriver 与 chromesync.SessionCookieSink，将预览与内置浏览器分别绑定到物理隔离的 MyGo Session。
 type MyGoDriver struct {
 	svc              *Service
 	session          atomic.Pointer[mygo.Session]
@@ -383,17 +384,17 @@ func (d *MyGoDriver) NewBrowserPage(ctx context.Context, req BrowserPageCreateRe
 	return bp, nil
 }
 
-// SetCookie 实现 SessionCookieSink，向 plume-browser 独立分区写入同步 Cookie。
-func (d *MyGoDriver) SetCookie(c SyncCookie) error {
+// SetCookie 实现 chromesync.SessionCookieSink，向 plume-browser 独立分区写入同步 Cookie。
+func (d *MyGoDriver) SetCookie(c chromesync.SyncCookie) error {
 	sess := d.BrowserSession()
 	if sess == nil {
 		return ErrDriverUnavailable
 	}
-	return normalizeSetCookieErr(sess.Cookies.Set(toMyGoCookie(c)))
+	return chromesync.NormalizeSetCookieErr(sess.Cookies.Set(toMyGoCookie(c)))
 }
 
-// DeleteCookie 实现 SessionCookieSink，从 plume-browser 独立分区移除指定 Cookie。
-func (d *MyGoDriver) DeleteCookie(c SyncCookie) error {
+// DeleteCookie 实现 chromesync.SessionCookieSink，从 plume-browser 独立分区移除指定 Cookie。
+func (d *MyGoDriver) DeleteCookie(c chromesync.SyncCookie) error {
 	sess := d.BrowserSession()
 	if sess == nil {
 		return ErrDriverUnavailable
@@ -423,7 +424,7 @@ func (d *MyGoDriver) openBackgroundTab(binding PageBinding, rawURL string) {
 	)
 }
 
-func toMyGoCookie(c SyncCookie) mygo.Cookie {
+func toMyGoCookie(c chromesync.SyncCookie) mygo.Cookie {
 	ss := mygo.CookieSameSiteLax
 	switch strings.ToLower(c.SameSite) {
 	case "none":

@@ -13,8 +13,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	viewsssh "plume/internal/app/pluginviews/ops/ssh"
 	"plume/internal/app/shell/pluginui"
-	viewsssh "plume/internal/app/state/extensions/views/ops/ssh"
 	"plume/internal/app/state/kit"
 	opsssh "plume/internal/plugin/builtin/ops/ssh"
 	pluginruntime "plume/internal/plugin/runtime"

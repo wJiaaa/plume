@@ -12,6 +12,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"plume/internal/app/desktop/bridge/web/chromesync"
 	"plume/internal/app/state/extensions/browserdata"
 )
 
@@ -92,11 +93,11 @@ func (d *spyMultiDriver) NewBrowserPage(_ context.Context, req BrowserPageCreate
 	d.created = append(d.created, pg)
 	return pg, nil
 }
-func (d *spyMultiDriver) BrowserSession() *mygo.Session { return nil }
-func (d *spyMultiDriver) SetCookie(SyncCookie) error    { return nil }
-func (d *spyMultiDriver) DeleteCookie(SyncCookie) error { return nil }
-func (d *spyMultiDriver) ClearSiteData() error          { return nil }
-func (d *spyMultiDriver) Close()                        {}
+func (d *spyMultiDriver) BrowserSession() *mygo.Session            { return nil }
+func (d *spyMultiDriver) SetCookie(chromesync.SyncCookie) error    { return nil }
+func (d *spyMultiDriver) DeleteCookie(chromesync.SyncCookie) error { return nil }
+func (d *spyMultiDriver) ClearSiteData() error                     { return nil }
+func (d *spyMultiDriver) Close()                                   {}
 
 func TestMultiAgentPoolSharingParallelAndChildLifecycle(t *testing.T) {
 	drv := newSpyMultiDriver()

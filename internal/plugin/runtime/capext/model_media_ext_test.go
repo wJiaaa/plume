@@ -25,6 +25,7 @@ import (
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/resources"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/capext/media"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
@@ -50,9 +51,9 @@ func extMustJSON(t *testing.T, v any) json.RawMessage {
 
 type extFakeModelOps struct {
 	lastComplete ModelCompleteRequest
-	lastImage    ModelImageRequest
+	lastImage    media.ModelImageRequest
 	lastUsage    UsageScanRequest
-	imageResp    *ModelImageResponse
+	imageResp    *media.ModelImageResponse
 	usageFn      func(context.Context, UsageScanRequest) (json.RawMessage, error)
 }
 
@@ -61,12 +62,12 @@ func (f *extFakeModelOps) Complete(_ context.Context, req ModelCompleteRequest) 
 	return ModelCompleteResponse{Text: "summary:" + req.Messages[0].Text(), Model: req.Model, InputTokens: 12, OutputTokens: 7}, nil
 }
 
-func (f *extFakeModelOps) GenerateImage(_ context.Context, req ModelImageRequest) (ModelImageResponse, error) {
+func (f *extFakeModelOps) GenerateImage(_ context.Context, req media.ModelImageRequest) (media.ModelImageResponse, error) {
 	f.lastImage = req
 	if f.imageResp != nil {
 		return *f.imageResp, nil
 	}
-	return ModelImageResponse{MediaRef: "media://gen-1.png", MIME: "image/png"}, nil
+	return media.ModelImageResponse{MediaRef: "media://gen-1.png", MIME: "image/png"}, nil
 }
 
 func (f *extFakeModelOps) ScanUsage(ctx context.Context, req UsageScanRequest) (json.RawMessage, error) {
@@ -221,7 +222,7 @@ func TestModelCompleteImageAndUsageScan(t *testing.T) {
 
 	imgRaw, err := r.Invoke(ctx, capgate.Request{
 		Caller: caller, Capability: pluginapi.CapModelImage, Action: "generate", SessionID: "sess-img",
-		Payload: extMustJSON(t, ModelImageRequest{Prompt: "a red fox", Size: "1024x1024"}),
+		Payload: extMustJSON(t, media.ModelImageRequest{Prompt: "a red fox", Size: "1024x1024"}),
 	})
 	if err != nil {
 		t.Fatalf("model.image failed: %v", err)
@@ -230,17 +231,17 @@ func TestModelCompleteImageAndUsageScan(t *testing.T) {
 		t.Fatalf("model.image did not forward sessionId, got %q", modelOps.lastImage.SessionID)
 	}
 	var imgResp struct {
-		Images []ImageResult `json:"images"`
+		Images []media.ImageResult `json:"images"`
 	}
 	if err := json.Unmarshal(imgRaw, &imgResp); err != nil || len(imgResp.Images) != 1 || imgResp.Images[0].Ref != "media://sess-img/gen-1.png" || imgResp.Images[0].MIME != "image/png" {
 		t.Fatalf("unexpected model.image response: %s err=%v", imgRaw, err)
 	}
-	modelOps.imageResp = &ModelImageResponse{
-		Images: []ImageResult{{Ref: "media://sess-img/hd.webp", MIME: "image/webp", Width: 1024, Height: 768, Caption: "fox"}},
+	modelOps.imageResp = &media.ModelImageResponse{
+		Images: []media.ImageResult{{Ref: "media://sess-img/hd.webp", MIME: "image/webp", Width: 1024, Height: 768, Caption: "fox"}},
 	}
 	imgRichRaw, err := r.Invoke(ctx, capgate.Request{
 		Caller: caller, Capability: pluginapi.CapModelImage, Action: "generate", SessionID: "sess-img",
-		Payload: extMustJSON(t, ModelImageRequest{Prompt: "a red fox hd"}),
+		Payload: extMustJSON(t, media.ModelImageRequest{Prompt: "a red fox hd"}),
 	})
 	if err != nil || json.Unmarshal(imgRichRaw, &imgResp) != nil || len(imgResp.Images) != 1 || imgResp.Images[0].Width != 1024 || imgResp.Images[0].Caption != "fox" {
 		t.Fatalf("unexpected rich model.image response: %s err=%v", imgRichRaw, err)
@@ -902,18 +903,18 @@ func TestModelImageFullParamsRetryProgressExecuteAndReadOnlyWorkspace(t *testing
 	})
 	defer r.UnbindCall("call-img-1")
 
-	var capturedReq ModelImageRequest
+	var capturedReq media.ModelImageRequest
 	modelOps := &extFakeModelOps{}
 	retryModelOps := &capextImageHookOps{
-		fn: func(_ context.Context, req ModelImageRequest) (ModelImageResponse, error) {
+		fn: func(_ context.Context, req media.ModelImageRequest) (media.ModelImageResponse, error) {
 			capturedReq = req
 			if req.OnRetry != nil {
 				req.OnRetry(2, 1500, "502 bad gateway")
 			}
-			return ModelImageResponse{
+			return media.ModelImageResponse{
 				Model:    "gpt-image-1.5",
 				Protocol: "openai-images",
-				Images: []ImageResult{
+				Images: []media.ImageResult{
 					{Ref: "media://sess-a/out-1.png", MIME: "image/png", Width: 1536, Height: 1024, RevisedPrompt: "cinematic fox 1"},
 					{Ref: "media://sess-a/out-2.png", MIME: "image/png", Width: 1536, Height: 1024, RevisedPrompt: "cinematic fox 2"},
 				},
@@ -928,7 +929,7 @@ func TestModelImageFullParamsRetryProgressExecuteAndReadOnlyWorkspace(t *testing
 	_, crossErr := r.Invoke(ctx, capgate.Request{
 		Caller: caller, Capability: pluginapi.CapModelImage, Action: "generate",
 		SessionID: "sess-a", CallID: "call-img-1",
-		Payload: extMustJSON(t, ModelImageRequest{
+		Payload: extMustJSON(t, media.ModelImageRequest{
 			Prompt:             "edit fox",
 			ReferenceMediaRefs: []string{"media://sess-other/ref.png"},
 		}),
@@ -939,7 +940,7 @@ func TestModelImageFullParamsRetryProgressExecuteAndReadOnlyWorkspace(t *testing
 	raw, err := r.Invoke(ctx, capgate.Request{
 		Caller: caller, Capability: pluginapi.CapModelImage, Action: "generate",
 		SessionID: "sess-a", CallID: "call-img-1",
-		Payload: extMustJSON(t, ModelImageRequest{
+		Payload: extMustJSON(t, media.ModelImageRequest{
 			Prompt:             "edit fox",
 			ReferenceMediaRefs: []string{"media://sess-a/ref.png"},
 			Count:              9,
@@ -961,7 +962,7 @@ func TestModelImageFullParamsRetryProgressExecuteAndReadOnlyWorkspace(t *testing
 	if len(retryEmitted) != 1 || !strings.Contains(retryEmitted[0], `"stage":"retrying"`) || !strings.Contains(retryEmitted[0], `"delayMs":1500`) {
 		t.Fatalf("expected retry ProgressPayload written to OnOutput, got %v", retryEmitted)
 	}
-	var resp ModelImageResponse
+	var resp media.ModelImageResponse
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		t.Fatalf("decode model.image response: %v", err)
 	}
@@ -995,14 +996,14 @@ func TestModelImageFullParamsRetryProgressExecuteAndReadOnlyWorkspace(t *testing
 	}))
 	defer imgSrv.Close()
 
-	media := &extFakeMediaOps{
+	mediaStore := &extFakeMediaOps{
 		items: map[string]extFakeMediaItem{
 			"media://sess-exec/ref.png": {mime: "image/png", data: refPNG},
 		},
 	}
 	imgClient := images.NewClient(imgSrv.Client())
 	imgClient.SetAllowPrivateDownloadForTest(true)
-	execRes, err := ExecuteImageGeneration(ctx, ModelImageRequest{
+	execRes, err := media.ExecuteImageGeneration(ctx, media.ModelImageRequest{
 		SessionID:          "sess-exec",
 		Prompt:             "add golden lighting",
 		ReferenceMediaRefs: []string{"media://sess-exec/ref.png"},
@@ -1010,7 +1011,7 @@ func TestModelImageFullParamsRetryProgressExecuteAndReadOnlyWorkspace(t *testing
 		AspectRatio:        "16:9",
 		Quality:            "high",
 		Background:         "transparent",
-	}, imgClient, imgSrv.URL+"/v1", "sk-test", "gpt-image-1", "sess-exec", media)
+	}, imgClient, imgSrv.URL+"/v1", "sk-test", "gpt-image-1", "sess-exec", mediaStore)
 	if err != nil {
 		t.Fatalf("ExecuteImageGeneration failed: %v", err)
 	}
@@ -1045,14 +1046,14 @@ func TestModelImageFullParamsRetryProgressExecuteAndReadOnlyWorkspace(t *testing
 }
 
 type capextImageHookOps struct {
-	fn func(context.Context, ModelImageRequest) (ModelImageResponse, error)
+	fn func(context.Context, media.ModelImageRequest) (media.ModelImageResponse, error)
 }
 
 func (h *capextImageHookOps) Complete(context.Context, ModelCompleteRequest) (ModelCompleteResponse, error) {
 	return ModelCompleteResponse{}, nil
 }
 
-func (h *capextImageHookOps) GenerateImage(ctx context.Context, req ModelImageRequest) (ModelImageResponse, error) {
+func (h *capextImageHookOps) GenerateImage(ctx context.Context, req media.ModelImageRequest) (media.ModelImageResponse, error) {
 	return h.fn(ctx, req)
 }
 

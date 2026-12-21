@@ -134,7 +134,7 @@ func (rt *Runtime) verifyHostActionGesture(ctx context.Context, pluginID string,
 	return nil
 }
 
-// AttachToolLineRules 绑定零 IPC 工具行摘要规则同步目标（通常接入 pluginsurface.State.SetToolLineRules）。
+// AttachToolLineRules 绑定零 IPC 工具行摘要规则同步目标（通常接入 plugin/runtime/rules.Store.SetToolLineRules）。
 // 传入非 nil 回调时立即同步一次当前已验证目录的全部 tool_line 规则。
 func (rt *Runtime) AttachToolLineRules(fn func(owner string, rules []uischema.ToolLineRule)) {
 	attachManifestRules(rt, &rt.uiBridge.toolLines, fn, rt.extractToolLineRules)

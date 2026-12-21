@@ -19,11 +19,11 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	viewsimage "plume/internal/app/pluginviews/ops/image"
+	viewspr "plume/internal/app/pluginviews/vcs/pullrequests"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
-	viewsimage "plume/internal/app/state/extensions/views/ops/image"
-	viewspr "plume/internal/app/state/extensions/views/vcs/pullrequests"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/commands"
 	"plume/internal/core/session"

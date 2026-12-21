@@ -625,8 +625,8 @@ func TestEngineWiringCapExtAgentsInjectionAndPerPluginSessionStoreClear(t *testi
 		t.Fatalf("expected builtin + external agent in AgentRegistry, got %+v", listed)
 	}
 	raw, err := rt.CapRouter().Invoke(context.Background(), capgate.Request{
-		Caller:     capgate.CallerIdentity{PluginID: pluginID, Capabilities: []pluginapi.CapabilityGrant{{Name: capext.CapEngineList}}},
-		Capability: capext.CapEngineList,
+		Caller:     capgate.CallerIdentity{PluginID: pluginID, Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapEngineList}}},
+		Capability: pluginapi.CapEngineList,
 		Action:     "list",
 	})
 	e2eMust(t, err, "capext engine.list")

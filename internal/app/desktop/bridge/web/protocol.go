@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"plume/internal/app/desktop/bridge/web/chromesync"
 	"plume/internal/app/state/extensions/browserdata"
 )
 
@@ -190,8 +191,8 @@ type PageDriver interface {
 	NewPreviewPage(ctx context.Context, req PageCreateRequest) (PageHandle, error)
 	NewBrowserPage(ctx context.Context, req BrowserPageCreateRequest) (BrowserPageHandle, error)
 	BrowserSession() *mygo.Session
-	SetCookie(c SyncCookie) error
-	DeleteCookie(c SyncCookie) error
+	SetCookie(c chromesync.SyncCookie) error
+	DeleteCookie(c chromesync.SyncCookie) error
 	ClearSiteData() error
 	Close()
 }

@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
+	"plume/internal/plugin/runtime/capimpl"
 )
 
 // CollabSubsessionOps 抽象宿主侧 sessions.subsession 能力网关的全部 10 个强类型协作子会话与任务账本动作。
@@ -147,7 +148,7 @@ func (c *DefaultCollabSubsessionCoordinator) Launch(
 	// 1. 原子建会话。
 	created, err := c.cfg.Store.CreateWithOptions(ctx, createOpts)
 	if err != nil {
-		return pluginapi.SubsessionLaunchResponse{}, MapErr(ctx, err)
+		return pluginapi.SubsessionLaunchResponse{}, capimpl.MapErr(ctx, err)
 	}
 	pushRollback(func(cleanCtx context.Context) error {
 		if delErr := c.cfg.Store.Delete(cleanCtx, created.ID); delErr != nil {
@@ -271,7 +272,7 @@ func (c *DefaultCollabSubsessionCoordinator) Start(
 	req pluginapi.SubsessionStartRequest,
 ) (pluginapi.SubsessionStartResponse, error) {
 	sid := strings.TrimSpace(req.SessionID)
-	if !IsSafeID(sid) {
+	if !capimpl.IsSafeID(sid) {
 		return pluginapi.SubsessionStartResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sessions.subsession start requires valid sessionId")
 	}
 	prompt := strings.TrimSpace(req.Prompt)
@@ -285,7 +286,7 @@ func (c *DefaultCollabSubsessionCoordinator) Start(
 	perm, scope := sessionPermissionMode(req.PermissionMode), strings.TrimSpace(req.ApprovalScope)
 	if (perm != "" || scope != "") && c.cfg.Store != nil {
 		if _, _, err := c.cfg.Store.SetLaunchSettings(ctx, sid, perm, scope); err != nil {
-			return pluginapi.SubsessionStartResponse{}, MapErr(ctx, err)
+			return pluginapi.SubsessionStartResponse{}, capimpl.MapErr(ctx, err)
 		}
 	}
 	turnID, rawRes, err := c.startTurnWithRaw(ctx, SubsessionTurnRequest{
@@ -293,7 +294,7 @@ func (c *DefaultCollabSubsessionCoordinator) Start(
 		ThinkingEffort: strings.TrimSpace(req.ThinkingEffort), IsContinue: req.IsContinue, TaskID: strings.TrimSpace(req.TaskID),
 	})
 	if err != nil {
-		return pluginapi.SubsessionStartResponse{}, MapErr(ctx, err)
+		return pluginapi.SubsessionStartResponse{}, capimpl.MapErr(ctx, err)
 	}
 	if tid := strings.TrimSpace(req.TaskID); tid != "" && c.cfg.TaskLedger != nil {
 		if rec, ok := c.cfg.TaskLedger.Get(tid); ok && rec.State == delivery.TaskQueued {
@@ -316,7 +317,7 @@ func (c *DefaultCollabSubsessionCoordinator) Wait(
 	if sid == "" && tid == "" {
 		return pluginapi.SubsessionWaitResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sessions.subsession wait requires sessionId or taskId")
 	}
-	if (sid != "" && !IsSafeID(sid)) || (tid != "" && !IsSafeID(tid)) {
+	if (sid != "" && !capimpl.IsSafeID(sid)) || (tid != "" && !capimpl.IsSafeID(tid)) {
 		return pluginapi.SubsessionWaitResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid sessionId or taskId")
 	}
 	if req.TimeoutMs < 0 || req.TimeoutMs > sessMaxWaitTimeoutMs {
@@ -343,9 +344,9 @@ func (c *DefaultCollabSubsessionCoordinator) Wait(
 			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
 				return pluginapi.SubsessionWaitResponse{SessionID: sid, TimedOut: true}, nil
 			}
-			return pluginapi.SubsessionWaitResponse{}, MapErr(waitCtx, err)
+			return pluginapi.SubsessionWaitResponse{}, capimpl.MapErr(waitCtx, err)
 		}
-		raw, mErr := MarshalJSON(res)
+		raw, mErr := capimpl.MarshalJSON(res)
 		if mErr != nil {
 			return pluginapi.SubsessionWaitResponse{}, mErr
 		}
@@ -382,7 +383,7 @@ func (c *DefaultCollabSubsessionCoordinator) waitOnLedger(
 		case <-notifyCh:
 		case <-waitCtx.Done():
 			if outerCtx.Err() != nil {
-				return pluginapi.SubsessionWaitResponse{}, MapErr(outerCtx, outerCtx.Err())
+				return pluginapi.SubsessionWaitResponse{}, capimpl.MapErr(outerCtx, outerCtx.Err())
 			}
 			latest, _ := c.cfg.TaskLedger.Get(taskID)
 			snap := taskRecordToSnapshot(latest)
@@ -402,7 +403,7 @@ func (c *DefaultCollabSubsessionCoordinator) Report(
 	if sid == "" && tid == "" {
 		return pluginapi.SubsessionReportResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sessions.subsession report requires sessionId or taskId")
 	}
-	if (sid != "" && !IsSafeID(sid)) || (tid != "" && !IsSafeID(tid)) {
+	if (sid != "" && !capimpl.IsSafeID(sid)) || (tid != "" && !capimpl.IsSafeID(tid)) {
 		return pluginapi.SubsessionReportResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid sessionId or taskId")
 	}
 	resp := pluginapi.SubsessionReportResponse{SessionID: sid, TaskID: tid}
@@ -419,11 +420,11 @@ func (c *DefaultCollabSubsessionCoordinator) Report(
 	}
 	if sid != "" && c.cfg.SessionOps != nil {
 		if rep, err := c.cfg.SessionOps.ReportSession(ctx, sid); err == nil && rep != nil {
-			if raw, mErr := MarshalJSON(rep); mErr == nil {
+			if raw, mErr := capimpl.MarshalJSON(rep); mErr == nil {
 				resp.Report = raw
 			}
 		} else if err != nil && resp.Task == nil {
-			return pluginapi.SubsessionReportResponse{}, MapErr(ctx, err)
+			return pluginapi.SubsessionReportResponse{}, capimpl.MapErr(ctx, err)
 		}
 	}
 	// 读不到消息时结果照常返回，只是少了兜底的回复正文和改动的文件。
@@ -586,7 +587,7 @@ func (c *DefaultCollabSubsessionCoordinator) startTurnWithRaw(ctx context.Contex
 		if err != nil {
 			return "", nil, err
 		}
-		raw, _ := MarshalJSON(res)
+		raw, _ := capimpl.MarshalJSON(res)
 		return "", raw, nil
 	}
 	return "", nil, pluginapi.NewError(pluginapi.CodeUnsupported, "subsession start handler is not configured")

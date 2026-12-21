@@ -30,7 +30,7 @@ import (
 	pluginhost "plume/internal/plugin/host"
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/capext"
-	"plume/internal/ui/engines/pluginsurface"
+	pluginrules "plume/internal/plugin/runtime/rules"
 )
 
 type leaseTestChild struct {
@@ -275,8 +275,8 @@ func TestPluginLeaseIdleExitPreservesStaticAndRevokesDynamicInReverseOrder(t *te
 		}
 		skinsMu.Unlock()
 	})
-	surfaceState := pluginsurface.NewState(nil)
-	rt.AttachToolLineRules(surfaceState.SetToolLineRules)
+	var ruleStore pluginrules.Store
+	rt.AttachToolLineRules(ruleStore.SetToolLineRules)
 
 	stoppedCh := make(chan uint64, 4)
 	rt.SetOnInstanceStoppedCallback(func(id string, gen uint64) {
@@ -362,7 +362,7 @@ func TestPluginLeaseIdleExitPreservesStaticAndRevokesDynamicInReverseOrder(t *te
 	if skinCount != 1 {
 		t.Fatalf("static skin must survive idle exit, got count=%d", skinCount)
 	}
-	if _, ok := surfaceState.EvalToolLineFor("static_ping", "en", nil, nil); !ok {
+	if _, ok := ruleStore.EvalToolLineFor("static_ping", "en", nil, nil); !ok {
 		t.Fatal("static tool_line rule must survive idle exit")
 	}
 	if owner := rt.ServiceRegistry().Snapshot()["vendor.lease-svc"]; owner != pluginID {

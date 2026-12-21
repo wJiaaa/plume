@@ -1,8 +1,9 @@
-// device_web_ops.go 实现 web.preview（CapWebPreview）与 web.browser（CapBrowser）受控能力网关、
-// 租约准入/清理回滚、全量契约校验与哨兵错误码映射，核心入口为 registerWebHandlers。
-package capext
+// gateway.go 实现 web.preview（CapWebPreview）与 web.browser（CapBrowser）受控能力网关、
+// 租约准入/清理回滚、全量契约校验与哨兵错误码映射，核心入口为 Register。
+package webhost
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -76,7 +77,7 @@ func (l WebLease) Normalized() WebLease {
 
 // Valid 报告租约是否包含非空且安全的插件标识。
 func (l WebLease) Valid() bool {
-	return IsSafeID(strings.TrimSpace(l.PluginID))
+	return capimpl.IsSafeID(strings.TrimSpace(l.PluginID))
 }
 
 // WebHost 定义桌面 WebView 预览与受控浏览器宿主的纯 Go 窄端口接口（严禁反向依赖 internal/app/**）。
@@ -102,6 +103,13 @@ type WebHost interface {
 	IsLeaseRevoked(lease WebLease) bool
 }
 
+// Deps 汇集桌面 WebView 能力网关所需的宿主端口、实例清理登记器与审计配置。
+type Deps struct {
+	Host                    WebHost
+	RegisterInstanceCleanup func(pluginID string, instanceGen uint64, key string, cleanup func()) bool
+	Audit                   capimpl.AuditConfig
+}
+
 type webValidatable interface {
 	Validate() error
 }
@@ -125,16 +133,17 @@ var webErrGroups = []struct {
 	{pluginapi.CodeBusy, []error{ErrWebBusy}},
 }
 
-func registerWebHandlers(r *capimpl.Router, deps Deps) {
+// Register 向 capimpl.Router 注册 web.preview（CapWebPreview）与 web.browser（CapBrowser）受控能力处理器。
+func Register(r *capimpl.Router, deps Deps) {
 	if r == nil {
 		return
 	}
 	h := &webCapHandler{
-		svc:        deps.WebHost,
+		svc:        deps.Host,
 		regCleanup: deps.RegisterInstanceCleanup,
 	}
-	registerAudited(r, deps, pluginapi.CapWebPreview, h.handlePreview)
-	registerAudited(r, deps, pluginapi.CapBrowser, h.handleBrowser)
+	capimpl.RegisterAudited(r, deps.Audit, pluginapi.CapWebPreview, h.handlePreview)
+	capimpl.RegisterAudited(r, deps.Audit, pluginapi.CapBrowser, h.handleBrowser)
 }
 
 func (h *webCapHandler) checkLease(ctx context.Context, req capgate.Request, capName string) (WebLease, error) {
@@ -342,9 +351,9 @@ func (h *webCapHandler) mapErr(ctx context.Context, err error) error {
 	}
 	var apiErr *pluginapi.Error
 	if errors.As(err, &apiErr) && apiErr != nil {
-		return pluginapi.NewError(apiErr.Code, sanitizeEngineText(apiErr.Message))
+		return pluginapi.NewError(apiErr.Code, capimpl.SanitizeEngineText(apiErr.Message))
 	}
-	msg := sanitizeEngineText(err.Error())
+	msg := capimpl.SanitizeEngineText(err.Error())
 	for _, grp := range webErrGroups {
 		for _, target := range grp.errs {
 			if errors.Is(err, target) {
@@ -352,16 +361,16 @@ func (h *webCapHandler) mapErr(ctx context.Context, err error) error {
 			}
 		}
 	}
-	mapped := MapErr(ctx, err)
+	mapped := capimpl.MapErr(ctx, err)
 	if errors.As(mapped, &apiErr) && apiErr != nil {
-		return pluginapi.NewError(apiErr.Code, sanitizeEngineText(apiErr.Message))
+		return pluginapi.NewError(apiErr.Code, capimpl.SanitizeEngineText(apiErr.Message))
 	}
-	return pluginapi.NewError(pluginapi.CodeHandlerError, sanitizeEngineText(mapped.Error()))
+	return pluginapi.NewError(pluginapi.CodeHandlerError, capimpl.SanitizeEngineText(mapped.Error()))
 }
 
 func withWebReq[T webValidatable](raw json.RawMessage, prepare func(*T), fn func(T) (json.RawMessage, error)) (json.RawMessage, error) {
 	var in T
-	if err := DecodePayload(raw, &in); err != nil {
+	if err := capimpl.DecodePayload(raw, &in); err != nil {
 		return nil, err
 	}
 	if prepare != nil {
@@ -425,9 +434,9 @@ func runWebStatefulResp[Req, Resp webValidatable](
 
 func marshalValidatedWeb(v webValidatable) (json.RawMessage, error) {
 	if err := v.Validate(); err != nil {
-		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "invalid web response: "+sanitizeEngineText(err.Error()))
+		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "invalid web response: "+capimpl.SanitizeEngineText(err.Error()))
 	}
-	return MarshalJSON(v)
+	return capimpl.MarshalJSON(v)
 }
 
 func normalizePreviewCreateResp(out *pluginapi.WebPreviewCreateResponse) {
@@ -461,4 +470,8 @@ func normalizeBrowserSettingsResp(out *pluginapi.WebBrowserSettingsResponse) {
 	if out.Settings.ChromeProfiles == nil {
 		out.Settings.ChromeProfiles = []pluginapi.BrowserChromeProfileView{}
 	}
+}
+
+func pickFirst(a, b string) string {
+	return cmp.Or(strings.TrimSpace(a), strings.TrimSpace(b))
 }

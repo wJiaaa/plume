@@ -1,4 +1,5 @@
-package pluginsurface
+// toolline_test.go 验证零 IPC 工具行摘要求值器的多语回退、安全路径求值、零值与 nil Store 安全及优先级覆盖恢复语义。
+package rules
 
 import (
 	"encoding/json"
@@ -33,7 +34,7 @@ func TestEvalToolLineMultiLangAndSafePaths(t *testing.T) {
 		"key": "PLM-42",
 		"files": []any{
 			map[string]any{"path": "a.go"},
-			map[string]any{"path": "internal/ui/engines/pluginsurface/toolline.go"},
+			map[string]any{"path": "internal/plugin/runtime/rules/toolline.go"},
 		},
 	}
 	details := map[string]any{
@@ -63,7 +64,7 @@ func TestEvalToolLineMultiLangAndSafePaths(t *testing.T) {
 	if gotExact.ExpandFields[2] != (EvaluatedToolField{Label: "首标签", Value: "v2", Kind: uischema.ToolLineFieldText}) {
 		t.Fatalf("expand[2] default kind mismatch: %+v", gotExact.ExpandFields[2])
 	}
-	if gotExact.ExpandFields[3] != (EvaluatedToolField{Label: "次路径", Value: "internal/ui/engines/pluginsurface/toolline.go", Kind: uischema.ToolLineFieldPath}) {
+	if gotExact.ExpandFields[3] != (EvaluatedToolField{Label: "次路径", Value: "internal/plugin/runtime/rules/toolline.go", Kind: uischema.ToolLineFieldPath}) {
 		t.Fatalf("expand[3] mismatch: %+v", gotExact.ExpandFields[3])
 	}
 
@@ -117,18 +118,26 @@ func TestEvalToolLineUnsafeAndMissingPaths(t *testing.T) {
 	}
 }
 
-func TestStateToolLineRuleRegistrationAliasOverrideAndRemoval(t *testing.T) {
-	var nilState *State
-	nilState.SetToolLineRules("a", nil)
-	nilState.RemoveToolLineRules("a")
-	if _, ok := nilState.LookupToolLineRule("foo"); ok {
-		t.Fatal("nil state LookupToolLineRule must return false")
+func TestStoreToolLineRuleRegistrationAliasOverrideAndRemoval(t *testing.T) {
+	var nilStore *Store
+	nilStore.SetToolLineRules("a", nil)
+	nilStore.RemoveToolLineRules("a")
+	if _, ok := nilStore.lookupToolLineRule("foo"); ok {
+		t.Fatal("nil store lookupToolLineRule must return false")
 	}
-	if _, ok := nilState.EvalToolLineFor("foo", "zh", nil, nil); ok {
-		t.Fatal("nil state EvalToolLineFor must return false")
+	if _, ok := nilStore.EvalToolLineFor("foo", "zh", nil, nil); ok {
+		t.Fatal("nil store EvalToolLineFor must return false")
 	}
 
-	st := NewState(nil)
+	var st Store
+	if _, ok := st.lookupToolLineRule("foo"); ok {
+		t.Fatal("zero-value store lookupToolLineRule must return false")
+	}
+	if _, ok := st.EvalToolLineFor("foo", "zh", nil, nil); ok {
+		t.Fatal("zero-value store EvalToolLineFor must return false")
+	}
+	st.RemoveToolLineRules("missing")
+
 	ruleA := uischema.ToolLineRule{
 		Tool:       "issue_get",
 		Aliases:    []string{"jira_get"},
@@ -144,17 +153,17 @@ func TestStateToolLineRuleRegistrationAliasOverrideAndRemoval(t *testing.T) {
 	st.SetToolLineRules("plugin.a", []uischema.ToolLineRule{ruleA, ruleInvalid})
 
 	// 非法规则被过滤，合法规则通过主名与别名均能命中。
-	if _, ok := st.LookupToolLineRule("bad tool!"); ok {
+	if _, ok := st.lookupToolLineRule("bad tool!"); ok {
 		t.Fatal("invalid ToolLineRule must not be indexed")
 	}
-	gotLookup, ok := st.LookupToolLineRule("jira_get")
+	gotLookup, ok := st.lookupToolLineRule("jira_get")
 	if !ok || gotLookup.Verb != "Read A" {
 		t.Fatalf("alias lookup failed: got=(%+v, %v)", gotLookup, ok)
 	}
 	if qEval, qOK := st.EvalToolLineFor("plugin.a/issue_get", "zh-CN", map[string]any{"id": "A-Q"}, nil); !qOK || qEval.Verb != "插件A查看" || qEval.Target != "A-Q" {
 		t.Fatalf("qualified owner/tool lookup failed: got=(%+v, %v)", qEval, qOK)
 	}
-	if qAlias, qOK := st.LookupToolLineRule("plugin.a/jira_get"); !qOK || qAlias.Verb != "Read A" {
+	if qAlias, qOK := st.lookupToolLineRule("plugin.a/jira_get"); !qOK || qAlias.Verb != "Read A" {
 		t.Fatalf("qualified owner/alias lookup failed: got=(%+v, %v)", qAlias, qOK)
 	}
 	// 修改返回副本不得污染内部状态。
@@ -178,13 +187,13 @@ func TestStateToolLineRuleRegistrationAliasOverrideAndRemoval(t *testing.T) {
 	if !ok || gotEvalB.Verb != "插件B查看" || gotEvalB.Target != "B-2" {
 		t.Fatalf("expected later plugin.b to override issue_get, got=(%+v, %v)", gotEvalB, ok)
 	}
-	if _, ok := st.LookupToolLineRule("ticket_read"); !ok {
+	if _, ok := st.lookupToolLineRule("ticket_read"); !ok {
 		t.Fatal("expected plugin.b exclusive alias ticket_read to be indexed")
 	}
 
 	// 移除后注册插件后，必须自动恢复 plugin.a 的前序规则，且清除 plugin.b 独占别名。
 	st.RemoveToolLineRules("plugin.b")
-	if _, ok := st.LookupToolLineRule("ticket_read"); ok {
+	if _, ok := st.lookupToolLineRule("ticket_read"); ok {
 		t.Fatal("removed plugin.b alias ticket_read must no longer exist")
 	}
 	gotRestored, ok := st.EvalToolLineFor("issue_get", "zh", map[string]any{"id": "A-3"}, nil)
@@ -194,7 +203,7 @@ func TestStateToolLineRuleRegistrationAliasOverrideAndRemoval(t *testing.T) {
 
 	// 传入空规则列表等价清除该插件规则。
 	st.SetToolLineRules("plugin.a", nil)
-	if _, ok := st.LookupToolLineRule("issue_get"); ok {
+	if _, ok := st.lookupToolLineRule("issue_get"); ok {
 		t.Fatal("setting empty rules must remove owner's rules")
 	}
 	if _, ok := st.EvalToolLineFor("jira_get", "zh", nil, nil); ok {

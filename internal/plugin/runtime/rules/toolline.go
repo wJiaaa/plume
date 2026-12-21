@@ -1,5 +1,5 @@
-// toolline.go 实现面向对话工具行的零 IPC ToolLineRule 摘要求值器与规则索引维护。
-package pluginsurface
+// toolline.go 实现面向对话工具行的零 IPC ToolLineRule 注册、移除、索引维护与纯内存摘要求值器。
+package rules
 
 import (
 	"maps"
@@ -23,6 +23,59 @@ type EvaluatedToolLine struct {
 	Path         string
 	Detail       string
 	ExpandFields []EvaluatedToolField
+}
+
+// SetToolLineRules 注册或替换指定插件的零 IPC 工具行摘要规则集合。
+// 后注册的插件覆盖同名工具或别名；传入空切片或无合法规则时等价于清除该插件规则。
+func (st *Store) SetToolLineRules(owner string, rules []uischema.ToolLineRule) {
+	if st == nil || owner == "" {
+		return
+	}
+	if len(rules) == 0 {
+		st.RemoveToolLineRules(owner)
+		return
+	}
+	valid := make([]uischema.ToolLineRule, 0, len(rules))
+	for _, r := range rules {
+		if r.Validate() != nil {
+			continue
+		}
+		valid = append(valid, cloneToolLineRule(r))
+	}
+	if len(valid) == 0 {
+		st.RemoveToolLineRules(owner)
+		return
+	}
+	if st.toolRulesByOwner == nil {
+		st.toolRulesByOwner = make(map[string][]uischema.ToolLineRule)
+	}
+	st.toolRulesByOwner[owner] = valid
+	st.toolRuleOwners = moveOwnerToTail(st.toolRuleOwners, owner)
+	st.rebuildToolRuleIndex()
+}
+
+// RemoveToolLineRules 移除指定插件注册的全部工具行摘要规则，并自动恢复被其遮蔽的前序插件规则。
+func (st *Store) RemoveToolLineRules(owner string) {
+	if st == nil || owner == "" || st.toolRulesByOwner == nil {
+		return
+	}
+	if _, exists := st.toolRulesByOwner[owner]; !exists {
+		return
+	}
+	delete(st.toolRulesByOwner, owner)
+	st.toolRuleOwners = removeOwner(st.toolRuleOwners, owner)
+	st.rebuildToolRuleIndex()
+}
+
+func (st *Store) lookupToolLineRule(toolName string) (uischema.ToolLineRule, bool) {
+	if st == nil || toolName == "" || len(st.toolRuleIndex) == 0 {
+		return uischema.ToolLineRule{}, false
+	}
+	rule, ok := st.toolRuleIndex[toolName]
+	if !ok {
+		return uischema.ToolLineRule{}, false
+	}
+	return cloneToolLineRule(rule), true
 }
 
 // EvalToolLine 基于 ToolLineRule、当前界面语言与工具入参/结果详情执行纯内存零 IPC 求值。
@@ -68,7 +121,7 @@ func EvalToolLine(rule uischema.ToolLineRule, lang string, args, details map[str
 
 // EvalToolLineFor 按工具名（支持主工具名与已声明别名）查找已注册规则并执行纯内存零 IPC 求值。
 // 未命中任何规则时返回零值与 false。
-func (st *State) EvalToolLineFor(toolName, lang string, args, details map[string]any) (EvaluatedToolLine, bool) {
+func (st *Store) EvalToolLineFor(toolName, lang string, args, details map[string]any) (EvaluatedToolLine, bool) {
 	if st == nil || toolName == "" || len(st.toolRuleIndex) == 0 {
 		return EvaluatedToolLine{}, false
 	}
@@ -93,21 +146,7 @@ func cloneToolLineRule(r uischema.ToolLineRule) uischema.ToolLineRule {
 	return out
 }
 
-func moveOwnerToTail(owners []string, owner string) []string {
-	owners = removeOwner(owners, owner)
-	return append(owners, owner)
-}
-
-func removeOwner(owners []string, owner string) []string {
-	for i, cur := range owners {
-		if cur == owner {
-			return slices.Delete(owners, i, i+1)
-		}
-	}
-	return owners
-}
-
-func (st *State) rebuildToolRuleIndex() {
+func (st *Store) rebuildToolRuleIndex() {
 	if len(st.toolRuleOwners) == 0 {
 		st.toolRuleIndex = nil
 		return

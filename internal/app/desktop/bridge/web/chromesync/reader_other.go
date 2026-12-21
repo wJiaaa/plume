@@ -1,7 +1,7 @@
 //go:build !darwin
 
-// browser_chrome_other.go 为非 macOS 平台提供零 cgo 的 Chrome Cookie 同步存根实现。
-package web
+// reader_other.go 为非 macOS 平台提供零 cgo 的 Chrome Cookie 同步存根实现。
+package chromesync
 
 import "context"
 

@@ -23,7 +23,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capimpl"
 )
 
 func TestSessionStewardUIAndStopIsolation(t *testing.T) {
@@ -370,8 +370,8 @@ func TestProtectedApprovalAndStewardBlockMustAskHuman(t *testing.T) {
 		t.Fatalf("Steward 代答 MustAskHuman 应返回 os.ErrPermission，got=%v", err)
 	}
 	var pe *pluginapi.Error
-	if !errors.As(capext.MapErr(ctx, err), &pe) || pe.Code != pluginapi.CodePermissionDenied {
-		t.Fatalf("Steward 拦截错误应映射为 CodePermissionDenied，got=%v", capext.MapErr(ctx, err))
+	if !errors.As(capimpl.MapErr(ctx, err), &pe) || pe.Code != pluginapi.CodePermissionDenied {
+		t.Fatalf("Steward 拦截错误应映射为 CodePermissionDenied，got=%v", capimpl.MapErr(ctx, err))
 	}
 	if len(mustAskCh) != 0 || len(h.app.AgentRuntime.Approvals) != 1 {
 		t.Fatalf("被拦截的 MustAskHuman 审批绝不可被结算：respLen=%d pending=%d", len(mustAskCh), len(h.app.AgentRuntime.Approvals))
