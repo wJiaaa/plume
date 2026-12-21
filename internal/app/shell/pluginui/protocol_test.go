@@ -702,3 +702,57 @@ func TestProtocolEncodedSurfaceIDGestureAndMediaStream(t *testing.T) {
 		}
 	}
 }
+
+func TestProtocolSatinCSSEndpointAccessAndHeaders(t *testing.T) {
+	const (
+		pluginID       = "com.example.satin"
+		surfaceID      = "ext:com.example.satin:page:1"
+		encodedSurface = "ext%3Acom.example.satin%3Apage%3A1"
+	)
+	recv := &stubBridgeReceiver{authorizedPages: map[string]*mygo.Page{}}
+	page, curCaller, h := setupProtocolTestEnv(t, recv)
+	recv.authorizedPages[recv.pageKey(pluginID, surfaceID)] = page
+	satinURL := PluginUIScheme + "://" + pluginID + "/" + encodedSurface + "/__plume_satin.css"
+
+	// 1. 合法绑定页面 GET 返回 200、text/css、严格安全头，且正文与首帧内联样式表字节完全一致。
+	*curCaller = page
+	recGet := httptest.NewRecorder()
+	h.ServeHTTP(recGet, httptest.NewRequest(http.MethodGet, satinURL, nil))
+	if recGet.Code != http.StatusOK {
+		t.Fatalf("GET %s expected 200, got %d (%s)", satinURL, recGet.Code, recGet.Body.String())
+	}
+	if ct := recGet.Header().Get("Content-Type"); ct != "text/css; charset=utf-8" {
+		t.Fatalf("unexpected Content-Type: %q", ct)
+	}
+	if recGet.Header().Get("Content-Security-Policy") != PluginUIStrictCSP || recGet.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Fatalf("missing strict security headers on satin css response")
+	}
+	if recGet.Body.String() != pluginUIPrimitivesCSS {
+		t.Fatalf("/__plume_satin.css 响应内容与嵌入式 pluginUIPrimitivesCSS 不一致")
+	}
+
+	// 2. HEAD 返回 200 且空正文；POST 拒绝 405。
+	recHead := httptest.NewRecorder()
+	h.ServeHTTP(recHead, httptest.NewRequest(http.MethodHead, satinURL, nil))
+	if recHead.Code != http.StatusOK || recHead.Body.Len() != 0 {
+		t.Fatalf("HEAD %s expected 200 empty body, got code=%d len=%d", satinURL, recHead.Code, recHead.Body.Len())
+	}
+	recPost := httptest.NewRecorder()
+	h.ServeHTTP(recPost, httptest.NewRequest(http.MethodPost, satinURL, nil))
+	if recPost.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("POST %s expected 405, got %d", satinURL, recPost.Code)
+	}
+
+	// 3. 未授权页面或空 CallerPage 一律 403 拒绝，不跨页泄露端点。
+	for _, tc := range []struct {
+		name   string
+		caller *mygo.Page
+	}{{"nil-caller", nil}, {"other-page", new(mygo.Page)}} {
+		*curCaller = tc.caller
+		recDeny := httptest.NewRecorder()
+		h.ServeHTTP(recDeny, httptest.NewRequest(http.MethodGet, satinURL, nil))
+		if recDeny.Code != http.StatusForbidden {
+			t.Fatalf("%s GET %s expected 403, got %d", tc.name, satinURL, recDeny.Code)
+		}
+	}
+}

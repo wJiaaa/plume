@@ -51,7 +51,7 @@ func EscapeScriptLiteral(s string) string {
 	return scriptLiteralReplacer.Replace(s)
 }
 
-// InjectBridgeAndThemeHTML 将实时 :root 主题样式块与 window.plume 沙箱垫片注入 HTML 文档头部。
+// InjectBridgeAndThemeHTML 将实时 :root 主题变量、官方 Satin 基础样式表与 window.plume 沙箱垫片注入 HTML 文档头部。
 // 扫描标签采用纯 ASCII 大小写无关匹配，避免 Unicode 变长折叠（如 'İ'）引起字节切片漂移。
 func InjectBridgeAndThemeHTML(rawHTML, pluginID, surfaceID, themeCSS string) string {
 	bootRaw, err := json.Marshal(struct {

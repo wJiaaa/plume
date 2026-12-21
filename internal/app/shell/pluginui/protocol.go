@@ -1,6 +1,6 @@
 // protocol.go 注册并实现 plume-plugin-ui:// 隔离内存协议处理器：
 // 强制执行 mygo.CallerPage 归属核验、严格 CSP 与防嗅探头、编码安全的 surfaceId 路径解析、
-// /__plume_bridge 与 /__plume_gesture 路由、16 MiB 非软链 /__plume_file（文档与 media://）只读流以及 staged uiAssets 静态输出。
+// /__plume_bridge、/__plume_gesture、/__plume_satin.css 路由、16 MiB 非软链 /__plume_file（文档与 media://）只读流以及 staged uiAssets 静态输出。
 package pluginui
 
 import (
@@ -29,6 +29,7 @@ const (
 	bridgeEndpointPath  = "__plume_bridge"
 	gestureEndpointPath = "__plume_gesture"
 	fileEndpointPath    = "__plume_file"
+	satinCSSEndpoint    = "__plume_satin.css"
 )
 
 type bridgeReceiverBox struct{ r BridgeReceiver }
@@ -120,6 +121,8 @@ func PluginUIHTTPHandler() http.Handler {
 			serveGestureIssue(w, r, recv, pluginID, surfaceID, caller)
 		case fileEndpointPath:
 			serveDocumentFile(w, r, recv, pluginID, surfaceID)
+		case satinCSSEndpoint:
+			serveSatinCSS(w, r)
 		default:
 			serveStagedAsset(w, r, recv, pluginID, surfaceID, relPath)
 		}
@@ -143,6 +146,20 @@ func parsePluginUIRequest(r *http.Request) (pluginID, surfaceID, relPath string,
 		return "", "", "", false
 	}
 	return pluginID, decodedSurface, rest, true
+}
+
+func serveSatinCSS(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	// 与首帧内联 <style id="plume-ui-primitives"> 复用同一份嵌入式 Satin 样式表，保证单一事实源。
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("Content-Length", strconv.Itoa(len(pluginUIPrimitivesCSS)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = io.WriteString(w, pluginUIPrimitivesCSS)
+	}
 }
 
 func serveDocumentFile(w http.ResponseWriter, r *http.Request, recv BridgeReceiver, pluginID, surfaceID string) {

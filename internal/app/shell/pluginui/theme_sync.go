@@ -16,6 +16,7 @@ import (
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
@@ -94,36 +95,76 @@ func (m *Manager) createIsolatedWebView(win *mygo.Window, desc SurfaceDescriptor
 	return realWebViewHandle{wv: wv}, nil
 }
 
-// BuildPaletteCSS 将 theme.Palette 的语义色值、圆角梯度与连续明暗混合度编码为隔离页面 :root CSS 变量表。
-// 遵循主题过渡规范：通过连续 DarkMix（而非布尔硬切）推导 --plume-dark 与 color-scheme。
+// BuildPaletteCSS 将 theme.Palette 的完整 Satin 语义色值、同心圆角阶梯、浮层阴影、
+// 连续明暗混合度与减少动态效果状态编码为隔离页面 :root CSS 变量表。
+// 遵循主题过渡规范：通过连续 DarkMix（而非布尔硬切）推导 --plume-dark、color-scheme 与透明态色阶。
 func BuildPaletteCSS(p theme.Palette) string {
 	darkFlag, colorScheme := 0, "light"
 	if p.DarkMix >= 0.5 {
 		darkFlag, colorScheme = 1, "dark"
 	}
+	reducedFlag := 0
+	durs := [4]string{"120ms", "150ms", "180ms", "280ms"}
+	// 因为 SyncTheme 可能在视图构建期被触发，所以用 ui.Untrack(theme.Reduced()) 读取当前窗口或 theme.With 作用域的实时减弱动效状态。
+	if ui.Untrack(theme.Reduced()) {
+		reducedFlag = 1
+		durs = [4]string{"0ms", "0ms", "0ms", "0ms"}
+	}
 	colorVars := []struct {
 		name string
 		col  s.Color
 	}{
-		{"--plume-bg", p.Shell}, {"--plume-shell", p.Shell}, {"--plume-settings-bg", settingsCanvasColor(p)},
-		{"--plume-sidebar", p.Sidebar}, {"--plume-card", p.Card}, {"--plume-surface-card", surfaceCardColor(p)},
-		{"--plume-surface-border", surfaceBorderColor(p)}, {"--plume-card-hover", p.CardHover}, {"--plume-elevated", p.Elevated},
+		{"--plume-bg", p.Shell}, {"--plume-shell", p.Shell}, {"--plume-window-bg", p.WindowBg},
+		{"--plume-settings-bg", settingsCanvasColor(p)}, {"--plume-settings-border", p.SettingsBorder},
+		{"--plume-sidebar", p.Sidebar}, {"--plume-sidebar-surface", p.SidebarSurface},
+		{"--plume-card", p.Card}, {"--plume-surface-card", surfaceCardColor(p)},
+		{"--plume-surface-border", surfaceBorderColor(p)}, {"--plume-card-hover", p.CardHover},
+		{"--plume-elevated", p.Elevated}, {"--plume-float", p.Float}, {"--plume-line-float", p.LineFloat},
 		{"--plume-input", p.Input}, {"--plume-ink", p.Ink}, {"--plume-ink-muted", p.InkMuted},
-		{"--plume-ink-faint", p.InkFaint}, {"--plume-accent", p.Accent}, {"--plume-accent-dim", p.AccentDim},
-		{"--plume-on-accent", p.OnAccent}, {"--plume-line", p.Line}, {"--plume-line-soft", p.LineSoft},
+		{"--plume-ink-faint", p.InkFaint}, {"--plume-icon", p.Icon}, {"--plume-icon-muted", p.IconMuted},
+		{"--plume-accent", p.Accent}, {"--plume-accent-dim", p.AccentDim}, {"--plume-on-accent", p.OnAccent},
+		{"--plume-violet", p.Violet}, {"--plume-line", p.Line}, {"--plume-line-soft", p.LineSoft},
 		{"--plume-danger", p.Danger}, {"--plume-success", p.Ok}, {"--plume-warning", p.Warning},
+		{"--plume-code-bg", p.CodeBg}, {"--plume-code-fg", p.CodeFg},
+		{"--plume-inline-code-bg", p.InlineCodeBg}, {"--plume-inline-code-fg", p.InlineCodeFg},
+		{"--plume-inline-code-ring", p.InlineCodeRing},
+		{"--plume-hover", p.Ink.Alpha(theme.Lerp(0.045, 0.075, p.DarkMix))},
+		{"--plume-active", p.Ink.Alpha(theme.Lerp(0.085, 0.13, p.DarkMix))},
+		{"--plume-accent-soft", p.Accent.Alpha(theme.Lerp(0.11, 0.18, p.DarkMix))},
+		{"--plume-danger-soft", p.Danger.Alpha(theme.Lerp(0.10, 0.17, p.DarkMix))},
+		{"--plume-success-soft", p.Ok.Alpha(theme.Lerp(0.10, 0.17, p.DarkMix))},
+		{"--plume-warning-soft", p.Warning.Alpha(theme.Lerp(0.12, 0.18, p.DarkMix))},
+		{"--plume-focus-ring", p.Accent.Alpha(theme.Lerp(0.32, 0.42, p.DarkMix))},
+		{"--plume-scrollbar-thumb", p.Ink.Alpha(theme.Lerp(0.16, 0.22, p.DarkMix))},
+		{"--plume-scrollbar-thumb-hover", p.Ink.Alpha(theme.Lerp(0.30, 0.38, p.DarkMix))},
 		{"--plume-skeleton-base", p.Ink.Alpha(theme.Lerp(0.065, 0.11, p.DarkMix))},
 		{"--plume-skeleton-sheen", s.RGB(255, 255, 255).Alpha(theme.Lerp(0.55, 0.11, p.DarkMix))},
 		{"--plume-skeleton-border", p.LineSoft},
 	}
+	popShadowPrimary := formatCSSColor(s.RGB(0, 0, 0).Alpha(theme.Lerp(0.10, 0.38, p.DarkMix)))
+	popShadowAmbient := formatCSSColor(s.RGB(0, 0, 0).Alpha(theme.Lerp(0.06, 0.24, p.DarkMix)))
+	dlgShadowPrimary := formatCSSColor(s.RGB(0, 0, 0).Alpha(theme.Lerp(0.16, 0.52, p.DarkMix)))
+	dlgShadowAmbient := formatCSSColor(s.RGB(0, 0, 0).Alpha(theme.Lerp(0.08, 0.28, p.DarkMix)))
+
 	var b strings.Builder
-	b.Grow(640)
+	b.Grow(1600)
 	fmt.Fprintf(&b, ":root {\n  color-scheme: %s;\n", colorScheme)
 	for _, v := range colorVars {
 		fmt.Fprintf(&b, "  %s: %s;\n", v.name, formatCSSColor(v.col))
 	}
-	fmt.Fprintf(&b, "  --plume-dark: %d;\n  --plume-dark-mix: %.3f;\n  --plume-radius-btn: %.1fpx;\n  --plume-radius-card: %.1fpx;\n}",
-		darkFlag, p.DarkMix, p.RBtn, p.RCard)
+	fmt.Fprintf(&b, "  --plume-shadow-popover: 0 8px 24px %s, 0 1px 3px %s;\n", popShadowPrimary, popShadowAmbient)
+	fmt.Fprintf(&b, "  --plume-shadow-dialog: 0 20px 56px %s, 0 2px 8px %s;\n", dlgShadowPrimary, dlgShadowAmbient)
+	fmt.Fprintf(&b, "  --plume-dark: %d;\n  --plume-dark-mix: %.3f;\n  --plume-reduced-motion: %d;\n",
+		darkFlag, p.DarkMix, reducedFlag)
+	fmt.Fprintf(&b,
+		"  --plume-dur-instant: %s;\n  --plume-dur-fast: %s;\n  --plume-dur-normal: %s;\n  --plume-dur-slow: %s;\n",
+		durs[0], durs[1], durs[2], durs[3])
+	fmt.Fprintf(&b,
+		"  --plume-radius-xs: %.1fpx;\n  --plume-radius-sm: %.1fpx;\n  --plume-radius-btn: %.1fpx;\n",
+		p.RXS, p.RSM, p.RBtn)
+	fmt.Fprintf(&b,
+		"  --plume-radius-card: %.1fpx;\n  --plume-radius-dialog: %.1fpx;\n  --plume-radius-pill: %.1fpx;\n}",
+		p.RCard, p.RDialog, p.RPill)
 	return b.String()
 }
 

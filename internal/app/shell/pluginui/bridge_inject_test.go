@@ -142,3 +142,89 @@ func TestBuildPaletteCSSAndUIPrimitivesSkeletonTokens(t *testing.T) {
 		t.Fatalf("注入头部应严格包含 2 组闭合 style 标签（无样式逃逸），got=%d", strings.Count(injected, "</style>"))
 	}
 }
+
+func TestBuildPaletteCSSSatinTokensAndReducedMotion(t *testing.T) {
+	lightPal := theme.Compute(false, s.Hex("#339cff"), 0.6)
+	darkPal := theme.Compute(true, s.Hex("#339cff"), 0.6)
+	reducedPal := darkPal
+	reducedPal.Reduced = true
+
+	lightCSS := BuildPaletteCSS(lightPal)
+	darkCSS := BuildPaletteCSS(darkPal)
+	var reducedCSS string
+	theme.With(reducedPal, func() {
+		reducedCSS = BuildPaletteCSS(reducedPal)
+	})
+
+	requiredVars := []string{
+		"--plume-window-bg:",
+		"--plume-float:",
+		"--plume-line-float:",
+		"--plume-icon:",
+		"--plume-code-bg:",
+		"--plume-inline-code-bg:",
+		"--plume-hover:",
+		"--plume-active:",
+		"--plume-accent-soft:",
+		"--plume-danger-soft:",
+		"--plume-success-soft:",
+		"--plume-warning-soft:",
+		"--plume-focus-ring:",
+		"--plume-scrollbar-thumb:",
+		"--plume-shadow-popover:",
+		"--plume-shadow-dialog:",
+		"--plume-radius-xs: 6.0px;",
+		"--plume-radius-sm: 8.0px;",
+		"--plume-radius-btn: 10.0px;",
+		"--plume-radius-card: 14.0px;",
+		"--plume-radius-dialog: 18.0px;",
+		"--plume-radius-pill: 999.0px;",
+		"--plume-dur-instant: 120ms;",
+		"--plume-dur-fast: 150ms;",
+		"--plume-dur-normal: 180ms;",
+		"--plume-dur-slow: 280ms;",
+		"--plume-reduced-motion: 0;",
+	}
+	for name, css := range map[string]string{"light": lightCSS, "dark": darkCSS} {
+		for _, tok := range requiredVars {
+			if !strings.Contains(css, tok) {
+				t.Fatalf("%s BuildPaletteCSS 缺少 Satin 令牌 %q:\n%s", name, tok, css)
+			}
+		}
+	}
+	for _, tok := range []string{
+		"--plume-reduced-motion: 1;",
+		"--plume-dur-instant: 0ms;",
+		"--plume-dur-fast: 0ms;",
+		"--plume-dur-normal: 0ms;",
+		"--plume-dur-slow: 0ms;",
+	} {
+		if !strings.Contains(reducedCSS, tok) {
+			t.Fatalf("Reduced=true 时 BuildPaletteCSS 必须归零动效时长 %q:\n%s", tok, reducedCSS)
+		}
+	}
+
+	injected := InjectBridgeAndThemeHTML("<html><head><title>x</title></head><body></body></html>", "com.example.satin", "page-1", lightCSS)
+	for _, needle := range []string{
+		"@layer plume-base, plume-components;",
+		"--plume-font-sans:",
+		"--plume-font-mono:",
+		"--plume-text-body: 13.5px;",
+		"--plume-h-md: 28px;",
+		"::-webkit-scrollbar-thumb",
+		".plume-card",
+		".plume-btn-primary",
+		".plume-input",
+		".plume-switch",
+		".plume-segmented",
+		".plume-badge-accent",
+		".plume-table",
+		".plume-callout",
+		".plume-empty",
+		"satinCssUrl: satinCssURL",
+	} {
+		if !strings.Contains(injected, needle) {
+			t.Fatalf("InjectBridgeAndThemeHTML 缺少 Satin 基础样式或桥接暴露 %q", needle)
+		}
+	}
+}

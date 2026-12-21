@@ -1,4 +1,724 @@
-/* Plume 跨插件隔离 WebView 统一 UI 骨架屏基础原语（由宿主经 <style id="plume-ui-primitives"> 幂等注入）。 */
+/* Plume 隔离 WebView 官方 Satin 基础样式表（由宿主经 <style id="plume-ui-primitives"> 首帧幂等注入，
+ * 并经 /<surfaceId>/__plume_satin.css 同源只读提供，供 Shadow DOM 等场景复用）。
+ * 全部基础底座与通用组件规则均收口在 CSS @layer 中，优先级严格低于插件自定义的普通样式，
+ * 确保零特异性冲突、零破坏既有插件，同时让新插件开箱即获原生 Satin 质感。 */
+
+@layer plume-base, plume-components;
+
+@layer plume-base {
+  :root {
+    /* 字体栈与字阶刻度（对齐 internal/ui/tokens/theme/tokens.go） */
+    --plume-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif;
+    --plume-font-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+
+    --plume-text-display: 24px;
+    --plume-text-h1: 20px;
+    --plume-text-h2: 16px;
+    --plume-text-h3: 14.5px;
+    --plume-text-title: 14px;
+    --plume-text-body: 13.5px;
+    --plume-text-control: 13px;
+    --plume-text-small: 12.5px;
+    --plume-text-caption: 12px;
+    --plume-text-label: 11.5px;
+    --plume-text-micro: 10.5px;
+
+    /* 间距刻度（4px 主阶梯） */
+    --plume-space-2: 2px;
+    --plume-space-4: 4px;
+    --plume-space-6: 6px;
+    --plume-space-8: 8px;
+    --plume-space-10: 10px;
+    --plume-space-12: 12px;
+    --plume-space-16: 16px;
+    --plume-space-20: 20px;
+    --plume-space-24: 24px;
+    --plume-space-32: 32px;
+
+    /* 控件高度档位 */
+    --plume-h-xs: 22px;
+    --plume-h-sm: 24px;
+    --plume-h-compact: 26px;
+    --plume-h-md: 28px;
+    --plume-h-default: 30px;
+    --plume-h-form: 32px;
+    --plume-h-lg: 34px;
+
+    /* 标准缓动曲线（对齐 internal/ui/tokens/motion/curves.go） */
+    --plume-ease-out: cubic-bezier(0, 0, 0.58, 1);
+    --plume-ease-enter: cubic-bezier(0.16, 1, 0.3, 1);
+    --plume-ease-satin: cubic-bezier(0.2, 0.9, 0.3, 1);
+    --plume-ease-overshoot: cubic-bezier(0.34, 1.56, 0.64, 1);
+  }
+
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  html {
+    height: 100%;
+    font-family: var(--plume-font-sans);
+    font-size: var(--plume-text-body);
+    line-height: 1.5;
+    color: var(--plume-ink);
+    background-color: var(--plume-bg);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100%;
+    font-family: inherit;
+    font-size: inherit;
+    line-height: inherit;
+    color: inherit;
+    background-color: transparent;
+  }
+
+  h1, h2, h3, h4, p, ul, ol, figure {
+    margin: 0;
+  }
+
+  button, input, select, textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  a {
+    color: var(--plume-accent);
+    text-decoration: none;
+  }
+
+  a:hover {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  hr {
+    border: 0;
+    height: 1px;
+    margin: var(--plume-space-12) 0;
+    background: var(--plume-line-soft);
+  }
+
+  code, pre, kbd {
+    font-family: var(--plume-font-mono);
+  }
+
+  code {
+    font-size: 0.9em;
+    padding: 1px 5px;
+    border-radius: var(--plume-radius-xs, 6px);
+    background: var(--plume-inline-code-bg, var(--plume-hover));
+    color: var(--plume-inline-code-fg, var(--plume-ink));
+    border: 1px solid var(--plume-inline-code-ring, var(--plume-line-soft));
+  }
+
+  pre {
+    margin: 0;
+    padding: var(--plume-space-12);
+    border-radius: var(--plume-radius-btn, 10px);
+    background: var(--plume-code-bg, var(--plume-card));
+    color: var(--plume-code-fg, var(--plume-ink));
+    border: 1px solid var(--plume-line-soft);
+    overflow-x: auto;
+    font-size: var(--plume-text-caption);
+    line-height: 1.55;
+  }
+
+  pre code {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: inherit;
+  }
+
+  ::selection {
+    background: var(--plume-accent-soft, rgba(51, 156, 255, 0.2));
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--plume-focus-ring, var(--plume-accent));
+    outline-offset: 1px;
+  }
+
+  /* 极简原生风细滚动条 */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--plume-scrollbar-thumb, rgba(128, 128, 128, 0.22)) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background-color: var(--plume-scrollbar-thumb, rgba(128, 128, 128, 0.22));
+    border-radius: 999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--plume-scrollbar-thumb-hover, rgba(128, 128, 128, 0.36));
+  }
+}
+
+@layer plume-components {
+  /* 排版辅助类（正文字重收敛在 400 / 500 / 600 三档） */
+  .plume-title {
+    font-size: var(--plume-text-h1);
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.015em;
+    color: var(--plume-ink);
+  }
+
+  .plume-heading {
+    font-size: var(--plume-text-h2);
+    font-weight: 600;
+    line-height: 1.35;
+    letter-spacing: -0.01em;
+    color: var(--plume-ink);
+  }
+
+  .plume-subheading {
+    font-size: var(--plume-text-title);
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--plume-ink);
+  }
+
+  .plume-muted {
+    color: var(--plume-ink-muted);
+  }
+
+  .plume-faint {
+    color: var(--plume-ink-faint);
+  }
+
+  .plume-caption {
+    font-size: var(--plume-text-caption);
+    line-height: 1.4;
+    color: var(--plume-ink-muted);
+  }
+
+  .plume-mono {
+    font-family: var(--plume-font-mono);
+  }
+
+  .plume-tnum {
+    font-variant-numeric: tabular-nums;
+  }
+
+  .plume-truncate {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* 布局与容器（Satin 规范：普通卡片零阴影、悬停不上浮；阴影仅用于 Popover 与 Dialog） */
+  .plume-page {
+    padding: var(--plume-space-20) var(--plume-space-24);
+    max-width: 960px;
+    margin: 0 auto;
+  }
+
+  .plume-stack {
+    display: flex;
+    flex-direction: column;
+    gap: var(--plume-space-12);
+  }
+
+  .plume-row {
+    display: flex;
+    align-items: center;
+    gap: var(--plume-space-8);
+  }
+
+  .plume-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--plume-space-8);
+  }
+
+  .plume-section-title {
+    font-size: var(--plume-text-caption);
+    font-weight: 500;
+    color: var(--plume-ink-muted);
+    padding: 0 var(--plume-space-2);
+  }
+
+  .plume-card {
+    background: var(--plume-surface-card, var(--plume-card));
+    border: 1px solid var(--plume-surface-border, var(--plume-line-soft));
+    border-radius: var(--plume-radius-card, 14px);
+    padding: var(--plume-space-16);
+  }
+
+  .plume-card-interactive {
+    transition: background-color var(--plume-dur-instant, 120ms) var(--plume-ease-out),
+      border-color var(--plume-dur-instant, 120ms) var(--plume-ease-out);
+  }
+
+  .plume-card-interactive:hover {
+    background: var(--plume-card-hover);
+    border-color: var(--plume-line);
+  }
+
+  .plume-popover {
+    background: var(--plume-float, var(--plume-elevated));
+    border: 1px solid var(--plume-line-float, var(--plume-line));
+    border-radius: var(--plume-radius-card, 14px);
+    box-shadow: var(--plume-shadow-popover, 0 8px 24px rgba(0, 0, 0, 0.14));
+  }
+
+  .plume-dialog {
+    background: var(--plume-float, var(--plume-elevated));
+    border: 1px solid var(--plume-line-float, var(--plume-line));
+    border-radius: var(--plume-radius-dialog, 18px);
+    box-shadow: var(--plume-shadow-dialog, 0 20px 56px rgba(0, 0, 0, 0.22));
+    padding: var(--plume-space-20);
+  }
+
+  .plume-divider {
+    height: 1px;
+    background: var(--plume-line-soft);
+    flex-shrink: 0;
+  }
+
+  /* 按钮原语 */
+  .plume-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--plume-space-6);
+    height: var(--plume-h-md);
+    padding: 0 var(--plume-space-12);
+    border-radius: var(--plume-radius-btn, 10px);
+    border: 1px solid var(--plume-line);
+    background: var(--plume-card);
+    color: var(--plume-ink);
+    font-size: var(--plume-text-control);
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color var(--plume-dur-instant, 120ms) var(--plume-ease-out),
+      border-color var(--plume-dur-instant, 120ms) var(--plume-ease-out),
+      color var(--plume-dur-instant, 120ms) var(--plume-ease-out),
+      transform var(--plume-dur-instant, 120ms) var(--plume-ease-out);
+  }
+
+  .plume-btn:hover:not(:disabled) {
+    background: var(--plume-card-hover);
+  }
+
+  .plume-btn:active:not(:disabled) {
+    transform: scale(0.97);
+  }
+
+  .plume-btn:disabled {
+    opacity: 0.42;
+    cursor: not-allowed;
+  }
+
+  .plume-btn-primary {
+    background: var(--plume-accent);
+    border-color: transparent;
+    color: var(--plume-on-accent);
+  }
+
+  .plume-btn-primary:hover:not(:disabled) {
+    background: var(--plume-accent);
+    filter: brightness(1.06);
+  }
+
+  .plume-btn-ghost {
+    background: transparent;
+    border-color: transparent;
+    color: var(--plume-ink);
+  }
+
+  .plume-btn-ghost:hover:not(:disabled) {
+    background: var(--plume-hover);
+  }
+
+  .plume-btn-danger {
+    background: var(--plume-danger-soft);
+    border-color: transparent;
+    color: var(--plume-danger);
+  }
+
+  .plume-btn-danger:hover:not(:disabled) {
+    background: var(--plume-danger);
+    color: #ffffff;
+  }
+
+  .plume-btn-sm {
+    height: var(--plume-h-sm);
+    padding: 0 var(--plume-space-8);
+    border-radius: var(--plume-radius-sm, 8px);
+    font-size: var(--plume-text-caption);
+  }
+
+  .plume-btn-lg {
+    height: var(--plume-h-lg);
+    padding: 0 var(--plume-space-16);
+    font-size: var(--plume-text-body);
+  }
+
+  .plume-btn-pill {
+    border-radius: var(--plume-radius-pill, 999px);
+  }
+
+  .plume-icon-btn {
+    width: var(--plume-h-md);
+    padding: 0;
+    border-radius: var(--plume-radius-sm, 8px);
+    border-color: transparent;
+    background: transparent;
+    color: var(--plume-icon, var(--plume-ink-muted));
+  }
+
+  .plume-icon-btn:hover:not(:disabled) {
+    background: var(--plume-hover);
+    color: var(--plume-ink);
+  }
+
+  /* 表单控件 */
+  .plume-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--plume-space-6);
+  }
+
+  .plume-label {
+    font-size: var(--plume-text-small);
+    font-weight: 500;
+    color: var(--plume-ink);
+  }
+
+  .plume-hint {
+    font-size: var(--plume-text-caption);
+    color: var(--plume-ink-muted);
+  }
+
+  .plume-error {
+    font-size: var(--plume-text-caption);
+    color: var(--plume-danger);
+  }
+
+  .plume-input,
+  .plume-select,
+  .plume-textarea {
+    width: 100%;
+    border: 1px solid var(--plume-line);
+    border-radius: var(--plume-radius-btn, 10px);
+    background: var(--plume-input);
+    color: var(--plume-ink);
+    font-size: var(--plume-text-control);
+    transition: border-color var(--plume-dur-instant, 120ms) var(--plume-ease-out),
+      box-shadow var(--plume-dur-instant, 120ms) var(--plume-ease-out);
+  }
+
+  .plume-input,
+  .plume-select {
+    height: var(--plume-h-default);
+    padding: 0 var(--plume-space-10);
+  }
+
+  .plume-textarea {
+    min-height: 76px;
+    padding: var(--plume-space-8) var(--plume-space-10);
+    line-height: 1.5;
+    resize: vertical;
+  }
+
+  .plume-input::placeholder,
+  .plume-textarea::placeholder {
+    color: var(--plume-ink-faint);
+  }
+
+  .plume-input:focus,
+  .plume-select:focus,
+  .plume-textarea:focus {
+    outline: none;
+    border-color: var(--plume-accent);
+    box-shadow: 0 0 0 2px var(--plume-focus-ring);
+  }
+
+  .plume-input:disabled,
+  .plume-select:disabled,
+  .plume-textarea:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* 纯 CSS Satin 开关（直接挂在 <input type="checkbox" class="plume-switch"> 上） */
+  .plume-switch {
+    appearance: none;
+    -webkit-appearance: none;
+    position: relative;
+    width: 34px;
+    height: 20px;
+    margin: 0;
+    flex-shrink: 0;
+    border-radius: var(--plume-radius-pill, 999px);
+    border: 1px solid var(--plume-line);
+    background: var(--plume-line-soft);
+    cursor: pointer;
+    transition: background-color var(--plume-dur-fast, 150ms) var(--plume-ease-out),
+      border-color var(--plume-dur-fast, 150ms) var(--plume-ease-out);
+  }
+
+  .plume-switch::before {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.22);
+    transition: transform var(--plume-dur-fast, 150ms) var(--plume-ease-overshoot);
+  }
+
+  .plume-switch:checked {
+    background: var(--plume-accent);
+    border-color: transparent;
+  }
+
+  .plume-switch:checked::before {
+    transform: translateX(14px);
+  }
+
+  .plume-switch:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* 分段控制器 */
+  .plume-segmented {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--plume-space-2);
+    padding: var(--plume-space-2);
+    border-radius: var(--plume-radius-btn, 10px);
+    background: var(--plume-hover);
+    border: 1px solid var(--plume-line-soft);
+  }
+
+  .plume-segmented-item {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--plume-space-4);
+    height: var(--plume-h-sm);
+    padding: 0 var(--plume-space-10);
+    border: 0;
+    border-radius: var(--plume-radius-sm, 8px);
+    background: transparent;
+    color: var(--plume-ink-muted);
+    font-size: var(--plume-text-caption);
+    font-weight: 500;
+    cursor: pointer;
+    user-select: none;
+    transition: background-color var(--plume-dur-instant, 120ms) var(--plume-ease-out),
+      color var(--plume-dur-instant, 120ms) var(--plume-ease-out);
+  }
+
+  .plume-segmented-item:hover {
+    color: var(--plume-ink);
+  }
+
+  .plume-segmented-item.is-active,
+  .plume-segmented-item[aria-selected="true"] {
+    background: var(--plume-surface-card, var(--plume-card));
+    color: var(--plume-ink);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06);
+  }
+
+  /* 芯片与语义徽章 */
+  .plume-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--plume-space-4);
+    height: var(--plume-h-compact);
+    padding: 0 var(--plume-space-10);
+    border-radius: var(--plume-radius-pill, 999px);
+    border: 1px solid var(--plume-line-soft);
+    background: var(--plume-card);
+    color: var(--plume-ink-muted);
+    font-size: var(--plume-text-caption);
+    font-weight: 500;
+    white-space: nowrap;
+  }
+
+  .plume-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--plume-space-4);
+    height: 20px;
+    padding: 0 7px;
+    border-radius: var(--plume-radius-xs, 6px);
+    background: var(--plume-hover);
+    color: var(--plume-ink-muted);
+    font-size: var(--plume-text-label);
+    font-weight: 500;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .plume-badge-accent {
+    background: var(--plume-accent-soft);
+    color: var(--plume-accent);
+  }
+
+  .plume-badge-success {
+    background: var(--plume-success-soft);
+    color: var(--plume-success);
+  }
+
+  .plume-badge-warning {
+    background: var(--plume-warning-soft);
+    color: var(--plume-warning);
+  }
+
+  .plume-badge-danger {
+    background: var(--plume-danger-soft);
+    color: var(--plume-danger);
+  }
+
+  .plume-kbd {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 20px;
+    height: 20px;
+    padding: 0 5px;
+    border-radius: var(--plume-radius-xs, 6px);
+    border: 1px solid var(--plume-line);
+    background: var(--plume-card);
+    color: var(--plume-ink-muted);
+    font-family: var(--plume-font-mono);
+    font-size: var(--plume-text-micro);
+    line-height: 1;
+  }
+
+  /* 列表与 Satin 表格（0 竖线 + 1px 行横线 + tnum 等宽数字） */
+  .plume-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--plume-space-2);
+  }
+
+  .plume-list-item {
+    display: flex;
+    align-items: center;
+    gap: var(--plume-space-8);
+    min-height: var(--plume-h-form);
+    padding: var(--plume-space-6) var(--plume-space-10);
+    border-radius: var(--plume-radius-sm, 8px);
+    color: var(--plume-ink);
+    transition: background-color var(--plume-dur-instant, 120ms) var(--plume-ease-out);
+  }
+
+  .plume-list-item:hover {
+    background: var(--plume-hover);
+  }
+
+  .plume-list-item.is-active,
+  .plume-list-item[aria-current="true"] {
+    background: var(--plume-accent-soft);
+    color: var(--plume-accent);
+  }
+
+  .plume-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--plume-text-small);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .plume-table th,
+  .plume-table td {
+    padding: var(--plume-space-8) var(--plume-space-10);
+    text-align: left;
+    border: 0;
+    border-bottom: 1px solid var(--plume-line-soft);
+  }
+
+  .plume-table th {
+    font-size: var(--plume-text-caption);
+    font-weight: 500;
+    color: var(--plume-ink-muted);
+  }
+
+  .plume-table tbody tr:hover {
+    background: var(--plume-hover);
+  }
+
+  .plume-table tbody tr:last-child td {
+    border-bottom: 0;
+  }
+
+  /* 语义提示条与空状态 */
+  .plume-callout {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--plume-space-8);
+    padding: var(--plume-space-10) var(--plume-space-12);
+    border-radius: var(--plume-radius-btn, 10px);
+    border: 1px solid var(--plume-line-soft);
+    background: var(--plume-hover);
+    font-size: var(--plume-text-small);
+    color: var(--plume-ink);
+  }
+
+  .plume-callout-accent {
+    background: var(--plume-accent-soft);
+    border-color: transparent;
+  }
+
+  .plume-callout-warning {
+    background: var(--plume-warning-soft);
+    border-color: transparent;
+  }
+
+  .plume-callout-danger {
+    background: var(--plume-danger-soft);
+    border-color: transparent;
+    color: var(--plume-danger);
+  }
+
+  .plume-callout-success {
+    background: var(--plume-success-soft);
+    border-color: transparent;
+  }
+
+  .plume-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--plume-space-8);
+    padding: var(--plume-space-32) var(--plume-space-20);
+    text-align: center;
+    color: var(--plume-ink-muted);
+  }
+}
+
+/* Plume 跨插件隔离 WebView 统一 UI 骨架屏基础原语（保持向后兼容）。 */
 @keyframes plume-skeleton-shimmer {
   0% {
     transform: translate3d(-100%, 0, 0);
@@ -22,7 +742,7 @@
   overflow: hidden;
   display: block;
   background-color: var(--plume-skeleton-base, rgba(128, 128, 128, 0.12));
-  border-radius: 6px;
+  border-radius: var(--plume-radius-xs, 6px);
   pointer-events: none;
   user-select: none;
 }
@@ -48,7 +768,7 @@
 }
 
 .plume-skeleton-pill {
-  border-radius: 999px;
+  border-radius: var(--plume-radius-pill, 999px);
 }
 
 .plume-skeleton-circle {
@@ -75,12 +795,23 @@
 .plume-skeleton-card {
   background: var(--plume-surface-card, var(--plume-card, #ffffff));
   border: 1px solid var(--plume-surface-border, var(--plume-skeleton-border, var(--plume-line-soft, rgba(128, 128, 128, 0.14))));
-  border-radius: var(--plume-radius-card, 10px);
+  border-radius: var(--plume-radius-card, 14px);
   pointer-events: none;
   user-select: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  :root {
+    --plume-dur-instant: 0ms;
+    --plume-dur-fast: 0ms;
+    --plume-dur-normal: 0ms;
+    --plume-dur-slow: 0ms;
+  }
+
+  .plume-btn:active:not(:disabled) {
+    transform: none;
+  }
+
   .plume-skeleton::after {
     display: none;
     animation: none;
