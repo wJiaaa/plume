@@ -432,10 +432,10 @@ func (a *view) buildComposerRichInput(p composerRichInputParams) {
 		MinLines:     1,
 		MaxLines:     8,
 		MaxHeight:    func() float32 { return winSize.Get().Height / 3 },
-		PadTop:       14,
-		PadRight:     18,
-		PadBottom:    11, // 叠加下方 composer-bar 的 PaddingTop(2) 与按钮行内居中余量(1) 合计 14px，与 PadTop(14) 精确对称居中
-		PadLeft:      18,
+		PadTop:       uicomposer.InputPadTop,
+		PadRight:     uicomposer.InputPadRight,
+		PadBottom:    uicomposer.InputPadBottom,
+		PadLeft:      uicomposer.InputPadLeft,
 		AutoFocus:    (centered && !hasHumanCard) || pendingFocus,
 		Ref:          pc.inputEl,
 		TokensVersion: func() int {

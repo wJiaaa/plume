@@ -55,9 +55,11 @@ type SendButtonSpec struct {
 	// Mode 返回当前形态；组件内部会用 Memo 稳定它。
 	Mode      func() SendMode
 	SendLabel func() string
-	StopLabel func() string
-	OnSend    func()
-	OnStop    func()
+	// SendTooltip 可选；为空时回退使用 SendLabel。
+	SendTooltip func() string
+	StopLabel   func() string
+	OnSend      func()
+	OnStop      func()
 	// Reduced 为真时缩放瞬切；nil 时跟随系统「减弱动效」。
 	Reduced func() bool
 }
@@ -94,11 +96,20 @@ func SendButton(spec SendButtonSpec) ui.Element {
 		}
 		return readLabel(spec.SendLabel)
 	}
+	tooltip := func() string {
+		if mode.Get() == SendStop {
+			return readLabel(spec.StopLabel)
+		}
+		if spec.SendTooltip != nil {
+			return spec.SendTooltip()
+		}
+		return readLabel(spec.SendLabel)
+	}
 	isStop := ui.NewMemo(func() bool { return mode.Get() == SendStop })
 	btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:          spec.Key,
 		Label:        label,
-		Tooltip:      label,
+		Tooltip:      tooltip,
 		Tone:         primitive.ToneBare,
 		Width:        SendButtonSize,
 		Height:       SendButtonSize,

@@ -19,10 +19,10 @@ import (
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
-	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/markdown"
+	uicomposer "plume/internal/ui/engines/richinput/composer"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -470,12 +470,15 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 		a.app.Signals.Notify(kit.DomainChat)
 	}
 
-	box := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msgedit-%d", m.Id))).Style(
-		s.Width(s.Fill), s.BorderWidth(1), s.Padding(12, 16), s.Gap(8),
+	hovered := ui.NewSignal(false)
+	box := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msgedit-%d", m.Id)))
+	box.Style(
+		s.Width(s.Fill), s.Overflow(s.Clip), s.BorderWidth(1), theme.HoverOf(pal),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RBubble), s.BorderColor(cur.LineFloat), s.Background(cur.Card))
+			// 编辑框打开即聚焦，外观按用户要求固定对齐底部输入框的静止态，不随聚焦加深描边或阴影。
+			return uicomposer.CardSurface(cur, false, hovered.Get())
 		}),
-	).OnKey(func(ev ui.KeyEvent) bool {
+	).OnHover(hovered.Set).OnKey(func(ev ui.KeyEvent) bool {
 		if ev.Key == ui.KeyEscape && ev.Mods == 0 {
 			cancelEdit()
 			return true
@@ -483,9 +486,15 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 		return false
 	})
 	box.Children(func() {
+		fontSize := a.app.Prefs.FontSizeValue()
+		if fontSize <= 0 {
+			fontSize = uicomposer.DefaultFontSize
+		}
 		in := ui.TextAreaBase(draftSig).Lines(1, 12)
 		in.Key(paneScopedKey(cp, fmt.Sprintf("msgedit-in-%d", m.Id))).Label(func() string { return readMsgs().ChatEditMessageLabel() }).Style(
-			s.FontSize(a.app.Prefs.FontSizeValue()), s.LineHeight(1.6), s.TextColor(palInk(pal)), s.CaretColor(palInk(pal)),
+			s.Width(s.Fill),
+			s.Padding(uicomposer.InputPadTop, uicomposer.InputPadRight, uicomposer.InputPadBottom, uicomposer.InputPadLeft),
+			s.FontSize(fontSize), s.LineHeight(uicomposer.DefaultLineHeight), s.TextColor(palInk(pal)), s.CaretColor(palInk(pal)),
 		).AutoFocus().ContextMenu(theme.EditContextMenu)
 		m.InlineEditHandle = in.Element
 		if m.InlineEditFocus {
@@ -504,34 +513,35 @@ func (a *view) buildInlineMessageEditorFor(view *state.SessionView, cp *pane.Cha
 			return false
 		})
 
+		readRed := a.reducedReader(pal)
 		canSubmitMemo := ui.NewMemo(func() bool {
 			return strings.TrimSpace(draftSig.Get()) != "" || len(m.Images) > 0 || len(m.FileRefs) > 0
 		})
-		ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(6), s.Align(s.Center)).Children(func() {
-			action.Button(action.ButtonSpec{
-				Key:        paneScopedKey(cp, fmt.Sprintf("msgedit-cancel-%d", m.Id)),
-				Label:      locales.CommonCancel,
-				Tooltip:    locales.ChatCancelShortcut,
-				Icon:       icons.Close,
-				IconSize:   13,
-				Tone:       action.ToneGhost,
-				Size:       action.SizeMD,
-				FontWeight: theme.WeightMedium,
-				OnClick:    cancelEdit,
+		ui.Row().Style(
+			s.Width(s.Fill),
+			s.Padding(uicomposer.BarPadTop, uicomposer.BarPadRight, uicomposer.BarPadBottom, uicomposer.BarPadLeft),
+			s.Align(s.Center), s.Justify(s.End), s.Gap(uicomposer.BarGap),
+		).Children(func() {
+			uicomposer.ToolButton(uicomposer.ToolButtonSpec{
+				Key:     paneScopedKey(cp, fmt.Sprintf("msgedit-cancel-%d", m.Id)),
+				Icon:    icons.Close,
+				Label:   func() string { return readMsgs().CommonCancel() },
+				Tooltip: func() string { return readMsgs().ChatCancelShortcut() },
+				OnClick: cancelEdit,
+				Reduced: readRed,
 			})
-			ui.DynamicOn(canSubmitMemo.Get, func(canSubmit bool) {
-				action.Button(action.ButtonSpec{
-					Key:        paneScopedKey(cp, fmt.Sprintf("msgedit-ok-%d", m.Id)),
-					Label:      locales.CommonSend,
-					Tooltip:    locales.ChatSendShortcut,
-					Icon:       icons.Check,
-					IconSize:   13,
-					Tone:       action.TonePrimary,
-					Size:       action.SizeMD,
-					FontWeight: theme.WeightMedium,
-					Disabled:   func() bool { return !canSubmit },
-					OnClick:    submitEdit,
-				})
+			uicomposer.SendButton(uicomposer.SendButtonSpec{
+				Key: paneScopedKey(cp, fmt.Sprintf("msgedit-ok-%d", m.Id)),
+				Mode: func() uicomposer.SendMode {
+					if canSubmitMemo.Get() {
+						return uicomposer.SendReady
+					}
+					return uicomposer.SendIdle
+				},
+				SendLabel:   func() string { return readMsgs().CommonSend() },
+				SendTooltip: func() string { return readMsgs().ChatSendShortcut() },
+				OnSend:      submitEdit,
+				Reduced:     readRed,
 			})
 		})
 	})
