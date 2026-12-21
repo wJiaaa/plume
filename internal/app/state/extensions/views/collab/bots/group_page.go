@@ -45,8 +45,7 @@ func (p *pageCtrl) buildGroupHeader(id string, c *groupConv) {
 	group := func() groupRecord { return ws.readGroup(id) }
 	ui.Row().Key("bots-ghdr-"+id).Style(
 		s.Width(s.Fill), s.Height(headerHeight), s.Padding(0, theme.Space16), s.Gap(theme.Space10),
-		s.Align(s.Center), s.NoShrink(true), s.BorderWidth(0, 0, 1, 0),
-		s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+		s.Align(s.Center), s.NoShrink(true),
 	).Children(func() {
 		buildAvatarPile("bots-ghdr-pile-"+id, p.deps, func() []string { return pileKeys(ws, group()) }, pileHeaderSize,
 			func(cur theme.Palette) s.Color { return cur.WindowBg })

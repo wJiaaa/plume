@@ -134,7 +134,7 @@ func (t *timeline) build() {
 		_ = c.rev.Get()
 		return c.loaded && len(c.msgs) == 0
 	}
-	// 外面包一层给「回到底部」浮钮做绝对定位参照，尺寸与原来的滚动容器一致。
+	// 外面包一层给边缘渐隐和「回到底部」浮钮做绝对定位参照，尺寸与滚动容器一致且不盖住顶栏。
 	ui.Column().Key("bots-tl-frame-"+c.gid).Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
 		layout.NativeScroll("bots-tl-"+c.gid, t.scroll, layout.NativeScrollOptions{ShowBarOnHover: true, FollowEnd: true}, func() {
 			ui.Column().Key("bots-tl-outer-"+c.gid).Style(
@@ -147,6 +147,14 @@ func (t *timeline) build() {
 					ui.Show(func() bool { return queued() != "" }, func() { t.buildQueued(queued) })
 				})
 			})
+		})
+		// 拍档输入框不浮动，但底部渐隐复用主对话浮动档位且不补实底；停在最底端时收起以免切到操作行。
+		layout.BuildScrollEdgeFades(layout.ScrollEdgeFadeSpec{
+			Key:          "bots-tl-" + c.gid,
+			ScrollOffset: t.scroll.Y,
+			ContentBelow: func() float32 { return max(0, t.scroll.MaxY()-t.scroll.Y()) },
+			AtEnd:        func() bool { return t.scroll.MaxY()-t.scroll.Y() <= 1 },
+			BottomMode:   func() layout.BottomEdgeFadeMode { return layout.BottomEdgeFadeDeep },
 		})
 		if back := t.p.deps.BackToBottom; back != nil {
 			back(pluginsurface.BackToBottomSpec{
