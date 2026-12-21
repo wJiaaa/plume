@@ -363,52 +363,49 @@ type ownerSelectSpec struct {
 // buildOwnerSelect 渲染「群主」下拉：列出成员；还没选成员时提示先选，点了也不展开。
 func buildOwnerSelect(ws *botsWorkspace, sp ownerSelectSpec) {
 	open := ui.NewSignal(false)
-	var anchor ui.Element
-	form.Select(form.SelectSpec{
-		Key:         sp.key,
-		Label:       locales.BotsGroupOwner(),
-		Value:       func() string { return ws.botName(sp.value()) },
-		Placeholder: locales.BotsGroupOwnerPickFirst(),
-		Width:       defaultSelectSize,
-		Open:        open.Get,
-		Ref:         &anchor,
-		OnClick: func() {
-			if len(ui.Untrack(sp.members)) > 0 {
-				open.Set(!open.Peek())
+	sel := form.SelectMenu(form.SelectMenuSpec{
+		Select: form.SelectSpec{
+			Key:         sp.key,
+			Label:       locales.BotsGroupOwner(),
+			Value:       func() string { return ws.botName(sp.value()) },
+			Placeholder: locales.BotsGroupOwnerPickFirst(),
+			Width:       defaultSelectSize,
+		},
+		Open:      open,
+		MaxHeight: 320,
+		Align:     overlay.AlignStart,
+		Options: func() []form.SelectOption {
+			// 菜单只在打开期间存在，选项按打开时的成员生成即可。
+			members := ui.Untrack(sp.members)
+			cur := ui.Untrack(sp.value)
+			opts := make([]form.SelectOption, 0, len(members))
+			for _, id := range members {
+				value := id
+				opts = append(opts, form.SelectOption{
+					Key:      sp.key + "-opt-" + value,
+					Title:    ui.Untrack(func() string { return ws.botName(value) }),
+					Selected: cur == value,
+					OnClick: func() {
+						if value != ui.Untrack(sp.value) {
+							sp.onPick(value)
+						}
+					},
+				})
 			}
+			return opts
 		},
 	})
-	overlay.PopoverHost(open.Get, overlay.PopoverHostOptions{}, func() {
-		overlay.Popover(overlay.PopoverSpec{
-			Key:       sp.key + "-pop",
-			Anchor:    anchor,
-			Placement: overlay.PlacementBottom,
-			Align:     overlay.AlignStart,
-			WidthMode: overlay.WidthMatchAnchor,
-			MaxHeight: 320,
-			Surface:   overlay.SurfaceMenu,
-			Role:      ui.RoleMenu,
-			Label:     locales.BotsGroupOwner,
-			OnClose:   func() { open.Set(false) },
-			Body: func(_ ui.Element) {
-				// 菜单只在打开期间存在，选项按打开时的成员生成即可。
-				for _, id := range ui.Untrack(sp.members) {
-					value := id
-					overlay.MenuItem(overlay.MenuItemSpec{
-						Key:              sp.key + "-opt-" + value,
-						Title:            ui.Untrack(func() string { return ws.botName(value) }),
-						Selected:         func() bool { return sp.value() == value },
-						ReserveCheckSlot: true,
-						OnClick: func() {
-							open.Set(false)
-							if value != ui.Untrack(sp.value) {
-								sp.onPick(value)
-							}
-						},
-					})
-				}
-			},
-		})
+	// 因为成员为空时须禁止展开但保持控件外观不变灰，所以经无头 Disabled + DimDisabled(false) 阻断交互且不闪空浮层。
+	sel.Disabled(func() bool { return len(sp.members()) == 0 }).DimDisabled(false)
+	firstEmptyWatch := true
+	ui.Watch(func() bool { return len(sp.members()) == 0 }, func(empty, _ bool) {
+		if firstEmptyWatch {
+			firstEmptyWatch = false
+			return
+		}
+		if empty && open.Peek() {
+			open.Set(false)
+		}
 	})
 }
 

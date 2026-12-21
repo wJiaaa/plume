@@ -29,6 +29,7 @@ func TestMarkdownCodecRoundTripAndNoEscape(t *testing.T) {
 		{name: "task_list", md: "- [ ] todo item\n- [x] done item"},
 		{name: "quote_and_nested", md: "> quote line\n> > nested quote"},
 		{name: "code_block_with_lang", md: "before\n```go\nfmt.Println(\"hi\")\nx := a_b[0]\n```\nafter"},
+		{name: "adjacent_code_blocks_diff_lang", md: "```go\na := 1\n```\n```py\nb = 2\n```"},
 		{name: "code_block_with_triple_backticks", md: "````md\n```go\nfmt.Println()\n```\n````"},
 		{name: "quoted_code_block", md: "> ```sh\n> echo hi\n> ```"},
 		{name: "unclosed_fence_preserved", md: "```go\nfmt.Println(\"draft\")"},
@@ -78,15 +79,23 @@ func TestParseMarkdownDetailsAndSafety(t *testing.T) {
 		t.Fatalf("expected outer spaces outside markers, got %q", got)
 	}
 
-	// CodeBlockLang / CodeBlockLangID 互转。
-	if id := CodeBlockLangID(" go "); id != "lang:go" {
-		t.Fatalf("CodeBlockLangID = %q", id)
+	// 多行代码块逐段写入原生 ParagraphStyle.CodeInfo（不占用 ID），连续同语言合并、不同语言分段。
+	multiCode := ParseMarkdown("```go\na := 1\nb := 2\n```\n```py\nc = 3\n```")
+	if multiCode.ParagraphCount() != 3 {
+		t.Fatalf("multiCode ParagraphCount = %d, want 3", multiCode.ParagraphCount())
 	}
-	if lang := CodeBlockLang("lang:typescript"); lang != "typescript" {
-		t.Fatalf("CodeBlockLang = %q", lang)
+	var codeStyles []richtext.ParagraphStyle
+	for _, p := range multiCode.Paragraphs() {
+		codeStyles = append(codeStyles, p.Style)
 	}
-	if CodeBlockLangID("   ") != "" || CodeBlockLang("other:go") != "" {
-		t.Fatalf("unexpected non-empty lang conversion")
+	if !codeStyles[0].CodeBlock || codeStyles[0].CodeInfo != "go" || codeStyles[0].ID != "" {
+		t.Fatalf("para 0 style = %+v, want CodeBlock CodeInfo=go ID=\"\"", codeStyles[0])
+	}
+	if !codeStyles[1].CodeBlock || codeStyles[1].CodeInfo != "go" || codeStyles[1].ID != "" {
+		t.Fatalf("para 1 style = %+v, want CodeBlock CodeInfo=go ID=\"\"", codeStyles[1])
+	}
+	if !codeStyles[2].CodeBlock || codeStyles[2].CodeInfo != "py" || codeStyles[2].ID != "" {
+		t.Fatalf("para 2 style = %+v, want CodeBlock CodeInfo=py ID=\"\"", codeStyles[2])
 	}
 }
 
@@ -209,14 +218,14 @@ func TestStateReplaceMarkdownUndoAndStyles(t *testing.T) {
 	val := "# 原标题\n原正文"
 	st.SetMarkdown(val, &val)
 
-	// 替换为带语言的代码块，验证段落样式与语言 ID 均生效且单步撤销可还原原文档。
+	// 替换为带语言的代码块，验证段落样式与语言 CodeInfo 均生效且单步撤销可还原原文档。
 	codeMD := "```go\nfmt.Println(1)\n```"
 	st.ReplaceMarkdown(codeMD, &val)
 	if val != codeMD || st.Markdown() != codeMD {
 		t.Fatalf("ReplaceMarkdown to code block failed: val=%q md=%q", val, st.Markdown())
 	}
-	if gotLang := CodeBlockLang(st.EnsureDoc().Text().ParagraphStyleAt(0).ID); gotLang != "go" {
-		t.Fatalf("ReplaceMarkdown should preserve code block lang ID, got %q", gotLang)
+	if gotLang := st.EnsureDoc().Text().ParagraphStyleAt(0).CodeInfo; gotLang != "go" {
+		t.Fatalf("ReplaceMarkdown should preserve code block CodeInfo, got %q", gotLang)
 	}
 
 	// 替换为空字符串应彻底清掉代码块样式，且支持撤销回代码块、再撤销回原标题。

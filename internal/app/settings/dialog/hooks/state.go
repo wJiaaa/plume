@@ -149,7 +149,6 @@ type State struct {
 	Scope             Scope
 	SelectedProjectID string
 	ProjectMenuOpen   bool
-	ProjectAnchor     ui.Element
 
 	LoadedKey   string
 	UserSet     corehooks.HookSet
@@ -239,16 +238,6 @@ func (s *State) notifyPage() {
 		s.scopeSegSig.Set(wantSeg)
 	}
 	s.pageRev.Set(s.pageRev.Peek() + 1)
-}
-
-func (s *State) setProjectMenuOpen(open bool) {
-	if s == nil {
-		return
-	}
-	s.ProjectMenuOpen = open
-	if s.projectMenuSig != nil {
-		s.projectMenuSig.Set(open)
-	}
 }
 
 func (s *State) openEditorCreate(ev corehooks.Event) {

@@ -5,6 +5,8 @@ package browser
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -18,6 +20,7 @@ import (
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -159,14 +162,34 @@ func (st *browserSettingsState) buildSearchCard(r ui.Reader[theme.Palette]) {
 					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted),
 				)
 			})
-			form.Select(form.SelectSpec{
-				Key:   "browser-set-engine-sel",
-				Value: func() string { return settingsSearchEngineLabel(st.engineSig.Get()) },
-				Width: 156,
-				Open:  st.engineMenuOpenSig.Get,
-				Ref:   &st.engineAnchor,
-				OnClick: func() {
-					st.setEngineMenuOpen(!st.engineMenuOpenSig.Peek())
+			form.SelectMenu(form.SelectMenuSpec{
+				Select: form.SelectSpec{
+					Key:   "browser-set-engine-sel",
+					Value: func() string { return settingsSearchEngineLabel(st.engineSig.Get()) },
+					Width: 156,
+				},
+				Open:      st.engineMenuOpenSig,
+				MenuWidth: 180,
+				Align:     overlay.AlignEnd,
+				Options: func() []form.SelectOption {
+					cur := st.engineSig.Peek()
+					opts := make([]form.SelectOption, 0, len(browserSettingsEngines)+1)
+					for _, eng := range browserSettingsEngines {
+						id := eng.id
+						opts = append(opts, form.SelectOption{
+							Key:      "browser-eng-" + id,
+							Title:    eng.name,
+							Selected: cur == id,
+							OnClick:  func() { st.setSearchEngine(id) },
+						})
+					}
+					opts = append(opts, form.SelectOption{
+						Key:      "browser-eng-custom",
+						Title:    "Custom URL",
+						Selected: cur == browserSettingsCustomEngineID,
+						OnClick:  func() { st.setSearchEngine(browserSettingsCustomEngineID) },
+					})
+					return opts
 				},
 			})
 		})
@@ -223,14 +246,28 @@ func (st *browserSettingsState) buildZoomCard(r ui.Reader[theme.Palette]) {
 					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(inkMuted),
 				)
 			})
-			form.Select(form.SelectSpec{
-				Key:   "browser-set-zoom-sel",
-				Value: func() string { return settingsFormatZoomPercent(st.defaultZoomSig.Get()) },
-				Width: 112,
-				Open:  st.zoomMenuOpenSig.Get,
-				Ref:   &st.zoomAnchor,
-				OnClick: func() {
-					st.setZoomMenuOpen(!st.zoomMenuOpenSig.Peek())
+			form.SelectMenu(form.SelectMenuSpec{
+				Select: form.SelectSpec{
+					Key:   "browser-set-zoom-sel",
+					Value: func() string { return settingsFormatZoomPercent(st.defaultZoomSig.Get()) },
+					Width: 112,
+				},
+				Open:      st.zoomMenuOpenSig,
+				MenuWidth: 136,
+				Align:     overlay.AlignEnd,
+				Options: func() []form.SelectOption {
+					curZoom := st.defaultZoomSig.Peek()
+					opts := make([]form.SelectOption, 0, len(browserSettingsZoomPresets))
+					for _, z := range browserSettingsZoomPresets {
+						zoom := z
+						opts = append(opts, form.SelectOption{
+							Key:      fmt.Sprintf("browser-zoom-opt-%d", int(math.Round(zoom*100))),
+							Title:    settingsFormatZoomPercent(zoom),
+							Selected: math.Abs(curZoom-zoom) < 0.01,
+							OnClick:  func() { st.setDefaultZoom(zoom) },
+						})
+					}
+					return opts
 				},
 			})
 		})
@@ -403,16 +440,7 @@ func (st *browserSettingsState) buildChromeSyncCard(r ui.Reader[theme.Palette]) 
 				ui.Text(locales.BrowserSettingsChromeProfileTitle).Style(
 					s.FontSize(theme.FontCaption), s.TextColor(inkMuted), s.Grow(1), s.MinWidth(0),
 				)
-				form.Select(form.SelectSpec{
-					Key:   "browser-set-chrome-profile-sel",
-					Value: st.selectedProfileDisplayLabel,
-					Width: 168,
-					Open:  st.profileMenuOpenSig.Get,
-					Ref:   &st.profileAnchor,
-					OnClick: func() {
-						st.setProfileMenuOpen(!st.profileMenuOpenSig.Peek())
-					},
-				})
+				st.buildProfileSelect()
 				action.IconButton(action.IconSpec{
 					Key:        "browser-chrome-profiles-refresh",
 					Icon:       icons.RefreshCw,

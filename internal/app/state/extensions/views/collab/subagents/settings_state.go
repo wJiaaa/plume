@@ -190,7 +190,6 @@ type settingsEditorState struct {
 	initialScope     string
 	scope            string
 	avatarBtn        ui.Element
-	scopeBtn         ui.Element
 	nameHandle       ui.Element
 	descHandle       ui.Element
 	scroll           *ui.ScrollState

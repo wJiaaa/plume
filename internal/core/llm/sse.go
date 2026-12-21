@@ -14,6 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/egoist/mygo/netproxy"
+
 	"plume/internal/infra/locales"
 	"plume/internal/infra/netguard"
 )
@@ -26,11 +28,12 @@ const (
 )
 
 // DefaultStreamHTTPClient 设置连接、TLS 与首字节响应头超时（不设总 Client.Timeout，避免打断正常长流式回复），
+// 通过 mygo/netproxy 对齐系统代理（回环直连 → 环境变量优先 → 系统全局代理与 PAC），
 // 并默认拦截跨源重定向防止 x-api-key、Authorization 与 307/308 正文泄露至第三方源。
 var DefaultStreamHTTPClient = &http.Client{
 	CheckRedirect: RejectCrossOriginRedirect,
 	Transport: &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
+		Proxy:                 netproxy.Proxy,
 		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout:   15 * time.Second,
 		ResponseHeaderTimeout: 60 * time.Second,

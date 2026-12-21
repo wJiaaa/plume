@@ -161,7 +161,6 @@ func (a *view) buildGlobalOverlaysWithTop(drawerTop float32, drawerTopFn func() 
 		}, kit.DomainOverlays, kit.DomainComposer)
 	}
 	a.buildNotifyMenu(win)
-	callOverlay(b.BuildRailMeterPopover)
 
 	// 按持久 PaneScope 分别挂载主/副分屏与可见子窗格的独立弹层宿主，彻底隔离左右分屏菜单与补全锚点。
 	panesMemo := ui.NewMemoFunc(func() []string {

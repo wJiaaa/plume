@@ -284,28 +284,20 @@ func (a *view) buildAboutProgressBlock(r ui.Reader[theme.Palette], m locales.Mes
 		return a.app.HostRuntime.Upd.Status == state.UpdateDownloading || a.app.HostRuntime.Upd.Status == state.UpdatePaused
 	}, func() {
 		ui.Column().Style(s.Width(s.Fill), s.Padding(0, theme.Space16, 12, theme.Space16), s.Gap(6)).Children(func() {
-			track := ui.Box().Key("update-progress-track").Style(s.Width(s.Fill), s.Height(4))
-			track.Draw(func(painter *ui.Painter, rect ui.Rect) {
-				cur := r.Peek()
-				ratio := a.updateProgressRatio()
-				barCol := cur.Accent
-				if a.app.HostRuntime.Upd.Status == state.UpdatePaused {
-					barCol = cur.Warning
-				}
-				painter.Fill(rect, cur.LineSoft, 2)
-				if ratio > 0 {
-					painter.Fill(ui.Rect{X: rect.X, Y: rect.Y, W: rect.W * ratio, H: rect.H}, barCol, 2)
-				}
-			})
-			theme.RepaintOn(track, r)
-			firstSync := true
-			ui.Watch(func() uint64 { return a.app.Signals.Watch(kit.DomainSettings) }, func(_, _ uint64) {
-				if firstSync {
-					firstSync = false
-					return
-				}
-				track.Repaint()
-			})
+			ui.ProgressBar(func() float64 {
+				_ = a.app.Signals.Watch(kit.DomainSettings)
+				return max(0, min(1, float64(a.updateProgressRatio())))
+			}).Key("update-progress-track").Style(
+				s.Width(s.Fill), s.MinWidth(0), s.Height(4), s.Radius(2),
+				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+					_ = a.app.Signals.Watch(kit.DomainSettings)
+					if a.app.HostRuntime.Upd.Status == state.UpdatePaused {
+						return cur.Warning
+					}
+					return cur.Accent
+				})),
+			)
 			primitive.Text(primitive.TextSpec{
 				Key:         "about-update-progress-meta",
 				Size:        primitive.SizeLabel,

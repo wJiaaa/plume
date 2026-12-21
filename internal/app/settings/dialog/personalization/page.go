@@ -7,9 +7,11 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/core/agent/prompt"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -17,13 +19,24 @@ import (
 
 const savedFeedbackDuration = 2 * time.Second
 
-// BuildPage 渲染「设置 › 个性化」主内容区（浮层弹窗由 BuildOverlays 挂载）。
+var allToneChoices = []prompt.Tone{
+	prompt.ToneFriendly,
+	prompt.ToneProfessional,
+	prompt.ToneConcise,
+	prompt.ToneCandid,
+	prompt.ToneHumorous,
+}
+
+// BuildPage 渲染「设置 › 个性化」主内容区（模态弹窗由 BuildOverlays 挂载）。
 func BuildPage(m locales.Messages, st *State, host Host) {
 	if st == nil {
 		return
 	}
 	st.mount(host)
 	ui.OnCleanup(st.cancelSavedFeedback)
+	ui.Watch(st.toneMenuOpenSig.Get, func(open, _ bool) {
+		st.ToneMenuOpen = open
+	})
 
 	ui.Column().Key("pers-page").Style(s.Width(s.Fill), s.Gap(22)).Children(func() {
 		table.PageHeader(table.PageHeaderSpec{
@@ -140,7 +153,7 @@ func buildInstructionsSection(m locales.Messages, st *State, host Host) {
 	})
 }
 
-func buildToneSection(m locales.Messages, st *State, _ Host) {
+func buildToneSection(m locales.Messages, st *State, host Host) {
 	r := theme.Reader()
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
@@ -157,15 +170,38 @@ func buildToneSection(m locales.Messages, st *State, _ Host) {
 				ui.Text(m.PersonalizationToneTitle()).Style(s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink))
 				ui.Text(m.PersonalizationToneDetail()).Style(s.FontSize(theme.FontCaption), s.TextColor(inkMuted))
 			})
-			form.Select(form.SelectSpec{
-				Key:   "pers-tone-select",
-				Label: m.PersonalizationToneTitle(),
-				Value: func() string { return toneLabel(st.toneSig.Get(), m) },
-				Width: 210,
-				Open:  st.toneMenuOpenSig.Get,
-				Ref:   &st.ToneAnchor,
-				OnClick: func() {
-					st.setToneMenuOpen(!st.ToneMenuOpen)
+			form.SelectMenu(form.SelectMenuSpec{
+				Select: form.SelectSpec{
+					Key:   "pers-tone-select",
+					Label: m.PersonalizationToneTitle(),
+					Value: func() string { return toneLabel(st.toneSig.Get(), m) },
+					Width: 210,
+				},
+				Open:      st.toneMenuOpenSig,
+				MenuWidth: 220,
+				Align:     overlay.AlignEnd,
+				Options: func() []form.SelectOption {
+					cur := st.toneSig.Peek()
+					if cur == "" {
+						cur = prompt.ToneFriendly
+					}
+					opts := make([]form.SelectOption, 0, len(allToneChoices))
+					for _, tc := range allToneChoices {
+						tone := tc
+						opts = append(opts, form.SelectOption{
+							Key:      "pers-tone-opt-" + string(tone),
+							Title:    toneLabel(tone, m),
+							Selected: cur == tone,
+							OnClick: func() {
+								st.toneSig.Set(tone)
+								st.ToneMenuOpen = false
+								if host.SelectTone != nil {
+									host.SelectTone(tone)
+								}
+							},
+						})
+					}
+					return opts
 				},
 			})
 		})

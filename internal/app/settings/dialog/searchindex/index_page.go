@@ -17,6 +17,7 @@ import (
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/motion"
@@ -34,6 +35,9 @@ func BuildIndexPage(st *IndexState, host IndexHost) {
 	})
 	ui.Watch(st.focusSig.Get, func(cur, _ string) {
 		st.FocusField = cur
+	})
+	ui.Watch(st.projectMenuSig.Get, func(open, _ bool) {
+		st.ProjectMenuOpen = open
 	})
 
 	ic := host.Icons.Resolve()
@@ -151,14 +155,7 @@ func buildWorkspaceHeaderRow(st *IndexState, host IndexHost, wsRoot, wsName stri
 		s.Align(s.Center), s.GapX(theme.Space12), s.GapY(theme.Space8), s.Wrap(true),
 	).Children(func() {
 		if len(host.Projects) > 1 {
-			form.Select(form.SelectSpec{
-				Key:     "index-ws-select",
-				Value:   func() string { return wsName },
-				Width:   240,
-				Open:    st.projectMenuSig.Get,
-				Ref:     &st.ProjectAnchor,
-				OnClick: func() { st.setProjectMenu(!st.ProjectMenuOpen) },
-			}).Label(locales.SidxWorkspaceLabel)
+			buildWorkspaceSelectMenu(st, host, wsName, ic)
 			ui.Spacer()
 		} else {
 			ui.Row().Style(s.Grow(1), s.Basis(200), s.MinWidth(0), s.MaxWidth(s.Percent(100)), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
@@ -197,6 +194,60 @@ func buildWorkspaceHeaderRow(st *IndexState, host IndexHost, wsRoot, wsName stri
 			})
 		})
 	})
+}
+
+func buildWorkspaceSelectMenu(st *IndexState, host IndexHost, wsName string, ic Icons) {
+	scopedPal, hasScoped := theme.Scoped()
+	sel := form.Select(form.SelectSpec{
+		Key:   "index-ws-select",
+		Value: func() string { return wsName },
+		Width: 240,
+		Open:  st.projectMenuSig.Get,
+	}).Label(locales.SidxWorkspaceLabel)
+	m := sel.MenuBase(st.projectMenuSig)
+	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
+	sel.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
+	place := overlay.MenuPopupPlacement(overlay.AlignStart, false)
+
+	renderPopup := func(panel ui.Element) {
+		panel.Label(locales.SidxWorkspaceLabel)
+		wsRoot, _ := activeWorkspace(st, host)
+		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
+			Key:       "index-ws-popover",
+			Anchor:    sel,
+			Align:     overlay.AlignStart,
+			Width:     260,
+			MaxHeight: overlay.PopoverMaxHeight,
+		}, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				for _, raw := range host.Projects {
+					pr := raw
+					selected := pr.RootPath == wsRoot
+					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+						Key:              "index-ws-opt-" + pr.ID,
+						Title:            pr.Name,
+						Label:            locales.SidxWorkspaceLabel() + " · " + pr.Name,
+						Icon:             ic.Folder,
+						IconSize:         14,
+						Selected:         func() bool { return selected },
+						ReserveCheckSlot: true,
+						OnClick: func() {
+							st.SelectWorkspace(pr.RootPath)
+						},
+					})
+				}
+			})
+		})
+	}
+
+	m.Popup(func(panel ui.Element) {
+		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
+		if hasScoped {
+			theme.With(scopedPal, func() { renderPopup(panel) })
+			return
+		}
+		renderPopup(panel)
+	}, place)
 }
 
 func buildStatsStrip(st *IndexState) {

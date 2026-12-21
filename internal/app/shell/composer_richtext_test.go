@@ -171,8 +171,8 @@ func TestComposerRichTextLiveMarkdownEditAndSend(t *testing.T) {
 	if !paras[3].Style.Quote {
 		t.Fatalf("第 3 段应为引用，实际 %+v", paras[3].Style)
 	}
-	if !paras[4].Style.CodeBlock || richinput.CodeBlockLang(paras[4].Style.ID) != "go" {
-		t.Fatalf("第 4 段应为 lang:go 代码块，实际 %+v", paras[4].Style)
+	if !paras[4].Style.CodeBlock || paras[4].Style.CodeInfo != "go" {
+		t.Fatalf("第 4 段应为 CodeInfo=go 代码块，实际 %+v", paras[4].Style)
 	}
 	hasLink := false
 	for _, r := range paras[5].Runs {

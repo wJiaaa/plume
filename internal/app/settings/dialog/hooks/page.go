@@ -11,11 +11,12 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/theme"
 )
 
-// BuildPage 渲染「设置 › 钩子」管理页主体内容（浮层与模态弹窗由 BuildOverlays 挂载）。
+// BuildPage 渲染「设置 › 钩子」管理页主体内容（模态弹窗由 BuildOverlays 挂载）。
 func BuildPage(st *State, host Host) {
 	if st == nil {
 		return
@@ -25,6 +26,9 @@ func BuildPage(st *State, host Host) {
 		st.SelectedProjectID = proj.ID
 	}
 	st.ensureSignals()
+	ui.Watch(st.projectMenuSig.Get, func(open, _ bool) {
+		st.ProjectMenuOpen = open
+	})
 
 	ic := host.Icons.Resolve()
 
@@ -109,23 +113,7 @@ func buildScopeBar(st *State, host Host, ic Icons) {
 		})
 
 		ui.Show(func() bool { return st.scopeSegSig.Get() == 1 && len(host.Projects) > 0 }, func() {
-			form.Select(form.SelectSpec{
-				Key:   "hooks-project-select",
-				Label: locales.HooksProjectsGroup(),
-				Value: func() string {
-					_ = st.pageRev.Get()
-					if proj := selectedProject(st, host.Projects); proj != nil {
-						return proj.Name
-					}
-					return ""
-				},
-				Width: 220,
-				Open:  st.projectMenuSig.Get,
-				Ref:   &st.ProjectAnchor,
-				OnClick: func() {
-					st.setProjectMenuOpen(!st.ProjectMenuOpen)
-				},
-			})
+			buildProjectSelectMenu(st, host, ic)
 		})
 
 		ui.Spacer()
@@ -154,6 +142,66 @@ func buildScopeBar(st *State, host Host, ic Icons) {
 			},
 		})
 	})
+}
+
+func buildProjectSelectMenu(st *State, host Host, ic Icons) {
+	scopedPal, hasScoped := theme.Scoped()
+	sel := form.Select(form.SelectSpec{
+		Key: "hooks-project-select",
+		Value: func() string {
+			_ = st.pageRev.Get()
+			if proj := selectedProject(st, host.Projects); proj != nil {
+				return proj.Name
+			}
+			return ""
+		},
+		Width: 220,
+		Open:  st.projectMenuSig.Get,
+	}).Label(locales.HooksProjectsGroup)
+	m := sel.MenuBase(st.projectMenuSig)
+	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
+	sel.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
+	place := overlay.MenuPopupPlacement(overlay.AlignStart, false)
+
+	renderPopup := func(panel ui.Element) {
+		panel.Label(locales.HooksProjectsGroup)
+		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
+			Key:       "hooks-project-popover",
+			Anchor:    sel,
+			Align:     overlay.AlignStart,
+			Width:     240,
+			MaxHeight: overlay.PopoverMaxHeight,
+		}, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				for _, raw := range host.Projects {
+					pr := raw
+					selected := st.SelectedProjectID == pr.ID
+					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+						Key:              "hooks-project-opt-" + pr.ID,
+						Title:            pr.Name,
+						Label:            locales.HooksProjectsGroup() + " · " + pr.Name,
+						Icon:             ic.Project,
+						IconSize:         14,
+						Selected:         func() bool { return selected },
+						ReserveCheckSlot: true,
+						OnClick: func() {
+							st.SelectProject(pr.ID)
+							Reload(st, host)
+						},
+					})
+				}
+			})
+		})
+	}
+
+	m.Popup(func(panel ui.Element) {
+		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
+		if hasScoped {
+			theme.With(scopedPal, func() { renderPopup(panel) })
+			return
+		}
+		renderPopup(panel)
+	}, place)
 }
 
 func buildEmptyCard(st *State, ic Icons) {

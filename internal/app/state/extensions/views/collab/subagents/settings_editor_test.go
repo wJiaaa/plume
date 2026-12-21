@@ -288,3 +288,75 @@ func TestSettingsEditorCreateEditRestoreDeleteAndDrafts(t *testing.T) {
 	tester.Frame()
 	settingsAssertCleanReactive(t, tester)
 }
+
+func TestSettingsEditorScopeMenuMutexAndKeyboardSelection(t *testing.T) {
+	be := newSettingsTestBackend()
+	v := be.newView(settingsInitialContext{
+		Projects:        []settingsProjectChoice{{ID: "p1", Name: "RepoA", Path: "/ws/repo-a"}},
+		WorkspacePath:   "/ws/repo-a",
+		WorkspaceName:   "RepoA",
+		Models:          settingsTestModels(),
+		DefaultModel:    "anthropic/claude-sonnet",
+		DefaultThinking: "medium",
+	})
+	darkSig := ui.NewSignal(false)
+	deps := Deps{
+		SettingsCatalog: func() SettingsCatalog {
+			return SettingsCatalog{
+				ActiveCWD: "/ws/repo-a",
+				Projects:  []SettingsProjectOption{{ID: "p1", Name: "RepoA", Path: "/ws/repo-a"}},
+			}
+		},
+	}
+	tester := newSettingsViewTester(t, v, deps, darkSig)
+	tester.Frame()
+	tester.Frame()
+
+	if err := tester.Click("新建"); err != nil {
+		t.Fatalf("open editor failed: %v", err)
+	}
+	tester.Frame()
+
+	// 先展开形象选择器，再展开作用域 MenuBase：须互斥关闭形象选择器。
+	if err := tester.Click("换个形象"); err != nil {
+		t.Fatalf("open avatar picker failed: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("多态表情预览") {
+		t.Fatalf("expected avatar picker opened; texts=%q", tester.Texts())
+	}
+	scopeBtn, ok := tester.AccessByRole(ui.RoleButton, "生效范围")
+	if !ok {
+		t.Fatalf("expected editor scope button; access=%+v", tester.AccessAll())
+	}
+	tester.ClickAt(scopeBtn.Bounds.Center())
+	tester.Frame()
+	if tester.HasText("多态表情预览") {
+		t.Fatal("opening scope menu must close avatar picker")
+	}
+	if _, ok := tester.AccessByRole(ui.RoleMenuItem, "RepoA"); !ok {
+		t.Fatalf("expected workspace scope option RepoA; access=%+v", tester.AccessAll())
+	}
+
+	// 按 Escape 仅关闭作用域菜单，不得误关编辑器弹窗。
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+	if _, ok := tester.AccessByRole(ui.RoleMenu, "生效范围"); ok {
+		t.Fatal("Escape must close scope menu")
+	}
+	if !tester.HasText("新建子智能体") {
+		t.Fatal("Escape closing scope menu must keep editor dialog open")
+	}
+
+	// 重新展开并选择 RepoA 作用域，验证触发器文案更新。
+	tester.ClickAt(scopeBtn.Bounds.Center())
+	tester.Frame()
+	if err := tester.Click("RepoA"); err != nil {
+		t.Fatalf("pick RepoA scope failed: %v", err)
+	}
+	tester.Frame()
+	if !tester.HasText("RepoA") {
+		t.Fatalf("expected selected scope RepoA reflected in trigger; texts=%q", tester.Texts())
+	}
+	settingsAssertCleanReactive(t, tester)
+}

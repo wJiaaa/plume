@@ -2,6 +2,8 @@
 package form
 
 import (
+	"bytes"
+	"fmt"
 	"testing"
 	"time"
 
@@ -106,4 +108,230 @@ func TestSelectMenuToggleKeyboardAndDismiss(t *testing.T) {
 	if ow := tt.OwnedWrites(); len(ow) > 0 {
 		t.Fatalf("owned writes: %v", ow)
 	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("static effects: %v", se)
+	}
+}
+
+func TestSelectMenuMenuBaseWidthScrollHoverAndExitMotion(t *testing.T) {
+	t.Run("width_scroll_hover_disabled_and_keys", func(t *testing.T) {
+		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+		p.Reduced = true
+		openMatch := ui.NewSignal(false)
+		openMinW := ui.NewSignal(false)
+		openFixed := ui.NewSignal(false)
+		openDis := ui.NewSignal(false)
+		picked := "opt-0"
+
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			theme.With(p, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(10)).Children(func() {
+					SelectMenu(SelectMenuSpec{
+						Select: SelectSpec{
+							Key:   "sel-match",
+							Label: "对齐锚点",
+							Value: func() string { return picked },
+							Width: 180,
+						},
+						Open:      openMatch,
+						MaxHeight: 96,
+						Options: func() []SelectOption {
+							opts := make([]SelectOption, 0, 12)
+							for i := range 10 {
+								id := fmt.Sprintf("opt-%d", i)
+								title := fmt.Sprintf("选项 %02d", i)
+								opts = append(opts, SelectOption{
+									Key:      id,
+									Title:    title,
+									Selected: picked == id,
+									Disabled: i == 1,
+									OnClick:  func() { picked = id },
+								})
+							}
+							return opts
+						},
+					})
+					SelectMenu(SelectMenuSpec{
+						Select: SelectSpec{
+							Key:   "sel-minw",
+							Label: "最小宽度",
+							Value: func() string { return "A" },
+							Width: 120,
+						},
+						Open:     openMinW,
+						MinWidth: 210,
+						Options: func() []SelectOption {
+							return []SelectOption{{Key: "a", Title: "项目 A", Selected: true}}
+						},
+					})
+					SelectMenu(SelectMenuSpec{
+						Select: SelectSpec{
+							Key:   "sel-fixed",
+							Label: "固定宽度",
+							Value: func() string { return "X" },
+							Width: 120,
+						},
+						Open:      openFixed,
+						MenuWidth: 240,
+						Options: func() []SelectOption {
+							return []SelectOption{{Key: "x", Title: "项目 X", Selected: true}}
+						},
+					})
+					SelectMenu(SelectMenuSpec{
+						Select: SelectSpec{
+							Key:      "sel-dis",
+							Label:    "禁用菜单",
+							Value:    func() string { return "不可选" },
+							Width:    140,
+							Disabled: true,
+						},
+						Open: openDis,
+						Options: func() []SelectOption {
+							return []SelectOption{{Key: "d", Title: "禁用项"}}
+						},
+					})
+				})
+			})
+		}, 480, 360)
+		t.Cleanup(tt.Close)
+		tt.Frame()
+
+		// 1. 禁用触发器点击不得展开菜单。
+		disBtn, ok := tt.AccessByRole(ui.RoleButton, "禁用菜单")
+		if !ok {
+			t.Fatal("未找到禁用 SelectMenu 触发器")
+		}
+		tt.ClickAt(disBtn.Bounds.Center())
+		tt.Frame()
+		if openDis.Peek() {
+			t.Fatal("禁用 SelectMenu 点击后不应展开")
+		}
+
+		// 2. MatchAnchor 宽 180px + MaxHeight 96px 约束 + Selected Checked 状态 + Hover 焦点跟随（跳过禁用项）。
+		matchBtn, ok := tt.AccessByRole(ui.RoleButton, "对齐锚点")
+		if !ok {
+			t.Fatal("未找到对齐锚点触发器")
+		}
+		tt.ClickAt(matchBtn.Bounds.Center())
+		tt.Frame()
+		menuInfo, ok := tt.AccessByRole(ui.RoleMenu, "对齐锚点")
+		if !ok {
+			t.Fatalf("展开后未找到 RoleMenu「对齐锚点」，access=%+v", tt.AccessAll())
+		}
+		if d := menuInfo.Bounds.W - 180; d < -1 || d > 1 {
+			t.Fatalf("默认应匹配锚点宽 180px，got=%.1f", menuInfo.Bounds.W)
+		}
+		if menuInfo.Bounds.H > 97 {
+			t.Fatalf("MaxHeight=96 应限制菜单总高，got=%.1f", menuInfo.Bounds.H)
+		}
+		if opt0, ok := tt.AccessByRole(ui.RoleMenuItem, "选项 00"); !ok || !opt0.Checked {
+			t.Fatalf("已选项应暴露 Checked=true：ok=%v info=%+v", ok, opt0)
+		}
+		if err := tt.Hover("选项 02"); err != nil {
+			t.Fatalf("悬停选项 02 失败：%v", err)
+		}
+		if !tt.Focused("选项 02") {
+			t.Fatal("悬停启用菜单项应同步移动焦点高亮")
+		}
+		if err := tt.Hover("选项 01"); err != nil {
+			t.Fatalf("悬停禁用选项 01 失败：%v", err)
+		}
+		if tt.Focused("选项 01") {
+			t.Fatal("悬停禁用菜单项不得获得焦点")
+		}
+		// End/Home/Space 导航选择与焦点归还。
+		tt.Key(0, ui.KeyEnd)
+		tt.Frame()
+		if !tt.Focused("选项 09") {
+			t.Fatal("按 End 键应聚焦最后一项「选项 09」")
+		}
+		tt.Key(0, ui.KeySpace)
+		tt.Frame()
+		if picked != "opt-9" || openMatch.Peek() || !tt.Focused("对齐锚点") {
+			t.Fatalf("Space 应选中 opt-9、关闭菜单并归还焦点：picked=%q open=%v focused=%v", picked, openMatch.Peek(), tt.Focused("对齐锚点"))
+		}
+
+		// 3. MinWidth=210 撑宽于 120px 触发器；Tab 关闭并归还焦点。
+		minBtn, _ := tt.AccessByRole(ui.RoleButton, "最小宽度")
+		tt.ClickAt(minBtn.Bounds.Center())
+		tt.Frame()
+		minMenu, ok := tt.AccessByRole(ui.RoleMenu, "最小宽度")
+		if !ok {
+			t.Fatal("未找到最小宽度 RoleMenu")
+		}
+		if d := minMenu.Bounds.W - 210; d < -1 || d > 1 {
+			t.Fatalf("MinWidth=210 应生效，got=%.1f", minMenu.Bounds.W)
+		}
+		tt.Key(0, ui.KeyTab)
+		tt.Frame()
+		if openMinW.Peek() || !tt.Focused("最小宽度") {
+			t.Fatalf("Tab 应关闭菜单并归还焦点：open=%v focused=%v", openMinW.Peek(), tt.Focused("最小宽度"))
+		}
+
+		// 4. MenuWidth=240 固定宽生效。
+		fixedBtn, _ := tt.AccessByRole(ui.RoleButton, "固定宽度")
+		tt.ClickAt(fixedBtn.Bounds.Center())
+		tt.Frame()
+		fixedMenu, ok := tt.AccessByRole(ui.RoleMenu, "固定宽度")
+		if !ok {
+			t.Fatal("未找到固定宽度 RoleMenu")
+		}
+		if d := fixedMenu.Bounds.W - 240; d < -1 || d > 1 {
+			t.Fatalf("MenuWidth=240 应生效，got=%.1f", fixedMenu.Bounds.W)
+		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		assertNoReactiveIssues(t, tt)
+	})
+
+	t.Run("smooth_exit_motion_no_residual", func(t *testing.T) {
+		p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+		openSig := ui.NewSignal(false)
+		tt := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			theme.With(p, func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20)).Children(func() {
+					SelectMenu(SelectMenuSpec{
+						Select: SelectSpec{
+							Key:   "sel-anim",
+							Label: "动效选择",
+							Value: func() string { return "默认" },
+							Width: 160,
+						},
+						Open: openSig,
+						Options: func() []SelectOption {
+							return []SelectOption{
+								{Key: "a", Title: "默认", Selected: true},
+								{Key: "b", Title: "柔和"},
+							}
+						},
+					})
+				})
+			})
+		}, 360, 260)
+		t.Cleanup(tt.Close)
+		tt.Frame()
+		basePix := bytes.Clone(tt.Image().Pix)
+
+		openSig.Set(true)
+		tt.Advance(200 * time.Millisecond)
+		tt.Frame()
+		if _, ok := tt.Find("柔和"); !ok {
+			t.Fatal("展开落定后应显示菜单项「柔和」")
+		}
+		openSig.Set(false)
+		tt.Advance(40 * time.Millisecond)
+		if bytes.Equal(basePix, tt.Image().Pix) {
+			t.Fatal("非减弱动效关闭 40ms 时应处于平滑退场途中")
+		}
+		tt.Advance(140 * time.Millisecond)
+		tt.Frame()
+		if !bytes.Equal(basePix, tt.Image().Pix) {
+			t.Fatal("退场结束后应彻底卸载并 100% 还原底图")
+		}
+		assertNoReactiveIssues(t, tt)
+	})
 }

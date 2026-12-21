@@ -64,9 +64,6 @@ type browserSettingsState struct {
 	customDirty              bool
 	settings                 pluginapi.BrowserSettingsView
 	bookmarks                []browserBookmark
-	engineAnchor             ui.Element
-	zoomAnchor               ui.Element
-	profileAnchor            ui.Element
 
 	revSig              *ui.Signal[uint64]
 	defaultOpenSig      *ui.Signal[bool]
@@ -298,30 +295,6 @@ func (st *browserSettingsState) consumePendingAutoFDAGuide(norm pluginapi.Browse
 		st.pendingAutoFDAGuide = false
 	}
 	return false
-}
-
-func (st *browserSettingsState) setEngineMenuOpen(open bool) {
-	if open {
-		st.zoomMenuOpenSig.Set(false)
-		st.profileMenuOpenSig.Set(false)
-	}
-	st.engineMenuOpenSig.Set(open)
-}
-
-func (st *browserSettingsState) setZoomMenuOpen(open bool) {
-	if open {
-		st.engineMenuOpenSig.Set(false)
-		st.profileMenuOpenSig.Set(false)
-	}
-	st.zoomMenuOpenSig.Set(open)
-}
-
-func (st *browserSettingsState) setProfileMenuOpen(open bool) {
-	if open {
-		st.engineMenuOpenSig.Set(false)
-		st.zoomMenuOpenSig.Set(false)
-	}
-	st.profileMenuOpenSig.Set(open)
 }
 
 func (st *browserSettingsState) setSyncConfirmOpen(open bool) {

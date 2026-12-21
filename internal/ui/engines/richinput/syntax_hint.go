@@ -36,7 +36,7 @@ func ActiveMarkdownSyntaxHint(doc *richtext.Document) string {
 
 	switch {
 	case ps.CodeBlock:
-		lang := CodeBlockLang(ps.ID)
+		lang := strings.TrimSpace(ps.CodeInfo)
 		parts = append(parts, "```"+lang)
 	case ps.Heading > 0:
 		parts = append(parts, strings.Repeat("#", min(ps.Heading, 6)))

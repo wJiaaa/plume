@@ -63,7 +63,6 @@ type OverlayBuilders struct {
 	BuildFilesConfirmDialogs             func(win *state.WindowScope)
 	BuildFileCandidatesPopover           func(win *state.WindowScope)
 	BuildModelSwitchConfirmDialog        func(win *state.WindowScope)
-	BuildRailMeterPopover                func()
 	BuildPluginNativeOverlays            func()
 	BuildSidebarHoverCard                func(topInset float32)
 	BuildSidebarCarriedPill              func()

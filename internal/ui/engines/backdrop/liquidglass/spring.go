@@ -7,6 +7,7 @@ import (
 	"math"
 
 	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 // SpringParams 定义阻尼谐振子角频率 omega（rad/s）与阻尼比 zeta。
@@ -87,7 +88,23 @@ func RubberBand(offset, limit, resistance float64) float64 {
 	return sign * limit * (1.0 - 1.0/(offset*resistance/limit+1.0))
 }
 
-// CubicBezier 计算标准 CSS cubic-bezier(x1, y1, x2, y2) 在归一化时间 t ∈ [0,1] 处的输出值。
+var (
+	easeWaveFront = ui.CubicBezier(0.22, 1.0, 0.36, 1.0)
+	easeRimFade   = ui.CubicBezier(0.42, 0.0, 0.58, 1.0)
+)
+
+func evalUnitEasing(ease ui.Easing, t float64) float64 {
+	if t <= 0 {
+		return 0
+	}
+	if t >= 1 {
+		return 1
+	}
+	return Clamp64(float64(ease(float32(t))), 0, 1)
+}
+
+// CubicBezier 计算标准 CSS cubic-bezier(x1, y1, x2, y2) 在归一化时间 t ∈ [0,1] 处的输出值，
+// 委托 ui.CubicBezier 求解并对控制点 x 分量与输出值做 [0,1] 钳制以保持边界兼容。
 func CubicBezier(x1, y1, x2, y2, t float64) float64 {
 	if t <= 0 {
 		return 0
@@ -95,34 +112,23 @@ func CubicBezier(x1, y1, x2, y2, t float64) float64 {
 	if t >= 1 {
 		return 1
 	}
-	u := t
-	for range 6 {
-		x := sampleBezier(x1, x2, u) - t
-		dx := sampleBezierDeriv(x1, x2, u)
-		if math.Abs(dx) < 1e-6 {
-			break
-		}
-		u = Clamp64(u-x/dx, 0, 1)
-	}
-	return Clamp64(sampleBezier(y1, y2, u), 0, 1)
-}
-
-func sampleBezier(p1, p2, u float64) float64 {
-	return ((3*p1-3*p2+1)*u+(3*p2-6*p1))*u*u + 3*p1*u
-}
-
-func sampleBezierDeriv(p1, p2, u float64) float64 {
-	return (3*(3*p1-3*p2+1)*u+2*(3*p2-6*p1))*u + 3*p1
+	ease := ui.CubicBezier(
+		float32(Clamp64(x1, 0, 1)),
+		float32(y1),
+		float32(Clamp64(x2, 0, 1)),
+		float32(y2),
+	)
+	return evalUnitEasing(ease, t)
 }
 
 // EaseWaveFront 对应参考站点波前缓动 cubic-bezier(0.22, 1, 0.36, 1)。
 func EaseWaveFront(t float64) float64 {
-	return CubicBezier(0.22, 1.0, 0.36, 1.0, t)
+	return evalUnitEasing(easeWaveFront, t)
 }
 
 // EaseRimFade 对应参考站点四边余光消散缓动 cubic-bezier(0.42, 0, 0.58, 1)。
 func EaseRimFade(t float64) float64 {
-	return CubicBezier(0.42, 0.0, 0.58, 1.0, t)
+	return evalUnitEasing(easeRimFade, t)
 }
 
 // CosinePaletteRGB 按参考站点 SWEEP.palette 余弦公式生成青蓝 -> 天蓝 -> 电光蓝 -> 矢车菊紫 -> 薰衣草紫连续光谱。

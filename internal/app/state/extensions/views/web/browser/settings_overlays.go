@@ -1,10 +1,8 @@
-// settings_overlays.go 实现 V24 浏览器设置页的全部锚点下拉浮层（搜索引擎、默认缩放、Chrome 配置目录）
+// settings_overlays.go 实现 V24 浏览器设置页的 Chrome 配置目录 MenuBase 下拉菜单
 // 与二次确认模态弹窗（Chrome 登录态同步确认、清除内置浏览器站点数据确认，全响应式双语零重建）。
 package browser
 
 import (
-	"fmt"
-	"math"
 	"strings"
 
 	s "github.com/egoist/mygo/style"
@@ -12,96 +10,53 @@ import (
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
 func (st *browserSettingsState) buildOverlays(r ui.Reader[theme.Palette]) {
-	st.buildEnginePopover()
-	st.buildZoomPopover()
-	st.buildProfilePopover()
 	st.buildSyncConfirmDialog(r)
 	st.buildClearConfirmDialog(r)
 }
 
-func (st *browserSettingsState) buildEnginePopover() {
-	overlay.PopoverHost(st.engineMenuOpenSig.Get, overlay.PopoverHostOptions{}, func() {
-		overlay.Popover(overlay.PopoverSpec{
-			Key:          "browser-engine-popover",
-			Anchor:       st.engineAnchor,
-			Placement:    overlay.PlacementBottom,
-			Align:        overlay.AlignEnd,
-			Width:        180,
-			HandleEscape: true,
-			Label:        locales.BrowserSettingsSearchEngineTitle,
-			OnClose:      func() { st.setEngineMenuOpen(false) },
-			Body: func(_ ui.Element) {
-				for _, eng := range browserSettingsEngines {
-					id := eng.id
-					overlay.MenuItem(overlay.MenuItemSpec{
-						Key:              "browser-eng-" + id,
-						Title:            eng.name,
-						Selected:         func() bool { return st.engineSig.Get() == id },
-						ReserveCheckSlot: true,
-						OnClick:          func() { st.setSearchEngine(id) },
-					})
-				}
-				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:              "browser-eng-custom",
-					Title:            "Custom URL",
-					Selected:         func() bool { return st.engineSig.Get() == browserSettingsCustomEngineID },
-					ReserveCheckSlot: true,
-					OnClick:          func() { st.setSearchEngine(browserSettingsCustomEngineID) },
-				})
-			},
-		})
+func (st *browserSettingsState) buildProfileSelect() {
+	scopedPal, hasScoped := theme.Scoped()
+	sel := form.Select(form.SelectSpec{
+		Key:   "browser-set-chrome-profile-sel",
+		Value: st.selectedProfileDisplayLabel,
+		Width: 168,
+		Open:  st.profileMenuOpenSig.Get,
 	})
-}
+	m := sel.MenuBase(st.profileMenuOpenSig)
+	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
+	sel.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
 
-func (st *browserSettingsState) buildZoomPopover() {
-	overlay.PopoverHost(st.zoomMenuOpenSig.Get, overlay.PopoverHostOptions{}, func() {
-		overlay.Popover(overlay.PopoverSpec{
-			Key:          "browser-zoom-popover",
-			Anchor:       st.zoomAnchor,
-			Placement:    overlay.PlacementBottom,
-			Align:        overlay.AlignEnd,
-			Width:        136,
-			HandleEscape: true,
-			Label:        locales.BrowserSettingsDefaultZoom,
-			OnClose:      func() { st.setZoomMenuOpen(false) },
-			Body: func(_ ui.Element) {
-				for _, z := range browserSettingsZoomPresets {
-					zoom := z
-					overlay.MenuItem(overlay.MenuItemSpec{
-						Key:              fmt.Sprintf("browser-zoom-opt-%d", int(math.Round(zoom*100))),
-						Title:            settingsFormatZoomPercent(zoom),
-						Selected:         func() bool { return math.Abs(st.defaultZoomSig.Get()-zoom) < 0.01 },
-						ReserveCheckSlot: true,
-						OnClick:          func() { st.setDefaultZoom(zoom) },
-					})
+	type profileMenuKey struct {
+		rev uint64
+		loc string
+	}
+	renderPopup := func(panel ui.Element) {
+		panel.Label(locales.BrowserSettingsChromeProfileTitle)
+		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
+			Key:    "browser-profile-popover",
+			Anchor: sel,
+			Align:  overlay.AlignEnd,
+			Width:  210,
+		}, func() {
+			ui.DynamicOn(func() profileMenuKey {
+				loc := ""
+				if st.uiCtx != nil {
+					loc = st.uiCtx.Locale()
 				}
-			},
-		})
-	})
-}
-
-func (st *browserSettingsState) buildProfilePopover() {
-	overlay.PopoverHost(st.profileMenuOpenSig.Get, overlay.PopoverHostOptions{}, func() {
-		overlay.Popover(overlay.PopoverSpec{
-			Key:          "browser-profile-popover",
-			Anchor:       st.profileAnchor,
-			Placement:    overlay.PlacementBottom,
-			Align:        overlay.AlignEnd,
-			Width:        210,
-			HandleEscape: true,
-			Label:        locales.BrowserSettingsChromeProfileTitle,
-			OnClose:      func() { st.setProfileMenuOpen(false) },
-			Body: func(_ ui.Element) {
-				ui.DynamicOn(st.revSig.Get, func(_ uint64) {
-					overlay.MenuItem(overlay.MenuItemSpec{
+				return profileMenuKey{rev: st.revSig.Get(), loc: loc}
+			}, func(pk profileMenuKey) {
+				autoTitle := locales.In(pk.loc).BrowserSettingsChromeProfileAuto()
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
 						Key:              "browser-prof-auto",
-						Title:            locales.BrowserSettingsChromeProfileAuto(),
+						Title:            autoTitle,
 						Selected:         func() bool { return st.chromeProfileSig.Get() == "" },
 						ReserveCheckSlot: true,
 						OnClick:          func() { st.setChromeProfile("") },
@@ -116,7 +71,7 @@ func (st *browserSettingsState) buildProfilePopover() {
 						if name != dir {
 							subtitle = dir
 						}
-						overlay.MenuItem(overlay.MenuItemSpec{
+						overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
 							Key:              "browser-prof-" + dir,
 							Title:            name,
 							Subtitle:         subtitle,
@@ -126,9 +81,17 @@ func (st *browserSettingsState) buildProfilePopover() {
 						})
 					}
 				})
-			},
+			})
 		})
-	})
+	}
+	m.Popup(func(panel ui.Element) {
+		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
+		if hasScoped {
+			theme.With(scopedPal, func() { renderPopup(panel) })
+			return
+		}
+		renderPopup(panel)
+	}, overlay.MenuPopupPlacement(overlay.AlignEnd, false))
 }
 
 func (st *browserSettingsState) buildSyncConfirmDialog(r ui.Reader[theme.Palette]) {

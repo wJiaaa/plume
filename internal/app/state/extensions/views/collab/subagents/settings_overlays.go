@@ -228,18 +228,6 @@ func (st *settingsState) buildOverlays(
 		}
 		st.buildAgentEditorDialog(r, readSM, ed)
 
-		edScopeMemo := ui.NewMemo(func() scopeKey {
-			if !ed.scopeOpenSig.Get() {
-				return scopeKey{}
-			}
-			return scopeKey{open: true, loc: st.localeTag()}
-		})
-		ui.DynamicOn(edScopeMemo.Get, func(k scopeKey) {
-			if k.open {
-				st.buildEditorScopePopover(settingsTextFor(locales.In(k.loc)), ed)
-			}
-		})
-
 		ui.Show(ed.avatarPickerOpenSig.Get, func() {
 			st.buildAvatarPickerPopover(readM, readSM, ed)
 		})
@@ -479,47 +467,6 @@ func (st *settingsState) buildThinkingPopover(m locales.Messages, sm settingsTex
 					icons.Brain,
 					ch.Thinking == id,
 					func() { pick(id) },
-				)
-			}
-		},
-	})
-}
-
-func (st *settingsState) buildEditorScopePopover(sm settingsTextSet, ed *settingsEditorState) {
-	choose := func(sc string) {
-		ed.setScope(sc)
-		ed.setScopeOpen(false)
-		ed.setLeaving(false)
-	}
-
-	overlay.Popover(overlay.PopoverSpec{
-		Key:       "subagents-ed-scope-popover",
-		Anchor:    ed.scopeBtn,
-		Placement: overlay.PlacementBottom,
-		Align:     overlay.AlignEnd,
-		Width:     200,
-		Surface:   overlay.SurfaceMenu,
-		Role:      ui.RoleMenu,
-		Label:     func() string { return sm.scopeLabel },
-		OnClose:   func() { ed.setScopeOpen(false) },
-		Body: func(_ ui.Element) {
-			settingsBuildIconMenuItem(
-				"subagents-ed-scope-user",
-				sm.allProjects,
-				"",
-				icons.Monitor,
-				ed.scope == settingsSourceUser,
-				func() { choose(settingsSourceUser) },
-			)
-			if ed.project != "" {
-				projTitle := settingsChooseStr(ed.projectName != "", ed.projectName, sm.currentProject)
-				settingsBuildIconMenuItem(
-					"subagents-ed-scope-project",
-					projTitle,
-					"",
-					icons.Folder,
-					ed.scope == settingsSourceWorkspace,
-					func() { choose(settingsSourceWorkspace) },
 				)
 			}
 		},

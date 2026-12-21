@@ -63,10 +63,9 @@ func FadeRevealOpacity(visible bool) float32 {
 	return 0
 }
 
-// EaseOutCubic 对齐旧 Plume useFollowBottom.ts 的 1 - (1 - progress)^3。
+// EaseOutCubic 对齐旧 Plume useFollowBottom.ts 的 1 - (1 - progress)^3，直接委托 ui.EaseOut。
 func EaseOutCubic(t float32) float32 {
-	u := 1 - t
-	return 1 - u*u*u
+	return ui.EaseOut(t)
 }
 
 // VerticalRollTransition 返回换项先快退再接力落入的过渡规格（旧项 75ms 下落淡出，新项 170ms 从 Y:-9 滑入）。

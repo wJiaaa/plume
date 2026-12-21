@@ -7,9 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
-	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -20,6 +18,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/locales"
+	"plume/internal/infra/netguard"
 	"plume/internal/ui/engines/markdown"
 )
 
@@ -97,97 +96,51 @@ func isHTTPSURL(rawURL string) bool {
 	return err == nil && strings.EqualFold(u.Scheme, "https") && u.Host != ""
 }
 
-var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
-
-func isBlockedRemoteHost(host string) bool {
-	h := strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
-	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".internal") {
-		return true
-	}
-	if addr, err := netip.ParseAddr(h); err == nil {
-		return !isPublicRemoteAddr(addr)
-	}
-	return false
-}
-
-func isPublicRemoteAddr(addr netip.Addr) bool {
-	a := addr.Unmap()
-	if !a.IsValid() || a.IsLoopback() || a.IsPrivate() || a.IsLinkLocalUnicast() || a.IsLinkLocalMulticast() || a.IsMulticast() || a.IsUnspecified() {
-		return false
-	}
-	if a.Is4() && cgnatPrefix.Contains(a) {
-		return false
-	}
-	return true
-}
-
-func safeRemoteDialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(address)
-	if err != nil {
-		return nil, err
-	}
-	if isBlockedRemoteHost(host) {
-		return nil, errors.New("refused remote image request to private or local host")
-	}
-	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
-	if err != nil || len(ips) == 0 {
-		if err == nil {
-			err = errors.New("no resolved address")
-		}
-		return nil, err
-	}
-	var allowed []netip.Addr
-	for _, ip := range ips {
-		if !isPublicRemoteAddr(ip) {
-			return nil, errors.New("refused remote image request to non-public address")
-		}
-		allowed = append(allowed, ip.Unmap())
-	}
-	dialer := &net.Dialer{Timeout: 5 * time.Second}
-	var lastErr error
-	for _, ip := range allowed {
-		conn, derr := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-		if derr == nil {
-			return conn, nil
-		}
-		lastErr = derr
-	}
-	return nil, lastErr
-}
+// defaultSafeRemoteImageClient 复用统一的 L0 netguard 抗 SSRF 客户端与底层连接池，
+// 避免每拉取一张远程图片都重建 Transport 与空闲连接。
+var defaultSafeRemoteImageClient = newSafeRemoteImageClient(nil)
 
 func newSafeRemoteImageClient(base *http.Client) *http.Client {
-	var tr http.RoundTripper
-	enforcePublic := true
 	if base != nil && base.Transport != nil {
-		tr = base.Transport
-		enforcePublic = false
-	} else {
-		tr = &http.Transport{
-			Proxy:                 nil,
-			DialContext:           safeRemoteDialContext,
-			TLSHandshakeTimeout:   5 * time.Second,
-			ResponseHeaderTimeout: 8 * time.Second,
+		return &http.Client{
+			Transport: base.Transport,
+			Timeout:   remoteDocImageTimeout,
+			Jar:       nil, // 禁止自动携带或保存任何 Cookie。
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= maxRemoteDocImageRedirects {
+					return errors.New("too many redirects")
+				}
+				if !strings.EqualFold(req.URL.Scheme, "https") {
+					return errors.New("refused insecure redirect downgrade")
+				}
+				req.Header.Del("Cookie")
+				req.Header.Del("Authorization")
+				return nil
+			},
 		}
 	}
-	return &http.Client{
-		Transport: tr,
-		Timeout:   remoteDocImageTimeout,
-		Jar:       nil, // 禁止自动携带或保存任何 Cookie。
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= maxRemoteDocImageRedirects {
-				return errors.New("too many redirects")
+	client := netguard.NewClient(netguard.Options{
+		Timeout:      remoteDocImageTimeout,
+		MaxRedirects: maxRemoteDocImageRedirects,
+		AllowHTTP:    false,
+	})
+	client.Jar = nil // 禁止自动携带或保存任何 Cookie。
+	baseRedirect := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if !strings.EqualFold(req.URL.Scheme, "https") {
+			return errors.New("refused insecure redirect downgrade")
+		}
+		if baseRedirect != nil {
+			if err := baseRedirect(req, via); err != nil {
+				return err
 			}
-			if !strings.EqualFold(req.URL.Scheme, "https") {
-				return errors.New("refused insecure redirect downgrade")
-			}
-			if enforcePublic && isBlockedRemoteHost(req.URL.Hostname()) {
-				return errors.New("refused redirect to private or local host")
-			}
-			req.Header.Del("Cookie")
-			req.Header.Del("Authorization")
-			return nil
-		},
+		}
+		// 因为文档预览远程图片全程无认证，所以同源与跨源重定向一律剥离 Cookie 与 Authorization。
+		req.Header.Del("Cookie")
+		req.Header.Del("Authorization")
+		return nil
 	}
+	return client
 }
 
 func fetchSafeHTTPSImage(rawURL string) (ui.ImageSource, error) {
@@ -199,9 +152,10 @@ func fetchSafeHTTPSImageWithClient(baseClient *http.Client, rawURL string) (ui.I
 	if !isHTTPSURL(trimmed) {
 		return nil, errors.New("only https remote images are allowed")
 	}
-	if baseClient == nil {
-		if u, err := url.Parse(trimmed); err == nil && isBlockedRemoteHost(u.Hostname()) {
-			return nil, errors.New("refused remote image request to private or local host")
+	useDefaultClient := baseClient == nil || baseClient.Transport == nil
+	if useDefaultClient {
+		if _, err := netguard.ValidateURL(trimmed, false, false); err != nil {
+			return nil, err
 		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), remoteDocImageTimeout)
@@ -214,7 +168,10 @@ func fetchSafeHTTPSImageWithClient(baseClient *http.Client, rawURL string) (ui.I
 	req.Header.Del("Cookie")
 	req.Header.Del("Authorization")
 
-	client := newSafeRemoteImageClient(baseClient)
+	client := defaultSafeRemoteImageClient
+	if !useDefaultClient {
+		client = newSafeRemoteImageClient(baseClient)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

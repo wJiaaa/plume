@@ -1,4 +1,4 @@
-// dialogs.go 渲染个性化设置页的浮层：语气下拉菜单、640px 预设编辑模态框（含原地放弃确认）以及删除/恢复默认确认弹窗。
+// dialogs.go 渲染个性化设置页的模态浮层：640px 预设编辑模态框（含原地放弃确认）以及删除/恢复默认确认弹窗。
 package personalization
 
 import (
@@ -15,24 +15,13 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-var allToneChoices = []prompt.Tone{
-	prompt.ToneFriendly,
-	prompt.ToneProfessional,
-	prompt.ToneConcise,
-	prompt.ToneCandid,
-	prompt.ToneHumorous,
-}
-
-// BuildOverlays 挂载个性化设置页的全部响应式子浮层。
+// BuildOverlays 挂载个性化设置页的全部响应式模态弹窗。
 func BuildOverlays(m locales.Messages, st *State, host Host) {
 	if st == nil {
 		return
 	}
 	st.mount(host)
 
-	overlay.PopoverHost(st.toneMenuOpenSig.Get, overlay.PopoverHostOptions{}, func() {
-		buildTonePopover(m, st, host)
-	})
 	ui.Show(st.editorOpenSig, func() {
 		ui.DynamicOn(st.editorRev.Get, func(uint64) {
 			buildPresetEditorDialog(m, st, host)
@@ -47,45 +36,6 @@ func BuildOverlays(m locales.Messages, st *State, host Host) {
 		ui.DynamicOn(st.deleteRev.Get, func(uint64) {
 			buildDeleteConfirmDialog(m, st, host)
 		})
-	})
-}
-
-func buildTonePopover(m locales.Messages, st *State, host Host) {
-	cur := st.toneSig.Peek()
-	if cur == "" {
-		cur = prompt.ToneFriendly
-	}
-	overlay.Popover(overlay.PopoverSpec{
-		Key:       "pers-tone-popover",
-		Anchor:    st.ToneAnchor,
-		Placement: overlay.PlacementBottom,
-		Align:     overlay.AlignEnd,
-		Width:     220,
-		MaxHeight: overlay.PopoverMaxHeight,
-		Surface:   overlay.SurfaceMenu,
-		Role:      ui.RoleMenu,
-		Label:     func() string { return m.PersonalizationToneTitle() },
-		OnClose: func() {
-			st.setToneMenuOpen(false)
-		},
-		Body: func(_ ui.Element) {
-			for _, tc := range allToneChoices {
-				tone := tc
-				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:              "pers-tone-opt-" + string(tone),
-					Title:            toneLabel(tone, m),
-					Selected:         func() bool { return cur == tone },
-					ReserveCheckSlot: true,
-					OnClick: func() {
-						st.toneSig.Set(tone)
-						st.setToneMenuOpen(false)
-						if host.SelectTone != nil {
-							host.SelectTone(tone)
-						}
-					},
-				})
-			}
-		},
 	})
 }
 

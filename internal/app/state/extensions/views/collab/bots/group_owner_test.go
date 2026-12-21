@@ -154,3 +154,25 @@ func TestDeletingAnOwnerSaysWhoTakesOver(t *testing.T) {
 	}
 	e.assertClean()
 }
+
+func TestOwnerSelectStaysClosedWhenNoMembersPicked(t *testing.T) {
+	m := locales.In("zh-Hans")
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	bridge.groups = newGroupFake()
+	e := newBotsEnv(t, bridge, host)
+
+	e.click(m.BotsNewGroup())
+	ownerBtn, ok := e.tt.AccessByRole(ui.RoleButton, m.BotsGroupOwner())
+	if !ok {
+		t.Fatalf("未找到群主下拉按钮，access=%+v", e.tt.AccessAll())
+	}
+	e.tt.ClickAt(ownerBtn.Bounds.Center())
+	e.tt.Frame()
+	if _, menuOpen := e.tt.AccessByRole(ui.RoleMenu, m.BotsGroupOwner()); menuOpen {
+		t.Fatal("未选择任何成员时点击群主下拉不得展开菜单")
+	}
+	if !e.tt.HasText(m.BotsGroupOwnerPickFirst()) {
+		t.Fatalf("未选成员时应继续显示先选成员占位文案，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}

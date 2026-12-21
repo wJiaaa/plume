@@ -134,8 +134,8 @@ func TestViewLiveMarkdownTypingAndSubmit(t *testing.T) {
 	if !paras[3].Style.Quote {
 		t.Fatalf("para 3 quote = false, want true")
 	}
-	if !paras[4].Style.CodeBlock || CodeBlockLang(paras[4].Style.ID) != "go" {
-		t.Fatalf("para 4 codeblock style = %+v, want CodeBlock lang:go", paras[4].Style)
+	if !paras[4].Style.CodeBlock || paras[4].Style.CodeInfo != "go" {
+		t.Fatalf("para 4 codeblock style = %+v, want CodeBlock CodeInfo=go", paras[4].Style)
 	}
 	if paras[5].Style.CodeBlock {
 		t.Fatalf("para 5 should exit codeblock after closing fence: %+v", paras[5].Style)

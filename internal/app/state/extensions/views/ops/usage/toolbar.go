@@ -1,5 +1,5 @@
 // toolbar.go 实现使用统计顶部筛选工具条：5 档时间区间、4 档自动刷新、手动刷新与 CSV 导出按钮、
-// 供应商筛选下拉菜单（overlay.Popover + overlay.MenuItem）、防抖搜索框及条件展开的自定义日期区间选择器。
+// 供应商筛选下拉菜单（MyGo MenuBase + overlay.RenderMenuPopup/BindMenuItem）、防抖搜索框及条件展开的自定义日期区间选择器。
 package usage
 
 import (
@@ -93,7 +93,7 @@ func buildToolbar(st *usageViewState, c *ui.Context) {
 			})
 		})
 
-		// 第二行：供应商筛选按钮（配 overlay.Popover）+ 模型/供应商搜索框
+		// 第二行：供应商筛选按钮（配 MenuBase 下拉）+ 模型/供应商搜索框
 		ui.Row().Key("usage-toolbar-row2").Style(
 			s.Width(s.Fill), s.Wrap(true), s.Gap(theme.Space8), s.Align(s.Center),
 		).Children(func() {
@@ -114,9 +114,6 @@ func buildToolbar(st *usageViewState, c *ui.Context) {
 				Active:      st.providerMenuOpenSig.Get,
 				Expanded:    st.providerMenuOpenSig.Get,
 				HasExpanded: true,
-				OnClick: func() {
-					st.providerMenuOpenSig.Set(!st.providerMenuOpenSig.Peek())
-				},
 				Children: func(_ primitive.InteractiveState) {
 					ui.Icon(icons.ListFilter).Style(
 						s.Width(12.5), s.Height(12.5), s.NoShrink(true),
@@ -135,7 +132,7 @@ func buildToolbar(st *usageViewState, c *ui.Context) {
 				},
 			})
 
-			buildProviderPopover(st, c, provBtn)
+			bindProviderMenu(st, c, provBtn)
 
 			ui.DynamicOn(c.Locale, func(loc string) {
 				lm := locales.In(loc)
@@ -194,137 +191,77 @@ type providerOption struct {
 	title string
 }
 
-func buildProviderPopover(st *usageViewState, c *ui.Context, anchor ui.Element) {
-	overlay.PopoverHost(st.providerMenuOpenSig.Get, overlay.PopoverHostOptions{}, func() {
-		gate := overlay.NewPointerHoverGate()
-		readOptions := func() []providerOption {
-			lm := liveMsgs(c)
-			opts := make([]providerOption, 0, len(st.providers)+1)
-			opts = append(opts, providerOption{
-				key:   "usage-prov-opt-all",
-				value: "",
-				title: lm.UsageProviderAll(),
-			})
-			for _, prov := range st.providers {
+func bindProviderMenu(st *usageViewState, c *ui.Context, anchor ui.Element) {
+	scopedPal, hasScoped := theme.Scoped()
+	m := anchor.MenuBase(st.providerMenuOpenSig)
+	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
+	anchor.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
+
+	type providerMenuKey struct {
+		rev uint64
+		loc string
+	}
+	renderPopup := func(panel ui.Element) {
+		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
+			Key:       "usage-provider-dropdown",
+			Anchor:    anchor,
+			Align:     overlay.AlignStart,
+			Width:     overlay.PopoverWidthDefault,
+			MaxHeight: 280,
+		}, func() {
+			ui.DynamicOn(func() providerMenuKey {
+				loc := ""
+				if c != nil {
+					loc = c.Locale()
+				}
+				return providerMenuKey{rev: st.reportRevSig.Get(), loc: loc}
+			}, func(k providerMenuKey) {
+				lm := locales.In(k.loc)
+				opts := make([]providerOption, 0, len(st.providers)+1)
 				opts = append(opts, providerOption{
-					key:   "usage-prov-opt-" + prov,
-					value: prov,
-					title: prov,
+					key:   "usage-prov-opt-all",
+					value: "",
+					title: lm.UsageProviderAll(),
 				})
-			}
-			return opts
-		}
-		initCur := strings.TrimSpace(st.providerSig.Peek())
-		initActive := 0
-		for i, prov := range st.providers {
-			if strings.EqualFold(initCur, prov) {
-				initActive = i + 1
-				break
-			}
-		}
-		activeSig := ui.NewSignal(initActive)
-		keyedSig := ui.NewSignal(false)
-
-		closeMenu := func() {
-			st.providerMenuOpenSig.Set(false)
-		}
-		choose := func(idx int) {
-			total := len(st.providers) + 1
-			if idx < 0 || idx >= total {
-				return
-			}
-			target := ""
-			if idx > 0 {
-				target = st.providers[idx-1]
-			}
-			closeMenu()
-			st.selectProvider(target)
-		}
-		moveActive := func(delta int) {
-			total := len(st.providers) + 1
-			if total == 0 {
-				return
-			}
-			next := (activeSig.Peek() + delta) % total
-			if next < 0 {
-				next += total
-			}
-			gate.LockKeyboard()
-			keyedSig.Set(true)
-			activeSig.Set(next)
-		}
-
-		overlay.Popover(overlay.PopoverSpec{
-			Key:         "usage-provider-dropdown",
-			Anchor:      anchor,
-			Placement:   overlay.PlacementBottom,
-			Align:       overlay.AlignStart,
-			Width:       overlay.PopoverWidthDefault,
-			MaxHeight:   280,
-			Surface:     overlay.SurfaceMenu,
-			ClosePolicy: overlay.CloseOnSelect,
-			OnClose:     closeMenu,
-			OnCard: func(card ui.Element) {
-				card.OnPointerMove(func(lx, ly float32) {
-					gate.ObserveMove(card, lx, ly)
-				})
-				card.OverlayShortcut(0, ui.KeyDown, func() { moveActive(1) })
-				card.OverlayShortcut(0, ui.KeyUp, func() { moveActive(-1) })
-				card.OverlayShortcut(0, ui.KeyHome, func() {
-					gate.LockKeyboard()
-					keyedSig.Set(true)
-					activeSig.Set(0)
-				})
-				card.OverlayShortcut(0, ui.KeyEnd, func() {
-					gate.LockKeyboard()
-					keyedSig.Set(true)
-					activeSig.Set(len(st.providers))
-				})
-				card.OverlayShortcut(0, ui.KeyEnter, func() {
-					choose(activeSig.Peek())
-				})
-			},
-			Body: func(_ ui.Element) {
-				var latest []providerOption
-				ui.DynamicOn(func() string {
-					rev := st.reportRevSig.Get()
-					latest = readOptions()
-					return fmt.Sprintf("%d|%s|%d", rev, c.Locale(), len(latest))
-				}, func(_ string) {
-					ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-						for i, opt := range latest {
-							idx := i
-							val := opt.value
-							overlay.MenuItem(overlay.MenuItemSpec{
-								Key:              opt.key,
-								Title:            opt.title,
-								ReserveCheckSlot: true,
-								PointerGate:      gate,
-								Selected: func() bool {
-									cur := strings.TrimSpace(st.providerSig.Get())
-									if val == "" {
-										return cur == ""
-									}
-									return strings.EqualFold(cur, val)
-								},
-								Active: func() bool {
-									return keyedSig.Get() && activeSig.Get() == idx
-								},
-								OnHover: func() {
-									gate.MarkPointerSelect(idx)
-									keyedSig.Set(false)
-									activeSig.Set(idx)
-								},
-								OnClick: func() {
-									choose(idx)
-								},
-							})
-						}
+				for _, prov := range st.providers {
+					opts = append(opts, providerOption{
+						key:   "usage-prov-opt-" + prov,
+						value: prov,
+						title: prov,
 					})
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+					for _, opt := range opts {
+						val := opt.value
+						overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+							Key:              opt.key,
+							Title:            opt.title,
+							ReserveCheckSlot: true,
+							Selected: func() bool {
+								cur := strings.TrimSpace(st.providerSig.Get())
+								if val == "" {
+									return cur == ""
+								}
+								return strings.EqualFold(cur, val)
+							},
+							OnClick: func() {
+								st.selectProvider(val)
+							},
+						})
+					}
 				})
-			},
+			})
 		})
-	})
+	}
+
+	m.Popup(func(panel ui.Element) {
+		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
+		if hasScoped {
+			theme.With(scopedPal, func() { renderPopup(panel) })
+			return
+		}
+		renderPopup(panel)
+	}, overlay.MenuPopupPlacement(overlay.AlignStart, false))
 }
 
 const customDateDebounceDelay = 300 * time.Millisecond

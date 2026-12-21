@@ -1,4 +1,4 @@
-// overlays.go 挂载项目脚本设置页的全部子浮层：作用域选择 Popover、480px 新建/编辑弹窗、重置全局默认与删除脚本二次确认弹窗。
+// overlays.go 挂载项目脚本设置页的全部模态弹窗：480px 新建/编辑弹窗、重置全局默认与删除脚本二次确认弹窗。
 package scripts
 
 import (
@@ -10,7 +10,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// BuildOverlays 挂载项目脚本设置页的全部响应式下拉浮层与模态确认弹窗。
+// BuildOverlays 挂载项目脚本设置页的全部响应式模态编辑与确认弹窗。
 func BuildOverlays(st *statediag.ScriptsSettingsState, host Host) {
 	if st == nil {
 		return
@@ -18,9 +18,6 @@ func BuildOverlays(st *statediag.ScriptsSettingsState, host Host) {
 	sig := bindSignals(st)
 	ic := host.Icons.Resolve()
 
-	overlay.PopoverHost(sig.scopeMenuSig.Get, overlay.PopoverHostOptions{}, func() {
-		buildScopePopover(st, host, ic)
-	})
 	ui.Show(sig.editorOpenSig, func() {
 		ui.DynamicOn(sig.editorRev.Get, func(uint64) {
 			buildScriptEditorDialog(st, sig, host, ic)
@@ -33,58 +30,6 @@ func BuildOverlays(st *statediag.ScriptsSettingsState, host Host) {
 		ui.DynamicOn(sig.deleteRev.Get, func(uint64) {
 			buildDeleteConfirmDialog(st, host, ic)
 		})
-	})
-}
-
-func buildScopePopover(st *statediag.ScriptsSettingsState, host Host, ic Icons) {
-	overlay.Popover(overlay.PopoverSpec{
-		Key:       "scripts-scope-popover",
-		Anchor:    st.ScopeAnchor,
-		Placement: overlay.PlacementBottom,
-		Align:     overlay.AlignStart,
-		Width:     240,
-		MaxHeight: overlay.PopoverMaxHeight,
-		Surface:   overlay.SurfaceMenu,
-		Role:      ui.RoleMenu,
-		Label:     locales.ScriptsScopeLabel,
-		OnClose: func() {
-			setScopeMenuOpen(st, false)
-		},
-		Body: func(ui.Element) {
-			overlay.MenuItem(overlay.MenuItemSpec{
-				Key:              "scripts-scope-global",
-				Title:            locales.ScriptsGlobalDefaults(),
-				Label:            locales.ScriptsScopeLabel() + " · " + locales.ScriptsGlobalDefaults(),
-				Icon:             ic.Global,
-				IconSize:         14,
-				Selected:         func() bool { return st.Scope == statediag.ScopeGlobal },
-				ReserveCheckSlot: true,
-				OnClick: func() {
-					st.SelectGlobal()
-					Notify(st)
-				},
-			})
-			if len(host.Projects) > 0 {
-				overlay.MenuSeparator()
-				overlay.MenuSection("scripts-scope-projects-head", locales.ScriptsProjectsGroup(), theme.Space4)
-				for _, raw := range host.Projects {
-					pr := raw
-					overlay.MenuItem(overlay.MenuItemSpec{
-						Key:              "scripts-scope-proj-" + pr.ID,
-						Title:            pr.Name,
-						Label:            locales.ScriptsScopeLabel() + " · " + pr.Name,
-						Icon:             ic.Project,
-						IconSize:         14,
-						Selected:         func() bool { return st.Scope == statediag.ScopeProject && st.SelectedProjectID == pr.ID },
-						ReserveCheckSlot: true,
-						OnClick: func() {
-							st.SelectProject(pr.ID)
-							Notify(st)
-						},
-					})
-				}
-			}
-		},
 	})
 }
 

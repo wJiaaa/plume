@@ -159,7 +159,6 @@ type ScriptsSettingsState struct {
 	Scope             ScriptScopeKind
 	SelectedProjectID string
 	ScopeMenuOpen     bool
-	ScopeAnchor       ui.Element
 
 	Editor ScriptEditorForm
 	Import RepoImportState

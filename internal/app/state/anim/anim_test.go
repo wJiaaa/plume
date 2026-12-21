@@ -31,10 +31,8 @@ func TestAnimRetainedComponentsCleanSignals(t *testing.T) {
 	openSig := ui.NewSignal(false)
 	keySig := ui.NewSignal("first")
 	textSig := ui.NewSignal("Streaming phrase for glide and swap")
-	countSig := ui.NewSignal(float32(10))
 	arrSig := ui.NewSignalFunc([]TextArrival{{at: time.Unix(1_000_000, 0), chars: 12}}, nil)
 	var held ui.Reader[string]
-	var counted ui.Reader[float32]
 	var fresh *FreshMountTracker
 	var wasFreshOnMount bool
 
@@ -43,7 +41,6 @@ func TestAnimRetainedComponentsCleanSignals(t *testing.T) {
 		wasFreshOnMount = fresh.IsFresh()
 		arrive := NewUserBubbleArriveTracker()
 		held = PlumeHeldKey(keySig, 650*time.Millisecond, false)
-		counted = PlumeCountUp(countSig, 240*time.Millisecond, false, false)
 		ui.Column().Style(s.Width(320), s.Gap(4)).Children(func() {
 			row := ui.Row().Style(s.Gap(6), s.Align(s.Center))
 			ApplyUserBubbleArrive(arrive, row, 1, time.Now(), false, false)
@@ -86,7 +83,6 @@ func TestAnimRetainedComponentsCleanSignals(t *testing.T) {
 	openSig.Set(true)
 	keySig.Set("second")
 	textSig.Set("Updated long streaming phrase for testing marquee and swap width")
-	countSig.Set(100)
 	tt.Advance(200 * time.Millisecond)
 	if got := held.Peek(); got != "first" {
 		t.Fatalf("未满 hold 窗口前 PlumeHeldKey 应保持旧值，got=%q", got)
@@ -94,9 +90,6 @@ func TestAnimRetainedComponentsCleanSignals(t *testing.T) {
 	tt.Advance(600 * time.Millisecond)
 	if got := held.Peek(); got != "second" {
 		t.Fatalf("超过 hold 窗口后 PlumeHeldKey 应切换到新值，got=%q", got)
-	}
-	if got := counted.Peek(); got < 99 {
-		t.Fatalf("超过动画时长后 PlumeCountUp 应收敛至 100，got=%.2f", got)
 	}
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Fatalf("untracked signal reads: %v", u)

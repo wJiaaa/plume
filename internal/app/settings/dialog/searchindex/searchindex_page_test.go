@@ -262,7 +262,6 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		BuildIndexPage(st, host)
-		BuildIndexOverlays(st, host)
 	}, 920, 1180)
 
 	tester.Frame()
@@ -525,4 +524,72 @@ func assertNoReactiveIssues(t *testing.T, tester *ui.Tester) {
 	if got := tester.StaticEffects(); len(got) != 0 {
 		t.Fatalf("期望 StaticEffects() 为空，实际=%v", got)
 	}
+}
+
+func TestIndexWorkspaceSelectMenuSwitchEscapeAndResetOverlays(t *testing.T) {
+	wsA := t.TempDir()
+	wsB := t.TempDir()
+	st := NewIndexState()
+	host := IndexHost{
+		WorkspaceRoot: wsA,
+		Projects: []ProjectChoice{
+			{ID: "pa", Name: "Alpha", RootPath: wsA},
+			{ID: "pb", Name: "Beta", RootPath: wsB},
+		},
+		Reduced:  true,
+		ProbeLSP: func(string) []LSPProbeStatus { return nil },
+	}
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		theme.With(p, func() {
+			BuildIndexPage(st, host)
+		})
+	}, 920, 960)
+	defer tester.Close()
+	tester.Frame()
+
+	wsLabel := locales.SidxWorkspaceLabel()
+	if err := tester.Click(wsLabel); err != nil {
+		t.Fatalf("点击工作区下拉失败：%v", err)
+	}
+	tester.Frame()
+	if !st.ProjectMenuOpen || !st.HasChildOverlay() {
+		t.Fatalf("展开工作区菜单后状态异常：open=%v overlay=%v", st.ProjectMenuOpen, st.HasChildOverlay())
+	}
+
+	// Esc 关闭并同步 ProjectMenuOpen。
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+	if st.ProjectMenuOpen || st.HasChildOverlay() {
+		t.Fatalf("按 Esc 后工作区菜单应关闭：open=%v overlay=%v", st.ProjectMenuOpen, st.HasChildOverlay())
+	}
+
+	// 重开后 ResetOverlays 应关闭弹层。
+	if err := tester.Click(wsLabel); err != nil {
+		t.Fatalf("重开工作区下拉失败：%v", err)
+	}
+	tester.Frame()
+	st.ResetOverlays()
+	tester.Frame()
+	if st.ProjectMenuOpen || st.HasChildOverlay() {
+		t.Fatalf("ResetOverlays 后工作区菜单应关闭：open=%v overlay=%v", st.ProjectMenuOpen, st.HasChildOverlay())
+	}
+
+	// 重开并切换至 Beta。
+	if err := tester.Click(wsLabel); err != nil {
+		t.Fatalf("第三次打开工作区下拉失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click(wsLabel + " · Beta"); err != nil {
+		t.Fatalf("点击工作区 Beta 失败：%v", err)
+	}
+	tester.Frame()
+	if st.SelectedWorkspace != wsB || st.ProjectMenuOpen || st.HasChildOverlay() {
+		t.Fatalf("切换工作区后状态异常：ws=%q want=%q open=%v", st.SelectedWorkspace, wsB, st.ProjectMenuOpen)
+	}
+	assertNoReactiveIssues(t, tester)
 }

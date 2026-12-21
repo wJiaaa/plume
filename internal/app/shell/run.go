@@ -59,9 +59,27 @@ func Run() {
 		log.SetOutput(io.MultiWriter(os.Stderr, hostLog.StandardWriter()))
 		defer func() { _ = hostLog.Close() }()
 	}
-	if crashLog, crashErr := applog.EnableCrashOutput(dataDir); crashErr == nil {
-		defer func() { _ = crashLog.Close() }()
+	var crashLog *os.File
+	rebindCrashOutput := func() {
+		next, crashErr := applog.EnableCrashOutput(dataDir)
+		if crashErr != nil {
+			log.Printf("enable crash output warning: %v", crashErr)
+			return
+		}
+		if crashLog != nil {
+			// 旧句柄已由新的 debug.SetCrashOutput 接管，关闭以防句柄泄漏；忽略关闭错误。
+			_ = crashLog.Close()
+		}
+		crashLog = next
 	}
+	defer func() {
+		if crashLog != nil {
+			// 进程退出收尾关闭崩溃日志文件句柄，忽略关闭错误。
+			_ = crashLog.Close()
+		}
+	}()
+	// 因为早期配置、数据库与插件初始化阶段也可能发生致命崩溃，所以先在 App.Run 之前启用崩溃日志。
+	rebindCrashOutput()
 	prefs, prefsErr := state.LoadPreferences(dataDir)
 	// 必须在 mygo 初始化 CoreText 引擎之前写入应用域 AppleFontSmoothing，重启后的新偏好才能在首帧生效。
 	platform.ApplyMacFontSmoothing(prefs.FontSmoothingEnabled())
@@ -71,6 +89,9 @@ func Run() {
 	if storeErr != nil {
 		// 会话库无法打开或 PRAGMA user_version 高于当前版本时，弹窗说明并安全退出，绝不改写磁盘库文件。
 		mygo.App.WhenReady(func() {
+			// 因为 mygo.App.Run 内部会调用 logCrashes 覆盖 debug.SetCrashOutput 到系统默认 PathLogs/crash.log，
+			// 所以这里在 WhenReady 开头重设回 <dataDir>/logs/crash.log。
+			rebindCrashOutput()
 			mygo.Dialog.Error(locales.SessionDBFatalTitle(), storeErr.Error())
 			mygo.App.Quit()
 		})
@@ -155,6 +176,9 @@ func Run() {
 	defer cancelApp()
 
 	mygo.App.WhenReady(func() {
+		// 因为 mygo.App.Run 内部会调用 logCrashes 覆盖 debug.SetCrashOutput 到系统默认 PathLogs/crash.log，
+		// 所以这里在 WhenReady 开头重新绑定回 <dataDir>/logs/crash.log 并释放早期句柄。
+		rebindCrashOutput()
 		options := mygo.WindowOptions{
 			Title:          "Plume",
 			Width:          1240,

@@ -13,6 +13,7 @@ import (
 
 	statediag "plume/internal/app/state/diagnostics"
 	corescripts "plume/internal/core/workspace/project/scripts"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -251,6 +252,77 @@ func TestScriptEditorDialogFocusBindAndSetupStatusBar(t *testing.T) {
 	tester.Frame()
 	if st.Editor.Open {
 		t.Fatal("输入框聚焦但非保存中时，点击暗幕应立即关闭脚本编辑弹窗")
+	}
+	assertNoReactiveIssues(t, tester)
+}
+
+func TestScriptsScopeSelectMenuSectionSwitchAndResetOverlays(t *testing.T) {
+	store := corescripts.NewStore(t.TempDir())
+	st := &statediag.ScriptsSettingsState{}
+	host := Host{
+		Store:   store,
+		Reduced: true,
+		Projects: []statediag.ProjectChoice{
+			{ID: "p1", Name: "Plume App", RootPath: t.TempDir()},
+		},
+	}
+	p := theme.Compute(false, theme.AccentBlue, 0.5)
+	p.Reduced = true
+
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		c.Root().Style(s.Background(p.Shell))
+		theme.With(p, func() {
+			BuildPage(st, host)
+			BuildOverlays(st, host)
+		})
+	}, 840, 760)
+	defer tester.Close()
+	tester.Frame()
+
+	// 1. 展开作用域下拉，验证状态同步与项目分组标题保留。
+	scopeLabel := locales.ScriptsScopeLabel()
+	if err := tester.Click(scopeLabel); err != nil {
+		t.Fatalf("打开作用域下拉失败：%v", err)
+	}
+	tester.Frame()
+	if !st.ScopeMenuOpen || !st.HasChildOverlay() {
+		t.Fatalf("展开作用域下拉后状态异常：open=%v overlay=%v", st.ScopeMenuOpen, st.HasChildOverlay())
+	}
+	if _, ok := tester.Find(locales.ScriptsProjectsGroup()); !ok {
+		t.Fatalf("作用域下拉应保留项目分组标题，texts=%v", tester.Texts())
+	}
+
+	// 2. Esc 关闭并同步 ScopeMenuOpen。
+	tester.Key(0, ui.KeyEscape)
+	tester.Frame()
+	if st.ScopeMenuOpen || st.HasChildOverlay() {
+		t.Fatalf("按 Esc 后作用域下拉应关闭：open=%v overlay=%v", st.ScopeMenuOpen, st.HasChildOverlay())
+	}
+
+	// 3. 重开并通过 ResetOverlays + Notify 关闭。
+	if err := tester.Click(scopeLabel); err != nil {
+		t.Fatalf("重开作用域下拉失败：%v", err)
+	}
+	tester.Frame()
+	st.ResetOverlays()
+	Notify(st)
+	tester.Frame()
+	if st.ScopeMenuOpen || st.HasChildOverlay() {
+		t.Fatalf("ResetOverlays 后作用域下拉应关闭：open=%v overlay=%v", st.ScopeMenuOpen, st.HasChildOverlay())
+	}
+
+	// 4. 重开并切换到项目作用域「Plume App」。
+	if err := tester.Click(scopeLabel); err != nil {
+		t.Fatalf("第三次打开作用域下拉失败：%v", err)
+	}
+	tester.Frame()
+	if err := tester.Click(scopeLabel + " · Plume App"); err != nil {
+		t.Fatalf("点击项目作用域 Plume App 失败：%v", err)
+	}
+	tester.Frame()
+	if st.Scope != statediag.ScopeProject || st.SelectedProjectID != "p1" || st.ScopeMenuOpen {
+		t.Fatalf("切换项目作用域后状态异常：scope=%v proj=%q open=%v", st.Scope, st.SelectedProjectID, st.ScopeMenuOpen)
 	}
 	assertNoReactiveIssues(t, tester)
 }

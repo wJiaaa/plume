@@ -311,8 +311,6 @@ func (a *view) buildExtSettingsOverlays() {
 			hooksset.BuildOverlays(a.hooksState(), a.hooksSettingsHost())
 		case state.SecWebSearch:
 			searchset.BuildWebSearchOverlays(a.webSearchState(), a.webSearchSettingsHost())
-		case state.SecIndex:
-			searchset.BuildIndexOverlays(a.indexState(), a.indexSettingsHost())
 		case state.SecMemory:
 			memset.BuildMemoryOverlays(a.memorySettingsState(), a.memorySettingsHost())
 		}

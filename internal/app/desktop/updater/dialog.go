@@ -430,28 +430,20 @@ func (a *view) buildUpdateSizeSummaryBar(msgsFn func() locales.Messages) {
 
 func (a *view) buildUpdateProgressBlock(r ui.Reader[theme.Palette], msgsFn func() locales.Messages) {
 	ui.Column().Key("upd-dialog-progress").Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
-		var track ui.Element
-		track = ui.Box().Key("upd-dialog-progress-track").Style(s.Width(s.Fill), s.Height(6)).Ref(&track).Draw(func(painter *ui.Painter, rect ui.Rect) {
-			cur := r.Peek()
-			ratio := a.updateProgressRatio()
-			barCol := cur.Accent
-			if a.app.HostRuntime.Upd.Status == state.UpdatePaused {
-				barCol = cur.Warning
-			}
-			painter.Fill(rect, cur.LineSoft, 3)
-			if ratio > 0 {
-				painter.Fill(ui.Rect{X: rect.X, Y: rect.Y, W: rect.W * ratio, H: rect.H}, barCol, 3)
-			}
-		})
-		theme.RepaintOn(track, r)
-		firstSync := true
-		ui.Watch(func() uint64 { return a.app.Signals.Watch(kit.DomainOverlays) }, func(_, _ uint64) {
-			if firstSync {
-				firstSync = false
-				return
-			}
-			track.Repaint()
-		})
+		ui.ProgressBar(func() float64 {
+			a.app.Signals.Watch(kit.DomainOverlays)
+			return max(0, min(1, float64(a.updateProgressRatio())))
+		}).Key("upd-dialog-progress-track").Style(
+			s.Width(s.Fill), s.MinWidth(0), s.Height(6), s.Radius(3),
+			s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+				a.app.Signals.Watch(kit.DomainOverlays)
+				if a.app.HostRuntime.Upd.Status == state.UpdatePaused {
+					return cur.Warning
+				}
+				return cur.Accent
+			})),
+		)
 		primitive.Text(primitive.TextSpec{
 			Key:         "upd-dialog-progress-meta",
 			Size:        primitive.SizeLabel,

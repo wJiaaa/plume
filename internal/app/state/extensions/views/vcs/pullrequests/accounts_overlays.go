@@ -35,7 +35,6 @@ type accountsEditorState struct {
 	verifyingSig *ui.Signal[bool]
 	errTextSig   *ui.Signal[string]
 
-	platAnchor    ui.Element
 	urlEl         ui.Element
 	tokenEl       ui.Element
 	labelEl       ui.Element
@@ -125,18 +124,6 @@ func (st *accountsViewState) buildAccountOverlays(r ui.Reader[theme.Palette]) {
 		}
 		st.buildAccountDeleteConfirm(*st.deleteTarget)
 	})
-
-	overlay.PopoverHost(func() bool {
-		_ = st.overlayRev.Get()
-		if st.editor == nil || st.editor.platOpenSig == nil {
-			return false
-		}
-		return st.editor.platOpenSig.Get()
-	}, overlay.PopoverHostOptions{}, func() {
-		if ed := st.editor; ed != nil {
-			st.buildPlatformPickerPopover(ed)
-		}
-	})
 }
 
 func (st *accountsViewState) buildAccountEditorModal(r ui.Reader[theme.Palette], ed *accountsEditorState) {
@@ -183,21 +170,7 @@ func (st *accountsViewState) buildAccountEditorModal(r ui.Reader[theme.Palette],
 
 				// 1. 平台选择（编辑态锁定平台，防止跨平台误操作）
 				form.Field(form.FieldSpec{Key: "pr-ed-fld-plat", Label: initM.PrSettingsPlatform(), Required: true}, func() {
-					form.Select(form.SelectSpec{
-						Key:       "pr-ed-plat-sel",
-						Label:     initM.PrSettingsPlatform(),
-						Value:     func() string { return acctPlatformMetaFor(ed.platformSig.Get()).DisplayName },
-						FillWidth: true,
-						Open:      ed.platOpenSig.Get,
-						Disabled:  ed.isEdit,
-						Ref:       &ed.platAnchor,
-						OnClick: func() {
-							if ed.verifyingSig.Peek() {
-								return
-							}
-							ed.platOpenSig.Set(!ed.platOpenSig.Peek())
-						},
-					})
+					st.buildPlatformSelect(ed, initM.PrSettingsPlatform())
 				})
 
 				// 2. 实例地址
@@ -332,45 +305,66 @@ func acctBuildPasswordField(r ui.Reader[theme.Palette], ed *accountsEditorState,
 	})
 }
 
-func (st *accountsViewState) buildPlatformPickerPopover(ed *accountsEditorState) {
-	overlay.Popover(overlay.PopoverSpec{
-		Key:       "pr-ed-plat-pop",
-		Anchor:    ed.platAnchor,
-		Placement: overlay.PlacementBottom,
-		Align:     overlay.AlignStart,
-		Width:     240,
-		Surface:   overlay.SurfaceMenu,
-		Role:      ui.RoleMenu,
-		Label:     acctLocFn(locales.Messages.PrSettingsPlatform),
-		OnClose: func() {
-			ed.platOpenSig.Set(false)
-		},
-		Body: func(_ ui.Element) {
-			for _, plat := range acctAllPlatforms {
-				pl := plat
-				pm := acctPlatformMetaFor(pl)
-				overlay.MenuItem(overlay.MenuItemSpec{
-					Key:              "pr-ed-plat-opt-" + pl,
-					Title:            pm.DisplayName,
-					Subtitle:         pm.DefaultBaseURL,
-					Selected:         func() bool { return ed.platformSig.Get() == pl },
-					ReserveCheckSlot: true,
-					OnClick: func() {
-						prevDefault := acctPlatformMetaFor(ed.platform).DefaultBaseURL
-						ed.platform = pl
-						ed.platformSig.Set(pl)
-						curURL := strings.TrimSpace(ed.baseURLSig.Peek())
-						if curURL == "" || curURL == prevDefault {
-							ed.baseURL = pm.DefaultBaseURL
-							ed.baseURLSig.Set(ed.baseURL)
-						}
-						ed.errTextSig.Set("")
-						ed.platOpenSig.Set(false)
-					},
-				})
-			}
-		},
+func (st *accountsViewState) buildPlatformSelect(ed *accountsEditorState, platLabel string) {
+	scopedPal, hasScoped := theme.Scoped()
+	sel := form.Select(form.SelectSpec{
+		Key:       "pr-ed-plat-sel",
+		Label:     platLabel,
+		Value:     func() string { return acctPlatformMetaFor(ed.platformSig.Get()).DisplayName },
+		FillWidth: true,
+		Open:      ed.platOpenSig.Get,
+		Disabled:  ed.isEdit,
 	})
+	m := sel.MenuBase(ed.platOpenSig)
+	// 因为 MenuBase 会将 RoleButton 改写为 RoleMenuButton，所以显式保持 RoleButton + HasPopup(PopupMenu) 以兼容既有无障碍契约。
+	sel.Role(ui.RoleButton).HasPopup(ui.PopupMenu)
+	if !ed.isEdit {
+		// 因为验证凭据期间须阻断平台下拉展开且避免额外变灰闪烁，所以绑定 verifyingSig 到无头禁用态并保留原不透明度。
+		sel.Disabled(ed.verifyingSig.Get).DimDisabled(false)
+	}
+
+	renderPopup := func(panel ui.Element) {
+		panel.Label(acctLocFn(locales.Messages.PrSettingsPlatform))
+		overlay.RenderMenuPopup(panel, overlay.MenuPopupSpec{
+			Key:    "pr-ed-plat-pop",
+			Anchor: sel,
+			Align:  overlay.AlignStart,
+			Width:  240,
+		}, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+				for _, plat := range acctAllPlatforms {
+					pl := plat
+					pm := acctPlatformMetaFor(pl)
+					overlay.BindMenuItem(m.Item(), overlay.MenuItemSpec{
+						Key:              "pr-ed-plat-opt-" + pl,
+						Title:            pm.DisplayName,
+						Subtitle:         pm.DefaultBaseURL,
+						Selected:         func() bool { return ed.platformSig.Get() == pl },
+						ReserveCheckSlot: true,
+						OnClick: func() {
+							prevDefault := acctPlatformMetaFor(ed.platform).DefaultBaseURL
+							ed.platform = pl
+							ed.platformSig.Set(pl)
+							curURL := strings.TrimSpace(ed.baseURLSig.Peek())
+							if curURL == "" || curURL == prevDefault {
+								ed.baseURL = pm.DefaultBaseURL
+								ed.baseURLSig.Set(ed.baseURL)
+							}
+							ed.errTextSig.Set("")
+						},
+					})
+				}
+			})
+		})
+	}
+	m.Popup(func(panel ui.Element) {
+		// 因为 MenuBase 弹层回调在独立 layer 根执行、脱离外层 theme.With 作用域，所以这里透传局部主题快照。
+		if hasScoped {
+			theme.With(scopedPal, func() { renderPopup(panel) })
+			return
+		}
+		renderPopup(panel)
+	}, overlay.MenuPopupPlacement(overlay.AlignStart, false))
 }
 
 func (st *accountsViewState) openTokenCreateURL(ed *accountsEditorState) {

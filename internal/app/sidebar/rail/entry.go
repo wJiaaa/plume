@@ -146,11 +146,6 @@ func (a *view) buildRail(topSpacerH float32) {
 	})
 }
 
-// BuildRailMeterPopover 渲染环形配额指示器的悬停详情浮层（顶栏模式向下右对齐，兼容竖条模式向右弹出）。
-func BuildRailMeterPopover(a *state.App, h *Host) {
-	railmeters.BuildPopover(&a.SessionList.RailMeter, &a.Signals, h.metersHostFor(a))
-}
-
 // TopRightMetersReservedWidth 返回顶栏右上角用量环组（含可选分隔线）需要额外预留的横向宽度。
 func TopRightMetersReservedWidth(a *state.App, h *Host, winW float32, withSeparator bool) float32 {
 	return railmeters.TopRightReservedWidth(&a.SessionList.RailMeter, &a.Signals, h.metersHostFor(a), winW, withSeparator)
