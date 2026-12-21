@@ -1,7 +1,7 @@
 // bots_group_requests_e2e_test.go 在真实壳里验收拍档的请求就地处理：成员会话要批准时，主对话同款的卡出现在群输入框上方，
 // 写着是哪位拍档；点「允许一次」命令真的执行，点「拒绝」命令不跑、拍档接着回复；两位拍档同时等时一张一张排着并标出还剩几条，
 // 点消息上的「等你确认」把那位的排到最前并聚焦；拍档问用户问题、请用户确认计划也在同一处处理，计划能在群的右侧面板里打开。
-// 卡片入场、退场逐帧检查；「查看过程」打开的页签只显示用户原话、不重复出卡。完全访问和帮我批准下不出批准卡，帮我批准拦下危险命令；
+// 卡片入场、退场逐帧检查；拍档消息下只留「复制」，直接打开的成员会话页签只显示用户原话、不重复出卡。完全访问和帮我批准下不出批准卡，帮我批准拦下危险命令；
 // 卡挂着时切到完全访问，各拍档按自己实际生效的档位重判。
 package shell
 
@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	chattools "plume/internal/app/chat/tools"
+	"plume/internal/app/shell/pluginops/collab"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
@@ -296,6 +297,22 @@ func dumpTheme() string {
 	return "light"
 }
 
+// openSessionTab 在右侧面板打开拍档成员会话的只读页签（供验证页签内容与面板开关动效）。
+func (g *approvalGroup) openSessionTab(sid, title string) {
+	g.t.Helper()
+	const kind = "ext:plume.bots:session"
+	if _, ok := g.h.app.openCollabPanelTab(collab.PanelOpenRequest{
+		Kind:      state.PanelTabKind(kind),
+		Key:       kind + ":" + sid,
+		PluginID:  "plume.bots",
+		Title:     title,
+		Multiple:  true,
+		OpenPanel: true,
+	}); !ok {
+		g.t.Fatalf("打开拍档会话页签失败：sid=%s", sid)
+	}
+}
+
 func TestBotsGroupApprovalAllowRunsCommandInPlace(t *testing.T) {
 	g := openApprovalGroup(t)
 	h, m := g.h, g.m
@@ -329,16 +346,18 @@ func TestBotsGroupApprovalAllowRunsCommandInPlace(t *testing.T) {
 		t.Fatal("点「等你确认」不应再打开右侧面板")
 	}
 
-	// 想看细节时点「查看过程」：右侧面板打开小猫的会话页签，用户消息只显示群里那句原话，页签里不再出第二张卡。
-	details, ok := h.tester.AccessByRole(ui.RoleButton, m.BotsViewProcess())
-	if !ok {
-		t.Fatal("小猫那一行应有「查看过程」")
+	// 拍档消息下只留「复制」，按无障碍名字找不到「查看过程」「回复」。
+	for _, removed := range []string{"查看过程", "回复"} {
+		if _, ok := h.tester.AccessByRole(ui.RoleButton, removed); ok {
+			t.Fatalf("拍档消息操作行不应再出现 %q", removed)
+		}
 	}
-	h.tester.ClickAt(details.Bounds.Center())
+	// 直接经宿主面板槽位打开小猫的会话页签，验证用户消息只显示群里那句原话、页签里不再出第二张卡。
+	g.openSessionTab(g.catSID, "小猫")
 	h.settle()
 	tab, ok := h.findPanelTab("ext:plume.bots:session")
 	if !ok || !h.app.panelCtrl.IsPanelOpen() {
-		t.Fatalf("「查看过程」应在右侧面板打开拍档会话页签：%+v", h.panelTabs())
+		t.Fatalf("右侧面板应打开拍档会话页签：%+v", h.panelTabs())
 	}
 	if meta, _ := h.app.panelTabMeta(tab.ID, tab.Kind, m); meta.Title != "小猫" {
 		t.Fatalf("页签标题应是拍档名：%+v", meta)
@@ -851,7 +870,7 @@ func TestBotsGroupFullAndAutoRunWithoutCards(t *testing.T) {
 }
 
 // TestBotsGroupAutoBlocksRiskyWithoutCard 帮我批准下，拍档要跑下载即执行的脚本时直接拦下：不出卡，工具卡写「已拦下」、
-// 原因另起一行，拍档拿到原因接着在群里回复。「查看过程」页签拉到最窄时原因换成两行。另存群里和页签的截图。
+// 原因另起一行，拍档拿到原因接着在群里回复。成员会话页签拉到最窄时原因换成两行。另存群里和页签的截图。
 func TestBotsGroupAutoBlocksRiskyWithoutCard(t *testing.T) {
 	g := openApprovalGroup(t)
 	h, m := g.h, g.m
@@ -872,11 +891,12 @@ func TestBotsGroupAutoBlocksRiskyWithoutCard(t *testing.T) {
 		t.Fatal("拦下后小猫应接着在群里回复")
 	}
 	g.dump("bots-group-auto-blocked")
-	details, ok := h.tester.AccessByRole(ui.RoleButton, m.BotsViewProcess())
-	if !ok {
-		t.Fatal("小猫那一行应有「查看过程」")
+	for _, removed := range []string{"查看过程", "回复"} {
+		if _, ok := h.tester.AccessByRole(ui.RoleButton, removed); ok {
+			t.Fatalf("拍档消息操作行不应再出现 %q", removed)
+		}
 	}
-	h.tester.ClickAt(details.Bounds.Center())
+	g.openSessionTab(g.catSID, "小猫")
 	for range 40 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

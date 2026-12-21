@@ -71,14 +71,6 @@ type botsWorkspace struct {
 	newGroup     *ui.Signal[bool]
 	groupDraft   *groupDraft
 	groupDelete  *ui.Signal[string]
-	mentionReq   *ui.Signal[mentionRequest]
-}
-
-// mentionRequest 让群 GID 的输入框在光标处插入「@名字 」；Seq 递增保证同一名字也能重复触发。
-type mentionRequest struct {
-	Seq  uint64
-	GID  string
-	Name string
 }
 
 // newWorkspace 用视图缓存里的快照作为初值新建工作区，信号建好后不再整体替换。
@@ -102,7 +94,6 @@ func newWorkspace(key string, cache *pluginsurface.ViewCache) *botsWorkspace {
 		groupsRev:    ui.NewSignal(uint64(0)),
 		newGroup:     ui.NewSignal(false),
 		groupDelete:  ui.NewSignal(""),
-		mentionReq:   ui.NewSignal(mentionRequest{}),
 	}
 	for id, text := range snap.Drafts {
 		ws.drafts[id] = text

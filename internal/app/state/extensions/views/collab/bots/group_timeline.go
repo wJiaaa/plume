@@ -316,10 +316,6 @@ func (t *timeline) buildReply(m groupMessage) {
 		}
 		return locales.BotsFormerMember()
 	}
-	jobFn := func() replyJob {
-		_ = t.c.rev.Get()
-		return replyJob{BotID: m.Author, SessionID: t.c.replySession(m.Seq), Project: m.Project}
-	}
 	row := ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
 		return s.Padding(t.c.msgTopGap(m.Seq), 0, 0, 0)
 	}))
@@ -372,11 +368,8 @@ func (t *timeline) buildReply(m groupMessage) {
 			if m.Status != "" {
 				t.buildStatusNote(key, m)
 			}
-			showActs := func() bool {
-				return m.Text != "" || (t.p.deps.OpenPanelTab != nil && jobFn().SessionID != "")
-			}
-			ui.Show(showActs, func() {
-				t.buildReplyActions(key, name, m.Text, row, hovered.Get, func() bool { return t.c.isLatestReply(m.Seq) }, jobFn, theme.ReducedOf(r))
+			ui.Show(func() bool { return m.Text != "" }, func() {
+				t.buildReplyActions(key, m.Text, row, hovered.Get, func() bool { return t.c.isLatestReply(m.Seq) }, theme.ReducedOf(r))
 			})
 		})
 	})
@@ -384,14 +377,11 @@ func (t *timeline) buildReply(m groupMessage) {
 
 func (t *timeline) buildReplyActions(
 	key string,
-	name func() string,
 	text string,
 	focusTarget ui.Element,
 	hovered, alwaysShown func() bool,
-	job func() replyJob,
 	reduced func() bool,
 ) {
-	ws := t.p.ws
 	copied := ui.NewSignal(false)
 	action.ActionRow(action.ActionRowSpec{
 		Key:         key + "-acts",
@@ -403,24 +393,7 @@ func (t *timeline) buildReplyActions(
 		Copied:      copied,
 		Reduced:     reduced,
 		Children: func() {
-			if text != "" {
-				buildTimelineCopyButton(key+"-copy", func() string { return text }, copied)
-			}
-			t.buildDetailsButton(key, job)
-			if text != "" {
-				action.IconButton(action.IconSpec{
-					Key:      key + "-reply",
-					Icon:     icons.CornerUpRight,
-					Label:    locales.BotsReplyTo,
-					Tooltip:  locales.BotsReplyTo,
-					Size:     action.ActionRowButtonSize,
-					IconSize: action.ActionRowIconSize,
-					Radius:   theme.Peek().RBtn,
-					OnClick: func() {
-						ws.mentionReq.Set(mentionRequest{Seq: ws.mentionReq.Peek().Seq + 1, GID: t.c.gid, Name: name()})
-					},
-				})
-			}
+			buildTimelineCopyButton(key+"-copy", func() string { return text }, copied)
 		},
 	})
 }
@@ -437,30 +410,6 @@ func buildTimelineCopyButton(key string, textFn func() string, copied *ui.Signal
 		Radius:   theme.Peek().RBtn,
 	})
 	btn.Label(locales.CommonCopy).Tooltip(locales.CommonCopy)
-}
-
-// buildDetailsButton 是拍档消息上的「查看过程」：在右侧面板打开这位拍档那次所在会话的页签，看完整的工具调用和输出。
-// 认不出会话时不显示，免得点了没反应。
-func (t *timeline) buildDetailsButton(key string, job func() replyJob) {
-	if t.p.deps.OpenPanelTab == nil {
-		return
-	}
-	ui.Show(func() bool { return job().SessionID != "" }, func() {
-		action.IconButton(action.IconSpec{
-			Key:      key + "-details",
-			Icon:     icons.Activity,
-			Label:    locales.BotsViewProcess,
-			Tooltip:  locales.BotsViewProcess,
-			Size:     action.ActionRowButtonSize,
-			IconSize: action.ActionRowIconSize,
-			Radius:   theme.Peek().RBtn,
-			OnClick: func() {
-				if j := ui.Untrack(job); j.SessionID != "" {
-					t.p.openSessionTab(j)
-				}
-			},
-		})
-	})
 }
 
 // buildStatusNote 在回复下面说明它为什么停了。没回复成功时照主对话的失败卡片：警示图标、原因，还能重来时右侧给「重试」图标；
@@ -536,7 +485,6 @@ func (t *timeline) buildLive(j replyJob) {
 		return j.SessionID
 	})
 	live := func() memberLive { return deps.live(sid.Get()) }
-	hovered := ui.NewSignal(false)
 	continued := ui.NewMemo(func() bool {
 		cont, _ := t.c.jobContinuation(j.ID, j.BotID)
 		return cont
@@ -545,7 +493,7 @@ func (t *timeline) buildLive(j replyJob) {
 		_, gap := t.c.jobContinuation(j.ID, j.BotID)
 		return s.Padding(gap, 0, 0, 0)
 	}))
-	row.OnHover(hovered.Set).Children(func() {
+	row.Children(func() {
 		ui.Box().Style(s.Width(replyAvatarSize), s.NoShrink(true)).Children(func() {
 			ui.Show(func() bool { return !continued.Get() }, func() {
 				buildAvatar(key+"-av", deps, func() string { return ws.readRecord(j.BotID).Avatar }, replyAvatarSize)
@@ -593,26 +541,6 @@ func (t *timeline) buildLive(j replyJob) {
 					Stream: func() string { return live().Text }, Done: func() bool { return !live().Running },
 				})
 			})
-			if t.p.deps.OpenPanelTab != nil {
-				ui.Show(func() bool { return sid.Get() != "" }, func() {
-					action.ActionRow(action.ActionRowSpec{
-						Key:         key + "-acts",
-						Gap:         action.ActionRowReplyGap,
-						OffsetX:     action.ActionRowReplyOffsetX,
-						AlwaysShown: func() bool { return t.c.isLatestLive(j.ID) },
-						Hovered:     hovered.Get,
-						FocusTarget: row,
-						Reduced:     theme.ReducedOf(r),
-						Children: func() {
-							t.buildDetailsButton(key, func() replyJob {
-								cur := j
-								cur.SessionID = sid.Get()
-								return cur
-							})
-						},
-					})
-				})
-			}
 		})
 	})
 }

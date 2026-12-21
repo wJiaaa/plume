@@ -155,7 +155,7 @@ func TestGroupTimelineReplyToolsFollowLateSession(t *testing.T) {
 }
 
 // TestGroupTimelineLiveFollowsLateSession 成员头一回在项目里干活时，开工那一刻会话还没开：会话开好、群状态刷新后，
-// 正在回复的那一行要跟到新会话上，照样流式显示正文、列出这一轮的工具卡片，「等你确认」与「查看过程」也认这个会话。
+// 正在回复的那一行要跟到新会话上，照样流式显示正文、列出这一轮的工具卡片，「等你确认」也认这个会话；操作行不提供「查看过程」或「回复」。
 func TestGroupTimelineLiveFollowsLateSession(t *testing.T) {
 	const gid = "g000000000001"
 	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
@@ -208,9 +208,13 @@ func TestGroupTimelineLiveFollowsLateSession(t *testing.T) {
 	if got := ui.Untrack(host.requests["bots-requests-"+gid].Prefer); got != "gs-b000000000001" {
 		t.Fatalf("再点「等你确认」应重新排到最前，实际 %q", got)
 	}
-	e.clickAccess(ui.RoleButton, locales.In("zh-Hans").BotsViewProcess())
-	if len(host.panelTabs) != 1 || host.panelTabs[0].Key != "gs-b000000000001" {
-		t.Fatalf("「查看过程」应打开后来开好的那个会话的页签：%+v", host.panelTabs)
+	for _, removed := range []string{"查看过程", "回复"} {
+		if _, ok := e.tt.AccessByRole(ui.RoleButton, removed); ok {
+			t.Fatalf("运行中拍档行不应再出现 %q", removed)
+		}
+	}
+	if len(host.panelTabs) != 0 {
+		t.Fatalf("不应再打开拍档会话页签：%+v", host.panelTabs)
 	}
 	e.assertClean()
 }
@@ -417,8 +421,8 @@ func TestGroupTimelineConsecutiveRepliesMerge(t *testing.T) {
 	e.assertClean()
 }
 
-// TestGroupTimelineActionRows 验收群聊操作行：拍档回复下方靠左（复制、查看过程、@ 这位拍档），
-// 运行中查看过程在正文下方，最新一条常显、旧的悬停淡入（减少动效首帧切换），用户纯附件消息也有时间和复制且无分叉/编辑/撤回。
+// TestGroupTimelineActionRows 验收群聊操作行：拍档回复下方靠左只留「复制」，
+// 按无障碍名字找不到「查看过程」「回复」；最新一条常显、旧的悬停淡入（减少动效首帧切换），用户纯附件消息也有时间和复制且无分叉/编辑/撤回。
 func TestGroupTimelineActionRows(t *testing.T) {
 	const (
 		gid  = "g000000000001"
@@ -475,34 +479,40 @@ func TestGroupTimelineActionRows(t *testing.T) {
 	e.click("攻关小组")
 	e.settle()
 
-	// 1. 不加分叉、编辑、撤回。
-	for _, forbidden := range []string{m.ChatForkHere(), m.ChatEditResendLabel(), m.ChatRevertEditLabel()} {
+	// 1. 不加分叉、编辑、撤回，且拍档操作行已移除「查看过程」「回复」。
+	for _, forbidden := range []string{m.ChatForkHere(), m.ChatEditResendLabel(), m.ChatRevertEditLabel(), "查看过程", "回复"} {
 		if e.tt.HasText(forbidden) {
 			t.Fatalf("群聊不应包含 %q", forbidden)
 		}
+		if _, ok := e.tt.AccessByRole(ui.RoleButton, forbidden); ok {
+			t.Fatalf("群聊不应包含无障碍按钮 %q", forbidden)
+		}
 	}
-	// 2. 拍档操作行顺序：复制、查看过程、@ 这位拍档；尺寸 30×30；最新一条常显在正文下方。
+	// 2. 拍档操作行只有「复制」，尺寸 30×30；最新一条常显在正文下方（排除输入框的附件/发送按钮）。
 	latestMd, ok := e.tt.Find("md:LATEST-REPLY")
 	if !ok {
 		t.Fatal("missing LATEST-REPLY")
 	}
-	lastBtnY := func(label string) ui.Rect {
-		var best ui.Rect
-		for _, info := range e.tt.AccessAll() {
-			if info.Role == ui.RoleButton && info.Name == label && info.Bounds.Y >= best.Y {
-				best = info.Bounds
-			}
+	var cRect ui.Rect
+	for _, info := range e.tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == m.CommonCopy() && info.Bounds.Y >= latestMd.Y+latestMd.H && info.Bounds.Y >= cRect.Y {
+			cRect = info.Bounds
 		}
-		return best
 	}
-	cRect := lastBtnY(m.CommonCopy())
-	dRect := lastBtnY(m.BotsViewProcess())
-	rRect := lastBtnY(m.BotsReplyTo())
-	if cRect.W != 30 || cRect.H != 30 || dRect.W != 30 || rRect.W != 30 {
-		t.Fatalf("操作按钮应为 30×30：copy=%+v details=%+v reply=%+v", cRect, dRect, rRect)
+	if cRect.W != 30 || cRect.H != 30 {
+		t.Fatalf("操作按钮应为 30×30：copy=%+v", cRect)
 	}
-	if !(cRect.Y >= latestMd.Y+latestMd.H && cRect.X < dRect.X && dRect.X < rRect.X) {
-		t.Fatalf("最新回复操作行应在正文下方且顺序为 复制→查看过程→@：md=%+v copy=%+v details=%+v reply=%+v", latestMd, cRect, dRect, rRect)
+	if cRect.Y < latestMd.Y+latestMd.H || cRect.Y > latestMd.Y+latestMd.H+40 {
+		t.Fatalf("最新回复操作行应紧贴正文下方：md=%+v copy=%+v", latestMd, cRect)
+	}
+	var latestBtns []ui.AccessInfo
+	for _, info := range e.tt.AccessAll() {
+		if info.Role == ui.RoleButton && info.Bounds.Y >= latestMd.Y+latestMd.H && info.Bounds.Y < cRect.Y+cRect.H+8 {
+			latestBtns = append(latestBtns, info)
+		}
+	}
+	if len(latestBtns) != 1 || latestBtns[0].Name != m.CommonCopy() {
+		t.Fatalf("最新回复操作行应只有「复制」一个按钮，实际 %+v", latestBtns)
 	}
 	if cRect.X != latestMd.X-8 {
 		t.Fatalf("操作行应相对正文左移 8px：copy.X=%.1f md.X=%.1f", cRect.X, latestMd.X)

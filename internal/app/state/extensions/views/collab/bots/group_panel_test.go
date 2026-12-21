@@ -63,8 +63,8 @@ func traceGroup() *groupFake {
 }
 
 // TestAwaitingApprovalFocusesGroupRequest 拍档等批准时在群里就地处理：输入框上方挂着承接群里各会话的请求卡，
-// 卡上来源写「拍档 · 项目」；点「等你确认」把这位拍档的请求排到最前并聚焦，不再打开右侧面板。
-// 想看细节时点消息上的「查看过程」，才在右侧面板打开那次所在会话的页签。
+// 卡上来源写「拍档 · 项目」；点「等你确认」把这位拍档的请求排到最前并聚焦，不再打开右侧面板；
+// 拍档消息操作行只留「复制」，不再提供「查看过程」和「回复」。
 func TestAwaitingApprovalFocusesGroupRequest(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
@@ -103,33 +103,17 @@ func TestAwaitingApprovalFocusesGroupRequest(t *testing.T) {
 	if len(host.panelTabs) != 0 {
 		t.Fatalf("「等你确认」不应再打开右侧面板：%+v", host.panelTabs)
 	}
-	clickLastAccess(e, ui.RoleButton, m.BotsViewProcess())
-	want := pluginsurface.PanelTabSpec{Slot: sessionPanelSlot, Key: "ps-b000000000001", Title: "小狐 · Plume"}
-	if len(host.panelTabs) != 1 || host.panelTabs[0] != want {
-		t.Fatalf("「查看过程」应在右侧面板打开小狐在 Plume 里的会话页签：%+v", host.panelTabs)
+	// 拍档消息操作行只留「复制」，不再提供「查看过程」和「回复」。
+	for _, removed := range []string{"查看过程", "回复"} {
+		if _, ok := e.tt.AccessByRole(ui.RoleButton, removed); ok {
+			t.Fatalf("拍档消息操作行不应再出现 %q", removed)
+		}
 	}
-	// 群页里不再有自己的轨迹面板，过程都在右侧面板的页签里看。
+	// 群页里不再有自己的轨迹面板。
 	if len(host.readOnly) != 0 {
 		t.Fatalf("群页自己不应再渲染只读会话：%v", host.readOnly)
 	}
 	e.assertClean()
-}
-
-// clickLastAccess 点名字匹配的最后一个元素：时间线里正在回复的那一行排在已回复的消息后面。
-func clickLastAccess(e *botsEnv, role ui.AccessRole, name string) {
-	e.t.Helper()
-	var last ui.AccessInfo
-	found := false
-	for _, info := range e.tt.AccessAll() {
-		if info.Role == role && info.Name == name {
-			last, found = info, true
-		}
-	}
-	if !found {
-		e.t.Fatalf("找不到 %v %q", role, name)
-	}
-	e.tt.ClickAt(last.Bounds.Center())
-	e.settle()
 }
 
 func TestGroupPageDeclaresPanelScope(t *testing.T) {

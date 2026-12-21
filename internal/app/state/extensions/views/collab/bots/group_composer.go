@@ -59,7 +59,6 @@ func (cp *groupComposer) build() {
 			})
 		})
 	})
-	cp.watchMentionRequests()
 }
 
 // buildRequests 在输入框上方放主对话同款的请求卡：拍档要批准的命令、问用户的问题和请用户确认的计划都在这里处理，
@@ -206,17 +205,4 @@ func (cp *groupComposer) mentions(query string) []composer.MentionItem {
 		out = append(out, composer.MentionItem{Key: everyoneKey, Name: every, Description: locales.BotsEveryoneDesc(), Icon: icons.Users})
 	}
 	return out
-}
-
-// watchMentionRequests 响应消息上的「回复」：在光标处插入「@名字 」。
-func (cp *groupComposer) watchMentionRequests() {
-	ws, gid := cp.p.ws, cp.c.gid
-	handled := ws.mentionReq.Peek().Seq
-	ui.Watch(ws.mentionReq.Get, func(req, _ mentionRequest) {
-		if req.Seq <= handled || req.GID != gid || cp.handle == nil {
-			return
-		}
-		handled = req.Seq
-		cp.handle.InsertAtCaret("@" + req.Name + " ")
-	})
 }

@@ -50171,30 +50171,6 @@ func (msgs Messages) BotsStopAll() string {
 	return Catalog.Format(msgs.locale, "botsStopAll", nil)
 }
 
-// BotsReplyTo says "回复"
-// in the language the app shows.
-func BotsReplyTo() string {
-	return Catalog.Say("botsReplyTo", nil)
-}
-
-// BotsReplyTo says "回复"
-// in the language of msgs.
-func (msgs Messages) BotsReplyTo() string {
-	return Catalog.Format(msgs.locale, "botsReplyTo", nil)
-}
-
-// BotsViewProcess says "查看过程"
-// in the language the app shows.
-func BotsViewProcess() string {
-	return Catalog.Say("botsViewProcess", nil)
-}
-
-// BotsViewProcess says "查看过程"
-// in the language of msgs.
-func (msgs Messages) BotsViewProcess() string {
-	return Catalog.Format(msgs.locale, "botsViewProcess", nil)
-}
-
 // BotsQueued says "{names} 排队中"
 // in the language the app shows.
 func BotsQueued(names string) string {

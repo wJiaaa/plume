@@ -466,9 +466,16 @@ func TestGroupTimelineRepliesRelayAndReplyTo(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.settle()
-	e.click(m.BotsReplyTo())
-	if d := e.workspace().conv("g000000000001").draft.Peek(); !strings.HasPrefix(d, "@") || !strings.HasSuffix(d, " ") {
-		t.Fatalf("「回复」应在输入框插入 @名字，draft=%q", d)
+	for _, removed := range []string{"回复", "查看过程"} {
+		if _, ok := e.tt.AccessByRole(ui.RoleButton, removed); ok {
+			t.Fatalf("拍档消息操作行不应再出现 %q", removed)
+		}
+	}
+	if _, ok := e.tt.AccessByRole(ui.RoleButton, m.CommonCopy()); !ok {
+		t.Fatal("拍档消息操作行应保留「复制」")
+	}
+	if d := e.workspace().conv("g000000000001").draft.Peek(); d != "" {
+		t.Fatalf("悬停拍档消息不应往输入框插入内容，draft=%q", d)
 	}
 	e.assertClean()
 }

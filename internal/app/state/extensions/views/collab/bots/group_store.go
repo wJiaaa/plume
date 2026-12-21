@@ -499,13 +499,6 @@ func (c *groupConv) isLatestReply(seq int64) bool {
 	return false
 }
 
-// isLatestLive 判断运行中的回复任务是否是当前最后一条。
-func (c *groupConv) isLatestLive(jobID int64) bool {
-	_ = c.rev.Get()
-	running := c.latestJobs(jobRunning)
-	return len(running) > 0 && running[len(running)-1].ID == jobID
-}
-
 // superseded 报告这条失败的回复后来又回过一次（重试过）：之后有同一成员对同一条消息的回复。
 func superseded(c *groupConv, m groupMessage) bool {
 	_ = c.rev.Get()

@@ -1,5 +1,5 @@
-// panel.go 衔接拍档页与主对话的右侧面板：群页把群的工作项目与成员会话声明成面板的作用域，拍档消息上的「查看过程」
-// 在面板里打开那次所在会话的页签（标签写「拍档 · 项目」），只读显示完整过程；要用户处理的请求在群输入框上方处理，
+// panel.go 衔接拍档页与主对话的右侧面板：群页把群的工作项目与成员会话声明成面板的作用域，
+// 成员会话只读页签（标签写「拍档 · 项目」）仍可由宿主面板打开，要用户处理的请求在群输入框上方处理，
 // 页签里不重复，用户消息只显示群里那句原话，回复里写给其他拍档的交接记录也不显示。
 package bots
 
@@ -119,17 +119,6 @@ func sessionOfTab(v pluginsurface.View) string {
 		return ""
 	}
 	return strings.TrimSpace(sid)
-}
-
-// openSessionTab 在右侧面板打开（或聚焦）这次回复所在成员会话的页签并展开面板，标签写「拍档 · 项目」。
-func (p *pageCtrl) openSessionTab(j replyJob) {
-	open := p.deps.OpenPanelTab
-	if open == nil || j.SessionID == "" {
-		return
-	}
-	gid := p.key().id
-	title := ui.Untrack(func() string { return p.ws.sessionLabel(gid, j.BotID, j.Project) })
-	open(pluginsurface.PanelTabSpec{Slot: sessionPanelSlot, Key: j.SessionID, Title: title})
 }
 
 // sessionLabel 是成员会话给用户看的名字：拍档自己目录里的会话只写拍档名，项目里的写「拍档 · 项目名」。

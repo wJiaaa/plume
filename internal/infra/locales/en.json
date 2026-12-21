@@ -4297,8 +4297,6 @@
   "botsEveryoneMention": "everyone",
   "botsEveryoneDesc": "Ask every member to reply",
   "botsStopAll": "Stop all",
-  "botsReplyTo": "Reply",
-  "botsViewProcess": "View details",
   "botsQueued": "{names} queued",
   "@botsQueued": {
     "placeholders": {
