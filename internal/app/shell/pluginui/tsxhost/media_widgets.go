@@ -148,19 +148,7 @@ func mountPlumeFileDrop(p tsx.Props, host *Host, rec *surfaceRecord) {
 			return
 		}
 		rec.markTrustedInput()
-		if host == nil || host.ImportImage == nil {
-			if onResult != nil {
-				onResult(FileImportResult{Status: "error", Error: "image import unavailable"})
-			}
-			return
-		}
-		pluginID, gen, surfID := "", "", ""
-		if rec != nil {
-			pluginID = rec.spec.PluginID
-			gen = rec.spec.Generation
-			surfID = rec.spec.SurfaceID
-		}
-		host.ImportImage(pluginID, gen, surfID, paths, func(res FileImportResult) {
+		rec.importImage(host, paths, func(res FileImportResult) {
 			if onResult != nil {
 				onResult(res)
 			}

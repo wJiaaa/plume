@@ -46,6 +46,44 @@ func (rec *surfaceRecord) hasRecentTrustedInput() bool {
 	return elapsed >= 0 && elapsed <= trustedGestureWindow
 }
 
+// importImage 统一经宿主受控通道发起异步选图或拖放导入；仅当宿主回传成功且表面未关闭时刷新瞬态用户激活，
+// 避免用户在系统文件框中浏览超过 trustedGestureWindow 导致回调内的 rpcWithGesture 被误拒。
+func (rec *surfaceRecord) importImage(host *Host, paths []string, deliver func(FileImportResult)) {
+	if rec != nil && rec.closed.Load() {
+		if deliver != nil {
+			deliver(FileImportResult{Status: "error", Error: "tsx surface closed"})
+		}
+		return
+	}
+	if host == nil || host.ImportImage == nil {
+		if deliver != nil {
+			deliver(FileImportResult{Status: "error", Error: "image import unavailable"})
+		}
+		return
+	}
+	pluginID, gen, surfID := "", "", ""
+	if rec != nil {
+		pluginID = rec.spec.PluginID
+		gen = rec.spec.Generation
+		surfID = rec.spec.SurfaceID
+	}
+	host.ImportImage(pluginID, gen, surfID, paths, func(res FileImportResult) {
+		if rec != nil {
+			if rec.closed.Load() {
+				return
+			}
+			// 因为系统文件框选图或拖放确认本身属于宿主已核验的真实用户交互（且浏览耗时无上界），
+			// 所以仅在导入成功且持有有效 ImageRef 时授予一次新的瞬态激活，取消或失败绝不刷新手势窗口。
+			if res.Status == "ok" && strings.TrimSpace(res.ImageRef) != "" {
+				rec.markTrustedInput()
+			}
+		}
+		if deliver != nil {
+			deliver(res)
+		}
+	})
+}
+
 // Rpc 异步经由宿主 MountUI + InvokeUIRPC 转发至插件 Go 子进程后端并返回解码后的 JSON 值。
 func (b *pluginHostBridge) Rpc(ctx context.Context, method string, args any) (any, error) {
 	if b.rec.closed.Load() {
@@ -142,7 +180,7 @@ func (b *pluginHostBridge) PickImage(ctx context.Context) (FileImportResult, err
 		return FileImportResult{Status: "error", Error: "image import unavailable"}, errors.New("host image import unavailable")
 	}
 	ch := make(chan FileImportResult, 1)
-	b.host.ImportImage(b.rec.spec.PluginID, b.rec.spec.Generation, b.rec.spec.SurfaceID, nil, func(res FileImportResult) {
+	b.rec.importImage(b.host, nil, func(res FileImportResult) {
 		select {
 		case ch <- res:
 		default:
