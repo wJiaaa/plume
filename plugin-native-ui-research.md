@@ -1,6 +1,6 @@
 # Plume 插件架构、重型模块外拆与原生 UI 路线调研记录
 
-> 记录日期：2026-12-21
+> 记录日期：2026-12-21（路径与 `mygo-tsx` 落地进展同步于 2026-12-22）
 > 调研覆盖：
 > 1. 重型内置功能（以 `plume.ssh` 为样本）走纯原生终端 + 声明式工作台外拆的源码深度调研与审计结论；
 > 2. MyGo 上游原生插件讨论与 [`egoist/mygo-tsx`](https://github.com/egoist/mygo-tsx) 纯 Go 原生 UI 路线评估；
@@ -8,13 +8,17 @@
 
 ---
 
-## 0. 阶段性架构决策（2026-12-21 已拍板）
+## 0. 阶段性架构决策（2026-12-21 拍板，2026-12-22 同步进展）
 
-- **当前决策**：**暂缓外拆重型内置插件（如 SSH）**，先在本体内把核心功能与产品体验做扎实，同时顺手修掉本次调研挖出的现网安全 Bug 与局部架构债；待 `egoist/mygo-tsx` 成熟稳定并满足准入条件后，再引入真原生插件前端并统一推进外拆。
+- **当前决策**：**暂缓外拆重型内置插件（如 SSH）**，先在本体内把核心功能与产品体验做扎实，同时按需收口本次调研挖出的局部架构债；外部原生 TSX 宿主（`presentation: "tsx"`）已于 2026-12-22 完成受控接入与 9 槽位契约统一，待 `egoist/mygo-tsx` 稳定发版并补齐死循环打断等准入条件后，再评估重型内置模块统一外拆。
+- **2026-12-22 落地进展同步**：
+  - 主仓已引入 `github.com/egoist/mygo-tsx`（`v0.0.0-20261220093749-6f10f026489e`，`MoeForge/moejs v0.1.1`）并建成 `internal/app/shell/pluginui/tsxhost/` 受控 TSX 宿主（当前放行 `market`/`local`/`env` 来源）；
+  - `pkg/pluginapi.SupportsUISlotPresentation` / `TSXSupportedSlots()` 已作为唯一契约事实源统一清单校验与宿主挂载分发：`html` 与显式 `declarative` 覆盖 9 个 `IsMountableViewSlot`（含 `document_viewer`，不含 `modal`），`tsx` 覆盖 9 个槽位（含 `modal`，显式排除 `document_viewer`），`modal` 仅接受省略 `presentation` 的默认声明式或显式 `tsx`；对话流 4 类 TSX 卡片离屏卸载（`MarkCardVisible(false)`）与 `request_card` 清理均已打通；
+  - `go.mod` 仍保留临时 `replace github.com/egoist/mygo => github.com/kittors/mygo` 且 `mygo-tsx` 尚无稳定 tag，重型内置模块暂缓外拆的总判断保持不变。
 - **决策依据（两轮调研交叉印证）**：
-  1. **走声明式 JSON 外拆成本与体验双承压**：为拆出单个重型终端工作台，需在主仓心脏位置永久维护一套高复杂度的跨进程二进制终端流与工作台声明式协议（多处核心文件已逼近 646–649/650 行红线），且声明式 UI 仍存在 5 处固有微交互差距；在尚未确定会承载多个同类市场插件前，按“降低维护成本”算总账不划算。
+  1. **走声明式 JSON 外拆成本与体验双承压**：为拆出单个重型终端工作台，需在主仓心脏位置永久维护一套高复杂度的跨进程二进制终端流与工作台声明式协议（多处核心文件已逼近 648–649/650 行红线），且声明式 UI 仍存在 5 处固有微交互差距；在尚未确定会承载多个同类市场插件前，按“降低维护成本”算总账不划算。
   2. **走 HTML WebView 会造成未来双倍返工**：隔离 WebView 虽已补齐官方 Satin 基础样式表（`internal/app/shell/pluginui/`），但多开内存成本与 macOS WebKit 显存问题（`#3344`/`#3381`）仍在，且若将来转向原生方案，当前为复杂功能写的 HTML 界面仍需重写。
-  3. **上游原生路线刚出现但尚未到生产可用阶段**：MyGo 作者已拆出纯 Go 原生 UI 方案 `egoist/mygo-tsx`，长期看能彻底解决“不塞本体 + 真 GPU 原生 + 复用 Satin 组件”，但刚于 2026-12-20 建仓、尚无稳定 tag 且存在死循环中断未接通 Bug（`#2`）。
+  3. **上游原生路线已进入受控试点但尚未满足重型外拆准入门槛**：`egoist/mygo-tsx` 长期看能彻底解决“不塞本体 + 真 GPU 原生 + 复用 Satin 组件”，但目前仍无稳定 tag、上游死循环中断 Issue（`#2`）待关闭且 Plume `go.mod` 尚未切回上游 MyGo 主线。
 
 ---
 
@@ -24,7 +28,7 @@
 
 ### 1.1 现状盘点与核心边界
 
-- **代码体量与跨层分布**：当前 `plume.ssh` 横跨 5 层，约 **55 个生产文件 / 20,826 生产行**（含测试 81 个文件 / 31,231 行）；其中手写 MyGo 原生 UI 约 7,000 行（`internal/app/state/extensions/views/ops/ssh`），并向公共契约 `pkg/pluginapi` / `pkg/pluginsdk` 写入约 1,100 行 SSH 专属定义；是 `pluginops/` 中唯一一个单功能专属叶子。
+- **代码体量与跨层分布**：当前 `plume.ssh` 横跨 5 层，约 **55 个生产文件 / 20,826 生产行**（含测试 81 个文件 / 31,231 行）；其中手写 MyGo 原生 UI 约 7,000 行（已归口至 `internal/app/pluginviews/ops/ssh`，18 个生产文件），并向公共契约 `pkg/pluginapi` / `pkg/pluginsdk` 写入约 1,100 行 SSH 专属定义；是 `pluginops/` 中唯一一个单功能专属叶子。
 - **右侧本地终端的边界结论**：`internal/app/panel/terminal` **应保留为主仓核心，不建议拆为外部市场插件**；仅抽离无状态的纯终端色表与字体工具函数（如 `internal/app/state/kit/terminal_theme.go`）供本体与未来插件共享，不下沉终端实例与页签生命周期。
 
 ### 1.2 若走“纯原生终端 + 声明式工作台”外拆，本体必须新增的 4 块底座能力
@@ -48,7 +52,7 @@
 
 ### 1.3 源码审计暴露的工程现实与认知纠偏
 
-- **主仓热点包已紧贴门禁红线**：`pkg/pluginapi`（20/20 文件）、`pkg/uischema/slots.go`（648/650 行）、`internal/plugin/runtime/ui_bridge.go`（649/650 行）、`internal/ui/engines/pluginsurface`（20/20 文件）、`internal/app/shell/pluginui`（20/20 文件，多个核心文件 621–647/650 行），强行往现有声明式链路上堆大型能力需大量腾挪。
+- **主仓热点包已紧贴门禁红线**：`pkg/pluginapi`（20/20 文件）、`pkg/uischema/slots.go`（648/650 行）、`internal/plugin/runtime/ui_bridge.go`（649/650 行）、`internal/ui/engines/pluginsurface`（19/20 文件，另含 `widgets/` 5 文件）、`internal/app/shell/pluginui`（20/20 文件，多个核心文件贴近 650 行上限），强行往现有声明式链路上堆大型能力需大量腾挪。
 - **加密持久化载荷上限**：插件私有主机库若外迁，不可将整库一次序列化加密（受宿主 `Seal/Unseal` 256 KiB 上限约束），必须按单条记录或敏感凭据字段分条加密。
 - **安全与信任边界纠偏**：
   - 现有内置 `RunCommand` 的核心防护是强制人审与发前复核（租约、活动连接、主机身份、公钥指纹，结果未知绝不自动重试），**并不存在**独立的“危险命令分类拦截器”。
@@ -111,13 +115,13 @@
   - [`#3344`](https://github.com/egoist/mygo/issues/3344)（OPEN，修复推进中）：macOS 下 `ScrollToContainer: true` 的长 WebView 会让 WebKit 整页铺 tile，图形内存可飙至 ~581 MB（Plume 在 `internal/app/shell/pluginui/theme_sync.go` 对 `settings` 与卡片位启用了该项，需跟进上游修复）。
   - [`#3381`](https://github.com/egoist/mygo/issues/3381)（OPEN，修复推进中）：macOS 隐藏态 `ui.WebView` 因仅设 `setHidden:` 未移出视图树导致 WebKit 不回收内存；上游正推进 `removeFromSuperview` 修复。
 
-### 2.4 `mygo-tsx` 未来在 Plume 中的定位与边界
+### 2.4 `mygo-tsx` 在 Plume 中的定位与已落地契约边界
 
-- **双层混合架构**：保留现有受控 Go 子进程后端（`runtime: "native-bin"` + `ProcessLauncher` + `CapabilityRouter`）守住文件/网络/命令安全隔离，前端新增 `presentation: "tsx"` 真原生视图层，通过绑定 RPC 与 Signal 通信。
-- **未来三档插件 UI 分工**：
-  - `declarative`（声明式 JSON）：简单设置页、开关表单、轻量信息卡片；
-  - `tsx`（`mygo-tsx` 原生视图）：主力业务插件，要求原生质感、精细交互、复用 Satin 引擎、低内存；
-  - `html`（隔离 WebView + Satin CSS）：需要复用现成重型 Web 生态（PDF 预览、白板、成熟图表库等）的插件。
+- **双层混合架构**：保留现有受控 Go 子进程后端（`runtime: "native-bin"` + `ProcessLauncher` + `CapabilityRouter`）守住文件/网络/命令安全隔离，前端已新增 `presentation: "tsx"` 真原生视图层（`internal/app/shell/pluginui/tsxhost/`），通过绑定 RPC 与 Signal 通信。
+- **三档插件 UI 分工与唯一契约矩阵（`pkg/pluginapi.SupportsUISlotPresentation`）**：
+  - `declarative`（声明式 JSON，显式声明覆盖 9 个 `IsMountableViewSlot`，含 `document_viewer`，不含 `modal`；`modal` 省略 `presentation` 时默认走声明式）：简单设置页、开关表单、轻量信息卡片；
+  - `tsx`（`mygo-tsx` 原生视图，覆盖 9 个槽位：`page`/`panel`/`settings`/`modal`/`tool_card`/`request_card`/`code_block`/`agent_delivery`/`conversation_card`，显式排除 `document_viewer`）：主力业务插件，要求原生质感、精细交互、复用 Satin 引擎、低内存；
+  - `html`（隔离 WebView + Satin CSS，覆盖 9 个 `IsMountableViewSlot`，含 `document_viewer`，不含 `modal`）：需要复用现成重型 Web 生态（PDF/只读本地文件流预览、白板、成熟图表库等）的插件。
 - **能力边界**：插件 UI 层写 TypeScript/TSX 而非 Go；不替代后端进程与能力网关隔离。
 
 ### 2.5 当前可用性与上生产的 4 个硬门槛
@@ -163,14 +167,12 @@
 - 在本体内按第 4 节防耦合守则完善核心功能，并落地第 3 节现网安全 Bug 修复与高收益收敛。
 - 现有轻中度外部插件继续按 `declarative` 与隔离 `html`（官方 Satin 基础样式表）推进，同时跟进 MyGo 上游 `#3344` / `#3381` 修复。
 
-### 阶段二：隔离 PoC 验证（待 Plume MyGo 同步至 12-20 之后）
-- 花 1–2 天搭建隔离试验原型，只验证两个核心问题：
-  1. 用 `TypedComponent` 导出 2–3 个 Plume Satin 原生组件（如基础控件 + `markdown` / `codeview`），实测主题同步、交互细节与热重载开发手感；
-  2. 验证 TSX 面板经绑定函数 / Signal 与现有受控 Go 插件子进程（`ProcessLauncher` / `CapabilityRouter`）通信的延迟与复杂度。
+### 阶段二：受控 TSX 宿主初版落地与验证（已完成）
+- 已在主仓接入 `egoist/mygo-tsx`（`internal/app/shell/pluginui/tsxhost/`，15 个生产文件），完成主题/语言/减动效 Signal 同步、表单/弹窗/基础原生组件封装、9 槽位契约矩阵统一、4 类对话流卡片离屏卸载与零外部目录契约矩阵测试。
 
-### 阶段三：正式引入 `presentation: "tsx"` 并启动重型外拆（Go / No-Go 准入条件）
-全部满足后再作为正式主力插件形态开放：
+### 阶段三：全面放开 `presentation: "tsx"` 并评估重型外拆（Go / No-Go 准入条件）
+全部满足后再作为重型内置模块外拆与第三方市场默认主力形态开放：
 - [ ] `egoist/mygo-tsx#2` 修复，实测异常死循环（后台调用与 UI 事件回调）可在可控时间内安全打断、不卡死 Plume 主窗口。
 - [ ] `egoist/mygo-tsx` 发布首个稳定 tag，Go/TSX 核心绑定 API 冻结。
-- [ ] Plume `go.mod` 已同步回上游 MyGo（移除临时 fork 版本偏差）。
+- [ ] Plume `go.mod` 已同步回上游 MyGo（移除临时 `github.com/kittors/mygo` replace 偏差）。
 - [ ] 明确外部插件分发规范（源码 vs bundle、版本兼容策略及 `.d.ts` SDK 自动生成与发布流程）。
