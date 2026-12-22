@@ -170,7 +170,7 @@ type Options[T any] struct {
   15. `internal/plugin/host/{process_staging.go, trust/local_trust.go}`；
   16. `internal/plugin/runtime/{extproviders/engines_catalog_cache.go, procstdio/spawn_paths.go}`；
   17. `internal/plugin/cli/{cli.go, cli_dev_link.go, cli_pack_install.go}`；
-  18. 内置插件持久化层：`plugin/builtin/{scheduled/store_io.go, collab/subagents/store_io.go, collab/sidechat/bindings.go, collab/review/brief_store.go, vcs/pullrequests/store.go, ops/image/media.go, ops/ssh/store*.go, web/browser/settings.go, web/preview/store_io.go}`；
+  18. 内置插件持久化层：`plugin/builtin/{collab/subagents/store_io.go, collab/sidechat/bindings.go, collab/review/brief_store.go, vcs/pullrequests/store.go, ops/image/media.go, web/browser/settings.go, web/preview/store_io.go}`；
   19. 应用壳配置导出：`app/shell/{turnhost/runtime_extensions.go, screenhost/export_clipboard.go:195}`。
 - **精确白名单（仅允许针对「用户工作区业务文件编辑/显式另存导出」保留受控文件 I/O）**：`core/workspace/fileops.go`、`core/agent/tools/tool_write_atomic.go`、`core/agent/runtime/lsp/workspace_edit.go`（但它们的跨平台重命名同样复用 `atomicfile.RenameWithRetry`），以及用户显式「导出文件到桌面/下载目录」与只读临时沙箱预览拷贝 `documents/sqlite.go`。
 
@@ -251,7 +251,7 @@ type Options[T any] struct {
 ### 4.3 UI 构建函数零值传 `theme.Palette` 与 `*ui.Context` 作用域纪律
 
 1. **清零剩余 10 处值传 `theme.Palette` 的 UI 节点构建函数**：
-   - **唯一边界**：纯值计算函数（如 `BuildPaletteCSS(p theme.Palette) string`、`buildSSHTerminalTheme(pal theme.Palette) terminal.Theme`、`RenderMermaid(src, p)` 离屏几何光栅、`dayCellAttr(p, ...)`）接收当帧 `theme.Palette` 快照完全合法；**任何挂载 `ui.Element` 节点的构建函数**严禁接收静态 `theme.Palette` 值或双传 `(r ui.Reader[theme.Palette], initP theme.Palette)`。
+   - **唯一边界**：纯值计算函数（如 `BuildPaletteCSS(p theme.Palette) string`、`RenderMermaid(src, p)` 离屏几何光栅、`dayCellAttr(p, ...)`）接收当帧 `theme.Palette` 快照完全合法；**任何挂载 `ui.Element` 节点的构建函数**严禁接收静态 `theme.Palette` 值或双传 `(r ui.Reader[theme.Palette], initP theme.Palette)`。
    - **定点清理**：改造 `chat/composer/{chat_composer_strips.go, composer_attachments.go}`（`buildComposerInlineChipsFor`、`buildInlineAttachmentChipsFor` 改用 `theme.Reader()`）、`shell/builtin/ops/sessioncards/decorate.go`（`buildApprovalDecoration`、`buildDoneDecoration` 改用 `theme.Reader()`）以及 `ui/molecules/codeview/{cards.go, surface.go}`（移除冗余 `initP theme.Palette` 双参，内部直接 `r.Peek()`）。
 2. **`*ui.Context` 显式传递 vs `ui.Current()` 黄金准则**：
    - **必须显式持有/传递 `*ui.Context` 的 3 类场景**：① 窗口根部注册与销毁清理（`BindWindowScrollClaim(c)`、`BindLightboxWindowScope(c)`）；② 异步回调、定时器或 `OnCleanup` 卸载钩子需要回投原所属窗口 `c.Post(...)`（如 `richinput` 双代际 IME `detachView`）；③ `WallNow(c)` 测试虚拟时钟校准。
@@ -392,7 +392,7 @@ scripts/ci/
 | **B4** | **零旧世代兼容符号**：禁止出现 `IsLegacyPrimaryPane`、`MapLegacy`、`PlanReport`、`SynthesizePlanReport`、`kit.DomainAll` 及 `legacy_import` | `internal/**` 生产 `.go` | 无（永久封禁回潮） | 全仓零豁免硬拦截 |
 | **B5** | **`doc.go` 纯净度与包注释全覆盖**：每个生产包必须含紧邻 `package` 的中文 GoDoc；任何 `doc.go` 严禁包含 `type`/`func`/`var`/`const` 声明 | `pkg/**`、`internal/**` 生产 `.go` | 自动生成包（`// Code generated`） | 全仓零豁免硬拦截 |
 | **B6** | **L3 本地化单一事实源**：禁止 `internal/app/**` 定义含 `≥ 15` 个 `string` 字段的静态 `Labels` 结构体或 `pickExtText` 内联双语函数绕过 `infra/locales` | `internal/app/**` 生产 `.go` | 无（L2 `internal/ui/**` 正常允许窄 `Labels`） | 全仓零豁免硬拦截 |
-| **B7** | **UI 构建函数零值传 `Palette`**：禁止返回或挂载 `ui.Element` 的 `build*`/`render*`/`View*` 函数签名接收非 `Reader` 静态值参数 `theme.Palette` | `internal/{ui,app}/**` 生产 `.go`（排除 `tokens/theme/**`） | 纯离屏图像/CSS/终端色表计算函数（`RenderMermaid`、`BuildPaletteCSS`、`buildSSHTerminalTheme`、`buildMainBarSegments`、`buildCacheBarSegments`） | 全仓零豁免硬拦截 |
+| **B7** | **UI 构建函数零值传 `Palette`**：禁止返回或挂载 `ui.Element` 的 `build*`/`render*`/`View*` 函数签名接收非 `Reader` 静态值参数 `theme.Palette` | `internal/{ui,app}/**` 生产 `.go`（排除 `tokens/theme/**`） | 纯离屏图像/CSS/分段数据计算函数（`RenderMermaid`、`BuildPaletteCSS`、`buildMainBarSegments`、`buildCacheBarSegments`） | 全仓零豁免硬拦截 |
 
 ### 10.3 四级 CI 流水线标准挂接（与既有 8 大门禁并列为第 9 大门禁）
 1. **`scripts/ci/check-fast.sh`**：识别 `check-backend-contracts.sh`、`run_ast_checker.sh`、`backend_contracts_ast.go.tmpl` 与 `test_backend_contracts.py` 变更标记 `backend_gate_touched=1`，并发区常驻执行 `check-backend-contracts`（触及门禁或共享构建器时并发跑 `--self-test`）。
