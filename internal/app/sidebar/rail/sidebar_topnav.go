@@ -274,9 +274,12 @@ func (a *view) buildTopNavCapsuleItem(
 								return s.Transform{X: -4 * (1 - ev)}
 							}),
 						).Children(func() {
+							// 文本固定按完整展开净宽（labelWrapWidth 含左右 15px 内边距）排版并禁止收缩，
+							// 展开/收起过程交由外层 label-wrap 的 Clip 平滑裁切揭示，避免弹簧每帧缩成「…」闪烁。
 							ui.Text(func() string { return liveItem().Title }).Style(
 								s.FontSize(13), s.FontWeight(theme.WeightMedium), s.TextColor(textFgAnim.Get),
-								s.SingleLine(true), s.MinWidth(0),
+								s.SingleLine(true), s.NoShrink(true),
+								s.Width(func() s.Length { return s.Px(max(float32(0), labelWrapWidth.Get()-15)) }),
 							)
 						})
 					})

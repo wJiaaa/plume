@@ -3,6 +3,7 @@ package rail
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	s "github.com/egoist/mygo/style"
@@ -17,15 +18,15 @@ import (
 )
 
 const (
-	// 方案 A（轻推淡入）位移与节奏参数：旧页 110ms 反向轻撤 18px 淡出并立即卸载，新页 220ms 沿方向轻推 26px 淡入。
-	sidebarSlideEnterDist     = float32(26)
-	sidebarSlideExitDist      = float32(18)
-	sidebarSlideEnterDuration = 220 * time.Millisecond
-	sidebarSlideExitDuration  = 110 * time.Millisecond
-	sidebarSlideEnterFadeRate = float32(1.35)
+	// 方案 A（轻推淡入）位移与节奏参数：旧页 95ms 快淡出并于 110ms 内反向轻撤 18px 卸载，新页 220ms 沿方向轻推 26px 淡入。
+	// 退场使用平方衰减尽快让出透明度，避免双透明层在中段叠加形成明显重影。
+	sidebarSlideEnterDist         = float32(26)
+	sidebarSlideExitDist          = float32(18)
+	sidebarSlideEnterDuration     = 220 * time.Millisecond
+	sidebarSlideExitDuration      = 110 * time.Millisecond
+	sidebarSlideExitFadeDuration  = 95 * time.Millisecond
+	sidebarSlideEnterFadeDuration = 175 * time.Millisecond
 )
-
-var sidebarSlideExitEase = ui.CubicBezier(0.4, 0, 1, 1)
 
 // sidebarBodyTarget 描述侧栏中部主体要呈现的目标身份：id 为空表示默认会话侧栏，非空为插件自定义侧栏 pageID。
 type sidebarBodyTarget struct {
@@ -230,7 +231,7 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 		var outTx, outAlpha float32
 		if elapsed < sidebarSlideExitDuration && st.leavingStartAlpha > 0.01 {
 			pOut := max(float32(0), min(float32(1), float32(elapsed)/float32(sidebarSlideExitDuration)))
-			eOut := sidebarSlideExitEase(pOut)
+			eOut := anim.EasePlumeOut(pOut)
 			exitDir := -st.direction
 			outTarget := exitDir * sidebarSlideExitDist
 			if exitDir*st.leavingStartTx > 0 {
@@ -238,14 +239,15 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 				outTarget = st.leavingStartTx + exitDir*sidebarSlideExitDist
 			}
 			outTx = float32(math.Round(float64(st.leavingStartTx + (outTarget-st.leavingStartTx)*eOut)))
-			outAlpha = max(float32(0), st.leavingStartAlpha*(1-eOut))
-			showLeaving = outAlpha > 0.005
+			pFadeOut := max(float32(0), min(float32(1), float32(elapsed)/float32(sidebarSlideExitFadeDuration)))
+			outAlpha = max(float32(0), st.leavingStartAlpha*(1-pFadeOut)*(1-pFadeOut))
+			showLeaving = outAlpha > 0.003
 		}
 		pIn := max(float32(0), min(float32(1), float32(elapsed)/float32(sidebarSlideEnterDuration)))
 		eIn := anim.EasePlumeOut(pIn)
-		// 整数像素对齐位移并在位移未归零前保持 fade < 1，避免后 26% 帧过早 dropGroup 退回分数平铺裁剪。
+		// 整数像素对齐位移并在位移未归零前保持 fade < 1，避免后段过早 dropGroup 退回分数平铺裁剪。
 		inTx := float32(math.Round(float64(st.direction * sidebarSlideEnterDist * (1 - eIn))))
-		inAlpha := min(float32(1), pIn*sidebarSlideEnterFadeRate)
+		inAlpha := max(float32(0), min(float32(1), float32(elapsed)/float32(sidebarSlideEnterFadeDuration)))
 		if inTx != 0 && inAlpha > 0.996 {
 			inAlpha = 0.996
 		}
@@ -322,38 +324,53 @@ func (a *view) buildSidebarBodySlide(m locales.Messages, req sidebarBodySlideReq
 		}
 	})
 
-	viewport.Children(func() {
-		ui.DynamicOn(func() sidebarBodySlidePair {
-			pair := pairSig.Get()
-			if !pair.showLeaving {
-				return sidebarBodySlidePair{}
-			}
-			return pair
-		}, func(pair sidebarBodySlidePair) {
-			if !pair.showLeaving {
-				return
-			}
-			leaving := st.leaving
-			outPane := ui.Column().Key(req.keyPrefix+"sb-body-out-"+bodyPaneKey(leaving.id)).Style(
-				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-				s.ZIndex(1), s.X(outTxSig.Get), s.Opacity(outAlphaSig.Get),
-			).IgnoreInput(true)
-			outPane.Children(func() {
-				a.renderSidebarBodyTarget(m, req, leaving)
-			})
-		})
+	// 使用按 bodyPaneKey 稳定索引的单层 ui.For 托管进/退场主体：
+	// 当当前主体转为退场层或快速折返时，原活体节点直接复用而不重新挂载（避免 TSX 插件侧栏重跑首帧空态与滚动复位），
+	// 并通过 LivePose/LiveOpacity 在绘制期驱动位移与淡入淡出，避免每帧触发样式/布局重算。
+	paneIDsMemo := ui.NewMemoFunc(func() []string {
+		pair := pairSig.Get()
+		if pair.showLeaving && pair.leavingID != pair.currentID {
+			return []string{pair.leavingID, pair.currentID}
+		}
+		return []string{pair.currentID}
+	}, slices.Equal)
 
-		ui.DynamicOn(func() string {
-			return pairSig.Get().currentID
-		}, func(_ string) {
-			current := st.current
-			inPane := ui.Column().Key(req.keyPrefix+"sb-body-in-"+bodyPaneKey(current.id)).Style(
+	viewport.Children(func() {
+		ui.For(paneIDsMemo, bodyPaneKey, func(paneID string) {
+			isLeaving := func() bool {
+				p := pairSig.Get()
+				return p.showLeaving && p.leavingID == paneID
+			}
+			pane := ui.Column().Key(req.keyPrefix+"sb-body-pane-"+bodyPaneKey(paneID)).Style(
 				s.Position(s.Absolute), s.Left(0), s.Top(0), s.Right(0), s.Bottom(0),
-				s.When(func() bool { return pairSig.Get().active }, s.ZIndex(2)),
-				s.X(inTxSig.Get), s.Opacity(inAlphaSig.Get),
-			)
-			inPane.Children(func() {
-				a.renderSidebarBodyTarget(m, req, current)
+				s.When(func() bool {
+					p := pairSig.Get()
+					return p.active && p.currentID == paneID
+				}, s.ZIndex(2)),
+				s.When(isLeaving, s.ZIndex(1)),
+				ui.LivePose(func() s.Transform {
+					p := pairSig.Get()
+					if p.showLeaving && p.leavingID == paneID {
+						return s.Transform{X: outTxSig.Get()}
+					}
+					if p.active && p.currentID == paneID {
+						return s.Transform{X: inTxSig.Get()}
+					}
+					return s.Transform{}
+				}),
+				ui.LiveOpacity(func() float32 {
+					p := pairSig.Get()
+					if p.showLeaving && p.leavingID == paneID {
+						return outAlphaSig.Get()
+					}
+					if p.active && p.currentID == paneID {
+						return inAlphaSig.Get()
+					}
+					return 1
+				}),
+			).IgnoreInput(isLeaving)
+			pane.Children(func() {
+				a.renderSidebarBodyTarget(m, req, sidebarBodyTarget{id: paneID})
 			})
 		})
 	})
