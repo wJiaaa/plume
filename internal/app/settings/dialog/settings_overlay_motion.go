@@ -203,7 +203,7 @@ func (a *view) syncSectionLifecycle(open bool, sec state.SettingsSectionID) {
 	if !open || sec != state.SecScripts {
 		a.deactivateScriptsSettings()
 	}
-	if !open || (sec != state.SecHooks && sec != state.SecWebSearch && sec != state.SecIndex && sec != state.SecMemory) {
+	if !open || (sec != state.SecHooks && sec != state.SecWebSearch && sec != state.SecLSP && sec != state.SecMemory) {
 		a.deactivateExtSettings()
 	}
 	if !open || !isPluginSettingsSection(sec) {

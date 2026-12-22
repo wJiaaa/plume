@@ -1,4 +1,4 @@
-// tool_skill_learn_symbol.go 实现 Phase 6 的 skill、learn 与 symbol 三个核心扩展工具。
+// tool_skill_learn.go 实现 Phase 6 的 skill 与 learn 两个核心扩展工具。
 package ext
 
 import (
@@ -11,7 +11,6 @@ import (
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
-	"plume/internal/core/commands/symbols"
 	"plume/internal/core/llm"
 )
 
@@ -222,139 +221,6 @@ func (t *learnTool) Execute(_ context.Context, tc *agent.ToolContext, input json
 			LearnedPath:      res.LearnedPath,
 			Changed:          res.Changed,
 			Updated:          res.Updated,
-		}),
-	}
-}
-
-// --- symbol ---
-
-type symbolTool struct {
-	bundle *Bundle
-}
-
-type symbolToolDetails struct {
-	Query        string `json:"query,omitempty"`
-	TotalMatches int    `json:"totalMatches"`
-	Shown        int    `json:"shown"`
-	Truncated    bool   `json:"truncated,omitempty"`
-	FileCount    int    `json:"fileCount"`
-	SymbolCount  int    `json:"symbolCount"`
-}
-
-// ReadOnly 返回 true，代码符号索引查询属于只读操作。
-func (*symbolTool) ReadOnly() bool { return true }
-
-// Meta 返回 symbol 工具的系统提示词元信息。
-func (*symbolTool) Meta() prompt.ToolMeta {
-	return prompt.ToolMeta{
-		Name:    "symbol",
-		Kind:    prompt.ToolKindSearch,
-		Plugin:  PluginSymbols,
-		Builtin: true,
-	}
-}
-
-// Definition 返回 symbol 工具的 JSON Schema 定义。
-func (*symbolTool) Definition() llm.ToolDefinition {
-	return llm.ToolDefinition{
-		Name:        "symbol",
-		Description: "基于 20 种编程语言正则符号索引快速查找函数、类型、类、方法、接口与常量定义（只读；触及 40000 符号上限或动态宏定义时请回落 grep）。",
-		InputSchema: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"query": map[string]any{
-					"type":        "string",
-					"description": "要查找的符号名（支持精确、前缀、驼峰缩写与模糊子序列匹配）",
-				},
-				"exact": map[string]any{
-					"type":        "boolean",
-					"description": "是否仅精确匹配符号名（忽略大小写，默认 false）",
-				},
-				"language": map[string]any{
-					"type":        "string",
-					"description": "可选：按语言过滤（如 go/ts/js/python/rust/java/cpp/swift/kotlin 等）",
-				},
-				"kind": map[string]any{
-					"type":        "string",
-					"description": "可选：按符号类别过滤（func/method/class/struct/interface/type/enum/const/var/trait/module/table）",
-				},
-				"path_prefix": map[string]any{
-					"type":        "string",
-					"description": "可选：按相对工作区路径前缀过滤",
-				},
-				"limit": map[string]any{
-					"type":        "integer",
-					"description": "最多返回条数（默认 30，上限 100）",
-				},
-			},
-			"required": []string{"query"},
-		},
-	}
-}
-
-// Execute 在工作区代码索引中检索符号定义、引用或文件大纲。
-func (t *symbolTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
-	if t.bundle == nil || t.bundle.Symbols == nil {
-		return agent.ToolOutput{Content: "符号索引器未初始化。", IsError: true, Summary: "查找符号失败"}
-	}
-	norm := remapJSONAliases(input, map[string]string{
-		"name":       "query",
-		"symbol":     "query",
-		"pattern":    "query",
-		"lang":       "language",
-		"type":       "kind",
-		"pathPrefix": "path_prefix",
-		"path":       "path_prefix",
-	})
-	var args struct {
-		Query      string `json:"query"`
-		Exact      bool   `json:"exact"`
-		Language   string `json:"language"`
-		Kind       string `json:"kind"`
-		PathPrefix string `json:"path_prefix"`
-		Limit      int    `json:"limit"`
-	}
-	if err := json.Unmarshal(norm, &args); err != nil {
-		return agent.ToolOutput{
-			Content:        "symbol 参数 JSON 无效。",
-			IsError:        true,
-			Summary:        "symbol: 参数无效",
-			SkipRepetition: true,
-		}
-	}
-	if strings.TrimSpace(args.Query) == "" && strings.TrimSpace(args.Language) == "" &&
-		strings.TrimSpace(args.Kind) == "" && strings.TrimSpace(args.PathPrefix) == "" {
-		return agent.ToolOutput{
-			Content:        "缺少有效的查询条件 query。",
-			IsError:        true,
-			Summary:        "symbol: 参数无效",
-			SkipRepetition: true,
-		}
-	}
-
-	cwd := ""
-	if tc != nil {
-		cwd = tc.Scope.CWD
-	}
-	res := symbols.ExecuteTool(ctx, t.bundle.Symbols, cwd, symbols.QueryOptions{
-		Query:      args.Query,
-		Exact:      args.Exact,
-		Language:   args.Language,
-		Kind:       args.Kind,
-		PathPrefix: args.PathPrefix,
-		Limit:      args.Limit,
-	})
-	return agent.ToolOutput{
-		Content: res.Output,
-		IsError: res.IsError,
-		Summary: res.Summary,
-		Details: marshalDetails(symbolToolDetails{
-			Query:        res.Result.Query,
-			TotalMatches: res.Result.TotalMatches,
-			Shown:        len(res.Result.Hits),
-			Truncated:    res.Result.Truncated,
-			FileCount:    res.Result.Stats.FileCount,
-			SymbolCount:  res.Result.Stats.SymbolCount,
 		}),
 	}
 }

@@ -1,4 +1,4 @@
-// settings_extensions.go 承载 Phase 6 设置子页（钩子、网页搜索、索引库与 LSP、长期记忆与插件详情/外部插件页）的宿主接线。
+// settings_extensions.go 承载 Phase 6 设置子页（钩子、网页搜索、语言服务、长期记忆与插件详情/外部插件页）的宿主接线。
 package dialog
 
 import (
@@ -63,8 +63,8 @@ func (a *view) webSearchState() *searchset.WebSearchState {
 	return a.host.webSearchState()
 }
 
-func (a *view) indexState() *searchset.IndexState {
-	return a.host.indexState()
+func (a *view) lspState() *searchset.LSPState {
+	return a.host.lspState()
 }
 
 func (a *view) memorySettingsState() *memset.State {
@@ -81,8 +81,8 @@ func (a *view) deactivateExtSettings() {
 	if a.host.webSearch != nil {
 		a.host.webSearch.ResetOverlays()
 	}
-	if a.host.index != nil {
-		a.host.index.ResetOverlays()
+	if a.host.lsp != nil {
+		a.host.lsp.ResetOverlays()
 	}
 	if a.host.memory != nil {
 		a.host.memory.ResetOverlays()
@@ -97,8 +97,8 @@ func (a *view) hasExtSettingsChildOverlay() bool {
 		return a.host != nil && a.host.hooks != nil && a.host.hooks.HasChildOverlay()
 	case state.SecWebSearch:
 		return a.host != nil && a.host.webSearch != nil && a.host.webSearch.HasChildOverlay()
-	case state.SecIndex:
-		return a.host != nil && a.host.index != nil && a.host.index.HasChildOverlay()
+	case state.SecLSP:
+		return a.host != nil && a.host.lsp != nil && a.host.lsp.HasChildOverlay()
 	case state.SecMemory:
 		return a.host != nil && a.host.memory != nil && a.host.memory.HasChildOverlay()
 	default:
@@ -168,23 +168,13 @@ func (a *view) webSearchSettingsHost() searchset.WebSearchHost {
 	return h
 }
 
-func (a *view) indexSettingsHost() searchset.IndexHost {
+func (a *view) lspSettingsHost() searchset.LSPHost {
 	projects := make([]searchset.ProjectChoice, 0, len(a.app.Projects))
 	for _, pr := range a.app.Projects {
 		projects = append(projects, searchset.ProjectChoice{ID: pr.ID, Name: pr.Name, RootPath: pr.Path})
 	}
-	h := searchset.IndexHost{
+	h := searchset.LSPHost{
 		WorkspaceRoot: a.app.CurrentSessionCWD(), Projects: projects, Reduced: a.app.ReduceMotion(),
-		OnOpenFileAtLine: func(filePath string, line int) {
-			a.app.CloseSettings()
-			a.app.AgentRuntime.LeaveExtensions()
-			a.app.Signals.Notify(kit.DomainSettings, kit.DomainOverlays)
-			if a.host.OpenFilePreviewAtLine != nil {
-				a.host.OpenFilePreviewAtLine(filePath, line)
-				return
-			}
-			a.app.OpenLocalPath(filePath)
-		},
 		OnCopyTextWithToast: func(text, toastMsg string) {
 			ui.Current().WriteClipboard(text)
 			if toastMsg != "" {
@@ -194,11 +184,8 @@ func (a *view) indexSettingsHost() searchset.IndexHost {
 	}
 	if a.app.RT != nil {
 		h.LifeCtx, h.Update = a.app.RT.LifeCtx, a.app.RT.DispatchFn()
-		if b := a.app.RT.Ext.ExtBundle; b != nil {
-			h.Indexer = b.Symbols
-			if b.LSP != nil {
-				h.ActiveLSPServers = b.LSP.ActiveServers
-			}
+		if b := a.app.RT.Ext.ExtBundle; b != nil && b.LSP != nil {
+			h.ActiveLSPServers = b.LSP.ActiveServers
 		}
 	}
 	return h
@@ -259,8 +246,8 @@ func (a *view) buildExtOrPluginSettingsSection(sec state.SettingsSectionID, m lo
 		hooksset.BuildPage(a.hooksState(), a.hooksSettingsHost())
 	case state.SecWebSearch:
 		searchset.BuildWebSearchPage(a.webSearchState(), a.webSearchSettingsHost())
-	case state.SecIndex:
-		searchset.BuildIndexPage(a.indexState(), a.indexSettingsHost())
+	case state.SecLSP:
+		searchset.BuildLSPPage(a.lspState(), a.lspSettingsHost())
 	case state.SecMemory:
 		memset.BuildMemoryPage(a.memorySettingsState(), a.memorySettingsHost())
 	case state.SecPlugins:

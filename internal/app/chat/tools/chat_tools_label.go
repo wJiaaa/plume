@@ -287,7 +287,7 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 			add("web", "", failed)
 		case "browser_open", "browser_read", "browser_act", "browser_tabs", "browser_viewport", "browser_screenshot":
 			add("browser", "", failed)
-		case "ls", "glob", "grep", "bash", "bash_output", "recall", "symbol":
+		case "ls", "glob", "grep", "bash", "bash_output", "recall":
 			add(canon, "", failed)
 		case "bg_delivery":
 			for n := extractBgDeliveryCount(tc); n > 0; n-- {
@@ -351,8 +351,6 @@ func ToolGroupHeadlineWithThoughtsFor(m locales.Messages, calls []*state.ToolCal
 			phrase = m.ToolGroupBashOutput(b.count)
 		case "recall":
 			phrase = m.ToolGroupRecall(b.count)
-		case "symbol":
-			phrase = fmt.Sprintf("查看符号 %d 次", b.count)
 		case "mcp":
 			phrase = fmt.Sprintf("调用 MCP 工具 %d 次", b.count)
 		case "bg_delivery":
@@ -403,7 +401,7 @@ func DescribeRunningCallsFor(m locales.Messages, active []*state.ToolCallEntry, 
 	for _, tc := range active {
 		canon := canonicalBuiltinToolName(tc.Name)
 		switch canon {
-		case "read", "ls", "glob", "grep", "write", "edit", "bash", "recall", "symbol":
+		case "read", "ls", "glob", "grep", "write", "edit", "bash", "recall":
 			counts[canon]++
 		case "mcp_search", "mcp_call":
 			counts["mcp"]++
@@ -432,7 +430,6 @@ func DescribeRunningCallsFor(m locales.Messages, active []*state.ToolCallEntry, 
 		{"read", m.ToolGroupReadFiles}, {"ls", m.ToolGroupListDirs}, {"glob", m.ToolGroupFindFiles},
 		{"grep", m.ToolGroupSearch}, {"write", m.ToolGroupCreateFiles}, {"edit", m.ToolGroupEditFiles},
 		{"bash", m.ToolGroupRunCommands}, {"bash_output", m.ToolGroupBashOutput}, {"recall", m.ToolGroupRecall},
-		{"symbol", func(n int) string { return fmt.Sprintf("查看符号 %d 次", n) }},
 		{"mcp", func(n int) string { return fmt.Sprintf("调用 MCP 工具 %d 次", n) }},
 		{"todo_write", func(int) string {
 			if len(counts) > 1 {

@@ -239,7 +239,17 @@ func (h *Host) handleOpenPanelOnUI(
 		if h.deps.OpenFilePreview == nil {
 			return errors.New("file preview unavailable")
 		}
-		h.deps.OpenFilePreview(resolvedPath)
+		line := parseHostPositiveInt(payload, "line")
+		// 因为从设置页内触发文件预览时预览面板位于设置弹窗底层，所以打开前先收起设置浮层。
+		if h.deps.App != nil && h.deps.App.Settings.SettingsOpen {
+			h.deps.App.CloseSettings()
+			h.deps.App.AgentRuntime.LeaveExtensions()
+			h.notifySignalsOnUI(kit.DomainSettings, kit.DomainOverlays)
+		}
+		h.deps.OpenFilePreview(resolvedPath, line)
+		if line > 0 {
+			res["line"] = line
+		}
 		res["panel"] = "file_preview"
 		res["path"] = resolvedPath
 		return nil
@@ -447,6 +457,30 @@ func ParseHostBadgeCount(payload map[string]any) int {
 // ParseHostBool 检查 HostAction 载荷中指定键列表是否包含布尔真值。
 func ParseHostBool(payload map[string]any, keys ...string) bool {
 	return slices.ContainsFunc(keys, func(k string) bool { return payload[k] == true })
+}
+
+func parseHostPositiveInt(payload map[string]any, keys ...string) int {
+	for _, k := range keys {
+		switch x := payload[k].(type) {
+		case float64:
+			if !math.IsNaN(x) && !math.IsInf(x, 0) && x >= 1 {
+				return int(x)
+			}
+		case int:
+			if x >= 1 {
+				return x
+			}
+		case int64:
+			if x >= 1 {
+				return int(x)
+			}
+		case string:
+			if n, err := strconv.Atoi(strings.TrimSpace(x)); err == nil && n >= 1 {
+				return n
+			}
+		}
+	}
+	return 0
 }
 
 func parseHostPanelTabID(kindStr, surfaceID string, payload map[string]any) int {

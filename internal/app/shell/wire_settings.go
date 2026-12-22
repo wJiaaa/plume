@@ -94,8 +94,7 @@ func (a *app) wireSettingsHosts() {
 			turnhost.ResolveMemorySummarizeCapability(s, &a.turnHost, "")
 			return s.AgentRuntime.MemoryPreview.SummarizeDisabledReason()
 		},
-		NotifyPopoutWindows:   a.notifyPopoutWindows,
-		OpenFilePreviewAtLine: a.openFilePreviewAtLine,
+		NotifyPopoutWindows: a.notifyPopoutWindows,
 		OpenOnboarding: func() {
 			deskonboarding.Open(&a.desktop.onboarding, &a.onboarding, time.Now())
 			if a.screenHost != nil {

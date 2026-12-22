@@ -1,10 +1,8 @@
-// index_meta.go 定义索引库语言展示映射、数字千分位格式化与 5 大语言 LSP 结构化安装命令表。
+// lsp_meta.go 定义 5 大语言 LSP 展示元数据、结构化安装命令表与语义语言配色。
 package searchindex
 
 import (
 	"runtime"
-	"strconv"
-	"strings"
 
 	"github.com/egoist/mygo/style"
 
@@ -93,83 +91,6 @@ func lspLangColor(lang corelsp.Language, p theme.Palette) style.Color {
 		return theme.FileExtColor(".rs", p)
 	case corelsp.LangCPP:
 		return theme.FolderIconColor(p.DarkMix)
-	default:
-		return p.Accent
-	}
-}
-
-func formatGroupedInt(n int) string {
-	s := strconv.Itoa(n)
-	if len(s) <= 3 {
-		return s
-	}
-	neg := false
-	if strings.HasPrefix(s, "-") {
-		neg = true
-		s = s[1:]
-	}
-	rem := len(s) % 3
-	var b strings.Builder
-	if neg {
-		b.WriteByte('-')
-	}
-	if rem > 0 {
-		b.WriteString(s[:rem])
-	}
-	for i := rem; i < len(s); i += 3 {
-		if i > 0 {
-			b.WriteByte(',')
-		}
-		b.WriteString(s[i : i+3])
-	}
-	return b.String()
-}
-
-func indexLanguageLabel(lang string) string {
-	switch strings.ToLower(strings.TrimSpace(lang)) {
-	case "go":
-		return "Go"
-	case "ts", "typescript":
-		return "TypeScript"
-	case "js", "javascript":
-		return "JavaScript"
-	case "py", "python":
-		return "Python"
-	case "rs", "rust":
-		return "Rust"
-	case "c", "cpp", "c++":
-		return "C / C++"
-	case "sh", "bash", "zsh", "shell":
-		return "Shell"
-	case "json", "yaml", "yml", "toml":
-		return strings.ToUpper(lang)
-	default:
-		return lang
-	}
-}
-
-func indexLanguageColor(lang string, p theme.Palette) style.Color {
-	switch strings.ToLower(strings.TrimSpace(lang)) {
-	case "go":
-		return theme.FileExtColor(".go", p)
-	case "ts", "typescript":
-		return theme.FileExtColor(".ts", p)
-	case "js", "javascript":
-		return theme.FileExtColor(".js", p)
-	case "py", "python":
-		return theme.FileExtColor(".py", p)
-	case "rs", "rust":
-		return theme.FileExtColor(".rs", p)
-	case "c", "cpp", "c++":
-		return theme.FolderIconColor(p.DarkMix)
-	case "sh", "bash", "zsh", "shell":
-		return theme.FileExtColor(".sh", p)
-	case "json", "yaml", "yml", "toml":
-		return theme.FileExtColor(".json", p)
-	case "css", "scss":
-		return theme.FileExtColor(".css", p)
-	case "html", "xml":
-		return theme.FileExtColor(".html", p)
 	default:
 		return p.Accent
 	}

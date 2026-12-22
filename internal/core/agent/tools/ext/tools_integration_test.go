@@ -18,7 +18,6 @@ import (
 	"plume/internal/core/agent/tools/ext"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
-	"plume/internal/core/commands/symbols"
 	"plume/internal/core/workspace/resources"
 )
 
@@ -247,30 +246,13 @@ func TestWebSearchAndWebFetchToolsIntegration(t *testing.T) {
 	}
 }
 
-func TestLearnToolVisibilityAndSymbolToolCapFallback(t *testing.T) {
+func TestLearnToolVisibilityAndRedaction(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	wsDir := t.TempDir()
 
-	// 写入多语言源码验证 symbol 索引和截断提示回落 grep。
-	if err := os.WriteFile(filepath.Join(wsDir, "main.go"), []byte(`package demo
-func AlphaRouter() {}
-func BetaHandler() {}
-func GammaService() {}
-func DeltaWorker() {}
-`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(wsDir, "app.ts"), []byte(`export class OrderController {
-  createOrder() {}
-}
-`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-
 	bundle, err := ext.NewBundle(ext.BundleConfig{
-		DataDir:        dataDir,
-		SymbolsOptions: symbols.IndexerOptions{MaxSymbols: 3}, // 人为设小上限验证触顶提示回落 grep
+		DataDir: dataDir,
 	})
 	if err != nil {
 		t.Fatalf("NewBundle: %v", err)
@@ -279,7 +261,7 @@ func DeltaWorker() {}
 
 	reg := agent.NewRegistry()
 	ext.RegisterTools(reg, bundle)
-	tc := makeToolContext("s-learn-sym", wsDir, dataDir, agent.PermissionAuto, false)
+	tc := makeToolContext("s-learn", wsDir, dataDir, agent.PermissionAuto, false)
 
 	// 1. 项目记忆开启时暴露 learn，且自动脱敏密钥与本机路径。
 	if !ext.ShouldExposeLearnTool(bundle, wsDir) {
@@ -301,7 +283,7 @@ func DeltaWorker() {}
 	if ext.ShouldExposeLearnTool(bundle, wsDir) {
 		t.Fatal("expected learn tool hidden when project memory disabled")
 	}
-	defs, _, _ := ext.FilterTurnTools(reg.Definitions(), reg.ToolMetas(), bundle, "s-learn-sym", wsDir)
+	defs, _, _ := ext.FilterTurnTools(reg.Definitions(), reg.ToolMetas(), bundle, "s-learn", wsDir)
 	for _, d := range defs {
 		if d.Name == "learn" {
 			t.Fatal("learn tool should be filtered out when project memory disabled")
@@ -310,19 +292,6 @@ func DeltaWorker() {}
 	disabledOut := learnTool.Execute(ctx, tc, json.RawMessage(`{"entry":"another note"}`))
 	if !disabledOut.IsError {
 		t.Fatalf("expected error executing learn while project memory disabled, got: %+v", disabledOut)
-	}
-
-	// 3. symbol 工具只读检索 + 触顶提示回落 grep。
-	symTool, ok := reg.Lookup("symbol")
-	if !ok || !symTool.ReadOnly() {
-		t.Fatal("symbol tool missing or not ReadOnly")
-	}
-	symOut := symTool.Execute(ctx, tc, json.RawMessage(`{"query":"Alpha"}`))
-	if symOut.IsError || !strings.Contains(symOut.Content, "AlphaRouter") {
-		t.Fatalf("expected symbol hit AlphaRouter, got: %+v", symOut)
-	}
-	if !strings.Contains(symOut.Content, "grep") {
-		t.Fatalf("expected fallback to grep hint when symbol index truncated, got: %s", symOut.Content)
 	}
 }
 

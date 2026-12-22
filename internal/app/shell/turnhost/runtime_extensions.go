@@ -1,4 +1,4 @@
-// runtime_extensions.go 统一初始化、生命周期接线与回收扩展总成（技能、命令、网页搜索、MCP、钩子、记忆、LSP、符号索引）。
+// runtime_extensions.go 统一初始化、生命周期接线与回收扩展总成（技能、命令、网页搜索、MCP、钩子、记忆、LSP）。
 package turnhost
 
 import (

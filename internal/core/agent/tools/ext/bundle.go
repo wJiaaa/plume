@@ -21,7 +21,6 @@ import (
 	"plume/internal/core/agent/runtime/websearch"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
-	"plume/internal/core/commands/symbols"
 	"plume/internal/core/workspace/scratch"
 	"plume/internal/infra/storage/vault"
 )
@@ -44,8 +43,6 @@ const (
 	PluginMemory = "plume.memory"
 	// PluginLSP 是语言服务工具所属的内置命名空间。
 	PluginLSP = "plume.lsp"
-	// PluginSymbols 是正则符号索引工具所属的内置命名空间。
-	PluginSymbols = "plume.symbols"
 )
 
 // BundleConfig 定义构造 Phase 6 统一扩展运行包所需的宿主依赖与可选测试覆盖项。
@@ -92,12 +89,11 @@ type BundleConfig struct {
 	HooksClock                func() time.Time
 	HooksOnTrace              hooks.TraceCallback
 
-	// LSP、记忆与符号索引可选配置。
+	// LSP 与记忆可选配置。
 	LSPOptions                lsp.Options
 	MemoryClock               memory.Clock
 	IdleSummarizeInterval     time.Duration
 	DisableIdleSummarizerLoop bool
-	SymbolsOptions            symbols.IndexerOptions
 
 	// OnError 接收后台异步或关闭阶段的清理错误，避免静默吞错。
 	OnError func(error)
@@ -119,7 +115,6 @@ type Bundle struct {
 	SkillTools     *skills.SkillToolEngine
 	Memory         *memory.Store
 	IdleSummarizer *memory.IdleAutoSummarizer
-	Symbols        *symbols.Indexer
 	WebSearchStore *websearch.SettingsStore
 	SearchEngine   *websearch.SearchEngine
 	Fetcher        *websearch.Fetcher
@@ -182,8 +177,6 @@ func NewBundle(cfg BundleConfig) (*Bundle, error) {
 		Clock:      cfg.MemoryClock,
 		OnUpdated:  cfg.OnMemoryUpdated,
 	})
-
-	symIndexer := symbols.NewIndexer(cfg.SymbolsOptions)
 
 	var wsStore *websearch.SettingsStore
 	if dataDir != "" && v != nil {
@@ -254,7 +247,6 @@ func NewBundle(cfg BundleConfig) (*Bundle, error) {
 		SkillTools:     skillTools,
 		Memory:         memStore,
 		IdleSummarizer: idleSummarizer,
-		Symbols:        symIndexer,
 		WebSearchStore: wsStore,
 		SearchEngine:   searchEngine,
 		Fetcher:        fetcher,

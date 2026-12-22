@@ -1,5 +1,5 @@
-// index_visual_test.go 验证「设置 › 索引库与语言服务」在浅色/深色、冷态/已构建、宽窄窗、展开 LSP 安装抽屉
-// 与 40,000 截断告警下的真渲染几何边界，并在设置 PLUME_INDEX_SNAPSHOT_DIR 时输出视觉核对 PNG。
+// lsp_visual_test.go 验证「设置 › 语言服务（LSP）」在浅色/深色、宽窄窗与展开 LSP 安装抽屉下的真渲染几何边界，
+// 并在设置 PLUME_LSP_SNAPSHOT_DIR 时输出视觉核对 PNG。
 package searchindex
 
 import (
@@ -12,29 +12,13 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	corelsp "plume/internal/core/agent/runtime/lsp"
-	"plume/internal/core/commands/symbols"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
-func sampleIndexVisualState() (*IndexState, IndexHost) {
-	st := NewIndexState()
-	st.LoadedWorkspace = "/workspace/plume"
-	st.HasStats = true
-	st.Stats = symbols.IndexStats{
-		WorkspaceRoot: st.LoadedWorkspace,
-		FileCount:     642,
-		SymbolCount:   14820,
-		SkippedLarge:  4,
-		SkippedBinary: 19,
-		CacheHit:      true,
-		ByLanguage: map[string]int{
-			"go":   12940,
-			"ts":   1120,
-			"sh":   430,
-			"json": 330,
-		},
-	}
+func sampleLSPVisualState() (*LSPState, LSPHost) {
+	st := NewLSPState()
+	st.SelectedWorkspace = "/workspace/plume"
 	st.LSPLoaded = true
 	st.ExpandedLSP = map[corelsp.Language]bool{
 		corelsp.LangTypeScript: true,
@@ -59,10 +43,10 @@ func sampleIndexVisualState() (*IndexState, IndexHost) {
 			BinaryPath:  "/usr/bin/clangd",
 		},
 	}
-	host := IndexHost{
-		WorkspaceRoot: st.LoadedWorkspace,
+	host := LSPHost{
+		WorkspaceRoot: st.SelectedWorkspace,
 		Projects: []ProjectChoice{
-			{ID: "p1", Name: "plume", RootPath: st.LoadedWorkspace},
+			{ID: "p1", Name: "plume", RootPath: st.SelectedWorkspace},
 			{ID: "p2", Name: "satin-mygo", RootPath: "/workspace/satin-mygo"},
 		},
 		Reduced:             true,
@@ -71,27 +55,18 @@ func sampleIndexVisualState() (*IndexState, IndexHost) {
 	return st, host
 }
 
-func TestIndexLayoutNoOverflowAcrossWidthsAndThemes(t *testing.T) {
+func TestLSPLayoutNoOverflowAcrossWidthsAndThemes(t *testing.T) {
 	for _, tc := range []struct {
-		name      string
-		dark      bool
-		cold      bool
-		truncated bool
-		w, h      int
+		name string
+		dark bool
+		w, h int
 	}{
-		{"light_cold", false, true, false, 780, 960},
-		{"dark_cold", true, true, false, 780, 960},
-		{"light_normal", false, false, false, 780, 980},
-		{"dark_normal", true, false, false, 780, 980},
-		{"dark_narrow_truncated", true, false, true, 480, 1280},
+		{"light_normal", false, 780, 900},
+		{"dark_normal", true, 780, 900},
+		{"dark_narrow", true, 480, 1100},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st, host := sampleIndexVisualState()
-			if tc.cold {
-				st.HasStats = false
-				st.Stats = symbols.IndexStats{WorkspaceRoot: st.LoadedWorkspace}
-			}
-			st.Stats.Truncated = tc.truncated
+			st, host := sampleLSPVisualState()
 			p := theme.Compute(tc.dark, theme.AccentBlue, 0.5)
 			p.Reduced = true
 
@@ -101,11 +76,12 @@ func TestIndexLayoutNoOverflowAcrossWidthsAndThemes(t *testing.T) {
 				theme.With(p, func() {
 					ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(20, 16, 24, 16)).Children(func() {
 						ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
-							BuildIndexPage(st, host)
+							BuildLSPPage(st, host)
 						})
 					})
 				})
 			}, float32(tc.w), float32(tc.h))
+			defer tester.Close()
 			tester.SetDark(tc.dark)
 			tester.Frame()
 			tester.Frame()
@@ -119,33 +95,26 @@ func TestIndexLayoutNoOverflowAcrossWidthsAndThemes(t *testing.T) {
 				}
 			}
 
-			searchField, ok := tester.AccessByRole(ui.RoleTextField, locales.SidxTrySearchTitle())
-			if !ok {
-				t.Fatalf("%s 未找到试搜输入框", tc.name)
-			}
-			if searchField.Bounds.W < 150 {
-				t.Fatalf("%s 试搜输入框被过度挤压：bounds=%#v", tc.name, searchField.Bounds)
+			if _, ok := tester.AccessByRole(ui.RoleButton, locales.SidxWorkspaceLabel()); !ok {
+				t.Fatalf("%s 未找到工作区选择下拉按钮", tc.name)
 			}
 			assertNoReactiveIssues(t, tester)
 		})
 	}
 }
 
-func TestIndexVisualSnapshots(t *testing.T) {
-	outDir := strings.TrimSpace(os.Getenv("PLUME_INDEX_SNAPSHOT_DIR"))
+func TestLSPVisualSnapshots(t *testing.T) {
+	outDir := strings.TrimSpace(os.Getenv("PLUME_LSP_SNAPSHOT_DIR"))
 	if outDir == "" {
-		t.Skip("仅在设置 PLUME_INDEX_SNAPSHOT_DIR 时输出索引库设置页快照")
+		t.Skip("仅在设置 PLUME_LSP_SNAPSHOT_DIR 时输出语言服务设置页快照")
 	}
 	if err := os.MkdirAll(outDir, 0o755); err != nil {
 		t.Fatalf("创建快照目录失败：%v", err)
 	}
 
-	renderScene := func(name string, dark bool, w, h int, setup func(st *IndexState)) {
+	renderScene := func(name string, dark bool, w, h int) {
 		t.Helper()
-		st, host := sampleIndexVisualState()
-		if setup != nil {
-			setup(st)
-		}
+		st, host := sampleLSPVisualState()
 		p := theme.Compute(dark, theme.AccentBlue, 0.5)
 		p.Reduced = true
 		tester := ui.NewTester(func() {
@@ -154,11 +123,12 @@ func TestIndexVisualSnapshots(t *testing.T) {
 			theme.With(p, func() {
 				ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(24, 28, 32, 28)).Children(func() {
 					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(720)).Children(func() {
-						BuildIndexPage(st, host)
+						BuildLSPPage(st, host)
 					})
 				})
 			})
 		}, float32(w), float32(h))
+		defer tester.Close()
 		tester.SetDark(dark)
 		tester.Frame()
 		tester.Frame()
@@ -168,18 +138,7 @@ func TestIndexVisualSnapshots(t *testing.T) {
 		}
 	}
 
-	renderScene("01_light_cold", false, 780, 900, func(st *IndexState) {
-		st.HasStats = false
-		st.Stats = symbols.IndexStats{WorkspaceRoot: st.LoadedWorkspace}
-	})
-	renderScene("02_dark_cold", true, 780, 900, func(st *IndexState) {
-		st.HasStats = false
-		st.Stats = symbols.IndexStats{WorkspaceRoot: st.LoadedWorkspace}
-	})
-	renderScene("03_light_warm", false, 780, 940, nil)
-	renderScene("04_dark_warm", true, 780, 940, nil)
-	renderScene("05_dark_narrow_truncated", true, 480, 1180, func(st *IndexState) {
-		st.Stats.Truncated = true
-		st.Stats.SymbolCount = symbols.MaxSymbols
-	})
+	renderScene("01_light", false, 780, 900)
+	renderScene("02_dark", true, 780, 900)
+	renderScene("03_dark_narrow", true, 480, 1080)
 }

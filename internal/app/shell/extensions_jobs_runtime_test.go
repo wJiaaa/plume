@@ -1,5 +1,5 @@
 // extensions_jobs_runtime_test.go 验证扩展总成、后台任务运行时与插件市场详情启停开关的端到端壳层接线：
-// 1. ExtBundle 初始化、8 类扩展工具与 skill:///mcp:// 路由、扩展中心三类独立搜索、钩子审查/Elicitation/运行记录/记忆预览与设置子页；
+// 1. ExtBundle 初始化、7 类扩展工具与 skill:///mcp:// 路由、扩展中心三类独立搜索、钩子审查/Elicitation/运行记录/记忆预览与设置子页；
 // 2. 后台任务面板、项目脚本设置页、环境卡片分节、停止取消唤醒及会话截断/删除联动；
 // 3. 插件市场详情页启停开关经 turnhost 直达单一 pluginruntime 并同步偏好与细粒度信号。
 package shell
@@ -33,7 +33,7 @@ import (
 // TestExtensionsRuntimeEndToEndWiring 真渲染验证扩展子系统全部核心界面与运行时接线：
 // 1. ExtBundle 随 newApp 正确初始化，全部扩展工具与 skill://、mcp:// 资源路由就绪；
 // 2. 活动栏切至「扩展」中心页，三类分类页签（技能/连接器/预留插件）与三类独立搜索词互不串扰，预留 plugins 段无损呈现；
-// 3. 设置页 4 个扩展子页（钩子、网页搜索、索引库、记忆）全部真渲染无异常；
+// 3. 设置页 4 个扩展子页（钩子、网页搜索、语言服务、记忆）全部真渲染无异常；
 // 4. 工作区待审核项目钩子横幅与逐条审查弹窗、Elicitation 三出口表单卡、钩子运行记录与记忆只读弹窗真渲染闭环；
 // 5. CloseExtensionsRuntime 优雅关闭零报错。
 func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
@@ -44,13 +44,13 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 	h.settle()
 
 	bundle := h.app.RT.Ext.ExtBundle
-	if bundle == nil || bundle.Skills == nil || bundle.MCP == nil || bundle.Hooks == nil || bundle.Memory == nil || bundle.LSP == nil || bundle.Symbols == nil {
+	if bundle == nil || bundle.Skills == nil || bundle.MCP == nil || bundle.Hooks == nil || bundle.Memory == nil || bundle.LSP == nil {
 		t.Fatalf("扩展总成 ExtBundle 未随 newApp 完整初始化")
 	}
 
-	// 1. 验证 8 类核心扩展工具均已注册，且 skill:// 与 mcp:// 已挂载至 Agent.ResourceRouter。
+	// 1. 验证 7 类核心扩展工具均已注册，且 skill:// 与 mcp:// 已挂载至 Agent.ResourceRouter。
 	reg := h.app.RT.Agent.Registry()
-	for _, name := range []string{"skill", "web_search", "web_fetch", "mcp_search", "mcp_call", "learn", "lsp", "symbol"} {
+	for _, name := range []string{"skill", "web_search", "web_fetch", "mcp_search", "mcp_call", "learn", "lsp"} {
 		if _, ok := reg.Lookup(name); !ok {
 			t.Fatalf("扩展工具 %q 未注册到 agent.Registry", name)
 		}
@@ -174,7 +174,7 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 
 	// 5. 依次打开设置页全部 4 个扩展子页并真渲染。
 	h.app.Settings.SettingsOpen = true
-	for _, sec := range []state.SettingsSectionID{state.SecHooks, state.SecWebSearch, state.SecIndex, state.SecMemory} {
+	for _, sec := range []state.SettingsSectionID{state.SecHooks, state.SecWebSearch, state.SecLSP, state.SecMemory} {
 		h.app.Settings.SettingsSection = sec
 		h.settle()
 	}

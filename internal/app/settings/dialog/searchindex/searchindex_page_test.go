@@ -1,12 +1,10 @@
-// searchindex_page_test.go 无头测试网页搜索页与索引库/LSP 概览页：
+// searchindex_page_test.go 无头测试网页搜索页与语言服务（LSP）概览页：
 // 6 大搜索源卡片、再次点击取消选源回到自动模式、多 Key 自动模式歧义 Banner、Vault 加密保存与显式清除、FocusBind 真失焦；
-// 工作区符号统计、40,000 截断告警、重建索引、试搜 <2 字符拦截与 ≥2 字符查询跳转回调、5 语言 LSP 探测状态。
+// 工作区切换、5 语言 LSP 探测状态、复制路径、安装抽屉展开与异步探测刷新。
 package searchindex
 
 import (
-	"context"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,7 +14,6 @@ import (
 
 	corelsp "plume/internal/core/agent/runtime/lsp"
 	"plume/internal/core/agent/runtime/websearch"
-	"plume/internal/core/commands/symbols"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/vault"
 	"plume/internal/ui/tokens/theme"
@@ -212,34 +209,15 @@ func TestWebSearchSixProvidersToggleAutoAmbiguousBannerVaultKeyAndFocusBind(t *t
 	assertNoReactiveIssues(t, tester)
 }
 
-func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testing.T) {
+func TestLSPPageProbeCopyAndInstallGuide(t *testing.T) {
 	ws := t.TempDir()
-	goFile := filepath.Join(ws, "handler.go")
-	src := "package demo\n\ntype HandleConfig struct{}\n\nfunc HandleRequest() {}\nfunc HelperAlpha() {}\n"
-	if err := os.WriteFile(goFile, []byte(src), 0o600); err != nil {
-		t.Fatalf("写入测试源码失败：%v", err)
-	}
-
-	indexer := symbols.NewIndexer(symbols.IndexerOptions{})
-	queryCalls := 0
-	var openedPath string
-	var openedLine int
 	var copiedText string
 	var copiedToast string
 
-	st := NewIndexState()
-	host := IndexHost{
-		Indexer:       indexer,
+	st := NewLSPState()
+	host := LSPHost{
 		WorkspaceRoot: ws,
 		Reduced:       true,
-		QuerySymbols: func(ctx context.Context, workspaceRoot string, opts symbols.QueryOptions) (symbols.SearchResult, error) {
-			queryCalls++
-			return symbols.QueryWorkspace(ctx, indexer, workspaceRoot, opts)
-		},
-		OnOpenFileAtLine: func(filePath string, line int) {
-			openedPath = filePath
-			openedLine = line
-		},
 		OnCopyTextWithToast: func(text, toastMsg string) {
 			copiedText = text
 			copiedToast = toastMsg
@@ -255,77 +233,16 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 
 	p := theme.Compute(false, theme.AccentBlue, 0.5)
 	p.Reduced = true
-	searchFocused := func() bool {
-		return st.SearchHandle.Valid() && ui.Untrack(st.SearchHandle.Focused)
-	}
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		BuildIndexPage(st, host)
-	}, 920, 1180)
+		BuildLSPPage(st, host)
+	}, 920, 960)
+	defer tester.Close()
 
 	tester.Frame()
 
-	// 1. 点击「重建索引」构建索引并验证统计与语言占比图例。
-	if err := tester.Click("重建索引"); err != nil {
-		t.Fatalf("点击重建索引失败：%v", err)
-	}
-	tester.Frame()
-	if !st.HasStats || st.Stats.FileCount != 1 || st.Stats.SymbolCount < 3 {
-		t.Fatalf("重建索引统计异常：has=%v stats=%+v", st.HasStats, st.Stats)
-	}
-	if _, ok := tester.Find("3 (100.0%)"); !ok {
-		t.Fatalf("语言占比图例应显示 3 (100.0%%)，texts=%v", tester.Texts())
-	}
-
-	// 2. 试搜输入框 FocusBind 按 Esc 真失焦。
-	st.FocusField = "index-query"
-	st.Notify()
-	tester.Frame()
-	if !searchFocused() {
-		t.Fatal("设置 FocusField=index-query 后试搜框应获焦")
-	}
-	tester.Key(0, ui.KeyEscape)
-	tester.Frame()
-	if st.FocusField != "" || searchFocused() {
-		t.Fatalf("试搜框按 Esc 应真失焦：focus=%q focused=%v", st.FocusField, searchFocused())
-	}
-
-	// 3. 试搜 < 2 字符（"H"）：回车严格拦截，展示「请输入至少 2 个字符」，绝不触发 QuerySymbols！
-	st.Query = "H"
-	st.FocusField = "index-query"
-	st.Notify()
-	tester.Frame()
-	tester.Key(0, ui.KeyEnter)
-	tester.Frame()
-	if queryCalls != 0 {
-		t.Fatalf("查询不足 2 个字符严禁触发 QuerySymbols，got calls=%d", queryCalls)
-	}
-	if _, ok := tester.Find("请输入至少 2 个字符"); !ok {
-		t.Fatalf("不足 2 字符应提示「请输入至少 2 个字符」，texts=%v", tester.Texts())
-	}
-
-	// 4. 试搜 ≥ 2 字符（"Handle"）：回车触发查询并渲染结果，点击结果行触发 OnOpenFileAtLine。
-	st.Query = "Handle"
-	st.FocusField = "index-query"
-	st.Notify()
-	tester.Frame()
-	tester.Key(0, ui.KeyEnter)
-	tester.Frame()
-	if queryCalls != 1 {
-		t.Fatalf("查询 >= 2 字符应触发 1 次 QuerySymbols，got=%d", queryCalls)
-	}
-	if _, ok := tester.Find("handler.go:5"); !ok {
-		t.Fatalf("试搜结果应包含 handler.go:5，texts=%v", tester.Texts())
-	}
-	if err := tester.Click("HandleRequest handler.go:5"); err != nil {
-		t.Fatalf("点击试搜结果行失败：%v", err)
-	}
-	if openedLine != 5 || !strings.HasSuffix(filepath.ToSlash(openedPath), "handler.go") {
-		t.Fatalf("点击结果行回调路径/行号异常：path=%q line=%d", openedPath, openedLine)
-	}
-
-	// 5. 验证 LSP 方案 A 列表：汇总 1 / 5 已就绪、Go 复制路径、未安装项按需展开安装抽屉与一键复制命令。
+	// 验证 LSP 列表：汇总 1 / 5 已就绪、Go 复制路径、未安装项按需展开安装抽屉与一键复制命令。
 	if _, ok := tester.Find("1 / 5 已就绪"); !ok {
 		t.Fatalf("LSP 区块头应展示 1 / 5 已就绪，texts=%v", tester.Texts())
 	}
@@ -339,7 +256,6 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 		t.Fatal("未展开安装指引抽屉前不应直接倾倒长安装命令")
 	}
 
-	// 点击 Go 复制路径按钮
 	if err := tester.Click("复制路径 · Go"); err != nil {
 		t.Fatalf("点击 Go 复制路径失败：%v", err)
 	}
@@ -348,7 +264,6 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 		t.Fatalf("复制 Go 路径回调异常：text=%q toast=%q", copiedText, copiedToast)
 	}
 
-	// 点击展开 TS 安装指引并复制首选安装命令
 	if err := tester.Click("安装指引 · TypeScript / JavaScript"); err != nil {
 		t.Fatalf("点击展开 TS 安装指引失败：%v", err)
 	}
@@ -367,7 +282,6 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 	if _, ok := tester.Find("已复制"); !ok {
 		t.Fatalf("复制后按钮应切为「已复制」状态，texts=%v", tester.Texts())
 	}
-	// 再次点击收起抽屉
 	if err := tester.Click("安装指引 · TypeScript / JavaScript"); err != nil {
 		t.Fatalf("点击收起 TS 安装指引失败：%v", err)
 	}
@@ -375,18 +289,10 @@ func TestIndexPageStatsTruncatedTrySearchMinTwoCharsOpenLineAndLSPProbe(t *testi
 	if st.ExpandedLSP[corelsp.LangTypeScript] {
 		t.Fatal("再次点击后 TS 安装抽屉应收起")
 	}
-
-	// 6. 验证 40,000 符号上限截断告警渲染。
-	st.Stats.Truncated = true
-	st.Notify()
-	tester.Frame()
-	if _, ok := tester.Find("已达 40,000 符号索引上限（已截断）"); !ok {
-		t.Fatalf("Truncated=true 时应展示 40,000 符号截断告警，texts=%v", tester.Texts())
-	}
 	assertNoReactiveIssues(t, tester)
 }
 
-func TestIndexPageAsyncRebuildSearchGenerationCancelAndLSPProbe(t *testing.T) {
+func TestLSPPageAsyncProbe(t *testing.T) {
 	ws := t.TempDir()
 	uiQueue := make(chan func(), 32)
 	drainOne := func() {
@@ -398,49 +304,13 @@ func TestIndexPageAsyncRebuildSearchGenerationCancelAndLSPProbe(t *testing.T) {
 		}
 	}
 
-	rebuildStarted := make(chan struct{}, 1)
-	rebuildRelease := make(chan struct{})
 	lspRelease := make(chan struct{})
-
-	firstQueryStarted := make(chan struct{}, 1)
-	firstQueryCanceled := make(chan struct{}, 1)
-	secondQueryDone := make(chan struct{}, 1)
-
-	st := NewIndexState()
-	host := IndexHost{
+	st := NewLSPState()
+	host := LSPHost{
 		WorkspaceRoot: ws,
 		Reduced:       true,
 		Update: func(fn func()) {
 			uiQueue <- fn
-		},
-		OnRebuildIndex: func(ctx context.Context, root string) (symbols.IndexStats, error) {
-			rebuildStarted <- struct{}{}
-			select {
-			case <-rebuildRelease:
-			case <-ctx.Done():
-				return symbols.IndexStats{}, ctx.Err()
-			}
-			return symbols.IndexStats{
-				WorkspaceRoot: root,
-				FileCount:     4,
-				SymbolCount:   19,
-				ByLanguage:    map[string]int{"go": 19},
-			}, nil
-		},
-		QuerySymbols: func(ctx context.Context, root string, opts symbols.QueryOptions) (symbols.SearchResult, error) {
-			if opts.Query == "OldSlow" {
-				firstQueryStarted <- struct{}{}
-				<-ctx.Done()
-				firstQueryCanceled <- struct{}{}
-				return symbols.SearchResult{}, ctx.Err()
-			}
-			defer func() { secondQueryDone <- struct{}{} }()
-			return symbols.SearchResult{
-				TotalMatches: 1,
-				Hits: []symbols.SearchHit{
-					{Symbol: symbols.Symbol{Name: "FreshSymbol", Kind: symbols.KindFunc, Language: "go", File: "fresh.go", Line: 12}},
-				},
-			}, nil
 		},
 		ProbeLSP: func(workspaceRoot string) []LSPProbeStatus {
 			<-lspRelease
@@ -455,10 +325,11 @@ func TestIndexPageAsyncRebuildSearchGenerationCancelAndLSPProbe(t *testing.T) {
 	tester := ui.NewTester(func() {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
-		BuildIndexPage(st, host)
-	}, 920, 1080)
+		BuildLSPPage(st, host)
+	}, 920, 960)
+	defer tester.Close()
 
-	// 1. 首帧异步触发 LSP 探测，绝不阻塞 UI 主线程。
+	// 首帧异步触发 LSP 探测，绝不阻塞 UI 主线程。
 	tester.Frame()
 	if !st.LSPProbing {
 		t.Fatal("配置 Host.Update 后 LSP 探测应以异步后台任务执行")
@@ -468,47 +339,6 @@ func TestIndexPageAsyncRebuildSearchGenerationCancelAndLSPProbe(t *testing.T) {
 	tester.Frame()
 	if st.LSPProbing || len(st.LSPStatuses) != 1 || st.LSPStatuses[0].BinaryPath != "/opt/bin/gopls" {
 		t.Fatalf("异步 LSP 探测完成后应更新状态：probing=%v statuses=%+v", st.LSPProbing, st.LSPStatuses)
-	}
-
-	// 2. 点击「重建索引」立即进入 Rebuilding=true 且按钮显示「正在重建…」，不卡主线程。
-	if err := tester.Click("重建索引"); err != nil {
-		t.Fatalf("点击重建索引失败：%v", err)
-	}
-	<-rebuildStarted
-	tester.Frame()
-	if !st.Rebuilding {
-		t.Fatal("异步重建期间 st.Rebuilding 应保持 true")
-	}
-	if _, ok := tester.Find("正在重建…"); !ok {
-		t.Fatalf("异步重建期间按钮应显示「正在重建…」，texts=%v", tester.Texts())
-	}
-	close(rebuildRelease)
-	drainOne()
-	tester.Frame()
-	if st.Rebuilding || !st.HasStats || st.Stats.SymbolCount != 19 {
-		t.Fatalf("异步重建回主线程后应更新统计并结束 Rebuilding：rebuilding=%v stats=%+v", st.Rebuilding, st.Stats)
-	}
-
-	// 3. 试搜代际取消：发起慢搜索 OldSlow，再发起 FreshSymbol，旧查询 ctx 必须立即取消且结果以 FreshSymbol 为准。
-	st.Query = "OldSlow"
-	if err := RunInteractiveSearch(st, host, ws); err != nil {
-		t.Fatalf("发起第 1 次异步试搜失败：%v", err)
-	}
-	<-firstQueryStarted
-	st.Query = "FreshSymbol"
-	if err := RunInteractiveSearch(st, host, ws); err != nil {
-		t.Fatalf("发起第 2 次异步试搜失败：%v", err)
-	}
-	select {
-	case <-firstQueryCanceled:
-	case <-time.After(2 * time.Second):
-		t.Fatal("新一代搜索发起后，上一代在途搜索 ctx 必须被取消")
-	}
-	<-secondQueryDone
-	drainOne()
-	tester.Frame()
-	if st.Searching || !st.HasResult || st.LastQuery != "FreshSymbol" || len(st.Result.Hits) != 1 || st.Result.Hits[0].Symbol.Name != "FreshSymbol" {
-		t.Fatalf("异步试搜结果异常：searching=%v last=%q res=%+v", st.Searching, st.LastQuery, st.Result)
 	}
 	assertNoReactiveIssues(t, tester)
 }
@@ -526,11 +356,11 @@ func assertNoReactiveIssues(t *testing.T, tester *ui.Tester) {
 	}
 }
 
-func TestIndexWorkspaceSelectMenuSwitchEscapeAndResetOverlays(t *testing.T) {
+func TestLSPWorkspaceSelectMenuSwitchEscapeAndResetOverlays(t *testing.T) {
 	wsA := t.TempDir()
 	wsB := t.TempDir()
-	st := NewIndexState()
-	host := IndexHost{
+	st := NewLSPState()
+	host := LSPHost{
 		WorkspaceRoot: wsA,
 		Projects: []ProjectChoice{
 			{ID: "pa", Name: "Alpha", RootPath: wsA},
@@ -546,7 +376,7 @@ func TestIndexWorkspaceSelectMenuSwitchEscapeAndResetOverlays(t *testing.T) {
 		c := ui.Current()
 		c.Root().Style(s.Background(p.Shell))
 		theme.With(p, func() {
-			BuildIndexPage(st, host)
+			BuildLSPPage(st, host)
 		})
 	}, 920, 960)
 	defer tester.Close()

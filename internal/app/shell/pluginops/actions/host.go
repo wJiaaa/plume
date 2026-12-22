@@ -58,7 +58,7 @@ type Deps struct {
 	TabByID                func(tabID int) (statewf.PanelTabRef, bool)
 	MainTabIDsByKind       func(kind state.PanelTabKind) []int
 	ResolveFilePreviewPath func(sessionID, rawPath string) (string, error)
-	OpenFilePreview        func(absPath string)
+	OpenFilePreview        func(absPath string, line int)
 
 	// 设置与外部引擎探测入口（由组合根绑定 settings/dialog 与 settings/providers）。
 	OpenPluginSettings           func(pluginID string)

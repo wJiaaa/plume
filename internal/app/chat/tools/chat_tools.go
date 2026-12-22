@@ -68,7 +68,7 @@ var toolSemanticIcons = map[string]*ui.SVG{
 	"cron_create": icons.Repeat, "cron_list": icons.Repeat, "cron_delete": icons.Repeat, "skill": icons.BookOpen, "web_search": icons.Globe, "web_fetch": icons.Globe,
 	"browser_open": icons.Compass, "browser_read": icons.Compass, "browser_act": icons.Compass,
 	"browser_tabs": icons.Compass, "browser_viewport": icons.Compass, "browser_screenshot": icons.Compass,
-	"mcp_search": icons.Plug, "mcp_call": icons.Plug, "learn": icons.Brain, "lsp": icons.Code2, "symbol": icons.Code2, "skin_studio_theme": icons.Palette,
+	"mcp_search": icons.Plug, "mcp_call": icons.Plug, "learn": icons.Brain, "lsp": icons.Code2, "skin_studio_theme": icons.Palette,
 	"todo_write": icons.ListTodo, "ask_user": icons.Sparkles, "submit_plan": icons.FileText, "read_main_chat": icons.MessagesSquare, "control_main": icons.Sliders,
 	"send_to_session": icons.Send, "spawn_session": icons.SquarePen, "hand_off_to_session": icons.Forward, "dismiss_task": icons.Undo2,
 	"archive_session": icons.Archive, "stop_subagent": icons.UserX, "yield": icons.CornerLeftUp,
@@ -99,7 +99,7 @@ func ToolSemanticIcon(name string) *ui.SVG {
 	return icons.Terminal
 }
 
-// ToolCategory 返回工具在对话流中的分组类别：symbol 并入 explore，连续 mcp_* 合为 mcp，后台/监视归入 terminal。
+// ToolCategory 返回工具在对话流中的分组类别：连续 mcp_* 合为 mcp，后台/监视归入 terminal。
 func ToolCategory(tc *state.ToolCallEntry) string {
 	if tc == nil {
 		return ""
@@ -111,7 +111,7 @@ func ToolCategory(tc *state.ToolCallEntry) string {
 func toolKindCategory(name string, raw json.RawMessage) string {
 	canon := canonicalBuiltinToolName(name)
 	switch canon {
-	case "read", "ls", "glob", "grep", "recall", "symbol":
+	case "read", "ls", "glob", "grep", "recall":
 		return "explore"
 	case "write", "edit":
 		return "files"
@@ -204,8 +204,6 @@ func toolDisplayNameFor(m locales.Messages, name string) string {
 		return m.ToolVerbLearn()
 	case "lsp":
 		return m.ToolVerbLSP()
-	case "symbol":
-		return m.ToolVerbSymbol()
 	case "skin_studio_theme":
 		return m.SkinStudioToolVerb()
 	case "todo_write":

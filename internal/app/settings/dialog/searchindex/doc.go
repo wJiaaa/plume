@@ -1,4 +1,4 @@
-// Package searchindex 实现「设置 › 网页搜索」与「设置 › 索引库与语言服务」设置页。
+// Package searchindex 实现「设置 › 网页搜索」与「设置 › 语言服务（LSP）」设置页。
 //
 // 职责边界与不变量：
 //   - 本包位于 internal/app/settings/dialog/searchindex，严格遵守 ADR-0005，零横向依赖 panel/desktop/sidebar/chat；

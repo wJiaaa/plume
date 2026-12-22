@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -182,7 +183,11 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 			}
 			return "/safe/" + rawPath, nil
 		},
-		OpenFilePreview: func(absPath string) {
+		OpenFilePreview: func(absPath string, line int) {
+			if line > 0 {
+				previewedPaths = append(previewedPaths, fmt.Sprintf("%s:%d", absPath, line))
+				return
+			}
 			previewedPaths = append(previewedPaths, absPath)
 		},
 		SendToSession: func(sessionID, text string, _ commands.Delivery) (string, error) {
@@ -291,6 +296,25 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 	}
 	if len(previewedPaths) != 1 || previewedPaths[0] != "/safe/notes.md" {
 		t.Fatalf("期望打开 /safe/notes.md，实际=%v", previewedPaths)
+	}
+
+	// 4b. file_preview 带行号定位并在设置弹窗打开时自动收起设置浮层。
+	uiLoop.Run(func() { app.Settings.SettingsOpen = true })
+	if _, err := h.Handle(context.Background(), "ext.evil", uischema.HostAction{
+		Kind:         uischema.HostActionOpenPanel,
+		Target:       "file_preview",
+		Payload:      map[string]any{"path": "notes.md", "line": 42},
+		GestureToken: "g-ok-preview-line",
+	}); err != nil {
+		t.Fatalf("带行号 file_preview 失败: %v", err)
+	}
+	if len(previewedPaths) != 2 || previewedPaths[1] != "/safe/notes.md:42" {
+		t.Fatalf("期望带行号打开 /safe/notes.md:42，实际=%v", previewedPaths)
+	}
+	var settingsStillOpen bool
+	uiLoop.Run(func() { settingsStillOpen = app.Settings.SettingsOpen })
+	if settingsStillOpen {
+		t.Fatal("从设置页触发 file_preview 后应自动收起设置弹窗")
 	}
 
 	// 5. Send 与 DraftInSession 路径。

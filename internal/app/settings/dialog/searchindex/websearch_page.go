@@ -325,3 +325,20 @@ func buildKeyRowActions(st *WebSearchState, spec providerMeta, name string, rs p
 		}).Label(accessLabel).Expanded(rs.expanded)
 	})
 }
+
+func buildSectionTitle(r ui.Reader[theme.Palette], title func() string) {
+	ui.Text(title).Style(
+		s.FontSize(theme.FontLabel),
+		s.FontWeight(s.Weight(theme.WeightMedium)),
+		s.LetterSpacing(0.32),
+		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+		s.Padding(0, theme.Space4),
+	)
+}
+
+func buildStatusDot(size float32, bg func() s.Color) {
+	ui.Box().Style(
+		s.Width(size), s.Height(size), s.Radius(size/2),
+		s.Background(bg), s.NoShrink(true),
+	)
+}

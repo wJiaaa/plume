@@ -114,7 +114,7 @@ func (a *app) wirePluginOpsHosts() {
 		TabByID:                func(tabID int) (statewf.PanelTabRef, bool) { return a.panelCtrl.TabByID(tabID) },
 		MainTabIDsByKind:       func(k state.PanelTabKind) []int { return a.panelCtrl.MainTabIDsByKind(k) },
 		ResolveFilePreviewPath: func(sid, raw string) (string, error) { return capabilities.ResolveFilePreviewPath(s, sid, raw) },
-		OpenFilePreview:        a.openFilePreview,
+		OpenFilePreview:        a.openChatFilePreviewAtLine,
 		OpenPluginSettings:     bind1H(s, &a.settings.dialog, setdialog.OpenPluginSettings),
 		NewExternalEngineProbeAction: func(name string, probe func(context.Context, string) (int, error)) func(func(error)) {
 			return setproviders.NewExternalEngineProbeAction(s, &a.settings.providers, name, probe)

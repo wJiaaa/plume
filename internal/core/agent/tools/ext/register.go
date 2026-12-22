@@ -19,7 +19,7 @@ import (
 )
 
 // RegisterTools 向 agent.Registry 注册全部 Phase 6 扩展工具：
-// skill、web_search、web_fetch、mcp_search、mcp_call、learn、lsp、symbol，
+// skill、web_search、web_fetch、mcp_search、mcp_call、learn、lsp，
 // 并自动将当前已就绪的 MCP 工具注册为直曝工具包装器。
 func RegisterTools(reg *agent.Registry, bundle *Bundle) {
 	if reg == nil || bundle == nil {
@@ -32,7 +32,6 @@ func RegisterTools(reg *agent.Registry, bundle *Bundle) {
 	reg.RegisterTool(&mcpCallTool{bundle: bundle})
 	reg.RegisterTool(&learnTool{bundle: bundle})
 	reg.RegisterTool(&lspTool{bundle: bundle})
-	reg.RegisterTool(&symbolTool{bundle: bundle})
 	SyncMCPToolsToRegistry(reg, bundle)
 }
 

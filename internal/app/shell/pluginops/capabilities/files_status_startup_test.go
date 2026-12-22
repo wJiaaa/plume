@@ -30,6 +30,7 @@ import (
 func TestResolveFilePreviewPathGuardsAndExtraDirs(t *testing.T) {
 	dataDir := t.TempDir()
 	wsDir := t.TempDir()
+	otherProjectDir := t.TempDir()
 	extraDir := t.TempDir()
 	outsideDir := t.TempDir()
 
@@ -45,12 +46,19 @@ func TestResolveFilePreviewPathGuardsAndExtraDirs(t *testing.T) {
 		RT:        rt,
 		DataDir:   dataDir,
 		CurrentID: "s1",
-		Projects: []project.Project{{
-			ID:      "proj-1",
-			Name:    "Main",
-			Path:    wsDir,
-			Folders: []string{extraDir},
-		}},
+		Projects: []project.Project{
+			{
+				ID:      "proj-1",
+				Name:    "Main",
+				Path:    wsDir,
+				Folders: []string{extraDir},
+			},
+			{
+				ID:   "proj-2",
+				Name: "Other",
+				Path: otherProjectDir,
+			},
+		},
 		Sessions: []session.Summary{
 			{ID: "s1", ProjectID: "proj-1", CWD: wsDir},
 			{ID: "s2", CWD: t.TempDir()},
@@ -86,6 +94,10 @@ func TestResolveFilePreviewPathGuardsAndExtraDirs(t *testing.T) {
 	if err := os.WriteFile(extraFile, []byte("extra-doc"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	otherProjectFile := filepath.Join(otherProjectDir, "main.go")
+	if err := os.WriteFile(otherProjectFile, []byte("package main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	outsideFile := filepath.Join(outsideDir, "secret.txt")
 	if err := os.WriteFile(outsideFile, []byte("secret"), 0o600); err != nil {
 		t.Fatal(err)
@@ -118,6 +130,10 @@ func TestResolveFilePreviewPathGuardsAndExtraDirs(t *testing.T) {
 	gotExtraAbs, err := ResolveFilePreviewPath(app, "s1", extraFile)
 	if err != nil || filepath.Clean(gotExtraAbs) != filepath.Clean(extraFile) {
 		t.Fatalf("absolute extra dir preview mismatch: got=%q want=%q err=%v", gotExtraAbs, extraFile, err)
+	}
+	gotOtherProjAbs, err := ResolveFilePreviewPath(app, "s1", otherProjectFile)
+	if err != nil || filepath.Clean(gotOtherProjAbs) != filepath.Clean(otherProjectFile) {
+		t.Fatalf("registered project preview mismatch: got=%q want=%q err=%v", gotOtherProjAbs, otherProjectFile, err)
 	}
 
 	// 正例 2: media:// 同会话授权放行，跨会话拒绝。

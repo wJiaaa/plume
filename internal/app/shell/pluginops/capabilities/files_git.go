@@ -108,11 +108,23 @@ func ResolveFilePreviewPath(a *state.App, sessionID, rawPath string) (string, er
 	native := filepath.FromSlash(trimmed)
 	if filepath.IsAbs(native) {
 		cleanAbs := filepath.Clean(native)
-		// 因为 file_preview 可由任意具备 ui.host_action 的插件触发，绝对路径仅放行当前会话 scratchDir、
-		// 工作区 cwd 与所属项目已授权附加目录，严禁放行跨会话 scratchBase。
+		// 因为 file_preview 可由任意具备 ui.host_action 的插件从对话或设置页触发，绝对路径放行当前会话 scratchDir、
+		// 工作区 cwd、所属项目附加目录及已登记项目目录，严禁放行未登记目录与跨会话 scratchBase。
 		allowedRoots := make([]string, 0, 2+len(extraDirs))
 		allowedRoots = append(allowedRoots, scratchDir, cwd)
 		allowedRoots = append(allowedRoots, extraDirs...)
+		if a != nil {
+			for _, proj := range a.Projects {
+				if root := strings.TrimSpace(proj.Path); root != "" && !slices.Contains(allowedRoots, root) {
+					allowedRoots = append(allowedRoots, root)
+				}
+				for _, dir := range proj.ExtraFolders() {
+					if clean := strings.TrimSpace(dir); clean != "" && !slices.Contains(allowedRoots, clean) {
+						allowedRoots = append(allowedRoots, clean)
+					}
+				}
+			}
+		}
 		if isSafePathWithinAny(cleanAbs, allowedRoots...) {
 			return cleanAbs, nil
 		}

@@ -22427,16 +22427,16 @@ func (msgs Messages) SettingsNavWebSearch() string {
 	return Catalog.Format(msgs.locale, "settingsNavWebSearch", nil)
 }
 
-// SettingsNavIndex says "索引库"
+// SettingsNavLSP says "语言服务"
 // in the language the app shows.
-func SettingsNavIndex() string {
-	return Catalog.Say("settingsNavIndex", nil)
+func SettingsNavLSP() string {
+	return Catalog.Say("settingsNavLSP", nil)
 }
 
-// SettingsNavIndex says "索引库"
+// SettingsNavLSP says "语言服务"
 // in the language of msgs.
-func (msgs Messages) SettingsNavIndex() string {
-	return Catalog.Format(msgs.locale, "settingsNavIndex", nil)
+func (msgs Messages) SettingsNavLSP() string {
+	return Catalog.Format(msgs.locale, "settingsNavLSP", nil)
 }
 
 // SettingsNavMemory says "记忆"
@@ -22677,18 +22677,6 @@ func ToolVerbLSP() string {
 // in the language of msgs.
 func (msgs Messages) ToolVerbLSP() string {
 	return Catalog.Format(msgs.locale, "toolVerbLSP", nil)
-}
-
-// ToolVerbSymbol says "查找代码符号"
-// in the language the app shows.
-func ToolVerbSymbol() string {
-	return Catalog.Say("toolVerbSymbol", nil)
-}
-
-// ToolVerbSymbol says "查找代码符号"
-// in the language of msgs.
-func (msgs Messages) ToolVerbSymbol() string {
-	return Catalog.Format(msgs.locale, "toolVerbSymbol", nil)
 }
 
 // ToolGroupBashOutput says "查看后台输出 {count} 次"
@@ -34391,42 +34379,6 @@ func (msgs Messages) SidxProvDDGWebDesc() string {
 	return Catalog.Format(msgs.locale, "sidxProvDDGWebDesc", nil)
 }
 
-// SidxIndexTitle says "索引库与语言服务"
-// in the language the app shows.
-func SidxIndexTitle() string {
-	return Catalog.Say("sidxIndexTitle", nil)
-}
-
-// SidxIndexTitle says "索引库与语言服务"
-// in the language of msgs.
-func (msgs Messages) SidxIndexTitle() string {
-	return Catalog.Format(msgs.locale, "sidxIndexTitle", nil)
-}
-
-// SidxIndexSubtitle says "管理工作区符号索引与本机 LSP 服务器。缺失语言服务时自动降级为符号索引与文本搜索。"
-// in the language the app shows.
-func SidxIndexSubtitle() string {
-	return Catalog.Say("sidxIndexSubtitle", nil)
-}
-
-// SidxIndexSubtitle says "管理工作区符号索引与本机 LSP 服务器。缺失语言服务时自动降级为符号索引与文本搜索。"
-// in the language of msgs.
-func (msgs Messages) SidxIndexSubtitle() string {
-	return Catalog.Format(msgs.locale, "sidxIndexSubtitle", nil)
-}
-
-// SidxIndexSectionTitle says "工作区符号索引"
-// in the language the app shows.
-func SidxIndexSectionTitle() string {
-	return Catalog.Say("sidxIndexSectionTitle", nil)
-}
-
-// SidxIndexSectionTitle says "工作区符号索引"
-// in the language of msgs.
-func (msgs Messages) SidxIndexSectionTitle() string {
-	return Catalog.Format(msgs.locale, "sidxIndexSectionTitle", nil)
-}
-
 // SidxWorkspaceLabel says "当前工作区"
 // in the language the app shows.
 func SidxWorkspaceLabel() string {
@@ -34439,256 +34391,16 @@ func (msgs Messages) SidxWorkspaceLabel() string {
 	return Catalog.Format(msgs.locale, "sidxWorkspaceLabel", nil)
 }
 
-// SidxNoWorkspaceHint says "请先选择或打开一个项目工作区以查看符号索引与语言服务状态。"
+// SidxNoWorkspaceHint says "请先选择或打开一个项目工作区以查看语言服务探测状态。"
 // in the language the app shows.
 func SidxNoWorkspaceHint() string {
 	return Catalog.Say("sidxNoWorkspaceHint", nil)
 }
 
-// SidxNoWorkspaceHint says "请先选择或打开一个项目工作区以查看符号索引与语言服务状态。"
+// SidxNoWorkspaceHint says "请先选择或打开一个项目工作区以查看语言服务探测状态。"
 // in the language of msgs.
 func (msgs Messages) SidxNoWorkspaceHint() string {
 	return Catalog.Format(msgs.locale, "sidxNoWorkspaceHint", nil)
-}
-
-// SidxRebuildAction says "重建索引"
-// in the language the app shows.
-func SidxRebuildAction() string {
-	return Catalog.Say("sidxRebuildAction", nil)
-}
-
-// SidxRebuildAction says "重建索引"
-// in the language of msgs.
-func (msgs Messages) SidxRebuildAction() string {
-	return Catalog.Format(msgs.locale, "sidxRebuildAction", nil)
-}
-
-// SidxRebuildingAction says "正在重建…"
-// in the language the app shows.
-func SidxRebuildingAction() string {
-	return Catalog.Say("sidxRebuildingAction", nil)
-}
-
-// SidxRebuildingAction says "正在重建…"
-// in the language of msgs.
-func (msgs Messages) SidxRebuildingAction() string {
-	return Catalog.Format(msgs.locale, "sidxRebuildingAction", nil)
-}
-
-// SidxStatFilesLabel says "已索引文件"
-// in the language the app shows.
-func SidxStatFilesLabel() string {
-	return Catalog.Say("sidxStatFilesLabel", nil)
-}
-
-// SidxStatFilesLabel says "已索引文件"
-// in the language of msgs.
-func (msgs Messages) SidxStatFilesLabel() string {
-	return Catalog.Format(msgs.locale, "sidxStatFilesLabel", nil)
-}
-
-// SidxStatSymbolsLabel says "符号定义"
-// in the language the app shows.
-func SidxStatSymbolsLabel() string {
-	return Catalog.Say("sidxStatSymbolsLabel", nil)
-}
-
-// SidxStatSymbolsLabel says "符号定义"
-// in the language of msgs.
-func (msgs Messages) SidxStatSymbolsLabel() string {
-	return Catalog.Format(msgs.locale, "sidxStatSymbolsLabel", nil)
-}
-
-// SidxStatCacheLabel says "缓存状态"
-// in the language the app shows.
-func SidxStatCacheLabel() string {
-	return Catalog.Say("sidxStatCacheLabel", nil)
-}
-
-// SidxStatCacheLabel says "缓存状态"
-// in the language of msgs.
-func (msgs Messages) SidxStatCacheLabel() string {
-	return Catalog.Format(msgs.locale, "sidxStatCacheLabel", nil)
-}
-
-// SidxCacheHitText says "已就绪"
-// in the language the app shows.
-func SidxCacheHitText() string {
-	return Catalog.Say("sidxCacheHitText", nil)
-}
-
-// SidxCacheHitText says "已就绪"
-// in the language of msgs.
-func (msgs Messages) SidxCacheHitText() string {
-	return Catalog.Format(msgs.locale, "sidxCacheHitText", nil)
-}
-
-// SidxCacheReadyText says "已构建"
-// in the language the app shows.
-func SidxCacheReadyText() string {
-	return Catalog.Say("sidxCacheReadyText", nil)
-}
-
-// SidxCacheReadyText says "已构建"
-// in the language of msgs.
-func (msgs Messages) SidxCacheReadyText() string {
-	return Catalog.Format(msgs.locale, "sidxCacheReadyText", nil)
-}
-
-// SidxCacheColdText says "尚未构建"
-// in the language the app shows.
-func SidxCacheColdText() string {
-	return Catalog.Say("sidxCacheColdText", nil)
-}
-
-// SidxCacheColdText says "尚未构建"
-// in the language of msgs.
-func (msgs Messages) SidxCacheColdText() string {
-	return Catalog.Format(msgs.locale, "sidxCacheColdText", nil)
-}
-
-// SidxTruncatedTitle says "已达 40,000 符号索引上限（已截断）"
-// in the language the app shows.
-func SidxTruncatedTitle() string {
-	return Catalog.Say("sidxTruncatedTitle", nil)
-}
-
-// SidxTruncatedTitle says "已达 40,000 符号索引上限（已截断）"
-// in the language of msgs.
-func (msgs Messages) SidxTruncatedTitle() string {
-	return Catalog.Format(msgs.locale, "sidxTruncatedTitle", nil)
-}
-
-// SidxTruncatedDetail says "工作区定义数量超出单库上限 40,000…"
-// in the language the app shows.
-func SidxTruncatedDetail() string {
-	return Catalog.Say("sidxTruncatedDetail", nil)
-}
-
-// SidxTruncatedDetail says "工作区定义数量超出单库上限 40,000…"
-// in the language of msgs.
-func (msgs Messages) SidxTruncatedDetail() string {
-	return Catalog.Format(msgs.locale, "sidxTruncatedDetail", nil)
-}
-
-// SidxLanguagesTitle says "语言分布"
-// in the language the app shows.
-func SidxLanguagesTitle() string {
-	return Catalog.Say("sidxLanguagesTitle", nil)
-}
-
-// SidxLanguagesTitle says "语言分布"
-// in the language of msgs.
-func (msgs Messages) SidxLanguagesTitle() string {
-	return Catalog.Format(msgs.locale, "sidxLanguagesTitle", nil)
-}
-
-// SidxTrySearchTitle says "符号试搜"
-// in the language the app shows.
-func SidxTrySearchTitle() string {
-	return Catalog.Say("sidxTrySearchTitle", nil)
-}
-
-// SidxTrySearchTitle says "符号试搜"
-// in the language of msgs.
-func (msgs Messages) SidxTrySearchTitle() string {
-	return Catalog.Format(msgs.locale, "sidxTrySearchTitle", nil)
-}
-
-// SidxTrySearchPlaceholder says "试搜符号名（至少 2 个字符，支持前缀、驼峰缩写与模糊匹配）"
-// in the language the app shows.
-func SidxTrySearchPlaceholder() string {
-	return Catalog.Say("sidxTrySearchPlaceholder", nil)
-}
-
-// SidxTrySearchPlaceholder says "试搜符号名（至少 2 个字符，支持前缀、驼峰缩写与模糊匹配）"
-// in the language of msgs.
-func (msgs Messages) SidxTrySearchPlaceholder() string {
-	return Catalog.Format(msgs.locale, "sidxTrySearchPlaceholder", nil)
-}
-
-// SidxTrySearchAction says "试搜"
-// in the language the app shows.
-func SidxTrySearchAction() string {
-	return Catalog.Say("sidxTrySearchAction", nil)
-}
-
-// SidxTrySearchAction says "试搜"
-// in the language of msgs.
-func (msgs Messages) SidxTrySearchAction() string {
-	return Catalog.Format(msgs.locale, "sidxTrySearchAction", nil)
-}
-
-// SidxSearchLiveHint says "实时检索"
-// in the language the app shows.
-func SidxSearchLiveHint() string {
-	return Catalog.Say("sidxSearchLiveHint", nil)
-}
-
-// SidxSearchLiveHint says "实时检索"
-// in the language of msgs.
-func (msgs Messages) SidxSearchLiveHint() string {
-	return Catalog.Format(msgs.locale, "sidxSearchLiveHint", nil)
-}
-
-// SidxQueryTooShort says "请输入至少 2 个字符"
-// in the language the app shows.
-func SidxQueryTooShort() string {
-	return Catalog.Say("sidxQueryTooShort", nil)
-}
-
-// SidxQueryTooShort says "请输入至少 2 个字符"
-// in the language of msgs.
-func (msgs Messages) SidxQueryTooShort() string {
-	return Catalog.Format(msgs.locale, "sidxQueryTooShort", nil)
-}
-
-// SidxSearchNoResults says "未找到匹配的符号定义。"
-// in the language the app shows.
-func SidxSearchNoResults() string {
-	return Catalog.Say("sidxSearchNoResults", nil)
-}
-
-// SidxSearchNoResults says "未找到匹配的符号定义。"
-// in the language of msgs.
-func (msgs Messages) SidxSearchNoResults() string {
-	return Catalog.Format(msgs.locale, "sidxSearchNoResults", nil)
-}
-
-// SidxSearchMatchSummarySome says "显示前 {shown} 条，共匹配 {total} 个符号"
-// in the language the app shows.
-func SidxSearchMatchSummarySome(shown int, total int) string {
-	return Catalog.Say("sidxSearchMatchSummarySome", map[string]any{"shown": shown, "total": total})
-}
-
-// SidxSearchMatchSummarySome says "显示前 {shown} 条，共匹配 {total} 个符号"
-// in the language of msgs.
-func (msgs Messages) SidxSearchMatchSummarySome(shown int, total int) string {
-	return Catalog.Format(msgs.locale, "sidxSearchMatchSummarySome", map[string]any{"shown": shown, "total": total})
-}
-
-// SidxSearchMatchSummaryAll says "共匹配 {total} 个符号"
-// in the language the app shows.
-func SidxSearchMatchSummaryAll(total int) string {
-	return Catalog.Say("sidxSearchMatchSummaryAll", map[string]any{"total": total})
-}
-
-// SidxSearchMatchSummaryAll says "共匹配 {total} 个符号"
-// in the language of msgs.
-func (msgs Messages) SidxSearchMatchSummaryAll(total int) string {
-	return Catalog.Format(msgs.locale, "sidxSearchMatchSummaryAll", map[string]any{"total": total})
-}
-
-// SidxIndexerUnavailable says "符号索引器尚未初始化。"
-// in the language the app shows.
-func SidxIndexerUnavailable() string {
-	return Catalog.Say("sidxIndexerUnavailable", nil)
-}
-
-// SidxIndexerUnavailable says "符号索引器尚未初始化。"
-// in the language of msgs.
-func (msgs Messages) SidxIndexerUnavailable() string {
-	return Catalog.Format(msgs.locale, "sidxIndexerUnavailable", nil)
 }
 
 // SidxLSPTitle says "语言服务（LSP）"
@@ -34703,13 +34415,13 @@ func (msgs Messages) SidxLSPTitle() string {
 	return Catalog.Format(msgs.locale, "sidxLSPTitle", nil)
 }
 
-// SidxLSPSubtitle says "按需懒启动各语言官方服务器，安装后重新探测即可生效。"
+// SidxLSPSubtitle says "按需懒启动并探测本机 5 大语言官方服务器，支持路径复制与安装指引。"
 // in the language the app shows.
 func SidxLSPSubtitle() string {
 	return Catalog.Say("sidxLSPSubtitle", nil)
 }
 
-// SidxLSPSubtitle says "按需懒启动各语言官方服务器，安装后重新探测即可生效。"
+// SidxLSPSubtitle says "按需懒启动并探测本机 5 大语言官方服务器，支持路径复制与安装指引。"
 // in the language of msgs.
 func (msgs Messages) SidxLSPSubtitle() string {
 	return Catalog.Format(msgs.locale, "sidxLSPSubtitle", nil)

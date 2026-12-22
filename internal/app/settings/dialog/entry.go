@@ -61,7 +61,6 @@ type Host struct {
 	IsOpenAtLogin                 func() bool
 	MemorySummarizeDisabledReason func() string
 	NotifyPopoutWindows           func()
-	OpenFilePreviewAtLine         func(filePath string, line int)
 	OpenOnboarding                func()
 	OpenSession                   func(sessionID string)
 	OpenSessionDeleteConfirm      func(s session.Summary)
@@ -81,7 +80,7 @@ type Host struct {
 	commands        *commandsview.State
 	hooks           *hooksset.State
 	webSearch       *searchset.WebSearchState
-	index           *searchset.IndexState
+	lsp             *searchset.LSPState
 	memory          *memset.State
 	pluginsView     *pluginsview.State
 	streaming       *streamview.State
@@ -147,14 +146,14 @@ func (h *Host) webSearchState() *searchset.WebSearchState {
 	return h.webSearch
 }
 
-func (h *Host) indexState() *searchset.IndexState {
+func (h *Host) lspState() *searchset.LSPState {
 	if h == nil {
-		return searchset.NewIndexState()
+		return searchset.NewLSPState()
 	}
-	if h.index == nil {
-		h.index = searchset.NewIndexState()
+	if h.lsp == nil {
+		h.lsp = searchset.NewLSPState()
 	}
-	return h.index
+	return h.lsp
 }
 
 func (h *Host) memoryState() *memset.State {

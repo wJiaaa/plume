@@ -23,8 +23,8 @@ import (
 func TestToolCategoryGroupingAndSpecialChineseLabels(t *testing.T) {
 	m := locales.In("")
 
-	if got := ToolCategory(&state.ToolCallEntry{Name: "symbol"}); got != "explore" {
-		t.Fatalf("symbol 应归入 explore，got=%q", got)
+	if got := ToolCategory(&state.ToolCallEntry{Name: "grep"}); got != "explore" {
+		t.Fatalf("grep 应归入 explore，got=%q", got)
 	}
 	for _, name := range []string{"mcp_search", "mcp_call", "mcp__github__list_issues"} {
 		if got := ToolCategory(&state.ToolCallEntry{Name: name}); got != "mcp" {
@@ -112,7 +112,7 @@ func TestToolCategoryGroupingAndSpecialChineseLabels(t *testing.T) {
 		}
 	}
 
-	// MCP 连续调用合组标题应计次数；symbol 归入探索组计数。
+	// MCP 连续调用合组标题应计次数；grep 归入探索组计数。
 	mcpHead := ToolGroupHeadlineWithThoughtsFor(m, []*state.ToolCallEntry{
 		{Name: "mcp_search"},
 		{Name: "mcp__github__list_issues"},
@@ -120,12 +120,12 @@ func TestToolCategoryGroupingAndSpecialChineseLabels(t *testing.T) {
 	if !strings.Contains(mcpHead, "2") || !strings.Contains(mcpHead, "MCP") {
 		t.Fatalf("连续 MCP 工具合组标题应计次数，got=%q", mcpHead)
 	}
-	symHead := ToolGroupHeadlineWithThoughtsFor(m, []*state.ToolCallEntry{
+	exploreHead := ToolGroupHeadlineWithThoughtsFor(m, []*state.ToolCallEntry{
 		{Name: "read"},
-		{Name: "symbol"},
+		{Name: "grep"},
 	}, 0, false)
-	if !strings.Contains(symHead, "查看符号") {
-		t.Fatalf("symbol 归入探索组应汇总符号查看次数，got=%q", symHead)
+	if !strings.Contains(exploreHead, m.ToolGroupSearch(1)) {
+		t.Fatalf("grep 归入探索组应汇总搜索次数，got=%q", exploreHead)
 	}
 }
 
