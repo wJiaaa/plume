@@ -32,6 +32,8 @@ import (
 	setstorage "plume/internal/app/settings/storage"
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/shell/pluginops/actions"
+	"plume/internal/app/shell/sessionctl"
+	"plume/internal/app/shell/turnctl"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarproj "plume/internal/app/sidebar/projects"
@@ -115,11 +117,11 @@ func (a *app) wireHosts() {
 	a.wireWebHost()
 	a.wireSidebarHosts()
 	a.turns.BindSessionSync()
-	a.wireSessionControllerCallbacks()
 	s.Host.OnSessionChanged = a.onActiveSessionChanged
 	a.wireDesktopHosts()
 	a.wireChatHosts()
-	a.wireRuntimeHosts()
+	a.turnHost = a.buildTurnHost()
+	a.wireControllerDeps()
 	a.overlayBuilders = deskoverlays.OverlayBuilders{
 		BuildSidebarDrawer:                   bind1H(s, &a.sidebar.rail, sidebarrail.BuildSidebarDrawer),
 		BuildSidebarShortcutsPicker:          bind0H(s, &a.sidebar.rail, sidebarrail.BuildSidebarShortcutsPicker),
@@ -131,10 +133,10 @@ func (a *app) wireHosts() {
 		BuildPermissionMenu:                  bind2H(s, &a.chat.tools, chattools.BuildPermissionMenuFor),
 		BuildComposerAutocompletePopover:     bind2H(s, &a.chat.composer, chatcomposer.BuildComposerAutocompletePopoverFor),
 		BuildThinkingMenu:                    bind2H(s, &a.chat.running, chatrun.BuildThinkingMenuFor),
-		BuildPanelAddMenu:                    bind0H(s, &a.panels.frame, panelframe.BuildPanelAddMenu),
-		BuildStartPaneOverlays:               bind0H(s, &a.panels.frame, panelframe.BuildStartPaneOverlays),
+		BuildPanelAddMenu:                    func() { panelframe.BuildPanelAddMenu(&a.panels.frame) },
+		BuildStartPaneOverlays:               func() { panelframe.BuildStartPaneOverlays(&a.panels.frame) },
 		BuildModelMenu:                       bind2H(s, &a.chat.modelmenu, chatmodelmenu.BuildModelMenuFor),
-		BuildDiagnosticsOverlays:             bind0H(s, &a.panels.frame, panelframe.BuildDiagnosticsOverlays),
+		BuildDiagnosticsOverlays:             func() { panelframe.BuildDiagnosticsOverlays(&a.panels.frame) },
 		BuildEnvCommitDialogOverlay:          bind0H(s, &a.panels.git, panelgit.BuildEnvCommitDialogOverlay),
 		BuildSettingsOverlay:                 bind0H(s, &a.settings.dialog, setdialog.BuildSettingsOverlay),
 		BuildSettingsModelsOverlays:          bind0H(s, &a.settings.models, setmodels.BuildSettingsModelsOverlays),
@@ -165,70 +167,80 @@ func (a *app) wireHosts() {
 	}
 }
 
-func (a *app) wireSessionControllerCallbacks() {
+// wireControllerDeps 在全部业务域 Host、a.stage、a.panelCtrl 与 a.turnHost 构造完成后，
+// 对 a.sessions.Deps 与 a.turns.Deps 做单点一次性静态装配（保留构造期 Worktree 与运行期状态不重建实例）。
+func (a *app) wireControllerDeps() {
 	s := &a.App
-	a.sessions.IsPanelOpen = func() bool { return a.panelCtrl.IsPanelOpen() }
-	a.sessions.PersistPanelScope = func(sid string) { a.panelCtrl.PersistScope(sid) }
-	a.sessions.ActivatePanelScope = func(sid string) {
-		a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
-	}
-	a.sessions.PreserveSplitPanelOpenState = func(p, e bool) { a.panelCtrl.PreserveSplitOpenState(p, e) }
-	a.sessions.SyncOpenPanels = func(force bool) { a.panelCtrl.SyncOpenPanelsWorkspace(force) }
-	a.sessions.SyncStageGeometry = a.syncStageGeometryForCurrentSession
-	a.sessions.OnWorkspaceMutated = func(cwd string, paths ...string) {
-		a.turns.SyncBarrier().OnWorkspaceMutated(cwd, paths...)
-	}
-	a.sessions.OnSessionDeletedUI = bind1(s, turnhost.OnSessionDeletedUI)
-	a.sessions.ForgetTurnSyncSession = func(sid string) { a.turns.SyncBarrier().ForgetSessionOnUI(sid) }
-	a.sessions.ClearSubagentTabs = func(sid string) {
-		a.panels.subagentTabs.ClearSessionBindings(sid, func(tabID int) string {
-			if ref, ok := a.panelCtrl.TabByID(tabID); ok {
-				return ref.Owner.SessionID
-			}
-			return ""
-		}, a.RT.Collab.Tasks())
-	}
-	a.sessions.OnSessionArchivedRuntime = bind1(s, turnhost.OnSessionArchivedRuntime)
-	a.sessions.OnStageSessionDeleted = func(sid string) {
-		if a.stage != nil {
-			a.stage.OnSessionDeleted(sid)
-		}
-	}
-	a.sessions.OnStageSessionArchived = func(sid string, archived bool) {
-		if a.stage != nil {
-			a.stage.OnSessionArchived(sid, archived)
-		}
-	}
-	a.sessions.PublishLifecycleHook = a.publishLifecycle
-	a.sessions.PublishObservation = a.publishObservation
-	a.sessions.OnSessionDeletedNotify = func(sid string) {
-		a.web.OnSessionDeleted(sid)
-	}
-	a.sessions.RunWorktreeInit = bind2R2(s, turnhost.RunWorktreeInitForSession)
-	a.sessions.PanelFiles = &a.panels.files
-	a.sessions.PanelGit = &a.panels.git
-	a.sessions.PanelPreview = &a.panels.preview
-}
-
-func (a *app) wireRuntimeHosts() {
-	s := &a.App
-	a.turnHost = a.buildTurnHost()
 	cmds := a.actions.Commands()
-	a.turns.Worktree = a.worktreeCoord
-	a.turns.RunWorktreeInit = bind2R2(s, turnhost.RunWorktreeInitForSession)
-	a.turns.OnWorktreeCWDChanged = a.sessions.OnWorktreeCWDChanged
-	a.turns.HasPluginSlashCommand = cmds.HasSlashCommand
-	a.turns.ExecutePluginSlashCommand = cmds.ExecuteSlashCommand
-	a.turns.HasPluginDollarCommand = cmds.HasDollarCommand
-	a.turns.ExecutePluginDollarCommand = cmds.ExecuteDollarCommand
-	a.turns.OnSessionOpened = a.sessions.PublishSessionOpened
-	a.turns.AdoptDraftPanel = a.web.AdoptDraftPanel
-	a.turns.SnapshotWorkspacePanelState = a.snapshotWorkspacePanelState
-	a.turns.SnapshotBrowserPanelContext = a.web.SnapshotBrowserPanelContext
-	a.turns.ResolveComposerModelPricing = bind1HR(s, &a.settings.providers, setproviders.ResolveComposerModelPricing)
-	a.turns.NotifyPopoutWindows = func() { deskwin.NotifyPopoutWindowsWithHost(s, &a.desktop.windows) }
-	a.turns.OnTurnStarted = a.publishTurnStarted
-	a.turns.OnTurnFinished = a.publishTurnFinished
+	a.sessions.Deps = sessionctl.Deps{
+		IsPanelOpen:       func() bool { return a.panelCtrl.IsPanelOpen() },
+		PersistPanelScope: func(sid string) { a.panelCtrl.PersistScope(sid) },
+		ActivatePanelScope: func(sid string) {
+			a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
+		},
+		PreserveSplitPanelOpenState: func(p, e bool) { a.panelCtrl.PreserveSplitOpenState(p, e) },
+		SyncOpenPanels:              func(force bool) { a.panelCtrl.SyncOpenPanelsWorkspace(force) },
+		SyncStageGeometry:           a.syncStageGeometryForCurrentSession,
+		OnSplitPaneFocusChanged:     a.stage.OnPaneFocusChanged,
+		OnSplitSessionOpened:        a.stage.OnSessionOpened,
+		OnWorkspaceMutated: func(cwd string, paths ...string) {
+			a.turns.SyncBarrier().OnWorkspaceMutated(cwd, paths...)
+		},
+		OnSessionDeletedUI:    bind1(s, turnhost.OnSessionDeletedUI),
+		ForgetTurnSyncSession: func(sid string) { a.turns.SyncBarrier().ForgetSessionOnUI(sid) },
+		ClearSubagentTabs: func(sid string) {
+			a.panels.subagentTabs.ClearSessionBindings(sid, func(tabID int) string {
+				if ref, ok := a.panelCtrl.TabByID(tabID); ok {
+					return ref.Owner.SessionID
+				}
+				return ""
+			}, a.RT.Collab.Tasks())
+		},
+		OnSessionArchivedRuntime: bind1(s, turnhost.OnSessionArchivedRuntime),
+		OnStageSessionDeleted: func(sid string) {
+			if a.stage != nil {
+				a.stage.OnSessionDeleted(sid)
+			}
+		},
+		OnStageSessionArchived: func(sid string, archived bool) {
+			if a.stage != nil {
+				a.stage.OnSessionArchived(sid, archived)
+			}
+		},
+		PublishLifecycleHook: a.publishLifecycle,
+		PublishObservation:   a.publishObservation,
+		OnSessionDeletedNotify: func(sid string) {
+			a.web.OnSessionDeleted(sid)
+		},
+		RunWorktreeInit: bind2R2(s, turnhost.RunWorktreeInitForSession),
+		SidebarProj:     &a.sidebar.projects,
+		SidebarSess:     &a.sidebar.sessions,
+		DeskWin:         &a.desktop.windows,
+		ChatComposer:    &a.chat.composer,
+		PanelFiles:      &a.panels.files,
+		PanelGit:        &a.panels.git,
+		PanelPreview:    &a.panels.preview,
+	}
+	a.turns.Deps = turnctl.Deps{
+		SidebarSess:                 &a.sidebar.sessions,
+		ChatComposer:                &a.chat.composer,
+		TurnHost:                    &a.turnHost,
+		Worktree:                    a.sessions.Worktree,
+		RunWorktreeInit:             bind2R2(s, turnhost.RunWorktreeInitForSession),
+		OnWorktreeCWDChanged:        a.sessions.OnWorktreeCWDChanged,
+		HasPluginSlashCommand:       cmds.HasSlashCommand,
+		ExecutePluginSlashCommand:   cmds.ExecuteSlashCommand,
+		HasPluginDollarCommand:      cmds.HasDollarCommand,
+		ExecutePluginDollarCommand:  cmds.ExecuteDollarCommand,
+		OnSessionOpened:             a.sessions.PublishSessionOpened,
+		AdoptDraftPanel:             a.web.AdoptDraftPanel,
+		SnapshotWorkspacePanelState: a.snapshotWorkspacePanelState,
+		SnapshotBrowserPanelContext: a.web.SnapshotBrowserPanelContext,
+		ResolveComposerModelPricing: bind1HR(s, &a.settings.providers, setproviders.ResolveComposerModelPricing),
+		NotifyPopoutWindows:         a.notifyPopoutWindows,
+		OnTurnStarted:               a.publishTurnStarted,
+		OnTurnFinished:              a.publishTurnFinished,
+	}
 }
 
 func (a *app) buildTurnHost() turnhost.Host {
@@ -241,9 +253,7 @@ func (a *app) buildTurnHost() turnhost.Host {
 			OpenMemoryDocumentPreview: func(sessionID, docID, name string, raw []byte) error {
 				return panelpreview.OpenMemoryDocumentPreview(s, &a.panels.preview, sessionID, docID, name, raw)
 			},
-			OpenPlanPanel: func(sid, reqID, title, filePath, md string) {
-				turnhost.OpenPlanPanel(s, a.panelCtrl, &a.panels.plan, sid, reqID, title, filePath, md)
-			},
+			OpenPlanPanel:  a.openPlanPanel,
 			OpenSession:    a.sessions.OpenSession,
 			ReloadSessions: a.sessions.ReloadSessions,
 		},
@@ -267,7 +277,7 @@ func (a *app) buildTurnHost() turnhost.Host {
 			SyncDeliveryReviewSummary: func(sid, turnKey string, sum filechanges.Summary, undoing bool) {
 				turnhost.SyncDeliveryReviewSummary(s, &a.panels.preview, sid, turnKey, sum, undoing)
 			},
-			NotifyPopoutWindows: func() { deskwin.NotifyPopoutWindowsWithHost(s, &a.desktop.windows) },
+			NotifyPopoutWindows: a.notifyPopoutWindows,
 			OnWorkspaceMutated:  a.sessions.NotifyWorkspaceMutated,
 		},
 		ExtensionOps: turnhost.ExtensionOps{
@@ -369,22 +379,17 @@ func (a *app) wireDesktopHosts() {
 		RestoreSessionPanelState: func(sid string) {
 			a.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
 		},
-		SaveCurrentSessionPanelState:      func() { a.panelCtrl.PersistScope(s.CurrentID) },
-		SessionTitleByID:                  a.sessions.SessionTitleByID,
-		SetSessionActivity:                bind2(s, sidebarsess.SetSessionActivity),
-		ShowSession:                       a.sessions.ShowSession,
-		SyncOpenPanelsWorkspace:           a.sidebar.projects.SyncOpenPanelsWorkspace,
-		SyncSessionModelAndEffortOnSwitch: s.SyncSessionModelAndEffortOnSwitch,
+		SaveCurrentSessionPanelState: func() { a.panelCtrl.PersistScope(s.CurrentID) },
+		SessionActions:               a.sessions,
+		SetSessionActivity:           bind2(s, sidebarsess.SetSessionActivity),
+		SyncOpenPanelsWorkspace:      a.sidebar.projects.SyncOpenPanelsWorkspace,
 	}
 	a.stage = deskstage.New(s, &a.desktop.stage)
 	a.stage.Mount()
-	a.sessions.DeskWin = &a.desktop.windows
-	a.sessions.OnSplitPaneFocusChanged = a.stage.OnPaneFocusChanged
-	a.sessions.OnSplitSessionOpened = a.stage.OnSessionOpened
 }
 
 func (a *app) handleRootFileDrop(files []string) {
-	if len(files) == 0 || deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) {
+	if len(files) == 0 || a.hasModalBackdropOpen() {
 		return
 	}
 	target := a.ActivePane()
@@ -410,7 +415,7 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 		HasSettingsChildOverlay:      func() bool { return setdialog.HasSettingsChildOverlay(s, &a.settings.dialog) },
 		HasSettingsCommandsOverlay:   bind0HR(s, &a.settings.dialog, setdialog.HasSettingsCommandsOverlay),
 		IsOpenAtLogin:                bind0R(s, deskupdater.IsOpenAtLogin),
-		NotifyPopoutWindows:          func() { deskwin.NotifyPopoutWindowsWithHost(s, &a.desktop.windows) },
+		NotifyPopoutWindows:          a.notifyPopoutWindows,
 		OnMainWindowFocused:          a.onMainWindowFocused,
 		OpenAboutAndCheckUpdates:     bind0(s, deskupdater.OpenAboutAndCheckUpdates),
 		OpenLooseNewChat:             a.sessions.OpenLooseNewChat,
@@ -418,7 +423,7 @@ func (a *app) buildDesktopBridgeHost() deskbridge.Host {
 		SaveCurrentSessionPanelState: func() { a.panelCtrl.PersistScope(s.CurrentID) },
 		StartAutoUpdateLoop:          bind1(s, deskupdater.StartAutoUpdateLoop),
 		ToggleOpenAtLogin:            bind1(s, deskupdater.ToggleOpenAtLogin),
-		TogglePanelKindShortcut:      bind1H(s, &a.panels.frame, panelframe.TogglePanelKindShortcut),
+		TogglePanelKindShortcut:      func(kind state.PanelTabKind) { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) },
 	}
 }
 
@@ -430,8 +435,8 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 			Annotate:                    &a.desktop.annotate,
 			ChooseSkinStudioSystemTheme: func(src mygo.ThemeSource) { _ = appearancehost.SwitchSystemTheme(s, &a.appearanceHost, src) },
 			HasActiveStudioSkin:         bind0R(s, appearancehost.HasActiveSkin),
-			NotifyPopoutWindows:         func() { deskwin.NotifyPopoutWindowsWithHost(s, &a.desktop.windows) },
-			OpenFilePreview:             func(p string) { panelpreview.OpenFilePreview(s, &a.panels.preview, p) },
+			NotifyPopoutWindows:         a.notifyPopoutWindows,
+			OpenFilePreview:             a.openFilePreview,
 			OpenLightboxAnnotate: func(src string, fromBubble bool, sid string) {
 				deskannotate.Open(&a.desktop.annotate, src, fromBubble, sid)
 			},
@@ -475,18 +480,16 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 				ref, ok := a.panelCtrl.ActiveTab()
 				return ok && ref.Kind == string(state.PanelTerminal)
 			},
-			LaunchPanelKind:       func(kind state.PanelTabKind) { panelframe.LaunchPanelKind(s, &a.panels.frame, kind) },
-			OpenFilesPanel:        func() { panelfiles.OpenFilesPanel(s, &a.panels.files) },
-			OpenGitPanel:          func() { panelgit.OpenGitPanel(s, &a.panels.git) },
-			OpenMemoryFilePreview: bind2(s, turnhost.OpenMemoryFilePreview),
-			OpenPlanPanel: func(sid, reqID, title, filePath, md string) {
-				turnhost.OpenPlanPanel(s, a.panelCtrl, &a.panels.plan, sid, reqID, title, filePath, md)
-			},
+			LaunchPanelKind:         func(kind state.PanelTabKind) { panelframe.LaunchPanelKind(&a.panels.frame, kind) },
+			OpenFilesPanel:          func() { panelfiles.OpenFilesPanel(s, &a.panels.files) },
+			OpenGitPanel:            func() { panelgit.OpenGitPanel(s, &a.panels.git) },
+			OpenMemoryFilePreview:   bind2(s, turnhost.OpenMemoryFilePreview),
+			OpenPlanPanel:           a.openPlanPanel,
 			OpenPluginMarket:        a.panels.frame.OpenPluginMarket,
 			OpenRailPage:            a.actions.OpenRailPage,
-			OpenTasksPanel:          func(id string) { panelframe.OpenTasksPanel(s, &a.panels.frame, id) },
-			OpenTracePanel:          func(sid string) { panelframe.OpenTracePanel(s, &a.panels.frame, sid) },
-			TogglePanelKindShortcut: bind1H(s, &a.panels.frame, panelframe.TogglePanelKindShortcut),
+			OpenTasksPanel:          func(id string) { panelframe.OpenTasksPanel(&a.panels.frame, id) },
+			OpenTracePanel:          func(sid string) { panelframe.OpenTracePanel(&a.panels.frame, sid) },
+			TogglePanelKindShortcut: func(kind state.PanelTabKind) { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) },
 		},
 		EnvironmentOpsHost: deskoverlays.EnvironmentOpsHost{
 			OpenScriptEditor:           bind2(s, setdialog.OpenScriptEditor),
@@ -534,10 +537,7 @@ func (a *app) buildDesktopWindowsHost() deskwin.Host {
 				}
 			},
 			OpenCommandsSettings: bind0H(s, &a.settings.dialog, setdialog.OpenCommandsSettings),
-			OpenSession:          a.sessions.OpenSession,
-			ShowSession:          a.sessions.ShowSession,
-			SessionTitleByID:     a.sessions.SessionTitleByID,
-			DiscardDraft:         a.sessions.DiscardDraft,
+			SessionActions:       a.sessions,
 		},
 		SessionTurnHost: deskwin.SessionTurnHost{
 			ApplySessionProjectForClear: bind1(s, chatcomposer.ApplySessionProjectForClear),
@@ -560,14 +560,13 @@ func (a *app) buildDesktopWindowsHost() deskwin.Host {
 			},
 			RefreshPreviewTab: func(tabID int) { panelpreview.RefreshTabIfChanged(s, &a.panels.preview, tabID) },
 			BuildSinglePanelTabContent: func(_ *state.WindowScope, ref statewf.PanelTabRef, frozenTermW float32) {
-				panelframe.BuildSinglePanelTabContent(s, &a.panels.frame, ref, frozenTermW)
+				panelframe.BuildSinglePanelTabContent(&a.panels.frame, ref, frozenTermW)
 			},
 			PanelTabLabel:             func(ref statewf.PanelTabRef, m locales.Messages) string { return a.panelCtrl.TabLabelFor(ref, m) },
 			PanelTabIcon:              func(ref statewf.PanelTabRef) *ui.SVG { return a.panelCtrl.TabIconFor(ref) },
 			PanelTabMeta:              a.panelTabMeta,
 			PanelTabNeedsCloseConfirm: func(tabID int) bool { return panelterminal.NeedsCloseConfirm(s, &a.panels.terminal, tabID) },
 			PanelTabHasGitDialog:      func(tabID int) bool { return panelgit.TabHasDialog(&a.panels.git, tabID) },
-			ClosePanelAddMenu:         func() { a.panelCtrl.CloseAddMenu() },
 		},
 		PluginSlotsHost: a.desktopWindowsPluginSlots(),
 	}

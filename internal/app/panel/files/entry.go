@@ -18,7 +18,6 @@ import (
 // Host 定义文件树面板所需的最小跨大域回调契约，并私有持有按 tabID / treeKey 索引的运行态表（主线程独占，零锁）。
 type Host struct {
 	CurrentScope          func() workspace.Scope
-	ClosePanelAddMenu     func()
 	OpenFilePreview       func(filePath string)
 	PreviewRelPath        func(clean string) string
 	RepathPreviewTabs     func(oldPath, newPath string)

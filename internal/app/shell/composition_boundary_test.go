@@ -45,8 +45,10 @@ const (
 	shellRootImportPath     = "plume/internal/app/shell"
 	pluginOpsImportPrefix   = "plume/internal/app/shell/pluginops"
 	retiredBuiltinPrefix    = "plume/internal/app/shell/builtin"
+	pluginViewsImportPrefix = "plume/internal/app/pluginviews"
 	publicPkgImportPrefix   = "github.com/wJiaaa/plume/pkg"
 	stateImportPath         = "plume/internal/app/state"
+	retiredStateViewsPrefix = stateImportPath + "/extensions/views"
 	mygoRootImportPath      = "github.com/egoist/mygo"
 	mygoUIImportPath        = "github.com/egoist/mygo/ui"
 	expectedDeletedFieldCnt = 14
@@ -55,14 +57,16 @@ const (
 )
 
 type shellBoundarySpec struct {
-	ForbiddenAppFields       []string
-	ForbiddenPanelHostFields []string
-	ForbiddenRootImports     []string
-	AllowedRootExports       map[string]bool
-	RetiredTurnhostExports   []string
-	PluginOpsSameDomain      map[string]map[string]bool
-	PluginOpsAllowedDomains  map[string]map[string]bool
-	PluginOpsExactAllow      map[string]map[string]bool
+	ForbiddenAppFields         []string
+	ForbiddenPanelHostFields   []string
+	ForbiddenRootImports       []string
+	AllowedRootExports         map[string]bool
+	AllowedRootPluginViews     map[string]bool
+	AllowedTurnhostPluginViews map[string]bool
+	RetiredTurnhostExports     []string
+	PluginOpsSameDomain        map[string]map[string]bool
+	PluginOpsAllowedDomains    map[string]map[string]bool
+	PluginOpsExactAllow        map[string]map[string]bool
 }
 
 func stringSet(items ...string) map[string]bool {
@@ -128,6 +132,28 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			"Run",
 			"RegisterBuiltinContractPlugins",
 		),
+		// 与 scripts/ci/lib/check_imports.py 中 TIER_B_EXACT_CROSS_DOMAIN_ALLOW 对齐：
+		// 主壳根包仅允许导入静态绑定所需的 12 个原生视图包（不含 web/preview）。
+		AllowedRootPluginViews: stringSet(
+			"plume/internal/app/pluginviews/collab/bots",
+			"plume/internal/app/pluginviews/collab/review",
+			"plume/internal/app/pluginviews/collab/sessions",
+			"plume/internal/app/pluginviews/collab/sidechat",
+			"plume/internal/app/pluginviews/collab/spawnsession",
+			"plume/internal/app/pluginviews/collab/subagents",
+			"plume/internal/app/pluginviews/ops/image",
+			"plume/internal/app/pluginviews/ops/ssh",
+			"plume/internal/app/pluginviews/ops/usage",
+			"plume/internal/app/pluginviews/vcs/pullrequests",
+			"plume/internal/app/pluginviews/vcs/worktree",
+			"plume/internal/app/pluginviews/web/browser",
+		),
+		// 与 scripts/ci/lib/check_imports.py 中 TIER_B_EXACT_CROSS_DOMAIN_ALLOW 对齐：
+		// turnhost 仅允许导入子窗格协作所需的 2 个原生视图包。
+		AllowedTurnhostPluginViews: stringSet(
+			"plume/internal/app/pluginviews/collab/sidechat",
+			"plume/internal/app/pluginviews/collab/subagents",
+		),
 		// turnhost 严禁残留已退役浏览器控制器或宿主导出类型/别名。
 		RetiredTurnhostExports: []string{
 			"BrowserPanelController",
@@ -173,6 +199,9 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			"pluginops/actions": stringSet(
 				"plume/internal/app/desktop/media",
 				"plume/internal/app/desktop/bridge/web",
+				"plume/internal/app/pluginviews/ops/image",
+				"plume/internal/app/pluginviews/ops/usage",
+				"plume/internal/app/pluginviews/vcs/pullrequests",
 				"plume/internal/plugin/builtin/ops/image",
 				"plume/internal/plugin/builtin/ops/usage",
 				"plume/internal/plugin/builtin/vcs/pullrequests",
@@ -180,6 +209,11 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			),
 			"pluginops/collab": stringSet(
 				"plume/internal/app/chat/transcript",
+				"plume/internal/app/pluginviews/collab/review",
+				"plume/internal/app/pluginviews/collab/sessions",
+				"plume/internal/app/pluginviews/collab/sidechat",
+				"plume/internal/app/pluginviews/collab/spawnsession",
+				"plume/internal/app/pluginviews/collab/subagents",
 				"plume/internal/plugin/engine",
 				"plume/internal/plugin/builtin/collab/review",
 				"plume/internal/plugin/builtin/collab/sessions",
@@ -189,16 +223,17 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			),
 			"pluginops/ssh": stringSet(
 				"plume/internal/plugin/builtin/ops/ssh",
-				"plume/internal/app/state/extensions/views/ops/ssh",
+				"plume/internal/app/pluginviews/ops/ssh",
 				"plume/internal/app/state/kit",
 				"plume/internal/app/state/kit/pane",
 			),
 			"pluginops/web": stringSet(
 				"plume/internal/app/desktop/bridge/web",
+				"plume/internal/app/desktop/bridge/web/chromesync",
 				"plume/internal/plugin/builtin/web/browser",
 				"plume/internal/plugin/builtin/web/preview",
-				"plume/internal/app/state/extensions/views/web/browser",
-				"plume/internal/app/state/extensions/views/web/preview",
+				"plume/internal/app/pluginviews/web/browser",
+				"plume/internal/app/pluginviews/web/preview",
 				"plume/internal/app/state/extensions/browserdata",
 				"plume/internal/app/state/extensions/plugins",
 				"plume/internal/app/state/kit",
@@ -372,6 +407,15 @@ func classifyShellBoundaryDomain(pkg string) (domain string, shellRel string, ok
 	if pkg == retiredBuiltinPrefix || strings.HasPrefix(pkg, retiredBuiltinPrefix+"/") {
 		return "", "", false
 	}
+	if pkg == retiredStateViewsPrefix || strings.HasPrefix(pkg, retiredStateViewsPrefix+"/") {
+		return "", "", false
+	}
+	if pkg == pluginViewsImportPrefix {
+		return "", "", false
+	}
+	if strings.HasPrefix(pkg, pluginViewsImportPrefix+"/") {
+		return "app/pluginviews", "", true
+	}
 	if pkg == "plume" {
 		return "root", "", true
 	}
@@ -413,6 +457,9 @@ func classifyShellBoundaryDomain(pkg string) (domain string, shellRel string, ok
 	}
 	if strings.HasPrefix(pkg, "plume/internal/plugin/builtin/") {
 		return "plugin/builtin", "", true
+	}
+	if pkg == "plume/internal/plugin/runtime/rules" || strings.HasPrefix(pkg, "plume/internal/plugin/runtime/rules/") {
+		return "plugin/runtime/rules", "", true
 	}
 	for _, sub := range []string{"engine", "harness", "cli", "runtime"} {
 		base := "plume/internal/plugin/" + sub
@@ -590,6 +637,13 @@ func checkShellCompositionBoundary(shellDir string, spec shellBoundarySpec) []st
 			if forbiddenImports[impPath] {
 				violations = append(violations, fmt.Sprintf("root file %s imports forbidden package %q", base, impPath))
 			}
+			if impPath == retiredStateViewsPrefix || strings.HasPrefix(impPath, retiredStateViewsPrefix+"/") {
+				violations = append(violations, fmt.Sprintf("root file %s imports retired state views package %q", base, impPath))
+			} else if impPath == pluginViewsImportPrefix || strings.HasPrefix(impPath, pluginViewsImportPrefix+"/") {
+				if !spec.AllowedRootPluginViews[impPath] {
+					violations = append(violations, fmt.Sprintf("root file %s imports disallowed pluginviews package %q", base, impPath))
+				}
+			}
 		}
 		for _, decl := range pf.file.Decls {
 			switch d := decl.(type) {
@@ -626,6 +680,19 @@ func checkShellCompositionBoundary(shellDir string, spec shellBoundarySpec) []st
 		foundBrowserSnapStruct := false
 		for _, pf := range turnhostFiles {
 			base := filepath.Base(pf.path)
+			for _, imp := range pf.file.Imports {
+				impPath, impErr := strconv.Unquote(imp.Path.Value)
+				if impErr != nil {
+					continue
+				}
+				if impPath == retiredStateViewsPrefix || strings.HasPrefix(impPath, retiredStateViewsPrefix+"/") {
+					violations = append(violations, fmt.Sprintf("turnhost/%s imports retired state views package %q", base, impPath))
+				} else if impPath == pluginViewsImportPrefix || strings.HasPrefix(impPath, pluginViewsImportPrefix+"/") {
+					if !spec.AllowedTurnhostPluginViews[impPath] {
+						violations = append(violations, fmt.Sprintf("turnhost/%s imports disallowed pluginviews package %q", base, impPath))
+					}
+				}
+			}
 			for _, decl := range pf.file.Decls {
 				switch d := decl.(type) {
 				case *ast.FuncDecl:
@@ -952,6 +1019,54 @@ var _ = sshalias.Service{}
 				name:     "disallowed_vertical_domain_import",
 				relPath:  "pluginops/collab/bad_domain.go",
 				code:     "package collab\n\nimport _ \"plume/internal/app/panel/frame\"\n",
+				wantText: "disallowed cross-domain import",
+			},
+			{
+				name:     "capabilities_disallowed_pluginview_import",
+				relPath:  "pluginops/capabilities/bad_view.go",
+				code:     "package capabilities\n\nimport _ \"plume/internal/app/pluginviews/ops/ssh\"\n",
+				wantText: "disallowed cross-domain import",
+			},
+			{
+				name:     "ssh_disallowed_other_pluginview_import",
+				relPath:  "pluginops/ssh/bad_view.go",
+				code:     "package ssh\n\nimport _ \"plume/internal/app/pluginviews/web/browser\"\n",
+				wantText: "disallowed cross-domain import",
+			},
+			{
+				name:     "actions_retired_state_views_import",
+				relPath:  "pluginops/actions/bad_retired_view.go",
+				code:     fmt.Sprintf("package actions\n\nimport _ %q\n", retiredStateViewsPrefix+"/ops/image"),
+				wantText: "unclassified or retired package",
+			},
+			{
+				name:     "root_disallowed_pluginview_import",
+				relPath:  "bad_root_view.go",
+				code:     "package shell\n\nimport _ \"plume/internal/app/pluginviews/web/preview\"\n",
+				wantText: "disallowed pluginviews package",
+			},
+			{
+				name:     "turnhost_disallowed_pluginview_import",
+				relPath:  "turnhost/bad_view.go",
+				code:     "package turnhost\n\nimport _ \"plume/internal/app/pluginviews/ops/ssh\"\n",
+				wantText: "disallowed pluginviews package",
+			},
+			{
+				name:     "actions_disallowed_plugin_rules_import",
+				relPath:  "pluginops/actions/bad_rules.go",
+				code:     "package actions\n\nimport _ \"plume/internal/plugin/runtime/rules\"\n",
+				wantText: "disallowed cross-domain import",
+			},
+			{
+				name:     "actions_disallowed_chromesync_import",
+				relPath:  "pluginops/actions/bad_chromesync.go",
+				code:     "package actions\n\nimport _ \"plume/internal/app/desktop/bridge/web/chromesync\"\n",
+				wantText: "disallowed cross-domain import",
+			},
+			{
+				name:     "capabilities_disallowed_chromesync_import",
+				relPath:  "pluginops/capabilities/bad_chromesync.go",
+				code:     "package capabilities\n\nimport _ \"plume/internal/app/desktop/bridge/web/chromesync\"\n",
 				wantText: "disallowed cross-domain import",
 			},
 		}

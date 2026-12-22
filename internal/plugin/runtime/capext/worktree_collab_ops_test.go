@@ -20,6 +20,7 @@ import (
 	"plume/internal/core/workspace/gitutil"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/capext/worktree"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
@@ -75,7 +76,7 @@ func TestCapWorktreeAllNineActionsRealGitRepo(t *testing.T) {
 	activeSess := map[string]bool{}
 	var changeCalls atomic.Int32
 
-	ops := NewCoordinatorWorktreeOps(coord, CoordinatorWorktreeHooks{
+	ops := worktree.NewCoordinatorWorktreeOps(coord, worktree.CoordinatorWorktreeHooks{
 		IsSessionRunning: func(_ context.Context, sid string) bool {
 			runningMu.Lock()
 			defer runningMu.Unlock()
@@ -564,7 +565,7 @@ func TestWorktreeMustFixStatusHooksStartupCleanDirtyPayload(t *testing.T) {
 	dataDir := t.TempDir()
 	coord := wt.NewCoordinator(dataDir)
 
-	ops := NewCoordinatorWorktreeOps(coord, CoordinatorWorktreeHooks{
+	ops := worktree.NewCoordinatorWorktreeOps(coord, worktree.CoordinatorWorktreeHooks{
 		IsSessionRunning:  func(_ context.Context, sid string) bool { return sid == "s-active" },
 		IsSessionArchived: func(_ context.Context, sid string) bool { return sid == "s-active" },
 		ProjectNames:      func(_ context.Context) map[string]string { return map[string]string{"proj-custom": "Plume Core"} },
@@ -660,13 +661,13 @@ func TestWorktreeMustFixStatusHooksStartupCleanDirtyPayload(t *testing.T) {
 	if err != nil || !wsCleanOrphan.Created {
 		t.Fatalf("PrepareTurnWorkspace s-dead-clean: %+v err=%v", wsCleanOrphan, err)
 	}
-	if _, err := StartupMaintainWorktrees(ctx, coord, sessStore); err != nil {
+	if _, err := worktree.StartupMaintainWorktrees(ctx, coord, sessStore); err != nil {
 		t.Fatalf("StartupMaintainWorktrees: %v", err)
 	}
-	if _, ok := LookupWorktreeRecord(coord, "s-dead-clean"); ok {
+	if _, ok := worktree.LookupWorktreeRecord(coord, "s-dead-clean"); ok {
 		t.Fatal("StartupMaintainWorktrees should prune clean orphan session s-dead-clean")
 	}
-	if _, ok := LookupWorktreeRecord(coord, keptSess.ID); !ok {
+	if _, ok := worktree.LookupWorktreeRecord(coord, keptSess.ID); !ok {
 		t.Fatalf("StartupMaintainWorktrees must keep existing session %s", keptSess.ID)
 	}
 }

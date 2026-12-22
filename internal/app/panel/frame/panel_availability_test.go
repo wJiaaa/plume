@@ -139,9 +139,9 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 		theme.Bind(ui.NewSignal(p))
 		ui.Show(localeReady, func() {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-				BuildPanel(a, h, 420, 1, 0, true, false, 10)
+				BuildPanel(h, 420, 1, 0, true, false, 10)
 			})
-			BuildDiagnosticsOverlays(a, h)
+			BuildDiagnosticsOverlays(h)
 		})
 	}, 420, 620)
 	tester.SetLocale("zh-Hans")
@@ -165,7 +165,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 
 	// 快捷键/直接启动不可用面板不得打开残缺标签。
 	for _, blocked := range []state.PanelTabKind{state.PanelGit, state.PanelFiles, state.PanelTasks, state.PanelTrace, state.PanelTabKind("side-chat"), state.PanelTabKind("subagents")} {
-		TogglePanelKindShortcut(a, h, blocked)
+		TogglePanelKindShortcut(h, blocked)
 		if cur, ok := ctrl.ActiveTab(); !ok || cur.Kind != string(state.PanelStart) {
 			t.Fatalf("无项目新对话不应通过快捷键打开不可用面板 %q，当前=%+v ok=%v", blocked, cur, ok)
 		}
@@ -222,7 +222,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 		t.Fatalf("换肤工坊已移出侧边面板，开始页不应显示「换肤工坊」，texts=%q", tester.Texts())
 	}
 
-	LaunchPanelKind(a, h, state.PanelTabKind("side-chat"))
+	LaunchPanelKind(h, state.PanelTabKind("side-chat"))
 	sideTab, ok := ctrl.ActiveTab()
 	if !ok || sideTab.Kind != "side-chat" {
 		t.Fatalf("期望打开 side-chat 顶层标签，实际=%+v ok=%v", sideTab, ok)
@@ -238,7 +238,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	}
 
 	plug.interceptClose = true
-	ClosePanelTab(a, h, sideTab.ID)
+	ClosePanelTab(h, sideTab.ID)
 	if snap := ctrl.LayoutSnapshot("s-proj"); len(snap.Tabs) != 1 || plug.interceptedTabID != sideTab.ID {
 		t.Fatalf("PanelTabCloseGuard 返回 true 时应保留标签待确认，tabs=%d intercepted=%d", len(snap.Tabs), plug.interceptedTabID)
 	}

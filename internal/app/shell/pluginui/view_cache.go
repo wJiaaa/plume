@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
@@ -92,6 +93,77 @@ func clearPluginViewCacheLocked(st *managerState, pluginID string) {
 	}
 }
 
+// TSXMediaHooks 封装 shell 层向外部 TSX 视图注入的受控图片缩略图与异步选图/拖放导入回调（零反向依赖）。
+type TSXMediaHooks struct {
+	ResolveImageRef func(pluginID, imageRef string) (*ui.Bitmap, bool)
+	ImageReadyRev   func() uint64
+	ImportImage     func(owner, generation, surfaceID string, droppedPaths []string, deliver func(status, imageRef, fileName, errMsg string))
+}
+
+// SetTSXPublishDispatcher 绑定或解绑外部 TSX 表面事件推送分发器（供 ui.publish 后台协程零锁转发）。
+func (m *Manager) SetTSXPublishDispatcher(fn func(pluginID, instanceGen string, body pluginapi.UIPublishBody) bool) {
+	if m == nil {
+		return
+	}
+	if fn == nil {
+		m.tsxPublishFn.Store(nil)
+		return
+	}
+	m.tsxPublishFn.Store(&fn)
+}
+
+// DispatchTSXPublishEvent 将校验后的插件 ui.publish 事件零锁分发至匹配的活跃外部 TSX 表面。
+func (m *Manager) DispatchTSXPublishEvent(pluginID, instanceGen string, body pluginapi.UIPublishBody) bool {
+	if m == nil {
+		return false
+	}
+	fnPtr := m.tsxPublishFn.Load()
+	if fnPtr == nil || *fnPtr == nil {
+		return false
+	}
+	return (*fnPtr)(pluginID, instanceGen, body)
+}
+
+// BindTSXMedia 注入或清理外部 TSX 视图使用的受控缩略图查询与异步图片导入桥接回调。
+func (a *ExternalUIAdapter) BindTSXMedia(hooks TSXMediaHooks) {
+	if a == nil {
+		return
+	}
+	a.tsxMedia = hooks
+}
+
+// OnPluginInstanceStopped 在插件子进程退出或空闲回收后通知 TSX 宿主清空已失效实例代际的挂载缓存。
+func (a *ExternalUIAdapter) OnPluginInstanceStopped(pluginID string, stoppedGen uint64) {
+	if a != nil && a.tsxHost != nil {
+		a.tsxHost.ResetInstance(pluginID, stoppedGen)
+	}
+}
+
+// CloseTSXHost 解绑 TSX 事件推送分发器并关闭全部活跃外部 TSX 实例（供反注册与退出清理调用）。
+func (a *ExternalUIAdapter) CloseTSXHost() {
+	if a == nil {
+		return
+	}
+	if a.cfg.Manager != nil {
+		a.cfg.Manager.SetTSXPublishDispatcher(nil)
+	}
+	if a.tsxHost != nil {
+		a.tsxHost.Close()
+		a.tsxHost = nil
+	}
+}
+
+// IsAnyPluginSurfaceAlive 核验指定插件表面是否仍属于任一活跃声明式轻槽位或未关闭的外部 TSX 表面。
+func (a *ExternalUIAdapter) IsAnyPluginSurfaceAlive(owner, generation, surfaceID string) bool {
+	if a == nil {
+		return false
+	}
+	if a.IsNativeSlotSurfaceAlive(owner, generation, surfaceID) {
+		return true
+	}
+	return a.tsxHost != nil && a.tsxHost.IsSurfaceOpen(owner, generation, surfaceID)
+}
+
 // NativeSlotsHooks 定义壳层向 ExternalUIAdapter 注入的最小模态协同与遮挡检测回调。
 type NativeSlotsHooks struct {
 	IsGenerationAlive      func(pluginID, generation string) bool
@@ -133,13 +205,16 @@ func (a *ExternalUIAdapter) BindNativeSlots(hooks NativeSlotsHooks) {
 			out := make([]nativeslots.ModalSlotItem, 0, len(raw))
 			for _, e := range raw {
 				out = append(out, nativeslots.ModalSlotItem{
-					PluginID:    e.PluginID,
-					DisplayName: e.DisplayName,
-					Generation:  e.Generation,
-					SlotID:      e.Slot.ID,
-					Title:       e.Slot.Title,
-					Icon:        e.Slot.Icon,
-					Order:       e.Slot.Order,
+					PluginID:     e.PluginID,
+					Origin:       e.Origin,
+					DisplayName:  e.DisplayName,
+					Generation:   e.Generation,
+					SlotID:       e.Slot.ID,
+					Title:        e.Slot.Title,
+					Icon:         e.Slot.Icon,
+					Presentation: e.Slot.Presentation,
+					Entry:        e.Slot.Entry,
+					Order:        e.Slot.Order,
 				})
 			}
 			return out
@@ -157,6 +232,38 @@ func (a *ExternalUIAdapter) BindNativeSlots(hooks NativeSlotsHooks) {
 		PrepareOpenModal:       hooks.PrepareOpenModal,
 		ReduceMotion:           hooks.ReduceMotion,
 		OnStateChanged:         hooks.OnStateChanged,
+		RenderTSXModal: func(item nativeslots.ModalSlotItem) {
+			ctrl := a.ensureTSXHost()
+			if ctrl == nil {
+				return
+			}
+			ctrl.Render(tsxhost.MountSpec{
+				PluginID:    item.PluginID,
+				DisplayName: item.DisplayName,
+				Origin:      item.Origin,
+				Generation:  item.Generation,
+				SurfaceID:   item.SurfaceID(),
+				SlotID:      item.SlotID,
+				SlotKind:    pluginapi.UISlotModal,
+				UISlot:      uischema.SlotModal,
+				Entry:       item.Entry,
+				Title:       firstNonEmptyStr(item.Title, item.DisplayName, item.PluginID),
+				Icon:        item.Icon,
+			}, true)
+		},
+		UnmountTSXModal: func(surfaceID, reason string) {
+			a.cleanupTSXSurface(surfaceID, reason)
+		},
+		TSXModalStyle: func(surfaceID string) (maxW, maxH float32, backdropStyle string, ok bool) {
+			if a.tsxHost == nil {
+				return 0, 0, "", false
+			}
+			ms, found := a.tsxHost.ModalStyle(surfaceID)
+			if !found {
+				return 0, 0, "", false
+			}
+			return ms.MaxWidth, ms.MaxHeight, ms.BackdropStyle, true
+		},
 	})
 }
 
@@ -340,6 +447,53 @@ func (a *ExternalUIAdapter) ensureTSXHost() *tsxhost.Controller {
 			}
 			return mgr.cfg.Runtime.InvokeUIRPC(ctx, pluginID, instanceGeneration, mountSeq, req)
 		},
+		IssueGesture: func(pluginID, instanceGeneration, surfaceID, actionID, targetID string) string {
+			if mgr == nil {
+				return ""
+			}
+			tok, err := mgr.IssueDeclarativeGesture(pluginID, instanceGeneration, surfaceID, actionID, targetID)
+			if err != nil {
+				return ""
+			}
+			return tok
+		},
+		CloseModal: func(pluginID, slotID string) {
+			a.CloseNativeModal(pluginID, slotID)
+		},
+		ImportImage: func(pluginID, generation, surfaceID string, droppedPaths []string, deliver func(tsxhost.FileImportResult)) {
+			if deliver == nil {
+				return
+			}
+			if a.tsxMedia.ImportImage == nil {
+				deliver(tsxhost.FileImportResult{Status: "error", Error: "image import unavailable"})
+				return
+			}
+			a.tsxMedia.ImportImage(pluginID, generation, surfaceID, droppedPaths, func(status, imageRef, fileName, errMsg string) {
+				deliver(tsxhost.FileImportResult{
+					Status:   status,
+					ImageRef: imageRef,
+					FileName: fileName,
+					Error:    errMsg,
+				})
+			})
+		},
+		ResolveImageRef: func(pluginID, imageRef string) (*ui.Bitmap, bool) {
+			if a.tsxMedia.ResolveImageRef == nil {
+				return nil, false
+			}
+			return a.tsxMedia.ResolveImageRef(pluginID, imageRef)
+		},
+		ImageReadyRev: func() uint64 {
+			if a.tsxMedia.ImageReadyRev == nil {
+				return 0
+			}
+			return a.tsxMedia.ImageReadyRev()
+		},
+		OnModalStyleChanged: func(_ string) {
+			if a.nativeSlots != nil {
+				a.nativeSlots.RefreshModalStyle()
+			}
+		},
 		Notify: func(pluginID, message, tone string) {
 			if mgr == nil {
 				return
@@ -366,6 +520,9 @@ func (a *ExternalUIAdapter) ensureTSXHost() *tsxhost.Controller {
 			}
 		},
 	})
+	if mgr != nil {
+		mgr.SetTSXPublishDispatcher(a.tsxHost.DispatchPublishEvent)
+	}
 	return a.tsxHost
 }
 

@@ -522,6 +522,11 @@ func ThinkingOptionIndex(e llm.ThinkingEffort, options []ThinkingOption) int {
 	return 0
 }
 
+// ModelHasAdjustableThinking 报告模型是否提供多档可调推理强度（不支持思考或仅有单一固定档位时返回 false）。
+func ModelHasAdjustableThinking(supportsThinking bool, configured []llm.ThinkingOption) bool {
+	return supportsThinking && len(ThinkingOptionsForModel(supportsThinking, configured)) > 1
+}
+
 // ThinkingOptionsForModel 根据模型是否支持思考及其自定义档位列表返回可展示的档位切片。
 func ThinkingOptionsForModel(supportsThinking bool, configured []llm.ThinkingOption) []ThinkingOption {
 	if !supportsThinking {

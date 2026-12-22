@@ -17,9 +17,9 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	viewsssh "plume/internal/app/pluginviews/ops/ssh"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
-	viewsssh "plume/internal/app/state/extensions/views/ops/ssh"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/core/commands"

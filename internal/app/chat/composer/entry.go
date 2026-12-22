@@ -19,6 +19,7 @@ import (
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/commands"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -56,10 +57,8 @@ type MediaHost struct {
 // SessionSyncHost 封装输入框跨窗口草稿同步、会话跳转、计划模式与快捷键转发回调。
 type SessionSyncHost struct {
 	NotifyPopoutWindows      func()
-	ShowSession              func(id string)
-	OpenSession              func(id string)
+	SessionActions           statewf.SessionActions
 	FocusPane                func(target *state.ChatPane)
-	DiscardDraft             func() bool
 	SyncSessionWindowDraft   func(sessionID string)
 	PushDraftToSessionWindow func(sessionID, text string)
 	TogglePlanMode           func(cp *pane.ChatPane)

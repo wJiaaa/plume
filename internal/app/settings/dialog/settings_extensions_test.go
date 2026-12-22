@@ -112,9 +112,7 @@ func TestDefaultModelsSectionIntegratesAllFiveModelsAndRemovesGeneralDuplicates(
 		},
 	}
 	v := newView(app, &Host{
-		Providers: &setproviders.Host{
-			SyncSessionModelAndEffortOnSwitch: func() {},
-		},
+		Providers:            &setproviders.Host{},
 		SideChatDefaultModel: func() (string, bool) { return savedSideModel, sideEnabled },
 		SetSideChatDefaultModel: func(id string) error {
 			savedSideModel = id

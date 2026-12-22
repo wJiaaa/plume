@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Plume 内置插件原生视图机械门禁（T05）：
 1. 物理清旧校验（D01–D39 已删文件/目录与退役符号零残留）；
-2. internal/app/state/extensions/views/... 13 叶子包直接依赖隔离、零锁与包级 GoDoc；
+2. internal/app/pluginviews/... 13 叶子包直接依赖隔离、零锁与包级 GoDoc；
 3. 14 份内置契约清单槽位排他性、shell/*.go 全量 28 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
 4. 支持 --self-test（临时隔离目录全覆盖正反例自测，零 git 历史依赖）与 --root <dir>。
 """
@@ -39,7 +39,8 @@ RETIRED_PATHS: tuple[str, ...] = (
     "internal/plugin/builtin/web/browser/settings_actions.go",
     "internal/app/shell/builtin",
     "internal/app/state/extensions/plugins/registry.go",
-    "internal/app/state/extensions/views/scheduled",
+    "internal/app/state/extensions/views",
+    "internal/app/pluginviews/scheduled",
     "internal/plugin/runtime/capext/scheduled",
 )
 
@@ -70,7 +71,7 @@ RETIRED_GLOBAL_SYMBOLS: tuple[str, ...] = (
     "NativeViewPayloadSeq",
 )
 
-# 13 个内置原生视图叶子包（相对 internal/app/state/extensions/views；scheduled 已迁声明式大表面）。
+# 13 个内置原生视图叶子包（相对 internal/app/pluginviews；scheduled 已迁声明式大表面）。
 EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
     "collab/bots",
     "collab/review",
@@ -203,7 +204,8 @@ FORBIDDEN_VIEW_PREFIXES: tuple[tuple[str, str], ...] = (
     (f"{MODULE_ROOT}/internal/infra/storage", "禁止导入 internal/infra/storage/... 持久化层"),
     (f"{MODULE_ROOT}/internal/infra/netguard", "禁止导入 internal/infra/netguard 网络层"),
     (f"{MODULE_ROOT}/internal/infra/platform", "禁止导入 internal/infra/platform 平台 IO 层"),
-    (f"{MODULE_ROOT}/internal/app/state", "禁止导入 app/state 根包或其他 app/state/...（含视图横引）"),
+    (f"{MODULE_ROOT}/internal/app/state", "禁止导入 app/state 根包或其他 app/state/..."),
+    (f"{MODULE_ROOT}/internal/app/pluginviews", "禁止原生视图叶子包横向互引其他 app/pluginviews/..."),
     (f"{MODULE_ROOT}/internal/app/chat", "禁止导入 app/chat 业务域"),
     (f"{MODULE_ROOT}/internal/app/desktop", "禁止导入 app/desktop 业务域"),
     (f"{MODULE_ROOT}/internal/app/panel", "禁止导入 app/panel 业务域"),
@@ -816,37 +818,39 @@ def _check_view_import(rel_file: str, imp_path: str, line_no: int) -> str | None
 
 
 def check_views_isolation(root: Path, errors: list[str]) -> int:
-    """② internal/app/state/extensions/views/... 14 叶子包直接依赖、零锁与 GoDoc 校验。"""
-    views_root = root / "internal/app/state/extensions/views"
+    """② internal/app/pluginviews/... 13 叶子包直接依赖、零锁与 GoDoc 校验。"""
+    views_root = root / "internal/app/pluginviews"
     if not views_root.is_dir():
-        errors.append("[Views] 缺少视图根目录: internal/app/state/extensions/views")
+        errors.append("[Views] 缺少视图根目录: internal/app/pluginviews")
         return 0
 
     expected_set = set(EXPECTED_VIEW_LEAVES)
-    # 1. views/ 根目录与中间分组目录不得建 Go 包；检查是否存在未登记的额外包目录。
+    # 1. pluginviews/ 根目录与中间分组目录不得建 Go 包；检查是否存在未登记的额外包目录。
     for dirpath, dirnames, filenames in os.walk(views_root):
         dirnames[:] = sorted(d for d in dirnames if d != "testdata")
         rel_dir = Path(dirpath).relative_to(views_root).as_posix()
         go_files = [f for f in filenames if f.endswith(".go")]
         if rel_dir == ".":
             if go_files:
-                errors.append(f"[Views] views/ 根目录不得建 Go 包，发现文件: {', '.join(sorted(go_files))}")
+                errors.append(f"[Views] pluginviews/ 根目录不得建 Go 包，发现文件: {', '.join(sorted(go_files))}")
             continue
         if rel_dir not in expected_set and go_files:
-            errors.append(f"[Views] 非 14 个指定叶子包目录不得存放 Go 文件: views/{rel_dir} ({', '.join(sorted(go_files))})")
+            errors.append(
+                f"[Views] 非 {len(EXPECTED_VIEW_LEAVES)} 个指定叶子包目录不得存放 Go 文件: pluginviews/{rel_dir} ({', '.join(sorted(go_files))})"
+            )
 
     total_prod_files = 0
     for leaf in EXPECTED_VIEW_LEAVES:
         leaf_dir = views_root / leaf
         if not leaf_dir.is_dir():
-            errors.append(f"[Views] 缺少必选原生视图叶子包目录: internal/app/state/extensions/views/{leaf}")
+            errors.append(f"[Views] 缺少必选原生视图叶子包目录: internal/app/pluginviews/{leaf}")
             continue
         prod_go = sorted(
             p for p in leaf_dir.iterdir()
             if p.is_file() and p.name.endswith(".go") and not p.name.endswith("_test.go")
         )
         if not prod_go:
-            errors.append(f"[Views] 原生视图叶子包缺少生产 .go 文件: internal/app/state/extensions/views/{leaf}")
+            errors.append(f"[Views] 原生视图叶子包缺少生产 .go 文件: internal/app/pluginviews/{leaf}")
             continue
 
         leaf_has_pkg_doc = False
@@ -887,7 +891,7 @@ def check_views_isolation(root: Path, errors: list[str]) -> int:
                     errors.append(f"[Views-Lock] 视图生产文件严禁使用 sync.Mutex/RWMutex: {rel_file}:{line_no}")
 
         if not leaf_has_pkg_doc:
-            errors.append(f"[Views-Doc] 视图叶子包缺少紧邻 package 声明的包级 GoDoc 注释: internal/app/state/extensions/views/{leaf}")
+            errors.append(f"[Views-Doc] 视图叶子包缺少紧邻 package 声明的包级 GoDoc 注释: internal/app/pluginviews/{leaf}")
 
     return total_prod_files
 
@@ -1213,11 +1217,11 @@ def _write_text(path: Path, content: str) -> None:
 
 def _build_valid_synthetic_repo(root: Path) -> None:
     """构造通过全部门禁规则的最小合法合成仓库。"""
-    # 1. 14 个视图叶子包（带包注释、合法导入、无锁）。
+    # 1. 13 个视图叶子包（带包注释、合法导入、无锁）。
     for leaf in EXPECTED_VIEW_LEAVES:
         pkg_name = leaf.rsplit("/", 1)[-1]
         _write_text(
-            root / "internal/app/state/extensions/views" / leaf / "view.go",
+            root / "internal/app/pluginviews" / leaf / "view.go",
             (
                 f"// Package {pkg_name} 提供 {leaf} 的最小原生视图合成夹具。\n"
                 f"package {pkg_name}\n\n"
@@ -1379,25 +1383,25 @@ def run_self_test() -> int:
     # 反例 2：缺少视图叶子目录。
     run_case(
         "missing_view_leaf_dir",
-        lambda r: shutil.rmtree(r / "internal/app/state/extensions/views/ops/usage"),
+        lambda r: shutil.rmtree(r / "internal/app/pluginviews/ops/usage"),
         expect_ok=False,
-        want_substr="views/ops/usage",
+        want_substr="pluginviews/ops/usage",
     )
 
     # 反例 3：视图叶子目录无生产文件（仅留空目录）。
     run_case(
         "empty_view_leaf_dir",
-        lambda r: (r / "internal/app/state/extensions/views/ops/usage/view.go").unlink(),
+        lambda r: (r / "internal/app/pluginviews/ops/usage/view.go").unlink(),
         expect_ok=False,
         want_substr="缺少生产 .go 文件",
     )
 
-    # 反例 4：views/ 根目录建 Go 包。
+    # 反例 4：pluginviews/ 根目录建 Go 包。
     run_case(
         "root_views_go_pkg",
-        lambda r: _write_text(r / "internal/app/state/extensions/views/root.go", "// bad\npackage views\n"),
+        lambda r: _write_text(r / "internal/app/pluginviews/root.go", "// bad\npackage pluginviews\n"),
         expect_ok=False,
-        want_substr="views/ 根目录不得建 Go 包",
+        want_substr="pluginviews/ 根目录不得建 Go 包",
     )
 
     # 反例 5：空测试文件。
@@ -1466,7 +1470,7 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_core",
         lambda r: _write_text(
-            r / "internal/app/state/extensions/views/ops/usage/bad.go",
+            r / "internal/app/pluginviews/ops/usage/bad.go",
             'package usage\nimport _ "plume/internal/core/session"\n',
         ),
         expect_ok=False,
@@ -1477,7 +1481,7 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_uischema",
         lambda r: _write_text(
-            r / "internal/app/state/extensions/views/ops/usage/bad.go",
+            r / "internal/app/pluginviews/ops/usage/bad.go",
             f'package usage\nimport _ "{PKG_MODULE}/uischema"\n',
         ),
         expect_ok=False,
@@ -1488,7 +1492,7 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_os",
         lambda r: _write_text(
-            r / "internal/app/state/extensions/views/ops/usage/bad.go",
+            r / "internal/app/pluginviews/ops/usage/bad.go",
             'package usage\nimport _ "os"\n',
         ),
         expect_ok=False,
@@ -1499,29 +1503,29 @@ def run_self_test() -> int:
     run_case(
         "illegal_import_cross_view",
         lambda r: _write_text(
-            r / "internal/app/state/extensions/views/ops/usage/bad.go",
-            'package usage\nimport _ "plume/internal/app/state/extensions/views/ops/ssh"\n',
+            r / "internal/app/pluginviews/ops/usage/bad.go",
+            'package usage\nimport _ "plume/internal/app/pluginviews/ops/ssh"\n',
         ),
         expect_ok=False,
-        want_substr="app/state",
+        want_substr="app/pluginviews",
     )
 
-    # 反例 15：views/ 新增 sync.Mutex（含别名导入）。
+    # 反例 15：pluginviews/ 新增 sync.Mutex（含别名导入）。
     run_case(
         "views_sync_mutex",
         lambda r: _write_text(
-            r / "internal/app/state/extensions/views/ops/usage/lock.go",
+            r / "internal/app/pluginviews/ops/usage/lock.go",
             'package usage\nimport s "sync"\ntype bad struct { mu s.RWMutex }\n',
         ),
         expect_ok=False,
         want_substr="sync.Mutex/RWMutex",
     )
 
-    # 反例 16：views/ 叶子包缺少包级 GoDoc 注释。
+    # 反例 16：pluginviews/ 叶子包缺少包级 GoDoc 注释。
     run_case(
         "missing_package_doc",
         lambda r: _write_text(
-            r / "internal/app/state/extensions/views/ops/usage/view.go",
+            r / "internal/app/pluginviews/ops/usage/view.go",
             "package usage\nfunc Build() {}\n",
         ),
         expect_ok=False,
@@ -1615,11 +1619,11 @@ def run_self_test() -> int:
         want_substr="函数体为空",
     )
 
-    # 反例 21：views/ 越界导入 io/ioutil（防绕过 os 读文件）。
+    # 反例 21：pluginviews/ 越界导入 io/ioutil（防绕过 os 读文件）。
     run_case(
         "illegal_import_io_ioutil",
         lambda r: _write_text(
-            r / "internal/app/state/extensions/views/ops/usage/bad_ioutil.go",
+            r / "internal/app/pluginviews/ops/usage/bad_ioutil.go",
             'package usage\nimport _ "io/ioutil"\n',
         ),
         expect_ok=False,
@@ -1694,15 +1698,26 @@ def run_self_test() -> int:
         want_substr="sneaky_native_bind.go",
     )
 
-    # 反例 25：已迁声明式的 views/scheduled 目录回流残留。
+    # 反例 25：已迁声明式的 pluginviews/scheduled 目录回流残留。
     run_case(
         "retired_views_scheduled_residual",
         lambda r: _write_text(
-            r / "internal/app/state/extensions/views/scheduled/page.go",
+            r / "internal/app/pluginviews/scheduled/page.go",
             "// Package scheduled residual\npackage scheduled\n",
         ),
         expect_ok=False,
-        want_substr="views/scheduled",
+        want_substr="pluginviews/scheduled",
+    )
+
+    # 反例 26：已迁出退役的旧视图根目录 internal/app/state/extensions/views 回流残留。
+    run_case(
+        "retired_old_state_views_dir_residual",
+        lambda r: _write_text(
+            r / "internal/app/state/extensions/views/ops/usage/legacy.go",
+            "// Package usage residual\npackage usage\n",
+        ),
+        expect_ok=False,
+        want_substr="internal/app/state/extensions/views",
     )
 
     if failures:

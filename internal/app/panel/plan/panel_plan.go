@@ -29,8 +29,8 @@ const (
 )
 
 func (a *view) openPlanPanel(sessionID, reqID, title, filePath, md string) {
-	if a.host.ClosePanelAddMenu != nil {
-		a.host.ClosePanelAddMenu()
+	if a.app != nil && a.app.Host.ClosePanelAddMenu != nil {
+		a.app.Host.ClosePanelAddMenu()
 	}
 	sid := strings.TrimSpace(sessionID)
 	plans := collectApprovedPlansCached(&a.app.AgentRuntime, a.app.Views[sid])

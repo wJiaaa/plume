@@ -284,8 +284,8 @@ func (c *Controller) resolveSessionTitle(sessionID string, m locales.Messages) s
 		return m.TrayNewSessionFallback()
 	}
 	if c.app != nil {
-		if c.host.SessionTitleByID != nil {
-			if t := c.host.SessionTitleByID(sessionID); t != "" {
+		if c.host.SessionActions != nil {
+			if t := c.host.SessionActions.SessionTitleByID(sessionID); t != "" {
 				return t
 			}
 		}

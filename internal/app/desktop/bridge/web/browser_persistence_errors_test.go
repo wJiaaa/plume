@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"plume/internal/app/desktop/bridge/web/chromesync"
 )
 
 type failingCompLoadHandle struct {
@@ -137,6 +139,29 @@ func TestEnsureTabHandlePropagatesCompensationLoadError(t *testing.T) {
 	}
 }
 
+type selectiveCookieSink struct {
+	setFn func(chromesync.SyncCookie) error
+	saved map[string]chromesync.SyncCookie
+}
+
+func (s *selectiveCookieSink) SetCookie(c chromesync.SyncCookie) error {
+	if s.setFn != nil {
+		if err := s.setFn(c); err != nil {
+			return err
+		}
+	}
+	if s.saved == nil {
+		s.saved = map[string]chromesync.SyncCookie{}
+	}
+	s.saved[c.Key()] = c
+	return nil
+}
+
+func (s *selectiveCookieSink) DeleteCookie(c chromesync.SyncCookie) error {
+	delete(s.saved, c.Key())
+	return nil
+}
+
 func TestChromeSyncCanceledIndexSaveFailurePropagatesErrorAndStatus(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses directory replacement to trigger deterministic index save failure")
@@ -148,14 +173,14 @@ func TestChromeSyncCanceledIndexSaveFailurePropagatesErrorAndStatus(t *testing.T
 	defer cancel()
 
 	reader := &fakeChromeSyncReader{
-		cookies: []SyncCookie{
+		cookies: []chromesync.SyncCookie{
 			{Domain: ".a.example.com", Path: "/", Name: "c1", Value: "v1", Secure: true},
 			{Domain: ".b.example.com", Path: "/", Name: "c2", Value: "v2", Secure: true},
 		},
 	}
 	wroteFirst := false
 	sink := &selectiveCookieSink{
-		setFn: func(SyncCookie) error {
+		setFn: func(chromesync.SyncCookie) error {
 			if !wroteFirst {
 				wroteFirst = true
 				// 写入第 1 条后将清理索引父目录改为只读并取消 ctx，使 persistCanceledProgress 的 saveIndex 必败。
@@ -169,12 +194,12 @@ func TestChromeSyncCanceledIndexSaveFailurePropagatesErrorAndStatus(t *testing.T
 		},
 	}
 
-	syncer := NewChromeSyncer(reader, sink)
+	syncer := chromesync.NewChromeSyncer(reader, sink)
 	if err := syncer.LoadCleanupIndex(indexPath); err != nil {
 		t.Fatalf("LoadCleanupIndex: %v", err)
 	}
-	var notified []ChromeSyncStatus
-	syncer.SetOnStatus(func(st ChromeSyncStatus) {
+	var notified []chromesync.ChromeSyncStatus
+	syncer.SetOnStatus(func(st chromesync.ChromeSyncStatus) {
 		notified = append(notified, st)
 	})
 

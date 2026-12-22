@@ -264,6 +264,7 @@ func TestPlanOwnerMetadataResolveAndOpenPlanPanel(t *testing.T) {
 
 	activeID := 0
 	closeMenuCalls := 0
+	a.Host.ClosePanelAddMenu = func() { closeMenuCalls++ }
 	popoutCalls := 0
 	var persistedIDs []int
 	var ensureRef statewf.PanelTabRef
@@ -271,7 +272,6 @@ func TestPlanOwnerMetadataResolveAndOpenPlanPanel(t *testing.T) {
 
 	h := &Host{
 		ActivePlanTabID:     func() int { return activeID },
-		ClosePanelAddMenu:   func() { closeMenuCalls++ },
 		NotifyPopoutWindows: func() { popoutCalls++ },
 		OnPersistNeeded:     func(tabID int) { persistedIDs = append(persistedIDs, tabID) },
 		EnsurePlanTab: func(sessionID string) (statewf.PanelTabRef, bool) {

@@ -104,12 +104,12 @@ func (h *harness) setPanelOpen(open bool) {
 	}
 	if open {
 		if !h.app.panelCtrl.IsPanelOpen() {
-			panelframe.OpenPanel(&h.app.App, &h.app.panels.frame)
+			panelframe.OpenPanel(&h.app.panels.frame)
 		}
 		return
 	}
 	if h.app.panelCtrl.IsPanelOpen() {
-		panelframe.TogglePanel(&h.app.App, &h.app.panels.frame)
+		panelframe.TogglePanel(&h.app.panels.frame)
 	}
 }
 
@@ -140,21 +140,21 @@ func (h *harness) panelTabTooltip(ref statewf.PanelTabRef) string {
 	if h == nil || h.app == nil {
 		return ""
 	}
-	return panelframe.TabTooltipFor(&h.app.App, &h.app.panels.frame, ref, locales.In(i18n.Locale()))
+	return panelframe.TabTooltipFor(&h.app.panels.frame, ref, locales.In(i18n.Locale()))
 }
 
 func (h *harness) panelTabLabel(ref statewf.PanelTabRef) string {
 	if h == nil || h.app == nil {
 		return ""
 	}
-	return panelframe.TabLabelFor(&h.app.App, &h.app.panels.frame, ref, locales.In(i18n.Locale()))
+	return panelframe.TabLabelFor(&h.app.panels.frame, ref, locales.In(i18n.Locale()))
 }
 
 func (h *harness) resetPanelToStart() {
 	for _, ref := range h.panelTabs() {
-		panelframe.ForceClosePanelTab(&h.app.App, &h.app.panels.frame, ref.ID)
+		panelframe.ForceClosePanelTab(&h.app.panels.frame, ref.ID)
 	}
-	panelframe.OpenPanel(&h.app.App, &h.app.panels.frame)
+	panelframe.OpenPanel(&h.app.panels.frame)
 }
 
 var testProvider = llm.ProviderConfig{
@@ -208,7 +208,7 @@ func newHarness(t *testing.T) *harness {
 		opts.ShellIntegration = false
 		return terminal.New(opts)
 	}
-	t.Cleanup(func() { panelframe.CloseAll(&h.app.App, &h.app.panels.frame) })
+	t.Cleanup(func() { panelframe.CloseAll(&h.app.panels.frame) })
 	t.Cleanup(h.app.close)
 	h.tester = ui.NewTester(func() {
 		h.viewRuns++

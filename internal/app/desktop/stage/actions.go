@@ -49,8 +49,8 @@ func (c *Controller) OpenSplit(sessionID string) bool {
 		c.switchFocusedSession(res.NextCurrentID, res.State.FocusedSide, true, closedPane)
 		return true
 	case pane.SplitActionOpen:
-		if c.host.ShowSession != nil {
-			c.host.ShowSession(sessionID)
+		if c.host.SessionActions != nil {
+			c.host.SessionActions.ShowSession(sessionID)
 		}
 		if c.host.SetSessionActivity != nil {
 			c.host.SetSessionActivity(sessionID, state.ActivityNone)
@@ -175,8 +175,8 @@ func (c *Controller) switchFocusedSession(nextSessionID string, focusedSide pane
 	}
 	c.app.CommitActiveSession(nextSessionID)
 
-	if c.host.ShowSession != nil {
-		c.host.ShowSession(nextSessionID)
+	if c.host.SessionActions != nil {
+		c.host.SessionActions.ShowSession(nextSessionID)
 	}
 	c.app.RestoreSplitDraftsAfterTransition(snap)
 	if collapse {
@@ -191,8 +191,8 @@ func (c *Controller) switchFocusedSession(nextSessionID string, focusedSide pane
 	if nextSessionID != "" && c.host.SetSessionActivity != nil {
 		c.host.SetSessionActivity(nextSessionID, state.ActivityNone)
 	}
-	if c.host.SyncSessionModelAndEffortOnSwitch != nil {
-		c.host.SyncSessionModelAndEffortOnSwitch()
+	if c.app != nil {
+		c.app.SyncSessionModelAndEffortOnSwitch()
 	}
 	if c.host.OnWorkspaceChanged != nil {
 		c.host.OnWorkspaceChanged()

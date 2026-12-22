@@ -64,7 +64,7 @@ func TestPanelWidthStrictlyIsolatedPerSessionWithDynamic40PercentDefault(t *test
 	avail := winW - kit.RailWidth - kit.CardInset - sideW
 
 	// 1. 会话 A 使用自身记忆宽度 520。
-	wA, _, _ := PanelWidthFor(a, h, winW, sideW)
+	wA, _, _ := PanelWidthFor(h, winW, sideW)
 	if wA != 520 {
 		t.Fatalf("会话 A 应恢复自身记忆宽度 520，实际=%v", wA)
 	}
@@ -72,7 +72,7 @@ func TestPanelWidthStrictlyIsolatedPerSessionWithDynamic40PercentDefault(t *test
 	// 2. 切到未拖过宽度的会话 B：动态默认占工作区可用宽度 40%，绝不被会话 A 或全局 PanelWidth 污染。
 	a.CurrentID = "sess-b"
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-b"})
-	wB, minB, maxB := PanelWidthFor(a, h, winW, sideW)
+	wB, minB, maxB := PanelWidthFor(h, winW, sideW)
 	wantDefault := min(maxB, max(minB, float32(math.Round(float64(avail*0.4)))))
 	if wB != wantDefault {
 		t.Fatalf("未拖过宽度的会话 B 应动态默认占可用宽 40%% (%v)，实际=%v", wantDefault, wB)
@@ -80,12 +80,12 @@ func TestPanelWidthStrictlyIsolatedPerSessionWithDynamic40PercentDefault(t *test
 
 	// 3. 修改会话 B 的内存态宽度为 360 后，切回会话 A 仍保持 520，且全局 Prefs.PanelWidth 未被改写。
 	ctrl.ensureLayout("sess-b").Width = 360
-	if wB2, _, _ := PanelWidthFor(a, h, winW, sideW); wB2 != 360 {
+	if wB2, _, _ := PanelWidthFor(h, winW, sideW); wB2 != 360 {
 		t.Fatalf("会话 B 独立宽度应为 360，实际=%v", wB2)
 	}
 	a.CurrentID = "sess-a"
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-a"})
-	if wA2, _, _ := PanelWidthFor(a, h, winW, sideW); wA2 != 520 {
+	if wA2, _, _ := PanelWidthFor(h, winW, sideW); wA2 != 520 {
 		t.Fatalf("切回会话 A 应严格保持 520，实际=%v", wA2)
 	}
 	if a.Prefs.PanelWidth != 600 {
@@ -101,24 +101,24 @@ func TestPanelDefaultWidthInvariantAcrossSidebarToggle(t *testing.T) {
 	NewController(a, h)
 
 	const winW float32 = 1508
-	wOpenDefault, _, _ := PanelWidthFor(a, h, winW, kit.SidebarDefaultWidth)
-	wOpenWide, _, _ := PanelWidthFor(a, h, winW, 297)
-	wCollapsed, _, _ := PanelWidthFor(a, h, winW, 0)
+	wOpenDefault, _, _ := PanelWidthFor(h, winW, kit.SidebarDefaultWidth)
+	wOpenWide, _, _ := PanelWidthFor(h, winW, 297)
+	wCollapsed, _, _ := PanelWidthFor(h, winW, 0)
 	if wOpenDefault != wCollapsed || wOpenWide != wCollapsed {
 		t.Fatalf("未拖过宽度的会话收起或拖动侧栏不应改变右侧面板宽度：openDefault=%v openWide=%v collapsed=%v", wOpenDefault, wOpenWide, wCollapsed)
 	}
 
 	// 双分屏模式下收起侧栏同样保持默认宽度稳定。
 	a.EnsureSplitStage().OpenSplit("sess-undragged", "sess-other", winW)
-	wSplitOpen, _, _ := PanelWidthFor(a, h, winW, kit.SidebarDefaultWidth)
-	wSplitCollapsed, _, _ := PanelWidthFor(a, h, winW, 0)
+	wSplitOpen, _, _ := PanelWidthFor(h, winW, kit.SidebarDefaultWidth)
+	wSplitCollapsed, _, _ := PanelWidthFor(h, winW, 0)
 	if wSplitOpen != wSplitCollapsed {
 		t.Fatalf("双分屏未拖过宽度的会话收起侧栏不应改变右侧面板宽度：open=%v collapsed=%v", wSplitOpen, wSplitCollapsed)
 	}
 
 	// 窄窗触发 ContentMinWidth 空间保护时，仍按当前可用宽度的 maxWidth 钳制。
 	a.EnsureSplitStage().Reset()
-	wTight, _, maxTight := PanelWidthFor(a, h, 1050, 320)
+	wTight, _, maxTight := PanelWidthFor(h, 1050, 320)
 	wantTightMax := float32(1050) - 320 - kit.CardInset - kit.ContentMinWidth
 	if maxTight != wantTightMax || wTight != wantTightMax {
 		t.Fatalf("窄窗带侧栏时仍应受可用空间 maxWidth 钳制：got=%v max=%v wantMax=%v", wTight, maxTight, wantTightMax)
@@ -398,7 +398,7 @@ func TestPanelStartPaneMinimalFlatListAndUnifiedShortcuts(t *testing.T) {
 			theme.Bind(ui.NewSignal(p))
 			ui.Show(localeReady, func() {
 				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
-					BuildPanel(a, h, 360, 1, 0, true, false, 10)
+					BuildPanel(h, 360, 1, 0, true, false, 10)
 				})
 			})
 		}, 360, 620)

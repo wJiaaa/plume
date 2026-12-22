@@ -95,12 +95,12 @@ func (h *peerSessionHandler) commonDirFn() func(ctx context.Context, cwd string)
 
 func (h *peerSessionHandler) resolveCaller(ctx context.Context, store *session.Store, rawSessionID string) (session.Summary, []session.Summary, error) {
 	sid := strings.TrimSpace(rawSessionID)
-	if !IsSafeID(sid) {
+	if !capimpl.IsSafeID(sid) {
 		return session.Summary{}, nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "sessions.peer requires an active top-level caller session")
 	}
 	all, err := store.List(ctx)
 	if err != nil {
-		return session.Summary{}, nil, MapErr(ctx, err)
+		return session.Summary{}, nil, capimpl.MapErr(ctx, err)
 	}
 	for _, s := range all {
 		if s.ID == sid {
@@ -119,10 +119,10 @@ func (h *peerSessionHandler) peerList(ctx context.Context, req capgate.Request) 
 		return nil, err
 	}
 	var in pluginapi.PeerListRequest
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
-	limit, offset, err := clampPage(in.Limit, in.Offset, peerDefaultListLimit, peerMaxListLimit)
+	limit, offset, err := capimpl.ClampPage(in.Limit, in.Offset, peerDefaultListLimit, peerMaxListLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -163,7 +163,7 @@ func (h *peerSessionHandler) peerList(ctx context.Context, req capgate.Request) 
 	}
 
 	total := len(filtered)
-	page := slicePage(filtered, offset, limit)
+	page := capimpl.SlicePage(filtered, offset, limit)
 
 	// 因为上千条同伴会话全量查询实时状态与记录会破坏亚毫秒级分页目标，
 	// 所以仅对当前调用会话自身及当前页内的会话批量查询实时状态与按需提取当前 todo。
@@ -204,7 +204,7 @@ func (h *peerSessionHandler) peerList(ctx context.Context, req capgate.Request) 
 		})
 	}
 
-	return MarshalJSON(pluginapi.PeerListResponse{
+	return capimpl.MarshalJSON(pluginapi.PeerListResponse{
 		Self:    selfCtx,
 		Items:   items,
 		Total:   total,
@@ -220,7 +220,7 @@ func (h *peerSessionHandler) peerRead(ctx context.Context, req capgate.Request) 
 		return nil, err
 	}
 	var in pluginapi.PeerReadRequest
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(in.To) == "" {
@@ -239,9 +239,9 @@ func (h *peerSessionHandler) peerRead(ctx context.Context, req capgate.Request) 
 	}
 	recs, err := store.Records(ctx, target.ID)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(peerReadSessionRecords(target, recs, in))
+	return capimpl.MarshalJSON(peerReadSessionRecords(target, recs, in))
 }
 
 func (h *peerSessionHandler) peerSend(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -250,7 +250,7 @@ func (h *peerSessionHandler) peerSend(ctx context.Context, req capgate.Request) 
 		return nil, err
 	}
 	var in pluginapi.PeerSendRequest
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	to := strings.TrimSpace(in.To)
@@ -299,7 +299,7 @@ func (h *peerSessionHandler) peerSend(ctx context.Context, req capgate.Request) 
 	}
 	receipt, err := h.deliverPeerLetter(ctx, letter)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 
 	// 仅在投递确认成功后扣除令牌、写入去重窗口并自动结清对方此前来信为已回复。
@@ -317,7 +317,7 @@ func (h *peerSessionHandler) peerSend(ctx context.Context, req capgate.Request) 
 	if sentAt.IsZero() {
 		sentAt = letter.SentAt
 	}
-	return MarshalJSON(pluginapi.PeerSendResponse{
+	return capimpl.MarshalJSON(pluginapi.PeerSendResponse{
 		LetterID:    letter.ID,
 		FromSession: self.ID,
 		ToSession:   target.ID,
@@ -333,7 +333,7 @@ func (h *peerSessionHandler) peerSend(ctx context.Context, req capgate.Request) 
 
 func (h *peerSessionHandler) peerReceipts(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 	var in pluginapi.PeerReceiptsRequest
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	if in.Limit < 0 {
@@ -347,7 +347,7 @@ func (h *peerSessionHandler) peerReceipts(ctx context.Context, req capgate.Reque
 	reqSID := strings.TrimSpace(req.SessionID)
 	reqCallID := strings.TrimSpace(req.CallID)
 	inSID := strings.TrimSpace(in.SessionID)
-	if inSID != "" && !IsSafeID(inSID) {
+	if inSID != "" && !capimpl.IsSafeID(inSID) {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid sessionId")
 	}
 
@@ -432,7 +432,7 @@ func (h *peerSessionHandler) peerReceipts(ctx context.Context, req capgate.Reque
 			UpdatedAtUnix: rec.UpdatedAt.Unix(),
 		})
 	}
-	return MarshalJSON(pluginapi.PeerReceiptsResponse{Receipts: out})
+	return capimpl.MarshalJSON(pluginapi.PeerReceiptsResponse{Receipts: out})
 }
 
 func (h *peerSessionHandler) peerVisibleIDSet(ctx context.Context, self session.Summary, all []session.Summary) map[string]bool {
@@ -493,7 +493,7 @@ func (h *peerSessionHandler) collectAllGlobalReceipts(
 	}
 	allSessions, err := h.deps.Store.List(ctx)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 	seen := make(map[string]struct{})
 	var out []delivery.LetterReceipt

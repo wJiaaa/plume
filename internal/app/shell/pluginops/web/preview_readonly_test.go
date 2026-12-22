@@ -16,13 +16,13 @@ import (
 	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	webpreview "plume/internal/plugin/builtin/web/preview"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/webhost"
 )
 
 func assertPreviewWriteBlocked(
 	t *testing.T,
 	host *Host,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	snapID string,
 	sendCount *atomic.Int32,
 	label string,
@@ -39,7 +39,7 @@ func assertPreviewWriteBlocked(
 				Controls: []pluginapi.PreviewTweakControl{{Key: "k", Label: "K", Type: "slider", Value: 1, Min: 0, Max: 10, Step: 1}},
 			}},
 		},
-	}); !errors.Is(err, capext.ErrWebPermissionDenied) {
+	}); !errors.Is(err, webhost.ErrWebPermissionDenied) {
 		t.Fatalf("%s: PreviewSetTweaks(Schema) want ErrWebPermissionDenied, got %v", label, err)
 	}
 
@@ -47,7 +47,7 @@ func assertPreviewWriteBlocked(
 	if _, err := host.PreviewSetTweaks(ctx, lease, pluginapi.WebPreviewSetTweaksRequest{
 		SnapshotID: snapID,
 		Values:     map[string]any{"speed": 4.0},
-	}); !errors.Is(err, capext.ErrWebPermissionDenied) {
+	}); !errors.Is(err, webhost.ErrWebPermissionDenied) {
 		t.Fatalf("%s: PreviewSetTweaks(Values) want ErrWebPermissionDenied, got %v", label, err)
 	}
 
@@ -55,7 +55,7 @@ func assertPreviewWriteBlocked(
 	if _, err := host.PreviewSetTweaks(ctx, lease, pluginapi.WebPreviewSetTweaksRequest{
 		SnapshotID: snapID,
 		Reset:      true,
-	}); !errors.Is(err, capext.ErrWebPermissionDenied) {
+	}); !errors.Is(err, webhost.ErrWebPermissionDenied) {
 		t.Fatalf("%s: PreviewSetTweaks(Reset) want ErrWebPermissionDenied, got %v", label, err)
 	}
 
@@ -64,7 +64,7 @@ func assertPreviewWriteBlocked(
 		SnapshotID: snapID,
 		State:      json.RawMessage(`{"tampered":true}`),
 		MarkDirty:  true,
-	}); !errors.Is(err, capext.ErrWebPermissionDenied) {
+	}); !errors.Is(err, webhost.ErrWebPermissionDenied) {
 		t.Fatalf("%s: PreviewSetTweaks(State) want ErrWebPermissionDenied, got %v", label, err)
 	}
 
@@ -73,7 +73,7 @@ func assertPreviewWriteBlocked(
 	if _, err := host.PreviewSetTweaks(ctx, lease, pluginapi.WebPreviewSetTweaksRequest{
 		SnapshotID: snapID,
 		SendText:   "请应用新参数",
-	}); !errors.Is(err, capext.ErrWebPermissionDenied) {
+	}); !errors.Is(err, webhost.ErrWebPermissionDenied) {
 		t.Fatalf("%s: PreviewSetTweaks(SendText) want ErrWebPermissionDenied, got %v", label, err)
 	}
 	if sendCount.Load() != beforeSend {
@@ -85,7 +85,7 @@ func assertPreviewWriteBlocked(
 		SnapshotID: snapID,
 		SurfaceID:  "ext:plume.preview:preview-card",
 		Op:         "close",
-	}); !errors.Is(err, capext.ErrWebPermissionDenied) {
+	}); !errors.Is(err, webhost.ErrWebPermissionDenied) {
 		t.Fatalf("%s: PreviewControl(close) want ErrWebPermissionDenied, got %v", label, err)
 	}
 	viewArt, err := host.PreviewControl(ctx, lease, pluginapi.WebPreviewControlRequest{
@@ -102,7 +102,7 @@ func assertPreviewWriteBlocked(
 // 归档只读会话、子会话与计划模式（含 SQLite 持久化与纯 UI 内存态）均严格阻断预览写操作。
 func TestPreviewReadOnlyAndPlanModeBlockWrites(t *testing.T) {
 	ctx := context.Background()
-	lease := capext.WebLease{PluginID: webpreview.PluginID, InstanceGen: 1}
+	lease := webhost.WebLease{PluginID: webpreview.PluginID, InstanceGen: 1}
 
 	t.Run("sqlite_archived_subsession_and_plan_mode", func(t *testing.T) {
 		app, rt, store, dataDir := newTestRuntimeWithStore(t, true)
@@ -253,7 +253,7 @@ func TestPreviewWritableLifecycleAndClipboardFailurePropagation(t *testing.T) {
 	})
 	t.Cleanup(host.Close)
 
-	lease := capext.WebLease{PluginID: webpreview.PluginID, InstanceGen: 1}
+	lease := webhost.WebLease{PluginID: webpreview.PluginID, InstanceGen: 1}
 	createResp, err := host.PreviewCreate(ctx, lease, pluginapi.WebPreviewCreateRequest{
 		SnapshotID: "snap-ok",
 		SessionID:  sess.ID,
@@ -298,7 +298,7 @@ func TestPreviewWritableLifecycleAndClipboardFailurePropagation(t *testing.T) {
 		SurfaceID:  "ext:plume.preview:preview-panel",
 		MountSeq:   4,
 		Op:         "move_to_panel",
-	}); !errors.Is(err, capext.ErrWebInvalidArgument) {
+	}); !errors.Is(err, webhost.ErrWebInvalidArgument) {
 		t.Fatalf("stale mountSeq want ErrWebInvalidArgument, got %v", err)
 	}
 

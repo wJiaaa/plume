@@ -90,8 +90,12 @@ func TestOpenDirInTerminalTabDelegatesToHostCallback(t *testing.T) {
 	targetDir := t.TempDir()
 	closedAddMenu := 0
 	var gotDir string
-	v := newView(&state.App{}, &Host{
-		ClosePanelAddMenu: func() { closedAddMenu++ },
+	a := &state.App{
+		Host: state.HostBridgeState{
+			ClosePanelAddMenu: func() { closedAddMenu++ },
+		},
+	}
+	v := newView(a, &Host{
 		OpenTerminalInDir: func(dir string) { gotDir = dir },
 	})
 

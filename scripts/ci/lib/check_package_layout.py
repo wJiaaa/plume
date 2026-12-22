@@ -5,10 +5,10 @@
 1. 根目录仅允许 main.go（≤ 30 行）与 automation_e2e.go（≤ 15 行）；
 2. resources/ 仅允许应用图标源 icon.png；
 3. 根目录外全部 Go 代码只能落在 internal/ 或 pkg/（外部市场插件独立存放于 plume-plugins 仓库）；
-4. internal/ 顶层仅允许 5 大域目录 {infra, core, plugin, ui, app}，且 internal/ 与 internal/app/ 根目录禁止平铺 .go 文件；
-5. internal/ 与 pkg/ 下默认代码目录直接子目录扇出宽度严格 ≤ 7；仅对 EXACT_RELAXED_FANOUT_DIRS 精确匹配（非递归）的可扩展容器目录放宽直接子目录扇出宽度，其下级子目录与其余目录仍受默认上限约束；
+4. internal/ 顶层仅允许 5 大域目录 {infra, core, plugin, ui, app}，internal/app/ 顶层仅允许精确 8 个已登记应用域目录（ALLOWED_APP_DOMAINS），且 internal/、internal/app/ 与 internal/app/pluginviews/ 根目录禁止平铺 .go 文件；
+5. internal/ 与 pkg/ 下默认代码目录直接子目录扇出宽度严格 ≤ 7（internal/app 由封闭集合 ALLOWED_APP_DOMAINS 精确受控，不纳入 EXACT_RELAXED_FANOUT_DIRS）；仅对 EXACT_RELAXED_FANOUT_DIRS 精确匹配（非递归）的可扩展容器目录放宽直接子目录扇出宽度，其下级子目录与其余目录仍受默认上限约束；
 6. 全仓任意 Go 包手写生产 .go 文件数严格 ≤ 20（自动排除 // Code generated ... DO NOT EDIT.）；
-7. 已永久退役的旧式内置插件目录 internal/app/shell/builtin（及其下任何 Go 文件）严禁回添，新内置插件须走 internal/plugin/builtin 纯契约轨道。
+7. 已永久退役的旧目录 internal/app/shell/builtin 与 internal/app/state/extensions/views（及其下任何 Go 文件）严禁回添。
 """
 
 import os
@@ -22,7 +22,17 @@ MAX_ROOT_E2E_LINES = 15
 ALLOWED_RESOURCES_ENTRIES = {"icon.png"}
 ALLOWED_TOP_GO_DIRS = {"internal", "pkg"}
 ALLOWED_INTERNAL_DOMAINS = {"infra", "core", "plugin", "ui", "app"}
-FORBIDDEN_FLAT_GO_DIRS = {"internal", "internal/app"}
+ALLOWED_APP_DOMAINS = {
+    "chat",
+    "desktop",
+    "panel",
+    "pluginviews",
+    "settings",
+    "shell",
+    "sidebar",
+    "state",
+}
+FORBIDDEN_FLAT_GO_DIRS = {"internal", "internal/app", "internal/app/pluginviews"}
 MAX_DIR_FANOUT = 7
 # 精确非递归放宽扇出白名单：仅允许以下可扩展容器目录的直接子目录突破 MAX_DIR_FANOUT，
 # 匹配规则严格为 rel_dir in EXACT_RELAXED_FANOUT_DIRS，不向其下级子目录递归生效。
@@ -40,6 +50,42 @@ RETIRED_FORBIDDEN_DIRS = {
     "internal/app/shell/builtin": (
         "历史旧式内置插件目录 internal/app/shell/builtin 已永久退役，"
         "禁止回添该目录或其下任何 Go 文件；新内置插件须走 internal/plugin/builtin 纯契约轨道"
+    ),
+    "internal/app/state/extensions/views": (
+        "历史内置原生视图旧目录 internal/app/state/extensions/views 已迁出并永久退役，"
+        "禁止回添该目录或其下任何 Go 文件；内置原生视图统一归口 internal/app/pluginviews"
+    ),
+}
+RETIRED_FORBIDDEN_FILES = {
+    "internal/ui/engines/pluginsurface/reply_transform.go": (
+        "零 IPC 回复改写引擎已迁至 internal/plugin/runtime/rules，禁止回添旧路径"
+    ),
+    "internal/ui/engines/pluginsurface/reply_transform_test.go": (
+        "零 IPC 回复改写测试已迁至 internal/plugin/runtime/rules，禁止回添旧路径"
+    ),
+    "internal/ui/engines/pluginsurface/toolline.go": (
+        "零 IPC 工具行求值器已迁至 internal/plugin/runtime/rules，禁止回添旧路径"
+    ),
+    "internal/ui/engines/pluginsurface/toolline_test.go": (
+        "零 IPC 工具行测试已迁至 internal/plugin/runtime/rules，禁止回添旧路径"
+    ),
+    "internal/plugin/runtime/capext/device_web_ops.go": (
+        "桌面 WebView 能力网关已迁至 internal/plugin/runtime/capext/webhost，禁止回添旧路径"
+    ),
+    "internal/plugin/runtime/capext/device_media_ops.go": (
+        "媒体鉴权与生图能力已迁至 internal/plugin/runtime/capext/media，禁止回添旧路径"
+    ),
+    "internal/app/desktop/bridge/web/browser_chrome_sync.go": (
+        "Chrome Cookie 同步已迁至 internal/app/desktop/bridge/web/chromesync，禁止回添旧路径"
+    ),
+    "internal/app/desktop/bridge/web/browser_chrome_darwin.go": (
+        "macOS Chrome 读取器已迁至 internal/app/desktop/bridge/web/chromesync，禁止回添旧路径"
+    ),
+    "internal/app/desktop/bridge/web/browser_chrome_other.go": (
+        "非 macOS Chrome 桩已迁至 internal/app/desktop/bridge/web/chromesync，禁止回添旧路径"
+    ),
+    "internal/app/desktop/bridge/web/browser_chrome_darwin_test.go": (
+        "macOS Chrome 读取器单测已迁至 internal/app/desktop/bridge/web/chromesync，禁止回添旧路径"
     ),
 }
 MAX_PKG_PROD_FILES = 20
@@ -77,11 +123,15 @@ def check_retired_dirs(root: str) -> list[str]:
             errs.append(f"{reason}（发现 {len(go_hits)} 个 Go 文件，例如：{sample}）")
         else:
             errs.append(f"{reason}（发现已退役路径残留：{rel_path}）")
+    for rel_path, reason in sorted(RETIRED_FORBIDDEN_FILES.items()):
+        abs_path = os.path.join(root, *rel_path.split("/"))
+        if os.path.lexists(abs_path):
+            errs.append(f"{reason}（发现已退役文件残留：{rel_path}）")
     return errs
 
 
-def main() -> int:
-    root = sys.argv[1]
+def check_layout(root: str) -> tuple[list[str], dict[str, int]]:
+    """对指定仓库根目录执行全量目录布局与单包规模检查，返回 (错误列表, 统计摘要)。"""
     errors = check_retired_dirs(root)
 
     # 1. 薄根目录红线
@@ -155,6 +205,25 @@ def main() -> int:
     else:
         errors.append("缺少 internal/ 目录")
 
+    # 3b. internal/app/ 顶层仅允许精确 8 个已登记应用域目录（封闭白名单受控，不通过宽泛扇出放宽）
+    app_dir = os.path.join(root, "internal", "app")
+    if os.path.isdir(app_dir):
+        app_domains = {
+            name
+            for name in os.listdir(app_dir)
+            if os.path.isdir(os.path.join(app_dir, name)) and name not in SKIP_DIRS and not name.startswith(".")
+        }
+        extra_app_domains = sorted(app_domains - ALLOWED_APP_DOMAINS)
+        missing_app_domains = sorted(ALLOWED_APP_DOMAINS - app_domains)
+        if extra_app_domains:
+            errors.append(
+                f"internal/app/ 顶层仅允许 {len(ALLOWED_APP_DOMAINS)} 个应用域目录 {sorted(ALLOWED_APP_DOMAINS)}（ADR-0005），发现未登记目录：{', '.join(extra_app_domains)}"
+            )
+        if missing_app_domains:
+            errors.append(f"internal/app/ 缺少必需应用域目录：{', '.join(missing_app_domains)}")
+    else:
+        errors.append("缺少 internal/app/ 目录")
+
     # 4. 全仓遍历：禁止越界顶层 Go 包、禁止非放宽目录扇出 > 7、禁止平铺 .go 的聚合目录、全仓任意包生产文件 <= 20
     pkg_counts: Counter[str] = Counter()
     bad_top_go_dirs: set[str] = set()
@@ -168,7 +237,8 @@ def main() -> int:
             continue
         top = rel_dir.split("/", 1)[0]
 
-        if top in ALLOWED_TOP_GO_DIRS and rel_dir not in EXACT_RELAXED_FANOUT_DIRS:
+        # internal/app 已由封闭白名单 ALLOWED_APP_DOMAINS（恰好 8 域）精确受控，不重复纳入通用 MAX_DIR_FANOUT=7 计数。
+        if top in ALLOWED_TOP_GO_DIRS and rel_dir != "internal/app" and rel_dir not in EXACT_RELAXED_FANOUT_DIRS:
             if len(dirnames) > max_fanout_seen:
                 max_fanout_seen = len(dirnames)
             if len(dirnames) > MAX_DIR_FANOUT:
@@ -212,16 +282,30 @@ def main() -> int:
                 f"{rel_dir} 生产 Go 文件数 {count} 超过原子单包硬上限 {MAX_PKG_PROD_FILES}（ADR-0005），请按内聚子职责拆包"
             )
 
+    max_pkg_files = max(pkg_counts.values()) if pkg_counts else 0
+    stats = {
+        "pkg_count": len(pkg_counts),
+        "max_pkg_files": max_pkg_files,
+        "max_fanout_seen": max_fanout_seen,
+    }
+    return errors, stats
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    root = args[0]
+    errors, stats = check_layout(root)
+
     if errors:
         for msg in errors:
             print(f"FAIL: {msg}", file=sys.stderr)
         print(f"check-package-layout: 发现 {len(errors)} 处目录结构与原子规模违规。", file=sys.stderr)
         return 1
 
-    max_pkg_files = max(pkg_counts.values()) if pkg_counts else 0
     print(
         f"check-package-layout: 根入口（2 文件）、resources/ 纯洁性、internal/ 五大域、"
-        f"全仓 {len(pkg_counts)} 个原子包均通过 ADR-0005 门禁（最大单包 {max_pkg_files}/{MAX_PKG_PROD_FILES} 文件，最大默认目录扇出 {max_fanout_seen}/{MAX_DIR_FANOUT}，精确放宽 {len(EXACT_RELAXED_FANOUT_DIRS)} 个容器目录）。"
+        f"internal/app/ {len(ALLOWED_APP_DOMAINS)} 应用域、"
+        f"全仓 {stats['pkg_count']} 个原子包均通过 ADR-0005 门禁（最大单包 {stats['max_pkg_files']}/{MAX_PKG_PROD_FILES} 文件，最大默认目录扇出 {stats['max_fanout_seen']}/{MAX_DIR_FANOUT}，精确放宽 {len(EXACT_RELAXED_FANOUT_DIRS)} 个容器目录）。"
     )
     return 0
 

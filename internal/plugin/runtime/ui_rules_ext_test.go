@@ -13,7 +13,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	pluginhost "plume/internal/plugin/host"
-	"plume/internal/ui/engines/pluginsurface"
+	pluginrules "plume/internal/plugin/runtime/rules"
 )
 
 func TestUIBridgeSkinAndReplyTransformSyncAndDisableCleanup(t *testing.T) {
@@ -58,7 +58,7 @@ func TestUIBridgeSkinAndReplyTransformSyncAndDisableCleanup(t *testing.T) {
 			syncedSkins[owner] = skins
 		}
 	})
-	st := pluginsurface.NewState(nil)
+	var st pluginrules.Store
 	rt.AttachReplyTransformRules(st.SetReplyTransformRules)
 
 	if list := syncedSkins["vendor.polish"]; len(list) != 1 || list[0].ID != "aurora" || list[0].Name != "Aurora" {

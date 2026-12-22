@@ -33,6 +33,7 @@ import (
 	pluginhost "plume/internal/plugin/host"
 	pluginlauncher "plume/internal/plugin/launcher"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/media"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -593,8 +594,8 @@ func (m *portabilityModelOps) Complete(_ context.Context, _ capext.ModelComplete
 	return capext.ModelCompleteResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "complete unused in portability test")
 }
 
-func (m *portabilityModelOps) GenerateImage(_ context.Context, _ capext.ModelImageRequest) (capext.ModelImageResponse, error) {
-	return capext.ModelImageResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "image unused in portability test")
+func (m *portabilityModelOps) GenerateImage(_ context.Context, _ media.ModelImageRequest) (media.ModelImageResponse, error) {
+	return media.ModelImageResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "image unused in portability test")
 }
 
 func (m *portabilityModelOps) ScanUsage(_ context.Context, req capext.UsageScanRequest) (json.RawMessage, error) {

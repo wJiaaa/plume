@@ -30,9 +30,9 @@ import (
 func openNamedTerminalTab(t *testing.T, h *harness, title string) statewf.PanelTabRef {
 	t.Helper()
 	for _, ref := range h.panelTabs() {
-		panelframe.ForceClosePanelTab(&h.app.App, &h.app.panels.frame, ref.ID)
+		panelframe.ForceClosePanelTab(&h.app.panels.frame, ref.ID)
 	}
-	ref, ok := panelframe.NewTerminalTab(&h.app.App, &h.app.panels.frame)
+	ref, ok := panelframe.NewTerminalTab(&h.app.panels.frame)
 	if !ok {
 		t.Fatalf("新建终端标签 %q 失败", title)
 	}

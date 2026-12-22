@@ -33,6 +33,42 @@ func newCleanBridgeHost() *bridge.Host {
 	}
 }
 
+type stubSessionActions struct {
+	openSession    func(string)
+	showSession    func(string)
+	titleByID      func(string) string
+	reloadSessions func()
+	discardDraft   func() bool
+}
+
+func (s *stubSessionActions) OpenSession(id string) {
+	if s.openSession != nil {
+		s.openSession(id)
+	}
+}
+func (s *stubSessionActions) ShowSession(id string) {
+	if s.showSession != nil {
+		s.showSession(id)
+	}
+}
+func (s *stubSessionActions) SessionTitleByID(id string) string {
+	if s.titleByID != nil {
+		return s.titleByID(id)
+	}
+	return ""
+}
+func (s *stubSessionActions) ReloadSessions() {
+	if s.reloadSessions != nil {
+		s.reloadSessions()
+	}
+}
+func (s *stubSessionActions) DiscardDraft() bool {
+	if s.discardDraft != nil {
+		return s.discardDraft()
+	}
+	return false
+}
+
 func TestPopoutPanelTabDetachesKeepsIdentityAndBindsWebViewFactory(t *testing.T) {
 	var created []*webViewPopoutWin
 	a := &state.App{
@@ -52,6 +88,7 @@ func TestPopoutPanelTabDetachesKeepsIdentityAndBindsWebViewFactory(t *testing.T)
 	var addMenuClosed int
 	var boundTabID int
 	var boundFactory func(mygo.WebViewOptions) (*mygo.WebView, error)
+	a.Host.ClosePanelAddMenu = func() { addMenuClosed++ }
 
 	h := &Host{
 		PanelPopoutMetaHost: PanelPopoutMetaHost{
@@ -71,7 +108,6 @@ func TestPopoutPanelTabDetachesKeepsIdentityAndBindsWebViewFactory(t *testing.T)
 					Key: "/repo/spec.pdf",
 				}, true
 			},
-			ClosePanelAddMenu: func() { addMenuClosed++ },
 			BindPopoutWebViewFactory: func(tabID int, newWV func(mygo.WebViewOptions) (*mygo.WebView, error)) {
 				boundTabID = tabID
 				boundFactory = newWV
@@ -151,9 +187,11 @@ func TestDockPanelWindowKeepsLiveTabAndPreservesDraftOwner(t *testing.T) {
 			},
 		},
 		SessionPopoutHost: SessionPopoutHost{
-			OpenSession: func(sid string) {
-				openedSessions = append(openedSessions, sid)
-				a.CurrentID = sid
+			SessionActions: &stubSessionActions{
+				openSession: func(sid string) {
+					openedSessions = append(openedSessions, sid)
+					a.CurrentID = sid
+				},
 			},
 		},
 		PanelPopoutMetaHost: PanelPopoutMetaHost{
@@ -401,8 +439,9 @@ func TestPanelPopoutQueriesFocusOwnerUpdatePreviewRefreshAndCleanup(t *testing.T
 
 	h := &Host{
 		SessionPopoutHost: SessionPopoutHost{
-			ShowSession:      func(string) {},
-			SessionTitleByID: func(id string) string { return id },
+			SessionActions: &stubSessionActions{
+				titleByID: func(id string) string { return id },
+			},
 		},
 		PanelPopoutMetaHost: PanelPopoutMetaHost{
 			DetachPanelTab: func(tabID int, targetWindowID string) (statewf.PanelTabRef, bool) {

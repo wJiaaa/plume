@@ -145,7 +145,7 @@ func TestElementLevelFileDropRouting(t *testing.T) {
 	}
 	defer func() { h.app.panels.terminal.NewTerminal = origNewTerm }()
 
-	panelframe.NewTerminalTab(&h.app.App, &h.app.panels.frame)
+	panelframe.NewTerminalTab(&h.app.panels.frame)
 	h.applyUntil("终端面板就绪", func() bool {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

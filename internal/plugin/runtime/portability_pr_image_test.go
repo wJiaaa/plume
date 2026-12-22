@@ -37,6 +37,7 @@ import (
 	pluginhost "plume/internal/plugin/host"
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/media"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -398,24 +399,24 @@ type portabilityTempMediaOps struct {
 	mu     sync.Mutex
 	seq    int
 	clock  int64
-	metaBy map[string]capext.MediaMetaItem
+	metaBy map[string]media.MediaMetaItem
 }
 
 var (
-	_ capext.MediaOps     = (*portabilityTempMediaOps)(nil)
-	_ capext.MediaMetaOps = (*portabilityTempMediaOps)(nil)
+	_ media.MediaOps     = (*portabilityTempMediaOps)(nil)
+	_ media.MediaMetaOps = (*portabilityTempMediaOps)(nil)
 )
 
 func newPortabilityTempMediaOps(rootDir string) *portabilityTempMediaOps {
 	return &portabilityTempMediaOps{
 		rootDir: rootDir,
 		clock:   1_765_600_000,
-		metaBy:  make(map[string]capext.MediaMetaItem),
+		metaBy:  make(map[string]media.MediaMetaItem),
 	}
 }
 
 func (m *portabilityTempMediaOps) Save(_ context.Context, sessionID, mimeType string, data []byte) (string, error) {
-	targetSID, err := capext.AuthorizeMediaSession(sessionID, sessionID)
+	targetSID, err := media.AuthorizeMediaSession(sessionID, sessionID)
 	if err != nil {
 		return "", err
 	}
@@ -443,7 +444,7 @@ func (m *portabilityTempMediaOps) Save(_ context.Context, sessionID, mimeType st
 	ref := "media://" + targetSID + "/" + fileName
 
 	m.mu.Lock()
-	m.metaBy[ref] = capext.MediaMetaItem{
+	m.metaBy[ref] = media.MediaMetaItem{
 		MediaRef:      ref,
 		ThumbRef:      ref,
 		SessionID:     targetSID,
@@ -458,7 +459,7 @@ func (m *portabilityTempMediaOps) Save(_ context.Context, sessionID, mimeType st
 }
 
 func (m *portabilityTempMediaOps) Read(_ context.Context, sessionID, mediaRef string) (string, []byte, error) {
-	targetSID, fileName, err := capext.ValidateAuthorizedMediaRef(sessionID, mediaRef)
+	targetSID, fileName, err := media.ValidateAuthorizedMediaRef(sessionID, mediaRef)
 	if err != nil {
 		return "", nil, err
 	}
@@ -473,7 +474,7 @@ func (m *portabilityTempMediaOps) Read(_ context.Context, sessionID, mediaRef st
 }
 
 func (m *portabilityTempMediaOps) List(_ context.Context, sessionID string) ([]string, error) {
-	targetSID, err := capext.AuthorizeMediaSession(sessionID, sessionID)
+	targetSID, err := media.AuthorizeMediaSession(sessionID, sessionID)
 	if err != nil {
 		return nil, err
 	}
@@ -494,14 +495,14 @@ func (m *portabilityTempMediaOps) List(_ context.Context, sessionID string) ([]s
 	return out, nil
 }
 
-func (m *portabilityTempMediaOps) ListMeta(_ context.Context, sessionID string) ([]capext.MediaMetaItem, error) {
+func (m *portabilityTempMediaOps) ListMeta(_ context.Context, sessionID string) ([]media.MediaMetaItem, error) {
 	refs, err := m.List(context.Background(), sessionID)
 	if err != nil {
 		return nil, err
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	out := make([]capext.MediaMetaItem, 0, len(refs))
+	out := make([]media.MediaMetaItem, 0, len(refs))
 	for _, ref := range refs {
 		if item, ok := m.metaBy[ref]; ok {
 			out = append(out, item)
@@ -519,7 +520,7 @@ type portabilityImageModelOps struct {
 	media *portabilityTempMediaOps
 
 	mu    sync.Mutex
-	calls []capext.ModelImageRequest
+	calls []media.ModelImageRequest
 	dims  [][2]int
 }
 
@@ -540,7 +541,7 @@ func (m *portabilityImageModelOps) ScanUsage(context.Context, capext.UsageScanRe
 	return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "usage scan unused")
 }
 
-func (m *portabilityImageModelOps) GenerateImage(ctx context.Context, req capext.ModelImageRequest) (capext.ModelImageResponse, error) {
+func (m *portabilityImageModelOps) GenerateImage(ctx context.Context, req media.ModelImageRequest) (media.ModelImageResponse, error) {
 	m.mu.Lock()
 	idx := len(m.calls)
 	m.calls = append(m.calls, req)
@@ -549,7 +550,7 @@ func (m *portabilityImageModelOps) GenerateImage(ctx context.Context, req capext
 
 	sid := strings.TrimSpace(req.SessionID)
 	if sid == "" {
-		sid = capext.MediaNamespaceImageGen
+		sid = media.MediaNamespaceImageGen
 	}
 	pngBytes, err := encodeSolidPNG(dim[0], dim[1], color.NRGBA{
 		R: uint8((40 + idx*55) % 255),
@@ -558,15 +559,15 @@ func (m *portabilityImageModelOps) GenerateImage(ctx context.Context, req capext
 		A: 255,
 	})
 	if err != nil {
-		return capext.ModelImageResponse{}, err
+		return media.ModelImageResponse{}, err
 	}
 	savedRef, err := m.media.Save(ctx, sid, "image/png", pngBytes)
 	if err != nil {
-		return capext.ModelImageResponse{}, err
+		return media.ModelImageResponse{}, err
 	}
 	// 故意将返回宽高置 0，强制 ops/image 通过真实 media.rw/read 回读磁盘 PNG 字节并校验魔数与像素尺寸。
-	return capext.ModelImageResponse{
-		Images: []capext.ImageResult{{
+	return media.ModelImageResponse{
+		Images: []media.ImageResult{{
 			Ref:     savedRef,
 			MIME:    "image/png",
 			Caption: "revised: " + req.Prompt,
@@ -1550,7 +1551,7 @@ func main() {
 		if !attachRes.OK || len(attachRes.AttachMediaRefs) != 1 || attachRes.AttachMediaRefs[0] != childRef {
 			t.Fatalf("unexpected attach action response: %+v", attachRes)
 		}
-		validatedRefs, valErr := capext.ValidateAttachMediaRefs(mainSess.ID, attachRes.AttachMediaRefs, 0)
+		validatedRefs, valErr := media.ValidateAttachMediaRefs(mainSess.ID, attachRes.AttachMediaRefs, 0)
 		e2eMust(t, valErr, "ValidateAttachMediaRefs for builtin attach")
 		if len(validatedRefs) != 1 || validatedRefs[0] != childRef {
 			t.Fatalf("unexpected validated attach refs: %v", validatedRefs)
@@ -1558,7 +1559,7 @@ func main() {
 
 		annotPNG, err := encodeSolidPNG(20, 14, color.NRGBA{R: 250, G: 80, B: 60, A: 255})
 		e2eMust(t, err, "encode annotation 1 png")
-		annotRef, err := mediaOps.Save(ctx, capext.MediaNamespaceImageGen, "image/png", annotPNG)
+		annotRef, err := mediaOps.Save(ctx, media.MediaNamespaceImageGen, "image/png", annotPNG)
 		e2eMust(t, err, "save annotation 1 png")
 
 		annotRes := invokeMountedUIRPCJSON[pluginapi.MediaGalleryActionRequest, pluginapi.MediaGalleryActionResponse](
@@ -1741,13 +1742,13 @@ func main() {
 		if !attachRes.OK || len(attachRes.AttachMediaRefs) != 1 || attachRes.AttachMediaRefs[0] != grandRef {
 			t.Fatalf("unexpected sandbox attach response: %+v", attachRes)
 		}
-		if _, err := capext.ValidateAttachMediaRefs(mainSess.ID, attachRes.AttachMediaRefs, 0); err != nil {
+		if _, err := media.ValidateAttachMediaRefs(mainSess.ID, attachRes.AttachMediaRefs, 0); err != nil {
 			t.Fatalf("ValidateAttachMediaRefs failed in sandbox path: %v", err)
 		}
 
 		annot2PNG, err := encodeSolidPNG(18, 18, color.NRGBA{R: 50, G: 220, B: 140, A: 255})
 		e2eMust(t, err, "encode annotation 2 png")
-		annot2Ref, err := mediaOps.Save(ctx, capext.MediaNamespaceImageGen, "image/png", annot2PNG)
+		annot2Ref, err := mediaOps.Save(ctx, media.MediaNamespaceImageGen, "image/png", annot2PNG)
 		e2eMust(t, err, "save annotation 2 png")
 
 		annot2Res := invokeMountedUIRPCJSON[pluginapi.MediaGalleryActionRequest, pluginapi.MediaGalleryActionResponse](

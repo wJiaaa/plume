@@ -282,7 +282,7 @@ func TestU04ProjectMoveConsecutiveInterleavedRejectionAndFailure(t *testing.T) {
 		reloads := 0
 		a.RT = rtFail
 		a.PendingToasts = nil
-		host.ReloadSessions = func() { reloads++ }
+		host.SessionActions = &stubSessionActions{reloadSessions: func() { reloads++ }}
 		MoveSessionToProject(a, host, created.ID, "p2")
 		flushProjectDispatch(t, rtFail, dispatchCh)
 		if cur, _ := a.FindSession(created.ID); cur.ProjectID != "p1" || cur.CWD != dir1 {

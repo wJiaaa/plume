@@ -50,6 +50,18 @@ func TestBrandRecognitionAndThinkingOptions(t *testing.T) {
 	if len(opts) != 1 || opts[0].Value != llm.ThinkingOff {
 		t.Fatalf("不支持思考的模型应仅返回 Off 档：%+v", opts)
 	}
+	if ModelHasAdjustableThinking(false, nil) {
+		t.Fatal("不支持思考的模型 ModelHasAdjustableThinking 应为 false")
+	}
+	if ModelHasAdjustableThinking(true, []llm.ThinkingOption{{ID: llm.ThinkingHigh}}) {
+		t.Fatal("仅有单一固定档位的模型 ModelHasAdjustableThinking 应为 false")
+	}
+	if !ModelHasAdjustableThinking(true, nil) {
+		t.Fatal("支持思考且走默认档位表的模型 ModelHasAdjustableThinking 应为 true")
+	}
+	if !ModelHasAdjustableThinking(true, []llm.ThinkingOption{{ID: llm.ThinkingLow}, {ID: llm.ThinkingHigh}}) {
+		t.Fatal("支持多档思考的模型 ModelHasAdjustableThinking 应为 true")
+	}
 	if idx := ThinkingEffortIndex(llm.ThinkingHigh); idx != 3 {
 		t.Fatalf("ThinkingEffortIndex(high) = %d, want 3", idx)
 	}

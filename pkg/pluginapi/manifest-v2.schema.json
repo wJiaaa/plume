@@ -372,8 +372,8 @@
             }
           }
         },
-        "entry": { "type": "string", "pattern": "^ui/.+\\.html$" },
-        "presentation": { "enum": ["html", "declarative"] },
+        "entry": { "type": "string", "pattern": "^ui/.+\\.(html|tsx|ts)$" },
+        "presentation": { "enum": ["html", "declarative", "tsx"] },
         "icon": { "type": "string", "minLength": 1, "maxLength": 64 },
         "pageId": { "$ref": "#/$defs/tagName" },
         "modalSlotId": { "$ref": "#/$defs/tagName" },

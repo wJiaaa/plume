@@ -515,8 +515,8 @@ func (c *Controller) traceHost(shown bool, panelW float32) diagpanel.TraceHost {
 		}
 	}
 	titleFor := func(id string) string {
-		if id != "" && c.host != nil && c.host.SessionTitleByID != nil {
-			return c.host.SessionTitleByID(id)
+		if id != "" && c.host != nil && c.host.SessionActions != nil {
+			return c.host.SessionActions.SessionTitleByID(id)
 		}
 		return ""
 	}

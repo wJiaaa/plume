@@ -293,7 +293,7 @@
 | 层 | 位置 | 覆盖 |
 | :-- | :-- | :-- |
 | 插件内核 | `internal/plugin/builtin/collab/bots/` | 群组、成员、路由、项目、工作树、团队上下文、批准共享 |
-| 群聊视图 | `internal/app/state/extensions/views/collab/bots/` | 正文渲染、时间线、面板、动效 |
+| 群聊视图 | `internal/app/pluginviews/collab/bots/` | 正文渲染、时间线、面板、动效 |
 | 壳层全路径 | `internal/app/shell/bots_*_test.go` | 用真实原生组件跑完整流程，并断言界面 |
 
 壳层的主要场景：
@@ -315,7 +315,7 @@
 
 ```bash
 GOWORK=off go test -trimpath=false -p 1 ./internal/app/shell -run 'TestBots'
-GOWORK=off go test -trimpath=false -p 1 ./internal/plugin/builtin/collab/bots/... ./internal/app/state/extensions/views/collab/bots/...
+GOWORK=off go test -trimpath=false -p 1 ./internal/plugin/builtin/collab/bots/... ./internal/app/pluginviews/collab/bots/...
 ```
 
 重出截图：设置环境变量 `PLUME_DUMP_BOTS_GROUP_SHOTS=<输出目录>` 再跑上面的壳层测试，按场景输出浅色和深色截图。截图按八个问题检查：

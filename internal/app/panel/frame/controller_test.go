@@ -14,12 +14,16 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	panelfiles "plume/internal/app/panel/files"
+	panelpreview "plume/internal/app/panel/preview"
 	panelterminal "plume/internal/app/panel/terminal"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
 	statewf "plume/internal/app/state/workflow"
+	"plume/internal/core/session"
+	"plume/internal/core/workspace/project"
 	"plume/internal/infra/locales"
 	storageprefs "plume/internal/infra/storage/prefs"
 	"plume/internal/ui/tokens/icons"
@@ -643,7 +647,7 @@ func TestControllerDeleteSessionAndReconcileCatalogAndSnapshotIsolation(t *testi
 	if !ok {
 		t.Fatal("弹出待删除会话终端失败")
 	}
-	SetPanelMaximized(a, h, true)
+	SetPanelMaximized(h, true)
 	saveBefore := saveCalls()
 
 	ctrl.DeleteSession("sess-cat")
@@ -696,9 +700,9 @@ func TestControllerResizerDragZeroDiskWritesSingleCommitAndReset(t *testing.T) {
 		theme.Bind(ui.NewSignal(pal))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.Height(s.Fill))
-			BuildPanel(a, h, 420, 1, 0, false, false, 0)
+			BuildPanel(h, 420, 1, 0, false, false, 0)
 		})
-		resizerEl = BuildPanelResizer(a, h, 1100, 0, 420, kit.PanelMinWidth, 720, 1, 0, 0, widthSig, activeSig)
+		resizerEl = BuildPanelResizer(h, 1100, 0, 420, kit.PanelMinWidth, 720, 1, 0, 0, widthSig, activeSig)
 	}, 1100, 640, ui.TesterOptions{ReduceMotion: true})
 	defer tt.Close()
 	tt.Frame()
@@ -936,7 +940,7 @@ func TestControllerRenderPathReconcileHasZeroOwnedWrites(t *testing.T) {
 	tt := ui.NewTesterWith(func() {
 		theme.Bind(ui.NewSignal(pal))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-			BuildPanel(a, h, 420, 1, 0, true, false, 10)
+			BuildPanel(h, 420, 1, 0, true, false, 10)
 		})
 	}, 420, 620, ui.TesterOptions{ReduceMotion: true})
 	defer tt.Close()
@@ -950,6 +954,73 @@ func TestControllerRenderPathReconcileHasZeroOwnedWrites(t *testing.T) {
 	tt.Frame()
 	if popClosed != 1 || ctrl.IsPanelOpen() {
 		t.Fatalf("帧外延后对账应清理停用插件的停靠与弹出标签：popClosed=%d open=%v", popClosed, ctrl.IsPanelOpen())
+	}
+	assertP6ReactiveClean(t, tt)
+}
+
+func TestControllerCloseAddMenuClosesAllThreePopovers(t *testing.T) {
+	root := t.TempDir()
+	samplePath := filepath.Join(root, "notes.md")
+	if err := os.WriteFile(samplePath, []byte("# Notes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a := &state.App{
+		DataDir:   t.TempDir(),
+		CurrentID: "sess-close-popovers",
+		Prefs:     state.DefaultPreferences(),
+		Projects:  []project.Project{{ID: "p-close", Name: "demo", Path: root}},
+		Sessions:  []session.Summary{{ID: "sess-close-popovers", ProjectID: "p-close", CWD: root, Title: "close-popovers"}},
+	}
+	filesHost := &panelfiles.Host{}
+	previewHost := &panelpreview.Host{}
+	h := &Host{
+		Files:          filesHost,
+		Preview:        previewHost,
+		PopoutPanelTab: func(int) {},
+	}
+	ctrl := NewController(a, h)
+	a.Host.ClosePanelAddMenu = ctrl.CloseAddMenu
+	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-close-popovers"})
+
+	panelpreview.OpenFilePreview(a, previewHost, samplePath)
+	prevRef, ok := ctrl.ActiveTab()
+	if !ok || prevRef.Kind != string(state.PanelPreview) {
+		t.Fatalf("打开预览后应激活预览标签：ref=%+v ok=%v", prevRef, ok)
+	}
+
+	pal := kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5)
+	pal.Reduced = true
+	tt := ui.NewTesterWith(func() {
+		theme.Bind(ui.NewSignal(pal))
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			BuildPanel(h, 520, 1, 0, true, false, 10)
+		})
+	}, 520, 620, ui.TesterOptions{ReduceMotion: true})
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+	tt.Frame()
+
+	treeBtnLabel := locales.In("zh-Hans").MenuProjectFiles()
+	if err := tt.Click(treeBtnLabel); err != nil {
+		t.Fatalf("点击预览顶栏快捷文件树按钮 %q 失败：%v", treeBtnLabel, err)
+	}
+	tt.Frame()
+
+	ctrl.addMenuOpen = true
+	ctrl.addMenuIdx = 1
+	ctrl.startPane.CustomizeMenuOpen = true
+	ctrl.startPane.PluginsMenuOpen = true
+	if !ctrl.HasAddMenuOpen() || !ctrl.HasStartPaneMenuOpen() || !panelpreview.HasOpenTreePopover(previewHost, prevRef.ID) {
+		t.Fatalf("三类浮层前置均应开启：addMenu=%v startMenu=%v treePopover=%v",
+			ctrl.HasAddMenuOpen(), ctrl.HasStartPaneMenuOpen(), panelpreview.HasOpenTreePopover(previewHost, prevRef.ID))
+	}
+
+	// 叶子面板通过 app.Host.ClosePanelAddMenu 触发 CloseAddMenu，必须同步关闭三类浮层。
+	panelfiles.OpenFilesPanel(a, filesHost)
+	if ctrl.HasAddMenuOpen() || ctrl.addMenuIdx != -1 || ctrl.HasStartPaneMenuOpen() || panelpreview.HasOpenTreePopover(previewHost, prevRef.ID) {
+		t.Fatalf("CloseAddMenu 应同时关闭面板加号菜单、开始页浮层与预览文件树浮层：addMenu=%v addIdx=%d startMenu=%v treePopover=%v",
+			ctrl.HasAddMenuOpen(), ctrl.addMenuIdx, ctrl.HasStartPaneMenuOpen(), panelpreview.HasOpenTreePopover(previewHost, prevRef.ID))
 	}
 	assertP6ReactiveClean(t, tt)
 }

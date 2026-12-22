@@ -28,11 +28,16 @@ const (
 	minMomentumImpactVel   = float32(160)           // 低于此速度静默停稳边界不弹跳
 )
 
-// innerScrollClaim 按窗口上下文隔离，在 Pass 1 由内向外遍历同一笔 ScrollEvent 时记录内层可滚控件认领。
+// innerScrollClaim 按窗口上下文隔离，在 Pass 1 由内向外遍历同一笔 ScrollEvent 时记录内层可滚控件认领，
+// 并单独记录横向可滚容器认领，避免外层双指水平翻页手势误抢代码块、表格或编辑器的横向滚动。
 type innerScrollClaim struct {
 	at                time.Time
 	dx, dy            float32
 	precise, momentum bool
+	horizAt           time.Time
+	horizDX, horizDY  float32
+	horizPrecise      bool
+	horizMomentum     bool
 }
 
 var scrollClaimsByCtx sync.Map // map[*ui.Context]*innerScrollClaim
@@ -78,6 +83,36 @@ func (cl *innerScrollClaim) matched(now time.Time, ev ui.ScrollEvent) bool {
 	}
 	d := now.Sub(cl.at)
 	return d >= 0 && d < innerScrollClaimWindow && cl.dx == ev.DX && cl.dy == ev.DY && cl.precise == ev.Precise && cl.momentum == ev.Momentum
+}
+
+func (cl *innerScrollClaim) markHorizontal(now time.Time, ev ui.ScrollEvent) {
+	cl.horizAt = now
+	cl.horizDX = ev.DX
+	cl.horizDY = ev.DY
+	cl.horizPrecise = ev.Precise
+	cl.horizMomentum = ev.Momentum
+}
+
+func (cl *innerScrollClaim) matchedHorizontal(now time.Time, ev ui.ScrollEvent) bool {
+	if cl.horizAt.IsZero() {
+		return false
+	}
+	d := now.Sub(cl.horizAt)
+	return d >= 0 && d < innerScrollClaimWindow &&
+		cl.horizDX == ev.DX && cl.horizDY == ev.DY &&
+		cl.horizPrecise == ev.Precise && cl.horizMomentum == ev.Momentum
+}
+
+// MarkHorizontalScrollClaim 标记当前窗口的该笔滚动事件已被内层横向可滚控件（如编辑器/Diff 视图）认领，
+// 供外层双指水平导航手势识别器避让。
+func MarkHorizontalScrollClaim(c *ui.Context, now time.Time, ev ui.ScrollEvent) {
+	if c == nil {
+		c = ui.Current()
+	}
+	if c == nil {
+		return
+	}
+	sharedScrollClaim(c).markHorizontal(now, ev)
 }
 
 func scrollDir(dy float32) int {

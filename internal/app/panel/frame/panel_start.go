@@ -9,8 +9,6 @@ import (
 
 	"plume/internal/app/panel/frame/startpane"
 	"plume/internal/app/panel/git"
-	"plume/internal/app/panel/plan"
-	"plume/internal/app/panel/preview"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	stateprefs "plume/internal/app/state/prefs"
@@ -160,19 +158,30 @@ func (c *Controller) prepareStartPaneView(
 		scrollKey = fmt.Sprintf("%spanel-start-scroll-%d", keyPrefix, ref.ID)
 		startScroll = c.tabStartScroll(ref.ID)
 	}
-	openFile := func(path string) {
-		if c.host != nil && c.host.OpenFilePreview != nil {
-			c.host.OpenFilePreview(path)
-			return
+	// 因为开始页条目 OnClick 会随当前帧缓存，所以仅在宿主已注入时提供点击期动态读宿主字段的单轨分发；未注入时保持 nil。
+	var openFile func(string)
+	if c.host != nil && c.host.OpenFilePreview != nil {
+		openFile = func(path string) {
+			if c.host != nil && c.host.OpenFilePreview != nil {
+				c.host.OpenFilePreview(path)
+			}
 		}
-		preview.OpenFilePreview(c.app, c.host.Preview, path)
 	}
-	openPlan := func(targetSID, reqID, title, filePath, md string) {
-		if c.host != nil && c.host.OpenPlanPanel != nil {
-			c.host.OpenPlanPanel(targetSID, reqID, title, filePath, md)
-			return
+	var openPlan func(string, string, string, string, string)
+	if c.host != nil && c.host.OpenPlanPanel != nil {
+		openPlan = func(targetSID, reqID, title, filePath, md string) {
+			if c.host != nil && c.host.OpenPlanPanel != nil {
+				c.host.OpenPlanPanel(targetSID, reqID, title, filePath, md)
+			}
 		}
-		plan.OpenPlanPanel(c.app, c.host.Plan, targetSID, reqID, title, filePath, md)
+	}
+	var openSession func(string)
+	if c.host != nil && c.host.SessionActions != nil {
+		openSession = func(sessionID string) {
+			if c.host != nil && c.host.SessionActions != nil {
+				c.host.SessionActions.OpenSession(sessionID)
+			}
+		}
 	}
 	launchKind := func(kind state.PanelTabKind) {
 		if onLaunch != nil {
@@ -229,7 +238,7 @@ func (c *Controller) prepareStartPaneView(
 		OpenSubagentTask:    c.host.OpenSubagentTask,
 		OpenSideChatSession: c.host.OpenSideChatSession,
 		OpenPreviewArtifact: c.host.OpenPreviewArtifact,
-		OpenSession:         c.host.OpenSession,
+		OpenSession:         openSession,
 		OpenPluginSlot:      openPluginSlot,
 		CanOpenGitPanel:     cwd != "" && !c.isChatWorkspaceWithoutGit(cwd),
 	})

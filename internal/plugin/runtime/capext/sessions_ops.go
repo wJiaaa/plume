@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/capimpl"
 )
 
 const (
@@ -30,7 +31,7 @@ func (h *sessionHandler) decodeSessionAndRef(req capgate.Request, refName string
 		return nil, "", "", err
 	}
 	var in sessRefPayload
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, "", "", err
 	}
 	sid, err := resolveSessionID(in.SessionID, req.SessionID)
@@ -42,7 +43,7 @@ func (h *sessionHandler) decodeSessionAndRef(req capgate.Request, refName string
 		rawRef = in.WakeupID
 	}
 	ref := strings.TrimSpace(rawRef)
-	if !IsSafeID(ref) {
+	if !capimpl.IsSafeID(ref) {
 		return nil, "", "", pluginapi.NewError(pluginapi.CodeInvalidArgument, refName+" is required")
 	}
 	return ops, sid, ref, nil
@@ -55,9 +56,9 @@ func (h *sessionHandler) readJobOutput(ctx context.Context, req capgate.Request)
 	}
 	out, err := ops.JobOutput(ctx, sid, jobID)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(map[string]any{"sessionId": sid, "jobId": jobID, "output": out})
+	return capimpl.MarshalJSON(map[string]any{"sessionId": sid, "jobId": jobID, "output": out})
 }
 
 func (h *sessionHandler) writeStopJob(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -66,9 +67,9 @@ func (h *sessionHandler) writeStopJob(ctx context.Context, req capgate.Request) 
 		return nil, err
 	}
 	if err := ops.StopJob(ctx, sid, jobID); err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(map[string]any{"ok": true, "sessionId": sid, "jobId": jobID})
+	return capimpl.MarshalJSON(map[string]any{"ok": true, "sessionId": sid, "jobId": jobID})
 }
 
 func (h *sessionHandler) writeCancelWakeup(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -77,9 +78,9 @@ func (h *sessionHandler) writeCancelWakeup(ctx context.Context, req capgate.Requ
 		return nil, err
 	}
 	if err := ops.CancelWakeup(ctx, sid, wakeupID); err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(map[string]any{"ok": true, "sessionId": sid, "wakeupId": wakeupID})
+	return capimpl.MarshalJSON(map[string]any{"ok": true, "sessionId": sid, "wakeupId": wakeupID})
 }
 
 func (h *sessionHandler) writeScheduleWakeup(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -99,7 +100,7 @@ func (h *sessionHandler) writeScheduleWakeup(ctx context.Context, req capgate.Re
 		CronExpr     string  `json:"cronExpr,omitempty"`
 		Recurring    bool    `json:"recurring,omitempty"`
 	}
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	sid, err := resolveSessionID(in.SessionID, req.SessionID)
@@ -146,12 +147,12 @@ func (h *sessionHandler) writeScheduleWakeup(ctx context.Context, req capgate.Re
 		DelaySeconds: delaySec, CronExpr: cronExpr, Recurring: in.Recurring,
 	})
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 	if strings.TrimSpace(info.SessionID) == "" {
 		info.SessionID = sid
 	}
-	return MarshalJSON(map[string]any{"ok": true, "sessionId": sid, "wakeupId": info.ID, "wakeup": info})
+	return capimpl.MarshalJSON(map[string]any{"ok": true, "sessionId": sid, "wakeupId": info.ID, "wakeup": info})
 }
 
 func (h *sessionHandler) handleBgJobsTrack(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -180,9 +181,9 @@ func (h *sessionHandler) readActiveSession(ctx context.Context) (json.RawMessage
 	}
 	active, err := ops.ActiveSession(ctx)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(active)
+	return capimpl.MarshalJSON(active)
 }
 
 func (h *sessionHandler) handleWakeupsSchedule(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -293,7 +294,7 @@ func (h *sessionHandler) handleParentEnqueue(ctx context.Context, req capgate.Re
 		ParentSessionID *string `json:"parentSessionId,omitempty"`
 		Text            string  `json:"text"`
 	}
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	target := in.SessionID
@@ -318,18 +319,18 @@ func (h *sessionHandler) handleParentEnqueue(ctx context.Context, req capgate.Re
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown parent.enqueue action %q", req.Action))
 	}
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 	res := map[string]any{"ok": true, "sessionId": sid}
 	if turnID != "" {
 		res["turnId"] = turnID
 	}
-	return MarshalJSON(res)
+	return capimpl.MarshalJSON(res)
 }
 
 func validateParentEnqueueRequest(req pluginapi.ParentEnqueueRequest, action string) (string, string, error) {
 	parentID := pickFirst(req.ParentSessionID, req.SessionID)
-	if !IsSafeID(parentID) {
+	if !capimpl.IsSafeID(parentID) {
 		return "", "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "parent.enqueue "+action+" requires valid parentSessionId")
 	}
 	text, err := validateText(req.Text, "parent.enqueue")

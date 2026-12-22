@@ -81,7 +81,7 @@ func TestCleanupSessionPanelsClosesAllPopoutWindows(t *testing.T) {
 	popForSession := func(sid string) {
 		h.app.CurrentID = sid
 		h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: sid})
-		ref, ok := panelframe.NewTerminalTab(&h.app.App, &h.app.panels.frame)
+		ref, ok := panelframe.NewTerminalTab(&h.app.panels.frame)
 		if !ok {
 			t.Fatalf("创建会话 %q 终端标签失败", sid)
 		}
@@ -135,7 +135,7 @@ func TestDeleteAllArchivedCleansPopoutPanelsAndCancelsRunning(t *testing.T) {
 	h.app.SessionWindows[s.ID] = &state.SessionPopoutWindow{SessionID: s.ID, Win: sw}
 	h.app.panelCtrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: s.ID})
 	for range 2 {
-		ref, ok := panelframe.NewTerminalTab(&h.app.App, &h.app.panels.frame)
+		ref, ok := panelframe.NewTerminalTab(&h.app.panels.frame)
 		if !ok {
 			t.Fatal("创建归档会话弹出终端失败")
 		}

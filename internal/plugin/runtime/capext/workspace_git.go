@@ -13,6 +13,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/workspace"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/capimpl"
 )
 
 const (
@@ -34,7 +35,7 @@ func (g *extGateway) handleWorkspaceGit(ctx context.Context, req capgate.Request
 		Limit         int
 		Args          []string
 	}
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	action := strings.ToLower(strings.TrimSpace(req.Action))
@@ -53,7 +54,7 @@ func (g *extGateway) handleWorkspaceGit(ctx context.Context, req capgate.Request
 		if action == "status" {
 			res, err := g.deps.GitOps.Status(ctx, absCWD)
 			if err != nil {
-				return nil, MapErr(ctx, err)
+				return nil, capimpl.MapErr(ctx, err)
 			}
 			return normalizeGitStatusResponse(res)
 		}
@@ -63,7 +64,7 @@ func (g *extGateway) handleWorkspaceGit(ctx context.Context, req capgate.Request
 				return nil, err
 			}
 			diff, err := g.deps.GitOps.Diff(ctx, absCWD, in.Staged, safePath)
-			return marshalResult(ctx, map[string]any{"output": diff, "diff": diff, "cwd": absCWD, "staged": in.Staged}, "{}", err)
+			return capimpl.MarshalResult(ctx, map[string]any{"output": diff, "diff": diff, "cwd": absCWD, "staged": in.Staged}, "{}", err)
 		}
 		if in.Limit < 0 {
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "git log limit must be non-negative")
@@ -73,7 +74,7 @@ func (g *extGateway) handleWorkspaceGit(ctx context.Context, req capgate.Request
 		}
 		res, err := g.deps.GitOps.Log(ctx, absCWD, min(in.Limit, extMaxGitLogLimit))
 		if err != nil {
-			return nil, MapErr(ctx, err)
+			return nil, capimpl.MapErr(ctx, err)
 		}
 		return normalizeGitLogResponse(res)
 	case "commit", "push", "pull", "fetch", "checkout", "switch", "reset", "clean", "add",
@@ -156,18 +157,18 @@ func applyGitReadArgs(action string, args []string, staged *bool, diffPath *stri
 
 func normalizeGitStatusResponse(res any) (json.RawMessage, error) {
 	if res == nil {
-		return MarshalJSON(map[string]any{"output": ""})
+		return capimpl.MarshalJSON(map[string]any{"output": ""})
 	}
 	if s, ok := res.(string); ok {
-		return MarshalJSON(map[string]any{"output": s})
+		return capimpl.MarshalJSON(map[string]any{"output": s})
 	}
-	raw, err := MarshalJSON(res)
+	raw, err := capimpl.MarshalJSON(res)
 	if err != nil {
 		return nil, err
 	}
 	var obj map[string]any
 	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
-		return MarshalJSON(map[string]any{"output": string(raw)})
+		return capimpl.MarshalJSON(map[string]any{"output": string(raw)})
 	}
 	out := map[string]any{}
 	branch := gitMapString(obj, "branch", "Branch")
@@ -198,17 +199,17 @@ func normalizeGitStatusResponse(res any) (json.RawMessage, error) {
 		}
 	}
 	out["output"] = output
-	return MarshalJSON(out)
+	return capimpl.MarshalJSON(out)
 }
 
 func normalizeGitLogResponse(res any) (json.RawMessage, error) {
 	if res == nil {
-		return MarshalJSON(map[string]any{"output": "", "entries": []any{}})
+		return capimpl.MarshalJSON(map[string]any{"output": "", "entries": []any{}})
 	}
 	if s, ok := res.(string); ok {
-		return MarshalJSON(map[string]any{"output": s, "entries": []any{}})
+		return capimpl.MarshalJSON(map[string]any{"output": s, "entries": []any{}})
 	}
-	raw, err := MarshalJSON(res)
+	raw, err := capimpl.MarshalJSON(res)
 	if err != nil {
 		return nil, err
 	}
@@ -224,17 +225,17 @@ func normalizeGitLogResponse(res any) (json.RawMessage, error) {
 			if output == "" {
 				output = formatGitLogEntries(entries)
 			}
-			return MarshalJSON(map[string]any{"output": output, "entries": entries})
+			return capimpl.MarshalJSON(map[string]any{"output": output, "entries": entries})
 		}
 	}
 	var entries []any
 	if err := json.Unmarshal(trimmed, &entries); err != nil {
-		return MarshalJSON(map[string]any{"output": string(trimmed), "entries": []any{}})
+		return capimpl.MarshalJSON(map[string]any{"output": string(trimmed), "entries": []any{}})
 	}
 	if entries == nil {
 		entries = []any{}
 	}
-	return MarshalJSON(map[string]any{"output": formatGitLogEntries(entries), "entries": entries})
+	return capimpl.MarshalJSON(map[string]any{"output": formatGitLogEntries(entries), "entries": entries})
 }
 
 func formatGitLogEntries(entries []any) string {

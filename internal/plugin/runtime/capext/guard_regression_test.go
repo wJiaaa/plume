@@ -23,7 +23,7 @@ func TestCapextContextGuardAndRejectSymlinksRegression(t *testing.T) {
 	caller := capgate.CallerIdentity{
 		PluginID: "com.example.capext.guard",
 		Capabilities: []pluginapi.CapabilityGrant{
-			{Name: CapEngineList},
+			{Name: pluginapi.CapEngineList},
 			{Name: pluginapi.CapSessionsRead},
 		},
 	}
@@ -40,8 +40,8 @@ func TestCapextContextGuardAndRejectSymlinksRegression(t *testing.T) {
 		act  string
 		want pluginapi.Code
 	}{
-		{"engine_list_cancelled", cancelCtx, CapEngineList, "list", pluginapi.CodeCancelled},
-		{"engine_list_deadline", deadlineCtx, CapEngineList, "list", pluginapi.CodeDeadlineExceeded},
+		{"engine_list_cancelled", cancelCtx, pluginapi.CapEngineList, "list", pluginapi.CodeCancelled},
+		{"engine_list_deadline", deadlineCtx, pluginapi.CapEngineList, "list", pluginapi.CodeDeadlineExceeded},
 		{"sessions_read_cancelled", cancelCtx, pluginapi.CapSessionsRead, "list", pluginapi.CodeCancelled},
 		{"sessions_read_deadline", deadlineCtx, pluginapi.CapSessionsRead, "list", pluginapi.CodeDeadlineExceeded},
 	} {
@@ -67,7 +67,7 @@ func TestCapextContextGuardAndRejectSymlinksRegression(t *testing.T) {
 		want pluginapi.Code
 	}{
 		{"direct_engine_list_cancelled", func() error {
-			_, e := handleEngineList(cancelCtx, deps, capgate.Request{Caller: caller, Capability: CapEngineList, Action: "list"})
+			_, e := handleEngineList(cancelCtx, deps, capgate.Request{Caller: caller, Capability: pluginapi.CapEngineList, Action: "list"})
 			return e
 		}(), pluginapi.CodeCancelled},
 		{"direct_sessions_read_deadline", func() error {

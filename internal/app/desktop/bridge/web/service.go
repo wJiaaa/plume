@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+
+	"plume/internal/app/desktop/bridge/web/chromesync"
 )
 
 // ServiceOptions 显式注入桌面宿主与壳层回调，严禁在生产结构体中持有 *state.App。
@@ -40,9 +42,9 @@ type ServiceOptions struct {
 	OnBrowserPageMeta    func(sessionID, tabID string)
 	OnBrowserPopupLogin  func(sessionID, tabID string, res PopupLoginResult)
 	OnBrowserRevealPanel func(sessionID string)
-	OnChromeSyncStatus   func(ChromeSyncStatus)
+	OnChromeSyncStatus   func(chromesync.ChromeSyncStatus)
 	PageDriver           PageDriver
-	ChromeCookieReader   ChromeCookieReader
+	ChromeCookieReader   chromesync.ChromeCookieReader
 	Now                  func() time.Time
 	PopupSettle          func(ctx context.Context, opener PopupOpener) (PageSnapshot, error)
 }
@@ -121,7 +123,7 @@ type Service struct {
 	previewHost     *PreviewHost
 	browserSettings *BrowserSettingsStore
 	browserMgr      *BrowserManager
-	browserSyncer   *ChromeSyncer
+	browserSyncer   *chromesync.ChromeSyncer
 	cleanupIndexErr atomic.Pointer[error]
 	searchRunner    *SearchRunner
 }
@@ -161,7 +163,7 @@ func NewService(opts ServiceOptions) *Service {
 	if svc.ownedDriver != nil {
 		svc.ownedDriver.SetApprovedOriginChecker(svc.browserMgr.IsOriginApproved)
 	}
-	svc.browserSyncer = NewChromeSyncer(opts.ChromeCookieReader, svc.driver)
+	svc.browserSyncer = chromesync.NewChromeSyncer(opts.ChromeCookieReader, svc.driver)
 	if opts.OnChromeSyncStatus != nil {
 		svc.browserSyncer.SetOnStatus(opts.OnChromeSyncStatus)
 	}
@@ -183,7 +185,7 @@ func (s *Service) BrowserSettings() *BrowserSettingsStore { return s.browserSett
 func (s *Service) BrowserManager() *BrowserManager { return s.browserMgr }
 
 // ChromeSyncer 返回 macOS Chrome Cookie 单向同步调度器。
-func (s *Service) ChromeSyncer() *ChromeSyncer { return s.browserSyncer }
+func (s *Service) ChromeSyncer() *chromesync.ChromeSyncer { return s.browserSyncer }
 
 // SearchRunner 返回 2 槽后台 WebView 搜索与动态页渲染执行器。
 func (s *Service) SearchRunner() *SearchRunner { return s.searchRunner }

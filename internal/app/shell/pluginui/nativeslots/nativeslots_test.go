@@ -536,3 +536,183 @@ func TestFooterSlotWarmupBreakdown(t *testing.T) {
 	}
 	t.Logf("footer warmup breakdown: mount_dispatch=%v first_doc_to_open=%v", mountElapsed, renderElapsed)
 }
+
+func TestTSXModalOpensWithoutSkeletonTimeoutAndUnmountsOnClose(t *testing.T) {
+	const (
+		pid    = "com.plumeai.skin-studio"
+		gen    = "g1"
+		slotID = "studio"
+	)
+	surfaces := pluginsurface.NewState(nil)
+	var (
+		renderCalls  int
+		unmountCalls int
+		unmountReas  string
+		declMounts   int
+	)
+	var ctrl *Controller
+	ctrl = New(Host{
+		Surfaces: surfaces,
+		ModalSlots: func() []ModalSlotItem {
+			return []ModalSlotItem{{
+				PluginID:     pid,
+				Origin:       "local",
+				DisplayName:  "换肤工坊",
+				Generation:   gen,
+				SlotID:       slotID,
+				Title:        "换肤工坊",
+				Icon:         "palette",
+				Presentation: pluginapi.PresentationTSX,
+				Entry:        "ui/StudioModal.tsx",
+			}}
+		},
+		MountSlot: func(_, _, _, _ string, _ pluginapi.UISlotKind) {
+			declMounts++
+		},
+		RenderTSXModal: func(item ModalSlotItem) {
+			renderCalls++
+			ui.Column().Key("tsx-modal-stub").Children(func() {
+				ui.Text("TSX Studio Ready: " + item.Entry)
+			})
+		},
+		UnmountTSXModal: func(_ string, reason string) {
+			unmountCalls++
+			unmountReas = reason
+		},
+		TSXModalStyle: func(_ string) (float32, float32, string, bool) {
+			return 720, 780, "translucent", true
+		},
+		ReduceMotion: func() bool { return true },
+	})
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.ApplyContext(pal.Peek())
+		ctrl.BuildModalOverlay()
+	}, 960, 720)
+	defer tt.Close()
+
+	if !ctrl.OpenModal(pid, slotID) {
+		t.Fatal("OpenModal should open TSX modal slot")
+	}
+	tt.Frame()
+	if declMounts != 0 {
+		t.Fatalf("TSX modal must not trigger declarative MountSlot, got %d", declMounts)
+	}
+	if renderCalls != 1 {
+		t.Fatalf("expected RenderTSXModal called once, got %d", renderCalls)
+	}
+	if !tt.HasText("TSX Studio Ready: ui/StudioModal.tsx") {
+		t.Fatalf("missing TSX modal body; texts=%q", tt.Texts())
+	}
+
+	// 超过 5s 后也不应触发声明式加载超时骨架，且 RefreshModalStyle 不应重建 TSX 表面。
+	tt.Advance(ModalSkeletonTimeout + 200*time.Millisecond)
+	ctrl.RefreshModalStyle()
+	tt.Frame()
+	if renderCalls != 1 {
+		t.Fatalf("RefreshModalStyle must not remount TSX modal, renderCalls=%d", renderCalls)
+	}
+	if tt.HasText("重试") {
+		t.Fatalf("TSX modal must never show declarative timeout fallback; texts=%q", tt.Texts())
+	}
+
+	// 关闭模态窗必须调用 UnmountTSXModal。
+	ctrl.CloseModal(pid, slotID)
+	tt.Frame()
+	if ctrl.HasModalOpen() {
+		t.Fatal("modal should be closed")
+	}
+	if unmountCalls != 1 || unmountReas != "modal_closed" {
+		t.Fatalf("expected UnmountTSXModal(modal_closed) once, got count=%d reason=%q", unmountCalls, unmountReas)
+	}
+}
+
+func TestTSXModalPreservesContentAndTranslucentStyleDuringExitAnimation(t *testing.T) {
+	const (
+		pid    = "com.plumeai.skin-studio"
+		gen    = "g1"
+		slotID = "studio"
+	)
+	surfaces := pluginsurface.NewState(nil)
+	var (
+		renderCalls  int
+		unmountCalls int
+		unmountReas  string
+	)
+	ctrl := New(Host{
+		Surfaces: surfaces,
+		ModalSlots: func() []ModalSlotItem {
+			return []ModalSlotItem{{
+				PluginID:     pid,
+				Origin:       "local",
+				DisplayName:  "换肤工坊",
+				Generation:   gen,
+				SlotID:       slotID,
+				Title:        "换肤工坊",
+				Icon:         "palette",
+				Presentation: pluginapi.PresentationTSX,
+				Entry:        "ui/StudioModal.tsx",
+			}}
+		},
+		RenderTSXModal: func(_ ModalSlotItem) {
+			renderCalls++
+			ui.Column().Key("tsx-exit-stub").Children(func() {
+				ui.Text("TSX Live Body During Exit")
+			})
+		},
+		UnmountTSXModal: func(_ string, reason string) {
+			unmountCalls++
+			unmountReas = reason
+		},
+		TSXModalStyle: func(_ string) (float32, float32, string, bool) {
+			return 660, 760, "translucent", true
+		},
+		ReduceMotion: func() bool { return false },
+	})
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(true, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.ApplyContext(pal.Peek())
+		ctrl.BuildModalOverlay()
+	}, 960, 720)
+	defer tt.Close()
+
+	if !ctrl.OpenModal(pid, slotID) {
+		t.Fatal("OpenModal should open TSX modal")
+	}
+	tt.Advance(260 * time.Millisecond)
+	if !tt.HasText("TSX Live Body During Exit") {
+		t.Fatalf("expected TSX modal rendered; texts=%q", tt.Texts())
+	}
+
+	// 关闭后退场动画进行中（30ms）：HasModalOpen 立即为 false，但内容不得秒空、暗幕快照须保持 translucent、且尚未提前卸载 TSX。
+	ctrl.CloseModal(pid, slotID)
+	tt.Advance(30 * time.Millisecond)
+	if ctrl.HasModalOpen() {
+		t.Fatal("HasModalOpen must immediately report false on close")
+	}
+	if !tt.HasText("TSX Live Body During Exit") {
+		t.Fatalf("modal body vanished before exit animation completed; texts=%q", tt.Texts())
+	}
+	if ctrl.closingModal == nil || !ctrl.closingModal.translucent {
+		t.Fatalf("expected closingModal translucent snapshot preserved during exit, got %+v", ctrl.closingModal)
+	}
+	if unmountCalls != 0 {
+		t.Fatalf("TSX instance must not unmount before exit animation finishes, got %d", unmountCalls)
+	}
+	if renderCalls != 1 {
+		t.Fatalf("exit animation must not rebuild TSX content, got renderCalls=%d", renderCalls)
+	}
+
+	// 退场动画完成后（再推进 400ms）：Overlay 卸载并精准触发一次 UnmountTSXModal。
+	tt.Advance(400 * time.Millisecond)
+	if unmountCalls != 1 || unmountReas != "modal_closed" {
+		t.Fatalf("expected single deferred UnmountTSXModal(modal_closed) after exit, got count=%d reason=%q", unmountCalls, unmountReas)
+	}
+	if ctrl.closingModal != nil {
+		t.Fatalf("expected closingModal cleared after exit, got %+v", ctrl.closingModal)
+	}
+}

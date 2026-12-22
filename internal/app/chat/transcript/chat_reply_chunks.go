@@ -105,9 +105,9 @@ func transcriptAppBuildFlags(a *state.App, v *state.SessionView, isChild bool) t
 			f.stripFollowup = false
 		}
 	}
-	if a.PluginSurfaces != nil && a.PluginSurfaces.HasReplyTransforms() {
-		f.replyTransformVer = a.PluginSurfaces.ReplyTransformVersion()
-		f.replyTransform = a.PluginSurfaces.ApplyReplyTransforms
+	if a.PluginRules.HasReplyTransforms() {
+		f.replyTransformVer = a.PluginRules.ReplyTransformVersion()
+		f.replyTransform = a.PluginRules.ApplyReplyTransforms
 	}
 	return f
 }

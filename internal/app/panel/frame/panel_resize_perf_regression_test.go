@@ -141,7 +141,7 @@ func TestUI11LargeMarkdownPreviewVirtualizesAndSurvives60Resizes(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
-			BuildPanelLive(a, h, PanelLiveLayout{
+			BuildPanelLive(h, PanelLiveLayout{
 				InnerPanelW:    panelWSig.Get,
 				PanelProgress:  func() float32 { return 1 },
 				MaxProgress:    func() float32 { return 0 },
@@ -231,10 +231,10 @@ func TestUI11LargeSoftWrapCodePreviewFreezesWidthDuring60Resizes(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
-			BuildPanelLive(a, h, PanelLiveLayout{
+			BuildPanelLive(h, PanelLiveLayout{
 				InnerPanelW: func() float32 {
 					_ = panelWSig.Get()
-					pw, _, _ := PanelWidthFor(a, h, 1280, 0)
+					pw, _, _ := PanelWidthFor(h, 1280, 0)
 					return pw
 				},
 				PanelProgress:  func() float32 { return 1 },
@@ -243,7 +243,7 @@ func TestUI11LargeSoftWrapCodePreviewFreezesWidthDuring60Resizes(t *testing.T) {
 				Compact:        func() bool { return false },
 				ToggleRightPad: func() float32 { return 42 },
 			})
-			resizerEl = BuildPanelResizer(a, h, 1280, 0, 500, kit.PanelMinWidth, 860, 1, 0, 0, panelWSig, edgeSig)
+			resizerEl = BuildPanelResizer(h, 1280, 0, 500, kit.PanelMinWidth, 860, 1, 0, 0, panelWSig, edgeSig)
 		})
 	}, 1280, 760)
 	tester.SetLocale("zh-Hans")
@@ -329,7 +329,7 @@ func TestUI11PanelTopRowLiveZeroRebuildDuring60Resizes(t *testing.T) {
 	tester := ui.NewTester(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(36)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
-			BuildPanelTopRowLive(a, h, PanelTopRowLiveLayout{
+			BuildPanelTopRowLive(h, PanelTopRowLiveLayout{
 				PanelW:        panelWSig.Get,
 				PanelProgress: func() float32 { return 1 },
 				MaxProgress:   func() float32 { return 0 },
@@ -380,7 +380,7 @@ func TestUI04ActiveLastPanelTabFullyRevealedInsideNarrowHeader(t *testing.T) {
 
 	tester := ui.NewTester(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Background(p.Shell)).Children(func() {
-			BuildPanelTopRowLive(a, h, PanelTopRowLiveLayout{
+			BuildPanelTopRowLive(h, PanelTopRowLiveLayout{
 				PanelW:        func() float32 { return 340 },
 				PanelProgress: func() float32 { return 1 },
 				MaxProgress:   func() float32 { return 0 },

@@ -258,6 +258,11 @@ func TableCellPaddingEm(density TableDensity) [2]float32 {
 	}
 }
 
+// BodyTextColor 返回随明暗连续过渡的 Markdown 正文主文本色（浅色保持 88% 柔和混合，深色提升至 92% 增强清晰度）。
+func BodyTextColor(p theme.Palette) s.Color {
+	return p.Shell.Mix(p.Ink, theme.Lerp(0.88, 0.92, p.DarkMix))
+}
+
 // RuleColor 返回按强弱档位解析后的分割线颜色；Hidden 返回零值色。
 func RuleColor(p theme.Palette, strength RuleStrength) s.Color {
 	switch strength {

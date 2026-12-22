@@ -224,7 +224,7 @@ func TestPluginV2AllEightUISlotsWiringAndSecurityGuards(t *testing.T) {
 		t.Fatal("expected CleanupDocumentViewer called when switching preview to ShowSource")
 	}
 	beforeCloseClean := len(stub.cleanedDocViewers)
-	panelframe.ClosePanelTab(&h.app.App, &h.app.panels.frame, tab.ID)
+	panelframe.ClosePanelTab(&h.app.panels.frame, tab.ID)
 	if len(stub.cleanedDocViewers) <= beforeCloseClean {
 		t.Fatal("expected CleanupDocumentViewer called when closing preview tab")
 	}
@@ -348,7 +348,7 @@ func TestPluginV2ReplyTransformDisplayOnlyAndOriginalPreserved(t *testing.T) {
 	_ = chattranscript.SessionTranscriptItemsCachedForApp(&h.app.App, sv, false, false, false)
 	sigBefore := sv.TranscriptCacheSig
 
-	h.app.PluginSurfaces.SetReplyTransformRules("vendor.mask", []uischema.ReplyTransformRule{
+	h.app.PluginRules.SetReplyTransformRules("vendor.mask", []uischema.ReplyTransformRule{
 		{ID: "mask-secret", Match: "SECRET_VAL", Replace: "MASKED_VAL", Scope: uischema.ReplyScopeProse},
 	})
 	h.app.Signals.Notify()
@@ -379,7 +379,7 @@ func TestPluginV2TerminalOpenerAndRunnerWiring(t *testing.T) {
 	h.app.panels.terminal.RunInTerminal = stub.RunInTerminal
 
 	// 1. terminal_opener 返回 handled=true 时接管，不打开内置终端标签。
-	panelframe.AddTerminalTab(&h.app.App, &h.app.panels.frame)
+	panelframe.AddTerminalTab(&h.app.panels.frame)
 	if len(stub.openTermReqs) != 1 {
 		t.Fatalf("expected terminal_opener called once, got %d", len(stub.openTermReqs))
 	}
@@ -389,7 +389,7 @@ func TestPluginV2TerminalOpenerAndRunnerWiring(t *testing.T) {
 
 	// 2. terminal_opener 返回 handled=true + error 时弹 Toast 且仍不误开内置终端。
 	stub.openTermErr = errors.New("iterm bridge offline")
-	panelframe.AddTerminalTab(&h.app.App, &h.app.panels.frame)
+	panelframe.AddTerminalTab(&h.app.panels.frame)
 	if len(h.panelTabs()) != 0 {
 		t.Fatalf("expected no built-in terminal tab on handled error, got %d", len(h.panelTabs()))
 	}
@@ -405,7 +405,7 @@ func TestPluginV2TerminalOpenerAndRunnerWiring(t *testing.T) {
 
 	// 4. terminal_opener 返回 handled=false 时自动回退打开内置终端标签。
 	stub.openTermHandled, stub.openTermErr = false, nil
-	panelframe.AddTerminalTab(&h.app.App, &h.app.panels.frame)
+	panelframe.AddTerminalTab(&h.app.panels.frame)
 	if tabs := h.panelTabs(); len(tabs) != 1 || tabs[0].Kind != string(state.PanelTerminal) {
 		t.Fatalf("expected fallback to built-in terminal tab when opener returns handled=false, got %+v", tabs)
 	}

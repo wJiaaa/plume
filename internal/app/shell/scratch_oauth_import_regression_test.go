@@ -146,7 +146,7 @@ func TestChatGPTOAuthEntryAndVaultBannerAndLegacyImportPreview(t *testing.T) {
 	h.app.Host.NewPopoutWindow = func(mygo.WindowOptions) state.PopoutWindow {
 		return focusedStubPopoutWindow{}
 	}
-	panelframe.NewTerminalTab(&h.app.App, &h.app.panels.frame)
+	panelframe.NewTerminalTab(&h.app.panels.frame)
 	popTab, ok := h.activePanelTab()
 	if !ok {
 		t.Fatal("应存在可弹出的面板标签")

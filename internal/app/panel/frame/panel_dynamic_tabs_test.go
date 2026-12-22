@@ -121,10 +121,10 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				ui.DynamicOn(popoutTabSig.Get, func(popTab statewf.PanelTabRef) {
 					if popTab.Valid() {
-						BuildSinglePanelTabContent(a, h, popTab, 0)
+						BuildSinglePanelTabContent(h, popTab, 0)
 						return
 					}
-					BuildPanel(a, h, 380, 1, 0, true, false, 10)
+					BuildPanel(h, 380, 1, 0, true, false, 10)
 				})
 			})
 		})
@@ -139,17 +139,17 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	}
 
 	// 2. 打开单实例插件面板 subagents：替换开始页，显式收到激活舞台会话 sess-right 及 CWD/尺寸，不隐式误用 a.CurrentID。
-	LaunchPanelKind(a, h, state.PanelTabKind("subagents"))
+	LaunchPanelKind(h, state.PanelTabKind("subagents"))
 	tester.Frame()
 	tester.Frame()
 	tab, ok := ctrl.ActiveTab()
 	if !ok || tab.Kind != "subagents" {
 		t.Fatalf("应激活 subagents 标签，实际 %+v ok=%v", tab, ok)
 	}
-	if gotLabel := TabLabelFor(a, h, tab, locales.In("zh-Hans")); gotLabel != "子智能体" {
+	if gotLabel := TabLabelFor(h, tab, locales.In("zh-Hans")); gotLabel != "子智能体" {
 		t.Fatalf("TabLabelFor 应返回插件标题，got=%q", gotLabel)
 	}
-	if gotIcon := TabIconFor(a, h, tab); gotIcon != icons.Sparkles {
+	if gotIcon := TabIconFor(h, tab); gotIcon != icons.Sparkles {
 		t.Fatalf("TabIconFor 应返回插件图标 Sparkles")
 	}
 	if len(plug.reqs) == 0 {
@@ -164,20 +164,20 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 	}
 
 	// 3. 验证 PanelConsumesEscapeWithHost 派发至插件。
-	escConsumed := PanelConsumesEscapeWithHost(a, h)
+	escConsumed := PanelConsumesEscapeWithHost(h)
 	if !escConsumed || plug.consumeCalls == 0 {
 		t.Fatalf("PanelConsumesEscapeWithHost 应派发至对应插件，consumed=%v calls=%d", escConsumed, plug.consumeCalls)
 	}
 
 	// 4. 多实例面板 side-chat 可打开多个标签；单实例 subagents 再次启动只聚焦不重复新建。
-	LaunchPanelKind(a, h, state.PanelTabKind("subagents"))
+	LaunchPanelKind(h, state.PanelTabKind("subagents"))
 	tester.Frame()
 	if snap := ctrl.LayoutSnapshot("sess-right"); len(snap.Tabs) != 1 {
 		t.Fatalf("单实例插件面板不应重复新建标签，count=%d", len(snap.Tabs))
 	}
-	LaunchPanelKind(a, h, state.PanelTabKind("side-chat"))
+	LaunchPanelKind(h, state.PanelTabKind("side-chat"))
 	tester.Frame()
-	LaunchPanelKind(a, h, state.PanelTabKind("side-chat"))
+	LaunchPanelKind(h, state.PanelTabKind("side-chat"))
 	tester.Frame()
 	snap3 := ctrl.LayoutSnapshot("sess-right")
 	if len(snap3.Tabs) != 3 {
@@ -186,7 +186,7 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 
 	// 5. 关闭一个 side-chat 标签时应触发 CleanupPanelTab(tabID, kind)。
 	closingID := snap3.Tabs[2].ID
-	ForceClosePanelTab(a, h, closingID)
+	ForceClosePanelTab(h, closingID)
 	tester.Frame()
 	if len(plug.cleaned) != 1 || plug.cleaned[0] != fmt.Sprintf("%d:side-chat", closingID) {
 		t.Fatalf("关闭插件标签应触发 CleanupPanelTab，got=%v", plug.cleaned)
@@ -217,16 +217,16 @@ func TestDynamicPluginPanelTabsLifecycleAndGracefulDisable(t *testing.T) {
 
 	// 7. 内建面板（终端/文件/Git/Trace）零回归验证。
 	termRef := statewf.PanelTabRef{ID: 99, Kind: string(state.PanelTerminal)}
-	if TabIconFor(a, h, termRef) != icons.SquareTerminal {
+	if TabIconFor(h, termRef) != icons.SquareTerminal {
 		t.Fatal("内建终端面板图标不应回归")
 	}
-	if got := TabLabelFor(a, h, statewf.PanelTabRef{ID: 100, Kind: string(state.PanelGit)}, locales.In("zh-Hans")); got != "Git" {
+	if got := TabLabelFor(h, statewf.PanelTabRef{ID: 100, Kind: string(state.PanelGit)}, locales.In("zh-Hans")); got != "Git" {
 		t.Fatalf("内建 Git 面板标题不应回归，got=%q", got)
 	}
 
 	// 8. 热停用插件后：已打开的动态插件标签应优雅退场，不 panic、不回落终端。
 	plug.enabled = false
-	FlushPendingPanelHeaderActions(a, h)
+	FlushPendingPanelHeaderActions(h)
 	tester.Frame()
 	tester.Frame()
 	if snap := ctrl.LayoutSnapshot("sess-right"); len(snap.Tabs) != 0 || ctrl.IsPanelOpen() {

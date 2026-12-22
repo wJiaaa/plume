@@ -36,6 +36,7 @@ import (
 	pluginhost "plume/internal/plugin/host"
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/webhost"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -134,7 +135,7 @@ func (l *webObservingSandboxLauncher) assertZeroResidual(t *testing.T) {
 }
 
 type webPageBinding struct {
-	Lease      capext.WebLease
+	Lease      webhost.WebLease
 	SessionID  string
 	ResourceID string
 	SurfaceID  string
@@ -156,7 +157,7 @@ type portabilityBrowserHandle struct {
 }
 
 type portabilityLocalToken struct {
-	lease capext.WebLease
+	lease webhost.WebLease
 	path  string
 }
 
@@ -173,13 +174,13 @@ type portabilityWebHost struct {
 
 	mu sync.Mutex
 
-	revoked      map[capext.WebLease]bool
-	revokeLog    []capext.WebLease
-	revokeCounts map[capext.WebLease]int
+	revoked      map[webhost.WebLease]bool
+	revokeLog    []webhost.WebLease
+	revokeCounts map[webhost.WebLease]int
 
-	reclaimedPreview map[capext.WebLease]int
-	reclaimedBrowser map[capext.WebLease]int
-	reclaimedTokens  map[capext.WebLease]int
+	reclaimedPreview map[webhost.WebLease]int
+	reclaimedBrowser map[webhost.WebLease]int
+	reclaimedTokens  map[webhost.WebLease]int
 
 	previewSeq       int
 	previewRecords   map[string]*portabilityPreviewRecord
@@ -202,17 +203,17 @@ type portabilityWebHost struct {
 	clock            int64
 }
 
-var _ capext.WebHost = (*portabilityWebHost)(nil)
+var _ webhost.WebHost = (*portabilityWebHost)(nil)
 
 func newPortabilityWebHost(fixtureRoot string, media *portabilityTempMediaOps) *portabilityWebHost {
 	return &portabilityWebHost{
 		fixtureRoot:      fixtureRoot,
 		media:            media,
-		revoked:          make(map[capext.WebLease]bool),
-		revokeCounts:     make(map[capext.WebLease]int),
-		reclaimedPreview: make(map[capext.WebLease]int),
-		reclaimedBrowser: make(map[capext.WebLease]int),
-		reclaimedTokens:  make(map[capext.WebLease]int),
+		revoked:          make(map[webhost.WebLease]bool),
+		revokeCounts:     make(map[webhost.WebLease]int),
+		reclaimedPreview: make(map[webhost.WebLease]int),
+		reclaimedBrowser: make(map[webhost.WebLease]int),
+		reclaimedTokens:  make(map[webhost.WebLease]int),
 		previewRecords:   make(map[string]*portabilityPreviewRecord),
 		previewHandles:   make(map[string]*portabilityPreviewHandle),
 		previewMaxSeq:    make(map[string]uint64),
@@ -249,18 +250,18 @@ func newPortabilityWebHost(fixtureRoot string, media *portabilityTempMediaOps) *
 	}
 }
 
-func (h *portabilityWebHost) checkLeaseLocked(lease capext.WebLease) (capext.WebLease, error) {
+func (h *portabilityWebHost) checkLeaseLocked(lease webhost.WebLease) (webhost.WebLease, error) {
 	norm := lease.Normalized()
 	if !norm.Valid() {
-		return capext.WebLease{}, capext.ErrWebInvalidLease
+		return webhost.WebLease{}, webhost.ErrWebInvalidLease
 	}
 	if h.revoked[norm] {
-		return capext.WebLease{}, capext.ErrLeaseRevoked
+		return webhost.WebLease{}, webhost.ErrLeaseRevoked
 	}
 	return norm, nil
 }
 
-func (h *portabilityWebHost) RevokeLease(lease capext.WebLease) {
+func (h *portabilityWebHost) RevokeLease(lease webhost.WebLease) {
 	norm := lease.Normalized()
 	if !norm.Valid() {
 		return
@@ -292,21 +293,21 @@ func (h *portabilityWebHost) RevokeLease(lease capext.WebLease) {
 	}
 }
 
-func (h *portabilityWebHost) IsLeaseRevoked(lease capext.WebLease) bool {
+func (h *portabilityWebHost) IsLeaseRevoked(lease webhost.WebLease) bool {
 	norm := lease.Normalized()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.revoked[norm]
 }
 
-func (h *portabilityWebHost) revokeStats(lease capext.WebLease) (calls, previewReclaimed, browserReclaimed, tokensReclaimed int) {
+func (h *portabilityWebHost) revokeStats(lease webhost.WebLease) (calls, previewReclaimed, browserReclaimed, tokensReclaimed int) {
 	norm := lease.Normalized()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.revokeCounts[norm], h.reclaimedPreview[norm], h.reclaimedBrowser[norm], h.reclaimedTokens[norm]
 }
 
-func (h *portabilityWebHost) activeHandlesFor(lease capext.WebLease) (previewCount, browserCount int) {
+func (h *portabilityWebHost) activeHandlesFor(lease webhost.WebLease) (previewCount, browserCount int) {
 	norm := lease.Normalized()
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -365,7 +366,7 @@ func (h *portabilityWebHost) RecordPreviewStateChange(snapshotID string, state j
 	defer h.mu.Unlock()
 	rec, ok := h.previewRecords[snapshotID]
 	if !ok {
-		return capext.ErrWebNotFound
+		return webhost.ErrWebNotFound
 	}
 	rec.artifact.State = append(json.RawMessage(nil), state...)
 	rec.artifact.StateVersion++
@@ -381,25 +382,25 @@ func (h *portabilityWebHost) readIsolatedLocalHTML(rawPath string) (canonicalPat
 	if strings.HasPrefix(strings.ToLower(cleaned), "file://") {
 		u, parseErr := url.Parse(cleaned)
 		if parseErr != nil {
-			return "", "", "", "", capext.ErrWebInvalidArgument
+			return "", "", "", "", webhost.ErrWebInvalidArgument
 		}
 		cleaned = u.Path
 	}
 	low := strings.ToLower(cleaned)
 	if !strings.HasSuffix(low, ".html") && !strings.HasSuffix(low, ".htm") {
-		return "", "", "", "", capext.ErrWebPermissionDenied
+		return "", "", "", "", webhost.ErrWebPermissionDenied
 	}
 	resolved, evalErr := filepath.EvalSymlinks(cleaned)
 	if evalErr != nil {
 		if errors.Is(evalErr, os.ErrNotExist) {
-			return "", "", "", "", capext.ErrWebNotFound
+			return "", "", "", "", webhost.ErrWebNotFound
 		}
-		return "", "", "", "", capext.ErrWebPermissionDenied
+		return "", "", "", "", webhost.ErrWebPermissionDenied
 	}
 	rootResolved := e2eEvalDir(h.fixtureRoot)
 	rel, relErr := filepath.Rel(rootResolved, resolved)
 	if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
-		return "", "", "", "", capext.ErrWebPermissionDenied
+		return "", "", "", "", webhost.ErrWebPermissionDenied
 	}
 	data, readErr := os.ReadFile(resolved)
 	if readErr != nil {
@@ -413,7 +414,7 @@ func (h *portabilityWebHost) readIsolatedLocalHTML(rawPath string) (canonicalPat
 
 func (h *portabilityWebHost) PreviewCreate(
 	ctx context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebPreviewCreateRequest,
 ) (pluginapi.WebPreviewCreateResponse, error) {
 	h.mu.Lock()
@@ -434,7 +435,7 @@ func (h *portabilityWebHost) PreviewCreate(
 		rec, ok := h.previewRecords[req.SnapshotID]
 		if !ok {
 			h.mu.Unlock()
-			return pluginapi.WebPreviewCreateResponse{}, capext.ErrWebNotFound
+			return pluginapi.WebPreviewCreateResponse{}, webhost.ErrWebNotFound
 		}
 		if req.Check {
 			art := clonePreviewArtifact(rec.artifact)
@@ -638,7 +639,7 @@ func (h *portabilityWebHost) PreviewCreate(
 
 func (h *portabilityWebHost) PreviewGet(
 	_ context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebPreviewGetRequest,
 ) (pluginapi.PreviewArtifactView, error) {
 	h.mu.Lock()
@@ -648,14 +649,14 @@ func (h *portabilityWebHost) PreviewGet(
 	}
 	rec, ok := h.previewRecords[req.SnapshotID]
 	if !ok {
-		return pluginapi.PreviewArtifactView{}, capext.ErrWebNotFound
+		return pluginapi.PreviewArtifactView{}, webhost.ErrWebNotFound
 	}
 	return clonePreviewArtifact(rec.artifact), nil
 }
 
 func (h *portabilityWebHost) PreviewList(
 	_ context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebPreviewListRequest,
 ) (pluginapi.WebPreviewListResponse, error) {
 	h.mu.Lock()
@@ -696,7 +697,7 @@ func (h *portabilityWebHost) PreviewList(
 
 func (h *portabilityWebHost) PreviewSetTweaks(
 	_ context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebPreviewSetTweaksRequest,
 ) (pluginapi.PreviewArtifactView, error) {
 	h.mu.Lock()
@@ -706,7 +707,7 @@ func (h *portabilityWebHost) PreviewSetTweaks(
 	}
 	rec, ok := h.previewRecords[req.SnapshotID]
 	if !ok {
-		return pluginapi.PreviewArtifactView{}, capext.ErrWebNotFound
+		return pluginapi.PreviewArtifactView{}, webhost.ErrWebNotFound
 	}
 	if req.Schema != nil {
 		rec.artifact.Tweak = cloneTweakSchema(req.Schema)
@@ -760,7 +761,7 @@ func (h *portabilityWebHost) LastPreviewSentText(snapID string) string {
 
 func (h *portabilityWebHost) PreviewCapture(
 	ctx context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebPreviewCaptureRequest,
 ) (pluginapi.WebPreviewCaptureResponse, error) {
 	h.mu.Lock()
@@ -771,7 +772,7 @@ func (h *portabilityWebHost) PreviewCapture(
 	rec, ok := h.previewRecords[req.SnapshotID]
 	if !ok {
 		h.mu.Unlock()
-		return pluginapi.WebPreviewCaptureResponse{}, capext.ErrWebNotFound
+		return pluginapi.WebPreviewCaptureResponse{}, webhost.ErrWebNotFound
 	}
 	sid := rec.artifact.SessionID
 	h.mu.Unlock()
@@ -800,7 +801,7 @@ func (h *portabilityWebHost) PreviewCapture(
 
 func (h *portabilityWebHost) PreviewDrainDirty(
 	_ context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebPreviewDrainDirtyRequest,
 ) (pluginapi.WebPreviewDrainDirtyResponse, error) {
 	h.mu.Lock()
@@ -833,7 +834,7 @@ func (h *portabilityWebHost) PreviewDrainDirty(
 
 func (h *portabilityWebHost) PreviewControl(
 	_ context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebPreviewControlRequest,
 ) (pluginapi.PreviewArtifactView, error) {
 	h.mu.Lock()
@@ -844,7 +845,7 @@ func (h *portabilityWebHost) PreviewControl(
 	}
 	rec, ok := h.previewRecords[req.SnapshotID]
 	if !ok {
-		return pluginapi.PreviewArtifactView{}, capext.ErrWebNotFound
+		return pluginapi.PreviewArtifactView{}, webhost.ErrWebNotFound
 	}
 	surfID := strings.TrimSpace(req.SurfaceID)
 	if surfID == "" {
@@ -852,7 +853,7 @@ func (h *portabilityWebHost) PreviewControl(
 	}
 	bindKey := req.SnapshotID + "|" + surfID
 	if prevSeq := h.previewMaxSeq[bindKey]; req.MountSeq > 0 && prevSeq > 0 && req.MountSeq < prevSeq {
-		return pluginapi.PreviewArtifactView{}, capext.ErrWebInvalidArgument
+		return pluginapi.PreviewArtifactView{}, webhost.ErrWebInvalidArgument
 	}
 	seq := req.MountSeq
 	if seq == 0 {
@@ -901,7 +902,7 @@ func (h *portabilityWebHost) PreviewControl(
 
 func (h *portabilityWebHost) PreviewDeleteSession(
 	_ context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebPreviewDeleteSessionRequest,
 ) error {
 	h.mu.Lock()
@@ -924,7 +925,7 @@ func (h *portabilityWebHost) PreviewDeleteSession(
 
 func (h *portabilityWebHost) BrowserOpen(
 	_ context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebBrowserOpenRequest,
 ) (pluginapi.WebBrowserOpenResponse, error) {
 	h.mu.Lock()
@@ -993,7 +994,7 @@ func (h *portabilityWebHost) BrowserOpen(
 }
 
 func (h *portabilityWebHost) upsertBrowserTabLocked(
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	sid, safeURL, title, bodyText string,
 	newTab, fromAgent bool,
 ) *portabilityBrowserTab {
@@ -1101,7 +1102,7 @@ func (h *portabilityWebHost) findTabLocked(tabID string) *portabilityBrowserTab 
 
 func (h *portabilityWebHost) BrowserAct(
 	_ context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebBrowserActRequest,
 ) (pluginapi.WebBrowserActResponse, error) {
 	h.mu.Lock()
@@ -1111,7 +1112,7 @@ func (h *portabilityWebHost) BrowserAct(
 	}
 	tab := h.findTabLocked(req.TabID)
 	if tab == nil {
-		return pluginapi.WebBrowserActResponse{}, capext.ErrWebNotFound
+		return pluginapi.WebBrowserActResponse{}, webhost.ErrWebNotFound
 	}
 
 	steps := req.Steps
@@ -1156,7 +1157,7 @@ func (h *portabilityWebHost) BrowserAct(
 
 func (h *portabilityWebHost) BrowserTabs(
 	_ context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebBrowserTabsRequest,
 ) (pluginapi.WebBrowserTabsResponse, error) {
 	h.mu.Lock()
@@ -1182,7 +1183,7 @@ func (h *portabilityWebHost) BrowserTabs(
 			}
 		}
 		if !found {
-			return pluginapi.WebBrowserTabsResponse{}, capext.ErrWebNotFound
+			return pluginapi.WebBrowserTabsResponse{}, webhost.ErrWebNotFound
 		}
 		for _, t := range h.browserTabs[sid] {
 			if req.FromAgent {
@@ -1204,7 +1205,7 @@ func (h *portabilityWebHost) BrowserTabs(
 			kept = append(kept, t)
 		}
 		if closed == "" {
-			return pluginapi.WebBrowserTabsResponse{}, capext.ErrWebNotFound
+			return pluginapi.WebBrowserTabsResponse{}, webhost.ErrWebNotFound
 		}
 		h.browserTabs[sid] = kept
 		if len(kept) > 0 && !hasUserActiveTab(kept) {
@@ -1244,7 +1245,7 @@ func (h *portabilityWebHost) buildTabsRespLocked(sid, closedID string) pluginapi
 
 func (h *portabilityWebHost) BrowserViewport(
 	_ context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebBrowserViewportRequest,
 ) (pluginapi.BrowserTabView, error) {
 	h.mu.Lock()
@@ -1254,7 +1255,7 @@ func (h *portabilityWebHost) BrowserViewport(
 	}
 	tab := h.findTabLocked(req.TabID)
 	if tab == nil {
-		return pluginapi.BrowserTabView{}, capext.ErrWebNotFound
+		return pluginapi.BrowserTabView{}, webhost.ErrWebNotFound
 	}
 	if req.Viewport.Preset != "" {
 		tab.view.Viewport.Preset = req.Viewport.Preset
@@ -1273,7 +1274,7 @@ func (h *portabilityWebHost) BrowserViewport(
 
 func (h *portabilityWebHost) BrowserScreenshot(
 	ctx context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebBrowserScreenshotRequest,
 ) (pluginapi.WebBrowserScreenshotResponse, error) {
 	h.mu.Lock()
@@ -1284,7 +1285,7 @@ func (h *portabilityWebHost) BrowserScreenshot(
 	tab := h.findTabLocked(req.TabID)
 	if tab == nil {
 		h.mu.Unlock()
-		return pluginapi.WebBrowserScreenshotResponse{}, capext.ErrWebNotFound
+		return pluginapi.WebBrowserScreenshotResponse{}, webhost.ErrWebNotFound
 	}
 	tabView := tab.view
 	sid := tabView.SessionID
@@ -1315,7 +1316,7 @@ func (h *portabilityWebHost) BrowserScreenshot(
 
 func (h *portabilityWebHost) BrowserSettings(
 	_ context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebBrowserSettingsRequest,
 ) (pluginapi.WebBrowserSettingsResponse, error) {
 	h.mu.Lock()
@@ -1329,7 +1330,7 @@ func (h *portabilityWebHost) BrowserSettings(
 		// 返回脱敏后的配置快照与配置目录摘要，绝不包含任何 Cookie 明文。
 	case "update":
 		if req.Settings == nil {
-			return pluginapi.WebBrowserSettingsResponse{}, capext.ErrWebInvalidArgument
+			return pluginapi.WebBrowserSettingsResponse{}, webhost.ErrWebInvalidArgument
 		}
 		h.settings.DefaultOpenLinks = req.Settings.DefaultOpenLinks
 		if req.Settings.DefaultZoom > 0 {
@@ -1350,10 +1351,10 @@ func (h *portabilityWebHost) BrowserSettings(
 		}
 	case "sync_chrome":
 		if !h.settings.ChromeCookieSync || !h.settings.ChromeSyncConfirmed {
-			return pluginapi.WebBrowserSettingsResponse{}, capext.ErrWebPermissionDenied
+			return pluginapi.WebBrowserSettingsResponse{}, webhost.ErrWebPermissionDenied
 		}
 		if strings.TrimSpace(req.GestureToken) == "" {
-			return pluginapi.WebBrowserSettingsResponse{}, capext.ErrWebPermissionDenied
+			return pluginapi.WebBrowserSettingsResponse{}, webhost.ErrWebPermissionDenied
 		}
 		h.clock++
 		if h.settings.ChromeSyncStatus != nil {
@@ -1364,7 +1365,7 @@ func (h *portabilityWebHost) BrowserSettings(
 		}
 	case "clear_site_data":
 		if strings.TrimSpace(req.GestureToken) == "" {
-			return pluginapi.WebBrowserSettingsResponse{}, capext.ErrWebPermissionDenied
+			return pluginapi.WebBrowserSettingsResponse{}, webhost.ErrWebPermissionDenied
 		}
 		if h.settings.ChromeSyncStatus != nil {
 			h.settings.ChromeSyncStatus.SyncedCount = 0
@@ -1375,7 +1376,7 @@ func (h *portabilityWebHost) BrowserSettings(
 
 func (h *portabilityWebHost) BrowserLinkRoute(
 	ctx context.Context,
-	lease capext.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebBrowserLinkRouteRequest,
 ) (pluginapi.WebBrowserLinkRouteResponse, error) {
 	h.mu.Lock()
@@ -2105,7 +2106,7 @@ func assertPreviewWorkflowEndToEnd(
 		SurfaceID:  webPreviewCardSurfID,
 		MountSeq:   p.activeMountSeq - 1,
 		Op:         "reload",
-	}); !errors.Is(err, capext.ErrWebInvalidArgument) {
+	}); !errors.Is(err, webhost.ErrWebInvalidArgument) {
 		t.Fatalf("%s WebHost PreviewControl must reject stale MountSeq, got %v", p.stage, err)
 	}
 
@@ -3046,8 +3047,8 @@ func main() {
 		assertWebSandboxPolicyStrict(t, observingLauncher, webbrowser.PluginID, browserPID)
 
 		// 核实版本切换（v1.0.0 -> v1.1.0）后，旧代际内置租约均精确按 (PluginID, InstanceGen) 触发 RevokeLease 并回收句柄。
-		builtinPreviewLease := capext.WebLease{PluginID: webpreview.PluginID, InstanceGen: builtinPreviewGen}
-		builtinBrowserLease := capext.WebLease{PluginID: webbrowser.PluginID, InstanceGen: builtinBrowserGen}
+		builtinPreviewLease := webhost.WebLease{PluginID: webpreview.PluginID, InstanceGen: builtinPreviewGen}
+		builtinBrowserLease := webhost.WebLease{PluginID: webbrowser.PluginID, InstanceGen: builtinBrowserGen}
 		e2eWaitUntil(t, 5*time.Second, "builtin preview & browser leases revoked on v1.1.0 supersede", func() bool {
 			return webHost.IsLeaseRevoked(builtinPreviewLease) && webHost.IsLeaseRevoked(builtinBrowserLease)
 		})
@@ -3068,8 +3069,8 @@ func main() {
 			t.Fatalf("expected strictly advancing market InstanceGens: preview=%d(prev %d) browser=%d(prev %d)",
 				marketPreviewGen, builtinPreviewGen, marketBrowserGen, builtinBrowserGen)
 		}
-		marketPreviewLease := capext.WebLease{PluginID: webpreview.PluginID, InstanceGen: marketPreviewGen}
-		marketBrowserLease := capext.WebLease{PluginID: webbrowser.PluginID, InstanceGen: marketBrowserGen}
+		marketPreviewLease := webhost.WebLease{PluginID: webpreview.PluginID, InstanceGen: marketPreviewGen}
+		marketBrowserLease := webhost.WebLease{PluginID: webbrowser.PluginID, InstanceGen: marketBrowserGen}
 		if webHost.IsLeaseRevoked(marketPreviewLease) || webHost.IsLeaseRevoked(marketBrowserLease) {
 			t.Fatalf("fresh market v1.1.0 leases must NOT be revoked: preview=%v browser=%v",
 				webHost.IsLeaseRevoked(marketPreviewLease), webHost.IsLeaseRevoked(marketBrowserLease))
@@ -3147,7 +3148,7 @@ func main() {
 		if !okRePrv || marketPreviewGen2 <= marketPreviewGen {
 			t.Fatalf("expected re-enabled preview InstanceGen > %d, got %d (ok=%v)", marketPreviewGen, marketPreviewGen2, okRePrv)
 		}
-		marketPreviewLease2 := capext.WebLease{PluginID: webpreview.PluginID, InstanceGen: marketPreviewGen2}
+		marketPreviewLease2 := webhost.WebLease{PluginID: webpreview.PluginID, InstanceGen: marketPreviewGen2}
 		if webHost.IsLeaseRevoked(marketPreviewLease2) {
 			t.Fatalf("re-enabled preview lease %+v must not be revoked", marketPreviewLease2)
 		}
@@ -3228,15 +3229,15 @@ func main() {
 		}
 
 		// 确认先前市场 v1.1.0 预览与浏览器租约均已随退回内置被精确撤销，且已撤销租约调用 WebHost 必返 ErrLeaseRevoked。
-		prevPrvLease := capext.WebLease{PluginID: webpreview.PluginID, InstanceGen: marketPreviewGen2}
-		prevBrLease := capext.WebLease{PluginID: webbrowser.PluginID, InstanceGen: marketBrowserGen2}
+		prevPrvLease := webhost.WebLease{PluginID: webpreview.PluginID, InstanceGen: marketPreviewGen2}
+		prevBrLease := webhost.WebLease{PluginID: webbrowser.PluginID, InstanceGen: marketBrowserGen2}
 		e2eWaitUntil(t, 5*time.Second, "prior market preview & browser leases revoked on spoof fallback", func() bool {
 			return webHost.IsLeaseRevoked(prevPrvLease) && webHost.IsLeaseRevoked(prevBrLease)
 		})
-		if _, err := webHost.PreviewList(ctx, prevPrvLease, pluginapi.WebPreviewListRequest{}); !errors.Is(err, capext.ErrLeaseRevoked) {
+		if _, err := webHost.PreviewList(ctx, prevPrvLease, pluginapi.WebPreviewListRequest{}); !errors.Is(err, webhost.ErrLeaseRevoked) {
 			t.Fatalf("revoked preview lease must return ErrLeaseRevoked, got %v", err)
 		}
-		if _, err := webHost.BrowserTabs(ctx, prevBrLease, pluginapi.WebBrowserTabsRequest{Op: "list"}); !errors.Is(err, capext.ErrLeaseRevoked) {
+		if _, err := webHost.BrowserTabs(ctx, prevBrLease, pluginapi.WebBrowserTabsRequest{Op: "list"}); !errors.Is(err, webhost.ErrLeaseRevoked) {
 			t.Fatalf("revoked browser lease must return ErrLeaseRevoked, got %v", err)
 		}
 
@@ -3316,8 +3317,8 @@ func main() {
 		}
 
 		// 卸载后的市场 v1.1.0 租约必须被精确撤销且句柄清零。
-		uninstPrvLease := capext.WebLease{PluginID: webpreview.PluginID, InstanceGen: preUninstallPrvGen}
-		uninstBrLease := capext.WebLease{PluginID: webbrowser.PluginID, InstanceGen: preUninstallBrGen}
+		uninstPrvLease := webhost.WebLease{PluginID: webpreview.PluginID, InstanceGen: preUninstallPrvGen}
+		uninstBrLease := webhost.WebLease{PluginID: webbrowser.PluginID, InstanceGen: preUninstallBrGen}
 		e2eWaitUntil(t, 5*time.Second, "uninstalled v1.1.0 preview & browser leases revoked", func() bool {
 			return webHost.IsLeaseRevoked(uninstPrvLease) && webHost.IsLeaseRevoked(uninstBrLease)
 		})
@@ -3401,8 +3402,8 @@ func main() {
 		t.Logf(
 			"portability_web_verified launches=%d builtin_revoked_preview=%v builtin_revoked_browser=%v",
 			len(allLaunches),
-			webHost.IsLeaseRevoked(capext.WebLease{PluginID: webpreview.PluginID, InstanceGen: builtinPreviewGen}),
-			webHost.IsLeaseRevoked(capext.WebLease{PluginID: webbrowser.PluginID, InstanceGen: builtinBrowserGen}),
+			webHost.IsLeaseRevoked(webhost.WebLease{PluginID: webpreview.PluginID, InstanceGen: builtinPreviewGen}),
+			webHost.IsLeaseRevoked(webhost.WebLease{PluginID: webbrowser.PluginID, InstanceGen: builtinBrowserGen}),
 		)
 	})
 }

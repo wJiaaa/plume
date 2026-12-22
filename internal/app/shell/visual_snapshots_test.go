@@ -114,7 +114,7 @@ func renderSnapshotDarkTerminal(t *testing.T) *image.RGBA {
 	h.app.SidebarOpen = true
 	h.setPanelOpen(true)
 	h.app.Signals.Notify()
-	_, _ = panelframe.NewTerminalTab(&h.app.App, &h.app.panels.frame)
+	_, _ = panelframe.NewTerminalTab(&h.app.panels.frame)
 	for range 25 {
 		h.tester.Advance(16 * time.Millisecond)
 		h.tester.Frame()

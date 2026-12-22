@@ -30,7 +30,7 @@ func (a *view) setDefaultModelIDChecked(fullID string) error {
 	}
 	a.app.Prefs.Model = a.app.Models[idx].Id
 	a.app.SavePreferences()
-	a.syncSessionModelAndEffort()
+	a.app.SyncSessionModelAndEffortOnSwitch()
 	a.app.Signals.Notify(kit.DomainSettings, kit.DomainComposer)
 	return nil
 }

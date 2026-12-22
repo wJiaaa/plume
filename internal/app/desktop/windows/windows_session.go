@@ -115,7 +115,9 @@ func (a *view) openSessionWindow(sessionID string) {
 		existing.Win.Focus()
 		return
 	}
-	a.host.ShowSession(sessionID)
+	if a.host.SessionActions != nil {
+		a.host.SessionActions.ShowSession(sessionID)
+	}
 	if target := a.app.MainDraftPane(sessionID); target != nil {
 		a.app.SavePaneDraft(target)
 	}
@@ -129,8 +131,12 @@ func (a *view) openSessionWindow(sessionID string) {
 	cp.Composer.PendingFocus = true
 	a.app.RestorePaneDraft(cp)
 
+	winTitle := ""
+	if a.host.SessionActions != nil {
+		winTitle = a.host.SessionActions.SessionTitleByID(sessionID)
+	}
 	opts := mygo.WindowOptions{
-		Title:          a.host.SessionTitleByID(sessionID) + " — Plume",
+		Title:          winTitle + " — Plume",
 		Width:          780,
 		Height:         640,
 		MinWidth:       460,
@@ -264,8 +270,8 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 				ui.Text(func() string {
 					a.app.Signals.Watch(kit.DomainSidebar)
 					_ = c.Locale()
-					if a.host.SessionTitleByID != nil {
-						return a.host.SessionTitleByID(sw.SessionID)
+					if a.host.SessionActions != nil {
+						return a.host.SessionActions.SessionTitleByID(sw.SessionID)
 					}
 					return ""
 				}).Style(
@@ -307,7 +313,9 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 				mainWin.SyncCmdKSignals()
 				mainWin.CloseTransientPopovers()
 				a.closeSessionWindow(sid)
-				a.host.OpenSession(sid)
+				if a.host.SessionActions != nil {
+					a.host.SessionActions.OpenSession(sid)
+				}
 				if a.app.Host.FocusMainWindow != nil {
 					a.app.Host.FocusMainWindow()
 				}

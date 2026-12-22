@@ -26,8 +26,8 @@ import (
 	opsssh "plume/internal/plugin/builtin/ops/ssh"
 	opsusage "plume/internal/plugin/builtin/ops/usage"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
-	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capext/sshhost"
+	"plume/internal/plugin/runtime/capext/webhost"
 )
 
 func startBoundaryTestSSHServer(t *testing.T) (host string, port int, fp, keyType string) {
@@ -371,7 +371,7 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 
 	// 4b. 只读 capext.IsLeaseRevoked 不得向 deskweb.activeLeases 泄露无 PluginLease 兜底的新租约；
 	// 且插件处于启用但无活跃实例（InstanceGen == 0）间隙时，旧代际控制事件与零代际检视轮询必须被拦截。
-	readOnlyProbe := capext.WebLease{PluginID: webbrowser.PluginID, InstanceGen: liveGen + 99}
+	readOnlyProbe := webhost.WebLease{PluginID: webbrowser.PluginID, InstanceGen: liveGen + 99}
 	if h.app.web.IsLeaseRevoked(readOnlyProbe) {
 		t.Fatal("fresh read-only probe lease should not be revoked")
 	}
@@ -460,8 +460,8 @@ func TestPluginLifecycleBoundaryReloadDisableReEnableAndExit(t *testing.T) {
 	}
 	// 关闭后调用 RevokeLease / IsLeaseRevoked 严禁重建新的 deskweb.Service。
 	wh := h.app.web
-	wh.RevokeLease(capext.WebLease{PluginID: webbrowser.PluginID, InstanceGen: liveGen})
-	if !wh.IsLeaseRevoked(capext.WebLease{PluginID: webbrowser.PluginID, InstanceGen: liveGen + 1}) {
+	wh.RevokeLease(webhost.WebLease{PluginID: webbrowser.PluginID, InstanceGen: liveGen})
+	if !wh.IsLeaseRevoked(webhost.WebLease{PluginID: webbrowser.PluginID, InstanceGen: liveGen + 1}) {
 		t.Fatal("closing app must report IsLeaseRevoked=true without recreating web service")
 	}
 	if h.app.web.Service() != nil {

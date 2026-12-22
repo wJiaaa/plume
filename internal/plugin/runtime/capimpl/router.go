@@ -302,14 +302,6 @@ func lockByKey(shards *[keyLockShards]sync.Mutex, key string) func() {
 	return mu.Unlock
 }
 
-func marshalJSON(v any) (json.RawMessage, error) {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to encode capability response")
-	}
-	return json.RawMessage(b), nil
-}
-
 func decodePayload(raw json.RawMessage, dst any) error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {

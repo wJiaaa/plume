@@ -50,7 +50,7 @@ func (a *app) syncStageGeometryForCurrentSession() {
 	inlineF := boolToFloat32(a.SidebarOpen && winW >= kit.CompactWindowWidth)
 	sidebarW, _ := sidebarrail.SidebarWidthFor(&a.App, winW)
 	curSidebarW, leftInset := kit.SplitShellWidth(sidebarW, inlineF), kit.CardInset*(1-inlineF)
-	panelW, _, _ := panelframe.PanelWidthFor(&a.App, &a.panels.frame, winW, sidebarW*inlineF)
+	panelW, _, _ := panelframe.PanelWidthFor(&a.panels.frame, winW, sidebarW*inlineF)
 	frameInnerW := max(float32(1), winW-curSidebarW-leftInset-kit.CardInset-2)
 	stacked := a.ChatSplit.StageH > 0 && panelframe.ShouldStackSinglePanel(&a.App, frameInnerW+2, a.ChatSplit.StageH, false)
 	open := a.panelCtrl.IsPanelOpen()
@@ -415,7 +415,7 @@ func stageTopRightPad(vs *shellViewState) float32 {
 
 // buildPanelTopRow 在顶栏右段画右侧面板的标签行，宽度随面板开合滑动；对话页与借用面板的插件页共用。
 func (a *app) buildPanelTopRow(vs *shellViewState, pillSlot func(key string, show func() bool, padFn func() s.Edges)) {
-	panelframe.BuildPanelTopRowLive(&a.App, &a.panels.frame, panelframe.PanelTopRowLiveLayout{
+	panelframe.BuildPanelTopRowLive(&a.panels.frame, panelframe.PanelTopRowLiveLayout{
 		PanelW: func() float32 { return 1 + vs.geomMemo.Get().geom.TargetInnerW }, PanelProgress: vs.panelProgress,
 		MaxProgress: vs.maxProgress, LeftPad: func() float32 { return vs.geomMemo.Get().panelTopLeftPad },
 		RightPad: func() float32 { return vs.layoutMemo.Get().panelTogglePad }, Compact: vs.narrowDrawer,

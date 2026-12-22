@@ -28,7 +28,7 @@ import (
 	"plume/internal/core/workspace/project"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/worktree"
 )
 
 func runSessionCtlGit(t *testing.T, dir string, args ...string) string {
@@ -235,7 +235,7 @@ func TestHandleWorktreeArchiveRapidArchiveRestoreDeletePreventsStaleResurrection
 	close(releaseRestore2)
 
 	drainDispatchUntil(t, dispatchCh, func() bool {
-		_, hasRec := capext.LookupWorktreeRecord(coord, sum.ID)
+		_, hasRec := worktree.LookupWorktreeRecord(coord, sum.ID)
 		_, statErr := os.Stat(wtRoot)
 		return !hasRec && errors.Is(statErr, os.ErrNotExist)
 	}, "delete cleanup after in-flight restore")

@@ -15,7 +15,7 @@ import (
 	"unicode/utf8"
 
 	deskmedia "plume/internal/app/desktop/media"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/media"
 )
 
 // ImageGenMediaSessionID 是未指定会话的图像生成结果默认归属媒体槽。
@@ -30,7 +30,7 @@ const SessionAttachmentMediaNamespace = "_session"
 // MaxPluginMediaBytes 是单个插件可读媒体文件的硬上限（16 MiB），超限时在读盘前立即拒收。
 const MaxPluginMediaBytes = 16 * 1024 * 1024
 
-// PluginMediaStore 封装 `<DataDir>/media/<sessionID>/<file>` 的安全持久化与只读解析，直接满足 capext.MediaOps 契约。
+// PluginMediaStore 封装 `<DataDir>/media/<sessionID>/<file>` 的安全持久化与只读解析，直接满足 media.MediaOps 契约。
 type PluginMediaStore struct {
 	DataDir string
 }
@@ -253,10 +253,10 @@ func (m PluginMediaStore) ResolveMediaFile(mediaRef string) (string, string, err
 	return m.resolveSegmentFile(refSID, fileName)
 }
 
-// ResolveAuthorizedDeviceMediaFile 先经 capext.ValidateClipboardMediaRef 校验跨会话授权与图片扩展名白名单，
+// ResolveAuthorizedDeviceMediaFile 先经 media.ValidateClipboardMediaRef 校验跨会话授权与图片扩展名白名单，
 // 再解析为受控目录内的本地常规文件绝对路径。
 func (m PluginMediaStore) ResolveAuthorizedDeviceMediaFile(callerSID, mediaRef string) (string, error) {
-	canonicalRef, err := capext.ValidateClipboardMediaRef(callerSID, mediaRef)
+	canonicalRef, err := media.ValidateClipboardMediaRef(callerSID, mediaRef)
 	if err != nil {
 		return "", err
 	}

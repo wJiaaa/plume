@@ -71,13 +71,15 @@ func TestFrameP6DiagnosticsSessionSwitchAndNoPrefetchWhenClosed(t *testing.T) {
 		Views: map[string]*state.SessionView{},
 	}
 	h := &Host{
-		SessionTitleByID: func(id string) string {
-			for _, s := range a.Sessions {
-				if s.ID == id {
-					return s.Title
+		SessionActions: &stubFrameSessionActions{
+			titleByID: func(id string) string {
+				for _, s := range a.Sessions {
+					if s.ID == id {
+						return s.Title
+					}
 				}
-			}
-			return ""
+				return ""
+			},
 		},
 	}
 	ctrl := NewController(a, h)
@@ -90,7 +92,7 @@ func TestFrameP6DiagnosticsSessionSwitchAndNoPrefetchWhenClosed(t *testing.T) {
 		palSig = ui.NewSignal(lightPal)
 		theme.Bind(palSig)
 		ui.Current().Root().Style(s.Background(theme.ColorOf(palSig, func(cur theme.Palette) s.Color { return cur.Shell })))
-		BuildDiagnosticsOverlays(a, h)
+		BuildDiagnosticsOverlays(h)
 	}, 900, 640, ui.TesterOptions{ReduceMotion: true})
 	tt.Frame()
 
@@ -142,13 +144,15 @@ func TestFrameP6PanelResizerSwitchesSessionSlotAndNoPanelRectWrite(t *testing.T)
 		},
 	}
 	h := &Host{
-		SessionTitleByID: func(id string) string {
-			for _, s := range a.Sessions {
-				if s.ID == id {
-					return s.Title
+		SessionActions: &stubFrameSessionActions{
+			titleByID: func(id string) string {
+				for _, s := range a.Sessions {
+					if s.ID == id {
+						return s.Title
+					}
 				}
-			}
-			return ""
+				return ""
+			},
 		},
 	}
 	ctrl := NewController(a, h)
@@ -168,9 +172,9 @@ func TestFrameP6PanelResizerSwitchesSessionSlotAndNoPanelRectWrite(t *testing.T)
 		ui.Current().Root().Style(s.Background(theme.ColorOf(palSig, func(cur theme.Palette) s.Color { return cur.Shell })))
 		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.Height(s.Fill))
-			BuildPanel(a, h, 400, 1, 0, false, false, 0)
+			BuildPanel(h, 400, 1, 0, false, false, 0)
 		})
-		resizerEl = BuildPanelResizer(a, h, 1000, 0, 400, 280, 680, 1, 0, 0, widthSig, activeSig)
+		resizerEl = BuildPanelResizer(h, 1000, 0, 400, 280, 680, 1, 0, 0, widthSig, activeSig)
 	}, 1000, 600, ui.TesterOptions{ReduceMotion: true})
 	tt.Frame()
 
@@ -206,3 +210,18 @@ func TestFrameP6PanelResizerSwitchesSessionSlotAndNoPanelRectWrite(t *testing.T)
 
 	assertP6ReactiveClean(t, tt)
 }
+
+type stubFrameSessionActions struct {
+	titleByID func(string) string
+}
+
+func (*stubFrameSessionActions) OpenSession(string) {}
+func (*stubFrameSessionActions) ShowSession(string) {}
+func (s *stubFrameSessionActions) SessionTitleByID(id string) string {
+	if s.titleByID != nil {
+		return s.titleByID(id)
+	}
+	return ""
+}
+func (*stubFrameSessionActions) ReloadSessions()    {}
+func (*stubFrameSessionActions) DiscardDraft() bool { return false }

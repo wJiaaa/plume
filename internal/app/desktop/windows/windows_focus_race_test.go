@@ -116,8 +116,7 @@ func TestHasFocusedPopoutAtomic_ConcurrentLifecycleZeroRace(t *testing.T) {
 	}
 	h := &Host{
 		SessionPopoutHost: SessionPopoutHost{
-			ShowSession:      func(string) {},
-			SessionTitleByID: func(id string) string { return id },
+			SessionActions: &stubSessionActions{titleByID: func(id string) string { return id }},
 		},
 		PanelPopoutMetaHost: PanelPopoutMetaHost{
 			DetachPanelTab: func(tabID int, targetWindowID string) (statewf.PanelTabRef, bool) {

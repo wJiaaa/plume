@@ -11,13 +11,13 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	viewsreview "plume/internal/app/pluginviews/collab/review"
+	viewssessions "plume/internal/app/pluginviews/collab/sessions"
+	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
+	viewsspawn "plume/internal/app/pluginviews/collab/spawnsession"
+	viewssubagents "plume/internal/app/pluginviews/collab/subagents"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
-	viewsreview "plume/internal/app/state/extensions/views/collab/review"
-	viewssessions "plume/internal/app/state/extensions/views/collab/sessions"
-	viewssidechat "plume/internal/app/state/extensions/views/collab/sidechat"
-	viewsspawn "plume/internal/app/state/extensions/views/collab/spawnsession"
-	viewssubagents "plume/internal/app/state/extensions/views/collab/subagents"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/modelpicker"
 	"plume/internal/core/llm"

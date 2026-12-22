@@ -4,6 +4,7 @@ package tsxhost
 import (
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	tsx "github.com/egoist/mygo-tsx"
 	s "github.com/egoist/mygo/style"
@@ -14,15 +15,33 @@ import (
 	plumeMD "plume/internal/ui/engines/markdown"
 	"plume/internal/ui/molecules/form"
 	"plume/internal/ui/tokens/codetheme"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
+var widgetKeySeq atomic.Uint64
+
 type plumeButtonProps struct {
+	Key      string `json:"key,omitempty"`
 	Text     string `json:"text"`
+	Icon     string `json:"icon,omitempty"`
+	Tooltip  string `json:"tooltip,omitempty"`
 	Tone     string `json:"tone,omitempty"`
 	Size     string `json:"size,omitempty"`
 	Pill     bool   `json:"pill,omitempty"`
 	Disabled bool   `json:"disabled,omitempty"`
+}
+
+type plumeIconButtonProps struct {
+	Key      string  `json:"key,omitempty"`
+	Icon     string  `json:"icon"`
+	Label    string  `json:"label,omitempty"`
+	Tooltip  string  `json:"tooltip,omitempty"`
+	Tone     string  `json:"tone,omitempty"`
+	Size     float64 `json:"size,omitempty"`
+	IconSize float64 `json:"iconSize,omitempty"`
+	Active   bool    `json:"active,omitempty"`
+	Disabled bool    `json:"disabled,omitempty"`
 }
 
 type plumeBadgeProps struct {
@@ -33,11 +52,28 @@ type plumeBadgeProps struct {
 }
 
 type plumeCardProps struct {
+	Key      string  `json:"key,omitempty"`
 	Variant  string  `json:"variant,omitempty"`
 	PadX     float64 `json:"padX,omitempty"`
 	PadY     float64 `json:"padY,omitempty"`
 	Gap      float64 `json:"gap,omitempty"`
 	Dividers bool    `json:"dividers,omitempty"`
+	Flush    bool    `json:"flush,omitempty"`
+	Focused  bool    `json:"focused,omitempty"`
+}
+
+type plumeCalloutProps struct {
+	Tone  string `json:"tone,omitempty"`
+	Icon  string `json:"icon,omitempty"`
+	Title string `json:"title,omitempty"`
+	Text  string `json:"text,omitempty"`
+}
+
+type plumeSwitchProps struct {
+	Key      string `json:"key,omitempty"`
+	Label    string `json:"label,omitempty"`
+	Checked  bool   `json:"checked,omitempty"`
+	Disabled bool   `json:"disabled,omitempty"`
 }
 
 type plumeButtonGroupProps struct {
@@ -46,6 +82,7 @@ type plumeButtonGroupProps struct {
 }
 
 type plumeSegmentedProps struct {
+	Key       string `json:"key,omitempty"`
 	Labels    string `json:"labels"`
 	Selected  int    `json:"selected,omitempty"`
 	Compact   bool   `json:"compact,omitempty"`
@@ -62,26 +99,97 @@ type plumeMarkdownProps struct {
 	Source string `json:"source"`
 }
 
-// RegisterPlumeWidgets 向指定 tsx.App 暴露首批跨插件高复用 Plume 原生公共组件。
+// RegisterPlumeWidgets 向指定 tsx.App 暴露跨插件高复用 Plume 原生公共组件（无宿主媒体上下文版本）。
 func RegisterPlumeWidgets(app *tsx.App) {
-	tsx.TypedComponent[plumeButtonProps](app, "PlumeButton", mountPlumeButton)
-	tsx.TypedComponent[plumeBadgeProps](app, "PlumeBadge", mountPlumeBadge)
-	tsx.TypedComponent[plumeCardProps](app, "PlumeCard", mountPlumeCard)
-	tsx.TypedComponent[plumeButtonGroupProps](app, "PlumeButtonGroup", mountPlumeButtonGroup)
-	tsx.TypedComponent[plumeSegmentedProps](app, "PlumeSegmented", mountPlumeSegmented)
-	tsx.TypedComponent[plumeSegmentedBarProps](app, "PlumeSegmentedBar", mountPlumeSegmentedBar)
-	tsx.TypedComponent[plumeMarkdownProps](app, "PlumeMarkdown", mountPlumeMarkdown)
+	registerPlumeWidgets(app, nil, nil)
 }
 
-func mountPlumeButton(p tsx.Props) {
+func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
+	tsx.TypedComponent[plumeButtonProps](app, "PlumeButton", func(p tsx.Props) { mountPlumeButton(p, rec) })
+	tsx.TypedComponent[plumeIconButtonProps](app, "PlumeIconButton", func(p tsx.Props) { mountPlumeIconButton(p, rec) })
+	tsx.TypedComponent[plumeBadgeProps](app, "PlumeBadge", mountPlumeBadge)
+	tsx.TypedComponent[plumeCardProps](app, "PlumeCard", mountPlumeCard)
+	tsx.TypedComponent[plumeCalloutProps](app, "PlumeCallout", mountPlumeCallout)
+	tsx.TypedComponent[plumeSwitchProps](app, "PlumeSwitch", func(p tsx.Props) { mountPlumeSwitch(p, rec) })
+	tsx.TypedComponent[plumeButtonGroupProps](app, "PlumeButtonGroup", func(p tsx.Props) { mountPlumeButtonGroup(p, rec) })
+	tsx.TypedComponent[plumeSegmentedProps](app, "PlumeSegmented", func(p tsx.Props) { mountPlumeSegmented(p, rec) })
+	tsx.TypedComponent[plumeSegmentedBarProps](app, "PlumeSegmentedBar", mountPlumeSegmentedBar)
+	tsx.TypedComponent[plumeMarkdownProps](app, "PlumeMarkdown", mountPlumeMarkdown)
+	registerPlumeFormWidgets(app, rec)
+	registerPlumeDialogWidgets(app, rec)
+	registerPlumeMediaWidgets(app, host, rec)
+}
+
+func mountPlumeButton(p tsx.Props, rec *surfaceRecord) {
 	onClick := p.Callback("onClick")
-	el := action.Button(action.ButtonSpec{
-		Label:    p.StringFunc("text"),
-		Tone:     parseButtonTone(p.String("tone")),
-		Size:     parseButtonSize(p.String("size")),
-		Pill:     p.Bool("pill", false),
-		Disabled: p.BoolFunc("disabled", false),
+	var icon *ui.SVG
+	if iconName := strings.TrimSpace(p.String("icon")); iconName != "" {
+		icon = icons.ByName(iconName)
+	}
+	var tipFn func() string
+	if p.Has("tooltip") {
+		tipFn = p.StringFunc("tooltip")
+	}
+	key := strings.TrimSpace(p.String("key"))
+	labelFn := p.StringFunc("text")
+	toneFn := p.StringFunc("tone")
+	size := parseButtonSize(p.String("size"))
+	pill := p.Bool("pill", false)
+	disabledFn := p.BoolFunc("disabled", false)
+
+	ui.DynamicOn(func() action.ButtonTone {
+		return parseButtonTone(toneFn())
+	}, func(tone action.ButtonTone) {
+		el := action.Button(action.ButtonSpec{
+			Key:      key,
+			Label:    labelFn,
+			Tooltip:  tipFn,
+			Icon:     icon,
+			Tone:     tone,
+			Size:     size,
+			Pill:     pill,
+			Disabled: disabledFn,
+			OnClick: func() {
+				rec.markTrustedInput()
+				if onClick != nil {
+					onClick()
+				}
+			},
+		})
+		p.ApplyStyle(el)
+	})
+}
+
+func mountPlumeIconButton(p tsx.Props, rec *surfaceRecord) {
+	onClick := p.Callback("onClick")
+	icon := icons.ByName(strings.TrimSpace(p.String("icon")))
+	labelFn := p.StringFunc("label")
+	var tipFn func() string
+	if p.Has("tooltip") {
+		tipFn = p.StringFunc("tooltip")
+	}
+	disabledFn := p.BoolFunc("disabled", false)
+	if strings.EqualFold(strings.TrimSpace(p.String("tone")), "outline") {
+		mountOutlineIconButton(p, rec, icon, labelFn, tipFn, disabledFn, onClick)
+		return
+	}
+	var activeFn func() bool
+	if p.Has("active") {
+		activeFn = p.BoolFunc("active", false)
+	}
+	el := action.IconButton(action.IconSpec{
+		Key:        strings.TrimSpace(p.String("key")),
+		Icon:       icon,
+		Label:      labelFn,
+		Tooltip:    tipFn,
+		Tone:       parseIconTone(p.String("tone")),
+		Size:       float32(p.Float("size", 28)),
+		IconSize:   float32(p.Float("iconSize", 0)),
+		Active:     activeFn,
+		Disabled:   disabledFn,
+		ShrinkZero: true,
 		OnClick: func() {
+			rec.markTrustedInput()
 			if onClick != nil {
 				onClick()
 			}
@@ -109,7 +217,12 @@ func mountPlumeBadge(p tsx.Props) {
 }
 
 func mountPlumeCard(p tsx.Props) {
+	if p.Bool("flush", false) || p.Has("focused") || strings.EqualFold(strings.TrimSpace(p.String("variant")), "settings") {
+		mountPlumeSectionCard(p)
+		return
+	}
 	el := display.Card(display.CardSpec{
+		Key:      strings.TrimSpace(p.String("key")),
 		Variant:  parseCardVariant(p.String("variant")),
 		PadX:     float32(p.Float("padX", 14)),
 		PadY:     float32(p.Float("padY", 14)),
@@ -121,7 +234,77 @@ func mountPlumeCard(p tsx.Props) {
 	p.ApplyStyle(el)
 }
 
-func mountPlumeButtonGroup(p tsx.Props) {
+func mountPlumeCallout(p tsx.Props) {
+	r := theme.Reader()
+	toneFn := p.StringFunc("tone")
+	iconFn := p.StringFunc("icon")
+	titleFn := p.StringFunc("title")
+	textFn := p.StringFunc("text")
+
+	row := ui.Row().Style(
+		s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space8),
+		s.Align(s.Start), s.BorderWidth(1),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			_, bg, border := parseCalloutColors(cur, toneFn())
+			return s.Of(s.Radius(cur.RBtn), s.Background(bg), s.BorderColor(border))
+		}),
+	)
+	p.ApplyStyle(row)
+	row.Children(func() {
+		accentFn := theme.ColorOf(r, func(cur theme.Palette) s.Color {
+			accent, _, _ := parseCalloutColors(cur, toneFn())
+			return accent
+		})
+		ui.DynamicOn(iconFn, func(iconName string) {
+			if trimmed := strings.TrimSpace(iconName); trimmed != "" {
+				ui.Icon(icons.ByName(trimmed)).Style(
+					s.Width(14), s.Height(14), s.Margin(2, 0, 0, 0), s.NoShrink(true),
+					s.TextColor(accentFn),
+				)
+				return
+			}
+			ui.Box().Style(
+				s.Width(6), s.Height(6), s.Radius(3), s.Margin(5, 0, 0, 0), s.NoShrink(true),
+				s.Background(accentFn),
+			)
+		})
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
+			ui.Show(func() bool { return strings.TrimSpace(titleFn()) != "" }, func() {
+				ui.Text(titleFn).Style(
+					s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightSemibold),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				)
+			})
+			ui.Show(func() bool { return strings.TrimSpace(textFn()) != "" }, func() {
+				ui.Text(textFn).Style(
+					s.FontSize(theme.FontCaption), s.LineHeight(1.45),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				)
+			})
+			p.MountChildren()
+		})
+	})
+}
+
+func mountPlumeSwitch(p tsx.Props, rec *surfaceRecord) {
+	key := strings.TrimSpace(p.String("key"))
+	if key == "" {
+		key = fmt.Sprintf("plume-sw-%d", widgetKeySeq.Add(1))
+	}
+	checked := p.BoolSignal("checked", false)
+	onChange := p.Callback("onChange")
+	disabledFn := p.BoolFunc("disabled", false)
+	sw := form.Switch(key, p.StringFunc("label"), checked, func(v bool) {
+		rec.markTrustedInput()
+		if onChange != nil {
+			onChange(v)
+		}
+	})
+	sw.Disabled(disabledFn)
+	p.ApplyStyle(sw)
+}
+
+func mountPlumeButtonGroup(p tsx.Props, rec *surfaceRecord) {
 	raw := p.String("labels")
 	onSelect := p.Callback("onSelect")
 	parts := strings.Split(raw, ",")
@@ -138,6 +321,7 @@ func mountPlumeButtonGroup(p tsx.Props) {
 			ID:    fmt.Sprintf("seg-%d", idx),
 			Label: lblSig.Get,
 			OnClick: func() {
+				rec.markTrustedInput()
 				if onSelect != nil {
 					onSelect(idx)
 				}
@@ -155,39 +339,49 @@ func mountPlumeButtonGroup(p tsx.Props) {
 	p.ApplyStyle(el)
 }
 
-func mountPlumeSegmented(p tsx.Props) {
-	raw := p.String("labels")
+func mountPlumeSegmented(p tsx.Props, rec *surfaceRecord) {
+	baseKey := strings.TrimSpace(p.String("key"))
+	if baseKey == "" {
+		baseKey = fmt.Sprintf("plume-seg-%d", widgetKeySeq.Add(1))
+	}
+	labelsFn := p.StringFunc("labels")
 	onChange := p.Callback("onChange")
-	parts := strings.Split(raw, ",")
-	opts := make([]form.SegmentedOption, 0, len(parts))
-	for i, part := range parts {
-		lbl := strings.TrimSpace(part)
-		if lbl == "" {
-			continue
-		}
-		text := lbl
-		opts = append(opts, form.SegmentedOption{
-			Key:   fmt.Sprintf("opt-%d", i),
-			Label: func() string { return text },
-		})
-	}
-	if len(opts) == 0 {
-		return
-	}
+	compact := p.Bool("compact", false)
+	fillWidth := p.Bool("fillWidth", true)
 	sel := p.IntSignal("selected", 0)
-	el := form.SegmentedWithSpec(form.SegmentedSpec{
-		Key:       "plume-seg-" + raw,
-		Selected:  sel,
-		Options:   opts,
-		Compact:   p.Bool("compact", false),
-		FillWidth: p.Bool("fillWidth", true),
-		OnChange: func(idx int) {
-			if onChange != nil {
-				onChange(idx)
+
+	ui.DynamicOn(labelsFn, func(raw string) {
+		parts := strings.Split(raw, ",")
+		opts := make([]form.SegmentedOption, 0, len(parts))
+		for i, part := range parts {
+			lbl := strings.TrimSpace(part)
+			if lbl == "" {
+				continue
 			}
-		},
+			text := lbl
+			opts = append(opts, form.SegmentedOption{
+				Key:   fmt.Sprintf("opt-%d", i),
+				Label: func() string { return text },
+			})
+		}
+		if len(opts) == 0 {
+			return
+		}
+		el := form.SegmentedWithSpec(form.SegmentedSpec{
+			Key:       baseKey,
+			Selected:  sel,
+			Options:   opts,
+			Compact:   compact,
+			FillWidth: fillWidth,
+			OnChange: func(idx int) {
+				rec.markTrustedInput()
+				if onChange != nil {
+					onChange(idx)
+				}
+			},
+		})
+		p.ApplyStyle(el)
 	})
-	p.ApplyStyle(el)
 }
 
 type segBarRenderState struct {
@@ -285,11 +479,48 @@ func parseButtonTone(t string) action.ButtonTone {
 		return action.ToneAccent
 	case "danger":
 		return action.ToneDanger
+	case "danger-outline", "danger_outline":
+		return action.ToneDangerOutline
 	case "ghost":
 		return action.ToneGhost
 	default:
 		return action.ToneOutline
 	}
+}
+
+func parseIconTone(t string) action.IconTone {
+	switch strings.ToLower(strings.TrimSpace(t)) {
+	case "muted":
+		return action.IconToneMuted
+	case "active", "active-accent", "active_accent":
+		return action.IconToneActiveAccent
+	case "danger", "danger-hover", "danger_hover":
+		return action.IconToneDangerHover
+	case "accent":
+		return action.IconToneAccent
+	case "subtle":
+		return action.IconToneSubtle
+	default:
+		return action.IconToneGhost
+	}
+}
+
+func parseCalloutColors(p theme.Palette, tone string) (accent, bg, border s.Color) {
+	switch strings.ToLower(strings.TrimSpace(tone)) {
+	case "info":
+		accent = p.Accent
+	case "success":
+		accent = p.Ok
+	case "warning":
+		accent = p.Warning
+	case "danger":
+		accent = p.Danger
+	default:
+		return p.InkMuted, p.Elevated, p.LineSoft
+	}
+	bg = accent.Alpha(theme.Lerp(0.08, 0.12, p.DarkMix))
+	border = accent.Alpha(theme.Lerp(0.22, 0.30, p.DarkMix))
+	return accent, bg, border
 }
 
 func parseButtonSize(sz string) action.ButtonSize {

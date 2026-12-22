@@ -326,7 +326,7 @@ func TestPreviewSafePathDocumentMarkdownAudioAndPersistence(t *testing.T) {
 	if !audioSnap.HasAudioPlayer {
 		t.Fatal("合法 WAV 应成功打开 audio.Player")
 	}
-	panelframe.ForceClosePanelTab(&h.app.App, &h.app.panels.frame, audioTab.ID)
+	panelframe.ForceClosePanelTab(&h.app.panels.frame, audioTab.ID)
 	h.settle()
 	if afterAudio, exists := panelpreview.InspectTab(&h.app.panels.preview, audioTab.ID); exists || afterAudio.HasAudioPlayer || afterAudio.HasAudioFile {
 		t.Fatalf("关闭音频预览标签后应释放并清空 audioPlayer 与 audioFile：exists=%v snap=%+v", exists, afterAudio)

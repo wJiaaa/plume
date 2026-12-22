@@ -81,6 +81,7 @@ need_smoke="${PLUME_FAST_SMOKE:-0}"
 pkg_touched=0
 shell_touched=0
 imports_gate_touched=0
+layout_gate_touched=0
 concurrency_gate_touched=0
 readability_gate_touched=0
 ui_comp_gate_touched=0
@@ -92,6 +93,9 @@ while IFS= read -r f; do
 	case "$f" in
 		scripts/ci/check-imports.sh|scripts/ci/lib/check_imports.py|scripts/ci/lib/test_imports.py)
 			imports_gate_touched=1
+			;;
+		scripts/ci/check-package-layout.sh|scripts/ci/lib/check_package_layout.py|scripts/ci/lib/test_package_layout.py)
+			layout_gate_touched=1
 			;;
 		scripts/ci/lib/run_ast_checker.sh)
 			concurrency_gate_touched=1
@@ -183,7 +187,7 @@ flush_tasks() {
 		log="${task_logs[$i]}"
 		if wait "${task_pids[$i]}"; then
 			case "$name" in
-				gofmt|check-imports|check-imports-selftest|check-theme|check-pitfalls|check-size|check-layout|check-concurrency|check-concurrency-selftest|check-readability|check-readability-selftest|check-ui-composition|check-ui-composition-selftest|check-backend-contracts|check-backend-contracts-selftest|check-builtin-views|check-builtin-views-selftest|pkg-vet|race-changed)
+				gofmt|check-imports|check-imports-selftest|check-theme|check-pitfalls|check-size|check-layout|check-layout-selftest|check-concurrency|check-concurrency-selftest|check-readability|check-readability-selftest|check-ui-composition|check-ui-composition-selftest|check-backend-contracts|check-backend-contracts-selftest|check-builtin-views|check-builtin-views-selftest|pkg-vet|race-changed)
 					[ -s "$log" ] && cat "$log"
 					;;
 				mygo-vet)
@@ -273,6 +277,9 @@ launch_task "check-theme" bash scripts/ci/check-theme-transitions.sh
 launch_task "check-pitfalls" bash scripts/ci/check-mygo-pitfalls.sh
 launch_task "check-size" bash scripts/ci/check-file-size.sh
 launch_task "check-layout" bash scripts/ci/check-package-layout.sh
+if [ "$layout_gate_touched" -eq 1 ]; then
+	launch_task "check-layout-selftest" python3 scripts/ci/lib/test_package_layout.py
+fi
 launch_task "check-concurrency" bash scripts/ci/check-app-concurrency.sh
 if [ "$concurrency_gate_touched" -eq 1 ]; then
 	launch_task "check-concurrency-selftest" bash scripts/ci/check-app-concurrency.sh --self-test

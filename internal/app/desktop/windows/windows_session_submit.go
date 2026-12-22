@@ -25,13 +25,17 @@ func (a *view) executeSessionWindowCommand(sw *state.SessionPopoutWindow, action
 		a.clearSessionWindowInput(sw, setText)
 		a.host.ApplySessionProjectForClear(sw.SessionID)
 		a.app.ResetDraftModelSelection()
-		a.host.DiscardDraft()
+		if a.host.SessionActions != nil {
+			a.host.SessionActions.DiscardDraft()
+		}
 		a.app.SyncKeepAwake()
 		if a.app.CurrentID == "" {
-			a.host.ShowSession("")
+			if a.host.SessionActions != nil {
+				a.host.SessionActions.ShowSession("")
+			}
 			a.host.OnWorkspaceChanged()
-		} else {
-			a.host.OpenSession("")
+		} else if a.host.SessionActions != nil {
+			a.host.SessionActions.OpenSession("")
 		}
 	}
 	a.notifyAndFocusMainWindow()

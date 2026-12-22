@@ -409,7 +409,7 @@ func TestSidePanelResizeAndNarrowWindow(t *testing.T) {
 	if h.app.Prefs.PanelWidth != 460 {
 		t.Fatalf("窄窗不应改写面板偏好宽度，实际 %v", h.app.Prefs.PanelWidth)
 	}
-	if shown, _, _ := panelframe.PanelWidthFor(&h.app.App, &h.app.panels.frame, 760, kit.SidebarDefaultWidth); shown >= 300 {
+	if shown, _, _ := panelframe.PanelWidthFor(&h.app.panels.frame, 760, kit.SidebarDefaultWidth); shown >= 300 {
 		t.Fatalf("760px 窄窗带侧栏时面板显示宽度应临时收窄，实际 %v", shown)
 	}
 	h.tester.Resize(1240, 760)

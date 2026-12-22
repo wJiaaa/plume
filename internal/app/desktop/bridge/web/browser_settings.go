@@ -1,14 +1,10 @@
 // browser_settings.go 实现内置浏览器配置的零互斥锁原子存储 BrowserSettingsStore，
-// 持久化至 plugins-data/plume.browser/browser.json，并提供起始页应用、自定义搜索引擎与 Chrome Profile 发现。
+// 持久化至 plugins-data/plume.browser/browser.json，并提供起始页应用与自定义搜索引擎管理。
 package web
 
 import (
-	"cmp"
-	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -21,10 +17,6 @@ const (
 	defaultSearchEngineID   = browserdata.DefaultSearchEngineID
 	customSearchEngineID    = browserdata.CustomSearchEngineID
 	defaultCustomSearchTmpl = browserdata.DefaultCustomSearchTmpl
-
-	// EnvChromeUserDataDir 指定 Chrome 用户数据根目录的测试隔离环境变量名；
-	// 显式设置后仅探测该目录，绝不回退 os.UserHomeDir()，设为空或 "none" 时直接返回空配置列表。
-	EnvChromeUserDataDir = "PLUME_CHROME_USER_DATA_DIR"
 )
 
 // BuiltinSearchEngines 返回所有预置搜索引擎（默认必应）。
@@ -108,7 +100,7 @@ func (s BrowserSettings) Normalize() BrowserSettings {
 		out.CustomSearchURL = defaultCustomSearchTmpl
 	}
 	out.ChromeProfile = strings.TrimSpace(out.ChromeProfile)
-	if out.ChromeProfile != "" && !isSafeChromeProfileDir(out.ChromeProfile) {
+	if out.ChromeProfile != "" && !browserdata.IsSafeChromeProfileDir(out.ChromeProfile) {
 		out.ChromeProfile = ""
 	}
 	out.StartPage = out.StartPage.Normalize()
@@ -395,235 +387,4 @@ func (s *BrowserSettingsStore) SaveStartPageAsset(kind, ext string, data []byte)
 // ReadStartPageAsset 从起始页本地资产目录安全读取图片字节（严格防路径穿越与软链逃逸）。
 func (s *BrowserSettingsStore) ReadStartPageAsset(kind, fileName string) ([]byte, error) {
 	return browserdata.ReadStartPageAssetFromDir(s.StartPageAssetDir(kind), kind, fileName)
-}
-
-func isSafeChromeProfileDir(name string) bool { return browserdata.IsSafeChromeProfileDir(name) }
-
-type chromeLocalState struct {
-	Profile struct {
-		LastUsed           string                         `json:"last_used"`
-		LastActiveProfiles []string                       `json:"last_active_profiles"`
-		InfoCache          map[string]chromeProfileRecord `json:"info_cache"`
-	} `json:"profile"`
-}
-
-type chromeProfileRecord struct {
-	Name         string `json:"name"`
-	ShortcutName string `json:"shortcut_name"`
-	GAIAName     string `json:"gaia_name"`
-	IsEphemeral  bool   `json:"is_ephemeral"`
-}
-
-func readChromeLocalState(root string) (chromeLocalState, error) {
-	var state chromeLocalState
-	raw, err := os.ReadFile(filepath.Join(root, "Local State"))
-	if err != nil {
-		if errors.Is(err, os.ErrPermission) {
-			return state, ErrFDARequired
-		}
-		if errors.Is(err, os.ErrNotExist) {
-			return state, nil
-		}
-		return state, err
-	}
-	if json.Unmarshal(raw, &state) != nil {
-		return chromeLocalState{}, nil
-	}
-	return state, nil
-}
-
-func resolveProfileCookiesPath(root, profileDir string) (string, error) {
-	if !isSafeChromeProfileDir(profileDir) {
-		return "", errors.New("browser: invalid chrome profile")
-	}
-	for _, cand := range []string{
-		filepath.Join(root, profileDir, "Network", "Cookies"),
-		filepath.Join(root, profileDir, "Cookies"),
-	} {
-		info, err := os.Stat(cand)
-		if err == nil && !info.IsDir() {
-			return cand, nil
-		}
-		if errors.Is(err, os.ErrPermission) {
-			return "", ErrFDARequired
-		}
-		if err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "", err
-		}
-	}
-	if _, err := os.Stat(filepath.Join(root, profileDir)); errors.Is(err, os.ErrPermission) {
-		return "", ErrFDARequired
-	}
-	return "", os.ErrNotExist
-}
-
-func discoverChromeProfilesInDir(root string) ([]ChromeProfileInfo, string, error) {
-	if strings.TrimSpace(root) == "" {
-		return []ChromeProfileInfo{}, "", nil
-	}
-	ls, err := readChromeLocalState(root)
-	if err != nil {
-		return nil, "", err
-	}
-	cache := ls.Profile.InfoCache
-	usable := func(dir string) bool {
-		if !isSafeChromeProfileDir(dir) {
-			return false
-		}
-		rec, ok := cache[dir]
-		return !ok || !rec.IsEphemeral
-	}
-	lastUsed := ""
-	if usable(ls.Profile.LastUsed) {
-		lastUsed = ls.Profile.LastUsed
-	} else {
-		for _, cand := range ls.Profile.LastActiveProfiles {
-			if usable(cand) {
-				lastUsed = cand
-				break
-			}
-		}
-	}
-	candidates := make(map[string]struct{}, len(cache)+2)
-	for dir, rec := range cache {
-		if isSafeChromeProfileDir(dir) && !rec.IsEphemeral {
-			candidates[dir] = struct{}{}
-		}
-	}
-	if lastUsed != "" {
-		candidates[lastUsed] = struct{}{}
-	}
-	for _, dir := range ls.Profile.LastActiveProfiles {
-		if usable(dir) {
-			candidates[dir] = struct{}{}
-		}
-	}
-	entries, readErr := os.ReadDir(root)
-	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		if errors.Is(readErr, os.ErrPermission) {
-			return nil, "", ErrFDARequired
-		}
-		return nil, "", readErr
-	}
-	for _, ent := range entries {
-		dir := ent.Name()
-		if !ent.IsDir() || !usable(dir) {
-			continue
-		}
-		if _, seen := candidates[dir]; seen {
-			continue
-		}
-		p, pErr := resolveProfileCookiesPath(root, dir)
-		if errors.Is(pErr, ErrFDARequired) {
-			return nil, "", ErrFDARequired
-		}
-		if pErr == nil && p != "" {
-			candidates[dir] = struct{}{}
-		}
-	}
-	profiles := make([]ChromeProfileInfo, 0, len(candidates))
-	cookiePathByDir := make(map[string]string, len(candidates))
-	for dir := range candidates {
-		cPath, pErr := resolveProfileCookiesPath(root, dir)
-		if errors.Is(pErr, ErrFDARequired) {
-			return nil, "", ErrFDARequired
-		}
-		if pErr != nil && !errors.Is(pErr, os.ErrNotExist) {
-			return nil, "", pErr
-		}
-		rec, inCache := cache[dir]
-		if !inCache && cPath == "" {
-			continue
-		}
-		cookiePathByDir[dir] = cPath
-		disp := firstNonEmptyString(firstNonEmptyString(rec.Name, rec.ShortcutName), firstNonEmptyString(rec.GAIAName, dir))
-		profiles = append(profiles, ChromeProfileInfo{
-			Dir: dir, DisplayName: disp, Active: dir == lastUsed, CookiesPath: cPath,
-		})
-	}
-	slices.SortFunc(profiles, func(a, b ChromeProfileInfo) int {
-		if a.Active != b.Active {
-			if a.Active {
-				return -1
-			}
-			return 1
-		}
-		if (a.CookiesPath != "") != (b.CookiesPath != "") {
-			if a.CookiesPath != "" {
-				return -1
-			}
-			return 1
-		}
-		if a.Dir == "Default" && b.Dir != "Default" {
-			return -1
-		}
-		if b.Dir == "Default" && a.Dir != "Default" {
-			return 1
-		}
-		return cmp.Compare(a.Dir, b.Dir)
-	})
-	return profiles, pickActiveChromeProfile(lastUsed, ls.Profile.LastActiveProfiles, profiles, cookiePathByDir), nil
-}
-
-func pickActiveChromeProfile(lastUsed string, lastActive []string, profiles []ChromeProfileInfo, cookiePathByDir map[string]string) string {
-	if lastUsed != "" && cookiePathByDir[lastUsed] != "" {
-		return lastUsed
-	}
-	for _, cand := range lastActive {
-		if cookiePathByDir[cand] != "" {
-			return cand
-		}
-	}
-	if cookiePathByDir["Default"] != "" {
-		return "Default"
-	}
-	for _, prof := range profiles {
-		if prof.CookiesPath != "" {
-			return prof.Dir
-		}
-	}
-	if lastUsed != "" {
-		return lastUsed
-	}
-	return "Default"
-}
-
-func sameCookiePayload(a, b SyncCookie) bool {
-	return a.Value == b.Value &&
-		a.Secure == b.Secure &&
-		a.HTTPOnly == b.HTTPOnly &&
-		a.SameSite == b.SameSite &&
-		a.Expires.Unix() == b.Expires.Unix()
-}
-
-// errSkipInvalidCookie 标识单条 Chrome Cookie 因属性或格式不被目标 WebView 接受而跳过，不触发整条同步链路暂停。
-var errSkipInvalidCookie = errors.New("browser: skip incompatible cookie")
-
-func normalizeSetCookieErr(err error) error {
-	if err == nil {
-		return nil
-	}
-	msg := err.Error()
-	if strings.HasPrefix(msg, "mygo: cookies: invalid ") ||
-		strings.HasPrefix(msg, "mygo: cookies: Set could not construct NSHTTPCookie") ||
-		strings.HasPrefix(msg, "mygo: cookies: Set made NSHTTPCookie ") {
-		return errSkipInvalidCookie
-	}
-	return err
-}
-
-func redactSyncError(err error) string {
-	if err == nil {
-		return ""
-	}
-	if errors.Is(err, ErrFDARequired) {
-		return ErrFDARequired.Error()
-	}
-	if errors.Is(err, ErrChromeSyncUnsupported) {
-		return ErrChromeSyncUnsupported.Error()
-	}
-	if errors.Is(err, ErrKeychainUnavailable) {
-		return ErrKeychainUnavailable.Error()
-	}
-	return "Chrome cookie sync failed"
 }

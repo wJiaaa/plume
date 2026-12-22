@@ -20,6 +20,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	"plume/internal/app/desktop/bridge/web/chromesync"
 	deskwin "plume/internal/app/desktop/windows"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -28,6 +29,7 @@ import (
 	webpreview "plume/internal/plugin/builtin/web/preview"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/webhost"
 )
 
 // #10: 验证 wire_collab_worktree.go 中 IsSessionRunning 在 sid=="" 返回 false、正常空闲返回 false、
@@ -130,11 +132,11 @@ func (d *t01PreviewCaptureDriver) NewPreviewPage(_ context.Context, req deskweb.
 func (d *t01PreviewCaptureDriver) NewBrowserPage(_ context.Context, _ deskweb.BrowserPageCreateRequest) (deskweb.BrowserPageHandle, error) {
 	return nil, deskweb.ErrDriverUnavailable
 }
-func (d *t01PreviewCaptureDriver) BrowserSession() *mygo.Session         { return nil }
-func (d *t01PreviewCaptureDriver) SetCookie(deskweb.SyncCookie) error    { return nil }
-func (d *t01PreviewCaptureDriver) DeleteCookie(deskweb.SyncCookie) error { return nil }
-func (d *t01PreviewCaptureDriver) ClearSiteData() error                  { return nil }
-func (d *t01PreviewCaptureDriver) Close()                                {}
+func (d *t01PreviewCaptureDriver) BrowserSession() *mygo.Session            { return nil }
+func (d *t01PreviewCaptureDriver) SetCookie(chromesync.SyncCookie) error    { return nil }
+func (d *t01PreviewCaptureDriver) DeleteCookie(chromesync.SyncCookie) error { return nil }
+func (d *t01PreviewCaptureDriver) ClearSiteData() error                     { return nil }
+func (d *t01PreviewCaptureDriver) Close()                                   {}
 
 // #122: 直测 capext_web_preview.go：缺剪贴板写入器拒报成功、正常写入合法 PNG、
 // 以及临时离屏 WebView 抓图失败时回退缓存静帧 PNG。
@@ -147,7 +149,7 @@ func TestPreviewCopyFullPageWritesClipboardAndRejectsMissingWriter(t *testing.T)
 	svc := h.app.web.EnsureServiceWithDriver(drv)
 	webHost := h.app.web
 
-	lease := capext.WebLease{PluginID: webpreview.PluginID, InstanceGen: 1}
+	lease := webhost.WebLease{PluginID: webpreview.PluginID, InstanceGen: 1}
 	svc.RegisterLease(deskweb.Lease{PluginID: webpreview.PluginID, InstanceGen: 1})
 
 	snap, err := svc.PreviewStore().Upsert(deskweb.PreviewSnapshot{

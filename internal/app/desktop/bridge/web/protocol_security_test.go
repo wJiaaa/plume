@@ -20,6 +20,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+
+	"plume/internal/app/desktop/bridge/web/chromesync"
 )
 
 func makeTestPNG(w, h int, c color.RGBA) []byte {
@@ -163,11 +165,11 @@ type fakePageDriver struct {
 	boundBeforeLoad    []bool
 	onPreviewCreate    func(h *fakePreviewPageHandle, req PageCreateRequest)
 	onBrowserCreate    func(ctx context.Context, req BrowserPageCreateRequest) (BrowserPageHandle, error)
-	cookies            map[string]SyncCookie
+	cookies            map[string]chromesync.SyncCookie
 }
 
 func newFakePageDriver() *fakePageDriver {
-	return &fakePageDriver{cookies: map[string]SyncCookie{}}
+	return &fakePageDriver{cookies: map[string]chromesync.SyncCookie{}}
 }
 
 func (d *fakePageDriver) NewPreviewPage(ctx context.Context, req PageCreateRequest) (PageHandle, error) {
@@ -227,13 +229,13 @@ func (d *fakePageDriver) NewBrowserPage(ctx context.Context, req BrowserPageCrea
 }
 
 func (d *fakePageDriver) BrowserSession() *mygo.Session { return nil }
-func (d *fakePageDriver) SetCookie(c SyncCookie) error {
+func (d *fakePageDriver) SetCookie(c chromesync.SyncCookie) error {
 	d.mu.Lock()
 	d.cookies[c.Key()] = c
 	d.mu.Unlock()
 	return nil
 }
-func (d *fakePageDriver) DeleteCookie(c SyncCookie) error {
+func (d *fakePageDriver) DeleteCookie(c chromesync.SyncCookie) error {
 	d.mu.Lock()
 	delete(d.cookies, c.Key())
 	d.mu.Unlock()

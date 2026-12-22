@@ -302,12 +302,12 @@ func TestMainUIEnglishRender(t *testing.T) {
 	h.app.Signals.Notify()
 
 	// 3. 右侧面板（项目文件 / Git）在项目会话下应渲染英文界面与非仓库提示。
-	panelframe.TogglePanelKindShortcut(&h.app.App, &h.app.panels.frame, state.PanelFiles)
+	panelframe.TogglePanelKindShortcut(&h.app.panels.frame, state.PanelFiles)
 	h.settle()
 	if cur, ok := h.activePanelTab(); !ok || cur.Kind != string(state.PanelFiles) {
 		t.Fatalf("项目会话应可打开项目文件面板，实际=%+v (ok=%v)", cur, ok)
 	}
-	panelframe.TogglePanelKindShortcut(&h.app.App, &h.app.panels.frame, state.PanelGit)
+	panelframe.TogglePanelKindShortcut(&h.app.panels.frame, state.PanelGit)
 	h.applyUntil("wait git panel non-repo status", func() bool {
 		cur, ok := h.activePanelTab()
 		if !ok || cur.Kind != string(state.PanelGit) {

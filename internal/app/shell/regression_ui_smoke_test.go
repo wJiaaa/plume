@@ -40,7 +40,7 @@ func TestRegressionSmokeTerminalDarkRenderPixels(t *testing.T) {
 	h.app.SidebarOpen = false
 	h.setPanelOpen(true)
 	h.app.Signals.Notify()
-	tab, ok := panelframe.NewTerminalTab(&h.app.App, &h.app.panels.frame)
+	tab, ok := panelframe.NewTerminalTab(&h.app.panels.frame)
 	if !ok || !panelterminal.HasLiveTerminal(&h.app.panels.terminal, tab.ID) {
 		t.Fatalf("新建终端标签失败：ok=%v tab=%+v", ok, tab)
 	}

@@ -398,9 +398,9 @@ func TestPanelBrowserContextSendBuiltinMultiSessionSplitPopoutAndHistory(t *test
 	}
 
 	deskwin.ClosePanelWindowByTabID(&h.app.App, &h.app.desktop.windows, browserRefA.ID, true)
-	panelframe.ForceClosePanelTab(&h.app.App, &h.app.panels.frame, filesRefA.ID)
+	panelframe.ForceClosePanelTab(&h.app.panels.frame, filesRefA.ID)
 	if h.app.panelCtrl.IsPanelOpen() {
-		panelframe.TogglePanel(&h.app.App, &h.app.panels.frame)
+		panelframe.TogglePanel(&h.app.panels.frame)
 	}
 	promptA4 := "面板全关后再问一次"
 	callA4 := sendAndWaitBuiltinTurn(t, h, capModel, h.app.Views[sessA.ID], false, promptA4)

@@ -17,7 +17,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	chattools "plume/internal/app/chat/tools"
-	deskbridge "plume/internal/app/desktop/bridge"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/shell/pluginops/capabilities"
@@ -140,6 +139,7 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 	pluginRT.SetOnInstanceStoppedCallback(func(id string, instanceGen uint64) {
 		if a.extUI != nil {
 			a.extUI.InvalidateCatalogCache()
+			a.extUI.OnPluginInstanceStopped(id, instanceGen)
 		}
 		if a.pluginUIMgr != nil {
 			a.pluginUIMgr.ClearNativeMounts(id, instanceGen, pluginRT.InstanceGen(id))
@@ -230,14 +230,30 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	})
 	a.extUI = extUI
 	addCleanup(func() {
+		extUI.CloseTSXHost()
 		if a.extUI == extUI {
 			a.extUI = nil
 		}
 	})
-	extUI.BindNativeSlotsForApp(&a.App, pluginRT, func() bool {
-		return deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge)
-	})
+	extUI.BindNativeSlotsForApp(&a.App, pluginRT, a.hasModalBackdropOpen)
 	appearancehost.BindPluginSurfaceMedia(&a.App, &a.appearanceHost, extUI.IsNativeSlotSurfaceAlive)
+	extUI.BindTSXMedia(pluginui.TSXMediaHooks{
+		ResolveImageRef: func(_ string, ref string) (*ui.Bitmap, bool) {
+			return appearancehost.ResolvePluginImageRef(&a.App, &a.appearanceHost, ref)
+		},
+		ImageReadyRev: func() uint64 {
+			if a.PluginSurfaces == nil {
+				return 0
+			}
+			return a.PluginSurfaces.ImageReadyRev()
+		},
+		ImportImage: func(owner, generation, surfaceID string, droppedPaths []string, deliver func(status, imageRef, fileName, errMsg string)) {
+			appearancehost.StartAsyncPluginImageImport(&a.App, owner, generation, surfaceID, droppedPaths, extUI.IsAnyPluginSurfaceAlive, deliver)
+		},
+	})
+	addCleanup(func() {
+		extUI.BindTSXMedia(pluginui.TSXMediaHooks{})
+	})
 	if a.PluginSurfaces != nil {
 		// 因为媒体导入回调捕获了本次 extUI 实例，所以登记配对复位，避免失败回滚或解绑后残留悬空闭包。
 		addCleanup(func() {
@@ -292,10 +308,8 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			a.turns.ExecuteCompactForSession(sid, inst, nil, a.PushToast)
 		},
 		ReloadSessions: a.sessions.ReloadSessions,
-		OpenPlanPanel: func(sid, reqID, title, filePath, md string) {
-			turnhost.OpenPlanPanel(&a.App, a.panelCtrl, &a.panels.plan, sid, reqID, title, filePath, md)
-		},
-		FormatModels: setproviders.FormatCapextModels,
+		OpenPlanPanel:  a.openPlanPanel,
+		FormatModels:   setproviders.FormatCapextModels,
 		ResolveTurnModel: func(want string) (agent.Model, string) {
 			return setproviders.ResolveTurnModel(&a.App, want)
 		},
@@ -420,7 +434,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	pluginRT.AttachToolLineRules(func(owner string, rules []uischema.ToolLineRule) {
 		if copied := slices.Clone(rules); rt != nil {
 			rt.PostUI(func() {
-				a.PluginSurfaces.SetToolLineRules(owner, copied)
+				a.PluginRules.SetToolLineRules(owner, copied)
 				a.Signals.Notify(kit.DomainChat, kit.DomainPlugins)
 			})
 		}
@@ -437,13 +451,13 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	pluginRT.AttachReplyTransformRules(func(owner string, rules []uischema.ReplyTransformRule) {
 		if copied := slices.Clone(rules); rt != nil {
 			rt.PostUI(func() {
-				a.PluginSurfaces.SetReplyTransformRules(owner, copied)
+				a.PluginRules.SetReplyTransformRules(owner, copied)
 				a.Signals.Notify(kit.DomainChat, kit.DomainPlugins)
 			})
 		}
 	})
 	chattools.SetToolLineEvaluator(func(toolName, lang string, args, details map[string]any) (string, string, string, []chattools.ToolLineExpandField, bool) {
-		ev, hit := a.PluginSurfaces.EvalToolLineFor(toolName, lang, args, details)
+		ev, hit := a.PluginRules.EvalToolLineFor(toolName, lang, args, details)
 		var expand []chattools.ToolLineExpandField
 		for _, f := range ev.ExpandFields {
 			expand = append(expand, chattools.ToolLineExpandField{Label: f.Label, Value: f.Value, Kind: string(f.Kind)})

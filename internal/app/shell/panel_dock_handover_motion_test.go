@@ -138,7 +138,7 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 
 	// 1. 触发关闭右侧面板（520 -> 0，舞台变宽 >= 1000，揭示 EnvCard + 计划卡移交右侧）。
 	startMainW := cp.EnsureMainColWidth().Peek()
-	panelframe.TogglePanel(&h.app.App, &h.app.panels.frame)
+	panelframe.TogglePanel(&h.app.panels.frame)
 	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 
 	prevMainW := startMainW
@@ -196,7 +196,7 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 
 	// 2. 触发重新打开右侧面板（0 -> 520，停靠栏让位淡出 + 计划卡错峰移回底部）。
 	prevMainW = cp.EnsureMainColWidth().Peek()
-	panelframe.OpenPanel(&h.app.App, &h.app.panels.frame)
+	panelframe.OpenPanel(&h.app.panels.frame)
 	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 
 	for step := range 45 {
@@ -235,7 +235,7 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 	}
 
 	// 3. 中途反手打断测试：关面板滑到第 3 帧（~48ms）立即反手重新打开，验证零双栏碰撞、零双计划卡重影。
-	panelframe.TogglePanel(&h.app.App, &h.app.panels.frame)
+	panelframe.TogglePanel(&h.app.panels.frame)
 	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 	for step := range 3 {
 		h.tester.Advance(16 * time.Millisecond)
@@ -250,7 +250,7 @@ func TestPanelDockHandoverMotionMonotonicZeroCollisionAndZeroPlanGhost(t *testin
 			t.Fatalf("中途关面板第 %d 帧出现双计划卡重影", step)
 		}
 	}
-	panelframe.OpenPanel(&h.app.App, &h.app.panels.frame)
+	panelframe.OpenPanel(&h.app.panels.frame)
 	h.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 	for step := range 40 {
 		h.tester.Advance(16 * time.Millisecond)

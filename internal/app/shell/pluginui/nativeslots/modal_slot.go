@@ -30,13 +30,61 @@ func (c *Controller) mountModalSlot(m *activeModalState) {
 	c.host.MountSlot(m.PluginID, m.Generation, m.SlotID, m.SurfaceID, pluginapi.UISlotModal)
 }
 
+func (c *Controller) resolveModalLook(m *activeModalState) (maxW, maxH float32, translucent bool) {
+	maxW, maxH = defaultModalMaxW, defaultModalMaxH
+	if c == nil || m == nil {
+		return maxW, maxH, false
+	}
+	if m.Presentation == pluginapi.PresentationTSX {
+		if c.host.TSXModalStyle != nil {
+			if w, h, bs, ok := c.host.TSXModalStyle(m.SurfaceID); ok {
+				if w > 0 {
+					maxW = w
+				}
+				if h > 0 {
+					maxH = h
+				}
+				translucent = bs == "translucent"
+			}
+		}
+		return maxW, maxH, translucent
+	}
+	if c.host.Surfaces != nil {
+		if surf, ok := c.host.Surfaces.ModalSurface(m.PluginID, m.SlotID); ok && surf.Document.Modal != nil {
+			if surf.Document.Modal.MaxWidth > 0 {
+				maxW = float32(surf.Document.Modal.MaxWidth)
+			}
+			if surf.Document.Modal.MaxHeight > 0 {
+				maxH = float32(surf.Document.Modal.MaxHeight)
+			}
+			translucent = surf.Document.Modal.BackdropStyle == "translucent"
+		}
+	}
+	return maxW, maxH, translucent
+}
+
+func (c *Controller) flushClosingModal() {
+	if c == nil || c.closingModal == nil {
+		return
+	}
+	cm := c.closingModal
+	c.closingModal = nil
+	if cm.pendingTSXEnd && cm.state != nil && c.host.UnmountTSXModal != nil {
+		c.host.UnmountTSXModal(cm.state.SurfaceID, cm.reason)
+	}
+}
+
 func (c *Controller) closeActiveModalInternal(reason string) {
 	m := c.activeModal
 	if m == nil {
 		return
 	}
 	c.stopSkeletonTimer()
-	if c.host.Surfaces != nil {
+	isTSX := m.Presentation == pluginapi.PresentationTSX
+	maxW, maxH, translucent := c.resolveModalLook(m)
+	preserveDuringExit := reason == "modal_closed" && c.modalMounted && !(c.host.ReduceMotion != nil && c.host.ReduceMotion())
+
+	if !isTSX && c.host.Surfaces != nil {
 		if surf, ok := c.host.Surfaces.ModalSurface(m.PluginID, m.SlotID); ok {
 			if surf.Document.Modal != nil && surf.Document.Modal.DismissActionID != "" {
 				_ = c.host.Surfaces.SubmitDismissAction(surf, surf.Document.Modal.DismissActionID)
@@ -47,6 +95,34 @@ func (c *Controller) closeActiveModalInternal(reason string) {
 	c.activeModal = nil
 	c.dismissedSubDialogKey = ""
 	c.suppressBackdropPress = false
+
+	c.flushClosingModal()
+	if preserveDuringExit {
+		// 退场动画期间保活内容键、宽高与半透明暗幕快照，避免关闭首帧变空白空壳或暗幕跳暗；动画结束后再真正卸载 TSX 实例。
+		ck := c.lastModalContentKey
+		if isTSX {
+			ck = modalContentKey{surfaceID: m.SurfaceID, gen: m.Generation, entry: m.Entry, isTSX: true}
+		}
+		c.closingModal = &closingModalSnapshot{
+			state:         m,
+			reason:        reason,
+			contentKey:    ck,
+			maxW:          maxW,
+			maxH:          maxH,
+			translucent:   translucent,
+			pendingTSXEnd: isTSX,
+		}
+		if !isTSX && c.host.UnmountSlot != nil {
+			c.host.UnmountSlot(m.PluginID, m.SurfaceID, reason)
+		}
+		return
+	}
+	if isTSX {
+		if c.host.UnmountTSXModal != nil {
+			c.host.UnmountTSXModal(m.SurfaceID, reason)
+		}
+		return
+	}
 	if c.host.UnmountSlot != nil {
 		c.host.UnmountSlot(m.PluginID, m.SurfaceID, reason)
 	}
@@ -111,7 +187,7 @@ func (c *Controller) BuildModalOverlay() {
 			firstOpenWatch = false
 		}
 		m := c.activeModal
-		if m == nil {
+		if m == nil || m.Presentation == pluginapi.PresentationTSX {
 			c.stopSkeletonTimer()
 			return
 		}
@@ -157,6 +233,17 @@ func (c *Controller) BuildModalOverlay() {
 	}
 
 	dialog := overlay.BindDialogHost(&c.modalTrack, openReader, reducedFn)
+	c.modalMounted = dialog.Mounted.Peek()
+	ui.Watch(dialog.Mounted.Get, func(isMounted, prevMounted bool) {
+		c.modalMounted = isMounted
+		if prevMounted && !isMounted && c.activeModal == nil {
+			c.flushClosingModal()
+		}
+	})
+	ui.OnCleanup(func() {
+		c.modalMounted = false
+		c.flushClosingModal()
+	})
 	ui.Show(dialog.Mounted.Get, func() {
 		c.renderMainModalLayer(dialog, pal, winSize, openReader, activeSubDialog)
 	})
@@ -180,26 +267,19 @@ func (c *Controller) renderMainModalLayer(
 	openReader func() bool,
 	activeSubDialog func() (pluginsurface.Surface, bool),
 ) {
-	readActiveSurf := func() (pluginsurface.Surface, bool) {
-		_ = c.rev.Get()
-		_ = c.host.Surfaces.Rev()
-		m := c.activeModal
-		if m == nil {
-			return pluginsurface.Surface{}, false
-		}
-		return c.host.Surfaces.ModalSurface(m.PluginID, m.SlotID)
-	}
 	modalDims := func() (float32, float32) {
 		sz := winSize.Get()
-		maxW, maxH := defaultModalMaxW, defaultModalMaxH
-		if surf, ok := readActiveSurf(); ok && surf.Document.Modal != nil {
-			if surf.Document.Modal.MaxWidth > 0 {
-				maxW = float32(surf.Document.Modal.MaxWidth)
+		_ = c.rev.Get()
+		if c.activeModal == nil {
+			if cm := c.closingModal; cm != nil {
+				return resolveModalSize(sz.Width, sz.Height, cm.maxW, cm.maxH)
 			}
-			if surf.Document.Modal.MaxHeight > 0 {
-				maxH = float32(surf.Document.Modal.MaxHeight)
-			}
+			return resolveModalSize(sz.Width, sz.Height, defaultModalMaxW, defaultModalMaxH)
 		}
+		if c.activeModal.Presentation != pluginapi.PresentationTSX {
+			_ = c.host.Surfaces.Rev()
+		}
+		maxW, maxH, _ := c.resolveModalLook(c.activeModal)
 		return resolveModalSize(sz.Width, sz.Height, maxW, maxH)
 	}
 
@@ -209,10 +289,9 @@ func (c *Controller) renderMainModalLayer(
 		DrawBackdrop: func(p *ui.Painter, rect ui.Rect, progress float32) {
 			translucent := false
 			if m := c.activeModal; m != nil {
-				if surf, ok := c.host.Surfaces.ModalSurface(m.PluginID, m.SlotID); ok &&
-					surf.Document.Modal != nil && surf.Document.Modal.BackdropStyle == "translucent" {
-					translucent = true
-				}
+				_, _, translucent = c.resolveModalLook(m)
+			} else if cm := c.closingModal; cm != nil {
+				translucent = cm.translucent
 			}
 			dm := pal.Peek().DarkMix
 			alpha := theme.Lerp(0.40, 0.50, dm)
@@ -275,30 +354,39 @@ func (c *Controller) renderMainModalLayer(
 			})
 		})
 
-		type modalContentKey struct {
-			surfaceID string
-			docID     string
-			gen       string
-			hasDoc    bool
-			timedOut  bool
-		}
 		keyMemo := ui.NewMemo(func() modalContentKey {
 			_ = c.rev.Get()
 			_ = c.host.Surfaces.Rev()
 			m := c.activeModal
 			if m == nil {
+				if cm := c.closingModal; cm != nil {
+					return cm.contentKey
+				}
 				return modalContentKey{}
 			}
-			if surf, ok := c.host.Surfaces.ModalSurface(m.PluginID, m.SlotID); ok {
-				return modalContentKey{surfaceID: surf.SurfaceID, docID: surf.Document.ID, gen: surf.Generation, hasDoc: true}
+			var next modalContentKey
+			if m.Presentation == pluginapi.PresentationTSX {
+				next = modalContentKey{surfaceID: m.SurfaceID, gen: m.Generation, entry: m.Entry, isTSX: true}
+			} else if surf, ok := c.host.Surfaces.ModalSurface(m.PluginID, m.SlotID); ok {
+				next = modalContentKey{surfaceID: surf.SurfaceID, docID: surf.Document.ID, gen: surf.Generation, hasDoc: true}
+			} else {
+				next = modalContentKey{surfaceID: m.SurfaceID, timedOut: m.TimedOut}
 			}
-			return modalContentKey{surfaceID: m.SurfaceID, timedOut: m.TimedOut}
+			c.lastModalContentKey = next
+			return next
 		})
 
 		card.Children(func() {
 			ui.DynamicOn(keyMemo.Get, func(k modalContentKey) {
 				m := c.activeModal
+				if m == nil && c.closingModal != nil {
+					m = c.closingModal.state
+				}
 				if m == nil {
+					return
+				}
+				if k.isTSX && c.host.RenderTSXModal != nil {
+					c.host.RenderTSXModal(m.toSlotItem())
 					return
 				}
 				if k.hasDoc {

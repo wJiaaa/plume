@@ -33,7 +33,6 @@ type Host struct {
 	OpenBrowserPanel        func(sessionID string)
 	OpenFilePreview         func(filePath string)
 	OpenPlanPanel           func(sessionID, reqID, title, filePath, md string)
-	OpenSession             func(sessionID string)
 	OpenTasksPanel          func(locateJobID string)
 	OpenURL                 func(rawURL, sessionID string, forceExternal bool) error
 	PanelFocusWithin        func() bool
@@ -41,7 +40,7 @@ type Host struct {
 	PermissionModeChanged   func() // 用户切档后调用：进行中的轮次改按新档位走，已弹出的审批卡按新档位重判
 	ResolveAskUser          func(id string, reply statewf.AskUserReply)
 	ResolvePlanApproval     func(id string, reply statewf.PlanReply)
-	SessionTitleByID        func(id string) string
+	SessionActions          statewf.SessionActions
 	MatchRequestCard        func(stateplugins.RequestCardReq) bool
 	BuildRequestCard        func(stateplugins.RequestCardReq) bool
 	CleanupRequestCard      func(requestID string)

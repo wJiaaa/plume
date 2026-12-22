@@ -341,7 +341,7 @@ func TestComposerIMECompositionSlashFilterKeyYieldAndCleanInput(t *testing.T) {
 	sendCalls := 0
 	host := &Host{
 		SessionSyncHost: SessionSyncHost{
-			OpenSession: func(string) { sendCalls++ },
+			SessionActions: &stubComposerSessionActions{openSession: func(string) { sendCalls++ }},
 		},
 		TurnQueueHost: TurnQueueHost{
 			SendMessageToViewWithDelivery: func(_ *state.SessionView, _ bool, _ string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) bool {
@@ -435,3 +435,17 @@ func TestComposerIMECompositionSlashFilterKeyYieldAndCleanInput(t *testing.T) {
 	}
 	assertComposerReactiveClean(t, tt)
 }
+
+type stubComposerSessionActions struct {
+	openSession func(string)
+}
+
+func (s *stubComposerSessionActions) OpenSession(id string) {
+	if s.openSession != nil {
+		s.openSession(id)
+	}
+}
+func (*stubComposerSessionActions) ShowSession(string)             {}
+func (*stubComposerSessionActions) SessionTitleByID(string) string { return "" }
+func (*stubComposerSessionActions) ReloadSessions()                {}
+func (*stubComposerSessionActions) DiscardDraft() bool             { return false }

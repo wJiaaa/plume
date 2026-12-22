@@ -21,17 +21,14 @@ import (
 	"plume/internal/infra/locales"
 )
 
-// Controller 封装主线程会话导航、草稿、归档/删除收尾、工作树异步协调与导出/附件编排。
-// 所有可变字段均由 UI 主线程独占访问，零互斥锁。
-type Controller struct {
-	App                         *state.App
+// Deps 封装 sessionctl 控制器所需的静态跨垂直域回调与宿主指针依赖，由主壳 wireHosts() 在全量构造完成后单点一次性赋值。
+type Deps struct {
 	IsPanelOpen                 func() bool
 	PersistPanelScope           func(sessionID string)
 	ActivatePanelScope          func(sessionID string)
 	PreserveSplitPanelOpenState func(prevOpen, enteredSplit bool)
 	SyncOpenPanels              func(force bool)
 	SyncStageGeometry           func()
-	OnSessionLoaded             func(sessionID string)
 	OnSplitPaneFocusChanged     func(sessionID string)
 	OnSplitSessionOpened        func(sessionID string)
 
@@ -46,10 +43,7 @@ type Controller struct {
 	PublishLifecycleHook     func(ev pluginapi.HookEvent)
 	PublishObservation       func(topic, sessionID string, payload any)
 	OnSessionDeletedNotify   func(sessionID string)
-
-	// 受管工作树单实例协调器与可选初始化回调。
-	Worktree        *wt.Coordinator
-	RunWorktreeInit func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
+	RunWorktreeInit          func(ctx context.Context, req corescripts.WorktreeInitRequest) (corescripts.WorktreeInitOutcome, error)
 
 	SidebarProj  *sidebarproj.Host
 	SidebarSess  *sidebarsess.Host
@@ -58,7 +52,22 @@ type Controller struct {
 	PanelFiles   *panelfiles.Host
 	PanelGit     *panelgit.Host
 	PanelPreview *panelpreview.Host
+}
 
+// Controller 封装主线程会话导航、草稿、归档/删除收尾、工作树异步协调与导出/附件编排。
+// 所有可变字段均由 UI 主线程独占访问，零互斥锁。
+type Controller struct {
+	// 1. 构造期依赖：构造与 InitWorktree 阶段建立（含工作树后台协程所有权），严禁放进静态 Deps 防止被覆写清空。
+	App      *state.App
+	Worktree *wt.Coordinator
+
+	// 2. 静态跨垂直域依赖：由主壳 wireHosts() 末尾单点赋值，绝不重建 Controller 实例。
+	Deps
+
+	// 3. 动态生命周期钩子：由主壳 wireCollabHub() 按世代对称挂载与卸载，不纳入静态 Deps。
+	OnSessionLoaded func(sessionID string)
+
+	// 4. 运行期内部状态（主线程独占）。
 	selectionWrites   map[selectionKey]*selectionWrites
 	selectionRevision uint64
 	reloadGeneration  uint64

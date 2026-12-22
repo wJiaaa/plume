@@ -116,6 +116,9 @@ func TestWiringCompleteOnNewApp(t *testing.T) {
 	if a.sessions == nil || a.turns == nil || a.stage == nil {
 		t.Fatalf("期望 newApp 初始化 sessions/turns/stage 控制器：sessions=%v turns=%v stage=%v", a.sessions != nil, a.turns != nil, a.stage != nil)
 	}
+	if a.sessions.Worktree == nil || a.turns.Worktree != a.sessions.Worktree {
+		t.Fatalf("期望 sessions/turns 共享同一非空 Worktree 协调器实例：sessions=%p turns=%p", a.sessions.Worktree, a.turns.Worktree)
+	}
 	assertAllFuncFieldsWired(t, "overlays.OverlayBuilders", reflect.ValueOf(a.overlayBuilders))
 	assertAllFuncFieldsWired(t, "settings.providers.Host", reflect.ValueOf(a.settings.providers))
 	assertAllFuncFieldsWired(t, "settings.models.Host", reflect.ValueOf(a.settings.models))
@@ -147,16 +150,12 @@ func TestWiringCompleteOnNewApp(t *testing.T) {
 	assertAllFuncFieldsWired(t, "chat.composer.Host", reflect.ValueOf(a.chat.composer))
 	assertAllFuncFieldsWired(t, "chat.transcript.Host", reflect.ValueOf(a.chat.transcript))
 	assertAllFuncFieldsWired(t, "turnhost.Host", reflect.ValueOf(a.turnHost))
+	assertAllFuncFieldsWired(t, "sessionctl.Deps", reflect.ValueOf(a.sessions.Deps))
+	assertAllFuncFieldsWired(t, "turnctl.Deps", reflect.ValueOf(a.turns.Deps))
 
-	if a.sessions.PublishLifecycleHook == nil || a.sessions.PublishObservation == nil || a.turns.OnTurnStarted == nil ||
-		a.turns.OnTurnFinished == nil || a.turns.OnSessionOpened == nil ||
-		a.turns.HasPluginSlashCommand == nil || a.turns.ExecutePluginSlashCommand == nil ||
-		a.turns.HasPluginDollarCommand == nil || a.turns.ExecutePluginDollarCommand == nil ||
-		a.turns.AdoptDraftPanel == nil || a.turns.SnapshotWorkspacePanelState == nil ||
-		a.turns.SnapshotBrowserPanelContext == nil || a.turns.NotifyPopoutWindows == nil {
-		t.Fatalf("newApp 必须装配 sessions/turns 全部生命周期、命令与面板上下文回调: adoptDraft=%v panelSnap=%v browserSnap=%v popout=%v",
-			a.turns.AdoptDraftPanel != nil, a.turns.SnapshotWorkspacePanelState != nil,
-			a.turns.SnapshotBrowserPanelContext != nil, a.turns.NotifyPopoutWindows != nil)
+	if a.sessions.OnSessionLoaded != nil || a.turns.WakeCollabSession != nil || a.turns.EngineRunner != nil {
+		t.Fatalf("动态生命周期钩子不应在静态 wireHosts() 期间预填：onLoaded=%v wakeCollab=%v engine=%v",
+			a.sessions.OnSessionLoaded != nil, a.turns.WakeCollabSession != nil, a.turns.EngineRunner != nil)
 	}
 
 	if a.Host.ReadClipboardImage == nil || a.Host.ReadClipboardFiles == nil ||
@@ -186,6 +185,26 @@ func TestNewAppMigratesLegacySplitViewPref(t *testing.T) {
 	}
 	if a.Host.ExtraSessionVisible != nil {
 		t.Fatal("分屏被迁移为关闭态时不应挂载分屏额外可见性钩子")
+	}
+}
+
+func TestControllerDynamicHooksMountAndUnmountPreservingDeps(t *testing.T) {
+	a := newApp(t.TempDir(), nil, state.DefaultPreferences(), nil)
+	t.Cleanup(a.close)
+
+	origWorktree := a.sessions.Worktree
+	unwire := a.wireCollabHub()
+	if a.turns.WakeCollabSession == nil {
+		t.Fatal("wireCollabHub 应挂载动态钩子 turns.WakeCollabSession")
+	}
+	unwire()
+	if a.turns.WakeCollabSession != nil || a.sessions.OnSessionLoaded != nil {
+		t.Fatalf("wireCollabHub 清理函数应对称卸载动态钩子：wake=%v loaded=%v",
+			a.turns.WakeCollabSession != nil, a.sessions.OnSessionLoaded != nil)
+	}
+	if a.sessions.Worktree != origWorktree || a.turns.Worktree != origWorktree {
+		t.Fatalf("动态钩子挂卸不应影响构造期 Worktree 实例：orig=%p sessions=%p turns=%p",
+			origWorktree, a.sessions.Worktree, a.turns.Worktree)
 	}
 }
 

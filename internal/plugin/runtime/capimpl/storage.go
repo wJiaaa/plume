@@ -251,7 +251,7 @@ func (r *Router) handleSecretsSeal(_ context.Context, req capgate.Request) (json
 	if err != nil {
 		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to seal secret: "+err.Error())
 	}
-	return marshalJSON(map[string]string{"sealed": sealed})
+	return MarshalJSON(map[string]string{"sealed": sealed})
 }
 
 func (r *Router) handleSecretsUnseal(_ context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -277,7 +277,7 @@ func (r *Router) handleSecretsUnseal(_ context.Context, req capgate.Request) (js
 	if !ok {
 		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "secret cannot be unsealed by caller plugin")
 	}
-	return marshalJSON(map[string]string{"plaintext": plain})
+	return MarshalJSON(map[string]string{"plaintext": plain})
 }
 
 func normalizeKVAction(rawAction string, isRead bool, in kvPayload) (string, error) {
@@ -336,16 +336,16 @@ func (r *Router) execJSONKV(path, action string, in kvPayload, allowAll bool) (j
 		}
 		v, ok := data[in.Key]
 		if !ok {
-			raw, mErr := marshalJSON(map[string]any{"found": false})
+			raw, mErr := MarshalJSON(map[string]any{"found": false})
 			return raw, false, mErr
 		}
-		raw, mErr := marshalJSON(map[string]any{"found": true, "value": cloneRaw(v)})
+		raw, mErr := MarshalJSON(map[string]any{"found": true, "value": cloneRaw(v)})
 		return raw, false, mErr
 	case "all":
 		if !allowAll {
 			return nil, false, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unknown kv action")
 		}
-		raw, mErr := marshalJSON(map[string]any{"values": data})
+		raw, mErr := MarshalJSON(map[string]any{"values": data})
 		return raw, false, mErr
 	case "list":
 		keys := make([]string, 0, len(data))
@@ -358,7 +358,7 @@ func (r *Router) execJSONKV(path, action string, in kvPayload, allowAll bool) (j
 			vals[k] = cloneRaw(v)
 		}
 		sort.Strings(keys)
-		raw, mErr := marshalJSON(map[string]any{"keys": keys, "values": vals})
+		raw, mErr := MarshalJSON(map[string]any{"keys": keys, "values": vals})
 		return raw, false, mErr
 	case "set":
 		if err := validateStorageKey(in.Key); err != nil {
@@ -372,7 +372,7 @@ func (r *Router) execJSONKV(path, action string, in kvPayload, allowAll bool) (j
 		if err := writeJSONObjectAtomic(path, data); err != nil {
 			return nil, false, err
 		}
-		raw, mErr := marshalJSON(map[string]any{"ok": true})
+		raw, mErr := MarshalJSON(map[string]any{"ok": true})
 		return raw, true, mErr
 	case "delete":
 		if err := validateStorageKey(in.Key); err != nil {
@@ -385,7 +385,7 @@ func (r *Router) execJSONKV(path, action string, in kvPayload, allowAll bool) (j
 				return nil, false, err
 			}
 		}
-		raw, mErr := marshalJSON(map[string]any{"deleted": existed})
+		raw, mErr := MarshalJSON(map[string]any{"deleted": existed})
 		return raw, existed, mErr
 	default:
 		return nil, false, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown storage action %q", action))

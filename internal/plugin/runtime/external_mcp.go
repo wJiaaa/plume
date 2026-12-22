@@ -14,7 +14,7 @@ import (
 
 	mcpstore "plume/internal/core/agent/runtime/mcp/store"
 	"plume/internal/plugin/host/capgate"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capimpl"
 )
 
 const (
@@ -88,7 +88,7 @@ func (rt *Runtime) callExternalMCPSync(
 		return pluginapi.ServiceCallResponse{}, err
 	}
 	var payload pluginapi.MCPSyncRequest
-	if err := capext.DecodePayload(req.Payload, &payload); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &payload); err != nil {
 		return pluginapi.ServiceCallResponse{}, err
 	}
 	label := strings.TrimSpace(payload.SourceLabel)

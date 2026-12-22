@@ -12,6 +12,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/capimpl"
 )
 
 const (
@@ -154,7 +155,7 @@ func pluginApprovalScope(pluginID, scope string) (string, error) {
 
 func (h *sessionHandler) collabSubLaunch(ctx context.Context, ops CollabSubsessionOps, req capgate.Request) (json.RawMessage, error) {
 	var in pluginapi.SubsessionLaunchRequest
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	var scopeErr error
@@ -174,9 +175,9 @@ func (h *sessionHandler) collabSubLaunch(ctx context.Context, ops CollabSubsessi
 	}
 	res, err := ops.Launch(ctx, in)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(res)
+	return capimpl.MarshalJSON(res)
 }
 
 func (h *sessionHandler) handleCollabSubsessionTaskOrTool(
@@ -223,7 +224,7 @@ func (h *sessionHandler) handleCollabSubsessionTaskOrTool(
 
 func (h *sessionHandler) subLaunch(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 	var obj map[string]json.RawMessage
-	if err := DecodePayload(req.Payload, &obj); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &obj); err != nil {
 		return nil, err
 	}
 	trimmed := bytes.TrimSpace(req.Payload)
@@ -243,7 +244,7 @@ func (h *sessionHandler) subLaunch(ctx context.Context, req capgate.Request) (js
 	}
 	res, err := h.deps.SessionOps.LaunchSession(ctx, cp)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
 	return sessMarshalLaunchResult(res)
 }
@@ -254,7 +255,7 @@ func (h *sessionHandler) subStart(ctx context.Context, req capgate.Request) (jso
 		Prompt    string  `json:"prompt"`
 		Text      string  `json:"text,omitempty"`
 	}
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	sid, err := resolveSessionID(in.SessionID, req.SessionID)
@@ -267,9 +268,9 @@ func (h *sessionHandler) subStart(ctx context.Context, req capgate.Request) (jso
 	}
 	res, err := h.deps.SessionOps.StartSession(ctx, sid, prompt)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(map[string]any{"ok": true, "sessionId": sid, "result": res})
+	return capimpl.MarshalJSON(map[string]any{"ok": true, "sessionId": sid, "result": res})
 }
 
 func (h *sessionHandler) subWait(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -277,7 +278,7 @@ func (h *sessionHandler) subWait(ctx context.Context, req capgate.Request) (json
 		SessionID *string `json:"sessionId,omitempty"`
 		TimeoutMs *int64  `json:"timeoutMs,omitempty"`
 	}
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	sid, err := resolveSessionID(in.SessionID, req.SessionID)
@@ -295,9 +296,9 @@ func (h *sessionHandler) subWait(ctx context.Context, req capgate.Request) (json
 	defer cancel()
 	res, err := h.deps.SessionOps.WaitSession(waitCtx, sid, timeout)
 	if err != nil {
-		return nil, MapErr(waitCtx, err)
+		return nil, capimpl.MapErr(waitCtx, err)
 	}
-	return MarshalJSON(map[string]any{"sessionId": sid, "result": res})
+	return capimpl.MarshalJSON(map[string]any{"sessionId": sid, "result": res})
 }
 
 func (h *sessionHandler) subReport(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -307,9 +308,9 @@ func (h *sessionHandler) subReport(ctx context.Context, req capgate.Request) (js
 	}
 	rep, err := h.deps.SessionOps.ReportSession(ctx, sid)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(map[string]any{"sessionId": sid, "report": rep})
+	return capimpl.MarshalJSON(map[string]any{"sessionId": sid, "report": rep})
 }
 
 func (h *sessionHandler) writeCompact(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -318,7 +319,7 @@ func (h *sessionHandler) writeCompact(ctx context.Context, req capgate.Request) 
 		return nil, err
 	}
 	var in sessRefPayload
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	sid, err := resolveSessionID(in.SessionID, req.SessionID)
@@ -331,9 +332,9 @@ func (h *sessionHandler) writeCompact(ctx context.Context, req capgate.Request) 
 	}
 	res, err := ops.CompactSession(ctx, sid, instr)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(map[string]any{"ok": true, "sessionId": sid, "result": res})
+	return capimpl.MarshalJSON(map[string]any{"ok": true, "sessionId": sid, "result": res})
 }
 
 func (h *sessionHandler) writeSteer(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -345,7 +346,7 @@ func (h *sessionHandler) writeSteer(ctx context.Context, req capgate.Request) (j
 		SessionID *string `json:"sessionId,omitempty"`
 		Text      string  `json:"text"`
 	}
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	sid, err := resolveSessionID(in.SessionID, req.SessionID)
@@ -357,9 +358,9 @@ func (h *sessionHandler) writeSteer(ctx context.Context, req capgate.Request) (j
 		return nil, err
 	}
 	if err := ops.SteerSession(ctx, sid, text); err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(map[string]any{"ok": true, "sessionId": sid})
+	return capimpl.MarshalJSON(map[string]any{"ok": true, "sessionId": sid})
 }
 
 func (h *sessionHandler) writeSend(ctx context.Context, req capgate.Request, forceDraft bool) (json.RawMessage, error) {
@@ -372,7 +373,7 @@ func (h *sessionHandler) writeSend(ctx context.Context, req capgate.Request, for
 		Text      string  `json:"text"`
 		Draft     bool    `json:"draft,omitempty"`
 	}
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	sid, err := resolveSessionID(in.SessionID, req.SessionID)
@@ -385,15 +386,15 @@ func (h *sessionHandler) writeSend(ctx context.Context, req capgate.Request, for
 	}
 	if forceDraft || in.Draft {
 		if err := ops.DraftSession(ctx, sid, text); err != nil {
-			return nil, MapErr(ctx, err)
+			return nil, capimpl.MapErr(ctx, err)
 		}
-		return MarshalJSON(map[string]any{"ok": true, "sessionId": sid, "turnId": "", "drafted": true})
+		return capimpl.MarshalJSON(map[string]any{"ok": true, "sessionId": sid, "turnId": "", "drafted": true})
 	}
 	turnID, err := ops.SendSession(ctx, sid, text)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(map[string]any{"ok": true, "sessionId": sid, "turnId": turnID, "drafted": false})
+	return capimpl.MarshalJSON(map[string]any{"ok": true, "sessionId": sid, "turnId": turnID, "drafted": false})
 }
 
 func (h *sessionHandler) writeStop(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
@@ -406,34 +407,34 @@ func (h *sessionHandler) writeStop(ctx context.Context, req capgate.Request) (js
 		return nil, err
 	}
 	if err := ops.StopSession(ctx, sid); err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(map[string]any{"ok": true, "sessionId": sid})
+	return capimpl.MarshalJSON(map[string]any{"ok": true, "sessionId": sid})
 }
 
 func sessMarshalLaunchResult(res any) (json.RawMessage, error) {
 	if res == nil {
-		return MarshalJSON(map[string]any{"ok": true})
+		return capimpl.MarshalJSON(map[string]any{"ok": true})
 	}
 	switch v := res.(type) {
 	case string:
-		return MarshalJSON(map[string]any{"sessionId": v})
+		return capimpl.MarshalJSON(map[string]any{"sessionId": v})
 	case session.Summary:
-		return MarshalJSON(map[string]any{"sessionId": v.ID, "session": v})
+		return capimpl.MarshalJSON(map[string]any{"sessionId": v.ID, "session": v})
 	case *session.Summary:
 		if v == nil {
-			return MarshalJSON(map[string]any{"ok": true})
+			return capimpl.MarshalJSON(map[string]any{"ok": true})
 		}
-		return MarshalJSON(map[string]any{"sessionId": v.ID, "session": v})
+		return capimpl.MarshalJSON(map[string]any{"sessionId": v.ID, "session": v})
 	}
-	raw, err := MarshalJSON(res)
+	raw, err := capimpl.MarshalJSON(res)
 	if err != nil {
 		return nil, err
 	}
 	if trimmed := bytes.TrimSpace(raw); len(trimmed) > 0 && trimmed[0] == '{' {
 		return raw, nil
 	}
-	return MarshalJSON(map[string]any{"result": res})
+	return capimpl.MarshalJSON(map[string]any{"result": res})
 }
 
 func hasCapability(caller capgate.CallerIdentity, capability pluginapi.Capability) bool {
@@ -477,7 +478,7 @@ func (c *DefaultCollabSubsessionCoordinator) ListTools(
 	req pluginapi.SubsessionListToolsRequest,
 ) (pluginapi.SubsessionListToolsResponse, error) {
 	sid := strings.TrimSpace(req.SessionID)
-	if sid != "" && !IsSafeID(sid) {
+	if sid != "" && !capimpl.IsSafeID(sid) {
 		return pluginapi.SubsessionListToolsResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid sessionId")
 	}
 	if c == nil || c.cfg.ListTools == nil {
@@ -485,7 +486,7 @@ func (c *DefaultCollabSubsessionCoordinator) ListTools(
 	}
 	all, err := c.cfg.ListTools(ctx, sid)
 	if err != nil {
-		return pluginapi.SubsessionListToolsResponse{}, MapErr(ctx, err)
+		return pluginapi.SubsessionListToolsResponse{}, capimpl.MapErr(ctx, err)
 	}
 	allow := makeToolNameSet(req.Allowlist)
 	deny := makeToolNameSet(req.Denylist)

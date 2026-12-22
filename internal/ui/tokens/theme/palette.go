@@ -124,8 +124,8 @@ func Compute(dark bool, accent s.Color, contrast float64) Palette {
 	rXS, rSM, rBtn, rCard, rDialog := ComputeRadii()
 	k := float32(0.5 + contrast)
 	if dark {
-		bg := s.Hex("#191919")
-		fg := s.Hex("#eeeeee")
+		bg := s.Hex(DefaultDarkBgHex)
+		fg := s.Hex(DefaultDarkFgHex)
 		// 因为深色下各层级统一向前景提亮以保持对话主区（Shell）最深，所以外圈底色略浅于 Shell。
 		windowBg := bg.Mix(fg, 0.03*k)
 		sidebarBase := bg.Mix(fg, 0.042*k)

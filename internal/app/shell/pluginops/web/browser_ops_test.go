@@ -15,7 +15,7 @@ import (
 	deskweb "plume/internal/app/desktop/bridge/web"
 	"plume/internal/app/state"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/webhost"
 )
 
 // TestCapextBrowserActDeniedMessageMapsSiteKeyCleanly 完整迁入 T011 原浏览器私有断言：
@@ -37,7 +37,7 @@ func TestCapextBrowserActDeniedMessageMapsSiteKeyCleanly(t *testing.T) {
 	mgr := svc.BrowserManager()
 	ctx := context.Background()
 	sid := sess.ID
-	lease := capext.WebLease{PluginID: webbrowser.PluginID, InstanceGen: 1}
+	lease := webhost.WebLease{PluginID: webbrowser.PluginID, InstanceGen: 1}
 	deskLease := ToDeskWebLease(lease)
 
 	// 1. 空白页 about:blank 被拦截时，Message 必须是清晰中文导航提示，绝不能直接回传 "about:blank"。
@@ -172,8 +172,8 @@ func TestBrowserOpenActStepsScreenshotAndLinkRoute(t *testing.T) {
 	host := New(Deps{App: app, RT: rt, DataDir: dataDir, Driver: drv})
 	t.Cleanup(host.Close)
 
-	ctx := capext.WithWebSessionID(context.Background(), sess.ID)
-	lease := capext.WebLease{PluginID: webbrowser.PluginID, InstanceGen: 1}
+	ctx := webhost.WithWebSessionID(context.Background(), sess.ID)
+	lease := webhost.WebLease{PluginID: webbrowser.PluginID, InstanceGen: 1}
 
 	openResp, err := host.BrowserOpen(ctx, lease, pluginapi.WebBrowserOpenRequest{
 		URL:       "https://docs.example.com/start",
@@ -208,7 +208,7 @@ func TestBrowserOpenActStepsScreenshotAndLinkRoute(t *testing.T) {
 	if _, travErr := host.BrowserScreenshot(ctx, lease, pluginapi.WebBrowserScreenshotRequest{
 		TabID:    openResp.Tab.ID,
 		SavePath: "../escape.png",
-	}); !errors.Is(travErr, capext.ErrWebPermissionDenied) {
+	}); !errors.Is(travErr, webhost.ErrWebPermissionDenied) {
 		t.Fatalf("path traversal savePath should return ErrWebPermissionDenied, got %v", travErr)
 	}
 

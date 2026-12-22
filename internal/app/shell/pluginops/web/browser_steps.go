@@ -14,6 +14,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	"plume/internal/app/desktop/bridge/web/chromesync"
 	"plume/internal/app/state/extensions/browserdata"
 	"plume/internal/infra/storage/atomicfile"
 )
@@ -133,9 +134,9 @@ func ApplyBrowserSettingsMutation(
 	req pluginapi.WebBrowserSettingsRequest,
 	spawn func(func()),
 	lifeCtx func() context.Context,
-) ([]deskweb.ChromeProfileInfo, error) {
+) ([]chromesync.ChromeProfileInfo, error) {
 	store := svc.BrowserSettings()
-	var profiles []deskweb.ChromeProfileInfo
+	var profiles []chromesync.ChromeProfileInfo
 	switch req.Op {
 	case "update":
 		if req.Settings == nil {
@@ -193,7 +194,7 @@ func ApplyBrowserSettingsMutation(
 		}
 	case "list_profiles":
 		var err error
-		profiles, err = deskweb.ListChromeProfiles()
+		profiles, err = chromesync.ListChromeProfiles()
 		if err != nil {
 			return nil, nil
 		}

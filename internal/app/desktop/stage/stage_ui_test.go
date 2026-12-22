@@ -112,16 +112,18 @@ func newStageTestHarness(t *testing.T) *stageTestHarness {
 			}
 		},
 		SyncOpenPanelsWorkspace: func(bool) { h.workspaceRef++ },
-		SessionTitleByID: func(id string) string {
-			if sess, ok := a.FindSession(id); ok {
-				return sess.Title
-			}
-			return ""
-		},
-		ShowSession: func(id string) {
-			if id != "" && a.Views[id] == nil {
-				a.Views[id] = &state.SessionView{Id: id}
-			}
+		SessionActions: &stubStageSessionActions{
+			titleByID: func(id string) string {
+				if sess, ok := a.FindSession(id); ok {
+					return sess.Title
+				}
+				return ""
+			},
+			showSession: func(id string) {
+				if id != "" && a.Views[id] == nil {
+					a.Views[id] = &state.SessionView{Id: id}
+				}
+			},
 		},
 	})
 	ctrl.Mount()
@@ -498,3 +500,23 @@ func TestSwitchFocusedSessionSavePanelCallbackAndNilFallback(t *testing.T) {
 		t.Fatalf("nil panel callbacks should still switch focused session to s2, got=%q", aFallback.CurrentID)
 	}
 }
+
+type stubStageSessionActions struct {
+	showSession func(string)
+	titleByID   func(string) string
+}
+
+func (*stubStageSessionActions) OpenSession(string) {}
+func (s *stubStageSessionActions) ShowSession(id string) {
+	if s.showSession != nil {
+		s.showSession(id)
+	}
+}
+func (s *stubStageSessionActions) SessionTitleByID(id string) string {
+	if s.titleByID != nil {
+		return s.titleByID(id)
+	}
+	return ""
+}
+func (*stubStageSessionActions) ReloadSessions()    {}
+func (*stubStageSessionActions) DiscardDraft() bool { return false }

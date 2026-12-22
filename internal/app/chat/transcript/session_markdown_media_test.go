@@ -166,7 +166,11 @@ func TestSessionMarkdownCodeBlockHasCopyAndHighlight(t *testing.T) {
 func TestSentAttachmentsLikeMainBubble(t *testing.T) {
 	env := newMediaEnv(t)
 	var opened []string
-	env.host.Composer = &composer.Host{OpenFilePreview: func(path string) { opened = append(opened, path) }}
+	env.host.Composer = &composer.Host{
+		MediaHost: composer.MediaHost{
+			OpenFilePreview: func(path string) { opened = append(opened, path) },
+		},
+	}
 	shot := filepath.Join(env.dir, "shot.png")
 	demo := filepath.Join(env.dir, "demo.mp4")
 	tt := ui.NewTester(func() {

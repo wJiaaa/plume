@@ -203,21 +203,21 @@ func readWorkspaceFile(abs string) (json.RawMessage, error) {
 	if !stamp.Exists {
 		return nil, pluginapi.NewError(pluginapi.CodeNotFound, "workspace file not found")
 	}
-	return marshalJSON(FileReadResult{Path: abs, Content: content, Stamp: stamp})
+	return MarshalJSON(FileReadResult{Path: abs, Content: content, Stamp: stamp})
 }
 
 func statWorkspacePath(abs string) (json.RawMessage, error) {
 	info, err := os.Lstat(abs)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return marshalJSON(fileStatResult{Path: abs, Exists: false})
+			return MarshalJSON(fileStatResult{Path: abs, Exists: false})
 		}
 		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "stat failed: "+err.Error())
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "refusing symlink target")
 	}
-	return marshalJSON(fileStatResult{
+	return MarshalJSON(fileStatResult{
 		Path:          abs,
 		Exists:        true,
 		IsDir:         info.IsDir(),
@@ -261,7 +261,7 @@ func listWorkspaceDir(scope workspace.Scope, routerDataDir, abs string) (json.Ra
 		items = append(items, entry)
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
-	return marshalJSON(map[string]any{"path": abs, "entries": items})
+	return MarshalJSON(map[string]any{"path": abs, "entries": items})
 }
 
 func readFileAndStamp(abs string) (string, FileStamp, error) {

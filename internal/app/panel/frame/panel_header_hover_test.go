@@ -116,7 +116,7 @@ func newPanelHeaderHoverTester(t *testing.T, dark, reduced bool) (*ui.Tester, *s
 		theme.Bind(palSig)
 		ui.Row().Style(s.Width(s.Fill), s.Height(36), s.Background(pal.WindowBg)).Children(func() {
 			ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
-			BuildPanelTopRowLive(a, h, PanelTopRowLiveLayout{
+			BuildPanelTopRowLive(h, PanelTopRowLiveLayout{
 				PanelW:        func() float32 { return 360 },
 				PanelProgress: func() float32 { return 1 },
 				MaxProgress:   func() float32 { return 0 },
@@ -152,13 +152,13 @@ func TestPanelTabCloseButtonHoverBackgroundAndTooltip(t *testing.T) {
 		{name: "dark", dark: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tester, a, h, ctrl, _ := newPanelHeaderHoverTester(t, tc.dark, true)
+			tester, _, h, ctrl, _ := newPanelHeaderHoverTester(t, tc.dark, true)
 			defer tester.Close()
 
 			msgs := locales.In("zh-Hans")
 			tabs := ctrl.LayoutSnapshot("sess-tab-hover").Tabs
-			activeCloseLabel := msgs.PanelCloseTabLabel(TabLabelFor(a, h, tabs[0], msgs))
-			inactiveCloseLabel := msgs.PanelCloseTabLabel(TabLabelFor(a, h, tabs[1], msgs))
+			activeCloseLabel := msgs.PanelCloseTabLabel(TabLabelFor(h, tabs[0], msgs))
+			inactiveCloseLabel := msgs.PanelCloseTabLabel(TabLabelFor(h, tabs[1], msgs))
 
 			activeCloseBaseTextCount := countExactText(tester, activeCloseLabel)
 			inactiveCloseBaseTextCount := countExactText(tester, inactiveCloseLabel)
@@ -289,7 +289,7 @@ func TestPanelMaximizeButtonHoverTriggersIconAnimationAndTooltip(t *testing.T) {
 }
 
 func TestPanelHeaderKeyboardActionsAndLocaleSwitch(t *testing.T) {
-	tester, a, h, ctrl, _ := newPanelHeaderHoverTester(t, false, true)
+	tester, _, h, ctrl, _ := newPanelHeaderHoverTester(t, false, true)
 	defer tester.Close()
 	defer tester.SetLocale("")
 	tester.SetLocale("en")
@@ -313,7 +313,7 @@ func TestPanelHeaderKeyboardActionsAndLocaleSwitch(t *testing.T) {
 		t.Fatal("键盘 Enter 未退出最大化")
 	}
 	tabs := ctrl.LayoutSnapshot("sess-tab-hover").Tabs
-	closeLabel := m.PanelCloseTabLabel(TabLabelFor(a, h, tabs[1], m))
+	closeLabel := m.PanelCloseTabLabel(TabLabelFor(h, tabs[1], m))
 	if err := tester.Focus(closeLabel); err != nil {
 		t.Fatal(err)
 	}

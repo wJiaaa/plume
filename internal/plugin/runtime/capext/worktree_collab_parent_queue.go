@@ -11,6 +11,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
+	"plume/internal/plugin/runtime/capimpl"
 )
 
 const (
@@ -97,7 +98,7 @@ func (p *DefaultParentQueueOps) Enqueue(ctx context.Context, fromPlugin string, 
 	item := buildParentQueueItem(parentID, fromPlugin, text, req, p.now().UnixMilli())
 	saved, err := p.cfg.Store.Enqueue(ctx, parentID, item)
 	if err != nil {
-		return pluginapi.ParentEnqueueResponse{}, MapErr(ctx, err)
+		return pluginapi.ParentEnqueueResponse{}, capimpl.MapErr(ctx, err)
 	}
 	if err := p.syncQueueAppendOrRollback(ctx, parentID, saved); err != nil {
 		return pluginapi.ParentEnqueueResponse{}, err
@@ -125,7 +126,7 @@ func (p *DefaultParentQueueOps) syncQueueAppendOrRollback(ctx context.Context, p
 		cleanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		_ = p.cfg.Store.RemoveQueueItem(cleanCtx, parentID, saved.ID)
 		cancel()
-		return MapErr(ctx, err)
+		return capimpl.MapErr(ctx, err)
 	}
 	return nil
 }
@@ -140,28 +141,28 @@ func (p *DefaultParentQueueOps) Send(ctx context.Context, _ string, req pluginap
 	switch {
 	case origin == ParentDeliverModeSendNow || mode == ParentDeliverModeSendNow:
 		parentID, itemID := pickFirst(req.ParentSessionID, req.SessionID), pickFirst(req.TaskID, req.DisplayText)
-		if !IsSafeID(parentID) || strings.TrimSpace(itemID) == "" {
+		if !capimpl.IsSafeID(parentID) || strings.TrimSpace(itemID) == "" {
 			return pluginapi.ParentEnqueueResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "send_now requires valid parentSessionId and itemId")
 		}
 		if p.cfg.SendQueueItemNow == nil {
 			return pluginapi.ParentEnqueueResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "send_now handler is not configured")
 		}
 		if err := p.cfg.SendQueueItemNow(ctx, parentID, itemID); err != nil {
-			return pluginapi.ParentEnqueueResponse{}, MapErr(ctx, err)
+			return pluginapi.ParentEnqueueResponse{}, capimpl.MapErr(ctx, err)
 		}
 		return pluginapi.ParentEnqueueResponse{OK: true, ParentSessionID: parentID, SessionID: parentID, QueueItemID: itemID}, nil
 	case origin == ParentDeliverModeTransferToChild || mode == ParentDeliverModeTransferToChild:
 		parentID := pickFirst(req.ParentSessionID, req.SessionID)
 		childID := strings.TrimSpace(req.ChildID)
 		itemID := pickFirst(req.TaskID, req.DisplayText)
-		if !IsSafeID(parentID) || !IsSafeID(childID) || strings.TrimSpace(itemID) == "" {
+		if !capimpl.IsSafeID(parentID) || !capimpl.IsSafeID(childID) || strings.TrimSpace(itemID) == "" {
 			return pluginapi.ParentEnqueueResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "transfer_to_child requires parentSessionId, childId, and itemId")
 		}
 		if p.cfg.TransferQueueItem == nil {
 			return pluginapi.ParentEnqueueResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "transfer_to_child handler is not configured")
 		}
 		if err := p.cfg.TransferQueueItem(ctx, parentID, childID, itemID); err != nil {
-			return pluginapi.ParentEnqueueResponse{}, MapErr(ctx, err)
+			return pluginapi.ParentEnqueueResponse{}, capimpl.MapErr(ctx, err)
 		}
 		return pluginapi.ParentEnqueueResponse{OK: true, ParentSessionID: parentID, SessionID: parentID, QueueItemID: itemID}, nil
 	}
@@ -179,7 +180,7 @@ func (p *DefaultParentQueueOps) Send(ctx context.Context, _ string, req pluginap
 		return pluginapi.ParentEnqueueResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "parent send handler is not configured")
 	}
 	if err != nil {
-		return pluginapi.ParentEnqueueResponse{}, MapErr(ctx, err)
+		return pluginapi.ParentEnqueueResponse{}, capimpl.MapErr(ctx, err)
 	}
 	return pluginapi.ParentEnqueueResponse{OK: true, ParentSessionID: parentID, SessionID: parentID, TurnID: turnID}, nil
 }
@@ -196,12 +197,12 @@ func (p *DefaultParentQueueOps) Steer(ctx context.Context, fromPlugin string, re
 	switch {
 	case p.cfg.SteerSession != nil:
 		if err := p.cfg.SteerSession(ctx, parentID, text); err != nil {
-			return pluginapi.ParentEnqueueResponse{}, MapErr(ctx, err)
+			return pluginapi.ParentEnqueueResponse{}, capimpl.MapErr(ctx, err)
 		}
 		return pluginapi.ParentEnqueueResponse{OK: true, ParentSessionID: parentID, SessionID: parentID}, nil
 	case p.cfg.SessionOps != nil:
 		if err := p.cfg.SessionOps.SteerSession(ctx, parentID, text); err != nil {
-			return pluginapi.ParentEnqueueResponse{}, MapErr(ctx, err)
+			return pluginapi.ParentEnqueueResponse{}, capimpl.MapErr(ctx, err)
 		}
 		return pluginapi.ParentEnqueueResponse{OK: true, ParentSessionID: parentID, SessionID: parentID}, nil
 	case p.cfg.Store != nil:
@@ -209,7 +210,7 @@ func (p *DefaultParentQueueOps) Steer(ctx context.Context, fromPlugin string, re
 		item.Steered = true
 		saved, err := p.cfg.Store.PushSteered(ctx, parentID, item)
 		if err != nil {
-			return pluginapi.ParentEnqueueResponse{}, MapErr(ctx, err)
+			return pluginapi.ParentEnqueueResponse{}, capimpl.MapErr(ctx, err)
 		}
 		if err := p.syncQueueAppendOrRollback(ctx, parentID, saved); err != nil {
 			return pluginapi.ParentEnqueueResponse{}, err
@@ -230,14 +231,14 @@ func (p *DefaultParentQueueOps) Clear(ctx context.Context, req pluginapi.ParentE
 		return pluginapi.ParentEnqueueClearResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "session store is not configured")
 	}
 	parentID := pickFirst(req.ParentSessionID, req.SessionID)
-	if !IsSafeID(parentID) {
+	if !capimpl.IsSafeID(parentID) {
 		return pluginapi.ParentEnqueueClearResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "parent.enqueue clear requires valid parentSessionId")
 	}
 	removed, remaining, err := p.removeMatchingQueueItems(ctx, parentID, func(it session.QueueItem) bool {
 		return matchQueueClearFilter(it, req)
 	})
 	if err != nil {
-		return pluginapi.ParentEnqueueClearResponse{}, MapErr(ctx, err)
+		return pluginapi.ParentEnqueueClearResponse{}, capimpl.MapErr(ctx, err)
 	}
 	return pluginapi.ParentEnqueueClearResponse{
 		OK: true, ParentSessionID: parentID, SessionID: parentID,
@@ -251,12 +252,12 @@ func (p *DefaultParentQueueOps) List(ctx context.Context, req pluginapi.ParentEn
 		return pluginapi.ParentEnqueueListResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "session store is not configured")
 	}
 	parentID := pickFirst(req.ParentSessionID, req.SessionID)
-	if !IsSafeID(parentID) {
+	if !capimpl.IsSafeID(parentID) {
 		return pluginapi.ParentEnqueueListResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "parent.enqueue list requires valid parentSessionId")
 	}
 	all, err := p.cfg.Store.ListQueue(ctx, parentID)
 	if err != nil {
-		return pluginapi.ParentEnqueueListResponse{}, MapErr(ctx, err)
+		return pluginapi.ParentEnqueueListResponse{}, capimpl.MapErr(ctx, err)
 	}
 	childFilter, originFilter := strings.TrimSpace(req.ChildID), strings.TrimSpace(req.Origin)
 	out := make([]pluginapi.ParentEnqueueItem, 0, len(all))
@@ -418,10 +419,10 @@ func (c *DefaultCollabSubsessionCoordinator) RegisterTask(ctx context.Context, r
 		return pluginapi.SubsessionRegisterTaskResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "task ledger is not configured")
 	}
 	t := req.Task
-	if !IsSafeID(strings.TrimSpace(t.ID)) || !IsSafeID(strings.TrimSpace(t.ParentSessionID)) {
+	if !capimpl.IsSafeID(strings.TrimSpace(t.ID)) || !capimpl.IsSafeID(strings.TrimSpace(t.ParentSessionID)) {
 		return pluginapi.SubsessionRegisterTaskResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "register_task requires valid task.id and task.parentSessionId")
 	}
-	if cid := strings.TrimSpace(t.ChildSessionID); cid != "" && !IsSafeID(cid) {
+	if cid := strings.TrimSpace(t.ChildSessionID); cid != "" && !capimpl.IsSafeID(cid) {
 		return pluginapi.SubsessionRegisterTaskResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid childSessionId")
 	}
 	if t.State != "" && !pluginapi.ValidCollabTaskState(t.State) {
@@ -432,7 +433,7 @@ func (c *DefaultCollabSubsessionCoordinator) RegisterTask(ctx context.Context, r
 	}
 	rec := snapshotToTaskRecord(t)
 	if err := c.cfg.TaskLedger.Upsert(rec); err != nil {
-		return pluginapi.SubsessionRegisterTaskResponse{}, MapErr(ctx, err)
+		return pluginapi.SubsessionRegisterTaskResponse{}, capimpl.MapErr(ctx, err)
 	}
 	saved, _ := c.cfg.TaskLedger.Get(rec.ID)
 	return pluginapi.SubsessionRegisterTaskResponse{
@@ -446,7 +447,7 @@ func (c *DefaultCollabSubsessionCoordinator) UpdateTask(ctx context.Context, req
 		return pluginapi.SubsessionUpdateTaskResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "task ledger is not configured")
 	}
 	tid := strings.TrimSpace(req.TaskID)
-	if !IsSafeID(tid) {
+	if !capimpl.IsSafeID(tid) {
 		return pluginapi.SubsessionUpdateTaskResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "update_task requires valid taskId")
 	}
 	if req.State != "" && !pluginapi.ValidCollabTaskState(req.State) {
@@ -464,7 +465,7 @@ func (c *DefaultCollabSubsessionCoordinator) UpdateTask(ctx context.Context, req
 		err = c.cfg.TaskLedger.Upsert(rec)
 	}
 	if err != nil {
-		return pluginapi.SubsessionUpdateTaskResponse{}, MapErr(ctx, err)
+		return pluginapi.SubsessionUpdateTaskResponse{}, capimpl.MapErr(ctx, err)
 	}
 	saved, _ := c.cfg.TaskLedger.Get(tid)
 	return pluginapi.SubsessionUpdateTaskResponse{
@@ -553,7 +554,7 @@ func (c *DefaultCollabSubsessionCoordinator) CancelTask(ctx context.Context, req
 	reason := strings.TrimSpace(req.Reason)
 	callerOwner := collabCallerPluginFromContext(ctx)
 	if req.CancelAll {
-		if !IsSafeID(pid) {
+		if !capimpl.IsSafeID(pid) {
 			return pluginapi.SubsessionCancelTaskResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "cancel_task with cancelAll requires valid parentSessionId")
 		}
 		var cancelled []delivery.TaskRecord

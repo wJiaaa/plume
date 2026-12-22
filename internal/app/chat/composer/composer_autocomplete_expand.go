@@ -293,14 +293,16 @@ func (a *view) executeBuiltinClear(rest string, setText func(string)) bool {
 	a.applySessionProjectForClear(curID)
 	a.app.ResetDraftModelSelection()
 	a.clearComposerDraft(setText)
-	a.host.DiscardDraft()
+	if a.host.SessionActions != nil {
+		a.host.SessionActions.DiscardDraft()
+	}
 	a.app.SyncKeepAwake()
-	if curID == "" {
-		if a.host.ShowSession != nil {
-			a.host.ShowSession("")
+	if a.host.SessionActions != nil {
+		if curID == "" {
+			a.host.SessionActions.ShowSession("")
+		} else {
+			a.host.SessionActions.OpenSession("")
 		}
-	} else if a.host.OpenSession != nil {
-		a.host.OpenSession("")
 	}
 	return true
 }

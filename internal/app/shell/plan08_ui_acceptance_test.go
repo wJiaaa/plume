@@ -36,13 +36,13 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	viewspr "plume/internal/app/pluginviews/vcs/pullrequests"
 	"plume/internal/app/shell/pluginops/actions"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
-	viewspr "plume/internal/app/state/extensions/views/vcs/pullrequests"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
@@ -53,6 +53,7 @@ import (
 	"plume/internal/plugin/host/capgate"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/media"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/molecules/diffstream"
 	"plume/internal/ui/tokens/theme"
@@ -88,7 +89,7 @@ func (m *plan08MockImageModelOps) ScanUsage(ctx context.Context, req capext.Usag
 	return json.RawMessage(`{}`), nil
 }
 
-func (m *plan08MockImageModelOps) GenerateImage(ctx context.Context, req capext.ModelImageRequest) (capext.ModelImageResponse, error) {
+func (m *plan08MockImageModelOps) GenerateImage(ctx context.Context, req media.ModelImageRequest) (media.ModelImageResponse, error) {
 	idx := int(m.seq.Add(1))
 	pngBytes := makePlan08SolidPNG(12, 12, color.RGBA{R: uint8(40 * idx), G: 120, B: 210, A: 255})
 	sid := strings.TrimSpace(req.SessionID)
@@ -97,10 +98,10 @@ func (m *plan08MockImageModelOps) GenerateImage(ctx context.Context, req capext.
 	}
 	ref, err := (sessionops.PluginMediaStore{DataDir: m.dataDir}).Save(ctx, sid, "image/png", pngBytes)
 	if err != nil {
-		return capext.ModelImageResponse{}, err
+		return media.ModelImageResponse{}, err
 	}
-	return capext.ModelImageResponse{
-		Images: []capext.ImageResult{{
+	return media.ModelImageResponse{
+		Images: []media.ImageResult{{
 			Ref:     ref,
 			MIME:    "image/png",
 			Width:   12,

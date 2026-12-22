@@ -17,16 +17,16 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskmedia "plume/internal/app/desktop/media"
+	viewsimage "plume/internal/app/pluginviews/ops/image"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
-	viewsimage "plume/internal/app/state/extensions/views/ops/image"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
 	"plume/internal/infra/locales"
 	opsimage "plume/internal/plugin/builtin/ops/image"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/media"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -192,7 +192,7 @@ func (h *Host) ApplyImageNativeActionOutcome(
 	case len(resp.AttachMediaRefs) > 0 || draftText != "":
 		targetSID := cmp.Or(openSID, callerSID)
 		store := sessionops.PluginMediaStore{DataDir: strings.TrimSpace(dataDir)}
-		attachPaths := capext.ResolveAuthorizedAttachMediaPaths(targetSID, resp.AttachMediaRefs, store.ResolveMediaFile)
+		attachPaths := media.ResolveAuthorizedAttachMediaPaths(targetSID, resp.AttachMediaRefs, store.ResolveMediaFile)
 		if len(resp.AttachMediaRefs) > 0 && len(attachPaths) == 0 {
 			return viewsimage.ActionOutcomeApplied, errors.New("media reference unauthorized or unavailable")
 		}
@@ -424,7 +424,7 @@ func CopyAuthorizedDeviceMediaImageWithWriter(
 	}
 	raw, err := sessionops.ReadBoundedDeviceMediaBytes(absPath)
 	if err == nil {
-		raw, err = capext.EncodeImageToPNG(raw)
+		raw, err = media.EncodeImageToPNG(raw)
 	}
 	if err != nil {
 		return err

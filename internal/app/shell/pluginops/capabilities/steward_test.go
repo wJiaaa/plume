@@ -20,7 +20,7 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/session"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capimpl"
 )
 
 func TestStewardBoundariesClaimStopAndRequestResolution(t *testing.T) {
@@ -173,8 +173,8 @@ func TestStewardBoundariesClaimStopAndRequestResolution(t *testing.T) {
 			t.Fatalf("RespondApproval(%s) want os.ErrPermission, got %v", id, err)
 		}
 		var pe *pluginapi.Error
-		if !errors.As(capext.MapErr(ctx, err), &pe) || pe.Code != pluginapi.CodePermissionDenied {
-			t.Fatalf("RespondApproval(%s) mapped err=%v, want CodePermissionDenied", id, capext.MapErr(ctx, err))
+		if !errors.As(capimpl.MapErr(ctx, err), &pe) || pe.Code != pluginapi.CodePermissionDenied {
+			t.Fatalf("RespondApproval(%s) mapped err=%v, want CodePermissionDenied", id, capimpl.MapErr(ctx, err))
 		}
 	}
 	if len(mustAskCh) != 0 {

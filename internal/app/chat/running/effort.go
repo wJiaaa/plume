@@ -36,11 +36,26 @@ func (a *view) thinkingModelAndOptions(cp *state.ChatPane) ([]kit.ThinkingOption
 	return options, idx
 }
 
+func (a *view) paneHasAdjustableThinking(cp *state.ChatPane) bool {
+	if len(a.app.Models) == 0 {
+		return false
+	}
+	model, ok := chatmodelmenu.ModelForPane(a.app, a.host.ModelMenu, cp)
+	if !ok {
+		model = a.app.CurrentComposerModel(a.app.ModelIdx)
+	}
+	return kit.ModelHasAdjustableThinking(model.SupportsThinking, model.ThinkingOptions)
+}
+
 // buildThinkingTriggerFor 为指定 ChatPane 画输入框右侧与模型选择器成对的推理强度按钮。
+// 当前模型不支持推理强度调节（如上游不暴露 thought_level 的编排器模型）时直接隐藏按钮。
 func (a *view) buildThinkingTriggerFor(iconOnly bool, cp *state.ChatPane) {
 	ui.Show(func() bool {
 		_ = a.app.Signals.Watch(kit.DomainSettings)
-		return len(a.app.Models) > 0
+		_ = a.app.Signals.Watch(kit.DomainComposer)
+		_ = a.app.Signals.Watch(kit.DomainChat)
+		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		return a.paneHasAdjustableThinking(cp)
 	}, func() {
 		c := ui.Current()
 		pal := theme.Reader()
@@ -187,6 +202,11 @@ func (a *view) buildThinkingTriggerFor(iconOnly bool, cp *state.ChatPane) {
 		btn := primitive.ClickableBox(spec)
 		if cp != nil {
 			cp.ThinkingBtnHandle = btn
+			ui.OnCleanup(func() {
+				if cp.ThinkingBtnHandle == btn {
+					cp.ThinkingBtnHandle = ui.Element{}
+				}
+			})
 		}
 	})
 }
@@ -204,13 +224,51 @@ func (a *view) buildThinkingMenuFor(win *state.WindowScope, ps *state.PaneScope)
 	}
 	paneSig := ps.PaneSignals()
 	win.WatchOverlaysDomainBridge()
+	resolveTargetPane := func() *state.ChatPane {
+		if ps.Pane != nil {
+			return ps.Pane
+		}
+		return win.AnchorPane()
+	}
+	type thinkingMenuGate struct {
+		open       bool
+		adjustable bool
+	}
+	gateMemo := ui.NewMemo(func() thinkingMenuGate {
+		_ = a.app.Signals.Watch(kit.DomainSettings)
+		_ = a.app.Signals.Watch(kit.DomainComposer)
+		_ = a.app.Signals.Watch(kit.DomainChat)
+		_ = a.app.Signals.Watch(kit.DomainOverlays)
+		return thinkingMenuGate{
+			open:       paneSig.ThinkingOpen.Get(),
+			adjustable: a.paneHasAdjustableThinking(resolveTargetPane()),
+		}
+	})
+	firstGateWatch := true
+	ui.Watch(gateMemo.Get, func(g, _ thinkingMenuGate) {
+		// 因为 ui.Watch 挂载首帧会同步执行且禁止在首帧写信号触发 OwnedWrites，所以仅在挂载后切到不可调模型时自动收起弹层。
+		if firstGateWatch {
+			firstGateWatch = false
+			return
+		}
+		if g.open && !g.adjustable {
+			ps.ThinkingOpen = false
+			ps.ThinkingHelpOpen = false
+			if win.AnchorPaneID == ps.PaneID {
+				win.ClearAnchorPane()
+			}
+			ps.SyncThinkingSignals()
+		}
+	})
 	overlay.PopoverHost(func() bool {
 		_ = a.app.Signals.Watch(kit.DomainSettings)
 		return paneSig.ThinkingOpen.Get()
 	}, overlay.PopoverHostOptions{}, func() {
-		if len(a.app.Models) == 0 {
+		targetPane := resolveTargetPane()
+		if !a.paneHasAdjustableThinking(targetPane) {
 			// 因为此处于构建期，不可写信号触发 OwnedWrites，所以仅归零窗格字段并早退。
 			ps.ThinkingOpen = false
+			ps.ThinkingHelpOpen = false
 			return
 		}
 		c := ui.Current()
@@ -220,10 +278,6 @@ func (a *view) buildThinkingMenuFor(win *state.WindowScope, ps *state.PaneScope)
 		readMsgs := func() locales.Messages { return locales.In(c.Locale()) }
 		inkMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkMuted })
 		inkFaintCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })
-		targetPane := ps.Pane
-		if targetPane == nil {
-			targetPane = win.AnchorPane()
-		}
 		options, _ := a.thinkingModelAndOptions(targetPane)
 		maxIdx := len(options) - 1
 

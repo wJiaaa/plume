@@ -22,7 +22,7 @@ import (
 	"plume/internal/infra/locales"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	pluginruntime "plume/internal/plugin/runtime"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/webhost"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
@@ -426,8 +426,8 @@ func TestOnPageTitleUpdatedPanelControllerAndCloseIdempotency(t *testing.T) {
 	if host.Service() != nil || host.EnsureService() != nil {
 		t.Fatal("Close must dispose service and forbid recreating deskweb.Service")
 	}
-	host.RevokeLease(capext.WebLease{PluginID: webbrowser.PluginID, InstanceGen: 1})
-	if !host.IsLeaseRevoked(capext.WebLease{PluginID: webbrowser.PluginID, InstanceGen: 1}) {
+	host.RevokeLease(webhost.WebLease{PluginID: webbrowser.PluginID, InstanceGen: 1})
+	if !host.IsLeaseRevoked(webhost.WebLease{PluginID: webbrowser.PluginID, InstanceGen: 1}) {
 		t.Fatal("closed Host must report IsLeaseRevoked=true without recreating service")
 	}
 }

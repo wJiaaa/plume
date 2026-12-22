@@ -11,6 +11,7 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
 )
 
@@ -75,17 +76,15 @@ func (d *dividerDragState) reset() {
 
 // Host 定义主舞台双会话分屏控制器对主壳层的显式回调依赖。
 type Host struct {
-	IsPanelOpen                       func() bool
-	OnPaneFocusChanged                func(sessionID, paneID, cwd string)
-	OnWorkspaceChanged                func()
-	PreserveSplitPanelOpenState       func(prevOpen, enteredSplit bool)
-	RestoreSessionPanelState          func(sessionID string)
-	SaveCurrentSessionPanelState      func()
-	SessionTitleByID                  func(id string) string
-	SetSessionActivity                func(sessionID string, activity state.SessionActivity)
-	ShowSession                       func(id string)
-	SyncOpenPanelsWorkspace           func(force bool)
-	SyncSessionModelAndEffortOnSwitch func()
+	IsPanelOpen                  func() bool
+	OnPaneFocusChanged           func(sessionID, paneID, cwd string)
+	OnWorkspaceChanged           func()
+	PreserveSplitPanelOpenState  func(prevOpen, enteredSplit bool)
+	RestoreSessionPanelState     func(sessionID string)
+	SaveCurrentSessionPanelState func()
+	SessionActions               statewf.SessionActions
+	SetSessionActivity           func(sessionID string, activity state.SessionActivity)
+	SyncOpenPanelsWorkspace      func(force bool)
 }
 
 func (h *Host) orEmpty() *Host {

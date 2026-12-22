@@ -530,8 +530,8 @@ func (a *view) ownerSessionID(st *TabState) string {
 }
 
 func (a *view) closePanelAddMenu() {
-	if a.host.ClosePanelAddMenu != nil {
-		a.host.ClosePanelAddMenu()
+	if a != nil && a.app != nil && a.app.Host.ClosePanelAddMenu != nil {
+		a.app.Host.ClosePanelAddMenu()
 	}
 }
 

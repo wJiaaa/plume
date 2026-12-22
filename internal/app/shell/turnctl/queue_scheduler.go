@@ -616,5 +616,6 @@ func (t *Controller) restoreRejectedHumanDraftIfEmpty(sessionID, rawText string,
 		return
 	}
 	sessionops.RestoreSessionDraftWithQuotes(a, sessionID, rawText, atts, quotes, true)
+	// 草稿回退仅影响独立会话窗输入框，无需经 Host 刷新独立面板窗。
 	deskwin.NotifyPopoutWindows(a)
 }

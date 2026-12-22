@@ -144,7 +144,7 @@ func plumeMarkdownTheme(
 		LineHeight:          prof.LineHeight,
 		CodeLineHeight:      codeLineHeight,
 		LetterSpacing:       prof.LetterSpacing,
-		Text:                p.Shell.Mix(p.Ink, 0.88),
+		Text:                markdownstyle.BodyTextColor(p),
 		Muted:               p.InkMuted,
 		Link:                p.Accent,
 		Strong:              strong,
@@ -341,7 +341,7 @@ func (a *view) documentMarkdownTheme(p theme.Palette) *markdown.Theme {
 	key := a.app.Composer.MdThemeKey
 	prof := key.MarkdownProfile
 	th := *base
-	th.Text = p.Shell.Mix(p.Ink, 0.90)
+	th.Text = p.Shell.Mix(p.Ink, theme.Lerp(0.90, 0.94, p.DarkMix))
 	th.StrongWeight = 600
 	th.Strong = p.Ink
 	th.QuoteText = th.Text

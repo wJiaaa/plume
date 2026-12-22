@@ -5,7 +5,6 @@ import (
 	"math"
 	"strings"
 
-	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/panel/files"
@@ -55,7 +54,7 @@ type Host struct {
 	OnPopoutSessionAdopted   func(oldSID, newSID string)
 	SyncStageGeometry        func()
 	OnPanelTabMountSeq       func(tabID int, kind, windowID string, popout bool, mountSeq uint64)
-	SessionTitleByID         func(id string) string
+	SessionActions           statewf.SessionActions
 	StopSession              func(sessionID string)
 
 	// 开始页搜索/网址导航与 11 类会话动态分区跨大域回调。
@@ -71,7 +70,6 @@ type Host struct {
 	OpenSubagentTask        func(sessionID, taskID string)
 	OpenSideChatSession     func(parentID, sideID string)
 	OpenPreviewArtifact     func(sessionID, snapID string)
-	OpenSession             func(sessionID string)
 	OpenPluginSlot          func(pluginID, slotID string)
 	HasModalBackdropOpen    func() bool
 	AttachFilePaths         func(cp *state.ChatPane, paths []string)
@@ -89,7 +87,7 @@ func (c *Controller) hasDiagnosticsModalOpen() bool {
 }
 
 // AddTerminalTab 打开面板并新建一个终端标签页（或委托给已启用终端插件）。
-func AddTerminalTab(a *state.App, h *Host) {
+func AddTerminalTab(h *Host) {
 	h.Ctrl.addTerminalTab()
 }
 
@@ -115,8 +113,8 @@ type PanelTopRowLiveLayout struct {
 }
 
 // BuildPanel 渲染右侧并排面板外壳与当前激活标签页正文。
-func BuildPanel(a *state.App, h *Host, innerPanelW, panelProgress, maxProgress float32, inCardHeader, compact bool, toggleRightPad float32) {
-	BuildPanelLive(a, h, PanelLiveLayout{
+func BuildPanel(h *Host, innerPanelW, panelProgress, maxProgress float32, inCardHeader, compact bool, toggleRightPad float32) {
+	BuildPanelLive(h, PanelLiveLayout{
 		InnerPanelW:    func() float32 { return innerPanelW },
 		PanelProgress:  func() float32 { return panelProgress },
 		MaxProgress:    func() float32 { return maxProgress },
@@ -127,18 +125,17 @@ func BuildPanel(a *state.App, h *Host, innerPanelW, panelProgress, maxProgress f
 }
 
 // BuildPanelLive 按响应式几何源渲染右侧并排面板外壳与正文，消除拖拽改宽与开合过渡中的整树重建。
-func BuildPanelLive(a *state.App, h *Host, live PanelLiveLayout) {
+func BuildPanelLive(h *Host, live PanelLiveLayout) {
 	h.Ctrl.buildPanelLive(live)
 }
 
 // BuildPanelAddMenu 渲染右侧面板顶栏“+”号新建面板弹出菜单浮层。
-func BuildPanelAddMenu(a *state.App, h *Host) {
+func BuildPanelAddMenu(h *Host) {
 	h.Ctrl.buildPanelAddMenu()
 }
 
 // BuildPanelResizer 渲染对话区与右侧面板交界处的无外观拖拽调宽热区。
 func BuildPanelResizer(
-	a *state.App,
 	h *Host,
 	winW, sidebarW, panelW, minPanelW, maxPanelW, panelProgress, maxProgress, topInset float32,
 	widthSig *ui.Signal[float32],
@@ -148,147 +145,132 @@ func BuildPanelResizer(
 }
 
 // BuildPanelToggle 渲染钉在工作区右上角的右侧面板折叠切换按钮。
-func BuildPanelToggle(a *state.App, h *Host, top, right float32) {
+func BuildPanelToggle(h *Host, top, right float32) {
 	h.Ctrl.buildPanelToggle(top, right)
 }
 
 // BuildPanelTopRowLive 按响应式几何源渲染 macOS 顶行面板标签条与右端操作区，避免拖拽改宽期间重建标签滚动条。
-func BuildPanelTopRowLive(a *state.App, h *Host, live PanelTopRowLiveLayout) {
+func BuildPanelTopRowLive(h *Host, live PanelTopRowLiveLayout) {
 	h.Ctrl.buildPanelTopRowLive(live)
 }
 
 // BuildSinglePanelTabContent 渲染单个独立面板标签页正文（用于主面板或独立弹出窗口）。
-func BuildSinglePanelTabContent(a *state.App, h *Host, ref statewf.PanelTabRef, frozenTermW float32) {
+func BuildSinglePanelTabContent(h *Host, ref statewf.PanelTabRef, frozenTermW float32) {
 	h.Ctrl.buildSinglePanelTabContent(ref, nil, func() float32 { return frozenTermW })
 }
 
 // CloseAll 释放全部停靠与弹出面板标签占用的活资源（含终端、文件监听、预览媒体与插件状态）。
-func CloseAll(a *state.App, h *Host) {
+func CloseAll(h *Host) {
 	h.Ctrl.CloseAll()
 }
 
-// CloseAddMenu 关闭右侧面板顶部的「+」添加菜单、开始页浮层以及预览顶栏下拉文件树浮层。
-func CloseAddMenu(a *state.App, h *Host) {
-	h.Ctrl.CloseAddMenu()
-}
-
 // ClosePanelTab 请求关闭指定标签页（按需弹出终端/插件关闭确认框）。
-func ClosePanelTab(a *state.App, h *Host, id int) {
+func ClosePanelTab(h *Host, id int) {
 	h.Ctrl.Close(id, false)
 }
 
 // FlushPendingPanelHeaderActions 触发插件目录双向对账并执行延迟挂起的顶栏关闭动作。
-func FlushPendingPanelHeaderActions(a *state.App, h *Host) {
+func FlushPendingPanelHeaderActions(h *Host) {
 	h.Ctrl.flushPendingPanelHeaderActions()
 }
 
 // ForceClosePanelTab 跳过关闭确认直接移除并清理指定面板标签页。
-func ForceClosePanelTab(a *state.App, h *Host, id int) {
+func ForceClosePanelTab(h *Host, id int) {
 	h.Ctrl.Close(id, true)
 }
 
 // HandlePanelTabScrollInput 处理面板标签条的横向滚轮映射逻辑（供滚轮事件与单测共用）。
-func HandlePanelTabScrollInput(a *state.App, h *Host, ev ui.ScrollEvent, reduced bool) bool {
+func HandlePanelTabScrollInput(h *Host, ev ui.ScrollEvent, reduced bool) bool {
 	return h.Ctrl.handlePanelTabScrollInput(ev, reduced)
 }
 
 // LaunchPanelKind 启动内建或已启用插件声明的右侧面板类型。
-func LaunchPanelKind(a *state.App, h *Host, kind state.PanelTabKind) {
+func LaunchPanelKind(h *Host, kind state.PanelTabKind) {
 	h.Ctrl.launchPanelKind(kind)
 }
 
 // NewTerminalTab 创建并启动一个新的内嵌终端标签页，返回其纯身份引用与成功标志。
-func NewTerminalTab(a *state.App, h *Host) (statewf.PanelTabRef, bool) {
+func NewTerminalTab(h *Host) (statewf.PanelTabRef, bool) {
 	return h.Ctrl.newTerminalTab()
 }
 
 // OpenPanel 展开右侧面板（无标签时自动创建开始页）。
-func OpenPanel(a *state.App, h *Host) {
+func OpenPanel(h *Host) {
 	h.Ctrl.openPanel()
 }
 
 // PanelConsumesEscapeWithHost 报告当前右侧面板内（含通过 Host 接入的插件面板）是否有优先消费 Escape 的聚焦控件或浮层。
-func PanelConsumesEscapeWithHost(a *state.App, h *Host) bool {
+func PanelConsumesEscapeWithHost(h *Host) bool {
 	return h.Ctrl.ConsumesEscape()
 }
 
 // PanelFocusWithin 报告当前键盘焦点是否位于右侧面板容器或其激活标签内。
-func PanelFocusWithin(a *state.App, h *Host) bool {
+func PanelFocusWithin(h *Host) bool {
 	return h.Ctrl.PanelFocusWithin()
 }
 
 // PanelWidthFor 计算当前窗口与侧栏宽度下右侧面板的显示宽度与拖拽上下限。
-func PanelWidthFor(a *state.App, h *Host, windowWidth, sidebarWidth float32) (width, minWidth, maxWidth float32) {
+func PanelWidthFor(h *Host, windowWidth, sidebarWidth float32) (width, minWidth, maxWidth float32) {
 	return h.Ctrl.panelWidthFor(windowWidth, sidebarWidth)
 }
 
-// PreserveSplitOpenState 在双分屏形态下稳定右侧单面板的展开态。
-func PreserveSplitOpenState(a *state.App, h *Host, prevOpen, enteringSplit bool) {
-	h.Ctrl.PreserveSplitOpenState(prevOpen, enteringSplit)
-}
-
 // SelectPanelTab 激活指定 ID 的面板标签页并按需聚焦终端。
-func SelectPanelTab(a *state.App, h *Host, id int) {
+func SelectPanelTab(h *Host, id int) {
 	h.Ctrl.Select(id)
 }
 
 // SetPanelMaximized 切换当前会话右侧面板的全屏最大化状态。
-func SetPanelMaximized(a *state.App, h *Host, maximized bool) {
+func SetPanelMaximized(h *Host, maximized bool) {
 	h.Ctrl.setPanelMaximized(maximized)
 }
 
 // SyncOpenPanelsWorkspace 在工作目录变化后同步已打开的文件树、Git 与预览标签页。
-func SyncOpenPanelsWorkspace(a *state.App, h *Host, force bool) {
+func SyncOpenPanelsWorkspace(h *Host, force bool) {
 	h.Ctrl.SyncOpenPanelsWorkspace(force)
 }
 
 // TabLabelFor 使用给定语言包返回指定面板标签引用的顶栏显示标题。
-func TabLabelFor(a *state.App, h *Host, ref statewf.PanelTabRef, m locales.Messages) string {
+func TabLabelFor(h *Host, ref statewf.PanelTabRef, m locales.Messages) string {
 	return h.Ctrl.TabLabelFor(ref, m)
 }
 
-// TabLabel 使用当前全局语言返回指定面板标签引用的显示标题。
-func TabLabel(a *state.App, h *Host, ref statewf.PanelTabRef) string {
-	return h.Ctrl.TabLabelFor(ref, locales.In(i18n.Locale()))
-}
-
 // TabIconFor 返回指定面板标签引用的 Lucide 矢量图标。
-func TabIconFor(a *state.App, h *Host, ref statewf.PanelTabRef) *ui.SVG {
+func TabIconFor(h *Host, ref statewf.PanelTabRef) *ui.SVG {
 	return h.Ctrl.TabIconFor(ref)
 }
 
 // TabTooltipFor 使用给定语言包返回指定面板标签引用的悬停提示文本。
-func TabTooltipFor(a *state.App, h *Host, ref statewf.PanelTabRef, m locales.Messages) string {
+func TabTooltipFor(h *Host, ref statewf.PanelTabRef, m locales.Messages) string {
 	return h.Ctrl.TabTooltipFor(ref, m)
 }
 
 // TogglePanel 切换右侧面板的展开与收起状态。
-func TogglePanel(a *state.App, h *Host) {
+func TogglePanel(h *Host) {
 	h.Ctrl.togglePanel()
 }
 
 // TogglePanelKindShortcut 响应面板专属快捷键：已在目标面板则收起，否则打开或切过去。
-func TogglePanelKindShortcut(a *state.App, h *Host, kind state.PanelTabKind) {
+func TogglePanelKindShortcut(h *Host, kind state.PanelTabKind) {
 	h.Ctrl.togglePanelKindShortcut(kind)
 }
 
 // OpenTasksPanel 打开或定位到右侧「后台任务」单实例面板。
-func OpenTasksPanel(a *state.App, h *Host, locateJobID string) {
+func OpenTasksPanel(h *Host, locateJobID string) {
 	h.Ctrl.openTasksPanel(locateJobID)
 }
 
 // OpenTracePanel 打开或切换到指定会话的右侧「调用轨迹」单实例面板。
-func OpenTracePanel(a *state.App, h *Host, sessionID string) {
+func OpenTracePanel(h *Host, sessionID string) {
 	h.Ctrl.openTracePanel(sessionID)
 }
 
 // BuildDiagnosticsOverlays 挂载诊断面板（后台任务/调用轨迹）与插件标签关闭确认浮层。
-func BuildDiagnosticsOverlays(a *state.App, h *Host) {
+func BuildDiagnosticsOverlays(h *Host) {
 	h.Ctrl.buildDiagnosticsOverlays()
 }
 
 // BuildStartPaneOverlays 挂载右侧面板「开始」页的自定义分区勾选菜单与插件扩展子菜单浮层。
-func BuildStartPaneOverlays(a *state.App, h *Host) {
+func BuildStartPaneOverlays(h *Host) {
 	h.Ctrl.buildStartPaneOverlays()
 }
 

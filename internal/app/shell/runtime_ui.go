@@ -66,7 +66,7 @@ func (a *app) hasOpenPreviewTreePopover() bool {
 }
 
 func (a *app) hasAnyOverlayOpen() bool {
-	return deskbridge.HasModalBackdropOpen(&a.App, &a.desktop.bridge) || a.hasMainNonSettingsOverlayOpen()
+	return a.hasModalBackdropOpen() || a.hasMainNonSettingsOverlayOpen()
 }
 
 // onMainWindowFocused 在主窗口重获焦点时失效外部命令缓存、刷新当前项目配置，并在命令/常规设置页打开时立即重扫磁盘。

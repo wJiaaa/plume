@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 )
@@ -40,16 +41,37 @@ func IsAllowedOrigin(origin string) bool {
 	}
 }
 
+// ModalStyle 描述外部 TSX 模态窗向宿主声明的尺寸上限与暗幕样式偏好（如换肤工坊透明预览暗幕）。
+type ModalStyle struct {
+	MaxWidth      float32 `json:"maxWidth,omitempty"`
+	MaxHeight     float32 `json:"maxHeight,omitempty"`
+	BackdropStyle string  `json:"backdropStyle,omitempty"`
+}
+
+// FileImportResult 表示宿主受控图片导入完成后的不透明结果（仅暴露宿主签发的 ImageRef 与基本文件名，绝不暴露本地绝对路径）。
+type FileImportResult struct {
+	Status   string `json:"status"`
+	ImageRef string `json:"imageRef,omitempty"`
+	FileName string `json:"fileName,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
 // Host 封装 tsxhost 依赖的最小宿主窄回调集合（主 UI 线程装配，零互斥锁、零反向依赖）。
 type Host struct {
-	StagedUIAssets   func(pluginID string) (dir, generation string, assets []pluginapi.AssetDigest, ok bool)
-	AllocateMountSeq func() uint64
-	MountUI          func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error)
-	UnmountUI        func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error
-	InvokeUIRPC      func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error)
-	Notify           func(pluginID, message, tone string)
-	Locale           func() string
-	OnError          func(pluginID string, err error)
+	StagedUIAssets      func(pluginID string) (dir, generation string, assets []pluginapi.AssetDigest, ok bool)
+	AllocateMountSeq    func() uint64
+	MountUI             func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error)
+	UnmountUI           func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error
+	InvokeUIRPC         func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error)
+	IssueGesture        func(pluginID, instanceGeneration, surfaceID, actionID, targetID string) string
+	CloseModal          func(pluginID, slotID string)
+	ImportImage         func(pluginID, generation, surfaceID string, droppedPaths []string, deliver func(FileImportResult))
+	ResolveImageRef     func(pluginID, imageRef string) (*ui.Bitmap, bool)
+	ImageReadyRev       func() uint64
+	OnModalStyleChanged func(surfaceID string)
+	Notify              func(pluginID, message, tone string)
+	Locale              func() string
+	OnError             func(pluginID string, err error)
 }
 
 // MountSpec 描述一次外部插件 TSX 视图槽位的完整挂载参数。

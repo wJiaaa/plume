@@ -15,8 +15,8 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
+	viewsbrowser "plume/internal/app/pluginviews/web/browser"
 	"plume/internal/app/state/extensions/browserdata"
-	viewsbrowser "plume/internal/app/state/extensions/views/web/browser"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/theme"
 )

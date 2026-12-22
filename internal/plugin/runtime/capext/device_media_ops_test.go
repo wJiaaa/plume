@@ -15,6 +15,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/agent"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/capext/media"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
@@ -84,13 +85,13 @@ func (f *fakeRangeSessionMediaStore) ReadRange(
 
 type fakeMediaMetaStore struct {
 	fakeSessionMediaStore
-	metaBySession map[string][]MediaMetaItem
+	metaBySession map[string][]media.MediaMetaItem
 	listMetaCalls int
 }
 
-func (f *fakeMediaMetaStore) ListMeta(_ context.Context, sessionID string) ([]MediaMetaItem, error) {
+func (f *fakeMediaMetaStore) ListMeta(_ context.Context, sessionID string) ([]media.MediaMetaItem, error) {
 	f.listMetaCalls++
-	return append([]MediaMetaItem(nil), f.metaBySession[sessionID]...), nil
+	return append([]media.MediaMetaItem(nil), f.metaBySession[sessionID]...), nil
 }
 
 func TestAuthorizeMediaSessionAndRefValidation(t *testing.T) {
@@ -103,20 +104,20 @@ func TestAuthorizeMediaSessionAndRefValidation(t *testing.T) {
 	}{
 		{name: "blank defaults to caller", caller: "sess-a", requested: "", wantSID: "sess-a"},
 		{name: "same session allowed", caller: "sess-a", requested: "sess-a", wantSID: "sess-a"},
-		{name: "shared imagegen allowed", caller: "sess-a", requested: MediaNamespaceImageGen, wantSID: MediaNamespaceImageGen},
-		{name: "shared screencap allowed", caller: "sess-a", requested: MediaNamespaceScreenCap, wantSID: MediaNamespaceScreenCap},
-		{name: "shared session allowed", caller: "sess-a", requested: MediaNamespaceSession, wantSID: MediaNamespaceSession},
-		{name: "empty caller can read shared namespace", caller: "", requested: MediaNamespaceImageGen, wantSID: MediaNamespaceImageGen},
+		{name: "shared imagegen allowed", caller: "sess-a", requested: media.MediaNamespaceImageGen, wantSID: media.MediaNamespaceImageGen},
+		{name: "shared screencap allowed", caller: "sess-a", requested: media.MediaNamespaceScreenCap, wantSID: media.MediaNamespaceScreenCap},
+		{name: "shared session allowed", caller: "sess-a", requested: media.MediaNamespaceSession, wantSID: media.MediaNamespaceSession},
+		{name: "empty caller can read shared namespace", caller: "", requested: media.MediaNamespaceImageGen, wantSID: media.MediaNamespaceImageGen},
 		{name: "cross session denied", caller: "sess-a", requested: "sess-b", wantCode: pluginapi.CodePermissionDenied},
 		{name: "empty caller cannot read foreign session", caller: "", requested: "sess-b", wantCode: pluginapi.CodePermissionDenied},
 		{name: "empty caller and requested invalid", caller: "", requested: "", wantCode: pluginapi.CodeInvalidArgument},
 		{name: "traversal requested invalid", caller: "sess-a", requested: "../sess-b", wantCode: pluginapi.CodeInvalidArgument},
 		{name: "nested requested invalid", caller: "sess-a", requested: "sess-a/sub", wantCode: pluginapi.CodeInvalidArgument},
 		{name: "dotdot requested invalid", caller: "sess-a", requested: "..", wantCode: pluginapi.CodeInvalidArgument},
-		{name: "unsafe caller invalid", caller: "../bad", requested: MediaNamespaceImageGen, wantCode: pluginapi.CodeInvalidArgument},
+		{name: "unsafe caller invalid", caller: "../bad", requested: media.MediaNamespaceImageGen, wantCode: pluginapi.CodeInvalidArgument},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := AuthorizeMediaSession(tc.caller, tc.requested)
+			got, err := media.AuthorizeMediaSession(tc.caller, tc.requested)
 			if tc.wantCode != "" {
 				extAssertErrCode(t, err, tc.wantCode)
 				return
@@ -150,7 +151,7 @@ func TestAuthorizeMediaSessionAndRefValidation(t *testing.T) {
 		{name: "single segment without caller invalid", caller: "", ref: "media://shot.png", wantCode: pluginapi.CodeInvalidArgument},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			sid, file, err := ValidateAuthorizedMediaRef(tc.caller, tc.ref)
+			sid, file, err := media.ValidateAuthorizedMediaRef(tc.caller, tc.ref)
 			if tc.wantCode != "" {
 				extAssertErrCode(t, err, tc.wantCode)
 				return
@@ -165,14 +166,14 @@ func TestAuthorizeMediaSessionAndRefValidation(t *testing.T) {
 func TestMediaListMetaWithMetaOpsAndPagination(t *testing.T) {
 	ctx := context.Background()
 	store := &fakeMediaMetaStore{
-		metaBySession: map[string][]MediaMetaItem{
+		metaBySession: map[string][]media.MediaMetaItem{
 			"sess-a": {
 				{MediaRef: "media://sess-a/b.png", ThumbRef: "media://sess-a/b-thumb.png", MIME: "image/png", Size: 2048, Width: 640, Height: 480, UpdatedAtUnix: 100},
 				{MediaRef: "media://sess-a/a.png", MIME: "image/png", Size: 1024, Width: 320, Height: 240, UpdatedAtUnix: 200},
 				{MediaRef: "media://sess-a/c.pdf", MIME: "application/pdf", Size: 4096, UpdatedAtUnix: 200},
 				{MediaRef: "media://sess-other/leaked.png", MIME: "image/png", Size: 99, UpdatedAtUnix: 999},
 			},
-			MediaNamespaceImageGen: {
+			media.MediaNamespaceImageGen: {
 				{MediaRef: "media://_imagegen/gen-1.png", MIME: "image/png", Size: 512, Width: 512, Height: 512, UpdatedAtUnix: 300},
 			},
 		},
@@ -190,7 +191,7 @@ func TestMediaListMetaWithMetaOpsAndPagination(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list_meta page1 failed: %v", err)
 	}
-	var page1 mediaListMetaResponse
+	var page1 media.ListMetaResponse
 	if err := json.Unmarshal(page1Raw, &page1); err != nil {
 		t.Fatalf("decode page1: %v", err)
 	}
@@ -214,7 +215,7 @@ func TestMediaListMetaWithMetaOpsAndPagination(t *testing.T) {
 	if err != nil {
 		t.Fatalf("list_meta page2 failed: %v", err)
 	}
-	var page2 mediaListMetaResponse
+	var page2 media.ListMetaResponse
 	if err := json.Unmarshal(page2Raw, &page2); err != nil {
 		t.Fatalf("decode page2: %v", err)
 	}
@@ -228,16 +229,16 @@ func TestMediaListMetaWithMetaOpsAndPagination(t *testing.T) {
 	// 验证共享命名空间 _imagegen 允许跨会话读取，且超上限 limit 自动夹紧为 200（与 pluginapi.MaxViewListLimit 对齐）。
 	sharedRaw, err := r.Invoke(ctx, capgate.Request{
 		Caller: caller, Capability: pluginapi.CapMediaRW, Action: "list_meta", CallID: "call-a",
-		Payload: extMustJSON(t, map[string]any{"sessionId": MediaNamespaceImageGen, "limit": 9999}),
+		Payload: extMustJSON(t, map[string]any{"sessionId": media.MediaNamespaceImageGen, "limit": 9999}),
 	})
 	if err != nil {
 		t.Fatalf("list_meta _imagegen failed: %v", err)
 	}
-	var sharedResp mediaListMetaResponse
+	var sharedResp media.ListMetaResponse
 	if err := json.Unmarshal(sharedRaw, &sharedResp); err != nil {
 		t.Fatalf("decode shared list_meta: %v", err)
 	}
-	if MaxMediaListLimit != 200 || sharedResp.SessionID != MediaNamespaceImageGen || sharedResp.Limit != 200 || len(sharedResp.Items) != 1 {
+	if media.MaxMediaListLimit != 200 || sharedResp.SessionID != media.MediaNamespaceImageGen || sharedResp.Limit != 200 || len(sharedResp.Items) != 1 {
 		t.Fatalf("unexpected shared list_meta response: %+v", sharedResp)
 	}
 
@@ -272,7 +273,7 @@ func TestMediaListMetaFallbackDecodesPNGAndSkipsOversized(t *testing.T) {
 				"media://sess-fb/z-note.pdf":  {mime: "application/pdf", data: []byte("%PDF-1.4")},
 			},
 			overrideSizes: map[string]int{
-				"media://sess-fb/m-huge.png": mediaMetaDecodeMaxBytes + 1,
+				"media://sess-fb/m-huge.png": (4 * 1024 * 1024) + 1,
 			},
 		},
 	}
@@ -289,7 +290,7 @@ func TestMediaListMetaFallbackDecodesPNGAndSkipsOversized(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fallback list_meta failed: %v", err)
 	}
-	var resp mediaListMetaResponse
+	var resp media.ListMetaResponse
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		t.Fatalf("decode fallback list_meta: %v", err)
 	}
@@ -304,7 +305,7 @@ func TestMediaListMetaFallbackDecodesPNGAndSkipsOversized(t *testing.T) {
 	}
 	// 第二条体积超过 4 MiB 上限，应保留 Size 与 MIME 但跳过解码宽高。
 	huge := resp.Items[1]
-	if huge.MediaRef != "media://sess-fb/m-huge.png" || huge.Size != int64(mediaMetaDecodeMaxBytes+1) || huge.Width != 0 || huge.Height != 0 {
+	if huge.MediaRef != "media://sess-fb/m-huge.png" || huge.Size != int64((4*1024*1024)+1) || huge.Width != 0 || huge.Height != 0 {
 		t.Fatalf("expected oversized image to skip dimension decode, got: %+v", huge)
 	}
 	// 仅对当前页的 2 条触发读取，未触碰第 3 条 PDF。
@@ -326,11 +327,11 @@ func TestMediaListMetaFallbackDecodesPNGAndSkipsOversized(t *testing.T) {
 	if err != nil {
 		t.Fatalf("plain fallback list_meta failed: %v", err)
 	}
-	var plainResp mediaListMetaResponse
+	var plainResp media.ListMetaResponse
 	if err := json.Unmarshal(plainRaw, &plainResp); err != nil {
 		t.Fatalf("decode plain list_meta: %v", err)
 	}
-	if len(plainResp.Items) != 1 || plainResp.Items[0].Width != 37 || plainResp.Items[0].Height != 21 || plainResp.Limit != DefaultMediaListLimit {
+	if len(plainResp.Items) != 1 || plainResp.Items[0].Width != 37 || plainResp.Items[0].Height != 21 || plainResp.Limit != media.DefaultMediaListLimit {
 		t.Fatalf("unexpected plain fallback meta: %+v", plainResp)
 	}
 }
@@ -340,9 +341,9 @@ func TestMediaCrossSessionAuthAndSharedRead(t *testing.T) {
 	pngBytes := testMakePNG(t, 10, 10)
 	store := &fakeSessionMediaStore{
 		bySession: map[string][]string{
-			"sess-a":               {"media://sess-a/own.png"},
-			"sess-b":               {"media://sess-b/secret.png"},
-			MediaNamespaceImageGen: {"media://_imagegen/gen.png"},
+			"sess-a":                     {"media://sess-a/own.png"},
+			"sess-b":                     {"media://sess-b/secret.png"},
+			media.MediaNamespaceImageGen: {"media://_imagegen/gen.png"},
 		},
 		objects: map[string]extFakeMediaItem{
 			"media://sess-a/own.png":    {mime: "image/png", data: pngBytes},
@@ -359,7 +360,7 @@ func TestMediaCrossSessionAuthAndSharedRead(t *testing.T) {
 	// 受控共享命名空间 _imagegen 允许 list 与 read。
 	listRaw, err := r.Invoke(ctx, capgate.Request{
 		Caller: caller, Capability: pluginapi.CapMediaRW, Action: "list", CallID: "call-a",
-		Payload: extMustJSON(t, map[string]any{"sessionId": MediaNamespaceImageGen}),
+		Payload: extMustJSON(t, map[string]any{"sessionId": media.MediaNamespaceImageGen}),
 	})
 	if err != nil || !strings.Contains(string(listRaw), "media://_imagegen/gen.png") {
 		t.Fatalf("expected _imagegen list to succeed, got raw=%s err=%v", listRaw, err)
@@ -407,10 +408,10 @@ func TestMediaRWEmptySessionGatewayPolicy(t *testing.T) {
 	pngBytes := testMakePNG(t, 16, 12)
 	store := &fakeSessionMediaStore{
 		bySession: map[string][]string{
-			MediaNamespaceImageGen:  {"media://_imagegen/gen.png"},
-			MediaNamespaceScreenCap: {"media://_screencap/cap.png"},
-			MediaNamespaceSession:   {"media://_session/att.png"},
-			"sess-private":          {"media://sess-private/secret.png"},
+			media.MediaNamespaceImageGen:  {"media://_imagegen/gen.png"},
+			media.MediaNamespaceScreenCap: {"media://_screencap/cap.png"},
+			media.MediaNamespaceSession:   {"media://_session/att.png"},
+			"sess-private":                {"media://sess-private/secret.png"},
 		},
 		objects: map[string]extFakeMediaItem{
 			"media://_imagegen/gen.png":       {mime: "image/png", data: pngBytes},
@@ -425,7 +426,7 @@ func TestMediaRWEmptySessionGatewayPolicy(t *testing.T) {
 	caller := capgate.CallerIdentity{PluginID: "com.example.gallery"}
 
 	// 无活跃会话时，三个受控共享命名空间均可通过网关 list/list_meta/read/validate_* 放行。
-	for _, ns := range []string{MediaNamespaceImageGen, MediaNamespaceScreenCap, MediaNamespaceSession} {
+	for _, ns := range []string{media.MediaNamespaceImageGen, media.MediaNamespaceScreenCap, media.MediaNamespaceSession} {
 		listRaw, err := r.Invoke(ctx, capgate.Request{
 			Caller: caller, Capability: pluginapi.CapMediaRW, Action: "list",
 			Payload: extMustJSON(t, map[string]any{"sessionId": ns}),
@@ -437,7 +438,7 @@ func TestMediaRWEmptySessionGatewayPolicy(t *testing.T) {
 			Caller: caller, Capability: pluginapi.CapMediaRW, Action: "list_meta",
 			Payload: extMustJSON(t, map[string]any{"sessionId": ns}),
 		})
-		var metaResp mediaListMetaResponse
+		var metaResp media.ListMetaResponse
 		if err != nil || json.Unmarshal(metaRaw, &metaResp) != nil || metaResp.SessionID != ns || len(metaResp.Items) != 1 || metaResp.Items[0].Width != 16 {
 			t.Fatalf("empty session list_meta(%s) failed: raw=%s err=%v", ns, metaRaw, err)
 		}
@@ -473,7 +474,7 @@ func TestMediaRWEmptySessionGatewayPolicy(t *testing.T) {
 		{action: "read", payload: map[string]any{"mediaRef": "media://orphan.png"}, wantCode: pluginapi.CodeInvalidArgument},
 		{action: "validate_attach", payload: map[string]any{"mediaRefs": []string{"media://orphan.png"}}, wantCode: pluginapi.CodeInvalidArgument},
 		{action: "validate_clipboard", payload: map[string]any{"mediaRef": "media://orphan.png"}, wantCode: pluginapi.CodeInvalidArgument},
-		{action: "list", sessID: "../evil", payload: map[string]any{"sessionId": MediaNamespaceImageGen}, wantCode: pluginapi.CodeInvalidArgument},
+		{action: "list", sessID: "../evil", payload: map[string]any{"sessionId": media.MediaNamespaceImageGen}, wantCode: pluginapi.CodeInvalidArgument},
 		{action: "list", payload: map[string]any{"sessionId": "sess-private"}, wantCode: pluginapi.CodePermissionDenied},
 		{action: "list_meta", payload: map[string]any{"sessionId": "sess-private"}, wantCode: pluginapi.CodePermissionDenied},
 		{action: "read", payload: map[string]any{"mediaRef": "media://sess-private/secret.png"}, wantCode: pluginapi.CodePermissionDenied},
@@ -493,7 +494,7 @@ func TestMediaRWEmptySessionGatewayPolicy(t *testing.T) {
 
 func TestValidateAttachAndClipboardMediaRefs(t *testing.T) {
 	// ValidateAttachMediaRefs：去重保序、单段规范化、共享命名空间放行。
-	got, err := ValidateAttachMediaRefs("sess-a", []string{
+	got, err := media.ValidateAttachMediaRefs("sess-a", []string{
 		"media://own.png",
 		"media://_imagegen/gen-1.png",
 		"media://sess-a/own.png",
@@ -517,29 +518,29 @@ func TestValidateAttachAndClipboardMediaRefs(t *testing.T) {
 	}
 
 	// 反例：空列表、负上限、超上限、非法引用、任一跨会话越权均拒绝。
-	_, err = ValidateAttachMediaRefs("sess-a", nil, 0)
+	_, err = media.ValidateAttachMediaRefs("sess-a", nil, 0)
 	extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
-	_, err = ValidateAttachMediaRefs("sess-a", []string{"media://sess-a/a.png"}, -1)
+	_, err = media.ValidateAttachMediaRefs("sess-a", []string{"media://sess-a/a.png"}, -1)
 	extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
-	_, err = ValidateAttachMediaRefs("sess-a", []string{"media://sess-a/a.png", "media://sess-a/b.png"}, 1)
+	_, err = media.ValidateAttachMediaRefs("sess-a", []string{"media://sess-a/a.png", "media://sess-a/b.png"}, 1)
 	extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
-	_, err = ValidateAttachMediaRefs("sess-a", []string{"media://sess-a/a.png", "media://../bad.png"}, 4)
+	_, err = media.ValidateAttachMediaRefs("sess-a", []string{"media://sess-a/a.png", "media://../bad.png"}, 4)
 	extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
-	_, err = ValidateAttachMediaRefs("sess-a", []string{"media://sess-a/a.png", "media://sess-b/stolen.png"}, 4)
+	_, err = media.ValidateAttachMediaRefs("sess-a", []string{"media://sess-a/a.png", "media://sess-b/stolen.png"}, 4)
 	extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
 
 	// ValidateClipboardMediaRef：授权图片放行，非图片与越权严格拒绝。
 	for _, ref := range []string{"media://shot.png", "media://sess-a/shot.JPG", "media://_screencap/cap.webp", "media://_imagegen/anim.gif"} {
-		norm, cerr := ValidateClipboardMediaRef("sess-a", ref)
+		norm, cerr := media.ValidateClipboardMediaRef("sess-a", ref)
 		if cerr != nil || !strings.HasPrefix(norm, "media://") {
 			t.Fatalf("expected valid clipboard image %q, got (%q, %v)", ref, norm, cerr)
 		}
 	}
 	for _, bad := range []string{"media://sess-a/doc.pdf", "media://sess-a/note.txt", "media://sess-a/vec.svg", "media://sess-a/noext", "https://example.com/a.png"} {
-		_, cerr := ValidateClipboardMediaRef("sess-a", bad)
+		_, cerr := media.ValidateClipboardMediaRef("sess-a", bad)
 		extAssertErrCode(t, cerr, pluginapi.CodeInvalidArgument)
 	}
-	_, err = ValidateClipboardMediaRef("sess-a", "media://sess-b/secret.png")
+	_, err = media.ValidateClipboardMediaRef("sess-a", "media://sess-b/secret.png")
 	extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
 
 	// 通过 CapMediaRW 网关分别校验 validate_attach 与 validate_clipboard action。

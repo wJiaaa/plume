@@ -234,7 +234,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 
 	t.Run("ReduceMotionJumpsInstantly", func(t *testing.T) {
 		h, normalPanelW, _, _ := newWideHarness(t, "on")
-		panelframe.SetPanelMaximized(&h.app.App, &h.app.panels.frame, true)
+		panelframe.SetPanelMaximized(&h.app.panels.frame, true)
 		h.tester.Frame()
 		h.tester.Frame()
 		h.tester.Frame()
@@ -244,7 +244,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		if h.tester.FrameRequested() {
 			t.Fatal("开启减少动态效果全屏到位后不应残留动画帧")
 		}
-		panelframe.SetPanelMaximized(&h.app.App, &h.app.panels.frame, false)
+		panelframe.SetPanelMaximized(&h.app.panels.frame, false)
 		h.tester.Frame()
 		h.tester.Frame()
 		h.tester.Frame()
@@ -530,7 +530,7 @@ func TestExpandedMarkdownPreviewCentersAtReadingWidth(t *testing.T) {
 	})
 	h.settle()
 
-	panelframe.SetPanelMaximized(&h.app.App, &h.app.panels.frame, true)
+	panelframe.SetPanelMaximized(&h.app.panels.frame, true)
 	h.settle()
 	fullPR := h.panelRect()
 	if fullPR.W < 1050 {

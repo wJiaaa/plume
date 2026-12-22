@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"sort"
@@ -34,62 +33,21 @@ func registerEngineListHandler(r *capimpl.Router, deps Deps) {
 	if r == nil {
 		return
 	}
-	registerAudited(r, deps, CapEngineList, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+	registerAudited(r, deps, pluginapi.CapEngineList, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 		return handleEngineList(ctx, deps, req)
 	})
 }
 
-func registerAudited(r *capimpl.Router, deps Deps, cap pluginapi.Capability, h capgate.Handler) {
-	if r == nil {
-		return
+func auditConfigFromDeps(deps Deps) capimpl.AuditConfig {
+	cfg := capimpl.AuditConfig{Log: deps.AuditLog}
+	if deps.Store != nil {
+		cfg.RootSessionID = deps.Store.RootSessionID
 	}
-	if deps.AuditLog == nil {
-		r.RegisterExtra(cap, h)
-		return
-	}
-	r.RegisterExtra(cap, wrapAudit(r, deps, cap, h))
+	return cfg
 }
 
-func wrapAudit(r *capimpl.Router, deps Deps, cap pluginapi.Capability, h capgate.Handler) capgate.Handler {
-	return func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-		res, err := h(ctx, req)
-		turnID := strings.TrimSpace(req.CallID)
-		sessionID := strings.TrimSpace(req.SessionID)
-		if tc, ok := r.LookupCall(req.CallID); ok && tc != nil {
-			if strings.TrimSpace(tc.TurnID) != "" {
-				turnID = strings.TrimSpace(tc.TurnID)
-			}
-			if strings.TrimSpace(tc.SessionID) != "" {
-				sessionID = strings.TrimSpace(tc.SessionID)
-			}
-		}
-		rootSessionID := sessionID
-		if sessionID != "" && deps.Store != nil {
-			if resolved, rerr := deps.Store.RootSessionID(ctx, sessionID); rerr == nil && strings.TrimSpace(resolved) != "" {
-				rootSessionID = strings.TrimSpace(resolved)
-			}
-		}
-		entry := AuditEntry{
-			PluginID:      sanitizeAuditField(req.Caller.PluginID),
-			Capability:    string(cap),
-			Action:        sanitizeAuditField(req.Action),
-			TurnID:        sanitizeAuditField(turnID),
-			SessionID:     sanitizeAuditField(sessionID),
-			RootSessionID: sanitizeAuditField(rootSessionID),
-			OK:            err == nil,
-		}
-		if err != nil {
-			var perr *pluginapi.Error
-			if errors.As(err, &perr) && perr != nil {
-				entry.ErrorCode = string(perr.Code)
-				entry.ErrorSummary = sanitizeEngineText(perr.Message)
-			} else {
-				entry.ErrorSummary = sanitizeEngineText(err.Error())
-			}
-		}
-		deps.AuditLog(entry)
-		return res, err
-	}
+func registerAudited(r *capimpl.Router, deps Deps, cap pluginapi.Capability, h capgate.Handler) {
+	capimpl.RegisterAudited(r, auditConfigFromDeps(deps), cap, h)
 }
 
 func handleEngineList(ctx context.Context, deps Deps, req capgate.Request) (json.RawMessage, error) {
@@ -97,10 +55,10 @@ func handleEngineList(ctx context.Context, deps Deps, req capgate.Request) (json
 		return nil, err
 	}
 	pluginID := strings.TrimSpace(req.Caller.PluginID)
-	if !IsSafeID(pluginID) {
+	if !capimpl.IsSafeID(pluginID) {
 		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "engine.list requires valid caller pluginId")
 	}
-	if !hasCapGrant(req.Caller.Capabilities, CapEngineList) {
+	if !hasCapGrant(req.Caller.Capabilities, pluginapi.CapEngineList) {
 		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, `capability "engine.list" is not granted`)
 	}
 	if a := strings.ToLower(strings.TrimSpace(req.Action)); a != "" && a != "list" {
@@ -110,7 +68,7 @@ func handleEngineList(ctx context.Context, deps Deps, req capgate.Request) (json
 		IncludeModels *bool  `json:"includeModels,omitempty"`
 		AgentID       string `json:"agentId,omitempty"`
 	}
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	filterAgentID := strings.TrimSpace(in.AgentID)
@@ -135,7 +93,7 @@ func handleEngineList(ctx context.Context, deps Deps, req capgate.Request) (json
 			for _, m := range cachedModels {
 				summaries = append(summaries, EngineModelSummary{
 					ModelID:          strings.TrimSpace(m.Model.ModelID),
-					Name:             sanitizeEngineText(m.Model.Name),
+					Name:             capimpl.SanitizeEngineText(m.Model.Name),
 					ContextWindow:    m.Model.ContextWindow,
 					MaxOutputTokens:  m.Model.MaxOutputTokens,
 					SupportsThinking: m.Model.SupportsThinking,
@@ -149,19 +107,19 @@ func handleEngineList(ctx context.Context, deps Deps, req capgate.Request) (json
 			PluginID:     a.PluginID,
 			EngineID:     a.EngineID,
 			Builtin:      a.Builtin,
-			DisplayName:  sanitizeEngineText(a.DisplayName),
-			Description:  sanitizeEngineText(a.Description),
-			Icon:         sanitizeEngineText(a.Icon),
+			DisplayName:  capimpl.SanitizeEngineText(a.DisplayName),
+			Description:  capimpl.SanitizeEngineText(a.Description),
+			Icon:         capimpl.SanitizeEngineText(a.Icon),
 			ModelMode:    a.ModelMode,
 			Capabilities: a.Capabilities,
 			NativeTools:  slices.Clone(a.NativeTools),
 			Status:       string(a.Status),
 			ModelCount:   modelCount,
 			Models:       summaries,
-			ErrorSummary: sanitizeEngineText(a.LastError),
+			ErrorSummary: capimpl.SanitizeEngineText(a.LastError),
 		})
 	}
-	return MarshalJSON(map[string]any{"agents": items, "total": len(items)})
+	return capimpl.MarshalJSON(map[string]any{"agents": items, "total": len(items)})
 }
 
 func hasCapGrant(grants []pluginapi.CapabilityGrant, want pluginapi.Capability) bool {
@@ -182,7 +140,7 @@ func (h *stewardHandler) handleManage(ctx context.Context, req capgate.Request) 
 		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "session.manage requires active steward with manage=sessions scope")
 	}
 	pluginID := strings.TrimSpace(req.Caller.PluginID)
-	if !IsSafeID(pluginID) {
+	if !capimpl.IsSafeID(pluginID) {
 		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "session.manage requires valid caller pluginId")
 	}
 	if h.ops == nil {
@@ -210,7 +168,7 @@ func (h *stewardHandler) handlePost(ctx context.Context, pluginID string, req ca
 		// SourceNotice 刻意解析但永不采信，防止插件隐藏或篡改宿主强制标注的未核实转话来源。
 		SourceNotice string `json:"sourceNotice,omitempty"`
 	}
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	sid, err := resolveSessionID(in.SessionID, req.SessionID)
@@ -224,9 +182,9 @@ func (h *stewardHandler) handlePost(ctx context.Context, pluginID string, req ca
 	sourceNotice := stewardRelayNotice(pluginID)
 	res, err := h.ops.PostMessage(ctx, pluginID, sid, text, sourceNotice)
 	if err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(map[string]any{
+	return capimpl.MarshalJSON(map[string]any{
 		"ok":           true,
 		"sessionId":    sid,
 		"sourceNotice": sourceNotice,
@@ -240,7 +198,7 @@ func (h *stewardHandler) handleRespond(ctx context.Context, pluginID string, req
 		ApprovalID string  `json:"approvalId"`
 		Decision   string  `json:"decision"`
 	}
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	sid, err := resolveSessionID(in.SessionID, req.SessionID)
@@ -248,7 +206,7 @@ func (h *stewardHandler) handleRespond(ctx context.Context, pluginID string, req
 		return nil, err
 	}
 	approvalID := strings.TrimSpace(in.ApprovalID)
-	if !IsSafeID(approvalID) {
+	if !capimpl.IsSafeID(approvalID) {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "approvalId is required")
 	}
 	decision, err := stewardNormalizeDecision(in.Decision)
@@ -256,9 +214,9 @@ func (h *stewardHandler) handleRespond(ctx context.Context, pluginID string, req
 		return nil, err
 	}
 	if err := h.ops.RespondApproval(ctx, pluginID, sid, approvalID, decision); err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(map[string]any{
+	return capimpl.MarshalJSON(map[string]any{
 		"ok":         true,
 		"sessionId":  sid,
 		"approvalId": approvalID,
@@ -272,7 +230,7 @@ func (h *stewardHandler) handleAnswer(ctx context.Context, pluginID string, req 
 		RequestID string          `json:"requestId"`
 		Answer    json.RawMessage `json:"answer"`
 	}
-	if err := DecodePayload(req.Payload, &in); err != nil {
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	sid, err := resolveSessionID(in.SessionID, req.SessionID)
@@ -280,7 +238,7 @@ func (h *stewardHandler) handleAnswer(ctx context.Context, pluginID string, req 
 		return nil, err
 	}
 	requestID := strings.TrimSpace(in.RequestID)
-	if !IsSafeID(requestID) {
+	if !capimpl.IsSafeID(requestID) {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "requestId is required")
 	}
 	answer := bytes.TrimSpace(in.Answer)
@@ -290,9 +248,9 @@ func (h *stewardHandler) handleAnswer(ctx context.Context, pluginID string, req 
 	cp := make(json.RawMessage, len(answer))
 	copy(cp, answer)
 	if err := h.ops.AnswerHuman(ctx, pluginID, sid, requestID, cp); err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(map[string]any{
+	return capimpl.MarshalJSON(map[string]any{
 		"ok":        true,
 		"sessionId": sid,
 		"requestId": requestID,
@@ -305,9 +263,9 @@ func (h *stewardHandler) handleStop(ctx context.Context, pluginID string, req ca
 		return nil, err
 	}
 	if err := h.ops.StopSession(ctx, pluginID, sid); err != nil {
-		return nil, MapErr(ctx, err)
+		return nil, capimpl.MapErr(ctx, err)
 	}
-	return MarshalJSON(map[string]any{"ok": true, "sessionId": sid})
+	return capimpl.MarshalJSON(map[string]any{"ok": true, "sessionId": sid})
 }
 
 func stewardRelayNotice(pluginID string) string {

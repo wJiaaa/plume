@@ -252,6 +252,7 @@ func (ph *nativeScrollPhysics) handleScroll(
 type trackpadScrollPolicy struct {
 	allowBounce bool
 	syncPrecise bool
+	horizontal  bool
 }
 
 func (ph *nativeScrollPhysics) handleAxisTrackpad(
@@ -336,6 +337,9 @@ func (ph *nativeScrollPhysics) handleAxisTrackpad(
 		if !syncPrecise {
 			if claim != nil {
 				claim.mark(now, ev)
+				if policy.horizontal {
+					claim.markHorizontal(now, ev)
+				}
 			}
 			return false
 		}
@@ -345,6 +349,9 @@ func (ph *nativeScrollPhysics) handleAxisTrackpad(
 		if rawNext >= 0 && rawNext <= maxPos {
 			if claim != nil {
 				claim.mark(now, ev)
+				if policy.horizontal {
+					claim.markHorizontal(now, ev)
+				}
 			}
 			if axis.setPos != nil {
 				axis.setPos(rawNext)
@@ -372,6 +379,9 @@ func (ph *nativeScrollPhysics) handleAxisTrackpad(
 		if !allowBounce {
 			if claim != nil {
 				claim.mark(now, ev)
+				if policy.horizontal {
+					claim.markHorizontal(now, ev)
+				}
 			}
 			return true
 		}
@@ -410,6 +420,7 @@ type mouseScrollPolicy struct {
 	reduced      bool
 	disableWheel bool
 	syncScroll   bool
+	horizontal   bool
 }
 
 func (ph *nativeScrollPhysics) handleAxisMouse(
@@ -425,6 +436,9 @@ func (ph *nativeScrollPhysics) handleAxisMouse(
 	if !atStartPush && !atEndPush {
 		if claim != nil {
 			claim.mark(now, ev)
+			if policy.horizontal {
+				claim.markHorizontal(now, ev)
+			}
 		}
 		if (policy.syncScroll && (ev.Precise || policy.reduced || policy.disableWheel)) ||
 			(policy.reduced && !ev.Precise && !policy.disableWheel) {
