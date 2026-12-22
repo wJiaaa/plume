@@ -33,8 +33,12 @@ type ThemeTokens struct {
 	Danger       string  `json:"danger"`
 	Warning      string  `json:"warning"`
 	Ok           string  `json:"ok"`
+	CodeBg       string  `json:"codeBg"`
+	CodeFg       string  `json:"codeFg"`
 	RadiusCard   float32 `json:"radiusCard"`
 	RadiusBtn    float32 `json:"radiusBtn"`
+	RadiusSM     float32 `json:"radiusSM"`
+	RadiusXS     float32 `json:"radiusXS"`
 }
 
 func themeTokensFromPalette(p theme.Palette) ThemeTokens {
@@ -58,8 +62,12 @@ func themeTokensFromPalette(p theme.Palette) ThemeTokens {
 		Danger:       formatCSSColor(p.Danger),
 		Warning:      formatCSSColor(p.Warning),
 		Ok:           formatCSSColor(p.Ok),
+		CodeBg:       formatCSSColor(p.CodeBg),
+		CodeFg:       formatCSSColor(p.CodeFg),
 		RadiusCard:   p.RCard,
 		RadiusBtn:    p.RBtn,
+		RadiusSM:     p.RSM,
+		RadiusXS:     p.RXS,
 	}
 }
 

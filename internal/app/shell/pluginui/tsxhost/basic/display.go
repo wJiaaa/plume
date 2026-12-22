@@ -58,6 +58,8 @@ type plumeScrollViewProps struct {
 	TopInset     float64   `json:"topInset,omitempty"`
 	BottomInset  float64   `json:"bottomInset,omitempty"`
 	FollowBottom bool      `json:"followBottom,omitempty"`
+	ScrollToY    float64   `json:"scrollToY,omitempty"`
+	ScrollSeq    int       `json:"scrollSeq,omitempty"`
 	OnScroll     func(any) `json:"onScroll,omitempty"`
 }
 
@@ -71,6 +73,12 @@ type plumeScrollEvent struct {
 type scrollFollowSnap struct {
 	follow bool
 	maxY   float32
+}
+
+type scrollTargetSnap struct {
+	seq  int
+	y    float32
+	maxY float32
 }
 
 func mountPlumeBadge(p tsx.Props) {
@@ -400,6 +408,35 @@ func mountPlumeScrollView(p tsx.Props) {
 			if cur.follow && cur.maxY > 0 {
 				scrollSt.ScrollTo(0, cur.maxY)
 			}
+		})
+	}
+
+	if p.Has("scrollSeq") {
+		seqFn := p.FloatFunc("scrollSeq", 0)
+		yFn := p.FloatFunc("scrollToY", 0)
+		appliedSeq := 0
+		// 用 scrollSeq 触发一次性程序化定位；目标非零时等待首次布局产出 MaxY，支持重挂载后的延迟定位且不干扰后续手动滚动。
+		ui.Watch(func() scrollTargetSnap {
+			return scrollTargetSnap{
+				seq:  int(seqFn()),
+				y:    float32(yFn()),
+				maxY: scrollSt.MaxY(),
+			}
+		}, func(cur, _ scrollTargetSnap) {
+			if cur.seq <= 0 || cur.seq == appliedSeq {
+				return
+			}
+			target := max(float32(0), cur.y)
+			if target > 0 {
+				if cur.maxY <= 0 {
+					return
+				}
+				if target > cur.maxY {
+					target = cur.maxY
+				}
+			}
+			appliedSeq = cur.seq
+			scrollSt.ScrollTo(0, target)
 		})
 	}
 }

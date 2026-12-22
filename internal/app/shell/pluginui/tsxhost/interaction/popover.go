@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	tsx "github.com/egoist/mygo-tsx"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/molecules/overlay"
@@ -28,15 +29,16 @@ type plumePopoverProps struct {
 }
 
 type plumePopoverItem struct {
-	ID       string `json:"id,omitempty"`
-	Title    string `json:"title,omitempty"`
-	Subtitle string `json:"subtitle,omitempty"`
-	Icon     string `json:"icon,omitempty"`
-	Kind     string `json:"kind,omitempty"`
-	Checked  bool   `json:"checked,omitempty"`
-	KeepOpen bool   `json:"keepOpen,omitempty"`
-	Danger   bool   `json:"danger,omitempty"`
-	Disabled bool   `json:"disabled,omitempty"`
+	ID           string `json:"id,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Subtitle     string `json:"subtitle,omitempty"`
+	TrailingText string `json:"trailingText,omitempty"`
+	Icon         string `json:"icon,omitempty"`
+	Kind         string `json:"kind,omitempty"`
+	Checked      bool   `json:"checked,omitempty"`
+	KeepOpen     bool   `json:"keepOpen,omitempty"`
+	Danger       bool   `json:"danger,omitempty"`
+	Disabled     bool   `json:"disabled,omitempty"`
 }
 
 func parsePopoverItems(raw string) []plumePopoverItem {
@@ -106,7 +108,8 @@ func mountPlumePopover(p tsx.Props, h Hooks) {
 	onClose := p.Callback("onClose")
 	onSelect := p.Callback("onSelect")
 
-	wrap := ui.Box().Key(key)
+	// 锚点包装盒默认 NoShrink(true)，防止与 Flex 弹性输入框同行排布时被压缩变形。
+	wrap := ui.Box().Key(key).Style(s.NoShrink(true))
 	p.ApplyStyle(wrap)
 	wrap.Children(func() {
 		p.MountChildren()
@@ -189,6 +192,7 @@ func renderPopoverItems(key, raw string, h Hooks, onClose, onSelect func(...any)
 				Key:              fmt.Sprintf("%s-item-%d", key, i),
 				Title:            title,
 				Subtitle:         it.Subtitle,
+				TrailingText:     it.TrailingText,
 				Icon:             icon,
 				Selected:         selectedFn,
 				ReserveCheckSlot: hasCheckSlot,

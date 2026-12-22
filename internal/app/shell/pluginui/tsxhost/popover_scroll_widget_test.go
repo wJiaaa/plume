@@ -23,6 +23,8 @@ import { PlumeButton, PlumeScrollView } from "mygo/go"
 export default function ScrollFollowDemo() {
   const [count, setCount] = createSignal(20)
   const [follow, setFollow] = createSignal(true)
+  const [scrollY, setScrollY] = createSignal(0)
+  const [scrollSeq, setScrollSeq] = createSignal(0)
   const [lastEv, setLastEv] = createSignal("none")
 
   const rows = () => {
@@ -38,12 +40,23 @@ export default function ScrollFollowDemo() {
       <Row style={{ width: "fill", gap: 6 }}>
         <PlumeButton text="Append Rows" size="xs" onClick={() => setCount(count() + 5)} />
         <PlumeButton text="Resume Follow" size="xs" onClick={() => setFollow(true)} />
+        <PlumeButton
+          text="Jump Top"
+          size="xs"
+          onClick={() => {
+            setFollow(false)
+            setScrollY(0)
+            setScrollSeq(scrollSeq() + 1)
+          }}
+        />
       </Row>
       <Text>{() => "follow=" + String(follow()) + "|ev=" + lastEv()}</Text>
       <PlumeScrollView
         key="trace-scroll"
         label="Trace Scroll"
         followBottom={() => follow()}
+        scrollToY={() => scrollY()}
+        scrollSeq={() => scrollSeq()}
         style={{ width: "fill", grow: 1, minHeight: 0 }}
         onScroll={(ev: any) => {
           setLastEv(
@@ -177,6 +190,17 @@ export default function ScrollFollowDemo() {
 		t.Fatalf("expected Row 30 pinned at bottom after resuming followBottom: row30=%+v scroll=%+v", row30After, scrollRect)
 	}
 
+	// 通过 scrollToY + scrollSeq 程序化定位回到顶部。
+	if err := tt.Click("Jump Top"); err != nil {
+		t.Fatalf("click Jump Top: %v", err)
+	}
+	tt.Frame()
+	tt.Frame()
+	row1After, ok1After := tt.Find("Row 1")
+	if !ok1After || row1After.Y < scrollRect.Y-2 || row1After.Y > scrollRect.Y+20 {
+		t.Fatalf("expected Row 1 back at viewport top after Jump Top: row1=%+v scroll=%+v", row1After, scrollRect)
+	}
+
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Fatalf("unexpected untracked signal reads: %v", u)
 	}
@@ -205,7 +229,7 @@ export default function PopoverDemo() {
   const items = () => JSON.stringify([
     { kind: "header", title: "Levels" },
     { id: "error", title: "Error", subtitle: "Fatal failures", icon: "circle-alert", kind: "checkbox", checked: showErr(), keepOpen: true },
-    { id: "warn", title: "Warning", kind: "checkbox", checked: showWarn(), keepOpen: true },
+    { id: "warn", title: "Warning", trailingText: "12", kind: "checkbox", checked: showWarn(), keepOpen: true },
     { kind: "separator" },
     { kind: "header", title: "Actions" },
     { id: "disabled-op", title: "Export Disabled", disabled: true },
@@ -337,10 +361,13 @@ export default function PopoverDemo() {
 	tt.Frame()
 	tt.Frame()
 
-	for _, want := range []string{"Levels", "Error", "Fatal failures", "Warning", "Actions", "Export Disabled", "Clear Logs"} {
+	for _, want := range []string{"Levels", "Error", "Fatal failures", "Warning", "12", "Actions", "Export Disabled", "Clear Logs"} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected popover item %q visible, texts=%v", want, tt.Texts())
 		}
+	}
+	if warnRect, ok := tt.Find("Warning"); !ok || warnRect.H > 34 {
+		t.Fatalf("expected single-line trailingText menu item height <= 34, ok=%v rect=%+v", ok, warnRect)
 	}
 	if !overlayOpen.Load() || overlayEnters.Load() != 1 {
 		t.Fatalf("expected overlayOpen=true enters=1, got open=%v enters=%d", overlayOpen.Load(), overlayEnters.Load())
@@ -446,10 +473,112 @@ func TestPlumePopoverAndScrollViewTypeDefsExported(t *testing.T) {
 		"onSelect?:",
 		"export function PlumeScrollView",
 		"followBottom?:",
+		"scrollToY?:",
+		"scrollSeq?:",
 		"onScroll?:",
+		"codeBg:",
+		"codeFg:",
+		"radiusSM:",
+		"radiusXS:",
 	} {
 		if !strings.Contains(dts, needle) {
 			t.Fatalf("generated .d.ts missing %q\n%s", needle, dts)
 		}
+	}
+}
+
+func TestPlumeToolbarTextFieldAndScrollSplitNoOverflow(t *testing.T) {
+	src := `
+import { Box, Column, Row, Text } from "mygo/ui"
+import { PlumeIconButton, PlumePopover, PlumeScrollView, PlumeTextField } from "mygo/go"
+
+export default function ToolbarSplitDemo() {
+  return (
+    <Column style={{ width: "fill", height: "fill" }}>
+      <Row style={{ width: "fill", noShrink: true, padding: [6, 8, 6, 8], gap: 4, align: "center" }}>
+        <PlumeTextField
+          key="tb-search"
+          value=""
+          label="Search"
+          placeholder="Search"
+          prefixIcon="search"
+          height={28}
+          cardBg
+          clearable
+          style={{ width: "auto", grow: 1, minWidth: 0 }}
+        />
+        <PlumePopover key="tb-filter" open={false} items="[]" onClose={() => {}}>
+          <PlumeIconButton key="tb-filter-btn" icon="list-filter" label="Filter" size={28} iconSize={14} />
+        </PlumePopover>
+        <PlumeIconButton key="tb-refresh-btn" icon="refresh-cw" label="Refresh" size={28} iconSize={14} />
+        <PlumePopover key="tb-export" open={false} items="[]" onClose={() => {}}>
+          <PlumeIconButton key="tb-export-btn" icon="download" label="Export" size={28} iconSize={14} />
+        </PlumePopover>
+      </Row>
+      <Row style={{ width: "fill", grow: 1, minWidth: 0, minHeight: 0, align: "stretch" }}>
+        <PlumeScrollView key="split-list" style={{ width: "auto", grow: 1, minWidth: 0, height: "fill" }}>
+          <Text>ListPane</Text>
+        </PlumeScrollView>
+        <Box key="split-detail" label="DetailPane" style={{ width: 160, noShrink: true, height: "fill" }}>
+          <Text>DetailPane</Text>
+        </Box>
+      </Row>
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"ToolbarSplitDemo.tsx": src})
+	var seq atomic.Uint64
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-tb", assets, pluginID == "com.example.tb"
+		},
+		AllocateMountSeq: func() uint64 { return seq.Add(1) },
+		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+			return nil, "inst-tb", nil
+		},
+		OnError: func(_ string, err error) {
+			t.Errorf("unexpected tsx runtime error: %v", err)
+		},
+		Locale: func() string { return "en" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.example.tb",
+		Origin:     "local",
+		Generation: "gen-tb",
+		SurfaceID:  "tb-surface-1",
+		SlotID:     "tb",
+		SlotKind:   pluginapi.UISlotPanel,
+		UISlot:     uischema.SlotPanel,
+		Entry:      "ui/ToolbarSplitDemo.tsx",
+	}
+
+	tt := mountInteractionTestSurface(t, ctrl, spec, 420, 300)
+	defer tt.Close()
+
+	tt.Frame()
+	tt.Frame()
+
+	for _, lbl := range []string{"Filter", "Refresh", "Export"} {
+		r, ok := tt.Find(lbl)
+		if !ok {
+			t.Fatalf("expected toolbar button %q visible", lbl)
+		}
+		if r.W < 27 || r.W > 29 {
+			t.Fatalf("expected toolbar button %q width ~28, got %+v", lbl, r)
+		}
+		if r.X+r.W > 420.5 {
+			t.Fatalf("expected toolbar button %q inside 420px viewport, got %+v", lbl, r)
+		}
+	}
+	searchRect, ok := tt.Find("Search")
+	if !ok || searchRect.W < 200 || searchRect.W > 320 {
+		t.Fatalf("expected flexible search input width in [200,320], ok=%v rect=%+v", ok, searchRect)
+	}
+	detailRect, ok := tt.Find("DetailPane")
+	if !ok || detailRect.W < 159 || detailRect.X+detailRect.W > 420.5 {
+		t.Fatalf("expected split detail pane width=160 inside 420px viewport, ok=%v rect=%+v", ok, detailRect)
 	}
 }
