@@ -396,8 +396,9 @@ func TestGroupInlineEditFrameByFrameAndReduced(t *testing.T) {
 			t.Fatalf("提交替换逐帧期间新问题应只出现 1 份，got=%d", got)
 		}
 		if anc, ok := e.tt.Find("md:历史问题-9"); ok {
-			if prevAnchorY >= 0 && anc.Y != prevAnchorY {
-				t.Fatalf("提交替换逐帧期间上方消息不应乱滚：%.1f→%.1f", prevAnchorY, anc.Y)
+			// 新出现的等待/回复行经 RevealEntrance 从零高度平滑展开，允许单调上移且单帧不超过半行（12px），严禁回弹或硬跳。
+			if prevAnchorY >= 0 && (anc.Y > prevAnchorY+0.5 || prevAnchorY-anc.Y > 12) {
+				t.Fatalf("提交替换逐帧期间上方消息不应乱滚或硬跳：%.1f→%.1f", prevAnchorY, anc.Y)
 			}
 			prevAnchorY = anc.Y
 		}

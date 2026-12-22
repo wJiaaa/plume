@@ -217,6 +217,7 @@ type rowEntry struct {
 	hasJob, hasMsg   bool
 	waiting, seenRun bool
 	liveAtMount      bool
+	entered          bool
 	nextRoundStarted bool
 }
 
@@ -398,6 +399,24 @@ func (rt *timelineRowTable) resetAfterReplace(msgs []groupMessage, rounds []repl
 		}
 	}
 	rt.cacheValid = false
+}
+
+// segGrowingLive 报告该段当前是否仍在实时输出（等待行返回 false，确保稳态零空转）。
+func (c *groupConv) segGrowingLive(segID uint64, deps hostKit) bool {
+	_ = c.rev.Get()
+	sg, _, ok := c.segByID(segID)
+	if !ok || len(sg.items) == 0 {
+		return false
+	}
+	lastID := sg.items[len(sg.items)-1]
+	e, exists := c.rowEntryByID(lastID)
+	if !exists || e.hasMsg || e.waiting {
+		return false
+	}
+	if e.hasJob && e.job.State != jobRunning {
+		return false
+	}
+	return deps.live(c.rowSessionID(lastID)).Running || e.hasJob
 }
 
 // buildUnifiedItem 渲染段内单条回复项（工具卡、单一 Markdown 正文节点与失败/停止说明）。

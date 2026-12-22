@@ -1,0 +1,296 @@
+// growing_reply.go 提供流式回复高度平滑释放容器（GrowingReply）：
+// 按两级阻尼（释放层 + 临界阻尼弹簧）追向内容真实高度，支持裁切防遮挡、离底立即释放停钟与减弱动效直跳。
+package display
+
+import (
+	"math"
+	"time"
+
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
+)
+
+const (
+	// FollowReleaseMs 是高速吐字或大积压时释放层追向自然高度的时间常数（毫秒）。
+	FollowReleaseMs = 40.0
+	// followReleaseFastRate 是快慢释放分支切换阈值（像素/毫秒）。
+	followReleaseFastRate = 0.5
+	// followReleaseTailMs 是流结束收尾期释放层的时间常数（毫秒）。
+	followReleaseTailMs = 80.0
+	followGapMaxMs      = 300.0
+	followGapResetMs    = 1500.0
+	followGapAlpha      = 0.3
+	followTail          = time.Second
+	followJumpMax       = 600.0
+	followFlowTauMs     = 800.0
+	followChaseLag      = 36.0
+	followChaseMax      = 200.0
+	followTauMinMs      = 11.0
+	followTauMaxMs      = 60.0
+	// shrinkHoldMaxPx 是流式输出期 Markdown 临时块重排回缩时维持单调高水位的上限（像素）。
+	shrinkHoldMaxPx = 48.0
+)
+
+// GrowingReplySpec 描述一段需要平滑增高的实时回复容器。
+type GrowingReplySpec struct {
+	Key string
+	// Live 报告这段回复是否仍在输出（流式写入或尚未放完）。
+	Live func() bool
+	// Follow 报告外层滚动区是否仍跟随底部；nil 表示始终跟随。
+	// 变为 false 时立即释放成自然高度并停掉逐帧循环，回到 true 时恢复平滑追高。
+	Follow func() bool
+	// Reduced 报告是否减弱动效；nil 时回落至 theme.Reduced()。
+	Reduced func() bool
+	// ClipOverflow 为真时裁切超出当前平滑高度的内容，避免盖住下方兄弟行（如「等着接话」）。
+	ClipOverflow bool
+	// WatchWhenIdle 为真时即使挂载瞬态 Live 为 false 仍监听 Live，待首次变真再按需启动帧循环（稳态零空转）。
+	WatchWhenIdle bool
+	// OnChase 可选：每次追高推进后回传本帧弹簧角频率与时间戳，供外层列表同步跟底曲线。
+	OnChase func(omega float64, now time.Time)
+	// OnPinWrite 可选：观测平滑固定高度写入（用于回归测试核验离底零每帧改写）。
+	OnPinWrite func(key string, h float32)
+	// Body 构建实际内容并返回其根元素。
+	Body func() ui.Element
+}
+
+type replyGrowth struct {
+	natural, release, flow, gap          float64
+	measured, seenLive, catching         bool
+	ramp                                 Spring
+	at, flowAt, since, lastGrow, endedAt time.Time
+}
+
+func followStiffness(rate float64) float64 {
+	return min(1/followTauMinMs, max(1/followTauMaxMs, 3*rate/followChaseLag))
+}
+
+// FollowReleaseSpeed 返回释放层此刻的放出速率（像素/毫秒）。
+func FollowReleaseSpeed(rate, buffered, gap float64, live bool) float64 {
+	if rate >= followReleaseFastRate {
+		return rate + buffered/FollowReleaseMs
+	}
+	if !live {
+		return rate + buffered/followReleaseTailMs
+	}
+	window := max(FollowReleaseMs, min(followGapMaxMs, gap))
+	return max(rate, min(buffered, min(followChaseLag, rate*window))/window) + max(0.0, buffered-min(followChaseLag, rate*window))/FollowReleaseMs
+}
+
+func setBoolIfChanged(sig *ui.Signal[bool], v bool) {
+	if sig.Peek() != v {
+		sig.Set(v)
+	}
+}
+
+// GrowingReply 渲染一段平滑增高的回复容器，返回「高度已追平（settled）」的响应式只读信号。
+// 挂载时若 Live 为 false 且未开启 WatchWhenIdle，立即返回已就绪信号且零帧循环开销。
+func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
+	initLive := spec.Live != nil && ui.Untrack(spec.Live)
+	settledSig, pinnedHSig := ui.NewSignal(!initLive), ui.NewSignal(float32(-1))
+	setPinnedH := func(v float32) {
+		if pinnedHSig.Peek() != v {
+			pinnedHSig.Set(v)
+			if spec.OnPinWrite != nil {
+				spec.OnPinWrite(spec.Key, v)
+			}
+		}
+	}
+	isFollowing := func() bool { return spec.Follow == nil || ui.Untrack(spec.Follow) }
+	isReduced := func() bool {
+		if spec.Reduced != nil {
+			return ui.Untrack(spec.Reduced)
+		}
+		return ui.Untrack(theme.Reduced())
+	}
+	wrap := ui.Column().Key(spec.Key).Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
+		h := pinnedHSig.Get()
+		if h < 0 {
+			return s.Attr{}
+		}
+		if spec.ClipOverflow {
+			return s.Of(s.Height(s.Px(h)), s.Overflow(s.ClipY))
+		}
+		return s.Height(s.Px(h))
+	}))
+	var host ui.Element
+	wrap.Children(func() {
+		host = ui.Column().Key(spec.Key+"-body").Style(s.Width(s.Fill), s.NoShrink(true))
+		host.Children(func() {
+			if spec.Body != nil {
+				if el := spec.Body(); el.Valid() {
+					el.Style(s.NoShrink(true))
+				}
+			}
+		})
+	})
+	if !initLive && !spec.WatchWhenIdle {
+		return settledSig
+	}
+	st := &replyGrowth{seenLive: initLive}
+	resetGrowth := func(clearSeen bool) {
+		st.ramp, st.release, st.catching = Spring{At: st.natural}, st.natural, false
+		st.seenLive = st.seenLive && !clearSeen
+	}
+	var step func(time.Time) bool
+	loop := ui.OnFrame(func(f ui.Frame) bool { return step != nil && step(f.Now) })
+	loop.Stop()
+	step = func(now time.Time) bool {
+		live := spec.Live != nil && ui.Untrack(spec.Live)
+		if live {
+			st.seenLive, st.endedAt = true, time.Time{}
+		} else if st.seenLive && st.endedAt.IsZero() {
+			st.endedAt = now
+		}
+		output := live || (st.seenLive && now.Sub(st.endedAt) < followTail)
+		if host.Valid() && host.LayoutBounds().H > 0 {
+			measured := float64(host.LayoutBounds().H)
+			if st.measured {
+				st.addFlow(now, measured-st.natural)
+			} else {
+				st.ramp, st.release = Spring{At: measured}, measured
+			}
+			st.natural, st.measured = measured, true
+		}
+		natural, dt := st.natural, 16.0
+		if !st.at.IsZero() {
+			dt = min(50, max(0, float64(now.Sub(st.at))/float64(time.Millisecond)))
+		}
+		st.at = now
+		if !isFollowing() {
+			resetGrowth(!output)
+			setPinnedH(-1)
+			setBoolIfChanged(settledSig, !live)
+			return false
+		}
+		settled, pinned, pending := true, false, natural-st.ramp.At
+		active := output || (st.catching && pending >= 0.5 && pending <= followJumpMax)
+		// 流式输出期间临时块重排导致高度小幅回缩（<=48px）时维持单调高水位防整屏下坠抖动，待输出结束再贴合真实高。
+		if st.measured && live && !isReduced() && pending < 0 && -pending <= shrinkHoldMaxPx {
+			pinned = true
+		} else if !st.measured || !active || isReduced() || pending < 0 || pending > followJumpMax {
+			resetGrowth(!output)
+		} else {
+			rate := st.outputRate(now)
+			omega := followStiffness(rate)
+			if natural > st.release {
+				buffered, adv := natural-st.release, 0.0
+				switch {
+				case rate >= followReleaseFastRate:
+					adv = (buffered + rate*FollowReleaseMs) * (1 - math.Exp(-dt/FollowReleaseMs))
+				case !live:
+					adv = (buffered + rate*followReleaseTailMs) * (1 - math.Exp(-dt/followReleaseTailMs))
+				default:
+					adv = FollowReleaseSpeed(rate, buffered, st.gap, live) * dt
+				}
+				st.release += min(buffered, adv)
+			} else {
+				st.release = natural
+			}
+			if st.release > st.ramp.At {
+				AdvanceSpring(&st.ramp, st.release, omega, dt)
+			}
+			if st.ramp.At > natural {
+				st.ramp = Spring{At: natural}
+			}
+			if spec.OnChase != nil {
+				spec.OnChase(omega, now)
+			}
+			pinned = true
+			if natural-st.ramp.At >= 0.5 {
+				settled, st.catching = false, true
+			} else {
+				resetGrowth(!output)
+				pinned = live
+			}
+		}
+		nextPin := float32(-1)
+		if pinned {
+			nextPin = float32(math.Round(st.ramp.At))
+		}
+		setPinnedH(nextPin)
+		setBoolIfChanged(settledSig, settled)
+		return !settled || live
+	}
+	ensureLoop := func() {
+		if host.Valid() && !loop.Running() && isFollowing() {
+			loop.Start()
+		}
+	}
+	if initLive {
+		ensureLoop()
+	}
+	ui.AfterFrame(func() {
+		if !host.Valid() {
+			return
+		}
+		if h := host.LayoutBounds().H; isFollowing() && st.seenLive && !loop.Running() && h > 0 && math.Abs(float64(h)-st.natural) >= 0.5 {
+			ensureLoop()
+		}
+	})
+	if spec.Live != nil {
+		ui.Watch(spec.Live, func(live, _ bool) {
+			if live || st.seenLive {
+				ensureLoop()
+			}
+		})
+	}
+	if spec.Follow != nil {
+		ui.Watch(spec.Follow, func(follow, _ bool) {
+			if !follow {
+				loop.Stop()
+				resetGrowth(false)
+				setPinnedH(-1)
+				if spec.Live == nil || !ui.Untrack(spec.Live) {
+					setBoolIfChanged(settledSig, true)
+				}
+				return
+			}
+			if host.Valid() && host.LayoutBounds().H > 0 {
+				st.natural, st.measured = float64(host.LayoutBounds().H), true
+			}
+			resetGrowth(false)
+			st.at = time.Time{}
+			if st.seenLive || (spec.Live != nil && ui.Untrack(spec.Live)) {
+				ensureLoop()
+			}
+		})
+	}
+	ui.OnCleanup(loop.Stop)
+	return settledSig
+}
+
+func (st *replyGrowth) addFlow(now time.Time, grew float64) {
+	kept, added := 0.0, 0.0
+	if !st.flowAt.IsZero() {
+		kept = st.flow * math.Exp(-float64(now.Sub(st.flowAt))/float64(time.Millisecond)/followFlowTauMs)
+	}
+	if grew >= 1 {
+		added = min(grew, followChaseMax)
+	}
+	if added > 0 {
+		if kept < 1 {
+			st.since, st.gap, st.lastGrow = now, 0, time.Time{}
+		}
+		if !st.lastGrow.IsZero() {
+			if iv := float64(now.Sub(st.lastGrow)) / float64(time.Millisecond); iv > followGapResetMs {
+				st.gap = 0
+			} else if iv > 0 && st.gap == 0 {
+				st.gap = min(followGapMaxMs, iv)
+			} else if iv > 0 {
+				st.gap += followGapAlpha * (min(followGapMaxMs, iv) - st.gap)
+			}
+		}
+		st.lastGrow = now
+	}
+	st.flow, st.flowAt = kept+added, now
+}
+
+func (st *replyGrowth) outputRate(now time.Time) float64 {
+	if st.flowAt.IsZero() {
+		return 0
+	}
+	elapsed := max(150, float64(now.Sub(st.since))/float64(time.Millisecond))
+	return st.flow * math.Exp(-float64(now.Sub(st.flowAt))/float64(time.Millisecond)/followFlowTauMs) / (followFlowTauMs * (1 - math.Exp(-elapsed/followFlowTauMs)))
+}
