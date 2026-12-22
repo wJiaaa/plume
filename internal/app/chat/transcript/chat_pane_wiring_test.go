@@ -320,7 +320,8 @@ func TestChildPaneModeStripsChromeAndMargins(t *testing.T) {
 	assertCleanReactive(t, tester)
 }
 
-// TestChildPaneElectronMarginsNarrowAndWide 验证侧边聊天等 ModeChild 窗格在窄面板（<520px）与中宽面板（>=520px）下的消息流和输入框边距均对齐 Electron。
+// TestChildPaneElectronMarginsNarrowAndWide 验证侧边聊天等 ModeChild 窗格在窄面板（<520px）与中宽面板（600px）下保持对称留白，
+// 且当真实左留白不足 48px 时自动隐藏 QuestionNav 避免压盖正文。
 func TestChildPaneElectronMarginsNarrowAndWide(t *testing.T) {
 	cases := []struct {
 		name           string
@@ -328,7 +329,6 @@ func TestChildPaneElectronMarginsNarrowAndWide(t *testing.T) {
 		height         float32
 		wantReplyLeft  float32
 		wantBubbleEdge float32 // 面板右边线到用户气泡右沿的间距
-		wantNavLeft    float32
 	}{
 		{
 			name:           "narrow-420",
@@ -336,7 +336,6 @@ func TestChildPaneElectronMarginsNarrowAndWide(t *testing.T) {
 			height:         640,
 			wantReplyLeft:  28,
 			wantBubbleEdge: 28,
-			wantNavLeft:    0,
 		},
 		{
 			name:           "wide-600",
@@ -344,7 +343,6 @@ func TestChildPaneElectronMarginsNarrowAndWide(t *testing.T) {
 			height:         640,
 			wantReplyLeft:  24,
 			wantBubbleEdge: 24,
-			wantNavLeft:    12,
 		},
 	}
 
@@ -391,12 +389,8 @@ func TestChildPaneElectronMarginsNarrowAndWide(t *testing.T) {
 				t.Fatalf("用户气泡右留白偏离预期：got=%.1f（期望约 %.1f+气泡内边距14）", bubbleRightInset, tc.wantBubbleEdge)
 			}
 
-			navInfo, ok := tester.AccessByRole(ui.RoleGroup, locales.In("").ChatQuestionNavLabel())
-			if !ok {
-				t.Fatalf("多轮子会话应展示 QuestionNav")
-			}
-			if math.Abs(float64(navInfo.Bounds.X-tc.wantNavLeft)) > 1 {
-				t.Fatalf("QuestionNav 左边距不符：got=%.1f want=%.1f", navInfo.Bounds.X, tc.wantNavLeft)
+			if navInfo, ok := tester.AccessByRole(ui.RoleGroup, locales.In("").ChatQuestionNavLabel()); ok {
+				t.Fatalf("左留白不足 48px 时应隐藏 QuestionNav，实际渲染于 %+v", navInfo.Bounds)
 			}
 
 			if math.Abs(float64(compRect.X-16)) > 1 || math.Abs(float64(tc.width-(compRect.X+compRect.W)-16)) > 1 {

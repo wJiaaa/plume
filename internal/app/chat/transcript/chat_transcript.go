@@ -474,7 +474,8 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			readContentBelow := contentTracker.bind(vp, listEl, scrollSt, snapMemo, listItemsMemo, readBottomPad)
 			buildTranscriptEdgeFades(paneScopedKey(cp, "transcript"), vp, listEl, scrollSt, readContentBelow, floatingComposer, dockHSig)
 			a.buildSelectionQuoteHostFor(view, cp, selectHost, listEl, scrollSt, focusedRowRect, focusedFrom, quoteTick, chips.text, pal)
-			a.buildQuestionNavFor(view, cp, snapMemo.Get, listW.Get, scrollSt, bumpWindow,
+			a.buildQuestionNavFor(view, cp, snapMemo.Get,
+				func() float32 { return max(float32(0), listW.Get()-safeDockWidth(readDockW)) }, maxWMemo.Get, scrollSt, bumpWindow,
 				func() float32 { return transcriptScrollbarBottomInset(floatingComposer, dockHSig.Get()) + 2 })
 			bottom := floatingDockBottom(floatingComposer, dockHSig, 12, 16)
 			a.buildBackToLatestButton(cp, vp, listEl, readContentBelow, snapMemo.Get, bumpWindow, readRed, readMsgs, pal, readDockW, bottom)

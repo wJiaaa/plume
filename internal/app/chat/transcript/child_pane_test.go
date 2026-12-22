@@ -127,17 +127,13 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	if sub := cp.Lookup("subagent-detail"); sub != nil {
 		compCardRect = sub.Composer.ComposerHandle.Bounds()
 	}
-	for _, want := range []string{"子智能体头部槽", "输入框上方协作槽", "请核查并发锁边界", "后续再补一轮压测"} {
+	for _, want := range []string{"子智能体头部槽", "输入框上方协作槽", "顺便看看边界用例", "总结：零竞态风险。", "后续再补一轮压测"} {
 		if !tester.HasText(want) {
 			t.Fatalf("340x640 浅色子窗格应渲染 %q，实际画面=%q", want, tester.Texts())
 		}
 	}
-	navInfo, ok := tester.AccessByRole(ui.RoleGroup, locales.In("zh-Hans").ChatQuestionNavLabel())
-	if !ok {
-		t.Fatal("多轮子会话窗格应渲染左侧 QuestionNav")
-	}
-	if math.Abs(float64(navInfo.Bounds.X)) > 1 {
-		t.Fatalf("340px 窄子会话下 QuestionNav 应贴左 X=0，实际 X=%.1f", navInfo.Bounds.X)
+	if navInfo, ok := tester.AccessByRole(ui.RoleGroup, locales.In("zh-Hans").ChatQuestionNavLabel()); ok {
+		t.Fatalf("340px 窄子会话（左留白 28px < 48px）下应自动隐藏 QuestionNav，实际渲染于 %+v", navInfo.Bounds)
 	}
 	if _, ok := tester.Find(locales.In("zh-Hans").ChatComposerLabel()); !ok {
 		t.Fatalf("非只读模式应渲染富文本输入框，实际画面=%q", tester.Texts())
@@ -163,7 +159,7 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	withAboveSlotSig.Set(false)
 	tester.Frame()
 	tester.Frame()
-	if !tester.HasText("子智能体头部槽") || !tester.HasText("请核查并发锁边界") {
+	if !tester.HasText("子智能体头部槽") || !tester.HasText("顺便看看边界用例") {
 		t.Fatalf("深色模式下子窗格渲染异常，画面=%q", tester.Texts())
 	}
 
@@ -186,7 +182,7 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	if _, ok := tester.Find(locales.In("zh-Hans").ChatComposerLabel()); ok {
 		t.Fatal("ReadOnly 模式不应渲染输入框")
 	}
-	if !tester.HasText("请核查并发锁边界") {
+	if !tester.HasText("顺便看看边界用例") {
 		t.Fatalf("ReadOnly 模式应继续展示消息正文，画面=%q", tester.Texts())
 	}
 	assertCleanReactive(t, tester)
