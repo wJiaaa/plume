@@ -22,22 +22,25 @@ import (
 const maxComposerChildLinks = 4
 
 type composerViewState struct {
-	offerSig          *ui.Signal[offerCardPayload]
-	linkSig           *ui.Signal[spawnLinkPayload]
-	childrenSig       *ui.Signal[[]spawnLinkPayload]
-	worktreeSig       *ui.Signal[*pluginapi.WorktreeStatusResponse]
-	coordRevSig       *ui.Signal[uint64]
-	busyOfferIDSig    *ui.Signal[string]
-	offerCollapsedSig *ui.Signal[bool]
-	offerModelSig     *ui.Signal[string]
-	offerEffortSig    *ui.Signal[string]
-	offerEffortOpen   *ui.Signal[bool]
-	offerExpiresAtSig *ui.Signal[time.Time]
-	offerExpiredSig   *ui.Signal[bool]
-	offerErrSig       *ui.Signal[string]
-	linkErrSig        *ui.Signal[string]
-	offerModelDirty   bool
-	disposed          bool
+	offerSig            *ui.Signal[offerCardPayload]
+	linkSig             *ui.Signal[spawnLinkPayload]
+	childrenSig         *ui.Signal[[]spawnLinkPayload]
+	worktreeSig         *ui.Signal[*pluginapi.WorktreeStatusResponse]
+	coordRevSig         *ui.Signal[uint64]
+	busyOfferIDSig      *ui.Signal[string]
+	offerCollapsedSig   *ui.Signal[bool]
+	offerUseWorktreeSig *ui.Signal[bool]
+	offerModelSig       *ui.Signal[string]
+	offerEffortSig      *ui.Signal[string]
+	offerEffortOpen     *ui.Signal[bool]
+	offerExpiresAtSig   *ui.Signal[time.Time]
+	offerExpiredSig     *ui.Signal[bool]
+	offerErrSig         *ui.Signal[string]
+	linkErrSig          *ui.Signal[string]
+	offerWTDirty        bool
+	offerModelDirty     bool
+	offerEffortDirty    bool
+	disposed            bool
 }
 
 // BuildComposer 渲染主输入框上方联动条（V08：composer_above / spawn-composer-above）。
@@ -48,20 +51,21 @@ func BuildComposer(v pluginsurface.View, deps Deps) {
 	uiCtx := currentUIContext()
 	reducedFn := theme.ReducedOf(r)
 	st := &composerViewState{
-		offerSig:          ui.NewSignal(offerCardPayload{}),
-		linkSig:           ui.NewSignal(spawnLinkPayload{}),
-		childrenSig:       ui.NewSignalFunc([]spawnLinkPayload(nil), slices.Equal),
-		worktreeSig:       ui.NewSignal[*pluginapi.WorktreeStatusResponse](nil),
-		coordRevSig:       ui.NewSignal[uint64](0),
-		busyOfferIDSig:    ui.NewSignal(""),
-		offerCollapsedSig: ui.NewSignal(false),
-		offerModelSig:     ui.NewSignal(""),
-		offerEffortSig:    ui.NewSignal(""),
-		offerEffortOpen:   ui.NewSignal(false),
-		offerExpiresAtSig: ui.NewSignal(time.Time{}),
-		offerExpiredSig:   ui.NewSignal(false),
-		offerErrSig:       ui.NewSignal(""),
-		linkErrSig:        ui.NewSignal(""),
+		offerSig:            ui.NewSignal(offerCardPayload{}),
+		linkSig:             ui.NewSignal(spawnLinkPayload{}),
+		childrenSig:         ui.NewSignalFunc([]spawnLinkPayload(nil), slices.Equal),
+		worktreeSig:         ui.NewSignal[*pluginapi.WorktreeStatusResponse](nil),
+		coordRevSig:         ui.NewSignal[uint64](0),
+		busyOfferIDSig:      ui.NewSignal(""),
+		offerCollapsedSig:   ui.NewSignal(false),
+		offerUseWorktreeSig: ui.NewSignal(false),
+		offerModelSig:       ui.NewSignal(""),
+		offerEffortSig:      ui.NewSignal(""),
+		offerEffortOpen:     ui.NewSignal(false),
+		offerExpiresAtSig:   ui.NewSignal(time.Time{}),
+		offerExpiredSig:     ui.NewSignal(false),
+		offerErrSig:         ui.NewSignal(""),
+		linkErrSig:          ui.NewSignal(""),
 	}
 
 	if initPayload, ok := parseComposerPayload(v.InitialContext); ok {
@@ -182,7 +186,8 @@ func BuildComposer(v pluginsurface.View, deps Deps) {
 			SessionID:  sid,
 		}
 		if method == rpcOfferAccept {
-			wt := offer.UseWorktree
+			sup := offer.WorktreeSupported
+			wt := st.offerUseWorktreeSig.Peek() && (sup == nil || *sup)
 			meta.UseWorktree = &wt
 			meta.Model = strPtr(strings.TrimSpace(st.offerModelSig.Peek()))
 			meta.ThinkingEffort = strPtr(normalizeEffort(st.offerEffortSig.Peek()))
@@ -226,15 +231,27 @@ func BuildComposer(v pluginsurface.View, deps Deps) {
 					hostManagedMotion: false,
 					titleFn:           func() string { return strings.TrimSpace(st.offerSig.Get().Title) },
 					collapsedSig:      st.offerCollapsedSig,
-					modelSig:          st.offerModelSig,
-					effortSig:         st.offerEffortSig,
-					effortOpen:        st.offerEffortOpen,
-					expiredSig:        st.offerExpiredSig,
-					errSig:            st.offerErrSig,
-					expiryMemo:        expiryMemo,
-					disabledFn:        offerDisabled,
-					reducedFn:         reducedFn,
-					deps:              deps,
+					useWorktreeSig:    st.offerUseWorktreeSig,
+					worktreeAllowed: func() bool {
+						sup := st.offerSig.Get().WorktreeSupported
+						return sup == nil || *sup
+					},
+					modelSig:   st.offerModelSig,
+					effortSig:  st.offerEffortSig,
+					effortOpen: st.offerEffortOpen,
+					expiredSig: st.offerExpiredSig,
+					errSig:     st.offerErrSig,
+					expiryMemo: expiryMemo,
+					disabledFn: offerDisabled,
+					reducedFn:  reducedFn,
+					deps:       deps,
+					onWorktreeToggle: func(next bool) {
+						if st.disposed || st.busyOfferIDSig.Peek() != "" || st.offerExpiredSig.Peek() {
+							return
+						}
+						st.offerWTDirty = true
+						st.offerUseWorktreeSig.Set(next)
+					},
 					onModelChoose: func(chosen string) {
 						if st.disposed || st.busyOfferIDSig.Peek() != "" || st.offerExpiredSig.Peek() {
 							return
@@ -243,8 +260,15 @@ func BuildComposer(v pluginsurface.View, deps Deps) {
 						st.offerModelDirty = true
 						st.offerModelSig.Set(next)
 						if clamped, changed := clampEffortForModel(st.offerEffortSig.Peek(), deps.ResolveThinking, v.SessionID, next); changed {
+							st.offerEffortDirty = true
 							st.offerEffortSig.Set(clamped)
 						}
+					},
+					onEffortChoose: func(_ string) {
+						if st.disposed || st.busyOfferIDSig.Peek() != "" || st.offerExpiredSig.Peek() {
+							return
+						}
+						st.offerEffortDirty = true
 					},
 					onDecision: submitOffer,
 				})
@@ -410,10 +434,15 @@ func applyComposerStateInitial(viewSessionID string, uiCtx *ui.Context, st *comp
 	}
 	offer, link, children, wt := filterComposerPayload(viewSessionID, payload)
 	exp := resolveOfferExpiry(time.Time{}, offer.ExpiresAt)
+	initWT := offer.UseWorktree
+	if offer.WorktreeSupported != nil && !*offer.WorktreeSupported {
+		initWT = false
+	}
 	st.offerSig = ui.NewSignal(offer)
 	st.linkSig = ui.NewSignal(link)
 	st.childrenSig = ui.NewSignalFunc(children, slices.Equal)
 	st.worktreeSig = ui.NewSignal(wt)
+	st.offerUseWorktreeSig = ui.NewSignal(initWT)
 	st.offerModelSig = ui.NewSignal(strings.TrimSpace(offer.Model))
 	st.offerEffortSig = ui.NewSignal(normalizeEffort(offer.ThinkingEffort))
 	st.offerExpiresAtSig = ui.NewSignal(exp)
@@ -437,13 +466,30 @@ func applyComposerStateLive(viewSessionID string, uiCtx *ui.Context, st *compose
 
 	if offer.id() != prevOffer.id() {
 		st.offerCollapsedSig.Set(false)
+		st.offerWTDirty = false
 		st.offerModelDirty = false
+		st.offerEffortDirty = false
+		nextWT := offer.UseWorktree
+		if offer.WorktreeSupported != nil && !*offer.WorktreeSupported {
+			nextWT = false
+		}
+		st.offerUseWorktreeSig.Set(nextWT)
 		st.offerModelSig.Set(strings.TrimSpace(offer.Model))
 		st.offerEffortSig.Set(normalizeEffort(offer.ThinkingEffort))
 		st.offerEffortOpen.Set(false)
 		st.offerErrSig.Set("")
-	} else if !st.offerModelDirty && strings.TrimSpace(offer.Model) != "" {
-		st.offerModelSig.Set(strings.TrimSpace(offer.Model))
+	} else {
+		if offer.WorktreeSupported != nil && !*offer.WorktreeSupported {
+			st.offerUseWorktreeSig.Set(false)
+		} else if !st.offerWTDirty {
+			st.offerUseWorktreeSig.Set(offer.UseWorktree)
+		}
+		if !st.offerModelDirty && strings.TrimSpace(offer.Model) != "" {
+			st.offerModelSig.Set(strings.TrimSpace(offer.Model))
+		}
+		if !st.offerEffortDirty && strings.TrimSpace(offer.ThinkingEffort) != "" {
+			st.offerEffortSig.Set(normalizeEffort(offer.ThinkingEffort))
+		}
 	}
 	if offer.id() == "" || !offer.isPending() {
 		st.busyOfferIDSig.Set("")

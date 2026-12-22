@@ -40,9 +40,10 @@ type spawnTexts struct {
 	statusStarted  string
 	statusArchived string
 
-	emptyReportPlaceholder string
-	reportHeaderDone       string
-	reportHeaderFailed     string
+	emptyReportPlaceholder  string
+	reportHeaderDone        string
+	reportHeaderFailed      string
+	offerStep2IncompleteErr string
 }
 
 var zhTexts = spawnTexts{
@@ -79,9 +80,10 @@ var zhTexts = spawnTexts{
 	statusStarted:  "已开始",
 	statusArchived: "已归档",
 
-	emptyReportPlaceholder: "（该派生会话本轮未产出文本回复）",
-	reportHeaderDone:       "已完成汇报",
-	reportHeaderFailed:     "异常结束汇报",
+	emptyReportPlaceholder:  "（该派生会话本轮未产出文本回复）",
+	reportHeaderDone:        "已完成汇报",
+	reportHeaderFailed:      "异常结束汇报",
+	offerStep2IncompleteErr: "新会话未自动开启，可点重试手动启动。",
 }
 
 var enTexts = spawnTexts{
@@ -118,9 +120,10 @@ var enTexts = spawnTexts{
 	statusStarted:  "Started",
 	statusArchived: "Archived",
 
-	emptyReportPlaceholder: "(No assistant reply text in this turn)",
-	reportHeaderDone:       "Turn completed",
-	reportHeaderFailed:     "Turn ended with error",
+	emptyReportPlaceholder:  "(No assistant reply text in this turn)",
+	reportHeaderDone:        "Turn completed",
+	reportHeaderFailed:      "Turn ended with error",
+	offerStep2IncompleteErr: "Session did not start automatically; click Retry to open it.",
 }
 
 func textsForLocale(locale string) spawnTexts {

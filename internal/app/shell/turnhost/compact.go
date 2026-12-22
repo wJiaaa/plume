@@ -388,3 +388,40 @@ func notifyToolDelta(a *state.App, sid string, force bool, now time.Time, lastNo
 		deskwin.NotifyPopoutWindows(a)
 	}
 }
+
+// ContextHandoffDeps 汇集上下文接近上限时一键整理交接至新会话所需的宿主依赖（须在主线程调用）。
+type ContextHandoffDeps struct {
+	App              *state.App
+	SendToSession    func(sessionID, text string, deliver commands.Delivery) (string, error)
+	NewChatInProject func(projectID string)
+	SpawnEnabled     func() bool
+}
+
+// HandoffContextToNewSession 将接近上下文上限的顶层会话交接给干净的新会话继续：
+// 启用 plume.spawn-session 时以人类触发方式让当前会话提炼背景与待办并立即调用 spawn_session（context="fresh"）；
+// 若插件已停用则回落为在同项目新建空会话并提示用户。
+func HandoffContextToNewSession(d ContextHandoffDeps, sessionID string) {
+	sid := strings.TrimSpace(sessionID)
+	if d.App == nil || sid == "" {
+		return
+	}
+	sum, ok := d.App.FindSession(sid)
+	if !ok || sum.Archived || sum.SessionKind() != session.SessionKindTop || strings.TrimSpace(sum.ParentSessionID) != "" {
+		return
+	}
+	if d.SpawnEnabled != nil && d.SpawnEnabled() && d.SendToSession != nil {
+		deliver := commands.DeliveryDefault
+		// 若当前会话正在生成，改走 follow-up 排队，避免中断半截工具调用。
+		if v := d.App.Views[sid]; v != nil && v.Cancel != nil {
+			deliver = commands.DeliveryFollowUp
+		}
+		if _, err := d.SendToSession(sid, locales.ContextHandoffPrompt(), deliver); err != nil {
+			d.App.PushToast(ui.Toast{Title: err.Error(), Type: "error"})
+		}
+		return
+	}
+	if d.NewChatInProject != nil {
+		d.NewChatInProject(sum.ProjectID)
+		d.App.PushToast(ui.Toast{Title: locales.ContextHandoffPluginDisabledToast(), Type: "info"})
+	}
+}

@@ -5273,6 +5273,54 @@ func (msgs Messages) ContextNearLimit() string {
 	return Catalog.Format(msgs.locale, "contextNearLimit", nil)
 }
 
+// ContextHandoffNewSession says "整理交接到新会话"
+// in the language the app shows.
+func ContextHandoffNewSession() string {
+	return Catalog.Say("contextHandoffNewSession", nil)
+}
+
+// ContextHandoffNewSession says "整理交接到新会话"
+// in the language of msgs.
+func (msgs Messages) ContextHandoffNewSession() string {
+	return Catalog.Format(msgs.locale, "contextHandoffNewSession", nil)
+}
+
+// ContextHandoffNewSessionTip says "让助手提炼当前进展与待办，开启干净的新会话继续"
+// in the language the app shows.
+func ContextHandoffNewSessionTip() string {
+	return Catalog.Say("contextHandoffNewSessionTip", nil)
+}
+
+// ContextHandoffNewSessionTip says "让助手提炼当前进展与待办，开启干净的新会话继续"
+// in the language of msgs.
+func (msgs Messages) ContextHandoffNewSessionTip() string {
+	return Catalog.Format(msgs.locale, "contextHandoffNewSessionTip", nil)
+}
+
+// ContextHandoffPrompt says "…"
+// in the language the app shows.
+func ContextHandoffPrompt() string {
+	return Catalog.Say("contextHandoffPrompt", nil)
+}
+
+// ContextHandoffPrompt says "…"
+// in the language of msgs.
+func (msgs Messages) ContextHandoffPrompt() string {
+	return Catalog.Format(msgs.locale, "contextHandoffPrompt", nil)
+}
+
+// ContextHandoffPluginDisabledToast says "已在此项目新建空白会话（开启「开新会话与移交」插件后可自动整理背景交接）。"
+// in the language the app shows.
+func ContextHandoffPluginDisabledToast() string {
+	return Catalog.Say("contextHandoffPluginDisabledToast", nil)
+}
+
+// ContextHandoffPluginDisabledToast says "已在此项目新建空白会话（开启「开新会话与移交」插件后可自动整理背景交接）。"
+// in the language of msgs.
+func (msgs Messages) ContextHandoffPluginDisabledToast() string {
+	return Catalog.Format(msgs.locale, "contextHandoffPluginDisabledToast", nil)
+}
+
 // RevertConfirmTitle says "撤销这轮对话？"
 // in the language the app shows.
 func RevertConfirmTitle() string {

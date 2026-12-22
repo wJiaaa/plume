@@ -42,6 +42,9 @@ func (s *spawnService) handleHookEvent(ctx context.Context, ev pluginapi.HookEve
 	}
 }
 
+// handleSessionEvent 单轨消费仅经观察流派发的实时状态事件（turn.started / session.status）。
+// 生命周期事件（turn.finished / session.{closed,deleted,archived,stopped}）唯一归口 handleHookEvent，
+// 避免宿主 PublishLifecycle 同时写观察流与 Hook 队列时触发重复回传或重复清理。
 func (s *spawnService) handleSessionEvent(ctx context.Context, ev pluginapi.SessionEventBody) error {
 	if err := s.waitReady(ctx); err != nil {
 		return err
@@ -56,33 +59,8 @@ func (s *spawnService) handleSessionEvent(ctx context.Context, ev pluginapi.Sess
 	case "turn.started":
 		s.recordTurnStartFromPayload(sid, ev.Payload)
 		s.updateLinkStatusAndRefresh(ctx, host, sid, "running")
-	case "turn.finished":
-		var payload struct {
-			TurnID  string `json:"turnId,omitempty"`
-			Outcome string `json:"outcome,omitempty"`
-		}
-		if len(bytes.TrimSpace(ev.Payload)) > 0 {
-			_ = json.Unmarshal(ev.Payload, &payload)
-		}
-		hookEv := pluginapi.HookEvent{
-			Name:      pluginapi.EventTurnFinished,
-			EventID:   "se-" + sid,
-			SessionID: sid,
-			TurnID:    firstNonEmpty(payload.TurnID, "turn-"+sid),
-			Outcome:   normalizeHookOutcome(payload.Outcome),
-			Payload:   ev.Payload,
-		}
-		return s.handleTurnFinished(ctx, host, hookEv)
 	case "session.status":
 		s.handleSessionStatusObservation(ctx, host, sid, ev.Payload)
-	case string(pluginapi.EventSessionClosed):
-		return s.handleSessionClosed(sid)
-	case string(pluginapi.EventSessionDeleted):
-		return s.handleSessionRemoved(ctx, host, sid)
-	case string(pluginapi.EventSessionArchived):
-		return s.handleSessionArchived(ctx, host, sid, ev.Payload)
-	case string(pluginapi.EventSessionStopped):
-		s.updateLinkStatusAndRefresh(ctx, host, sid, "stopped")
 	}
 	return nil
 }
@@ -147,6 +125,7 @@ func (s *spawnService) handleSessionRemoved(ctx context.Context, host *pluginsdk
 	delete(s.turnCauses, sid)
 	delete(s.peerReadOrigin, sid)
 	delete(s.worktreeSupport, sid)
+	delete(s.sessionElig, sid)
 	for surfID, mc := range s.mountedComposer {
 		if mc.SessionID == sid {
 			composerTargets = append(composerTargets, mc)
@@ -158,11 +137,6 @@ func (s *spawnService) handleSessionRemoved(ctx context.Context, host *pluginsdk
 	if link, ok := s.links[sid]; ok {
 		originID = link.OriginSessionID
 		delete(s.links, sid)
-	}
-	for pid, acc := range s.acceptedOffers {
-		if acc.SessionID == sid {
-			delete(s.acceptedOffers, pid)
-		}
 	}
 	s.mu.Unlock()
 
@@ -186,6 +160,9 @@ func (s *spawnService) handleSessionArchived(ctx context.Context, host *pluginsd
 		_ = json.Unmarshal(payload, &p)
 	}
 	if p.Archived != nil && !*p.Archived {
+		s.mu.Lock()
+		delete(s.sessionElig, sid)
+		s.mu.Unlock()
 		s.updateLinkStatusAndRefresh(ctx, host, sid, "started")
 		return nil
 	}
@@ -193,6 +170,7 @@ func (s *spawnService) handleSessionArchived(ctx context.Context, host *pluginsd
 
 	var originID string
 	s.mu.Lock()
+	delete(s.sessionElig, sid)
 	delete(s.pendingArchive, sid)
 	delete(s.turnProposals, sid)
 	delete(s.activeTurnID, sid)
@@ -344,16 +322,5 @@ func parseTurnCauseFromPayload(raw json.RawMessage) turnCauseKind {
 		return turnCauseNonHuman
 	default:
 		return turnCauseUnknown
-	}
-}
-
-func normalizeHookOutcome(raw string) pluginapi.HookOutcome {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
-	case "cancelled", "canceled", "aborted", "interrupted", "stopped":
-		return pluginapi.OutcomeCancelled
-	case "failed", "error":
-		return pluginapi.OutcomeFailed
-	default:
-		return pluginapi.OutcomeCompleted
 	}
 }

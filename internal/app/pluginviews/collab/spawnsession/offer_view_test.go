@@ -459,3 +459,131 @@ func TestOfferCardCollapseModelPickerEffortBusyGuardExpiryAndWithdraw(t *testing
 	}
 	assertCleanReactive(t, wTT)
 }
+
+func TestOfferCardSyncsThinkingEffortAndWorktreeToggle(t *testing.T) {
+	bus := &viewEventBus{}
+	var calls []recordedRPC
+
+	// 模拟宿主审批队列首次挂载：InitialContext 仅含标题/ID，预填 model/thinkingEffort/worktree 由 card.updated 推送。
+	tt := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(testPalette(false, true)))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			BuildOffer(pluginsurface.View{
+				SurfaceID: "req:offer-sync",
+				SessionID: "sess-sync",
+				WindowID:  "win-sync",
+				PaneID:    "pane-sync",
+				InitialContext: marshalArgs(requestCardContext{
+					RequestID: "offer-sync",
+					SessionID: "sess-sync",
+					ToolName:  toolSpawnSession,
+					Title:     "验证思考档位与工作树",
+				}),
+				Subscribe: bus.subscribe,
+				Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
+					calls = append(calls, recordedRPC{method: method, args: append(json.RawMessage(nil), args...)})
+					if done != nil {
+						done(json.RawMessage(`{"ok":true}`), nil)
+					}
+				},
+			}, Deps{
+				ResolveThinking: func(_, _ string) ModelThinkingInfo {
+					return ModelThinkingInfo{
+						SupportsThinking: true,
+						DefaultEffort:    "medium",
+						Options: []ThinkingOption{
+							{ID: "off", Label: "关闭"},
+							{ID: "medium", Label: "中"},
+							{ID: "high", Label: "高"},
+						},
+					}
+				},
+			})
+		})
+	}, 640, 320)
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	// 后端热推预填的 model=p/opus、thinkingEffort=high、useWorktree=false、worktreeSupported=true。
+	bus.emit(topicCardUpdated, offerCardPayload{
+		OfferID:           "offer-sync",
+		SessionID:         "sess-sync",
+		Title:             "验证思考档位与工作树",
+		Model:             "p/opus",
+		ThinkingEffort:    "high",
+		UseWorktree:       false,
+		WorktreeSupported: boolPtr(true),
+		Pending:           boolPtr(true),
+	})
+	tt.Frame()
+
+	if !tt.HasText("高") {
+		t.Fatalf("card.updated 推送的 thinkingEffort=high 应同步展示为「高」，texts=%q", tt.Texts())
+	}
+	// 用户手动打开独立工作树开关，不改动思考档位，直接点「开新会话」。
+	if err := tt.Click(textWorktreeLabel()); err != nil {
+		t.Fatalf("OfferCard 应渲染独立工作树开关并允许点击: %v", err)
+	}
+	tt.Frame()
+	if err := tt.Click("开新会话"); err != nil {
+		t.Fatalf("点击开新会话失败: %v", err)
+	}
+	tt.Frame()
+
+	if len(calls) != 1 || calls[0].method != rpcOfferAccept {
+		t.Fatalf("期望仅发 1 次 offer.accept，got=%+v", calls)
+	}
+	var meta cardActionMeta
+	if err := json.Unmarshal(calls[0].args, &meta); err != nil {
+		t.Fatalf("解码 offer.accept 失败: %v", err)
+	}
+	if meta.UseWorktree == nil || !*meta.UseWorktree ||
+		meta.Model == nil || *meta.Model != "p/opus" ||
+		meta.ThinkingEffort == nil || *meta.ThinkingEffort != "high" {
+		t.Fatalf("offer.accept 须保留同步的 model/effort 并携带用户切换后的 worktree=true，got=%+v", meta)
+	}
+	assertCleanReactive(t, tt)
+
+	// 当 worktreeSupported=false 时，应隐藏工作树开关并强制回传 useWorktree=false。
+	noWTBus := &viewEventBus{}
+	var noWTCalls []recordedRPC
+	noWTTT := ui.NewTester(func() {
+		theme.Bind(ui.NewSignal(testPalette(false, true)))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			BuildOffer(pluginsurface.View{
+				SurfaceID: "req:offer-nowt",
+				SessionID: "sess-nowt",
+				InitialContext: marshalArgs(offerCardPayload{
+					OfferID:           "offer-nowt",
+					SessionID:         "sess-nowt",
+					Title:             "非 Git 目录询问",
+					UseWorktree:       true,
+					WorktreeSupported: boolPtr(false),
+					Pending:           boolPtr(true),
+				}),
+				Subscribe: noWTBus.subscribe,
+				Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
+					noWTCalls = append(noWTCalls, recordedRPC{method: method, args: append(json.RawMessage(nil), args...)})
+					if done != nil {
+						done(json.RawMessage(`{"ok":true}`), nil)
+					}
+				},
+			}, Deps{})
+		})
+	}, 640, 320)
+	noWTTT.SetLocale("zh-Hans")
+	noWTTT.Frame()
+	if err := noWTTT.Click(textWorktreeLabel()); err == nil {
+		t.Fatal("worktreeSupported=false 时应隐藏工作树开关")
+	}
+	if err := noWTTT.Click("开新会话"); err != nil {
+		t.Fatalf("点击开新会话失败: %v", err)
+	}
+	noWTTT.Frame()
+	var noWTMeta cardActionMeta
+	_ = json.Unmarshal(noWTCalls[0].args, &noWTMeta)
+	if noWTMeta.UseWorktree == nil || *noWTMeta.UseWorktree {
+		t.Fatalf("worktreeSupported=false 时 offer.accept 必须强制回传 useWorktree=false，got=%+v", noWTMeta)
+	}
+	assertCleanReactive(t, noWTTT)
+}

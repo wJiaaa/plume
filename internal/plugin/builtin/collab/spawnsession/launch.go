@@ -39,6 +39,7 @@ type launchRequestSpec struct {
 	ReportBack      bool
 	AutoArchive     bool
 	CallIn          string
+	SeparateStep2   bool
 }
 
 type sessionMeta struct {
@@ -149,12 +150,16 @@ func (s *spawnService) fetchSessionMeta(ctx context.Context, host *pluginsdk.Hos
 		TurnCause:         strings.TrimSpace(got.TurnCause),
 		WorktreeSupported: got.WorktreeSupported,
 	}
+	s.mu.Lock()
 	if got.WorktreeSupported != nil {
 		b := *got.WorktreeSupported
-		s.mu.Lock()
 		s.worktreeSupport[meta.ID] = &b
-		s.mu.Unlock()
 	}
+	s.sessionElig[meta.ID] = sessionEligibility{
+		topLevel: meta.isTopLevelAllowed(),
+		archived: meta.Archived,
+	}
+	s.mu.Unlock()
 	sf := got.SpawnedFromMeta
 	if sf == nil {
 		sf = got.SpawnedFrom
@@ -286,11 +291,15 @@ func (s *spawnService) launchSpawnedSession(
 	finalTitle := firstNonEmpty(resp.Title, title)
 	finalName := firstNonEmpty(resp.Name, name)
 
+	linkProposalID := strings.TrimSpace(spec.ProposalID)
+	if spec.SeparateStep2 && strings.TrimSpace(spec.ToolCallID) != "" {
+		linkProposalID = strings.TrimSpace(spec.ToolCallID)
+	}
 	link := SpawnLink{
 		ChildSessionID:  childID,
 		OriginSessionID: originID,
 		CallIn:          strings.TrimSpace(spec.CallIn),
-		ProposalID:      strings.TrimSpace(spec.ProposalID),
+		ProposalID:      linkProposalID,
 		ToolCallID:      strings.TrimSpace(spec.ToolCallID),
 		Name:            finalName,
 		Title:           finalTitle,
@@ -319,14 +328,23 @@ func (s *spawnService) launchSpawnedSession(
 			continue
 		}
 		if prop, exists := s.proposals[k]; exists {
-			prop.Status = ProposalStarted
-			prop.StartedSessionID = childID
-			prop.WorktreePath = link.WorktreePath
-			prop.WorktreeBranch = link.WorktreeBranch
-			prop.Model = link.Model
-			prop.ThinkingEffort = link.ThinkingEffort
-			prop.UseWorktree = link.UseWorktree
-			prop.LastError = ""
+			isStep1Offer := spec.SeparateStep2 && prop.Initiation == InitiationOffer &&
+				spec.ToolCallID != "" && prop.ToolCallID != spec.ToolCallID
+			if isStep1Offer {
+				prop.Status = ProposalOfferAccepted
+				prop.LaunchedByCallID = spec.ToolCallID
+				prop.LastError = ""
+			} else {
+				prop.Status = ProposalStarted
+				prop.StartedSessionID = childID
+				prop.LaunchedByCallID = firstNonEmpty(spec.ToolCallID, prop.ToolCallID)
+				prop.WorktreePath = link.WorktreePath
+				prop.WorktreeBranch = link.WorktreeBranch
+				prop.Model = link.Model
+				prop.ThinkingEffort = link.ThinkingEffort
+				prop.UseWorktree = link.UseWorktree
+				prop.LastError = ""
+			}
 			s.proposals[k] = prop
 			if prop.ID != "" && prop.ID != k {
 				s.proposals[prop.ID] = prop

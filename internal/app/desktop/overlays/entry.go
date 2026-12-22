@@ -95,9 +95,10 @@ type SessionActionsHost struct {
 	RetryLastTurn                func(sessionID string)
 }
 
-// SessionMetaHost 封装项目与会话快捷创建、归档置顶及子会话跳转回调（6 字段）。
+// SessionMetaHost 封装项目与会话快捷创建、归档置顶、上下文交接及子会话跳转回调（7 字段）。
 type SessionMetaHost struct {
 	AddProjectFromDialog func()
+	HandoffToNewSession  func(sessionID string)
 	NewChatInProject     func(projectID string)
 	OpenSideChatSession  func(parentID, sideID string)
 	OpenSubagentTask     func(sessionID, taskID string)

@@ -11,7 +11,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/pluginsurface"
@@ -20,20 +19,23 @@ import (
 )
 
 type offerViewState struct {
-	offerSig     *ui.Signal[offerCardPayload]
-	collapsedSig *ui.Signal[bool]
-	modelSig     *ui.Signal[string]
-	effortSig    *ui.Signal[string]
-	effortOpen   *ui.Signal[bool]
-	busySig      *ui.Signal[bool]
-	settledSig   *ui.Signal[bool]
-	expiredSig   *ui.Signal[bool]
-	statusSig    *ui.Signal[string]
-	errSig       *ui.Signal[string]
-	expiresAtSig *ui.Signal[time.Time]
-	modelDirty   bool
-	claimID      uint64
-	disposed     bool
+	offerSig       *ui.Signal[offerCardPayload]
+	collapsedSig   *ui.Signal[bool]
+	useWorktreeSig *ui.Signal[bool]
+	modelSig       *ui.Signal[string]
+	effortSig      *ui.Signal[string]
+	effortOpen     *ui.Signal[bool]
+	busySig        *ui.Signal[bool]
+	settledSig     *ui.Signal[bool]
+	expiredSig     *ui.Signal[bool]
+	statusSig      *ui.Signal[string]
+	errSig         *ui.Signal[string]
+	expiresAtSig   *ui.Signal[time.Time]
+	wtDirty        bool
+	modelDirty     bool
+	effortDirty    bool
+	claimID        uint64
+	disposed       bool
 }
 
 // frostedOfferCardSpec 描述 V06 与 V08 回退态共用的磨砂可折叠 OfferCard 渲染输入。
@@ -44,6 +46,8 @@ type frostedOfferCardSpec struct {
 	extraCount        func() int
 	titleFn           func() string
 	collapsedSig      *ui.Signal[bool]
+	useWorktreeSig    *ui.Signal[bool]
+	worktreeAllowed   func() bool
 	modelSig          *ui.Signal[string]
 	effortSig         *ui.Signal[string]
 	effortOpen        *ui.Signal[bool]
@@ -53,7 +57,9 @@ type frostedOfferCardSpec struct {
 	disabledFn        func() bool
 	reducedFn         func() bool
 	deps              Deps
+	onWorktreeToggle  func(bool)
 	onModelChoose     func(string)
+	onEffortChoose    func(string)
 	onDecision        func(method string)
 }
 
@@ -69,19 +75,24 @@ func BuildOffer(v pluginsurface.View, deps Deps) {
 	initExpires := resolveOfferExpiry(v.ExpiresAt, initOffer.ExpiresAt)
 	initExpired := isTimestampExpiredFor(uiCtx, initExpires)
 	initSettled := !initOffer.isPending() || offerCoord.isOfferSettled(initOffer.SessionID, initOffer.id())
+	initWT := initOffer.UseWorktree
+	if initOffer.WorktreeSupported != nil && !*initOffer.WorktreeSupported {
+		initWT = false
+	}
 
 	st := &offerViewState{
-		offerSig:     ui.NewSignal(initOffer),
-		collapsedSig: ui.NewSignal(false),
-		modelSig:     ui.NewSignal(strings.TrimSpace(initOffer.Model)),
-		effortSig:    ui.NewSignal(normalizeEffort(initOffer.ThinkingEffort)),
-		effortOpen:   ui.NewSignal(false),
-		busySig:      ui.NewSignal(false),
-		settledSig:   ui.NewSignal(initSettled),
-		expiredSig:   ui.NewSignal(initExpired),
-		statusSig:    ui.NewSignal(initialOfferStatus(initOffer)),
-		errSig:       ui.NewSignal(""),
-		expiresAtSig: ui.NewSignal(initExpires),
+		offerSig:       ui.NewSignal(initOffer),
+		collapsedSig:   ui.NewSignal(false),
+		useWorktreeSig: ui.NewSignal(initWT),
+		modelSig:       ui.NewSignal(strings.TrimSpace(initOffer.Model)),
+		effortSig:      ui.NewSignal(normalizeEffort(initOffer.ThinkingEffort)),
+		effortOpen:     ui.NewSignal(false),
+		busySig:        ui.NewSignal(false),
+		settledSig:     ui.NewSignal(initSettled),
+		expiredSig:     ui.NewSignal(initExpired),
+		statusSig:      ui.NewSignal(initialOfferStatus(initOffer)),
+		errSig:         ui.NewSignal(""),
+		expiresAtSig:   ui.NewSignal(initExpires),
 	}
 
 	if !initSettled && !initExpired && initOffer.id() != "" {
@@ -167,7 +178,8 @@ func BuildOffer(v pluginsurface.View, deps Deps) {
 			SessionID:  sid,
 		}
 		if method == rpcOfferAccept {
-			wt := cur.UseWorktree
+			sup := cur.WorktreeSupported
+			wt := st.useWorktreeSig.Peek() && (sup == nil || *sup)
 			meta.UseWorktree = &wt
 			meta.Model = strPtr(strings.TrimSpace(st.modelSig.Peek()))
 			meta.ThinkingEffort = strPtr(normalizeEffort(st.effortSig.Peek()))
@@ -201,15 +213,27 @@ func BuildOffer(v pluginsurface.View, deps Deps) {
 			extraCount:        v.ExtraCount,
 			titleFn:           func() string { return strings.TrimSpace(st.offerSig.Get().Title) },
 			collapsedSig:      st.collapsedSig,
-			modelSig:          st.modelSig,
-			effortSig:         st.effortSig,
-			effortOpen:        st.effortOpen,
-			expiredSig:        st.expiredSig,
-			errSig:            st.errSig,
-			expiryMemo:        expiryMemo,
-			disabledFn:        controlsDisabled,
-			reducedFn:         reducedFn,
-			deps:              deps,
+			useWorktreeSig:    st.useWorktreeSig,
+			worktreeAllowed: func() bool {
+				sup := st.offerSig.Get().WorktreeSupported
+				return sup == nil || *sup
+			},
+			modelSig:   st.modelSig,
+			effortSig:  st.effortSig,
+			effortOpen: st.effortOpen,
+			expiredSig: st.expiredSig,
+			errSig:     st.errSig,
+			expiryMemo: expiryMemo,
+			disabledFn: controlsDisabled,
+			reducedFn:  reducedFn,
+			deps:       deps,
+			onWorktreeToggle: func(next bool) {
+				if st.disposed || st.busySig.Peek() || st.settledSig.Peek() || st.expiredSig.Peek() {
+					return
+				}
+				st.wtDirty = true
+				st.useWorktreeSig.Set(next)
+			},
 			onModelChoose: func(chosen string) {
 				if st.disposed || st.busySig.Peek() || st.settledSig.Peek() || st.expiredSig.Peek() {
 					return
@@ -218,8 +242,15 @@ func BuildOffer(v pluginsurface.View, deps Deps) {
 				st.modelDirty = true
 				st.modelSig.Set(next)
 				if clamped, changed := clampEffortForModel(st.effortSig.Peek(), deps.ResolveThinking, firstNonEmpty(st.offerSig.Peek().SessionID, v.SessionID), next); changed {
+					st.effortDirty = true
 					st.effortSig.Set(clamped)
 				}
+			},
+			onEffortChoose: func(_ string) {
+				if st.disposed || st.busySig.Peek() || st.settledSig.Peek() || st.expiredSig.Peek() {
+					return
+				}
+				st.effortDirty = true
 			},
 			onDecision: submitDecision,
 		})
@@ -365,6 +396,15 @@ func renderFrostedOfferCard(r ui.Reader[theme.Palette], spec frostedOfferCardSpe
 					onClick:  func() { spec.onDecision(rpcOfferDecline) },
 				})
 				ui.Row().Style(s.Margin(0, 0, 0, theme.Space6), s.MinWidth(0), s.Align(s.Center), s.Gap(theme.Space4)).Children(func() {
+					ui.Show(func() bool {
+						return spec.useWorktreeSig != nil && (spec.worktreeAllowed == nil || spec.worktreeAllowed())
+					}, func() {
+						buildWorktreeIconToggle(r, spec.key+"-wt", spec.useWorktreeSig.Get, spec.disabledFn, func(next bool) {
+							if spec.onWorktreeToggle != nil {
+								spec.onWorktreeToggle(next)
+							}
+						})
+					})
 					if spec.deps.ModelPicker != nil && spec.modelSig != nil {
 						ui.DynamicOn(spec.modelSig.Get, func(sel string) {
 							buildSpawnModelPicker(spec.deps, spec.key+"-model", spec.sessionID, sel, spec.disabledFn, true, spec.effortOpen, func(chosen string) {
@@ -374,7 +414,7 @@ func renderFrostedOfferCard(r ui.Reader[theme.Palette], spec frostedOfferCardSpe
 							})
 						})
 					}
-					buildEffortSelector(r, spec.key, spec.sessionID, spec.modelSig, spec.effortSig, spec.effortOpen, spec.disabledFn, true, spec.deps.ResolveThinking, nil)
+					buildEffortSelector(r, spec.key, spec.sessionID, spec.modelSig, spec.effortSig, spec.effortOpen, spec.disabledFn, true, spec.deps.ResolveThinking, spec.onEffortChoose)
 					buildSpawnActionBtn(r, spawnBtnSpec{
 						key:      spec.key + "-open",
 						label:    textOfferOpenNew,
@@ -410,8 +450,16 @@ func applyOfferCardUpdate(v pluginsurface.View, uiCtx *ui.Context, st *offerView
 
 	merged := mergeOfferPayload(cur, incoming)
 	st.offerSig.Set(merged)
+	if merged.WorktreeSupported != nil && !*merged.WorktreeSupported {
+		st.useWorktreeSig.Set(false)
+	} else if !st.wtDirty {
+		st.useWorktreeSig.Set(merged.UseWorktree)
+	}
 	if !st.modelDirty && strings.TrimSpace(incoming.Model) != "" {
 		st.modelSig.Set(strings.TrimSpace(incoming.Model))
+	}
+	if !st.effortDirty && strings.TrimSpace(incoming.ThinkingEffort) != "" {
+		st.effortSig.Set(normalizeEffort(incoming.ThinkingEffort))
 	}
 	if incoming.ExpiresAt > 0 {
 		exp := time.UnixMilli(incoming.ExpiresAt)
@@ -440,32 +488,6 @@ func applyOfferCardUpdate(v pluginsurface.View, uiCtx *ui.Context, st *offerView
 	}
 }
 
-func resolveOfferExpiry(viewExpiry time.Time, payloadMs int64) time.Time {
-	if !viewExpiry.IsZero() {
-		return viewExpiry
-	}
-	if payloadMs > 0 {
-		return time.UnixMilli(payloadMs)
-	}
-	return time.Time{}
-}
-
-func isTimestampExpiredFor(c *ui.Context, ts time.Time) bool {
-	if ts.IsZero() {
-		return false
-	}
-	if c == nil {
-		c = currentUIContext()
-	}
-	if c != nil {
-		now := c.Now()
-		if (now.Year() < 2020) == (ts.Year() < 2020) {
-			return !now.Before(ts)
-		}
-	}
-	return !time.Now().Before(ts)
-}
-
 func initialOfferStatus(o offerCardPayload) string {
 	st := normalizeProposalStatus(o.Status)
 	if st != "" && st != statusPending {
@@ -486,102 +508,4 @@ func settledStatusForMethod(method string) string {
 	default:
 		return statusWithdrawn
 	}
-}
-
-func formatOfferExpiry(now, expiresAt time.Time) (string, time.Duration) {
-	if expiresAt.IsZero() {
-		return "", 0
-	}
-	rem := expiresAt.Sub(now)
-	if rem <= 0 {
-		return "", 0
-	}
-	secs := int(rem.Seconds())
-	wait := rem % time.Second
-	if wait <= 0 {
-		wait = time.Second
-	}
-	return locales.ApprovalExpiresIn(fmt.Sprintf("%d:%02d", secs/60, secs%60)), wait
-}
-
-func mountOfferExpiryMemo(
-	expiresAtSig *ui.Signal[time.Time],
-	expiredSig *ui.Signal[bool],
-	disposed *bool,
-	onExpired func(),
-) *ui.Memo[string] {
-	c := currentUIContext()
-	if c == nil {
-		return nil
-	}
-	tickSig := ui.NewSignal[uint64](0)
-	var cancel func()
-	stopTimer := func() {
-		if cancel != nil {
-			cancel()
-			cancel = nil
-		}
-	}
-	var arm func(time.Time)
-	arm = func(target time.Time) {
-		stopTimer()
-		if target.IsZero() || (disposed != nil && *disposed) {
-			return
-		}
-		rem := target.Sub(c.Now())
-		if rem <= 0 {
-			return
-		}
-		wait := rem % time.Second
-		if wait <= 0 {
-			wait = time.Second
-		}
-		cancel = c.After(wait, func() {
-			if disposed != nil && *disposed {
-				return
-			}
-			tickSig.Update(func(v uint64) uint64 { return v + 1 })
-			if !c.Now().Before(target) {
-				expiredSig.Set(true)
-				stopTimer()
-				if onExpired != nil {
-					onExpired()
-				}
-				return
-			}
-			arm(target)
-		})
-	}
-
-	arm(ui.Untrack(expiresAtSig.Get))
-	first := true
-	ui.Watch(expiresAtSig.Get, func(next, _ time.Time) {
-		// 跳过 ui.Watch 挂载期首帧同步触发，仅响应后续到期时间变更。
-		if first {
-			first = false
-			return
-		}
-		if next.IsZero() {
-			stopTimer()
-			return
-		}
-		if !c.Now().Before(next) {
-			stopTimer()
-			expiredSig.Set(true)
-			if onExpired != nil {
-				onExpired()
-			}
-			return
-		}
-		expiredSig.Set(false)
-		arm(next)
-	})
-	ui.OnCleanup(stopTimer)
-
-	return ui.NewMemo(func() string {
-		_ = tickSig.Get()
-		exp := expiresAtSig.Get()
-		text, _ := formatOfferExpiry(c.Now(), exp)
-		return text
-	})
 }

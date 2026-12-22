@@ -73,9 +73,13 @@ type Proposal struct {
 	UseWorktree      bool           `json:"useWorktree,omitempty"`
 	Model            string         `json:"model,omitempty"`
 	ThinkingEffort   string         `json:"thinkingEffort,omitempty"`
+	ModelExplicit    bool           `json:"modelExplicit,omitempty"`
+	EffortExplicit   bool           `json:"effortExplicit,omitempty"`
+	WorktreeExplicit bool           `json:"worktreeExplicit,omitempty"`
 	CreatedAt        int64          `json:"createdAt"`
 	Status           ProposalStatus `json:"status"`
 	StartedSessionID string         `json:"startedSessionId,omitempty"`
+	LaunchedByCallID string         `json:"launchedByCallId,omitempty"`
 	WorktreePath     string         `json:"worktreePath,omitempty"`
 	WorktreeBranch   string         `json:"worktreeBranch,omitempty"`
 	LastError        string         `json:"lastError,omitempty"`

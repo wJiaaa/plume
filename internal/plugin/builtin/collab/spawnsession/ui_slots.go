@@ -181,6 +181,7 @@ func (s *spawnService) publishComposerAbove(ctx context.Context, host *pluginsdk
 
 	var payload composerStatePayload
 	if offer, hasOffer := s.pendingOfferForSession(sid); hasOffer {
+		s.ensureWorktreeSupportCached(ctx, targetHost, sid)
 		oc := s.buildOfferCardPayload(offer, true)
 		payload.Offer = &oc
 	}

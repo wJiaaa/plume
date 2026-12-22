@@ -284,11 +284,14 @@ func TestComposerAboveEnvSectionSettingsAndLocaleSync(t *testing.T) {
 	if err := json.Unmarshal(childResp.Patch, &childPatch); err != nil {
 		t.Fatalf("unmarshal child patch: %v", err)
 	}
-	if len(childPatch.AddSections) != 1 || childPatch.AddSections[0].ID != SpawnedPromptSectionID {
-		t.Fatalf("expected SpawnedPromptSectionID for child session, got %+v", childPatch)
+	if len(childPatch.AddSections) != 2 || childPatch.AddSections[0].ID != GuidePromptSectionID || childPatch.AddSections[1].ID != SpawnedPromptSectionID {
+		t.Fatalf("expected GuidePromptSectionID + SpawnedPromptSectionID for child session, got %+v", childPatch)
 	}
-	if !strings.Contains(childPatch.AddSections[0].Text, "sess-src") || !strings.Contains(childPatch.AddSections[0].Text, "400 characters") {
-		t.Fatalf("child prompt section missing origin or 400-char guidance: %q", childPatch.AddSections[0].Text)
+	if !strings.Contains(childPatch.AddSections[0].Text, "spawn_session") || !strings.Contains(childPatch.AddSections[0].Text, "hand_off_to_session") {
+		t.Fatalf("guide prompt section missing core guidance: %q", childPatch.AddSections[0].Text)
+	}
+	if !strings.Contains(childPatch.AddSections[1].Text, "sess-src") || !strings.Contains(childPatch.AddSections[1].Text, "400 characters") {
+		t.Fatalf("child prompt section missing origin or 400-char guidance: %q", childPatch.AddSections[1].Text)
 	}
 
 	srcResp, err := h.Intercept(pluginapi.HookInterceptRequest{
@@ -304,11 +307,11 @@ func TestComposerAboveEnvSectionSettingsAndLocaleSync(t *testing.T) {
 	if err := json.Unmarshal(srcResp.Patch, &srcPatch); err != nil {
 		t.Fatalf("unmarshal origin patch: %v", err)
 	}
-	if len(srcPatch.AddSections) != 1 || srcPatch.AddSections[0].ID != OriginPromptSectionID {
-		t.Fatalf("expected OriginPromptSectionID for origin session, got %+v", srcPatch)
+	if len(srcPatch.AddSections) != 2 || srcPatch.AddSections[0].ID != GuidePromptSectionID || srcPatch.AddSections[1].ID != OriginPromptSectionID {
+		t.Fatalf("expected GuidePromptSectionID + OriginPromptSectionID for origin session, got %+v", srcPatch)
 	}
-	if !strings.Contains(srcPatch.AddSections[0].Text, "sess-wt-child") || !strings.Contains(srcPatch.AddSections[0].Text, "do not poll") {
-		t.Fatalf("origin prompt section missing spawned child or no-poll guidance: %q", srcPatch.AddSections[0].Text)
+	if !strings.Contains(srcPatch.AddSections[1].Text, "sess-wt-child") || !strings.Contains(srcPatch.AddSections[1].Text, "do not poll") {
+		t.Fatalf("origin prompt section missing spawned child or no-poll guidance: %q", srcPatch.AddSections[1].Text)
 	}
 
 	// 7. 删除派生会话后，已挂载的 composer_above 立即收到空对象 {} 清空状态。

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -12,8 +13,10 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -47,14 +50,16 @@ type ctxUsageSnap struct {
 }
 
 type ctxPopoverView struct {
-	c               *ui.Context
-	r               ui.Reader[theme.Palette]
-	reducedFn       func() bool
-	usage           *ui.Memo[ctxUsageSnap]
-	onOpenFile      func(path, title string)
-	activeMain      *ui.Signal[string]
-	activeCache     *ui.Signal[string]
-	memoryFilesOpen *ui.Signal[bool]
+	c                   *ui.Context
+	r                   ui.Reader[theme.Palette]
+	reducedFn           func() bool
+	usage               *ui.Memo[ctxUsageSnap]
+	onOpenFile          func(path, title string)
+	canHandoffNewChat   func() bool
+	onHandoffNewSession func()
+	activeMain          *ui.Signal[string]
+	activeCache         *ui.Signal[string]
+	memoryFilesOpen     *ui.Signal[bool]
 }
 
 func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScope) {
@@ -67,7 +72,7 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 	if ps == nil || !ps.ContextOpen {
 		return
 	}
-	resolveUsage := func() (state.ContextUsageInfo, bool) {
+	resolveSessionID := func() string {
 		sid := ""
 		if ps.Pane != nil {
 			sid = ps.Pane.SessionID
@@ -75,6 +80,10 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 		if sid == "" && !win.Popout {
 			sid = a.app.ActiveSessionID()
 		}
+		return sid
+	}
+	resolveUsage := func() (state.ContextUsageInfo, bool) {
+		sid := resolveSessionID()
 		if sid != "" && a.host.ContextUsageForSession != nil {
 			return a.host.ContextUsageForSession(sid)
 		}
@@ -141,18 +150,43 @@ func (a *view) buildContextPopoverFor(win *state.WindowScope, ps *state.PaneScop
 				lastSnap = snap
 				return snap
 			}, nil)
+			closePopover := func() {
+				ps.ContextOpen = false
+				if win.AnchorPaneID == ps.PaneID {
+					win.ClearAnchorPane()
+				}
+				ps.SyncContextPopoverSignals()
+			}
 			v := &ctxPopoverView{
 				c: c, r: r, reducedFn: reducedFn, usage: usageMemo,
 				activeMain: activeMain, activeCache: activeCache, memoryFilesOpen: memoryFilesOpen,
 				onOpenFile: func(path, title string) {
 					if a.host.OpenMemoryFilePreview != nil {
-						ps.ContextOpen = false
-						if win.AnchorPaneID == ps.PaneID {
-							win.ClearAnchorPane()
-						}
-						ps.SyncContextPopoverSignals()
+						closePopover()
 						a.host.OpenMemoryFilePreview(path, title)
 					}
+				},
+				canHandoffNewChat: func() bool {
+					if a.host.HandoffToNewSession == nil {
+						return false
+					}
+					sid := resolveSessionID()
+					if sid == "" {
+						return false
+					}
+					sum, ok := a.app.FindSession(sid)
+					return ok && !sum.Archived && sum.SessionKind() == session.SessionKindTop && strings.TrimSpace(sum.ParentSessionID) == ""
+				},
+				onHandoffNewSession: func() {
+					if a.host.HandoffToNewSession == nil {
+						return
+					}
+					sid := resolveSessionID()
+					if sid == "" {
+						return
+					}
+					closePopover()
+					a.host.HandoffToNewSession(sid)
 				},
 			}
 			ui.Show(func() bool { return usageMemo.Get().ok }, v.render)
@@ -169,8 +203,8 @@ func (v *ctxPopoverView) render() {
 			return snap.info.Measured && snap.stepTotal > 0
 		}, v.renderCacheSection)
 		ui.Show(func() bool { return v.usage.Get().info.Ratio >= 0.80 }, func() {
-			ui.Box().Key("ctx-near-limit").Style(
-				s.Width(s.Fill), s.Padding(theme.Space6, 8, 0, 8),
+			ui.Column().Key("ctx-near-limit").Style(
+				s.Width(s.Fill), s.Padding(theme.Space8, 8, 0, 8), s.Gap(theme.Space6),
 				s.BorderWidth(1, 0, 0, 0),
 				s.BorderColor(theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 			).Children(func() {
@@ -178,6 +212,35 @@ func (v *ctxPopoverView) render() {
 					s.FontSize(theme.FontCaption),
 					s.TextColor(theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.Warning })),
 				)
+				ui.Show(func() bool { return v.canHandoffNewChat != nil && v.canHandoffNewChat() }, func() {
+					inkCol := theme.ColorOf(v.r, func(cur theme.Palette) s.Color { return cur.Ink })
+					primitive.ClickableBox(primitive.ClickableBoxSpec{
+						Key:       "ctx-handoff-new-session",
+						Label:     locales.ContextHandoffNewSession,
+						Tooltip:   locales.ContextHandoffNewSessionTip,
+						Tone:      primitive.ToneSoft,
+						Radius:    primitive.RadiusBtn,
+						Height:    theme.HeightSM,
+						Padding:   s.Padding(0, theme.Space10),
+						Align:     s.Center,
+						Justify:   s.Center,
+						FillWidth: true,
+						OnClick: func() {
+							if v.onHandoffNewSession != nil {
+								v.onHandoffNewSession()
+							}
+						},
+						Children: func(_ primitive.InteractiveState) {
+							ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+								ui.Icon(icons.SquarePen).Style(s.Width(13), s.Height(13), s.TextColor(inkCol), s.NoShrink(true))
+								ui.Text(locales.ContextHandoffNewSession).Style(
+									s.FontSize(theme.FontCaption), s.FontWeight(theme.WeightMedium),
+									s.TextColor(inkCol), s.SingleLine(true),
+								)
+							})
+						},
+					})
+				})
 			})
 		})
 	})
