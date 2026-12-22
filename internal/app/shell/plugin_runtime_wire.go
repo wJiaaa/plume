@@ -299,11 +299,12 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		ProviderReg: a.ProviderRegistry,
 	})
 	desktop := capabilities.NewDesktop(backend, capabilities.DesktopDeps{
-		App:                &a.App,
-		Steward:            a.steward,
-		SendToSession:      a.turns.SendToSession,
-		ApplyComposerDraft: a.sessions.ApplyComposerDraft,
-		StopSession:        a.turns.StopSession,
+		App:                 &a.App,
+		Steward:             a.steward,
+		EnsureSessionLoaded: a.sessions.EnsureSessionLoaded,
+		SendToSession:       a.turns.SendToSession,
+		ApplyComposerDraft:  a.sessions.ApplyComposerDraft,
+		StopSession:         a.turns.StopSession,
 		CompactSession: func(sid, inst string) {
 			a.turns.ExecuteCompactForSession(sid, inst, nil, a.PushToast)
 		},

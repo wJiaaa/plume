@@ -187,16 +187,31 @@ func PruneStartupOrphansAsync(rt *state.Runtime) {
 
 // PruneStartupPresetsAsync 在启动期后台异步按存活会话集裁剪提示词预设存储。
 func PruneStartupPresetsAsync(rt *state.Runtime, sessions []session.Summary) {
-	if rt == nil || rt.Data == nil || rt.Data.PromptPresets == nil {
+	if rt == nil {
 		return
 	}
 	alive := make(map[string]bool, len(sessions))
 	for _, s := range sessions {
 		alive[s.ID] = true
 	}
-	presets := rt.Data.PromptPresets
+	var presets interface{ KeepOnly(map[string]bool) }
+	if rt.Data != nil && rt.Data.PromptPresets != nil {
+		presets = rt.Data.PromptPresets
+	}
+	var tasks interface{ PruneOrphans(map[string]bool) int }
+	if rt.Collab != nil && rt.Collab.Tasks() != nil {
+		tasks = rt.Collab.Tasks()
+	}
+	if presets == nil && tasks == nil {
+		return
+	}
 	rt.Spawn(func() {
-		presets.KeepOnly(alive)
+		if presets != nil {
+			presets.KeepOnly(alive)
+		}
+		if tasks != nil {
+			tasks.PruneOrphans(alive)
+		}
 	})
 }
 

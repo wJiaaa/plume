@@ -55,6 +55,14 @@ func (h *Host) NativeDeps(v pluginsurface.View) viewsssh.Deps {
 			assistantPane.ReleaseAll()
 		}
 	})
+	if pageCtx != nil && h != nil && h.showSession != nil {
+		// 仅预热已存在的存量运维助手会话，避免用户未打开助手时误新建空会话，同时消除重启后首点诊断的读盘竞态。
+		pageCtx.Post(func() {
+			if !pageUnmounted.Load() {
+				h.prewarmExistingAssistantSession()
+			}
+		})
+	}
 	return viewsssh.Deps{
 		BuildTerminal: func(connectionID string) {
 			h.BuildTerminal(h.manager(), v, pluginID, connectionID, settingsRev)
@@ -217,15 +225,49 @@ func (h *Host) NativeDeps(v pluginsurface.View) viewsssh.Deps {
 
 var sshAssistantStandaloneSeq atomic.Uint64
 
+func (h *Host) hasPersistentStore() bool {
+	return h != nil && h.rt != nil && h.rt.Data != nil && h.rt.Data.Store != nil
+}
+
+func (h *Host) prewarmExistingAssistantSession() {
+	if h == nil || h.app == nil || h.closed.Load() || h.showSession == nil || !h.hasPersistentStore() {
+		return
+	}
+	for _, sess := range h.app.Sessions {
+		if sess.Owner != opsssh.AssistantOwnerID || sess.Archived || h.app.SessionList.PendingDeletes[sess.ID] {
+			continue
+		}
+		if existing := h.app.Views[sess.ID]; existing != nil {
+			if existing.Disposed {
+				continue
+			}
+			return
+		}
+		h.showSession(sess.ID)
+		return
+	}
+}
+
 // ensureAssistantSession 惰性创建或复用 plume.ssh 专属独立 AI 运维助手隐藏会话（Owner="plume.ssh"，绝不进主侧栏）。
-// 仅复用未归档且视图仍存活的助手会话；存在持久化存储但建库失败时直接报真实错误并返回空 ID，严禁伪造内存记录。
+// 仅复用未归档且未释放的存量助手会话，并经 ShowSession 异步读库水合（绝不用空壳 EnsureSessionView 占坑）；
+// 存在持久化存储但建库失败时直接报真实错误并返回空 ID，严禁伪造内存记录。
 func (h *Host) ensureAssistantSession() string {
 	if h == nil || h.app == nil || h.closed.Load() {
 		return ""
 	}
 	for _, sess := range h.app.Sessions {
-		if sess.Owner != opsssh.AssistantOwnerID || sess.Archived {
+		if sess.Owner != opsssh.AssistantOwnerID || sess.Archived || h.app.SessionList.PendingDeletes[sess.ID] {
 			continue
+		}
+		if existing := h.app.Views[sess.ID]; existing != nil {
+			if existing.Disposed {
+				continue
+			}
+			return sess.ID
+		}
+		if h.showSession != nil && h.hasPersistentStore() {
+			h.showSession(sess.ID)
+			return sess.ID
 		}
 		if v, _ := h.app.EnsureSessionView(sess.ID); v != nil {
 			return sess.ID
@@ -236,7 +278,7 @@ func (h *Host) ensureAssistantSession() string {
 		modelID = m.Id
 	}
 	var created session.Summary
-	if h.rt != nil && h.rt.Data != nil && h.rt.Data.Store != nil {
+	if h.hasPersistentStore() {
 		sum, err := h.rt.Data.Store.CreateWithOptions(h.lifeCtx(), session.CreateOptions{
 			Owner: opsssh.AssistantOwnerID,
 			Model: modelID,
@@ -282,19 +324,28 @@ func (h *Host) sendAssistantPrompt(cp AssistantPane, msgText string) bool {
 	if sid == "" {
 		return false
 	}
-	view, _ := h.app.EnsureSessionView(sid)
-	if view == nil {
-		return false
+	view := h.app.Views[sid]
+	if view == nil && (h.showSession == nil || !h.hasPersistentStore()) {
+		view, _ = h.app.EnsureSessionView(sid)
 	}
 	sent := false
-	if h.sendToAssistantView != nil {
+	// 因为存量会话可能仍在后台读盘，Loading 期间严禁直接塞消息防历史乱序，统一回落到草稿框。
+	if view != nil && !view.Loading && !view.Disposed && h.sendToAssistantView != nil {
 		sent = h.sendToAssistantView(view, msgText, commands.DeliveryDefault)
 	}
 	drafted := false
 	if !sent && cp.Pane != nil {
 		if p := cp.Pane(AssistantPaneID); p != nil && p.Composer != nil {
-			p.Composer.Input = msgText
-			p.Composer.PendingDraft = msgText
+			next := msgText
+			if existing := strings.TrimSpace(p.Composer.Input); existing != "" {
+				if existing == strings.TrimSpace(msgText) {
+					next = p.Composer.Input
+				} else {
+					next = strings.TrimRight(p.Composer.Input, "\n") + "\n\n" + msgText
+				}
+			}
+			p.Composer.Input = next
+			p.Composer.PendingDraft = next
 			p.Composer.PendingDraftSet = true
 			h.app.Signals.Notify(kit.DomainComposer)
 			drafted = true

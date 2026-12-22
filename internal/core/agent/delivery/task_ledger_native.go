@@ -67,14 +67,26 @@ func (l *TaskLedger) ApplyEngineEvent(ev EngineTaskEvent) (TaskRecord, bool) {
 	if toolCallID == "" && parsed.nativeID == "" {
 		return TaskRecord{}, false
 	}
-	taskID := EngineNativeTaskID(parentID, toolCallID, parsed.nativeID)
+	// 当引擎未提供全局调用 ID、由 TurnAcc 生成回合内临时编号 eng-call-* 时，将 TurnID 纳入主键防跨回合覆盖历史。
+	idKey := toolCallID
+	if turnID := strings.TrimSpace(ev.TurnID); turnID != "" && strings.HasPrefix(toolCallID, "eng-call-") {
+		idKey = turnID + ":" + toolCallID
+	}
+	taskID := EngineNativeTaskID(parentID, idKey, parsed.nativeID)
 
+	l.writeMu.Lock()
 	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		l.writeMu.Unlock()
+		return TaskRecord{}, false
+	}
 	rec, exists := l.tasks[taskID]
 	now := l.nowMsLocked()
 	if !exists {
 		if !isSupportedEngineEventKind(ev.Kind) {
 			l.mu.Unlock()
+			l.writeMu.Unlock()
 			return TaskRecord{}, false
 		}
 		rec = TaskRecord{
@@ -139,12 +151,18 @@ func (l *TaskLedger) ApplyEngineEvent(ev EngineTaskEvent) (TaskRecord, bool) {
 	l.tasks[rec.ID] = rec.Clone()
 	parents := collectDistinctParents(oldParent, rec.ParentSessionID)
 	l.invalidateParentsLocked(parents...)
-	if shouldFlush {
-		l.flushBestEffortLocked("apply_engine_event")
+	if !shouldFlush {
+		// 所有修改记录但未同步落盘的事件（同状态补充元数据与高频活动日志）统一标脏，交由 1.5s 周期与 Close 落盘。
+		l.markDirtyLocked(rec.ID)
 	}
 	subs := l.snapshotSubsLocked()
 	result := rec.Clone()
 	l.mu.Unlock()
+
+	if shouldFlush {
+		l.persistUpsertsBestEffortWriteLocked("apply_engine_event", result.Clone())
+	}
+	l.writeMu.Unlock()
 
 	notifySubscribers(subs, parents)
 	return result, true
@@ -158,9 +176,15 @@ func (l *TaskLedger) FinishEngineTurn(parentID, turnID string, aborted bool) int
 	}
 	tid := strings.TrimSpace(turnID)
 
+	l.writeMu.Lock()
 	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		l.writeMu.Unlock()
+		return 0
+	}
 	now := l.nowMsLocked()
-	updated := 0
+	var finished []TaskRecord
 	for _, id := range l.order {
 		rec, ok := l.tasks[id]
 		if !ok || rec.ParentSessionID != pid || !rec.IsProviderNative() || !rec.State.IsActive() {
@@ -185,19 +209,22 @@ func (l *TaskLedger) FinishEngineTurn(parentID, turnID string, aborted bool) int
 			rec.Reported = &reported
 		}
 		l.tasks[id] = rec
-		updated++
+		finished = append(finished, rec.Clone())
 	}
-	if updated == 0 {
+	if len(finished) == 0 {
 		l.mu.Unlock()
+		l.writeMu.Unlock()
 		return 0
 	}
 	l.invalidateParentsLocked(pid)
-	l.flushBestEffortLocked("finish_engine_turn")
 	subs := l.snapshotSubsLocked()
 	l.mu.Unlock()
 
+	l.persistUpsertsBestEffortWriteLocked("finish_engine_turn", finished...)
+	l.writeMu.Unlock()
+
 	notifySubscribers(subs, []string{pid})
-	return updated
+	return len(finished)
 }
 
 func isSupportedEngineEventKind(kind string) bool {

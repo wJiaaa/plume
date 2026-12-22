@@ -140,6 +140,25 @@ func (h *Host) OnSessionDeleted(sid string) {
 	h.browserCtrl.OnSessionDeleted(sid)
 }
 
+// PruneBrowserTabsAsync 在启动载入会话列表后异步清除已删会话残留的持久化休眠浏览器标签池。
+func (h *Host) PruneBrowserTabsAsync(sessions []session.Summary) {
+	if h == nil || h.deps.RT == nil {
+		return
+	}
+	svc := h.Service()
+	if svc == nil || svc.BrowserManager() == nil {
+		return
+	}
+	alive := make(map[string]bool, len(sessions))
+	for _, s := range sessions {
+		alive[s.ID] = true
+	}
+	mgr := svc.BrowserManager()
+	h.deps.RT.Spawn(func() {
+		mgr.PruneSessions(alive)
+	})
+}
+
 // RevokePluginBefore 撤销指定插件截止 maxInstanceGen（含）前的全部检视轮询与桌面 Web 租约。
 func (h *Host) RevokePluginBefore(pluginID string, maxInstanceGen uint64) {
 	if h == nil {

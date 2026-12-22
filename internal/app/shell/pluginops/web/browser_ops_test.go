@@ -296,3 +296,95 @@ func TestSurfaceActionEffectsAndPendingApprovalCallback(t *testing.T) {
 		t.Fatalf("unexpected approval resolution: id=%q approved=%v always=%v", resolvedReqID, resolvedApproved, resolvedAlways)
 	}
 }
+
+func TestBrowserDormantTabsPreWakeApprovalAndAgentSwitchAlignment(t *testing.T) {
+	app, rt, store, dataDir := newTestRuntimeWithStore(t, true)
+	workDir := t.TempDir()
+	sess, err := store.CreateInProject(context.Background(), "", workDir)
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	app.CommitActiveSession(sess.ID)
+	app.Views[sess.ID] = &state.SessionView{Id: sess.ID}
+
+	localFile := filepath.Join(workDir, "target.html")
+	if err := os.WriteFile(localFile, []byte("<html><body>Target Local</body></html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. 第一实例打开用户页 A (HTTP) 与页 B (本地 HTML)，切回 A 为用户活跃页，按真实退出顺序冻结后关闭。
+	drv1 := newFakeWebDriver(t)
+	host1 := New(Deps{App: app, RT: rt, DataDir: dataDir, Driver: drv1})
+	ctx := webhost.WithWebSessionID(context.Background(), sess.ID)
+	lease1 := webhost.WebLease{PluginID: webbrowser.PluginID, InstanceGen: 1}
+	host1.Service().RegisterLease(ToDeskWebLease(lease1))
+
+	respA, err := host1.BrowserOpen(ctx, lease1, pluginapi.WebBrowserOpenRequest{
+		URL: "https://site-a.example.com/home", NewTab: true,
+	})
+	if err != nil {
+		t.Fatalf("open A failed: %v", err)
+	}
+	respB, err := host1.BrowserOpen(ctx, lease1, pluginapi.WebBrowserOpenRequest{
+		URL: localFile, NewTab: true,
+	})
+	if err != nil {
+		t.Fatalf("open B failed: %v", err)
+	}
+	if _, err := host1.BrowserTabs(ctx, lease1, pluginapi.WebBrowserTabsRequest{
+		Op: "switch", TabID: respA.Tab.ID,
+	}); err != nil {
+		t.Fatalf("switch back to A failed: %v", err)
+	}
+	host1.FreezeBrowserTabsPersistence()
+	host1.RevokeLease(lease1)
+	host1.Close()
+
+	// 2. 重启第二实例：两张标签全休眠且审批白名单为空。
+	drv2 := newFakeWebDriver(t)
+	drv2.setPage("https://site-a.example.com/home", "Site A", "Body A")
+	host2 := New(Deps{App: app, RT: rt, DataDir: dataDir, Driver: drv2})
+	t.Cleanup(host2.Close)
+	lease2 := webhost.WebLease{PluginID: webbrowser.PluginID, InstanceGen: 2}
+	host2.Service().RegisterLease(ToDeskWebLease(lease2))
+
+	// P1-11: Agent 读取未获批休眠页 A，必须在创建 WebView 之前即返回 Denied（createCount == 0）。
+	deniedResp, err := host2.BrowserAct(ctx, lease2, pluginapi.WebBrowserActRequest{
+		Action: "read",
+	})
+	if err != nil || !deniedResp.Denied {
+		t.Fatalf("unapproved dormant read must be denied before wake: err=%v resp=%+v", err, deniedResp)
+	}
+	if got := drv2.createCount.Load(); got != 0 {
+		t.Fatalf("unapproved dormant read must NOT create WebView, got createCount=%d", got)
+	}
+
+	// P1-10: Agent 切到休眠本地 HTML 页 B（用户活跃页仍为 A），审批 B 后不传 TabID 执行 read 与 screenshot，
+	// 租约绑定与操作目标必须同时命中 B（不误操作 A，也不因缺租约报 ErrInvalidLocalHTML）。
+	if _, err := host2.BrowserTabs(ctx, lease2, pluginapi.WebBrowserTabsRequest{
+		Op: "switch", TabID: respB.Tab.ID, FromAgent: true, AgentID: "ag-1",
+	}); err != nil {
+		t.Fatalf("agent switch to B failed: %v", err)
+	}
+	bInfo, ok := host2.Service().BrowserManager().TabInfoByID(sess.ID, respB.Tab.ID)
+	if !ok || bInfo.LocalPath == "" {
+		t.Fatalf("expected dormant tab B with LocalPath, got ok=%v info=%+v", ok, bInfo)
+	}
+	host2.Service().BrowserManager().ApproveFile(sess.ID, bInfo.LocalPath)
+
+	readB, err := host2.BrowserAct(ctx, lease2, pluginapi.WebBrowserActRequest{
+		Action: "read", AgentID: "ag-1",
+	})
+	if err != nil || readB.Denied || readB.TabID != respB.Tab.ID {
+		t.Fatalf("agent read after switch must target & wake tab B cleanly: err=%v resp=%+v wantTab=%q", err, readB, respB.Tab.ID)
+	}
+	if aInfo, _ := host2.Service().BrowserManager().TabInfoByID(sess.ID, respA.Tab.ID); aInfo.Loaded {
+		t.Fatal("user tab A must remain dormant when agent operates on switched tab B")
+	}
+	shotB, err := host2.BrowserScreenshot(ctx, lease2, pluginapi.WebBrowserScreenshotRequest{
+		AgentID: "ag-1",
+	})
+	if err != nil || shotB.TabID != respB.Tab.ID || shotB.MediaRef == "" {
+		t.Fatalf("agent screenshot after switch must target tab B: err=%v resp=%+v wantTab=%q", err, shotB, respB.Tab.ID)
+	}
+}

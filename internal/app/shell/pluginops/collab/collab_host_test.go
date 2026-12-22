@@ -738,3 +738,101 @@ func TestCollabHubWiringGenerationAndCloseSuppression(t *testing.T) {
 		t.Fatalf("对已关闭 Runtime 接线必须立即回滚: rel=%d active=%v", relClosed.Load(), activeClosed())
 	}
 }
+
+func TestStartSubsessionTurnHydratesPersistedHistoryBeforeStart(t *testing.T) {
+	ctx := context.Background()
+	store := newCollabTestStore(t)
+	a, rt, _ := newCollabTestState(t, store)
+
+	// 启动单线程 UI 泵，模拟真实桌面端主线程调度。
+	uiCh := make(chan func(), 64)
+	stopUI := make(chan struct{})
+	uiDone := make(chan struct{})
+	go func() {
+		defer close(uiDone)
+		for {
+			select {
+			case fn := <-uiCh:
+				fn()
+			case <-stopUI:
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		close(stopUI)
+		<-uiDone
+	})
+	rt.BindDispatch(func(fn func()) { uiCh <- fn })
+
+	parentSum, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "Parent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	childSum, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		ParentID: parentSum.ID,
+		Owner:    collabsubagents.PluginID,
+		Title:    "Worker",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, childSum.ID, llm.Message{
+		Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "重启前任务指令"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, childSum.ID, llm.Message{
+		Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "重启前阶段结论"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	childSum, err = store.Get(ctx, childSum.ID)
+	if err != nil || childSum.MessageCount < 2 {
+		t.Fatalf("expected persisted child history >= 2, got sum=%+v err=%v", childSum, err)
+	}
+
+	// 模拟冷重启：Sessions 中存在摘要，但 Views[childID] 为空（用户尚未打开子面板）。
+	a.Sessions = []session.Summary{parentSum, childSum}
+	a.Views = map[string]*state.SessionView{}
+	a.Models = []state.ComposerModel{{Id: "openai/gpt-5", ProviderID: "openai", ModelID: "gpt-5"}}
+
+	sessCtl := sessionctl.New(a)
+	var (
+		sawLoading     bool
+		sawMsgCount    int
+		sawFirstText   string
+		sawSecondText  string
+		startTurnCount int
+	)
+	host := New(Deps{
+		App:      a,
+		Runtime:  rt,
+		Sessions: sessCtl,
+		StartTurn: func(view *state.SessionView, _ string, _ []llm.Content, _ bool, _ state.ComposerModel, _ ...llm.FileAttachment) bool {
+			startTurnCount++
+			sawLoading = view.Loading
+			sawMsgCount = len(view.Messages)
+			if len(view.Messages) >= 2 {
+				sawFirstText = view.Messages[0].Text
+				sawSecondText = view.Messages[1].Text
+			}
+			return true
+		},
+	})
+	t.Cleanup(host.Close)
+
+	turnID, err := host.StartSubsessionTurn(ctx, subsessions.SubsessionTurnRequest{
+		SessionID:       childSum.ID,
+		ParentSessionID: parentSum.ID,
+		Prompt:          "继续完成剩余检查",
+		IsContinue:      true,
+	})
+	if err != nil || turnID == "" {
+		t.Fatalf("StartSubsessionTurn failed: turnID=%q err=%v", turnID, err)
+	}
+	if startTurnCount != 1 || sawLoading || sawMsgCount != 2 || sawFirstText != "重启前任务指令" || sawSecondText != "重启前阶段结论" {
+		t.Fatalf("StartSubsessionTurn must hydrate persisted history before StartTurn: calls=%d loading=%v count=%d msgs=[%q, %q]",
+			startTurnCount, sawLoading, sawMsgCount, sawFirstText, sawSecondText)
+	}
+}

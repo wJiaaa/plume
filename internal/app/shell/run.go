@@ -171,6 +171,7 @@ func Run() {
 	} else {
 		a.ReplaceSessionList(sessions)
 		turnhost.PruneStartupPresetsAsync(a.RT, sessions)
+		a.web.PruneBrowserTabsAsync(sessions)
 	}
 	// 先由 Runtime 关闭插件并排空写队列，最后关闭 SQLite。
 	defer a.close()
@@ -366,6 +367,10 @@ func openStore(dataDir string) (*session.Store, error) {
 func (a *app) shutdownPluginsAndDevices(ctx context.Context) error {
 	if a == nil {
 		return nil
+	}
+	// 先冻结并同步刷出当前有效浏览器标签快照，避免随后 pluginRT.Close() 撤销插件租约清空标签池后把 tabs.json 写空。
+	if a.web != nil {
+		a.web.FreezeBrowserTabsPersistence()
 	}
 	var closeErr error
 	if rt := a.pluginRT.Load(); rt != nil {

@@ -4,6 +4,7 @@ package delivery
 
 import (
 	"cmp"
+	"log"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -357,7 +358,7 @@ func (c *Coordinator) ForgetSession(sessionID, reason string) []LetterReceipt {
 	return closed
 }
 
-// Close 幂等关停协作协调器，停止 CollabHub 全部在途聚批定时器并阻断后续写操作与回调绑定。
+// Close 幂等关停协作协调器，停止 CollabHub 在途聚批定时器、排空并关闭持久化 TaskLedger，并阻断后续写操作与回调绑定。
 // 多次或并发调用均安全无副作用。
 func (c *Coordinator) Close() {
 	if c == nil {
@@ -367,6 +368,11 @@ func (c *Coordinator) Close() {
 		c.closed.Store(true)
 		if c.hub != nil {
 			c.hub.Close()
+		}
+		if c.tasks != nil {
+			if err := c.tasks.Close(); err != nil {
+				log.Printf("plume: close task ledger failed: %v", err)
+			}
 		}
 	})
 }

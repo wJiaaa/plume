@@ -371,6 +371,41 @@ func (h *Host) WakeCollabSessionOnUI(sessionID string) {
 	}
 }
 
+// ensureHydratedSession 在后台协作入口向存量会话发轮或直投前统一完成 SQLite 历史水合，避免空壳占坑与加载中乱序。
+func (h *Host) ensureHydratedSession(ctx context.Context, sessionID string) error {
+	if h == nil || h.sessions == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	return h.sessions.EnsureSessionLoaded(ctx, sessionID)
+}
+
+func (h *Host) acquireSessionViewForTurnOnUI(sid string) (*state.SessionView, bool, error) {
+	view := h.app.Views[sid]
+	if view != nil && (view.Disposed || view.Loading || view.Truncating || view.Compacting) {
+		return nil, false, fmt.Errorf("collab: session view busy for %q", sid)
+	}
+	if view != nil {
+		return view, false, nil
+	}
+	view, created := h.app.EnsureSessionView(sid)
+	if view == nil {
+		return nil, false, fmt.Errorf("collab: session view unavailable for %q", sid)
+	}
+	return view, created, nil
+}
+
+func (h *Host) patchArchivedSessionsAsync(ids []string) {
+	if h == nil || h.app == nil || h.rt == nil || len(ids) == 0 {
+		return
+	}
+	copied := slices.Clone(ids)
+	h.rt.Dispatch(func() {
+		for _, cid := range copied {
+			h.app.PatchSessionSummary(cid, func(s *session.Summary) { s.Archived = true })
+		}
+	})
+}
+
 func (h *Host) onSubsessionCreatedUI(sum session.Summary) {
 	if h == nil || h.app == nil {
 		return

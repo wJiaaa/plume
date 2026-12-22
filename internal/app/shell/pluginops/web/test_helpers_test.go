@@ -191,14 +191,15 @@ func (p *fakeBrowserPage) Screenshot(_ context.Context) (deskweb.ScreenshotResul
 }
 
 type fakeWebDriver struct {
-	pngBytes  []byte
-	redirects sync.Map // string -> string
-	clickNav  sync.Map // string -> string
-	titles    sync.Map // string -> string
-	bodies    sync.Map // string -> string
-	previews  sync.Map // snapshotID -> *fakePreviewPage
-	lastPage  atomic.Pointer[fakeBrowserPage]
-	popHook   atomic.Pointer[func(context.Context) (*deskweb.InspectCapture, bool)]
+	pngBytes    []byte
+	redirects   sync.Map // string -> string
+	clickNav    sync.Map // string -> string
+	titles      sync.Map // string -> string
+	bodies      sync.Map // string -> string
+	previews    sync.Map // snapshotID -> *fakePreviewPage
+	lastPage    atomic.Pointer[fakeBrowserPage]
+	createCount atomic.Int32
+	popHook     atomic.Pointer[func(context.Context) (*deskweb.InspectCapture, bool)]
 }
 
 func newFakeWebDriver(t *testing.T) *fakeWebDriver {
@@ -282,6 +283,7 @@ func (d *fakeWebDriver) NewPreviewPage(_ context.Context, req deskweb.PageCreate
 }
 
 func (d *fakeWebDriver) NewBrowserPage(ctx context.Context, req deskweb.BrowserPageCreateRequest) (deskweb.BrowserPageHandle, error) {
+	d.createCount.Add(1)
 	if req.Factory != nil {
 		_, _ = req.Factory(mygo.WebViewOptions{})
 	}

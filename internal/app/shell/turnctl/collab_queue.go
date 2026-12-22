@@ -111,6 +111,12 @@ func (t *Controller) TransferCollabQueueItem(ctx context.Context, parentID, chil
 	var childErr error
 	if store != nil {
 		child, childErr = store.Get(ctx, cid)
+		if _, alreadyPending := t.pendingTransfers.Load(key); !alreadyPending && childErr == nil && child.ID == cid && !child.Archived && child.MessageCount > 0 && t.Sessions != nil {
+			// 仅对有持久化历史的存量子会话预先完成 SQLite 历史水合，避免直接 EnsureSessionView 抢占空壳视图，同时不给新建空会话增加额外 UI 往返。
+			if err := t.Sessions.EnsureSessionLoaded(ctx, cid); err != nil {
+				return err
+			}
+		}
 	}
 	var pending pendingQueueTransfer
 	var source *state.SessionView
@@ -268,7 +274,17 @@ func (t *Controller) deliverCollabQueueItem(pid, cid string, storeChild session.
 		return errors.New("queue item has no content")
 	}
 
-	tv, createdTargetView := a.EnsureSessionView(cid)
+	createdTargetView := false
+	if tv == nil {
+		hasStore := a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil
+		if hasStore && childSum.MessageCount > 0 {
+			if t.Sessions != nil {
+				t.Sessions.ShowSession(cid)
+			}
+			return errors.New("side-chat session is loading history")
+		}
+		tv, createdTargetView = a.EnsureSessionView(cid)
+	}
 	if tv == nil {
 		return errors.New("side-chat session view unavailable")
 	}

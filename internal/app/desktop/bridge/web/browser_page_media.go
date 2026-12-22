@@ -540,6 +540,9 @@ func (p *browserPage) notifyUI() {
 }
 
 func (p *browserPage) notifyMetaUI() {
+	if p.svc != nil && p.svc.browserMgr != nil {
+		p.svc.browserMgr.syncTabMeta(p.SessionID(), p.binding.ResourceID, p)
+	}
 	if p.svc != nil && p.svc.opts.OnBrowserPageMeta != nil {
 		p.svc.opts.OnBrowserPageMeta(p.SessionID(), p.binding.ResourceID)
 		return

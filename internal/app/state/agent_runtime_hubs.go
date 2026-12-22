@@ -105,9 +105,20 @@ type CollabHub struct {
 	ApprovalClaims *statewf.ApprovalClaims
 }
 
-// NewCollabHub 创建并装配完整的协作子域句柄，默认将 Waiters 绑定为内嵌的 Coordinator。
-func NewCollabHub() *CollabHub {
-	coord := delivery.NewCoordinator(delivery.CoordinatorOptions{})
+// NewCollabHub 创建并装配完整的协作子域句柄，dataDir 非空时打开基于 sqlitedb 的持久化 tasks.db，
+// 数据库打开失败时记录日志并安全降级回纯内存账本，默认将 Waiters 绑定为内嵌的 Coordinator。
+func NewCollabHub(dataDir string) *CollabHub {
+	var tasks *delivery.TaskLedger
+	if dir := filepath.Clean(dataDir); dataDir != "" && dir != "." {
+		dbPath := filepath.Join(dir, "tasks.db")
+		opened, err := delivery.OpenTaskLedger(dbPath)
+		if err != nil {
+			log.Printf("plume: open tasks.db (%q) failed, fallback to memory ledger: %v", dbPath, err)
+		} else {
+			tasks = opened
+		}
+	}
+	coord := delivery.NewCoordinator(delivery.CoordinatorOptions{Tasks: tasks})
 	return &CollabHub{
 		Coordinator:    coord,
 		PeerPacer:      guard.NewPeerPacer(),

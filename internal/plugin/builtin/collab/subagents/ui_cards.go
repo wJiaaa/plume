@@ -100,12 +100,29 @@ func (s *subagentsService) listTasksForSession(ctx context.Context, host *plugin
 		}
 		if resp, err := host.Subsessions().ListTasks(ctx, req); err == nil {
 			out := make([]pluginapi.CollabTaskSnapshot, 0, len(resp.Tasks))
+			seen := make(map[string]struct{}, len(resp.Tasks))
 			for _, t := range resp.Tasks {
 				if isSubagentLedgerTask(t) {
 					out = append(out, t)
-					s.cacheTaskSnapshot(t)
+					seen[t.ID] = struct{}{}
 				}
 			}
+			// 宿主列表为权威视图：刷新缓存的同时剔除对应父会话下已删除的陈旧快照。
+			s.mu.Lock()
+			for tid, cached := range s.taskSnapshot {
+				if pid != "" && cached.ParentSessionID != pid {
+					continue
+				}
+				if _, ok := seen[tid]; !ok {
+					delete(s.taskSnapshot, tid)
+				}
+			}
+			for _, t := range out {
+				if strings.TrimSpace(t.ID) != "" {
+					s.taskSnapshot[t.ID] = t
+				}
+			}
+			s.mu.Unlock()
 			return out
 		}
 	}
@@ -143,19 +160,59 @@ func isSubagentLedgerTask(t pluginapi.CollabTaskSnapshot) bool {
 	return true
 }
 
+func (s *subagentsService) evictSessionSnapshots(sid string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.selectedTasks, sid)
+	delete(s.parentEpoch, sid)
+	delete(s.sessionCWD, sid)
+	delete(s.awaitWatches, sid)
+	delete(s.mountedEnv, sid)
+	delete(s.runBySession, sid)
+	for tid, snap := range s.taskSnapshot {
+		if snap.ParentSessionID == sid || snap.ChildSessionID == sid {
+			delete(s.taskSnapshot, tid)
+		}
+	}
+}
+
+func (s *subagentsService) evictCachedTaskByRef(parentSessionID, ref string) {
+	pid := strings.TrimSpace(parentSessionID)
+	q := strings.TrimSpace(ref)
+	if q == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for tid, snap := range s.taskSnapshot {
+		if pid != "" && snap.ParentSessionID != pid {
+			continue
+		}
+		if tid == q || snap.ID == q || snap.ChildSessionID == q || snap.ToolCallID == q {
+			delete(s.taskSnapshot, tid)
+		}
+	}
+}
+
 func (s *subagentsService) lookupTaskByRef(ctx context.Context, host *pluginsdk.Host, parentSessionID, ref string) (pluginapi.CollabTaskSnapshot, bool) {
 	q := strings.TrimSpace(ref)
 	if q == "" {
 		return pluginapi.CollabTaskSnapshot{}, false
 	}
 	if host != nil {
-		if resp, err := host.Subsessions().GetTask(ctx, pluginapi.SubsessionGetTaskRequest{
+		resp, err := host.Subsessions().GetTask(ctx, pluginapi.SubsessionGetTaskRequest{
 			TaskID:          q,
 			ParentSessionID: strings.TrimSpace(parentSessionID),
 			Query:           q,
-		}); err == nil && resp.Found && resp.Task != nil {
-			s.cacheTaskSnapshot(*resp.Task)
-			return *resp.Task, true
+		})
+		if err == nil {
+			if resp.Found && resp.Task != nil {
+				s.cacheTaskSnapshot(*resp.Task)
+				return *resp.Task, true
+			}
+			// 宿主明确返回任务不存在时立即剔除旧缓存，严禁回落内存快照复活已删任务。
+			s.evictCachedTaskByRef(parentSessionID, q)
+			return pluginapi.CollabTaskSnapshot{}, false
 		}
 	}
 
@@ -172,11 +229,6 @@ func (s *subagentsService) lookupTaskByRef(ctx context.Context, host *pluginsdk.
 	}
 	s.mu.Unlock()
 
-	for _, t := range s.listTasksForSession(ctx, host, parentSessionID) {
-		if t.ID == q || t.ChildSessionID == q || t.ToolCallID == q {
-			return t, true
-		}
-	}
 	return pluginapi.CollabTaskSnapshot{}, false
 }
 
@@ -368,13 +420,16 @@ func (s *subagentsService) publishToolCard(ctx context.Context, host *pluginsdk.
 	ref := firstNonEmpty(card.TaskID, card.ToolCallID)
 	snap, found := s.lookupTaskByRef(ctx, host, card.SessionID, ref)
 	if !found {
+		// 宿主已明确查无此任务（如已删除或被回退清理），使用终态占位而非 running，避免历史卡片永久转圈。
 		snap = pluginapi.CollabTaskSnapshot{
 			ID:              firstNonEmpty(card.TaskID, card.SurfaceID),
 			ParentSessionID: card.SessionID,
 			ToolCallID:      card.ToolCallID,
 			Agent:           firstNonEmpty(card.Role, "general"),
 			Description:     card.Desc,
-			State:           pluginapi.CollabTaskStateRunning,
+			State:           pluginapi.CollabTaskStateStopped,
+			StopReason:      "deleted",
+			Resumable:       false,
 		}
 	}
 	det := buildTaskDetails(snap)

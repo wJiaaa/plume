@@ -111,7 +111,7 @@ func (h *Host) BrowserOpen(
 // BrowserAct 在受控浏览器标签页上执行单步读取、用户导航或 Agent 批量交互动作。
 func (h *Host) BrowserAct(
 	ctx context.Context,
-	_ webhost.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebBrowserActRequest,
 ) (pluginapi.WebBrowserActResponse, error) {
 	svc := h.EnsureService()
@@ -121,8 +121,16 @@ func (h *Host) BrowserAct(
 	mgr := svc.BrowserManager()
 	sid := h.resolveBrowserSession(ctx, mgr, req.TabID)
 	poolSID, actor := mgr.ResolveActor(sid, req.AgentID, req.AgentLabel)
+	panelSurfID := h.PanelSurfaceID(cmp.Or(lease.PluginID, webbrowser.PluginID), webbrowser.PanelSlotID)
+	targetInfo, ok := mgr.ResolveTargetTabForActor(poolSID, actor, req.TabID, !req.UserInitiated)
+	if !ok {
+		return pluginapi.WebBrowserActResponse{}, MapWebHostErr(deskweb.ErrTabNotFound)
+	}
 	if req.UserInitiated {
-		info, handle, err := mgr.UserNavigate(ctx, poolSID, req.TabID, req.Action)
+		if err := mgr.BindDormantTabLease(poolSID, targetInfo.ID, ToDeskWebLease(lease), panelSurfID); err != nil {
+			return pluginapi.WebBrowserActResponse{}, MapWebHostErr(err)
+		}
+		info, handle, err := mgr.UserNavigate(ctx, poolSID, targetInfo.ID, req.Action)
 		if err != nil {
 			return pluginapi.WebBrowserActResponse{}, MapWebHostErr(err)
 		}
@@ -136,8 +144,25 @@ func (h *Host) BrowserAct(
 			TotalSteps:     1,
 		}, nil
 	}
+	// 休眠标签在唤醒并创建 WebView 之前先按持久化目标做页面审批预检，避免未获批页面因 Agent 操作提前发出网络请求。
+	if !targetInfo.Loaded {
+		if siteKey, approved := mgr.CheckPageApproved(poolSID, targetInfo.URL, targetInfo.LocalPath); !approved {
+			msg, respURL := formatUnapprovedBrowserPageMessage(siteKey, targetInfo.URL, targetInfo.LocalPath)
+			return pluginapi.WebBrowserActResponse{
+				TabID:   targetInfo.ID,
+				URL:     respURL,
+				Title:   targetInfo.Title,
+				Action:  req.Action,
+				Denied:  true,
+				Message: msg,
+			}, nil
+		}
+	}
+	if err := mgr.BindDormantTabLease(poolSID, targetInfo.ID, ToDeskWebLease(lease), panelSurfID); err != nil {
+		return pluginapi.WebBrowserActResponse{}, MapWebHostErr(err)
+	}
 	isSingleRead := len(req.Steps) == 0 && req.Action == "read"
-	info, handle, err := mgr.ResolveHandleForActor(ctx, poolSID, actor, req.TabID, !isSingleRead)
+	info, handle, err := mgr.ResolveHandleForActor(ctx, poolSID, actor, targetInfo.ID, !isSingleRead)
 	if err != nil {
 		return pluginapi.WebBrowserActResponse{}, MapWebHostErr(err)
 	}
@@ -301,7 +326,7 @@ func (h *Host) BrowserTabs(
 // BrowserViewport 更新指定标签页的视口预设、尺寸与缩放比例。
 func (h *Host) BrowserViewport(
 	ctx context.Context,
-	_ webhost.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebBrowserViewportRequest,
 ) (pluginapi.BrowserTabView, error) {
 	svc := h.EnsureService()
@@ -311,7 +336,15 @@ func (h *Host) BrowserViewport(
 	mgr := svc.BrowserManager()
 	sid := h.resolveBrowserSession(ctx, mgr, req.TabID)
 	poolSID, actor := mgr.ResolveActor(sid, req.AgentID, req.AgentLabel)
-	info, err := mgr.UpdateViewportForActor(ctx, poolSID, actor, req.TabID, toDeskViewport(req.Viewport), req.FromAgent)
+	targetID := req.TabID
+	if targetInfo, ok := mgr.ResolveTargetTabForActor(poolSID, actor, req.TabID, req.FromAgent); ok {
+		targetID = targetInfo.ID
+	}
+	panelSurfID := h.PanelSurfaceID(cmp.Or(lease.PluginID, webbrowser.PluginID), webbrowser.PanelSlotID)
+	if err := mgr.BindDormantTabLease(poolSID, targetID, ToDeskWebLease(lease), panelSurfID); err != nil {
+		return pluginapi.BrowserTabView{}, MapWebHostErr(err)
+	}
+	info, err := mgr.UpdateViewportForActor(ctx, poolSID, actor, targetID, toDeskViewport(req.Viewport), req.FromAgent)
 	if err != nil {
 		return pluginapi.BrowserTabView{}, MapWebHostErr(err)
 	}
@@ -321,7 +354,7 @@ func (h *Host) BrowserViewport(
 // BrowserScreenshot 截取目标标签页 PNG 并存入插件媒体库，可选原子落盘至工作区安全路径。
 func (h *Host) BrowserScreenshot(
 	ctx context.Context,
-	_ webhost.WebLease,
+	lease webhost.WebLease,
 	req pluginapi.WebBrowserScreenshotRequest,
 ) (pluginapi.WebBrowserScreenshotResponse, error) {
 	svc := h.EnsureService()
@@ -331,7 +364,15 @@ func (h *Host) BrowserScreenshot(
 	mgr := svc.BrowserManager()
 	sid := h.resolveBrowserSession(ctx, mgr, req.TabID)
 	poolSID, actor := mgr.ResolveActor(sid, req.AgentID, req.AgentLabel)
-	info, handle, err := mgr.ResolveHandleForActor(ctx, poolSID, actor, req.TabID, false)
+	targetInfo, ok := mgr.ResolveTargetTabForActor(poolSID, actor, req.TabID, true)
+	if !ok {
+		return pluginapi.WebBrowserScreenshotResponse{}, MapWebHostErr(deskweb.ErrTabNotFound)
+	}
+	panelSurfID := h.PanelSurfaceID(cmp.Or(lease.PluginID, webbrowser.PluginID), webbrowser.PanelSlotID)
+	if err := mgr.BindDormantTabLease(poolSID, targetInfo.ID, ToDeskWebLease(lease), panelSurfID); err != nil {
+		return pluginapi.WebBrowserScreenshotResponse{}, MapWebHostErr(err)
+	}
+	info, handle, err := mgr.ResolveHandleForActor(ctx, poolSID, actor, targetInfo.ID, false)
 	if err != nil {
 		return pluginapi.WebBrowserScreenshotResponse{}, MapWebHostErr(err)
 	}

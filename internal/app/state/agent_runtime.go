@@ -429,7 +429,7 @@ func NewRuntime(opts RuntimeOptions) *Runtime {
 	r := &Runtime{
 		UI:         NewUIDispatcher(lifeCtx, opts.Dispatch),
 		Data:       data,
-		Collab:     NewCollabHub(),
+		Collab:     NewCollabHub(opts.DataDir),
 		Ext:        &ExtensionHub{},
 		LifeCtx:    lifeCtx,
 		LifeCancel: lifeCancel,

@@ -318,6 +318,42 @@ func TestPanelProjectionLocalAndProviderNativeAndSelectRPC(t *testing.T) {
 		t.Fatalf("expected valid card.updated publish with MountSeq=7 for mounted tool card")
 	}
 
+	// P1-6: 宿主账本删除任务后，lookupTaskByRef 必须剔除旧缓存返回未命中，
+	// 挂载对应已删历史工具卡不得再伪造 running 占位（必须为 stopped）。
+	savedLocal, _ := fake.getTask(localDet.TaskID)
+	fake.mu.Lock()
+	delete(fake.tasks, localDet.TaskID)
+	fake.mu.Unlock()
+	if err := h.MountUI(pluginapi.UIMountRequest{
+		SurfaceID: "card-deleted-1",
+		SlotID:    ToolCardSlotID,
+		Kind:      pluginapi.UISlotToolCard,
+		SessionID: "parent-1",
+		MountSeq:  8,
+		Context:   json.RawMessage(`{"taskId":"` + localDet.TaskID + `"}`),
+	}); err != nil {
+		t.Fatalf("mount deleted tool card failed: %v", err)
+	}
+	var sawDeletedStopped bool
+	for _, pub := range h.PublishedUIs() {
+		if pub.SurfaceID == "card-deleted-1" && pub.Event == cardUpdatedEvt && pub.MountSeq == 8 {
+			var det TaskToolDetails
+			if err := json.Unmarshal(pub.Payload, &det); err == nil {
+				if det.State == string(pluginapi.CollabTaskStateRunning) {
+					t.Fatalf("deleted task tool card must NOT fabricate running placeholder: %+v", det)
+				}
+				if det.State == string(pluginapi.CollabTaskStateStopped) {
+					sawDeletedStopped = true
+				}
+			}
+		}
+	}
+	if !sawDeletedStopped {
+		t.Fatal("expected deleted task tool card to publish stopped placeholder state")
+	}
+	// 恢复刚删掉的任务以便后续 stop_task 断言继续覆盖。
+	fake.seedTask(savedLocal)
+
 	// 通过 ui.rpc "slot.invoke" 触发 stop_task:<id> 按钮，验证取消任务并落盘为 stopped。
 	if _, err := h.CallUIRPC(pluginapi.UIRPCRequest{
 		SurfaceID: PanelSlotID,

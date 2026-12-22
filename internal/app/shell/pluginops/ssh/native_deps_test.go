@@ -461,4 +461,83 @@ func TestSSHAssistantStoreFailureDisposedReuseAndSendRejectU10(t *testing.T) {
 			t.Fatalf("回落草稿与聚焦状态不符: input=%q set=%v focus=%d", cp.Composer.Input, cp.Composer.PendingDraftSet, focusCount)
 		}
 	})
+
+	t.Run("restart_hydrates_existing_assistant_via_show_session_and_guards_loading_send", func(t *testing.T) {
+		dataDir := t.TempDir()
+		store, err := session.Open(ctx, filepath.Join(dataDir, "sessions.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = store.Close() })
+		existing, err := store.CreateWithOptions(ctx, session.CreateOptions{
+			Owner: opsssh.AssistantOwnerID,
+			Title: "SSH Ops Assistant",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// 模拟重启：Sessions 中已有持久化助手摘要，但 Views 为空。
+		rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir, Store: store})
+		t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+		a := &state.App{
+			RT:       rt,
+			DataDir:  dataDir,
+			Sessions: []session.Summary{existing},
+			Views:    map[string]*state.SessionView{},
+		}
+		var shown []string
+		var directSendCount int
+		h := New(Deps{
+			App:     a,
+			RT:      rt,
+			DataDir: dataDir,
+			ShowSession: func(sid string) {
+				shown = append(shown, sid)
+				v, _ := a.EnsureSessionView(sid)
+				v.Loading = true
+			},
+			SendToAssistantView: func(_ *state.SessionView, _ string, _ commands.Delivery) bool {
+				directSendCount++
+				return true
+			},
+		})
+		t.Cleanup(h.Close)
+
+		// 1. 首次复用存量助手会话必须触发 ShowSession 而非建空壳跳过加载。
+		gotSID := h.ensureAssistantSession()
+		if gotSID != existing.ID {
+			t.Fatalf("应复用持久化 SSH 助手会话 %q，got=%q", existing.ID, gotSID)
+		}
+		if len(shown) != 1 || shown[0] != existing.ID {
+			t.Fatalf("重启后首次获取存量 SSH 助手必须调用 ShowSession 读库，got=%v", shown)
+		}
+
+		// 2. 视图处于 Loading 态时点击诊断不得直插消息（防与历史乱序），应回落写入草稿框；
+		// 若用户已有未发草稿则保留并追加，重复点击同文案不重复拼接。
+		cp := pane.NewChatPane(AssistantPaneID, pane.ModeChild)
+		cp.Composer.Input = "my existing note"
+		withPane := AssistantPane{
+			Pane: func(string) *pane.ChatPane { return cp },
+		}
+		if !h.sendAssistantPrompt(withPane, "df -h") {
+			t.Fatal("Loading 态触发诊断应回落写入草稿并返回 true")
+		}
+		if directSendCount != 0 || cp.Composer.Input != "my existing note\n\ndf -h" {
+			t.Fatalf("Loading 态不得直发且应保留原有草稿追加: direct=%d input=%q", directSendCount, cp.Composer.Input)
+		}
+		cp.Composer.Input = "df -h"
+		if !h.sendAssistantPrompt(withPane, "df -h") || cp.Composer.Input != "df -h" {
+			t.Fatalf("重复点击同诊断文案不应重复拼接: input=%q", cp.Composer.Input)
+		}
+
+		// 3. 水合完成后允许直接投递且不重复调用 ShowSession。
+		a.Views[existing.ID].Loading = false
+		if !h.sendAssistantPrompt(withPane, "uptime") {
+			t.Fatal("水合完成后应直接投递助手消息")
+		}
+		if directSendCount != 1 || len(shown) != 1 {
+			t.Fatalf("水合后应直发一次且不重复 ShowSession: direct=%d shown=%v", directSendCount, shown)
+		}
+	})
 }

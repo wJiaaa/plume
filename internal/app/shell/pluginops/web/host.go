@@ -279,6 +279,17 @@ func (h *Host) AttachRuntime(store *session.Store) func() {
 	return detachFn
 }
 
+// FreezeBrowserTabsPersistence 在应用退出撤销插件租约前先冻结并同步刷出当前有效浏览器标签快照，
+// 防止随后 pluginRT.Close() 回收租约删空内存池时把空集合写回 tabs.json。
+func (h *Host) FreezeBrowserTabsPersistence() {
+	if h == nil {
+		return
+	}
+	if svc := h.svc.Load(); svc != nil && svc.BrowserManager() != nil {
+		svc.BrowserManager().FlushAndStopTabsPersistence()
+	}
+}
+
 // Close 幂等停止全部检视轮询、解绑后台搜索渲染器、撤销运行时订阅、关闭 deskweb.Service 并清理局部通知订阅。
 // 关闭后禁止再次创建新的 deskweb.Service。
 func (h *Host) Close() {

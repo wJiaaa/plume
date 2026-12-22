@@ -73,6 +73,7 @@ func (a *app) wirePluginOpsHosts() {
 				ReleaseAll:    cp.ReleaseAll,
 			}
 		},
+		ShowSession: a.sessions.ShowSession,
 		SendToAssistantView: func(view *state.SessionView, text string, deliver commands.Delivery) bool {
 			return a.turns.SendMessageToViewWithDelivery(view, false, text, nil, nil, deliver, false)
 		},

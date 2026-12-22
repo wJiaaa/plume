@@ -27,17 +27,19 @@ type ParentQueueOps interface {
 	Steer(ctx context.Context, fromPlugin string, req pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error)
 	Clear(ctx context.Context, req pluginapi.ParentEnqueueClearRequest) (pluginapi.ParentEnqueueClearResponse, error)
 	List(ctx context.Context, req pluginapi.ParentEnqueueListRequest) (pluginapi.ParentEnqueueListResponse, error)
-	CascadeParentTruncated(ctx context.Context, parentID string) (ParentCascadeResult, error)
+	CascadeParentTruncated(ctx context.Context, parentID string, removedToolCallIDs []string) (ParentCascadeResult, error)
 	CascadeSideChatTruncated(ctx context.Context, parentID, childID string, removedToolCallIDs []string) (ParentCascadeResult, error)
 	CascadeParentDeleted(ctx context.Context, sessionID string) (ParentCascadeResult, error)
 }
 
-// ParentCascadeResult 汇总父会话截断或删除级联清理事务取消的任务、停跑的子会话与清空的队列条目 ID。
+// ParentCascadeResult 汇总父会话截断或删除级联清理事务取消/移除的任务、停跑与归档的子会话以及清空的队列条目 ID。
 type ParentCascadeResult struct {
-	SessionID         string
-	CancelledTaskIDs  []string
-	StoppedSessionIDs []string
-	ClearedQueueIDs   []string
+	SessionID          string
+	CancelledTaskIDs   []string
+	RemovedTaskIDs     []string
+	StoppedSessionIDs  []string
+	ArchivedSessionIDs []string
+	ClearedQueueIDs    []string
 }
 
 // ParentQueueConfig 配置 DefaultParentQueueOps 所需的会话库、任务账本、UI 队列同步与空转推泵回调。
@@ -271,16 +273,36 @@ func (p *DefaultParentQueueOps) List(ctx context.Context, req pluginapi.ParentEn
 	}, nil
 }
 
-// CascadeParentTruncated 在父会话撤回/编辑截断时联动取消 TaskLedger 活跃任务（并停跑子会话）+ 清空父会话关联协作排队项。
-func (p *DefaultParentQueueOps) CascadeParentTruncated(ctx context.Context, parentID string) (ParentCascadeResult, error) {
+// CascadeParentTruncated 在父会话撤回/编辑截断时联动移除被撤回回合的历史及活跃任务（按 removedToolCallIDs）、
+// 归档对应本地子会话避免起始面板兜底回显、取消其余活跃任务（并停跑子会话）+ 清空父会话关联协作排队项。
+func (p *DefaultParentQueueOps) CascadeParentTruncated(ctx context.Context, parentID string, removedToolCallIDs []string) (ParentCascadeResult, error) {
 	pid := strings.TrimSpace(parentID)
 	res := ParentCascadeResult{SessionID: pid}
 	if p == nil || pid == "" {
 		return res, nil
 	}
 	if p.cfg.TaskLedger != nil {
+		var toStop []delivery.TaskRecord
+		if len(removedToolCallIDs) > 0 {
+			removed := p.cfg.TaskLedger.PruneTruncatedToolCalls(pid, removedToolCallIDs)
+			archivedSeen := map[string]bool{}
+			for _, rec := range removed {
+				res.RemovedTaskIDs = append(res.RemovedTaskIDs, rec.ID)
+				if rec.StopReason == delivery.TaskStopParentTruncated {
+					toStop = append(toStop, rec)
+				}
+				cid := strings.TrimSpace(rec.ChildSessionID)
+				if cid != "" && !rec.IsProviderNative() && !archivedSeen[cid] && p.cfg.Store != nil {
+					archivedSeen[cid] = true
+					if _, archErr := p.cfg.Store.SetArchived(ctx, cid, true); archErr == nil {
+						res.ArchivedSessionIDs = append(res.ArchivedSessionIDs, cid)
+					}
+				}
+			}
+		}
 		cancelled := p.cfg.TaskLedger.OnSessionTruncated(pid)
-		res.CancelledTaskIDs, res.StoppedSessionIDs = p.stopTasksChildren(ctx, cancelled, "")
+		toStop = append(toStop, cancelled...)
+		res.CancelledTaskIDs, res.StoppedSessionIDs = p.stopTasksChildren(ctx, toStop, "")
 	}
 	if p.cfg.Store != nil {
 		removed, _, err := p.removeMatchingQueueItems(ctx, pid, isCollabQueueItem)

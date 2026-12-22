@@ -740,10 +740,21 @@ func TestParentQueueAll5ActionsAndCascadeCleanup(t *testing.T) {
 		t.Fatalf("unexpected clear resp: %s uiQueue=%d err=%v", raw, len(uiQueue), err)
 	}
 
-	// 4. CascadeParentTruncated: 取消父会话活跃任务、停跑子会话、清空协作排队项，保留用户排队项与他人任务。
+	// 4. CascadeParentTruncated: 按 removedToolCallIDs 清除已撤回回合的历史已完结任务并归档子会话，
+	// 取消其余父会话活跃任务、停跑子会话、清空协作排队项，保留用户排队项与他人任务。
+	retractedChild, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		ParentID: parent.ID, Owner: "plume.subagents", Title: "retracted child",
+	})
+	if err != nil {
+		t.Fatalf("create retracted child: %v", err)
+	}
 	if _, err := store.Enqueue(ctx, parent.ID, session.QueueItem{ID: "user-q-1", Text: "human note", Origin: "user"}); err != nil {
 		t.Fatalf("enqueue user item: %v", err)
 	}
+	_ = ledger.Upsert(delivery.TaskRecord{
+		ID: "t-retracted-done", ParentSessionID: parent.ID, ChildSessionID: retractedChild.ID,
+		ToolCallID: "tc-retracted-1", State: delivery.TaskDone,
+	})
 	_ = ledger.Upsert(delivery.TaskRecord{
 		ID: "t-local", ParentSessionID: parent.ID, ChildSessionID: child.ID, State: delivery.TaskRunning,
 	})
@@ -754,9 +765,19 @@ func TestParentQueueAll5ActionsAndCascadeCleanup(t *testing.T) {
 		ID: "t-other", ParentSessionID: otherParent.ID, State: delivery.TaskRunning,
 	})
 
-	truncRes, err := pq.CascadeParentTruncated(ctx, parent.ID)
+	truncRes, err := pq.CascadeParentTruncated(ctx, parent.ID, []string{"tc-retracted-1"})
 	if err != nil {
 		t.Fatalf("CascadeParentTruncated failed: %v", err)
+	}
+	if len(truncRes.RemovedTaskIDs) != 1 || truncRes.RemovedTaskIDs[0] != "t-retracted-done" ||
+		!slices.Equal(truncRes.ArchivedSessionIDs, []string{retractedChild.ID}) {
+		t.Fatalf("expected retracted task removed and child archived: %+v", truncRes)
+	}
+	if _, exists := ledger.Get("t-retracted-done"); exists {
+		t.Fatal("retracted completed task must be removed from TaskLedger")
+	}
+	if archSum, getErr := store.Get(ctx, retractedChild.ID); getErr != nil || !archSum.Archived {
+		t.Fatalf("retracted child session must be archived: sum=%+v err=%v", archSum, getErr)
 	}
 	if len(truncRes.CancelledTaskIDs) != 2 || !slices.Equal(truncRes.StoppedSessionIDs, []string{child.ID}) || len(truncRes.ClearedQueueIDs) != 1 {
 		t.Fatalf("unexpected truncate cascade result: %+v", truncRes)

@@ -77,6 +77,33 @@ func (m *BrowserManager) TryResolveHandle(sessionID, tabID string) (TabInfo, Bro
 	return info, h, needsReload, true
 }
 
+// ResolveTargetTabForActor 按与 ResolveHandleForActor 相同的用户/Agent 视角规则解析目标标签只读快照，
+// 供宿主在唤醒休眠 WebView 之前统一完成租约重绑与页面审批预检，避免租约与执行落到不同标签。
+func (m *BrowserManager) ResolveTargetTabForActor(
+	sessionID string, actor AgentActor, tabID string, forAgent bool,
+) (TabInfo, bool) {
+	sid, normActor := m.ResolveActor(sessionID, actor.ID, actor.Label)
+	pool := m.loadState().sessions[sid]
+	if pool == nil || len(pool.tabs) == 0 {
+		return TabInfo{}, false
+	}
+	targetID := strings.TrimSpace(tabID)
+	if targetID == "" {
+		if forAgent {
+			targetID = firstNonEmptyString(pool.agentTabs[normActor.ID], pool.agentActiveID)
+		} else {
+			targetID = pool.userActiveID
+		}
+	}
+	t := findTab(pool, targetID)
+	if t == nil {
+		t = pool.tabs[len(pool.tabs)-1]
+	}
+	info, h := tabToInfo(pool, t)
+	hydrateTabInfoFromHandle(&info, h)
+	return info, true
+}
+
 func (m *BrowserManager) promoteSurfaceMountSeq(lease Lease, surfaceID string, newSeq uint64) {
 	var toPromote []interface{ promoteMountSeq(uint64) }
 	m.mutate(func(next *browserManagerState) bool {
@@ -147,6 +174,9 @@ func (m *BrowserManager) SwitchTabForActor(sessionID string, actor AgentActor, t
 		return TabInfo{}, ErrTabNotFound
 	}
 	hydrateTabInfoFromHandle(&info, h)
+	if !forAgent {
+		m.persistTabsAsync()
+	}
 	m.notifyChange()
 	return info, nil
 }
@@ -224,6 +254,7 @@ func (m *BrowserManager) CloseTab(sessionID, tabID string) error {
 	if handle != nil {
 		handle.Close()
 	}
+	m.persistTabsAsync()
 	m.notifyChange()
 	return nil
 }
@@ -252,6 +283,7 @@ func (m *BrowserManager) UpdateViewportForActor(ctx context.Context, sessionID s
 		t.viewport = norm
 		return true
 	})
+	m.persistTabsAsync()
 	m.notifyChange()
 	updated, _ := m.TabInfoByID(sid, info.ID)
 	return updated, nil
@@ -281,22 +313,40 @@ func (m *BrowserManager) syncTabMeta(sid, tabID string, h BrowserPageHandle) {
 	}
 	u := strings.TrimSpace(h.URL())
 	title := strings.TrimSpace(h.Title())
+	var resolvedHTTP *ResolvedTarget
+	if u != "" && !strings.HasPrefix(u, LocalScheme+"://") && !isBlankOrUncommittedURL(u) {
+		var dataDir string
+		if m.tabsStore != nil {
+			dataDir = m.tabsStore.dataDir
+		}
+		if res, err := ResolveTarget(u, PolicyOptions{DataDir: dataDir}); err == nil && res.Kind == TargetHTTP {
+			resolvedHTTP = &res
+		}
+	}
+	metaChanged := false
 	m.mutate(func(next *browserManagerState) bool {
+		metaChanged = false
 		t := findTab(next.sessions[sid], tabID)
 		if t == nil {
 			return false
 		}
-		changed := false
-		if u != "" && !strings.HasPrefix(u, LocalScheme+"://") && t.url != u {
+		if u != "" && !strings.HasPrefix(u, LocalScheme+"://") && !isBlankOrUncommittedURL(u) && t.url != u {
 			t.url = u
-			changed = true
+			// 页内跳转更新 http/https 目标，确保 LRU 休眠或重启后回到最新浏览页而非初始入口页。
+			if t.target.Kind == TargetHTTP && resolvedHTTP != nil {
+				t.target = *resolvedHTTP
+			}
+			metaChanged = true
 		}
 		if title != "" && t.title != title {
 			t.title = title
-			changed = true
+			metaChanged = true
 		}
-		return changed
+		return metaChanged
 	})
+	if metaChanged {
+		m.persistTabsAsync()
+	}
 }
 
 func (m *BrowserManager) defaultViewport() ViewportSpec {

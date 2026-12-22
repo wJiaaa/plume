@@ -48,6 +48,9 @@ func (t *managedTab) clone() *managedTab {
 				cp.leases[k] = &lv
 			}
 		}
+	} else {
+		// 租约清空后可能残留非 nil 空 map，必须显式归一为 nil，避免克隆快照与后续写入共享可变 map。
+		cp.leases = nil
 	}
 	return &cp
 }
@@ -73,6 +76,7 @@ type sessionPool struct {
 	agentActiveID string
 	agentTabs     map[string]string
 	lastTouched   int64
+	restoredOnly  bool
 }
 
 func (p *sessionPool) clone() *sessionPool {
@@ -82,6 +86,7 @@ func (p *sessionPool) clone() *sessionPool {
 		agentActiveID: p.agentActiveID,
 		agentTabs:     maps.Clone(p.agentTabs),
 		lastTouched:   p.lastTouched,
+		restoredOnly:  p.restoredOnly,
 	}
 	if cp.agentTabs == nil {
 		cp.agentTabs = map[string]string{}
@@ -152,6 +157,7 @@ func (s *browserManagerState) clone() *browserManagerState {
 type BrowserManager struct {
 	svc           *Service
 	settings      *BrowserSettingsStore
+	tabsStore     *BrowserTabsStore
 	driverPtr     atomic.Pointer[PageDriver]
 	st            atomic.Pointer[browserManagerState]
 	touchSeq      atomic.Int64
@@ -246,6 +252,7 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 	m.mutate(func(next *browserManagerState) bool {
 		prep, existingHandle, prepErr = PreparedOpenTab{}, nil, nil
 		pool := ensurePool(next, sid)
+		pool.restoredOnly = false
 		pool.lastTouched = m.touchSeq.Add(1)
 		if fromAgent {
 			next.turnActive[sid] = true
@@ -325,6 +332,7 @@ func (m *BrowserManager) PrepareOpenTabForActor(
 	if existingHandle != nil {
 		hydrateTabInfoFromHandle(&prep.Info, existingHandle)
 	}
+	m.persistTabsAsync()
 	m.notifyChange()
 	return prep, nil
 }
@@ -351,6 +359,7 @@ func (m *BrowserManager) CompleteOpenTab(ctx context.Context, prep PreparedOpenT
 		handle.SetAgentMode(prep.fromAgent)
 	}
 	m.syncTabMeta(prep.sessionID, prep.tabID, handle)
+	m.persistTabsAsync()
 	m.notifyChange()
 	info, _ := m.TabInfoByID(prep.sessionID, prep.tabID)
 	return info, handle, nil
@@ -536,9 +545,13 @@ func (m *BrowserManager) ensureTabHandle(
 				factory, _ = m.svc.resolveSurfaceFactory(binding.Lease, binding.SurfaceID)
 			}
 		}
-		h, err := drv.NewBrowserPage(ctx, BrowserPageCreateRequest{
-			Binding: binding, Target: curTarget, PolicyOpts: polOpts, Factory: factory, FromAgent: fromAgent,
-		})
+		var h BrowserPageHandle
+		err := validateLocalHTMLBeforeWake(curTarget, polOpts)
+		if err == nil {
+			h, err = drv.NewBrowserPage(ctx, BrowserPageCreateRequest{
+				Binding: binding, Target: curTarget, PolicyOpts: polOpts, Factory: factory, FromAgent: fromAgent,
+			})
+		}
 
 		var (
 			rolledBack, stale, retryGen bool

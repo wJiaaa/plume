@@ -452,6 +452,19 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 	} else {
 		chatPane.SessionID = opts.SessionID
 	}
+	if sid := opts.SessionID; sid != "" && a.Views[sid] == nil && cp.host != nil && cp.host.EnsureSessionLoaded != nil {
+		loadFn := cp.host.EnsureSessionLoaded
+		if c := ui.Current(); c != nil {
+			// 因为 ShowSession 会创建视图并通知对话域信号，所以放到下一拍执行，避免构建体内同步写信号。
+			c.Post(func() {
+				if a.Views[sid] == nil {
+					loadFn(sid)
+				}
+			})
+		} else {
+			loadFn(sid)
+		}
+	}
 	chatPane.Composer.PlaceholderOverride = opts.Placeholder
 	chatPane.Child = pane.ChildHooks{
 		ReadOnly:           opts.ReadOnly,
@@ -570,6 +583,11 @@ func (cp *ChildPane) buildCustomChildPaneBody(
 			return 2
 		}
 		if opts.EmptySlot != nil && (sv == nil || !sv.Loading) {
+			if sv == nil && cp.host != nil && cp.host.EnsureSessionLoaded != nil {
+				if sum, ok := a.FindSession(chatPane.SessionID); ok && sum.MessageCount > 0 {
+					return 0
+				}
+			}
 			return 1
 		}
 		return 0

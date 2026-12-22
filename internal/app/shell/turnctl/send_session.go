@@ -58,6 +58,14 @@ func (t *Controller) SendToSession(sessionID, text string, deliver commands.Deli
 		return "", errors.New("target session is busy and cannot accept message")
 	}
 	if sid != "" && v == nil {
+		hasStore := a.RT != nil && a.RT.Data != nil && a.RT.Data.Store != nil
+		if sum, ok := a.FindSession(sid); hasStore && ok && sum.MessageCount > 0 {
+			// 存量有历史会话严禁直接 EnsureSessionView 占空壳，先触发正式水合由调用方或外层等待后重试。
+			if t.Sessions != nil {
+				t.Sessions.ShowSession(sid)
+			}
+			return "", errors.New("target session is loading history")
+		}
 		v, createdView = a.EnsureSessionView(sid)
 		if v == nil {
 			return "", errors.New("target session view unavailable")

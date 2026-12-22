@@ -249,7 +249,8 @@ func (acc *TurnAcc) applyToolEventLocked(ctx context.Context, ev pluginapi.Engin
 		}
 		call := tc.callBlock()
 		acc.fileObs.RecordToolStartIfNeeded(call)
-		subPost := acc.subagentPostFn(ev.Kind, id, tc.name, tc.input, "", false)
+		// 使用 callBlock 规整后的入参，确保仅通过 tool_use_delta 增量传递参数的外部引擎也能完整入账。
+		subPost := acc.subagentPostFn(ev.Kind, id, tc.name, call.Input, "", false)
 		return combinePostFns(subPost, func() {
 			callIf(acc.cb.OnToolStart, call)
 		})
@@ -284,7 +285,7 @@ func (acc *TurnAcc) applyToolEventLocked(ctx context.Context, ev pluginapi.Engin
 			flushPost = acc.flushCompletedPendingStepsLocked(ctx)
 		}
 		call := tc.callBlock()
-		subPost := acc.subagentPostFn("tool_done", id, tc.name, tc.input, out, ev.IsError)
+		subPost := acc.subagentPostFn("tool_done", id, tc.name, call.Input, out, ev.IsError)
 		return combinePostFns(subPost, combinePostFns(flushPost, func() { callIf2(acc.cb.OnToolDone, call, tr) }))
 	}
 	return nil

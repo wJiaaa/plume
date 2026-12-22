@@ -78,6 +78,8 @@ type Deps struct {
 	PluginRuntime func() *pluginruntime.Runtime
 	// NewAssistantPane 为单次 SSH 页面挂载构造专属运维助手子窗格句柄（主线程调用）。
 	NewAssistantPane func() AssistantPane
+	// ShowSession 触发存量助手会话从持久化存储异步水合（主线程调用）。
+	ShowSession func(sessionID string)
 	// SendToAssistantView 向运维助手会话视图投递消息；返回 false 时由宿主回落写入窗格草稿（主线程调用）。
 	SendToAssistantView func(view *state.SessionView, text string, deliver commands.Delivery) bool
 }
@@ -91,6 +93,7 @@ type Host struct {
 	dataDir             string
 	pluginRT            func() *pluginruntime.Runtime
 	newAssistantPane    func() AssistantPane
+	showSession         func(sessionID string)
 	sendToAssistantView func(view *state.SessionView, text string, deliver commands.Delivery) bool
 
 	mgr     atomic.Pointer[pluginui.Manager]
@@ -123,6 +126,7 @@ func New(deps Deps) *Host {
 		dataDir:             strings.TrimSpace(deps.DataDir),
 		pluginRT:            deps.PluginRuntime,
 		newAssistantPane:    deps.NewAssistantPane,
+		showSession:         deps.ShowSession,
 		sendToAssistantView: deps.SendToAssistantView,
 		hostCtx:             hostCtx,
 		cancel:              cancel,

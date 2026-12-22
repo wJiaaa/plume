@@ -683,3 +683,67 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 		})
 	}
 }
+
+func TestChildPaneTriggersEnsureSessionLoadedWithoutEmptyFlash(t *testing.T) {
+	a := newWiringTestApp()
+	a.Prefs.ReduceMotion = "on"
+	const sid = "child-persisted-1"
+	a.Sessions = []session.Summary{{
+		ID:           sid,
+		Title:        "重启恢复子会话",
+		Owner:        "plume.side-chat",
+		MessageCount: 2,
+	}}
+
+	var loadedIDs []string
+	var emptyShown int
+	h := &Host{
+		EnsureSessionLoaded: func(id string) {
+			loadedIDs = append(loadedIDs, id)
+			a.Views[id] = &state.SessionView{
+				Id: id,
+				Messages: []*state.ChatMessage{
+					{Id: 1, Seq: 0, Mine: true, Text: "重启前的侧聊问题", Done: true},
+					{Id: 2, Seq: 1, Mine: false, Text: "重启前的侧聊回答", Done: true},
+				},
+			}
+			a.Signals.Notify(kit.DomainChat)
+		},
+	}
+	child := NewChildPane(h)
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 1)
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			child.Build(a, ChildPaneOptions{
+				PaneID:    "sidechat-persisted",
+				SessionID: sid,
+				Width:     360,
+				Height:    520,
+				EmptySlot: func() {
+					emptyShown++
+					ui.Text("EMPTY_FLASH_SENTINEL")
+				},
+			})
+		})
+	}, 360, 520)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+
+	tt.Frame()
+	tt.Frame()
+	if emptyShown != 0 {
+		t.Fatalf("有历史消息的子会话水合期间不应闪现 EmptySlot，emptyShown=%d", emptyShown)
+	}
+	if len(loadedIDs) != 1 || loadedIDs[0] != sid {
+		t.Fatalf("ChildPane 挂载未加载子会话应触发一次 EnsureSessionLoaded(%q)，got=%v", sid, loadedIDs)
+	}
+	if !tt.HasText("重启前的侧聊回答") {
+		t.Fatalf("水合完成后应渲染历史消息，画面=%q", tt.Texts())
+	}
+	tt.Frame()
+	if len(loadedIDs) != 1 {
+		t.Fatalf("已加载视图重绘不应重复触发 EnsureSessionLoaded，got=%v", loadedIDs)
+	}
+	assertCleanReactive(t, tt)
+}

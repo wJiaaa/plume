@@ -323,12 +323,29 @@ func applyTaskUpdate(rec *delivery.TaskRecord, req pluginapi.SubsessionUpdateTas
 		rec.ChildSessionID = cid
 	}
 	if req.State != "" {
-		rec.State = delivery.TaskState(req.State)
+		prevState := rec.State
+		nextState := delivery.TaskState(req.State)
+		rec.State = nextState
+		if prevState.IsTerminal() && nextState.IsActive() {
+			// 从终态（如重启中断 stopped/interrupted 或 failed）续跑回活跃态时，清空上一轮终态残留字段。
+			rec.StopReason = ""
+			rec.Error = ""
+			rec.FinishedAt = 0
+			rec.ResultText = ""
+			rec.Yielded = nil
+			rec.YieldWarnings = nil
+			rec.CurrentActivity = ""
+		}
 		if rec.State == delivery.TaskRunning && rec.StartedAt == 0 {
 			rec.StartedAt = nowMs
 		}
-		if rec.State.IsTerminal() && rec.FinishedAt == 0 {
-			rec.FinishedAt = nowMs
+		if rec.State.IsTerminal() {
+			if !prevState.IsTerminal() || rec.FinishedAt == 0 {
+				rec.FinishedAt = nowMs
+			}
+			if rec.State == delivery.TaskDone && strings.TrimSpace(req.StopReason) == "" {
+				rec.StopReason = delivery.TaskStopDone
+			}
 		}
 	}
 	if r := strings.TrimSpace(req.StopReason); r != "" {

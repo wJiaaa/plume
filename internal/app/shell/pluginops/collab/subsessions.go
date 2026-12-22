@@ -223,6 +223,9 @@ func (h *Host) SendParentSync(ctx context.Context, parentID, text string, delive
 	if h == nil || h.turns == nil {
 		return "", errors.New("turn controller unavailable")
 	}
+	if err := h.ensureHydratedSession(ctx, parentID); err != nil {
+		return "", err
+	}
 	var (
 		turnID  string
 		sendErr error
@@ -247,16 +250,23 @@ func (h *Host) StartSubsessionTurn(ctx context.Context, req subsessions.Subsessi
 	parentID := strings.TrimSpace(req.ParentSessionID)
 	parentHarness := ""
 	isTopLevelSpawn := false
+	childHasHistory := false
 	if h.rt.Data != nil && h.rt.Data.Store != nil {
 		store := h.rt.Data.Store
 		if childSum, err := store.Get(ctx, sid); err == nil {
 			isTopLevelSpawn = !childSum.IsChild() && !childSum.IsSubsession() && childSum.SessionKind() == session.SessionKindTop
 			parentID = cmp.Or(parentID, strings.TrimSpace(childSum.ParentID()))
+			childHasHistory = childSum.MessageCount > 0
 		}
 		if parentID != "" && !isTopLevelSpawn {
 			if parentSum, err := store.Get(ctx, parentID); err == nil {
 				parentHarness = strings.TrimSpace(parentSum.HarnessID)
 			}
+		}
+	}
+	if childHasHistory {
+		if err := h.ensureHydratedSession(ctx, sid); err != nil {
+			return "", err
 		}
 	}
 	var (
@@ -273,9 +283,9 @@ func (h *Host) StartSubsessionTurn(ctx context.Context, req subsessions.Subsessi
 			runErr = err
 			return
 		}
-		view, created := h.app.EnsureSessionView(sid)
-		if view == nil {
-			runErr = fmt.Errorf("collab: session view unavailable for %q", sid)
+		view, created, viewErr := h.acquireSessionViewForTurnOnUI(sid)
+		if viewErr != nil {
+			runErr = viewErr
 			return
 		}
 		// 因为这一轮的基础权限档位在下面发轮时从界面侧会话摘要读，所以启动方新给的档位（已落库）要先同步过来。
@@ -521,7 +531,9 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 					parentID, childID = strings.TrimSpace(sum.ParentSessionID), sid
 					_, err = parentQ.CascadeSideChatTruncated(ctx, parentID, childID, copiedIDs)
 				} else {
-					_, err = parentQ.CascadeParentTruncated(ctx, sid)
+					var truncRes capext.ParentCascadeResult
+					truncRes, err = parentQ.CascadeParentTruncated(ctx, sid, copiedIDs)
+					h.patchArchivedSessionsAsync(truncRes.ArchivedSessionIDs)
 				}
 				h.InvokeRunningPluginUIRPC(ctx, collabsidechat.PluginID, collabsidechat.PanelSlotID, parentID, collabsidechat.RPCSessionTruncated, map[string]any{
 					"sessionId":          sid,
