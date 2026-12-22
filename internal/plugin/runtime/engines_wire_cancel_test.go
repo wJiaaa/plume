@@ -37,10 +37,10 @@ func TestNormalizeEngineTurnErr(t *testing.T) {
 		t.Fatalf("expected pluginapi.CodeDeadlineExceeded preserved, got %+v", perr)
 	}
 
-	// 3. 调用方 ctx 未超时（如插件侧 idle_timeout/max_duration）不得误判为调用方 DeadlineExceeded 或 Canceled。
-	idleErr := pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "engine turn idle timeout exceeded")
-	gotIdle := normalizeEngineTurnErr(context.Background(), idleErr)
-	if errors.Is(gotIdle, context.DeadlineExceeded) || errors.Is(gotIdle, context.Canceled) {
-		t.Fatalf("plugin idle timeout must not wrap caller context sentinels, got %v", gotIdle)
+	// 3. 调用方 ctx 未超时（如插件自身返回的上游超时错误）不得误判为调用方 DeadlineExceeded 或 Canceled。
+	upstreamTimeoutErr := pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "upstream provider timed out")
+	gotUpstream := normalizeEngineTurnErr(context.Background(), upstreamTimeoutErr)
+	if errors.Is(gotUpstream, context.DeadlineExceeded) || errors.Is(gotUpstream, context.Canceled) {
+		t.Fatalf("plugin upstream timeout must not wrap caller context sentinels, got %v", gotUpstream)
 	}
 }

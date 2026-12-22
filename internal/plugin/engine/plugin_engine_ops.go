@@ -65,7 +65,8 @@ func (e *PluginTurnEngine) CompactSession(ctx context.Context, req CompactReques
 	if !ok {
 		return CompactResult{}, fmt.Errorf("plugin engine provider %q not found", cmp.Or(e.cfg.AgentID, e.cfg.Model.ProviderID))
 	}
-	ctx = cmp.Or(ctx, context.Background())
+	ctx, cancel := ensureDefaultDeadline(ctx, DefaultCompactTimeout)
+	defer cancel()
 	store := e.resolveStore(nil)
 	cwd := strings.TrimSpace(req.CWD)
 	if cwd == "" && store != nil {
@@ -155,7 +156,8 @@ func (e *PluginTurnEngine) GenerateTitle(ctx context.Context, sessionID, firstTe
 	if !ok {
 		return "", fmt.Errorf("plugin engine provider %q not found", cmp.Or(e.cfg.AgentID, e.cfg.Model.ProviderID))
 	}
-	ctx = cmp.Or(ctx, context.Background())
+	ctx, cancel := ensureDefaultDeadline(ctx, AutoTitleTimeout)
+	defer cancel()
 	turnID := NextTurnID("eng-title", sid)
 	sem := make(chan struct{}, 1)
 	var eventTitle string
@@ -195,7 +197,8 @@ func (e *PluginTurnEngine) RunOneshotText(ctx context.Context, sessionID, cwd, m
 	if !ok {
 		return "", pluginapi.EngineTurnUsage{}, fmt.Errorf("plugin engine provider %q not found", cmp.Or(e.cfg.AgentID, e.cfg.Model.ProviderID))
 	}
-	ctx = cmp.Or(ctx, context.Background())
+	ctx, cancel := ensureDefaultDeadline(ctx, DefaultOneshotTimeout)
+	defer cancel()
 	sid := strings.TrimSpace(sessionID)
 	if sid == "" {
 		// 脱离会话场景（如从项目菜单直接打开 Git 生成提交说明）分配临时隔离协议 ID，绝不写入会话库。

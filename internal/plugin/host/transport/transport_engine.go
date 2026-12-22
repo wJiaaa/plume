@@ -1,12 +1,10 @@
-// transport_engine.go 实现 v2.1 外部智能体引擎 RPC/流式回合续期传输与 process.stdio_event 宿主通知派发。
+// transport_engine.go 实现 v2.1 外部智能体引擎流式回合传输、入站能力级联取消与 process.stdio_event 宿主通知派发。
 package transport
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
-	"sync"
-	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
@@ -39,7 +37,9 @@ func (t *HostTransport) ListEngineModels(ctx context.Context, req pluginapi.Engi
 	return pluginapi.DecodeEngineModelsResponse(respBody)
 }
 
-// StartEngineTurn 发起外部引擎流式回合（engine.turn_start），按 turnId 路由 engine.turn_event 并滑动续期活动计时器。
+// StartEngineTurn 发起外部引擎流式回合（engine.turn_start）并按 turnId 路由 engine.turn_event。
+// 外部引擎回合属于长生命周期交互会话，不施加传输层空闲超时或墙钟硬上限；
+// 终止仅由插件终态回包、进程存活/心跳断连（closedCh）或调用方 ctx（用户取消/辅助动作 deadline）驱动。
 func (t *HostTransport) StartEngineTurn(ctx context.Context, req pluginapi.EngineTurnRequest, onEvent func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -58,14 +58,11 @@ func (t *HostTransport) StartEngineTurn(ctx context.Context, req pluginapi.Engin
 		return pluginapi.EngineTurnResult{}, err
 	}
 
-	hardMs := t.engineTurnHardBudgetMs(ctx)
-	if hardMs <= 0 {
+	// 因为 v2 线协议要求每个请求帧携带合法范围的 timeoutMs，所以此处按调用方 ctx 或 MaxTimeoutMs 填充帧头；
+	// 该字段不用于在宿主传输层或插件 SDK 侧启动墙钟硬杀计时器。
+	envTimeoutMs := EffectiveBudgetMs(ctx, pluginapi.MaxTimeoutMs)
+	if envTimeoutMs <= 0 {
 		return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "engine turn deadline exceeded")
-	}
-	hardDur := time.Duration(hardMs) * time.Millisecond
-	idleDur := t.engineTurnIdleBudget()
-	if hardDur < idleDur {
-		idleDur = hardDur
 	}
 
 	t.sendReqMu.Lock()
@@ -89,7 +86,6 @@ func (t *HostTransport) StartEngineTurn(ctx context.Context, req pluginapi.Engin
 		reqID:      reqID,
 		sessionID:  req.SessionID,
 		onEvent:    onEvent,
-		renewCh:    make(chan struct{}, 1),
 		turnCtx:    turnCtx,
 		turnCancel: turnCancel,
 	}
@@ -102,7 +98,7 @@ func (t *HostTransport) StartEngineTurn(ctx context.Context, req pluginapi.Engin
 		Kind:      pluginapi.KindRequest,
 		ID:        reqID,
 		Op:        pluginapi.OpEngineTurnStart,
-		TimeoutMs: hardMs,
+		TimeoutMs: envTimeoutMs,
 		Body:      raw,
 	}
 	if enqErr := t.writer.enqueue(env, false); enqErr != nil {
@@ -125,7 +121,7 @@ func (t *HostTransport) StartEngineTurn(ctx context.Context, req pluginapi.Engin
 		t.mu.Unlock()
 	}()
 
-	return t.awaitEngineTurnResult(ctx, reqID, req.TurnID, req.SessionID, respCh, entry.renewCh, turnCancel, idleDur, hardDur)
+	return t.awaitEngineTurnResult(ctx, reqID, req.TurnID, req.SessionID, respCh, turnCancel)
 }
 
 func (t *HostTransport) cleanupFailedEngineTurnSend(reqID, turnID string, entry *activeEngineTurn) (bool, *pluginapi.Error) {
@@ -141,71 +137,14 @@ func (t *HostTransport) cleanupFailedEngineTurnSend(reqID, turnID string, entry 
 	return closedNow, termErr
 }
 
-func (t *HostTransport) engineTurnHardBudgetMs(ctx context.Context) int {
-	fallbackMs := pluginapi.MaxTimeoutMs
-	if t != nil && t.engineTurnHardTimeout > 0 {
-		if customMs := int(t.engineTurnHardTimeout / time.Millisecond); customMs > 0 && customMs < fallbackMs {
-			fallbackMs = customMs
-		}
-	}
-	return EffectiveBudgetMs(ctx, fallbackMs)
-}
-
-func stopAndDrainTimer(tm *time.Timer) {
-	if tm == nil {
-		return
-	}
-	if !tm.Stop() {
-		select {
-		case <-tm.C:
-		default:
-		}
-	}
-}
-
 func (t *HostTransport) awaitEngineTurnResult(
 	ctx context.Context,
 	reqID string,
 	turnID string,
 	sessionID string,
 	respCh <-chan hostCallResult,
-	renewCh <-chan struct{},
 	turnCancel context.CancelFunc,
-	idleDur time.Duration,
-	hardDur time.Duration,
 ) (pluginapi.EngineTurnResult, error) {
-	idleTimer := time.NewTimer(idleDur)
-	defer idleTimer.Stop()
-	hardTimer := time.NewTimer(hardDur)
-	defer hardTimer.Stop()
-	hardCh := hardTimer.C
-	hardRemaining := hardDur
-	hardStartedAt := time.Now()
-	hardPaused := false
-
-	// 人工审批、提问或宿主带外工具挂起期间同步暂停 hardTimer，并在结束后按剩余预算恢复，
-	// 防止用户长时间审阅 Plan/Diff 时 30 分钟硬超时误杀活跃回合。
-	syncHardTimer := func() {
-		hasCap := t.engineTurnHasActiveCap(turnID)
-		if hasCap && !hardPaused {
-			elapsed := time.Since(hardStartedAt)
-			hardRemaining -= elapsed
-			if hardRemaining < 0 {
-				hardRemaining = 0
-			}
-			stopAndDrainTimer(hardTimer)
-			hardCh = nil
-			hardPaused = true
-			return
-		}
-		if !hasCap && hardPaused {
-			hardStartedAt = time.Now()
-			hardTimer.Reset(hardRemaining)
-			hardCh = hardTimer.C
-			hardPaused = false
-		}
-	}
-
 	abortTurn := func(reason string) {
 		if turnCancel != nil {
 			turnCancel()
@@ -220,52 +159,29 @@ func (t *HostTransport) awaitEngineTurnResult(
 		_ = t.handleLocalAbort(reqID, nil, nil)
 	}
 
-	for {
+	select {
+	case resp := <-respCh:
+		if resp.err != nil {
+			return pluginapi.EngineTurnResult{}, resp.err
+		}
+		return pluginapi.DecodeEngineTurnResult(resp.body)
+	case <-t.closedCh:
 		select {
 		case resp := <-respCh:
 			if resp.err != nil {
 				return pluginapi.EngineTurnResult{}, resp.err
 			}
 			return pluginapi.DecodeEngineTurnResult(resp.body)
-		case <-renewCh:
-			stopAndDrainTimer(idleTimer)
-			idleTimer.Reset(idleDur)
-			syncHardTimer()
-		case <-t.closedCh:
-			select {
-			case resp := <-respCh:
-				if resp.err != nil {
-					return pluginapi.EngineTurnResult{}, resp.err
-				}
-				return pluginapi.DecodeEngineTurnResult(resp.body)
-			default:
-				return pluginapi.EngineTurnResult{}, t.terminalErr()
-			}
-		case <-ctx.Done():
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				abortTurn("deadline_exceeded")
-				return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "engine turn deadline exceeded")
-			}
-			abortTurn("cancelled")
-			return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeCancelled, "engine turn cancelled")
-		case <-idleTimer.C:
-			if t.engineTurnHasActiveCap(turnID) {
-				idleTimer.Reset(idleDur)
-				syncHardTimer()
-				continue
-			}
-			abortTurn("idle_timeout")
-			return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "engine turn idle timeout exceeded")
-		case <-hardCh:
-			if t.engineTurnHasActiveCap(turnID) {
-				hardRemaining = 0
-				hardCh = nil
-				hardPaused = true
-				continue
-			}
-			abortTurn("max_duration")
-			return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "engine turn maximum duration exceeded")
+		default:
+			return pluginapi.EngineTurnResult{}, t.terminalErr()
 		}
+	case <-ctx.Done():
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			abortTurn("deadline_exceeded")
+			return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "engine turn deadline exceeded")
+		}
+		abortTurn("cancelled")
+		return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeCancelled, "engine turn cancelled")
 	}
 }
 
@@ -335,85 +251,27 @@ func (t *HostTransport) handleEngineTurnEvent(raw json.RawMessage) {
 	}
 	t.mu.Lock()
 	entry := t.engineTurns[ev.TurnID]
-	var (
-		onEvent func(pluginapi.EngineTurnEvent)
-		renewCh chan struct{}
-	)
+	var onEvent func(pluginapi.EngineTurnEvent)
 	if entry != nil && (entry.sessionID == "" || entry.sessionID == ev.SessionID) {
 		onEvent = entry.onEvent
-		renewCh = entry.renewCh
 	}
 	t.mu.Unlock()
 
-	if renewCh != nil {
-		select {
-		case renewCh <- struct{}{}:
-		default:
-		}
-	}
 	if onEvent != nil {
 		onEvent(ev)
 	}
 }
 
-// HoldEngineTurnActivity 在宿主带外工具（如 mcpbridge）执行期间暂停对应外部引擎回合的空闲计时并在结束时续期。
-func (t *HostTransport) HoldEngineTurnActivity(turnID string) func() {
-	entry := t.beginEngineTurnCap(turnID)
-	if entry == nil {
-		return func() {}
-	}
-	var once sync.Once
-	return func() {
-		once.Do(func() { t.endEngineTurnCap(entry) })
-	}
-}
-
-func (t *HostTransport) beginEngineTurnCap(turnID string) *activeEngineTurn {
+func (t *HostTransport) engineTurnCtx(turnID string) context.Context {
 	if turnID == "" {
 		return nil
 	}
 	t.mu.Lock()
 	entry := t.engineTurns[turnID]
-	var renewCh chan struct{}
+	var turnCtx context.Context
 	if entry != nil {
-		entry.activeCaps++
-		renewCh = entry.renewCh
+		turnCtx = entry.turnCtx
 	}
 	t.mu.Unlock()
-	if renewCh != nil {
-		select {
-		case renewCh <- struct{}{}:
-		default:
-		}
-	}
-	return entry
-}
-
-func (t *HostTransport) endEngineTurnCap(entry *activeEngineTurn) {
-	if entry == nil {
-		return
-	}
-	t.mu.Lock()
-	if entry.activeCaps > 0 {
-		entry.activeCaps--
-	}
-	renewCh := entry.renewCh
-	t.mu.Unlock()
-	if renewCh != nil {
-		select {
-		case renewCh <- struct{}{}:
-		default:
-		}
-	}
-}
-
-func (t *HostTransport) engineTurnHasActiveCap(turnID string) bool {
-	if turnID == "" {
-		return false
-	}
-	t.mu.Lock()
-	entry := t.engineTurns[turnID]
-	active := entry != nil && entry.activeCaps > 0
-	t.mu.Unlock()
-	return active
+	return turnCtx
 }

@@ -688,3 +688,81 @@ func TestTurnEngineUnifiedGenerateTitleAndCompactPersistence(t *testing.T) {
 		t.Fatalf("CompactSession did not persist normalized context: rec=%+v err=%v", persisted, err)
 	}
 }
+
+func TestPluginTurnEngineDefaultDeadlinesForAuxOpsOnly(t *testing.T) {
+	st := openTestStore(t)
+	sum, err := st.Create(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		gotAction      string
+		gotHasDeadline bool
+		gotDeadline    time.Time
+	)
+	runner := newTestRunner()
+	runner.onRun = func(runCtx context.Context, _ string, req pluginapi.EngineTurnRequest, _ func(pluginapi.EngineTurnEvent)) (pluginapi.EngineTurnResult, error) {
+		gotAction = req.Action
+		gotDeadline, gotHasDeadline = runCtx.Deadline()
+		if req.Action == "title" {
+			return pluginapi.EngineTurnResult{StopReason: "done", Text: "短标题"}, nil
+		}
+		return pluginapi.EngineTurnResult{StopReason: "done", Text: "ok"}, nil
+	}
+	eng := NewPluginTurnEngine(PluginEngineConfig{
+		Runner: runner,
+		Deps:   Deps{Store: st},
+		Model:  ModelSpec{AgentID: "eng-a", ProviderID: "eng-a", ModelID: "m1"},
+	})
+
+	// 1. 交互主回合（Action == ""）在调用方未设置 deadline 时不得附加任何默认墙钟截止。
+	if _, err := eng.RunTurn(context.Background(), nil, agent.TurnRequest{
+		SessionID: sum.ID,
+		Text:      "run long background job",
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatalf("RunTurn failed: %v", err)
+	}
+	if gotAction != "" || gotHasDeadline {
+		t.Fatalf("interactive RunTurn must not add default deadline: action=%q hasDeadline=%v", gotAction, gotHasDeadline)
+	}
+
+	// 2. title / oneshot / compact 在无 deadline ctx 时必须各自补齐合理缺省 deadline。
+	checkAuxDefault := func(name string, wantDur time.Duration, invoke func(context.Context) error) {
+		t.Helper()
+		before := time.Now()
+		if err := invoke(context.Background()); err != nil {
+			t.Fatalf("%s failed: %v", name, err)
+		}
+		if !gotHasDeadline {
+			t.Fatalf("%s must attach default deadline when caller ctx has none", name)
+		}
+		rem := gotDeadline.Sub(before)
+		if rem < wantDur-2*time.Second || rem > wantDur+2*time.Second {
+			t.Fatalf("%s default deadline remaining = %v, want ~%v", name, rem, wantDur)
+		}
+	}
+	checkAuxDefault("GenerateTitle", AutoTitleTimeout, func(c context.Context) error {
+		_, err := eng.GenerateTitle(c, sum.ID, "请帮我生成标题")
+		return err
+	})
+	checkAuxDefault("RunOneshotText", DefaultOneshotTimeout, func(c context.Context) error {
+		_, _, err := eng.RunOneshotText(c, sum.ID, "", "m1", "sys", "user")
+		return err
+	})
+	checkAuxDefault("CompactSession", DefaultCompactTimeout, func(c context.Context) error {
+		_, err := eng.CompactSession(c, CompactRequest{SessionID: sum.ID, Manual: true})
+		return err
+	})
+
+	// 3. 调用方已设置更短 deadline 时必须原样尊重，不得拉长覆盖。
+	shortCtx, shortCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer shortCancel()
+	wantDL, _ := shortCtx.Deadline()
+	if _, err := eng.CompactSession(shortCtx, CompactRequest{SessionID: sum.ID, Manual: true}); err != nil {
+		t.Fatalf("CompactSession with caller deadline failed: %v", err)
+	}
+	if !gotHasDeadline || !gotDeadline.Equal(wantDL) {
+		t.Fatalf("CompactSession must preserve caller deadline: got=(%v,%v) want=%v", gotHasDeadline, gotDeadline, wantDL)
+	}
+}

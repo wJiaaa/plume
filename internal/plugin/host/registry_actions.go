@@ -4,6 +4,7 @@ package pluginhost
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 	"plume/internal/plugin/host/steward"
 	"plume/internal/plugin/host/transport"
+	"plume/internal/plugin/host/trust"
 )
 
 type mountUIResult struct {
@@ -482,27 +484,90 @@ func (h *Host) ListEngineModels(ctx context.Context, pluginID string, req plugin
 	)
 }
 
-// StartEngineTurn 在工具通道按需拉起插件并发起外部引擎流式回合执行（engine.turn_start），
-// 期间将 turnID 绑定到执行实例以支持热重载后经 ep.retired 精准排空路由。
+// StartEngineTurn 在工具通道按需拉起插件并发起外部引擎流式回合执行（engine.turn_start）：
+// 仅对冷启动握手施加有界启动超时；回合进入流式执行后完全跟随调用方 ctx、进程存活与控制通道心跳，
+// 不施加传输层空闲超时或墙钟硬上限，期间将 turnID 绑定到执行实例以支持热重载后经 ep.retired 精准排空路由。
 func (h *Host) StartEngineTurn(
 	ctx context.Context,
 	pluginID string,
 	req pluginapi.EngineTurnRequest,
 	onEvent func(pluginapi.EngineTurnEvent),
 ) (pluginapi.EngineTurnResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if req.TurnID == "" || req.SessionID == "" || req.EngineID == "" {
 		return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "turnId, sessionId and engineId are required")
 	}
-	if _, err := h.resolveTurnInst(pluginID, "", req.EngineID, true, false); err != nil {
+	ep, err := h.lookupExternal(pluginID)
+	if err != nil {
 		return pluginapi.EngineTurnResult{}, err
 	}
-	return dispatchChannelRPC(h, ctx, pluginID, slotTool, pluginapi.MaxTimeoutMs, "engt", func(c context.Context, inst *runningInstance) (pluginapi.EngineTurnResult, error) {
-		if berr := inst.plugin.bindTurn(req.TurnID, inst); berr != nil {
-			return pluginapi.EngineTurnResult{}, berr
-		}
-		defer inst.plugin.unbindTurn(req.TurnID, inst)
-		return inst.transport.StartEngineTurn(c, req, onEvent)
-	})
+	ep.mu.Lock()
+	cand, cerr := ep.checkCallableLocked()
+	var candSnap trust.DiscoveredPlugin
+	if cerr == nil {
+		cerr = checkEngineDecl(cand.Manifest.Engines, req.EngineID)
+	}
+	if cerr == nil {
+		candSnap = *cand
+	}
+	ep.mu.Unlock()
+	if cerr != nil {
+		return pluginapi.EngineTurnResult{}, cerr
+	}
+	if _, lerr := h.selectLauncherFor(&candSnap); lerr != nil {
+		return pluginapi.EngineTurnResult{}, lerr
+	}
+	if perr := checkPreAbortedContext(ctx); perr != nil {
+		return pluginapi.EngineTurnResult{}, transport.ToHostPluginErr(perr, pluginapi.CodeCancelled)
+	}
+	isProbe, cbErr := ep.acquireBreakerProbe()
+	if cbErr != nil {
+		return pluginapi.EngineTurnResult{}, cbErr
+	}
+	// 仅对冷启动与握手施加有界超时，避免阻塞启动阶段；实例就绪后流式回合本体直接受调用方 ctx 约束。
+	startCtx, cancelStart := context.WithTimeout(ctx, defaultAutoStartTimeout)
+	inst, startErr := ep.ensureReadyInstance(ctx, startCtx, isProbe)
+	cancelStart()
+	if startErr != nil {
+		return pluginapi.EngineTurnResult{}, startErr
+	}
+	if cerr := checkEngineDecl(inst.manifest.Engines, req.EngineID); cerr != nil {
+		ep.finishNeutralProbe(isProbe)
+		return pluginapi.EngineTurnResult{}, cerr
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
+		ep.finishNeutralProbe(isProbe)
+		return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeCancelled, "engine turn cancelled before dispatch")
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		ep.finishNeutralProbe(isProbe)
+		return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeDeadlineExceeded, "engine turn deadline exceeded before dispatch")
+	}
+	if !inst.tryAcquireTool() {
+		ep.finishNeutralProbe(isProbe)
+		return pluginapi.EngineTurnResult{}, pluginapi.NewError(pluginapi.CodeBusy, "plugin tool concurrency limit reached")
+	}
+	if berr := inst.plugin.bindTurn(req.TurnID, inst); berr != nil {
+		inst.releaseTool(false)
+		ep.finishNeutralProbe(isProbe)
+		return pluginapi.EngineTurnResult{}, berr
+	}
+	defer inst.plugin.unbindTurn(req.TurnID, inst)
+
+	res, callErr := inst.transport.StartEngineTurn(ctx, req, onEvent)
+	if callErr != nil {
+		inst.releaseTool(false)
+		perr := transport.ToHostPluginErr(callErr, pluginapi.CodeHandlerError)
+		userCancelled := errors.Is(ctx.Err(), context.Canceled) && perr.Code == pluginapi.CodeCancelled
+		// 外部引擎回合的调用方取消或超时不计入进程级基础设施熔断，仅进程退出与协议违规计入熔断。
+		ep.recordCallOutcome(inst, isProbe, callErr, userCancelled, false, fmt.Sprintf("engt:%s:%d", ep.id, h.clock.Now().UnixNano()))
+		return pluginapi.EngineTurnResult{}, perr
+	}
+	ep.recordCallSuccess(isProbe)
+	inst.releaseTool(true)
+	return res, nil
 }
 
 // SteerEngineTurn 优先按 turnInst[turnID]（含已退居 ep.retired 的旧代际实例）向运行中回合追加指令。
@@ -540,16 +605,4 @@ func (h *Host) CancelEngineTurn(pluginID string, body pluginapi.EngineTurnCancel
 		return err
 	}
 	return inst.transport.CancelEngineTurn(body)
-}
-
-// HoldEngineTurnActivity 在宿主带外工具（如 mcpbridge）执行期间暂停对应外部引擎回合的空闲计时并续期。
-func (h *Host) HoldEngineTurnActivity(pluginID, turnID string) func() {
-	if h == nil || h.closed.Load() || turnID == "" {
-		return func() {}
-	}
-	inst, err := h.resolveTurnInst(pluginID, turnID, "", false, false)
-	if err != nil || inst == nil || inst.transport == nil {
-		return func() {}
-	}
-	return inst.transport.HoldEngineTurnActivity(turnID)
 }
