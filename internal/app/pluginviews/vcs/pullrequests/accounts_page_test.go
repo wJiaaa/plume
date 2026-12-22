@@ -430,3 +430,71 @@ func TestAccountsSwitchToggleRollbackDeleteConfirmAndGestures(t *testing.T) {
 	}
 	assertCleanAccountsSignals(t, tester)
 }
+
+func TestAccountsPageShowsPerAccountErrorAndClearsAfterResave(t *testing.T) {
+	const errMsg = "已保存的个人访问令牌无法解密（可能因主密钥变更），请在「设置 › 代码托管」中编辑账号重新填写"
+	accounts := []acctAccountView{{
+		ID:       "acc-1",
+		Platform: acctPlatformGitHub,
+		BaseURL:  "https://github.com",
+		Label:    "Work GH",
+		Username: "alice",
+		Enabled:  true,
+		HasToken: true,
+	}}
+	acctErrs := map[string]string{"acc-1": errMsg}
+
+	h := &acctMockHarness{}
+	h.handler = func(method string, _ json.RawMessage, done func(json.RawMessage, error)) {
+		switch method {
+		case acctRPCList:
+			done(acctMustJSON(t, map[string]any{
+				"accounts":      accounts,
+				"accountErrors": acctErrs,
+			}), nil)
+		case acctRPCSave:
+			acctErrs = nil
+			done(acctMustJSON(t, map[string]any{
+				"accounts":      accounts,
+				"accountErrors": acctErrs,
+			}), nil)
+		}
+	}
+
+	view := h.makeView(pluginsurface.View{
+		PluginID:  "plume.pull-requests",
+		SlotID:    "settings",
+		SurfaceID: "settings",
+	})
+	pal := theme.Compute(false, theme.AccentBlue, 0.5)
+	pal.Reduced = true
+	tester := ui.NewTester(func() {
+		theme.With(pal, func() {
+			BuildAccounts(view)
+		})
+	}, 840, 680)
+	t.Cleanup(tester.Close)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.Frame()
+
+	if !tester.HasText(errMsg) {
+		t.Fatalf("代码托管设置页账号卡片应展示该账号的解封错误提示，texts=%v", tester.Texts())
+	}
+
+	// 模拟用户编辑账号并重新填写 PAT 保存后，卡片错误提示应立即清除。
+	m := locales.In("zh-Hans")
+	acctClickAccessByRoleAndName(t, tester, ui.RoleButton, m.PrSettingsEditAccount())
+	tester.Frame()
+	acctClickTextInputByLabel(t, tester, m.PrSettingsToken())
+	tester.Type("ghp_resaved_valid_token_999")
+	tester.Frame()
+	if err := tester.Click(m.PrSettingsVerifyAndSave()); err != nil {
+		t.Fatalf("点击验证并保存失败：%v", err)
+	}
+	tester.Frame()
+	if tester.HasText(errMsg) {
+		t.Fatalf("重新保存有效 PAT 后账号卡片上的旧错误提示应清除，texts=%v", tester.Texts())
+	}
+	assertCleanAccountsSignals(t, tester)
+}

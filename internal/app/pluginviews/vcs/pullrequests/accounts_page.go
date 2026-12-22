@@ -166,6 +166,7 @@ func (st *accountsViewState) buildAccountCard(
 
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 	inkMuted := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
+	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
 	enabledSig := ui.NewSignal(initAcct.Enabled)
 	firstSync := true
 	ui.Watch(func() bool { return readAcct().Enabled }, func(next, _ bool) {
@@ -211,6 +212,17 @@ func (st *accountsViewState) buildAccountCard(
 				ui.Text(func() string { return readAcct().subtitle() }).Style(
 					s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true),
 				)
+				ui.DynamicOn(func() string {
+					_ = st.revSig.Get()
+					return st.accountError(acctID)
+				}, func(errMsg string) {
+					if errMsg == "" {
+						return
+					}
+					ui.Text(errMsg).Style(
+						s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(danger),
+					)
+				})
 			})
 
 			ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {

@@ -7,11 +7,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 )
 
@@ -172,6 +174,12 @@ func (s *Store) TokenForEnabled(ctx context.Context, host *pluginsdk.Host, accou
 
 	plain, err := host.Secrets().Unseal(ctx, sealed)
 	if err != nil {
+		var perr *pluginapi.Error
+		if errors.As(err, &perr) && perr.Code == pluginapi.CodePermissionDenied &&
+			!strings.Contains(strings.ToLower(perr.Message), "is not granted") {
+			// 因为主密钥变更或缺失导致解封失败时宿主统一返回 CodePermissionDenied，所以包装为需重填 PAT 的可操作错误。
+			return acct, "", fmt.Errorf("%w: %w", ErrTokenUnavailable, ErrTokenUndecryptable)
+		}
 		return acct, "", fmt.Errorf("%w: %s", ErrTokenUnavailable, RedactText(err.Error(), sealed))
 	}
 	tok := strings.TrimSpace(plain)

@@ -305,12 +305,27 @@ func TestSecretsVaultPluginIsolationAndNilVault(t *testing.T) {
 		t.Fatalf("unexpected unseal: %s err=%v", rawPlain, err)
 	}
 
-	// 插件 B 不得解密插件 A 加密的密文。
+	// 插件 B 不得解密插件 A 加密的密文，且报错应说明包含主密钥变更/缺失或插件不匹配。
 	_, crossErr := r.Invoke(ctx, capgate.Request{
 		Caller: callerB, Capability: pluginapi.CapSecretsUnseal, Action: "unseal",
 		Payload: mustRaw(t, map[string]string{"sealed": sealed.Sealed}),
 	})
 	assertPluginErrCode(t, crossErr, pluginapi.CodePermissionDenied)
+	if !strings.Contains(crossErr.Error(), "master key") {
+		t.Fatalf("secrets.unseal failure should clarify master key / ownership causes, got %v", crossErr)
+	}
+
+	// 新数据目录缺少主密钥（或主密钥切换后）解封旧密文，同样返回 CodePermissionDenied 且说明可能为主密钥变更或缺失。
+	emptyDir := t.TempDir()
+	rEmpty := New(Config{DataDir: emptyDir, Vault: vault.New(emptyDir)})
+	_, missingKeyErr := rEmpty.Invoke(ctx, capgate.Request{
+		Caller: callerA, Capability: pluginapi.CapSecretsUnseal, Action: "unseal",
+		Payload: mustRaw(t, map[string]string{"sealed": sealed.Sealed}),
+	})
+	assertPluginErrCode(t, missingKeyErr, pluginapi.CodePermissionDenied)
+	if !strings.Contains(missingKeyErr.Error(), "master key") {
+		t.Fatalf("missing master key unseal should clarify reason, got %v", missingKeyErr)
+	}
 }
 
 func TestStorageOnStateChangedCallback(t *testing.T) {

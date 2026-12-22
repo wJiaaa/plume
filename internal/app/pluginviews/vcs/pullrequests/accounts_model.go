@@ -201,7 +201,8 @@ func (a acctAccountView) subtitle() string {
 }
 
 type acctListResp struct {
-	Accounts []acctAccountView `json:"accounts"`
+	Accounts      []acctAccountView `json:"accounts"`
+	AccountErrors map[string]string `json:"accountErrors,omitempty"`
 }
 
 type accountsViewState struct {
@@ -209,12 +210,13 @@ type accountsViewState struct {
 	deps AccountsDeps
 
 	// 以下均为 UI 主线程独占状态（严禁加锁）。
-	disposed     bool
-	listGen      uint64
-	accounts     []acctAccountView
-	editor       *accountsEditorState
-	deleteTarget *acctAccountView
-	toggleBusy   map[string]bool
+	disposed      bool
+	listGen       uint64
+	accounts      []acctAccountView
+	accountErrors map[string]string
+	editor        *accountsEditorState
+	deleteTarget  *acctAccountView
+	toggleBusy    map[string]bool
 
 	revSig     *ui.Signal[uint64]
 	overlayRev *ui.Signal[uint64]
@@ -223,11 +225,12 @@ type accountsViewState struct {
 
 func newAccountsViewState(v pluginsurface.View) *accountsViewState {
 	return &accountsViewState{
-		view:       v,
-		toggleBusy: make(map[string]bool),
-		revSig:     ui.NewSignal[uint64](0),
-		overlayRev: ui.NewSignal[uint64](0),
-		errSig:     ui.NewSignal(""),
+		view:          v,
+		accountErrors: make(map[string]string),
+		toggleBusy:    make(map[string]bool),
+		revSig:        ui.NewSignal[uint64](0),
+		overlayRev:    ui.NewSignal[uint64](0),
+		errSig:        ui.NewSignal(""),
 	}
 }
 
@@ -256,9 +259,22 @@ func (st *accountsViewState) bumpOverlay() {
 	st.overlayRev.Set(st.overlayRev.Peek() + 1)
 }
 
-func (st *accountsViewState) applyAccountsList(list []acctAccountView) {
-	st.accounts = append([]acctAccountView(nil), list...)
+func (st *accountsViewState) applyAccountsResp(resp acctListResp) {
+	st.accounts = append([]acctAccountView(nil), resp.Accounts...)
+	clear(st.accountErrors)
+	for k, v := range resp.AccountErrors {
+		if msg := strings.TrimSpace(v); msg != "" {
+			st.accountErrors[k] = msg
+		}
+	}
 	st.bumpRev()
+}
+
+func (st *accountsViewState) accountError(id string) string {
+	if st == nil || st.accountErrors == nil {
+		return ""
+	}
+	return st.accountErrors[strings.TrimSpace(id)]
 }
 
 func (st *accountsViewState) findAccount(id string) (acctAccountView, bool) {
@@ -290,7 +306,7 @@ func (st *accountsViewState) loadAccounts() {
 			return
 		}
 		st.errSig.Set("")
-		st.applyAccountsList(resp.Accounts)
+		st.applyAccountsResp(resp)
 	})
 }
 
@@ -335,7 +351,7 @@ func (st *accountsViewState) setAccountEnabled(id string, next bool, swSig *ui.S
 			return
 		}
 		st.errSig.Set("")
-		st.applyAccountsList(resp.Accounts)
+		st.applyAccountsResp(resp)
 	})
 }
 
@@ -361,7 +377,7 @@ func (st *accountsViewState) deleteAccount(id string) {
 			return
 		}
 		st.errSig.Set("")
-		st.applyAccountsList(resp.Accounts)
+		st.applyAccountsResp(resp)
 	})
 }
 

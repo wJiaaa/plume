@@ -333,6 +333,190 @@ func TestWorkspaceOriginPinningAndReadStatePersistencePrune(t *testing.T) {
 	}
 }
 
+func TestRedactTextPreservesPlainTokenStatusWords(t *testing.T) {
+	// 正常英文状态词不得被误判为认证头凭据而替换成 [secret]。
+	plainCases := []string{
+		"pullrequests: token unavailable: permission_denied: secret cannot be unsealed",
+		"token expired while refreshing pull requests",
+	}
+	for _, tc := range plainCases {
+		got := RedactText(tc)
+		if got != tc {
+			t.Fatalf("正常报错文本被误脱敏：in=%q got=%q", tc, got)
+		}
+	}
+
+	// 真实凭据形态（Authorization: token ... / KV token=... / Bearer / 已知前缀 / 活跃 PAT）仍须全量脱敏。
+	secretCases := []struct {
+		input  string
+		active string
+		secret string
+	}{
+		{input: "Authorization: token gitea_secret_12345", secret: "gitea_secret_12345"},
+		{input: "token=plain_secret_value_123", secret: "plain_secret_value_123"},
+		{input: "Bearer tok_secret_abcdef12", secret: "tok_secret_abcdef12"},
+		{input: "bad token ghp_1234567890abcdef1234", secret: "ghp_1234567890abcdef1234"},
+		{input: "bad token custom_raw_pat_9988", active: "custom_raw_pat_9988", secret: "custom_raw_pat_9988"},
+	}
+	for _, tc := range secretCases {
+		got := RedactText(tc.input, tc.active)
+		if strings.Contains(got, tc.secret) || !strings.Contains(got, RedactedPlaceholder) {
+			t.Fatalf("真实凭据未被脱敏：in=%q got=%q", tc.input, got)
+		}
+	}
+}
+
+func TestUnsealPermissionDeniedFriendlyGuidanceAndClearOnResave(t *testing.T) {
+	const (
+		acctID       = "acc-unseal"
+		oldCipher    = "plume-sealed:v1:old-keychain-cipher"
+		freshPAT     = "ghp_fresh_resaved_token_1234567890"
+		freshEncoded = testCustomSealPrefix + "fresh"
+	)
+
+	seededAcct := Account{
+		ID:       acctID,
+		Platform: PlatformGitHub,
+		BaseURL:  "https://github.com",
+		Label:    "Work",
+		Username: "alice",
+		Enabled:  true,
+	}
+
+	makeHarness := func(locale string) *plugintest.Harness {
+		srv, _ := NewServer(pluginapi.Identity{})
+		opts := []plugintest.Option{
+			plugintest.WithAllCapabilities(),
+			plugintest.WithStore(map[string]any{
+				accountsKVKey:          accountsKVDoc{Version: 1, Accounts: []Account{seededAcct}},
+				SealedTokenKey(acctID): oldCipher,
+			}),
+			plugintest.WithCapabilityHandler(pluginapi.CapSecretsSeal, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+				raw, _ := json.Marshal(map[string]string{"sealed": freshEncoded})
+				return pluginapi.CapabilityResult{Data: raw}, nil
+			}),
+			plugintest.WithCapabilityHandler(pluginapi.CapSecretsUnseal, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+				var in struct {
+					Sealed string `json:"sealed"`
+				}
+				_ = json.Unmarshal(req.Payload, &in)
+				if in.Sealed == freshEncoded {
+					raw, _ := json.Marshal(map[string]string{"plaintext": freshPAT})
+					return pluginapi.CapabilityResult{Data: raw}, nil
+				}
+				return pluginapi.CapabilityResult{}, pluginapi.NewError(
+					pluginapi.CodePermissionDenied,
+					"secret cannot be unsealed (master key changed, missing, or owned by another plugin)",
+				)
+			}),
+			plugintest.WithFetchHandler(func(_ context.Context, req pluginsdk.FetchRequest) (pluginsdk.FetchResult, error) {
+				if strings.HasSuffix(req.URL, "/user") {
+					return pluginsdk.FetchResult{Status: 200, Body: `{"login":"alice","name":"Alice"}`}, nil
+				}
+				if strings.Contains(req.URL, "/search/issues") {
+					return pluginsdk.FetchResult{Status: 200, Body: `{"items":[]}`}, nil
+				}
+				return pluginsdk.FetchResult{Status: 404, Body: `{}`}, nil
+			}),
+		}
+		h := plugintest.New(t, srv, opts...)
+		if locale != "" {
+			if err := h.EmitStateSync(pluginapi.StateSyncBody{
+				Scope: pluginapi.StateScopeLocale,
+				Data:  mustMarshalJSON(t, map[string]string{"locale": locale}),
+			}); err != nil {
+				t.Fatalf("EmitStateSync locale(%q) failed: %v", locale, err)
+			}
+		}
+		return h
+	}
+
+	// 1. 中文界面：解封失败应给出可操作中文提示，绝不透出 token [secret] 或原始 permission_denied。
+	zhH := makeHarness("zh-CN")
+	if _, err := zhH.CallUIRPC(pluginapi.UIRPCRequest{
+		SurfaceID: RailPageID,
+		Method:    pluginapi.DiffWorkspaceRPCList,
+		Args:      json.RawMessage(`{"refresh":true}`),
+	}); err != nil {
+		t.Fatalf("refresh failed: %v", err)
+	}
+	listRaw, err := zhH.CallUIRPC(pluginapi.UIRPCRequest{
+		SurfaceID: settingsSlotID,
+		Method:    rpcAccountsList,
+		Args:      json.RawMessage(`{}`),
+	})
+	if err != nil {
+		t.Fatalf("pr.accounts.list failed: %v", err)
+	}
+	var listResp accountsListResponse
+	if err := json.Unmarshal(listRaw.Result, &listResp); err != nil {
+		t.Fatalf("decode accounts list: %v", err)
+	}
+	zhErr := listResp.AccountErrors[acctID]
+	if !strings.Contains(zhErr, "设置 › 代码托管") || strings.Contains(zhErr, "[secret]") || strings.Contains(zhErr, "permission_denied") {
+		t.Fatalf("中文解封失败应给出重填 PAT 引导，got=%q", zhErr)
+	}
+
+	toolRes, err := zhH.CallTool(ToolReadPullRequest, map[string]any{
+		"account_id": acctID,
+		"repo":       "org/app",
+		"number":     1,
+	})
+	if err != nil || !toolRes.Result.IsError || !strings.Contains(toolRes.Result.Content, "设置 › 代码托管") {
+		t.Fatalf("工具读取遇解封失败也应给出清晰中文引导，got res=%+v err=%v", toolRes.Result, err)
+	}
+
+	// 2. 重填新 PAT 验证并保存（同地址、同用户名）：返回结果应立即清掉旧 AccountErrors，随后刷新零错误。
+	saveRaw, err := zhH.CallUIRPC(pluginapi.UIRPCRequest{
+		SurfaceID: settingsSlotID,
+		Method:    rpcAccountsSave,
+		Args: mustMarshalJSON(t, map[string]any{
+			"id":       acctID,
+			"platform": string(PlatformGitHub),
+			"baseUrl":  "https://github.com",
+			"label":    "Work",
+			"token":    freshPAT,
+			"enabled":  true,
+		}),
+	})
+	if err != nil {
+		t.Fatalf("re-save account with fresh PAT failed: %v", err)
+	}
+	var saveResp accountsListResponse
+	if err := json.Unmarshal(saveRaw.Result, &saveResp); err != nil {
+		t.Fatalf("decode save resp: %v", err)
+	}
+	if saveResp.AccountErrors[acctID] != "" {
+		t.Fatalf("重填有效 PAT 保存后应立即清空该账号旧错误，got=%+v", saveResp.AccountErrors)
+	}
+
+	// 3. 英文界面：给出英文可操作引导。
+	enH := makeHarness("en-US")
+	if _, err := enH.CallUIRPC(pluginapi.UIRPCRequest{
+		SurfaceID: RailPageID,
+		Method:    pluginapi.DiffWorkspaceRPCList,
+		Args:      json.RawMessage(`{"refresh":true}`),
+	}); err != nil {
+		t.Fatalf("en refresh failed: %v", err)
+	}
+	enRaw, err := enH.CallUIRPC(pluginapi.UIRPCRequest{
+		SurfaceID: settingsSlotID,
+		Method:    rpcAccountsList,
+		Args:      json.RawMessage(`{}`),
+	})
+	if err != nil {
+		t.Fatalf("en accounts list failed: %v", err)
+	}
+	var enResp accountsListResponse
+	if err := json.Unmarshal(enRaw.Result, &enResp); err != nil {
+		t.Fatalf("decode en accounts list: %v", err)
+	}
+	enErr := enResp.AccountErrors[acctID]
+	if !strings.Contains(enErr, "Settings > Code Hosting") || strings.Contains(enErr, "[secret]") {
+		t.Fatalf("英文解封失败应给出清晰英文引导，got=%q", enErr)
+	}
+}
+
 func mustMarshalJSON(t *testing.T, v any) json.RawMessage {
 	t.Helper()
 	b, err := json.Marshal(v)

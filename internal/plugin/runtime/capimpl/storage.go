@@ -275,7 +275,10 @@ func (r *Router) handleSecretsUnseal(_ context.Context, req capgate.Request) (js
 		return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to unseal secret: "+err.Error())
 	}
 	if !ok {
-		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "secret cannot be unsealed by caller plugin")
+		return nil, pluginapi.NewError(
+			pluginapi.CodePermissionDenied,
+			"secret cannot be unsealed (master key changed, missing, or owned by another plugin)",
+		)
 	}
 	return MarshalJSON(map[string]string{"plaintext": plain})
 }

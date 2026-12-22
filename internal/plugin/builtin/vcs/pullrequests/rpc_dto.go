@@ -464,7 +464,7 @@ func enforcePatchPayloadBudget(patch, oldText, newText string, maxTotal int) (st
 	return patchCut, "", "", true
 }
 
-func mapDomainErrToPluginErr(err error) error {
+func mapDomainErrToPluginErr(locale string, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -480,7 +480,7 @@ func mapDomainErrToPluginErr(err error) error {
 	case errors.Is(err, ErrReasonRequired), errors.Is(err, ErrCommentRequired), errors.Is(err, ErrTokenOriginMismatch):
 		return pluginapi.NewError(pluginapi.CodeInvalidArgument, err.Error())
 	default:
-		return pluginapi.NewError(pluginapi.CodeHandlerError, RedactText(err.Error()))
+		return pluginapi.NewError(pluginapi.CodeHandlerError, formatUserFacingError(locale, err))
 	}
 }
 

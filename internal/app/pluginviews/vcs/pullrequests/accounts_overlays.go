@@ -470,7 +470,7 @@ func (st *accountsViewState) submitAccountEditor(ed *accountsEditorState) {
 			st.bumpOverlay()
 		}
 		st.errSig.Set("")
-		st.applyAccountsList(resp.Accounts)
+		st.applyAccountsResp(resp)
 	})
 }
 

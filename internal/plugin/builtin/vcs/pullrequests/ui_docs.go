@@ -2,6 +2,7 @@
 package pullrequests
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -15,78 +16,101 @@ const (
 )
 
 type prTexts struct {
-	english           bool
-	envTitle          string
-	startPaneTitle    string
-	noAccountsHint    string
-	noPRsHint         string
-	openPageBtn       string
-	actionReviewAgent string
-	actionApprove     string
-	actionReqChanges  string
-	actionComment     string
-	actionMarkRead    string
-	actionMarkUnread  string
-	actionOpenBrowser string
-	checkPassed       string
-	checkFailed       string
-	checkPending      string
-	checkNone         string
-	badgeWaiting      string
-	badgeAuthored     string
-	badgeReviewed     string
-	badgeCurrentRepo  string
+	english            bool
+	envTitle           string
+	startPaneTitle     string
+	noAccountsHint     string
+	noPRsHint          string
+	openPageBtn        string
+	actionReviewAgent  string
+	actionApprove      string
+	actionReqChanges   string
+	actionComment      string
+	actionMarkRead     string
+	actionMarkUnread   string
+	actionOpenBrowser  string
+	checkPassed        string
+	checkFailed        string
+	checkPending       string
+	checkNone          string
+	badgeWaiting       string
+	badgeAuthored      string
+	badgeReviewed      string
+	badgeCurrentRepo   string
+	tokenUndecryptable string
 }
 
 func textsForLocale(locale string) prTexts {
 	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(locale)), "en") {
 		return prTexts{
-			english:           true,
-			envTitle:          "Pull Requests",
-			startPaneTitle:    "Pull Requests",
-			noAccountsHint:    "No code hosting accounts connected yet. Add an account in Settings > Code Hosting.",
-			noPRsHint:         "No pull requests match the current filter.",
-			openPageBtn:       "Open Pull Requests",
-			actionReviewAgent: "Review with Agent",
-			actionApprove:     "Approve",
-			actionReqChanges:  "Request Changes",
-			actionComment:     "Add Comment",
-			actionMarkRead:    "Mark as Read",
-			actionMarkUnread:  "Mark as Unread",
-			actionOpenBrowser: "Open in Browser",
-			checkPassed:       "Checks Passed",
-			checkFailed:       "Checks Failed",
-			checkPending:      "Checks Running",
-			checkNone:         "No Checks",
-			badgeWaiting:      "Review Requested",
-			badgeAuthored:     "Authored",
-			badgeReviewed:     "Reviewed",
-			badgeCurrentRepo:  "Current Repo",
+			english:            true,
+			envTitle:           "Pull Requests",
+			startPaneTitle:     "Pull Requests",
+			noAccountsHint:     "No code hosting accounts connected yet. Add an account in Settings > Code Hosting.",
+			noPRsHint:          "No pull requests match the current filter.",
+			openPageBtn:        "Open Pull Requests",
+			actionReviewAgent:  "Review with Agent",
+			actionApprove:      "Approve",
+			actionReqChanges:   "Request Changes",
+			actionComment:      "Add Comment",
+			actionMarkRead:     "Mark as Read",
+			actionMarkUnread:   "Mark as Unread",
+			actionOpenBrowser:  "Open in Browser",
+			checkPassed:        "Checks Passed",
+			checkFailed:        "Checks Failed",
+			checkPending:       "Checks Running",
+			checkNone:          "No Checks",
+			badgeWaiting:       "Review Requested",
+			badgeAuthored:      "Authored",
+			badgeReviewed:      "Reviewed",
+			badgeCurrentRepo:   "Current Repo",
+			tokenUndecryptable: "Saved personal access token cannot be decrypted (the master key may have changed). Re-enter it in Settings > Code Hosting.",
 		}
 	}
 	return prTexts{
-		english:           false,
-		envTitle:          "拉取请求",
-		startPaneTitle:    "拉取请求",
-		noAccountsHint:    "尚未连接代码托管账号，请在「设置 › 代码托管」中添加账号。",
-		noPRsHint:         "当前筛选条件下没有匹配的拉取请求。",
-		openPageBtn:       "打开拉取请求",
-		actionReviewAgent: "交给 Agent 审查",
-		actionApprove:     "批准",
-		actionReqChanges:  "请求修改",
-		actionComment:     "发表评论",
-		actionMarkRead:    "标为已读",
-		actionMarkUnread:  "标为未读",
-		actionOpenBrowser: "在浏览器打开",
-		checkPassed:       "检查通过",
-		checkFailed:       "检查失败",
-		checkPending:      "检查进行中",
-		checkNone:         "无检查",
-		badgeWaiting:      "等你审查",
-		badgeAuthored:     "由我创建",
-		badgeReviewed:     "已审查",
-		badgeCurrentRepo:  "当前仓库",
+		english:            false,
+		envTitle:           "拉取请求",
+		startPaneTitle:     "拉取请求",
+		noAccountsHint:     "尚未连接代码托管账号，请在「设置 › 代码托管」中添加账号。",
+		noPRsHint:          "当前筛选条件下没有匹配的拉取请求。",
+		openPageBtn:        "打开拉取请求",
+		actionReviewAgent:  "交给 Agent 审查",
+		actionApprove:      "批准",
+		actionReqChanges:   "请求修改",
+		actionComment:      "发表评论",
+		actionMarkRead:     "标为已读",
+		actionMarkUnread:   "标为未读",
+		actionOpenBrowser:  "在浏览器打开",
+		checkPassed:        "检查通过",
+		checkFailed:        "检查失败",
+		checkPending:       "检查进行中",
+		checkNone:          "无检查",
+		badgeWaiting:       "等你审查",
+		badgeAuthored:      "由我创建",
+		badgeReviewed:      "已审查",
+		badgeCurrentRepo:   "当前仓库",
+		tokenUndecryptable: "已保存的个人访问令牌无法解密（可能因主密钥变更），请在「设置 › 代码托管」中编辑账号重新填写",
 	}
+}
+
+func formatSnapshotAccountError(err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, ErrTokenUndecryptable) {
+		return ErrTokenUndecryptable.Error()
+	}
+	return RedactText(err.Error())
+}
+
+func formatUserFacingError(locale string, err error) string {
+	if err == nil {
+		return ""
+	}
+	if errors.Is(err, ErrTokenUndecryptable) {
+		return textsForLocale(locale).tokenUndecryptable
+	}
+	return RedactText(err.Error())
 }
 
 func buildEnvSectionDocument(locale string, matched *PRSummary, repoMatchedCount int) uischema.Document {

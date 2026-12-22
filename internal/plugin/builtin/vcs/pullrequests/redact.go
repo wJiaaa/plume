@@ -25,7 +25,7 @@ const kvSecretKeyPattern = `(?:(?:[A-Z0-9_.-]+[_.-])?(?:token|secret)|(?-i:[a-z0
 
 var (
 	pemBlockRe     = regexp.MustCompile(`(?s)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----`)
-	authHeaderRe   = regexp.MustCompile(`(?i)\b(authorization\s*[:=]\s*(?:bearer|basic|token|digest)\s+|bearer\s+|basic\s+|token\s+)([A-Za-z0-9._~+/=-]{8,})`)
+	authHeaderRe   = regexp.MustCompile(`(?i)\b(authorization\s*[:=]\s*(?:bearer|basic|token|digest)\s+|bearer\s+|basic\s+)([A-Za-z0-9._~+/=-]{8,})`)
 	apiKeyHeaderRe = regexp.MustCompile(`(?i)\b(x-api-key|api-key|x-auth-token|x-access-token|x-subscription-token|private-token)\s*[:=]\s*["']?([A-Za-z0-9._~+/=-]{6,})["']?`)
 	urlCredRe      = regexp.MustCompile(`([a-zA-Z][a-zA-Z0-9+.-]*://[^/\s:@"'` + "`" + `]+:)([^/\s@"'` + "`" + `]+)(@)`)
 	knownPrefixRe  = regexp.MustCompile(`\b(?:sk-ant-[A-Za-z0-9_-]{16,}|sk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{18,}|gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{16,}|glpat-[A-Za-z0-9_-]{12,}|xox[baprs]-[A-Za-z0-9-]{14,}|AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|hf_[A-Za-z0-9]{20,}|npm_[A-Za-z0-9]{20,}|(?:rk|pk|sk)_(?:live|test)_[0-9A-Za-z]{16,})\b`)
@@ -243,8 +243,7 @@ func hasAuthHint(s string, hasSep bool) bool {
 		return true
 	}
 	return containsWordFollowedBySpace(s, "bearer") ||
-		containsWordFollowedBySpace(s, "basic") ||
-		containsWordFollowedBySpace(s, "token")
+		containsWordFollowedBySpace(s, "basic")
 }
 
 func hasCurlUserHint(s string) bool {

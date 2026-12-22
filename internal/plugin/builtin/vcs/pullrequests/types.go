@@ -93,6 +93,8 @@ var (
 	ErrAccountDisabled = errors.New("pullrequests: account disabled")
 	// ErrTokenUnavailable 表示未找到可用个人访问令牌或凭据解密失败。
 	ErrTokenUnavailable = errors.New("pullrequests: token unavailable")
+	// ErrTokenUndecryptable 表示已保存的个人访问令牌无法用当前主密钥解密（如主密钥变更），需重新填写。
+	ErrTokenUndecryptable = errors.New("pullrequests: saved token cannot be decrypted")
 	// ErrTokenOriginMismatch 表示编辑账号省略令牌时平台或规范化来源不一致，严禁跨源复用旧令牌。
 	ErrTokenOriginMismatch = errors.New("pullrequests: token reuse requires matching platform and origin")
 	// ErrReasonRequired 表示请求修改操作缺少必填理由。

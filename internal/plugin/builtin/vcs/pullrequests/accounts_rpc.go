@@ -228,6 +228,9 @@ func (s *pluginServer) handleAccountsSave(
 	}
 	if !saved.Enabled || (hadPrev && (prevAcct.BaseURL != saved.BaseURL || prevAcct.Username != saved.Username)) {
 		s.service.InvalidateAccountCache(saved.ID)
+	} else if tok != "" {
+		// 用户重填有效 PAT 并验证通过后，立即清掉旧解封/鉴权错误，无需等下次全量刷新。
+		s.service.ClearAccountError(saved.ID)
 	}
 
 	s.syncSurfacesAfterAccountMutation(ctx, host)
@@ -252,7 +255,7 @@ func (s *pluginServer) handleAccountsSetEnabled(
 	defer s.actionMu.Unlock()
 
 	if _, err := s.service.Store().SetEnabled(ctx, host, id, *in.Enabled); err != nil {
-		return pluginapi.UIRPCResponse{}, mapDomainErrToPluginErr(err)
+		return pluginapi.UIRPCResponse{}, mapDomainErrToPluginErr(s.currentLocale(host), err)
 	}
 	if !*in.Enabled {
 		s.service.InvalidateAccountCache(id)
@@ -279,7 +282,7 @@ func (s *pluginServer) handleAccountsDelete(
 	defer s.actionMu.Unlock()
 
 	if err := s.service.Store().Delete(ctx, host, id); err != nil {
-		return pluginapi.UIRPCResponse{}, mapDomainErrToPluginErr(err)
+		return pluginapi.UIRPCResponse{}, mapDomainErrToPluginErr(s.currentLocale(host), err)
 	}
 	s.service.InvalidateAccountCache(id)
 	s.syncSurfacesAfterAccountMutation(ctx, host)
@@ -407,7 +410,7 @@ func (s *pluginServer) handlePRDetailMeta(
 		ForceRefresh:    false,
 	})
 	if err != nil {
-		return pluginapi.UIRPCResponse{}, mapDomainErrToPluginErr(err)
+		return pluginapi.UIRPCResponse{}, mapDomainErrToPluginErr(s.currentLocale(host), err)
 	}
 
 	resp := s.buildPRDetailMetaResponse(accountID, det)
@@ -551,8 +554,12 @@ func (s *pluginServer) encodeAccountsListResponse(list []AccountView) (pluginapi
 	snap := s.service.Snapshot()
 	var acctErrs map[string]string
 	if len(snap.AccountErrors) > 0 {
+		txt := textsForLocale(s.currentLocale(s.host))
 		acctErrs = make(map[string]string, len(snap.AccountErrors))
 		for k, v := range snap.AccountErrors {
+			if v == ErrTokenUndecryptable.Error() {
+				v = txt.tokenUndecryptable
+			}
 			if clean := sanitizeUILine(RedactText(v), 240); clean != "" {
 				acctErrs[k] = clean
 			}
@@ -617,4 +624,15 @@ func mapAccountsSaveErr(err error, secretToken string) error {
 	default:
 		return pluginapi.NewError(pluginapi.CodeHandlerError, msg)
 	}
+}
+
+// ClearAccountError 清除指定账号的最近一次快照错误（例如重新填写并验证通过新 PAT 后立即消错）。
+func (s *Service) ClearAccountError(accountID string) {
+	id := strings.TrimSpace(accountID)
+	if id == "" {
+		return
+	}
+	s.mu.Lock()
+	delete(s.snapshot.AccountErrors, id)
+	s.mu.Unlock()
 }

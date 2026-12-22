@@ -77,7 +77,7 @@ func (s *pluginServer) handleReadPRTool(ctx context.Context, run pluginsdk.ToolR
 	})
 	if err != nil {
 		return pluginapi.ToolResult{
-			Content: "读取拉取请求失败：" + RedactText(err.Error()),
+			Content: "读取拉取请求失败：" + formatUserFacingError(s.currentLocale(host), err),
 			IsError: true,
 		}, nil
 	}
@@ -271,7 +271,7 @@ func (s *pluginServer) handleDiffDetail(
 		ForceRefresh:    req.Refresh,
 	})
 	if err != nil {
-		return pluginapi.DiffWorkspaceDetailResponse{}, mapDomainErrToPluginErr(err)
+		return pluginapi.DiffWorkspaceDetailResponse{}, mapDomainErrToPluginErr(s.currentLocale(host), err)
 	}
 
 	txt := textsForLocale(s.currentLocale(host))
@@ -306,7 +306,7 @@ func (s *pluginServer) handleDiffPatch(
 ) (pluginapi.DiffWorkspacePatchResponse, error) {
 	file, ver, _, err := s.service.LoadFilePatch(ctx, host, req.ItemID, req.FilePath, req.PatchRef, req.Version)
 	if err != nil {
-		return pluginapi.DiffWorkspacePatchResponse{}, mapDomainErrToPluginErr(err)
+		return pluginapi.DiffWorkspacePatchResponse{}, mapDomainErrToPluginErr(s.currentLocale(host), err)
 	}
 
 	patch := sanitizeViewMultiline(RedactText(file.Patch), pluginapi.MaxDiffWorkspacePatchBytes)
@@ -396,7 +396,7 @@ func (s *pluginServer) handleDiffAction(
 			Action:       action,
 			Body:         req.Body,
 		}); err != nil {
-			return pluginapi.DiffWorkspaceActionResponse{}, mapDomainErrToPluginErr(err)
+			return pluginapi.DiffWorkspaceActionResponse{}, mapDomainErrToPluginErr(s.currentLocale(host), err)
 		}
 		return pluginapi.DiffWorkspaceActionResponse{
 			OK:            true,

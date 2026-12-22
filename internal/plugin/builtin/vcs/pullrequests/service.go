@@ -212,7 +212,7 @@ func (s *Service) RefreshAll(ctx context.Context, host *pluginsdk.Host) Snapshot
 			defer wg.Done()
 			acct, tok, err := s.store.TokenForEnabled(ctx, host, view.ID)
 			if err != nil {
-				results[i] = resItem{accountID: view.ID, errText: RedactText(err.Error())}
+				results[i] = resItem{accountID: view.ID, errText: formatSnapshotAccountError(err)}
 				return
 			}
 			cl, err := NewForgeClient(ClientOptions{
