@@ -426,6 +426,12 @@ func (t *timeline) buildInlineEditor(m groupMessage) {
 			fontSize = v
 		}
 	}
+	measureW := float32(0)
+	if anc := t.c.ensureAnchor(); anc.contentEl.Valid() {
+		if w := anc.contentEl.Bounds().W - 2; w > 0 {
+			measureW = w
+		}
+	}
 	ui.Column().Key(key+"-edit-wrap").Style(s.Width(s.Fill), s.GapY(6), s.Align(s.End)).Children(func() {
 		if len(c.editAtts) > 0 && t.p.deps.Attachments != nil {
 			t.p.deps.Attachments(key+"-edit-att", c.editAtts)
@@ -435,6 +441,7 @@ func (t *timeline) buildInlineEditor(m groupMessage) {
 			Value:         c.editDraft,
 			Label:         locales.ChatEditMessageLabel,
 			AutoFocus:     true,
+			MeasureWidth:  measureW,
 			FontSize:      fontSize,
 			MaxLines:      12,
 			StaticSurface: true,
@@ -535,6 +542,66 @@ func (a *groupTurnAnchor) applyBubbleArrive(row ui.Element, seq int64, reduced b
 		return true
 	})
 	ui.OnCleanup(loop.Stop)
+}
+
+// inlineEditTransitionDur 定义气泡与原地编辑框互相切换时的高度过渡时长（约 160ms）。
+const inlineEditTransitionDur = 160 * time.Millisecond
+
+// mountUserBubbleHeightWrap 包裹用户气泡与原地编辑框的切换区：
+// 打开与取消时按 160ms EaseInOut 平滑过渡高度差（顶部对齐不裁文字），稳态零裁剪零额外高度约束。
+func mountUserBubbleHeightWrap(key string, editing, reduced func() bool, children func()) ui.Element {
+	var byMode [2]float32
+	modeIdx := func(b bool) int {
+		if b {
+			return 1
+		}
+		return 0
+	}
+	stableMode, firstEdit := ui.Untrack(editing), true
+	fromH := ui.NewSignal(float32(0))
+	anim := ui.Animation{Duration: inlineEditTransitionDur, Ease: motion.EaseInOut}
+	prog := ui.NewAnimated(float32(1), anim)
+	wrap := ui.Column().Key(key+"-hwrap").Style(s.Width(s.Fill), s.Align(s.End))
+	var innerSz ui.Reader[ui.Size]
+	wrap.Style(s.Dynamic(func() s.Attr {
+		p := prog.Get()
+		if p >= 0.999 || innerSz == nil {
+			return s.Attr{}
+		}
+		start, end := fromH.Get(), innerSz.Get().Height
+		if end <= 0 {
+			end = start
+		}
+		return s.Of(s.Height(s.Px(start+(end-start)*p)), s.Overflow(s.ClipY))
+	})).Children(func() {
+		// inner 必须在 wrap.Children 内创建，才能成为 wrap 的真正子节点被高度裁剪包裹。
+		inner := ui.Column().Key(key+"-hinner").Style(s.Width(s.Fill), s.Align(s.End))
+		innerSz = inner.Size()
+		inner.Children(children)
+	})
+	ui.Watch(editing, func(cur, _ bool) {
+		prev := stableMode
+		stableMode = cur
+		if firstEdit {
+			firstEdit = false
+			return
+		}
+		from := byMode[modeIdx(prev)]
+		if from <= 0 || ui.Untrack(reduced) {
+			prog.Jump(1)
+			return
+		}
+		fromH.Set(from)
+		// 因为 Animated.Set 会从当前值异步插值，这里必须用 Jump(0) 瞬时复位再启动 160ms 过渡，否则目标被覆写为 1->1。
+		prog.Jump(0)
+		prog.Animate(1, anim)
+	})
+	ui.Watch(func() float32 { return innerSz.Get().Height }, func(h, _ float32) {
+		if cur := ui.Untrack(editing); h > 0 && cur == stableMode {
+			byMode[modeIdx(cur)] = h
+		}
+	})
+	return wrap
 }
 
 // watchFollow 维护底部跟随状态、锚定滑行同步与未读提示点；

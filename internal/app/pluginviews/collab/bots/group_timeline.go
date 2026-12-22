@@ -240,65 +240,67 @@ func (t *timeline) buildUserBubble(m groupMessage) {
 		}))
 		anc.applyBubbleArrive(row, m.Seq, ui.Untrack(theme.ReducedOf(r)))
 		row.Children(func() {
-			ui.DynamicOn(editing, func(isEditing bool) {
-				if isEditing {
-					anc.bindEditRow(m.Seq, row)
-					t.buildInlineEditor(m)
-					return
-				}
-				hovered, copied := ui.NewSignal(false), ui.NewSignal(false)
-				// 悬停命中收敛在紧贴气泡/附件与操作行的内层列上，避免左侧空白区误触发时间与复制按钮。
-				content := ui.Column().Key(key+"-col").Style(s.MinWidth(0), s.Align(s.End), s.GapY(6))
-				content.OnHover(hovered.Set).Children(func() {
-					if len(m.Attachments) > 0 && t.p.deps.Attachments != nil {
-						t.p.deps.Attachments(key+"-att", m.Attachments)
-					}
-					if strings.TrimSpace(m.Text) != "" {
-						ui.Column().Key(key+"-bubble").Style(
-							s.MinWidth(0), s.Padding(9, 14),
-							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-								return s.Of(s.Radius(cur.RBubble), s.Background(cur.BubbleUserBg))
-							}),
-						).Children(func() {
-							t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", Text: m.Text, Bubble: true})
-						})
-					}
-					if strings.TrimSpace(m.Text) == "" && len(m.Attachments) == 0 {
+			mountUserBubbleHeightWrap(key, editing, theme.ReducedOf(r), func() {
+				ui.DynamicOn(editing, func(isEditing bool) {
+					if isEditing {
+						anc.bindEditRow(m.Seq, row)
+						t.buildInlineEditor(m)
 						return
 					}
-					isLast := func() bool { return c.readIsLastUser(m.Seq) }
-					running := c.readRunning
-					action.ActionRow(action.ActionRowSpec{
-						Key: key + "-acts", Gap: action.ActionRowUserGap, Hovered: hovered.Get,
-						FocusTarget: content, Copied: copied, Reduced: theme.ReducedOf(r),
-						Children: func() {
-							if clk := formatClock(m.At); clk != "" {
-								ui.Text(clk).Style(
-									s.FontSize(12), s.FontFeatures("tnum"),
-									s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-								)
-							}
-							buildTimelineCopyButton(key+"-copy", func() string { return userCopyPayload(m) }, copied)
-							action.IconButton(action.IconSpec{
-								Key:      key + "-edit",
-								Icon:     icons.Pencil,
-								Label:    locales.BotsEditAgain,
-								Size:     action.ActionRowButtonSize,
-								IconSize: action.ActionRowIconSize,
-								Radius:   theme.Peek().RBtn,
-								Disabled: func() bool { return running() || !isLast() },
-								Tooltip: func() string {
-									if running() {
-										return locales.ChatEditDisabledRunning()
-									}
-									if !isLast() {
-										return locales.ChatEditDisabledNotLast()
-									}
-									return locales.BotsEditAgain()
-								},
-								OnClick: func() { t.p.ws.beginEdit(c, m) },
+					hovered, copied := ui.NewSignal(false), ui.NewSignal(false)
+					// 悬停命中收敛在紧贴气泡/附件与操作行的内层列上，避免左侧空白区误触发时间与复制按钮。
+					content := ui.Column().Key(key+"-col").Style(s.MinWidth(0), s.Align(s.End), s.GapY(6))
+					content.OnHover(hovered.Set).Children(func() {
+						if len(m.Attachments) > 0 && t.p.deps.Attachments != nil {
+							t.p.deps.Attachments(key+"-att", m.Attachments)
+						}
+						if strings.TrimSpace(m.Text) != "" {
+							ui.Column().Key(key+"-bubble").Style(
+								s.MinWidth(0), s.Padding(9, 14),
+								theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+									return s.Of(s.Radius(cur.RBubble), s.Background(cur.BubbleUserBg))
+								}),
+							).Children(func() {
+								t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", Text: m.Text, Bubble: true})
 							})
-						},
+						}
+						if strings.TrimSpace(m.Text) == "" && len(m.Attachments) == 0 {
+							return
+						}
+						isLast := func() bool { return c.readIsLastUser(m.Seq) }
+						running := c.readRunning
+						action.ActionRow(action.ActionRowSpec{
+							Key: key + "-acts", Gap: action.ActionRowUserGap, Hovered: hovered.Get,
+							FocusTarget: content, Copied: copied, Reduced: theme.ReducedOf(r),
+							Children: func() {
+								if clk := formatClock(m.At); clk != "" {
+									ui.Text(clk).Style(
+										s.FontSize(12), s.FontFeatures("tnum"),
+										s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+									)
+								}
+								buildTimelineCopyButton(key+"-copy", func() string { return userCopyPayload(m) }, copied)
+								action.IconButton(action.IconSpec{
+									Key:      key + "-edit",
+									Icon:     icons.Pencil,
+									Label:    locales.BotsEditAgain,
+									Size:     action.ActionRowButtonSize,
+									IconSize: action.ActionRowIconSize,
+									Radius:   theme.Peek().RBtn,
+									Disabled: func() bool { return running() || !isLast() },
+									Tooltip: func() string {
+										if running() {
+											return locales.ChatEditDisabledRunning()
+										}
+										if !isLast() {
+											return locales.ChatEditDisabledNotLast()
+										}
+										return locales.BotsEditAgain()
+									},
+									OnClick: func() { t.p.ws.beginEdit(c, m) },
+								})
+							},
+						})
 					})
 				})
 			})
