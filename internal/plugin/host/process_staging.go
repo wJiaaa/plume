@@ -35,11 +35,12 @@ const (
 	defaultCloseBudget               = 2 * time.Second
 	defaultAutoStartTimeout          = 30 * time.Second
 
-	defaultHookTimeoutMs             = 500
-	defaultInterceptTimeoutMs        = 2000
-	defaultPromptSubTimeoutMs        = 500
-	defaultMentionTimeoutMs          = 200
-	defaultProviderTimeoutMs         = 2000
+	defaultHookTimeoutMs      = 500
+	defaultInterceptTimeoutMs = 2000
+	defaultPromptSubTimeoutMs = 500
+	defaultMentionTimeoutMs   = 200
+	// 与 extproviders.defaultProviderRPCTimeout / transport.defaultProviderBudgetMs 对齐为 5s，避免冷启动 staging 与握手挤爆预算。
+	defaultProviderTimeoutMs         = 5000
 	defaultProviderRemoveTimeoutMs   = 25000
 	defaultProviderTokenTimeoutMs    = 30000
 	defaultCommandTimeoutMs          = pluginapi.DefaultToolTimeoutMs

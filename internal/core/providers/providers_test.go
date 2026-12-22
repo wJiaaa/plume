@@ -2,6 +2,7 @@ package providers
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"runtime"
 	"strings"
@@ -241,5 +242,65 @@ func TestStoreLoadKeepsUndecryptableKeySilent(t *testing.T) {
 	}
 	if _, got = load(); got["openai"].APIKey != "sk-again" {
 		t.Fatalf("重新填写后应读出新 Key：%+v", got["openai"])
+	}
+}
+
+type flakyManagedSource struct {
+	id   string
+	err  error
+	list []llm.ProviderConfig
+}
+
+func (s *flakyManagedSource) ID() string                                  { return s.id }
+func (s *flakyManagedSource) List() ([]llm.ProviderConfig, error)         { return s.list, s.err }
+func (s *flakyManagedSource) Save(llm.ProviderConfig) error               { return nil }
+func (s *flakyManagedSource) Remove(string) error                         { return nil }
+func (s *flakyManagedSource) OnFailure(string, llm.Failure) (bool, error) { return false, nil }
+
+func TestRegistryTracksFailedSourcesAndClearsOnRecovery(t *testing.T) {
+	reg := NewRegistry(nil)
+	if reg.HasFailedSources() {
+		t.Fatal("空注册表不应标记失败源")
+	}
+
+	src := &flakyManagedSource{id: "com.plumeai.magpie", err: errors.New("deadline exceeded")}
+	if err := reg.RegisterSource(src); err != nil {
+		t.Fatalf("RegisterSource: %v", err)
+	}
+	if !reg.HasFailedSources() {
+		t.Fatal("托管源 List 失败后 HasFailedSources 必须为 true")
+	}
+	if len(reg.Warnings()) == 0 {
+		t.Fatal("托管源 List 失败后 Warnings 不应为空")
+	}
+
+	src.err = nil
+	src.list = []llm.ProviderConfig{{
+		ID:      MagpieProviderID,
+		Name:    "Magpie",
+		API:     llm.APIOpenAIResponses,
+		BaseURL: "https://magpie.example.com/v1",
+		Enabled: true,
+		Models:  []llm.ProviderModel{{ModelID: "m1", Name: "M1"}},
+	}}
+	if _, err := reg.Reload(); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	if reg.HasFailedSources() {
+		t.Fatal("托管源恢复成功后 HasFailedSources 必须清零")
+	}
+
+	src.err = errors.New("transient error")
+	if _, err := reg.Reload(); err != nil {
+		t.Fatalf("Reload failed source: %v", err)
+	}
+	if !reg.HasFailedSources() {
+		t.Fatal("再次拉取失败应重新标记 HasFailedSources")
+	}
+	if _, err := reg.UnregisterSource(src.id); err != nil {
+		t.Fatalf("UnregisterSource: %v", err)
+	}
+	if reg.HasFailedSources() {
+		t.Fatal("注销失败源后 HasFailedSources 必须清零")
 	}
 }

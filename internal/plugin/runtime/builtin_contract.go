@@ -25,11 +25,7 @@ func (rt *Runtime) RegisterBuiltinContractPlugin(specs ...BuiltinContractSpec) e
 	for i, spec := range specs {
 		plugins[i] = pluginhost.InProcessPluginSpec(spec)
 	}
-	if err := rt.withHostCatalogSuppressed(true, func() error {
+	return rt.syncAfterHostUpdate(func() error {
 		return rt.host.RegisterInProcessPlugin(plugins...)
-	}); err != nil {
-		return err
-	}
-	rt.syncSubsystems()
-	return nil
+	})
 }

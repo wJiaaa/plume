@@ -64,12 +64,15 @@ func (a *view) rebuildModels() {
 	appendAll(buildDirectProviderComposerModels(a.uniquePluginProviders(), hostCaps, hostTools))
 	extModels, extPending := a.collectExternalEngineModels()
 	appendAll(extModels)
+	providerPending := a.app.ProviderRegistry != nil && a.app.ProviderRegistry.HasFailedSources()
 
 	a.app.ModelIdx = a.app.ModelIndexByID(a.app.Prefs.Model)
 	if a.app.ModelIdx < 0 {
 		a.app.ModelIdx = 0
 	}
-	if !extPending && len(a.app.Models) > 0 && a.app.Prefs.Model != "" && a.app.Prefs.Model != a.app.Models[a.app.ModelIdx].Id {
+	// 当外部引擎或外部插件供应商源尚未完成冷启动或暂处于拉取失败态时，仅临时回落展示下标，
+	// 严禁覆写用户持久化的默认模型偏好，待插件恢复上报后自动重新命中。
+	if !extPending && !providerPending && len(a.app.Models) > 0 && a.app.Prefs.Model != "" && a.app.Prefs.Model != a.app.Models[a.app.ModelIdx].Id {
 		a.app.Prefs.Model = a.app.Models[a.app.ModelIdx].Id
 	}
 	if explicit := a.app.ExplicitSessionModelIDFor(a.app.CurrentID); explicit != "" {

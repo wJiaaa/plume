@@ -38,6 +38,10 @@ func configureProcessGroup(cmd *exec.Cmd) {
 	}
 }
 
+func configureLoginProbeProcessGroup(cmd *exec.Cmd) {
+	configureProcessGroup(cmd)
+}
+
 type procHandle struct {
 	mu     sync.Mutex
 	job    windows.Handle

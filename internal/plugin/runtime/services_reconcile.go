@@ -190,11 +190,14 @@ func (rt *Runtime) flushSyncDeferredWork(deferred syncDeferredWork) {
 	for _, pid := range deferred.engineChanged {
 		rt.notifyProvidersChanged(pid)
 	}
-	ph := deferred.providerHubRef
-	if ph == nil {
+	rt.flushProviderOps(deferred.providerHubRef, deferred.providerOps)
+}
+
+func (rt *Runtime) flushProviderOps(ph *extproviders.ProviderHub, ops []syncProviderOp) {
+	if ph == nil || len(ops) == 0 {
 		return
 	}
-	for _, op := range deferred.providerOps {
+	for _, op := range ops {
 		if op.register {
 			if !rt.isProviderPluginActive(op.pluginID) {
 				continue

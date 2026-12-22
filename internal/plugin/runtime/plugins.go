@@ -90,6 +90,9 @@ type Runtime struct {
 	restartQueue              []string
 	restartRunning            bool
 	needAutoStart             bool
+	providerOpsQueue          []deferredProviderOpsBatch
+	providerOpsRunning        bool
+	providerOpsWG             sync.WaitGroup
 	stateSyncFn               func(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error
 	sessionOwnerFn            func(ctx context.Context, sessionID string) string
 	ownedSessCache            sync.Map // sessionID(string) -> pluginID(string)
@@ -471,13 +474,12 @@ func (rt *Runtime) RefreshAndSync(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := rt.withHostCatalogSuppressed(true, func() error {
+	if err := rt.syncAfterHostUpdate(func() error {
 		_, err := rt.host.Refresh(ctx)
 		return err
 	}); err != nil {
 		return err
 	}
-	rt.SyncAgentTools()
 	rt.initialRefreshDone.Store(true)
 	return nil
 }
@@ -488,18 +490,16 @@ func (rt *Runtime) StartAsync(ctx context.Context) {
 		return
 	}
 	go func() {
-		defer func() {
-			rt.initialRefreshDone.Store(true)
-			rt.notifyProvidersChanged("")
-		}()
-		if err := rt.withHostCatalogSuppressed(true, func() error {
+		if err := rt.syncAfterHostUpdate(func() error {
 			_, err := rt.host.Refresh(ctx)
 			return err
 		}); err != nil {
 			rt.reportError("refresh", err)
 			return
 		}
-		rt.SyncAgentTools()
+		// 仅在首轮扫描与子系统注册完成后置位，避免 Refresh 失败或早退时过早解除默认模型保护。
+		rt.initialRefreshDone.Store(true)
+		rt.notifyProvidersChanged("")
 		if rt.alarms != nil {
 			rt.alarms.Start(ctx)
 		}
@@ -561,7 +561,9 @@ func (rt *Runtime) Close(ctx context.Context) error {
 		rt.alarms.Close()
 	}
 	rt.clearServiceLifecycleQueue()
+	rt.clearDeferredProviderOpsQueue()
 	err := rt.host.Close(ctx)
+	rt.providerOpsWG.Wait()
 	rt.closeAllLeases()
 	rt.closeSubsystems()
 	return err

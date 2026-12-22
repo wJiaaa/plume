@@ -14,10 +14,11 @@ import (
 
 type stubExternalMagpieSource struct {
 	list []llm.ProviderConfig
+	err  error
 }
 
 func (s *stubExternalMagpieSource) ID() string                                  { return "com.plumeai.magpie" }
-func (s *stubExternalMagpieSource) List() ([]llm.ProviderConfig, error)         { return s.list, nil }
+func (s *stubExternalMagpieSource) List() ([]llm.ProviderConfig, error)         { return s.list, s.err }
 func (s *stubExternalMagpieSource) Save(llm.ProviderConfig) error               { return nil }
 func (s *stubExternalMagpieSource) Remove(string) error                         { return nil }
 func (s *stubExternalMagpieSource) OnFailure(string, llm.Failure) (bool, error) { return false, nil }
@@ -89,6 +90,65 @@ func TestExternalPluginCanRegisterMagpieIDAndSetDefaultModelChecked(t *testing.T
 	}
 	if a.Prefs.Model != "magpie/claude-sonnet" {
 		t.Fatalf("非法切换失败后原默认模型不应被修改：got=%q", a.Prefs.Model)
+	}
+}
+
+func TestRebuildModelsPreservesPrefsModelWhileProviderSourceFailed(t *testing.T) {
+	src := &stubExternalMagpieSource{err: coreproviders.ErrSourceNotFound}
+	reg := coreproviders.NewRegistry(nil)
+	if err := reg.RegisterSource(src); err != nil {
+		t.Fatalf("RegisterSource failed: %v", err)
+	}
+
+	a := &state.App{
+		DataDir:          t.TempDir(),
+		Prefs:            state.Preferences{Model: "magpie/claude-sonnet"},
+		ProviderRegistry: reg,
+		Providers: []llm.ProviderConfig{{
+			ID:      "openai",
+			Name:    "OpenAI",
+			API:     llm.APIOpenAIChat,
+			BaseURL: "https://api.openai.com/v1",
+			APIKey:  "sk-test",
+			Enabled: true,
+			Models:  []llm.ProviderModel{{ModelID: "gpt-5", Name: "GPT-5", ContextWindow: 128000}},
+		}},
+	}
+	h := &setproviders.Host{
+		ExternalEngines: &setproviders.ExternalEngineSource{
+			Snapshot: func() ([]setproviders.ExternalEngineModel, bool) { return nil, false },
+		},
+	}
+
+	// 托管供应商源短暂拉取失败时：即使外部引擎已非 pending，也不得覆盖用户持久化的默认模型。
+	setproviders.SyncPluginProviders(a, h)
+	if a.ModelIdx != 0 {
+		t.Fatalf("托管源暂未就绪时临时展示下标应回落为 0，got=%d", a.ModelIdx)
+	}
+	if a.Prefs.Model != "magpie/claude-sonnet" {
+		t.Fatalf("托管供应商源拉取失败期间严禁覆写 Prefs.Model，got=%q", a.Prefs.Model)
+	}
+
+	// 托管源恢复并上报模型后，重新同步应自动恢复命中原默认模型。
+	src.err = nil
+	src.list = []llm.ProviderConfig{{
+		ID:                 coreproviders.MagpieProviderID,
+		Name:               "Magpie",
+		API:                llm.APIAnthropicMessages,
+		BaseURL:            "http://127.0.0.1:4310",
+		Enabled:            true,
+		ManagedBy:          "com.plumeai.magpie",
+		ReadOnlyConnection: true,
+		Models: []llm.ProviderModel{
+			{ModelID: "claude-sonnet", Name: "Claude Sonnet", ContextWindow: 200000},
+		},
+	}}
+	if _, err := reg.Reload(); err != nil {
+		t.Fatalf("Reload failed: %v", err)
+	}
+	setproviders.SyncPluginProviders(a, h)
+	if a.Prefs.Model != "magpie/claude-sonnet" || a.Models[a.ModelIdx].Id != "magpie/claude-sonnet" {
+		t.Fatalf("托管源恢复后应自动切回原默认模型，prefs=%q active=%+v", a.Prefs.Model, a.Models[a.ModelIdx])
 	}
 }
 

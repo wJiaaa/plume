@@ -3,6 +3,7 @@ package providers
 
 import (
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 
@@ -28,22 +29,24 @@ type FailureCapableSource interface {
 type Registry struct {
 	store *Store
 
-	writeMu      sync.Mutex
-	mu           sync.RWMutex
-	sources      map[string]ProviderSource
-	sourceOrder  []string
-	user         []llm.ProviderConfig
-	merged       []llm.ProviderConfig
-	ownerByID    map[string]string
-	lastWarnings []string
+	writeMu       sync.Mutex
+	mu            sync.RWMutex
+	sources       map[string]ProviderSource
+	sourceOrder   []string
+	user          []llm.ProviderConfig
+	merged        []llm.ProviderConfig
+	ownerByID     map[string]string
+	failedSources map[string]string
+	lastWarnings  []string
 }
 
 // NewRegistry 创建供应商注册合并中心。
 func NewRegistry(store *Store) *Registry {
 	return &Registry{
-		store:     store,
-		sources:   map[string]ProviderSource{},
-		ownerByID: map[string]string{},
+		store:         store,
+		sources:       map[string]ProviderSource{},
+		ownerByID:     map[string]string{},
+		failedSources: map[string]string{},
 	}
 }
 
@@ -121,6 +124,7 @@ func (r *Registry) reloadLocked() ([]llm.ProviderConfig, error) {
 	merged := make([]llm.ProviderConfig, 0, len(userList)+len(sources))
 	seen := make(map[string]bool, len(userList)+len(sources))
 	ownerByID := map[string]string{}
+	failedSources := map[string]string{}
 	var warnings []string
 
 	for _, p := range userList {
@@ -135,6 +139,8 @@ func (r *Registry) reloadLocked() ([]llm.ProviderConfig, error) {
 	for _, src := range sources {
 		items, err := src.List()
 		if err != nil {
+			log.Printf("providers registry source %s list failed: %v", src.ID(), err)
+			failedSources[src.ID()] = err.Error()
 			warnings = append(warnings, fmt.Sprintf("source %s: %v", src.ID(), err))
 			continue
 		}
@@ -158,6 +164,7 @@ func (r *Registry) reloadLocked() ([]llm.ProviderConfig, error) {
 	r.user = cloneProviders(userList)
 	r.merged = cloneProviders(merged)
 	r.ownerByID = ownerByID
+	r.failedSources = failedSources
 	r.lastWarnings = warnings
 	r.mu.Unlock()
 
@@ -187,6 +194,17 @@ func (r *Registry) Warnings() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return append([]string(nil), r.lastWarnings...)
+}
+
+// HasFailedSources 报告最近一次重载是否存在 List 拉取失败的托管供应商源，
+// 供界面层在外部插件短暂未就绪时保留持久化的默认模型偏好而不误覆写。
+func (r *Registry) HasFailedSources() bool {
+	if r == nil {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return len(r.failedSources) > 0
 }
 
 // SaveProvider 保存单个供应商（新增或修改）：托管供应商精确路由写回其所属 Source，自有供应商写入 Store。

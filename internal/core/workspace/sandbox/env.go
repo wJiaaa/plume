@@ -212,7 +212,7 @@ func probeLoginShellEnv() map[string]string {
 		ctx, cancel := context.WithTimeout(context.Background(), envProbeTimeout)
 		cmd := exec.CommandContext(ctx, shell, args...)
 		cmd.Env = envSlice
-		configureProcessGroup(cmd)
+		configureLoginProbeProcessGroup(cmd)
 		out, err := cmd.Output()
 		cancel()
 		if err != nil && len(out) == 0 {
