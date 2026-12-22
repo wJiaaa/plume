@@ -183,9 +183,10 @@ func mountPlumeTextField(p tsx.Props, rec *surfaceRecord) {
 	if p.Has("placeholder") {
 		placeholderFn = p.StringFunc("placeholder")
 	}
-	var prefixIcon *ui.SVG
-	if iconName := strings.TrimSpace(p.String("prefixIcon")); iconName != "" {
-		prefixIcon = icons.ByName(iconName)
+	hasPrefixIcon := p.Has("prefixIcon")
+	var prefixIconFn func() string
+	if hasPrefixIcon {
+		prefixIconFn = p.StringFunc("prefixIcon")
 	}
 	disabledFn := p.BoolFunc("disabled", false)
 	invalidFn := p.BoolFunc("invalid", false)
@@ -198,102 +199,115 @@ func mountPlumeTextField(p tsx.Props, rec *surfaceRecord) {
 	onClear := p.Callback("onClear")
 
 	if p.Bool("inline", false) {
-		mountPlumeInlineTextField(p, rec, key, prefixIcon, val, labelFn, placeholderFn, disabledFn, maxLen, autoFocus, onChange, onSubmit, onBlur)
+		mountPlumeInlineTextField(p, rec, key, prefixIconFn, val, labelFn, placeholderFn, disabledFn, maxLen, autoFocus, onChange, onSubmit, onBlur)
 		return
 	}
 
-	var box, input ui.Element
-	if p.Bool("multiline", false) {
-		box, input = form.TextArea(form.TextAreaSpec{
-			InputKey:    key,
-			Value:       val,
-			Label:       labelFn,
-			Placeholder: placeholderFn,
-			MinLines:    p.Int("minLines", 3),
-			MaxLines:    p.Int("maxLines", 0),
-			Height:      float32(p.Float("height", 0)),
-			MinHeight:   float32(p.Float("minHeight", 0)),
-			PadX:        float32(p.Float("padX", 0)),
-			PadY:        float32(p.Float("padY", 0)),
-			FontSize:    float32(p.Float("fontSize", 0)),
-			CardBg:      p.Bool("cardBg", false),
-			FocusAccent: p.Bool("focusAccent", false),
-			AutoFocus:   autoFocus,
-			OnChange: func(next string) {
-				rec.markTrustedInput()
-				if onChange != nil {
-					onChange(next)
+	buildTextInput := func(prefixIcon *ui.SVG) {
+		var box, input ui.Element
+		if p.Bool("multiline", false) {
+			box, input = form.TextArea(form.TextAreaSpec{
+				InputKey:    key,
+				Value:       val,
+				Label:       labelFn,
+				Placeholder: placeholderFn,
+				MinLines:    p.Int("minLines", 3),
+				MaxLines:    p.Int("maxLines", 0),
+				Height:      float32(p.Float("height", 0)),
+				MinHeight:   float32(p.Float("minHeight", 0)),
+				PadX:        float32(p.Float("padX", 0)),
+				PadY:        float32(p.Float("padY", 0)),
+				FontSize:    float32(p.Float("fontSize", 0)),
+				CardBg:      p.Bool("cardBg", false),
+				FocusAccent: p.Bool("focusAccent", false),
+				AutoFocus:   autoFocus,
+				OnChange: func(next string) {
+					rec.markTrustedInput()
+					if onChange != nil {
+						onChange(next)
+					}
+				},
+			})
+		} else {
+			var submitCb func()
+			if onSubmit != nil {
+				submitCb = func() {
+					rec.markTrustedInput()
+					onSubmit(val.Peek())
 				}
-			},
-		})
-	} else {
-		var submitCb func()
-		if onSubmit != nil {
-			submitCb = func() {
-				rec.markTrustedInput()
-				onSubmit(val.Peek())
 			}
-		}
-		var clearCb func()
-		if onClear != nil {
-			clearCb = func() {
-				rec.markTrustedInput()
-				onClear()
-			}
-		}
-		box, input = form.TextField(form.TextFieldSpec{
-			InputKey:    key,
-			Value:       val,
-			Label:       labelFn,
-			Placeholder: placeholderFn,
-			PrefixIcon:  prefixIcon,
-			Height:      float32(p.Float("height", 0)),
-			FontSize:    float32(p.Float("fontSize", 0)),
-			MaxLength:   maxLen,
-			CardBg:      p.Bool("cardBg", false),
-			FocusAccent: p.Bool("focusAccent", false),
-			Clearable:   p.Bool("clearable", false),
-			AutoFocus:   autoFocus,
-			OnChange: func(next string) {
-				rec.markTrustedInput()
-				if onChange != nil {
-					onChange(next)
+			var clearCb func()
+			if onClear != nil {
+				clearCb = func() {
+					rec.markTrustedInput()
+					onClear()
 				}
-			},
-			OnSubmit: submitCb,
-			OnClear:  clearCb,
-		})
-	}
+			}
+			box, input = form.TextField(form.TextFieldSpec{
+				InputKey:    key,
+				Value:       val,
+				Label:       labelFn,
+				Placeholder: placeholderFn,
+				PrefixIcon:  prefixIcon,
+				Height:      float32(p.Float("height", 0)),
+				FontSize:    float32(p.Float("fontSize", 0)),
+				MaxLength:   maxLen,
+				CardBg:      p.Bool("cardBg", false),
+				FocusAccent: p.Bool("focusAccent", false),
+				Clearable:   p.Bool("clearable", false),
+				AutoFocus:   autoFocus,
+				OnChange: func(next string) {
+					rec.markTrustedInput()
+					if onChange != nil {
+						onChange(next)
+					}
+				},
+				OnSubmit: submitCb,
+				OnClear:  clearCb,
+			})
+		}
 
-	// 因为 invalid/disabled 变化不能重建底层输入节点（否则会丢失键入焦点），所以以响应式样式与 Disabled 覆盖。
-	r := theme.Reader()
-	input.Disabled(disabledFn)
-	if onBlur != nil {
-		input.OnFocus(func(in bool) {
-			if !in {
-				rec.markTrustedInput()
-				onBlur(val.Peek())
+		// 因为 invalid/disabled 变化不能重建底层输入节点（否则会丢失键入焦点），所以以响应式样式与 Disabled 覆盖。
+		r := theme.Reader()
+		input.Disabled(disabledFn)
+		if onBlur != nil {
+			input.OnFocus(func(in bool) {
+				if !in {
+					rec.markTrustedInput()
+					onBlur(val.Peek())
+				}
+			})
+		}
+		box.Style(s.Dynamic(func() s.Attr {
+			var extra []s.Attr
+			if invalidFn() {
+				extra = append(extra, s.BorderColor(r.Get().Danger))
 			}
-		})
+			if disabledFn() {
+				extra = append(extra, s.Opacity(0.50))
+			}
+			return s.Of(extra...)
+		}))
+		p.ApplyStyle(box)
 	}
-	box.Style(s.Dynamic(func() s.Attr {
-		var extra []s.Attr
-		if invalidFn() {
-			extra = append(extra, s.BorderColor(r.Get().Danger))
-		}
-		if disabledFn() {
-			extra = append(extra, s.Opacity(0.50))
-		}
-		return s.Of(extra...)
-	}))
-	p.ApplyStyle(box)
+	if !p.Bool("multiline", false) && hasPrefixIcon {
+		ui.DynamicOn(prefixIconFn, func(iconName string) {
+			var icon *ui.SVG
+			if trimmed := strings.TrimSpace(iconName); trimmed != "" {
+				icon = icons.ByName(trimmed)
+			}
+			buildTextInput(icon)
+		})
+		return
+	}
+	buildTextInput(nil)
 }
 
 func mountPlumeInlineTextField(
 	p tsx.Props,
 	rec *surfaceRecord,
 	key string,
-	prefixIcon *ui.SVG,
+	prefixIconFn func() string,
 	val *ui.Signal[string],
 	labelFn, placeholderFn func() string,
 	disabledFn func() bool,
@@ -318,11 +332,15 @@ func mountPlumeInlineTextField(
 	)
 	p.ApplyStyle(row)
 	row.Children(func() {
-		if prefixIcon != nil {
-			ui.Icon(prefixIcon).Style(
-				s.Width(14), s.Height(14), s.NoShrink(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-			)
+		if prefixIconFn != nil {
+			ui.DynamicOn(prefixIconFn, func(iconName string) {
+				if trimmed := strings.TrimSpace(iconName); trimmed != "" {
+					ui.Icon(icons.ByName(trimmed)).Style(
+						s.Width(14), s.Height(14), s.NoShrink(true),
+						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+					)
+				}
+			})
 		}
 		ti := ui.TextInputBase(val)
 		if placeholderFn != nil {

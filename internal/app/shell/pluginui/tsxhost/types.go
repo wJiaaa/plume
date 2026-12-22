@@ -25,6 +25,8 @@ const (
 	DefaultMemoryLimitBytes int64 = 32 * 1024 * 1024
 	// MaxStagedTSXTotalBytes 限制单次加载进内存只读 FS 的 TSX/TS 资产总大小（4 MiB）。
 	MaxStagedTSXTotalBytes int64 = 4 * 1024 * 1024
+	// MaxActiveTSXSurfaces 限制单个宿主控制器内同时存活的外部 TSX 表面实例数上限，防止失控插件无限挂载耗尽内存。
+	MaxActiveTSXSurfaces = 64
 )
 
 // ErrOriginBlocked 表示当前插件来源不在试点期允许加载 presentation="tsx" 的信任轨道内。
@@ -65,27 +67,38 @@ type ResolveRequestFunc func(
 	payload json.RawMessage,
 ) (json.RawMessage, error)
 
+// OpenURLFunc 封装外部 TSX 视图经宿主受控通道打开安全 http/https 链接的回调签名；
+// forceExternal 为 false 时允许优先路由至内置浏览器 link_opener，为 true 时直达系统外链打开器。
+type OpenURLFunc func(
+	ctx context.Context,
+	pluginID, instanceGeneration, surfaceID string,
+	mountSeq uint64,
+	rawURL, sessionID string,
+	forceExternal bool,
+) error
+
 // Host 封装 tsxhost 依赖的最小宿主窄回调集合（主 UI 线程装配，零互斥锁、零反向依赖）。
 type Host struct {
-	StagedUIAssets       func(pluginID string) (dir, generation string, assets []pluginapi.AssetDigest, ok bool)
-	AllocateMountSeq     func() uint64
-	MountUI              func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error)
-	UnmountUI            func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error
-	InvokeUIRPC          func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error)
-	IssueGesture         func(pluginID, instanceGeneration, surfaceID, actionID, targetID string) string
-	IssueTSXGesture      func(pluginID, instanceGeneration, surfaceID string, mountSeq uint64, actionID, targetID string) (string, error)
-	ClearSurfaceGestures func(surfaceID string)
-	ResolveRequest       ResolveRequestFunc
-	OpenURL              func(ctx context.Context, pluginID, instanceGeneration, surfaceID string, mountSeq uint64, rawURL, sessionID string) error
-	CloseModal           func(pluginID, slotID string)
-	ImportImage          func(pluginID, generation, surfaceID string, droppedPaths []string, deliver func(FileImportResult))
-	ResolveImageRef      func(pluginID, imageRef string) (*ui.Bitmap, bool)
-	ImageReadyRev        func() uint64
-	OnModalStyleChanged  func(surfaceID string)
-	Notify               func(pluginID, message, tone string)
-	Locale               func() string
-	OnConsole            func(pluginID, level, message string)
-	OnError              func(pluginID string, err error)
+	StagedUIAssets        func(pluginID string) (dir, generation string, assets []pluginapi.AssetDigest, ok bool)
+	AllocateMountSeq      func() uint64
+	MountUI               func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error)
+	UnmountUI             func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error
+	InvokeUIRPC           func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error)
+	IssueGesture          func(pluginID, instanceGeneration, surfaceID, actionID, targetID string) string
+	IssueTSXGesture       func(pluginID, instanceGeneration, surfaceID string, mountSeq uint64, actionID, targetID string) (string, error)
+	ClearSurfaceGestures  func(surfaceID string)
+	SetSurfaceOverlayOpen func(surfaceID string, open bool)
+	ResolveRequest        ResolveRequestFunc
+	OpenURL               OpenURLFunc
+	CloseModal            func(pluginID, slotID string)
+	ImportImage           func(pluginID, generation, surfaceID string, droppedPaths []string, deliver func(FileImportResult))
+	ResolveImageRef       func(pluginID, imageRef string) (*ui.Bitmap, bool)
+	ImageReadyRev         func() uint64
+	OnModalStyleChanged   func(surfaceID string)
+	Notify                func(pluginID, message, tone string)
+	Locale                func() string
+	OnConsole             func(pluginID, level, message string)
+	OnError               func(pluginID string, err error)
 }
 
 // MountSpec 描述一次外部插件 TSX 视图槽位的完整挂载参数。

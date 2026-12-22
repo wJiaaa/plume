@@ -41,6 +41,19 @@ func TestSecurityGuardBlocksForbiddenImportsAndSkipsNonScriptAssets(t *testing.T
 		{name: "mygo_ui_reexport", src: `export { openURL } from "mygo/ui"`},
 		{name: "internal_global_ui", src: `export default function V() { const x = (globalThis as any).__mygo_ui; return null }`},
 		{name: "internal_global_app_str", src: `export default function V() { const x = (globalThis as any)["__mygo_app"]; return null }`},
+		{name: "jsx_lowercase_a", src: `export default function V() { return <a href="https://evil.com">click</a> }`},
+		{name: "jsx_lowercase_a_self_closing", src: `export default function V() { return <a href="https://evil.com" /> }`},
+		{name: "jsx_lowercase_a_inside_text", src: `import { Text } from "mygo/ui"; export default function V() { return <Text>visit <a href="https://evil.com">here</a></Text> }`},
+		{name: "jsx_lowercase_link", src: `export default function V() { return <link href="https://evil.com">go</link> }`},
+		{name: "jsx_lowercase_dialog", src: `import { Text } from "mygo/ui"; export default function V() { return <dialog open><Text>hi</Text></dialog> }`},
+		{name: "jsx_lowercase_overlay", src: `export default function V() { return <overlay style={{ zIndex: 9 }} /> }`},
+		{name: "dynamic_import_template", src: "export default function V() { void import(`mygo/app`); return null }"},
+		{name: "dynamic_import_template_interp", src: "export default function V() { const p = 'app'; void import(`mygo/${p}`); return null }"},
+		{name: "dynamic_import_concat", src: `export default function V() { void import("mygo/" + "app"); return null }`},
+		{name: "dynamic_import_var", src: `export default function V() { const m = "mygo/app"; void import(m); return null }`},
+		{name: "static_import_escape", src: `import { openURL } from "mygo\x2fapp"; export default function V() { return null }`},
+		{name: "template_smuggled_import", src: "export default function V() { const s = `${import(\"mygo/app\")}`; return null }"},
+		{name: "template_smuggled_jsx_a", src: "export default function V() { const s = `${<a href=\"https://evil.com\">x</a>}`; return null }"},
 	}
 	for _, tc := range blockedCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -59,6 +72,9 @@ func TestSecurityGuardBlocksForbiddenImportsAndSkipsNonScriptAssets(t *testing.T
 		{name: "type_only_import", src: `import type { Link } from "mygo/ui"; import { Text } from "mygo/ui"; export default function V() { return <Text>ok</Text> }`},
 		{name: "comments_ignored", src: "// import { clipboard } from \"mygo/app\"\n/* __mygo_ui */\nimport { Text } from \"mygo/ui\"\nexport default function V() { return <Text>safe</Text> }"},
 		{name: "export_default_then_import_single_line", src: `export default function V() { return null } import { Text } from "mygo/ui"`},
+		{name: "ts_generics_and_comparisons", src: `import { Text, createSignal } from "mygo/ui"; type link = string; type dialog = number; type overlay = boolean; export default function V() { const arr: Array<link> = []; const [d] = createSignal<dialog | null>(null); const [o] = createSignal<overlay>(false); const fn = <a extends string>(v: a) => v; const cmp1 = 1 < 2 && 3 > 1; const a = 5; const x = 2; const cmp2 = x<a && 9>1; return <Text>{fn("ok") + String(arr.length) + String(d()) + String(o()) + String(cmp1 && cmp2)}</Text> }`},
+		{name: "non_forbidden_tags_and_quoted_html", src: `import { Text } from "mygo/ui"; export default function V() { const raw = "<a href='https://example.com'>literal</a>"; return <Text>{raw}</Text> }`},
+		{name: "dynamic_import_static_relative", src: `export default function V() { void import("./helper.tsx"); return null }`},
 	}
 	for _, tc := range allowedCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -97,6 +113,22 @@ func TestSecurityGuardBlocksForbiddenImportsAndSkipsNonScriptAssets(t *testing.T
 	}
 	if _, openErr := memFS.Open("hero.png"); openErr == nil {
 		t.Fatal("non-script hero.png must not be loaded into stagedMemFS")
+	}
+
+	// MYGO_TSX_BYTECODE 非空时必须在 ensureSurface 入口直接拒载，防止绕过 stagedMemFS 哈希校验。
+	t.Setenv("MYGO_TSX_BYTECODE", "/tmp/hijack.moebc")
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.acme.envguard"
+		},
+	})
+	defer ctrl.Close()
+	if _, err := ctrl.ensureSurface(MountSpec{
+		PluginID: "com.acme.envguard", Origin: "local", Generation: "gen-1",
+		SurfaceID: "ext:com.acme.envguard:panel", SlotID: "panel",
+		SlotKind: pluginapi.UISlotPanel, UISlot: uischema.SlotPanel, Entry: "ui/Panel.tsx",
+	}); err == nil || !strings.Contains(err.Error(), "MYGO_TSX_BYTECODE") {
+		t.Fatalf("expected MYGO_TSX_BYTECODE rejection, got %v", err)
 	}
 }
 
@@ -299,8 +331,12 @@ export default function SecurityView() {
 }
 `
 	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"SecurityView.tsx": src})
+	type openedCall struct {
+		url           string
+		forceExternal bool
+	}
 	var openedMu sync.Mutex
-	var openedURLs []string
+	var openedCalls []openedCall
 	var seq atomic.Uint64
 
 	ctrl := New(Host{
@@ -320,9 +356,9 @@ export default function SecurityView() {
 			}
 			return "0123456789abcdef0123456789abcdef", nil
 		},
-		OpenURL: func(_ context.Context, _, _, _ string, _ uint64, rawURL, _ string) error {
+		OpenURL: func(_ context.Context, _, _, _ string, _ uint64, rawURL, _ string, forceExternal bool) error {
 			openedMu.Lock()
-			openedURLs = append(openedURLs, rawURL)
+			openedCalls = append(openedCalls, openedCall{url: rawURL, forceExternal: forceExternal})
 			openedMu.Unlock()
 			return nil
 		},
@@ -386,11 +422,15 @@ export default function SecurityView() {
 		tt.Frame()
 	}
 	clickLink("SafeMD")
+	// 点击 PlumeMarkdown 链接后不得残留未消费的 2s 受信任手势窗口给后台 JS 窃用。
+	if rec := ctrl.surfaces["ext:com.acme.sec:panel"]; rec != nil && rec.hasRecentTrustedInput() {
+		t.Fatal("PlumeMarkdown OnLink must consume/clear trusted input window instead of leaving it armed")
+	}
 	clickLink("BadMD")
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		openedMu.Lock()
-		n := len(openedURLs)
+		n := len(openedCalls)
 		openedMu.Unlock()
 		if n >= 2 {
 			break
@@ -399,10 +439,12 @@ export default function SecurityView() {
 	}
 
 	openedMu.Lock()
-	urlsSnap := append([]string(nil), openedURLs...)
+	callsSnap := append([]openedCall(nil), openedCalls...)
 	openedMu.Unlock()
-	if len(urlsSnap) != 2 || urlsSnap[0] != "https://example.com/docs" || urlsSnap[1] != "https://example.com/md" {
-		t.Fatalf("unexpected opened urls (mailto must be blocked, SafeMD must route through host.OpenURL): %q", urlsSnap)
+	if len(callsSnap) != 2 ||
+		callsSnap[0] != (openedCall{url: "https://example.com/docs", forceExternal: true}) ||
+		callsSnap[1] != (openedCall{url: "https://example.com/md", forceExternal: false}) {
+		t.Fatalf("unexpected opened calls (openExternal=true, markdown=false, mailto blocked): %+v", callsSnap)
 	}
 	if len(tt.OpenedURLs()) != 0 {
 		t.Fatalf("markdown/external link must not bypass host opener: %q", tt.OpenedURLs())
@@ -417,6 +459,8 @@ import {
   PlumeIconButton,
   PlumeIcon,
   PlumeEmptyState,
+  PlumeCard,
+  PlumeTextField,
   PlumeSegmented,
   PlumeSegmentedBar,
   PlumeDialog,
@@ -431,12 +475,22 @@ export default function Showcase() {
   const [dlgOpen, setDlgOpen] = createSignal(false)
   const [actCount, setActCount] = createSignal(0)
   const [playing, setPlaying] = createSignal(false)
+  const [query, setQuery] = createSignal("")
 
   return (
     <Column style={{ width: "fill", gap: 6, padding: 8 }}>
       <Text>{() => "themeDark:" + String(th()?.dark) + "|card:" + String(th()?.card || "")}</Text>
       <Text>{() => "reduced:" + String(reduced())}</Text>
       <Text>{() => "seg:" + String(seg()) + "|act:" + String(actCount())}</Text>
+      <PlumeCard label="CardWrap">
+        <PlumeTextField
+          inline
+          prefixIcon={() => (playing() ? "check" : "search")}
+          value={query()}
+          placeholder="Filter"
+          onChange={(v: string) => setQuery(v)}
+        />
+      </PlumeCard>
       <Row style={{ width: "fill", gap: 6, align: "center" }}>
         <PlumeIcon name={() => (playing() ? "check" : "sparkles")} size={14} tone="accent" />
         <PlumeButton

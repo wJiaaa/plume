@@ -69,6 +69,7 @@ type ManagerConfig struct {
 	OnResize           func(surfaceID string, height float32)
 	OnError            func(pluginID string, err error)
 	OnErrorToast       func(msg string)
+	OnTSXConsole       func(pluginID, level, message string)
 	OnInvalidate       func()
 	WebViewFactory     WebViewFactory
 }

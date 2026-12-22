@@ -52,7 +52,7 @@ func (b *pluginHostBridge) OpenExternal(ctx context.Context, rawURL string) erro
 			mountSeq = id.mountSeq
 		}
 	}
-	return b.host.OpenURL(ctx, b.rec.spec.PluginID, instGen, b.rec.spec.SurfaceID, mountSeq, cleanURL, b.rec.currentSessionID())
+	return b.host.OpenURL(ctx, b.rec.spec.PluginID, instGen, b.rec.spec.SurfaceID, mountSeq, cleanURL, b.rec.currentSessionID(), true)
 }
 
 // ResolveRequest 供 request_card 槽位在受信任用户交互后提交审批/人工提问裁决（answer / decline / allowAuto）。

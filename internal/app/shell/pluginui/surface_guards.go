@@ -60,7 +60,16 @@ func (m *Manager) ClearSurfaceSlotMeta(surfaceID string) bool {
 
 // SetSurfaceOverlayOpen 记录指定原生/外部视图表面当前是否存在活跃子弹层（菜单/日历/编辑器/确认框等）。
 func (m *Manager) SetSurfaceOverlayOpen(surfaceID string, open bool) {
-	m.setSurfaceOverlayState("", "", surfaceID, open)
+	pluginID := ""
+	var slot pluginapi.UISlotKind
+	if open && m != nil {
+		// 锁外无锁查询活跃 TSX 表面归属与槽位类型，保证 HasSettingsChildOverlay / HasRailPageOverlay 精确识别 TSX 二级弹窗。
+		if pid, _, _, sk, ok := m.activeTSXSurfaceIdentity(surfaceID); ok {
+			pluginID = pid
+			slot = sk
+		}
+	}
+	m.setSurfaceOverlayState(pluginID, slot, surfaceID, open)
 }
 
 func (m *Manager) setSurfaceOverlayState(pluginID string, slot pluginapi.UISlotKind, surfaceID string, open bool) {

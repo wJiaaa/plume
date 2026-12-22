@@ -16,7 +16,19 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	pluginhost "plume/internal/plugin/host"
+	"plume/internal/plugin/host/trust"
 )
+
+// ErrForbiddenTSXAPI 透传 trust 层统一的外部 TSX 模块禁用宿主 API 哨兵错误。
+var ErrForbiddenTSXAPI = trust.ErrForbiddenTSXAPI
+
+// IsTSXModuleAsset 透传 trust 层 TSX 脚本/JSON 资产筛选判定（避免壳层直引 plugin/host）。
+func IsTSXModuleAsset(relPath string) bool { return trust.IsTSXModuleAsset(relPath) }
+
+// ValidateTSXModuleSource 透传 trust 层 TSX 模块静态安全扫描器（与 plume-plugin check 共享单一事实源）。
+func ValidateTSXModuleSource(relPath string, raw []byte) error {
+	return trust.ValidateTSXModuleSource(relPath, raw)
+}
 
 // LocalInspectResult 汇总本地插件目录经严格清单解析与产物/UI 资产核验后的不可变审阅元数据与 SHA-256 指纹。
 type LocalInspectResult struct {

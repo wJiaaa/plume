@@ -309,6 +309,7 @@ func (a *ExternalUIAdapter) BindNativeSlots(hooks NativeSlotsHooks) {
 				Entry:       item.Entry,
 				Title:       firstNonEmptyStr(item.Title, item.DisplayName, item.PluginID),
 				Icon:        item.Icon,
+				SessionID:   a.cfg.Manager.CurrentSessionID(),
 			}, true)
 		},
 		UnmountTSXModal: func(surfaceID, reason string) {
@@ -516,9 +517,17 @@ func (a *ExternalUIAdapter) ensureTSXHost() *tsxhost.Controller {
 		deps.IssueGesture = mgr.IssueDeclarativeGesture
 		deps.IssueTSXGesture = mgr.IssueTSXGesture
 		deps.ClearSurfaceGestures = mgr.ClearSurfaceGestures
+		deps.SetSurfaceOverlayOpen = mgr.SetSurfaceOverlayOpen
 		deps.ResolveRequest = mgr.ResolveTSXRequest
+		deps.OpenLink = func(rawURL, sessionID string, forceExternal bool) (bool, error) {
+			if forceExternal || !a.HasLinkOpener() {
+				return false, nil
+			}
+			return a.OpenLink(rawURL, sessionID, false)
+		}
 		deps.HostAction = mgr.cfg.HostActionFn
 		deps.OnErrorToast = mgr.cfg.OnErrorToast
+		deps.OnConsole = mgr.cfg.OnTSXConsole
 		deps.OnError = mgr.reportError
 	}
 	a.tsxHost = tsxhost.NewControllerFromAdapter(deps)
@@ -624,4 +633,14 @@ func (a *ExternalUIAdapter) cleanupTSXRequestCard(suffix string) {
 	a.tsxHost.UnmountMatching(func(spec tsxhost.MountSpec) bool {
 		return spec.SlotKind == pluginapi.UISlotRequestCard && strings.HasSuffix(spec.SurfaceID, suffix)
 	}, "request_settled")
+}
+
+// WriteTSXPluginTypeDefs 导出当前 TSX 宿主的完整 TypeScript 声明文件至 path（供命令行与开发工具链调用）。
+func WriteTSXPluginTypeDefs(path string) error {
+	return tsxhost.WritePluginTypeDefs(path)
+}
+
+// GenerateTSXPluginTypeDefs 生成当前 TSX 宿主的完整 TypeScript 声明文本（供 stdout 输出与校验使用）。
+func GenerateTSXPluginTypeDefs() (string, error) {
+	return tsxhost.GeneratePluginTypeDefs()
 }

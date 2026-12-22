@@ -129,6 +129,11 @@ func checkPluginDir(absDir string, requireSig bool) (checkSummary, error) {
 	if err != nil {
 		return checkSummary{}, fmt.Errorf("UI 资源 SHA-256 校验失败：%w", err)
 	}
+	if manifestHasTSXSlot(m) {
+		if err := trust.VerifyTSXAssets(absDir, m.UIAssets); err != nil {
+			return checkSummary{}, fmt.Errorf("TSX 静态安全预检失败：%w", err)
+		}
+	}
 
 	if err := verifyBuildMetaIfPresent(absDir); err != nil {
 		return checkSummary{}, err
@@ -145,6 +150,15 @@ func checkPluginDir(absDir string, requireSig bool) (checkSummary, error) {
 		VerifiedArtifacts: verifiedArtifacts,
 		VerifiedUIAssets:  len(m.UIAssets),
 	}, nil
+}
+
+func manifestHasTSXSlot(m pluginapi.Manifest) bool {
+	for _, slot := range m.UISlots {
+		if slot.Presentation == pluginapi.PresentationTSX {
+			return true
+		}
+	}
+	return false
 }
 
 func verifyAllDeclaredArtifacts(absDir string, m pluginapi.Manifest) (int, string, error) {

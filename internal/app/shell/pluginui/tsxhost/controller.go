@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -60,6 +61,7 @@ type surfaceRecord struct {
 	modalStyle           atomic.Pointer[ModalStyle]
 	lastTrustedInputNano atomic.Int64
 	renderToken          atomic.Uint64
+	openOverlays         atomic.Int32
 	closed               atomic.Bool
 }
 
@@ -436,6 +438,9 @@ func (c *Controller) Close() {
 }
 
 func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
+	if os.Getenv("MYGO_TSX_BYTECODE") != "" {
+		return nil, errors.New("external tsx plugins are blocked while MYGO_TSX_BYTECODE is set")
+	}
 	if c.host.StagedUIAssets == nil {
 		return nil, errors.New("staged uiAssets resolver unavailable")
 	}
@@ -462,6 +467,9 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 		delete(c.surfaces, key.surfaceID)
 		c.publishLiveSnapshot()
 		c.closeRecord(cur, "generation_replaced")
+	}
+	if len(c.surfaces) >= MaxActiveTSXSurfaces {
+		return nil, errors.New("active tsx surface limit reached")
 	}
 
 	memFS, relEntry, err := buildStagedTSXFS(stagedDir, assets, spec.Entry)
@@ -574,6 +582,9 @@ func (c *Controller) closeRecord(rec *surfaceRecord, reason string) {
 	}
 	if rec.lifeCancel != nil {
 		rec.lifeCancel()
+	}
+	if rec.openOverlays.Swap(0) > 0 && c.host.SetSurfaceOverlayOpen != nil {
+		c.host.SetSurfaceOverlayOpen(rec.spec.SurfaceID, false)
 	}
 	if c.host.ClearSurfaceGestures != nil {
 		c.host.ClearSurfaceGestures(rec.spec.SurfaceID)

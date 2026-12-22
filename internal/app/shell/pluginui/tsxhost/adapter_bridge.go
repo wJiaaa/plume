@@ -27,24 +27,26 @@ type MediaBridge struct {
 
 // AdapterDeps 描述上层插件 UI 适配器创建 tsxhost.Controller 所需的窄回调集合。
 type AdapterDeps struct {
-	StagedUIAssets       func(pluginID string) (dir, generation string, assets []pluginapi.AssetDigest, ok bool)
-	AllocateMountSeq     func() uint64
-	MountUI              func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error)
-	UnmountUI            func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error
-	InvokeUIRPC          func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error)
-	IssueGesture         func(pluginID, instanceGeneration, surfaceID, actionID, targetID string) (string, error)
-	IssueTSXGesture      func(pluginID, instanceGeneration, surfaceID string, mountSeq uint64, actionID, targetID string) (string, error)
-	ClearSurfaceGestures func(surfaceID string)
-	ResolveRequest       ResolveRequestFunc
-	CloseModal           func(pluginID, slotID string)
-	OnModalStyleChanged  func(surfaceID string)
-	HostAction           func(ctx context.Context, pluginID string, act uischema.HostAction) (json.RawMessage, error)
-	OnErrorToast         func(message string)
-	Locale               func() string
-	OnConsole            func(pluginID, level, message string)
-	OnError              func(pluginID string, err error)
-	Media                func() MediaBridge
-	UnavailableErr       error
+	StagedUIAssets        func(pluginID string) (dir, generation string, assets []pluginapi.AssetDigest, ok bool)
+	AllocateMountSeq      func() uint64
+	MountUI               func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error)
+	UnmountUI             func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error
+	InvokeUIRPC           func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error)
+	IssueGesture          func(pluginID, instanceGeneration, surfaceID, actionID, targetID string) (string, error)
+	IssueTSXGesture       func(pluginID, instanceGeneration, surfaceID string, mountSeq uint64, actionID, targetID string) (string, error)
+	ClearSurfaceGestures  func(surfaceID string)
+	SetSurfaceOverlayOpen func(surfaceID string, open bool)
+	ResolveRequest        ResolveRequestFunc
+	OpenLink              func(rawURL, sessionID string, forceExternal bool) (bool, error)
+	CloseModal            func(pluginID, slotID string)
+	OnModalStyleChanged   func(surfaceID string)
+	HostAction            func(ctx context.Context, pluginID string, act uischema.HostAction) (json.RawMessage, error)
+	OnErrorToast          func(message string)
+	Locale                func() string
+	OnConsole             func(pluginID, level, message string)
+	OnError               func(pluginID string, err error)
+	Media                 func() MediaBridge
+	UnavailableErr        error
 }
 
 // NewControllerFromAdapter 将壳层适配器窄回调装配为标准 tsxhost.Controller，统一兜底空回调与通知/媒体转换。
@@ -100,32 +102,25 @@ func NewControllerFromAdapter(deps AdapterDeps) *Controller {
 			}
 			return tok
 		},
-		IssueTSXGesture:      deps.IssueTSXGesture,
-		ClearSurfaceGestures: deps.ClearSurfaceGestures,
-		ResolveRequest:       deps.ResolveRequest,
-		OpenURL: func(ctx context.Context, pluginID, instanceGeneration, surfaceID string, mountSeq uint64, rawURL, sessionID string) error {
+		IssueTSXGesture:       deps.IssueTSXGesture,
+		ClearSurfaceGestures:  deps.ClearSurfaceGestures,
+		SetSurfaceOverlayOpen: deps.SetSurfaceOverlayOpen,
+		ResolveRequest:        deps.ResolveRequest,
+		OpenURL: func(ctx context.Context, pluginID, _, _ string, _ uint64, rawURL, sessionID string, forceExternal bool) error {
+			// 非强制外链（如 PlumeMarkdown 链接点击）优先走宿主 link_opener（内置浏览器），
+			// 未接管或显式 openExternal 时再落入 HostActionOpenExternal，且不向手势表签发无消费者令牌。
+			if !forceExternal && deps.OpenLink != nil {
+				if handled, err := deps.OpenLink(rawURL, sessionID, false); handled {
+					return err
+				}
+			}
 			if deps.HostAction == nil {
 				return unavailableErr
 			}
-			tok := ""
-			if deps.IssueTSXGesture != nil {
-				var gErr error
-				tok, gErr = deps.IssueTSXGesture(pluginID, instanceGeneration, surfaceID, mountSeq, string(uischema.HostActionOpenExternal), rawURL)
-				if gErr != nil {
-					return gErr
-				}
-			} else if deps.IssueGesture != nil {
-				var gErr error
-				tok, gErr = deps.IssueGesture(pluginID, instanceGeneration, surfaceID, string(uischema.HostActionOpenExternal), rawURL)
-				if gErr != nil {
-					return gErr
-				}
-			}
 			_, err := deps.HostAction(ctx, pluginID, uischema.HostAction{
-				Kind:         uischema.HostActionOpenExternal,
-				Target:       rawURL,
-				Payload:      map[string]any{"url": rawURL, "sessionId": sessionID},
-				GestureToken: tok,
+				Kind:    uischema.HostActionOpenExternal,
+				Target:  rawURL,
+				Payload: map[string]any{"url": rawURL, "sessionId": sessionID},
 			})
 			return err
 		},

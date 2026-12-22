@@ -8,8 +8,10 @@ import (
 	"io"
 	"log"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -28,6 +30,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
+	"plume/internal/infra/redact"
 	collabbots "plume/internal/plugin/builtin/collab/bots"
 	collabreview "plume/internal/plugin/builtin/collab/review"
 	collabsessions "plume/internal/plugin/builtin/collab/sessions"
@@ -91,6 +94,7 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 		},
 		OnError:      func(pluginID string, err error) { log.Printf("pluginui %s error: %v", pluginID, err) },
 		OnErrorToast: func(msg string) { a.RT.Dispatch(func() { a.PushToast(ui.Toast{Title: msg, Type: "error"}) }) },
+		OnTSXConsole: newTSXConsoleLogger(),
 	})
 	a.pluginUIMgr.SetOnPanelMetaInvalidate(func() { a.RT.Dispatch(func() { a.Signals.Notify(kit.DomainPanel) }) })
 	a.ssh.BindManager(a.pluginUIMgr)
@@ -538,4 +542,48 @@ func (a *app) wirePluginProviders(pluginRT *pluginruntime.Runtime) {
 		a.turns.EngineRunner = turnengine.NewRuntimeRunner(pluginRT)
 	}
 	setproviders.SyncPluginProviders(&a.App, &a.settings.providers)
+}
+
+type tsxConsoleBucket struct {
+	windowStart atomic.Int64
+	count       atomic.Int32
+}
+
+// newTSXConsoleLogger 返回供生产态外部 TSX 宿主使用的受控日志回调：
+// 仅记录 warn/error 级别，经 redact.Text 脱敏并按单插件 20 条/10 秒限频写入宿主日志，防刷屏且零互斥锁。
+func newTSXConsoleLogger() func(pluginID, level, message string) {
+	const (
+		windowDur = 10 * time.Second
+		maxPerWin = 20
+	)
+	var buckets sync.Map
+	return func(pluginID, level, message string) {
+		lvl := strings.ToLower(strings.TrimSpace(level))
+		if lvl != "warn" && lvl != "warning" && lvl != "error" {
+			return
+		}
+		pid := strings.TrimSpace(pluginID)
+		if pid == "" {
+			pid = "unknown"
+		}
+		now := time.Now().UnixNano()
+		v, _ := buckets.LoadOrStore(pid, &tsxConsoleBucket{})
+		b := v.(*tsxConsoleBucket)
+		winStart := b.windowStart.Load()
+		if winStart == 0 || now-winStart >= int64(windowDur) {
+			if b.windowStart.CompareAndSwap(winStart, now) {
+				b.count.Store(0)
+			}
+		}
+		n := b.count.Add(1)
+		if n > maxPerWin {
+			return
+		}
+		msg := redact.Text(strings.TrimSpace(message))
+		if n == maxPerWin {
+			log.Printf("pluginui tsx %s [%s]: %s (rate-limited)", pid, lvl, msg)
+			return
+		}
+		log.Printf("pluginui tsx %s [%s]: %s", pid, lvl, msg)
+	}
 }

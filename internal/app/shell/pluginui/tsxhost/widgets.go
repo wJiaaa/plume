@@ -119,8 +119,9 @@ func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
 	tsx.TypedComponent[plumeMarkdownProps](app, "PlumeMarkdown", func(p tsx.Props) { mountPlumeMarkdown(p, host, rec) })
 	registerPlumePrimitiveWidgets(app, rec)
 	registerPlumeFormWidgets(app, rec)
-	registerPlumeDialogWidgets(app, rec)
+	registerPlumeDialogWidgets(app, host, rec)
 	registerPlumeMediaWidgets(app, host, rec)
+	registerPlumeFlightWidget(app, host, rec)
 }
 
 type buttonRenderKey struct {
@@ -261,7 +262,7 @@ func mountPlumeCard(p tsx.Props) {
 	}, func() {
 		p.MountChildren()
 	})
-	p.ApplyStyle(el)
+	p.ApplyCommon(el)
 }
 
 func mountPlumeCallout(p tsx.Props) {
@@ -279,7 +280,7 @@ func mountPlumeCallout(p tsx.Props) {
 			return s.Of(s.Radius(cur.RBtn), s.Background(bg), s.BorderColor(border))
 		}),
 	)
-	p.ApplyStyle(row)
+	p.ApplyCommon(row)
 	row.Children(func() {
 		accentFn := theme.ColorOf(r, func(cur theme.Palette) s.Color {
 			accent, _, _ := parseCalloutColors(cur, toneFn())
@@ -493,13 +494,14 @@ func mountPlumeMarkdown(p tsx.Props, host *Host, rec *surfaceRecord) {
 			th.CodeColors = codetheme.SyntaxColors(pl, pl.CodeBg, codetheme.DefaultLightID, codetheme.DefaultDarkID)
 			return &th
 		},
-		// 强制经 Plume 外链协议白名单与宿主受控通道打开链接，拦截 file://、mailto:、smb:// 等非 http/https 协议。
+		// 强制经 Plume 外链协议白名单与宿主受控通道打开链接（优先走内置浏览器 link_opener），
+		// 拦截 file://、mailto:、smb:// 等非 http/https 协议，并立即消费本次点击产生的瞬态手势窗口，避免残留给后台 JS 窃用。
 		OnLink: func(dest string) {
+			_ = rec.consumeTrustedInput()
 			cleanURL, err := validateSafeExternalURL(dest)
 			if err != nil {
 				return
 			}
-			rec.markTrustedInput()
 			if host == nil || host.OpenURL == nil {
 				return
 			}
@@ -522,7 +524,7 @@ func mountPlumeMarkdown(p tsx.Props, host *Host, rec *surfaceRecord) {
 			go func() {
 				openCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 				defer cancel()
-				_ = openFn(openCtx, pluginID, instGen, surfaceID, mountSeq, cleanURL, sessionID) // 外链打开失败不阻断界面交互
+				_ = openFn(openCtx, pluginID, instGen, surfaceID, mountSeq, cleanURL, sessionID, false) // 外链打开失败不阻断界面交互
 			}()
 		},
 	}

@@ -3,7 +3,7 @@
 SHELL := /usr/bin/env bash
 export GOWORK := off
 
-.PHONY: help fmt vet lint check check-full check-fast check-gates check-sdk check-size check-layout check-readability check-ui-composition check-backend-contracts merge-parity snapshots install-hooks test test-nocache test-shell race race-changed optimize-assets build build-plugin-cli dev trim-cache clean
+.PHONY: help fmt vet lint check check-full check-fast check-gates check-sdk check-size check-layout check-readability check-ui-composition check-backend-contracts merge-parity snapshots install-hooks test test-nocache test-shell race race-changed optimize-assets build build-plugin-cli tsx-types dev trim-cache clean
 
 help: ## 显示全部可用命令
 	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}'
@@ -128,6 +128,9 @@ build: optimize-assets ## 构建当前平台原生桌面安装包并执行 dylib
 
 build-plugin-cli: ## 构建当前平台纯 Go 开发者命令行工具 plume-plugin
 	CGO_ENABLED=0 go build -ldflags="-s -w" -o build/plume-plugin ./internal/plugin/cli/plume-plugin
+
+tsx-types: ## 导出外部 TSX 插件宿主的完整 TypeScript 声明文件（默认输出 build/plume-tsx.d.ts，可用 OUT=... 覆盖）
+	CGO_ENABLED=0 go run . --emit-tsx-types "$${OUT:-build/plume-tsx.d.ts}"
 
 dev: ## 启动本地开发模式桌面端
 	GOFLAGS="" python3 scripts/build/mygo_locale.py go tool mygo dev

@@ -62,13 +62,40 @@ type plumeConfirmDialogProps struct {
 	ConfirmDisabled bool    `json:"confirmDisabled,omitempty"`
 }
 
-func registerPlumeDialogWidgets(app *tsx.App, rec *surfaceRecord) {
-	tsx.TypedComponent[plumeDialogProps](app, "PlumeDialog", func(p tsx.Props) { mountPlumeDialog(p, rec) })
-	tsx.TypedComponent[plumeConfirmDialogProps](app, "PlumeConfirmDialog", func(p tsx.Props) { mountPlumeConfirmDialog(p, rec) })
+func (rec *surfaceRecord) enterOverlay(host *Host) {
+	if rec == nil || rec.closed.Load() {
+		return
+	}
+	if rec.openOverlays.Add(1) == 1 && host != nil && host.SetSurfaceOverlayOpen != nil {
+		host.SetSurfaceOverlayOpen(rec.spec.SurfaceID, true)
+	}
+}
+
+func (rec *surfaceRecord) leaveOverlay(host *Host) {
+	if rec == nil {
+		return
+	}
+	for {
+		cur := rec.openOverlays.Load()
+		if cur <= 0 {
+			return
+		}
+		if rec.openOverlays.CompareAndSwap(cur, cur-1) {
+			if cur == 1 && host != nil && host.SetSurfaceOverlayOpen != nil {
+				host.SetSurfaceOverlayOpen(rec.spec.SurfaceID, false)
+			}
+			return
+		}
+	}
+}
+
+func registerPlumeDialogWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
+	tsx.TypedComponent[plumeDialogProps](app, "PlumeDialog", func(p tsx.Props) { mountPlumeDialog(p, host, rec) })
+	tsx.TypedComponent[plumeConfirmDialogProps](app, "PlumeConfirmDialog", func(p tsx.Props) { mountPlumeConfirmDialog(p, host, rec) })
 	tsx.TypedComponent[plumeScrollViewProps](app, "PlumeScrollView", mountPlumeScrollView)
 }
 
-func mountPlumeDialog(p tsx.Props, rec *surfaceRecord) {
+func mountPlumeDialog(p tsx.Props, host *Host, rec *surfaceRecord) {
 	key := strings.TrimSpace(p.String("key"))
 	if key == "" {
 		key = fmt.Sprintf("plume-dlg-%d", widgetKeySeq.Add(1))
@@ -125,6 +152,10 @@ func mountPlumeDialog(p tsx.Props, rec *surfaceRecord) {
 	}
 
 	ui.Show(openFn, func() {
+		rec.enterOverlay(host)
+		ui.OnCleanup(func() {
+			rec.leaveOverlay(host)
+		})
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: key + "-backdrop",
 			DialogKey:   key + "-dialog",
@@ -210,10 +241,10 @@ func mountPlumeScrollView(p tsx.Props) {
 	}, func() {
 		p.MountChildren()
 	})
-	p.ApplyStyle(el)
+	p.ApplyCommon(el)
 }
 
-func mountPlumeConfirmDialog(p tsx.Props, rec *surfaceRecord) {
+func mountPlumeConfirmDialog(p tsx.Props, host *Host, rec *surfaceRecord) {
 	key := strings.TrimSpace(p.String("key"))
 	if key == "" {
 		key = fmt.Sprintf("plume-confirm-%d", widgetKeySeq.Add(1))
@@ -254,6 +285,10 @@ func mountPlumeConfirmDialog(p tsx.Props, rec *surfaceRecord) {
 	}
 
 	ui.Show(openFn, func() {
+		rec.enterOverlay(host)
+		ui.OnCleanup(func() {
+			rec.leaveOverlay(host)
+		})
 		overlay.ModalDialog(overlay.ModalDialogSpec{
 			BackdropKey: key + "-backdrop",
 			DialogKey:   key + "-dialog",
@@ -409,7 +444,7 @@ func mountPlumeSectionCard(p tsx.Props) {
 	if dividers {
 		card.Dividers(s.Rule{Width: 1, Color: s.Palette.Border})
 	}
-	p.ApplyStyle(card)
+	p.ApplyCommon(card)
 
 	if hasFocus {
 		ui.Watch(focusedFn, func(focused, prev bool) {

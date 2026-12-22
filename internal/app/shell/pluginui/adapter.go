@@ -234,7 +234,7 @@ func (a *ExternalUIAdapter) BuildRailPage(_ locales.Messages, pageID string, wid
 		if a.mountDeclarativeLargeSlot(e, pageID, uischema.SlotPage, "", json.RawMessage(`{"shown":true}`), nil) {
 			return
 		}
-		if a.mountTSXSlot(e, pageID, uischema.SlotPage, "", json.RawMessage(`{"shown":true}`), true) {
+		if a.mountTSXSlot(e, pageID, uischema.SlotPage, a.cfg.Manager.CurrentSessionID(), json.RawMessage(`{"shown":true}`), true) {
 			return
 		}
 		if strings.TrimSpace(e.Origin) == "builtin" {
