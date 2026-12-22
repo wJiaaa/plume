@@ -250,6 +250,14 @@ func (t *timeline) buildTurnRow(it turnItem) {
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 					)
 				})
+				if j.By != "" && j.By != authorUser {
+					ui.Show(func() bool { return !continued.Get() }, func() {
+						ui.Text(func() string { return locales.BotsRelayFrom(ws.botName(j.By)) }).Style(
+							s.FontSize(theme.FontLabel), s.SingleLine(true),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+						)
+					})
+				}
 				ui.Show(func() bool { return !isWaiting.Get() && live().AwaitingApproval }, func() {
 					action.Button(action.ButtonSpec{
 						Key: key + "-approve", Label: locales.BotsStatusAwaiting, Tone: action.ToneSoft, Size: action.SizeXS,
