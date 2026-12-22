@@ -92,6 +92,11 @@ func TestSelectReleaseNotesForLocaleAndCurrentVersion(t *testing.T) {
 	if !strings.Contains(zh0310, "液态分段切换") || !strings.Contains(zh0310, "定高预览舞台") || !strings.Contains(en0310, "Liquid segmented controls") || !strings.Contains(en0310, "Fixed-height preview stages") || zh0310 == en0310 {
 		t.Fatalf("v0.3.10 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0310, en0310)
 	}
+	zh0313 := CurrentVersionReleaseNotes("0.3.13", "zh-Hans")
+	en0313 := CurrentVersionReleaseNotes("0.3.13", "en")
+	if !strings.Contains(zh0313, "内置 SSH 迁出至插件市场") || !strings.Contains(zh0313, "触控板双指水平滑动历史导航") || !strings.Contains(en0313, "Built-in SSH moved to the Marketplace") || !strings.Contains(en0313, "Two-finger trackpad history navigation") || zh0313 == en0313 {
+		t.Fatalf("v0.3.13 中英文更新说明应分别返回对应语言内容：zh=%q en=%q", zh0313, en0313)
+	}
 	zh0312 := CurrentVersionReleaseNotes("0.3.12", "zh-Hans")
 	en0312 := CurrentVersionReleaseNotes("0.3.12", "en")
 	if !strings.Contains(zh0312, "添加的 SSH 主机读不出来，需要重新填写") || !strings.Contains(zh0312, "右键菜单悬停改成中性浅灰") || !strings.Contains(en0312, "need to be entered again") || !strings.Contains(en0312, "Neutral hover in context menus") || zh0312 == en0312 {
