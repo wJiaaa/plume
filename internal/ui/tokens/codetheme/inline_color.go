@@ -176,7 +176,7 @@ func ResolveInlineColors(p theme.Palette, fallbackCodeBg style.Color, lightSpec,
 		}
 		fallbackFg := p.InlineCodeFg
 		if !fallbackFg.IsSet() || fallbackFg.A == 0 {
-			fallbackFg = p.Shell.Mix(p.Ink, 0.84)
+			fallbackFg = p.Shell.Mix(p.Ink, theme.Lerp(0.90, 0.84, p.DarkMix))
 		}
 		lBaseFg, dBaseFg := fallbackFg, fallbackFg
 		lBg, dBg := lBaseBg, dBaseBg
@@ -204,7 +204,7 @@ func ResolveInlineColors(p theme.Palette, fallbackCodeBg style.Color, lightSpec,
 		}
 		fg = p.InlineCodeFg
 		if !fg.IsSet() || fg.A == 0 {
-			fg = p.Shell.Mix(p.Ink, 0.84)
+			fg = p.Shell.Mix(p.Ink, theme.Lerp(0.90, 0.84, p.DarkMix))
 		}
 		return bg, fg
 	}

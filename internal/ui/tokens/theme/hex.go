@@ -12,7 +12,7 @@ import (
 // 默认浅色/深色主题背景与前景色规范 Hex 常量（唯一事实源，供偏好设置、色板推导与外观预设复用）。
 const (
 	DefaultLightBgHex = "#FFFFFF"
-	DefaultLightFgHex = "#262626"
+	DefaultLightFgHex = "#1A1A1A"
 	DefaultDarkBgHex  = "#191919"
 	DefaultDarkFgHex  = "#F5F5F5"
 )

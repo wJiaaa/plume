@@ -309,19 +309,19 @@ func TestSetWindowVibrancyAndFontSmoothingPreference(t *testing.T) {
 		t.Fatalf("重复设置相同 Vibrancy 不应重复回调：%v", vibrancyCalls)
 	}
 
-	// 2. SetFontSmoothingPreference：默认开启时传 true 幂等空操作；切 false 时落盘、回调并入队重启 Toast。
-	SetFontSmoothingPreference(a, true, "重启后生效")
+	// 2. SetFontSmoothingPreference：默认关闭时传 false 幂等空操作；切 true 时落盘、回调并入队重启 Toast。
+	SetFontSmoothingPreference(a, false, "重启后生效")
 	if len(fontCalls) != 0 || len(a.PendingToasts) != 0 {
 		t.Fatalf("幂等设置字体平滑不应触发回调或 Toast：calls=%v toasts=%+v", fontCalls, a.PendingToasts)
 	}
 
 	settingsBefore = a.Signals.Signal(kit.DomainSettings).Peek()
-	SetFontSmoothingPreference(a, false, "重启后生效")
-	if a.Prefs.FontSmoothing == nil || a.Prefs.FontSmoothingEnabled() {
-		t.Fatalf("FontSmoothing 应为 false，实际 %v", a.Prefs.FontSmoothing)
+	SetFontSmoothingPreference(a, true, "重启后生效")
+	if a.Prefs.FontSmoothing == nil || !a.Prefs.FontSmoothingEnabled() {
+		t.Fatalf("FontSmoothing 应为 true，实际 %v", a.Prefs.FontSmoothing)
 	}
-	if !slices.Equal(fontCalls, []bool{false}) {
-		t.Fatalf("SetFontSmoothing calls = %v, want [false]", fontCalls)
+	if !slices.Equal(fontCalls, []bool{true}) {
+		t.Fatalf("SetFontSmoothing calls = %v, want [true]", fontCalls)
 	}
 	if len(a.PendingToasts) != 1 || a.PendingToasts[0].Title != "重启后生效" {
 		t.Fatalf("切换字体平滑应推送重启 Toast，实际 %+v", a.PendingToasts)
@@ -331,9 +331,9 @@ func TestSetWindowVibrancyAndFontSmoothingPreference(t *testing.T) {
 	}
 
 	// 空 toast 文案时不入队空 Toast。
-	SetFontSmoothingPreference(a, true, "")
-	if !slices.Equal(fontCalls, []bool{false, true}) {
-		t.Fatalf("切回 true 后 SetFontSmoothing calls = %v", fontCalls)
+	SetFontSmoothingPreference(a, false, "")
+	if !slices.Equal(fontCalls, []bool{true, false}) {
+		t.Fatalf("切回 false 后 SetFontSmoothing calls = %v", fontCalls)
 	}
 	if len(a.PendingToasts) != 1 {
 		t.Fatalf("空重启提示不应新增 Toast，实际 %+v", a.PendingToasts)

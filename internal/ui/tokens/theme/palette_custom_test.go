@@ -159,6 +159,24 @@ func TestDarkWindowBgLighterThanShell(t *testing.T) {
 			defCustom.WindowBg, defCustom.WindowTint, defBuiltIn.WindowBg, defBuiltIn.WindowTint)
 	}
 
+	lightCustom := ComputeWithColors(false, AccentBlue, 0.6, BaseColors{
+		LightBg: s.Hex(DefaultLightBgHex),
+		LightFg: s.Hex(DefaultLightFgHex),
+	})
+	lightBuiltIn := Compute(false, AccentBlue, 0.6)
+	if lightBuiltIn.Ink != s.Hex(DefaultLightFgHex) || lightCustom.Ink != lightBuiltIn.Ink {
+		t.Fatalf("默认浅色前景应与 DefaultLightFgHex(%s) 一致：builtin=%+v custom=%+v",
+			DefaultLightFgHex, lightBuiltIn.Ink, lightCustom.Ink)
+	}
+	if lightCustom.InkMuted != lightBuiltIn.InkMuted || lightCustom.InkFaint != lightBuiltIn.InkFaint || lightCustom.InlineCodeFg != lightBuiltIn.InlineCodeFg {
+		t.Fatalf("默认浅色经 ComputeWithColors 与 Compute 派生的文字色阶应一致：custom=(%+v,%+v,%+v) builtin=(%+v,%+v,%+v)",
+			lightCustom.InkMuted, lightCustom.InkFaint, lightCustom.InlineCodeFg,
+			lightBuiltIn.InkMuted, lightBuiltIn.InkFaint, lightBuiltIn.InlineCodeFg)
+	}
+	if ratio := ContrastRatio(lightBuiltIn.Shell, lightBuiltIn.InkFaint); ratio < 4.5 {
+		t.Fatalf("默认浅色弱化文本 InkFaint(%s) 对比度应达到 WCAG AA 4.5:1，实际 %.2f", ColorToHex(lightBuiltIn.InkFaint), ratio)
+	}
+
 	for _, pr := range DarkAppearancePresets {
 		bg, ok1 := ParseHex(pr.Bg)
 		fg, ok2 := ParseHex(pr.Fg)

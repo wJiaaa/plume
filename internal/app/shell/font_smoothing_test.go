@@ -14,11 +14,11 @@ import (
 
 func TestFontSmoothingPreferenceDefaultAndJSON(t *testing.T) {
 	def := state.DefaultPreferences()
-	if def.FontSmoothing != nil || !def.FontSmoothingEnabled() {
-		t.Fatalf("默认偏好应启用字体平滑：FontSmoothing=%v enabled=%v", def.FontSmoothing, def.FontSmoothingEnabled())
+	if def.FontSmoothing != nil || def.FontSmoothingEnabled() {
+		t.Fatalf("默认偏好应关闭细锐字体平滑（沿用 macOS 原生）：FontSmoothing=%v enabled=%v", def.FontSmoothing, def.FontSmoothingEnabled())
 	}
 
-	raw, err := json.Marshal(state.Preferences{FontSmoothing: state.BoolPtr(false)})
+	raw, err := json.Marshal(state.Preferences{FontSmoothing: state.BoolPtr(true)})
 	if err != nil {
 		t.Fatalf("序列化偏好失败：%v", err)
 	}
@@ -26,8 +26,8 @@ func TestFontSmoothingPreferenceDefaultAndJSON(t *testing.T) {
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatalf("反序列化偏好失败：%v", err)
 	}
-	if decoded.FontSmoothing == nil || decoded.FontSmoothingEnabled() {
-		t.Fatalf("fontSmoothing=false 反序列化后应保持关闭：got=%+v", decoded.FontSmoothing)
+	if decoded.FontSmoothing == nil || !decoded.FontSmoothingEnabled() {
+		t.Fatalf("fontSmoothing=true 反序列化后应保持开启：got=%+v", decoded.FontSmoothing)
 	}
 }
 
@@ -39,15 +39,15 @@ func TestSetFontSmoothingPreferenceIdempotent(t *testing.T) {
 	}
 	h.app.PendingToasts = nil
 
-	// 初始默认为开启，再次传入 true 应为幂等空操作，不重复回调或弹 Toast。
-	appearancehost.SetFontSmoothingPreference(&h.app.App, true, "重启后生效")
+	// 初始默认为关闭，再次传入 false 应为幂等空操作，不重复回调或弹 Toast。
+	appearancehost.SetFontSmoothingPreference(&h.app.App, false, "重启后生效")
 	if len(calls) != 0 || len(h.app.PendingToasts) != 0 {
 		t.Fatalf("重复设置相同值不应触发回调或 Toast：calls=%v toasts=%v", calls, h.app.PendingToasts)
 	}
 
-	appearancehost.SetFontSmoothingPreference(&h.app.App, false, "重启后生效")
-	if !slices.Equal(calls, []bool{false}) {
-		t.Fatalf("setFontSmoothing 回调 = %v, want [false]", calls)
+	appearancehost.SetFontSmoothingPreference(&h.app.App, true, "重启后生效")
+	if !slices.Equal(calls, []bool{true}) {
+		t.Fatalf("setFontSmoothing 回调 = %v, want [true]", calls)
 	}
 	if len(h.app.PendingToasts) != 1 || h.app.PendingToasts[0].Title != "重启后生效" {
 		t.Fatalf("切换后应入队重启生效提示 Toast，实际 %+v", h.app.PendingToasts)
@@ -105,29 +105,29 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 	}
 	h.tester.ClickAt(ui.Point{X: swRect.X + swRect.W/2, Y: swRect.Y + swRect.H/2})
 	h.settle()
-	if h.app.Prefs.FontSmoothingEnabled() {
-		t.Fatal("点击开关后应关闭字体平滑")
+	if !h.app.Prefs.FontSmoothingEnabled() {
+		t.Fatal("点击开关后应开启字体平滑")
 	}
-	if !slices.Equal(calls, []bool{false}) {
-		t.Fatalf("setFontSmoothing 回调 = %v, want [false]", calls)
+	if !slices.Equal(calls, []bool{true}) {
+		t.Fatalf("setFontSmoothing 回调 = %v, want [true]", calls)
 	}
 	if !h.tester.HasText("重启 Plume 后生效") {
 		t.Fatal("切换字体平滑后应提示重启 Plume 后生效")
 	}
-	waitPref(false, false)
+	waitPref(false, true)
 
 	swRect = findSwitch()
 	h.tester.ClickAt(ui.Point{X: swRect.X + swRect.W/2, Y: swRect.Y + swRect.H/2})
 	h.settle()
-	if !h.app.Prefs.FontSmoothingEnabled() {
-		t.Fatal("再次点击开关后应重新开启字体平滑")
+	if h.app.Prefs.FontSmoothingEnabled() {
+		t.Fatal("再次点击开关后应重新关闭字体平滑")
 	}
-	if !slices.Equal(calls, []bool{false, true}) {
-		t.Fatalf("setFontSmoothing 回调 = %v, want [false true]", calls)
+	if !slices.Equal(calls, []bool{true, false}) {
+		t.Fatalf("setFontSmoothing 回调 = %v, want [true false]", calls)
 	}
-	waitPref(false, true)
+	waitPref(false, false)
 
-	// 先开启再点恢复默认，验证恢复外观默认对齐 Electron 将字体平滑恢复为关闭并同步宿主回调。
+	// 先开启再点恢复默认，验证恢复外观默认将字体平滑恢复为关闭并同步宿主回调。
 	appearancehost.SetFontSmoothingPreference(&h.app.App, true, "")
 	h.settle()
 	// 向下滚动外观设置页确保「恢复默认」按钮位于可视区域内。
@@ -140,8 +140,8 @@ func TestSettingsAppearanceFontSmoothingSwitch(t *testing.T) {
 	if h.app.Prefs.FontSmoothing == nil || h.app.Prefs.FontSmoothingEnabled() {
 		t.Fatalf("恢复默认后应将 FontSmoothing 重置为关闭（false），实际 %+v", h.app.Prefs.FontSmoothing)
 	}
-	if !slices.Equal(calls, []bool{false, true, false}) {
-		t.Fatalf("恢复默认后 setFontSmoothing 回调 = %v, want [false true false]", calls)
+	if !slices.Equal(calls, []bool{true, false, true, false}) {
+		t.Fatalf("恢复默认后 setFontSmoothing 回调 = %v, want [true false true false]", calls)
 	}
 	waitPref(false, false)
 }
