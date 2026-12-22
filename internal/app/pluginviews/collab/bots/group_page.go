@@ -14,7 +14,6 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -432,28 +431,6 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 				t.buildStatusNote(key, cur.msg)
 			}
 		})
-	})
-}
-
-// buildTurnStatus 在「等着接话」与「回复中 / 当前动作」之间淡入切换；减少动效时直接切换。
-func buildTurnStatus(key string, isWaiting func() bool, runningText func() string) {
-	r := theme.Reader()
-	ui.DynamicOn(isWaiting, func(waiting bool) {
-		k, text := key+"-st-run", runningText
-		if waiting {
-			k, text = key+"-st-wait", locales.BotsWaitingToReply
-		}
-		el := ui.Text(text).Key(k).Style(
-			s.FontSize(theme.FontLabel), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
-			s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-		)
-		if !ui.Untrack(theme.ReducedOf(r)) {
-			el.Style(theme.MotionAttr(motion.Spec{
-				Transition: ui.Transition{Animation: theme.HoverFadeAnimation(), Opacity: true},
-				Enter:      s.Opacity(0),
-				HasEnter:   true,
-			}))
-		}
 	})
 }
 
