@@ -483,7 +483,7 @@ func (t *timeline) buildInlineEditor(m groupMessage) {
 }
 
 func (a *groupTurnAnchor) waitingForGlide(now, mountAt time.Time) bool {
-	if now.Sub(mountAt) >= layout.TurnAnchorBubbleMaxWait {
+	if a.skipDelay || now.Sub(mountAt) >= layout.TurnAnchorBubbleMaxWait {
 		return false
 	}
 	if a.pending {

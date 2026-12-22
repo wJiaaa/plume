@@ -123,6 +123,10 @@ func TestBotsGroupBottomGapMatchesMainChat(t *testing.T) {
 	for i := range 6 {
 		userMsg := fmt.Sprintf("@小狐 第 %d 轮", i+1)
 		reply := fmt.Sprintf("第 %d 轮回复，包含足够内容用于撑满滚动视口并测试滚到底净距。", i+1)
+		if i == 5 {
+			// 最后一轮须填满发消息触发的锚定留白，测的才是填满贴底后的真实净距。
+			reply += "\n\n" + strings.Repeat("补齐锚定留白用于验证贴底净距。\n\n", 10)
+		}
 		marker := fmt.Sprintf("第 %d 轮回复", i+1)
 		sendScriptedTurn(t, h, m, call, gid, userMsg, reply, waitUI, marker)
 	}

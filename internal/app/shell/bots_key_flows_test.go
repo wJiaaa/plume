@@ -5,6 +5,7 @@ package shell
 
 import (
 	"context"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -98,14 +99,26 @@ func (f *keyFlow) wait(what string, cond func() bool) {
 	})
 }
 
-// click 等界面上出现角色为 role、名字为 name 的元素，点它的中心。
+// click 等界面上出现角色为 role、名字为 name 的元素并等位置稳定（避免锚定滑行途中点空），再点它的中心。
 func (f *keyFlow) click(role ui.AccessRole, name string) {
 	f.t.Helper()
 	var info ui.AccessInfo
-	f.wait("出现「"+name+"」", func() bool {
+	var prev ui.Rect
+	stable := 0
+	f.wait("出现「"+name+"」并停稳", func() bool {
 		var ok bool
 		info, ok = f.h.tester.AccessByRole(role, name)
-		return ok
+		if !ok {
+			stable = 0
+			return false
+		}
+		if math.Abs(float64(info.Bounds.X-prev.X)) < 0.5 && math.Abs(float64(info.Bounds.Y-prev.Y)) < 0.5 && prev.W > 0 {
+			stable++
+			return stable >= 2
+		}
+		prev = info.Bounds
+		stable = 0
+		return false
 	})
 	f.h.tester.ClickAt(info.Bounds.Center())
 	f.h.settle()

@@ -486,14 +486,12 @@ func (a *groupTurnAnchor) markLiveInsert(seq int64) {
 		return
 	}
 	a.lastTriggeredSeq = seq
+	// 滑行期插入第 2 条时立刻放行第 1 条气泡显形，避免下方第 2 条先亮、上方第 1 条仍隐身。
+	a.skipDelay = true
 	if a.liveInserts == nil {
 		a.liveInserts = map[int64]bool{}
 	}
 	a.liveInserts[seq] = true
-}
-
-func (a *groupTurnAnchor) isLiveInsert(seq int64) bool {
-	return a.liveInserts != nil && a.liveInserts[seq]
 }
 
 func (a *groupTurnAnchor) clear() {
@@ -628,9 +626,10 @@ func (a *groupTurnAnchor) syncGlide(now time.Time) {
 	}
 
 	if a.frozen {
-		if curMax > 0.5 && curMin > 0.5 {
-			visibleH := max(0, curMin-max(0, curMax-curY))
-			nextMin := min(curMin, visibleH)
+		if curMin <= 0.5 {
+			a.clear()
+		} else if curMax > 0.5 {
+			nextMin := min(curMin, max(0, curMin-max(0, curMax-curY)))
 			if nextMin <= 0.5 || (realH > 0.5 && nextMin <= realH+0.5) {
 				a.clear()
 			} else if math.Abs(float64(nextMin-curMin)) > 0.5 {
@@ -639,9 +638,8 @@ func (a *groupTurnAnchor) syncGlide(now time.Time) {
 		}
 		return
 	}
-
 	if curMin > 0.5 && realH >= curMin-0.5 {
-		a.minHeight.Set(0)
+		a.clear()
 		if a.follow != nil && !a.follow.Peek() {
 			a.follow.Set(true)
 		}

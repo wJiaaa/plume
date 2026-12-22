@@ -398,6 +398,10 @@ func (ws *botsWorkspace) projectName(gid, dir string) string {
 	return projectTitle(groupProject{Dir: dir}, known)
 }
 
+func (a *groupTurnAnchor) isLiveInsert(seq int64) bool {
+	return a.liveInserts != nil && a.liveInserts[seq]
+}
+
 // notifyNewUserMsgs 对新到达的用户消息触发锚定滑行（空闲）或从零高度平滑长出（有人正在回复）。
 func (ws *botsWorkspace) notifyNewUserMsgs(c *groupConv, added []groupMessage) {
 	anc := c.ensureAnchor()
@@ -406,7 +410,8 @@ func (ws *botsWorkspace) notifyNewUserMsgs(c *groupConv, added []groupMessage) {
 		if m.Author != authorUser || m.Seq <= 0 || m.Seq == anc.lastTriggeredSeq {
 			continue
 		}
-		if c.isBusyBefore(m.Seq, ws.deps) {
+		// 异步 refreshConv 尚未拉回 rounds 时，滑行中的前一条同样视作忙态，避免连发第 2 条换锚重滑。
+		if c.isBusyBefore(m.Seq, ws.deps) || (anc.isGlidingOrPending() && anc.seq > 0 && anc.seq < m.Seq) {
 			anc.markLiveInsert(m.Seq)
 			continue
 		}

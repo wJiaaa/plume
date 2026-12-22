@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -1045,4 +1046,151 @@ func TestGroupTimelineRetryShowsStatusUntilText(t *testing.T) {
 		t.Fatalf("重试出字后应显示正文，texts=%q", e.tt.Texts())
 	}
 	e.assertClean()
+}
+
+// TestGroupTimelineAnchorRefillUnlocksFrozenAndReturn 验证内容填满后上滚再滚回底端以及滑行途中上滚后点「回到底部」，
+// 均能解除 frozen、恢复跟随贴底且不误亮未读提示。
+func TestGroupTimelineAnchorRefillUnlocksFrozenAndReturn(t *testing.T) {
+	const (
+		gid  = "g000000000001"
+		botA = "b000000000001"
+		botB = "b000000000002"
+	)
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "锚定恢复测试", botA, botB))
+	at := testNow.Add(-10 * time.Minute).UnixMilli()
+	seq := int64(1)
+	for range 14 {
+		gf.msgs[gid] = append(gf.msgs[gid], groupMessage{
+			Seq: seq, Author: botA, Text: "历史消息 " + strings.Repeat("填充正文。", 6), At: at + seq*1000,
+		})
+		seq++
+	}
+	bridge.groups = gf
+	e, rec := newHostedEnv(t, bridge, host)
+	e.tt.Resize(1100, 720)
+	e.click("锚定恢复测试")
+	e.settle()
+	if len(rec.back) == 0 {
+		t.Fatal("没有挂回到底部按钮")
+	}
+	back := rec.back[len(rec.back)-1]
+	st := back.Scroll
+	atBottom := func() bool { return st.MaxY()-st.Y() <= 2 }
+	add := func(author, text string) {
+		gf.msgs[gid] = append(gf.msgs[gid], groupMessage{Seq: seq, Author: author, Text: text, At: at + seq*1000})
+		seq++
+		bridge.emitActivity(gid)
+	}
+
+	// 场景 A：发新消息触发锚定 -> 足够多长回复填满 minHeight -> 上滚离开 -> 再滚回底端 -> 须解除 frozen、恢复跟随且不亮未读。
+	add(authorUser, "第一条锚定问题")
+	for range 20 {
+		e.tt.Frame()
+	}
+	for range 16 {
+		add(botB, "填满留白的长回复 "+strings.Repeat("内容。", 10))
+	}
+	e.settle()
+	e.tt.Scroll(ui.Point{X: 600, Y: 360}, 0, -240)
+	e.settle()
+	if st.Y() >= st.MaxY()-50 {
+		t.Fatalf("场景 A 前提未成立：上滚后应离开底部，y=%.2f max=%.2f", st.Y(), st.MaxY())
+	}
+	st.ScrollTo(0, st.MaxY())
+	e.settle()
+	add(botB, "滚回底端后的新回复")
+	e.settle()
+	if back.Unread() || !atBottom() {
+		t.Fatalf("场景 A 失败：填满后上滚再滚回底端应恢复跟随并清未读，unread=%v y=%.2f max=%.2f",
+			back.Unread(), st.Y(), st.MaxY())
+	}
+
+	// 场景 B：发新消息触发 220ms 滑行 -> 第 2 帧上滚打断 -> 点「回到底部」-> 须解除 frozen、恢复跟随且不亮未读。
+	add(authorUser, "第二条锚定问题")
+	e.tt.Frame()
+	e.tt.Frame()
+	e.tt.Scroll(ui.Point{X: 600, Y: 360}, 0, -140)
+	e.settle()
+	back.OnReturn()
+	st.ScrollTo(0, st.MaxY())
+	e.settle()
+	add(botB, "点回到底部后的新回复")
+	e.settle()
+	if back.Unread() || !atBottom() {
+		t.Fatalf("场景 B 失败：滑行打断后点回到底部应恢复跟随并清未读，unread=%v y=%.2f max=%.2f",
+			back.Unread(), st.Y(), st.MaxY())
+	}
+	e.assertClean()
+}
+
+// TestGroupAnchorRefillClearsSeqAndUnlocksFrozen 直接验证填满 minHeight 后再上滚不会锁死 frozen。
+func TestGroupAnchorRefillClearsSeqAndUnlocksFrozen(t *testing.T) {
+	ws := &botsWorkspace{convs: map[string]*groupConv{}}
+	c := ws.conv("g1")
+	scroll := ui.NewScrollState()
+	var listEl *ui.ListElement[string, string]
+	var contentEl ui.Element
+	follow := ui.NewSignal(true)
+	anc := c.ensureAnchor()
+
+	tt := ui.NewTester(func() {
+		listEl = ui.List(timelineSingleItem, func(s string) string { return s }, func(_ string, _ ui.ListRow) {
+			contentEl = ui.Box().Style(s.Width(400), s.Height(1000))
+			anc.bindContent(contentEl)
+		})
+		listEl.TrackScroll(scroll).Style(s.Width(400), s.Height(500))
+		anc.bind(ui.Current(), listEl, scroll, follow)
+	}, 400, 500)
+	tt.Frame()
+
+	// 模拟触发锚定且 minHeight 已被实际内容填满（realH=1000 >= curMin=900）。
+	anc.seq = 5
+	anc.minHeight.Set(900)
+	anc.syncGlide(testNow)
+	// 随后用户上滚再滚回底端：frozen 必须解除，不得卡死 follow。
+	anc.onUserScroll(-120)
+	anc.syncGlide(testNow.Add(50 * time.Millisecond))
+	if anc.frozen || anc.seq != 0 {
+		t.Fatalf("填满后上滚再同步不应锁死 frozen：seq=%d frozen=%v minH=%.2f", anc.seq, anc.frozen, anc.minHeight.Peek())
+	}
+	// 再模拟 frozen=true 且 minHeight=0 的存量状态：syncGlide 必须解除 frozen。
+	anc.seq = 6
+	anc.frozen = true
+	anc.minHeight.Set(0)
+	anc.syncGlide(testNow.Add(100 * time.Millisecond))
+	if anc.frozen || anc.seq != 0 {
+		t.Fatalf("frozen 且 minHeight=0 时 syncGlide 应解除 frozen：seq=%d frozen=%v", anc.seq, anc.frozen)
+	}
+}
+
+// TestGroupAnchorSecondSendDuringGlideKeepsAnchorAndRevealsFirst 验证 220ms 滑行途中（rounds 尚未拉回时）
+// 连发第 2 条不会换锚重滑，且立即取消第 1 条气泡的隐身等待（防止下方第 2 条先亮、上方第 1 条后弹）。
+func TestGroupAnchorSecondSendDuringGlideKeepsAnchorAndRevealsFirst(t *testing.T) {
+	ws := &botsWorkspace{convs: map[string]*groupConv{}}
+	c := ws.conv("g1")
+	c.msgs = []groupMessage{
+		{Seq: 1, Author: authorUser, Text: "历史问题"},
+		{Seq: 2, Author: "b1", Text: "历史回复"},
+		{Seq: 3, Author: authorUser, Text: "第一条"},
+	}
+	anc := c.ensureAnchor()
+	anc.seq = 3
+	anc.lastTriggeredSeq = 3
+	anc.gliding = true
+	anc.skipDelay = false
+	anc.glideEndAt = testNow.Add(200 * time.Millisecond)
+
+	c.msgs = append(c.msgs, groupMessage{Seq: 4, Author: authorUser, Text: "滑行途中第二条"})
+	ws.notifyNewUserMsgs(c, []groupMessage{c.msgs[len(c.msgs)-1]})
+
+	if anc.seq != 3 {
+		t.Fatalf("滑行期连发第 2 条不应换锚重滑：want seq=3 got seq=%d", anc.seq)
+	}
+	if !anc.isLiveInsert(4) {
+		t.Fatal("滑行期连发第 2 条应走 markLiveInsert(4)")
+	}
+	if anc.waitingForGlide(testNow, testNow) {
+		t.Fatal("滑行期连发第 2 条后，第 1 条气泡不应继续处于 alpha=0 等待态（避免显隐倒挂）")
+	}
 }

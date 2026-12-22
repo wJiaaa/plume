@@ -141,6 +141,7 @@ func (t *timeline) build() {
 			back(pluginsurface.BackToBottomSpec{
 				Key: "bots-tl-bottom-" + c.gid, Scroll: t.scroll, Unread: t.unread.Get,
 				OnReturn: func() {
+					anc.clear()
 					t.returning = true
 					t.follow.Set(true)
 					t.unread.Set(false)
@@ -480,14 +481,15 @@ func (t *timeline) buildReplySeg(segID uint64) {
 							return "msg"
 						}
 						cur := readHead()
+						// 正在阻塞等待用户审批的成员必须透出「等你确认」，不能被并发排队显示成「等着接话」。
+						if !cur.hasMsg && live().AwaitingApproval {
+							return "approve"
+						}
 						if isWaiting.Get() {
 							return "wait"
 						}
 						if cur.hasMsg && c.activeSpeakerID(deps) != segID {
 							return "msg"
-						}
-						if live().AwaitingApproval {
-							return "approve"
 						}
 						return "run"
 					}, func(mode string) {

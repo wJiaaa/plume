@@ -72,7 +72,14 @@ func seedLongHistoryGroup(t *testing.T, groupName string, dark, reduced bool, ro
 		seq++
 	}
 	seedBotsGroupTimelineFile(t, h.app.DataDir, gid, msgs)
-	waitUI("长群出现在侧栏", func() bool { return h.tester.HasText(groupName) })
+	waitUI("长群出现在侧栏", func() bool {
+		for _, a := range h.tester.AccessAll() {
+			if a.Name == groupName {
+				return true
+			}
+		}
+		return false
+	})
 	if err := h.tester.Click(groupName); err != nil {
 		t.Fatal(err)
 	}
@@ -154,8 +161,8 @@ func measureMainSendCurve(t *testing.T, shotDir string) []smoothFrameSample {
 	var shotNums []int
 	prevY := 0.0
 	firstWordFrame := -1
-	for f := 1; f <= 30; f++ {
-		if f == 19 {
+	for f := 1; f <= 80; f++ {
+		if f >= 19 && firstWordFrame < 0 {
 			select {
 			case rm.gate <- 10:
 			default:
@@ -183,12 +190,18 @@ func measureMainSendCurve(t *testing.T, shotDir string) []smoothFrameSample {
 			shotFrames = append(shotFrames, cloneSmoothRGBA(h.tester.Image()))
 			shotNums = append(shotNums, f)
 		}
+		if f >= 30 && firstWordFrame > 0 && f >= firstWordFrame+1 {
+			break
+		}
 	}
 	close(rm.gate)
+	if firstWordFrame < 0 {
+		t.Fatal("主对话发送后 80 帧内未渲染出首句回复")
+	}
 	if shotDir != "" {
 		dumpSmoothCSV(t, filepath.Join(shotDir, "send-main.csv"), samples)
 		if len(shotFrames) > 0 {
-			saveCropStripVertical(t, filepath.Join(shotDir, "send-main-light.png"), shotFrames, shotNums, 260, 60, 780, 320, false)
+			saveCropStripVertical(t, filepath.Join(shotDir, "send-main-light.png"), shotFrames, shotNums, 260, 60, 820, 440, false)
 		}
 	}
 	return samples
@@ -270,8 +283,9 @@ func measureGroupSendScenario(t *testing.T, dark bool, shotDir string) ([]smooth
 	var shotNums []int
 	prevY := 0.0
 	firstWordFrame := -1
-	for f := 1; f <= 30; f++ {
-		if f == 19 {
+	capturedReplyFrame := false
+	for f := 1; f <= 80; f++ {
+		if f >= 19 {
 			select {
 			case rm.gate <- 10:
 			default:
@@ -284,11 +298,14 @@ func measureGroupSendScenario(t *testing.T, dark bool, shotDir string) ([]smooth
 			curY = prevY
 		}
 		chars := 0
+		replyVisible := false
 		if h.tester.HasText("小狐第一句回复内容") {
 			chars = len([]rune("小狐第一句回复内容"))
 			if firstWordFrame < 0 {
 				firstWordFrame = f
 			}
+			// GrowingReply 展开且淡入完成后正文完整可见（约开口后 8 帧 / 128ms）。
+			replyVisible = f >= firstWordFrame+8
 		}
 		st := ""
 		if h.tester.HasText(m.BotsJobRunning()) {
@@ -299,18 +316,30 @@ func measureGroupSendScenario(t *testing.T, dark bool, shotDir string) ([]smooth
 			segChars: [4]int{chars}, segStatus: [4]string{st},
 		})
 		prevY = curY
-		if shotDir != "" && (f == 1 || f == 4 || f == 8 || f == 16 || (firstWordFrame > 0 && f == firstWordFrame+1)) {
-			shotFrames = append(shotFrames, cloneSmoothRGBA(h.tester.Image()))
-			shotNums = append(shotNums, f)
+		if shotDir != "" {
+			if f == 1 || f == 4 || f == 8 || f == 16 {
+				shotFrames = append(shotFrames, cloneSmoothRGBA(h.tester.Image()))
+				shotNums = append(shotNums, f)
+			} else if !capturedReplyFrame && replyVisible {
+				capturedReplyFrame = true
+				shotFrames = append(shotFrames, cloneSmoothRGBA(h.tester.Image()))
+				shotNums = append(shotNums, f)
+			}
+		}
+		if f >= 30 && capturedReplyFrame {
+			break
 		}
 	}
 	close(rm.gate)
+	if firstWordFrame < 0 || (shotDir != "" && !capturedReplyFrame) {
+		t.Fatalf("群聊发送后 80 帧内未拍到开口后的清晰正文：firstWordFrame=%d captured=%v", firstWordFrame, capturedReplyFrame)
+	}
 	if shotDir != "" {
 		if !dark {
 			dumpSmoothCSV(t, filepath.Join(shotDir, "send.csv"), samples)
-			saveCropStripVertical(t, filepath.Join(shotDir, "send-light.png"), shotFrames, shotNums, 260, 60, 780, 320, false)
+			saveCropStripVertical(t, filepath.Join(shotDir, "send-light.png"), shotFrames, shotNums, 260, 88, 820, 400, false)
 		} else {
-			saveCropStripVertical(t, filepath.Join(shotDir, "send-dark.png"), shotFrames, shotNums, 260, 60, 780, 320, true)
+			saveCropStripVertical(t, filepath.Join(shotDir, "send-dark.png"), shotFrames, shotNums, 260, 88, 820, 400, true)
 		}
 	}
 	return samples, prevY
@@ -457,7 +486,7 @@ func TestBotsGroupSmoothResendGlideAndVisible(t *testing.T) {
 	if shotDir != "" {
 		dumpSmoothCSV(t, filepath.Join(shotDir, "resend.csv"), samples)
 		if len(shotFrames) > 0 {
-			saveCropStripVertical(t, filepath.Join(shotDir, "resend-light.png"), shotFrames, shotNums, 260, 60, 780, 320, false)
+			saveCropStripVertical(t, filepath.Join(shotDir, "resend-light.png"), shotFrames, shotNums, 260, 60, 820, 320, false)
 		}
 	}
 	t.Logf("resend: f1=%.2f f4=%.2f f8=%.2f f16=%.2f final=%.2f",
@@ -493,6 +522,72 @@ func TestBotsGroupSmoothSendInterruptSecondAndReduced(t *testing.T) {
 		if math.IsNaN(stoppedY) || math.IsNaN(afterY) || afterY > stoppedY+4 {
 			t.Fatalf("滑动途中用户滚动后不应拉回：stopped=%.2f after=%.2f", stoppedY, afterY)
 		}
+	})
+
+	t.Run("second_send_during_glide", func(t *testing.T) {
+		h, _, call, gid, _, _, _, _ := seedLongHistoryGroup(t, "滑行期连发群", false, false, 10)
+		trackText := "历史上第 08 轮提问记录"
+		baseR, ok := h.tester.Find(trackText)
+		if !ok {
+			t.Fatalf("找不到追踪历史文本 %q", trackText)
+		}
+		baseAnchorY := float64(baseR.Y)
+		rm := newPacedRelayModel([]string{"第一轮回复。", "第二轮回复。"})
+		h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return rm }
+		const firstQ = "@小狐 滑行第一条消息"
+		const secondQ = "@小狐 滑行途中第二条"
+		call("bots.group.send", map[string]any{"id": gid, "text": firstQ}, nil)
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			drainUpdatesBrief(h, 4*time.Millisecond)
+			h.tester.Frame()
+			if _, ok := h.tester.Find(firstQ); ok {
+				break
+			}
+			time.Sleep(1 * time.Millisecond)
+		}
+		// 第 1 条刚挂载且仍在 220ms 滑行前段时，立即发出第 2 条（可能早于异步 refreshConv 返回 rounds）。
+		call("bots.group.send", map[string]any{"id": gid, "text": secondQ}, nil)
+
+		var samples []smoothFrameSample
+		prevY := groupScrollOffset(t, h, trackText, baseAnchorY)
+		if math.IsNaN(prevY) {
+			prevY = 0
+		}
+		sawSecond := false
+		for f := 1; f <= 30; f++ {
+			drainUpdatesBrief(h, 6*time.Millisecond)
+			h.tester.Frame()
+			img := h.tester.Image()
+			curY := groupScrollOffset(t, h, trackText, baseAnchorY)
+			if math.IsNaN(curY) {
+				curY = prevY
+			}
+			samples = append(samples, smoothFrameSample{frame: f, tMs: f * 16, scrollY: curY, dy: curY - prevY})
+			prevY = curY
+			r1, ok1 := h.tester.Find(firstQ)
+			r2, ok2 := h.tester.Find(secondQ)
+			if ok2 {
+				rect2 := image.Rect(int(r2.X)-2, int(r2.Y)-2, int(r2.X+r2.W)+2, int(r2.Y+r2.H)+2)
+				ink2 := countInkPixels(img, rect2)
+				if ink2 > 0 {
+					sawSecond = true
+					if !ok1 {
+						t.Errorf("第 %d 帧第 2 条已显示但找不到第 1 条气泡", f)
+					} else {
+						rect1 := image.Rect(int(r1.X)-2, int(r1.Y)-2, int(r1.X+r1.W)+2, int(r1.Y+r1.H)+2)
+						if ink1 := countInkPixels(img, rect1); ink1 <= 0 {
+							t.Errorf("第 %d 帧显隐倒挂：下方第 2 条可见（ink=%d），上方第 1 条却隐身（ink=%d）", f, ink2, ink1)
+						}
+					}
+				}
+			}
+		}
+		close(rm.gate)
+		if !sawSecond {
+			t.Fatal("未观察到滑行途中发出的第 2 条气泡")
+		}
+		assertGlideSamples(t, "second-send-during-glide", samples)
 	})
 
 	t.Run("reduced_motion_instant", func(t *testing.T) {
@@ -705,8 +800,12 @@ func TestBotsGroupSmoothWaitStatusGlideAndSwap(t *testing.T) {
 		h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return rm }
 		call("bots.group.send", map[string]any{"id": gid, "text": "@小狐 @小猫 接力"}, nil)
 		waitUI("小狐开跑", func() bool { return rm.currentIdx() >= 1 })
+		// 先推进 8 帧让 userBubble 与小狐段首 StartFromZero 排版停稳，确保 statusRect 精确框住「回复中」文字。
+		for range 8 {
+			h.tester.Frame()
+		}
 
-		// 1. 取小狐「回复中」扫光走过的 3 帧（间隔约 192ms 让扫光亮带明显位移）。
+		// 1. 取小狐「回复中」扫光走过的 3 帧（覆盖完整 1.8s 周期挑选最显著变化）。
 		var statusRect image.Rectangle
 		var runFrames []*image.RGBA
 		var runNums []int
@@ -719,15 +818,30 @@ func TestBotsGroupSmoothWaitStatusGlideAndSwap(t *testing.T) {
 		if statusRect.Empty() {
 			t.Fatal("找不到「回复中」状态文字")
 		}
-		for i := range 3 {
+		if ink := countInkPixels(h.tester.Image(), statusRect); ink <= 0 {
+			t.Fatalf("「回复中」状态区域停稳后无墨水像素：rect=%v ink=%d", statusRect, ink)
+		}
+		// 覆盖完整 1.8s 扫光周期（10×12 帧），挑选亮度变化最显著的连续 3 帧，避免起始相位落入暗区偶发失败。
+		var sampled []*image.RGBA
+		var sampledNums []int
+		for i := range 10 {
 			for range 12 {
 				h.tester.Frame()
 			}
-			runFrames = append(runFrames, cloneSmoothRGBA(h.tester.Image()))
-			runNums = append(runNums, (i+1)*12)
+			sampled = append(sampled, cloneSmoothRGBA(h.tester.Image()))
+			sampledNums = append(sampledNums, (i+1)*12)
 		}
-		if maxPixelDiff(runFrames[0], runFrames[1], statusRect) < 12 && maxPixelDiff(runFrames[1], runFrames[2], statusRect) < 12 {
-			t.Errorf("「回复中」状态文字扫光没有动静（3 帧像素差 < 12）")
+		bestIdx, bestDiff := 0, -1
+		for i := 0; i+2 < len(sampled); i++ {
+			d := max(maxPixelDiff(sampled[i], sampled[i+1], statusRect), maxPixelDiff(sampled[i+1], sampled[i+2], statusRect))
+			if d > bestDiff {
+				bestDiff, bestIdx = d, i
+			}
+		}
+		runFrames = sampled[bestIdx : bestIdx+3]
+		runNums = sampledNums[bestIdx : bestIdx+3]
+		if bestDiff < 12 {
+			t.Errorf("「回复中」状态文字扫光没有动静（1.8s 周期最大像素差 %d < 12）", bestDiff)
 		}
 
 		// 1.5 验证「等着接话」保持静止（无扫光）。
