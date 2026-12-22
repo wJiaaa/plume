@@ -218,6 +218,71 @@ func cloneSmoothRGBA(src *image.RGBA) *image.RGBA {
 	return dst
 }
 
+func saveCropStripVertical(t *testing.T, outPath string, frames []*image.RGBA, frameNums []int, cropX, cropY, cropW, cropH int, dark bool) {
+	t.Helper()
+	if len(frames) == 0 {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(outPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	b := frames[0].Bounds()
+	scale := float64(b.Dx()) / 1080.0
+	if scale < 1 {
+		scale = 1
+	}
+	sx0 := max(0, int(math.Round(float64(cropX)*scale)))
+	sy0 := max(0, int(math.Round(float64(cropY)*scale)))
+	cw := int(math.Round(float64(cropW) * scale))
+	ch := int(math.Round(float64(cropH) * scale))
+	if sx0+cw > b.Dx() {
+		sx0 = max(0, b.Dx()-cw)
+	}
+	if sy0+ch > b.Dy() {
+		sy0 = max(0, b.Dy()-ch)
+	}
+	const gap = 4
+	sheet := image.NewRGBA(image.Rect(0, 0, cw, len(frames)*ch+(len(frames)-1)*gap))
+	sepCol := color.RGBA{208, 213, 221, 255}
+	labelBg := color.RGBA{255, 255, 255, 240}
+	labelFg := color.RGBA{180, 28, 28, 255}
+	if dark {
+		sepCol = color.RGBA{64, 69, 78, 255}
+		labelBg = color.RGBA{28, 30, 36, 240}
+		labelFg = color.RGBA{255, 160, 150, 255}
+	}
+	draw.Draw(sheet, sheet.Bounds(), &image.Uniform{sepCol}, image.Point{}, draw.Src)
+	for i, img := range frames {
+		if img == nil {
+			continue
+		}
+		oy := i * (ch + gap)
+		dstRect := image.Rect(0, oy, cw, oy+ch)
+		draw.Draw(sheet, dstRect, img, image.Pt(sx0, sy0), draw.Src)
+		label := fmt.Sprintf("#%d %dms", frameNums[i], frameNums[i]*16)
+		lw := len(label)*7 + 12
+		lr := image.Rect(cw-lw-8, oy+8, cw-8, oy+28)
+		draw.Draw(sheet, lr, &image.Uniform{labelBg}, image.Point{}, draw.Src)
+		d := &font.Drawer{
+			Dst:  sheet,
+			Src:  &image.Uniform{labelFg},
+			Face: basicfont.Face7x13,
+			Dot:  fixed.P(lr.Min.X+6, lr.Min.Y+14),
+		}
+		d.DrawString(label)
+	}
+	f, err := os.Create(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if err := png.Encode(f, sheet); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("导出原尺寸裁切帧条: %s (img=%dx%d scale=%.1fx crop=%d,%d+%dx%d frames=%d sheet=%dx%d)",
+		outPath, b.Dx(), b.Dy(), scale, sx0, sy0, cw, ch, len(frames), sheet.Bounds().Dx(), sheet.Bounds().Dy())
+}
+
 func saveFrameStrip(t *testing.T, outPath string, frames []*image.RGBA, frameNums []int) {
 	t.Helper()
 	if len(frames) == 0 {
@@ -791,7 +856,13 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 	var handoffNums []int
 	handoffTriggered := false
 	handoffRemain := 0
+	handoffCropY := 300
+	var edgeFrames []*image.RGBA
+	var edgeNums []int
+	edgeCropY := 300
+	edgeCaptured := false
 	prevSeg0Running := true
+	fix1Crop := shotDir != "" && (os.Getenv("PLUME_SMOOTH_FIX1") == "1" || strings.Contains(shotDir, "smooth-1-fix1"))
 
 	var samples []smoothFrameSample
 	prevScroll := 0.0
@@ -822,17 +893,34 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 		if shotDir != "" && stripName != "" {
 			curSeg0Running := strings.Contains(status[0], m.BotsJobRunning())
 			curImg := cloneSmoothRGBA(h.tester.Image())
+			if fix1Crop && !dark && !edgeCaptured && present[1] && strings.Contains(status[1], m.BotsWaitingToReply()) && lines[0] >= 12 && lines[0] <= 24 {
+				if len(edgeFrames) == 0 {
+					edgeCropY = max(0, min(760-220, int(math.Round(contentY[1]-scrollY))-120))
+				}
+				edgeFrames = append(edgeFrames, curImg)
+				edgeNums = append(edgeNums, frame)
+				if len(edgeFrames) >= 3 {
+					edgeCaptured = true
+				}
+			}
 			if !handoffTriggered {
-				// 捕获「第 1 位放完变时间、第 2 位接上变成回复中」那一帧的前后各 4 帧（共 8 帧）。
+				// 捕获「第 1 位放完变时间、第 2 位接上变成回复中」那一帧：fix1 取前 3 + 当帧 + 后 2（共 6 帧）。
 				if prevSeg0Running && !curSeg0Running && lines[0] >= 34 {
 					handoffTriggered = true
+					if present[1] {
+						handoffCropY = max(0, min(760-220, int(math.Round(contentY[1]-scrollY))-120))
+					}
 					for _, rf := range ring {
 						handoffFrames = append(handoffFrames, rf.img)
 						handoffNums = append(handoffNums, rf.num)
 					}
 					handoffFrames = append(handoffFrames, curImg)
 					handoffNums = append(handoffNums, frame)
-					handoffRemain = 8 - len(handoffFrames)
+					totalNeed := 8
+					if fix1Crop {
+						totalNeed = 6
+					}
+					handoffRemain = totalNeed - len(handoffFrames)
 				} else {
 					ring = append(ring, snapFrame{num: frame, img: curImg})
 					if len(ring) > 3 {
@@ -870,7 +958,14 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 			dumpSmoothCSV(t, filepath.Join(shotDir, csvName), samples)
 		}
 		if stripName != "" && len(handoffFrames) > 0 {
-			saveFrameStrip(t, filepath.Join(shotDir, stripName), handoffFrames, handoffNums)
+			if fix1Crop {
+				saveCropStripVertical(t, filepath.Join(shotDir, stripName), handoffFrames, handoffNums, 260, handoffCropY, 620, 220, dark)
+			} else {
+				saveFrameStrip(t, filepath.Join(shotDir, stripName), handoffFrames, handoffNums)
+			}
+		}
+		if fix1Crop && !dark && len(edgeFrames) > 0 {
+			saveCropStripVertical(t, filepath.Join(shotDir, "edge-light.png"), edgeFrames, edgeNums, 260, edgeCropY, 620, 220, false)
 		}
 	}
 	return m, samples
@@ -893,9 +988,16 @@ func TestBotsGroupSmoothRelayFrames(t *testing.T) {
 		dumpSmoothCSV(t, filepath.Join(shotDir, prefixTag+"-main.csv"), mainSamples)
 	}
 
-	// 2. 群聊浅色并严格校验断言 a、b、c、e。
+	lightStrip := prefixTag + "-handoff-light.png"
+	darkStrip := prefixTag + "-handoff-dark.png"
+	if os.Getenv("PLUME_SMOOTH_FIX1") == "1" || strings.Contains(shotDir, "smooth-1-fix1") {
+		lightStrip = "handoff-light.png"
+		darkStrip = "handoff-dark.png"
+	}
+
+	// 2. 群聊浅色并严格校验断言 a、b、c、e、e2、h。
 	t.Run("light", func(t *testing.T) {
-		m, lightSamples := runGroupSmoothScenario(t, scripts, prefixes, false, false, shotDir, prefixTag+"-handoff-light.png", prefixTag+"-group.csv")
+		m, lightSamples := runGroupSmoothScenario(t, scripts, prefixes, false, false, shotDir, lightStrip, prefixTag+"-group.csv")
 		grpSum := summarizeSamples("group-"+prefixTag, lightSamples)
 		t.Logf("群聊[%s-light]: frames=%d maxDy=%.2f mainStreamPeak=%.2f drops=%d maxDrop=%.2f missingFrames=%d dualGrowFrames=%d maxNewLines=%d",
 			prefixTag, grpSum.frames, grpSum.maxDy, mainStreamPeak, grpSum.drops, grpSum.maxDrop, grpSum.missingFrames, grpSum.dualGrowFrames, grpSum.maxNewLines)
@@ -905,10 +1007,10 @@ func TestBotsGroupSmoothRelayFrames(t *testing.T) {
 		}
 	})
 
-	// 3. 仅在指定截图目录时补拍深色连续 8 帧对比条（独立子测试隔离前一轮 harness 生命周期）。
+	// 3. 仅在指定截图目录时补拍深色连续帧条（独立子测试隔离前一轮 harness 生命周期）。
 	if shotDir != "" {
 		t.Run("dark", func(t *testing.T) {
-			dm, darkSamples := runGroupSmoothScenario(t, scripts, prefixes, true, false, shotDir, prefixTag+"-handoff-dark.png", "")
+			dm, darkSamples := runGroupSmoothScenario(t, scripts, prefixes, true, false, shotDir, darkStrip, "")
 			darkSum := summarizeSamples("group-"+prefixTag+"-dark", darkSamples)
 			t.Logf("群聊[%s-dark]: frames=%d maxDy=%.2f mainStreamPeak=%.2f drops=%d maxDrop=%.2f missingFrames=%d dualGrowFrames=%d maxNewLines=%d",
 				prefixTag, darkSum.frames, darkSum.maxDy, mainStreamPeak, darkSum.drops, darkSum.maxDrop, darkSum.missingFrames, darkSum.dualGrowFrames, darkSum.maxNewLines)

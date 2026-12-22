@@ -220,11 +220,11 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 		}
 		settled, pinned, pending := true, false, natural-st.ramp.At
 		active := output || (st.catching && pending >= 0.5 && pending <= followJumpMax)
-		// 新行首高入场复用 revealRowsTauMs 双级临界阻尼，柔和起步且不与流式正文增长叠算扣高。
+		// 新行首高与首段初始内容（<=180px）复用 revealRowsTauMs 双级临界阻尼，柔和起步且避免碰底瞬间加速度突跳。
 		if st.entering && natural > 0 {
 			if st.enterTarget == 0 {
 				st.enterTarget = natural
-			} else if natural > st.enterTarget+0.5 {
+			} else if natural > 180 {
 				st.entering = false
 			}
 		}
