@@ -63,7 +63,7 @@ func (a *view) startAutoUpdateLoop(stopCh <-chan struct{}) {
 	if a.app.RT != nil && a.app.RT.LifeCtx != nil {
 		lifeDone = a.app.RT.LifeCtx.Done()
 	}
-	timer := time.NewTimer(15 * time.Second)
+	timer := time.NewTimer(5 * time.Second)
 	defer timer.Stop()
 	for {
 		select {
