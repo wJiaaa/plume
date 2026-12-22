@@ -17,6 +17,41 @@ import (
 )
 
 var aboutEmbeddedNotes = map[string]string{
+	"0.3.13": `<!-- lang:zh-Hans -->
+### 插件生态、SSH 外置化与原生 TSX 宿主
+- **内置 SSH 迁出至插件市场，沉淀跨插件原生原语**：物理清退内置 SSH 后端与视图，转为由官方插件市场 ` + "`com.plumeai.ssh`" + ` 承接；同步沉淀跨插件 TSX 侧栏、嵌入式聊天窗格、流式终端（含字号热更新与密码掩码）及精准审批卡等通用能力。
+- **原生 TSX 宿主与安全闭环**：补齐表单、弹窗、滚动与图片飞行等原生 TSX 组件，支持 9 类槽位挂载、弹窗退场动效、异步选图手势刷新、外链路由与静态安全预检；新对话空白页同步挂载顶栏工具槽位，并修复外部供应商冷启动自锁与默认模型被覆写问题。
+- **收敛外部引擎超时归属**：移除外部引擎流式回合宿主侧空闲/硬超时双轨，长耗时交互回合不再被宿主误中断。
+
+### 重启恢复与外部引擎子任务
+- **子会话、任务账本与内置浏览器重启恢复**：子会话（侧边聊天、子智能体、SSH 运维助手）统一按需水合，消除首帧空态闪烁；任务账本迁入 SQLite 并自动收敛残留活跃态；内置浏览器支持休眠标签持久化与按需懒唤醒。
+- **外部引擎子任务展示与实时刷新**：修复外部 ACP 引擎（如 Antigravity）调用子代理时任务卡角色被覆写为 ` + "`general`" + `、内部注册名泄露及步骤重复的问题；子任务进度按会话实时刷新，右侧面板改为结构化状态步骤列表，并修复子会话观测断链与上下文交接。
+
+### 拍档群聊协作优化
+- **轮流发言与固定队列位置**：拍档群聊默认一次由一位成员发言，自动把前序刚发出的回复带入上下文并推进已读进度；排队成员折成单行并原地切换为回复中，进行中接力行同步显示「接力自」并跳过排队中成员。
+
+### 对话流、导航与视觉细节
+- **触控板双指水平滑动历史导航**：支持通过触控板双指横滑触发弹性前进/后退导航与回拉撤回。
+- **深浅色对比度与字体平滑**：提亮深色模式主前景与 Markdown 正文对比度，加深浅色模式文字色阶并默认沿用 macOS 原生字体平滑。
+- **防抖动、窄屏留白与微交互修复**：修复虚拟列表折叠动画期间整屏 1px 抖动、子会话动态宽度与侧栏胶囊省略号闪烁；统一窄屏对话列左右留白触底 24px 并在窄留白下自动隐藏提问指示条；回复操作栏收口为单轨且仅在真实指针移动后悬停弹出，不可调推理强度模型自动隐藏推理按钮；修复看大图关闭延迟与环境卡片引用图片缩略图刷新。
+
+<!-- lang:en -->
+### Plugins, External SSH & Native TSX Host
+- **Built-in SSH moved to the Marketplace with shared native primitives**: Removed the built-in SSH backend and views in favor of the official ` + "`com.plumeai.ssh`" + ` Marketplace plugin, while promoting reusable cross-plugin TSX primitives for sidebars, embedded chat panes, streaming terminals (with live font-size updates and password masking), and targeted approval cards.
+- **Native TSX host & security checks**: Added native TSX form, dialog, scroll, and image-flight controls across 9 mountable slots with modal exit animations, async image-picker gesture refresh, link routing, and static security pre-checks; mounted the session toolbar on blank new chats and fixed external provider cold-start deadlocks and default-model overwrites.
+- **Cleaner external engine timeouts**: Removed duplicate host idle/hard timeouts on interactive streaming turns so long-running external engine turns are no longer interrupted prematurely.
+
+### Restart Recovery & External Subagents
+- **Restart recovery for sub-sessions, task ledger, and built-in browser**: Sub-sessions (side chat, local subagents, SSH assistant) now hydrate on demand without first-frame empty flicker; the task ledger moved to SQLite with stale active-state reconciliation; built-in browser tabs persist in dormant state and wake lazily on demand.
+- **External ACP subagent metadata & live refresh**: Fixed external ACP engines (such as Antigravity) overwriting subagent card roles with ` + "`general`" + `, leaking internal engine IDs, or duplicating step rows; subagent progress now refreshes live per session with a structured step list in the side panel, alongside sub-session observation and context-handoff fixes.
+
+### Partners Group Chat Polish
+- **Turn-taking & anchored queue layout**: Partners group chats now let one member reply at a time while feeding preceding replies into context and advancing read state; queued members collapse into a single row and transition in place when replying, with active relays showing who handed off and skipping already queued members.
+
+### Chat, Navigation & Visual Polish
+- **Two-finger trackpad history navigation**: Added springy horizontal two-finger swipe navigation for history back/forward with pull-back cancellation.
+- **Light/dark contrast & font smoothing**: Brightened dark-mode foreground and Markdown body contrast, deepened light-mode text tones, and adopted native macOS font smoothing by default.
+- **Jitter, narrow-layout & micro-interaction fixes**: Eliminated 1px full-viewport jitter during virtual-list collapse animations, sub-session width drift, and sidebar pill ellipsis flicker; unified narrow-column margins to a smooth 24px floor and auto-hid the question nav when space is tight; consolidated reply actions onto a single hover-only footer triggered by real pointer movement, hid reasoning controls on fixed-effort models, and fixed lightbox close latency plus environment card thumbnail refreshes.`,
 	"0.3.12": `<!-- lang:zh-Hans -->
 ### 已保存的 API Key 与 SSH 主机
 - **修复配置好的模型报「鉴权失败（401）」**：v0.3.11 把密钥库主密钥改存到系统钥匙串，却没有迁移原有主密钥，导致已保存的 API Key 读不出来，对话和拍档群聊里配置好的模型都会报「missing or wrong API key」。现已恢复使用数据目录里的原主密钥，v0.3.11 之前保存的 API Key 和 SSH 主机升级后自动恢复，无需重新填写。
@@ -317,7 +352,7 @@ func CurrentVersionAboutNotes(version, locale string) string {
 	clean := strings.TrimPrefix(strings.TrimSpace(version), "v")
 	raw := aboutEmbeddedNotes[clean]
 	if raw == "" {
-		raw = aboutEmbeddedNotes["0.3.12"]
+		raw = aboutEmbeddedNotes["0.3.13"]
 	}
 	return SelectAboutReleaseNotes(raw, locale)
 }
