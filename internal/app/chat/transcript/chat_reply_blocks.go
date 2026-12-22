@@ -121,12 +121,17 @@ func (a *view) buildReplySegmentWithHandoffFor(
 				raw = st
 			}
 		}
-		// 当消息已开始发起工具调用时，前面的引导旁白已结束输出，立即可进入快速清尾而不必等到整步工具完成。
-		done := m.Done || (ss != nil && ss.Done.Peek()) || len(m.ToolCalls) > 0
+		// 当消息已开始发起工具调用或进入快收尾交接（如待弹出提问/审批/计划卡）时，
+		// 前面的引导旁白已结束输出，立即可进入快速清尾而不必等到整步工具完成。
+		done := m.Done || (ss != nil && ss.Done.Peek()) || len(m.ToolCalls) > 0 || m.RevealGate.FastTail
 		if done && cp != nil && cp.Child.FilterReplyText != nil && strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), raw)) == "" {
 			return "", true, false, true, time.Time{}
 		}
 		cfg := a.app.Prefs.ResolvedStreamText()
+		// 活流式消息若在首帧挂载前就已进入工具调用或快收尾，先建 StreamPace 避免被当成静态历史短路跳过动画。
+		if m.Pace == nil && !m.Done && raw != "" && !ui.Untrack(isReduced) {
+			m.Pace = &anim.StreamPace{}
+		}
 		if m.RevealGate.FastTail && m.Pace != nil {
 			m.Pace.EnableFastTail()
 		}

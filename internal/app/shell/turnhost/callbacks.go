@@ -75,7 +75,11 @@ func BuildApprover(d CallbackDeps) agent.Approver {
 		if timeout <= 0 {
 			timeout = 5 * time.Minute
 		}
-		d.UpdateAndNotify(func() { chattools.EnqueueApproval(d.App, req, respCh, time.Now().Add(timeout)) })
+		if err := enqueueAfterReplyReveal(actx, d.App, d.UpdateAndNotify, req.SessionID, func() {
+			chattools.EnqueueApproval(d.App, req, respCh, time.Now().Add(timeout))
+		}); err != nil {
+			return agent.DecisionDeny, err
+		}
 		timer := time.NewTimer(timeout)
 		defer timer.Stop()
 		select {

@@ -278,14 +278,8 @@ func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitConte
 		return mcp.ElicitAnswer{Action: mcp.ElicitDecline}, nil
 	}
 	ansCh := make(chan mcp.ElicitAnswer, 1)
-	var (
-		tokVal   atomic.Uint64
-		canceled atomic.Bool
-	)
-	s.RT.Dispatch(func() {
-		if canceled.Load() || ctx.Err() != nil {
-			return
-		}
+	var tokVal atomic.Uint64
+	if err := enqueueAfterReplyReveal(ctx, s, s.RT.Dispatch, req.SessionID, func() {
 		tok := s.AgentRuntime.Elicitation.Enqueue(req, func(ans mcp.ElicitAnswer) error {
 			select {
 			case ansCh <- ans:
@@ -296,12 +290,13 @@ func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitConte
 		tokVal.Store(tok)
 		sidebarext.SyncElicitationState(&s.AgentRuntime.Elicitation)
 		notifyDomains(s, kit.DomainComposer)
-	})
+	}); err != nil {
+		return mcp.ElicitAnswer{Action: mcp.ElicitCancel}, err
+	}
 	select {
 	case ans := <-ansCh:
 		return ans, nil
 	case <-ctx.Done():
-		canceled.Store(true)
 		s.RT.Dispatch(func() {
 			if tok := tokVal.Load(); tok != 0 {
 				s.AgentRuntime.Elicitation.CancelByToken(tok)

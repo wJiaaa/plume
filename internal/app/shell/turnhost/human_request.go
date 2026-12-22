@@ -49,7 +49,6 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 		} else if timeout <= 0 {
 			timeout = 30 * time.Minute
 		}
-		expiresAt := time.Now().Add(timeout)
 
 		kind := statewf.RequestKindQuestion
 		var askPayload *statewf.AskUserPayload
@@ -68,7 +67,8 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 			}
 		}
 		reqCopy := req
-		a.RT.Dispatch(func() {
+		err := enqueueAfterReplyReveal(ctx, a, a.RT.Dispatch, reqCopy.SessionID, func() {
+			now := time.Now()
 			a.AgentRuntime.Workflow.EnsureInit()
 			reqToolName := strings.TrimSpace(reqCopy.ToolName)
 			if reqToolName == "" {
@@ -76,11 +76,11 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 			}
 			pa := &state.PendingApproval{
 				Kind: kind, HumanReq: &reqCopy, HumanRespCh: respCh,
-				AskPayload: askPayload, PlanPayload: planPayload, ExpiresAt: expiresAt,
+				AskPayload: askPayload, PlanPayload: planPayload, ExpiresAt: now.Add(timeout),
 				Req: agent.ApprovalRequest{ID: reqCopy.ID, CallID: reqCopy.CallID, SessionID: reqCopy.SessionID, Title: reqCopy.Title, ToolName: reqToolName},
 			}
 			a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, pa)
-			a.SyncHumanWaitMetrics(reqCopy.SessionID, time.Now())
+			a.SyncHumanWaitMetrics(reqCopy.SessionID, now)
 			if kind == statewf.RequestKindPlan && planPayload != nil {
 				a.AgentRuntime.Workflow.PlanReviews[reqCopy.ID] = &statewf.PlanReviewState{SessionID: reqCopy.SessionID, RequestID: reqCopy.ID}
 				mName, pID := "", ""
@@ -104,6 +104,9 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 			a.NotifyApprovalDesktop(reqCopy.SessionID, dedupKey, title, strings.TrimSpace(reqCopy.Title))
 			deskwin.NotifyPopoutWindows(a)
 		})
+		if err != nil {
+			return workflow.HumanResponse{}, err
+		}
 
 		timer := time.NewTimer(timeout)
 		defer timer.Stop()

@@ -3,20 +3,12 @@ package turnctl
 
 import (
 	"context"
-	"sync"
 	"time"
 
+	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/session"
-)
-
-const (
-	// revealHandoffMaxWait 为前台播尾交接提供兜底上限（覆盖快收尾 420ms 与末字淡入 400ms），
-	// 防止窗口最小化或帧循环暂停时无限挂起队列与步骤推进。
-	revealHandoffMaxWait = 1600 * time.Millisecond
-	// revealCheckDispatchWait 限制后台查询主线程挂载态的等待上限，防止退出期阻塞。
-	revealCheckDispatchWait = 500 * time.Millisecond
 )
 
 func (t *Controller) cancelRevealPump(view *state.SessionView) {
@@ -85,7 +77,7 @@ func (t *Controller) pumpPostTurnWakes(view *state.SessionView) bool {
 // 非前台、已播完或已开减少动效时直接返回 false，保持零延迟推进。
 func (t *Controller) deferRevealPumpIfNeeded(view *state.SessionView, reply *state.ChatMessage) bool {
 	a := t.App
-	if a == nil || view == nil || reply == nil || !reply.NeedsRevealHandoff(a.ReduceMotion()) {
+	if a == nil || view == nil || reply == nil || !reply.NeedsRevealHandoff(a.ReduceMotion(), a.HasAtEndTranscript(view)) {
 		return false
 	}
 	reply.ArmFastTailReveal()
@@ -105,7 +97,7 @@ func (t *Controller) deferRevealPumpIfNeeded(view *state.SessionView, reply *sta
 		dispatch = a.RT.DispatchFn()
 	}
 	if dispatch != nil {
-		timer := time.AfterFunc(revealHandoffMaxWait, func() {
+		timer := time.AfterFunc(turnhost.RevealHandoffMaxWait, func() {
 			dispatch(func() {
 				t.completeRevealPump(view, gen)
 			})
@@ -170,61 +162,10 @@ func (t *Controller) buildSteerRevealConsumer(
 		if _, _, ok := bus.PeekSteered(sessionID); !ok {
 			return session.QueueItem{}, nil, false
 		}
-		t.waitForReplyRevealBeforeSteer(ctx, snap, curReply)
+		_ = turnhost.WaitForStepReplyReveal(ctx, t.App, snap.UpdateAndNotify, snap.view, curReply)
 		if ctx.Err() != nil {
 			return session.QueueItem{}, nil, false
 		}
 		return bus.PeekSteered(sessionID)
-	}
-}
-
-func (t *Controller) waitForReplyRevealBeforeSteer(
-	ctx context.Context,
-	snap *turnLaunchSnapshot,
-	curReply **state.ChatMessage,
-) {
-	if snap == nil || snap.UpdateAndNotify == nil || curReply == nil {
-		return
-	}
-	checked := make(chan struct{})
-	waitCh := make(chan struct{})
-	var closeWait sync.Once
-	needWait := false
-	// 因为本方法运行在后台回合协程，所以所有 *state.App 与 *state.ChatMessage 读写必须经 UpdateAndNotify 回到主线程。
-	snap.UpdateAndNotify(func() {
-		defer close(checked)
-		a := t.App
-		cur := *curReply
-		if a == nil || cur == nil || !cur.NeedsRevealHandoff(a.ReduceMotion()) {
-			return
-		}
-		cur.Done = true
-		cur.ArmFastTailReveal()
-		cur.SyncStream(false)
-		needWait = true
-		cur.AddRevealWaiter(func() {
-			closeWait.Do(func() { close(waitCh) })
-		})
-		a.Signals.Notify(kit.DomainChat)
-	})
-	checkTimer := time.NewTimer(revealCheckDispatchWait)
-	select {
-	case <-checked:
-		checkTimer.Stop()
-	case <-ctx.Done():
-		checkTimer.Stop()
-		return
-	case <-checkTimer.C:
-		return
-	}
-	if !needWait {
-		return
-	}
-	waitTimer := time.NewTimer(revealHandoffMaxWait)
-	defer waitTimer.Stop()
-	select {
-	case <-waitCh:
-	case <-ctx.Done():
-	case <-waitTimer.C:
 	}
 }

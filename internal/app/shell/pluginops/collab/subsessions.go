@@ -14,6 +14,7 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
+	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
@@ -406,6 +407,11 @@ func (h *Host) ResolveTurnModelOnUI(
 
 // OnSpawnOfferPending 将 spawnsession 发起的另开会话 Offer 推入统一审批队列并触发桌面提醒。
 func (h *Host) OnSpawnOfferPending(ctx context.Context, req subsessions.SubsessionOfferPendingRequest) error {
+	if h != nil && h.rt != nil && h.rt.HasDispatch() {
+		if err := turnhost.WaitForTrailingReplyReveal(ctx, h.app, h.rt.Dispatch, req.SessionID); err != nil {
+			return err
+		}
+	}
 	return h.callUISync(ctx, func() {
 		if h.app == nil {
 			return

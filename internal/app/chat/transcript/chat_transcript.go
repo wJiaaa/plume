@@ -457,6 +457,9 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 					vp.ListEl = nil
 					vp.OnHold = nil
 					vp.ClearTurnAnchor()
+					if !a.app.HasAtEndTranscript(view) {
+						view.ReleasePendingRevealWaiters(c.Post)
+					}
 				}
 			})
 			a.bindTranscriptScrollAndMenu(

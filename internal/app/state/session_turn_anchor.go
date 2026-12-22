@@ -4,6 +4,8 @@ package state
 import (
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // TranscriptTurnAnchor 保存发送人类消息后当前回合的最小高锚定态（仅在主线程读写）。
@@ -83,10 +85,11 @@ func (a *App) AnchorTranscriptToSentMessageForSession(view *SessionView, msgID i
 // ReplyRevealGate 追踪一条助手回复在前台可见流式视图中的播完状态与一次性交接等待者。
 // 所有字段仅在 UI 主线程读写，避免 L1 引擎与 L3 渲染层之间引入互斥锁或跨层耦合。
 type ReplyRevealGate struct {
-	LiveMounts int
-	Settled    bool
-	FastTail   bool
-	waiters    []func()
+	LiveMounts  int
+	EverMounted bool
+	Settled     bool
+	FastTail    bool
+	waiters     []func()
 }
 
 // RevealPumpState 记录会话在上一条回复播尾期间暂缓自动出队的代次与兜底定时器取消句柄。
@@ -96,11 +99,60 @@ type RevealPumpState struct {
 	CancelTimer func()
 }
 
+// HasAtEndTranscript 报告目标会话当前是否在主窗格或独立会话窗挂载了停在末尾的对话流列表，
+// 用于识别刚收到首字、尚未经历下一帧渲染挂载的活跃流式回复。
+func (a *App) HasAtEndTranscript(view *SessionView) bool {
+	if view == nil {
+		return false
+	}
+	if viewportAtEndLive(&view.TranscriptViewport) {
+		return true
+	}
+	if a != nil && view.Id != "" && a.SessionWindows != nil {
+		if sw := a.SessionWindows[view.Id]; sw != nil && viewportAtEndLive(&sw.Viewport) {
+			return true
+		}
+	}
+	return false
+}
+
+func viewportAtEndLive(vp *TranscriptViewport) bool {
+	if vp == nil || vp.ListEl == nil {
+		return false
+	}
+	// 因为本方法可能在非响应式主线程回调（如 Dispatch）中调用，所以必须用 ui.Untrack 读取列表与滚动信号。
+	if ui.Untrack(vp.ListEl.AtEnd) {
+		return true
+	}
+	return vp.ScrollState == nil || ui.Untrack(vp.ScrollState.MaxY) <= 1
+}
+
+// ReleasePendingRevealWaiters 在对话流列表卸载时释放仍在等待首帧挂载的播尾等待者，
+// 避免用户在回复首帧渲染前就切走会话时交互卡干等兜底超时。
+func (v *SessionView) ReleasePendingRevealWaiters(post func(func())) {
+	if v == nil {
+		return
+	}
+	for i := len(v.Messages) - 1; i >= 0; i-- {
+		m := v.Messages[i]
+		if m == nil {
+			continue
+		}
+		if m.Mine {
+			break
+		}
+		if m.RevealGate.LiveMounts <= 0 {
+			m.notifyRevealWaiters(post)
+		}
+	}
+}
+
 // AcquireLiveRevealMount 在前台流式回复组件挂载时登记活跃引用计数。
 func (m *ChatMessage) AcquireLiveRevealMount() {
 	if m == nil {
 		return
 	}
+	m.RevealGate.EverMounted = true
 	m.RevealGate.LiveMounts++
 }
 
@@ -128,15 +180,17 @@ func (m *ChatMessage) SetLiveRevealSettled(settled bool, post func(func())) {
 	}
 }
 
-// NeedsRevealHandoff 报告该回复是否正在前台活跃流式视图中播尾且尚未呈现完毕，需要暂缓下一条消息出队。
-func (m *ChatMessage) NeedsRevealHandoff(reduced bool) bool {
-	if m == nil || reduced || m.RevealGate.LiveMounts <= 0 {
+// NeedsRevealHandoff 报告该回复是否正在前台播尾，或已写入非空正文并正等待停底活跃对话流的首帧挂载。
+func (m *ChatMessage) NeedsRevealHandoff(reduced, atEndTranscript bool) bool {
+	if m == nil || reduced || strings.TrimSpace(m.Text) == "" {
 		return false
 	}
-	if strings.TrimSpace(m.Text) == "" {
-		return false
+	if m.RevealGate.LiveMounts > 0 {
+		return !m.RevealGate.Settled || m.Pace != nil || m.RevealedPrefix < len(m.Text)
 	}
-	return !m.RevealGate.Settled || m.Pace != nil || m.RevealedPrefix < len(m.Text)
+	// 刚收到首字但尚未经历下一帧渲染挂载的活跃流式回复同样需等待首帧挂载完成快收尾，
+	// 已挂载后被卸载（EverMounted==true）或后台/滚离底部视图（!atEndTranscript）则直接放行。
+	return atEndTranscript && !m.RevealGate.EverMounted && (!m.Done || m.Pace != nil) && !m.RevealGate.Settled && m.RevealedPrefix == 0
 }
 
 // ArmFastTailReveal 标记本条回复进入快收尾交接模式并同步开启现有 StreamPace 的快收尾窗口。
@@ -150,12 +204,14 @@ func (m *ChatMessage) ArmFastTailReveal() {
 	}
 }
 
-// AddRevealWaiter 登记一个主线程一次性播完回调；若消息当前已无前台挂载或已显影完毕则立即触发。
+// AddRevealWaiter 登记一个主线程一次性播完回调；若已显影完毕或不再处于活跃/待首帧快收尾态则立即触发。
 func (m *ChatMessage) AddRevealWaiter(fn func()) {
 	if m == nil || fn == nil {
 		return
 	}
-	if m.RevealGate.LiveMounts <= 0 || (m.RevealGate.Settled && m.Pace == nil && m.RevealedPrefix >= len(m.Text)) {
+	settled := m.RevealGate.Settled && m.Pace == nil && m.RevealedPrefix >= len(m.Text)
+	awaitingFirstMount := !m.RevealGate.EverMounted && m.RevealGate.FastTail && (!m.Done || m.Pace != nil)
+	if settled || (m.RevealGate.LiveMounts <= 0 && !awaitingFirstMount) {
 		fn()
 		return
 	}
