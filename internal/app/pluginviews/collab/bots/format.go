@@ -450,33 +450,8 @@ func (a *groupTurnAnchor) unbind(listEl *ui.ListElement[string, string]) {
 	a.scroll = nil
 	a.follow = nil
 	a.editRowEl = ui.Element{}
-	a.pending, a.gliding = false, false
-	a.frozen, a.glideGoal = false, -1
-}
-
-func (a *groupTurnAnchor) bindEditRow(seq int64, el ui.Element) {
-	a.editRowSeq, a.editRowEl = seq, el
-}
-
-func (a *groupTurnAnchor) editRowTopInContent(seq int64) (float32, bool) {
-	if !a.contentEl.Valid() || !a.editRowEl.Valid() || a.editRowSeq != seq {
-		return 0, false
-	}
-	return max(0, a.editRowEl.Bounds().Y-a.contentEl.Bounds().Y), true
-}
-
-func (a *groupTurnAnchor) realContentH() float32 {
-	if !a.contentEl.Valid() {
-		return 0
-	}
-	return a.contentEl.Bounds().H
-}
-
-func (a *groupTurnAnchor) viewH() float32 {
-	if a.listEl == nil || !a.listEl.Valid() {
-		return 0
-	}
-	return a.listEl.Bounds().H
+	// 离开群聊即收掉旧锚定留白（含回复中途切走）；clear 会保留 lastTriggeredSeq 与 arrivedSeq，避免切回重滑或重放弹出。
+	a.clear()
 }
 
 func (a *groupTurnAnchor) isGlidingOrPending() bool { return a.gliding || a.pending }
@@ -593,15 +568,7 @@ func (a *groupTurnAnchor) syncGlide(now time.Time) {
 	curMin := a.minHeight.Peek()
 
 	if a.gliding {
-		if viewH := a.viewH(); viewH > 0.5 {
-			if targetSpace := layout.ComputeTurnAnchorTargetSpace(viewH, composerGap); targetSpace > 0.5 {
-				wantMin := a.bubbleTopY + targetSpace
-				if math.Abs(float64(wantMin-curMin)) > 0.5 {
-					a.minHeight.Set(wantMin)
-					curMin = wantMin
-				}
-			}
-		}
+		curMin, _ = a.retargetMinHeight(curMin, realH)
 		if !scrolling {
 			dist := curMax - curY
 			if !now.Before(a.glideEndAt) || ui.Untrack(a.listEl.AtEnd) || dist <= 1 {
@@ -638,10 +605,9 @@ func (a *groupTurnAnchor) syncGlide(now time.Time) {
 		}
 		return
 	}
-	if curMin > 0.5 && realH >= curMin-0.5 {
-		a.clear()
-		if a.follow != nil && !a.follow.Peek() {
-			a.follow.Set(true)
+	if curMin > 0.5 {
+		if _, cleared := a.retargetMinHeight(curMin, realH); cleared {
+			return
 		}
 	}
 }

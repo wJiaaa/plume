@@ -1,7 +1,8 @@
-// avatar.go 渲染圆形动物头像、4×4 头像选择浮层与群聊回复状态扫光短语（buildTurnStatus）。头像图本身已是透明底圆形，不再做裁剪。
+// avatar.go 渲染圆形动物头像、4×4 头像选择浮层、群聊回复状态扫光短语（buildTurnStatus）及回合锚定视口重算辅助函数。
 package bots
 
 import (
+	"math"
 	"strconv"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/motion"
@@ -285,4 +287,61 @@ func buildTurnStatus(key string, isWaiting func() bool, runningText func() strin
 		})
 		stopLoop = loop.Stop
 	})
+}
+
+func (a *groupTurnAnchor) bindEditRow(seq int64, el ui.Element) {
+	a.editRowSeq, a.editRowEl = seq, el
+}
+
+func (a *groupTurnAnchor) editRowTopInContent(seq int64) (float32, bool) {
+	if !a.contentEl.Valid() || !a.editRowEl.Valid() || a.editRowSeq != seq {
+		return 0, false
+	}
+	return max(0, a.editRowEl.Bounds().Y-a.contentEl.Bounds().Y), true
+}
+
+func (a *groupTurnAnchor) realContentH() float32 {
+	if !a.contentEl.Valid() {
+		return 0
+	}
+	return a.contentEl.Bounds().H
+}
+
+func (a *groupTurnAnchor) viewH() float32 {
+	if a.listEl == nil || !a.listEl.Valid() {
+		return 0
+	}
+	return a.listEl.Bounds().H
+}
+
+// retargetMinHeight 按当前列表视口高度重算锚定最小高；非滑行期若内容已填满新目标空间则立即收掉留白并恢复跟随。
+func (a *groupTurnAnchor) retargetMinHeight(curMin, realH float32) (float32, bool) {
+	viewH := a.viewH()
+	if viewH <= 0.5 {
+		return curMin, false
+	}
+	targetSpace := layout.ComputeTurnAnchorTargetSpace(viewH, composerGap)
+	if targetSpace <= 0.5 {
+		if !a.gliding {
+			a.clear()
+			if a.follow != nil && !a.follow.Peek() {
+				a.follow.Set(true)
+			}
+			return 0, true
+		}
+		return curMin, false
+	}
+	wantMin := a.bubbleTopY + targetSpace
+	if !a.gliding && realH >= wantMin-0.5 {
+		a.clear()
+		if a.follow != nil && !a.follow.Peek() {
+			a.follow.Set(true)
+		}
+		return 0, true
+	}
+	if math.Abs(float64(wantMin-curMin)) > 0.5 {
+		a.minHeight.Set(wantMin)
+		return wantMin, false
+	}
+	return curMin, false
 }

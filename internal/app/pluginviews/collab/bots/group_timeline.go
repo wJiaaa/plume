@@ -120,6 +120,13 @@ func (t *timeline) build() {
 			listEl.Key("bots-tl-"+c.gid).TrackScroll(t.scroll).Scrollbars(false).Style(
 				s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0),
 			)
+			// 仅在列表高度变化时重算锚定留白，避免静止期间空转轮询。
+			listSz := listEl.Size()
+			ui.Watch(func() float32 { return listSz.Get().Height }, func(_, _ float32) {
+				if ctx := ui.Current(); ctx != nil {
+					anc.syncGlide(ctx.Now())
+				}
+			})
 		})
 		anc.bind(ui.Current(), listEl, t.scroll, t.follow)
 		ui.OnCleanup(func() { anc.unbind(listEl) })
