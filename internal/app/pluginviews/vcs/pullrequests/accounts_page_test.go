@@ -5,9 +5,14 @@ package pullrequests
 import (
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
@@ -497,4 +502,117 @@ func TestAccountsPageShowsPerAccountErrorAndClearsAfterResave(t *testing.T) {
 		t.Fatalf("重新保存有效 PAT 后账号卡片上的旧错误提示应清除，texts=%v", tester.Texts())
 	}
 	assertCleanAccountsSignals(t, tester)
+}
+
+func TestAccountsSingleCardLayoutCompactPaddingAndPlatformBadges(t *testing.T) {
+	accounts := []acctAccountView{
+		{ID: "acc-gh", Platform: acctPlatformGitHub, BaseURL: "https://github.com", Label: "Work GitHub", Username: "alice", Enabled: true, HasToken: true},
+		{ID: "acc-gl", Platform: acctPlatformGitLab, BaseURL: "https://gitlab.example.com", Label: "Corp GitLab", Username: "weijia", Enabled: true, HasToken: true},
+		{ID: "acc-ge", Platform: acctPlatformGitee, BaseURL: "https://gitee.com", Label: "Team Gitee", Username: "dev", Enabled: true, HasToken: true},
+		{ID: "acc-gt", Platform: acctPlatformGitea, BaseURL: "https://gitea.example.com", Label: "Self Gitea", Username: "ops", Enabled: false, HasToken: false},
+	}
+	snapDir := strings.TrimSpace(os.Getenv("PLUME_ACCOUNTS_SNAPSHOT_DIR"))
+
+	for _, tc := range []struct {
+		name string
+		dark bool
+	}{
+		{name: "light", dark: false},
+		{name: "dark", dark: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &acctMockHarness{
+				handler: func(method string, _ json.RawMessage, done func(json.RawMessage, error)) {
+					if method == acctRPCList {
+						done(acctMustJSON(t, acctListResp{Accounts: accounts}), nil)
+					}
+				},
+			}
+			view := h.makeView(pluginsurface.View{
+				PluginID:  "plume.pull-requests",
+				SlotID:    "settings",
+				SurfaceID: "plume.pull-requests:settings",
+				MountSeq:  1,
+			})
+			pal := theme.Compute(tc.dark, theme.AccentBlue, 0.5)
+			pal.Reduced = true
+			tester := ui.NewTester(func() {
+				theme.With(pal, func() {
+					ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(pal.SettingsBg), s.Padding(theme.Space20)).Children(func() {
+						BuildAccounts(view)
+					})
+				})
+			}, 760, 420)
+			t.Cleanup(tester.Close)
+			tester.SetDark(tc.dark)
+			tester.SetScale(2)
+			tester.SetLocale("zh-Hans")
+			tester.Frame()
+			tester.Frame()
+
+			var titleRects [4]ui.Rect
+			for i, acct := range accounts {
+				r, ok := tester.Find(acct.Label)
+				if !ok {
+					t.Fatalf("%s 未找到账号标题 %q", tc.name, acct.Label)
+				}
+				titleRects[i] = r
+			}
+			// 确认单卡紧凑行距：单层 12px 垂直内边距 + 1px 分隔线，相邻行标题垂直间距应远小于旧双层内边距（~95pt）。
+			for i := 0; i < len(titleRects)-1; i++ {
+				stride := titleRects[i+1].Y - titleRects[i].Y
+				if stride < 52 || stride > 72 {
+					t.Fatalf("%s 第 %d→%d 行垂直步距异常（期望紧凑单卡行高 52..72pt），got=%.1fpt", tc.name, i, i+1, stride)
+				}
+			}
+
+			img := tester.Image()
+			if snapDir != "" {
+				if err := saveAccountsTestPNG(filepath.Join(snapDir, "accounts_"+tc.name+".png"), img); err != nil {
+					t.Fatalf("保存预览图失败：%v", err)
+				}
+			}
+
+			// 校验 GitLab/Gitee/Gitea 左侧品牌徽标区域渲染出真实彩色像素（区别于旧版纯灰人像图标）。
+			for _, idx := range []int{1, 2, 3} {
+				tr := titleRects[idx]
+				x0 := max(0, int((tr.X-44)*2))
+				x1 := min(img.Bounds().Dx(), int((tr.X-8)*2))
+				y0 := max(0, int((tr.Y-4)*2))
+				y1 := min(img.Bounds().Dy(), int((tr.Y+38)*2))
+				chromatic := 0
+				for y := y0; y < y1; y++ {
+					for x := x0; x < x1; x++ {
+						px := img.RGBAAt(x, y)
+						if absDiffU8(px.R, px.G) > 16 || absDiffU8(px.G, px.B) > 16 || absDiffU8(px.R, px.B) > 16 {
+							chromatic++
+						}
+					}
+				}
+				if chromatic < 80 {
+					t.Fatalf("%s %s 平台徽标区域应渲染充足彩色品牌像素，实际 chromatic=%d", tc.name, accounts[idx].Platform, chromatic)
+				}
+			}
+			assertCleanAccountsSignals(t, tester)
+		})
+	}
+}
+
+func absDiffU8(a, b uint8) int {
+	if a >= b {
+		return int(a - b)
+	}
+	return int(b - a)
+}
+
+func saveAccountsTestPNG(path string, img *image.RGBA) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	return png.Encode(f, img)
 }

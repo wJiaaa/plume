@@ -14,7 +14,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/infra/assets"
-	"plume/internal/ui/tokens/theme"
+	"plume/internal/ui/atoms/display"
 )
 
 var (
@@ -115,22 +115,15 @@ func clampByte(v float64) uint8 {
 	return uint8(math.Round(v))
 }
 
-func buildWelcomeBrandMark(pal ui.Reader[theme.Palette], cp *state.ChatPane, size func() s.Length) {
+func buildWelcomeBrandMark(cp *state.ChatPane, size func() s.Length) {
 	lightBmp, darkBmp := welcomeLogoBitmaps()
 	ui.Box().Key(paneScopedKey(cp, "welcome-brand-logo")).Style(
 		s.Width(size), s.Height(size), s.NoShrink(true),
 	).Label("Plume Logo").Children(func() {
-		if lightBmp != nil {
-			ui.Image(lightBmp).Fit(ui.Contain).Key(paneScopedKey(cp, "welcome-logo-light")).Style(
-				s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill),
-				ui.LiveOpacity(func() float32 { return 1 - pal.Get().DarkMix }),
-			)
-		}
-		if darkBmp != nil {
-			ui.Image(darkBmp).Fit(ui.Contain).Key(paneScopedKey(cp, "welcome-logo-dark")).Style(
-				s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill),
-				ui.LiveOpacity(func() float32 { return pal.Get().DarkMix }),
-			)
-		}
+		display.ThemedImage(display.ThemedImageSpec{
+			Key:   paneScopedKey(cp, "welcome-logo"),
+			Light: lightBmp,
+			Dark:  darkBmp,
+		})
 	})
 }

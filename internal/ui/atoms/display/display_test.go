@@ -66,6 +66,44 @@ func TestDisplayComponentsCardBadgeDiffAndCollapse(t *testing.T) {
 	assertCleanReactive(t, tester)
 }
 
+func TestThemedImageZeroRebuildDarkMixAndTypedNilSafety(t *testing.T) {
+	lightSVG := ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#ef4444"/></svg>`))
+	darkSVG := ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" fill="#3b82f6"/></svg>`))
+	var nilSVG *ui.SVG
+
+	darkSig := ui.NewSignal(false)
+	palMemo := ui.NewMemo(func() theme.Palette {
+		return theme.Compute(darkSig.Get(), theme.AccentBlue, 0.5)
+	})
+	builds := 0
+	tester := ui.NewTester(func() {
+		builds++
+		theme.Bind(palMemo)
+		ui.Row().Style(s.Padding(8), s.Gap(8)).Children(func() {
+			ThemedImage(ThemedImageSpec{Key: "dual-svg", Light: lightSVG, Dark: darkSVG, Size: 24})
+			ThemedImage(ThemedImageSpec{Key: "single-typed-nil", Light: lightSVG, Dark: nilSVG, Size: 24})
+		})
+	}, 96, 48)
+	t.Cleanup(tester.Close)
+	tester.Frame()
+
+	pxLight := tester.Image().RGBAAt(20, 20)
+	if pxLight.R <= pxLight.B+40 {
+		t.Fatalf("浅色态应优先渲染红色浅色图，got=%+v", pxLight)
+	}
+	beforeBuilds := builds
+	darkSig.Set(true)
+	tester.Frame()
+	if builds != beforeBuilds {
+		t.Fatalf("切换明暗主题不应重建 ThemedImage 子树：%d -> %d", beforeBuilds, builds)
+	}
+	pxDark := tester.Image().RGBAAt(20, 20)
+	if pxDark.B <= pxDark.R+40 {
+		t.Fatalf("深色态应平滑切至蓝色深色图，got=%+v", pxDark)
+	}
+	assertCleanReactive(t, tester)
+}
+
 func TestDisplayReactiveBadgeAndDividerTextFunc(t *testing.T) {
 	lang := ui.NewSignal("zh")
 	runs := 0

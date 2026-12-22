@@ -257,7 +257,7 @@ func (a *view) buildWelcomeFor(cp *state.ChatPane, buildComposer func()) {
 				}
 			}
 			hero.Children(func() {
-				buildWelcomeBrandMark(pal, cp, func() s.Length { return s.Px(layoutMemo.Get().logoSize) })
+				buildWelcomeBrandMark(cp, func() s.Length { return s.Px(layoutMemo.Get().logoSize) })
 				ui.Column().Key(paneScopedKey(cp, "welcome-copy")).Style(
 					s.Width(s.Fill), s.Align(s.Center),
 					s.Gap(func() float32 { return layoutMemo.Get().textGroupGap }),

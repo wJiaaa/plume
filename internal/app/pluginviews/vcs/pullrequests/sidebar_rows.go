@@ -106,8 +106,8 @@ func buildSidebarAccountPills(
 				}
 				return prWSAccountView{ID: acctID}
 			}
-			initAcct := findAcct(listSnapMemo.Peek())
 			titleFn := func() string { return findAcct(listSnapMemo.Get()).displayTitle() }
+			platformFn := func() string { return findAcct(listSnapMemo.Get()).Platform }
 			acctActive := func() bool {
 				_ = ws.revSig.Get()
 				return ws.filterAccount == acctID
@@ -117,7 +117,7 @@ func buildSidebarAccountPills(
 				ws.bump()
 			}, func(textAttr s.Attr) {
 				ui.Row().Style(s.Align(s.Center), s.Gap(5), s.MinWidth(0)).Children(func() {
-					prWSInitialAvatar(r, initAcct.Username, 13)
+					acctBuildPlatformBadge(platformFn, 14)
 					ui.Text(titleFn).Style(s.FontSize(11.5), textAttr, s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 					ui.Show(func() bool { return listSnapMemo.Get().acctErrs[acctID] != "" }, func() {
 						ui.Icon(icons.CircleAlert).Style(s.Width(11), s.Height(11), s.TextColor(danger), s.NoShrink(true))

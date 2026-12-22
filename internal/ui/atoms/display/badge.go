@@ -127,3 +127,87 @@ func MarkNumber(n int) ui.Element {
 		)
 	})
 }
+
+// ThemedImageSpec 描述支持明暗主题连续交叉淡入淡出的多色图像（SVG/Bitmap）外观。
+type ThemedImageSpec struct {
+	Key   string
+	Light ui.ImageSource
+	Dark  ui.ImageSource // 为 nil 或与 Light 相同时退化为单层渲染
+	Size  float32        // > 0 时按固定宽高渲染；<= 0 时撑满父容器（Width/Height Fill）
+	Fit   ui.Fit         // 零值默认 ui.Contain
+}
+
+// ThemedImage 渲染随 DarkMix 连续交叉淡入淡出的明暗双图（零重建，保留 SVG 原生多色不染色）。
+func ThemedImage(spec ThemedImageSpec) ui.Element {
+	light := nonNilImageSource(spec.Light)
+	dark := nonNilImageSource(spec.Dark)
+	if light == nil && dark == nil {
+		return ui.Element{}
+	}
+	sizeAttrs := []s.Attr{s.NoShrink(true)}
+	if spec.Size > 0 {
+		sizeAttrs = append(sizeAttrs, s.Width(spec.Size), s.Height(spec.Size))
+	} else {
+		sizeAttrs = append(sizeAttrs, s.Width(s.Fill), s.Height(s.Fill))
+	}
+	if dark == nil || light == nil || dark == light {
+		src := light
+		if src == nil {
+			src = dark
+		}
+		img := newThemedImageEl(src).Fit(spec.Fit).Style(sizeAttrs...)
+		if spec.Key != "" {
+			img.Key(spec.Key)
+		}
+		return img
+	}
+
+	r := theme.Reader()
+	box := ui.Box().Style(sizeAttrs...)
+	if spec.Key != "" {
+		box.Key(spec.Key)
+	}
+	box.Children(func() {
+		lightImg := newThemedImageEl(light).Fit(spec.Fit).Style(
+			s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill),
+			ui.LiveOpacity(func() float32 { return 1 - r.Get().DarkMix }),
+		)
+		darkImg := newThemedImageEl(dark).Fit(spec.Fit).Style(
+			s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill),
+			ui.LiveOpacity(func() float32 { return r.Get().DarkMix }),
+		)
+		if spec.Key != "" {
+			lightImg.Key(spec.Key + "-light")
+			darkImg.Key(spec.Key + "-dark")
+		}
+	})
+	return box
+}
+
+func newThemedImageEl(src ui.ImageSource) *ui.ImageElement {
+	switch v := src.(type) {
+	case *ui.SVG:
+		return ui.Image(v)
+	case *ui.Bitmap:
+		return ui.Image(v)
+	default:
+		return ui.Image(func() ui.ImageSource { return src })
+	}
+}
+
+// nonNilImageSource 剥离具类型 nil 指针（如 (*ui.SVG)(nil)），避免调用方直接赋值结构体字段时误走双层路径。
+func nonNilImageSource(src ui.ImageSource) ui.ImageSource {
+	switch v := src.(type) {
+	case nil:
+		return nil
+	case *ui.SVG:
+		if v == nil {
+			return nil
+		}
+	case *ui.Bitmap:
+		if v == nil {
+			return nil
+		}
+	}
+	return src
+}

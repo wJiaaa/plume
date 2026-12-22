@@ -12,6 +12,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -283,44 +284,13 @@ func (c *startPageController) currentSearchEngine(m locales.Messages) StartPageE
 	return StartPageEngineItem{ID: "bing", Name: m.BrowserStartEngineBing()}
 }
 
-// renderStartPageBrandBadge 以原生多色矢量位图渲染品牌图标（避免单色 ui.Icon 染色退化）。
-func renderStartPageBrandBadge(b *icons.BrandBadge, size float32, cover bool, r ui.Reader[theme.Palette]) {
-	if b == nil {
-		return
-	}
-	fit := ui.Contain
-	if cover {
-		fit = ui.Cover
-	}
-	if b.Dark == nil || b.Dark == b.Light {
-		if b.Light != nil {
-			ui.Image(b.Light).Fit(fit).Style(s.Width(size), s.Height(size), s.NoShrink(true))
-		}
-		return
-	}
-	ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true)).Children(func() {
-		if b.Light != nil {
-			ui.Image(b.Light).Fit(fit).Style(
-				s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill),
-				ui.LiveOpacity(func() float32 { return 1 - r.Get().DarkMix }),
-			)
-		}
-		if b.Dark != nil {
-			ui.Image(b.Dark).Fit(fit).Style(
-				s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill),
-				ui.LiveOpacity(func() float32 { return r.Get().DarkMix }),
-			)
-		}
-	})
-}
-
 func renderStartPageEngineGlyph(r ui.Reader[theme.Palette], engineID, _ string, size float32) {
 	switch engineID {
 	case "bing":
 		// Bing 丝带轮廓较修长，放大 2.5px 使三枚引擎图标在视觉体量上与 Google 齐重。
-		renderStartPageBrandBadge(icons.GlyphBing, size+2.5, false, r)
+		display.ThemedImage(display.ThemedImageSpec{Light: icons.GlyphBing.Light, Dark: icons.GlyphBing.Dark, Size: size + 2.5})
 	case "google":
-		renderStartPageBrandBadge(icons.GlyphGoogle, size, false, r)
+		display.ThemedImage(display.ThemedImageSpec{Light: icons.GlyphGoogle.Light, Dark: icons.GlyphGoogle.Dark, Size: size})
 	default:
 		iconSize := max(float32(11), size*0.58)
 		ui.Box().Style(

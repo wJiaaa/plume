@@ -39,7 +39,7 @@ func (a *view) buildGroupBadgesAndSources(sid, cwd string, pal ui.Reader[theme.P
 	ui.DynamicOn(sigMemo.Get, func(sig groupBadgeSig) {
 		if sig.ids != "" {
 			if badges := CollectGroupBrandBadges(ui.Untrack(snapMemo.Get).calls, 4); len(badges) > 1 {
-				renderBrandBadgeClusterReactive(badges, func() s.Color { return chipBg().Over(pal.Get().Shell) }, pal)
+				renderBrandBadgeClusterReactive(badges, func() s.Color { return chipBg().Over(pal.Get().Shell) })
 			}
 		}
 		if sig.ws > 0 {

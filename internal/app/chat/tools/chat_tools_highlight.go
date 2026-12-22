@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/agent/runtime/bgjobs"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/molecules/codeview"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -150,27 +151,7 @@ func CollectGroupBrandBadges(calls []*state.ToolCallEntry, maxCount int) []*icon
 	return out
 }
 
-func renderColoredBadgeReactive(b *icons.BrandBadge, size float32, pal ui.Reader[theme.Palette]) {
-	if b == nil {
-		return
-	}
-	if b.Dark == nil || b.Dark == b.Light {
-		if b.Light != nil {
-			ui.Image(b.Light).Fit(ui.Contain).Style(s.Width(size), s.Height(size), s.NoShrink(true))
-		}
-		return
-	}
-	ui.Box().Style(s.Width(size), s.Height(size), s.NoShrink(true)).Children(func() {
-		if b.Light != nil {
-			ui.Image(b.Light).Fit(ui.Contain).Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), ui.LiveOpacity(func() float32 { return 1 - pal.Get().DarkMix }))
-		}
-		if b.Dark != nil {
-			ui.Image(b.Dark).Fit(ui.Contain).Style(s.Position(s.Absolute), s.Width(s.Fill), s.Height(s.Fill), ui.LiveOpacity(func() float32 { return pal.Get().DarkMix }))
-		}
-	})
-}
-
-func renderBrandBadgeClusterReactive(badges []*icons.BrandBadge, chipBg func() s.Color, pal ui.Reader[theme.Palette]) {
+func renderBrandBadgeClusterReactive(badges []*icons.BrandBadge, chipBg func() s.Color) {
 	if len(badges) == 0 {
 		return
 	}
@@ -188,7 +169,11 @@ func renderBrandBadgeClusterReactive(badges []*icons.BrandBadge, chipBg func() s
 			if idx > 0 {
 				attrs = append(attrs, s.Margin(0, 0, 0, -4))
 			}
-			ui.Box().Style(attrs...).Children(func() { renderColoredBadgeReactive(b, 15, pal) })
+			ui.Box().Style(attrs...).Children(func() {
+				if b != nil {
+					display.ThemedImage(display.ThemedImageSpec{Light: b.Light, Dark: b.Dark, Size: 15})
+				}
+			})
 		}
 	})
 }
@@ -286,7 +271,7 @@ func renderToolLeadingIcon(ik string, entering bool, toolName string, badge *ico
 	case ik == "fail":
 		ui.Icon(icons.XCircle).Style(s.Width(13.5), s.Height(13.5), s.TextColor(tone(func(cur theme.Palette) s.Color { return cur.Danger })), s.NoShrink(true))
 	case strings.HasPrefix(ik, "badge:") && badge != nil:
-		renderColoredBadgeReactive(badge, 14, pal)
+		display.ThemedImage(display.ThemedImageSpec{Light: badge.Light, Dark: badge.Dark, Size: 14})
 	default:
 		ui.Icon(ToolSemanticIcon(toolName)).Style(s.Width(13.5), s.Height(13.5), s.TextColor(palIcon(pal)), s.NoShrink(true))
 	}

@@ -1,5 +1,5 @@
 // accounts_page.go 实现 V16「设置 › 代码托管」原生视图 BuildAccounts：
-// 1:1 还原 c9e681b7 账户列表、零回显令牌徽标、启停开关、编辑/删除入口及引导空态。
+// 提供单卡分组账号列表、平台品牌徽标、零回显令牌状态、启停开关、编辑/删除入口及引导空态。
 package pullrequests
 
 import (
@@ -16,6 +16,7 @@ import (
 	"plume/internal/ui/atoms/feedback"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/molecules/form"
+	"plume/internal/ui/molecules/table"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
@@ -75,14 +76,15 @@ func BuildAccountsWithDeps(v pluginsurface.View, deps AccountsDeps) {
 		}
 		return ids
 	}, slices.Equal)
-	lookupAcct := func(id string) (acctAccountView, bool) {
-		for _, a := range *snapMemo.Get() {
+	lookupAcct := func(id string) (acctAccountView, int, bool) {
+		for i, a := range *snapMemo.Get() {
 			if a.ID == id {
-				return a, true
+				return a, i, true
 			}
 		}
-		return acctAccountView{}, false
+		return acctAccountView{}, -1, false
 	}
+	lineSoft := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineSoft })
 
 	ui.Column().Key("pr-settings-body").Style(s.Width(s.Fill), s.Gap(theme.Space16)).Children(func() {
 		ui.DynamicOn(st.errSig.Get, func(errMsg string) {
@@ -121,20 +123,32 @@ func BuildAccountsWithDeps(v pluginsurface.View, deps AccountsDeps) {
 		})
 
 		ui.Show(func() bool { return len(idsMemo.Get()) == 0 }, func() {
-			acctSettingsCard(r, "pr-settings-empty-card", func() {
-				ui.Box().Style(s.Width(s.Fill), s.Padding(theme.Space20), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-					ui.Text(acctLocFn(locales.Messages.PrSettingsNoAccounts)).Style(
-						s.FontSize(theme.FontCaption), s.LineHeight(1.5),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
-					)
-				})
+			ui.Box().Key("pr-settings-empty-card").Style(
+				s.Width(s.Fill), s.Padding(theme.Space24, theme.Space16), s.BorderWidth(1),
+				s.Align(s.Center), s.Justify(s.Center),
+				table.SectionCardStyle(r),
+			).Children(func() {
+				ui.Text(acctLocFn(locales.Messages.PrSettingsNoAccounts)).Style(
+					s.FontSize(theme.FontCaption), s.LineHeight(1.5),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				)
 			})
 		})
 
 		ui.Show(func() bool { return len(idsMemo.Get()) > 0 }, func() {
-			ui.Column().Key("pr-settings-acct-list").Style(s.Width(s.Fill), s.Gap(theme.Space10)).Children(func() {
+			ui.Column().Key("pr-settings-acct-list").Style(
+				s.Width(s.Fill), s.BorderWidth(1), s.Overflow(s.Clip),
+				table.SectionCardStyle(r),
+			).Children(func() {
 				ui.For(idsMemo, func(id string) string { return id }, func(acctID string) {
-					st.buildAccountCard(r, acctID, lookupAcct)
+					showDivider := func() bool {
+						_, idx, ok := lookupAcct(acctID)
+						return ok && idx > 0
+					}
+					ui.Show(showDivider, func() {
+						ui.Box().Style(s.Width(s.Fill), s.Height(1), s.Background(lineSoft))
+					})
+					st.buildAccountRow(r, acctID, lookupAcct)
 				})
 			})
 		})
@@ -143,22 +157,22 @@ func BuildAccountsWithDeps(v pluginsurface.View, deps AccountsDeps) {
 	st.buildAccountOverlays(r)
 }
 
-func (st *accountsViewState) buildAccountCard(
+func (st *accountsViewState) buildAccountRow(
 	r ui.Reader[theme.Palette],
 	acctID string,
-	lookup func(string) (acctAccountView, bool),
+	lookup func(string) (acctAccountView, int, bool),
 ) {
 	var initAcct acctAccountView
 	found := ui.Untrack(func() bool {
 		var ok bool
-		initAcct, ok = lookup(acctID)
+		initAcct, _, ok = lookup(acctID)
 		return ok
 	})
 	if !found {
 		return
 	}
 	readAcct := func() acctAccountView {
-		if cur, ok := lookup(acctID); ok {
+		if cur, _, ok := lookup(acctID); ok {
 			return cur
 		}
 		return initAcct
@@ -180,104 +194,118 @@ func (st *accountsViewState) buildAccountCard(
 		}
 	})
 
-	acctSettingsCard(r, "pr-acct-card-"+acctID, func() {
-		ui.Row().Style(s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space12), s.Align(s.Center)).Children(func() {
-			acctBuildInitialAvatar(r, func() string { return readAcct().Username }, 32)
-			ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
-					ui.Text(func() string { return readAcct().displayTitle() }).Style(
-						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true),
-					)
-					display.Badge(display.BadgeSpec{
-						Key:  "pr-acct-plat-" + acctID,
-						Text: func() string { return acctPlatformMetaFor(readAcct().Platform).DisplayName },
-						Tone: display.BadgeNeutral,
-					})
-					ui.Show(func() bool { return readAcct().HasToken }, func() {
-						display.Badge(display.BadgeSpec{
-							Key:  "pr-acct-tok-ok-" + acctID,
-							Text: acctLocFn(locales.Messages.PrSettingsTokenSaved),
-							Tone: display.BadgeSuccess,
-							Dot:  true,
-						})
-					}, func() {
-						display.Badge(display.BadgeSpec{
-							Key:  "pr-acct-tok-miss-" + acctID,
-							Text: acctLocFn(locales.Messages.PrSettingsTokenMissing),
-							Tone: display.BadgeWarning,
-							Dot:  true,
-						})
-					})
-				})
-				ui.Text(func() string { return readAcct().subtitle() }).Style(
-					s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true),
+	ui.Row().Key("pr-acct-row-"+acctID).Style(
+		s.Width(s.Fill), s.Padding(theme.Space12, theme.Space16), s.Gap(theme.Space12), s.Align(s.Center),
+		s.Background(s.Transparent),
+		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+			return s.Of(s.Hover(s.Background(cur.CardHover.Alpha(0.6))), theme.HoverAttr(cur.Animating))
+		}),
+	).Children(func() {
+		acctBuildPlatformBadge(func() string { return readAcct().Platform }, 32)
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space8), s.Wrap(true)).Children(func() {
+				ui.Text(func() string { return readAcct().displayTitle() }).Style(
+					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightMedium), s.TextColor(ink), s.SingleLine(true),
 				)
-				ui.DynamicOn(func() string {
-					_ = st.revSig.Get()
-					return st.accountError(acctID)
-				}, func(errMsg string) {
-					if errMsg == "" {
-						return
-					}
-					ui.Text(errMsg).Style(
-						s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(danger),
-					)
+				display.Badge(display.BadgeSpec{
+					Key:  "pr-acct-plat-" + acctID,
+					Text: func() string { return acctPlatformMetaFor(readAcct().Platform).DisplayName },
+					Tone: display.BadgeNeutral,
+				})
+				ui.Show(func() bool { return readAcct().HasToken }, func() {
+					display.Badge(display.BadgeSpec{
+						Key:  "pr-acct-tok-ok-" + acctID,
+						Text: acctLocFn(locales.Messages.PrSettingsTokenSaved),
+						Tone: display.BadgeSuccess,
+						Dot:  true,
+					})
+				}, func() {
+					display.Badge(display.BadgeSpec{
+						Key:  "pr-acct-tok-miss-" + acctID,
+						Text: acctLocFn(locales.Messages.PrSettingsTokenMissing),
+						Tone: display.BadgeWarning,
+						Dot:  true,
+					})
 				})
 			})
+			ui.Text(func() string { return readAcct().subtitle() }).Style(
+				s.FontSize(theme.FontLabel), s.TextColor(inkMuted), s.SingleLine(true),
+			)
+			ui.DynamicOn(func() string {
+				_ = st.revSig.Get()
+				return st.accountError(acctID)
+			}, func(errMsg string) {
+				if errMsg == "" {
+					return
+				}
+				ui.Text(errMsg).Style(
+					s.FontSize(theme.FontCaption), s.LineHeight(1.45), s.TextColor(danger),
+				)
+			})
+		})
 
-			ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-				form.Switch("pr-acct-sw-"+acctID, func() string { return readAcct().displayTitle() }, enabledSig, func(next bool) {
-					st.setAccountEnabled(acctID, next, enabledSig)
-				})
-				action.IconButton(action.IconSpec{
-					Key:        "pr-acct-edit-" + acctID,
-					Icon:       icons.Pencil,
-					Label:      acctLocFn(locales.Messages.PrSettingsEditAccount),
-					Tooltip:    acctLocFn(locales.Messages.PrSettingsEditAccount),
-					Size:       28,
-					IconSize:   14,
-					ShrinkZero: true,
-					OnClick: func() {
-						if cur, ok := st.findAccount(acctID); ok {
-							cp := cur
-							st.openAccountEditor(&cp)
-						}
-					},
-				})
-				action.IconButton(action.IconSpec{
-					Key:        "pr-acct-del-" + acctID,
-					Icon:       icons.Trash2,
-					Label:      acctLocFn(locales.Messages.PrSettingsDeleteBtn),
-					Tooltip:    acctLocFn(locales.Messages.PrSettingsDeleteBtn),
-					Size:       28,
-					IconSize:   14,
-					Tone:       action.IconToneGhost,
-					ShrinkZero: true,
-					OnClick: func() {
-						if cur, ok := st.findAccount(acctID); ok {
-							cp := cur
-							st.deleteTarget = &cp
-							st.bumpOverlay()
-						}
-					},
-				})
+		ui.Row().Style(s.NoShrink(true), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
+			form.Switch("pr-acct-sw-"+acctID, func() string { return readAcct().displayTitle() }, enabledSig, func(next bool) {
+				st.setAccountEnabled(acctID, next, enabledSig)
+			})
+			action.IconButton(action.IconSpec{
+				Key:        "pr-acct-edit-" + acctID,
+				Icon:       icons.Pencil,
+				Label:      acctLocFn(locales.Messages.PrSettingsEditAccount),
+				Tooltip:    acctLocFn(locales.Messages.PrSettingsEditAccount),
+				Size:       28,
+				IconSize:   14,
+				ShrinkZero: true,
+				OnClick: func() {
+					if cur, ok := st.findAccount(acctID); ok {
+						cp := cur
+						st.openAccountEditor(&cp)
+					}
+				},
+			})
+			action.IconButton(action.IconSpec{
+				Key:        "pr-acct-del-" + acctID,
+				Icon:       icons.Trash2,
+				Label:      acctLocFn(locales.Messages.PrSettingsDeleteBtn),
+				Tooltip:    acctLocFn(locales.Messages.PrSettingsDeleteBtn),
+				Size:       28,
+				IconSize:   14,
+				Tone:       action.IconToneGhost,
+				ShrinkZero: true,
+				OnClick: func() {
+					if cur, ok := st.findAccount(acctID); ok {
+						cp := cur
+						st.deleteTarget = &cp
+						st.bumpOverlay()
+					}
+				},
 			})
 		})
 	})
 }
 
-func acctSettingsCard(r ui.Reader[theme.Palette], key string, body func()) {
-	ui.Column().Key(key).Style(
-		s.Width(s.Fill), s.Padding(theme.Space12), s.Gap(theme.Space8), s.BorderWidth(1),
-		theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-			return s.Of(
-				s.Radius(cur.RCard), s.Background(cur.SettingsCard),
-				s.BorderColor(cur.SettingsCardBorder), theme.CardShadowAttr(cur.DarkMix),
-			)
-		}),
-	).Children(body)
+func acctPlatformBadgeFor(platform string) *icons.BrandBadge {
+	switch strings.TrimSpace(platform) {
+	case acctPlatformGitHub:
+		return icons.BadgeGitHub
+	case acctPlatformGitLab:
+		return icons.BadgeGitLab
+	case acctPlatformGitee:
+		return icons.BadgeGitee
+	case acctPlatformGitea:
+		return icons.BadgeGitea
+	default:
+		return icons.BadgeGit
+	}
 }
 
-func acctBuildInitialAvatar(r ui.Reader[theme.Palette], _ func() string, size float32) {
-	prWSInitialAvatar(r, "", size)
+func acctBuildPlatformBadge(platformFn func() string, size float32) {
+	ui.DynamicOn(platformFn, func(platform string) {
+		b := acctPlatformBadgeFor(platform)
+		display.ThemedImage(display.ThemedImageSpec{
+			Light: b.Light,
+			Dark:  b.Dark,
+			Size:  size,
+		})
+	})
 }

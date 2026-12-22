@@ -20,6 +20,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
@@ -313,7 +314,7 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 					if !narrow {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 							if badge := approvalLeadingBadge(req); badge != nil {
-								renderColoredBadgeReactive(badge, 16, pal)
+								display.ThemedImage(display.ThemedImageSpec{Light: badge.Light, Dark: badge.Dark, Size: 16})
 							} else {
 								ui.Icon(icons.ShieldAlert).Style(s.Width(15), s.Height(15), s.TextColor(palIcon(pal)), s.NoShrink(true))
 							}
@@ -332,7 +333,7 @@ func (a *view) renderApprovalHeadCard(cp *state.ChatPane, pa *state.PendingAppro
 					ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
 						ui.Row().Style(s.Width(s.Fill), s.Gap(7), s.Align(s.Center)).Children(func() {
 							if badge := approvalLeadingBadge(req); badge != nil {
-								renderColoredBadgeReactive(badge, 16, pal)
+								display.ThemedImage(display.ThemedImageSpec{Light: badge.Light, Dark: badge.Dark, Size: 16})
 							} else {
 								ui.Icon(icons.ShieldAlert).Style(s.Width(15), s.Height(15), s.TextColor(palIcon(pal)), s.NoShrink(true))
 							}

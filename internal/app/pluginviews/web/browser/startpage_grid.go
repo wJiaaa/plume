@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/molecules/overlay"
 	"plume/internal/ui/tokens/icons"
@@ -449,9 +450,9 @@ func (c *startPageController) renderAppIconBox(r ui.Reader[theme.Palette], app S
 				}),
 			).Children(func() {
 				if fullBleed {
-					renderStartPageBrandBadge(appIcon, size, true, r)
+					display.ThemedImage(display.ThemedImageSpec{Light: appIcon.Light, Dark: appIcon.Dark, Size: size, Fit: ui.Cover})
 				} else {
-					renderStartPageBrandBadge(appIcon, size*0.64, false, r)
+					display.ThemedImage(display.ThemedImageSpec{Light: appIcon.Light, Dark: appIcon.Dark, Size: size * 0.64})
 				}
 			})
 			return
@@ -464,7 +465,7 @@ func (c *startPageController) renderAppIconBox(r ui.Reader[theme.Palette], app S
 					return s.Of(s.Background(cur.Float), s.BorderColor(cur.Ink.Alpha(theme.Lerp(0.08, 0.12, cur.DarkMix))), theme.PopoverShadowAttr(cur.DarkMix))
 				}),
 			).Children(func() {
-				renderStartPageBrandBadge(badge, size*0.72, false, r)
+				display.ThemedImage(display.ThemedImageSpec{Light: badge.Light, Dark: badge.Dark, Size: size * 0.72})
 			})
 			return
 		}

@@ -16,6 +16,12 @@ func TestBrandBadgesResolveDomainsFilesAndTools(t *testing.T) {
 	if got := ResolveBrandBadgeForHost("https://github.com/wJiaaa/plume"); got != BadgeGitHub {
 		t.Fatalf("github.com 应命中 GitHub 徽标，实际=%v", got)
 	}
+	if got := ResolveBrandBadgeForHost("https://gitee.com/org/repo"); got != BadgeGitee {
+		t.Fatalf("gitee.com 应命中 Gitee 徽标，实际=%v", got)
+	}
+	if got := ResolveBrandBadgeForHost("https://gitea.com/org/repo"); got != BadgeGitea {
+		t.Fatalf("gitea.com 应命中 Gitea 徽标，实际=%v", got)
+	}
 	if got := ResolveBrandBadgeForHost("https://forecast.weather.gov/MapClick.php"); got != BadgeWeather {
 		t.Fatalf("weather.gov 应命中官方气象双色徽标，实际=%v", got)
 	}
@@ -54,7 +60,7 @@ func TestBrandBadgesResolveDomainsFilesAndTools(t *testing.T) {
 }
 
 func TestBrandBadgesRenderTrueMulticolorPixels(t *testing.T) {
-	for _, b := range []*BrandBadge{BadgeBrowser, BadgePostgreSQL, BadgeGoogle, BadgeWeather, BadgeGit, BadgeGo, BadgeTypeScript, BadgeSkill} {
+	for _, b := range []*BrandBadge{BadgeBrowser, BadgePostgreSQL, BadgeGoogle, BadgeWeather, BadgeGit, BadgeGitLab, BadgeGitee, BadgeGitea, BadgeGo, BadgeTypeScript, BadgeSkill} {
 		tester := ui.NewTester(func() {
 			// 在显式带纯黑 TextColor 的父容器内使用 ui.Image 渲染，验证绝不会被单色蒙版糊黑。
 			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Hex("#ffffff")), s.TextColor(s.Hex("#000000")), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
@@ -84,7 +90,7 @@ func TestBrandBadgesUniformCircleBoundsAndCenter(t *testing.T) {
 	badges := []*BrandBadge{
 		BadgeSkill, BadgeGit, BadgeFileEdit, BadgePython,
 		BadgeBrowser, BadgeTerminal, BadgeTypeScript, BadgeJavaScript,
-		BadgeTodo, BadgeFileCode, BadgeFolder, BadgeYouTube, BadgeGo, BadgeGitHub,
+		BadgeTodo, BadgeFileCode, BadgeFolder, BadgeYouTube, BadgeGo, BadgeGitHub, BadgeGitLab, BadgeGitee, BadgeGitea,
 	}
 	var minH, maxH int
 	for i, b := range badges {

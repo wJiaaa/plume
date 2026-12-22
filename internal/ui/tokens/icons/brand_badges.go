@@ -59,6 +59,16 @@ var (
 		`<circle cx="12" cy="12" r="10.5" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/><path fill="#e24329" d="m12 18.2 2.4-7.3H9.6L12 18.2Z"/><path fill="#fc6d26" d="m12 18.2-2.4-7.3H6.2L12 18.2Zm0 0 2.4-7.3h3.4L12 18.2Z"/><path fill="#fca326" d="M6.2 10.9 5.5 13.1c-.1.3 0 .7.3.9L12 18.2l-5.8-7.3Zm11.6 0 .7 2.2c.1.3 0 .7-.3.9L12 18.2l5.8-7.3Z"/><path fill="#e24329" d="M6.2 10.9h3.4L8.2 6.4c-.1-.3-.5-.3-.6 0l-1.4 4.5Zm11.6 0h-3.4l1.4-4.5c.1-.3.5-.3.6 0l1.4 4.5Z"/>`,
 		`<circle cx="12" cy="12" r="10.5" fill="#25272c"/><path fill="#e24329" d="m12 18.2 2.4-7.3H9.6L12 18.2Z"/><path fill="#fc6d26" d="m12 18.2-2.4-7.3H6.2L12 18.2Zm0 0 2.4-7.3h3.4L12 18.2Z"/><path fill="#fca326" d="M6.2 10.9 5.5 13.1c-.1.3 0 .7.3.9L12 18.2l-5.8-7.3Zm11.6 0 .7 2.2c.1.3 0 .7-.3.9L12 18.2l5.8-7.3Z"/><path fill="#e24329" d="M6.2 10.9h3.4L8.2 6.4c-.1-.3-.5-.3-.6 0l-1.4 4.5Zm11.6 0h-3.4l1.4-4.5c.1-.3.5-.3.6 0l1.4 4.5Z"/>`)
 
+	// Gitee 官方红底白 G 徽标
+	BadgeGitee = dualBadge("gitee", "Gitee",
+		`<circle cx="12" cy="12" r="10.5" fill="#c71d23"/><path fill="#ffffff" d="M6.6 12A5.4 5.4 0 0 1 12 6.6h4.85a.55.55 0 0 1 .55.55v.9a.55.55 0 0 1-.55.55H12A3.4 3.4 0 0 0 8.6 12v3.4h5.2a1.6 1.6 0 0 0 1.6-1.6v-.7h-3.75a.55.55 0 0 1-.55-.55v-.9a.55.55 0 0 1 .55-.55h5.2a.55.55 0 0 1 .55.55v2.15a3.6 3.6 0 0 1-3.6 3.6H7.15a.55.55 0 0 1-.55-.55Z"/>`,
+		"")
+
+	// Gitea / Forgejo 官方青绿茶杯徽标
+	BadgeGitea = dualBadge("gitea", "Gitea",
+		`<circle cx="12" cy="12" r="10.5" fill="#609926"/><path fill="none" stroke="#ffffff" stroke-width="1.45" stroke-linecap="round" d="M8.5 9.6c-2-.2-2.4 1.5-1.8 2.9.5 1.1 1.5 1.5 2.7 1.3"/><path fill="#ffffff" d="M8.6 8.3h8.4c.3 0 .4.3.3.7-.4 3.9-1.5 6.8-3 7.1h-3c-1.5-.3-2.6-3.2-3-7.1-.1-.4 0-.7.3-.7Z"/><path fill="none" stroke="#609926" stroke-width="1.05" stroke-linecap="round" d="M12.6 8.3v5.5m0-3.2 1.7 1.4"/><circle cx="12.6" cy="10.6" r="0.85" fill="#609926"/><circle cx="12.6" cy="13.8" r="0.95" fill="#609926"/><circle cx="14.3" cy="12.1" r="0.95" fill="#609926"/>`,
+		"")
+
 	// Bing 官方青蓝丝带徽标
 	BadgeBing = dualBadge("bing", "Bing",
 		`<circle cx="12" cy="12" r="10.5" fill="#ffffff" stroke="#e5e7eb" stroke-width="1"/><path fill="#008373" d="M8.4 6.2 11.1 7.1v7.2l4.4-2.5-2.1-.9-1.1-2.6 5.6 1.9v2.8L11.1 17.8 8.4 16.3V6.2Z"/><path fill="#00a896" d="m11.1 14.3 4.4-2.5 2.4 1.2-6.8 4.8v-3.5Z"/>`,
@@ -213,6 +223,10 @@ func ResolveBrandBadgeForHost(raw string) *BrandBadge {
 		return BadgeGitHub
 	case strings.Contains(host, "gitlab"):
 		return BadgeGitLab
+	case strings.Contains(host, "gitee"):
+		return BadgeGitee
+	case strings.Contains(host, "gitea") || strings.Contains(host, "forgejo"):
+		return BadgeGitea
 	case strings.Contains(host, "bing"):
 		return BadgeBing
 	case strings.Contains(host, "google"):
