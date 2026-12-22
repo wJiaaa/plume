@@ -71,6 +71,7 @@ type timelineRowTable struct {
 	liveIDs     []uint64
 	pileJobs    []replyJob
 	pileSegID   uint64
+	waitRowID   uint64
 }
 
 func (e *rowEntry) doneInDisplay() bool {
@@ -261,44 +262,6 @@ func (rt *timelineRowTable) resetAfterReplace(msgs []groupMessage, rounds []repl
 	rt.cacheValid = false
 }
 
-// replySession 返回写出这条回复的成员会话，宿主按它的工作区解析正文里的文件链接；找不到时为空。
-func (c *groupConv) replySession(seq int64) string {
-	for _, r := range c.rounds {
-		for _, j := range r.Jobs {
-			if j.ReplySeq == seq {
-				return j.SessionID
-			}
-		}
-	}
-	return ""
-}
-
-// jobSession 返回回复 id 此刻所在的成员会话；开工后才开的会话要等群状态刷新才认得出，找不到时为空。
-func (c *groupConv) jobSession(id int64) string {
-	for _, r := range c.rounds {
-		for _, j := range r.Jobs {
-			if j.ID == id {
-				return j.SessionID
-			}
-		}
-	}
-	return ""
-}
-
-// latestJobs 返回所有轮次里处于 state 的回复，按排队先后。
-func (c *groupConv) latestJobs(state string) []replyJob {
-	var out []replyJob
-	for _, r := range c.rounds {
-		for _, j := range r.Jobs {
-			if j.State == state {
-				out = append(out, j)
-			}
-		}
-	}
-	slices.SortStableFunc(out, func(a, b replyJob) int { return int(a.ID - b.ID) })
-	return out
-}
-
 // rowEntryByID 返回行身份对应的当前条目。
 func (c *groupConv) rowEntryByID(id uint64) (*rowEntry, bool) {
 	e, ok := c.ensureRows().entries[id]
@@ -457,16 +420,30 @@ func (c *groupConv) timelineSegs() []timelineSeg {
 		pileList = append(pileList, j)
 	}
 	if len(pileList) >= 1 {
-		lastW := pileList[len(pileList)-1]
-		e := rt.bindJob(c.gid, lastW)
+		hostJob := pileList[len(pileList)-1]
+		// 若上一帧承载「等着接话」的成员仍在等待名单里，继续复用其行身份，名单变长时原地多加一个名字不掉截。
+		if rt.waitRowID != 0 {
+			for _, j := range pileList {
+				if cur := rt.lookupJob(j); cur != nil && cur.id == rt.waitRowID && !seenInSeg[cur.id] {
+					hostJob = j
+					break
+				}
+			}
+		}
+		e := rt.bindJob(c.gid, hostJob)
 		if !seenInSeg[e.id] {
 			e.waiting = true
+			rt.waitRowID = e.id
 			appendSeg(e, false)
 			if len(pileList) >= 2 {
 				rt.pileJobs = pileList
 				rt.pileSegID = e.id
 			}
+		} else {
+			rt.waitRowID = 0
 		}
+	} else {
+		rt.waitRowID = 0
 	}
 	// 刷新每条已完成消息的 nextRoundStarted 标记，并建立 O(1) 项顺序表与活跃候选列表供画面串行排队判定。
 	itemOrder := map[uint64]int{}

@@ -299,6 +299,44 @@ func (c *groupConv) msgTopGap(seq int64) float32 {
 	return groupGap
 }
 
+// replySession 返回写出这条回复的成员会话，宿主按它的工作区解析正文里的文件链接；找不到时为空。
+func (c *groupConv) replySession(seq int64) string {
+	for _, r := range c.rounds {
+		for _, j := range r.Jobs {
+			if j.ReplySeq == seq {
+				return j.SessionID
+			}
+		}
+	}
+	return ""
+}
+
+// jobSession 返回回复 id 此刻所在的成员会话；开工后才开的会话要等群状态刷新才认得出，找不到时为空。
+func (c *groupConv) jobSession(id int64) string {
+	for _, r := range c.rounds {
+		for _, j := range r.Jobs {
+			if j.ID == id {
+				return j.SessionID
+			}
+		}
+	}
+	return ""
+}
+
+// latestJobs 返回所有轮次里处于 state 的回复，按排队先后。
+func (c *groupConv) latestJobs(state string) []replyJob {
+	var out []replyJob
+	for _, r := range c.rounds {
+		for _, j := range r.Jobs {
+			if j.State == state {
+				out = append(out, j)
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b replyJob) int { return int(a.ID - b.ID) })
+	return out
+}
+
 // jobByID 返回最新调度状态里的回复记录。
 func (c *groupConv) jobByID(id int64) (replyJob, bool) {
 	for _, r := range c.rounds {
