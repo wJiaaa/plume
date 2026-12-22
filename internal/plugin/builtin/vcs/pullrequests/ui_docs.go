@@ -38,6 +38,7 @@ type prTexts struct {
 	badgeReviewed      string
 	badgeCurrentRepo   string
 	tokenUndecryptable string
+	requestTimedOut    string
 }
 
 func textsForLocale(locale string) prTexts {
@@ -65,6 +66,7 @@ func textsForLocale(locale string) prTexts {
 			badgeReviewed:      "Reviewed",
 			badgeCurrentRepo:   "Current Repo",
 			tokenUndecryptable: "Saved personal access token cannot be decrypted (the master key may have changed). Re-enter it in Settings > Code Hosting.",
+			requestTimedOut:    "Request timed out. Check your network connection or try again.",
 		}
 	}
 	return prTexts{
@@ -90,25 +92,33 @@ func textsForLocale(locale string) prTexts {
 		badgeReviewed:      "已审查",
 		badgeCurrentRepo:   "当前仓库",
 		tokenUndecryptable: "已保存的个人访问令牌无法解密（可能因主密钥变更），请在「设置 › 代码托管」中编辑账号重新填写",
+		requestTimedOut:    "请求超时，请检查网络连接或稍后重试",
 	}
 }
 
-func formatSnapshotAccountError(err error) string {
-	if err == nil {
+func formatSnapshotAccountError(err error, secrets ...string) string {
+	if err == nil || isCanceledError(err) {
 		return ""
 	}
 	if errors.Is(err, ErrTokenUndecryptable) {
 		return ErrTokenUndecryptable.Error()
 	}
-	return RedactText(err.Error())
+	if errors.Is(err, ErrRequestTimeout) || isDeadlineError(err) {
+		return ErrRequestTimeout.Error()
+	}
+	return RedactText(err.Error(), secrets...)
 }
 
 func formatUserFacingError(locale string, err error) string {
 	if err == nil {
 		return ""
 	}
+	txt := textsForLocale(locale)
 	if errors.Is(err, ErrTokenUndecryptable) {
-		return textsForLocale(locale).tokenUndecryptable
+		return txt.tokenUndecryptable
+	}
+	if errors.Is(err, ErrRequestTimeout) || isDeadlineError(err) {
+		return txt.requestTimedOut
 	}
 	return RedactText(err.Error())
 }

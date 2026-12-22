@@ -58,14 +58,121 @@ type prWSHandoffContextResp struct {
 }
 
 type prPeriodicSource struct {
+	token    uint64
 	ctx      *ui.Context
 	shown    func() bool
 	callFn   func(string, json.RawMessage, func(json.RawMessage, error))
 	disposed func() bool
 }
 
+// prMountedView 记录同一窗口下共享 prWorkspaceState 的活跃视图（BuildSidebar / BuildPage），
+// 仅在 UI 主线程读写，用于在单侧卸载时把尚未返回的在途加载交接给存活视图，防止 loading 永久卡死。
+type prMountedView struct {
+	token    uint64
+	ctx      *ui.Context
+	callFn   func(string, json.RawMessage, func(json.RawMessage, error))
+	disposed func() bool
+}
+
+func (ws *prWorkspaceState) attachMountedView(
+	c *ui.Context,
+	callFn func(string, json.RawMessage, func(json.RawMessage, error)),
+	disposed func() bool,
+) (uint64, func()) {
+	if ws == nil {
+		return 0, func() {}
+	}
+	ws.nextViewToken++
+	tok := ws.nextViewToken
+	ws.activeViews = append(ws.activeViews, prMountedView{
+		token:    tok,
+		ctx:      c,
+		callFn:   callFn,
+		disposed: disposed,
+	})
+	detached := false
+	return tok, func() {
+		if detached {
+			return
+		}
+		detached = true
+		for i, mv := range ws.activeViews {
+			if mv.token == tok {
+				ws.activeViews = append(ws.activeViews[:i:i], ws.activeViews[i+1:]...)
+				break
+			}
+		}
+		// 若同窗尚有另一侧视图存活，且刚卸载的视图正好带走了在途 RPC，则复位 loading 并通过存活视图的 Post 接力重发。
+		if ws.refs <= 1 {
+			return
+		}
+		handoffList := ws.listLoading && ws.listCallOwner == tok
+		handoffRefresh := ws.listCallRefresh
+		if handoffList {
+			ws.listLoading = false
+			ws.listCallOwner = 0
+			ws.listGen++
+		}
+		handoffAccts := ws.accountsLoading && ws.accountsCallOwner == tok
+		if handoffAccts {
+			ws.accountsLoading = false
+			ws.accountsCallOwner = 0
+			ws.accountsGen++
+		}
+		if !handoffList && !handoffAccts {
+			return
+		}
+		survivor, hasSurvivor := ws.survivingMountedView()
+		run := func() {
+			if ws.refs <= 0 {
+				return
+			}
+			if hasSurvivor && (survivor.disposed == nil || !survivor.disposed()) && survivor.callFn != nil {
+				if handoffList && !ws.listLoading {
+					ws.loadListFor(survivor.ctx, handoffRefresh, prWSWallNow(survivor.ctx), survivor.token, survivor.callFn, survivor.disposed)
+				}
+				if handoffAccts && !ws.accountsLoading {
+					ws.loadAccountsFor(survivor.ctx, survivor.token, survivor.callFn, survivor.disposed)
+				}
+				return
+			}
+			ws.bump()
+		}
+		postCtx := c
+		if hasSurvivor && survivor.ctx != nil {
+			postCtx = survivor.ctx
+		}
+		// 因为 ui.OnCleanup 可能位于响应式渲染周期内，所以统一经 Post 投递到下一帧循环，避免触发 OwnedWrites。
+		if postCtx != nil {
+			postCtx.Post(run)
+		} else {
+			run()
+		}
+	}
+}
+
+func (ws *prWorkspaceState) survivingMountedView() (prMountedView, bool) {
+	for i := len(ws.activeViews) - 1; i >= 0; i-- {
+		mv := ws.activeViews[i]
+		if mv.disposed != nil && mv.disposed() {
+			continue
+		}
+		if mv.callFn != nil {
+			return mv, true
+		}
+	}
+	for i := len(ws.activeViews) - 1; i >= 0; i-- {
+		mv := ws.activeViews[i]
+		if mv.disposed == nil || !mv.disposed() {
+			return mv, true
+		}
+	}
+	return prMountedView{}, false
+}
+
 func (ws *prWorkspaceState) registerPeriodicSource(
 	c *ui.Context,
+	token uint64,
 	shown ui.Reader[bool],
 	callFn func(string, json.RawMessage, func(json.RawMessage, error)),
 	disposed func() bool,
@@ -85,6 +192,7 @@ func (ws *prWorkspaceState) registerPeriodicSource(
 		return shown.Peek()
 	}
 	ws.periodicSources[id] = prPeriodicSource{
+		token:    token,
 		ctx:      c,
 		shown:    shownFn,
 		callFn:   callFn,
@@ -150,13 +258,14 @@ func (ws *prWorkspaceState) runPeriodicTick() {
 	// 挂载且页面可见，或存在断网/单账号拉取错误待自动恢复时，触发周期静默刷新。
 	if !ws.listLoading && ws.hasAccounts() && (shown || ws.lastNetworkErr) &&
 		(ws.lastNetworkErr || ws.lastFetchedAt.IsZero() || now.Sub(ws.lastFetchedAt) >= prStaleRefreshWindow) {
-		ws.loadList(true, now, src.callFn, src.disposed)
+		ws.loadListFor(src.ctx, true, now, src.token, src.callFn, src.disposed)
 	}
 	ws.ensurePeriodicTimer(src.ctx)
 }
 
 func (ws *prWorkspaceState) maybeStaleOrOfflineRefresh(
 	c *ui.Context,
+	ownerToken uint64,
 	callFn func(string, json.RawMessage, func(json.RawMessage, error)),
 	disposed func() bool,
 ) bool {
@@ -167,13 +276,81 @@ func (ws *prWorkspaceState) maybeStaleOrOfflineRefresh(
 	if !ws.lastNetworkErr && !ws.lastFetchedAt.IsZero() && now.Sub(ws.lastFetchedAt) < prStaleRefreshWindow {
 		return false
 	}
-	ws.loadList(true, now, callFn, disposed)
+	ws.loadListFor(c, true, now, ownerToken, callFn, disposed)
 	return true
 }
 
-func (ws *prWorkspaceState) loadListPages(
+func (ws *prWorkspaceState) loadAccountsFor(
+	c *ui.Context,
+	ownerToken uint64,
+	callFn func(string, json.RawMessage, func(json.RawMessage, error)),
+	disposed func() bool,
+) {
+	if callFn == nil {
+		return
+	}
+	ws.accountsGen++
+	gen := ws.accountsGen
+	ws.accountsLoading = true
+	ws.accountsCallOwner = ownerToken
+	callFn(prRPCAccountsList, json.RawMessage(`{}`), func(raw json.RawMessage, err error) {
+		if (disposed != nil && disposed()) || gen != ws.accountsGen {
+			return
+		}
+		ws.accountsLoading = false
+		ws.accountsCallOwner = 0
+		if err != nil {
+			// 兼容未实现 pr.accounts.list 的纯 diff_workspace 替身，不展示误报错误。
+			return
+		}
+		resp, decErr := prWSDecodeJSON[prWSAccountsListResp](raw)
+		if decErr != nil {
+			return
+		}
+		ws.accounts = resp.Accounts
+		ws.accountsKnown = true
+		clear(ws.accountErrors)
+		for k, v := range resp.AccountErrors {
+			if msg := strings.TrimSpace(v); msg != "" {
+				ws.accountErrors[k] = msg
+			}
+		}
+		now := prWSWallNow(c)
+		staleFromCache := false
+		backendAdvanced := false
+		if resp.FetchedAtUnix > 0 {
+			fetched := time.Unix(resp.FetchedAtUnix, 0)
+			prevFetched := ws.lastFetchedAt
+			if !prevFetched.IsZero() && fetched.After(prevFetched) {
+				backendAdvanced = true
+			}
+			if prevFetched.IsZero() || fetched.After(prevFetched) {
+				ws.lastFetchedAt = fetched
+			}
+			// 命中持久化 KV 旧快照时：页面已秒出缓存列表，此处按后端权威时间戳触发一次静默 SWR 刷新。
+			if ws.listLoaded && ws.hasAccounts() && !ws.listLoading && now.Sub(ws.lastFetchedAt) >= prStaleRefreshWindow {
+				staleFromCache = true
+			}
+		} else if ws.listLoaded && len(ws.items) > 0 && ws.lastFetchedAt.IsZero() {
+			ws.lastFetchedAt = now
+		}
+		ws.lastNetworkErr = ws.listErr != "" || len(ws.accountErrors) > 0
+		ws.saveCacheSnapshot()
+		ws.bump()
+		if staleFromCache {
+			ws.loadListFor(c, true, now, ownerToken, callFn, disposed)
+		} else if backendAdvanced && ws.listLoaded && ws.hasAccounts() && !ws.listLoading {
+			// 离开期间后台单飞刷新已产出更新快照时，零网络成本拉齐后端最新内存快照。
+			ws.loadListFor(c, false, now, ownerToken, callFn, disposed)
+		}
+	})
+}
+
+func (ws *prWorkspaceState) loadListFor(
+	c *ui.Context,
 	refresh bool,
 	now time.Time,
+	ownerToken uint64,
 	callFn func(string, json.RawMessage, func(json.RawMessage, error)),
 	disposed func() bool,
 ) {
@@ -183,6 +360,8 @@ func (ws *prWorkspaceState) loadListPages(
 	ws.listGen++
 	gen := ws.listGen
 	ws.listLoading = true
+	ws.listCallOwner = ownerToken
+	ws.listCallRefresh = refresh
 	ws.listErr = ""
 	ws.bump()
 
@@ -206,6 +385,7 @@ func (ws *prWorkspaceState) loadListPages(
 			}
 			if err != nil {
 				ws.listLoading = false
+				ws.listCallOwner = 0
 				ws.listErr = err.Error()
 				ws.lastNetworkErr = true
 				ws.bump()
@@ -214,6 +394,7 @@ func (ws *prWorkspaceState) loadListPages(
 			resp, decErr := prWSDecodeJSON[pluginapi.DiffWorkspaceListResponse](raw)
 			if decErr != nil {
 				ws.listLoading = false
+				ws.listCallOwner = 0
 				ws.listErr = decErr.Error()
 				ws.lastNetworkErr = true
 				ws.bump()
@@ -235,21 +416,24 @@ func (ws *prWorkspaceState) loadListPages(
 				return
 			}
 
-			ws.commitLoadedList(acc, emptyHint, refresh, now, callFn, disposed)
+			ws.commitLoadedList(c, acc, emptyHint, refresh, now, ownerToken, callFn, disposed)
 		})
 	}
 	fetchPage(0, 0, "")
 }
 
 func (ws *prWorkspaceState) commitLoadedList(
+	c *ui.Context,
 	allItems []pluginapi.DiffWorkspaceItem,
 	emptyHint string,
 	refresh bool,
 	now time.Time,
+	ownerToken uint64,
 	callFn func(string, json.RawMessage, func(json.RawMessage, error)),
 	disposed func() bool,
 ) {
 	ws.listLoading = false
+	ws.listCallOwner = 0
 	prevItems := ws.items
 	ws.items = append([]pluginapi.DiffWorkspaceItem(nil), allItems...)
 	ws.emptyHint = emptyHint
@@ -257,7 +441,9 @@ func (ws *prWorkspaceState) commitLoadedList(
 	ws.listErr = ""
 	ws.settingsErr = ""
 	ws.lastNetworkErr = len(ws.accountErrors) > 0
-	if refresh || len(allItems) > 0 {
+	// 仅在显式远端刷新（refresh=true）时将 lastFetchedAt 推进至 now；
+	// 非刷新读到持久化旧快照时保留权威后端时间戳，交由紧随其后的 loadAccountsFor 判定是否后台静默更新。
+	if refresh {
 		ws.lastFetchedAt = now
 	}
 
@@ -290,8 +476,8 @@ func (ws *prWorkspaceState) commitLoadedList(
 	}
 	ws.saveCacheSnapshot()
 	ws.bump()
-	// 列表拉取完毕后顺带刷新账号态与 AccountErrors / FetchedAtUnix，确保红点与单账号错误横幅同步生效。
-	ws.loadAccounts(callFn, disposed)
+	// 列表拉取完毕后顺带刷新账号态与 AccountErrors / FetchedAtUnix，确保红点、单账号错误横幅与 SWR 时效同步生效。
+	ws.loadAccountsFor(c, ownerToken, callFn, disposed)
 }
 
 func (ws *prWorkspaceState) dispatchAgentHandoff(

@@ -57,11 +57,14 @@ func (c *githubClient) headers(accept string) map[string]string {
 	return h
 }
 
+func (c *githubClient) repoURL(owner, repo string) string {
+	return fmt.Sprintf("%s/repos/%s/%s", c.apiBase, url.PathEscape(owner), url.PathEscape(repo))
+}
+
 func (c *githubClient) Verify(ctx context.Context) (Identity, error) {
 	var u struct {
-		Login     string `json:"login"`
-		Name      string `json:"name"`
-		AvatarURL string `json:"avatar_url"`
+		githubUser
+		Name string `json:"name"`
 	}
 	if _, err := c.http.doJSON(ctx, "GET", c.apiBase+"/user", c.headers(""), nil, &u); err != nil {
 		return Identity{}, err
@@ -76,6 +79,29 @@ func (c *githubClient) Verify(ctx context.Context) (Identity, error) {
 	}, nil
 }
 
+type githubUser struct {
+	Login     string `json:"login"`
+	AvatarURL string `json:"avatar_url"`
+}
+
+type githubBranchRef struct {
+	Ref string `json:"ref"`
+	SHA string `json:"sha"`
+}
+
+type githubSearchIssueItem struct {
+	Number        int        `json:"number"`
+	Title         string     `json:"title"`
+	State         string     `json:"state"`
+	Draft         bool       `json:"draft"`
+	HTMLURL       string     `json:"html_url"`
+	RepositoryURL string     `json:"repository_url"`
+	CreatedAt     string     `json:"created_at"`
+	UpdatedAt     string     `json:"updated_at"`
+	Comments      int        `json:"comments"`
+	User          githubUser `json:"user"`
+}
+
 func (c *githubClient) ListPRs(ctx context.Context, _ string) ([]PRSummary, error) {
 	queries := []struct {
 		group PRGroup
@@ -86,31 +112,26 @@ func (c *githubClient) ListPRs(ctx context.Context, _ string) ([]PRSummary, erro
 		{GroupReviewed, "is:pr is:open reviewed-by:@me -author:@me"},
 	}
 
+	// 三组 Search API 查询彼此独立，并发请求后按 queries 顺序确定性合并。
+	specItems := make([][]githubSearchIssueItem, len(queries))
+	if err := runBoundedConcurrent(ctx, len(queries), len(queries), func(subCtx context.Context, i int) error {
+		var res struct {
+			Items []githubSearchIssueItem `json:"items"`
+		}
+		ep := fmt.Sprintf("%s/search/issues?q=%s&sort=updated&order=desc&per_page=50", c.apiBase, url.QueryEscape(queries[i].q))
+		if _, err := c.http.doJSON(subCtx, "GET", ep, c.headers(""), nil, &res); err != nil {
+			return err
+		}
+		specItems[i] = res.Items
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
 	byKey := map[string]*PRSummary{}
 	var order []string
-	for _, spec := range queries {
-		var res struct {
-			Items []struct {
-				Number        int    `json:"number"`
-				Title         string `json:"title"`
-				State         string `json:"state"`
-				Draft         bool   `json:"draft"`
-				HTMLURL       string `json:"html_url"`
-				RepositoryURL string `json:"repository_url"`
-				CreatedAt     string `json:"created_at"`
-				UpdatedAt     string `json:"updated_at"`
-				Comments      int    `json:"comments"`
-				User          struct {
-					Login     string `json:"login"`
-					AvatarURL string `json:"avatar_url"`
-				} `json:"user"`
-			} `json:"items"`
-		}
-		ep := fmt.Sprintf("%s/search/issues?q=%s&sort=updated&order=desc&per_page=50", c.apiBase, url.QueryEscape(spec.q))
-		if _, err := c.http.doJSON(ctx, "GET", ep, c.headers(""), nil, &res); err != nil {
-			return nil, err
-		}
-		for _, item := range res.Items {
+	for i, spec := range queries {
+		for _, item := range specItems[i] {
 			repo := parseGitHubRepoFromAPIURL(item.RepositoryURL)
 			if repo == "" || item.Number <= 0 {
 				continue
@@ -145,16 +166,24 @@ func (c *githubClient) ListPRs(ctx context.Context, _ string) ([]PRSummary, erro
 		}
 	}
 
-	// 为由我创建的 PR（最多前 12 条）补充 head 分支与检查状态，供环境卡片精准匹配。
-	enriched := 0
+	// 为由我创建的 PR（最多前 12 条）以有界并发度 4 补充 head 分支与检查状态，供环境卡片精准匹配且避免触发次级限流。
+	toEnrich := make([]*PRSummary, 0, 12)
 	for _, k := range order {
 		pr := byKey[k]
-		if !pr.HasGroup(GroupAuthored) || enriched >= 12 {
+		if !pr.HasGroup(GroupAuthored) || len(toEnrich) >= 12 {
 			continue
 		}
-		enriched++
-		c.enrichPRBranchAndChecks(ctx, pr)
+		toEnrich = append(toEnrich, pr)
 	}
+	if len(toEnrich) > 0 {
+		if err := runBoundedConcurrent(ctx, 4, len(toEnrich), func(subCtx context.Context, i int) error {
+			c.enrichPRBranchAndChecks(subCtx, toEnrich[i])
+			return subCtx.Err()
+		}); err != nil && (isCanceledError(err) || ctx.Err() != nil) {
+			return nil, err
+		}
+	}
+
 	out := make([]PRSummary, 0, len(order))
 	for _, k := range order {
 		out = append(out, *byKey[k])
@@ -168,18 +197,13 @@ func (c *githubClient) enrichPRBranchAndChecks(ctx context.Context, pr *PRSummar
 		return
 	}
 	var raw struct {
-		Head struct {
-			Ref string `json:"ref"`
-			SHA string `json:"sha"`
-		} `json:"head"`
-		Base struct {
-			Ref string `json:"ref"`
-		} `json:"base"`
-		Additions    int `json:"additions"`
-		Deletions    int `json:"deletions"`
-		ChangedFiles int `json:"changed_files"`
+		Head         githubBranchRef `json:"head"`
+		Base         githubBranchRef `json:"base"`
+		Additions    int             `json:"additions"`
+		Deletions    int             `json:"deletions"`
+		ChangedFiles int             `json:"changed_files"`
 	}
-	ep := fmt.Sprintf("%s/repos/%s/%s/pulls/%d", c.apiBase, url.PathEscape(owner), url.PathEscape(repo), pr.Number)
+	ep := fmt.Sprintf("%s/pulls/%d", c.repoURL(owner, repo), pr.Number)
 	if _, err := c.http.doJSON(ctx, "GET", ep, c.headers(""), nil, &raw); err != nil {
 		return
 	}
@@ -192,6 +216,14 @@ func (c *githubClient) enrichPRBranchAndChecks(ctx context.Context, pr *PRSummar
 	if pr.HeadSHA != "" {
 		pr.Checks = aggregateCheckState(c.fetchChecks(ctx, owner, repo, pr.HeadSHA))
 	}
+}
+
+func parseGitHubRepoFromAPIURL(raw string) string {
+	idx := strings.Index(raw, "/repos/")
+	if idx < 0 {
+		return ""
+	}
+	return strings.Trim(raw[idx+len("/repos/"):], "/")
 }
 
 func (c *githubClient) GetPRDetail(
@@ -224,19 +256,11 @@ func (c *githubClient) GetPRDetail(
 		RequestedReviewers []struct {
 			Login string `json:"login"`
 		} `json:"requested_reviewers"`
-		User struct {
-			Login     string `json:"login"`
-			AvatarURL string `json:"avatar_url"`
-		} `json:"user"`
-		Head struct {
-			Ref string `json:"ref"`
-			SHA string `json:"sha"`
-		} `json:"head"`
-		Base struct {
-			Ref string `json:"ref"`
-		} `json:"base"`
+		User githubUser      `json:"user"`
+		Head githubBranchRef `json:"head"`
+		Base githubBranchRef `json:"base"`
 	}
-	baseRepoURL := fmt.Sprintf("%s/repos/%s/%s", c.apiBase, url.PathEscape(owner), url.PathEscape(repo))
+	baseRepoURL := c.repoURL(owner, repo)
 	if _, err := c.http.doJSON(ctx, "GET", fmt.Sprintf("%s/pulls/%d", baseRepoURL, number), c.headers(""), nil, &raw); err != nil {
 		return PRDetail{}, err
 	}
@@ -314,7 +338,7 @@ func (c *githubClient) GetFilePatch(ctx context.Context, repoFull string, number
 	if !ok || number <= 0 {
 		return DiffFile{}, errors.New("GitHub 仓库名格式应为 owner/repo 且 PR 编号须大于 0")
 	}
-	baseRepoURL := fmt.Sprintf("%s/repos/%s/%s", c.apiBase, url.PathEscape(owner), url.PathEscape(repo))
+	baseRepoURL := c.repoURL(owner, repo)
 
 	// 先查分页文件接口，避免大 PR 重复下载全量 diff；若未含 patch 再回落 unified diff。
 	if files, err := c.fetchFilesList(ctx, baseRepoURL, number, 0); err == nil {
@@ -324,14 +348,7 @@ func (c *githubClient) GetFilePatch(ctx context.Context, repoFull string, number
 		}
 	}
 
-	raw, _, _, err := c.http.doBytes(
-		ctx,
-		"GET",
-		fmt.Sprintf("%s/pulls/%d", baseRepoURL, number),
-		c.headers("application/vnd.github.v3.diff"),
-		nil,
-		true,
-	)
+	raw, err := c.fetchRawDiff(ctx, baseRepoURL, number)
 	if err != nil {
 		return DiffFile{}, err
 	}
@@ -354,10 +371,8 @@ func (c *githubClient) fetchChecks(ctx context.Context, owner, repo, sha string)
 			HTMLURL    string `json:"html_url"`
 		} `json:"check_runs"`
 	}
-	ep := fmt.Sprintf(
-		"%s/repos/%s/%s/commits/%s/check-runs?per_page=50",
-		c.apiBase, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(sha),
-	)
+	repoBase := c.repoURL(owner, repo)
+	ep := fmt.Sprintf("%s/commits/%s/check-runs?per_page=50", repoBase, url.PathEscape(sha))
 	if _, err := c.http.doJSON(ctx, "GET", ep, c.headers(""), nil, &cr); err == nil && len(cr.CheckRuns) > 0 {
 		items := make([]CheckItem, 0, len(cr.CheckRuns))
 		for _, r := range cr.CheckRuns {
@@ -377,10 +392,7 @@ func (c *githubClient) fetchChecks(ctx context.Context, owner, repo, sha string)
 			TargetURL string `json:"target_url"`
 		} `json:"statuses"`
 	}
-	sep := fmt.Sprintf(
-		"%s/repos/%s/%s/commits/%s/status",
-		c.apiBase, url.PathEscape(owner), url.PathEscape(repo), url.PathEscape(sha),
-	)
+	sep := fmt.Sprintf("%s/commits/%s/status", repoBase, url.PathEscape(sha))
 	if _, err := c.http.doJSON(ctx, "GET", sep, c.headers(""), nil, &st); err == nil {
 		items := make([]CheckItem, 0, len(st.Statuses))
 		for _, s := range st.Statuses {
@@ -398,13 +410,10 @@ func (c *githubClient) fetchChecks(ctx context.Context, owner, repo, sha string)
 
 func (c *githubClient) fetchComments(ctx context.Context, baseRepoURL string, number int) []PRComment {
 	var raw []struct {
-		ID        int64  `json:"id"`
-		Body      string `json:"body"`
-		CreatedAt string `json:"created_at"`
-		User      struct {
-			Login     string `json:"login"`
-			AvatarURL string `json:"avatar_url"`
-		} `json:"user"`
+		ID        int64      `json:"id"`
+		Body      string     `json:"body"`
+		CreatedAt string     `json:"created_at"`
+		User      githubUser `json:"user"`
 	}
 	ep := fmt.Sprintf("%s/issues/%d/comments?per_page=100", baseRepoURL, number)
 	if _, err := c.http.doJSON(ctx, "GET", ep, c.headers(""), nil, &raw); err != nil {
@@ -426,14 +435,11 @@ func (c *githubClient) fetchComments(ctx context.Context, baseRepoURL string, nu
 
 func (c *githubClient) fetchReviewsAndCommits(ctx context.Context, baseRepoURL string, number int, det *PRDetail) {
 	var revs []struct {
-		ID          int64  `json:"id"`
-		State       string `json:"state"`
-		Body        string `json:"body"`
-		SubmittedAt string `json:"submitted_at"`
-		User        struct {
-			Login     string `json:"login"`
-			AvatarURL string `json:"avatar_url"`
-		} `json:"user"`
+		ID          int64      `json:"id"`
+		State       string     `json:"state"`
+		Body        string     `json:"body"`
+		SubmittedAt string     `json:"submitted_at"`
+		User        githubUser `json:"user"`
 	}
 	revEP := fmt.Sprintf("%s/pulls/%d/reviews?per_page=100", baseRepoURL, number)
 	if _, err := c.http.doJSON(ctx, "GET", revEP, c.headers(""), nil, &revs); err == nil {
@@ -515,14 +521,7 @@ func (c *githubClient) fetchDiff(ctx context.Context, baseRepoURL string, number
 		}
 	}
 
-	raw, _, _, err := c.http.doBytes(
-		ctx,
-		"GET",
-		fmt.Sprintf("%s/pulls/%d", baseRepoURL, number),
-		c.headers("application/vnd.github.v3.diff"),
-		nil,
-		true,
-	)
+	raw, err := c.fetchRawDiff(ctx, baseRepoURL, number)
 	if err == nil && len(raw) > 0 {
 		return ParseUnifiedDiff(c.http.sanitizeString(string(raw))), nil
 	}
@@ -593,7 +592,7 @@ func (c *githubClient) SubmitReview(ctx context.Context, req ReviewRequest) erro
 		return errors.New("无效的仓库名或 PR 编号")
 	}
 	body := strings.TrimSpace(req.Body)
-	baseRepoURL := fmt.Sprintf("%s/repos/%s/%s", c.apiBase, url.PathEscape(owner), url.PathEscape(repo))
+	baseRepoURL := c.repoURL(owner, repo)
 	switch req.Action {
 	case ActionComment:
 		if body == "" {
@@ -623,12 +622,16 @@ func (c *githubClient) SubmitReview(ctx context.Context, req ReviewRequest) erro
 	}
 }
 
-func parseGitHubRepoFromAPIURL(raw string) string {
-	idx := strings.Index(raw, "/repos/")
-	if idx < 0 {
-		return ""
-	}
-	return strings.Trim(raw[idx+len("/repos/"):], "/")
+func (c *githubClient) fetchRawDiff(ctx context.Context, baseRepoURL string, number int) ([]byte, error) {
+	raw, _, _, err := c.http.doBytes(
+		ctx,
+		"GET",
+		fmt.Sprintf("%s/pulls/%d", baseRepoURL, number),
+		c.headers("application/vnd.github.v3.diff"),
+		nil,
+		true,
+	)
+	return raw, err
 }
 
 func mapGitHubCheckConclusion(status, conclusion string) CheckState {

@@ -74,29 +74,40 @@ func (c *giteaClient) ListPRs(ctx context.Context, username string) ([]PRSummary
 		{GroupReviewed, "type=pulls&state=open&reviewed=true&limit=50"},
 	}
 
+	type giteaSearchItem struct {
+		Number     int    `json:"number"`
+		Title      string `json:"title"`
+		State      string `json:"state"`
+		HTMLURL    string `json:"html_url"`
+		UpdatedAt  string `json:"updated_at"`
+		Comments   int    `json:"comments"`
+		Repository struct {
+			FullName string `json:"full_name"`
+		} `json:"repository"`
+		User struct {
+			Login     string `json:"login"`
+			AvatarURL string `json:"avatar_url"`
+		} `json:"user"`
+	}
+
+	// 三组拉取请求检索彼此独立，并发执行后按 specs 顺序合并以兼顾响应速度与确定性。
+	specLists := make([][]giteaSearchItem, len(specs))
+	if err := runBoundedConcurrent(ctx, len(specs), len(specs), func(subCtx context.Context, i int) error {
+		var list []giteaSearchItem
+		ep := c.apiBase + "/repos/issues/search?" + specs[i].query
+		if _, err := c.http.doJSON(subCtx, "GET", ep, c.headers(""), nil, &list); err != nil {
+			return err
+		}
+		specLists[i] = list
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
 	byKey := map[string]*PRSummary{}
 	var order []string
-	for _, sp := range specs {
-		var list []struct {
-			Number     int    `json:"number"`
-			Title      string `json:"title"`
-			State      string `json:"state"`
-			HTMLURL    string `json:"html_url"`
-			UpdatedAt  string `json:"updated_at"`
-			Comments   int    `json:"comments"`
-			Repository struct {
-				FullName string `json:"full_name"`
-			} `json:"repository"`
-			User struct {
-				Login     string `json:"login"`
-				AvatarURL string `json:"avatar_url"`
-			} `json:"user"`
-		}
-		ep := c.apiBase + "/repos/issues/search?" + sp.query
-		if _, err := c.http.doJSON(ctx, "GET", ep, c.headers(""), nil, &list); err != nil {
-			return nil, err
-		}
-		for _, it := range list {
+	for i, sp := range specs {
+		for _, it := range specLists[i] {
 			repo := strings.Trim(it.Repository.FullName, "/")
 			if repo == "" || it.Number <= 0 {
 				continue

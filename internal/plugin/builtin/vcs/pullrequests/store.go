@@ -18,9 +18,11 @@ import (
 )
 
 const (
-	accountsKVKey       = "accounts"
-	readStateKVKey      = "read_state"
-	sealedTokenKVPrefix = "sealed_token:"
+	accountsKVKey          = "accounts"
+	readStateKVKey         = "read_state"
+	snapshotCacheKVKey     = "snapshot_cache"
+	sealedTokenKVPrefix    = "sealed_token:"
+	maxCachedSnapshotItems = 200
 )
 
 type accountsKVDoc struct {
@@ -31,6 +33,12 @@ type accountsKVDoc struct {
 type readStateKVDoc struct {
 	Version int               `json:"version"`
 	ReadSig map[string]string `json:"readSig"`
+}
+
+type snapshotCacheKVDoc struct {
+	Version   int         `json:"version"`
+	FetchedAt time.Time   `json:"fetchedAt,omitempty"`
+	Items     []PRSummary `json:"items,omitempty"`
 }
 
 // SealedTokenKey 返回指定账号加密 PAT 在插件 KV 中的存储键名。
@@ -44,10 +52,12 @@ type Store struct {
 	writeMu sync.Mutex
 	mu      sync.RWMutex
 
-	clock        func() time.Time
-	accounts     []Account
-	sealedTokens map[string]string // accountID -> 不透明密文串（绝不存明文）
-	readSig      map[string]string // prKey -> PRReadSignature
+	clock           func() time.Time
+	accounts        []Account
+	sealedTokens    map[string]string // accountID -> 不透明密文串（绝不存明文）
+	readSig         map[string]string // prKey -> PRReadSignature
+	cachedItems     []PRSummary
+	cachedFetchedAt time.Time
 }
 
 // NewStore 构造空的内存 Store，调用 Load 从宿主 KV 加载历史账号与已读状态。
@@ -104,10 +114,77 @@ func (s *Store) Load(ctx context.Context, host *pluginsdk.Host) error {
 		}
 	}
 
+	enabledSet := make(map[string]bool, len(loadedAccounts))
+	for _, acct := range loadedAccounts {
+		if acct.Enabled {
+			enabledSet[strings.TrimSpace(acct.ID)] = true
+		}
+	}
+
+	var (
+		loadedCachedItems     []PRSummary
+		loadedCachedFetchedAt time.Time
+	)
+	if raw, found, err := host.Store().Get(ctx, snapshotCacheKVKey); err == nil && found && len(bytes.TrimSpace(raw)) > 0 {
+		var doc snapshotCacheKVDoc
+		if json.Unmarshal(raw, &doc) == nil && doc.Version == 1 {
+			for _, it := range doc.Items {
+				if enabledSet[strings.TrimSpace(it.AccountID)] {
+					loadedCachedItems = append(loadedCachedItems, it)
+				}
+			}
+			if len(enabledSet) > 0 && !doc.FetchedAt.IsZero() {
+				loadedCachedFetchedAt = doc.FetchedAt
+			}
+		}
+	}
+
 	s.mu.Lock()
 	s.accounts = loadedAccounts
 	s.sealedTokens = sealedMap
 	s.readSig = loadedRead
+	s.cachedItems = loadedCachedItems
+	s.cachedFetchedAt = loadedCachedFetchedAt
+	s.mu.Unlock()
+	return nil
+}
+
+// CachedSnapshot 返回从 KV 恢复或最近落盘的脱敏 PR 摘要快照副本及权威拉取时间。
+func (s *Store) CachedSnapshot() ([]PRSummary, time.Time) {
+	if s == nil {
+		return nil, time.Time{}
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]PRSummary(nil), s.cachedItems...), s.cachedFetchedAt
+}
+
+// SaveSnapshotCache 将最新脱敏 PR 摘要快照原子持久化至插件 KV，实现冷启动秒开（SWR）。
+func (s *Store) SaveSnapshotCache(ctx context.Context, host *pluginsdk.Host, items []PRSummary, fetchedAt time.Time) error {
+	if s == nil {
+		return nil
+	}
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+
+	sanitized := sanitizeSnapshotCacheItems(items, maxCachedSnapshotItems)
+	doc := snapshotCacheKVDoc{
+		Version:   1,
+		FetchedAt: fetchedAt.UTC(),
+		Items:     sanitized,
+	}
+	if host != nil {
+		if len(sanitized) == 0 && fetchedAt.IsZero() {
+			if err := host.Store().Delete(ctx, snapshotCacheKVKey); err != nil {
+				return err
+			}
+		} else if err := host.Store().Set(ctx, snapshotCacheKVKey, doc); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	s.cachedItems = sanitized
+	s.cachedFetchedAt = doc.FetchedAt
 	s.mu.Unlock()
 	return nil
 }

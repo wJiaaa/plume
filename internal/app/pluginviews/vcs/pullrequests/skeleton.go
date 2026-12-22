@@ -4,6 +4,7 @@ package pullrequests
 
 import (
 	"fmt"
+	"math"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -20,7 +21,51 @@ func (ws *prWorkspaceState) isInitialLoading(hasCall bool) bool {
 	if !hasCall || ws == nil {
 		return false
 	}
-	return !ws.accountsKnown && !ws.listLoaded && len(ws.accounts) == 0 && len(ws.items) == 0 && ws.settingsErr == ""
+	return !ws.accountsKnown && !ws.listLoaded && len(ws.accounts) == 0 && len(ws.items) == 0 && ws.settingsErr == "" && ws.listErr == ""
+}
+
+// isInitialListPending 报告首屏列表有效结果尚未就绪（涵盖账号未知期，以及已确认有账号但首轮列表尚未加载且无全局报错）。
+// 即使 ViewCache 仅恢复了 accountsKnown=true 的半成品，切回首帧也直接进入骨架宽限态，杜绝先闪空态/旧错再跳骨架。
+func (ws *prWorkspaceState) isInitialListPending(hasCall bool) bool {
+	if !hasCall || ws == nil {
+		return false
+	}
+	if ws.isInitialLoading(true) {
+		return true
+	}
+	return ws.hasAccounts() && !ws.listLoaded && len(ws.items) == 0 && ws.listErr == "" && ws.settingsErr == ""
+}
+
+// buildPRRefreshSpinnerIcon 仅在刷新中分支挂载匀速旋转的刷新图标，减弱动效时静止，退出刷新态随分支卸载严格 0fps 停钟。
+func buildPRRefreshSpinnerIcon(key string, fgFn func() s.Color, reducedFn func() bool) {
+	degSig := ui.NewSignal(float32(0))
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		if reducedFn != nil && ui.Untrack(reducedFn) {
+			if degSig.Peek() != 0 {
+				degSig.Set(0)
+			}
+			return false
+		}
+		dt := f.Delta.Seconds()
+		if dt > 0 {
+			next := float32(math.Mod(float64(degSig.Peek())+dt*400.0, 360.0))
+			degSig.Set(next)
+		}
+		return true
+	})
+	if reducedFn != nil && ui.Untrack(reducedFn) {
+		loop.Stop()
+	}
+	ui.Icon(icons.RefreshCw).Key(key).Style(
+		s.Width(14.5), s.Height(14.5), s.TextColor(fgFn), s.NoShrink(true),
+		ui.LivePose(func() s.Transform {
+			deg := degSig.Get()
+			if deg == 0 {
+				return s.Transform{}
+			}
+			return s.Transform{Rotate: deg, OriginX: s.Frac(0.5), OriginY: s.Frac(0.5)}
+		}),
+	)
 }
 
 // buildPRSidebarSkeleton 渲染 6 条与真实 PR 侧栏行等比例的骨架占位，避免首帧闪现未登录文案。

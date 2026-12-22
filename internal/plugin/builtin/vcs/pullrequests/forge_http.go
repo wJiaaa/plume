@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
@@ -204,7 +205,77 @@ func (h *safeHTTP) sanitizeErr(err error) error {
 	if errors.Is(err, ErrRedirectBlocked) || errors.Is(err, ErrResponseTooLarge) || errors.Is(err, ErrUnauthorized) {
 		return err
 	}
+	if isCanceledError(err) {
+		return context.Canceled
+	}
+	if isDeadlineError(err) {
+		return fmt.Errorf("%w: %w", ErrRequestTimeout, context.DeadlineExceeded)
+	}
+	// 解包标准库 *url.Error，避免将含内网实例完整路径与查询参数的原始 URL 直接暴露到 UI 报错框。
+	var uerr *url.Error
+	if errors.As(err, &uerr) && uerr.Err != nil {
+		inner := strings.TrimSpace(h.sanitizeString(uerr.Err.Error()))
+		if inner != "" {
+			if parsed, perr := url.Parse(uerr.URL); perr == nil && strings.TrimSpace(parsed.Host) != "" {
+				return fmt.Errorf("%s: %s", parsed.Host, inner)
+			}
+			return errors.New(inner)
+		}
+	}
 	return errors.New(h.sanitizeString(err.Error()))
+}
+
+// runBoundedConcurrent 以有界并发度执行 [0, n) 任务；任一任务返回错误时取消兄弟任务并等待全部协程退出。
+func runBoundedConcurrent(ctx context.Context, limit, n int, fn func(context.Context, int) error) error {
+	if n <= 0 {
+		return nil
+	}
+	if limit <= 0 || limit > n {
+		limit = n
+	}
+	subCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		wg       sync.WaitGroup
+		errMu    sync.Mutex
+		firstErr error
+		sem      = make(chan struct{}, limit)
+	)
+loop:
+	for i := 0; i < n; i++ {
+		if subCtx.Err() != nil {
+			break
+		}
+		select {
+		case sem <- struct{}{}:
+		case <-subCtx.Done():
+			break loop
+		}
+		if subCtx.Err() != nil {
+			<-sem
+			break
+		}
+		idx := i
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			if err := fn(subCtx, idx); err != nil {
+				errMu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				errMu.Unlock()
+				cancel()
+			}
+		}()
+	}
+	wg.Wait()
+	if firstErr != nil {
+		return firstErr
+	}
+	return ctx.Err()
 }
 
 func extractAPIErrorMessage(data []byte) string {

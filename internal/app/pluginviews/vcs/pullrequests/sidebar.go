@@ -57,7 +57,8 @@ func BuildSidebarWithDeps(v pluginsurface.View, deps SidebarDeps) {
 	ws.sidebarMountSeq++
 	sidebarMountSeq := ws.sidebarMountSeq
 	ws.sidebarCall = v.Call
-	stopPeriodic := ws.registerPeriodicSource(c, v.Shown, v.Call, isDisposed)
+	viewToken, detachView := ws.attachMountedView(c, v.Call, isDisposed)
+	stopPeriodic := ws.registerPeriodicSource(c, viewToken, v.Shown, v.Call, isDisposed)
 
 	var unsub func()
 	if v.Subscribe != nil {
@@ -65,7 +66,7 @@ func BuildSidebarWithDeps(v pluginsurface.View, deps SidebarDeps) {
 			if disposed {
 				return
 			}
-			ws.handleSubscribeEvent(topic, payload, prWSWallNow(c), v.Call, isDisposed, false)
+			ws.handleSubscribeEvent(c, viewToken, topic, payload, prWSWallNow(c), v.Call, isDisposed, false)
 		})
 	}
 	ui.OnCleanup(func() {
@@ -77,6 +78,7 @@ func BuildSidebarWithDeps(v pluginsurface.View, deps SidebarDeps) {
 		if ws.sidebarMountSeq == sidebarMountSeq {
 			ws.sidebarCall = nil
 		}
+		detachView()
 		releasePRWorkspace(ws)
 	})
 
@@ -90,8 +92,8 @@ func BuildSidebarWithDeps(v pluginsurface.View, deps SidebarDeps) {
 			if disposed || !shown || prev {
 				return
 			}
-			if !ws.maybeStaleOrOfflineRefresh(c, v.Call, isDisposed) {
-				ws.loadAccounts(v.Call, isDisposed)
+			if !ws.maybeStaleOrOfflineRefresh(c, viewToken, v.Call, isDisposed) {
+				ws.loadAccountsFor(c, viewToken, v.Call, isDisposed)
 			}
 		})
 	}
@@ -106,12 +108,12 @@ func BuildSidebarWithDeps(v pluginsurface.View, deps SidebarDeps) {
 				ws.setFilterQuery(q)
 			}
 			if !ws.listLoaded && !ws.listLoading {
-				ws.loadList(false, prWSWallNow(c), v.Call, isDisposed)
+				ws.loadListFor(c, false, prWSWallNow(c), viewToken, v.Call, isDisposed)
 			} else if ws.listLoaded {
-				ws.maybeStaleOrOfflineRefresh(c, v.Call, isDisposed)
+				ws.maybeStaleOrOfflineRefresh(c, viewToken, v.Call, isDisposed)
 			}
 			if !ws.accountsLoading {
-				ws.loadAccounts(v.Call, isDisposed)
+				ws.loadAccountsFor(c, viewToken, v.Call, isDisposed)
 			}
 		})
 	}
@@ -141,8 +143,8 @@ func BuildSidebarWithDeps(v pluginsurface.View, deps SidebarDeps) {
 			ui.Show(func() bool { return !isInitLoading() && !hasAcctsMemo.Get() }, func() {
 				buildSidebarAddAccountCapsule(r, kp, v, ws, isDisposed)
 			})
-			ui.Show(hasAcctsMemo.Get, func() {
-				buildSidebarTopActionRow(r, c, kp, v, ws, isDisposed)
+			ui.Show(func() bool { return !isInitLoading() && hasAcctsMemo.Get() }, func() {
+				buildSidebarTopActionRow(r, c, kp, v, ws, viewToken, reducedFn, isDisposed)
 				buildSidebarSearchBox(r, kp, ws)
 				buildSidebarFilterBar(r, kp, ws)
 			})
@@ -172,11 +174,8 @@ func BuildSidebarWithDeps(v pluginsurface.View, deps SidebarDeps) {
 					Key:     kp + "pr-sidebar-cf",
 					Reduced: reducedFn,
 					Loading: func() bool {
-						if isInitLoading() {
-							return true
-						}
-						st := listSnapMemo.Get()
-						return st.hasAccts && st.loading && !ws.listLoaded && st.totalVisible == 0
+						_ = ws.revSig.Get()
+						return ws.isInitialListPending(v.Call != nil)
 					},
 					Skeleton: func() {
 						buildPRSidebarSkeleton(kp + "pr-sidebar-sk")
@@ -347,6 +346,8 @@ func buildSidebarTopActionRow(
 	kp string,
 	v pluginsurface.View,
 	ws *prWorkspaceState,
+	viewToken uint64,
+	reducedFn func() bool,
 	isDisposed func() bool,
 ) {
 	refreshingMemo := ui.NewMemo(func() bool {
@@ -384,15 +385,13 @@ func buildSidebarTopActionRow(
 				}),
 			},
 			OnClick: func() {
-				ws.loadList(true, prWSWallNow(c), v.Call, isDisposed)
-				ws.loadAccounts(v.Call, isDisposed)
+				ws.loadListFor(c, true, prWSWallNow(c), viewToken, v.Call, isDisposed)
+				ws.loadAccountsFor(c, viewToken, v.Call, isDisposed)
 			},
 			Children: func(_ primitive.InteractiveState) {
 				ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
 					ui.Show(refreshingMemo.Get, func() {
-						ui.Icon(icons.RefreshCw).Style(
-							s.Width(14.5), s.Height(14.5), s.TextColor(fgFn), s.NoShrink(true),
-						)
+						buildPRRefreshSpinnerIcon(kp+"pr-refresh-spin", fgFn, reducedFn)
 					})
 					ui.Show(func() bool { return !refreshingMemo.Get() }, func() {
 						action.AnimatedIconGroup(kp+"pr-refresh-ic", icons.RefreshCw, 14.5, s.Color{})

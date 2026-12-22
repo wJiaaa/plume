@@ -29,6 +29,7 @@ type pluginServer struct {
 	mountMu  sync.Mutex
 
 	host               *pluginsdk.Host
+	lifeCtx            context.Context
 	locale             string
 	lastCWD            string
 	envMounted         bool
@@ -88,6 +89,7 @@ func (s *pluginServer) handleStarted(ctx context.Context, host *pluginsdk.Host) 
 
 		s.opMu.Lock()
 		s.host = host
+		s.lifeCtx = ctx
 		if host != nil {
 			s.locale = host.Locale()
 		}
@@ -112,6 +114,62 @@ func (s *pluginServer) effectiveHost(host *pluginsdk.Host) *pluginsdk.Host {
 	h := s.host
 	s.opMu.Unlock()
 	return h
+}
+
+func (s *pluginServer) lifecycleContext() context.Context {
+	s.opMu.Lock()
+	ctx := s.lifeCtx
+	s.opMu.Unlock()
+	if ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
+func (s *pluginServer) afterBackgroundRefresh(ctx context.Context, host *pluginsdk.Host, detached bool) {
+	if ctx != nil && ctx.Err() != nil {
+		return
+	}
+	targetHost := s.effectiveHost(host)
+	if targetHost == nil {
+		return
+	}
+	var nativeTargets []mountedNativeSurfaceTarget
+	if detached {
+		// 因为持 mountMu 期间严禁拿 opMu，所以先快照活跃原生表面，供切回后的页面接收后台刷新完成通知。
+		nativeTargets = s.mountedNativeSurfacesSnapshot()
+	}
+	s.opMu.Lock()
+	_ = s.publishAllSurfacesLocked(ctx, targetHost)
+	if detached && len(nativeTargets) > 0 {
+		s.publishNativeEventLocked(ctx, targetHost, nativeTargets, "diff_workspace.updated")
+	}
+	s.opMu.Unlock()
+	s.syncWaitingReviewBadge(ctx, targetHost)
+}
+
+func (s *pluginServer) publishNativeEventLocked(
+	ctx context.Context,
+	host *pluginsdk.Host,
+	targets []mountedNativeSurfaceTarget,
+	eventName string,
+) {
+	if host == nil || len(targets) == 0 || strings.TrimSpace(eventName) == "" {
+		return
+	}
+	for _, t := range targets {
+		revKey := "event:" + t.SurfaceID + ":" + eventName
+		s.revs[revKey]++
+		// 单个表面推送失败不影响其余已挂载表面接收刷新信号。
+		_ = host.PublishUI(ctx, pluginapi.UIPublishBody{
+			SurfaceID: t.SurfaceID,
+			SlotID:    t.SlotID,
+			MountSeq:  t.MountSeq,
+			Revision:  s.revs[revKey],
+			Event:     eventName,
+			Payload:   json.RawMessage(`{}`),
+		})
+	}
 }
 
 func (s *pluginServer) currentLocale(host *pluginsdk.Host) string {

@@ -103,20 +103,26 @@ func (c *giteeClient) ListPRs(ctx context.Context, username string) ([]PRSummary
 		repos = repos[:giteeMaxRecentRepos]
 	}
 
-	var out []PRSummary
-	for _, r := range repos {
-		owner, name, ok := splitTwoPartRepo(r.FullName)
+	// 最多 20 仓以有界并发度 4 拉取打开中的 PR，按仓库原序合并；上下文取消时提前终止不再空转。
+	repoPRs := make([][]PRSummary, len(repos))
+	if err := runBoundedConcurrent(ctx, 4, len(repos), func(subCtx context.Context, i int) error {
+		owner, name, ok := splitTwoPartRepo(repos[i].FullName)
 		if !ok {
-			continue
+			return nil
 		}
 		var list []giteePRItem
 		prEP := fmt.Sprintf(
 			"%s/repos/%s/%s/pulls?state=open&sort=updated&direction=desc&per_page=30",
 			c.apiBase, url.PathEscape(owner), url.PathEscape(name),
 		)
-		if _, err := c.http.doJSON(ctx, "GET", prEP, c.headers(), nil, &list); err != nil {
-			continue
+		if _, err := c.http.doJSON(subCtx, "GET", prEP, c.headers(), nil, &list); err != nil {
+			if isCanceledError(err) || subCtx.Err() != nil {
+				return err
+			}
+			// 单仓无权限或短暂异常时不阻断其余仓库扫描。
+			return nil
 		}
+		matched := make([]PRSummary, 0, len(list))
 		for _, it := range list {
 			var groups []PRGroup
 			isAuthor := strings.EqualFold(it.User.Login, user)
@@ -131,8 +137,17 @@ func (c *giteeClient) ListPRs(ctx context.Context, username string) ([]PRSummary
 			}
 			pr := c.toPRSummary(it, owner+"/"+name)
 			pr.Groups = groups
-			out = append(out, pr)
+			matched = append(matched, pr)
 		}
+		repoPRs[i] = matched
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
+	var out []PRSummary
+	for _, chunk := range repoPRs {
+		out = append(out, chunk...)
 	}
 	return out, nil
 }

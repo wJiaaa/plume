@@ -106,14 +106,23 @@ func (c *gitlabClient) ListPRs(ctx context.Context, username string) ([]PRSummar
 		{GroupReviewed, "scope=all&state=opened&per_page=50&approved_by_usernames[]=" + url.QueryEscape(user)},
 	}
 
+	// 三组 MR 查询彼此独立，有界并发拉取后按 specs 顺序确定性合并，将列表延迟降至单次 RTT 量级。
+	specLists := make([][]gitlabMRItem, len(specs))
+	if err := runBoundedConcurrent(ctx, len(specs), len(specs), func(subCtx context.Context, i int) error {
+		var list []gitlabMRItem
+		if _, err := c.http.doJSON(subCtx, "GET", c.apiBase+"/merge_requests?"+specs[i].query, c.headers(), nil, &list); err != nil {
+			return err
+		}
+		specLists[i] = list
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+
 	byKey := map[string]*PRSummary{}
 	var order []string
-	for _, sp := range specs {
-		var list []gitlabMRItem
-		if _, err := c.http.doJSON(ctx, "GET", c.apiBase+"/merge_requests?"+sp.query, c.headers(), nil, &list); err != nil {
-			return nil, err
-		}
-		for _, it := range list {
+	for i, sp := range specs {
+		for _, it := range specLists[i] {
 			repo := extractGitLabProjectPath(it, c.account.BaseURL)
 			if repo == "" || it.IID <= 0 {
 				continue

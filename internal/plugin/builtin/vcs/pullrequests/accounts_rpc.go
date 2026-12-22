@@ -228,9 +228,13 @@ func (s *pluginServer) handleAccountsSave(
 	}
 	if !saved.Enabled || (hadPrev && (prevAcct.BaseURL != saved.BaseURL || prevAcct.Username != saved.Username)) {
 		s.service.InvalidateAccountCache(saved.ID)
+		s.service.PersistSnapshotCache(ctx, host)
 	} else if tok != "" {
 		// 用户重填有效 PAT 并验证通过后，立即清掉旧解封/鉴权错误，无需等下次全量刷新。
 		s.service.ClearAccountError(saved.ID)
+	}
+	if saved.Enabled {
+		s.service.MarkSnapshotStale()
 	}
 
 	s.syncSurfacesAfterAccountMutation(ctx, host)
@@ -259,6 +263,9 @@ func (s *pluginServer) handleAccountsSetEnabled(
 	}
 	if !*in.Enabled {
 		s.service.InvalidateAccountCache(id)
+		s.service.PersistSnapshotCache(ctx, host)
+	} else {
+		s.service.MarkSnapshotStale()
 	}
 	s.syncSurfacesAfterAccountMutation(ctx, host)
 	return s.encodeAccountsListResponse(s.service.Store().List())
@@ -285,6 +292,7 @@ func (s *pluginServer) handleAccountsDelete(
 		return pluginapi.UIRPCResponse{}, mapDomainErrToPluginErr(s.currentLocale(host), err)
 	}
 	s.service.InvalidateAccountCache(id)
+	s.service.PersistSnapshotCache(ctx, host)
 	s.syncSurfacesAfterAccountMutation(ctx, host)
 	return s.encodeAccountsListResponse(s.service.Store().List())
 }
@@ -529,22 +537,7 @@ func (s *pluginServer) publishAccountsChangedLocked(
 	host *pluginsdk.Host,
 	targets []mountedNativeSurfaceTarget,
 ) {
-	if host == nil || len(targets) == 0 {
-		return
-	}
-	for _, t := range targets {
-		revKey := "event:" + t.SurfaceID + ":" + eventAccountsChanged
-		s.revs[revKey]++
-		// 单个表面推送失败不影响其余已挂载表面接收账号变更重查信号。
-		_ = host.PublishUI(ctx, pluginapi.UIPublishBody{
-			SurfaceID: t.SurfaceID,
-			SlotID:    t.SlotID,
-			MountSeq:  t.MountSeq,
-			Revision:  s.revs[revKey],
-			Event:     eventAccountsChanged,
-			Payload:   json.RawMessage(`{}`),
-		})
-	}
+	s.publishNativeEventLocked(ctx, host, targets, eventAccountsChanged)
 }
 
 func (s *pluginServer) encodeAccountsListResponse(list []AccountView) (pluginapi.UIRPCResponse, error) {
@@ -557,8 +550,11 @@ func (s *pluginServer) encodeAccountsListResponse(list []AccountView) (pluginapi
 		txt := textsForLocale(s.currentLocale(s.host))
 		acctErrs = make(map[string]string, len(snap.AccountErrors))
 		for k, v := range snap.AccountErrors {
-			if v == ErrTokenUndecryptable.Error() {
+			switch v {
+			case ErrTokenUndecryptable.Error():
 				v = txt.tokenUndecryptable
+			case ErrRequestTimeout.Error():
+				v = txt.requestTimedOut
 			}
 			if clean := sanitizeUILine(RedactText(v), 240); clean != "" {
 				acctErrs[k] = clean

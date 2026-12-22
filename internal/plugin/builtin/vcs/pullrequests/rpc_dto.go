@@ -473,6 +473,8 @@ func mapDomainErrToPluginErr(locale string, err error) error {
 		return perr
 	}
 	switch {
+	case isCanceledError(err):
+		return pluginapi.NewError(pluginapi.CodeCancelled, "request cancelled")
 	case errors.Is(err, ErrAccountNotFound):
 		return pluginapi.NewError(pluginapi.CodeNotFound, err.Error())
 	case errors.Is(err, ErrAccountDisabled):

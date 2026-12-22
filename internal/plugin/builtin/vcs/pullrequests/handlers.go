@@ -146,8 +146,18 @@ func (s *pluginServer) handleDiffList(
 		}
 	}
 	refreshed := false
-	if (req.Refresh && offset == 0) || (len(snap.Items) == 0 && hasEnabled && offset == 0) {
-		snap = s.service.RefreshAll(ctx, host)
+	needRemote := hasEnabled && offset == 0 && (req.Refresh || s.service.NeedsInitialRefresh())
+	if needRemote {
+		var err error
+		snap, err = s.service.RefreshOrJoin(ctx, s.lifecycleContext(), host, RefreshOptions{
+			ForceNew: req.Refresh,
+			OnComplete: func(bgCtx context.Context, _ Snapshot, detached bool) {
+				s.afterBackgroundRefresh(bgCtx, host, detached)
+			},
+		})
+		if err != nil {
+			return pluginapi.DiffWorkspaceListResponse{}, mapDomainErrToPluginErr(s.currentLocale(host), err)
+		}
 		refreshed = true
 	}
 

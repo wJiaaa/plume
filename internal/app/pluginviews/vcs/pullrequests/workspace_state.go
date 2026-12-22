@@ -71,6 +71,11 @@ type prWorkspaceState struct {
 	lastNetworkErr    bool
 	pageMountSeq      uint64
 	sidebarMountSeq   uint64
+	nextViewToken     uint64
+	activeViews       []prMountedView
+	listCallOwner     uint64
+	listCallRefresh   bool
+	accountsCallOwner uint64
 	periodicSeq       uint64
 	periodicCancel    func()
 	periodicSources   map[uint64]prPeriodicSource
@@ -171,6 +176,7 @@ func (ws *prWorkspaceState) hydrateCache(cache *pluginsurface.ViewCache) {
 	ws.accounts = slices.Clone(snap.accounts)
 	if len(snap.accountErrors) > 0 {
 		ws.accountErrors = maps.Clone(snap.accountErrors)
+		ws.lastNetworkErr = true
 	}
 	ws.listLoaded = snap.listLoaded
 	ws.items = slices.Clone(snap.items)
@@ -207,6 +213,7 @@ func releasePRWorkspace(ws *prWorkspaceState) {
 	}
 	ws.saveCacheSnapshot()
 	ws.stopPeriodicTimer()
+	ws.activeViews = nil
 	clear(ws.periodicSources)
 	if ws.diffCache != nil {
 		ws.diffCache.Clear()
@@ -367,43 +374,7 @@ func (ws *prWorkspaceState) loadAccounts(
 	callFn func(string, json.RawMessage, func(json.RawMessage, error)),
 	disposed func() bool,
 ) {
-	if callFn == nil {
-		return
-	}
-	ws.accountsGen++
-	gen := ws.accountsGen
-	ws.accountsLoading = true
-	callFn(prRPCAccountsList, json.RawMessage(`{}`), func(raw json.RawMessage, err error) {
-		if (disposed != nil && disposed()) || gen != ws.accountsGen {
-			return
-		}
-		ws.accountsLoading = false
-		if err != nil {
-			// 兼容未实现 pr.accounts.list 的纯 diff_workspace 替身，不展示误报错误。
-			return
-		}
-		resp, decErr := prWSDecodeJSON[prWSAccountsListResp](raw)
-		if decErr != nil {
-			return
-		}
-		ws.accounts = resp.Accounts
-		ws.accountsKnown = true
-		clear(ws.accountErrors)
-		for k, v := range resp.AccountErrors {
-			if msg := strings.TrimSpace(v); msg != "" {
-				ws.accountErrors[k] = msg
-			}
-		}
-		if resp.FetchedAtUnix > 0 {
-			fetched := time.Unix(resp.FetchedAtUnix, 0)
-			if fetched.After(ws.lastFetchedAt) {
-				ws.lastFetchedAt = fetched
-			}
-		}
-		ws.lastNetworkErr = ws.listErr != "" || len(ws.accountErrors) > 0
-		ws.saveCacheSnapshot()
-		ws.bump()
-	})
+	ws.loadAccountsFor(nil, 0, callFn, disposed)
 }
 
 func (ws *prWorkspaceState) loadList(
@@ -412,7 +383,7 @@ func (ws *prWorkspaceState) loadList(
 	callFn func(string, json.RawMessage, func(json.RawMessage, error)),
 	disposed func() bool,
 ) {
-	ws.loadListPages(refresh, now, callFn, disposed)
+	ws.loadListFor(nil, refresh, now, 0, callFn, disposed)
 }
 
 func (ws *prWorkspaceState) loadDetail(

@@ -266,7 +266,7 @@ func TestFourPlatformsFullFlows(t *testing.T) {
 	}
 
 	// 3. Gitee（扫描最近推送最多 20 仓，无 reviewed 组）。
-	scannedRepos := 0
+	var scannedRepos atomic.Int32
 	geRT := roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		switch {
 		case r.URL.Path == "/api/v5/user":
@@ -278,7 +278,7 @@ func TestFourPlatformsFullFlows(t *testing.T) {
 			}
 			return mockJSONResp(200, "["+strings.Join(arr, ",")+"]"), nil
 		case strings.HasSuffix(r.URL.Path, "/pulls"):
-			scannedRepos++
+			scannedRepos.Add(1)
 			if strings.Contains(r.URL.Path, "/r0/") {
 				return mockJSONResp(200, `[{"number":3,"title":"Gitee PR","state":"open","user":{"login":"other"},"testers":[{"login":"mayun"}],"head":{"ref":"dev"},"base":{"ref":"master"}}]`), nil
 			}
@@ -295,8 +295,8 @@ func TestFourPlatformsFullFlows(t *testing.T) {
 		Transport: geRT,
 	})
 	gePRs, err := ge.ListPRs(ctx, "mayun")
-	if err != nil || scannedRepos != giteeMaxRecentRepos || len(gePRs) != 1 || !gePRs[0].HasGroup(GroupWaitingReview) || gePRs[0].HasGroup(GroupReviewed) {
-		t.Fatalf("gitee list failed: scanned=%d prs=%+v err=%v", scannedRepos, gePRs, err)
+	if err != nil || scannedRepos.Load() != giteeMaxRecentRepos || len(gePRs) != 1 || !gePRs[0].HasGroup(GroupWaitingReview) || gePRs[0].HasGroup(GroupReviewed) {
+		t.Fatalf("gitee list failed: scanned=%d prs=%+v err=%v", scannedRepos.Load(), gePRs, err)
 	}
 	gePatch, err := ge.GetFilePatch(ctx, "team/r0", 3, "g.go")
 	if err != nil || !strings.Contains(gePatch.Patch, "+y") {

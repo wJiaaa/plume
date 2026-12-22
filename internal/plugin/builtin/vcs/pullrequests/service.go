@@ -36,13 +36,16 @@ type Service struct {
 	store *Store
 	clock func() time.Time
 
-	mu          sync.RWMutex
-	refreshSeq  uint64
-	snapshotGen uint64
-	snapshot    Snapshot
-	itemByID    map[string]prCoord
-	detailCache map[string]*cachedPRDetail
-	repoHead    RepoHeadInfo
+	mu            sync.RWMutex
+	refreshSeq    uint64
+	snapshotGen   uint64
+	accountRev    uint64
+	snapshotStale bool
+	inFlight      *refreshFlight
+	snapshot      Snapshot
+	itemByID      map[string]prCoord
+	detailCache   map[string]*cachedPRDetail
+	repoHead      RepoHeadInfo
 }
 
 // NewService 初始化拉取请求纯契约领域服务。
@@ -61,9 +64,14 @@ func NewService(clock func() time.Time) *Service {
 // Store 返回底层 KV 账号与加密凭据存储句柄。
 func (s *Service) Store() *Store { return s.store }
 
-// Load 从宿主 KV 初始化加载账号列表与已读状态。
+// Load 从宿主 KV 初始化加载账号列表、已读状态与脱敏 PR 摘要快照（零 secrets.unseal）。
 func (s *Service) Load(ctx context.Context, host *pluginsdk.Host) error {
-	return s.store.Load(ctx, host)
+	if err := s.store.Load(ctx, host); err != nil {
+		return err
+	}
+	items, fetchedAt := s.store.CachedSnapshot()
+	s.hydrateCachedSnapshot(items, fetchedAt)
+	return nil
 }
 
 // Snapshot 返回最近一次聚合刷新得到的只读快照副本。
@@ -183,99 +191,7 @@ func (s *Service) verifyAndSaveAccount(
 	return s.store.Upsert(ctx, host, acct, saveToken)
 }
 
-// RefreshAll 并发刷新全部已启用账号的 PR 列表（自动跳过已停用账号，单账号报错不影响其余账号）。
-func (s *Service) RefreshAll(ctx context.Context, host *pluginsdk.Host) Snapshot {
-	s.mu.Lock()
-	s.refreshSeq++
-	gen := s.refreshSeq
-	s.mu.Unlock()
-
-	views := s.store.List()
-	enabledViews := make([]AccountView, 0, len(views))
-	for _, v := range views {
-		if v.Enabled {
-			enabledViews = append(enabledViews, v)
-		}
-	}
-
-	type resItem struct {
-		accountID string
-		items     []PRSummary
-		errText   string
-	}
-	results := make([]resItem, len(enabledViews))
-	var wg sync.WaitGroup
-	for i, view := range enabledViews {
-		i, view := i, view
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			acct, tok, err := s.store.TokenForEnabled(ctx, host, view.ID)
-			if err != nil {
-				results[i] = resItem{accountID: view.ID, errText: formatSnapshotAccountError(err)}
-				return
-			}
-			cl, err := NewForgeClient(ClientOptions{
-				Account: acct,
-				Token:   tok,
-				Host:    host,
-			})
-			if err != nil {
-				results[i] = resItem{accountID: view.ID, errText: RedactText(err.Error(), tok)}
-				return
-			}
-			list, err := cl.ListPRs(ctx, acct.Username)
-			if err != nil {
-				results[i] = resItem{accountID: view.ID, errText: RedactText(err.Error(), tok)}
-				return
-			}
-			results[i] = resItem{accountID: view.ID, items: list}
-		}()
-	}
-	wg.Wait()
-
-	var all []PRSummary
-	errs := make(map[string]string)
-	for _, r := range results {
-		if r.errText != "" {
-			errs[r.accountID] = r.errText
-			continue
-		}
-		all = append(all, r.items...)
-	}
-
-	s.mu.Lock()
-	if gen >= s.snapshotGen {
-		updated := DiffUpdatedKeys(s.snapshot.Items, all)
-		s.snapshot = Snapshot{
-			Items:         all,
-			AccountErrors: errs,
-			FetchedAt:     s.clock(),
-			UpdatedKeys:   updated,
-		}
-		s.snapshotGen = gen
-		for _, item := range all {
-			id := MakePRItemID(item.AccountID, item.RepoFullName, item.Number)
-			s.itemByID[id] = prCoord{
-				AccountID:    item.AccountID,
-				RepoFullName: item.RepoFullName,
-				Number:       item.Number,
-				Summary:      item,
-			}
-		}
-	}
-	s.mu.Unlock()
-
-	if len(errs) == 0 && len(enabledViews) > 0 {
-		activeKeys := make(map[string]bool, len(all))
-		for _, item := range all {
-			activeKeys[item.Key()] = true
-		}
-		// 全账号刷新无报错时按最新全量快照剪枝过期已读键，剪枝失败不覆盖已刷新列表。
-		_ = s.store.PruneReadState(ctx, host, activeKeys)
-	}
-	return s.Snapshot()
-}
+// RefreshAll 与后台单飞刷新协调实现见 service_refresh.go。
 
 // QueryRepoHead 通过宿主只读 workspace.git 能力查询工作区 origin URL 与当前分支。
 func (s *Service) QueryRepoHead(ctx context.Context, host *pluginsdk.Host, cwd string) (RepoHeadInfo, bool) {
@@ -586,6 +502,7 @@ func (s *Service) InvalidateAccountCache(accountID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	s.accountRev++
 	kept := make([]PRSummary, 0, len(s.snapshot.Items))
 	for _, it := range s.snapshot.Items {
 		if it.AccountID != id {

@@ -107,6 +107,8 @@ var (
 	ErrResponseTooLarge = errors.New("pullrequests: response body exceeds limit")
 	// ErrUnauthorized 表示个人访问令牌无效或已过期。
 	ErrUnauthorized = errors.New("pullrequests: authentication failed")
+	// ErrRequestTimeout 表示远端代码托管平台接口在超时窗口内未响应。
+	ErrRequestTimeout = errors.New("pullrequests: request timed out")
 )
 
 // PlatformMeta 描述代码托管平台的展示名称、默认实例地址、所需 PAT 权限与令牌创建链接。

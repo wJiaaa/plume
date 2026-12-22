@@ -47,7 +47,8 @@ func BuildPage(v pluginsurface.View, deps Deps) {
 	ws.handoffToAgent = deps.HandoffToAgent
 	ws.editorTheme = deps.EditorTheme
 	ws.pageCall = v.Call
-	stopPeriodic := ws.registerPeriodicSource(c, v.Shown, v.Call, isDisposed)
+	viewToken, detachView := ws.attachMountedView(c, v.Call, isDisposed)
+	stopPeriodic := ws.registerPeriodicSource(c, viewToken, v.Shown, v.Call, isDisposed)
 
 	var unsub func()
 	if v.Subscribe != nil {
@@ -55,7 +56,7 @@ func BuildPage(v pluginsurface.View, deps Deps) {
 			if disposed {
 				return
 			}
-			ws.handleSubscribeEvent(topic, payload, prWSWallNow(c), v.Call, isDisposed, true)
+			ws.handleSubscribeEvent(c, viewToken, topic, payload, prWSWallNow(c), v.Call, isDisposed, true)
 		})
 	}
 	ui.OnCleanup(func() {
@@ -70,6 +71,7 @@ func BuildPage(v pluginsurface.View, deps Deps) {
 			ws.handoffToAgent = nil
 			ws.editorTheme = nil
 		}
+		detachView()
 		releasePRWorkspace(ws)
 	})
 
@@ -111,7 +113,7 @@ func BuildPage(v pluginsurface.View, deps Deps) {
 			if disposed || !shown || prev {
 				return
 			}
-			ws.maybeStaleOrOfflineRefresh(c, v.Call, isDisposed)
+			ws.maybeStaleOrOfflineRefresh(c, viewToken, v.Call, isDisposed)
 		})
 	}
 	if deps.WindowFocused != nil {
@@ -124,7 +126,7 @@ func BuildPage(v pluginsurface.View, deps Deps) {
 			if disposed || !focused || prev || (v.Shown != nil && !v.Shown.Peek()) {
 				return
 			}
-			ws.maybeStaleOrOfflineRefresh(c, v.Call, isDisposed)
+			ws.maybeStaleOrOfflineRefresh(c, viewToken, v.Call, isDisposed)
 		})
 	}
 
@@ -138,13 +140,13 @@ func BuildPage(v pluginsurface.View, deps Deps) {
 				ws.setFilterQuery(q)
 			}
 			if !ws.listLoaded && !ws.listLoading {
-				ws.loadList(false, prWSWallNow(c), v.Call, isDisposed)
+				ws.loadListFor(c, false, prWSWallNow(c), viewToken, v.Call, isDisposed)
 			} else if ws.listLoaded {
-				ws.maybeStaleOrOfflineRefresh(c, v.Call, isDisposed)
+				ws.maybeStaleOrOfflineRefresh(c, viewToken, v.Call, isDisposed)
 			}
 			// 无论是否命中缓存快照，均在后台静默校验账号列表（去重同帧侧栏并发拉取）以保证与设置页一致。
 			if !ws.accountsLoading {
-				ws.loadAccounts(v.Call, isDisposed)
+				ws.loadAccountsFor(c, viewToken, v.Call, isDisposed)
 			}
 			if ws.selectedID != "" {
 				ws.loadDetail(ws.selectedID, false, v.Call, isDisposed)
@@ -184,7 +186,7 @@ func BuildPage(v pluginsurface.View, deps Deps) {
 			Reduced:    reducedFn,
 			Loading: func() bool {
 				_ = ws.revSig.Get()
-				return ws.isInitialLoading(v.Call != nil)
+				return ws.isInitialListPending(v.Call != nil)
 			},
 			Skeleton: func() {
 				buildPRStageSkeleton(r, "pr-stage-sk")
@@ -214,6 +216,8 @@ func BuildPage(v pluginsurface.View, deps Deps) {
 }
 
 func (ws *prWorkspaceState) handleSubscribeEvent(
+	c *ui.Context,
+	ownerToken uint64,
 	topic string,
 	payload json.RawMessage,
 	now time.Time,
@@ -241,19 +245,19 @@ func (ws *prWorkspaceState) handleSubscribeEvent(
 
 	switch t {
 	case "diff_workspace.updated", "diff_workspace.changed", "pullrequests.updated", "pr.updated":
-		ws.loadList(false, now, callFn, disposed)
-		ws.loadAccounts(callFn, disposed)
+		ws.loadListFor(c, false, now, ownerToken, callFn, disposed)
+		ws.loadAccountsFor(c, ownerToken, callFn, disposed)
 		if isPage && body.RefreshDetail && ws.selectedID != "" {
 			ws.loadDetail(ws.selectedID, true, callFn, disposed)
 		}
 	case prEventAccountsChanged, "accounts.changed":
 		// 账号变更后清空去重时间戳并强制刷新，确保立即绕过 45 秒陈旧窗口。
 		ws.lastFetchedAt = time.Time{}
-		ws.loadAccounts(callFn, disposed)
-		ws.loadList(true, now, callFn, disposed)
+		ws.loadAccountsFor(c, ownerToken, callFn, disposed)
+		ws.loadListFor(c, true, now, ownerToken, callFn, disposed)
 	case "host.window_focused":
 		if !ws.listLoading && ws.hasAccounts() && (ws.lastNetworkErr || ws.lastFetchedAt.IsZero() || now.Sub(ws.lastFetchedAt) >= prStaleRefreshWindow) {
-			ws.loadList(true, now, callFn, disposed)
+			ws.loadListFor(c, true, now, ownerToken, callFn, disposed)
 		}
 	}
 }
