@@ -303,33 +303,48 @@ type PanelSlideLayout struct {
 	PanelProgress, MaxProgress                              float32
 }
 
-// PanelHorizontalGeometry 描述横排右侧面板在当前帧的目标内宽与对话剩余宽度。
+// PanelHorizontalGeometry 描述横排右侧面板在主卡片内与 macOS 顶行中的当前帧几何尺寸。
 type PanelHorizontalGeometry struct {
-	RegularInnerW, FullInnerW, TargetInnerW, CurPanelW, BasePanelW, ChatRemainingW float32
+	RegularInnerW, FullInnerW, TargetInnerW, CurPanelW, BasePanelW float32
+	TopRowTargetW, TopRowW, TopRowRemainingW                       float32
 }
 
-// HorizontalGeometry 计算横排右侧面板在当前帧的几何尺寸。
-func (sl PanelSlideLayout) HorizontalGeometry(frameInnerW, curSidebarW, panelW float32) PanelHorizontalGeometry {
+// HorizontalGeometry 按主卡片真实内宽 frameInnerW、macOS 顶行真实满宽 topRowFullW 与面板名义宽 panelW，
+// 统一计算右侧面板壳层与顶行标签栏在同一滑行进度下的连续几何尺寸。
+func (sl PanelSlideLayout) HorizontalGeometry(frameInnerW, topRowFullW, panelW float32) PanelHorizontalGeometry {
 	if sl.SingleStacked {
 		return PanelHorizontalGeometry{}
 	}
-	regularInnerW := max(float32(0), panelW-1)
+	regularInnerW := max(float32(0), panelW-2*kit.MainFrameBorder)
 	fullInnerW := regularInnerW
 	if frameInnerW > 0 {
-		fullInnerW = max(regularInnerW, frameInnerW-curSidebarW)
+		fullInnerW = max(regularInnerW, frameInnerW)
 	}
 	targetInnerW := kit.LerpFloat32(regularInnerW, fullInnerW, sl.MaxProgress)
 	if sl.MaxProgress > 0 && sl.MaxProgress < 1 {
 		targetInnerW = float32(math.Round(float64(targetInnerW)))
 	}
 	curPanelW := kit.SplitShellWidth(targetInnerW, sl.PanelProgress)
+
+	regularTopW := max(float32(0), panelW)
+	fullTopW := regularTopW
+	if topRowFullW > 0 {
+		fullTopW = max(regularTopW, topRowFullW)
+	}
+	topTargetW := kit.LerpFloat32(regularTopW, fullTopW, sl.MaxProgress)
+	if sl.MaxProgress > 0 && sl.MaxProgress < 1 {
+		topTargetW = float32(math.Round(float64(topTargetW)))
+	}
+	topW := kit.SplitShellWidth(topTargetW, sl.PanelProgress)
 	return PanelHorizontalGeometry{
-		RegularInnerW:  regularInnerW,
-		FullInnerW:     fullInnerW,
-		TargetInnerW:   targetInnerW,
-		CurPanelW:      curPanelW,
-		BasePanelW:     kit.SplitShellWidth(regularInnerW, sl.PanelProgress),
-		ChatRemainingW: max(float32(0), fullInnerW-curPanelW),
+		RegularInnerW:    regularInnerW,
+		FullInnerW:       fullInnerW,
+		TargetInnerW:     targetInnerW,
+		CurPanelW:        curPanelW,
+		BasePanelW:       kit.SplitShellWidth(regularInnerW, sl.PanelProgress),
+		TopRowTargetW:    topTargetW,
+		TopRowW:          topW,
+		TopRowRemainingW: max(float32(0), fullTopW-topW),
 	}
 }
 

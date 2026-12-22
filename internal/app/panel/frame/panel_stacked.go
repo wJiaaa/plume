@@ -96,7 +96,7 @@ func (c *Controller) computeStackedStageSnap(cfg MainStageLayout) stackedStageSn
 			snap.targetH = float32(math.Round(float64(snap.targetH)))
 		}
 		snap.shownH = kit.SplitShellWidth(snap.targetH, snap.panelProgress)
-		snap.bodyH = max(float32(0), kit.SplitShellWidth(snap.targetH, 1)-1)
+		snap.bodyH = max(float32(0), kit.SplitShellWidth(snap.targetH, 1)-kit.MainFrameBorder)
 		snap.baseChatH = max(float32(0), snap.stageH-snap.panelH-paneStackedGap)
 		snap.chatH = snap.baseChatH
 	}
@@ -223,7 +223,7 @@ func (c *Controller) buildStackedBottomPanel(snapMemo *ui.Memo[stackedStageSnap]
 	shell := ui.Column().Key("panel-shell").Ref(&c.panelHandle).Style(
 		s.Height(func() s.Length { return s.Px(snapMemo.Get().shownH) }),
 		s.NoShrink(true), s.Width(s.Fill), s.Background(shellBg),
-		s.BorderWidth(0.5, 0, 0, 0),
+		s.BorderWidth(kit.MainFrameBorder, 0, 0, 0),
 		s.BorderColor(func() s.Color {
 			return pal.Get().LineFloat.Alpha(0.68 * max(float32(0), 1-snapMemo.Get().maxProgress))
 		}),
@@ -254,7 +254,7 @@ func (c *Controller) buildStackedBottomPanel(snapMemo *ui.Memo[stackedStageSnap]
 			ui.Row().Key("panel-stacked-header").Style(
 				s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill),
 				s.Align(s.Center), s.Padding(0, 8, 0, 10),
-				s.BorderWidth(0, 0, 0.5, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.65) })),
+				s.BorderWidth(0, 0, kit.MainFrameBorder, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.65) })),
 			).Children(func() {
 				c.buildPanelHeaderControlsLive(func() bool { return snapMemo.Get().compact }, true, func() bool { return snapMemo.Get().maxProgress > 0 })
 			})

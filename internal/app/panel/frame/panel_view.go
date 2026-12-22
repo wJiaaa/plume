@@ -40,7 +40,7 @@ type panelShellMode struct {
 
 type panelLiveMetrics struct {
 	innerPanelW, panelProgress, maxProgress, toggleRightPad  float32
-	fullInnerW, width, bodyW                                 float32
+	fullInnerW, width, borderLeft, bodyW                     float32
 	panelOpen, fullyMaximized, maxMoving, collapsed, compact bool
 }
 
@@ -161,10 +161,11 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 		fullyMax := mp >= 1 && pp >= 1 && panelOpen && c.header.Maximized
 		maxMoving := mp > 0 && !fullyMax
 		collapsed := !fullyMax && width < 0.5 && !panelOpen
-		bodyW := max(float32(0), fullInnerW-1)
+		borderLeft := kit.MainFrameBorder
 		if fullyMax {
-			bodyW = max(float32(0), fullInnerW)
+			borderLeft = 0
 		}
+		bodyW := max(float32(0), fullInnerW-borderLeft)
 		return panelLiveMetrics{
 			innerPanelW:    innerW,
 			panelProgress:  pp,
@@ -172,6 +173,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 			toggleRightPad: trp,
 			fullInnerW:     fullInnerW,
 			width:          width,
+			borderLeft:     borderLeft,
 			bodyW:          bodyW,
 			panelOpen:      panelOpen,
 			fullyMaximized: fullyMax,
@@ -212,11 +214,11 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 			s.Height(s.Fill), s.Align(s.Stretch), s.Background(shellBg), s.Overflow(s.Clip),
 			s.Width(func() s.Length { return s.Px(metricsMemo.Get().width) }), s.NoShrink(true),
 			s.Dynamic(func() s.Attr {
-				if metricsMemo.Get().fullyMaximized {
-					return s.BorderWidth(0)
+				if b := metricsMemo.Get().borderLeft; b > 0 {
+					// 使用 MainFrameBorder（0.5dp）发丝线，避免粗硬边框割裂左右分栏。
+					return s.BorderWidth(0, 0, 0, b)
 				}
-				// 使用 0.5dp 发丝线（Retina 下精准 1 物理像素），避免 1dp(2px) 粗硬边框割裂左右分栏。
-				return s.BorderWidth(0, 0, 0, 0.5)
+				return s.BorderWidth(0)
 			}),
 			s.BorderColor(func() s.Color {
 				return pal.Get().LineFloat.Alpha(0.68 * max(float32(0), 1-metricsMemo.Get().maxProgress))
@@ -232,11 +234,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 			dragging := c.resizer.IsDragging() || c.app.SidebarResizer.IsDragging()
 			if shell.Valid() {
 				if boundsW := shell.Bounds().W; boundsW > 0 && !dragging && !m.maxMoving {
-					if m.fullyMaximized {
-						c.panelLastBodyW = boundsW
-					} else {
-						c.panelLastBodyW = max(float32(0), boundsW-1)
-					}
+					c.panelLastBodyW = max(float32(0), boundsW-m.borderLeft)
 				}
 			} else if !dragging && !m.maxMoving {
 				c.panelLastBodyW = m.bodyW
@@ -283,7 +281,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 				s.Dynamic(func() s.Attr {
 					m := metricsMemo.Get()
 					if m.panelProgress < 0.999 && bodyModeMemo.Get()[0] {
-						return s.Of(s.Width(s.Px(max(float32(1), m.width))), s.NoShrink(true))
+						return s.Of(s.Width(s.Px(max(float32(1), m.width-m.borderLeft))), s.NoShrink(true))
 					}
 					return s.Of(s.Width(s.Px(m.bodyW)), s.NoShrink(true))
 				}),
@@ -302,13 +300,13 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 					topRow := ui.Row().Key("panel-top-row").Style(
 						s.Height(kit.MainToolbarHeight), s.NoShrink(true), s.Width(s.Fill),
 						s.Align(s.Stretch), s.Overflow(s.Clip),
-						s.BorderWidth(0, 0, 0.5, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.65) })),
+						s.BorderWidth(0, 0, kit.MainFrameBorder, 0), s.BorderColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.65) })),
 					)
 					topRow.Children(func() {
 						ui.Row().Key("panel-top-clip").Style(
 							s.Width(func() s.Length {
 								m := metricsMemo.Get()
-								return s.Px(max(float32(0), max(float32(0), m.width-1)-m.toggleRightPad))
+								return s.Px(max(float32(0), max(float32(0), m.width-m.borderLeft)-m.toggleRightPad))
 							}),
 							s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
 						).Children(func() {
@@ -316,7 +314,7 @@ func (c *Controller) buildPanelLive(live PanelLiveLayout) {
 								s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Align(s.Center), s.Padding(0, 0, 0, 10),
 								ui.LiveOpacity(func() float32 {
 									m := metricsMemo.Get()
-									cw := max(float32(0), max(float32(0), m.width-1)-m.toggleRightPad)
+									cw := max(float32(0), max(float32(0), m.width-m.borderLeft)-m.toggleRightPad)
 									return panelTopClipAlpha(cw, m.panelProgress, m.panelOpen)
 								}),
 							).Children(func() {

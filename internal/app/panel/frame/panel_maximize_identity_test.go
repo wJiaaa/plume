@@ -396,3 +396,74 @@ func TestPanelMaximizeAndRestoreKeepsStartPaneCentered(t *testing.T) {
 		assertCentered("折叠过程")
 	}
 }
+
+// TestInCardHeaderMaximizeKeepsActionButtonsPinned 验证非 macOS 卡片内顶栏在全屏展开与落位切换左边框瞬间，
+// 右上角全屏按钮与面板右缘均零水平跳变。
+func TestInCardHeaderMaximizeKeepsActionButtonsPinned(t *testing.T) {
+	a := &state.App{
+		DataDir:   t.TempDir(),
+		CurrentID: "audit-incard-max",
+		Prefs:     state.Preferences{PanelWidth: 420},
+		Sessions:  []session.Summary{{ID: "audit-incard-max", Title: "卡片顶栏全屏锚定"}},
+	}
+	h := &Host{PopoutPanelTab: func(int) {}}
+	ctrl := NewController(a, h)
+	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
+
+	sig := ui.NewSignal(kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5))
+	maxP := ui.NewSignal(float32(0))
+	const (
+		frameOuterW float32 = 988
+		frameInnerW float32 = frameOuterW - 1 // 左右各 0.5dp 主卡片边框
+		normalW     float32 = 419
+	)
+	width := ui.NewMemo(func() float32 {
+		p := maxP.Get()
+		w := normalW + (frameInnerW-normalW)*p
+		if p > 0 && p < 1 {
+			w = float32(int(w + 0.5))
+		}
+		return w
+	})
+	tester := ui.NewTester(func() {
+		theme.Bind(sig)
+		ui.Row().Style(s.Width(frameOuterW), s.Height(600), s.BorderWidth(0.5)).Children(func() {
+			ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill)).Hidden(func() bool { return maxP.Get() >= 1 })
+			BuildPanelLive(h, PanelLiveLayout{
+				InnerPanelW:    width.Get,
+				PanelProgress:  func() float32 { return 1 },
+				MaxProgress:    maxP.Get,
+				InCardHeader:   true,
+				ToggleRightPad: func() float32 { return 42 },
+			})
+		})
+	}, 1000, 600)
+	defer tester.Close()
+	defer assertNoReactiveIssues(t, tester)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.Frame()
+
+	baseBtn, ok := tester.Find("全屏")
+	if !ok {
+		t.Fatal("初始态找不到全屏按钮")
+	}
+	baseRight := ctrl.PanelHandle().Bounds().X + ctrl.PanelHandle().Bounds().W
+
+	SetPanelMaximized(h, true)
+	for _, p := range []float32{0.25, 0.5, 0.99, 0.997, 1.0} {
+		maxP.Set(p)
+		tester.Frame()
+		btn, ok := tester.Find("退出全屏")
+		if !ok {
+			t.Fatalf("p=%.3f 找不到退出全屏按钮", p)
+		}
+		if diff := btn.X - baseBtn.X; diff < -0.1 || diff > 0.1 {
+			t.Fatalf("卡片顶栏展开 p=%.3f 全屏按钮横向漂移：got=%.2f want=%.2f", p, btn.X, baseBtn.X)
+		}
+		pr := ctrl.PanelHandle().Bounds()
+		if diff := (pr.X + pr.W) - baseRight; diff < -0.1 || diff > 0.1 {
+			t.Fatalf("卡片顶栏展开 p=%.3f 面板右缘漂移：got=%.2f want=%.2f", p, pr.X+pr.W, baseRight)
+		}
+	}
+}

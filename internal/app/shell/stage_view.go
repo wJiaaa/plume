@@ -36,7 +36,7 @@ func (a *app) computeStageWidth(winW, curSidebarW, curPanelW, leftInset float32)
 	if curPanelW < 0.5 && !a.panelCtrl.IsPanelOpen() {
 		curPanelW = 0
 	}
-	return max(float32(1), max(float32(0), winW-curSidebarW-leftInset-kit.CardInset-2)-curPanelW)
+	return max(float32(1), max(float32(0), winW-curSidebarW-leftInset-kit.CardInset-2*kit.MainFrameBorder)-curPanelW)
 }
 
 // syncStageGeometryForCurrentSession 在切会话恢复右侧面板状态后同步算出目标会话终态舞台宽度与主对话列宽，
@@ -51,15 +51,17 @@ func (a *app) syncStageGeometryForCurrentSession() {
 	sidebarW, _ := sidebarrail.SidebarWidthFor(&a.App, winW)
 	curSidebarW, leftInset := kit.SplitShellWidth(sidebarW, inlineF), kit.CardInset*(1-inlineF)
 	panelW, _, _ := panelframe.PanelWidthFor(&a.panels.frame, winW, sidebarW*inlineF)
-	frameInnerW := max(float32(1), winW-curSidebarW-leftInset-kit.CardInset-2)
-	stacked := a.ChatSplit.StageH > 0 && panelframe.ShouldStackSinglePanel(&a.App, frameInnerW+2, a.ChatSplit.StageH, false)
+	topRowFullW := max(float32(0), winW-curSidebarW-kit.CardInset)
+	frameBorders := 2 * kit.MainFrameBorder
+	frameInnerW := max(float32(1), topRowFullW-leftInset-frameBorders)
+	stacked := a.ChatSplit.StageH > 0 && panelframe.ShouldStackSinglePanel(&a.App, frameInnerW+frameBorders, a.ChatSplit.StageH, false)
 	open := a.panelCtrl.IsPanelOpen()
 	wantMax := open && a.panelCtrl.IsMaximized()
 	slide := panelframe.PanelSlideLayout{
 		Open: open, WantMax: wantMax, PanelProgress: boolToFloat32(open),
 		MaxProgress: boolToFloat32(wantMax), FullyMaximized: wantMax, SingleStacked: stacked && !wantMax,
 	}
-	geom := slide.HorizontalGeometry(frameInnerW, 0, panelW)
+	geom := slide.HorizontalGeometry(frameInnerW, topRowFullW, panelW)
 	if slide.FullyMaximized {
 		return
 	}
@@ -226,7 +228,8 @@ func (a *app) buildMacTopRow(palRes ui.Reader[theme.Palette], vs *shellViewState
 	notCorner := func() bool { return !vs.pillInCorner() }
 	ui.Row().Key("shell-top-row").Style(
 		s.Height(func() s.Length { return s.Px(vs.layoutMemo.Get().topInsetH) }), s.NoShrink(true), s.Width(s.Fill),
-		s.Padding(0, kit.CardInset, 0, 0), s.Align(s.Stretch), s.Overflow(s.Clip),
+		// 右侧面板自右向左展开，Justify(End) 确保全屏落位隐藏 stage-top-host 时顶栏右缘仍严格锚定右内缘。
+		s.Padding(0, kit.CardInset, 0, 0), s.Align(s.Stretch), s.Justify(s.End), s.Overflow(s.Clip),
 	).Children(func() {
 		type topKey struct {
 			standalone, singleStacked, splitTop, railPanel bool
@@ -411,8 +414,8 @@ func (a *app) makeStagePaneRenderer(palRes ui.Reader[theme.Palette], rightPad fl
 func stageTopRightPad(vs *shellViewState) float32 {
 	ls, g := vs.layoutMemo.Get(), vs.geomMemo.Get()
 	room, pw := max(ls.panelTogglePad, ls.panelToggleRight-kit.CardInset+36), float32(0)
-	if iw := kit.SplitShellWidth(max(float32(0), g.geom.TargetInnerW), g.slide.PanelProgress); !g.slide.SingleStacked && (ls.panelOpen || iw >= 0.5) {
-		pw = 1 + iw
+	if !g.slide.SingleStacked && g.geom.TopRowW >= 0.5 {
+		pw = g.geom.TopRowW
 	}
 	return max(float32(10), room-pw)
 }
@@ -420,7 +423,7 @@ func stageTopRightPad(vs *shellViewState) float32 {
 // buildPanelTopRow 在顶栏右段画右侧面板的标签行，宽度随面板开合滑动；对话页与借用面板的插件页共用。
 func (a *app) buildPanelTopRow(vs *shellViewState, pillSlot func(key string, show func() bool, padFn func() s.Edges)) {
 	panelframe.BuildPanelTopRowLive(&a.panels.frame, panelframe.PanelTopRowLiveLayout{
-		PanelW: func() float32 { return 1 + vs.geomMemo.Get().geom.TargetInnerW }, PanelProgress: vs.panelProgress,
+		PanelW: func() float32 { return vs.geomMemo.Get().geom.TopRowTargetW }, PanelProgress: vs.panelProgress,
 		MaxProgress: vs.maxProgress, LeftPad: func() float32 { return vs.geomMemo.Get().panelTopLeftPad },
 		RightPad: func() float32 { return vs.layoutMemo.Get().panelTogglePad }, Compact: vs.narrowDrawer,
 		Trailing: func() {

@@ -20,7 +20,7 @@ import (
 )
 
 func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
-	newWideHarness := func(t *testing.T, reduceMotion string) (*harness, float32, float32, float32) {
+	newWideHarness := func(t *testing.T, reduceMotion string) (*harness, float32, float32, float32, float32) {
 		t.Helper()
 		h := newHarness(t)
 		applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
@@ -39,6 +39,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		h.settle()
 
 		normalPanelW := h.panelRect().W
+		normalPanelRight := h.panelRect().X + h.panelRect().W
 		normalChatW := h.app.ActivePane().PaneRect.W
 		fullBtn, ok := h.tester.Find("全屏")
 		if !ok {
@@ -50,11 +51,11 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		if normalPanelW < 280 || normalChatW < 300 {
 			t.Fatalf("前置条件失败：常规分栏宽度异常 panelW=%.1f chatW=%.1f", normalPanelW, normalChatW)
 		}
-		return h, normalPanelW, normalChatW, fullBtn.X
+		return h, normalPanelW, normalPanelRight, normalChatW, fullBtn.X
 	}
 
 	t.Run("HorizontalExpandAndRestoreGlidesSmoothly", func(t *testing.T) {
-		h, normalPanelW, normalChatW, normalFullBtnX := newWideHarness(t, "off")
+		h, normalPanelW, normalPanelRight, normalChatW, normalFullBtnX := newWideHarness(t, "off")
 
 		if err := h.tester.Click("全屏"); err != nil {
 			t.Fatalf("点击全屏失败：%v", err)
@@ -64,14 +65,18 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 			if step > 0 {
 				h.tester.Frame()
 			}
-			expandWidths = append(expandWidths, h.panelRect().W)
+			pr := h.panelRect()
+			expandWidths = append(expandWidths, pr.W)
 			if btn, ok := h.tester.Find("退出全屏"); ok {
-				if diff := math.Abs(float64(btn.X - normalFullBtnX)); diff > 1.5 {
-					t.Fatalf("展开动画第 %d 帧右上角按钮横向漂移：got=%.1f want=%.1f", step, btn.X, normalFullBtnX)
+				if diff := math.Abs(float64(btn.X - normalFullBtnX)); diff > 0.1 {
+					t.Fatalf("展开动画第 %d 帧右上角按钮横向漂移：got=%.2f want=%.2f", step, btn.X, normalFullBtnX)
 				}
 			}
-			if h.panelRect().W < normalPanelW-1.5 {
-				t.Fatalf("展开动画第 %d 帧面板宽度不应缩窄到常规宽以下：got=%.1f base=%.1f", step, h.panelRect().W, normalPanelW)
+			if diff := math.Abs(float64((pr.X + pr.W) - normalPanelRight)); diff > 0.1 {
+				t.Fatalf("展开动画第 %d 帧面板右缘漂移：got=%.2f want=%.2f", step, pr.X+pr.W, normalPanelRight)
+			}
+			if pr.W < normalPanelW-1.5 {
+				t.Fatalf("展开动画第 %d 帧面板宽度不应缩窄到常规宽以下：got=%.1f base=%.1f", step, pr.W, normalPanelW)
 			}
 			// 展开覆盖期间主聊天列保持原定宽裁剪，不被挤压成极窄条。
 			if h.tester.HasText("检查展开动画") {
@@ -81,7 +86,16 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 			}
 		}
 		h.settle()
-		fullPanelW := h.panelRect().W
+		if btn, ok := h.tester.Find("退出全屏"); !ok {
+			t.Fatal("全屏落位后找不到退出全屏按钮")
+		} else if diff := math.Abs(float64(btn.X - normalFullBtnX)); diff > 0.1 {
+			t.Fatalf("全屏落位后右上角按钮横向漂移：got=%.2f want=%.2f", btn.X, normalFullBtnX)
+		}
+		fullPR := h.panelRect()
+		if diff := math.Abs(float64((fullPR.X + fullPR.W) - normalPanelRight)); diff > 0.1 {
+			t.Fatalf("全屏落位后面板右缘漂移：got=%.2f want=%.2f", fullPR.X+fullPR.W, normalPanelRight)
+		}
+		fullPanelW := fullPR.W
 		if fullPanelW < normalPanelW+300 {
 			t.Fatalf("全屏落位后面板宽度应明显增大：normal=%.1f full=%.1f", normalPanelW, fullPanelW)
 		}
@@ -111,11 +125,15 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 			if step > 0 {
 				h.tester.Frame()
 			}
-			restoreWidths = append(restoreWidths, h.panelRect().W)
+			pr := h.panelRect()
+			restoreWidths = append(restoreWidths, pr.W)
 			if btn, ok := h.tester.Find("全屏"); ok {
-				if diff := math.Abs(float64(btn.X - normalFullBtnX)); diff > 1.5 {
-					t.Fatalf("还原动画第 %d 帧右上角按钮横向漂移：got=%.1f want=%.1f", step, btn.X, normalFullBtnX)
+				if diff := math.Abs(float64(btn.X - normalFullBtnX)); diff > 0.1 {
+					t.Fatalf("还原动画第 %d 帧右上角按钮横向漂移：got=%.2f want=%.2f", step, btn.X, normalFullBtnX)
 				}
+			}
+			if diff := math.Abs(float64((pr.X + pr.W) - normalPanelRight)); diff > 0.1 {
+				t.Fatalf("还原动画第 %d 帧面板右缘漂移：got=%.2f want=%.2f", step, pr.X+pr.W, normalPanelRight)
 			}
 			if h.tester.HasText("检查展开动画") {
 				if chatW := h.app.ActivePane().PaneRect.W; chatW > 0 && chatW < normalChatW-4 {
@@ -124,6 +142,11 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 			}
 		}
 		h.settle()
+		if btn, ok := h.tester.Find("全屏"); !ok {
+			t.Fatal("还原落位后找不到全屏按钮")
+		} else if diff := math.Abs(float64(btn.X - normalFullBtnX)); diff > 0.1 {
+			t.Fatalf("还原落位后右上角按钮横向漂移：got=%.2f want=%.2f", btn.X, normalFullBtnX)
+		}
 		if diff := math.Abs(float64(h.panelRect().W - normalPanelW)); diff > 1.5 {
 			t.Fatalf("退出全屏落位后应恢复原面板宽度：got=%.1f want=%.1f", h.panelRect().W, normalPanelW)
 		}
@@ -149,7 +172,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		if runtime.GOOS != "darwin" {
 			t.Skip("红绿灯与顶栏避让仅适用于 macOS")
 		}
-		h, _, _, _ := newWideHarness(t, "off")
+		h, _, normalPanelRight, _, normalFullBtnX := newWideHarness(t, "off")
 		h.app.SidebarOpen = false
 		h.notifyAll()
 		h.settle()
@@ -161,6 +184,8 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 		if err := h.tester.Click("全屏"); err != nil {
 			t.Fatalf("点击全屏失败：%v", err)
 		}
+		var prevTabX float32
+		hasPrevTab := false
 		for step := 0; step < 26; step++ {
 			if step > 0 {
 				h.tester.Frame()
@@ -172,11 +197,46 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 			if tabRect.X < toggleRect.X+toggleRect.W+4 {
 				t.Fatalf("展开动画第 %d 帧面板标签侵入左上角导航区：tab=%+v toggle=%+v", step, tabRect, toggleRect)
 			}
+			if hasPrevTab && tabRect.X > prevTabX+0.1 {
+				t.Fatalf("展开动画第 %d 帧面板标签反向右跳：prev=%.2f cur=%.2f", step, prevTabX, tabRect.X)
+			}
+			prevTabX, hasPrevTab = tabRect.X, true
+			if btn, ok := h.tester.Find("退出全屏"); ok {
+				if diff := math.Abs(float64(btn.X - normalFullBtnX)); diff > 0.1 {
+					t.Fatalf("收起侧栏展开第 %d 帧右上角按钮横向漂移：got=%.2f want=%.2f", step, btn.X, normalFullBtnX)
+				}
+			}
+			pr := h.panelRect()
+			if diff := math.Abs(float64((pr.X + pr.W) - normalPanelRight)); diff > 0.1 {
+				t.Fatalf("收起侧栏展开第 %d 帧面板右缘漂移：got=%.2f want=%.2f", step, pr.X+pr.W, normalPanelRight)
+			}
+		}
+		h.settle()
+		if btn, ok := h.tester.Find("退出全屏"); !ok {
+			t.Fatal("收起侧栏全屏落位后找不到退出全屏按钮")
+		} else if diff := math.Abs(float64(btn.X - normalFullBtnX)); diff > 0.1 {
+			t.Fatalf("收起侧栏全屏落位后右上角按钮横向漂移：got=%.2f want=%.2f", btn.X, normalFullBtnX)
+		}
+		maxTab, ok := h.tester.Find("motion.go")
+		if !ok {
+			t.Fatal("收起侧栏全屏落位后找不到面板标签")
+		}
+		// 退出全屏首帧标签应从全屏落位平滑起步，且右端按钮零跳动。
+		if err := h.tester.Click("退出全屏"); err != nil {
+			t.Fatalf("收起侧栏点击退出全屏失败：%v", err)
+		}
+		if btn, ok := h.tester.Find("全屏"); !ok {
+			t.Fatal("收起侧栏退出全屏首帧找不到全屏按钮")
+		} else if diff := math.Abs(float64(btn.X - normalFullBtnX)); diff > 0.1 {
+			t.Fatalf("收起侧栏退出全屏首帧右上角按钮横向漂移：got=%.2f want=%.2f", btn.X, normalFullBtnX)
+		}
+		if firstResTab, ok := h.tester.Find("motion.go"); ok && firstResTab.X < maxTab.X-0.1 {
+			t.Fatalf("收起侧栏退出全屏首帧标签不应反向左跳：maxTab=%.2f firstRes=%.2f", maxTab.X, firstResTab.X)
 		}
 	})
 
 	t.Run("MidFlightReverseRestoresSmoothly", func(t *testing.T) {
-		h, normalPanelW, _, _ := newWideHarness(t, "off")
+		h, normalPanelW, _, _, _ := newWideHarness(t, "off")
 		if err := h.tester.Click("全屏"); err != nil {
 			t.Fatalf("点击全屏失败：%v", err)
 		}
@@ -203,7 +263,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 	})
 
 	t.Run("CloseWhileMaximizedSlidesOutWithoutSnap", func(t *testing.T) {
-		h, normalPanelW, _, _ := newWideHarness(t, "off")
+		h, normalPanelW, _, _, _ := newWideHarness(t, "off")
 		if err := h.tester.Click("全屏"); err != nil {
 			t.Fatalf("点击全屏失败：%v", err)
 		}
@@ -233,7 +293,7 @@ func TestSidePanelMaximizeAndRestoreSmoothMotion(t *testing.T) {
 	})
 
 	t.Run("ReduceMotionJumpsInstantly", func(t *testing.T) {
-		h, normalPanelW, _, _ := newWideHarness(t, "on")
+		h, normalPanelW, _, _, _ := newWideHarness(t, "on")
 		panelframe.SetPanelMaximized(&h.app.panels.frame, true)
 		h.tester.Frame()
 		h.tester.Frame()

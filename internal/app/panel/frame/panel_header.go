@@ -39,7 +39,7 @@ func (c *Controller) buildPanelToggle(top, right float32) {
 
 type panelTopRowMetrics struct {
 	panelW, panelProgress, maxProgress, leftPad, rightPad    float32
-	fullInnerW, innerW, fullClipW, clipW, dividerAlpha       float32
+	fullW, width, clipW, dividerAlpha                        float32
 	panelOpen, fullyMaximized, collapsed, compact, animating bool
 }
 
@@ -64,14 +64,14 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 		rp := readF(live.RightPad)
 		panelOpen := c.IsPanelOpen()
 		fullyMax := mp >= 1 && pp >= 1 && panelOpen && c.header.Maximized
-		fullInnerW := kit.SplitShellWidth(max(float32(0), pw-1), 1)
-		innerW := kit.SplitShellWidth(max(float32(0), pw-1), pp)
-		collapsed := !fullyMax && innerW < 0.5 && !panelOpen
-		fadeEnd := min(fullInnerW, rp+48)
+		fullW := kit.SplitShellWidth(max(float32(0), pw), 1)
+		width := kit.SplitShellWidth(max(float32(0), pw), pp)
+		collapsed := !fullyMax && width < 0.5 && !panelOpen
+		fadeEnd := min(fullW, rp+48)
 		var divA float32
-		if innerW > rp {
+		if width > rp {
 			if span := fadeEnd - rp; span > 0 {
-				divA = min(float32(1), (innerW-rp)/span)
+				divA = min(float32(1), (width-rp)/span)
 			} else {
 				divA = 1
 			}
@@ -83,10 +83,9 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 			maxProgress:    mp,
 			leftPad:        lp,
 			rightPad:       rp,
-			fullInnerW:     fullInnerW,
-			innerW:         innerW,
-			fullClipW:      max(float32(0), 1+fullInnerW-rp),
-			clipW:          max(float32(0), 1+innerW-rp),
+			fullW:          fullW,
+			width:          width,
+			clipW:          max(float32(0), width-rp),
 			dividerAlpha:   divA,
 			panelOpen:      panelOpen,
 			fullyMaximized: fullyMax,
@@ -109,18 +108,19 @@ func (c *Controller) buildPanelTopRowLive(live PanelTopRowLiveLayout) {
 
 		pal := theme.Reader()
 		topRow := ui.Row().Key("panel-top-row").Style(
-			s.Width(func() s.Length { return s.Px(1 + metricsMemo.Get().innerW) }),
+			s.Width(func() s.Length { return s.Px(metricsMemo.Get().width) }),
 			// 因为 MyGo 布局强制容器外宽不小于自身内边距，所以滑行宽小于 rightPad（如 panelTogglePad）时须同步钳制右内边距，
 			// 避免 panel-top-row 卡死在 rightPad 宽并与 stage-top-host 补偿右内边距叠加导致顶栏图标反向回弹或尾帧瞬移。
 			s.Padding(func() s.Edges {
 				m := metricsMemo.Get()
-				return s.Pad(0, min(m.rightPad, 1+m.innerW), 0, 0)
+				return s.Pad(0, min(m.rightPad, m.width), 0, 0)
 			}),
 			s.NoShrink(true), s.Height(s.Fill), s.Align(s.Stretch), s.Overflow(s.Clip),
 		)
 		topRow.DrawOver(func(painter *ui.Painter, r ui.Rect) {
 			if a := metricsMemo.Peek().dividerAlpha; a > 0.005 {
-				painter.Fill(ui.Rect{X: r.X, Y: r.Y + (r.H-18)/2, W: 0.5, H: 18}, pal.Peek().LineFloat.Alpha(0.70*a), 0)
+				// 因为主卡片右边框占 MainFrameBorder（0.5dp），所以顶栏分隔线右移半个边框与下方 panel-shell 左边框共线。
+				painter.Fill(ui.Rect{X: r.X + kit.MainFrameBorder, Y: r.Y + (r.H-18)/2, W: kit.MainFrameBorder, H: 18}, pal.Peek().LineFloat.Alpha(0.70*a), 0)
 			}
 		})
 		firstDiv := true

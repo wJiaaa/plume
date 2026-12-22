@@ -217,7 +217,9 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 			return false
 		}
 		_, curSideW, leftInset := inlineMetrics(ls, openP)
-		return panelframe.ShouldStackSinglePanel(&a.App, max(float32(0), ls.winW-curSideW-leftInset-kit.CardInset), max(float32(0), ls.winH-ls.topInsetH-kit.CardInset-2), false)
+		availW := max(float32(0), ls.winW-curSideW-leftInset-kit.CardInset)
+		availH := max(float32(0), ls.winH-ls.topInsetH-kit.CardInset-2*kit.MainFrameBorder)
+		return panelframe.ShouldStackSinglePanel(&a.App, availW, availH, false)
 	}
 	wasMax, panelMaxAnim := initLS.wantPanelMax, ui.NewAnimated(boolToFloat32(initLS.wantPanelMax), slideAnim)
 	type panelMaxWatchKey struct {
@@ -266,17 +268,20 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 			MaxProgress: maxP, MaxMoving: maxMoving, FullyMaximized: fullyMax, SingleStacked: stacked,
 		}
 		inlineOpen, curSidebarW, leftInset := inlineMetrics(ls, openP)
-		var frameInnerW, stageW, targetStageW, fullPanelW, stageH float32
+		frameBorders := 2 * kit.MainFrameBorder
+		var frameInnerW, topRowFullW, stageW, targetStageW, fullPanelW, stageH float32
 		if ls.winW > 0 {
-			frameInnerW = max(float32(1), ls.winW-curSidebarW-leftInset-kit.CardInset-2)
+			topRowFullW = max(float32(0), ls.winW-curSidebarW-kit.CardInset)
+			frameInnerW = max(float32(1), topRowFullW-leftInset-frameBorders)
 		}
-		geom := slide.HorizontalGeometry(frameInnerW, 0, ls.panelW)
+		geom := slide.HorizontalGeometry(frameInnerW, topRowFullW, ls.panelW)
 		if ls.winW > 0 {
 			stageW = a.computeStageWidth(ls.winW, curSidebarW, geom.BasePanelW, leftInset)
 			// 终态目标舞台宽仅由目标开关态与窗宽/拖拽宽决定，不随 panelOpenAnim/sidebarOpenAnim 中间帧波动，
 			// 使右侧停靠栏资格（canDock）在点击 ◧ 首帧即锁定终态，彻底消除滑行半路翻阈值与双弹簧对撞。
 			_, targetSideW, targetLeftInset := inlineMetrics(ls, boolToFloat32(ls.inlineSidebarOpen))
-			targetFrameInnerW := max(float32(1), ls.winW-targetSideW-targetLeftInset-kit.CardInset-2)
+			targetTopFullW := max(float32(0), ls.winW-targetSideW-kit.CardInset)
+			targetFrameInnerW := max(float32(1), targetTopFullW-targetLeftInset-frameBorders)
 			targetStacked := baseStackedAt(ls, boolToFloat32(ls.inlineSidebarOpen))
 			targetSlide := panelframe.PanelSlideLayout{
 				Open:           ls.panelOpen,
@@ -286,23 +291,21 @@ func (a *app) initShellViewState(c *ui.Context, palRes *theme.Resolver, vibrancy
 				FullyMaximized: ls.wantPanelMax,
 				SingleStacked:  targetStacked,
 			}
-			targetGeom := targetSlide.HorizontalGeometry(targetFrameInnerW, 0, ls.panelW)
+			targetGeom := targetSlide.HorizontalGeometry(targetFrameInnerW, targetTopFullW, ls.panelW)
 			targetStageW = a.computeStageWidth(ls.winW, targetSideW, targetGeom.BasePanelW, targetLeftInset)
 			openRefSlide := panelframe.PanelSlideLayout{Open: true, PanelProgress: 1, SingleStacked: stacked}
-			fullPanelW = openRefSlide.HorizontalGeometry(frameInnerW, 0, ls.panelW).BasePanelW
+			fullPanelW = openRefSlide.HorizontalGeometry(frameInnerW, topRowFullW, ls.panelW).BasePanelW
 		}
 		if ls.winH > 0 {
-			stageH = max(float32(1), ls.winH-ls.topInsetH-kit.CardInset-2)
+			stageH = max(float32(1), ls.winH-ls.topInsetH-kit.CardInset-frameBorders)
 		}
 		chatPadRight := max(float32(14), ls.panelTogglePad-geom.CurPanelW)
 		titlePadLeft, panelTopLeftPad := 10+(1-inlineOpen)*(ls.collapsedPad-10), float32(10)
 		if stacked {
 			chatPadRight = ls.panelTogglePad
 		}
-		if fullyMax {
-			panelTopLeftPad = titlePadLeft
-		} else if maxP > 0 {
-			panelTopLeftPad = max(float32(10), titlePadLeft-geom.ChatRemainingW)
+		if maxP > 0 {
+			panelTopLeftPad = max(float32(10), titlePadLeft-geom.TopRowRemainingW)
 		}
 		return shellFrameGeom{
 			openProgress: openP, inlineOpen: inlineOpen, leftInset: leftInset, curSidebarW: curSidebarW,
@@ -516,7 +519,7 @@ func (a *app) watchHeaderUpdatePopoverAnchor(vs *shellViewState) {
 
 func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState, inCardChatTop bool) {
 	mainFrame := ui.Row().Key("main-frame").Style(
-		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch), s.BorderWidth(0.5), s.Overflow(s.Clip),
+		s.Grow(1), s.MinHeight(0), s.Width(s.Fill), s.Align(s.Stretch), s.BorderWidth(kit.MainFrameBorder), s.Overflow(s.Clip),
 		theme.StyleOf(palRes, func(cur theme.Palette) s.Attr {
 			return s.Of(s.Radius(cur.RCard), s.BorderColor(cur.LineFloat.Alpha(0.75)), s.Background(cur.Shell))
 		}),
@@ -572,7 +575,7 @@ func (a *app) buildMainFrame(palRes ui.Reader[theme.Palette], vs *shellViewState
 		pageReveal.Trigger(1, a.ReduceMotion())
 	})
 	mainFrame.Children(func() {
-		ui.Row().Key("main-stage-reveal-host").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), pageReveal.Attr()).Children(func() {
+		ui.Row().Key("main-stage-reveal-host").Style(s.Width(s.Fill), s.Height(s.Fill), s.MinWidth(0), s.MinHeight(0), s.Justify(s.End), pageReveal.Attr()).Children(func() {
 			ui.DynamicOn(pageMemo.Get, func(pk pageKey) {
 				switch pk.mode {
 				case "ext":
