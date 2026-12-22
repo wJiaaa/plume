@@ -893,6 +893,13 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return rm }
 	call("bots.group.send", map[string]any{"id": gid, "text": turnUser}, nil)
 	waitUI("第一段启动", func() bool { return rm.currentIdx() >= 1 })
+	if !reduced {
+		// 发送后先让 220ms 锚定滑行落稳（此时 rm.gate 未放行、尚未出字），避免把发送滑行尾帧混入接力速度断言。
+		for range 16 {
+			drainUpdatesBrief(h, 4*time.Millisecond)
+			h.tester.Frame()
+		}
+	}
 
 	type snapFrame struct {
 		num int
@@ -942,6 +949,10 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 			scrollY = baseBgY - float64(bgRect.Y)
 		}
 		dy := scrollY - prevScroll
+		if frame == 0 {
+			// frame 0 前经过了 waitUI 跨帧等待，首样本只建立位移基线，不把发送滑行的累计位移计作单帧 dy。
+			dy = 0
+		}
 		prevScroll = scrollY
 		chars, lines, contentY, present, hasCopy, status := inspectGroupSegments(h.tester, m, prefixes, scrollY)
 		samples = append(samples, smoothFrameSample{

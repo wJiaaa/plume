@@ -621,6 +621,10 @@ func TestBotsGroupSmoothThreeMembersPile(t *testing.T) {
 			scrollY = baseBgY - float64(bgRect.Y)
 		}
 		dy := scrollY - prevScroll
+		if frame == 0 {
+			// frame 0 前经过了 waitUI 跨帧等待，首样本只建立位移基线，不把发送滑行的累计位移计作单帧 dy。
+			dy = 0
+		}
 		prevScroll = scrollY
 		chars, lines, contentY, present, status, pileText := inspect3(scrollY)
 		samples = append(samples, smoothFrameSample{
@@ -878,6 +882,10 @@ func TestBotsGroupSmoothRelayWaitRowExpand(t *testing.T) {
 			scrollY = baseBgY - float64(bgRect.Y)
 		}
 		dy := scrollY - prevScroll
+		if frame == 0 {
+			// frame 0 前经过了 waitUI 跨帧等待，首样本只建立位移基线，不把发送滑行的累计位移计作单帧 dy。
+			dy = 0
+		}
 		prevScroll = scrollY
 
 		sm, catFound, catY, isPile := sampleRelay3(frame, scrollY, dy)
