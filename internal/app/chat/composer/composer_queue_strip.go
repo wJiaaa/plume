@@ -475,15 +475,18 @@ func (a *view) buildQueueRowActions(
 		actionBtn("qdel-", icons.Trash2, locales.Messages.ChatQueueDeleteItem, true, a.host.RemoveQueueItem)
 		ui.Show(hasPluginActs, func() {
 			action.IconButton(action.IconSpec{
-				Key:      pc.scoped("qmore-" + itemID),
-				Icon:     icons.MoreHorizontal,
-				Label:    moreLabel,
-				Tooltip:  moreLabel,
-				Size:     26,
-				IconSize: 14,
-				Radius:   p.RSM,
-				Ref:      &moreEl,
-				OnClick:  func() { moreOpen.Set(!moreOpen.Peek()) },
+				Key:         pc.scoped("qmore-" + itemID),
+				Icon:        icons.MoreHorizontal,
+				Label:       moreLabel,
+				Tooltip:     moreLabel,
+				Size:        26,
+				IconSize:    14,
+				Radius:      p.RSM,
+				Active:      moreOpen.Get,
+				Expanded:    moreOpen.Get,
+				HasExpanded: true,
+				Ref:         &moreEl,
+				OnClick:     func() { moreOpen.Set(!moreOpen.Peek()) },
 			})
 		})
 	})

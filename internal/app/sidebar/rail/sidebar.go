@@ -47,6 +47,7 @@ func (a *view) newChatRow() {
 		Height:           32,
 		Align:            s.Center,
 		Padding:          s.Padding(0, 10),
+		PressScale:       theme.PressScaleDown,
 		ExtraStyle: []s.Attr{
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 				baseBg := cur.Float.Alpha(theme.Lerp(0.55, 0.12, cur.DarkMix))
@@ -56,7 +57,6 @@ func (a *view) newChatRow() {
 				return s.Of(
 					s.Background(baseBg), s.BorderWidth(1), s.BorderColor(border), s.TextColor(cur.Ink),
 					s.Hover(s.Background(hoverBg), s.BorderColor(hoverBorder)), s.Pressed(s.Background(cur.Elevated)),
-					theme.HoverAttr(cur.Animating),
 				)
 			}),
 		},
@@ -83,7 +83,6 @@ func (a *view) newChatRow() {
 			})
 		},
 	})
-	theme.ApplyPressMotion(row)
 	row.DrawOver(func(painter *ui.Painter, rect ui.Rect) {
 		if prog := chargeSig.Peek(); prog > 0.01 {
 			cur := r.Peek()

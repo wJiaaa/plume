@@ -184,16 +184,18 @@ func buildSectionItemRow(
 		}))
 	}
 
-	action.RowSurface(primitive.ClickableBoxSpec{
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:              rowKey,
 		Label:            func() string { return item.Title },
 		Tooltip:          tipFn,
 		TooltipPlacement: theme.TooltipLeft,
 		Tone:             primitive.ToneGhost,
 		Radius:           primitive.RadiusBtn,
+		FillWidth:        true,
+		Align:            s.Center,
 		Height:           sectionRowHeight,
 		Padding:          s.Padding(0, theme.Space10),
-		ExtraStyle:       []s.Attr{theme.LivePressMotion()},
+		PressScale:       theme.PressScaleDown,
 		OnClick: func() {
 			if item.OnClick != nil {
 				item.OnClick()
@@ -248,14 +250,16 @@ func buildBrowserFallbackRow(
 		icon = icons.Globe
 		text = lbl.OpenURLInBrowser(trimmed)
 	}
-	action.RowSurface(primitive.ClickableBoxSpec{
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:        keyPrefix + "panel-start-browser-fallback",
 		Label:      func() string { return text },
 		Tone:       primitive.ToneGhost,
 		Radius:     primitive.RadiusBtn,
+		FillWidth:  true,
+		Align:      s.Center,
 		Height:     quickRowHeight,
 		Padding:    s.Padding(0, theme.Space10),
-		ExtraStyle: []s.Attr{theme.LivePressMotion()},
+		PressScale: theme.PressScaleDown,
 		OnClick: func() {
 			if host.OpenBrowserOmnibox != nil {
 				host.OpenBrowserOmnibox(trimmed)

@@ -152,7 +152,7 @@ func TestThemedBoxDelayedListRowsAndNestedScopes(t *testing.T) {
 					box := ui.Box().Style(
 						s.Width(40), s.Height(18),
 						s.Background(theme.Color(func(p theme.Palette) s.Color { return p.CodeBg })),
-						theme.LivePressMotion(),
+						theme.LiveHover(),
 					)
 					theme.RepaintOnTheme(box)
 				}).RowHeight(20).Style(s.Width(s.Fill), s.Height(24))

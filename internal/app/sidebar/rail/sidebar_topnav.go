@@ -241,6 +241,7 @@ func (a *view) buildTopNavCapsuleItem(
 			Tone:             primitive.ToneBare,
 			CustomRadius:     radius,
 			FillWidth:        true,
+			PressScale:       theme.PressScaleDown,
 			ExtraStyle:       []s.Attr{s.Height(s.Fill)},
 			OnClick: func() {
 				if consumeGesture == nil || !consumeGesture() {
@@ -286,7 +287,6 @@ func (a *view) buildTopNavCapsuleItem(
 				})
 			},
 		})
-		theme.ApplyPressMotion(btn)
 
 		consumeGesture = a.bindNavItemGesture(btn, navGestureSpec{
 			Slot: state.SidebarNavSlotTopBar, ItemID: itemID, Title: initItem.Title, Horizontal: true,
@@ -369,7 +369,7 @@ func (a *view) buildTopNavMoreButton(r ui.Reader[theme.Palette], keyPrefix strin
 	shell.Children(func() {
 		btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key: btnKey + "-btn", Label: locales.SidebarNavMoreTop, Tooltip: tipFn,
-			TooltipPlacement: theme.TooltipBottom, Tone: primitive.ToneBare,
+			TooltipPlacement: theme.TooltipBottom, Tone: primitive.ToneBare, PressScale: theme.PressScaleDown,
 			ExtraStyle: []s.Attr{
 				s.Width(s.Fill), s.Height(s.Fill), s.Radius(radius), s.Cursor(controlCursor),
 				s.Justify(s.Center), s.Align(s.Center),
@@ -382,7 +382,6 @@ func (a *view) buildTopNavMoreButton(r ui.Reader[theme.Palette], keyPrefix strin
 				}),
 			},
 		})
-		theme.ApplyPressMotion(btn)
 		btn.Children(func() { kit.AnimatedIconGroup(btnKey+"-ic", icons.MoreHorizontal, 15.5, s.Color{}) })
 		btn.OnPointer(func(ev ui.PointerEvent) {
 			if ev.Kind == ui.PointerPress && ev.Button == 1 {

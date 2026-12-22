@@ -84,24 +84,25 @@ func (c *Controller) buildFooterButton(keyPrefix, surfID string, itemsMemo *ui.M
 
 	var anchor ui.Element
 	btn := primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key:     keyPrefix + "footer-plug-" + surfID,
-		Label:   labelFn,
-		Tone:    primitive.ToneGhost,
-		Radius:  primitive.RadiusBtn,
-		Width:   30,
-		Height:  30,
-		Justify: s.Center,
-		Active:  isActive,
-		Ref:     &anchor,
-		ExtraStyle: []s.Attr{theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+		Key:         keyPrefix + "footer-plug-" + surfID,
+		Label:       labelFn,
+		Tone:        primitive.ToneGhost,
+		Radius:      primitive.RadiusBtn,
+		Width:       30,
+		Height:      30,
+		Justify:     s.Center,
+		PressScale:  theme.PressScaleDown,
+		Active:      isActive,
+		HasExpanded: true,
+		Ref:         &anchor,
+		SurfaceStyle: []s.Attr{theme.StyleOf(r, func(cur theme.Palette) s.Attr {
 			fg := cur.Icon
 			if isActive() {
 				fg = cur.Ink
 			}
-			return s.Of(s.TextColor(fg), s.Hover(s.TextColor(cur.Ink)), s.Pressed(s.TextColor(cur.Ink)))
+			return s.Of(s.TextColor(fg), s.GroupHover(s.TextColor(cur.Ink)), s.GroupPressed(s.TextColor(cur.Ink)))
 		})},
 	})
-	theme.ApplyPressMotion(btn)
 	c.anchors[surfID] = btn
 	ui.OnCleanup(func() {
 		if c.anchors[surfID] == btn {

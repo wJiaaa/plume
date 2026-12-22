@@ -3,8 +3,6 @@
 package theme
 
 import (
-	"time"
-
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -238,30 +236,11 @@ func ContextSegmentColor(key string, p Palette) s.Color {
 	}
 }
 
-// 统一按压微动效令牌（全局图标按钮、胶囊按钮与动作按钮共用同一触感曲线）。
+// 轻量交互按压与禁用态视觉令牌：按压缩放须经 ClickableBoxSpec.PressScale 走受控单轨（受 ReduceMotion 与 motion.Profile.Feedback 约束）。
 const (
-	PressScaleDown     float32 = 0.94
-	PressDownDuration          = 100 * time.Millisecond
-	PressReleaseSpring         = 280 * time.Millisecond
-	PressReleaseBounce         = 0.06
-	IconDisabledAlpha          = float32(0.34)
+	PressScaleDown    float32 = 0.94
+	IconDisabledAlpha         = float32(0.34)
 )
-
-var (
-	pressMotionAttr = s.Of(
-		s.Pressed(s.Scale(PressScaleDown)),
-		ui.Animate(&ui.Transition{
-			Animation: ui.Animation{Spring: ui.SpringOptions{Duration: PressReleaseSpring, Bounce: PressReleaseBounce}},
-			Pose:      true,
-		}),
-	)
-	pressMotionStateAttr = s.Pressed(s.Scale(PressScaleDown))
-)
-
-// ApplyPressMotion 对可交互按钮施加实时响应 ReduceMotion 的统一按压缩放与弹性回弹样式属性。
-func ApplyPressMotion(el ui.Element) ui.Element {
-	return el.Style(LivePressMotion())
-}
 
 // AnimateToOrJump 构造受 reduced 控制的 1.0 响应式动画数值：
 // 未启用减少动态效果时按 anim 平滑过渡；reduced 为 true 时直接 Jump 瞬切，

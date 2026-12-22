@@ -3,14 +3,18 @@
 package motion
 
 import (
+	"time"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-// 轻量交互按压缩放基准：列表行/标准按钮采用克制微压，小图标钮保留既有 0.94。
+// 轻量交互按压缩放与弹性回弹基准：列表行/标准按钮采用克制微压，图标与动作按钮沿用 0.94 + 280ms 弹性回弹。
 const (
 	InteractiveRowPressScale    float32 = 0.985
 	InteractiveButtonPressScale float32 = 0.97
+	PressReleaseSpring                  = 280 * time.Millisecond
+	PressReleaseBounce                  = 0.06
 )
 
 // InteractiveHoverSpec 返回标准交互态悬停色过渡规格（120ms EaseOut，仅 Colors）。
@@ -23,11 +27,11 @@ func InteractiveHoverSpec() Spec {
 	}
 }
 
-// InteractivePressSpec 返回带按压微缩放反馈的交互过渡规格（120ms EaseOut，Colors + Pose）。
+// InteractivePressSpec 返回带按压微缩放与弹性回弹反馈的交互过渡规格（280ms Bounce 0.06 弹簧，Colors + Pose）。
 func InteractivePressSpec() Spec {
 	return Spec{
 		Transition: ui.Transition{
-			Animation: ui.Animation{Duration: DurationInstant, Ease: EaseOut},
+			Animation: ui.Animation{Spring: ui.SpringOptions{Duration: PressReleaseSpring, Bounce: PressReleaseBounce}},
 			Colors:    true,
 			Pose:      true,
 		},

@@ -95,7 +95,7 @@ def main() -> int:
     re_win_invalidate = re.compile(r"\b(?:win|inv|a\.w)\.Invalidate\(\)")
     re_static_reduced = re.compile(r"\b(?:p|pal|palette)\.Reduced\b")
     re_s_palette = re.compile(r"\bs\.Palette\.")
-    re_theme_reactive = re.compile(r"\btheme\.(?:Color|ColorOf|Style|StyleOf|Reduced|ReducedOf|LiveHover|LiveHoverWith|HoverOf|HoverWithOf|LiveDialogShadow|LivePopoverShadow|LivePressMotion|LiveDialogBackdrop|RepaintOn|RepaintOnTheme|Reader|Peek|Bind|With|ThemedBox)\(")
+    re_theme_reactive = re.compile(r"\btheme\.(?:Color|ColorOf|Style|StyleOf|Reduced|ReducedOf|LiveHover|LiveHoverWith|HoverOf|HoverWithOf|LiveDialogShadow|LivePopoverShadow|LiveDialogBackdrop|RepaintOn|RepaintOnTheme|Reader|Peek|Bind|With|ThemedBox)\(")
     re_ui_for = re.compile(r"\bui\.For\(")
 
     totals = collections.Counter()

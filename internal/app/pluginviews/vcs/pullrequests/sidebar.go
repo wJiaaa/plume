@@ -296,7 +296,6 @@ func prSideCapsuleAttr(cur theme.Palette, disabled bool) s.Attr {
 	parts := []s.Attr{
 		s.Radius(cur.RBtn),
 		s.Background(cur.Ink.Alpha(theme.Lerp(0.045, 0.06, cur.DarkMix))),
-		theme.HoverAttr(cur.Animating),
 	}
 	if !disabled {
 		parts = append(
@@ -316,17 +315,19 @@ func buildSidebarAddAccountCapsule(
 	isDisposed func() bool,
 ) {
 	ink := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
-	action.RowSurface(primitive.ClickableBoxSpec{
-		Key:     kp + "pr-add-account-btn",
-		Label:   prWSLocFn(locales.Messages.PrEmptyAddAccount),
-		Tone:    primitive.ToneBare,
-		Radius:  primitive.RadiusBtn,
-		Height:  32,
-		Padding: s.Padding(0, 10),
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:        kp + "pr-add-account-btn",
+		Label:      prWSLocFn(locales.Messages.PrEmptyAddAccount),
+		Tone:       primitive.ToneBare,
+		Radius:     primitive.RadiusBtn,
+		FillWidth:  true,
+		Align:      s.Center,
+		Height:     32,
+		Padding:    s.Padding(0, 10),
+		PressScale: theme.PressScaleDown,
 		ExtraStyle: []s.Attr{
 			s.TextColor(ink),
 			theme.StyleOf(r, func(cur theme.Palette) s.Attr { return prSideCapsuleAttr(cur, false) }),
-			theme.LivePressMotion(),
 		},
 		OnClick: func() { ws.openHostingSettings(v, isDisposed) },
 		Children: func(_ primitive.InteractiveState) {
@@ -368,19 +369,19 @@ func buildSidebarTopActionRow(
 
 	ui.Row().Key(kp+"pr-sidebar-top-row").Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 		primitive.ClickableBox(primitive.ClickableBoxSpec{
-			Key:      kp + "pr-refresh-btn",
-			Label:    refreshLabelFn,
-			Tone:     primitive.ToneBare,
-			Radius:   primitive.RadiusBtn,
-			Height:   32,
-			Padding:  s.Padding(0, 10),
-			Disabled: refreshingMemo.Get,
+			Key:        kp + "pr-refresh-btn",
+			Label:      refreshLabelFn,
+			Tone:       primitive.ToneBare,
+			Radius:     primitive.RadiusBtn,
+			Height:     32,
+			Padding:    s.Padding(0, 10),
+			PressScale: theme.PressScaleDown,
+			Disabled:   refreshingMemo.Get,
 			ExtraStyle: []s.Attr{
 				s.Grow(1), s.MinWidth(0), s.TextColor(fgFn),
 				s.Dynamic(func() s.Attr {
 					return prSideCapsuleAttr(r.Get(), refreshingMemo.Get())
 				}),
-				theme.LivePressMotion(),
 			},
 			OnClick: func() {
 				ws.loadList(true, prWSWallNow(c), v.Call, isDisposed)
@@ -417,10 +418,10 @@ func buildSidebarTopActionRow(
 			Align:            s.Center,
 			Justify:          s.Center,
 			ShrinkZero:       true,
+			PressScale:       theme.PressScaleDown,
 			ExtraStyle: []s.Attr{
 				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Icon })),
 				theme.StyleOf(r, func(cur theme.Palette) s.Attr { return prSideCapsuleAttr(cur, false) }),
-				theme.LivePressMotion(),
 			},
 			OnClick: func() { ws.openHostingSettings(v, isDisposed) },
 			Children: func(_ primitive.InteractiveState) {
@@ -505,14 +506,15 @@ func buildSidebarFilterBar(r ui.Reader[theme.Palette], kp string, ws *prWorkspac
 			})
 			labelFn := prWSLocFn(f.lbl)
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:     kp + "pr-filter-" + f.id,
-				Label:   labelFn,
-				Tone:    primitive.ToneBare,
-				Radius:  primitive.RadiusBtn,
-				Height:  28,
-				Padding: s.Padding(0, 6),
-				Align:   s.Center,
-				Justify: s.Center,
+				Key:        kp + "pr-filter-" + f.id,
+				Label:      labelFn,
+				Tone:       primitive.ToneBare,
+				Radius:     primitive.RadiusBtn,
+				Height:     28,
+				Padding:    s.Padding(0, 6),
+				Align:      s.Center,
+				Justify:    s.Center,
+				PressScale: theme.PressScaleDown,
 				ExtraStyle: []s.Attr{
 					s.Grow(1), s.MinWidth(0),
 					s.Dynamic(func() s.Attr {
@@ -526,10 +528,8 @@ func buildSidebarFilterBar(r ui.Reader[theme.Palette], kp string, ws *prWorkspac
 							s.Background(bg),
 							s.Hover(s.Background(cur.CardHover)),
 							s.Pressed(s.Background(cur.Elevated)),
-							theme.HoverAttr(cur.Animating),
 						)
 					}),
-					theme.LivePressMotion(),
 				},
 				OnClick: func() {
 					ws.listFilter = f.id

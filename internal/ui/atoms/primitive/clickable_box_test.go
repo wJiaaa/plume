@@ -9,6 +9,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -516,6 +517,121 @@ func TestClickableBoxHostElementNilOrInvalidFallsBackToButtonBase(t *testing.T) 
 	}
 	if err := tt.Click("回退按钮"); err != nil || clicks != 1 {
 		t.Fatalf("回退按钮点击失败: err=%v clicks=%d", err, clicks)
+	}
+	assertCleanDiagnostics(t, tt)
+}
+
+func TestClickableBoxExpandedAnchorAndFeedbackProfileGuardPressScale(t *testing.T) {
+	palSig := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.5))
+	openSig := ui.NewSignal(false)
+	feedbackSig := ui.NewSignal(motion.FeedbackStandard)
+	var plainEl, hasExpandedEl, expandedEl ui.Element
+	var hasExpandedInner, expandedInner ui.Element
+
+	tt := ui.NewTester(func() {
+		theme.Bind(palSig)
+		motion.Bind(ui.NewMemo(func() motion.Profile {
+			params := motion.Preset(motion.PresetClear)
+			params.Feedback = feedbackSig.Get()
+			return motion.Resolve(params, false)
+		}))
+		ui.Row().Style(s.Padding(20), s.Gap(16)).Children(func() {
+			plainEl = ClickableBox(ClickableBoxSpec{
+				Key:        "plain-press",
+				Label:      func() string { return "普通按钮" },
+				Tone:       ToneSoft,
+				Radius:     RadiusBtn,
+				Width:      120,
+				Height:     32,
+				PressScale: theme.PressScaleDown,
+				OnClick:    func() {},
+			})
+			hasExpandedEl = ClickableBox(ClickableBoxSpec{
+				Key:         "has-expanded-anchor",
+				Label:       func() string { return "浮层锚点" },
+				Tone:        ToneSoft,
+				Radius:      RadiusBtn,
+				Width:       120,
+				Height:      32,
+				PressScale:  theme.PressScaleDown,
+				HasExpanded: true,
+				OnClick:     func() {},
+				Children: func(st InteractiveState) {
+					hasExpandedInner = ui.Box().Style(s.Width(80), s.Height(16))
+				},
+			})
+			expandedEl = ClickableBox(ClickableBoxSpec{
+				Key:        "expanded-anchor",
+				Label:      func() string { return "受控锚点" },
+				Tone:       ToneSoft,
+				Radius:     RadiusBtn,
+				Width:      120,
+				Height:     32,
+				PressScale: theme.PressScaleDown,
+				Expanded:   openSig.Get,
+				OnClick:    func() { openSig.Set(!openSig.Peek()) },
+				Children: func(st InteractiveState) {
+					expandedInner = ui.Box().Style(s.Width(80), s.Height(16))
+				},
+			})
+		})
+	}, 460, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	holdAndMeasure := func(outer, inner ui.Element) (outerBase, outerHeld, innerBase, innerHeld ui.Rect) {
+		outerBase = outer.Bounds()
+		if inner.Valid() {
+			innerBase = inner.Bounds()
+		}
+		pt := ui.Point{X: outerBase.X + outerBase.W/2, Y: outerBase.Y + outerBase.H/2}
+		tt.Press(pt, 0)
+		tt.Advance(64 * time.Millisecond)
+		tt.Frame()
+		outerHeld = outer.Bounds()
+		if inner.Valid() {
+			innerHeld = inner.Bounds()
+		}
+		tt.Release(pt)
+		tt.Advance(320 * time.Millisecond)
+		tt.Frame()
+		return outerBase, outerHeld, innerBase, innerHeld
+	}
+
+	// 正向对照：普通按钮在 FeedbackStandard 下按压 64ms 产生弹性缩进。
+	plainBase, plainHeld, _, _ := holdAndMeasure(plainEl, ui.Element{})
+	if plainHeld.W >= plainBase.W-0.5 {
+		t.Fatalf("普通按钮按压 64ms 应触发 PressScale 缩进：base=%+v held=%+v", plainBase, plainHeld)
+	}
+
+	// 核心不变量：带 HasExpanded 或 Expanded 的锚点由 ClickableBox 拆分为外层静止锚点壳 + 内层弹性缩放层，
+	// 按压期间外层 Bounds 零收缩（防浮层抖动），同时内层视觉内容正常缩进保留弹性按压手感。
+	hasBase, hasHeld, hasInBase, hasInHeld := holdAndMeasure(hasExpandedEl, hasExpandedInner)
+	if math.Abs(float64(hasHeld.W-hasBase.W)) > 0.01 || math.Abs(float64(hasHeld.X-hasBase.X)) > 0.01 {
+		t.Fatalf("HasExpanded 外层锚点按压期间不应收缩变形：base=%+v held=%+v", hasBase, hasHeld)
+	}
+	if hasInHeld.W >= hasInBase.W-0.5 {
+		t.Fatalf("HasExpanded 内层视觉内容应保留按压弹性缩进：base=%+v held=%+v", hasInBase, hasInHeld)
+	}
+
+	expBase, expHeld, expInBase, expInHeld := holdAndMeasure(expandedEl, expandedInner)
+	if math.Abs(float64(expHeld.W-expBase.W)) > 0.01 || math.Abs(float64(expHeld.X-expBase.X)) > 0.01 {
+		t.Fatalf("Expanded 外层锚点按压期间不应收缩变形：base=%+v held=%+v", expBase, expHeld)
+	}
+	if expInHeld.W >= expInBase.W-0.5 {
+		t.Fatalf("Expanded 内层视觉内容应保留按压弹性缩进：base=%+v held=%+v", expInBase, expInHeld)
+	}
+
+	// 全局反馈切为 FeedbackOff 后，普通按钮与锚点内层都不再缩放。
+	feedbackSig.Set(motion.FeedbackOff)
+	tt.Frame()
+	offBase, offHeld, _, _ := holdAndMeasure(plainEl, ui.Element{})
+	if math.Abs(float64(offHeld.W-offBase.W)) > 0.01 || math.Abs(float64(offHeld.X-offBase.X)) > 0.01 {
+		t.Fatalf("FeedbackOff 模式下普通按钮按压不应缩放：base=%+v held=%+v", offBase, offHeld)
+	}
+	_, _, offInBase, offInHeld := holdAndMeasure(hasExpandedEl, hasExpandedInner)
+	if math.Abs(float64(offInHeld.W-offInBase.W)) > 0.01 {
+		t.Fatalf("FeedbackOff 模式下锚点内层按压也不应缩放：base=%+v held=%+v", offInBase, offInHeld)
 	}
 	assertCleanDiagnostics(t, tt)
 }

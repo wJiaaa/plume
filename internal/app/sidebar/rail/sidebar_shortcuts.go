@@ -265,6 +265,7 @@ func (a *view) buildSidebarShortcutRow(
 			FillWidth:  true,
 			Align:      s.Center,
 			Padding:    s.Padding(0, 8, 0, 10),
+			PressScale: theme.PressScaleDown,
 			ExtraStyle: []s.Attr{s.Height(s.Fill)},
 			OnClick: func() {
 				if consumeGesture == nil || !consumeGesture() {
@@ -315,7 +316,6 @@ func (a *view) buildSidebarShortcutRow(
 			},
 		}).IgnoreInput(closingFn)
 		mainBtn.OnPress(func(down bool) { pressedSig.Set(down) })
-		theme.ApplyPressMotion(mainBtn)
 
 		consumeGesture = a.bindNavItemGesture(mainBtn, navGestureSpec{
 			Slot: state.SidebarNavSlotShortcutList, ItemID: itemID, Title: initItem.Title,

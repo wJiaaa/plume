@@ -300,40 +300,6 @@ func LivePopoverShadow() s.Attr {
 	})
 }
 
-// LivePressMotion 返回实时响应当前窗口 ReduceMotion 的统一按压缩放样式属性。
-func LivePressMotion() s.Attr {
-	if p, ok := Scoped(); ok {
-		if p.Reduced {
-			return s.Attr{}
-		}
-		return pressMotionAttr
-	}
-	reduced := Reduced()
-	return s.Dynamic(func() s.Attr {
-		if reduced() {
-			return s.Attr{}
-		}
-		return pressMotionAttr
-	})
-}
-
-// LivePressMotionState 返回实时响应当前窗口 ReduceMotion 的按下态缩放样式属性（供外层已有 Transition 的按钮组合）。
-func LivePressMotionState() s.Attr {
-	if p, ok := Scoped(); ok {
-		if p.Reduced {
-			return s.Attr{}
-		}
-		return pressMotionStateAttr
-	}
-	reduced := Reduced()
-	return s.Dynamic(func() s.Attr {
-		if reduced() {
-			return s.Attr{}
-		}
-		return pressMotionStateAttr
-	})
-}
-
 // LiveDialogBackdrop 返回实时响应当前窗口 ReduceMotion 的弹窗遮罩淡入淡出样式属性（唯一源自 motion.OverlayBackdrop）。
 func LiveDialogBackdrop() s.Attr {
 	return liveReducedOverlayAttr(dialogBackdropFadeAttr)

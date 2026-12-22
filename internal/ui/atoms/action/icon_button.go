@@ -35,6 +35,7 @@ type IconSpec struct {
 	Size             float32
 	IconSize         float32
 	Radius           float32
+	RadiusToken      primitive.RadiusToken // 可选语义圆角令牌（非零时覆盖默认按尺寸推导的圆角）
 	Tone             IconTone
 	Ink              func(theme.Palette) s.Color // 可选动态前景色解析器（如独立配色的代码块表面）；非 nil 时派生常态/悬停/按压态配色
 	Active           func() bool                 // 可选激活态读取器（nil 表示非激活）
@@ -95,9 +96,12 @@ func IconButton(spec IconSpec) ui.Element {
 	if iconSize <= 0 {
 		iconSize = defaultIconButtonSize(size)
 	}
-	radTok := primitive.RadiusSM
-	if size >= theme.HeightCompact {
-		radTok = primitive.RadiusBtn
+	radTok := spec.RadiusToken
+	if radTok == primitive.RadiusNone {
+		radTok = primitive.RadiusSM
+		if size >= theme.HeightCompact {
+			radTok = primitive.RadiusBtn
+		}
 	}
 	placement := spec.TooltipPlacement
 	if placement == theme.TooltipTop && spec.TooltipBelow {
@@ -117,15 +121,24 @@ func IconButton(spec IconSpec) ui.Element {
 		labelFn = func() string { return "" }
 	}
 	readDisabled := func() bool { return spec.Disabled != nil && spec.Disabled() }
-	// 非弹出菜单锚点按钮施加按压微缩；带 HasExpanded/Expanded 的锚点保持静止防浮层跟随按压回弹抖动。
-	pressScale := theme.PressScaleDown
-	if spec.HasExpanded || spec.Expanded != nil {
-		pressScale = 0
+	// 展开/浮层锚点（HasExpanded/Expanded）由底层 ClickableBox 自动拆分为外层静止锚点壳 + 内层弹性按压层。
+	isolatedAnchor := spec.HasExpanded || spec.Expanded != nil
+	hoverWrap := func(attrs ...s.Attr) s.Attr {
+		if isolatedAnchor {
+			return s.GroupHover(attrs...)
+		}
+		return s.Hover(attrs...)
+	}
+	pressWrap := func(attrs ...s.Attr) s.Attr {
+		if isolatedAnchor {
+			return s.GroupPressed(attrs...)
+		}
+		return s.Pressed(attrs...)
 	}
 
-	var extra []s.Attr
+	var surfaceExtra []s.Attr
 	if spec.Ink != nil {
-		extra = append(extra, s.Dynamic(func() s.Attr {
+		surfaceExtra = append(surfaceExtra, s.Dynamic(func() s.Attr {
 			cur := r.Get()
 			ink := spec.Ink(cur)
 			if !ink.IsSet() || ink.A == 0 {
@@ -136,24 +149,24 @@ func IconButton(spec IconSpec) ui.Element {
 			}
 			return s.Of(
 				s.TextColor(ink.Alpha(0.65)),
-				s.Hover(s.Background(ink.Alpha(0.08)), s.TextColor(ink)),
-				s.Pressed(s.Background(ink.Alpha(0.14)), s.TextColor(ink)),
+				hoverWrap(s.Background(ink.Alpha(0.08)), s.TextColor(ink)),
+				pressWrap(s.Background(ink.Alpha(0.14)), s.TextColor(ink)),
 			)
 		}))
 	} else if spec.Tone == IconToneAccent {
-		extra = append(extra, s.Dynamic(func() s.Attr {
+		surfaceExtra = append(surfaceExtra, s.Dynamic(func() s.Attr {
 			cur := r.Get()
 			if readDisabled() {
 				return s.TextColor(cur.Accent.Alpha(theme.IconDisabledAlpha))
 			}
 			return s.Of(
 				s.TextColor(cur.Accent),
-				s.Hover(s.Background(cur.AccentDim), s.TextColor(cur.Accent)),
-				s.Pressed(s.Background(cur.AccentDim), s.TextColor(cur.Accent)),
+				hoverWrap(s.Background(cur.AccentDim), s.TextColor(cur.Accent)),
+				pressWrap(s.Background(cur.AccentDim), s.TextColor(cur.Accent)),
 			)
 		}))
 	} else if spec.Tone == IconToneDangerHover {
-		extra = append(extra, s.Dynamic(func() s.Attr {
+		surfaceExtra = append(surfaceExtra, s.Dynamic(func() s.Attr {
 			cur := r.Get()
 			if readDisabled() {
 				return s.Attr{}
@@ -179,12 +192,12 @@ func IconButton(spec IconSpec) ui.Element {
 		Height:               size,
 		Justify:              s.Center,
 		ShrinkZero:           spec.ShrinkZero,
-		PressScale:           pressScale,
+		PressScale:           theme.PressScaleDown,
 		Active:               spec.Active,
 		Disabled:             spec.Disabled,
 		Expanded:             spec.Expanded,
 		HasExpanded:          spec.HasExpanded,
-		ExtraStyle:           extra,
+		SurfaceStyle:         surfaceExtra,
 		Ref:                  spec.Ref,
 		OnClick:              spec.OnClick,
 		Children: func(_ primitive.InteractiveState) {

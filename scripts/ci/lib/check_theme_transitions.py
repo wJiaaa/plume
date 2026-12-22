@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""校验除 internal/ui/tokens/theme/ 外的 UI 生产代码零裸写 Transition/Cache/AnimateColor 与零 p.Dark 硬切。"""
+"""校验除 internal/ui/tokens/theme/ 外的 UI 生产代码零裸写 Transition/Cache/AnimateColor、零 p.Dark 硬切、
+零旧按压动效旁路接口以及除 ClickableBox 外的零裸写 Pressed(Scale(...))。"""
 
 import os
 import re
@@ -59,6 +60,29 @@ def main() -> int:
     allowed_palette_recv = {"p", "b.P", "pal", "palette"}
     re_animate_color_line = re.compile(r"^\s*AnimateColor\(")
     re_pdark = re.compile(r"(?:^|[^A-Za-z0-9_.])(?:p|b\.P|pal|palette)\.(?:dark|Dark)\b")
+    re_legacy_press_motion = re.compile(r"\b(?:LivePressMotion|LivePressMotionState|ApplyPressMotion)\(")
+    re_pressed_call = re.compile(r"\b(?:s|style)\.(?:GroupPressed|Pressed)\(")
+    re_scale_call = re.compile(r"\b(?:s|style)\.Scale\(")
+    allowed_pressed_scale_files = {"internal/ui/atoms/primitive/clickable_box.go"}
+
+    def find_raw_pressed_scale_lines(stripped_src: str):
+        lines_out = []
+        for m in re_pressed_call.finditer(stripped_src):
+            idx = m.end()
+            depth = 1
+            n = len(stripped_src)
+            while idx < n and depth > 0:
+                ch = stripped_src[idx]
+                if ch == "(":
+                    depth += 1
+                elif ch == ")":
+                    depth -= 1
+                idx += 1
+            inner = stripped_src[m.end() : idx - 1]
+            if re_scale_call.search(inner):
+                lineno = stripped_src.count("\n", 0, m.start()) + 1
+                lines_out.append(lineno)
+        return lines_out
 
     def has_raw_animate_color(line_text: str) -> bool:
         for m in re_animate_color_dot.finditer(line_text):
@@ -97,6 +121,16 @@ def main() -> int:
                 violations.append(
                     f"{rel}:{lineno}: 禁止使用 p.Dark 布尔硬切颜色/透明度，请使用连续 cur.DarkMix 与 theme.Lerp | {raw_line}"
                 )
+            if re_legacy_press_motion.search(line):
+                violations.append(
+                    f"{rel}:{lineno}: 禁止使用已废弃按压旁路 LivePressMotion/ApplyPressMotion，请统一经 primitive.ClickableBoxSpec.PressScale 受控单轨配置 | {raw_line}"
+                )
+        if rel not in allowed_pressed_scale_files:
+            for lineno in find_raw_pressed_scale_lines(stripped):
+                raw_line = raw_lines[lineno - 1].strip() if lineno - 1 < len(raw_lines) else ""
+                violations.append(
+                    f"{rel}:{lineno}: 禁止在 ClickableBox 外裸写 s.Pressed/GroupPressed(...s.Scale(...))，请统一经 primitive.ClickableBoxSpec.PressScale 受控单轨配置（浮层锚点自动隔离外层静止壳与内层弹性按压） | {raw_line}"
+                )
 
     if violations:
         for v in violations:
@@ -108,7 +142,7 @@ def main() -> int:
         return 1
 
     print(
-        f"OK  check-theme-transitions: 已检查 {len(checked_files)} 个 UI 生产文件，零裸写 Transition/Cache/AnimateColor 与零 p.dark 硬切。"
+        f"OK  check-theme-transitions: 已检查 {len(checked_files)} 个 UI 生产文件，零裸写 Transition/Cache/AnimateColor/Pressed(Scale) 与零 p.dark 硬切。"
     )
     return 0
 

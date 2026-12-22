@@ -182,10 +182,11 @@ func (a *view) renderToolGroupWrap(
 	wrap.Children(func() {
 		ui.Row().Key(paneScopedKey(cp, "toolgrp-headrow-"+groupKey)).Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:       paneScopedKey(cp, "toolgrp-hdr-"+groupKey),
-				Tone:      primitive.ToneBare,
-				MinHeight: 26,
-				Padding:   s.Padding(3, 10, 3, 9),
+				Key:        paneScopedKey(cp, "toolgrp-hdr-"+groupKey),
+				Tone:       primitive.ToneBare,
+				MinHeight:  26,
+				Padding:    s.Padding(3, 10, 3, 9),
+				PressScale: theme.PressScaleDown,
 				Label: func() string {
 					_, _, text, _, _, _ := a.resolveGroupHead(sid, cwd, readMsgs(), snapMemo.Get(), heldKey.Get())
 					return text
@@ -194,15 +195,17 @@ func (a *view) renderToolGroupWrap(
 				Expanded: openMemo.Get,
 				OnHover:  hdrHovered.Set,
 				ExtraStyle: []s.Attr{
-					s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), s.BorderWidth(1),
+					s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)),
+				},
+				SurfaceStyle: []s.Attr{
+					s.BorderWidth(1),
 					s.Dynamic(func() s.Attr {
 						cur, border := pal.Get(), s.Transparent
 						if openMemo.Get() {
 							border = cur.LineSoft.Alpha(0.75)
 						}
-						return s.Of(s.Radius(min(cur.RPill, float32(14))), s.Background(chipBg()), s.BorderColor(border), theme.HoverAttr(cur.Animating))
+						return s.Of(s.Radius(min(cur.RPill, float32(14))), s.Background(chipBg()), s.BorderColor(border))
 					}),
-					theme.LivePressMotion(),
 				},
 				OnClick: func() {
 					if sn := snapMemo.Peek(); sn.expandable {

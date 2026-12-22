@@ -14,7 +14,6 @@ import (
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -117,13 +116,16 @@ func BuildSidebar(v pluginsurface.View, deps Deps) {
 func (ctrl *sidebarCtrl) buildNewCapsule() {
 	r := theme.Reader()
 	lbl := locales.BotsNewAgent
-	action.RowSurface(primitive.ClickableBoxSpec{
-		Key:     "bots-new-btn",
-		Label:   lbl,
-		Tone:    primitive.ToneBare,
-		Radius:  primitive.RadiusBtn,
-		Height:  32,
-		Padding: s.Padding(0, 10),
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:        "bots-new-btn",
+		Label:      lbl,
+		Tone:       primitive.ToneBare,
+		Radius:     primitive.RadiusBtn,
+		FillWidth:  true,
+		Align:      s.Center,
+		Height:     32,
+		Padding:    s.Padding(0, 10),
+		PressScale: theme.PressScaleDown,
 		ExtraStyle: []s.Attr{
 			s.Dynamic(func() s.Attr {
 				cur := r.Get()
@@ -132,10 +134,8 @@ func (ctrl *sidebarCtrl) buildNewCapsule() {
 					s.TextColor(cur.Ink),
 					s.Hover(s.Background(cur.Ink.Alpha(theme.Lerp(0.08, 0.11, cur.DarkMix)))),
 					s.Pressed(s.Background(cur.Elevated)),
-					theme.HoverWithAttr(motion.ButtonTransitionSpec(), cur.Animating),
 				)
 			}),
-			theme.LivePressMotionState(),
 		},
 		OnClick: ctrl.ws.openNewBot,
 		Children: func(primitive.InteractiveState) {

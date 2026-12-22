@@ -332,17 +332,20 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 		).OnHover(headHovered.Set).Children(func() {
 			modelID, modelName := a.app.ResolveMessageModel(cp, view, m)
 			kit.DrawModelBrandMark(paneScopedKey(cp, "think-brand-"+stateKey), modelID, modelName, 20, liveMemo, headHovered, ui.Untrack(readRed))
-			hdr := primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:      paneScopedKey(cp, "think-hdr-"+stateKey),
-				Label:    func() string { return readMsgs().ChatThinkingLabel(summaryMemo.Get()[0]) },
-				Tone:     primitive.ToneBare,
-				Radius:   primitive.RadiusPill,
-				Height:   26,
-				Padding:  s.Padding(0, 8, 0, 2),
-				Expanded: openSig.Get,
-				OnHover:  hdrHovered.Set,
+			primitive.ClickableBox(primitive.ClickableBoxSpec{
+				Key:        paneScopedKey(cp, "think-hdr-"+stateKey),
+				Label:      func() string { return readMsgs().ChatThinkingLabel(summaryMemo.Get()[0]) },
+				Tone:       primitive.ToneBare,
+				Radius:     primitive.RadiusPill,
+				Height:     26,
+				Padding:    s.Padding(0, 8, 0, 2),
+				PressScale: theme.PressScaleDown,
+				Expanded:   openSig.Get,
+				OnHover:    hdrHovered.Set,
 				ExtraStyle: []s.Attr{
-					s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)), theme.HoverOf(pal),
+					s.AlignSelf(s.Start), s.MaxWidth(s.Percent(100)),
+				},
+				SurfaceStyle: []s.Attr{
 					theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 						bg := s.Transparent
 						if hdrHovered.Get() {
@@ -384,7 +387,6 @@ func (a *view) buildThinkingBlockLiveFor(view *state.SessionView, cp *pane.ChatP
 					})
 				},
 			})
-			theme.ApplyPressMotion(hdr)
 		})
 		bodyShown = anim.PlumeCollapseDynamic(paneScopedKey(cp, "think-body-"+stateKey), openSig, readRed, func() {
 			bodyBoxEl = ui.Box().Style(

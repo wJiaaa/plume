@@ -9,7 +9,7 @@
 除 `internal/ui/tokens/theme/` 外，所有 `internal/ui/**` 与 `internal/app/**` 生产代码必须遵守：
 
 - **零重建响应式主题（B7）**：主窗与独立副窗通过 `theme.Bind(palRes)` 绑定响应式色板（同步驱动 `c.SetThemes` 让 `s.Palette.*` 零重建插值），局部预览/单测作用域使用 `theme.With(p, ...)` / `theme.ThemedBox(p, ...)`。UI 构建函数严禁接收值参数 `p theme.Palette`（仅纯离屏计算与 `Draw` 辅助允许），统一经 `theme.Reader()` / `theme.Peek()` + `theme.ColorOf` / `theme.StyleOf` / `s.Palette.*` 取色；严禁使用 `theme.DynamicPalette`、`theme.ResolveReader` 或以 `palRes.Get` 驱动 `ui.DynamicOn` 重建子树。
-- **悬停/聚焦颜色过渡**：使用 `theme.HoverAttr(cur.Animating)` / `theme.HoverOf(r)` / `theme.HoverWithOf(r, sp)` / `theme.LiveHover()`，严禁裸调 `s.Transition(...)` 或 `el.Transition(...)`。
+- **悬停/聚焦颜色过渡与按压单轨**：使用 `theme.HoverAttr(cur.Animating)` / `theme.HoverOf(r)` / `theme.HoverWithOf(r, sp)` / `theme.LiveHover()`，严禁裸调 `s.Transition(...)` 或 `el.Transition(...)`；按压缩放统一走 `primitive.ClickableBoxSpec.PressScale` 受控单轨（自动响应 `ReduceMotion` 与 `motion.Profile.Feedback`；带 `HasExpanded`/`Expanded` 的浮层锚点由 `ClickableBox` 自动拆分为外层静止锚点壳 + 内层弹性按压层，既保留按压手感又保证外挂浮层零抖动），严禁在 `ClickableBox` 外裸写 `s.Pressed/GroupPressed(...s.Scale(...))`。
 - **结构性出入场过渡**（弹窗/浮层/抽屉/遮罩/折叠/标签/Toast/滚动）：使用 `theme.MotionAttr(sp)` / `theme.ApplyMotion(el, tr)`，严禁裸调 `Transition(...)`。
 - **离屏 GPU 缓存与明暗插值**：严禁裸调 `el.Cache()`（避免明暗渐变期逐帧重建离屏纹理）；局部前景/图标色动画使用 `theme.AnimateColorTo` / 响应式 `theme.ColorOf` 及连续 `cur.DarkMix` + `theme.Lerp`，严禁裸调 `el.AnimateColor(...)` 或使用 `p.Dark` 布尔硬切。
 

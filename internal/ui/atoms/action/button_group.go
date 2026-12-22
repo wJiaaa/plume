@@ -299,6 +299,7 @@ func buildButtonGroupSegment(
 		Justify:    s.Center,
 		Align:      s.Center,
 		ShrinkZero: true,
+		PressScale: 0.97,
 		Disabled:   seg.Disabled,
 		ExtraStyle: extra,
 		OnHover: func(h bool) {
@@ -311,11 +312,8 @@ func buildButtonGroupSegment(
 		},
 		OnClick: seg.OnClick,
 		Children: func(_ primitive.InteractiveState) {
-			isPressed := func() bool { return pressedIdxSig.Get() == idx }
 			ui.Row().Style(
 				s.Align(s.Center), s.Justify(s.Center), s.Gap(theme.Space6),
-				s.When(func() bool { return isPressed() && !isReducedFn() }, s.Scale(0.97)),
-				theme.LivePressMotion(),
 			).Children(func() {
 				if seg.Icon != nil {
 					ui.DynamicOn(func() *ui.SVG { return seg.Icon() }, func(ic *ui.SVG) {

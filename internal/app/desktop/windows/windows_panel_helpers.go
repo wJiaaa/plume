@@ -11,7 +11,6 @@ import (
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
-	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -49,7 +48,6 @@ func (a *view) popoutPinButton(key string, pinnedSig *ui.Signal[bool], palReader
 		}
 		return locales.WindowPin()
 	}
-	reducedFn := theme.ReducedOf(palReader)
 	primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:              key,
 		Label:            tipFn,
@@ -60,6 +58,7 @@ func (a *view) popoutPinButton(key string, pinnedSig *ui.Signal[bool], palReader
 		Width:            26,
 		Height:           26,
 		Justify:          s.Center,
+		PressScale:       theme.PressScaleDown,
 		Active:           pinnedSig.Get,
 		ExtraStyle: []s.Attr{
 			theme.StyleOf(palReader, func(cur theme.Palette) s.Attr {
@@ -70,22 +69,11 @@ func (a *view) popoutPinButton(key string, pinnedSig *ui.Signal[bool], palReader
 					bg, hoverBg, pressBg = cur.AccentDim, cur.AccentDim, cur.AccentDim
 					fg, hoverFg, pressFg = cur.Accent, cur.Accent, cur.Accent
 				}
-				attrs := []s.Attr{
+				return s.Of(
 					s.Background(bg), s.TextColor(fg),
 					s.Hover(s.Background(hoverBg), s.TextColor(hoverFg)),
-				}
-				if !reducedFn() {
-					attrs = append(attrs,
-						s.Pressed(s.Background(pressBg), s.TextColor(pressFg), s.Scale(theme.PressScaleDown)),
-						theme.HoverWithAttr(motion.ButtonTransitionSpec(), cur.Animating),
-					)
-				} else {
-					attrs = append(attrs,
-						s.Pressed(s.Background(pressBg), s.TextColor(pressFg)),
-						theme.HoverAttr(cur.Animating),
-					)
-				}
-				return s.Of(attrs...)
+					s.Pressed(s.Background(pressBg), s.TextColor(pressFg)),
+				)
 			}),
 		},
 		OnClick: onClick,

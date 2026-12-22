@@ -274,18 +274,20 @@ func buildSearchHeader(
 		})
 
 		custLabelFn := func() string { return lblFn().CustomizeSections }
+		custOpen := func() bool {
+			_ = rev.Get()
+			return st.CustomizeMenuOpen
+		}
 		action.IconButton(action.IconSpec{
-			Key:      keyPrefix + "panel-start-customize-btn",
-			Icon:     icons.MoreVertical,
-			Label:    custLabelFn,
-			Tooltip:  custLabelFn,
-			Size:     30,
-			IconSize: 15,
-			Radius:   15,
-			Active: func() bool {
-				_ = rev.Get()
-				return st.CustomizeMenuOpen
-			},
+			Key:         keyPrefix + "panel-start-customize-btn",
+			Icon:        icons.MoreVertical,
+			Label:       custLabelFn,
+			Tooltip:     custLabelFn,
+			Size:        30,
+			IconSize:    15,
+			Radius:      15,
+			Active:      custOpen,
+			Expanded:    custOpen,
 			HasExpanded: true,
 			ShrinkZero:  true,
 			Ref:         &st.CustomizeBtnHandle,
@@ -314,16 +316,18 @@ func buildQuickEntries(
 			desc := entry.Description
 			tipFn = func() string { return desc }
 		}
-		action.RowSurface(primitive.ClickableBoxSpec{
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:              rowKey,
 			Label:            func() string { return entry.Title },
 			Tooltip:          tipFn,
 			TooltipPlacement: theme.TooltipLeft,
 			Tone:             primitive.ToneGhost,
 			Radius:           primitive.RadiusBtn,
+			FillWidth:        true,
+			Align:            s.Center,
 			Height:           quickRowHeight,
 			Padding:          s.Padding(0, theme.Space10),
-			ExtraStyle:       []s.Attr{theme.LivePressMotion()},
+			PressScale:       theme.PressScaleDown,
 			OnClick: func() {
 				if entry.OnClick != nil {
 					entry.OnClick()
@@ -378,16 +382,21 @@ func buildPluginsRow(
 	})
 	entryLabelFn := func() string { return lblFn().PluginsEntry }
 
-	action.RowSurface(primitive.ClickableBoxSpec{
-		Key:        keyPrefix + "panel-start-plugins-btn",
-		Label:      entryLabelFn,
-		Tone:       primitive.ToneSubtle,
-		Radius:     primitive.RadiusBtn,
-		Height:     quickRowHeight,
-		Padding:    s.Padding(0, theme.Space10),
-		Active:     pluginsOpen.Get,
-		Ref:        &st.PluginsBtnHandle,
-		ExtraStyle: []s.Attr{theme.LivePressMotion()},
+	// 保留原生弹性按压手感；因同时声明 HasExpanded/Expanded，底层 ClickableBox 会自动隔离外层静止锚点壳与内层缩放视觉层，确保插件弹层零抖动。
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:         keyPrefix + "panel-start-plugins-btn",
+		Label:       entryLabelFn,
+		Tone:        primitive.ToneSubtle,
+		Radius:      primitive.RadiusBtn,
+		FillWidth:   true,
+		Align:       s.Center,
+		Height:      quickRowHeight,
+		Padding:     s.Padding(0, theme.Space10),
+		PressScale:  theme.PressScaleDown,
+		Active:      pluginsOpen.Get,
+		Expanded:    pluginsOpen.Get,
+		HasExpanded: true,
+		Ref:         &st.PluginsBtnHandle,
 		OnClick: func() {
 			next := !st.PluginsMenuOpen
 			st.CloseMenus()

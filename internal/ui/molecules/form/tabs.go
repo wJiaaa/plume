@@ -388,8 +388,12 @@ func buildTabStripItem(
 		radTok = primitive.RadiusNone
 	}
 
-	extra := []s.Attr{
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
+	var extra []s.Attr
+	var pressScale float32
+	if spec.Variant == TabVariantUnderline {
+		pressScale = theme.PressScaleDown
+	} else {
+		extra = append(extra, theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			noLag := cur.Animating || isReducedFn()
 			if spec.Variant == TabVariantGhostPill {
 				// 仅非激活项在悬停时呈现极轻柔底色；激活项由底层共享胶囊统一承接，避免点击切换瞬间残留双底鬼影。
@@ -404,10 +408,7 @@ func buildTabStripItem(
 				)
 			}
 			return theme.HoverWithAttr(motion.TabLabelColorSpec(), noLag)
-		}),
-	}
-	if spec.Variant == TabVariantUnderline {
-		extra = append(extra, theme.LivePressMotion())
+		}))
 	}
 
 	var onClick func()
@@ -434,6 +435,7 @@ func buildTabStripItem(
 		Height:       itemH,
 		Padding:      padAttr,
 		ShrinkZero:   true,
+		PressScale:   pressScale,
 		Selected:     selectedFn,
 		ExtraStyle:   extra,
 		OnClick:      onClick,

@@ -357,11 +357,12 @@ func (c *Controller) buildPanelHeaderControlsLive(compactFn func() bool, _ bool,
 			TooltipPlacement: kit.TooltipBottom,
 			Size:             22,
 			IconSize:         13,
+			RadiusToken:      primitive.RadiusBtn,
 			HasExpanded:      true,
 			ShrinkZero:       true,
 			Ref:              &c.addBtnHandle,
 			OnClick:          func() { c.openNewStartTab() },
-		}).Style(theme.StyleOf(pal, func(cur theme.Palette) s.Attr { return s.Radius(cur.RBtn) }))
+		})
 	})
 
 	ui.Spacer().Style(s.MinWidth(4), s.Height(s.Fill)).DragWindow()

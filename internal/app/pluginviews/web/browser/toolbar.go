@@ -267,16 +267,19 @@ func (st *browserPanelState) buildToolbar(stateMemo *ui.Memo[*browserPanelSnap])
 		// 窄面板收纳次级开发工具进「更多」浮层，宽面板清爽展开圆形图标按钮。
 		ui.Show(compactMemo.Get, func() {
 			action.IconButton(action.IconSpec{
-				Key:        st.kp + "-more-btn",
-				Icon:       icons.MoreHorizontal,
-				Label:      panelLocFn(locales.Messages.CommonMore),
-				Tooltip:    func() string { return panelLockAwareTip(lockedMemo.Get(), locales.CommonMore()) },
-				Size:       26,
-				IconSize:   14,
-				ShrinkZero: true,
-				Ref:        &st.moreAnchor,
-				Active:     func() bool { return moreOpenMemo.Get() || vpOpenMemo.Get() || inspectActiveMemo.Get() },
-				Disabled:   navDisabledFn,
+				Key:         st.kp + "-more-btn",
+				Icon:        icons.MoreHorizontal,
+				Label:       panelLocFn(locales.Messages.CommonMore),
+				Tooltip:     func() string { return panelLockAwareTip(lockedMemo.Get(), locales.CommonMore()) },
+				Size:        26,
+				IconSize:    14,
+				RadiusToken: primitive.RadiusPill,
+				ShrinkZero:  true,
+				Ref:         &st.moreAnchor,
+				Active:      func() bool { return moreOpenMemo.Get() || vpOpenMemo.Get() || inspectActiveMemo.Get() },
+				Expanded:    moreOpenMemo.Get,
+				HasExpanded: true,
+				Disabled:    navDisabledFn,
 				OnClick: func() {
 					if lockedMemo.Peek() {
 						return
@@ -285,19 +288,22 @@ func (st *browserPanelState) buildToolbar(stateMemo *ui.Memo[*browserPanelSnap])
 					st.moreMenuOpen = !st.moreMenuOpen
 					st.bumpOverlay()
 				},
-			}).Style(pillBtnRadius)
+			})
 		}, func() {
 			action.IconButton(action.IconSpec{
-				Key:        st.kp + "-vp-btn",
-				Icon:       icons.Monitor,
-				Label:      panelLocFn(locales.Messages.BrowserViewportLabel),
-				Tooltip:    func() string { return panelLockAwareTip(lockedMemo.Get(), locales.BrowserViewportLabel()) },
-				Size:       26,
-				IconSize:   14,
-				ShrinkZero: true,
-				Ref:        &st.viewportAnchor,
-				Active:     func() bool { return vpOpenMemo.Get() || stateMemo.Get().curVP.Preset != panelViewportResponsive },
-				Disabled:   navDisabledFn,
+				Key:         st.kp + "-vp-btn",
+				Icon:        icons.Monitor,
+				Label:       panelLocFn(locales.Messages.BrowserViewportLabel),
+				Tooltip:     func() string { return panelLockAwareTip(lockedMemo.Get(), locales.BrowserViewportLabel()) },
+				Size:        26,
+				IconSize:    14,
+				RadiusToken: primitive.RadiusPill,
+				ShrinkZero:  true,
+				Ref:         &st.viewportAnchor,
+				Active:      func() bool { return vpOpenMemo.Get() || stateMemo.Get().curVP.Preset != panelViewportResponsive },
+				Expanded:    vpOpenMemo.Get,
+				HasExpanded: true,
+				Disabled:    navDisabledFn,
 				OnClick: func() {
 					if lockedMemo.Peek() {
 						return
@@ -310,7 +316,7 @@ func (st *browserPanelState) buildToolbar(stateMemo *ui.Memo[*browserPanelSnap])
 					}
 					st.bumpOverlay()
 				},
-			}).Style(pillBtnRadius)
+			})
 			action.IconButton(action.IconSpec{
 				Key:        st.kp + "-inspect-btn",
 				Icon:       icons.Telescope,

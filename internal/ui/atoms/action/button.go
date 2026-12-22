@@ -144,9 +144,10 @@ func Button(spec ButtonSpec) ui.Element {
 		}
 	}
 
-	var extra []s.Attr
+	var extra, surfaceExtra []s.Attr
 	if spec.MaxWidth > 0 {
-		extra = append(extra, s.Shrink(1), s.Overflow(s.Clip))
+		extra = append(extra, s.Shrink(1))
+		surfaceExtra = append(surfaceExtra, s.Overflow(s.Clip))
 	}
 	if spec.Disabled != nil {
 		extra = append(extra, s.Disabled(s.Opacity(0.42)))
@@ -162,27 +163,24 @@ func Button(spec ButtonSpec) ui.Element {
 	}
 	boxTone := mapButtonBoxTone(spec.Tone)
 
-	pressScale := theme.PressScaleDown
-	if spec.HasExpanded || spec.Expanded != nil {
-		pressScale = 0
-	}
-
+	// 展开/浮层锚点（HasExpanded/Expanded）由底层 ClickableBox 自动拆分为外层静止锚点壳 + 内层弹性按压层。
 	return primitive.ClickableBox(primitive.ClickableBoxSpec{
-		Key:         spec.Key,
-		Label:       labelFn,
-		Tooltip:     spec.Tooltip,
-		Tone:        boxTone,
-		Radius:      radTok,
-		Height:      m.h,
-		MaxWidth:    spec.MaxWidth,
-		Padding:     s.Padding(0, padX),
-		Justify:     s.Center,
-		PressScale:  pressScale,
-		Disabled:    spec.Disabled,
-		Expanded:    spec.Expanded,
-		HasExpanded: spec.HasExpanded,
-		ExtraStyle:  extra,
-		OnClick:     spec.OnClick,
+		Key:          spec.Key,
+		Label:        labelFn,
+		Tooltip:      spec.Tooltip,
+		Tone:         boxTone,
+		Radius:       radTok,
+		Height:       m.h,
+		MaxWidth:     spec.MaxWidth,
+		Padding:      s.Padding(0, padX),
+		Justify:      s.Center,
+		PressScale:   theme.PressScaleDown,
+		Disabled:     spec.Disabled,
+		Expanded:     spec.Expanded,
+		HasExpanded:  spec.HasExpanded,
+		ExtraStyle:   extra,
+		SurfaceStyle: surfaceExtra,
+		OnClick:      spec.OnClick,
 		Children: func(st primitive.InteractiveState) {
 			if spec.Icon == nil && spec.TrailingIcon == nil && len(spec.Keycaps) == 0 {
 				ui.Text(labelFn).Style(lblAttrs...)

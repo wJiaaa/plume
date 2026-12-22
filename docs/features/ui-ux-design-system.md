@@ -265,7 +265,7 @@ Plume 遵循 **Satin 去 AI 味视觉纪律**：界面以中性灰阶明度微�
 | `SatinInOut` | `cubic-bezier(0.4, 0.0, 0.2, 1.0)` | 灯箱 `220ms` 缩放/平移态回正至 `1×` |
 
 **触感微缩放与颜色滞后清洗（`StripColorLag`）**：
-- 按压缩放分三档：列表行 `InteractiveRowPressScale = 0.985`、标准按钮 `InteractiveButtonPressScale = 0.97`、图标钮与通用按钮 `theme.PressScaleDown = 0.94`（松手 `280ms` 弹簧 `Bounce = 0.06`）。
+- 按压缩放统一收口于 `primitive.ClickableBoxSpec.PressScale` 单轨（`280ms` 弹簧 `Bounce = 0.06`，自动响应 `ReduceMotion` 与 `motion.Profile.Feedback`；声明 `HasExpanded`/`Expanded` 的浮层锚点自动拆分为外层静止锚点壳 + 内层缩放视觉层，保留按压弹性且外挂浮层零抖动），分三档：紧凑列表/胶囊 `InteractiveRowPressScale = 0.985`、标准按钮 `InteractiveButtonPressScale = 0.97`、图标与动作按钮 `theme.PressScaleDown = 0.94`；严禁业务层绕过底座裸写 `s.Pressed/GroupPressed(...s.Scale(...))`。
 - 当全局处于明暗 Oklab 渐变期（`cur.Animating == true`），`motion.SanitizeSpec(sp, cur.Animating)` 自动调用 `StripColorLag` 剥离 `Colors` 与 `Shadow` 过渡（若原 `Transition` 标志全空则先显式展开 `Opacity/Radius/Pose/ClipInset` 防止 MyGo 默认全量开启），避免局部控件的颜色过渡与全局主题插值叠出双动画拖尾；组件一律经 `theme.HoverOf(r)` / `theme.HoverWithOf(r, sp)` / `theme.MotionAttr(sp)` 调用，严禁裸写 `ui.Animate` 或 `s.Transition`。
 
 ---

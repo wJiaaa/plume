@@ -95,7 +95,7 @@ Tier 3 · engines (13)  : thinking (0) | backdrop (0) | backdrop/liquidglass (->
 | 文字按钮 | `Button`（`Tone*` × `Size*`） | `atoms/action` | 主操作用 `TonePrimary`，次要用 `ToneSecondary` / `ToneGhost` |
 | 图标按钮 | `IconButton` | `atoms/action` | 必须给 `Label`；带下拉时设 `HasExpanded` / `Expanded` |
 | 可点的行、胶囊、卡片 | `RowSurface`、`ClickableBox` | `atoms/action`、`atoms/primitive` | `ToneGhost` 自带悬停浅底和按下加深 |
-| 悬停与按压动效 | `HoverOf`、`HoverWithAttr(motion.ButtonTransitionSpec(), …)`、`LivePressMotionState` | `tokens/theme`、`tokens/motion` | 不要裸写 `Transition`；减弱动效时自动瞬切 |
+| 悬停与按压动效 | `HoverOf`、`HoverWithOf`、`ClickableBoxSpec.PressScale` | `tokens/theme`、`atoms/primitive` | 统一走 `ClickableBox` 受控单轨，禁止裸写 `Transition` 或 `s.Pressed(s.Scale(...))`；展开/浮层锚点自动外层静止、内层弹性按压 |
 | 新建、编辑弹窗 | `ModalDialog` | `molecules/overlay` | 标题、表单、底部按钮放进 `Body` |
 | 删除等确认 | `ConfirmDialog` | `molecules/overlay` | 危险操作把 `ConfirmTone` 设成危险色调 |
 | 「…」菜单 | `PopoverHost` + `Popover` + `MenuItem` / `MenuSeparator` | `molecules/overlay` | 锚到 `IconButton` 的 `Ref` 上 |

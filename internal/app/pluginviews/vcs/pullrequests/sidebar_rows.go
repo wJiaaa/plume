@@ -65,6 +65,7 @@ func buildSidebarAccountPills(
 			MaxWidth:   maxW,
 			ShrinkZero: true,
 			Padding:    s.Padding(0, 7),
+			PressScale: theme.PressScaleDown,
 			ExtraStyle: []s.Attr{
 				s.Dynamic(func() s.Attr {
 					cur := r.Get()
@@ -72,9 +73,8 @@ func buildSidebarAccountPills(
 					if activeFn() {
 						bg = cur.Ink.Alpha(theme.Lerp(0.07, 0.12, cur.DarkMix))
 					}
-					return s.Of(s.Background(bg), s.Hover(s.Background(cur.CardHover)), theme.HoverAttr(cur.Animating))
+					return s.Of(s.Background(bg), s.Hover(s.Background(cur.CardHover)))
 				}),
-				theme.LivePressMotion(),
 			},
 			OnClick: onClick,
 			Children: func(_ primitive.InteractiveState) {
@@ -378,15 +378,17 @@ func buildSidebarPRRow(
 
 	shell.Children(func() {
 		rowLabel := fmt.Sprintf("%s %s", subRepo, initItem.Title)
-		action.RowSurface(primitive.ClickableBoxSpec{
+		primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:              rowKey + "-btn",
 			Label:            func() string { return rowLabel },
 			Tooltip:          func() string { return tip },
 			TooltipPlacement: theme.TooltipRight,
 			Tone:             primitive.ToneBare,
 			Radius:           primitive.RadiusBtn,
+			FillWidth:        true,
+			Align:            s.Center,
+			PressScale:       theme.PressScaleDown,
 			ExtraStyle: []s.Attr{
-				theme.LivePressMotion(),
 				s.Dynamic(func() s.Attr {
 					if reveal() && initItem.URL != "" {
 						return s.Padding(6, 34, 6, 10)

@@ -286,14 +286,15 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 				return cur.IconMuted
 			}
 			spec := primitive.ClickableBoxSpec{
-				Key:       "snav-" + string(id),
-				Label:     func() string { return label },
-				Tone:      primitive.ToneBare,
-				Radius:    primitive.RadiusBtn,
-				FillWidth: true,
-				Height:    theme.HeightForm,
-				Active:    isSel,
-				FocusRing: &primitive.FocusRingSpec{Disabled: true},
+				Key:        "snav-" + string(id),
+				Label:      func() string { return label },
+				Tone:       primitive.ToneBare,
+				Radius:     primitive.RadiusBtn,
+				FillWidth:  true,
+				Height:     theme.HeightForm,
+				PressScale: theme.PressScaleDown,
+				Active:     isSel,
+				FocusRing:  &primitive.FocusRingSpec{Disabled: true},
 				ExtraStyle: []s.Attr{
 					s.Overflow(s.Clip),
 					s.Dynamic(func() s.Attr {
@@ -310,9 +311,8 @@ func (a *view) buildSettingsNav(winSize ui.Reader[ui.Size]) {
 						)
 					}),
 					// 因为左侧设置导航的选中态需要与右侧页面内容同帧切齐，避免 MyGo Colors 样式过渡在切页后滞后或双亮残影，
-					// 这里仅保留按压微缩放（无颜色/阴影滞后）与 Lucide Animated 悬停部件微动效。
+					// 这里通过 ClickableBox 受控按压单轨叠加 ButtonTransitionSpec 与 Lucide Animated 悬停部件微动效。
 					theme.MotionAttr(motion.ButtonTransitionSpec()),
-					theme.LivePressMotionState(),
 				},
 				OnHover: func(in bool) { hovered.Set(in) },
 				OnClick: func() {

@@ -406,6 +406,136 @@ func TestStartPaneCenteredLayoutAndAll11SectionsAndMenus(t *testing.T) {
 	}
 }
 
+func TestStartPanePluginsPopoverZeroJitterOnPressHold(t *testing.T) {
+	st := &state.StartPaneState{}
+	rev := ui.NewSignal[uint64](0)
+	bump := func() { rev.Set(rev.Peek() + 1) }
+
+	data := startpane.ViewData{
+		Quick: []startpane.QuickEntry{
+			{Key: "preview", Title: "交互预览", Icon: icons.LayoutGrid},
+		},
+		PluginItems: []startpane.PluginMenuItem{
+			{Key: "ext-trace", Title: "调用轨迹", Icon: icons.History, ShortcutHint: "⌘L", Group: "panel"},
+			{Key: "page-tasks", Title: "定时任务", Icon: icons.Clock, Group: "page"},
+			{Key: "page-ssh", Title: "SSH", Icon: icons.Server, Group: "page"},
+		},
+	}
+	host := startpane.Host{
+		Revision:         rev,
+		OnNotify:         bump,
+		OpenPluginMarket: func() {},
+	}
+
+	palSig := ui.NewSignal(theme.Compute(true, theme.AccentBlue, 0.5))
+	localeReady := ui.NewSignal(false)
+	tester := ui.NewTester(func() {
+		c := ui.Current()
+		theme.Bind(palSig)
+		c.Root().Style(s.Background(theme.ColorOf(theme.Reader(), func(cur theme.Palette) s.Color { return cur.Shell })))
+		ui.Show(localeReady, func() {
+			ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				startpane.Build(st, data, host)
+			})
+			startpane.BuildOverlays(st, data, host)
+		})
+	}, 520, 640)
+	defer tester.Close()
+	tester.SetLocale("zh-Hans")
+	localeReady.Set(true)
+	tester.Frame()
+	tester.Frame()
+
+	if !st.PluginsBtnHandle.Valid() {
+		t.Fatal("插件入口按钮句柄应有效")
+	}
+	baseAnchor := st.PluginsBtnHandle.Bounds()
+	if baseAnchor.W < 300 {
+		t.Fatalf("宽屏开始页插件行宽度异常: %+v", baseAnchor)
+	}
+	if info, ok := tester.AccessNamed("插件"); !ok || info.Expanded {
+		t.Fatalf("未展开前插件入口无障碍 Expanded 应为 false: ok=%v info=%+v", ok, info)
+	}
+
+	// 悬停稳态后采样左缘内侧 4px 像素，确认内层胶囊底色铺满整个锚点宽；
+	// 随后按住 64ms：外层锚点壳必须零收缩（防弹层抖动），同时左缘内侧 4px 退回壳底色（证实内层视觉面真实弹性内缩）。
+	pt := ui.Point{X: baseAnchor.X + baseAnchor.W/2, Y: baseAnchor.Y + baseAnchor.H/2}
+	midY := int(baseAnchor.Y + baseAnchor.H/2)
+	edgeX := int(baseAnchor.X) + 4
+	tester.MoveTo(pt)
+	tester.Advance(320 * time.Millisecond)
+	tester.Frame()
+	hoverImg := tester.Image()
+	shellBg := hoverImg.RGBAAt(4, midY)
+	hoverEdge := hoverImg.RGBAAt(edgeX, midY)
+	if hoverEdge == shellBg {
+		t.Fatalf("悬停态插件行左缘内侧应绘制悬停底色而非壳底色: edge=%v shell=%v", hoverEdge, shellBg)
+	}
+
+	tester.Press(pt, 0)
+	tester.Advance(64 * time.Millisecond)
+	tester.Frame()
+	if held := st.PluginsBtnHandle.Bounds(); math.Abs(float64(held.W-baseAnchor.W)) > 0.01 || math.Abs(float64(held.X-baseAnchor.X)) > 0.01 {
+		t.Fatalf("按压保持 64ms 期间插件行外层锚点壳不应缩进变形: base=%+v held=%+v", baseAnchor, held)
+	}
+	heldEdge := tester.Image().RGBAAt(edgeX, midY)
+	if heldEdge != shellBg {
+		t.Fatalf("按压保持 64ms 期间插件行内层视觉面应弹性内缩露出左缘底色: heldEdge=%v shell=%v", heldEdge, shellBg)
+	}
+
+	// 松手打开弹层：校验连续 12 帧（192ms）内锚点零回弹、弹层布局框零漂移、右缘稳定对齐锚点右缘。
+	tester.Release(pt)
+	tester.Frame()
+	tester.Frame()
+	if !st.PluginsMenuOpen || !st.PluginsMenuHandle.Valid() {
+		t.Fatalf("松手后应打开插件子菜单: open=%v valid=%v", st.PluginsMenuOpen, st.PluginsMenuHandle.Valid())
+	}
+	if info, ok := tester.AccessNamed("插件"); !ok || !info.Expanded {
+		t.Fatalf("展开后插件入口无障碍 Expanded 应为 true: ok=%v info=%+v", ok, info)
+	}
+
+	wantRight := baseAnchor.X + baseAnchor.W
+	firstLayout := st.PluginsMenuHandle.LayoutBounds()
+	prevVisualW := float32(0)
+	for i := 0; i < 12; i++ {
+		curAnchor := st.PluginsBtnHandle.Bounds()
+		if math.Abs(float64(curAnchor.W-baseAnchor.W)) > 0.01 || math.Abs(float64(curAnchor.X-baseAnchor.X)) > 0.01 {
+			t.Fatalf("打开后第 %d 帧插件行几何不应回弹变化: base=%+v cur=%+v", i, baseAnchor, curAnchor)
+		}
+		curLayout := st.PluginsMenuHandle.LayoutBounds()
+		if math.Abs(float64(curLayout.X-firstLayout.X)) > 0.05 || math.Abs(float64(curLayout.Y-firstLayout.Y)) > 0.05 {
+			t.Fatalf("打开后第 %d 帧插件弹层布局坐标不应抖动偏移: first=%+v cur=%+v", i, firstLayout, curLayout)
+		}
+		if math.Abs(float64((curLayout.X+curLayout.W)-wantRight)) > 0.5 {
+			t.Fatalf("打开后第 %d 帧插件弹层右缘应始终对齐按钮右缘: popRight=%.2f wantRight=%.2f", i, curLayout.X+curLayout.W, wantRight)
+		}
+		vis := st.PluginsMenuHandle.Bounds()
+		if vis.W+0.05 < prevVisualW {
+			t.Fatalf("打开后第 %d 帧插件弹层视觉宽度应单调微展不得回跳: prev=%.2f cur=%.2f", i, prevVisualW, vis.W)
+		}
+		prevVisualW = vis.W
+		tester.Advance(16 * time.Millisecond)
+		tester.Frame()
+	}
+
+	// 展开态再次按压插件行 64ms：不得把打开中的弹层向左拖拽。
+	tester.Press(pt, 0)
+	tester.Advance(64 * time.Millisecond)
+	tester.Frame()
+	if curAnchor := st.PluginsBtnHandle.Bounds(); math.Abs(float64(curAnchor.W-baseAnchor.W)) > 0.01 || math.Abs(float64(curAnchor.X-baseAnchor.X)) > 0.01 {
+		t.Fatalf("展开态按压插件行不应收缩: base=%+v cur=%+v", baseAnchor, curAnchor)
+	}
+	if st.PluginsMenuHandle.Valid() {
+		if curLayout := st.PluginsMenuHandle.LayoutBounds(); math.Abs(float64(curLayout.X-firstLayout.X)) > 0.05 {
+			t.Fatalf("展开态按压插件行不应向左拖拽弹层: first=%+v cur=%+v", firstLayout, curLayout)
+		}
+	}
+	tester.Release(pt)
+	tester.Advance(220 * time.Millisecond)
+	tester.Frame()
+	assertNoReactiveIssues(t, tester)
+}
+
 func savePNG(t *testing.T, path string, img image.Image) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

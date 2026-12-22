@@ -170,12 +170,13 @@ func (a *view) buildPlanToolbar(
 						},
 						Size:        20,
 						IconSize:    11,
+						RadiusToken: primitive.RadiusBtn,
 						Active:      extMenuOpen.Get,
 						Expanded:    extMenuOpen.Get,
 						HasExpanded: true,
 						Ref:         extMenuEl,
 						OnClick:     func() { extMenuOpen.Set(!extMenuOpen.Peek()) },
-					}).Style(btnRadius)
+					})
 				})
 			})
 
