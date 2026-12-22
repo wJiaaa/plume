@@ -475,14 +475,16 @@ func (a *view) buildArcReplyCoreControlsFor(
 }
 
 type turnHoverTracker struct {
-	rows map[string]int
-	sig  *ui.Signal[int]
+	rows  map[string]int
+	moved map[string]bool
+	sig   *ui.Signal[int]
 }
 
 func newTurnHoverTracker() *turnHoverTracker {
 	return &turnHoverTracker{
-		rows: make(map[string]int, 4),
-		sig:  ui.NewSignal(-1),
+		rows:  make(map[string]int, 4),
+		moved: make(map[string]bool, 4),
+		sig:   ui.NewSignal(-1),
 	}
 }
 
@@ -491,21 +493,35 @@ func (t *turnHoverTracker) Get() int { return t.sig.Get() }
 func (t *turnHoverTracker) setRow(key string, turn int, in bool) {
 	if in {
 		t.rows[key] = turn
-		kit.SetSignalIfChanged(t.sig, turn)
+		t.sync()
 		return
 	}
-	if _, ok := t.rows[key]; !ok {
+	_, hasRow := t.rows[key]
+	_, hasMoved := t.moved[key]
+	if !hasRow && !hasMoved {
 		return
 	}
 	delete(t.rows, key)
+	delete(t.moved, key)
+	t.sync()
+}
+
+func (t *turnHoverTracker) markMoved(key string) {
+	if t.moved[key] {
+		return
+	}
+	t.moved[key] = true
 	t.sync()
 }
 
 func (t *turnHoverTracker) clearRow(c *ui.Context, key string) {
-	if _, ok := t.rows[key]; !ok {
+	_, hasRow := t.rows[key]
+	_, hasMoved := t.moved[key]
+	if !hasRow && !hasMoved {
 		return
 	}
 	delete(t.rows, key)
+	delete(t.moved, key)
 	if c != nil {
 		// 因为 ui.OnCleanup 可能在渲染或列表重排期间同步执行，所以延后至 c.Post 回写悬停信号避免触发 OwnedWrites。
 		c.Post(t.sync)
@@ -516,7 +532,10 @@ func (t *turnHoverTracker) clearRow(c *ui.Context, key string) {
 
 func (t *turnHoverTracker) sync() {
 	next := -1
-	for _, turn := range t.rows {
+	for key, turn := range t.rows {
+		if !t.moved[key] {
+			continue
+		}
 		if turn > next {
 			next = turn
 		}
@@ -528,8 +547,27 @@ func bindTranscriptRowFocusHover(rowEl ui.Element, it state.TranscriptItem, hove
 	if hover != nil && it.Kind != state.ItemUser && it.Kind != state.ItemShowEarlier && it.Kind != state.ItemShowLater && it.Turn >= 0 {
 		c := ui.Current()
 		rowKey, turn := it.Key, it.Turn
+		var lastMods ui.Modifiers
+		var modsTracked bool
+		if c != nil {
+			lastMods = ui.Untrack(c.Modifiers)
+			modsTracked = true
+		}
 		rowEl.OnHover(func(in bool) {
 			hover.setRow(rowKey, turn, in)
+		})
+		// 与 ActionRow 一致：仅在真实指针移动（排除纯修饰键变化与滚动 rehover）后激活跨行悬停。
+		rowEl.OnPointerMove(func(_, _ float32) {
+			if c != nil {
+				curMods := ui.Untrack(c.Modifiers)
+				if modsTracked && curMods != lastMods {
+					lastMods = curMods
+					return
+				}
+				lastMods = curMods
+				modsTracked = true
+			}
+			hover.markMoved(rowKey)
 		})
 		ui.OnCleanup(func() {
 			hover.clearRow(c, rowKey)
