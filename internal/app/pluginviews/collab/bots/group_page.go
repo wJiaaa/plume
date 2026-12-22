@@ -203,9 +203,23 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 	key := entry.key
 	liveAtMount := entry.liveAtMount
 	reduced := theme.ReducedOf(theme.Reader())
-	// 已落定且放完追平的条目对 streamText/streamDone/isWaiting 短路；readEntry/sid 仍感知晚到会话 ID 供工具卡补挂。
+	// 已落定且放完追平的条目仅在会话 ID 尚未补齐时订阅 c.rev，拿到后缓存以消除 200 条重复查表。
 	entryFinalized := func() bool { return entry.hasMsg && entry.doneInDisplay() }
+	cachedSid := ""
+	knownSid := func() string {
+		if cachedSid != "" {
+			return cachedSid
+		}
+		if s := c.rowSessionID(itemID); s != "" {
+			cachedSid = s
+			return s
+		}
+		return ""
+	}
 	readEntry := func() *rowEntry {
+		if entryFinalized() && cachedSid != "" {
+			return entry
+		}
 		_ = c.rev.Get()
 		if cur, exists := c.rowEntryByID(itemID); exists {
 			return cur
@@ -213,8 +227,11 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 		return entry
 	}
 	sid := ui.NewMemo(func() string {
+		if s := knownSid(); entryFinalized() && s != "" {
+			return s
+		}
 		_ = c.rev.Get()
-		return c.rowSessionID(itemID)
+		return knownSid()
 	})
 	startedAt := ui.NewMemo(func() int64 {
 		return readEntry().startedAt

@@ -372,7 +372,21 @@ func (t *timeline) buildReplySeg(segID uint64) {
 	segKey := headKey + "-seg"
 	hovered := ui.NewSignal(false)
 	headFinalized := func() bool { return head.hasMsg && head.doneInDisplay() }
+	cachedHeadSid := ""
+	knownHeadSid := func() string {
+		if cachedHeadSid != "" {
+			return cachedHeadSid
+		}
+		if s := c.rowSessionID(segID); s != "" {
+			cachedHeadSid = s
+			return s
+		}
+		return ""
+	}
 	readHead := func() *rowEntry {
+		if headFinalized() && cachedHeadSid != "" {
+			return head
+		}
 		_ = c.rev.Get()
 		if cur, exists := c.rowEntryByID(segID); exists {
 			return cur
@@ -386,8 +400,11 @@ func (t *timeline) buildReplySeg(segID uint64) {
 		return c.isDisplayWaiting(segID, deps)
 	})
 	sid := ui.NewMemo(func() string {
+		if s := knownHeadSid(); headFinalized() && s != "" {
+			return s
+		}
 		_ = c.rev.Get()
-		return c.rowSessionID(segID)
+		return knownHeadSid()
 	})
 	live := func() memberLive { return deps.live(sid.Get()) }
 	bot := func() botRecord { return ws.readRecord(readHead().author) }
