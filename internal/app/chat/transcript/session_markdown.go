@@ -154,7 +154,10 @@ func (h *Host) finishingPace(sessionID, text string) *replyPace {
 func buildPacedStream(a *state.App, rp *replyPace, key string, opts *markdown.Options, stream func() string, done func() bool, settled *ui.Signal[bool]) {
 	c := ui.Current()
 	reducedPal := theme.ReducedOf(theme.Reader())
-	reduced := func() bool { return a.ReduceMotion() || reducedPal() }
+	reduced := func() bool {
+		rp := reducedPal()
+		return a.ReduceMotion() || rp
+	}
 	finished := func() bool { return done != nil && done() }
 	eval := func(now time.Time) (string, bool, bool, time.Time) {
 		raw, fin := ui.Untrack(stream), ui.Untrack(finished)
