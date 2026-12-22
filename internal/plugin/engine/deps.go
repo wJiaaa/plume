@@ -9,6 +9,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/agent/delivery"
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
@@ -71,6 +72,7 @@ type Deps struct {
 	Store       *session.Store
 	FileChanges *filechanges.Manager
 	ScratchMgr  *scratch.Manager
+	Telemetry   telemetry.Observer
 	DataDir     string
 
 	SessionAttachmentMediaNamespace string

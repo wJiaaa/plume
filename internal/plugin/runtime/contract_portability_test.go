@@ -695,6 +695,9 @@ func (d *portabilityExportDesktopOps) WriteClipboardImage(context.Context, strin
 func (d *portabilityExportDesktopOps) ExportMediaFile(context.Context, string, string, string, string) (capext.ExportFileResult, error) {
 	return capext.ExportFileResult{}, pluginapi.NewError(pluginapi.CodeUnsupported, "unused")
 }
+func (d *portabilityExportDesktopOps) SaveAsFile(context.Context, string, capext.SaveAsFileRequest) (capext.SaveAsFileResult, error) {
+	return capext.SaveAsFileResult{}, pluginapi.NewError(pluginapi.CodeUnsupported, "unused")
+}
 
 func buildUsagePortabilityDataset(t *testing.T, ctx context.Context) (*session.Store, []session.SpendRecord) {
 	t.Helper()

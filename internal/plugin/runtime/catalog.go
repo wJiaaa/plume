@@ -10,7 +10,7 @@ import (
 	pluginhost "plume/internal/plugin/host"
 )
 
-const hookForwardQueueSize = 64
+const hookForwardQueueSize = 256
 
 // PluginServiceConflict 描述单个外部插件在跨插件命名服务裁决中的冲突状态（纯值类型，不暴露内部宿主类型）。
 type PluginServiceConflict struct {
@@ -331,7 +331,11 @@ func (rt *Runtime) PublishLifecycle(ctx context.Context, ev pluginapi.HookEvent)
 	if err := ev.Validate(); err != nil {
 		return
 	}
-	if rt.obsHub != nil {
+	if ev.Name == pluginapi.EventSessionDeleted {
+		rt.telemetrySeq.Delete(ev.SessionID)
+	}
+	// 高频遥测事件受 CapTelemetryObserve 单独门控，不经 obsHub 泛洪至 observe="all" 的普通观察插件。
+	if rt.obsHub != nil && ev.Name != pluginapi.EventTelemetry {
 		rt.PublishObservationPayload(string(ev.Name), ev.SessionID, lifecycleObservationPayload{
 			SessionID: ev.SessionID,
 			EventID:   ev.EventID,

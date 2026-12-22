@@ -72,10 +72,10 @@ func InitExtensionsRuntime(s *state.App, h *Host, reg *agent.Registry) {
 
 	host := h.orEmpty()
 	cfg := toolsext.BundleConfig{
-		DataDir:     s.DataDir,
-		Scratch:     s.RT.Data.ScratchMgr,
-		Diagnostics: s.RT.Data.Diagnostics,
-		TrashFunc:   mygo.Shell.TrashItem,
+		DataDir:   s.DataDir,
+		Scratch:   s.RT.Data.ScratchMgr,
+		Observer:  s.RT.Ext.LazyTelemetryObserver(),
+		TrashFunc: mygo.Shell.TrashItem,
 		PluginsFn: func() []skills.PluginBundle {
 			out := mktStore.SkillPluginBundles()
 			if s.RT != nil && s.RT.Ext != nil && s.RT.Ext.PluginSkillSources != nil {

@@ -13,6 +13,26 @@ import (
 	"plume/internal/core/appearance/background"
 )
 
+// PluginOwnedRoots 返回指定插件经宿主分配的自有持久化数据目录与当前活跃实例隔离临时目录，供 files.export/save_as 精确放行。
+func (rt *Runtime) PluginOwnedRoots(pluginID string) []string {
+	if rt == nil {
+		return nil
+	}
+	pid := strings.TrimSpace(pluginID)
+	if pid == "" || pid == "." || pid == ".." || strings.ContainsAny(pid, `/\`) {
+		return nil
+	}
+	if rt.host != nil {
+		if dirs := rt.host.PluginOwnedDirs(pid); len(dirs) > 0 {
+			return dirs
+		}
+	}
+	if dir := strings.TrimSpace(rt.dataDir); dir != "" {
+		return []string{filepath.Join(dir, "plugin-data", pid)}
+	}
+	return nil
+}
+
 // VerifyGesture 复用宿主 pluginui.Manager 注入的单次消费手势登记表核验敏感操作手势令牌。
 func (rt *Runtime) VerifyGesture(pluginID, generation, surfaceID, actionKind, targetID, token string) bool {
 	if rt == nil {

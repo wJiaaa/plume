@@ -1,11 +1,11 @@
-// engine_eval.go 实现单条钩子输出评估、退出码 0/2/非零语义、Stop 3 次上限控制、提权与写 <dataDir> 安全护栏及诊断轨迹上报。
+// engine_eval.go 实现单条钩子输出评估、退出码 0/2/非零语义、Stop 3 次上限控制、提权与写 <dataDir> 安全护栏及遥测轨迹上报。
 package hooks
 
 import (
 	"maps"
 	"strings"
 
-	"plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/workspace"
 	"plume/internal/infra/redact"
 )
@@ -17,8 +17,8 @@ func (e *Engine) applyExecResult(
 	order int,
 	slot ContextInjectionSlot,
 	execRes ExecResult,
-) (pass diagnostics.HookPass, blockedNow bool, wantsStopContinue bool, stopWhy string) {
-	pass = diagnostics.HookPass{
+) (pass telemetry.HookPass, blockedNow bool, wantsStopContinue bool, stopWhy string) {
+	pass = telemetry.HookPass{
 		Plugin:  hookTracePlugin(cand),
 		Order:   order,
 		Outcome: "next",
@@ -129,7 +129,7 @@ func (e *Engine) applyExecResult(
 func applyEventDecision(
 	res *DispatchResult,
 	rec *RunRecord,
-	pass *diagnostics.HookPass,
+	pass *telemetry.HookPass,
 	ev Event,
 	parsed ParsedOutput,
 ) (blockedNow bool, wantsStopContinue bool, stopWhy string) {
@@ -259,15 +259,19 @@ func enforceApprovalGuard(res *DispatchResult, guard ApprovalGuard) {
 	}
 }
 
-func (e *Engine) emitTrace(in DispatchInput, layers []diagnostics.HookPass, stopped bool) {
+func (e *Engine) emitTrace(in DispatchInput, layers []telemetry.HookPass, stopped bool) {
 	if len(layers) == 0 {
+		return
+	}
+	obsActive := e.observer != nil && e.observer.Enabled()
+	if e.onTrace == nil && !obsActive {
 		return
 	}
 	trace := BuildDiagnosticTrace(in.Event, layers, stopped)
 	if e.onTrace != nil {
 		e.onTrace(in.SessionID, in.CallID, in.RequestID, trace)
 	}
-	if e.observer != nil {
+	if obsActive {
 		e.observer.RecordHookTrace(in.SessionID, in.CallID, in.RequestID, trace)
 	}
 }

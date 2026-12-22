@@ -14,13 +14,13 @@ import (
 	"time"
 
 	"plume/internal/core/agent"
-	"plume/internal/core/agent/runtime/diagnostics"
 	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/lsp"
 	lsptransport "plume/internal/core/agent/runtime/lsp/transport"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/oauth"
 	mcptransport "plume/internal/core/agent/runtime/mcp/transport"
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/agent/tools/ext"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -373,7 +373,7 @@ func (f *fakeHookExecutor) Calls() []hooks.ExecRequest {
 	return out
 }
 
-// captureObserver 收集 HookTraceEntry 与 Observation，验证诊断轨迹链路。
+// captureObserver 收集 HookTrace 与 Event，验证遥测轨迹链路。
 type captureObserver struct {
 	mu     sync.Mutex
 	traces []capturedTrace
@@ -383,12 +383,12 @@ type capturedTrace struct {
 	SessionID string
 	CallID    string
 	RequestID string
-	Trace     diagnostics.HookTraceEntry
+	Trace     telemetry.HookTrace
 }
 
-func (c *captureObserver) RecordObservation(diagnostics.Observation)              {}
-func (c *captureObserver) RecordRequest(diagnostics.Observation, any, any, []any) {}
-func (c *captureObserver) RecordHookTrace(sid, callID, reqID string, t diagnostics.HookTraceEntry) {
+func (c *captureObserver) Enabled() bool          { return true }
+func (c *captureObserver) Record(telemetry.Event) {}
+func (c *captureObserver) RecordHookTrace(sid, callID, reqID string, t telemetry.HookTrace) {
 	c.mu.Lock()
 	c.traces = append(c.traces, capturedTrace{SessionID: sid, CallID: callID, RequestID: reqID, Trace: t})
 	c.mu.Unlock()

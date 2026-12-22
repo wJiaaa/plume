@@ -46,13 +46,11 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 	filesHint := "Ctrl+P"
 	termHint := "Ctrl+`"
 	tasksHint := "Ctrl+J"
-	traceHint := "Ctrl+L"
 	if mac {
 		gitHint = "⌘⇧R"
 		filesHint = "⌘P"
 		termHint = "⌃`"
 		tasksHint = "⌘J"
-		traceHint = "⌘L"
 	}
 	return []panelCatalogEntry{
 		{
@@ -96,16 +94,6 @@ func listedPanelCatalog(m locales.Messages) []panelCatalogEntry {
 			multiple:     false,
 			available:    func(ctx stateplugins.PanelAvailabilityContext) bool { return ctx.Session || ctx.ScopeSessions },
 		},
-		{
-			kind:         state.PanelTrace,
-			title:        m.PanelTraceTitle(),
-			description:  m.PanelTraceDesc(),
-			icon:         icons.History,
-			shortcutHint: traceHint,
-			tailKey:      ui.KeyL,
-			multiple:     false,
-			available:    func(ctx stateplugins.PanelAvailabilityContext) bool { return ctx.Session },
-		},
 	}
 }
 
@@ -132,8 +120,6 @@ func (c *Controller) TabLabelFor(ref statewf.PanelTabRef, m locales.Messages) st
 		return plan.TabLabel(plh, ref.ID, m)
 	case state.PanelTasks:
 		return m.PanelTasksTitle()
-	case state.PanelTrace:
-		return m.PanelTraceTitle()
 	case state.PanelTerminal, "":
 		var th *terminal.Host
 		if c != nil && c.host != nil {
@@ -164,8 +150,6 @@ func (c *Controller) TabIconFor(ref statewf.PanelTabRef) *ui.SVG {
 		return icons.FileText
 	case state.PanelTasks:
 		return icons.ListTodo
-	case state.PanelTrace:
-		return icons.History
 	case state.PanelTerminal, "":
 		return icons.SquareTerminal
 	default:

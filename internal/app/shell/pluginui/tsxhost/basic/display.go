@@ -53,10 +53,24 @@ type plumeMarkdownProps struct {
 }
 
 type plumeScrollViewProps struct {
-	Key         string  `json:"key,omitempty"`
-	Label       string  `json:"label,omitempty"`
-	TopInset    float64 `json:"topInset,omitempty"`
-	BottomInset float64 `json:"bottomInset,omitempty"`
+	Key          string    `json:"key,omitempty"`
+	Label        string    `json:"label,omitempty"`
+	TopInset     float64   `json:"topInset,omitempty"`
+	BottomInset  float64   `json:"bottomInset,omitempty"`
+	FollowBottom bool      `json:"followBottom,omitempty"`
+	OnScroll     func(any) `json:"onScroll,omitempty"`
+}
+
+type plumeScrollEvent struct {
+	DX   float64 `json:"dx"`
+	DY   float64 `json:"dy"`
+	Y    float64 `json:"y"`
+	MaxY float64 `json:"maxY"`
+}
+
+type scrollFollowSnap struct {
+	follow bool
+	maxY   float32
 }
 
 func mountPlumeBadge(p tsx.Props) {
@@ -349,14 +363,45 @@ func mountPlumeScrollView(p tsx.Props) {
 	topInset := float32(p.Float("topInset", 6))
 	bottomInset := float32(p.Float("bottomInset", 12))
 	scrollSt := ui.NewScrollState()
-	el := layout.NativeScroll(key, scrollSt, layout.NativeScrollOptions{
+	onScroll := p.Callback("onScroll")
+
+	opts := layout.NativeScrollOptions{
 		Label:       strings.TrimSpace(p.String("label")),
 		TopInset:    topInset,
 		BottomInset: func() float32 { return bottomInset },
-	}, func() {
+	}
+	if onScroll != nil {
+		opts.OnScrollEvent = func(ev ui.ScrollEvent) {
+			onScroll(plumeScrollEvent{
+				DX:   float64(ev.DX),
+				DY:   float64(ev.DY),
+				Y:    float64(ui.Untrack(scrollSt.Y)),
+				MaxY: float64(ui.Untrack(scrollSt.MaxY)),
+			})
+		}
+	}
+
+	el := layout.NativeScroll(key, scrollSt, opts, func() {
 		p.MountChildren()
 	})
-	p.ApplyCommon(el)
+	// 因为 ApplyCommon 会覆写 wrap.OnScroll、OnHover、OnPointerMove 与 Key 破坏 NativeScroll 物理与滚轮回调，
+	// 所以此处仅应用外部 style 属性。
+	p.ApplyStyle(el)
+
+	if p.Has("followBottom") {
+		followBottomFn := p.BoolFunc("followBottom", false)
+		// 通过 ui.Watch 在布局产出有效 MaxY 或跟底开关切换后再调用 ScrollTo，避免在构建期写状态。
+		ui.Watch(func() scrollFollowSnap {
+			return scrollFollowSnap{
+				follow: followBottomFn(),
+				maxY:   scrollSt.MaxY(),
+			}
+		}, func(cur, _ scrollFollowSnap) {
+			if cur.follow && cur.maxY > 0 {
+				scrollSt.ScrollTo(0, cur.maxY)
+			}
+		})
+	}
 }
 
 func parseCalloutColors(p theme.Palette, tone string) (accent, bg, border s.Color) {

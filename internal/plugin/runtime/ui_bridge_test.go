@@ -658,3 +658,20 @@ func TestSyncSubsystemsDispatchesManifestRulesOutsideSyncMu(t *testing.T) {
 		t.Fatalf("disable failed: %v", err)
 	}
 }
+
+func TestPluginOwnedRootsReturnsDataDirAndRejectsInvalidIDs(t *testing.T) {
+	dataDir := t.TempDir()
+	rt := NewWithConfig(pluginhost.Config{DataDir: dataDir, Launcher: noopAvailableLauncher{}}, nil)
+	defer rt.Close(context.Background())
+
+	roots := rt.PluginOwnedRoots("com.plumeai.trace")
+	wantData := filepath.Join(dataDir, "plugin-data", "com.plumeai.trace")
+	if len(roots) == 0 || roots[0] != wantData {
+		t.Fatalf("PluginOwnedRoots = %v, want first entry %q", roots, wantData)
+	}
+	for _, bad := range []string{"", ".", "..", "a/b", `a\b`} {
+		if got := rt.PluginOwnedRoots(bad); len(got) != 0 {
+			t.Fatalf("PluginOwnedRoots(%q) = %v, want empty", bad, got)
+		}
+	}
+}

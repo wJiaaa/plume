@@ -79,7 +79,7 @@ func isBuiltinPanelKind(kind state.PanelTabKind) bool {
 	switch kind {
 	case "", state.PanelStart, state.PanelTerminal, state.PanelFiles, state.PanelPreview,
 		state.PanelGit, state.PanelReview, state.PanelPlan,
-		state.PanelTasks, state.PanelTrace:
+		state.PanelTasks:
 		return true
 	default:
 		return false

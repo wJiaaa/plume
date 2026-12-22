@@ -1,0 +1,254 @@
+// telemetry_test.go 验证 Runtime.NewTelemetryObserver 订阅门控、按会话单调 seq、超限兜底裁剪、HookTrace 过滤与 PublishSessionTruncated。
+package pluginruntime
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	"plume/internal/core/agent/runtime/telemetry"
+	pluginhost "plume/internal/plugin/host"
+)
+
+func makeTelemetryReceiverStream(ch chan<- pluginapi.HookEvent, starts *atomic.Int32) func(context.Context, io.Reader, io.Writer) error {
+	return func(ctx context.Context, r io.Reader, w io.Writer) error {
+		if starts != nil {
+			starts.Add(1)
+		}
+		okTrue := true
+		br := bufio.NewReader(r)
+		for {
+			env, err := pluginapi.ReadFrame(br)
+			if err != nil {
+				return err
+			}
+			switch env.Op {
+			case pluginapi.OpHello:
+				req, derr := pluginapi.DecodeHelloRequest(env.Body)
+				if derr != nil {
+					return derr
+				}
+				raw, _ := json.Marshal(pluginapi.HelloResponse{
+					PluginID:       req.PluginID,
+					PluginVersion:  req.PluginVersion,
+					ManifestSHA256: req.ManifestSHA256,
+					Selected:       pluginapi.Version{Major: pluginapi.ProtocolVersion, Minor: 9},
+					Nonce:          req.Nonce,
+					Concurrency:    req.Concurrency,
+				})
+				if err := pluginapi.WriteFrame(w, pluginapi.Envelope{
+					V: pluginapi.ProtocolVersion, ID: env.ID, Kind: pluginapi.KindResponse, OK: &okTrue, Body: raw,
+				}); err != nil {
+					return err
+				}
+			case pluginapi.OpPing:
+				if err := pluginapi.WriteFrame(w, pluginapi.Envelope{
+					V: pluginapi.ProtocolVersion, ID: env.ID, Kind: pluginapi.KindResponse, OK: &okTrue, Body: json.RawMessage(`{}`),
+				}); err != nil {
+					return err
+				}
+			case pluginapi.OpToolCall:
+				raw, _ := json.Marshal(pluginapi.ToolResult{Content: "ok", Output: json.RawMessage(`{"ok":true}`)})
+				if err := pluginapi.WriteFrame(w, pluginapi.Envelope{
+					V: pluginapi.ProtocolVersion, ID: env.ID, Kind: pluginapi.KindResponse, OK: &okTrue, Body: raw,
+				}); err != nil {
+					return err
+				}
+			case pluginapi.OpShutdown:
+				_ = pluginapi.WriteFrame(w, pluginapi.Envelope{
+					V: pluginapi.ProtocolVersion, ID: env.ID, Kind: pluginapi.KindResponse, OK: &okTrue, Body: json.RawMessage(`{}`),
+				})
+				return nil
+			case pluginapi.OpHookEvent:
+				var ev pluginapi.HookEvent
+				if json.Unmarshal(env.Body, &ev) == nil && ch != nil {
+					ch <- ev
+				}
+				if env.Kind == pluginapi.KindRequest {
+					_ = pluginapi.WriteFrame(w, pluginapi.Envelope{
+						V: pluginapi.ProtocolVersion, ID: env.ID, Kind: pluginapi.KindResponse, OK: &okTrue, Body: json.RawMessage(`{}`),
+					})
+				}
+			}
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+		}
+	}
+}
+
+func TestRuntimeTelemetryObserverSeqTruncationAndOversizedFallback(t *testing.T) {
+	ctx := context.Background()
+	rt := NewWithConfig(pluginhost.Config{DataDir: t.TempDir()}, nil)
+	defer func() { _ = rt.Close(ctx) }()
+
+	obs := rt.NewTelemetryObserver()
+	if obs.Enabled() {
+		t.Fatal("observer must be disabled when no telemetry subscriber is ready")
+	}
+
+	hookCh := make(chan pluginapi.HookEvent, 16)
+	var starts atomic.Int32
+	if err := rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              "plume.trace-rx",
+			Version:         "1.0.0",
+			DisplayName:     "Trace Receiver",
+			API:             pluginapi.V2_9Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			Events: []pluginapi.EventHook{
+				pluginapi.EventTelemetry,
+				pluginapi.EventSessionTruncated,
+				pluginapi.EventSessionDeleted,
+			},
+			Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapTelemetryObserve, Reason: "observe telemetry"}},
+			Tools: []pluginapi.ToolDef{{
+				Name:        "wake",
+				Description: "wake receiver",
+				InputSchema: json.RawMessage(`{"type":"object"}`),
+			}},
+		},
+		RunStream: makeTelemetryReceiverStream(hookCh, &starts),
+	}); err != nil {
+		t.Fatalf("RegisterBuiltinContractPlugin: %v", err)
+	}
+	if err := rt.RefreshAndSync(ctx); err != nil {
+		t.Fatalf("RefreshAndSync: %v", err)
+	}
+
+	// 1. 休眠态下 observer 仍短路，PublishSessionTruncated 亦绝不冷启动插件。
+	if obs.Enabled() {
+		t.Fatal("dormant subscriber must keep observer disabled")
+	}
+	obs.Record(telemetry.Event{SessionID: "s1", At: 1000, Source: telemetry.SourceUser, Summary: "ignored"})
+	rt.PublishSessionTruncated(ctx, "s1", 1700000001000)
+	if starts.Load() != 0 {
+		t.Fatalf("telemetry/truncated must not cold-start dormant plugin, starts=%d", starts.Load())
+	}
+
+	// 2. 拉起插件至 Ready 态。
+	if _, err := rt.Host().Call(ctx, "plume.trace-rx/wake", json.RawMessage(`{}`)); err != nil {
+		t.Fatalf("wake receiver failed: %v", err)
+	}
+	if !obs.Enabled() {
+		t.Fatal("ready subscriber must enable telemetry observer")
+	}
+
+	readEvent := func() pluginapi.HookEvent {
+		t.Helper()
+		select {
+		case ev := <-hookCh:
+			return ev
+		case <-time.After(2 * time.Second):
+			t.Fatal("timed out waiting for hook event")
+			return pluginapi.HookEvent{}
+		}
+	}
+
+	// 3. 按会话分配单调 seq，且包含 EngineID / RequestMeta / Usage。
+	obs.Record(telemetry.Event{
+		SessionID: "s1",
+		EngineID:  "plume.default-harness",
+		At:        1700000000100,
+		Turn:      1,
+		Source:    telemetry.SourceRequest,
+		Status:    telemetry.StatusDone,
+		Summary:   "step 1 Bearer secret_token_12345678",
+		Provider:  "anthropic",
+		Model:     "claude-sonnet",
+		Usage:     &telemetry.UsageSnapshot{Input: 100, Output: 50, CostUSD: 0.01},
+		Request:   &telemetry.RequestMeta{MessageCount: 3, ToolCount: 2, ToolNames: []string{"read", "bash"}, StopReason: "end_turn"},
+	})
+	obs.Record(telemetry.Event{
+		SessionID: "s1",
+		EngineID:  "plume.default-harness",
+		At:        1700000000200,
+		Turn:      1,
+		Source:    telemetry.SourceAssistant,
+		Status:    telemetry.StatusDone,
+		Summary:   "reply",
+		Output:    "hello",
+	})
+
+	// 4. RecordHookTrace 过滤 step.end / context.compact / 空层，仅放行真实钩子轨迹。
+	obs.RecordHookTrace("s1", "c1", "r1", telemetry.HookTrace{Hook: "step.end", Layers: []telemetry.HookPass{{Plugin: "p1", Outcome: "next"}}})
+	obs.RecordHookTrace("s1", "c1", "r1", telemetry.HookTrace{Hook: "context.compact", Layers: []telemetry.HookPass{{Plugin: "p1", Outcome: "next"}}})
+	obs.RecordHookTrace("s1", "c1", "r1", telemetry.HookTrace{Hook: "tool.execute"})
+	obs.RecordHookTrace("s1", "c1", "r1", telemetry.HookTrace{
+		Hook:   "tool.execute",
+		Inner:  "ran",
+		Layers: []telemetry.HookPass{{Plugin: "hooks.user", Order: 1, Outcome: "next", ChangedInput: true}},
+	})
+
+	// 5. 超出 MaxPayloadBytes 的巨型事件触发兜底裁剪仍可合法解码。
+	obs.Record(telemetry.Event{
+		SessionID: "s1",
+		EngineID:  "codex",
+		At:        1700000000300,
+		Source:    telemetry.SourceToolResult,
+		Status:    telemetry.StatusDone,
+		Summary:   "huge tool output",
+		Input:     strings.Repeat("i", 160*1024),
+		Output:    strings.Repeat("o", 160*1024),
+		Detail:    strings.Repeat("d", 160*1024),
+	})
+
+	ev1, err := pluginapi.DecodeTelemetryEvent(readEvent())
+	if err != nil {
+		t.Fatalf("DecodeTelemetryEvent #1: %v", err)
+	}
+	if ev1.Seq != 1 || ev1.EngineID != "plume.default-harness" || ev1.Request == nil || ev1.Request.ToolCount != 2 {
+		t.Fatalf("unexpected telemetry event #1: %+v", ev1)
+	}
+	if strings.Contains(ev1.Summary, "secret_token_12345678") {
+		t.Fatalf("telemetry summary was not redacted: %q", ev1.Summary)
+	}
+
+	ev2, err := pluginapi.DecodeTelemetryEvent(readEvent())
+	if err != nil || ev2.Seq != 2 || ev2.Source != pluginapi.TelemetrySourceAssistant {
+		t.Fatalf("unexpected telemetry event #2: ev=%+v err=%v", ev2, err)
+	}
+
+	ev3, err := pluginapi.DecodeTelemetryEvent(readEvent())
+	if err != nil || ev3.Seq != 3 || ev3.Source != pluginapi.TelemetrySourceHook || ev3.HookTrace == nil || ev3.HookTrace.Hook != "tool.execute" {
+		t.Fatalf("unexpected hook telemetry event #3: ev=%+v err=%v", ev3, err)
+	}
+
+	rawEv4 := readEvent()
+	if len(rawEv4.Payload) > pluginapi.MaxPayloadBytes {
+		t.Fatalf("oversized telemetry payload was not trimmed: len=%d", len(rawEv4.Payload))
+	}
+	ev4, err := pluginapi.DecodeTelemetryEvent(rawEv4)
+	if err != nil || ev4.Seq != 4 || ev4.EngineID != "codex" {
+		t.Fatalf("unexpected trimmed telemetry event #4: ev=%+v err=%v", ev4, err)
+	}
+
+	// 6. PublishSessionTruncated 正确编码 CutoffMs。
+	rt.PublishSessionTruncated(ctx, "s1", 1700000009999)
+	truncHook := readEvent()
+	truncPayload, err := pluginapi.DecodeSessionTruncatedPayload(truncHook)
+	if err != nil || truncPayload.CutoffMs != 1700000009999 {
+		t.Fatalf("DecodeSessionTruncatedPayload failed: got=%+v err=%v", truncPayload, err)
+	}
+
+	// 7. session.deleted 必须清理该会话的 seq 计数器，后续同 ID 重建从 seq=1 起步。
+	rt.PublishLifecycle(ctx, pluginapi.HookEvent{Name: pluginapi.EventSessionDeleted, SessionID: "s1"})
+	delHook := readEvent()
+	if delHook.Name != pluginapi.EventSessionDeleted {
+		t.Fatalf("expected session.deleted event, got %+v", delHook)
+	}
+	obs.Record(telemetry.Event{SessionID: "s1", At: 1700000010000, Source: telemetry.SourceUser, Summary: "reborn"})
+	reborn, err := pluginapi.DecodeTelemetryEvent(readEvent())
+	if err != nil || reborn.Seq != 1 {
+		t.Fatalf("expected seq reset to 1 after session.deleted cleanup, got ev=%+v err=%v", reborn, err)
+	}
+}

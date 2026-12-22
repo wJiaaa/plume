@@ -65,6 +65,11 @@ func (h *Host) Capability(ctx context.Context, capability pluginapi.Capability, 
 	switch capability {
 	case pluginapi.CapHumanRequest, pluginapi.CapScreenCapture:
 		budgetMs = defaultHumanRequestBudget
+	case pluginapi.CapFilesExport:
+		// 因为 save_as 弹出系统另存为对话框需等待用户浏览选路径，所以分配人工交互长超时预算。
+		if action == "save_as" {
+			budgetMs = defaultHumanRequestBudget
+		}
 	case pluginapi.CapApprovalRequest:
 		budgetMs = defaultApprovalRequestBudget
 	case pluginapi.CapWebPreview:

@@ -291,7 +291,7 @@ func decodeCapabilityGrantNode(n *strictjson.Node) (CapabilityGrant, error) {
 func decodeUISlotNode(n *strictjson.Node) (UISlotDecl, error) {
 	req := []string{"kind", "id"}
 	opt := []string{
-		"title", "description", "locales", "entry", "presentation", "icon", "pageId", "modalSlotId",
+		"title", "description", "locales", "entry", "presentation", "icon", "shortcut", "pageId", "modalSlotId",
 		"extensions", "languages", "tools",
 		"order", "multiInstance", "toolbar",
 		"navPlacement", "defaultNavSlot", "settingsNavGroup",
@@ -309,6 +309,7 @@ func decodeUISlotNode(n *strictjson.Node) (UISlotDecl, error) {
 		Entry:            r.OptStr("entry"),
 		Presentation:     UISlotPresentation(r.OptStr("presentation")),
 		Icon:             r.OptStr("icon"),
+		Shortcut:         r.OptStr("shortcut"),
 		PageID:           r.OptStr("pageId"),
 		ModalSlotID:      r.OptStr("modalSlotId"),
 		Extensions:       r.OptStrs("extensions"),
@@ -328,6 +329,9 @@ func decodeUISlotNode(n *strictjson.Node) (UISlotDecl, error) {
 	}
 	if n.Get("presentation") != nil && s.Presentation == "" {
 		return UISlotDecl{}, fmt.Errorf("uiSlot %q presentation must not be empty when present", s.ID)
+	}
+	if n.Get("shortcut") != nil && s.Shortcut == "" {
+		return UISlotDecl{}, fmt.Errorf("uiSlot %q shortcut must not be empty when present", s.ID)
 	}
 	if ln := n.Get("locales"); ln != nil {
 		locales, err := decodeUISlotLocales(ln)
@@ -490,6 +494,7 @@ func (m Manifest) validateInner() error {
 			v.SearchHint(string(h.Root), h.Subpath, h.Glob, h.OS)
 		}
 	}
+	v.CheckEventCapabilities()
 	for _, s := range m.UISlots {
 		v.UISlot(
 			string(s.Kind), ValidUISlotKind(s.Kind),
@@ -499,6 +504,7 @@ func (m Manifest) validateInner() error {
 			string(s.NavPlacement), string(s.DefaultNavSlot), string(s.SettingsNavGroup),
 			s.ToolLine, s.Skin, s.ReplyTransform,
 		)
+		v.UISlotShortcut(string(s.Kind), s.ID, s.Shortcut)
 		v.Check(validateUISlotPresentation(s))
 		v.Check(validateUISlotText(s))
 	}

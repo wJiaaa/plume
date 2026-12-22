@@ -1,4 +1,4 @@
-// provider_compactions.go 实现环境卡片页脚「压缩记录」（compactions）分节提供器，点击后跳转调用轨迹面板。
+// provider_compactions.go 实现环境卡片页脚「压缩记录」（compactions）分节提供器，纯展示当前会话压缩次数统计。
 package registry
 
 import (
@@ -36,16 +36,10 @@ func (compactionsProvider) Build(ctx ProviderContext) environment.SectionSnapsho
 	snap.Label = untrackedSay(locales.EnvRegSectionCompactions)
 	snap.HasContent = true
 	snap.Render = func() {
-		var onClick func()
-		if ctx.OnOpenTrace != nil {
-			sid := ctx.Host.SessionID
-			onClick = func() { ctx.OnOpenTrace(sid) }
-		}
 		table.EnvironmentRow(table.EnvironmentRowSpec{
-			Key:     "env-compactions-row",
-			Icon:    ctx.icons().Compactions,
-			Title:   locales.EnvRegCompactionCount(ctx.CompactionCount),
-			OnClick: onClick,
+			Key:   "env-compactions-row",
+			Icon:  ctx.icons().Compactions,
+			Title: locales.EnvRegCompactionCount(ctx.CompactionCount),
 		})
 	}
 	return snap

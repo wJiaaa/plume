@@ -3,14 +3,17 @@ package screenhost
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -22,6 +25,7 @@ import (
 const (
 	exportDirsFileName     = "plugin-export-dirs.json"
 	maxExportDirsPerPlugin = 32
+	maxSaveAsFileBytes     = 64 << 20
 )
 
 // WriteClipboardText 将纯文本写入系统剪贴板。
@@ -156,6 +160,249 @@ func (s *Service) ExportFileBytes(_ context.Context, pluginID, rawDir, filename 
 		return capext.ExportFileResult{}, err
 	}
 	return capext.ExportFileResult{Path: dst, Size: int64(len(data))}, nil
+}
+
+// SaveAsFile 经原生「另存为」保存对话框将受控媒体、Base64 字节或插件自有目录文件原子落盘。
+// 严格按「手势一次性核验 → 安全文件名与白名单后缀 → 数据源/软链/自有根/64 MiB 校验 → 主线程保存框 → 非软链目标原子写盘」顺序执行。
+func (s *Service) SaveAsFile(ctx context.Context, pluginID string, req capext.SaveAsFileRequest) (capext.SaveAsFileResult, error) {
+	if s == nil {
+		return capext.SaveAsFileResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "screenhost unavailable")
+	}
+	pid := strings.TrimSpace(pluginID)
+	if pid == "" {
+		return capext.SaveAsFileResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "pluginId is required")
+	}
+	// ① 先核验并消费用户手势令牌，避免未授权调用探测文件存在性或弹窗骚扰。
+	if !s.verifyGesture(pid, req.GestureToken) {
+		return capext.SaveAsFileResult{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "save_as gesture verification failed")
+	}
+	// ② 校验安全文件名与扩展名白名单。
+	safeName, ext, err := validateSaveAsFilename(req.Filename)
+	if err != nil {
+		return capext.SaveAsFileResult{}, err
+	}
+	// ③ 校验数据源三选一与插件自有根/软链/大小边界。
+	data, sourcePath, err := s.prepareSaveAsSource(ctx, pid, req)
+	if err != nil {
+		return capext.SaveAsFileResult{}, err
+	}
+	// ④ 经主线程同步通道调用原生另存为保存对话框，同时监听 ctx 与 lifeCtx 防卡死。
+	extNoDot := strings.TrimPrefix(ext, ".")
+	opts := mygo.SaveDialogOptions{
+		Title:       strings.TrimSpace(req.Title),
+		DefaultPath: safeName,
+		Filters: []mygo.FileFilter{
+			{Name: strings.ToUpper(extNoDot), Extensions: []string{extNoDot}},
+		},
+	}
+	dst, err := s.runSaveFileDialog(ctx, opts)
+	if err != nil {
+		return capext.SaveAsFileResult{}, err
+	}
+	dst = strings.TrimSpace(dst)
+	if dst == "" {
+		return capext.SaveAsFileResult{Cancelled: true}, nil
+	}
+	// ⑤ 复核目标非符号链接/目录后通过 atomicfile.WritePrivate 原子落盘（0 B2 违规）。
+	dst = filepath.Clean(dst)
+	if strings.ContainsRune(dst, 0) {
+		return capext.SaveAsFileResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid save_as destination path")
+	}
+	if info, lerr := os.Lstat(dst); lerr == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return capext.SaveAsFileResult{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "refusing to overwrite symlink export target")
+		}
+		if info.IsDir() {
+			return capext.SaveAsFileResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "export target is a directory")
+		}
+	}
+	if sourcePath != "" {
+		// 因为用户操作保存对话框期间源文件可能变化，所以落盘前复检自有根、软链与大小边界后再读入。
+		data, err = s.readPluginOwnedSourceFile(pid, sourcePath)
+		if err != nil {
+			return capext.SaveAsFileResult{}, err
+		}
+	}
+	if err := atomicfile.WritePrivate(dst, data); err != nil {
+		return capext.SaveAsFileResult{}, err
+	}
+	return capext.SaveAsFileResult{Path: dst, Size: int64(len(data))}, nil
+}
+
+func (s *Service) prepareSaveAsSource(ctx context.Context, pid string, req capext.SaveAsFileRequest) ([]byte, string, error) {
+	mediaRef := strings.TrimSpace(req.MediaRef)
+	rawB64 := strings.TrimSpace(req.ContentBase64)
+	sourcePath := strings.TrimSpace(req.SourcePath)
+	sources := 0
+	if mediaRef != "" {
+		sources++
+	}
+	if rawB64 != "" {
+		sources++
+	}
+	if sourcePath != "" {
+		sources++
+	}
+	if sources != 1 {
+		return nil, "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "save_as requires exactly one of mediaRef, contentBase64, or sourcePath")
+	}
+	if mediaRef != "" {
+		if !strings.HasPrefix(mediaRef, "media://") {
+			return nil, "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "save_as requires media:// mediaRef")
+		}
+		if s.cfg.ReadMedia == nil {
+			return nil, "", pluginapi.NewError(pluginapi.CodeUnsupported, "media store unavailable")
+		}
+		_, raw, err := s.cfg.ReadMedia(ctx, mediaRef)
+		if err != nil {
+			return nil, "", err
+		}
+		if len(raw) == 0 {
+			return nil, "", pluginapi.NewError(pluginapi.CodeNotFound, "media asset is empty")
+		}
+		if len(raw) > maxSaveAsFileBytes {
+			return nil, "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "media asset exceeds 64 MiB limit")
+		}
+		return raw, "", nil
+	}
+	if rawB64 != "" {
+		raw, err := base64.StdEncoding.DecodeString(rawB64)
+		if err != nil || len(raw) == 0 {
+			return nil, "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "save_as requires valid non-empty contentBase64")
+		}
+		if len(raw) > maxSaveAsFileBytes {
+			return nil, "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "contentBase64 exceeds 64 MiB limit")
+		}
+		return raw, "", nil
+	}
+	if strings.ContainsRune(req.SourcePath, 0) {
+		return nil, "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid sourcePath")
+	}
+	if _, err := s.validatePluginOwnedSourceFile(pid, sourcePath); err != nil {
+		return nil, "", err
+	}
+	return nil, sourcePath, nil
+}
+
+func (s *Service) validatePluginOwnedSourceFile(pid, rawPath string) (string, error) {
+	if strings.ContainsRune(rawPath, 0) || !filepath.IsAbs(rawPath) {
+		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "sourcePath must be an absolute path")
+	}
+	cleanSrc := filepath.Clean(rawPath)
+	info, err := os.Lstat(cleanSrc)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return "", pluginapi.NewError(pluginapi.CodeNotFound, "sourcePath does not exist")
+		}
+		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "failed to stat sourcePath")
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "refusing to export symlink sourcePath")
+	}
+	if !info.Mode().IsRegular() {
+		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "sourcePath must be a regular file")
+	}
+	if info.Size() <= 0 {
+		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "sourcePath file is empty")
+	}
+	if info.Size() > maxSaveAsFileBytes {
+		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "sourcePath file exceeds 64 MiB limit")
+	}
+	realSrc, err := filepath.EvalSymlinks(cleanSrc)
+	if err != nil {
+		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "failed to resolve sourcePath")
+	}
+	realSrc = filepath.Clean(realSrc)
+	roots := s.resolvePluginOwnedRoots(pid)
+	for _, root := range roots {
+		if realSrc != root && isWithinDir(realSrc, root) {
+			return realSrc, nil
+		}
+	}
+	return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "sourcePath is outside plugin-owned directories")
+}
+
+func (s *Service) readPluginOwnedSourceFile(pid, rawPath string) ([]byte, error) {
+	realSrc, err := s.validatePluginOwnedSourceFile(pid, rawPath)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(realSrc)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sourcePath must be a regular file")
+	}
+	if fi.Size() <= 0 || fi.Size() > maxSaveAsFileBytes {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sourcePath file size out of allowed range")
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxSaveAsFileBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) == 0 || len(raw) > maxSaveAsFileBytes {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sourcePath file size out of allowed range")
+	}
+	return raw, nil
+}
+
+func (s *Service) resolvePluginOwnedRoots(pid string) []string {
+	if pid == "" || pid == "." || pid == ".." || strings.ContainsAny(pid, `/\`) {
+		return nil
+	}
+	var candidates []string
+	if s.cfg.ResolvePluginOwnedRoots != nil {
+		candidates = s.cfg.ResolvePluginOwnedRoots(pid)
+	} else if strings.TrimSpace(s.cfg.DataDir) != "" {
+		candidates = []string{filepath.Join(s.cfg.DataDir, "plugin-data", pid)}
+	}
+	roots := make([]string, 0, len(candidates))
+	for _, raw := range candidates {
+		dir := strings.TrimSpace(raw)
+		if dir == "" {
+			continue
+		}
+		if realRoot, err := resolveSafeDir(dir); err == nil {
+			roots = append(roots, realRoot)
+		}
+	}
+	return roots
+}
+
+func validateSaveAsFilename(raw string) (string, string, error) {
+	if !utf8.ValidString(raw) {
+		return "", "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid save_as filename")
+	}
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return "", "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "save_as filename contains control character")
+		}
+	}
+	name := strings.TrimSpace(raw)
+	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, `/\:<>|?*"`) || filepath.Base(name) != name {
+		return "", "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid save_as filename")
+	}
+	if strings.Trim(name, ". ") == "" {
+		return "", "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid save_as filename")
+	}
+	rawExt := filepath.Ext(name)
+	stem := strings.TrimSpace(strings.TrimSuffix(name, rawExt))
+	if stem == "" || strings.Trim(stem, ".") == "" {
+		return "", "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid save_as filename")
+	}
+	ext := strings.ToLower(rawExt)
+	switch ext {
+	case ".json", ".md", ".csv", ".tsv", ".txt", ".png", ".jpg", ".jpeg", ".webp":
+		return name, ext, nil
+	default:
+		return "", "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "unsupported save_as file extension")
+	}
 }
 
 func (s *Service) resolveAuthorizedExportDir(pluginID, rawDir string) (string, error) {

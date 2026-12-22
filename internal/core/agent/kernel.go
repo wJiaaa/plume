@@ -1,4 +1,4 @@
-// Package agent 提供 Plume 插件化微内核（*agent.Kernel）、工具注册表、6 大洋葱拦截钩子、审批护栏、脱敏诊断轨迹与纯数值费用账本。
+// Package agent 提供 Plume 插件化微内核（*agent.Kernel）、工具注册表、6 大洋葱拦截钩子、审批护栏、脱敏遥测观察与纯数值费用账本。
 // kernel.go 定义 Kernel 结构、构造入口、运行时句柄存取、工具上下文装配以及会话级状态生命周期管理。
 package agent
 
@@ -13,7 +13,7 @@ import (
 	"plume/internal/core/agent/guard"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/runtime/bgjobs"
-	"plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace/filechanges"
@@ -250,47 +250,21 @@ func (k *Kernel) Wakeups() *wakeups.Manager {
 	return k.rt.wakeups
 }
 
-// SetDiagnostics 注入脱敏诊断轨迹库；若尚未显式设置自定义 Observer，同步以其作为默认观察器。
-func (k *Kernel) SetDiagnostics(store *diagnostics.Store) {
-	k.alwaysMu.Lock()
-	k.rt.diagnostics = store
-	if k.rt.observer == nil && store != nil {
-		k.rt.observer = store
-	}
-	k.alwaysMu.Unlock()
-}
-
-// Diagnostics 返回当前挂载的脱敏诊断轨迹库。
-func (k *Kernel) Diagnostics() *diagnostics.Store {
-	if k == nil {
-		return nil
-	}
-	k.alwaysMu.Lock()
-	defer k.alwaysMu.Unlock()
-	return k.rt.diagnostics
-}
-
-// SetObserver 注入自定义诊断观察器（传 nil 则恢复回退至 Diagnostics）。
-func (k *Kernel) SetObserver(obs diagnostics.Observer) {
+// SetObserver 注入脱敏遥测观察器（传 nil 则关闭遥测上报）。
+func (k *Kernel) SetObserver(obs telemetry.Observer) {
 	k.alwaysMu.Lock()
 	k.rt.observer = obs
 	k.alwaysMu.Unlock()
 }
 
-// Observer 返回当前生效的诊断观察器（优先显式 Observer，否则回退 Diagnostics）。
-func (k *Kernel) Observer() diagnostics.Observer {
+// Observer 返回当前挂载的脱敏遥测观察器（未挂载时为 nil）。
+func (k *Kernel) Observer() telemetry.Observer {
 	if k == nil {
 		return nil
 	}
 	k.alwaysMu.Lock()
 	defer k.alwaysMu.Unlock()
-	if k.rt.observer != nil {
-		return k.rt.observer
-	}
-	if k.rt.diagnostics != nil {
-		return k.rt.diagnostics
-	}
-	return nil
+	return k.rt.observer
 }
 
 // SessionRepetitionWatch 返回指定会话的重复调用检测器；reset 为真时为新一轮用户输入清零计数。

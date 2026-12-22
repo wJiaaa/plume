@@ -13,7 +13,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/compaction"
 	"plume/internal/core/agent/prompt"
-	"plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
@@ -106,17 +106,18 @@ func (t *wave4bInputAwareTool) Execute(ctx context.Context, tc *agent.ToolContex
 
 type wave4bDiagCapture struct {
 	mu  sync.Mutex
-	obs []diagnostics.Observation
+	obs []telemetry.Event
 }
 
-func (c *wave4bDiagCapture) RecordObservation(o diagnostics.Observation) {
+func (c *wave4bDiagCapture) Enabled() bool { return true }
+
+func (c *wave4bDiagCapture) Record(o telemetry.Event) {
 	c.mu.Lock()
 	c.obs = append(c.obs, o)
 	c.mu.Unlock()
 }
-func (c *wave4bDiagCapture) RecordRequest(diagnostics.Observation, any, any, []any) {}
-func (c *wave4bDiagCapture) RecordHookTrace(string, string, string, diagnostics.HookTraceEntry) {
-}
+
+func (c *wave4bDiagCapture) RecordHookTrace(string, string, string, telemetry.HookTrace) {}
 
 func TestSendTurnGeneratesTurnIDAndOrdersSessionStartBeforeUserPromptSubmit(t *testing.T) {
 	ctx := context.Background()
@@ -334,7 +335,7 @@ func TestSendTurnUpdatedToolInputPropagatesToAfterToolObserveApproveAndRepWatch(
 	}
 	toolResInputs := 0
 	for _, o := range obs.obs {
-		if o.Source == diagnostics.SourceToolResult && strings.Contains(o.Input, "rewritten-") {
+		if o.Source == telemetry.SourceToolResult && strings.Contains(o.Input, "rewritten-") {
 			toolResInputs++
 		}
 	}

@@ -190,12 +190,6 @@ func (a *view) environmentProviderCtx(
 			}
 		}
 	}
-	ctx.OnOpenTrace = func(targetSID string) {
-		if a.host.OpenTracePanel != nil {
-			a.host.OpenTracePanel(targetSID)
-			a.focusMainWindowIf(fromPopout)
-		}
-	}
 	return ctx
 }
 
@@ -320,7 +314,6 @@ func (a *view) buildOverviewPluginEntries(loc string, m locales.Messages, plugSn
 			}
 		}
 		addBuiltIn(state.PanelTasks, "后台任务", "Background Tasks", icons.Activity)
-		addBuiltIn(state.PanelTrace, "执行轨迹", "Execution Trace", icons.History)
 	}
 	if a.host.OpenRailPage != nil {
 		for _, raw := range plugSnap.RailPages {

@@ -246,10 +246,10 @@ func TestPopoutHeaderMenuLightboxAndConfirmDialogsIsolatedAndCleaned(t *testing.
 	}
 	swTester.Frame()
 	h.tester.Frame()
-	if !swTester.HasText(m.SessionMenuRename()) || !swTester.HasText(m.SessionMenuViewTrace()) {
+	if !swTester.HasText(m.SessionMenuRename()) || !swTester.HasText(m.SessionMenuExportMarkdown()) {
 		t.Fatalf("独立窗顶栏菜单应展开完整操作项，texts=%v", swTester.Texts())
 	}
-	if h.tester.HasText(m.SessionMenuViewTrace()) {
+	if h.tester.HasText(m.SessionMenuExportMarkdown()) {
 		t.Fatalf("独立窗顶栏会话菜单不得串弹到主窗，main texts=%v", h.tester.Texts())
 	}
 
@@ -333,25 +333,12 @@ func TestPopoutMainPanelActionsFocusMainWindow(t *testing.T) {
 
 	m := locales.In("zh-Hans")
 
-	// 1. 独立窗顶栏菜单点击「查看诊断轨迹」，应在主窗打开面板并唤起主窗。
-	if err := swTester.Click(m.SidebarSessionActions()); err != nil {
-		t.Fatalf("点击顶栏更多菜单失败：%v", err)
-	}
-	swTester.Frame()
-	if err := swTester.Click(m.SessionMenuViewTrace()); err != nil {
-		t.Fatalf("点击查看诊断轨迹失败：%v", err)
-	}
-	swTester.Frame()
-	if focusCalls != 1 {
-		t.Fatalf("独立窗点击查看轨迹应唤起主窗口 1 次，got=%d", focusCalls)
-	}
-
-	// 2. 独立窗失败卡片点击「去设置」，应打开主窗设置并再次唤起主窗。
+	// 独立窗失败卡片点击「去设置」，应打开主窗设置并唤起主窗。
 	if err := swTester.Click(m.ChatGoToSettings()); err != nil {
 		t.Fatalf("点击失败卡片设置入口失败：%v", err)
 	}
 	swTester.Frame()
-	if !h.app.Settings.SettingsOpen || focusCalls != 2 {
+	if !h.app.Settings.SettingsOpen || focusCalls != 1 {
 		t.Fatalf("独立窗点击失败卡设置按钮应打开设置并唤起主窗：settings=%v focusCalls=%d", h.app.Settings.SettingsOpen, focusCalls)
 	}
 }

@@ -300,3 +300,81 @@ func TestMatchToolCardLowercaseFallbackForExternalAgentAlias(t *testing.T) {
 		t.Fatal("matchToolCard must match uppercase Agent alias against lowercase manifest declaration")
 	}
 }
+
+func TestNewActivePluginGestureVerifierAllSurfaces(t *testing.T) {
+	now := time.Now()
+	mgr := NewManager(ManagerConfig{})
+	mgr.nowFn = func() time.Time { return now }
+	t.Cleanup(mgr.Close)
+
+	activeGen := map[string]string{
+		"com.demo.trace": "inst:com.demo.trace:1",
+		"com.other.plug": "inst:com.other.plug:1",
+	}
+	verify := mgr.NewActivePluginGestureVerifier(func(pluginID string) (string, bool) {
+		g, ok := activeGen[pluginID]
+		return g, ok
+	})
+
+	// 1. 声明式手势：同插件匹配活跃代际一次性通过，重放与跨插件均拒绝。
+	declTok, err := mgr.IssueDeclarativeGesture("com.demo.trace", "inst:com.demo.trace:1", "", "save_as", "")
+	if err != nil {
+		t.Fatalf("IssueDeclarativeGesture: %v", err)
+	}
+	if verify("com.other.plug", declTok) {
+		t.Fatal("cross-plugin gesture verification must fail")
+	}
+	if !verify("com.demo.trace", declTok) {
+		t.Fatal("active-generation declarative gesture must pass")
+	}
+	if verify("com.demo.trace", declTok) {
+		t.Fatal("replayed gesture token must fail")
+	}
+
+	// 2. TSX 表面手势：需活跃挂载且 mountSeq 匹配，卸载或切代际后立即拒绝。
+	tsxMounted := true
+	tsxSeq := uint64(9)
+	mgr.tsxHooks.Store(&tsxManagerHooks{
+		identity: func(surfaceID string) (string, string, uint64, pluginapi.UISlotKind, bool) {
+			if surfaceID != "ext:com.demo.trace:trace" || !tsxMounted {
+				return "", "", 0, "", false
+			}
+			return "com.demo.trace", "inst:com.demo.trace:1", tsxSeq, pluginapi.UISlotPanel, true
+		},
+	})
+	tsxTok, err := mgr.IssueTSXGesture("com.demo.trace", "inst:com.demo.trace:1", "ext:com.demo.trace:trace", 9, "export", "")
+	if err != nil {
+		t.Fatalf("IssueTSXGesture: %v", err)
+	}
+	tsxMounted = false
+	if verify("com.demo.trace", tsxTok) {
+		t.Fatal("unmounted TSX surface gesture must fail")
+	}
+	tsxMounted = true
+	if !verify("com.demo.trace", tsxTok) {
+		t.Fatal("mounted TSX surface gesture must pass")
+	}
+	if verify("com.demo.trace", tsxTok) {
+		t.Fatal("replayed TSX gesture must fail")
+	}
+
+	// 3. 实例重启代际切换后，旧代际令牌被拒绝。
+	staleTok, err := mgr.IssueDeclarativeGesture("com.demo.trace", "inst:com.demo.trace:1", "", "save_as", "")
+	if err != nil {
+		t.Fatalf("IssueDeclarativeGesture stale: %v", err)
+	}
+	activeGen["com.demo.trace"] = "inst:com.demo.trace:2"
+	if verify("com.demo.trace", staleTok) {
+		t.Fatal("stale instance generation gesture must fail")
+	}
+
+	// 4. 过期令牌被拒绝。
+	expTok, err := mgr.IssueDeclarativeGesture("com.demo.trace", "inst:com.demo.trace:2", "", "save_as", "")
+	if err != nil {
+		t.Fatalf("IssueDeclarativeGesture expire: %v", err)
+	}
+	now = now.Add(gestureTokenTTL + time.Second)
+	if verify("com.demo.trace", expTok) {
+		t.Fatal("expired gesture token must fail")
+	}
+}

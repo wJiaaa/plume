@@ -12,7 +12,7 @@ import (
 
 var keySeq atomic.Uint64
 
-// Hooks 封装弹窗、右键菜单、快捷键容器与分栏拖拽组件回调宿主所需的最小窄钩子集合。
+// Hooks 封装弹窗、锚点浮层、右键菜单、快捷键容器与分栏拖拽组件回调宿主所需的最小窄钩子集合。
 type Hooks struct {
 	IsClosed         func() bool
 	MarkTrustedInput func()
@@ -54,10 +54,11 @@ func nextKey(prefix string) string {
 	return fmt.Sprintf("%s-%d", prefix, keySeq.Add(1))
 }
 
-// Register 向指定 tsx.App 注册 PlumeDialog、PlumeConfirmDialog、PlumeContextMenu、PlumeKeyScope 与 PlumeResizer。
+// Register 向指定 tsx.App 注册 PlumeDialog、PlumeConfirmDialog、PlumePopover、PlumeContextMenu、PlumeKeyScope 与 PlumeResizer。
 func Register(app *tsx.App, h Hooks) {
 	tsx.TypedComponent[plumeDialogProps](app, "PlumeDialog", func(p tsx.Props) { mountPlumeDialog(p, h) })
 	tsx.TypedComponent[plumeConfirmDialogProps](app, "PlumeConfirmDialog", func(p tsx.Props) { mountPlumeConfirmDialog(p, h) })
+	tsx.TypedComponent[plumePopoverProps](app, "PlumePopover", func(p tsx.Props) { mountPlumePopover(p, h) })
 	tsx.TypedComponent[plumeContextMenuProps](app, "PlumeContextMenu", func(p tsx.Props) { mountPlumeContextMenu(p, h) })
 	tsx.TypedComponent[plumeKeyScopeProps](app, "PlumeKeyScope", func(p tsx.Props) { mountPlumeKeyScope(p, h) })
 	tsx.TypedComponent[plumeResizerProps](app, "PlumeResizer", func(p tsx.Props) { mountPlumeResizer(p, h) })

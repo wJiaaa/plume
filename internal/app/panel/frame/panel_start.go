@@ -19,7 +19,7 @@ import (
 // isCoreFlatPanelKind 判定平铺在开始页顶部的核心快捷面板，其余第三方/扩展面板自动收纳进「插件 >」子菜单。
 func isCoreFlatPanelKind(kind state.PanelTabKind) bool {
 	switch kind {
-	case state.PanelGit, state.PanelFiles, state.PanelTerminal, state.PanelTasks, state.PanelTrace,
+	case state.PanelGit, state.PanelFiles, state.PanelTerminal, state.PanelTasks,
 		state.PanelTabKind("browser"), state.PanelTabKind("side-chat"),
 		state.PanelTabKind("subagents"), state.PanelTabKind("preview"),
 		state.PanelTabKind(stateprefs.CanonicalPanelKindSideChat),

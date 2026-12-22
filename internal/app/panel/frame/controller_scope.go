@@ -81,7 +81,6 @@ func (c *Controller) hydrateLayoutFromSaved(
 	scope statewf.PanelOwnerKey,
 	saved state.SavedPanelState,
 ) {
-	sid := scope.SessionID
 	wantActiveKey := c.normalizePanelKind(saved.ActiveKey)
 
 	type pendingMountEvent struct {
@@ -140,7 +139,7 @@ func (c *Controller) hydrateLayoutFromSaved(
 			continue
 		}
 
-		if kind == state.PanelTasks || kind == state.PanelTrace {
+		if kind == state.PanelTasks {
 			if existing, ok := findRefByKind(restored, kindStr); ok {
 				if matchesActiveKey(existing, explicitKey, kindStr, wantActiveKey) {
 					activeID = existing.ID
@@ -152,9 +151,6 @@ func (c *Controller) hydrateLayoutFromSaved(
 			ref := statewf.PanelTabRef{ID: tabID, Kind: kindStr, Owner: scope, Key: key}
 			usedKeys[key] = struct{}{}
 			c.tabShell[tabID] = &tabShellMeta{}
-			if kind == state.PanelTrace && sid != "" {
-				c.prepareRestoredTracePanel(sid)
-			}
 			restored = append(restored, ref)
 			if matchesActiveKey(ref, explicitKey, kindStr, wantActiveKey) {
 				activeID = ref.ID
@@ -394,7 +390,7 @@ func (c *Controller) PersistScope(sessionID string) {
 				RestoreBlob:    blob,
 			}
 			ok = true
-		} else if kind == state.PanelTasks || kind == state.PanelTrace {
+		} else if kind == state.PanelTasks {
 			if _, dup := seenKind[ref.Kind]; dup {
 				continue
 			}

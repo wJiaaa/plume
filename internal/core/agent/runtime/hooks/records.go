@@ -1,4 +1,4 @@
-// records.go 实现每会话 500 条内存环形运行记录、脱敏摘要与 diagnostics.HookTraceEntry 回调上报。
+// records.go 实现每会话 500 条内存环形运行记录、脱敏摘要与 telemetry.HookTrace 回调上报。
 package hooks
 
 import (
@@ -6,12 +6,12 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/infra/redact"
 )
 
-// TraceCallback 接收每次钩子管线执行生成的零敏感内容 HookTraceEntry（与 diagnostics.Observer.RecordHookTrace 签名一致）。
-type TraceCallback func(sessionID, callID, requestID string, trace diagnostics.HookTraceEntry)
+// TraceCallback 接收每次钩子管线执行生成的零敏感内容 HookTrace（与 telemetry.Observer.RecordHookTrace 签名一致）。
+type TraceCallback func(sessionID, callID, requestID string, trace telemetry.HookTrace)
 
 // RecordBuffer 维护按会话与全局各最多 MaxRunRecordsPerSession（500）条的线程安全环形记录。
 type RecordBuffer struct {
@@ -116,13 +116,13 @@ func appendRing(dst []RunRecord, item RunRecord, limit int) []RunRecord {
 	return dst
 }
 
-// BuildDiagnosticTrace 将一次事件管线的全部执行层映射为 diagnostics.HookTraceEntry（零敏感内容泄漏）。
-func BuildDiagnosticTrace(ev Event, layers []diagnostics.HookPass, stopped bool) diagnostics.HookTraceEntry {
+// BuildDiagnosticTrace 将一次事件管线的全部执行层映射为 telemetry.HookTrace（零敏感内容泄漏）。
+func BuildDiagnosticTrace(ev Event, layers []telemetry.HookPass, stopped bool) telemetry.HookTrace {
 	inner := "ran"
 	if stopped {
 		inner = "stopped"
 	}
-	return diagnostics.HookTraceEntry{
+	return telemetry.HookTrace{
 		Hook:   DiagnosticHookName(ev),
 		Layers: layers,
 		Inner:  inner,

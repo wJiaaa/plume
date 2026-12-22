@@ -30,7 +30,6 @@ type Host struct {
 	OnSessionArchivedOrDeleted   func(sessionID string, deleted, wasArchived bool)
 	OpenSessionWindow            func(sessionID string)
 	OpenSplitSession             func(sessionID string)
-	OpenTracePanel               func(sessionID string)
 	PublishSessionLifecycle      func(kind, sessionID, parentID, projectID, cwd string, deleted, archived bool)
 	ReloadSessions               func()
 	ResetActiveSession           func()

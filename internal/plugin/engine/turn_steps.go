@@ -13,6 +13,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/agent/delivery"
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -97,20 +98,21 @@ func (acc *TurnAcc) advanceStepLocked(ctx context.Context) func() {
 	acc.stepIdx++
 	acc.startedAt = time.Now().UnixMilli()
 	nextStep := acc.stepIdx
+	telPost := acc.stepTelemetryPostFn(snap, llm.StopToolUse, telemetry.StatusDone, "", nil)
 	if len(acc.pendingSteps) == 0 && snap.allToolsDone() {
 		// 中间步落盘失败不阻断后续流式输出，终态继续写回。
 		_, savedSeq, _ := acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
-		return func() {
+		return combinePostFns(telPost, func() {
 			if savedSeq >= 0 {
 				callIf2(acc.cb.OnStepSaved, snap.stepIdx, savedSeq)
 			}
 			callIf2(acc.cb.OnStepStart, nextStep, -1)
-		}
+		})
 	}
 	acc.pendingSteps = append(acc.pendingSteps, snap)
-	return func() {
+	return combinePostFns(telPost, func() {
 		callIf2(acc.cb.OnStepStart, nextStep, -1)
-	}
+	})
 }
 
 func (acc *TurnAcc) findPendingToolLocked(id string) *engineToolAcc {
@@ -213,12 +215,13 @@ func (acc *TurnAcc) applyCompactionEventLocked(ctx context.Context, ev pluginapi
 			acc.lastEstimate = &cp
 		}
 	}
-	return func() {
+	compPost := acc.compactionTelemetryPostFn(nowMs, status, errText)
+	return combinePostFns(compPost, func() {
 		if estPtr != nil {
 			callIf(acc.cb.OnContextEstimate, *estPtr)
 		}
 		callIf(acc.cb.OnCompaction, run)
-	}
+	})
 }
 
 // persistStepSnapLocked 对任意中断未完成的 tool_use 自动补齐合成 interrupted tool_result，
@@ -341,6 +344,7 @@ func (acc *TurnAcc) AcceptSteer(ctx context.Context, store *session.Store, sessi
 		acc.stepIdx++
 		acc.startedAt = time.Now().UnixMilli()
 		nextStep := acc.stepIdx
+		telPost := acc.stepTelemetryPostFn(snap, llm.StopToolUse, telemetry.StatusDone, "", nil)
 		savedSeq := -1
 		if len(acc.pendingSteps) == 0 && snap.allToolsDone() {
 			_, savedSeq, _ = acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
@@ -359,13 +363,13 @@ func (acc *TurnAcc) AcceptSteer(ctx context.Context, store *session.Store, sessi
 			UserSeq:        userSeq,
 			AnchorAfterSeq: anchorSeq,
 			PersistErr:     persistErr,
-			PostFn: func() {
+			PostFn: combinePostFns(telPost, func() {
 				if savedSeq >= 0 {
 					callIf2(onStepSaved, snap.stepIdx, savedSeq)
 				}
 				onSteered(item, userSeq)
 				callIf2(onStepStart, nextStep, -1)
-			},
+			}),
 		}
 	}
 	anchorSeq := acc.resolveAnchorSeqLocked(ctx, store, sessionID)
@@ -390,6 +394,7 @@ func (acc *TurnAcc) AcceptMidTurnDelivery(ctx context.Context, store *session.St
 		acc.stepIdx++
 		acc.startedAt = time.Now().UnixMilli()
 		nextStep := acc.stepIdx
+		telPost := acc.stepTelemetryPostFn(snap, llm.StopToolUse, telemetry.StatusDone, "", nil)
 		savedSeq := -1
 		if len(acc.pendingSteps) == 0 && snap.allToolsDone() {
 			_, savedSeq, _ = acc.persistStepSnapLocked(ctx, snap, llm.StopToolUse, "", nil, nil)
@@ -399,13 +404,13 @@ func (acc *TurnAcc) AcceptMidTurnDelivery(ctx context.Context, store *session.St
 		delivSeq := PersistMidTurnDeliveryMessage(ctx, store, sessionID, text, meta)
 		<-acc.sem
 		onStepSaved, onDelivery, onStepStart := acc.cb.OnStepSaved, acc.cb.OnDelivery, acc.cb.OnStepStart
-		return true, delivSeq, func() {
+		return true, delivSeq, combinePostFns(telPost, func() {
 			if savedSeq >= 0 {
 				callIf2(onStepSaved, snap.stepIdx, savedSeq)
 			}
 			onDelivery(text, meta, delivSeq)
 			callIf2(onStepStart, nextStep, -1)
-		}
+		})
 	}
 	delivSeq := PersistMidTurnDeliveryMessage(ctx, store, sessionID, text, meta)
 	<-acc.sem

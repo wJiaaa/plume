@@ -4,6 +4,7 @@ package pluginsdk
 import (
 	"context"
 	"encoding/json"
+	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
@@ -382,4 +383,47 @@ type FilesExportClient struct {
 func (c *FilesExportClient) Save(ctx context.Context, req FileExportRequest) (FileExportResult, error) {
 	var out FileExportResult
 	return out, c.host.callCapabilityJSON(ctx, pluginapi.CapFilesExport, "save", "", "", req, &out)
+}
+
+// FileSaveAsRequest 描述经系统「另存为」保存对话框导出文件的请求（files.export/save_as）。
+// MediaRef、ContentBase64 与 SourcePath 三者严格互斥且必须恰填其一：
+// 导出 media:// 媒体资源传 MediaRef；导出内存生成的 Base64 字节传 ContentBase64；
+// 导出插件沙箱或临时区既有文件传 SourcePath。交互场景应附带宿主签发的一次性 GestureToken。
+type FileSaveAsRequest struct {
+	Title         string `json:"title,omitempty"`
+	Filename      string `json:"filename,omitempty"`
+	GestureToken  string `json:"gestureToken,omitempty"`
+	MediaRef      string `json:"mediaRef,omitempty"`
+	ContentBase64 string `json:"contentBase64,omitempty"`
+	SourcePath    string `json:"sourcePath,omitempty"`
+}
+
+// FileSaveAsResult 描述「另存为」导出完成后的目标路径、写入字节数及用户取消标记。
+type FileSaveAsResult struct {
+	Path      string `json:"path,omitempty"`
+	Size      int64  `json:"size,omitempty"`
+	Cancelled bool   `json:"cancelled,omitempty"`
+}
+
+// SaveAs 弹出系统「另存为」保存对话框，将 MediaRef、ContentBase64 或 SourcePath 写入用户所选路径（files.export/save_as）。
+// MediaRef、ContentBase64 与 SourcePath 三者互斥且必须恰选其一；用户取消对话框时返回 Cancelled=true。
+func (c *FilesExportClient) SaveAs(ctx context.Context, req FileSaveAsRequest) (FileSaveAsResult, error) {
+	if c == nil || c.host == nil {
+		return FileSaveAsResult{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	sources := 0
+	if strings.TrimSpace(req.MediaRef) != "" {
+		sources++
+	}
+	if strings.TrimSpace(req.ContentBase64) != "" {
+		sources++
+	}
+	if strings.TrimSpace(req.SourcePath) != "" {
+		sources++
+	}
+	if sources != 1 {
+		return FileSaveAsResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "files.export save_as requires exactly one of mediaRef, contentBase64, or sourcePath")
+	}
+	var out FileSaveAsResult
+	return out, c.host.callCapabilityJSON(ctx, pluginapi.CapFilesExport, "save_as", "", "", req, &out)
 }

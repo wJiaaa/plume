@@ -1,4 +1,4 @@
-// step_observe.go 负责默认循环的脱敏诊断轨迹上报、步骤边界插话/协作保信消费、步数预算与 step.end 钩子结算。
+// step_observe.go 负责默认循环的脱敏遥测事件上报、步骤边界插话/协作保信消费、步数预算与 step.end 钩子结算。
 package harness
 
 import (
@@ -11,7 +11,7 @@ import (
 	"plume/internal/core/agent/compaction"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/guard"
-	"plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
@@ -29,10 +29,19 @@ type turnTraceState struct {
 
 func (h *DefaultHarness) beginTurnObservation(ctx context.Context, req *agent.TurnRequest) turnTraceState {
 	k := h.kernel
-	store := k.Store()
 	req.TurnID = agent.EnsureTurnID(req.TurnID)
-	turnNo := 1
-	if store != nil && req.SessionID != "" {
+	st := turnTraceState{
+		sessionID:  req.SessionID,
+		turnID:     req.TurnID,
+		turnNo:     1,
+		isTopLevel: k.IsTopLevelSession(ctx, *req),
+		startedAt:  time.Now().UnixMilli(),
+	}
+	obs := k.Observer()
+	if obs == nil || !obs.Enabled() || strings.TrimSpace(req.SessionID) == "" {
+		return st
+	}
+	if store := k.Store(); store != nil {
 		if msgs, err := store.Messages(ctx, req.SessionID); err == nil {
 			n := 0
 			for _, m := range msgs {
@@ -41,43 +50,47 @@ func (h *DefaultHarness) beginTurnObservation(ctx context.Context, req *agent.Tu
 				}
 			}
 			if n > 0 {
-				turnNo = n
+				st.turnNo = n
 			}
 		}
-	}
-	st := turnTraceState{
-		sessionID: req.SessionID, turnID: req.TurnID, turnNo: turnNo,
-		isTopLevel: k.IsTopLevelSession(ctx, *req), startedAt: time.Now().UnixMilli(),
-	}
-	obs := k.Observer()
-	if obs == nil || strings.TrimSpace(req.SessionID) == "" {
-		return st
 	}
 	summary := "turn start"
 	if req.Continue {
 		summary = "turn continue"
 	}
-	obs.RecordObservation(diagnostics.Observation{
-		SessionID: req.SessionID, At: st.startedAt, Source: diagnostics.SourceLifecycle,
-		Status: diagnostics.StatusRunning, Turn: turnNo, Summary: summary,
-		Detail: redact.Text("turnId=" + req.TurnID), StartedAt: st.startedAt,
+	obs.Record(telemetry.Event{
+		SessionID: req.SessionID,
+		EngineID:  DefaultHarnessID,
+		At:        st.startedAt,
+		Source:    telemetry.SourceLifecycle,
+		Status:    telemetry.StatusRunning,
+		Turn:      st.turnNo,
+		Summary:   summary,
+		Detail:    redact.Text("turnId=" + req.TurnID),
+		StartedAt: st.startedAt,
 	})
 	if !req.Continue && strings.TrimSpace(req.Text) != "" {
-		src, sum := diagnostics.SourceUser, "user message"
+		src, sum := telemetry.SourceUser, "user message"
 		if isBackgroundDeliveryPayload(req.Text) {
-			src, sum = diagnostics.SourceNotice, "background delivery"
+			src, sum = telemetry.SourceNotice, "background delivery"
 		}
-		obs.RecordObservation(diagnostics.Observation{
-			SessionID: req.SessionID, At: st.startedAt, Source: src,
-			Status: diagnostics.StatusDone, Turn: turnNo, Summary: sum,
-			Input: redact.Text(diagnostics.ClipText(req.Text, diagnostics.MaxSnippetRunes)),
+		obs.Record(telemetry.Event{
+			SessionID: req.SessionID,
+			EngineID:  DefaultHarnessID,
+			At:        st.startedAt,
+			Source:    src,
+			Status:    telemetry.StatusDone,
+			Turn:      st.turnNo,
+			Summary:   sum,
+			Input:     telemetry.SanitizeText(req.Text, telemetry.MaxSnippetRunes),
 		})
 	}
 	return st
 }
 
 func (h *DefaultHarness) wrapStepCallbacks(turn turnTraceState, step int, cb agent.TurnCallbacks) agent.TurnCallbacks {
-	if h.kernel.Observer() == nil || strings.TrimSpace(turn.sessionID) == "" {
+	obs := h.kernel.Observer()
+	if obs == nil || !obs.Enabled() || strings.TrimSpace(turn.sessionID) == "" {
 		return cb
 	}
 	wrapped := cb
@@ -92,18 +105,44 @@ func (h *DefaultHarness) wrapStepCallbacks(turn turnTraceState, step int, cb age
 }
 
 func (h *DefaultHarness) observeRetry(turn turnTraceState, step int, n llm.RetryNotice) {
+	obs := h.kernel.Observer()
+	if obs == nil || !obs.Enabled() {
+		return
+	}
 	reqID := fmt.Sprintf("%s-s%d", turn.turnID, step+1)
-	diagnostics.RecordRetry(
-		h.kernel.Observer(), turn.sessionID, turn.turnNo, time.Now().UnixMilli(),
-		reqID, string(n.Track), n.Attempt, n.MaxAttempts, n.Infinite, n.Delay.Milliseconds(), n.Reason, n.Detail,
-	)
+	telemetry.RecordRetry(obs, telemetry.RetryInput{
+		EngineID:    DefaultHarnessID,
+		SessionID:   turn.sessionID,
+		Turn:        turn.turnNo,
+		At:          time.Now().UnixMilli(),
+		RequestID:   reqID,
+		Track:       string(n.Track),
+		Attempt:     n.Attempt,
+		MaxAttempts: n.MaxAttempts,
+		Infinite:    n.Infinite,
+		DelayMs:     n.Delay.Milliseconds(),
+		Reason:      n.Reason,
+		Detail:      n.Detail,
+	})
 }
 
 func (h *DefaultHarness) observeCompaction(ev compaction.ProgressEvent) {
-	diagnostics.RecordCompaction(
-		h.kernel.Observer(), ev.SessionID, time.Now().UnixMilli(),
-		string(ev.Stage), ev.Via, ev.Reason, ev.Error, ev.Manual, ev.BeforeMsgs, ev.AfterMsgs,
-	)
+	obs := h.kernel.Observer()
+	if obs == nil || !obs.Enabled() {
+		return
+	}
+	telemetry.RecordCompaction(obs, telemetry.CompactionInput{
+		EngineID:   DefaultHarnessID,
+		SessionID:  ev.SessionID,
+		At:         time.Now().UnixMilli(),
+		Stage:      string(ev.Stage),
+		Via:        ev.Via,
+		Reason:     ev.Reason,
+		ErrText:    ev.Error,
+		Manual:     ev.Manual,
+		BeforeMsgs: ev.BeforeMsgs,
+		AfterMsgs:  ev.AfterMsgs,
+	})
 }
 
 func (h *DefaultHarness) observeModelStep(
@@ -116,18 +155,18 @@ func (h *DefaultHarness) observeModelStep(
 	modelErr, ctxErr error,
 ) {
 	obs := h.kernel.Observer()
-	if obs == nil || turn == nil || strings.TrimSpace(turn.sessionID) == "" {
+	if obs == nil || !obs.Enabled() || turn == nil || strings.TrimSpace(turn.sessionID) == "" {
 		return
 	}
 	finishedAt := reply.FinishedAt
 	if finishedAt <= 0 {
 		finishedAt = time.Now().UnixMilli()
 	}
-	status, detail := diagnostics.StatusDone, ""
+	status, detail := telemetry.StatusDone, ""
 	if ctxErr != nil && modelErr == nil {
-		status, detail = diagnostics.StatusInterrupted, redact.Text(ctxErr.Error())
+		status, detail = telemetry.StatusInterrupted, redact.Text(ctxErr.Error())
 	} else if modelErr != nil {
-		status, detail = diagnostics.StatusError, redact.Text(modelErr.Error())
+		status, detail = telemetry.StatusError, redact.Text(modelErr.Error())
 	}
 	provider, modelID := strings.TrimSpace(reply.Provider), strings.TrimSpace(reply.Model)
 	if provider == "" {
@@ -136,36 +175,66 @@ func (h *DefaultHarness) observeModelStep(
 	if modelID == "" {
 		modelID = strings.TrimSpace(req.ModelID)
 	}
-	var usageSnap *diagnostics.UsageSnapshot
+	var usageSnap *telemetry.UsageSnapshot
 	if reply.Usage != nil {
 		cost, _ := agent.ComputeSpendCost(*reply.Usage, req.Pricing)
-		usageSnap = &diagnostics.UsageSnapshot{
-			Input: max(0, reply.Usage.Input), Output: max(0, reply.Usage.Output),
-			CacheRead: max(0, reply.Usage.CacheRead), CacheWrite: max(0, reply.Usage.CacheWrite), CostUSD: cost,
+		usageSnap = &telemetry.UsageSnapshot{
+			Input:      max(0, reply.Usage.Input),
+			Output:     max(0, reply.Usage.Output),
+			CacheRead:  max(0, reply.Usage.CacheRead),
+			CacheWrite: max(0, reply.Usage.CacheWrite),
+			CostUSD:    cost,
 		}
 	}
 	reqID := fmt.Sprintf("%s-s%d", turn.turnID, step+1)
 	if strings.TrimSpace(prepared.System) != "" && prepared.System != turn.lastSystem {
 		turn.lastSystem = prepared.System
-		diagnostics.RecordSystem(obs, turn.sessionID, turn.turnNo, startedAt, reqID, prepared.System, len(prepared.Sections))
+		telemetry.RecordSystem(obs, DefaultHarnessID, turn.sessionID, turn.turnNo, startedAt, reqID, prepared.System, len(prepared.Sections))
 	}
-	msgAnys := make([]any, len(prepared.Messages))
-	for i := range prepared.Messages {
-		msgAnys[i] = prepared.Messages[i]
+	toolNames := make([]string, 0, len(prepared.Tools))
+	for _, td := range prepared.Tools {
+		if name := strings.TrimSpace(td.Name); name != "" {
+			toolNames = append(toolNames, name)
+		}
 	}
 	summary := fmt.Sprintf("request step %d (%d msgs, %d tools) -> %s",
 		step+1, len(prepared.Messages), len(prepared.Tools), string(reply.StopReason))
-	obsEntry := diagnostics.Observation{
-		SessionID: turn.sessionID, At: finishedAt, Source: diagnostics.SourceRequest, Status: status,
-		Turn: turn.turnNo, Summary: redact.Text(summary), Detail: detail,
-		RequestID: reqID, Provider: provider, Model: modelID,
-		StartedAt: startedAt, FinishedAt: finishedAt, DurationMs: max(int64(0), finishedAt-startedAt), Usage: usageSnap,
-	}
-	obs.RecordRequest(obsEntry, prepared.System, prepared.Tools, msgAnys)
+	telemetry.RecordRequestMeta(obs, telemetry.RequestEventInput{
+		EngineID:     DefaultHarnessID,
+		SessionID:    turn.sessionID,
+		Turn:         turn.turnNo,
+		RequestID:    reqID,
+		Provider:     provider,
+		Model:        modelID,
+		StartedAt:    startedAt,
+		FinishedAt:   finishedAt,
+		DurationMs:   max(int64(0), finishedAt-startedAt),
+		Status:       status,
+		Summary:      summary,
+		Detail:       detail,
+		Usage:        usageSnap,
+		MessageCount: len(prepared.Messages),
+		ToolCount:    len(prepared.Tools),
+		ToolNames:    toolNames,
+		StopReason:   string(reply.StopReason),
+	})
 	if thinking := replyThinkingText(reply); thinking != "" {
-		diagnostics.RecordThinking(obs, turn.sessionID, turn.turnNo, startedAt, finishedAt, reqID, provider, modelID, thinking)
+		telemetry.RecordThinking(obs, DefaultHarnessID, turn.sessionID, turn.turnNo, startedAt, finishedAt, reqID, provider, modelID, thinking)
 	}
-	diagnostics.RecordAssistant(obs, turn.sessionID, turn.turnNo, startedAt, finishedAt, reqID, provider, modelID, string(reply.StopReason), reply.Text(), status, detail)
+	telemetry.RecordAssistant(obs, telemetry.AssistantInput{
+		EngineID:   DefaultHarnessID,
+		SessionID:  turn.sessionID,
+		Turn:       turn.turnNo,
+		StartedAt:  startedAt,
+		FinishedAt: finishedAt,
+		RequestID:  reqID,
+		Provider:   provider,
+		Model:      modelID,
+		StopReason: string(reply.StopReason),
+		Text:       reply.Text(),
+		Status:     status,
+		ErrDetail:  detail,
+	})
 }
 
 func replyThinkingText(reply llm.Message) string {

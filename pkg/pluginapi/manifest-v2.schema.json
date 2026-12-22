@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:plume:pluginapi:v2:manifest",
-  "title": "Plume plugin manifest 2.5",
+  "title": "Plume plugin manifest 2.9",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -111,7 +111,9 @@
           "context.reset",
           "turn.finished",
           "alarm.fired",
-          "notification.clicked"
+          "notification.clicked",
+          "telemetry.event",
+          "session.truncated"
         ]
       }
     },
@@ -325,7 +327,7 @@
             "media.rw", "resources.register", "net.fetch", "system.trash",
             "ui.publish", "ui.host_action", "ui.notifications", "engine.list",
             "appearance.read", "appearance.write",
-            "provider.default_model", "mcp.external_manage", "alarms.manage",
+            "provider.default_model", "mcp.external_manage", "alarms.manage", "telemetry.observe",
             "global.shortcut", "screen.capture", "screen.pin", "clipboard.write", "files.export", "terminal.stream", "web.preview", "web.browser"
           ]
         },
@@ -388,6 +390,7 @@
         "entry": { "type": "string", "pattern": "^ui/.+\\.(html|tsx|ts)$" },
         "presentation": { "enum": ["html", "declarative", "tsx"] },
         "icon": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "shortcut": { "type": "string", "minLength": 5, "maxLength": 32 },
         "pageId": { "$ref": "#/$defs/tagName" },
         "modalSlotId": { "$ref": "#/$defs/tagName" },
         "extensions": { "type": "array", "maxItems": 32, "items": { "type": "string", "minLength": 1, "maxLength": 16 } },

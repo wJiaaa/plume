@@ -608,7 +608,7 @@ func (c *Controller) resolveKindMultiplicity(kind state.PanelTabKind, reqMultipl
 	case state.PanelTerminal, state.PanelPreview:
 		return true, statepluginsSpec{}, false
 	case state.PanelStart, state.PanelFiles, state.PanelGit, state.PanelPlan, state.PanelReview,
-		state.PanelTasks, state.PanelTrace, panelSkinStudioKind:
+		state.PanelTasks, panelSkinStudioKind:
 		return false, statepluginsSpec{}, false
 	default:
 		spec, ok := c.findPluginPanelSpec(string(kind), locales.In(currentLocale()))

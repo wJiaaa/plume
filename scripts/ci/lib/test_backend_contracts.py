@@ -138,16 +138,6 @@ import "os"
 func TouchEntry(p string) error { return os.WriteFile(p, nil, 0o644) }
 """,
         ),
-        (
-            "internal/app/panel/frame/diagnostics/trace_history.go",
-            """// Package diagnostics 提供用户另存导出轨迹能力。
-package diagnostics
-
-import "os"
-
-func ExportTrace(dst string, data []byte) error { return os.WriteFile(dst, data, 0o600) }
-""",
-        ),
     ]
     for rel, content in b2_whitelist_files:
         write_file(root, rel, content)

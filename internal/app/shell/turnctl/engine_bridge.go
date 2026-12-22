@@ -94,6 +94,11 @@ func (t *Controller) buildEngineDeps(store *session.Store) turnengine.Deps {
 	if rt.Collab != nil {
 		deps.TaskSink = rt.Collab.Tasks()
 	}
+	if rt.Ext != nil {
+		deps.Telemetry = rt.Ext.LazyTelemetryObserver()
+	} else if rt.Agent != nil {
+		deps.Telemetry = rt.Agent.Observer()
+	}
 	return deps
 }
 

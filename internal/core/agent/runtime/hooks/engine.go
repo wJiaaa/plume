@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/core/agent/runtime/telemetry"
 )
 
 // BypassReason 常量标识试图用 hook allow 绕过人工审批护栏时被拦截的具体原因。
@@ -17,11 +17,11 @@ const (
 	BypassReasonProtectedDataDir = "protected_data_dir_write_requires_human_approval"
 )
 
-// EngineConfig 配置钩子引擎的存储、执行器、超时策略与诊断回调。
+// EngineConfig 配置钩子引擎的存储、执行器、超时策略与遥测回调。
 type EngineConfig struct {
 	Store                *Store
 	Executor             CommandExecutor
-	Observer             diagnostics.Observer
+	Observer             telemetry.Observer
 	OnTrace              TraceCallback
 	MaxRecordsPerSession int
 	MaxStopContinuations int
@@ -29,11 +29,11 @@ type EngineConfig struct {
 	Clock                func() time.Time
 }
 
-// Engine 协调 9 大钩子事件的加载、匹配、信任校验、安全护栏、执行、环形记录与诊断轨迹上报。
+// Engine 协调 9 大钩子事件的加载、匹配、信任校验、安全护栏、执行、环形记录与遥测轨迹上报。
 type Engine struct {
 	store       *Store
 	executor    CommandExecutor
-	observer    diagnostics.Observer
+	observer    telemetry.Observer
 	onTrace     TraceCallback
 	records     *RecordBuffer
 	maxStop     int
@@ -202,7 +202,7 @@ func (e *Engine) Dispatch(ctx context.Context, in DispatchInput) (DispatchResult
 
 	target := MatchTarget(in)
 	slot := InjectionSlotFor(in.Event)
-	var traceLayers []diagnostics.HookPass
+	var traceLayers []telemetry.HookPass
 	stopRequested := false
 	stopReason := ""
 
@@ -216,7 +216,7 @@ func (e *Engine) Dispatch(ctx context.Context, in DispatchInput) (DispatchResult
 		matched, merr := Matches(in.Event, cand.Matcher, target)
 		if merr != nil {
 			res.Records = append(res.Records, e.appendSimpleRecord(cand, in, RunStatusFailed, -1, "", merr.Error(), false))
-			traceLayers = append(traceLayers, diagnostics.HookPass{Plugin: hookTracePlugin(cand), Order: idx, Outcome: "failed"})
+			traceLayers = append(traceLayers, telemetry.HookPass{Plugin: hookTracePlugin(cand), Order: idx, Outcome: "failed"})
 			continue
 		}
 		if !matched {
@@ -225,7 +225,7 @@ func (e *Engine) Dispatch(ctx context.Context, in DispatchInput) (DispatchResult
 		// 未信任的项目钩子绝不执行，仅记录一条 untrusted 拦截记录。
 		if cand.Scope == ScopeProject && cand.Trust != TrustApproved {
 			res.Records = append(res.Records, e.appendSimpleRecord(cand, in, RunStatusUntrusted, -1, "untrusted project hook blocked", "", false))
-			traceLayers = append(traceLayers, diagnostics.HookPass{Plugin: hookTracePlugin(cand), Order: idx, Outcome: "next"})
+			traceLayers = append(traceLayers, telemetry.HookPass{Plugin: hookTracePlugin(cand), Order: idx, Outcome: "next"})
 			continue
 		}
 		// 后台异步模式：不阻塞当前事件返回，在受控协程池里执行并落入运行记录。
@@ -233,7 +233,7 @@ func (e *Engine) Dispatch(ctx context.Context, in DispatchInput) (DispatchResult
 			if e.launchAsync(cand, in, stdinBytes) {
 				res.Records = append(res.Records, e.appendSimpleRecord(cand, in, RunStatusAsync, 0, "dispatched in background", "", true))
 			}
-			traceLayers = append(traceLayers, diagnostics.HookPass{Plugin: hookTracePlugin(cand), Order: idx, Outcome: "next"})
+			traceLayers = append(traceLayers, telemetry.HookPass{Plugin: hookTracePlugin(cand), Order: idx, Outcome: "next"})
 			continue
 		}
 

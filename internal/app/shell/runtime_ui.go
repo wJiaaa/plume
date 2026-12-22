@@ -53,7 +53,6 @@ func (a *app) hasMainNonSettingsOverlayOpen() bool {
 		a.AgentRuntime.Workflow.HasOpenPopover() ||
 		a.hasOpenPreviewTreePopover() || mainWin.EnvRuntime.HasOpenMenu() ||
 		(mainWin.ActivePluginRailPage != "" && a.extUI.HasRailPageOverlay(mainWin.ActivePluginRailPage)) ||
-		panelframe.HasDiagnosticsPopoverOpen(&a.App) ||
 		panelframe.HasDiagnosticsModalOpen(&a.App)
 }
 
@@ -154,7 +153,10 @@ func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
 			return mimeType, raw, err
 		},
 		WriteClipboardText: a.Host.WriteClipboardText, WriteClipboardImage: a.Host.WriteClipboardImage, OnShortcutTriggered: pluginRT.SendShortcutTriggered,
-		IssueGesture: a.pluginUIMgr.NewActivePluginGestureIssuer(pluginRT.InstanceGeneration),
+		IssueGesture:            a.pluginUIMgr.NewActivePluginGestureIssuer(pluginRT.InstanceGeneration),
+		SaveFileDialog:          a.Host.SaveFileDialog,
+		VerifyGesture:           a.pluginUIMgr.NewActivePluginGestureVerifier(pluginRT.InstanceGeneration),
+		ResolvePluginOwnedRoots: pluginRT.PluginOwnedRoots,
 	})
 	if a.MainWindow().OnboardingOpen {
 		a.screenHost.SetShortcutsSuspended(true)

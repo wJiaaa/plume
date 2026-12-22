@@ -1,10 +1,9 @@
-// tasks_subagent_history_test.go 回归测试后台任务单浏览器打开按钮、完整日志编辑器直开、子 Agent 合并与历史消息调用轨迹还原。
+// tasks_subagent_history_test.go 回归测试后台任务单浏览器打开按钮、完整日志编辑器直开与子 Agent 条目合并去重。
 package diagnostics
 
 import (
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -13,7 +12,6 @@ import (
 
 	statediag "plume/internal/app/state/diagnostics"
 	"plume/internal/core/agent/runtime/bgjobs"
-	corediag "plume/internal/core/agent/runtime/diagnostics"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -98,41 +96,7 @@ func TestTasksPanelSingleExternalOpenButtonAndFullLogOpenEditor(t *testing.T) {
 	assertNoReactiveIssues(t, tester)
 }
 
-func TestBuildHistoryObservationsAndSubagentMerge(t *testing.T) {
-	obs := BuildHistoryObservations("s-old", []HistoryMessage{
-		{Role: "user", SpokenText: "请检查 main.go\n第二行", Timestamp: 1000},
-		{
-			Role: "assistant", ThinkingText: "先读文件", Text: "正在查看",
-			Provider: "anthropic", Model: "claude-sonnet", StopReason: "tool_use",
-			StartedAt: 1010, FinishedAt: 1090,
-			Usage: &HistoryUsage{Input: 100, Output: 40},
-			Blocks: []HistoryBlock{{
-				Type: "tool_use", ID: "call-1", Name: "read_file", Input: `{"path":"main.go"}`,
-			}},
-		},
-		{
-			Role: "user", ToolResultOnly: true, Timestamp: 1120,
-			Blocks: []HistoryBlock{{
-				Type: "tool_result", ToolUseID: "call-1", Result: "package main", DurationMs: 12,
-			}},
-		},
-		{
-			Role: "assistant", Text: "检查完毕", StopReason: "stop", Timestamp: 1200,
-		},
-	})
-	entries := corediag.BuildEntries(obs)
-	if len(entries) != 6 {
-		t.Fatalf("应还原 6 条轨迹（user+thinking+assistant+tool_call+tool_result+assistant），got=%d (%+v)", len(entries), entries)
-	}
-	for _, e := range entries {
-		if e.Turn != 1 {
-			t.Fatalf("tool_result 不应切分轮次，条目 %s turn=%d", e.ID, e.Turn)
-		}
-	}
-	if entries[4].Source != corediag.SourceToolResult || entries[4].ToolName != "read_file" || !strings.Contains(entries[4].Output, "package main") {
-		t.Fatalf("工具结果应补齐工具名与输出：%+v", entries[4])
-	}
-
+func TestBuildSubagentItemsMergeAndDeduplicate(t *testing.T) {
 	now := time.Now()
 	subs := BuildSubagentItems(
 		[]ChildTaskSnapshot{{ID: "t1", ChildID: "c1", Title: "代码审阅", Status: "running", UpdatedAt: now}},

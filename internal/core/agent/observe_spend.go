@@ -9,7 +9,7 @@ import (
 
 	"plume/internal/core/agent/compaction"
 	"plume/internal/core/agent/runtime/bgjobs"
-	"plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
@@ -18,11 +18,10 @@ import (
 )
 
 type runtimeHandles struct {
-	bgJobs      *bgjobs.Manager
-	wakeups     *wakeups.Manager
-	diagnostics *diagnostics.Store
-	observer    diagnostics.Observer
-	lifecycle   TurnLifecycle
+	bgJobs    *bgjobs.Manager
+	wakeups   *wakeups.Manager
+	observer  telemetry.Observer
+	lifecycle TurnLifecycle
 }
 
 // LookupToolFor 按工具上下文所属会话、过滤规则与顶层资格查找可执行工具。
@@ -141,11 +140,7 @@ func (k *Kernel) populateRuntimeToolContext(tc *ToolContext, req *TurnRequest, i
 	tc.Scratch = k.scratchMgr
 	tc.BgJobs = k.rt.bgJobs
 	tc.Wakeups = k.rt.wakeups
-	tc.Diagnostics = k.rt.diagnostics
-	tc.observer = k.rt.observer
-	if tc.observer == nil && k.rt.diagnostics != nil {
-		tc.observer = k.rt.diagnostics
-	}
+	tc.Telemetry = k.rt.observer
 	k.alwaysMu.Unlock()
 
 	tc.TurnID = req.TurnID
@@ -167,9 +162,9 @@ func (k *Kernel) populateRuntimeToolContext(tc *ToolContext, req *TurnRequest, i
 	}
 }
 
-// RecordBackgroundDelivery 将后台命令完工、monitor 批次或定时唤醒送达事件脱敏记入诊断轨迹。
+// RecordBackgroundDelivery 将后台命令完工、monitor 批次或定时唤醒送达事件脱敏记入遥测流。
 func (k *Kernel) RecordBackgroundDelivery(sessionID, jobID, summary, detail string) {
-	diagnostics.RecordNotice(k.Observer(), sessionID, jobID, summary, detail)
+	telemetry.RecordNotice(k.Observer(), "", sessionID, jobID, summary, detail)
 }
 
 // ObserveToolStart 记录工具开始执行事件。
@@ -177,7 +172,14 @@ func (k *Kernel) ObserveToolStart(tc *ToolContext, call llm.Content, start time.
 	if tc == nil {
 		return
 	}
-	diagnostics.RecordToolCall(k.Observer(), tc.SessionID, call.Name, call.ID, string(call.Input), start.UnixMilli())
+	telemetry.RecordToolCall(k.Observer(), telemetry.ToolCallInput{
+		EngineID:  tc.EngineID,
+		SessionID: tc.SessionID,
+		ToolName:  call.Name,
+		CallID:    call.ID,
+		RawInput:  string(call.Input),
+		StartedAt: start.UnixMilli(),
+	})
 }
 
 // ObserveToolDone 记录工具完成结果事件。
@@ -185,45 +187,48 @@ func (k *Kernel) ObserveToolDone(tc *ToolContext, call, res llm.Content, start t
 	if tc == nil {
 		return
 	}
-	diagnostics.RecordToolResult(
-		k.Observer(),
-		tc.SessionID,
-		call.Name,
-		call.ID,
-		res.Status,
-		res.IsError,
-		res.Summary,
-		string(call.Input),
-		res.Result,
-		start.UnixMilli(),
-		res.DurationMs,
-	)
+	telemetry.RecordToolResult(k.Observer(), telemetry.ToolResultInput{
+		EngineID:   tc.EngineID,
+		SessionID:  tc.SessionID,
+		ToolName:   call.Name,
+		CallID:     call.ID,
+		ResStatus:  res.Status,
+		IsError:    res.IsError,
+		Summary:    res.Summary,
+		RawInput:   string(call.Input),
+		Output:     res.Result,
+		StartedAt:  start.UnixMilli(),
+		DurationMs: res.DurationMs,
+	})
 }
 
 func observeApproval(tc *ToolContext, req ApprovalRequest, granted bool, err error) {
 	if tc == nil {
 		return
 	}
-	diagnostics.RecordApproval(tc.observer, tc.SessionID, req.ToolName, req.CallID, req.Summary, granted, err)
+	telemetry.RecordApproval(tc.Telemetry, tc.EngineID, tc.SessionID, req.ToolName, req.CallID, req.Summary, granted, err)
 }
 
-// ObserveTurnEnd 记录本轮停机终态到脱敏诊断轨迹。
+// ObserveTurnEnd 记录本轮停机终态到脱敏遥测流。
 func (k *Kernel) ObserveTurnEnd(sessionID string, reason session.TurnStopReason, errMsg string) {
 	obs := k.Observer()
-	if obs == nil || strings.TrimSpace(sessionID) == "" {
+	if obs == nil || !obs.Enabled() || strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	status := diagnostics.StatusDone
+	status := telemetry.StatusDone
 	switch reason {
 	case session.StopReasonError, session.StopReasonStalled, session.StopReasonMaxTurns:
-		status = diagnostics.StatusError
+		status = telemetry.StatusError
 	case session.StopReasonAborted:
-		status = diagnostics.StatusInterrupted
+		status = telemetry.StatusInterrupted
 	}
-	obs.RecordObservation(diagnostics.Observation{
-		SessionID: sessionID, At: time.Now().UnixMilli(), Source: diagnostics.SourceLifecycle,
-		Status: status, Summary: redact.Text("turn end: " + string(reason)),
-		Detail: redact.Text(diagnostics.ClipText(errMsg, diagnostics.MaxSnippetRunes)),
+	obs.Record(telemetry.Event{
+		SessionID: sessionID,
+		At:        time.Now().UnixMilli(),
+		Source:    telemetry.SourceLifecycle,
+		Status:    status,
+		Summary:   redact.Text("turn end: " + string(reason)),
+		Detail:    telemetry.SanitizeText(errMsg, telemetry.MaxSnippetRunes),
 	})
 }
 

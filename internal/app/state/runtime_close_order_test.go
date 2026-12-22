@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	corediag "plume/internal/core/agent/runtime/diagnostics"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/storage/actor"
@@ -24,11 +23,6 @@ func TestRuntimeCloseOrderStrictFourStepsAndUnblocksCallUI(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 
-	diagStore, err := corediag.Open(filepath.Join(dataDir, "diagnostics.db"))
-	if err != nil {
-		t.Fatalf("open diagnostics store: %v", err)
-	}
-
 	// 构造永不消费的停泵调度器，复现主线程退出停泵后后台仍阻塞在 CallUI 的典型 AB-BA 死锁诱因。
 	unpumped := make(chan func(), 8)
 	rt := NewRuntime(RuntimeOptions{
@@ -36,7 +30,6 @@ func TestRuntimeCloseOrderStrictFourStepsAndUnblocksCallUI(t *testing.T) {
 		Store:    store,
 		Dispatch: func(fn func()) { unpumped <- fn },
 	})
-	rt.Data.Diagnostics = diagStore
 
 	var (
 		mu    sync.Mutex

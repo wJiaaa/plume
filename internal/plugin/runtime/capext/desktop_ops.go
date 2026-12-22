@@ -6,7 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
@@ -98,7 +100,25 @@ type ExportFileResult struct {
 	Size int64  `json:"size"`
 }
 
-// DesktopOps 抽象 v2.2 桌面快捷键、原生屏幕采集/贴图、剪贴板写入与受控目录导出能力。
+// SaveAsFileRequest 描述经系统「另存为」保存对话框导出文件的宿主请求。
+// MediaRef、ContentBase64 与 SourcePath 三者严格互斥且必须恰填其一。
+type SaveAsFileRequest struct {
+	Title         string `json:"title,omitempty"`
+	Filename      string `json:"filename,omitempty"`
+	GestureToken  string `json:"gestureToken,omitempty"`
+	MediaRef      string `json:"mediaRef,omitempty"`
+	ContentBase64 string `json:"contentBase64,omitempty"`
+	SourcePath    string `json:"sourcePath,omitempty"`
+}
+
+// SaveAsFileResult 描述原生「另存为」导出的目标路径、写入字节数及用户取消状态。
+type SaveAsFileResult struct {
+	Path      string `json:"path,omitempty"`
+	Size      int64  `json:"size,omitempty"`
+	Cancelled bool   `json:"cancelled,omitempty"`
+}
+
+// DesktopOps 抽象 v2 桌面快捷键、原生屏幕采集/贴图、剪贴板写入、受控目录导出与原生「另存为」导出能力。
 type DesktopOps interface {
 	RegisterShortcut(ctx context.Context, pluginID, id, accelerator string, instanceGen uint64) (ShortcutStatus, error)
 	UnregisterShortcut(ctx context.Context, pluginID, id string, instanceGen uint64) error
@@ -119,6 +139,7 @@ type DesktopOps interface {
 
 	ExportMediaFile(ctx context.Context, pluginID, mediaRef, dir, filename string) (ExportFileResult, error)
 	ExportFileBytes(ctx context.Context, pluginID, dir, filename string, data []byte) (ExportFileResult, error)
+	SaveAsFile(ctx context.Context, pluginID string, req SaveAsFileRequest) (SaveAsFileResult, error)
 }
 
 func registerDesktopHandlers(r *capimpl.Router, deps Deps) {
@@ -365,9 +386,17 @@ func handleFilesExport(ctx context.Context, ops DesktopOps, req capgate.Request)
 	if ops == nil {
 		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "files.export host service unavailable")
 	}
-	if strings.TrimSpace(req.Action) != "save" {
+	switch strings.TrimSpace(req.Action) {
+	case "save":
+		return handleFilesExportSave(ctx, ops, req)
+	case "save_as":
+		return handleFilesExportSaveAs(ctx, ops, req)
+	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unsupported files.export action")
 	}
+}
+
+func handleFilesExportSave(ctx context.Context, ops DesktopOps, req capgate.Request) (json.RawMessage, error) {
 	var in struct {
 		MediaRef      string `json:"mediaRef"`
 		ContentBase64 string `json:"contentBase64"`
@@ -401,6 +430,80 @@ func handleFilesExport(ctx context.Context, ops DesktopOps, req capgate.Request)
 	}
 	res, err := ops.ExportFileBytes(ctx, pid, dir, filename, data)
 	return capimpl.MarshalResult(ctx, res, `{}`, err)
+}
+
+func handleFilesExportSaveAs(ctx context.Context, ops DesktopOps, req capgate.Request) (json.RawMessage, error) {
+	var in SaveAsFileRequest
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
+		return nil, err
+	}
+	gestureToken := strings.TrimSpace(in.GestureToken)
+	if gestureToken == "" {
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "files.export save_as requires gestureToken")
+	}
+	safeName, ok := validateSafeExportFilename(in.Filename)
+	if !ok {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "files.export save_as requires a safe filename")
+	}
+	mediaRef := strings.TrimSpace(in.MediaRef)
+	rawB64 := strings.TrimSpace(in.ContentBase64)
+	sourcePath := strings.TrimSpace(in.SourcePath)
+	sources := 0
+	if mediaRef != "" {
+		sources++
+	}
+	if rawB64 != "" {
+		sources++
+	}
+	if sourcePath != "" {
+		sources++
+	}
+	if sources != 1 {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "files.export save_as requires exactly one of mediaRef, contentBase64, or sourcePath")
+	}
+	if mediaRef != "" && !strings.HasPrefix(mediaRef, "media://") {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "files.export save_as requires media:// mediaRef")
+	}
+	if rawB64 != "" {
+		data, err := base64.StdEncoding.DecodeString(rawB64)
+		if err != nil || len(data) == 0 {
+			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "files.export save_as requires valid non-empty contentBase64")
+		}
+	}
+	if sourcePath != "" {
+		if strings.ContainsRune(in.SourcePath, 0) || !filepath.IsAbs(sourcePath) {
+			return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "files.export save_as requires valid absolute sourcePath")
+		}
+	}
+	pid := strings.TrimSpace(req.Caller.PluginID)
+	res, err := ops.SaveAsFile(ctx, pid, SaveAsFileRequest{
+		Title:         strings.TrimSpace(in.Title),
+		Filename:      safeName,
+		GestureToken:  gestureToken,
+		MediaRef:      mediaRef,
+		ContentBase64: rawB64,
+		SourcePath:    sourcePath,
+	})
+	return capimpl.MarshalResult(ctx, res, `{}`, err)
+}
+
+func validateSafeExportFilename(raw string) (string, bool) {
+	if !utf8.ValidString(raw) {
+		return "", false
+	}
+	for _, r := range raw {
+		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) {
+			return "", false
+		}
+	}
+	name := strings.TrimSpace(raw)
+	if name == "" || name == "." || name == ".." {
+		return "", false
+	}
+	if strings.ContainsAny(name, `/\`) || filepath.Base(name) != name {
+		return "", false
+	}
+	return name, true
 }
 
 func handleAlarmsManageAction(ctx context.Context, ops AlarmOps, req capgate.Request) (json.RawMessage, error) {

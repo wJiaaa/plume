@@ -1250,6 +1250,10 @@ func (s *leaseDesktopOpsStub) ExportFileBytes(_ context.Context, pluginID, dir, 
 	return capext.ExportFileResult{Path: path, Size: int64(len(data))}, nil
 }
 
+func (s *leaseDesktopOpsStub) SaveAsFile(context.Context, string, capext.SaveAsFileRequest) (capext.SaveAsFileResult, error) {
+	return capext.SaveAsFileResult{}, pluginapi.NewError(pluginapi.CodeUnsupported, "unused")
+}
+
 func TestScreenHostDesktopOpsPluginLeaseHotReloadAndRevokedRejection(t *testing.T) {
 	mainLoop := newLeaseTestMainLoop()
 	defer mainLoop.close()

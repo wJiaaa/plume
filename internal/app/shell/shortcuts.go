@@ -17,7 +17,9 @@ import (
 	"plume/internal/app/shell/turnhost"
 	sidebarrail "plume/internal/app/sidebar/rail"
 	"plume/internal/app/state"
+	stateplugins "plume/internal/app/state/extensions/plugins"
 	"plume/internal/app/state/kit"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/primitive"
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
@@ -115,6 +117,12 @@ func (a *app) registerGlobalShortcuts() {
 			if a.desktop.windows.HandlePluginGlobalShortcut != nil {
 				a.desktop.windows.HandlePluginGlobalShortcut(a.ActiveSessionID())
 			}
+			for _, binding := range a.approvedExternalPanelShortcuts() {
+				kind := binding.kind
+				ui.Shortcut(binding.mods, binding.key, func() {
+					runPanelAction(func() { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) })
+				})
+			}
 		})
 	})
 
@@ -149,7 +157,6 @@ func (a *app) registerGlobalShortcuts() {
 		runPanelAction(func() { panelframe.TogglePanelKindShortcut(&a.panels.frame, state.PanelGit) })
 	})
 	bindPanelToggle(ui.Cmd, ui.KeyJ, state.PanelTasks)
-	bindPanelToggle(ui.Cmd, ui.KeyL, state.PanelTrace)
 
 	// 终端搜索：仅当终端面板打开且当前标签页为终端、无遮罩时挂载，避免抢占编辑器/网页查找。
 	ui.Show(func() bool {
@@ -253,34 +260,131 @@ func (a *app) triggerToggleSidebarShortcut() {
 	}
 }
 
-func (a *app) handleRichInputConflictShortcut(mods ui.Modifiers, key ui.Key) bool {
-	if mods != ui.Cmd {
+type externalPanelShortcutBinding struct {
+	kind state.PanelTabKind
+	mods ui.Modifiers
+	key  ui.Key
+}
+
+type shortcutCombo struct {
+	mods ui.Modifiers
+	key  ui.Key
+}
+
+// isCoreReservedPanelShortcut 保护系统基础编辑/窗口键、主壳核心快捷键与内置面板快捷键，严禁外部插件 panel.shortcut 抢占。
+func isCoreReservedPanelShortcut(mods ui.Modifiers, key ui.Key, goos string) bool {
+	mod := ui.Cmd
+	if goos != "darwin" {
+		mod = ui.Ctrl
+	}
+	hasMod := func(extra ui.Modifiers) bool {
+		return mods == (ui.Cmd|extra) || mods == (mod|extra)
+	}
+	switch key {
+	// 通用系统文本编辑与窗口管理快捷键（跨平台禁止外部插件抢占）。
+	case ui.KeyA, ui.KeyC, ui.KeyV, ui.KeyX, ui.KeyY, ui.KeyW, ui.KeyQ, ui.KeyM, ui.KeyH:
+		return hasMod(0)
+	case ui.KeyZ:
+		return hasMod(0) || hasMod(ui.Shift)
+	case ui.KeyK, ui.KeyN, ui.KeyComma, ui.KeyJ, ui.KeyBracketLeft, ui.KeyBracketRight:
+		return hasMod(0)
+	case ui.KeyB:
+		return hasMod(0) || hasMod(ui.Shift)
+	case ui.KeyP:
+		return hasMod(0) || hasMod(ui.Alt)
+	case ui.KeyBackquote:
+		return mods == ui.Ctrl
+	case ui.KeyR:
+		return hasMod(ui.Shift) || mods == (ui.Ctrl|ui.Shift)
+	case ui.KeyF:
+		return hasMod(0) || mods == (ui.Ctrl|ui.Shift)
+	case ui.KeyS, ui.KeyU:
+		return hasMod(ui.Alt)
+	default:
 		return false
 	}
-	mainWin := a.MainWindow()
-	switch key {
-	case ui.KeyB:
-		a.triggerToggleSidebarShortcut()
-		return true
-	case ui.KeyK:
-		a.triggerCmdKShortcut()
-		return true
-	case ui.KeyBracketLeft, ui.KeyBracketRight:
-		if runtime.GOOS == "darwin" && !a.hasAnyOverlayOpen() && mainWin.ActivePluginRailPage == "" && !panelframe.PanelFocusWithin(&a.panels.frame) {
-			delta := 1
-			if key == ui.KeyBracketLeft {
-				delta = -1
-			}
-			a.sessions.StepHistory(delta)
-			return true
+}
+
+// resolveExternalPanelShortcuts 过滤核心保留键位并对外部插件间冲突按启用目录序先到先得仲裁。
+func resolveExternalPanelShortcuts(specs []stateplugins.PluginPanelSpec, goos string) []externalPanelShortcutBinding {
+	if len(specs) == 0 {
+		return nil
+	}
+	claimed := make(map[shortcutCombo]struct{}, len(specs))
+	out := make([]externalPanelShortcutBinding, 0, len(specs))
+	for _, spec := range specs {
+		if spec.Kind == "" || spec.ShortcutMods == 0 || spec.ShortcutKey == 0 {
+			continue
 		}
-	case ui.KeyL:
-		if runtime.GOOS != "darwin" && !a.hasModalBackdropOpen() && !mainWin.CmdK.Open {
+		if isCoreReservedPanelShortcut(spec.ShortcutMods, spec.ShortcutKey, goos) {
+			continue
+		}
+		combo := shortcutCombo{mods: spec.ShortcutMods, key: spec.ShortcutKey}
+		if _, exists := claimed[combo]; exists {
+			continue
+		}
+		claimed[combo] = struct{}{}
+		out = append(out, externalPanelShortcutBinding{
+			kind: state.PanelTabKind(spec.Kind),
+			mods: spec.ShortcutMods,
+			key:  spec.ShortcutKey,
+		})
+	}
+	return out
+}
+
+func (a *app) approvedExternalPanelShortcuts() []externalPanelShortcutBinding {
+	if a == nil || a.extUI == nil {
+		return nil
+	}
+	return resolveExternalPanelShortcuts(a.extUI.PanelSpecs(locales.Messages{}), runtime.GOOS)
+}
+
+func (a *app) findApprovedExternalPanelShortcut(mods ui.Modifiers, key ui.Key) (state.PanelTabKind, bool) {
+	if mods == 0 || key == 0 {
+		return "", false
+	}
+	for _, b := range a.approvedExternalPanelShortcuts() {
+		if b.mods == mods && b.key == key {
+			return b.kind, true
+		}
+	}
+	return "", false
+}
+
+func (a *app) handleRichInputConflictShortcut(mods ui.Modifiers, key ui.Key) bool {
+	mainWin := a.MainWindow()
+	if mods == ui.Cmd {
+		switch key {
+		case ui.KeyB:
+			a.triggerToggleSidebarShortcut()
+			return true
+		case ui.KeyK:
+			a.triggerCmdKShortcut()
+			return true
+		case ui.KeyBracketLeft, ui.KeyBracketRight:
+			if runtime.GOOS == "darwin" && !a.hasAnyOverlayOpen() && mainWin.ActivePluginRailPage == "" && !panelframe.PanelFocusWithin(&a.panels.frame) {
+				delta := 1
+				if key == ui.KeyBracketLeft {
+					delta = -1
+				}
+				a.sessions.StepHistory(delta)
+				return true
+			}
+			return false
+		}
+	}
+	// 保护输入框原生编辑快捷键：系统/主壳保留键以及 macOS Cocoa 的纯 Ctrl+<key> 编辑键位一律放行给富文本输入框。
+	if isCoreReservedPanelShortcut(mods, key, runtime.GOOS) || (runtime.GOOS == "darwin" && mods == ui.Ctrl) {
+		return false
+	}
+	if kind, ok := a.findApprovedExternalPanelShortcut(mods, key); ok {
+		if !a.hasModalBackdropOpen() && !mainWin.CmdK.Open && mainWin.ActivePluginRailPage == "" {
 			mainWin.CloseTransientPopovers()
 			a.AgentRuntime.LeaveExtensions()
 			a.LeavePluginRailPage()
 			a.Signals.Notify(kit.DomainLayout, kit.DomainSidebar)
-			panelframe.TogglePanelKindShortcut(&a.panels.frame, state.PanelTrace)
+			panelframe.TogglePanelKindShortcut(&a.panels.frame, kind)
 			return true
 		}
 	}

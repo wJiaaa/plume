@@ -60,7 +60,7 @@ func TestHooksNineEventsSlotsStopCapAndDiagnosticsTrace(t *testing.T) {
 
 	bundle, err := ext.NewBundle(ext.BundleConfig{
 		DataDir:       dataDir,
-		Diagnostics:   obs,
+		Observer:      obs,
 		HooksExecutor: exec,
 	})
 	if err != nil {
@@ -164,7 +164,7 @@ func TestHooksNineEventsSlotsStopCapAndDiagnosticsTrace(t *testing.T) {
 		t.Fatalf("DispatchSessionEnd: %v", err)
 	}
 
-	// 6. 验证 diagnostics.Observer 真实收到 HookTraceEntry。
+	// 6. 验证 telemetry.Observer 真实收到 HookTrace。
 	traces := obs.Traces()
 	if len(traces) < 4 {
 		t.Fatalf("expected >=4 diagnostic hook traces, got %d", len(traces))

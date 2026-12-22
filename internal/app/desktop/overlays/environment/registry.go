@@ -101,7 +101,6 @@ type ProviderContext struct {
 
 	// 压缩记录（compactions 页脚分节）
 	CompactionCount int
-	OnOpenTrace     func(sessionID string)
 }
 
 func (ctx ProviderContext) now() time.Time {

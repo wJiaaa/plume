@@ -27,6 +27,8 @@ type PluginPanelSpec struct {
 	Description  string
 	Icon         *ui.SVG
 	ShortcutHint string
+	ShortcutMods ui.Modifiers
+	ShortcutKey  ui.Key
 	TailKey      ui.Key
 	Multiple     bool
 	Order        int

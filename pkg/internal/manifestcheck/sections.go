@@ -337,6 +337,16 @@ func CheckEventHook(name string, valid bool, seen map[string]struct{}) error {
 	return nil
 }
 
+// ValidateEventCapabilities 校验需要配套能力授权的事件订阅（如 telemetry.event 须声明 telemetry.observe）。
+func ValidateEventCapabilities(events, capabilities map[string]struct{}) error {
+	if _, sub := events["telemetry.event"]; sub {
+		if _, ok := capabilities["telemetry.observe"]; !ok {
+			return fmt.Errorf("event %q requires capability %q", "telemetry.event", "telemetry.observe")
+		}
+	}
+	return nil
+}
+
 // CheckInterceptor 校验单条同步拦截器钩子、阶段、排序范围与去重。
 func CheckInterceptor(hook, phase string, validHook, validPhase bool, order int, seen map[string]struct{}) error {
 	if !validHook || !validPhase {

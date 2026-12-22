@@ -153,6 +153,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 	effReadOnly := workflow.EffectiveReadOnly(ctx, store, req.SessionID, req.Prompt.ReadOnly)
 	req.Prompt.ReadOnly = effReadOnly
 	tc := k.NewTurnToolContext(ctx, &req, &perm, effReadOnly, turn.isTopLevel)
+	tc.EngineID = DefaultHarnessID
 
 	if store != nil && req.SessionID != "" {
 		_ = store.SetTurnStop(context.WithoutCancel(ctx), req.SessionID, nil)

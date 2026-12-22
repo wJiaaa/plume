@@ -85,8 +85,6 @@ func (c *Controller) ConsumesEscape() bool {
 		return plan.ConsumesEscape(c.host.Plan, tab.ID)
 	case state.PanelPreview:
 		return preview.HasOpenTreePopover(c.host.Preview, tab.ID)
-	case state.PanelTrace:
-		return isElementFocused(c.app.AgentRuntime.TracePanel.SearchHandle) || c.app.AgentRuntime.TracePanel.SelectedEntryID != ""
 	default:
 		if !isBuiltinPanelKind(state.PanelTabKind(tab.Kind)) && c.host != nil && c.host.PanelConsumesEscape != nil {
 			return c.host.PanelConsumesEscape(tab.ID, tab.Kind)
@@ -197,8 +195,6 @@ func (c *Controller) launchPanelKind(kind state.PanelTabKind) {
 		c.addTerminalTab()
 	case state.PanelTasks:
 		c.openTasksPanel("")
-	case state.PanelTrace:
-		c.openTracePanel(c.activeScope.SessionID)
 	default:
 		if !isBuiltinPanelKind(kind) {
 			c.launchPluginPanelKind(kind)
@@ -234,8 +230,6 @@ func (c *Controller) togglePanelKindShortcut(kind state.PanelTabKind) {
 		git.OpenGitPanel(c.app, c.host.Git)
 	case state.PanelTasks:
 		c.openTasksPanel("")
-	case state.PanelTrace:
-		c.openTracePanel(c.activeScope.SessionID)
 	case state.PanelTerminal:
 		layout := c.ensureHydratedLayout(c.activeScope)
 		for i := len(layout.Tabs) - 1; i >= 0; i-- {

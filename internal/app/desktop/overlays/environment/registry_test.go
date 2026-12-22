@@ -129,7 +129,6 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 	prefsSig := ui.NewSignalFunc(environment.Prefs{Open: true}, nil)
 	ctxRev := ui.NewSignal(uint64(0))
 	var openedURL, ranScriptID, editedScriptID string
-	var traceOpened bool
 
 	ctx := ProviderContext{
 		Messages: m,
@@ -157,7 +156,6 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 		},
 		OnRunScript:  func(sc scripts.ProjectScript) { ranScriptID = sc.ID },
 		OnEditScript: func(sc scripts.ProjectScript) { editedScriptID = sc.ID },
-		OnOpenTrace:  func(string) { traceOpened = true },
 		Jobs: JobsContext{Items: []bgjobs.JobSnapshot{
 			{
 				ID:          "job-1",
@@ -194,11 +192,8 @@ func TestRegistryCardScriptsThreeStatesNoStopAllAndHideAllRecovery(t *testing.T)
 	if _, ok := tester.Find("全部停止"); ok {
 		t.Fatal("环境卡片严禁出现「全部停止」危险按钮")
 	}
-	if err := tester.Click("压缩过 2 次"); err != nil {
-		t.Fatalf("点击页脚压缩记录行失败：%v", err)
-	}
-	if !traceOpened {
-		t.Fatal("点击压缩记录行应触发 OnOpenTrace")
+	if _, ok := tester.Find("压缩过 2 次"); !ok {
+		t.Fatalf("页脚应纯统计展示压缩记录行，texts=%v", tester.Texts())
 	}
 
 	// 2. scripts 停止态（已配置）：左半点击直接运行主脚本，右半下拉菜单可弹出并点击编辑。

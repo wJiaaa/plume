@@ -11,7 +11,6 @@ import (
 	deskoverlays "plume/internal/app/desktop/overlays"
 	deskwin "plume/internal/app/desktop/windows"
 	panelfiles "plume/internal/app/panel/files"
-	panelframe "plume/internal/app/panel/frame"
 	panelgit "plume/internal/app/panel/git"
 	setdialog "plume/internal/app/settings/dialog"
 	setproviders "plume/internal/app/settings/providers"
@@ -48,7 +47,6 @@ func (a *app) wireSidebarHosts() {
 				a.stage.OpenSplit(sid)
 			}
 		},
-		OpenTracePanel:           func(sid string) { panelframe.OpenTracePanel(&a.panels.frame, sid) },
 		ReloadSessions:           a.sessions.ReloadSessions,
 		ResetActiveSession:       a.sessions.ResetActiveSession,
 		SetAllProjectsCollapsed:  bind1(s, sidebarproj.SetAllProjectsCollapsed),

@@ -256,6 +256,7 @@ type UISlotDecl struct {
 	Entry            string             `json:"entry,omitempty"`
 	Presentation     UISlotPresentation `json:"presentation,omitempty"`
 	Icon             string             `json:"icon,omitempty"`
+	Shortcut         string             `json:"shortcut,omitempty"`
 	PageID           string             `json:"pageId,omitempty"`
 	ModalSlotID      string             `json:"modalSlotId,omitempty"`
 	Extensions       []string           `json:"extensions,omitempty"`
@@ -292,6 +293,43 @@ func (d UISlotDecl) Text(locale string) UISlotText {
 		}
 	}
 	return out
+}
+
+// PanelShortcutSpec 描述 panel 槽位应用内快捷键的结构化解析结果，供宿主直接映射按键与修饰符。
+// Mod 在 macOS 映射为 Cmd，在 Windows/Linux 映射为 Ctrl。
+type PanelShortcutSpec struct {
+	Mod   bool
+	Ctrl  bool
+	Alt   bool
+	Shift bool
+	Key   string
+}
+
+// String 返回规范化格式的快捷键文本（如 "Mod+L"、"Mod+Shift+Alt+K"、"Ctrl+Backquote"）。
+func (s PanelShortcutSpec) String() string {
+	return manifestcheck.ParsedPanelShortcut{
+		Mod:   s.Mod,
+		Ctrl:  s.Ctrl,
+		Alt:   s.Alt,
+		Shift: s.Shift,
+		Key:   s.Key,
+	}.Canonical()
+}
+
+// ParsePanelShortcut 严格解析并校验 panel 槽位应用内快捷键声明（格式 <Mod>+[Shift+][Alt+]<Key>）。
+// 仅接受至少包含一个主修饰键（Mod / Ctrl / Alt）、可选修饰键不重复且按键为 A-Z、0-9 或 Backquote 的规范声明（总长 <= 32 字节）。
+func ParsePanelShortcut(raw string) (PanelShortcutSpec, error) {
+	parsed, err := manifestcheck.ParsePanelShortcut(raw)
+	if err != nil {
+		return PanelShortcutSpec{}, NewError(CodeInvalidArgument, err.Error())
+	}
+	return PanelShortcutSpec{
+		Mod:   parsed.Mod,
+		Ctrl:  parsed.Ctrl,
+		Alt:   parsed.Alt,
+		Shift: parsed.Shift,
+		Key:   parsed.Key,
+	}, nil
 }
 
 // PluginCategory 是插件在插件目录里的分类。

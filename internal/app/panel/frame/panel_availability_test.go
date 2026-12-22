@@ -147,14 +147,14 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	tester.SetLocale("zh-Hans")
 	localeReady.Set(true)
 
-	// 1. 新对话 + 无项目（Session=false, CWD=""）：仅展示终端；Git/项目文件/后台任务/调用轨迹/换肤工坊/侧边聊天/子 Agent 全部隐藏。
+	// 1. 新对话 + 无项目（Session=false, CWD=""）：仅展示终端；Git/项目文件/后台任务/换肤工坊/侧边聊天/子 Agent 全部隐藏。
 	tester.Frame()
 	for _, shown := range []string{"终端"} {
 		if !tester.HasText(shown) {
 			t.Fatalf("无项目新对话开始页应显示 %q，texts=%q", shown, tester.Texts())
 		}
 	}
-	for _, hidden := range []string{"Git", "项目文件", "后台任务", "调用轨迹", "换肤工坊", "侧边聊天", "子 Agent"} {
+	for _, hidden := range []string{"Git", "项目文件", "后台任务", "换肤工坊", "侧边聊天", "子 Agent"} {
 		if tester.HasText(hidden) {
 			t.Fatalf("无项目新对话开始页不应显示 %q，texts=%q", hidden, tester.Texts())
 		}
@@ -164,7 +164,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 	}
 
 	// 快捷键/直接启动不可用面板不得打开残缺标签。
-	for _, blocked := range []state.PanelTabKind{state.PanelGit, state.PanelFiles, state.PanelTasks, state.PanelTrace, state.PanelTabKind("side-chat"), state.PanelTabKind("subagents")} {
+	for _, blocked := range []state.PanelTabKind{state.PanelGit, state.PanelFiles, state.PanelTasks, state.PanelTabKind("side-chat"), state.PanelTabKind("subagents")} {
 		TogglePanelKindShortcut(h, blocked)
 		if cur, ok := ctrl.ActiveTab(); !ok || cur.Kind != string(state.PanelStart) {
 			t.Fatalf("无项目新对话不应通过快捷键打开不可用面板 %q，当前=%+v ok=%v", blocked, cur, ok)
@@ -180,7 +180,7 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 			t.Fatalf("项目内新对话开始页应显示 %q，texts=%q", shown, tester.Texts())
 		}
 	}
-	for _, hidden := range []string{"项目文件", "后台任务", "调用轨迹", "换肤工坊", "侧边聊天", "子 Agent"} {
+	for _, hidden := range []string{"项目文件", "后台任务", "换肤工坊", "侧边聊天", "子 Agent"} {
 		if tester.HasText(hidden) {
 			t.Fatalf("项目内新对话开始页不应显示 %q，texts=%q", hidden, tester.Texts())
 		}
@@ -189,14 +189,14 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 		dumpPNG(t, filepath.Join(dir, "start_new_chat_in_project.png"), tester.Image())
 	}
 
-	// 3. 已有无项目会话（Session=true, CWD=""）：展示终端/后台任务/调用轨迹/侧边聊天/子 Agent；Git、项目文件与换肤工坊隐藏。
+	// 3. 已有无项目会话（Session=true, CWD=""）：展示终端/后台任务/侧边聊天/子 Agent；Git、项目文件与换肤工坊隐藏。
 	a.Prefs.SelectedProjectID = ""
 	a.CurrentID = "s-noproj"
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-noproj"})
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
 	a.Signals.Notify(kit.DomainPanel)
 	tester.Frame()
-	for _, shown := range []string{"终端", "后台任务", "调用轨迹", "侧边聊天", "子 Agent"} {
+	for _, shown := range []string{"终端", "后台任务", "侧边聊天", "子 Agent"} {
 		if !tester.HasText(shown) {
 			t.Fatalf("无项目已有会话开始页应显示 %q，texts=%q", shown, tester.Texts())
 		}
@@ -207,13 +207,13 @@ func TestPanelAvailabilityMatchesElectronAcrossSessionAndCWDMatrix(t *testing.T)
 		}
 	}
 
-	// 4. 已有项目会话（Session=true, CWD=projDir）：全部 7 个侧边面板均可用，换肤工坊已改为弹窗不再出现在侧边面板目录。
+	// 4. 已有项目会话（Session=true, CWD=projDir）：全部 6 个侧边面板均可用，换肤工坊已改为弹窗不再出现在侧边面板目录。
 	a.CurrentID = "s-proj"
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "s-proj"})
 	_, _ = ctrl.Open(OpenRequest{Kind: state.PanelStart, OpenPanel: true})
 	a.Signals.Notify(kit.DomainPanel)
 	tester.Frame()
-	for _, shown := range []string{"Git", "项目文件", "终端", "后台任务", "调用轨迹", "侧边聊天", "子 Agent"} {
+	for _, shown := range []string{"Git", "项目文件", "终端", "后台任务", "侧边聊天", "子 Agent"} {
 		if !tester.HasText(shown) {
 			t.Fatalf("项目内已有会话开始页应显示全部面板，缺少 %q，texts=%q", shown, tester.Texts())
 		}

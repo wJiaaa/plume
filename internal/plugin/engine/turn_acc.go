@@ -12,6 +12,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
@@ -24,6 +25,9 @@ type TurnAccConfig struct {
 	TurnID            string
 	SessionID         string
 	AgentID           string
+	EngineID          string
+	TurnNo            int
+	Telemetry         telemetry.Observer
 	HasMCPBridge      bool
 	Model             ModelSpec
 	Pricing           *llm.ModelPricing
@@ -42,7 +46,9 @@ type TurnAcc struct {
 	deps                                    Deps
 	kernel                                  *agent.Kernel
 	store                                   *session.Store
-	turnID, sessionID, agentID              string
+	telemetry                               telemetry.Observer
+	turnID, sessionID, agentID, engineID    string
+	turnNo                                  int
 	model                                   ModelSpec
 	pricing                                 *llm.ModelPricing
 	cb                                      agent.TurnCallbacks
@@ -73,14 +79,30 @@ func NewTurnAcc(cfg TurnAccConfig) *TurnAcc {
 	if cfg.HasInitialLastSeq {
 		initialCommitted = cfg.InitialLastSeq
 	}
+	agentID := cmp.Or(strings.TrimSpace(cfg.AgentID), strings.TrimSpace(cfg.Model.AgentID), strings.TrimSpace(cfg.Model.ProviderID))
+	engineID := cmp.Or(strings.TrimSpace(cfg.EngineID), agentID)
+	telObs := cfg.Telemetry
+	if telObs == nil {
+		telObs = cfg.Deps.Telemetry
+	}
+	if telObs == nil && cfg.Kernel != nil {
+		telObs = cfg.Kernel.Observer()
+	}
+	turnNo := cfg.TurnNo
+	if turnNo <= 0 {
+		turnNo = 1
+	}
 	return &TurnAcc{
 		sem:              make(chan struct{}, 1),
 		deps:             cfg.Deps,
 		kernel:           cfg.Kernel,
 		store:            store,
+		telemetry:        telObs,
 		turnID:           cfg.TurnID,
 		sessionID:        cfg.SessionID,
-		agentID:          cmp.Or(strings.TrimSpace(cfg.AgentID), strings.TrimSpace(cfg.Model.AgentID), strings.TrimSpace(cfg.Model.ProviderID)),
+		agentID:          agentID,
+		engineID:         engineID,
+		turnNo:           turnNo,
 		hasMCPBridge:     cfg.HasMCPBridge,
 		model:            cfg.Model,
 		pricing:          cfg.Pricing,
@@ -183,7 +205,9 @@ func (acc *TurnAcc) applyEventLocked(ctx context.Context, ev pluginapi.EngineTur
 			Track: llm.FailureUpstream, Attempt: ev.Attempt, MaxAttempts: ev.MaxAttempts,
 			Infinite: ev.MaxAttempts <= 0, Delay: time.Duration(max(0, ev.RetryAfterMs)) * time.Millisecond, Reason: ev.Text,
 		}
-		return func() { callIf(acc.cb.OnRetry, n) }
+		stepIdx := acc.stepIdx
+		retryPost := acc.retryTelemetryPostFn(stepIdx, n)
+		return combinePostFns(retryPost, func() { callIf(acc.cb.OnRetry, n) })
 	case "reset":
 		// 因为工具执行完成后在下一段正文到来前仍挂在当前步，只有当前步无工具且确有未落盘的思考/正文时才清空并回调 OnReset，避免误删已完成工具卡。
 		if len(acc.toolOrder) == 0 && (acc.thinking.Len() > 0 || acc.text.Len() > 0) {
@@ -251,9 +275,10 @@ func (acc *TurnAcc) applyToolEventLocked(ctx context.Context, ev pluginapi.Engin
 		acc.fileObs.RecordToolStartIfNeeded(call)
 		// 使用 callBlock 规整后的入参，确保仅通过 tool_use_delta 增量传递参数的外部引擎也能完整入账。
 		subPost := acc.subagentPostFn(ev.Kind, id, tc.name, call.Input, "", false)
-		return combinePostFns(subPost, func() {
+		telPost := acc.toolStartTelemetryPostFn(tc.name, id, string(call.Input), tc.startedAt.UnixMilli())
+		return combinePostFns(telPost, combinePostFns(subPost, func() {
 			callIf(acc.cb.OnToolStart, call)
-		})
+		}))
 	case "tool_output_delta":
 		if chunk := cmp.Or(ev.ToolOutput, ev.Text); chunk != "" {
 			tc.liveOutput.WriteString(chunk)
@@ -286,7 +311,12 @@ func (acc *TurnAcc) applyToolEventLocked(ctx context.Context, ev pluginapi.Engin
 		}
 		call := tc.callBlock()
 		subPost := acc.subagentPostFn("tool_done", id, tc.name, call.Input, out, ev.IsError)
-		return combinePostFns(subPost, combinePostFns(flushPost, func() { callIf2(acc.cb.OnToolDone, call, tr) }))
+		startedMs := int64(0)
+		if !tc.startedAt.IsZero() {
+			startedMs = tc.startedAt.UnixMilli()
+		}
+		telPost := acc.toolDoneTelemetryPostFn(tc.name, id, tr.Status, ev.IsError, tr.Summary, string(call.Input), out, startedMs, durMs)
+		return combinePostFns(telPost, combinePostFns(subPost, combinePostFns(flushPost, func() { callIf2(acc.cb.OnToolDone, call, tr) })))
 	}
 	return nil
 }
@@ -325,13 +355,14 @@ func (acc *TurnAcc) Finalize(ctx context.Context, result agent.TurnResult, engRe
 		FileChanges: finalChanges,
 	}
 	savedSeq, saveErr := -1, error(nil)
+	var finalSnap *engineStepSnap
 	if acc.hasContentLocked() || finalChanges != nil || (stopReason == session.StopReasonError && stopErr != "") {
 		bubbleErr := ""
 		if stopReason == session.StopReasonError {
 			bubbleErr = stopErr
 		}
-		snap := acc.takeStepSnapLocked()
-		replyMsg, savedSeq, saveErr = acc.persistStepSnapLocked(ctx, snap, llmStop, bubbleErr, usage, finalChanges)
+		finalSnap = acc.takeStepSnapLocked()
+		replyMsg, savedSeq, saveErr = acc.persistStepSnapLocked(ctx, finalSnap, llmStop, bubbleErr, usage, finalChanges)
 	}
 	if saveErr == nil && pendingErr != nil {
 		saveErr = pendingErr
@@ -400,5 +431,6 @@ func (acc *TurnAcc) Finalize(ctx context.Context, result agent.TurnResult, engRe
 	if stopReason != session.StopReasonDone {
 		result.Stop = PersistTurnStop(ctx, acc.store, acc.sessionID, stopReason, stopErr)
 	}
+	acc.emitFinalizeTelemetry(finalSnap, stepIdx, turnStartedAt, nowMs, llmStop, stopReason, stopErr, usage)
 	return result, finalErr
 }

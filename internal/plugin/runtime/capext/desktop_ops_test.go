@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"testing"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -17,6 +18,10 @@ type fakeDesktopOps struct {
 	lastGen      uint64
 	lastPinID    string
 	lastExport   string
+	lastSaveAs   SaveAsFileRequest
+	saveAsCalls  int
+	saveAsResult SaveAsFileResult
+	saveAsErr    error
 	regCalls     int
 	unregCalls   int
 	releaseCalls int
@@ -79,6 +84,18 @@ func (f *fakeDesktopOps) ExportFileBytes(_ context.Context, pid, dir, name strin
 	f.lastPlugin = pid
 	f.lastExport = dir + "/" + name
 	return ExportFileResult{Path: f.lastExport, Size: int64(len(data))}, nil
+}
+func (f *fakeDesktopOps) SaveAsFile(_ context.Context, pid string, req SaveAsFileRequest) (SaveAsFileResult, error) {
+	f.lastPlugin = pid
+	f.lastSaveAs = req
+	f.saveAsCalls++
+	if f.saveAsErr != nil {
+		return SaveAsFileResult{}, f.saveAsErr
+	}
+	if f.saveAsResult != (SaveAsFileResult{}) {
+		return f.saveAsResult, nil
+	}
+	return SaveAsFileResult{Path: filepath.Join("/tmp/saved", req.Filename), Size: 64}, nil
 }
 
 func TestDesktopCapabilityHandlers(t *testing.T) {
@@ -236,5 +253,103 @@ func TestGlobalShortcutLeasePreCheckAndInFlightRevokeRollback(t *testing.T) {
 	}
 	if opsActive.unregCalls != 1 || opsActive.lastGen != 7 {
 		t.Fatalf("explicit unregister must forward gen=7, got calls=%d gen=%d", opsActive.unregCalls, opsActive.lastGen)
+	}
+}
+
+func TestFilesExportSaveAsHandler(t *testing.T) {
+	ctx := context.Background()
+	caller := capgate.CallerIdentity{PluginID: "com.plumeai.trace"}
+	r := capimpl.New(capimpl.Config{})
+	ops := &fakeDesktopOps{}
+	RegisterAll(r, Deps{DesktopOps: ops})
+
+	// 1. 缺手势令牌直接返回 CodePermissionDenied，绝不触及 ops.SaveAsFile。
+	_, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapFilesExport, Action: "save_as",
+		Payload: json.RawMessage(`{"filename":"trace.json","contentBase64":"eyJvayI6dHJ1ZX0="}`),
+	})
+	var perr *pluginapi.Error
+	if !errors.As(err, &perr) || perr.Code != pluginapi.CodePermissionDenied {
+		t.Fatalf("missing gestureToken must return CodePermissionDenied, got %v", err)
+	}
+
+	// 2. 非法文件名、数据源未恰选其一及各数据源格式错误均拒载。
+	absSrc := filepath.Join(t.TempDir(), "trace.json")
+	absSrcJSON, err := json.Marshal(absSrc)
+	if err != nil {
+		t.Fatalf("marshal absSrc: %v", err)
+	}
+	badPayloads := []string{
+		`{"gestureToken":"tok","contentBase64":"eyJvayI6dHJ1ZX0="}`,
+		`{"gestureToken":"tok","filename":"../evil.json","contentBase64":"eyJvayI6dHJ1ZX0="}`,
+		`{"gestureToken":"tok","filename":"sub/evil.json","contentBase64":"eyJvayI6dHJ1ZX0="}`,
+		`{"gestureToken":"tok","filename":"sub\\evil.json","contentBase64":"eyJvayI6dHJ1ZX0="}`,
+		`{"gestureToken":"tok","filename":"bad\nname.json","contentBase64":"eyJvayI6dHJ1ZX0="}`,
+		`{"gestureToken":"tok","filename":"bad\u0000name.json","contentBase64":"eyJvayI6dHJ1ZX0="}`,
+		`{"gestureToken":"tok","filename":"trace.json"}`,
+		`{"gestureToken":"tok","filename":"trace.json","mediaRef":"media://s/1.png","contentBase64":"eyJvayI6dHJ1ZX0="}`,
+		`{"gestureToken":"tok","filename":"trace.json","mediaRef":"media://s/1.png","sourcePath":` + string(absSrcJSON) + `}`,
+		`{"gestureToken":"tok","filename":"trace.json","contentBase64":"eyJvayI6dHJ1ZX0=","sourcePath":` + string(absSrcJSON) + `}`,
+		`{"gestureToken":"tok","filename":"shot.png","mediaRef":"file:///etc/passwd"}`,
+		`{"gestureToken":"tok","filename":"trace.json","contentBase64":"!!!bad-b64!!!"}`,
+		`{"gestureToken":"tok","filename":"trace.json","sourcePath":"relative/trace.json"}`,
+		`{"gestureToken":"tok","filename":"trace.json","sourcePath":"/tmp/a\u0000b.json"}`,
+	}
+	for _, body := range badPayloads {
+		if _, invErr := r.Invoke(ctx, capgate.Request{
+			Caller: caller, Capability: pluginapi.CapFilesExport, Action: "save_as",
+			Payload: json.RawMessage(body),
+		}); invErr == nil {
+			t.Fatalf("expected invalid save_as payload %s to be rejected", body)
+		}
+	}
+	if ops.saveAsCalls != 0 {
+		t.Fatalf("rejected save_as payloads must not call ops.SaveAsFile, got %d", ops.saveAsCalls)
+	}
+
+	// 3. 三种合法数据源均透传至 ops.SaveAsFile 并返回 JSON。
+	raw, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapFilesExport, Action: "save_as",
+		Payload: json.RawMessage(`{"title":"Export Trace","filename":"trace.json","gestureToken":"tok-1","sourcePath":` + string(absSrcJSON) + `}`),
+	})
+	if err != nil {
+		t.Fatalf("save_as sourcePath failed: %v", err)
+	}
+	var res SaveAsFileResult
+	if err := json.Unmarshal(raw, &res); err != nil {
+		t.Fatalf("decode save_as result: %v", err)
+	}
+	if res.Cancelled || res.Size != 64 || filepath.Base(res.Path) != "trace.json" {
+		t.Fatalf("unexpected save_as sourcePath result: %+v", res)
+	}
+	if ops.lastPlugin != caller.PluginID || ops.lastSaveAs.Title != "Export Trace" || ops.lastSaveAs.SourcePath != absSrc {
+		t.Fatalf("unexpected forwarded SaveAsFileRequest: plugin=%q req=%+v", ops.lastPlugin, ops.lastSaveAs)
+	}
+
+	if _, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapFilesExport, Action: "save_as",
+		Payload: json.RawMessage(`{"filename":"shot.png","gestureToken":"tok-2","mediaRef":"media://s/shot.png"}`),
+	}); err != nil {
+		t.Fatalf("save_as mediaRef failed: %v", err)
+	}
+	if _, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapFilesExport, Action: "save_as",
+		Payload: json.RawMessage(`{"filename":"report.md","gestureToken":"tok-3","contentBase64":"IyBIZWxsbwo="}`),
+	}); err != nil {
+		t.Fatalf("save_as contentBase64 failed: %v", err)
+	}
+
+	// 4. 用户取消透传 Cancelled: true。
+	ops.saveAsResult = SaveAsFileResult{Cancelled: true}
+	rawCancel, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapFilesExport, Action: "save_as",
+		Payload: json.RawMessage(`{"filename":"report.md","gestureToken":"tok-4","contentBase64":"IyBIZWxsbwo="}`),
+	})
+	if err != nil {
+		t.Fatalf("save_as cancelled failed: %v", err)
+	}
+	var cancelRes SaveAsFileResult
+	if err := json.Unmarshal(rawCancel, &cancelRes); err != nil || !cancelRes.Cancelled {
+		t.Fatalf("expected cancelled result, got raw=%s err=%v", rawCancel, err)
 	}
 }

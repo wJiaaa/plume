@@ -1,11 +1,10 @@
-// runtime_jobs.go 集中初始化与管理后台任务、唤醒调度、诊断库、项目脚本与托管终端执行器。
+// runtime_jobs.go 集中初始化与管理后台任务、唤醒调度、遥测观察器、项目脚本与托管终端执行器。
 package turnhost
 
 import (
 	"context"
 	"errors"
 	"log"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -18,15 +17,15 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
-	corediag "plume/internal/core/agent/runtime/diagnostics"
 	"plume/internal/core/agent/runtime/wakeups"
 	toolsruntime "plume/internal/core/agent/tools/runtime"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
 )
 
-// InitJobsRuntime 初始化并注入后台任务、唤醒调度、诊断库与托管终端运行时，并挂接会话删除/截断自动清理钩子。
+// InitJobsRuntime 初始化并注入后台任务、唤醒调度、延迟绑定遥测观察器与托管终端运行时，并挂接会话删除/截断自动清理与事件广播钩子。
 func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.Host, deliver func(sessionID, payload string)) {
 	if s == nil {
 		return
@@ -71,16 +70,8 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 		notifyUI(ev.Entry.SessionID)
 	}, notifyUI)
 
-	var (
-		diagStore   *corediag.Store
-		scriptStore *corescripts.Store
-	)
+	var scriptStore *corescripts.Store
 	if strings.TrimSpace(s.DataDir) != "" {
-		if ds, err := corediag.Open(filepath.Join(s.DataDir, "diagnostics.db")); err != nil {
-			log.Printf("plume: open diagnostics.db failed: %v", err)
-		} else {
-			diagStore = ds
-		}
 		scriptStore = corescripts.NewStore(s.DataDir)
 	}
 	termExec := panelterminal.NewTerminalExecutor(s, termHost)
@@ -90,7 +81,6 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 
 	s.RT.Ext.BgJobs = bgMgr
 	s.RT.Ext.Wakeups = wakeMgr
-	s.RT.Data.Diagnostics = diagStore
 	s.RT.Ext.Scripts = scriptStore
 	s.RT.Ext.TermExec = termExec
 	s.RT.Ext.WorktreeInit = &corescripts.DefaultWorktreeInitRunner{Store: scriptStore, Executor: termExec}
@@ -105,25 +95,19 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 	if s.RT.Agent != nil {
 		s.RT.Agent.SetBgJobs(bgMgr)
 		s.RT.Agent.SetWakeups(wakeMgr)
-		if diagStore != nil {
-			s.RT.Agent.SetDiagnostics(diagStore)
-		}
+		s.RT.Agent.SetObserver(s.RT.Ext.LazyTelemetryObserver())
 	}
 
 	if store := s.RT.Data.Store; store != nil {
+		rt := s.RT
 		s.RT.OnClose(store.OnDeleted(func(sessionID string) {
 			bgMgr.TerminateSession(sessionID)
 			wakeMgr.CancelSession(sessionID)
-			if s.RT != nil && s.RT.Data != nil && s.RT.Data.NativeUIDiags != nil {
-				s.RT.Data.NativeUIDiags.Clear(sessionID)
+			if rt != nil && rt.Data != nil && rt.Data.NativeUIDiags != nil {
+				rt.Data.NativeUIDiags.Clear(sessionID)
 			}
 			if err := store.ClearNativeUIStates(context.Background(), sessionID); err != nil {
 				log.Printf("plume: clear native ui states for session %q failed: %v", sessionID, err)
-			}
-			if diagStore != nil {
-				if err := diagStore.DeleteSession(sessionID); err != nil {
-					log.Printf("plume: delete diagnostics for session %q failed: %v", sessionID, err)
-				}
 			}
 			termExec.CloseByTag(sessionID, corescripts.StopOnArchiveTag)
 		}))
@@ -138,25 +122,44 @@ func InitJobsRuntime(s *state.App, reg *agent.Registry, termHost *panelterminal.
 				bgMgr.CancelCalls(sessionID, idSet)
 				wakeMgr.CancelCalls(sessionID, idSet)
 			}
-			if diagStore != nil {
-				var cutoffMs int64
-				if msgs, err := store.Messages(context.Background(), sessionID); err == nil && len(msgs) > 0 {
-					last := msgs[len(msgs)-1]
-					if last.FinishedAt > 0 {
-						cutoffMs = last.FinishedAt + 1
-					} else if last.Timestamp > 0 {
-						cutoffMs = last.Timestamp + 1
-					}
-				}
-				if err := diagStore.TruncateAfter(sessionID, cutoffMs); err != nil {
-					log.Printf("plume: truncate diagnostics for session %q failed: %v", sessionID, err)
-				}
-			}
+			publishTruncatedCutoff(rt, store.Messages, sessionID)
 		}))
 	}
 }
 
-// PruneStartupOrphansAsync 在启动期后台异步清理已删除会话遗留的文件变更记录与诊断库记录（仅依赖并发安全 *state.Runtime）。
+// publishTruncatedCutoff 根据截断后的最新剩余消息时间戳广播 session.truncated；
+// 读库失败或剩余消息均无时间戳时直接跳过，避免误传 cutoffMs=0 导致插件整会话清空。
+func publishTruncatedCutoff(
+	rt *state.Runtime,
+	readMsgs func(context.Context, string) ([]llm.Message, error),
+	sessionID string,
+) {
+	if rt == nil || rt.Ext == nil || readMsgs == nil {
+		return
+	}
+	msgs, err := readMsgs(context.Background(), sessionID)
+	if err != nil {
+		log.Printf("plume: read messages for truncated session %q failed: %v", sessionID, err)
+		return
+	}
+	var cutoffMs int64
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].FinishedAt > 0 {
+			cutoffMs = msgs[i].FinishedAt + 1
+			break
+		}
+		if msgs[i].Timestamp > 0 {
+			cutoffMs = msgs[i].Timestamp + 1
+			break
+		}
+	}
+	if len(msgs) > 0 && cutoffMs == 0 {
+		return
+	}
+	rt.Ext.PublishSessionTruncated(context.Background(), sessionID, cutoffMs)
+}
+
+// PruneStartupOrphansAsync 在启动期后台异步清理已删除会话遗留的文件变更记录（仅依赖并发安全 *state.Runtime）。
 func PruneStartupOrphansAsync(rt *state.Runtime) {
 	if rt == nil || rt.Data == nil || rt.Data.Store == nil {
 		return
@@ -181,7 +184,6 @@ func PruneStartupOrphansAsync(rt *state.Runtime) {
 		if fcStore != nil {
 			_ = fcStore.Prune(alive)
 		}
-		PruneOrphanDiagnostics(rt, alive)
 	})
 }
 
@@ -236,23 +238,7 @@ func IsAppIdleOnUI(parentCtx context.Context, a *state.App) bool {
 	return idle
 }
 
-// PruneOrphanDiagnostics 在应用启动期异步清理 diagnostics.db 中孤儿会话的残留记录（只接并发安全的 *state.Runtime）。
-func PruneOrphanDiagnostics(rt *state.Runtime, alive []string) {
-	if rt == nil || rt.Data == nil || rt.Data.Diagnostics == nil {
-		return
-	}
-	keep := make(map[string]bool, len(alive))
-	for _, id := range alive {
-		if id != "" {
-			keep[id] = true
-		}
-	}
-	if err := rt.Data.Diagnostics.KeepOnly(keep); err != nil {
-		log.Printf("plume: prune orphan diagnostics failed: %v", err)
-	}
-}
-
-// CloseJobsRuntime 在应用退出时幂等释放后台任务进程、唤醒协程与诊断库句柄。
+// CloseJobsRuntime 在应用退出时幂等释放后台任务进程与唤醒协程。
 func CloseJobsRuntime(s *state.App) {
 	if s == nil {
 		return
@@ -262,11 +248,6 @@ func CloseJobsRuntime(s *state.App) {
 	}
 	if s.RT.Ext.Wakeups != nil {
 		s.RT.Ext.Wakeups.Close()
-	}
-	if s.RT.Data.Diagnostics != nil {
-		if err := s.RT.Data.Diagnostics.Close(); err != nil {
-			log.Printf("plume: close diagnostics.db failed: %v", err)
-		}
 	}
 }
 

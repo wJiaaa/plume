@@ -357,38 +357,80 @@ func (a *ExternalUIAdapter) activatePanelClosePrompt(prompt *panelClosePrompt) {
 	}
 }
 
-func applyBuiltinPanelSpecMetadata(_ ExternalSlotEntry, spec *stateplugins.PluginPanelSpec) {
+func applyBuiltinPanelSpecMetadata(e ExternalSlotEntry, spec *stateplugins.PluginPanelSpec) {
 	if spec == nil {
 		return
 	}
 	needSession := func(ctx stateplugins.PanelAvailabilityContext) bool { return ctx.Session }
 	switch spec.Kind {
 	case stateprefs.CanonicalPanelKindSideChat:
-		if runtime.GOOS == "darwin" {
-			spec.ShortcutHint = "⌥⌘S"
-		} else {
-			spec.ShortcutHint = "Ctrl+Alt+S"
-		}
-		spec.TailKey = ui.KeyS
+		applyPanelShortcut(spec, "Mod+Alt+S", runtime.GOOS)
 		spec.Available = needSession
 	case stateprefs.CanonicalPanelKindSubagents:
-		if runtime.GOOS == "darwin" {
-			spec.ShortcutHint = "⌥⌘U"
-		} else {
-			spec.ShortcutHint = "Ctrl+Alt+U"
-		}
-		spec.TailKey = ui.KeyU
+		applyPanelShortcut(spec, "Mod+Alt+U", runtime.GOOS)
 		spec.Available = needSession
 	case canonicalPanelKindBrowser:
-		if runtime.GOOS == "darwin" {
-			spec.ShortcutHint = "⌘⇧B"
-		} else {
-			spec.ShortcutHint = "Ctrl+Shift+B"
-		}
-		spec.TailKey = ui.KeyB
+		applyPanelShortcut(spec, "Mod+Shift+B", runtime.GOOS)
 	case canonicalPanelKindPreview:
 		spec.Available = needSession
+	default:
+		if raw := strings.TrimSpace(e.Slot.Shortcut); raw != "" {
+			applyPanelShortcut(spec, raw, runtime.GOOS)
+		}
 	}
+}
+
+func applyPanelShortcut(spec *stateplugins.PluginPanelSpec, raw, goos string) {
+	if mods, key, hint, ok := resolvePanelShortcut(raw, goos); ok {
+		spec.ShortcutMods = mods
+		spec.ShortcutKey = key
+		spec.TailKey = key
+		spec.ShortcutHint = hint
+	}
+}
+
+func resolvePanelShortcut(raw, goos string) (ui.Modifiers, ui.Key, string, bool) {
+	p, err := pluginapi.ParsePanelShortcut(raw)
+	if err != nil {
+		return 0, 0, "", false
+	}
+	var key ui.Key
+	switch {
+	case p.Key == "Backquote":
+		key = ui.KeyBackquote
+	case len(p.Key) == 1 && p.Key[0] >= 'A' && p.Key[0] <= 'Z':
+		key = ui.KeyA + ui.Key(p.Key[0]-'A')
+	case len(p.Key) == 1 && p.Key[0] >= '0' && p.Key[0] <= '9':
+		key = ui.Key0 + ui.Key(p.Key[0]-'0')
+	default:
+		return 0, 0, "", false
+	}
+	var mods ui.Modifiers
+	parts := make([]string, 0, 5)
+	add := func(on bool, m ui.Modifiers, sym string) {
+		if on {
+			mods |= m
+			parts = append(parts, sym)
+		}
+	}
+	sep := "+"
+	if goos == "darwin" {
+		sep = ""
+		add(p.Ctrl, ui.Ctrl, "⌃")
+		add(p.Alt, ui.Alt, "⌥")
+		add(p.Mod, ui.Cmd, "⌘")
+		add(p.Shift, ui.Shift, "⇧")
+	} else {
+		add(p.Mod || p.Ctrl, ui.Ctrl, "Ctrl")
+		add(p.Alt, ui.Alt, "Alt")
+		add(p.Shift, ui.Shift, "Shift")
+	}
+	keyLabel := p.Key
+	if keyLabel == "Backquote" {
+		keyLabel = "`"
+	}
+	parts = append(parts, keyLabel)
+	return mods, key, strings.Join(parts, sep), true
 }
 
 func isEnglishMessages(m locales.Messages) bool {

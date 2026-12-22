@@ -57,7 +57,6 @@ type AgentRuntimeState struct {
 	ProjectNoticeSigs     map[string]string
 	Workflow              statewf.Runtime
 	JobsPanel             statediag.JobsPanelState
-	TracePanel            statediag.TracePanelState
 	ScriptsSettings       statediag.ScriptsSettingsState
 	SetupBar              statediag.SetupStatusBar
 	Approvals             []*PendingApproval

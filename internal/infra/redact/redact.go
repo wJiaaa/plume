@@ -1,10 +1,11 @@
-// Package redact 提供全仓统一的密钥脱敏与诊断内容净化能力（纯 Go 标准库，零外部依赖）。
-// 覆盖 diagnostics.db、日志、命令文本、工具出参、导出文本与未来 MCP/记忆链路，防止凭据外泄。
+// Package redact 提供全仓统一的密钥脱敏与 UTF-8 安全截断能力（纯 Go 标准库，零外部依赖）。
+// 覆盖遥测事件、日志、命令文本、工具出参、导出文本与 MCP/记忆链路，防止凭据外泄。
 package redact
 
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 const (
@@ -275,6 +276,18 @@ func hasKnownSecretPrefixHint(s string, hasDash, hasUnder bool) bool {
 		return true
 	}
 	return strings.Contains(s, "AKIA") || strings.Contains(s, "ASIA") || strings.Contains(s, "AIza")
+}
+
+// ClipUTF8Bytes 按最大字节数沿合法 UTF-8 字符边界截断字符串，超限时附带截断后缀。
+func ClipUTF8Bytes(s string, maxBytes int) (string, bool) {
+	if maxBytes <= 0 || len(s) <= maxBytes {
+		return s, false
+	}
+	cut := maxBytes
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "... [truncated]", true
 }
 
 func hasKVSecretKeyHint(s string) bool {

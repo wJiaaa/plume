@@ -1,13 +1,16 @@
 // appearance.go 定义宿主运行期外观读写能力（appearance.read / appearance.write）、
-// 通用顶栏通知中心能力（ui.notifications）与活动会话上下文（sessions.read/active）的强类型载荷契约。
+// 通用顶栏通知中心能力（ui.notifications）、活动会话上下文（sessions.read/active）
+// 及 v2.9 受控遥测观察（telemetry.event / session.truncated）强类型契约。
 package pluginapi
 
 import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
+	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
 // AppearanceActionGetState 等常量定义 appearance.read 与 appearance.write 能力支持的受控动作名。
@@ -294,4 +297,314 @@ type ActiveSessionContext struct {
 	CWD       string `json:"cwd,omitempty"`
 	Model     string `json:"model,omitempty"`
 	HarnessID string `json:"harnessId,omitempty"`
+}
+
+const (
+	// MaxTelemetrySummaryBytes 限制单条遥测事件摘要文本的最大 UTF-8 字节长度。
+	MaxTelemetrySummaryBytes = 4096
+	// MaxTelemetryHookLayers 限制单条遥测钩子轨迹记录的最大拦截层数。
+	MaxTelemetryHookLayers = 64
+	// MaxTelemetryToolNames 限制单次模型请求元数据中工具名称列表的最大条目数。
+	MaxTelemetryToolNames = 512
+)
+
+// TelemetrySource 标识一条运行遥测事件的来源类别（兼容默认引擎与外置引擎）。
+type TelemetrySource string
+
+// TelemetrySourceSystem 等常量枚举受控遥测流支持的全部 15 类事件来源。
+const (
+	TelemetrySourceSystem     TelemetrySource = "system"
+	TelemetrySourceContext    TelemetrySource = "context"
+	TelemetrySourceUser       TelemetrySource = "user"
+	TelemetrySourceThinking   TelemetrySource = "thinking"
+	TelemetrySourceAssistant  TelemetrySource = "assistant"
+	TelemetrySourceToolCall   TelemetrySource = "tool-call"
+	TelemetrySourceToolResult TelemetrySource = "tool-result"
+	TelemetrySourceSubagent   TelemetrySource = "subagent"
+	TelemetrySourceCompaction TelemetrySource = "compaction"
+	TelemetrySourceRequest    TelemetrySource = "request"
+	TelemetrySourceRetry      TelemetrySource = "retry"
+	TelemetrySourceLifecycle  TelemetrySource = "lifecycle"
+	TelemetrySourceNotice     TelemetrySource = "notice"
+	TelemetrySourceApproval   TelemetrySource = "approval"
+	TelemetrySourceHook       TelemetrySource = "hook"
+)
+
+// ValidTelemetrySource 报告 s 是否为协议声明的合法遥测事件来源。
+func ValidTelemetrySource(s TelemetrySource) bool {
+	switch s {
+	case TelemetrySourceSystem, TelemetrySourceContext, TelemetrySourceUser,
+		TelemetrySourceThinking, TelemetrySourceAssistant,
+		TelemetrySourceToolCall, TelemetrySourceToolResult,
+		TelemetrySourceSubagent, TelemetrySourceCompaction,
+		TelemetrySourceRequest, TelemetrySourceRetry, TelemetrySourceLifecycle,
+		TelemetrySourceNotice, TelemetrySourceApproval, TelemetrySourceHook:
+		return true
+	default:
+		return false
+	}
+}
+
+// TelemetryStatus 标识一条遥测事件的运行态或终态。
+type TelemetryStatus string
+
+// TelemetryStatusRunning 等常量枚举遥测事件支持的全部 5 种状态值。
+const (
+	TelemetryStatusRunning     TelemetryStatus = "running"
+	TelemetryStatusDone        TelemetryStatus = "done"
+	TelemetryStatusError       TelemetryStatus = "error"
+	TelemetryStatusCancelled   TelemetryStatus = "cancelled"
+	TelemetryStatusInterrupted TelemetryStatus = "interrupted"
+)
+
+// ValidTelemetryStatus 报告 s 是否为协议声明的合法遥测事件状态。
+func ValidTelemetryStatus(s TelemetryStatus) bool {
+	switch s {
+	case TelemetryStatusRunning, TelemetryStatusDone, TelemetryStatusError,
+		TelemetryStatusCancelled, TelemetryStatusInterrupted:
+		return true
+	default:
+		return false
+	}
+}
+
+// TelemetryUsage 记录单次模型请求或执行步骤的 Token 消耗与费用摘要。
+type TelemetryUsage struct {
+	Input      int     `json:"input,omitempty"`
+	Output     int     `json:"output,omitempty"`
+	CacheRead  int     `json:"cacheRead,omitempty"`
+	CacheWrite int     `json:"cacheWrite,omitempty"`
+	CostUSD    float64 `json:"costUsd,omitempty"`
+}
+
+// TelemetryHookPass 记录单层同步拦截器或钩子的执行结果摘要（仅记录是否修改布尔标记，不透传敏感正文）。
+type TelemetryHookPass struct {
+	Plugin        string `json:"plugin"`
+	Order         int    `json:"order,omitempty"`
+	Outcome       string `json:"outcome"`
+	ChangedInput  bool   `json:"changedInput,omitempty"`
+	ChangedOutput bool   `json:"changedOutput,omitempty"`
+}
+
+// TelemetryHookTrace 记录一次同步钩子管线的分层执行轨迹。
+type TelemetryHookTrace struct {
+	Hook   string              `json:"hook"`
+	Layers []TelemetryHookPass `json:"layers,omitempty"`
+	Inner  string              `json:"inner,omitempty"`
+}
+
+// TelemetryRequestMeta 记录单次模型请求的轻量结构元数据（不含原始大请求体，兼容默认引擎与外置引擎）。
+type TelemetryRequestMeta struct {
+	MessageCount int      `json:"messageCount,omitempty"`
+	ToolCount    int      `json:"toolCount,omitempty"`
+	ToolNames    []string `json:"toolNames,omitempty"`
+	StopReason   string   `json:"stopReason,omitempty"`
+}
+
+// TelemetryEvent 描述宿主经 telemetry.event 广播的单条统一扁平脱敏遥测事件。
+type TelemetryEvent struct {
+	Seq        int64                 `json:"seq,omitempty"`
+	SessionID  string                `json:"sessionId"`
+	EngineID   string                `json:"engineId,omitempty"`
+	At         int64                 `json:"at"`
+	Turn       int                   `json:"turn,omitempty"`
+	Source     TelemetrySource       `json:"source"`
+	Status     TelemetryStatus       `json:"status,omitempty"`
+	Summary    string                `json:"summary"`
+	Detail     string                `json:"detail,omitempty"`
+	Input      string                `json:"input,omitempty"`
+	Output     string                `json:"output,omitempty"`
+	ToolName   string                `json:"toolName,omitempty"`
+	CallID     string                `json:"callId,omitempty"`
+	RequestID  string                `json:"requestId,omitempty"`
+	Provider   string                `json:"provider,omitempty"`
+	Model      string                `json:"model,omitempty"`
+	StartedAt  int64                 `json:"startedAt,omitempty"`
+	FinishedAt int64                 `json:"finishedAt,omitempty"`
+	DurationMs int64                 `json:"durationMs,omitempty"`
+	Usage      *TelemetryUsage       `json:"usage,omitempty"`
+	HookTrace  *TelemetryHookTrace   `json:"hookTrace,omitempty"`
+	Request    *TelemetryRequestMeta `json:"request,omitempty"`
+}
+
+// Validate 校验遥测事件必填标识、来源/状态枚举、时间戳安全区间与嵌套结构边界。
+func (e TelemetryEvent) Validate() error {
+	if !manifestcheck.IsSafeNonNegInt64(e.Seq, MaxSafeInt) {
+		return NewError(CodeInvalidArgument, "telemetry event seq out of safe range")
+	}
+	if !manifestcheck.IsValidOpaqueRef(e.SessionID) {
+		return NewError(CodeInvalidArgument, "telemetry event requires valid sessionId")
+	}
+	if e.EngineID != "" && !manifestcheck.IsValidOpaqueRef(e.EngineID) {
+		return NewError(CodeInvalidArgument, "telemetry event has invalid engineId")
+	}
+	if e.At <= 0 || e.At > MaxSafeInt {
+		return NewError(CodeInvalidArgument, "telemetry event requires positive at within safe integer range")
+	}
+	if e.Turn < 0 {
+		return NewError(CodeInvalidArgument, "telemetry event turn must be non-negative")
+	}
+	if !ValidTelemetrySource(e.Source) {
+		return NewError(CodeInvalidArgument, fmt.Sprintf("unsupported telemetry source %q", e.Source))
+	}
+	if e.Status != "" && !ValidTelemetryStatus(e.Status) {
+		return NewError(CodeInvalidArgument, fmt.Sprintf("unsupported telemetry status %q", e.Status))
+	}
+	if err := validateTelemetryTexts(e); err != nil {
+		return err
+	}
+	if err := validateTelemetryTiming(e); err != nil {
+		return err
+	}
+	return validateTelemetryNested(e.Usage, e.HookTrace, e.Request)
+}
+
+func validateTelemetryTexts(e TelemetryEvent) error {
+	if strings.TrimSpace(e.Summary) == "" || len(e.Summary) > MaxTelemetrySummaryBytes || !utf8.ValidString(e.Summary) {
+		return NewError(CodeInvalidArgument, "telemetry event requires valid non-empty summary")
+	}
+	// Detail/Input/Output 可能承载终端输出或模型正文，因此仅校验 UTF-8 与载荷体积上限，不误杀换行或 ANSI 转义序列。
+	for _, pair := range []struct {
+		field string
+		val   string
+	}{
+		{"detail", e.Detail},
+		{"input", e.Input},
+		{"output", e.Output},
+	} {
+		if len(pair.val) > MaxPayloadBytes || !utf8.ValidString(pair.val) {
+			return NewError(CodeInvalidArgument, "telemetry event "+pair.field+" invalid or exceeds 256 KiB limit")
+		}
+	}
+	if !manifestcheck.IsOptDisplayText(e.ToolName, 256) ||
+		!manifestcheck.IsOptDisplayText(e.Provider, 256) ||
+		!manifestcheck.IsOptDisplayText(e.Model, 256) {
+		return NewError(CodeInvalidArgument, "telemetry event has invalid toolName, provider, or model")
+	}
+	if (e.CallID != "" && !manifestcheck.IsValidOpaqueRef(e.CallID)) ||
+		(e.RequestID != "" && !manifestcheck.IsValidOpaqueRef(e.RequestID)) {
+		return NewError(CodeInvalidArgument, "telemetry event has invalid callId or requestId")
+	}
+	return nil
+}
+
+func validateTelemetryTiming(e TelemetryEvent) error {
+	if !manifestcheck.IsSafeNonNegInt64(e.StartedAt, MaxSafeInt) ||
+		!manifestcheck.IsSafeNonNegInt64(e.FinishedAt, MaxSafeInt) ||
+		!manifestcheck.IsSafeNonNegInt64(e.DurationMs, MaxSafeInt) {
+		return NewError(CodeInvalidArgument, "telemetry event timing out of safe integer range")
+	}
+	if e.StartedAt > 0 && e.FinishedAt > 0 && e.FinishedAt < e.StartedAt {
+		return NewError(CodeInvalidArgument, "telemetry event finishedAt precedes startedAt")
+	}
+	return nil
+}
+
+func validateTelemetryNested(usage *TelemetryUsage, ht *TelemetryHookTrace, req *TelemetryRequestMeta) error {
+	if usage != nil {
+		if usage.Input < 0 || usage.Output < 0 || usage.CacheRead < 0 || usage.CacheWrite < 0 {
+			return NewError(CodeInvalidArgument, "telemetry usage token counts must be non-negative")
+		}
+		if !manifestcheck.IsFiniteNonNegFloat64(usage.CostUSD) {
+			return NewError(CodeInvalidArgument, "telemetry usage costUsd must be finite and non-negative")
+		}
+	}
+	if ht != nil {
+		if !manifestcheck.IsValidDisplayText(ht.Hook, 1, 64) {
+			return NewError(CodeInvalidArgument, "telemetry hookTrace requires valid hook")
+		}
+		if !manifestcheck.IsOptDisplayText(ht.Inner, 32) {
+			return NewError(CodeInvalidArgument, "telemetry hookTrace has invalid inner")
+		}
+		if len(ht.Layers) > MaxTelemetryHookLayers {
+			return NewError(CodeInvalidArgument, "telemetry hookTrace layers exceeds limit")
+		}
+		for _, layer := range ht.Layers {
+			if !manifestcheck.IsValidDisplayText(layer.Plugin, 1, 128) ||
+				!manifestcheck.IsValidDisplayText(layer.Outcome, 1, 32) {
+				return NewError(CodeInvalidArgument, "telemetry hookTrace layer has invalid plugin or outcome")
+			}
+		}
+	}
+	if req != nil {
+		if req.MessageCount < 0 || req.ToolCount < 0 {
+			return NewError(CodeInvalidArgument, "telemetry request counts must be non-negative")
+		}
+		if len(req.ToolNames) > MaxTelemetryToolNames {
+			return NewError(CodeInvalidArgument, "telemetry request toolNames exceeds limit")
+		}
+		for _, name := range req.ToolNames {
+			if !manifestcheck.IsValidDisplayText(name, 1, 128) {
+				return NewError(CodeInvalidArgument, "telemetry request contains invalid tool name")
+			}
+		}
+		if !manifestcheck.IsOptDisplayText(req.StopReason, 64) {
+			return NewError(CodeInvalidArgument, "telemetry request has invalid stopReason")
+		}
+	}
+	return nil
+}
+
+// SessionTruncatedPayload 描述宿主通过 session.truncated 事件通知插件会话记录被截断回退的时间截断点（Unix 毫秒）。
+type SessionTruncatedPayload struct {
+	CutoffMs int64 `json:"cutoffMs"`
+}
+
+// Validate 校验会话截断载荷的截断时间戳落在合法非负安全整数区间。
+func (p SessionTruncatedPayload) Validate() error {
+	if !manifestcheck.IsSafeNonNegInt64(p.CutoffMs, MaxSafeInt) {
+		return NewError(CodeInvalidArgument, "session.truncated cutoffMs out of safe range")
+	}
+	return nil
+}
+
+// DecodeTelemetryEvent 从 telemetry.event 钩子事件中解码并校验 TelemetryEvent 载荷。
+// 若载荷内省略 sessionId，则自动回填自 ev.SessionID；若两者同时非空但不一致则返回 CodeInvalidArgument。
+func DecodeTelemetryEvent(ev HookEvent) (TelemetryEvent, error) {
+	if ev.Name != EventTelemetry {
+		return TelemetryEvent{}, NewError(CodeInvalidArgument, fmt.Sprintf("expected %q event, got %q", EventTelemetry, ev.Name))
+	}
+	if len(ev.Payload) == 0 || len(ev.Payload) > MaxPayloadBytes {
+		return TelemetryEvent{}, NewError(CodeInvalidArgument, "telemetry.event requires non-empty payload within 256 KiB")
+	}
+	var out TelemetryEvent
+	if err := json.Unmarshal(ev.Payload, &out); err != nil {
+		return TelemetryEvent{}, NewError(CodeInvalidArgument, "invalid telemetry.event payload: "+err.Error())
+	}
+	if out.SessionID == "" {
+		out.SessionID = ev.SessionID
+	} else if ev.SessionID != "" && out.SessionID != ev.SessionID {
+		return TelemetryEvent{}, NewError(CodeInvalidArgument, "telemetry.event payload sessionId mismatches hook event sessionId")
+	}
+	if err := out.Validate(); err != nil {
+		return TelemetryEvent{}, err
+	}
+	return out, nil
+}
+
+// DecodeSessionTruncatedPayload 从 session.truncated 钩子事件中解码并校验 SessionTruncatedPayload 载荷。
+func DecodeSessionTruncatedPayload(ev HookEvent) (SessionTruncatedPayload, error) {
+	if ev.Name != EventSessionTruncated {
+		return SessionTruncatedPayload{}, NewError(CodeInvalidArgument, fmt.Sprintf("expected %q event, got %q", EventSessionTruncated, ev.Name))
+	}
+	if len(ev.Payload) == 0 || len(ev.Payload) > MaxPayloadBytes {
+		return SessionTruncatedPayload{}, NewError(CodeInvalidArgument, "session.truncated requires non-empty payload within 256 KiB")
+	}
+	root, err := strictjson.Parse(ev.Payload, MaxJSONDepth)
+	if err != nil || root.Kind != strictjson.KindObject {
+		return SessionTruncatedPayload{}, NewError(CodeInvalidArgument, "invalid session.truncated payload")
+	}
+	cn := root.Get("cutoffMs")
+	if cn == nil {
+		return SessionTruncatedPayload{}, NewError(CodeInvalidArgument, "session.truncated payload requires cutoffMs")
+	}
+	cutoff, err := cn.AsInt64()
+	if err != nil {
+		return SessionTruncatedPayload{}, NewError(CodeInvalidArgument, "session.truncated cutoffMs must be integer")
+	}
+	out := SessionTruncatedPayload{CutoffMs: cutoff}
+	if err := out.Validate(); err != nil {
+		return SessionTruncatedPayload{}, err
+	}
+	return out, nil
 }

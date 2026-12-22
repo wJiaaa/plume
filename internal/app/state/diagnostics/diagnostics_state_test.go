@@ -1,4 +1,4 @@
-// diagnostics_state_test.go 验证后台任务状态机、调用轨迹多维筛选/宽限位、脚本表单与工作树等待条纯状态逻辑。
+// diagnostics_state_test.go 验证后台任务状态机、脚本表单、工作树等待条与滚动状态惰性初始化逻辑。
 package diagnostics
 
 import (
@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"plume/internal/core/agent/runtime/bgjobs"
-	corediag "plume/internal/core/agent/runtime/diagnostics"
 	"plume/internal/core/workspace/project/scripts"
 )
 
@@ -74,64 +73,6 @@ func TestJobsPanelStateForceKillAndLocate(t *testing.T) {
 	}
 	if len(endList) != 1 || endList[0].ID != "job-3" {
 		t.Fatalf("已结束分区异常：%+v", endList)
-	}
-}
-
-func TestTracePanelStateFilterClampAndRows(t *testing.T) {
-	st := &TracePanelState{}
-	st.EnsureInit()
-
-	// 宽度钳位 360–720px 与步进检查。
-	if got := st.SetDetailWidth(120); got != DetailMinWidth {
-		t.Fatalf("低于下限应钳位至 %v，got=%v", DetailMinWidth, got)
-	}
-	if got := st.SetDetailWidth(999); got != DetailMaxWidth {
-		t.Fatalf("高于上限应钳位至 %v，got=%v", DetailMaxWidth, got)
-	}
-	st.SetDetailWidth(400)
-	if got := st.StepDetailWidth(DetailStepWidth); got != 420 {
-		t.Fatalf("步进 +20 应为 420，got=%v", got)
-	}
-	if got := st.StepDetailWidth(-200); got != DetailMinWidth {
-		t.Fatalf("步进越界应钳位至 %v，got=%v", DetailMinWidth, got)
-	}
-
-	entries := []corediag.Entry{
-		{ID: "e1", Seq: 1, Turn: 1, TS: 1000, Source: corediag.SourceUser, Summary: "fix login bug", Status: corediag.StatusDone},
-		{ID: "e2", Seq: 2, Turn: 1, TS: 1200, StartedAt: 1200, FinishedAt: 1500, DurationMs: 300, Source: corediag.SourceRequest, Summary: "claude-sonnet", Status: corediag.StatusDone, RequestID: "r1", Usage: &corediag.UsageSnapshot{Input: 100, Output: 50, CostUSD: 0.02}},
-		{ID: "e3", Seq: 3, Turn: 1, TS: 1600, StartedAt: 1600, FinishedAt: 2000, DurationMs: 400, Source: corediag.SourceToolCall, Summary: "bash go test", Status: corediag.StatusError, CallID: "c1"},
-		{ID: "e4", Seq: 4, Turn: 2, TS: 2500, Source: corediag.SourceToolResult, Summary: "exit 1", Status: corediag.StatusError, CallID: "c1"},
-	}
-
-	// 多选 Source + Status + 关键词 + 时间范围联合筛选。
-	st.ToggleSource(corediag.SourceToolCall)
-	st.ToggleSource(corediag.SourceToolResult)
-	st.SelectedStatus = corediag.StatusError
-	st.SetTimeRange(1550, 2100)
-	st.Query = "BASH"
-	got := st.FilterEntries(entries)
-	if len(got) != 1 || got[0].ID != "e3" {
-		t.Fatalf("组合筛选应仅命中 e3，got=%+v", got)
-	}
-
-	// 清空筛选后检查按轮折叠行生成与关联记录查找。
-	st.ClearSources()
-	st.SelectedStatus = ""
-	st.ClearTimeRange()
-	st.Query = ""
-	st.ToggleTurnCollapse(1)
-	rows := st.BuildTraceRows(entries)
-	// 第 1 轮仅 1 个轮次头，第 2 轮 1 个轮次头 + 1 个条目 = 3 行。
-	if len(rows) != 3 || rows[0].Entry != nil || rows[0].Turn != 1 || rows[2].Entry == nil || rows[2].Entry.ID != "e4" {
-		t.Fatalf("按轮折叠平铺行异常：%+v", rows)
-	}
-	rel := RelatedEntries(entries, entries[2])
-	if len(rel) != 1 || rel[0].ID != "e4" {
-		t.Fatalf("应按 CallID 关联到 e4，got=%+v", rel)
-	}
-	totals := SummarizeTotals(entries)
-	if totals.Tools != 1 || totals.Tokens != 150 || totals.Cost != 0.02 {
-		t.Fatalf("汇总统计异常：%+v", totals)
 	}
 }
 
@@ -215,18 +156,5 @@ func TestScrollStateLazyInitAndSafeReset(t *testing.T) {
 	var scriptsSt ScriptsSettingsState
 	if sc := scriptsSt.ScrollState(); sc == nil || scriptsSt.Scroll != sc || sc.Y() != 0 {
 		t.Fatalf("ScriptsSettingsState.ScrollState 应惰性初始化有效实例")
-	}
-
-	var trace TracePanelState
-	trace.SwitchSession("s1")
-	if trace.ListScroll == nil || trace.DetailScroll == nil {
-		t.Fatalf("SwitchSession 应安全初始化 ListScroll 与 DetailScroll")
-	}
-	trace.SelectEntry(corediag.Entry{ID: "e1", Turn: 1})
-	if trace.ListScrollState() != trace.ListScroll || trace.DetailScrollState() != trace.DetailScroll {
-		t.Fatalf("TracePanelState ScrollState 访问器应复用已初始化实例")
-	}
-	if trace.ListScroll.Y() != 0 || trace.DetailScroll.Y() != 0 {
-		t.Fatalf("复位后滚动位置应为 0")
 	}
 }

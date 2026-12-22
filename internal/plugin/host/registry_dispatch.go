@@ -239,6 +239,46 @@ func (h *Host) CallService(ctx context.Context, pluginID string, req pluginapi.S
 	})
 }
 
+// HasEventSubscribers 在读锁下快速判断是否存在至少一个已启用且处于活跃 Ready 态并订阅 ev 的外部或内置实例；
+// 当 ev 为 EventTelemetry 时，额外复核清单与活跃实例均已声明 CapTelemetryObserve 能力。
+func (h *Host) HasEventSubscribers(ev pluginapi.EventHook) bool {
+	if h == nil || h.closed.Load() || !pluginapi.ValidEventHook(ev) {
+		return false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.closed.Load() {
+		return false
+	}
+	for _, ep := range h.externals {
+		ep.mu.Lock()
+		ready := ep.state == StateReady && ep.activeInst != nil && canReceiveHookEventLocked(ep, ev)
+		ep.mu.Unlock()
+		if ready {
+			return true
+		}
+	}
+	return false
+}
+
+func canReceiveHookEventLocked(ep *externalPlugin, ev pluginapi.EventHook) bool {
+	if ep.current == nil || ep.current.Disabled() || ep.userDisabled || ep.waitingDeps {
+		return false
+	}
+	if _, subscribed := ep.events[ev]; !subscribed {
+		return false
+	}
+	if ev == pluginapi.EventTelemetry {
+		if !hasCapabilityGrant(ep.current.Manifest.Capabilities, pluginapi.CapTelemetryObserve) {
+			return false
+		}
+		if ep.activeInst != nil && !hasCapabilityGrant(ep.activeInst.manifest.Capabilities, pluginapi.CapTelemetryObserve) {
+			return false
+		}
+	}
+	return true
+}
+
 // Emit 向当前已 Ready 且订阅该事件的外部实例异步广播只读生命周期事件（hook.event）。
 // 绝不冷启动未运行的外部子进程，绝不阻塞广播者。
 func (h *Host) Emit(ev pluginapi.HookEvent) {
@@ -255,6 +295,10 @@ func (h *Host) emitWithOwner(ctx context.Context, ev pluginapi.HookEvent, ownerP
 	if err := ev.Validate(); err != nil {
 		return
 	}
+	// 遥测与会话截断属于被动只读广播事件，任何情况下均禁止冷启动休眠插件。
+	if ev.Name == pluginapi.EventTelemetry || ev.Name == pluginapi.EventSessionTruncated {
+		ownerPluginID = ""
+	}
 	h.mu.RLock()
 	if h.closed.Load() {
 		h.mu.RUnlock()
@@ -265,10 +309,7 @@ func (h *Host) emitWithOwner(ctx context.Context, ev pluginapi.HookEvent, ownerP
 	ownerShouldWake := false
 	for _, ep := range h.externals {
 		ep.mu.Lock()
-		subscribed := false
-		if ep.current != nil && !ep.current.Disabled() && !ep.userDisabled && !ep.waitingDeps {
-			_, subscribed = ep.events[ev.Name]
-		}
+		subscribed := canReceiveHookEventLocked(ep, ev.Name)
 		if subscribed && ep.state == StateReady && ep.activeInst != nil {
 			readyInsts = append(readyInsts, ep.activeInst)
 			if ownerPluginID != "" && ep.id == ownerPluginID {
@@ -313,9 +354,14 @@ func (h *Host) DeliverHookEvent(ctx context.Context, pluginID string, ev plugina
 		return cerr
 	}
 	_, subscribed := ep.events[ev.Name]
+	hasTelemetryCap := ev.Name != pluginapi.EventTelemetry ||
+		(ep.current != nil && hasCapabilityGrant(ep.current.Manifest.Capabilities, pluginapi.CapTelemetryObserve))
 	ep.mu.Unlock()
 	if !subscribed {
 		return pluginapi.NewError(pluginapi.CodeNotFound, fmt.Sprintf("plugin %q does not subscribe to event %q", pluginID, ev.Name))
+	}
+	if !hasTelemetryCap {
+		return pluginapi.NewError(pluginapi.CodePermissionDenied, fmt.Sprintf("plugin %q lacks capability %q", pluginID, pluginapi.CapTelemetryObserve))
 	}
 	_, callErr := dispatchChannelRPC(h, ctx, pluginID, slotUIEvent, 30000, "hook", func(c context.Context, inst *runningInstance) (struct{}, error) {
 		return struct{}{}, inst.transport.InvokeHookEvent(c, ev)

@@ -197,3 +197,90 @@ func TestIsValidServiceNameAndCustomSchemeContract(t *testing.T) {
 		})
 	}
 }
+
+func TestParsePanelShortcutAndEventCapabilityChecks(t *testing.T) {
+	valid := []struct {
+		raw   string
+		canon string
+	}{
+		{"Mod+L", "Mod+L"},
+		{"Mod+Shift+L", "Mod+Shift+L"},
+		{"Mod+Alt+P", "Mod+Alt+P"},
+		{"Mod+Shift+Alt+9", "Mod+Shift+Alt+9"},
+		{"Ctrl+Backquote", "Ctrl+Backquote"},
+		{"Alt+0", "Alt+0"},
+		{"Alt+Shift+Z", "Alt+Shift+Z"},
+		{"Shift+Mod+K", "Mod+Shift+K"},
+	}
+	for _, tc := range valid {
+		parsed, err := ParsePanelShortcut(tc.raw)
+		if err != nil {
+			t.Fatalf("ParsePanelShortcut(%q) failed: %v", tc.raw, err)
+		}
+		if got := parsed.Canonical(); got != tc.canon {
+			t.Fatalf("ParsePanelShortcut(%q).Canonical() = %q, want %q", tc.raw, got, tc.canon)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"L",
+		"Backquote",
+		"Shift+L",
+		"Cmd+L",
+		"Meta+L",
+		"mod+L",
+		"Mod+l",
+		"Mod+F1",
+		"Mod+Space",
+		"Mod+Shift",
+		"Mod+Mod+L",
+		"Mod+Shift+Shift+L",
+		"Mod+Alt+Alt+L",
+		"Mod++L",
+		"Mod+L+",
+		" Mod+L",
+		"Mod + L",
+		strings.Repeat("Mod+", 8) + "L",
+	}
+	for _, raw := range invalid {
+		if _, err := ParsePanelShortcut(raw); err == nil {
+			t.Fatalf("ParsePanelShortcut(%q) expected error, got nil", raw)
+		}
+	}
+
+	seen := map[string]struct{}{}
+	if err := CheckUISlotShortcut("panel", "trace", "Mod+L", seen); err != nil {
+		t.Fatalf("CheckUISlotShortcut valid panel failed: %v", err)
+	}
+	if err := CheckUISlotShortcut("panel", "alt-c", "Mod+Shift+C", seen); err != nil {
+		t.Fatalf("CheckUISlotShortcut non-reserved Mod+Shift+C failed: %v", err)
+	}
+	if err := CheckUISlotShortcut("panel", "trace-2", "Mod+L", seen); err == nil {
+		t.Fatal("CheckUISlotShortcut must reject duplicate panel shortcut")
+	}
+	if err := CheckUISlotShortcut("page", "p1", "Mod+P", seen); err == nil {
+		t.Fatal("CheckUISlotShortcut must reject shortcut on non-panel slot")
+	}
+	reservedSystem := []string{
+		"Mod+A", "Mod+C", "Mod+V", "Mod+X", "Mod+Z", "Mod+Shift+Z",
+		"Mod+Y", "Mod+W", "Mod+Q", "Mod+M", "Mod+H",
+		"Ctrl+A", "Ctrl+C", "Ctrl+V", "Ctrl+X", "Ctrl+Z", "Ctrl+Shift+Z",
+		"Ctrl+Y", "Ctrl+W", "Ctrl+Q",
+	}
+	for _, raw := range reservedSystem {
+		if err := CheckUISlotShortcut("panel", "evil", raw, map[string]struct{}{}); err == nil {
+			t.Fatalf("CheckUISlotShortcut must reject reserved system shortcut %q", raw)
+		}
+	}
+
+	if err := ValidateEventCapabilities(map[string]struct{}{"telemetry.event": {}}, map[string]struct{}{}); err == nil {
+		t.Fatal("telemetry.event without telemetry.observe must fail")
+	}
+	if err := ValidateEventCapabilities(
+		map[string]struct{}{"telemetry.event": {}},
+		map[string]struct{}{"telemetry.observe": {}},
+	); err != nil {
+		t.Fatalf("telemetry.event with telemetry.observe failed: %v", err)
+	}
+}

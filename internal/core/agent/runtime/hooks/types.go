@@ -354,7 +354,7 @@ func IsToolEvent(ev Event) bool {
 	}
 }
 
-// DiagnosticHookName 将 9 大事件映射到 diagnostics.HookTraceEntry.Hook 规范管线名称。
+// DiagnosticHookName 将 9 大事件映射到 telemetry.HookTrace.Hook 规范管线名称。
 func DiagnosticHookName(ev Event) string {
 	switch ev {
 	case EventUserPromptSubmit:

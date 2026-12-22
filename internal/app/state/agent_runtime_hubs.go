@@ -14,8 +14,8 @@ import (
 	"plume/internal/core/agent/guard"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/runtime/bgjobs"
-	corediag "plume/internal/core/agent/runtime/diagnostics"
 	mcpstore "plume/internal/core/agent/runtime/mcp/store"
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/agent/runtime/wakeups"
 	toolsext "plume/internal/core/agent/tools/ext"
 	"plume/internal/core/commands/market"
@@ -27,11 +27,10 @@ import (
 	storageprefs "plume/internal/infra/storage/prefs"
 )
 
-// DataHub 集中持有数据目录、会话/诊断存储、持久化设置库及全部串行落盘写队列（构造期一次建齐）。
+// DataHub 集中持有数据目录、会话存储、持久化设置库及全部串行落盘写队列（构造期一次建齐）。
 type DataHub struct {
 	DataDir       string
 	Store         *session.Store
-	Diagnostics   *corediag.Store
 	NativeUIDiags *agent.NativeUIDiagnostics
 	PrefsWriter   *storageprefs.Writer
 	DBWriter      *actor.SerialQueue
@@ -66,7 +65,7 @@ func (d *DataHub) TriggerMediaGC(keep map[string]bool) {
 	}
 }
 
-// Close 按依赖逆序排空并关闭 MediaGC、串行写队列（DB/Project/Prefs）、诊断库与会话草稿落盘队列。
+// Close 按依赖逆序排空并关闭 MediaGC、串行写队列（DB/Project/Prefs）与会话草稿落盘队列。
 func (d *DataHub) Close() {
 	if d == nil {
 		return
@@ -82,11 +81,6 @@ func (d *DataHub) Close() {
 	}
 	if d.PrefsWriter != nil {
 		d.PrefsWriter.Close()
-	}
-	if d.Diagnostics != nil {
-		if err := d.Diagnostics.Close(); err != nil {
-			log.Printf("plume: close diagnostics.db failed: %v", err)
-		}
 	}
 	if d.Store != nil {
 		flushCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -176,23 +170,111 @@ type PluginSkillSource struct {
 
 // ExtensionHub 聚合后台任务、定时唤醒、仓库脚本/工作树、扩展包与插件市场句柄。
 type ExtensionHub struct {
-	PluginMCPDirs      func() []mcpstore.PluginDir
-	PluginSkillSources func() []PluginSkillSource
-	DynamicMCPServers  func() []mcpstore.ServerConfig
-	ExternalMCPOffers  func() []mcpstore.ServerOffer
-	BgJobs             *bgjobs.Manager
-	Wakeups            *wakeups.Manager
-	Scripts            *corescripts.Store
-	WorktreeInit       corescripts.WorktreeInitRunner
-	TermExec           bgjobs.TerminalExecutor
-	ExtBundle          *toolsext.Bundle
-	MarketManager      *market.Manager
-	MarketStore        *market.Store
-	MarketAutoUpdater  *market.AutoUpdater
-	stewardActiveFn    atomic.Pointer[func() bool]
-	OnSessionTruncated func(sessionID string)
-	OnSessionForked    func(sourceSessionID, forkedSessionID string)
-	ShutdownPlugins    func(ctx context.Context) error
+	PluginMCPDirs       func() []mcpstore.PluginDir
+	PluginSkillSources  func() []PluginSkillSource
+	DynamicMCPServers   func() []mcpstore.ServerConfig
+	ExternalMCPOffers   func() []mcpstore.ServerOffer
+	BgJobs              *bgjobs.Manager
+	Wakeups             *wakeups.Manager
+	Scripts             *corescripts.Store
+	WorktreeInit        corescripts.WorktreeInitRunner
+	TermExec            bgjobs.TerminalExecutor
+	ExtBundle           *toolsext.Bundle
+	MarketManager       *market.Manager
+	MarketStore         *market.Store
+	MarketAutoUpdater   *market.AutoUpdater
+	stewardActiveFn     atomic.Pointer[func() bool]
+	telemetryObserver   atomic.Pointer[telemetry.Observer]
+	sessionTruncatedPub atomic.Pointer[func(ctx context.Context, sessionID string, cutoffMs int64)]
+	OnSessionTruncated  func(sessionID string)
+	OnSessionForked     func(sourceSessionID, forkedSessionID string)
+	ShutdownPlugins     func(ctx context.Context) error
+}
+
+// SetTelemetryObserver 原子替换插件运行时的受控遥测观察器，并返回旧观察器以便 LIFO 幂等解绑。
+func (e *ExtensionHub) SetTelemetryObserver(obs telemetry.Observer) telemetry.Observer {
+	if e == nil {
+		return nil
+	}
+	var next *telemetry.Observer
+	if obs != nil {
+		cp := obs
+		next = &cp
+	}
+	prev := e.telemetryObserver.Swap(next)
+	if prev == nil {
+		return nil
+	}
+	return *prev
+}
+
+// LazyTelemetryObserver 返回绑定当前 ExtensionHub 的无锁延迟遥测观察器，
+// 使先于插件运行时初始化的 Agent、Hooks 与外置引擎在插件就绪后自动生效且零空指针。
+func (e *ExtensionHub) LazyTelemetryObserver() telemetry.Observer {
+	if e == nil {
+		return nil
+	}
+	return extensionTelemetryObserver{hub: e}
+}
+
+type extensionTelemetryObserver struct {
+	hub *ExtensionHub
+}
+
+func (o extensionTelemetryObserver) load() telemetry.Observer {
+	if o.hub == nil {
+		return nil
+	}
+	if ptr := o.hub.telemetryObserver.Load(); ptr != nil {
+		return *ptr
+	}
+	return nil
+}
+
+func (o extensionTelemetryObserver) Enabled() bool {
+	obs := o.load()
+	return obs != nil && obs.Enabled()
+}
+
+func (o extensionTelemetryObserver) Record(ev telemetry.Event) {
+	if obs := o.load(); obs != nil {
+		obs.Record(ev)
+	}
+}
+
+func (o extensionTelemetryObserver) RecordHookTrace(sessionID, callID, requestID string, trace telemetry.HookTrace) {
+	if obs := o.load(); obs != nil {
+		obs.RecordHookTrace(sessionID, callID, requestID, trace)
+	}
+}
+
+// SetSessionTruncatedPublisher 原子替换会话截断事件广播回调，并返回旧回调以便 LIFO 幂等解绑。
+func (e *ExtensionHub) SetSessionTruncatedPublisher(
+	fn func(ctx context.Context, sessionID string, cutoffMs int64),
+) func(ctx context.Context, sessionID string, cutoffMs int64) {
+	if e == nil {
+		return nil
+	}
+	var next *func(ctx context.Context, sessionID string, cutoffMs int64)
+	if fn != nil {
+		cp := fn
+		next = &cp
+	}
+	prev := e.sessionTruncatedPub.Swap(next)
+	if prev == nil {
+		return nil
+	}
+	return *prev
+}
+
+// PublishSessionTruncated 线程安全地向已绑定插件运行时广播 session.truncated 生命周期事件。
+func (e *ExtensionHub) PublishSessionTruncated(ctx context.Context, sessionID string, cutoffMs int64) {
+	if e == nil {
+		return
+	}
+	if ptr := e.sessionTruncatedPub.Load(); ptr != nil && *ptr != nil {
+		(*ptr)(ctx, sessionID, cutoffMs)
+	}
 }
 
 // SetStewardActiveFn 原子替换插件运行时的全局 Steward 激活探针，并返回旧回调以便幂等解绑恢复。

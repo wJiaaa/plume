@@ -496,7 +496,6 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 			OpenPluginMarket:        a.panels.frame.OpenPluginMarket,
 			OpenRailPage:            a.actions.OpenRailPage,
 			OpenTasksPanel:          func(id string) { panelframe.OpenTasksPanel(&a.panels.frame, id) },
-			OpenTracePanel:          func(sid string) { panelframe.OpenTracePanel(&a.panels.frame, sid) },
 			TogglePanelKindShortcut: func(kind state.PanelTabKind) { panelframe.TogglePanelKindShortcut(&a.panels.frame, kind) },
 		},
 		EnvironmentOpsHost: deskoverlays.EnvironmentOpsHost{

@@ -99,6 +99,7 @@ type Runtime struct {
 	stateSyncFn               func(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error
 	sessionOwnerFn            func(ctx context.Context, sessionID string) string
 	ownedSessCache            sync.Map // sessionID(string) -> pluginID(string)
+	telemetrySeq              sync.Map // sessionID(string) -> *atomic.Int64
 
 	// toggleMu 串行化外部用户启停事务（SetPluginEnabled），位于 syncMu 之外，防止快速停用/重启用交错覆写偏好或误清资源。
 	toggleMu sync.Mutex

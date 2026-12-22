@@ -282,9 +282,7 @@ func isB2Whitelisted(rel string) bool {
 		"internal/plugin/builtin/documents/sqlite.go",
 		// 用户工作区文件管理器直接创建空文件与重命名工作区业务文件（非应用配置持久化）
 		"internal/app/panel/files/panel_files_ops.go",
-		"internal/app/panel/files/panel_files_search.go",
-		// 用户通过系统 SaveDialog 显式另存导出轨迹文件
-		"internal/app/panel/frame/diagnostics/trace_history.go":
+		"internal/app/panel/files/panel_files_search.go":
 		return true
 	}
 	return false

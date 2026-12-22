@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"plume/internal/core/agent"
-	"plume/internal/core/agent/runtime/diagnostics"
 	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/lsp"
 	"plume/internal/core/agent/runtime/mcp"
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/agent/runtime/websearch"
 	"plume/internal/core/commands/memory"
 	"plume/internal/core/commands/skills"
@@ -53,7 +53,7 @@ type BundleConfig struct {
 	DataDir         string
 	Vault           *vault.Vault
 	Scratch         *scratch.Manager
-	Diagnostics     diagnostics.Observer
+	Observer        telemetry.Observer
 	TrashFunc       skills.TrashFunc
 	ElicitHandler   mcp.ElicitHandler
 	DocumentOpener  mcp.DocumentPreviewOpener
@@ -108,7 +108,7 @@ type Bundle struct {
 	DataDir     string
 	Vault       *vault.Vault
 	Scratch     *scratch.Manager
-	Diagnostics diagnostics.Observer
+	Observer    telemetry.Observer
 	AlwaysAllow *agent.AlwaysAllowStore
 
 	// IsSessionIsolated 由宿主注入，标识指定会话是否启用上下文隔离（跳过默认记忆、隐式技能与全局指令）。
@@ -230,7 +230,7 @@ func NewBundle(cfg BundleConfig) (*Bundle, error) {
 	hooksEngine := hooks.NewEngine(hooks.EngineConfig{
 		Store:                hooksStore,
 		Executor:             cfg.HooksExecutor,
-		Observer:             cfg.Diagnostics,
+		Observer:             cfg.Observer,
 		OnTrace:              cfg.HooksOnTrace,
 		MaxStopContinuations: cfg.HooksMaxStopContinuations,
 		QuitTimeout:          quitTimeout,
@@ -247,7 +247,7 @@ func NewBundle(cfg BundleConfig) (*Bundle, error) {
 		DataDir:        dataDir,
 		Vault:          v,
 		Scratch:        sc,
-		Diagnostics:    cfg.Diagnostics,
+		Observer:       cfg.Observer,
 		AlwaysAllow:    cfg.AlwaysAllow,
 		Skills:         skillMgr,
 		Commands:       cmdMgr,

@@ -259,12 +259,7 @@ func OpenTasksPanel(h *Host, locateJobID string) {
 	h.Ctrl.openTasksPanel(locateJobID)
 }
 
-// OpenTracePanel 打开或切换到指定会话的右侧「调用轨迹」单实例面板。
-func OpenTracePanel(h *Host, sessionID string) {
-	h.Ctrl.openTracePanel(sessionID)
-}
-
-// BuildDiagnosticsOverlays 挂载诊断面板（后台任务/调用轨迹）与插件标签关闭确认浮层。
+// BuildDiagnosticsOverlays 挂载后台任务面板与插件标签关闭确认浮层。
 func BuildDiagnosticsOverlays(h *Host) {
 	h.Ctrl.buildDiagnosticsOverlays()
 }
@@ -341,11 +336,6 @@ func (sl PanelSlideLayout) HorizontalGeometry(frameInnerW, curSidebarW, panelW f
 // HasDiagnosticsModalOpen 报告后台任务面板的强停确认框或完整日志抽屉是否处于打开态。
 func HasDiagnosticsModalOpen(s *state.App) bool {
 	return s != nil && (s.AgentRuntime.JobsPanel.ConfirmForceKill != nil || s.AgentRuntime.JobsPanel.FullLogDrawerOpen)
-}
-
-// HasDiagnosticsPopoverOpen 报告调用轨迹面板的筛选或导出浮层是否处于打开态。
-func HasDiagnosticsPopoverOpen(s *state.App) bool {
-	return s != nil && (s.AgentRuntime.TracePanel.FilterMenuOpen || s.AgentRuntime.TracePanel.Export.MenuOpen)
 }
 
 // TriggerEndpointDiscoveryForSession 按需触发指定会话后台任务的端口发现（供环境卡片打开等外部入口一行调用）。

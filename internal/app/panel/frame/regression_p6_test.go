@@ -2,7 +2,6 @@
 package frame
 
 import (
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -14,7 +13,6 @@ import (
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/agent/runtime/bgjobs"
-	corediag "plume/internal/core/agent/runtime/diagnostics"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
 )
@@ -34,25 +32,10 @@ func assertP6ReactiveClean(t *testing.T, tt *ui.Tester) {
 
 func TestFrameP6DiagnosticsSessionSwitchAndNoPrefetchWhenClosed(t *testing.T) {
 	dir := t.TempDir()
-	diagStore, err := corediag.Open(filepath.Join(dir, "diag.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer diagStore.Close()
-	diagStore.RecordObservation(corediag.Observation{
-		SessionID: "sess-A", At: 1000, Source: corediag.SourceLifecycle,
-		Status: corediag.StatusDone, Summary: "AlphaTrace",
-	})
-	diagStore.RecordObservation(corediag.Observation{
-		SessionID: "sess-B", At: 2000, Source: corediag.SourceLifecycle,
-		Status: corediag.StatusDone, Summary: "BetaTrace",
-	})
-
 	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dir})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 	uiQueue := make(chan func(), 16)
 	rt.BindDispatch(func(fn func()) { uiQueue <- fn })
-	rt.Data.Diagnostics = diagStore
 	rt.Ext.BgJobs = bgjobs.NewManager(nil, nil, nil)
 	rt.Collab.ChildTasks().Enqueue(delivery.ChildTask{
 		ID: "tk-a", ParentID: "sess-A", ChildID: "c-a", Title: "TaskAlpha", Status: delivery.ChildTaskRunning,
@@ -96,35 +79,25 @@ func TestFrameP6DiagnosticsSessionSwitchAndNoPrefetchWhenClosed(t *testing.T) {
 	}, 900, 640, ui.TesterOptions{ReduceMotion: true})
 	tt.Frame()
 
-	// 1. 诊断浮层未打开时绝不预拉取 Trace DB。
-	if len(a.AgentRuntime.TracePanel.Cache) != 0 {
-		t.Fatalf("关闭态诊断浮层不应预拉取轨迹库，cache=%+v", a.AgentRuntime.TracePanel.Cache)
-	}
-
-	// 2. tasksHost / traceHost 闭包应实时读取最新会话 ID，切会话后立即指向 sess-B。
+	// 1. tasksHost 闭包应实时读取最新会话 ID 与对应子任务，切会话后立即指向 sess-B。
 	th := ctrl.tasksHost(true)
-	trh := ctrl.traceHost(true, 0)
-	select {
-	case fn := <-uiQueue:
-		fn()
-	case <-time.After(3 * time.Second):
-		t.Fatal("等待 sess-A 轨迹异步回调超时")
+	if th.SessionID() != "sess-A" {
+		t.Fatalf("初始任务宿主应指向 sess-A：tasks=%q", th.SessionID())
 	}
-	if th.SessionID() != "sess-A" || trh.SessionID() != "sess-A" {
-		t.Fatalf("初始诊断宿主应指向 sess-A：tasks=%q trace=%q", th.SessionID(), trh.SessionID())
+	if subs := th.Subagents(); len(subs) != 1 || subs[0].Title != "TaskAlpha" {
+		t.Fatalf("初始子任务应属于 sess-A，got=%+v", subs)
 	}
 
-	// 切换到 sess-B：闭包实时返回 sess-B。
+	// 切换到 sess-B：闭包实时返回 sess-B 与其子任务。
 	a.CurrentID = "sess-B"
 	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-B"})
-	a.AgentRuntime.TracePanel.ActiveSessionID = ""
 	a.Signals.Notify(kit.DomainChat, kit.DomainOverlays, kit.DomainPanel)
 	tt.Frame()
-	if th.SessionID() != "sess-B" || trh.SessionID() != "sess-B" {
-		t.Fatalf("切会话后诊断宿主闭包应实时指向 sess-B：tasks=%q trace=%q", th.SessionID(), trh.SessionID())
+	if th.SessionID() != "sess-B" {
+		t.Fatalf("切会话后任务宿主闭包应实时指向 sess-B：tasks=%q", th.SessionID())
 	}
-	if trh.SessionTitle() != "会话B" {
-		t.Fatalf("切会话后 Trace 标题应实时指向 会话B，got=%q", trh.SessionTitle())
+	if subs := th.Subagents(); len(subs) != 1 || subs[0].Title != "TaskBeta" {
+		t.Fatalf("切会话后子任务应实时指向 sess-B，got=%+v", subs)
 	}
 
 	palSig.Set(darkPal)

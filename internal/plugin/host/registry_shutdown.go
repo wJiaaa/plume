@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -234,6 +235,34 @@ func (h *Host) RunningPID(pluginID string) (int, bool) {
 		return 0, false
 	}
 	return ep.activeInst.pid, true
+}
+
+// PluginOwnedDirs 返回指定插件经宿主分配的自有运行目录（持久化 plugin-data 目录及活跃子进程的隔离临时目录）。
+func (h *Host) PluginOwnedDirs(pluginID string) []string {
+	if h == nil {
+		return nil
+	}
+	pid := strings.TrimSpace(pluginID)
+	if pid == "" || pid == "." || pid == ".." || strings.ContainsAny(pid, `/\`) {
+		return nil
+	}
+	var dirs []string
+	if dataDir := strings.TrimSpace(h.cfg.DataDir); dataDir != "" {
+		dirs = append(dirs, filepath.Join(dataDir, "plugin-data", pid))
+	}
+	h.mu.RLock()
+	ep := h.externals[pid]
+	h.mu.RUnlock()
+	if ep != nil {
+		ep.mu.Lock()
+		if ep.activeInst != nil {
+			if tmp := strings.TrimSpace(ep.activeInst.tempDir); tmp != "" {
+				dirs = append(dirs, tmp)
+			}
+		}
+		ep.mu.Unlock()
+	}
+	return dirs
 }
 
 // InstanceGeneration 返回指定插件当前活跃运行实例的唯一实例代际（无运行实例时返回 "", false）。

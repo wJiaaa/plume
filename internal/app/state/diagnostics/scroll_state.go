@@ -45,19 +45,3 @@ func (s *ScriptsSettingsState) ScrollState() *ui.ScrollState {
 	}
 	return ensureScroll(&s.Scroll)
 }
-
-// ListScrollState 返回调用轨迹列表区的非空滚动状态（首次访问时惰性创建）。
-func (s *TracePanelState) ListScrollState() *ui.ScrollState {
-	if s == nil {
-		return ui.NewScrollState()
-	}
-	return ensureScroll(&s.ListScroll)
-}
-
-// DetailScrollState 返回调用轨迹详情抽屉的非空滚动状态（首次访问时惰性创建）。
-func (s *TracePanelState) DetailScrollState() *ui.ScrollState {
-	if s == nil {
-		return ui.NewScrollState()
-	}
-	return ensureScroll(&s.DetailScroll)
-}

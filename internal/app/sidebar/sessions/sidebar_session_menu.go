@@ -374,20 +374,6 @@ func (a *view) renderSessionMenuMainItems(ctx sessionMenuMainCtx) {
 			a.host.ExportSessionMarkdown(summary.ID)
 		}
 	})
-	SessionMenuItem("smenu-view-trace", icons.History, m.SessionMenuViewTrace(), false, func() {
-		closeMenu()
-		if a.host.OpenTracePanel != nil {
-			a.host.OpenTracePanel(summary.ID)
-			if popoutPaneID != "" {
-				if a.app.RT != nil && a.app.RT.HasDispatch() {
-					a.app.RT.Dispatch(func() {})
-				}
-				if a.app.Host.FocusMainWindow != nil {
-					a.app.Host.FocusMainWindow()
-				}
-			}
-		}
-	})
 	SessionMenuItem("smenu-copy-id", icons.Copy, m.SessionMenuCopyID(), false, func() {
 		c.WriteClipboard(summary.ID)
 		closeMenu()

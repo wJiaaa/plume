@@ -43,7 +43,6 @@ const (
 	PanelReview   PanelTabKind = "review"
 	PanelPlan     PanelTabKind = "plan"
 	PanelTasks    PanelTabKind = "tasks"
-	PanelTrace    PanelTabKind = "trace"
 )
 
 // DeliveryTurnPrefix 提取交付轮次键中跨重启稳定的「delivery-t<N>-」前缀，规避内存消息自增 ID 重启后漂移。

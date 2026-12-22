@@ -105,8 +105,11 @@ var V2_7Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 7}
 // V2_8Range 是 Plume v2.8 协议版本区间 [2.0, 2.8]（向后兼容 v2.0 至 v2.7 插件，新增通用闹钟 alarms.manage、通用通知中心 ui.notifications 与活动会话上下文查询）。
 var V2_8Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 8}
 
+// V2_9Range 是 Plume v2.9 协议版本区间 [2.0, 2.9]（向后兼容 v2.0 至 v2.8 插件，新增受控遥测观察 telemetry.observe、session.truncated 截断事件与 panel 槽位快捷键声明）。
+var V2_9Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 9}
+
 // HostAPIRange 是当前宿主支持的 v2 API 版本区间。
-var HostAPIRange = V2_8Range
+var HostAPIRange = V2_9Range
 
 // Version 表示协商后的主次协议版本。
 type Version struct {
@@ -193,6 +196,8 @@ const (
 	EventTurnFinished        EventHook = "turn.finished"
 	EventAlarmFired          EventHook = "alarm.fired"
 	EventNotificationClicked EventHook = "notification.clicked"
+	EventTelemetry           EventHook = "telemetry.event"
+	EventSessionTruncated    EventHook = "session.truncated"
 )
 
 // ValidEventHook 报告 h 是否为 v2 支持的生命周期或宿主回调事件名称。
@@ -200,7 +205,7 @@ func ValidEventHook(h EventHook) bool {
 	switch h {
 	case EventSessionOpened, EventSessionClosed, EventSessionDeleted,
 		EventSessionArchived, EventSessionStopped, EventContextReset, EventTurnFinished,
-		EventAlarmFired, EventNotificationClicked:
+		EventAlarmFired, EventNotificationClicked, EventTelemetry, EventSessionTruncated:
 		return true
 	default:
 		return false
@@ -316,6 +321,7 @@ const (
 	CapMCPExternalManage    Capability = "mcp.external_manage"
 	CapAlarmsManage         Capability = "alarms.manage"
 	CapUINotifications      Capability = "ui.notifications"
+	CapTelemetryObserve     Capability = "telemetry.observe"
 )
 
 // ValidCapability 报告 c 是否为 v2 支持的受控能力名称。
@@ -333,7 +339,7 @@ func ValidCapability(c Capability) bool {
 		CapMediaRW, CapResourcesRegister, CapNetFetch, CapSystemTrash,
 		CapUIPublish, CapUIHostAction, CapUINotifications, CapEngineList,
 		CapAppearanceRead, CapAppearanceWrite,
-		CapProviderDefaultModel, CapMCPExternalManage, CapAlarmsManage,
+		CapProviderDefaultModel, CapMCPExternalManage, CapAlarmsManage, CapTelemetryObserve,
 		CapGlobalShortcut, CapScreenCapture, CapScreenPin, CapClipboardWrite, CapFilesExport,
 		CapTerminalStream, CapWebPreview, CapBrowser:
 		return true

@@ -1,4 +1,4 @@
-// locale_roundtrip_test.go 验证后台任务面板与调用轨迹面板在中文→英文→中文热切换时零重建原位更新。
+// locale_roundtrip_test.go 验证后台任务面板在中文→英文→中文热切换时零重建原位更新。
 package diagnostics
 
 import (
@@ -6,7 +6,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	statediag "plume/internal/app/state/diagnostics"
@@ -15,7 +14,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// TestDiagnosticsPanelsLocaleRoundTrip 验证后台任务与调用轨迹双面板中英双语热切零重建原位更新。
+// TestDiagnosticsPanelsLocaleRoundTrip 验证后台任务面板中英双语热切零重建原位更新。
 func TestDiagnosticsPanelsLocaleRoundTrip(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
@@ -23,7 +22,6 @@ func TestDiagnosticsPanelsLocaleRoundTrip(t *testing.T) {
 	en := locales.In("en")
 
 	tasksSt := &statediag.JobsPanelState{}
-	traceSt := &statediag.TracePanelState{}
 
 	rootBuilds := 0
 	tt := ui.NewTester(func() {
@@ -31,7 +29,6 @@ func TestDiagnosticsPanelsLocaleRoundTrip(t *testing.T) {
 		theme.With(pal, func() {
 			ui.Column().Children(func() {
 				BuildTasksPanel(tasksSt, TasksHost{})
-				BuildTracePanel(traceSt, TraceHost{})
 			})
 		})
 	}, 960, 860)
@@ -40,7 +37,7 @@ func TestDiagnosticsPanelsLocaleRoundTrip(t *testing.T) {
 
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
-	for _, want := range []string{"后台任务", zh.DiagFilterAll(), zh.DiagJobRunning(), zh.DiagJobEnded(), "调用轨迹", zh.DiagTraceEmpty()} {
+	for _, want := range []string{"后台任务", zh.DiagFilterAll(), zh.DiagJobRunning(), zh.DiagJobEnded()} {
 		if !tt.HasText(want) {
 			t.Fatalf("初始中文面板缺少词条 %q，texts=%v", want, tt.Texts())
 		}
@@ -51,12 +48,12 @@ func TestDiagnosticsPanelsLocaleRoundTrip(t *testing.T) {
 	if rootBuilds != 1 {
 		t.Fatalf("切换英文触发根视图重建：rootBuilds=%d", rootBuilds)
 	}
-	for _, want := range []string{"Background Tasks", en.DiagFilterAll(), en.DiagJobRunning(), en.DiagJobEnded(), "Execution Trace", en.DiagTraceEmpty()} {
+	for _, want := range []string{"Background Tasks", en.DiagFilterAll(), en.DiagJobRunning(), en.DiagJobEnded()} {
 		if !tt.HasText(want) {
 			t.Fatalf("切换英文后未原位更新 %q，texts=%v", want, tt.Texts())
 		}
 	}
-	for _, stale := range []string{"后台任务", zh.DiagFilterAll(), zh.DiagJobRunning(), "调用轨迹", zh.DiagTraceEmpty()} {
+	for _, stale := range []string{"后台任务", zh.DiagFilterAll(), zh.DiagJobRunning()} {
 		if tt.HasText(stale) {
 			t.Fatalf("切换英文后残留中文词条 %q，texts=%v", stale, tt.Texts())
 		}
@@ -67,7 +64,7 @@ func TestDiagnosticsPanelsLocaleRoundTrip(t *testing.T) {
 	if rootBuilds != 1 {
 		t.Fatalf("切回中文触发根视图重建：rootBuilds=%d", rootBuilds)
 	}
-	for _, want := range []string{"后台任务", zh.DiagFilterAll(), "调用轨迹", zh.DiagTraceEmpty()} {
+	for _, want := range []string{"后台任务", zh.DiagFilterAll()} {
 		if !tt.HasText(want) {
 			t.Fatalf("切回中文后未恢复 %q，texts=%v", want, tt.Texts())
 		}
@@ -153,28 +150,6 @@ func TestDiagnosticsMigratedButtonsAndExportLocaleRoundTrip(t *testing.T) {
 		t.Fatalf("切回中文后按钮文案未恢复，texts=%v", tt.Texts())
 	}
 
-	// 验证导出调用轨迹对话框标题跟随当前语言。
-	var gotTitle string
-	capDlg := func(opts mygo.SaveDialogOptions) (string, error) {
-		gotTitle = opts.Title
-		return "", nil
-	}
-	tt.SetLocale("zh-Hans")
-	_ = SaveTraceExport(capDlg, "json", "s1.json", []byte("{}"))
-	if gotTitle != zh.DiagExportTraceTitle() {
-		t.Fatalf("中文态导出标题不符: got=%q want=%q", gotTitle, zh.DiagExportTraceTitle())
-	}
-	tt.SetLocale("en")
-	_ = SaveTraceExport(capDlg, "json", "s1.json", []byte("{}"))
-	if gotTitle != en.DiagExportTraceTitle() {
-		t.Fatalf("英文态导出标题不符: got=%q want=%q", gotTitle, en.DiagExportTraceTitle())
-	}
-	for _, r := range gotTitle {
-		if unicode.Is(unicode.Han, r) {
-			t.Fatalf("英文态导出标题残留中文: %q", gotTitle)
-		}
-	}
-	tt.SetLocale("zh-Hans")
 	if u := tt.Untracked(); len(u) > 0 {
 		t.Fatalf("untracked signal reads: %v", u)
 	}

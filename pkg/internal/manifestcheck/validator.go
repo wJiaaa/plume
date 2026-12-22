@@ -20,6 +20,7 @@ type Validator struct {
 	pages         map[string]struct{}
 	modals        map[string]struct{}
 	boundSidebars map[string]struct{}
+	shortcuts     map[string]struct{}
 }
 
 // NewValidator 创建单次清单校验上下文。
@@ -37,6 +38,7 @@ func NewValidator() *Validator {
 		pages:         make(map[string]struct{}),
 		modals:        make(map[string]struct{}),
 		boundSidebars: make(map[string]struct{}),
+		shortcuts:     make(map[string]struct{}),
 	}
 }
 
@@ -101,6 +103,13 @@ func (v *Validator) ProvidedService(name, version, desc string) {
 func (v *Validator) EventHook(name string, valid bool) {
 	if v.err == nil {
 		v.check(CheckEventHook(name, valid, v.events))
+	}
+}
+
+// CheckEventCapabilities 校验事件订阅与能力声明的配套约束。
+func (v *Validator) CheckEventCapabilities() {
+	if v.err == nil {
+		v.check(ValidateEventCapabilities(v.events, v.capabilities))
 	}
 }
 
@@ -187,6 +196,13 @@ func (v *Validator) UISlotPageSidebar(kind, id, pageID, entry, presentation stri
 func (v *Validator) UISlotSidebarFooter(kind, id, modalSlotID, entry string) {
 	if v.err == nil {
 		v.check(CheckUISlotSidebarFooter(kind, id, modalSlotID, entry, v.modals))
+	}
+}
+
+// UISlotShortcut 校验单个 UI 槽位的可选应用内快捷键声明（仅允许 panel 槽位且清单内不可冲突）。
+func (v *Validator) UISlotShortcut(kind, id, shortcut string) {
+	if v.err == nil {
+		v.check(CheckUISlotShortcut(kind, id, shortcut, v.shortcuts))
 	}
 }
 

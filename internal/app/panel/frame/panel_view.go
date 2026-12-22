@@ -474,8 +474,6 @@ func (c *Controller) buildPanelPane(bodyW, frozenTermW func() float32) {
 			id.catalogSig = c.startCatalogSignature(sid)
 		case state.PanelTasks:
 			id.diagSID = c.app.PanelSessionID()
-		case state.PanelTrace:
-			id.diagSID = c.traceSessionID()
 		default:
 			if !isBuiltinPanelKind(kind) {
 				id.pluginOK = c.hasPluginPanelKind(tab.Kind)
@@ -516,8 +514,6 @@ func (c *Controller) buildSinglePanelTabContent(ref statewf.PanelTabRef, bodyW, 
 		plan.BuildPlanPane(c.app, c.host.Plan, ref)
 	case state.PanelTasks:
 		c.buildTasksPane()
-	case state.PanelTrace:
-		c.buildTracePane(bodyW)
 	case state.PanelTerminal, "":
 		terminal.BuildTerminalPaneLive(c.app, c.host.Terminal, ref, frozenTermW)
 	default:

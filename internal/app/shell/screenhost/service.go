@@ -56,6 +56,13 @@ type Config struct {
 	OnShortcutTriggered func(pluginID string, ev pluginapi.ShortcutTriggeredEvent)
 	// IssueGesture 由宿主单源手势登记表签发一次性手势令牌（未注入时返回空串，绝不伪造本地假令牌）。
 	IssueGesture func(pluginID, actionID string) string
+	// SaveFileDialog 弹出系统原生「另存为」保存对话框；未注入时默认走 mygo.Dialog.Save。
+	SaveFileDialog func(mygo.SaveDialogOptions) (string, error)
+	// VerifyGesture 一次性核验并消费用户点击手势令牌；未注入或核验失败直接拒绝，绝不伪造放行。
+	VerifyGesture func(pluginID, gestureToken string) bool
+	// ResolvePluginOwnedRoots 返回插件合法自有目录列表（如 plugin-data 与插件临时区）；
+	// 未注入时默认仅允许 <DataDir>/plugin-data/<pluginID>。
+	ResolvePluginOwnedRoots func(pluginID string) []string
 
 	// 以下为可选测试钩子，留空时走生产平台实现。
 	HotkeyBinder        HotkeyBinder
@@ -299,6 +306,51 @@ func (s *Service) runOnMain(ctx context.Context, fn func()) error {
 	}
 }
 
+// runSaveFileDialog 在 UI 主线程弹出系统原生「另存为」保存对话框，并监听 ctx 与 lifeCtx 取消避免调用方卡死。
+func (s *Service) runSaveFileDialog(ctx context.Context, opts mygo.SaveDialogOptions) (string, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	lifeCtx := s.lifeContext()
+	if err := lifeCtx.Err(); err != nil {
+		return "", err
+	}
+	saveDlg := s.cfg.SaveFileDialog
+	if saveDlg == nil {
+		saveDlg = mygo.Dialog.Save
+	}
+	if s.cfg.PostUI == nil {
+		return saveDlg(opts)
+	}
+	type dialogOutcome struct {
+		path string
+		err  error
+	}
+	resCh := make(chan dialogOutcome, 1)
+	var cancelled atomic.Bool
+	// 因为原生保存对话框必须在 UI 主线程调用，所以经 PostUI 派发并在取消时短路跳过弹窗。
+	s.postUI(func() {
+		if cancelled.Load() || ctx.Err() != nil || lifeCtx.Err() != nil {
+			return
+		}
+		path, err := saveDlg(opts)
+		resCh <- dialogOutcome{path: path, err: err}
+	})
+	select {
+	case out := <-resCh:
+		return out.path, out.err
+	case <-ctx.Done():
+		cancelled.Store(true)
+		return "", ctx.Err()
+	case <-lifeCtx.Done():
+		cancelled.Store(true)
+		return "", lifeCtx.Err()
+	}
+}
+
 func (s *Service) reduceMotion() bool {
 	if s != nil && s.cfg.ReduceMotion != nil {
 		return s.cfg.ReduceMotion()
@@ -312,4 +364,17 @@ func (s *Service) issueGesture(pluginID, actionID string) string {
 		return ""
 	}
 	return strings.TrimSpace(s.cfg.IssueGesture(pluginID, actionID))
+}
+
+// verifyGesture 委托宿主单源手势校验器一次性消费手势令牌；未配置或空参直接拒绝。
+func (s *Service) verifyGesture(pluginID, gestureToken string) bool {
+	if s == nil || s.cfg.VerifyGesture == nil {
+		return false
+	}
+	pid := strings.TrimSpace(pluginID)
+	tok := strings.TrimSpace(gestureToken)
+	if pid == "" || tok == "" {
+		return false
+	}
+	return s.cfg.VerifyGesture(pid, tok)
 }

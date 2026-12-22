@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/core/agent/runtime/telemetry"
 )
 
 func TestFingerprintDeterminismAndWorktreeIndependentTrust(t *testing.T) {
@@ -172,13 +172,8 @@ func TestRecordBuffer500RingTrimAndDiagnosticsHookTrace(t *testing.T) {
 	}
 	wg.Wait()
 
-	// 2. 与 diagnostics.Store 联调上报 diagnostics.HookTraceEntry（零内容泄漏）。
-	diagDir := t.TempDir()
-	diagStore, err := diagnostics.Open(filepath.Join(diagDir, "diagnostics.db"))
-	if err != nil {
-		t.Fatalf("diagnostics.Open: %v", err)
-	}
-	defer func() { _ = diagStore.Close() }()
+	// 2. 与 telemetry.Observer 联调上报 telemetry.HookTrace（零内容泄漏，且禁用态短路）。
+	obs := &fakeHookTelemetryObserver{enabled: true}
 
 	hookStore := NewStore(t.TempDir())
 	if err := hookStore.SaveUserHooks(HookSet{
@@ -189,7 +184,7 @@ func TestRecordBuffer500RingTrimAndDiagnosticsHookTrace(t *testing.T) {
 		t.Fatalf("SaveUserHooks: %v", err)
 	}
 
-	var callbackTraces []diagnostics.HookTraceEntry
+	var callbackTraces []telemetry.HookTrace
 	exec := fakeExecFunc(func(_ context.Context, _ ExecRequest) ExecResult {
 		return ExecResult{
 			Stdout:   []byte(`{"hookSpecificOutput":{"updatedInput":{"secretArg":"do-not-leak"},"additionalContext":"hint"}}`),
@@ -199,13 +194,13 @@ func TestRecordBuffer500RingTrimAndDiagnosticsHookTrace(t *testing.T) {
 	eng := NewEngine(EngineConfig{
 		Store:    hookStore,
 		Executor: exec,
-		Observer: diagStore,
-		OnTrace: func(_, _, _ string, trace diagnostics.HookTraceEntry) {
+		Observer: obs,
+		OnTrace: func(_, _, _ string, trace telemetry.HookTrace) {
 			callbackTraces = append(callbackTraces, trace)
 		},
 	})
 
-	_, err = eng.Dispatch(context.Background(), DispatchInput{
+	_, err := eng.Dispatch(context.Background(), DispatchInput{
 		Event:     EventPreToolUse,
 		SessionID: "s-diag",
 		TurnID:    "t-1",
@@ -217,20 +212,55 @@ func TestRecordBuffer500RingTrimAndDiagnosticsHookTrace(t *testing.T) {
 	}
 
 	if len(callbackTraces) != 1 || callbackTraces[0].Hook != "tool.execute" || len(callbackTraces[0].Layers) != 1 {
-		t.Fatalf("unexpected callback HookTraceEntry: %+v", callbackTraces)
+		t.Fatalf("unexpected callback HookTrace: %+v", callbackTraces)
 	}
 	layer := callbackTraces[0].Layers[0]
 	if !layer.ChangedInput || !layer.ChangedOutput || layer.Outcome != "next" || callbackTraces[0].Inner != "ran" {
 		t.Fatalf("unexpected trace layer flags: %+v", callbackTraces[0])
 	}
 
-	obsList, err := diagStore.List("s-diag")
-	if err != nil || len(obsList) != 1 || obsList[0].Source != diagnostics.SourceHook || obsList[0].HookTrace == nil {
-		t.Fatalf("expected persisted diagnostics hook observation, got (%+v, %v)", obsList, err)
+	if len(obs.traces) != 1 || obs.traces[0].sessionID != "s-diag" || obs.traces[0].callID != "call-42" || obs.traces[0].trace.Hook != "tool.execute" {
+		t.Fatalf("expected telemetry hook trace recorded, got %+v", obs.traces)
 	}
-	if obsList[0].CallID != "call-42" || obsList[0].HookTrace.Hook != "tool.execute" {
-		t.Fatalf("unexpected diagnostics observation detail: %+v", obsList[0])
+
+	// Observer.Enabled() == false 时必须短路，不调用 RecordHookTrace。
+	obs.enabled = false
+	if _, err := eng.Dispatch(context.Background(), DispatchInput{
+		Event:     EventPreToolUse,
+		SessionID: "s-diag",
+		TurnID:    "t-2",
+		CallID:    "call-43",
+		ToolName:  "bash",
+	}); err != nil {
+		t.Fatalf("Dispatch disabled: %v", err)
 	}
+	if len(obs.traces) != 1 {
+		t.Fatalf("disabled observer must not receive hook trace, got %d", len(obs.traces))
+	}
+}
+
+type recordedHookTrace struct {
+	sessionID string
+	callID    string
+	requestID string
+	trace     telemetry.HookTrace
+}
+
+type fakeHookTelemetryObserver struct {
+	enabled bool
+	traces  []recordedHookTrace
+}
+
+func (f *fakeHookTelemetryObserver) Enabled() bool { return f.enabled }
+func (f *fakeHookTelemetryObserver) Record(telemetry.Event) {
+}
+func (f *fakeHookTelemetryObserver) RecordHookTrace(sessionID, callID, requestID string, trace telemetry.HookTrace) {
+	f.traces = append(f.traces, recordedHookTrace{
+		sessionID: sessionID,
+		callID:    callID,
+		requestID: requestID,
+		trace:     trace,
+	})
 }
 
 func containsSubstring(s, sub string) bool {

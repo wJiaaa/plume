@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 func TestTextRedactsAllSecretPatterns(t *testing.T) {
@@ -124,60 +125,14 @@ func TestTextRedactsAllSecretPatterns(t *testing.T) {
 	}
 }
 
-func TestSanitizeDiagnosticMapPreservesToolDataAndStripsMediaAndThinking(t *testing.T) {
-	raw := map[string]any{
-		"messages": []any{
-			map[string]any{
-				"type":     "image",
-				"mimeType": "image/png",
-				"media":    "abc.png",
-				"data":     "iVBORw0KGgoAAAANSUhEUg==",
-			},
-			map[string]any{
-				"type":      "thinking",
-				"thinking":  "reasoning text",
-				"signature": "sig-secret-123",
-				"encrypted": "enc-blob",
-			},
-			map[string]any{
-				"type": "tool_use",
-				"name": "write",
-				"input": map[string]any{
-					"data":           "ordinary payload",
-					"apiKey":         "plain-secret-value",
-					"token":          "plain-token-123",
-					"github_token":   "plain-gh-token",
-					"webhook_secret": "plain-wh-secret",
-					"webhookSecret":  "plain-camel-secret",
-					"max_tokens":     "4096",
-					"tokenizer":      "cl100k_base",
-				},
-			},
-		},
+func TestClipUTF8BytesPreservesUTF8Boundary(t *testing.T) {
+	if got, clipped := ClipUTF8Bytes("hello", 10); got != "hello" || clipped {
+		t.Fatalf("未超限时不应截断：got=%q clipped=%v", got, clipped)
 	}
-
-	got := SanitizeDiagnosticMap(raw).(map[string]any)
-	msgs := got["messages"].([]any)
-
-	img := msgs[0].(map[string]any)
-	if img["data"] != "" || img["media"] != "abc.png" {
-		t.Fatalf("image data 应清空且保留 media：%#v", img)
-	}
-	th := msgs[1].(map[string]any)
-	if _, hasSig := th["signature"]; hasSig {
-		t.Fatalf("thinking.signature 应清除：%#v", th)
-	}
-	if _, hasEnc := th["encrypted"]; hasEnc {
-		t.Fatalf("thinking.encrypted 应清除：%#v", th)
-	}
-	tu := msgs[2].(map[string]any)["input"].(map[string]any)
-	if tu["data"] != "ordinary payload" || tu["max_tokens"] != "4096" || tu["tokenizer"] != "cl100k_base" {
-		t.Fatalf("普通工具参数字段不应被误清：%#v", tu)
-	}
-	for _, k := range []string{"apiKey", "token", "github_token", "webhook_secret", "webhookSecret"} {
-		if tu[k] != Placeholder {
-			t.Fatalf("敏感键 %s 应脱敏：%#v", k, tu)
-		}
+	longCN := strings.Repeat("中文日志段-", 200)
+	got, clipped := ClipUTF8Bytes(longCN, 32)
+	if !clipped || !strings.HasSuffix(got, "... [truncated]") || !utf8.ValidString(got) {
+		t.Fatalf("超长中文串应沿合法 UTF-8 边界截断：got=%q clipped=%v", got, clipped)
 	}
 }
 
@@ -242,26 +197,5 @@ func TestTextFastPathZeroAllocAndAllEdgePatterns(t *testing.T) {
 	})
 	if codeAllocs != 0 {
 		t.Fatalf("50KB 普通源码快筛必须 0 分配，实际 allocs=%.1f", codeAllocs)
-	}
-}
-
-func TestSanitizeDiagnosticMapBoundedClipsAndRedactsInPlace(t *testing.T) {
-	hugeText := strings.Repeat("中文日志段-normal-log-", 2000)
-	raw := map[string]any{
-		"type":      "thinking",
-		"thinking":  hugeText,
-		"signature": "sig-secret-xyz",
-		"extra":     "Authorization: Bearer sk-proj-abcdef1234567890abcdef12",
-	}
-	got := SanitizeDiagnosticMapBounded(raw, 256).(map[string]any)
-	if _, hasSig := got["signature"]; hasSig {
-		t.Fatal("thinking.signature 应被原地移除")
-	}
-	th, _ := got["thinking"].(string)
-	if !strings.HasSuffix(th, "... [truncated]") || len(th) > 280 {
-		t.Fatalf("超长 thinking 字符串应被按字节截断，got len=%d", len(th))
-	}
-	if strings.Contains(got["extra"].(string), "sk-proj-abcdef1234567890abcdef12") {
-		t.Fatalf("凭据未脱敏：%v", got["extra"])
 	}
 }

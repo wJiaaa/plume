@@ -16,7 +16,7 @@ import (
 	"plume/internal/core/agent/guard"
 	"plume/internal/core/agent/prompt"
 	"plume/internal/core/agent/runtime/bgjobs"
-	"plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
@@ -273,7 +273,8 @@ type ToolContext struct {
 	FileChanges         *filechanges.Manager
 	BgJobs              *bgjobs.Manager
 	Wakeups             *wakeups.Manager
-	Diagnostics         *diagnostics.Store
+	Telemetry           telemetry.Observer
+	EngineID            string
 	HasTool             func(name string) bool
 	HumanRequester      workflow.HumanRequester
 	LaunchPlanSession   workflow.PlanSessionLauncher
@@ -288,7 +289,6 @@ type ToolContext struct {
 	alwaysMu            *sync.Mutex
 	alwaysAllow         map[string]bool
 	toolFilter          SessionToolFilter
-	observer            diagnostics.Observer
 	registry            *Registry
 	hooks               []Hook
 }

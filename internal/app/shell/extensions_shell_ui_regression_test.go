@@ -535,12 +535,6 @@ func TestPhase6EndToEndWiring_Wave4BExtensionsNavModalsComposer(t *testing.T) {
 	}
 	h.app.MainWindow().EnvRuntime.ScriptsMenuOpen = false
 
-	h.app.AgentRuntime.TracePanel.FilterMenuOpen = true
-	if !h.app.hasAnyOverlayOpen() {
-		t.Fatalf("诊断筛选浮层打开时 hasAnyOverlayOpen 应返回 true")
-	}
-	h.app.AgentRuntime.TracePanel.FilterMenuOpen = false
-
 	h.app.Settings.SettingsOpen = true
 	h.app.Settings.SettingsSection = state.SecHooks
 	turnhost.OpenHookRunsModal(&h.app.App, "")

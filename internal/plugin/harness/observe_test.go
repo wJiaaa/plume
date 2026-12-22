@@ -4,19 +4,55 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
-	"plume/internal/core/agent/runtime/diagnostics"
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/agent/runtime/wakeups"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 	"plume/internal/core/workspace/scratch"
 )
+
+type recordingTelemetryObserver struct {
+	mu      sync.Mutex
+	enabled bool
+	events  []telemetry.Event
+}
+
+func (o *recordingTelemetryObserver) Enabled() bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return o.enabled
+}
+
+func (o *recordingTelemetryObserver) SetEnabled(v bool) {
+	o.mu.Lock()
+	o.enabled = v
+	o.mu.Unlock()
+}
+
+func (o *recordingTelemetryObserver) Record(ev telemetry.Event) {
+	o.mu.Lock()
+	o.events = append(o.events, ev)
+	o.mu.Unlock()
+}
+
+func (o *recordingTelemetryObserver) RecordHookTrace(string, string, string, telemetry.HookTrace) {}
+
+func (o *recordingTelemetryObserver) Snapshot() []telemetry.Event {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	out := make([]telemetry.Event, len(o.events))
+	copy(out, o.events)
+	return out
+}
 
 type spyTopOnlyTool struct {
 	name    string
@@ -102,11 +138,7 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 	}
 	defer store.Close()
 
-	diagStore, err := diagnostics.Open(filepath.Join(dir, "diagnostics.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer diagStore.Close()
+	obs := &recordingTelemetryObserver{enabled: true}
 
 	scratchMgr := scratch.NewManager(dir)
 	bgMgr := bgjobs.NewManager(scratchMgr, nil, nil)
@@ -138,7 +170,7 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 	ag.SetScratchManager(scratchMgr)
 	ag.SetBgJobs(bgMgr)
 	ag.SetWakeups(wakeMgr)
-	ag.SetDiagnostics(diagStore)
+	ag.SetObserver(obs)
 
 	model := &observeRichModel{}
 	_, err = NewDefaultHarness(ag).RunTurn(ctx, model, agent.TurnRequest{
@@ -156,9 +188,9 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 	if capturedTC.SessionID != sess.ID || capturedTC.TurnID != "turn-fixed-1" || !capturedTC.IsTopLevel {
 		t.Fatalf("agent.ToolContext 元数据注入异常：%+v", capturedTC)
 	}
-	if capturedTC.BgJobs != bgMgr || capturedTC.Wakeups != wakeMgr || capturedTC.Diagnostics != diagStore || capturedTC.Scratch != scratchMgr {
-		t.Fatalf("agent.ToolContext 运行时管理器未注入：bg=%v wake=%v diag=%v scratch=%v",
-			capturedTC.BgJobs != nil, capturedTC.Wakeups != nil, capturedTC.Diagnostics != nil, capturedTC.Scratch != nil)
+	if capturedTC.BgJobs != bgMgr || capturedTC.Wakeups != wakeMgr || capturedTC.Telemetry != obs || capturedTC.Scratch != scratchMgr || capturedTC.EngineID != DefaultHarnessID {
+		t.Fatalf("agent.ToolContext 运行时管理器未注入：bg=%v wake=%v tel=%v scratch=%v engine=%q",
+			capturedTC.BgJobs != nil, capturedTC.Wakeups != nil, capturedTC.Telemetry != nil, capturedTC.Scratch != nil, capturedTC.EngineID)
 	}
 	if capturedTC.HasTool == nil || !capturedTC.HasTool("monitor") || !capturedTC.HasTool("echo_secret") {
 		t.Fatalf("顶层会话 HasTool 判定异常")
@@ -168,13 +200,16 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 	ag.RecordBackgroundDelivery(sess.ID, "job-1", "job finished", "Authorization: Bearer bg_secret_token_123456")
 	_, _ = NewDefaultHarness(ag).Compact(ctx, nil, CompactOptions{SessionID: sess.ID, WindowTokens: 16_000, Manual: true, IdleOnly: false, Note: "", LastReqAt: time.Time{}, OnCompaction: nil})
 
-	obsList, err := diagStore.List(sess.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	seenSources := map[diagnostics.Source]int{}
-	for _, ob := range obsList {
+	obsList := obs.Snapshot()
+	seenSources := map[telemetry.Source]int{}
+	var firstReqEv *telemetry.Event
+	for i := range obsList {
+		ob := obsList[i]
 		seenSources[ob.Source]++
+		if ob.Source == telemetry.SourceRequest && firstReqEv == nil {
+			cp := ob
+			firstReqEv = &cp
+		}
 		joined := ob.Summary + "\n" + ob.Detail + "\n" + ob.Input + "\n" + ob.Output
 		for _, leak := range []string{
 			"sk-ant-api03-verysecretvalue1234567890",
@@ -187,37 +222,55 @@ func TestAgentToolContextInjectionAndDiagnosticsObservation(t *testing.T) {
 			"SHOULD_NOT_APPEAR_IN_OBS",
 		} {
 			if strings.Contains(joined, leak) {
-				t.Fatalf("诊断轨迹泄漏敏感内容或原始工具表（%s）：%+v", leak, ob)
+				t.Fatalf("遥测轨迹泄漏敏感内容或原始工具表（%s）：%+v", leak, ob)
 			}
 		}
 	}
-	for _, wantSrc := range []diagnostics.Source{
-		diagnostics.SourceLifecycle,
-		diagnostics.SourceSystem,
-		diagnostics.SourceUser,
-		diagnostics.SourceRequest,
-		diagnostics.SourceThinking,
-		diagnostics.SourceAssistant,
-		diagnostics.SourceRetry,
-		diagnostics.SourceCompaction,
-		diagnostics.SourceToolCall,
-		diagnostics.SourceToolResult,
-		diagnostics.SourceNotice,
+	for _, wantSrc := range []telemetry.Source{
+		telemetry.SourceLifecycle,
+		telemetry.SourceSystem,
+		telemetry.SourceUser,
+		telemetry.SourceRequest,
+		telemetry.SourceThinking,
+		telemetry.SourceAssistant,
+		telemetry.SourceRetry,
+		telemetry.SourceCompaction,
+		telemetry.SourceToolCall,
+		telemetry.SourceToolResult,
+		telemetry.SourceNotice,
 	} {
 		if seenSources[wantSrc] == 0 {
-			t.Fatalf("诊断轨迹缺少来源 %s，实际分布=%+v", wantSrc, seenSources)
+			t.Fatalf("遥测轨迹缺少来源 %s，实际分布=%+v", wantSrc, seenSources)
 		}
 	}
-	// 验证 observeModelStep 已走 RecordRequest 将系统提示词、工具表与消息去重落盘至 parts 表，且可按需回读脱敏请求体。
-	if partCount := diagStore.CountParts(sess.ID); partCount == 0 {
-		t.Fatal("RecordRequest 应将 system/tools/messages 写入 parts 表")
+	if firstReqEv == nil || firstReqEv.Request == nil {
+		t.Fatalf("observeModelStep 应上报轻量 RequestMeta，got=%+v", firstReqEv)
 	}
-	reqPayload, err := diagStore.ReadRequest(sess.ID, "turn-fixed-1-s1")
-	if err != nil || reqPayload == nil || len(reqPayload.SystemPrompt) == 0 || len(reqPayload.Tools) == 0 || len(reqPayload.Messages) == 0 {
-		t.Fatalf("ReadRequest 应按需拼回完整请求体，got=%+v err=%v", reqPayload, err)
+	if firstReqEv.EngineID != DefaultHarnessID || firstReqEv.RequestID != "turn-fixed-1-s1" {
+		t.Fatalf("RequestMeta 标识异常：engine=%q reqID=%q", firstReqEv.EngineID, firstReqEv.RequestID)
 	}
-	if strings.Contains(string(reqPayload.Messages[0]), "super_secret_user_token_999") {
-		t.Fatalf("parts 表中请求消息未脱敏：%s", string(reqPayload.Messages[0]))
+	if firstReqEv.Request.MessageCount == 0 || firstReqEv.Request.ToolCount != 2 || firstReqEv.Request.StopReason != string(llm.StopToolUse) {
+		t.Fatalf("RequestMeta 汇总字段异常：%+v", firstReqEv.Request)
+	}
+	if !slices.Contains(firstReqEv.Request.ToolNames, "echo_secret") || !slices.Contains(firstReqEv.Request.ToolNames, "monitor") {
+		t.Fatalf("RequestMeta.ToolNames 应包含工具名列表，got=%v", firstReqEv.Request.ToolNames)
+	}
+	if firstReqEv.Usage == nil || firstReqEv.Usage.Input != 120 || firstReqEv.Usage.Output != 40 {
+		t.Fatalf("RequestMeta.Usage 异常：%+v", firstReqEv.Usage)
+	}
+
+	// 验证订阅关闭后（Enabled()==false）零事件上报。
+	obs.SetEnabled(false)
+	beforeDisabled := len(obs.Snapshot())
+	if _, err := NewDefaultHarness(ag).RunTurn(ctx, &observeRichModel{}, agent.TurnRequest{
+		SessionID: sess.ID,
+		Text:      "no subscriber turn",
+		Scope:     workspace.Scope{CWD: dir, DataDir: dir},
+	}, agent.TurnCallbacks{}); err != nil {
+		t.Fatal(err)
+	}
+	if afterDisabled := len(obs.Snapshot()); afterDisabled != beforeDisabled {
+		t.Fatalf("disabled observer must drop all events: before=%d after=%d", beforeDisabled, afterDisabled)
 	}
 
 	// 验证子会话与侧聊独立会话均隐藏 TopLevelOnly 工具。

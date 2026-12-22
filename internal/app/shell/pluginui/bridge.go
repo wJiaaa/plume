@@ -421,3 +421,99 @@ func (m *Manager) flushBeforeEvict(list []*surfaceInstance) {
 		timer.Stop()
 	}
 }
+
+// NewActivePluginGestureVerifier 返回绑定活跃实例代际解析器的一次性手势核验函数，
+// 供 screenhost.SaveAsFile 等宿主原生交互服务复用单源手势登记表，统一支持 TSX、HTML WebView、原生视图与声明式/静态槽位令牌。
+func (m *Manager) NewActivePluginGestureVerifier(
+	generationOf func(pluginID string) (string, bool),
+) func(pluginID, gestureToken string) bool {
+	return func(pluginID, gestureToken string) bool {
+		if m == nil || generationOf == nil {
+			return false
+		}
+		pid := strings.TrimSpace(pluginID)
+		if pid == "" {
+			return false
+		}
+		gen, ok := generationOf(pid)
+		if !ok || strings.TrimSpace(gen) == "" {
+			return false
+		}
+		return m.consumePluginGesture(pid, gen, gestureToken)
+	}
+}
+
+func (m *Manager) consumePluginGesture(pluginID, instanceGeneration, token string) bool {
+	pluginID = strings.TrimSpace(pluginID)
+	instanceGeneration = strings.TrimSpace(instanceGeneration)
+	token = strings.TrimSpace(token)
+	if m == nil || m.st == nil || pluginID == "" || instanceGeneration == "" || !isHostGestureTokenHex(token) {
+		return false
+	}
+	// 严禁持 m.mu 调用外部 TSX 控制器回调，因此对 TSX 表面令牌在锁外预拍活跃身份快照。
+	var tsxPID string
+	var tsxSeq uint64
+	var tsxActive bool
+	m.mu.RLock()
+	peekRec, peekOK := m.st.gestures[token]
+	m.mu.RUnlock()
+	if peekOK && peekRec.tsxSurface && peekRec.mountSeq > 0 {
+		tsxPID, _, tsxSeq, _, tsxActive = m.activeTSXSurfaceIdentity(peekRec.surfaceID)
+	}
+	now := m.now()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.st.closed {
+		return false
+	}
+	pruneExpiredGesturesLocked(m.st, now)
+	rec, ok := m.st.gestures[token]
+	if !ok {
+		return false
+	}
+	if !now.Before(rec.expiresAt) {
+		delete(m.st.gestures, token)
+		return false
+	}
+	if rec.pluginID != pluginID {
+		return false
+	}
+	switch {
+	case rec.staticSlot:
+		if rec.instanceGeneration != "" && rec.instanceGeneration != instanceGeneration {
+			return false
+		}
+	case rec.eventType != "":
+		inst := m.st.instances[rec.surfaceID]
+		if inst == nil || inst.desc.PluginID != pluginID {
+			return false
+		}
+		if rec.mountSeq != 0 && inst.mountSeq != rec.mountSeq {
+			return false
+		}
+		if rec.instanceGeneration != "" && rec.instanceGeneration != instanceGeneration {
+			return false
+		}
+		if inst.instanceGeneration != "" && inst.instanceGeneration != instanceGeneration {
+			return false
+		}
+	default:
+		if rec.instanceGeneration == "" || rec.instanceGeneration != instanceGeneration {
+			return false
+		}
+		if rec.mountSeq > 0 {
+			if rec.tsxSurface {
+				if !tsxActive || tsxPID != pluginID || tsxSeq != rec.mountSeq {
+					return false
+				}
+			} else {
+				inst := m.st.nativeInstances[rec.surfaceID]
+				if inst == nil || inst.pluginID != pluginID || inst.mountSeq != rec.mountSeq {
+					return false
+				}
+			}
+		}
+	}
+	delete(m.st.gestures, token)
+	return true
+}

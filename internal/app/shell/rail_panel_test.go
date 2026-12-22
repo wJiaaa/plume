@@ -204,7 +204,7 @@ func TestRailPageScopeWithoutProjectsKeepsSessionOnlyPanelsOut(t *testing.T) {
 		h.tester.Frame()
 		return h.tester.HasText(m.PanelTerminalTitle())
 	})
-	for _, title := range []string{m.MenuProjectFiles(), m.PanelTasksTitle(), m.PanelTraceTitle()} {
+	for _, title := range []string{m.MenuProjectFiles(), m.PanelTasksTitle()} {
 		if h.tester.HasText(title) {
 			t.Fatalf("没有项目的作用域不应列出「%s」：texts=%q", title, h.tester.Texts())
 		}

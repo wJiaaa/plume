@@ -106,7 +106,7 @@ type SessionMetaHost struct {
 	SetSessionPinned     func(id string, pinned bool)
 }
 
-// PanelNavigationHost 封装命令面板与浮层触发右侧各类工具面板及活动栏页的导航与只读状态查询回调（15 字段）。
+// PanelNavigationHost 封装命令面板与浮层触发右侧各类工具面板及活动栏页的导航与只读状态查询回调（14 字段）。
 type PanelNavigationHost struct {
 	CollectStartPanePlugins func(sessionID, cwd string, m locales.Messages) state.StartPanePluginSnapshot
 	HasEnvCommitDialog      func() bool
@@ -121,7 +121,6 @@ type PanelNavigationHost struct {
 	OpenPluginMarket        func()
 	OpenRailPage            func(pageID string)
 	OpenTasksPanel          func(locateJobID string)
-	OpenTracePanel          func(sessionID string)
 	TogglePanelKindShortcut func(kind state.PanelTabKind)
 }
 

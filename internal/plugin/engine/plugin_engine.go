@@ -14,6 +14,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/agent"
+	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
@@ -137,6 +138,17 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 	}()
 	fail := func(err error) (agent.TurnResult, error) {
 		result.Stop = PersistTurnStop(ctx, store, req.SessionID, session.StopReasonError, err.Error())
+		if obs := e.resolveTelemetry(k); obs != nil && obs.Enabled() && strings.TrimSpace(req.SessionID) != "" {
+			obs.Record(telemetry.Event{
+				SessionID: req.SessionID,
+				EngineID:  cmp.Or(strings.TrimSpace(e.cfg.EngineID), strings.TrimSpace(e.cfg.AgentID)),
+				At:        time.Now().UnixMilli(),
+				Source:    telemetry.SourceLifecycle,
+				Status:    telemetry.StatusError,
+				Summary:   "turn end: error",
+				Detail:    telemetry.SanitizeText(err.Error(), telemetry.MaxSnippetRunes),
+			})
+		}
 		return result, err
 	}
 	if e == nil || e.cfg.Runner == nil {
@@ -249,6 +261,17 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 			Error:    err.Error(),
 			PreStart: true,
 		})
+		if obs := e.resolveTelemetry(k); obs != nil && obs.Enabled() && strings.TrimSpace(req.SessionID) != "" {
+			obs.Record(telemetry.Event{
+				SessionID: req.SessionID,
+				EngineID:  engineID,
+				At:        time.Now().UnixMilli(),
+				Source:    telemetry.SourceLifecycle,
+				Status:    telemetry.StatusError,
+				Summary:   "turn end: error",
+				Detail:    telemetry.SanitizeText(err.Error(), telemetry.MaxSnippetRunes),
+			})
+		}
 		return result, false, false, err
 	}
 
@@ -288,7 +311,13 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 	}
 
 	runner := e.cfg.Runner
+	telObs := e.resolveTelemetry(k)
+	turnNo := e.emitTurnStartTelemetry(telObs, engineID, req, priorMsgs)
 	tc := BuildToolContext(ctx, turnID, store, k, e.cfg.Deps.ScratchMgr, req, effReadOnly)
+	tc.EngineID = engineID
+	if tc.Telemetry == nil {
+		tc.Telemetry = telObs
+	}
 	tc.DisableAlwaysAllow = ShouldDisableAlwaysAllow(e.cfg.Capabilities, req.PermissionTightened)
 	var approvedFlag, enableAutoFlag atomic.Bool
 	if effReadOnly && planMode {
@@ -376,6 +405,9 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		TurnID:            turnID,
 		SessionID:         req.SessionID,
 		AgentID:           e.cfg.AgentID,
+		EngineID:          engineID,
+		TurnNo:            turnNo,
+		Telemetry:         telObs,
 		HasMCPBridge:      len(mcpServers) > 0,
 		Model:             e.cfg.Model,
 		Pricing:           req.Pricing,
