@@ -63,6 +63,7 @@ func TestDedupeReferencesPreservesOrderAndDropsEmpty(t *testing.T) {
 	bmp1 := makeTestBitmap(color.RGBA{R: 20, G: 100, B: 220, A: 255})
 	bmp2 := makeTestBitmap(color.RGBA{R: 220, G: 80, B: 40, A: 255})
 
+	resolve1 := func() *ui.Bitmap { return bmp1 }
 	files, images := DedupeReferences(
 		[]ReferenceFile{
 			{Name: "", Path: ""},
@@ -72,7 +73,7 @@ func TestDedupeReferencesPreservesOrderAndDropsEmpty(t *testing.T) {
 		},
 		[]ReferenceImage{
 			{Key: "", Bitmap: bmp1},
-			{Key: "img-1.png", Bitmap: bmp1},
+			{Key: "img-1.png", Bitmap: bmp1, ResolveBitmap: resolve1},
 			{Key: "img-1.png", Bitmap: bmp2},
 			{Key: "img-2.png", Bitmap: bmp2},
 		},
@@ -82,7 +83,7 @@ func TestDedupeReferencesPreservesOrderAndDropsEmpty(t *testing.T) {
 		files[1].Name != "b.md" || files[1].Path != "/repo/sub/b.md" {
 		t.Fatalf("文件去重结果异常: %+v", files)
 	}
-	if len(images) != 2 || images[0].Key != "img-1.png" || images[0].Bitmap != bmp1 ||
+	if len(images) != 2 || images[0].Key != "img-1.png" || images[0].Bitmap != bmp1 || images[0].ResolveBitmap == nil ||
 		images[1].Key != "img-2.png" || images[1].Bitmap != bmp2 {
 		t.Fatalf("图片去重结果异常: %+v", images)
 	}
@@ -222,6 +223,79 @@ func TestReferencesPaginationExpandClicksAndCollapse(t *testing.T) {
 	}
 	if !tester.HasText("20") {
 		t.Fatalf("折叠后分组头仍应保留计数 20，实际=%q", tester.Texts())
+	}
+}
+
+func TestReferencesReactiveThumbUpdatesFromPlaceholderToBitmap(t *testing.T) {
+	m := testMessages()
+	p := theme.Compute(false, theme.AccentBlue, 0.6)
+	p.Reduced = true
+
+	countGreen := func(tester *ui.Tester, rect ui.Rect) int {
+		im := tester.Image()
+		n := 0
+		for y := int(rect.Y); y < int(rect.Y+rect.H); y++ {
+			for x := int(rect.X); x < int(rect.X+rect.W); x++ {
+				px := im.RGBAAt(x, y)
+				if int(px.G) > int(px.R)+40 && int(px.G) > int(px.B)+40 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+
+	greenBmp := makeTestBitmap(color.RGBA{R: 30, G: 225, B: 60, A: 255})
+	for _, tc := range []struct {
+		name      string
+		imgName   string
+		minPixels int
+	}{
+		{name: "named-row", imgName: "剪贴板图片.png", minPixels: 120},
+		{name: "unnamed-grid", imgName: "", minPixels: 400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &State{}
+			bmpSig := ui.NewSignal[*ui.Bitmap](nil)
+			host := Host{
+				ContextHost: ContextHost{
+					SessionID: "sess-ref-async-" + tc.name,
+					CWD:       "/work/plume",
+					Reduced:   true,
+					Prefs:     func() Prefs { return Prefs{Open: true} },
+				},
+				ReferenceHost: ReferenceHost{
+					RefImages: []ReferenceImage{{
+						Key:           "clip.png",
+						Name:          tc.imgName,
+						ResolveBitmap: bmpSig.Get,
+					}},
+				},
+			}
+
+			tester := ui.NewTester(func() {
+				ui.Current().Root().Style(s.Background(p.Shell))
+				sections := BuildSections(m, st, host)
+				ui.Box().Key("stage").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+					BuildCard(m, st, host, 800, sections)
+				})
+			}, 800, 560)
+			tester.Frame()
+
+			rect, ok := tester.Find(m.EnvSectionReferences() + " 1")
+			if !ok {
+				t.Fatalf("未找到引用图片项")
+			}
+			if before := countGreen(tester, rect); before != 0 {
+				t.Fatalf("位图未就绪前应显示占位图标，实际绿色像素=%d", before)
+			}
+
+			bmpSig.Set(greenBmp)
+			tester.Frame()
+			if after := countGreen(tester, rect); after < tc.minPixels {
+				t.Fatalf("位图就绪后应局部刷新为缩略图（>= %d 像素），实际=%d", tc.minPixels, after)
+			}
+		})
 	}
 }
 

@@ -110,11 +110,13 @@ type ReferenceFile struct {
 	Path string
 }
 
-// ReferenceImage 表示从会话消息中去重提取的图片缩略图引用项。
+// ReferenceImage 表示从会话消息中去重提取的图片缩略图引用项；
+// ResolveBitmap 非空时由缩略图槽位局部响应式查询，避免冷缓存异步解码完成后卡在占位图标。
 type ReferenceImage struct {
-	Key    string
-	Name   string
-	Bitmap *ui.Bitmap
+	Key           string
+	Name          string
+	Bitmap        *ui.Bitmap
+	ResolveBitmap func() *ui.Bitmap
 }
 
 // ApprovedPlanRef 表示会话中已批准并落盘的计划文件引用（用于环境卡片 PlaceOutput 分区）。
