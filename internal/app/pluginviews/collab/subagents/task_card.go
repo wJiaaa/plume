@@ -63,8 +63,11 @@ type taskToolContextEnvelope struct {
 
 type taskToolInputDTO struct {
 	Agent          string `json:"agent,omitempty"`
+	Role           string `json:"role,omitempty"`
 	SubagentType   string `json:"subagent_type,omitempty"`
 	Description    string `json:"description,omitempty"`
+	Title          string `json:"title,omitempty"`
+	Label          string `json:"label,omitempty"`
 	Prompt         string `json:"prompt,omitempty"`
 	Provider       string `json:"provider,omitempty"`
 	ChildSessionID string `json:"childSessionId,omitempty"`
@@ -152,9 +155,13 @@ func ParseTaskCardInitialContext(raw json.RawMessage, fallbackSessionID string) 
 	defaultAgent := "general"
 	if isNativeTool || origin == pluginapi.CollabTaskOriginProviderNative {
 		defaultAgent = "subagent"
+		if cleanProv := cleanNativeProviderAgent(provider); cleanProv != "" {
+			defaultAgent = cleanProv
+		}
 	}
-	agent := normalizeAgentName(firstNonEmpty(det.Agent, inp.Agent, inp.SubagentType, defaultAgent))
-	desc := firstNonEmpty(det.Description, inp.Description, sanitizeCardSummary(env.Summary))
+	rawAgent := firstNonEmpty(det.Agent, inp.Agent, inp.Role, inp.SubagentType, defaultAgent)
+	agent := cleanNativeAgentDisplay(normalizeAgentName(rawAgent), provider, Deps{})
+	desc := firstNonEmpty(det.Description, inp.Description, inp.Title, inp.Label, sanitizeCardSummary(env.Summary))
 	st := det.State
 	if st == "" {
 		st = inferCardState(env)
@@ -246,7 +253,7 @@ func mergeTaskCardUpdate(cur TaskCardSnapshot, payload json.RawMessage) (TaskCar
 		next.ChildSessionID = cid
 	}
 	if ag := strings.TrimSpace(inc.Agent); ag != "" {
-		next.Agent = normalizeAgentName(ag)
+		next.Agent = cleanNativeAgentDisplay(normalizeAgentName(ag), next.Provider, Deps{})
 	}
 	if desc := strings.TrimSpace(inc.Description); desc != "" {
 		next.Description = desc

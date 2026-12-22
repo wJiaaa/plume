@@ -270,6 +270,12 @@ func (s *subagentsService) handleSlotInvokeRPC(
 		}
 		return encodeRPCResult(map[string]any{"ok": true, "actionId": actionID, "taskId": task.ID, "parentSessionId": effParent})
 
+	case actionID == "refresh_session":
+		if parentID != "" {
+			s.refreshSessionSurfaces(ctx, host, parentID)
+		}
+		return encodeRPCResult(map[string]any{"ok": true, "actionId": actionID, "parentSessionId": parentID})
+
 	default:
 		return encodeRPCResult(map[string]any{"ok": false, "actionId": actionID})
 	}

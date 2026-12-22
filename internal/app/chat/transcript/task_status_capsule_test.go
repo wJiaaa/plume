@@ -634,3 +634,19 @@ func TestTaskStatusCapsule1000HistoricalTasksStreamingOnlyRefreshesTargetRound(t
 
 	assertCleanReactive(t, tt)
 }
+
+func TestCleanTaskCapsuleActivityStripsBracketStatusTags(t *testing.T) {
+	cases := map[string]string{
+		"[completed] git show HEAD:opsx.mjs": "git show HEAD:opsx.mjs",
+		"[in_progress] git grep -n progress": "git grep -n progress",
+		"[pending] git rev-parse HEAD":       "git rev-parse HEAD",
+		"[failed] go test ./...":             "go test ./...",
+		"[custom] keep verbatim":             "[custom] keep verbatim",
+		"正在分析依赖图":                            "正在分析依赖图",
+	}
+	for in, want := range cases {
+		if got := cleanTaskCapsuleActivity(in); got != want {
+			t.Fatalf("cleanTaskCapsuleActivity(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

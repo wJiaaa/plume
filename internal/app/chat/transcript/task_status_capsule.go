@@ -254,7 +254,7 @@ func buildTaskCapsuleSnapshot(
 
 	for _, t := range tasks {
 		waiting := t.State.IsActive() && t.WaitingApproval
-		act := strings.TrimSpace(t.CurrentActivity)
+		act := cleanTaskCapsuleActivity(t.CurrentActivity)
 		title := taskCapsuleDisplayTitle(t, m)
 		switch t.State {
 		case TaskCapsuleRunning:
@@ -366,12 +366,12 @@ func summarizeTaskCapsuleHeadline(
 ) (agentstatus.State, string, string) {
 	switch {
 	case waitingCnt > 0:
-		return agentstatus.StateNeedsInput, m.AgentStatusNeedsApproval(waitingCnt), strings.TrimSpace(leadWait.CurrentActivity)
+		return agentstatus.StateNeedsInput, m.AgentStatusNeedsApproval(waitingCnt), cleanTaskCapsuleActivity(leadWait.CurrentActivity)
 	case running > 0:
 		if running == 1 && len(tasks) == 1 {
-			return agentstatus.StateWorking, taskCapsuleDisplayTitle(leadRun, m), strings.TrimSpace(leadRun.CurrentActivity)
+			return agentstatus.StateWorking, taskCapsuleDisplayTitle(leadRun, m), cleanTaskCapsuleActivity(leadRun.CurrentActivity)
 		}
-		act := strings.TrimSpace(leadRun.CurrentActivity)
+		act := cleanTaskCapsuleActivity(leadRun.CurrentActivity)
 		if act == "" && queued > 0 {
 			act = m.AgentStatusSummaryQueued(queued)
 		}
@@ -412,6 +412,29 @@ func buildTaskCapsuleHeaderSummary(m locales.Messages, total, running, queued, d
 
 func taskCapsuleDisplayTitle(t TaskCapsuleItem, m locales.Messages) string {
 	return cmp.Or(strings.TrimSpace(t.Description), strings.TrimSpace(t.Agent), m.DiagSubagent())
+}
+
+// cleanTaskCapsuleActivity 剥离外部引擎中继日志中的原始 [pending]/[in_progress]/[completed] 前缀，
+// 防止状态胶囊把已完成子工具的标签直接拼进运行中摘要。
+func cleanTaskCapsuleActivity(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if !strings.HasPrefix(trimmed, "[") {
+		return trimmed
+	}
+	closeIdx := strings.IndexByte(trimmed, ']')
+	if closeIdx <= 1 || closeIdx > 24 {
+		return trimmed
+	}
+	tag := strings.ToLower(strings.TrimSpace(trimmed[1:closeIdx]))
+	switch tag {
+	case "pending", "queued", "in_progress", "in-progress", "running", "working",
+		"completed", "done", "succeeded", "success",
+		"failed", "error", "errored", "cancelled", "canceled", "stopped":
+		if body := strings.TrimSpace(trimmed[closeIdx+1:]); body != "" {
+			return body
+		}
+	}
+	return trimmed
 }
 
 func taskCapsuleStatusBadge(t TaskCapsuleItem, waiting bool, m locales.Messages) string {

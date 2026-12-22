@@ -621,3 +621,82 @@ func TestPanelSubagentChildPaneHooksParity(t *testing.T) {
 	}
 	settingsAssertCleanReactive(t, tt)
 }
+
+func TestPanelProviderNativeLegacyLogCollapseAndSanitizeAgent(t *testing.T) {
+	darkSig := ui.NewSignal(false)
+	h := newPanelTestHarness()
+	deps := h.deps()
+	deps.EngineMeta = func(provider string) (string, string, bool) {
+		if provider == "antigravity" || provider == "eng-com-plumeai-antigravity" {
+			return "Antigravity (ACP)", "sparkles", true
+		}
+		return "", "", false
+	}
+
+	initPayload := map[string]any{
+		"parentSessionId": "sess-agy",
+		"sessionId":       "",
+		"taskId":          "ns-legacy-1",
+		"title":           "审查业务规则",
+		"subtitle":        "@eng-com-plumeai-antigravity",
+		"state":           pluginapi.CollabTaskStateRunning,
+		"origin":          pluginapi.CollabTaskOriginProviderNative,
+		"provider":        "antigravity",
+		"readOnly":        true,
+		"currentActivity": "[completed] git show HEAD:opsx.mjs",
+		"activityLog": []string{
+			"[pending] git rev-parse HEAD",
+			"[in_progress] git rev-parse HEAD",
+			"[completed] git rev-parse HEAD",
+			"[pending] git grep -n progress",
+			"[in_progress] git grep -n progress",
+			"[completed] git grep -n progress",
+			"[pending] git show HEAD:opsx.mjs",
+			"[in_progress] git show HEAD:opsx.mjs",
+			"[completed] git show HEAD:opsx.mjs",
+		},
+	}
+
+	tt := mountPanelTester(t, h.view("sess-agy", initPayload, nil), deps, 500, 640, darkSig, nil)
+	joined := strings.Join(tt.Texts(), "\n")
+	if strings.Contains(joined, "eng-com-plumeai-antigravity") {
+		t.Fatalf("internal engine registration ID must never leak into panel UI:\n%s", joined)
+	}
+	if !tt.HasText("@antigravity") {
+		t.Fatalf("expected sanitized @antigravity role in header, texts=%q", tt.Texts())
+	}
+	if !tt.HasText("Antigravity (ACP) · 3 条记录") {
+		t.Fatalf("expected 9 legacy duplicate status lines collapsed to 3 steps, texts=%q", tt.Texts())
+	}
+	for _, rawTag := range []string{"[pending]", "[in_progress]", "[completed]"} {
+		if strings.Contains(joined, rawTag) {
+			t.Fatalf("raw bracket status tag %q must not appear in rendered panel texts:\n%s", rawTag, joined)
+		}
+	}
+	if !tt.HasText("git show HEAD:opsx.mjs") {
+		t.Fatalf("expected cleaned command step text visible, texts=%q", tt.Texts())
+	}
+
+	// 同长度原地更新步骤内容时，依赖内容指纹必须触发重绘。
+	h.emit(topicChildSessionUpdated, marshalJSON(map[string]any{
+		"parentSessionId": "sess-agy",
+		"taskId":          "ns-legacy-1",
+		"title":           "审查业务规则",
+		"subtitle":        "@antigravity",
+		"state":           pluginapi.CollabTaskStateRunning,
+		"origin":          pluginapi.CollabTaskOriginProviderNative,
+		"provider":        "antigravity",
+		"readOnly":        true,
+		"currentActivity": "[in_progress] git diff --stat",
+		"activityLog": []string{
+			"[completed] git rev-parse HEAD",
+			"[completed] git grep -n progress",
+			"[in_progress] git diff --stat",
+		},
+	}))
+	tt.Frame()
+	if !tt.HasText("git diff --stat") {
+		t.Fatalf("in-place step update with unchanged slice length must re-render panel, texts=%q", tt.Texts())
+	}
+	settingsAssertCleanReactive(t, tt)
+}

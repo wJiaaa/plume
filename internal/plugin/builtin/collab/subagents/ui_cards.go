@@ -484,12 +484,15 @@ func parseMountedToolCard(req pluginapi.UIMountRequest) mountedToolCard {
 			if len(bytes.TrimSpace(env.Input)) > 0 {
 				var inp struct {
 					Agent        string `json:"agent"`
+					Role         string `json:"role"`
 					SubagentType string `json:"subagent_type"`
 					Description  string `json:"description"`
+					Title        string `json:"title"`
+					Label        string `json:"label"`
 				}
 				if json.Unmarshal(env.Input, &inp) == nil {
-					card.Role = firstNonEmpty(card.Role, inp.Agent, inp.SubagentType)
-					card.Desc = firstNonEmpty(card.Desc, inp.Description)
+					card.Role = firstNonEmpty(card.Role, inp.Agent, inp.Role, inp.SubagentType)
+					card.Desc = firstNonEmpty(card.Desc, inp.Description, inp.Title, inp.Label)
 				}
 			}
 			if len(bytes.TrimSpace(env.Details)) > 0 {

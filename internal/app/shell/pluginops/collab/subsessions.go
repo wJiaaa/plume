@@ -569,6 +569,7 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 			h.OpenSubagentTask,
 		)
 	}
+	unsubNativeRefresh := h.attachNativeSubagentRefresh(rt)
 
 	var cleaned atomic.Bool
 	var detachFn func()
@@ -577,6 +578,7 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 			return
 		}
 		h.detachRuntime.CompareAndSwap(&detachFn, nil)
+		unsubNativeRefresh()
 		unsubTasks()
 		unsubTrunc()
 		unsubDel()

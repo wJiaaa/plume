@@ -340,7 +340,7 @@ func (p *panelController) buildHeaderSubline(snapMemo *ui.Memo[panelHeaderSnap])
 
 func (p *panelController) computeHeaderSnap(m panelStateModel, stopID string, now time.Time) panelHeaderSnap {
 	detail := selectedTaskDetail(m)
-	agent := normalizeAgentName(detail.Agent)
+	agent := cleanNativeAgentDisplay(detail.Agent, detail.Provider, p.deps)
 	av := TaskAvatarFor(panelTaskList(m), detail.ID, agent, nil)
 
 	var liveMeta ChildLiveMeta
@@ -358,7 +358,7 @@ func (p *panelController) computeHeaderSnap(m panelStateModel, stopID string, no
 	}
 	liveAct := ""
 	if detail.State == pluginapi.CollabTaskStateRunning && !waiting && !reconnecting {
-		liveAct = strings.TrimSpace(firstNonEmpty(liveMeta.CurrentActivity, detail.CurrentActivity))
+		liveAct = cleanNativeActivityPreview(firstNonEmpty(liveMeta.CurrentActivity, detail.CurrentActivity))
 	}
 	mascotHint := detail.MascotHint
 	if detail.State == pluginapi.CollabTaskStateRunning && !waiting && liveMeta.Writing {
@@ -474,9 +474,10 @@ func (p *panelController) buildScrollableDetail(taskID string) {
 		}, func() {
 			ui.DynamicOn(func() string {
 				det := selectedTaskDetail(*p.stateMemo.Get())
-				return fmt.Sprintf("%s|%s|%s|%d|%d|%d|%d|%d|%d|%d|%t|%d|%s|%t",
-					det.ID, det.State, det.Provider, len(det.Prompt), len(det.CurrentActivity),
-					len(det.ActivityLog), len(det.ResultText), len(det.Error), len(det.Yielded), len(det.YieldWarnings),
+				return fmt.Sprintf("%s|%s|%s|%d|%s|%d|%d|%d|%d|%t|%d|%s|%t",
+					det.ID, det.State, det.Provider, len(det.Prompt),
+					nativeActivityFingerprint(det.ActivityLog, det.CurrentActivity),
+					len(det.ResultText), len(det.Error), len(det.Yielded), len(det.YieldWarnings),
 					det.Resumable, det.ResumedCount, det.StopReason, det.Incomplete)
 			}, func(_ string) {
 				m := *p.stateMemo.Peek()

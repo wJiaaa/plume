@@ -753,3 +753,82 @@ func TestTaskLedgerReviewRegressions(t *testing.T) {
 		t.Fatal("Close must surface pending flush error rather than swallowing it")
 	}
 }
+
+func TestTaskLedgerApplyEngineEventEmptyStartUpgradeAndStatusCoalesce(t *testing.T) {
+	ledger := NewTaskLedger()
+	now := time.Date(2026, 12, 22, 17, 30, 0, 0, time.UTC)
+	ledger.SetClock(func() time.Time { return now })
+
+	// 1. 首条空入参 tool_use_start 带宿主内部注册键 eng-com-plumeai-antigravity 时，不得将其暴露为 rec.Agent。
+	rec, ok := ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "sess-agy",
+		TurnID:          "turn-1",
+		Kind:            "tool_use_start",
+		ToolCallID:      "subagent-d7daf9d7",
+		Provider:        "eng-com-plumeai-antigravity",
+	})
+	if !ok || rec.Agent != "subagent" || rec.Description != "Subagent" || rec.Provider != "eng-com-plumeai-antigravity" {
+		t.Fatalf("empty tool_use_start should avoid eng-* agent leak: ok=%v rec=%+v", ok, rec)
+	}
+
+	// 2. 紧随其后的 tool_start 带来真实 provider、childId 与 label：必须正确升级 Agent、NativeID 与 Description。
+	rec, ok = ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "sess-agy",
+		TurnID:          "turn-1",
+		Kind:            "tool_start",
+		ToolCallID:      "subagent-d7daf9d7",
+		Provider:        "eng-com-plumeai-antigravity",
+		ToolInput:       json.RawMessage(`{"childId":"d7daf9d7-1234","label":"Subagent d7daf9d7","provider":"antigravity","toolCalls":1}`),
+	})
+	if !ok || rec.Provider != "antigravity" || rec.Agent != "antigravity" || rec.NativeID != "d7daf9d7-1234" || rec.Description != "Subagent d7daf9d7" {
+		t.Fatalf("tool_start must upgrade provider/agent/nativeId/description from placeholder: ok=%v rec=%+v", ok, rec)
+	}
+
+	// 3. 关联到真实派发元数据后应升级为角色名、任务标题与简报；后续占位 label 绝不可回退覆写。
+	rec, ok = ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "sess-agy",
+		TurnID:          "turn-1",
+		Kind:            "tool_start",
+		ToolCallID:      "subagent-d7daf9d7",
+		ToolInput:       json.RawMessage(`{"childId":"d7daf9d7-1234","provider":"antigravity","agent":"业务规则复核","description":"审查业务规则与场景对照","prompt":"核查全部边界"}`),
+	})
+	if !ok || rec.Agent != "业务规则复核" || rec.Description != "审查业务规则与场景对照" || rec.Prompt != "核查全部边界" {
+		t.Fatalf("enriched metadata upgrade failed: ok=%v rec=%+v", ok, rec)
+	}
+	rec, ok = ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "sess-agy",
+		TurnID:          "turn-1",
+		Kind:            "tool_start",
+		ToolCallID:      "subagent-d7daf9d7",
+		ToolInput:       json.RawMessage(`{"childId":"d7daf9d7-1234","provider":"antigravity","label":"Subagent d7daf9d7","toolCalls":3}`),
+	})
+	if !ok || rec.Description != "审查业务规则与场景对照" || rec.Agent != "业务规则复核" || rec.ToolCallCount != 3 {
+		t.Fatalf("placeholder label must not regress real description/agent: ok=%v rec=%+v", ok, rec)
+	}
+
+	// 4. 3 条命令各经历 pending -> in_progress -> completed（共 9 行原始中继），必须原地收敛为 3 条且 CurrentActivity 剥离状态标签。
+	rawLines := strings.Join([]string{
+		"[pending] git rev-parse HEAD",
+		"[in_progress] git rev-parse HEAD",
+		"[completed] git rev-parse HEAD",
+		"[pending] git grep -n progress",
+		"[in_progress] git grep -n progress",
+		"[completed] git grep -n progress",
+		"[pending] git show HEAD:opsx.mjs",
+		"[in_progress] git show HEAD:opsx.mjs",
+		"[completed] git show HEAD:opsx.mjs",
+	}, "\n") + "\n"
+	rec, ok = ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "sess-agy",
+		TurnID:          "turn-1",
+		Kind:            "tool_output_delta",
+		ToolCallID:      "subagent-d7daf9d7",
+		ToolOutput:      rawLines,
+	})
+	if !ok || len(rec.ActivityLog) != 3 {
+		t.Fatalf("expected 9 status-transition lines coalesced into 3 steps, got len=%d log=%q", len(rec.ActivityLog), rec.ActivityLog)
+	}
+	if rec.ActivityLog[2] != "[completed] git show HEAD:opsx.mjs" || rec.CurrentActivity != "git show HEAD:opsx.mjs" {
+		t.Fatalf("expected clean CurrentActivity without [completed] prefix, got log=%q cur=%q", rec.ActivityLog, rec.CurrentActivity)
+	}
+}
