@@ -2,6 +2,7 @@
 package subsessions
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 
@@ -80,4 +81,40 @@ func TestApplyTaskUpdateClearsStaleTerminalFieldsOnResume(t *testing.T) {
 			t.Fatalf("done after failed resume mismatch: %+v", rec)
 		}
 	})
+}
+
+func TestGetTaskFallsBackFromTaskIDToQueryAndToolCall(t *testing.T) {
+	ledger := delivery.NewTaskLedger()
+	if err := ledger.UpsertMemory(delivery.TaskRecord{
+		ID:              "r1-sa-1",
+		ParentSessionID: "sess-1",
+		ChildSessionID:  "child-1",
+		ToolCallID:      "call-r1-sa-1",
+		Agent:           "explore",
+		Description:     "audit",
+		State:           delivery.TaskDone,
+	}); err != nil {
+		t.Fatalf("UpsertMemory: %v", err)
+	}
+	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{TaskLedger: ledger})
+
+	// 调用方仅持有 toolCallId 并同时填 TaskID 与 Query 时，应回退 ResolveTask 命中真实记录。
+	resp, err := coord.GetTask(context.Background(), pluginapi.SubsessionGetTaskRequest{
+		TaskID:          "call-r1-sa-1",
+		ParentSessionID: "sess-1",
+		Query:           "call-r1-sa-1",
+	})
+	if err != nil || !resp.Found || resp.Task == nil || resp.Task.ID != "r1-sa-1" || resp.Task.Agent != "explore" {
+		t.Fatalf("expected fallback lookup by toolCallId query to find r1-sa-1/explore, got resp=%+v err=%v", resp, err)
+	}
+
+	// 确实不存在的任务仍应返回 Found=false。
+	missing, err := coord.GetTask(context.Background(), pluginapi.SubsessionGetTaskRequest{
+		TaskID:          "deleted-task",
+		ParentSessionID: "sess-1",
+		Query:           "deleted-task",
+	})
+	if err != nil || missing.Found {
+		t.Fatalf("expected missing task Found=false, got resp=%+v err=%v", missing, err)
+	}
 }

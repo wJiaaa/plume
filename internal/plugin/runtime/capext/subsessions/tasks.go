@@ -98,20 +98,22 @@ func (c *DefaultCollabSubsessionCoordinator) GetTask(
 	}
 	var rec delivery.TaskRecord
 	var ok bool
-	switch {
-	case tid != "":
-		rec, ok = c.cfg.TaskLedger.Get(tid)
-		if ok && pid != "" && rec.ParentSessionID != pid {
-			ok = false
+	// 按确定优先级（TaskID > ChildSessionID > ToolCallID > Query）依次查找，
+	// 避免调用方同时传 TaskID 与 Query（如仅知 toolCallId 时）在首项未命中后提前失败。
+	if tid != "" {
+		if r, found := c.cfg.TaskLedger.Get(tid); found && (pid == "" || r.ParentSessionID == pid) {
+			rec, ok = r, true
 		}
-	case cid != "":
-		rec, ok = c.cfg.TaskLedger.FindBySession(cid)
-		if ok && pid != "" && rec.ParentSessionID != pid {
-			ok = false
+	}
+	if !ok && cid != "" {
+		if r, found := c.cfg.TaskLedger.FindBySession(cid); found && (pid == "" || r.ParentSessionID == pid) {
+			rec, ok = r, true
 		}
-	case callID != "":
+	}
+	if !ok && callID != "" {
 		rec, ok = c.cfg.TaskLedger.FindByToolCall(pid, callID)
-	default:
+	}
+	if !ok && query != "" {
 		rec, ok = c.cfg.TaskLedger.ResolveTask(pid, query)
 	}
 	if !ok {

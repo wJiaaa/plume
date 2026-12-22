@@ -472,13 +472,26 @@ func parseMountedToolCard(req pluginapi.UIMountRequest) mountedToolCard {
 			CallID      string          `json:"callId"`
 			Agent       string          `json:"agent"`
 			Description string          `json:"description"`
+			Summary     string          `json:"summary"`
+			Input       json.RawMessage `json:"input"`
 			Details     json.RawMessage `json:"details"`
 		}
 		if json.Unmarshal(raw, &env) == nil {
 			card.TaskID = strings.TrimSpace(env.TaskID)
 			card.ToolCallID = firstNonEmpty(env.ToolCallID, env.CallID)
 			card.Role = strings.TrimSpace(env.Agent)
-			card.Desc = strings.TrimSpace(env.Description)
+			card.Desc = firstNonEmpty(env.Description, env.Summary)
+			if len(bytes.TrimSpace(env.Input)) > 0 {
+				var inp struct {
+					Agent        string `json:"agent"`
+					SubagentType string `json:"subagent_type"`
+					Description  string `json:"description"`
+				}
+				if json.Unmarshal(env.Input, &inp) == nil {
+					card.Role = firstNonEmpty(card.Role, inp.Agent, inp.SubagentType)
+					card.Desc = firstNonEmpty(card.Desc, inp.Description)
+				}
+			}
 			if len(bytes.TrimSpace(env.Details)) > 0 {
 				var det TaskToolDetails
 				if json.Unmarshal(env.Details, &det) == nil {
