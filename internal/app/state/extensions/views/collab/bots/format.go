@@ -379,3 +379,79 @@ func (c *groupConv) jobContinuation(jobID int64, botID string, paraGap float32) 
 	}
 	return false, groupGap
 }
+
+// turnItem 描述时间线底部的一条发言或唯一等待行；waiting 为 true 时显示「等着接话」。
+type turnItem struct {
+	job     replyJob
+	waiting bool
+}
+
+// jobByID 返回最新调度状态里的回复记录。
+func (c *groupConv) jobByID(id int64) (replyJob, bool) {
+	for _, r := range c.rounds {
+		for _, j := range r.Jobs {
+			if j.ID == id {
+				return j, true
+			}
+		}
+	}
+	return replyJob{}, false
+}
+
+// isJobWaiting 报告任务 id 当前是否处于非合回的「等着接话」排队态。
+func (c *groupConv) isJobWaiting(id int64) bool {
+	j, ok := c.jobByID(id)
+	return ok && j.State == jobQueued && !j.Merge
+}
+
+// waitingJobs 返回不占合回队列、按排队先后且按成员去重的「等着接话」任务。
+func (c *groupConv) waitingJobs() []replyJob {
+	seen := map[string]bool{}
+	var out []replyJob
+	for _, j := range c.latestJobs(jobQueued) {
+		if j.Merge || seen[j.BotID] {
+			continue
+		}
+		seen[j.BotID] = true
+		out = append(out, j)
+	}
+	return out
+}
+
+// turnItems 返回底部按 ID 渲染的气泡行：全部进行中任务，加上仅剩 1 位等待接话的任务（轮到时复用同一行节点）。
+func (c *groupConv) turnItems() []turnItem {
+	running := c.latestJobs(jobRunning)
+	out := make([]turnItem, 0, len(running)+1)
+	for _, j := range running {
+		out = append(out, turnItem{job: j})
+	}
+	if w := c.waitingJobs(); len(w) == 1 {
+		out = append(out, turnItem{job: w[0], waiting: true})
+	}
+	return out
+}
+
+// waitingNames 返回等待接话成员的显示名拼接（保持排队顺序）。
+func waitingNames(ws *botsWorkspace, jobs []replyJob) string {
+	names := make([]string, 0, len(jobs))
+	for _, j := range jobs {
+		if n := ws.botName(j.BotID); n != "" {
+			names = append(names, n)
+		}
+	}
+	return strings.Join(names, locales.BotsNameSeparator())
+}
+
+// mergeQueuedNames 返回正在等项目目录空出来的合回任务成员名（去重拼接）。
+func (c *groupConv) mergeQueuedNames(ws *botsWorkspace) string {
+	var names []string
+	for _, j := range c.latestJobs(jobQueued) {
+		if !j.Merge {
+			continue
+		}
+		if n := ws.botName(j.BotID); n != "" && !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	return strings.Join(names, locales.BotsNameSeparator())
+}

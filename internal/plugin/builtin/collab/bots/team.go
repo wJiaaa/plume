@@ -266,7 +266,7 @@ func (p *botsPlugin) prepareExtras(ctx context.Context, host *pluginsdk.Host, g 
 		return ex, err
 	}
 	in.team, in.place = tv, jobPlace{dir: job.Project, candidates: job.candidates}
-	in.worktree, in.merge = seat.Worktree, job.merge
+	in.worktree, in.merge = seat.Worktree, job.Merge
 	if job.Project == "" {
 		return ex, nil
 	}

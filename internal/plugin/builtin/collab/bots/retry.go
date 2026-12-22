@@ -178,7 +178,7 @@ func (p *botsPlugin) rpcGroupRetry(ctx context.Context, host *pluginsdk.Host, ra
 	job := rt.enqueueLocked(round, g, miss.Author, miss.ReplyTo, miss.By, jobPlace{dir: miss.Project})
 	// 群主接的是拍档在自己工作树里干完的回复时，重试的就是合回任务，照样在项目目录本身里做。
 	if t := slices.IndexFunc(msgs, func(m GroupMessage) bool { return m.Seq == miss.ReplyTo }); job != nil && t >= 0 {
-		job.merge = msgs[t].Worktree != "" && miss.Author == g.owner()
+		job.Merge = msgs[t].Worktree != "" && miss.Author == g.owner()
 	}
 	rt.trimRoundsLocked()
 	p.mu.Unlock()

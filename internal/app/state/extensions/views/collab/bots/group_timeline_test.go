@@ -697,3 +697,120 @@ func TestGroupTimelineActionRows(t *testing.T) {
 	}
 	e.assertClean()
 }
+
+func TestGroupTimelineFixedTurnAndWaitingPile(t *testing.T) {
+	const (
+		gid  = "g000000000001"
+		botA = "b000000000001"
+		botB = "b000000000002"
+		botC = "b000000000003"
+		botD = "b000000000004"
+		botE = "b000000000005"
+		botF = "b000000000006"
+	)
+	bots := []botRecord{
+		{ID: botA, Name: "小狐", Avatar: "fox", SessionID: "ps-a"},
+		{ID: botB, Name: "小猫", Avatar: "cat", SessionID: "ps-b"},
+		{ID: botC, Name: "阿明", Avatar: "owl", SessionID: "ps-c"},
+		{ID: botD, Name: "阿强", Avatar: "bear", SessionID: "ps-d"},
+		{ID: botE, Name: "阿芳", Avatar: "rabbit", SessionID: "ps-e"},
+		{ID: botF, Name: "群主", Avatar: "dog", SessionID: "ps-f"},
+	}
+	bridge, host := newFakeBridge(bots...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "接话测试", botA, botB, botC, botD, botE, botF))
+	at := testNow.Add(-5 * time.Minute).UnixMilli()
+	gf.msgs[gid] = []groupMessage{{Seq: 1, Author: authorUser, Text: "轮流说一句", At: at}}
+	gf.rounds[gid] = []replyRound{{Seq: 1, Goal: "轮流说一句", At: at, Jobs: []replyJob{
+		{ID: 1, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobRunning, StartedAt: at + 100},
+		{ID: 2, Round: 1, BotID: botB, SessionID: "gs-b", By: authorUser, State: jobQueued, QueuedAt: at + 200},
+		{ID: 3, Round: 1, BotID: botC, SessionID: "gs-c", By: authorUser, State: jobQueued, QueuedAt: at + 300},
+		{ID: 4, Round: 1, BotID: botD, SessionID: "gs-d", By: authorUser, State: jobQueued, QueuedAt: at + 400},
+		{ID: 5, Round: 1, BotID: botE, SessionID: "gs-e", By: authorUser, State: jobQueued, QueuedAt: at + 450},
+		{ID: 6, Round: 1, BotID: botF, SessionID: "gs-f", By: authorUser, State: jobQueued, QueuedAt: at + 500, Merge: true},
+	}}}
+	bridge.groups = gf
+	host.setLive("gs-a", memberLive{Running: true, Text: "第一人正在说话"})
+	e, rec := newHostedEnv(t, bridge, host)
+	e.tt.Resize(1100, 900)
+	e.click("接话测试")
+	e.settle()
+
+	m := locales.In("zh-Hans")
+	if !e.tt.HasText("小猫、阿明、阿强、阿芳") || !e.tt.HasText(m.BotsWaitingToReply()) || !e.tt.HasText("+1") {
+		t.Fatalf("多人排队应折成一行并显示 +1 角标，texts=%q", e.tt.Texts())
+	}
+	if !e.tt.HasText(m.BotsQueued("群主")) {
+		t.Fatalf("合回任务应保留「排队中」，texts=%q", e.tt.Texts())
+	}
+
+	// 只留 B、C 排队（2 人），记录 A 和排队行的内容坐标（扣掉滚动量）。
+	gf.rounds[gid][0].Jobs = gf.rounds[gid][0].Jobs[:3]
+	bridge.emitActivity(gid)
+	e.settle()
+	scroll := rec.back[len(rec.back)-1].Scroll
+	contentY := func(txt string) (ui.Rect, float32) {
+		for _, info := range e.tt.AccessAll() {
+			if info.Name == txt && info.Bounds.X > 260 {
+				return info.Bounds, info.Bounds.Y + scroll.Y()
+			}
+		}
+		r, ok := e.tt.Find(txt)
+		if !ok || r.X <= 260 {
+			t.Fatalf("时间线里找不到 %q，texts=%q", txt, e.tt.Texts())
+		}
+		return r, r.Y + scroll.Y()
+	}
+	_, u1Y0 := contentY("md:轮流说一句")
+	_, aY0 := contentY("md:第一人正在说话")
+	waitNames0, waitY0 := contentY("小猫、阿明")
+
+	// A 说完写入消息，B 开始说，C 留在下面单独一行等着接话。
+	gf.msgs[gid] = append(gf.msgs[gid], groupMessage{Seq: 2, Author: botA, Text: "第一人正在说话", At: at + 1000, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at + 100})
+	gf.rounds[gid][0].Jobs = []replyJob{
+		{ID: 1, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobDone, StartedAt: at + 100, EndedAt: at + 1000, ReplySeq: 2},
+		{ID: 2, Round: 1, BotID: botB, SessionID: "gs-b", By: authorUser, State: jobRunning, StartedAt: at + 1050},
+		{ID: 3, Round: 1, BotID: botC, SessionID: "gs-c", By: authorUser, State: jobQueued, QueuedAt: at + 300},
+	}
+	host.setLive("gs-a", memberLive{})
+	host.setLive("gs-b", memberLive{Running: true, Text: "第二人开始接话"})
+	bridge.emitActivity(gid)
+	e.settle()
+
+	_, u1Y1 := contentY("md:轮流说一句")
+	_, aY1 := contentY("md:第一人正在说话")
+	bName1, bY1 := contentY("小猫")
+	if diff := u1Y1 - u1Y0; diff < -0.5 || diff > 0.5 {
+		t.Fatalf("已有用户消息位置发生漂移：%.2f -> %.2f", u1Y0, u1Y1)
+	}
+	if diff := aY1 - aY0; diff < -0.5 || diff > 0.5 {
+		t.Fatalf("第一人消息位置发生漂移：%.2f -> %.2f", aY0, aY1)
+	}
+	if dx, dy := bName1.X-waitNames0.X, bY1-waitY0; dx < -0.5 || dx > 0.5 || dy < -0.5 || dy > 0.5 {
+		t.Fatalf("第二人名字坐标与排队行不一致：wait=(%.2f,%.2f) live=(%.2f,%.2f)", waitNames0.X, waitY0, bName1.X, bY1)
+	}
+	if !e.tt.HasText(m.BotsJobRunning()) || !e.tt.HasText(m.BotsWaitingToReply()) {
+		t.Fatalf("应同时显示 B 回复中 与 C 等着接话，texts=%q", e.tt.Texts())
+	}
+
+	// B 说完、C 升为回复中：C 的名字坐标不变（复用同一行节点），状态字换成回复中。
+	cName0, cY0 := contentY("阿明")
+	gf.msgs[gid] = append(gf.msgs[gid], groupMessage{Seq: 3, Author: botB, Text: "第二人开始接话", At: at + 2000, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at + 1050})
+	gf.rounds[gid][0].Jobs = []replyJob{
+		{ID: 1, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobDone, StartedAt: at + 100, EndedAt: at + 1000, ReplySeq: 2},
+		{ID: 2, Round: 1, BotID: botB, SessionID: "gs-b", By: authorUser, State: jobDone, StartedAt: at + 1050, EndedAt: at + 2000, ReplySeq: 3},
+		{ID: 3, Round: 1, BotID: botC, SessionID: "gs-c", By: authorUser, State: jobRunning, StartedAt: at + 2050},
+	}
+	host.setLive("gs-b", memberLive{})
+	host.setLive("gs-c", memberLive{Running: true, Text: "第三人接话"})
+	bridge.emitActivity(gid)
+	e.settle()
+
+	cName1, cY1 := contentY("阿明")
+	if dx, dy := cName1.X-cName0.X, cY1-cY0; dx < -0.5 || dx > 0.5 || dy < -0.5 || dy > 0.5 {
+		t.Fatalf("第三人从排队升为回复中时名字坐标不应变化：wait=(%.2f,%.2f) live=(%.2f,%.2f)", cName0.X, cY0, cName1.X, cY1)
+	}
+	if e.tt.HasText(m.BotsWaitingToReply()) {
+		t.Fatalf("无人排队时不应再显示等着接话，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}

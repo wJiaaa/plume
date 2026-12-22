@@ -300,7 +300,7 @@ func (p *botsPlugin) sharedBusyLocked(dir string, self *ReplyJob) bool {
 
 // canStartLocked 判断排队的 j 现在能不能开始：成员没在回别的；合回任务还要等项目目录里没人干活。调用方须持有 p.mu。
 func (p *botsPlugin) canStartLocked(rt *groupRuntime, j *ReplyJob) bool {
-	return rt.running[j.BotID] == nil && !(j.merge && p.sharedBusyLocked(j.Project, nil))
+	return rt.running[j.BotID] == nil && !(j.Merge && p.sharedBusyLocked(j.Project, nil))
 }
 
 // hasQueuedLocked 报告同一轮里 botID 是否已经有一条还没开始的排队回复；调用方须持有 p.mu。
@@ -315,7 +315,7 @@ func (rt *groupRuntime) hasQueuedLocked(round int64, botID string) bool {
 func (rt *groupRuntime) mergeBackLocked(round *roundState, g Group, job *ReplyJob, reply int64) string {
 	owner := g.owner()
 	if j := rt.enqueueLocked(round, g, owner, reply, job.BotID, jobPlace{dir: job.Project}); j != nil {
-		j.merge = true
+		j.Merge = true
 	}
 	return owner
 }
@@ -328,7 +328,7 @@ func (p *botsPlugin) pumpWaiting(dir, except string) {
 	var ids []string
 	p.mu.Lock()
 	for id, rt := range p.runtimes {
-		if id != except && slices.ContainsFunc(rt.queue, func(j *ReplyJob) bool { return j.merge && j.Project == dir }) {
+		if id != except && slices.ContainsFunc(rt.queue, func(j *ReplyJob) bool { return j.Merge && j.Project == dir }) {
 			ids = append(ids, id)
 		}
 	}

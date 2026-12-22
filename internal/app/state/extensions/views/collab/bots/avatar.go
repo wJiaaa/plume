@@ -2,6 +2,8 @@
 package bots
 
 import (
+	"strconv"
+
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
@@ -107,5 +109,32 @@ func buildAvatarChoice(spec avatarPickerSpec, r ui.Reader[theme.Palette], k stri
 				buildAvatar(spec.key+"-img-"+k, spec.deps, func() string { return k }, avatarCellImage)
 			})
 		},
+	})
+}
+
+// buildAvatarPileWithCount 在 size×size 内叠放最多 3 个头像；超过 3 个时在右下角叠放 +N 数字角标，不撑宽头像列。
+func buildAvatarPileWithCount(key string, deps hostKit, keys func() []string, size float32, ring func(theme.Palette) s.Color) {
+	r := theme.Reader()
+	ui.Box().Key(key+"-wrap").Style(s.Width(size), s.Height(size), s.NoShrink(true)).Children(func() {
+		buildAvatarPile(key, deps, keys, size, ring)
+		ui.Show(func() bool { return len(keys()) > 3 }, func() {
+			ui.Box().Key(key+"-more").Style(
+				s.Position(s.Absolute), s.Right(0), s.Bottom(0),
+				s.Height(13), s.Padding(0, 3), s.Radius(6.5), s.BorderWidth(1),
+				s.Align(s.Center), s.Justify(s.Center),
+				s.Background(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Card })),
+				s.BorderColor(theme.ColorOf(r, ring)),
+			).Children(func() {
+				ui.Text(func() string {
+					if extra := len(keys()) - 3; extra > 0 {
+						return "+" + strconv.Itoa(extra)
+					}
+					return ""
+				}).Style(
+					s.FontSize(9), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
+				)
+			})
+		})
 	})
 }

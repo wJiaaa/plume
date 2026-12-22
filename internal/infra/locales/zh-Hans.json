@@ -9887,6 +9887,7 @@
   "botsEveryoneMention": "所有人",
   "botsEveryoneDesc": "让所有成员都回复",
   "botsStopAll": "全部停止",
+  "botsWaitingToReply": "等着接话",
   "botsQueued": "{names} 排队中",
   "@botsQueued": {
     "placeholders": {

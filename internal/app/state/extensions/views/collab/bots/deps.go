@@ -216,6 +216,8 @@ type replyJob struct {
 	StartedAt int64  `json:"startedAt,omitempty"`
 	EndedAt   int64  `json:"endedAt,omitempty"`
 	ReplySeq  int64  `json:"replySeq,omitempty"`
+	// Merge 表示这是群主的合回任务，等项目目录空出来时保留「排队中」而非「等着接话」。
+	Merge bool `json:"merge,omitempty"`
 }
 
 // replyRound 对应一条用户消息引出的全部回复。
