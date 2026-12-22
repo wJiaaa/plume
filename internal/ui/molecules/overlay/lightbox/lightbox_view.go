@@ -1,6 +1,6 @@
 // lightbox_view.go 实现 Satin 标杆级单层连续灯箱视图：
-// 同一 Overlay 容器连续承载展开/稳态/回正/回飞全过程（废除三层定时切换），
-// 支持单击图片本体切换缩放（1×→2×、放大/平移态回正 1×）、单击暗幕原位回飞关闭、
+// 同一 Overlay 容器连续承载展开/稳态/回飞全过程（废除三层定时切换），
+// 支持单击图片本体切换缩放（1×→2×、放大/平移态回正 1×）、单击暗幕单段原位回飞关闭、
 // 滚轮/触控板与捏合按比例缩放、放大态拖拽不误关与同帧显隐零白闪。
 package lightbox
 
@@ -22,39 +22,6 @@ const (
 	maxZoomScale    float32 = 5.0
 )
 
-// scrollZoomFactor 将滚轮/触控板滚动事件转换为单帧缩放比例；
-// 忽略触控板松手后的惯性滚动（Momentum）与横向主导的双指划动，避免失控缩放。
-func scrollZoomFactor(ev ui.ScrollEvent) (float32, bool) {
-	if ev.Momentum || ev.DY == 0 {
-		return 1, false
-	}
-	if ev.Precise && math.Abs(float64(ev.DX)) > math.Abs(float64(ev.DY)) {
-		return 1, false
-	}
-	// 指数映射按 delta 比例缩放：macOS 滚轮一格 DY≈40 DIP → 每格 ≈1.09×；
-	// 触控板精确小 DY 高频事件平滑累积无跳档。单事件 factor 夹在 [0.5, 2] 防御异常大 delta。
-	factor := float32(math.Exp(float64(-ev.DY) * 0.0022))
-	return min(float32(2), max(float32(0.5), factor)), true
-}
-
-// anchoredZoomOffset 计算以窗口坐标 (anchorX, anchorY) 为焦点从 oldScale 缩放到 newScale 时的新平移偏移。
-// 焦点先钳位到当前图片可见边界内，结果偏移亦钳位在放大后图片溢出范围内，防止在暗幕角落缩放时把图甩出视口。
-func anchoredZoomOffset(rest ui.Rect, oldScale, newScale, oldOffX, oldOffY, anchorX, anchorY float32) (float32, float32) {
-	if newScale <= 1.01 || oldScale <= 0 || rest.W <= 0 || rest.H <= 0 {
-		return 0, 0
-	}
-	cx0, cy0 := rest.X+rest.W*0.5, rest.Y+rest.H*0.5
-	halfW, halfH := rest.W*oldScale*0.5, rest.H*oldScale*0.5
-	px := min(oldOffX+halfW, max(oldOffX-halfW, anchorX-cx0))
-	py := min(oldOffY+halfH, max(oldOffY-halfH, anchorY-cy0))
-	ratio := newScale / oldScale
-	newOffX := px - (px-oldOffX)*ratio
-	newOffY := py - (py-oldOffY)*ratio
-	maxOffX := rest.W * (newScale - 1) * 0.5
-	maxOffY := rest.H * (newScale - 1) * 0.5
-	return min(maxOffX, max(-maxOffX, newOffX)), min(maxOffY, max(-maxOffY, newOffY))
-}
-
 var (
 	lbFullAbs  = s.Of(s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0))
 	lbPoseSpec = ui.Animation{Duration: zoomPoseDur, Ease: motion.EaseOutStrong}
@@ -73,7 +40,7 @@ type ViewSpec struct {
 	Flight *FlightController
 	Slide  *SlideTrack
 
-	// Open 报告灯箱逻辑上是否处于打开态（关闭时 Open 立即变 false，若 Flight 正在回正/回飞则继续渲染至结束同帧）。
+	// Open 报告灯箱逻辑上是否处于打开态（关闭时 Open 立即变 false，若 Flight 正在回飞则继续渲染至结束同帧）。
 	Open func() bool
 	// Reduced 响应式报告是否开启减弱动效。
 	Reduced func() bool
@@ -129,7 +96,7 @@ type ViewSpec struct {
 }
 
 // View 挂载 Satin 标杆级单层连续灯箱视图：
-// 同一 Overlay 连续承载 Opening / Settled / Resetting / Closing 全部阶段，零层间切换白闪、零 CPU ClipMask。
+// 同一 Overlay 连续承载 Opening / Settled / Closing 全部阶段，零层间切换白闪、零 CPU ClipMask。
 func View(spec ViewSpec) {
 	if spec.Flight == nil || spec.Open == nil {
 		return
@@ -297,7 +264,7 @@ func buildContinuousOverlay(
 	isOpen := spec.Open
 
 	// 1. 常驻连续画布 Overlay（永不挂 Modal，始终 IgnoreInput + AccessHidden）：
-	//    全程连续绘制暗幕与 Opening / Resetting / Closing / Sliding 飞行图片，
+	//    全程连续绘制暗幕与 Opening / Closing / Sliding 飞行图片，
 	//    不随 open→closing 卸载重建，保证视觉 0 帧白闪且退场期绝不阻断底层交互！
 	ui.Overlay(func() {
 		canvasRoot := ui.Box().Key(key + "-canvas-root").Style(lbFullAbs).IgnoreInput(true).AccessHidden(true)
@@ -307,7 +274,7 @@ func buildContinuousOverlay(
 	})
 
 	// 2. 打开态专属 Modal 交互 Overlay：承载键盘焦点作用域、暗幕点击热区、舞台手势与毛玻璃工具条；
-	//    关闭触发当帧即刻卸载 Modal，确保回正/回飞期间底层页面立即可点击、无障碍树瞬间恢复。
+	//    关闭触发当帧即刻卸载 Modal，确保回飞期间底层页面立即可点击、无障碍树瞬间恢复。
 	ui.Show(isOpen, func() {
 		ui.Overlay(func() {
 			dlg := ui.Box().Key(key + "-dialog").Style(lbFullAbs).Role(ui.RoleDialog).Modal()
@@ -557,6 +524,20 @@ func buildContinuousFlightCanvas(
 
 	// 暗幕底层（ZIndex -1）：全程连续绘制背景遮罩，不因 open→closing 切换闪断。
 	backdrop := ui.Box().Key(key+"-scrim-canvas").Style(lbFullAbs, s.ZIndex(-1)).IgnoreInput(true).AccessHidden(true)
+	// 因为暗幕画布常驻且稳态落定后停止 AnimationFrame（0fps），MyGo 会直接复用其上一帧满黑绘制缓存；
+	// 监听打开/飞行/横滑切换并主动标脏重绘，确保关闭、折返与切图落定首帧立即重新采样暗幕透明度。
+	firstBackdropSync := true
+	ui.Watch(func() [3]bool {
+		return [3]bool{spec.Open(), animSig.Get(), slideSig.Get()}
+	}, func(_, _ [3]bool) {
+		if firstBackdropSync {
+			firstBackdropSync = false
+			return
+		}
+		if backdrop.Valid() {
+			backdrop.Repaint()
+		}
+	})
 	backdrop.Draw(func(painter *ui.Painter, rect ui.Rect) {
 		if sc := painter.Scale(); sc > 0 && math.Abs(float64(sc-lastDPR)) > 0.01 {
 			lastDPR = sc
@@ -571,7 +552,7 @@ func buildContinuousFlightCanvas(
 		}
 	})
 
-	// 飞行与横滑顶层画布（ZIndex 2）：仅在飞行/回正/回飞或横滑期间逐帧纯 GPU 绘制图片，落地同帧收口零白闪。
+	// 飞行与横滑顶层画布（ZIndex 2）：仅在飞行/回飞或横滑期间逐帧纯 GPU 绘制图片，落地同帧收口零白闪。
 	showMotionCanvas := ui.NewMemo(func() bool { return animSig.Get() || slideSig.Get() })
 	ui.Show(showMotionCanvas, func() {
 		canvas := ui.Box().Key(key+"-flight-canvas").Style(lbFullAbs, s.ZIndex(2)).IgnoreInput(true).AccessHidden(true)

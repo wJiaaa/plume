@@ -1,6 +1,6 @@
 // Package lightbox 提供对标 Satin lightbox.js 的 L2 通用图片灯箱分子：
-// 单层连续状态机（Opening 320ms SatinOpen / Resetting 220ms SatinInOut / Closing 260ms SatinBack）、
-// 单击图片本体切换缩放（1×→2×、放大/平移态回正 1×）、单击暗幕原位回飞关闭、中途折返、滚动裁切 seenPart 还原与纯 GPU 零白闪渲染。
+// 单层连续状态机（Opening 320ms SatinOpen / Closing 260ms SatinBack 或无源图 160ms SatinBack 淡出）、
+// 单击图片本体切换缩放（1×→2×、放大/平移态回正 1×）、单击暗幕单段原位回飞关闭、中途折返、滚动裁切 seenPart 还原与纯 GPU 零白闪渲染。
 //
 // 本文件实现零 UI 副作用的单层连续飞行状态机、多图横滑状态机与纯 GPU 解析圆角裁切绘制原语。
 package lightbox
@@ -17,7 +17,7 @@ import (
 
 const (
 	fallbackEnterDuration = 240 * time.Millisecond
-	fallbackExitDuration  = 200 * time.Millisecond
+	fallbackExitDuration  = 160 * time.Millisecond
 	fallbackEnterScale    = float32(0.94)
 	fallbackExitScale     = float32(0.96)
 	slideDuration         = 300 * time.Millisecond
@@ -25,15 +25,14 @@ const (
 	flightEpsilon         = float32(0.001)
 )
 
-// Phase 描述单层连续灯箱状态机的六个生命周期阶段。
+// Phase 描述单层连续灯箱状态机的四个生命周期阶段。
 type Phase uint8
 
 const (
-	PhaseIdle      Phase = iota // 空闲未打开
-	PhaseOpening                // 原位可见区 320ms SatinOpen 展开中
-	PhaseSettled                // 居中稳定预览/缩放/平移态
-	PhaseResetting              // 放大/平移态关闭前 220ms SatinInOut 平滑回正至 1×
-	PhaseClosing                // 260ms SatinBack 原位回飞（或无源图时 200ms EaseIn 轻缩淡出）
+	PhaseIdle    Phase = iota // 空闲未打开
+	PhaseOpening              // 原位可见区 320ms SatinOpen 展开中
+	PhaseSettled              // 居中稳定预览/缩放/平移态
+	PhaseClosing              // 260ms SatinBack 单段原位回飞（或无源图时 160ms SatinBack 轻缩淡出）
 )
 
 // Origin 描述源缩略图在窗口局部坐标系下的几何外框、圆角与祖先滚动容器可见裁切距离。
@@ -98,7 +97,7 @@ func IsTransformed(scale, offX, offY float32) bool {
 	return math.Abs(float64(scale-1)) > 0.01 || math.Abs(float64(offX)) > 1 || math.Abs(float64(offY)) > 1
 }
 
-// FlightController 持有单张图片在展开、回正、原位回飞与中途折返期间的全部连续状态。
+// FlightController 持有单张图片在展开、原位回飞与中途折返期间的全部连续状态。
 // 调用方无需在飞行层、静止层与关闭层之间定时切换，彻底消除交接白闪。
 type FlightController struct {
 	Phase Phase
@@ -190,21 +189,21 @@ func (fc *FlightController) Reset() {
 	*fc = FlightController{}
 }
 
-// Active 报告灯箱是否处于任何非空闲阶段（含展开、稳态、回正与回飞）。
+// Active 报告灯箱是否处于任何非空闲阶段（含展开、稳态与回飞）。
 func (fc *FlightController) Active() bool {
 	return fc.Phase != PhaseIdle
 }
 
-// Animating 报告是否处于连续飞行/回正动画期（此时由单一连续绘制层渲染图片）。
+// Animating 报告是否处于连续飞行动画期（此时由单一连续绘制层渲染图片）。
 func (fc *FlightController) Animating() bool {
-	return fc.Phase == PhaseOpening || fc.Phase == PhaseResetting || fc.Phase == PhaseClosing
+	return fc.Phase == PhaseOpening || fc.Phase == PhaseClosing
 }
 
 // StartClose 触发优雅关闭：
 //   - reduced 时单帧归零；
 //   - Opening 中途折返：直接从当前实时插值姿态原地反向飞回 latestOrigin，零跳回起点；
-//   - Settled 且放大/平移态：先 220ms SatinInOut 平滑回正至 1×，到点同帧无缝衔接 260ms SatinBack 回飞；
-//   - Settled 且 1× 居中态：直接 260ms SatinBack 原位回飞（无有效源矩形则 200ms EaseIn 轻缩淡出）。
+//   - Settled（含 1× 居中态与放大/平移态）：直接从当前实时视觉姿态单段连续 260ms SatinBack 原位回飞
+//     （无有效源矩形则 160ms SatinBack 轻缩淡出），消除串行两段回正带来的迟滞与暗幕断层。
 func (fc *FlightController) StartClose(
 	now time.Time,
 	rest ui.Rect,
@@ -216,7 +215,7 @@ func (fc *FlightController) StartClose(
 		fc.Reset()
 		return
 	}
-	if fc.Phase == PhaseResetting || fc.Phase == PhaseClosing {
+	if fc.Phase == PhaseClosing {
 		return
 	}
 	// 1. 展开中途折返：采集此刻真实视觉姿态与暗幕透明度，立刻反向回飞。
@@ -243,25 +242,12 @@ func (fc *FlightController) StartClose(
 	restPose := motion.FlightPose{Rect: toFlightRect(rest), Radius: restRadius, Opacity: 1}
 	fc.restPose = restPose
 
-	// 2. 放大或平移态关闭：先 220ms SatinInOut 平滑回正到 1×，再无缝转 260ms SatinBack 原位回飞。
+	// 2. 稳态关闭（1× 或任意放大/平移态）：直接从当前在屏视觉姿态单段连续收口，零停顿、零暗幕折点。
+	fromPose := restPose
 	if IsTransformed(scale, offX, offY) {
-		fc.Phase = PhaseResetting
-		fc.fromPose = TransformedPose(rest, restRadius, scale, offX, offY)
-		fc.toPose = restPose
-		fc.closeTarget = latestOrigin
-		fc.fadeOnly = !latestOrigin.Valid()
-		fc.startAt = now
-		fc.startPending = false
-		fc.duration = motion.DurationLightboxReset
-		fc.backdropStart = 1
-		fc.backdropAt = now
-		fc.backdropDur = motion.DurationLightboxReset + motion.DurationLightboxBack
-		fc.backdropOpen = false
-		return
+		fromPose = TransformedPose(rest, restRadius, scale, offX, offY)
 	}
-
-	// 3. 1× 居中态关闭：直接 260ms SatinBack 原位回飞（或无源图时 200ms 轻缩淡出）。
-	fc.enterClosing(now, restPose, 1, latestOrigin)
+	fc.enterClosing(now, fromPose, 1, latestOrigin)
 }
 
 func (fc *FlightController) enterClosing(now time.Time, fromPose motion.FlightPose, bgAlpha float32, target Origin) {
@@ -382,16 +368,6 @@ func (fc *FlightController) Sample(now time.Time) (
 		k := clamp01(motion.SatinOpen(u))
 		return motion.InterpolateFlightPose(fc.fromPose, fc.toPose, k), bgAlpha, true, false, true
 
-	case PhaseResetting:
-		if el >= fc.duration {
-			// 220ms 回正到点：同帧无缝转入 260ms SatinBack 原位回飞，零断帧！
-			fc.enterClosing(now, fc.toPose, bgAlpha, fc.closeTarget)
-			return fc.fromPose, bgAlpha, true, false, fc.fromPose.Rect.Valid()
-		}
-		u := clamp01(float32(el.Seconds() / fc.duration.Seconds()))
-		k := clamp01(motion.SatinInOut(u))
-		return motion.InterpolateFlightPose(fc.fromPose, fc.toPose, k), bgAlpha, true, false, true
-
 	case PhaseClosing:
 		if !fc.fromPose.Rect.Valid() {
 			fc.Reset()
@@ -399,15 +375,13 @@ func (fc *FlightController) Sample(now time.Time) (
 		}
 		if el >= fc.duration {
 			endPose := fc.toPose
+			fadeOnly := fc.fadeOnly
 			fc.Reset()
-			return endPose, 0, false, true, !fc.fadeOnly && endPose.Rect.Valid()
+			return endPose, 0, false, true, !fadeOnly && endPose.Rect.Valid()
 		}
 		u := clamp01(float32(el.Seconds() / fc.duration.Seconds()))
-		ease := motion.SatinBack
-		if fc.fadeOnly {
-			ease = motion.EaseIn
-		}
-		k := clamp01(ease(u))
+		// 因为用户主动关闭需要首帧即响应，所以无源图退场也与暗幕统一使用快起步 SatinBack，避免 EaseIn 前段迟滞。
+		k := clamp01(motion.SatinBack(u))
 		return motion.InterpolateFlightPose(fc.fromPose, fc.toPose, k), bgAlpha, true || bgMoving, false, true
 	}
 	return motion.FlightPose{}, bgAlpha, bgMoving, false, false

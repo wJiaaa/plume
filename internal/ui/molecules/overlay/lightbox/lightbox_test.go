@@ -1,9 +1,9 @@
 // lightbox_test.go 回归验证 Satin 标杆级图片灯箱分子全部契约：
 //  1. 320ms SatinOpen 原位展开与 260ms SatinBack 原位回飞时长与单调非弹性曲线；
-//  2. 放大/平移态触发关闭时先 220ms SatinInOut 平滑回正至 1× 再同帧无缝衔接 260ms SatinBack 回飞；
+//  2. 放大/平移态触发关闭时直接从实时缩放姿态单段 260ms SatinBack 飞回源图（无源图 160ms SatinBack 淡出）；
 //  3. 展开中途折返从实时插值姿态反向回飞，绝不跳回起点；
 //  4. seenPart 滚动容器裁切计算与完全滚出视口降级原地淡出；
-//  5. 单击图片本体切换缩放（1×→2×、放大/平移态回正 1×）且绝不关闭，单击暗幕原位关闭，
+//  5. 单击图片本体切换缩放（1×→2×、放大/平移态回正 1×）且绝不关闭，单击暗幕原位关闭且暗幕逐帧真实淡出，
 //     放大态拖拽平移不误关，同帧显隐零白闪与 ReduceMotion 瞬切。
 package lightbox
 
@@ -69,28 +69,40 @@ func TestFlightControllerSatinOpenBackResetAndMidReverse(t *testing.T) {
 		t.Fatalf("320ms 后应精确落定 PhaseSettled：phase=%v pose=%+v bg=%.3f", fc.Phase, pEnd, bgEnd)
 	}
 
-	// 2. 放大态关闭：先 220ms SatinInOut 回正至 1×，到点同帧无缝转入 260ms SatinBack 原位回飞。
+	// 2. 放大/平移态关闭：直接从实时 2× 姿态（1280×960）单段 260ms SatinBack 连续飞回源图，绝不串行停顿回正。
 	tClose := tStart.Add(500 * time.Millisecond)
 	fc.StartClose(tClose, rest, 14, 2.0, 90, -50, origin, false)
-	if fc.Phase != PhaseResetting {
-		t.Fatalf("放大/平移态关闭必须先进入 PhaseResetting，实际=%v", fc.Phase)
+	if fc.Phase != PhaseClosing {
+		t.Fatalf("放大/平移态关闭应直接进入单段 PhaseClosing，实际=%v", fc.Phase)
 	}
-	pResetMid, _, movingR, finR, _ := fc.Sample(tClose.Add(110 * time.Millisecond))
-	if !movingR || finR || pResetMid.Rect.W <= 640 || pResetMid.Rect.W >= 1280 {
-		t.Fatalf("回正中段（110ms / 220ms）尺寸应平滑收拢回 1×：pose=%+v", pResetMid)
+	pStart, bgStart, _, _, _ := fc.Sample(tClose)
+	if math.Abs(float64(pStart.Rect.W-1280)) > 0.5 || bgStart != 1 {
+		t.Fatalf("放大态单段关闭起跳宽度应精确衔接当前 2× 视觉尺寸(1280)：pose=%+v bg=%.3f", pStart, bgStart)
 	}
-	// 220ms 到点同帧转入 PhaseClosing。
-	_, _, movingSwitch, finSwitch, _ := fc.Sample(tClose.Add(motion.DurationLightboxReset))
-	if !movingSwitch || finSwitch || fc.Phase != PhaseClosing {
-		t.Fatalf("220ms 回正结束须同帧无缝转入 PhaseClosing，actual phase=%v moving=%v fin=%v", fc.Phase, movingSwitch, finSwitch)
+	pBackMid, bgBackMid, movingB, finB, _ := fc.Sample(tClose.Add(130 * time.Millisecond))
+	if !movingB || finB || pBackMid.Rect.W >= 640 || pBackMid.Rect.W <= 120 || bgBackMid >= 0.4 {
+		t.Fatalf("放大态单段回飞中点（130ms / 260ms）应已大幅收拢并同步淡出暗幕：pose=%+v bg=%.3f", pBackMid, bgBackMid)
 	}
-	pBackMid, _, movingB, finB, _ := fc.Sample(tClose.Add(motion.DurationLightboxReset + 130*time.Millisecond))
-	if !movingB || finB || pBackMid.Rect.W >= 640 || pBackMid.Rect.W <= 120 {
-		t.Fatalf("回飞中段（130ms / 260ms）应向源矩形收拢：pose=%+v", pBackMid)
-	}
-	_, bgDone, movingDone, finDone, _ := fc.Sample(tClose.Add(motion.DurationLightboxReset + motion.DurationLightboxBack))
+	_, bgDone, movingDone, finDone, _ := fc.Sample(tClose.Add(motion.DurationLightboxBack))
 	if movingDone || !finDone || fc.Phase != PhaseIdle || bgDone != 0 {
-		t.Fatalf("回正+回飞总计 480ms 后应精确结束：phase=%v fin=%v bg=%.3f", fc.Phase, finDone, bgDone)
+		t.Fatalf("放大态单段回飞 260ms 后应精确结束：phase=%v fin=%v bg=%.3f", fc.Phase, finDone, bgDone)
+	}
+
+	// 2.5 无源图（fadeOnly）退场：放大态同样直接 160ms SatinBack 快起步淡出，前 40ms 即明显衰减。
+	fc.StartOpen(t0, Origin{}, false)
+	fc.SetTarget(rest, 14)
+	fc.Settle()
+	fc.StartClose(tClose, rest, 14, 2.0, 40, -20, Origin{}, false)
+	if fc.Phase != PhaseClosing {
+		t.Fatalf("无源图放大态关闭应直接进入 PhaseClosing，实际=%v", fc.Phase)
+	}
+	pFadeEarly, bgFadeEarly, movingFade, finFade, okFade := fc.Sample(tClose.Add(40 * time.Millisecond))
+	if !movingFade || finFade || !okFade || pFadeEarly.Opacity > 0.65 || bgFadeEarly > 0.65 {
+		t.Fatalf("无源图 160ms SatinBack 退场前 40ms 应迅速起步淡出：op=%.3f bg=%.3f", pFadeEarly.Opacity, bgFadeEarly)
+	}
+	_, bgFadeEnd, movingFadeEnd, finFadeEnd, okFadeEnd := fc.Sample(tClose.Add(fallbackExitDuration))
+	if movingFadeEnd || !finFadeEnd || okFadeEnd || fc.Phase != PhaseIdle || bgFadeEnd != 0 {
+		t.Fatalf("无源图退场 160ms 后应彻底收口：phase=%v fin=%v ok=%v bg=%.3f", fc.Phase, finFadeEnd, okFadeEnd, bgFadeEnd)
 	}
 
 	// 3. 展开中途折返：展开 90ms 时立即关闭，从当前实时宽度反向回飞（严禁先跳到 640 再飞）。
@@ -264,7 +276,7 @@ func TestLightboxViewClickImageTogglesZoomBackdropClosesAndDragDoesNotClose(t *t
 			openSig.Peek(), scaleSig.Peek(), offXSig.Peek(), offYSig.Peek(), closeCompleteCount)
 	}
 
-	// 3. 放大到 2× 后拖拽平移：松手绝不误关；点击暗幕空白处先 220ms 回正再 260ms 回飞关闭。
+	// 3. 放大到 2× 后拖拽平移：松手绝不误关；点击暗幕空白处直接单段 260ms 回飞关闭且暗幕逐帧真实淡出（不得锁死黑幕）。
 	scaleSig.Set(2.0)
 	tt.Frame()
 	tt.Drag(ui.Point{X: 450, Y: 320}, ui.Point{X: 520, Y: 350})
@@ -272,22 +284,22 @@ func TestLightboxViewClickImageTogglesZoomBackdropClosesAndDragDoesNotClose(t *t
 	if !openSig.Peek() || offXSig.Peek() <= 0 {
 		t.Fatalf("放大态拖拽平移绝不应误关灯箱：open=%v offX=%.1f", openSig.Peek(), offXSig.Peek())
 	}
-	// 点击暗幕左上角空白区 → 先回正（PhaseResetting）再回飞（PhaseClosing）。
+	settledCorner := tt.Image().RGBAAt(4, 4)
+	// 点击暗幕左上角空白区 → 直接进入单段 PhaseClosing。
 	tt.ClickAt(ui.Point{X: 12, Y: 12})
 	tt.Frame()
-	if openSig.Peek() || fc.Phase != PhaseResetting {
-		t.Fatalf("放大平移态点击暗幕应先进入 PhaseResetting，open=%v phase=%v", openSig.Peek(), fc.Phase)
+	if openSig.Peek() || fc.Phase != PhaseClosing {
+		t.Fatalf("放大平移态点击暗幕应直接进入单段 PhaseClosing，open=%v phase=%v", openSig.Peek(), fc.Phase)
 	}
-	tt.Advance(240 * time.Millisecond)
-	tt.Frame()
-	if fc.Phase != PhaseClosing {
-		t.Fatalf("220ms 回正完成后应无缝衔接 PhaseClosing，actual=%v", fc.Phase)
+	tt.Advance(96 * time.Millisecond)
+	midCloseCorner := tt.Image().RGBAAt(4, 4)
+	if int(midCloseCorner.R) <= int(settledCorner.R)+40 {
+		t.Fatalf("关闭中段暗幕必须真实淡出变亮，绝不可复用稳态黑幕缓存：before=%+v mid=%+v", settledCorner, midCloseCorner)
 	}
-	tt.Advance(280 * time.Millisecond)
-	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 	if fc.Phase != PhaseIdle || thumbHiddenSig.Peek() || closeCompleteCount != 1 {
-		t.Fatalf("放大态回正+回飞结束后应归位零残影：phase=%v hidden=%v closeCnt=%d", fc.Phase, thumbHiddenSig.Peek(), closeCompleteCount)
+		t.Fatalf("放大态单段 260ms 回飞结束后应归位零残影：phase=%v hidden=%v closeCnt=%d", fc.Phase, thumbHiddenSig.Peek(), closeCompleteCount)
 	}
 
 	// 4. ReduceMotion=true 单帧瞬切打开与关闭：单击图片本体仍只切换缩放，单击暗幕单帧关闭。

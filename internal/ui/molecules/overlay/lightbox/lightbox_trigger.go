@@ -1,5 +1,5 @@
 // lightbox_trigger.go 提供灯箱源图可见区采集原语（复用 motion.ComputeSeenPart 复刻 Satin seenPart）、
-// 1× 自然像素防暴拉居中尺寸计算，以及通用源图点击触发器 Trigger。
+// 1× 自然像素防暴拉居中尺寸与锚定缩放几何计算，以及通用源图点击触发器 Trigger。
 package lightbox
 
 import (
@@ -77,6 +77,39 @@ func centeredRestRect(winW, winH, dispW, dispH float32) ui.Rect {
 		W: dispW,
 		H: dispH,
 	}
+}
+
+// scrollZoomFactor 将滚轮/触控板滚动事件转换为单帧缩放比例；
+// 忽略触控板松手后的惯性滚动（Momentum）与横向主导的双指划动，避免失控缩放。
+func scrollZoomFactor(ev ui.ScrollEvent) (float32, bool) {
+	if ev.Momentum || ev.DY == 0 {
+		return 1, false
+	}
+	if ev.Precise && math.Abs(float64(ev.DX)) > math.Abs(float64(ev.DY)) {
+		return 1, false
+	}
+	// 指数映射按 delta 比例缩放：macOS 滚轮一格 DY≈40 DIP → 每格 ≈1.09×；
+	// 触控板精确小 DY 高频事件平滑累积无跳档。单事件 factor 夹在 [0.5, 2] 防御异常大 delta。
+	factor := float32(math.Exp(float64(-ev.DY) * 0.0022))
+	return min(float32(2), max(float32(0.5), factor)), true
+}
+
+// anchoredZoomOffset 计算以窗口坐标 (anchorX, anchorY) 为焦点从 oldScale 缩放到 newScale 时的新平移偏移。
+// 焦点先钳位到当前图片可见边界内，结果偏移亦钳位在放大后图片溢出范围内，防止在暗幕角落缩放时把图甩出视口。
+func anchoredZoomOffset(rest ui.Rect, oldScale, newScale, oldOffX, oldOffY, anchorX, anchorY float32) (float32, float32) {
+	if newScale <= 1.01 || oldScale <= 0 || rest.W <= 0 || rest.H <= 0 {
+		return 0, 0
+	}
+	cx0, cy0 := rest.X+rest.W*0.5, rest.Y+rest.H*0.5
+	halfW, halfH := rest.W*oldScale*0.5, rest.H*oldScale*0.5
+	px := min(oldOffX+halfW, max(oldOffX-halfW, anchorX-cx0))
+	py := min(oldOffY+halfH, max(oldOffY-halfH, anchorY-cy0))
+	ratio := newScale / oldScale
+	newOffX := px - (px-oldOffX)*ratio
+	newOffY := py - (py-oldOffY)*ratio
+	maxOffX := rest.W * (newScale - 1) * 0.5
+	maxOffY := rest.H * (newScale - 1) * 0.5
+	return min(maxOffX, max(-maxOffX, newOffX)), min(maxOffY, max(-maxOffY, newOffY))
 }
 
 func syncResolvedMediaCache(spec ViewSpec, src ui.ImageSource, rest ui.Rect) {
