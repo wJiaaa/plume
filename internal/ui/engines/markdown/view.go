@@ -100,6 +100,7 @@ type FileLink struct {
 // FileLinkChoice 表示重名文件候选菜单中的一条具体路径项。
 type FileLinkChoice struct {
 	Label   string
+	Path    string
 	OnClick func()
 }
 

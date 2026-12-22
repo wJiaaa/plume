@@ -148,7 +148,8 @@ func (st *viewState) bullet(depth int) {
 		}
 		lineH := st.th.FontSize * st.th.LineHeight
 		slotW := max(size, st.th.Em(st.th.ListIndent-0.5))
-		top := max(float32(0), (lineH-size)/2)
+		// 因为中英文字体上伸部略高于下伸部，文字实际光学中线比行盒几何中线略靠下，所以补偿 0.06*FontSize 让圆点与正文居中。
+		top := max(float32(0), (lineH-size)/2+st.th.FontSize*0.06)
 		left := max(float32(0), (slotW-size)/2)
 		base := style.Of(
 			style.Width(size),

@@ -3,7 +3,6 @@ package filelink
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -20,27 +19,6 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
-
-func FileKindSVGAndColor(ext string, p theme.Palette) (*ui.SVG, s.Color) {
-	lower := strings.ToLower(ext)
-	col := theme.FileExtColor(lower, p)
-	switch lower {
-	case ".go", ".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".py", ".rs",
-		".java", ".kt", ".swift", ".c", ".h", ".cpp", ".hpp", ".cs", ".rb", ".php", ".sql",
-		".css", ".scss", ".less", ".html", ".htm", ".xml":
-		return icons.FileCode, col
-	case ".json", ".jsonc", ".yaml", ".yml", ".toml":
-		return icons.FileJson, col
-	case ".sh", ".bash", ".zsh":
-		return icons.Terminal, col
-	case ".md", ".mdx", ".txt":
-		return icons.FileText, col
-	case ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg":
-		return icons.Image, col
-	default:
-		return icons.File, col
-	}
-}
 
 // applyTooltipLook 给 markdown Preview 浮层套上 Satin 实体卡片外观（p.Float + 1px 边框 + 浮层轻影），
 // 确保浅/深色下文字对比清晰且不与反色 Tooltip 底色冲突。
@@ -345,7 +323,6 @@ func (a *view) renderFileCandidatesPopoverFor(win *state.WindowScope, st *state.
 							if a.host.PreviewRelPath != nil {
 								rel = a.host.PreviewRelPath(target)
 							}
-							ext := strings.ToLower(filepath.Ext(target))
 							overlay.MenuItemShell(overlay.MenuItemShellSpec{
 								Key:     "fcand-item-" + target,
 								Label:   func() string { return rel },
@@ -359,11 +336,11 @@ func (a *view) renderFileCandidatesPopoverFor(win *state.WindowScope, st *state.
 								},
 							}, func() {
 								ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
-									ic, _ := FileKindSVGAndColor(ext, r.Peek())
-									ui.Icon(ic).Style(
+									look := icons.FileLookFor(target, false, false)
+									ui.Icon(look.Icon).Style(
 										s.Width(13.5), s.Height(13.5), s.NoShrink(true),
 										s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-											return theme.FileExtColor(ext, cur)
+											return look.Color(cur.DarkMix)
 										})),
 									)
 									ui.Text(rel).Style(
@@ -433,13 +410,16 @@ func BindMarkdownFileChoiceMenu(link ui.Element, getChoices func() []markdown.Fi
 			ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
 				for i, ch := range choices {
 					choice := ch
-					ext := strings.ToLower(filepath.Ext(choice.Label))
-					ic, _ := FileKindSVGAndColor(ext, r.Peek())
+					path := choice.Path
+					if path == "" {
+						path = choice.Label
+					}
+					look := icons.FileLookFor(path, false, false)
 					overlay.MenuItem(overlay.MenuItemSpec{
 						Key:       fmt.Sprintf("md-fc-%d", i),
 						Title:     choice.Label,
-						Icon:      ic,
-						IconColor: theme.FileExtColor(ext, r.Peek()),
+						Icon:      look.Icon,
+						IconColor: look.Color(r.Peek().DarkMix),
 						OnClick: func() {
 							closeMenu()
 							if choice.OnClick != nil {

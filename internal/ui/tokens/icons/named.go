@@ -49,6 +49,9 @@ var byName = map[string]*ui.SVG{
 	"file-json": FileJson, "file-image": FileImage, "file-video": FileVideo, "file-audio": FileAudio,
 	"file-lock": FileLock, "file-terminal": FileTerminal, "file-search": FileSearch, "file-down": FileDown,
 	"file-spreadsheet": FileSpreadsheet, "file-archive": FileArchive, "file-type": FileType,
+	"file-typescript": FileTypeScript, "file-javascript": FileJavaScript, "file-react": FileReact,
+	"file-go": FileGo, "file-python": FilePython, "file-rust": FileRust,
+	"file-docker": FileDocker, "file-vue": FileVue, "file-markdown": FileMarkdown,
 	"braces": Braces, "hash": Hash, "binary": Binary, "hard-drive": HardDrive,
 
 	// 开发与工具

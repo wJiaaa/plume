@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
-	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
@@ -204,36 +203,29 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 		return "", false
 	}
 	opts.LinkIcon = func(dest string, size float32) (markdown.InlineObject, bool) {
-		var ic *ui.SVG
-		var ext string
+		var iconPath string
 		var isDir bool
 		if _, _, cands, ok := filelink.DecodeCandidatesLinkDest(dest); ok && len(cands) > 0 {
-			ext = filepath.Ext(cands[0])
-			ic, _ = filelink.FileKindSVGAndColor(ext, pal.Peek())
+			iconPath = cands[0]
 		} else {
 			ref := filelink.ResolveWorkspaceFileRefFor(a.app, cwd, sessionID, dest, c)
 			if !ref.Ok {
 				return markdown.InlineObject{}, false
 			}
-			iconPath := ref.AbsPath
+			iconPath = ref.AbsPath
 			if iconPath == "" {
 				iconPath, _, _ = markdown.SplitFilePathAndLine(ref.Written)
 			}
-			ext = filepath.Ext(iconPath)
 			isDir = ref.IsDir
-			if isDir {
-				ic = icons.Folder
-			} else {
-				ic, _ = filelink.FileKindSVGAndColor(ext, pal.Peek())
-			}
 		}
+		look := icons.FileLookFor(iconPath, isDir, false)
 		iconDim := max(float32(10.5), size*0.84)
 		const leftGap float32 = 2
 		const rightGap float32 = 3.5
-		// 正文大写字母与汉字视觉中线位于基线上方约 0.35*size；按此拆解 Height/Depth 使图标中心与文字中线重合，
-		// 避免旧 0.84/0.16 固定比例导致图标下沉并掉出英文基线。
-		capMid := size * 0.35
-		objHeight := min(iconDim, iconDim/2+capMid)
+		// 正文中英文混排与小写文件名（含下划线/下伸笔画）的光学中线位于基线上方约 0.29*size；
+		// 按此拆解 Height/Depth 兼顾全大写标题、汉字与常规小写文件名，避免按 0.35*size 导致图标在常见文件名旁偏高。
+		opticalMid := size * 0.29
+		objHeight := min(iconDim, iconDim/2+opticalMid)
 		objDepth := max(float32(0), iconDim-objHeight)
 		return markdown.InlineObject{
 			Width:  leftGap + iconDim + rightGap,
@@ -241,14 +233,8 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 			Depth:  objDepth,
 			Draw: func(painter *ui.Painter, r ui.Rect) {
 				cur := pal.Peek()
-				var col s.Color
-				if isDir {
-					col = theme.FolderIconColor(cur.DarkMix)
-				} else {
-					_, col = filelink.FileKindSVGAndColor(ext, cur)
-				}
 				box := ui.Rect{X: r.X + leftGap, Y: r.Y + (r.H-iconDim)/2, W: iconDim, H: iconDim}
-				painter.Icon(ic, box, col)
+				painter.Icon(look.Icon, box, look.Color(cur.DarkMix))
 			},
 		}, true
 	}
@@ -270,8 +256,13 @@ func (a *view) bindMarkdownOptions(opts *markdown.Options, cwd, sessionID, paneI
 			file.Choices = make([]markdown.FileLinkChoice, 0, len(ref.Choices))
 			for _, choice := range ref.Choices {
 				choice := choice
+				choicePath := choice.RelPath
+				if choicePath == "" {
+					choicePath = choice.AbsPath
+				}
 				file.Choices = append(file.Choices, markdown.FileLinkChoice{
 					Label:   markdownChoiceLabel(ref, choice),
+					Path:    choicePath,
 					OnClick: func() { a.openMarkdownFileFor(ref.WithChoice(choice), fromPopout) },
 				})
 			}

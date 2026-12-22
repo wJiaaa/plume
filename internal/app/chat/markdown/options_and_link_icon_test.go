@@ -161,14 +161,14 @@ func TestMarkdownLinkIconVerticalAlignment2x(t *testing.T) {
 	tt.Frame()
 	tt.Frame()
 
-	// 1. 核验 InlineObject 几何中心与 0.35*size 文字中线精确吻合。
+	// 1. 核验 InlineObject 几何中心与 0.29*size 中英文混排光学中线精确吻合。
 	for _, sz := range []float32{12, 14, 16} {
 		obj, ok := opts.LinkIcon(filelink.EncodeFileLinkDest(readmePath, 20), sz)
 		if !ok {
 			t.Fatalf("size=%.0f 应返回 README.md 的行内文件图标", sz)
 		}
 		iconCenter := (obj.Height - obj.Depth) / 2
-		wantCenter := sz * 0.35
+		wantCenter := sz * 0.29
 		if math.Abs(float64(iconCenter-wantCenter)) > 0.15 {
 			t.Fatalf("size=%.0f LinkIcon 几何中心=%.3f 偏离正文视觉中线=%.3f（Height=%.3f Depth=%.3f）",
 				sz, iconCenter, wantCenter, obj.Height, obj.Depth)
@@ -246,4 +246,124 @@ func TestMarkdownLinkIconVerticalAlignment2x(t *testing.T) {
 			iconMid, hanMid, linkMid, segs[:3])
 	}
 	assertCleanReactive(t, tt)
+}
+
+// TestMarkdownLinkIconUsesFileLookDistinctVisuals 验证 Markdown 文件签复用 FileLookFor：
+// 同属 TS 家族的 .tsx / .ts / .test.ts 及特殊文件名（package.json、Dockerfile）各自渲染出互异图标像素。
+func TestMarkdownLinkIconUsesFileLookDistinctVisuals(t *testing.T) {
+	dir := t.TempDir()
+	files := []string{
+		"TodoPanel.tsx",
+		"filterTodos.ts",
+		"filterTodos.test.ts",
+		"package.json",
+		"Dockerfile",
+		"main.go",
+	}
+	for _, name := range files {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("ok\n"), 0o600); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+	for _, sub := range []string{"pkgA", "pkgB"} {
+		subDir := filepath.Join(dir, sub)
+		if err := os.MkdirAll(subDir, 0o755); err != nil {
+			t.Fatalf("mkdir %s: %v", sub, err)
+		}
+		if err := os.WriteFile(filepath.Join(subDir, "dup.tsx"), []byte("export {}\n"), 0o600); err != nil {
+			t.Fatalf("write %s/dup.tsx: %v", sub, err)
+		}
+	}
+	sv := &state.SessionView{Id: "sess-link-icons"}
+	app := &state.App{
+		CurrentID: "sess-link-icons",
+		Sessions:  []session.Summary{{ID: "sess-link-icons", CWD: dir}},
+		Views:     map[string]*state.SessionView{"sess-link-icons": sv},
+	}
+	cp := app.EnsurePanes().Primary
+	cp.SessionID = "sess-link-icons"
+	pal := kit.PlumePalette(true, s.RGB(37, 99, 235), 0.5)
+
+	renderIconSample := func(name string) []byte {
+		var opts *uimd.Options
+		var box ui.Element
+		dest := filelink.EncodeFileLinkDest(filepath.Join(dir, name), 0)
+		tt := ui.NewTester(func() {
+			theme.ApplyContextWithFont(pal, "")
+			opts = OptionsForPane(app, &Host{}, cp, pal, dir, 1, KindReply)
+			box = ui.Box().Style(s.Width(40), s.Height(40), s.Background(pal.Shell)).Draw(func(p *ui.Painter, r ui.Rect) {
+				if obj, ok := opts.LinkIcon(dest, 16); ok && obj.Draw != nil {
+					obj.Draw(p, ui.Rect{X: 4, Y: 4, W: obj.Width, H: obj.Height + obj.Depth})
+				}
+			})
+		}, 40, 40)
+		defer tt.Close()
+		tt.SetScale(2)
+		tt.Frame()
+		waitIndexed(t, app, dir, "sess-link-icons", dest)
+		box.Repaint()
+		tt.Frame()
+		assertCleanReactive(t, tt)
+		img := tt.Image()
+		return append([]byte(nil), img.Pix...)
+	}
+
+	samples := make(map[string][]byte, len(files))
+	for _, name := range files {
+		pix := renderIconSample(name)
+		// 确认图标确实绘制了非背景色像素。
+		bg := pix[:4]
+		hasInk := false
+		for i := 0; i+3 < len(pix); i += 4 {
+			if pix[i] != bg[0] || pix[i+1] != bg[1] || pix[i+2] != bg[2] {
+				hasInk = true
+				break
+			}
+		}
+		if !hasInk {
+			t.Fatalf("%s 的 Markdown 行内图标未绘制出可见像素", name)
+		}
+		samples[name] = pix
+	}
+
+	// 验证关键组合的渲染结果彼此不同，杜绝全部退化为同一图标。
+	pairs := [][2]string{
+		{"TodoPanel.tsx", "filterTodos.ts"},
+		{"filterTodos.ts", "filterTodos.test.ts"},
+		{"TodoPanel.tsx", "filterTodos.test.ts"},
+		{"package.json", "Dockerfile"},
+		{"main.go", "filterTodos.ts"},
+	}
+	for _, pair := range pairs {
+		aPix, bPix := samples[pair[0]], samples[pair[1]]
+		diff := 0
+		for i := 0; i < len(aPix) && i < len(bPix); i++ {
+			if aPix[i] != bPix[i] {
+				diff++
+			}
+		}
+		if diff < 40 {
+			t.Fatalf("%s 与 %s 的渲染图标差异过小（diff=%d），疑似退化为同一图标", pair[0], pair[1], diff)
+		}
+	}
+
+	// 验证同名候选菜单项保留真实文件路径 Path（而非仅父目录 Label），确保候选菜单图标与行内图标一致。
+	var dupOpts *uimd.Options
+	ttDup := ui.NewTester(func() {
+		theme.ApplyContextWithFont(pal, "")
+		dupOpts = OptionsForPane(app, &Host{}, cp, pal, dir, 2, KindReply)
+	}, 200, 80)
+	defer ttDup.Close()
+	ttDup.Frame()
+	waitIndexed(t, app, dir, "sess-link-icons", "dup.tsx")
+	fl, ok := dupOpts.FileLink("dup.tsx", "dup.tsx")
+	if !ok || len(fl.Choices) != 2 {
+		t.Fatalf("同名文件 dup.tsx 应返回 2 个候选，ok=%v choices=%+v", ok, fl.Choices)
+	}
+	for _, ch := range fl.Choices {
+		if filepath.Base(ch.Path) != "dup.tsx" {
+			t.Fatalf("候选项 Path 应保留真实文件名以解析类型图标，got label=%q path=%q", ch.Label, ch.Path)
+		}
+	}
+	assertCleanReactive(t, ttDup)
 }
