@@ -4,6 +4,7 @@ package bots
 
 import (
 	"encoding/json"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -219,6 +220,11 @@ type rowEntry struct {
 	liveAtMount      bool
 	entered          bool
 	nextRoundStarted bool
+	displayStarted   bool
+	waitedInQueue    bool
+	seenStream       bool
+	settled          *ui.Signal[bool]
+	primed           *ui.Signal[bool]
 }
 
 // timelineSeg 是合并连续同人拍档发言后的一整段（用户消息和系统提示各自独立一段）。
@@ -244,6 +250,21 @@ type timelineRowTable struct {
 	cacheRounds int
 	cachedSegs  []timelineSeg
 	segIndex    map[uint64]int
+	itemOrder   map[uint64]int
+	liveIDs     []uint64
+}
+
+func (e *rowEntry) doneInDisplay() bool {
+	if !e.liveAtMount {
+		return true
+	}
+	if !e.hasMsg {
+		return e.hasJob && (e.job.State == jobStopped || e.job.State == jobFailed)
+	}
+	if e.msg.Status != "" || strings.TrimSpace(e.msg.Text) == "" {
+		return true
+	}
+	return e.settled != nil && e.settled.Peek() && (e.displayStarted || !e.waitedInQueue)
 }
 
 func newTimelineRowTable() *timelineRowTable {
@@ -327,7 +348,13 @@ func (rt *timelineRowTable) bindJob(gid string, j replyJob) *rowEntry {
 	if e == nil {
 		rt.nextID++
 		id := rt.nextID
-		e = &rowEntry{id: id, key: rt.allocKey("bots-live-" + gid + "-" + itoa(j.ID)), author: j.BotID, by: j.By, project: j.Project, liveAtMount: true}
+		e = &rowEntry{
+			id: id, key: rt.allocKey("bots-live-" + gid + "-" + itoa(j.ID)),
+			author: j.BotID, by: j.By, project: j.Project, liveAtMount: true,
+			// 默认 true 保证不回写 Settled 的轻量测试替身不卡死；真实宿主在流式与积压未完期间写入 false。
+			settled: ui.NewSignal(true),
+			primed:  ui.NewSignal(false),
+		}
 		rt.entries[id] = e
 	}
 	rt.jobID[jk] = e.id
@@ -401,24 +428,6 @@ func (rt *timelineRowTable) resetAfterReplace(msgs []groupMessage, rounds []repl
 	rt.cacheValid = false
 }
 
-// segGrowingLive 报告该段当前是否仍在实时输出（等待行返回 false，确保稳态零空转）。
-func (c *groupConv) segGrowingLive(segID uint64, deps hostKit) bool {
-	_ = c.rev.Get()
-	sg, _, ok := c.segByID(segID)
-	if !ok || len(sg.items) == 0 {
-		return false
-	}
-	lastID := sg.items[len(sg.items)-1]
-	e, exists := c.rowEntryByID(lastID)
-	if !exists || e.hasMsg || e.waiting {
-		return false
-	}
-	if e.hasJob && e.job.State != jobRunning {
-		return false
-	}
-	return deps.live(c.rowSessionID(lastID)).Running || e.hasJob
-}
-
 // buildUnifiedItem 渲染段内单条回复项（工具卡、单一 Markdown 正文节点与失败/停止说明）。
 // 从等待、回复中、进度先到直到正式消息均沿用同一 key 与 MarkdownSpec，切换帧不销毁重建。
 func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
@@ -429,6 +438,7 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 	}
 	key := entry.key
 	liveAtMount := entry.liveAtMount
+	reduced := theme.ReducedOf(theme.Reader())
 	readEntry := func() *rowEntry {
 		_ = c.rev.Get()
 		if cur, exists := c.rowEntryByID(itemID); exists {
@@ -444,10 +454,32 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 		return readEntry().startedAt
 	})
 	isWaiting := ui.NewMemo(func() bool {
-		cur := readEntry()
-		return !cur.hasMsg && cur.waiting
+		return c.isDisplayWaiting(itemID, deps)
 	})
 	live := func() memberLive { return deps.live(sid.Get()) }
+	if liveAtMount {
+		ui.Watch(isWaiting.Get, func(waiting, _ bool) {
+			cur := ui.Untrack(readEntry)
+			if waiting {
+				cur.waitedInQueue = true
+				return
+			}
+			cur.displayStarted = true
+			if cur.hasMsg && !cur.seenStream && cur.primed != nil && !cur.primed.Peek() {
+				if ui.Untrack(reduced) {
+					cur.primed.Set(true)
+				} else {
+					// 后台已抢跑写完、画面刚轮到从头放字时，先锁住 settled=false 防止误判放完提前变时间和放行下一位。
+					if cur.settled != nil && cur.settled.Peek() {
+						cur.settled.Set(false)
+					}
+					if ctx := ui.Current(); ctx != nil {
+						ctx.Post(func() { cur.primed.Set(true) })
+					}
+				}
+			}
+		})
+	}
 	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
 		// 非段首（同人续条）保留「等你确认」按钮，确保等待审批时入口不丢失。
 		if !isHead {
@@ -458,10 +490,13 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 				})
 			})
 		}
-		// 工具卡仅在会话或起始时间变化时重建；进行中转正式消息那一帧保持 key 不变，仅在同会话已开下一轮时切换闭区间。
+		// 工具卡仅在会话或起始时间变化时重建；排队未上台时不提前挂载，切换正式消息那一帧保持 key 不变。
 		if tools := deps.TurnTools; tools != nil {
 			ui.DynamicOn(func() string {
 				cur := readEntry()
+				if isWaiting.Get() {
+					return ""
+				}
 				id, at := sid.Get(), startedAt.Get()
 				if id == "" || at <= 0 {
 					return ""
@@ -491,13 +526,14 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 		} else {
 			streamText := func() string {
 				cur := readEntry()
+				if isWaiting.Get() {
+					return ""
+				}
 				if cur.hasMsg {
 					return cur.msg.Text
 				}
-				if cur.waiting {
-					return ""
-				}
 				if txt := live().Text; txt != "" {
+					cur.seenStream = true
 					cur.lastText = txt
 					return txt
 				}
@@ -505,11 +541,14 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 			}
 			streamDone := func() bool {
 				cur := readEntry()
-				if cur.hasMsg {
-					return true
-				}
-				if cur.waiting {
+				if isWaiting.Get() {
 					return false
+				}
+				if cur.hasMsg {
+					if !cur.seenStream && cur.primed != nil && !cur.primed.Get() && !ui.Untrack(reduced) {
+						return false
+					}
+					return true
 				}
 				if cur.hasJob && cur.job.State != jobRunning {
 					return true
@@ -529,12 +568,12 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 				}
 				deps.markdown(pluginsurface.MarkdownSpec{
 					Key: key + "-md", SessionID: ui.Untrack(sid.Get),
-					Stream: streamText, Done: streamDone,
+					Stream: streamText, Done: streamDone, Settled: cur.settled,
 				})
 			})
 		}
 		ui.DynamicOn(func() int64 {
-			if cur := readEntry(); cur.hasMsg && cur.msg.Status != "" {
+			if cur := readEntry(); cur.hasMsg && cur.msg.Status != "" && !isWaiting.Get() {
 				return cur.msg.Seq
 			}
 			return 0

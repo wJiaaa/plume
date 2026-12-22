@@ -379,8 +379,7 @@ func (t *timeline) buildReplySeg(segID uint64) {
 		return head
 	}
 	isWaiting := ui.NewMemo(func() bool {
-		cur := readHead()
-		return !cur.hasMsg && cur.waiting
+		return c.isDisplayWaiting(segID, deps)
 	})
 	sid := ui.NewMemo(func() string {
 		_ = c.rev.Get()
@@ -408,8 +407,11 @@ func (t *timeline) buildReplySeg(segID uint64) {
 		}
 		lastID := items[len(items)-1]
 		e, exists := c.rowEntryByID(lastID)
-		if !exists || e.hasMsg || e.waiting {
+		if !exists || e.doneInDisplay() || c.isDisplayWaiting(lastID, deps) {
 			return false
+		}
+		if e.hasMsg {
+			return e.settled != nil && !e.settled.Get()
 		}
 		return deps.live(c.rowSessionID(lastID)).Text != "" || e.lastText != ""
 	}
@@ -449,14 +451,14 @@ func (t *timeline) buildReplySeg(segID uint64) {
 					})
 					ui.DynamicOn(func() string {
 						cur := readHead()
-						if cur.hasMsg {
-							return "msg"
-						}
-						if !isWaiting.Get() && live().AwaitingApproval {
-							return "approve"
-						}
 						if isWaiting.Get() {
 							return "wait"
+						}
+						if cur.hasMsg && c.activeSpeakerID(deps) != segID {
+							return "msg"
+						}
+						if live().AwaitingApproval {
+							return "approve"
 						}
 						return "run"
 					}, func(mode string) {
@@ -489,7 +491,7 @@ func (t *timeline) buildReplySeg(segID uint64) {
 					})
 				})
 				ui.DynamicOn(func() uint8 {
-					if c.segCopyText(segID) != "" && !c.segHasPendingItem(segID) {
+					if c.segCopyText(segID) != "" && !c.segHasPendingItem(segID, deps) {
 						return 1
 					}
 					if hasTailLiveText() {
@@ -516,7 +518,7 @@ func (t *timeline) buildReplySeg(segID uint64) {
 		})
 		return row
 	}
-	if !head.liveAtMount {
+	if !head.liveAtMount || (head.hasMsg && head.doneInDisplay()) {
 		renderBody()
 		return
 	}

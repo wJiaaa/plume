@@ -230,7 +230,19 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 		}
 	})
 	if spec.Live != nil {
-		ui.Watch(spec.Live, func(live, _ bool) {
+		ui.Watch(spec.Live, func(live, prev bool) {
+			if live && !prev && isFollowing() && host.Valid() {
+				if h := float64(host.LayoutBounds().H); h > 0 && !st.seenLive {
+					// 从等待态切入实时输出的那一拍立刻锁定旧高度，防止切换首帧直接画出增高后的自然高度。
+					st.natural = h
+					st.release = h
+					st.ramp = Spring{At: h}
+					st.measured = true
+					st.seenLive = true
+					st.at = time.Time{}
+					setPinnedH(float32(math.Round(h)))
+				}
+			}
 			if live || st.seenLive {
 				ensureLoop()
 			}

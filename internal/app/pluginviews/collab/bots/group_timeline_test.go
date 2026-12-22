@@ -841,7 +841,16 @@ func TestGroupTimelineRowIdentityAndArrivalOrders(t *testing.T) {
 	if _, ok := rec.md[mdKey]; !ok {
 		t.Fatalf("进行中行应挂载统一 MarkdownSpec：%v", rec.md)
 	}
-	// 1. 进度先到（state 已 done，但 msgs 尚未到），且 live.Text 已被清空：行必须留着且继续显示最后正文。
+	// 1. 进度先到（state 已 done，但 msgs 尚未到），且 live.Text 已被清空：行必须留着且继续显示最后正文，且内容坐标不变。
+	scroll := rec.back[len(rec.back)-1].Scroll
+	contentY := func(needle string) float32 {
+		r, ok := e.tt.Find(needle)
+		if !ok {
+			t.Fatalf("找不到 %q，texts=%q", needle, e.tt.Texts())
+		}
+		return r.Y + scroll.Y()
+	}
+	nameY0 := contentY("小狐")
 	gf.rounds[gid][0].Jobs[0].State = jobDone
 	gf.rounds[gid][0].Jobs[0].ReplySeq = 2
 	host.setLive("gs-a", memberLive{})
@@ -852,6 +861,9 @@ func TestGroupTimelineRowIdentityAndArrivalOrders(t *testing.T) {
 	}
 	if _, dup := rec.md["bots-msg-"+gid+"-2-md"]; dup {
 		t.Fatalf("消息未到前不应创建第二条 Markdown 节点：%v", rec.md)
+	}
+	if d := contentY("小狐") - nameY0; d < -1 || d > 1 {
+		t.Fatalf("进度先到时小狐头部位置发生漂移：%.2f", d)
 	}
 
 	// 2. 正式消息随后到达（相同 author + startedAt）：原地复用同一 MarkdownSpec key，不建第二行。
@@ -866,13 +878,17 @@ func TestGroupTimelineRowIdentityAndArrivalOrders(t *testing.T) {
 	if _, dup := rec.md["bots-msg-"+gid+"-2-md"]; dup {
 		t.Fatalf("原地切换正式消息时不应重建或新增 Markdown 节点：%v", rec.md)
 	}
+	if d := contentY("小狐") - nameY0; d < -1 || d > 1 {
+		t.Fatalf("正式消息接管后小狐头部位置发生漂移：%.2f", d)
+	}
 
-	// 3. 消息先到、进度未到：msgs 先出现 (botB, at+2000)，稍后 rounds 再补上同 (botB, at+2000) 任务，绝不出两行。
+	// 3. 消息先到、进度未到：msgs 先出现 (botB, at+2000)，稍后 rounds 再补上同 (botB, at+2000) 任务，绝不出两行且位置不漂移。
 	gf.msgs[gid] = append(gf.msgs[gid], groupMessage{
 		Seq: 3, Author: botB, Text: "小猫先到的消息", At: at + 3000, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at + 2000,
 	})
 	bridge.emitActivity(gid)
 	e.settle()
+	catY0 := contentY("小猫")
 	gf.rounds[gid][0].Jobs = append(gf.rounds[gid][0].Jobs, replyJob{
 		ID: 2, Round: 1, BotID: botB, SessionID: "gs-b", By: authorUser, State: jobRunning, StartedAt: at + 2000,
 	})
@@ -887,6 +903,28 @@ func TestGroupTimelineRowIdentityAndArrivalOrders(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("消息先到、进度后到时应只有一行，实际 %d 行，texts=%q", count, e.tt.Texts())
 	}
+	if d := contentY("小猫") - catY0; d < -1 || d > 1 {
+		t.Fatalf("消息先到后进度补齐时小猫头部位置发生漂移：%.2f", d)
+	}
+
+	// 3b. 消息与进度同时到达：同样只有一行且位置稳定。
+	gf.msgs[gid] = append(gf.msgs[gid], groupMessage{
+		Seq: 4, Author: botA, Text: "同时到达的消息", At: at + 3600, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at + 3200,
+	})
+	gf.rounds[gid][0].Jobs = append(gf.rounds[gid][0].Jobs, replyJob{
+		ID: 4, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobDone, StartedAt: at + 3200, ReplySeq: 4,
+	})
+	bridge.emitActivity(gid)
+	e.settle()
+	bothCount := 0
+	for _, txt := range e.tt.Texts() {
+		if txt == "md:同时到达的消息" {
+			bothCount++
+		}
+	}
+	if bothCount != 1 {
+		t.Fatalf("消息与进度同时到达时应只有一行，实际 %d 行", bothCount)
+	}
 
 	// 4. 停止且确实没有消息的任务必须收掉，不留悬着的行。
 	gf.rounds[gid][0].Jobs = append(gf.rounds[gid][0].Jobs, replyJob{
@@ -898,7 +936,7 @@ func TestGroupTimelineRowIdentityAndArrivalOrders(t *testing.T) {
 	if !e.tt.HasText("md:半途停掉") {
 		t.Fatalf("运行中任务应可见，texts=%q", e.tt.Texts())
 	}
-	gf.rounds[gid][0].Jobs[2].State = jobStopped
+	gf.rounds[gid][0].Jobs[len(gf.rounds[gid][0].Jobs)-1].State = jobStopped
 	host.setLive("gs-a", memberLive{})
 	bridge.emitActivity(gid)
 	e.settle()

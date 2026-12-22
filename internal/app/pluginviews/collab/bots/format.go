@@ -413,7 +413,19 @@ func (c *groupConv) timelineSegs() []timelineSeg {
 			appendSeg(e, false)
 		}
 	}
-	// 刷新每条已完成消息的 nextRoundStarted 标记。
+	// 刷新每条已完成消息的 nextRoundStarted 标记，并建立 O(1) 项顺序表与活跃候选列表供画面串行排队判定。
+	itemOrder := map[uint64]int{}
+	var liveIDs []uint64
+	order := 0
+	for _, sg := range segs {
+		for _, id := range sg.items {
+			itemOrder[id] = order
+			order++
+			if e, ok := rt.entries[id]; ok && e.liveAtMount && !e.doneInDisplay() {
+				liveIDs = append(liveIDs, id)
+			}
+		}
+	}
 	for _, e := range rt.entries {
 		if e.hasMsg && e.startedAt > 0 {
 			sid := c.rowSessionID(e.id)
@@ -426,7 +438,7 @@ func (c *groupConv) timelineSegs() []timelineSeg {
 	for i, sg := range segs {
 		segIdx[sg.id] = i
 	}
-	rt.cachedSegs, rt.segIndex = segs, segIdx
+	rt.cachedSegs, rt.segIndex, rt.itemOrder, rt.liveIDs = segs, segIdx, itemOrder, liveIDs
 	rt.cacheRev = rev
 	rt.cacheLoaded = c.loaded
 	rt.cacheMsgs = len(c.msgs)
@@ -445,6 +457,71 @@ func (c *groupConv) segByID(segID uint64) (timelineSeg, int, bool) {
 	return segs[idx], idx, true
 }
 
+// activeSpeakerID 仅扫描活跃候选列表 liveIDs（通常 0–2 项），返回当前台上唯一正在发言/放字的项 ID；
+// 无未放完项时返回 0。历史消息、失败、停止、无正文与减少动效下均立刻放行，绝不卡住后续排队。
+func (c *groupConv) activeSpeakerID(deps hostKit) uint64 {
+	_ = c.rev.Get()
+	_ = c.timelineSegs()
+	rt := c.ensureRows()
+	for _, id := range rt.liveIDs {
+		e, ok := rt.entries[id]
+		if !ok || !e.liveAtMount {
+			continue
+		}
+		if e.hasMsg && (e.msg.Status != "" || strings.TrimSpace(e.msg.Text) == "") {
+			continue
+		}
+		if !e.hasMsg && e.hasJob && (e.job.State == jobStopped || e.job.State == jobFailed) {
+			continue
+		}
+		if !e.hasMsg && e.waiting {
+			continue
+		}
+		if !e.hasMsg && e.hasJob && e.job.State == jobRunning {
+			return id
+		}
+		if e.settled != nil && !e.settled.Get() {
+			return id
+		}
+		if !e.hasMsg && e.seenRun {
+			return id
+		}
+		if e.hasMsg && !e.displayStarted && e.waitedInQueue {
+			return id
+		}
+	}
+	return 0
+}
+
+// isDisplayWaiting 报告该项在画面上是否应显示「等着接话」且隐藏正文（含后台已抢跑但前一位尚未放完的情况）。
+func (c *groupConv) isDisplayWaiting(id uint64, deps hostKit) bool {
+	if e, ok := c.rowEntryByID(id); ok && e.hasMsg && e.doneInDisplay() {
+		return false
+	}
+	_ = c.rev.Get()
+	e, ok := c.rowEntryByID(id)
+	if !ok || (e.hasMsg && !e.liveAtMount) {
+		return false
+	}
+	if e.hasMsg && (e.msg.Status != "" || strings.TrimSpace(e.msg.Text) == "") {
+		return false
+	}
+	if e.waiting {
+		return true
+	}
+	active := c.activeSpeakerID(deps)
+	if active == 0 || active == id {
+		return false
+	}
+	order := c.ensureRows().itemOrder
+	if curOrd, ok1 := order[id]; ok1 {
+		if actOrd, ok2 := order[active]; ok2 && curOrd > actOrd {
+			return true
+		}
+	}
+	return false
+}
+
 // segCopyText 拼接这一段内所有正式消息的非空正文（以空行分隔）。
 func (c *groupConv) segCopyText(segID uint64) string {
 	_ = c.rev.Get()
@@ -461,8 +538,8 @@ func (c *groupConv) segCopyText(segID uint64) string {
 	return strings.Join(parts, "\n\n")
 }
 
-// segHasPendingItem 报告该段末尾是否还有未落定成正式消息的回复。
-func (c *groupConv) segHasPendingItem(segID uint64) bool {
+// segHasPendingItem 报告该段末尾是否还有未落定或仍在放字中的回复。
+func (c *groupConv) segHasPendingItem(segID uint64, deps hostKit) bool {
 	_ = c.rev.Get()
 	sg, _, ok := c.segByID(segID)
 	if !ok || len(sg.items) == 0 {
@@ -470,7 +547,31 @@ func (c *groupConv) segHasPendingItem(segID uint64) bool {
 	}
 	lastID := sg.items[len(sg.items)-1]
 	e, exists := c.rowEntryByID(lastID)
-	return exists && !e.hasMsg
+	if !exists {
+		return false
+	}
+	return !e.hasMsg || c.activeSpeakerID(deps) == lastID
+}
+
+// segGrowingLive 报告该段当前是否仍在实时输出或放字收尾（等待行返回 false，确保稳态零空转）。
+func (c *groupConv) segGrowingLive(segID uint64, deps hostKit) bool {
+	_ = c.rev.Get()
+	sg, _, ok := c.segByID(segID)
+	if !ok || len(sg.items) == 0 {
+		return false
+	}
+	lastID := sg.items[len(sg.items)-1]
+	e, exists := c.rowEntryByID(lastID)
+	if !exists || e.doneInDisplay() || c.isDisplayWaiting(lastID, deps) {
+		return false
+	}
+	if e.settled != nil && !e.settled.Get() {
+		return true
+	}
+	if e.hasMsg || (e.hasJob && e.job.State != jobRunning) {
+		return false
+	}
+	return deps.live(c.rowSessionID(lastID)).Running
 }
 
 // segTopGap 返回第 segIdx 段的上间距：首段为 0，其余段之间为 groupGap。

@@ -19,7 +19,8 @@ import (
 
 // BuildSessionMarkdown 用主对话正文的同一套 Markdown 选项渲染插件原生视图里的一段正文：代码块、文件链接、表格与图片都和主对话一致。
 // 文件链接与图片按 cwd、sessionID 解析；stream 非 nil 时按主对话回复的节拍流式渲染、done 返回真后收尾；bubble 为真时按用户气泡样式。
-func BuildSessionMarkdown(a *state.App, h *Host, key, sessionID, cwd, text string, stream func() string, done func() bool, bubble bool) {
+// settled 非 nil 时实时写入这段正文是否已全部放完（静态正文、空文、减少动效与放完积压字均立即写入 true）。
+func BuildSessionMarkdown(a *state.App, h *Host, key, sessionID, cwd, text string, stream func() string, done func() bool, settled *ui.Signal[bool], bubble bool) {
 	src := func() string { return text }
 	if stream != nil {
 		src = stream
@@ -27,12 +28,25 @@ func BuildSessionMarkdown(a *state.App, h *Host, key, sessionID, cwd, text strin
 	opts := SessionMarkdownOptions(a, h, sessionID, cwd, bubble, src)
 	switch rp := h.finishingPace(sessionID, text); {
 	case stream != nil:
-		buildPacedStream(a, h.replyPaceFor(sessionID, ui.Current().Now()), key, opts, stream, done)
+		buildPacedStream(a, h.replyPaceFor(sessionID, ui.Current().Now()), key, opts, stream, done, settled)
 	case rp != nil:
 		// 回复刚落定时流式那行可能还有字没放出来：落定这行接着同一条时间线放完，不一下子整段蹦出来。
-		buildPacedStream(a, rp, key, opts, src, func() bool { return true })
+		buildPacedStream(a, rp, key, opts, src, func() bool { return true }, settled)
 	case strings.TrimSpace(text) != "":
 		markdown.View(text, opts).Key(key)
+		markStaticSettled(settled)
+	default:
+		markStaticSettled(settled)
+	}
+}
+
+func markStaticSettled(settled *ui.Signal[bool]) {
+	if settled == nil || settled.Peek() {
+		return
+	}
+	// 通过 Post 异步写回，避免在构建体内直接写外部信号或挂无依赖 StaticEffect。
+	if c := ui.Current(); c != nil {
+		c.Post(func() { kit.SetSignalIfChanged(settled, true) })
 	}
 }
 
@@ -137,25 +151,25 @@ func (h *Host) finishingPace(sessionID, text string) *replyPace {
 
 // buildPacedStream 照主对话回复的节拍流式画正文：新到的字交给会话的时间线，按用户流式设置里的单位与速度平滑放出，
 // 已放出过的字挂上时直接显示、不再淡入一遍。
-func buildPacedStream(a *state.App, rp *replyPace, key string, opts *markdown.Options, stream func() string, done func() bool) {
+func buildPacedStream(a *state.App, rp *replyPace, key string, opts *markdown.Options, stream func() string, done func() bool, settled *ui.Signal[bool]) {
 	c := ui.Current()
 	reducedPal := theme.ReducedOf(theme.Reader())
 	reduced := func() bool { return a.ReduceMotion() || reducedPal() }
 	finished := func() bool { return done != nil && done() }
-	eval := func(now time.Time) (string, bool, time.Time) {
+	eval := func(now time.Time) (string, bool, bool, time.Time) {
 		raw, fin := ui.Untrack(stream), ui.Untrack(finished)
 		rp.feed(raw)
 		rp.finishing, rp.used = fin, now
 		cfg := a.Prefs.ResolvedStreamText()
 		shown, wake := anim.AdvanceReplyPrefixFor(&rp.pace, rp.fed, fin, now, ui.Untrack(reduced), string(cfg.ActiveUnit()), cfg.ActiveSpeed())
 		if shown < len(raw) {
-			return raw[:shown], false, wake
+			return raw[:shown], false, false, wake
 		}
-		return raw, fin, wake
+		return raw, fin, fin, wake
 	}
 	rp.feed(ui.Untrack(stream))
 	prevShown := rp.pace.MaxShown()
-	initText, initDone, initWake := eval(c.Now())
+	initText, initDone, initSettled, initWake := eval(c.Now())
 	textSig, doneSig := ui.NewSignal(initText), ui.NewSignal(initDone)
 	var cancelWake func()
 	var advance func(time.Time)
@@ -192,15 +206,21 @@ func buildPacedStream(a *state.App, rp *replyPace, key string, opts *markdown.Op
 	}
 	advance = func(now time.Time) {
 		stopWake()
-		text, fin, wake := eval(now)
+		text, fin, isSettled, wake := eval(now)
 		kit.SetSignalIfChanged(textSig, text)
 		kit.SetSignalIfChanged(doneSig, fin)
+		if settled != nil {
+			kit.SetSignalIfChanged(settled, isSettled)
+		}
 		scheduleWake(now, wake)
 	}
 	scheduleWake(c.Now(), initWake)
 	ui.Watch(func() uint64 {
 		return kit.FnvMixBool(kit.FnvMixBool(kit.FnvMixString(0, stream()), finished()), reduced())
 	}, func(_, _ uint64) { advance(c.Now()) })
+	if settled != nil && settled.Peek() != initSettled {
+		c.Post(func() { kit.SetSignalIfChanged(settled, initSettled) })
+	}
 	opts.Reveal = replyReveal(a, ui.Untrack(reduced))
 	markdown.StreamFrom(textSig, doneSig, min(len(initText), prevShown), opts).Key(key)
 }

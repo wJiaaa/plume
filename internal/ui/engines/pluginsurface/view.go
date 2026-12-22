@@ -381,6 +381,8 @@ type MarkdownSpec struct {
 	// Stream 返回流式正文的最新全文，Done 返回真表示这段已经写完。
 	Stream func() string
 	Done   func() bool
+	// Settled 可选：由宿主写入这段正文是否已全部放完（静态正文、空文、减少动效、流式结束且节拍器追完时为 true）。
+	Settled *ui.Signal[bool]
 	// Bubble 为真时按主对话用户气泡里的正文样式渲染，否则按回复正文。
 	Bubble bool
 }
