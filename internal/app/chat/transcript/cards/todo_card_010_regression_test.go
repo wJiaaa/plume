@@ -247,6 +247,9 @@ func TestRequirement010LegacyTodoWriteAllDoneHidesAndZeroesDockHeight(t *testing
 	if dockEl.Bounds().H <= composerBaseH+20 {
 		t.Fatalf("未完成纯 todo_write 应渲染于底部停靠区，dockH=%.1f", dockEl.Bounds().H)
 	}
+	if !HasVisiblePlanCard(a, view, sid) {
+		t.Fatal("未完成纯 todo_write 在底部停靠区可见时，HasVisiblePlanCard 必须返回 true 以隐藏重复提示行")
+	}
 
 	// 全部 todo_write 步骤完成：卡片平滑退场消失且 dockH 精准归回纯输入框高度。
 	doneDet, _ := json.Marshal(workflow.TodoDetails{
@@ -270,7 +273,7 @@ func TestRequirement010LegacyTodoWriteAllDoneHidesAndZeroesDockHeight(t *testing
 	tt.Advance(300 * time.Millisecond)
 	tt.Frame()
 
-	if HasOpenSessionTodos(a, view) || ShouldEmbedPlanInTranscript(a, view, sid) {
+	if HasOpenSessionTodos(a, view) || ShouldEmbedPlanInTranscript(a, view, sid) || HasVisiblePlanCard(a, view, sid) {
 		t.Fatal("纯 todo_write 全部完成后不应再存在活跃/可见待办")
 	}
 	if tt.HasText("纯 todo_write 完成态自动隐藏测试") || tt.HasText("不应显示的遗留总报告") || tt.HasText("不应显示的验证结论") {

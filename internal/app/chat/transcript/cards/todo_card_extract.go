@@ -574,15 +574,21 @@ func ShouldEmbedPlanInTranscript(a *state.App, view *state.SessionView, sid stri
 	return a.Prefs.TodoInTranscript() && workflow.HasOpenTodos(ExtractSessionTodosCached(a, view))
 }
 
-// HasVisiblePlanCard 报告会话是否已在对话流、宽屏右上角栏或输入框正上方停靠区展示统一计划卡片（用于隐藏重复未完成提示行）。
+// HasVisiblePlanCard 报告会话是否已在对话流、宽屏右上角栏或输入框正上方停靠区展示统一计划或未完结待办卡片（用于隐藏重复未完成提示行）。
 func HasVisiblePlanCard(a *state.App, view *state.SessionView, sid string) bool {
+	if a == nil || view == nil {
+		return false
+	}
 	if ShouldEmbedPlanInTranscript(a, view, sid) || HasDockedComposerPlan(a, view, sid) {
 		return true
 	}
-	if a != nil {
-		if envState := a.EnvCardStateFor(a.CurrentWindow().RenderPane); envState != nil && envState.IsRightPlanDocked() && HasRightDockedPlan(a, view, sid) {
-			return true
-		}
+	// 因为重开历史会话后 Workflow.Plans 尚未水合（HasActiveUnifiedPlan 为 false），
+	// 未完结 todo_write 会经 BuildInlineTodoCardLive 在输入框正上方呈现，所以须一并视为可见计划卡以隐藏重复提示行。
+	if !HasActiveUnifiedPlan(a, view, sid) && workflow.HasOpenTodos(ExtractSessionTodosCached(a, view)) {
+		return true
+	}
+	if envState := a.EnvCardStateFor(a.CurrentWindow().RenderPane); envState != nil && envState.IsRightPlanDocked() && HasRightDockedPlan(a, view, sid) {
+		return true
 	}
 	return false
 }

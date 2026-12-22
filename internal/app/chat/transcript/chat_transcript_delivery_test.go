@@ -452,12 +452,28 @@ func TestFooterBoundariesAndTodoHeaderAndToolMedia(t *testing.T) {
 	}, 900, 480)
 	ttFoot.Frame()
 	joined := strings.Join(ttFoot.Texts(), " ")
-	for _, want := range []string{"计划还有 2 项未完成", "补齐单测", "验收报告.pdf"} {
+	for _, want := range []string{"补齐单测", "验收报告.pdf"} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("应渲染 %q，画面=%q", want, ttFoot.Texts())
 		}
 	}
+	if strings.Contains(joined, "计划还有 2 项未完成") {
+		t.Fatalf("主窗格底部已展示未完成待办卡时不应重复渲染「计划还有 2 项未完成」，画面=%q", ttFoot.Texts())
+	}
 	assertCleanReactive(t, ttFoot)
+
+	// 子窗格未承接主计划卡时，仍保留未完成待办提示行。
+	childCP := &pane.ChatPane{ID: "child-1", SessionID: "s1", Mode: pane.ModeChild}
+	ttChild := ui.NewTester(func() {
+		theme.With(p, func() {
+			v.buildTranscriptTailFor(sv, childCP, sv.Messages, sv.Messages[1], false, true)
+		})
+	}, 800, 120)
+	ttChild.Frame()
+	if !strings.Contains(strings.Join(ttChild.Texts(), " "), "计划还有 2 项未完成") {
+		t.Fatalf("子窗格无主计划卡时应保留未完成待办提示行，画面=%q", ttChild.Texts())
+	}
+	assertCleanReactive(t, ttChild)
 
 	// 存在运行中子 Agent 时隐藏「继续」按钮。
 	sv.LastStop = &session.TurnStop{Reason: session.StopReasonMaxTurns}
