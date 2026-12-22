@@ -743,3 +743,99 @@ func TestChildPaneTriggersEnsureSessionLoadedWithoutEmptyFlash(t *testing.T) {
 	}
 	assertCleanReactive(t, tt)
 }
+
+func TestChildPaneDynamicWidthSyncsStageWAndUserBubble(t *testing.T) {
+	a := newWiringTestApp()
+	a.Prefs.ReduceMotion = "on"
+	const sid = "child-dynamic-width"
+	// 构造与 SSH 运维助手一致的单行长标题 + 围栏代码块，验证动态拖宽时用户气泡同步放宽、无回缩跳变。
+	const longHeader = "SSH prod-gateway (root@203.0.113.10:2222, session_id=ssh-0123456789abcdef):"
+	msgText := longHeader + "\n\n```text\nLinux host 6.12.0-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12 x86_64 GNU/Linux\nroot@host:~# ls -la /var/log/nginx/access.log\n```"
+	a.Sessions = []session.Summary{{ID: sid, Title: "SSH 运维助手", Owner: "com.plumeai.ssh"}}
+	a.Views[sid] = &state.SessionView{
+		Id: sid,
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 0, Mine: true, Text: msgText, Done: true},
+		},
+	}
+
+	child := NewChildPane(nil)
+	paneW := ui.NewSignal[float32](340)
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 1)
+
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Box().Style(s.Grow(1), s.Height(s.Fill))
+				ui.Column().Style(
+					s.Width(func() s.Length { return s.Px(paneW.Get()) }),
+					s.Height(s.Fill),
+					s.NoShrink(true),
+				).Children(func() {
+					child.Build(a, ChildPaneOptions{
+						PaneID:    "ssh-ops",
+						SessionID: sid,
+					})
+				})
+			})
+		})
+	}, 1280, 640)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+
+	measureBubbleW := func() float32 {
+		r, ok := tt.Find(longHeader)
+		if !ok {
+			t.Fatalf("未找到用户消息首行，画面=%q", tt.Texts())
+		}
+		return r.W
+	}
+
+	advanceFrames(tt, 4, 16*time.Millisecond)
+	cp := child.Lookup("ssh-ops")
+	if cp == nil {
+		t.Fatal("未找到 ssh-ops 子窗格实例")
+	}
+	w340 := measureBubbleW()
+	if math.Abs(float64(cp.StageW-340)) > 2 {
+		t.Fatalf("初始 340px 下 StageW 应为 340，got=%.1f", cp.StageW)
+	}
+
+	// 拖宽至 560px -> 572px（跨过 colW=520px 临界点）-> 720px，气泡宽度应严格单调增大。
+	paneW.Set(560)
+	advanceFrames(tt, 4, 16*time.Millisecond)
+	w560 := measureBubbleW()
+	if math.Abs(float64(cp.StageW-560)) > 2 {
+		t.Fatalf("拖宽至 560px 后 StageW 应同步更新为 560，got=%.1f", cp.StageW)
+	}
+	if w560 <= w340+80 {
+		t.Fatalf("拖宽至 560px 后用户气泡内容宽应明显放宽：w340=%.1f w560=%.1f", w340, w560)
+	}
+
+	paneW.Set(572)
+	advanceFrames(tt, 4, 16*time.Millisecond)
+	w572 := measureBubbleW()
+	if w572+1 < w560 {
+		t.Fatalf("拖宽跨过 568px 时用户气泡不应回缩：w560=%.1f w572=%.1f", w560, w572)
+	}
+
+	paneW.Set(720)
+	advanceFrames(tt, 4, 16*time.Millisecond)
+	w720 := measureBubbleW()
+	if math.Abs(float64(cp.StageW-720)) > 2 {
+		t.Fatalf("拖宽至 720px 后 StageW 应同步更新为 720，got=%.1f", cp.StageW)
+	}
+	if w720 < 430 {
+		t.Fatalf("720px 面板下长文本用户气泡内宽应放宽至接近 472px（外宽 504px），实际 got=%.1f (w340=%.1f)", w720, w340)
+	}
+
+	// 缩回 340px 后气泡应随之收窄回初始档位。
+	paneW.Set(340)
+	advanceFrames(tt, 4, 16*time.Millisecond)
+	wBack := measureBubbleW()
+	if math.Abs(float64(cp.StageW-340)) > 2 || wBack > 240 {
+		t.Fatalf("缩回 340px 后 StageW 与气泡宽度应同步回落：StageW=%.1f wBack=%.1f", cp.StageW, wBack)
+	}
+	assertCleanReactive(t, tt)
+}

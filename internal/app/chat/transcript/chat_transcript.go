@@ -314,8 +314,11 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 		a.watchDomains(kit.DomainLayout, kit.DomainPanel)
 		_ = stageWSig.Get()
 		w := a.paneInitialWidth(cp, 0)
-		if w <= 0 {
-			w = listW.Get()
+		if isChild || w <= 0 {
+			// 子窗格无主舞台滑行冻结，以列表实测宽为第一事实源，防止被未同步的旧 StageW 锁死。
+			if lw := listW.Get(); lw > 0 {
+				w = lw
+			}
 		}
 		pl, pr, bw := kit.ComputeTranscriptColumnMetrics(w, safeDockWidth(readDockW), maxWMemo.Get(), isChild)
 		return transcriptColMetrics{padLeft: pl, padRight: pr, bubbleMaxW: bw}

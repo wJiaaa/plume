@@ -480,7 +480,18 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 		WaitingText:        opts.WaitingText,
 	}
 	if opts.Width > 0 {
-		chatPane.StageW = opts.Width
+		// 因为构建体内同步写既有信号会触发 OwnedWrites，所以仅在首次构造时直接落值，已有信号改由 c.Post 同步。
+		if chatPane.StageWSig == nil {
+			chatPane.StageW = opts.Width
+		} else if diff := chatPane.StageWSig.Peek() - opts.Width; diff > 0.5 || diff < -0.5 {
+			chatPane.StageW = opts.Width
+			w := opts.Width
+			if c := ui.Current(); c != nil {
+				c.Post(func() { chatPane.SetStageW(w) })
+			} else {
+				chatPane.SetStageW(w)
+			}
+		}
 	}
 	cp.syncClaim(a, entry, id, opts)
 
@@ -503,7 +514,8 @@ func (cp *ChildPane) Build(a *state.App, opts ChildPaneOptions) {
 		ui.AfterFrame(func() {
 			if root.Valid() {
 				if rect := root.Bounds(); rect.W > 0 {
-					chatPane.StageW = rect.W
+					// 通过 SetStageW 同步响应式信号（含 0.5px 防抖，稳态零写入），避免拖拽调宽后下游仍读旧 StageW。
+					chatPane.SetStageW(rect.W)
 				}
 			}
 		})
