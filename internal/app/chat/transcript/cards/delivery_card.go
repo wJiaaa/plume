@@ -150,7 +150,7 @@ type deliveryCardCtx struct {
 	currentWindow     func() *state.WindowScope
 	markConfirmTarget func(popoutPane *state.ChatPane, sessionID string)
 	focusMain         func(popoutPane *state.ChatPane)
-	holdTranscript    func(popoutPane *state.ChatPane, v *state.SessionView, now time.Time, shrinking float32)
+	toggleViewport    func(popoutPane *state.ChatPane, v *state.SessionView, now time.Time, shrinking float32)
 }
 
 func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView, entry *statewf.DeliveryEntry, cacheKey string, sum filechanges.Summary, allCanUndo bool) {
@@ -187,7 +187,7 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 		focusMain: func(popoutPane *state.ChatPane) {
 			focusMainFromPopoutPane(a, popoutPane)
 		},
-		holdTranscript: a.HoldTranscriptFor,
+		toggleViewport: a.ToggleBottomCardViewportFor,
 	}
 
 	var undoableIDs []string
@@ -210,40 +210,46 @@ func buildDeliveryCardContent(a *state.App, host *Host, view *state.SessionView,
 			shrinking = bodyShown.Peek()
 		}
 		if view != nil {
-			ctx.holdTranscript(popoutPane, view, ui.Current().Now(), shrinking)
+			ctx.toggleViewport(popoutPane, view, ui.Current().Now(), shrinking)
 		}
 		entry.Expanded = next
 		expandedSig.Set(next)
 	}
 
-	ui.Column().Key("delivery-card-"+cacheKey).Style(
-		s.Width(s.Fill), s.NoShrink(true), s.BorderWidth(1), s.Overflow(s.Clip),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Of(s.Radius(cur.RCard), s.Background(cur.Card.Alpha(0.30)), s.BorderColor(cur.Line))
-		}),
-	).Children(func() {
-		buildDeliveryHeader(ctx, sum, allCanUndo, undoableIDs, expandedSig, onToggle)
+	// 因为默认收起态为 38dp 单行紧凑条且展开后与同列代码/工具详情卡同属内联卡片族，
+	// 所以外框复用 primitive.Surface（SurfaceCard + RadiusBtn + BorderLine），避免 RCard 大圆角在矮条上造成左侧光学内缩。
+	primitive.Surface(primitive.SurfaceSpec{
+		Key:        "delivery-card-" + cacheKey,
+		Tone:       primitive.SurfaceCard,
+		Radius:     primitive.RadiusBtn,
+		Border:     primitive.BorderLine,
+		FillWidth:  true,
+		Clip:       true,
+		ExtraStyle: []s.Attr{s.NoShrink(true)},
+		Children: func() {
+			buildDeliveryHeader(ctx, sum, allCanUndo, undoableIDs, expandedSig, onToggle)
 
-		bodyShown = anim.PlumeCollapseDynamic("delivery-body-"+cacheKey, expandedSig, ctx.readRed, func() {
-			// 分割线放在折叠列表顶缘，确保默认收起态呈现干净的单行摘要卡片且展开时随内容平滑露出。
-			ui.Column().Key("delivery-list-"+cacheKey).Style(
-				s.Width(s.Fill), s.Padding(3), s.BorderWidth(1, 0, 0, 0),
-				s.BorderColor(palLineSoft(pal)),
-			).Children(func() {
-				baseCount := min(len(sum.Files), deliveryDefaultRows)
-				for idx, item := range sum.Files[:baseCount] {
-					buildDeliveryFileRow(ctx, idx, item)
-				}
-				if len(sum.Files) > deliveryDefaultRows {
-					extraShown := anim.PlumeCollapseDynamic("delivery-extra-"+cacheKey, showAllSig, ctx.readRed, func() {
-						for idx, item := range sum.Files[deliveryDefaultRows:] {
-							buildDeliveryFileRow(ctx, deliveryDefaultRows+idx, item)
-						}
-					})
-					buildDeliveryExpandFooter(ctx, showAllSig, len(sum.Files)-deliveryDefaultRows, extraShown)
-				}
+			bodyShown = anim.PlumeCollapseDynamic("delivery-body-"+cacheKey, expandedSig, ctx.readRed, func() {
+				// 分割线放在折叠列表顶缘，确保默认收起态呈现干净的单行摘要卡片且展开时随内容平滑露出。
+				ui.Column().Key("delivery-list-"+cacheKey).Style(
+					s.Width(s.Fill), s.Padding(theme.CardInset), s.BorderWidth(1, 0, 0, 0),
+					s.BorderColor(palLineSoft(pal)),
+				).Children(func() {
+					baseCount := min(len(sum.Files), deliveryDefaultRows)
+					for idx, item := range sum.Files[:baseCount] {
+						buildDeliveryFileRow(ctx, idx, item)
+					}
+					if len(sum.Files) > deliveryDefaultRows {
+						extraShown := anim.PlumeCollapseDynamic("delivery-extra-"+cacheKey, showAllSig, ctx.readRed, func() {
+							for idx, item := range sum.Files[deliveryDefaultRows:] {
+								buildDeliveryFileRow(ctx, deliveryDefaultRows+idx, item)
+							}
+						})
+						buildDeliveryExpandFooter(ctx, showAllSig, len(sum.Files)-deliveryDefaultRows, extraShown)
+					}
+				})
 			})
-		})
+		},
 	})
 
 	mountDeliveryRowContextMenu(ctx)
@@ -283,21 +289,19 @@ func buildDeliveryHeader(
 
 	titleFn := func() string { return readMsgs().DeliveryCardTitle(len(sum.Files)) }
 
-	// 外层左内边距 3px 配合左侧触发区 8px 内边距，使标题文字与下方文件行 3+8=11px 左缘严格光学齐平。
+	// 顶栏与下方文件列表共用 CardInset(4) + Space6(6) 内边距，使标题、文件名及同列工具卡片统一落在 11dp 内文基线；
+	// 内部控件圆角严格遵循同心嵌套（RBtn 10 - CardInset 4 = RXS 6）。
 	ui.Row().Key("delivery-hd-"+entry.TurnKey).Style(
-		s.Width(s.Fill), s.MinHeight(36), s.Padding(4, 6, 4, 3),
-		s.Gap(6), s.Align(s.Center),
-		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-			return s.Background(cur.Ink.Alpha(0.025))
-		}),
+		s.Width(s.Fill), s.MinHeight(36), s.Padding(theme.CardInset),
+		s.Gap(theme.Space6), s.Align(s.Center),
 	).Children(func() {
 		toggle := primitive.ClickableBox(primitive.ClickableBoxSpec{
 			Key:        "delivery-toggle-" + ctx.cacheKey,
 			Label:      titleFn,
 			Tone:       primitive.ToneBare,
-			Radius:     primitive.RadiusSM,
+			Radius:     primitive.RadiusXS,
 			MinHeight:  theme.HeightCompact,
-			Padding:    s.Padding(0, theme.Space8),
+			Padding:    s.Padding(0, theme.Space6),
 			Justify:    s.Start,
 			Expanded:   expandedSig.Get,
 			ExtraStyle: []s.Attr{s.Grow(1), s.MinWidth(0)},
@@ -324,7 +328,7 @@ func buildDeliveryHeader(
 		toggle.OnFocus(onFocus)
 		ui.Row().Style(s.Shrink(0), s.Align(s.Center), s.Gap(4)).Children(func() {
 			if allCanUndo && len(undoableIDs) > 0 && h.RequestDeliveryUndo != nil {
-				buildDeliveryHeadButton(pal, deliveryHeadBtnSpec{
+				buildDeliveryHeadButton(deliveryHeadBtnSpec{
 					Key:      "delivery-undo-all-" + entry.TurnKey,
 					Label:    func() string { return readMsgs().DeliveryUndoButton() },
 					Tooltip:  func() string { return readMsgs().DeliveryUndoAllTip() },
@@ -339,7 +343,7 @@ func buildDeliveryHeader(
 				})
 			}
 			if h.OpenReviewPanel != nil {
-				buildDeliveryHeadButton(pal, deliveryHeadBtnSpec{
+				buildDeliveryHeadButton(deliveryHeadBtnSpec{
 					Key:      "delivery-review-" + entry.TurnKey,
 					Label:    func() string { return readMsgs().DeliveryReviewButton() },
 					Tooltip:  func() string { return readMsgs().DeliveryReviewTab() },
@@ -368,35 +372,28 @@ type deliveryHeadBtnSpec struct {
 	OnClick  func()
 }
 
-// buildDeliveryHeadButton 对齐旧版 Electron Button size="sm"（26px 高、RBtn 圆角、12px 水平内边距、13px 图标与 caption 字号）。
-func buildDeliveryHeadButton(pal ui.Reader[theme.Palette], spec deliveryHeadBtnSpec) {
+// buildDeliveryHeadButton 渲染交付卡顶栏右侧紧凑操作钮（26px 高、与外框 RBtn 同心嵌套的 RXS 圆角），
+// 复用 ToneSubtle/ToneSecondary 确保在 SurfaceCard 明暗底色上均具备清晰层次。
+func buildDeliveryHeadButton(spec deliveryHeadBtnSpec) {
+	tone := primitive.ToneSubtle
+	if spec.Soft {
+		tone = primitive.ToneSecondary
+	}
+	var extra []s.Attr
+	if spec.Loading {
+		extra = []s.Attr{s.Opacity(0.6)}
+	}
 	boxSpec := primitive.ClickableBoxSpec{
-		Key:      spec.Key,
-		Label:    spec.Label,
-		Tooltip:  spec.Tooltip,
-		Tone:     primitive.ToneBare,
-		Radius:   primitive.RadiusBtn,
-		Height:   theme.HeightCompact,
-		Padding:  s.Padding(0, theme.Space12),
-		Justify:  s.Center,
-		Disabled: func() bool { return spec.Loading },
-		ExtraStyle: []s.Attr{
-			theme.HoverOf(pal),
-			theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
-				bg, fg := s.Transparent, cur.InkMuted
-				if spec.Soft {
-					bg, fg = cur.Card, cur.Ink
-				}
-				if spec.Loading {
-					return s.Of(s.Background(bg), s.TextColor(fg), s.Opacity(0.6))
-				}
-				return s.Of(
-					s.Background(bg), s.TextColor(fg),
-					s.Hover(s.Background(cur.CardHover), s.TextColor(cur.Ink)),
-					s.Pressed(s.Background(cur.Elevated), s.TextColor(cur.Ink)),
-				)
-			}),
-		},
+		Key:        spec.Key,
+		Label:      spec.Label,
+		Tooltip:    spec.Tooltip,
+		Tone:       tone,
+		Radius:     primitive.RadiusXS,
+		Height:     theme.HeightCompact,
+		Padding:    s.Padding(0, theme.Space10),
+		Justify:    s.Center,
+		Disabled:   func() bool { return spec.Loading },
+		ExtraStyle: extra,
 		Children: func(_ primitive.InteractiveState) {
 			ui.Row().Style(s.Align(s.Center), s.Gap(6)).Children(func() {
 				if spec.Icon != nil {
@@ -426,7 +423,7 @@ func buildDeliveryFileRow(ctx *deliveryCardCtx, idx int, f filechanges.ChangedFi
 
 	rowKey := fmt.Sprintf("delivery-row-%s-%d", cacheKey, idx)
 	row := ui.Row().Key(rowKey).Focusable().Style(
-		s.Width(s.Fill), s.Height(theme.HeightMD), s.Padding(0, theme.Space8),
+		s.Width(s.Fill), s.Height(theme.HeightMD), s.Padding(0, theme.Space6),
 		s.Gap(theme.Space10), s.Align(s.Center), s.Cursor(theme.ControlCursor()), theme.HoverOf(pal),
 		theme.StyleOf(pal, func(cur theme.Palette) s.Attr {
 			bg := s.Transparent
@@ -434,7 +431,7 @@ func buildDeliveryFileRow(ctx *deliveryCardCtx, idx int, f filechanges.ChangedFi
 				bg = cur.CardHover
 			}
 			return s.Of(
-				s.Radius(cur.RSM), s.Background(bg),
+				s.Radius(cur.RXS), s.Background(bg),
 				s.Hover(s.Background(cur.CardHover)),
 				s.Focused(s.Background(cur.CardHover)),
 				s.Pressed(s.Background(cur.Elevated)),
@@ -494,9 +491,9 @@ func buildDeliveryExpandFooter(
 		Key:      "delivery-expand-" + cacheKey,
 		Label:    labelFn,
 		Tone:     primitive.ToneSubtle,
-		Radius:   primitive.RadiusSM,
+		Radius:   primitive.RadiusXS,
 		Height:   theme.HeightSM,
-		Padding:  s.Padding(0, theme.Space8),
+		Padding:  s.Padding(0, theme.Space6),
 		Gap:      theme.Space4,
 		Justify:  s.Center,
 		Expanded: showAllSig.Get,
@@ -508,7 +505,7 @@ func buildDeliveryExpandFooter(
 				shrinking = extraShown.Peek()
 			}
 			if view != nil {
-				ctx.holdTranscript(popoutPane, view, ui.Current().Now(), shrinking)
+				ctx.toggleViewport(popoutPane, view, ui.Current().Now(), shrinking)
 			}
 			entry.ShowAll = next
 			showAllSig.Set(next)

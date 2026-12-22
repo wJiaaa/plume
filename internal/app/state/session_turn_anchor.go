@@ -36,6 +36,48 @@ func (vp *TranscriptViewport) ClearTurnAnchor() {
 	vp.TurnAnchor = TranscriptTurnAnchor{}
 }
 
+// IsAtBottom 报告视口当前是否停在最末窗口的真实底端（含尚未撑满一屏的短会话且无残余 Slack），
+// 供底部交付卡区分「贴底向上张开」与「离底原地展开」。
+// 因为 ui.List.AtEnd 读取的是延迟至下一帧 beforeLayout 刷新的信号，所以优先以 ScrollState 实时几何位置为第一事实源。
+func (vp *TranscriptViewport) IsAtBottom() bool {
+	if vp == nil || vp.ListEl == nil || !vp.ListEl.Valid() {
+		return false
+	}
+	if vp.Returning || vp.Window.HasLater(vp.WindowTotalTurns) || vp.Slack > 0.5 {
+		return false
+	}
+	if vp.ScrollState != nil {
+		curY := ui.Untrack(vp.ScrollState.Y)
+		curMax := ui.Untrack(vp.ScrollState.MaxY)
+		return curMax <= 0.5 || curMax-curY <= 2
+	}
+	return ui.Untrack(vp.ListEl.AtEnd)
+}
+
+// ToggleBottomCardViewport 协调最末端交付卡展开/收起时的视口锚定策略：
+// 滚动条已在底端时清掉旧 Hold 交由原生 FollowEnd 保持底缘钉底（向上张开并在收起时对称回落），无需手动再滚；
+// 滚动条已离开底端时回退至 HoldTranscript 原地锚定，保持当前阅读位置不变。
+func (vp *TranscriptViewport) ToggleBottomCardViewport(now time.Time, shrinking float32) {
+	if vp == nil {
+		return
+	}
+	if !vp.IsAtBottom() {
+		vp.HoldTranscript(now, shrinking)
+		return
+	}
+	vp.HoldUntil, vp.SlackHoldUntil, vp.Slack = time.Time{}, time.Time{}, 0
+	if vp.ListEl != nil && vp.ListEl.Valid() {
+		vp.ListEl.ScrollToEnd()
+	}
+}
+
+// ToggleBottomCardViewportFor 按目标窗格协调最末端交付卡展开/收起时的视口锚定策略。
+func (a *App) ToggleBottomCardViewportFor(cp *ChatPane, view *SessionView, now time.Time, shrinking float32) {
+	if vp := a.TranscriptViewportFor(cp, view); vp != nil {
+		vp.ToggleBottomCardViewport(now, shrinking)
+	}
+}
+
 // AnchorSentMessage 在发送人类消息或运行中插话后激活本回合最小高锚定：
 // 若当前位于历史分窗则切回最新窗口，清空瞬态跳转与旧 Slack，等待转录快照触发平滑上推与气泡落位弹出。
 func (vp *TranscriptViewport) AnchorSentMessage(msgID int) {

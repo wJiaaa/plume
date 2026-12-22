@@ -3,6 +3,8 @@ package transcript
 import (
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -757,6 +759,288 @@ func TestStaticSessionFollowAnimDoesNotGlideOnLateGrowth(t *testing.T) {
 	}
 	if !sawGlide {
 		t.Fatalf("静态会话转入活跃流式输出后应自动激活 FollowAnimation 平滑滑行：Y=%.1f MaxY=%.1f",
+			kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState))
+	}
+	assertCleanReactive(t, tt)
+}
+
+func TestDeliveryCardExpandsUpwardAtBottomAndHoldsPlaceWhenScrolledAway(t *testing.T) {
+	dataDir, ws := t.TempDir(), t.TempDir()
+	mgr := filechanges.NewManager(dataDir)
+	toolCalls := make([]*state.ToolCallEntry, 0, 7)
+	for i := 1; i <= 7; i++ {
+		abs := filepath.Join(ws, fmt.Sprintf("pkg/file%d.go", i))
+		if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(abs, []byte("package pkg\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		rel, bPtr, bStat, warn, err := mgr.CaptureBeforeToolWrite(abs, dataDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after := fmt.Sprintf("package pkg\n// change %d\n", i)
+		if err := os.WriteFile(abs, []byte(after), 0o644); err != nil {
+			rel()
+			t.Fatal(err)
+		}
+		ref := mgr.RecordAfterToolWrite("sess-deliv-up", ws, abs, bPtr, bStat, after, warn)
+		rel()
+		toolCalls = append(toolCalls, &state.ToolCallEntry{
+			Id: fmt.Sprintf("call-%d", i), Name: "write", Done: true, Changes: ref,
+		})
+	}
+
+	sv := makeMultiRoundView("sess-deliv-up", 6, false)
+	baseSeq := len(sv.Messages)
+	now := time.Unix(1_700_000_000, 0)
+	liveReply := &state.ChatMessage{
+		Id: baseSeq + 3, Seq: baseSeq + 2, Mine: false, Done: false, ModelID: "model-a",
+		CreatedAt: now, StartedAt: now, FirstWordAt: now,
+		Text: "正在写入文件并核对修改摘要。\n",
+	}
+	sv.Messages = append(sv.Messages,
+		&state.ChatMessage{Id: baseSeq + 1, Seq: baseSeq, Mine: true, Done: true, Text: "批量修改七个文件"},
+		&state.ChatMessage{Id: baseSeq + 2, Seq: baseSeq + 1, Done: true, ToolCalls: toolCalls},
+		liveReply,
+	)
+	sv.Cancel = func() {}
+
+	a := newWiringTestApp()
+	a.DataDir = dataDir
+	a.Prefs.ReduceMotion = "off"
+	a.AgentRuntime.Workflow.FileChanges = mgr
+	a.AgentRuntime.Workflow.EnsureInit()
+	a.CurrentID = sv.Id
+	a.Sessions = []session.Summary{{ID: sv.Id, Title: "交付卡向上张开", CWD: ws}}
+	a.Views[sv.Id] = sv
+
+	cp := pane.NewChatPane(pane.PrimaryID, pane.ModeFull)
+	cp.SessionID = sv.Id
+	cp.StageW = 820
+	a.Composer.Panes.Primary = cp
+	a.Composer.Panes.ActiveID = cp.ID
+
+	const viewH = float32(520)
+	p := theme.Compute(true, s.RGB(59, 130, 246), 0.5)
+	tt := ui.NewTester(func() {
+		theme.ApplyContextWithFont(p, "")
+		theme.Bind(ui.NewSignal(p))
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+			BuildTranscriptFor(a, &Host{Cards: &cards.Host{
+				OpenReviewPanel: func(string, string, string, string, string, filechanges.Summary) {},
+			}}, sv, cp)
+		})
+	}, 820, viewH)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.Frame()
+
+	vp := a.TranscriptViewportFor(cp, sv)
+	if vp == nil || vp.ListEl == nil || vp.ScrollState == nil {
+		t.Fatal("未挂载对话列表视口")
+	}
+
+	// 0. 真实经历一轮流式输出使 followAnimCtrl 挂载 180ms FollowAnimation，随后结算并等落底，验证自动卸载 v.glide。
+	sawStreamGlide := false
+	for range 20 {
+		liveReply.Text += "\n- 流式补齐段落：持续增长触发原生 FollowAnimation 滑行。"
+		liveReply.SyncStream(true)
+		a.Signals.Notify(kit.DomainChat)
+		tt.Advance(16 * time.Millisecond)
+		if kit.ScrollMaxY(vp.ScrollState)-kit.ScrollY(vp.ScrollState) > 0.5 {
+			sawStreamGlide = true
+			break
+		}
+	}
+	if !sawStreamGlide {
+		t.Fatalf("前置：流式期间应真正激活 FollowAnimation 滑行，Y=%.1f MaxY=%.1f",
+			kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState))
+	}
+	liveReply.Text = "已完成 7 个文件修改，请核对下方列表。"
+	liveReply.Done = true
+	liveReply.FinishedAt = now.Add(2 * time.Second)
+	sv.Cancel = nil
+	liveReply.SyncStream(false)
+	a.Signals.Notify(kit.DomainChat)
+	for range 30 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if kit.ScrollMaxY(vp.ScrollState) < 200 || !vp.IsAtBottom() {
+		t.Fatalf("结算落底后应为溢出且贴底状态：Y=%.1f MaxY=%.1f IsAtBottom=%v",
+			kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState), vp.IsAtBottom())
+	}
+
+	m := locales.In("zh-Hans")
+	titleText := m.DeliveryCardTitle(7)
+	expandText := m.DeliveryShowMoreFiles(2)
+	collapseText := m.DeliveryCollapseFiles()
+
+	headerBefore, okH := tt.Find(titleText)
+	if !okH {
+		t.Fatalf("未找到交付卡标题 %q，texts=%q", titleText, tt.Texts())
+	}
+
+	// 1. 滚动条在底端：纯原生 FollowEnd（零定时帧循环）应逐帧零滞后向上张开，5 个文件与二级展开按钮直接可见。
+	if err := tt.Click(titleText); err != nil {
+		t.Fatalf("点击交付卡一级展开失败：%v", err)
+	}
+	tt.MoveTo(ui.Point{X: 2, Y: 2})
+	for f := 1; f <= 22; f++ {
+		tt.Advance(16 * time.Millisecond)
+		if lag := kit.ScrollMaxY(vp.ScrollState) - kit.ScrollY(vp.ScrollState); lag > 1.5 {
+			t.Fatalf("贴底一级展开第 %d 帧不应残留 FollowAnimation 滞后（若直接跑裸 go test 请改经 scripts/build/mygo_locale.py 运行）：Y=%.1f MaxY=%.1f lag=%.2f",
+				f, kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState), lag)
+		}
+	}
+	headerOpen5, okH5 := tt.Find(titleText)
+	file5Rect, okF5 := tt.Find("file5.go")
+	expRect, okExp := tt.Find(expandText)
+	if !okH5 || !okF5 || !okExp {
+		t.Fatalf("一级展开后应露出标题、file5.go 与展开其余按钮：h=%v f5=%v exp=%v texts=%q", okH5, okF5, okExp, tt.Texts())
+	}
+	if !(headerOpen5.Y < headerBefore.Y-100) {
+		t.Fatalf("贴底一级展开应将顶栏向上推开：beforeY=%.1f afterY=%.1f", headerBefore.Y, headerOpen5.Y)
+	}
+	if file5Rect.Y+file5Rect.H > viewH || expRect.Y+expRect.H > viewH {
+		t.Fatalf("贴底一级展开后文件行与底部按钮应完整留在视口内：file5=%+v exp=%+v viewH=%.0f", file5Rect, expRect, viewH)
+	}
+
+	// 2. 仍在底端：点击二级「展开其余 2 个文件」继续向上张开，file7.go 与「收起文件」直接可见。
+	if err := tt.Click(expandText); err != nil {
+		t.Fatalf("点击二级展开失败：%v", err)
+	}
+	tt.MoveTo(ui.Point{X: 2, Y: 2})
+	for range 22 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	file7Rect, okF7 := tt.Find("file7.go")
+	colRect, okCol := tt.Find(collapseText)
+	if !okF7 || !okCol || !vp.IsAtBottom() {
+		t.Fatalf("二级展开后应保持贴底并显示 file7.go 与收起按钮：f7=%v col=%v atBottom=%v", okF7, okCol, vp.IsAtBottom())
+	}
+	if file7Rect.Y+file7Rect.H > viewH || colRect.Y+colRect.H > viewH {
+		t.Fatalf("二级展开后底部行应完整可见：file7=%+v col=%+v viewH=%.0f", file7Rect, colRect, viewH)
+	}
+
+	// 3. 仍在底端：收起二级与一级应对称回落到底端，不残留空洞 Slack 且顶栏回到原位。
+	if err := tt.Click(collapseText); err != nil {
+		t.Fatalf("点击二级收起失败：%v", err)
+	}
+	tt.MoveTo(ui.Point{X: 2, Y: 2})
+	for range 22 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if err := tt.Click(titleText); err != nil {
+		t.Fatalf("点击一级收起失败：%v", err)
+	}
+	tt.MoveTo(ui.Point{X: 2, Y: 2})
+	for range 22 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	headerRestored, okRest := tt.Find(titleText)
+	if !okRest || math.Abs(float64(headerRestored.Y-headerBefore.Y)) > 1.5 || vp.Slack > 0.5 || !vp.IsAtBottom() {
+		t.Fatalf("贴底收起后顶栏应回落至原位且零 Slack：restored=%+v before=%+v slack=%.1f atBottom=%v",
+			headerRestored, headerBefore, vp.Slack, vp.IsAtBottom())
+	}
+
+	// 4. 贴底展开动画中途用户向上滚轮：原生 FollowEnd 立刻让权，不得把用户拉回底端。
+	if err := tt.Click(titleText); err != nil {
+		t.Fatalf("再次点击一级展开失败：%v", err)
+	}
+	tt.Advance(48 * time.Millisecond)
+	tt.Scroll(ui.Point{X: 410, Y: 260}, 0, -120)
+	for range 20 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if vp.IsAtBottom() || kit.ScrollMaxY(vp.ScrollState)-kit.ScrollY(vp.ScrollState) < 20 {
+		t.Fatalf("展开中途上滚后必须立刻解除跟底：Y=%.1f MaxY=%.1f IsAtBottom=%v",
+			kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState), vp.IsAtBottom())
+	}
+
+	// 5. 同帧实时几何判据：即使在下一帧 beforeLayout 更新 AtEnd 前，ScrollState 离底后 IsAtBottom 必须立刻返回 false。
+	vp.ResetToLatest()
+	for range 4 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if err := tt.Click(titleText); err != nil {
+		t.Fatalf("回底收起失败：%v", err)
+	}
+	for range 22 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	tt.Scroll(ui.Point{X: 410, Y: 260}, 0, -80)
+	if vp.IsAtBottom() {
+		t.Fatalf("同帧上滚后 IsAtBottom 必须以实时 ScrollState 为准返回 false：Y=%.1f MaxY=%.1f AtEnd=%v",
+			kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState), vp.ListEl.AtEnd())
+	}
+	vp.ResetToLatest()
+	for range 4 {
+		tt.Advance(16 * time.Millisecond)
+	}
+
+	// 6. 滚动条不在底端时保持现状（原地锚定，不把滚动条拉回底端）。
+	tt.Scroll(ui.Point{X: 410, Y: 260}, 0, -30)
+	for range 6 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if vp.IsAtBottom() {
+		t.Fatalf("前置上滚后应已离开底端：Y=%.1f MaxY=%.1f", kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState))
+	}
+	headerAwayBefore, okAway := tt.Find(titleText)
+	if !okAway {
+		t.Fatalf("轻度上滚后交付卡标题仍应在视口内，texts=%q", tt.Texts())
+	}
+	if err := tt.Click(titleText); err != nil {
+		t.Fatalf("离底点击交付卡展开失败：%v", err)
+	}
+	tt.MoveTo(ui.Point{X: 2, Y: 2})
+	for range 22 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	headerAwayAfter, okAwayAfter := tt.Find(titleText)
+	if !okAwayAfter {
+		t.Fatalf("离底展开后交付卡标题应仍在视口内，texts=%q", tt.Texts())
+	}
+	if math.Abs(float64(headerAwayAfter.Y-headerAwayBefore.Y)) > 1.5 {
+		t.Fatalf("离底展开应维持原有原地锚定行为，标题不得上移：before=%.1f after=%.1f", headerAwayBefore.Y, headerAwayAfter.Y)
+	}
+	if vp.IsAtBottom() {
+		t.Fatalf("离底展开不得擅自将滚动条拉回底端：Y=%.1f MaxY=%.1f", kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState))
+	}
+
+	// 7. 下一轮再次进入流式输出时，followAnimCtrl 必须重新挂载 FollowAnimation 恢复平滑滑行。
+	vp.ResetToLatest()
+	for range 4 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	nextReply := &state.ChatMessage{
+		Id: baseSeq + 5, Seq: baseSeq + 4, Mine: false, Done: false, ModelID: "model-a",
+		CreatedAt: now.Add(10 * time.Second), StartedAt: now.Add(10 * time.Second), FirstWordAt: now.Add(10 * time.Second),
+		Text: "新一轮流式开始。\n",
+	}
+	sv.Messages = append(sv.Messages,
+		&state.ChatMessage{Id: baseSeq + 4, Seq: baseSeq + 3, Mine: true, Done: true, Text: "继续下一轮"},
+		nextReply,
+	)
+	sv.Cancel = func() {}
+	nextReply.SyncStream(true)
+	a.Signals.Notify(kit.DomainChat)
+	tt.Frame()
+	rearmedGlide := false
+	for range 24 {
+		nextReply.Text += "\n- 新一轮流式增高条目：验证卸载后的 FollowAnimation 在下轮重新生效。"
+		nextReply.SyncStream(true)
+		a.Signals.Notify(kit.DomainChat)
+		tt.Advance(16 * time.Millisecond)
+		if kit.ScrollMaxY(vp.ScrollState)-kit.ScrollY(vp.ScrollState) > 0.5 {
+			rearmedGlide = true
+			break
+		}
+	}
+	if !rearmedGlide {
+		t.Fatalf("下一轮流式输出应重新挂载 FollowAnimation 平滑滑行：Y=%.1f MaxY=%.1f",
 			kit.ScrollY(vp.ScrollState), kit.ScrollMaxY(vp.ScrollState))
 	}
 	assertCleanReactive(t, tt)

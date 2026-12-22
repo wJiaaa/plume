@@ -537,6 +537,7 @@ func watchTranscriptRevealSettle(
 	snapMemo *ui.Memo[transcriptSnap],
 	bumpWindow func(),
 	blocked func() bool,
+	onSettle func(running bool),
 ) {
 	first := true
 	ui.Watch(revealed.Get, func(rev, prev bool) {
@@ -548,6 +549,9 @@ func watchTranscriptRevealSettle(
 			return
 		}
 		sn := ui.Untrack(snapMemo.Get)
+		if onSettle != nil {
+			onSettle(sn.tail.running)
+		}
 		if vp != nil && !sn.holding && vp.Slack > 0 && !c.Now().Before(vp.SlackHoldUntil) {
 			vp.Slack = 0
 			c.Post(bumpWindow)
@@ -562,14 +566,18 @@ func watchTranscriptRevealSettle(
 	})
 }
 
+// followAnimDisable 通过负时长哨兵通知 MyGo 虚拟列表卸载残留的 FollowAnimation（v.glide），
+// 使会话结束流式回到静态态后恢复零滞后原生 FollowEnd（不改变导出方法集以保持裸 go vet/test 兼容）。
+var followAnimDisable = ui.Animation{Duration: -1}
+
 type followAnimCtrl struct {
-	arm  func(running bool)
-	sync func(running bool, an ui.Animation)
+	arm          func(running bool)
+	settleOrSync func(running bool, vp *state.TranscriptViewport, now time.Time)
 }
 
-// newFollowAnimCtrl 按会话活跃态门控 ui.List.FollowAnimation：
-// 因为静态历史会话挂载首帧若无条件启用 180ms 弹簧，任何异步补齐的高度变化都会被演成假入场滑行，
-// 所以仅在运行中或流式显影未收敛时向 listEl 挂载跟底弹簧。
+// newFollowAnimCtrl 按会话活跃态对称门控 ui.List.FollowAnimation：
+// 仅在运行中或流式显影未收敛时挂载跟底弹簧；回合落定且滑行收敛贴底（dist <= 0.5）后自动卸载，
+// 防止静态历史会话与已结算会话上的交互展开（如交付卡贴底向上张开）被旧流式弹簧拖出双动画滞后。
 func newFollowAnimCtrl(
 	view *state.SessionView,
 	listEl *ui.ListElement[state.TranscriptItem, string],
@@ -581,6 +589,16 @@ func newFollowAnimCtrl(
 	allowed := func(running bool) bool {
 		return running || (view != nil && view.Cancel != nil) || (lastReplyRevealed != nil && !lastReplyRevealed.Peek())
 	}
+	disarmIfSettled := func(running bool) {
+		if lastFollow == nil || allowed(running) {
+			return
+		}
+		if ui.Untrack(scrollSt.MaxY)-ui.Untrack(scrollSt.Y) > 0.5 {
+			return
+		}
+		listEl.FollowAnimation(followAnimDisable)
+		lastFollow = nil
+	}
 	apply := func(an ui.Animation) {
 		if ui.Untrack(scrollSt.MaxY)-ui.Untrack(scrollSt.Y) > 0.5 && !shouldEscalateFollowAnim(lastFollow, an) {
 			return
@@ -590,15 +608,28 @@ func newFollowAnimCtrl(
 			lastFollow = &an
 		}
 	}
+	arm := func(running bool) {
+		if !allowed(running) {
+			disarmIfSettled(running)
+			return
+		}
+		if lastFollow == nil && !ui.Untrack(readRed) {
+			apply(ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}})
+		}
+	}
 	return followAnimCtrl{
-		arm: func(running bool) {
-			if lastFollow == nil && !ui.Untrack(readRed) && allowed(running) {
-				apply(ui.Animation{Spring: ui.SpringOptions{Duration: 180 * time.Millisecond}})
+		arm: arm,
+		settleOrSync: func(running bool, vp *state.TranscriptViewport, now time.Time) {
+			var animPtr *ui.Animation
+			if !ui.Untrack(readRed) {
+				animPtr = updateSessionFollowAnimation(vp, now)
 			}
-		},
-		sync: func(running bool, an ui.Animation) {
-			if allowed(running) {
-				apply(an)
+			if !allowed(running) {
+				disarmIfSettled(running)
+				return
+			}
+			if animPtr != nil {
+				apply(*animPtr)
 			}
 		},
 	}

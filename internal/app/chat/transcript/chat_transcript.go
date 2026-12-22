@@ -178,10 +178,8 @@ func (a *view) bindTranscriptScrollAndMenu(
 		if followReleasedSig.Peek() && followIdle && dist <= 0.5 && cur[0] >= prev[0] && ui.Untrack(listEl.AtEnd) {
 			followReleasedSig.Set(false)
 		}
-		if !ui.Untrack(readRed) && followIdle && !followReleasedSig.Peek() && (dist <= 0.5 || ui.Untrack(listEl.AtEnd)) {
-			if animPtr := updateSessionFollowAnimation(vp, now); animPtr != nil {
-				followAnim.sync(sn.tail.running, *animPtr)
-			}
+		if followIdle && !followReleasedSig.Peek() && (dist <= 0.5 || ui.Untrack(listEl.AtEnd)) {
+			followAnim.settleOrSync(sn.tail.running, vp, now)
 		}
 		if !sn.hasLater && listEl.AtEnd() {
 			vp.UnreadWhileAway = 0
@@ -476,7 +474,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			}
 			syncDockH := ui.NewMemo(func() float32 { return max(effDockH.Get(), dockHSig.Get()) })
 			watchTranscriptDockGrowth(syncDockH, listEl, scrollSt, followBlocked)
-			watchTranscriptRevealSettle(c, vp, listEl, scrollSt, lastReplyRevealed, snapMemo, bumpWindow, followBlocked)
+			watchTranscriptRevealSettle(c, vp, listEl, scrollSt, lastReplyRevealed, snapMemo, bumpWindow, followBlocked, followAnim.arm)
 			readContentBelow := contentTracker.bind(vp, listEl, scrollSt, snapMemo, listItemsMemo, readBottomPad)
 			buildTranscriptEdgeFades(paneScopedKey(cp, "transcript"), vp, listEl, scrollSt, readContentBelow, floatingComposer, dockHSig)
 			a.buildSelectionQuoteHostFor(view, cp, selectHost, listEl, scrollSt, focusedRowRect, focusedFrom, quoteTick, chips.text, pal)

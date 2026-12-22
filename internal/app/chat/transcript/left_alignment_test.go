@@ -303,7 +303,8 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 	tt.Frame()
 	img = tt.Image()
 
-	// 6. 验证底部文件交付卡外框左缘对齐正文、右缘与 shell 卡片对齐；点击顶栏展开后标题文字与下方文件名左缘齐平。
+	// 6. 验证底部文件交付卡外框左缘对齐正文、右缘与 shell 卡片对齐、收起态采用紧凑 RBtn 圆角（避免大圆角光学内缩）、
+	// 标题内文基线与 shell 卡片及展开后文件名严格齐平。
 	delivTitleRect, okDT := tt.Find(m.DeliveryCardTitle(1))
 	if !okDT {
 		t.Fatalf("未找到文件交付卡标题：texts=%q", tt.Texts())
@@ -315,10 +316,44 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 	if math.Abs(float64(delivCardLeft-colLeft)) > 1.5 {
 		t.Fatalf("文件交付卡左外框应与正文左缘齐平：delivCardLeft=%d colLeft=%d", delivCardLeft, colLeft)
 	}
+	// 验证收起态交付卡圆角光学退缩：顶边进入外框后的圆角起点不得比同列 RBtn 卡片（shell）更深，避免矮条呈现药丸内缩观感。
+	findCardTopY := func(im *image.RGBA, bg s.Color, sampleX, innerY, maxUp int) int {
+		isBorderOrFill := func(y int) bool {
+			px := im.RGBAAt(sampleX, y)
+			return absDelta(px.R, bg.R) > 4 || absDelta(px.G, bg.G) > 4 || absDelta(px.B, bg.B) > 4
+		}
+		y := innerY
+		minY := max(im.Bounds().Min.Y, innerY-maxUp)
+		for y >= minY && !isBorderOrFill(y) {
+			y--
+		}
+		if y < minY {
+			return -1
+		}
+		for y > minY && isBorderOrFill(y-1) {
+			y--
+		}
+		return y
+	}
+	delivTopY := findCardTopY(img, pLight.Shell, int(delivTitleRect.X)+120, int(delivTitleRect.Y), 24)
+	shellTopY := findCardTopY(img, pLight.Shell, int(shellLblRect.X)+120, int(shellLblRect.Y), 24)
+	if delivTopY < 0 || shellTopY < 0 {
+		t.Fatalf("无法定位卡片顶边：delivTopY=%d shellTopY=%d", delivTopY, shellTopY)
+	}
+	delivTopIndent := firstNonBgX(img, pLight.Shell, delivCardLeft, delivCardLeft+30, delivTopY, delivTopY+1, 4) - delivCardLeft
+	shellTopIndent := firstNonBgX(img, pLight.Shell, shellCardLeft, shellCardLeft+30, shellTopY, shellTopY+1, 4) - shellCardLeft
+	if math.Abs(float64(delivTopIndent-shellTopIndent)) > 1.5 {
+		t.Fatalf("收起态交付卡应与同列内联卡片采用一致的 RBtn 圆角避免左侧光学内缩：delivTopIndent=%d shellTopIndent=%d", delivTopIndent, shellTopIndent)
+	}
 	shellCardRight := lastNonBgX(img, pLight.Shell, int(shellLblRect.X)+100, 950, int(shellLblRect.Y)+4, int(shellLblRect.Y+shellLblRect.H)-2, 4)
 	delivCardRight := lastNonBgX(img, pLight.Shell, int(delivTitleRect.X)+100, 950, int(delivTitleRect.Y), int(delivTitleRect.Y+delivTitleRect.H), 4)
 	if math.Abs(float64(shellCardRight-delivCardRight)) > 2 {
 		t.Fatalf("多条工具展开的 shell 卡片右外框应与交付卡右外框等宽齐平：shellRight=%d delivRight=%d", shellCardRight, delivCardRight)
+	}
+	shellTextLeft := firstNonBgX(img, pLight.Shell, shellCardLeft+3, int(shellLblRect.X)+12, int(shellLblRect.Y)+2, int(shellLblRect.Y+shellLblRect.H)-2, 20)
+	delivCollapsedTextLeft := firstNonBgX(img, pLight.Shell, delivCardLeft+3, int(delivTitleRect.X)+12, int(delivTitleRect.Y)+2, int(delivTitleRect.Y+delivTitleRect.H)-2, 20)
+	if math.Abs(float64(delivCollapsedTextLeft-shellTextLeft)) > 2 {
+		t.Fatalf("交付卡标题左缘应与同列卡片内文基线齐平：delivTextLeft=%d shellTextLeft=%d", delivCollapsedTextLeft, shellTextLeft)
 	}
 	if err := tt.Click(m.DeliveryCardTitle(1)); err != nil {
 		t.Fatalf("点击交付卡顶栏展开失败：%v", err)
@@ -350,13 +385,32 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 		t.Fatalf("悬停工具子行时左缘内侧应绘出悬停高亮底色，实际仍为画布色 %v", hoverLeftBg)
 	}
 
-	// 8. 切暗黑模式核验纯净暗底与对齐。
+	// 8. 切暗黑模式并核验收起态交付卡外框左缘对齐、紧凑圆角及「审核」次按钮底色在暗色顶栏上清晰可辨。
+	if err := tt.Click(m.DeliveryCardTitle(1)); err != nil {
+		t.Fatalf("收起交付卡失败：%v", err)
+	}
 	darkSig.Set(true)
 	tt.SetDark(true)
 	tt.MoveTo(ui.Point{X: 2, Y: 2})
 	tt.Frame()
-	tt.Advance(220 * time.Millisecond)
+	tt.Advance(360 * time.Millisecond)
 	tt.Frame()
 	saveAlignPNG(t, "03_transcript_align_dark", tt)
+	pDark := kit.PlumePalette(true, theme.AccentBlue, 0.5)
+	darkImg := tt.Image()
+	darkDelivTitle, okDDT := tt.Find(m.DeliveryCardTitle(1))
+	darkReviewAcc, okDR := tt.AccessByRole(ui.RoleButton, m.DeliveryReviewButton())
+	if !okDDT || !okDR {
+		t.Fatalf("暗色模式应同时找到交付卡标题与审核按钮：title=%v review=%v", okDDT, okDR)
+	}
+	darkCardLeft := firstNonBgX(darkImg, pDark.Shell, colLeft-20, int(darkDelivTitle.X)-2, int(darkDelivTitle.Y), int(darkDelivTitle.Y+darkDelivTitle.H), 4)
+	if math.Abs(float64(darkCardLeft-colLeft)) > 1.5 {
+		t.Fatalf("暗色模式交付卡左外框应与正文左缘齐平：darkCardLeft=%d colLeft=%d", darkCardLeft, colLeft)
+	}
+	darkHdrBg := darkImg.RGBAAt(int(darkDelivTitle.X)+160, int(darkDelivTitle.Y+darkDelivTitle.H/2))
+	darkReviewBg := darkImg.RGBAAt(int(darkReviewAcc.Bounds.X)+4, int(darkReviewAcc.Bounds.Y)+4)
+	if absDelta(darkReviewBg.R, darkHdrBg.R) < 4 && absDelta(darkReviewBg.G, darkHdrBg.G) < 4 && absDelta(darkReviewBg.B, darkHdrBg.B) < 4 {
+		t.Fatalf("暗色模式交付卡「审核」软底按钮应与顶栏底色有清晰层次区分：reviewBg=%v hdrBg=%v", darkReviewBg, darkHdrBg)
+	}
 	assertCleanReactiveExt(t, tt)
 }

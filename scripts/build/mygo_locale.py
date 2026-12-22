@@ -148,6 +148,7 @@ def prepare_module(root: Path) -> Path:
         script_dir / "mygo-locale.patch",
         script_dir / "mygo-windows.patch",
         script_dir / "mygo-virtual-paint.patch",
+        script_dir / "mygo-virtual-follow.patch",
     ]
     source = _ensure_patched_source(module, patches)
 
