@@ -790,6 +790,43 @@ func assertGroupSmoothInvariants(t *testing.T, m locales.Messages, samples []smo
 			}
 		}
 	}
+	// i1. 每段已显示的字数逐帧只增不减。
+	charDrops := 0
+	for i := 1; i < len(samples); i++ {
+		for k := range 4 {
+			if samples[i].segChars[k] < samples[i-1].segChars[k] {
+				charDrops++
+				if charDrops <= 3 {
+					t.Errorf("断言 i1 失败：帧 %d 段 %d 字数倒退 %d -> %d", samples[i].frame, k, samples[i-1].segChars[k], samples[i].segChars[k])
+				}
+			}
+		}
+	}
+	// i2. 从轮到某人起（非「等着接话」且未进入正式时间态），任一帧都看得到「回复中 / 当前动作」或正文，不能两样都没有。
+	i2Reported := false
+	for k := range 4 {
+		started := false
+		for _, s := range samples {
+			if !s.segPresent[k] {
+				continue
+			}
+			st := s.segStatus[k]
+			clean := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(st, "接力自 小狐 "), "接力自 小猫 "), "接力自 阿明 "))
+			if strings.Contains(st, m.BotsWaitingToReply()) {
+				continue
+			}
+			if clockTextRe.MatchString(clean) {
+				break
+			}
+			started = true
+			hasStatus := strings.Contains(st, m.BotsJobRunning()) || (clean != "" && !strings.Contains(st, m.BotsWaitingToReply()))
+			hasBody := s.segChars[k] > 0 || s.segLines[k] > 0
+			if started && !hasStatus && !hasBody && !i2Reported {
+				i2Reported = true
+				t.Errorf("断言 i2 失败：帧 %d 段 %d 既无「回复中/当前动作」也无正文 (status=%q chars=%d lines=%d)", s.frame, k, st, s.segChars[k], s.segLines[k])
+			}
+		}
+	}
 	if checkOrderOnly {
 		return
 	}
@@ -862,7 +899,7 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 	edgeCropY := 300
 	edgeCaptured := false
 	prevSeg0Running := true
-	fix1Crop := shotDir != "" && (os.Getenv("PLUME_SMOOTH_FIX1") == "1" || strings.Contains(shotDir, "smooth-1-fix1"))
+	useCropStrip := shotDir != ""
 
 	var samples []smoothFrameSample
 	prevScroll := 0.0
@@ -893,7 +930,7 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 		if shotDir != "" && stripName != "" {
 			curSeg0Running := strings.Contains(status[0], m.BotsJobRunning())
 			curImg := cloneSmoothRGBA(h.tester.Image())
-			if fix1Crop && !dark && !edgeCaptured && present[1] && strings.Contains(status[1], m.BotsWaitingToReply()) && lines[0] >= 12 && lines[0] <= 24 {
+			if useCropStrip && !dark && !edgeCaptured && present[1] && strings.Contains(status[1], m.BotsWaitingToReply()) && lines[0] >= 12 && lines[0] <= 24 {
 				if len(edgeFrames) == 0 {
 					edgeCropY = max(0, min(760-220, int(math.Round(contentY[1]-scrollY))-120))
 				}
@@ -904,7 +941,7 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 				}
 			}
 			if !handoffTriggered {
-				// 捕获「第 1 位放完变时间、第 2 位接上变成回复中」那一帧：fix1 取前 3 + 当帧 + 后 2（共 6 帧）。
+				// 捕获「第 1 位放完变时间、第 2 位接上变成回复中」那一帧：取前 3 + 当帧 + 后 2（共 6 帧）。
 				if prevSeg0Running && !curSeg0Running && lines[0] >= 34 {
 					handoffTriggered = true
 					if present[1] {
@@ -916,9 +953,9 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 					}
 					handoffFrames = append(handoffFrames, curImg)
 					handoffNums = append(handoffNums, frame)
-					totalNeed := 8
-					if fix1Crop {
-						totalNeed = 6
+					totalNeed := 6
+					if !useCropStrip {
+						totalNeed = 8
 					}
 					handoffRemain = totalNeed - len(handoffFrames)
 				} else {
@@ -958,13 +995,13 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 			dumpSmoothCSV(t, filepath.Join(shotDir, csvName), samples)
 		}
 		if stripName != "" && len(handoffFrames) > 0 {
-			if fix1Crop {
+			if useCropStrip {
 				saveCropStripVertical(t, filepath.Join(shotDir, stripName), handoffFrames, handoffNums, 260, handoffCropY, 620, 220, dark)
 			} else {
 				saveFrameStrip(t, filepath.Join(shotDir, stripName), handoffFrames, handoffNums)
 			}
 		}
-		if fix1Crop && !dark && len(edgeFrames) > 0 {
+		if useCropStrip && !dark && len(edgeFrames) > 0 {
 			saveCropStripVertical(t, filepath.Join(shotDir, "edge-light.png"), edgeFrames, edgeNums, 260, edgeCropY, 620, 220, false)
 		}
 	}
@@ -988,11 +1025,11 @@ func TestBotsGroupSmoothRelayFrames(t *testing.T) {
 		dumpSmoothCSV(t, filepath.Join(shotDir, prefixTag+"-main.csv"), mainSamples)
 	}
 
-	lightStrip := prefixTag + "-handoff-light.png"
-	darkStrip := prefixTag + "-handoff-dark.png"
-	if os.Getenv("PLUME_SMOOTH_FIX1") == "1" || strings.Contains(shotDir, "smooth-1-fix1") {
-		lightStrip = "handoff-light.png"
-		darkStrip = "handoff-dark.png"
+	lightStrip := "handoff-light.png"
+	darkStrip := "handoff-dark.png"
+	if os.Getenv("PLUME_SMOOTH_BASELINE") == "1" {
+		lightStrip = prefixTag + "-handoff-light.png"
+		darkStrip = prefixTag + "-handoff-dark.png"
 	}
 
 	// 2. 群聊浅色并严格校验断言 a、b、c、e、e2、h。

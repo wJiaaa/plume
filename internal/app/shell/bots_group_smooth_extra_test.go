@@ -1,0 +1,686 @@
+// bots_group_smooth_extra_test.go 补充群聊接力三项返工的真实壳逐帧验证：
+// 1. 底边渐隐底色与页面 Shell 一致且不盖住开口前后的头像像素（浅/深色）；
+// 2. 同一拍档连续回复两条时的合并、续条状态行与无掉帧切换（含 same.csv 与原尺寸帧条）；
+// 3. 三人群两人在等时折叠行按画面保持、轮到第二位时原地缩减与平滑长高（含 pile.csv 与原尺寸帧条）。
+package shell
+
+import (
+	"fmt"
+	"image"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo"
+
+	"plume/internal/app/shell/appearancehost"
+	"plume/internal/app/state"
+	"plume/internal/core/agent"
+)
+
+func absInt8Diff(a, b uint32) int {
+	d := int(a>>8) - int(b>>8)
+	if d < 0 {
+		return -d
+	}
+	return d
+}
+
+func maxPixelDiff(a, b *image.RGBA, rect image.Rectangle) int {
+	maxD := 0
+	cl := rect.Intersect(a.Bounds()).Intersect(b.Bounds())
+	for y := cl.Min.Y; y < cl.Max.Y; y++ {
+		for x := cl.Min.X; x < cl.Max.X; x++ {
+			r1, g1, b1, _ := a.At(x, y).RGBA()
+			r2, g2, b2, _ := b.At(x, y).RGBA()
+			d := max(absInt8Diff(r1, r2), max(absInt8Diff(g1, g2), absInt8Diff(b1, b2)))
+			if d > maxD {
+				maxD = d
+			}
+		}
+	}
+	return maxD
+}
+
+func buildShortRelayScript(prefix, topic string, nLines int) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s：%s\n\n", prefix, topic)
+	for i := range nLines {
+		fmt.Fprintf(&b, "- [%s-%02d] 这是第 %02d 条简短测试内容用于逐帧验证\n", prefix, i+1, i+1)
+	}
+	return b.String()
+}
+
+// TestBotsGroupSmoothFadeColorAndAvatarUnchanged 验证放字途中空白列整列等于页面底色（Shell），
+// 且后一位开口前后头像下半截像素保持不变（浅色与深色各测一次）。
+func TestBotsGroupSmoothFadeColorAndAvatarUnchanged(t *testing.T) {
+	scripts, prefixes := buildRelayScripts()
+	shotDir := strings.TrimSpace(os.Getenv("PLUME_SMOOTH_SHOT_DIR"))
+	for _, tc := range []struct {
+		name string
+		dark bool
+	}{
+		{name: "light", dark: false},
+		{name: "dark", dark: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, m, call, gid, _, _, waitUI := openScriptedBotsGroup(t, "底色头像测试群")
+			h.tester.Resize(1080, 760)
+			src := mygo.ThemeLight
+			if tc.dark {
+				src = mygo.ThemeDark
+			}
+			appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, src)
+			h.tester.SetDark(tc.dark)
+			h.notifyAll()
+			h.settle()
+
+			const (
+				bgUser   = "@小狐 先开个头。"
+				bgReply  = "好的，记录如下：\n\n1. 装备\n2. 集合\n3. 补给\n4. 备选\n5. 安全下撤"
+				turnUser = "@小狐 @小猫 按四段接力补全"
+			)
+			sendScriptedTurn(t, h, m, call, gid, bgUser, bgReply, waitUI, "安全下撤")
+			baseBgRect, ok := h.tester.Find(bgUser)
+			if !ok {
+				t.Fatal("找不到锚点用户消息")
+			}
+			baseBgY := float64(baseBgRect.Y)
+
+			rm := newPacedRelayModel(scripts[:2])
+			h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return rm }
+			call("bots.group.send", map[string]any{"id": gid, "text": turnUser}, nil)
+			waitUI("第一段启动", func() bool { return rm.currentIdx() >= 1 })
+
+			checkedFadeCol := false
+			var baseAvatar *image.RGBA
+			var avatarRect image.Rectangle
+			var baseCatScreenY float64
+			avatarChecks := 0
+			var edgeFrames []*image.RGBA
+			var edgeNums []int
+			edgeCropY := 300
+			prevSeg0Running := true
+
+			for frame := 0; frame < 420; frame++ {
+				select {
+				case rm.gate <- 7:
+				default:
+				}
+				drainUpdatesBrief(h, 8*time.Millisecond)
+				h.tester.Frame()
+
+				scrollY := 0.0
+				if bgRect, ok := h.tester.Find(bgUser); ok {
+					scrollY = baseBgY - float64(bgRect.Y)
+				}
+				_, lines, contentY, present, _, status := inspectGroupSegments(h.tester, m, prefixes, scrollY)
+				img := cloneSmoothRGBA(h.tester.Image())
+
+				// 放字途中取空白列（x=900）核验整列像素均等于页面底色 Shell。
+				if present[1] && strings.Contains(status[1], m.BotsWaitingToReply()) && lines[0] >= 12 && lines[0] <= 24 {
+					if !checkedFadeCol {
+						checkedFadeCol = true
+						bgR, bgG, bgB, _ := img.At(980, 220).RGBA()
+						y0 := max(110, int(math.Round(contentY[0]-scrollY)))
+						y1 := min(img.Bounds().Max.Y-80, int(math.Round(contentY[1]-scrollY))-4)
+						worst, worstY := 0, y0
+						for y := y0; y <= y1; y++ {
+							r, g, b, _ := img.At(900, y).RGBA()
+							d := max(absInt8Diff(r, bgR), max(absInt8Diff(g, bgG), absInt8Diff(b, bgB)))
+							if d > worst {
+								worst, worstY = d, y
+							}
+						}
+						if worst > 1 {
+							t.Errorf("底边渐隐空白列出现色差（非 Shell 底色）：mode=%s worst=%d at y=%d (bg=%d,%d,%d)",
+								tc.name, worst, worstY, bgR>>8, bgG>>8, bgB>>8)
+						}
+					}
+					if shotDir != "" && len(edgeFrames) < 3 {
+						if len(edgeFrames) == 0 {
+							edgeCropY = max(0, min(760-220, int(math.Round(contentY[1]-scrollY))-120))
+						}
+						edgeFrames = append(edgeFrames, img)
+						edgeNums = append(edgeNums, frame)
+					}
+				}
+
+				// 记录小猫「等着接话」时头像下半截区域（名字左缘左侧 38px 宽 28px，名字顶比头像顶低约 4px）。
+				curSeg0Running := strings.Contains(status[0], m.BotsJobRunning())
+				if present[1] && strings.Contains(status[1], m.BotsWaitingToReply()) && lines[0] >= 30 {
+					for _, acc := range h.tester.AccessAll() {
+						if acc.Bounds.X > 260 && acc.Name == "小猫" && math.Abs(float64(acc.Bounds.Y)-(contentY[1]-scrollY)) <= 8 {
+							ax := int(math.Round(float64(acc.Bounds.X))) - 38
+							ay := int(math.Round(float64(acc.Bounds.Y)))
+							avatarRect = image.Rect(ax+6, ay+10, ax+22, ay+18)
+							baseCatScreenY = float64(acc.Bounds.Y)
+							baseAvatar = img
+							break
+						}
+					}
+				} else if baseAvatar != nil && !curSeg0Running && prevSeg0Running && avatarChecks == 0 {
+					avatarChecks = 4
+				}
+				if avatarChecks > 0 && baseAvatar != nil && present[1] {
+					var curAy float64
+					for _, acc := range h.tester.AccessAll() {
+						if acc.Bounds.X > 260 && acc.Name == "小猫" && math.Abs(float64(acc.Bounds.Y)-(contentY[1]-scrollY)) <= 8 {
+							curAy = float64(acc.Bounds.Y)
+							break
+						}
+					}
+					if curAy > 0 {
+						// 允许亚像素取整（±1px），重点抓头像下半截被渐隐蒙住造成的整片变淡。
+						bestWorst := math.MaxInt
+						var bestOff int
+						for _, tryOff := range []int{int(math.Round(curAy-baseCatScreenY)) - 1, int(math.Round(curAy - baseCatScreenY)), int(math.Round(curAy-baseCatScreenY)) + 1} {
+							w := 0
+							for y := avatarRect.Min.Y; y < avatarRect.Max.Y; y++ {
+								for x := avatarRect.Min.X; x < avatarRect.Max.X; x++ {
+									r1, g1, b1, _ := baseAvatar.At(x, y).RGBA()
+									r2, g2, b2, _ := img.At(x, y+tryOff).RGBA()
+									d := max(absInt8Diff(r1, r2), max(absInt8Diff(g1, g2), absInt8Diff(b1, b2)))
+									if d > w {
+										w = d
+									}
+								}
+							}
+							if w < bestWorst {
+								bestWorst, bestOff = w, tryOff
+							}
+						}
+						if bestWorst > 2 {
+							br, bg, bb, _ := baseAvatar.At(avatarRect.Min.X+8, avatarRect.Min.Y+4).RGBA()
+							cr, cg, cb, _ := img.At(avatarRect.Min.X+8, avatarRect.Min.Y+4+bestOff).RGBA()
+							t.Errorf("小猫开口帧 #%d 头像下半截像素变化：mode=%s worst=%d (rect=%v bestOff=%d base=%d,%d,%d cur=%d,%d,%d)",
+								frame, tc.name, bestWorst, avatarRect, bestOff, br>>8, bg>>8, bb>>8, cr>>8, cg>>8, cb>>8)
+							avatarChecks = 0
+						} else {
+							avatarChecks--
+						}
+					}
+				}
+				prevSeg0Running = curSeg0Running
+				if checkedFadeCol && !prevSeg0Running && avatarChecks == 0 && (shotDir == "" || len(edgeFrames) >= 3) && lines[1] >= 10 {
+					break
+				}
+			}
+			close(rm.gate)
+			if !checkedFadeCol {
+				t.Fatal("未采样到放字途中空白列")
+			}
+			if shotDir != "" && len(edgeFrames) > 0 {
+				saveCropStripVertical(t, filepath.Join(shotDir, "edge-"+tc.name+".png"), edgeFrames, edgeNums, 260, edgeCropY, 620, 220, tc.dark)
+			}
+		})
+	}
+}
+
+// TestBotsGroupSmoothSameAuthorConsecutive 覆盖场景 2a：同一拍档（小狐）连回两条并成一段，
+// 核验只保留一个头像/名字、无排队独立行消失掉高、续条无正文期间有淡色状态行、字数不倒退且无双出字。
+func TestBotsGroupSmoothSameAuthorConsecutive(t *testing.T) {
+	shotDir := strings.TrimSpace(os.Getenv("PLUME_SMOOTH_SHOT_DIR"))
+	s1 := buildShortRelayScript("狐甲", "第一条回复", 20)
+	s2 := buildShortRelayScript("狐乙", "第二条续条", 20) + "\n两条均已完成。"
+	runCase := func(t *testing.T, dark bool) {
+		h, m, call, gid, _, _, waitUI := openScriptedBotsGroup(t, "同人连回测试群")
+		h.tester.Resize(1080, 760)
+		src := mygo.ThemeLight
+		if dark {
+			src = mygo.ThemeDark
+		}
+		appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, src)
+		h.tester.SetDark(dark)
+		h.notifyAll()
+		h.settle()
+
+		const bgUser = "@小猫 先打个招呼。"
+		sendScriptedTurn(t, h, m, call, gid, bgUser, "你好，准备好了。", waitUI, "准备好了")
+		baseBgRect, ok := h.tester.Find(bgUser)
+		if !ok {
+			t.Fatal("找不到锚点用户消息")
+		}
+		baseBgY := float64(baseBgRect.Y)
+
+		rm := newPacedRelayModel([]string{s1, s2})
+		h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return rm }
+		call("bots.group.send", map[string]any{"id": gid, "text": "@小狐 先写第一条"}, nil)
+		waitUI("小狐第一条启动", func() bool { return rm.currentIdx() >= 1 })
+
+		sentSecond := false
+		sendFrame := -1
+		var samples []smoothFrameSample
+		prevScroll := 0.0
+		var ring []*image.RGBA
+		var ringNums []int
+		var shotFrames []*image.RGBA
+		var shotNums []int
+		var cropY = 300
+		gotFirst2, gotDone2, capturedAfter := false, false, false
+		turn2Idx := -1
+		maxFoxHeaders := 0
+		seenSecondRunningNoText := false
+
+		for frame := 0; frame < 600; frame++ {
+			select {
+			case rm.gate <- 6:
+			default:
+			}
+			drainUpdatesBrief(h, 8*time.Millisecond)
+			h.tester.Frame()
+
+			scrollY := 0.0
+			if bgRect, ok := h.tester.Find(bgUser); ok {
+				scrollY = baseBgY - float64(bgRect.Y)
+			}
+			dy := scrollY - prevScroll
+			prevScroll = scrollY
+
+			allText := strings.Join(h.tester.Texts(), "\n")
+			c0 := countPrefixChars(allText, "狐甲")
+			c1 := countPrefixChars(allText, "狐乙")
+			l0 := strings.Count(allText, "[狐甲-")
+			l1 := strings.Count(allText, "[狐乙-")
+			if !sentSecond && l0 >= 3 && rm.currentIdx() == 1 {
+				sentSecond = true
+				sendFrame = frame
+				call("bots.group.send", map[string]any{"id": gid, "text": "@小狐 再补第二条"}, nil)
+			}
+			// 统计时间线内（anchors 之后）小狐头部数量，确认同人续条不出现两个小狐头像/名字。
+			foxHeaders := 0
+			var foxY float64
+			for _, acc := range h.tester.AccessAll() {
+				if acc.Bounds.X > 260 && acc.Name == "小狐" {
+					foxHeaders++
+					if foxHeaders == 1 {
+						foxY = float64(acc.Bounds.Y) + scrollY
+					}
+				}
+			}
+			if foxHeaders > maxFoxHeaders {
+				maxFoxHeaders = foxHeaders
+			}
+			hasRunning := h.tester.HasText(m.BotsJobRunning())
+			hasWaiting := h.tester.HasText(m.BotsWaitingToReply())
+			if sentSecond && l0 >= 20 && l1 == 0 && c1 == 0 && hasRunning && !seenSecondRunningNoText {
+				seenSecondRunningNoText = true
+			}
+			st0 := ""
+			if hasRunning {
+				st0 = m.BotsJobRunning()
+			} else if hasWaiting {
+				st0 = m.BotsWaitingToReply()
+			}
+			samples = append(samples, smoothFrameSample{
+				frame: frame, tMs: frame * 16, scrollY: scrollY, dy: dy,
+				segChars: [4]int{c0, c1}, segLines: [4]int{l0, l1},
+				segContentY: [4]float64{foxY, 0}, segPresent: [4]bool{foxHeaders > 0, false},
+				segStatus: [4]string{st0, ""},
+			})
+
+			if shotDir != "" {
+				img := cloneSmoothRGBA(h.tester.Image())
+				if turn2Idx < 0 && rm.currentIdx() >= 2 && c0 >= 568 {
+					turn2Idx = frame
+					if r20, ok := h.tester.Find("[狐甲-20]"); ok {
+						cropY = max(0, min(760-220, int(math.Round(float64(r20.Y)))-70))
+					} else {
+						cropY = max(0, min(760-220, 760-220-120))
+					}
+					if len(ring) > 0 {
+						shotFrames = append(shotFrames, ring[len(ring)-1])
+						shotNums = append(shotNums, ringNums[len(ringNums)-1])
+					}
+					shotFrames = append(shotFrames, img)
+					shotNums = append(shotNums, frame)
+				} else if turn2Idx >= 0 && frame <= turn2Idx+2 {
+					shotFrames = append(shotFrames, img)
+					shotNums = append(shotNums, frame)
+				}
+				if turn2Idx >= 0 && !gotFirst2 && c1 > 0 {
+					gotFirst2 = true
+					if len(shotNums) == 0 || shotNums[len(shotNums)-1] != frame {
+						shotFrames = append(shotFrames, img)
+						shotNums = append(shotNums, frame)
+					}
+				}
+				if gotFirst2 && !gotDone2 && l1 >= 20 && !hasRunning {
+					gotDone2 = true
+					shotFrames = append(shotFrames, img)
+					shotNums = append(shotNums, frame)
+				} else if gotDone2 && !capturedAfter {
+					capturedAfter = true
+					shotFrames = append(shotFrames, img)
+					shotNums = append(shotNums, frame)
+				}
+				ring = append(ring, img)
+				ringNums = append(ringNums, frame)
+				if len(ring) > 3 {
+					ring = ring[1:]
+					ringNums = ringNums[1:]
+				}
+			}
+
+			if sentSecond && rm.currentIdx() >= 2 && l1 >= 20 && !hasRunning && !hasWaiting {
+				for k := 1; k <= 8; k++ {
+					h.tester.Frame()
+					sc := 0.0
+					if bgRect, ok := h.tester.Find(bgUser); ok {
+						sc = baseBgY - float64(bgRect.Y)
+					}
+					txt := strings.Join(h.tester.Texts(), "\n")
+					samples = append(samples, smoothFrameSample{
+						frame: frame + k, tMs: (frame + k) * 16, scrollY: sc, dy: sc - prevScroll,
+						segChars: [4]int{countPrefixChars(txt, "狐甲"), countPrefixChars(txt, "狐乙")},
+						segLines: [4]int{strings.Count(txt, "[狐甲-"), strings.Count(txt, "[狐乙-")},
+					})
+					prevScroll = sc
+				}
+				break
+			}
+		}
+		close(rm.gate)
+
+		sum := summarizeSamples("same", samples)
+		charDrops := 0
+		maxDyDelta := 0.0
+		streamMaxDy := 0.0
+		streamMaxDyDelta := 0.0
+		for i := 1; i < len(samples); i++ {
+			if samples[i].segChars[0] < samples[i-1].segChars[0] || samples[i].segChars[1] < samples[i-1].segChars[1] {
+				charDrops++
+			}
+			d := math.Abs(samples[i].dy - samples[i-1].dy)
+			if d > maxDyDelta {
+				maxDyDelta = d
+			}
+			// 发送用户消息气泡本身的瞬移属于下一批范围；流式与续条交接区间严格核验 a。
+			if samples[i].frame == sendFrame+1 {
+				continue
+			}
+			if samples[i].dy > streamMaxDy {
+				streamMaxDy = samples[i].dy
+			}
+			if samples[i-1].frame == sendFrame+1 {
+				continue
+			}
+			if d > streamMaxDyDelta {
+				streamMaxDyDelta = d
+			}
+		}
+		t.Logf("场景[same-%s]: frames=%d sendFrame=%d maxDy=%.2f(stream=%.2f) maxDyDelta=%.2f(stream=%.2f) drops=%d maxDrop=%.2f charDrops=%d maxFoxHeaders=%d seenSubStatus=%v",
+			map[bool]string{false: "light", true: "dark"}[dark], sum.frames, sendFrame, sum.maxDy, streamMaxDy, maxDyDelta, streamMaxDyDelta, sum.drops, sum.maxDrop, charDrops, maxFoxHeaders, seenSecondRunningNoText)
+		if shotDir != "" && !dark {
+			dumpSmoothCSV(t, filepath.Join(shotDir, "same.csv"), samples)
+		}
+		if shotDir != "" && len(shotFrames) > 0 {
+			name := "same-light.png"
+			if dark {
+				name = "same-dark.png"
+			}
+			saveCropStripVertical(t, filepath.Join(shotDir, name), shotFrames, shotNums, 260, cropY, 620, 220, dark)
+		}
+		if maxFoxHeaders > 1 {
+			t.Errorf("同人连回两条不应出现两个小狐头像/名字：maxFoxHeaders=%d", maxFoxHeaders)
+		}
+		if sum.drops > 0 {
+			t.Errorf("断言 b 失败：出现 %d 次内容往下掉，最大 %.2fpx", sum.drops, sum.maxDrop)
+		}
+		if streamMaxDy > 36.0 || streamMaxDyDelta > 12.0 {
+			t.Errorf("断言 a 失败（排除发送帧 #%d）：streamMaxDy=%.2f streamMaxDyDelta=%.2f", sendFrame, streamMaxDy, streamMaxDyDelta)
+		}
+		if sum.dualGrowFrames > 0 {
+			t.Errorf("断言 e 失败：出现 %d 帧两条同时出字", sum.dualGrowFrames)
+		}
+		if charDrops > 0 {
+			t.Errorf("断言 i1 失败：出现 %d 次字数倒退", charDrops)
+		}
+		// 核验 i2：第二条尚未出字且第一条已放完后，不能既无「回复中」又无正文。
+		if !seenSecondRunningNoText && !dark {
+			t.Logf("提示：未采样到第一条完、第二条未出字的中间帧（可能同步切换）")
+		}
+		for _, s := range samples {
+			if s.segLines[0] >= 20 && s.segChars[1] == 0 && s.segStatus[0] == "" {
+				// 忽略两条全部结束后的稳态。
+				if s.frame < samples[len(samples)-1].frame-8 {
+					t.Errorf("断言 i2 失败：帧 %d 第一条已完、第二条未出字，既无「回复中」也无正文", s.frame)
+					break
+				}
+			}
+		}
+	}
+	t.Run("light", func(t *testing.T) { runCase(t, false) })
+	if shotDir != "" {
+		t.Run("dark", func(t *testing.T) { runCase(t, true) })
+	}
+}
+
+// TestBotsGroupSmoothThreeMembersPile 覆盖场景 2b：三人权一次 @ 三位拍档，
+// 验证前一位未说完前折叠行保持不变、轮到第二位时其行从 0 平滑长出且第三位原地只少一个名字高度不变。
+func TestBotsGroupSmoothThreeMembersPile(t *testing.T) {
+	shotDir := strings.TrimSpace(os.Getenv("PLUME_SMOOTH_SHOT_DIR"))
+	h, m, call, gid, foxID, catID, waitUI := openScriptedBotsGroup(t, "三人接力群")
+	h.tester.Resize(1080, 760)
+	h.settle()
+
+	active, ok := h.app.ActiveModel()
+	if !ok {
+		t.Fatal("缺少可用模型")
+	}
+	var mingRes struct {
+		Bot struct {
+			ID string `json:"id"`
+		} `json:"bot"`
+	}
+	call("bots.create", map[string]any{"name": "阿明", "avatar": "bear", "model": active.Id, "memoryOff": true}, &mingRes)
+	if mingRes.Bot.ID == "" {
+		t.Fatal("创建第三个拍档失败")
+	}
+	var g3Res struct {
+		Group struct {
+			ID string `json:"id"`
+		} `json:"group"`
+	}
+	call("bots.groups.create", map[string]any{"name": "三人群", "members": []string{foxID, catID, mingRes.Bot.ID}, "owner": foxID}, &g3Res)
+	gid = g3Res.Group.ID
+	waitUI("三人群出现", func() bool { return h.tester.HasText("三人群") })
+	if err := h.tester.Click("三人群"); err != nil {
+		t.Fatal(err)
+	}
+	h.settle()
+
+	const bgUser = "@小狐 先开个头。"
+	sendScriptedTurn(t, h, m, call, gid, bgUser, "好的，开好记录了。", waitUI, "开好记录了")
+	baseBgRect, ok := h.tester.Find(bgUser)
+	if !ok {
+		t.Fatal("找不到锚点用户消息")
+	}
+	baseBgY := float64(baseBgRect.Y)
+
+	p0 := buildShortRelayScript("狐一", "第一段", 22)
+	p1 := buildShortRelayScript("猫二", "第二段", 22)
+	p2 := buildShortRelayScript("明三", "第三段", 22)
+	rm := newPacedRelayModel([]string{p0, p1, p2})
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return rm }
+	call("bots.group.send", map[string]any{"id": gid, "text": "@小狐 @小猫 @阿明 每位写一段"}, nil)
+	waitUI("第一段启动", func() bool { return rm.currentIdx() >= 1 })
+
+	var samples []smoothFrameSample
+	prevScroll := 0.0
+	var ring []*image.RGBA
+	var ringNums []int
+	var pileFrames []*image.RGBA
+	var pileNums []int
+	pileTriggered, pileRemain := false, 0
+	pileCropY := 300
+	sawPileBeforeCat := false
+	pileBrokeEarly := false
+	var catHandoffFrame = -1
+
+	turnUserY := 0.0
+	hasTurnUserY := false
+	inspect3 := func(scrollY float64) (chars, lines [4]int, contentY [4]float64, present [4]bool, status [4]string, pileText string) {
+		if !hasTurnUserY {
+			if r, ok := h.tester.Find("@小狐 @小猫 @阿明 每位写一段"); ok {
+				turnUserY = float64(r.Y) + scrollY
+				hasTurnUserY = true
+			}
+		}
+		txt := strings.Join(h.tester.Texts(), "\n")
+		for i, pf := range []string{"狐一", "猫二", "明三"} {
+			chars[i] = countPrefixChars(txt, pf)
+			lines[i] = strings.Count(txt, "["+pf+"-")
+		}
+		allAcc := h.tester.AccessAll()
+		type hd struct {
+			name string
+			y    float64
+		}
+		var hds []hd
+		for _, a := range allAcc {
+			if a.Bounds.X <= 260 {
+				continue
+			}
+			if strings.Contains(a.Name, "小猫") && strings.Contains(a.Name, "阿明") {
+				pileText = a.Name
+			}
+			if a.Name == "小狐" || a.Name == "小猫" || a.Name == "阿明" {
+				cy := float64(a.Bounds.Y) + scrollY
+				if hasTurnUserY && cy <= turnUserY {
+					continue
+				}
+				hds = append(hds, hd{name: a.Name, y: float64(a.Bounds.Y)})
+			}
+		}
+		sort.SliceStable(hds, func(i, j int) bool { return hds[i].y < hds[j].y })
+		for i := 0; i < len(hds) && i < 3; i++ {
+			present[i] = true
+			contentY[i] = hds[i].y + scrollY
+			var parts []string
+			for _, a := range allAcc {
+				if a.Bounds.X > 260 && a.Name != hds[i].name && math.Abs(float64(a.Bounds.Y)-hds[i].y) <= 12 {
+					if a.Name == m.BotsWaitingToReply() || a.Name == m.BotsJobRunning() || clockTextRe.MatchString(a.Name) {
+						parts = append(parts, a.Name)
+					}
+				}
+			}
+			status[i] = strings.Join(parts, " ")
+		}
+		return
+	}
+
+	for frame := 0; frame < 720; frame++ {
+		select {
+		case rm.gate <- 6:
+		default:
+		}
+		drainUpdatesBrief(h, 8*time.Millisecond)
+		h.tester.Frame()
+		scrollY := 0.0
+		if bgRect, ok := h.tester.Find(bgUser); ok {
+			scrollY = baseBgY - float64(bgRect.Y)
+		}
+		dy := scrollY - prevScroll
+		prevScroll = scrollY
+		chars, lines, contentY, present, status, pileText := inspect3(scrollY)
+		samples = append(samples, smoothFrameSample{
+			frame: frame, tMs: frame * 16, scrollY: scrollY, dy: dy,
+			segChars: chars, segLines: lines, segContentY: contentY, segPresent: present, segStatus: status,
+		})
+
+		if lines[0] < 22 && pileText != "" {
+			sawPileBeforeCat = true
+		}
+		if lines[0] < 22 && sawPileBeforeCat && pileText == "" && strings.Contains(status[0], m.BotsJobRunning()) {
+			pileBrokeEarly = true
+		}
+		if catHandoffFrame < 0 && lines[0] >= 22 && strings.Contains(status[1], m.BotsJobRunning()) && !strings.Contains(status[0], m.BotsJobRunning()) {
+			catHandoffFrame = frame
+		}
+		if shotDir != "" {
+			img := cloneSmoothRGBA(h.tester.Image())
+			if !pileTriggered && catHandoffFrame == frame {
+				pileTriggered = true
+				pileCropY = max(0, min(760-220, int(math.Round(contentY[1]-scrollY))-100))
+				start := max(0, len(ring)-2)
+				for i := start; i < len(ring); i++ {
+					pileFrames = append(pileFrames, ring[i])
+					pileNums = append(pileNums, ringNums[i])
+				}
+				pileFrames = append(pileFrames, img)
+				pileNums = append(pileNums, frame)
+				pileRemain = 4
+			} else if pileRemain > 0 {
+				pileFrames = append(pileFrames, img)
+				pileNums = append(pileNums, frame)
+				pileRemain--
+			}
+			ring = append(ring, img)
+			ringNums = append(ringNums, frame)
+			if len(ring) > 3 {
+				ring = ring[1:]
+				ringNums = ringNums[1:]
+			}
+		}
+
+		if rm.currentIdx() >= 3 && lines[2] >= 22 && !h.tester.HasText(m.BotsJobRunning()) && !h.tester.HasText(m.BotsWaitingToReply()) {
+			for k := 1; k <= 8; k++ {
+				h.tester.Frame()
+				sc := 0.0
+				if bgRect, ok := h.tester.Find(bgUser); ok {
+					sc = baseBgY - float64(bgRect.Y)
+				}
+				ch, ln, cy, pr, st, _ := inspect3(sc)
+				samples = append(samples, smoothFrameSample{
+					frame: frame + k, tMs: (frame + k) * 16, scrollY: sc, dy: sc - prevScroll,
+					segChars: ch, segLines: ln, segContentY: cy, segPresent: pr, segStatus: st,
+				})
+				prevScroll = sc
+			}
+			break
+		}
+	}
+	close(rm.gate)
+
+	sum := summarizeSamples("pile", samples)
+	charDrops := 0
+	maxDyDelta := 0.0
+	for i := 1; i < len(samples); i++ {
+		for k := range 3 {
+			if samples[i].segChars[k] < samples[i-1].segChars[k] {
+				charDrops++
+			}
+		}
+		if d := math.Abs(samples[i].dy - samples[i-1].dy); d > maxDyDelta {
+			maxDyDelta = d
+		}
+	}
+	t.Logf("场景[pile]: frames=%d maxDy=%.2f maxDyDelta=%.2f drops=%d maxDrop=%.2f charDrops=%d sawPile=%v brokeEarly=%v",
+		sum.frames, sum.maxDy, maxDyDelta, sum.drops, sum.maxDrop, charDrops, sawPileBeforeCat, pileBrokeEarly)
+	if shotDir != "" {
+		dumpSmoothCSV(t, filepath.Join(shotDir, "pile.csv"), samples)
+		if len(pileFrames) > 0 {
+			saveCropStripVertical(t, filepath.Join(shotDir, "pile-light.png"), pileFrames, pileNums, 260, pileCropY, 620, 220, false)
+		}
+	}
+	if pileBrokeEarly {
+		t.Errorf("折叠行在前一位画面上还没说完前就散开了")
+	}
+	if sum.drops > 0 {
+		t.Errorf("断言 b 失败：出现 %d 次内容往下掉，最大 %.2fpx", sum.drops, sum.maxDrop)
+	}
+	if sum.maxDy > 36.0 || maxDyDelta > 12.0 {
+		t.Errorf("断言 a 失败：maxDy=%.2f maxDyDelta=%.2f", sum.maxDy, maxDyDelta)
+	}
+	if sum.dualGrowFrames > 0 {
+		t.Errorf("断言 e 失败：出现 %d 帧两段同时出字", sum.dualGrowFrames)
+	}
+	if charDrops > 0 {
+		t.Errorf("断言 i1 失败：出现 %d 次字数倒退", charDrops)
+	}
+}
