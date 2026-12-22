@@ -53,8 +53,12 @@ type GrowingReplySpec struct {
 	OnChase func(omega float64, now time.Time)
 	// OnPinWrite 可选：观测平滑固定高度写入（用于回归测试核验离底零每帧改写）。
 	OnPinWrite func(key string, h float32)
-	// FadeBg 可选：ClipOverflow 底边柔化渐隐条的底色（默认 cur.WindowBg，零离屏层以防长回复超纹理上限）。
+	// FadeBg 可选：ClipOverflow 底边柔化渐隐条的底色（默认 cur.Shell，与主区滚动渐隐一致，零离屏层以防长回复超纹理上限）。
 	FadeBg func(theme.Palette) s.Color
+	// FadeTopOffset 可选：渐隐可用高度从该顶部偏移（如头部下沿）开始算起，避免盖住头像和名字行。
+	FadeTopOffset float32
+	// FadeInsetLeft 可选：渐隐条左侧缩进（如头像宽度加间距），避免盖住左侧头像列。
+	FadeInsetLeft float32
 	// Body 构建实际内容并返回其根元素。
 	Body func() ui.Element
 }
@@ -139,24 +143,25 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 			hostSize := host.Size()
 			fadeH := ui.NewMemo(func() float32 {
 				h := pinnedHSig.Get()
-				if h <= 8 {
+				avail := h - spec.FadeTopOffset
+				if h <= 8 || avail <= 2 {
 					return 0
 				}
 				rem := hostSize.Get().Height - h
 				if rem <= 0.5 {
 					return 0
 				}
-				// 底缘渐隐随剩余未展开高度平滑收敛到 0，避免裁切硬边与尾帧突然变实。
-				return min(float32(22), h*0.42, rem)
+				// 底缘渐隐随剩余未展开高度平滑收敛到 0，且仅作用在正文高度内，避免盖住头像名字行与尾帧突变。
+				return min(float32(22), avail*0.42, rem)
 			})
 			ui.Show(func() bool { return fadeH.Get() > 0.5 }, func() {
 				fadeBox := ui.Box().Key(spec.Key+"-fade").Style(
-					s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.ZIndex(20),
+					s.Position(s.Absolute), s.Bottom(0), s.Left(spec.FadeInsetLeft), s.Right(0), s.ZIndex(20),
 					s.Height(func() s.Length { return s.Px(fadeH.Get()) }),
 				).IgnoreInput(true)
 				fadeBox.Draw(func(painter *ui.Painter, r ui.Rect) {
 					cur := pal.Peek()
-					bg := cur.WindowBg
+					bg := cur.Shell
 					if spec.FadeBg != nil {
 						bg = spec.FadeBg(cur)
 					}
