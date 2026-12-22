@@ -52,10 +52,11 @@ func ActionRow(spec ActionRowSpec) ui.Element {
 		if redFn == nil {
 			redFn = theme.Reduced()
 		}
+		hovered := gateHoverByPointerMove(spec.FocusTarget, spec.Hovered)
 		alpha := theme.AnimateToOrJump(func() float32 {
 			vis := (spec.AlwaysShown != nil && spec.AlwaysShown()) ||
 				(spec.Copied != nil && spec.Copied.Get()) ||
-				(spec.Hovered != nil && spec.Hovered()) ||
+				(hovered != nil && hovered()) ||
 				(spec.FocusTarget != (ui.Element{}) && spec.FocusTarget.FocusWithin())
 			if vis {
 				return 1
@@ -69,4 +70,47 @@ func ActionRow(spec ActionRowSpec) ui.Element {
 		row.Children(spec.Children)
 	}
 	return row
+}
+
+// gateHoverByPointerMove 过滤滚动或布局重排引发的伪悬停：MyGo 的 rehover() 只触发 OnHover 而不触发
+// OnPointerMove，因此只在目标元素收到真实指针移动（排除纯修饰键变化）后才放行 hovered。
+func gateHoverByPointerMove(target ui.Element, hovered func() bool) func() bool {
+	if hovered == nil || target == (ui.Element{}) {
+		return hovered
+	}
+	c := ui.Current()
+	moved := ui.NewSignal(false)
+	var lastMods ui.Modifiers
+	var modsTracked bool
+	if c != nil {
+		lastMods = ui.Untrack(c.Modifiers)
+		modsTracked = true
+	}
+	target.OnPointerMove(func(_, _ float32) {
+		if c != nil {
+			curMods := ui.Untrack(c.Modifiers)
+			if modsTracked && curMods != lastMods {
+				lastMods = curMods
+				return
+			}
+			lastMods = curMods
+			modsTracked = true
+		}
+		if !moved.Peek() {
+			moved.Set(true)
+		}
+	})
+	first := true
+	ui.Watch(hovered, func(in, _ bool) {
+		if first {
+			first = false
+			return
+		}
+		if !in && moved.Peek() {
+			moved.Set(false)
+		}
+	})
+	return func() bool {
+		return hovered() && moved.Get()
+	}
 }
