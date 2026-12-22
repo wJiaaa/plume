@@ -2,8 +2,6 @@
 package media
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/http"
@@ -28,10 +26,10 @@ const (
 )
 
 func (a *view) mediaDir() string {
-	return filepath.Join(a.app.DataDir, "session-media")
+	return llm.MediaRoot(a.app.DataDir)
 }
 
-// saveImageAttachment 做安全像素尺寸护栏与无损优化后按内容哈希存进 session-media/，返回待发附件；
+// saveImageAttachment 做安全像素尺寸护栏与无损优化后按内容哈希存进 <DataDir>/media/blobs/，返回待发附件；
 // 全程避免在主线程同步全分辨率 ui.DecodeBitmap，缩略图由受限后台工作池生成并直接预热内存 LRU。
 func (a *view) saveImageAttachment(name string, raw []byte, mediaType string) (state.PendingAttachment, error) {
 	if len(raw) == 0 {
@@ -57,26 +55,14 @@ func (a *view) saveImageAttachment(name string, raw []byte, mediaType string) (s
 	mediaType = optMT
 	ext = extForImageMediaType(mediaType)
 	dir := a.mediaDir()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	filename, _, err := llm.WriteMediaBlobAtomic(dir, ext, optRaw)
+	if err != nil {
 		return state.PendingAttachment{}, err
 	}
-	sum := sha256.Sum256(optRaw)
-	filename := hex.EncodeToString(sum[:16]) + ext
-	dst := filepath.Join(dir, filename)
-	if _, err := os.Stat(dst); err != nil {
-		if err := WriteFileAtomic(dst, optRaw, 0o600); err != nil {
-			return state.PendingAttachment{}, err
-		}
-	} else {
-		now := time.Now()
-		if err := os.Chtimes(dst, now, now); err != nil {
-			if werr := WriteFileAtomic(dst, optRaw, 0o600); werr != nil {
-				return state.PendingAttachment{}, werr
-			}
-		}
-		_ = os.Chtimes(MediaThumbPath(dir, filename, MediaThumbLargeMax), now, now)
-		_ = os.Chtimes(MediaThumbPath(dir, filename, MediaThumbSmallMax), now, now)
-	}
+	now := time.Now()
+	// 尽力刷新既有缩略图时间戳，避免并发 GC 误判；缩略图不存在时无害忽略。
+	_ = os.Chtimes(MediaThumbPath(dir, filename, MediaThumbLargeMax), now, now)
+	_ = os.Chtimes(MediaThumbPath(dir, filename, MediaThumbSmallMax), now, now)
 	a.app.Composer.MediaBitmaps.Init()
 	if a.app.RT.HasDispatch() {
 		a.app.Composer.MediaBitmaps.Generating[filename] = true
@@ -117,7 +103,7 @@ func (a *view) saveImageAttachment(name string, raw []byte, mediaType string) (s
 
 // loadFileAttachment 读取本地文件或目录：
 // - 目录记为文件夹路径附件；
-// - 可解码图片落盘进 session-media/ 并保留原磁盘路径（SVG ≤ 512 KiB 按文本读）；
+// - 可解码图片落盘进 <DataDir>/media/blobs/ 并保留原磁盘路径（SVG ≤ 512 KiB 按文本读）；
 // - 支持抽字的文档（PDF/DOCX/ODT/PPTX/ODP/XLSX/XLSM/XLSB/ODS/ZIP）经 doctext 抽取文字层（上限 12 万字，区分扫描件 ImageOnly，解析失败自动降级 Bodiless）；
 // - 可读且 ≤ 512 KiB 的 UTF-8 文本带全文并记录总字数供 >3 万字智能截断；
 // - 其余二进制、未知或超大（> 512 KiB）非图片普通文件以零全量读取 Bodiless 挂接，发送时只传名/类型/路径。

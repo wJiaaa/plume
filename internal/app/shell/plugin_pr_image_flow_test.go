@@ -65,6 +65,7 @@ type plan08MockForgeConfig struct {
 type plan08MockImageModelOps struct {
 	base    capext.ModelOps
 	dataDir string
+	store   *session.Store
 	seq     atomic.Int64
 }
 
@@ -85,11 +86,7 @@ func (m *plan08MockImageModelOps) ScanUsage(ctx context.Context, req capext.Usag
 func (m *plan08MockImageModelOps) GenerateImage(ctx context.Context, req media.ModelImageRequest) (media.ModelImageResponse, error) {
 	idx := int(m.seq.Add(1))
 	pngBytes := makePlan08SolidPNG(12, 12, color.RGBA{R: uint8(40 * idx), G: 120, B: 210, A: 255})
-	sid := strings.TrimSpace(req.SessionID)
-	if sid == "" {
-		sid = sessionops.ImageGenMediaSessionID
-	}
-	ref, err := (sessionops.PluginMediaStore{DataDir: m.dataDir}).Save(ctx, sid, "image/png", pngBytes)
+	ref, err := (sessionops.PluginMediaStore{DataDir: m.dataDir, Store: m.store}).Save(ctx, sessionops.ImageGenMediaSessionID, "image/png", pngBytes)
 	if err != nil {
 		return media.ModelImageResponse{}, err
 	}
@@ -665,7 +662,7 @@ func TestImageGenerateToolCardGalleryLightboxLineageAndAttachAuth(t *testing.T) 
 
 	// 覆写 ModelOps 注入受控 PNG 生成桩，复用真实 PluginMediaStore 落盘。
 	capDeps := buildPlan08CapextDeps(t, h, pluginRT)
-	capDeps.ModelOps = &plan08MockImageModelOps{base: capDeps.ModelOps, dataDir: h.app.DataDir}
+	capDeps.ModelOps = &plan08MockImageModelOps{base: capDeps.ModelOps, dataDir: h.app.DataDir, store: h.store}
 	pluginRT.BindExtendedCapabilities(capDeps)
 
 	wsDir := t.TempDir()
@@ -690,7 +687,7 @@ func TestImageGenerateToolCardGalleryLightboxLineageAndAttachAuth(t *testing.T) 
 	waitSessionLoaded(t, h, s1.ID)
 
 	// 为隔离会话 sOther 落盘一张受保护私有图片，用于验证跨会话附加与剪贴板越权拦截。
-	mediaStore := sessionops.PluginMediaStore{DataDir: h.app.DataDir}
+	mediaStore := sessionops.PluginMediaStore{DataDir: h.app.DataDir, Store: h.store}
 	otherRef, err := mediaStore.Save(
 		context.Background(), sOther.ID, "image/png",
 		makePlan08SolidPNG(8, 8, color.RGBA{R: 220, G: 40, B: 40, A: 255}),
@@ -808,7 +805,7 @@ func TestImageGenerateToolCardGalleryLightboxLineageAndAttachAuth(t *testing.T) 
 	}); err != nil {
 		t.Fatalf("ApplyImageNativeActionOutcome 附加已授权图片失败: %v", err)
 	}
-	expectedAbsPath, _, err := mediaStore.ResolveMediaFile(ref2)
+	expectedAbsPath, _, err := mediaStore.ResolveMediaFile(context.Background(), ref2)
 	if err != nil {
 		t.Fatalf("resolve ref2 failed: %v", err)
 	}
@@ -822,13 +819,13 @@ func TestImageGenerateToolCardGalleryLightboxLineageAndAttachAuth(t *testing.T) 
 	})
 
 	// 4. 安全边界回归：未授权跨会话 media:// 引用必须在输入框附加与剪贴板复制路径被严格拦截。
-	if got := actions.ResolveAuthorizedAttachMediaPaths(h.app.DataDir, s1.ID, []any{otherRef}); len(got) != 0 {
+	if got := actions.ResolveAuthorizedAttachMediaPaths(context.Background(), mediaStore, s1.ID, []any{otherRef}); len(got) != 0 {
 		t.Fatalf("跨会话未授权 media:// 附加必须被拦截，实际放行=%v", got)
 	}
-	if got := actions.ResolveAuthorizedAttachMediaPaths(h.app.DataDir, s1.ID, []any{ref2, otherRef}); len(got) != 0 {
+	if got := actions.ResolveAuthorizedAttachMediaPaths(context.Background(), mediaStore, s1.ID, []any{ref2, otherRef}); len(got) != 0 {
 		t.Fatalf("包含越权引用的混合附加批次必须整批拒绝，实际放行=%v", got)
 	}
-	if got := actions.ResolveAuthorizedAttachMediaPaths(h.app.DataDir, s1.ID, []any{ref2}); len(got) != 1 || filepath.Clean(got[0]) != filepath.Clean(expectedAbsPath) {
+	if got := actions.ResolveAuthorizedAttachMediaPaths(context.Background(), mediaStore, s1.ID, []any{ref2}); len(got) != 1 || filepath.Clean(got[0]) != filepath.Clean(expectedAbsPath) {
 		t.Fatalf("同会话已授权 media:// 应解析为本地落盘文件，got=%v want=%q", got, expectedAbsPath)
 	}
 	if _, statErr := os.Stat(expectedAbsPath); statErr != nil {
@@ -870,7 +867,7 @@ func TestStartPanePRAndImageSummaryRenderAndRouting(t *testing.T) {
 	h, pluginRT := setupPlan08AcceptanceHarness(t)
 
 	capDeps := buildPlan08CapextDeps(t, h, pluginRT)
-	capDeps.ModelOps = &plan08MockImageModelOps{base: capDeps.ModelOps, dataDir: h.app.DataDir}
+	capDeps.ModelOps = &plan08MockImageModelOps{base: capDeps.ModelOps, dataDir: h.app.DataDir, store: h.store}
 	pluginRT.BindExtendedCapabilities(capDeps)
 
 	registerPlan08MockForge(t, pluginRT, plan08MockForgeConfig{
@@ -943,30 +940,24 @@ func TestStartPanePRAndImageSummaryRenderAndRouting(t *testing.T) {
 		return h.app.MainWindow().ActivePluginRailPage == "ext:plume.pull-requests:pull-requests"
 	})
 
-	// 返回主对话并重新聚焦 PanelStart，验证生图 StartPaneItem 点击路径及画廊槽位路由。
+	// 返回主对话并重新聚焦 PanelStart，验证点击生图 StartPaneItem 直接经 TargetSlotID 路由至画廊独立页。
 	h.app.MainWindow().ActivePluginRailPage = ""
 	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
 	h.settle()
 
-	var previewedPath string
-	origPreview := h.app.panels.frame.OpenFilePreview
-	h.app.panels.frame.OpenFilePreview = func(p string) {
-		previewedPath = p
-		if origPreview != nil {
-			origPreview(p)
-		}
-	}
-	t.Cleanup(func() { h.app.panels.frame.OpenFilePreview = origPreview })
-
 	if err := h.tester.Click(imgStartSubtitle); err != nil {
 		t.Fatalf("点击 startpane 生图摘要项失败: %v", err)
 	}
-	h.settle()
-	if !strings.Contains(filepath.ToSlash(previewedPath), s1.ID+"/") {
-		t.Fatalf("点击生图 StartPaneItem 应路由至安全解析的预览目标路径，实际=%q", previewedPath)
-	}
+	h.applyUntil("点击生图 StartPaneItem 路由至画廊独立页", func() bool {
+		h.tester.Frame()
+		return h.app.MainWindow().ActivePluginRailPage == "ext:plume.image:gallery" &&
+			h.tester.HasText("startpane aurora cover")
+	})
 
-	// 验证 openPluginSlot 针对画廊与拉取请求槽位均准确路由至纯契约独立页。
+	// 退出画廊后验证 openPluginSlot 也可独立路由至画廊独立页。
+	h.app.MainWindow().ActivePluginRailPage = ""
+	h.app.Signals.Notify(kit.DomainLayout, kit.DomainPanel)
+	h.settle()
 	h.app.actions.OpenPluginSlot(opsimage.PluginID, "gallery")
 	h.applyUntil("openPluginSlot 路由至画廊独立页", func() bool {
 		h.tester.Frame()

@@ -78,9 +78,17 @@ func (h *Host) PullRequestsAccountsDeps() viewspr.AccountsDeps {
 // 须在 UI 渲染期调用。
 func (h *Host) ImageDeps(v pluginsurface.View, isGallery bool) viewsimage.Deps {
 	c := currentUIContext()
-	store := sessionops.PluginMediaStore{DataDir: h.resolveDataDirOnUI()}
-	resolveMedia := func(ref string) string {
-		if absPath, _, err := store.ResolveMediaFile(ref); err == nil {
+	store := h.mediaStoreOnUI()
+	workCtx := h.workCtx()
+	callerSID := cmp.Or(strings.TrimSpace(v.SessionID), h.activeSessionIDOnUI())
+	resolveObject := func(ref string) string {
+		if objectID, err := store.ResolveAuthorizedObject(workCtx, callerSID, ref); err == nil {
+			return objectID
+		}
+		return ""
+	}
+	resolveAbs := func(ref string) string {
+		if absPath, _, err := store.ResolveAuthorizedMediaFile(workCtx, callerSID, ref); err == nil {
 			return absPath
 		}
 		return ""
@@ -90,39 +98,45 @@ func (h *Host) ImageDeps(v pluginsurface.View, isGallery bool) viewsimage.Deps {
 			if h == nil || h.deps.App == nil {
 				return nil, false
 			}
-			absPath := resolveMedia(mediaRef)
-			if absPath == "" {
+			objectID := resolveObject(mediaRef)
+			if objectID == "" {
 				return nil, false
 			}
 			if maxSide > 0 {
-				return deskmedia.MediaThumbBitmapState(h.deps.App, absPath, maxSide)
+				return deskmedia.MediaThumbBitmapState(h.deps.App, objectID, maxSide)
 			}
-			return deskmedia.MediaBitmapState(h.deps.App, absPath)
+			return deskmedia.MediaBitmapState(h.deps.App, objectID)
 		},
 		Annotate: func(mediaRef string, saved func(string)) {
 			if h == nil || h.deps.OpenAnnotate == nil {
 				return
 			}
-			absPath := resolveMedia(mediaRef)
+			absPath := resolveAbs(mediaRef)
 			if absPath == "" {
 				return
 			}
 			sid := cmp.Or(strings.TrimSpace(v.SessionID), h.activeSessionIDOnUI())
-			saveSID := cmp.Or(sid, sessionops.ImageGenMediaSessionID)
-			workCtx := h.workCtx()
 			h.deps.OpenAnnotate(absPath, sid, func(rawPNG []byte) {
 				if len(rawPNG) == 0 || saved == nil || h.closed.Load() || workCtx.Err() != nil {
 					return
 				}
-				if derivedRef, err := store.Save(workCtx, saveSID, "image/png", rawPNG); err == nil {
-					saved(derivedRef)
+				derivedRef, err := store.Save(workCtx, sessionops.ImageGenMediaSessionID, "image/png", rawPNG)
+				if err != nil {
+					return
 				}
+				if sid != "" && store.Store != nil {
+					if objectID, rerr := store.ResolveAuthorizedObject(workCtx, sid, derivedRef); rerr == nil {
+						// 同步登记来源会话归属，确保当前会话媒体列表可见；失败不阻断已写入 _imagegen 的批注返回。
+						_ = store.Store.RecordMediaRef(workCtx, sid, objectID, "image/png")
+					}
+				}
+				saved(derivedRef)
 			})
 		},
 		ApplyResult: func(resp pluginapi.MediaGalleryActionResponse) (viewsimage.ActionOutcome, error) {
 			return h.ApplyImageNativeActionOutcome(v, isGallery, resp)
 		},
-		SetLightboxOwned: newImageLightboxOwnerSync(c, resolveMedia),
+		SetLightboxOwned: newImageLightboxOwnerSync(c, resolveObject),
 		LocateInSession: func(sessionID, callID, mediaRef string) {
 			h.DispatchImageCardLocate(c, sessionID, callID, mediaRef)
 		},

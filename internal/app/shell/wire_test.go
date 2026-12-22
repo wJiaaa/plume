@@ -287,7 +287,7 @@ func TestPluginEngineRunnerAndSlashCommandsWiring(t *testing.T) {
 	res, err := runner.RunEngineTurn(context.Background(), "demo.plug", pluginapi.EngineTurnRequest{
 		TurnID: "t1", SessionID: "s1", EngineID: "e1", ModelID: "m1",
 		Text: "/compact", Action: "compact", ResetSession: true, SystemPromptAppend: "sys", Briefing: "brief",
-		Attachments: []pluginapi.MediaRef{{URI: "/tmp/a.png", MediaURI: "media://_session/a.png"}},
+		Attachments: []pluginapi.MediaRef{{URI: "/tmp/a.png", MediaURI: "media://s1/a.png"}},
 		MCPServers:  []pluginapi.EngineMCPServer{{Name: "host", URL: "http://127.0.0.1:9999"}},
 	}, func(ev pluginapi.EngineTurnEvent) {
 		gotEvents = append(gotEvents, ev)

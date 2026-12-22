@@ -1148,7 +1148,7 @@ func TestCollabSubsessionStartBackfillsApprovalScope(t *testing.T) {
 	reg := agent.NewRegistry()
 	bridge := agentbridge.New(reg, toolInvokerFunc(func(call pluginapi.ToolCall) {
 		got = append(got, call.ApprovalScope)
-	}), nil)
+	}), nil, nil)
 	bridge.SyncPluginTools("plume.browser", []pluginapi.ToolDef{{Name: "browser_open", Description: "open", InputSchema: json.RawMessage(`{"type":"object"}`)}})
 	nextToolCall := func() string {
 		t.Helper()

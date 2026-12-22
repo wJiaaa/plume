@@ -146,7 +146,7 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		}
 	}
 
-	// 3. 图片多模态回传：校验真实 magic bytes 与像素上限，优先无损落盘 session-media/ 避免数 MB base64 落库。
+	// 3. 图片多模态回传：校验真实 magic bytes 与像素上限，优先无损落盘 <DataDir>/media/blobs/ 避免数 MB base64 落库。
 	if mt := supportedVisionImageMIME(ext); mt != "" {
 		if info.Size() > readMaxImageBytes {
 			return agent.ToolOutput{
@@ -169,7 +169,7 @@ func (readTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.R
 		MarkFileRead(tc.Scope.DataDir, tc.SessionID, abs, false, false)
 		imgBlock := llm.Content{Type: "image", MediaType: detected, Name: filepath.Base(abs)}
 		if tc != nil && strings.TrimSpace(tc.Scope.DataDir) != "" {
-			if relPath, optMT, _, saveErr := llm.SaveMediaAsset(filepath.Join(tc.Scope.DataDir, "session-media"), filepath.Base(abs), raw, detected); saveErr == nil && relPath != "" {
+			if relPath, optMT, _, saveErr := llm.SaveMediaAsset(llm.MediaRoot(tc.Scope.DataDir), filepath.Base(abs), raw, detected); saveErr == nil && relPath != "" {
 				imgBlock.MediaType, imgBlock.Path = optMT, relPath
 			}
 		}

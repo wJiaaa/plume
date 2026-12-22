@@ -56,7 +56,7 @@ func MediaInlineThumbBitmapState(a *state.App, relOrAbsPath, dataB64, mediaType 
 		maxSide = MediaThumbCardMax
 	}
 	p := strings.TrimSpace(relOrAbsPath)
-	// 1. session-media 相对路径优先复用统一多级缩略图缓存（含内存兜底直出）。
+	// 1. 托管媒体单段对象 ID 优先复用统一多级缩略图缓存（含内存兜底直出）。
 	if p != "" && !filepath.IsAbs(p) && !isSVGMedia(mediaType, p) {
 		if bmp, isLoading := newView(a).mediaThumbBitmapState(p, maxSide); bmp != nil || isLoading {
 			return bitmapImageSource(bmp), isLoading
@@ -80,7 +80,7 @@ func MediaInlineThumbBitmapState(a *state.App, relOrAbsPath, dataB64, mediaType 
 		return nil, false
 	}
 
-	mediaDir := filepath.Join(a.DataDir, "session-media")
+	mediaDir := llm.MediaRoot(a.DataDir)
 	decodeTask := func() (*ui.Bitmap, error) {
 		raw, err := loadRawMediaForThumb(mediaDir, p, dataB64)
 		if err != nil || len(raw) == 0 {
@@ -126,7 +126,7 @@ func resolveInlineSVGState(a *state.App, key, path, dataB64 string) (ui.ImageSou
 		entry = &state.MarkdownImageEntry{}
 		a.Composer.MarkdownImages.Entries[key] = entry
 	}
-	mediaDir := filepath.Join(a.DataDir, "session-media")
+	mediaDir := llm.MediaRoot(a.DataDir)
 	parseTask := func() (*ui.SVG, error) {
 		raw, err := loadRawMediaForThumb(mediaDir, path, dataB64)
 		if err != nil || len(raw) == 0 {
@@ -184,11 +184,18 @@ func inlineMediaCacheKey(path, dataB64 string, maxSide int) string {
 
 func loadRawMediaForThumb(mediaDir, path, dataB64 string) ([]byte, error) {
 	if path != "" {
-		target := path
-		if !filepath.IsAbs(target) && mediaDir != "" {
-			target = filepath.Join(mediaDir, filepath.Base(path))
+		var (
+			target string
+			info   os.FileInfo
+			err    error
+		)
+		if filepath.IsAbs(path) {
+			target = filepath.Clean(path)
+			info, err = os.Stat(target)
+		} else {
+			target, info, err = llm.ResolveMediaBlobPath(mediaDir, path)
 		}
-		if info, err := os.Stat(target); err == nil && info.Mode().IsRegular() && info.Size() <= llm.WireImageMaxSourceBytes {
+		if err == nil && info.Mode().IsRegular() && info.Size() <= llm.WireImageMaxSourceBytes {
 			if raw, rerr := os.ReadFile(target); rerr == nil && len(raw) > 0 {
 				return raw, nil
 			}
@@ -204,10 +211,12 @@ func isSVGMedia(mediaType, path string) bool {
 	return strings.Contains(strings.ToLower(mediaType), "svg") || strings.EqualFold(filepath.Ext(path), ".svg")
 }
 
-// loadOrGenerateDiskThumb 后台按需加载磁盘缩略图；若缺失（如老会话或 tool_read 刚落盘图）则现场安全降采样并补写 thumbs/。
-func loadOrGenerateDiskThumb(mediaDir, relPath string, maxSide int) (*ui.Bitmap, error) {
-	base := filepath.Base(relPath)
-	thumbPath := MediaThumbPath(mediaDir, base, maxSide)
+// loadOrGenerateDiskThumb 后台按需加载磁盘缩略图；若缺失（如首次渲染的插件截图或 tool_read 落盘图）则从 blobs/ 现场降采样并补写 thumbs/。
+func loadOrGenerateDiskThumb(mediaDir, objectID string, maxSide int) (*ui.Bitmap, error) {
+	if !llm.IsSafeMediaObjectID(objectID) {
+		return nil, os.ErrPermission
+	}
+	thumbPath := MediaThumbPath(mediaDir, objectID, maxSide)
 	if thumbPath != "" {
 		if raw, err := os.ReadFile(thumbPath); err == nil && len(raw) > 0 && llm.IsImageDimensionsSafe(raw) {
 			if bmp, decErr := ui.DecodeBitmapScaled(raw, maxSide); decErr == nil && bmp != nil {
@@ -215,7 +224,10 @@ func loadOrGenerateDiskThumb(mediaDir, relPath string, maxSide int) (*ui.Bitmap,
 			}
 		}
 	}
-	origPath := filepath.Join(mediaDir, base)
+	origPath, _, err := llm.ResolveMediaBlobPath(mediaDir, objectID)
+	if err != nil {
+		return nil, err
+	}
 	raw, err := os.ReadFile(origPath)
 	if err != nil {
 		return nil, err
@@ -223,7 +235,7 @@ func loadOrGenerateDiskThumb(mediaDir, relPath string, maxSide int) (*ui.Bitmap,
 	if !llm.IsImageDimensionsSafe(raw) {
 		return nil, os.ErrInvalid
 	}
-	if thumbPath != "" && !strings.EqualFold(filepath.Ext(base), ".gif") {
+	if thumbPath != "" && !strings.EqualFold(filepath.Ext(objectID), ".gif") {
 		if src, _, decErr := image.Decode(bytes.NewReader(raw)); decErr == nil {
 			resized := scaleImageMaxSide(src, maxSide)
 			var buf bytes.Buffer
@@ -250,14 +262,16 @@ func (a *view) finishMediaBitmapLoad(key string, bmp *ui.Bitmap, err error) {
 
 // mediaBitmapState 查询原图 LRU 缓存（供灯箱等需要全分辨率原图的场景）；未命中时由受限后台池异步读盘解码。
 func (a *view) mediaBitmapState(relOrAbs string) (bmp *ui.Bitmap, loading bool) {
-	if relOrAbs == "" {
+	trimmed := strings.TrimSpace(relOrAbs)
+	if trimmed == "" {
 		return nil, false
 	}
-	key := filepath.Base(relOrAbs)
-	filePath := filepath.Join(a.mediaDir(), key)
-	if filepath.IsAbs(relOrAbs) {
-		key = filepath.Clean(relOrAbs)
-		filePath = key
+	isAbs := filepath.IsAbs(trimmed)
+	key := trimmed
+	if isAbs {
+		key = filepath.Clean(trimmed)
+	} else if !llm.IsSafeMediaObjectID(trimmed) {
+		return nil, false
 	}
 	if cached, ok := a.app.Composer.MediaBitmaps.Get(key); ok {
 		return cached, false
@@ -265,8 +279,20 @@ func (a *view) mediaBitmapState(relOrAbs string) (bmp *ui.Bitmap, loading bool) 
 	if a.app.Composer.MediaBitmaps.Failed[key] {
 		return nil, false
 	}
+	mediaRoot := a.mediaDir()
+	readRaw := func() ([]byte, error) {
+		target := key
+		if !isAbs {
+			resolved, _, err := llm.ResolveMediaBlobPath(mediaRoot, key)
+			if err != nil {
+				return nil, err
+			}
+			target = resolved
+		}
+		return os.ReadFile(target)
+	}
 	if !a.app.RT.HasDispatch() {
-		raw, err := os.ReadFile(filePath)
+		raw, err := readRaw()
 		if err != nil || !llm.IsImageDimensionsSafe(raw) {
 			if err == nil {
 				err = os.ErrInvalid
@@ -283,7 +309,7 @@ func (a *view) mediaBitmapState(relOrAbs string) (bmp *ui.Bitmap, loading bool) 
 		a.app.Composer.MediaBitmaps.Loading[key] = true
 		update := a.app.RT.Dispatch
 		runMediaDecodeJob(a.app.RT, func() {
-			raw, err := os.ReadFile(filePath)
+			raw, err := readRaw()
 			var decoded *ui.Bitmap
 			if err == nil {
 				if !llm.IsImageDimensionsSafe(raw) {
@@ -304,15 +330,18 @@ func (a *view) mediaBitmapState(relOrAbs string) (bmp *ui.Bitmap, loading bool) 
 // mediaThumbBitmapState 优先命中目标档位缩略图；未命中时立即以内存中已有的其他档位缩略图或原图兜底直出（0ms 无灰框），
 // 同时规避 Generating 竞态，并在后台工作池按需加载或降采样生成目标缩略图。
 func (a *view) mediaThumbBitmapState(relPath string, maxSide int) (bmp *ui.Bitmap, loading bool) {
-	if relPath == "" {
+	trimmed := strings.TrimSpace(relPath)
+	if trimmed == "" {
 		return nil, false
 	}
-	if filepath.IsAbs(relPath) || strings.EqualFold(filepath.Ext(relPath), ".gif") || a.app.DataDir == "" {
-		return a.mediaBitmapState(relPath)
+	if filepath.IsAbs(trimmed) || strings.EqualFold(filepath.Ext(trimmed), ".gif") || a.app.DataDir == "" {
+		return a.mediaBitmapState(trimmed)
+	}
+	if !llm.IsSafeMediaObjectID(trimmed) {
+		return nil, false
 	}
 	dir := a.mediaDir()
-	base := filepath.Base(relPath)
-	thumb := MediaThumbPath(dir, base, maxSide)
+	thumb := MediaThumbPath(dir, trimmed, maxSide)
 	if thumb != "" {
 		if cached, ok := a.app.Composer.MediaBitmaps.Get(thumb); ok {
 			return cached, false
@@ -320,10 +349,10 @@ func (a *view) mediaThumbBitmapState(relPath string, maxSide int) (bmp *ui.Bitma
 	}
 	var fallback *ui.Bitmap
 	for _, cand := range []string{
-		MediaThumbPath(dir, base, MediaThumbLargeMax),
-		MediaThumbPath(dir, base, MediaThumbCardMax),
-		MediaThumbPath(dir, base, MediaThumbSmallMax),
-		base,
+		MediaThumbPath(dir, trimmed, MediaThumbLargeMax),
+		MediaThumbPath(dir, trimmed, MediaThumbCardMax),
+		MediaThumbPath(dir, trimmed, MediaThumbSmallMax),
+		trimmed,
 	} {
 		if cand == "" || cand == thumb {
 			continue
@@ -333,17 +362,17 @@ func (a *view) mediaThumbBitmapState(relPath string, maxSide int) (bmp *ui.Bitma
 			break
 		}
 	}
-	if a.app.Composer.MediaBitmaps.Generating != nil && a.app.Composer.MediaBitmaps.Generating[base] {
+	if a.app.Composer.MediaBitmaps.Generating != nil && a.app.Composer.MediaBitmaps.Generating[trimmed] {
 		return fallback, fallback == nil
 	}
 	if thumb == "" || a.app.Composer.MediaBitmaps.Failed[thumb] {
 		if fallback != nil {
 			return fallback, false
 		}
-		return a.mediaBitmapState(relPath)
+		return a.mediaBitmapState(trimmed)
 	}
 	if !a.app.RT.HasDispatch() {
-		decoded, err := loadOrGenerateDiskThumb(dir, base, maxSide)
+		decoded, err := loadOrGenerateDiskThumb(dir, trimmed, maxSide)
 		a.finishMediaBitmapLoad(thumb, decoded, err)
 		if decoded != nil {
 			return decoded, false
@@ -351,14 +380,14 @@ func (a *view) mediaThumbBitmapState(relPath string, maxSide int) (bmp *ui.Bitma
 		if fallback != nil {
 			return fallback, false
 		}
-		return a.mediaBitmapState(relPath)
+		return a.mediaBitmapState(trimmed)
 	}
 	a.app.Composer.MediaBitmaps.Init()
 	if !a.app.Composer.MediaBitmaps.Loading[thumb] {
 		a.app.Composer.MediaBitmaps.Loading[thumb] = true
 		update := a.app.RT.Dispatch
 		runMediaDecodeJob(a.app.RT, func() {
-			decoded, err := loadOrGenerateDiskThumb(dir, base, maxSide)
+			decoded, err := loadOrGenerateDiskThumb(dir, trimmed, maxSide)
 			update(func() {
 				a.finishMediaBitmapLoad(thumb, decoded, err)
 			})

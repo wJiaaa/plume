@@ -390,7 +390,7 @@ func (d *Desktop) GenerateImage(ctx context.Context, req media.ModelImageRequest
 	}); err != nil || client == nil {
 		return media.ModelImageResponse{}, cmp.Or(err, ErrNoImageModelConfigured)
 	}
-	mediaStore := sessionops.PluginMediaStore{DataDir: d.dataDir}
+	mediaStore := sessionops.PluginMediaStore{DataDir: d.dataDir, Store: d.store}
 	return media.ExecuteImageGeneration(ctx, req, client, baseURL, apiKey, modelID, sessionops.ImageGenMediaSessionID, mediaStore)
 }
 

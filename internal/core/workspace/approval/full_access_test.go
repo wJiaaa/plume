@@ -280,21 +280,21 @@ func TestFullAccessWorkspaceDotEnvAndIsolatedPlumeHome(t *testing.T) {
 		requireBashBlocked(t, EvaluateBash(scope, dangerCmd, PermissionAuto, false, false, ""), "PermissionAuto 危险 PLUME_MYGO_HOME 命令 "+dangerCmd)
 	}
 
-	// 6. <dataDir>/session-media 非破坏性查看/拷出复合命令：
+	// 6. <dataDir>/media 非破坏性查看/拷出复合命令：
 	// PermissionFull 和 PermissionAuto 下直接放行（日常操作，不出审批卡）；
 	// 破坏性 rm/mv：完全访问直接执行，帮我批准自动拦下，请求批准强制人工确认且禁永久授权。
-	mediaDir := filepath.Join(dataDir, "session-media", "wire")
+	mediaDir := filepath.Join(dataDir, "media", "blobs")
 	if err := os.MkdirAll(mediaDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
 	mediaCopyCmd := "ls -lt " + mediaDir + "/*.png | head -3; latest=$(ls -t " + mediaDir + "/*.png | head -1); cp \"$latest\" " + filepath.Join(ws, "out.png")
 	if dec := EvaluateBash(scope, mediaCopyCmd, PermissionFull, false, false, ""); dec.Denied || dec.NeedAsk || dec.MustAskHuman {
-		t.Fatalf("PermissionFull 下从 session-media 只读拷出截图应直接静默放行，实际=%+v", dec)
+		t.Fatalf("PermissionFull 下从 media 只读拷出截图应直接静默放行，实际=%+v", dec)
 	}
-	requireBashAllowed(t, EvaluateBash(scope, mediaCopyCmd, PermissionAuto, false, false, ""), "PermissionAuto 下从 session-media 拷出截图")
+	requireBashAllowed(t, EvaluateBash(scope, mediaCopyCmd, PermissionAuto, false, false, ""), "PermissionAuto 下从 media 拷出截图")
 	rmMediaCmd := "rm -rf " + mediaDir
 	for _, perm := range []PermissionMode{PermissionAsk, PermissionAuto, PermissionFull} {
-		requireBashRedline(t, EvaluateBash(scope, rmMediaCmd, perm, false, false, ""), perm, "删除 session-media")
+		requireBashRedline(t, EvaluateBash(scope, rmMediaCmd, perm, false, false, ""), perm, "删除 media")
 	}
 }
 

@@ -134,7 +134,7 @@ func boolToFloat32(b bool) float32 {
 }
 
 func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
-	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir}
+	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: a.RT.Data.Store}
 	a.screenHost = screenhost.New(screenhost.Config{
 		UsePointerCursor: func() bool {
 			a.Signals.Watch(kit.DomainSettings)
@@ -144,8 +144,8 @@ func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
 		SaveMedia: func(ctx context.Context, mime string, data []byte) (string, error) {
 			return mediaStore.Save(ctx, sessionops.ScreenCaptureMediaSessionID, mime, data)
 		},
-		ReadMedia: func(_ context.Context, mediaRef string) (string, []byte, error) {
-			absPath, mimeType, err := mediaStore.ResolveMediaFile(mediaRef)
+		ReadMedia: func(ctx context.Context, mediaRef string) (string, []byte, error) {
+			absPath, mimeType, err := mediaStore.ResolveAuthorizedMediaFile(ctx, a.RT.CurrentSessionID(), mediaRef)
 			if err != nil {
 				return "", nil, err
 			}

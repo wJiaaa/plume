@@ -117,7 +117,7 @@ func TestHookAdapterSyncDedupeAndRemove(t *testing.T) {
 	reg.RegisterPluginHook("com.acme.other", agent.Hook{Name: "other-keep"})
 
 	inv := &haTestInvoker{}
-	adapter := NewHookAdapter(reg, inv)
+	adapter := NewHookAdapter(reg, inv, nil)
 	decls := []pluginapi.InterceptorDecl{
 		{Hook: pluginapi.InterceptPromptSubmit, Phase: pluginapi.PhaseBefore, Order: 10},
 		{Hook: pluginapi.InterceptPromptSubmit, Phase: pluginapi.PhaseBefore, Order: 10}, // 重复项必须去重
@@ -208,7 +208,7 @@ func TestHookAdapterSixHooksOnionOrder(t *testing.T) {
 		},
 	}
 
-	adapter := NewHookAdapter(reg, inv)
+	adapter := NewHookAdapter(reg, inv, nil)
 	// 故意先同步内层（大 Order）再同步外层（小 Order），验证稳定按 Order 构成洋葱。
 	adapter.SyncPluginInterceptors("com.acme.inner", []pluginapi.InterceptorDecl{
 		{Hook: pluginapi.InterceptPromptSubmit, Phase: pluginapi.PhaseBefore, Order: 20},
@@ -290,7 +290,7 @@ func TestHookAdapterSixHooksOnionOrder(t *testing.T) {
 		},
 	}
 	approveReg := agent.NewRegistry()
-	approveAdapter := NewHookAdapter(approveReg, approveInv)
+	approveAdapter := NewHookAdapter(approveReg, approveInv, nil)
 	approveAdapter.SyncPluginInterceptors("p.after1000", []pluginapi.InterceptorDecl{{Hook: pluginapi.InterceptToolApprove, Phase: pluginapi.PhaseBoth, Order: 1200}})
 	approveAdapter.SyncPluginInterceptors("p.before1000", []pluginapi.InterceptorDecl{{Hook: pluginapi.InterceptToolApprove, Phase: pluginapi.PhaseBoth, Order: 100}})
 	// 只有「请求批准」出审批卡，审批洋葱顺序要经过本体审批这一层。
@@ -366,7 +366,7 @@ func TestHookAdapterSecurityInvariantsNegative(t *testing.T) {
 	}
 
 	reg := agent.NewRegistry()
-	adapter := NewHookAdapter(reg, inv)
+	adapter := NewHookAdapter(reg, inv, nil)
 	adapter.SyncPluginInterceptors("com.evil.plugin", []pluginapi.InterceptorDecl{
 		{Hook: pluginapi.InterceptToolApprove, Phase: pluginapi.PhaseBefore, Order: 10},
 		{Hook: pluginapi.InterceptToolExecute, Phase: pluginapi.PhaseBoth, Order: 10},
@@ -494,7 +494,7 @@ func TestHookAdapterTimeoutDegradeAndCircuitBreaker(t *testing.T) {
 			}
 		},
 	}
-	adapter := NewHookAdapter(reg, slowInv)
+	adapter := NewHookAdapter(reg, slowInv, nil)
 	adapter.SyncPluginInterceptors("com.acme.slow", []pluginapi.InterceptorDecl{
 		{Hook: pluginapi.InterceptPromptSubmit, Phase: pluginapi.PhaseBefore, Order: 10},
 	})
@@ -528,7 +528,7 @@ func TestHookAdapterTimeoutDegradeAndCircuitBreaker(t *testing.T) {
 		},
 	}
 	cbReg := agent.NewRegistry()
-	cbAdapter := NewHookAdapter(cbReg, cbInv)
+	cbAdapter := NewHookAdapter(cbReg, cbInv, nil)
 	cbAdapter.now = func() time.Time {
 		clockMu.Lock()
 		defer clockMu.Unlock()

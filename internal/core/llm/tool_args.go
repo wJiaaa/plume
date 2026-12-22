@@ -11,7 +11,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/atomicfile"
@@ -132,7 +131,7 @@ func ResolveWireImageBase64(part Content, mediaDir string) (mediaType string, da
 	return ResolveWireImageBase64Budget(part, mediaDir, 1)
 }
 
-// ResolveWireImageBase64Budget 读取图片源（磁盘或内联 base64），按批次预算动态优化并缓存到 session-media/wire/，严禁超限静默吞图。
+// ResolveWireImageBase64Budget 读取图片源（磁盘或内联 base64），按批次预算动态优化并缓存到 <mediaDir>/wire/，严禁超限静默吞图。
 func ResolveWireImageBase64Budget(part Content, mediaDir string, batchCount int) (mediaType string, data string, err error) {
 	prof := DefaultWireImageProfile(batchCount)
 	var raw []byte
@@ -148,11 +147,20 @@ func ResolveWireImageBase64Budget(part Content, mediaDir string, batchCount int)
 		}
 		raw = decoded
 	} else if part.Path != "" && mediaDir != "" {
-		imgPath := part.Path
-		if !filepath.IsAbs(imgPath) {
-			imgPath = filepath.Join(mediaDir, filepath.Base(part.Path))
+		var (
+			imgPath string
+			info    os.FileInfo
+			statErr error
+		)
+		if filepath.IsAbs(part.Path) {
+			imgPath = filepath.Clean(part.Path)
+			info, statErr = os.Stat(imgPath)
+		} else {
+			if !IsSafeMediaObjectID(part.Path) {
+				return "", "", nil
+			}
+			imgPath, info, statErr = ResolveMediaBlobPath(mediaDir, part.Path)
 		}
-		info, statErr := os.Stat(imgPath)
 		if statErr != nil {
 			if errors.Is(statErr, os.ErrNotExist) {
 				return "", "", nil
@@ -180,7 +188,7 @@ func ResolveWireImageBase64Budget(part Content, mediaDir string, batchCount int)
 	var cachePrefix string
 	if strings.TrimSpace(mediaDir) != "" {
 		sum := sha256.Sum256(raw)
-		cachePrefix = filepath.Join(mediaDir, "wire", fmt.Sprintf("%s-%d-%d", hex.EncodeToString(sum[:16]), prof.MaxSide, prof.TargetBytes/1024))
+		cachePrefix = filepath.Join(MediaWireDir(mediaDir), fmt.Sprintf("%s-%d-%d", hex.EncodeToString(sum[:16]), prof.MaxSide, prof.TargetBytes/1024))
 		for _, cand := range []struct{ ext, mt string }{
 			{".png", "image/png"}, {".jpg", "image/jpeg"}, {".webp", "image/webp"}, {".gif", "image/gif"},
 		} {
@@ -195,13 +203,14 @@ func ResolveWireImageBase64Budget(part Content, mediaDir string, batchCount int)
 	}
 	if cachePrefix != "" {
 		if ext := extForImageMIME(optMT, ""); ext != "" {
-			_ = writeFileAtomicSimple(cachePrefix+ext, optBytes, 0o600) // 缓存写入失败不阻断发包。
+			// 缓存写入失败不阻断发包。
+			_ = writeWireCacheAtomic(cachePrefix+ext, optBytes)
 		}
 	}
 	return optMT, base64.StdEncoding.EncodeToString(optBytes), nil
 }
 
-// SaveMediaAsset 将图片字节做本地无损优化后按内容哈希原子落盘进 mediaDir（session-media/），返回相对文件名与归一化 MIME。
+// SaveMediaAsset 将图片字节做本地无损优化后按内容哈希原子落盘进 <mediaDir>/blobs/，返回单段对象 ID 与归一化 MIME。
 func SaveMediaAsset(mediaDir, name string, raw []byte, mediaType string) (relPath, outMediaType string, downsampled bool, err error) {
 	if strings.TrimSpace(mediaDir) == "" {
 		return "", "", false, errors.New("mediaDir is empty")
@@ -214,28 +223,14 @@ func SaveMediaAsset(mediaDir, name string, raw []byte, mediaType string) (relPat
 	if ext == "" {
 		return "", "", false, fmt.Errorf("unsupported image media type: %s", mt)
 	}
-	if err := os.MkdirAll(mediaDir, 0o700); err != nil {
+	objectID, _, err := WriteMediaBlobAtomic(mediaDir, ext, opt)
+	if err != nil {
 		return "", "", false, err
 	}
-	sum := sha256.Sum256(opt)
-	filename := hex.EncodeToString(sum[:16]) + ext
-	dst := filepath.Join(mediaDir, filename)
-	if _, statErr := os.Stat(dst); statErr != nil {
-		if wErr := writeFileAtomicSimple(dst, opt, 0o600); wErr != nil {
-			return "", "", false, wErr
-		}
-	} else {
-		now := time.Now()
-		if cErr := os.Chtimes(dst, now, now); cErr != nil {
-			if wErr := writeFileAtomicSimple(dst, opt, 0o600); wErr != nil {
-				return "", "", false, wErr
-			}
-		}
-	}
-	return filename, mt, ds, nil
+	return objectID, mt, ds, nil
 }
 
-func writeFileAtomicSimple(dst string, data []byte, _ os.FileMode) error {
+func writeWireCacheAtomic(dst string, data []byte) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return err
 	}

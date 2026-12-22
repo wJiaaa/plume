@@ -111,10 +111,12 @@ func TestMediaAuthHandlersAndResolvePaths(t *testing.T) {
 		t.Fatalf("unauthorized ref must yield nil paths, got %v", denied)
 	}
 
-	raw, err := HandleValidateAttach("sess-a", json.RawMessage(`{"mediaRefs":["media://a.png","media://_session/doc.pdf"]}`))
+	raw, err := HandleValidateAttach("sess-a", json.RawMessage(`{"mediaRefs":["media://a.png","media://_imagegen/gen.png"]}`))
 	if err != nil || !json.Valid(raw) {
 		t.Fatalf("HandleValidateAttach failed: %s err=%v", raw, err)
 	}
+	_, err = HandleValidateAttach("sess-a", json.RawMessage(`{"mediaRefs":["media://_session/doc.pdf"]}`))
+	assertErrCode(t, err, pluginapi.CodePermissionDenied)
 	raw, err = HandleValidateClipboard("sess-a", json.RawMessage(`{"mediaRef":"media://_screencap/cap.png"}`))
 	if err != nil || !json.Valid(raw) {
 		t.Fatalf("HandleValidateClipboard failed: %s err=%v", raw, err)

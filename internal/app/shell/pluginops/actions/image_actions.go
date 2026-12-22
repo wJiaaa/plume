@@ -24,6 +24,7 @@ import (
 	"plume/internal/app/state/anim"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/commands"
+	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	opsimage "plume/internal/plugin/builtin/ops/image"
 	"plume/internal/plugin/runtime/capext/media"
@@ -167,6 +168,27 @@ func (h *Host) PushActionResultToast(ok bool, msg string) {
 	}
 }
 
+func (h *Host) sessionStoreSafe() *session.Store {
+	if h != nil && h.rt != nil && h.rt.Data != nil {
+		return h.rt.Data.Store
+	}
+	return nil
+}
+
+func (h *Host) sessionStoreOnUI() *session.Store {
+	if st := h.sessionStoreSafe(); st != nil {
+		return st
+	}
+	if h != nil && h.deps.App != nil && h.deps.App.RT != nil && h.deps.App.RT.Data != nil {
+		return h.deps.App.RT.Data.Store
+	}
+	return nil
+}
+
+func (h *Host) mediaStoreOnUI() sessionops.PluginMediaStore {
+	return sessionops.PluginMediaStore{DataDir: h.resolveDataDirOnUI(), Store: h.sessionStoreOnUI()}
+}
+
 // ApplyImageNativeActionOutcome 在 UI 主线程执行画廊与生图工具卡动作副作用（复制、附件草稿、改图直发、跳转会话与提示），
 // 并回报最终投递结果类别。
 func (h *Host) ApplyImageNativeActionOutcome(
@@ -178,9 +200,10 @@ func (h *Host) ApplyImageNativeActionOutcome(
 		return viewsimage.ActionOutcomeApplied, errors.New("host app unavailable")
 	}
 	callerSID := cmp.Or(strings.TrimSpace(v.SessionID), h.activeSessionIDOnUI())
-	dataDir := h.resolveDataDirOnUI()
+	store := h.mediaStoreOnUI()
+	workCtx := h.workCtx()
 	if copyRef := strings.TrimSpace(resp.CopyMediaRef); copyRef != "" {
-		if err := CopyAuthorizedDeviceMediaImageWithWriter(callerSID, dataDir, copyRef, h.deps.App.Host.WriteClipboardImage); err != nil {
+		if err := CopyAuthorizedDeviceMediaImageWithWriter(workCtx, callerSID, store, copyRef, h.deps.App.Host.WriteClipboardImage); err != nil {
 			h.pushToastOnUI(ui.Toast{Title: locales.LightboxCopyFailedToast(err.Error()), Type: "error"})
 			return viewsimage.ActionOutcomeApplied, err
 		}
@@ -191,8 +214,9 @@ func (h *Host) ApplyImageNativeActionOutcome(
 	switch {
 	case len(resp.AttachMediaRefs) > 0 || draftText != "":
 		targetSID := cmp.Or(openSID, callerSID)
-		store := sessionops.PluginMediaStore{DataDir: strings.TrimSpace(dataDir)}
-		attachPaths := media.ResolveAuthorizedAttachMediaPaths(targetSID, resp.AttachMediaRefs, store.ResolveMediaFile)
+		attachPaths := media.ResolveAuthorizedAttachMediaPaths(targetSID, resp.AttachMediaRefs, func(ref string) (string, string, error) {
+			return store.ResolveMediaFile(workCtx, ref)
+		})
 		if len(resp.AttachMediaRefs) > 0 && len(attachPaths) == 0 {
 			return viewsimage.ActionOutcomeApplied, errors.New("media reference unauthorized or unavailable")
 		}
@@ -290,8 +314,8 @@ func (h *Host) SaveAuthorizedDeviceMediaImage(v pluginsurface.View, mediaRef str
 	}
 	app := h.deps.App
 	callerSID := cmp.Or(strings.TrimSpace(v.SessionID), h.activeSessionIDOnUI())
-	store := sessionops.PluginMediaStore{DataDir: h.resolveDataDirOnUI()}
-	absPath, err := store.ResolveAuthorizedDeviceMediaFile(callerSID, mediaRef)
+	store := h.mediaStoreOnUI()
+	absPath, err := store.ResolveAuthorizedDeviceMediaFile(h.workCtx(), callerSID, mediaRef)
 	if err != nil {
 		return err
 	}
@@ -354,8 +378,8 @@ func (h *Host) RevealAuthorizedDeviceMediaImage(v pluginsurface.View, mediaRef s
 		return errors.New("host app unavailable")
 	}
 	callerSID := cmp.Or(strings.TrimSpace(v.SessionID), h.activeSessionIDOnUI())
-	store := sessionops.PluginMediaStore{DataDir: h.resolveDataDirOnUI()}
-	absPath, err := store.ResolveAuthorizedDeviceMediaFile(callerSID, mediaRef)
+	store := h.mediaStoreOnUI()
+	absPath, err := store.ResolveAuthorizedDeviceMediaFile(h.workCtx(), callerSID, mediaRef)
 	if err == nil {
 		_, err = os.Stat(absPath)
 	}
@@ -383,8 +407,9 @@ func (h *Host) CopyAuthorizedDeviceMediaImage(mediaRef string) error {
 		callerSID = strings.TrimSpace(rt.CurrentSessionID())
 	}
 	var (
-		writeImg func([]byte) error
-		dataDir  string
+		writeImg  func([]byte) error
+		dataDir   string
+		sessStore *session.Store
 	)
 	if rt != nil && rt.HasDispatch() {
 		ctx, cancel := context.WithTimeout(h.workCtx(), clipboardLookupTimeout)
@@ -392,6 +417,7 @@ func (h *Host) CopyAuthorizedDeviceMediaImage(mediaRef string) error {
 		if !rt.CallUI(ctx, func() {
 			writeImg = h.deps.App.Host.WriteClipboardImage
 			dataDir = h.resolveDataDirOnUI()
+			sessStore = h.sessionStoreOnUI()
 		}) {
 			return uiDispatchErr(ctx)
 		}
@@ -401,24 +427,28 @@ func (h *Host) CopyAuthorizedDeviceMediaImage(mediaRef string) error {
 		if dataDir == "" {
 			dataDir = h.resolveDataDirOnUI()
 		}
+		sessStore = h.sessionStoreOnUI()
 		if callerSID == "" {
 			callerSID = h.activeSessionIDOnUI()
 		}
 	}
-	return CopyAuthorizedDeviceMediaImageWithWriter(callerSID, dataDir, mediaRef, writeImg)
+	store := sessionops.PluginMediaStore{DataDir: dataDir, Store: sessStore}
+	return CopyAuthorizedDeviceMediaImageWithWriter(h.workCtx(), callerSID, store, mediaRef, writeImg)
 }
 
 // CopyAuthorizedDeviceMediaImageWithWriter 复用 sessionops 授权媒体解析与 16 MiB 有界读盘，
 // 将受权媒体转码为 PNG 后通过 writeImg 写入系统剪贴板。
 func CopyAuthorizedDeviceMediaImageWithWriter(
-	callerSID, dataDir, mediaRef string,
+	ctx context.Context,
+	callerSID string,
+	store sessionops.PluginMediaStore,
+	mediaRef string,
 	writeImg func([]byte) error,
 ) error {
 	if writeImg == nil {
 		return errors.New("clipboard image writer unavailable")
 	}
-	store := sessionops.PluginMediaStore{DataDir: dataDir}
-	absPath, err := store.ResolveAuthorizedDeviceMediaFile(callerSID, mediaRef)
+	absPath, err := store.ResolveAuthorizedDeviceMediaFile(ctx, callerSID, mediaRef)
 	if err != nil {
 		return err
 	}

@@ -66,18 +66,18 @@ func ExecuteImageGeneration(
 	if store == nil {
 		return ModelImageResponse{}, errors.New("media store unavailable")
 	}
-	sid := cmp.Or(strings.TrimSpace(req.SessionID), strings.TrimSpace(defaultSessionID))
+	callerSID := cmp.Or(strings.TrimSpace(req.SessionID), strings.TrimSpace(defaultSessionID))
 	inputImgs := make([]images.InputImage, 0, len(req.ReferenceMediaRefs))
 	for _, rawRef := range req.ReferenceMediaRefs {
 		ref := strings.TrimSpace(rawRef)
 		if ref == "" {
 			continue
 		}
-		_, fileName, err := ValidateAuthorizedMediaRef(sid, ref)
+		_, fileName, err := ValidateAuthorizedMediaRef(callerSID, ref)
 		if err != nil {
 			return ModelImageResponse{}, err
 		}
-		mt, data, err := store.Read(ctx, sid, ref)
+		mt, data, err := store.Read(ctx, callerSID, ref)
 		if err != nil {
 			return ModelImageResponse{}, err
 		}
@@ -106,10 +106,12 @@ func ExecuteImageGeneration(
 	if len(res.Images) == 0 {
 		return ModelImageResponse{}, errors.New("image generation returned no images")
 	}
+	// 生成图归属持久化 _imagegen 作用域，确保跨会话画廊查看/复制/另存及删除来源会话后均保持有效；
+	// 当工具结果落库到具体会话时，由 sessions.db media_refs 自动同步登记该会话引用。
 	out := make([]ImageResult, 0, len(res.Images))
 	for _, img := range res.Images {
 		mt := cmp.Or(strings.TrimSpace(img.MediaType), "image/png")
-		ref, saveErr := store.Save(ctx, sid, mt, img.Data)
+		ref, saveErr := store.Save(ctx, MediaNamespaceImageGen, mt, img.Data)
 		if saveErr != nil {
 			return ModelImageResponse{}, saveErr
 		}

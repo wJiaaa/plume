@@ -21,8 +21,6 @@ import (
 )
 
 const (
-	// SessionAttachmentMediaNamespace 是宿主向沙箱内插件只读暴露 `<DataDir>/session-media/<file>` 的默认命名空间。
-	SessionAttachmentMediaNamespace = "_session"
 	// MaxSystemPromptAppendBytes 是宿主向外部引擎透传的系统提示词增量字节上限。
 	MaxSystemPromptAppendBytes = 60 * 1024
 	// MaxBriefingBytes 是交接摘要的字节上限。
@@ -348,25 +346,20 @@ func TruncateUTF8ByBytes(s string, maxBytes int, suffix string) string {
 	return s[:cut] + suffix
 }
 
-// ResolveMediaRefs 将本轮图片与文件附件使用默认命名空间解析为标准 pluginapi.MediaRef 列表。
-func ResolveMediaRefs(mediaDir string, atts []llm.Content, refs []llm.FileAttachment) []pluginapi.MediaRef {
-	return ResolveMediaRefsWithNamespace(mediaDir, SessionAttachmentMediaNamespace, atts, refs)
-}
-
-// ResolveMediaRefsWithNamespace 将本轮图片与文件附件按指定媒体命名空间解析为标准 pluginapi.MediaRef 列表。
-func ResolveMediaRefsWithNamespace(mediaDir, mediaNamespace string, atts []llm.Content, refs []llm.FileAttachment) []pluginapi.MediaRef {
+// ResolveMediaRefs 将本轮图片与文件附件按当前会话作用域解析为标准 pluginapi.MediaRef 列表。
+func ResolveMediaRefs(mediaRoot, sessionID string, atts []llm.Content, refs []llm.FileAttachment) []pluginapi.MediaRef {
 	if len(atts) == 0 && len(refs) == 0 {
 		return nil
 	}
-	ns := cmp.Or(strings.TrimSpace(mediaNamespace), SessionAttachmentMediaNamespace)
-	cleanMediaDir := strings.TrimSpace(mediaDir)
-	if cleanMediaDir != "" {
-		cleanMediaDir = filepath.Clean(cleanMediaDir)
+	sid := strings.TrimSpace(sessionID)
+	cleanMediaRoot := strings.TrimSpace(mediaRoot)
+	if cleanMediaRoot != "" {
+		cleanMediaRoot = filepath.Clean(cleanMediaRoot)
 	}
 	seen := make(map[string]bool, len(atts)+len(refs))
 	out := make([]pluginapi.MediaRef, 0, len(atts)+len(refs))
 	for _, a := range atts {
-		uri, mediaURI := resolveAttachmentPaths(cleanMediaDir, ns, strings.TrimSpace(a.Path), strings.TrimSpace(a.SourcePath))
+		uri, mediaURI := resolveAttachmentPaths(cleanMediaRoot, sid, strings.TrimSpace(a.Path), strings.TrimSpace(a.SourcePath))
 		key := cmp.Or(mediaURI, uri)
 		if key == "" || seen[key] {
 			continue
@@ -375,7 +368,7 @@ func ResolveMediaRefsWithNamespace(mediaDir, mediaNamespace string, atts []llm.C
 		out = append(out, pluginapi.MediaRef{URI: uri, MediaURI: mediaURI, MimeType: a.MediaType, Alt: a.Name})
 	}
 	for _, f := range refs {
-		uri, mediaURI := resolveAttachmentPaths(cleanMediaDir, ns, strings.TrimSpace(f.Path), "")
+		uri, mediaURI := resolveAttachmentPaths(cleanMediaRoot, sid, strings.TrimSpace(f.Path), "")
 		key := cmp.Or(mediaURI, uri)
 		if key == "" || seen[key] {
 			continue
@@ -386,40 +379,27 @@ func ResolveMediaRefsWithNamespace(mediaDir, mediaNamespace string, atts []llm.C
 	return out
 }
 
-func resolveAttachmentPaths(mediaDir, mediaNamespace, rawPath, srcPath string) (uri, mediaURI string) {
+func resolveAttachmentPaths(mediaRoot, sessionID, rawPath, srcPath string) (uri, mediaURI string) {
 	if rawPath != "" {
-		if isBareSessionMediaFile(rawPath) {
-			mediaURI = "media://" + mediaNamespace + "/" + rawPath
-			if mediaDir != "" {
-				uri = filepath.Join(mediaDir, rawPath)
+		if objectID, ok := llm.ExtractManagedMediaObjectID(mediaRoot, rawPath); ok {
+			if sessionID != "" {
+				mediaURI = "media://" + sessionID + "/" + objectID
+			}
+			if filepath.IsAbs(rawPath) {
+				uri = filepath.Clean(rawPath)
+			} else if mediaRoot != "" {
+				uri = filepath.Join(llm.MediaBlobsDir(mediaRoot), objectID)
 			} else {
-				uri = cmp.Or(srcPath, rawPath)
+				uri = cmp.Or(srcPath, objectID)
 			}
 			return uri, mediaURI
 		}
-		uri = rawPath
-		if mediaDir != "" && filepath.IsAbs(rawPath) {
-			clean := filepath.Clean(rawPath)
-			if filepath.Dir(clean) == mediaDir && isBareSessionMediaFile(filepath.Base(clean)) {
-				mediaURI = "media://" + mediaNamespace + "/" + filepath.Base(clean)
-			}
-		}
-		return uri, mediaURI
+		return rawPath, ""
 	}
 	if srcPath != "" {
 		return srcPath, ""
 	}
 	return "", ""
-}
-
-func isBareSessionMediaFile(name string) bool {
-	if name == "" || name == "." || name == ".." || filepath.IsAbs(name) {
-		return false
-	}
-	if strings.ContainsAny(name, `/\`) {
-		return false
-	}
-	return filepath.Base(name) == name
 }
 
 // TrimContinueDuplicateUserMsg 在续跑场景下裁剪尾部与本次续跑文本重复的用户消息。

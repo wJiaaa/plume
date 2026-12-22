@@ -22,12 +22,17 @@ type CallBinder interface {
 	UnbindCall(callID string)
 }
 
+// MediaRefResolver 在插件工具结果入宿主边界校验 media:// 引用的跨会话授权与归属，
+// 校验通过后返回宿主内部规范化单段受管对象 ID（<hash>.<ext>）；未授权或不存在时返回错误。
+type MediaRefResolver func(ctx context.Context, sessionID, mediaRef string) (string, error)
+
 // Bridge 管理外部插件工具在 agent.Registry 中的动态同步、移除与热启停，全部导出方法并发安全。
 // 锁序约束：仅单向持 b.mu → reg.mu（Registry 调用 ToolFilter 时不持有 reg.mu，保证无死锁）。
 type Bridge struct {
-	reg     *agent.Registry
-	invoker ToolInvoker
-	binder  CallBinder
+	reg          *agent.Registry
+	invoker      ToolInvoker
+	binder       CallBinder
+	resolveMedia MediaRefResolver
 
 	mu             sync.RWMutex
 	plugins        map[string]map[string]*externalTool // pluginID -> qualifiedName -> active adapter
@@ -37,12 +42,14 @@ type Bridge struct {
 	removedPlugins map[string]bool                     // 经 RemovePluginTools 卸载停用的插件
 }
 
-// New 构造外部插件工具桥接管理器；reg、invoker 或 binder 为 nil 时各项操作均安全降级不 panic。
-func New(reg *agent.Registry, invoker ToolInvoker, binder CallBinder) *Bridge {
+// New 构造外部插件工具桥接管理器；reg、invoker 或 binder 为 nil 时各项操作均安全降级不 panic，
+// resolveMedia 为 nil 时工具结果中的 media:// 引用默认拒绝（fail-closed）并降级为纯文本说明。
+func New(reg *agent.Registry, invoker ToolInvoker, binder CallBinder, resolveMedia MediaRefResolver) *Bridge {
 	return &Bridge{
 		reg:            reg,
 		invoker:        invoker,
 		binder:         binder,
+		resolveMedia:   resolveMedia,
 		plugins:        make(map[string]map[string]*externalTool),
 		aliases:        make(map[string]string),
 		pluginAliases:  make(map[string][]string),

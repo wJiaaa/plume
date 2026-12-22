@@ -127,21 +127,34 @@ func TestMediaRefsAndGarbageCollectMedia(t *testing.T) {
 		Content: []llm.Content{{Type: "image", Path: "img-b.png", Name: "b.png"}},
 	})
 
-	mediaDir := filepath.Join(tmp, "session-media")
-	thumbsDir := filepath.Join(mediaDir, "thumbs")
-	if err := os.MkdirAll(thumbsDir, 0o755); err != nil {
+	mediaDir := llm.MediaRoot(tmp)
+	blobsDir := llm.MediaBlobsDir(mediaDir)
+	thumbsDir := llm.MediaThumbsDir(mediaDir)
+	wireDir := llm.MediaWireDir(mediaDir)
+	for _, d := range []string{blobsDir, thumbsDir, wireDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// 同时在持久化 _imagegen 作用域登记一张全局画廊图与 s1 共享：删除 s1 后画廊图不得被误删。
+	if err := store.RecordMediaRef(ctx, "_imagegen", "img-gallery.png", "image/png"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordMediaRef(ctx, s1.ID, "img-gallery.png", "image/png"); err != nil {
 		t.Fatal(err)
 	}
 	oldTime := time.Now().Add(-2 * time.Minute)
 	for _, f := range []string{
-		filepath.Join(mediaDir, "img-a.png"),
-		filepath.Join(mediaDir, "img-b.png"),
-		filepath.Join(mediaDir, "img-draft.png"),
-		filepath.Join(mediaDir, "img-orphan.png"),
+		filepath.Join(blobsDir, "img-a.png"),
+		filepath.Join(blobsDir, "img-b.png"),
+		filepath.Join(blobsDir, "img-gallery.png"),
+		filepath.Join(blobsDir, "img-draft.png"),
+		filepath.Join(blobsDir, "img-orphan.png"),
 		filepath.Join(thumbsDir, "img-a.800.jpg"),
 		filepath.Join(thumbsDir, "img-a.128.jpg"),
 		filepath.Join(thumbsDir, "img-b.800.jpg"),
 		filepath.Join(thumbsDir, "img-orphan.800.jpg"),
+		filepath.Join(wireDir, "img-orphan-800-512.jpg"),
 	} {
 		if err := os.WriteFile(f, []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
@@ -149,26 +162,33 @@ func TestMediaRefsAndGarbageCollectMedia(t *testing.T) {
 		_ = os.Chtimes(f, oldTime, oldTime)
 	}
 	// 刚粘贴的新文件（<60s）与原子写入中的 .plume-tmp-* 临时文件绝不可被并发 GC 误删。
-	freshPaste := filepath.Join(mediaDir, "img-fresh-paste.png")
+	freshPaste := filepath.Join(blobsDir, "img-fresh-paste.png")
 	tmpThumb := filepath.Join(thumbsDir, ".plume-tmp-in-flight")
 	_ = os.WriteFile(freshPaste, []byte("x"), 0o600)
 	_ = os.WriteFile(tmpThumb, []byte("x"), 0o600)
 
-	// 删除 s1（外键级联删除 s1 的 media_refs），再跑 GC（keepSet 保护草稿 img-draft.png）。
+	// 删除 s1（事务内原子清理 s1 的 media_refs，保留 _imagegen 持久化作用域），再跑 GC（keepSet 保护草稿 img-draft.png）。
 	if err := store.Delete(ctx, s1.ID); err != nil {
 		t.Fatal(err)
+	}
+	if hasS1, err := store.HasMediaRef(ctx, s1.ID, "img-gallery.png"); err != nil || hasS1 {
+		t.Fatalf("删除 s1 后 s1 作用域归属应被清空：has=%v err=%v", hasS1, err)
+	}
+	if hasGen, err := store.HasMediaRef(ctx, "_imagegen", "img-gallery.png"); err != nil || !hasGen {
+		t.Fatalf("删除 s1 后 _imagegen 持久化作用域归属必须保留：has=%v err=%v", hasGen, err)
 	}
 	removed, err := store.GarbageCollectMedia(ctx, mediaDir, map[string]bool{"img-draft.png": true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if removed != 5 { // img-a.png, img-a.800.jpg, img-a.128.jpg, img-orphan.png, img-orphan.800.jpg
-		t.Fatalf("应清理 5 个超过宽限期的孤儿原图/缩略图，got=%d", removed)
+	if removed != 6 { // img-a.png, img-a.800.jpg, img-a.128.jpg, img-orphan.png, img-orphan.800.jpg, img-orphan-800-512.jpg
+		t.Fatalf("应清理 6 个超过宽限期的孤儿原图/缩略图/wire 缓存，got=%d", removed)
 	}
 	for _, mustExist := range []string{
-		filepath.Join(mediaDir, "img-b.png"),
+		filepath.Join(blobsDir, "img-b.png"),
+		filepath.Join(blobsDir, "img-gallery.png"),
 		filepath.Join(thumbsDir, "img-b.800.jpg"),
-		filepath.Join(mediaDir, "img-draft.png"),
+		filepath.Join(blobsDir, "img-draft.png"),
 		freshPaste,
 		tmpThumb,
 	} {
@@ -191,11 +211,12 @@ func TestMediaRefsAndGarbageCollectMedia(t *testing.T) {
 		t.Fatalf("导出库应完整保留 media_refs，got=%+v err=%v", refs, err)
 	}
 	for _, mustGone := range []string{
-		filepath.Join(mediaDir, "img-a.png"),
+		filepath.Join(blobsDir, "img-a.png"),
 		filepath.Join(thumbsDir, "img-a.800.jpg"),
 		filepath.Join(thumbsDir, "img-a.128.jpg"),
-		filepath.Join(mediaDir, "img-orphan.png"),
+		filepath.Join(blobsDir, "img-orphan.png"),
 		filepath.Join(thumbsDir, "img-orphan.800.jpg"),
+		filepath.Join(wireDir, "img-orphan-800-512.jpg"),
 	} {
 		if _, err := os.Stat(mustGone); !os.IsNotExist(err) {
 			t.Fatalf("孤儿媒体/缩略图应被清理：%s", mustGone)
@@ -258,16 +279,17 @@ func TestGarbageCollectMediaProtectsImportedFileAttachmentsAndQueueFileRefs(t *t
 	}
 	defer store.Close()
 
-	mediaDir := filepath.Join(tmp, "session-media")
-	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+	mediaDir := llm.MediaRoot(tmp)
+	blobsDir := llm.MediaBlobsDir(mediaDir)
+	if err := os.MkdirAll(blobsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	oldTime := time.Now().Add(-5 * time.Minute)
-	msgCopy := filepath.Join(mediaDir, "imported-msg.pdf")
-	queuePathCopy := filepath.Join(mediaDir, "imported-queue.txt")
-	queueURICopy := filepath.Join(mediaDir, "imported-uri.log")
-	orphanFile := filepath.Join(mediaDir, "orphan-doc.txt")
-	for _, f := range []string{msgCopy, queuePathCopy, queueURICopy, orphanFile} {
+	msgCopy := filepath.Join(blobsDir, "imported-msg.pdf")
+	queuePathCopy := filepath.Join(blobsDir, "imported-queue.txt")
+	queueIDCopy := filepath.Join(blobsDir, "imported-id.log")
+	orphanFile := filepath.Join(blobsDir, "orphan-doc.txt")
+	for _, f := range []string{msgCopy, queuePathCopy, queueIDCopy, orphanFile} {
 		if err := os.WriteFile(f, []byte("payload"), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -292,19 +314,19 @@ func TestGarbageCollectMediaProtectsImportedFileAttachmentsAndQueueFileRefs(t *t
 		Text: "follow up",
 		FileRefs: []llm.FileAttachment{
 			{Name: "note.txt", Path: queuePathCopy, Kind: "text"},
-			{Name: "app.log", Path: "media://_session/imported-uri.log", Kind: "text"},
+			{Name: "app.log", Path: "imported-id.log", Kind: "text"},
 		},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// GC 必须保留消息 Attachments 与队列 FileRefs 指向的 session-media 副本，仅清理孤儿文件。
+	// GC 必须保留消息 Attachments 与队列 FileRefs 指向的托管 blobs 副本，仅清理孤儿文件。
 	removed, err := store.GarbageCollectMedia(ctx, mediaDir, nil)
 	if err != nil || removed != 1 {
 		t.Fatalf("应仅删除 1 个孤儿文件，got removed=%d err=%v", removed, err)
 	}
-	for _, mustKeep := range []string{msgCopy, queuePathCopy, queueURICopy} {
+	for _, mustKeep := range []string{msgCopy, queuePathCopy, queueIDCopy} {
 		if _, err := os.Stat(mustKeep); err != nil {
 			t.Fatalf("仍在引用中的导入普通附件副本不得被 GC 误删：%s err=%v", mustKeep, err)
 		}

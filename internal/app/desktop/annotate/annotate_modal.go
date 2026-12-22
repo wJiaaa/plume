@@ -19,6 +19,7 @@ import (
 	_ "golang.org/x/image/webp"
 
 	"plume/internal/app/desktop/media"
+	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/ui/atoms/action"
@@ -342,7 +343,10 @@ func readSourceImage(h *Host, srcPath string) ([]byte, string, error) {
 	if h != nil && h.MediaDir != nil {
 		mediaDir = h.MediaDir()
 	}
-	full := filepath.Join(mediaDir, filepath.Base(s))
+	full, _, err := llm.ResolveMediaBlobPath(mediaDir, s)
+	if err != nil {
+		return nil, "", err
+	}
 	raw, err := os.ReadFile(full)
 	return raw, full, err
 }

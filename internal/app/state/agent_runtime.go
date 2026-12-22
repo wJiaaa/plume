@@ -4,7 +4,6 @@ package state
 import (
 	"context"
 	"log"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -418,7 +417,7 @@ func NewRuntime(opts RuntimeOptions) *Runtime {
 	}
 	if opts.Store != nil && opts.DataDir != "" {
 		store := opts.Store
-		mediaDir := filepath.Join(opts.DataDir, "session-media")
+		mediaDir := llm.MediaRoot(opts.DataDir)
 		data.MediaGC = actor.NewLatestWorker[map[string]bool](func(keep map[string]bool) {
 			if _, err := store.GarbageCollectMedia(context.Background(), mediaDir, keep); err != nil {
 				log.Printf("plume: media gc failed: %v", err)

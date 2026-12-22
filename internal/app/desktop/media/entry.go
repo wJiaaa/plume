@@ -60,7 +60,7 @@ func SaveImageAttachment(a *state.App, name string, raw []byte, mediaType string
 	return newView(a).saveImageAttachment(name, raw, mediaType)
 }
 
-// CopyMediaImageToClipboard 读取 session-media 中的图片并写入系统剪贴板。
+// CopyMediaImageToClipboard 读取托管媒体（<DataDir>/media/blobs/）中的图片并写入系统剪贴板。
 func CopyMediaImageToClipboard(a *state.App, cb ui.Clipboard, relPath string) error {
 	return newView(a).copyMediaImageToClipboard(cb, relPath)
 }

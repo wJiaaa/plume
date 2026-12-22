@@ -234,6 +234,11 @@ func (rt *Runtime) BindExtendedCapabilities(deps capext.Deps) {
 	rt.mu.Lock()
 	rt.resourceRouterBound = deps.Resources != nil
 	rt.manifestResources = nil
+	if deps.MediaOps != nil {
+		rt.mediaRefResolver = capext.NewMediaRefResolver(deps.MediaOps)
+	} else {
+		rt.mediaRefResolver = nil
+	}
 	rt.mu.Unlock()
 	rt.manifestResMu.Unlock()
 	if deps.Resources != nil && rt.host != nil {

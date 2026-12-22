@@ -153,12 +153,13 @@ func TestMediaThumbMemoryFallbackZeroBlankFrameAndGeneratingGuard(t *testing.T) 
 
 	// 写入真实媒体原图并模拟刚粘贴截图：原图已在内存 LRU，且后台正在生成 .800.jpg 缩略图。
 	relName := "shot_test.png"
-	mediaDir := filepath.Join(dataDir, "session-media")
-	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+	mediaDir := llm.MediaRoot(dataDir)
+	blobsDir := llm.MediaBlobsDir(mediaDir)
+	if err := os.MkdirAll(blobsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	raw := encodeTestRectPNG(t, 400, 300, color.RGBA{R: 90, G: 180, B: 120, A: 255})
-	if err := os.WriteFile(filepath.Join(mediaDir, relName), raw, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(blobsDir, relName), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	origBmp, err := ui.DecodeBitmap(raw)
@@ -204,12 +205,13 @@ func TestImageSourceNeverReturnsTypedNil(t *testing.T) {
 	rt := state.NewRuntime(state.RuntimeOptions{Dispatch: dispatch})
 	defer rt.Close(time.Second, nil, nil)
 	dataDir := t.TempDir()
-	mediaDir := filepath.Join(dataDir, "session-media")
-	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+	mediaDir := llm.MediaRoot(dataDir)
+	blobsDir := llm.MediaBlobsDir(mediaDir)
+	if err := os.MkdirAll(blobsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	raw := encodeTestRectPNG(t, 64, 64, color.RGBA{R: 30, G: 120, B: 210, A: 255})
-	if err := os.WriteFile(filepath.Join(mediaDir, "pending.png"), raw, 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(blobsDir, "pending.png"), raw, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	app := &state.App{DataDir: dataDir, RT: rt}

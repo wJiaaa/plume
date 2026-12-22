@@ -17,8 +17,6 @@ const (
 	MediaNamespaceImageGen = "_imagegen"
 	// MediaNamespaceScreenCap 是屏幕采集结果归属的受控共享只读媒体命名空间。
 	MediaNamespaceScreenCap = "_screencap"
-	// MediaNamespaceSession 是宿主向插件只读暴露会话附件的受控共享只读媒体命名空间。
-	MediaNamespaceSession = "_session"
 
 	// DefaultMediaListLimit 是 media.rw list/list_meta 未指定 limit 时的默认单页条目数。
 	DefaultMediaListLimit = 100
@@ -45,6 +43,11 @@ type RangeReader interface {
 	ReadRange(ctx context.Context, sessionID, mediaRef string, offset, maxBytes int) (mimeType string, chunk []byte, totalSize int, err error)
 }
 
+// ObjectResolver 是 MediaOps 的可选扩展接口，供插件结果边界校验 media:// 引用的归属并提取宿主受管对象 ID。
+type ObjectResolver interface {
+	ResolveAuthorizedObject(ctx context.Context, callerSessionID, mediaRef string) (objectID string, err error)
+}
+
 // MediaMetaItem 描述已授权会话媒体对象的缩略图与只读元数据（与 media.rw list_meta 线协议字段对齐）。
 type MediaMetaItem struct {
 	MediaRef      string `json:"mediaRef"`
@@ -65,11 +68,31 @@ type MediaMetaOps interface {
 // IsSharedMediaNamespace 报告 sessionID 是否属于宿主允许跨会话只读访问的受控共享命名空间。
 func IsSharedMediaNamespace(sessionID string) bool {
 	switch strings.TrimSpace(sessionID) {
-	case MediaNamespaceImageGen, MediaNamespaceScreenCap, MediaNamespaceSession:
+	case MediaNamespaceImageGen, MediaNamespaceScreenCap:
 		return true
 	default:
 		return false
 	}
+}
+
+// ResolveAuthorizedMediaObject 校验 media:// 引用在 callerSessionID 下的跨会话授权与归属，
+// 校验通过时返回规范化后的宿主受管对象 ID（单段文件名）；未配置媒体存储或越权/不存在时严格返回错误。
+func ResolveAuthorizedMediaObject(ctx context.Context, ops MediaOps, callerSessionID, mediaRef string) (string, error) {
+	targetSID, fileName, err := ValidateAuthorizedMediaRef(callerSessionID, mediaRef)
+	if err != nil {
+		return "", err
+	}
+	if ops == nil {
+		return "", pluginapi.NewError(pluginapi.CodeUnsupported, "media store unavailable")
+	}
+	canonical := formatCanonicalMediaRef(targetSID, fileName)
+	if resolver, ok := ops.(ObjectResolver); ok {
+		return resolver.ResolveAuthorizedObject(ctx, callerSessionID, canonical)
+	}
+	if _, _, readErr := ops.Read(ctx, callerSessionID, canonical); readErr != nil {
+		return "", readErr
+	}
+	return fileName, nil
 }
 
 // AuthorizeMediaSession 校验调用方会话对目标媒体会话命名空间的访问权限。

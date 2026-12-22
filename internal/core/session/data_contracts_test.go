@@ -41,7 +41,8 @@ var (
 		"spend",
 	}
 	expectedSchemaIndexes = []string{
-		"idx_media_refs_path",
+		"idx_media_refs_object",
+		"idx_media_refs_scope_time",
 		"idx_native_ui_states_session",
 		"idx_sessions_list",
 		"idx_sessions_parent",
@@ -423,9 +424,13 @@ func TestSchemaParityFreshExistingV5AndMigratedV1ToV4(t *testing.T) {
 		t.Fatalf("v1 迁移失败：%v", err)
 	}
 	assertSchemaEqualsCurrent(t, "migrated-v1", inspectSchemaSnapshot(t, ctx, stV1))
+	// v6->v7 零兼容重建 media_refs，不再回填旧媒体路径；新写入记录正常落入 scope 归属表。
+	if err := stV1.RecordMediaRef(ctx, "s-v1", "v7-photo.png", "image/png"); err != nil {
+		t.Fatalf("v7 RecordMediaRef 失败：%v", err)
+	}
 	refsV1, err := stV1.ReferencedMediaPaths(ctx)
-	if err != nil || !refsV1["v1-photo.png"] {
-		t.Fatalf("v1->v5 未回填 media_refs：refs=%+v err=%v", refsV1, err)
+	if err != nil || !refsV1["v7-photo.png"] {
+		t.Fatalf("v7 media_refs 登记失败：refs=%+v err=%v", refsV1, err)
 	}
 	_ = stV1.Close()
 	if _, err := os.Stat(v1Path + ".v1.bak"); err != nil {
@@ -562,7 +567,7 @@ func TestLegacyThinkingDraftEncryptedAndSentAttachmentsRoundTrip(t *testing.T) {
 			{Type: "text", Text: "```text\n// 附件：legacy-inline.txt\nbody\n```\n\n[Attached file: spec.pdf — contents not included]\n\n【spec.pdf】请审阅"},
 		},
 		Attachments: []llm.FileAttachment{
-			{Name: "spec.pdf", Label: "spec.pdf", Path: "media://_session/att-spec.pdf", Kind: "pdf", Bodiless: true},
+			{Name: "spec.pdf", Label: "spec.pdf", Path: "att-spec.pdf", Kind: "pdf", Bodiless: true},
 		},
 	}); err != nil {
 		t.Fatal(err)
@@ -575,7 +580,7 @@ func TestLegacyThinkingDraftEncryptedAndSentAttachmentsRoundTrip(t *testing.T) {
 	if recs[1].Message.Content[0].EncryptedContent != "enc_legacy_blob" {
 		t.Fatalf("旧 encrypted 键名未解码到 EncryptedContent：%+v", recs[1].Message.Content[0])
 	}
-	if len(recs[2].Message.Attachments) != 1 || recs[2].Message.Attachments[0].Path != "media://_session/att-spec.pdf" {
+	if len(recs[2].Message.Attachments) != 1 || recs[2].Message.Attachments[0].Path != "att-spec.pdf" {
 		t.Fatalf("已发送附件未完整往返：%+v", recs[2].Message.Attachments)
 	}
 	// 发往上游模型前 SanitizeHistory 必须剥离 Attachments，不污染线协议。

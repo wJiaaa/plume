@@ -240,10 +240,13 @@ func TestSQLiteIntegrityArchiveDeleteFailureAndRetry(t *testing.T) {
 
 	targetIDs := []string{root.ID, child1.ID, child2.ID}
 	assertFKAndV6("before-archive")
-	for _, tbl := range []string{"records", "queue", "media_refs", "drafts", "draft_chunks", "native_ui_states"} {
+	for _, tbl := range []string{"records", "queue", "drafts", "draft_chunks", "native_ui_states"} {
 		if c := countForIDs(tbl, "session_id", targetIDs...); c == 0 {
 			t.Fatalf("预置阶段目标会话在表 %s 应有数据，got=0", tbl)
 		}
+	}
+	if c := countForIDs("media_refs", "scope", targetIDs...); c == 0 {
+		t.Fatalf("预置阶段目标会话在表 media_refs 应有数据，got=0")
 	}
 
 	// 2. 归档前后外键零违规、user_version=6，且归档不得级联删数据。
@@ -342,20 +345,26 @@ func TestSQLiteIntegrityArchiveDeleteFailureAndRetry(t *testing.T) {
 	if c := countForIDs("sessions", "id", targetIDs...); c != 0 {
 		t.Fatalf("sessions 残留被删记录：%d", c)
 	}
-	for _, tbl := range []string{"records", "queue", "media_refs", "drafts", "draft_chunks", "native_ui_states"} {
+	for _, tbl := range []string{"records", "queue", "drafts", "draft_chunks", "native_ui_states"} {
 		if c := countForIDs(tbl, "session_id", targetIDs...); c != 0 {
 			t.Fatalf("表 %s 残留被删会话关联记录：%d", tbl, c)
 		}
+	}
+	if c := countForIDs("media_refs", "scope", targetIDs...); c != 0 {
+		t.Fatalf("表 media_refs 残留被删会话关联记录：%d", c)
 	}
 
 	// 独立会话及其全部关联表记录完好无损。
 	if countForIDs("sessions", "id", independent.ID) != 1 {
 		t.Fatalf("独立会话应保留")
 	}
-	for _, tbl := range []string{"records", "queue", "media_refs", "drafts", "draft_chunks", "native_ui_states"} {
+	for _, tbl := range []string{"records", "queue", "drafts", "draft_chunks", "native_ui_states"} {
 		if c := countForIDs(tbl, "session_id", independent.ID); c == 0 {
 			t.Fatalf("独立会话在表 %s 的记录不应被误删", tbl)
 		}
+	}
+	if c := countForIDs("media_refs", "scope", independent.ID); c == 0 {
+		t.Fatalf("独立会话在表 media_refs 的记录不应被误删")
 	}
 	// 共享媒体保留、独占媒体释放。
 	refs, err := store.ReferencedMediaPaths(ctx)

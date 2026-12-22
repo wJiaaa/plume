@@ -25,14 +25,21 @@ func ComposeOutgoingPayload(text, quote string, atts []state.PendingAttachment) 
 	return ComposeOutgoingPayloadWithQuotes(text, quotes, atts)
 }
 
-// copyMediaImageToClipboard 将 session-media 中的图片转为 PNG 写入系统剪贴板。
+// copyMediaImageToClipboard 将托管媒体（<DataDir>/media/blobs/）或绝对路径图片转为 PNG 写入系统剪贴板。
 func (a *view) copyMediaImageToClipboard(cb ui.Clipboard, relPath string) error {
-	if strings.TrimSpace(relPath) == "" {
+	trimmed := strings.TrimSpace(relPath)
+	if trimmed == "" {
 		return errors.New(locales.AttachImageEmpty())
 	}
-	fullPath := filepath.Join(a.mediaDir(), filepath.Base(relPath))
-	if filepath.IsAbs(relPath) {
-		fullPath = filepath.Clean(relPath)
+	var fullPath string
+	if filepath.IsAbs(trimmed) {
+		fullPath = filepath.Clean(trimmed)
+	} else {
+		resolved, _, err := llm.ResolveMediaBlobPath(a.mediaDir(), trimmed)
+		if err != nil {
+			return err
+		}
+		fullPath = resolved
 	}
 	raw, err := os.ReadFile(fullPath)
 	if err != nil {

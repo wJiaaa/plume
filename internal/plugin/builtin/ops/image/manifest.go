@@ -362,7 +362,6 @@ func buildStartPaneItem(locale, sessionID string, latest Record, sessionCount in
 		Icon:         "images",
 		Tone:         uischema.ToneInfo,
 		TargetSlotID: gallerySlotID,
-		TargetPath:   MediaRelPathForStartPane(RecordMediaRef(latest)),
 		SessionID:    strings.TrimSpace(sessionID),
 		ActionID:     openGalleryActionID,
 		Order:        pluginSlotOrder,

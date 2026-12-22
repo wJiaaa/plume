@@ -394,7 +394,7 @@ func (h *Host) ClosePanel(pluginID, target string, payload map[string]any) {
 func (h *Host) handleDraftInSession(sid, text string, act uischema.HostAction) {
 	rawRefs, _ := act.Payload["attachMediaRefs"].([]any)
 	targetSID := cmp.Or(strings.TrimSpace(sid), h.activeSessionIDOnUI())
-	attachPaths := ResolveAuthorizedAttachMediaPaths(h.resolveDataDirOnUI(), targetSID, rawRefs)
+	attachPaths := ResolveAuthorizedAttachMediaPaths(h.workCtx(), h.mediaStoreOnUI(), targetSID, rawRefs)
 	if h.deps.ApplyComposerDraft != nil {
 		h.deps.ApplyComposerDraft(h.deps.App.DraftTarget(targetSID), text, act.Payload["append"] == true, attachPaths)
 	}
@@ -404,16 +404,17 @@ func (h *Host) handleDraftInSession(sid, text string, act uischema.HostAction) {
 	}
 }
 
-// ResolveAuthorizedAttachMediaPaths 过滤并解析经跨会话权限校验的 attachMediaRefs，返回受控本地文件绝对路径列表。
-func ResolveAuthorizedAttachMediaPaths(dataDir, sessionID string, rawRefs []any) []string {
+// ResolveAuthorizedAttachMediaPaths 过滤并解析经跨会话权限与归属校验的 attachMediaRefs，返回受控本地文件绝对路径列表。
+func ResolveAuthorizedAttachMediaPaths(ctx context.Context, store sessionops.PluginMediaStore, sessionID string, rawRefs []any) []string {
 	refs := make([]string, 0, len(rawRefs))
 	for _, item := range rawRefs {
 		if ref, ok := item.(string); ok {
 			refs = append(refs, ref)
 		}
 	}
-	store := sessionops.PluginMediaStore{DataDir: strings.TrimSpace(dataDir)}
-	return media.ResolveAuthorizedAttachMediaPaths(sessionID, refs, store.ResolveMediaFile)
+	return media.ResolveAuthorizedAttachMediaPaths(sessionID, refs, func(ref string) (string, string, error) {
+		return store.ResolveMediaFile(ctx, ref)
+	})
 }
 
 // MarshalHostActionJSON 将 HostAction 执行结果编码为 JSON 原始字节。

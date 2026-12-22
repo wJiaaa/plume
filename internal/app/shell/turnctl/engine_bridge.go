@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"plume/internal/app/shell/turnhost"
-	"plume/internal/app/shell/turnhost/sessionops"
 	sidebarsess "plume/internal/app/sidebar/sessions"
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
@@ -76,8 +75,7 @@ func composerModelSpec(m state.ComposerModel) turnengine.ModelSpec {
 
 func (t *Controller) buildEngineDeps(store *session.Store) turnengine.Deps {
 	deps := turnengine.Deps{
-		Store:                           store,
-		SessionAttachmentMediaNamespace: sessionops.SessionAttachmentMediaNamespace,
+		Store: store,
 	}
 	if t == nil || t.App == nil || t.App.RT == nil {
 		return deps

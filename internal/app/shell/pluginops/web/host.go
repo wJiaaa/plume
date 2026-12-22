@@ -386,11 +386,19 @@ func (h *Host) savePNGMedia(ctx context.Context, sessionID string, raw []byte) (
 		ht = cfg.Height
 	}
 	sid := cmp.Or(strings.TrimSpace(sessionID), sessionops.ScreenCaptureMediaSessionID)
-	ref, err := (sessionops.PluginMediaStore{DataDir: h.dataDir()}).Save(ctx, sid, "image/png", raw)
+	ref, err := h.mediaStore().Save(ctx, sid, "image/png", raw)
 	if err != nil {
 		return "", w, ht, err
 	}
 	return ref, w, ht, nil
+}
+
+func (h *Host) mediaStore() sessionops.PluginMediaStore {
+	var st *session.Store
+	if h != nil && h.deps.RT != nil && h.deps.RT.Data != nil {
+		st = h.deps.RT.Data.Store
+	}
+	return sessionops.PluginMediaStore{DataDir: h.dataDir(), Store: st}
 }
 
 func (h *Host) activeSessionID(explicit string) string {

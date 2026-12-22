@@ -207,18 +207,6 @@ func RecordMediaRef(rec Record) string {
 	return ref
 }
 
-// MediaRelPathForStartPane 将 media:// 引用去协议头转为满足 StartPaneItem.TargetPath 的安全相对路径。
-func MediaRelPathForStartPane(mediaRef string) string {
-	if !pluginapi.IsSafeMediaRef(mediaRef) {
-		return ""
-	}
-	rel := strings.TrimPrefix(mediaRef, mediaRefPrefix)
-	if !pluginapi.IsSafeRelativePath(rel) {
-		return ""
-	}
-	return rel
-}
-
 // MediaFilename 从 media:// 引用或路径中提取用于展示与回退命名的安全文件名。
 func MediaFilename(raw string) string {
 	s := strings.TrimSpace(raw)

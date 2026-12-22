@@ -80,13 +80,19 @@ func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui
 
 // initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 26 项内置原生视图并绑定停用卸载回调。
 func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir string) error {
-	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir}
+	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: a.RT.Data.Store}
 	a.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{
-		Runtime:            pluginRT,
-		HostActionFn:       a.actions.Handle,
-		ResolveRequestFn:   a.steward.ResolvePluginUIRequest,
-		ResolveMediaFileFn: func(_, _, mediaRef string) (string, string, error) { return mediaStore.ResolveMediaFile(mediaRef) },
-		SessionIDFn:        a.RT.CurrentSessionID,
+		Runtime:          pluginRT,
+		HostActionFn:     a.actions.Handle,
+		ResolveRequestFn: a.steward.ResolvePluginUIRequest,
+		ResolveMediaFileFn: func(_, surfaceID, mediaRef string) (string, string, error) {
+			sid := a.RT.CurrentSessionID()
+			if a.pluginUIMgr != nil {
+				sid = a.pluginUIMgr.SurfaceSessionID(surfaceID)
+			}
+			return mediaStore.ResolveAuthorizedMediaFile(a.lifecycleCtx(), sid, mediaRef)
+		},
+		SessionIDFn: a.RT.CurrentSessionID,
 		OnInvalidate: func() {
 			a.RT.Dispatch(func() { a.Signals.Notify(kit.DomainPlugins, kit.DomainPanel, kit.DomainChat, kit.DomainOverlays) })
 		},

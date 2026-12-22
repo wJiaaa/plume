@@ -69,17 +69,26 @@ type hookPatch struct {
 
 // HookAdapter 管理外部插件六大同步拦截器到 agent.Registry 的同步、移除、超时降级与熔断隔离。
 type HookAdapter struct {
-	reg      *agent.Registry
-	invoker  HookInvoker
-	now      func() time.Time
-	mu       sync.Mutex
-	plugins  map[string]map[string]*atomic.Bool
-	breakers map[string]*pluginBreaker
+	reg          *agent.Registry
+	invoker      HookInvoker
+	resolveMedia MediaRefResolver
+	now          func() time.Time
+	mu           sync.Mutex
+	plugins      map[string]map[string]*atomic.Bool
+	breakers     map[string]*pluginBreaker
 }
 
-// NewHookAdapter 构造同步洋葱拦截器适配器；reg 或 invoker 为 nil 时各项操作均安全降级不 panic。
-func NewHookAdapter(reg *agent.Registry, invoker HookInvoker) *HookAdapter {
-	return &HookAdapter{reg: reg, invoker: invoker, now: time.Now, plugins: map[string]map[string]*atomic.Bool{}, breakers: map[string]*pluginBreaker{}}
+// NewHookAdapter 构造同步洋葱拦截器适配器；reg 或 invoker 为 nil 时各项操作均安全降级不 panic，
+// resolveMedia 为 nil 时短路结果中的 media:// 引用默认拒绝并降级为纯文本说明。
+func NewHookAdapter(reg *agent.Registry, invoker HookInvoker, resolveMedia MediaRefResolver) *HookAdapter {
+	return &HookAdapter{
+		reg:          reg,
+		invoker:      invoker,
+		resolveMedia: resolveMedia,
+		now:          time.Now,
+		plugins:      map[string]map[string]*atomic.Bool{},
+		breakers:     map[string]*pluginBreaker{},
+	}
 }
 
 // InterceptTimeout 返回 v2 六大同步拦截钩子各自固定的严格超时预算。
@@ -340,7 +349,7 @@ func (a *HookAdapter) onBeforeTool(ctx context.Context, pid string, active *atom
 		}
 	}
 	if tr, err := pluginapi.DecodeToolResult(bytes.TrimSpace(resp.ShortCircuit)); len(bytes.TrimSpace(resp.ShortCircuit)) > 0 && err == nil {
-		out := mapToolResult(tr)
+		out := mapToolResult(ctx, sessID, a.resolveMedia, tr)
 		out.Changes = nil
 		return &out
 	}

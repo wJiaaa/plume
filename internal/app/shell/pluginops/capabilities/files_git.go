@@ -14,9 +14,9 @@ import (
 
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
+	"plume/internal/core/session"
 	"plume/internal/core/workspace/gitutil"
 	"plume/internal/plugin/runtime/capext"
-	"plume/internal/plugin/runtime/capext/media"
 )
 
 // GitOps 实现面向插件能力网关的只读 Git 状态、日志与有界差异查询（capext.GitOps）。
@@ -92,10 +92,11 @@ func ResolveFilePreviewPath(a *state.App, sessionID, rawPath string) (string, er
 	}
 
 	if strings.HasPrefix(trimmed, "media://") {
-		if _, _, err := media.ValidateAuthorizedMediaRef(sid, trimmed); err != nil {
-			return "", err
+		var sessStore *session.Store
+		if a != nil && a.RT != nil && a.RT.Data != nil {
+			sessStore = a.RT.Data.Store
 		}
-		absPath, _, err := (sessionops.PluginMediaStore{DataDir: dataDir}).ResolveMediaFile(trimmed)
+		absPath, _, err := (sessionops.PluginMediaStore{DataDir: dataDir, Store: sessStore}).ResolveAuthorizedMediaFile(context.Background(), sid, trimmed)
 		return absPath, err
 	}
 

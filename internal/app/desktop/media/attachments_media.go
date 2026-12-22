@@ -1,4 +1,4 @@
-// attachments_media.go 实现 session-media 缩略图生成（800px / 128px，跳过 GIF）、原子文件写入与媒体/临时目录孤儿 GC。
+// attachments_media.go 实现托管媒体缩略图生成（800px / 128px，跳过 GIF）、原子文件写入与媒体/临时目录孤儿 GC。
 package media
 
 import (
@@ -28,7 +28,7 @@ const (
 	MediaThumbSmallMax = 128
 )
 
-// MediaThumbPath 返回 session-media/thumbs/<stem>.<maxSide>.jpg 的缩略图路径（800 / 256 / 128 三档）。
+// MediaThumbPath 返回 <mediaRoot>/thumbs/<stem>.<maxSide>.jpg 的缩略图路径（800 / 256 / 128 三档）。
 func MediaThumbPath(mediaDir, filename string, maxSide int) string {
 	base := filepath.Base(filename)
 	stem := strings.TrimSuffix(base, filepath.Ext(base))
@@ -42,7 +42,7 @@ func MediaThumbPath(mediaDir, filename string, maxSide int) string {
 	case maxSide <= MediaThumbCardMax:
 		ext = ".256.jpg"
 	}
-	return filepath.Join(mediaDir, "thumbs", stem+ext)
+	return filepath.Join(llm.MediaThumbsDir(mediaDir), stem+ext)
 }
 
 // WriteFileAtomic 将 data 写入同目录临时文件并 fsync 后原子 rename 覆盖 dst，写入失败绝不破坏原文件。
@@ -148,10 +148,11 @@ func scaleImageMaxSide(src image.Image, maxSide int) image.Image {
 
 // activeDraftMediaKeepSet 收集当前与各会话未发草稿、内存队列、待重发及草稿视图中的图片文件名，避免并发 GC 误删。
 func (a *view) activeDraftMediaKeepSet() map[string]bool {
+	mediaRoot := a.mediaDir()
 	keep := map[string]bool{}
 	addPath := func(p string) {
-		if p != "" {
-			keep[filepath.Base(p)] = true
+		if id, ok := llm.ExtractManagedMediaObjectID(mediaRoot, p); ok {
+			keep[id] = true
 		}
 	}
 	addBlocks := func(blocks []llm.Content) {
@@ -163,12 +164,7 @@ func (a *view) activeDraftMediaKeepSet() map[string]bool {
 	}
 	addFileRefs := func(refs []llm.FileAttachment) {
 		for _, ref := range refs {
-			raw := strings.TrimSpace(ref.Path)
-			if strings.HasPrefix(raw, SessionMediaURIPrefix) {
-				addPath(strings.TrimPrefix(raw, SessionMediaURIPrefix))
-			} else if strings.Contains(strings.ReplaceAll(raw, `\`, "/"), "/session-media/") {
-				addPath(raw)
-			}
+			addPath(ref.Path)
 		}
 	}
 	addView := func(v *state.SessionView) {

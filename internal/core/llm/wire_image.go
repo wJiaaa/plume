@@ -1,4 +1,4 @@
-// wire_image.go 提供零 GUI 依赖的图片安全尺寸校验、本地无损优化落盘（session-media/）与面向大模型的动态无损/预算高保真压缩及磁盘缓存。
+// wire_image.go 提供零 GUI 依赖的图片安全尺寸校验、本地无损优化落盘（<DataDir>/media/blobs/）与面向大模型的动态无损/预算高保真压缩及磁盘缓存。
 package llm
 
 import (

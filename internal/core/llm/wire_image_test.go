@@ -103,7 +103,7 @@ func TestOptimizeLocalImageLosslessPreservesGIFAndShrinksPNG(t *testing.T) {
 }
 
 func TestResolveWireImageBase64BudgetCompressesMultiFrameAndCaches(t *testing.T) {
-	mediaDir := filepath.Join(t.TempDir(), "session-media")
+	mediaDir := MediaRoot(t.TempDir())
 	// 构造 2K（2048x1152）高熵视频抽帧，模拟 9 张并行 read 抽帧同消息发送。
 	bigPNG := encodePNGWithLevel(t, makeNoisyImage(2048, 1152, false), png.NoCompression)
 	relPath, _, _, err := SaveMediaAsset(mediaDir, "frame_01.png", bigPNG, "image/png")
@@ -130,11 +130,11 @@ func TestResolveWireImageBase64BudgetCompressesMultiFrameAndCaches(t *testing.T)
 		t.Fatalf("多图预算压缩幅度不足：orig=%d compressed=%d mt=%q", len(bigPNG), len(decoded), mt)
 	}
 
-	// 检查 session-media/wire/ 磁盘缓存落盘并可二次直接命中。
-	wireDir := filepath.Join(mediaDir, "wire")
+	// 检查 <mediaDir>/wire/ 磁盘缓存落盘并可二次直接命中。
+	wireDir := MediaWireDir(mediaDir)
 	entries, err := os.ReadDir(wireDir)
 	if err != nil || len(entries) == 0 {
-		t.Fatalf("应在 session-media/wire/ 写入缓存文件：err=%v count=%d", err, len(entries))
+		t.Fatalf("应在 media/wire/ 写入缓存文件：err=%v count=%d", err, len(entries))
 	}
 	mtAgain, b64Again, err := ResolveWireImageBase64Budget(Content{Type: "image", Path: relPath, MediaType: "image/png"}, mediaDir, 9)
 	if err != nil || b64Again != b64 || mtAgain != mt {
@@ -142,7 +142,10 @@ func TestResolveWireImageBase64BudgetCompressesMultiFrameAndCaches(t *testing.T)
 	}
 
 	// 像素炸弹必须明确报错，绝不静默返回空串。
-	bombPath := filepath.Join(mediaDir, "bomb.png")
+	if err := os.MkdirAll(MediaBlobsDir(mediaDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	bombPath := filepath.Join(MediaBlobsDir(mediaDir), "bomb.png")
 	if err := os.WriteFile(bombPath, makeFakeBombPNGHeader(12000, 12000), 0o600); err != nil {
 		t.Fatal(err)
 	}

@@ -16,8 +16,8 @@ func TestBridgeAndHookAdapterManageBuiltinContractAndPreservePeers(t *testing.T)
 	reg.RegisterPluginHook("plume.subagents", agent.Hook{Name: "plume.subagents"})
 	reg.SetPluginEnabled("plume.subagents", true)
 
-	br := New(reg, &fakeInvoker{}, newFakeBinder())
-	ha := NewHookAdapter(reg, &haTestInvoker{})
+	br := New(reg, &fakeInvoker{}, newFakeBinder(), nil)
+	ha := NewHookAdapter(reg, &haTestInvoker{}, nil)
 
 	// 已通过宿主 OriginBuiltin 注册的 plume.* 契约插件可经 Bridge 与 HookAdapter 完整管理工具与拦截器。
 	br.SyncPluginTools("plume.contract-demo", []pluginapi.ToolDef{{Name: "inspect", ReadOnly: true}})

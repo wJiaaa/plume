@@ -259,7 +259,7 @@ func TestStartPaneItemPublishLocaleSwitchUIActionAndSessionCleanup(t *testing.T)
 	_, doc := waitForPublishedUI(t, h, "start-pane published", func(_ pluginapi.UIPublishBody, d uischema.Document) bool {
 		return d.Slot == uischema.SlotStartPaneItem && !d.Disabled && d.StartPaneItem != nil && d.StartPaneItem.SessionID == "sess-main"
 	})
-	if doc.StartPaneItem.TargetSlotID != gallerySlotID || doc.StartPaneItem.TargetPath != "sess-main/cover.png" {
+	if doc.StartPaneItem.TargetSlotID != gallerySlotID || doc.StartPaneItem.TargetPath != "" {
 		t.Fatalf("unexpected StartPaneItem target: %+v", doc.StartPaneItem)
 	}
 

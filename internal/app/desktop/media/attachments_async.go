@@ -48,7 +48,7 @@ func PreparePendingImagePlaceholder(a *state.App, name, sourcePath string) state
 
 // StartAsyncImageBytes 在受限后台池中完成粘贴图片字节的安全尺寸校验、无损优化落盘与两档缩略图内存预热，完成后通过 onDone 回到主线程。
 func StartAsyncImageBytes(a *state.App, attID, name string, raw []byte, mediaType string, onDone func(AsyncImageResult)) {
-	dir := filepath.Join(a.DataDir, "session-media")
+	dir := llm.MediaRoot(a.DataDir)
 	rawCopy := append([]byte(nil), raw...)
 	update := a.RT.Dispatch
 	runMediaDecodeJob(a.RT, func() {
@@ -64,7 +64,7 @@ func StartAsyncImageBytes(a *state.App, attID, name string, raw []byte, mediaTyp
 
 // StartAsyncImageFile 在受限后台池中读取本地图片文件并执行安全尺寸校验、无损优化落盘与缩略图内存预热。
 func StartAsyncImageFile(a *state.App, attID, cleanPath string, onDone func(AsyncImageResult)) {
-	dir := filepath.Join(a.DataDir, "session-media")
+	dir := llm.MediaRoot(a.DataDir)
 	name := filepath.Base(cleanPath)
 	update := a.RT.Dispatch
 	runMediaDecodeJob(a.RT, func() {
@@ -130,8 +130,11 @@ func processAsyncImageBytes(mediaDir, attID, name, srcPath string, raw []byte, m
 		res.Err = err
 		return res
 	}
-	optRaw, readErr := os.ReadFile(filepath.Join(mediaDir, filename))
-	if readErr != nil {
+	var optRaw []byte
+	if blobPath, _, rerr := llm.ResolveMediaBlobPath(mediaDir, filename); rerr == nil {
+		optRaw, _ = os.ReadFile(blobPath)
+	}
+	if len(optRaw) == 0 {
 		optRaw = raw
 	}
 	res.MediaType = optMT

@@ -53,9 +53,12 @@ func TestSchemaV1ThroughV5ToV6MigrationAndProjectionSync(t *testing.T) {
 	if err != nil || len(recs) != 1 || recs[0].Message.Text() != "v1历史正文" {
 		t.Fatalf("v1 历史记录丢失或损坏：%+v err=%v", recs, err)
 	}
+	if err := stV1.RecordMediaRef(ctx, "s-root", "v7-photo.png", "image/png"); err != nil {
+		t.Fatalf("v7 media_refs 写入失败：%v", err)
+	}
 	refs, err := stV1.ReferencedMediaPaths(ctx)
-	if err != nil || !refs["v1-photo.png"] {
-		t.Fatalf("v1 迁移应回填 media_refs：%+v err=%v", refs, err)
+	if err != nil || !refs["v7-photo.png"] {
+		t.Fatalf("v7 media_refs 读取失败：%+v err=%v", refs, err)
 	}
 
 	// 2. 构造真实 v5 旧库（无 v6 4 列与 2 复合索引），验证 migrateV5ToV6 幂等升级、生成 .v5.bak 并精准回填投影列。

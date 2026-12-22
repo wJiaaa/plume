@@ -93,7 +93,7 @@ func (b *Backend) BuildCapextDeps() capext.Deps {
 		PeerOps:    b,
 		ListTools:  b.listTools,
 		ModelOps:   b,
-		MediaOps:   sessionops.PluginMediaStore{DataDir: b.dataDir},
+		MediaOps:   sessionops.PluginMediaStore{DataDir: b.dataDir, Store: b.store},
 		GitOps:     GitOps{},
 		ChangesOps: b,
 		AuditLog: func(entry capimpl.AuditEntry) {

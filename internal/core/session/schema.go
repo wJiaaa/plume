@@ -1,4 +1,4 @@
-// schema.go 定义 sessions.db Schema v6 声明式 BaselineDDL、历史全阶梯 Migrations（v1→v6）、
+// schema.go 定义 sessions.db Schema v7 声明式 BaselineDDL、历史全阶梯 Migrations（v1→v7）、
 // 基于 L0 sqlitedb.Engine 的安全打开入口及版本校验。
 package session
 
@@ -10,13 +10,12 @@ import (
 	"fmt"
 	"strings"
 
-	"plume/internal/core/llm"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/sqlitedb"
 )
 
-// CurrentSchemaVersion 是当前 Plume 支持的 sessions.db 最高 schema 版本（v6：含高频过滤关系投影列与复合索引）。
-const CurrentSchemaVersion = 6
+// CurrentSchemaVersion 是当前 Plume 支持的 sessions.db 最高 schema 版本（v7：统一作用域媒体归属表 media_refs）。
+const CurrentSchemaVersion = 7
 
 // ErrSchemaTooNew 在磁盘上的 sessions.db 版本高于 CurrentSchemaVersion 时返回，提示用户升级而不修改数据库文件。
 var ErrSchemaTooNew = sqlitedb.ErrSchemaTooNew
@@ -52,11 +51,13 @@ var sessionBaselineDDL = []string{
 		created_at INTEGER NOT NULL
 	)`,
 	`CREATE TABLE IF NOT EXISTS media_refs (
-		session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-		media_path TEXT NOT NULL,
-		PRIMARY KEY (session_id, media_path)
+		scope TEXT NOT NULL,
+		object_id TEXT NOT NULL,
+		mime TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (scope, object_id)
 	)`,
-	`CREATE INDEX IF NOT EXISTS idx_media_refs_path ON media_refs(media_path)`,
+	`CREATE INDEX IF NOT EXISTS idx_media_refs_object ON media_refs(object_id)`,
 	`CREATE TABLE IF NOT EXISTS drafts (
 		session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
 		head TEXT NOT NULL,
@@ -115,6 +116,7 @@ var sessionBaselineDDL = []string{
 		PRIMARY KEY (session_id, block_key)
 	)`,
 	`CREATE INDEX IF NOT EXISTS idx_native_ui_states_session ON native_ui_states(session_id, updated_at DESC)`,
+	`CREATE INDEX IF NOT EXISTS idx_media_refs_scope_time ON media_refs(scope, created_at DESC, object_id ASC)`,
 }
 
 func sessionSchemaSpec() sqlitedb.SchemaSpec {
@@ -127,6 +129,7 @@ func sessionSchemaSpec() sqlitedb.SchemaSpec {
 			{ToVersion: 4, Apply: migrateToV4},
 			{ToVersion: 5, Apply: migrateToV5},
 			{ToVersion: 6, Apply: migrateV5ToV6},
+			{ToVersion: 7, Apply: migrateV6ToV7},
 		},
 	}
 }
@@ -192,13 +195,14 @@ func migrateToV2(ctx context.Context, rw *sqlitedb.DB) error {
 		)`,
 		sessionBaselineDDL[4], // records
 		sessionBaselineDDL[5], // queue
-		sessionBaselineDDL[6], // media_refs
-		sessionBaselineDDL[7], // idx_media_refs_path
+		`CREATE TABLE IF NOT EXISTS media_refs (
+			session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+			media_path TEXT NOT NULL,
+			PRIMARY KEY (session_id, media_path)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_media_refs_path ON media_refs(media_path)`,
 	}
-	if err := execMigrationDDL(ctx, rw, ddl); err != nil {
-		return err
-	}
-	return backfillMediaRefs(ctx, rw)
+	return execMigrationDDL(ctx, rw, ddl)
 }
 
 func migrateToV3(ctx context.Context, rw *sqlitedb.DB) error {
@@ -237,8 +241,18 @@ func migrateToV5(ctx context.Context, rw *sqlitedb.DB) error {
 }
 
 func migrateV5ToV6(ctx context.Context, rw *sqlitedb.DB) error {
-	// 兜底确保非 sessions 表在任意旧库路径下齐全。
-	if err := execMigrationDDL(ctx, rw, sessionBaselineDDL[4:]); err != nil {
+	// 兜底确保非 sessions 表在任意旧库路径下齐全（media_refs 由 v7 统一重建）。
+	if err := execMigrationDDL(ctx, rw, []string{
+		sessionBaselineDDL[4],  // records
+		sessionBaselineDDL[5],  // queue
+		sessionBaselineDDL[8],  // drafts
+		sessionBaselineDDL[9],  // draft_chunks
+		sessionBaselineDDL[10], // spend
+		sessionBaselineDDL[11], // idx_spend_session_id
+		sessionBaselineDDL[12], // idx_spend_ts
+		sessionBaselineDDL[13], // native_ui_states
+		sessionBaselineDDL[14], // idx_native_ui_states_session
+	}); err != nil {
 		return err
 	}
 	cols := []struct {
@@ -273,50 +287,14 @@ func migrateV5ToV6(ctx context.Context, rw *sqlitedb.DB) error {
 	return backfillSessionProjections(ctx, rw)
 }
 
-func backfillMediaRefs(ctx context.Context, rw *sqlitedb.DB) error {
-	const batchSize = 500
-	var lastRowID int64
-	for {
-		rows, err := rw.Query(ctx, "SELECT rowid, session_id, body FROM records WHERE rowid > ? ORDER BY rowid LIMIT ?", lastRowID, batchSize)
-		if err != nil {
-			return err
-		}
-		if len(rows.Values) == 0 {
-			return nil
-		}
-		var stmts []sqlitedb.Statement
-		for _, r := range rows.Values {
-			row := sqlitedb.RowOf(r)
-			nextID := row.Int64(0)
-			if nextID <= lastRowID {
-				return fmt.Errorf("invalid rowid progression during media_refs backfill: %d <= %d", nextID, lastRowID)
-			}
-			lastRowID = nextID
-			sid := row.String(1)
-			body := row.String(2)
-			if sid == "" || body == "" {
-				continue
-			}
-			var msg llm.Message
-			if json.Unmarshal([]byte(body), &msg) != nil {
-				continue
-			}
-			for _, media := range extractMediaPaths(msg) {
-				stmts = append(stmts, sqlitedb.Statement{
-					SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
-					Args: []any{sid, media},
-				})
-			}
-		}
-		if len(stmts) > 0 {
-			if _, err := rw.Transaction(ctx, stmts); err != nil {
-				return err
-			}
-		}
-		if len(rows.Values) < batchSize {
-			return nil
-		}
+func migrateV6ToV7(ctx context.Context, rw *sqlitedb.DB) error {
+	ddl := []string{
+		`DROP TABLE IF EXISTS media_refs`,
+		sessionBaselineDDL[6],  // media_refs (v7: scope, object_id, mime, created_at)
+		sessionBaselineDDL[7],  // idx_media_refs_object
+		sessionBaselineDDL[15], // idx_media_refs_scope_time
 	}
+	return execMigrationDDL(ctx, rw, ddl)
 }
 
 func backfillParentIDs(ctx context.Context, rw *sqlitedb.DB) error {

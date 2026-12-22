@@ -163,7 +163,7 @@ type PendingAttachment struct {
 	IsFolder  bool
 	Bodiless  bool
 	MediaType string
-	// 图片已内容寻址落盘在 <dataDir>/session-media/<mediaPath>
+	// 图片已内容寻址落盘在 <DataDir>/media/blobs/<mediaPath>
 	MediaPath string
 	// 本地磁盘原路径（文件/目录/磁盘图片点击或右键直达预览、外部打开或访达，且供模型工具免审读取）
 	SourcePath string

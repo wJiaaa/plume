@@ -64,7 +64,7 @@ func mapInvokeError(qualifiedName string, err error) agent.ToolOutput {
 	}
 }
 
-func mapToolResult(res pluginapi.ToolResult) agent.ToolOutput {
+func mapToolResult(ctx context.Context, sessionID string, resolveMedia MediaRefResolver, res pluginapi.ToolResult) agent.ToolOutput {
 	content := res.Content
 	if strings.TrimSpace(content) == "" {
 		if rawOut := compactRawJSON(res.Output); rawOut != "" && rawOut != "null" {
@@ -75,7 +75,7 @@ func mapToolResult(res pluginapi.ToolResult) agent.ToolOutput {
 	var images []llm.Content
 	var notes []string
 	for _, ref := range res.Images {
-		if img, note, ok := mapMediaRef(ref); ok {
+		if img, note, ok := mapMediaRef(ctx, sessionID, resolveMedia, ref); ok {
 			images = append(images, img)
 		} else if note != "" {
 			notes = append(notes, note)
@@ -120,7 +120,7 @@ func mapToolResult(res pluginapi.ToolResult) agent.ToolOutput {
 	return out
 }
 
-func mapMediaRef(ref pluginapi.MediaRef) (llm.Content, string, bool) {
+func mapMediaRef(ctx context.Context, sessionID string, resolveMedia MediaRefResolver, ref pluginapi.MediaRef) (llm.Content, string, bool) {
 	uri := strings.TrimSpace(ref.URI)
 	if uri == "" {
 		return llm.Content{}, "", false
@@ -133,19 +133,22 @@ func mapMediaRef(ref pluginapi.MediaRef) (llm.Content, string, bool) {
 		return llm.Content{}, formatImageNote("image", ref), false
 	}
 	if strings.HasPrefix(uri, "media://") {
-		mediaID := strings.TrimSpace(strings.TrimPrefix(uri, "media://"))
-		if isSafeMediaID(mediaID) {
-			if mt := normalizeImageMIME(ref.MimeType, mediaID); mt != "" {
-				name := alt
-				if name == "" {
-					name = mediaID
+		if resolveMedia != nil {
+			objectID, err := resolveMedia(ctx, sessionID, uri)
+			objectID = strings.TrimSpace(objectID)
+			if err == nil && llm.IsSafeMediaObjectID(objectID) {
+				if mt := normalizeImageMIME(ref.MimeType, objectID); mt != "" {
+					name := alt
+					if name == "" {
+						name = objectID
+					}
+					return llm.Content{
+						Type:      "image",
+						MediaType: mt,
+						Path:      objectID,
+						Name:      name,
+					}, "", true
 				}
-				return llm.Content{
-					Type:      "image",
-					MediaType: mt,
-					Path:      mediaID,
-					Name:      name,
-				}, "", true
 			}
 		}
 	}
@@ -186,39 +189,6 @@ func parseDataImageURI(uri, fallbackMIME, alt string) (llm.Content, bool) {
 		Data:      payload,
 		Name:      alt,
 	}, true
-}
-
-func isSafeMediaID(id string) bool {
-	if id == "" || len(id) > 256 || strings.Contains(id, "..") || strings.ContainsAny(id, `\:`) {
-		return false
-	}
-	if strings.HasPrefix(id, "/") || strings.HasSuffix(id, "/") || strings.Contains(id, "//") {
-		return false
-	}
-	segs := strings.Split(id, "/")
-	if len(segs) != 1 && len(segs) != 2 {
-		return false
-	}
-	for _, seg := range segs {
-		if !isSafeMediaSegment(seg) {
-			return false
-		}
-	}
-	return true
-}
-
-func isSafeMediaSegment(seg string) bool {
-	if seg == "" || len(seg) > 128 || seg == "." || seg == ".." || seg[0] == '.' || seg[len(seg)-1] == '.' {
-		return false
-	}
-	for i := 0; i < len(seg); i++ {
-		c := seg[i]
-		isAlphaNum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
-		if !isAlphaNum && c != '.' && c != '-' && c != '_' {
-			return false
-		}
-	}
-	return true
 }
 
 func normalizeImageMIME(mimeType, name string) string {

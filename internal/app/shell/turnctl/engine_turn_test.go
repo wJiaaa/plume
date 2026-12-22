@@ -642,14 +642,15 @@ func TestPluginEngineHookSessionReadOnlyAndMediaResolution(t *testing.T) {
 		SessionReadOnly: func(sid string) bool { return sid == sum.ID },
 	})
 
-	mediaDir := filepath.Join(a.DataDir, "session-media")
+	mediaDir := llm.MediaRoot(a.DataDir)
+	blobsDir := llm.MediaBlobsDir(mediaDir)
 	_, err = tc.runPluginEngineTurn(context.Background(), st, a.RT.Agent, agent.TurnRequest{
 		SessionID: sum.ID,
 		Text:      "检查截图",
 		Options:   llm.StreamOptions{MediaDir: mediaDir},
 		Attachments: []llm.Content{
 			{Type: "image", Path: "clip123.png", MediaType: "image/png", Name: "screenshot.png"},
-			{Type: "image", Path: filepath.Join(mediaDir, "local456.jpg"), SourcePath: "/tmp/orig.jpg", MediaType: "image/jpeg", Name: "photo.jpg"},
+			{Type: "image", Path: filepath.Join(blobsDir, "local456.jpg"), SourcePath: "/tmp/orig.jpg", MediaType: "image/jpeg", Name: "photo.jpg"},
 		},
 		FileRefs: []llm.FileAttachment{
 			{Path: "/workspace/README.md", MediaType: "text/markdown", Name: "README.md"},
@@ -664,14 +665,14 @@ func TestPluginEngineHookSessionReadOnlyAndMediaResolution(t *testing.T) {
 	if len(gotReq.Attachments) != 3 {
 		t.Fatalf("附件数量不符: %+v", gotReq.Attachments)
 	}
-	if gotReq.Attachments[0].URI != filepath.Join(mediaDir, "clip123.png") || gotReq.Attachments[0].MediaURI != "media://_session/clip123.png" {
-		t.Fatalf("剪贴板相对路径未正确解析: %+v", gotReq.Attachments[0])
+	if gotReq.Attachments[0].URI != filepath.Join(blobsDir, "clip123.png") || gotReq.Attachments[0].MediaURI != "media://"+sum.ID+"/clip123.png" {
+		t.Fatalf("剪贴板对象 ID 未正确解析: %+v", gotReq.Attachments[0])
 	}
-	if gotReq.Attachments[1].URI != filepath.Join(mediaDir, "local456.jpg") || gotReq.Attachments[1].MediaURI != "media://_session/local456.jpg" {
-		t.Fatalf("session-media 绝对路径未补齐 MediaURI: %+v", gotReq.Attachments[1])
+	if gotReq.Attachments[1].URI != filepath.Join(blobsDir, "local456.jpg") || gotReq.Attachments[1].MediaURI != "media://"+sum.ID+"/local456.jpg" {
+		t.Fatalf("受管媒体绝对路径未补齐会话级 MediaURI: %+v", gotReq.Attachments[1])
 	}
 	if gotReq.Attachments[2].URI != "/workspace/README.md" || gotReq.Attachments[2].MediaURI != "" {
-		t.Fatalf("普通工作区文件附件不应带 _session MediaURI: %+v", gotReq.Attachments[2])
+		t.Fatalf("普通工作区文件附件不应带受管 MediaURI: %+v", gotReq.Attachments[2])
 	}
 }
 

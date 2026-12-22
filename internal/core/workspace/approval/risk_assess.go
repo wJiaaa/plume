@@ -155,12 +155,12 @@ func assessSecretsAndDataDir(cmd string, scope workspace.Scope, perm PermissionM
 		}
 	}
 	if commandTouchesDataDir(cmd, scope, homeDir) {
-		if isSessionMediaNonDestructiveAccess(cmd, scope, homeDir) {
-			// 会话截图和媒体缓存里没有密钥和配置，看一眼、拷到项目里是日常操作：完全访问和帮我批准直接执行，请求批准时问一次、可记住。
+		if isManagedMediaNonDestructiveAccess(cmd, scope, homeDir) {
+			// 托管媒体缓存里没有密钥和配置，看一眼、拷到项目里是日常操作：完全访问和帮我批准直接执行，请求批准时问一次、可记住。
 			if perm == PermissionFull || perm == PermissionAuto {
 				return CommandRisk{}
 			}
-			mediaRoot := filepath.Join(workspace.Canonical(scope.DataDir), "session-media")
+			mediaRoot := filepath.Join(workspace.Canonical(scope.DataDir), "media")
 			return CommandRisk{
 				Risky:        true,
 				Reason:       locales.RiskModifyDataDir(),
@@ -181,9 +181,9 @@ func assessSecretsAndDataDir(cmd string, scope workspace.Scope, perm PermissionM
 	return CommandRisk{}
 }
 
-// isSessionMediaNonDestructiveAccess 识别仅针对 <dataDir>/session-media（会话截图/媒体缓存，零密钥与配置）
+// isManagedMediaNonDestructiveAccess 识别仅针对 <dataDir>/media（托管截图与媒体缓存，零密钥与配置）
 // 的非破坏性查看/拷出命令（如 ls + cp 最新截图到工作区），避免在完全访问模式下误报为「试图修改 Plume 数据目录」。
-func isSessionMediaNonDestructiveAccess(command string, scope workspace.Scope, homeDir string) bool {
+func isManagedMediaNonDestructiveAccess(command string, scope workspace.Scope, homeDir string) bool {
 	if scope.DataDir == "" || CommandWritesDataDir(command, scope) || commandPlumeHomeTouchesDataDir(command, scope, homeDir) {
 		return false
 	}
@@ -191,7 +191,7 @@ func isSessionMediaNonDestructiveAccess(command string, scope workspace.Scope, h
 	if canonDataDir == "" {
 		return false
 	}
-	mediaRoot := filepath.Join(canonDataDir, "session-media")
+	mediaRoot := filepath.Join(canonDataDir, "media")
 	for _, dialect := range []Dialect{DialectPOSIX, DialectPowerShell} {
 		for _, piece := range SplitPieces(command, dialect) {
 			for _, stage := range SplitPipeline(piece, dialect) {

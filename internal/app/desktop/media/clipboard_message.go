@@ -39,7 +39,7 @@ type ClipboardMessagePayload struct {
 	Images  []ClipboardImageReference `json:"images,omitempty"`
 }
 
-// ClipboardImageReference 描述剪贴板消息载荷中的单张图片元数据与 session-media 文件名引用。
+// ClipboardImageReference 描述剪贴板消息载荷中的单张图片元数据与托管媒体对象 ID 引用。
 type ClipboardImageReference struct {
 	Label      string `json:"label,omitempty"`
 	Name       string `json:"name,omitempty"`
@@ -135,20 +135,23 @@ func (a *view) resolveClipboardImage(idx int, img llm.Content, sent kit.SentAtta
 	var absPath, safeMediaPath string
 
 	if relPath != "" {
-		fullPath := filepath.Join(mediaDir, filepath.Base(relPath))
+		var fullPath string
 		if filepath.IsAbs(relPath) {
 			fullPath = filepath.Clean(relPath)
-		} else if isSafeSessionMediaName(relPath) {
+		} else if resolved, _, err := llm.ResolveMediaBlobPath(mediaDir, relPath); err == nil {
+			fullPath = resolved
 			safeMediaPath = relPath
 		}
-		if b, ok := readSafeRegularImageFile(fullPath); ok {
-			raw = b
-			if abs, err := filepath.Abs(fullPath); err == nil {
-				absPath = abs
-			}
-			if safeMediaPath == "" {
-				if base := filepath.Base(fullPath); isSafeSessionMediaName(base) && filepath.Clean(filepath.Join(mediaDir, base)) == filepath.Clean(fullPath) {
-					safeMediaPath = base
+		if fullPath != "" {
+			if b, ok := readSafeRegularImageFile(fullPath); ok {
+				raw = b
+				if abs, err := filepath.Abs(fullPath); err == nil {
+					absPath = abs
+				}
+				if safeMediaPath == "" {
+					if id, ok := llm.ExtractManagedMediaObjectID(mediaDir, fullPath); ok {
+						safeMediaPath = id
+					}
 				}
 			}
 		}
@@ -206,16 +209,6 @@ func readSafeRegularImageFile(fullPath string) ([]byte, bool) {
 		return nil, false
 	}
 	return raw, true
-}
-
-func isSafeSessionMediaName(name string) bool {
-	if name == "" || name == "." || name == ".." {
-		return false
-	}
-	if strings.ContainsAny(name, `/\`+"\x00") {
-		return false
-	}
-	return filepath.Base(name) == name
 }
 
 func isPureImageSpoken(spoken string, segs []kit.SentTextSegment, hasChips bool) bool {
@@ -387,7 +380,7 @@ func writeEscapedHTMLText(b *strings.Builder, text string) {
 }
 
 // decodeClipboardMessage 解析并校验系统剪贴板中的 Plume 图文消息载荷，返回正文、有效图片附件与原芯片标签。
-// 安全边界：因为剪贴板可被外部进程写入，所以此处仅允许指向本机 session-media 目录内的常规非软链图片文件。
+// 安全边界：因为剪贴板可被外部进程写入，所以此处仅允许指向本机 <DataDir>/media/blobs/ 目录内的常规非软链图片文件。
 func (a *view) decodeClipboardMessage(data transfer.Data) (text string, atts []state.PendingAttachment, oldLabels []string, ok bool) {
 	raw, err := data.Read(PlumeMessageClipboardFormat)
 	if err != nil || len(raw) == 0 {
@@ -408,16 +401,11 @@ func (a *view) decodeClipboardMessage(data transfer.Data) (text string, atts []s
 
 	for _, ref := range payload.Images {
 		mediaName := strings.TrimSpace(ref.MediaPath)
-		if !isSafeSessionMediaName(mediaName) {
+		fullPath, linfo, err := llm.ResolveMediaBlobPath(mediaDir, mediaName)
+		if err != nil || linfo.Size() <= 0 || linfo.Size() > MaxImageAttachmentBytes {
 			continue
 		}
-		fullPath := filepath.Join(mediaDir, mediaName)
-		linfo, err := os.Lstat(fullPath)
-		if err != nil || linfo.Mode()&os.ModeSymlink != 0 || !linfo.Mode().IsRegular() ||
-			linfo.Size() <= 0 || linfo.Size() > MaxImageAttachmentBytes {
-			continue
-		}
-		// 从磁盘文件头实测魔数，防止伪造剪贴板 JSON 将 session-media 中非图片导入文件冒充为图片附件。
+		// 从磁盘文件头实测魔数，防止伪造剪贴板 JSON 将托管媒体目录中非图片导入文件冒充为图片附件。
 		mediaType := http.DetectContentType(readFileHead(fullPath, 512))
 		if extForImageMediaType(mediaType) == "" {
 			continue

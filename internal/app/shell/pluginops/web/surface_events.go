@@ -14,7 +14,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskweb "plume/internal/app/desktop/bridge/web"
-	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
 	"plume/internal/plugin/runtime/capext/media"
@@ -289,8 +288,11 @@ func (h *Host) ApplyWebSurfaceActionEffects(
 		}
 	}
 	if (draft != "" || len(refs) > 0) && h.deps.ApplyComposerDraft != nil {
-		store := sessionops.PluginMediaStore{DataDir: h.dataDir()}
-		attachPaths := media.ResolveAuthorizedAttachMediaPaths(targetSID, refs, store.ResolveMediaFile)
+		store := h.mediaStore()
+		ctx := h.lifeCtx()
+		attachPaths := media.ResolveAuthorizedAttachMediaPaths(targetSID, refs, func(ref string) (string, string, error) {
+			return store.ResolveMediaFile(ctx, ref)
+		})
 		h.deps.ApplyComposerDraft(targetSID, draft, out.AppendDraft, attachPaths)
 	}
 	if u := strings.TrimSpace(out.OpenURL); u != "" && h.deps.OpenURL != nil {

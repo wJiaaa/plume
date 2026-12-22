@@ -130,12 +130,7 @@ func writeSingleSessionSQLite(
 			SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
 			Args: []any{summary.ID, r.Seq, string(msgBody)},
 		})
-		for _, media := range extractMediaPaths(r.Message) {
-			stmts = append(stmts, sqlitedb.Statement{
-				SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
-				Args: []any{summary.ID, media},
-			})
-		}
+		stmts = appendMediaRefInserts(stmts, summary.ID, r.Message, summary.UpdatedAt)
 	}
 	for i, q := range queue {
 		qBody, qerr := json.Marshal(q)

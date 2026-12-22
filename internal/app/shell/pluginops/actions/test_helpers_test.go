@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
+	"plume/internal/core/session"
 )
 
 type testUIDispatcher struct {
@@ -77,8 +79,14 @@ func newTestAppAndRuntime(t *testing.T, dataDir string, dispatch func(func())) (
 	if dataDir == "" {
 		dataDir = t.TempDir()
 	}
+	store, err := session.Open(context.Background(), filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
+		t.Fatalf("open test sessions.db: %v", err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
 	rt := state.NewRuntime(state.RuntimeOptions{
 		DataDir:  dataDir,
+		Store:    store,
 		Dispatch: dispatch,
 	})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })

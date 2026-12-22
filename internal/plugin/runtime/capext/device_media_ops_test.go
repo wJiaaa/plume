@@ -106,7 +106,6 @@ func TestAuthorizeMediaSessionAndRefValidation(t *testing.T) {
 		{name: "same session allowed", caller: "sess-a", requested: "sess-a", wantSID: "sess-a"},
 		{name: "shared imagegen allowed", caller: "sess-a", requested: media.MediaNamespaceImageGen, wantSID: media.MediaNamespaceImageGen},
 		{name: "shared screencap allowed", caller: "sess-a", requested: media.MediaNamespaceScreenCap, wantSID: media.MediaNamespaceScreenCap},
-		{name: "shared session allowed", caller: "sess-a", requested: media.MediaNamespaceSession, wantSID: media.MediaNamespaceSession},
 		{name: "empty caller can read shared namespace", caller: "", requested: media.MediaNamespaceImageGen, wantSID: media.MediaNamespaceImageGen},
 		{name: "cross session denied", caller: "sess-a", requested: "sess-b", wantCode: pluginapi.CodePermissionDenied},
 		{name: "empty caller cannot read foreign session", caller: "", requested: "sess-b", wantCode: pluginapi.CodePermissionDenied},
@@ -140,7 +139,7 @@ func TestAuthorizeMediaSessionAndRefValidation(t *testing.T) {
 		{name: "same session two segment", caller: "sess-a", ref: "media://sess-a/shot.png", wantSID: "sess-a", wantFile: "shot.png"},
 		{name: "shared imagegen two segment", caller: "sess-a", ref: "media://_imagegen/gen-1.webp", wantSID: "_imagegen", wantFile: "gen-1.webp"},
 		{name: "shared screencap two segment", caller: "sess-a", ref: "media://_screencap/cap-1.png", wantSID: "_screencap", wantFile: "cap-1.png"},
-		{name: "shared session two segment", caller: "sess-a", ref: "media://_session/att-1.pdf", wantSID: "_session", wantFile: "att-1.pdf"},
+		{name: "legacy _session namespace denied", caller: "sess-a", ref: "media://_session/att-1.pdf", wantCode: pluginapi.CodePermissionDenied},
 		{name: "unauthorized cross session denied", caller: "sess-a", ref: "media://sess-b/secret.png", wantCode: pluginapi.CodePermissionDenied},
 		{name: "non media scheme invalid", caller: "sess-a", ref: "file:///etc/passwd", wantCode: pluginapi.CodeInvalidArgument},
 		{name: "empty path invalid", caller: "sess-a", ref: "media://", wantCode: pluginapi.CodeInvalidArgument},
@@ -410,13 +409,11 @@ func TestMediaRWEmptySessionGatewayPolicy(t *testing.T) {
 		bySession: map[string][]string{
 			media.MediaNamespaceImageGen:  {"media://_imagegen/gen.png"},
 			media.MediaNamespaceScreenCap: {"media://_screencap/cap.png"},
-			media.MediaNamespaceSession:   {"media://_session/att.png"},
 			"sess-private":                {"media://sess-private/secret.png"},
 		},
 		objects: map[string]extFakeMediaItem{
 			"media://_imagegen/gen.png":       {mime: "image/png", data: pngBytes},
 			"media://_screencap/cap.png":      {mime: "image/png", data: pngBytes},
-			"media://_session/att.png":        {mime: "image/png", data: pngBytes},
 			"media://sess-private/secret.png": {mime: "image/png", data: []byte("secret")},
 		},
 	}
@@ -425,8 +422,8 @@ func TestMediaRWEmptySessionGatewayPolicy(t *testing.T) {
 	registerModelMediaExtHandlers(r, Deps{MediaOps: store})
 	caller := capgate.CallerIdentity{PluginID: "com.example.gallery"}
 
-	// 无活跃会话时，三个受控共享命名空间均可通过网关 list/list_meta/read/validate_* 放行。
-	for _, ns := range []string{media.MediaNamespaceImageGen, media.MediaNamespaceScreenCap, media.MediaNamespaceSession} {
+	// 无活跃会话时，受控共享命名空间（_imagegen / _screencap）均可通过网关 list/list_meta/read/validate_* 放行。
+	for _, ns := range []string{media.MediaNamespaceImageGen, media.MediaNamespaceScreenCap} {
 		listRaw, err := r.Invoke(ctx, capgate.Request{
 			Caller: caller, Capability: pluginapi.CapMediaRW, Action: "list",
 			Payload: extMustJSON(t, map[string]any{"sessionId": ns}),
@@ -493,12 +490,12 @@ func TestMediaRWEmptySessionGatewayPolicy(t *testing.T) {
 }
 
 func TestValidateAttachAndClipboardMediaRefs(t *testing.T) {
-	// ValidateAttachMediaRefs：去重保序、单段规范化、共享命名空间放行。
+	// ValidateAttachMediaRefs：去重保序、单段规范化、共享命名空间放行（旧 _session 已彻底移除并拒绝）。
 	got, err := media.ValidateAttachMediaRefs("sess-a", []string{
 		"media://own.png",
 		"media://_imagegen/gen-1.png",
 		"media://sess-a/own.png",
-		"media://_session/report.pdf",
+		"media://_screencap/cap-1.png",
 	}, 0)
 	if err != nil {
 		t.Fatalf("ValidateAttachMediaRefs failed: %v", err)
@@ -506,7 +503,7 @@ func TestValidateAttachAndClipboardMediaRefs(t *testing.T) {
 	want := []string{
 		"media://sess-a/own.png",
 		"media://_imagegen/gen-1.png",
-		"media://_session/report.pdf",
+		"media://_screencap/cap-1.png",
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %v, want %v", got, want)
@@ -517,7 +514,7 @@ func TestValidateAttachAndClipboardMediaRefs(t *testing.T) {
 		}
 	}
 
-	// 反例：空列表、负上限、超上限、非法引用、任一跨会话越权均拒绝。
+	// 反例：空列表、负上限、超上限、非法引用、旧 _session 伪命名空间与任一跨会话越权均拒绝。
 	_, err = media.ValidateAttachMediaRefs("sess-a", nil, 0)
 	extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
 	_, err = media.ValidateAttachMediaRefs("sess-a", []string{"media://sess-a/a.png"}, -1)
@@ -526,6 +523,8 @@ func TestValidateAttachAndClipboardMediaRefs(t *testing.T) {
 	extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
 	_, err = media.ValidateAttachMediaRefs("sess-a", []string{"media://sess-a/a.png", "media://../bad.png"}, 4)
 	extAssertErrCode(t, err, pluginapi.CodeInvalidArgument)
+	_, err = media.ValidateAttachMediaRefs("sess-a", []string{"media://_session/report.pdf"}, 4)
+	extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
 	_, err = media.ValidateAttachMediaRefs("sess-a", []string{"media://sess-a/a.png", "media://sess-b/stolen.png"}, 4)
 	extAssertErrCode(t, err, pluginapi.CodePermissionDenied)
 

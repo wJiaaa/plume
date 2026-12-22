@@ -1838,7 +1838,7 @@ func assertPreviewWorkflowEndToEnd(
 	if len(localCheckOut.Images) != 1 ||
 		localCheckOut.Images[0].Type != "image" ||
 		localCheckOut.Images[0].MediaType != "image/png" ||
-		"media://"+localCheckOut.Images[0].Path != checkDet.ScreenshotRef {
+		!strings.HasSuffix(checkDet.ScreenshotRef, "/"+localCheckOut.Images[0].Path) {
 		t.Fatalf("%s expected 1 screenshot image ref matching %q in check ToolOutput, got %+v", p.stage, checkDet.ScreenshotRef, localCheckOut.Images)
 	}
 	assertDiskPNGExists(t, mediaOps, checkDet.ScreenshotRef, p.stage+" preview check screenshot")
@@ -2409,7 +2409,7 @@ func assertBrowserWorkflowEndToEnd(
 	}
 	e2eMust(t, json.Unmarshal([]byte(shotOut.Content), &shotPayload), p.stage+" unmarshal browser_screenshot payload")
 	if shotPayload.TabID != localSnap.TabID || shotPayload.Width <= 0 || shotPayload.Height <= 0 ||
-		"media://"+shotOut.Images[0].Path != shotPayload.MediaRef {
+		!strings.HasSuffix(shotPayload.MediaRef, "/"+shotOut.Images[0].Path) {
 		t.Fatalf("%s unexpected browser_screenshot payload/image mismatch: payload=%+v img=%+v", p.stage, shotPayload, shotOut.Images[0])
 	}
 	assertDiskPNGExists(t, mediaOps, shotPayload.MediaRef, p.stage+" browser_screenshot PNG")

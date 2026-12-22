@@ -75,10 +75,9 @@ type Deps struct {
 	Telemetry   telemetry.Observer
 	DataDir     string
 
-	SessionAttachmentMediaNamespace string
-	TaskSink                        TaskEventSink
-	OnSubagentEvent                 func(SubagentEvent)
-	OnFinishSubagents               func(sessionID, turnID string, aborted bool)
+	TaskSink          TaskEventSink
+	OnSubagentEvent   func(SubagentEvent)
+	OnFinishSubagents func(sessionID, turnID string, aborted bool)
 }
 
 // NormalizePlumeMCPToolName 将 Plume 本地 MCP 桥接暴露的工具名前缀（mcp__plume__ / mcp__plume_direct__）

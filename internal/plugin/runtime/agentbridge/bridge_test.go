@@ -127,7 +127,7 @@ func TestBridgeSyncAndRegistryVisibility(t *testing.T) {
 	reg := agent.NewRegistry()
 	reg.RegisterTool(stubCoreTool{name: "read", readOnly: true})
 
-	bridge := New(reg, &fakeInvoker{}, newFakeBinder())
+	bridge := New(reg, &fakeInvoker{}, newFakeBinder(), nil)
 	bridge.SyncPluginTools("com.acme.jira", []pluginapi.ToolDef{
 		{
 			Name:        "issue_get",
@@ -230,7 +230,13 @@ func TestExternalToolExecuteBindProgressAndRichResult(t *testing.T) {
 		},
 	}
 
-	bridge := New(reg, invoker, binder)
+	resolver := func(_ context.Context, sessionID, mediaRef string) (string, error) {
+		if sessionID == "sess-9" && mediaRef == "media://diagram.png" {
+			return "diagram.png", nil
+		}
+		return "", errors.New("denied")
+	}
+	bridge := New(reg, invoker, binder, resolver)
 	bridge.SyncPluginTools("com.acme.jira", []pluginapi.ToolDef{
 		{
 			Name:        "issue_get",
@@ -370,7 +376,7 @@ func TestExternalToolErrorMapping(t *testing.T) {
 					return pluginapi.ToolResult{}, tc.err
 				},
 			}
-			bridge := New(reg, invoker, binder)
+			bridge := New(reg, invoker, binder, nil)
 			bridge.SyncPluginTools("com.acme.err", []pluginapi.ToolDef{
 				{Name: "run", Description: "Run op", ReadOnly: true},
 			})
@@ -393,7 +399,7 @@ func TestExternalToolErrorMapping(t *testing.T) {
 
 func TestExternalToolTopLevelOnlyIsolation(t *testing.T) {
 	reg := agent.NewRegistry()
-	bridge := New(reg, &fakeInvoker{}, nil)
+	bridge := New(reg, &fakeInvoker{}, nil, nil)
 	bridge.SyncPluginTools("com.acme.admin", []pluginapi.ToolDef{
 		{Name: "deploy", Description: "Deploy prod", TopLevelOnly: true},
 		{Name: "status", Description: "Check status", ReadOnly: true, TopLevelOnly: false},
@@ -418,7 +424,7 @@ func TestExternalToolReadOnlySessionBlocksWrite(t *testing.T) {
 	reg := agent.NewRegistry()
 	binder := newFakeBinder()
 	invoker := &fakeInvoker{}
-	bridge := New(reg, invoker, binder)
+	bridge := New(reg, invoker, binder, nil)
 	bridge.SyncPluginTools("com.acme.fs", []pluginapi.ToolDef{
 		{Name: "mutate", Description: "Mutate remote state", ReadOnly: false},
 		{Name: "inspect", Description: "Read remote state", ReadOnly: true},
@@ -457,7 +463,7 @@ func TestBridgeDynamicSyncAndRemoveWithFilter(t *testing.T) {
 	reg.RegisterTool(stubCoreTool{name: "read", readOnly: true})
 
 	invoker := &fakeInvoker{}
-	bridge := New(reg, invoker, nil)
+	bridge := New(reg, invoker, nil, nil)
 	filter := bridge.ToolFilter()
 
 	bridge.SyncPluginTools("com.acme.mcp", []pluginapi.ToolDef{
@@ -537,7 +543,7 @@ func TestBridgeDynamicSyncAndRemoveWithFilter(t *testing.T) {
 
 func TestBridgeSetPluginEnabled(t *testing.T) {
 	reg := agent.NewRegistry()
-	bridge := New(reg, &fakeInvoker{}, nil)
+	bridge := New(reg, &fakeInvoker{}, nil, nil)
 	filter := bridge.ToolFilter()
 
 	bridge.SyncPluginTools("com.acme.notes", []pluginapi.ToolDef{
@@ -570,7 +576,7 @@ func TestBridgeSetPluginEnabled(t *testing.T) {
 
 func TestBridgeConcurrentSafety(t *testing.T) {
 	reg := agent.NewRegistry()
-	bridge := New(reg, &fakeInvoker{}, newFakeBinder())
+	bridge := New(reg, &fakeInvoker{}, newFakeBinder(), nil)
 	filter := bridge.ToolFilter()
 
 	var wg sync.WaitGroup
@@ -602,13 +608,33 @@ func TestBridgeConcurrentSafety(t *testing.T) {
 }
 
 func TestMapToolResultMediaSessionURIAndUneventful(t *testing.T) {
-	out := mapToolResult(pluginapi.ToolResult{
+	ctx := context.Background()
+	resolver := func(_ context.Context, sessionID, mediaRef string) (string, error) {
+		switch mediaRef {
+		case "media://sess-1/abc.png":
+			if sessionID == "sess-1" {
+				return "abc.png", nil
+			}
+			return "", errors.New("cross-session denied")
+		case "media://_imagegen/render-01.webp":
+			return "render-01.webp", nil
+		case "media://single.jpg":
+			if sessionID != "" {
+				return "single.jpg", nil
+			}
+			return "", errors.New("session required")
+		default:
+			return "", errors.New("unauthorized or missing")
+		}
+	}
+	out := mapToolResult(ctx, "sess-1", resolver, pluginapi.ToolResult{
 		Content:    "generated",
 		Uneventful: true,
 		Images: []pluginapi.MediaRef{
 			{URI: "media://sess-1/abc.png", Alt: "Chart"},
 			{URI: "media://_imagegen/render-01.webp", MimeType: "image/webp", Alt: "Render"},
 			{URI: "media://single.jpg"},
+			{URI: "media://sess-other/stolen.png", Alt: "CrossSession"},
 			{URI: "media://../escape.png", Alt: "BadDotDot"},
 			{URI: "media://sess-1/../escape.png"},
 			{URI: "media:///leading.png"},
@@ -623,25 +649,36 @@ func TestMapToolResultMediaSessionURIAndUneventful(t *testing.T) {
 		t.Fatal("expected Uneventful=true to set SkipRepetition=true")
 	}
 	if len(out.Images) != 3 {
-		t.Fatalf("expected exactly 3 safe image blocks, got %d: %+v", len(out.Images), out.Images)
+		t.Fatalf("expected exactly 3 authorized object IDs, got %d: %+v", len(out.Images), out.Images)
 	}
-	if out.Images[0].Type != "image" || out.Images[0].Path != "sess-1/abc.png" || out.Images[0].MediaType != "image/png" || out.Images[0].Name != "Chart" {
+	if out.Images[0].Type != "image" || out.Images[0].Path != "abc.png" || out.Images[0].MediaType != "image/png" || out.Images[0].Name != "Chart" {
 		t.Fatalf("unexpected media://sess-1/abc.png block: %+v", out.Images[0])
 	}
-	if out.Images[1].Type != "image" || out.Images[1].Path != "_imagegen/render-01.webp" || out.Images[1].MediaType != "image/webp" {
+	if out.Images[1].Type != "image" || out.Images[1].Path != "render-01.webp" || out.Images[1].MediaType != "image/webp" {
 		t.Fatalf("unexpected media://_imagegen/render-01.webp block: %+v", out.Images[1])
 	}
 	if out.Images[2].Type != "image" || out.Images[2].Path != "single.jpg" || out.Images[2].MediaType != "image/jpeg" {
 		t.Fatalf("unexpected single-segment media:// block: %+v", out.Images[2])
 	}
 	if strings.Contains(out.Content, "media://sess-1/abc.png") {
-		t.Fatalf("valid media://<sid>/<file> must not fall back to plain text note: %q", out.Content)
+		t.Fatalf("authorized media://<sid>/<file> must not fall back to plain text note: %q", out.Content)
+	}
+	if !strings.Contains(out.Content, "[image: CrossSession (media://sess-other/stolen.png)]") {
+		t.Fatalf("unauthorized cross-session URI must degrade to note: %q", out.Content)
 	}
 	if !strings.Contains(out.Content, "[image: BadDotDot (media://../escape.png)]") {
 		t.Fatalf("rejected traversal URI should degrade to note instead of image block: %q", out.Content)
 	}
 
-	normalOut := mapToolResult(pluginapi.ToolResult{Content: "eventful", Uneventful: false})
+	// nil resolver 默认拒绝（fail-closed），严禁放行未鉴权 media:// 引用。
+	closedOut := mapToolResult(ctx, "sess-1", nil, pluginapi.ToolResult{
+		Images: []pluginapi.MediaRef{{URI: "media://sess-1/abc.png", Alt: "Blocked"}},
+	})
+	if len(closedOut.Images) != 0 || !strings.Contains(closedOut.Content, "media://sess-1/abc.png") {
+		t.Fatalf("nil resolver must fail-closed: %+v", closedOut)
+	}
+
+	normalOut := mapToolResult(ctx, "sess-1", resolver, pluginapi.ToolResult{Content: "eventful", Uneventful: false})
 	if normalOut.SkipRepetition {
 		t.Fatal("expected Uneventful=false to keep SkipRepetition=false")
 	}
@@ -669,7 +706,7 @@ func TestExternalToolCarriesSessionApprovalScope(t *testing.T) {
 		return pluginapi.ToolResult{Content: "ok"}, nil
 	}}
 	reg := agent.NewRegistry()
-	bridge := New(reg, invoker, newFakeBinder())
+	bridge := New(reg, invoker, newFakeBinder(), nil)
 	bridge.SyncPluginTools("plume.browser", []pluginapi.ToolDef{{Name: "browser_open", Description: "open", InputSchema: json.RawMessage(`{"type":"object"}`)}})
 	for _, sid := range []string{scoped.ID, plain.ID} {
 		tool, ok := reg.LookupFor(sid, "plume.browser/browser_open", bridge.ToolFilter())

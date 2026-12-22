@@ -42,8 +42,8 @@ func EvaluateRead(scope workspace.Scope, rawPath string, perm PermissionMode) Fi
 		out.MustAskHuman = false
 		return out
 	case PermissionAuto:
-		// 帮我批准下读工作区外普通非密钥文件、.ssh 非私钥元数据与会话截图缓存不问；私钥、其他密钥或别处的 DataDir 自动拦下。
-		if (!dec.IsSecret && !dec.IsDataDir && !dec.MustAskHuman) || (dec.IsSSHMeta && !dec.IsDataDir) || (!dec.IsSecret && inSessionMedia(scope, dec.Path)) {
+		// 帮我批准下读工作区外普通非密钥文件、.ssh 非私钥元数据与托管媒体缓存不问；私钥、其他密钥或别处的 DataDir 自动拦下。
+		if (!dec.IsSecret && !dec.IsDataDir && !dec.MustAskHuman) || (dec.IsSSHMeta && !dec.IsDataDir) || (!dec.IsSecret && inManagedMedia(scope, dec.Path)) {
 			out.MustAskHuman = false
 			return out
 		}
@@ -69,12 +69,12 @@ func EvaluateRead(scope workspace.Scope, rawPath string, perm PermissionMode) Fi
 	}
 }
 
-// inSessionMedia 判断路径是否在 <dataDir>/session-media 里：会话截图和媒体缓存，没有密钥和配置。
-func inSessionMedia(scope workspace.Scope, path string) bool {
+// inManagedMedia 判断路径是否在 <dataDir>/media 里：托管截图和媒体缓存，没有密钥和配置。
+func inManagedMedia(scope workspace.Scope, path string) bool {
 	if scope.DataDir == "" || path == "" {
 		return false
 	}
-	return workspace.WithinOrIs(filepath.Join(workspace.Canonical(scope.DataDir), "session-media"), workspace.Canonical(path))
+	return workspace.WithinOrIs(filepath.Join(workspace.Canonical(scope.DataDir), "media"), workspace.Canonical(path))
 }
 
 // EvaluateWrite 按三档权限矩阵与计划只读模式裁决文件写入/修改请求：

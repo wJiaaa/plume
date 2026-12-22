@@ -437,7 +437,7 @@ func (e *PluginTurnEngine) runSingleTurnRound(
 		Text: effectiveText, DisplayText: effectiveDisplayText, CWD: finalCWD, ExtraRoots: slices.Clone(req.Scope.ExtraRoots),
 		PermissionMode: permMode, ThinkingEffort: string(req.Options.Thinking),
 		ReadOnly: effReadOnly, Continue: req.Continue, ResetSession: resetSession,
-		Attachments:        ResolveMediaRefsWithNamespace(req.Options.MediaDir, e.cfg.Deps.SessionAttachmentMediaNamespace, effectiveAttachments, effectiveFileRefs),
+		Attachments:        ResolveMediaRefs(req.Options.MediaDir, req.SessionID, effectiveAttachments, effectiveFileRefs),
 		SystemPromptAppend: sysAppend, Briefing: briefing, MCPServers: mcpServers,
 	}, func(ev pluginapi.EngineTurnEvent) { acc.HandleEvent(ctx, ev) })
 	stopCancelWatch()

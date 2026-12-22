@@ -98,6 +98,7 @@ type Runtime struct {
 	providerOpsWG             sync.WaitGroup
 	stateSyncFn               func(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error
 	sessionOwnerFn            func(ctx context.Context, sessionID string) string
+	mediaRefResolver          agentbridge.MediaRefResolver
 	ownedSessCache            sync.Map // sessionID(string) -> pluginID(string)
 	telemetrySeq              sync.Map // sessionID(string) -> *atomic.Int64
 
@@ -340,8 +341,8 @@ func (rt *Runtime) BindAgent(reg *agent.Registry) {
 	if rt == nil || reg == nil || rt.host == nil {
 		return
 	}
-	br := agentbridge.New(reg, rt.host, rt.capRouter)
-	ha := agentbridge.NewHookAdapter(reg, rt.host)
+	br := agentbridge.New(reg, rt.host, rt.capRouter, rt.resolveToolMediaRef)
+	ha := agentbridge.NewHookAdapter(reg, rt.host, rt.resolveToolMediaRef)
 	rt.mu.Lock()
 	rt.agentBridge = br
 	rt.hookAdapter = ha
@@ -360,6 +361,19 @@ func (rt *Runtime) AgentBridge() *agentbridge.Bridge {
 	rt.mu.RLock()
 	defer rt.mu.RUnlock()
 	return rt.agentBridge
+}
+
+func (rt *Runtime) resolveToolMediaRef(ctx context.Context, sessionID, mediaRef string) (string, error) {
+	if rt == nil {
+		return "", pluginapi.NewError(pluginapi.CodeUnsupported, "media store unavailable")
+	}
+	rt.mu.RLock()
+	resolver := rt.mediaRefResolver
+	rt.mu.RUnlock()
+	if resolver == nil {
+		return "", pluginapi.NewError(pluginapi.CodeUnsupported, "media store unavailable")
+	}
+	return resolver(ctx, sessionID, mediaRef)
 }
 
 // CapRouter 返回能力网关实装路由器（供扩展阶段注册会话、Steward 与模型能力处理器）。

@@ -17,77 +17,169 @@ import (
 
 const defaultMediaGCGrace = 60 * time.Second
 
-func extractSessionMediaName(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if rest, ok := strings.CutPrefix(trimmed, "media://_session/"); ok {
-		if rest != "" && rest != "." && rest != ".." && !strings.ContainsAny(rest, `/\`) {
-			return rest
-		}
-		return ""
-	}
-	norm := strings.ReplaceAll(trimmed, `\`, "/")
-	rest := ""
-	if idx := strings.LastIndex(norm, "/session-media/"); idx >= 0 {
-		rest = norm[idx+len("/session-media/"):]
-	} else if after, ok := strings.CutPrefix(norm, "session-media/"); ok {
-		rest = after
-	}
-	if rest != "" && rest != "." && rest != ".." && !strings.Contains(rest, "/") {
-		return rest
-	}
-	return ""
+// MediaRefEntry 描述 media_refs 中单条作用域托管媒体归属与时间元数据。
+type MediaRefEntry struct {
+	ObjectID  string
+	MIME      string
+	CreatedAt int64
 }
 
-func extractMediaPaths(msg llm.Message) []string {
+type mediaRefItem struct {
+	objectID string
+	mime     string
+}
+
+func extractMediaRefs(msg llm.Message) []mediaRefItem {
 	seen := map[string]bool{}
-	var out []string
-	add := func(raw string) {
-		base := filepath.Base(strings.TrimSpace(raw))
-		if base == "" || base == "." || base == string(filepath.Separator) || seen[base] {
+	var out []mediaRefItem
+	add := func(raw, mimeType string) {
+		id, ok := llm.ExtractManagedMediaObjectID("", raw)
+		if !ok || seen[id] {
 			return
 		}
-		seen[base] = true
-		out = append(out, base)
+		seen[id] = true
+		out = append(out, mediaRefItem{objectID: id, mime: strings.TrimSpace(mimeType)})
 	}
 	for _, part := range msg.Content {
 		if part.Type == "image" && strings.TrimSpace(part.Path) != "" {
-			add(part.Path)
+			add(part.Path, part.MediaType)
 			continue
 		}
 		if part.Type == "tool_result" {
 			for _, img := range part.Images {
 				if strings.TrimSpace(img.Path) != "" {
-					add(img.Path)
+					add(img.Path, img.MediaType)
 				}
 			}
 		}
 	}
 	for _, att := range msg.Attachments {
-		if name := extractSessionMediaName(att.Path); name != "" {
-			add(name)
+		if strings.TrimSpace(att.Path) != "" {
+			add(att.Path, att.MediaType)
 		}
 	}
 	return out
 }
 
+func appendMediaRefInserts(stmts []sqlitedb.Statement, scope string, msg llm.Message, nowMs int64) []sqlitedb.Statement {
+	ts := msg.Timestamp
+	if ts <= 0 {
+		ts = nowMs
+	}
+	for _, item := range extractMediaRefs(msg) {
+		stmts = append(stmts, sqlitedb.Statement{
+			SQL: `INSERT INTO media_refs (scope, object_id, mime, created_at) VALUES (?, ?, ?, ?)
+				ON CONFLICT(scope, object_id) DO UPDATE SET
+					mime = CASE WHEN excluded.mime != '' THEN excluded.mime ELSE media_refs.mime END`,
+			Args: []any{scope, item.objectID, item.mime, ts},
+		})
+	}
+	return stmts
+}
+
 func appendMediaRefRebuild(stmts []sqlitedb.Statement, sessionID string, kept []Record) []sqlitedb.Statement {
-	stmts = append(stmts, sqlitedb.Statement{SQL: "DELETE FROM media_refs WHERE session_id = ?", Args: []any{sessionID}})
+	stmts = append(stmts, sqlitedb.Statement{SQL: "DELETE FROM media_refs WHERE scope = ?", Args: []any{sessionID}})
+	nowMs := time.Now().UnixMilli()
 	seen := map[string]bool{}
 	for _, record := range kept {
-		for _, path := range extractMediaPaths(record.Message) {
-			if !seen[path] {
-				seen[path] = true
-				stmts = append(stmts, sqlitedb.Statement{
-					SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
-					Args: []any{sessionID, path},
-				})
+		ts := record.Message.Timestamp
+		if ts <= 0 {
+			ts = nowMs
+		}
+		for _, item := range extractMediaRefs(record.Message) {
+			if seen[item.objectID] {
+				continue
 			}
+			seen[item.objectID] = true
+			stmts = append(stmts, sqlitedb.Statement{
+				SQL:  "INSERT OR IGNORE INTO media_refs (scope, object_id, mime, created_at) VALUES (?, ?, ?, ?)",
+				Args: []any{sessionID, item.objectID, item.mime, ts},
+			})
 		}
 	}
 	return stmts
 }
 
-// ReferencedMediaPaths 经无锁只读 WAL 句柄返回当前仍被任意会话（records 与 queue）引用的媒体文件名集合。
+// RecordMediaRef 原子登记 scope 对托管媒体对象 objectID 的归属关系（用于插件媒体落盘与持久化作用域保活）。
+func (s *Store) RecordMediaRef(ctx context.Context, scope, objectID, mime string) error {
+	cleanScope := strings.TrimSpace(scope)
+	cleanID := strings.TrimSpace(objectID)
+	if cleanScope == "" || !llm.IsSafeMediaObjectID(cleanID) {
+		return os.ErrInvalid
+	}
+	cleanMIME := strings.TrimSpace(mime)
+	nowMs := time.Now().UnixMilli()
+	return s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		_, err := rw.Execute(
+			ctx,
+			`INSERT INTO media_refs (scope, object_id, mime, created_at) VALUES (?, ?, ?, ?)
+			 ON CONFLICT(scope, object_id) DO UPDATE SET
+				mime = CASE WHEN excluded.mime != '' THEN excluded.mime ELSE media_refs.mime END,
+				created_at = MAX(media_refs.created_at, excluded.created_at)`,
+			cleanScope, cleanID, cleanMIME, nowMs,
+		)
+		return err
+	})
+}
+
+// RemoveMediaRef 移除指定 scope 对 objectID 的归属记录。
+func (s *Store) RemoveMediaRef(ctx context.Context, scope, objectID string) error {
+	cleanScope := strings.TrimSpace(scope)
+	cleanID := strings.TrimSpace(objectID)
+	if cleanScope == "" || !llm.IsSafeMediaObjectID(cleanID) {
+		return os.ErrInvalid
+	}
+	return s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
+		_, err := rw.Execute(ctx, "DELETE FROM media_refs WHERE scope = ? AND object_id = ?", cleanScope, cleanID)
+		return err
+	})
+}
+
+// HasMediaRef 经无锁只读 WAL 句柄核验 objectID 是否归属于目标 scope。
+func (s *Store) HasMediaRef(ctx context.Context, scope, objectID string) (bool, error) {
+	cleanScope := strings.TrimSpace(scope)
+	cleanID := strings.TrimSpace(objectID)
+	if cleanScope == "" || !llm.IsSafeMediaObjectID(cleanID) {
+		return false, nil
+	}
+	rows, err := s.eng.QueryRowsRO(ctx, "SELECT 1 FROM media_refs WHERE scope = ? AND object_id = ? LIMIT 1", cleanScope, cleanID)
+	if err != nil {
+		return false, err
+	}
+	return len(rows.Values) > 0, nil
+}
+
+// ListMediaRefs 经无锁只读 WAL 句柄按时间倒序返回目标 scope 下的全部托管媒体引用。
+func (s *Store) ListMediaRefs(ctx context.Context, scope string) ([]MediaRefEntry, error) {
+	cleanScope := strings.TrimSpace(scope)
+	if cleanScope == "" {
+		return nil, nil
+	}
+	rows, err := s.eng.QueryRowsRO(
+		ctx,
+		"SELECT object_id, mime, created_at FROM media_refs WHERE scope = ? ORDER BY created_at DESC, object_id ASC",
+		cleanScope,
+	)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MediaRefEntry, 0, len(rows.Values))
+	for _, r := range rows.Values {
+		row := sqlitedb.RowOf(r)
+		id := row.String(0)
+		if !llm.IsSafeMediaObjectID(id) {
+			continue
+		}
+		out = append(out, MediaRefEntry{
+			ObjectID:  id,
+			MIME:      row.String(1),
+			CreatedAt: row.Int64(2),
+		})
+	}
+	return out, nil
+}
+
+// ReferencedMediaPaths 经无锁只读 WAL 句柄返回当前仍被任意作用域（media_refs 与 queue）引用的托管对象 ID 集合。
 func (s *Store) ReferencedMediaPaths(ctx context.Context) (map[string]bool, error) {
 	var (
 		mediaRows sqlitedb.Rows
@@ -95,11 +187,11 @@ func (s *Store) ReferencedMediaPaths(ctx context.Context) (map[string]bool, erro
 	)
 	err := s.eng.QueryRO(ctx, func(ro *sqlitedb.DB) error {
 		var qerr error
-		mediaRows, qerr = ro.Query(ctx, "SELECT DISTINCT media_path FROM media_refs")
+		mediaRows, qerr = ro.Query(ctx, "SELECT DISTINCT object_id FROM media_refs")
 		if qerr != nil {
 			return qerr
 		}
-		// 排队表查询失败不阻断已收集到的正式消息媒体引用。
+		// 排队表查询失败不阻断已收集到的正式媒体引用。
 		queueRows, _ = ro.Query(ctx, "SELECT body FROM queue")
 		return nil
 	})
@@ -109,24 +201,26 @@ func (s *Store) ReferencedMediaPaths(ctx context.Context) (map[string]bool, erro
 
 	refs := map[string]bool{}
 	for _, r := range mediaRows.Values {
-		if p := sqlitedb.RowOf(r).String(0); p != "" {
-			refs[filepath.Base(p)] = true
+		if id, ok := llm.ExtractManagedMediaObjectID("", sqlitedb.RowOf(r).String(0)); ok {
+			refs[id] = true
 		}
 	}
-	// 同时保留排队队列里待发消息引用的图片与 session-media 附件副本，防止刚排队就被误删。
+	// 同时保留排队队列里待发消息引用的图片与托管导入附件，防止刚排队就被误删。
 	for _, r := range queueRows.Values {
 		var item QueueItem
 		if json.Unmarshal([]byte(sqlitedb.RowOf(r).String(0)), &item) != nil {
 			continue
 		}
 		for _, att := range item.Attachments {
-			if att.Type == "image" && strings.TrimSpace(att.Path) != "" {
-				refs[filepath.Base(strings.TrimSpace(att.Path))] = true
+			if att.Type == "image" {
+				if id, ok := llm.ExtractManagedMediaObjectID("", att.Path); ok {
+					refs[id] = true
+				}
 			}
 		}
 		for _, ref := range item.FileRefs {
-			if name := extractSessionMediaName(ref.Path); name != "" {
-				refs[name] = true
+			if id, ok := llm.ExtractManagedMediaObjectID("", ref.Path); ok {
+				refs[id] = true
 			}
 		}
 	}
@@ -143,15 +237,15 @@ func thumbOwnerStem(name string) string {
 	return ""
 }
 
-// GarbageCollectMedia 清理 mediaDir 中不再被任何会话或 keepSet 引用的孤儿原图及 thumbs/ 下对应孤儿缩略图，
-// 默认跳过临时文件与 60 秒内新写入文件，防并发粘贴/发送/原子写盘 TOCTOU 误删。
-func (s *Store) GarbageCollectMedia(ctx context.Context, mediaDir string, keepSet map[string]bool) (int, error) {
-	return s.GarbageCollectMediaWithGrace(ctx, mediaDir, keepSet, defaultMediaGCGrace)
+// GarbageCollectMedia 清理 mediaRoot（<DataDir>/media）下不再被任何作用域或 keepSet 引用的孤儿原件（blobs/）、
+// 缩略图（thumbs/）与模型发包缓存（wire/），默认跳过临时文件与 60 秒内新写入文件。
+func (s *Store) GarbageCollectMedia(ctx context.Context, mediaRoot string, keepSet map[string]bool) (int, error) {
+	return s.GarbageCollectMediaWithGrace(ctx, mediaRoot, keepSet, defaultMediaGCGrace)
 }
 
-// GarbageCollectMediaWithGrace 按指定宽限期 minAge 清理孤儿媒体与缩略图（minAge<=0 时不按修改时间豁免）。
-func (s *Store) GarbageCollectMediaWithGrace(ctx context.Context, mediaDir string, keepSet map[string]bool, minAge time.Duration) (int, error) {
-	if mediaDir == "" {
+// GarbageCollectMediaWithGrace 按指定宽限期 minAge 清理 <mediaRoot>/{blobs,thumbs,wire} 中的孤儿媒体（minAge<=0 时不按修改时间豁免）。
+func (s *Store) GarbageCollectMediaWithGrace(ctx context.Context, mediaRoot string, keepSet map[string]bool, minAge time.Duration) (int, error) {
+	if strings.TrimSpace(mediaRoot) == "" {
 		return 0, nil
 	}
 	refs, err := s.ReferencedMediaPaths(ctx)
@@ -159,8 +253,8 @@ func (s *Store) GarbageCollectMediaWithGrace(ctx context.Context, mediaDir strin
 		return 0, err
 	}
 	for p := range keepSet {
-		if base := filepath.Base(strings.TrimSpace(p)); base != "" {
-			refs[base] = true
+		if id, ok := llm.ExtractManagedMediaObjectID(mediaRoot, p); ok {
+			refs[id] = true
 		}
 	}
 	liveStems := map[string]bool{}
@@ -187,11 +281,9 @@ func (s *Store) GarbageCollectMediaWithGrace(ctx context.Context, mediaDir strin
 	}
 
 	removed := 0
-	entries, err := os.ReadDir(mediaDir)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return 0, nil
-		}
+	blobsDir := llm.MediaBlobsDir(mediaRoot)
+	entries, err := os.ReadDir(blobsDir)
+	if err != nil && !os.IsNotExist(err) {
 		return 0, err
 	}
 	for _, entry := range entries {
@@ -202,7 +294,7 @@ func (s *Store) GarbageCollectMediaWithGrace(ctx context.Context, mediaDir strin
 		if refs[name] {
 			continue
 		}
-		if rmErr := os.Remove(filepath.Join(mediaDir, name)); rmErr == nil {
+		if rmErr := os.Remove(filepath.Join(blobsDir, name)); rmErr == nil {
 			removed++
 		}
 	}
@@ -221,11 +313,11 @@ func (s *Store) GarbageCollectMediaWithGrace(ctx context.Context, mediaDir strin
 			}
 		}
 	}
-	removeOrphans(filepath.Join(mediaDir, "thumbs"), func(name string) bool {
+	removeOrphans(llm.MediaThumbsDir(mediaRoot), func(name string) bool {
 		stem := thumbOwnerStem(name)
 		return stem != "" && liveStems[stem]
 	})
-	removeOrphans(filepath.Join(mediaDir, "wire"), func(name string) bool {
+	removeOrphans(llm.MediaWireDir(mediaRoot), func(name string) bool {
 		stem, _, _ := strings.Cut(name, "-")
 		return stem != "" && liveStems[stem]
 	})

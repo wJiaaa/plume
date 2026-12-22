@@ -17,6 +17,7 @@ import (
 
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
+	"plume/internal/core/llm"
 	"plume/internal/core/session"
 )
 
@@ -91,7 +92,7 @@ func TestLoadFileAttachmentFolderBodilessCSVAndImage(t *testing.T) {
 		t.Fatalf("CSV 附件属性异常：%+v", csvAtt)
 	}
 
-	// 5. 磁盘图片：落盘 session-media 同时保留原路径 SourcePath。
+	// 5. 磁盘图片：落盘受管 media/blobs 同时保留原路径 SourcePath。
 	pngPath := filepath.Join(dir, "shot.png")
 	if err := os.WriteFile(pngPath, makeTestPNGBytes(t), 0o600); err != nil {
 		t.Fatal(err)
@@ -190,7 +191,7 @@ func TestLoadFileAttachmentOutsideWorkspaceImportAndGuards(t *testing.T) {
 	}
 	mediaDir := MediaDir(app)
 
-	// 1. 工作区内普通文件：零拷贝直引，不向 session-media 写入文件。
+	// 1. 工作区内普通文件：零拷贝直引，不向受管媒体库写入文件。
 	inFile := filepath.Join(workspace, "in_repo.txt")
 	if err := os.WriteFile(inFile, []byte("inside workspace content"), 0o600); err != nil {
 		t.Fatal(err)
@@ -203,10 +204,10 @@ func TestLoadFileAttachmentOutsideWorkspaceImportAndGuards(t *testing.T) {
 		t.Fatalf("工作区内文件应零拷贝直引，got=%+v", inAtt)
 	}
 	if entries, err := os.ReadDir(mediaDir); err == nil && len(entries) != 0 {
-		t.Fatalf("工作区内普通文件不应写入 session-media，got=%v", entries)
+		t.Fatalf("工作区内普通文件不应写入受管媒体库，got=%v", entries)
 	}
 
-	// 2. 工作区外普通文本文件：同步导入 session-media，生成只读 media://_session/<file> 且保留显示名与完整字节。
+	// 2. 工作区外普通文本文件：同步导入 <DataDir>/media/blobs/，返回单段受管对象 ID 且保留显示名与完整字节。
 	outTextBytes := []byte("outside workspace notes\n第二行\n")
 	outTextPath := filepath.Join(outside, "notes.md")
 	if err := os.WriteFile(outTextPath, outTextBytes, 0o600); err != nil {
@@ -216,20 +217,19 @@ func TestLoadFileAttachmentOutsideWorkspaceImportAndGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("工作区外普通文件导入失败：%v", err)
 	}
-	if outAtt.Name != "notes.md" || !strings.HasPrefix(outAtt.MediaPath, SessionMediaURIPrefix) {
-		t.Fatalf("工作区外普通文件应保留显示名并生成 media://_session/ 引用，got=%+v", outAtt)
+	if outAtt.Name != "notes.md" || !llm.IsSafeMediaObjectID(outAtt.MediaPath) {
+		t.Fatalf("工作区外普通文件应保留显示名并生成安全单段对象 ID，got=%+v", outAtt)
 	}
-	importedFile := strings.TrimPrefix(outAtt.MediaPath, SessionMediaURIPrefix)
-	wantImportedPath := filepath.Join(mediaDir, importedFile)
+	wantImportedPath := filepath.Join(llm.MediaBlobsDir(mediaDir), outAtt.MediaPath)
 	if outAtt.SourcePath != wantImportedPath {
-		t.Fatalf("导入后 SourcePath 应指向 session-media 落盘文件，got=%q want=%q", outAtt.SourcePath, wantImportedPath)
+		t.Fatalf("导入后 SourcePath 应指向 media/blobs 落盘文件，got=%q want=%q", outAtt.SourcePath, wantImportedPath)
 	}
 	gotBytes, err := os.ReadFile(wantImportedPath)
 	if err != nil || !bytes.Equal(gotBytes, outTextBytes) {
 		t.Fatalf("导入文件内容与原文件不一致：err=%v got=%q want=%q", err, gotBytes, outTextBytes)
 	}
 
-	// 3. 工作区外 >512KiB 且 <=10MiB 的二进制/大文件：同样导入为 media://_session/<file> 供沙箱插件读取。
+	// 3. 工作区外 >512KiB 且 <=10MiB 的二进制/大文件：同样导入为受管对象 ID 供沙箱插件按会话作用域读取。
 	outBinBytes := bytes.Repeat([]byte{0x00, 0x01, 0xFE, 0x7F}, (maxTextAttachmentBytes+4096)/4)
 	outBinPath := filepath.Join(outside, "payload.bin")
 	if err := os.WriteFile(outBinPath, outBinBytes, 0o600); err != nil {
@@ -239,15 +239,15 @@ func TestLoadFileAttachmentOutsideWorkspaceImportAndGuards(t *testing.T) {
 	if err != nil {
 		t.Fatalf("工作区外受控大小二进制文件导入失败：%v", err)
 	}
-	if binAtt.Name != "payload.bin" || !binAtt.Bodiless || !strings.HasPrefix(binAtt.MediaPath, SessionMediaURIPrefix) {
-		t.Fatalf("工作区外二进制文件应导入为 media://_session/ 并保留 bodiless，got=%+v", binAtt)
+	if binAtt.Name != "payload.bin" || !binAtt.Bodiless || !llm.IsSafeMediaObjectID(binAtt.MediaPath) {
+		t.Fatalf("工作区外二进制文件应导入为受管对象 ID 并保留 bodiless，got=%+v", binAtt)
 	}
 	gotBin, err := os.ReadFile(binAtt.SourcePath)
 	if err != nil || !bytes.Equal(gotBin, outBinBytes) {
 		t.Fatalf("导入二进制文件内容不一致：err=%v len=%d want=%d", err, len(gotBin), len(outBinBytes))
 	}
 
-	// 4. 超过 10 MiB 上限的工作区外文件：降级为仅原路径 bodiless，绝不拷贝进 session-media。
+	// 4. 超过 10 MiB 上限的工作区外文件：降级为仅原路径 bodiless，绝不拷贝进受管媒体库。
 	hugePath := filepath.Join(outside, "too_big.bin")
 	hugeFile, err := os.Create(hugePath)
 	if err != nil {
@@ -258,19 +258,20 @@ func TestLoadFileAttachmentOutsideWorkspaceImportAndGuards(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = hugeFile.Close()
-	beforeCount := countDirFiles(t, mediaDir)
+	blobsDir := llm.MediaBlobsDir(mediaDir)
+	beforeCount := countDirFiles(t, blobsDir)
 	hugeAtt, err := LoadFileAttachment(app, hugePath)
 	if err != nil {
 		t.Fatalf("超限普通文件应降级保护而非报错：%v", err)
 	}
 	if !hugeAtt.Bodiless || hugeAtt.MediaPath != "" || hugeAtt.SourcePath != filepath.Clean(hugePath) {
-		t.Fatalf("超限普通文件不应生成 media://_session/ 引用，got=%+v", hugeAtt)
+		t.Fatalf("超限普通文件不应生成受管对象 ID，got=%+v", hugeAtt)
 	}
-	if afterCount := countDirFiles(t, mediaDir); afterCount != beforeCount {
-		t.Fatalf("超限普通文件不得写入 session-media，before=%d after=%d", beforeCount, afterCount)
+	if afterCount := countDirFiles(t, blobsDir); afterCount != beforeCount {
+		t.Fatalf("超限普通文件不得写入受管媒体库，before=%d after=%d", beforeCount, afterCount)
 	}
 
-	// 5. 符号链接逃逸拦截：工作区外软链与工作区内指向工作区外的软链均拒绝且不写入 session-media。
+	// 5. 符号链接逃逸拦截：工作区外软链与工作区内指向工作区外的软链均拒绝且不写入受管媒体库。
 	outLink := filepath.Join(outside, "escape-link.txt")
 	if err := os.Symlink(outTextPath, outLink); err != nil {
 		t.Fatal(err)
@@ -285,8 +286,8 @@ func TestLoadFileAttachmentOutsideWorkspaceImportAndGuards(t *testing.T) {
 	if _, err := LoadFileAttachment(app, inEscapeLink); err == nil {
 		t.Fatal("工作区内指向工作区外的逃逸符号链接应被拒绝")
 	}
-	if afterLink := countDirFiles(t, mediaDir); afterLink != beforeCount {
-		t.Fatalf("符号链接被拒绝后不得写入 session-media，before=%d after=%d", beforeCount, afterLink)
+	if afterLink := countDirFiles(t, blobsDir); afterLink != beforeCount {
+		t.Fatalf("符号链接被拒绝后不得写入受管媒体库，before=%d after=%d", beforeCount, afterLink)
 	}
 }
 

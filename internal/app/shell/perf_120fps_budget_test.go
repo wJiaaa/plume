@@ -24,8 +24,8 @@ func TestPerfMediaSingleImageReadyDoesNotRebuildSiblings(t *testing.T) {
 	h := newPerfHarness(t, 1280, 760)
 	workDir := t.TempDir()
 	imgs := generateHighResTestPNGs(t, workDir, 4, 640, 480)
-	mediaDir := filepath.Join(h.dataDir, "session-media")
-	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+	blobsDir := llm.MediaBlobsDir(llm.MediaRoot(h.dataDir))
+	if err := os.MkdirAll(blobsDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 3; i++ {
@@ -33,7 +33,7 @@ func TestPerfMediaSingleImageReadyDoesNotRebuildSiblings(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(filepath.Join(mediaDir, fmt.Sprintf("sib_%d.png", i)), raw, 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(blobsDir, fmt.Sprintf("sib_%d.png", i)), raw, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}

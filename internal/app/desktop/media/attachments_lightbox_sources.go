@@ -39,17 +39,20 @@ func inlineCacheKey(prefix, data string) string {
 	return prefix + hex.EncodeToString(sum[:16])
 }
 
-// ReadMediaImageBytes 按绝对路径或 session-media 相对文件名读取媒体图片原始字节。
+// ReadMediaImageBytes 按绝对路径或托管媒体单段对象 ID（<DataDir>/media/blobs/）读取媒体图片原始字节。
 func ReadMediaImageBytes(a *state.App, relOrAbs string) ([]byte, error) {
-	if relOrAbs == "" {
+	trimmed := strings.TrimSpace(relOrAbs)
+	if trimmed == "" {
 		return nil, os.ErrNotExist
 	}
-	if filepath.IsAbs(relOrAbs) {
-		if raw, err := os.ReadFile(relOrAbs); err == nil {
-			return raw, nil
-		}
+	if filepath.IsAbs(trimmed) {
+		return os.ReadFile(filepath.Clean(trimmed))
 	}
-	return os.ReadFile(filepath.Join(MediaDir(a), filepath.Base(relOrAbs)))
+	absPath, _, err := llm.ResolveMediaBlobPath(MediaDir(a), trimmed)
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(absPath)
 }
 
 // ReadLightboxImageBytes 安全复验并读取灯箱当前图片的原始字节（支持路径、安全绝对路径与内联 base64 回退）。

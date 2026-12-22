@@ -87,9 +87,12 @@ func TestAnthropicStream(t *testing.T) {
 }
 
 func TestAnthropicThinkingAndImages(t *testing.T) {
-	mediaDir := t.TempDir()
+	mediaDir := llm.MediaRoot(t.TempDir())
 	imgBytes := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a}
-	if err := os.WriteFile(filepath.Join(mediaDir, "shot.png"), imgBytes, 0o600); err != nil {
+	if err := os.MkdirAll(llm.MediaBlobsDir(mediaDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(llm.MediaBlobsDir(mediaDir), "shot.png"), imgBytes, 0o600); err != nil {
 		t.Fatal(err)
 	}
 

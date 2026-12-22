@@ -293,12 +293,7 @@ func recoverOneAcceptedSteerOn(ctx context.Context, rw *sqlitedb.DB, sessionID s
 		SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
 		Args: []any{sessionID, insertSeq, string(msgBody)},
 	})
-	for _, media := range extractMediaPaths(msg) {
-		stmts = append(stmts, sqlitedb.Statement{
-			SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
-			Args: []any{sessionID, media},
-		})
-	}
+	stmts = appendMediaRefInserts(stmts, sessionID, msg, nowMs)
 	summary.UpdatedAt = nowMs
 	summary.MessageCount = len(recs) + 1
 	updateSum, err := updateSummaryStatement(sessionID, summary)

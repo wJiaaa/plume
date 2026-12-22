@@ -177,7 +177,11 @@ func (t *externalTool) Execute(ctx context.Context, tc *agent.ToolContext, input
 	if err != nil {
 		return mapInvokeError(t.qualifiedName, err)
 	}
-	return mapToolResult(res)
+	var resolveMedia MediaRefResolver
+	if t.bridge != nil {
+		resolveMedia = t.bridge.resolveMedia
+	}
+	return mapToolResult(ctx, call.SessionID, resolveMedia, res)
 }
 
 func buildToolCall(callID, localName string, tc *agent.ToolContext, input json.RawMessage) pluginapi.ToolCall {

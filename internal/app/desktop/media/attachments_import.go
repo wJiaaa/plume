@@ -1,24 +1,20 @@
-// attachments_import.go 负责工作区外普通文件附件的安全边界校验与内容寻址导入，生成只读 media://_session/<file> 引用供硬沙箱内插件读取。
+// attachments_import.go 负责工作区外普通文件附件的安全边界校验与内容寻址导入，统一落盘进 <DataDir>/media/blobs/。
 package media
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"plume/internal/app/state"
+	"plume/internal/core/llm"
 )
 
 const (
-	// MaxImportedFileAttachmentBytes 是工作区外普通文件同步导入 session-media 的单文件字节上限（10 MiB）。
+	// MaxImportedFileAttachmentBytes 是工作区外普通文件同步导入托管媒体库的单文件字节上限（10 MiB）。
 	MaxImportedFileAttachmentBytes = MaxImageAttachmentBytes
-	// SessionMediaURIPrefix 是宿主向硬沙箱内插件只读暴露 session-media 附件的统一 URI 前缀。
-	SessionMediaURIPrefix = "media://_session/"
 )
 
 var errImportedFileTooLarge = errors.New("attachment exceeds 10 MiB import limit")
@@ -120,8 +116,9 @@ func safeImportedFileExt(name string) string {
 	return ext
 }
 
-// importFileToSessionMedia 将受控体积内的工作区外常规文件按内容哈希原子落盘进 session-media/，返回落盘绝对路径与只读 media://_session/<file> 引用。
-func (a *view) importFileToSessionMedia(cleanPath, name string) (dstPath, mediaRef string, err error) {
+// importFileToManagedMedia 将受控体积内的工作区外常规文件按内容哈希原子落盘进 <DataDir>/media/blobs/，
+// 返回落盘绝对路径与单段对象 ID。
+func (a *view) importFileToManagedMedia(cleanPath, name string) (dstPath, objectID string, err error) {
 	linfo, err := os.Lstat(cleanPath)
 	if err != nil {
 		return "", "", err
@@ -155,36 +152,11 @@ func (a *view) importFileToSessionMedia(cleanPath, name string) (dstPath, mediaR
 		return "", "", errImportedFileTooLarge
 	}
 
-	dir := a.mediaDir()
-	if dirInfo, serr := os.Lstat(dir); serr == nil {
-		if dirInfo.Mode()&os.ModeSymlink != 0 || !dirInfo.IsDir() {
-			return "", "", os.ErrPermission
-		}
-	} else if !errors.Is(serr, os.ErrNotExist) {
-		return "", "", serr
-	} else if err := os.MkdirAll(dir, 0o700); err != nil {
+	objectID, dst, err := llm.WriteMediaBlobAtomic(a.mediaDir(), safeImportedFileExt(name), raw)
+	if err != nil {
 		return "", "", err
 	}
-
-	sum := sha256.Sum256(raw)
-	filename := hex.EncodeToString(sum[:16]) + safeImportedFileExt(name)
-	dst := filepath.Join(dir, filename)
-	if dstInfo, serr := os.Lstat(dst); serr == nil {
-		if dstInfo.Mode()&os.ModeSymlink != 0 || !dstInfo.Mode().IsRegular() {
-			return "", "", os.ErrPermission
-		}
-		now := time.Now()
-		if err := os.Chtimes(dst, now, now); err != nil {
-			if werr := WriteFileAtomic(dst, raw, 0o600); werr != nil {
-				return "", "", werr
-			}
-		}
-	} else if !errors.Is(serr, os.ErrNotExist) {
-		return "", "", serr
-	} else if err := WriteFileAtomic(dst, raw, 0o600); err != nil {
-		return "", "", err
-	}
-	return dst, SessionMediaURIPrefix + filename, nil
+	return dst, objectID, nil
 }
 
 func (a *view) maybeImportOutsideWorkspaceFile(att state.PendingAttachment, cleanPath string, info os.FileInfo, outsideWorkspace bool) (state.PendingAttachment, error) {
@@ -199,7 +171,7 @@ func (a *view) maybeImportOutsideWorkspaceFile(att state.PendingAttachment, clea
 		att.MediaPath = ""
 		return att, nil
 	}
-	dstPath, mediaRef, err := a.importFileToSessionMedia(cleanPath, att.Name)
+	dstPath, objectID, err := a.importFileToManagedMedia(cleanPath, att.Name)
 	if errors.Is(err, errImportedFileTooLarge) {
 		att.MediaPath = ""
 		return att, nil
@@ -208,6 +180,6 @@ func (a *view) maybeImportOutsideWorkspaceFile(att state.PendingAttachment, clea
 		return state.PendingAttachment{}, err
 	}
 	att.SourcePath = dstPath
-	att.MediaPath = mediaRef
+	att.MediaPath = objectID
 	return att, nil
 }

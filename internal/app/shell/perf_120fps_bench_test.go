@@ -281,8 +281,8 @@ func buildLargePaperMarkdown(targetBytes int) string {
 }
 
 func buildHeavyMixedImageMessages(h *perfHarness, workDir string, rounds int, imgPaths []string) []llm.Message {
-	mediaDir := filepath.Join(h.dataDir, "session-media")
-	if err := os.MkdirAll(mediaDir, 0o755); err != nil {
+	blobsDir := llm.MediaBlobsDir(llm.MediaRoot(h.dataDir))
+	if err := os.MkdirAll(blobsDir, 0o755); err != nil {
 		h.tb.Fatal(err)
 	}
 	now := time.Now().UnixMilli()
@@ -300,7 +300,7 @@ func buildHeavyMixedImageMessages(h *perfHarness, workDir string, rounds int, im
 			src := nextImg()
 			rel := fmt.Sprintf("uimg_%03d.png", i)
 			if raw, err := os.ReadFile(src); err == nil {
-				_ = os.WriteFile(filepath.Join(mediaDir, rel), raw, 0o644)
+				_ = os.WriteFile(filepath.Join(blobsDir, rel), raw, 0o644)
 			}
 			uContent = append(uContent, llm.Content{Type: "image", Path: rel, Name: rel, MediaType: "image/png"})
 		}

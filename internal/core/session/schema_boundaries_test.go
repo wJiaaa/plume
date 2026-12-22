@@ -56,8 +56,18 @@ func TestSchemaVersionZeroThreeBoundaries(t *testing.T) {
 			t.Fatalf("v0 业务表记录丢失或损坏：%+v err=%v", recs, err)
 		}
 		refs, err := st.ReferencedMediaPaths(ctx)
-		if err != nil || !refs["v0-pic.png"] {
-			t.Fatalf("v0 业务表未回填 media_refs：%+v err=%v", refs, err)
+		if err != nil || len(refs) != 0 {
+			t.Fatalf("v7 升级不应回填历史旧路径 media_refs：%+v err=%v", refs, err)
+		}
+		if err := st.Append(ctx, "v0-root", llm.Message{
+			Role:    llm.RoleUser,
+			Content: []llm.Content{{Type: "image", Path: "v7-new-pic.png", MediaType: "image/png"}},
+		}); err != nil {
+			t.Fatalf("v7 升级后追加新媒体记录失败：%v", err)
+		}
+		refsAfter, err := st.ReferencedMediaPaths(ctx)
+		if err != nil || !refsAfter["v7-new-pic.png"] {
+			t.Fatalf("v7 升级后新写入记录未登记 media_refs：%+v err=%v", refsAfter, err)
 		}
 	})
 

@@ -40,11 +40,11 @@ func TestLoadFileAttachmentUnixFIFOGuard(t *testing.T) {
 		t.Fatalf("非普通文件应降级保护而非阻塞报错：%v", err)
 	}
 	if !fifoAtt.Bodiless || fifoAtt.MediaPath != "" || fifoAtt.SourcePath != filepath.Clean(fifoPath) {
-		t.Fatalf("非普通文件不得导入为 media://_session/，got=%+v", fifoAtt)
+		t.Fatalf("非普通文件不得导入为受管对象 ID，got=%+v", fifoAtt)
 	}
 	if entries, err := os.ReadDir(mediaDir); err == nil && len(entries) != 0 {
-		t.Fatalf("非普通文件不得写入 session-media，got=%v", entries)
+		t.Fatalf("非普通文件不得写入受管媒体库，got=%v", entries)
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("读取 session-media 失败：%v", err)
+		t.Fatalf("读取受管媒体库失败：%v", err)
 	}
 }

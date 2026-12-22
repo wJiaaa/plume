@@ -403,6 +403,11 @@ func (m *Manager) ResolveDocumentFile(pluginID, surfaceID, requestedPath string)
 	return resolveRegularBoundFile(docPath, requestedPath)
 }
 
+// SurfaceSessionID 返回指定 surfaceID 绑定的会话 ID，未绑定时回退当前活跃会话 ID。
+func (m *Manager) SurfaceSessionID(surfaceID string) string {
+	return m.resolveSessionID(surfaceID, "")
+}
+
 // ResolveMediaFile 校验并解析 media://<sid>/<file> 受控只读媒体路径（经 ResolveMediaFileFn 授权，严禁穿越与软链）。
 func (m *Manager) ResolveMediaFile(pluginID, surfaceID, mediaRef string) (string, string, error) {
 	pluginID, surfaceID, mediaRef = strings.TrimSpace(pluginID), strings.TrimSpace(surfaceID), strings.TrimSpace(mediaRef)

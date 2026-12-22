@@ -33,7 +33,12 @@ func TestResolveFilePreviewPathGuardsAndExtraDirs(t *testing.T) {
 	extraDir := t.TempDir()
 	outsideDir := t.TempDir()
 
-	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir})
+	sessStore, err := session.Open(context.Background(), filepath.Join(dataDir, "sessions.db"))
+	if err != nil {
+		t.Fatalf("open sessions.db: %v", err)
+	}
+	t.Cleanup(func() { _ = sessStore.Close() })
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir, Store: sessStore})
 	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
 
 	app := &state.App{
@@ -116,7 +121,7 @@ func TestResolveFilePreviewPathGuardsAndExtraDirs(t *testing.T) {
 	}
 
 	// 正例 2: media:// 同会话授权放行，跨会话拒绝。
-	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir}
+	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: sessStore}
 	ref1, err := mediaStore.Save(context.Background(), "s1", "image/png", []byte("png"))
 	if err != nil {
 		t.Fatalf("save media s1: %v", err)

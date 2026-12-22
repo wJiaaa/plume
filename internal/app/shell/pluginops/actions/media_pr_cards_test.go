@@ -131,7 +131,7 @@ func TestMediaCopySaveRevealAndGalleryActions(t *testing.T) {
 	app.Sessions = []session.Summary{{ID: "sess-a"}, {ID: "sess-b"}}
 	app.Views["sess-a"] = &state.SessionView{Id: "sess-a"}
 
-	store := sessionops.PluginMediaStore{DataDir: dataDir}
+	store := sessionops.PluginMediaStore{DataDir: dataDir, Store: rt.Data.Store}
 	pngBytes := makeTinyPNG(t)
 	refA, err := store.Save(context.Background(), "sess-a", "image/png", pngBytes)
 	if err != nil {
@@ -157,13 +157,13 @@ func TestMediaCopySaveRevealAndGalleryActions(t *testing.T) {
 	}
 
 	// 1. 跨会话媒体与非图片扩展名必须拒绝复制。
-	if err := CopyAuthorizedDeviceMediaImageWithWriter("sess-a", dataDir, refB, app.Host.WriteClipboardImage); err == nil {
+	if err := CopyAuthorizedDeviceMediaImageWithWriter(context.Background(), "sess-a", store, refB, app.Host.WriteClipboardImage); err == nil {
 		t.Fatal("跨会话 mediaRef 复制必须拒绝")
 	}
-	if err := CopyAuthorizedDeviceMediaImageWithWriter("sess-a", dataDir, refTxt, app.Host.WriteClipboardImage); err == nil {
+	if err := CopyAuthorizedDeviceMediaImageWithWriter(context.Background(), "sess-a", store, refTxt, app.Host.WriteClipboardImage); err == nil {
 		t.Fatal("非图片扩展名 mediaRef 复制必须拒绝")
 	}
-	if err := CopyAuthorizedDeviceMediaImageWithWriter("sess-a", dataDir, refA, app.Host.WriteClipboardImage); err != nil {
+	if err := CopyAuthorizedDeviceMediaImageWithWriter(context.Background(), "sess-a", store, refA, app.Host.WriteClipboardImage); err != nil {
 		t.Fatalf("同会话图片复制失败: %v", err)
 	}
 	if len(clipboardBytes) == 0 {

@@ -221,6 +221,14 @@ func normalizeModelImageResponse(resp media.ModelImageResponse, sessionID string
 	return capimpl.MarshalJSON(out)
 }
 
+// NewMediaRefResolver 基于当前能力网关的 MediaOps 构造插件工具结果媒体核验器，
+// 在入宿主边界统一校验跨会话授权与归属，并将 media:// 引用收敛为单段受管对象 ID。
+func NewMediaRefResolver(ops media.MediaOps) func(ctx context.Context, sessionID, mediaRef string) (string, error) {
+	return func(ctx context.Context, sessionID, mediaRef string) (string, error) {
+		return media.ResolveAuthorizedMediaObject(ctx, ops, sessionID, mediaRef)
+	}
+}
+
 func ensureSessionMediaRef(rawRef, sessionID string) string {
 	ref := strings.TrimSpace(rawRef)
 	if ref == "" || !strings.HasPrefix(ref, "media://") {

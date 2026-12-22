@@ -248,8 +248,8 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		}
 		defer store.Close()
 
-		if ver, err := store.SchemaVersion(ctx); err != nil || ver != 6 {
-			t.Fatalf("期望 Store.SchemaVersion == 6，实际 ver=%d err=%v", ver, err)
+		if ver, err := store.SchemaVersion(ctx); err != nil || ver != session.CurrentSchemaVersion {
+			t.Fatalf("期望 Store.SchemaVersion == %d，实际 ver=%d err=%v", session.CurrentSchemaVersion, ver, err)
 		}
 
 		eng, err := sqlitedb.Open(ctx, sqlitedb.Config{Path: dbPath})
@@ -258,14 +258,13 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		}
 		defer eng.Close()
 
-		// 1. 核验 PRAGMA user_version == 6 与 6 张子表的外键级联定义。
-		if ver, err := eng.ReadSchemaVersion(ctx); err != nil || ver != 6 {
-			t.Fatalf("PRAGMA user_version 期望 6，实际 ver=%d err=%v", ver, err)
+		// 1. 核验 PRAGMA user_version 与 5 张会话子表的外键级联定义（media_refs 改为 scope 作用域索引，由 Delete 事务显式清理）。
+		if ver, err := eng.ReadSchemaVersion(ctx); err != nil || ver != session.CurrentSchemaVersion {
+			t.Fatalf("PRAGMA user_version 期望 %d，实际 ver=%d err=%v", session.CurrentSchemaVersion, ver, err)
 		}
 		wantFK := map[string]struct{ table, toCol string }{
 			"records":          {table: "sessions", toCol: "id"},
 			"queue":            {table: "sessions", toCol: "id"},
-			"media_refs":       {table: "sessions", toCol: "id"},
 			"drafts":           {table: "sessions", toCol: "id"},
 			"native_ui_states": {table: "sessions", toCol: "id"},
 			"draft_chunks":     {table: "drafts", toCol: "session_id"},
@@ -289,7 +288,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			}
 		}
 
-		// 2. 通过应用 Store 写入父会话与全部 6 张子表记录。
+		// 2. 通过应用 Store 写入父会话、5 张外键子表与 media_refs 作用域记录。
 		sum, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "W01 级联主会话"})
 		if err != nil {
 			t.Fatalf("CreateWithOptions 失败: %v", err)
@@ -298,10 +297,13 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			Role: llm.RoleUser,
 			Content: []llm.Content{
 				{Type: "text", Text: "带媒体引用的用户消息"},
-				{Type: "image", Path: "session-media/w01-sample.png"},
+				{Type: "image", Path: "w01-sample.png", MediaType: "image/png"},
 			},
 		}); err != nil {
 			t.Fatalf("Append(records+media_refs) 失败: %v", err)
+		}
+		if err := store.RecordMediaRef(ctx, "_imagegen", "w01-gallery.png", "image/png"); err != nil {
+			t.Fatalf("RecordMediaRef(_imagegen) 失败: %v", err)
 		}
 		if _, err := store.Enqueue(ctx, sum.ID, session.QueueItem{ID: "q-w01", Text: "待发送队列项"}); err != nil {
 			t.Fatalf("Enqueue 失败: %v", err)
@@ -321,6 +323,9 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				t.Fatalf("删除前表 %s 应有至少 1 行属于 %s 的记录", tbl, sum.ID)
 			}
 		}
+		if ok, err := store.HasMediaRef(ctx, sum.ID, "w01-sample.png"); err != nil || !ok {
+			t.Fatalf("删除前 media_refs 应包含会话归属记录: ok=%v err=%v", ok, err)
+		}
 		fkBefore, err := eng.QueryRowsRO(ctx, "PRAGMA foreign_key_check")
 		if err != nil {
 			t.Fatalf("删除前 PRAGMA foreign_key_check 失败: %v", err)
@@ -329,7 +334,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			t.Fatalf("删除前 PRAGMA foreign_key_check 必须返回 0 行，实际 %d 行: %v", len(fkBefore.Values), fkBefore.Values)
 		}
 
-		// 3. 永久删除父会话后逐表断言级联清零且 PRAGMA foreign_key_check 返回 0 行。
+		// 3. 永久删除父会话后逐表断言级联清零、media_refs 会话作用域同步清零（同时保留 _imagegen）且外键检查 0 行。
 		if err := store.Delete(ctx, sum.ID); err != nil {
 			t.Fatalf("Delete 父会话失败: %v", err)
 		}
@@ -337,6 +342,12 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			if cnt := queryTableCount(t, eng, tbl, sum.ID); cnt != 0 {
 				t.Fatalf("永久删除父会话后表 %s 残留 %d 行未级联清理", tbl, cnt)
 			}
+		}
+		if ok, err := store.HasMediaRef(ctx, sum.ID, "w01-sample.png"); err != nil || ok {
+			t.Fatalf("删除父会话后 media_refs 应清除该会话作用域记录: ok=%v err=%v", ok, err)
+		}
+		if ok, err := store.HasMediaRef(ctx, "_imagegen", "w01-gallery.png"); err != nil || !ok {
+			t.Fatalf("删除父会话不得清除持久化 _imagegen 作用域记录: ok=%v err=%v", ok, err)
 		}
 		fkCheck, err := eng.QueryRowsRO(ctx, "PRAGMA foreign_key_check")
 		if err != nil {

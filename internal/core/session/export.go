@@ -219,10 +219,14 @@ func (s *Store) DeleteOrphan(ctx context.Context, sessionID string) error {
 	return s.Delete(cleanup, sessionID)
 }
 
-// Delete 永久删除单个会话及其全部消息、草稿与队列记录（由外键 ON DELETE CASCADE 级联清理，但保留 spend 账本）。
+// Delete 永久删除单个会话及其全部消息、草稿、队列与该会话作用域媒体归属（保留 spend 账本与非会话持久化媒体作用域）。
 func (s *Store) Delete(ctx context.Context, sessionID string) error {
 	err := s.eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
-		if _, err := rw.Execute(ctx, "DELETE FROM sessions WHERE id = ?", sessionID); err != nil {
+		stmts := []sqlitedb.Statement{
+			{SQL: "DELETE FROM media_refs WHERE scope = ?", Args: []any{sessionID}},
+			{SQL: "DELETE FROM sessions WHERE id = ?", Args: []any{sessionID}},
+		}
+		if _, err := rw.Transaction(ctx, stmts); err != nil {
 			return locales.Wrap(locales.SessionErrDelete(sessionID, err.Error()), err)
 		}
 		s.recordDeletion([]string{sessionID})
@@ -275,12 +279,12 @@ func (s *Store) DeleteTree(ctx context.Context, rootID string) ([]string, error)
 		if len(ids) == 0 {
 			return nil
 		}
-		stmts := make([]sqlitedb.Statement, 0, len(ids))
+		stmts := make([]sqlitedb.Statement, 0, len(ids)*2)
 		for i := len(ids) - 1; i >= 0; i-- {
-			stmts = append(stmts, sqlitedb.Statement{
-				SQL:  "DELETE FROM sessions WHERE id = ?",
-				Args: []any{ids[i]},
-			})
+			stmts = append(stmts,
+				sqlitedb.Statement{SQL: "DELETE FROM media_refs WHERE scope = ?", Args: []any{ids[i]}},
+				sqlitedb.Statement{SQL: "DELETE FROM sessions WHERE id = ?", Args: []any{ids[i]}},
+			)
 		}
 		if _, err := rw.Transaction(ctx, stmts); err != nil {
 			return locales.Wrap(locales.SessionErrDelete(rid, err.Error()), err)
@@ -414,9 +418,12 @@ func (s *Store) deleteSessionsWithChildrenOn(ctx context.Context, rw *sqlitedb.D
 		}
 	}
 	ordered := append(children, all...)
-	stmts := make([]sqlitedb.Statement, len(ordered))
-	for i, id := range ordered {
-		stmts[i] = sqlitedb.Statement{SQL: "DELETE FROM sessions WHERE id = ?", Args: []any{id}}
+	stmts := make([]sqlitedb.Statement, 0, len(ordered)*2)
+	for _, id := range ordered {
+		stmts = append(stmts,
+			sqlitedb.Statement{SQL: "DELETE FROM media_refs WHERE scope = ?", Args: []any{id}},
+			sqlitedb.Statement{SQL: "DELETE FROM sessions WHERE id = ?", Args: []any{id}},
+		)
 	}
 	if _, err := rw.Transaction(ctx, stmts); err != nil {
 		return nil, err

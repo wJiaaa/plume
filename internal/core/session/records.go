@@ -126,6 +126,7 @@ func (s *Store) AppendRecords(ctx context.Context, sessionID string, recs []Reco
 			firstSeq = sqlitedb.RowOf(seqRows.Values[0]).Int(0)
 		}
 
+		nowMs := time.Now().UnixMilli()
 		stmts := make([]sqlitedb.Statement, 0, len(recs)+2)
 		hasAssistant := false
 		for i, rec := range recs {
@@ -151,14 +152,9 @@ func (s *Store) AppendRecords(ctx context.Context, sessionID string, recs []Reco
 				SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
 				Args: []any{sessionID, firstSeq + i, string(messageBody)},
 			})
-			for _, media := range extractMediaPaths(msg) {
-				stmts = append(stmts, sqlitedb.Statement{
-					SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
-					Args: []any{sessionID, media},
-				})
-			}
+			stmts = appendMediaRefInserts(stmts, sessionID, msg, nowMs)
 		}
-		summary.UpdatedAt = time.Now().UnixMilli()
+		summary.UpdatedAt = nowMs
 		summary.MessageCount = count + len(recs)
 		update, err := updateSummaryStatement(sessionID, summary)
 		if err != nil {
@@ -229,9 +225,7 @@ func updateRecordEntryOn(ctx context.Context, rw *sqlitedb.DB, sessionID string,
 		{SQL: "UPDATE records SET body = ? WHERE session_id = ? AND seq = ?", Args: []any{string(messageBody), sessionID, rec.Seq}},
 		update,
 	}
-	for _, media := range extractMediaPaths(rec.Message) {
-		stmts = append(stmts, sqlitedb.Statement{SQL: "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)", Args: []any{sessionID, media}})
-	}
+	stmts = appendMediaRefInserts(stmts, sessionID, rec.Message, summary.UpdatedAt)
 	_, err = rw.Transaction(ctx, stmts)
 	if err != nil {
 		return locales.Wrap(locales.SessionErrUpdateMessage(sessionID, rec.Seq, err.Error()), err)
@@ -382,12 +376,7 @@ func (s *Store) Fork(ctx context.Context, sessionID string, throughSeq int) (Sum
 				SQL:  "INSERT INTO records (session_id, seq, body) VALUES (?, ?, ?)",
 				Args: []any{forkSummary.ID, i, string(msgBody)},
 			})
-			for _, media := range extractMediaPaths(rec.Message) {
-				stmts = append(stmts, sqlitedb.Statement{
-					SQL:  "INSERT OR IGNORE INTO media_refs (session_id, media_path) VALUES (?, ?)",
-					Args: []any{forkSummary.ID, media},
-				})
-			}
+			stmts = appendMediaRefInserts(stmts, forkSummary.ID, rec.Message, now)
 		}
 		if _, err := rw.Transaction(ctx, stmts); err != nil {
 			return locales.Wrap(locales.SessionErrFork(sessionID, err.Error()), err)
