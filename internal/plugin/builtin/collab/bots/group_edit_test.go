@@ -485,7 +485,7 @@ func TestGroupEditRelayMentionSwitchProjectWorktreeAndIsolation(t *testing.T) {
 	}
 
 	// 项目会话与工作树会话重建（下次开工时重新 openSeat，沿用模型、工具限制、权限与批准共享域）
-	e.update(g, map[string]any{"projects": []GroupProject{{Dir: dir, Name: "demo"}}})
+	e.update(g, map[string]any{"projects": []GroupProject{{Dir: dir, Name: "demo"}}, "concurrency": 3})
 	mProj := e.send(g, "@A @B 在 demo 里并行干活")
 	sa := e.fake.awaitStart(t)
 	sb := e.fake.awaitStart(t)

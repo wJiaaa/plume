@@ -26,7 +26,7 @@ const (
 
 	minGroupMembers    = 2
 	maxGroupMembers    = 12
-	defaultConcurrency = 3
+	defaultConcurrency = 1
 	maxConcurrency     = 4
 	maxPreviewRunes    = 80
 )
@@ -39,7 +39,7 @@ type Group struct {
 	// Owner 是群主（某个成员的 botId）：没人被 @ 时由它判断该谁回答。读取时已归一：空串（更早建的群）
 	// 或已不在群里时，由排在最前、也就是最早入群的成员接任。
 	Owner string `json:"owner,omitempty"`
-	// Concurrency 是同时回复的成员上限（1–4），0 表示默认 3。
+	// Concurrency 是同时回复的成员上限（1–4），0 表示默认 1。
 	Concurrency int  `json:"concurrency,omitempty"`
 	Pinned      bool `json:"pinned,omitempty"`
 	Muted       bool `json:"muted,omitempty"`

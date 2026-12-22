@@ -11,10 +11,13 @@ import (
 func TestEveryoneRepliesTogether(t *testing.T) {
 	env := newGroupEnv(t, "A", "B", "C")
 	g := env.createGroup("站会", "A", "B", "C")
+	if err := callRPC(t, env.h, "s1", RPCGroupUpdate, map[string]any{"id": g.ID, "concurrency": 3}, nil); err != nil {
+		t.Fatal(err)
+	}
 	if res := env.send(g, "@所有人 报个到"); len(res.Recipients) != 3 {
 		t.Fatalf("@所有人应排上三位：%v", res.Recipients)
 	}
-	// 默认并发够三位同时回复，不必等前一位说完。
+	// 显式开启并发 3 时三位同时回复，不必等前一位说完。
 	started := []string{env.fake.awaitStart(t), env.fake.awaitStart(t), env.fake.awaitStart(t)}
 	want := []string{env.member(g, "A"), env.member(g, "B"), env.member(g, "C")}
 	slices.Sort(started)

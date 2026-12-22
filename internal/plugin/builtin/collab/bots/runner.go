@@ -61,9 +61,10 @@ type ReplyJob struct {
 	attempt string
 	// candidates 非空时，这条消息认出了几个项目，要成员先问用户是哪一个。
 	candidates []GroupProject
-	// isolate 表示开始时别的拍档正在项目目录里干活，这次到自己的工作树里干；merge 表示这是群主的合回任务，
-	// 总在项目目录本身里做（见 project.go）。
-	isolate, merge bool
+	// Merge 表示这是群主的合回任务，总在项目目录本身里做（见 project.go）；导出给界面区分「排队中」与「等着接话」。
+	Merge bool `json:"merge,omitempty"`
+	// isolate 表示开始时别的拍档正在项目目录里干活，这次到自己的工作树里干。
+	isolate bool
 }
 
 func (j *ReplyJob) active() bool { return j.State == JobQueued || j.State == JobRunning }
@@ -296,7 +297,7 @@ func (p *botsPlugin) pump(groupID string) {
 		job := rt.queue[i]
 		rt.queue = slices.Delete(rt.queue, i, i+1)
 		job.State, job.StartedAt = JobRunning, time.Now().UnixMilli()
-		job.isolate = job.Project != "" && !job.merge && p.sharedBusyLocked(job.Project, job)
+		job.isolate = job.Project != "" && !job.Merge && p.sharedBusyLocked(job.Project, job)
 		rt.running[job.BotID] = job
 		start = append(start, job)
 	}
@@ -361,15 +362,7 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 		return failedBy(err)
 	}
 	in := turnInput{locale: host.Locale(), group: g, self: bots[self], bots: bots}
-	found := false
-	for _, m := range msgs {
-		switch {
-		case m.Seq == job.Trigger:
-			in.trigger, found = m, true
-		case m.Seq < job.Trigger && (seat.Seen == 0 || m.Author != job.BotID) && m.Status != StatusFailed && !m.userOnly():
-			in.history = append(in.history, m)
-		}
-	}
+	lastSeq, found := collectTurnInput(&in, msgs, seat.Seen, job.Trigger)
 	if !found {
 		return failed(FailUnavailable, "")
 	}
@@ -407,7 +400,7 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 		_, _ = p.mutateGroup(ctx, host, groupID, func(g *Group) error {
 			for i := range g.Members {
 				if g.Members[i].BotID == job.BotID {
-					g.Members[i].markSeat(seat.SessionID, job.Trigger, ex.briefSum)
+					g.Members[i].markSeat(seat.SessionID, lastSeq, ex.briefSum)
 					g.Members[i].Project = cmp.Or(job.Project, g.Members[i].Project)
 				}
 			}
@@ -564,7 +557,7 @@ func (p *botsPlugin) finishJob(ctx context.Context, host *pluginsdk.Host, groupI
 				if round.relays >= maxRelaysPerRound {
 					break
 				}
-				if round.wakes[id] >= maxWakesPerMember || id == merger {
+				if round.wakes[id] >= maxWakesPerMember || id == merger || rt.hasQueuedLocked(round.seq, id) {
 					continue
 				}
 				round.relays++

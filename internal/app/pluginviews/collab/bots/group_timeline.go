@@ -114,21 +114,25 @@ func (t *timeline) build() {
 		_ = c.rev.Get()
 		return c.segmentHeadSeqs()
 	}, slices.Equal)
-	running := ui.NewMemoFunc(func() []replyJob {
+	turns := ui.NewMemoFunc(func() []turnItem {
 		_ = c.rev.Get()
-		return c.latestJobs(jobRunning)
-	}, func(a, b []replyJob) bool {
-		return slices.EqualFunc(a, b, func(x, y replyJob) bool { return x.ID == y.ID })
+		return c.turnItems()
+	}, func(a, b []turnItem) bool {
+		// 仅按 ID 比较，确保单一等待行升为回复中时复用同一 UI 节点（头像、名字不动）。
+		return slices.EqualFunc(a, b, func(x, y turnItem) bool { return x.job.ID == y.job.ID })
 	})
-	queued := func() string {
+	waitingPile := ui.NewMemoFunc(func() []replyJob {
 		_ = c.rev.Get()
-		var names []string
-		for _, j := range c.latestJobs(jobQueued) {
-			if n := ws.botName(j.BotID); n != "" && !slices.Contains(names, n) {
-				names = append(names, n)
-			}
+		if w := c.waitingJobs(); len(w) >= 2 {
+			return w
 		}
-		return strings.Join(names, locales.BotsNameSeparator())
+		return nil
+	}, func(a, b []replyJob) bool {
+		return slices.EqualFunc(a, b, func(x, y replyJob) bool { return x.ID == y.ID && x.BotID == y.BotID })
+	})
+	mergeQueued := func() string {
+		_ = c.rev.Get()
+		return c.mergeQueuedNames(ws)
 	}
 	empty := func() bool {
 		_ = c.rev.Get()
@@ -143,8 +147,9 @@ func (t *timeline) build() {
 				ui.Column().Key("bots-tl-col-"+c.gid).Style(s.Width(s.Fill), s.MaxWidth(timelineMaxWidth)).Children(func() {
 					ui.Show(empty, t.buildEmpty)
 					ui.For(segHeads, func(seq int64) int64 { return seq }, t.buildMessage)
-					ui.For(running, func(j replyJob) int64 { return j.ID }, t.buildLive)
-					ui.Show(func() bool { return queued() != "" }, func() { t.buildQueued(queued) })
+					ui.For(turns, func(it turnItem) int64 { return it.job.ID }, t.buildTurnRow)
+					ui.Show(func() bool { return len(waitingPile.Get()) >= 2 }, func() { t.buildWaitingPile(waitingPile.Get) })
+					ui.Show(func() bool { return mergeQueued() != "" }, func() { t.buildQueued(mergeQueued) })
 				})
 			})
 		})
@@ -546,88 +551,6 @@ func (t *timeline) retry(seq int64, retrying *ui.Signal[bool], retryErr *ui.Sign
 			retryErr.Set(locales.BotsRetryFailed(err.Error()))
 		}
 	})
-}
-
-// buildLive 渲染正在回复的成员：名字、「回复中」与当前动作，下面是这一轮的工具卡片和流式正文。停止统一放在输入框的发送键上，这里不再单独放。
-func (t *timeline) buildLive(j replyJob) {
-	r := theme.Reader()
-	ws, deps := t.p.ws, t.p.deps
-	key := "bots-live-" + t.c.gid + "-" + itoa(j.ID)
-	// 成员头一回在项目里干活时，开工那一刻会话还没开；这一行建好后不会重建，所以会话随群状态重新认。
-	sid := ui.NewMemo(func() string {
-		_ = t.c.rev.Get()
-		if id := t.c.jobSession(j.ID); id != "" {
-			return id
-		}
-		return j.SessionID
-	})
-	live := func() memberLive { return deps.live(sid.Get()) }
-	continued := ui.NewMemo(func() bool {
-		cont, _ := t.c.jobContinuation(j.ID, j.BotID, t.replyParaGap())
-		return cont
-	})
-	row := ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
-		_, gap := t.c.jobContinuation(j.ID, j.BotID, t.replyParaGap())
-		return s.Padding(gap, 0, 0, 0)
-	}))
-	row.Children(func() {
-		ui.Box().Style(s.Width(replyAvatarSize), s.NoShrink(true)).Children(func() {
-			ui.Show(func() bool { return !continued.Get() }, func() {
-				buildAvatar(key+"-av", deps, func() string { return ws.readRecord(j.BotID).Avatar }, replyAvatarSize)
-			})
-		})
-		ui.Column().Key(key+"-body").Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space4)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.MinHeight(22)).Children(func() {
-				ui.Show(func() bool { return !continued.Get() }, func() {
-					ui.Text(func() string { return ws.botName(j.BotID) }).Style(
-						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-					)
-				})
-				// 「等你确认」把输入框上方的请求卡换成这位拍档的那条并聚焦过去，就地批准，不用去右侧面板。
-				ui.Show(func() bool { return live().AwaitingApproval }, func() {
-					action.Button(action.ButtonSpec{
-						Key: key + "-approve", Label: locales.BotsStatusAwaiting, Tone: action.ToneSoft, Size: action.SizeXS,
-						OnClick: func() {
-							t.c.want.Set(requestFocus{SessionID: sid.Peek(), Seq: t.c.want.Peek().Seq + 1})
-						},
-					})
-				}, func() {
-					ui.Text(func() string {
-						if a := live().Activity; a != "" {
-							return a
-						}
-						return locales.BotsJobRunning()
-					}).Style(
-						s.FontSize(theme.FontLabel), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-					)
-				})
-			})
-			// 这一轮调过的工具照主对话的工具卡片列出来；还没写出字时正文留空，顶部一行已经显示「回复中」或当前动作。
-			if tools := deps.TurnTools; tools != nil {
-				ui.DynamicOn(sid.Get, func(id string) {
-					if id != "" {
-						tools(key+"-tools", id, j.StartedAt, 0)
-					}
-				})
-			}
-			ui.Show(func() bool { return live().Text != "" }, func() {
-				deps.markdown(pluginsurface.MarkdownSpec{
-					Key: key + "-md", SessionID: sid.Peek(),
-					Stream: func() string { return live().Text }, Done: func() bool { return !live().Running },
-				})
-			})
-		})
-	})
-}
-
-func (t *timeline) buildQueued(names func() string) {
-	r := theme.Reader()
-	ui.Text(func() string { return locales.BotsQueued(names()) }).Key("bots-tl-queued-"+t.c.gid).Style(
-		s.FontSize(theme.FontCaption), s.Padding(groupGap, 0, 0, replyAvatarSize+theme.Space10),
-		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-	)
 }
 
 // markdown 交给宿主按主对话的 Markdown 渲染正文；宿主不提供时只退回纯文本（只在测试替身里发生）。

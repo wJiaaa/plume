@@ -40,6 +40,9 @@ func TestGroupLaterMemberWorksInOwnWorktreeAndOwnerMergesBack(t *testing.T) {
 	env := newGroupEnv(t, "A", "B", "C")
 	repo := gitProject(t)
 	g := createGroupWith(t, env, "攻关", []map[string]any{{"dir": repo, "name": "shop"}}, "A", "B", "C")
+	if err := callRPC(t, env.h, "s1", RPCGroupUpdate, map[string]any{"id": g.ID, "concurrency": 3}, nil); err != nil {
+		t.Fatal(err)
+	}
 	idA, idC := env.bots["A"].ID, env.bots["C"].ID
 	base := len(launched(env))
 
@@ -127,6 +130,9 @@ func TestGroupWithoutGitSharesProjectDirectory(t *testing.T) {
 	env := newGroupEnv(t, "A", "B")
 	dir := t.TempDir()
 	g := createGroupWith(t, env, "攻关", []map[string]any{{"dir": dir, "name": "notes"}}, "A", "B")
+	if err := callRPC(t, env.h, "s1", RPCGroupUpdate, map[string]any{"id": g.ID, "concurrency": 3}, nil); err != nil {
+		t.Fatal(err)
+	}
 	base := len(launched(env))
 	env.send(g, "@A @B 去 notes 整理一下")
 	starts := awaitStarts(t, env, 2)
@@ -159,6 +165,9 @@ func TestGroupProjectSessionCarriesPartnerPermission(t *testing.T) {
 	setPerm(PermissionAuto)
 	dir := t.TempDir()
 	g := createGroupWith(t, env, "攻关", []map[string]any{{"dir": dir, "name": "notes"}}, "A", "B")
+	if err := callRPC(t, env.h, "s1", RPCGroupUpdate, map[string]any{"id": g.ID, "concurrency": 3}, nil); err != nil {
+		t.Fatal(err)
+	}
 	base := len(launched(env))
 	env.send(g, "@A @B 去 notes 整理一下")
 	for _, sid := range awaitStarts(t, env, 2) {

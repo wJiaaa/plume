@@ -156,3 +156,71 @@ func TestActionRowHoverFadeAndReducedMotion(t *testing.T) {
 		})
 	}
 }
+
+func TestActionRowIgnoresScrollHoverUntilPointerMoves(t *testing.T) {
+	scroll := ui.NewScrollState()
+	var row1, row2 ui.Element
+	tt := ui.NewTester(func() {
+		p := theme.Compute(false, theme.AccentBlue, 0.5)
+		theme.With(p, func() {
+			ui.ScrollView().TrackScroll(scroll).Style(s.Width(300), s.Height(120), s.Background(p.Shell)).Children(func() {
+				ui.Column().Style(s.Width(300)).Children(func() {
+					buildMsg := func(key, text string, rowOut *ui.Element) {
+						hov := ui.NewSignal(false)
+						card := ui.Column().Key(key).Style(s.Width(300), s.Height(120), s.Padding(12)).OnHover(hov.Set)
+						card.Children(func() {
+							ui.Text(text).Style(s.FontSize(14))
+							*rowOut = ActionRow(ActionRowSpec{
+								Key:         key + "-acts",
+								Hovered:     hov.Get,
+								FocusTarget: card,
+								Reduced:     func() bool { return true },
+								Children: func() {
+									IconButton(IconSpec{
+										Key: key + "-copy", Icon: icons.Copy, Label: func() string { return "Copy" },
+										Size: ActionRowButtonSize, IconSize: ActionRowIconSize, Radius: p.RBtn,
+									})
+								},
+							})
+						})
+					}
+					buildMsg("m1", "MSG-1", &row1)
+					buildMsg("m2", "MSG-2", &row2)
+				})
+			})
+		})
+	}, 320, 140)
+	defer tt.Close()
+	tt.Frame()
+	bg := tt.Image().At(2, 2)
+	rectOf := func(el ui.Element) image.Rectangle {
+		b := el.Bounds()
+		return image.Rect(int(b.X), int(b.Y), int(b.X+b.W), int(b.Y+b.H))
+	}
+
+	// 1. 真实移动鼠标进入第一条消息，操作行显示。
+	tt.MoveTo(ui.Point{X: 80, Y: 40})
+	tt.Frame()
+	if ink := inkDiffCount(tt.Image(), rectOf(row1), bg); ink == 0 {
+		t.Fatal("真实移动鼠标到第一条消息后操作行应显示")
+	}
+
+	// 2. 鼠标不动，内容滚过去使第二条消息来到鼠标下方：操作行不应弹出。
+	scroll.ScrollTo(0, 120)
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+	if ink := inkDiffCount(tt.Image(), rectOf(row2), bg); ink != 0 {
+		t.Fatalf("鼠标不动、内容滚过去时第二条操作行不应显示，ink=%d", ink)
+	}
+
+	// 3. 鼠标真的动了 2px 后，第二条操作行显示。
+	tt.MoveTo(ui.Point{X: 82, Y: 40})
+	tt.Frame()
+	if ink := inkDiffCount(tt.Image(), rectOf(row2), bg); ink == 0 {
+		t.Fatal("鼠标真实移动后第二条操作行应显示")
+	}
+	if len(tt.Untracked()) > 0 {
+		t.Fatalf("存在未追踪信号读取: %v", tt.Untracked())
+	}
+}

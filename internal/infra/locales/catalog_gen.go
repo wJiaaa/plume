@@ -49619,6 +49619,18 @@ func (msgs Messages) BotsStopAll() string {
 	return Catalog.Format(msgs.locale, "botsStopAll", nil)
 }
 
+// BotsWaitingToReply says "等着接话"
+// in the language the app shows.
+func BotsWaitingToReply() string {
+	return Catalog.Say("botsWaitingToReply", nil)
+}
+
+// BotsWaitingToReply says "等着接话"
+// in the language of msgs.
+func (msgs Messages) BotsWaitingToReply() string {
+	return Catalog.Format(msgs.locale, "botsWaitingToReply", nil)
+}
+
 // BotsQueued says "{names} 排队中"
 // in the language the app shows.
 func BotsQueued(names string) string {
