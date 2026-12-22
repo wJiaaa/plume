@@ -2,6 +2,7 @@
 package display
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -95,5 +96,127 @@ func TestGrowingReplySmoothClipUnfollowAndReduced(t *testing.T) {
 	}
 	if len(tt.Untracked()) != 0 || len(tt.StaticEffects()) != 0 {
 		t.Fatalf("存在响应式诊断异常：untracked=%v staticEffects=%v", tt.Untracked(), tt.StaticEffects())
+	}
+}
+
+func TestGrowingReplyEdgeFadeAnd500Lines(t *testing.T) {
+	// 1. 短内容验证展开途中底边存在渐隐过渡，追平后完全恢复实心。
+	live := ui.NewSignal(true)
+	bodyH := ui.NewSignal(float32(60))
+	var settled ui.Reader[bool]
+	tt := ui.NewTester(func() {
+		theme.Bind(theme.NewResolver(func() theme.Target { return theme.Target{} }))
+		ui.Column().Style(s.Width(320), s.Height(320), s.Background(s.Hex("#ffffff"))).Children(func() {
+			settled = GrowingReply(GrowingReplySpec{
+				Key:          "fade-short",
+				Live:         live.Get,
+				ClipOverflow: true,
+				FadeBg:       func(theme.Palette) s.Color { return s.Hex("#ffffff") },
+				Body: func() ui.Element {
+					return ui.Box().Key("fade-body").Style(s.Width(s.Fill), s.Background(s.Hex("#111111")), s.Dynamic(func() s.Attr {
+						return s.Height(s.Px(bodyH.Get()))
+					}))
+				},
+			})
+		})
+	}, 320, 320)
+	defer tt.Close()
+
+	tt.Frame()
+	bodyH.Set(220)
+	tt.Frame()
+	tt.Advance(32 * time.Millisecond)
+	tt.Frame()
+	if settled.Peek() {
+		t.Fatal("展开途中应处于未追平状态")
+	}
+	img := tt.Image()
+	// 找到黑色内容最底行（裁切边），核验底缘渐变方向正确：最底行接近背景白，向上 40px 处为纯黑，追平后底边恢复纯黑。
+	bottomY := -1
+	for y := img.Bounds().Max.Y - 1; y >= 2; y-- {
+		r, _, _, _ := img.At(160, y).RGBA()
+		if r>>8 < 252 {
+			bottomY = y
+			break
+		}
+	}
+	if bottomY < 50 {
+		t.Fatalf("未找到裁剪底边：bottomY=%d", bottomY)
+	}
+	getR := func(y int) uint32 {
+		r, _, _, _ := img.At(160, y).RGBA()
+		return r >> 8
+	}
+	edgeR, midR, topR := getR(bottomY), getR(bottomY-10), getR(bottomY-40)
+	t.Logf("底边渐隐采样(bottomY=%d): topR=%d midR=%d edgeR=%d", bottomY, topR, midR, edgeR)
+	if edgeR <= topR+100 || edgeR < midR {
+		t.Fatalf("展开途中底边渐隐方向或强度异常：topR=%d midR=%d edgeR=%d", topR, midR, edgeR)
+	}
+	live.Set(false)
+	for range 60 {
+		tt.Advance(16 * time.Millisecond)
+		tt.Frame()
+		if settled.Peek() {
+			break
+		}
+	}
+	if !settled.Peek() {
+		t.Fatal("结束输出后应顺利追平并收起底边渐隐")
+	}
+	finalImg := tt.Image()
+	var finalEdgeR uint32
+	for y := finalImg.Bounds().Max.Y - 1; y >= 2; y-- {
+		r, _, _, _ := finalImg.At(160, y).RGBA()
+		if r>>8 < 252 {
+			finalEdgeR = r >> 8
+			break
+		}
+	}
+	t.Logf("追平后底边采样: finalEdgeR=%d", finalEdgeR)
+	if finalEdgeR > 30 {
+		t.Fatalf("追平后底边渐隐未归零：finalEdgeR=%d", finalEdgeR)
+	}
+
+	// 2. 测量 500 行长回复（约 12000px 高）在 pending <= followJumpMax(600) 真正激活渐隐时的单帧耗时。
+	liveLong := ui.NewSignal(true)
+	rows := ui.NewSignal(480)
+	var longPin float32 = -1
+	tl := ui.NewTester(func() {
+		theme.Bind(theme.NewResolver(func() theme.Target { return theme.Target{} }))
+		ui.Column().Style(s.Width(420), s.Height(720), s.Background(s.Hex("#ffffff"))).Children(func() {
+			GrowingReply(GrowingReplySpec{
+				Key:          "fade-500",
+				Live:         liveLong.Get,
+				ClipOverflow: true,
+				OnPinWrite:   func(_ string, h float32) { longPin = h },
+				Body: func() ui.Element {
+					return ui.Column().Style(s.Width(s.Fill)).Children(func() {
+						ui.DynamicOn(rows.Get, func(n int) {
+							for i := range n {
+								ui.Text(fmt.Sprintf("第 %03d 行长回复内容用于测量底边渐隐离屏层耗时", i+1)).Style(s.Height(s.Px(24)))
+							}
+						})
+					})
+				},
+			})
+		})
+	}, 420, 720)
+	defer tl.Close()
+	tl.Frame()
+	tl.Advance(16 * time.Millisecond)
+	tl.Frame()
+	rows.Set(500) // 新增 20 行 = +480px <= 600px，真实激活 pinnedH 与底边渐隐。
+	tl.Frame()
+	var total time.Duration
+	const frames = 20
+	for range frames {
+		tl.Advance(16 * time.Millisecond)
+		t0 := time.Now()
+		tl.Frame()
+		total += time.Since(t0)
+	}
+	t.Logf("500行长回复(渐隐激活 longPin=%.0f)单帧平均耗时=%.3fms (共 %d 帧)", longPin, float64(total.Microseconds())/1000.0/frames, frames)
+	if longPin < 11000 {
+		t.Fatalf("500行测试未真实激活长高度渐隐：longPin=%.0f", longPin)
 	}
 }

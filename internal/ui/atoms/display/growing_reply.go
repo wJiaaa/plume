@@ -53,6 +53,8 @@ type GrowingReplySpec struct {
 	OnChase func(omega float64, now time.Time)
 	// OnPinWrite 可选：观测平滑固定高度写入（用于回归测试核验离底零每帧改写）。
 	OnPinWrite func(key string, h float32)
+	// FadeBg 可选：ClipOverflow 底边柔化渐隐条的底色（默认 cur.WindowBg，零离屏层以防长回复超纹理上限）。
+	FadeBg func(theme.Palette) s.Color
 	// Body 构建实际内容并返回其根元素。
 	Body func() ui.Element
 }
@@ -132,6 +134,39 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 				}
 			}
 		})
+		if spec.ClipOverflow {
+			pal := theme.Reader()
+			hostSize := host.Size()
+			fadeH := ui.NewMemo(func() float32 {
+				h := pinnedHSig.Get()
+				if h <= 8 {
+					return 0
+				}
+				rem := hostSize.Get().Height - h
+				if rem <= 0.5 {
+					return 0
+				}
+				// 底缘渐隐随剩余未展开高度平滑收敛到 0，避免裁切硬边与尾帧突然变实。
+				return min(float32(22), h*0.42, rem)
+			})
+			ui.Show(func() bool { return fadeH.Get() > 0.5 }, func() {
+				fadeBox := ui.Box().Key(spec.Key+"-fade").Style(
+					s.Position(s.Absolute), s.Bottom(0), s.Left(0), s.Right(0), s.ZIndex(20),
+					s.Height(func() s.Length { return s.Px(fadeH.Get()) }),
+				).IgnoreInput(true)
+				fadeBox.Draw(func(painter *ui.Painter, r ui.Rect) {
+					cur := pal.Peek()
+					bg := cur.WindowBg
+					if spec.FadeBg != nil {
+						bg = spec.FadeBg(cur)
+					}
+					if bg.A > 0 {
+						painter.FillGradient(r, growingReplyFadeGrad(bg), 0)
+					}
+				})
+				theme.RepaintOn(fadeBox, pal)
+			})
+		}
 	})
 	if !initLive && !spec.WatchWhenIdle && !enterZero {
 		return settledSig
@@ -315,6 +350,17 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 	}
 	ui.OnCleanup(loop.Stop)
 	return settledSig
+}
+
+func growingReplyFadeGrad(base s.Color) ui.LinearGradient {
+	return ui.LinearGradient{
+		Angle: 0,
+		Stops: []ui.GradientStop{
+			{Color: base.Alpha(1.00), At: 0.00},
+			{Color: base.Alpha(0.58), At: 0.52},
+			{Color: base.Alpha(0.00), At: 1.00},
+		},
+	}
 }
 
 func (st *replyGrowth) addFlow(now time.Time, grew float64) {
