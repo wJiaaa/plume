@@ -297,3 +297,51 @@ func TestDialogBindingSlowFirstPaintPreservesStart(t *testing.T) {
 		t.Fatalf("慢首绘仍应从柔和起点开始，got=%v", samples)
 	}
 }
+
+func TestChatColumnInsetsContinuousAndMonotonic(t *testing.T) {
+	cases := []struct {
+		width, maxW, want float32
+	}{
+		{320, ContentMaxWidth, 24},
+		{420, ContentMaxWidth, 24},
+		{519, ContentMaxWidth, 24},
+		{520, ContentMaxWidth, 24},
+		{521, ContentMaxWidth, 24},
+		{808, ContentMaxWidth, 24},
+		{828, ContentMaxWidth, 34},
+		{856, ContentMaxWidth, 48},
+		{1200, ContentMaxWidth, 48},
+		{519, ContentWideMaxWidth, 24},
+		{1008, ContentWideMaxWidth, 24},
+		{1056, ContentWideMaxWidth, 48},
+	}
+	for _, tc := range cases {
+		pl, pr := ChatColumnInsets(tc.width, tc.maxW)
+		if pl != tc.want || pr != tc.want {
+			t.Fatalf("ChatColumnInsets(%.0f, %.0f) = (%.1f, %.1f), want (%.1f, %.1f)",
+				tc.width, tc.maxW, pl, pr, tc.want, tc.want)
+		}
+	}
+
+	for _, maxW := range []float32{ContentMaxWidth, ContentWideMaxWidth} {
+		prevPad, _ := ChatColumnInsets(300, maxW)
+		prevContent := min(maxW, 300-2*prevPad)
+		for w := float32(301); w <= 1200; w++ {
+			pl, pr := ChatColumnInsets(w, maxW)
+			if pl != pr {
+				t.Fatalf("ChatColumnInsets(%.0f, %.0f) 不对称：(%.1f, %.1f)", w, maxW, pl, pr)
+			}
+			if pl < 24 || pl > 48 {
+				t.Fatalf("ChatColumnInsets(%.0f, %.0f) 超出 [24,48]：%.1f", w, maxW, pl)
+			}
+			if pl < prevPad || pl-prevPad > 0.501 {
+				t.Fatalf("ChatColumnInsets(%.0f, %.0f) 出现非单调或跳变：prev=%.1f cur=%.1f", w, maxW, prevPad, pl)
+			}
+			contentW := min(maxW, w-pl-pr)
+			if contentW < prevContent {
+				t.Fatalf("内容列宽在 %.0fpx 处反向收缩：prev=%.1f cur=%.1f", w, prevContent, contentW)
+			}
+			prevPad, prevContent = pl, contentW
+		}
+	}
+}

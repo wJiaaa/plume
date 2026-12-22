@@ -73,7 +73,7 @@ func TestQuestionNavNarrowWindowHideAndWideLeftAlignment(t *testing.T) {
 		{
 			name:        "narrow-420-hidden",
 			width:       420,
-			wantColLeft: 28,
+			wantColLeft: 24,
 			wantVisible: false,
 		},
 		{

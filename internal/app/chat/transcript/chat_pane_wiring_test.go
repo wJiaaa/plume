@@ -334,8 +334,8 @@ func TestChildPaneElectronMarginsNarrowAndWide(t *testing.T) {
 			name:           "narrow-420",
 			width:          420,
 			height:         640,
-			wantReplyLeft:  28,
-			wantBubbleEdge: 28,
+			wantReplyLeft:  24,
+			wantBubbleEdge: 24,
 		},
 		{
 			name:           "wide-600",
