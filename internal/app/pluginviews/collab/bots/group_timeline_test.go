@@ -1003,3 +1003,44 @@ func TestGroupTimelineJobDoneWithoutReplySeqClears(t *testing.T) {
 	}
 	e.assertClean()
 }
+
+// TestGroupTimelineRetryShowsStatusUntilText 验证续条重试轮到自己且尚未出字时，任一帧都能看到「回复中/当前动作」或正文（断言 i2）。
+func TestGroupTimelineRetryShowsStatusUntilText(t *testing.T) {
+	const (
+		gid  = "g000000000001"
+		botA = "b000000000001"
+		botB = "b000000000002"
+	)
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "重试续条测试", botA, botB))
+	at := testNow.Add(-2 * time.Minute).UnixMilli()
+	gf.msgs[gid] = []groupMessage{
+		{Seq: 1, Author: authorUser, Text: "提问", At: at},
+		{Seq: 2, Author: botA, Text: "第一次失败", Status: jobFailed, At: at + 1000, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at + 100},
+	}
+	gf.rounds[gid] = []replyRound{
+		{Seq: 1, Goal: "提问", At: at, Jobs: []replyJob{
+			{ID: 1, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobFailed, StartedAt: at + 100, EndedAt: at + 900, ReplySeq: 2},
+			{ID: 2, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobRunning, StartedAt: at + 1100},
+		}},
+	}
+	bridge.groups = gf
+	host.setLive("gs-a", memberLive{Running: true, Text: ""})
+	e, _ := newHostedEnv(t, bridge, host)
+	m := locales.In("zh-Hans")
+	e.tt.Resize(1100, 900)
+	e.click("重试续条测试")
+	e.settle()
+
+	// 续条尚无正文时必须显示「回复中」或当前动作；不能两样都没有。
+	if !e.tt.HasText(m.BotsJobRunning()) {
+		t.Fatalf("断言 i2 失败：续条重试尚未出字时应显示「%s」，texts=%q", m.BotsJobRunning(), e.tt.Texts())
+	}
+	host.setLive("gs-a", memberLive{Running: true, Text: "重试后的新正文"})
+	bridge.emitActivity(gid)
+	e.settle()
+	if !e.tt.HasText("md:重试后的新正文") {
+		t.Fatalf("重试出字后应显示正文，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}

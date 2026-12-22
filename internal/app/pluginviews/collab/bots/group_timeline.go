@@ -63,44 +63,6 @@ func newTimeline(p *pageCtrl, c *groupConv) *timeline {
 	return &timeline{p: p, c: c, scroll: ui.NewScrollState(), follow: ui.NewSignal(true), unread: ui.NewSignal(false)}
 }
 
-// replySession 返回写出这条回复的成员会话，宿主按它的工作区解析正文里的文件链接；找不到时为空。
-func (c *groupConv) replySession(seq int64) string {
-	for _, r := range c.rounds {
-		for _, j := range r.Jobs {
-			if j.ReplySeq == seq {
-				return j.SessionID
-			}
-		}
-	}
-	return ""
-}
-
-// jobSession 返回回复 id 此刻所在的成员会话；开工后才开的会话要等群状态刷新才认得出，找不到时为空。
-func (c *groupConv) jobSession(id int64) string {
-	for _, r := range c.rounds {
-		for _, j := range r.Jobs {
-			if j.ID == id {
-				return j.SessionID
-			}
-		}
-	}
-	return ""
-}
-
-// latestJobs 返回所有轮次里处于 state 的回复，按排队先后。
-func (c *groupConv) latestJobs(state string) []replyJob {
-	var out []replyJob
-	for _, r := range c.rounds {
-		for _, j := range r.Jobs {
-			if j.State == state {
-				out = append(out, j)
-			}
-		}
-	}
-	slices.SortStableFunc(out, func(a, b replyJob) int { return int(a.ID - b.ID) })
-	return out
-}
-
 func (t *timeline) build() {
 	c, ws := t.c, t.p.ws
 	seqs := ui.NewMemoFunc(func() []int64 {
@@ -117,15 +79,6 @@ func (t *timeline) build() {
 	}, func(a, b []timelineSeg) bool {
 		// 仅按段身份比较，确保等待 → 回复中 → 进度先到 → 正式消息始终复用同一段节点。
 		return slices.EqualFunc(a, b, func(x, y timelineSeg) bool { return x.id == y.id })
-	})
-	waitingPile := ui.NewMemoFunc(func() []replyJob {
-		_ = c.rev.Get()
-		if w := c.waitingJobs(); len(w) >= 2 {
-			return w
-		}
-		return nil
-	}, func(a, b []replyJob) bool {
-		return slices.EqualFunc(a, b, func(x, y replyJob) bool { return x.ID == y.ID && x.BotID == y.BotID })
 	})
 	mergeQueued := func() string {
 		_ = c.rev.Get()
@@ -144,17 +97,16 @@ func (t *timeline) build() {
 				ui.Column().Key("bots-tl-col-"+c.gid).Style(s.Width(s.Fill), s.MaxWidth(timelineMaxWidth)).Children(func() {
 					ui.Show(empty, t.buildEmpty)
 					ui.For(segs, func(sg timelineSeg) uint64 { return sg.id }, t.buildTimelineSeg)
-					ui.Show(func() bool { return len(waitingPile.Get()) >= 2 }, func() { t.buildWaitingPile(waitingPile.Get) })
 					ui.Show(func() bool { return mergeQueued() != "" }, func() { t.buildQueued(mergeQueued) })
 				})
 			})
 		})
-		// 拍档输入框不浮动，但底部渐隐复用主对话浮动档位且不补实底；停在最底端时收起以免切到操作行。
+		// 跟随底部期间始终视为停在底端，避免新行入场或流式追高帧间 MaxY 领先导致底部渐隐闪现蒙住头像。
 		layout.BuildScrollEdgeFades(layout.ScrollEdgeFadeSpec{
 			Key:          "bots-tl-" + c.gid,
 			ScrollOffset: t.scroll.Y,
 			ContentBelow: func() float32 { return max(0, t.scroll.MaxY()-t.scroll.Y()) },
-			AtEnd:        func() bool { return t.scroll.MaxY()-t.scroll.Y() <= 1 },
+			AtEnd:        func() bool { return t.follow.Get() || t.scroll.MaxY()-t.scroll.Y() <= 1 },
 			BottomMode:   func() layout.BottomEdgeFadeMode { return layout.BottomEdgeFadeDeep },
 		})
 		if back := t.p.deps.BackToBottom; back != nil {
@@ -406,9 +358,17 @@ func (t *timeline) buildReplySeg(segID uint64) {
 		_ = c.rev.Get()
 		return knownHeadSid()
 	})
+	pile := ui.NewMemoFunc(func() []replyJob {
+		return c.pileJobsForSeg(segID)
+	}, func(a, b []replyJob) bool {
+		return slices.EqualFunc(a, b, func(x, y replyJob) bool { return x.ID == y.ID && x.BotID == y.BotID })
+	})
 	live := func() memberLive { return deps.live(sid.Get()) }
 	bot := func() botRecord { return ws.readRecord(readHead().author) }
 	name := func() string {
+		if list := pile.Get(); len(list) >= 2 {
+			return waitingNames(ws, list)
+		}
 		if n := bot().Name; n != "" {
 			return n
 		}
@@ -442,19 +402,22 @@ func (t *timeline) buildReplySeg(segID uint64) {
 		if segTailFinalized() {
 			return false
 		}
-		items := itemIDs.Get()
-		if len(items) == 0 {
-			return false
+		for _, id := range itemIDs.Get() {
+			e, exists := c.rowEntryByID(id)
+			if !exists || e.doneInDisplay() || c.isDisplayWaiting(id, deps) {
+				continue
+			}
+			if e.hasMsg {
+				if (e.settled != nil && !e.settled.Get()) || (e.heightSettled != nil && !e.heightSettled.Get()) {
+					return true
+				}
+				continue
+			}
+			if deps.live(c.rowSessionID(id)).Text != "" || e.lastText != "" {
+				return true
+			}
 		}
-		lastID := items[len(items)-1]
-		e, exists := c.rowEntryByID(lastID)
-		if !exists || e.doneInDisplay() || c.isDisplayWaiting(lastID, deps) {
-			return false
-		}
-		if e.hasMsg {
-			return (e.settled != nil && !e.settled.Get()) || (e.heightSettled != nil && !e.heightSettled.Get())
-		}
-		return deps.live(c.rowSessionID(lastID)).Text != "" || e.lastText != ""
+		return false
 	}
 	renderBody := func() ui.Element {
 		row := ui.Row().Key(segKey).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
@@ -462,7 +425,24 @@ func (t *timeline) buildReplySeg(segID uint64) {
 		}))
 		row.OnHover(hovered.Set).Children(func() {
 			ui.Box().Style(s.Width(replyAvatarSize), s.NoShrink(true)).Children(func() {
-				buildAvatar(headKey+"-av", deps, func() string { return bot().Avatar }, replyAvatarSize)
+				ui.DynamicOn(func() bool { return len(pile.Get()) >= 2 }, func(isPile bool) {
+					if isPile {
+						keys := func() []string {
+							list := pile.Get()
+							out := make([]string, 0, len(list))
+							for _, j := range list {
+								if av := ws.readRecord(j.BotID).Avatar; av != "" {
+									out = append(out, av)
+								}
+							}
+							return out
+						}
+						buildAvatarPileWithCount(headKey+"-pile-av", deps, keys, replyAvatarSize,
+							func(cur theme.Palette) s.Color { return cur.Shell })
+						return
+					}
+					buildAvatar(headKey+"-av", deps, func() string { return bot().Avatar }, replyAvatarSize)
+				})
 			})
 			ui.Column().Key(segKey+"-body").Style(s.Grow(1), s.MinWidth(0)).Children(func() {
 				ui.Row().Key(headKey+"-head").Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.MinHeight(22), s.Dynamic(func() s.Attr {
@@ -572,7 +552,7 @@ func (t *timeline) buildReplySeg(segID uint64) {
 		renderBody()
 		return
 	}
-	animateEnter := !head.entered && !head.hasMsg
+	animateEnter := !head.entered && (!head.hasMsg || head.waitedInQueue)
 	head.entered = true
 	reduced := theme.ReducedOf(r)
 	// 新行入场与流式长高统一由单层 GrowingReply(StartFromZero) 接管，避免外层 RevealEntrance 将后续流式增量重复扣入待展开高度。
@@ -589,14 +569,30 @@ func (t *timeline) buildReplySeg(segID uint64) {
 		ClipOverflow:  true,
 		WatchWhenIdle: true,
 		StartFromZero: animateEnter,
+		FadeTopOffset: groupGap + 22 + theme.Space4,
+		FadeInsetLeft: replyAvatarSize + theme.Space10,
 		Body:          renderBody,
 	})
 	// 不跟随或减少动效时立即视为高度已追平，防止前一段挡住后续成员开口。
 	syncHeightSettled := func(ok bool) {
-		for _, id := range itemIDs.Peek() {
-			if e, exists := c.rowEntryByID(id); exists && e.heightSettled != nil && e.heightSettled.Peek() != ok {
-				e.heightSettled.Set(ok)
+		items := itemIDs.Peek()
+		released := false
+		for i, id := range items {
+			e, exists := c.rowEntryByID(id)
+			if !exists || e.heightSettled == nil || e.heightSettled.Peek() == ok {
+				continue
 			}
+			// 前一条已放完且追平后，不再受同段续条长高影响，防止倒回 liveIDs 把续条挤回排队。
+			if !ok && i < len(items)-1 && e.hasMsg && e.settled != nil && e.settled.Peek() && e.heightSettled.Peek() {
+				continue
+			}
+			e.heightSettled.Set(ok)
+			if ok && e.settled != nil && e.settled.Peek() {
+				released = true
+			}
+		}
+		if released {
+			c.invalidateSegs()
 		}
 	}
 	readHeightSettled := func() bool {
@@ -624,19 +620,6 @@ func (t *timeline) retry(seq int64, retrying *ui.Signal[bool], retryErr *ui.Sign
 			retryErr.Set(locales.BotsRetryFailed(err.Error()))
 		}
 	})
-}
-
-// markdown 交给宿主按主对话的 Markdown 渲染正文；宿主不提供时只退回纯文本（只在测试替身里发生）。
-func (d hostKit) markdown(spec pluginsurface.MarkdownSpec) {
-	if d.Markdown != nil {
-		d.Markdown(spec)
-		return
-	}
-	text := func() string { return spec.Text }
-	if spec.Stream != nil {
-		text = spec.Stream
-	}
-	ui.Text(text).Key(spec.Key).Selectable().Style(s.FontSize(theme.FontBody), s.LineHeight(1.6))
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }

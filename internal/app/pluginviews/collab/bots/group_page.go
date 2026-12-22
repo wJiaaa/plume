@@ -4,6 +4,7 @@ package bots
 
 import (
 	"encoding/json"
+	"strings"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -265,15 +266,51 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 				}
 			}
 		})
+		if entry.settled != nil {
+			ui.Watch(entry.settled.Get, func(settled, prev bool) {
+				if settled && !prev && (entry.heightSettled == nil || entry.heightSettled.Peek()) {
+					c.invalidateSegs()
+				}
+			})
+		}
 	}
+	shownAny := ui.NewSignal(false)
+	var mdWrap ui.Element
 	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-		// 非段首（同人续条）保留「等你确认」按钮，确保等待审批时入口不丢失。
-		if !isHead {
-			ui.Show(func() bool { return !readEntry().hasMsg && !isWaiting.Get() && live().AwaitingApproval }, func() {
-				action.Button(action.ButtonSpec{
-					Key: key + "-approve", Label: locales.BotsStatusAwaiting, Tone: action.ToneSoft, Size: action.SizeXS,
-					OnClick: func() { c.want.Set(requestFocus{SessionID: sid.Peek(), Seq: c.want.Peek().Seq + 1}) },
-				})
+		// 非段首（同人续条）轮到自己且正文尚未画出首行时保持淡色「回复中/当前动作」，出首字后收起且依赖外层高水位保证总高不降。
+		if !isHead && liveAtMount {
+			ui.DynamicOn(func() string {
+				if entryFinalized() || isWaiting.Get() {
+					return ""
+				}
+				cur := readEntry()
+				if !cur.hasMsg && live().AwaitingApproval {
+					return "approve"
+				}
+				if shownAny.Get() {
+					return ""
+				}
+				if !cur.hasMsg || (cur.msg.Status == "" && strings.TrimSpace(cur.msg.Text) != "") {
+					return "run"
+				}
+				return ""
+			}, func(mode string) {
+				switch mode {
+				case "approve":
+					action.Button(action.ButtonSpec{
+						Key: key + "-approve", Label: locales.BotsStatusAwaiting, Tone: action.ToneSoft, Size: action.SizeXS,
+						OnClick: func() { c.want.Set(requestFocus{SessionID: sid.Peek(), Seq: c.want.Peek().Seq + 1}) },
+					})
+				case "run":
+					ui.Row().Key(key+"-sub-status").Style(s.Width(s.Fill), s.MinHeight(22), s.Align(s.Center)).Children(func() {
+						buildTurnStatus(key+"-sub", func() bool { return false }, func() string {
+							if a := live().Activity; a != "" {
+								return a
+							}
+							return locales.BotsJobRunning()
+						})
+					})
+				}
 			})
 		}
 		// 工具卡仅在会话或起始时间变化时重建；排队未上台时不提前挂载，切换正式消息那一帧保持 key 不变。
@@ -347,22 +384,40 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 				}
 				return !live().Running
 			}
-			ui.DynamicOn(func() bool {
-				cur := readEntry()
-				return sid.Get() != "" || (cur.hasMsg && cur.msg.Text != "")
-			}, func(ready bool) {
-				if !ready {
-					return
-				}
-				cur := ui.Untrack(readEntry)
-				if cur.hasMsg && cur.msg.Text == "" && cur.lastText == "" {
-					return
-				}
-				deps.markdown(pluginsurface.MarkdownSpec{
-					Key: key + "-md", SessionID: ui.Untrack(sid.Get),
-					Stream: streamText, Done: streamDone, Settled: cur.settled,
+			mdWrap = ui.Column().Key(key + "-mdw").Style(s.Width(s.Fill)).Children(func() {
+				ui.DynamicOn(func() bool {
+					cur := readEntry()
+					return sid.Get() != "" || (cur.hasMsg && cur.msg.Text != "")
+				}, func(ready bool) {
+					if !ready {
+						return
+					}
+					cur := ui.Untrack(readEntry)
+					if cur.hasMsg && cur.msg.Text == "" && cur.lastText == "" {
+						return
+					}
+					deps.markdown(pluginsurface.MarkdownSpec{
+						Key: key + "-md", SessionID: ui.Untrack(sid.Get),
+						Stream: streamText, Done: streamDone, Settled: cur.settled,
+					})
 				})
 			})
+			if !isHead {
+				hasSourceText := func() bool {
+					cur := readEntry()
+					if cur.hasMsg {
+						return cur.primed == nil || cur.primed.Get()
+					}
+					return live().Text != "" || cur.lastText != ""
+				}
+				ui.Show(func() bool { return !entryFinalized() && !isWaiting.Get() && !shownAny.Get() && hasSourceText() }, func() {
+					ui.AfterFrame(func() {
+						if mdWrap.Valid() && mdWrap.LayoutBounds().H > 0 {
+							shownAny.Set(true)
+						}
+					})
+				})
+			}
 		}
 		ui.DynamicOn(func() int64 {
 			if cur := readEntry(); cur.hasMsg && cur.msg.Status != "" && !isWaiting.Get() {
@@ -402,35 +457,17 @@ func buildTurnStatus(key string, isWaiting func() bool, runningText func() strin
 	})
 }
 
-// buildWaitingPile 把 2 位及以上「等着接话」的成员折成底部一行，头像与名字左缘对齐正式气泡。
-func (t *timeline) buildWaitingPile(jobs func() []replyJob) {
-	r, ws, gid := theme.Reader(), t.p.ws, t.c.gid
-	keys := func() []string {
-		list := jobs()
-		out := make([]string, 0, len(list))
-		for _, j := range list {
-			if av := ws.readRecord(j.BotID).Avatar; av != "" {
-				out = append(out, av)
-			}
-		}
-		return out
+// markdown 交给宿主按主对话的 Markdown 渲染正文；宿主不提供时只退回纯文本（只在测试替身里发生）。
+func (d hostKit) markdown(spec pluginsurface.MarkdownSpec) {
+	if d.Markdown != nil {
+		d.Markdown(spec)
+		return
 	}
-	ui.Row().Key("bots-wait-pile-"+gid).Style(
-		s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Padding(groupGap, 0, 0, 0),
-	).Children(func() {
-		buildAvatarPileWithCount("bots-wait-av-"+gid, t.p.deps, keys, replyAvatarSize,
-			func(cur theme.Palette) s.Color { return cur.WindowBg })
-		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Gap(theme.Space8), s.Align(s.Center), s.MinHeight(22)).Children(func() {
-			ui.Text(func() string { return waitingNames(ws, jobs()) }).Style(
-				s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-			)
-			ui.Text(locales.BotsWaitingToReply).Style(
-				s.FontSize(theme.FontLabel), s.SingleLine(true), s.NoShrink(true),
-				s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-			)
-		})
-	})
+	text := func() string { return spec.Text }
+	if spec.Stream != nil {
+		text = spec.Stream
+	}
+	ui.Text(text).Key(spec.Key).Selectable().Style(s.FontSize(theme.FontBody), s.LineHeight(1.6))
 }
 
 func (t *timeline) buildQueued(names func() string) {

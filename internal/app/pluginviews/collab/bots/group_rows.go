@@ -69,6 +69,8 @@ type timelineRowTable struct {
 	segIndex    map[uint64]int
 	itemOrder   map[uint64]int
 	liveIDs     []uint64
+	pileJobs    []replyJob
+	pileSegID   uint64
 }
 
 func (e *rowEntry) doneInDisplay() bool {
@@ -259,6 +261,44 @@ func (rt *timelineRowTable) resetAfterReplace(msgs []groupMessage, rounds []repl
 	rt.cacheValid = false
 }
 
+// replySession 返回写出这条回复的成员会话，宿主按它的工作区解析正文里的文件链接；找不到时为空。
+func (c *groupConv) replySession(seq int64) string {
+	for _, r := range c.rounds {
+		for _, j := range r.Jobs {
+			if j.ReplySeq == seq {
+				return j.SessionID
+			}
+		}
+	}
+	return ""
+}
+
+// jobSession 返回回复 id 此刻所在的成员会话；开工后才开的会话要等群状态刷新才认得出，找不到时为空。
+func (c *groupConv) jobSession(id int64) string {
+	for _, r := range c.rounds {
+		for _, j := range r.Jobs {
+			if j.ID == id {
+				return j.SessionID
+			}
+		}
+	}
+	return ""
+}
+
+// latestJobs 返回所有轮次里处于 state 的回复，按排队先后。
+func (c *groupConv) latestJobs(state string) []replyJob {
+	var out []replyJob
+	for _, r := range c.rounds {
+		for _, j := range r.Jobs {
+			if j.State == state {
+				out = append(out, j)
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b replyJob) int { return int(a.ID - b.ID) })
+	return out
+}
+
 // rowEntryByID 返回行身份对应的当前条目。
 func (c *groupConv) rowEntryByID(id uint64) (*rowEntry, bool) {
 	e, ok := c.ensureRows().entries[id]
@@ -303,6 +343,8 @@ func (c *groupConv) timelineSegs() []timelineSeg {
 			}
 		}
 	}
+	// 刷新缓存前先清空上一次折叠等待行记录。
+	rt.pileJobs, rt.pileSegID = nil, 0
 	// 第一步：按消息序号绑定全部可见消息，保证消息先到时立刻占住 turnIdentity。
 	var segs []timelineSeg
 	seenInSeg := map[uint64]bool{}
@@ -314,12 +356,24 @@ func (c *groupConv) timelineSegs() []timelineSeg {
 		}
 		seenInSeg[e.id] = true
 	}
+	var deferredMsgs []*rowEntry
+	firstActiveSeen := false
+	lastActiveAuthor := ""
 	for _, m := range c.msgs {
 		if !visibleMsg(m) {
 			continue
 		}
 		e := rt.bindMsg(c.gid, m)
 		e.waiting = false
+		if e.liveAtMount && !e.doneInDisplay() {
+			if firstActiveSeen && !e.displayStarted && (len(deferredMsgs) > 0 || e.author != lastActiveAuthor) {
+				e.waitedInQueue = true
+				deferredMsgs = append(deferredMsgs, e)
+				continue
+			}
+			firstActiveSeen = true
+			lastActiveAuthor = e.author
+		}
 		appendSeg(e, true)
 	}
 	// 第二步：按排队先后处理所有轮次任务。进度先到但消息未到时留住行；停止/失败且确实无消息时收掉。
@@ -363,17 +417,55 @@ func (c *groupConv) timelineSegs() []timelineSeg {
 			}
 		}
 	}
+	var deferredJobs []replyJob
 	for _, e := range liveTail {
-		if !seenInSeg[e.id] {
-			appendSeg(e, true)
+		if seenInSeg[e.id] {
+			continue
 		}
+		if firstActiveSeen && !e.displayStarted && (len(deferredMsgs) > 0 || len(deferredJobs) > 0 || e.author != lastActiveAuthor) {
+			e.waitedInQueue = true
+			deferredJobs = append(deferredJobs, e.job)
+			continue
+		}
+		firstActiveSeen = true
+		lastActiveAuthor = e.author
+		appendSeg(e, true)
 	}
-	// 仅剩 1 位非合回等待成员时挂进同一条时间线，轮到发言时原地复用同一段节点。
-	if w := c.waitingJobs(); len(w) == 1 {
-		e := rt.bindJob(c.gid, w[0])
-		if !e.hasMsg && !seenInSeg[e.id] {
+	// 第三步：按画面视角汇总所有尚未上屏的等待成员（含后台已抢跑但前一位尚未放完者），
+	// 排除同最后一段作者相同的续条，不另起「等着接话」行；>=2 位时复用最后一位的行身份折叠显示，避免消失掉高。
+	tailAuthor := lastActiveAuthor
+	if tailAuthor == "" && len(segs) > 0 && isReplyAuthor(segs[len(segs)-1].author) {
+		tailAuthor = segs[len(segs)-1].author
+	}
+	var waitCandidates []replyJob
+	for _, e := range deferredMsgs {
+		j := e.job
+		if !e.hasJob {
+			j = replyJob{BotID: e.author, StartedAt: e.startedAt}
+		}
+		waitCandidates = append(waitCandidates, j)
+	}
+	waitCandidates = append(waitCandidates, deferredJobs...)
+	waitCandidates = append(waitCandidates, c.waitingJobs()...)
+	seenWaitBot := map[string]bool{}
+	var pileList []replyJob
+	for _, j := range waitCandidates {
+		if j.BotID == "" || j.BotID == tailAuthor || seenWaitBot[j.BotID] {
+			continue
+		}
+		seenWaitBot[j.BotID] = true
+		pileList = append(pileList, j)
+	}
+	if len(pileList) >= 1 {
+		lastW := pileList[len(pileList)-1]
+		e := rt.bindJob(c.gid, lastW)
+		if !seenInSeg[e.id] {
 			e.waiting = true
 			appendSeg(e, false)
+			if len(pileList) >= 2 {
+				rt.pileJobs = pileList
+				rt.pileSegID = e.id
+			}
 		}
 	}
 	// 刷新每条已完成消息的 nextRoundStarted 标记，并建立 O(1) 项顺序表与活跃候选列表供画面串行排队判定。
@@ -408,6 +500,23 @@ func (c *groupConv) timelineSegs() []timelineSeg {
 	rt.cacheRounds = len(c.rounds)
 	rt.cacheValid = true
 	return segs
+}
+
+// invalidateSegs 使当前群时间线分段缓存失效并触发刷新（如前一位高度追平放行下一位时）。
+func (c *groupConv) invalidateSegs() {
+	c.ensureRows().cacheValid = false
+	c.bump()
+}
+
+// pileJobsForSeg 在该段承载 2 位及以上折叠等待成员时返回排队列表，否则返回 nil。
+func (c *groupConv) pileJobsForSeg(segID uint64) []replyJob {
+	_ = c.rev.Get()
+	_ = c.timelineSegs()
+	rt := c.ensureRows()
+	if segID == 0 || rt.pileSegID != segID || len(rt.pileJobs) < 2 {
+		return nil
+	}
+	return rt.pileJobs
 }
 
 // segByID 按 rev 缓存的 O(1) 索引返回段及其在时间线中的位置。
@@ -519,23 +628,21 @@ func (c *groupConv) segHasPendingItem(segID uint64, deps hostKit) bool {
 	return !e.hasMsg || c.activeSpeakerID(deps) == lastID || c.isDisplayWaiting(lastID, deps)
 }
 
-// segGrowingLive 报告该段当前是否仍在实时输出或放字收尾（等待行返回 false，确保稳态零空转）。
+// segGrowingLive 报告该段内任意非等待项是否仍在实时输出或放字收尾（合回续条等待时不提前熄灭前一条平滑追高）。
 func (c *groupConv) segGrowingLive(segID uint64, deps hostKit) bool {
 	_ = c.rev.Get()
 	sg, _, ok := c.segByID(segID)
-	if !ok || len(sg.items) == 0 {
+	if !ok {
 		return false
 	}
-	lastID := sg.items[len(sg.items)-1]
-	e, exists := c.rowEntryByID(lastID)
-	if !exists || e.doneInDisplay() || c.isDisplayWaiting(lastID, deps) {
-		return false
+	for _, id := range sg.items {
+		e, exists := c.rowEntryByID(id)
+		if !exists || e.doneInDisplay() || c.isDisplayWaiting(id, deps) {
+			continue
+		}
+		if (e.settled != nil && !e.settled.Get()) || (!e.hasMsg && (!e.hasJob || e.job.State == jobRunning) && deps.live(c.rowSessionID(id)).Running) {
+			return true
+		}
 	}
-	if e.settled != nil && !e.settled.Get() {
-		return true
-	}
-	if e.hasMsg || (e.hasJob && e.job.State != jobRunning) {
-		return false
-	}
-	return deps.live(c.rowSessionID(lastID)).Running
+	return false
 }
