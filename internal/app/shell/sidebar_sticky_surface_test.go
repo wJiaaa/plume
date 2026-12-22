@@ -51,6 +51,7 @@ func maxLumaDiffFrom(img *image.RGBA, x0, y0, x1, y1 int, base color.RGBA) int {
 }
 
 func TestSidebarStickyHeadersMatchOuterSurfaceWithoutColorDiff(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "侧栏吸顶头底色零色差像素断言")
 	for _, tc := range []struct {
 		name     string
 		dark     bool
@@ -140,6 +141,7 @@ func TestSidebarStickyHeadersMatchOuterSurfaceWithoutColorDiff(t *testing.T) {
 }
 
 func TestSidebarVibrancyLayerSeparatedStickyAndAlphaFadeMask(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "侧栏毛玻璃吸顶与边缘渐隐遮罩像素断言")
 	for _, tc := range []struct {
 		name     string
 		dark     bool

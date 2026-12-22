@@ -46,6 +46,7 @@ func regionMeanLuma(img *image.RGBA, x0, y0, x1, y1 int) float64 {
 }
 
 func TestPhase1MotionFramesThemeTransitionMonotonic(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "主题过渡逐帧亮度单调性像素断言")
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = true
@@ -150,6 +151,7 @@ func TestPhase1MotionFramesSidebarStickyAndToastStability(t *testing.T) {
 }
 
 func TestPhase1MotionFramesTerminalSyncWithTheme(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "终端与主画布主题过渡逐帧像素同步断言")
 	// 1. 验证 mixTerminalTheme 在整个 darkMix ∈ [0, 1] 连续区间内与 theme.Mix 的 Shell 背景色完全同步，零提前硬切。
 	lightPal := theme.Compute(false, theme.AccentBlue, 0.6)
 	darkPal := theme.Compute(true, theme.AccentBlue, 0.6)
@@ -174,16 +176,16 @@ func TestPhase1MotionFramesTerminalSyncWithTheme(t *testing.T) {
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
 	h.notifyAll()
 	h.tester.SetDark(false)
-	for range 20 {
-		h.tester.Advance(16 * time.Millisecond)
-		h.tester.Frame()
-	}
+	h.tester.Frame()
+	h.tester.Advance(320 * time.Millisecond)
+	h.tester.Frame()
 
 	appearancehost.SetThemeSource(&h.app.App, &h.app.appearanceHost, mygo.ThemeDark)
 	h.tester.SetDark(true)
-	b := h.tester.Image().Bounds()
-	prevL := regionMeanLuma(h.tester.Image(), 20, b.Dy()/2, 160, b.Dy()/2+80)
-	prevR := regionMeanLuma(h.tester.Image(), b.Dx()-180, b.Dy()/2, b.Dx()-20, b.Dy()/2+80)
+	initImg := h.tester.Image()
+	b := initImg.Bounds()
+	prevL := regionMeanLuma(initImg, 20, b.Dy()/2, 160, b.Dy()/2+80)
+	prevR := regionMeanLuma(initImg, b.Dx()-180, b.Dy()/2, b.Dx()-20, b.Dy()/2+80)
 	dumpPath := os.Getenv("PLUME_DUMP_THEME_MID_PNG")
 	for frame := 0; frame < 18; frame++ {
 		h.tester.Advance(16 * time.Millisecond)

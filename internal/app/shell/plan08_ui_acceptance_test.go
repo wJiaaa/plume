@@ -17,6 +17,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -847,25 +848,20 @@ func TestPlan08ImageGenerateToolCardGalleryLightboxLineageAndAttachAuth(t *testi
 		copiedPNG = append([]byte(nil), pngData...)
 		return nil
 	}
-	if err := h.app.actions.CopyAuthorizedDeviceMediaImage(otherRef); err == nil {
-		t.Fatal("跨会话未授权 media:// 剪贴板复制必须返回错误")
+	var denyErr error
+	h.runOffUI(func() {
+		denyErr = h.app.actions.CopyAuthorizedDeviceMediaImage(otherRef)
+	})
+	if denyErr == nil || errors.Is(denyErr, context.DeadlineExceeded) {
+		t.Fatalf("跨会话未授权 media:// 剪贴板复制必须被授权校验明确拦截（不得为空或 CallUI 超时），实际=%v", denyErr)
 	}
 	if len(copiedPNG) != 0 {
 		t.Fatal("越权剪贴板复制被拦截时不得写入剪贴板")
 	}
 	// 与真实 media_gallery.action 一致，从受控后台协程触发 CopyAuthorizedDeviceMediaImage 并泵送 UI 队列。
-	copyDone := make(chan error, 1)
-	go func() {
-		copyDone <- h.app.actions.CopyAuthorizedDeviceMediaImage(ref2)
-	}()
 	var copyErr error
-	h.applyUntil("同会话已授权图片经 CallUI 完成剪贴板复制", func() bool {
-		select {
-		case copyErr = <-copyDone:
-			return true
-		default:
-			return false
-		}
+	h.runOffUI(func() {
+		copyErr = h.app.actions.CopyAuthorizedDeviceMediaImage(ref2)
 	})
 	if copyErr != nil {
 		t.Fatalf("同会话已授权图片剪贴板复制失败: %v", copyErr)

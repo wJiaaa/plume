@@ -48,7 +48,14 @@ func invokeWebSurfaceTestRPC(
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	instGen, mountSeq, _, err := h.app.pluginUIMgr.WaitSurfaceIdentity(ctx, pluginID, surfaceID)
+	var (
+		instGen  string
+		mountSeq uint64
+		err      error
+	)
+	h.runOffUI(func() {
+		instGen, mountSeq, _, err = h.app.pluginUIMgr.WaitSurfaceIdentity(ctx, pluginID, surfaceID)
+	})
 	if err != nil {
 		slot := pluginapi.UISlotPanel
 		slotID := webbrowser.PanelSlotID
@@ -65,13 +72,26 @@ func invokeWebSurfaceTestRPC(
 			SessionID: sessionID,
 			Slot:      slot,
 		})
-		instGen, mountSeq, _, err = h.app.pluginUIMgr.WaitSurfaceIdentity(ctx, pluginID, surfaceID)
+		h.runOffUI(func() {
+			instGen, mountSeq, _, err = h.app.pluginUIMgr.WaitSurfaceIdentity(ctx, pluginID, surfaceID)
+		})
 		if err != nil {
 			return pluginapi.UIRPCResponse{}, err
 		}
 	}
-	return h.app.pluginUIMgr.InvokeUIRPCSync(ctx, pluginID, instGen, mountSeq, pluginapi.UIRPCRequest{
-		SurfaceID: surfaceID, Method: method, SessionID: sessionID, Args: args,
+	var resp pluginapi.UIRPCResponse
+	h.runOffUI(func() {
+		resp, err = h.app.pluginUIMgr.InvokeUIRPCSync(ctx, pluginID, instGen, mountSeq, pluginapi.UIRPCRequest{
+			SurfaceID: surfaceID, Method: method, SessionID: sessionID, Args: args,
+		})
+	})
+	return resp, err
+}
+
+func publishWebEvent(h *harness, pluginID, instanceGeneration string, body pluginapi.UIPublishBody) {
+	h.t.Helper()
+	h.runOffUI(func() {
+		h.app.actions.Publish(pluginID, instanceGeneration, body)
 	})
 }
 
@@ -502,12 +522,13 @@ func assertReactiveClean(t *testing.T, tt *ui.Tester, phase string) {
 
 func execContractTool(
 	t *testing.T,
-	reg *agent.Registry,
+	h *harness,
 	sessionID, toolName string,
 	input map[string]any,
 	approver agent.Approver,
 ) agent.ToolOutput {
 	t.Helper()
+	reg := h.app.RT.Agent.Registry()
 	tool, ok := reg.Lookup(toolName)
 	if !ok {
 		t.Fatalf("agent.Registry 缺少纯契约工具 %q", toolName)
@@ -525,9 +546,13 @@ func execContractTool(
 	if approver != nil {
 		tc.SetApprover(approver)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	return tool.Execute(ctx, tc, raw)
+	var out agent.ToolOutput
+	h.runOffUI(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		out = tool.Execute(ctx, tc, raw)
+	})
+	return out
 }
 
 func postPreviewBridge(t *testing.T, snapID, msgType string, payload map[string]any, caller *mygo.Page) *httptest.ResponseRecorder {
@@ -566,7 +591,6 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	})
 
 	pluginRT, svc := attachWebSurfacesRuntime(t, h, drv)
-	agentReg := h.app.RT.Agent.Registry()
 
 	now := time.Now().UnixMilli()
 	sess := seedTestSession(t, h, "Web 表面端到端会话", []llm.Message{
@@ -677,14 +701,14 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	// 3. 跨源导航审批守卫：
 	//    3a) 点击触发跨源跳转 origin-a.test -> origin-b.test 必须被拦截且零正文泄漏；后续未批读取也拦截；
 	//        使用原生审批条真实载荷（不带 "url"）审批通过后，必须写回 BrowserManager 且后续 browser_read 读出 SECRET_BODY_B。
-	actOut := execContractTool(t, agentReg, sid, "plume.browser/browser_act", map[string]any{
+	actOut := execContractTool(t, h, sid, "plume.browser/browser_act", map[string]any{
 		"action":   "click",
 		"selector": "#cross-link",
 	}, nil)
 	if !actOut.IsError || strings.Contains(actOut.Content, "SECRET_BODY_B") {
 		t.Fatalf("未获批跨源点击跳转必须被拦截且不得泄漏正文，got isErr=%v content=%q", actOut.IsError, actOut.Content)
 	}
-	readDenied := execContractTool(t, agentReg, sid, "plume.browser/browser_read", map[string]any{}, nil)
+	readDenied := execContractTool(t, h, sid, "plume.browser/browser_read", map[string]any{}, nil)
 	if !readDenied.IsError || strings.Contains(readDenied.Content, "SECRET_BODY_B") {
 		t.Fatalf("未获批跨源页读取必须被拦截且不得泄漏正文，got isErr=%v content=%q", readDenied.IsError, readDenied.Content)
 	}
@@ -698,7 +722,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	h.applyUntil("原生审批条写回 BrowserManager", func() bool {
 		return svc.BrowserManager().IsOriginApproved(sid, "https://origin-b.test")
 	})
-	readApproved := execContractTool(t, agentReg, sid, "plume.browser/browser_read", map[string]any{}, nil)
+	readApproved := execContractTool(t, h, sid, "plume.browser/browser_read", map[string]any{}, nil)
 	if readApproved.IsError || !strings.Contains(readApproved.Content, "SECRET_BODY_B") {
 		t.Fatalf("无 url 载荷审批写回后读取 origin-b.test 应成功，got isErr=%v content=%q", readApproved.IsError, readApproved.Content)
 	}
@@ -710,7 +734,7 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		}
 		return agent.DecisionAllowOnce, nil
 	}
-	openDenied := execContractTool(t, agentReg, sid, "plume.browser/browser_open", map[string]any{
+	openDenied := execContractTool(t, h, sid, "plume.browser/browser_open", map[string]any{
 		"url": "https://origin-a.test/bounce", "newTab": true,
 	}, denyC)
 	if !openDenied.IsError || strings.Contains(openDenied.Content, "VAULT_BODY_C") {
@@ -720,14 +744,14 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		return agent.DecisionAllowOnce, nil
 	}
 	// 清掉同轮短路缓存：通过一次只读或新页导航后重试批准。
-	openApproved := execContractTool(t, agentReg, sid, "plume.browser/browser_open", map[string]any{
+	openApproved := execContractTool(t, h, sid, "plume.browser/browser_open", map[string]any{
 		"url": "https://origin-c.test/vault", "newTab": true,
 	}, allowAll)
 	// 若同轮短路已生效，经用户停止接管重置短路后再次打开验证审批放行。
 	if openApproved.IsError {
 		stopArgs, _ := json.Marshal(pluginapi.WebSurfaceActionRequest{ActionID: "stop_takeover"})
 		_, _ = invokeWebSurfaceTestRPC(t, h, webbrowser.PluginID, browserPanelSurfID, sid, pluginapi.WebSurfaceRPCAction, stopArgs)
-		openApproved = execContractTool(t, agentReg, sid, "plume.browser/browser_open", map[string]any{
+		openApproved = execContractTool(t, h, sid, "plume.browser/browser_open", map[string]any{
 			"url": "https://origin-c.test/vault", "newTab": true,
 		}, allowAll)
 	}
@@ -768,7 +792,13 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 		URL: "https://origin-b.test/secret", Title: "Origin B Secret", Selector: "#hero-btn",
 		Tag: "button", Text: "Run", OuterHTML: "<button id='hero-btn'>Run</button>", Styles: map[string]string{"color": "red"},
 	})
+	// 节流查询间隔，避免 applyUntil 高频轮询在等待检视回流期间触发 capgate 能力限流桶。
+	var lastInspectQuery time.Time
 	h.applyUntil("PopInspectCapture 回流 inspect_capture 至插件状态", func() bool {
+		if !lastInspectQuery.IsZero() && time.Since(lastInspectQuery) < 25*time.Millisecond {
+			return false
+		}
+		lastInspectQuery = time.Now()
 		stateArgs, _ := json.Marshal(pluginapi.WebSurfaceStateRequest{ResourceID: activeInfo.ID})
 		resp, err := invokeWebSurfaceTestRPC(t, h, webbrowser.PluginID, browserPanelSurfID, sid, pluginapi.WebSurfaceRPCState, stateArgs)
 		if err != nil {
@@ -801,15 +831,15 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	dtBeforeSpoof, _, _, _ := activeFake.ControlCounts()
 	curBrowserSeq := max(uint64(1), h.app.pluginUIMgr.NativeViewMountSeq(browserPanelSurfID))
 	for _, spoofID := range []string{webpreview.PluginID, "unknown.untrusted"} {
-		h.app.actions.Publish(spoofID, "inst-spoof-1", pluginapi.UIPublishBody{
+		publishWebEvent(h, spoofID, "inst-spoof-1", pluginapi.UIPublishBody{
 			SurfaceID: browserPanelSurfID, MountSeq: curBrowserSeq, Event: "web_surface.approval_resolved",
 			Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "origin": "https://spoofed-" + spoofID + ".test", "kind": "navigation", "approved": true}),
 		})
-		h.app.actions.Publish(spoofID, "inst-spoof-1", pluginapi.UIPublishBody{
+		publishWebEvent(h, spoofID, "inst-spoof-1", pluginapi.UIPublishBody{
 			SurfaceID: browserPanelSurfID, MountSeq: curBrowserSeq, Event: "web_surface.stop_takeover",
 			Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "reason": "spoof"}),
 		})
-		h.app.actions.Publish(spoofID, "inst-spoof-1", pluginapi.UIPublishBody{
+		publishWebEvent(h, spoofID, "inst-spoof-1", pluginapi.UIPublishBody{
 			SurfaceID: browserPanelSurfID, MountSeq: curBrowserSeq, Event: "web_surface.open_devtools",
 			Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "tabId": activeInfo.ID}),
 		})
@@ -911,13 +941,13 @@ func TestWebSurfacesHeadlessEndToEnd(t *testing.T) {
 	}
 
 	// 4. 交互预览创建 -> 离屏预检 -> 发布 -> 打开右侧面板 -> 实时调参（web_surface.tweaks 推送至活页面）。
-	chkOut := execContractTool(t, agentReg, sid, "plume.preview/preview", map[string]any{
+	chkOut := execContractTool(t, h, sid, "plume.preview/preview", map[string]any{
 		"id": "demo-widget", "title": "交互波形", "html": "<h1>wave</h1>", "check": true,
 	}, nil)
 	if chkOut.IsError || !strings.Contains(chkOut.Content, `"ok":true`) || !strings.Contains(chkOut.Content, "media://") {
 		t.Fatalf("预览离屏预检应通过并附带 media:// 截图，got isErr=%v content=%s", chkOut.IsError, chkOut.Content)
 	}
-	pubOut := execContractTool(t, agentReg, sid, "plume.preview/preview", map[string]any{
+	pubOut := execContractTool(t, h, sid, "plume.preview/preview", map[string]any{
 		"id": "demo-widget",
 	}, nil)
 	if pubOut.IsError || !strings.Contains(pubOut.Content, `"published":true`) {
@@ -1312,6 +1342,7 @@ func TestWebInspectPollerExitsOnTabCloseAndInstanceStop(t *testing.T) {
 }
 
 func TestWebSurfacesPoolCapsAnd120fpsChatScrollBudget(t *testing.T) {
+	skipPerfTestUnderRace(t, "220 条长对话与 WebView 池 120fps 滚屏预算压测")
 	h := newSplitE2EHarness(t)
 	drv := newE2EFakeWebDriver(t)
 	pluginRT, svc := attachWebSurfacesRuntime(t, h, drv)
@@ -1539,15 +1570,15 @@ func TestWebPublishStaleGenerationAndMountSeqRejected(t *testing.T) {
 		{name: "unmounted-surface", gen: activeGen, surfID: "ext:plume.browser:unmounted", seq: activeSeq, origin: "https://unmounted.test"},
 	}
 	for _, tc := range invalidCases {
-		h.app.actions.Publish(webbrowser.PluginID, tc.gen, pluginapi.UIPublishBody{
+		publishWebEvent(h, webbrowser.PluginID, tc.gen, pluginapi.UIPublishBody{
 			SurfaceID: tc.surfID, MountSeq: tc.seq, Event: "web_surface.approval_resolved",
 			Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "origin": tc.origin, "kind": "navigation", "approved": true}),
 		})
-		h.app.actions.Publish(webbrowser.PluginID, tc.gen, pluginapi.UIPublishBody{
+		publishWebEvent(h, webbrowser.PluginID, tc.gen, pluginapi.UIPublishBody{
 			SurfaceID: tc.surfID, MountSeq: tc.seq, Event: "web_surface.stop_takeover",
 			Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "reason": tc.name}),
 		})
-		h.app.actions.Publish(webbrowser.PluginID, tc.gen, pluginapi.UIPublishBody{
+		publishWebEvent(h, webbrowser.PluginID, tc.gen, pluginapi.UIPublishBody{
 			SurfaceID: tc.surfID, MountSeq: tc.seq, Event: "web_surface.open_devtools",
 			Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "tabId": tabs[0].ID}),
 		})
@@ -1566,11 +1597,11 @@ func TestWebPublishStaleGenerationAndMountSeqRejected(t *testing.T) {
 	}
 
 	// 合法活跃代际与精确 MountSeq 的事件应正常生效。
-	h.app.actions.Publish(webbrowser.PluginID, activeGen, pluginapi.UIPublishBody{
+	publishWebEvent(h, webbrowser.PluginID, activeGen, pluginapi.UIPublishBody{
 		SurfaceID: browserPanelSurfID, MountSeq: activeSeq, Event: "web_surface.approval_resolved",
 		Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "origin": "https://valid-live.test", "kind": "navigation", "approved": true}),
 	})
-	h.app.actions.Publish(webbrowser.PluginID, activeGen, pluginapi.UIPublishBody{
+	publishWebEvent(h, webbrowser.PluginID, activeGen, pluginapi.UIPublishBody{
 		SurfaceID: browserPanelSurfID, MountSeq: activeSeq, Event: "web_surface.stop_takeover",
 		Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "reason": "valid_live"}),
 	})
@@ -1600,14 +1631,14 @@ func TestWebPublishStaleGenerationAndMountSeqRejected(t *testing.T) {
 		nextGen, nextSeq = gen, seq
 		return len(svc.BrowserManager().ListTabs(sid)) > 0
 	})
-	h.app.actions.Publish(webbrowser.PluginID, activeGen, pluginapi.UIPublishBody{
+	publishWebEvent(h, webbrowser.PluginID, activeGen, pluginapi.UIPublishBody{
 		SurfaceID: browserPanelSurfID, MountSeq: activeSeq, Event: "web_surface.approval_resolved",
 		Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "origin": "https://late-gen1.test", "kind": "navigation", "approved": true}),
 	})
 	if svc.BrowserManager().IsOriginApproved(sid, "https://late-gen1.test") {
 		t.Fatal("快速重载后旧代际迟到 approval_resolved 不得写入 BrowserManager")
 	}
-	h.app.actions.Publish(webbrowser.PluginID, nextGen, pluginapi.UIPublishBody{
+	publishWebEvent(h, webbrowser.PluginID, nextGen, pluginapi.UIPublishBody{
 		SurfaceID: browserPanelSurfID, MountSeq: nextSeq, Event: "web_surface.approval_resolved",
 		Payload: mustMarshalJSON(t, map[string]any{"sessionId": sid, "origin": "https://live-gen2.test", "kind": "navigation", "approved": true}),
 	})

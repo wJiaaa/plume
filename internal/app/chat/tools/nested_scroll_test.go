@@ -1,5 +1,5 @@
-// chat_alignment_nested_scroll_test.go 验证嵌套滚动锁状态机及工具卡片内嵌滚动二次激活防误截获机制。
-package shell
+// nested_scroll_test.go 验证嵌套滚动锁状态机及工具卡片内嵌滚动二次激活防误截获机制。
+package tools
 
 import (
 	"fmt"

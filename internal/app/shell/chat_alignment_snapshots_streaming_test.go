@@ -28,6 +28,9 @@ import (
 // TestChatVisualSnapshots 在设置 PLUME_DUMP_SCREENSHOTS=<dir> 时导出亮色/暗色关键交互状态的高清截图，用于视觉核验。
 func TestChatVisualSnapshots(t *testing.T) {
 	outDir := os.Getenv("PLUME_DUMP_SCREENSHOTS")
+	if outDir == "" {
+		skipPerfTestUnderRace(t, "亮暗双套视觉快照渲染")
+	}
 
 	renderScene := func(themeMode, prefix string) {
 		h := newHarness(t)

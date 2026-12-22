@@ -72,7 +72,7 @@ func TestBrowserOpenPreservesPanelFocusAndCapturesRequestedViewport(t *testing.T
 	allow := func(context.Context, agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		return agent.DecisionAllowOnce, nil
 	}
-	result := execContractTool(t, h.app.RT.Agent.Registry(), sid, "plume.browser/browser_open", map[string]any{
+	result := execContractTool(t, h, sid, "plume.browser/browser_open", map[string]any{
 		"url": target, "viewport": "mobile",
 	}, allow)
 	if result.IsError {
@@ -97,7 +97,7 @@ func TestBrowserOpenPreservesPanelFocusAndCapturesRequestedViewport(t *testing.T
 		t.Fatal("浏览器缺少已打开的页面")
 	}
 	page.(*e2eFakeBrowserPage).SetCrashed(true)
-	result = execContractTool(t, h.app.RT.Agent.Registry(), sid, "plume.browser/browser_open", map[string]any{"url": target}, allow)
+	result = execContractTool(t, h, sid, "plume.browser/browser_open", map[string]any{"url": target}, allow)
 	if !result.IsError || mgr.AgentLock(sid).Locked {
 		t.Fatalf("读取快照失败应返回工具错误并解锁，实际 isError=%v lock=%+v", result.IsError, mgr.AgentLock(sid))
 	}

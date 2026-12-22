@@ -514,6 +514,7 @@ func measureVirtualizedScroll(
 }
 
 func TestPlan09Scroll1000WorktreesP95(t *testing.T) {
+	skipPerfTestUnderRace(t, "1,000 工作树滚动 P95 帧预算压测")
 	const itemCount = 1000
 	dataDir := t.TempDir()
 

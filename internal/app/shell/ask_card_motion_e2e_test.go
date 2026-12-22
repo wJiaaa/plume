@@ -64,6 +64,7 @@ func inkAndArea(img image.Image, r image.Rectangle, bg color.Color) (ink, area i
 }
 
 func TestAskCardCheckZoomFadeAndFixedSlot(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "提问卡勾选动效与固定槽位像素断言")
 	longLabel := "启用统一的增量同步机制并在网络恢复后自动重放未确认的队列条目"
 	longDesc := "用于检查固定对勾槽位后，选中前后标题和长说明不会因为右侧出现对勾而发生挤压、抖动或额外换行。"
 	for _, mode := range []string{"single_click", "single_key", "multi_click", "multi_key", "reduced_single", "reduced_multi"} {
@@ -232,6 +233,7 @@ func TestAskCardCheckZoomFadeAndFixedSlot(t *testing.T) {
 }
 
 func TestAskCardKeycapPressTimingAndMappings(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "提问卡键帽按压逐帧像素断言")
 	t.Run("repeat_selected_and_extend_timer", func(t *testing.T) {
 		h, sess, _ := setupSwapSession(t, true)
 		h.app.AgentRuntime.Approvals = []*state.PendingApproval{

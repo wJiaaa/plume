@@ -9,6 +9,7 @@ import (
 	"image"
 	"math"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -41,8 +42,9 @@ func TestMainChatToolRowWaitsThenChecks(t *testing.T) {
 				h.app.Prefs.ReduceMotion = "on"
 				h.notifyAll()
 			}
-			// 批准后要真的跑成功才会换对勾；测试环境的沙箱不让往临时项目里写，命令只把输出丢掉。
-			const cmd = "sleep 1 && printf ok > /dev/null"
+			// 批准后要真的跑成功才会换对勾；测试环境的沙箱不让往临时项目里写，命令只读闸门文件等待测试确认「在跑」态后再退出。
+			gate := filepath.Join(c.dir, "ready.flag")
+			const cmd = "until [ -f ready.flag ]; do sleep 0.02; done && printf ok > /dev/null"
 			h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
 				return &approvalTestModel{command: cmd, reply: groupReply}
 			}
@@ -90,6 +92,11 @@ func TestMainChatToolRowWaitsThenChecks(t *testing.T) {
 			if !reduced && os.Getenv("PLUME_DUMP_BOTS_GROUP_SHOTS") != "" {
 				h.settle()
 				dumpToolRowShot(t, h, "main-tool-row-running")
+			}
+
+			// 放行闸门文件让命令立刻收尾，避免固定 sleep 1 拖慢整包并消除 -race 下提前跑完的竞态。
+			if err := os.WriteFile(gate, nil, 0o600); err != nil {
+				t.Fatalf("写放行闸门文件失败：%v", err)
 			}
 
 			// 跑完：从这一帧起逐帧看图标槽里的绿色（对勾）。

@@ -381,6 +381,7 @@ func TestEnvironmentReferencesCollapsePersistsToPrefs(t *testing.T) {
 
 // TestEnvironmentReferencesFrameBudget 在 20 文件 + 20 图片的已缓存会话上测量环境卡片开启态单帧构建耗时（目标 < 16ms）。
 func TestEnvironmentReferencesFrameBudget(t *testing.T) {
+	skipPerfTestUnderRace(t, "环境卡片 40 附件稳态帧耗时基准")
 	h := newHarness(t)
 	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	h.app.Prefs.ReduceMotion = "on"

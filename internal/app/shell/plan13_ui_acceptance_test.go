@@ -432,6 +432,7 @@ func computePlan13FrameStatsMS(samples []time.Duration) (p50, p95, maxMS float64
 }
 
 func TestPlan13All15PlusExternal120FPSFrameBudget(t *testing.T) {
+	skipPerfTestUnderRace(t, "全量插件槽位 120fps 帧预算压测")
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	h := newSplitE2EHarness(t)
 	h.tester.SetLocale("zh-Hans")

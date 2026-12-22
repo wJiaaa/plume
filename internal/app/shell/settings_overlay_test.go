@@ -27,6 +27,7 @@ func regionPix(img *image.RGBA, r image.Rectangle) []byte {
 }
 
 func TestSettingsOverlayMotionMatchesLegacyPlume(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "设置浮层动效逐帧像素断言")
 	h := newHarness(t)
 	h.tester.SetDark(false)
 	h.settle()
@@ -110,6 +111,7 @@ func TestSettingsOverlayMotionMatchesLegacyPlume(t *testing.T) {
 }
 
 func TestSettingsOverlayReduceMotionThreeStates(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "设置浮层减少动效三态像素断言")
 	cardRect := image.Rect(40, 62, 1200, 320)
 
 	// 1. 应用内 ReduceMotion="on"（系统未开启）：打开与关闭均单帧瞬时落定。
@@ -177,6 +179,7 @@ func TestSettingsNavDefaultAndRowSpacing(t *testing.T) {
 }
 
 func TestSettingsOverlayInteractionsParity(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "设置浮层交互与像素视觉断言")
 	h := newHarness(t)
 	h.tester.SetDark(false)
 	h.settle()
@@ -339,6 +342,7 @@ func TestSettingsOverlayInteractionsParity(t *testing.T) {
 }
 
 func TestCmdKOverlayMatchesLegacyPlumeMotionAndFocusReturn(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "Cmd+K 浮层动效与像素断言")
 	h := newHarness(t)
 	h.tester.SetDark(true)
 	h.settle()
@@ -511,6 +515,7 @@ func TestSettingsOverlayDarkBorderUsesLineSoft(t *testing.T) {
 // TestSettingsNavLucideAnimatedHoverAndUnifiedLinearIcons 验证设置弹窗左侧导航全部静态章节均具备专属 Lucide Animated 分段微动效、
 // 悬停时真实驱动左侧图标区部件动画，并可按需输出真机等效设置弹窗截图核验。
 func TestSettingsNavLucideAnimatedHoverAndUnifiedLinearIcons(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "设置导航图标悬停动效逐帧像素断言")
 	// 1. 全量校验 SettingsNavGroups 每一项图标都已注册 Lucide Animated 专属分段图层。
 	for _, g := range state.SettingsNavGroups {
 		for _, item := range g.Items {

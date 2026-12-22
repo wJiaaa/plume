@@ -6,8 +6,10 @@
 #   PLUME_FAST_BASE          比较基线（默认 origin/mygo）
 #   PLUME_NO_CACHE=1         禁用 Go 测试缓存（追加 -count=1）
 #   PLUME_NO_LOCK=1          跳过本机跨会话排队槽
-#   PLUME_RACE_INCLUDE_SHELL=1  若改动含 internal/app/shell，是否纳入 -race（默认跳过重 UI 壳包）
-#   PLUME_TEST_P             并发包数（默认按 CPU 核数保守计算）
+#   PLUME_RACE_INCLUDE_SHELL=1  若改动含 internal/app/shell，是否纳入 -race（默认跳过重 UI 壳包；纳入时自动走多进程分片）
+#   PLUME_SHELL_SHARDS          internal/app/shell 竞态分片进程数（默认随 CPU 核数计算，本地最高 4）
+#   PLUME_SHELL_RACE_TIMEOUT    internal/app/shell 单分片 -race 超时上限（默认 5m）
+#   PLUME_TEST_P                并发包数（默认按 CPU 核数保守计算）
 
 set -euo pipefail
 
@@ -38,6 +40,16 @@ DEFAULT_P=$(( CPUS / 4 ))
 [ "$DEFAULT_P" -lt 2 ] && DEFAULT_P=2
 [ "$DEFAULT_P" -gt 4 ] && DEFAULT_P=4
 TEST_P="${PLUME_TEST_P:-$DEFAULT_P}"
+DEFAULT_SHELL_SHARDS=$(( CPUS / 3 ))
+[ "$DEFAULT_SHELL_SHARDS" -lt 2 ] && DEFAULT_SHELL_SHARDS=2
+[ "$DEFAULT_SHELL_SHARDS" -gt 4 ] && DEFAULT_SHELL_SHARDS=4
+if [ -n "${CI:-}" ]; then
+	DEFAULT_SHELL_SHARDS="$CPUS"
+	[ "$DEFAULT_SHELL_SHARDS" -lt 1 ] && DEFAULT_SHELL_SHARDS=1
+	[ "$DEFAULT_SHELL_SHARDS" -gt 2 ] && DEFAULT_SHELL_SHARDS=2
+fi
+SHELL_SHARDS="${PLUME_SHELL_SHARDS:-$DEFAULT_SHELL_SHARDS}"
+SHELL_RACE_TIMEOUT="${PLUME_SHELL_RACE_TIMEOUT:-5m}"
 if [ -z "${CI:-}" ]; then
 	export GOMAXPROCS="${GOMAXPROCS:-4}"
 fi
@@ -47,10 +59,47 @@ if [ "${PLUME_NO_CACHE:-0}" = "1" ] || [ -n "${CI:-}" ]; then
 	race_flags+=("-count=1")
 fi
 
+run_shell_sharded_race() {
+	echo "==> [shell] 多进程分片竞态测试（${SHELL_SHARDS} 分片，-p ${TEST_P}，单片超时 ${SHELL_RACE_TIMEOUT}）"
+	python3 scripts/ci/lib/run_sharded_test.py ./internal/app/shell \
+		--race \
+		--shards "$SHELL_SHARDS" \
+		--compile-p "$TEST_P" \
+		--timeout "$SHELL_RACE_TIMEOUT"
+}
+
 # 支持显式传入包路径参数，例如：bash scripts/ci/race-changed.sh ./internal/plugin/...
+# 若未带自定义 go test 标志且目标包含 internal/app/shell，自动拆出 shell 走多进程分片以防单进程 10m 超时。
 if [ "$#" -gt 0 ]; then
-	echo "==> 定向竞态测试（显式包范围，-p ${TEST_P}）：$*"
-	python3 scripts/build/mygo_locale.py go test "${race_flags[@]}" "$@"
+	has_flag=0
+	for arg in "$@"; do
+		case "$arg" in
+			-*) has_flag=1; break ;;
+		esac
+	done
+	if [ "$has_flag" -eq 1 ]; then
+		echo "==> 定向竞态测试（显式参数，-p ${TEST_P}）：$*"
+		python3 scripts/build/mygo_locale.py go test "${race_flags[@]}" "$@"
+		exit 0
+	fi
+	explicit_other=()
+	explicit_shell=0
+	while IFS= read -r pkg; do
+		[ -z "$pkg" ] && continue
+		if [ "$pkg" = "plume/internal/app/shell" ]; then
+			explicit_shell=1
+		else
+			explicit_other+=("$pkg")
+		fi
+	done < <(go list "$@")
+	if [ "${#explicit_other[@]}" -gt 0 ]; then
+		echo "==> 定向竞态测试（显式非 shell 包 ${#explicit_other[@]} 个，-p ${TEST_P}）"
+		python3 scripts/build/mygo_locale.py go test "${race_flags[@]}" "${explicit_other[@]}"
+	fi
+	if [ "$explicit_shell" -eq 1 ]; then
+		run_shell_sharded_race
+	fi
+	echo "race-changed: 定向竞态测试全部通过。"
 	exit 0
 fi
 
@@ -67,6 +116,7 @@ changed_files+="$(git ls-files --others --exclude-standard)"$'\n'
 internal_pkgs=()
 pkg_subpkgs=()
 skipped_shell=0
+run_shell_race=0
 
 while IFS= read -r f; do
 	[ -z "$f" ] && continue
@@ -77,9 +127,7 @@ while IFS= read -r f; do
 			dir="./$(dirname "$f")"
 			if [ "$dir" = "./internal/app/shell" ]; then
 				if [ "${PLUME_RACE_INCLUDE_SHELL:-0}" = "1" ]; then
-					if [[ ! " ${internal_pkgs[*]-} " == *" $dir "* ]]; then
-						internal_pkgs+=("$dir")
-					fi
+					run_shell_race=1
 				else
 					skipped_shell=1
 				fi
@@ -102,7 +150,7 @@ while IFS= read -r f; do
 	esac
 done <<< "$changed_files"
 
-if [ "${#pkg_subpkgs[@]}" -eq 0 ] && [ "${#internal_pkgs[@]}" -eq 0 ]; then
+if [ "${#pkg_subpkgs[@]}" -eq 0 ] && [ "${#internal_pkgs[@]}" -eq 0 ] && [ "$run_shell_race" -eq 0 ]; then
 	if [ "$skipped_shell" -eq 1 ]; then
 		echo "OK  仅检测到 internal/app/shell 改动，已跳过其 -race（如需包含请设 PLUME_RACE_INCLUDE_SHELL=1）。"
 	else
@@ -138,6 +186,10 @@ done
 
 if [ "$rc" -ne 0 ]; then
 	exit "$rc"
+fi
+
+if [ "$run_shell_race" -eq 1 ]; then
+	run_shell_sharded_race
 fi
 
 if [ "$skipped_shell" -eq 1 ]; then

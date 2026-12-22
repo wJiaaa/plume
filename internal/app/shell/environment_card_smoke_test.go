@@ -302,6 +302,7 @@ func TestEnvironmentCardDarkModeAndReducedMotion(t *testing.T) {
 // TestEnvironmentCardReflowPerfBudget 复用 10 节长回复场景，分别测量环境卡片关闭态与打开态下
 // 26 帧右侧面板展开重排耗时（打印 avg/max/>16ms/>33ms）。
 func TestEnvironmentCardReflowPerfBudget(t *testing.T) {
+	skipPerfTestUnderRace(t, "环境卡片重排帧耗时基准")
 	cwd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)

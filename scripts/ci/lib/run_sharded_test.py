@@ -18,6 +18,16 @@ import tempfile
 import time
 
 
+HEAVY_TEST_RE = re.compile(
+    r"^(TestWebSurfaces|TestWebPublish|TestPerf|TestPlan08|TestPlan09|TestPlan10|TestPlan13|TestPlan14|"
+    r"TestBuiltinView|TestBotsGroup|TestPhase1Motion|TestApprovalCardSwap|TestTasksPanelRows|"
+    r"TestMainChatToolRow|TestFirstTurnRespectsWorktree|TestEnvironmentGit|TestQueueAutoDrain|"
+    r"TestSettingsOverlay|TestThemeSmooth|TestAskCard|TestNativeScroll|TestSidebarTwoLevel|"
+    r"TestT4Matrix|TestT1|TestT2|TestOverviewCard|TestReplyActions|TestInlineEdit|TestCmdKOverlay|"
+    r"TestWorktreeTopbar|TestVibrancyEdgeFades|TestSidebarVibrancy)"
+)
+
+
 def default_shards() -> int:
     env_val = os.environ.get("PLUME_SHELL_SHARDS", "").strip()
     if env_val.isdigit() and int(env_val) > 0:
@@ -25,7 +35,7 @@ def default_shards() -> int:
     cpus = os.cpu_count() or 2
     if os.environ.get("CI"):
         return max(1, min(cpus, 2))
-    return max(2, min(cpus // 4, 4))
+    return max(2, min(cpus // 3, 4))
 
 
 def default_compile_p() -> int:
@@ -36,6 +46,37 @@ def default_compile_p() -> int:
     if os.environ.get("CI"):
         return max(1, min(cpus, 2))
     return max(2, min(cpus // 4, 4))
+
+
+def partition_balanced(tests: list[str], shard_count: int) -> list[list[str]]:
+    """先将已知重型端到端/压测用例轮转打散到各分片，再将剩余用例按最短桶均衡补齐，避免慢用例扎堆。"""
+    buckets: list[list[str]] = [[] for _ in range(shard_count)]
+    heavy = [name for name in tests if HEAVY_TEST_RE.search(name)]
+    normal = [name for name in tests if not HEAVY_TEST_RE.search(name)]
+    for i, name in enumerate(heavy):
+        buckets[i % shard_count].append(name)
+    offset = len(heavy) % shard_count
+    for i, name in enumerate(normal):
+        buckets[(offset + i) % shard_count].append(name)
+    non_empty = [b for b in buckets if b]
+    if sum(len(b) for b in non_empty) != len(tests):
+        raise RuntimeError("shard partitioning lost or duplicated test cases")
+    return non_empty
+
+
+def resolve_shard_gomaxprocs(base_env: dict[str, str], shard_count: int, explicit: int) -> str | None:
+    """多进程分片并发时限制单分片 GOMAXPROCS，避免父脚本导出的全局 GOMAXPROCS=4 导致 4×4 线程过载。"""
+    if explicit > 0:
+        return str(explicit)
+    env_override = os.environ.get("PLUME_SHARD_GOMAXPROCS", "").strip()
+    if env_override.isdigit() and int(env_override) > 0:
+        return env_override
+    if shard_count <= 1 or os.environ.get("CI"):
+        return None
+    cur = base_env.get("GOMAXPROCS", "").strip()
+    if cur.isdigit() and int(cur) > 0:
+        return str(min(int(cur), 2))
+    return "2"
 
 
 def run_shard(
@@ -70,6 +111,7 @@ def main() -> int:
     parser.add_argument("--run", dest="run_pattern", default="", help="Only run top-level tests matching this regex")
     parser.add_argument("--skip", dest="skip_pattern", default="", help="Skip top-level tests matching this regex")
     parser.add_argument("--expect-count", type=int, default=0, help="Fail if matched test count differs from this value (>0)")
+    parser.add_argument("--shard-gomaxprocs", type=int, default=0, help="Per-shard GOMAXPROCS cap (0=auto)")
     args = parser.parse_args()
 
     env = dict(os.environ)
@@ -93,7 +135,8 @@ def main() -> int:
         bin_path = os.path.join(tmp_dir, "pkg.test")
         compile_p = max(1, args.compile_p)
         build_cmd = ["go", "test", "-trimpath=false", f"-p={compile_p}", "-c", "-o", bin_path]
-        if args.package == "./internal/app/shell":
+        pkg_norm = args.package.removeprefix("./")
+        if pkg_norm in ("internal/app/shell", "plume/internal/app/shell"):
             # SQLite 原生库清单在测试运行时读取，依赖副本必须活到最后一个分片退出。
             sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "build"))
             from mygo_locale import prepare_module
@@ -159,13 +202,13 @@ def main() -> int:
             return 0
 
         shard_count = max(1, min(args.shards, len(tests)))
-        buckets = [tests[i::shard_count] for i in range(shard_count)]
-        buckets = [b for b in buckets if b]
+        buckets = partition_balanced(tests, shard_count)
 
         t_run = time.monotonic()
         shard_env = dict(env)
-        if not os.environ.get("CI") and not os.environ.get("GOMAXPROCS"):
-            shard_env["GOMAXPROCS"] = "2"
+        shard_gmp = resolve_shard_gomaxprocs(shard_env, len(buckets), args.shard_gomaxprocs)
+        if shard_gmp is not None:
+            shard_env["GOMAXPROCS"] = shard_gmp
         results = []
         with concurrent.futures.ThreadPoolExecutor(max_workers=len(buckets)) as pool:
             futs = [
@@ -189,9 +232,11 @@ def main() -> int:
                     sys.stderr.write(err)
             return 1
 
+        max_shard = max((item[2] for item in results), default=0.0)
+        mode_tag = " -race" if args.race else ""
         print(
-            f"OK  {args.package} ({len(tests)} tests, {len(buckets)} shards parallel, "
-            f"compile {compile_sec:.1f}s + run {run_sec:.1f}s)"
+            f"OK  {args.package}{mode_tag} ({len(tests)} tests, {len(buckets)} shards parallel, "
+            f"compile {compile_sec:.1f}s + run {run_sec:.1f}s, max shard {max_shard:.1f}s)"
         )
         return 0
 

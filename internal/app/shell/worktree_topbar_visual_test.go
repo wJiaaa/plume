@@ -71,6 +71,9 @@ func saveTopbarCropPNG(t *testing.T, dir, name string, img *image.RGBA) {
 
 func TestWorktreeTopbarVisualParity(t *testing.T) {
 	outDir := strings.TrimSpace(os.Getenv("PLUME_WT_VISUAL_DIR"))
+	if outDir == "" {
+		skipVisualRasterTestUnderRace(t, "工作树顶栏视觉像素比对断言")
+	}
 	repo := initTopbarTestRepo(t)
 
 	h := newHarness(t)

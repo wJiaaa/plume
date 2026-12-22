@@ -60,6 +60,7 @@ func refreshHarnessSessions(t *testing.T, h *harness) {
 
 // 场景 1：大分区「项目」的收起/展开（含双层吸顶态下直接点击吸顶的「项目」收起，验证 L2 清退、不挖没「聊天」并可再次展开）。
 func TestSidebarTwoLevelStickyProjectsSectionCollapseAndExpand(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "侧栏二级吸顶折叠展开像素断言")
 	h := newHarness(t)
 	h.tester.SetVibrancy(true)
 	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "AlphaProj", []string{t.TempDir()})
@@ -136,6 +137,7 @@ func TestSidebarTwoLevelStickyProjectsSectionCollapseAndExpand(t *testing.T) {
 
 // 场景 2 + 5a：多项目 A/B/C 混合展开与折叠 + 在 L2 吸顶态直接折叠项目 + 项目 A→C 切换时 L1 静止且 L2 柔和顶走无硬切无叠字。
 func TestSidebarTwoLevelStickyMultiProjectsMixedCollapseAndPush(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "侧栏多项目混合折叠与顶推像素断言")
 	h := newHarness(t)
 	h.tester.SetVibrancy(true)
 	projA := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "ProjA", []string{t.TempDir()})
@@ -225,6 +227,7 @@ func TestSidebarTwoLevelStickyMultiProjectsMixedCollapseAndPush(t *testing.T) {
 
 // 场景 5b：末项目 +「项目」整体双向推挤与回滚拉回 + 抽样检查零叠字、零顶边硬切刀口。
 func TestSidebarTwoLevelStickyBidirectionalPushAndSoftTopFade(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "侧栏二级吸顶双向顶推与柔化渐隐像素断言")
 	h := newHarness(t)
 	h.tester.SetVibrancy(true)
 	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "LastProj", []string{t.TempDir()})
@@ -314,6 +317,7 @@ func TestSidebarTwoLevelStickyBidirectionalPushAndSoftTopFade(t *testing.T) {
 
 // 场景 3 + 4：「置顶」吸顶收起/展开向「项目」过渡 + 「聊天」吸顶收起/展开及短列表清空虚化。
 func TestSidebarTwoLevelStickyPinnedAndChatCollapseAndShortList(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "侧栏置顶与短列表吸顶像素断言")
 	h := newHarness(t)
 	h.tester.SetVibrancy(true)
 	for i := 1; i <= 6; i++ {
@@ -383,6 +387,7 @@ func TestSidebarTwoLevelStickyPinnedAndChatCollapseAndShortList(t *testing.T) {
 
 // 场景 5c + 5d：吸顶态排序按钮/新建按钮/右键项目菜单锚点不漂移 + 非毛玻璃/窄窗抽屉/减弱动效/窗口缩放全覆盖。
 func TestSidebarTwoLevelStickyActionsAnchorsAndViewportModes(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "侧栏吸顶锚点与多视口像素断言")
 	h := newHarness(t)
 	h.tester.SetVibrancy(true)
 	proj := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "AnchorProj", []string{t.TempDir()})
@@ -563,6 +568,7 @@ func TestSidebarTopSectionMarginFixedNoUpwardScroll(t *testing.T) {
 // 场景 7：高速鼠标滚轮与触控板起滚/跨项目推挤/回顶的「首帧真渲染像素校验」——
 // 直接比对每次滚动事件后第 1 帧上屏像素，验证两级吸顶、TopClear 与 ScrollView 严格同帧零滞后（无 1 帧上窜虚影或压字）。
 func TestSidebarStickyZeroLagFirstFrameOnFastScroll(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "侧栏高速滚动首帧零滞后吸顶像素断言")
 	h := newHarness(t)
 	h.tester.SetVibrancy(true)
 	projA := sidebarproj.CreateProject(&h.app.App, &h.app.sidebar.projects, "AlphaProj", []string{t.TempDir()})

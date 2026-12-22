@@ -17,6 +17,7 @@ func pixelLuma(c color.RGBA) float64 {
 }
 
 func TestThemeSmoothOklabTransitionAndReversal(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "OKLab 主题平滑过渡与中途反转像素断言")
 	h := newHarness(t)
 	h.tester.SetDark(false)
 	h.settle()
@@ -141,6 +142,7 @@ func TestWindowVibrancySmoothOuterEnvelope(t *testing.T) {
 }
 
 func TestComposerCardAndWelcomeZeroLagDuringThemeSwitch(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "主题切换期间输入框与欢迎页零滞后像素断言")
 	h := newHarness(t)
 	h.tester.SetDark(false)
 	h.settle()

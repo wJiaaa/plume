@@ -1050,6 +1050,7 @@ func TestPlan10ScenarioDParentTruncateCascadeClearsSubtasksAndQueue(t *testing.T
 // 1) 历史回合 0 重建（TaskCapsuleGroupCache 仅最新回合变动，20 个历史回合切片完全等值）；
 // 2) 对话流连续滚动 120 帧（叠加并发流式增量更新），记录 p50/p95/max 并断言 P95 <= 8.33ms。
 func TestPlan10ScenarioEThousandSubtasksPartialRefreshAnd120FPS(t *testing.T) {
+	skipPerfTestUnderRace(t, "千子任务局部刷新与 120fps 滚屏帧预算压测")
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 	h := newSplitE2EHarness(t)
 	spawnModel := &scriptedModel{next: make(chan string, 1)}

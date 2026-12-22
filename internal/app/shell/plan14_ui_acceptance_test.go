@@ -45,6 +45,7 @@ func runGitCmd(t *testing.T, dir string, args ...string) {
 }
 
 func TestPlan14Panel120FPSHeavyLoadAndIdleClockStop(t *testing.T) {
+	skipPerfTestUnderRace(t, "Plan 14 万级文件与 120fps 大负载帧预算压测")
 	if testing.Short() {
 		t.Skip("short 模式跳过 Plan 14 重负载 120fps 预算验证")
 	}

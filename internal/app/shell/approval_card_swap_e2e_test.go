@@ -80,6 +80,7 @@ func setupSwapSession(t *testing.T, withMessages bool) (*harness, session.Summar
 }
 
 func TestApprovalCardSwapToQueuedQuestion(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "批准卡换卡逐帧像素断言")
 	for _, mode := range []string{"motion", "reduced", "sys_reduced_app_off", "chat_anchored"} {
 		reduced := mode == "reduced"
 		withMsgs := mode == "chat_anchored"
@@ -277,6 +278,7 @@ func TestApprovalCardSwapToQueuedQuestion(t *testing.T) {
 }
 
 func TestApprovalCardSwapShrinkAndInterrupted(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "批准卡缩高与中断逐帧像素断言")
 	t.Run("shrink_question_to_approval", func(t *testing.T) {
 		h, sess, m := setupSwapSession(t, true)
 		h.app.AgentRuntime.Approvals = []*state.PendingApproval{

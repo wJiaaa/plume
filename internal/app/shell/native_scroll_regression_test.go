@@ -267,6 +267,7 @@ func TestNativeScrollSettingsOverlayScrollbarWakePageAndDrag(t *testing.T) {
 }
 
 func TestNativeScrollMarket78ConnectorsSmoothAndZeroPostStopJitter(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "78 连接器市场列表原生滚动逐帧像素防抖断言")
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = false

@@ -18,6 +18,7 @@ import (
 // TestT2ShellFontSyncAccentAndZeroRebuildAcrossTransitions 在真实主窗口验证纯字体同步、
 // 190ms 过渡、64ms 折返、强调色切换、窗口失焦与减弱动效瞬切全过程 0 根重建与 0 信号违规。
 func TestT2ShellFontSyncAccentAndZeroRebuildAcrossTransitions(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "T2 主题强调色与过渡像素断言")
 	h := newHarness(t)
 	h.app.Prefs.Theme = string(mygo.ThemeLight)
 	h.app.Prefs.ReduceMotion = "off"

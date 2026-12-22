@@ -20,6 +20,7 @@ func trackGeneralPageBuilds(h *harness) *int {
 
 // 启动后空闲时应预构建一次设置弹窗；预热帧不得改变任何像素、不得打开设置，且只发生一次。
 func TestSettingsOverlayPrewarmsOnceInvisiblyAfterStartup(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "设置浮层启动静默预热像素无侵入断言")
 	h := newHarness(t)
 	builds := trackGeneralPageBuilds(h)
 

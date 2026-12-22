@@ -23,6 +23,7 @@ import (
 
 // TestVibrancyEdgeFadesSidebarAndPanelTabsAllModes 对 4 组合（浅/深 × 毛玻璃开/关）执行端到端像素回归校验。
 func TestVibrancyEdgeFadesSidebarAndPanelTabsAllModes(t *testing.T) {
+	skipVisualRasterTestUnderRace(t, "侧栏与面板标签全模式边缘渐隐像素断言")
 	cases := []struct {
 		name     string
 		dark     bool

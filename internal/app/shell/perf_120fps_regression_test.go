@@ -256,10 +256,30 @@ func perfStrictWallClock() bool {
 	return os.Getenv("PLUME_PERF_STRICT") == "1"
 }
 
+// skipPerfTestUnderRace 将纯 120fps 帧预算、万级节点压测与视觉快照测试与 -race 正交隔离：
+// 非 -race 模式（含 check.sh 阶段 2c 独占严苛门禁）原样全跑，-race 仅聚焦并发与数据竞争。
+func skipPerfTestUnderRace(t *testing.T, reason string) {
+	t.Helper()
+	if raceDetectorEnabled {
+		t.Skipf("race 模式跳过纯性能/快照压测：%s", reason)
+	}
+}
+
+// skipVisualRasterTestUnderRace 将纯单线程软件像素光栅化与逐帧动效视觉测试从 -race 剥离：
+// ui.Tester.Image() 经 mygo/internal/raster.Render 对百万像素做纯单线程混合，在 TSan 插桩下慢 15-30 倍且无并发覆盖价值；
+// 所有非 -race 验证（make test-shell / make check）仍 100% 全量执行。
+func skipVisualRasterTestUnderRace(t *testing.T, reason string) {
+	t.Helper()
+	if raceDetectorEnabled {
+		t.Skipf("race 模式跳过纯像素光栅化/动效帧测试：%s", reason)
+	}
+}
+
 // TestPerf120FPSBudgetsGate 对 3 大高负载场景（160轮超长滚屏 / 60高清图滚屏 / 165KB+50图双分割线拖拽）
 // 始终强制校验确定性 120fps 防回归不变量（真实滚动位移、0 树节点重建、0 缓存淘汰重解、阅读锚点漂移 <= 1 行高度）；
 // wall-clock 帧耗时硬门禁（avg<4ms, p95<8.33ms, max<16.6ms）由 perfStrictWallClock 控制。
 func TestPerf120FPSBudgetsGate(t *testing.T) {
+	skipPerfTestUnderRace(t, "120fps 重负载帧预算门禁")
 	if testing.Short() {
 		t.Skip("short 模式跳过重负载 120fps 预算门禁")
 	}

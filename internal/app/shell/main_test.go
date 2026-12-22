@@ -299,11 +299,37 @@ func waitCondition(timeout, interval time.Duration, cond func() bool) bool {
 	}
 }
 
+// runOffUI 在后台协程执行可能回调 RT.CallUI / RT.Dispatch 的宿主或插件调用，
+// 同时在测试主协程持续消费 h.updates，模拟真实运行态并行泵送，避免主协程自死锁吃满 CallUI 超时。
+func (h *harness) runOffUI(fn func()) {
+	h.t.Helper()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		fn()
+	}()
+	for {
+		select {
+		case u := <-h.updates:
+			u()
+		case <-done:
+			for {
+				select {
+				case u := <-h.updates:
+					u()
+				default:
+					return
+				}
+			}
+		}
+	}
+}
+
 // applyUntil 在“主线程”上执行送回来的更新，直到 done 成立。
 func (h *harness) applyUntil(what string, done func() bool) {
 	h.t.Helper()
 	deadline := time.After(15 * time.Second)
-	tick := time.NewTicker(10 * time.Millisecond)
+	tick := time.NewTicker(2 * time.Millisecond)
 	defer tick.Stop()
 	for !done() {
 		select {

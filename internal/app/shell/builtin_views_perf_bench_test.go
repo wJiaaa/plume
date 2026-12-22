@@ -813,6 +813,7 @@ func drainHarnessUpdates(h *harness) {
 // TestBuiltinViewsPerfT10 执行 T10 全部 9 个原生视图与桌面主链路的帧工作耗时与零同步 IPC 基准测试。
 // 未设 PLUME_PERF_BENCH=1 时自动执行轻量 1 轮快速 sanity 校验（不调用 t.Skip）；设 PLUME_PERF_BENCH=1 时按 §7.3 足时跑满并写盘。
 func TestBuiltinViewsPerfT10(t *testing.T) {
+	skipPerfTestUnderRace(t, "T10 九大原生视图千级负载帧耗时基准")
 	// 因为各性能子场景会调用 Tester.SetLocale("zh-Hans") 覆盖进程级 i18n.Locale()，
 	// 退出时统一重置为空串，防止污染同分片后续依赖 MYGO_LOCALE 环境变量的本地化测试。
 	t.Cleanup(func() {
