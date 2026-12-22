@@ -173,6 +173,8 @@ func TestComposerQueueOrderStoppedConsecutiveSteerAndResend(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
+	// 因为本用例精确断言 orderedTurnModel 收到的提示词序列，关闭自动标题与动态标题刷新以避免额外模型调用。
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	om := &orderedTurnModel{
 		release: make(chan struct{}),
 		notify:  func() { h.app.RT.Dispatch(func() {}) },
@@ -331,6 +333,8 @@ func TestPopoutSessionWindowSlashCommands(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
 
 	h := newHarness(t)
+	// 因为本用例精确断言 orderedTurnModel 收到的提示词序列，关闭自动标题与动态标题刷新以避免额外模型调用。
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
 	om := &orderedTurnModel{
 		release: make(chan struct{}),
 		notify:  func() { h.app.RT.Dispatch(func() {}) },
