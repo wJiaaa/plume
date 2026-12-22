@@ -499,3 +499,94 @@ func TestPostStreamRacesOnDockGrowthAndPendingScrollToEnd(t *testing.T) {
 		assertTranscriptCleanReactive(t, tt)
 	})
 }
+
+func scanTranscriptScrollbarColumn(tt *ui.Tester, x, topY, botY int) (found bool, firstY, lastY int) {
+	img := tt.Image()
+	if img == nil {
+		return false, -1, -1
+	}
+	refOff := img.PixOffset(x-20, topY+2)
+	br, bg, bb := int(img.Pix[refOff]), int(img.Pix[refOff+1]), int(img.Pix[refOff+2])
+	firstY, lastY = -1, -1
+	for y := topY; y < botY; y++ {
+		off := img.PixOffset(x, y)
+		r, g, b := int(img.Pix[off]), int(img.Pix[off+1]), int(img.Pix[off+2])
+		dr, dg, db := r-br, g-bg, b-bb
+		if dr < 0 {
+			dr = -dr
+		}
+		if dg < 0 {
+			dg = -dg
+		}
+		if db < 0 {
+			db = -db
+		}
+		if dr+dg+db >= 30 {
+			if firstY < 0 {
+				firstY = y
+			}
+			lastY = y
+		}
+	}
+	return firstY >= 0, firstY, lastY
+}
+
+// TestTranscriptOverlayScrollbarWakeAndDragAcrossAssistantRows 验证长会话中段满屏助手消息行场景下，
+// 右缘悬停唤醒加宽与直接抓取拖拽滑块均不被消息行悬停监听截断。
+func TestTranscriptOverlayScrollbarWakeAndDragAcrossAssistantRows(t *testing.T) {
+	a, sv, reply, cp, vp, tt, _ := setupPostStreamLongChatPane(t, "sess-sb-drag-rows")
+	finishPostStreamLongChat(a, sv, reply, tt, 250*time.Millisecond)
+
+	st := vp.ScrollState
+	listRect := vp.ListEl.Bounds()
+	dockH := cp.EnsureComposerDockH().Peek()
+	edgeX := listRect.X + listRect.W - 4
+	wideProbeX := int(listRect.X + listRect.W - 7)
+	trackBot := int(listRect.Y + listRect.H - dockH)
+
+	// 滚至长会话中段（视口完全被助手正文/工具组占据）并等待滚动条彻底淡出。
+	vp.ListEl.ScrollTo(60, s.Start)
+	tt.Frame()
+	tt.Frame()
+	tt.MoveTo(ui.Point{X: 200, Y: 200})
+	for range 95 {
+		tt.Advance(16 * time.Millisecond)
+	}
+
+	// 1. 在中段多个助手消息高度上，直接移入右缘必须唤醒滚动条并加宽至 6px（wideProbeX 可见非背景像素）。
+	for _, y := range []float32{160, 360, 560} {
+		tt.MoveTo(ui.Point{X: 200, Y: y})
+		tt.Advance(32 * time.Millisecond)
+		tt.MoveTo(ui.Point{X: edgeX, Y: y})
+		tt.Advance(80 * time.Millisecond)
+		wide, _, _ := scanTranscriptScrollbarColumn(tt, wideProbeX, 6, trackBot)
+		if !wide {
+			t.Fatalf("助手消息行高度 y=%.0f 处移入右缘应唤醒并加宽滚动条至 6px", y)
+		}
+	}
+
+	// 2. 淡出后轻滚滚轮唤醒滑块，直接移到可见滑块中心按下并向下拖拽 150 DIP，必须真实带动列表滚动。
+	tt.MoveTo(ui.Point{X: 200, Y: 200})
+	for range 95 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	tt.Wheel(ui.Point{X: 200, Y: 200}, 0, -60, true, 0)
+	tt.Advance(32 * time.Millisecond)
+	found, pTop, pBot := scanTranscriptScrollbarColumn(tt, int(edgeX), 6, trackBot)
+	if !found {
+		t.Fatal("滚轮轻滚后应能扫到可见的会话滚动条滑块")
+	}
+	pillMidY := float32(pTop+pBot) / 2
+	beforeY := st.Y()
+	tt.MoveTo(ui.Point{X: edgeX, Y: pillMidY})
+	tt.Advance(48 * time.Millisecond)
+	tt.Press(ui.Point{X: edgeX, Y: pillMidY}, 0)
+	tt.MoveTo(ui.Point{X: edgeX, Y: pillMidY + 150})
+	tt.Frame()
+	tt.Release(ui.Point{X: edgeX, Y: pillMidY + 150})
+	tt.Frame()
+	if st.Y() <= beforeY+600 {
+		t.Fatalf("直接拖拽中段助手行上方的会话滚动条滑块应大幅向下滚动：before=%.1f after=%.1f", beforeY, st.Y())
+	}
+	assertTranscriptCleanReactive(t, tt)
+}

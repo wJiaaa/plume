@@ -248,7 +248,8 @@ func (a *view) buildSidebarResizer(winW, sidebarW, maxSidebarW, openProgress, to
 			w, mw := a.sidebarWidthFor(liveWinW())
 			return w, kit.SidebarMinWidth, mw, kit.SidebarDefaultWidth
 		},
-		LeftX: func(w float32) float32 { return w - 3 },
+		// 左缘仅探入侧栏 2px，完整避让侧栏右侧 2px 内缩的 4–6px 滚动条滑块。
+		LeftX: func(w float32) float32 { return w - 2 },
 		Recompute: func() float32 {
 			w, _ := a.sidebarWidthFor(ui.Untrack(liveWinW))
 			return w

@@ -171,6 +171,51 @@ func TestFramePanelResizerSwitchesSessionSlotAndNoPanelRectWrite(t *testing.T) {
 	assertNoReactiveIssues(t, tt)
 }
 
+func TestFramePanelResizerClearsChatScrollbarThumb(t *testing.T) {
+	a := &state.App{
+		DataDir:   t.TempDir(),
+		CurrentID: "sess-resizer-clear",
+		Prefs: state.Preferences{
+			PanelSessions: map[string]state.SavedPanelState{
+				"sess-resizer-clear": {Open: true, Width: 394, Tabs: []state.SavedPanelTab{{Kind: string(state.PanelFiles), Key: string(state.PanelFiles)}}},
+			},
+		},
+	}
+	h := &Host{SessionActions: &stubFrameSessionActions{}}
+	ctrl := NewController(a, h)
+	ctrl.ActivateScope(statewf.PanelOwnerKey{WindowID: state.MainWindowID, SessionID: "sess-resizer-clear"})
+
+	lightPal := theme.Compute(false, theme.AccentBlue, 0.5)
+	var chatBox, resizerEl ui.Element
+	tt := ui.NewTesterWith(func() {
+		palSig := ui.NewSignal(lightPal)
+		theme.Bind(palSig)
+		widthSig := ui.NewSignal(float32(394))
+		activeSig := ui.NewSignal(false)
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(0, kit.CardInset, kit.CardInset, 0)).Children(func() {
+			ui.Row().Style(s.Grow(1), s.Height(s.Fill), s.BorderWidth(0.5)).Children(func() {
+				chatBox = ui.Box().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill))
+				BuildPanel(h, 394, 1, 0, false, false, 0)
+			})
+		})
+		resizerEl = BuildPanelResizer(h, 1000, 0, 394, 280, 680, 1, 0, 0, widthSig, activeSig)
+	}, 1000, 600, ui.TesterOptions{ReduceMotion: true})
+	defer tt.Close()
+	tt.Frame()
+
+	chatRect := chatBox.Bounds()
+	chatRight := chatRect.X + chatRect.W
+	thumbRight := chatRight - 2 // OverlayScrollbar 默认 RightInset = 2
+	rb := resizerEl.Bounds()
+	if rb.X < thumbRight {
+		t.Fatalf("panel-resizer 左缘不得侵入对话滚动条滑块区：resizer.X=%.1f thumbRight=%.1f (chatRight=%.1f)", rb.X, thumbRight, chatRight)
+	}
+	if rb.X > chatRight {
+		t.Fatalf("panel-resizer 应覆盖对话与面板分隔线：resizer.X=%.1f chatRight=%.1f", rb.X, chatRight)
+	}
+	assertNoReactiveIssues(t, tt)
+}
+
 type stubFrameSessionActions struct {
 	titleByID func(string) string
 }

@@ -365,18 +365,7 @@ func computeOverlayBarMetrics(viewH, topInset, bottomInset, scrollY, maxY, overs
 	case maxY > 0:
 		thumbTop = travel * min(float32(1), max(float32(0), scrollY/maxY))
 	}
-	thumbTop = float32(math.Round(float64(thumbTop)*2) / 2)
-	thumbH = float32(math.Round(float64(thumbH)*2) / 2)
-
-	grabTop := max(float32(0), thumbTop-4)
-	grabH := min(trackH-grabTop, thumbH+8)
-	downTop := grabTop + grabH
-	downH := trackH - downTop
-	return overlayBarMetrics{
-		viewH: viewH, trackH: trackH, thumbTop: thumbTop, thumbH: thumbH, travel: travel,
-		grabTop: grabTop, grabH: grabH, downTop: downTop, downH: downH,
-		hasUp: grabTop >= 8, hasDown: downH >= 8,
-	}
+	return buildOverlayBarMetrics(viewH, trackH, thumbTop, thumbH, travel)
 }
 
 func computeDraggedBarMetrics(viewH, topInset, bottomInset, thumbTop, thumbH, travel float32) overlayBarMetrics {
@@ -391,6 +380,16 @@ func buildOverlayBarMetrics(viewH, trackH, thumbTop, thumbH, travel float32) ove
 	grabH := min(trackH-grabTop, h+8)
 	downTop := grabTop + grabH
 	downH := trackH - downTop
+	// 吸纳两端不足 8px 的微小残余，避免轨道上下端出现既不翻页也不可抓的死角。
+	if grabTop < 8 {
+		grabH += grabTop
+		grabTop = 0
+	}
+	if downH < 8 {
+		grabH += downH
+		downTop = trackH
+		downH = 0
+	}
 	return overlayBarMetrics{
 		viewH: viewH, trackH: trackH, thumbTop: top, thumbH: h, travel: travel,
 		grabTop: grabTop, grabH: grabH, downTop: downTop, downH: downH,

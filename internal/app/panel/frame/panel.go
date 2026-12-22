@@ -305,7 +305,8 @@ func (c *Controller) buildPanelResizer(
 			}
 			return pw, minW, maxW, dw
 		},
-		LeftX: func(w float32) float32 { return liveWinW() - kit.CardInset - w - 4 },
+		// 左缘仅探入对话区 1.5px（分隔线在 winW-CardInset-0.5-w），完整避让对话右侧 2px 内缩的 4–6px 滚动条滑块。
+		LeftX: func(w float32) float32 { return liveWinW() - kit.CardInset - w - 2 },
 		OnChange: func(next float32) {
 			if resetting {
 				resetting = false

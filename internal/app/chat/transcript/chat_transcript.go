@@ -381,17 +381,17 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 						enterToolGroup, rowTopGap = true, 0
 					}
 				}
-				rowEl := ui.Row().Style(
-					s.Width(s.Fill), s.Justify(s.Center),
-					s.Padding(func() s.Edges {
-						cm := colMetrics.Get()
-						return s.Pad(rowTopGap, cm.padRight, 0, cm.padLeft)
-					}),
-				)
+				rowEl := ui.Row().Style(s.Width(s.Fill), s.Justify(s.Center), s.Padding(func() s.Edges {
+					cm := colMetrics.Get()
+					return s.Pad(0, cm.padRight, 0, cm.padLeft)
+				}))
 				contentTracker.trackRow(it.Key, rowEl)
-				bindTranscriptRowFocusHover(rowEl, it, hoveredTurn, focusedFrom, focusedRowRect)
 				rowEl.Children(func() {
-					ui.Column().Style(s.Grow(1), s.MinWidth(0), s.MaxWidth(func() s.Length { return s.Px(maxWMemo.Get()) })).Children(func() {
+					// 跨行悬停与焦点监听收敛在内层正文列（含 rowTopGap 保持同回合垂直无缝衔接），
+					// 避免外层全宽行上的 OnPointerMove 吞掉右侧留白与滚动条右缘唤醒事件。
+					contentCol := ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(rowTopGap, 0, 0, 0), s.MaxWidth(func() s.Length { return s.Px(maxWMemo.Get()) }))
+					bindTranscriptRowFocusHover(contentCol, it, hoveredTurn, focusedFrom, focusedRowRect)
+					contentCol.Children(func() {
 						inScope(func() { a.renderTranscriptRow(rowCtx, it, topGap, enterToolGroup) })
 					})
 				})

@@ -191,7 +191,13 @@ func attachVerticalScrollChrome(
 			liveMaxYFn = drv.liveMaxY.Get
 			onJumpScroll = drv.axis.setPos
 		}
-		OverlayScrollbar(OverlayScrollbarSpec{
+		clearEdgeHot := func() {
+			if drv.ph.edgeHot {
+				drv.ph.edgeHot = false
+				edgeHotSig.Set(false)
+			}
+		}
+		buildOverlayScrollbar(OverlayScrollbarSpec{
 			Key:           key + "-sb",
 			State:         st,
 			ScrollElement: scrollEl,
@@ -221,7 +227,7 @@ func attachVerticalScrollChrome(
 				}
 				return scrollIntentDir, scrollIntentAt
 			},
-		})
+		}, clearEdgeHot)
 	}
 	return drv, viewHeightFn, reducedFn
 }

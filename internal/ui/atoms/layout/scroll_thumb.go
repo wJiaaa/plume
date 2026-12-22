@@ -92,6 +92,7 @@ type overlayScrollbarCfg struct {
 	readOverscroll func() float32
 	readHostHov    func() bool
 	readEdgeHot    func() bool
+	onZoneLeave    func()
 }
 
 func normalizeOverlayScrollbarSpec(spec OverlayScrollbarSpec) overlayScrollbarCfg {
@@ -292,10 +293,15 @@ func (rt *overlayScrollbarRuntime) bindMetricsAndMotion() {
 		return overlayBarRestWidth
 	}, ui.Animation{Duration: motion.DurationInstant, Ease: easeOut}, rt.reducedFn)
 
-	// 指针进入右缘即刻挂载交互热区（不再等待 opacityAnim > 0.12），杜绝快手抓空误选字；
-	// 指针不在右缘且非拖拽/常驻时 100% PassThrough，绝不吞右侧按钮点击。
+	// 可见即交互：滑块在屏幕可见（滚动唤醒、右缘唤醒、热区悬停、拖拽、常驻或 ShowOnHover）时挂载完整热区，
+	// 静止隐身时 100% PassThrough，绝不吞右侧按钮点击。
 	rt.interactive = ui.NewMemo(func() bool {
-		return rt.draggingSig.Get() || rt.cfg.readEdgeHot() || rt.cfg.spec.AlwaysShow
+		return rt.draggingSig.Get() ||
+			rt.activeSig.Get() ||
+			rt.zoneHoveredSig.Get() ||
+			rt.cfg.readEdgeHot() ||
+			rt.cfg.spec.AlwaysShow ||
+			(rt.cfg.spec.ShowOnHover && rt.cfg.readHostHov())
 	})
 }
 
@@ -414,51 +420,53 @@ func (rt *overlayScrollbarRuntime) updateGrabDrag(ev ui.PointerEvent) {
 }
 
 func (rt *overlayScrollbarRuntime) renderHitZones() {
-	var upHov, downHov, grabHov bool
-	syncZoneHov := func() { rt.zoneHoveredSig.Set(upHov || downHov || grabHov) }
 	ui.OnCleanup(func() {
 		if rt.zoneHoveredSig.Peek() {
 			rt.zoneHoveredSig.Set(false)
 		}
 	})
 
-	ui.Show(func() bool { return rt.metrics.Get().hasUp }, func() {
-		ui.Box().Key(rt.cfg.barKey+"-up").Style(
-			s.Position(s.Absolute), s.Top(0), s.Right(0), s.Width(overlayBarHitWidth),
-			s.Height(func() s.Length { return s.Px(rt.metrics.Get().grabTop) }), s.ZIndex(1),
-		).OnHover(func(in bool) {
-			upHov = in
-			syncZoneHov()
-		}).OnClick(func() {
-			if !rt.draggingSig.Peek() {
-				rt.pageJump(-1)
-			}
-		})
-	})
-
-	ui.Show(func() bool { return rt.metrics.Get().hasDown }, func() {
-		ui.Box().Key(rt.cfg.barKey+"-down").Style(
-			s.Position(s.Absolute),
-			s.Top(func() s.Length { return s.Px(rt.metrics.Get().downTop) }), s.Right(0), s.Width(overlayBarHitWidth),
-			s.Height(func() s.Length { return s.Px(rt.metrics.Get().downH) }), s.ZIndex(1),
-		).OnHover(func(in bool) {
-			downHov = in
-			syncZoneHov()
-		}).OnClick(func() {
-			if !rt.draggingSig.Peek() {
-				rt.pageJump(1)
-			}
-		})
-	})
-
-	ui.Box().Key(rt.cfg.barKey+"-grab").Style(
-		s.Position(s.Absolute),
-		s.Top(func() s.Length { return s.Px(rt.metrics.Get().grabTop) }), s.Right(0), s.Width(overlayBarHitWidth),
-		s.Height(func() s.Length { return s.Px(rt.metrics.Get().grabH) }), s.ZIndex(2),
+	// 由单一外层 hitHost 托管整条轨道悬停态：在 up/grab/down 间移动不触发假离开，
+	// 指针快速甩回带 OnPointerMove 的正文或拖离轨道松手时也能可靠清掉陈旧 edgeHot。
+	hitHost := ui.Box().Key(rt.cfg.barKey+"-hit").Style(
+		s.Position(s.Absolute), s.Top(0), s.Right(0), s.Width(overlayBarHitWidth), s.Height(s.Fill), s.ZIndex(1),
 	).OnHover(func(in bool) {
-		grabHov = in
-		syncZoneHov()
-	}).OnPointer(rt.handleGrabPointer)
+		rt.zoneHoveredSig.Set(in)
+		if !in && rt.cfg.onZoneLeave != nil {
+			rt.cfg.onZoneLeave()
+		}
+	})
+
+	hitHost.Children(func() {
+		ui.Show(func() bool { return rt.metrics.Get().hasUp }, func() {
+			ui.Box().Key(rt.cfg.barKey+"-up").Style(
+				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Width(overlayBarHitWidth),
+				s.Height(func() s.Length { return s.Px(rt.metrics.Get().grabTop) }), s.ZIndex(1),
+			).OnClick(func() {
+				if !rt.draggingSig.Peek() {
+					rt.pageJump(-1)
+				}
+			})
+		})
+
+		ui.Show(func() bool { return rt.metrics.Get().hasDown }, func() {
+			ui.Box().Key(rt.cfg.barKey+"-down").Style(
+				s.Position(s.Absolute),
+				s.Top(func() s.Length { return s.Px(rt.metrics.Get().downTop) }), s.Right(0), s.Width(overlayBarHitWidth),
+				s.Height(func() s.Length { return s.Px(rt.metrics.Get().downH) }), s.ZIndex(1),
+			).OnClick(func() {
+				if !rt.draggingSig.Peek() {
+					rt.pageJump(1)
+				}
+			})
+		})
+
+		ui.Box().Key(rt.cfg.barKey+"-grab").Style(
+			s.Position(s.Absolute),
+			s.Top(func() s.Length { return s.Px(rt.metrics.Get().grabTop) }), s.Right(0), s.Width(overlayBarHitWidth),
+			s.Height(func() s.Length { return s.Px(rt.metrics.Get().grabH) }), s.ZIndex(2),
+		).OnPointer(rt.handleGrabPointer)
+	})
 }
 
 func (rt *overlayScrollbarRuntime) renderVisualTrack() {
@@ -493,11 +501,16 @@ func (rt *overlayScrollbarRuntime) renderVisualTrack() {
 // OverlayScrollbar 在滚动容器外层绘制独立的跨端统一 Overlay 滚动条与滚动块组件。
 // 遵循 macOS AppKit NSScrollerStyleOverlay 交互：隐身及非右缘悬停时 100% PassThrough/IgnoreInput，绝不吞右侧按钮点击或打断悬停。
 func OverlayScrollbar(spec OverlayScrollbarSpec) {
+	buildOverlayScrollbar(spec, nil)
+}
+
+func buildOverlayScrollbar(spec OverlayScrollbarSpec, onZoneLeave func()) {
 	if spec.State == nil {
 		return
 	}
 	c := ui.Current()
 	cfg := normalizeOverlayScrollbarSpec(spec)
+	cfg.onZoneLeave = onZoneLeave
 	palReader := theme.Reader()
 	reducedFn := theme.ReducedOf(palReader)
 

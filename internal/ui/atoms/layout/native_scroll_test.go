@@ -641,3 +641,101 @@ func TestNativeScrollSameVSyncArriveBoundaryThenBounceNotKilled(t *testing.T) {
 		t.Fatalf("刚起步零位移回弹时手指反向滑入必须直接放行滚内容：took=%v bouncing=%v over=%.2f raw=%.2f", tookRev, ph3.bouncing, ph3.overVisual, ph3.overRaw)
 	}
 }
+
+func TestOverlayScrollbarActiveDragAndFastFlickClear(t *testing.T) {
+	p := testLayoutPalette(false)
+	pixelIsBg := func(tester *ui.Tester, x, y int) bool {
+		img := tester.Image()
+		if img == nil {
+			return true
+		}
+		off := img.PixOffset(x, y)
+		return img.Pix[off] == p.Shell.R && img.Pix[off+1] == p.Shell.G && img.Pix[off+2] == p.Shell.B
+	}
+
+	// 1. 子行全宽挂载 OnPointerMove 遮断 wrap.OnPointerMove 时，滚轮唤醒后的可见滑块仍须立即可抓、可拖。
+	t.Run("visible_active_thumb_draggable_over_pointer_move_children", func(t *testing.T) {
+		st := ui.NewScrollState()
+		tester := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				NativeScroll("sb-active-drag", st, NativeScrollOptions{}, func() {
+					for range 40 {
+						ui.Box().Style(s.Width(s.Fill), s.Height(40)).OnPointerMove(func(_, _ float32) {})
+					}
+				})
+			})
+		}, 400, 300)
+		defer tester.Close()
+		tester.Frame()
+
+		tester.Wheel(ui.Point{X: 200, Y: 150}, 0, 80, true, 0)
+		tester.Advance(48 * time.Millisecond)
+		before := st.Y()
+		if before < 50 {
+			t.Fatalf("前置滚轮应产生位移并唤醒滚动条，got st.Y=%.1f", before)
+		}
+		// 滑块靠近顶部（Y=80/1300），按下滑块并向下拖拽 140 DIP，必须立即跟手滚动。
+		tester.MoveTo(ui.Point{X: 395, Y: 28})
+		tester.Advance(32 * time.Millisecond)
+		tester.Press(ui.Point{X: 395, Y: 28}, 0)
+		tester.MoveTo(ui.Point{X: 395, Y: 168})
+		tester.Frame()
+		tester.Release(ui.Point{X: 395, Y: 168})
+		tester.Frame()
+		if st.Y() <= before+250 {
+			t.Fatalf("可见态滑块被子行 OnPointerMove 遮断时仍应可拖拽：before=%.1f after=%.1f", before, st.Y())
+		}
+		assertCleanReactive(t, tester)
+	})
+
+	// 2. 右缘唤醒后单帧快甩回带 OnPointerMove 的正文，或横向拖离轨道松手后，edgeHot 必须自动清零并平滑隐身。
+	t.Run("fast_flick_and_off_track_release_clear_edge_hover", func(t *testing.T) {
+		st := ui.NewScrollState()
+		tester := ui.NewTester(func() {
+			c := ui.Current()
+			c.Root().Style(s.Background(p.Shell))
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				NativeScroll("sb-flick-clear", st, NativeScrollOptions{}, func() {
+					for range 40 {
+						ui.Row().Style(s.Width(s.Fill), s.Height(40), s.Padding(0, 24, 0, 24)).Children(func() {
+							ui.Box().Style(s.Grow(1), s.Height(s.Fill)).OnPointerMove(func(_, _ float32) {})
+						})
+					}
+				})
+			})
+		}, 400, 300)
+		defer tester.Close()
+		tester.Frame()
+
+		// 右缘唤醒后立刻单帧甩到正文内（x=150，命中子元素 OnPointerMove，不会再触发 wrap.OnPointerMove）。
+		tester.MoveTo(ui.Point{X: 395, Y: 24})
+		tester.Advance(80 * time.Millisecond)
+		if pixelIsBg(tester, 395, 24) {
+			t.Fatal("前置：右缘悬停后滑块应清晰可见")
+		}
+		tester.MoveTo(ui.Point{X: 150, Y: 24})
+		for range 80 {
+			tester.Advance(16 * time.Millisecond)
+		}
+		if !pixelIsBg(tester, 395, 24) {
+			t.Fatal("从右缘单帧快甩入带 OnPointerMove 的正文后，滚动条应干净淡出而非卡死常显")
+		}
+
+		// 重新唤醒并抓取滑块，横向拖离轨道到 x=120 处松手不移动，等待 800ms+淡出后必须恢复隐身。
+		tester.MoveTo(ui.Point{X: 395, Y: 24})
+		tester.Advance(80 * time.Millisecond)
+		tester.Press(ui.Point{X: 395, Y: 24}, 0)
+		tester.MoveTo(ui.Point{X: 120, Y: 120})
+		tester.Frame()
+		tester.Release(ui.Point{X: 120, Y: 120})
+		for range 85 {
+			tester.Advance(16 * time.Millisecond)
+		}
+		if !pixelIsBg(tester, 395, 120) {
+			t.Fatal("拖离轨道松手后不移动鼠标，滚动条应在静置后干净淡出而非永久保持悬停加宽")
+		}
+		assertCleanReactive(t, tester)
+	})
+}
