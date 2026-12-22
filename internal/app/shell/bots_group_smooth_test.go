@@ -45,12 +45,13 @@ func (f smoothModelFunc) Stream(ctx context.Context, history []llm.Message, onTe
 
 // pacedRelayModel 按测试推进的 16ms 帧节拍确定性地吐出预设多段回复，避免 wall-clock 抖动。
 type pacedRelayModel struct {
-	mu      sync.Mutex
-	scripts []string
-	idx     int
-	gate    chan int
-	done    chan struct{}
-	onStart func(idx int, history []llm.Message)
+	mu       sync.Mutex
+	scripts  []string
+	idx      int
+	finished int
+	gate     chan int
+	done     chan struct{}
+	onStart  func(idx int, history []llm.Message)
 }
 
 func newPacedRelayModel(scripts []string) *pacedRelayModel {
@@ -105,6 +106,9 @@ func (m *pacedRelayModel) Stream(ctx context.Context, history []llm.Message, onT
 			}
 		}
 	}
+	m.mu.Lock()
+	m.finished++
+	m.mu.Unlock()
 	return llm.Message{
 		Role:       llm.RoleAssistant,
 		Content:    []llm.Content{{Type: "text", Text: b.String()}},
@@ -117,6 +121,12 @@ func (m *pacedRelayModel) currentIdx() int {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.idx
+}
+
+func (m *pacedRelayModel) finishedCount() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.finished
 }
 
 // buildRelayScripts 生成 4 段自编虚构接力回复（每段 34 行短句，带段标以便逐帧精确统计字数与行数）。
@@ -903,6 +913,9 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 
 	var samples []smoothFrameSample
 	prevScroll := 0.0
+	prevFin := 0
+	modelDoneFrame := [4]int{-1, -1, -1, -1}
+	uiDoneFrame := [4]int{-1, -1, -1, -1}
 	for frame := 0; frame < 900; frame++ {
 		step := 6
 		if frame%5 == 0 || frame%5 == 2 {
@@ -913,6 +926,15 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 		default:
 		}
 		drainUpdatesBrief(h, 8*time.Millisecond)
+		if reduced {
+			// 模型刚发完时先等后端落库与回包事件进队列，只度量减少动效本身耗费的渲染帧数。
+			if curFin := rm.finishedCount(); curFin > prevFin {
+				prevFin = curFin
+				for range 6 {
+					drainUpdatesBrief(h, 10*time.Millisecond)
+				}
+			}
+		}
 		h.tester.Frame()
 
 		scrollY := 0.0
@@ -926,6 +948,16 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 			frame: frame, tMs: frame * 16, scrollY: scrollY, dy: dy,
 			segChars: chars, segLines: lines, segContentY: contentY, segPresent: present, segHasCopy: hasCopy, segStatus: status,
 		})
+		fin := rm.finishedCount()
+		for k := range 4 {
+			if modelDoneFrame[k] < 0 && fin >= k+1 {
+				modelDoneFrame[k] = frame
+			}
+			cleanSt := strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(status[k], "接力自 小狐 "), "接力自 小猫 "))
+			if uiDoneFrame[k] < 0 && clockTextRe.MatchString(cleanSt) {
+				uiDoneFrame[k] = frame
+			}
+		}
 
 		if shotDir != "" && stripName != "" {
 			curSeg0Running := strings.Contains(status[0], m.BotsJobRunning())
@@ -990,6 +1022,17 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 		}
 	}
 	close(rm.gate)
+	if reduced {
+		// 减少动效下每一段从模型发完到画面状态变成时间不得超过 4 帧（不依赖机器快慢与喂字总帧数）。
+		for k := range 4 {
+			lag := uiDoneFrame[k] - modelDoneFrame[k]
+			t.Logf("减少动效段 %d: modelDone=#%d uiDone=#%d lag=%d", k, modelDoneFrame[k], uiDoneFrame[k], lag)
+			if modelDoneFrame[k] < 0 || uiDoneFrame[k] < 0 || lag > 4 {
+				t.Errorf("断言 f 失败：段 %d 从模型发完到画面画完滞后 %d 帧（modelDone=#%d uiDone=#%d，上限 4 帧）",
+					k, lag, modelDoneFrame[k], uiDoneFrame[k])
+			}
+		}
+	}
 	if shotDir != "" {
 		if csvName != "" {
 			dumpSmoothCSV(t, filepath.Join(shotDir, csvName), samples)
@@ -1066,10 +1109,6 @@ func TestBotsGroupSmoothReducedMotion(t *testing.T) {
 	t.Logf("群聊[reduced]: frames=%d maxDy=%.2f drops=%d missingFrames=%d dualGrowFrames=%d",
 		sum.frames, sum.maxDy, sum.drops, sum.missingFrames, sum.dualGrowFrames)
 	assertGroupSmoothInvariants(t, m, samples, 0, true)
-	// 减少动效无节拍缓释积压，总帧数应明显短于开启动效的平滑放字流程（通常 < 500 帧）。
-	if sum.frames > 500 {
-		t.Fatalf("减少动效下不应持续逐帧动画：frames=%d", sum.frames)
-	}
 }
 
 // TestBotsGroupSmoothUnfollowStopsScroll 校验断言 g：用户往上翻以后，画面不动且不再跟随到底部。
