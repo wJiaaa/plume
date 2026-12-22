@@ -22,9 +22,11 @@ const (
 	MaxSigBytes         = 1024
 	MaxPayloadBytes     = 256 * 1024
 	MaxToolPayloadBytes = MaxPayloadBytes
+	// MaxCapabilityDataBytes 为 capability.request 的 payload 与 capability.result 的 data 载荷上限（24 MiB 数据面硬上限）。
+	MaxCapabilityDataBytes = 24 * 1024 * 1024
 	// MaxStdioChunkBytes 为 process.stdio 单块原始字节上限（180 KiB 对应 base64 240 KiB < 256 KiB MaxPayloadBytes）。
 	MaxStdioChunkBytes    = 180 * 1024
-	MaxFrameBytes         = 1024 * 1024
+	MaxFrameBytes         = 32 * 1024 * 1024
 	MaxUIAssetsTotalBytes = 32 * 1024 * 1024
 	MaxBinaryBytes        = 256 * 1024 * 1024
 	MaxJSONDepth          = 16
@@ -65,6 +67,18 @@ const (
 	MaxEngineBriefingBytes     = 128 * 1024
 	MaxEngineMCPServers        = 16
 	MaxEngineMCPHeaders        = 16
+)
+
+// SessionMessagesStartHead 等常量定义 sessions.read/messages 分页起点（head/tail）与视图模式（full/compact）枚举。
+const (
+	// SessionMessagesStartHead 表示从会话历史开头向后分页扫描。
+	SessionMessagesStartHead = "head"
+	// SessionMessagesStartTail 表示从会话历史尾部向前分页扫描（单页结果仍保持时间正序）。
+	SessionMessagesStartTail = "tail"
+	// SessionMessagesViewFull 表示返回完整会话消息字段（单条超限时由宿主按预算渐进瘦身）。
+	SessionMessagesViewFull = "full"
+	// SessionMessagesViewCompact 表示返回精简会话消息视图（保留正文与截断工具摘要，剔除重型 diff/媒体/思考字段）。
+	SessionMessagesViewCompact = "compact"
 )
 
 // V2_0Range 是 Plume v2.0 协议版本区间 [2.0, 2.0]。

@@ -3,12 +3,15 @@
 package subagents
 
 import (
+	"context"
 	"encoding/json"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 	"github.com/wJiaaa/plume/pkg/pluginsdk/plugintest"
 )
 
@@ -450,4 +453,134 @@ Validate strictly.`
 		t.Fatalf("unexpected strict task ledger state: %+v", stOKSnap)
 	}
 	_ = plugintest.WithTimeout(0) // keep import clear if needed
+}
+
+func TestExtractChildTodoProgressReadsTailBeyond64Messages(t *testing.T) {
+	fake := newFakeSubsessionHost()
+
+	makeTodoMsg := func(statuses ...string) map[string]any {
+		todos := make([]map[string]any, 0, len(statuses))
+		for _, st := range statuses {
+			todos = append(todos, map[string]any{"status": st})
+		}
+		return map[string]any{
+			"role": "assistant",
+			"content": []map[string]any{{
+				"type":  "tool_use",
+				"name":  "todo_write",
+				"input": map[string]any{"todos": todos},
+			}},
+		}
+	}
+
+	// 构造 80 条子会话消息：第 5 条为旧 todo（0/3 完成），第 78 条为最新 todo（2/3 完成）。
+	var (
+		msgMu sync.Mutex
+		msgs  = make([]map[string]any, 80)
+		reqs  []pluginsdk.SessionMessagesRequest
+	)
+	for i := range msgs {
+		msgs[i] = map[string]any{
+			"role":    "assistant",
+			"content": []map[string]any{{"type": "text", "text": "step"}},
+		}
+	}
+	msgs[4] = makeTodoMsg("pending", "pending", "pending")
+	msgs[77] = makeTodoMsg("completed", "done", "in_progress")
+
+	h, _ := newTestHarness(t, fake, plugintest.WithCapabilityHandler(pluginapi.CapSessionsRead, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+		if req.Action != "messages" {
+			return encodeCapResult(map[string]any{})
+		}
+		var in pluginsdk.SessionMessagesRequest
+		_ = json.Unmarshal(req.Payload, &in)
+		msgMu.Lock()
+		reqs = append(reqs, in)
+		limit := in.Limit
+		if limit <= 0 {
+			limit = 64
+		}
+		offset := max(in.Offset, 0)
+		var begin, end int
+		if in.Start == pluginapi.SessionMessagesStartTail {
+			end = max(len(msgs)-offset, 0)
+			begin = max(end-limit, 0)
+		} else {
+			begin = min(offset, len(msgs))
+			end = min(begin+limit, len(msgs))
+		}
+		page := make([]map[string]any, end-begin)
+		copy(page, msgs[begin:end])
+		total := len(msgs)
+		msgMu.Unlock()
+
+		nextOffset := offset + len(page)
+		return encodeCapResult(map[string]any{
+			"sessionId":  in.SessionID,
+			"messages":   page,
+			"total":      total,
+			"limit":      limit,
+			"offset":     offset,
+			"nextOffset": nextOffset,
+			"hasMore":    nextOffset < total,
+		})
+	}))
+
+	out, err := h.CallToolContext(t.Context(), pluginapi.ToolCall{
+		Tool:      ToolTask,
+		CallID:    "call-tail-todo",
+		SessionID: "parent-tail-todo",
+		Input:     json.RawMessage(`{"agent":"explore","description":"Long scan","prompt":"Scan 80 steps"}`),
+	})
+	if err != nil || out.Result.IsError {
+		t.Fatalf("dispatch task failed: out=%+v err=%v", out, err)
+	}
+	var det TaskToolDetails
+	_ = json.Unmarshal(out.Result.Details, &det)
+
+	// 首次 max_turns：必须命中第 78 条（2/3 完成 -> checkpointContinue），而不是前 64 条里的第 5 条（0/3 -> stalled_grace）。
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-tail-cp-1",
+		SessionID: det.ChildSessionID,
+		TurnID:    "turn-tail-1",
+		Outcome:   pluginapi.OutcomeCompleted,
+		Payload:   json.RawMessage(`{"stopReason":"max_turns"}`),
+	}); err != nil {
+		t.Fatalf("emit first max_turns failed: %v", err)
+	}
+	st1 := waitChan(t, fake.startCh, "tail todo continuation Start")
+	if !st1.IsContinue || !strings.Contains(st1.Prompt, "Checkpoint continuation granted") {
+		t.Fatalf("expected checkpointContinue from msg 78 (2/3 done), got %+v", st1)
+	}
+
+	// 追加第 81 条全完成 todo_write，二次 max_turns 须直接识别全部完成并切入 Salvage 抢救提示。
+	msgMu.Lock()
+	msgs = append(msgs, makeTodoMsg("completed", "completed", "completed"))
+	msgMu.Unlock()
+	if err := h.EmitHook(pluginapi.HookEvent{
+		Name:      pluginapi.EventTurnFinished,
+		EventID:   "ev-tail-cp-2",
+		SessionID: det.ChildSessionID,
+		TurnID:    "turn-tail-2",
+		Outcome:   pluginapi.OutcomeCompleted,
+		Payload:   json.RawMessage(`{"stopReason":"max_turns"}`),
+	}); err != nil {
+		t.Fatalf("emit second max_turns failed: %v", err)
+	}
+	st2 := waitChan(t, fake.startCh, "tail todo salvage Start")
+	if !st2.IsContinue || !strings.Contains(st2.Prompt, "All todo items are already marked completed") {
+		t.Fatalf("expected checkpointSalvage from msg 81 (3/3 done), got %+v", st2)
+	}
+
+	msgMu.Lock()
+	defer msgMu.Unlock()
+	if len(reqs) < 2 {
+		t.Fatalf("expected at least 2 sessions.read/messages requests, got %d", len(reqs))
+	}
+	for i, r := range reqs {
+		if r.Start != pluginapi.SessionMessagesStartTail || r.View != pluginapi.SessionMessagesViewFull || r.Limit != 64 {
+			t.Fatalf("req[%d] expected start=tail view=full limit=64, got %+v", i, r)
+		}
+	}
 }

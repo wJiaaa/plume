@@ -18,6 +18,8 @@ type sideChatTestEnv struct {
 	mu                           sync.Mutex
 	sessions                     map[string]sessionMeta
 	messages                     map[string][]chatMessage
+	rawMessages                  map[string][]map[string]any
+	messageReqs                  []pluginsdk.SessionMessagesRequest
 	models                       []map[string]any
 	parentQueue                  map[string][]pluginapi.ParentEnqueueItem
 	approvals                    map[string][]map[string]any
@@ -38,6 +40,7 @@ type sideChatTestEnv struct {
 	deletedSessions              []string
 	peerSendReqs                 []recordedPeerSend
 	failSendFor                  map[string]error
+	failMessagesFor              map[string]error
 	failSendNow                  error
 	failClearQueue               error
 	transferUnsupported          bool
@@ -55,13 +58,15 @@ type recordedPeerSend struct {
 
 func newSideChatTestEnv() *sideChatTestEnv {
 	return &sideChatTestEnv{
-		sessions:    make(map[string]sessionMeta),
-		messages:    make(map[string][]chatMessage),
-		parentQueue: make(map[string][]pluginapi.ParentEnqueueItem),
-		approvals:   make(map[string][]map[string]any),
-		tasks:       make(map[string]pluginapi.CollabTaskSnapshot),
-		failSendFor: make(map[string]error),
-		reports:     make(map[string]map[string]any),
+		sessions:        make(map[string]sessionMeta),
+		messages:        make(map[string][]chatMessage),
+		rawMessages:     make(map[string][]map[string]any),
+		parentQueue:     make(map[string][]pluginapi.ParentEnqueueItem),
+		approvals:       make(map[string][]map[string]any),
+		tasks:           make(map[string]pluginapi.CollabTaskSnapshot),
+		failSendFor:     make(map[string]error),
+		failMessagesFor: make(map[string]error),
+		reports:         make(map[string]map[string]any),
 	}
 }
 
@@ -106,37 +111,20 @@ func (e *sideChatTestEnv) handleSessionsRead(_ context.Context, req pluginapi.Ca
 		}
 		return mustCapJSON(map[string]any{"sessions": out, "total": len(out)}), nil
 	case "messages":
-		var in struct {
-			SessionID string `json:"sessionId"`
-			Offset    int    `json:"offset"`
-			Limit     int    `json:"limit"`
-		}
+		var in pluginsdk.SessionMessagesRequest
 		_ = json.Unmarshal(req.Payload, &in)
 		sid := firstNonEmpty(in.SessionID, req.SessionID)
-		msgs := e.messages[sid]
-		total := len(msgs)
-		start := in.Offset
-		if start < 0 {
-			start = 0
+		e.messageReqs = append(e.messageReqs, in)
+		if err := e.failMessagesFor[sid]; err != nil {
+			return pluginapi.CapabilityResult{}, err
 		}
-		if start > total {
-			start = total
+		if in.Start != "" && in.Start != pluginapi.SessionMessagesStartHead && in.Start != pluginapi.SessionMessagesStartTail {
+			return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid start")
 		}
-		limit := in.Limit
-		if limit <= 0 {
-			limit = maxMessagesPerReq
+		if in.View != "" && in.View != pluginapi.SessionMessagesViewFull && in.View != pluginapi.SessionMessagesViewCompact {
+			return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid view")
 		}
-		end := start + limit
-		if end > total {
-			end = total
-		}
-		page := msgs[start:end]
-		return mustCapJSON(map[string]any{
-			"sessionId": sid,
-			"messages":  page,
-			"total":     total,
-			"hasMore":   end < total,
-		}), nil
+		return mustCapJSON(e.buildTestMessagesPage(sid, in)), nil
 	case "models":
 		return mustCapJSON(map[string]any{"models": e.models}), nil
 	case "approval":
@@ -190,6 +178,7 @@ func (e *sideChatTestEnv) handleSessionsWrite(_ context.Context, req pluginapi.C
 		e.deletedSessions = append(e.deletedSessions, sid)
 		delete(e.sessions, sid)
 		delete(e.messages, sid)
+		delete(e.rawMessages, sid)
 		return mustCapJSON(map[string]any{"ok": true, "deleted": true, "sessionId": sid}), nil
 	default:
 		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unknown write action")
@@ -497,6 +486,107 @@ func (e *sideChatTestEnv) handlePeer(_ context.Context, req pluginapi.Capability
 		ToLabel:     "Peer " + in.To,
 		Fate:        "queued",
 	}), nil
+}
+
+func (e *sideChatTestEnv) buildTestMessagesPage(sid string, in pluginsdk.SessionMessagesRequest) map[string]any {
+	rawList, hasRaw := e.rawMessages[sid]
+	total := len(e.messages[sid])
+	if hasRaw {
+		total = len(rawList)
+	}
+	offset := max(in.Offset, 0)
+	limit := in.Limit
+	if limit <= 0 {
+		limit = maxMessagesPerReq
+	}
+	var begin, end int
+	if in.Start == pluginapi.SessionMessagesStartTail {
+		end = max(total-offset, 0)
+		begin = max(end-limit, 0)
+	} else {
+		begin = min(offset, total)
+		end = min(begin+limit, total)
+	}
+	page := make([]map[string]any, 0, end-begin)
+	for idx := begin; idx < end; idx++ {
+		var item map[string]any
+		if hasRaw {
+			b, _ := json.Marshal(rawList[idx])
+			_ = json.Unmarshal(b, &item)
+		} else {
+			b, _ := json.Marshal(e.messages[sid][idx])
+			_ = json.Unmarshal(b, &item)
+		}
+		if item == nil {
+			item = map[string]any{}
+		}
+		item["seq"] = idx + 1
+		if in.View == pluginapi.SessionMessagesViewCompact {
+			item = compactTestMessage(item)
+		}
+		page = append(page, item)
+	}
+	nextOffset := offset + len(page)
+	return map[string]any{
+		"sessionId":  sid,
+		"messages":   page,
+		"total":      total,
+		"limit":      limit,
+		"offset":     offset,
+		"nextOffset": nextOffset,
+		"hasMore":    nextOffset < total,
+	}
+}
+
+func compactTestMessage(src map[string]any) map[string]any {
+	out := map[string]any{}
+	for _, key := range []string{"seq", "role", "synthetic", "timestamp", "displayText", "text"} {
+		if v, ok := src[key]; ok {
+			out[key] = v
+		}
+	}
+	rawBlocks, ok := src["content"].([]any)
+	if !ok {
+		return out
+	}
+	blocks := make([]map[string]any, 0, len(rawBlocks))
+	for _, entry := range rawBlocks {
+		blk, ok := entry.(map[string]any)
+		if !ok {
+			continue
+		}
+		typ, _ := blk["type"].(string)
+		switch typ {
+		case "", "text":
+			blocks = append(blocks, map[string]any{"type": typ, "text": blk["text"]})
+		case "tool_use":
+			cb := map[string]any{"type": "tool_use", "id": blk["id"], "name": blk["name"]}
+			if inp, hasInp := blk["input"]; hasInp {
+				rawInp, _ := json.Marshal(inp)
+				if runeLen(string(rawInp)) > 1024 {
+					cb["input"] = truncateRunes(string(rawInp), 1024)
+				} else {
+					cb["input"] = inp
+				}
+			}
+			blocks = append(blocks, cb)
+		case "tool_result":
+			cb := map[string]any{"type": "tool_result"}
+			for _, key := range []string{"toolUseId", "name", "isError", "status", "summary", "diffPath", "changes"} {
+				if v, ok := blk[key]; ok {
+					cb[key] = v
+				}
+			}
+			if contentStr, ok := blk["content"].(string); ok {
+				cb["content"] = truncateRunes(contentStr, 1024)
+			}
+			blocks = append(blocks, cb)
+		}
+	}
+	if len(blocks) > 0 {
+		out["content"] = blocks
+	}
+	return out
 }
 
 func mustCapJSON(v any) pluginapi.CapabilityResult {

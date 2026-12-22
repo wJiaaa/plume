@@ -28,9 +28,9 @@ const (
 	extMaxMediaBytes       = 16 * 1024 * 1024
 	extMaxMediaB64Bytes    = ((extMaxMediaBytes + 2) / 3) * 4
 	extMediaReadChunkBytes = pluginapi.MaxStdioChunkBytes
-	// usageScanPageByteBudget 预留余量给汇总字段、breakdown 与网关归一化包装，确保单页严格低于 MaxPayloadBytes（256 KiB）。
+	// usageScanPageByteBudget 保持 200 KiB 紧凑游标分页以控制单页延迟与内存峰值，硬上限与 MaxCapabilityDataBytes 对齐。
 	usageScanPageByteBudget = 200 * 1024
-	usageScanRecordMaxBytes = pluginapi.MaxPayloadBytes - 4096
+	usageScanRecordMaxBytes = pluginapi.MaxCapabilityDataBytes - 4096
 	usageScanHeaderReserve  = 1024
 )
 
@@ -301,7 +301,7 @@ func resolveUsageTimestamp(rfc *string, unixSec *int64) (time.Time, error) {
 }
 
 // BuildUsageScanResponse 对账本记录按会话过滤并汇总全窗口统计，同时按 (ts ASC, id ASC) 确定性顺序
-// 执行条数上限与 200 KiB 字节预算双重保护的游标分页编码，保证单页响应永不超出 256 KiB 线协议上限。
+// 执行条数上限与 200 KiB 紧凑游标页字节预算双重保护，避免大账本单次响应失控。
 func BuildUsageScanResponse(recs []session.SpendRecord, req UsageScanRequest) (json.RawMessage, error) {
 	if req.Limit < 0 {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "usage.scan limit must be non-negative")
@@ -369,7 +369,7 @@ func BuildUsageScanResponse(recs []session.SpendRecord, req UsageScanRequest) (j
 		if len(recBytes) > usageScanRecordMaxBytes {
 			return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "usage.scan record exceeds payload limit")
 		}
-		// 因为 capability.request 响应载荷存在 256 KiB 硬上限，超预算时在当前页提前截断并由下一页游标续读。
+		// 因为 usage.scan 保持 200 KiB 紧凑游标分页，超预算时在当前页提前截断并由下一页游标续读。
 		if len(pageRecords) > 0 && usedBytes+len(recBytes)+1 > usageScanPageByteBudget {
 			break
 		}
@@ -460,8 +460,8 @@ func normalizeUsageScanResponse(raw json.RawMessage) (json.RawMessage, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(out) > pluginapi.MaxPayloadBytes {
-		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "usage.scan response exceeds 256 KiB payload limit")
+	if len(out) > pluginapi.MaxCapabilityDataBytes {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "usage.scan response exceeds 24 MiB capability data limit")
 	}
 	return out, nil
 }

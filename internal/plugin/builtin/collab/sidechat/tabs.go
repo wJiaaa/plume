@@ -540,7 +540,7 @@ func (s *sideChatService) sideSessionHasMessages(ctx context.Context, host *plug
 	if meta, err := fetchSessionMeta(ctx, host, sid); err == nil && meta.MessageCount > 0 {
 		return true
 	}
-	if msgs, err := fetchSessionMessages(ctx, host, sid); err == nil && len(msgs) > 0 {
+	if has, err := fetchSessionHasAnyMessage(ctx, host, sid); err == nil && has {
 		return true
 	}
 	return false

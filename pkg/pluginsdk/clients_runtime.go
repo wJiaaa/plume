@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
@@ -68,6 +69,26 @@ type SpawnSubsessionRequest struct {
 	CWD    string `json:"cwd,omitempty"`
 }
 
+// SessionMessagesRequest 描述通过 sessions.read/messages 分页读取历史会话消息的查询参数。
+type SessionMessagesRequest struct {
+	SessionID string `json:"sessionId,omitempty"`
+	Offset    int    `json:"offset,omitempty"`
+	Limit     int    `json:"limit,omitempty"`
+	Start     string `json:"start,omitempty"`
+	View      string `json:"view,omitempty"`
+}
+
+// SessionMessagesPage 描述 sessions.read/messages 分页查询返回的历史会话消息快照。
+type SessionMessagesPage struct {
+	SessionID  string            `json:"sessionId"`
+	Messages   []json.RawMessage `json:"messages"`
+	Total      int               `json:"total"`
+	Limit      int               `json:"limit"`
+	Offset     int               `json:"offset"`
+	NextOffset int               `json:"nextOffset"`
+	HasMore    bool              `json:"hasMore"`
+}
+
 // SessionsClient 封装会话读取、写入与子会话操作能力。
 type SessionsClient struct {
 	host      *Host
@@ -98,6 +119,32 @@ func (c *SessionsClient) Active(ctx context.Context) (pluginapi.ActiveSessionCon
 	var resp pluginapi.ActiveSessionContext
 	err := c.host.callCapabilityJSON(ctx, pluginapi.CapSessionsRead, "active", c.callID, c.sessionID, nil, &resp)
 	return resp, err
+}
+
+// Messages 分页读取指定会话的历史消息（sessions.read/messages），支持从头或从尾分页与 full/compact 视图切换。
+// 当 req.SessionID 为空时由宿主回落到当前调用上下文会话；req.Limit 为 0 时由宿主按默认页长返回。
+func (c *SessionsClient) Messages(ctx context.Context, req SessionMessagesRequest) (SessionMessagesPage, error) {
+	if c == nil || c.host == nil {
+		return SessionMessagesPage{}, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	if req.Limit < 0 || req.Offset < 0 {
+		return SessionMessagesPage{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sessions.read messages limit and offset must be non-negative")
+	}
+	req.Start = strings.ToLower(strings.TrimSpace(req.Start))
+	req.View = strings.ToLower(strings.TrimSpace(req.View))
+	switch req.Start {
+	case "", pluginapi.SessionMessagesStartHead, pluginapi.SessionMessagesStartTail:
+	default:
+		return SessionMessagesPage{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sessions.read messages start must be head or tail")
+	}
+	switch req.View {
+	case "", pluginapi.SessionMessagesViewFull, pluginapi.SessionMessagesViewCompact:
+	default:
+		return SessionMessagesPage{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sessions.read messages view must be full or compact")
+	}
+	var out SessionMessagesPage
+	err := c.host.callCapabilityJSON(ctx, pluginapi.CapSessionsRead, "messages", c.callID, c.sessionID, req, &out)
+	return out, err
 }
 
 // Create 在宿主会话库新建一条会话记录并返回新建摘要（sessions.write/create）。

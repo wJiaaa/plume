@@ -508,3 +508,82 @@ func TestInboundNotifiesBidirectionalOpsAndLifecycle(t *testing.T) {
 		t.Fatalf("StderrBytes() = %d, want %d", got, len("stderr-diagnostic"))
 	}
 }
+
+// 验证入站 capability.request 放行 >4 MiB 数据面请求/结果往返，并在结果超过 MaxCapabilityDataBytes（24 MiB）时返回 CodeInvalidResult。
+func TestInboundCapabilityResultSizeLimits(t *testing.T) {
+	const largeBlobSize = 5 * 1024 * 1024 // 5 MiB（超过旧 4 MiB 写队列上限，验证新 32 MiB/24 MiB 通道端到端贯通）
+	largeResult := json.RawMessage(`{"blob":"` + strings.Repeat("x", largeBlobSize) + `"}`)
+	oversizedResult := json.RawMessage(`{"blob":"` + strings.Repeat("y", pluginapi.MaxCapabilityDataBytes) + `"}`)
+
+	gate := capgate.NewGate(nil, capgate.QuotaConfig{MaxRequests: 10, Window: time.Minute})
+	gate.Register(pluginapi.CapStoreRead, func(_ context.Context, req capgate.Request) (json.RawMessage, error) {
+		switch req.Action {
+		case "large_ok":
+			if len(req.Payload) <= 4*1024*1024 {
+				return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "expected >4 MiB request payload")
+			}
+			return largeResult, nil
+		case "too_large":
+			return oversizedResult, nil
+		default:
+			return json.RawMessage(`{}`), nil
+		}
+	})
+
+	h := newMockPipeHarness(t, Callbacks{
+		PluginID: "com.example.capsize",
+		Caller: func() capgate.CallerIdentity {
+			return capgate.CallerIdentity{
+				PluginID:     "com.example.capsize",
+				Capabilities: []pluginapi.CapabilityGrant{{Name: pluginapi.CapStoreRead}},
+			}
+		},
+		CapabilityRouter: gate,
+	})
+
+	sendCap := func(id, action string, payload json.RawMessage) {
+		t.Helper()
+		raw, err := json.Marshal(pluginapi.CapabilityRequest{
+			Capability: pluginapi.CapStoreRead,
+			Action:     action,
+			Payload:    payload,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.writePluginFrame(pluginapi.Envelope{
+			V:         pluginapi.ProtocolVersion,
+			Kind:      pluginapi.KindRequest,
+			ID:        id,
+			Op:        pluginapi.OpCapabilityRequest,
+			TimeoutMs: 5000,
+			Body:      raw,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	largeReqPayload := json.RawMessage(`{"blob":"` + strings.Repeat("q", largeBlobSize) + `"}`)
+	sendCap("p:1", "large_ok", largeReqPayload)
+	resp1, err := pluginapi.ReadFrame(h.inR)
+	if err != nil {
+		t.Fatalf("ReadFrame p:1 failed: %v", err)
+	}
+	if resp1.ID != "p:1" || resp1.OK == nil || !*resp1.OK {
+		t.Fatalf("expected p:1 OK for >4 MiB capability result, got %+v", resp1)
+	}
+	gotRes, err := pluginapi.DecodeCapabilityResult(resp1.Body)
+	if err != nil || string(gotRes.Data) != string(largeResult) {
+		t.Fatalf("DecodeCapabilityResult p:1 failed: len=%d err=%v", len(gotRes.Data), err)
+	}
+
+	sendCap("p:2", "too_large", json.RawMessage(`{}`))
+	resp2, err := pluginapi.ReadFrame(h.inR)
+	if err != nil {
+		t.Fatalf("ReadFrame p:2 failed: %v", err)
+	}
+	if resp2.ID != "p:2" || resp2.OK == nil || *resp2.OK || resp2.Error == nil ||
+		resp2.Error.Code != pluginapi.CodeInvalidResult || !strings.Contains(resp2.Error.Message, "24 MiB") {
+		t.Fatalf("expected p:2 CodeInvalidResult mentioning 24 MiB, got %+v", resp2)
+	}
+}

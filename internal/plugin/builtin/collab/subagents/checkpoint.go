@@ -267,25 +267,28 @@ func (s *subagentsService) extractChildTodoProgress(
 	if host == nil || strings.TrimSpace(childSID) == "" {
 		return todoProgress{}
 	}
-	rawReq, _ := json.Marshal(map[string]any{"sessionId": childSID, "limit": 64})
-	res, err := host.Capability(ctx, pluginapi.CapSessionsRead, "messages", "", childSID, rawReq)
-	if err != nil || len(bytes.TrimSpace(res.Data)) == 0 {
+	// 从会话尾部读取最近 64 条完整消息，确保超过 64 条的长子会话仍能命中最新的 todo_write 工具调用。
+	page, err := host.Sessions().Messages(ctx, pluginsdk.SessionMessagesRequest{
+		SessionID: childSID,
+		Limit:     64,
+		Start:     pluginapi.SessionMessagesStartTail,
+		View:      pluginapi.SessionMessagesViewFull,
+	})
+	if err != nil || len(page.Messages) == 0 {
 		return todoProgress{}
 	}
-	var env struct {
-		Messages []struct {
+	for i := len(page.Messages) - 1; i >= 0; i-- {
+		var msg struct {
 			Content []struct {
 				Type  string          `json:"type"`
 				Name  string          `json:"name"`
 				Input json.RawMessage `json:"input"`
 			} `json:"content"`
-		} `json:"messages"`
-	}
-	if json.Unmarshal(res.Data, &env) != nil {
-		return todoProgress{}
-	}
-	for i := len(env.Messages) - 1; i >= 0; i-- {
-		blocks := env.Messages[i].Content
+		}
+		if json.Unmarshal(page.Messages[i], &msg) != nil {
+			continue
+		}
+		blocks := msg.Content
 		for j := len(blocks) - 1; j >= 0; j-- {
 			blk := blocks[j]
 			if strings.ToLower(strings.TrimSpace(blk.Name)) != "todo_write" || len(bytes.TrimSpace(blk.Input)) == 0 {

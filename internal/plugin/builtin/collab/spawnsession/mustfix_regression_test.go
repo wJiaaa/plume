@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 	"github.com/wJiaaa/plume/pkg/pluginsdk/plugintest"
 )
 
@@ -484,5 +485,91 @@ func TestTurnLimitResetOptionsArchiveHistoryRecoveryEnvAndCmdK(t *testing.T) {
 	})
 	if err != nil || !cmdResp.Handled || !strings.Contains(string(cmdResp.Data), `"action":"open_session"`) {
 		t.Fatalf("unexpected view-linked command resp: %+v err=%v", cmdResp, err)
+	}
+}
+
+func TestFetchAllHistoryMessagesPaginatesPast25Pages(t *testing.T) {
+	var svc *spawnService
+	srv, _ := newServerWithOptions(pluginapi.Identity{ID: PluginID}, nil, func(s *spawnService) { svc = s })
+
+	const totalPages = 27
+	var (
+		mu   sync.Mutex
+		reqs []pluginsdk.SessionMessagesRequest
+	)
+	h := plugintest.New(t, srv,
+		plugintest.WithAllCapabilities(),
+		plugintest.WithSessionID("sess-deep"),
+		plugintest.WithCapabilityHandler(pluginapi.CapSessionsRead, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			switch req.Action {
+			case "messages":
+				var in pluginsdk.SessionMessagesRequest
+				_ = json.Unmarshal(req.Payload, &in)
+				mu.Lock()
+				reqs = append(reqs, in)
+				mu.Unlock()
+				idx := in.Offset
+				if idx < 0 || idx >= totalPages {
+					raw, _ := json.Marshal(map[string]any{"messages": []any{}, "total": totalPages, "offset": idx, "nextOffset": idx, "hasMore": false})
+					return pluginapi.CapabilityResult{Data: raw}, nil
+				}
+				msg := map[string]any{
+					"role":      "assistant",
+					"createdAt": int64(idx + 1),
+					"content":   []map[string]any{{"type": "text", "text": fmt.Sprintf("page-%d", idx+1)}},
+				}
+				if idx == totalPages-1 {
+					msg["content"] = []map[string]any{{
+						"type": "tool_use",
+						"id":   "call-deep-27",
+						"name": "plume.spawn-session/spawn_session",
+						"input": map[string]any{
+							"initiation": "own_initiative",
+							"title":      "Deep Proposal Page 27",
+							"summary":    "Past 25-page ceiling",
+							"background": testLongBackground,
+							"prompt":     "Do deep work",
+						},
+					}}
+				}
+				nextOffset := idx + 1
+				raw, _ := json.Marshal(map[string]any{
+					"messages":   []map[string]any{msg},
+					"total":      totalPages,
+					"offset":     idx,
+					"nextOffset": nextOffset,
+					"hasMore":    nextOffset < totalPages,
+				})
+				return pluginapi.CapabilityResult{Data: raw}, nil
+			case "list":
+				return pluginapi.CapabilityResult{Data: json.RawMessage(`{"sessions":[],"hasMore":false}`)}, nil
+			default:
+				return pluginapi.CapabilityResult{Data: json.RawMessage(`{"session":{"id":"sess-deep","isTopLevel":true}}`)}, nil
+			}
+		}),
+	)
+
+	if err := h.Ping(context.Background()); err != nil {
+		t.Fatalf("Ping barrier failed: %v", err)
+	}
+	if err := svc.waitReady(context.Background()); err != nil {
+		t.Fatalf("waitReady failed: %v", err)
+	}
+	svc.recoverSessionHistory(context.Background(), svc.resolveHost(nil), "sess-deep")
+	svc.mu.Lock()
+	rec, hasRec := svc.proposals["call-deep-27"]
+	svc.mu.Unlock()
+	if !hasRec || rec.Title != "Deep Proposal Page 27" {
+		t.Fatalf("expected proposal from page 27 recovered past old 25-page limit, got %+v ok=%v", rec, hasRec)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(reqs) != totalPages {
+		t.Fatalf("expected %d paginated requests, got %d", totalPages, len(reqs))
+	}
+	for i, r := range reqs {
+		if r.View != pluginapi.SessionMessagesViewFull || r.Offset != i {
+			t.Fatalf("req[%d] expected view=full offset=%d, got %+v", i, i, r)
+		}
 	}
 }

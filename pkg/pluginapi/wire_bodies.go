@@ -296,7 +296,7 @@ func DecodeCapabilityRequest(raw json.RawMessage) (CapabilityRequest, error) {
 	out := CapabilityRequest{
 		Capability: Capability(r.ReqStr("capability")), Action: r.OptStr("action"),
 		CallID: r.OptStr("callId"), SessionID: r.OptStr("sessionId"),
-		Payload: r.RawMax("payload", true, true, MaxPayloadBytes),
+		Payload: r.RawMax("payload", true, true, MaxCapabilityDataBytes),
 	}
 	if r.Err != nil {
 		return CapabilityRequest{}, NewError(CodeInvalidArgument, "capability.request: "+r.Err.Error())
@@ -314,7 +314,7 @@ func DecodeCapabilityResult(raw json.RawMessage) (CapabilityResult, error) {
 		return CapabilityResult{}, err
 	}
 	r := strictjson.FieldReader{Node: root}
-	data := r.RawMax("data", true, false, MaxPayloadBytes)
+	data := r.RawMax("data", true, false, MaxCapabilityDataBytes)
 	if r.Err != nil {
 		return CapabilityResult{}, NewError(CodeProtocolError, "capability result: "+r.Err.Error())
 	}

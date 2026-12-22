@@ -194,7 +194,7 @@ func readBoundedLine(r *bufio.Reader, maxLen int) ([]byte, error) {
 		chunk, err := r.ReadSlice('\n')
 		if errors.Is(err, bufio.ErrBufferFull) {
 			if len(buf)+len(chunk) > maxLen {
-				return nil, NewError(CodeProtocolError, "frame exceeds 1 MiB limit")
+				return nil, NewError(CodeProtocolError, "frame exceeds 32 MiB limit")
 			}
 			buf = append(buf, chunk...)
 			continue
@@ -216,7 +216,7 @@ func readBoundedLine(r *bufio.Reader, maxLen int) ([]byte, error) {
 			return nil, NewError(CodeProtocolError, "empty frame line")
 		}
 		if total > maxLen {
-			return nil, NewError(CodeProtocolError, "frame exceeds 1 MiB limit")
+			return nil, NewError(CodeProtocolError, "frame exceeds 32 MiB limit")
 		}
 		if len(buf) == 0 {
 			out := make([]byte, len(chunk))
@@ -233,7 +233,7 @@ func DecodeFrame(line []byte) (Envelope, error) {
 		return Envelope{}, NewError(CodeProtocolError, "empty frame")
 	}
 	if len(line) > MaxFrameBytes {
-		return Envelope{}, NewError(CodeProtocolError, "frame exceeds 1 MiB limit")
+		return Envelope{}, NewError(CodeProtocolError, "frame exceeds 32 MiB limit")
 	}
 	if bytes.IndexByte(line, '\n') >= 0 || bytes.IndexByte(line, '\r') >= 0 {
 		return Envelope{}, NewError(CodeProtocolError, "frame must be a single LF-terminated line")

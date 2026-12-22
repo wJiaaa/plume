@@ -39,8 +39,8 @@ func (h *Host) Capability(ctx context.Context, capability pluginapi.Capability, 
 	if len(payload) == 0 {
 		payload = json.RawMessage(`{}`)
 	}
-	if len(payload) > pluginapi.MaxPayloadBytes {
-		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "capability payload exceeds 256 KiB limit")
+	if len(payload) > pluginapi.MaxCapabilityDataBytes {
+		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "capability payload exceeds 24 MiB limit")
 	}
 	if scope := scopeFromContext(ctx); scope != nil && scope.active.Load() {
 		if callID == "" {

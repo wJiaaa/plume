@@ -203,6 +203,91 @@ func TestP0_3_HostWriterAndTransportStrictlyMonotoneFIFO(t *testing.T) {
 	}
 }
 
+// 验证宿主写队列字节配额由 pluginapi.MaxFrameBytes 派生，允许大能力响应入队且业务满载时不饿死控制帧。
+func TestHostWriterCapsAndControlReserve(t *testing.T) {
+	if hostWriterNormalMaxBytes < pluginapi.MaxFrameBytes+1 {
+		t.Fatalf("hostWriterNormalMaxBytes=%d must accommodate MaxFrameBytes+1 (%d)", hostWriterNormalMaxBytes, pluginapi.MaxFrameBytes+1)
+	}
+	if hostWriterMaxBytes-hostWriterNormalMaxBytes != hostWriterReservedBytes {
+		t.Fatalf("control reserve mismatch: max=%d normal=%d reserved=%d", hostWriterMaxBytes, hostWriterNormalMaxBytes, hostWriterReservedBytes)
+	}
+
+	entered := make(chan struct{})
+	var enterOnce sync.Once
+	bw := &blockingHostWriteCloser{
+		unblock: make(chan struct{}),
+		writes:  make(chan []byte, hostWriterMaxFrames+4),
+	}
+	origWrite := &notifyHostWriteCloser{
+		inner:   bw,
+		onWrite: func() { enterOnce.Do(func() { close(entered) }) },
+	}
+	w := newHostBoundedWriter(origWrite, nil)
+	defer func() {
+		select {
+		case <-bw.unblock:
+		default:
+			close(bw.unblock)
+		}
+		w.close()
+		<-w.done
+	}()
+
+	normalEnv := pluginapi.Envelope{
+		V: pluginapi.ProtocolVersion, Kind: pluginapi.KindNotify, Op: pluginapi.OpCancel,
+		Body: json.RawMessage(`{"requestId":"h:1"}`),
+	}
+	if err := w.enqueue(normalEnv, false); err != nil {
+		t.Fatalf("seed enqueue failed: %v", err)
+	}
+	<-entered
+
+	// 填满普通业务帧上限后，业务帧返回 CodeBusy，但控制帧仍可凭借预留容量入队。
+	for i := 0; i < hostWriterNormalMaxFrames; i++ {
+		if err := w.enqueue(normalEnv, false); err != nil {
+			t.Fatalf("normal enqueue %d failed: %v", i, err)
+		}
+	}
+	assertCode(t, w.enqueue(normalEnv, false), pluginapi.CodeBusy)
+
+	ctrlEnv := pluginapi.Envelope{
+		V: pluginapi.ProtocolVersion, Kind: pluginapi.KindRequest, ID: "h:99", Op: pluginapi.OpPing, TimeoutMs: 1000,
+		Body: json.RawMessage(`{}`),
+	}
+	if err := w.enqueue(ctrlEnv, true); err != nil {
+		t.Fatalf("control frame must not be starved when business queue is full: %v", err)
+	}
+	close(bw.unblock)
+
+	total := hostWriterNormalMaxFrames + 2
+	var last pluginapi.Envelope
+	for i := 0; i < total; i++ {
+		raw := <-bw.writes
+		env, err := pluginapi.DecodeFrame(raw[:len(raw)-1])
+		if err != nil {
+			t.Fatalf("decode frame %d failed: %v", i, err)
+		}
+		last = env
+	}
+	if last.ID != "h:99" {
+		t.Fatalf("expected control frame last in FIFO order, got %+v", last)
+	}
+}
+
+type notifyHostWriteCloser struct {
+	inner   *blockingHostWriteCloser
+	onWrite func()
+}
+
+func (n *notifyHostWriteCloser) Write(p []byte) (int, error) {
+	if n.onWrite != nil {
+		n.onWrite()
+	}
+	return n.inner.Write(p)
+}
+
+func (n *notifyHostWriteCloser) Close() error { return n.inner.Close() }
+
 // 验证四通道多路并发出站 RPC（多路 CallTool + Intercept + InvokeUIRPC + SendUIAction + CallService）
 // 以及单请求精准取消 + tombstone 吸收晚回包，不波及其他在途请求。
 func TestConcurrentFourChannelRPCAndPreciseCancel(t *testing.T) {

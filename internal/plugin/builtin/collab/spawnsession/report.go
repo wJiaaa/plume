@@ -298,59 +298,53 @@ func extractTextFromRawReport(raw json.RawMessage) string {
 	return ""
 }
 
-type sessionMessagesPage struct {
-	Messages []struct {
-		Role    string          `json:"role"`
-		Text    string          `json:"text,omitempty"`
-		Content json.RawMessage `json:"content,omitempty"`
-	} `json:"messages"`
-	Total   int  `json:"total,omitempty"`
-	Limit   int  `json:"limit,omitempty"`
-	Offset  int  `json:"offset,omitempty"`
-	HasMore bool `json:"hasMore,omitempty"`
+type sessionMessageItem struct {
+	Role    string          `json:"role"`
+	Text    string          `json:"text,omitempty"`
+	Content json.RawMessage `json:"content,omitempty"`
 }
 
 func (s *spawnService) readLastAssistantMessage(ctx context.Context, host *pluginsdk.Host, sid string) string {
-	const pageSize = 20
-	page, ok := s.fetchSessionMessagesPage(ctx, host, sid, 0, pageSize)
-	if !ok {
+	if host == nil || strings.TrimSpace(sid) == "" {
 		return ""
 	}
-	// sessions.read/messages 默认按时间正序从头部切片，超过一页时须按 total 定位尾部页，防止截到旧回复。
-	if page.Total > page.Offset+len(page.Messages) {
-		tailOffset := max(page.Total-pageSize, 0)
-		if tailPage, tailOK := s.fetchSessionMessagesPage(ctx, host, sid, tailOffset, pageSize); tailOK {
-			if text := findLastAssistantInPage(tailPage); text != "" {
-				return text
-			}
+	const pageSize = 20
+	offset := 0
+	for {
+		// 直接按 start=tail + view=compact 从尾部向前翻页，避免长会话先读头部再二次定位尾部。
+		page, err := host.Sessions().Messages(ctx, pluginsdk.SessionMessagesRequest{
+			SessionID: sid,
+			Offset:    offset,
+			Limit:     pageSize,
+			Start:     pluginapi.SessionMessagesStartTail,
+			View:      pluginapi.SessionMessagesViewCompact,
+		})
+		if err != nil {
+			return ""
 		}
+		if text := findLastAssistantInPage(page.Messages); text != "" {
+			return text
+		}
+		if !page.HasMore || len(page.Messages) == 0 {
+			return ""
+		}
+		nextOffset := page.NextOffset
+		if nextOffset <= offset {
+			nextOffset = offset + len(page.Messages)
+		}
+		if nextOffset <= offset || (page.Total > 0 && nextOffset >= page.Total) {
+			return ""
+		}
+		offset = nextOffset
 	}
-	return findLastAssistantInPage(page)
 }
 
-func (s *spawnService) fetchSessionMessagesPage(ctx context.Context, host *pluginsdk.Host, sid string, offset, limit int) (sessionMessagesPage, bool) {
-	rawReq, err := json.Marshal(map[string]any{
-		"sessionId": sid,
-		"limit":     limit,
-		"offset":    offset,
-	})
-	if err != nil {
-		return sessionMessagesPage{}, false
-	}
-	res, err := host.Capability(ctx, pluginapi.CapSessionsRead, "messages", "", sid, rawReq)
-	if err != nil {
-		return sessionMessagesPage{}, false
-	}
-	var resp sessionMessagesPage
-	if json.Unmarshal(res.Data, &resp) != nil {
-		return sessionMessagesPage{}, false
-	}
-	return resp, true
-}
-
-func findLastAssistantInPage(resp sessionMessagesPage) string {
-	for i := len(resp.Messages) - 1; i >= 0; i-- {
-		m := resp.Messages[i]
+func findLastAssistantInPage(messages []json.RawMessage) string {
+	for i := len(messages) - 1; i >= 0; i-- {
+		var m sessionMessageItem
+		if json.Unmarshal(messages[i], &m) != nil {
+			continue
+		}
 		if !strings.EqualFold(strings.TrimSpace(m.Role), "assistant") {
 			continue
 		}

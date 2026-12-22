@@ -112,6 +112,16 @@ func (s *sideChatService) buildSideChildContextPatch(
 				Text: "<main-chat-delta>\n" + delta.Text + "\n</main-chat-delta>",
 			})
 		}
+	} else {
+		// 因为静默吞错会让侧聊模型误判主会话无更新，所以失败时不推进水位，显式注入降级提示。
+		sections = append(sections, promptSection{
+			ID: sectionDeltaID,
+			Text: "<main-chat-delta>\n" +
+				"[Automatic <main-chat-delta> sync failed: " + strings.TrimSpace(err.Error()) + "]\n" +
+				"Main-chat updates since your last turn could not be fetched automatically. " +
+				"Call `read_main_chat` if you need main-chat context, or inform the user that automatic sync failed.\n" +
+				"</main-chat-delta>",
+		})
 	}
 
 	if s.isParentPlanReadOnly(ctx, host, parentID) {

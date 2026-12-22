@@ -1,5 +1,4 @@
 // codec.go 提供受控能力网关通用的严格载荷编解码、错误映射、标识符安全校验、通用分页与脱敏原语。
-// 注意：不修改 router.go 内既有私有 decodePayload 语义，保障 capimpl 工作区 4 MiB 写入等调用方兼容。
 package capimpl
 
 import (
@@ -28,7 +27,7 @@ func DecodePayload(raw json.RawMessage, dst any) error {
 	return DecodePayloadMax(raw, dst, pluginapi.MaxPayloadBytes)
 }
 
-// DecodePayloadMax 校验并解码带自定义字节上限的 JSON 对象载荷（用于大体积媒体保存等场景）。
+// DecodePayloadMax 校验并解码带自定义字节上限的 JSON 对象载荷（用于工作区写入、存储写入、网络代理与大体积媒体保存等场景）。
 func DecodePayloadMax(raw json.RawMessage, dst any, maxBytes int) error {
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {

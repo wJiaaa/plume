@@ -243,8 +243,12 @@ func (r *Router) persistedPullRequestHosts() []string {
 
 func (r *Router) handleNetFetch(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 	var in fetchRequest
-	if err := decodePayload(req.Payload, &in); err != nil {
+	// 因为合法 4 MiB HTTP 请求体经 JSON 转义后可能膨胀超 4 MiB，所以解码入口放宽至数据面硬顶，由下方 len(in.Body) 精确把关。
+	if err := DecodePayloadMax(req.Payload, &in, pluginapi.MaxCapabilityDataBytes); err != nil {
 		return nil, err
+	}
+	if int64(len(in.Body)) > defaultMaxFetchBytes {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "fetch request body exceeds 4 MiB limit")
 	}
 	if strings.EqualFold(strings.TrimSpace(req.Action), "read_chunk") {
 		return r.handleNetFetchReadChunk(req.Caller.PluginID, in)

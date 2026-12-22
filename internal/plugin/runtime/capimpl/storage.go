@@ -35,7 +35,7 @@ func (r *Router) handleSettings(_ context.Context, req capgate.Request) (json.Ra
 		return nil, err
 	}
 	var in kvPayload
-	if err := decodePayload(req.Payload, &in); err != nil {
+	if err := DecodePayloadMax(req.Payload, &in, pluginapi.MaxCapabilityDataBytes); err != nil {
 		return nil, err
 	}
 	action := strings.ToLower(strings.TrimSpace(req.Action))
@@ -71,7 +71,7 @@ func (r *Router) handleStore(_ context.Context, req capgate.Request) (json.RawMe
 		return nil, err
 	}
 	var in kvPayload
-	if err := decodePayload(req.Payload, &in); err != nil {
+	if err := DecodePayloadMax(req.Payload, &in, pluginapi.MaxCapabilityDataBytes); err != nil {
 		return nil, err
 	}
 	action, err := normalizeKVAction(req.Action, req.Capability == pluginapi.CapStoreRead, in)
@@ -83,7 +83,7 @@ func (r *Router) handleStore(_ context.Context, req capgate.Request) (json.RawMe
 
 func (r *Router) handleSessionStore(_ context.Context, req capgate.Request) (json.RawMessage, error) {
 	var in kvPayload
-	if err := decodePayload(req.Payload, &in); err != nil {
+	if err := DecodePayloadMax(req.Payload, &in, pluginapi.MaxCapabilityDataBytes); err != nil {
 		return nil, err
 	}
 	sessionID := firstNonEmpty(req.SessionID, in.SessionID)
@@ -244,7 +244,7 @@ func (r *Router) handleSecretsSeal(_ context.Context, req capgate.Request) (json
 	var in struct {
 		Plaintext string `json:"plaintext"`
 	}
-	if err := decodePayload(req.Payload, &in); err != nil {
+	if err := DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	sealed, err := r.vault.PluginSecrets(req.Caller.PluginID).Seal(in.Plaintext)
@@ -264,7 +264,7 @@ func (r *Router) handleSecretsUnseal(_ context.Context, req capgate.Request) (js
 	var in struct {
 		Sealed string `json:"sealed"`
 	}
-	if err := decodePayload(req.Payload, &in); err != nil {
+	if err := DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(in.Sealed) == "" {

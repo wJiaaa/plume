@@ -156,13 +156,27 @@ func (h *sessionHandler) readList(ctx context.Context, req capgate.Request) (jso
 		filtered = append(filtered, s)
 	}
 	total := len(filtered)
-	page := capimpl.SlicePage(filtered, offset, limit)
+	page := make([]json.RawMessage, 0, min(limit, max(0, total-offset)))
+	usedBytes := sessMessagesHeaderReserve
+	for i := offset; i < total && len(page) < limit; i++ {
+		item, mErr := json.Marshal(filtered[i])
+		if mErr != nil {
+			return nil, pluginapi.NewError(pluginapi.CodeHandlerError, "failed to encode session summary")
+		}
+		if len(page) > 0 && usedBytes+len(item)+1 > sessMessagesPageByteBudget {
+			break
+		}
+		page = append(page, json.RawMessage(item))
+		usedBytes += len(item) + 1
+	}
+	nextOffset := offset + len(page)
 	return capimpl.MarshalJSON(map[string]any{
-		"sessions": page,
-		"total":    total,
-		"limit":    limit,
-		"offset":   offset,
-		"hasMore":  offset+len(page) < total,
+		"sessions":   page,
+		"total":      total,
+		"limit":      limit,
+		"offset":     offset,
+		"nextOffset": nextOffset,
+		"hasMore":    nextOffset < total,
 	})
 }
 
@@ -369,47 +383,6 @@ func clipUtteranceRunes(s string, maxRunes int) string {
 		return "…"
 	}
 	return strings.TrimSpace(string(r[:maxRunes-1])) + "…"
-}
-
-func (h *sessionHandler) readMessages(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-	store, err := h.requireStore()
-	if err != nil {
-		return nil, err
-	}
-	var in struct {
-		SessionID *string `json:"sessionId,omitempty"`
-		Limit     int     `json:"limit,omitempty"`
-		Offset    int     `json:"offset,omitempty"`
-	}
-	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
-		return nil, err
-	}
-	sid, err := resolveSessionID(in.SessionID, req.SessionID)
-	if err != nil {
-		return nil, err
-	}
-	limit, offset, err := capimpl.ClampPage(in.Limit, in.Offset, sessDefaultMsgLimit, sessMaxMsgLimit)
-	if err != nil {
-		return nil, err
-	}
-	// 先校验会话存在性，避免对不存在会话返回假空消息列表。
-	if _, err := store.Get(ctx, sid); err != nil {
-		return nil, capimpl.MapErr(ctx, err)
-	}
-	msgs, err := store.Messages(ctx, sid)
-	if err != nil {
-		return nil, capimpl.MapErr(ctx, err)
-	}
-	total := len(msgs)
-	page := capimpl.SlicePage(msgs, offset, limit)
-	return capimpl.MarshalJSON(map[string]any{
-		"sessionId": sid,
-		"messages":  page,
-		"total":     total,
-		"limit":     limit,
-		"offset":    offset,
-		"hasMore":   offset+len(page) < total,
-	})
 }
 
 func (h *sessionHandler) readSessionOp(

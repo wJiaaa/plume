@@ -10,13 +10,15 @@ import (
 
 const (
 	hostWriterMaxFrames       = 128
-	hostWriterMaxBytes        = 4 * 1024 * 1024 // 4 MiB（适配 v2 单帧 1 MiB 上限）
 	hostWriterReservedFrames  = 32
 	hostWriterReservedBytes   = 1024 * 1024 // 1 MiB 控制帧预留配额
 	hostWriterNormalMaxFrames = hostWriterMaxFrames - hostWriterReservedFrames
-	hostWriterNormalMaxBytes  = hostWriterMaxBytes - hostWriterReservedBytes
-	hostMaxInboundInflight    = 16
-	hostTombstoneCapacity     = 128
+	// 因为线帧上限由 pluginapi.MaxFrameBytes 单点定义，所以普通业务队列按单帧上限加 4 MiB 冗余派生，
+	// 确保最大 32 MiB 线帧（含 24 MiB 能力数据面与末尾 LF）可稳定入队且不挤占控制帧预留。
+	hostWriterNormalMaxBytes = pluginapi.MaxFrameBytes + 4*1024*1024
+	hostWriterMaxBytes       = hostWriterNormalMaxBytes + hostWriterReservedBytes
+	hostMaxInboundInflight   = 16
+	hostTombstoneCapacity    = 128
 
 	handshakeBudgetMs             = 3000
 	defaultPingBudgetMs           = 2000
@@ -63,7 +65,7 @@ type hostQueuedFrame struct {
 	control bool
 }
 
-// hostBoundedWriter 维护唯一严格 FIFO 写队列（<=128 帧且 <=4 MiB）。
+// hostBoundedWriter 维护唯一严格 FIFO 写队列（<=128 帧，字节上限随 pluginapi.MaxFrameBytes 派生）。
 // 控制帧独享 32 帧 / 1 MiB 预留准入容量，但绝不重排已入队帧的落线发送顺序。
 type hostBoundedWriter struct {
 	out          io.WriteCloser

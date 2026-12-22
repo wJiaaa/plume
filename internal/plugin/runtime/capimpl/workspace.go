@@ -68,7 +68,7 @@ func (r *Router) handleWorkspaceRead(_ context.Context, req capgate.Request) (js
 	var in struct {
 		Path string `json:"path"`
 	}
-	if err := decodePayload(req.Payload, &in); err != nil {
+	if err := DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	action := strings.ToLower(strings.TrimSpace(req.Action))
@@ -108,7 +108,7 @@ func (r *Router) handleWorkspaceFileReadLock(ctx context.Context, req capgate.Re
 	var in struct {
 		Path string `json:"path"`
 	}
-	if err := decodePayload(req.Payload, &in); err != nil {
+	if err := DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	rawPath := strings.TrimSpace(in.Path)
@@ -155,7 +155,8 @@ func (r *Router) handleWorkspaceFileCommit(ctx context.Context, req capgate.Requ
 	}
 	tc := cloneToolContextForRequest(binding.ToolCtx, req.CallID, "")
 	var in FileCommitRequest
-	if err := decodePayload(req.Payload, &in); err != nil {
+	// 因为合法 4 MiB 源码/HTML 经 JSON 转义后可能膨胀超 4 MiB，所以解码入口放宽至数据面硬顶，由下方 len(in.Content) 精确把关。
+	if err := DecodePayloadMax(req.Payload, &in, pluginapi.MaxCapabilityDataBytes); err != nil {
 		return nil, err
 	}
 	rawPath := strings.TrimSpace(in.Path)

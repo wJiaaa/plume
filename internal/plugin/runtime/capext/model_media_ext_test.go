@@ -461,6 +461,15 @@ func TestUsageScanRecordsPaginationAndByteBudget(t *testing.T) {
 			t.Fatalf("record order broken at %d: got id=%d want=%d", i, id, i+1)
 		}
 	}
+
+	// 4. normalizeUsageScanResponse 硬上限与 MaxCapabilityDataBytes 对齐：>256 KiB 合法响应放行，>24 MiB 返回 CodeInvalidResult。
+	mediumBreakdown := fmt.Sprintf(`{"breakdown":{"note":"%s"}}`, strings.Repeat("b", pluginapi.MaxPayloadBytes+4096))
+	if norm, err := normalizeUsageScanResponse(json.RawMessage(mediumBreakdown)); err != nil || len(norm) <= pluginapi.MaxPayloadBytes {
+		t.Fatalf("normalizeUsageScanResponse >256 KiB should pass under 24 MiB cap: len=%d err=%v", len(norm), err)
+	}
+	oversizedBreakdown := fmt.Sprintf(`{"breakdown":{"note":"%s"}}`, strings.Repeat("b", pluginapi.MaxCapabilityDataBytes+1024))
+	_, overErr := normalizeUsageScanResponse(json.RawMessage(oversizedBreakdown))
+	extAssertErrCode(t, overErr, pluginapi.CodeInvalidResult)
 }
 
 func TestMediaRWSaveReadListAndValidation(t *testing.T) {

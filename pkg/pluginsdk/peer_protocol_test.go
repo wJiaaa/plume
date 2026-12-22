@@ -163,6 +163,13 @@ func (b *blockingWriter) Write(p []byte) (int, error) {
 }
 
 func TestBoundedWriterReservesControlCapacity(t *testing.T) {
+	if maxNormalWriterBytes < pluginapi.MaxFrameBytes+1 {
+		t.Fatalf("maxNormalWriterBytes=%d must accommodate MaxFrameBytes+1 (%d)", maxNormalWriterBytes, pluginapi.MaxFrameBytes+1)
+	}
+	if maxWriterBytes-maxNormalWriterBytes != reservedControlBytes {
+		t.Fatalf("control reserve mismatch: max=%d normal=%d reserved=%d", maxWriterBytes, maxNormalWriterBytes, reservedControlBytes)
+	}
+
 	bw := &blockingWriter{
 		entered: make(chan struct{}),
 		unblock: make(chan struct{}),

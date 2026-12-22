@@ -77,7 +77,7 @@ func (r *Router) handleProcessExec(ctx context.Context, req capgate.Request, isE
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid caller pluginId")
 	}
 	var in execRequest
-	if err := decodePayload(req.Payload, &in); err != nil {
+	if err := DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	fullCmd := buildShellCommand(in.Command, in.Args)
@@ -149,7 +149,7 @@ func (r *Router) handleApprovalRequest(ctx context.Context, req capgate.Request)
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid caller pluginId")
 	}
 	var in pluginapi.ApproveRequest
-	if err := decodePayload(req.Payload, &in); err != nil {
+	if err := DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	if err := pluginapi.ValidateApproveRequest(in); err != nil {
@@ -241,7 +241,7 @@ func (r *Router) handleHumanRequest(ctx context.Context, req capgate.Request) (j
 		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "human request channel unavailable")
 	}
 	var in humanReqPayload
-	if err := decodePayload(req.Payload, &in); err != nil {
+	if err := DecodePayload(req.Payload, &in); err != nil {
 		return nil, err
 	}
 	title := firstNonEmpty(in.Title, in.Question)

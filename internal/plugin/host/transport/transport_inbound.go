@@ -191,6 +191,9 @@ func (t *HostTransport) execCapabilityRequest(ctx context.Context, raw json.RawM
 	if len(bytes.TrimSpace(data)) == 0 {
 		data = json.RawMessage(`{}`)
 	}
+	if len(data) > pluginapi.MaxCapabilityDataBytes {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "capability result exceeds 24 MiB limit")
+	}
 	encoded, err := json.Marshal(pluginapi.CapabilityResult{Data: data})
 	if err != nil {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode capability result")

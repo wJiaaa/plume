@@ -166,11 +166,15 @@ func TestV2ConstantsAndSignatureDomain(t *testing.T) {
 	if ManifestSignatureDomainV2 != "plume.plugin.manifest.v2\x00" {
 		t.Fatalf("unexpected signature domain: %q", ManifestSignatureDomainV2)
 	}
-	if MaxFrameBytes != 1024*1024 || MaxManifestBytes != 128*1024 || MaxSigBytes != 1024 ||
-		MaxPayloadBytes != 256*1024 ||
+	if MaxFrameBytes != 32*1024*1024 || MaxManifestBytes != 128*1024 || MaxSigBytes != 1024 ||
+		MaxPayloadBytes != 256*1024 || MaxCapabilityDataBytes != 24*1024*1024 ||
 		MaxUIAssetsTotalBytes != 32*1024*1024 || MaxBinaryBytes != 256*1024*1024 || MaxJSONDepth != 16 ||
 		MaxTimeoutMs != 1800000 {
 		t.Fatal("v2 size/depth/timeout constants do not match specification")
+	}
+	if SessionMessagesStartHead != "head" || SessionMessagesStartTail != "tail" ||
+		SessionMessagesViewFull != "full" || SessionMessagesViewCompact != "compact" {
+		t.Fatal("sessions.read/messages option constants do not match specification")
 	}
 }
 
@@ -677,5 +681,81 @@ func TestDecodeToolCallApprovalScope(t *testing.T) {
 		if tc, err := DecodeToolCall(raw); err != nil || tc.ApprovalScope != scope {
 			t.Fatalf("DecodeToolCall(%s) = %+v, %v", raw, tc, err)
 		}
+	}
+}
+
+func TestCapabilityDataPlaneAndControlPayloadLimits(t *testing.T) {
+	overControl := strings.Repeat("a", MaxPayloadBytes+1024)
+	overCapData := strings.Repeat("b", MaxCapabilityDataBytes+1)
+
+	// capability.request / capability.result 放行 >256 KiB 数据面载荷，并拦截 >24 MiB。
+	reqOK := json.RawMessage(`{"capability":"workspace.file_commit","action":"commit","payload":{"content":"` + overControl + `"}}`)
+	gotReq, err := DecodeCapabilityRequest(reqOK)
+	if err != nil || len(gotReq.Payload) <= MaxPayloadBytes {
+		t.Fatalf("DecodeCapabilityRequest >256 KiB should pass, got len=%d err=%v", len(gotReq.Payload), err)
+	}
+	reqOver := json.RawMessage(`{"capability":"workspace.file_commit","action":"commit","payload":{"content":"` + overCapData + `"}}`)
+	assertPluginErrCode(t, func() error {
+		_, err := DecodeCapabilityRequest(reqOver)
+		return err
+	}, CodeInvalidArgument, "DecodeCapabilityRequest >24 MiB")
+
+	resOK := json.RawMessage(`{"data":{"content":"` + overControl + `"}}`)
+	gotRes, err := DecodeCapabilityResult(resOK)
+	if err != nil || len(gotRes.Data) <= MaxPayloadBytes {
+		t.Fatalf("DecodeCapabilityResult >256 KiB should pass, got len=%d err=%v", len(gotRes.Data), err)
+	}
+	resOver := json.RawMessage(`{"data":{"content":"` + overCapData + `"}}`)
+	assertPluginErrCode(t, func() error {
+		_, err := DecodeCapabilityResult(resOver)
+		return err
+	}, CodeProtocolError, "DecodeCapabilityResult >24 MiB")
+
+	// 控制面/工具/钩子/UI 通道维持 256 KiB 硬上限。
+	assertPluginErrCode(t, func() error {
+		_, err := DecodeToolCall(json.RawMessage(`{"callId":"h:1","tool":"echo","input":{"text":"` + overControl + `"}}`))
+		return err
+	}, CodeInvalidArgument, "DecodeToolCall >256 KiB")
+	assertPluginErrCode(t, func() error {
+		_, err := DecodeToolResult(json.RawMessage(`{"output":{"text":"` + overControl + `"}}`))
+		return err
+	}, CodeInvalidResult, "DecodeToolResult >256 KiB")
+	assertPluginErrCode(t, func() error {
+		_, err := DecodeHookEvent(json.RawMessage(`{"name":"session.opened","eventId":"ev-1","sessionId":"s-1","payload":{"text":"` + overControl + `"}}`))
+		return err
+	}, CodeInvalidArgument, "DecodeHookEvent >256 KiB")
+	assertPluginErrCode(t, func() error {
+		_, err := DecodeHookInterceptRequest(json.RawMessage(`{"hook":"tool.execute","phase":"before","payload":{"text":"` + overControl + `"}}`))
+		return err
+	}, CodeInvalidArgument, "DecodeHookInterceptRequest >256 KiB")
+	assertPluginErrCode(t, func() error {
+		_, err := DecodeUIPublishBody(json.RawMessage(`{"surfaceId":"surf-1","event":"refresh","payload":{"text":"` + overControl + `"}}`))
+		return err
+	}, CodeInvalidArgument, "DecodeUIPublishBody >256 KiB")
+	assertPluginErrCode(t, func() error {
+		_, err := DecodeUIMountRequest(json.RawMessage(`{"surfaceId":"surf-1","slotId":"main","kind":"panel","context":{"text":"` + overControl + `"}}`))
+		return err
+	}, CodeInvalidArgument, "DecodeUIMountRequest >256 KiB")
+
+	// 超出 32 MiB 线帧上限时错误文案同步体现 32 MiB。
+	oversizedBody := json.RawMessage(`{"x":"` + strings.Repeat("c", MaxFrameBytes) + `"}`)
+	_, encErr := EncodeFrame(Envelope{V: ProtocolVersion, Kind: KindNotify, Op: OpCancel, Body: oversizedBody})
+	var encPErr *Error
+	if !errors.As(encErr, &encPErr) || encPErr.Code != CodeProtocolError || !strings.Contains(encPErr.Message, "32 MiB") {
+		t.Fatalf("EncodeFrame >32 MiB expected protocol_error mentioning 32 MiB, got %v", encErr)
+	}
+	_, decErr := DecodeFrame([]byte(`{"v":2,"kind":"notify","op":"cancel","body":` + string(oversizedBody) + `}`))
+	var decPErr *Error
+	if !errors.As(decErr, &decPErr) || decPErr.Code != CodeProtocolError || !strings.Contains(decPErr.Message, "32 MiB") {
+		t.Fatalf("DecodeFrame >32 MiB expected protocol_error mentioning 32 MiB, got %v", decErr)
+	}
+}
+
+func assertPluginErrCode(t *testing.T, fn func() error, want Code, label string) {
+	t.Helper()
+	err := fn()
+	var perr *Error
+	if !errors.As(err, &perr) || perr.Code != want {
+		t.Fatalf("%s: expected error code %q, got %T %v", label, want, err, err)
 	}
 }

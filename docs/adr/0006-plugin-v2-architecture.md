@@ -58,7 +58,7 @@ ADR-0002 建立的双模块隔离与三道安全防线为 Plume 原生桌面端�
    - **市场轨道（`OriginMarket`）**：强制校验 `manifest.sig`（签名域 `plume.plugin.manifest.v2\x00` + `manifest.json` 原始字节），生产发版通过受控构建注入正式离线 Ed25519 公钥，严格禁止测试公钥与吊销复活。
    - **本地与开发路径轨道（`OriginLocal` `<DataDir>/local-plugins`、`OriginEnvPath` `PLUME_PLUGIN_PATHS`）**：提供 `manifest.sig` 时走严格 Ed25519 验签（坏签绝不回退）；无签名时在完成 v2 清单解析、防软链与产物/UI 资产 SHA-256 核验后直接默认信任放行并支持无感热更新，不再维护 `trusted-local.json`，仍全程受不可变 staging、受控启动器与能力网关约束。
 2. **四通道有界并发线协议（v2）**：
-   - 保持 `stdin`/`stdout` 单行 UTF-8 JSON 帧，单帧上限提升至 `1 MiB`（单次工具/能力 JSON 载荷 ≤ `256 KiB`、深度 ≤ `16`，大媒体走 `media://` / `artifact://` 引用）。
+   - 保持 `stdin`/`stdout` 单行 UTF-8 JSON 帧，并按通道职责分级：单帧上限 `32 MiB`、受控能力数据通道（`capability.request` / `capability.result`）上限 `24 MiB`，控制面/工具/Hook/UI 渲染载荷继续严守 `256 KiB`、深度 ≤ `16`（超限大媒体走 `media://` / `artifact://` 引用）。
    - 彻底移除单并发槽，改为四条独立配额通道（控制、工具、同步钩子、界面与事件），双向对称限流，保留精准 `cancel` 与 128 条 tombstone 吸收。
    - 保留 16 个核心错误码并新增 `dependency_missing`（不可重试）与 `quota_exceeded`（可重试），共 18 个稳定错误码。
 3. **能力网关、六大洋葱拦截钩子与服务拓扑**：

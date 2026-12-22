@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
 	"github.com/wJiaaa/plume/pkg/pluginsdk/plugintest"
 )
 
@@ -784,11 +785,18 @@ func TestReportBackLongHistoryOver20MessagesTailExtraction(t *testing.T) {
 		}
 	})
 
-	t.Run("messages_fallback_fetches_tail_page_by_total", func(t *testing.T) {
+	t.Run("messages_fallback_paginates_from_tail", func(t *testing.T) {
+		// 末尾追加 22 条非助手消息，验证 readLastAssistantMessage 经 start="tail" + nextOffset 向前翻两页找回最新助手正文。
+		pagedMsgs := make([]map[string]any, 0, len(allMsgs)+22)
+		pagedMsgs = append(pagedMsgs, allMsgs...)
+		for range 22 {
+			pagedMsgs = append(pagedMsgs, map[string]any{"role": "user", "text": "tool result follow-up"})
+		}
+
 		srv, _ := NewServer(pluginapi.Identity{ID: PluginID})
 		var (
-			mu      sync.Mutex
-			offsets []int
+			mu   sync.Mutex
+			reqs []pluginsdk.SessionMessagesRequest
 		)
 		sentCh := make(chan sentReportBackReq, 2)
 
@@ -797,26 +805,33 @@ func TestReportBackLongHistoryOver20MessagesTailExtraction(t *testing.T) {
 			plugintest.WithSessionID("sess-page-origin"),
 			plugintest.WithCapabilityHandler(pluginapi.CapSessionsRead, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
 				if req.Action == "messages" {
-					var in struct {
-						Limit  int `json:"limit"`
-						Offset int `json:"offset"`
-					}
+					var in pluginsdk.SessionMessagesRequest
 					_ = json.Unmarshal(req.Payload, &in)
 					mu.Lock()
-					offsets = append(offsets, in.Offset)
+					reqs = append(reqs, in)
 					mu.Unlock()
 					limit := in.Limit
 					if limit <= 0 {
 						limit = 20
 					}
-					start := min(max(in.Offset, 0), len(allMsgs))
-					end := min(start+limit, len(allMsgs))
+					offset := max(in.Offset, 0)
+					var begin, end int
+					if in.Start == pluginapi.SessionMessagesStartTail {
+						end = max(len(pagedMsgs)-offset, 0)
+						begin = max(end-limit, 0)
+					} else {
+						begin = min(offset, len(pagedMsgs))
+						end = min(begin+limit, len(pagedMsgs))
+					}
+					slice := pagedMsgs[begin:end]
+					nextOffset := offset + len(slice)
 					raw, _ := json.Marshal(map[string]any{
-						"messages": allMsgs[start:end],
-						"total":    len(allMsgs),
-						"limit":    limit,
-						"offset":   start,
-						"hasMore":  end < len(allMsgs),
+						"messages":   slice,
+						"total":      len(pagedMsgs),
+						"limit":      limit,
+						"offset":     offset,
+						"nextOffset": nextOffset,
+						"hasMore":    nextOffset < len(pagedMsgs),
 					})
 					return pluginapi.CapabilityResult{Data: raw}, nil
 				}
@@ -867,8 +882,16 @@ func TestReportBackLongHistoryOver20MessagesTailExtraction(t *testing.T) {
 
 		mu.Lock()
 		defer mu.Unlock()
-		if len(offsets) < 2 || offsets[0] != 0 || offsets[1] != len(allMsgs)-20 {
-			t.Fatalf("expected second messages fetch at tail offset %d, got offsets=%v", len(allMsgs)-20, offsets)
+		if len(reqs) != 2 {
+			t.Fatalf("expected 2 backward tail fetches via nextOffset, got %d: %+v", len(reqs), reqs)
+		}
+		for i, r := range reqs {
+			if r.Start != pluginapi.SessionMessagesStartTail || r.View != pluginapi.SessionMessagesViewCompact || r.Limit != 20 {
+				t.Fatalf("req[%d] expected start=tail view=compact limit=20, got %+v", i, r)
+			}
+		}
+		if reqs[0].Offset != 0 || reqs[1].Offset != 20 {
+			t.Fatalf("expected offsets [0, 20] advancing via nextOffset, got [%d, %d]", reqs[0].Offset, reqs[1].Offset)
 		}
 	})
 }

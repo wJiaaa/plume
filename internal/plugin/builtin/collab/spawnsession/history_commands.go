@@ -14,10 +14,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 )
 
-const (
-	historyPageLimit = 200
-	historyMaxPages  = 25
-)
+const historyPageLimit = 200
 
 type historyMsgBlock struct {
 	Type      string          `json:"type"`
@@ -34,12 +31,6 @@ type historyMsgItem struct {
 	Synthetic bool            `json:"synthetic,omitempty"`
 	CreatedAt int64           `json:"createdAt,omitempty"`
 	Content   json.RawMessage `json:"content,omitempty"`
-}
-
-type historyMessagesPage struct {
-	Messages []historyMsgItem `json:"messages"`
-	Total    int              `json:"total,omitempty"`
-	HasMore  bool             `json:"hasMore,omitempty"`
 }
 
 type listedSessionEntry struct {
@@ -309,29 +300,31 @@ func (s *spawnService) fetchAllHistoryMessages(ctx context.Context, host *plugin
 		return nil
 	}
 	var all []historyMsgItem
-	offset := 0
-	for page := 0; page < historyMaxPages; page++ {
-		rawReq, err := json.Marshal(map[string]any{
-			"sessionId": sid,
-			"limit":     historyPageLimit,
-			"offset":    offset,
+	for offset := 0; ; {
+		page, err := host.Sessions().Messages(ctx, pluginsdk.SessionMessagesRequest{
+			SessionID: sid,
+			Offset:    offset,
+			Limit:     historyPageLimit,
+			View:      pluginapi.SessionMessagesViewFull,
 		})
-		if err != nil {
+		if err != nil || len(page.Messages) == 0 {
 			break
 		}
-		res, err := host.Capability(ctx, pluginapi.CapSessionsRead, "messages", "", sid, rawReq)
-		if err != nil {
+		for _, raw := range page.Messages {
+			var item historyMsgItem
+			if json.Unmarshal(raw, &item) == nil {
+				all = append(all, item)
+			}
+		}
+		if !page.HasMore {
 			break
 		}
-		var out historyMessagesPage
-		if json.Unmarshal(res.Data, &out) != nil || len(out.Messages) == 0 {
+		nextOffset := max(page.NextOffset, offset+len(page.Messages))
+		// 仅当游标实际推进且未触及声明总数时继续翻页，防止异常宿主死循环。
+		if nextOffset <= offset || (page.Total > 0 && nextOffset >= page.Total) {
 			break
 		}
-		all = append(all, out.Messages...)
-		if !out.HasMore {
-			break
-		}
-		offset += len(out.Messages)
+		offset = nextOffset
 	}
 	return all
 }

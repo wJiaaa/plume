@@ -304,8 +304,43 @@ func readFileAndStamp(abs string) (string, FileStamp, error) {
 }
 
 func computeFileStamp(abs string) (FileStamp, error) {
-	_, stamp, err := readFileAndStamp(abs)
-	return stamp, err
+	info, err := os.Lstat(abs)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return FileStamp{Path: abs, Exists: false}, nil
+		}
+		return FileStamp{}, pluginapi.NewError(pluginapi.CodeHandlerError, "stat file failed: "+err.Error())
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		return FileStamp{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "refusing symlink target")
+	}
+	if info.IsDir() || !info.Mode().IsRegular() {
+		return FileStamp{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "path is not a regular file")
+	}
+	// 因为 file_commit 允许写入最大 4 MiB 文件，所以写前/写后 CAS 戳校验须按写上限流式哈希，避免 >2 MiB 文件落盘后报错。
+	if info.Size() > int64(maxWorkspaceWriteBytes) {
+		return FileStamp{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "file exceeds 4 MiB write limit")
+	}
+	f, err := os.Open(abs)
+	if err != nil {
+		return FileStamp{}, pluginapi.NewError(pluginapi.CodeHandlerError, "open file failed: "+err.Error())
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(f, int64(maxWorkspaceWriteBytes)+1))
+	if err != nil {
+		return FileStamp{}, pluginapi.NewError(pluginapi.CodeHandlerError, "read file failed: "+err.Error())
+	}
+	if n > int64(maxWorkspaceWriteBytes) {
+		return FileStamp{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "file exceeds 4 MiB write limit")
+	}
+	return FileStamp{
+		Path:          abs,
+		Exists:        true,
+		MtimeUnixNano: info.ModTime().UnixNano(),
+		Size:          n,
+		SHA256:        hex.EncodeToString(h.Sum(nil)),
+	}, nil
 }
 
 func verifyCommitStamp(scopeCWD string, cur FileStamp, expected *FileStamp, create bool) bool {

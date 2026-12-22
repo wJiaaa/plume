@@ -3,7 +3,6 @@
 package capimpl
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -315,17 +314,6 @@ func lockByKey(shards *[keyLockShards]sync.Mutex, key string) func() {
 	mu := &shards[h.Sum32()%keyLockShards]
 	mu.Lock()
 	return mu.Unlock
-}
-
-func decodePayload(raw json.RawMessage, dst any) error {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		trimmed = []byte("{}")
-	}
-	if err := json.Unmarshal(trimmed, dst); err != nil {
-		return pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid capability payload: "+err.Error())
-	}
-	return nil
 }
 
 func firstNonEmpty(vals ...string) string {

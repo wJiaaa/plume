@@ -33,8 +33,12 @@ func (r *Router) handleScratchWrite(_ context.Context, req capgate.Request) (jso
 		Path    string `json:"path"`
 		Content string `json:"content"`
 	}
-	if err := decodePayload(req.Payload, &in); err != nil {
+	// 因为合法 4 MiB 文本经 JSON 转义后可能膨胀超 4 MiB，所以解码入口放宽至数据面硬顶，由下方 len(in.Content) 精确把关。
+	if err := DecodePayloadMax(req.Payload, &in, pluginapi.MaxCapabilityDataBytes); err != nil {
 		return nil, err
+	}
+	if len(in.Content) > int(maxWorkspaceWriteBytes) {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "scratch.write content exceeds 4 MiB limit")
 	}
 	rel := strings.TrimLeft(strings.TrimPrefix(firstNonEmpty(in.Name, in.Path), "scratch://"), "/")
 	if rel == "" {
@@ -100,8 +104,12 @@ func (r *Router) handleArtifactSpill(_ context.Context, req capgate.Request) (js
 		Content  string `json:"content"`
 		MimeType string `json:"mimeType"`
 	}
-	if err := decodePayload(req.Payload, &in); err != nil {
+	// 因为合法 4 MiB 文本经 JSON 转义后可能膨胀超 4 MiB，所以解码入口放宽至数据面硬顶，由下方 len(in.Content) 精确把关。
+	if err := DecodePayloadMax(req.Payload, &in, pluginapi.MaxCapabilityDataBytes); err != nil {
 		return nil, err
+	}
+	if len(in.Content) > int(maxWorkspaceWriteBytes) {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "artifact.spill content exceeds 4 MiB limit")
 	}
 	toolLabel := firstNonEmpty(in.Tool, in.Name, req.Caller.PluginID)
 	if toolLabel == "" && in.Content == "" {

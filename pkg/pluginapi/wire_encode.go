@@ -301,7 +301,7 @@ func EncodeFrame(env Envelope) ([]byte, error) {
 	}
 	if len(env.Body) > 0 {
 		if len(env.Body) > MaxFrameBytes {
-			return nil, NewError(CodeProtocolError, "envelope body exceeds 1 MiB limit")
+			return nil, NewError(CodeProtocolError, "envelope body exceeds 32 MiB limit")
 		}
 		node, err := strictjson.Parse(env.Body, MaxJSONDepth-1)
 		if err != nil {
@@ -321,7 +321,7 @@ func EncodeFrame(env Envelope) ([]byte, error) {
 		return nil, NewError(CodeProtocolError, "failed to encode envelope")
 	}
 	if len(raw) > MaxFrameBytes {
-		return nil, NewError(CodeProtocolError, "encoded frame exceeds 1 MiB limit")
+		return nil, NewError(CodeProtocolError, "encoded frame exceeds 32 MiB limit")
 	}
 	if bytes.IndexByte(raw, '\n') >= 0 || bytes.IndexByte(raw, '\r') >= 0 || !utf8.Valid(raw) {
 		return nil, NewError(CodeProtocolError, "encoded frame is not a valid single-line UTF-8 frame")

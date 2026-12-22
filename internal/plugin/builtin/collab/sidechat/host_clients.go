@@ -191,34 +191,68 @@ func fetchSessionMessages(ctx context.Context, host *pluginsdk.Host, sessionID s
 	if sid == "" {
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sessionId is required")
 	}
+	if host == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
 	var all []chatMessage
 	offset := 0
 	for {
-		var resp struct {
-			Messages []chatMessage `json:"messages"`
-			Total    int           `json:"total,omitempty"`
-			HasMore  bool          `json:"hasMore"`
-		}
-		err := callHostJSON(ctx, host, pluginapi.CapSessionsRead, "messages", "", sid, map[string]any{
-			"sessionId": sid,
-			"offset":    offset,
-			"limit":     maxMessagesPerReq,
-		}, &resp)
+		var page pluginsdk.SessionMessagesPage
+		err := pluginsdk.RetryQuota(ctx, func() error {
+			var callErr error
+			page, callErr = host.Sessions().Messages(ctx, pluginsdk.SessionMessagesRequest{
+				SessionID: sid,
+				Offset:    offset,
+				Limit:     maxMessagesPerReq,
+				View:      pluginapi.SessionMessagesViewCompact,
+			})
+			return callErr
+		})
 		if err != nil {
 			return nil, err
 		}
-		all = append(all, resp.Messages...)
-		if !resp.HasMore || len(resp.Messages) == 0 {
-			break
+		for _, raw := range page.Messages {
+			var msg chatMessage
+			if uErr := json.Unmarshal(raw, &msg); uErr != nil {
+				return nil, pluginapi.NewError(pluginapi.CodeProtocolError, "failed to decode session message")
+			}
+			all = append(all, msg)
 		}
-		nextOffset := offset + len(resp.Messages)
-		// 仅当 offset 实际推进且未触及声明总数时继续翻页，突破固定页数上限并防止异常宿主死循环。
-		if nextOffset <= offset || (resp.Total > 0 && nextOffset >= resp.Total) {
+		nextOffset := page.NextOffset
+		if nextOffset <= offset {
+			nextOffset = offset + len(page.Messages)
+		}
+		// 仅当游标实际推进且未触及声明总数时继续翻页，突破固定页数上限并防止异常宿主死循环。
+		if !page.HasMore || len(page.Messages) == 0 || nextOffset <= offset || (page.Total > 0 && nextOffset >= page.Total) {
 			break
 		}
 		offset = nextOffset
 	}
 	return all, nil
+}
+
+func fetchSessionHasAnyMessage(ctx context.Context, host *pluginsdk.Host, sessionID string) (bool, error) {
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return false, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sessionId is required")
+	}
+	if host == nil {
+		return false, pluginapi.NewError(pluginapi.CodeProcessExited, "host transport is not initialized")
+	}
+	var page pluginsdk.SessionMessagesPage
+	err := pluginsdk.RetryQuota(ctx, func() error {
+		var callErr error
+		page, callErr = host.Sessions().Messages(ctx, pluginsdk.SessionMessagesRequest{
+			SessionID: sid,
+			Limit:     1,
+			View:      pluginapi.SessionMessagesViewCompact,
+		})
+		return callErr
+	})
+	if err != nil {
+		return false, err
+	}
+	return len(page.Messages) > 0 || page.Total > 0, nil
 }
 
 func fetchPendingApprovalsCount(ctx context.Context, host *pluginsdk.Host, sessionID string) int {

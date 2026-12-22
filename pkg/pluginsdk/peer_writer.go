@@ -14,12 +14,14 @@ import (
 )
 
 const (
-	maxWriterFrames               = 1024
-	maxWriterBytes                = 8 * 1024 * 1024 // 8 MiB
-	reservedControlFrames         = 32
-	reservedControlBytes          = 1024 * 1024 // 1 MiB
-	maxNormalWriterFrames         = maxWriterFrames - reservedControlFrames
-	maxNormalWriterBytes          = maxWriterBytes - reservedControlBytes
+	maxWriterFrames       = 1024
+	reservedControlFrames = 32
+	reservedControlBytes  = 1024 * 1024 // 1 MiB
+	maxNormalWriterFrames = maxWriterFrames - reservedControlFrames
+	// 因为线帧上限由 pluginapi.MaxFrameBytes 单点定义，所以普通业务队列按单帧上限加 8 MiB 冗余派生，
+	// 确保最大 32 MiB 线帧（含 24 MiB 能力请求与末尾 LF）可稳定入队且不挤占控制帧预留。
+	maxNormalWriterBytes          = pluginapi.MaxFrameBytes + 8*1024*1024
+	maxWriterBytes                = maxNormalWriterBytes + reservedControlBytes
 	defaultWriterBackpressureWait = 2 * time.Second
 	maxOutboundInflight           = 64
 	tombstoneCapacity             = 128
@@ -138,7 +140,7 @@ type queuedFrame struct {
 	flushed chan struct{}
 }
 
-// boundedWriter 是唯一串行写协程，维护严格单一 FIFO（<=1024 帧且 <=8 MiB）。
+// boundedWriter 是唯一串行写协程，维护严格单一 FIFO（<=1024 帧，字节上限随 pluginapi.MaxFrameBytes 派生）。
 // 控制帧享有独立的预留容量预算（32 帧 / 1 MiB），绝不重排已入队帧的落线顺序。
 type boundedWriter struct {
 	out io.Writer
