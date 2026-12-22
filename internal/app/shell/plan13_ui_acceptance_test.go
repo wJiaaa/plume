@@ -50,7 +50,6 @@ var plan13BuiltinContractPluginIDs = []string{
 	"plume.subagents",
 	"plume.pull-requests",
 	"plume.image",
-	"plume.ssh",
 	"plume.browser",
 	"plume.preview",
 	"plume.bots",
@@ -336,9 +335,9 @@ func TestPlan13CmdKAndStartPaneNavigationRegression(t *testing.T) {
 
 	// 1. 验证 Cmd+K 收录纯契约插件独立页与异步缓存的插件命令条目，并在真实命令面板中导航打开画廊页后按 Esc 退出。
 	var galleryEntry *deskoverlays.CmdKEntry
-	var foundSSHPage, foundPluginCmd bool
+	var foundPRPage, foundPluginCmd bool
 	h.applyUntil("Cmd+K 汇总纯契约插件独立页与命令条目", func() bool {
-		galleryEntry, foundSSHPage, foundPluginCmd = nil, false, false
+		galleryEntry, foundPRPage, foundPluginCmd = nil, false, false
 		entries := deskoverlays.CmdKEntries(&h.app.App, &h.app.desktop.overlays, m, "")
 		for i := range entries {
 			e := entries[i]
@@ -346,14 +345,14 @@ func TestPlan13CmdKAndStartPaneNavigationRegression(t *testing.T) {
 				cp := e
 				galleryEntry = &cp
 			}
-			if strings.Contains(e.ID, "plume.ssh:ssh") || e.Title == "SSH" {
-				foundSSHPage = true
+			if strings.Contains(e.ID, "plume.pull-requests:pull-requests") || e.Title == "拉取请求" {
+				foundPRPage = true
 			}
 			if strings.HasPrefix(e.ID, "plugin-ext-cmd:") {
 				foundPluginCmd = true
 			}
 		}
-		return galleryEntry != nil && foundSSHPage && foundPluginCmd
+		return galleryEntry != nil && foundPRPage && foundPluginCmd
 	})
 	if err := h.tester.Click("搜索"); err != nil {
 		t.Fatalf("打开 Cmd+K 失败: %v", err)

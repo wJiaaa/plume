@@ -657,7 +657,6 @@ func buildPlan08CapextDeps(t *testing.T, h *harness, pluginRT *pluginruntime.Run
 			deps.DesktopOps = h.app.screenHost
 			deps.WorktreeOps = h.app.sessions.WorktreeOps(h.store)
 			h.app.collab.BindCapextDeps(deps, h.store)
-			deps.SSHHost = h.app.ssh.EnsureService(h.app.DataDir)
 			deps.WebHost = h.app.web
 			return nil
 		},

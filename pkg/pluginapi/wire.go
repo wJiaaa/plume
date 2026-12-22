@@ -31,42 +31,43 @@ type Op string
 
 // OpHello 等常量定义宿主与插件进程间全部双向线协议操作码（Op）。
 const (
-	OpHello             Op = "hello"
-	OpPing              Op = "ping"
-	OpShutdown          Op = "shutdown"
-	OpCancel            Op = "cancel"
-	OpStateSync         Op = "state.sync"
-	OpToolCall          Op = "tool.call"
-	OpToolProgress      Op = "tool.progress"
-	OpToolsSync         Op = "tools.sync"
-	OpHookEvent         Op = "hook.event"
-	OpHookIntercept     Op = "hook.intercept"
-	OpCapabilityRequest Op = "capability.request"
-	OpCommandList       Op = "command.list"
-	OpCommandExec       Op = "command.exec"
-	OpMentionQuery      Op = "mention.query"
-	OpProviderList      Op = "provider.list"
-	OpProviderSave      Op = "provider.save"
-	OpProviderRemove    Op = "provider.remove"
-	OpProviderFailed    Op = "provider.failed"
-	OpProviderChanged   Op = "provider.changed"
-	OpProviderToken     Op = "provider.token"
-	OpResourceList      Op = "resource.list"
-	OpResourceRead      Op = "resource.read"
-	OpServiceCall       Op = "service.call"
-	OpSessionEvent      Op = "session.event"
-	OpUIMount           Op = "ui.mount"
-	OpUIUnmount         Op = "ui.unmount"
-	OpUIRPC             Op = "ui.rpc"
-	OpUIPublish         Op = "ui.publish"
-	OpUIAction          Op = "ui.action"
-	OpUIHostAction      Op = "ui.host_action"
-	OpEngineModels      Op = "engine.models"
-	OpEngineTurnStart   Op = "engine.turn_start"
-	OpEngineTurnSteer   Op = "engine.turn_steer"
-	OpEngineTurnCancel  Op = "engine.turn_cancel"
-	OpEngineTurnEvent   Op = "engine.turn_event"
-	OpProcessStdioEvent Op = "process.stdio_event"
+	OpHello               Op = "hello"
+	OpPing                Op = "ping"
+	OpShutdown            Op = "shutdown"
+	OpCancel              Op = "cancel"
+	OpStateSync           Op = "state.sync"
+	OpToolCall            Op = "tool.call"
+	OpToolProgress        Op = "tool.progress"
+	OpToolsSync           Op = "tools.sync"
+	OpHookEvent           Op = "hook.event"
+	OpHookIntercept       Op = "hook.intercept"
+	OpCapabilityRequest   Op = "capability.request"
+	OpCommandList         Op = "command.list"
+	OpCommandExec         Op = "command.exec"
+	OpMentionQuery        Op = "mention.query"
+	OpProviderList        Op = "provider.list"
+	OpProviderSave        Op = "provider.save"
+	OpProviderRemove      Op = "provider.remove"
+	OpProviderFailed      Op = "provider.failed"
+	OpProviderChanged     Op = "provider.changed"
+	OpProviderToken       Op = "provider.token"
+	OpResourceList        Op = "resource.list"
+	OpResourceRead        Op = "resource.read"
+	OpServiceCall         Op = "service.call"
+	OpSessionEvent        Op = "session.event"
+	OpUIMount             Op = "ui.mount"
+	OpUIUnmount           Op = "ui.unmount"
+	OpUIRPC               Op = "ui.rpc"
+	OpUIPublish           Op = "ui.publish"
+	OpUIAction            Op = "ui.action"
+	OpUIHostAction        Op = "ui.host_action"
+	OpEngineModels        Op = "engine.models"
+	OpEngineTurnStart     Op = "engine.turn_start"
+	OpEngineTurnSteer     Op = "engine.turn_steer"
+	OpEngineTurnCancel    Op = "engine.turn_cancel"
+	OpEngineTurnEvent     Op = "engine.turn_event"
+	OpProcessStdioEvent   Op = "process.stdio_event"
+	OpTerminalStreamEvent Op = "terminal.stream_event"
 )
 
 // IsNotifyOp 报告 op 是否允许作为 notify 帧发送。
@@ -74,14 +75,14 @@ func IsNotifyOp(op Op) bool {
 	switch op {
 	case OpCancel, OpStateSync, OpToolProgress, OpToolsSync, OpHookEvent,
 		OpProviderChanged, OpSessionEvent, OpUIMount, OpUIUnmount, OpUIPublish,
-		OpEngineTurnCancel, OpEngineTurnEvent, OpProcessStdioEvent:
+		OpEngineTurnCancel, OpEngineTurnEvent, OpProcessStdioEvent, OpTerminalStreamEvent:
 		return true
 	default:
 		return false
 	}
 }
 
-// ValidOp 报告 op 是否属于 v2 线协议冻结的 36 个操作之一。
+// ValidOp 报告 op 是否属于 v2 线协议冻结的 37 个操作之一。
 func ValidOp(op Op) bool {
 	switch op {
 	case OpHello, OpPing, OpShutdown, OpCancel, OpStateSync,
@@ -92,7 +93,7 @@ func ValidOp(op Op) bool {
 		OpResourceList, OpResourceRead, OpServiceCall, OpSessionEvent,
 		OpUIMount, OpUIUnmount, OpUIRPC, OpUIPublish, OpUIAction, OpUIHostAction,
 		OpEngineModels, OpEngineTurnStart, OpEngineTurnSteer,
-		OpEngineTurnCancel, OpEngineTurnEvent, OpProcessStdioEvent:
+		OpEngineTurnCancel, OpEngineTurnEvent, OpProcessStdioEvent, OpTerminalStreamEvent:
 		return true
 	default:
 		return false

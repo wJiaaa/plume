@@ -23,16 +23,14 @@ PLUGINOPS_LEAVES = frozenset({
     "pluginops/capabilities",
     "pluginops/actions",
     "pluginops/collab",
-    "pluginops/ssh",
     "pluginops/web",
 })
 PLUGINOPS_LEAF_PKGS = frozenset(f"plume/internal/app/shell/{rel}" for rel in PLUGINOPS_LEAVES)
-# 实施方案 L001-L017 规定的 17 条 Shell 同域新增有向边（相对 plume/internal/app/shell）。
+# 实施方案规定的 15 条 Shell 同域有向边（相对 plume/internal/app/shell，已清退 pluginops/ssh）。
 PLUGINOPS_REQUIRED_EDGES: tuple[tuple[str, str], ...] = (
     ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/capabilities"),
     ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/actions"),
     ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/collab"),
-    ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/ssh"),
     ("plume/internal/app/shell", "plume/internal/app/shell/pluginops/web"),
     ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/shell/turnhost"),
     ("plume/internal/app/shell/pluginops/capabilities", "plume/internal/app/shell/turnhost/sessionops"),
@@ -42,7 +40,6 @@ PLUGINOPS_REQUIRED_EDGES: tuple[tuple[str, str], ...] = (
     ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/sessionctl"),
     ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/turnctl"),
     ("plume/internal/app/shell/pluginops/collab", "plume/internal/app/shell/turnhost"),
-    ("plume/internal/app/shell/pluginops/ssh", "plume/internal/app/shell/pluginui"),
     ("plume/internal/app/shell/pluginops/web", "plume/internal/app/shell/pluginui"),
     ("plume/internal/app/shell/pluginops/web", "plume/internal/app/shell/turnhost"),
     ("plume/internal/app/shell/pluginops/web", "plume/internal/app/shell/turnhost/sessionops"),
@@ -96,7 +93,6 @@ APPROVED_BUILTIN_CONTRACT_PLUGIN_PKGS: frozenset[str] = frozenset({
     "plume/internal/plugin/builtin/collab/subagents",
     "plume/internal/plugin/builtin/ops/image",
     "plume/internal/plugin/builtin/ops/sessioncards",
-    "plume/internal/plugin/builtin/ops/ssh",
     "plume/internal/plugin/builtin/ops/usage",
     "plume/internal/plugin/builtin/vcs/pullrequests",
     "plume/internal/plugin/builtin/vcs/worktree",
@@ -523,7 +519,6 @@ TIER_B_EXACT_CROSS_DOMAIN_ALLOW: frozenset[tuple[str, str]] = frozenset({
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/spawnsession"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/collab/subagents"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/ops/image"),
-    ("plume/internal/app/shell", "plume/internal/app/pluginviews/ops/ssh"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/ops/usage"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/vcs/pullrequests"),
     ("plume/internal/app/shell", "plume/internal/app/pluginviews/vcs/worktree"),
@@ -534,7 +529,7 @@ TIER_B_EXACT_CROSS_DOMAIN_ALLOW: frozenset[tuple[str, str]] = frozenset({
     ("plume/internal/app/panel/preview", "plume/internal/plugin/builtin/documents"),
 })
 
-# 五个 pluginops/* 叶子的最小跨域目标域集合（严格收窄于根包 app/shell，禁止继承五大垂直业务域全量导入权）。
+# 四个 pluginops/* 叶子的最小跨域目标域集合（严格收窄于根包 app/shell，禁止继承五大垂直业务域全量导入权）。
 PLUGINOPS_ALLOWED_TARGET_DOMAINS: dict[str, frozenset[str]] = {
     "pluginops/capabilities": frozenset({
         "infra",
@@ -562,16 +557,6 @@ PLUGINOPS_ALLOWED_TARGET_DOMAINS: dict[str, frozenset[str]] = {
         "app/state",
         "app/state/*",
     }) | CORE_DOMAINS,
-    "pluginops/ssh": frozenset({
-        "infra",
-        "ui",
-        "core/workspace",
-        "core/session",
-        "core/commands",
-        "pkg:pluginapi",
-        "plugin/runtime",
-        "app/state",
-    }),
     "pluginops/web": frozenset({
         "infra",
         "ui",
@@ -585,7 +570,7 @@ PLUGINOPS_ALLOWED_TARGET_DOMAINS: dict[str, frozenset[str]] = {
     }),
 }
 
-# 五个 pluginops/* 叶子按最小需要放行的精确跨域包白名单（绝不放开整个垂直业务域或全量 builtin）。
+# 四个 pluginops/* 叶子按最小需要放行的精确跨域包白名单（绝不放开整个垂直业务域或全量 builtin）。
 PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW: dict[str, frozenset[str]] = {
     "pluginops/capabilities": frozenset(),
     "pluginops/actions": frozenset({
@@ -612,12 +597,6 @@ PLUGINOPS_EXACT_CROSS_DOMAIN_ALLOW: dict[str, frozenset[str]] = {
         "plume/internal/plugin/builtin/collab/sidechat",
         "plume/internal/plugin/builtin/collab/spawnsession",
         "plume/internal/plugin/builtin/collab/subagents",
-    }),
-    "pluginops/ssh": frozenset({
-        "plume/internal/plugin/builtin/ops/ssh",
-        "plume/internal/app/pluginviews/ops/ssh",
-        "plume/internal/app/state/kit",
-        "plume/internal/app/state/kit/pane",
     }),
     "pluginops/web": frozenset({
         "plume/internal/app/desktop/bridge/web",
@@ -709,7 +688,6 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "procstdio",
         }),
         "capext": frozenset({
-            "capext/sshhost",
             "capext/appearancehost",
             "capext/subsessions",
             "capext/webhost",
@@ -718,7 +696,6 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "capimpl",
             "extproviders",
         }),
-        "capext/sshhost": frozenset(),
         "capext/appearancehost": frozenset({"capimpl"}),
         "capext/subsessions": frozenset({"capimpl"}),
         "capext/webhost": frozenset({"capimpl"}),
@@ -767,7 +744,6 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
             "pluginops/actions",
             "pluginops/capabilities",
             "pluginops/collab",
-            "pluginops/ssh",
             "pluginops/web",
             "pluginui",
             "screenhost",
@@ -779,9 +755,15 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "pluginops/capabilities": frozenset({"turnhost", "turnhost/sessionops"}),
         "pluginops/actions": frozenset({"pluginui", "turnhost", "turnhost/sessionops"}),
         "pluginops/collab": frozenset({"sessionctl", "turnctl", "turnhost"}),
-        "pluginops/ssh": frozenset({"pluginui"}),
         "pluginops/web": frozenset({"pluginui", "turnhost", "turnhost/sessionops"}),
         "pluginui": frozenset({"pluginui/nativeslots", "pluginui/tsxhost"}),
+        "pluginui/tsxhost": frozenset({
+            "pluginui/tsxhost/basic",
+            "pluginui/tsxhost/embedded",
+            "pluginui/tsxhost/form",
+            "pluginui/tsxhost/interaction",
+            "pluginui/tsxhost/media",
+        }),
         "turnctl": frozenset({
             "sessionctl",
             "turnhost",

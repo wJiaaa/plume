@@ -17,7 +17,7 @@ import (
 func TestSidebarEnglishCustomizerActionsAndLocaleSwitch(t *testing.T) {
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
-	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutScheduled, state.SidebarShortcutSSH})
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutScheduled, testSidebarShortcutHosts})
 	h := &Host{PluginSlotsHost: fx.pluginSlotsHost()}
 	rootBuilds := 0
 	tt := ui.NewTester(func() {
@@ -51,7 +51,7 @@ func TestSidebarEnglishCustomizerActionsAndLocaleSwitch(t *testing.T) {
 	if _, ok := tt.AccessByRole(ui.RoleDialog, "Customize sidebar navigation"); !ok {
 		t.Fatalf("英文浮层标题缺失 texts=%v access=%v", tt.Texts(), tt.AccessAll())
 	}
-	for _, removed := range []string{"Move down Scheduled", "Move up SSH"} {
+	for _, removed := range []string{"Move down Scheduled", "Move up Ops Hosts"} {
 		if _, ok := tt.AccessNamed(removed); ok {
 			t.Errorf("重做后浮层不应保留杂乱上下箭头按钮 %q", removed)
 		}
@@ -61,7 +61,7 @@ func TestSidebarEnglishCustomizerActionsAndLocaleSwitch(t *testing.T) {
 			t.Errorf("英文动作读屏名称缺失 %q", name)
 		}
 	}
-	for _, zhTitle := range []string{"定时任务", "画廊", "拉取请求", "SSH 主机"} {
+	for _, zhTitle := range []string{"定时任务", "画廊", "拉取请求", "主机监控"} {
 		if tt.HasText(zhTitle) {
 			t.Errorf("英文模式下侧栏浮层不应残留中文标题 %q: texts=%v", zhTitle, tt.Texts())
 		}
@@ -79,14 +79,14 @@ func TestSidebarEnglishCustomizerActionsAndLocaleSwitch(t *testing.T) {
 	if !tooltipVisible || !tt.HasText("Move to shortcuts Scheduled") {
 		t.Fatalf("英文动作提示缺失 %v", tt.Texts())
 	}
-	// 验证英文浮层内原生指针拖拽将 Scheduled 拖至 SSH Hosts 下方。
+	// 验证英文浮层内原生指针拖拽将 Scheduled 拖至 Ops Hosts 下方。
 	schedRow, ok1 := tt.AccessByRole(ui.RoleListItem, "Scheduled")
-	sshRow, ok2 := tt.AccessByRole(ui.RoleListItem, "SSH Hosts")
+	opsRow, ok2 := tt.AccessByRole(ui.RoleListItem, "Ops Hosts")
 	if !ok1 || !ok2 {
-		t.Fatalf("英文浮层拖拽行缺失：sched=%v ssh=%v", ok1, ok2)
+		t.Fatalf("英文浮层拖拽行缺失：sched=%v ops=%v", ok1, ok2)
 	}
 	p0 := ui.Point{X: schedRow.Bounds.X + 44, Y: schedRow.Bounds.Y + schedRow.Bounds.H/2}
-	p1 := ui.Point{X: sshRow.Bounds.X + 44, Y: sshRow.Bounds.Y + sshRow.Bounds.H - 3}
+	p1 := ui.Point{X: opsRow.Bounds.X + 44, Y: opsRow.Bounds.Y + opsRow.Bounds.H - 3}
 	tt.MoveTo(p0)
 	tt.Press(p0, 0)
 	tt.MoveTo(p1)
@@ -160,7 +160,7 @@ func TestSidebarEnglishOverflowMenusAndCompactDrawer(t *testing.T) {
 		a.Prefs.SetSidebarTopNav([]string{
 			state.SidebarTopNavHome,
 			testSidebarShortcutScheduled,
-			state.SidebarShortcutSSH,
+			testSidebarShortcutHosts,
 			state.SidebarShortcutGallery,
 			state.SidebarShortcutPullRequests,
 			state.SidebarShortcutExtensions,

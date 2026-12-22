@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
@@ -23,8 +24,47 @@ const RolePolicyHookName = "plume.collab.role-policy"
 // RolePolicyStore 以纯 string 键 sync.Map 维护子会话角色工具边界与附加系统提示词（零互斥锁、无 UI 指针键），
 // 配置了数据目录时同步落盘，重启后由 Restore 按会话恢复。
 type RolePolicyStore struct {
-	policies sync.Map        // sessionID(string) -> subsessions.RoleToolPolicy
-	disk     *rolePolicyDisk // 为 nil 时策略只存内存
+	policies          sync.Map // sessionID(string) -> subsessions.RoleToolPolicy
+	assistantPolicies atomic.Pointer[map[string][]string]
+	disk              *rolePolicyDisk // 为 nil 时策略只存内存
+}
+
+// SetAssistantPolicies 原子替换按插件 ID 索引的专属会话禁用内置工具表（源自 manifest.assistantPolicy.denyBuiltinTools）。
+func (s *RolePolicyStore) SetAssistantPolicies(policies map[string][]string) {
+	if s == nil {
+		return
+	}
+	if len(policies) == 0 {
+		s.assistantPolicies.Store(nil)
+		return
+	}
+	cp := make(map[string][]string, len(policies))
+	for pid, list := range policies {
+		key := strings.ToLower(strings.TrimSpace(pid))
+		if key == "" || len(list) == 0 {
+			continue
+		}
+		norm := make([]string, 0, len(list))
+		for _, item := range list {
+			if n := strings.ToLower(strings.TrimSpace(item)); n != "" {
+				norm = append(norm, n)
+			}
+		}
+		if len(norm) > 0 {
+			cp[key] = norm
+		}
+	}
+	s.assistantPolicies.Store(&cp)
+}
+
+func (s *RolePolicyStore) denyBuiltinMap() map[string][]string {
+	if s == nil {
+		return nil
+	}
+	if ptr := s.assistantPolicies.Load(); ptr != nil {
+		return *ptr
+	}
+	return nil
 }
 
 // NewRolePolicyStore 构造只存内存的空角色策略表。
@@ -95,7 +135,7 @@ func (s *RolePolicyStore) WrapToolFilter(base agent.SessionToolFilter, store *se
 		if base != nil && !base(sessionID, t) {
 			return false
 		}
-		if t != nil && !collabOwnerScopedToolAllowed(store, sessionID, t) {
+		if t != nil && !collabOwnerScopedToolAllowed(store, sessionID, t, s.denyBuiltinMap()) {
 			return false
 		}
 		if t == nil {
@@ -170,20 +210,10 @@ func isRestrictedSession(store *session.Store, sessionID string) bool {
 	return err == nil && sum.Restricted
 }
 
-// isLocalHostShellTool 识别本体内置或未标注外部插件来源的本机 Shell 命令工具。
-// 真实内置 bash/monitor/bash_output 的 ToolMeta.Plugin 为 "plume.tools"（Builtin: true），
-// 仅检查 pluginID == "" 会在生产环境漏拦，因此必须同时覆盖 Builtin 与 "plume.tools"。
-func isLocalHostShellTool(meta prompt.ToolMeta, hasMeta bool, pluginID, shortName string) bool {
-	if !slices.Contains([]string{"bash", "powershell", "monitor", "bash_output"}, shortName) {
-		return false
-	}
-	return (hasMeta && meta.Builtin) || pluginID == "" || pluginID == "plume.tools"
-}
-
 // collabOwnerScopedToolAllowed 对专属隐藏会话归属工具执行双向 fail-closed 隔离：
-// 1) plume.side-chat 与 plume.ssh 插件工具仅允许在已证实匹配 Owner 的会话内暴露，Owner 缺失或查库失败默认拒绝；
-// 2) plume.ssh 远端运维会话屏蔽本机 bash/powershell/monitor/bash_output，避免助手绕过 SSH 插件访问本机 Shell。
-func collabOwnerScopedToolAllowed(store *session.Store, sessionID string, t agent.Tool) bool {
+// 1) 声明 sessionScope="plugin_owned" 的工具（以及内置 plume.side-chat）仅在已证实匹配 Owner 的会话内暴露；
+// 2) 对内置工具按 manifest.assistantPolicy.denyBuiltinTools 单向收紧。
+func collabOwnerScopedToolAllowed(store *session.Store, sessionID string, t agent.Tool, denyByOwner map[string][]string) bool {
 	if t == nil {
 		return true
 	}
@@ -198,18 +228,24 @@ func collabOwnerScopedToolAllowed(store *session.Store, sessionID string, t agen
 		pluginID = strings.ToLower(strings.TrimSpace(meta.Plugin))
 	}
 	wantOwner := ""
-	switch {
-	case pluginID == collabsidechat.PluginID || strings.HasPrefix(name, collabsidechat.PluginID+"/"),
-		pluginID == "" && slices.Contains([]string{
-			collabsidechat.ToolReadMainChat,
-			collabsidechat.ToolControlMain,
-			collabsidechat.ToolDispatchTask,
-			collabsidechat.ToolSendToSession,
-		}, shortName):
-		wantOwner = collabsidechat.PluginID
-	case pluginID == "plume.ssh" || strings.HasPrefix(name, "plume.ssh/"),
-		pluginID == "" && slices.Contains([]string{"ssh_sessions", "ssh_connect", "ssh_run"}, shortName):
-		wantOwner = "plume.ssh"
+	if sc, ok := t.(interface{ SessionScope() string }); ok && strings.EqualFold(strings.TrimSpace(sc.SessionScope()), "plugin_owned") {
+		wantOwner = pluginID
+		if wantOwner == "" {
+			if idx := strings.Index(name, "/"); idx > 0 {
+				wantOwner = name[:idx]
+			}
+		}
+	}
+	if wantOwner == "" {
+		if pluginID == collabsidechat.PluginID || strings.HasPrefix(name, collabsidechat.PluginID+"/") ||
+			(pluginID == "" && slices.Contains([]string{
+				collabsidechat.ToolReadMainChat,
+				collabsidechat.ToolControlMain,
+				collabsidechat.ToolDispatchTask,
+				collabsidechat.ToolSendToSession,
+			}, shortName)) {
+			wantOwner = collabsidechat.PluginID
+		}
 	}
 	sid := strings.TrimSpace(sessionID)
 	if wantOwner != "" {
@@ -220,9 +256,15 @@ func collabOwnerScopedToolAllowed(store *session.Store, sessionID string, t agen
 		sum, err := store.Get(context.Background(), sid)
 		return err == nil && strings.EqualFold(strings.TrimSpace(sum.Owner), wantOwner)
 	}
-	if store != nil && sid != "" && isLocalHostShellTool(meta, hasMeta, pluginID, shortName) {
-		if sum, err := store.Get(context.Background(), sid); err == nil && strings.EqualFold(strings.TrimSpace(sum.Owner), "plume.ssh") {
-			return false
+	isBuiltinTool := (hasMeta && meta.Builtin) || pluginID == "" || pluginID == "plume.tools"
+	if store != nil && sid != "" && isBuiltinTool {
+		if sum, err := store.Get(context.Background(), sid); err == nil {
+			owner := strings.ToLower(strings.TrimSpace(sum.Owner))
+			if owner != "" {
+				if denyList := denyByOwner[owner]; len(denyList) > 0 && matchesPolicyToolList(denyList, name, shortName) {
+					return false
+				}
+			}
 		}
 	}
 	return true

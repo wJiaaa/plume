@@ -21,7 +21,7 @@ func TestNativeHostOnlyServesTheViewsOwnSessions(t *testing.T) {
 	a.Models = append(a.Models, state.ComposerModel{Id: "anthropic/opus", ProviderID: "anthropic", ModelID: "opus", Name: "Opus"})
 	a.Sessions = []session.Summary{
 		{ID: "own", Owner: "plume.bots", Model: "openai/gpt-5", UpdatedAt: 7},
-		{ID: "other", Owner: "plume.ssh"},
+		{ID: "other", Owner: "com.example.ops"},
 		{ID: "child", Owner: "plume.bots", ParentSessionID: "own"},
 		{ID: "gone", Owner: "plume.bots", Archived: true},
 	}
@@ -40,7 +40,7 @@ func TestNativeHostOnlyServesTheViewsOwnSessions(t *testing.T) {
 			t.Fatalf("%s 不应读到实时回复：%+v", sid, got)
 		}
 	}
-	if got := h.NativeHost(pluginsurface.View{PluginID: "plume.ssh"}).Session("own"); got.Exists {
+	if got := h.NativeHost(pluginsurface.View{PluginID: "com.example.ops"}).Session("own"); got.Exists {
 		t.Fatal("别的插件不能读这个会话")
 	}
 
@@ -116,7 +116,7 @@ func TestPinSessionModelWritesOnlyTheSession(t *testing.T) {
 // 一轮的工具卡片：不给时间窗时是最后一轮，给了就是开始时间落在窗内的那一轮，窗内没有用户消息时什么都不列。
 func TestNativeHostRendersMarkdownAndTurnTools(t *testing.T) {
 	a, _, _ := newCollabTestState(t, newCollabTestStore(t))
-	a.Sessions = []session.Summary{{ID: "own", Owner: "plume.bots"}, {ID: "other", Owner: "plume.ssh"}}
+	a.Sessions = []session.Summary{{ID: "own", Owner: "plume.bots"}, {ID: "other", Owner: "com.example.ops"}}
 	turn := func(sid string) *state.SessionView {
 		bash := func(id, cmd string) *state.ToolCallEntry {
 			return &state.ToolCallEntry{Id: id, Name: "Bash", Status: "done", Done: true, Input: json.RawMessage(`{"command":"` + cmd + `"}`)}

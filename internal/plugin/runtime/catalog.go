@@ -45,6 +45,7 @@ type PluginEntry struct {
 	Manage           string
 	EnabledOrder     uint64
 	UISlots          []pluginapi.UISlotDecl
+	AssistantPolicy  *pluginapi.AssistantPolicy
 	ServiceConflicts []PluginServiceConflict
 }
 
@@ -226,6 +227,7 @@ func (rt *Runtime) CatalogSnapshot() []PluginEntry {
 			Manage:           string(p.Manage),
 			EnabledOrder:     enabledOrder[p.ID],
 			UISlots:          append([]pluginapi.UISlotDecl(nil), p.UISlots...),
+			AssistantPolicy:  cloneAssistantPolicy(p.AssistantPolicy),
 			ServiceConflicts: conflictsByPlugin[p.ID],
 		})
 	}
@@ -233,6 +235,13 @@ func (rt *Runtime) CatalogSnapshot() []PluginEntry {
 		return nil
 	}
 	return out
+}
+
+func cloneAssistantPolicy(p *pluginapi.AssistantPolicy) *pluginapi.AssistantPolicy {
+	if p == nil {
+		return nil
+	}
+	return &pluginapi.AssistantPolicy{DenyBuiltinTools: append([]string(nil), p.DenyBuiltinTools...)}
 }
 
 func mapExternalStatus(p pluginhost.PluginEntry) (status, reason string) {

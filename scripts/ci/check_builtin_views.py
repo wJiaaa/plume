@@ -71,7 +71,7 @@ RETIRED_GLOBAL_SYMBOLS: tuple[str, ...] = (
     "NativeViewPayloadSeq",
 )
 
-# 13 个内置原生视图叶子包（相对 internal/app/pluginviews；scheduled 已迁声明式大表面）。
+# 12 个内置原生视图叶子包（相对 internal/app/pluginviews；scheduled、ssh 已迁出）。
 EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
     "collab/bots",
     "collab/review",
@@ -82,13 +82,12 @@ EXPECTED_VIEW_LEAVES: tuple[str, ...] = (
     "vcs/worktree",
     "vcs/pullrequests",
     "ops/image",
-    "ops/ssh",
     "ops/usage",
     "web/browser",
     "web/preview",
 )
 
-# 14 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
+# 13 个内置纯契约插件清单（相对 internal/plugin/builtin/<rel>/manifest.go）与插件 ID。
 BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "collab/bots": "plume.bots",
     "collab/review": "plume.review",
@@ -98,7 +97,6 @@ BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "collab/subagents": "plume.subagents",
     "ops/image": "plume.image",
     "ops/sessioncards": "plume.session-status-cards",
-    "ops/ssh": "plume.ssh",
     "ops/usage": "plume.usage",
     "vcs/pullrequests": "plume.pull-requests",
     "vcs/worktree": "plume.worktree",
@@ -106,7 +104,7 @@ BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "web/preview": "plume.preview",
 }
 
-# 全部 28 项内置原生视图静态绑定键（V01–V25 + V15b + Stage 3.5 subagent-delivery + Bots 页面与左栏，V03 scheduled 已迁声明式）。
+# 全部 26 项内置原生视图静态绑定键（V01–V25 + V15b + Stage 3.5 subagent-delivery + Bots 页面与左栏，不含已迁出的 V03 scheduled 与 V19–V20 ssh）。
 EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.worktree", "composer_chip", "worktree_chip"),
     ("plume.worktree", "native_settings", "settings"),
@@ -127,8 +125,6 @@ EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.pull-requests", "native_settings", "settings"),
     ("plume.image", "page", "gallery"),
     ("plume.image", "tool_card", "image-card"),
-    ("plume.ssh", "page", "ssh"),
-    ("plume.ssh", "page_sidebar", "ssh-hosts"),
     ("plume.preview", "tool_card", "preview-card"),
     ("plume.preview", "panel", "preview-panel"),
     ("plume.browser", "panel", "browser-panel"),
@@ -1504,7 +1500,7 @@ def run_self_test() -> int:
         "illegal_import_cross_view",
         lambda r: _write_text(
             r / "internal/app/pluginviews/ops/usage/bad.go",
-            'package usage\nimport _ "plume/internal/app/pluginviews/ops/ssh"\n',
+            'package usage\nimport _ "plume/internal/app/pluginviews/ops/image"\n',
         ),
         expect_ok=False,
         want_substr="app/pluginviews",

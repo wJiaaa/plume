@@ -14,10 +14,10 @@ func TestManagerViewCacheReusesAcrossRemountAndClearsOnLifecycle(t *testing.T) {
 	defer mgr.Close()
 
 	nvCtx := NativeViewContext{
-		PluginID:   "plume.ssh",
+		PluginID:   "plume.ops",
 		Generation: "g1",
-		SlotID:     "ssh",
-		SurfaceID:  "ext:plume.ssh:ssh",
+		SlotID:     "ops",
+		SurfaceID:  "ext:plume.ops:ops",
 		Slot:       pluginapi.UISlotPage,
 		WindowID:   "win-main",
 		Shown:      true,
@@ -30,7 +30,7 @@ func TestManagerViewCacheReusesAcrossRemountAndClearsOnLifecycle(t *testing.T) {
 	if view1.Cache == nil {
 		t.Fatal("Manager 构造的原生视图必须绑定宿主 ViewCache")
 	}
-	view1.Cache.Save("ssh-ws", "cached-snap-v1")
+	view1.Cache.Save("ops-ws", "cached-snap-v1")
 
 	// 模拟切页卸载后再重挂：相同 (PluginID, Generation, WindowID) 必须命中快照。
 	if !mgr.ReleaseNativeViewMount(nvCtx.SurfaceID, seq1, "tab_switch") {
@@ -41,18 +41,18 @@ func TestManagerViewCacheReusesAcrossRemountAndClearsOnLifecycle(t *testing.T) {
 		t.Fatal("重挂原生视图应成功")
 	}
 	view2 := mgr.buildNativeView(nvCtx, seq2, nil, nil)
-	got, found := view2.Cache.Load("ssh-ws")
+	got, found := view2.Cache.Load("ops-ws")
 	if !found || got != "cached-snap-v1" {
 		t.Fatalf("切页重挂后应命中宿主快照缓存，got=%v found=%v", got, found)
 	}
 
 	// 不同窗口与不同代际必须严格隔离，绝不串用。
-	otherWin := mgr.bindViewCache("plume.ssh", "g1", "win-secondary")
-	if _, hit := otherWin.Load("ssh-ws"); hit {
+	otherWin := mgr.bindViewCache("plume.ops", "g1", "win-secondary")
+	if _, hit := otherWin.Load("ops-ws"); hit {
 		t.Fatal("不同 WindowID 不得共享同一快照缓存")
 	}
-	otherGen := mgr.bindViewCache("plume.ssh", "g2", "win-main")
-	if _, hit := otherGen.Load("ssh-ws"); hit {
+	otherGen := mgr.bindViewCache("plume.ops", "g2", "win-main")
+	if _, hit := otherGen.Load("ops-ws"); hit {
 		t.Fatal("不同插件 Generation 不得命中旧代际快照")
 	}
 
@@ -60,12 +60,12 @@ func TestManagerViewCacheReusesAcrossRemountAndClearsOnLifecycle(t *testing.T) {
 	otherPlugin := mgr.bindViewCache("plume.pull-requests", "g1", "win-main")
 	otherPlugin.Save("pr-ws", "pr-snap")
 
-	mgr.ClearNativeMounts("plume.ssh", 0, 0)
-	if _, hit := view2.Cache.Load("ssh-ws"); hit {
+	mgr.ClearNativeMounts("plume.ops", 0, 0)
+	if _, hit := view2.Cache.Load("ops-ws"); hit {
 		t.Fatal("ClearNativeMounts 后必须清空该插件的视图快照缓存")
 	}
 	if val, hit := otherPlugin.Load("pr-ws"); !hit || val != "pr-snap" {
-		t.Fatalf("清理 plume.ssh 不得误伤其他插件快照，got=%v hit=%v", val, hit)
+		t.Fatalf("清理 plume.ops 不得误伤其他插件快照，got=%v hit=%v", val, hit)
 	}
 
 	mgr.UnmountPlugin("plume.pull-requests", UnmountAllMountSeq)

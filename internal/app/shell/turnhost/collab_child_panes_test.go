@@ -42,8 +42,8 @@ func TestCollabVerifyChildOwnershipU09(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sshChildA, err := store.CreateWithOptions(ctx, session.CreateOptions{
-		ParentID: parentA.ID, Owner: "plume.ssh", Title: "SSH A",
+	opsChildA, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		ParentID: parentA.ID, Owner: "com.example.ops", Title: "Ops A",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -78,22 +78,22 @@ func TestCollabVerifyChildOwnershipU09(t *testing.T) {
 	if CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSideChatPluginID, OwnerSessionID: parentA.ID}, subChildA.ID, false) {
 		t.Fatal("plume.side-chat 视图不得挂载 Owner=plume.subagents 的子会话")
 	}
-	if CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSideChatPluginID, OwnerSessionID: parentA.ID}, sshChildA.ID, false) {
-		t.Fatal("plume.side-chat 视图不得挂载 Owner=plume.ssh 的子会话")
+	if CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSideChatPluginID, OwnerSessionID: parentA.ID}, opsChildA.ID, false) {
+		t.Fatal("plume.side-chat 视图不得挂载 Owner=com.example.ops 的子会话")
 	}
 	// 即使 TaskLedger 误登记了冲突 Owner 的会话，plume.subagents 视图也必须拒绝冲突 Owner。
 	_ = rt.Collab.Tasks().Upsert(delivery.TaskRecord{
-		ID: "t-conflict", ParentSessionID: parentA.ID, ChildSessionID: sshChildA.ID,
+		ID: "t-conflict", ParentSessionID: parentA.ID, ChildSessionID: opsChildA.ID,
 		Owner: collabSubagentsPluginID, Origin: delivery.TaskOriginLocal, State: delivery.TaskRunning,
 	})
-	if CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSubagentsPluginID, OwnerSessionID: parentA.ID}, sshChildA.ID, true) {
-		t.Fatal("plume.subagents 必须显式拒绝 Owner=plume.ssh 的冲突会话")
+	if CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSubagentsPluginID, OwnerSessionID: parentA.ID}, opsChildA.ID, true) {
+		t.Fatal("plume.subagents 必须显式拒绝 Owner=com.example.ops 的冲突会话")
 	}
 	if CollabVerifyChildOwnership(a, pluginsurface.View{PluginID: collabSubagentsPluginID, OwnerSessionID: parentA.ID}, sideChildA.ID, true) {
 		t.Fatal("plume.subagents 必须显式拒绝 Owner=plume.side-chat 的冲突会话")
 	}
-	if CollabVerifyChildOwnership(a, pluginsurface.View{OwnerSessionID: parentA.ID}, sshChildA.ID, false) {
-		t.Fatal("无头夹具（PluginID 为空）也必须拒绝显式冲突 Owner（plume.ssh）")
+	if CollabVerifyChildOwnership(a, pluginsurface.View{OwnerSessionID: parentA.ID}, opsChildA.ID, false) {
+		t.Fatal("无头夹具（PluginID 为空）也必须拒绝显式冲突 Owner（com.example.ops）")
 	}
 	if a.SessionListRevision() != revBefore || len(a.Sessions) != 2 || len(a.Views) != 1 {
 		t.Fatalf("拒绝路径绝不可写入 Sessions 或 Views: rev=%d->%d sessions=%d views=%d", revBefore, a.SessionListRevision(), len(a.Sessions), len(a.Views))

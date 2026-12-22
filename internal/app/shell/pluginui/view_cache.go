@@ -482,6 +482,9 @@ func (a *ExternalUIAdapter) ensureTSXHost() *tsxhost.Controller {
 		Locale:         locales.ActiveLocale,
 		UnavailableErr: ErrManagerClosed,
 		Media:          func() tsxhost.MediaBridge { return a.tsxMedia },
+		Interaction:    func() tsxhost.InteractionBridge { return a.tsxInteraction },
+		ChatPane:       func() tsxhost.ChatPaneBridge { return a.tsxChatPane },
+		Terminal:       func() tsxhost.TerminalBridge { return a.tsxTerminal },
 		OnModalStyleChanged: func(_ string) {
 			if a.nativeSlots != nil {
 				a.nativeSlots.RefreshModalStyle()

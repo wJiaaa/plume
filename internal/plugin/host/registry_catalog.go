@@ -257,6 +257,7 @@ func buildBasePluginEntry(cand *trust.DiscoveredPlugin) PluginEntry {
 		Hooks:                   slices.Clone(m.Events),
 		Capabilities:            cloneCapabilityGrants(m.Capabilities),
 		UISlots:                 cloneUISlots(m.UISlots),
+		AssistantPolicy:         cloneAssistantPolicy(m.AssistantPolicy),
 		Observe:                 m.Observe,
 		Manage:                  m.Manage,
 		Interceptors:            slices.Clone(m.Interceptors),
@@ -469,6 +470,7 @@ func cloneCatalog(c Catalog) Catalog {
 		cp.Hooks = slices.Clone(p.Hooks)
 		cp.Capabilities = cloneCapabilityGrants(p.Capabilities)
 		cp.UISlots = cloneUISlots(p.UISlots)
+		cp.AssistantPolicy = cloneAssistantPolicy(p.AssistantPolicy)
 		cp.Interceptors = slices.Clone(p.Interceptors)
 		cp.Commands = slices.Clone(p.Commands)
 		cp.Resources = slices.Clone(p.Resources)
@@ -478,4 +480,11 @@ func cloneCatalog(c Catalog) Catalog {
 		out.Plugins[i] = cp
 	}
 	return out
+}
+
+func cloneAssistantPolicy(p *pluginapi.AssistantPolicy) *pluginapi.AssistantPolicy {
+	if p == nil {
+		return nil
+	}
+	return &pluginapi.AssistantPolicy{DenyBuiltinTools: slices.Clone(p.DenyBuiltinTools)}
 }

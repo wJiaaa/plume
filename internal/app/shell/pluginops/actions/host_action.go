@@ -124,18 +124,11 @@ func (h *Host) handlePickDirectory(ctx context.Context, pluginID, title string) 
 	var picked string
 	if len(paths) > 0 && strings.TrimSpace(paths[0]) != "" {
 		picked = strings.TrimSpace(paths[0])
-		if h.deps.AllowExportDir == nil && h.deps.AuthorizeSSHLocalDir == nil {
+		if h.deps.AllowExportDir == nil {
 			return nil, errors.New("directory authorization unavailable")
 		}
-		if h.deps.AllowExportDir != nil {
-			if err := h.deps.AllowExportDir(pluginID, picked); err != nil {
-				return nil, err
-			}
-		}
-		if h.deps.AuthorizeSSHLocalDir != nil {
-			if err := h.deps.AuthorizeSSHLocalDir(pluginID, picked); err != nil {
-				return nil, err
-			}
+		if err := h.deps.AllowExportDir(pluginID, picked); err != nil {
+			return nil, err
 		}
 	}
 	return MarshalHostActionJSON(map[string]any{

@@ -17,7 +17,11 @@ import (
 	"plume/internal/plugin/host/capgate"
 )
 
-const humanRequestMaxBudget = 30 * time.Minute
+const (
+	humanRequestMaxBudget   = 30 * time.Minute
+	maxHumanRequestMetaByte = 16 * 1024
+	maxHumanRequestMetaDep  = 8
+)
 
 type execRequest struct {
 	Command       string            `json:"command"`
@@ -50,6 +54,7 @@ type humanReqPayload struct {
 	Payload          json.RawMessage `json:"payload,omitempty"`
 	ActionURL        string          `json:"actionUrl,omitempty"`
 	ActionLabel      string          `json:"actionLabel,omitempty"`
+	Meta             json.RawMessage `json:"meta,omitempty"`
 }
 
 type humanRespResult struct {
@@ -261,6 +266,7 @@ func (r *Router) handleHumanRequest(ctx context.Context, req capgate.Request) (j
 	resp, err := tc.AskHuman(askCtx, workflow.HumanRequest{
 		SessionID: firstNonEmpty(tc.SessionID, req.SessionID),
 		CallID:    firstNonEmpty(tc.CallID, req.CallID),
+		ToolName:  strings.TrimSpace(binding.ToolName),
 		Kind:      kind,
 		Title:     title,
 		Payload:   payload,
@@ -311,6 +317,23 @@ func buildHumanRequestPayload(rawReq json.RawMessage, in humanReqPayload, kind w
 		return nil, err
 	}
 	changed := false
+	metaRaw := bytes.TrimSpace(in.Meta)
+	if len(metaRaw) == 0 {
+		if nested, hasNested := obj["meta"]; hasNested {
+			metaRaw = bytes.TrimSpace(nested)
+		}
+	}
+	if len(metaRaw) > 0 && !bytes.Equal(metaRaw, []byte("null")) {
+		normMeta, err := validateHumanRequestMeta(metaRaw)
+		if err != nil {
+			return nil, err
+		}
+		obj["meta"] = normMeta
+		changed = true
+	} else if _, hasNested := obj["meta"]; hasNested {
+		delete(obj, "meta")
+		changed = true
+	}
 	if in.ActionURL != "" {
 		encoded, err := json.Marshal(in.ActionURL)
 		if err != nil {
@@ -387,4 +410,42 @@ func decodeOptionalJSONString(obj map[string]json.RawMessage, key string) (strin
 		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "human.request "+key+" must be a string")
 	}
 	return s, nil
+}
+
+// validateHumanRequestMeta 校验自定义 request_card 透传元数据：必须为 JSON 对象、<= 16 KiB 且嵌套深度 <= 8。
+func validateHumanRequestMeta(raw []byte) (json.RawMessage, error) {
+	if len(raw) > maxHumanRequestMetaByte {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "human.request meta exceeds 16 KiB limit")
+	}
+	var obj map[string]any
+	if err := json.Unmarshal(raw, &obj); err != nil || obj == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "human.request meta must be a JSON object")
+	}
+	if jsonNestDepth(obj) > maxHumanRequestMetaDep {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "human.request meta nesting depth exceeds limit")
+	}
+	return append(json.RawMessage(nil), raw...), nil
+}
+
+func jsonNestDepth(v any) int {
+	switch cur := v.(type) {
+	case map[string]any:
+		best := 1
+		for _, child := range cur {
+			if d := 1 + jsonNestDepth(child); d > best {
+				best = d
+			}
+		}
+		return best
+	case []any:
+		best := 1
+		for _, child := range cur {
+			if d := 1 + jsonNestDepth(child); d > best {
+				best = d
+			}
+		}
+		return best
+	default:
+		return 0
+	}
 }

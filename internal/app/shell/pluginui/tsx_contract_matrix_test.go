@@ -1,5 +1,5 @@
 // tsx_contract_matrix_test.go 零外部目录依赖地遍历 pluginapi.TSXSupportedSlots() 全矩阵，
-// 验证 9 类 TSX 槽位的清单解析、零 WebView 挂载、PlumeHost.info() 注入、实例换代重置与停用清理，
+// 验证 10 类 TSX 槽位的清单解析、零 WebView 挂载、PlumeHost.info() 注入、实例换代重置与停用清理，
 // 并验证 document_viewer 拒绝 TSX 呈现及 builtin code_block 安全回退契约。
 package pluginui
 
@@ -30,8 +30,8 @@ import (
 
 func TestTSXSupportedSlotsContractMatrix(t *testing.T) {
 	supported := pluginapi.TSXSupportedSlots()
-	if len(supported) != 9 {
-		t.Fatalf("expected 9 supported tsx slots, got %d", len(supported))
+	if len(supported) != 10 {
+		t.Fatalf("expected 10 supported tsx slots, got %d", len(supported))
 	}
 
 	tsxSrc := []byte(`
@@ -92,6 +92,16 @@ export default function View() {
 			slotID := "slot-" + strings.ReplaceAll(string(kind), "_", "-")
 			slotDecl := buildMatrixSlotDecl(kind, slotID)
 
+			slots := []pluginapi.UISlotDecl{slotDecl}
+			if kind == pluginapi.UISlotPageSidebar {
+				slots = append([]pluginapi.UISlotDecl{{
+					Kind:         pluginapi.UISlotPage,
+					ID:           "parent-page",
+					Title:        "Parent Page",
+					Presentation: pluginapi.PresentationTSX,
+					Entry:        "ui/Slot.tsx",
+				}}, slots...)
+			}
 			// 1. 清单解析必须接受该 TSX 槽位。
 			manifest := pluginapi.Manifest{
 				ManifestVersion: 2,
@@ -106,7 +116,7 @@ export default function View() {
 				UIAssets: []pluginapi.AssetDigest{
 					{Path: "ui/Slot.tsx", SHA256: sumHex, Size: int64(len(tsxSrc))},
 				},
-				UISlots: []pluginapi.UISlotDecl{slotDecl},
+				UISlots: slots,
 			}
 			rawManifest, err := json.Marshal(manifest)
 			if err != nil {
@@ -393,6 +403,8 @@ func buildMatrixSlotDecl(kind pluginapi.UISlotKind, slotID string) pluginapi.UIS
 		Entry:        "ui/Slot.tsx",
 	}
 	switch kind {
+	case pluginapi.UISlotPageSidebar:
+		decl.PageID = "parent-page"
 	case pluginapi.UISlotToolCard:
 		decl.Tools = []string{"matrix_tool"}
 	case pluginapi.UISlotRequestCard:
@@ -407,6 +419,8 @@ func expectedUISlot(kind pluginapi.UISlotKind) uischema.SlotKind {
 	switch kind {
 	case pluginapi.UISlotPage:
 		return uischema.SlotPage
+	case pluginapi.UISlotPageSidebar:
+		return uischema.SlotPageSidebar
 	case pluginapi.UISlotPanel:
 		return uischema.SlotPanel
 	case pluginapi.UISlotSettings:
@@ -433,6 +447,11 @@ func renderMatrixTSXSlot(adapter *ExternalUIAdapter, kind pluginapi.UISlotKind, 
 	switch kind {
 	case pluginapi.UISlotPage:
 		adapter.BuildRailPage(locales.Messages{}, slotKey, 600, 400)
+		return true
+	case pluginapi.UISlotPageSidebar:
+		adapter.BuildRailPageSidebar(locales.Messages{}, stateplugins.PageSidebarReq{
+			PageID: externalSlotKey(pluginID, "parent-page"),
+		})
 		return true
 	case pluginapi.UISlotPanel:
 		adapter.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{

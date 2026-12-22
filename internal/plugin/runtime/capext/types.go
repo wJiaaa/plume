@@ -21,7 +21,6 @@ import (
 	"plume/internal/infra/storage/atomicfile"
 	"plume/internal/plugin/runtime/capext/appearancehost"
 	"plume/internal/plugin/runtime/capext/media"
-	"plume/internal/plugin/runtime/capext/sshhost"
 	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/capext/webhost"
 	"plume/internal/plugin/runtime/capext/worktree"
@@ -406,7 +405,6 @@ type Deps struct {
 	GitOps                  GitOps
 	ChangesOps              ChangesOps
 	DesktopOps              DesktopOps
-	SSHHost                 *sshhost.Service
 	WebHost                 webhost.WebHost
 	Agents                  EngineLister
 	AuditLog                func(capimpl.AuditEntry)
@@ -436,7 +434,6 @@ func RegisterAll(r *capimpl.Router, deps Deps) {
 	registerProviderDefaultModelHandler(r, deps)
 	registerDesktopHandlers(r, deps)
 	registerWorktreeCollabHandlers(r, deps)
-	registerSSHHandlers(r, deps)
 	webhost.Register(r, webhost.Deps{
 		Host:                    deps.WebHost,
 		RegisterInstanceCleanup: deps.RegisterInstanceCleanup,

@@ -28,10 +28,11 @@ import (
 )
 
 type stubRoleTool struct {
-	name     string
-	pluginID string
-	readOnly bool
-	builtin  bool
+	name         string
+	pluginID     string
+	sessionScope string
+	readOnly     bool
+	builtin      bool
 }
 
 func (s stubRoleTool) Definition() llm.ToolDefinition {
@@ -48,6 +49,10 @@ func (s stubRoleTool) Execute(context.Context, *agent.ToolContext, json.RawMessa
 
 func (s stubRoleTool) Meta() prompt.ToolMeta {
 	return prompt.ToolMeta{Name: s.name, Plugin: s.pluginID, Builtin: s.builtin}
+}
+
+func (s stubRoleTool) SessionScope() string {
+	return s.sessionScope
 }
 
 func newCollabTestStore(t *testing.T) *session.Store {
@@ -171,13 +176,13 @@ func TestRolePolicyStoreOwnerScopedToolsFailClosed(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create sidechat session: %v", err)
 	}
-	sshSess, err := store.CreateWithOptions(ctx, session.CreateOptions{
+	opsSess, err := store.CreateWithOptions(ctx, session.CreateOptions{
 		ParentID: parent.ID,
-		Owner:    "plume.ssh",
-		Title:    "SSH",
+		Owner:    "com.example.ops",
+		Title:    "Ops",
 	})
 	if err != nil {
-		t.Fatalf("create ssh session: %v", err)
+		t.Fatalf("create ops session: %v", err)
 	}
 	subagentSess, err := store.CreateWithOptions(ctx, session.CreateOptions{
 		ParentID: parent.ID,
@@ -188,10 +193,13 @@ func TestRolePolicyStoreOwnerScopedToolsFailClosed(t *testing.T) {
 		t.Fatalf("create subagent session: %v", err)
 	}
 
+	roles.SetAssistantPolicies(map[string][]string{
+		"com.example.ops": {"bash", "powershell", "monitor", "bash_output"},
+	})
 	sideToolByPlugin := stubRoleTool{name: "custom_side", pluginID: collabsidechat.PluginID, readOnly: true}
 	sideToolByShort := stubRoleTool{name: collabsidechat.ToolDispatchTask, readOnly: false}
-	sshToolByName := stubRoleTool{name: "plume.ssh/ssh_run", readOnly: false}
-	sshToolByShort := stubRoleTool{name: "ssh_connect", readOnly: false}
+	opsToolByName := stubRoleTool{name: "com.example.ops/remote_run", pluginID: "com.example.ops", sessionScope: "plugin_owned", readOnly: false}
+	opsToolByShort := stubRoleTool{name: "remote_connect", pluginID: "com.example.ops", sessionScope: "plugin_owned", readOnly: false}
 	localBash := stubRoleTool{name: "bash", pluginID: "plume.tools", builtin: true, readOnly: false}
 	localPS := stubRoleTool{name: "powershell", pluginID: "plume.tools", builtin: true, readOnly: false}
 	localMonitor := stubRoleTool{name: "monitor", pluginID: "plume.tools", builtin: true, readOnly: false}
@@ -200,7 +208,7 @@ func TestRolePolicyStoreOwnerScopedToolsFailClosed(t *testing.T) {
 
 	// A009：store 为 nil、sessionID 为空、Owner 缺失或不匹配时，专属工具均须 fail-closed 拒绝。
 	nilStoreFilter := roles.WrapToolFilter(nil, nil)
-	if nilStoreFilter(sideChatSess.ID, sideToolByPlugin) || nilStoreFilter(sshSess.ID, sshToolByName) {
+	if nilStoreFilter(sideChatSess.ID, sideToolByPlugin) || nilStoreFilter(opsSess.ID, opsToolByName) {
 		t.Fatal("store 为 nil 时专属工具必须拒绝")
 	}
 
@@ -217,14 +225,14 @@ func TestRolePolicyStoreOwnerScopedToolsFailClosed(t *testing.T) {
 		{"wrong_owner_subagent_sidechat", subagentSess.ID, sideToolByShort, false},
 		{"matching_owner_sidechat", sideChatSess.ID, sideToolByPlugin, true},
 		{"matching_owner_sidechat_short", sideChatSess.ID, sideToolByShort, true},
-		{"wrong_owner_sidechat_ssh", sideChatSess.ID, sshToolByName, false},
-		{"matching_owner_ssh", sshSess.ID, sshToolByName, true},
-		{"matching_owner_ssh_short", sshSess.ID, sshToolByShort, true},
-		{"ssh_blocks_local_bash", sshSess.ID, localBash, false},
-		{"ssh_blocks_local_powershell", sshSess.ID, localPS, false},
-		{"ssh_blocks_local_monitor", sshSess.ID, localMonitor, false},
-		{"ssh_blocks_local_bash_output", sshSess.ID, localBashOut, false},
-		{"ssh_allows_third_party_same_short_name", sshSess.ID, thirdPartyBash, true},
+		{"wrong_owner_sidechat_ops", sideChatSess.ID, opsToolByName, false},
+		{"matching_owner_ops", opsSess.ID, opsToolByName, true},
+		{"matching_owner_ops_short", opsSess.ID, opsToolByShort, true},
+		{"ops_blocks_local_bash", opsSess.ID, localBash, false},
+		{"ops_blocks_local_powershell", opsSess.ID, localPS, false},
+		{"ops_blocks_local_monitor", opsSess.ID, localMonitor, false},
+		{"ops_blocks_local_bash_output", opsSess.ID, localBashOut, false},
+		{"ops_allows_third_party_same_short_name", opsSess.ID, thirdPartyBash, true},
 		{"normal_allows_local_bash", parent.ID, localBash, true},
 		{"normal_allows_local_monitor", parent.ID, localMonitor, true},
 	} {
@@ -252,27 +260,30 @@ func TestRolePolicyStoreOwnerScopedToolsFailClosed(t *testing.T) {
 	if closedFilter(closedSess.ID, sideToolByPlugin) {
 		t.Fatal("store 查询失败时专属工具必须 fail-closed 拒绝")
 	}
-	if closedFilter(closedSess.ID, sshToolByName) {
-		t.Fatal("store 查询失败时 SSH 专属工具必须 fail-closed 拒绝")
+	if closedFilter(closedSess.ID, opsToolByName) {
+		t.Fatal("store 查询失败时插件专属工具必须 fail-closed 拒绝")
 	}
 }
 
-func TestRolePolicyBlocksRealRegisteredLocalShellToolsInSSHSession(t *testing.T) {
+func TestRolePolicyBlocksRealRegisteredLocalShellToolsInPluginOwnedSession(t *testing.T) {
 	ctx := context.Background()
 	store := newCollabTestStore(t)
 	roles := NewRolePolicyStore()
+	roles.SetAssistantPolicies(map[string][]string{
+		"com.example.ops": {"bash", "powershell", "monitor", "bash_output"},
+	})
 
 	mainSess, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "Main"})
 	if err != nil {
 		t.Fatalf("create main session: %v", err)
 	}
-	sshSess, err := store.CreateWithOptions(ctx, session.CreateOptions{
+	opsSess, err := store.CreateWithOptions(ctx, session.CreateOptions{
 		ParentID: mainSess.ID,
-		Owner:    "plume.ssh",
-		Title:    "SSH Remote",
+		Owner:    "com.example.ops",
+		Title:    "Ops Remote",
 	})
 	if err != nil {
-		t.Fatalf("create ssh session: %v", err)
+		t.Fatalf("create ops session: %v", err)
 	}
 
 	reg := agent.NewRegistry()
@@ -280,21 +291,21 @@ func TestRolePolicyBlocksRealRegisteredLocalShellToolsInSSHSession(t *testing.T)
 	toolsruntime.Register(reg, toolsruntime.Deps{})
 	filter := roles.WrapToolFilter(nil, store)
 
-	// 核验真实注册表中的 bash/monitor/bash_output（Plugin="plume.tools", Builtin=true）在 SSH 会话中被彻底拦截，主会话正常放行。
+	// 核验真实注册表中的 bash/monitor/bash_output（Plugin="plume.tools", Builtin=true）在按清单声明禁用策略的专属会话中被彻底拦截，主会话正常放行。
 	for _, toolName := range []string{"bash", "monitor", "bash_output"} {
 		realTool, ok := reg.Lookup(toolName)
 		if !ok || realTool == nil {
 			t.Fatalf("expected real builtin tool %q registered in agent.Registry", toolName)
 		}
-		if filter(sshSess.ID, realTool) {
-			t.Fatalf("real builtin tool %q must be blocked in plume.ssh session", toolName)
+		if filter(opsSess.ID, realTool) {
+			t.Fatalf("real builtin tool %q must be blocked in com.example.ops session", toolName)
 		}
 		if !filter(mainSess.ID, realTool) {
 			t.Fatalf("real builtin tool %q must remain allowed in normal main session", toolName)
 		}
 	}
 	// 确认普通只读内置工具（如 read）不被误伤。
-	if readTool, ok := reg.Lookup("read"); !ok || !filter(sshSess.ID, readTool) {
+	if readTool, ok := reg.Lookup("read"); !ok || !filter(opsSess.ID, readTool) {
 		t.Fatal("non-shell builtin read tool should not be blocked by local shell guard")
 	}
 }

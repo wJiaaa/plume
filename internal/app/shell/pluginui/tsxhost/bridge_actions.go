@@ -8,10 +8,149 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
+
+const (
+	// 视图内存快照缓存硬上限：对齐内置 ViewCache 语义，仅作切页零冷启 SWR 瞬态内存缓存，
+	// 严禁无界增长，插件进程退出、停用、代际切换或宿主关闭时立即清空。
+	maxTSXViewCacheEntryBytes   = 256 * 1024
+	maxTSXViewCacheKeyLen       = 128
+	maxTSXViewCachePerPlugin    = 32
+	maxTSXViewCacheTotalEntries = 256
+	initStateCachePrefix        = "__init__:"
+	maxChatPanePromptBytes      = 64 * 1024
+)
+
+type tsxViewCacheKey struct {
+	pluginID   string
+	generation string
+	slotKey    string
+}
+
+func (c *Controller) loadViewCache(pluginID, generation, slotKey string) []byte {
+	if c == nil {
+		return nil
+	}
+	pid := strings.TrimSpace(pluginID)
+	sk := strings.TrimSpace(slotKey)
+	if pid == "" || sk == "" {
+		return nil
+	}
+	gen := strings.TrimSpace(generation)
+	if gen == "" {
+		gen = "gen0"
+	}
+	snap := c.viewCache.Load()
+	if snap == nil {
+		return nil
+	}
+	raw, ok := (*snap)[tsxViewCacheKey{pluginID: pid, generation: gen, slotKey: sk}]
+	if !ok || len(raw) == 0 {
+		return nil
+	}
+	return bytes.Clone(raw)
+}
+
+func (c *Controller) saveViewCache(pluginID, generation, slotKey string, raw []byte) bool {
+	if c == nil {
+		return false
+	}
+	pid := strings.TrimSpace(pluginID)
+	sk := strings.TrimSpace(slotKey)
+	if pid == "" || sk == "" || len(sk) > maxTSXViewCacheKeyLen || len(raw) > maxTSXViewCacheEntryBytes {
+		return false
+	}
+	gen := strings.TrimSpace(generation)
+	if gen == "" {
+		gen = "gen0"
+	}
+	ck := tsxViewCacheKey{pluginID: pid, generation: gen, slotKey: sk}
+	trimmed := bytes.TrimSpace(raw)
+	deleting := len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null"))
+	for {
+		oldPtr := c.viewCache.Load()
+		var oldMap map[tsxViewCacheKey][]byte
+		if oldPtr != nil {
+			oldMap = *oldPtr
+		}
+		if deleting {
+			if _, exists := oldMap[ck]; !exists {
+				return true
+			}
+			next := make(map[tsxViewCacheKey][]byte, max(0, len(oldMap)-1))
+			for k, v := range oldMap {
+				if k != ck {
+					next[k] = v
+				}
+			}
+			if c.viewCache.CompareAndSwap(oldPtr, &next) {
+				return true
+			}
+			continue
+		}
+		if _, exists := oldMap[ck]; !exists {
+			if len(oldMap) >= maxTSXViewCacheTotalEntries {
+				return false
+			}
+			pluginCount := 0
+			for k := range oldMap {
+				if k.pluginID == pid {
+					pluginCount++
+				}
+			}
+			if pluginCount >= maxTSXViewCachePerPlugin {
+				return false
+			}
+		}
+		next := make(map[tsxViewCacheKey][]byte, len(oldMap)+1)
+		maps.Copy(next, oldMap)
+		next[ck] = bytes.Clone(trimmed)
+		if c.viewCache.CompareAndSwap(oldPtr, &next) {
+			return true
+		}
+	}
+}
+
+func (c *Controller) clearViewCachePlugin(pluginID string) {
+	if c == nil {
+		return
+	}
+	pid := strings.TrimSpace(pluginID)
+	if pid == "" {
+		return
+	}
+	for {
+		oldPtr := c.viewCache.Load()
+		if oldPtr == nil || len(*oldPtr) == 0 {
+			return
+		}
+		oldMap := *oldPtr
+		hasAny := false
+		for k := range oldMap {
+			if k.pluginID == pid {
+				hasAny = true
+				break
+			}
+		}
+		if !hasAny {
+			return
+		}
+		next := make(map[tsxViewCacheKey][]byte, len(oldMap))
+		for k, v := range oldMap {
+			if k.pluginID != pid {
+				next[k] = v
+			}
+		}
+		if c.viewCache.CompareAndSwap(oldPtr, &next) {
+			return
+		}
+	}
+}
 
 // Context 返回宿主注入到当前 TSX 表面的最新上下文载荷（如工具卡参数/输出、代码块源码、面板 cwd 或请求载荷）。
 func (b *pluginHostBridge) Context() any {
@@ -27,6 +166,37 @@ func (b *pluginHostBridge) InitialState() any {
 		return nil
 	}
 	return decodeJSONAny(b.rec.currentInitialStateRaw())
+}
+
+// LoadViewCache 同步读取当前插件同代际下暂存于宿主内存的只读视图快照（对齐内置 ViewCache，用于切页第 0 帧零冷启水合）。
+func (b *pluginHostBridge) LoadViewCache(key string) any {
+	if b == nil || b.rec == nil || b.ctrl == nil || b.rec.closed.Load() {
+		return nil
+	}
+	sk := strings.TrimSpace(key)
+	if sk == "" || strings.HasPrefix(sk, "__") || len(sk) > maxTSXViewCacheKeyLen {
+		return nil
+	}
+	return decodeJSONAny(b.ctrl.loadViewCache(b.rec.spec.PluginID, b.rec.spec.Generation, sk))
+}
+
+// SaveViewCache 将当前插件的非敏感视图快照写入宿主受限内存缓存（传 null 删除；单条上限 256 KiB，进程停止或停用时自动清空）。
+func (b *pluginHostBridge) SaveViewCache(key string, value any) bool {
+	if b == nil || b.rec == nil || b.ctrl == nil || b.rec.closed.Load() {
+		return false
+	}
+	sk := strings.TrimSpace(key)
+	if sk == "" || strings.HasPrefix(sk, "__") || len(sk) > maxTSXViewCacheKeyLen {
+		return false
+	}
+	if value == nil {
+		return b.ctrl.saveViewCache(b.rec.spec.PluginID, b.rec.spec.Generation, sk, nil)
+	}
+	raw, err := json.Marshal(value)
+	if err != nil {
+		return false
+	}
+	return b.ctrl.saveViewCache(b.rec.spec.PluginID, b.rec.spec.Generation, sk, raw)
 }
 
 // OpenExternal 校验近期受信任用户交互与 http/https 安全协议后，经宿主受控外链路由打开目标地址。
@@ -158,6 +328,144 @@ func (b *pluginHostBridge) PickImage(ctx context.Context) (FileImportResult, err
 	case <-ctx.Done():
 		return FileImportResult{Status: "canceled"}, ctx.Err()
 	}
+}
+
+// CopyText 在受信任用户交互后将不超过 1 MiB 的纯文本写入系统剪贴板。
+func (b *pluginHostBridge) CopyText(ctx context.Context, text string) error {
+	if b == nil || b.rec == nil || b.rec.closed.Load() {
+		return errors.New("tsx surface closed")
+	}
+	if len(text) > MaxClipboardCopyBytes {
+		return fmt.Errorf("clipboard text exceeds %d bytes limit", MaxClipboardCopyBytes)
+	}
+	if !b.rec.consumeTrustedInput() {
+		return errors.New("user gesture required: call copyText inside a direct user interaction")
+	}
+	if b.host == nil || b.host.CopyText == nil {
+		return errors.New("host clipboard writer unavailable")
+	}
+	return b.host.CopyText(ctx, b.rec.spec.PluginID, text)
+}
+
+// PickFiles 在受信任用户交互后弹出系统文件选择对话框并返回经核验的非软链常规文件路径。
+func (b *pluginHostBridge) PickFiles(ctx context.Context, opts PathPickOptions) (PathPickResult, error) {
+	opts.Directory = false
+	return b.pickPathsWithGesture(ctx, opts, "user gesture required to pick files")
+}
+
+// PickDirectory 在受信任用户交互后弹出系统目录选择对话框并返回经核验的非软链目录路径。
+func (b *pluginHostBridge) PickDirectory(ctx context.Context, opts PathPickOptions) (PathPickResult, error) {
+	opts.Directory = true
+	opts.Multiple = false
+	return b.pickPathsWithGesture(ctx, opts, "user gesture required to pick directory")
+}
+
+func (b *pluginHostBridge) pickPathsWithGesture(ctx context.Context, opts PathPickOptions, gestureErr string) (PathPickResult, error) {
+	if b == nil || b.rec == nil || b.rec.closed.Load() {
+		return PathPickResult{Status: "error", Error: "tsx surface closed"}, errors.New("tsx surface closed")
+	}
+	if !b.rec.consumeTrustedInput() {
+		return PathPickResult{Status: "error", Error: "user gesture required"}, errors.New(gestureErr)
+	}
+	if b.host == nil || b.host.PickPaths == nil {
+		return PathPickResult{Status: "error", Error: "path picker unavailable"}, errors.New("host path picker unavailable")
+	}
+	ch := make(chan PathPickResult, 1)
+	b.rec.pickPaths(b.host, opts, func(res PathPickResult) {
+		select {
+		case ch <- res:
+		default:
+		}
+	})
+	select {
+	case res := <-ch:
+		return res, nil
+	case <-ctx.Done():
+		return PathPickResult{Status: "canceled"}, ctx.Err()
+	}
+}
+
+// SendToChatPane 在受信任用户交互后向归属当前插件的专属会话窗格投递文本（Loading 期间回落写草稿）。
+func (b *pluginHostBridge) SendToChatPane(scopeKey, text string) (bool, error) {
+	if b == nil || b.rec == nil || b.rec.closed.Load() {
+		return false, errors.New("tsx surface closed")
+	}
+	normScope, err := NormalizeChatPaneScopeKey(scopeKey)
+	if err != nil {
+		return false, err
+	}
+	if strings.TrimSpace(text) == "" {
+		return false, errors.New("prompt text must not be empty")
+	}
+	if len(text) > maxChatPanePromptBytes {
+		return false, fmt.Errorf("prompt text exceeds %d bytes limit", maxChatPanePromptBytes)
+	}
+	if b.host == nil || b.host.SendChatPanePrompt == nil {
+		return false, errors.New("host chat pane unavailable")
+	}
+	if !b.rec.consumeTrustedInput() {
+		return false, errors.New("user gesture required: call sendToChatPane inside a direct user interaction")
+	}
+	ok := b.host.SendChatPanePrompt(b.rec.spec.PluginID, b.rec.spec.SurfaceID, normScope, text)
+	if !ok {
+		// 投递未生效时归还本次瞬态点击手势，确保单次点击内可继续执行复制剪贴板等降级兜底。
+		b.rec.markTrustedInput()
+	}
+	return ok, nil
+}
+
+// CaptureTerminalTail 读取归属当前插件的活跃逻辑终端末 N 行（钳制 1..500），并经宿主 redact.Text 统一脱敏。
+func (b *pluginHostBridge) CaptureTerminalTail(streamID string, maxLines int) (string, error) {
+	if b == nil || b.rec == nil || b.rec.closed.Load() {
+		return "", errors.New("tsx surface closed")
+	}
+	sid := strings.TrimSpace(streamID)
+	if !pluginapi.IsValidTerminalStreamID(sid) {
+		return "", errors.New("invalid terminal streamId")
+	}
+	if maxLines <= 0 {
+		maxLines = 100
+	} else if maxLines > pluginapi.MaxTerminalTailLines {
+		maxLines = pluginapi.MaxTerminalTailLines
+	}
+	if b.host == nil || b.host.CaptureTerminalTail == nil {
+		return "", errors.New("host terminal capture unavailable")
+	}
+	return b.host.CaptureTerminalTail(b.rec.spec.PluginID, sid, maxLines)
+}
+
+// openMarkdownLink 强制经 Plume 外链协议白名单与宿主受控通道打开 Markdown 链接（优先走内置浏览器 link_opener），
+// 并立即消费本次点击产生的瞬态手势窗口，避免残留给后台 JS 窃用。
+func openMarkdownLink(host *Host, rec *surfaceRecord, dest string) {
+	_ = rec.consumeTrustedInput()
+	cleanURL, err := validateSafeExternalURL(dest)
+	if err != nil {
+		return
+	}
+	if host == nil || host.OpenURL == nil {
+		return
+	}
+	var pluginID, instGen, surfaceID, sessionID string
+	var mountSeq uint64
+	if rec != nil {
+		pluginID = rec.spec.PluginID
+		surfaceID = rec.spec.SurfaceID
+		sessionID = rec.currentSessionID()
+		instGen = rec.spec.Generation
+		mountSeq = rec.currentMountSeq()
+		if id := rec.identity.Load(); id != nil {
+			instGen = id.instanceGen
+			if id.mountSeq > 0 {
+				mountSeq = id.mountSeq
+			}
+		}
+	}
+	openFn := host.OpenURL
+	go func() {
+		openCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = openFn(openCtx, pluginID, instGen, surfaceID, mountSeq, cleanURL, sessionID, false) // 外链打开失败不阻断界面交互
+	}()
 }
 
 func mergeGestureArgs(args any, surfaceID, token string) (map[string]any, error) {

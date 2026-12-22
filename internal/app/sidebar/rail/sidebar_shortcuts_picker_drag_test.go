@@ -29,6 +29,8 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 		}}},
 	)
 	a := &state.App{SidebarOpen: true}
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, testSidebarShortcutHosts, "top-only"})
+	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, state.SidebarShortcutGallery, "list-only"})
 	a.SessionList.Shortcuts.TopNavPickerOpen = true
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
@@ -60,20 +62,20 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 		tester.Frame()
 	}
 
-	// 1. 跨区精确插位：将顶栏「SSH 主机」拖入快捷列表「插件市场」与「画廊」之间（即「画廊」上半部）。
-	sshRow, ok1 := tester.AccessByRole(ui.RoleListItem, "SSH 主机")
+	// 1. 跨区精确插位：将顶栏「主机监控」拖入快捷列表「插件市场」与「画廊」之间（即「画廊」上半部）。
+	opsRow, ok1 := tester.AccessByRole(ui.RoleListItem, "主机监控")
 	galRow, ok2 := tester.AccessByRole(ui.RoleListItem, "画廊")
 	if !ok1 || !ok2 {
-		t.Fatalf("未找到浮层行：ssh=%v gal=%v", ok1, ok2)
+		t.Fatalf("未找到浮层行：ops=%v gal=%v", ok1, ok2)
 	}
 	dragBetween(
-		ui.Point{X: sshRow.Bounds.X + 48, Y: sshRow.Bounds.Y + sshRow.Bounds.H/2},
+		ui.Point{X: opsRow.Bounds.X + 48, Y: opsRow.Bounds.Y + opsRow.Bounds.H/2},
 		ui.Point{X: galRow.Bounds.X + 48, Y: galRow.Bounds.Y + 4},
 	)
-	if a.Prefs.IsSidebarTopNavPinned(state.SidebarShortcutSSH) {
-		t.Fatal("跨区拖入快捷列表后 ssh 应从顶部导航移除")
+	if a.Prefs.IsSidebarTopNavPinned(testSidebarShortcutHosts) {
+		t.Fatal("跨区拖入快捷列表后主机监控应从顶部导航移除")
 	}
-	wantList := []string{state.SidebarShortcutExtensions, state.SidebarShortcutSSH, state.SidebarShortcutGallery, "list-only"}
+	wantList := []string{state.SidebarShortcutExtensions, testSidebarShortcutHosts, state.SidebarShortcutGallery, "list-only"}
 	if got := a.Prefs.ResolvedSidebarShortcuts(); !slices.Equal(got, wantList) {
 		t.Fatalf("跨区拖入快捷列表精确插位不符：want=%v got=%v", wantList, got)
 	}
@@ -92,33 +94,33 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 		t.Fatal("仅顶栏插件拖向快捷列表时必须被唯一入口约束拦截")
 	}
 
-	// 3. 拖入未固定区取消固定：将快捷列表「SSH 主机」拖到未固定功能区「定时任务」上，完成取消固定。
-	sshInList, ok5 := tester.AccessByRole(ui.RoleListItem, "SSH 主机")
+	// 3. 拖入未固定区取消固定：将快捷列表「主机监控」拖到未固定功能区「定时任务」上，完成取消固定。
+	opsInList, ok5 := tester.AccessByRole(ui.RoleListItem, "主机监控")
 	prRect, ok6 := tester.Find("定时任务")
 	if !ok5 || !ok6 {
-		t.Fatalf("未找到取消固定起止行：ssh=%v sched=%v", ok5, ok6)
+		t.Fatalf("未找到取消固定起止行：ops=%v sched=%v", ok5, ok6)
 	}
 	dragBetween(
-		ui.Point{X: sshInList.Bounds.X + 48, Y: sshInList.Bounds.Y + sshInList.Bounds.H/2},
+		ui.Point{X: opsInList.Bounds.X + 48, Y: opsInList.Bounds.Y + opsInList.Bounds.H/2},
 		ui.Point{X: prRect.X + 24, Y: prRect.Y + prRect.H/2},
 	)
-	if a.Prefs.IsSidebarShortcutPinned(state.SidebarShortcutSSH) || a.Prefs.IsSidebarTopNavPinned(state.SidebarShortcutSSH) {
-		t.Fatal("拖向未固定区后 ssh 应被取消固定")
+	if a.Prefs.IsSidebarShortcutPinned(testSidebarShortcutHosts) || a.Prefs.IsSidebarTopNavPinned(testSidebarShortcutHosts) {
+		t.Fatal("拖向未固定区后主机监控应被取消固定")
 	}
 
 	// 4. 从未固定区直接拖回顶部导航（放在 home 之上也应被安全钳制到 home 后首位）。
-	sshAvail, ok7 := tester.Find("SSH 主机")
+	opsAvail, ok7 := tester.Find("主机监控")
 	prTop, ok8 := tester.AccessByRole(ui.RoleListItem, "拉取请求")
 	if !ok7 || !ok8 {
-		t.Fatalf("未找到未固定区 SSH 或顶栏拉取请求：ssh=%v pr=%v", ok7, ok8)
+		t.Fatalf("未找到未固定区主机监控或顶栏拉取请求：ops=%v pr=%v", ok7, ok8)
 	}
 	dragBetween(
-		ui.Point{X: sshAvail.X + 24, Y: sshAvail.Y + sshAvail.H/2},
+		ui.Point{X: opsAvail.X + 24, Y: opsAvail.Y + opsAvail.H/2},
 		ui.Point{X: prTop.Bounds.X + 48, Y: prTop.Bounds.Y - 12},
 	)
 	gotTop := a.Prefs.ResolvedSidebarTopNav()
-	if len(gotTop) < 3 || gotTop[0] != stateprefs.SidebarTopNavHome || gotTop[1] != state.SidebarShortcutSSH {
-		t.Fatalf("从未固定区拖到顶栏最上方必须保护 home 置首并紧跟 ssh：got=%v", gotTop)
+	if len(gotTop) < 3 || gotTop[0] != stateprefs.SidebarTopNavHome || gotTop[1] != testSidebarShortcutHosts {
+		t.Fatalf("从未固定区拖到顶栏最上方必须保护 home 置首并紧跟主机监控：got=%v", gotTop)
 	}
 
 	// 5. 键盘无障碍调序：点击聚焦快捷列表第二项「画廊」，按 KeyUp 上移至首位。
@@ -138,7 +140,7 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 		t.Fatalf("键盘 KeyUp 应将「画廊」上移至快捷列表首位：got=%v", got)
 	}
 
-	// 6. 空快捷列表拖入：清空快捷列表后将顶栏「SSH 主机」拖入空快捷列表区，应成功固定进快捷列表。
+	// 6. 空快捷列表拖入：清空快捷列表后将顶栏「主机监控」拖入空快捷列表区，应成功固定进快捷列表。
 	a.Prefs.SetSidebarShortcuts([]string{})
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
@@ -146,15 +148,15 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 		t.Fatalf("空快捷列表应展示空提示，texts=%q", tester.Texts())
 	}
 	emptyRect, okEmpty := tester.Find("暂无固定快捷项")
-	sshRowEmpty, okSshE := tester.AccessByRole(ui.RoleListItem, "SSH 主机")
-	if !okEmpty || !okSshE {
-		t.Fatalf("空列表或 SSH 行缺失：empty=%v ssh=%v", okEmpty, okSshE)
+	opsRowEmpty, okOpsE := tester.AccessByRole(ui.RoleListItem, "主机监控")
+	if !okEmpty || !okOpsE {
+		t.Fatalf("空列表或主机监控行缺失：empty=%v ops=%v", okEmpty, okOpsE)
 	}
 	dragBetween(
-		ui.Point{X: sshRowEmpty.Bounds.X + 48, Y: sshRowEmpty.Bounds.Y + sshRowEmpty.Bounds.H/2},
+		ui.Point{X: opsRowEmpty.Bounds.X + 48, Y: opsRowEmpty.Bounds.Y + opsRowEmpty.Bounds.H/2},
 		ui.Point{X: emptyRect.X + 48, Y: emptyRect.Y + emptyRect.H/2},
 	)
-	if !a.Prefs.IsSidebarShortcutPinned(state.SidebarShortcutSSH) {
+	if !a.Prefs.IsSidebarShortcutPinned(testSidebarShortcutHosts) {
 		t.Fatal("将条目拖入空快捷列表后应成功固定到快捷列表")
 	}
 
@@ -164,12 +166,13 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testing.T) {
 	fx := newShortcutTestFixture()
 	// 模拟启动首帧插件尚未挂载，随后异步加载挂载（复刻真机启动路径）。
-	fx.setEnabled("plume.ssh", false)
+	fx.setEnabled("com.example.ops", false)
 	fx.setEnabled("plume.image", false)
 	fx.setEnabled("com.plumeai.scheduled", false)
 	fx.setEnabled("plume.pr", false)
 
 	a := &state.App{SidebarOpen: true}
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, testSidebarShortcutHosts})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
@@ -189,7 +192,7 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 	tester.Frame()
 
 	// 插件异步挂载完成
-	fx.setEnabled("plume.ssh", true)
+	fx.setEnabled("com.example.ops", true)
 	fx.setEnabled("plume.image", true)
 	fx.setEnabled("com.plumeai.scheduled", true)
 	fx.setEnabled("plume.pr", true)
@@ -203,18 +206,18 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 		t.Fatalf("左侧侧栏初始应显示画廊：ok=%v rect=%+v", okBefore, galBefore)
 	}
 
-	// 打开浮层并将顶栏「SSH 主机」跨区拖至快捷列表「画廊」上方
+	// 打开浮层并将顶栏「主机监控」跨区拖至快捷列表「画廊」上方
 	a.SessionList.Shortcuts.TopNavPickerOpen = true
 	a.Signals.Notify(kit.DomainOverlays)
 	tester.Frame()
 	tester.Frame()
 
-	sshRow, ok1 := tester.AccessByRole(ui.RoleListItem, "SSH 主机")
+	opsRow, ok1 := tester.AccessByRole(ui.RoleListItem, "主机监控")
 	galRow, ok2 := tester.AccessByRole(ui.RoleListItem, "画廊")
 	if !ok1 || !ok2 {
-		t.Fatalf("浮层内行缺失：ssh=%v gal=%v", ok1, ok2)
+		t.Fatalf("浮层内行缺失：ops=%v gal=%v", ok1, ok2)
 	}
-	from := ui.Point{X: sshRow.Bounds.X + 48, Y: sshRow.Bounds.Y + sshRow.Bounds.H/2}
+	from := ui.Point{X: opsRow.Bounds.X + 48, Y: opsRow.Bounds.Y + opsRow.Bounds.H/2}
 	to := ui.Point{X: galRow.Bounds.X + 48, Y: galRow.Bounds.Y + 4}
 	tester.MoveTo(from)
 	tester.Press(from, 0)
@@ -227,13 +230,13 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 	tester.Advance(450 * time.Millisecond)
 	tester.Frame()
 
-	// 验证左侧真实侧栏（X < 248）出现约 30px 高的「SSH 主机」行，且「画廊」真实下移约 32px。
-	var sidebarSSH ui.Rect
-	foundSidebarSSH := false
+	// 验证左侧真实侧栏（X < 248）出现约 30px 高的「主机监控」行，且「画廊」真实下移约 32px。
+	var sidebarOps ui.Rect
+	foundSidebarOps := false
 	for _, acc := range tester.AccessAll() {
-		if acc.Name == "SSH 主机" && acc.Bounds.X < 248 && acc.Bounds.Y > 90 && acc.Bounds.H >= 20 {
-			sidebarSSH = acc.Bounds
-			foundSidebarSSH = true
+		if acc.Name == "主机监控" && acc.Bounds.X < 248 && acc.Bounds.Y > 90 && acc.Bounds.H >= 20 {
+			sidebarOps = acc.Bounds
+			foundSidebarOps = true
 			break
 		}
 	}
@@ -244,11 +247,11 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 			break
 		}
 	}
-	if !foundSidebarSSH {
-		t.Fatalf("跨区拖入快捷列表后，左侧真实侧栏（X<248）必须可见约 30px 高的「SSH 主机」行！orderTrack=%v, sidebarGal=%+v (before=%+v)",
+	if !foundSidebarOps {
+		t.Fatalf("跨区拖入快捷列表后，左侧真实侧栏（X<248）必须可见约 30px 高的「主机监控」行！orderTrack=%v, sidebarGal=%+v (before=%+v)",
 			a.SessionList.Shortcuts.OrderTrack, sidebarGal, galBefore)
 	}
 	if sidebarGal.Y < galBefore.Y+24 {
-		t.Fatalf("插入 SSH 主机后左侧侧栏「画廊」必须真实下移约 32px：before=%+v after=%+v ssh=%+v", galBefore, sidebarGal, sidebarSSH)
+		t.Fatalf("插入主机监控后左侧侧栏「画廊」必须真实下移约 32px：before=%+v after=%+v ops=%+v", galBefore, sidebarGal, sidebarOps)
 	}
 }

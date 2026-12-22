@@ -15,10 +15,11 @@ import (
 
 // peer 表示一次 Serve 会话的协议传输、握手状态、四通道有界并发池与双向请求关联。
 type peer struct {
-	server *Server
-	writer *boundedWriter
-	host   *Host
-	v21    *engineProcState
+	server      *Server
+	writer      *boundedWriter
+	host        *Host
+	v21         *engineProcState
+	termStreams *terminalStreamState
 
 	sessionCtx    context.Context
 	cancelSession context.CancelFunc
@@ -56,6 +57,7 @@ func newPeer(parent context.Context, server *Server, out io.Writer) *peer {
 	p := &peer{
 		server:          server,
 		v21:             newEngineProcState(),
+		termStreams:     newTerminalStreamState(),
 		sessionCtx:      sctx,
 		activeInbound:   make(map[string]context.CancelFunc),
 		pendingOutbound: make(map[string]chan outboundResponse),
@@ -68,8 +70,10 @@ func newPeer(parent context.Context, server *Server, out io.Writer) *peer {
 	p.cancelSession = func() {
 		rawCancel()
 		p.v21.close()
+		p.termStreams.close()
 	}
 	p.v21.bindLifecycle(sctx.Done(), &p.businessWG)
+	p.termStreams.bindLifecycle(sctx.Done(), &p.businessWG)
 	p.limits[channelControl] = maxControlHandlers
 	p.limits[channelTool] = toolLimit
 	p.limits[channelSyncHook] = syncLimit
@@ -424,6 +428,17 @@ func (p *peer) handleInboundNotify(env pluginapi.Envelope) error {
 	}
 	if env.Op == pluginapi.OpProcessStdioEvent {
 		return p.handleProcessStdioEvent(env, draining)
+	}
+	if env.Op == pluginapi.OpTerminalStreamEvent {
+		if draining {
+			return nil
+		}
+		ev, err := pluginapi.DecodeTerminalStreamEvent(env.Body)
+		if err != nil {
+			return err
+		}
+		p.termStreams.dispatch(ev)
+		return nil
 	}
 
 	ch, ok := inboundNotifyChannel(env.Op)

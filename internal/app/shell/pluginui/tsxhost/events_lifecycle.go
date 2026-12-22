@@ -105,6 +105,96 @@ func (rec *surfaceRecord) importImage(host *Host, paths []string, deliver func(F
 	})
 }
 
+func (rec *surfaceRecord) deliverPathResult(res PathPickResult, deliver func(PathPickResult)) {
+	if rec != nil {
+		if rec.closed.Load() {
+			return
+		}
+		// 与选图一致：仅在用户明确选中或拖入合法非软链路径时刷新瞬态手势激活，避免浏览超时误拒后续 RPC。
+		if res.Status == "ok" && len(res.Paths) > 0 {
+			rec.markTrustedInput()
+		}
+	}
+	if deliver != nil {
+		deliver(res)
+	}
+}
+
+func (rec *surfaceRecord) pickPaths(host *Host, opts PathPickOptions, deliver func(PathPickResult)) {
+	if rec != nil && rec.closed.Load() {
+		if deliver != nil {
+			deliver(PathPickResult{Status: "error", Error: "tsx surface closed"})
+		}
+		return
+	}
+	if host == nil || host.PickPaths == nil {
+		if deliver != nil {
+			deliver(PathPickResult{Status: "error", Error: "path picker unavailable"})
+		}
+		return
+	}
+	pluginID, gen, surfID := "", "", ""
+	if rec != nil {
+		pluginID = rec.spec.PluginID
+		gen = rec.spec.Generation
+		surfID = rec.spec.SurfaceID
+	}
+	host.PickPaths(pluginID, gen, surfID, opts, func(res PathPickResult) {
+		rec.deliverPathResult(res, deliver)
+	})
+}
+
+func (rec *surfaceRecord) authorizeDroppedFiles(host *Host, paths []string, deliver func(PathPickResult)) {
+	if rec != nil && rec.closed.Load() {
+		if deliver != nil {
+			deliver(PathPickResult{Status: "error", Error: "tsx surface closed"})
+		}
+		return
+	}
+	if host == nil || host.AuthorizeDroppedFiles == nil {
+		if deliver != nil {
+			deliver(PathPickResult{Status: "error", Error: "file drop authorization unavailable"})
+		}
+		return
+	}
+	pluginID, gen, surfID := "", "", ""
+	if rec != nil {
+		pluginID = rec.spec.PluginID
+		gen = rec.spec.Generation
+		surfID = rec.spec.SurfaceID
+	}
+	host.AuthorizeDroppedFiles(pluginID, gen, surfID, paths, func(res PathPickResult) {
+		rec.deliverPathResult(res, deliver)
+	})
+}
+
+func (rec *surfaceRecord) enterOverlay(host *Host) {
+	if rec == nil || rec.closed.Load() {
+		return
+	}
+	if rec.openOverlays.Add(1) == 1 && host != nil && host.SetSurfaceOverlayOpen != nil {
+		host.SetSurfaceOverlayOpen(rec.spec.SurfaceID, true)
+	}
+}
+
+func (rec *surfaceRecord) leaveOverlay(host *Host) {
+	if rec == nil {
+		return
+	}
+	for {
+		cur := rec.openOverlays.Load()
+		if cur <= 0 {
+			return
+		}
+		if rec.openOverlays.CompareAndSwap(cur, cur-1) {
+			if cur == 1 && host != nil && host.SetSurfaceOverlayOpen != nil {
+				host.SetSurfaceOverlayOpen(rec.spec.SurfaceID, false)
+			}
+			return
+		}
+	}
+}
+
 // Rpc 异步经由宿主 MountUI + InvokeUIRPC 转发至插件 Go 子进程后端并返回解码后的 JSON 值。
 func (b *pluginHostBridge) Rpc(ctx context.Context, method string, args any) (any, error) {
 	if b.rec.closed.Load() {
@@ -267,6 +357,9 @@ func (b *pluginHostBridge) ensureMounted(ctx context.Context) (*mountedIdentity,
 				err = errors.New("tsx plugin instance stopped during mount")
 			default:
 				b.rec.initialStateRaw.Store(&initialState)
+				if len(initialState) > 0 && b.ctrl != nil {
+					b.ctrl.saveViewCache(b.rec.spec.PluginID, b.rec.spec.Generation, initStateCachePrefix+b.rec.spec.SurfaceID, initialState)
+				}
 				b.rec.identity.Store(id)
 				emitState = initialState
 			}
@@ -432,6 +525,7 @@ func (c *Controller) ResetInstance(pluginID string, stoppedGen uint64) {
 	if pid == "" {
 		return
 	}
+	c.clearViewCachePlugin(pid)
 	snap := c.liveSurfaces.Load()
 	if snap == nil {
 		return

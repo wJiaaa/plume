@@ -68,6 +68,14 @@ type ServiceDecl struct {
 	Description string `json:"description,omitempty"`
 }
 
+// ToolSessionScopePluginOwned 限制工具仅在 session.Owner == pluginID 的插件专属会话内对模型可见。
+const ToolSessionScopePluginOwned = "plugin_owned"
+
+// AssistantPolicy 描述插件专属隐藏会话（session.Owner == pluginID）允许单向收紧的宿主助手策略。
+type AssistantPolicy struct {
+	DenyBuiltinTools []string `json:"denyBuiltinTools,omitempty"`
+}
+
 // ToolDef 描述 v2 插件声明的单个工具契约（入参采用标准 JSON Schema）。
 type ToolDef struct {
 	Name         string          `json:"name"`
@@ -79,6 +87,7 @@ type ToolDef struct {
 	ReadOnly     bool            `json:"readOnly,omitempty"`
 	TopLevelOnly bool            `json:"topLevelOnly,omitempty"`
 	Dangerous    bool            `json:"dangerous,omitempty"`
+	SessionScope string          `json:"sessionScope,omitempty"`
 	InputSchema  json.RawMessage `json:"inputSchema"`
 	TimeoutMs    int             `json:"timeoutMs,omitempty"`
 }
@@ -340,6 +349,7 @@ type Manifest struct {
 	Providers       bool                 `json:"providers,omitempty"`
 	Capabilities    []CapabilityGrant    `json:"capabilities,omitempty"`
 	UISlots         []UISlotDecl         `json:"uiSlots,omitempty"`
+	AssistantPolicy *AssistantPolicy     `json:"assistantPolicy,omitempty"`
 	Limits          *ResourceLimits      `json:"limits,omitempty"`
 }
 
@@ -367,7 +377,7 @@ var (
 	manifestOptionalFields = []string{
 		"description", "category", "icon", "uiAssets", "activation", "observe", "manage",
 		"inject", "provides", "tools", "events", "interceptors",
-		"commands", "resources", "engines", "providers", "capabilities", "uiSlots", "limits",
+		"commands", "resources", "engines", "providers", "capabilities", "uiSlots", "assistantPolicy", "limits",
 	}
 )
 

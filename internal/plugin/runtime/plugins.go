@@ -38,25 +38,27 @@ const EnvPluginPaths = "PLUME_PLUGIN_PATHS"
 // Runtime 封装桌面端插件宿主、能力实装网关、Agent 工具桥接与按帧 UI 合批器。
 // 生产装配默认注入跨平台独立子进程启动器与正式发行 Ed25519 公钥表，且绝不向 internal/ui/* 暴露 *pluginhost.Host。
 type Runtime struct {
-	host         *pluginhost.Host
-	capRouter    *capimpl.Router
-	capGate      *capgate.Gate
-	svcReg       *services.Registry
-	svcRouter    *services.Router
-	hostServices HostServices
-	dynamicMCP   map[string]map[string]dynamicMCPEntry
-	externalMCP  map[string]externalMCPEntry
-	cmdHub       *extproviders.CommandHub
-	mentionHub   *extproviders.MentionHub
-	agentReg     *extproviders.AgentRegistry
-	procMgr      *procstdio.Manager
-	mcpBridge    *mcpbridge.Server
-	obsHub       *capext.ObservationHub
-	alarms       *AlarmManager
-	notifs       *NotificationManager
-	dataDir      string
-	baseCtx      context.Context
-	baseCancel   context.CancelFunc
+	host               *pluginhost.Host
+	capRouter          *capimpl.Router
+	capGate            *capgate.Gate
+	svcReg             *services.Registry
+	svcRouter          *services.Router
+	hostServices       HostServices
+	dynamicMCP         map[string]map[string]dynamicMCPEntry
+	externalMCP        map[string]externalMCPEntry
+	cmdHub             *extproviders.CommandHub
+	mentionHub         *extproviders.MentionHub
+	agentReg           *extproviders.AgentRegistry
+	procMgr            *procstdio.Manager
+	termStreams        *capext.TerminalStreamManager
+	onTermStreamClosed atomic.Pointer[func(pluginID, streamID string)]
+	mcpBridge          *mcpbridge.Server
+	obsHub             *capext.ObservationHub
+	alarms             *AlarmManager
+	notifs             *NotificationManager
+	dataDir            string
+	baseCtx            context.Context
+	baseCancel         context.CancelFunc
 
 	mu                        sync.RWMutex
 	agentBridge               *agentbridge.Bridge

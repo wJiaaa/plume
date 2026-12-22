@@ -146,6 +146,18 @@
       "maxItems": 32,
       "items": { "$ref": "#/$defs/uiSlot" }
     },
+    "assistantPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "denyBuiltinTools": {
+          "type": "array",
+          "maxItems": 32,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/localName" }
+        }
+      }
+    },
     "limits": {
       "type": "object",
       "additionalProperties": false,
@@ -194,6 +206,7 @@
         "readOnly": { "type": "boolean" },
         "topLevelOnly": { "type": "boolean" },
         "dangerous": { "type": "boolean" },
+        "sessionScope": { "enum": ["", "plugin_owned"] },
         "inputSchema": { "type": "object" },
         "timeoutMs": { "type": "integer", "minimum": 50, "maximum": 1800000 }
       }
@@ -313,7 +326,7 @@
             "ui.publish", "ui.host_action", "ui.notifications", "engine.list",
             "appearance.read", "appearance.write",
             "provider.default_model", "mcp.external_manage", "alarms.manage",
-            "global.shortcut", "screen.capture", "screen.pin", "clipboard.write", "files.export", "ops.ssh", "web.preview", "web.browser"
+            "global.shortcut", "screen.capture", "screen.pin", "clipboard.write", "files.export", "terminal.stream", "web.preview", "web.browser"
           ]
         },
         "scope": { "type": "string", "minLength": 1, "maxLength": 128 },

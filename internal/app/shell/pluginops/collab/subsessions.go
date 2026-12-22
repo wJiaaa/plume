@@ -483,6 +483,7 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 		store = rt.Data.Store
 	}
 	h.roles.Restore(store)
+	h.SyncAssistantPolicies(pluginRT)
 
 	var prevFilter agent.SessionToolFilter
 	hookRegistered := false

@@ -34,7 +34,6 @@ import (
 	chattranscript "plume/internal/app/chat/transcript"
 	viewssidechat "plume/internal/app/pluginviews/collab/sidechat"
 	viewsimage "plume/internal/app/pluginviews/ops/image"
-	viewsssh "plume/internal/app/pluginviews/ops/ssh"
 	viewspr "plume/internal/app/pluginviews/vcs/pullrequests"
 	viewworktree "plume/internal/app/pluginviews/vcs/worktree"
 	viewsbrowser "plume/internal/app/pluginviews/web/browser"
@@ -46,7 +45,6 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	opsimage "plume/internal/plugin/builtin/ops/image"
-	opsssh "plume/internal/plugin/builtin/ops/ssh"
 	vcspr "plume/internal/plugin/builtin/vcs/pullrequests"
 	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
@@ -793,7 +791,7 @@ func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1440, 900)
 	h.applyUntil("内置契约插件目录初始化就绪", func() bool {
-		return len(pluginRT.CatalogSnapshot()) >= 14
+		return len(pluginRT.CatalogSnapshot()) >= 13
 	})
 	h.settle()
 	return h, pluginRT
@@ -957,17 +955,18 @@ func benchScroll1000Items(t *testing.T, cfg perfBenchConfig) perfScenarioReport 
 	})
 }
 
-// 场景 2：SSH 终端高频输出同时调整尺寸（高负载 30s×3 轮）。
+// 场景 2：流式终端高频输出同时调整尺寸（高负载 30s×3 轮）。
 func benchTerminalHighFreqResize(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
+	const benchPluginID = "com.plumeai.bench-pty"
 	mgr := pluginui.NewManager(pluginui.ManagerConfig{})
 	t.Cleanup(mgr.Close)
 
 	ptyConn := newPerfPTYConn()
 	t.Cleanup(func() {
-		mgr.ReleaseTerminalRelay(opsssh.PluginID, "conn-perf-1")
+		mgr.ReleaseTerminalRelay(benchPluginID, "conn-perf-1")
 		_ = ptyConn.Close()
 	})
-	relayed := mgr.BorrowTerminalRelay(opsssh.PluginID, "conn-perf-1", ptyConn)
+	relayed := mgr.BorrowTerminalRelay(benchPluginID, "conn-perf-1", ptyConn)
 
 	pal := theme.Compute(true, theme.AccentBlue, 0.5)
 	pal.Reduced = true
@@ -985,49 +984,12 @@ func benchTerminalHighFreqResize(t *testing.T, cfg perfBenchConfig) perfScenario
 	t.Cleanup(func() { _ = term.Close() })
 
 	rpc := &perfRPCCounter{}
-	stateResp, _ := json.Marshal(pluginapi.TerminalSessionStateResponse{
-		Hosts: []pluginapi.SSHHostView{{
-			ID: "host-1", Name: "prod-node-01", Address: "10.0.0.1", Port: 22, User: "ops",
-		}},
-		TotalHosts: 1,
-		Sessions: []pluginapi.SSHConnectionRef{{
-			ConnectionID: "conn-perf-1", HostID: "host-1", HostName: "prod-node-01", User: "ops", Addr: "10.0.0.1:22", Connected: true,
-		}},
-		ActiveConnectionID: "conn-perf-1",
-	})
-
-	shownSig := ui.NewSignal(true)
-	v := pluginsurface.View{
-		PluginID:  opsssh.PluginID,
-		SlotID:    opsssh.RailPageID,
-		SurfaceID: "ext:plume.ssh:ssh",
-		WindowID:  "main",
-		Shown:     shownSig,
-		Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-			rpc.recordCall(len(args), len(stateResp), true)
-			if done == nil {
-				return
-			}
-			if method == pluginapi.TerminalSessionRPCState {
-				done(stateResp, nil)
-				return
-			}
-			done(json.RawMessage(`{"ok":true}`), nil)
-		},
-		Subscribe: func(func(string, json.RawMessage)) func() { return func() {} },
-	}
-	deps := viewsssh.Deps{
-		BuildTerminal: func(connectionID string) {
-			terminal.View(term).Key("perf-ssh-term-"+connectionID).Style(
-				s.Grow(1), s.Width(s.Fill), s.Height(s.Fill),
-			)
-		},
-	}
-
 	tt := ui.NewTester(func() {
 		layout.BindWindowScrollClaim(ui.Current())
 		theme.Bind(palSig)
-		viewsssh.BuildPage(v, deps)
+		terminal.View(term).Key("perf-stream-term").Style(
+			s.Grow(1), s.Width(s.Fill), s.Height(s.Fill),
+		)
 	}, 1440, 900)
 	t.Cleanup(func() {
 		assertTesterDiagnosticsClean(t, tt)
@@ -2654,7 +2616,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 
 		connID := fmt.Sprintf("t11-pty-%d", round)
 		ptyConn := newPerfPTYConn()
-		relayed := mgr.BorrowTerminalRelay(opsssh.PluginID, connID, ptyConn)
+		relayed := mgr.BorrowTerminalRelay("com.plumeai.bench-pty", connID, ptyConn)
 		ptyConn.feed([]byte("t11 pty tick\r\n"))
 
 		// 1. 挂载全部原生视图并推进交互帧（含独立弹出副窗浏览器视图，覆盖移窗/关窗完整回收）。
@@ -2712,7 +2674,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		if mgr.DispatchHostNativeViewEvent(surfID, "gallery", "t11.post_unmount_probe", json.RawMessage(`{}`)) {
 			staleEventAccepts++
 		}
-		mgr.ReleaseTerminalRelay(opsssh.PluginID, connID)
+		mgr.ReleaseTerminalRelay("com.plumeai.bench-pty", connID)
 		if err := relayed.Close(); err != nil {
 			t.Fatalf("round %d relayed.Close() 失败: %v", round, err)
 		}
@@ -2807,11 +2769,6 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		}
 
 		ptyReaders := countActivePTYRelayGoroutines()
-		sshApprovalLeases := 0
-		if sshSvc := h.app.ssh.Service(); sshSvc != nil {
-			ptyReaders += len(sshSvc.Pool().ListSnapshots())
-			sshApprovalLeases = len(sshSvc.ApprovalEventLeases())
-		}
 
 		unrevokedLeases := 0
 		pendingLeaseFlags := registeredLeaseDone[:0]
@@ -2822,7 +2779,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 			}
 		}
 		registeredLeaseDone = pendingLeaseFlags
-		leases := unrevokedLeases + pluginRT.ProcStdio().ActiveCount("") + sshApprovalLeases
+		leases := unrevokedLeases + pluginRT.ProcStdio().ActiveCount("")
 
 		activeTimers := viewTT.Timers() + h.tester.Timers()
 		activeSubs := len(liveViewSubs) + staleEventAccepts

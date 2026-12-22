@@ -53,8 +53,8 @@ func buildFull26BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
 		{pid: "plume.pull-requests", kind: pluginapi.UISlotNativeSettings, id: "settings", native: true},
 		{pid: "plume.image", kind: pluginapi.UISlotPage, id: "gallery", native: true},
 		{pid: "plume.image", kind: pluginapi.UISlotToolCard, id: "image-card", tools: []string{"image_generate"}, native: true},
-		{pid: "plume.ssh", kind: pluginapi.UISlotPage, id: "ssh", native: true},
-		{pid: "plume.ssh", kind: pluginapi.UISlotPageSidebar, id: "ssh-hosts", pageID: "ssh", native: true},
+		{pid: "plume.ops", kind: pluginapi.UISlotPage, id: "ops", native: true},
+		{pid: "plume.ops", kind: pluginapi.UISlotPageSidebar, id: "ops-hosts", pageID: "ops", native: true},
 		{pid: "plume.preview", kind: pluginapi.UISlotToolCard, id: "preview-card", tools: []string{"preview_web"}, native: true},
 		{pid: "plume.preview", kind: pluginapi.UISlotPanel, id: "preview-panel", native: true},
 		{pid: "plume.browser", kind: pluginapi.UISlotPanel, id: "browser-panel", native: true},
@@ -67,7 +67,7 @@ func buildFull26BuiltinCatalogAndKeys() ([]ExternalSlotEntry, []NativeViewKey) {
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotNativeSettings, id: "settings"},
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotGeneralSettings, id: "general-settings"},
 		{pid: "plume.spawn-session", kind: pluginapi.UISlotEnvironmentSection, id: "started-sessions"},
-		{pid: "plume.ssh", kind: pluginapi.UISlotNativeSettings, id: "settings"},
+		{pid: "plume.ops", kind: pluginapi.UISlotNativeSettings, id: "settings"},
 		{pid: "plume.pull-requests", kind: pluginapi.UISlotEnvironmentSection, id: "env-pr"},
 		{pid: "plume.worktree", kind: pluginapi.UISlotDeleteNote, id: "delete_note"},
 		{pid: "plume.session-status-cards", kind: pluginapi.UISlotSessionMark, id: "session-cards-mark"},
@@ -212,8 +212,8 @@ func TestRegisterLookupAndValidateBuiltinViewBindings(t *testing.T) {
 		}
 
 		catDualSidebar := append(slices.Clone(catalog), ExternalSlotEntry{
-			PluginID: "plume.ssh", Origin: "builtin",
-			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageSidebar, ID: "ssh-hosts-2", PageID: "ssh"},
+			PluginID: "plume.ops", Origin: "builtin",
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageSidebar, ID: "ops-hosts-2", PageID: "ops"},
 		})
 		if err := mgr.ValidateBuiltinViewBindings(catDualSidebar); err == nil || !strings.Contains(err.Error(), "duplicate builtin page_sidebar") {
 			t.Fatalf("expected duplicate page_sidebar error, got %v", err)
@@ -241,7 +241,7 @@ func TestNativeViewCallSubscribeGestureAndHostEvents(t *testing.T) {
 	}
 
 	nvCtx := NativeViewContext{
-		PluginID: "plume.ssh", Generation: "g1", SlotID: "ssh", SurfaceID: "ext:plume.ssh:ssh",
+		PluginID: "plume.ops", Generation: "g1", SlotID: "ops", SurfaceID: "ext:plume.ops:ops",
 		Slot: pluginapi.UISlotPage, SessionID: "sess-1", OwnerSessionID: "owner-1",
 		PaneID: "pane-a", WindowID: "win-1", TabID: 9,
 		Width: 800, Height: 600, Shown: true, Popout: true,
@@ -253,12 +253,12 @@ func TestNativeViewCallSubscribeGestureAndHostEvents(t *testing.T) {
 	}
 
 	// 未挂载表面 DispatchHostNativeViewEvent 返回 false 且不缓存。
-	if mgr.DispatchHostNativeViewEvent("ext:plume.ssh:unmounted", "ssh", "metrics", json.RawMessage(`{"cpu":1}`)) {
+	if mgr.DispatchHostNativeViewEvent("ext:plume.ops:unmounted", "ops", "metrics", json.RawMessage(`{"cpu":1}`)) {
 		t.Fatal("unmounted surface must reject host event")
 	}
 
 	view := mgr.buildNativeView(nvCtx, seq, nil, nil)
-	if view.PluginID != "plume.ssh" || view.SlotID != "ssh" || view.SurfaceID != "ext:plume.ssh:ssh" ||
+	if view.PluginID != "plume.ops" || view.SlotID != "ops" || view.SurfaceID != "ext:plume.ops:ops" ||
 		view.SessionID != "sess-1" || view.OwnerSessionID != "owner-1" || view.PaneID != "pane-a" ||
 		view.WindowID != "win-1" || view.MountSeq != seq || view.TabID != 9 || !view.Popout ||
 		view.Width.Peek() != 800 || view.Height.Peek() != 600 || !view.Shown.Peek() {
@@ -297,30 +297,30 @@ func TestNativeViewCallSubscribeGestureAndHostEvents(t *testing.T) {
 	rt.mu.Unlock()
 
 	// 验证 ActiveNativeSurfaces 快照。
-	snaps := mgr.ActiveNativeSurfaces("plume.ssh")
-	if len(snaps) != 1 || snaps[0].SurfaceID != "ext:plume.ssh:ssh" || snaps[0].InstanceGeneration != "inst-gen-42" ||
-		snaps[0].SlotID != "ssh" || !snaps[0].MountCommitted || snaps[0].TabID != 9 {
+	snaps := mgr.ActiveNativeSurfaces("plume.ops")
+	if len(snaps) != 1 || snaps[0].SurfaceID != "ext:plume.ops:ops" || snaps[0].InstanceGeneration != "inst-gen-42" ||
+		snaps[0].SlotID != "ops" || !snaps[0].MountCommitted || snaps[0].TabID != 9 {
 		t.Fatalf("unexpected ActiveNativeSurfaces: %+v", snaps)
 	}
 
 	// 订阅前到达的已提交事件应缓存在 readyEvents 并在 Subscribe 后按序补发。
-	if !mgr.DispatchNativeViewEvent("plume.ssh", "inst-gen-42", pluginapi.UIPublishBody{
-		SurfaceID: "ext:plume.ssh:ssh", MountSeq: seq, Revision: 2, Event: "terminal_session.connected",
+	if !mgr.DispatchNativeViewEvent("plume.ops", "inst-gen-42", pluginapi.UIPublishBody{
+		SurfaceID: "ext:plume.ops:ops", MountSeq: seq, Revision: 2, Event: "terminal_session.connected",
 		Payload: json.RawMessage(`{"conn":"c1"}`),
 	}) {
 		t.Fatal("committed plugin event should be accepted")
 	}
 	// 旧 Revision=1 必须被丢弃；独立宿主事件不受插件 Revision=2 阻挡。
-	if mgr.DispatchNativeViewEvent("plume.ssh", "inst-gen-42", pluginapi.UIPublishBody{
-		SurfaceID: "ext:plume.ssh:ssh", MountSeq: seq, Revision: 1, Event: "terminal_session.connected",
+	if mgr.DispatchNativeViewEvent("plume.ops", "inst-gen-42", pluginapi.UIPublishBody{
+		SurfaceID: "ext:plume.ops:ops", MountSeq: seq, Revision: 1, Event: "terminal_session.connected",
 		Payload: json.RawMessage(`{"conn":"stale"}`),
 	}) {
 		t.Fatal("stale plugin Revision <= 2 must be rejected")
 	}
-	if mgr.DispatchHostNativeViewEvent("ext:plume.ssh:ssh", "wrong-slot", "metrics", json.RawMessage(`{"cpu":99}`)) {
+	if mgr.DispatchHostNativeViewEvent("ext:plume.ops:ops", "wrong-slot", "metrics", json.RawMessage(`{"cpu":99}`)) {
 		t.Fatal("host event with mismatched slotID must be rejected")
 	}
-	if !mgr.DispatchHostNativeViewEvent("ext:plume.ssh:ssh", "ssh", "metrics", json.RawMessage(`{"cpu":12}`)) {
+	if !mgr.DispatchHostNativeViewEvent("ext:plume.ops:ops", "ops", "metrics", json.RawMessage(`{"cpu":12}`)) {
 		t.Fatal("host event with matching (surfaceID, slotID) must succeed")
 	}
 
@@ -349,7 +349,7 @@ func TestNativeViewCallSubscribeGestureAndHostEvents(t *testing.T) {
 	if err != nil || !isHostGestureTokenHex(tok) {
 		t.Fatalf("view.Gesture failed: tok=%q err=%v", tok, err)
 	}
-	if !mgr.VerifyHostActionGesture("plume.ssh", "inst-gen-42", "ext:plume.ssh:ssh", string(uischema.HostActionOpenPanel), "settings", tok) {
+	if !mgr.VerifyHostActionGesture("plume.ops", "inst-gen-42", "ext:plume.ops:ops", string(uischema.HostActionOpenPanel), "settings", tok) {
 		t.Fatal("VerifyHostActionGesture rejected valid native view gesture")
 	}
 
@@ -360,7 +360,7 @@ func TestNativeViewCallSubscribeGestureAndHostEvents(t *testing.T) {
 		lateCalled.Store(true)
 	})
 	<-rpcCalled
-	if !mgr.UnmountNativeView("ext:plume.ssh:ssh", seq, "closed") {
+	if !mgr.UnmountNativeView("ext:plume.ops:ops", seq, "closed") {
 		t.Fatal("UnmountNativeView must return true")
 	}
 	close(rpcBlock)
@@ -904,11 +904,11 @@ func TestNativeViewColdStartGestureFallbackPanelContextAndBuiltinSidebarGuard(t 
 		mgr, _, _ := newTestHarness(t)
 		surfState := pluginsurface.NewState(nil)
 		surfState.SetSurfaces([]pluginsurface.Surface{{
-			Owner: "plume.ssh", OwnerName: "SSH", Generation: "g1", Revision: 1,
+			Owner: "plume.ops", OwnerName: "Ops", Generation: "g1", Revision: 1,
 			Document: uischema.Document{
 				SchemaVersion: uischema.SchemaVersion,
 				Slot:          uischema.SlotPageSidebar,
-				ID:            "ssh-hosts",
+				ID:            "ops-hosts",
 				Title:         "SHOULD-NOT-FALLBACK",
 				Nodes:         []uischema.Node{{Kind: uischema.NodeText, Text: "DECLARATIVE-LEAK"}},
 			},
@@ -918,8 +918,8 @@ func TestNativeViewColdStartGestureFallbackPanelContextAndBuiltinSidebarGuard(t 
 			Surfaces: surfState,
 			CatalogFn: func() []ExternalSlotEntry {
 				return []ExternalSlotEntry{{
-					PluginID: "plume.ssh", Origin: "builtin", DisplayName: "SSH", Generation: "g1",
-					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageSidebar, ID: "ssh-hosts", PageID: "ssh", Title: "SSH Hosts"},
+					PluginID: "plume.ops", Origin: "builtin", DisplayName: "Ops", Generation: "g1",
+					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPageSidebar, ID: "ops-hosts", PageID: "ops", Title: "Ops Hosts"},
 				}}
 			},
 		})
@@ -928,7 +928,7 @@ func TestNativeViewColdStartGestureFallbackPanelContextAndBuiltinSidebarGuard(t 
 		tt := ui.NewTester(func() {
 			theme.Bind(ui.NewSignal(pal))
 			adapter.BuildRailPageSidebar(locales.Messages{}, stateplugins.PageSidebarReq{
-				PageID: "ext:plume.ssh:ssh", Width: 240,
+				PageID: "ext:plume.ops:ops", Width: 240,
 			})
 		}, 240, 400)
 		defer tt.Close()
@@ -944,10 +944,10 @@ func TestNativeViewColdStartGestureFallbackPanelContextAndBuiltinSidebarGuard(t 
 		var lastW, lastH atomic.Int32
 		var lastShown atomic.Bool
 		if err := mgr.RegisterNativeView(NativeViewKey{
-			PluginID: "plume.ssh", Slot: pluginapi.UISlotPage, SlotID: "ssh",
+			PluginID: "plume.ops", Slot: pluginapi.UISlotPage, SlotID: "ops",
 		}, func(v pluginsurface.View) {
 			buildCount.Add(1)
-			ui.Column().Key("ssh-resize-probe").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Column().Key("ops-resize-probe").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				ui.Text(func() string {
 					w := v.Width.Get()
 					h := v.Height.Get()
@@ -962,15 +962,15 @@ func TestNativeViewColdStartGestureFallbackPanelContextAndBuiltinSidebarGuard(t 
 				})
 			})
 		}); err != nil {
-			t.Fatalf("RegisterNativeView ssh: %v", err)
+			t.Fatalf("RegisterNativeView ops: %v", err)
 		}
 		adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
 			Manager:    mgr,
 			WindowIDFn: func() string { return "win-main" },
 			CatalogFn: func() []ExternalSlotEntry {
 				return []ExternalSlotEntry{{
-					PluginID: "plume.ssh", Origin: "builtin", DisplayName: "SSH", Generation: "g1",
-					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "ssh", Title: "SSH"},
+					PluginID: "plume.ops", Origin: "builtin", DisplayName: "Ops", Generation: "g1",
+					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "ops", Title: "Ops"},
 				}}
 			},
 		})
@@ -978,7 +978,7 @@ func TestNativeViewColdStartGestureFallbackPanelContextAndBuiltinSidebarGuard(t 
 		pal.Reduced = true
 		tt := ui.NewTester(func() {
 			theme.Bind(ui.NewSignal(pal))
-			adapter.BuildRailPage(locales.Messages{}, "ext:plume.ssh:ssh", 1200, 720)
+			adapter.BuildRailPage(locales.Messages{}, "ext:plume.ops:ops", 1200, 720)
 		}, 1200, 720)
 		defer tt.Close()
 		tt.Frame()
@@ -1000,12 +1000,12 @@ func TestNativeViewColdStartGestureFallbackPanelContextAndBuiltinSidebarGuard(t 
 
 		// 复入 EnsureNativeViewMounted 更新 Shown=false 时，单轨 shownSig 应响应式同步。
 		if seqRe, ok := mgr.EnsureNativeViewMounted(NativeViewContext{
-			PluginID: "plume.ssh", Generation: "g1", SlotID: "ssh", SurfaceID: "ext:plume.ssh:ssh",
+			PluginID: "plume.ops", Generation: "g1", SlotID: "ops", SurfaceID: "ext:plume.ops:ops",
 			Slot: pluginapi.UISlotPage, Width: 900, Height: 540, Shown: false,
 		}); !ok {
 			t.Fatal("re-entrant EnsureNativeViewMounted(Shown=false) failed")
 		} else {
-			defer mgr.ReleaseNativeViewMount("ext:plume.ssh:ssh", seqRe, "test_cleanup")
+			defer mgr.ReleaseNativeViewMount("ext:plume.ops:ops", seqRe, "test_cleanup")
 		}
 		tt.Frame()
 		if lastShown.Load() {

@@ -64,6 +64,9 @@ type ExternalUIAdapter struct {
 	nativeSlots       *nativeslots.Controller
 	tsxHost           *tsxhost.Controller
 	tsxMedia          TSXMediaHooks
+	tsxInteraction    TSXInteractionHooks
+	tsxChatPane       TSXChatPaneHooks
+	tsxTerminal       TSXTerminalHooks
 }
 
 // NewExternalUIAdapter 构造插件双层 UI 预编译槽位适配器。

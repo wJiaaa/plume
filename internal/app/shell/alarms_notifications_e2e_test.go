@@ -177,19 +177,19 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	t.Cleanup(unregV2)
 
 	h.applyUntil("内置与测试插件目录同步完成", func() bool {
-		var sawSSH, sawDemo bool
+		var sawPR, sawDemo bool
 		for _, e := range pluginRT.CatalogSnapshot() {
 			if e.Phase == "starting" {
 				return false
 			}
-			if e.ID == "plume.ssh" && e.Phase == "ready" {
-				sawSSH = true
+			if e.ID == "plume.pull-requests" && e.Phase == "ready" {
+				sawPR = true
 			}
 			if e.ID == demoPluginID {
 				sawDemo = true
 			}
 		}
-		return sawSSH && sawDemo
+		return sawPR && sawDemo
 	})
 	drainHarnessUpdates(h)
 
@@ -277,43 +277,43 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 		t.Fatalf("HookEvent.Error 透传不符: got=%q", gotErrSummary)
 	}
 
-	// 3. 同步推送一条 SSH 临时待审批通知（Priority=1, AutoReadOnPage=true），验证顶栏通知中心聚合与优先级排序。
-	pluginRT.Notifications().ReplacePluginNotifications("plume.ssh", []pluginapi.NotificationSpec{{
-		ID:             "ssh-appr-1",
-		Title:          "SSH 命令审批",
-		Status:         "prod-1",
+	// 3. 同步推送一条临时高优先级通知（Priority=1, AutoReadOnPage=true），验证顶栏通知中心聚合与优先级排序。
+	pluginRT.Notifications().ReplacePluginNotifications("plume.pull-requests", []pluginapi.NotificationSpec{{
+		ID:             "pr-appr-1",
+		Title:          "PR 待审提醒",
+		Status:         "repo-1",
 		Tone:           pluginapi.NotificationToneWarning,
 		Unread:         true,
 		Priority:       1,
 		SessionID:      createdSID,
-		PageSlotID:     "ssh",
+		PageSlotID:     "pull-requests",
 		AutoReadOnPage: true,
 	}}, false)
 
 	items := h.app.actions.NotificationItems(locales.In("zh-Hans"))
 	if len(items) != 2 {
-		t.Fatalf("顶栏通知中心应聚合 2 条通知（SSH + demo cron），实际=%d (%+v)", len(items), items)
+		t.Fatalf("顶栏通知中心应聚合 2 条通知（PR + demo cron），实际=%d (%+v)", len(items), items)
 	}
-	if items[0].ID != "plume.ssh:ssh-appr-1" || !items[0].Unread {
-		t.Fatalf("高优先级 SSH 待审批通知应排首位且未读: %+v", items[0])
+	if items[0].ID != "plume.pull-requests:pr-appr-1" || !items[0].Unread {
+		t.Fatalf("高优先级待审通知应排首位且未读: %+v", items[0])
 	}
 	if items[1].ID != demoPluginID+":fail-"+createdSID || !items[1].Unread || items[1].Status != "provider 503 unavailable" {
 		t.Fatalf("通用插件失败通知字段异常: %+v", items[1])
 	}
 
-	// 4. 点击 SSH 通知（AutoReadOnPage=true）：即使携带 SessionID，仍优先跳转 SSH 独立页并在该页自动静音红点。
+	// 4. 点击 AutoReadOnPage=true 通知：即使携带 SessionID，仍优先跳转对应独立页并在该页自动静音红点。
 	h.app.MainWindow().NotifyOpen = true
 	items[0].OnClick()
 	drainHarnessUpdates(h)
-	if h.app.MainWindow().ActivePluginRailPage != "ext:plume.ssh:ssh" {
+	if h.app.MainWindow().ActivePluginRailPage != "ext:plume.pull-requests:pull-requests" {
 		t.Fatalf("AutoReadOnPage 通知应优先跳转到对应独立页，got=%q", h.app.MainWindow().ActivePluginRailPage)
 	}
 	if h.app.MainWindow().NotifyOpen {
 		t.Fatal("点击通知后应关闭通知浮层")
 	}
-	itemsOnSSH := h.app.actions.NotificationItems(locales.In("zh-Hans"))
-	if len(itemsOnSSH) != 2 || itemsOnSSH[0].Unread {
-		t.Fatalf("位于 SSH 独立页时 AutoReadOnPage 通知 Unread 应为 false: %+v", itemsOnSSH)
+	itemsOnPage := h.app.actions.NotificationItems(locales.In("zh-Hans"))
+	if len(itemsOnPage) != 2 || itemsOnPage[0].Unread {
+		t.Fatalf("位于目标独立页时 AutoReadOnPage 通知 Unread 应为 false: %+v", itemsOnPage)
 	}
 
 	// 5. 点击通用插件失败通知（AutoReadOnPage=false）：打开目标会话并派发 notification.clicked 供插件清除通知。

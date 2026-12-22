@@ -67,12 +67,6 @@ func (h *Host) Capability(ctx context.Context, capability pluginapi.Capability, 
 		budgetMs = defaultHumanRequestBudget
 	case pluginapi.CapApprovalRequest:
 		budgetMs = defaultApprovalRequestBudget
-	case pluginapi.CapSSH:
-		// 因为 run 需等待人工审批，upload/download 可能传输大文件，所以分配长请求超时预算。
-		switch action {
-		case pluginapi.SSHActionRun, pluginapi.SSHActionUpload, pluginapi.SSHActionDownload:
-			budgetMs = defaultApprovalRequestBudget
-		}
 	case pluginapi.CapWebPreview:
 		// 因为 create 离屏预检与 capture 整页拼接截图需等待真实 WebView 渲染与闸门，所以分配 60 秒请求超时预算。
 		switch action {
@@ -451,6 +445,9 @@ func (h *Host) Media() *MediaClient { return &MediaClient{host: h} }
 
 // ProcessStdio 返回绑定到当前 Host 的受控子进程 stdio 能力客户端（process.stdio）。
 func (h *Host) ProcessStdio() *ProcessStdioClient { return &ProcessStdioClient{host: h} }
+
+// TerminalStream 返回绑定到当前 Host 的通用流式原生终端能力客户端（terminal.stream）。
+func (h *Host) TerminalStream() *TerminalStreamClient { return &TerminalStreamClient{host: h} }
 
 // Shortcuts 返回绑定到当前 Host 的全局快捷键能力客户端（global.shortcut）。
 func (h *Host) Shortcuts() *ShortcutsClient { return &ShortcutsClient{host: h} }

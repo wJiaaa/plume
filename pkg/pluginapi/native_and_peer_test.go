@@ -479,8 +479,8 @@ func TestCapSessionPeerTypesAndManifestSchema(t *testing.T) {
 
 func TestSupportsUISlotPresentationAndTSXMatrix(t *testing.T) {
 	tsxSlots := TSXSupportedSlots()
-	if len(tsxSlots) != 9 {
-		t.Fatalf("expected 9 tsx supported slots, got %d (%v)", len(tsxSlots), tsxSlots)
+	if len(tsxSlots) != 10 {
+		t.Fatalf("expected 10 tsx supported slots, got %d (%v)", len(tsxSlots), tsxSlots)
 	}
 	// 返回切片必须是独立副本，修改不会污染全局契约。
 	tsxSlots[0] = UISlotStartPaneItem
@@ -497,9 +497,9 @@ func TestSupportsUISlotPresentationAndTSXMatrix(t *testing.T) {
 		if !SupportsUISlotPresentation(kind, PresentationTSX) {
 			t.Fatalf("expected SupportsUISlotPresentation(%s, tsx) == true", kind)
 		}
-		if kind == UISlotModal {
+		if kind == UISlotModal || kind == UISlotPageSidebar {
 			if SupportsUISlotPresentation(kind, PresentationHTML) || SupportsUISlotPresentation(kind, PresentationDeclarative) {
-				t.Fatalf("modal must not support explicit html or declarative presentation")
+				t.Fatalf("%s must not support explicit html or declarative presentation", kind)
 			}
 		} else {
 			if !SupportsUISlotPresentation(kind, PresentationHTML) || !SupportsUISlotPresentation(kind, PresentationDeclarative) {
@@ -515,13 +515,17 @@ func TestSupportsUISlotPresentationAndTSXMatrix(t *testing.T) {
 			Presentation: PresentationTSX,
 			Entry:        "ui/Slot.tsx",
 		}
+		slots := []UISlotDecl{slot}
 		switch kind {
 		case UISlotToolCard:
-			slot.Tools = []string{"demo_tool"}
+			slots[0].Tools = []string{"demo_tool"}
 		case UISlotCodeBlock:
-			slot.Languages = []string{"mermaid"}
+			slots[0].Languages = []string{"mermaid"}
+		case UISlotPageSidebar:
+			slots[0].PageID = "host-page"
+			slots = append([]UISlotDecl{{Kind: UISlotPage, ID: "host-page", Title: "Page", Presentation: PresentationTSX, Entry: "ui/Slot.tsx"}}, slots...)
 		}
-		m := baseManifestForSlotTest([]UISlotDecl{slot})
+		m := baseManifestForSlotTest(slots)
 		m.UIAssets = []AssetDigest{{Path: "ui/Slot.tsx", SHA256: strings.Repeat("c", 64)}}
 		raw, err := json.Marshal(m)
 		if err != nil {

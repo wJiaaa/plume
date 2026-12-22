@@ -1,4 +1,4 @@
-// wire_builtin_views.go 是全部 28 项内置原生视图（V01–V27 不含已迁出市场的原 V03，另含 V13b 与 V15b）在生产代码中的唯一静态注册位置。
+// wire_builtin_views.go 是全部 26 项内置原生视图（V01–V27 不含已迁出市场的原 V03、V19–V20，另含 V13b 与 V15b）在生产代码中的唯一静态注册位置。
 // 每个槽位只声明 (PluginID, Slot, SlotID) 键并绑定对应宿主包导出的受控依赖工厂与真实渲染函数，不承载任何业务逻辑。
 package shell
 
@@ -15,7 +15,6 @@ import (
 	viewsspawn "plume/internal/app/pluginviews/collab/spawnsession"
 	viewssubagents "plume/internal/app/pluginviews/collab/subagents"
 	viewsimage "plume/internal/app/pluginviews/ops/image"
-	viewsssh "plume/internal/app/pluginviews/ops/ssh"
 	viewsusage "plume/internal/app/pluginviews/ops/usage"
 	viewspr "plume/internal/app/pluginviews/vcs/pullrequests"
 	viewworktree "plume/internal/app/pluginviews/vcs/worktree"
@@ -28,7 +27,6 @@ import (
 	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	opsimage "plume/internal/plugin/builtin/ops/image"
-	opsssh "plume/internal/plugin/builtin/ops/ssh"
 	opsusage "plume/internal/plugin/builtin/ops/usage"
 	vcspr "plume/internal/plugin/builtin/vcs/pullrequests"
 	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
@@ -37,7 +35,7 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 28 项内置插件原生视图入口（V01–V27 不含已迁出市场的原 V03，另含 V13b + V15b）。
+// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 26 项内置插件原生视图入口（V01–V27 不含已迁出市场的原 V03、V19–V20，另含 V13b + V15b）。
 func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 	if a == nil || mgr == nil {
 		return pluginui.ErrManagerClosed
@@ -123,12 +121,6 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 		reg(opsimage.PluginID, pluginapi.UISlotToolCard, "image-card", func(v pluginsurface.View) {
 			viewsimage.BuildCard(v, a.actions.ImageDeps(v, false))
 		}),
-
-		// V19–V20：SSH 主页与主机侧栏
-		reg(opsssh.PluginID, pluginapi.UISlotPage, opsssh.RailPageID, func(v pluginsurface.View) {
-			viewsssh.BuildPage(v, a.ssh.NativeDeps(v))
-		}),
-		reg(opsssh.PluginID, pluginapi.UISlotPageSidebar, opsssh.SidebarSlotID, viewsssh.BuildSidebar),
 
 		// V26–V27：「拍档」主页与左栏；通用能力走 NativeHost，动物头像作为拍档专属依赖单独注入
 		reg(collabbots.PluginID, pluginapi.UISlotPage, collabbots.RailPageID, func(v pluginsurface.View) {

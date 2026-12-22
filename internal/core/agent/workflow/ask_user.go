@@ -52,9 +52,11 @@ type HumanRequest struct {
 	ID        string
 	CallID    string
 	SessionID string
-	Kind      HumanRequestKind
-	Title     string
-	Payload   json.RawMessage
+	// ToolName 为宿主从权威 CallBinding 注入的 <pluginID>/<toolName>，仅用于 request_card 精准匹配。
+	ToolName string
+	Kind     HumanRequestKind
+	Title    string
+	Payload  json.RawMessage
 }
 
 // HumanResponse 返回用户在非审批交互卡片上的序列化答复或取消/超时状态。

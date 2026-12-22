@@ -20,8 +20,10 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	"plume/internal/app/shell/pluginui/tsxhost"
 	"plume/internal/app/state/environment"
 	stateplugins "plume/internal/app/state/extensions/plugins"
+	"plume/internal/ui/tokens/theme"
 )
 
 const (
@@ -516,4 +518,65 @@ func sanitizeSurfaceSegment(s string) string {
 		return "item"
 	}
 	return out
+}
+
+// TSXInteractionHooks 封装 shell 层向外部 TSX 视图注入的受控剪贴板写入、文件/目录选择器与拖放文件核验回调。
+type TSXInteractionHooks = tsxhost.InteractionBridge
+
+// TSXPathPickOptions 与 TSXPathPickResult 重导出 TSX 宿主文件/目录选择器契约，避免壳层反向依赖 tsxhost。
+type TSXPathPickOptions = tsxhost.PathPickOptions
+
+// TSXPathPickResult 重导出 TSX 宿主文件/目录选择结果类型。
+type TSXPathPickResult = tsxhost.PathPickResult
+
+// MaxTSXClipboardCopyBytes 重导出 PlumeHost.copyText 单次剪贴板写入字节上限（1 MiB）。
+const MaxTSXClipboardCopyBytes = tsxhost.MaxClipboardCopyBytes
+
+// TSXChatPaneHooks 重导出 TSX 宿主受限嵌入式聊天窗格桥接回调集合。
+type TSXChatPaneHooks = tsxhost.ChatPaneBridge
+
+// TSXChatPaneOptions 重导出 TSX 宿主嵌入式聊天窗格配置参数。
+type TSXChatPaneOptions = tsxhost.ChatPaneOptions
+
+// BindTSXChatPane 注入或清理外部 TSX 视图使用的受限专属会话聊天窗格回调。
+func (a *ExternalUIAdapter) BindTSXChatPane(hooks TSXChatPaneHooks) {
+	if a == nil {
+		return
+	}
+	a.tsxChatPane = hooks
+}
+
+// TSXTerminalHooks 重导出 TSX 宿主通用流式原生终端桥接回调集合。
+type TSXTerminalHooks = tsxhost.TerminalBridge
+
+// ApplyTSXTerminalThemeJSON 将外部 TSX 终端可选 JSON 配色叠加到宿主默认终端色板。
+func ApplyTSXTerminalThemeJSON(base theme.TerminalColors, raw string) theme.TerminalColors {
+	return tsxhost.ApplyTerminalThemeJSON(base, raw)
+}
+
+// BindTSXTerminal 注入或清理外部 TSX 视图使用的通用流式原生终端回调。
+func (a *ExternalUIAdapter) BindTSXTerminal(hooks TSXTerminalHooks) {
+	if a == nil {
+		return
+	}
+	a.tsxTerminal = hooks
+}
+
+// BindTSXInteraction 注入或清理外部 TSX 视图使用的受控剪贴板与本地文件/目录选择桥接回调。
+func (a *ExternalUIAdapter) BindTSXInteraction(hooks TSXInteractionHooks) {
+	if a == nil {
+		return
+	}
+	a.tsxInteraction = hooks
+}
+
+func (a *ExternalUIAdapter) buildRailPageSidebarTSX(entry ExternalSlotEntry, sid string, initCtx json.RawMessage) bool {
+	if a == nil || entry.Slot.Presentation != pluginapi.PresentationTSX {
+		return false
+	}
+	sessionID := ""
+	if a.cfg.Manager != nil {
+		sessionID = a.cfg.Manager.CurrentSessionID()
+	}
+	return a.mountTSXSlot(entry, sid, uischema.SlotPageSidebar, sessionID, initCtx, true)
 }

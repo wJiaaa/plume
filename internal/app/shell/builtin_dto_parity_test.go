@@ -185,8 +185,6 @@ func TestBuiltinDTOParityAST(t *testing.T) {
 		"Report":               "UsageReport",
 		"usageReport":          "UsageReport",
 		"browserBookmark":      "BrowserBookmark",
-		"sshUIPrefsRequest":    "SSHUIPrefsRequest",
-		"sshUIPrefsResponse":   "SSHUIPrefsResponse",
 		"queryRPCRequest":      "UsageQueryRPCRequest",
 		"queryRPCResponse":     "UsageQueryRPCResponse",
 		"exportCSVRPCRequest":  "UsageExportCSVRPCRequest",
@@ -198,8 +196,6 @@ func TestBuiltinDTOParityAST(t *testing.T) {
 		usageView      = "internal/app/pluginviews/ops/usage"
 		browserBuiltin = "internal/plugin/builtin/web/browser"
 		browserView    = "internal/app/pluginviews/web/browser"
-		sshBuiltin     = "internal/plugin/builtin/ops/ssh"
-		sshView        = "internal/app/pluginviews/ops/ssh"
 	)
 	exactPair := func(name, bDir, bType, vDir, vType string) dtoMirrorPair {
 		return dtoMirrorPair{name: name, builtinDir: bDir, builtinType: bType, viewDir: vDir, viewType: vType}
@@ -231,10 +227,6 @@ func TestBuiltinDTOParityAST(t *testing.T) {
 		// plume.browser 私有书签与链接打开响应镜像 DTO
 		exactPair("browser/bookmark", browserBuiltin, "browserBookmark", browserView, "browserBookmark"),
 		subsetPair("browser/linkOpenResult", browserBuiltin, "linkOpenRPCResult", browserView, "settingsLinkOpenResult"),
-
-		// plume.ssh 私有 UI 偏好同步镜像 DTO
-		exactPair("ssh/uiPrefsRequest", sshBuiltin, "sshUIPrefsRequest", sshView, "sshUIPrefsRequest"),
-		exactPair("ssh/uiPrefsResponse", sshBuiltin, "sshUIPrefsResponse", sshView, "sshUIPrefsResponse"),
 	}
 
 	pkgCache := make(map[string]dtoParsedPkg)
@@ -364,18 +356,6 @@ func TestBuiltinDTOParityJSONRoundTrip(t *testing.T) {
 		ActiveID: "tab-1",
 	}
 	assertStrictPluginAPIRoundTrip(t, "WebSurfaceStateResponse", browserResp)
-
-	sshResp := pluginapi.TerminalSessionStateResponse{
-		Hosts: []pluginapi.SSHHostView{{
-			ID: "h-1", Name: "prod-1", Address: "10.0.0.1", Port: 22, User: "ops", AuthType: "key",
-		}},
-		Sessions: []pluginapi.SSHConnectionRef{{
-			ConnectionID: "conn-1", HostID: "h-1", HostName: "prod-1", User: "ops", Addr: "10.0.0.1:22", Connected: true,
-		}},
-		TotalHosts:         1,
-		ActiveConnectionID: "conn-1",
-	}
-	assertStrictPluginAPIRoundTrip(t, "TerminalSessionStateResponse", sshResp)
 }
 
 func assertStrictPluginAPIRoundTrip[T interface{ Validate() error }](t *testing.T, label string, in T) {

@@ -2,6 +2,7 @@
 package workflow
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -39,6 +40,7 @@ type AskUserPayload struct {
 	ChildTitle         string          `json:"childTitle,omitempty"`
 	ActionURL          string          `json:"actionUrl,omitempty"`
 	ActionLabel        string          `json:"actionLabel,omitempty"`
+	Meta               json.RawMessage `json:"meta,omitempty"`
 }
 
 // AskUserReply 表示用户在 ask_user 卡片上的作答。

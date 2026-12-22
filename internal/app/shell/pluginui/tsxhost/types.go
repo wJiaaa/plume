@@ -18,6 +18,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
+
+	"plume/internal/app/shell/pluginui/tsxhost/embedded"
+	"plume/internal/app/shell/pluginui/tsxhost/media"
 )
 
 const (
@@ -27,6 +30,8 @@ const (
 	MaxStagedTSXTotalBytes int64 = 4 * 1024 * 1024
 	// MaxActiveTSXSurfaces 限制单个宿主控制器内同时存活的外部 TSX 表面实例数上限，防止失控插件无限挂载耗尽内存。
 	MaxActiveTSXSurfaces = 64
+	// MaxClipboardCopyBytes 限制 PlumeHost.copyText 单次写入系统剪贴板的 UTF-8 字节上限（1 MiB）。
+	MaxClipboardCopyBytes = 1 << 20
 )
 
 // ErrOriginBlocked 表示当前插件来源不在试点期允许加载 presentation="tsx" 的信任轨道内。
@@ -50,13 +55,20 @@ type ModalStyle struct {
 	BackdropStyle string  `json:"backdropStyle,omitempty"`
 }
 
-// FileImportResult 表示宿主受控图片导入完成后的不透明结果（仅暴露宿主签发的 ImageRef 与基本文件名，绝不暴露本地绝对路径）。
-type FileImportResult struct {
-	Status   string `json:"status"`
-	ImageRef string `json:"imageRef,omitempty"`
-	FileName string `json:"fileName,omitempty"`
-	Error    string `json:"error,omitempty"`
-}
+// FileImportResult 表示宿主受控图片导入完成后的不透明结果（重导出 media.FileImportResult 以维持对外单一事实源）。
+type FileImportResult = media.FileImportResult
+
+// PathPickOptions 描述外部 TSX 视图经宿主系统对话框请求选择本地常规文件或目录的参数。
+type PathPickOptions = media.PathPickOptions
+
+// PathPickResult 表示宿主完成本地文件/目录选择或拖放核验后的结果集合。
+type PathPickResult = media.PathPickResult
+
+// ChatPaneOptions 描述外部 TSX 视图嵌入受控专属会话聊天窗格（PlumeChatPane）的配置参数。
+type ChatPaneOptions = embedded.ChatPaneOptions
+
+// TerminalThemePayload 描述外部 TSX 插件可选传入 <PlumeTerminal> 的自定义终端配色 JSON 载荷。
+type TerminalThemePayload = embedded.TerminalThemePayload
 
 // ResolveRequestFunc 封装 request_card 槽位提交用户裁决时回调宿主的签名。
 type ResolveRequestFunc func(
@@ -94,6 +106,16 @@ type Host struct {
 	ImportImage           func(pluginID, generation, surfaceID string, droppedPaths []string, deliver func(FileImportResult))
 	ResolveImageRef       func(pluginID, imageRef string) (*ui.Bitmap, bool)
 	ImageReadyRev         func() uint64
+	CopyText              func(ctx context.Context, pluginID, text string) error
+	PickPaths             func(pluginID, generation, surfaceID string, opts PathPickOptions, deliver func(PathPickResult))
+	AuthorizeDroppedFiles func(pluginID, generation, surfaceID string, paths []string, deliver func(PathPickResult))
+	BuildChatPane         func(pluginID, surfaceID string, opts ChatPaneOptions)
+	SendChatPanePrompt    func(pluginID, surfaceID, scopeKey, text string) bool
+	ReleaseChatPane       func(pluginID, surfaceID string)
+	BuildTerminal         func(pluginID, surfaceID, streamID string, fontSize float32)
+	SetTerminalFont       func(pluginID, streamID string, fontSize float32)
+	SetTerminalTheme      func(pluginID, streamID, themeJSON string)
+	CaptureTerminalTail   func(pluginID, streamID string, maxLines int) (string, error)
 	OnModalStyleChanged   func(surfaceID string)
 	Notify                func(pluginID, message, tone string)
 	Locale                func() string

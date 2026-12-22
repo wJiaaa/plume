@@ -38,7 +38,6 @@ import (
 	"plume/internal/app/shell/pluginops/actions"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginops/collab"
-	sshops "plume/internal/app/shell/pluginops/ssh"
 	webops "plume/internal/app/shell/pluginops/web"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/screenhost"
@@ -106,7 +105,7 @@ type chatHosts struct {
 	transcript chattranscript.Host
 }
 
-// app 值嵌入共享状态内核 state.App，并作为唯一组合根持有各业务控制器与五个插件宿主句柄。
+// app 值嵌入共享状态内核 state.App，并作为唯一组合根持有各业务控制器与四个插件宿主句柄。
 type app struct {
 	state.App
 	sessions           *sessionctl.Controller
@@ -126,7 +125,6 @@ type app struct {
 	extUI              *pluginui.ExternalUIAdapter
 	actions            *actions.Host
 	collab             *collab.Host
-	ssh                *sshops.Host
 	web                *webops.Host
 	steward            *capabilities.Steward
 	pluginPersistReady atomic.Bool
@@ -325,7 +323,7 @@ func (a *app) close() {
 	})
 }
 
-// closeDeviceServices 按稳定逆序幂等回收全局热键/采屏、协作定时调度、SSH、WebView 与动作宿主。
+// closeDeviceServices 按稳定逆序幂等回收全局热键/采屏、协作定时调度、WebView 与动作宿主。
 func (a *app) closeDeviceServices() {
 	if a == nil {
 		return
@@ -336,9 +334,6 @@ func (a *app) closeDeviceServices() {
 	}
 	if a.collab != nil {
 		a.collab.Close()
-	}
-	if a.ssh != nil {
-		a.ssh.Close()
 	}
 	if a.web != nil {
 		a.web.Close()
@@ -367,7 +362,6 @@ func (a *app) bootstrapBuiltinPlugins(pluginRT *pluginruntime.Runtime, dataDir s
 		a.rollbackPluginUIManager(pluginRT)
 		return err
 	}
-	a.ssh.EnsureService(dataDir)
 	a.web.EnsureService()
 	a.initScreenHost(pluginRT, dataDir)
 	return nil

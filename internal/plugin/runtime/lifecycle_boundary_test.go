@@ -92,7 +92,7 @@ func TestParseInstanceGenTag(t *testing.T) {
 	}
 	for _, bad := range []struct{ pid, tag string }{
 		{"plume.browser", ""},
-		{"plume.browser", "inst:plume.ssh:7"},
+		{"plume.browser", "inst:com.example.ops:7"},
 		{"plume.browser", "inst:plume.browser:0"},
 		{"plume.browser", "inst:plume.browser:abc"},
 		{"", "inst::1"},

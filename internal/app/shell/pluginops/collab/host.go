@@ -124,6 +124,25 @@ func (h *Host) RolePolicies() *RolePolicyStore {
 	return h.roles
 }
 
+// SyncAssistantPolicies 从当前插件目录快照同步各插件 manifest.assistantPolicy.denyBuiltinTools 策略。
+func (h *Host) SyncAssistantPolicies(pluginRT *pluginruntime.Runtime) {
+	if h == nil || h.roles == nil {
+		return
+	}
+	if pluginRT == nil {
+		h.roles.SetAssistantPolicies(nil)
+		return
+	}
+	snap := pluginRT.CatalogSnapshot()
+	policies := make(map[string][]string)
+	for _, entry := range snap {
+		if entry.Status == "enabled" && entry.AssistantPolicy != nil && len(entry.AssistantPolicy.DenyBuiltinTools) > 0 {
+			policies[entry.ID] = entry.AssistantPolicy.DenyBuiltinTools
+		}
+	}
+	h.roles.SetAssistantPolicies(policies)
+}
+
 // TaskProjection 返回面向对话流任务胶囊的只读任务投影适配器。
 func (h *Host) TaskProjection() *TaskProjection {
 	if h == nil {

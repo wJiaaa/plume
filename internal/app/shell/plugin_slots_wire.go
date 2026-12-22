@@ -1,4 +1,4 @@
-// plugin_slots_wire.go 在主壳层集中装配五个 pluginops 宿主实例、五业务域插件槽位契约、Agent 工具过滤与启停持久化。
+// plugin_slots_wire.go 在主壳层集中装配四个 pluginops 宿主实例、五业务域插件槽位契约、Agent 工具过滤与启停持久化。
 package shell
 
 import (
@@ -24,7 +24,6 @@ import (
 	"plume/internal/app/shell/pluginops/actions"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginops/collab"
-	sshops "plume/internal/app/shell/pluginops/ssh"
 	webops "plume/internal/app/shell/pluginops/web"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost"
@@ -52,31 +51,6 @@ func (a *app) wirePluginOpsHosts() {
 		DeliverBackgroundBatchToView: a.turns.DeliverBackgroundBatchToView,
 		ResolveApproval:              bind2H(s, &a.chat.tools, chattools.ResolveApprovalWithHost),
 		ScopeForSession:              bind1R(s, sidebarproj.ScopeForSession),
-	})
-	a.ssh = sshops.New(sshops.Deps{
-		App:           s,
-		RT:            a.RT,
-		DataDir:       a.DataDir,
-		PluginRuntime: a.pluginRT.Load,
-		NewAssistantPane: func() sshops.AssistantPane {
-			cp := chattranscript.NewChildPane(&a.chat.transcript)
-			return sshops.AssistantPane{
-				Build: func(opts sshops.AssistantPaneOptions) {
-					cp.Build(s, chattranscript.ChildPaneOptions{
-						PaneID: opts.PaneID, SessionID: opts.SessionID, Popout: opts.Popout,
-						Placeholder: opts.Placeholder, HeaderSlot: opts.HeaderSlot, EmptySlot: opts.EmptySlot,
-						AboveComposerSlot: opts.AboveComposerSlot, ClaimApprovals: opts.ClaimApprovals,
-					})
-				},
-				Pane:          cp.Pane,
-				FocusComposer: cp.FocusComposer,
-				ReleaseAll:    cp.ReleaseAll,
-			}
-		},
-		ShowSession: a.sessions.ShowSession,
-		SendToAssistantView: func(view *state.SessionView, text string, deliver commands.Delivery) bool {
-			return a.turns.SendMessageToViewWithDelivery(view, false, text, nil, nil, deliver, false)
-		},
 	})
 	a.collab = collab.New(collab.Deps{
 		App:        s,
@@ -155,12 +129,6 @@ func (a *app) wirePluginOpsHosts() {
 				return errors.New("screen host unavailable")
 			}
 			return a.screenHost.AllowExportDir(pid, dir)
-		},
-		AuthorizeSSHLocalDir: func(pid, dir string) error {
-			if a.ssh.Service() == nil {
-				return nil
-			}
-			return a.ssh.AuthorizeLocalDir(pid, dir)
 		},
 		SendToSession:                   a.turns.SendToSession,
 		SendToView:                      a.turns.SendMessageToViewWithDelivery,

@@ -44,7 +44,7 @@ func (a *view) buildSidebarInner(keyPrefix string, scroll *ui.ScrollState, stick
 	// 1. 顶部常驻段：入口一横向胶囊导航栏（切页/切插件侧栏 0 重建、0px 抖动、弹簧动画完整连贯）。
 	a.buildSidebarTopNavOnly(keyPrefix, func() float32 { return max(float32(0), sidebarW()-20) })
 
-	// 2. 中部独立切换段：主页默认侧栏与插件自定义侧栏（如 PR / SSH 主机）按导航顺序驱动方案 A 轻推淡入。
+	// 2. 中部独立切换段：主页默认侧栏与插件自定义侧栏（如 PR / 拍档）按导航顺序驱动方案 A 轻推淡入。
 	a.buildSidebarBodySlide(m, sidebarBodySlideReq{
 		keyPrefix: keyPrefix, sidebarW: sidebarW,
 		scroll: scroll, stickyBg: stickyBg, vibrantOuter: vibrantOuter,

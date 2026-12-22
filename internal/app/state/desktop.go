@@ -241,7 +241,6 @@ const (
 	SidebarTopNavHome                    = stateprefs.SidebarTopNavHome
 	SidebarShortcutExtensions            = stateprefs.SidebarShortcutExtensions
 	SidebarShortcutGallery               = stateprefs.SidebarShortcutGallery
-	SidebarShortcutSSH                   = stateprefs.SidebarShortcutSSH
 	SidebarShortcutPullRequests          = stateprefs.SidebarShortcutPullRequests
 	SidebarNavSlotTopBar                 = stateprefs.SidebarNavSlotTopBar
 	SidebarNavSlotShortcutList           = stateprefs.SidebarNavSlotShortcutList

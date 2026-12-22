@@ -14,7 +14,7 @@ import (
 // 正在调用的工具和上下文压缩，且同样只认该插件自己的独立会话。
 func TestNativeHostTraceReadsTodosToolAndCompaction(t *testing.T) {
 	a, _, _ := newCollabTestState(t, newCollabTestStore(t))
-	a.Sessions = []session.Summary{{ID: "own", Owner: "plume.bots"}, {ID: "other", Owner: "plume.ssh"}}
+	a.Sessions = []session.Summary{{ID: "own", Owner: "plume.bots"}, {ID: "other", Owner: "com.example.ops"}}
 	a.Views["own"] = &state.SessionView{
 		Id:         "own",
 		Compacting: true,

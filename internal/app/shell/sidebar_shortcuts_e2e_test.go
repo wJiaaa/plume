@@ -64,20 +64,41 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("注册测试扩展独立页失败: %v", err)
 	}
+	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              "com.plumeai.test-board",
+			Version:         "1.0.0",
+			DisplayName:     "看板",
+			Description:     "侧栏导航溢出测试用第二扩展独立页",
+			API:             pluginapi.V2_8Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			UISlots: []pluginapi.UISlotDecl{{
+				Kind: pluginapi.UISlotPage, ID: "board", Title: "看板", Icon: "server", Order: 20,
+			}},
+		},
+		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-board", Version: "1.0.0", API: pluginapi.V2_8Range})
+			return srv.RunStream(ctx, r, w)
+		},
+	}); err != nil {
+		t.Fatalf("注册第二测试扩展独立页失败: %v", err)
+	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("刷新测试扩展目录失败: %v", err)
 	}
 	h.app.extUI.InvalidateCatalogCache()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = true
-	// 扩展独立页、画廊、拉取请求与 SSH 均走纯契约运行时，按外部独立页槽位 ID 装配默认导航以验证双导航交互全链路。
+	// 扩展独立页、画廊与拉取请求均走纯契约运行时，按外部独立页槽位 ID 装配默认导航以验证双导航交互全链路。
 	const (
 		extNotesPageID   = "ext:com.plumeai.test-notes:notes"
 		extGalleryPageID = "ext:plume.image:gallery"
 		extPRPageID      = "ext:plume.pull-requests:pull-requests"
-		extSSHPageID     = "ext:plume.ssh:ssh"
+		extBoardPageID   = "ext:com.plumeai.test-board:board"
 	)
-	h.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, extNotesPageID, extSSHPageID})
+	h.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, extNotesPageID, extBoardPageID})
 	h.app.Prefs.SetSidebarShortcuts([]string{extGalleryPageID, state.SidebarShortcutExtensions})
 	h.notifyAll()
 	h.tester.Resize(1240, 760)
@@ -155,8 +176,8 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	}
 	dumpShortcutShot(t, h, "04_light_edit_picker_dual_nav")
 
-	// 态 5：在浮层里连续把「拉取请求」「SSH」「便签」归入快捷列表使其达到 5 项，验证浮层 Y 坐标 0px 移动！
-	for _, label := range []string{"拉取请求 · 加入快捷列表", "移至快捷列表 SSH", "移至快捷列表 便签"} {
+	// 态 5：在浮层里连续把「拉取请求」「看板」「便签」归入快捷列表使其达到 5 项，验证浮层 Y 坐标 0px 移动！
+	for _, label := range []string{"拉取请求 · 加入快捷列表", "移至快捷列表 看板", "移至快捷列表 便签"} {
 		if err := h.tester.Click(label); err != nil {
 			t.Fatalf("操作 %q 失败: %v", label, err)
 		}
@@ -188,7 +209,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	h.settle()
 
 	// 恢复双入口默认，并将 5 项全部放入顶部导航测试入口一「更多顶部导航」溢出菜单。
-	h.app.Prefs.SetSidebarTopNav([]string{"home", "extensions", extNotesPageID, extGalleryPageID, extPRPageID, extSSHPageID})
+	h.app.Prefs.SetSidebarTopNav([]string{"home", "extensions", extNotesPageID, extGalleryPageID, extPRPageID, extBoardPageID})
 	h.app.Signals.Notify()
 	h.settle()
 	if err := h.tester.Click("更多顶部导航"); err != nil {
@@ -205,7 +226,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 		t.Fatal("ResetAllSidebarNav 后 HasCustomSidebarNav 应归零")
 	}
 	// 纯契约独立页使用 ext:<pluginID>:<slotID> 标识，重置后按默认双入口重新挂回便签与插件市场以便验证态 3 与态 7/8。
-	h.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, extNotesPageID, extSSHPageID})
+	h.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, extNotesPageID, extBoardPageID})
 	h.app.Prefs.SetSidebarShortcuts([]string{extGalleryPageID, state.SidebarShortcutExtensions})
 	h.app.Signals.Notify()
 	h.settle()

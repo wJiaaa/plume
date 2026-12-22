@@ -50,6 +50,10 @@ func buildSchemaOnlyTSXApp() *tsx.App {
 	tsx.BindSignal(app, "reducedMotion", ui.NewSignal(false))
 	tsx.BindSignal(app, "sessionId", ui.NewSignal(""))
 	tsx.BindSignal(app, "theme", ui.NewSignal(ThemeTokens{}))
+	tsx.BindSignal(app, "windowActive", ui.NewSignal(true))
+	tsx.BindSignal(app, "windowHidden", ui.NewSignal(false))
+	tsx.BindSignal(app, "surfaceWidth", ui.NewSignal(0.0))
+	tsx.BindSignal(app, "surfaceHeight", ui.NewSignal(0.0))
 	registerPlumeWidgets(app, nil, nil)
 	return app
 }

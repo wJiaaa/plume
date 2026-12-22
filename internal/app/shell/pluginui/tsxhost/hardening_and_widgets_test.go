@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -613,9 +614,169 @@ export default function Showcase() {
 	if err != nil {
 		t.Fatalf("GeneratePluginTypeDefs failed: %v", err)
 	}
-	for _, needle := range []string{"namespace PlumeHost", "PlumeIcon", "PlumeEmptyState", "ThemeTokens", "resolveRequest", "openExternal", "initialState"} {
+	for _, needle := range []string{"namespace PlumeHost", "PlumeIcon", "PlumeEmptyState", "ThemeTokens", "resolveRequest", "openExternal", "initialState", "loadViewCache", "saveViewCache"} {
 		if !strings.Contains(dts, needle) {
 			t.Fatalf("generated .d.ts missing %q", needle)
 		}
+	}
+}
+
+func TestTSXViewCacheZeroColdStartAndEviction(t *testing.T) {
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{
+		"Page.tsx": `
+import { Column, Text, createSignal } from "mygo/ui"
+import { PlumeHost } from "mygo/go"
+
+export default function Page() {
+  const cached = PlumeHost.loadViewCache("ws")
+  const initSt = PlumeHost.initialState()
+  const [label, setLabel] = createSignal(
+    cached?.session ? ("cached:" + cached.session) : "empty"
+  )
+  const [boot, setBoot] = createSignal(
+    initSt?.banner ? ("init:" + initSt.banner) : "init:none"
+  )
+  const saveNow = () => {
+    PlumeHost.saveViewCache("ws", { session: "company-exit" })
+    setLabel("saved:company-exit")
+  }
+  const clearNow = () => {
+    PlumeHost.saveViewCache("ws", null)
+    setLabel("cleared")
+  }
+  return (
+    <Column>
+      <Text>{() => label()}</Text>
+      <Text>{() => boot()}</Text>
+      <Text onClick={saveNow}>SaveSnap</Text>
+      <Text onClick={clearNow}>ClearSnap</Text>
+    </Column>
+  )
+}
+`,
+	})
+	var mountCalls atomic.Int32
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, true
+		},
+		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+			mountCalls.Add(1)
+			return json.RawMessage(`{"banner":"ready-v1"}`), "inst-1", nil
+		},
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.plumeai.ssh",
+		Origin:     "local",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.plumeai.ssh:ssh",
+		SlotID:     "ssh",
+		SlotKind:   pluginapi.UISlotPage,
+		UISlot:     uischema.SlotPage,
+		Entry:      "ui/Page.tsx",
+	}
+
+	showSig := ui.NewSignal(true)
+	tt := ui.NewTester(func() {
+		ui.Show(showSig.Get, func() {
+			ctrl.Render(spec, true)
+		})
+	}, 420, 320)
+	tt.Frame()
+
+	// 首次冷挂载无缓存：显示 empty；等待首次 eagerMount 写入 __init__ 快照。
+	if !tt.HasText("empty") {
+		t.Fatalf("expected first mount to show empty before save, texts=%q", tt.Texts())
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if mountCalls.Load() >= 1 && len(ctrl.loadViewCache("com.plumeai.ssh", "gen-1", initStateCachePrefix+spec.SurfaceID)) > 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if mountCalls.Load() < 1 || len(ctrl.loadViewCache("com.plumeai.ssh", "gen-1", initStateCachePrefix+spec.SurfaceID)) == 0 {
+		t.Fatal("timed out waiting for initialState cache hydration")
+	}
+
+	// 写入视图快照，然后切离主舞台（触发 SlotPage 的 OnCleanup 销毁 QuickJS 实例）。
+	if err := tt.Click("SaveSnap"); err != nil {
+		t.Fatalf("click SaveSnap: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("saved:company-exit") {
+		t.Fatalf("expected saved label, texts=%q", tt.Texts())
+	}
+	showSig.Set(false)
+	tt.Frame()
+	if _, _, _, _, alive := ctrl.SurfaceIdentity(spec.SurfaceID); alive {
+		t.Fatal("expected SlotPage surface unmounted after switching away")
+	}
+
+	// 切回主舞台：第 0 帧即同步水合缓存会话与 initialState，零 empty 闪屏。
+	showSig.Set(true)
+	tt.Frame()
+	if !tt.HasText("cached:company-exit") {
+		t.Fatalf("expected frame-0 hydration of cached session on remount, texts=%q", tt.Texts())
+	}
+	if !tt.HasText("init:ready-v1") {
+		t.Fatalf("expected frame-0 hydration of cached initialState on remount, texts=%q", tt.Texts())
+	}
+	if tt.HasText("empty") {
+		t.Fatalf("must not flash empty state on remount, texts=%q", tt.Texts())
+	}
+
+	// 验证跨插件隔离、代际隔离、保留前缀拒绝、超大体积拒绝与单插件配额上限。
+	if got := ctrl.loadViewCache("com.other.plugin", "gen-1", "ws"); got != nil {
+		t.Fatalf("cross-plugin cache leak: got %q", got)
+	}
+	if got := ctrl.loadViewCache("com.plumeai.ssh", "gen-2", "ws"); got != nil {
+		t.Fatalf("cross-generation cache leak: got %q", got)
+	}
+	rec := ctrl.surfaces[spec.SurfaceID]
+	if rec == nil || rec.bridge == nil {
+		t.Fatal("expected active surface record")
+	}
+	if rec.bridge.SaveViewCache("__init__:forged", map[string]any{"x": 1}) {
+		t.Fatal("reserved __ prefix key must be rejected from JS")
+	}
+	if rec.bridge.LoadViewCache("__init__:"+spec.SurfaceID) != nil {
+		t.Fatal("reserved __ prefix key must not be readable via LoadViewCache")
+	}
+	if rec.bridge.SaveViewCache("huge", strings.Repeat("a", maxTSXViewCacheEntryBytes+16)) {
+		t.Fatal("oversized cache entry must be rejected")
+	}
+
+	// 验证 ResetInstance（插件子进程退出/重启）立即清空该插件全部快照（含 __init__ 与 ws）。
+	ctrl.ResetInstance("com.plumeai.ssh", 1)
+	if got := ctrl.loadViewCache("com.plumeai.ssh", "gen-1", "ws"); got != nil {
+		t.Fatalf("ResetInstance must clear plugin viewCache, got %q", got)
+	}
+	if got := ctrl.loadViewCache("com.plumeai.ssh", "gen-1", initStateCachePrefix+spec.SurfaceID); got != nil {
+		t.Fatalf("ResetInstance must clear cached initialState, got %q", got)
+	}
+
+	// 验证单插件配额上限与传 null 删除及 UnmountPlugin 清空。
+	ctrl.saveViewCache("com.plumeai.other", "gen-1", "keep", []byte(`{"ok":1}`))
+	for i := range maxTSXViewCachePerPlugin + 5 {
+		ok := rec.bridge.SaveViewCache(fmt.Sprintf("k-%d", i), map[string]int{"i": i})
+		if i < maxTSXViewCachePerPlugin && !ok {
+			t.Fatalf("expected save within quota i=%d to succeed", i)
+		}
+		if i >= maxTSXViewCachePerPlugin && ok {
+			t.Fatalf("expected save over quota i=%d to be rejected", i)
+		}
+	}
+	if !rec.bridge.SaveViewCache("k-0", nil) || rec.bridge.LoadViewCache("k-0") != nil {
+		t.Fatal("expected SaveViewCache(key, null) to delete entry")
+	}
+	ctrl.UnmountPlugin("com.plumeai.ssh", "plugin_disabled")
+	if got := ctrl.loadViewCache("com.plumeai.ssh", "gen-1", "k-1"); got != nil {
+		t.Fatalf("UnmountPlugin must clear plugin viewCache, got %q", got)
+	}
+	if got := ctrl.loadViewCache("com.plumeai.other", "gen-1", "keep"); string(got) != `{"ok":1}` {
+		t.Fatalf("UnmountPlugin must not evict unrelated plugin cache, got %q", got)
 	}
 }

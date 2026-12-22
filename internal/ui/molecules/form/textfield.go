@@ -31,6 +31,7 @@ type TextFieldSpec struct {
 	FocusAccent bool    // true 时聚焦态使用主题强调色边框（如胶囊 Omnibox 搜索框）
 	Invalid     bool
 	Clearable   bool
+	Password    bool
 	AutoFocus   bool
 	Disabled    bool
 	Ref         *ui.Element // 可选输入框元素引用捕获（替代 0.x 的 Handle *ui.Handle）
@@ -125,6 +126,9 @@ func TextField(spec TextFieldSpec) (box, input ui.Element) {
 		}
 		if spec.MaxLength > 0 {
 			ti.MaxLength(spec.MaxLength)
+		}
+		if spec.Password {
+			ti.Password(true)
 		}
 		if spec.OnSubmit != nil {
 			ti.OnSubmit(spec.OnSubmit)

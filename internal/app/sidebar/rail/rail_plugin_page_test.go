@@ -100,9 +100,9 @@ func TestSidebarBottomLeftSettingsOpensModal(t *testing.T) {
 }
 
 func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
-	sshClicked := 0
+	opsClicked := 0
 	pages := []stateplugins.RailPageSpec{
-		{ID: state.SidebarShortcutSSH, Title: "SSH 主机", Tooltip: "SSH 主机", Icon: icons.Server, Order: 10},
+		{ID: testSidebarShortcutHosts, Title: "主机监控", Tooltip: "主机监控", Icon: icons.Server, Order: 10},
 		{ID: testSidebarShortcutScheduled, Title: "定时任务", Tooltip: "定时任务", Icon: icons.Clock, Order: 20},
 	}
 
@@ -110,14 +110,14 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 		SidebarOpen: true,
 		Sessions:    []session.Summary{{ID: "s1", Title: "普通聊天记录"}},
 	}
-	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutSSH, testSidebarShortcutScheduled})
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutHosts, testSidebarShortcutScheduled})
 	h := &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: PluginSlotsHost{
 			RailPages:          func(locales.Messages) []stateplugins.RailPageSpec { return pages },
-			HasRailPageSidebar: func(pageID string) bool { return pageID == state.SidebarShortcutSSH },
+			HasRailPageSidebar: func(pageID string) bool { return pageID == testSidebarShortcutHosts },
 			BuildRailPageSidebar: func(_ locales.Messages, req stateplugins.PageSidebarReq) {
-				if req.PageID != state.SidebarShortcutSSH {
+				if req.PageID != testSidebarShortcutHosts {
 					return
 				}
 				ui.Column().Key(req.KeyPrefix+"stub-custom-sb").Style(
@@ -132,7 +132,7 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 							ui.Text("触发动作").Style(s.FontSize(13), s.TextColor(theme.Peek().Ink), s.SingleLine(true))
 						})
 					})
-					btn.OnClick(func() { sshClicked++ })
+					btn.OnClick(func() { opsClicked++ })
 				})
 			},
 		},
@@ -156,14 +156,14 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 		t.Fatalf("默认主页态应展示常规会话侧栏，got=%v", tester.Texts())
 	}
 
-	// 2. 点击顶部导航「SSH 主机」切入声明了自定义侧栏的页面：
-	//    保留顶部导航栏（主页/SSH 主机）与左下角「设置」，主体替换为插件自定义侧栏。
-	if err := tester.Click("SSH 主机"); err != nil {
-		t.Fatalf("点击顶部导航 SSH 主机失败: %v", err)
+	// 2. 点击顶部导航「主机监控」切入声明了自定义侧栏的页面：
+	//    保留顶部导航栏（主页/主机监控）与左下角「设置」，主体替换为插件自定义侧栏。
+	if err := tester.Click("主机监控"); err != nil {
+		t.Fatalf("点击顶部导航主机监控失败: %v", err)
 	}
 	tester.Frame()
-	if a.MainWindow().ActivePluginRailPage != state.SidebarShortcutSSH {
-		t.Fatalf("期望切换到 %s 页，实际=%q", state.SidebarShortcutSSH, a.MainWindow().ActivePluginRailPage)
+	if a.MainWindow().ActivePluginRailPage != testSidebarShortcutHosts {
+		t.Fatalf("期望切换到 %s 页，实际=%q", testSidebarShortcutHosts, a.MainWindow().ActivePluginRailPage)
 	}
 	if tester.HasText(m.MenuNewChat()) || tester.HasText("普通聊天记录") {
 		t.Fatalf("切入自定义侧栏页后应替换默认新对话与聊天列表，got=%v", tester.Texts())
@@ -175,8 +175,8 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 		t.Fatalf("点击插件自定义侧栏按钮失败: %v", err)
 	}
 	tester.Frame()
-	if sshClicked != 1 {
-		t.Fatalf("期望插件侧栏按钮点击 1 次，实际=%d", sshClicked)
+	if opsClicked != 1 {
+		t.Fatalf("期望插件侧栏按钮点击 1 次，实际=%d", opsClicked)
 	}
 
 	// 3. 窄窗抽屉同样渲染自定义侧栏。
@@ -202,11 +202,11 @@ func TestSidebarCustomPluginPageSidebarTakeoverAndRestore(t *testing.T) {
 		t.Fatalf("未自定义侧栏的插件页应恢复默认会话侧栏，got=%v", tester.Texts())
 	}
 
-	// 5. 切回「SSH 主机」再点「主页」：完整恢复默认会话侧栏。
-	_ = tester.Click("SSH 主机")
+	// 5. 切回「主机监控」再点「主页」：完整恢复默认会话侧栏。
+	_ = tester.Click("主机监控")
 	tester.Frame()
 	if !tester.HasText("插件自定义侧栏头部") {
-		t.Fatal("重新切入 SSH 主机应再次显示自定义侧栏")
+		t.Fatal("重新切入主机监控应再次显示自定义侧栏")
 	}
 	if err := tester.Click("主页"); err != nil {
 		t.Fatalf("点击主页切回失败: %v", err)

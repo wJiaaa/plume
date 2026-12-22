@@ -150,7 +150,6 @@ func Run() {
 		}
 		cancel()
 		a.rollbackPluginUIManager(pluginRT)
-		a.ssh.Close()
 		a.web.Close()
 		pluginRT = nil
 	}

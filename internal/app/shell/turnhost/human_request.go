@@ -70,10 +70,14 @@ func BuildHumanRequester(a *state.App, h *Host, sessionID string) workflow.Human
 		reqCopy := req
 		a.RT.Dispatch(func() {
 			a.AgentRuntime.Workflow.EnsureInit()
+			reqToolName := strings.TrimSpace(reqCopy.ToolName)
+			if reqToolName == "" {
+				reqToolName = string(reqCopy.Kind)
+			}
 			pa := &state.PendingApproval{
 				Kind: kind, HumanReq: &reqCopy, HumanRespCh: respCh,
 				AskPayload: askPayload, PlanPayload: planPayload, ExpiresAt: expiresAt,
-				Req: agent.ApprovalRequest{ID: reqCopy.ID, CallID: reqCopy.CallID, SessionID: reqCopy.SessionID, Title: reqCopy.Title, ToolName: string(reqCopy.Kind)},
+				Req: agent.ApprovalRequest{ID: reqCopy.ID, CallID: reqCopy.CallID, SessionID: reqCopy.SessionID, Title: reqCopy.Title, ToolName: reqToolName},
 			}
 			a.AgentRuntime.Approvals = append(a.AgentRuntime.Approvals, pa)
 			a.SyncHumanWaitMetrics(reqCopy.SessionID, time.Now())
@@ -403,6 +407,9 @@ const (
 func sanitizeAskUserAction(ap *statewf.AskUserPayload) {
 	if ap == nil {
 		return
+	}
+	if len(ap.Meta) > 16*1024 {
+		ap.Meta = nil
 	}
 	if !isSafeAskActionURL(ap.ActionURL) {
 		ap.ActionURL = ""

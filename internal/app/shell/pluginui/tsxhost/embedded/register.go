@@ -1,0 +1,37 @@
+// register.go 定义 embedded 组件子包的宿主窄回调契约并向 tsx.App 注册嵌入式原生表面标签。
+package embedded
+
+import (
+	"fmt"
+	"sync/atomic"
+
+	tsx "github.com/egoist/mygo-tsx"
+)
+
+var keySeq atomic.Uint64
+
+// Hooks 封装嵌入式宿主原生表面组件所需的最小回调与身份上下文。
+type Hooks struct {
+	PluginID         string
+	SurfaceID        string
+	IsClosed         func() bool
+	BuildChatPane    func(pluginID, surfaceID string, opts ChatPaneOptions)
+	ReleaseChatPane  func(pluginID, surfaceID string)
+	BuildTerminal    func(pluginID, surfaceID, streamID string, fontSize float32)
+	SetTerminalFont  func(pluginID, streamID string, fontSize float32)
+	SetTerminalTheme func(pluginID, streamID, themeJSON string)
+}
+
+func (h Hooks) isClosed() bool {
+	return h.IsClosed != nil && h.IsClosed()
+}
+
+func nextKey(prefix string) string {
+	return fmt.Sprintf("%s-%d", prefix, keySeq.Add(1))
+}
+
+// Register 向指定 tsx.App 注册 PlumeChatPane 与 PlumeTerminal 宿主嵌入式表面组件。
+func Register(app *tsx.App, h Hooks) {
+	tsx.TypedComponent[plumeChatPaneProps](app, "PlumeChatPane", func(p tsx.Props) { mountPlumeChatPane(p, h) })
+	tsx.TypedComponent[plumeTerminalProps](app, "PlumeTerminal", func(p tsx.Props) { mountPlumeTerminal(p, h) })
+}

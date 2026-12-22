@@ -367,10 +367,7 @@ func (a *ExternalUIAdapter) BuildRailPageSidebar(_ locales.Messages, req statepl
 	if a.mountNativeView(entry, nvCtx) {
 		return
 	}
-	if strings.TrimSpace(entry.Origin) == "builtin" {
-		return
-	}
-	if a.cfg.Surfaces == nil {
+	if strings.TrimSpace(entry.Origin) == "builtin" || a.buildRailPageSidebarTSX(entry, sid, initCtx) || a.cfg.Surfaces == nil {
 		return
 	}
 	// 外部声明式 page_sidebar 不走原生 Go 视图挂载路径，须在此按代际去重触发异步 MountUI，否则插件无法推送侧栏文档。

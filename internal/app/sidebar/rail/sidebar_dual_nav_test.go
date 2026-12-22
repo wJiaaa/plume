@@ -105,6 +105,7 @@ func TestSidebarTopNavCapsuleExpandAnimationAndSwitch(t *testing.T) {
 func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, testSidebarShortcutHosts})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
@@ -143,31 +144,42 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 		t.Fatalf("长按松手不应误切页，实际=%q", a.MainWindow().ActivePluginRailPage)
 	}
 
-	// 2. 在统一浮层内移出「SSH 主机」、再点击「恢复默认」、再测试浮层内「上移 SSH 主机」调序，按 Esc 一步关闭零残余编辑态且零 × 闪现。
-	if err := tester.Click("从顶部导航移出 SSH 主机"); err != nil {
-		t.Fatalf("浮层内移出 SSH 主机失败: %v", err)
+	// 2. 在统一浮层内移出「主机监控」与「拉取请求」、点击「恢复默认」（恢复仅含 home/pull-requests 的默认顶栏），再重新加入「主机监控」测拖拽调序。
+	if err := tester.Click("从顶部导航移出 主机监控"); err != nil {
+		t.Fatalf("浮层内移出主机监控失败: %v", err)
 	}
 	tester.Frame()
-	if a.Prefs.IsSidebarTopNavPinned(state.SidebarShortcutSSH) {
-		t.Fatal("浮层点击移出后 ssh 应从顶部导航移除")
+	if a.Prefs.IsSidebarTopNavPinned(testSidebarShortcutHosts) {
+		t.Fatal("浮层点击移出后主机监控应从顶部导航移除")
 	}
+	if err := tester.Click("从顶部导航移出 拉取请求"); err != nil {
+		t.Fatalf("浮层内移出拉取请求失败: %v", err)
+	}
+	tester.Frame()
 	if err := tester.Click("恢复默认"); err != nil {
 		t.Fatalf("点击恢复默认失败: %v", err)
 	}
 	tester.Frame()
-	if !a.Prefs.IsSidebarTopNavPinned(state.SidebarShortcutSSH) {
-		t.Fatal("恢复默认后 ssh 应回到顶部导航")
+	if !a.Prefs.IsSidebarTopNavPinned(state.SidebarShortcutPullRequests) || a.Prefs.IsSidebarTopNavPinned(testSidebarShortcutHosts) {
+		t.Fatal("恢复默认后顶栏应仅保留主页与拉取请求")
 	}
-	if _, legacyBtn := tester.Find("上移 SSH 主机"); legacyBtn {
+	if err := tester.Click("主机监控 · 加入顶部导航"); err != nil {
+		t.Fatalf("重新加入主机监控到顶部导航失败: %v", err)
+	}
+	tester.Frame()
+	if !a.Prefs.IsSidebarTopNavPinned(testSidebarShortcutHosts) {
+		t.Fatal("重新加入后主机监控应回到顶部导航")
+	}
+	if _, legacyBtn := tester.Find("上移 主机监控"); legacyBtn {
 		t.Fatal("重做后的自定义浮层绝不应保留杂乱的常驻上移按钮")
 	}
-	// 在统一浮层内直接通过原生指针拖拽将「SSH 主机」拖到「拉取请求」上方调序。
-	sshRow, okS := tester.AccessByRole(ui.RoleListItem, "SSH 主机")
+	// 在统一浮层内直接通过原生指针拖拽将「主机监控」拖到「拉取请求」上方调序。
+	opsRow, okS := tester.AccessByRole(ui.RoleListItem, "主机监控")
 	schedRow, okT := tester.AccessByRole(ui.RoleListItem, "拉取请求")
 	if !okS || !okT {
-		t.Fatalf("未找到浮层内可拖拽行：ssh=%v pr=%v", okS, okT)
+		t.Fatalf("未找到浮层内可拖拽行：ops=%v pr=%v", okS, okT)
 	}
-	dragStart := ui.Point{X: sshRow.Bounds.X + 48, Y: sshRow.Bounds.Y + sshRow.Bounds.H/2}
+	dragStart := ui.Point{X: opsRow.Bounds.X + 48, Y: opsRow.Bounds.Y + opsRow.Bounds.H/2}
 	dragEnd := ui.Point{X: schedRow.Bounds.X + 48, Y: schedRow.Bounds.Y + 4}
 	tester.MoveTo(dragStart)
 	tester.Press(dragStart, 0)
@@ -177,7 +189,7 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 	tester.Frame()
 	tester.Release(dragEnd)
 	tester.Frame()
-	if got := a.Prefs.ResolvedSidebarTopNav(); !slices.Equal(got, []string{stateprefs.SidebarTopNavHome, state.SidebarShortcutSSH, state.SidebarShortcutPullRequests}) {
+	if got := a.Prefs.ResolvedSidebarTopNav(); !slices.Equal(got, []string{stateprefs.SidebarTopNavHome, testSidebarShortcutHosts, state.SidebarShortcutPullRequests}) {
 		t.Fatalf("浮层内拖拽后顶部导航顺序不符：got=%v", got)
 	}
 	tester.Key(0, ui.KeyEscape)
@@ -186,41 +198,41 @@ func TestSidebarTopNavLongPressRightClickAndHorizontalDrag(t *testing.T) {
 		t.Fatalf("按 Esc 应一步关闭统一浮层并保持零编辑态：hasOverlay=%v topEdit=%v listEdit=%v",
 			a.SessionList.Shortcuts.HasOverlay(), a.SessionList.Shortcuts.TopNavEditMode, a.SessionList.Shortcuts.EditMode)
 	}
-	if _, ok := tester.Find("从顶部导航移出 SSH 主机"); ok {
+	if _, ok := tester.Find("从顶部导航移出 主机监控"); ok {
 		t.Fatal("关闭统一浮层后顶栏绝不可残留或闪现任何 × 移除角标")
 	}
-	a.Prefs.ResetAllSidebarNav()
+	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, state.SidebarShortcutPullRequests, testSidebarShortcutHosts})
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 
-	// 3. 横向拖拽重排顶部导航非 home 项（「SSH 主机」拖到「拉取请求」左侧）。
+	// 3. 横向拖拽重排顶部导航非 home 项（「主机监控」拖到「拉取请求」左侧）。
 	rSched2, _ := tester.Find("拉取请求")
-	rSSH, okSSH := tester.Find("SSH 主机")
-	if !okSSH {
-		t.Fatal("未找到顶部导航「SSH 主机」")
+	rOps, okOps := tester.Find("主机监控")
+	if !okOps {
+		t.Fatal("未找到顶部导航「主机监控」")
 	}
-	tester.MoveTo(ui.Point{X: rSSH.X + rSSH.W/2, Y: rSSH.Y + rSSH.H/2})
-	tester.Press(ui.Point{X: rSSH.X + rSSH.W/2, Y: rSSH.Y + rSSH.H/2}, 0)
+	tester.MoveTo(ui.Point{X: rOps.X + rOps.W/2, Y: rOps.Y + rOps.H/2})
+	tester.Press(ui.Point{X: rOps.X + rOps.W/2, Y: rOps.Y + rOps.H/2}, 0)
 	tester.MoveTo(ui.Point{X: rSched2.X + 2, Y: rSched2.Y + rSched2.H/2})
 	tester.Frame()
 	tester.Release(ui.Point{X: rSched2.X + 2, Y: rSched2.Y + rSched2.H/2})
 	tester.Frame()
-	wantTop := []string{stateprefs.SidebarTopNavHome, state.SidebarShortcutSSH, state.SidebarShortcutPullRequests}
+	wantTop := []string{stateprefs.SidebarTopNavHome, testSidebarShortcutHosts, state.SidebarShortcutPullRequests}
 	if got := a.Prefs.ResolvedSidebarTopNav(); !slices.Equal(got, wantTop) {
 		t.Fatalf("横向拖拽后顶部导航顺序不符：want=%v got=%v", wantTop, got)
 	}
 
-	// 4. 右键顶部导航「SSH 主机」并选择「移至快捷列表」，自动实现跨入口互斥迁移。
-	if err := tester.RightClick("SSH 主机"); err != nil {
-		t.Fatalf("右键顶部导航「SSH 主机」失败: %v", err)
+	// 4. 右键顶部导航「主机监控」并选择「移至快捷列表」，自动实现跨入口互斥迁移。
+	if err := tester.RightClick("主机监控"); err != nil {
+		t.Fatalf("右键顶部导航「主机监控」失败: %v", err)
 	}
 	tester.Frame()
 	if err := tester.Click("移至快捷列表"); err != nil {
 		t.Fatalf("点击「移至快捷列表」失败: %v", err)
 	}
 	tester.Frame()
-	if a.Prefs.IsSidebarTopNavPinned(state.SidebarShortcutSSH) || !a.Prefs.IsSidebarShortcutPinned(state.SidebarShortcutSSH) {
-		t.Fatalf("右键迁移后 ssh 应仅在快捷列表：top=%v list=%v", a.Prefs.IsSidebarTopNavPinned(state.SidebarShortcutSSH), a.Prefs.IsSidebarShortcutPinned(state.SidebarShortcutSSH))
+	if a.Prefs.IsSidebarTopNavPinned(testSidebarShortcutHosts) || !a.Prefs.IsSidebarShortcutPinned(testSidebarShortcutHosts) {
+		t.Fatalf("右键迁移后主机监控应仅在快捷列表：top=%v list=%v", a.Prefs.IsSidebarTopNavPinned(testSidebarShortcutHosts), a.Prefs.IsSidebarShortcutPinned(testSidebarShortcutHosts))
 	}
 	assertCleanRailSignals(t, tester)
 }
@@ -235,7 +247,7 @@ func TestSidebarDualNavOverflowMoreMenus(t *testing.T) {
 	a := &state.App{SidebarOpen: true}
 	// 给顶部导航放 6 项触发横向宽度/数量溢出，同时给快捷列表放 5 项触发纵向数量溢出（>4）。
 	fx.add(testRailPageEntry{id: "plume.docs", specs: []stateplugins.RailPageSpec{{ID: "docs", Title: "知识库", Icon: icons.BookOpen, BadgeCount: 4}}})
-	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutScheduled, state.SidebarShortcutSSH, "notes", "metrics", "deploy"})
+	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutScheduled, testSidebarShortcutHosts, "notes", "metrics", "deploy"})
 	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, state.SidebarShortcutGallery, state.SidebarShortcutPullRequests, "audit", "docs"})
 
 	h := &Host{
@@ -465,9 +477,9 @@ func TestSidebarShortcutAddRemoveAndOverflowSmoothNoBounce(t *testing.T) {
 	tester.Advance(350 * time.Millisecond)
 	tester.Frame()
 
-	// 新增第 5 项「SSH 主机」：底部平滑展开「更多快捷功能」行推开「项目」约 32px，绝不出现半透明白雾或逆向抽搐。
+	// 新增第 5 项「主机监控」：底部平滑展开「更多快捷功能」行推开「项目」约 32px，绝不出现半透明白雾或逆向抽搐。
 	projBeforeAdd, _ := tester.Find("项目")
-	a.Prefs.ToggleSidebarShortcut(state.SidebarShortcutSSH)
+	a.Prefs.ToggleSidebarShortcut(testSidebarShortcutHosts)
 	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
 	prevY := projBeforeAdd.Y
@@ -491,7 +503,7 @@ func TestSidebarShortcutAddRemoveAndOverflowSmoothNoBounce(t *testing.T) {
 	}
 
 	// 移回 4 项：「更多快捷功能」原地平滑收拢，下方「项目」单调回到原位。
-	a.Prefs.ToggleSidebarShortcut(state.SidebarShortcutSSH)
+	a.Prefs.ToggleSidebarShortcut(testSidebarShortcutHosts)
 	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
 	for _, ms := range []int{45, 45, 70, 220} {

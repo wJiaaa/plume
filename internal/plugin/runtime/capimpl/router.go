@@ -43,6 +43,7 @@ type CallBinding struct {
 	PluginID    string
 	EngineID    string
 	SessionID   string
+	ToolName    string
 	InstanceGen uint64
 	ToolCtx     *agent.ToolContext
 }
@@ -131,6 +132,20 @@ func (r *Router) BindCall(callID, pluginID, engineID string, instanceGen uint64,
 			InstanceGen: instanceGen,
 			ToolCtx:     tc,
 		}
+	}
+	r.callsMu.Unlock()
+}
+
+// BindCallTool 为已绑定的活跃 callID 写入宿主权威全限定工具名（<pluginID>/<toolName>），
+// 供 human.request 精准定向 request_card 而绝不采信插件上报的工具名。
+func (r *Router) BindCallTool(callID, qualifiedTool string) {
+	cid := strings.TrimSpace(callID)
+	if r == nil || cid == "" {
+		return
+	}
+	r.callsMu.Lock()
+	if b := r.calls[cid]; b != nil {
+		b.ToolName = strings.TrimSpace(qualifiedTool)
 	}
 	r.callsMu.Unlock()
 }

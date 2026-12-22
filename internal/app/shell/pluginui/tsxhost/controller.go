@@ -45,6 +45,10 @@ type surfaceRecord struct {
 	reducedMotion        *ui.Signal[bool]
 	sessionID            *ui.Signal[string]
 	themeTokens          *ui.Signal[ThemeTokens]
+	windowActive         *ui.Signal[bool]
+	windowHidden         *ui.Signal[bool]
+	surfaceWidth         *ui.Signal[float64]
+	surfaceHeight        *ui.Signal[float64]
 	bridge               *pluginHostBridge
 	createdSeq           uint64
 	initialSeqUsed       atomic.Bool
@@ -127,6 +131,7 @@ func (rec *surfaceRecord) currentInitialStateRaw() []byte {
 // pluginHostBridge 通过 app.BindAs("PlumeHost", ...) 暴露给外部 TSX 插件调用宿主能力与后端 ui.rpc。
 type pluginHostBridge struct {
 	host *Host
+	ctrl *Controller
 	rec  *surfaceRecord
 }
 
@@ -168,6 +173,7 @@ type Controller struct {
 	host         Host
 	surfaces     map[string]*surfaceRecord
 	liveSurfaces atomic.Pointer[map[string]*surfaceRecord]
+	viewCache    atomic.Pointer[map[tsxViewCacheKey][]byte]
 }
 
 // New 构造主线程独占的 TSX 视图宿主控制器。
@@ -206,48 +212,6 @@ func (c *Controller) Render(spec MountSpec, fillHeight bool) {
 		return
 	}
 
-	// 将当前窗口 Plume 主题明暗态、语义色板、减弱动效、指针光标与活跃语言合并到单一 Watch，
-	// 既避免未绑定指针光标或静态 Locale getter 产生空依赖静态 Effect，又确保零重建跟随换肤/切换语言。
-	r := theme.Reader()
-	reducedFn := theme.ReducedOf(r)
-	ctrlCursor := theme.ControlCursor()
-	type hostAmbientState struct {
-		dark    bool
-		reduced bool
-		pointer bool
-		locale  string
-		tokens  ThemeTokens
-	}
-	ui.Watch(func() hostAmbientState {
-		p := r.Get()
-		loc := ""
-		if c.host.Locale != nil {
-			loc = normalizeLocale(c.host.Locale())
-		}
-		return hostAmbientState{
-			dark:    p.DarkMix >= 0.5,
-			reduced: reducedFn(),
-			pointer: ctrlCursor() == s.CursorPointer,
-			locale:  loc,
-			tokens:  themeTokensFromPalette(p),
-		}
-	}, func(next, _ hostAmbientState) {
-		if rec.darkMode.Peek() != next.dark {
-			rec.darkMode.Set(next.dark)
-		}
-		if rec.reducedMotion.Peek() != next.reduced {
-			rec.reducedMotion.Set(next.reduced)
-		}
-		if rec.pointerCursor.Peek() != next.pointer {
-			rec.pointerCursor.Set(next.pointer)
-		}
-		if next.locale != "" && rec.locale.Peek() != next.locale {
-			rec.locale.Set(next.locale)
-		}
-		if rec.themeTokens.Peek() != next.tokens {
-			rec.themeTokens.Set(next.tokens)
-		}
-	})
 	if spec.UISlot == uischema.SlotPage || spec.UISlot == uischema.SlotSettings {
 		token := rec.renderToken.Add(1)
 		sid := rec.key.surfaceID
@@ -261,6 +225,7 @@ func (c *Controller) Render(spec MountSpec, fillHeight bool) {
 		containerStyle = append(containerStyle, s.Grow(1), s.MinHeight(0), s.Overflow(s.Clip))
 	}
 	container := ui.Column().Key("ext-tsx-" + rec.key.surfaceID + "-" + rec.key.generation).Style(containerStyle...)
+	syncSurfaceAmbientSignals(c, rec, container)
 	// 捕获阶段观测容器及子树内全部真实点击与按键事件（先于子元素 onClick 触发，不截留事件、不响应悬停），用于受信任手势窗口鉴权。
 	container.OnPressInside(func() {
 		rec.markTrustedInput()
@@ -328,9 +293,10 @@ func (c *Controller) UnmountMatching(match func(MountSpec) bool, reason string) 
 	}
 }
 
-// UnmountPlugin 关闭并清理属于目标插件的全部 TSX 实例。
+// UnmountPlugin 关闭并清理属于目标插件的全部 TSX 实例，并清空其跨重挂载视图快照缓存。
 func (c *Controller) UnmountPlugin(pluginID, reason string) {
 	pid := strings.TrimSpace(pluginID)
+	c.clearViewCachePlugin(pid)
 	c.UnmountMatching(func(spec MountSpec) bool {
 		return spec.PluginID == pid
 	}, reason)
@@ -364,6 +330,9 @@ func (c *Controller) UnmountPluginBefore(pluginID string, maxMountSeq uint64, re
 		for _, rec := range removed {
 			c.closeRecord(rec, reason)
 		}
+	}
+	if clearedAll {
+		c.clearViewCachePlugin(pid)
 	}
 	return clearedAll
 }
@@ -421,11 +390,12 @@ func (c *Controller) WaitSurfaceIdentity(ctx context.Context, pluginID, surfaceI
 	return id.instanceGen, id.mountSeq, true, nil
 }
 
-// Close 关闭全部活跃 TSX 实例并清空表面表。
+// Close 关闭全部活跃 TSX 实例并清空表面表与视图快照缓存。
 func (c *Controller) Close() {
 	if c == nil {
 		return
 	}
+	c.viewCache.Store(nil)
 	removed := make([]*surfaceRecord, 0, len(c.surfaces))
 	for sid, rec := range c.surfaces {
 		delete(c.surfaces, sid)
@@ -496,6 +466,20 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	pointerSig := ui.NewSignal(pointerInitial)
 	cleanSID := strings.TrimSpace(spec.SessionID)
 	sessionSig := ui.NewSignal(cleanSID)
+	winActiveInitial := true
+	winHiddenInitial := false
+	if uiCtx := ui.Current(); uiCtx != nil {
+		if rActive := uiCtx.WindowActive(); rActive != nil {
+			winActiveInitial = rActive.Peek()
+		}
+		if rHidden := uiCtx.WindowHidden(); rHidden != nil {
+			winHiddenInitial = rHidden.Peek()
+		}
+	}
+	winActiveSig := ui.NewSignal(winActiveInitial)
+	winHiddenSig := ui.NewSignal(winHiddenInitial)
+	surfWidthSig := ui.NewSignal(0.0)
+	surfHeightSig := ui.NewSignal(0.0)
 
 	var createdSeq uint64 = 1
 	if c.host.AllocateMountSeq != nil {
@@ -526,6 +510,10 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 		reducedMotion: reducedSig,
 		sessionID:     sessionSig,
 		themeTokens:   themeSig,
+		windowActive:  winActiveSig,
+		windowHidden:  winHiddenSig,
+		surfaceWidth:  surfWidthSig,
+		surfaceHeight: surfHeightSig,
 		createdSeq:    createdSeq,
 		lifeCtx:       lifeCtx,
 		lifeCancel:    lifeCancel,
@@ -533,7 +521,10 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	rec.latestMountSeq.Store(createdSeq)
 	rec.storeSessionID(cleanSID)
 	rec.storeContextRaw(spec.InitialContext)
-	rec.bridge = &pluginHostBridge{host: &c.host, rec: rec}
+	if cachedInit := c.loadViewCache(key.pluginID, key.generation, initStateCachePrefix+key.surfaceID); len(cachedInit) > 0 {
+		rec.initialStateRaw.Store(&cachedInit)
+	}
+	rec.bridge = &pluginHostBridge{host: &c.host, ctrl: c, rec: rec}
 
 	app.BindAs("PlumeHost", rec.bridge)
 	tsx.BindSignal(app, "darkMode", darkSig)
@@ -542,6 +533,10 @@ func (c *Controller) ensureSurface(spec MountSpec) (*surfaceRecord, error) {
 	tsx.BindSignal(app, "reducedMotion", reducedSig)
 	tsx.BindSignal(app, "sessionId", sessionSig)
 	tsx.BindSignal(app, "theme", themeSig)
+	tsx.BindSignal(app, "windowActive", winActiveSig)
+	tsx.BindSignal(app, "windowHidden", winHiddenSig)
+	tsx.BindSignal(app, "surfaceWidth", surfWidthSig)
+	tsx.BindSignal(app, "surfaceHeight", surfHeightSig)
 	registerPlumeWidgets(app, &c.host, rec)
 	rec.viewFn = app.ViewFunc(relEntry)
 
@@ -588,6 +583,9 @@ func (c *Controller) closeRecord(rec *surfaceRecord, reason string) {
 	}
 	if c.host.ClearSurfaceGestures != nil {
 		c.host.ClearSurfaceGestures(rec.spec.SurfaceID)
+	}
+	if c.host.ReleaseChatPane != nil {
+		c.host.ReleaseChatPane(rec.spec.PluginID, rec.spec.SurfaceID)
 	}
 	if rec.app != nil {
 		rec.app.Close()

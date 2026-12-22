@@ -25,6 +25,28 @@ type MediaBridge struct {
 	ImportImage     func(owner, generation, surfaceID string, droppedPaths []string, deliver func(status, imageRef, fileName, errMsg string))
 }
 
+// InteractionBridge 封装壳层向外部 TSX 视图注入的受控剪贴板写入、文件/目录选择器与拖放文件核验回调（零反向依赖）。
+type InteractionBridge struct {
+	CopyText              func(ctx context.Context, pluginID, text string) error
+	PickPaths             func(owner, generation, surfaceID string, opts PathPickOptions, deliver func(PathPickResult))
+	AuthorizeDroppedFiles func(owner, generation, surfaceID string, paths []string, deliver func(PathPickResult))
+}
+
+// ChatPaneBridge 封装壳层向外部 TSX 视图注入的受限专属会话聊天窗格回调（强制 Owner == pluginID）。
+type ChatPaneBridge struct {
+	Build          func(pluginID, surfaceID string, opts ChatPaneOptions)
+	SendPrompt     func(pluginID, surfaceID, scopeKey, text string) bool
+	ReleaseSurface func(pluginID, surfaceID string)
+}
+
+// TerminalBridge 封装壳层向外部 TSX 视图注入的通用流式原生终端渲染、字号与配色热更新及脱敏截尾回调。
+type TerminalBridge struct {
+	Build       func(pluginID, surfaceID, streamID string, fontSize float32)
+	SetFont     func(pluginID, streamID string, fontSize float32)
+	SetTheme    func(pluginID, streamID, themeJSON string)
+	CaptureTail func(pluginID, streamID string, maxLines int) (string, error)
+}
+
 // AdapterDeps 描述上层插件 UI 适配器创建 tsxhost.Controller 所需的窄回调集合。
 type AdapterDeps struct {
 	StagedUIAssets        func(pluginID string) (dir, generation string, assets []pluginapi.AssetDigest, ok bool)
@@ -46,6 +68,9 @@ type AdapterDeps struct {
 	OnConsole             func(pluginID, level, message string)
 	OnError               func(pluginID string, err error)
 	Media                 func() MediaBridge
+	Interaction           func() InteractionBridge
+	ChatPane              func() ChatPaneBridge
+	Terminal              func() TerminalBridge
 	UnavailableErr        error
 }
 
@@ -60,6 +85,24 @@ func NewControllerFromAdapter(deps AdapterDeps) *Controller {
 			return MediaBridge{}
 		}
 		return deps.Media()
+	}
+	readInteraction := func() InteractionBridge {
+		if deps.Interaction == nil {
+			return InteractionBridge{}
+		}
+		return deps.Interaction()
+	}
+	readChatPane := func() ChatPaneBridge {
+		if deps.ChatPane == nil {
+			return ChatPaneBridge{}
+		}
+		return deps.ChatPane()
+	}
+	readTerminal := func() TerminalBridge {
+		if deps.Terminal == nil {
+			return TerminalBridge{}
+		}
+		return deps.Terminal()
 	}
 	return New(Host{
 		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
@@ -156,6 +199,73 @@ func NewControllerFromAdapter(deps AdapterDeps) *Controller {
 				return 0
 			}
 			return media.ImageReadyRev()
+		},
+		CopyText: func(ctx context.Context, pluginID, text string) error {
+			inter := readInteraction()
+			if inter.CopyText == nil {
+				return errors.New("clipboard writer unavailable")
+			}
+			return inter.CopyText(ctx, pluginID, text)
+		},
+		PickPaths: func(pluginID, generation, surfaceID string, opts PathPickOptions, deliver func(PathPickResult)) {
+			if deliver == nil {
+				return
+			}
+			inter := readInteraction()
+			if inter.PickPaths == nil {
+				deliver(PathPickResult{Status: "error", Error: "path picker unavailable"})
+				return
+			}
+			inter.PickPaths(pluginID, generation, surfaceID, opts, deliver)
+		},
+		AuthorizeDroppedFiles: func(pluginID, generation, surfaceID string, paths []string, deliver func(PathPickResult)) {
+			if deliver == nil {
+				return
+			}
+			inter := readInteraction()
+			if inter.AuthorizeDroppedFiles == nil {
+				deliver(PathPickResult{Status: "error", Error: "file drop authorization unavailable"})
+				return
+			}
+			inter.AuthorizeDroppedFiles(pluginID, generation, surfaceID, paths, deliver)
+		},
+		BuildChatPane: func(pluginID, surfaceID string, opts ChatPaneOptions) {
+			if cp := readChatPane(); cp.Build != nil {
+				cp.Build(pluginID, surfaceID, opts)
+			}
+		},
+		SendChatPanePrompt: func(pluginID, surfaceID, scopeKey, text string) bool {
+			if cp := readChatPane(); cp.SendPrompt != nil {
+				return cp.SendPrompt(pluginID, surfaceID, scopeKey, text)
+			}
+			return false
+		},
+		ReleaseChatPane: func(pluginID, surfaceID string) {
+			if cp := readChatPane(); cp.ReleaseSurface != nil {
+				cp.ReleaseSurface(pluginID, surfaceID)
+			}
+		},
+		BuildTerminal: func(pluginID, surfaceID, streamID string, fontSize float32) {
+			if tb := readTerminal(); tb.Build != nil {
+				tb.Build(pluginID, surfaceID, streamID, fontSize)
+			}
+		},
+		SetTerminalFont: func(pluginID, streamID string, fontSize float32) {
+			if tb := readTerminal(); tb.SetFont != nil {
+				tb.SetFont(pluginID, streamID, fontSize)
+			}
+		},
+		SetTerminalTheme: func(pluginID, streamID, themeJSON string) {
+			if tb := readTerminal(); tb.SetTheme != nil {
+				tb.SetTheme(pluginID, streamID, themeJSON)
+			}
+		},
+		CaptureTerminalTail: func(pluginID, streamID string, maxLines int) (string, error) {
+			tb := readTerminal()
+			if tb.CaptureTail == nil {
+				return "", errors.New("host terminal capture unavailable")
+			}
+			return tb.CaptureTail(pluginID, streamID, maxLines)
 		},
 		OnModalStyleChanged: deps.OnModalStyleChanged,
 		Notify: func(pluginID, message, tone string) {
