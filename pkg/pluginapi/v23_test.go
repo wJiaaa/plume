@@ -135,6 +135,20 @@ func TestV27CapabilitiesAndManifestValidation(t *testing.T) {
 		t.Fatal("provider.default_model without providers=true must be rejected")
 	}
 
+	badExternalMCPManifest := `{
+  "manifestVersion": 2,
+  "id": "com.example.magpie",
+  "version": "1.0.0",
+  "displayName": "Missing MCP Inject",
+  "api": {"major": 2, "minMinor": 7, "maxMinor": 7},
+  "runtime": "native-bin",
+  "artifacts": {"darwin-arm64": {"path": "bin/darwin-arm64/plugin", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}},
+  "capabilities": [{"name": "mcp.external_manage"}]
+}`
+	if _, err := ParseManifest([]byte(badExternalMCPManifest)); err == nil {
+		t.Fatal("mcp.external_manage without inject=[\"plume.mcp\"] must be rejected")
+	}
+
 	goodManifest := `{
   "manifestVersion": 2,
   "id": "com.example.magpie",

@@ -3,6 +3,7 @@ package pluginapi
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
@@ -480,6 +481,10 @@ func (m Manifest) validateInner() error {
 		v.CapabilityGrant(string(cg.Name), ValidCapability(cg.Name), cg.Scope, cg.Reason, cg.Domains, cg.Binaries, cg.SearchHints != nil, len(cg.SearchHints))
 		if cg.Name == CapProviderDefaultModel && !m.Providers {
 			v.Check(fmt.Errorf("capability %q requires providers=true", CapProviderDefaultModel))
+		}
+		// 因为外部托管 MCP 经由 plume.mcp/sync 路由，未声明 inject 会在路由层必拒，所以在清单解析期提前拦住。
+		if cg.Name == CapMCPExternalManage && !slices.Contains(m.Inject, MCPServiceName) {
+			v.Check(fmt.Errorf("capability %q requires inject %q", CapMCPExternalManage, MCPServiceName))
 		}
 		for _, h := range cg.SearchHints {
 			v.SearchHint(string(h.Root), h.Subpath, h.Glob, h.OS)

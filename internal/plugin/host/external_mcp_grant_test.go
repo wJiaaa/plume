@@ -16,6 +16,7 @@ func TestExternalMCPGrantLifecycleReplayAndRevocation(t *testing.T) {
 	pluginsDir := filepath.Join(dataDir, "plugins")
 
 	withCap := versionedEchoManifest("vendor.extmcp", "1.0.0", "External MCP")
+	withCap.Inject = []string{pluginapi.MCPServiceName}
 	withCap.Capabilities = []pluginapi.CapabilityGrant{{Name: pluginapi.CapMCPExternalManage}}
 	installSignedManifestPlugin(t, filepath.Join(pluginsDir, "vendor.extmcp"), withCap, "k1", priv)
 

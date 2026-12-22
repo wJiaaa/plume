@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1134,4 +1135,126 @@ func TestBuildPluginSettingsBodyHidesSkeletonOnMountFailureAndGraceExpiry(t *tes
 			t.Fatalf("unexpected StaticEffects: %v", got)
 		}
 	})
+}
+
+func TestBuildPluginSettingsBodyRemountsAfterInstanceRestart(t *testing.T) {
+	rt := newFakeRuntime()
+	var mountGen atomic.Int64
+	rt.mountFn = func(_ context.Context, pluginID string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+		n := mountGen.Add(1)
+		return json.RawMessage(`{}`), fmt.Sprintf("inst:%s:%d", pluginID, n), nil
+	}
+	invalidated := make(chan struct{}, 16)
+	mgr := NewManager(ManagerConfig{
+		Runtime: rt,
+		OnInvalidate: func() {
+			select {
+			case invalidated <- struct{}{}:
+			default:
+			}
+		},
+	})
+	t.Cleanup(mgr.Close)
+
+	surfaces := pluginsurface.NewState(nil)
+	slots := []ExternalSlotEntry{{
+		PluginID:    "com.demo.magpie",
+		DisplayName: "Magpie",
+		Generation:  "gen1",
+		Slot:        pluginapi.UISlotDecl{Kind: pluginapi.UISlotNativeSettings, ID: "magpie-settings", Title: "Magpie"},
+	}}
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		Manager:   mgr,
+		Surfaces:  surfaces,
+		CatalogFn: func() []ExternalSlotEntry { return slots },
+	})
+
+	buildCalls := 0
+	tester := ui.NewTester(func() {
+		buildCalls++
+		p := theme.Compute(false, s.Hex("#3B82F6"), 0)
+		theme.With(p, func() {
+			adapter.BuildPluginSettingsBody("com.demo.magpie")
+		})
+	}, 820, 640)
+	defer tester.Close()
+
+	// 1. 首次展开配置区，触发首代 MountUI 并渲染「待授权」状态。
+	tester.Frame()
+	select {
+	case req := <-rt.mountCh:
+		if req.SlotID != "magpie-settings" {
+			t.Fatalf("unexpected first MountUI: %+v", req)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial native_settings MountUI")
+	}
+	// 等待首代 MountUI 提交 instanceGen 到 nativeMounts。
+	select {
+	case <-invalidated:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for initial MountUI commit invalidate")
+	}
+	surfaces.SetSurfaces([]pluginsurface.Surface{{
+		Owner:      "com.demo.magpie",
+		OwnerName:  "Magpie",
+		Generation: "inst:com.demo.magpie:1",
+		SurfaceID:  "ext:com.demo.magpie:magpie-settings",
+		Document: uischema.Document{
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotNativeSettings,
+			ID:            "magpie-settings",
+			Title:         "Magpie",
+			Nodes:         []uischema.Node{{Kind: uischema.NodeText, Text: "待授权"}},
+		},
+	}})
+	tester.Frame()
+	if !tester.HasText("待授权") {
+		t.Fatalf("expected initial doc rendered, texts=%v", tester.Texts())
+	}
+
+	// 2. 模拟原地开启外部 MCP 授权导致插件优雅重启：旧表面作废并清理旧代际 nativeMounts。
+	surfaces.SetSurfaces(nil)
+	mgr.ClearNativeMounts("com.demo.magpie", 1, 2)
+	tester.Frame()
+
+	select {
+	case req := <-rt.mountCh:
+		if req.Kind != pluginapi.UISlotNativeSettings || req.SlotID != "magpie-settings" {
+			t.Fatalf("unexpected remount MountUI: %+v", req)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("instance restart with open settings view must re-issue native_settings MountUI")
+	}
+
+	// 3. 新实例收到 MountUI 后推送「已同步（2）」，页面应原地刷新且无外层重建或 MyGo 告警。
+	surfaces.SetSurfaces([]pluginsurface.Surface{{
+		Owner:      "com.demo.magpie",
+		OwnerName:  "Magpie",
+		Generation: "inst:com.demo.magpie:2",
+		SurfaceID:  "ext:com.demo.magpie:magpie-settings",
+		Document: uischema.Document{
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotNativeSettings,
+			ID:            "magpie-settings",
+			Title:         "Magpie",
+			Nodes:         []uischema.Node{{Kind: uischema.NodeText, Text: "已同步（2）"}},
+		},
+	}})
+	tester.Frame()
+	if !tester.HasText("已同步（2）") {
+		t.Fatalf("expected remounted doc rendered in place, texts=%v", tester.Texts())
+	}
+	if buildCalls != 1 {
+		t.Fatalf("remount should update reactively without rebuilding outer view, buildCalls=%d", buildCalls)
+	}
+	if got := tester.Untracked(); len(got) > 0 {
+		t.Fatalf("unexpected Untracked reads: %v", got)
+	}
+	if got := tester.OwnedWrites(); len(got) > 0 {
+		t.Fatalf("unexpected OwnedWrites: %v", got)
+	}
+	if got := tester.StaticEffects(); len(got) > 0 {
+		t.Fatalf("unexpected StaticEffects: %v", got)
+	}
 }

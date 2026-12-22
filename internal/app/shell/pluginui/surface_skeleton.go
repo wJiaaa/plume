@@ -437,14 +437,39 @@ func (m *Manager) IsNativeSlotUsable(surfaceID, generation string) bool {
 	return true
 }
 
+func (a *ExternalUIAdapter) declarativeNativeSettingsSlots(pluginID string) []ExternalSlotEntry {
+	if a == nil || a.cfg.Manager == nil {
+		return nil
+	}
+	nativeSlots := a.slotsByKind(pluginapi.UISlotNativeSettings, pluginID)
+	if len(nativeSlots) == 0 {
+		return nil
+	}
+	out := make([]ExternalSlotEntry, 0, len(nativeSlots))
+	for _, e := range nativeSlots {
+		if _, ok := a.cfg.Manager.LookupNativeView(e); !ok {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 func (a *ExternalUIAdapter) renderNativeSettingsSkeleton(pluginID string, nativeSlots []ExternalSlotEntry) {
 	if a == nil || a.cfg.Surfaces == nil || a.cfg.Manager == nil || len(nativeSlots) == 0 {
 		return
 	}
 	mgr := a.cfg.Manager
 	ver := ui.NewSignal(mgr.UIVersion())
-	ui.OnCleanup(mgr.watchUI(ui.Current(), func() { ver.Set(mgr.UIVersion()) }))
-	slots := append([]ExternalSlotEntry(nil), nativeSlots...)
+	lastResetVer := mgr.nativeMountResetVersion()
+	ui.OnCleanup(mgr.watchUI(ui.Current(), func() {
+		// 因为授权切换或插件重启会经 ClearNativeMounts 清理旧代际挂载记录，
+		// 所以在配置区保持展开时监听 nativeMountResetVersion 变化，并按实时目录幂等补发 MountUI。
+		if nextResetVer := mgr.nativeMountResetVersion(); nextResetVer != lastResetVer {
+			lastResetVer = nextResetVer
+			a.ensureNativeSettingsMounted(a.declarativeNativeSettingsSlots(pluginID))
+		}
+		ver.Set(mgr.UIVersion())
+	}))
 	ui.Show(func() bool {
 		_ = a.cfg.Surfaces.Rev()
 		_ = ver.Get()
@@ -457,7 +482,7 @@ func (a *ExternalUIAdapter) renderNativeSettingsSkeleton(pluginID string, native
 		if len(a.filterDeclarativeSurfaces(pluginapi.UISlotNativeSettings, docs)) > 0 {
 			return false
 		}
-		for _, e := range slots {
+		for _, e := range a.declarativeNativeSettingsSlots(pluginID) {
 			if mgr.IsNativeSlotLoading(externalSlotKey(e.PluginID, e.Slot.ID), e.Generation) {
 				return true
 			}
