@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strings"
 	"time"
 
@@ -282,58 +281,205 @@ func isReplyAuthor(author string) bool {
 	return author != authorUser && author != authorSystem
 }
 
-// segmentHeadSeqs 按时间线顺序返回每段的首条消息序号：用户消息与可见系统提示各自独立一段，
-// 同一位拍档连续发出的可见回复（含失败后收成淡色说明的条目，忽略不可见系统消息）合并为一段。
-func (c *groupConv) segmentHeadSeqs() []int64 {
-	var out []int64
-	lastAuthor := ""
+// rowEntryByID 返回行身份对应的当前条目。
+func (c *groupConv) rowEntryByID(id uint64) (*rowEntry, bool) {
+	e, ok := c.ensureRows().entries[id]
+	return e, ok
+}
+
+// rowSessionID 返回某一行当前对应的成员会话 ID。
+func (c *groupConv) rowSessionID(id uint64) string {
+	e, ok := c.rowEntryByID(id)
+	if !ok {
+		return ""
+	}
+	if e.hasMsg {
+		if sid := c.replySession(e.msg.Seq); sid != "" {
+			return sid
+		}
+	}
+	if e.hasJob && e.job.SessionID != "" {
+		return e.job.SessionID
+	}
+	return e.lastSid
+}
+
+// timelineSegs 将正式消息、进行中回复、进度先到未落定回复与唯一等待行合成为同一条稳定列表，
+// 同一 rev 内复用缓存与段下标映射，保证 200 条历史消息下各子项查询保持 O(1)。
+func (c *groupConv) timelineSegs() []timelineSeg {
+	rt := c.ensureRows()
+	rev := c.rev.Peek()
+	if rt.cacheValid && rt.cacheRev == rev && rt.cacheLoaded == c.loaded && rt.cacheMsgs == len(c.msgs) && rt.cacheRounds == len(c.rounds) {
+		return rt.cachedSegs
+	}
+	var lastMsgSeq int64
+	if n := len(c.msgs); n > 0 {
+		lastMsgSeq = c.msgs[n-1].Seq
+	}
+	// 先收集每个成员会话出现过的最大 startedAt，仅当同一会话已开启下一轮时才切换工具卡闭区间防串轮。
+	maxStarted := map[string]int64{}
+	for _, r := range c.rounds {
+		for _, j := range r.Jobs {
+			if j.SessionID != "" && j.StartedAt > maxStarted[j.SessionID] {
+				maxStarted[j.SessionID] = j.StartedAt
+			}
+		}
+	}
+	// 第一步：按消息序号绑定全部可见消息，保证消息先到时立刻占住 turnIdentity。
+	var segs []timelineSeg
+	seenInSeg := map[uint64]bool{}
+	appendSeg := func(e *rowEntry, allowMerge bool) {
+		if allowMerge && isReplyAuthor(e.author) && len(segs) > 0 && isReplyAuthor(segs[len(segs)-1].author) && segs[len(segs)-1].author == e.author {
+			segs[len(segs)-1].items = append(segs[len(segs)-1].items, e.id)
+		} else {
+			segs = append(segs, timelineSeg{id: e.id, author: e.author, items: []uint64{e.id}})
+		}
+		seenInSeg[e.id] = true
+	}
 	for _, m := range c.msgs {
 		if !visibleMsg(m) {
 			continue
 		}
-		if isReplyAuthor(m.Author) && isReplyAuthor(lastAuthor) && m.Author == lastAuthor {
+		e := rt.bindMsg(c.gid, m)
+		e.waiting = false
+		appendSeg(e, true)
+	}
+	// 第二步：按排队先后处理所有轮次任务。进度先到但消息未到时留住行；停止/失败且确实无消息时收掉。
+	var jobs []replyJob
+	for _, r := range c.rounds {
+		jobs = append(jobs, r.Jobs...)
+	}
+	slices.SortStableFunc(jobs, func(a, b replyJob) int { return int(a.ID - b.ID) })
+	var liveTail []*rowEntry
+	seenJob := map[uint64]bool{}
+	for _, j := range jobs {
+		existing := rt.lookupJob(j)
+		if existing != nil && existing.hasMsg {
+			e := rt.bindJob(c.gid, j)
+			e.waiting = false
+			seenJob[e.id] = true
 			continue
 		}
-		out = append(out, m.Seq)
-		lastAuthor = m.Author
+		switch j.State {
+		case jobRunning:
+			e := rt.bindJob(c.gid, j)
+			e.seenRun, e.waiting = true, false
+			liveTail = append(liveTail, e)
+			seenJob[e.id] = true
+		case jobDone:
+			if existing != nil && existing.seenRun && !existing.hasMsg {
+				gone := j.ReplySeq > 0 && c.loaded && lastMsgSeq >= j.ReplySeq
+				if !gone {
+					e := rt.bindJob(c.gid, j)
+					e.waiting = false
+					liveTail = append(liveTail, e)
+					seenJob[e.id] = true
+				}
+			}
+		case jobStopped, jobFailed:
+			if existing != nil && existing.seenRun && !existing.hasMsg && j.ReplySeq > 0 && !(c.loaded && lastMsgSeq >= j.ReplySeq) {
+				e := rt.bindJob(c.gid, j)
+				e.waiting = false
+				liveTail = append(liveTail, e)
+				seenJob[e.id] = true
+			} else if existing != nil && !existing.hasMsg {
+				existing.waiting = false
+				delete(rt.entries, existing.id)
+				delete(rt.usedKeys, existing.key)
+				delete(rt.jobID, jobIdentity{j.Round, j.ID})
+				delete(rt.jobStarted, jobIdentity{j.Round, j.ID})
+			}
+		}
 	}
-	return out
+	// 兜底保留先前见过 running、既未被消息接管也不在当前轮次列表中的过渡行。
+	var orphanTail []*rowEntry
+	for _, e := range rt.entries {
+		if e.seenRun && !e.hasMsg && !seenInSeg[e.id] && !seenJob[e.id] {
+			orphanTail = append(orphanTail, e)
+		}
+	}
+	slices.SortStableFunc(orphanTail, func(a, b *rowEntry) int { return int(a.job.ID - b.job.ID) })
+	liveTail = append(liveTail, orphanTail...)
+	for _, e := range liveTail {
+		if !seenInSeg[e.id] {
+			appendSeg(e, true)
+		}
+	}
+	// 仅剩 1 位非合回等待成员时挂进同一条时间线，轮到发言时原地复用同一段节点。
+	if w := c.waitingJobs(); len(w) == 1 {
+		e := rt.bindJob(c.gid, w[0])
+		if !e.hasMsg && !seenInSeg[e.id] {
+			e.waiting = true
+			appendSeg(e, false)
+		}
+	}
+	// 刷新每条已完成消息的 nextRoundStarted 标记。
+	for _, e := range rt.entries {
+		if e.hasMsg && e.startedAt > 0 {
+			sid := c.rowSessionID(e.id)
+			e.nextRoundStarted = sid != "" && maxStarted[sid] > e.startedAt
+		} else {
+			e.nextRoundStarted = false
+		}
+	}
+	segIdx := make(map[uint64]int, len(segs))
+	for i, sg := range segs {
+		segIdx[sg.id] = i
+	}
+	rt.cachedSegs, rt.segIndex = segs, segIdx
+	rt.cacheRev = rev
+	rt.cacheLoaded = c.loaded
+	rt.cacheMsgs = len(c.msgs)
+	rt.cacheRounds = len(c.rounds)
+	rt.cacheValid = true
+	return segs
 }
 
-// segmentSeqs 返回以 headSeq 开头的这一段里的全部可见消息序号（保持时间顺序）。
-func (c *groupConv) segmentSeqs(headSeq int64) []int64 {
-	i := sort.Search(len(c.msgs), func(i int) bool { return c.msgs[i].Seq >= headSeq })
-	if i >= len(c.msgs) || c.msgs[i].Seq != headSeq || !visibleMsg(c.msgs[i]) {
-		return nil
+// segByID 按 rev 缓存的 O(1) 索引返回段及其在时间线中的位置。
+func (c *groupConv) segByID(segID uint64) (timelineSeg, int, bool) {
+	segs := c.timelineSegs()
+	idx, ok := c.ensureRows().segIndex[segID]
+	if !ok || idx < 0 || idx >= len(segs) {
+		return timelineSeg{}, -1, false
 	}
-	head := c.msgs[i]
-	if !isReplyAuthor(head.Author) {
-		return []int64{head.Seq}
-	}
-	out := []int64{head.Seq}
-	for j := i + 1; j < len(c.msgs); j++ {
-		m := c.msgs[j]
-		if !visibleMsg(m) {
-			continue
-		}
-		if m.Author != head.Author {
-			break
-		}
-		out = append(out, m.Seq)
-	}
-	return out
+	return segs[idx], idx, true
 }
 
-// segmentCopyText 拼接整段内的非空正文（以空行分隔），跳过淡色失败说明与状态说明。
-func (c *groupConv) segmentCopyText(headSeq int64) string {
+// segCopyText 拼接这一段内所有正式消息的非空正文（以空行分隔）。
+func (c *groupConv) segCopyText(segID uint64) string {
 	_ = c.rev.Get()
+	sg, _, ok := c.segByID(segID)
+	if !ok {
+		return ""
+	}
 	var parts []string
-	for _, seq := range c.segmentSeqs(headSeq) {
-		if m, ok := c.message(seq); ok && strings.TrimSpace(m.Text) != "" {
-			parts = append(parts, m.Text)
+	for _, id := range sg.items {
+		if e, exists := c.rowEntryByID(id); exists && e.hasMsg && strings.TrimSpace(e.msg.Text) != "" {
+			parts = append(parts, e.msg.Text)
 		}
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// segHasPendingItem 报告该段末尾是否还有未落定成正式消息的回复。
+func (c *groupConv) segHasPendingItem(segID uint64) bool {
+	_ = c.rev.Get()
+	sg, _, ok := c.segByID(segID)
+	if !ok || len(sg.items) == 0 {
+		return false
+	}
+	lastID := sg.items[len(sg.items)-1]
+	e, exists := c.rowEntryByID(lastID)
+	return exists && !e.hasMsg
+}
+
+// segTopGap 返回第 segIdx 段的上间距：首段为 0，其余段之间为 groupGap。
+func (c *groupConv) segTopGap(segID uint64) float32 {
+	_ = c.rev.Get()
+	if _, idx, ok := c.segByID(segID); ok && idx == 0 {
+		return 0
+	}
+	return groupGap
 }
 
 // msgTopGap 返回段首消息的上间距：首条可见消息为 0，其余段之间为 groupGap。
@@ -343,47 +489,6 @@ func (c *groupConv) msgTopGap(seq int64) float32 {
 		return 0
 	}
 	return groupGap
-}
-
-// hasLiveContinuation 报告 headSeq 这段末尾是否紧跟着同一位拍档正在生成的回复。
-func (c *groupConv) hasLiveContinuation(headSeq int64) bool {
-	_ = c.rev.Get()
-	running := c.latestJobs(jobRunning)
-	if len(running) == 0 {
-		return false
-	}
-	last, ok := c.lastVisibleMsg()
-	return ok && isReplyAuthor(last.Author) && running[0].BotID == last.Author && slices.Contains(c.segmentSeqs(headSeq), last.Seq)
-}
-
-// jobContinuation 计算运行中回复是否为续条及对应的上间距。
-func (c *groupConv) jobContinuation(jobID int64, botID string, paraGap float32) (continued bool, topGap float32) {
-	_ = c.rev.Get()
-	running := c.latestJobs(jobRunning)
-	idx := slices.IndexFunc(running, func(j replyJob) bool { return j.ID == jobID })
-	if idx < 0 {
-		return false, groupGap
-	}
-	if idx == 0 {
-		last, hasPrev := c.lastVisibleMsg()
-		if !hasPrev {
-			return false, 0
-		}
-		if last.Author == botID {
-			return true, paraGap
-		}
-		return false, groupGap
-	}
-	if running[idx-1].BotID == botID {
-		return true, paraGap
-	}
-	return false, groupGap
-}
-
-// turnItem 描述时间线底部的一条发言或唯一等待行；waiting 为 true 时显示「等着接话」。
-type turnItem struct {
-	job     replyJob
-	waiting bool
 }
 
 // jobByID 返回最新调度状态里的回复记录。
@@ -414,19 +519,6 @@ func (c *groupConv) waitingJobs() []replyJob {
 		}
 		seen[j.BotID] = true
 		out = append(out, j)
-	}
-	return out
-}
-
-// turnItems 返回底部按 ID 渲染的气泡行：全部进行中任务，加上仅剩 1 位等待接话的任务（轮到时复用同一行节点）。
-func (c *groupConv) turnItems() []turnItem {
-	running := c.latestJobs(jobRunning)
-	out := make([]turnItem, 0, len(running)+1)
-	for _, j := range running {
-		out = append(out, turnItem{job: j})
-	}
-	if w := c.waitingJobs(); len(w) == 1 {
-		out = append(out, turnItem{job: w[0], waiting: true})
 	}
 	return out
 }

@@ -814,3 +814,107 @@ func TestGroupTimelineFixedTurnAndWaitingPile(t *testing.T) {
 	}
 	e.assertClean()
 }
+
+// TestGroupTimelineRowIdentityAndArrivalOrders 覆盖三条到达次序（进度先到、消息先到、同时到）、
+// 停止/失败无消息收起，以及重启后小数字 job.ID 复用不撞键。
+func TestGroupTimelineRowIdentityAndArrivalOrders(t *testing.T) {
+	const (
+		gid  = "g000000000001"
+		botA = "b000000000001"
+		botB = "b000000000002"
+	)
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "身份测试", botA, botB))
+	at := testNow.Add(-4 * time.Minute).UnixMilli()
+	gf.msgs[gid] = []groupMessage{{Seq: 1, Author: authorUser, Text: "测试到达次序", At: at}}
+	gf.rounds[gid] = []replyRound{{Seq: 1, Goal: "测试到达次序", At: at, Jobs: []replyJob{
+		{ID: 1, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobRunning, StartedAt: at + 100},
+	}}}
+	bridge.groups = gf
+	host.setLive("gs-a", memberLive{Running: true, Text: "正在输出的流式正文"})
+	e, rec := newHostedEnv(t, bridge, host)
+	e.tt.Resize(1100, 900)
+	e.click("身份测试")
+	e.settle()
+
+	mdKey := "bots-live-" + gid + "-1-md"
+	if _, ok := rec.md[mdKey]; !ok {
+		t.Fatalf("进行中行应挂载统一 MarkdownSpec：%v", rec.md)
+	}
+	// 1. 进度先到（state 已 done，但 msgs 尚未到），且 live.Text 已被清空：行必须留着且继续显示最后正文。
+	gf.rounds[gid][0].Jobs[0].State = jobDone
+	gf.rounds[gid][0].Jobs[0].ReplySeq = 2
+	host.setLive("gs-a", memberLive{})
+	bridge.emitActivity(gid)
+	e.settle()
+	if !e.tt.HasText("md:正在输出的流式正文") {
+		t.Fatalf("进度先到、消息未到时行不应消失或丢失最后流式正文，texts=%q", e.tt.Texts())
+	}
+	if _, dup := rec.md["bots-msg-"+gid+"-2-md"]; dup {
+		t.Fatalf("消息未到前不应创建第二条 Markdown 节点：%v", rec.md)
+	}
+
+	// 2. 正式消息随后到达（相同 author + startedAt）：原地复用同一 MarkdownSpec key，不建第二行。
+	gf.msgs[gid] = append(gf.msgs[gid], groupMessage{
+		Seq: 2, Author: botA, Text: "正式落定正文", At: at + 1000, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at + 100,
+	})
+	bridge.emitActivity(gid)
+	e.settle()
+	if !e.tt.HasText("md:正式落定正文") {
+		t.Fatalf("正式消息到达后应原地换成正式正文，texts=%q", e.tt.Texts())
+	}
+	if _, dup := rec.md["bots-msg-"+gid+"-2-md"]; dup {
+		t.Fatalf("原地切换正式消息时不应重建或新增 Markdown 节点：%v", rec.md)
+	}
+
+	// 3. 消息先到、进度未到：msgs 先出现 (botB, at+2000)，稍后 rounds 再补上同 (botB, at+2000) 任务，绝不出两行。
+	gf.msgs[gid] = append(gf.msgs[gid], groupMessage{
+		Seq: 3, Author: botB, Text: "小猫先到的消息", At: at + 3000, Round: 1, ReplyTo: 1, By: authorUser, StartedAt: at + 2000,
+	})
+	bridge.emitActivity(gid)
+	e.settle()
+	gf.rounds[gid][0].Jobs = append(gf.rounds[gid][0].Jobs, replyJob{
+		ID: 2, Round: 1, BotID: botB, SessionID: "gs-b", By: authorUser, State: jobRunning, StartedAt: at + 2000,
+	})
+	bridge.emitActivity(gid)
+	e.settle()
+	count := 0
+	for _, txt := range e.tt.Texts() {
+		if txt == "md:小猫先到的消息" {
+			count++
+		}
+	}
+	if count != 1 {
+		t.Fatalf("消息先到、进度后到时应只有一行，实际 %d 行，texts=%q", count, e.tt.Texts())
+	}
+
+	// 4. 停止且确实没有消息的任务必须收掉，不留悬着的行。
+	gf.rounds[gid][0].Jobs = append(gf.rounds[gid][0].Jobs, replyJob{
+		ID: 3, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobRunning, StartedAt: at + 4000,
+	})
+	host.setLive("gs-a", memberLive{Running: true, Text: "半途停掉"})
+	bridge.emitActivity(gid)
+	e.settle()
+	if !e.tt.HasText("md:半途停掉") {
+		t.Fatalf("运行中任务应可见，texts=%q", e.tt.Texts())
+	}
+	gf.rounds[gid][0].Jobs[2].State = jobStopped
+	host.setLive("gs-a", memberLive{})
+	bridge.emitActivity(gid)
+	e.settle()
+	if e.tt.HasText("md:半途停掉") {
+		t.Fatalf("停止且无正式消息的回复应收掉，texts=%q", e.tt.Texts())
+	}
+
+	// 5. 重启后同 round 同 job.ID=1 但 startedAt 不同时，必须分配新身份，不与旧消息撞键。
+	gf.rounds[gid] = append(gf.rounds[gid], replyRound{Seq: 1, Goal: "重启复用ID", At: at + 5000, Jobs: []replyJob{
+		{ID: 1, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobRunning, StartedAt: at + 5100},
+	}})
+	host.setLive("gs-a", memberLive{Running: true, Text: "新轮次复用同ID"})
+	bridge.emitActivity(gid)
+	e.settle()
+	if !e.tt.HasText("md:正式落定正文") || !e.tt.HasText("md:新轮次复用同ID") {
+		t.Fatalf("任务 ID 重用时旧消息和新回复必须各自独立存在，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}

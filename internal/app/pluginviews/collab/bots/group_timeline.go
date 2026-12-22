@@ -110,16 +110,12 @@ func (t *timeline) build() {
 		}
 		return out
 	}, slices.Equal)
-	segHeads := ui.NewMemoFunc(func() []int64 {
+	segs := ui.NewMemoFunc(func() []timelineSeg {
 		_ = c.rev.Get()
-		return c.segmentHeadSeqs()
-	}, slices.Equal)
-	turns := ui.NewMemoFunc(func() []turnItem {
-		_ = c.rev.Get()
-		return c.turnItems()
-	}, func(a, b []turnItem) bool {
-		// 仅按 ID 比较，确保单一等待行升为回复中时复用同一 UI 节点（头像、名字不动）。
-		return slices.EqualFunc(a, b, func(x, y turnItem) bool { return x.job.ID == y.job.ID })
+		return c.timelineSegs()
+	}, func(a, b []timelineSeg) bool {
+		// 仅按段身份比较，确保等待 → 回复中 → 进度先到 → 正式消息始终复用同一段节点。
+		return slices.EqualFunc(a, b, func(x, y timelineSeg) bool { return x.id == y.id })
 	})
 	waitingPile := ui.NewMemoFunc(func() []replyJob {
 		_ = c.rev.Get()
@@ -136,7 +132,7 @@ func (t *timeline) build() {
 	}
 	empty := func() bool {
 		_ = c.rev.Get()
-		return c.loaded && len(c.msgs) == 0
+		return c.loaded && len(c.msgs) == 0 && len(segs.Get()) == 0
 	}
 	// 外面包一层给边缘渐隐和「回到底部」浮钮做绝对定位参照，尺寸与滚动容器一致且不盖住顶栏。
 	ui.Column().Key("bots-tl-frame-"+c.gid).Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
@@ -146,8 +142,7 @@ func (t *timeline) build() {
 			).Children(func() {
 				ui.Column().Key("bots-tl-col-"+c.gid).Style(s.Width(s.Fill), s.MaxWidth(timelineMaxWidth)).Children(func() {
 					ui.Show(empty, t.buildEmpty)
-					ui.For(segHeads, func(seq int64) int64 { return seq }, t.buildMessage)
-					ui.For(turns, func(it turnItem) int64 { return it.job.ID }, t.buildTurnRow)
+					ui.For(segs, func(sg timelineSeg) uint64 { return sg.id }, t.buildTimelineSeg)
 					ui.Show(func() bool { return len(waitingPile.Get()) >= 2 }, func() { t.buildWaitingPile(waitingPile.Get) })
 					ui.Show(func() bool { return mergeQueued() != "" }, func() { t.buildQueued(mergeQueued) })
 				})
@@ -226,19 +221,21 @@ func (t *timeline) buildEmpty() {
 	})
 }
 
-func (t *timeline) buildMessage(seq int64) {
-	m, ok := t.c.message(seq)
+func (t *timeline) buildTimelineSeg(sg timelineSeg) {
+	e, ok := t.c.rowEntryByID(sg.id)
 	if !ok {
 		return
 	}
-	switch m.Author {
-	case authorUser:
-		t.buildUserBubble(m)
-	case authorSystem:
-		t.buildNotice(m)
-	default:
-		t.buildReply(m)
+	if e.hasMsg && !isReplyAuthor(e.msg.Author) {
+		switch e.msg.Author {
+		case authorUser:
+			t.buildUserBubble(e.msg)
+		case authorSystem:
+			t.buildNotice(e.msg)
+		}
+		return
 	}
+	t.buildReplySeg(sg.id)
 }
 
 // buildNotice 渲染插件的系统提示：居中一行淡色字。「要把 X 加进工作项目吗」还在等回答时，下面给「加入」「不用」两个按钮。
@@ -359,102 +356,158 @@ func (t *timeline) msgKey(seq int64) string {
 	return "bots-msg-" + t.c.gid + "-" + itoa(seq)
 }
 
-// buildReply 把同一位拍档连着发出的消息（含失败后收成淡色说明的条目）渲染为同一段：
-// 头部只在段首显示一次，段内条与条之间采用正文段落间距，悬停区域覆盖整段，操作行只在段末放一个「复制」。
-func (t *timeline) buildReply(head groupMessage) {
+// buildReplySeg 用统一行身份渲染拍档回复段（从等待、回复中、进度先到直到正式消息全程复用同一段与头部节点）。
+func (t *timeline) buildReplySeg(segID uint64) {
 	r := theme.Reader()
-	ws, c := t.p.ws, t.c
-	headKey := t.msgKey(head.Seq)
-	segKey := "bots-seg-" + c.gid + "-" + itoa(head.Seq)
+	ws, c, deps := t.p.ws, t.c, t.p.deps
+	head, ok := c.rowEntryByID(segID)
+	if !ok {
+		return
+	}
+	headKey := head.key
+	segKey := headKey + "-seg"
 	hovered := ui.NewSignal(false)
-	bot := func() botRecord { return ws.readRecord(head.Author) }
+	readHead := func() *rowEntry {
+		_ = c.rev.Get()
+		if cur, exists := c.rowEntryByID(segID); exists {
+			return cur
+		}
+		return head
+	}
+	isWaiting := ui.NewMemo(func() bool {
+		cur := readHead()
+		return !cur.hasMsg && cur.waiting
+	})
+	sid := ui.NewMemo(func() string {
+		_ = c.rev.Get()
+		return c.rowSessionID(segID)
+	})
+	live := func() memberLive { return deps.live(sid.Get()) }
+	bot := func() botRecord { return ws.readRecord(readHead().author) }
 	name := func() string {
 		if n := bot().Name; n != "" {
 			return n
 		}
 		return locales.BotsFormerMember()
 	}
-	memberSeqs := ui.NewMemoFunc(func() []int64 {
+	itemIDs := ui.NewMemoFunc(func() []uint64 {
 		_ = c.rev.Get()
-		return c.segmentSeqs(head.Seq)
+		if sg, _, exists := c.segByID(segID); exists {
+			return sg.items
+		}
+		return nil
 	}, slices.Equal)
+	hasTailLiveText := func() bool {
+		items := itemIDs.Get()
+		if len(items) == 0 {
+			return false
+		}
+		lastID := items[len(items)-1]
+		e, exists := c.rowEntryByID(lastID)
+		if !exists || e.hasMsg || e.waiting {
+			return false
+		}
+		return deps.live(c.rowSessionID(lastID)).Text != "" || e.lastText != ""
+	}
 	row := ui.Row().Key(segKey).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
-		return s.Padding(c.msgTopGap(head.Seq), 0, 0, 0)
+		return s.Padding(c.segTopGap(segID), 0, 0, 0)
 	}))
 	row.OnHover(hovered.Set).Children(func() {
 		ui.Box().Style(s.Width(replyAvatarSize), s.NoShrink(true)).Children(func() {
-			buildAvatar(headKey+"-av", t.p.deps, func() string { return bot().Avatar }, replyAvatarSize)
+			buildAvatar(headKey+"-av", deps, func() string { return bot().Avatar }, replyAvatarSize)
 		})
 		ui.Column().Key(segKey+"-body").Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Row().Key(headKey+"-head").Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.MinHeight(22), s.Margin(0, 0, theme.Space4, 0)).Children(func() {
+			ui.Row().Key(headKey+"-head").Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.MinHeight(22), s.Dynamic(func() s.Attr {
+				if isWaiting.Get() {
+					return s.Margin(0)
+				}
+				return s.Margin(0, 0, theme.Space4, 0)
+			})).Children(func() {
 				ui.Text(name).Style(
 					s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
 				)
-				if head.Project != "" {
-					ui.Text(func() string { return "· " + ws.projectName(c.gid, head.Project) }).Key(headKey+"-project").Style(
+				ui.Show(func() bool { return readHead().hasMsg && readHead().project != "" }, func() {
+					ui.Text(func() string { return "· " + ws.projectName(c.gid, readHead().project) }).Key(headKey+"-project").Style(
 						s.FontSize(theme.FontLabel), s.SingleLine(true), s.MinWidth(0), s.Shrink(1),
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })),
 					)
-				}
-				if head.By != "" && head.By != authorUser {
-					ui.Text(func() string { return locales.BotsRelayFrom(ws.botName(head.By)) }).Style(
+				})
+				ui.Show(func() bool {
+					b := readHead().by
+					return b != "" && b != authorUser
+				}, func() {
+					ui.Text(func() string { return locales.BotsRelayFrom(ws.botName(readHead().by)) }).Style(
 						s.FontSize(theme.FontLabel), s.SingleLine(true),
 						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 					)
-				}
-				ui.Text(formatClock(head.At)).Style(
-					s.FontSize(theme.FontLabel), s.SingleLine(true), s.FontFeatures("tnum"),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-				)
+				})
+				ui.DynamicOn(func() string {
+					cur := readHead()
+					if cur.hasMsg {
+						return "msg"
+					}
+					if !isWaiting.Get() && live().AwaitingApproval {
+						return "approve"
+					}
+					if isWaiting.Get() {
+						return "wait"
+					}
+					return "run"
+				}, func(mode string) {
+					switch mode {
+					case "msg":
+						ui.Text(func() string { return formatClock(readHead().msg.At) }).Style(
+							s.FontSize(theme.FontLabel), s.SingleLine(true), s.FontFeatures("tnum"),
+							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+						)
+					case "approve":
+						action.Button(action.ButtonSpec{
+							Key: headKey + "-approve", Label: locales.BotsStatusAwaiting, Tone: action.ToneSoft, Size: action.SizeXS,
+							OnClick: func() { c.want.Set(requestFocus{SessionID: sid.Peek(), Seq: c.want.Peek().Seq + 1}) },
+						})
+					default:
+						buildTurnStatus(headKey, isWaiting.Get, func() string {
+							if a := live().Activity; a != "" {
+								return a
+							}
+							return locales.BotsJobRunning()
+						})
+					}
+				})
 			})
 			ui.Column().Key(segKey+"-items").Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
 				return s.Gap(t.replyParaGap())
 			})).Children(func() {
-				ui.For(memberSeqs, func(seq int64) int64 { return seq }, t.buildReplyItem)
-			})
-			ui.Show(func() bool {
-				return c.segmentCopyText(head.Seq) != "" && !c.hasLiveContinuation(head.Seq)
-			}, func() {
-				ui.Box().Style(s.Margin(theme.Space4, 0, 0, 0)).Children(func() {
-					t.buildReplyActions(
-						segKey,
-						func() string { return c.segmentCopyText(head.Seq) },
-						row,
-						hovered.Get,
-						theme.ReducedOf(r),
-					)
+				ui.For(itemIDs, func(id uint64) uint64 { return id }, func(id uint64) {
+					t.buildUnifiedItem(id, id == segID)
 				})
 			})
-		})
-	})
-}
-
-func (t *timeline) buildReplyItem(seq int64) {
-	m, ok := t.c.message(seq)
-	if !ok {
-		return
-	}
-	key := t.msgKey(m.Seq)
-	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-		// 回复完也照主对话列出这一轮调过的工具，按这次回复的起止时间认出成员会话里对应的那一轮。回复和回复进度分两次读到，
-		// 写出它的会话可能晚一步才认得出，所以随群状态重新认。
-		if tools := t.p.deps.TurnTools; tools != nil && m.StartedAt > 0 {
-			ui.DynamicOn(func() string {
-				_ = t.c.rev.Get()
-				return t.c.replySession(m.Seq)
-			}, func(sid string) {
-				if sid != "" {
-					tools(key+"-tools", sid, m.StartedAt, m.At)
+			ui.DynamicOn(func() uint8 {
+				if c.segCopyText(segID) != "" && !c.segHasPendingItem(segID) {
+					return 1
+				}
+				if hasTailLiveText() {
+					return 2
+				}
+				return 0
+			}, func(mode uint8) {
+				switch mode {
+				case 1:
+					ui.Box().Style(s.Margin(theme.Space4, 0, 0, 0)).Children(func() {
+						t.buildReplyActions(
+							segKey,
+							func() string { return c.segCopyText(segID) },
+							row,
+							hovered.Get,
+							theme.ReducedOf(r),
+						)
+					})
+				case 2:
+					ui.Box().Style(s.Margin(theme.Space4, 0, 0, 0), s.Height(action.ActionRowHeight))
 				}
 			})
-		}
-		if m.Text != "" {
-			t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", SessionID: t.c.replySession(m.Seq), Text: m.Text})
-		}
-		if m.Status != "" {
-			t.buildStatusNote(key, m)
-		}
+		})
 	})
 }
 

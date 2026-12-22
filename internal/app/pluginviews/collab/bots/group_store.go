@@ -44,6 +44,8 @@ type groupConv struct {
 	editErr     *ui.Signal[string]
 	msgEpoch    int64
 	mGen, sGen  uint64
+	// rows 统一维护消息与进行中回复的稳定行身份及进度先到时的流式正文缓存。
+	rows *timelineRowTable
 }
 
 // requestFocus 记下要先处理哪个会话的请求；Seq 每点一次加一，同一位拍档再点也会重新聚焦。
@@ -264,6 +266,7 @@ func (ws *botsWorkspace) loadMessages(c *groupConv) {
 			if res.Replace {
 				c.msgs = slices.Clone(res.Messages)
 				c.reconcileEditAfterReplace()
+				c.ensureRows().resetAfterReplace(c.msgs, c.rounds)
 			} else {
 				c.msgs = mergeMessages(c.msgs, res.Messages)
 			}

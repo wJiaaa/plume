@@ -192,112 +192,340 @@ func pileSlots(n int, size float32) []pileSlot {
 	return []pileSlot{{(size - d) / 2, 0, d, 1.5}, {0, size - d, d, 1.5}, {size - d, size - d, d, 1.5}}
 }
 
-// buildTurnRow 渲染正在回复的成员或排在底部唯一「等着接话」的成员；后者轮到发言时原地复用同一节点，头像和名字不动。
-func (t *timeline) buildTurnRow(it turnItem) {
-	j, r, ws, deps := it.job, theme.Reader(), t.p.ws, t.p.deps
-	key := "bots-live-" + t.c.gid + "-" + itoa(j.ID)
-	isWaiting := ui.NewMemo(func() bool {
-		_ = t.c.rev.Get()
-		return t.c.isJobWaiting(j.ID)
-	})
-	sid := ui.NewMemo(func() string {
-		_ = t.c.rev.Get()
-		if id := t.c.jobSession(j.ID); id != "" {
-			return id
+// turnIdentity 以作者与本轮开始毫秒对齐任务和正式消息（后端写入同一对值，不受重启任务 ID 归零影响）。
+type turnIdentity struct {
+	author    string
+	startedAt int64
+}
+
+// jobIdentity 在等待态尚无 startedAt 时标识任务，附带 round 防止重启后小数字 job.ID 撞键。
+type jobIdentity struct {
+	round int64
+	jobID int64
+}
+
+// rowEntry 保存单条时间线项从「等着接话 → 回复中 → 进度先到 → 正式消息」不变的身份与状态。
+type rowEntry struct {
+	id               uint64
+	key, author, by  string
+	project          string
+	startedAt        int64
+	lastSid          string
+	lastText         string
+	job              replyJob
+	msg              groupMessage
+	hasJob, hasMsg   bool
+	waiting, seenRun bool
+	liveAtMount      bool
+	nextRoundStarted bool
+}
+
+// timelineSeg 是合并连续同人拍档发言后的一整段（用户消息和系统提示各自独立一段）。
+type timelineSeg struct {
+	id     uint64
+	author string
+	items  []uint64
+}
+
+// timelineRowTable 维护当前群聊内消息与进行中回复的唯一内存行身份表（不持久化、重启重新分配）。
+type timelineRowTable struct {
+	nextID      uint64
+	msgID       map[int64]uint64
+	turnID      map[turnIdentity]uint64
+	jobID       map[jobIdentity]uint64
+	jobStarted  map[jobIdentity]int64
+	usedKeys    map[string]bool
+	entries     map[uint64]*rowEntry
+	cacheValid  bool
+	cacheRev    uint64
+	cacheLoaded bool
+	cacheMsgs   int
+	cacheRounds int
+	cachedSegs  []timelineSeg
+	segIndex    map[uint64]int
+}
+
+func newTimelineRowTable() *timelineRowTable {
+	return &timelineRowTable{
+		msgID: map[int64]uint64{}, turnID: map[turnIdentity]uint64{},
+		jobID: map[jobIdentity]uint64{}, jobStarted: map[jobIdentity]int64{},
+		usedKeys: map[string]bool{}, entries: map[uint64]*rowEntry{},
+	}
+}
+
+func (c *groupConv) ensureRows() *timelineRowTable {
+	if c.rows == nil {
+		c.rows = newTimelineRowTable()
+	}
+	return c.rows
+}
+
+func (rt *timelineRowTable) allocKey(base string) string {
+	if !rt.usedKeys[base] {
+		rt.usedKeys[base] = true
+		return base
+	}
+	for i := 1; ; i++ {
+		if k := base + "-r" + itoa(int64(i)); !rt.usedKeys[k] {
+			rt.usedKeys[k] = true
+			return k
 		}
-		return j.SessionID
+	}
+}
+
+func (rt *timelineRowTable) bindMsg(gid string, m groupMessage) *rowEntry {
+	var id uint64
+	if isReplyAuthor(m.Author) && m.StartedAt > 0 {
+		id = rt.turnID[turnIdentity{m.Author, m.StartedAt}]
+	}
+	if id == 0 {
+		id = rt.msgID[m.Seq]
+	}
+	if id == 0 {
+		rt.nextID++
+		id = rt.nextID
+		rt.entries[id] = &rowEntry{id: id, key: rt.allocKey("bots-msg-" + gid + "-" + itoa(m.Seq)), author: m.Author}
+	}
+	rt.msgID[m.Seq] = id
+	if isReplyAuthor(m.Author) && m.StartedAt > 0 {
+		rt.turnID[turnIdentity{m.Author, m.StartedAt}] = id
+	}
+	e := rt.entries[id]
+	e.msg, e.hasMsg, e.author, e.waiting = m, true, m.Author, false
+	if m.StartedAt > 0 {
+		e.startedAt = m.StartedAt
+	}
+	if e.by == "" {
+		e.by = m.By
+	}
+	if e.project == "" {
+		e.project = m.Project
+	}
+	return e
+}
+
+func (rt *timelineRowTable) lookupJob(j replyJob) *rowEntry {
+	if j.StartedAt > 0 {
+		if id := rt.turnID[turnIdentity{j.BotID, j.StartedAt}]; id != 0 {
+			return rt.entries[id]
+		}
+	}
+	jk := jobIdentity{j.Round, j.ID}
+	if id := rt.jobID[jk]; id != 0 {
+		if old := rt.jobStarted[jk]; old > 0 && j.StartedAt > 0 && old != j.StartedAt {
+			return nil
+		}
+		return rt.entries[id]
+	}
+	return nil
+}
+
+func (rt *timelineRowTable) bindJob(gid string, j replyJob) *rowEntry {
+	jk := jobIdentity{j.Round, j.ID}
+	e := rt.lookupJob(j)
+	if e == nil {
+		rt.nextID++
+		id := rt.nextID
+		e = &rowEntry{id: id, key: rt.allocKey("bots-live-" + gid + "-" + itoa(j.ID)), author: j.BotID, by: j.By, project: j.Project, liveAtMount: true}
+		rt.entries[id] = e
+	}
+	rt.jobID[jk] = e.id
+	if j.StartedAt > 0 {
+		rt.jobStarted[jk] = j.StartedAt
+		rt.turnID[turnIdentity{j.BotID, j.StartedAt}] = e.id
+		e.startedAt = j.StartedAt
+	}
+	e.job, e.hasJob, e.author = j, true, j.BotID
+	if j.By != "" {
+		e.by = j.By
+	}
+	if j.Project != "" {
+		e.project = j.Project
+	}
+	if j.SessionID != "" {
+		e.lastSid = j.SessionID
+	}
+	return e
+}
+
+func (rt *timelineRowTable) resetAfterReplace(msgs []groupMessage, rounds []replyRound) {
+	validMsg := make(map[int64]bool, len(msgs))
+	validTurn := make(map[turnIdentity]bool, len(msgs))
+	for _, m := range msgs {
+		validMsg[m.Seq] = true
+		if isReplyAuthor(m.Author) && m.StartedAt > 0 {
+			validTurn[turnIdentity{m.Author, m.StartedAt}] = true
+		}
+	}
+	validJob := make(map[jobIdentity]bool)
+	for _, r := range rounds {
+		for _, j := range r.Jobs {
+			validJob[jobIdentity{j.Round, j.ID}] = true
+			if j.StartedAt > 0 {
+				validTurn[turnIdentity{j.BotID, j.StartedAt}] = true
+			}
+		}
+	}
+	keepID := map[uint64]bool{}
+	for seq, id := range rt.msgID {
+		if validMsg[seq] {
+			keepID[id] = true
+		} else {
+			delete(rt.msgID, seq)
+		}
+	}
+	for jk, id := range rt.jobID {
+		if validJob[jk] {
+			keepID[id] = true
+		} else {
+			delete(rt.jobID, jk)
+			delete(rt.jobStarted, jk)
+		}
+	}
+	for tk, id := range rt.turnID {
+		if validTurn[tk] {
+			keepID[id] = true
+		} else {
+			delete(rt.turnID, tk)
+		}
+	}
+	for id, e := range rt.entries {
+		if !keepID[id] {
+			delete(rt.entries, id)
+			delete(rt.usedKeys, e.key)
+		} else if e.hasMsg && !validMsg[e.msg.Seq] {
+			e.hasMsg, e.msg = false, groupMessage{}
+		}
+	}
+	rt.cacheValid = false
+}
+
+// buildUnifiedItem 渲染段内单条回复项（工具卡、单一 Markdown 正文节点与失败/停止说明）。
+// 从等待、回复中、进度先到直到正式消息均沿用同一 key 与 MarkdownSpec，切换帧不销毁重建。
+func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
+	c, deps := t.c, t.p.deps
+	entry, ok := c.rowEntryByID(itemID)
+	if !ok {
+		return
+	}
+	key := entry.key
+	liveAtMount := entry.liveAtMount
+	readEntry := func() *rowEntry {
+		_ = c.rev.Get()
+		if cur, exists := c.rowEntryByID(itemID); exists {
+			return cur
+		}
+		return entry
+	}
+	sid := ui.NewMemo(func() string {
+		_ = c.rev.Get()
+		return c.rowSessionID(itemID)
 	})
 	startedAt := ui.NewMemo(func() int64 {
-		_ = t.c.rev.Get()
-		if cur, ok := t.c.jobByID(j.ID); ok && cur.StartedAt > 0 {
-			return cur.StartedAt
-		}
-		return j.StartedAt
+		return readEntry().startedAt
+	})
+	isWaiting := ui.NewMemo(func() bool {
+		cur := readEntry()
+		return !cur.hasMsg && cur.waiting
 	})
 	live := func() memberLive { return deps.live(sid.Get()) }
-	continued := ui.NewMemo(func() bool {
-		if isWaiting.Get() {
-			return false
+	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
+		// 非段首（同人续条）保留「等你确认」按钮，确保等待审批时入口不丢失。
+		if !isHead {
+			ui.Show(func() bool { return !readEntry().hasMsg && !isWaiting.Get() && live().AwaitingApproval }, func() {
+				action.Button(action.ButtonSpec{
+					Key: key + "-approve", Label: locales.BotsStatusAwaiting, Tone: action.ToneSoft, Size: action.SizeXS,
+					OnClick: func() { c.want.Set(requestFocus{SessionID: sid.Peek(), Seq: c.want.Peek().Seq + 1}) },
+				})
+			})
 		}
-		cont, _ := t.c.jobContinuation(j.ID, j.BotID, t.replyParaGap())
-		return cont
-	})
-	ui.Row().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space10), s.Align(s.Start), s.Dynamic(func() s.Attr {
-		if isWaiting.Get() {
-			if len(t.c.msgs) == 0 && len(t.c.latestJobs(jobRunning)) == 0 {
-				return s.Padding(0)
+		// 工具卡仅在会话或起始时间变化时重建；进行中转正式消息那一帧保持 key 不变，仅在同会话已开下一轮时切换闭区间。
+		if tools := deps.TurnTools; tools != nil {
+			ui.DynamicOn(func() string {
+				cur := readEntry()
+				id, at := sid.Get(), startedAt.Get()
+				if id == "" || at <= 0 {
+					return ""
+				}
+				if cur.hasMsg && (!cur.liveAtMount || cur.nextRoundStarted) && cur.msg.At > 0 {
+					return id + ":" + itoa(at) + ":" + itoa(cur.msg.At)
+				}
+				return id + ":" + itoa(at)
+			}, func(tok string) {
+				if tok == "" {
+					return
+				}
+				cur := ui.Untrack(readEntry)
+				to := int64(0)
+				if cur.hasMsg && (!cur.liveAtMount || cur.nextRoundStarted) {
+					to = cur.msg.At
+				}
+				tools(key+"-tools", sid.Peek(), startedAt.Peek(), to)
+			})
+		}
+		if !liveAtMount && entry.hasMsg {
+			if entry.msg.Text != "" {
+				deps.markdown(pluginsurface.MarkdownSpec{
+					Key: key + "-md", SessionID: ui.Untrack(sid.Get), Text: entry.msg.Text,
+				})
 			}
-			return s.Padding(groupGap, 0, 0, 0)
+		} else {
+			streamText := func() string {
+				cur := readEntry()
+				if cur.hasMsg {
+					return cur.msg.Text
+				}
+				if cur.waiting {
+					return ""
+				}
+				if txt := live().Text; txt != "" {
+					cur.lastText = txt
+					return txt
+				}
+				return cur.lastText
+			}
+			streamDone := func() bool {
+				cur := readEntry()
+				if cur.hasMsg {
+					return true
+				}
+				if cur.waiting {
+					return false
+				}
+				if cur.hasJob && cur.job.State != jobRunning {
+					return true
+				}
+				return !live().Running
+			}
+			ui.DynamicOn(func() bool {
+				cur := readEntry()
+				return sid.Get() != "" || (cur.hasMsg && cur.msg.Text != "")
+			}, func(ready bool) {
+				if !ready {
+					return
+				}
+				cur := ui.Untrack(readEntry)
+				if cur.hasMsg && cur.msg.Text == "" && cur.lastText == "" {
+					return
+				}
+				deps.markdown(pluginsurface.MarkdownSpec{
+					Key: key + "-md", SessionID: ui.Untrack(sid.Get),
+					Stream: streamText, Done: streamDone,
+				})
+			})
 		}
-		_, gap := t.c.jobContinuation(j.ID, j.BotID, t.replyParaGap())
-		return s.Padding(gap, 0, 0, 0)
-	})).Children(func() {
-		ui.Box().Style(s.Width(replyAvatarSize), s.NoShrink(true)).Children(func() {
-			ui.Show(func() bool { return !continued.Get() }, func() {
-				buildAvatar(key+"-av", deps, func() string { return ws.readRecord(j.BotID).Avatar }, replyAvatarSize)
-			})
-		})
-		ui.Column().Key(key+"-body").Style(s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center), s.MinHeight(22), s.Dynamic(func() s.Attr {
-				if isWaiting.Get() {
-					return s.Margin(0)
-				}
-				return s.Margin(0, 0, theme.Space4, 0)
-			})).Children(func() {
-				ui.Show(func() bool { return !continued.Get() }, func() {
-					ui.Text(func() string { return ws.botName(j.BotID) }).Style(
-						s.FontSize(theme.FontControl), s.FontWeight(theme.WeightSemibold), s.SingleLine(true),
-						s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-					)
-				})
-				if j.By != "" && j.By != authorUser {
-					ui.Show(func() bool { return !continued.Get() }, func() {
-						ui.Text(func() string { return locales.BotsRelayFrom(ws.botName(j.By)) }).Style(
-							s.FontSize(theme.FontLabel), s.SingleLine(true),
-							s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-						)
-					})
-				}
-				ui.Show(func() bool { return !isWaiting.Get() && live().AwaitingApproval }, func() {
-					action.Button(action.ButtonSpec{
-						Key: key + "-approve", Label: locales.BotsStatusAwaiting, Tone: action.ToneSoft, Size: action.SizeXS,
-						OnClick: func() { t.c.want.Set(requestFocus{SessionID: sid.Peek(), Seq: t.c.want.Peek().Seq + 1}) },
-					})
-				}, func() {
-					buildTurnStatus(key, isWaiting.Get, func() string {
-						if a := live().Activity; a != "" {
-							return a
-						}
-						return locales.BotsJobRunning()
-					})
-				})
-			})
-			ui.Show(func() bool { return !isWaiting.Get() }, func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-					if tools := deps.TurnTools; tools != nil {
-						ui.DynamicOn(func() string {
-							if id, at := sid.Get(), startedAt.Get(); id != "" && at > 0 {
-								return id + ":" + itoa(at)
-							}
-							return ""
-						}, func(tok string) {
-							if tok != "" {
-								tools(key+"-tools", sid.Peek(), startedAt.Peek(), 0)
-							}
-						})
-					}
-					ui.Show(func() bool { return live().Text != "" }, func() {
-						deps.markdown(pluginsurface.MarkdownSpec{
-							Key: key + "-md", SessionID: sid.Peek(),
-							Stream: func() string { return live().Text }, Done: func() bool { return !live().Running },
-						})
-					})
-				})
-				// 已有正文时预留与正式消息操作行等高的占位，说完切换为正式消息时下方排队行不跳动。
-				ui.Show(func() bool { return live().Text != "" }, func() {
-					ui.Box().Style(s.Margin(theme.Space4, 0, 0, 0), s.Height(action.ActionRowHeight))
-				})
-			})
+		ui.DynamicOn(func() int64 {
+			if cur := readEntry(); cur.hasMsg && cur.msg.Status != "" {
+				return cur.msg.Seq
+			}
+			return 0
+		}, func(seq int64) {
+			if seq == 0 {
+				return
+			}
+			if cur := ui.Untrack(readEntry); cur.hasMsg {
+				t.buildStatusNote(key, cur.msg)
+			}
 		})
 	})
 }
