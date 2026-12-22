@@ -412,3 +412,83 @@ func (t *timeline) buildQueued(names func() string) {
 		s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 	)
 }
+
+func (t *timeline) buildReplyActions(
+	key string,
+	textFn func() string,
+	focusTarget ui.Element,
+	hovered func() bool,
+	reduced func() bool,
+) {
+	copied := ui.NewSignal(false)
+	action.ActionRow(action.ActionRowSpec{
+		Key:         key + "-acts",
+		Gap:         action.ActionRowReplyGap,
+		OffsetX:     action.ActionRowReplyOffsetX,
+		Hovered:     hovered,
+		FocusTarget: focusTarget,
+		Copied:      copied,
+		Reduced:     reduced,
+		Children: func() {
+			buildTimelineCopyButton(key+"-copy", textFn, copied)
+		},
+	})
+}
+
+func buildTimelineCopyButton(key string, textFn func() string, copied *ui.Signal[bool]) {
+	btn, _ := action.CopyButton(action.CopySpec{
+		Key:      key,
+		Label:    locales.CommonCopy(),
+		Tooltip:  locales.CommonCopy(),
+		Text:     textFn,
+		Copied:   copied,
+		Size:     action.ActionRowButtonSize,
+		IconSize: action.ActionRowIconSize,
+		Radius:   theme.Peek().RBtn,
+	})
+	btn.Label(locales.CommonCopy).Tooltip(locales.CommonCopy)
+}
+
+// buildStatusNote 在回复下面说明它为什么停了。没回复成功时照主对话的失败卡片：警示图标、原因，还能重来时右侧给「重试」图标；
+// 重试成功后这条只是历史，收成一行淡色说明，不再像没解决的错误。
+func (t *timeline) buildStatusNote(key string, m groupMessage) {
+	r := theme.Reader()
+	faint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
+	if m.Status != jobFailed {
+		ui.Text(locales.BotsReplyStopped).Key(key+"-status").Style(s.FontSize(theme.FontCaption), s.TextColor(faint))
+		return
+	}
+	ws, c := t.p.ws, t.c
+	retrying, retryErr := ui.NewSignal(false), ui.NewSignal("")
+	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
+	ui.DynamicOn(func() bool { return superseded(c, m) }, func(done bool) {
+		if done {
+			ui.Text(failText(m)).Key(key+"-status").Selectable().Style(s.FontSize(theme.FontCaption), s.TextColor(faint))
+			return
+		}
+		ui.Column().Key(key+"-status").Style(
+			s.Width(s.Fill), s.MaxWidth(560), s.Padding(12, 14), s.Gap(6), s.BorderWidth(1),
+			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+				return s.Of(s.Radius(cur.RCard), s.Background(cur.Danger.Alpha(0.05).Over(cur.Card)), s.BorderColor(cur.Danger.Alpha(0.26).Over(cur.Line)))
+			}),
+		).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+				ui.Icon(icons.CircleAlert).Style(s.Width(15), s.Height(15), s.TextColor(danger), s.NoShrink(true))
+				ui.Text(failText(m)).Selectable().Style(
+					s.FontSize(13.5), s.LineHeight(1.45), s.Grow(1), s.MinWidth(0),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
+				)
+				ui.Show(func() bool { return ws.canRetry(c, m) }, func() {
+					action.IconButton(action.IconSpec{
+						Key: key + "-retry", Icon: icons.RotateCcw, Label: locales.CommonRetry, Size: 20, IconSize: 11,
+						Radius: theme.Peek().RSM, Disabled: retrying.Get,
+						OnClick: func() { t.retry(m.Seq, retrying, retryErr) },
+					})
+				})
+			})
+			ui.Show(func() bool { return retryErr.Get() != "" }, func() {
+				ui.Text(retryErr).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
+			})
+		})
+	})
+}

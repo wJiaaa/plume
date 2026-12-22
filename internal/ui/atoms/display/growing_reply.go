@@ -47,6 +47,8 @@ type GrowingReplySpec struct {
 	ClipOverflow bool
 	// WatchWhenIdle 为真时即使挂载瞬态 Live 为 false 仍监听 Live，待首次变真再按需启动帧循环（稳态零空转）。
 	WatchWhenIdle bool
+	// StartFromZero 为真时新挂载的行首帧以 0 高度起步并经同一套阻尼弹簧平滑长高（避免外层 RevealEntrance 叠加扣高与双重裁切）。
+	StartFromZero bool
 	// OnChase 可选：每次追高推进后回传本帧弹簧角频率与时间戳，供外层列表同步跟底曲线。
 	OnChase func(omega float64, now time.Time)
 	// OnPinWrite 可选：观测平滑固定高度写入（用于回归测试核验离底零每帧改写）。
@@ -56,10 +58,11 @@ type GrowingReplySpec struct {
 }
 
 type replyGrowth struct {
-	natural, release, flow, gap          float64
-	measured, seenLive, catching         bool
-	ramp                                 Spring
-	at, flowAt, since, lastGrow, endedAt time.Time
+	natural, release, flow, gap                           float64
+	enterTarget                                           float64
+	measured, seenLive, catching, waitingHeight, entering bool
+	ramp, enterRamp                                       Spring
+	at, flowAt, since, lastGrow, endedAt                  time.Time
 }
 
 func followStiffness(rate float64) float64 {
@@ -85,10 +88,22 @@ func setBoolIfChanged(sig *ui.Signal[bool], v bool) {
 }
 
 // GrowingReply 渲染一段平滑增高的回复容器，返回「高度已追平（settled）」的响应式只读信号。
-// 挂载时若 Live 为 false 且未开启 WatchWhenIdle，立即返回已就绪信号且零帧循环开销。
+// 挂载时若 Live 为 false 且未开启 WatchWhenIdle 或 StartFromZero，立即返回已就绪信号且零帧循环开销。
 func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
+	isFollowing := func() bool { return spec.Follow == nil || ui.Untrack(spec.Follow) }
+	isReduced := func() bool {
+		if spec.Reduced != nil {
+			return ui.Untrack(spec.Reduced)
+		}
+		return ui.Untrack(theme.Reduced())
+	}
 	initLive := spec.Live != nil && ui.Untrack(spec.Live)
-	settledSig, pinnedHSig := ui.NewSignal(!initLive), ui.NewSignal(float32(-1))
+	enterZero := spec.StartFromZero && isFollowing() && !isReduced()
+	initPin := float32(-1)
+	if enterZero {
+		initPin = 0
+	}
+	settledSig, pinnedHSig := ui.NewSignal(!initLive && !enterZero), ui.NewSignal(initPin)
 	setPinnedH := func(v float32) {
 		if pinnedHSig.Peek() != v {
 			pinnedHSig.Set(v)
@@ -96,13 +111,6 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 				spec.OnPinWrite(spec.Key, v)
 			}
 		}
-	}
-	isFollowing := func() bool { return spec.Follow == nil || ui.Untrack(spec.Follow) }
-	isReduced := func() bool {
-		if spec.Reduced != nil {
-			return ui.Untrack(spec.Reduced)
-		}
-		return ui.Untrack(theme.Reduced())
 	}
 	wrap := ui.Column().Key(spec.Key).Style(s.Width(s.Fill), s.Dynamic(func() s.Attr {
 		h := pinnedHSig.Get()
@@ -125,10 +133,10 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 			}
 		})
 	})
-	if !initLive && !spec.WatchWhenIdle {
+	if !initLive && !spec.WatchWhenIdle && !enterZero {
 		return settledSig
 	}
-	st := &replyGrowth{seenLive: initLive}
+	st := &replyGrowth{seenLive: initLive || enterZero, measured: enterZero, catching: enterZero, waitingHeight: enterZero, entering: enterZero}
 	resetGrowth := func(clearSeen bool) {
 		st.ramp, st.release, st.catching = Spring{At: st.natural}, st.natural, false
 		st.seenLive = st.seenLive && !clearSeen
@@ -151,7 +159,18 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 			} else {
 				st.ramp, st.release = Spring{At: measured}, measured
 			}
-			st.natural, st.measured = measured, true
+			st.natural, st.measured, st.waitingHeight = measured, true, false
+		}
+		if st.waitingHeight {
+			if !isFollowing() || isReduced() {
+				st.waitingHeight = false
+				setPinnedH(-1)
+				setBoolIfChanged(settledSig, !live)
+				return false
+			}
+			setPinnedH(0)
+			setBoolIfChanged(settledSig, false)
+			return true
 		}
 		natural, dt := st.natural, 16.0
 		if !st.at.IsZero() {
@@ -166,11 +185,35 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 		}
 		settled, pinned, pending := true, false, natural-st.ramp.At
 		active := output || (st.catching && pending >= 0.5 && pending <= followJumpMax)
+		// 新行首高入场复用 revealRowsTauMs 双级临界阻尼，柔和起步且不与流式正文增长叠算扣高。
+		if st.entering && natural > 0 {
+			if st.enterTarget == 0 {
+				st.enterTarget = natural
+			} else if natural > st.enterTarget+0.5 {
+				st.entering = false
+			}
+		}
 		// 流式输出期间临时块重排导致高度小幅回缩（<=48px）时维持单调高水位防整屏下坠抖动，待输出结束再贴合真实高。
 		if st.measured && live && !isReduced() && pending < 0 && -pending <= shrinkHoldMaxPx {
 			pinned = true
 		} else if !st.measured || !active || isReduced() || pending < 0 || pending > followJumpMax {
+			st.entering = false
 			resetGrowth(!output)
+		} else if st.entering && natural > 0 && pending >= 0.5 {
+			omega := 1.0 / revealRowsTauMs
+			AdvanceSpring(&st.enterRamp, natural, omega, dt)
+			AdvanceSpring(&st.ramp, st.enterRamp.At, 2*omega, dt)
+			if st.ramp.At > natural {
+				st.ramp = Spring{At: natural}
+			}
+			st.release = st.ramp.At
+			if natural-st.ramp.At < 0.5 {
+				st.entering = false
+				resetGrowth(!output)
+				pinned = live
+			} else {
+				settled, pinned, st.catching = false, true, true
+			}
 		} else {
 			rate := st.outputRate(now)
 			omega := followStiffness(rate)
@@ -218,7 +261,7 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 			loop.Start()
 		}
 	}
-	if initLive {
+	if initLive || enterZero {
 		ensureLoop()
 	}
 	ui.AfterFrame(func() {
@@ -232,13 +275,14 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 	if spec.Live != nil {
 		ui.Watch(spec.Live, func(live, prev bool) {
 			if live && !prev && isFollowing() && host.Valid() {
-				if h := float64(host.LayoutBounds().H); h > 0 && !st.seenLive {
+				if h := float64(host.LayoutBounds().H); h > 0 && (!st.seenLive || pinnedHSig.Peek() < 0) {
 					// 从等待态切入实时输出的那一拍立刻锁定旧高度，防止切换首帧直接画出增高后的自然高度。
 					st.natural = h
 					st.release = h
 					st.ramp = Spring{At: h}
 					st.measured = true
 					st.seenLive = true
+					st.waitingHeight = false
 					st.at = time.Time{}
 					setPinnedH(float32(math.Round(h)))
 				}

@@ -956,3 +956,50 @@ func TestGroupTimelineRowIdentityAndArrivalOrders(t *testing.T) {
 	}
 	e.assertClean()
 }
+
+// TestGroupTimelineJobDoneWithoutReplySeqClears 验证后端写消息失败（完成且 ReplySeq 为 0）时该行立即收掉，不挡住后一位开口。
+func TestGroupTimelineJobDoneWithoutReplySeqClears(t *testing.T) {
+	const (
+		gid  = "g000000000001"
+		botA = "b000000000001"
+		botB = "b000000000002"
+	)
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	gf := newGroupFake(seedGroup(gid, "无序号收尾测试", botA, botB))
+	at := testNow.Add(-2 * time.Minute).UnixMilli()
+	gf.msgs[gid] = []groupMessage{{Seq: 1, Author: authorUser, Text: "测试无序号收尾", At: at}}
+	gf.rounds[gid] = []replyRound{{Seq: 1, Goal: "测试无序号收尾", At: at, Jobs: []replyJob{
+		{ID: 1, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobRunning, StartedAt: at + 100},
+		{ID: 2, Round: 1, BotID: botB, SessionID: "gs-b", By: authorUser, State: jobQueued},
+	}}}
+	bridge.groups = gf
+	host.setLive("gs-a", memberLive{Running: true, Text: "未写盘的半截内容"})
+	e, _ := newHostedEnv(t, bridge, host)
+	m := locales.In("zh-Hans")
+	e.tt.Resize(1100, 900)
+	e.click("无序号收尾测试")
+	e.settle()
+	if !e.tt.HasText("md:未写盘的半截内容") || !e.tt.HasText(m.BotsWaitingToReply()) {
+		t.Fatalf("初始应看到小狐回复中与小猫等着接话，texts=%q", e.tt.Texts())
+	}
+
+	// 小狐完成但 ReplySeq=0（后端写消息失败），小猫切为运行中。
+	gf.rounds[gid][0].Jobs = []replyJob{
+		{ID: 1, Round: 1, BotID: botA, SessionID: "gs-a", By: authorUser, State: jobDone, StartedAt: at + 100, EndedAt: at + 800, ReplySeq: 0},
+		{ID: 2, Round: 1, BotID: botB, SessionID: "gs-b", By: authorUser, State: jobRunning, StartedAt: at + 900},
+	}
+	host.setLive("gs-a", memberLive{})
+	host.setLive("gs-b", memberLive{Running: true, Text: "小猫正常接话"})
+	bridge.emitActivity(gid)
+	e.settle()
+	if e.tt.HasText("md:未写盘的半截内容") {
+		t.Fatalf("完成且 ReplySeq 为 0 的行应直接收掉，texts=%q", e.tt.Texts())
+	}
+	if !e.tt.HasText("md:小猫正常接话") {
+		t.Fatalf("前一位收掉后小猫应正常开口显示正文，texts=%q", e.tt.Texts())
+	}
+	if e.tt.HasText(m.BotsWaitingToReply()) {
+		t.Fatalf("小猫应已不再显示等着接话，texts=%q", e.tt.Texts())
+	}
+	e.assertClean()
+}

@@ -40,6 +40,7 @@ type rowEntry struct {
 	waitedInQueue    bool
 	seenStream       bool
 	settled          *ui.Signal[bool]
+	heightSettled    *ui.Signal[bool]
 	primed           *ui.Signal[bool]
 }
 
@@ -80,7 +81,9 @@ func (e *rowEntry) doneInDisplay() bool {
 	if e.msg.Status != "" || strings.TrimSpace(e.msg.Text) == "" {
 		return true
 	}
-	return e.settled != nil && e.settled.Peek() && (e.displayStarted || !e.waitedInQueue)
+	return e.settled != nil && e.settled.Peek() &&
+		(e.heightSettled == nil || e.heightSettled.Peek()) &&
+		(e.displayStarted || !e.waitedInQueue)
 }
 
 func newTimelineRowTable() *timelineRowTable {
@@ -168,8 +171,9 @@ func (rt *timelineRowTable) bindJob(gid string, j replyJob) *rowEntry {
 			id: id, key: rt.allocKey("bots-live-" + gid + "-" + itoa(j.ID)),
 			author: j.BotID, by: j.By, project: j.Project, liveAtMount: true,
 			// 默认 true 保证不回写 Settled 的轻量测试替身不卡死；真实宿主在流式与积压未完期间写入 false。
-			settled: ui.NewSignal(true),
-			primed:  ui.NewSignal(false),
+			settled:       ui.NewSignal(true),
+			heightSettled: ui.NewSignal(true),
+			primed:        ui.NewSignal(false),
 		}
 		rt.entries[id] = e
 	}
@@ -190,6 +194,17 @@ func (rt *timelineRowTable) bindJob(gid string, j replyJob) *rowEntry {
 		e.lastSid = j.SessionID
 	}
 	return e
+}
+
+func (rt *timelineRowTable) dropPendingJob(existing *rowEntry, j replyJob) {
+	existing.waiting = false
+	delete(rt.entries, existing.id)
+	delete(rt.usedKeys, existing.key)
+	delete(rt.jobID, jobIdentity{j.Round, j.ID})
+	delete(rt.jobStarted, jobIdentity{j.Round, j.ID})
+	if existing.startedAt > 0 {
+		delete(rt.turnID, turnIdentity{existing.author, existing.startedAt})
+	}
 }
 
 func (rt *timelineRowTable) resetAfterReplace(msgs []groupMessage, rounds []replyRound) {
@@ -314,13 +329,11 @@ func (c *groupConv) timelineSegs() []timelineSeg {
 	}
 	slices.SortStableFunc(jobs, func(a, b replyJob) int { return int(a.ID - b.ID) })
 	var liveTail []*rowEntry
-	seenJob := map[uint64]bool{}
 	for _, j := range jobs {
 		existing := rt.lookupJob(j)
 		if existing != nil && existing.hasMsg {
 			e := rt.bindJob(c.gid, j)
 			e.waiting = false
-			seenJob[e.id] = true
 			continue
 		}
 		switch j.State {
@@ -328,15 +341,16 @@ func (c *groupConv) timelineSegs() []timelineSeg {
 			e := rt.bindJob(c.gid, j)
 			e.seenRun, e.waiting = true, false
 			liveTail = append(liveTail, e)
-			seenJob[e.id] = true
 		case jobDone:
 			if existing != nil && existing.seenRun && !existing.hasMsg {
-				gone := j.ReplySeq > 0 && c.loaded && lastMsgSeq >= j.ReplySeq
+				// 后端写消息失败时同锁置 done 且 ReplySeq=0，不会再有消息到达，直接收掉防挡住后续排队。
+				gone := j.ReplySeq == 0 || (c.loaded && lastMsgSeq >= j.ReplySeq)
 				if !gone {
 					e := rt.bindJob(c.gid, j)
 					e.waiting = false
 					liveTail = append(liveTail, e)
-					seenJob[e.id] = true
+				} else {
+					rt.dropPendingJob(existing, j)
 				}
 			}
 		case jobStopped, jobFailed:
@@ -344,25 +358,11 @@ func (c *groupConv) timelineSegs() []timelineSeg {
 				e := rt.bindJob(c.gid, j)
 				e.waiting = false
 				liveTail = append(liveTail, e)
-				seenJob[e.id] = true
 			} else if existing != nil && !existing.hasMsg {
-				existing.waiting = false
-				delete(rt.entries, existing.id)
-				delete(rt.usedKeys, existing.key)
-				delete(rt.jobID, jobIdentity{j.Round, j.ID})
-				delete(rt.jobStarted, jobIdentity{j.Round, j.ID})
+				rt.dropPendingJob(existing, j)
 			}
 		}
 	}
-	// 兜底保留先前见过 running、既未被消息接管也不在当前轮次列表中的过渡行。
-	var orphanTail []*rowEntry
-	for _, e := range rt.entries {
-		if e.seenRun && !e.hasMsg && !seenInSeg[e.id] && !seenJob[e.id] {
-			orphanTail = append(orphanTail, e)
-		}
-	}
-	slices.SortStableFunc(orphanTail, func(a, b *rowEntry) int { return int(a.job.ID - b.job.ID) })
-	liveTail = append(liveTail, orphanTail...)
 	for _, e := range liveTail {
 		if !seenInSeg[e.id] {
 			appendSeg(e, true)
@@ -446,6 +446,9 @@ func (c *groupConv) activeSpeakerID(deps hostKit) uint64 {
 		if e.settled != nil && !e.settled.Get() {
 			return id
 		}
+		if e.heightSettled != nil && !e.heightSettled.Get() {
+			return id
+		}
 		if !e.hasMsg && e.seenRun {
 			return id
 		}
@@ -485,8 +488,8 @@ func (c *groupConv) isDisplayWaiting(id uint64, deps hostKit) bool {
 	return false
 }
 
-// segCopyText 拼接这一段内所有正式消息的非空正文（以空行分隔）。
-func (c *groupConv) segCopyText(segID uint64) string {
+// segCopyText 拼接这一段内已允许上屏（非「等着接话」）的正式消息正文（以空行分隔）。
+func (c *groupConv) segCopyText(segID uint64, deps hostKit) string {
 	_ = c.rev.Get()
 	sg, _, ok := c.segByID(segID)
 	if !ok {
@@ -494,14 +497,14 @@ func (c *groupConv) segCopyText(segID uint64) string {
 	}
 	var parts []string
 	for _, id := range sg.items {
-		if e, exists := c.rowEntryByID(id); exists && e.hasMsg && strings.TrimSpace(e.msg.Text) != "" {
+		if e, exists := c.rowEntryByID(id); exists && e.hasMsg && !c.isDisplayWaiting(id, deps) && strings.TrimSpace(e.msg.Text) != "" {
 			parts = append(parts, e.msg.Text)
 		}
 	}
 	return strings.Join(parts, "\n\n")
 }
 
-// segHasPendingItem 报告该段末尾是否还有未落定或仍在放字中的回复。
+// segHasPendingItem 报告该段末尾是否还有未落定、仍在放字/追高或画面上仍在「等着接话」的回复。
 func (c *groupConv) segHasPendingItem(segID uint64, deps hostKit) bool {
 	_ = c.rev.Get()
 	sg, _, ok := c.segByID(segID)
@@ -513,7 +516,7 @@ func (c *groupConv) segHasPendingItem(segID uint64, deps hostKit) bool {
 	if !exists {
 		return false
 	}
-	return !e.hasMsg || c.activeSpeakerID(deps) == lastID
+	return !e.hasMsg || c.activeSpeakerID(deps) == lastID || c.isDisplayWaiting(lastID, deps)
 }
 
 // segGrowingLive 报告该段当前是否仍在实时输出或放字收尾（等待行返回 false，确保稳态零空转）。

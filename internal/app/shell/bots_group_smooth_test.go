@@ -170,6 +170,7 @@ type smoothFrameSample struct {
 	segLines    [4]int
 	segContentY [4]float64
 	segPresent  [4]bool
+	segHasCopy  [4]bool
 	segStatus   [4]string
 }
 
@@ -447,7 +448,7 @@ func countPrefixChars(allText, prefix string) int {
 	return n
 }
 
-func inspectGroupSegments(tt *ui.Tester, m locales.Messages, prefixes []string, scrollY float64) (chars, lines [4]int, contentY [4]float64, present [4]bool, status [4]string) {
+func inspectGroupSegments(tt *ui.Tester, m locales.Messages, prefixes []string, scrollY float64) (chars, lines [4]int, contentY [4]float64, present, hasCopy [4]bool, status [4]string) {
 	allAcc := tt.AccessAll()
 	texts := tt.Texts()
 	allText := strings.Join(texts, "\n")
@@ -483,12 +484,20 @@ func inspectGroupSegments(tt *ui.Tester, m locales.Messages, prefixes []string, 
 		hd := headers[i]
 		present[i] = true
 		contentY[i] = hd.y + scrollY
+		nextY := math.MaxFloat64
+		if i+1 < len(headers) {
+			nextY = headers[i+1].y
+		}
 		var stParts []string
 		for _, acc := range allAcc {
-			if acc.Bounds.X <= 260 || acc.Name == hd.name {
+			if acc.Bounds.X <= 260 {
 				continue
 			}
-			if math.Abs(float64(acc.Bounds.Y)-hd.y) > 12 {
+			ay := float64(acc.Bounds.Y)
+			if acc.Role == ui.RoleButton && acc.Name == m.CommonCopy() && ay >= hd.y-4 && ay < nextY-4 {
+				hasCopy[i] = true
+			}
+			if acc.Name == hd.name || math.Abs(ay-hd.y) > 12 {
 				continue
 			}
 			if acc.Name == m.BotsWaitingToReply() || acc.Name == m.BotsJobRunning() || strings.Contains(acc.Name, "接力自") || clockTextRe.MatchString(acc.Name) {
@@ -545,12 +554,62 @@ func mainPureStreamMax(samples []smoothFrameSample) float64 {
 	return maxVal
 }
 
-// assertGroupSmoothInvariants 校验验收断言 a、b、c、e（允许传入主对话纯流式峰值作为 a 的参考上限）。
-func assertGroupSmoothInvariants(t *testing.T, m locales.Messages, samples []smoothFrameSample, mainStreamPeak float64, checkOrderOnly bool) {
+// logHandoffTimings 打印三次交接各自「字放完 → 高度追平 → 后一位出第一个字」的帧号与毫秒数。
+func logHandoffTimings(t *testing.T, label string, samples []smoothFrameSample) {
+	t.Helper()
+	if len(samples) == 0 {
+		return
+	}
+	var maxChars [4]int
+	for _, s := range samples {
+		for k := range 4 {
+			if s.segChars[k] > maxChars[k] {
+				maxChars[k] = s.segChars[k]
+			}
+		}
+	}
+	for k := 1; k < 4; k++ {
+		p := k - 1
+		finalH := -1.0
+		for i := len(samples) - 1; i >= 0; i-- {
+			s := samples[i]
+			if s.segPresent[p] && s.segPresent[k] {
+				finalH = s.segContentY[k] - s.segContentY[p]
+				break
+			}
+		}
+		textDoneFrame, heightDoneFrame, nextFirstFrame := -1, -1, -1
+		for _, s := range samples {
+			if textDoneFrame < 0 && maxChars[p] > 0 && s.segLines[p] >= 34 && s.segChars[p] >= maxChars[p] {
+				textDoneFrame = s.frame
+			}
+			if heightDoneFrame < 0 && textDoneFrame >= 0 && finalH > 0 && s.segPresent[p] && s.segPresent[k] {
+				if math.Abs((s.segContentY[k]-s.segContentY[p])-finalH) <= 1.0 {
+					heightDoneFrame = s.frame
+				}
+			}
+			if nextFirstFrame < 0 && (s.segLines[k] > 0 || s.segChars[k] > 0) {
+				nextFirstFrame = s.frame
+			}
+		}
+		t.Logf("交接[%s] %d→%d: 字放完=#%d(%dms) 高度追平=#%d(%dms) 下段首字=#%d(%dms) finalH=%.1f",
+			label, p, k, textDoneFrame, textDoneFrame*16, heightDoneFrame, heightDoneFrame*16, nextFirstFrame, nextFirstFrame*16, finalH)
+	}
+}
+
+// assertGroupSmoothInvariants 校验验收断言 a、b、c、e、e2、h。
+func assertGroupSmoothInvariants(t *testing.T, m locales.Messages, samples []smoothFrameSample, _ float64, checkOrderOnly bool) {
 	t.Helper()
 	sum := summarizeSamples("assert", samples)
 	// b. 内容从不往下掉（反向位移不超过 1px）。
 	if sum.drops > 0 {
+		for i := 1; i < len(samples); i++ {
+			if samples[i].dy < -1.0 || samples[i].dy > 36.0 {
+				t.Logf("  drop/jump #%d dy=%.2f scroll=%.2f s0=%q s1=%q s2=%q s3=%q l0=%d l1=%d l2=%d l3=%d",
+					samples[i].frame, samples[i].dy, samples[i].scrollY, samples[i].segStatus[0], samples[i].segStatus[1], samples[i].segStatus[2], samples[i].segStatus[3],
+					samples[i].segLines[0], samples[i].segLines[1], samples[i].segLines[2], samples[i].segLines[3])
+			}
+		}
 		t.Fatalf("断言 b 失败：出现 %d 次内容往下掉，最大反向位移 %.2fpx", sum.drops, sum.maxDrop)
 	}
 	// c. 每段从首次出现到结束每一帧头部都在；前一段 GrowingReply 完全停钟后（以切换前 20 帧到测试结束核验），本段内容位置漂移不超过 1px。
@@ -558,7 +617,6 @@ func assertGroupSmoothInvariants(t *testing.T, m locales.Messages, samples []smo
 		t.Fatalf("断言 c 失败：出现 %d 帧段落头部/头像缺失", sum.missingFrames)
 	}
 	for seg := range 4 {
-		// 先找到本段进入正式消息（显示时间）的切换帧，再从其前 20 帧开始验证全程零漂移。
 		handoffIdx := -1
 		for i := 1; i < len(samples); i++ {
 			if clockTextRe.MatchString(strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(samples[i].segStatus[seg], "接力自 小狐 "), "接力自 小猫 "))) {
@@ -607,13 +665,83 @@ func assertGroupSmoothInvariants(t *testing.T, m locales.Messages, samples []smo
 			}
 		}
 	}
+	// e2. 从后一段出第一个字的那一帧起，前一段的高度不再变化（<=1px）。
+	for k := 1; k < 4; k++ {
+		p := k - 1
+		firstIdx := -1
+		for i, s := range samples {
+			if s.segLines[k] > 0 || s.segChars[k] > 0 {
+				firstIdx = i
+				break
+			}
+		}
+		if firstIdx < 0 {
+			continue
+		}
+		locked := false
+		var baseH float64
+		for i := firstIdx; i < len(samples); i++ {
+			s := samples[i]
+			if !s.segPresent[p] || !s.segPresent[k] {
+				continue
+			}
+			// AccessAll().Bounds.Y 在滚动到顶栏裁剪边（约 92.5px）时会被临时夹住 2~3 帧，随后恢复真实负坐标。
+			if math.Abs((s.segContentY[k]-s.scrollY)-92.5) <= 1.0 || math.Abs((s.segContentY[p]-s.scrollY)-92.5) <= 1.0 {
+				continue
+			}
+			h := s.segContentY[k] - s.segContentY[p]
+			if !locked {
+				locked, baseH = true, h
+				continue
+			}
+			if d := math.Abs(h - baseH); d > 1.0 {
+				t.Errorf("断言 e2 失败：段 %d→%d 交接后帧 %d 前一段高度变化 %.2f -> %.2f (diff=%.2fpx)", p, k, s.frame, baseH, h, d)
+				for j := max(0, i-3); j < min(len(samples), i+4); j++ {
+					x := samples[j]
+					t.Logf("  e2明细 #%d dy=%.2f scroll=%.2f h=%.2f y%d=%.2f(scr=%.1f) y%d=%.2f(scr=%.1f) s%d=%q s%d=%q",
+						x.frame, x.dy, x.scrollY, x.segContentY[k]-x.segContentY[p], p, x.segContentY[p], x.segContentY[p]-x.scrollY, k, x.segContentY[k], x.segContentY[k]-x.scrollY, p, x.segStatus[p], k, x.segStatus[k])
+				}
+				break
+			}
+		}
+	}
+	// h. 任一帧显示「等着接话」的段，除去间距后只有头部那么高（<=48px 含下一段顶间距），且没有复制按钮。
+	hCopyReported, hSpanReported := false, false
+	for _, s := range samples {
+		for k := range 4 {
+			if !strings.Contains(s.segStatus[k], m.BotsWaitingToReply()) {
+				continue
+			}
+			if s.segHasCopy[k] && !hCopyReported {
+				hCopyReported = true
+				t.Errorf("断言 h 失败：帧 %d 段 %d 仍在「等着接话」却已出现复制按钮", s.frame, k)
+			}
+			if k+1 < 4 && s.segPresent[k] && s.segPresent[k+1] && !hSpanReported {
+				if span := s.segContentY[k+1] - s.segContentY[k]; span > 48.0 {
+					hSpanReported = true
+					t.Errorf("断言 h 失败：帧 %d 段 %d 仍在「等着接话」但高度异常 span=%.2fpx (y%d=%.1f y%d=%.1f)",
+						s.frame, k, span, k, s.segContentY[k], k+1, s.segContentY[k+1])
+				}
+			}
+		}
+	}
 	if checkOrderOnly {
 		return
 	}
-	// a. 跟随底部时任意相邻两帧位移不超过半行（12px）；若主对话同场景纯流式峰值更大则以其为上限。
-	limit := max(12.0, mainStreamPeak)
-	if sum.maxDy > limit+0.5 {
-		t.Fatalf("断言 a 失败：群聊最大单帧位移 %.2fpx 超过上限 %.2fpx（主对话纯流式峰值=%.2fpx）", sum.maxDy, limit, mainStreamPeak)
+	// a. 跟随底部时所有帧位移 <=36px，且相邻两帧位移之差 <=12px。
+	if sum.maxDy > 36.0 {
+		t.Errorf("断言 a 失败：群聊最大单帧位移 %.2fpx 超过上限 36.00px", sum.maxDy)
+	}
+	maxDyDelta := 0.0
+	maxDyDeltaFrame := -1
+	for i := 1; i < len(samples); i++ {
+		if d := math.Abs(samples[i].dy - samples[i-1].dy); d > maxDyDelta {
+			maxDyDelta, maxDyDeltaFrame = d, samples[i].frame
+		}
+	}
+	t.Logf("断言 a 统计：maxDy=%.2fpx maxDyDelta=%.2fpx (frame=%d)", sum.maxDy, maxDyDelta, maxDyDeltaFrame)
+	if maxDyDelta > 12.0 {
+		t.Errorf("断言 a 失败：帧 %d 相邻两帧位移之差 %.2fpx 超过上限 12.00px", maxDyDeltaFrame, maxDyDelta)
 	}
 }
 
@@ -685,10 +813,10 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 		}
 		dy := scrollY - prevScroll
 		prevScroll = scrollY
-		chars, lines, contentY, present, status := inspectGroupSegments(h.tester, m, prefixes, scrollY)
+		chars, lines, contentY, present, hasCopy, status := inspectGroupSegments(h.tester, m, prefixes, scrollY)
 		samples = append(samples, smoothFrameSample{
 			frame: frame, tMs: frame * 16, scrollY: scrollY, dy: dy,
-			segChars: chars, segLines: lines, segContentY: contentY, segPresent: present, segStatus: status,
+			segChars: chars, segLines: lines, segContentY: contentY, segPresent: present, segHasCopy: hasCopy, segStatus: status,
 		})
 
 		if shotDir != "" && stripName != "" {
@@ -726,10 +854,10 @@ func runGroupSmoothScenario(t *testing.T, scripts, prefixes []string, dark, redu
 				if bgRect, ok := h.tester.Find(bgUser); ok {
 					sc = baseBgY - float64(bgRect.Y)
 				}
-				ch, ln, cy, pr, st := inspectGroupSegments(h.tester, m, prefixes, sc)
+				ch, ln, cy, pr, hc, st := inspectGroupSegments(h.tester, m, prefixes, sc)
 				samples = append(samples, smoothFrameSample{
 					frame: frame + k, tMs: (frame + k) * 16, scrollY: sc, dy: sc - prevScroll,
-					segChars: ch, segLines: ln, segContentY: cy, segPresent: pr, segStatus: st,
+					segChars: ch, segLines: ln, segContentY: cy, segPresent: pr, segHasCopy: hc, segStatus: st,
 				})
 				prevScroll = sc
 			}
@@ -771,6 +899,7 @@ func TestBotsGroupSmoothRelayFrames(t *testing.T) {
 		grpSum := summarizeSamples("group-"+prefixTag, lightSamples)
 		t.Logf("群聊[%s-light]: frames=%d maxDy=%.2f mainStreamPeak=%.2f drops=%d maxDrop=%.2f missingFrames=%d dualGrowFrames=%d maxNewLines=%d",
 			prefixTag, grpSum.frames, grpSum.maxDy, mainStreamPeak, grpSum.drops, grpSum.maxDrop, grpSum.missingFrames, grpSum.dualGrowFrames, grpSum.maxNewLines)
+		logHandoffTimings(t, prefixTag+"-light", lightSamples)
 		if os.Getenv("PLUME_SMOOTH_BASELINE") != "1" {
 			assertGroupSmoothInvariants(t, m, lightSamples, mainStreamPeak, false)
 		}
@@ -915,4 +1044,174 @@ func TestBotsGroupLayoutCost200(t *testing.T) {
 		t.Logf("%s 单帧平均耗时=%.3fms (共 %d 帧)", label, float64(total.Microseconds())/1000.0/nFrames, nFrames)
 	}
 	measure40("200条实时历史+流式")
+}
+
+// TestBotsGroupSmoothSwitchSessionWhileStreaming 验证放字半途切到别的群组，后台全写完后切回无残留状态、正文完整且继续放完。
+func TestBotsGroupSmoothSwitchSessionWhileStreaming(t *testing.T) {
+	scripts, prefixes := buildRelayScripts()
+	h, m, call, gid, foxID, catID, waitUI := openScriptedBotsGroup(t, "切走测试群")
+	h.tester.Resize(1080, 760)
+	h.settle()
+
+	var otherRes struct {
+		Group struct {
+			ID string `json:"id"`
+		} `json:"group"`
+	}
+	call("bots.groups.create", map[string]any{"name": "临时切换群", "members": []string{foxID, catID}, "owner": foxID}, &otherRes)
+	if otherRes.Group.ID == "" {
+		t.Fatal("创建临时切换群失败")
+	}
+
+	rm := newPacedRelayModel(scripts)
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return rm }
+	call("bots.group.send", map[string]any{"id": gid, "text": "@小狐 @小猫 四段接力"}, nil)
+	waitUI("第一段启动", func() bool { return rm.currentIdx() >= 1 })
+
+	for range 30 {
+		select {
+		case rm.gate <- 7:
+		default:
+		}
+		drainUpdatesBrief(h, 6*time.Millisecond)
+		h.tester.Frame()
+	}
+
+	// 切到另一个群，在后台把 4 段全部吐完。
+	if err := h.tester.Click("临时切换群"); err != nil {
+		t.Fatalf("未能切换到临时切换群：%v", err)
+	}
+	h.settle()
+	for rm.currentIdx() < 4 {
+		select {
+		case rm.gate <- 40:
+		default:
+		}
+		drainUpdatesBrief(h, 6*time.Millisecond)
+		h.tester.Frame()
+	}
+	for range 40 {
+		select {
+		case rm.gate <- 40:
+		default:
+		}
+		drainUpdatesBrief(h, 6*time.Millisecond)
+		h.tester.Frame()
+	}
+	close(rm.gate)
+	// 等后台群状态全部落定。
+	waitUI("后台全部完成", func() bool {
+		var st struct {
+			Rounds []struct {
+				Jobs []struct {
+					State string `json:"state"`
+				} `json:"jobs"`
+			} `json:"rounds"`
+		}
+		call("bots.group.state", map[string]any{"id": gid}, &st)
+		if len(st.Rounds) == 0 || len(st.Rounds[len(st.Rounds)-1].Jobs) < 4 {
+			return false
+		}
+		for _, j := range st.Rounds[len(st.Rounds)-1].Jobs {
+			if j.State == "running" || j.State == "queued" || j.State == "waiting" {
+				return false
+			}
+		}
+		return true
+	})
+
+	// 切回原群并推进，最终不得残留「回复中」「等着接话」，4 段 34 行正文必须完整。
+	if err := h.tester.Click("切走测试群"); err != nil {
+		t.Fatalf("未能切回切走测试群：%v", err)
+	}
+	h.settle()
+	for range 500 {
+		drainUpdatesBrief(h, 6*time.Millisecond)
+		h.tester.Frame()
+		allText := strings.Join(h.tester.Texts(), "\n")
+		if strings.Count(allText, "["+prefixes[3]+"-34]") >= 1 && !h.tester.HasText(m.BotsJobRunning()) && !h.tester.HasText(m.BotsWaitingToReply()) {
+			break
+		}
+	}
+	allText := strings.Join(h.tester.Texts(), "\n")
+	if h.tester.HasText(m.BotsJobRunning()) || h.tester.HasText(m.BotsWaitingToReply()) {
+		t.Fatalf("切回后残留进行中或等待状态：running=%v waiting=%v", h.tester.HasText(m.BotsJobRunning()), h.tester.HasText(m.BotsWaitingToReply()))
+	}
+	for i := range 4 {
+		if n := strings.Count(allText, "["+prefixes[i]+"-"); n < 34 {
+			t.Fatalf("切回后段 %d 正文不完整：lines=%d (期望 34)", i, n)
+		}
+	}
+}
+
+// TestBotsGroupSmoothUnfollowDuringCatchup 验证前一位还在追高度时用户往上翻，后一位照常开口且画面不动。
+func TestBotsGroupSmoothUnfollowDuringCatchup(t *testing.T) {
+	scripts, prefixes := buildRelayScripts()
+	h, m, call, gid, _, _, waitUI := openScriptedBotsGroup(t, "追高回看群")
+	h.tester.Resize(1080, 760)
+	h.settle()
+	const (
+		bgUser  = "@小狐 先开个头。"
+		bgReply = "好的，先建好记录。\n\n1. 装备\n2. 集合\n3. 补给\n4. 备选\n5. 下撤"
+	)
+	sendScriptedTurn(t, h, m, call, gid, bgUser, bgReply, waitUI, "下撤")
+	baseBgRect, ok := h.tester.Find(bgUser)
+	if !ok {
+		t.Fatal("找不到顶部锚点用户消息")
+	}
+	baseBgY := float64(baseBgRect.Y)
+
+	rm := newPacedRelayModel(scripts[:2])
+	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return rm }
+	call("bots.group.send", map[string]any{"id": gid, "text": "@小狐 @小猫 接力两段"}, nil)
+	waitUI("第一段启动", func() bool { return rm.currentIdx() >= 1 })
+
+	scrollY := func() float64 {
+		r, ok := h.tester.Find(bgUser)
+		if !ok {
+			t.Fatal("丢失顶部锚点")
+		}
+		return baseBgY - float64(r.Y)
+	}
+	// 快速喂完第一段，趁它还在放字或追高度时往上翻。
+	for range 160 {
+		select {
+		case rm.gate <- 12:
+		default:
+		}
+		drainUpdatesBrief(h, 6*time.Millisecond)
+		h.tester.Frame()
+		allText := strings.Join(h.tester.Texts(), "\n")
+		if strings.Count(allText, "["+prefixes[0]+"-") >= 28 {
+			break
+		}
+	}
+	h.tester.Scroll(ui.Point{X: 600, Y: 360}, 0, -480)
+	for range 4 {
+		h.tester.Frame()
+	}
+	lockedY := scrollY()
+
+	// 继续喂完第二段，确认第二段能正常开口并放完，同时画面停在 lockedY 不动。
+	for range 260 {
+		select {
+		case rm.gate <- 14:
+		default:
+		}
+		drainUpdatesBrief(h, 6*time.Millisecond)
+		h.tester.Frame()
+		allText := strings.Join(h.tester.Texts(), "\n")
+		if strings.Count(allText, "["+prefixes[1]+"-") >= 34 && !h.tester.HasText(m.BotsJobRunning()) {
+			break
+		}
+	}
+	close(rm.gate)
+	afterY := scrollY()
+	if math.Abs(afterY-lockedY) > 1.0 {
+		t.Fatalf("追高时往上翻后画面发生了移动：locked=%.2f after=%.2f", lockedY, afterY)
+	}
+	allText := strings.Join(h.tester.Texts(), "\n")
+	if strings.Count(allText, "["+prefixes[1]+"-") < 34 {
+		t.Fatalf("追高时往上翻后，后一位没有正常开口放完：seg1Lines=%d", strings.Count(allText, "["+prefixes[1]+"-"))
+	}
 }

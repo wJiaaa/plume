@@ -411,7 +411,7 @@ func (t *timeline) buildReplySeg(segID uint64) {
 			return false
 		}
 		if e.hasMsg {
-			return e.settled != nil && !e.settled.Get()
+			return (e.settled != nil && !e.settled.Get()) || (e.heightSettled != nil && !e.heightSettled.Get())
 		}
 		return deps.live(c.rowSessionID(lastID)).Text != "" || e.lastText != ""
 	}
@@ -491,7 +491,7 @@ func (t *timeline) buildReplySeg(segID uint64) {
 					})
 				})
 				ui.DynamicOn(func() uint8 {
-					if c.segCopyText(segID) != "" && !c.segHasPendingItem(segID, deps) {
+					if c.segCopyText(segID, deps) != "" && !c.segHasPendingItem(segID, deps) {
 						return 1
 					}
 					if hasTailLiveText() {
@@ -504,7 +504,7 @@ func (t *timeline) buildReplySeg(segID uint64) {
 						ui.Box().Style(s.Margin(theme.Space4, 0, 0, 0)).Children(func() {
 							t.buildReplyActions(
 								segKey,
-								func() string { return c.segCopyText(segID) },
+								func() string { return c.segCopyText(segID, deps) },
 								row,
 								hovered.Get,
 								theme.ReducedOf(r),
@@ -525,97 +525,30 @@ func (t *timeline) buildReplySeg(segID uint64) {
 	animateEnter := !head.entered && !head.hasMsg
 	head.entered = true
 	reduced := theme.ReducedOf(r)
-	display.RevealEntrance(segKey+"-enter", animateEnter, ui.Untrack(reduced), func() {
-		display.GrowingReply(display.GrowingReplySpec{
-			Key:           segKey + "-grow",
-			Live:          func() bool { return c.segGrowingLive(segID, deps) },
-			Follow:        t.follow.Get,
-			Reduced:       reduced,
-			ClipOverflow:  true,
-			WatchWhenIdle: true,
-			Body:          renderBody,
-		})
+	// 新行入场与流式长高统一由单层 GrowingReply(StartFromZero) 接管，避免外层 RevealEntrance 将后续流式增量重复扣入待展开高度。
+	hs := display.GrowingReply(display.GrowingReplySpec{
+		Key:           segKey + "-grow",
+		Live:          func() bool { return c.segGrowingLive(segID, deps) },
+		Follow:        t.follow.Get,
+		Reduced:       reduced,
+		ClipOverflow:  true,
+		WatchWhenIdle: true,
+		StartFromZero: animateEnter,
+		Body:          renderBody,
 	})
-}
-
-func (t *timeline) buildReplyActions(
-	key string,
-	textFn func() string,
-	focusTarget ui.Element,
-	hovered func() bool,
-	reduced func() bool,
-) {
-	copied := ui.NewSignal(false)
-	action.ActionRow(action.ActionRowSpec{
-		Key:         key + "-acts",
-		Gap:         action.ActionRowReplyGap,
-		OffsetX:     action.ActionRowReplyOffsetX,
-		Hovered:     hovered,
-		FocusTarget: focusTarget,
-		Copied:      copied,
-		Reduced:     reduced,
-		Children: func() {
-			buildTimelineCopyButton(key+"-copy", textFn, copied)
-		},
-	})
-}
-
-func buildTimelineCopyButton(key string, textFn func() string, copied *ui.Signal[bool]) {
-	btn, _ := action.CopyButton(action.CopySpec{
-		Key:      key,
-		Label:    locales.CommonCopy(),
-		Tooltip:  locales.CommonCopy(),
-		Text:     textFn,
-		Copied:   copied,
-		Size:     action.ActionRowButtonSize,
-		IconSize: action.ActionRowIconSize,
-		Radius:   theme.Peek().RBtn,
-	})
-	btn.Label(locales.CommonCopy).Tooltip(locales.CommonCopy)
-}
-
-// buildStatusNote 在回复下面说明它为什么停了。没回复成功时照主对话的失败卡片：警示图标、原因，还能重来时右侧给「重试」图标；
-// 重试成功后这条只是历史，收成一行淡色说明，不再像没解决的错误。
-func (t *timeline) buildStatusNote(key string, m groupMessage) {
-	r := theme.Reader()
-	faint := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })
-	if m.Status != jobFailed {
-		ui.Text(locales.BotsReplyStopped).Key(key+"-status").Style(s.FontSize(theme.FontCaption), s.TextColor(faint))
-		return
-	}
-	ws, c := t.p.ws, t.c
-	retrying, retryErr := ui.NewSignal(false), ui.NewSignal("")
-	danger := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Danger })
-	ui.DynamicOn(func() bool { return superseded(c, m) }, func(done bool) {
-		if done {
-			ui.Text(failText(m)).Key(key+"-status").Selectable().Style(s.FontSize(theme.FontCaption), s.TextColor(faint))
-			return
+	// 不跟随或减少动效时立即视为高度已追平，防止前一段挡住后续成员开口。
+	syncHeightSettled := func(ok bool) {
+		for _, id := range itemIDs.Peek() {
+			if e, exists := c.rowEntryByID(id); exists && e.heightSettled != nil && e.heightSettled.Peek() != ok {
+				e.heightSettled.Set(ok)
+			}
 		}
-		ui.Column().Key(key+"-status").Style(
-			s.Width(s.Fill), s.MaxWidth(560), s.Padding(12, 14), s.Gap(6), s.BorderWidth(1),
-			theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-				return s.Of(s.Radius(cur.RCard), s.Background(cur.Danger.Alpha(0.05).Over(cur.Card)), s.BorderColor(cur.Danger.Alpha(0.26).Over(cur.Line)))
-			}),
-		).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
-				ui.Icon(icons.CircleAlert).Style(s.Width(15), s.Height(15), s.TextColor(danger), s.NoShrink(true))
-				ui.Text(failText(m)).Selectable().Style(
-					s.FontSize(13.5), s.LineHeight(1.45), s.Grow(1), s.MinWidth(0),
-					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })),
-				)
-				ui.Show(func() bool { return ws.canRetry(c, m) }, func() {
-					action.IconButton(action.IconSpec{
-						Key: key + "-retry", Icon: icons.RotateCcw, Label: locales.CommonRetry, Size: 20, IconSize: 11,
-						Radius: theme.Peek().RSM, Disabled: retrying.Get,
-						OnClick: func() { t.retry(m.Seq, retrying, retryErr) },
-					})
-				})
-			})
-			ui.Show(func() bool { return retryErr.Get() != "" }, func() {
-				ui.Text(retryErr).Style(s.FontSize(theme.FontCaption), s.TextColor(danger))
-			})
-		})
-	})
+	}
+	readHeightSettled := func() bool { return hs.Get() || !t.follow.Get() || reduced() }
+	if ctx := ui.Current(); ctx != nil {
+		ctx.Post(func() { syncHeightSettled(ui.Untrack(readHeightSettled)) })
+	}
+	ui.Watch(readHeightSettled, func(ok, _ bool) { syncHeightSettled(ok) })
 }
 
 // retry 让没回复成功的成员重来一次；请求期间按钮置灰，失败时在卡片里写明原因。
