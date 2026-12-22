@@ -50678,3 +50678,87 @@ func PluginSurfaceHidePassword() string {
 func (msgs Messages) PluginSurfaceHidePassword() string {
 	return Catalog.Format(msgs.locale, "pluginSurfaceHidePassword", nil)
 }
+
+// TitleOfferChipLabel says "建议新标题"
+// in the language the app shows.
+func TitleOfferChipLabel() string {
+	return Catalog.Say("titleOfferChipLabel", nil)
+}
+
+// TitleOfferChipLabel says "建议新标题"
+// in the language of msgs.
+func (msgs Messages) TitleOfferChipLabel() string {
+	return Catalog.Format(msgs.locale, "titleOfferChipLabel", nil)
+}
+
+// TitleOfferChipTooltip says "对话主题已有变化，点击查看建议标题：{title}"
+// in the language the app shows.
+func TitleOfferChipTooltip(title string) string {
+	return Catalog.Say("titleOfferChipTooltip", map[string]any{"title": title})
+}
+
+// TitleOfferChipTooltip says "对话主题已有变化，点击查看建议标题：{title}"
+// in the language of msgs.
+func (msgs Messages) TitleOfferChipTooltip(title string) string {
+	return Catalog.Format(msgs.locale, "titleOfferChipTooltip", map[string]any{"title": title})
+}
+
+// TitleOfferPopoverTitle says "建议更新对话标题"
+// in the language the app shows.
+func TitleOfferPopoverTitle() string {
+	return Catalog.Say("titleOfferPopoverTitle", nil)
+}
+
+// TitleOfferPopoverTitle says "建议更新对话标题"
+// in the language of msgs.
+func (msgs Messages) TitleOfferPopoverTitle() string {
+	return Catalog.Format(msgs.locale, "titleOfferPopoverTitle", nil)
+}
+
+// TitleOfferCurrentLabel says "当前：{title}"
+// in the language the app shows.
+func TitleOfferCurrentLabel(title string) string {
+	return Catalog.Say("titleOfferCurrentLabel", map[string]any{"title": title})
+}
+
+// TitleOfferCurrentLabel says "当前：{title}"
+// in the language of msgs.
+func (msgs Messages) TitleOfferCurrentLabel(title string) string {
+	return Catalog.Format(msgs.locale, "titleOfferCurrentLabel", map[string]any{"title": title})
+}
+
+// TitleOfferAccept says "使用新标题"
+// in the language the app shows.
+func TitleOfferAccept() string {
+	return Catalog.Say("titleOfferAccept", nil)
+}
+
+// TitleOfferAccept says "使用新标题"
+// in the language of msgs.
+func (msgs Messages) TitleOfferAccept() string {
+	return Catalog.Format(msgs.locale, "titleOfferAccept", nil)
+}
+
+// TitleOfferKeep says "保留原名"
+// in the language the app shows.
+func TitleOfferKeep() string {
+	return Catalog.Say("titleOfferKeep", nil)
+}
+
+// TitleOfferKeep says "保留原名"
+// in the language of msgs.
+func (msgs Messages) TitleOfferKeep() string {
+	return Catalog.Format(msgs.locale, "titleOfferKeep", nil)
+}
+
+// TitleOfferSuppress says "不再提示"
+// in the language the app shows.
+func TitleOfferSuppress() string {
+	return Catalog.Say("titleOfferSuppress", nil)
+}
+
+// TitleOfferSuppress says "不再提示"
+// in the language of msgs.
+func (msgs Messages) TitleOfferSuppress() string {
+	return Catalog.Format(msgs.locale, "titleOfferSuppress", nil)
+}

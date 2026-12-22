@@ -10188,5 +10188,26 @@
   "pluginSurfaceSend": "发送",
   "pluginSurfaceStop": "停止",
   "pluginSurfaceShowPassword": "显示密码",
-  "pluginSurfaceHidePassword": "隐藏密码"
+  "pluginSurfaceHidePassword": "隐藏密码",
+  "titleOfferChipLabel": "建议新标题",
+  "titleOfferChipTooltip": "对话主题已有变化，点击查看建议标题：{title}",
+  "@titleOfferChipTooltip": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "titleOfferPopoverTitle": "建议更新对话标题",
+  "titleOfferCurrentLabel": "当前：{title}",
+  "@titleOfferCurrentLabel": {
+    "placeholders": {
+      "title": {
+        "type": "String"
+      }
+    }
+  },
+  "titleOfferAccept": "使用新标题",
+  "titleOfferKeep": "保留原名",
+  "titleOfferSuppress": "不再提示"
 }

@@ -59,28 +59,29 @@ type SpawnedFromInfo struct {
 
 // Summary 是会话列表里的一行。
 type Summary struct {
-	ID              string           `json:"id"`
-	Title           string           `json:"title"`
-	TitleEdited     bool             `json:"titleEdited,omitempty"`
-	ProjectID       string           `json:"projectId,omitempty"`
-	CWD             string           `json:"cwd,omitempty"`
-	ParentSessionID string           `json:"parentId,omitempty"`
-	Owner           string           `json:"owner,omitempty"`
-	ForkedFrom      string           `json:"forkedFrom,omitempty"`
-	SpawnedFromMeta *SpawnedFromInfo `json:"spawnedFromMeta,omitempty"`
-	Steward         string           `json:"steward,omitempty"`
-	Restricted      bool             `json:"restricted,omitempty"`
-	IsolatedContext bool             `json:"isolatedContext,omitempty"`
-	RequireWorktree bool             `json:"requireWorktree,omitempty"`
-	PinModel        bool             `json:"pinModel,omitempty"`
-	Pinned          bool             `json:"pinned,omitempty"`
-	Archived        bool             `json:"archived,omitempty"`
-	Unread          bool             `json:"unread,omitempty"`
-	Model           string           `json:"model,omitempty"`
-	ThinkingEffort  string           `json:"thinkingEffort,omitempty"`
-	HarnessID       string           `json:"harnessId,omitempty"`
-	Stop            *TurnStop        `json:"stop,omitempty"`
-	MessageCount    int              `json:"messageCount,omitempty"`
+	ID              string             `json:"id"`
+	Title           string             `json:"title"`
+	TitleEdited     bool               `json:"titleEdited,omitempty"`
+	TitleRefresh    *TitleRefreshState `json:"titleRefresh,omitempty"`
+	ProjectID       string             `json:"projectId,omitempty"`
+	CWD             string             `json:"cwd,omitempty"`
+	ParentSessionID string             `json:"parentId,omitempty"`
+	Owner           string             `json:"owner,omitempty"`
+	ForkedFrom      string             `json:"forkedFrom,omitempty"`
+	SpawnedFromMeta *SpawnedFromInfo   `json:"spawnedFromMeta,omitempty"`
+	Steward         string             `json:"steward,omitempty"`
+	Restricted      bool               `json:"restricted,omitempty"`
+	IsolatedContext bool               `json:"isolatedContext,omitempty"`
+	RequireWorktree bool               `json:"requireWorktree,omitempty"`
+	PinModel        bool               `json:"pinModel,omitempty"`
+	Pinned          bool               `json:"pinned,omitempty"`
+	Archived        bool               `json:"archived,omitempty"`
+	Unread          bool               `json:"unread,omitempty"`
+	Model           string             `json:"model,omitempty"`
+	ThinkingEffort  string             `json:"thinkingEffort,omitempty"`
+	HarnessID       string             `json:"harnessId,omitempty"`
+	Stop            *TurnStop          `json:"stop,omitempty"`
+	MessageCount    int                `json:"messageCount,omitempty"`
 	// PermissionMode 是插件启动这个会话时给它定的权限档位（如拍档自己设的权限）：每轮与全局权限取更严的，只收紧不放宽。
 	PermissionMode string `json:"permissionMode,omitempty"`
 	// ApprovalScope 是插件开会话或开轮时给的批准共享域（已加上发起插件的 ID），会话里每次工具调用都带着它，

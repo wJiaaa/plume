@@ -171,6 +171,7 @@ func (c *Controller) BuildChatTitleControlForPane(sessionID string, cp *state.Ch
 	if !hasSession {
 		return
 	}
+	c.buildChatTitleOfferControl(r, readMsgs, cp, keyPrefix, sessionID)
 	handle := &a.ChatTitleMenuHandle
 	btnKey := "chat-title-menu"
 	if cp != nil {

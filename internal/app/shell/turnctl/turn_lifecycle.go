@@ -446,6 +446,7 @@ func (t *Controller) FinishReply(view *state.SessionView, reply *state.ChatMessa
 			return
 		}
 		t.ScheduleIdleCompactionForView(view)
+		t.ScheduleTitleRefreshForView(view)
 	}
 
 	pendingBg := view.Id != "" && a.RT != nil && a.RT.Ext != nil && a.RT.Ext.BgJobs != nil && a.RT.Ext.BgJobs.PendingCount(view.Id) > 0

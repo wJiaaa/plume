@@ -77,6 +77,10 @@ type Controller struct {
 	lastTitleSID  map[string]string
 	lastTitleSeen map[string]bool
 
+	// 顶栏动态标题建议浮层开关态与按会话写库世代号（主线程独占，零互斥锁）。
+	titleOfferOpen map[string]bool
+	titleOfferGen  map[string]uint64
+
 	// 主线程独占的按会话工作树归档/恢复世代号、在途取消句柄与串行化尾通道（零锁防竞态）。
 	worktreeArchiveGen    map[string]uint64
 	worktreeArchiveCancel map[string]context.CancelFunc

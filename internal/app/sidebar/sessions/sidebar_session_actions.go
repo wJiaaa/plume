@@ -527,6 +527,11 @@ func (a *view) submitSessionRenameFor(win *state.WindowScope) {
 		if !a.app.PatchSessionSummary(id, func(cur *session.Summary) {
 			cur.Title = updated.Title
 			cur.TitleEdited = updated.TitleEdited
+			if updated.TitleRefresh != nil {
+				cur.TitleRefresh = updated.TitleRefresh.Clone()
+			} else if cur.TitleRefresh != nil {
+				cur.TitleRefresh.PendingOffer = nil
+			}
 		}) {
 			return
 		}

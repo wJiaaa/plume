@@ -4596,5 +4596,12 @@
   "pluginSurfaceSend": "Send",
   "pluginSurfaceStop": "Stop",
   "pluginSurfaceShowPassword": "Show password",
-  "pluginSurfaceHidePassword": "Hide password"
+  "pluginSurfaceHidePassword": "Hide password",
+  "titleOfferChipLabel": "New title",
+  "titleOfferChipTooltip": "Topic shifted — click to review suggested title: {title}",
+  "titleOfferPopoverTitle": "Update conversation title?",
+  "titleOfferCurrentLabel": "Current: {title}",
+  "titleOfferAccept": "Use title",
+  "titleOfferKeep": "Keep current",
+  "titleOfferSuppress": "Don't suggest again"
 }
