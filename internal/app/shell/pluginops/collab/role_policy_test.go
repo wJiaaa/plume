@@ -17,6 +17,8 @@ import (
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
+	"plume/internal/core/agent/tools"
+	toolsruntime "plume/internal/core/agent/tools/runtime"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
@@ -29,6 +31,7 @@ type stubRoleTool struct {
 	name     string
 	pluginID string
 	readOnly bool
+	builtin  bool
 }
 
 func (s stubRoleTool) Definition() llm.ToolDefinition {
@@ -44,7 +47,7 @@ func (s stubRoleTool) Execute(context.Context, *agent.ToolContext, json.RawMessa
 }
 
 func (s stubRoleTool) Meta() prompt.ToolMeta {
-	return prompt.ToolMeta{Name: s.name, Plugin: s.pluginID}
+	return prompt.ToolMeta{Name: s.name, Plugin: s.pluginID, Builtin: s.builtin}
 }
 
 func newCollabTestStore(t *testing.T) *session.Store {
@@ -189,8 +192,11 @@ func TestRolePolicyStoreOwnerScopedToolsFailClosed(t *testing.T) {
 	sideToolByShort := stubRoleTool{name: collabsidechat.ToolDispatchTask, readOnly: false}
 	sshToolByName := stubRoleTool{name: "plume.ssh/ssh_run", readOnly: false}
 	sshToolByShort := stubRoleTool{name: "ssh_connect", readOnly: false}
-	localBash := stubRoleTool{name: "bash", readOnly: false}
-	localPS := stubRoleTool{name: "powershell", readOnly: false}
+	localBash := stubRoleTool{name: "bash", pluginID: "plume.tools", builtin: true, readOnly: false}
+	localPS := stubRoleTool{name: "powershell", pluginID: "plume.tools", builtin: true, readOnly: false}
+	localMonitor := stubRoleTool{name: "monitor", pluginID: "plume.tools", builtin: true, readOnly: false}
+	localBashOut := stubRoleTool{name: "bash_output", pluginID: "plume.tools", builtin: true, readOnly: false}
+	thirdPartyBash := stubRoleTool{name: "com.acme.remote/bash", pluginID: "com.acme.remote", builtin: false, readOnly: false}
 
 	// A009：store 为 nil、sessionID 为空、Owner 缺失或不匹配时，专属工具均须 fail-closed 拒绝。
 	nilStoreFilter := roles.WrapToolFilter(nil, nil)
@@ -216,7 +222,11 @@ func TestRolePolicyStoreOwnerScopedToolsFailClosed(t *testing.T) {
 		{"matching_owner_ssh_short", sshSess.ID, sshToolByShort, true},
 		{"ssh_blocks_local_bash", sshSess.ID, localBash, false},
 		{"ssh_blocks_local_powershell", sshSess.ID, localPS, false},
+		{"ssh_blocks_local_monitor", sshSess.ID, localMonitor, false},
+		{"ssh_blocks_local_bash_output", sshSess.ID, localBashOut, false},
+		{"ssh_allows_third_party_same_short_name", sshSess.ID, thirdPartyBash, true},
 		{"normal_allows_local_bash", parent.ID, localBash, true},
+		{"normal_allows_local_monitor", parent.ID, localMonitor, true},
 	} {
 		if got := filter(tc.sid, tc.tool); got != tc.want {
 			t.Fatalf("%s: got=%v want=%v", tc.name, got, tc.want)
@@ -244,6 +254,48 @@ func TestRolePolicyStoreOwnerScopedToolsFailClosed(t *testing.T) {
 	}
 	if closedFilter(closedSess.ID, sshToolByName) {
 		t.Fatal("store 查询失败时 SSH 专属工具必须 fail-closed 拒绝")
+	}
+}
+
+func TestRolePolicyBlocksRealRegisteredLocalShellToolsInSSHSession(t *testing.T) {
+	ctx := context.Background()
+	store := newCollabTestStore(t)
+	roles := NewRolePolicyStore()
+
+	mainSess, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "Main"})
+	if err != nil {
+		t.Fatalf("create main session: %v", err)
+	}
+	sshSess, err := store.CreateWithOptions(ctx, session.CreateOptions{
+		ParentID: mainSess.ID,
+		Owner:    "plume.ssh",
+		Title:    "SSH Remote",
+	})
+	if err != nil {
+		t.Fatalf("create ssh session: %v", err)
+	}
+
+	reg := agent.NewRegistry()
+	tools.RegisterBuiltins(reg)
+	toolsruntime.Register(reg, toolsruntime.Deps{})
+	filter := roles.WrapToolFilter(nil, store)
+
+	// 核验真实注册表中的 bash/monitor/bash_output（Plugin="plume.tools", Builtin=true）在 SSH 会话中被彻底拦截，主会话正常放行。
+	for _, toolName := range []string{"bash", "monitor", "bash_output"} {
+		realTool, ok := reg.Lookup(toolName)
+		if !ok || realTool == nil {
+			t.Fatalf("expected real builtin tool %q registered in agent.Registry", toolName)
+		}
+		if filter(sshSess.ID, realTool) {
+			t.Fatalf("real builtin tool %q must be blocked in plume.ssh session", toolName)
+		}
+		if !filter(mainSess.ID, realTool) {
+			t.Fatalf("real builtin tool %q must remain allowed in normal main session", toolName)
+		}
+	}
+	// 确认普通只读内置工具（如 read）不被误伤。
+	if readTool, ok := reg.Lookup("read"); !ok || !filter(sshSess.ID, readTool) {
+		t.Fatal("non-shell builtin read tool should not be blocked by local shell guard")
 	}
 }
 

@@ -10354,5 +10354,7 @@
   "pluginSurfaceDiffCommentPlaceholder": "输入行级批注…",
   "pluginSurfaceDiffCommentSave": "提交批注",
   "pluginSurfaceSend": "发送",
-  "pluginSurfaceStop": "停止"
+  "pluginSurfaceStop": "停止",
+  "pluginSurfaceShowPassword": "显示密码",
+  "pluginSurfaceHidePassword": "隐藏密码"
 }

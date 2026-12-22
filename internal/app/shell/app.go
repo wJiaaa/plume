@@ -442,6 +442,8 @@ var pluginSurfaceStaticTexts = map[pluginsurface.TextKey]func() string{
 	pluginsurface.TextDiffCommentSave:         locales.PluginSurfaceDiffCommentSave,
 	pluginsurface.TextSend:                    locales.PluginSurfaceSend,
 	pluginsurface.TextStop:                    locales.PluginSurfaceStop,
+	pluginsurface.TextShowPassword:            locales.PluginSurfaceShowPassword,
+	pluginsurface.TextHidePassword:            locales.PluginSurfaceHidePassword,
 }
 
 func resolvePluginSurfaceText(key pluginsurface.TextKey, arg string) string {

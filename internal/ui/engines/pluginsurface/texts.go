@@ -47,6 +47,8 @@ const (
 	TextDiffCommentSave         = widgets.TextDiffCommentSave
 	TextSend                    = widgets.TextSend
 	TextStop                    = widgets.TextStop
+	TextShowPassword            = widgets.TextShowPassword
+	TextHidePassword            = widgets.TextHidePassword
 )
 
 // DefaultText 返回未注入宿主多语解析器时的中性英文兜底文本。

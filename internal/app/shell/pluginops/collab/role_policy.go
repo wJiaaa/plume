@@ -170,18 +170,32 @@ func isRestrictedSession(store *session.Store, sessionID string) bool {
 	return err == nil && sum.Restricted
 }
 
+// isLocalHostShellTool 识别本体内置或未标注外部插件来源的本机 Shell 命令工具。
+// 真实内置 bash/monitor/bash_output 的 ToolMeta.Plugin 为 "plume.tools"（Builtin: true），
+// 仅检查 pluginID == "" 会在生产环境漏拦，因此必须同时覆盖 Builtin 与 "plume.tools"。
+func isLocalHostShellTool(meta prompt.ToolMeta, hasMeta bool, pluginID, shortName string) bool {
+	if !slices.Contains([]string{"bash", "powershell", "monitor", "bash_output"}, shortName) {
+		return false
+	}
+	return (hasMeta && meta.Builtin) || pluginID == "" || pluginID == "plume.tools"
+}
+
 // collabOwnerScopedToolAllowed 对专属隐藏会话归属工具执行双向 fail-closed 隔离：
 // 1) plume.side-chat 与 plume.ssh 插件工具仅允许在已证实匹配 Owner 的会话内暴露，Owner 缺失或查库失败默认拒绝；
-// 2) plume.ssh 远端运维会话屏蔽本机 bash/powershell，避免助手绕过 SSH 插件访问本机 Shell。
+// 2) plume.ssh 远端运维会话屏蔽本机 bash/powershell/monitor/bash_output，避免助手绕过 SSH 插件访问本机 Shell。
 func collabOwnerScopedToolAllowed(store *session.Store, sessionID string, t agent.Tool) bool {
 	if t == nil {
 		return true
 	}
 	name := strings.ToLower(strings.TrimSpace(t.Definition().Name))
 	shortName := name[strings.LastIndex(name, "/")+1:]
+	var meta prompt.ToolMeta
+	hasMeta := false
 	pluginID := ""
 	if mt, ok := t.(interface{ Meta() prompt.ToolMeta }); ok {
-		pluginID = strings.ToLower(strings.TrimSpace(mt.Meta().Plugin))
+		meta = mt.Meta()
+		hasMeta = true
+		pluginID = strings.ToLower(strings.TrimSpace(meta.Plugin))
 	}
 	wantOwner := ""
 	switch {
@@ -206,7 +220,7 @@ func collabOwnerScopedToolAllowed(store *session.Store, sessionID string, t agen
 		sum, err := store.Get(context.Background(), sid)
 		return err == nil && strings.EqualFold(strings.TrimSpace(sum.Owner), wantOwner)
 	}
-	if store != nil && sid != "" && pluginID == "" && (shortName == "bash" || shortName == "powershell") {
+	if store != nil && sid != "" && isLocalHostShellTool(meta, hasMeta, pluginID, shortName) {
 		if sum, err := store.Get(context.Background(), sid); err == nil && strings.EqualFold(strings.TrimSpace(sum.Owner), "plume.ssh") {
 			return false
 		}

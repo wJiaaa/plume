@@ -43,6 +43,8 @@ const (
 	TextDiffCommentSave
 	TextSend
 	TextStop
+	TextShowPassword
+	TextHidePassword
 )
 
 // TextResolver 按当前界面语言返回目标文案键对应的本地化文本；须在响应式闭包或 Memo 内求值以自动响应切语。
@@ -123,6 +125,10 @@ func DefaultText(key TextKey, arg string) string {
 		return "Send"
 	case TextStop:
 		return "Stop"
+	case TextShowPassword:
+		return "Show password"
+	case TextHidePassword:
+		return "Hide password"
 	default:
 		return arg
 	}

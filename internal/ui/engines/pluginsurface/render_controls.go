@@ -291,7 +291,7 @@ func renderInputNodeReactive(key string, ms *mountedSurface, initNode uischema.N
 				renderMultilineInput(inPrefix, labelFn, placeholderFn, disabledFn, valSig, hasErr, field, onEdit, commitBlurOrEnter)
 				return
 			}
-			renderSingleLineInput(inPrefix, initNode.Icon, labelFn, placeholderFn, disabledFn, valSig, hasErr, initNode.Secret, field, onEdit, commitBlurOrEnter)
+			renderSingleLineInput(ms.st, inPrefix, initNode.Icon, labelFn, placeholderFn, disabledFn, valSig, hasErr, initNode.Secret, field, onEdit, commitBlurOrEnter)
 		},
 	)
 }
@@ -396,6 +396,7 @@ func renderInlineInput(
 }
 
 func renderSingleLineInput(
+	st *State,
 	inPrefix, iconName string,
 	labelFn, placeholderFn func() string,
 	disabledFn func() bool,
@@ -407,6 +408,52 @@ func renderSingleLineInput(
 	onCommit func(),
 ) {
 	r := theme.Reader()
+	var revealSig *ui.Signal[bool]
+	if secret {
+		revealSig = ui.NewSignal(false)
+		ui.OnCleanup(func() {
+			if revealSig.Peek() {
+				revealSig.Set(false)
+			}
+		})
+	}
+	buildTextInput := func(masked bool) {
+		ti := ui.TextInputBase(valSig).Placeholder(placeholderFn)
+		if masked {
+			ti.Password(true)
+		}
+		ti.OnChange(onChange)
+		ti.OnTextKey(func(k ui.TextKey) bool {
+			if k.Key == ui.KeyEnter && onCommit != nil {
+				if valSig.Peek() != k.Text() {
+					valSig.Set(k.Text())
+					onChange()
+				}
+				onCommit()
+				return true
+			}
+			return false
+		})
+		ti.Key(inPrefix+"-ed").
+			Label(labelFn).
+			Disabled(disabledFn).
+			Style(
+				s.PlaceholderColor(theme.ColorOf(r, colorInkFaint)),
+				s.FontSize(theme.FontControl),
+				s.TextColor(theme.ColorOf(r, colorInk)),
+				s.Grow(1), s.MinWidth(0),
+			).
+			ContextMenu(theme.EditContextMenu).
+			OnFocus(func(in bool) {
+				if !in && onCommit != nil {
+					onCommit()
+				}
+			})
+		// 绑定真实输入法预编辑探针，在 syncDraft 协调发布值时避免打断进行中的 IME 组合文本。
+		field.bindComposing(func() bool { return ui.Untrack(ti.Composing) })
+		ui.OnCleanup(func() { field.unbindComposing() })
+	}
+
 	ui.Row().Key(inPrefix+"-box").Style(
 		s.Width(s.Fill),
 		s.Height(theme.HeightDefault),
@@ -441,40 +488,36 @@ func renderSingleLineInput(
 				s.Width(13), s.Height(13), s.TextColor(theme.ColorOf(r, colorInkFaint)), s.NoShrink(true),
 			)
 		}
-		ti := ui.TextInputBase(valSig).Placeholder(placeholderFn)
-		if secret {
-			ti.Password(true)
+		if !secret {
+			buildTextInput(false)
+			return
 		}
-		ti.OnChange(onChange)
-		ti.OnTextKey(func(k ui.TextKey) bool {
-			if k.Key == ui.KeyEnter && onCommit != nil {
-				if valSig.Peek() != k.Text() {
-					valSig.Set(k.Text())
-					onChange()
-				}
-				onCommit()
-				return true
-			}
-			return false
+		ui.DynamicOn(revealSig.Get, func(revealed bool) {
+			buildTextInput(!revealed)
 		})
-		ti.Key(inPrefix+"-ed").
-			Label(labelFn).
-			Disabled(disabledFn).
-			Style(
-				s.PlaceholderColor(theme.ColorOf(r, colorInkFaint)),
-				s.FontSize(theme.FontControl),
-				s.TextColor(theme.ColorOf(r, colorInk)),
-				s.Grow(1), s.MinWidth(0),
-			).
-			ContextMenu(theme.EditContextMenu).
-			OnFocus(func(in bool) {
-				if !in && onCommit != nil {
-					onCommit()
-				}
+		ui.DynamicOn(revealSig.Get, func(revealed bool) {
+			ic := icons.Eye
+			tip := func() string { return st.text(TextShowPassword, "") }
+			if revealed {
+				ic = icons.EyeOff
+				tip = func() string { return st.text(TextHidePassword, "") }
+			}
+			action.IconButton(action.IconSpec{
+				Key:        inPrefix + "-eye",
+				Icon:       ic,
+				Label:      tip,
+				Tooltip:    tip,
+				Size:       22,
+				IconSize:   13,
+				Disabled:   disabledFn,
+				ShrinkZero: true,
+				OnClick: func() {
+					if !ui.Untrack(disabledFn) {
+						revealSig.Set(!revealSig.Peek())
+					}
+				},
 			})
-		// 绑定真实输入法预编辑探针，在 syncDraft 协调发布值时避免打断进行中的 IME 组合文本。
-		field.bindComposing(func() bool { return ui.Untrack(ti.Composing) })
-		ui.OnCleanup(func() { field.unbindComposing() })
+		})
 	})
 }
 

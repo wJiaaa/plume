@@ -2,7 +2,6 @@
 package pluginapi
 
 import (
-	"math"
 	"strings"
 	"unicode/utf8"
 
@@ -10,32 +9,26 @@ import (
 )
 
 // IsSafeSSHRemotePath 校验远端 POSIX/SFTP 路径安全（非空、≤ 1024 字节，拒绝反斜杠、控制字符与 ".." 路径段）。
-func IsSafeSSHRemotePath(p string) bool { return isSafeSSHPath(p, 1024, false) }
+func IsSafeSSHRemotePath(p string) bool { return manifestcheck.IsSafeBoundedPath(p, 1024, false) }
 
-func isSafeSSHPath(p string, maxBytes int, allowSlash bool) bool {
-	if len(p) == 0 || (!allowSlash && strings.ContainsRune(p, '\\')) || !validViewChars(p, maxBytes, false) {
-		return false
-	}
-	return !strings.Contains("/"+strings.ReplaceAll(p, "\\", "/")+"/", "/../")
-}
 func isRef(s string) bool              { return manifestcheck.IsValidOpaqueRef(s) }
 func isDisp(s string, max int) bool    { return manifestcheck.IsValidDisplayText(s, 1, max) }
-func isOptDisp(s string, max int) bool { return s == "" || isDisp(s, max) }
+func isOptDisp(s string, max int) bool { return manifestcheck.IsOptDisplayText(s, max) }
 func isSSHAddr(s string) bool          { return isDisp(s, 256) && !strings.ContainsAny(s, " \t") }
 func isOptAddr(s string) bool          { return s == "" || isSSHAddr(s) }
 func isOptRem(p string) bool           { return p == "" || IsSafeSSHRemotePath(p) }
-func isOptLoc(p string) bool           { return p == "" || isSafeSSHPath(p, 4096, true) }
-func isSafeNonNeg(n int64) bool        { return n >= 0 && n <= MaxSafeInt }
-func isSafeUint(n uint64) bool         { return n <= uint64(MaxSafeInt) }
-func isFinitePos(f float64) bool       { return !math.IsNaN(f) && !math.IsInf(f, 0) && f >= 0 }
+func isOptLoc(p string) bool           { return p == "" || manifestcheck.IsSafeBoundedPath(p, 4096, true) }
+func isSafeNonNeg(n int64) bool        { return manifestcheck.IsSafeNonNegInt64(n, MaxSafeInt) }
+func isSafeUint(n uint64) bool         { return manifestcheck.IsSafeUint64(n, uint64(MaxSafeInt)) }
+func isFinitePos(f float64) bool       { return manifestcheck.IsFiniteNonNegFloat64(f) }
 func isSSHPage(off, lim int) bool      { return ValidateViewPage(off, lim) == nil }
 func isSSHCmd(s string) bool           { return strings.TrimSpace(s) != "" && isOptText(s, 65536) }
 func isSSHOut(s string) bool {
 	return len(s) <= MaxViewTextBytes && utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }
-func sshOK(ok bool, msg string) error        { return noSSHV.ok(ok, msg).err }
-func sshID(id string) error                  { return sshOK(isRef(id), "invalid identifier") }
-func sshOptID(a, b string) error             { return sshOK(isOptID(a) && isOptID(b), "invalid identifier") }
+func sshOK(ok bool, msg string) error        { return viewOK(ok, msg) }
+func sshID(id string) error                  { return viewID(id) }
+func sshOptID(a, b string) error             { return viewOK(isOptID(a) && isOptID(b), "invalid identifier") }
 func sshList[T viewValidatable](s []T) error { return checkSSHSlice(noSSHV, s, MaxViewListLimit).err }
 
 type sshV struct{ err error }
@@ -90,7 +83,7 @@ func sshAuthMeta(authType, keyPath, passphrase, proxyJump string) error {
 		ok(passphrase == "" || validViewChars(passphrase, 4096, false), "invalid passphrase").err
 }
 func sshXfer(connID, tok, remote, local string) error {
-	return sshOK(isRef(connID) && isOptID(tok) && IsSafeSSHRemotePath(remote) && isSafeSSHPath(local, 4096, true), "unsafe transfer")
+	return sshOK(isRef(connID) && isOptID(tok) && IsSafeSSHRemotePath(remote) && manifestcheck.IsSafeBoundedPath(local, 4096, true), "unsafe transfer")
 }
 
 // Validate 校验主机监控快照的有限浮点值、非负字节计数与错误文案边界。
@@ -239,7 +232,7 @@ func (r SSHFileListResponse) Validate() error {
 func (t SSHTransferView) Validate() error {
 	okSt := t.State == "pending" || t.State == "running" || t.State == "completed" || t.State == "cancelled" || t.State == "failed"
 	return noSSHV.ok(isRef(t.TransferID) && isRef(t.ConnectionID) && (t.Direction == "upload" || t.Direction == "download") && okSt, "invalid transfer state").
-		ok(IsSafeSSHRemotePath(t.RemotePath) && isSafeSSHPath(t.LocalPath, 4096, true) && isOptDisp(t.Error, 256), "unsafe transfer path").
+		ok(IsSafeSSHRemotePath(t.RemotePath) && manifestcheck.IsSafeBoundedPath(t.LocalPath, 4096, true) && isOptDisp(t.Error, 256), "unsafe transfer path").
 		ok(isSafeNonNeg(t.BytesDone) && isSafeNonNeg(t.TotalBytes) && isSafeNonNeg(t.UpdatedAtUnix), "invalid transfer stats").err
 }
 

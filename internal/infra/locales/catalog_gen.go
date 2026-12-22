@@ -52466,3 +52466,27 @@ func PluginSurfaceStop() string {
 func (msgs Messages) PluginSurfaceStop() string {
 	return Catalog.Format(msgs.locale, "pluginSurfaceStop", nil)
 }
+
+// PluginSurfaceShowPassword says "显示密码"
+// in the language the app shows.
+func PluginSurfaceShowPassword() string {
+	return Catalog.Say("pluginSurfaceShowPassword", nil)
+}
+
+// PluginSurfaceShowPassword says "显示密码"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceShowPassword() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceShowPassword", nil)
+}
+
+// PluginSurfaceHidePassword says "隐藏密码"
+// in the language the app shows.
+func PluginSurfaceHidePassword() string {
+	return Catalog.Say("pluginSurfaceHidePassword", nil)
+}
+
+// PluginSurfaceHidePassword says "隐藏密码"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceHidePassword() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceHidePassword", nil)
+}

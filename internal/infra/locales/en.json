@@ -4745,5 +4745,7 @@
   "pluginSurfaceDiffCommentPlaceholder": "Enter line comment…",
   "pluginSurfaceDiffCommentSave": "Submit comment",
   "pluginSurfaceSend": "Send",
-  "pluginSurfaceStop": "Stop"
+  "pluginSurfaceStop": "Stop",
+  "pluginSurfaceShowPassword": "Show password",
+  "pluginSurfaceHidePassword": "Hide password"
 }

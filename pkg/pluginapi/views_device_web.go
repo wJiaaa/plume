@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 )
 
 // CapWebPreview 与预览/web_surface 常量定义能力位、预览动作名、通用 RPC 方法及核心安全上限。
@@ -294,7 +296,7 @@ func isWebZoom(z, lo, hi float64) bool {
 
 func isWebLocalHTML(p string) bool {
 	low := strings.ToLower(p)
-	return isSafeSSHPath(p, 4096, true) && (strings.HasSuffix(low, ".html") || strings.HasSuffix(low, ".htm"))
+	return manifestcheck.IsSafeBoundedPath(p, 4096, true) && (strings.HasSuffix(low, ".html") || strings.HasSuffix(low, ".htm"))
 }
 
 func isWebState(raw json.RawMessage, maxBytes int) bool {
@@ -361,7 +363,7 @@ func isWebTweakMap(m map[string]any) bool {
 		return false
 	}
 	for k, v := range m {
-		if !isDisp(k, 64) || !isWebTweakVal(v) {
+		if !manifestcheck.IsValidDisplayText(k, 1, 64) || !isWebTweakVal(v) {
 			return false
 		}
 	}
@@ -398,29 +400,32 @@ func isWebFiles(files map[string]string) bool {
 func (c PreviewTweakControl) Validate() error {
 	okTyp := slices.Contains([]string{"slider", "number", "toggle", "select", "color", "text"}, c.Type)
 	okOpt := len(c.Options) <= MaxWebPreviewTweakLimit && (c.Type != "select" || len(c.Options) > 0)
-	v := noSSHV.
-		ok(isDisp(c.Key, 64) && isOptDisp(c.Label, 128) && okTyp && okOpt && isWebTweakVal(c.Value), "bad tweak control").
-		ok(isWebFinite(c.Min) && isWebFinite(c.Max) && isFinitePos(c.Step), "bad tweak bounds")
+	var v viewCheck
+	v.ok(manifestcheck.IsValidDisplayText(c.Key, 1, 64) && manifestcheck.IsOptDisplayText(c.Label, 128) && okTyp && okOpt && isWebTweakVal(c.Value), "bad tweak control")
+	v.ok(isWebFinite(c.Min) && isWebFinite(c.Max) && manifestcheck.IsFiniteNonNegFloat64(c.Step), "bad tweak bounds")
 	for _, o := range c.Options {
-		v = v.ok(isDisp(o.Label, 128) && isDisp(o.Value, 128), "bad tweak option")
+		v.ok(manifestcheck.IsValidDisplayText(o.Label, 1, 128) && manifestcheck.IsValidDisplayText(o.Value, 1, 128), "bad tweak option")
 	}
 	return v.err
 }
 
 // Validate 校验单个调参分组的标识、标题与最多 12 个控件边界。
 func (g PreviewTweakGroup) Validate() error {
-	v := noSSHV.ok(isOptDisp(g.ID, 64) && isOptDisp(g.Title, 128), "bad tweak group")
-	return checkSSHSlice(v, g.Controls, MaxWebPreviewTweakLimit).err
+	var v viewCheck
+	v.ok(manifestcheck.IsOptDisplayText(g.ID, 64) && manifestcheck.IsOptDisplayText(g.Title, 128), "bad tweak group")
+	checkViewSlice(&v, g.Controls, MaxWebPreviewTweakLimit)
+	return v.err
 }
 
 // Validate 校验完整调参定义满足 12×12×12 上限且全表控件键唯一。
 func (s PreviewTweakSchema) Validate() error {
-	v := checkSSHSlice(noSSHV, s.Groups, MaxWebPreviewTweakLimit)
+	var v viewCheck
+	checkViewSlice(&v, s.Groups, MaxWebPreviewTweakLimit)
 	seen := make(map[string]struct{}, len(s.Groups)*4)
 	for _, g := range s.Groups {
 		for _, c := range g.Controls {
 			_, dup := seen[c.Key]
-			v = v.ok(!dup, "duplicate tweak control key")
+			v.ok(!dup, "duplicate tweak control key")
 			seen[c.Key] = struct{}{}
 		}
 	}
@@ -429,19 +434,20 @@ func (s PreviewTweakSchema) Validate() error {
 
 // Validate 校验单条待注入状态变更摘要的快照 ID、状态 JSON 体积与版本号。
 func (c PreviewStateChangeView) Validate() error {
-	okMeta := IsValidWebPreviewSnapshotID(c.SnapshotID) && isOptDisp(c.Title, 256)
-	return sshOK(okMeta && isWebState(c.State, MaxWebPreviewStateBytes) && isSafeNonNeg(c.Version), "bad state change")
+	okMeta := IsValidWebPreviewSnapshotID(c.SnapshotID) && manifestcheck.IsOptDisplayText(c.Title, 256)
+	return viewOK(okMeta && isWebState(c.State, MaxWebPreviewStateBytes) && manifestcheck.IsSafeNonNegInt64(c.Version, MaxSafeInt), "bad state change")
 }
 
 // Validate 校验交互网页脱敏制品视图的快照 ID、状态 JSON、调参与媒体引用边界。
 func (a PreviewArtifactView) Validate() error {
 	okSrc := slices.Contains([]string{"", "html", "files", "path"}, a.SourceKind)
-	return noSSHV.
-		ok(IsValidWebPreviewSnapshotID(a.SnapshotID) && isOptID(a.SessionID) && isDisp(a.Title, 256) && okSrc, "bad artifact").
-		ok(a.Height >= 0 && a.Height <= 32767 && isWebStrList(a.LastCheckErrors, 64, 1024), "bad artifact errors").
-		ok(isWebState(a.State, MaxWebPreviewStateBytes) && isSafeNonNeg(a.StateVersion), "bad artifact state").
-		ok(isOptMedia(a.PosterMediaRef) && isSafeNonNeg(a.UpdatedAtUnix), "bad artifact meta").
-		sub(a.Tweak != nil, a.Tweak).err
+	var v viewCheck
+	v.ok(IsValidWebPreviewSnapshotID(a.SnapshotID) && isOptID(a.SessionID) && manifestcheck.IsValidDisplayText(a.Title, 1, 256) && okSrc, "bad artifact")
+	v.ok(a.Height >= 0 && a.Height <= 32767 && isWebStrList(a.LastCheckErrors, 64, 1024), "bad artifact errors")
+	v.ok(isWebState(a.State, MaxWebPreviewStateBytes) && manifestcheck.IsSafeNonNegInt64(a.StateVersion, MaxSafeInt), "bad artifact state")
+	v.ok(isOptMedia(a.PosterMediaRef) && manifestcheck.IsSafeNonNegInt64(a.UpdatedAtUnix, MaxSafeInt), "bad artifact meta")
+	v.sub(a.Tweak != nil, a.Tweak)
+	return v.err
 }
 
 // Validate 校验预览创建/预检请求来源互斥、HTML/虚拟文件大小与 16 KiB 状态边界。
@@ -459,22 +465,25 @@ func (r WebPreviewCreateRequest) Validate() error {
 	okSrc := src <= 1 && (src == 1 || r.SnapshotID != "")
 	okHTML := len(r.HTML) <= MaxWebPreviewHTMLBytes && utf8.ValidString(r.HTML) && !strings.ContainsRune(r.HTML, 0)
 	okPath := r.Path == "" || isWebLocalHTML(r.Path)
-	return noSSHV.
-		ok(isWebOptSnap(r.SnapshotID) && isOptID(r.SessionID) && isOptDisp(r.Title, 256) && okSrc, "bad create source").
-		ok(okHTML && isWebFiles(r.Files) && okPath, "bad create payload").
-		ok(r.Height >= 0 && r.Height <= 2400 && isWebState(r.State, MaxWebPreviewStateBytes), "bad create state").err
+	var v viewCheck
+	v.ok(isWebOptSnap(r.SnapshotID) && isOptID(r.SessionID) && manifestcheck.IsOptDisplayText(r.Title, 256) && okSrc, "bad create source")
+	v.ok(okHTML && isWebFiles(r.Files) && okPath, "bad create payload")
+	v.ok(r.Height >= 0 && r.Height <= 2400 && isWebState(r.State, MaxWebPreviewStateBytes), "bad create state")
+	return v.err
 }
 
 // Validate 校验预览创建/预检响应的制品、诊断错误列表与媒体截图引用。
 func (r WebPreviewCreateResponse) Validate() error {
 	okDiag := isWebStrList(r.Exceptions, 64, 1024) && isWebStrList(r.ConsoleErrors, 64, 1024)
-	return noSSHV.sub(true, r.Artifact).
-		ok(okDiag && isOptMedia(r.ScreenshotRef) && r.Width >= 0 && r.Width <= 16384, "bad create resp").err
+	var v viewCheck
+	v.sub(true, r.Artifact)
+	v.ok(okDiag && isOptMedia(r.ScreenshotRef) && r.Width >= 0 && r.Width <= 16384, "bad create resp")
+	return v.err
 }
 
 // Validate 校验预览获取请求的快照 ID 合法性。
 func (r WebPreviewGetRequest) Validate() error {
-	return sshOK(IsValidWebPreviewSnapshotID(r.SnapshotID), "bad snapshotId")
+	return viewOK(IsValidWebPreviewSnapshotID(r.SnapshotID), "bad snapshotId")
 }
 
 // Validate 校验预览列表分页请求的会话 ID 与分页参数。
@@ -491,26 +500,32 @@ func (r WebPreviewListResponse) Validate() error {
 func (r WebPreviewSetTweaksRequest) Validate() error {
 	okReq := IsValidWebPreviewSnapshotID(r.SnapshotID) && isWebTweakMap(r.Values) &&
 		isWebState(r.State, MaxWebPreviewStateBytes) && isOptText(r.SendText, MaxViewTextBytes)
-	return noSSHV.ok(okReq, "bad set_tweaks").sub(r.Schema != nil, r.Schema).err
+	var v viewCheck
+	v.ok(okReq, "bad set_tweaks")
+	v.sub(r.Schema != nil, r.Schema)
+	return v.err
 }
 
 // Validate 校验交互网页截图请求的快照 ID 与目标尺寸上限。
 func (r WebPreviewCaptureRequest) Validate() error {
-	return sshOK(IsValidWebPreviewSnapshotID(r.SnapshotID) && isWebDims(r.Width, r.Height), "bad capture")
+	return viewOK(IsValidWebPreviewSnapshotID(r.SnapshotID) && isWebDims(r.Width, r.Height), "bad capture")
 }
 
 // Validate 校验交互网页截图响应的快照 ID、media:// 引用与尺寸字节边界。
 func (r WebPreviewCaptureResponse) Validate() error {
-	okRef := IsValidWebPreviewSnapshotID(r.SnapshotID) && IsSafeMediaRef(r.MediaRef) && isOptDisp(r.MIME, 128)
-	return sshOK(okRef && isWebDims(r.Width, r.Height) && isSafeNonNeg(r.Bytes), "bad capture resp")
+	okRef := IsValidWebPreviewSnapshotID(r.SnapshotID) && IsSafeMediaRef(r.MediaRef) && manifestcheck.IsOptDisplayText(r.MIME, 128)
+	return viewOK(okRef && isWebDims(r.Width, r.Height) && manifestcheck.IsSafeNonNegInt64(r.Bytes, MaxSafeInt), "bad capture resp")
 }
 
 // Validate 校验取出脏状态请求的 sessionId 合法性。
-func (r WebPreviewDrainDirtyRequest) Validate() error { return sshID(r.SessionID) }
+func (r WebPreviewDrainDirtyRequest) Validate() error { return viewID(r.SessionID) }
 
 // Validate 校验取出脏状态响应的 sessionId 与变更列表。
 func (r WebPreviewDrainDirtyResponse) Validate() error {
-	return checkSSHSlice(noSSHV.ok(isRef(r.SessionID), "bad sessionId"), r.Changes, MaxViewListLimit).err
+	var v viewCheck
+	v.ok(manifestcheck.IsValidOpaqueRef(r.SessionID), "bad sessionId")
+	checkViewSlice(&v, r.Changes, MaxViewListLimit)
+	return v.err
 }
 
 // Validate 校验预览生命周期控制请求的快照 ID、操作枚举、MountSeq 与尺寸。
@@ -519,43 +534,48 @@ func (r WebPreviewControlRequest) Validate() error {
 		"activate", "deactivate", "move_to_panel", "return_from_panel",
 		"reload", "resize", "toggle_tweaks", "close",
 	}, r.Op)
-	okIDs := IsValidWebPreviewSnapshotID(r.SnapshotID) && isOptID(r.SurfaceID) && isSafeUint(r.MountSeq)
-	return sshOK(okIDs && okOp && isWebDims(r.Width, r.Height), "bad control")
+	okIDs := IsValidWebPreviewSnapshotID(r.SnapshotID) && isOptID(r.SurfaceID) && manifestcheck.IsSafeUint64(r.MountSeq, uint64(MaxSafeInt))
+	return viewOK(okIDs && okOp && isWebDims(r.Width, r.Height), "bad control")
 }
 
 // Validate 校验清理会话预览快照请求的 sessionId 合法性。
-func (r WebPreviewDeleteSessionRequest) Validate() error { return sshID(r.SessionID) }
+func (r WebPreviewDeleteSessionRequest) Validate() error { return viewID(r.SessionID) }
 
 // Validate 校验 web_surface 审批/墙提示视图的身份与文案边界。
 func (a WebSurfaceApprovalView) Validate() error {
 	okKind := slices.Contains([]string{"navigation", "eval", "local_file", "wall", "custom"}, a.Kind)
-	okText := isDisp(a.Title, 256) && isOptDisp(a.Summary, 512) && isOptDisp(a.Origin, MaxViewURLLen)
-	return sshOK(isRef(a.ApprovalID) && okKind && okText && isSafeNonNeg(a.CreatedAt), "bad approval")
+	okText := manifestcheck.IsValidDisplayText(a.Title, 1, 256) &&
+		manifestcheck.IsOptDisplayText(a.Summary, 512) && manifestcheck.IsOptDisplayText(a.Origin, MaxViewURLLen)
+	okMeta := manifestcheck.IsValidOpaqueRef(a.ApprovalID) && manifestcheck.IsSafeNonNegInt64(a.CreatedAt, MaxSafeInt)
+	return viewOK(okMeta && okKind && okText, "bad approval")
 }
 
 // Validate 校验 web_surface.state 请求的资源 ID、MountSeq 与分页边界。
 func (r WebSurfaceStateRequest) Validate() error {
-	return sshOK(isOptID(r.ResourceID) && isSafeUint(r.MountSeq) && isSSHPage(r.Offset, r.Limit), "bad surface state")
+	ok := isOptID(r.ResourceID) && manifestcheck.IsSafeUint64(r.MountSeq, uint64(MaxSafeInt)) && ValidateViewPage(r.Offset, r.Limit) == nil
+	return viewOK(ok, "bad surface state")
 }
 
 // Validate 校验 web_surface.state 汇总响应的全部嵌套脱敏子结构。
 func (r WebSurfaceStateResponse) Validate() error {
 	okMode := slices.Contains([]string{"preview", "browser", "generic"}, r.Mode)
-	v := noSSHV.
-		ok(okMode && isSafeUint(r.MountSeq) && isOptID(r.ActiveID) && isOptDisp(r.Notice, 256), "bad surface resp").
-		sub(r.AgentLock != nil, r.AgentLock).
-		sub(r.Inspect != nil, r.Inspect).
-		sub(r.Wall != nil, r.Wall)
-	v = checkSSHSlice(v, r.Artifacts, MaxViewListLimit)
-	v = checkSSHSlice(v, r.Tabs, MaxWebBrowserTabs)
-	return checkSSHSlice(v, r.Approvals, MaxViewListLimit).err
+	var v viewCheck
+	v.ok(okMode && manifestcheck.IsSafeUint64(r.MountSeq, uint64(MaxSafeInt)) && isOptID(r.ActiveID) && manifestcheck.IsOptDisplayText(r.Notice, 256), "bad surface resp")
+	v.sub(r.AgentLock != nil, r.AgentLock)
+	v.sub(r.Inspect != nil, r.Inspect)
+	v.sub(r.Wall != nil, r.Wall)
+	checkViewSlice(&v, r.Artifacts, MaxViewListLimit)
+	checkViewSlice(&v, r.Tabs, MaxWebBrowserTabs)
+	checkViewSlice(&v, r.Approvals, MaxViewListLimit)
+	return v.err
 }
 
 // Validate 校验 web_surface.action 请求的动作 ID、资源 ID、MountSeq 与参数边界。
 func (r WebSurfaceActionRequest) Validate() error {
-	okReq := isRef(r.ActionID) && isOptID(r.ResourceID) && isSafeUint(r.MountSeq) &&
+	okReq := manifestcheck.IsValidOpaqueRef(r.ActionID) && isOptID(r.ResourceID) &&
+		manifestcheck.IsSafeUint64(r.MountSeq, uint64(MaxSafeInt)) &&
 		isOptText(r.Text, MaxViewTextBytes) && isOptID(r.GestureToken)
-	v := viewCheck{err: sshOK(okReq, "bad surface action")}
+	v := viewCheck{err: viewOK(okReq, "bad surface action")}
 	v.meta(r.Params)
 	return v.err
 }
@@ -567,18 +587,20 @@ func (r WebSurfaceActionResponse) Validate() error {
 
 // Validate 校验 web_surface.sync_mount 请求的资源、窗口、MountSeq 与尺寸边界。
 func (r WebSurfaceSyncMountRequest) Validate() error {
-	okIDs := isOptID(r.ResourceID) && isSafeUint(r.MountSeq) && isOptID(r.WindowID)
-	return sshOK(okIDs && isWebDims(r.Width, r.Height), "bad sync mount")
+	okIDs := isOptID(r.ResourceID) && manifestcheck.IsSafeUint64(r.MountSeq, uint64(MaxSafeInt)) && isOptID(r.WindowID)
+	return viewOK(okIDs && isWebDims(r.Width, r.Height), "bad sync mount")
 }
 
 // Validate 校验 web_surface.sync_mount 响应的 MountSeq、资源 ID 与消息边界。
 func (r WebSurfaceSyncMountResponse) Validate() error {
-	return sshOK(isSafeUint(r.MountSeq) && isOptID(r.ResourceID) && isOptDisp(r.Message, 256), "bad sync resp")
+	ok := manifestcheck.IsSafeUint64(r.MountSeq, uint64(MaxSafeInt)) && isOptID(r.ResourceID) && manifestcheck.IsOptDisplayText(r.Message, 256)
+	return viewOK(ok, "bad sync resp")
 }
 
 // Validate 校验 web_surface.tweaks 请求的快照 ID、MountSeq 与参数值映射。
 func (r WebSurfaceTweaksRequest) Validate() error {
-	return sshOK(IsValidWebPreviewSnapshotID(r.ResourceID) && isSafeUint(r.MountSeq) && isWebTweakMap(r.Values), "bad surface tweaks")
+	ok := IsValidWebPreviewSnapshotID(r.ResourceID) && manifestcheck.IsSafeUint64(r.MountSeq, uint64(MaxSafeInt)) && isWebTweakMap(r.Values)
+	return viewOK(ok, "bad surface tweaks")
 }
 
 // Validate 校验 web_surface.navigate 请求的导航操作、目标地址与搜索词边界。
@@ -587,6 +609,6 @@ func (r WebSurfaceNavigateRequest) Validate() error {
 		"goto", "search", "back", "forward", "reload", "stop", "new_tab", "switch_tab", "close_tab",
 	}, r.Op)
 	okURL := (r.Op != "goto" && r.URL == "") || isWebURL(r.URL, true)
-	okQ := (r.Op != "search" && isOptDisp(r.Query, 1024)) || isDisp(r.Query, 1024)
-	return sshOK(isOptID(r.ResourceID) && isSafeUint(r.MountSeq) && okOp && okURL && okQ, "bad navigate")
+	okQ := (r.Op != "search" && manifestcheck.IsOptDisplayText(r.Query, 1024)) || manifestcheck.IsValidDisplayText(r.Query, 1, 1024)
+	return viewOK(isOptID(r.ResourceID) && manifestcheck.IsSafeUint64(r.MountSeq, uint64(MaxSafeInt)) && okOp && okURL && okQ, "bad navigate")
 }

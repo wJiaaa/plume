@@ -13,7 +13,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	viewsssh "plume/internal/app/pluginviews/ops/ssh"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state/kit"
 	opsssh "plume/internal/plugin/builtin/ops/ssh"
@@ -60,7 +59,13 @@ func (h *Host) TerminalFont(pluginID string) FontSpec {
 
 // BuildTerminalTheme 按 theme.Reader() 与连续 DarkMix 派生 16 色原生终端色板。
 func BuildTerminalTheme(r ui.Reader[theme.Palette]) *terminal.Theme {
-	c := viewsssh.BuildTerminalPaletteColors(r)
+	var cur theme.Palette
+	if r != nil {
+		cur = r.Peek()
+	} else {
+		cur = theme.Peek()
+	}
+	c := theme.ResolveTerminalColors(cur)
 	return &terminal.Theme{
 		Background: c.Background,
 		Foreground: c.Foreground,

@@ -47,6 +47,8 @@ func testBilingualResolver(lang *ui.Signal[string]) TextResolver {
 		TextDiffCommentSave:         "提交批注",
 		TextSend:                    "发送",
 		TextStop:                    "停止",
+		TextShowPassword:            "显示密码",
+		TextHidePassword:            "隐藏密码",
 	}
 	return func(key TextKey, arg string) string {
 		if lang.Get() == "zh-Hans" {
@@ -300,6 +302,61 @@ func TestShortcutControlFollowsTextResolverRegardlessOfASCIIPlaceholder(t *testi
 	if tt.HasText("按下快捷键…") || tt.HasText("点击录制快捷键") {
 		t.Fatalf("stale Chinese shortcut hints remained after locale switch, texts=%q", tt.Texts())
 	}
+
+	assertCleanReactive(t, tt)
+}
+
+func TestSecretInputPasswordRevealAndDynamicLocaleSwitch(t *testing.T) {
+	lang := ui.NewSignal("zh-Hans")
+	st := NewState(nil)
+	st.SetTextResolver(testBilingualResolver(lang))
+
+	surf := Surface{
+		Owner: "com.acme.secret", OwnerName: "SecretDemo", Generation: "g1",
+		SurfaceID: "secret-settings", Revision: 1,
+		Document: uischema.Document{
+			SchemaVersion: uischema.SchemaVersion,
+			Slot:          uischema.SlotNativeSettings,
+			ID:            "secret_doc",
+			Title:         "Credentials",
+			Nodes: []uischema.Node{
+				{Kind: uischema.NodeInput, ID: "api_key", Label: "API Key", Value: "sk-demo-1234", Secret: true},
+				{Kind: uischema.NodeInput, ID: "plain_note", Label: "Note", Value: "hello"},
+			},
+		},
+	}
+	st.SetSurfaces([]Surface{surf})
+
+	tt := ui.NewTester(func() {
+		p := testPalette(false)
+		theme.With(p, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(p.Shell)).Children(func() {
+				st.BuildNativeSettings("com.acme.secret")
+			})
+		})
+	}, 720, 420)
+	defer tt.Close()
+	tt.Frame()
+
+	// 初始为掩码态，眼睛按钮可见且遵循中文解析器。
+	if err := tt.Click("显示密码"); err != nil {
+		t.Fatalf("click show-password button failed: %v", err)
+	}
+	tt.Frame()
+
+	// 切至明文态后，无重建实时切换语言信号，按钮标签须同步切换为英文 Hide password。
+	lang.Set("en")
+	tt.Frame()
+	if err := tt.Click("Hide password"); err != nil {
+		t.Fatalf("click hide-password button after locale switch failed: %v", err)
+	}
+	tt.Frame()
+
+	// 再次点回掩码态，应出现英文 Show password 按钮。
+	if err := tt.Click("Show password"); err != nil {
+		t.Fatalf("expected Show password button after masking again: %v", err)
+	}
+	tt.Frame()
 
 	assertCleanReactive(t, tt)
 }
