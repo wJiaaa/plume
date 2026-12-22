@@ -8,12 +8,10 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
-	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/capimpl"
@@ -418,97 +416,6 @@ func newCollabQueueID() string {
 	return "pq-" + hex.EncodeToString(b[:])
 }
 
-func applyTaskUpdate(rec *delivery.TaskRecord, req pluginapi.SubsessionUpdateTaskRequest, nowMs int64) {
-	if pid := strings.TrimSpace(req.ParentSessionID); pid != "" {
-		rec.ParentSessionID = pid
-	}
-	if cid := strings.TrimSpace(req.ChildSessionID); cid != "" {
-		rec.ChildSessionID = cid
-	}
-	if req.State != "" {
-		rec.State = delivery.TaskState(req.State)
-		if rec.State == delivery.TaskRunning && rec.StartedAt == 0 {
-			rec.StartedAt = nowMs
-		}
-		if rec.State.IsTerminal() && rec.FinishedAt == 0 {
-			rec.FinishedAt = nowMs
-		}
-	}
-	if r := strings.TrimSpace(req.StopReason); r != "" {
-		rec.StopReason = r
-	}
-	if req.Error != nil {
-		rec.Error = *req.Error
-	}
-	if req.ResultText != nil {
-		rec.ResultText = *req.ResultText
-	}
-	if len(req.Yielded) > 0 {
-		rec.Yielded = slices.Clone(req.Yielded)
-	}
-	if req.YieldWarnings != nil {
-		rec.YieldWarnings = slices.Clone(req.YieldWarnings)
-	}
-	if req.Resumable != nil {
-		rec.Resumable = *req.Resumable
-	}
-	if req.Reported != nil {
-		v := *req.Reported
-		rec.Reported = &v
-	}
-	if req.ResumedCount != nil {
-		rec.ResumedCount = *req.ResumedCount
-	}
-	if req.CurrentActivity != nil {
-		rec.CurrentActivity = *req.CurrentActivity
-	}
-	if req.ToolCallCount != nil {
-		rec.ToolCallCount = *req.ToolCallCount
-	}
-	if req.ActivityLog != nil {
-		rec.ActivityLog = slices.Clone(req.ActivityLog)
-	}
-	if len(req.AppendActivity) > 0 {
-		rec.ActivityLog = append(rec.ActivityLog, req.AppendActivity...)
-	}
-}
-
-func taskRecordToSnapshot(r delivery.TaskRecord) pluginapi.CollabTaskSnapshot {
-	cp := r.Clone()
-	return pluginapi.CollabTaskSnapshot{
-		ID: cp.ID, ParentSessionID: cp.ParentSessionID, ChildSessionID: cp.ChildSessionID,
-		ToolCallID: cp.ToolCallID, Owner: cp.Owner, Origin: pluginapi.CollabTaskOrigin(cp.Origin),
-		Agent: cp.Agent, Description: cp.Description, Prompt: cp.Prompt, CWD: cp.CWD,
-		Model: cp.Model, Thinking: cp.Thinking, PinModel: cp.PinModel, State: pluginapi.CollabTaskState(cp.State),
-		StopReason: cp.StopReason, Error: cp.Error, ResultText: cp.ResultText, Yielded: cp.Yielded,
-		YieldWarnings: cp.YieldWarnings, Resumable: cp.Resumable, Reported: cp.Reported,
-		ResumedCount: cp.ResumedCount, Provider: cp.Provider, NativeID: cp.NativeID,
-		NativeTurnID: cp.NativeTurnID, CurrentActivity: cp.CurrentActivity, ToolCallCount: cp.ToolCallCount,
-		ActivityLog: cp.ActivityLog, CreatedAt: cp.CreatedAt, StartedAt: cp.StartedAt,
-		UpdatedAt: cp.UpdatedAt, FinishedAt: cp.FinishedAt,
-	}
-}
-
-func snapshotToTaskRecord(s pluginapi.CollabTaskSnapshot) delivery.TaskRecord {
-	var rep *bool
-	if s.Reported != nil {
-		v := *s.Reported
-		rep = &v
-	}
-	return delivery.TaskRecord{
-		ID: s.ID, ParentSessionID: s.ParentSessionID, ChildSessionID: s.ChildSessionID,
-		ToolCallID: s.ToolCallID, Owner: s.Owner, Origin: delivery.TaskOrigin(s.Origin),
-		Agent: s.Agent, Description: s.Description, Prompt: s.Prompt, CWD: s.CWD,
-		Model: s.Model, Thinking: s.Thinking, PinModel: s.PinModel, State: delivery.TaskState(s.State),
-		StopReason: s.StopReason, Error: s.Error, ResultText: s.ResultText,
-		Yielded: slices.Clone(s.Yielded), YieldWarnings: slices.Clone(s.YieldWarnings),
-		Resumable: s.Resumable, Reported: rep, ResumedCount: s.ResumedCount, Provider: s.Provider,
-		NativeID: s.NativeID, NativeTurnID: s.NativeTurnID, CurrentActivity: s.CurrentActivity,
-		ToolCallCount: s.ToolCallCount, ActivityLog: slices.Clone(s.ActivityLog),
-		CreatedAt: s.CreatedAt, StartedAt: s.StartedAt, UpdatedAt: s.UpdatedAt, FinishedAt: s.FinishedAt,
-	}
-}
-
 func obsCanReceive(pluginID string, sub obsSubscriber, owner string) bool {
 	if sub.scope == pluginapi.StewardObserveAll {
 		return true
@@ -602,15 +509,4 @@ func (h *sessionHandler) enforceOwnedWrite(ctx context.Context, req capgate.Requ
 		return err
 	}
 	return requireOwnedSessionByStore(ctx, h.deps.Store, req.Caller, sid)
-}
-
-func recordChildStopError(errs map[string]string, sessionID string, err error) map[string]string {
-	if err == nil {
-		return errs
-	}
-	if errs == nil {
-		errs = map[string]string{}
-	}
-	errs[sessionID] = err.Error()
-	return errs
 }

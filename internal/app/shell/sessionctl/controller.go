@@ -5,6 +5,7 @@ package sessionctl
 
 import (
 	"context"
+	"sync"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
@@ -80,6 +81,9 @@ type Controller struct {
 	worktreeArchiveGen    map[string]uint64
 	worktreeArchiveCancel map[string]context.CancelFunc
 	worktreeSessionTail   map[string]chan struct{}
+
+	// 跨协程历史水合完成门（string sessionID -> *sessionLoadGate），供后台协作入口无锁等待 ShowSession 读盘完成。
+	loadGates sync.Map
 }
 
 // New 构造会话控制器。

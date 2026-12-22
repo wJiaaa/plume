@@ -17,6 +17,7 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/display"
 	"plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/theme"
@@ -218,7 +219,7 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 	vpTick := ui.NewSignal[uint64](0)
 	quoteTick := ui.NewSignal[uint64](0)
 	bumpWindow := func() { vpTick.Set(vpTick.Peek() + 1) }
-	hoveredTurn := ui.NewSignal(-1)
+	hoveredTurn := newTurnHoverTracker()
 	lastReplyRevealed := ui.NewSignal(true)
 	focusedFrom := ui.NewSignal("assistant")
 	focusedRowRect := ui.NewSignal(ui.Rect{})
@@ -313,8 +314,11 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 		a.watchDomains(kit.DomainLayout, kit.DomainPanel)
 		_ = stageWSig.Get()
 		w := a.paneInitialWidth(cp, 0)
-		if w <= 0 {
-			w = listW.Get()
+		if isChild || w <= 0 {
+			// 子窗格无主舞台滑行冻结，以列表实测宽为第一事实源，防止被未同步的旧 StageW 锁死。
+			if lw := listW.Get(); lw > 0 {
+				w = lw
+			}
 		}
 		pl, pr, bw := kit.ComputeTranscriptColumnMetrics(w, safeDockWidth(readDockW), maxWMemo.Get(), isChild)
 		return transcriptColMetrics{padLeft: pl, padRight: pr, bubbleMaxW: bw}
@@ -473,7 +477,8 @@ func (a *view) buildTranscriptForWithDock(view *state.SessionView, cp *pane.Chat
 			readContentBelow := contentTracker.bind(vp, listEl, scrollSt, snapMemo, listItemsMemo, readBottomPad)
 			buildTranscriptEdgeFades(paneScopedKey(cp, "transcript"), vp, listEl, scrollSt, readContentBelow, floatingComposer, dockHSig)
 			a.buildSelectionQuoteHostFor(view, cp, selectHost, listEl, scrollSt, focusedRowRect, focusedFrom, quoteTick, chips.text, pal)
-			a.buildQuestionNavFor(view, cp, snapMemo.Get, listW.Get, scrollSt, bumpWindow,
+			a.buildQuestionNavFor(view, cp, snapMemo.Get,
+				func() float32 { return max(float32(0), listW.Get()-safeDockWidth(readDockW)) }, maxWMemo.Get, scrollSt, bumpWindow,
 				func() float32 { return transcriptScrollbarBottomInset(floatingComposer, dockHSig.Get()) + 2 })
 			bottom := floatingDockBottom(floatingComposer, dockHSig, 12, 16)
 			a.buildBackToLatestButton(cp, vp, listEl, readContentBelow, snapMemo.Get, bumpWindow, readRed, readMsgs, pal, readDockW, bottom)
@@ -582,20 +587,32 @@ func (a *view) renderTranscriptRow(rc *transcriptRowCtx, it state.TranscriptItem
 		} else if it.Msg != nil && it.ReplyChunkIdx == 0 && it.Msg.Delivery != nil {
 			a.buildDeliveryMessageFor(view, cp, it.Msg, ui.Untrack(readBubbleW))
 		} else if it.ReplyDoc != nil {
-			turn := it.Turn
-			a.buildReplyChunkSegmentFor(view, cp, mdOpts, it.Msg, it.ReplyDoc, it.ReplyChunkIdx, rowKey, readSnap, func() bool { return readHoveredTurn() == turn })
+			a.buildReplyChunkSegmentFor(view, cp, it.Msg, it.ReplyDoc, it.ReplyChunkIdx)
 		} else {
 			handoff := rc.consumeReplyHandoff(it.Msg, rowKey)
 			onReveal := makeReplyRevealCallback(readSnap, rowKey, it.Msg, lastReplyRevealed)
-			a.buildReplySegmentWithHandoffFor(view, cp, mdOpts, it.Msg, 0, false, false, nil, false, readSnap, readFollow, onReveal, handoff)
+			a.buildReplySegmentWithHandoffFor(view, cp, mdOpts, it.Msg, readFollow, onReveal, handoff)
 		}
 	case state.ItemFooter:
 		if !isChildSuppressedReply(view, cp, it.Msg) {
 			turn, footerHovered := it.Turn, ui.NewSignal(false)
 			footer := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("footer-wrap-%d", it.Msg.Id))).Style(s.Width(s.Fill)).OnHover(footerHovered.Set)
+			type footerRenderKey struct {
+				rev bool
+				act replyActionSig
+			}
 			footer.Children(func() {
-				ui.DynamicOn(func() replyActionSig { return replyActionSigOf(snapReplyMeta(readSnap(), rowKey)) }, func(_ replyActionSig) {
-					rm := ui.Untrack(func() replyRowMeta { return snapReplyMeta(readSnap(), rowKey) })
+				ui.DynamicOn(func() footerRenderKey {
+					rm := snapFooterMeta(readSnap(), rowKey)
+					rev := !rm.isLastRound || lastReplyRevealed == nil || lastReplyRevealed.Get()
+					return footerRenderKey{rev: rev, act: replyActionSigOf(rm)}
+				}, func(fk footerRenderKey) {
+					if !fk.rev {
+						// 因为末轮正文流式淡入期间需维持 30dp 占槽与运行尾槽精确等高防上下跳动，所以先占位再切换真实操作栏。
+						ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("actions-slot-%d", it.Msg.Id))).Style(s.Height(action.ActionRowHeight))
+						return
+					}
+					rm := ui.Untrack(func() footerRowMeta { return snapFooterMeta(readSnap(), rowKey) })
 					a.buildReplyActionsFor(view, cp, it.Msg, footer, footerHovered.Get, rm.userSeq, rm.isLastRound, func() bool { return readHoveredTurn() == turn }, rm.stats, rm.running)
 				})
 			})

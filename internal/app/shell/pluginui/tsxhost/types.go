@@ -18,6 +18,9 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
+
+	"plume/internal/app/shell/pluginui/tsxhost/embedded"
+	"plume/internal/app/shell/pluginui/tsxhost/media"
 )
 
 const (
@@ -25,6 +28,10 @@ const (
 	DefaultMemoryLimitBytes int64 = 32 * 1024 * 1024
 	// MaxStagedTSXTotalBytes 限制单次加载进内存只读 FS 的 TSX/TS 资产总大小（4 MiB）。
 	MaxStagedTSXTotalBytes int64 = 4 * 1024 * 1024
+	// MaxActiveTSXSurfaces 限制单个宿主控制器内同时存活的外部 TSX 表面实例数上限，防止失控插件无限挂载耗尽内存。
+	MaxActiveTSXSurfaces = 64
+	// MaxClipboardCopyBytes 限制 PlumeHost.copyText 单次写入系统剪贴板的 UTF-8 字节上限（1 MiB）。
+	MaxClipboardCopyBytes = 1 << 20
 )
 
 // ErrOriginBlocked 表示当前插件来源不在试点期允许加载 presentation="tsx" 的信任轨道内。
@@ -48,30 +55,72 @@ type ModalStyle struct {
 	BackdropStyle string  `json:"backdropStyle,omitempty"`
 }
 
-// FileImportResult 表示宿主受控图片导入完成后的不透明结果（仅暴露宿主签发的 ImageRef 与基本文件名，绝不暴露本地绝对路径）。
-type FileImportResult struct {
-	Status   string `json:"status"`
-	ImageRef string `json:"imageRef,omitempty"`
-	FileName string `json:"fileName,omitempty"`
-	Error    string `json:"error,omitempty"`
-}
+// FileImportResult 表示宿主受控图片导入完成后的不透明结果（重导出 media.FileImportResult 以维持对外单一事实源）。
+type FileImportResult = media.FileImportResult
+
+// PathPickOptions 描述外部 TSX 视图经宿主系统对话框请求选择本地常规文件或目录的参数。
+type PathPickOptions = media.PathPickOptions
+
+// PathPickResult 表示宿主完成本地文件/目录选择或拖放核验后的结果集合。
+type PathPickResult = media.PathPickResult
+
+// ChatPaneOptions 描述外部 TSX 视图嵌入受控专属会话聊天窗格（PlumeChatPane）的配置参数。
+type ChatPaneOptions = embedded.ChatPaneOptions
+
+// TerminalThemePayload 描述外部 TSX 插件可选传入 <PlumeTerminal> 的自定义终端配色 JSON 载荷。
+type TerminalThemePayload = embedded.TerminalThemePayload
+
+// ResolveRequestFunc 封装 request_card 槽位提交用户裁决时回调宿主的签名。
+type ResolveRequestFunc func(
+	ctx context.Context,
+	pluginID, instanceGeneration, surfaceID string,
+	mountSeq uint64,
+	boundReqID, reqID, decision string,
+	payload json.RawMessage,
+) (json.RawMessage, error)
+
+// OpenURLFunc 封装外部 TSX 视图经宿主受控通道打开安全 http/https 链接的回调签名；
+// forceExternal 为 false 时允许优先路由至内置浏览器 link_opener，为 true 时直达系统外链打开器。
+type OpenURLFunc func(
+	ctx context.Context,
+	pluginID, instanceGeneration, surfaceID string,
+	mountSeq uint64,
+	rawURL, sessionID string,
+	forceExternal bool,
+) error
 
 // Host 封装 tsxhost 依赖的最小宿主窄回调集合（主 UI 线程装配，零互斥锁、零反向依赖）。
 type Host struct {
-	StagedUIAssets      func(pluginID string) (dir, generation string, assets []pluginapi.AssetDigest, ok bool)
-	AllocateMountSeq    func() uint64
-	MountUI             func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error)
-	UnmountUI           func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error
-	InvokeUIRPC         func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error)
-	IssueGesture        func(pluginID, instanceGeneration, surfaceID, actionID, targetID string) string
-	CloseModal          func(pluginID, slotID string)
-	ImportImage         func(pluginID, generation, surfaceID string, droppedPaths []string, deliver func(FileImportResult))
-	ResolveImageRef     func(pluginID, imageRef string) (*ui.Bitmap, bool)
-	ImageReadyRev       func() uint64
-	OnModalStyleChanged func(surfaceID string)
-	Notify              func(pluginID, message, tone string)
-	Locale              func() string
-	OnError             func(pluginID string, err error)
+	StagedUIAssets        func(pluginID string) (dir, generation string, assets []pluginapi.AssetDigest, ok bool)
+	AllocateMountSeq      func() uint64
+	MountUI               func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error)
+	UnmountUI             func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error
+	InvokeUIRPC           func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error)
+	IssueGesture          func(pluginID, instanceGeneration, surfaceID, actionID, targetID string) string
+	IssueTSXGesture       func(pluginID, instanceGeneration, surfaceID string, mountSeq uint64, actionID, targetID string) (string, error)
+	ClearSurfaceGestures  func(surfaceID string)
+	SetSurfaceOverlayOpen func(surfaceID string, open bool)
+	ResolveRequest        ResolveRequestFunc
+	OpenURL               OpenURLFunc
+	CloseModal            func(pluginID, slotID string)
+	ImportImage           func(pluginID, generation, surfaceID string, droppedPaths []string, deliver func(FileImportResult))
+	ResolveImageRef       func(pluginID, imageRef string) (*ui.Bitmap, bool)
+	ImageReadyRev         func() uint64
+	CopyText              func(ctx context.Context, pluginID, text string) error
+	PickPaths             func(pluginID, generation, surfaceID string, opts PathPickOptions, deliver func(PathPickResult))
+	AuthorizeDroppedFiles func(pluginID, generation, surfaceID string, paths []string, deliver func(PathPickResult))
+	BuildChatPane         func(pluginID, surfaceID string, opts ChatPaneOptions)
+	SendChatPanePrompt    func(pluginID, surfaceID, scopeKey, text string) bool
+	ReleaseChatPane       func(pluginID, surfaceID string)
+	BuildTerminal         func(pluginID, surfaceID, streamID string, fontSize float32)
+	SetTerminalFont       func(pluginID, streamID string, fontSize float32)
+	SetTerminalTheme      func(pluginID, streamID, themeJSON string)
+	CaptureTerminalTail   func(pluginID, streamID string, maxLines int) (string, error)
+	OnModalStyleChanged   func(surfaceID string)
+	Notify                func(pluginID, message, tone string)
+	Locale                func() string
+	OnConsole             func(pluginID, level, message string)
+	OnError               func(pluginID string, err error)
 }
 
 // MountSpec 描述一次外部插件 TSX 视图槽位的完整挂载参数。
@@ -99,6 +148,8 @@ type SurfaceInfo struct {
 	Slot       string `json:"slot"`
 	Locale     string `json:"locale"`
 	Generation string `json:"generation"`
+	SessionID  string `json:"sessionId,omitempty"`
+	Context    any    `json:"context,omitempty"`
 }
 
 // stagedMemFS 实现只读内存 fs.FS，仅包含清单 uiAssets 白名单内经 SHA-256 校验暂存的文件。
@@ -165,7 +216,7 @@ func buildStagedTSXFS(stagedUIDir string, assets []pluginapi.AssetDigest, entry 
 			continue
 		}
 		rel := strings.TrimPrefix(p, "ui/")
-		if rel == "" || !fs.ValidPath(rel) {
+		if rel == "" || !fs.ValidPath(rel) || !isTSXModuleAsset(rel) {
 			continue
 		}
 		full := filepath.Clean(filepath.Join(cleanRoot, filepath.FromSlash(rel)))
@@ -204,6 +255,9 @@ func buildStagedTSXFS(stagedUIDir string, assets []pluginapi.AssetDigest, entry 
 		total += int64(len(raw))
 		if total > MaxStagedTSXTotalBytes {
 			return nil, "", fmt.Errorf("staged tsx assets exceed %d bytes limit", MaxStagedTSXTotalBytes)
+		}
+		if verr := validateTSXModuleSource(rel, raw); verr != nil {
+			return nil, "", verr
 		}
 		files[rel] = raw
 	}

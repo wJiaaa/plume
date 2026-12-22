@@ -152,6 +152,10 @@ func (a *app) buildTopTitleContent(palRes ui.Reader[theme.Palette], tk topTitleK
 		return
 	}
 	ui.Spacer()
+	// 新对话空白页没有会话标题时仍挂载 session_toolbar：插件可发布 SessionID="" 的全局顶栏控件（如模式下拉框）。
+	if a.extUI != nil && a.MainWindow().ActivePluginRailPage == "" {
+		a.extUI.BuildSessionToolbar(a.CurrentID)
+	}
 	sidebarrail.BuildTopRightMetersInline(&a.App, &a.sidebar.rail, stageW, false)
 }
 

@@ -120,6 +120,11 @@ func (t *externalTool) TopLevelOnly() bool {
 	return t.def.TopLevelOnly
 }
 
+// SessionScope 透传清单声明的会话可见作用域（"" 或 "plugin_owned"）。
+func (t *externalTool) SessionScope() string {
+	return strings.TrimSpace(t.def.SessionScope)
+}
+
 // Execute 执行外部插件工具：依次执行移除拦截、只读模式守卫、CallContext 绑定、进度流转发与富结果映射。
 func (t *externalTool) Execute(ctx context.Context, tc *agent.ToolContext, input json.RawMessage) agent.ToolOutput {
 	if t.isRemoved() {
@@ -151,6 +156,9 @@ func (t *externalTool) Execute(ctx context.Context, tc *agent.ToolContext, input
 	callID := resolveCallID(tc)
 	if t.binder != nil {
 		t.binder.BindCall(callID, t.pluginID, "", 0, tc)
+		if tb, ok := t.binder.(interface{ BindCallTool(string, string) }); ok {
+			tb.BindCallTool(callID, t.qualifiedName)
+		}
 		defer t.binder.UnbindCall(callID)
 	}
 

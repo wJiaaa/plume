@@ -176,14 +176,14 @@ func TestDeclarativeLargeSurfaceWidgetsZeroRPCLocalAndStructuredActions(t *testi
 	if len(actions) != 1 {
 		t.Fatalf("local tab switch must trigger 0 additional RPCs, got %d", len(actions))
 	}
-	for _, want := range []string{"hello.go", "1 个文件", "app.go", "发送指令"} {
+	for _, want := range []string{"hello.go", "1 files", "app.go", "发送指令"} {
 		if !tt.HasText(want) {
 			t.Fatalf("expected %q in review tab, got texts=%v", want, tt.Texts())
 		}
 	}
 
 	// 5. 本地零 RPC 切换 Diff 分栏模式与文件折叠：0 新增 RPC。
-	if err := tt.Click("分栏"); err != nil {
+	if err := tt.Click("Split"); err != nil {
 		t.Fatalf("click split mode failed: %v", err)
 	}
 	tt.Frame()
@@ -199,12 +199,12 @@ func TestDeclarativeLargeSurfaceWidgetsZeroRPCLocalAndStructuredActions(t *testi
 		t.Fatalf("diff split/collapse toggles must trigger 0 RPCs, got %d", len(actions))
 	}
 
-	// 6. Diff 行级批注提交：打开本地批注框、键入并点击「提交批注」，仅提交时触发 1 次结构化 RPC。
-	if err := tt.Click("批注"); err != nil {
+	// 6. Diff 行级批注提交：打开本地批注框、键入并点击提交按钮，仅提交时触发 1 次结构化 RPC。
+	if err := tt.Click("Annotate"); err != nil {
 		t.Fatalf("click diff note button failed: %v", err)
 	}
 	tt.Frame()
-	if err := tt.Click("输入行级批注..."); err != nil {
+	if err := tt.Click("Enter line comment…"); err != nil {
 		t.Fatalf("focus diff note input failed: %v", err)
 	}
 	tt.Type("请补充边界检查")
@@ -212,7 +212,7 @@ func TestDeclarativeLargeSurfaceWidgetsZeroRPCLocalAndStructuredActions(t *testi
 	if len(actions) != 1 {
 		t.Fatalf("typing diff comment draft must trigger 0 RPCs, got %d", len(actions))
 	}
-	if err := tt.Click("提交批注"); err != nil {
+	if err := tt.Click("Submit comment"); err != nil {
 		t.Fatalf("submit diff comment failed: %v", err)
 	}
 	tt.Frame()

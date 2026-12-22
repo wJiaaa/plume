@@ -294,12 +294,6 @@ func (s *Server) handleToolsCall(w http.ResponseWriter, r *http.Request, rc requ
 	execCtx, execCancel := deriveTurnExecContext(r.Context(), rc.active.turnCtx)
 	defer execCancel()
 
-	if rc.onTurnActivity != nil {
-		if release := rc.onTurnActivity(rc.active.pluginID, rc.active.turnID); release != nil {
-			defer release()
-		}
-	}
-
 	wasPlanReadOnly := planSubmitAllowed && effectiveReadOnly
 	var out agent.ToolOutput
 	if rc.execFn != nil {

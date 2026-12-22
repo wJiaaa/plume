@@ -69,14 +69,20 @@ type View struct {
 }
 
 // NativeHost 是宿主给内置原生视图的通用能力：会话状态、嵌入会话的原生对话窗格、文本模型与模型菜单、
-// 全局权限和内置的动物头像。任何内置插件的原生视图都能用，宿主不为某个插件单独定制。
+// 全局权限与工作区通用能力。准入边界：仅具备跨插件复用价值（≥ 2 插件）的通用能力进入此结构，
+// 单插件专属资产与控件（如拍档动物头像）须留在各自视图包的 Deps 中由壳层单独注入。
 // 会话相关的能力只认渲染该视图的插件自己拥有的独立会话（归属这个插件、没有父会话、未归档）。
 // 全部在 UI 主线程调用；注明「响应式」的在响应式上下文里调用会随状态变化重算。字段为 nil 表示宿主不提供。
 type NativeHost struct {
+	// ── 会话状态与实时轨迹 ────────────────────────────────────────────────
 	// Session 读会话的状态快照；响应式。会话不归本插件所有或不在内存里时返回零值。
 	Session func(sessionID string) SessionInfo
 	// Live 读会话这一轮的实时回复；响应式，流式输出时随之重算。
 	Live func(sessionID string) SessionLive
+	// Trace 读会话这一轮的执行轨迹：自己的待办、进行中的那一步、正在调用的工具与上下文压缩；响应式，随执行推进重算。
+	Trace func(sessionID string) SessionTrace
+
+	// ── 原生渲染原语与对话窗格控件 ────────────────────────────────────────
 	// Chat 在当前容器内渲染会话的原生对话窗格，随所在节点卸载回收。
 	Chat func(spec ChatSpec)
 	// Models 列出可选的文本模型（不含生图模型），顺序与输入框的模型菜单一致；响应式。
@@ -85,22 +91,8 @@ type NativeHost struct {
 	DefaultModel func() string
 	// ModelMenu 渲染原生模型菜单：一个触发按钮加弹出的模型列表。
 	ModelMenu func(spec ModelMenuSpec)
-	// Permission 返回全局权限档位（ask / auto / full）；响应式。
-	Permission func() string
-	// FontSize 返回界面正文字号（px）；响应式，为空时按默认 14px。
-	FontSize func() float32
-	// AvatarKeys 按固定顺序列出内置的动物头像键。
-	AvatarKeys []string
-	// Avatar 返回头像位图，未知键返回 nil。
-	Avatar func(key string) *ui.Bitmap
-	// AvatarName 返回头像上动物的名字，随界面语言变化；未知键返回空串。
-	AvatarName func(key string) string
-	// PickFiles 打开系统的选择文件对话框（可多选），选好后在 UI 主线程回调绝对路径；取消时不回调。
-	PickFiles func(done func(paths []string))
 	// AttachmentStrip 按主对话输入框附件条的样子画一排待发送的本机文件：图片出缩略图、点开看大图，其他文件点开照主对话打开，悬停露出单独的移除钮。
 	AttachmentStrip func(spec AttachmentStripSpec)
-	// Trace 读会话这一轮的执行轨迹：自己的待办、进行中的那一步、正在调用的工具与上下文压缩；响应式，随执行推进重算。
-	Trace func(sessionID string) SessionTrace
 	// ListRow 画一行与主对话会话列表同款的侧栏行（底色、状态点、标题、时间、悬停「更多」与右键菜单）；数据与菜单由插件给。
 	ListRow func(spec ListRowSpec)
 	// Markdown 用主对话正文的同一套 Markdown 渲染一段正文：代码块、文件链接、表格与图片都和主对话一致。
@@ -113,18 +105,28 @@ type NativeHost struct {
 	TurnTools func(key, sessionID string, from, to int64)
 	// Attachments 按主对话用户气泡的附件样式渲染一组本机文件（绝对路径）：图片点开看大图，其它文件点开预览。
 	Attachments func(key string, paths []string)
+	// Requests 在当前容器里用主对话输入框上方的同一张卡，就地处理本插件会话里等用户的审批、提问与计划确认：
+	// 一次一条并标出还剩几条。挂载期间这些请求不再在主对话或页面底部重复出现，随所在节点卸载恢复。
+	Requests func(spec RequestsSpec)
+
+	// ── 工作区、项目与系统文件对话框 ──────────────────────────────────────
 	// Projects 列出 Plume 里的项目（名称与主目录），顺序与会话列表一致；响应式。
 	Projects func() []ProjectInfo
+	// PickFiles 打开系统的选择文件对话框（可多选），选好后在 UI 主线程回调绝对路径；取消时不回调。
+	PickFiles func(done func(paths []string))
 	// PickFolder 打开系统的选择文件夹对话框，选好后在 UI 主线程回调绝对路径；取消时不回调。
 	PickFolder func(done func(path string))
+
+	// ── 界面上下文与面板协同 ──────────────────────────────────────────────
+	// Permission 返回全局权限档位（ask / auto / full）；响应式。
+	Permission func() string
+	// FontSize 返回界面正文字号（px）；响应式，为空时按默认 14px。
+	FontSize func() float32
 	// PanelScope 声明本插件独立页显示时主对话右侧面板的作用域：文件、git 与预览以选中项目的目录为根，终端汇总列出的会话。
 	// 传零值表示不再借用面板。只对独立页生效；没声明的独立页不显示右侧面板。内容变了就再声明一次，宿主按 Key 认同一个作用域。
 	PanelScope func(scope PanelScope)
 	// OpenPanelTab 在右侧面板打开（或聚焦）本插件某个 panel 槽位的标签页，并展开面板。
 	OpenPanelTab func(spec PanelTabSpec)
-	// Requests 在当前容器里用主对话输入框上方的同一张卡，就地处理本插件会话里等用户的审批、提问与计划确认：
-	// 一次一条并标出还剩几条。挂载期间这些请求不再在主对话或页面底部重复出现，随所在节点卸载恢复。
-	Requests func(spec RequestsSpec)
 }
 
 // RequestsSpec 描述一组会话的待处理请求卡。

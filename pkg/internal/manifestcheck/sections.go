@@ -278,15 +278,19 @@ func checkUISlotNav(kind, id, navPlacement, defaultNavSlot, settingsNavGroup str
 }
 
 // CheckUISlotPageSidebar 校验单个 page_sidebar 槽位对 pageId 的绑定唯一性与非 page_sidebar 禁写约束。
-func CheckUISlotPageSidebar(kind, id, pageID, entry string, pages, bound map[string]struct{}) error {
+// 仅显式 presentation="tsx" 的 page_sidebar 允许携带 .tsx/.ts entry，其余形态严禁声明 entry。
+func CheckUISlotPageSidebar(kind, id, pageID, entry, presentation string, pages, bound map[string]struct{}) error {
 	if kind != "page_sidebar" {
 		if pageID != "" {
 			return fmt.Errorf("uiSlot %q (%s) must not declare pageId", id, kind)
 		}
 		return nil
 	}
-	if !IsValidTagName(pageID) || entry != "" {
-		return fmt.Errorf("uiSlot %q (page_sidebar) requires valid pageId and must not declare entry", id)
+	if !IsValidTagName(pageID) {
+		return fmt.Errorf("uiSlot %q (page_sidebar) requires valid pageId", id)
+	}
+	if entry != "" && presentation != "tsx" {
+		return fmt.Errorf("uiSlot %q (page_sidebar) must not declare entry without presentation=tsx", id)
 	}
 	if _, ok := pages[pageID]; !ok {
 		return fmt.Errorf("uiSlot %q (page_sidebar) references unknown pageId %q", id, pageID)

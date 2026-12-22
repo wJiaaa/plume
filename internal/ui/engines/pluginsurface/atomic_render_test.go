@@ -263,7 +263,7 @@ func TestSubDialogDismissBypassesRequiredValidation(t *testing.T) {
 	if len(actions) != 0 {
 		t.Fatalf("blank required field must block confirm submit, got %+v", actions)
 	}
-	if !tt.HasText("此项为必填") {
+	if !tt.HasText("This field is required") {
 		t.Fatalf("expected required validation hint, texts=%q", tt.Texts())
 	}
 

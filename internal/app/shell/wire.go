@@ -462,11 +462,19 @@ func (a *app) buildDesktopOverlaysHost() deskoverlays.Host {
 		},
 		SessionMetaHost: deskoverlays.SessionMetaHost{
 			AddProjectFromDialog: func() { sidebarproj.AddProjectFromDialog(s, &a.sidebar.projects) },
-			NewChatInProject:     func(pid string) { sidebarproj.NewChatInProject(s, &a.sidebar.projects, pid) },
-			OpenSideChatSession:  a.collab.OpenSideChatSession,
-			OpenSubagentTask:     a.collab.OpenSubagentTask,
-			SetSessionArchived:   func(id string, archived bool) { sidebarsess.SetSessionArchived(s, &a.sidebar.sessions, id, archived) },
-			SetSessionPinned:     func(id string, pinned bool) { sidebarsess.SetSessionPinned(s, &a.sidebar.sessions, id, pinned) },
+			HandoffToNewSession: func(sid string) {
+				turnhost.HandoffContextToNewSession(turnhost.ContextHandoffDeps{
+					App:              s,
+					SendToSession:    a.turns.SendToSession,
+					NewChatInProject: func(pid string) { sidebarproj.NewChatInProject(s, &a.sidebar.projects, pid) },
+					SpawnEnabled:     func() bool { return a.actions.IsPluginEnabled("plume.spawn-session") },
+				}, sid)
+			},
+			NewChatInProject:    func(pid string) { sidebarproj.NewChatInProject(s, &a.sidebar.projects, pid) },
+			OpenSideChatSession: a.collab.OpenSideChatSession,
+			OpenSubagentTask:    a.collab.OpenSubagentTask,
+			SetSessionArchived:  func(id string, archived bool) { sidebarsess.SetSessionArchived(s, &a.sidebar.sessions, id, archived) },
+			SetSessionPinned:    func(id string, pinned bool) { sidebarsess.SetSessionPinned(s, &a.sidebar.sessions, id, pinned) },
 		},
 		PanelNavigationHost: deskoverlays.PanelNavigationHost{
 			CollectStartPanePlugins: a.actions.CollectStartPanePlugins,

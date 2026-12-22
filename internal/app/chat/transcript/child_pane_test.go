@@ -127,17 +127,13 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	if sub := cp.Lookup("subagent-detail"); sub != nil {
 		compCardRect = sub.Composer.ComposerHandle.Bounds()
 	}
-	for _, want := range []string{"子智能体头部槽", "输入框上方协作槽", "请核查并发锁边界", "后续再补一轮压测"} {
+	for _, want := range []string{"子智能体头部槽", "输入框上方协作槽", "顺便看看边界用例", "总结：零竞态风险。", "后续再补一轮压测"} {
 		if !tester.HasText(want) {
 			t.Fatalf("340x640 浅色子窗格应渲染 %q，实际画面=%q", want, tester.Texts())
 		}
 	}
-	navInfo, ok := tester.AccessByRole(ui.RoleGroup, locales.In("zh-Hans").ChatQuestionNavLabel())
-	if !ok {
-		t.Fatal("多轮子会话窗格应渲染左侧 QuestionNav")
-	}
-	if math.Abs(float64(navInfo.Bounds.X)) > 1 {
-		t.Fatalf("340px 窄子会话下 QuestionNav 应贴左 X=0，实际 X=%.1f", navInfo.Bounds.X)
+	if navInfo, ok := tester.AccessByRole(ui.RoleGroup, locales.In("zh-Hans").ChatQuestionNavLabel()); ok {
+		t.Fatalf("340px 窄子会话（左留白 28px < 48px）下应自动隐藏 QuestionNav，实际渲染于 %+v", navInfo.Bounds)
 	}
 	if _, ok := tester.Find(locales.In("zh-Hans").ChatComposerLabel()); !ok {
 		t.Fatalf("非只读模式应渲染富文本输入框，实际画面=%q", tester.Texts())
@@ -163,7 +159,7 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	withAboveSlotSig.Set(false)
 	tester.Frame()
 	tester.Frame()
-	if !tester.HasText("子智能体头部槽") || !tester.HasText("请核查并发锁边界") {
+	if !tester.HasText("子智能体头部槽") || !tester.HasText("顺便看看边界用例") {
 		t.Fatalf("深色模式下子窗格渲染异常，画面=%q", tester.Texts())
 	}
 
@@ -186,7 +182,7 @@ func TestChildPaneLightDarkSlotsAndNoChromeAt340x640(t *testing.T) {
 	if _, ok := tester.Find(locales.In("zh-Hans").ChatComposerLabel()); ok {
 		t.Fatal("ReadOnly 模式不应渲染输入框")
 	}
-	if !tester.HasText("请核查并发锁边界") {
+	if !tester.HasText("顺便看看边界用例") {
 		t.Fatalf("ReadOnly 模式应继续展示消息正文，画面=%q", tester.Texts())
 	}
 	assertCleanReactive(t, tester)
@@ -682,4 +678,164 @@ func TestChildPaneSelectionQuotePopoutAndReadOnlyGuards(t *testing.T) {
 			assertCleanReactive(t, tt)
 		})
 	}
+}
+
+func TestChildPaneTriggersEnsureSessionLoadedWithoutEmptyFlash(t *testing.T) {
+	a := newWiringTestApp()
+	a.Prefs.ReduceMotion = "on"
+	const sid = "child-persisted-1"
+	a.Sessions = []session.Summary{{
+		ID:           sid,
+		Title:        "重启恢复子会话",
+		Owner:        "plume.side-chat",
+		MessageCount: 2,
+	}}
+
+	var loadedIDs []string
+	var emptyShown int
+	h := &Host{
+		EnsureSessionLoaded: func(id string) {
+			loadedIDs = append(loadedIDs, id)
+			a.Views[id] = &state.SessionView{
+				Id: id,
+				Messages: []*state.ChatMessage{
+					{Id: 1, Seq: 0, Mine: true, Text: "重启前的侧聊问题", Done: true},
+					{Id: 2, Seq: 1, Mine: false, Text: "重启前的侧聊回答", Done: true},
+				},
+			}
+			a.Signals.Notify(kit.DomainChat)
+		},
+	}
+	child := NewChildPane(h)
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 1)
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			child.Build(a, ChildPaneOptions{
+				PaneID:    "sidechat-persisted",
+				SessionID: sid,
+				Width:     360,
+				Height:    520,
+				EmptySlot: func() {
+					emptyShown++
+					ui.Text("EMPTY_FLASH_SENTINEL")
+				},
+			})
+		})
+	}, 360, 520)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+
+	tt.Frame()
+	tt.Frame()
+	if emptyShown != 0 {
+		t.Fatalf("有历史消息的子会话水合期间不应闪现 EmptySlot，emptyShown=%d", emptyShown)
+	}
+	if len(loadedIDs) != 1 || loadedIDs[0] != sid {
+		t.Fatalf("ChildPane 挂载未加载子会话应触发一次 EnsureSessionLoaded(%q)，got=%v", sid, loadedIDs)
+	}
+	if !tt.HasText("重启前的侧聊回答") {
+		t.Fatalf("水合完成后应渲染历史消息，画面=%q", tt.Texts())
+	}
+	tt.Frame()
+	if len(loadedIDs) != 1 {
+		t.Fatalf("已加载视图重绘不应重复触发 EnsureSessionLoaded，got=%v", loadedIDs)
+	}
+	assertCleanReactive(t, tt)
+}
+
+func TestChildPaneDynamicWidthSyncsStageWAndUserBubble(t *testing.T) {
+	a := newWiringTestApp()
+	a.Prefs.ReduceMotion = "on"
+	const sid = "child-dynamic-width"
+	// 构造与 SSH 运维助手一致的单行长标题 + 围栏代码块，验证动态拖宽时用户气泡同步放宽、无回缩跳变。
+	const longHeader = "SSH prod-gateway (root@203.0.113.10:2222, session_id=ssh-0123456789abcdef):"
+	msgText := longHeader + "\n\n```text\nLinux host 6.12.0-amd64 #1 SMP PREEMPT_DYNAMIC Debian 6.12 x86_64 GNU/Linux\nroot@host:~# ls -la /var/log/nginx/access.log\n```"
+	a.Sessions = []session.Summary{{ID: sid, Title: "SSH 运维助手", Owner: "com.plumeai.ssh"}}
+	a.Views[sid] = &state.SessionView{
+		Id: sid,
+		Messages: []*state.ChatMessage{
+			{Id: 1, Seq: 0, Mine: true, Text: msgText, Done: true},
+		},
+	}
+
+	child := NewChildPane(nil)
+	paneW := ui.NewSignal[float32](340)
+	pal := theme.Compute(false, s.RGB(59, 130, 246), 1)
+
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+				ui.Box().Style(s.Grow(1), s.Height(s.Fill))
+				ui.Column().Style(
+					s.Width(func() s.Length { return s.Px(paneW.Get()) }),
+					s.Height(s.Fill),
+					s.NoShrink(true),
+				).Children(func() {
+					child.Build(a, ChildPaneOptions{
+						PaneID:    "ssh-ops",
+						SessionID: sid,
+					})
+				})
+			})
+		})
+	}, 1280, 640)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+
+	measureBubbleW := func() float32 {
+		r, ok := tt.Find(longHeader)
+		if !ok {
+			t.Fatalf("未找到用户消息首行，画面=%q", tt.Texts())
+		}
+		return r.W
+	}
+
+	advanceFrames(tt, 4, 16*time.Millisecond)
+	cp := child.Lookup("ssh-ops")
+	if cp == nil {
+		t.Fatal("未找到 ssh-ops 子窗格实例")
+	}
+	w340 := measureBubbleW()
+	if math.Abs(float64(cp.StageW-340)) > 2 {
+		t.Fatalf("初始 340px 下 StageW 应为 340，got=%.1f", cp.StageW)
+	}
+
+	// 拖宽至 560px -> 572px（跨过 colW=520px 临界点）-> 720px，气泡宽度应严格单调增大。
+	paneW.Set(560)
+	advanceFrames(tt, 4, 16*time.Millisecond)
+	w560 := measureBubbleW()
+	if math.Abs(float64(cp.StageW-560)) > 2 {
+		t.Fatalf("拖宽至 560px 后 StageW 应同步更新为 560，got=%.1f", cp.StageW)
+	}
+	if w560 <= w340+80 {
+		t.Fatalf("拖宽至 560px 后用户气泡内容宽应明显放宽：w340=%.1f w560=%.1f", w340, w560)
+	}
+
+	paneW.Set(572)
+	advanceFrames(tt, 4, 16*time.Millisecond)
+	w572 := measureBubbleW()
+	if w572+1 < w560 {
+		t.Fatalf("拖宽跨过 568px 时用户气泡不应回缩：w560=%.1f w572=%.1f", w560, w572)
+	}
+
+	paneW.Set(720)
+	advanceFrames(tt, 4, 16*time.Millisecond)
+	w720 := measureBubbleW()
+	if math.Abs(float64(cp.StageW-720)) > 2 {
+		t.Fatalf("拖宽至 720px 后 StageW 应同步更新为 720，got=%.1f", cp.StageW)
+	}
+	if w720 < 430 {
+		t.Fatalf("720px 面板下长文本用户气泡内宽应放宽至接近 472px（外宽 504px），实际 got=%.1f (w340=%.1f)", w720, w340)
+	}
+
+	// 缩回 340px 后气泡应随之收窄回初始档位。
+	paneW.Set(340)
+	advanceFrames(tt, 4, 16*time.Millisecond)
+	wBack := measureBubbleW()
+	if math.Abs(float64(cp.StageW-340)) > 2 || wBack > 240 {
+		t.Fatalf("缩回 340px 后 StageW 与气泡宽度应同步回落：StageW=%.1f wBack=%.1f", cp.StageW, wBack)
+	}
+	assertCleanReactive(t, tt)
 }

@@ -79,12 +79,15 @@ func TestEngineModelsListAndValidation(t *testing.T) {
 	assertCode(t, err, pluginapi.CodeInvalidArgument)
 }
 
-func TestStartEngineTurnStreamingRenewalAndIdleTimeout(t *testing.T) {
+func TestStartEngineTurnStreamingSilentWaitAndCallerDeadline(t *testing.T) {
 	h := newMockPipeHarness(t, Callbacks{PluginID: "com.example.eng", Generation: "inst:1"})
-	h.tr.engineTurnIdleTimeout = 100 * time.Millisecond
+	// 设置极短的 toolIdleTimeout，验证外部引擎回合完全独立于短工具空闲预算，长静默等待不会被宿主误杀。
+	h.tr.toolIdleTimeout = 25 * time.Millisecond
 
 	turnCancelCh := make(chan pluginapi.EngineTurnCancelBody, 4)
 	genericCancelCh := make(chan string, 4)
+	silentStarted := make(chan struct{}, 1)
+	releaseSilent := make(chan struct{})
 
 	go func() {
 		for {
@@ -112,13 +115,11 @@ func TestStartEngineTurnStreamingRenewalAndIdleTimeout(t *testing.T) {
 			if derr != nil {
 				continue
 			}
-			if req.TurnID == "turn-stream-1" {
+			switch req.TurnID {
+			case "turn-stream-1":
 				go func(reqID string, r pluginapi.EngineTurnRequest) {
 					kinds := []string{"thinking", "text", "tool_start", "tool_done", "context_estimate"}
-					ticker := time.NewTicker(35 * time.Millisecond)
-					defer ticker.Stop()
 					for i, kind := range kinds {
-						<-ticker.C
 						// 混入一条 sessionId 不匹配的事件，验证不会被错误路由到当前回合。
 						if i == 1 {
 							wrongRaw, _ := json.Marshal(pluginapi.EngineTurnEvent{
@@ -154,6 +155,19 @@ func TestStartEngineTurnStreamingRenewalAndIdleTimeout(t *testing.T) {
 						OK: pluginapi.BoolPtr(true), Body: resBody,
 					})
 				}(env.ID, req)
+			case "turn-silent-ok":
+				go func(reqID string) {
+					silentStarted <- struct{}{}
+					<-releaseSilent
+					resBody, _ := json.Marshal(pluginapi.EngineTurnResult{
+						StopReason: "done",
+						Text:       "survived silent wait",
+					})
+					_ = h.writePluginFrame(pluginapi.Envelope{
+						V: pluginapi.ProtocolVersion, Kind: pluginapi.KindResponse, ID: reqID,
+						OK: pluginapi.BoolPtr(true), Body: resBody,
+					})
+				}(env.ID)
 			}
 		}
 	}()
@@ -173,7 +187,7 @@ func TestStartEngineTurnStreamingRenewalAndIdleTimeout(t *testing.T) {
 		evMu.Unlock()
 	})
 	if err != nil {
-		t.Fatalf("StartEngineTurn should succeed via turn_event renewal, got %v", err)
+		t.Fatalf("StartEngineTurn streaming failed: %v", err)
 	}
 	if res.StopReason != "done" || res.Text != "final answer" || res.OutputTokens != 42 {
 		t.Fatalf("unexpected EngineTurnResult: %+v", res)
@@ -186,24 +200,60 @@ func TestStartEngineTurnStreamingRenewalAndIdleTimeout(t *testing.T) {
 		t.Fatalf("received events = %q, want %q", gotEvents, wantEvents)
 	}
 
-	// 静默超时：不发送任何 engine.turn_event，应在 idle 超时后返回 deadline_exceeded 并自动下发双取消通知。
-	_, err = h.tr.StartEngineTurn(context.Background(), pluginapi.EngineTurnRequest{
-		TurnID:    "turn-hang-1",
+	// 零事件静默等待超过 4 倍 toolIdleTimeout：宿主传输层绝不得主动误杀。
+	type turnOut struct {
+		res pluginapi.EngineTurnResult
+		err error
+	}
+	silentOut := make(chan turnOut, 1)
+	go func() {
+		r, e := h.tr.StartEngineTurn(context.Background(), pluginapi.EngineTurnRequest{
+			TurnID:    "turn-silent-ok",
+			SessionID: "sess-1",
+			EngineID:  "demo-eng",
+			Text:      "long background command",
+		}, nil)
+		silentOut <- turnOut{res: r, err: e}
+	}()
+	select {
+	case <-silentStarted:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for turn-silent-ok start")
+	}
+	quietTimer := time.NewTimer(110 * time.Millisecond)
+	select {
+	case out := <-silentOut:
+		quietTimer.Stop()
+		t.Fatalf("silent engine turn must not be killed by host transport, got res=%+v err=%v", out.res, out.err)
+	case <-quietTimer.C:
+	}
+	close(releaseSilent)
+	select {
+	case out := <-silentOut:
+		if out.err != nil || out.res.Text != "survived silent wait" {
+			t.Fatalf("unexpected silent turn result: res=%+v err=%v", out.res, out.err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for turn-silent-ok completion")
+	}
+
+	// 调用方显式传入 context.WithTimeout（例如辅助动作限时）：到期后必须返回 CodeDeadlineExceeded 并下发双取消通知。
+	dlCtx, dlCancel := context.WithTimeout(context.Background(), 60*time.Millisecond)
+	defer dlCancel()
+	_, err = h.tr.StartEngineTurn(dlCtx, pluginapi.EngineTurnRequest{
+		TurnID:    "turn-caller-deadline",
 		SessionID: "sess-1",
 		EngineID:  "demo-eng",
-		Text:      "hang",
+		Text:      "bounded aux op",
 	}, nil)
-	perr := assertCode(t, err, pluginapi.CodeDeadlineExceeded)
-	if !strings.Contains(perr.Message, "idle timeout") {
-		t.Fatalf("expected idle timeout message, got %q", perr.Message)
-	}
+	assertCode(t, err, pluginapi.CodeDeadlineExceeded)
 	select {
 	case cb := <-turnCancelCh:
-		if cb.TurnID != "turn-hang-1" || cb.SessionID != "sess-1" {
+		if cb.TurnID != "turn-caller-deadline" || cb.SessionID != "sess-1" || cb.Reason != "deadline_exceeded" {
 			t.Fatalf("unexpected engine.turn_cancel body: %+v", cb)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for engine.turn_cancel after idle timeout")
+		t.Fatal("timed out waiting for engine.turn_cancel after caller deadline")
 	}
 	select {
 	case cid := <-genericCancelCh:
@@ -211,7 +261,7 @@ func TestStartEngineTurnStreamingRenewalAndIdleTimeout(t *testing.T) {
 			t.Fatalf("unexpected generic cancel requestId: %q", cid)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for generic cancel after idle timeout")
+		t.Fatal("timed out waiting for generic cancel after caller deadline")
 	}
 }
 
@@ -410,26 +460,30 @@ func TestEngineSteerCancelAndProcessStdioEvent(t *testing.T) {
 	}), pluginapi.CodeInvalidArgument)
 }
 
-func TestStartEngineTurnIdleTimerPausedDuringInFlightCapability(t *testing.T) {
+func TestStartEngineTurnInboundCapabilitySurvivesLongWaitAndCancelsWithTurn(t *testing.T) {
 	gate := capgate.NewGate(nil, capgate.QuotaConfig{MaxRequests: 60, Window: time.Second})
 	capStarted := make(chan pluginapi.Capability, 2)
 	capDone := make(chan pluginapi.Capability, 2)
-	delayedHandler := func(resp json.RawMessage) capgate.Handler {
-		return func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-			capStarted <- req.Capability
-			timer := time.NewTimer(180 * time.Millisecond)
-			defer timer.Stop()
-			select {
-			case <-timer.C:
-				capDone <- req.Capability
-				return resp, nil
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
+	capCanceled := make(chan pluginapi.Capability, 2)
+	releaseHuman := make(chan struct{})
+
+	gate.Register(pluginapi.CapHumanRequest, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+		capStarted <- req.Capability
+		select {
+		case <-releaseHuman:
+			capDone <- req.Capability
+			return json.RawMessage(`{"answered":true,"answer":"proceed"}`), nil
+		case <-ctx.Done():
+			capCanceled <- req.Capability
+			return nil, ctx.Err()
 		}
-	}
-	gate.Register(pluginapi.CapHumanRequest, delayedHandler(json.RawMessage(`{"answered":true,"answer":"proceed"}`)))
-	gate.Register(pluginapi.CapApprovalRequest, delayedHandler(json.RawMessage(`{"approved":true}`)))
+	})
+	gate.Register(pluginapi.CapApprovalRequest, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
+		capStarted <- req.Capability
+		<-ctx.Done()
+		capCanceled <- req.Capability
+		return nil, ctx.Err()
+	})
 
 	h := newMockPipeHarness(t, Callbacks{
 		PluginID:         "com.example.eng",
@@ -445,7 +499,7 @@ func TestStartEngineTurnIdleTimerPausedDuringInFlightCapability(t *testing.T) {
 			}
 		},
 	})
-	h.tr.engineTurnIdleTimeout = 60 * time.Millisecond
+	h.tr.toolIdleTimeout = 25 * time.Millisecond
 
 	capRespCh := make(chan pluginapi.Envelope, 4)
 	go func() {
@@ -470,7 +524,7 @@ func TestStartEngineTurnIdleTimerPausedDuringInFlightCapability(t *testing.T) {
 			capReqID := pluginapi.FormatRequestID('p', seq)
 			capName := pluginapi.CapHumanRequest
 			capPayload := json.RawMessage(`{"question":"confirm?"}`)
-			if req.TurnID == "turn-cap-then-hang" {
+			if req.TurnID == "turn-cap-cancel" {
 				capName = pluginapi.CapApprovalRequest
 				capPayload = json.RawMessage(`{"title":"run command"}`)
 			}
@@ -486,6 +540,9 @@ func TestStartEngineTurnIdleTimerPausedDuringInFlightCapability(t *testing.T) {
 					V: pluginapi.ProtocolVersion, Kind: pluginapi.KindRequest, ID: pReqID,
 					Op: pluginapi.OpCapabilityRequest, TimeoutMs: 5000, Body: rawCap,
 				})
+				if r.TurnID == "turn-cap-cancel" {
+					return
+				}
 				var capResp pluginapi.Envelope
 				select {
 				case capResp = <-capRespCh:
@@ -493,10 +550,6 @@ func TestStartEngineTurnIdleTimerPausedDuringInFlightCapability(t *testing.T) {
 					return
 				}
 				if capResp.ID != pReqID || capResp.OK == nil || !*capResp.OK {
-					return
-				}
-				if r.TurnID == "turn-cap-then-hang" {
-					// 能力完成后刻意静默，验证 activeCaps 归零后仍会正常触发 idle_timeout。
 					return
 				}
 				resBody, _ := json.Marshal(pluginapi.EngineTurnResult{
@@ -511,130 +564,82 @@ func TestStartEngineTurnIdleTimerPausedDuringInFlightCapability(t *testing.T) {
 		}
 	}()
 
-	start := time.Now()
-	res, err := h.tr.StartEngineTurn(context.Background(), pluginapi.EngineTurnRequest{
-		TurnID:    "turn-human-wait",
-		SessionID: "sess-1",
-		EngineID:  "demo-eng",
-		Text:      "need user input",
-	}, nil)
-	elapsed := time.Since(start)
-	if err != nil {
-		t.Fatalf("StartEngineTurn should survive 180ms human.request (>3x 60ms idle timeout), got %v", err)
+	// 1. 长等待 human.request 超过 toolIdleTimeout 后正常返回并完成回合。
+	type turnOut struct {
+		res pluginapi.EngineTurnResult
+		err error
 	}
-	if res.StopReason != "done" || res.Text != "completed after human response" {
-		t.Fatalf("unexpected EngineTurnResult: %+v", res)
+	humanOut := make(chan turnOut, 1)
+	go func() {
+		r, e := h.tr.StartEngineTurn(context.Background(), pluginapi.EngineTurnRequest{
+			TurnID:    "turn-human-wait",
+			SessionID: "sess-1",
+			EngineID:  "demo-eng",
+			Text:      "need user input",
+		}, nil)
+		humanOut <- turnOut{res: r, err: e}
+	}()
+	select {
+	case got := <-capStarted:
+		if got != pluginapi.CapHumanRequest {
+			t.Fatalf("capStarted = %q, want %q", got, pluginapi.CapHumanRequest)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for human.request start")
 	}
-	if elapsed < 150*time.Millisecond {
-		t.Fatalf("expected turn to wait for 180ms capability, elapsed=%v", elapsed)
+	waitTimer := time.NewTimer(80 * time.Millisecond)
+	select {
+	case out := <-humanOut:
+		waitTimer.Stop()
+		t.Fatalf("turn terminated prematurely during human.request wait: res=%+v err=%v", out.res, out.err)
+	case <-waitTimer.C:
 	}
-	if got := <-capStarted; got != pluginapi.CapHumanRequest {
-		t.Fatalf("capStarted = %q, want %q", got, pluginapi.CapHumanRequest)
+	close(releaseHuman)
+	select {
+	case out := <-humanOut:
+		if out.err != nil || out.res.StopReason != "done" || out.res.Text != "completed after human response" {
+			t.Fatalf("unexpected EngineTurnResult: res=%+v err=%v", out.res, out.err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for turn-human-wait completion")
 	}
 	if got := <-capDone; got != pluginapi.CapHumanRequest {
 		t.Fatalf("capDone = %q, want %q", got, pluginapi.CapHumanRequest)
 	}
 
-	// 审批能力返回后插件若陷入静默，应在新的空闲窗口到期后正确触发 idle_timeout。
-	_, err = h.tr.StartEngineTurn(context.Background(), pluginapi.EngineTurnRequest{
-		TurnID:    "turn-cap-then-hang",
-		SessionID: "sess-1",
-		EngineID:  "demo-eng",
-		Text:      "hang after approval",
-	}, nil)
-	perr := assertCode(t, err, pluginapi.CodeDeadlineExceeded)
-	if !strings.Contains(perr.Message, "idle timeout") {
-		t.Fatalf("expected idle timeout after capability finished, got %q", perr.Message)
-	}
-	if got := <-capStarted; got != pluginapi.CapApprovalRequest {
-		t.Fatalf("capStarted = %q, want %q", got, pluginapi.CapApprovalRequest)
-	}
-	if got := <-capDone; got != pluginapi.CapApprovalRequest {
-		t.Fatalf("capDone = %q, want %q", got, pluginapi.CapApprovalRequest)
-	}
-}
-
-func TestStartEngineTurnIdleBudgetDecoupledFromToolTimeoutAndActivityHold(t *testing.T) {
-	h := newMockPipeHarness(t, Callbacks{PluginID: "com.example.eng", Generation: "inst:1"})
-	if got := h.tr.engineTurnIdleBudget(); got != defaultEngineTurnIdleTimeout {
-		t.Fatalf("default engineTurnIdleBudget = %v, want %v", got, defaultEngineTurnIdleTimeout)
-	}
-	if h.tr.engineTurnIdleBudget() <= h.tr.toolIdleBudget() {
-		t.Fatalf("engineTurnIdleBudget (%v) must exceed short toolIdleBudget (%v)", h.tr.engineTurnIdleBudget(), h.tr.toolIdleBudget())
-	}
-
-	// 短 toolIdleTimeout 不得误杀外部引擎回合；同时 HoldEngineTurnActivity 期间应暂停空闲超时，释放后再按新窗口计时。
-	h.tr.toolIdleTimeout = 25 * time.Millisecond
-	h.tr.engineTurnIdleTimeout = 70 * time.Millisecond
-
-	started := make(chan string, 2)
-	releaseTurn := make(chan struct{})
+	// 2. 调用方取消回合 ctx 时，绑定同一 turnID 的在途入站能力（approval.request）必须同步级联取消。
+	cancelCtx, cancelFn := context.WithCancel(context.Background())
+	cancelDone := make(chan error, 1)
 	go func() {
-		for {
-			env, err := pluginapi.ReadFrame(h.inR)
-			if err != nil {
-				return
-			}
-			if env.Kind != pluginapi.KindRequest || env.Op != pluginapi.OpEngineTurnStart {
-				continue
-			}
-			req, derr := pluginapi.DecodeEngineTurnRequest(env.Body)
-			if derr != nil {
-				continue
-			}
-			started <- req.TurnID
-			if req.TurnID == "turn-hold-ok" {
-				go func(reqID string) {
-					<-releaseTurn
-					resBody, _ := json.Marshal(pluginapi.EngineTurnResult{StopReason: "done", Text: "held"})
-					_ = h.writePluginFrame(pluginapi.Envelope{
-						V: pluginapi.ProtocolVersion, Kind: pluginapi.KindResponse, ID: reqID,
-						OK: pluginapi.BoolPtr(true), Body: resBody,
-					})
-				}(env.ID)
-			}
-		}
-	}()
-
-	doneCh := make(chan error, 1)
-	go func() {
-		_, err := h.tr.StartEngineTurn(context.Background(), pluginapi.EngineTurnRequest{
-			TurnID:    "turn-hold-ok",
-			SessionID: "sess-hold",
+		_, err := h.tr.StartEngineTurn(cancelCtx, pluginapi.EngineTurnRequest{
+			TurnID:    "turn-cap-cancel",
+			SessionID: "sess-1",
 			EngineID:  "demo-eng",
-			Text:      "wait on mcpbridge",
+			Text:      "wait for approval then stop",
 		}, nil)
-		doneCh <- err
+		cancelDone <- err
 	}()
-
 	select {
-	case tid := <-started:
-		if tid != "turn-hold-ok" {
-			t.Fatalf("unexpected started turnId %q", tid)
+	case got := <-capStarted:
+		if got != pluginapi.CapApprovalRequest {
+			t.Fatalf("capStarted = %q, want %q", got, pluginapi.CapApprovalRequest)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for turn start")
+		t.Fatal("timed out waiting for approval.request start")
 	}
-
-	// 持锁时间超过 2 倍 engineTurnIdleTimeout 且远超 toolIdleTimeout，期间回合必须存活。
-	release := h.tr.HoldEngineTurnActivity("turn-hold-ok")
-	timer := time.NewTimer(160 * time.Millisecond)
+	cancelFn()
 	select {
-	case err := <-doneCh:
-		timer.Stop()
-		release()
-		t.Fatalf("turn terminated prematurely during HoldEngineTurnActivity: %v", err)
-	case <-timer.C:
+	case err := <-cancelDone:
+		assertCode(t, err, pluginapi.CodeCancelled)
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for StartEngineTurn cancel")
 	}
-	release()
-	close(releaseTurn)
-
 	select {
-	case err := <-doneCh:
-		if err != nil {
-			t.Fatalf("StartEngineTurn after HoldEngineTurnActivity failed: %v", err)
+	case got := <-capCanceled:
+		if got != pluginapi.CapApprovalRequest {
+			t.Fatalf("capCanceled = %q, want %q", got, pluginapi.CapApprovalRequest)
 		}
 	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for StartEngineTurn completion")
+		t.Fatal("in-flight approval.request was not cascade-canceled when turn ctx canceled")
 	}
 }

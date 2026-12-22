@@ -1,5 +1,6 @@
 // native_host.go 为任何内置插件的原生视图装配宿主通用能力（pluginsurface.NativeHost）：会话状态快照与实时回复、
-// 只认该插件自己会话的原生对话窗格（可把会话固定在某个模型上）、文本模型与模型菜单、全局权限和内置动物头像。
+// 只认该插件自己会话的原生对话窗格（可把会话固定在某个模型上）、文本模型与模型菜单及全局权限。
+// 动物头像等单插件专属资产通过 AnimalAvatars 单独装配，不进入通用 NativeHost。
 // 这里不认识具体插件，所有会话相关的能力都按视图所属插件 ID 校验会话归属。
 package collab
 
@@ -33,17 +34,32 @@ const (
 // ListRowFunc 是组合根注入的侧栏会话行绘制（与主对话会话列表同款），原样转给插件视图的 NativeHost.ListRow。
 type ListRowFunc = func(pluginsurface.ListRowSpec)
 
+// AnimalAvatarHost 封装内置动物头像键、位图与本地化名称查询，仅供拍档等显式消费头像的原生视图单独注入。
+type AnimalAvatarHost struct {
+	Keys   []string
+	Bitmap func(key string) *ui.Bitmap
+	Name   func(key string) string
+}
+
+// AnimalAvatars 返回内置动物头像资源访问器（不挂入通用 pluginsurface.NativeHost）。
+func (h *Host) AnimalAvatars() AnimalAvatarHost {
+	out := AnimalAvatarHost{
+		Keys: assets.AnimalAvatarKeys(),
+		Name: animalName,
+	}
+	if h != nil && h.app != nil {
+		out.Bitmap = h.avatar
+	}
+	return out
+}
+
 // NativeHost 为视图 v 构造宿主通用能力；对话窗格随调用所在的视图构建体卸载回收。须在 UI 主线程的视图构建体内调用。
 func (h *Host) NativeHost(v pluginsurface.View) pluginsurface.NativeHost {
-	out := pluginsurface.NativeHost{
-		AvatarKeys: assets.AnimalAvatarKeys(),
-		AvatarName: animalName,
-	}
+	var out pluginsurface.NativeHost
 	if h == nil || h.app == nil {
 		return out
 	}
 	a, owner := h.app, strings.TrimSpace(v.PluginID)
-	out.Avatar = h.avatar
 	out.Session = func(sessionID string) pluginsurface.SessionInfo { return sessionInfo(a, owner, sessionID) }
 	out.Live = func(sessionID string) pluginsurface.SessionLive { return sessionLive(a, owner, sessionID) }
 	out.ListRow = h.deps.ListRow

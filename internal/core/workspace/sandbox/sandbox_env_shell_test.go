@@ -140,3 +140,21 @@ func TestCommandEnvContextBoundsSlowLoginProbe(t *testing.T) {
 		t.Fatalf("回退环境缺少预期键：extra=%q no_color=%q term=%q", envMap["HOOK_EXTRA"], envMap["NO_COLOR"], envMap["TERM"])
 	}
 }
+
+func TestProbeLoginShellEnvDoesNotHangInteractiveProbe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows 不执行 Unix 登录 Shell 探测")
+	}
+	if detectLoginShell() == "" {
+		t.Skip("当前环境未检测到可用登录 Shell")
+	}
+	started := time.Now()
+	probed := probeLoginShellEnv()
+	elapsed := time.Since(started)
+	if elapsed >= 3*time.Second {
+		t.Fatalf("probeLoginShellEnv 耗时过长（疑似 Setpgid 下交互式 Shell 触发作业控制挂起）：elapsed=%s", elapsed)
+	}
+	if len(probed) == 0 {
+		t.Fatalf("probeLoginShellEnv 应返回非空环境变量表（elapsed=%s）", elapsed)
+	}
+}

@@ -44,6 +44,8 @@ const (
 	// CmdOpenPrefix 是 Cmd+K 动态活跃子会话快捷打开命令槽位前缀（spawnsession-open-1..8）。
 	CmdOpenPrefix = "spawnsession-open-"
 
+	// GuidePromptSectionID 是注入顶层未归档主会话的静态发起时机与模式指引段 ID，参与首轮前缀冻结保住缓存。
+	GuidePromptSectionID = "plugin:plume.spawn-session:guide"
 	// SpawnedPromptSectionID 是注入派生会话的静态协作引导段 ID，参与首轮前缀冻结以保住缓存。
 	SpawnedPromptSectionID = "plugin:plume.spawn-session:child"
 	// OriginPromptSectionID 是注入源会话的静态协作引导段 ID，不写入易变运行态以保住缓存。
@@ -298,9 +300,14 @@ func buildManifest(id pluginapi.Identity) pluginapi.Manifest {
 		Runtime:         pluginapi.RuntimeNativeBin,
 		Activation: pluginapi.ActivationSpec{
 			Mode:   pluginapi.ActivationOnStartup,
-			Reason: "Track spawned session report-back hooks, inject collaboration prompt guidance, and publish settings and linked session slots",
+			Reason: "Track spawned session report-back hooks, observe live turn/approval status, inject collaboration prompt guidance, and publish settings and linked session slots",
 		},
+		Observe: pluginapi.StewardObserveAll,
 		Capabilities: []pluginapi.CapabilityGrant{
+			{
+				Name:   pluginapi.CapSessionObserveAll,
+				Reason: "Observe live turn start and approval waiting status of linked sessions",
+			},
 			{
 				Name:   pluginapi.CapSessionsRead,
 				Reason: "Verify top-level sessions, inspect linked sessions, and extract final assistant replies for report-back",

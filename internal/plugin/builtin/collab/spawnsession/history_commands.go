@@ -116,6 +116,8 @@ func (s *spawnService) recoverSessionHistory(ctx context.Context, host *pluginsd
 							Context:         in.Context,
 							Name:            DeriveSpawnName(in.Name, in.Title),
 							UseWorktree:     in.UseWorktree,
+							Model:           strings.TrimSpace(in.Model),
+							ThinkingEffort:  normalizeEffortValue(in.ThinkingEffort),
 							CreatedAt:       msg.CreatedAt,
 							Status:          status,
 						}
@@ -202,6 +204,18 @@ func (s *spawnService) recoverSessionHistory(ctx context.Context, host *pluginsd
 			}
 			if det.ProposalID != "" {
 				prop.ID = strings.TrimSpace(det.ProposalID)
+			}
+			if det.Model != "" {
+				prop.Model = strings.TrimSpace(det.Model)
+			}
+			if det.ThinkingEffort != "" {
+				prop.ThinkingEffort = normalizeEffortValue(det.ThinkingEffort)
+			}
+			if det.WorktreePath != "" {
+				prop.WorktreePath = strings.TrimSpace(det.WorktreePath)
+			}
+			if det.WorktreeBranch != "" {
+				prop.WorktreeBranch = strings.TrimSpace(det.WorktreeBranch)
 			}
 			if prop.OriginSessionID != "" && prop.OriginSessionID != sid {
 				prop.Status = ProposalInherited

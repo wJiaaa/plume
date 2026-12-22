@@ -48,12 +48,12 @@ type pageCtrl struct {
 	tabReveal *motion.ContentReveal
 }
 
-// BuildPage 渲染「拍档」主区并托管删除确认。须在 MyGo UI 主线程调用；host 是宿主给原生视图的通用能力。
-func BuildPage(v pluginsurface.View, host pluginsurface.NativeHost) {
+// BuildPage 渲染「拍档」主区并托管删除确认。须在 MyGo UI 主线程调用；deps 包含宿主通用能力与拍档专属头像依赖。
+func BuildPage(v pluginsurface.View, deps Deps) {
 	c := ui.Current()
-	deps := hostKit{host}
-	ws, release := acquireWorkspace(v, deps)
-	p := &pageCtrl{ws: ws, deps: deps, view: v}
+	kit := hostKit{deps}
+	ws, release := acquireWorkspace(v, kit)
+	p := &pageCtrl{ws: ws, deps: kit, view: v}
 	ui.OnCleanup(func() {
 		p.disposed = true
 		release()

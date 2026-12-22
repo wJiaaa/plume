@@ -57,6 +57,7 @@ type Host struct {
 	AddQuote                                             func(rawText, from string)
 	OpenMemoryPreview                                    func(path, title string)
 	SyncSessionWindowDraft, OpenSession, ContinueSession func(string)
+	EnsureSessionLoaded                                  func(string)
 	RetryLastTurnFor, OpenHookRunsModal                  func(string)
 	HasModalBackdropOpen, HasAnyOverlayOpen              func() bool
 	StopSessionSteward                                   func(string)

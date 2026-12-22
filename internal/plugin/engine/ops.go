@@ -23,10 +23,25 @@ import (
 const (
 	// AutoTitleTimeout 是外部引擎自动生成会话标题的默认超时上限。
 	AutoTitleTimeout = 20 * time.Second
+	// DefaultOneshotTimeout 是外部引擎 action="oneshot" 在调用方未指定 deadline 时的默认超时上限。
+	DefaultOneshotTimeout = 2 * time.Minute
+	// DefaultCompactTimeout 是外部引擎 action="compact" 在调用方未指定 deadline 时的默认超时上限。
+	DefaultCompactTimeout = 5 * time.Minute
 	// MaxTitleInputRunes 是发送给外部引擎生成标题的首条消息最大字符数。
 	MaxTitleInputRunes  = 4000
 	maxEngineTitleRunes = 30
 )
+
+func ensureDefaultDeadline(ctx context.Context, fallback time.Duration) (context.Context, context.CancelFunc) {
+	ctx = cmp.Or(ctx, context.Background())
+	if fallback <= 0 {
+		return ctx, func() {}
+	}
+	if _, hasDeadline := ctx.Deadline(); hasDeadline {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, fallback)
+}
 
 var turnSeq atomic.Uint64
 

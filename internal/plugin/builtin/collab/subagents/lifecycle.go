@@ -240,13 +240,7 @@ func (s *subagentsService) handleLifecycleHook(ctx context.Context, ev pluginapi
 	case pluginapi.EventSessionDeleted, pluginapi.EventSessionArchived:
 		s.cancelParentTasks(ctx, host, sid, string(ev.Name))
 		s.clearSessionStartPaneItems(ctx, host, sid)
-		s.mu.Lock()
-		delete(s.selectedTasks, sid)
-		delete(s.parentEpoch, sid)
-		delete(s.sessionCWD, sid)
-		delete(s.awaitWatches, sid)
-		delete(s.mountedEnv, sid)
-		s.mu.Unlock()
+		s.evictSessionSnapshots(sid)
 		s.refreshAllPanels(ctx, host)
 	case pluginapi.EventContextReset:
 		s.cancelParentTasks(ctx, host, sid, "context_reset")

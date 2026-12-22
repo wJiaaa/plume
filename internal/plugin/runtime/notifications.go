@@ -251,7 +251,7 @@ func (m *NotificationManager) ClearNotifications(pluginID string) (pluginapi.Not
 	return pluginapi.NotificationClearResponse{OK: true, Removed: removed}, nil
 }
 
-// ReplacePluginNotifications 原子替换指定插件的全部运行期通知集合（供进程内适配器如 SSH 待审批直接同步至统一通知通道，不落盘临时审批）。
+// ReplacePluginNotifications 原子替换指定插件的全部运行期通知集合（供进程内适配器如待审批任务直接同步至统一通知通道，不落盘临时审批）。
 func (m *NotificationManager) ReplacePluginNotifications(pluginID string, specs []pluginapi.NotificationSpec, persist bool) {
 	if m == nil {
 		return

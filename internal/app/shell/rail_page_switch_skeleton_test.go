@@ -12,7 +12,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/infra/locales"
-	domainssh "plume/internal/plugin/builtin/ops/ssh"
 	domainpr "plume/internal/plugin/builtin/vcs/pullrequests"
 )
 
@@ -44,7 +43,7 @@ func dumpRailSwitchShot(t *testing.T, h *harness, name string) {
 	}
 }
 
-func TestRailPageSwitchPullRequestsAndSSHNoSkeletonFlicker(t *testing.T) {
+func TestRailPageSwitchPullRequestsAndGalleryNoSkeletonFlicker(t *testing.T) {
 	t.Setenv(pluginapi.EnvPluginLocale, "zh-Hans")
 	h := newSplitE2EHarness(t)
 	_ = attachContractPluginsForCollabE2E(t, h)
@@ -54,8 +53,8 @@ func TestRailPageSwitchPullRequestsAndSSHNoSkeletonFlicker(t *testing.T) {
 	h.app.Prefs.ReduceMotion = "off"
 
 	prPageID := "ext:" + domainpr.PluginID + ":" + domainpr.RailPageID
-	sshPageID := "ext:" + domainssh.PluginID + ":" + domainssh.RailPageID
-	h.app.Prefs.SetSidebarTopNav([]string{"home", prPageID, sshPageID})
+	galleryPageID := "ext:plume.image:gallery"
+	h.app.Prefs.SetSidebarTopNav([]string{"home", prPageID, galleryPageID})
 	h.notifyAll()
 	h.tester.SetDark(true)
 	h.tester.Resize(1280, 760)
@@ -76,28 +75,26 @@ func TestRailPageSwitchPullRequestsAndSSHNoSkeletonFlicker(t *testing.T) {
 	h.settle()
 	dumpRailSwitchShot(t, h, "01_pr_steady")
 
-	// 2. 从「拉取请求」切到「SSH」：本地快加载不得在任何过渡帧出现骨架屏或重影。
-	if err := h.tester.Click("SSH"); err != nil {
-		t.Fatalf("点击顶部导航「SSH」失败: %v", err)
+	// 2. 从「拉取请求」切到「画廊」：本地快加载不得在任何过渡帧出现骨架屏或重影。
+	if err := h.tester.Click("画廊"); err != nil {
+		t.Fatalf("点击顶部导航「画廊」失败: %v", err)
 	}
 	for i := range 25 {
 		h.tester.Advance(16 * time.Millisecond)
 		if hasShellStatusRole(h.tester) {
-			t.Fatalf("切入 SSH 第 %d 帧不应闪出骨架屏遮罩", i)
+			t.Fatalf("切入画廊第 %d 帧不应闪出骨架屏遮罩", i)
 		}
 		if i == 1 || i == 3 || i == 6 || i == 20 {
-			dumpRailSwitchShot(t, h, fmt.Sprintf("02_to_ssh_f%02d", i))
+			dumpRailSwitchShot(t, h, fmt.Sprintf("02_to_gallery_f%02d", i))
 		}
 	}
-	h.applyUntil("SSH 空态落定", func() bool {
+	h.applyUntil("画廊页落定", func() bool {
 		h.tester.Frame()
-		return h.app.MainWindow().ActivePluginRailPage == sshPageID &&
-			h.tester.HasText(m.SshHostsEmpty()) &&
-			h.tester.HasText(m.SshTermEmpty())
+		return h.app.MainWindow().ActivePluginRailPage == galleryPageID
 	})
 	h.settle()
 	if hasShellStatusRole(h.tester) {
-		t.Fatal("SSH 落定后不得残留骨架屏")
+		t.Fatal("画廊页落定后不得残留骨架屏")
 	}
 
 	// 3. 离开 PR 超过 200ms（侧栏退场已卸载、prWorkspaces 已释放）后再切回「拉取请求」：

@@ -28,6 +28,7 @@ import (
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/subsessions"
 )
 
 // BindCapextDeps 将唯一 RolePolicyStore、子会话原子网关与父队列事务接入 capext.Deps。
@@ -35,7 +36,7 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 	if h == nil || deps == nil {
 		return
 	}
-	cfg := capext.CollabSubsessionConfig{
+	cfg := subsessions.CollabSubsessionConfig{
 		Store:           store,
 		WorktreeCoord:   h.deps.WorktreeCoord,
 		SessionOps:      deps.SessionOps,
@@ -108,7 +109,7 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 	cfg.OnSessionReconcile = func(_ context.Context, sessionID string, deleteErr error) {
 		h.reconcileSubsessionDeleteFailure(sessionID, deleteErr)
 	}
-	deps.CollabSubsessionOps = capext.NewDefaultCollabSubsessionCoordinator(cfg)
+	deps.CollabSubsessionOps = subsessions.NewDefaultCollabSubsessionCoordinator(cfg)
 	deps.ParentQueueOps = h.NewParentQueueOps(store, deps.SessionOps)
 }
 
@@ -222,6 +223,9 @@ func (h *Host) SendParentSync(ctx context.Context, parentID, text string, delive
 	if h == nil || h.turns == nil {
 		return "", errors.New("turn controller unavailable")
 	}
+	if err := h.ensureHydratedSession(ctx, parentID); err != nil {
+		return "", err
+	}
 	var (
 		turnID  string
 		sendErr error
@@ -235,7 +239,7 @@ func (h *Host) SendParentSync(ctx context.Context, parentID, text string, delive
 }
 
 // StartSubsessionTurn 解析子会话归属与模型并在 UI 主线程启动首轮或续跑对话。
-func (h *Host) StartSubsessionTurn(ctx context.Context, req capext.SubsessionTurnRequest) (string, error) {
+func (h *Host) StartSubsessionTurn(ctx context.Context, req subsessions.SubsessionTurnRequest) (string, error) {
 	sid := strings.TrimSpace(req.SessionID)
 	if h == nil || h.rt == nil || sid == "" {
 		return "", errors.New("collab subsession start requires active host and sessionId")
@@ -246,16 +250,23 @@ func (h *Host) StartSubsessionTurn(ctx context.Context, req capext.SubsessionTur
 	parentID := strings.TrimSpace(req.ParentSessionID)
 	parentHarness := ""
 	isTopLevelSpawn := false
+	childHasHistory := false
 	if h.rt.Data != nil && h.rt.Data.Store != nil {
 		store := h.rt.Data.Store
 		if childSum, err := store.Get(ctx, sid); err == nil {
 			isTopLevelSpawn = !childSum.IsChild() && !childSum.IsSubsession() && childSum.SessionKind() == session.SessionKindTop
 			parentID = cmp.Or(parentID, strings.TrimSpace(childSum.ParentID()))
+			childHasHistory = childSum.MessageCount > 0
 		}
 		if parentID != "" && !isTopLevelSpawn {
 			if parentSum, err := store.Get(ctx, parentID); err == nil {
 				parentHarness = strings.TrimSpace(parentSum.HarnessID)
 			}
+		}
+	}
+	if childHasHistory {
+		if err := h.ensureHydratedSession(ctx, sid); err != nil {
+			return "", err
 		}
 	}
 	var (
@@ -272,9 +283,9 @@ func (h *Host) StartSubsessionTurn(ctx context.Context, req capext.SubsessionTur
 			runErr = err
 			return
 		}
-		view, created := h.app.EnsureSessionView(sid)
-		if view == nil {
-			runErr = fmt.Errorf("collab: session view unavailable for %q", sid)
+		view, created, viewErr := h.acquireSessionViewForTurnOnUI(sid)
+		if viewErr != nil {
+			runErr = viewErr
 			return
 		}
 		// 因为这一轮的基础权限档位在下面发轮时从界面侧会话摘要读，所以启动方新给的档位（已落库）要先同步过来。
@@ -394,7 +405,7 @@ func (h *Host) ResolveTurnModelOnUI(
 }
 
 // OnSpawnOfferPending 将 spawnsession 发起的另开会话 Offer 推入统一审批队列并触发桌面提醒。
-func (h *Host) OnSpawnOfferPending(ctx context.Context, req capext.SubsessionOfferPendingRequest) error {
+func (h *Host) OnSpawnOfferPending(ctx context.Context, req subsessions.SubsessionOfferPendingRequest) error {
 	return h.callUISync(ctx, func() {
 		if h.app == nil {
 			return
@@ -436,7 +447,7 @@ func (h *Host) OnSpawnOfferPending(ctx context.Context, req capext.SubsessionOff
 }
 
 // OnSpawnOfferResolved 在 Offer 结案、超时或撤回时将其从审批队列移除并清理折叠态。
-func (h *Host) OnSpawnOfferResolved(ctx context.Context, req capext.SubsessionOfferResolvedRequest) error {
+func (h *Host) OnSpawnOfferResolved(ctx context.Context, req subsessions.SubsessionOfferResolvedRequest) error {
 	oid := strings.TrimSpace(req.OfferID)
 	if oid == "" {
 		return nil
@@ -472,6 +483,7 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 		store = rt.Data.Store
 	}
 	h.roles.Restore(store)
+	h.SyncAssistantPolicies(pluginRT)
 
 	var prevFilter agent.SessionToolFilter
 	hookRegistered := false
@@ -520,7 +532,9 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 					parentID, childID = strings.TrimSpace(sum.ParentSessionID), sid
 					_, err = parentQ.CascadeSideChatTruncated(ctx, parentID, childID, copiedIDs)
 				} else {
-					_, err = parentQ.CascadeParentTruncated(ctx, sid)
+					var truncRes capext.ParentCascadeResult
+					truncRes, err = parentQ.CascadeParentTruncated(ctx, sid, copiedIDs)
+					h.patchArchivedSessionsAsync(truncRes.ArchivedSessionIDs)
 				}
 				h.InvokeRunningPluginUIRPC(ctx, collabsidechat.PluginID, collabsidechat.PanelSlotID, parentID, collabsidechat.RPCSessionTruncated, map[string]any{
 					"sessionId":          sid,
@@ -555,6 +569,7 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 			h.OpenSubagentTask,
 		)
 	}
+	unsubNativeRefresh := h.attachNativeSubagentRefresh(rt)
 
 	var cleaned atomic.Bool
 	var detachFn func()
@@ -563,6 +578,7 @@ func (h *Host) AttachRuntime(pluginRT *pluginruntime.Runtime, store *session.Sto
 			return
 		}
 		h.detachRuntime.CompareAndSwap(&detachFn, nil)
+		unsubNativeRefresh()
 		unsubTasks()
 		unsubTrunc()
 		unsubDel()

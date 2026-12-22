@@ -35,13 +35,13 @@ type sidebarCtrl struct {
 }
 
 // BuildSidebar 渲染「拍档」左栏。须在 MyGo UI 主线程调用；与 BuildPage 经同窗口共享工作区实时同步。
-func BuildSidebar(v pluginsurface.View, host pluginsurface.NativeHost) {
+func BuildSidebar(v pluginsurface.View, deps Deps) {
 	c := ui.Current()
-	deps := hostKit{host}
+	kit := hostKit{deps}
 	r := theme.Reader()
-	ws, release := acquireWorkspace(v, deps)
+	ws, release := acquireWorkspace(v, kit)
 	ctrl := &sidebarCtrl{
-		ws: ws, deps: deps, menu: ui.NewSignal(rowMenu{}), renaming: ui.NewSignal(""), renameDraft: ui.NewSignal(""),
+		ws: ws, deps: kit, menu: ui.NewSignal(rowMenu{}), renaming: ui.NewSignal(""), renameDraft: ui.NewSignal(""),
 		archivedOpen: ui.NewSignal(false),
 	}
 	ui.OnCleanup(func() {
@@ -65,7 +65,7 @@ func BuildSidebar(v pluginsurface.View, host pluginsurface.NativeHost) {
 
 	idsMemo := ui.NewMemoFunc(func() []string {
 		_ = ws.listRev.Get()
-		return sortedBotIDs(ws.bots, deps.meta, ws.query.Get())
+		return sortedBotIDs(ws.bots, kit.meta, ws.query.Get())
 	}, slices.Equal)
 	ctrl.botIDs = idsMemo.Get
 	scroll := ui.NewScrollState()

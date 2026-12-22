@@ -16,12 +16,8 @@ import (
 func (st *State) renderSelectNodeReactive(key string, ms *mountedSurface, initNode uischema.Node, nodeFn func() uischema.Node, mode nodeRenderMode) {
 	fieldKey := draftFieldKey{id: initNode.ID, kind: uischema.NodeSelect}
 	valSig := ms.draft.selectSignal(initNode)
-	errSig := ms.draft.errorSignal(fieldKey)
+	errFn := st.fieldErrorFunc(ms.draft, fieldKey)
 	disabledFn := func() bool { return ms.surf().Document.Disabled || nodeFn().Disabled }
-	var errFn func() string
-	if errSig != nil {
-		errFn = errSig.Get
-	}
 
 	commitField := st.fieldChangeCommitter(ms, fieldKey, nodeFn)
 	if initNode.Presentation == "segmented" {
@@ -343,12 +339,8 @@ type numberFieldMeta struct {
 func (st *State) renderNumberNodeReactive(key string, ms *mountedSurface, initNode uischema.Node, nodeFn func() uischema.Node, mode nodeRenderMode) {
 	fieldKey := draftFieldKey{id: initNode.ID, kind: uischema.NodeNumber}
 	valSig := ms.draft.numberSignal(initNode)
-	errSig := ms.draft.errorSignal(fieldKey)
+	errFn := st.fieldErrorFunc(ms.draft, fieldKey)
 	disabledFn := func() bool { return ms.surf().Document.Disabled || nodeFn().Disabled }
-	var errFn func() string
-	if errSig != nil {
-		errFn = errSig.Get
-	}
 	commitField := st.fieldChangeCommitter(ms, fieldKey, nodeFn)
 
 	metaMemo := ui.NewMemo(func() numberFieldMeta {

@@ -74,11 +74,10 @@ var b4ForbiddenIdents = map[string]bool{
 	"DomainAll":            true,
 }
 
-// b7PureOffscreenWhitelist 定义 B7 精确放行的纯离屏图像/CSS/终端色表/分段数据计算函数。
+// b7PureOffscreenWhitelist 定义 B7 精确放行的纯离屏图像/CSS/分段数据计算函数。
 var b7PureOffscreenWhitelist = map[string]bool{
 	"RenderMermaid":         true,
 	"BuildPaletteCSS":       true,
-	"buildSSHTerminalTheme": true,
 	"buildMainBarSegments":  true,
 	"buildCacheBarSegments": true,
 }

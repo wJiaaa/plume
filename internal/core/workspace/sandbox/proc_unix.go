@@ -30,6 +30,23 @@ func configureProcessGroup(cmd *exec.Cmd) {
 	}
 }
 
+// configureLoginProbeProcessGroup 通过 Setsid 脱离控制终端同时自建独立进程组，
+// 防止带控制终端拉起时交互式登录 Shell（如 zsh -l -i）触发 SIGTTIN/SIGTTOU 挂起至超时。
+func configureLoginProbeProcessGroup(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	cmd.WaitDelay = 2 * time.Second
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		if errors.Is(err, syscall.ESRCH) {
+			return nil
+		}
+		return err
+	}
+}
+
 func buildPlatformCommand(ctx context.Context, policy Policy, spec ShellSpec, shellArgs []string) (cmd *exec.Cmd, extraEnv map[string]string, cleanup func(), err error) {
 	if policy.Mode == ModeFullAccess {
 		return exec.CommandContext(ctx, spec.Path, shellArgs...), nil, nil, nil

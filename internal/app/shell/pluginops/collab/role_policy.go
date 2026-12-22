@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"plume/internal/app/state"
 	"plume/internal/core/agent"
@@ -14,7 +15,7 @@ import (
 	"plume/internal/core/session"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/subsessions"
 )
 
 // RolePolicyHookName 是角色策略提示词与只读态 Hook 在 agent.Registry 中的唯一命名与命名空间标识。
@@ -23,8 +24,47 @@ const RolePolicyHookName = "plume.collab.role-policy"
 // RolePolicyStore 以纯 string 键 sync.Map 维护子会话角色工具边界与附加系统提示词（零互斥锁、无 UI 指针键），
 // 配置了数据目录时同步落盘，重启后由 Restore 按会话恢复。
 type RolePolicyStore struct {
-	policies sync.Map        // sessionID(string) -> capext.RoleToolPolicy
-	disk     *rolePolicyDisk // 为 nil 时策略只存内存
+	policies          sync.Map // sessionID(string) -> subsessions.RoleToolPolicy
+	assistantPolicies atomic.Pointer[map[string][]string]
+	disk              *rolePolicyDisk // 为 nil 时策略只存内存
+}
+
+// SetAssistantPolicies 原子替换按插件 ID 索引的专属会话禁用内置工具表（源自 manifest.assistantPolicy.denyBuiltinTools）。
+func (s *RolePolicyStore) SetAssistantPolicies(policies map[string][]string) {
+	if s == nil {
+		return
+	}
+	if len(policies) == 0 {
+		s.assistantPolicies.Store(nil)
+		return
+	}
+	cp := make(map[string][]string, len(policies))
+	for pid, list := range policies {
+		key := strings.ToLower(strings.TrimSpace(pid))
+		if key == "" || len(list) == 0 {
+			continue
+		}
+		norm := make([]string, 0, len(list))
+		for _, item := range list {
+			if n := strings.ToLower(strings.TrimSpace(item)); n != "" {
+				norm = append(norm, n)
+			}
+		}
+		if len(norm) > 0 {
+			cp[key] = norm
+		}
+	}
+	s.assistantPolicies.Store(&cp)
+}
+
+func (s *RolePolicyStore) denyBuiltinMap() map[string][]string {
+	if s == nil {
+		return nil
+	}
+	if ptr := s.assistantPolicies.Load(); ptr != nil {
+		return *ptr
+	}
+	return nil
 }
 
 // NewRolePolicyStore 构造只存内存的空角色策略表。
@@ -37,8 +77,8 @@ func newPersistentRolePolicyStore(path string) *RolePolicyStore {
 	return &RolePolicyStore{disk: openRolePolicyDisk(path)}
 }
 
-// Apply 登记或覆盖指定子会话的角色工具策略并排队落盘，同时满足 capext.CollabSubsessionConfig.ApplyRolePolicy 签名。
-func (s *RolePolicyStore) Apply(_ context.Context, policy capext.RoleToolPolicy) error {
+// Apply 登记或覆盖指定子会话的角色工具策略并排队落盘，同时满足 subsessions.CollabSubsessionConfig.ApplyRolePolicy 签名。
+func (s *RolePolicyStore) Apply(_ context.Context, policy subsessions.RoleToolPolicy) error {
 	if sid := strings.TrimSpace(policy.SessionID); s != nil && sid != "" {
 		policy.SessionID = sid
 		s.policies.Store(sid, policy)
@@ -51,7 +91,7 @@ func (s *RolePolicyStore) Apply(_ context.Context, policy capext.RoleToolPolicy)
 	return nil
 }
 
-// Clear 移除指定子会话的角色工具策略及其落盘记录，同时满足 capext.CollabSubsessionConfig.ClearRolePolicy 签名。
+// Clear 移除指定子会话的角色工具策略及其落盘记录，同时满足 subsessions.CollabSubsessionConfig.ClearRolePolicy 签名。
 func (s *RolePolicyStore) Clear(_ context.Context, sessionID string) error {
 	if sid := strings.TrimSpace(sessionID); s != nil && sid != "" {
 		s.policies.Delete(sid)
@@ -79,14 +119,14 @@ func (s *RolePolicyStore) Has(sessionID string) bool {
 }
 
 // Lookup 查询指定子会话当前生效的角色工具策略。
-func (s *RolePolicyStore) Lookup(sessionID string) (capext.RoleToolPolicy, bool) {
+func (s *RolePolicyStore) Lookup(sessionID string) (subsessions.RoleToolPolicy, bool) {
 	if sid := strings.TrimSpace(sessionID); s != nil && sid != "" {
 		if raw, ok := s.policies.Load(sid); ok {
-			pol, valid := raw.(capext.RoleToolPolicy)
+			pol, valid := raw.(subsessions.RoleToolPolicy)
 			return pol, valid
 		}
 	}
-	return capext.RoleToolPolicy{}, false
+	return subsessions.RoleToolPolicy{}, false
 }
 
 // WrapToolFilter 在基础过滤器之上叠加专属 Owner 隔离、角色黑白名单（拒绝优先、完整名/短名匹配）与只读策略例外。
@@ -95,7 +135,7 @@ func (s *RolePolicyStore) WrapToolFilter(base agent.SessionToolFilter, store *se
 		if base != nil && !base(sessionID, t) {
 			return false
 		}
-		if t != nil && !collabOwnerScopedToolAllowed(store, sessionID, t) {
+		if t != nil && !collabOwnerScopedToolAllowed(store, sessionID, t, s.denyBuiltinMap()) {
 			return false
 		}
 		if t == nil {
@@ -171,31 +211,41 @@ func isRestrictedSession(store *session.Store, sessionID string) bool {
 }
 
 // collabOwnerScopedToolAllowed 对专属隐藏会话归属工具执行双向 fail-closed 隔离：
-// 1) plume.side-chat 与 plume.ssh 插件工具仅允许在已证实匹配 Owner 的会话内暴露，Owner 缺失或查库失败默认拒绝；
-// 2) plume.ssh 远端运维会话屏蔽本机 bash/powershell，避免助手绕过 SSH 插件访问本机 Shell。
-func collabOwnerScopedToolAllowed(store *session.Store, sessionID string, t agent.Tool) bool {
+// 1) 声明 sessionScope="plugin_owned" 的工具（以及内置 plume.side-chat）仅在已证实匹配 Owner 的会话内暴露；
+// 2) 对内置工具按 manifest.assistantPolicy.denyBuiltinTools 单向收紧。
+func collabOwnerScopedToolAllowed(store *session.Store, sessionID string, t agent.Tool, denyByOwner map[string][]string) bool {
 	if t == nil {
 		return true
 	}
 	name := strings.ToLower(strings.TrimSpace(t.Definition().Name))
 	shortName := name[strings.LastIndex(name, "/")+1:]
+	var meta prompt.ToolMeta
+	hasMeta := false
 	pluginID := ""
 	if mt, ok := t.(interface{ Meta() prompt.ToolMeta }); ok {
-		pluginID = strings.ToLower(strings.TrimSpace(mt.Meta().Plugin))
+		meta = mt.Meta()
+		hasMeta = true
+		pluginID = strings.ToLower(strings.TrimSpace(meta.Plugin))
 	}
 	wantOwner := ""
-	switch {
-	case pluginID == collabsidechat.PluginID || strings.HasPrefix(name, collabsidechat.PluginID+"/"),
-		pluginID == "" && slices.Contains([]string{
-			collabsidechat.ToolReadMainChat,
-			collabsidechat.ToolControlMain,
-			collabsidechat.ToolDispatchTask,
-			collabsidechat.ToolSendToSession,
-		}, shortName):
-		wantOwner = collabsidechat.PluginID
-	case pluginID == "plume.ssh" || strings.HasPrefix(name, "plume.ssh/"),
-		pluginID == "" && slices.Contains([]string{"ssh_sessions", "ssh_connect", "ssh_run"}, shortName):
-		wantOwner = "plume.ssh"
+	if sc, ok := t.(interface{ SessionScope() string }); ok && strings.EqualFold(strings.TrimSpace(sc.SessionScope()), "plugin_owned") {
+		wantOwner = pluginID
+		if wantOwner == "" {
+			if idx := strings.Index(name, "/"); idx > 0 {
+				wantOwner = name[:idx]
+			}
+		}
+	}
+	if wantOwner == "" {
+		if pluginID == collabsidechat.PluginID || strings.HasPrefix(name, collabsidechat.PluginID+"/") ||
+			(pluginID == "" && slices.Contains([]string{
+				collabsidechat.ToolReadMainChat,
+				collabsidechat.ToolControlMain,
+				collabsidechat.ToolDispatchTask,
+				collabsidechat.ToolSendToSession,
+			}, shortName)) {
+			wantOwner = collabsidechat.PluginID
+		}
 	}
 	sid := strings.TrimSpace(sessionID)
 	if wantOwner != "" {
@@ -206,9 +256,15 @@ func collabOwnerScopedToolAllowed(store *session.Store, sessionID string, t agen
 		sum, err := store.Get(context.Background(), sid)
 		return err == nil && strings.EqualFold(strings.TrimSpace(sum.Owner), wantOwner)
 	}
-	if store != nil && sid != "" && pluginID == "" && (shortName == "bash" || shortName == "powershell") {
-		if sum, err := store.Get(context.Background(), sid); err == nil && strings.EqualFold(strings.TrimSpace(sum.Owner), "plume.ssh") {
-			return false
+	isBuiltinTool := (hasMeta && meta.Builtin) || pluginID == "" || pluginID == "plume.tools"
+	if store != nil && sid != "" && isBuiltinTool {
+		if sum, err := store.Get(context.Background(), sid); err == nil {
+			owner := strings.ToLower(strings.TrimSpace(sum.Owner))
+			if owner != "" {
+				if denyList := denyByOwner[owner]; len(denyList) > 0 && matchesPolicyToolList(denyList, name, shortName) {
+					return false
+				}
+			}
 		}
 	}
 	return true

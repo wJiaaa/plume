@@ -4,6 +4,7 @@ package delivery
 import (
 	"cmp"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 )
@@ -16,10 +17,17 @@ func (l *TaskLedger) Cancel(taskID, reason string) (TaskRecord, bool) {
 	}
 	stopReason := cmp.Or(strings.TrimSpace(reason), TaskStopAborted)
 
+	l.writeMu.Lock()
 	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		l.writeMu.Unlock()
+		return TaskRecord{}, false
+	}
 	rec, ok := l.tasks[id]
 	if !ok || !rec.State.IsActive() {
 		l.mu.Unlock()
+		l.writeMu.Unlock()
 		if ok {
 			return rec.Clone(), false
 		}
@@ -29,11 +37,13 @@ func (l *TaskLedger) Cancel(taskID, reason string) (TaskRecord, bool) {
 	markTaskStopped(&rec, stopReason, now)
 	l.tasks[id] = rec.Clone()
 	l.invalidateParentsLocked(rec.ParentSessionID)
-	l.flushBestEffortLocked("cancel")
 	onCancel := l.onCancel
 	subs := l.snapshotSubsLocked()
 	result := rec.Clone()
 	l.mu.Unlock()
+
+	l.persistUpsertsBestEffortWriteLocked("cancel", result.Clone())
+	l.writeMu.Unlock()
 
 	if onCancel != nil {
 		onCancel(result.Clone())
@@ -50,7 +60,13 @@ func (l *TaskLedger) CancelForParent(parentID, reason string) []TaskRecord {
 	}
 	stopReason := cmp.Or(strings.TrimSpace(reason), TaskStopAborted)
 
+	l.writeMu.Lock()
 	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		l.writeMu.Unlock()
+		return nil
+	}
 	now := l.nowMsLocked()
 	var cancelled []TaskRecord
 	for _, id := range l.order {
@@ -64,13 +80,16 @@ func (l *TaskLedger) CancelForParent(parentID, reason string) []TaskRecord {
 	}
 	if len(cancelled) == 0 {
 		l.mu.Unlock()
+		l.writeMu.Unlock()
 		return nil
 	}
 	l.invalidateParentsLocked(pid)
-	l.flushBestEffortLocked("cancel_for_parent")
 	onCancel := l.onCancel
 	subs := l.snapshotSubsLocked()
 	l.mu.Unlock()
+
+	l.persistUpsertsBestEffortWriteLocked("cancel_for_parent", cancelled...)
+	l.writeMu.Unlock()
 
 	if onCancel != nil {
 		for _, rec := range cancelled {
@@ -88,9 +107,14 @@ func (l *TaskLedger) DeleteForSession(sessionID string) ([]TaskRecord, error) {
 		return nil, nil
 	}
 
-	l.mu.Lock()
+	l.writeMu.Lock()
+	l.mu.RLock()
+	if l.closed {
+		l.mu.RUnlock()
+		l.writeMu.Unlock()
+		return nil, ErrTaskLedgerClosed
+	}
 	var removed []TaskRecord
-	var keptIDs []string
 	var affectedParents []string
 	seenParent := make(map[string]bool)
 	for _, id := range l.order {
@@ -104,34 +128,42 @@ func (l *TaskLedger) DeleteForSession(sessionID string) ([]TaskRecord, error) {
 				seenParent[rec.ParentSessionID] = true
 				affectedParents = append(affectedParents, rec.ParentSessionID)
 			}
+		}
+	}
+	l.mu.RUnlock()
+
+	if len(removed) == 0 {
+		l.writeMu.Unlock()
+		return nil, nil
+	}
+	// 先在 mu 锁外从 SQLite 按父/子会话原子删除，失败时保持原内存完整不变。
+	if err := l.persistDeleteBySessionWriteLocked(sid); err != nil {
+		l.writeMu.Unlock()
+		return nil, err
+	}
+
+	removeSet := make(map[string]struct{}, len(removed))
+	for _, rec := range removed {
+		removeSet[rec.ID] = struct{}{}
+	}
+	l.mu.Lock()
+	keptIDs := make([]string, 0, len(l.order))
+	for _, id := range l.order {
+		if _, rm := removeSet[id]; rm {
+			delete(l.tasks, id)
+			delete(l.dirty, id)
+			delete(l.startupIDs, id)
+			delete(l.pendingDeleteIDs, id)
 			continue
 		}
 		keptIDs = append(keptIDs, id)
 	}
-	if len(removed) == 0 {
-		l.mu.Unlock()
-		return nil, nil
-	}
-	// 先按删除后的剩余列表原子落盘，失败时保持原内存完整不变。
-	if l.path != "" {
-		remaining := make([]TaskRecord, 0, len(keptIDs))
-		for _, id := range keptIDs {
-			if rec, ok := l.tasks[id]; ok {
-				remaining = append(remaining, rec.Clone())
-			}
-		}
-		if err := writeTaskLedgerFile(l.path, remaining); err != nil {
-			l.mu.Unlock()
-			return nil, err
-		}
-	}
-	for _, rec := range removed {
-		delete(l.tasks, rec.ID)
-	}
 	l.order = keptIDs
+	delete(l.pendingDeleteSessions, sid)
 	l.invalidateParentsLocked(affectedParents...)
 	subs := l.snapshotSubsLocked()
 	l.mu.Unlock()
+	l.writeMu.Unlock()
 
 	notifySubscribers(subs, affectedParents)
 	return removed, nil
@@ -142,19 +174,106 @@ func (l *TaskLedger) OnSessionTruncated(parentID string) []TaskRecord {
 	return l.CancelForParent(parentID, TaskStopParentTruncated)
 }
 
+// PruneTruncatedToolCalls 清除父会话回退撤回的 removedToolCallIDs 关联的全部任务（含已完结/失败/停止记录），
+// 其中仍活跃的任务会先置为 stopped/parent_truncated 并触发 onCancel；删库失败时登记待重试删除队列防分歧。
+func (l *TaskLedger) PruneTruncatedToolCalls(parentID string, removedToolCallIDs []string) []TaskRecord {
+	pid := strings.TrimSpace(parentID)
+	if l == nil || pid == "" || len(removedToolCallIDs) == 0 {
+		return nil
+	}
+	callSet := make(map[string]struct{}, len(removedToolCallIDs))
+	for _, cid := range removedToolCallIDs {
+		if trimmed := strings.TrimSpace(cid); trimmed != "" {
+			callSet[trimmed] = struct{}{}
+		}
+	}
+	if len(callSet) == 0 {
+		return nil
+	}
+
+	l.writeMu.Lock()
+	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		l.writeMu.Unlock()
+		return nil
+	}
+	now := l.nowMsLocked()
+	var removed []TaskRecord
+	var cancelled []TaskRecord
+	var removeIDs []string
+	var keptIDs []string
+	for _, id := range l.order {
+		rec, ok := l.tasks[id]
+		if !ok {
+			continue
+		}
+		if rec.ParentSessionID == pid && rec.ToolCallID != "" {
+			if _, hit := callSet[rec.ToolCallID]; hit {
+				if rec.State.IsActive() {
+					markTaskStopped(&rec, TaskStopParentTruncated, now)
+					cancelled = append(cancelled, rec.Clone())
+				}
+				removed = append(removed, rec.Clone())
+				removeIDs = append(removeIDs, id)
+				delete(l.tasks, id)
+				delete(l.dirty, id)
+				delete(l.startupIDs, id)
+				continue
+			}
+		}
+		keptIDs = append(keptIDs, id)
+	}
+	if len(removed) == 0 {
+		l.mu.Unlock()
+		l.writeMu.Unlock()
+		return nil
+	}
+	l.order = keptIDs
+	l.invalidateParentsLocked(pid)
+	onCancel := l.onCancel
+	subs := l.snapshotSubsLocked()
+	l.mu.Unlock()
+
+	if err := l.persistDeleteIDsWriteLocked(removeIDs); err != nil {
+		log.Printf("plume: task ledger delete (prune_truncated_tool_calls) failed, queued for retry: %v", err)
+		l.mu.Lock()
+		for _, id := range removeIDs {
+			l.pendingDeleteIDs[id] = struct{}{}
+		}
+		l.mu.Unlock()
+	}
+	l.writeMu.Unlock()
+
+	if onCancel != nil {
+		for _, rec := range cancelled {
+			onCancel(rec.Clone())
+		}
+	}
+	notifySubscribers(subs, []string{pid})
+	return removed
+}
+
 // OnSessionStopped 在父会话停止时，取消该父会话下全部活跃任务（StopReason="parent_stopped"）并触发 onCancel。
 func (l *TaskLedger) OnSessionStopped(parentID string) []TaskRecord {
 	return l.CancelForParent(parentID, TaskStopParentStopped)
 }
 
-// OnSessionDeleted 在会话永久删除时，取消其作为父/子会话关联的全部活跃任务（触发 onCancel）并彻底清除全部关联记录。
+// OnSessionDeleted 在会话永久删除时，取消其作为父/子会话关联的全部活跃任务（触发 onCancel）并彻底清除全部关联记录；
+// SQLite 删除失败时记录待重试会话键交由周期刷盘与 Close 补删，避免内存与数据库长期分歧。
 func (l *TaskLedger) OnSessionDeleted(sessionID string) []TaskRecord {
 	sid := strings.TrimSpace(sessionID)
 	if l == nil || sid == "" {
 		return nil
 	}
 
+	l.writeMu.Lock()
 	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		l.writeMu.Unlock()
+		return nil
+	}
 	now := l.nowMsLocked()
 	var removed []TaskRecord
 	var cancelled []TaskRecord
@@ -174,6 +293,9 @@ func (l *TaskLedger) OnSessionDeleted(sessionID string) []TaskRecord {
 			}
 			removed = append(removed, rec.Clone())
 			delete(l.tasks, id)
+			delete(l.dirty, id)
+			delete(l.startupIDs, id)
+			delete(l.pendingDeleteIDs, id)
 			if !seenParent[rec.ParentSessionID] {
 				seenParent[rec.ParentSessionID] = true
 				affectedParents = append(affectedParents, rec.ParentSessionID)
@@ -184,14 +306,22 @@ func (l *TaskLedger) OnSessionDeleted(sessionID string) []TaskRecord {
 	}
 	if len(removed) == 0 {
 		l.mu.Unlock()
+		l.writeMu.Unlock()
 		return nil
 	}
 	l.order = keptIDs
 	l.invalidateParentsLocked(affectedParents...)
-	l.flushBestEffortLocked("on_session_deleted")
 	onCancel := l.onCancel
 	subs := l.snapshotSubsLocked()
 	l.mu.Unlock()
+
+	if err := l.persistDeleteBySessionWriteLocked(sid); err != nil {
+		log.Printf("plume: task ledger delete (on_session_deleted) failed, queued for retry: %v", err)
+		l.mu.Lock()
+		l.pendingDeleteSessions[sid] = struct{}{}
+		l.mu.Unlock()
+	}
+	l.writeMu.Unlock()
 
 	if onCancel != nil {
 		for _, rec := range cancelled {

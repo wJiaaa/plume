@@ -75,6 +75,12 @@ RETIRED_FORBIDDEN_FILES = {
     "internal/plugin/runtime/capext/device_media_ops.go": (
         "媒体鉴权与生图能力已迁至 internal/plugin/runtime/capext/media，禁止回添旧路径"
     ),
+    "internal/plugin/runtime/capext/worktree_collab_subsessions.go": (
+        "协作子会话协调器与统一启动策略已迁至 internal/plugin/runtime/capext/subsessions，禁止回添旧路径"
+    ),
+    "internal/plugin/runtime/capext/worktree_collab_subsessions_collab.go": (
+        "协作子会话汇报与 Offer 编排已迁至 internal/plugin/runtime/capext/subsessions，禁止回添旧路径"
+    ),
     "internal/app/desktop/bridge/web/browser_chrome_sync.go": (
         "Chrome Cookie 同步已迁至 internal/app/desktop/bridge/web/chromesync，禁止回添旧路径"
     ),

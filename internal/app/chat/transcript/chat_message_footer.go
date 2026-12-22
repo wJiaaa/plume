@@ -509,14 +509,15 @@ func (a *view) buildReplyActionsFor(
 		leftOffset = -7
 	}
 	action.ActionRow(action.ActionRowSpec{
-		Key:          paneScopedKey(cp, fmt.Sprintf("actions-%d", m.Id)),
-		Gap:          action.ActionRowReplyGap,
-		OffsetX:      leftOffset,
-		AlwaysStatic: alwaysStatic,
-		Hovered:      func() bool { return (targetHovered != nil && targetHovered()) || (turnHovered != nil && turnHovered()) },
-		FocusTarget:  hoverTarget,
-		Copied:       copiedSig,
-		Reduced:      readRed,
+		Key:             paneScopedKey(cp, fmt.Sprintf("actions-%d", m.Id)),
+		Gap:             action.ActionRowReplyGap,
+		OffsetX:         leftOffset,
+		AlwaysStatic:    alwaysStatic,
+		Hovered:         targetHovered,
+		ExternalHovered: turnHovered,
+		FocusTarget:     hoverTarget,
+		Copied:          copiedSig,
+		Reduced:         readRed,
 		Children: func() {
 			a.buildArcReplyCoreControlsFor(view, cp, m, sid, userSeq, isLastRound, sessionRunning, metaTipFn, copiedSig)
 			hookSID := sid

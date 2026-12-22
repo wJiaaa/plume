@@ -220,64 +220,6 @@ func buildTaskBrief(r ui.Reader[theme.Palette], idKey, body string, expandedMap 
 	})
 }
 
-// buildNativeActivityCard 渲染外部引擎原生子智能体的只读执行过程流卡片（严格只读，零停止按钮）。
-func buildNativeActivityCard(r ui.Reader[theme.Palette], key string, detail panelTaskDetail, deps Deps) {
-	if !detail.hasNativeActivity() {
-		return
-	}
-	eng := ResolveEngineDisplay(deps, detail.Provider)
-	model, logLen := strings.TrimSpace(detail.Model), len(detail.ActivityLog)
-
-	ui.Column().Key(key).Style(
-		s.Width(s.Fill), s.BorderWidth(1), s.Padding(theme.Space8, 14, theme.Space10, 14),
-		s.Gap(theme.Space6), cardSurfaceAttr(r, false),
-	).Children(func() {
-		ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			buildSmallIcon(ProviderIcon(deps, detail.Provider), 13, palFaint(r))
-			buildFaintLabel(r, func() string { return localeText("执行过程", "Activity") }, s.Grow(1), s.MinWidth(0))
-			if eng.DisplayName != "" || model != "" || logLen > 0 {
-				ui.Text(func() string {
-					var parts []string
-					if eng.DisplayName != "" {
-						parts = append(parts, eng.DisplayName)
-					}
-					if model != "" {
-						parts = append(parts, model)
-					}
-					if logLen > 0 {
-						parts = append(parts, localeText(fmt.Sprintf("%d 条记录", logLen), fmt.Sprintf("%d steps", logLen)))
-					}
-					return strings.Join(parts, " · ")
-				}).Style(s.Font("monospace"), s.FontSize(theme.FontMicro), s.TextColor(palFaint(r)), s.SingleLine(true), s.NoShrink(true))
-			}
-		})
-
-		lines := append([]string(nil), detail.ActivityLog...)
-		if curAct := strings.TrimSpace(detail.CurrentActivity); curAct != "" && (len(lines) == 0 || strings.TrimSpace(lines[len(lines)-1]) != curAct) {
-			lines = append(lines, curAct)
-		}
-		if len(lines) == 0 && detail.State.IsActive() {
-			ui.Text(func() string { return localeText("正在外部引擎中运行…", "Running in external engine…") }).Style(
-				s.FontSize(theme.FontLabel), s.TextColor(palMuted(r)), s.SingleLine(true),
-			)
-			return
-		}
-		if len(lines) > 0 {
-			ui.Column().Key(key+"-lines").Style(s.Width(s.Fill), s.Gap(theme.Space4)).Children(func() {
-				for idx, line := range lines {
-					colFn := palMuted(r)
-					if idx == len(lines)-1 && (detail.State.IsActive() || strings.TrimSpace(detail.CurrentActivity) != "") {
-						colFn = palInk(r)
-					}
-					ui.Text(line).Key(fmt.Sprintf("%s-log-%d", key, idx)).Style(
-						s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.45), s.TextColor(colFn),
-					).Selectable()
-				}
-			})
-		}
-	})
-}
-
 // buildReadOnlyFooterNotice 在无本地子会话的只读详情底部渲染受控引擎提示条（禁用插话输入）。
 func buildReadOnlyFooterNotice(r ui.Reader[theme.Palette], key string, deps Deps, provider string) {
 	ui.Row().Key(key).Style(

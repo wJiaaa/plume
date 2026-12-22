@@ -32,6 +32,7 @@ import (
 	"plume/internal/plugin/builtin/collab/subagents"
 	pluginhost "plume/internal/plugin/host"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/capext/worktree"
 	"plume/internal/ui/engines/pluginsurface"
 )
@@ -68,7 +69,7 @@ type collabTriadHarness struct {
 	store          *session.Store
 	deliveryCoord  *delivery.Coordinator
 	wtCoord        *wt.Coordinator
-	subCoord       *capext.DefaultCollabSubsessionCoordinator
+	subCoord       *subsessions.DefaultCollabSubsessionCoordinator
 	parentQueueOps *capext.DefaultParentQueueOps
 	rt             *Runtime
 	agentReg       *agent.Registry
@@ -78,8 +79,8 @@ type collabTriadHarness struct {
 	mu               sync.Mutex
 	rolledBackSID    string
 	rolledBackWTPath string
-	startedTurns     []capext.SubsessionTurnRequest
-	rolePolicies     map[string]capext.RoleToolPolicy
+	startedTurns     []subsessions.SubsessionTurnRequest
+	rolePolicies     map[string]subsessions.RoleToolPolicy
 	syncedQueueIDs   []string
 	childViews       map[string]pluginapi.ChildSessionViewState
 	composerViews    map[string]json.RawMessage
@@ -197,13 +198,13 @@ func newCollabTriadHarness(
 		deliveryCoord: deliveryCoord,
 		wtCoord:       wtCoord,
 		wokeCh:        wokeCh,
-		rolePolicies:  make(map[string]capext.RoleToolPolicy),
+		rolePolicies:  make(map[string]subsessions.RoleToolPolicy),
 		childViews:    make(map[string]pluginapi.ChildSessionViewState),
 		composerViews: make(map[string]json.RawMessage),
 		cardViews:     make(map[string]json.RawMessage),
 	}
 
-	h.subCoord = capext.NewDefaultCollabSubsessionCoordinator(capext.CollabSubsessionConfig{
+	h.subCoord = subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
 		Store:          store,
 		TaskLedger:     deliveryCoord.Tasks(),
 		SpawnedReports: deliveryCoord.SpawnedReports(),
@@ -225,7 +226,7 @@ func newCollabTriadHarness(
 			h.mu.Unlock()
 			return errors.New("simulated worktree init failure")
 		},
-		ApplyRolePolicy: func(_ context.Context, p capext.RoleToolPolicy) error {
+		ApplyRolePolicy: func(_ context.Context, p subsessions.RoleToolPolicy) error {
 			h.mu.Lock()
 			h.rolePolicies[p.SessionID] = p
 			h.mu.Unlock()
@@ -237,7 +238,7 @@ func newCollabTriadHarness(
 			h.mu.Unlock()
 			return nil
 		},
-		StartTurn: func(_ context.Context, req capext.SubsessionTurnRequest) (string, error) {
+		StartTurn: func(_ context.Context, req subsessions.SubsessionTurnRequest) (string, error) {
 			h.mu.Lock()
 			h.startedTurns = append(h.startedTurns, req)
 			h.mu.Unlock()

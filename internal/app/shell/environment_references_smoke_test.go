@@ -456,3 +456,66 @@ func TestEnvironmentReferencesFrameBudget(t *testing.T) {
 		t.Fatalf("20 文件 + 20 图片环境卡片开启态单帧耗时超出 16ms 预算: avg=%.2fms max=%.2fms", avgMs, maxMs)
 	}
 }
+
+// TestEnvironmentReferencesColdCacheAsyncThumbRefresh 验证冷缓存重启后，停靠态环境卡片「引用」图片行
+// 能在后台异步解码缩略图完成后自动从占位图标切换为 16×16 真实缩略图，不再永久停在占位符。
+func TestEnvironmentReferencesColdCacheAsyncThumbRefresh(t *testing.T) {
+	h := newHarness(t)
+	h.app.Prefs.AutoTitle = state.BoolPtr(false)
+	h.app.Prefs.ReduceMotion = "on"
+	h.app.Prefs.PreferredEditor = kit.PreferredEditorReveal
+	h.app.SidebarOpen = false
+	h.app.Prefs.EnvironmentCard = &envview.Prefs{Open: true}
+	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
+	h.app.Signals.Notify()
+
+	cwd := t.TempDir()
+	att, err := deskmedia.SaveImageAttachment(&h.app.App, "剪贴板图片.png", encodeSolidTestPNG(t, color.RGBA{R: 30, G: 225, B: 60, A: 255}), "image/png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.applyUntil("等待图片落盘缩略图生成完成", func() bool {
+		return !h.app.Composer.MediaBitmaps.Generating[att.MediaPath]
+	})
+
+	// 模拟冷启动重启：清空内存缩略图缓存后再打开含图片引用的会话。
+	h.app.Composer.MediaBitmaps = state.MediaBitmapCache{}
+	now := time.Now().UnixMilli()
+	seedEnvironmentSession(t, h, "冷缓存缩略图刷新", cwd, []llm.Message{
+		{
+			Role: llm.RoleUser,
+			Content: []llm.Content{
+				{Type: "text", Text: "看看这张图"},
+				{Type: "image", MediaType: "image/png", Path: att.MediaPath, Name: "剪贴板图片.png"},
+			},
+			Timestamp: now - 2000,
+		},
+		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "好的"}}, StopReason: llm.StopDone, Timestamp: now - 1000},
+	})
+
+	h.applyUntil("等待冷缓存缩略图异步解码进入 MediaBitmaps", func() bool {
+		h.tester.Frame()
+		bmp, _ := deskmedia.MediaThumbBitmapState(&h.app.App, att.MediaPath, deskmedia.MediaThumbSmallMax)
+		return bmp != nil
+	})
+	h.settle()
+
+	m := locales.In("zh-Hans")
+	refRect, ok := h.tester.Find(m.EnvSectionReferences() + " 1")
+	if !ok {
+		t.Fatalf("未找到环境卡片引用项「%s 1」", m.EnvSectionReferences())
+	}
+	im := h.tester.Image()
+	greenPx := 0
+	for y := int(refRect.Y); y < int(refRect.Y+refRect.H); y++ {
+		for x := int(refRect.X); x < int(refRect.X+refRect.W); x++ {
+			px := im.RGBAAt(x, y)
+			if int(px.G) > int(px.R)+40 && int(px.G) > int(px.B)+40 {
+				greenPx++
+			}
+		}
+	}
+	if greenPx < 120 {
+		t.Fatalf("冷缓存异步解码完成后「引用 1」应刷新为 16×16 缩略图而非占位符，实际绿色像素=%d rect=%+v", greenPx, refRect)
+	}
+}

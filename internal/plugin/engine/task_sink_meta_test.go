@@ -137,6 +137,47 @@ func TestTurnAccTaskSinkOnlyAbortedTurnConvergence(t *testing.T) {
 	}
 }
 
+func TestTurnAccNativeSubagentMergesToolUseDeltaInput(t *testing.T) {
+	ledger := delivery.NewTaskLedger()
+	acc := NewTurnAcc(TurnAccConfig{
+		Deps:      Deps{TaskSink: ledger},
+		TurnID:    "turn-delta-1",
+		SessionID: "sess-delta",
+		AgentID:   "eng-claude",
+	})
+	acc.HandleEvent(context.Background(), pluginapi.EngineTurnEvent{
+		Kind:       "tool_use_start",
+		ToolCallID: "sub-delta-1",
+		ToolName:   "subagent",
+	})
+	acc.HandleEvent(context.Background(), pluginapi.EngineTurnEvent{
+		Kind:       "tool_use_delta",
+		ToolCallID: "sub-delta-1",
+		ToolName:   "subagent",
+		Text:       `{"description":"Audit Auth","prompt":"Check OAuth",`,
+	})
+	acc.HandleEvent(context.Background(), pluginapi.EngineTurnEvent{
+		Kind:       "tool_use_delta",
+		ToolCallID: "sub-delta-1",
+		ToolName:   "subagent",
+		Text:       `"model":"claude-sonnet-4","agent":"reviewer"}`,
+	})
+	acc.HandleEvent(context.Background(), pluginapi.EngineTurnEvent{
+		Kind:       "tool_start",
+		ToolCallID: "sub-delta-1",
+		ToolName:   "subagent",
+	})
+
+	tasks := ledger.ListForParent("sess-delta")
+	if len(tasks) != 1 {
+		t.Fatalf("expected 1 native task, got %d", len(tasks))
+	}
+	got := tasks[0]
+	if got.Description != "Audit Auth" || got.Prompt != "Check OAuth" || got.Model != "claude-sonnet-4" || got.Agent != "reviewer" {
+		t.Fatalf("tool_use_delta partial input must be merged into TaskLedger, got=%+v", got)
+	}
+}
+
 func TestNormalizePlumeMCPToolNameAndExternalEngineToolsPrompt(t *testing.T) {
 	cases := []struct {
 		in     string

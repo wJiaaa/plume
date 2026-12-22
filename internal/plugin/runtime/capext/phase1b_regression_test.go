@@ -12,6 +12,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/capext/subsessions"
 )
 
 func TestObservationHubOwnedAndDeltaCoalesceAndFlush(t *testing.T) {
@@ -95,11 +96,11 @@ func TestScopedLaunchOwnerAndRestrictedPolicy(t *testing.T) {
 	}
 
 	var order []string
-	var applied RoleToolPolicy
+	var applied subsessions.RoleToolPolicy
 	hasPol := false
-	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+	coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
 		Store: st,
-		ApplyRolePolicy: func(_ context.Context, p RoleToolPolicy) error {
+		ApplyRolePolicy: func(_ context.Context, p subsessions.RoleToolPolicy) error {
 			applied = p
 			hasPol = true
 			order = append(order, "policy")
@@ -109,7 +110,7 @@ func TestScopedLaunchOwnerAndRestrictedPolicy(t *testing.T) {
 		OnSessionCreated: func(_ context.Context, _ session.Summary) {
 			order = append(order, "created")
 		},
-		StartTurn: func(_ context.Context, _ SubsessionTurnRequest) (string, error) {
+		StartTurn: func(_ context.Context, _ subsessions.SubsessionTurnRequest) (string, error) {
 			order = append(order, "start")
 			return "turn-real-1", nil
 		},

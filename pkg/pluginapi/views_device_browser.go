@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+
+	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 )
 
 // CapBrowser 与浏览器动作及配额常量定义受控浏览器能力位、7 项动作名与列表上限。
@@ -300,7 +302,7 @@ type (
 )
 
 func isWebProfile(s string) bool {
-	return isDisp(s, 128) && s != "." && !strings.Contains(s, "..") && !strings.ContainsAny(s, `/\`)
+	return manifestcheck.IsValidDisplayText(s, 1, 128) && s != "." && !strings.Contains(s, "..") && !strings.ContainsAny(s, `/\`)
 }
 
 func isWebSearchURL(raw string) bool {
@@ -317,96 +319,114 @@ func validateBrowserActStep(s WebBrowserActRequest) error {
 		"press", "eval", "wait", "wait_for", "back", "forward", "reload",
 	}, s.Action)
 	okState := slices.Contains([]string{"", "visible", "hidden", "attached", "detached"}, s.State)
-	okRef := isOptDisp(s.Ref, 64) && isOptDisp(s.ToRef, 64) &&
-		isOptDisp(s.Selector, 1024) && isOptDisp(s.ToSelector, 1024)
-	okText := isOptDisp(s.Key, 64) && isOptDisp(s.Label, 128) &&
+	okRef := manifestcheck.IsOptDisplayText(s.Ref, 64) && manifestcheck.IsOptDisplayText(s.ToRef, 64) &&
+		manifestcheck.IsOptDisplayText(s.Selector, 1024) && manifestcheck.IsOptDisplayText(s.ToSelector, 1024)
+	okText := manifestcheck.IsOptDisplayText(s.Key, 64) && manifestcheck.IsOptDisplayText(s.Label, 128) &&
 		isOptText(s.Text, MaxViewTextBytes) && isOptText(s.Script, MaxViewTextBytes)
 	okTime := s.WaitMs >= 0 && s.WaitMs <= 10000 && s.TimeoutMs >= 0 && s.TimeoutMs <= 10000
-	return sshOK(okAct && okState && okRef && okText && okTime, "bad browser act step")
+	return viewOK(okAct && okState && okRef && okText && okTime, "bad browser act step")
 }
 
 // Validate 校验浏览器视口规格的预设、尺寸与缩放倍率范围。
 func (v BrowserViewportSpec) Validate() error {
 	okPreset := slices.Contains([]string{"", "responsive", "desktop", "tablet", "mobile", "custom"}, v.Preset)
 	okSize := v.Width >= 0 && v.Width <= 3840 && v.Height >= 0 && v.Height <= 2160
-	return sshOK(okPreset && okSize && isWebZoom(v.Zoom, 0.25, 3.0), "bad viewport")
+	return viewOK(okPreset && okSize && isWebZoom(v.Zoom, 0.25, 3.0), "bad viewport")
 }
 
 // Validate 校验登录弹窗回写脱敏视图的地址、标题、墙类型与时间戳边界。
 func (p BrowserPopupLoginView) Validate() error {
 	okWall := slices.Contains([]string{"", "sign-in", "verification"}, p.Wall)
 	okMeta := isWebURL(p.PopupURL, false) && isWebURL(p.OpenerURL, false) &&
-		isOptDisp(p.OpenerTitle, MaxViewTitleRunes) && okWall && isSafeNonNeg(p.CompletedAtUnix)
-	return sshOK(okMeta, "bad popup login")
+		manifestcheck.IsOptDisplayText(p.OpenerTitle, MaxViewTitleRunes) &&
+		okWall && manifestcheck.IsSafeNonNegInt64(p.CompletedAtUnix, MaxSafeInt)
+	return viewOK(okMeta, "bad popup login")
 }
 
 // Validate 校验单个 Agent 浏览器标签页活动租约的阶段、步骤计数与时间戳。
 func (l BrowserAgentLeaseView) Validate() error {
 	okPhase := slices.Contains([]string{"", "acting", "thinking", "queued"}, l.Phase)
 	okSteps := l.StepIndex >= 0 && l.StepTotal >= 0 && l.StepTotal <= 10000
-	okMeta := isDisp(l.AgentID, 128) && isOptDisp(l.AgentLabel, 128) &&
-		isOptDisp(l.ActionLabel, 256) && isSafeNonNeg(l.UpdatedAtUnix)
-	return sshOK(okPhase && okSteps && okMeta, "bad agent lease")
+	okMeta := manifestcheck.IsValidDisplayText(l.AgentID, 1, 128) &&
+		manifestcheck.IsOptDisplayText(l.AgentLabel, 128) &&
+		manifestcheck.IsOptDisplayText(l.ActionLabel, 256) &&
+		manifestcheck.IsSafeNonNegInt64(l.UpdatedAtUnix, MaxSafeInt)
+	return viewOK(okPhase && okSteps && okMeta, "bad agent lease")
 }
 
 // Validate 校验浏览器标签页脱敏视图的标识、安全地址、标题、视口规格与弹窗登录回写视图。
 func (t BrowserTabView) Validate() error {
-	okTab := isRef(t.ID) && isOptID(t.SessionID) && isWebURL(t.URL, false) && isOptDisp(t.Title, MaxViewTitleRunes)
-	v := noSSHV.ok(okTab, "bad browser tab").
-		sub(true, t.Viewport).
-		sub(t.LastPopupLogin != nil, t.LastPopupLogin)
-	return checkSSHSlice(v, t.ActiveAgents, 16).err
+	okTab := manifestcheck.IsValidOpaqueRef(t.ID) && isOptID(t.SessionID) &&
+		isWebURL(t.URL, false) && manifestcheck.IsOptDisplayText(t.Title, MaxViewTitleRunes)
+	var v viewCheck
+	v.ok(okTab, "bad browser tab")
+	v.sub(true, t.Viewport)
+	v.sub(t.LastPopupLogin != nil, t.LastPopupLogin)
+	checkViewSlice(&v, t.ActiveAgents, 16)
+	return v.err
 }
 
 // Validate 校验页面可交互 DOM 元素摘要的索引、选择器与文本边界。
 func (e BrowserElementView) Validate() error {
-	okHead := e.Index >= 0 && isOptDisp(e.Ref, 64) && isDisp(e.Tag, 64) && isOptDisp(e.Role, 64) && isOptDisp(e.Type, 64)
-	okBody := isOptText(e.Text, 2048) && isDisp(e.Selector, 1024) && isOptDisp(e.Href, MaxViewURLLen)
-	return sshOK(okHead && okBody, "bad browser element")
+	okHead := e.Index >= 0 && manifestcheck.IsOptDisplayText(e.Ref, 64) &&
+		manifestcheck.IsValidDisplayText(e.Tag, 1, 64) &&
+		manifestcheck.IsOptDisplayText(e.Role, 64) && manifestcheck.IsOptDisplayText(e.Type, 64)
+	okBody := isOptText(e.Text, 2048) &&
+		manifestcheck.IsValidDisplayText(e.Selector, 1, 1024) &&
+		manifestcheck.IsOptDisplayText(e.Href, MaxViewURLLen)
+	return viewOK(okHead && okBody, "bad browser element")
 }
 
 // Validate 校验页面拦截弹窗记录的类型枚举与文案边界。
 func (d BrowserDialogRecord) Validate() error {
 	okType := slices.Contains([]string{"alert", "confirm", "prompt", "beforeunload"}, d.Type)
-	return sshOK(okType && isOptText(d.Message, 4096), "bad browser dialog")
+	return viewOK(okType && isOptText(d.Message, 4096), "bad browser dialog")
 }
 
 // Validate 校验登录墙/验证墙提示结构的类型与文案长度边界。
 func (w BrowserWallInfo) Validate() error {
 	okKind := slices.Contains([]string{"", "sign-in", "verification"}, w.Kind)
-	okText := isOptDisp(w.Provider, 128) && isOptDisp(w.Reason, 256) && isOptDisp(w.Hint, 512)
-	return sshOK(okKind && okText, "bad browser wall")
+	okText := manifestcheck.IsOptDisplayText(w.Provider, 128) &&
+		manifestcheck.IsOptDisplayText(w.Reason, 256) &&
+		manifestcheck.IsOptDisplayText(w.Hint, 512)
+	return viewOK(okKind && okText, "bad browser wall")
 }
 
 // Validate 校验浏览器 Agent 操作锁定状态的阶段、步骤计数与时间戳。
 func (l BrowserAgentLockView) Validate() error {
 	okPhase := slices.Contains([]string{"", "acting", "thinking", "queued"}, l.Phase)
 	okSteps := l.StepIndex >= 0 && l.StepTotal >= 0 && l.StepTotal <= 10000
-	okMeta := isOptID(l.TabID) && isOptDisp(l.AgentID, 128) && isOptDisp(l.AgentLabel, 128) &&
-		isOptDisp(l.ActionLabel, 256) && isOptDisp(l.Reason, 256) &&
-		l.ActiveCount >= 0 && l.QueuedCount >= 0 && isSafeNonNeg(l.UpdatedAtUnix)
-	return sshOK(okPhase && okSteps && okMeta, "bad agent lock")
+	okMeta := isOptID(l.TabID) && manifestcheck.IsOptDisplayText(l.AgentID, 128) &&
+		manifestcheck.IsOptDisplayText(l.AgentLabel, 128) &&
+		manifestcheck.IsOptDisplayText(l.ActionLabel, 256) &&
+		manifestcheck.IsOptDisplayText(l.Reason, 256) &&
+		l.ActiveCount >= 0 && l.QueuedCount >= 0 &&
+		manifestcheck.IsSafeNonNegInt64(l.UpdatedAtUnix, MaxSafeInt)
+	return viewOK(okPhase && okSteps && okMeta, "bad agent lock")
 }
 
 // Validate 校验元素检视捕获快照的地址、选择器、样式映射与媒体引用。
 func (c BrowserInspectCaptureView) Validate() error {
-	okHead := isOptID(c.TabID) && isWebURL(c.URL, false) && isOptDisp(c.Title, MaxViewTitleRunes) && isDisp(c.Selector, 1024)
-	okBody := isOptDisp(c.Tag, 64) && isOptText(c.Text, 4096) && isOptText(c.OuterHTML, 16384) && isOptMedia(c.MediaRef)
-	v := viewCheck{err: sshOK(okHead && okBody, "bad inspect capture")}
+	okHead := isOptID(c.TabID) && isWebURL(c.URL, false) &&
+		manifestcheck.IsOptDisplayText(c.Title, MaxViewTitleRunes) &&
+		manifestcheck.IsValidDisplayText(c.Selector, 1, 1024)
+	okBody := manifestcheck.IsOptDisplayText(c.Tag, 64) &&
+		isOptText(c.Text, 4096) && isOptText(c.OuterHTML, 16384) && isOptMedia(c.MediaRef)
+	v := viewCheck{err: viewOK(okHead && okBody, "bad inspect capture")}
 	v.meta(c.Styles)
 	return v.err
 }
 
 // Validate 校验 Chrome 配置目录脱敏视图防路径穿越与名称长度边界。
 func (p BrowserChromeProfileView) Validate() error {
-	return sshOK(isWebProfile(p.Dir) && isDisp(p.DisplayName, 256), "bad chrome profile")
+	return viewOK(isWebProfile(p.Dir) && manifestcheck.IsValidDisplayText(p.DisplayName, 1, 256), "bad chrome profile")
 }
 
 // Validate 校验 Chrome 同步脱敏状态的计数、时间戳与脱敏错误信息。
 func (s BrowserChromeSyncStatusView) Validate() error {
-	okCounts := s.SyncedCount >= 0 && s.SkippedPart >= 0 && isSafeNonNeg(s.LastSyncAtUnix)
-	okMeta := isOptDisp(s.LastErrMessage, 256) && (s.ActiveProfile == "" || isWebProfile(s.ActiveProfile))
-	return sshOK(okCounts && okMeta, "bad chrome sync status")
+	okCounts := s.SyncedCount >= 0 && s.SkippedPart >= 0 && manifestcheck.IsSafeNonNegInt64(s.LastSyncAtUnix, MaxSafeInt)
+	okMeta := manifestcheck.IsOptDisplayText(s.LastErrMessage, 256) && (s.ActiveProfile == "" || isWebProfile(s.ActiveProfile))
+	return viewOK(okCounts && okMeta, "bad chrome sync status")
 }
 
 // Validate 校验浏览器完整配置视图的缩放、搜索引擎与 Chrome 同步子结构。
@@ -414,37 +434,45 @@ func (s BrowserSettingsView) Validate() error {
 	okEng := slices.Contains([]string{"", "bing", "google", "duckduckgo", "baidu", "custom"}, s.SearchEngine) ||
 		(strings.HasPrefix(s.SearchEngine, "eng-") && isOptID(s.SearchEngine))
 	okProf := s.ChromeProfile == "" || isWebProfile(s.ChromeProfile)
-	v := noSSHV.
-		ok(isWebZoom(s.DefaultZoom, 0.5, 2.0) && okEng && isWebSearchURL(s.CustomSearchURL) && okProf, "bad settings").
-		sub(s.ChromeSyncStatus != nil, s.ChromeSyncStatus)
-	return checkSSHSlice(v, s.ChromeProfiles, 64).err
+	var v viewCheck
+	v.ok(isWebZoom(s.DefaultZoom, 0.5, 2.0) && okEng && isWebSearchURL(s.CustomSearchURL) && okProf, "bad settings")
+	v.sub(s.ChromeSyncStatus != nil, s.ChromeSyncStatus)
+	checkViewSlice(&v, s.ChromeProfiles, 64)
+	return v.err
 }
 
 // Validate 校验受控打开页面请求的会话 ID 与目标安全地址。
 func (r WebBrowserOpenRequest) Validate() error {
-	ok := isOptID(r.SessionID) && isWebURL(r.URL, true) && isOptDisp(r.AgentID, 128) && isOptDisp(r.AgentLabel, 128)
-	return noSSHV.ok(ok, "bad open request").sub(r.Viewport != nil, r.Viewport).err
+	ok := isOptID(r.SessionID) && isWebURL(r.URL, true) &&
+		manifestcheck.IsOptDisplayText(r.AgentID, 128) && manifestcheck.IsOptDisplayText(r.AgentLabel, 128)
+	var v viewCheck
+	v.ok(ok, "bad open request")
+	v.sub(r.Viewport != nil, r.Viewport)
+	return v.err
 }
 
 // Validate 校验打开页面响应的标签、正文、元素上限、弹窗与墙信息。
 func (r WebBrowserOpenResponse) Validate() error {
 	okMeta := isOptText(r.Text, MaxViewTextBytes) && r.TotalChars >= 0 &&
-		r.Offset >= 0 && r.NextOffset >= 0 && r.ViewportWidth >= 0 && r.ViewportHeight >= 0 && isOptDisp(r.DenyReason, 512)
-	v := noSSHV.
-		sub(!r.Denied || r.Tab.ID != "", r.Tab).
-		ok(okMeta, "bad open response").
-		sub(r.Wall != nil, r.Wall)
-	v = checkSSHSlice(v, r.Elements, MaxWebBrowserElements)
-	return checkSSHSlice(v, r.Dialogs, MaxWebBrowserDialogs).err
+		r.Offset >= 0 && r.NextOffset >= 0 && r.ViewportWidth >= 0 && r.ViewportHeight >= 0 &&
+		manifestcheck.IsOptDisplayText(r.DenyReason, 512)
+	var v viewCheck
+	v.sub(!r.Denied || r.Tab.ID != "", r.Tab)
+	v.ok(okMeta, "bad open response")
+	v.sub(r.Wall != nil, r.Wall)
+	checkViewSlice(&v, r.Elements, MaxWebBrowserElements)
+	checkViewSlice(&v, r.Dialogs, MaxWebBrowserDialogs)
+	return v.err
 }
 
 // Validate 校验浏览器交互请求的标签 ID、单步或 1..20 步动作列表与读取分页边界。
 func (r WebBrowserActRequest) Validate() error {
 	hasAction := r.Action != ""
 	hasSteps := len(r.Steps) > 0
-	okHead := isOptID(r.TabID) && isOptDisp(r.AgentID, 128) && isOptDisp(r.AgentLabel, 128) &&
+	okHead := isOptID(r.TabID) && manifestcheck.IsOptDisplayText(r.AgentID, 128) &&
+		manifestcheck.IsOptDisplayText(r.AgentLabel, 128) &&
 		r.Offset >= 0 && r.MaxChars >= 0 && r.MaxChars <= MaxViewTextBytes && hasAction != hasSteps
-	if err := sshOK(okHead, "bad act request"); err != nil {
+	if err := viewOK(okHead, "bad act request"); err != nil {
 		return err
 	}
 	if hasAction {
@@ -472,46 +500,59 @@ func (r WebBrowserActRequest) Validate() error {
 
 // Validate 校验浏览器交互响应的标签、遮挡信息、执行步数、返回值与可选页快照。
 func (r WebBrowserActResponse) Validate() error {
-	okTab := (r.Denied && isOptID(r.TabID)) || isRef(r.TabID)
-	okHead := okTab && isWebURL(r.URL, false) && isOptDisp(r.Title, MaxViewTitleRunes) && isOptDisp(r.Action, 64)
+	okTab := (r.Denied && isOptID(r.TabID)) || manifestcheck.IsValidOpaqueRef(r.TabID)
+	okHead := okTab && isWebURL(r.URL, false) &&
+		manifestcheck.IsOptDisplayText(r.Title, MaxViewTitleRunes) && manifestcheck.IsOptDisplayText(r.Action, 64)
 	okBody := isOptText(r.Message, 4096) && isWebState(r.Value, 32*1024) && isOptText(r.TargetText, 2048)
-	okOcc := isOptDisp(r.OccludedBy, 256) && isOptDisp(r.OccludedSelector, 1024)
+	okOcc := manifestcheck.IsOptDisplayText(r.OccludedBy, 256) && manifestcheck.IsOptDisplayText(r.OccludedSelector, 1024)
 	okSteps := r.CompletedSteps >= 0 && r.TotalSteps >= 0 && r.TotalSteps <= MaxWebBrowserSteps
-	v := noSSHV.ok(okHead && okBody && okOcc && okSteps, "bad act response").sub(r.Page != nil, r.Page)
-	return checkSSHSlice(v, r.Dialogs, MaxWebBrowserDialogs).err
+	var v viewCheck
+	v.ok(okHead && okBody && okOcc && okSteps, "bad act response")
+	v.sub(r.Page != nil, r.Page)
+	checkViewSlice(&v, r.Dialogs, MaxWebBrowserDialogs)
+	return v.err
 }
 
 // Validate 校验标签管理请求的操作枚举与必选 tabId 规则。
 func (r WebBrowserTabsRequest) Validate() error {
 	okOp := slices.Contains([]string{"list", "switch", "close", "new", "clear_session"}, r.Op)
-	okTab := (r.Op != "switch" && r.Op != "close" && isOptID(r.TabID)) || isRef(r.TabID)
-	return sshOK(isOptID(r.SessionID) && okOp && okTab && isOptDisp(r.AgentID, 128) && isOptDisp(r.AgentLabel, 128), "bad tabs request")
+	okTab := (r.Op != "switch" && r.Op != "close" && isOptID(r.TabID)) || manifestcheck.IsValidOpaqueRef(r.TabID)
+	okAgent := manifestcheck.IsOptDisplayText(r.AgentID, 128) && manifestcheck.IsOptDisplayText(r.AgentLabel, 128)
+	return viewOK(isOptID(r.SessionID) && okOp && okTab && okAgent, "bad tabs request")
 }
 
 // Validate 校验标签管理响应的 20 标签上限、活跃标签与 Agent 锁定状态。
 func (r WebBrowserTabsResponse) Validate() error {
-	v := noSSHV.
-		ok(isOptID(r.ClosedID) && r.MaxTabs >= 0 && r.MaxTabs <= MaxWebBrowserTabs, "bad tabs response").
-		sub(r.ActiveTab != nil, r.ActiveTab).
-		sub(r.AgentLock != nil, r.AgentLock)
-	return checkSSHSlice(v, r.Tabs, MaxWebBrowserTabs).err
+	var v viewCheck
+	v.ok(isOptID(r.ClosedID) && r.MaxTabs >= 0 && r.MaxTabs <= MaxWebBrowserTabs, "bad tabs response")
+	v.sub(r.ActiveTab != nil, r.ActiveTab)
+	v.sub(r.AgentLock != nil, r.AgentLock)
+	checkViewSlice(&v, r.Tabs, MaxWebBrowserTabs)
+	return v.err
 }
 
 // Validate 校验视口调整请求的标签 ID 与视口规格。
 func (r WebBrowserViewportRequest) Validate() error {
-	return noSSHV.ok(isOptID(r.TabID) && isOptDisp(r.AgentID, 128) && isOptDisp(r.AgentLabel, 128), "bad tabId").sub(true, r.Viewport).err
+	var v viewCheck
+	v.ok(isOptID(r.TabID) && manifestcheck.IsOptDisplayText(r.AgentID, 128) && manifestcheck.IsOptDisplayText(r.AgentLabel, 128), "bad tabId")
+	v.sub(true, r.Viewport)
+	return v.err
 }
 
 // Validate 校验截屏请求的可选 tabId、保存路径与 Agent 标识合法性。
 func (r WebBrowserScreenshotRequest) Validate() error {
-	return sshOK(isOptID(r.TabID) && isOptDisp(r.SavePath, 1024) && isOptDisp(r.AgentID, 128) && isOptDisp(r.AgentLabel, 128), "bad screenshot request")
+	ok := isOptID(r.TabID) && manifestcheck.IsOptDisplayText(r.SavePath, 1024) &&
+		manifestcheck.IsOptDisplayText(r.AgentID, 128) && manifestcheck.IsOptDisplayText(r.AgentLabel, 128)
+	return viewOK(ok, "bad screenshot request")
 }
 
 // Validate 校验浏览器截屏响应的标签、地址、media:// 引用与尺寸边界。
 func (r WebBrowserScreenshotResponse) Validate() error {
-	okMeta := isRef(r.TabID) && isWebURL(r.URL, false) && isOptDisp(r.Title, MaxViewTitleRunes) && isOptDisp(r.SavedPath, 1024)
-	okMedia := IsSafeMediaRef(r.MediaRef) && isOptDisp(r.MIME, 128) && isWebDims(r.Width, r.Height) && isSafeNonNeg(r.Bytes)
-	return sshOK(okMeta && okMedia, "bad screenshot response")
+	okMeta := manifestcheck.IsValidOpaqueRef(r.TabID) && isWebURL(r.URL, false) &&
+		manifestcheck.IsOptDisplayText(r.Title, MaxViewTitleRunes) && manifestcheck.IsOptDisplayText(r.SavedPath, 1024)
+	okMedia := IsSafeMediaRef(r.MediaRef) && manifestcheck.IsOptDisplayText(r.MIME, 128) &&
+		isWebDims(r.Width, r.Height) && manifestcheck.IsSafeNonNegInt64(r.Bytes, MaxSafeInt)
+	return viewOK(okMeta && okMedia, "bad screenshot response")
 }
 
 // Validate 校验浏览器配置请求的操作枚举与子载荷边界。
@@ -520,9 +561,10 @@ func (r WebBrowserSettingsRequest) Validate() error {
 		"get", "update", "sync_chrome", "clear_site_data", "list_profiles",
 	}, r.Op)
 	okReq := r.Op != "update" || r.Settings != nil
-	okMeta := isOptID(r.GestureToken)
-	return noSSHV.ok(okOp && okReq && okMeta, "bad settings request").
-		sub(r.Settings != nil, r.Settings).err
+	var v viewCheck
+	v.ok(okOp && okReq && isOptID(r.GestureToken), "bad settings request")
+	v.sub(r.Settings != nil, r.Settings)
+	return v.err
 }
 
 // Validate 校验浏览器配置响应的配置视图边界。
@@ -530,12 +572,15 @@ func (r WebBrowserSettingsResponse) Validate() error { return r.Settings.Validat
 
 // Validate 校验链接路由请求的非空安全 URL 文本边界。
 func (r WebBrowserLinkRouteRequest) Validate() error {
-	return sshOK(r.URL != "" && validViewChars(r.URL, MaxViewURLLen, false), "bad link route request")
+	return viewOK(r.URL != "" && validViewChars(r.URL, MaxViewURLLen, false), "bad link route request")
 }
 
 // Validate 校验链接路由响应的路由枚举、协议名与可选打开标签。
 func (r WebBrowserLinkRouteResponse) Validate() error {
 	okRoute := slices.Contains([]string{"in_app", "external", "blocked"}, r.Route)
-	okMeta := isOptDisp(r.Scheme, 32) && isOptDisp(r.Reason, 256)
-	return noSSHV.ok(okRoute && okMeta, "bad link route response").sub(r.Tab != nil, r.Tab).err
+	okMeta := manifestcheck.IsOptDisplayText(r.Scheme, 32) && manifestcheck.IsOptDisplayText(r.Reason, 256)
+	var v viewCheck
+	v.ok(okRoute && okMeta, "bad link route response")
+	v.sub(r.Tab != nil, r.Tab)
+	return v.err
 }

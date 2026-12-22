@@ -31,25 +31,9 @@ type offerWaiter struct {
 	done   bool
 }
 
-type acceptedOffer struct {
-	SessionID      string
-	Title          string
-	Model          string
-	HasModelSet    bool
-	ThinkingEffort string
-	HasEffortSet   bool
-	UseWorktree    bool
-	HasWorktreeSet bool
-	AcceptedAt     time.Time
-}
-
-type proposalDraft struct {
-	UseWorktree    bool
-	HasWorktreeSet bool
-	Model          string
-	HasModelSet    bool
-	ThinkingEffort string
-	HasEffortSet   bool
+type sessionEligibility struct {
+	topLevel bool
+	archived bool
 }
 
 type mountedCard struct {
@@ -120,11 +104,9 @@ type spawnService struct {
 	startedByProposal map[string]string    // proposalID/toolCallID -> childSessionID
 	startingProposals map[string]bool      // 防并发重复启动围栏
 	withdrawnIDs      map[string]bool
-	proposalDrafts    map[string]proposalDraft
 
 	pendingOffers  map[string]*offerWaiter
 	sessionOfferID map[string]string
-	acceptedOffers map[string]acceptedOffer
 
 	turnProposals   map[string]map[string]int // sessionID -> turnKey -> count
 	activeTurnID    map[string]string
@@ -132,6 +114,7 @@ type spawnService struct {
 	peerReadOrigin  map[string]bool
 	pendingArchive  map[string]bool
 	worktreeSupport map[string]*bool
+	sessionElig     map[string]sessionEligibility
 	cmdChildTargets map[string]string // dynamic Cmd+K command name -> childSessionID
 
 	mountedCards     map[string]mountedCard
@@ -179,16 +162,15 @@ func newServerWithOptions(id pluginapi.Identity, legacySeed *Settings, opts ...s
 		startedByProposal: make(map[string]string),
 		startingProposals: make(map[string]bool),
 		withdrawnIDs:      make(map[string]bool),
-		proposalDrafts:    make(map[string]proposalDraft),
 		pendingOffers:     make(map[string]*offerWaiter),
 		sessionOfferID:    make(map[string]string),
-		acceptedOffers:    make(map[string]acceptedOffer),
 		turnProposals:     make(map[string]map[string]int),
 		activeTurnID:      make(map[string]string),
 		turnCauses:        make(map[string]turnCauseKind),
 		peerReadOrigin:    make(map[string]bool),
 		pendingArchive:    make(map[string]bool),
 		worktreeSupport:   make(map[string]*bool),
+		sessionElig:       make(map[string]sessionEligibility),
 		cmdChildTargets:   make(map[string]string),
 		mountedCards:      make(map[string]mountedCard),
 		mountedComposer:   make(map[string]mountedComposerSurface),

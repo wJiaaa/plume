@@ -140,3 +140,52 @@ func TestComposerMatchesTranscriptWithRightDockAndStaleStageW(t *testing.T) {
 	wantRect := ui.Rect{X: wantPL, W: wantW}
 	assertRectAligned(t, "右侧停靠栏展开时底部输入框与消息流主列", compRect, wantRect, 1.5)
 }
+
+// TestNarrowResizeAcross520Keeps24pxInsetsContinuous 验证窄屏拖动跨过 520px 阈值时，
+// 消息流正文与底部输入框统一保持 24px 对称留白，不发生旧 28px 分支引发的 8px 宽度突变。
+func TestNarrowResizeAcross520Keeps24pxInsetsContinuous(t *testing.T) {
+	sv := makeMultiRoundView("sess-narrow-520", 2, false)
+	const replySentinel = "NARROW-520-CONTINUOUS-SENTINEL"
+	sv.Messages[len(sv.Messages)-1].Text = replySentinel
+
+	a := newWiringTestApp()
+	a.Prefs.ReduceMotion = "on"
+	a.Prefs.WideChat = false
+	a.CurrentID = sv.Id
+	a.Sessions = []session.Summary{{ID: sv.Id, Title: "窄屏连续缩放回归", CWD: "/tmp/proj"}}
+	a.Views[sv.Id] = sv
+
+	cp := a.PrimaryPane()
+	cp.SessionID = sv.Id
+	cp.SetStageW(524)
+
+	host := &Host{Composer: &composer.Host{Tools: &chattools.Host{}}}
+	p := theme.Compute(false, s.RGB(59, 130, 246), 0.6)
+
+	tt := ui.NewTester(func() {
+		theme.ApplyContextWithFont(p, "")
+		BuildChatPaneFor(a, host, cp)
+	}, 524, 720)
+	defer tt.Close()
+	tt.SetLocale("zh-Hans")
+
+	for _, w := range []float32{524, 516, 420, 524} {
+		cp.SetStageW(w)
+		a.ChatSplit.StageW = w
+		tt.Resize(w, 720)
+		a.Signals.Notify(kit.DomainLayout)
+		advanceFrames(tt, 4, 16*time.Millisecond)
+
+		compRect := cp.EnsureComposer().ComposerHandle.Bounds()
+		assertRectAligned(t, "窄屏输入框留白", compRect, ui.Rect{X: 24, W: w - 48}, 1.5)
+
+		replyRect, ok := tt.Find(replySentinel)
+		if !ok {
+			t.Fatalf("宽度 %.0fpx 下未找到回复正文", w)
+		}
+		if math.Abs(float64(replyRect.X-24)) > 2 {
+			t.Fatalf("宽度 %.0fpx 下消息流左留白发生跳变：got=%.1f want=24", w, replyRect.X)
+		}
+	}
+	assertCleanReactive(t, tt)
+}

@@ -1,5 +1,4 @@
-// worktree_collab_parent_queue.go 实现父会话安全派单队列（parent.enqueue 全部 5 动作）、
-// 父会话截断/删除级联清理事务，以及协作任务账本五动作（register/update/get/list/cancel_task，含跨插件归属隔离）。
+// worktree_collab_parent_queue.go 实现父会话安全派单队列（parent.enqueue 全部 5 动作）与父/侧聊会话截断/删除级联清理事务。
 package capext
 
 import (
@@ -28,17 +27,19 @@ type ParentQueueOps interface {
 	Steer(ctx context.Context, fromPlugin string, req pluginapi.ParentEnqueueRequest) (pluginapi.ParentEnqueueResponse, error)
 	Clear(ctx context.Context, req pluginapi.ParentEnqueueClearRequest) (pluginapi.ParentEnqueueClearResponse, error)
 	List(ctx context.Context, req pluginapi.ParentEnqueueListRequest) (pluginapi.ParentEnqueueListResponse, error)
-	CascadeParentTruncated(ctx context.Context, parentID string) (ParentCascadeResult, error)
+	CascadeParentTruncated(ctx context.Context, parentID string, removedToolCallIDs []string) (ParentCascadeResult, error)
 	CascadeSideChatTruncated(ctx context.Context, parentID, childID string, removedToolCallIDs []string) (ParentCascadeResult, error)
 	CascadeParentDeleted(ctx context.Context, sessionID string) (ParentCascadeResult, error)
 }
 
-// ParentCascadeResult 汇总父会话截断或删除级联清理事务取消的任务、停跑的子会话与清空的队列条目 ID。
+// ParentCascadeResult 汇总父会话截断或删除级联清理事务取消/移除的任务、停跑与归档的子会话以及清空的队列条目 ID。
 type ParentCascadeResult struct {
-	SessionID         string
-	CancelledTaskIDs  []string
-	StoppedSessionIDs []string
-	ClearedQueueIDs   []string
+	SessionID          string
+	CancelledTaskIDs   []string
+	RemovedTaskIDs     []string
+	StoppedSessionIDs  []string
+	ArchivedSessionIDs []string
+	ClearedQueueIDs    []string
 }
 
 // ParentQueueConfig 配置 DefaultParentQueueOps 所需的会话库、任务账本、UI 队列同步与空转推泵回调。
@@ -272,16 +273,36 @@ func (p *DefaultParentQueueOps) List(ctx context.Context, req pluginapi.ParentEn
 	}, nil
 }
 
-// CascadeParentTruncated 在父会话撤回/编辑截断时联动取消 TaskLedger 活跃任务（并停跑子会话）+ 清空父会话关联协作排队项。
-func (p *DefaultParentQueueOps) CascadeParentTruncated(ctx context.Context, parentID string) (ParentCascadeResult, error) {
+// CascadeParentTruncated 在父会话撤回/编辑截断时联动移除被撤回回合的历史及活跃任务（按 removedToolCallIDs）、
+// 归档对应本地子会话避免起始面板兜底回显、取消其余活跃任务（并停跑子会话）+ 清空父会话关联协作排队项。
+func (p *DefaultParentQueueOps) CascadeParentTruncated(ctx context.Context, parentID string, removedToolCallIDs []string) (ParentCascadeResult, error) {
 	pid := strings.TrimSpace(parentID)
 	res := ParentCascadeResult{SessionID: pid}
 	if p == nil || pid == "" {
 		return res, nil
 	}
 	if p.cfg.TaskLedger != nil {
+		var toStop []delivery.TaskRecord
+		if len(removedToolCallIDs) > 0 {
+			removed := p.cfg.TaskLedger.PruneTruncatedToolCalls(pid, removedToolCallIDs)
+			archivedSeen := map[string]bool{}
+			for _, rec := range removed {
+				res.RemovedTaskIDs = append(res.RemovedTaskIDs, rec.ID)
+				if rec.StopReason == delivery.TaskStopParentTruncated {
+					toStop = append(toStop, rec)
+				}
+				cid := strings.TrimSpace(rec.ChildSessionID)
+				if cid != "" && !rec.IsProviderNative() && !archivedSeen[cid] && p.cfg.Store != nil {
+					archivedSeen[cid] = true
+					if _, archErr := p.cfg.Store.SetArchived(ctx, cid, true); archErr == nil {
+						res.ArchivedSessionIDs = append(res.ArchivedSessionIDs, cid)
+					}
+				}
+			}
+		}
 		cancelled := p.cfg.TaskLedger.OnSessionTruncated(pid)
-		res.CancelledTaskIDs, res.StoppedSessionIDs = p.stopTasksChildren(ctx, cancelled, "")
+		toStop = append(toStop, cancelled...)
+		res.CancelledTaskIDs, res.StoppedSessionIDs = p.stopTasksChildren(ctx, toStop, "")
 	}
 	if p.cfg.Store != nil {
 		removed, _, err := p.removeMatchingQueueItems(ctx, pid, isCollabQueueItem)
@@ -411,231 +432,4 @@ func (p *DefaultParentQueueOps) stopTasksChildren(ctx context.Context, tasks []d
 		}
 	}
 	return taskIDs, stopped
-}
-
-// RegisterTask 向宿主 TaskLedger 登记一条协作任务（允许 ChildSessionID 为空以兼容 provider_native 任务）。
-func (c *DefaultCollabSubsessionCoordinator) RegisterTask(ctx context.Context, req pluginapi.SubsessionRegisterTaskRequest) (pluginapi.SubsessionRegisterTaskResponse, error) {
-	if c == nil || c.cfg.TaskLedger == nil {
-		return pluginapi.SubsessionRegisterTaskResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "task ledger is not configured")
-	}
-	t := req.Task
-	if !capimpl.IsSafeID(strings.TrimSpace(t.ID)) || !capimpl.IsSafeID(strings.TrimSpace(t.ParentSessionID)) {
-		return pluginapi.SubsessionRegisterTaskResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "register_task requires valid task.id and task.parentSessionId")
-	}
-	if cid := strings.TrimSpace(t.ChildSessionID); cid != "" && !capimpl.IsSafeID(cid) {
-		return pluginapi.SubsessionRegisterTaskResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid childSessionId")
-	}
-	if t.State != "" && !pluginapi.ValidCollabTaskState(t.State) {
-		return pluginapi.SubsessionRegisterTaskResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid task.state")
-	}
-	if t.Origin != "" && !pluginapi.ValidCollabTaskOrigin(t.Origin) {
-		return pluginapi.SubsessionRegisterTaskResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid task.origin")
-	}
-	rec := snapshotToTaskRecord(t)
-	if err := c.cfg.TaskLedger.Upsert(rec); err != nil {
-		return pluginapi.SubsessionRegisterTaskResponse{}, capimpl.MapErr(ctx, err)
-	}
-	saved, _ := c.cfg.TaskLedger.Get(rec.ID)
-	return pluginapi.SubsessionRegisterTaskResponse{
-		Task: taskRecordToSnapshot(saved), Version: c.cfg.TaskLedger.ParentVersion(saved.ParentSessionID),
-	}, nil
-}
-
-// UpdateTask 增量更新已登记协作任务的状态、活动日志、结构化产出或终态摘要（支持 MemoryOnly 高频流式增量写）。
-func (c *DefaultCollabSubsessionCoordinator) UpdateTask(ctx context.Context, req pluginapi.SubsessionUpdateTaskRequest) (pluginapi.SubsessionUpdateTaskResponse, error) {
-	if c == nil || c.cfg.TaskLedger == nil {
-		return pluginapi.SubsessionUpdateTaskResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "task ledger is not configured")
-	}
-	tid := strings.TrimSpace(req.TaskID)
-	if !capimpl.IsSafeID(tid) {
-		return pluginapi.SubsessionUpdateTaskResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "update_task requires valid taskId")
-	}
-	if req.State != "" && !pluginapi.ValidCollabTaskState(req.State) {
-		return pluginapi.SubsessionUpdateTaskResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid task state")
-	}
-	rec, ok := c.cfg.TaskLedger.Get(tid)
-	if !ok {
-		return pluginapi.SubsessionUpdateTaskResponse{}, pluginapi.NewError(pluginapi.CodeNotFound, "task not found")
-	}
-	applyTaskUpdate(&rec, req, c.now().UnixMilli())
-	var err error
-	if req.MemoryOnly {
-		err = c.cfg.TaskLedger.UpsertMemory(rec)
-	} else {
-		err = c.cfg.TaskLedger.Upsert(rec)
-	}
-	if err != nil {
-		return pluginapi.SubsessionUpdateTaskResponse{}, capimpl.MapErr(ctx, err)
-	}
-	saved, _ := c.cfg.TaskLedger.Get(tid)
-	return pluginapi.SubsessionUpdateTaskResponse{
-		Task: taskRecordToSnapshot(saved), Version: c.cfg.TaskLedger.ParentVersion(saved.ParentSessionID),
-	}, nil
-}
-
-// GetTask 按 TaskID > ChildSessionID > ToolCallID > Query 优先级查询单条协作任务快照。
-func (c *DefaultCollabSubsessionCoordinator) GetTask(_ context.Context, req pluginapi.SubsessionGetTaskRequest) (pluginapi.SubsessionGetTaskResponse, error) {
-	if c == nil || c.cfg.TaskLedger == nil {
-		return pluginapi.SubsessionGetTaskResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "task ledger is not configured")
-	}
-	tid := strings.TrimSpace(req.TaskID)
-	pid := strings.TrimSpace(req.ParentSessionID)
-	cid := strings.TrimSpace(req.ChildSessionID)
-	callID := strings.TrimSpace(req.ToolCallID)
-	query := strings.TrimSpace(req.Query)
-	if tid == "" && cid == "" && callID == "" && query == "" {
-		return pluginapi.SubsessionGetTaskResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "get_task requires taskId, childSessionId, toolCallId, or query")
-	}
-	var rec delivery.TaskRecord
-	var ok bool
-	switch {
-	case tid != "":
-		rec, ok = c.cfg.TaskLedger.Get(tid)
-		if ok && pid != "" && rec.ParentSessionID != pid {
-			ok = false
-		}
-	case cid != "":
-		rec, ok = c.cfg.TaskLedger.FindBySession(cid)
-		if ok && pid != "" && rec.ParentSessionID != pid {
-			ok = false
-		}
-	case callID != "":
-		rec, ok = c.cfg.TaskLedger.FindByToolCall(pid, callID)
-	default:
-		rec, ok = c.cfg.TaskLedger.ResolveTask(pid, query)
-	}
-	if !ok {
-		return pluginapi.SubsessionGetTaskResponse{Found: false}, nil
-	}
-	snap := taskRecordToSnapshot(rec)
-	return pluginapi.SubsessionGetTaskResponse{Found: true, Task: &snap}, nil
-}
-
-// ListTasks 按父会话、归属插件、来源与状态筛选协作任务列表并返回账本版本号。
-func (c *DefaultCollabSubsessionCoordinator) ListTasks(_ context.Context, req pluginapi.SubsessionListTasksRequest) (pluginapi.SubsessionListTasksResponse, error) {
-	if c == nil || c.cfg.TaskLedger == nil {
-		return pluginapi.SubsessionListTasksResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "task ledger is not configured")
-	}
-	if req.State != "" && !pluginapi.ValidCollabTaskState(req.State) {
-		return pluginapi.SubsessionListTasksResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid state filter")
-	}
-	if req.Origin != "" && !pluginapi.ValidCollabTaskOrigin(req.Origin) {
-		return pluginapi.SubsessionListTasksResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid origin filter")
-	}
-	pid := strings.TrimSpace(req.ParentSessionID)
-	var raw []delivery.TaskRecord
-	var ver uint64
-	if req.IncludeAll || pid == "" {
-		raw, ver = c.cfg.TaskLedger.ListAll(), c.cfg.TaskLedger.Version()
-	} else {
-		raw, ver = c.cfg.TaskLedger.ListForParent(pid), c.cfg.TaskLedger.ParentVersion(pid)
-	}
-	owner := strings.TrimSpace(req.Owner)
-	out := make([]pluginapi.CollabTaskSnapshot, 0, len(raw))
-	for _, r := range raw {
-		if (owner != "" && r.Owner != owner) || (req.Origin != "" && string(r.Origin) != string(req.Origin)) ||
-			(req.State != "" && string(r.State) != string(req.State)) || (req.ActiveOnly && !r.State.IsActive()) {
-			continue
-		}
-		out = append(out, taskRecordToSnapshot(r))
-	}
-	return pluginapi.SubsessionListTasksResponse{ParentSessionID: pid, Tasks: out, Version: ver}, nil
-}
-
-// CancelTask 取消单条协作任务或批量取消父会话下活跃任务，并在 StopSession 为真时停跑关联子会话。
-// 当上下文携带调用方插件身份时严格按 Owner 隔离，禁止跨插件取消其他插件任务或误停其子会话。
-func (c *DefaultCollabSubsessionCoordinator) CancelTask(ctx context.Context, req pluginapi.SubsessionCancelTaskRequest) (pluginapi.SubsessionCancelTaskResponse, error) {
-	if c == nil || c.cfg.TaskLedger == nil {
-		return pluginapi.SubsessionCancelTaskResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "task ledger is not configured")
-	}
-	pid := strings.TrimSpace(req.ParentSessionID)
-	tid := strings.TrimSpace(req.TaskID)
-	cid := strings.TrimSpace(req.ChildSessionID)
-	reason := strings.TrimSpace(req.Reason)
-	callerOwner := collabCallerPluginFromContext(ctx)
-	if req.CancelAll {
-		if !capimpl.IsSafeID(pid) {
-			return pluginapi.SubsessionCancelTaskResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "cancel_task with cancelAll requires valid parentSessionId")
-		}
-		var cancelled []delivery.TaskRecord
-		if callerOwner != "" {
-			// 插件侧批量取消仅作用于本插件归属的活跃任务，防止跨插件误杀其他协作插件的任务与子会话。
-			for _, rec := range c.cfg.TaskLedger.ListForParent(pid) {
-				if !rec.State.IsActive() || strings.TrimSpace(rec.Owner) != callerOwner {
-					continue
-				}
-				if updated, changed := c.cfg.TaskLedger.Cancel(rec.ID, reason); changed {
-					cancelled = append(cancelled, updated)
-				}
-			}
-		} else {
-			cancelled = c.cfg.TaskLedger.CancelForParent(pid, reason)
-		}
-		ids := make([]string, 0, len(cancelled))
-		var stopErrs map[string]string
-		for _, rec := range cancelled {
-			ids = append(ids, rec.ID)
-			if req.StopSession && rec.ChildSessionID != "" {
-				stopErrs = recordChildStopError(stopErrs, rec.ChildSessionID, c.stopChildSession(ctx, rec.ChildSessionID))
-			}
-		}
-		return pluginapi.SubsessionCancelTaskResponse{
-			OK: true, Cancelled: len(ids), CancelledIDs: ids, StopErrors: stopErrs, Version: c.cfg.TaskLedger.ParentVersion(pid),
-		}, nil
-	}
-	if tid == "" && cid == "" {
-		return pluginapi.SubsessionCancelTaskResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "cancel_task requires taskId, childSessionId, or cancelAll")
-	}
-	existing, found := c.lookupTask(tid, cid)
-	if !found {
-		return pluginapi.SubsessionCancelTaskResponse{OK: true, Cancelled: 0}, nil
-	}
-	if callerOwner != "" && strings.TrimSpace(existing.Owner) != "" && strings.TrimSpace(existing.Owner) != callerOwner {
-		return pluginapi.SubsessionCancelTaskResponse{}, pluginapi.NewError(pluginapi.CodePermissionDenied, "cannot cancel task owned by another plugin")
-	}
-	rec, changed := c.cfg.TaskLedger.Cancel(existing.ID, reason)
-	if rec.ID == "" {
-		return pluginapi.SubsessionCancelTaskResponse{OK: true, Cancelled: 0}, nil
-	}
-	var stopErrs map[string]string
-	if req.StopSession && rec.ChildSessionID != "" {
-		stopErrs = recordChildStopError(stopErrs, rec.ChildSessionID, c.stopChildSession(ctx, rec.ChildSessionID))
-	}
-	snap := taskRecordToSnapshot(rec)
-	resp := pluginapi.SubsessionCancelTaskResponse{
-		OK: true, Task: &snap, StopErrors: stopErrs, Version: c.cfg.TaskLedger.ParentVersion(rec.ParentSessionID),
-	}
-	if changed {
-		resp.Cancelled, resp.CancelledIDs = 1, []string{rec.ID}
-	}
-	return resp, nil
-}
-
-func (c *DefaultCollabSubsessionCoordinator) stopChildSession(ctx context.Context, sessionID string) error {
-	sid := strings.TrimSpace(sessionID)
-	if sid == "" {
-		return nil
-	}
-	if c.cfg.StopSession != nil {
-		return c.cfg.StopSession(ctx, sid)
-	}
-	if c.cfg.SessionOps != nil {
-		return c.cfg.SessionOps.StopSession(ctx, sid)
-	}
-	return nil
-}
-
-func (c *DefaultCollabSubsessionCoordinator) lookupTask(taskID, sessionID string) (delivery.TaskRecord, bool) {
-	if c == nil || c.cfg.TaskLedger == nil {
-		return delivery.TaskRecord{}, false
-	}
-	if taskID != "" {
-		if rec, ok := c.cfg.TaskLedger.Get(taskID); ok {
-			return rec, true
-		}
-	}
-	if sessionID != "" {
-		return c.cfg.TaskLedger.FindBySession(sessionID)
-	}
-	return delivery.TaskRecord{}, false
 }

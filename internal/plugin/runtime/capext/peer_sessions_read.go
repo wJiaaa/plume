@@ -16,6 +16,7 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/plugin/runtime/capext/subsessions"
 )
 
 func peerIsTopLevelVisible(s session.Summary) bool {
@@ -36,13 +37,7 @@ func peerSpawnName(s session.Summary) string {
 }
 
 func peerSessionLabel(s session.Summary) string {
-	if name := peerSpawnName(s); name != "" {
-		return name
-	}
-	if title := strings.TrimSpace(s.Title); title != "" {
-		return title
-	}
-	return strings.TrimSpace(s.ID)
+	return subsessions.SessionLabel(s)
 }
 
 func peerSessionAddress(s session.Summary) string {
@@ -289,20 +284,7 @@ func peerShouldBlockReportBackReply(self session.Summary, targetID string, cause
 }
 
 func peerMarkLettersReplied(ledger *delivery.LetterLedger, replierID, targetID, replyRef string) int {
-	replierID, targetID = strings.TrimSpace(replierID), strings.TrimSpace(targetID)
-	if ledger == nil || replierID == "" || targetID == "" || replierID == targetID {
-		return 0
-	}
-	count := 0
-	for _, rec := range ledger.ListForSession(replierID) {
-		if rec.Letter.FromSessionID != targetID || rec.Letter.ToSessionID != replierID || rec.Fate.IsTerminal() {
-			continue
-		}
-		if _, ok := ledger.MarkReplied(rec.Letter.ID, replyRef); ok {
-			count++
-		}
-	}
-	return count
+	return subsessions.MarkLettersReplied(ledger, replierID, targetID, replyRef)
 }
 
 func peerStatusAndLabel(info PeerLiveInfo) (string, string) {

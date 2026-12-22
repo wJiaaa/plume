@@ -269,11 +269,8 @@ func RelativeDisplayPath(cwd, rawPath string) string {
 	return ShortenHomePath(rawPath)
 }
 
-// ChatColumnInsets 给出对话列宽 width 下消息流与输入框共用的左右对称留白，确保两者始终对齐且居中。
+// ChatColumnInsets 给出对话列宽 width 下消息流与输入框共用的左右对称留白（24–48px 连续单调触底），确保两者始终对齐且居中。
 func ChatColumnInsets(width, maxW float32) (left, right float32) {
-	if width < 520 {
-		return 28, 28
-	}
 	pad := min(max((width-maxW)/2, 24), 48)
 	return pad, pad
 }

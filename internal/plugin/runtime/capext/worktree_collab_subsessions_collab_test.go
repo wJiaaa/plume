@@ -17,6 +17,7 @@ import (
 	"plume/internal/core/agent/workflow"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
+	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
@@ -311,7 +312,7 @@ func TestForkTruncatesByToolCallIDAndStripsUnmatchedToolUse(t *testing.T) {
 		}
 	}
 
-	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{Store: store})
+	coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{Store: store})
 	router := capimpl.New(capimpl.Config{})
 	RegisterAll(router, Deps{Store: store, CollabSubsessionOps: coord})
 	caller := testSessCaller("plume.spawn-session")
@@ -408,8 +409,8 @@ func TestSubsessionReportBackAndOfferQueueHooks(t *testing.T) {
 	var (
 		mu             sync.Mutex
 		wokenSessions  []string
-		pendingOffers  []SubsessionOfferPendingRequest
-		resolvedOffers []SubsessionOfferResolvedRequest
+		pendingOffers  []subsessions.SubsessionOfferPendingRequest
+		resolvedOffers []subsessions.SubsessionOfferResolvedRequest
 		pendingTimers  []func()
 	)
 	hub := delivery.NewCollabHub(delivery.CollabHubOptions{
@@ -431,19 +432,19 @@ func TestSubsessionReportBackAndOfferQueueHooks(t *testing.T) {
 	causes := delivery.NewCauseTracker()
 	causes.SetCause(spawned.ID, delivery.TurnCause{By: delivery.CauseLaunch, SourceID: callInSide.ID})
 
-	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+	coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
 		Store:          store,
 		CollabHub:      hub,
 		SpawnedReports: reports,
 		CauseTracker:   causes,
 		LetterLedger:   ledger,
-		OnOfferPending: func(_ context.Context, req SubsessionOfferPendingRequest) error {
+		OnOfferPending: func(_ context.Context, req subsessions.SubsessionOfferPendingRequest) error {
 			mu.Lock()
 			pendingOffers = append(pendingOffers, req)
 			mu.Unlock()
 			return nil
 		},
-		OnOfferResolved: func(_ context.Context, req SubsessionOfferResolvedRequest) error {
+		OnOfferResolved: func(_ context.Context, req subsessions.SubsessionOfferResolvedRequest) error {
 			mu.Lock()
 			resolvedOffers = append(resolvedOffers, req)
 			mu.Unlock()
@@ -463,14 +464,14 @@ func TestSubsessionReportBackAndOfferQueueHooks(t *testing.T) {
 	caller := testSessCaller("plume.spawn-session")
 
 	// 1. report_back 投递到 CallIn 侧聊子会话、附兄弟待审标签、不消耗 PeerPacer 且结算来信。
-	raw, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, SubsessionActionReportBack, spawned.ID, SubsessionReportBackRequest{
+	raw, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, subsessions.SubsessionActionReportBack, spawned.ID, subsessions.SubsessionReportBackRequest{
 		SessionID: spawned.ID,
 		Outcome:   "completed",
 	})
 	if err != nil {
 		t.Fatalf("report_back failed: %v", err)
 	}
-	var rbResp SubsessionReportBackResponse
+	var rbResp subsessions.SubsessionReportBackResponse
 	if err := json.Unmarshal(raw, &rbResp); err != nil {
 		t.Fatalf("unmarshal report_back: %v", err)
 	}
@@ -509,20 +510,20 @@ func TestSubsessionReportBackAndOfferQueueHooks(t *testing.T) {
 			ReportBack: true,
 		},
 	})
-	rawSkip, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, SubsessionActionReportBack, truncatedChild.ID, SubsessionReportBackRequest{
+	rawSkip, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, subsessions.SubsessionActionReportBack, truncatedChild.ID, subsessions.SubsessionReportBackRequest{
 		SessionID: truncatedChild.ID,
 		Outcome:   "completed",
 	})
 	if err != nil {
 		t.Fatalf("truncated report_back failed: %v", err)
 	}
-	var skipResp SubsessionReportBackResponse
+	var skipResp subsessions.SubsessionReportBackResponse
 	if err := json.Unmarshal(rawSkip, &skipResp); err != nil || skipResp.Reported || skipResp.Reason != "origin_tool_call_truncated" {
 		t.Fatalf("expected origin_tool_call_truncated, got %+v err=%v", skipResp, err)
 	}
 
 	// 3. offer_pending 与 offer_resolved 正确回调宿主审批队列钩子。
-	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, SubsessionActionOfferPending, origin.ID, SubsessionOfferPendingRequest{
+	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, subsessions.SubsessionActionOfferPending, origin.ID, subsessions.SubsessionOfferPendingRequest{
 		OfferID:     "offer-1",
 		ToolCallID:  "call-offer-1",
 		SessionID:   origin.ID,
@@ -531,7 +532,7 @@ func TestSubsessionReportBackAndOfferQueueHooks(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("offer_pending failed: %v", err)
 	}
-	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, SubsessionActionOfferResolved, origin.ID, SubsessionOfferResolvedRequest{
+	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, subsessions.SubsessionActionOfferResolved, origin.ID, subsessions.SubsessionOfferResolvedRequest{
 		OfferID:   "offer-1",
 		SessionID: origin.ID,
 		Reason:    "accepted",

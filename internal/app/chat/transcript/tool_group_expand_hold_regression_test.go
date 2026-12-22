@@ -1,12 +1,14 @@
 // tool_group_expand_hold_regression_test.go 回归验证：
 // 1. 对话流贴底态（FollowEnd 激活）开启默认微动效（ReduceMotion=off）点击展开工具组，逐帧标题胶囊 Y 坐标零上飘；
 // 2. 展开→收起→900ms 内/外反复点击、展开子调用明细、贴底滚到底后收起再展开，标题稳锚原位且不残留僵尸 Slack；
-// 3. 临界满屏展开跨越视口底边、动画中途打断、同源思考块贴底展开均零上飘，稳态严格 0fps 停钟，回底与发新消息恢复跟随。
+// 3. 临界满屏展开跨越视口底边、动画中途打断、同源思考块贴底展开均零上飘，稳态严格 0fps 停钟，回底与发新消息恢复跟随；
+// 4. 2x Retina 下视口上方存在未测量历史行时，展开/收起工具组与子明细及 HoldUntil 到期回收期间，上方静止区像素严格零抖动。
 package transcript
 
 import (
 	"encoding/json"
 	"fmt"
+	"image"
 	"math"
 	"strings"
 	"testing"
@@ -479,5 +481,89 @@ func TestBackToLatestNeverFlickersOnSlackOrTurnAnchor(t *testing.T) {
 			}
 		}
 	}
+	assertTranscriptCleanReactive(t, tt)
+}
+
+func countChangedPixelsInBand(a, b *image.RGBA, y0, y1 int) int {
+	bd := a.Bounds()
+	y0 = max(y0, bd.Min.Y)
+	y1 = min(y1, bd.Max.Y)
+	changed := 0
+	for y := y0; y < y1; y++ {
+		for x := bd.Min.X; x < bd.Max.X; x++ {
+			oa, ob := a.PixOffset(x, y), b.PixOffset(x, y)
+			dr := int(a.Pix[oa]) - int(b.Pix[ob])
+			dg := int(a.Pix[oa+1]) - int(b.Pix[ob+1])
+			db := int(a.Pix[oa+2]) - int(b.Pix[ob+2])
+			if dr < 0 {
+				dr = -dr
+			}
+			if dg < 0 {
+				dg = -dg
+			}
+			if db < 0 {
+				db = -db
+			}
+			if dr > 2 || dg > 2 || db > 2 {
+				changed++
+			}
+		}
+	}
+	return changed
+}
+
+// TestToolGroupExpand2xPixelsAboveNeverJitter 回归验证 MyGo 虚拟列表绘制像素对齐补丁（mygo-virtual-paint.patch）：
+// 长会话初始停在底部（视口上方存在未测量历史行）并在 2x Retina 渲染下反复展开/收起工具组与子调用详情，
+// 工具标题上方静止区域的实际渲染像素在动画全周期与 HoldUntil 到期期间必须严格零变化。
+func TestToolGroupExpand2xPixelsAboveNeverJitter(t *testing.T) {
+	_, _, _, vp, tt := setupToolExpandHoldPane(t, "sess-tool-2x-no-jitter", 12, false, 760)
+	defer tt.Close()
+	tt.SetScale(2)
+	for range 6 {
+		tt.Advance(16 * time.Millisecond)
+	}
+	if vp.ScrollState.Y() < 200 {
+		t.Fatalf("前置：长会话初始停底应存在未测量上方历史行，实际 scrollY=%.1f", vp.ScrollState.Y())
+	}
+
+	hdr0 := findButtonContaining(t, tt, "浏览")
+	staticBandEnd := int((hdr0.Y - 4) * 2)
+	if staticBandEnd < 40 {
+		t.Fatalf("前置：工具标题上方静止采样带过窄，hdrY=%.2f", hdr0.Y)
+	}
+	prevImg := tt.Image()
+
+	assertStaticBandZeroDiff := func(phase string, frames int) {
+		t.Helper()
+		for f := 1; f <= frames; f++ {
+			tt.Advance(16 * time.Millisecond)
+			curImg := tt.Image()
+			if diffPx := countChangedPixelsInBand(prevImg, curImg, 0, staticBandEnd); diffPx > 0 {
+				t.Fatalf("%s 第 %d 帧工具上方静止区域像素发生抖动（changed=%d px，band=[0,%d)）；若直接跑裸 go test 请改经 scripts/build/mygo_locale.py 运行",
+					phase, f, diffPx, staticBandEnd)
+			}
+			prevImg = curImg
+		}
+	}
+
+	// 1. 展开工具组
+	tt.ClickAt(ui.Point{X: hdr0.X + hdr0.W/2, Y: hdr0.Y + hdr0.H/2})
+	assertStaticBandZeroDiff("展开工具组", 20)
+
+	// 2. 展开第一条子工具详情
+	sub := findButtonContaining(t, tt, "example.com")
+	tt.ClickAt(ui.Point{X: sub.X + sub.W/2, Y: sub.Y + sub.H/2})
+	assertStaticBandZeroDiff("展开子工具详情", 20)
+
+	// 3. 收起第一条子工具详情
+	sub2 := findButtonContaining(t, tt, "example.com")
+	tt.ClickAt(ui.Point{X: sub2.X + sub2.W/2, Y: sub2.Y + sub2.H/2})
+	assertStaticBandZeroDiff("收起子工具详情", 20)
+
+	// 4. 收起工具组并等待超过 900ms HoldUntil 到期
+	hdr1 := findButtonContaining(t, tt, "浏览")
+	tt.ClickAt(ui.Point{X: hdr1.X + hdr1.W/2, Y: hdr1.Y + hdr1.H/2})
+	assertStaticBandZeroDiff("收起工具组及Hold到期", 65)
+
 	assertTranscriptCleanReactive(t, tt)
 }

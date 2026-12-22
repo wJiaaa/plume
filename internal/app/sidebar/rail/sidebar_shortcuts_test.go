@@ -30,7 +30,10 @@ type testRailPagesFixture struct {
 	entries []*testRailPageEntry
 }
 
-const testSidebarShortcutScheduled = "ext:com.plumeai.scheduled:scheduled"
+const (
+	testSidebarShortcutScheduled = "ext:com.plumeai.scheduled:scheduled"
+	testSidebarShortcutHosts     = "ext:com.example.ops:hosts"
+)
 
 func newShortcutTestFixture(extra ...testRailPageEntry) *testRailPagesFixture {
 	fx := &testRailPagesFixture{
@@ -54,10 +57,10 @@ func newShortcutTestFixture(extra ...testRailPageEntry) *testRailPagesFixture {
 				enSpecs: []stateplugins.RailPageSpec{{ID: state.SidebarShortcutPullRequests, Title: "Pull Requests", Description: "Pull requests and reviews", Icon: icons.GitPullRequestArrow, BadgeCount: 3, Order: 25}},
 			},
 			{
-				id:      "plume.ssh",
+				id:      "com.example.ops",
 				enabled: true,
-				specs:   []stateplugins.RailPageSpec{{ID: state.SidebarShortcutSSH, Title: "SSH 主机", Description: "远程服务器监控与终端会话", Icon: icons.Server, BadgeCount: 1, Order: 40}},
-				enSpecs: []stateplugins.RailPageSpec{{ID: state.SidebarShortcutSSH, Title: "SSH Hosts", Description: "Remote monitoring and terminals", Icon: icons.Server, BadgeCount: 1, Order: 40}},
+				specs:   []stateplugins.RailPageSpec{{ID: testSidebarShortcutHosts, Title: "主机监控", Description: "远程节点监控与终端会话", Icon: icons.Server, BadgeCount: 1, Order: 40}},
+				enSpecs: []stateplugins.RailPageSpec{{ID: testSidebarShortcutHosts, Title: "Ops Hosts", Description: "Remote monitoring and terminals", Icon: icons.Server, BadgeCount: 1, Order: 40}},
 			},
 		},
 	}
@@ -116,6 +119,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	a := &state.App{
 		SidebarOpen: true,
 	}
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, testSidebarShortcutHosts})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
@@ -188,7 +192,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	if !ok4 {
 		t.Fatal("未找到统一「自定义侧栏导航」浮层")
 	}
-	for _, clickLabel := range []string{"定时任务 · 加入快捷列表", "移至快捷列表 SSH 主机", "从侧栏移出 画廊"} {
+	for _, clickLabel := range []string{"定时任务 · 加入快捷列表", "移至快捷列表 主机监控", "从侧栏移出 画廊"} {
 		if err := tester.Click(clickLabel); err != nil {
 			t.Fatalf("在浮层点击 %q 失败: %v", clickLabel, err)
 		}
@@ -552,7 +556,7 @@ func TestSidebarFreshDefaultPrefsCanonicalExtCatalogAndEnglishLocale(t *testing.
 	for i, it := range topNav {
 		gotTop[i] = it.ID
 	}
-	wantTop := []string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, state.SidebarShortcutSSH}
+	wantTop := []string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests}
 	if !slices.Equal(gotTop, wantTop) {
 		t.Fatalf("全新默认 Preferences 顶部导航解析不符：want=%v got=%v", wantTop, gotTop)
 	}
@@ -577,7 +581,7 @@ func TestSidebarFreshDefaultPrefsCanonicalExtCatalogAndEnglishLocale(t *testing.
 	}{
 		testSidebarShortcutScheduled:      {title: "Scheduled", desc: "Scheduled automation and run history"},
 		state.SidebarShortcutGallery:      {title: "Gallery", desc: "Generated images and editing"},
-		state.SidebarShortcutSSH:          {title: "SSH Hosts", desc: "Remote monitoring and terminals"},
+		testSidebarShortcutHosts:          {title: "Ops Hosts", desc: "Remote monitoring and terminals"},
 		state.SidebarShortcutPullRequests: {title: "Pull Requests", desc: "Pull requests and reviews"},
 	}
 	hasHan := func(text string) bool {

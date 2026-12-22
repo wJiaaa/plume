@@ -154,7 +154,7 @@ func (m *Manager) EnsureMounted(win *mygo.Window, desc SurfaceDescriptor) (*surf
 	return mounted, nil
 }
 
-// MarkCardVisible 更新对话流卡片的视口可见性；可见时刷新 LRU 序号，滚出视口时立即卸载释放 WebView。
+// MarkCardVisible 更新对话流卡片的视口可见性；可见时刷新 LRU 序号，滚出视口时立即卸载释放 WebView 或 TSX 实例。
 func (m *Manager) MarkCardVisible(surfaceID string, visible bool) {
 	if surfaceID = strings.TrimSpace(surfaceID); m == nil || m.st == nil || surfaceID == "" {
 		return
@@ -174,6 +174,9 @@ func (m *Manager) MarkCardVisible(surfaceID string, visible bool) {
 	if removed != nil {
 		m.teardownInstance(removed, "out_of_viewport")
 		m.invalidate()
+	}
+	if !visible {
+		m.dispatchTSXCardUnmount(surfaceID, "out_of_viewport")
 	}
 }
 
@@ -418,6 +421,9 @@ func (m *Manager) ActiveSurfaceIdentity(surfaceID string) (pluginID, instanceGen
 		}
 	}
 	m.mu.RUnlock()
+	if pid, gen, seq, _, ok := m.activeTSXSurfaceIdentity(sid); ok {
+		return pid, gen, seq, false, true
+	}
 	return "", "", 0, false, false
 }
 
@@ -490,6 +496,9 @@ func (m *Manager) WaitSurfaceIdentity(ctx context.Context, pluginID, surfaceID s
 			}
 		}
 		m.mu.RUnlock()
+		if gen, seq, ok, err := m.waitTSXSurfaceIdentity(ctx, pid, sid); ok {
+			return gen, seq, false, err
+		}
 		return "", 0, false, pluginapi.NewError(pluginapi.CodeNotFound, "surface not mounted")
 	}
 }

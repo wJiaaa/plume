@@ -273,68 +273,72 @@ func (h *fakeHost) setMeta(sid string, m sessionMeta) {
 	h.metaRev.Set(h.metaRev.Peek() + 1)
 }
 
-// native 返回宿主交给视图的通用能力；kit 是视图内部包了一层判空与默认值的同一份能力。
-func (h *fakeHost) native() pluginsurface.NativeHost {
-	return pluginsurface.NativeHost{
-		ListRow:    fakeListRow,
-		AvatarKeys: testAvatarKeys,
-		Avatar: func(key string) *ui.Bitmap {
-			if slices.Contains(testAvatarKeys, key) {
-				return h.bmp
-			}
-			return nil
-		},
-		AvatarName: func(key string) string { return testAvatarNames[key] },
-		Session: func(sid string) sessionMeta {
-			_ = h.metaRev.Get()
-			return h.metas[sid]
-		},
-		Chat: func(spec chatSpec) {
-			h.chats = append(h.chats, spec.SessionID)
-			h.chatSpecs[spec.SessionID] = spec
-			if spec.ReadOnly {
-				h.readOnly = append(h.readOnly, spec.SessionID)
-			}
-			ui.Column().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
-				ui.Text(func() string { return "chat:" + spec.SessionID })
-				if spec.EmptySlot != nil {
-					spec.EmptySlot()
+// native 返回宿主交给视图的通用能力与拍档专属头像依赖；kit 是视图内部包了一层判空与默认值的同一份能力。
+func (h *fakeHost) native() Deps {
+	return Deps{
+		Avatar: AvatarHost{
+			Keys: testAvatarKeys,
+			Bitmap: func(key string) *ui.Bitmap {
+				if slices.Contains(testAvatarKeys, key) {
+					return h.bmp
 				}
-				if spec.AboveComposer != nil {
-					spec.AboveComposer()
+				return nil
+			},
+			Name: func(key string) string { return testAvatarNames[key] },
+		},
+		NativeHost: pluginsurface.NativeHost{
+			ListRow: fakeListRow,
+			Session: func(sid string) sessionMeta {
+				_ = h.metaRev.Get()
+				return h.metas[sid]
+			},
+			Chat: func(spec chatSpec) {
+				h.chats = append(h.chats, spec.SessionID)
+				h.chatSpecs[spec.SessionID] = spec
+				if spec.ReadOnly {
+					h.readOnly = append(h.readOnly, spec.SessionID)
 				}
-			})
+				ui.Column().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+					ui.Text(func() string { return "chat:" + spec.SessionID })
+					if spec.EmptySlot != nil {
+						spec.EmptySlot()
+					}
+					if spec.AboveComposer != nil {
+						spec.AboveComposer()
+					}
+				})
+			},
+			Models: func() []pluginsurface.ModelInfo {
+				_ = h.metaRev.Get()
+				return h.models
+			},
+			DefaultModel: func() string { return "opus" },
+			ModelMenu: func(o modelMenuSpec) {
+				h.pickerSel[o.Key] = o.Selected
+				h.pickerPick[o.Key] = o.OnSelect
+				ui.Text(func() string { return "model:" + o.Selected })
+			},
+			Permission:      h.global.Get,
+			AttachmentStrip: h.strip,
+			Projects:        func() []pluginsurface.ProjectInfo { return h.projects },
+			PickFolder: func(done func(string)) {
+				if h.folder != "" {
+					done(h.folder)
+				}
+			},
+			PickFiles: func(done func([]string)) {
+				if len(h.picks) > 0 {
+					done(h.picks)
+				}
+			},
+			Live: func(sid string) memberLive {
+				_ = h.metaRev.Get()
+				return h.lives[sid]
+			},
+			PanelScope:   func(sc pluginsurface.PanelScope) { h.panelScopes = append(h.panelScopes, sc) },
+			OpenPanelTab: func(spec pluginsurface.PanelTabSpec) { h.panelTabs = append(h.panelTabs, spec) },
+			Requests:     func(spec pluginsurface.RequestsSpec) { h.requests[spec.Key] = spec },
 		},
-		Models: func() []pluginsurface.ModelInfo {
-			_ = h.metaRev.Get()
-			return h.models
-		},
-		DefaultModel: func() string { return "opus" },
-		ModelMenu: func(o modelMenuSpec) {
-			h.pickerSel[o.Key] = o.Selected
-			h.pickerPick[o.Key] = o.OnSelect
-			ui.Text(func() string { return "model:" + o.Selected })
-		},
-		Permission:      h.global.Get,
-		AttachmentStrip: h.strip,
-		Projects:        func() []pluginsurface.ProjectInfo { return h.projects },
-		PickFolder: func(done func(string)) {
-			if h.folder != "" {
-				done(h.folder)
-			}
-		},
-		PickFiles: func(done func([]string)) {
-			if len(h.picks) > 0 {
-				done(h.picks)
-			}
-		},
-		Live: func(sid string) memberLive {
-			_ = h.metaRev.Get()
-			return h.lives[sid]
-		},
-		PanelScope:   func(sc pluginsurface.PanelScope) { h.panelScopes = append(h.panelScopes, sc) },
-		OpenPanelTab: func(spec pluginsurface.PanelTabSpec) { h.panelTabs = append(h.panelTabs, spec) },
-		Requests:     func(spec pluginsurface.RequestsSpec) { h.requests[spec.Key] = spec },
 	}
 }
 

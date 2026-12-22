@@ -138,13 +138,13 @@ func (st *State) renderSettingsSelectRowReactive(
 ) {
 	fieldKey := draftFieldKey{id: initNode.ID, kind: uischema.NodeSelect}
 	valSig := ms.draft.selectSignal(initNode)
-	errSig := ms.draft.errorSignal(fieldKey)
+	errFn := st.fieldErrorFunc(ms.draft, fieldKey)
 	disabledFn := func() bool { return ms.surf().Document.Disabled || nodeFn().Disabled }
 	layoutKey := ui.NewMemo(func() string { return settingsSelectLayoutKey(nodeFn()) })
 
 	ui.DynamicOn(layoutKey.Get, func(modeKey string) {
 		if strings.HasPrefix(modeKey, "seg:") {
-			st.renderSettingsSegmentedSelectReactive(key, stableKey, ms, initNode, nodeFn, valSig, errSig, disabledFn)
+			st.renderSettingsSegmentedSelectReactive(key, stableKey, ms, initNode, nodeFn, valSig, errFn, disabledFn)
 			return
 		}
 		optIDs := ui.NewMemoFunc(func() []string {
@@ -191,7 +191,7 @@ func (st *State) renderSettingsSelectRowReactive(
 					)
 				})
 			})
-			renderInlineFieldError(errSig)
+			renderInlineFieldError(errFn)
 		})
 	})
 }
@@ -201,7 +201,8 @@ func (st *State) renderSettingsSegmentedSelectReactive(
 	ms *mountedSurface,
 	initNode uischema.Node,
 	nodeFn func() uischema.Node,
-	valSig, errSig *ui.Signal[string],
+	valSig *ui.Signal[string],
+	errFn func() string,
 	disabledFn func() bool,
 ) {
 	opts := ui.Untrack(nodeFn).Options
@@ -264,7 +265,7 @@ func (st *State) renderSettingsSegmentedSelectReactive(
 					s.FontSize(theme.FontCaption), s.LineHeight(1.4), s.TextColor(theme.ColorOf(r, colorInkMuted)),
 				)
 			})
-			renderInlineFieldError(errSig)
+			renderInlineFieldError(errFn)
 		})
 
 		seg := form.Segmented(stableKey+"-seg-"+initNode.ID, segSig, labels, false, func(next int) {
@@ -290,13 +291,13 @@ func renderSettingsInputRowReactive(
 	fieldKey := draftFieldKey{id: initNode.ID, kind: uischema.NodeInput}
 	field := ms.draft.fieldFor(initNode)
 	valSig := field.textSig
-	errSig := field.errSig
+	errFn := ms.st.fieldErrorFunc(ms.draft, fieldKey)
 	disabledFn := func() bool { return ms.surf().Document.Disabled || nodeFn().Disabled }
 	labelFn := func() string { return nodeFn().Label }
 	placeholderFn := func() string { return nodeFn().Placeholder }
 	var hasErr func() bool
-	if errSig != nil {
-		hasErr = func() bool { return errSig.Get() != "" }
+	if errFn != nil {
+		hasErr = func() bool { return errFn() != "" }
 	}
 	onEdit := func() {
 		if !ui.Untrack(disabledFn) && ms.draft != nil {
@@ -312,19 +313,19 @@ func renderSettingsInputRowReactive(
 		if initNode.Multiline && !initNode.Secret {
 			renderMultilineInput(inPrefix, labelFn, placeholderFn, disabledFn, valSig, hasErr, field, onEdit, nil)
 		} else {
-			renderSingleLineInput(inPrefix, initNode.Icon, labelFn, placeholderFn, disabledFn, valSig, hasErr, initNode.Secret, field, onEdit, nil)
+			renderSingleLineInput(ms.st, inPrefix, initNode.Icon, labelFn, placeholderFn, disabledFn, valSig, hasErr, initNode.Secret, field, onEdit, nil)
 		}
-		renderInlineFieldError(errSig)
+		renderInlineFieldError(errFn)
 	})
 }
 
-func renderInlineFieldError(errSig *ui.Signal[string]) {
-	if errSig == nil {
+func renderInlineFieldError(errFn func() string) {
+	if errFn == nil {
 		return
 	}
 	r := theme.Reader()
-	ui.Show(func() bool { return errSig.Get() != "" }, func() {
-		ui.Text(errSig).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorDanger)))
+	ui.Show(func() bool { return errFn() != "" }, func() {
+		ui.Text(errFn).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorDanger)))
 	})
 }
 
@@ -504,12 +505,12 @@ func (st *State) buildSettingsSaveBarReactive(key string, ms *mountedSurface, bt
 		).Children(func() {
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8)).Children(func() {
 				ui.Box().Style(s.Width(6), s.Height(6), s.Radius(3), s.Background(theme.ColorOf(r, colorAccent)), s.NoShrink(true))
-				ui.Text("有未保存的更改").Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)))
+				ui.Text(func() string { return st.text(TextUnsavedChanges, "") }).Style(s.FontSize(theme.FontSmall), s.FontWeight(theme.WeightMedium), s.TextColor(theme.ColorOf(r, colorInk)))
 			})
 			ui.Row().Style(s.Align(s.Center), s.Gap(theme.Space8), s.NoShrink(true)).Children(func() {
 				action.Button(action.ButtonSpec{
 					Key:      key + "-revert",
-					Label:    func() string { return "还原" },
+					Label:    func() string { return st.text(TextRevert, "") },
 					Tone:     action.ToneGhost,
 					Size:     action.SizeMD,
 					Disabled: func() bool { return ms.surf().Document.Disabled },

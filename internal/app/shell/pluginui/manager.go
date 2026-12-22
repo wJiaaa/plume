@@ -93,7 +93,7 @@ type Manager struct {
 	nativeMountVer        atomic.Uint64
 	mountSeqAtomic        atomic.Uint64
 	onPanelMetaInvalidate atomic.Pointer[func()]
-	tsxPublishFn          atomic.Pointer[func(string, string, pluginapi.UIPublishBody) bool]
+	tsxHooks              atomic.Pointer[tsxManagerHooks]
 }
 
 // NewManager 构造隔离 HTML 插件 WebView 宿主管理器。
@@ -451,7 +451,7 @@ func marshalRaw(v any) (json.RawMessage, error) {
 }
 
 // NativeSurfaceSnapshot 是活跃内置原生视图挂载实例的只读身份快照，
-// 供桌面宿主服务（如 sshhost、deskweb）按插件、槽位、会话或窗口精确查找目标表面。
+// 供桌面宿主服务（如 deskweb）按插件、槽位、会话或窗口精确查找目标表面。
 type NativeSurfaceSnapshot struct {
 	PluginID           string
 	Slot               pluginapi.UISlotKind
@@ -562,7 +562,7 @@ func (m *Manager) DispatchNativeViewEvent(pluginID, instanceGeneration string, b
 	return accepted
 }
 
-// DispatchHostNativeViewEvent 供受信任桌面宿主服务（如 sshhost/deskweb）按精确 (surfaceID, slotID)
+// DispatchHostNativeViewEvent 供受信任桌面宿主服务（如 deskweb）按精确 (surfaceID, slotID)
 // 投递定向刷新通知；宿主版本计数独立于插件发布，且表面未挂载时绝不缓存待执行指令。
 func (m *Manager) DispatchHostNativeViewEvent(surfaceID, slotID, event string, payload json.RawMessage) bool {
 	surfaceID = strings.TrimSpace(surfaceID)

@@ -94,28 +94,15 @@ func (s *spawnService) handleProposalApproveRPC(
 		return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("proposal %q is not startable (status=%s)", prop.ID, status))
 	}
 
-	s.mu.Lock()
-	draft := s.proposalDrafts[prop.ID]
-	s.mu.Unlock()
-
 	useWT := prop.UseWorktree
-	if draft.HasWorktreeSet {
-		useWT = draft.UseWorktree
-	}
 	if args.UseWorktree != nil {
 		useWT = *args.UseWorktree
 	}
 	model := prop.Model
-	if draft.HasModelSet {
-		model = draft.Model
-	}
 	if args.Model != nil {
 		model = strings.TrimSpace(*args.Model)
 	}
 	effort := prop.ThinkingEffort
-	if draft.HasEffortSet {
-		effort = draft.ThinkingEffort
-	}
 	if args.ThinkingEffort != nil {
 		effort = normalizeEffortValue(*args.ThinkingEffort)
 	}
@@ -210,7 +197,6 @@ func (s *spawnService) handleProposalDismissRPC(
 	if prop.ToolCallID != "" && prop.ToolCallID != prop.ID {
 		s.dismissed.Add(prop.ToolCallID)
 	}
-	delete(s.proposalDrafts, prop.ID)
 	s.mu.Unlock()
 
 	if err := s.persistSettings(ctx, host); err != nil {
@@ -236,50 +222,67 @@ func (s *spawnService) handleProposalOptionsRPC(
 	if err := decodeOptionalJSON(req.Args, &args); err != nil {
 		return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid proposal options args")
 	}
-	pid, _ := s.resolveCardTarget(req.SurfaceID, args.ProposalID, firstNonEmpty(args.SessionID, req.SessionID))
+	pid, sid := s.resolveCardTarget(req.SurfaceID, args.ProposalID, firstNonEmpty(args.SessionID, req.SessionID))
 	if pid == "" {
 		return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "proposalId is required")
 	}
 
+	prop, ok := s.lookupProposalAny(pid)
+	if !ok && host != nil && sid != "" {
+		s.recoverSessionHistory(ctx, host, sid)
+		prop, ok = s.lookupProposalAny(pid)
+	}
+
+	var outWT bool
+	var outModel, outEffort string
+	changed := false
 	s.mu.Lock()
-	draft := s.proposalDrafts[pid]
-	if args.UseWorktree != nil {
-		draft.UseWorktree = *args.UseWorktree
-		draft.HasWorktreeSet = true
+	if cur, exists := s.proposals[pid]; exists {
+		prop = cur
+		ok = true
 	}
-	if args.Model != nil {
-		draft.Model = strings.TrimSpace(*args.Model)
-		draft.HasModelSet = true
-	}
-	if args.ThinkingEffort != nil {
-		draft.ThinkingEffort = normalizeEffortValue(*args.ThinkingEffort)
-		draft.HasEffortSet = true
-	}
-	s.proposalDrafts[pid] = draft
-	if prop, ok := s.proposals[pid]; ok && prop.Status == ProposalPending {
-		if draft.HasWorktreeSet {
-			prop.UseWorktree = draft.UseWorktree
+	if ok && prop.Status == ProposalPending {
+		if args.UseWorktree != nil {
+			prop.UseWorktree = *args.UseWorktree
+			prop.WorktreeExplicit = true
 		}
-		if draft.HasModelSet {
-			prop.Model = draft.Model
+		if args.Model != nil {
+			prop.Model = strings.TrimSpace(*args.Model)
+			prop.ModelExplicit = true
 		}
-		if draft.HasEffortSet {
-			prop.ThinkingEffort = draft.ThinkingEffort
+		if args.ThinkingEffort != nil {
+			prop.ThinkingEffort = normalizeEffortValue(*args.ThinkingEffort)
+			prop.EffortExplicit = true
 		}
-		s.proposals[pid] = prop
-		if prop.ToolCallID != "" && prop.ToolCallID != pid {
+		s.proposals[prop.ID] = prop
+		if prop.ToolCallID != "" && prop.ToolCallID != prop.ID {
 			s.proposals[prop.ToolCallID] = prop
+		}
+		outWT, outModel, outEffort = prop.UseWorktree, prop.Model, prop.ThinkingEffort
+		changed = true
+	} else {
+		if args.UseWorktree != nil {
+			outWT = *args.UseWorktree
+		}
+		if args.Model != nil {
+			outModel = strings.TrimSpace(*args.Model)
+		}
+		if args.ThinkingEffort != nil {
+			outEffort = normalizeEffortValue(*args.ThinkingEffort)
 		}
 	}
 	s.mu.Unlock()
 
+	if changed {
+		_ = s.persistState(ctx, host)
+	}
 	s.refreshProposalMountedCards(ctx, host, pid, "")
 	return marshalRPCResult(map[string]any{
 		"ok":             true,
 		"proposalId":     pid,
-		"useWorktree":    draft.UseWorktree,
-		"model":          draft.Model,
-		"thinkingEffort": draft.ThinkingEffort,
+		"useWorktree":    outWT,
+		"model":          outModel,
+		"thinkingEffort": outEffort,
 	})
 }
 

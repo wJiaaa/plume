@@ -439,13 +439,13 @@ func buildObservationPayloadBody(kind, sessionID string, payload any) (pluginapi
 }
 
 func (rt *Runtime) notifyProvidersChanged(pluginID string) {
-	if rt == nil {
+	if rt == nil || rt.IsClosed() {
 		return
 	}
 	rt.mu.RLock()
 	fn := rt.uiBridge.onProvidersChanged
 	rt.mu.RUnlock()
-	if fn != nil {
+	if fn != nil && !rt.IsClosed() {
 		fn(pluginID)
 	}
 }

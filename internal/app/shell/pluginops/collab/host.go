@@ -124,6 +124,25 @@ func (h *Host) RolePolicies() *RolePolicyStore {
 	return h.roles
 }
 
+// SyncAssistantPolicies 从当前插件目录快照同步各插件 manifest.assistantPolicy.denyBuiltinTools 策略。
+func (h *Host) SyncAssistantPolicies(pluginRT *pluginruntime.Runtime) {
+	if h == nil || h.roles == nil {
+		return
+	}
+	if pluginRT == nil {
+		h.roles.SetAssistantPolicies(nil)
+		return
+	}
+	snap := pluginRT.CatalogSnapshot()
+	policies := make(map[string][]string)
+	for _, entry := range snap {
+		if entry.Status == "enabled" && entry.AssistantPolicy != nil && len(entry.AssistantPolicy.DenyBuiltinTools) > 0 {
+			policies[entry.ID] = entry.AssistantPolicy.DenyBuiltinTools
+		}
+	}
+	h.roles.SetAssistantPolicies(policies)
+}
+
 // TaskProjection 返回面向对话流任务胶囊的只读任务投影适配器。
 func (h *Host) TaskProjection() *TaskProjection {
 	if h == nil {
@@ -369,6 +388,41 @@ func (h *Host) WakeCollabSessionOnUI(sessionID string) {
 			h.app.DiscardNewSessionView(sid, v)
 		}
 	}
+}
+
+// ensureHydratedSession 在后台协作入口向存量会话发轮或直投前统一完成 SQLite 历史水合，避免空壳占坑与加载中乱序。
+func (h *Host) ensureHydratedSession(ctx context.Context, sessionID string) error {
+	if h == nil || h.sessions == nil || strings.TrimSpace(sessionID) == "" {
+		return nil
+	}
+	return h.sessions.EnsureSessionLoaded(ctx, sessionID)
+}
+
+func (h *Host) acquireSessionViewForTurnOnUI(sid string) (*state.SessionView, bool, error) {
+	view := h.app.Views[sid]
+	if view != nil && (view.Disposed || view.Loading || view.Truncating || view.Compacting) {
+		return nil, false, fmt.Errorf("collab: session view busy for %q", sid)
+	}
+	if view != nil {
+		return view, false, nil
+	}
+	view, created := h.app.EnsureSessionView(sid)
+	if view == nil {
+		return nil, false, fmt.Errorf("collab: session view unavailable for %q", sid)
+	}
+	return view, created, nil
+}
+
+func (h *Host) patchArchivedSessionsAsync(ids []string) {
+	if h == nil || h.app == nil || h.rt == nil || len(ids) == 0 {
+		return
+	}
+	copied := slices.Clone(ids)
+	h.rt.Dispatch(func() {
+		for _, cid := range copied {
+			h.app.PatchSessionSummary(cid, func(s *session.Summary) { s.Archived = true })
+		}
+	})
 }
 
 func (h *Host) onSubsessionCreatedUI(sum session.Summary) {

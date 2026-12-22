@@ -87,6 +87,7 @@ type PluginEntry struct {
 	Hooks                   []pluginapi.EventHook
 	Capabilities            []pluginapi.CapabilityGrant
 	UISlots                 []pluginapi.UISlotDecl
+	AssistantPolicy         *pluginapi.AssistantPolicy
 	Observe                 pluginapi.StewardObserveScope
 	Manage                  pluginapi.StewardManageScope
 	Interceptors            []pluginapi.InterceptorDecl

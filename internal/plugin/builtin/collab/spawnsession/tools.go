@@ -73,7 +73,7 @@ func (s *spawnService) handleSpawnSession(ctx context.Context, run pluginsdk.Too
 
 	// 带 proposal_id 启动旧提案或补填已批准 offer 简报（允许省略 title）；
 	// 若 own_initiative 传入不属于当前会话的 proposal_id 且带 title，则回落为新建建议卡，防止跨会话碰撞冒充。
-	if in.ProposalID != "" && (in.Initiation != InitiationOwnInitiative || in.Title == "" || s.hasOwnedProposalOrOffer(sid, in.ProposalID)) {
+	if in.ProposalID != "" && (in.Initiation != InitiationOwnInitiative || in.Title == "" || s.hasOwnedProposal(sid, in.ProposalID)) {
 		return s.execProposalContinue(ctx, run, meta, in), nil
 	}
 	if in.Title == "" {
@@ -97,38 +97,6 @@ func (s *spawnService) execProposalContinue(ctx context.Context, run pluginsdk.T
 	}
 	if startedID := s.startedSessionForProposal(in.ProposalID); startedID != "" {
 		return pluginapi.ToolResult{Content: fmt.Sprintf("Already started as %s.", startedID)}
-	}
-
-	if _, hasAccepted := s.peekAcceptedOffer(sid, in.ProposalID); hasAccepted {
-		if in.Prompt == "" {
-			return toolErrResult(`That offer has no brief yet: call again with proposal_id plus prompt and background (or context "fork").`)
-		}
-		if bad := validateBriefing(in, false); bad != nil {
-			return *bad
-		}
-		acc, ok := s.consumeAcceptedOffer(sid, in.ProposalID)
-		if !ok {
-			return toolErrResult("That proposal is no longer available.")
-		}
-		in.Title = firstNonEmpty(in.Title, acc.Title)
-		useWT := in.UseWorktree
-		if acc.HasWorktreeSet {
-			useWT = acc.UseWorktree
-		}
-		// 因为用户已在询问卡上做出明确选择（含显式清空回默认），HasModelSet/HasEffortSet 为真时严禁被二步补简报覆盖。
-		model := acc.Model
-		if !acc.HasModelSet && model == "" {
-			model = in.Model
-		}
-		effort := acc.ThinkingEffort
-		if !acc.HasEffortSet && effort == "" {
-			effort = in.ThinkingEffort
-		}
-		return s.launchFromTool(ctx, run, meta, in, launchOverrides{
-			Model:          model,
-			ThinkingEffort: effort,
-			UseWorktree:    useWT,
-		})
 	}
 
 	prop, found := s.lookupOwnedProposal(sid, in.ProposalID)
@@ -165,23 +133,14 @@ func (s *spawnService) execProposalContinue(ctx context.Context, run pluginsdk.T
 		if prop.Context != "" {
 			in.Context = prop.Context
 		}
-		s.mu.Lock()
-		draft := s.proposalDrafts[prop.ID]
-		s.mu.Unlock()
-		model := prop.Model
-		if !draft.HasModelSet && model == "" {
-			model = in.Model
+		ov := resolveProposalLaunchOverrides(prop, in)
+		if prop.Initiation == InitiationOffer && run.Call.CallID != "" && run.Call.CallID != prop.ToolCallID {
+			ov.ToolCallID = run.Call.CallID
+			ov.SeparateStep2 = true
+		} else {
+			ov.ToolCallID = firstNonEmpty(prop.ToolCallID, prop.ID)
 		}
-		effort := prop.ThinkingEffort
-		if !draft.HasEffortSet && effort == "" {
-			effort = in.ThinkingEffort
-		}
-		return s.launchFromTool(ctx, run, meta, in, launchOverrides{
-			Model:          model,
-			ThinkingEffort: effort,
-			UseWorktree:    in.UseWorktree || prop.UseWorktree,
-			ToolCallID:     firstNonEmpty(prop.ToolCallID, prop.ID),
-		})
+		return s.launchFromTool(ctx, run, meta, in, ov)
 	case ProposalOfferAccepted:
 		if in.Prompt == "" {
 			return toolErrResult(`That offer has no brief yet: call again with proposal_id plus prompt and background (or context "fork").`)
@@ -190,14 +149,34 @@ func (s *spawnService) execProposalContinue(ctx context.Context, run pluginsdk.T
 			return *bad
 		}
 		in.Title = firstNonEmpty(in.Title, prop.Title)
-		return s.launchFromTool(ctx, run, meta, in, launchOverrides{
-			Model:          firstNonEmpty(prop.Model, in.Model),
-			ThinkingEffort: firstNonEmpty(prop.ThinkingEffort, in.ThinkingEffort),
-			UseWorktree:    in.UseWorktree || prop.UseWorktree,
-			ToolCallID:     firstNonEmpty(prop.ToolCallID, prop.ID),
-		})
+		ov := resolveProposalLaunchOverrides(prop, in)
+		ov.ToolCallID = firstNonEmpty(run.Call.CallID, prop.ID)
+		ov.SeparateStep2 = run.Call.CallID != "" && run.Call.CallID != prop.ToolCallID
+		return s.launchFromTool(ctx, run, meta, in, ov)
 	default:
 		return toolErrResult(fmt.Sprintf("That proposal is closed (%s).", status))
+	}
+}
+
+// resolveProposalLaunchOverrides 按用户显式选择优先于提案预填与工具入参的单轨规则合并启动参数，
+// 确保用户在卡片上显式取消工作树或清空模型/思考档位后绝不被后续调用反覆写。
+func resolveProposalLaunchOverrides(prop Proposal, in spawnSessionInput) launchOverrides {
+	model := prop.Model
+	if !prop.ModelExplicit && model == "" {
+		model = in.Model
+	}
+	effort := prop.ThinkingEffort
+	if !prop.EffortExplicit && effort == "" {
+		effort = in.ThinkingEffort
+	}
+	useWT := prop.UseWorktree
+	if !prop.WorktreeExplicit && !useWT {
+		useWT = in.UseWorktree
+	}
+	return launchOverrides{
+		Model:          model,
+		ThinkingEffort: effort,
+		UseWorktree:    useWT,
 	}
 }
 
@@ -282,6 +261,12 @@ func (s *spawnService) execOffer(ctx context.Context, run pluginsdk.ToolRun, met
 	if !s.checkCanAutoSpawn(sid, meta) {
 		return toolErrResult("This turn was started by another session's message, not by the person, so you cannot start or offer a session here. Use initiation own_initiative to suggest it instead.")
 	}
+	// 一步式 offer 在挂起弹窗前即校验简报完整性，避免用户点击「开新会话」后才因缺少背景失败或拉起空上下文会话。
+	if in.Prompt != "" {
+		if bad := validateBriefing(in, false); bad != nil {
+			return *bad
+		}
+	}
 	offerID := firstNonEmpty(run.Call.CallID, newShortID("offer"))
 	nowMs := s.now().UnixMilli()
 
@@ -349,35 +334,30 @@ func (s *spawnService) execOffer(ctx context.Context, run pluginsdk.ToolRun, met
 			})
 		}
 
-		s.saveAcceptedOffer(offerID, acceptedOffer{
-			SessionID:      sid,
-			Title:          in.Title,
-			Model:          model,
-			HasModelSet:    dec.HasModelSet,
-			ThinkingEffort: effort,
-			HasEffortSet:   dec.HasEffortSet,
-			UseWorktree:    useWT,
-			HasWorktreeSet: hasWT,
-			AcceptedAt:     s.now(),
-		})
 		prop := Proposal{
-			ID:              offerID,
-			ToolCallID:      run.Call.CallID,
-			OriginSessionID: sid,
-			Initiation:      InitiationOffer,
-			Title:           in.Title,
-			Background:      in.Background,
-			Summary:         in.Summary,
-			Context:         in.Context,
-			Name:            DeriveSpawnName(in.Name, in.Title),
-			UseWorktree:     useWT,
-			Model:           model,
-			ThinkingEffort:  effort,
-			CreatedAt:       nowMs,
-			Status:          ProposalOfferAccepted,
+			ID:               offerID,
+			ToolCallID:       run.Call.CallID,
+			OriginSessionID:  sid,
+			Initiation:       InitiationOffer,
+			Title:            in.Title,
+			Background:       in.Background,
+			Summary:          in.Summary,
+			Context:          in.Context,
+			Name:             DeriveSpawnName(in.Name, in.Title),
+			UseWorktree:      useWT,
+			Model:            model,
+			ThinkingEffort:   effort,
+			ModelExplicit:    dec.HasModelSet,
+			EffortExplicit:   dec.HasEffortSet,
+			WorktreeExplicit: hasWT,
+			CreatedAt:        nowMs,
+			Status:           ProposalOfferAccepted,
 		}
 		s.mu.Lock()
 		s.proposals[offerID] = prop
+		if run.Call.CallID != "" && run.Call.CallID != offerID {
+			s.proposals[run.Call.CallID] = prop
+		}
 		s.mu.Unlock()
 		_ = s.persistState(ctx, run.Host)
 
@@ -419,6 +399,7 @@ type launchOverrides struct {
 	ThinkingEffort string
 	UseWorktree    bool
 	ToolCallID     string
+	SeparateStep2  bool
 }
 
 func (s *spawnService) launchFromTool(
@@ -434,11 +415,12 @@ func (s *spawnService) launchFromTool(
 		promptText = FreshMessage(in.Background, in.Prompt)
 	}
 
+	toolCallID := firstNonEmpty(ov.ToolCallID, in.ProposalID, run.Call.CallID)
 	resp, err := s.launchSpawnedSession(ctx, run.Host, launchRequestSpec{
 		OriginSessionID: run.Call.SessionID,
 		OriginInfo:      meta,
 		ProposalID:      in.ProposalID,
-		ToolCallID:      firstNonEmpty(ov.ToolCallID, in.ProposalID, run.Call.CallID),
+		ToolCallID:      toolCallID,
 		Initiation:      in.Initiation,
 		Title:           in.Title,
 		Prompt:          promptText,
@@ -450,6 +432,7 @@ func (s *spawnService) launchFromTool(
 		Model:           ov.Model,
 		ThinkingEffort:  ov.ThinkingEffort,
 		ReportBack:      true,
+		SeparateStep2:   ov.SeparateStep2,
 	})
 	if err != nil {
 		if errors.Is(err, errProposalAlreadyStarted) && resp.SessionID != "" {
@@ -460,8 +443,13 @@ func (s *spawnService) launchFromTool(
 
 	finalTitle := firstNonEmpty(resp.Title, in.Title)
 	finalName := firstNonEmpty(resp.Name, name)
+	// 两步式 offer 的第二步使用自身 callID 作为卡片主键，避免与第一步 offer_accepted 卡片共享 ID 产生双行重复。
+	cardPropID := firstNonEmpty(in.ProposalID, run.Call.CallID)
+	if ov.SeparateStep2 && run.Call.CallID != "" {
+		cardPropID = run.Call.CallID
+	}
 	prop := Proposal{
-		ID:               firstNonEmpty(in.ProposalID, run.Call.CallID),
+		ID:               cardPropID,
 		ToolCallID:       run.Call.CallID,
 		OriginSessionID:  run.Call.SessionID,
 		Initiation:       in.Initiation,
@@ -477,8 +465,15 @@ func (s *spawnService) launchFromTool(
 		CreatedAt:        s.now().UnixMilli(),
 		Status:           ProposalStarted,
 		StartedSessionID: resp.SessionID,
+		LaunchedByCallID: run.Call.CallID,
 		WorktreePath:     resp.WorktreePath,
 		WorktreeBranch:   resp.WorktreeBranch,
+	}
+	if ov.SeparateStep2 && cardPropID != "" {
+		s.mu.Lock()
+		s.proposals[cardPropID] = prop
+		s.mu.Unlock()
+		_ = s.persistState(ctx, run.Host)
 	}
 	det := s.buildProposalDetails(prop)
 	detRaw, _ := json.Marshal(det)

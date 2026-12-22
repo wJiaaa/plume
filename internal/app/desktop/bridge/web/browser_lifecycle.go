@@ -177,6 +177,7 @@ func (m *BrowserManager) OnSessionDeleted(sessionID string) {
 		m.svc.RevokeLocalHTMLBySession(sid)
 	}
 	closeBrowserHandles(toClose)
+	m.persistTabsAsync()
 	m.notifyChange()
 }
 
@@ -581,6 +582,7 @@ func (m *BrowserManager) MigrateSession(fromSID, toSID string) bool {
 		}
 	}
 	if changed {
+		m.persistTabsAsync()
 		m.notifyChange()
 	}
 	return changed
@@ -589,7 +591,7 @@ func (m *BrowserManager) MigrateSession(fromSID, toSID string) bool {
 func mergeMigratedPool(next *browserManagerState, fromPool *sessionPool, toID string, touch int64) []BrowserPageHandle {
 	var handles []BrowserPageHandle
 	if toPool := next.sessions[toID]; toPool == nil {
-		fromPool.sessionID, fromPool.lastTouched = toID, touch
+		fromPool.sessionID, fromPool.lastTouched, fromPool.restoredOnly = toID, touch, false
 		for _, t := range fromPool.tabs {
 			t.sessionID = toID
 			if t.handle != nil {
@@ -601,6 +603,7 @@ func mergeMigratedPool(next *browserManagerState, fromPool *sessionPool, toID st
 	}
 	toPool := next.sessions[toID]
 	toPool.lastTouched = touch
+	toPool.restoredOnly = false
 	existingIDs := make(map[string]struct{}, len(toPool.tabs))
 	for _, t := range toPool.tabs {
 		existingIDs[t.id] = struct{}{}

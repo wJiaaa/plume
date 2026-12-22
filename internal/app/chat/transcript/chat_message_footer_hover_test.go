@@ -134,7 +134,10 @@ func TestReplyActionsHoverLastRoundAndMultiVersion(t *testing.T) {
 		}
 		delivBefore, ok := tt.Find(m.DeliveryCardTitle(1))
 		if !ok {
-			t.Fatalf("找不到操作行下方的文件交付卡")
+			t.Fatalf("找不到正文下方的文件交付卡")
+		}
+		if !(bodyRect.Y < delivBefore.Y && delivBefore.Y < copyRect.Y) {
+			t.Fatalf("纵向顺序必须严格为 正文 < 文件交付卡 < 操作行：bodyY=%.2f delivY=%.2f copyY=%.2f", bodyRect.Y, delivBefore.Y, copyRect.Y)
 		}
 
 		// 1. 未悬停时最后一轮操作行隐藏。
@@ -145,7 +148,7 @@ func TestReplyActionsHoverLastRoundAndMultiVersion(t *testing.T) {
 			t.Fatalf("单版本最后一轮未悬停时重试按钮应隐藏，ink=%d", ink)
 		}
 
-		// 2. 悬停正文后逐帧单调淡入显示，下方交付卡纵坐标始终不变。
+		// 2. 悬停正文后逐帧单调淡入显示，交付卡纵坐标始终不变。
 		tt.MoveTo(bodyRect.Center())
 		prev := 0
 		for range 12 {
@@ -156,12 +159,24 @@ func TestReplyActionsHoverLastRoundAndMultiVersion(t *testing.T) {
 				t.Fatalf("悬停淡入透明度应单调上升：%d→%d", prev, ink)
 			}
 			if cur, ok := tt.Find(m.DeliveryCardTitle(1)); !ok || cur.Y != delivBefore.Y {
-				t.Fatalf("悬停显示操作行前后下方交付卡纵坐标不应变化：%.2f→%.2f ok=%v", delivBefore.Y, cur.Y, ok)
+				t.Fatalf("悬停显示操作行前后交付卡纵坐标不应变化：%.2f→%.2f ok=%v", delivBefore.Y, cur.Y, ok)
 			}
 			prev = ink
 		}
 		if prev == 0 || rectInk(tt, bg, retryInfo.Bounds) == 0 {
 			t.Fatalf("悬停正文后复制与重试按钮均应可见：copyInk=%d retryInk=%d", prev, rectInk(tt, bg, retryInfo.Bounds))
+		}
+
+		// 2b. 指针沿 正文 → 文件交付卡 → 操作行 连续移动时，整回合悬停保持连贯不闪灭。
+		for _, pt := range []ui.Point{delivBefore.Center(), copyRect.Center()} {
+			tt.MoveTo(pt)
+			for range 6 {
+				tt.Advance(16 * time.Millisecond)
+				tt.Frame()
+			}
+			if ink := rectInk(tt, bg, copyRect); ink == 0 {
+				t.Fatalf("指针移至 %+v 后操作行应保持可见，ink=%d", pt, ink)
+			}
 		}
 
 		// 3. 移出鼠标后淡出回隐藏。

@@ -69,7 +69,7 @@ func TestTerminalRelayReattachZeroByteLossAndReleaseCleanup(t *testing.T) {
 	defer func() { _ = pty.Close() }()
 
 	// 1. 首次借用读泵：读写与 Resize 透传，首段输出原样到达。
-	c1 := mgr.BorrowTerminalRelay("plume.ssh", "conn-1", pty)
+	c1 := mgr.BorrowTerminalRelay("com.example.term", "conn-1", pty)
 	if _, err := c1.Write([]byte("ls\n")); err != nil {
 		t.Fatalf("Write via relay failed: %v", err)
 	}
@@ -97,7 +97,7 @@ func TestTerminalRelayReattachZeroByteLossAndReleaseCleanup(t *testing.T) {
 		close(writeDone)
 	}()
 
-	c2 := mgr.BorrowTerminalRelay("plume.ssh", "conn-1", pty)
+	c2 := mgr.BorrowTerminalRelay("com.example.term", "conn-1", pty)
 	if got := readExactWithin(t, c2, len("part2-seamless")); got != "part2-seamless" {
 		t.Fatalf("reattached consumer read = %q, want part2-seamless", got)
 	}
@@ -113,7 +113,7 @@ func TestTerminalRelayReattachZeroByteLossAndReleaseCleanup(t *testing.T) {
 	}
 
 	// 4. ReleasePluginTerminalRelays 注销读泵表并触发停泵，关闭底层 PTY 后读泵干净退出且消费者收到 EOF。
-	mgr.ReleasePluginTerminalRelays("plume.ssh")
+	mgr.ReleasePluginTerminalRelays("com.example.term")
 	mgr.mu.RLock()
 	remaining := len(mgr.st.termRelays)
 	mgr.mu.RUnlock()
@@ -152,11 +152,11 @@ func TestTerminalRelayBlockedWriteInterruptedByStopCloseAndReborrow(t *testing.T
 		defer func() { _ = pty.Close() }()
 
 		// 借用中继后故意不消费读端，让 runPTYRelay 在 pw.Write 上阻塞。
-		c := mgr.BorrowTerminalRelay("plume.ssh", "conn-hang-1", pty)
+		c := mgr.BorrowTerminalRelay("com.example.term", "conn-hang-1", pty)
 		defer func() { _ = c.Close() }()
 
 		mgr.mu.RLock()
-		relay := mgr.st.termRelays[termRelayKey{pluginID: "plume.ssh", connID: "conn-hang-1"}]
+		relay := mgr.st.termRelays[termRelayKey{pluginID: "com.example.term", connID: "conn-hang-1"}]
 		mgr.mu.RUnlock()
 		if relay == nil {
 			t.Fatal("expected active ptyRelay")
@@ -175,7 +175,7 @@ func TestTerminalRelayBlockedWriteInterruptedByStopCloseAndReborrow(t *testing.T
 		}
 
 		// 不关闭消费者也不关闭底层 PTY，仅调用 ReleaseTerminalRelay 必须立即打断阻塞写并退出读泵协程。
-		mgr.ReleaseTerminalRelay("plume.ssh", "conn-hang-1")
+		mgr.ReleaseTerminalRelay("com.example.term", "conn-hang-1")
 		waitRelayExited(t, relay, "ReleaseTerminalRelay with unread consumer")
 
 		// 未消费的旧读端此时读取应立即收到 EOF。
@@ -189,11 +189,11 @@ func TestTerminalRelayBlockedWriteInterruptedByStopCloseAndReborrow(t *testing.T
 		pty := newFakePTYConn()
 		defer func() { _ = pty.Close() }()
 
-		c := mgr.BorrowTerminalRelay("plume.ssh", "conn-hang-2", pty)
+		c := mgr.BorrowTerminalRelay("com.example.term", "conn-hang-2", pty)
 		defer func() { _ = c.Close() }()
 
 		mgr.mu.RLock()
-		relay := mgr.st.termRelays[termRelayKey{pluginID: "plume.ssh", connID: "conn-hang-2"}]
+		relay := mgr.st.termRelays[termRelayKey{pluginID: "com.example.term", connID: "conn-hang-2"}]
 		mgr.mu.RUnlock()
 
 		wrote := make(chan struct{})
@@ -217,7 +217,7 @@ func TestTerminalRelayBlockedWriteInterruptedByStopCloseAndReborrow(t *testing.T
 		defer func() { _ = pty.Close() }()
 
 		// 消费者 1 从未调用 Read 也未 Close，模拟 terminal.New 失败或旧视图滞留。
-		c1 := mgr.BorrowTerminalRelay("plume.ssh", "conn-takeover", pty)
+		c1 := mgr.BorrowTerminalRelay("com.example.term", "conn-takeover", pty)
 		defer func() { _ = c1.Close() }()
 
 		wrote := make(chan struct{})
@@ -232,7 +232,7 @@ func TestTerminalRelayBlockedWriteInterruptedByStopCloseAndReborrow(t *testing.T
 		}
 
 		// 消费者 2 重新借用同一连接中继：必须打断阻塞在 c1 的写操作并将待交付字节完整交给 c2。
-		c2 := mgr.BorrowTerminalRelay("plume.ssh", "conn-takeover", pty)
+		c2 := mgr.BorrowTerminalRelay("com.example.term", "conn-takeover", pty)
 		defer func() { _ = c2.Close() }()
 		if got := readExactWithin(t, c2, len("recovered-bytes")); got != "recovered-bytes" {
 			t.Fatalf("takeover consumer read = %q, want recovered-bytes", got)

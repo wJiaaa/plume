@@ -320,6 +320,9 @@ func (rt *Runtime) handleInstanceStopped(pluginID string, instanceGen uint64) {
 	if rt.procMgr != nil {
 		rt.procMgr.CloseInstance(pid, instanceGen)
 	}
+	if rt.termStreams != nil {
+		rt.termStreams.CloseInstance(pid, instanceGen)
+	}
 	if rt.mcpBridge != nil {
 		rt.mcpBridge.CloseInstance(pid, instanceGen)
 	}

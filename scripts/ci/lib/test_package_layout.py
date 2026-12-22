@@ -123,6 +123,7 @@ class TestPackageLayoutGate(unittest.TestCase):
         samples = (
             ("internal/ui/engines/pluginsurface/toolline.go", "package pluginsurface\n"),
             ("internal/plugin/runtime/capext/device_web_ops.go", "package capext\n"),
+            ("internal/plugin/runtime/capext/worktree_collab_subsessions.go", "package capext\n"),
             ("internal/app/desktop/bridge/web/browser_chrome_sync.go", "package web\n"),
         )
         for rel_path, content in samples:

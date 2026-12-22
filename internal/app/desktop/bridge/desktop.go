@@ -154,7 +154,7 @@ type windowFocusTarget interface {
 }
 
 // bindMainWindowFocusBridge 同步维护主窗口聚焦状态，并在获焦/失焦瞬间立即触发主窗与弹出窗重绘，
-// 确保 ops/ssh、web/preview 等后台状态消费者在失焦当帧立刻感知。
+// 确保外部终端/监控插件与 web/preview 等后台状态消费者在失焦当帧立刻感知。
 func bindMainWindowFocusBridge(a *state.App, h *Host, win windowFocusTarget) (offFocus, offBlur func()) {
 	host := h.orEmpty()
 	var focusState atomic.Int32 // 0: 跟随原生 IsFocused, 1: 已获焦, -1: 已失焦

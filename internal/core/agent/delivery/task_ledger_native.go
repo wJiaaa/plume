@@ -67,14 +67,26 @@ func (l *TaskLedger) ApplyEngineEvent(ev EngineTaskEvent) (TaskRecord, bool) {
 	if toolCallID == "" && parsed.nativeID == "" {
 		return TaskRecord{}, false
 	}
-	taskID := EngineNativeTaskID(parentID, toolCallID, parsed.nativeID)
+	// 当引擎未提供全局调用 ID、由 TurnAcc 生成回合内临时编号 eng-call-* 时，将 TurnID 纳入主键防跨回合覆盖历史。
+	idKey := toolCallID
+	if turnID := strings.TrimSpace(ev.TurnID); turnID != "" && strings.HasPrefix(toolCallID, "eng-call-") {
+		idKey = turnID + ":" + toolCallID
+	}
+	taskID := EngineNativeTaskID(parentID, idKey, parsed.nativeID)
 
+	l.writeMu.Lock()
 	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		l.writeMu.Unlock()
+		return TaskRecord{}, false
+	}
 	rec, exists := l.tasks[taskID]
 	now := l.nowMsLocked()
 	if !exists {
 		if !isSupportedEngineEventKind(ev.Kind) {
 			l.mu.Unlock()
+			l.writeMu.Unlock()
 			return TaskRecord{}, false
 		}
 		rec = TaskRecord{
@@ -115,7 +127,7 @@ func (l *TaskLedger) ApplyEngineEvent(ev EngineTaskEvent) (TaskRecord, bool) {
 		var latest string
 		rec.ActivityLog, latest = appendBoundedActivity(rec.ActivityLog, ev.ToolOutput)
 		if parsed.activity == "" && latest != "" {
-			rec.CurrentActivity = latest
+			rec.CurrentActivity = formatNativeActivityPreview(latest)
 		}
 		if rec.State != TaskRunning && !rec.State.IsTerminal() {
 			rec.State = TaskRunning
@@ -126,7 +138,7 @@ func (l *TaskLedger) ApplyEngineEvent(ev EngineTaskEvent) (TaskRecord, bool) {
 	}
 
 	if rec.Agent == "" {
-		rec.Agent = cmp.Or(sanitizeEngineAgentSlug(rec.Provider), "subagent")
+		rec.Agent = cmp.Or(fallbackEngineAgentSlug(rec.Provider), "subagent")
 	}
 	if rec.Description == "" {
 		rec.Description = cmp.Or(parsed.label, firstEngineNonEmptyLine(rec.Prompt, 72), "Subagent")
@@ -139,12 +151,18 @@ func (l *TaskLedger) ApplyEngineEvent(ev EngineTaskEvent) (TaskRecord, bool) {
 	l.tasks[rec.ID] = rec.Clone()
 	parents := collectDistinctParents(oldParent, rec.ParentSessionID)
 	l.invalidateParentsLocked(parents...)
-	if shouldFlush {
-		l.flushBestEffortLocked("apply_engine_event")
+	if !shouldFlush {
+		// 所有修改记录但未同步落盘的事件（同状态补充元数据与高频活动日志）统一标脏，交由 1.5s 周期与 Close 落盘。
+		l.markDirtyLocked(rec.ID)
 	}
 	subs := l.snapshotSubsLocked()
 	result := rec.Clone()
 	l.mu.Unlock()
+
+	if shouldFlush {
+		l.persistUpsertsBestEffortWriteLocked("apply_engine_event", result.Clone())
+	}
+	l.writeMu.Unlock()
 
 	notifySubscribers(subs, parents)
 	return result, true
@@ -158,9 +176,15 @@ func (l *TaskLedger) FinishEngineTurn(parentID, turnID string, aborted bool) int
 	}
 	tid := strings.TrimSpace(turnID)
 
+	l.writeMu.Lock()
 	l.mu.Lock()
+	if l.closed {
+		l.mu.Unlock()
+		l.writeMu.Unlock()
+		return 0
+	}
 	now := l.nowMsLocked()
-	updated := 0
+	var finished []TaskRecord
 	for _, id := range l.order {
 		rec, ok := l.tasks[id]
 		if !ok || rec.ParentSessionID != pid || !rec.IsProviderNative() || !rec.State.IsActive() {
@@ -185,19 +209,22 @@ func (l *TaskLedger) FinishEngineTurn(parentID, turnID string, aborted bool) int
 			rec.Reported = &reported
 		}
 		l.tasks[id] = rec
-		updated++
+		finished = append(finished, rec.Clone())
 	}
-	if updated == 0 {
+	if len(finished) == 0 {
 		l.mu.Unlock()
+		l.writeMu.Unlock()
 		return 0
 	}
 	l.invalidateParentsLocked(pid)
-	l.flushBestEffortLocked("finish_engine_turn")
 	subs := l.snapshotSubsLocked()
 	l.mu.Unlock()
 
+	l.persistUpsertsBestEffortWriteLocked("finish_engine_turn", finished...)
+	l.writeMu.Unlock()
+
 	notifySubscribers(subs, []string{pid})
-	return updated
+	return len(finished)
 }
 
 func isSupportedEngineEventKind(kind string) bool {
@@ -232,7 +259,7 @@ func parseEngineTaskInput(raw json.RawMessage, fallbackProvider string) parsedEn
 	}
 	out := parsedEngineTaskInput{
 		provider:    cmp.Or(firstJSONMapString(m, "provider", "engine"), fbProvider),
-		nativeID:    firstJSONMapString(m, "childSessionId", "childThreadId", "threadId", "nativeId", "id"),
+		nativeID:    firstJSONMapString(m, "childSessionId", "childThreadId", "childId", "threadId", "nativeId", "id"),
 		agent:       firstJSONMapString(m, "agent", "role", "agentType", "subagent_type"),
 		label:       firstJSONMapString(m, "label", "title", "nickname"),
 		description: firstJSONMapString(m, "description", "summary"),
@@ -255,17 +282,24 @@ func parseEngineTaskInput(raw json.RawMessage, fallbackProvider string) parsedEn
 }
 
 func mergeParsedEngineMeta(rec *TaskRecord, parsed parsedEngineTaskInput) {
+	// 因为后续需要判断现有 Agent 是否仅为旧 Provider 的兜底标识，所以必须在覆写 rec.Provider 前先提取旧 slug。
+	prevProviderSlug := sanitizeEngineAgentSlug(rec.Provider)
 	if parsed.provider != "" {
 		rec.Provider = parsed.provider
 	}
 	if parsed.nativeID != "" {
 		rec.NativeID = parsed.nativeID
 	}
-	if parsed.agent != "" && (rec.Agent == "" || rec.Agent == "subagent" || rec.Agent == sanitizeEngineAgentSlug(rec.Provider)) {
+	curProviderSlug := sanitizeEngineAgentSlug(rec.Provider)
+	if parsed.agent != "" && isReplaceableEngineAgent(rec.Agent, prevProviderSlug, curProviderSlug) {
 		rec.Agent = parsed.agent
 	}
-	if parsed.description != "" && (rec.Description == "" || strings.HasPrefix(rec.Description, "Subagent ") || parsed.description != parsed.label) {
-		rec.Description = parsed.description
+	if parsed.description != "" {
+		curPlaceholder := isPlaceholderNativeDescription(rec.Description)
+		nextPlaceholder := isPlaceholderNativeDescription(parsed.description)
+		if curPlaceholder || (!nextPlaceholder && parsed.description != parsed.label) {
+			rec.Description = parsed.description
+		}
 	}
 	if parsed.prompt != "" {
 		rec.Prompt = parsed.prompt
@@ -277,7 +311,7 @@ func mergeParsedEngineMeta(rec *TaskRecord, parsed parsedEngineTaskInput) {
 		rec.Thinking = parsed.thinking
 	}
 	if parsed.activity != "" {
-		rec.CurrentActivity = parsed.activity
+		rec.CurrentActivity = formatNativeActivityPreview(parsed.activity)
 	}
 	if parsed.toolCalls > rec.ToolCallCount {
 		rec.ToolCallCount = parsed.toolCalls
@@ -356,9 +390,78 @@ func appendBoundedActivity(existing []string, chunk string) ([]string, string) {
 		if len(out) > 0 && out[len(out)-1] == line {
 			continue
 		}
+		if replaced := coalesceStatusTransitionLine(out, line); replaced {
+			continue
+		}
 		out = append(out, line)
 	}
 	return trimBoundedActivity(out), latest
+}
+
+// coalesceStatusTransitionLine 将同一条工具命令的 [pending] -> [in_progress] -> [completed]/[failed]
+// 状态跃迁原地合并到最近一条未终结记录，避免单次调用在活动流中重复出现 3 行。
+func coalesceStatusTransitionLine(lines []string, incoming string) bool {
+	inStatus, inBody, ok := parseActivityStatusTag(incoming)
+	if !ok || inBody == "" {
+		return false
+	}
+	const lookbackLimit = 16
+	start := max(0, len(lines)-lookbackLimit)
+	for i := len(lines) - 1; i >= start; i-- {
+		curStatus, curBody, curOK := parseActivityStatusTag(lines[i])
+		if !curOK || curBody != inBody {
+			continue
+		}
+		if isTerminalActivityStatusTag(curStatus) {
+			return false
+		}
+		if curStatus == inStatus {
+			return true
+		}
+		lines[i] = incoming
+		return true
+	}
+	return false
+}
+
+func parseActivityStatusTag(line string) (status, body string, ok bool) {
+	trimmed := strings.TrimSpace(line)
+	if !strings.HasPrefix(trimmed, "[") {
+		return "", trimmed, false
+	}
+	closeIdx := strings.IndexByte(trimmed, ']')
+	if closeIdx <= 1 || closeIdx > 24 {
+		return "", trimmed, false
+	}
+	tag := strings.ToLower(strings.TrimSpace(trimmed[1:closeIdx]))
+	switch tag {
+	case "pending", "queued", "in_progress", "in-progress", "running", "working",
+		"completed", "done", "succeeded", "success",
+		"failed", "error", "errored", "cancelled", "canceled", "stopped":
+		return tag, strings.TrimSpace(trimmed[closeIdx+1:]), true
+	default:
+		return "", trimmed, false
+	}
+}
+
+func isTerminalActivityStatusTag(tag string) bool {
+	switch tag {
+	case "completed", "done", "succeeded", "success", "failed", "error", "errored", "cancelled", "canceled", "stopped":
+		return true
+	default:
+		return false
+	}
+}
+
+func formatNativeActivityPreview(line string) string {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return ""
+	}
+	if _, body, ok := parseActivityStatusTag(trimmed); ok && body != "" {
+		return body
+	}
+	return trimmed
 }
 
 func trimBoundedActivity(lines []string) []string {
@@ -411,13 +514,34 @@ func deriveEngineAgentName(label, provider string) string {
 	if idx := strings.Index(label, " ("); idx > 0 {
 		label = label[:idx]
 	}
-	if slug := sanitizeEngineAgentSlug(label); slug != "" && !strings.HasPrefix(slug, "subagent-") {
+	if slug := sanitizeEngineAgentSlug(label); slug != "" && slug != "subagent" && !strings.HasPrefix(slug, "subagent-") {
 		return slug
 	}
-	if slug := sanitizeEngineAgentSlug(provider); slug != "" {
+	if slug := fallbackEngineAgentSlug(provider); slug != "" {
 		return slug
 	}
 	return "subagent"
+}
+
+func fallbackEngineAgentSlug(provider string) string {
+	slug := sanitizeEngineAgentSlug(provider)
+	// 因为 eng-<plugin>-<engine> 是宿主内部引擎注册键而非面向用户的角色名，所以不将其作为兜底 Agent 暴露到界面。
+	if slug == "" || strings.HasPrefix(slug, "eng-") {
+		return ""
+	}
+	return slug
+}
+
+func isReplaceableEngineAgent(cur, prevProviderSlug, curProviderSlug string) bool {
+	if cur == "" || cur == "subagent" || strings.HasPrefix(cur, "eng-") {
+		return true
+	}
+	return (prevProviderSlug != "" && cur == prevProviderSlug) || (curProviderSlug != "" && cur == curProviderSlug)
+}
+
+func isPlaceholderNativeDescription(desc string) bool {
+	trimmed := strings.TrimSpace(desc)
+	return trimmed == "" || trimmed == "Subagent" || strings.HasPrefix(trimmed, "Subagent ")
 }
 
 func sanitizeEngineAgentSlug(raw string) string {

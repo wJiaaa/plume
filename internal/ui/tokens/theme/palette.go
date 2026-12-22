@@ -190,8 +190,8 @@ func Compute(dark bool, accent s.Color, contrast float64) Palette {
 		}
 	}
 
-	bg := s.Hex("#ffffff")
-	fg := s.Hex("#262626")
+	bg := s.Hex(DefaultLightBgHex)
+	fg := s.Hex(DefaultLightFgHex)
 	windowBg := s.Hex("#f7f7f8")
 	sidebarBase := bg.Mix(fg, 0.042*k*0.45)
 	sidebarSurface := bg.MixOklab(sidebarBase, 0.40)
@@ -206,8 +206,8 @@ func Compute(dark bool, accent s.Color, contrast float64) Palette {
 		Card:               bg.Mix(fg, 0.06*k*0.45),
 		CardHover:          fg.Alpha(0.05),
 		Elevated:           fg.Alpha(0.10),
-		Input:              s.Hex("#ffffff"),
-		Float:              s.Hex("#ffffff"),
+		Input:              s.Hex(DefaultLightBgHex),
+		Float:              s.Hex(DefaultLightBgHex),
 		Line:               bg.Mix(fg, 0.075*k*1.7),
 		LineSoft:           bg.Mix(fg, 0.05*k*1.7),
 		LineFloat:          fg.Alpha(0.10),
@@ -219,8 +219,8 @@ func Compute(dark bool, accent s.Color, contrast float64) Palette {
 		SettingsBorder:     s.RGBA(15, 23, 42, 0.08),
 		SettingsCardBorder: s.RGBA(15, 23, 42, 0.055),
 		Ink:                fg,
-		InkMuted:           bg.Mix(fg, 0.72),
-		InkFaint:           bg.Mix(fg, 0.54),
+		InkMuted:           bg.Mix(fg, 0.76),
+		InkFaint:           bg.Mix(fg, 0.62),
 		Icon:               bg.Mix(fg, 0.80),
 		IconMuted:          bg.Mix(fg, 0.64),
 		Accent:             accent,
@@ -238,7 +238,7 @@ func Compute(dark bool, accent s.Color, contrast float64) Palette {
 		CodeBg:             bg.Mix(s.RGB(0, 0, 0), 0.04),
 		CodeFg:             fg,
 		InlineCodeBg:       fg.Alpha(0.05),
-		InlineCodeFg:       bg.Mix(fg, 0.84),
+		InlineCodeFg:       bg.Mix(fg, 0.90),
 		BackdropFrom:       bg,
 		BackdropTo:         bg,
 		RXS:                rXS,

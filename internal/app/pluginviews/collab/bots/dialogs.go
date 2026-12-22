@@ -128,7 +128,7 @@ func (p *pageCtrl) buildNewBotDialog() {
 	ui.Show(ws.newBot.Get, func() {
 		d := &newBotDialog{
 			p:          p,
-			avatar:     ui.NewSignal(nextAvatar(p.deps.AvatarKeys, ws.bots)),
+			avatar:     ui.NewSignal(nextAvatar(p.deps.Avatar.Keys, ws.bots)),
 			model:      ui.NewSignal(""),
 			name:       ui.NewSignal(""),
 			desc:       ui.NewSignal(""),

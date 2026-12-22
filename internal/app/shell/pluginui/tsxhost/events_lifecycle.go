@@ -46,6 +46,27 @@ func (rec *surfaceRecord) hasRecentTrustedInput() bool {
 	return elapsed >= 0 && elapsed <= trustedGestureWindow
 }
 
+func (rec *surfaceRecord) consumeTrustedInput() bool {
+	if rec == nil {
+		return false
+	}
+	for {
+		ts := rec.lastTrustedInputNano.Load()
+		if ts <= 0 {
+			return false
+		}
+		elapsed := time.Since(time.Unix(0, ts))
+		if elapsed < 0 || elapsed > trustedGestureWindow {
+			rec.lastTrustedInputNano.CompareAndSwap(ts, 0)
+			return false
+		}
+		// 单次消费瞬态用户激活，防止单次点击在 2s 窗口内被无限复用签发多枚高权限手势令牌。
+		if rec.lastTrustedInputNano.CompareAndSwap(ts, 0) {
+			return true
+		}
+	}
+}
+
 // importImage 统一经宿主受控通道发起异步选图或拖放导入；仅当宿主回传成功且表面未关闭时刷新瞬态用户激活，
 // 避免用户在系统文件框中浏览超过 trustedGestureWindow 导致回调内的 rpcWithGesture 被误拒。
 func (rec *surfaceRecord) importImage(host *Host, paths []string, deliver func(FileImportResult)) {
@@ -84,6 +105,96 @@ func (rec *surfaceRecord) importImage(host *Host, paths []string, deliver func(F
 	})
 }
 
+func (rec *surfaceRecord) deliverPathResult(res PathPickResult, deliver func(PathPickResult)) {
+	if rec != nil {
+		if rec.closed.Load() {
+			return
+		}
+		// 与选图一致：仅在用户明确选中或拖入合法非软链路径时刷新瞬态手势激活，避免浏览超时误拒后续 RPC。
+		if res.Status == "ok" && len(res.Paths) > 0 {
+			rec.markTrustedInput()
+		}
+	}
+	if deliver != nil {
+		deliver(res)
+	}
+}
+
+func (rec *surfaceRecord) pickPaths(host *Host, opts PathPickOptions, deliver func(PathPickResult)) {
+	if rec != nil && rec.closed.Load() {
+		if deliver != nil {
+			deliver(PathPickResult{Status: "error", Error: "tsx surface closed"})
+		}
+		return
+	}
+	if host == nil || host.PickPaths == nil {
+		if deliver != nil {
+			deliver(PathPickResult{Status: "error", Error: "path picker unavailable"})
+		}
+		return
+	}
+	pluginID, gen, surfID := "", "", ""
+	if rec != nil {
+		pluginID = rec.spec.PluginID
+		gen = rec.spec.Generation
+		surfID = rec.spec.SurfaceID
+	}
+	host.PickPaths(pluginID, gen, surfID, opts, func(res PathPickResult) {
+		rec.deliverPathResult(res, deliver)
+	})
+}
+
+func (rec *surfaceRecord) authorizeDroppedFiles(host *Host, paths []string, deliver func(PathPickResult)) {
+	if rec != nil && rec.closed.Load() {
+		if deliver != nil {
+			deliver(PathPickResult{Status: "error", Error: "tsx surface closed"})
+		}
+		return
+	}
+	if host == nil || host.AuthorizeDroppedFiles == nil {
+		if deliver != nil {
+			deliver(PathPickResult{Status: "error", Error: "file drop authorization unavailable"})
+		}
+		return
+	}
+	pluginID, gen, surfID := "", "", ""
+	if rec != nil {
+		pluginID = rec.spec.PluginID
+		gen = rec.spec.Generation
+		surfID = rec.spec.SurfaceID
+	}
+	host.AuthorizeDroppedFiles(pluginID, gen, surfID, paths, func(res PathPickResult) {
+		rec.deliverPathResult(res, deliver)
+	})
+}
+
+func (rec *surfaceRecord) enterOverlay(host *Host) {
+	if rec == nil || rec.closed.Load() {
+		return
+	}
+	if rec.openOverlays.Add(1) == 1 && host != nil && host.SetSurfaceOverlayOpen != nil {
+		host.SetSurfaceOverlayOpen(rec.spec.SurfaceID, true)
+	}
+}
+
+func (rec *surfaceRecord) leaveOverlay(host *Host) {
+	if rec == nil {
+		return
+	}
+	for {
+		cur := rec.openOverlays.Load()
+		if cur <= 0 {
+			return
+		}
+		if rec.openOverlays.CompareAndSwap(cur, cur-1) {
+			if cur == 1 && host != nil && host.SetSurfaceOverlayOpen != nil {
+				host.SetSurfaceOverlayOpen(rec.spec.SurfaceID, false)
+			}
+			return
+		}
+	}
+}
+
 // Rpc 异步经由宿主 MountUI + InvokeUIRPC 转发至插件 Go 子进程后端并返回解码后的 JSON 值。
 func (b *pluginHostBridge) Rpc(ctx context.Context, method string, args any) (any, error) {
 	if b.rec.closed.Load() {
@@ -116,10 +227,10 @@ func (b *pluginHostBridge) RpcWithGesture(ctx context.Context, method string, ar
 	if method == "" {
 		return nil, errors.New("rpc method must not be empty")
 	}
-	if !b.rec.hasRecentTrustedInput() {
+	if !b.rec.consumeTrustedInput() {
 		return nil, errors.New("user gesture required: call rpcWithGesture inside a direct user interaction")
 	}
-	if b.host.IssueGesture == nil {
+	if b.host.IssueTSXGesture == nil && b.host.IssueGesture == nil {
 		return nil, errors.New("host gesture minting unavailable")
 	}
 	id, err := b.ensureMounted(ctx)
@@ -127,13 +238,10 @@ func (b *pluginHostBridge) RpcWithGesture(ctx context.Context, method string, ar
 		b.reportError(err)
 		return nil, err
 	}
-	token := strings.TrimSpace(b.host.IssueGesture(
-		b.rec.spec.PluginID,
-		id.instanceGen,
-		b.rec.spec.SurfaceID,
-		method,
-		"",
-	))
+	token, gErr := b.mintGestureToken(id, method, "")
+	if gErr != nil {
+		return nil, gErr
+	}
 	if token == "" {
 		return nil, errors.New("failed to mint host gesture token")
 	}
@@ -142,56 +250,6 @@ func (b *pluginHostBridge) RpcWithGesture(ctx context.Context, method string, ar
 		return nil, err
 	}
 	return b.invokeRPCWithIdentity(ctx, id, method, payload)
-}
-
-// CloseModal 请求宿主关闭当前 TSX 表面所属的原生模态窗。
-func (b *pluginHostBridge) CloseModal() {
-	if b.rec == nil || b.rec.closed.Load() || b.host == nil || b.host.CloseModal == nil {
-		return
-	}
-	b.host.CloseModal(b.rec.spec.PluginID, b.rec.spec.SlotID)
-}
-
-// SetModalStyle 更新当前 TSX 模态窗向宿主声明的尺寸上限与暗幕透明度偏好，并通知宿主刷新弹窗外观。
-func (b *pluginHostBridge) SetModalStyle(opts ModalStyle) {
-	if b.rec == nil || b.rec.closed.Load() {
-		return
-	}
-	norm := normalizeModalStyle(opts)
-	prev := b.rec.modalStyle.Load()
-	if prev != nil && *prev == norm {
-		return
-	}
-	b.rec.modalStyle.Store(&norm)
-	if b.host != nil && b.host.OnModalStyleChanged != nil {
-		b.host.OnModalStyleChanged(b.rec.spec.SurfaceID)
-	}
-}
-
-// PickImage 在受信任用户交互后拉起宿主受控图片选择对话框并异步返回不透明 ImageRef（绝不暴露本地绝对路径）。
-func (b *pluginHostBridge) PickImage(ctx context.Context) (FileImportResult, error) {
-	if b.rec == nil || b.rec.closed.Load() {
-		return FileImportResult{Status: "error", Error: "tsx surface closed"}, errors.New("tsx surface closed")
-	}
-	if !b.rec.hasRecentTrustedInput() {
-		return FileImportResult{Status: "error", Error: "user gesture required"}, errors.New("user gesture required to pick image")
-	}
-	if b.host == nil || b.host.ImportImage == nil {
-		return FileImportResult{Status: "error", Error: "image import unavailable"}, errors.New("host image import unavailable")
-	}
-	ch := make(chan FileImportResult, 1)
-	b.rec.importImage(b.host, nil, func(res FileImportResult) {
-		select {
-		case ch <- res:
-		default:
-		}
-	})
-	select {
-	case res := <-ch:
-		return res, nil
-	case <-ctx.Done():
-		return FileImportResult{Status: "canceled"}, ctx.Err()
-	}
 }
 
 func (b *pluginHostBridge) invokeRPCWithIdentity(ctx context.Context, id *mountedIdentity, method string, args any) (any, error) {
@@ -208,7 +266,7 @@ func (b *pluginHostBridge) invokeRPCWithIdentity(ctx context.Context, id *mounte
 	resp, err := b.host.InvokeUIRPC(ctx, b.rec.spec.PluginID, id.instanceGen, id.mountSeq, pluginapi.UIRPCRequest{
 		SurfaceID: b.rec.spec.SurfaceID,
 		Method:    method,
-		SessionID: b.rec.spec.SessionID,
+		SessionID: b.rec.currentSessionID(),
 		Args:      rawArgs,
 	})
 	if err != nil {
@@ -226,6 +284,32 @@ func (b *pluginHostBridge) invokeRPCWithIdentity(ctx context.Context, id *mounte
 	return out, nil
 }
 
+func (b *pluginHostBridge) mintGestureToken(id *mountedIdentity, actionID, targetID string) (string, error) {
+	if b == nil || b.host == nil || b.rec == nil || id == nil {
+		return "", errors.New("host gesture minting unavailable")
+	}
+	if b.host.IssueTSXGesture != nil {
+		tok, err := b.host.IssueTSXGesture(b.rec.spec.PluginID, id.instanceGen, b.rec.spec.SurfaceID, id.mountSeq, actionID, targetID)
+		return strings.TrimSpace(tok), err
+	}
+	if b.host.IssueGesture != nil {
+		return strings.TrimSpace(b.host.IssueGesture(b.rec.spec.PluginID, id.instanceGen, b.rec.spec.SurfaceID, actionID, targetID)), nil
+	}
+	return "", errors.New("host gesture minting unavailable")
+}
+
+func (b *pluginHostBridge) eagerMount() {
+	if b == nil || b.rec == nil || b.rec.closed.Load() {
+		return
+	}
+	parent := b.rec.lifeCtx
+	if parent == nil {
+		parent = context.Background()
+	}
+	if _, err := b.ensureMounted(parent); err != nil && !b.rec.closed.Load() && !errors.Is(err, context.Canceled) {
+		b.reportError(err)
+	}
+}
 func (b *pluginHostBridge) reportError(err error) {
 	if err != nil && b.host != nil && b.host.OnError != nil {
 		b.host.OnError(b.rec.spec.PluginID, err)
@@ -259,49 +343,113 @@ func (b *pluginHostBridge) ensureMounted(ctx context.Context) (*mountedIdentity,
 		if !b.rec.mounting.CompareAndSwap(nil, flight) {
 			continue
 		}
-		id, err := b.performMount()
-		flight.id = id
-		flight.err = err
+		resetEpoch := b.rec.unboundedResetEpoch.Load()
+		id, initialState, err := b.performMount()
+		var emitState []byte
 		if err == nil && id != nil {
-			if b.rec.closed.Load() {
+			switch {
+			case b.rec.closed.Load():
 				b.unmountOrphanAsync(id)
-				flight.id = nil
-				flight.err = errors.New("tsx surface closed during mount")
-			} else {
+				id = nil
+				err = errors.New("tsx surface closed during mount")
+			case b.rec.isMountStale(id.instanceGen, resetEpoch):
+				id = nil
+				err = errors.New("tsx plugin instance stopped during mount")
+			default:
+				b.rec.initialStateRaw.Store(&initialState)
+				if len(initialState) > 0 && b.ctrl != nil {
+					b.ctrl.saveViewCache(b.rec.spec.PluginID, b.rec.spec.Generation, initStateCachePrefix+b.rec.spec.SurfaceID, initialState)
+				}
 				b.rec.identity.Store(id)
+				emitState = initialState
 			}
 		}
+		flight.id = id
+		flight.err = err
 		b.rec.mounting.CompareAndSwap(flight, nil)
 		close(flight.done)
+		// 必须在 identity 提交并唤醒单飞等待者之后再发射 mounted 事件，
+		// 避免插件侧 onEvent("mounted") 或并发 ui.publish 误读到未提交的空身份。
+		if err == nil && id != nil && len(emitState) > 0 && !b.rec.closed.Load() && b.rec.app != nil {
+			b.rec.app.Emit("mounted", map[string]any{
+				"initialState":       decodeJSONAny(emitState),
+				"instanceGeneration": id.instanceGen,
+				"mountSeq":           id.mountSeq,
+			})
+		}
 		return flight.id, flight.err
 	}
 }
 
-func (b *pluginHostBridge) performMount() (*mountedIdentity, error) {
-	var seq uint64 = 1
-	if b.host.AllocateMountSeq != nil {
-		seq = b.host.AllocateMountSeq()
+func (rec *surfaceRecord) recordStoppedGen(stoppedGen uint64) {
+	if rec == nil {
+		return
 	}
+	if stoppedGen == 0 {
+		rec.unboundedResetEpoch.Add(1)
+		return
+	}
+	for {
+		cur := rec.lastStoppedGen.Load()
+		if stoppedGen <= cur {
+			return
+		}
+		if rec.lastStoppedGen.CompareAndSwap(cur, stoppedGen) {
+			return
+		}
+	}
+}
+
+func (rec *surfaceRecord) isMountStale(instGen string, startEpoch uint64) bool {
+	if rec == nil {
+		return true
+	}
+	if rec.unboundedResetEpoch.Load() != startEpoch {
+		return true
+	}
+	if parsed, err := strconv.ParseUint(strings.TrimSpace(instGen), 10, 64); err == nil && parsed > 0 {
+		return parsed <= rec.lastStoppedGen.Load()
+	}
+	return false
+}
+
+func (b *pluginHostBridge) performMount() (*mountedIdentity, []byte, error) {
+	seq := b.rec.createdSeq
+	if seq == 0 || !b.rec.initialSeqUsed.CompareAndSwap(false, true) {
+		seq = 1
+		if b.host.AllocateMountSeq != nil {
+			if next := b.host.AllocateMountSeq(); next > 0 {
+				seq = next
+			}
+		}
+	}
+	b.rec.latestMountSeq.Store(seq)
 	instGen := b.rec.spec.Generation
+	var initialState []byte
 	if b.host.MountUI != nil {
-		mountCtx, cancel := context.WithTimeout(context.Background(), singleFlightMountTimeout)
+		parent := b.rec.lifeCtx
+		if parent == nil {
+			parent = context.Background()
+		}
+		mountCtx, cancel := context.WithTimeout(parent, singleFlightMountTimeout)
 		defer cancel()
-		_, gen, err := b.host.MountUI(mountCtx, b.rec.spec.PluginID, pluginapi.UIMountRequest{
+		rawState, gen, err := b.host.MountUI(mountCtx, b.rec.spec.PluginID, pluginapi.UIMountRequest{
 			SurfaceID: b.rec.spec.SurfaceID,
 			SlotID:    b.rec.spec.SlotID,
 			Kind:      b.rec.spec.SlotKind,
-			SessionID: b.rec.spec.SessionID,
-			Context:   b.rec.spec.InitialContext,
+			SessionID: b.rec.currentSessionID(),
+			Context:   b.rec.currentContextRaw(),
 			MountSeq:  seq,
 		})
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
+		initialState = bytes.Clone(bytes.TrimSpace(rawState))
 		if trimmed := strings.TrimSpace(gen); trimmed != "" {
 			instGen = trimmed
 		}
 	}
-	return &mountedIdentity{instanceGen: instGen, mountSeq: seq}, nil
+	return &mountedIdentity{instanceGen: instGen, mountSeq: seq}, initialState, nil
 }
 
 func (b *pluginHostBridge) unmountOrphanAsync(id *mountedIdentity) {
@@ -377,6 +525,7 @@ func (c *Controller) ResetInstance(pluginID string, stoppedGen uint64) {
 	if pid == "" {
 		return
 	}
+	c.clearViewCachePlugin(pid)
 	snap := c.liveSurfaces.Load()
 	if snap == nil {
 		return
@@ -389,6 +538,7 @@ func (c *Controller) ResetInstance(pluginID string, stoppedGen uint64) {
 		if rec == nil || rec.spec.PluginID != pid {
 			continue
 		}
+		rec.recordStoppedGen(stoppedGen)
 		cur := rec.identity.Load()
 		if cur == nil {
 			continue
@@ -396,7 +546,9 @@ func (c *Controller) ResetInstance(pluginID string, stoppedGen uint64) {
 		if stoppedStr != "" && cur.instanceGen != "" && cur.instanceGen != stoppedStr {
 			continue
 		}
-		rec.identity.CompareAndSwap(cur, nil)
+		if rec.identity.CompareAndSwap(cur, nil) {
+			rec.initialStateRaw.Store(nil)
+		}
 	}
 }
 
@@ -440,61 +592,4 @@ func (c *Controller) IsSurfaceOpen(pluginID, generation, surfaceID string) bool 
 		return false
 	}
 	return true
-}
-
-func mergeGestureArgs(args any, surfaceID, token string) (map[string]any, error) {
-	out := make(map[string]any, 4)
-	if args != nil {
-		switch m := args.(type) {
-		case map[string]any:
-			for k, v := range m {
-				out[k] = v
-			}
-		default:
-			raw, err := json.Marshal(args)
-			if err != nil {
-				return nil, fmt.Errorf("marshal gesture rpc args: %w", err)
-			}
-			trimmed := bytes.TrimSpace(raw)
-			if len(trimmed) > 0 && string(trimmed) != "null" {
-				if err := json.Unmarshal(trimmed, &out); err != nil {
-					return nil, fmt.Errorf("rpcWithGesture args must be a JSON object: %w", err)
-				}
-			}
-		}
-	}
-	out["surfaceId"] = surfaceID
-	out["gestureToken"] = token
-	return out, nil
-}
-
-func normalizeModalStyle(in ModalStyle) ModalStyle {
-	out := in
-	if out.MaxWidth > 0 {
-		out.MaxWidth = min(float32(1200), max(float32(320), out.MaxWidth))
-	} else {
-		out.MaxWidth = 0
-	}
-	if out.MaxHeight > 0 {
-		out.MaxHeight = min(float32(1000), max(float32(240), out.MaxHeight))
-	} else {
-		out.MaxHeight = 0
-	}
-	switch strings.ToLower(strings.TrimSpace(out.BackdropStyle)) {
-	case "translucent":
-		out.BackdropStyle = "translucent"
-	case "default":
-		out.BackdropStyle = "default"
-	default:
-		out.BackdropStyle = ""
-	}
-	return out
-}
-
-func normalizeLocale(raw string) string {
-	v := strings.TrimSpace(raw)
-	if v == "" {
-		return "zh-Hans"
-	}
-	return v
 }

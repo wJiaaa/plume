@@ -294,9 +294,16 @@ func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 
 	shortMsgID := view.Messages[1].Id
 	longMsgID := view.Messages[3].Id
-	shortRows, longRows, longActions := 0, 0, 0
+	shortRows, longRows, longFooters := 0, 0, 0
 	for _, it := range items {
-		if it.Kind != state.ItemReply || it.Msg == nil {
+		if it.Msg == nil {
+			continue
+		}
+		if it.Kind == state.ItemFooter && it.Msg.Id == longMsgID {
+			longFooters++
+			continue
+		}
+		if it.Kind != state.ItemReply {
 			continue
 		}
 		switch it.Msg.Id {
@@ -310,9 +317,6 @@ func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 			if it.ReplyDoc == nil {
 				t.Fatal("长历史回复应拆分为 PreparedDocument 分块")
 			}
-			if it.ShowActions {
-				longActions++
-			}
 		}
 	}
 	if shortRows != 1 {
@@ -321,8 +325,8 @@ func TestLongReplyChunkVirtualizationAndStreamingPromotion(t *testing.T) {
 	if longRows < 6 {
 		t.Fatalf("10 节长回复应拆出多个虚拟化行，实际仅 %d 行", longRows)
 	}
-	if longActions != 1 {
-		t.Fatalf("拆块长回复只应在最后一块挂操作栏，实际 showActions=%d", longActions)
+	if longFooters != 1 {
+		t.Fatalf("拆块长回复应只挂 1 个统一 ItemFooter，实际 longFooters=%d", longFooters)
 	}
 
 	// 默认停在底部：应渲染末尾第 10 节与脚注，而顶部第 1 节在视口外被虚拟列表卸载。

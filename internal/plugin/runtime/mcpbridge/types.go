@@ -26,7 +26,6 @@ type ServerConfig struct {
 	Registry          *agent.Registry
 	SessionToolFilter func() agent.SessionToolFilter
 	ToolExecutor      ToolExecutor
-	OnTurnActivity    func(pluginID, turnID string) func()
 	ServerName        string
 	ServerVersion     string
 	Instructions      string

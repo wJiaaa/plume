@@ -38,25 +38,27 @@ const EnvPluginPaths = "PLUME_PLUGIN_PATHS"
 // Runtime 封装桌面端插件宿主、能力实装网关、Agent 工具桥接与按帧 UI 合批器。
 // 生产装配默认注入跨平台独立子进程启动器与正式发行 Ed25519 公钥表，且绝不向 internal/ui/* 暴露 *pluginhost.Host。
 type Runtime struct {
-	host         *pluginhost.Host
-	capRouter    *capimpl.Router
-	capGate      *capgate.Gate
-	svcReg       *services.Registry
-	svcRouter    *services.Router
-	hostServices HostServices
-	dynamicMCP   map[string]map[string]dynamicMCPEntry
-	externalMCP  map[string]externalMCPEntry
-	cmdHub       *extproviders.CommandHub
-	mentionHub   *extproviders.MentionHub
-	agentReg     *extproviders.AgentRegistry
-	procMgr      *procstdio.Manager
-	mcpBridge    *mcpbridge.Server
-	obsHub       *capext.ObservationHub
-	alarms       *AlarmManager
-	notifs       *NotificationManager
-	dataDir      string
-	baseCtx      context.Context
-	baseCancel   context.CancelFunc
+	host               *pluginhost.Host
+	capRouter          *capimpl.Router
+	capGate            *capgate.Gate
+	svcReg             *services.Registry
+	svcRouter          *services.Router
+	hostServices       HostServices
+	dynamicMCP         map[string]map[string]dynamicMCPEntry
+	externalMCP        map[string]externalMCPEntry
+	cmdHub             *extproviders.CommandHub
+	mentionHub         *extproviders.MentionHub
+	agentReg           *extproviders.AgentRegistry
+	procMgr            *procstdio.Manager
+	termStreams        *capext.TerminalStreamManager
+	onTermStreamClosed atomic.Pointer[func(pluginID, streamID string)]
+	mcpBridge          *mcpbridge.Server
+	obsHub             *capext.ObservationHub
+	alarms             *AlarmManager
+	notifs             *NotificationManager
+	dataDir            string
+	baseCtx            context.Context
+	baseCancel         context.CancelFunc
 
 	mu                        sync.RWMutex
 	agentBridge               *agentbridge.Bridge
@@ -90,6 +92,10 @@ type Runtime struct {
 	restartQueue              []string
 	restartRunning            bool
 	needAutoStart             bool
+	serviceLifecycleWG        sync.WaitGroup
+	providerOpsQueue          []deferredProviderOpsBatch
+	providerOpsRunning        bool
+	providerOpsWG             sync.WaitGroup
 	stateSyncFn               func(ctx context.Context, pluginID string, body pluginapi.StateSyncBody) error
 	sessionOwnerFn            func(ctx context.Context, sessionID string) string
 	ownedSessCache            sync.Map // sessionID(string) -> pluginID(string)
@@ -411,11 +417,11 @@ func (rt *Runtime) SetPluginEnabled(ctx context.Context, pluginID string, enable
 	rt.toggleMu.Unlock()
 
 	rt.dispatchSyncPlan(plan)
-	if onStateChanged != nil && pid != "" {
+	if onStateChanged != nil && pid != "" && !rt.IsClosed() {
 		rt.mu.RLock()
-		latest := rt.toggleSeq[pid] == myToggleSeq
+		latest := !rt.IsClosed() && rt.toggleSeq[pid] == myToggleSeq
 		rt.mu.RUnlock()
-		if latest {
+		if latest && !rt.IsClosed() {
 			onStateChanged(pid, enabled)
 		}
 	}
@@ -451,7 +457,7 @@ func (rt *Runtime) SetErrorCallback(fn func(error)) {
 }
 
 func (rt *Runtime) reportError(op string, err error) {
-	if err == nil || errors.Is(err, context.Canceled) {
+	if err == nil || errors.Is(err, context.Canceled) || rt.IsClosed() {
 		return
 	}
 	log.Printf("plugin runtime %s error: %v", op, err)
@@ -471,37 +477,52 @@ func (rt *Runtime) RefreshAndSync(ctx context.Context) error {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	if err := rt.withHostCatalogSuppressed(true, func() error {
+	if err := rt.syncAfterHostUpdate(func() error {
 		_, err := rt.host.Refresh(ctx)
 		return err
 	}); err != nil {
 		return err
 	}
-	rt.SyncAgentTools()
 	rt.initialRefreshDone.Store(true)
 	return nil
 }
 
-// StartAsync 在主窗口就绪后于后台异步扫描外部插件目录并同步 Agent 工具注册表。
+// StartAsync 在主窗口就绪后于后台异步扫描外部插件目录并同步 Agent 工具注册表；
+// 协程纳入 serviceLifecycleWG 管理并绑定 baseCtx，确保 Close 可确定性收敛且零晚到回调。
 func (rt *Runtime) StartAsync(ctx context.Context) {
 	if rt == nil || rt.host == nil {
 		return
 	}
+	rt.mu.Lock()
+	if rt.IsClosed() {
+		rt.mu.Unlock()
+		return
+	}
+	rt.serviceLifecycleWG.Add(1)
+	rt.mu.Unlock()
 	go func() {
-		defer func() {
-			rt.initialRefreshDone.Store(true)
-			rt.notifyProvidersChanged("")
-		}()
-		if err := rt.withHostCatalogSuppressed(true, func() error {
-			_, err := rt.host.Refresh(ctx)
+		defer rt.serviceLifecycleWG.Done()
+		runCtx, runCancel := context.WithCancel(rt.workerBaseCtx())
+		defer runCancel()
+		if ctx != nil {
+			stopLink := context.AfterFunc(ctx, runCancel)
+			defer stopLink()
+		}
+		if err := rt.syncAfterHostUpdate(func() error {
+			_, err := rt.host.Refresh(runCtx)
 			return err
 		}); err != nil {
 			rt.reportError("refresh", err)
 			return
 		}
-		rt.SyncAgentTools()
-		if rt.alarms != nil {
-			rt.alarms.Start(ctx)
+		if rt.IsClosed() {
+			return
+		}
+		// 仅在首轮扫描与子系统注册完成后置位，避免 Refresh 失败或早退时过早解除默认模型保护。
+		rt.initialRefreshDone.Store(true)
+		rt.notifyProvidersChanged("")
+		if rt.alarms != nil && !rt.IsClosed() {
+			rt.alarms.Start(runCtx)
 		}
 	}()
 }
@@ -549,19 +570,26 @@ func (rt *Runtime) IsClosed() bool {
 	return rt == nil || (rt.baseCtx != nil && rt.baseCtx.Err() != nil)
 }
 
-// Close 在应用退出前有界关闭宿主与合批器，按「阻断新调度 → 停闹钟 → 停宿主并触发实例租约撤销 → 兜底清残余租约 → 关内部子系统」顺序幂等回收。
+// Close 在应用退出前有界关闭宿主与合批器，按「锁内原子取消并阻断新调度 → 停闹钟 → 停宿主并触发实例租约撤销 → 等后台协程收净 → 兜底清残余租约 → 关内部子系统」顺序幂等回收。
 func (rt *Runtime) Close(ctx context.Context) error {
 	if rt == nil || rt.host == nil {
 		return nil
 	}
+	rt.mu.Lock()
 	if rt.baseCancel != nil {
 		rt.baseCancel()
 	}
+	rt.restartQueue = nil
+	clear(rt.restartPending)
+	rt.needAutoStart = false
+	rt.providerOpsQueue = nil
+	rt.mu.Unlock()
 	if rt.alarms != nil {
 		rt.alarms.Close()
 	}
-	rt.clearServiceLifecycleQueue()
 	err := rt.host.Close(ctx)
+	rt.providerOpsWG.Wait()
+	rt.serviceLifecycleWG.Wait()
 	rt.closeAllLeases()
 	rt.closeSubsystems()
 	return err

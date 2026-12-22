@@ -312,57 +312,7 @@ func validateBriefing(in spawnSessionInput, requireSummary bool) *pluginapi.Tool
 	return nil
 }
 
-func (s *spawnService) saveAcceptedOffer(offerID string, acc acceptedOffer) {
-	id := strings.TrimSpace(offerID)
-	if id == "" {
-		return
-	}
-	s.mu.Lock()
-	if prev, exists := s.acceptedOffers[id]; !exists || prev.SessionID == acc.SessionID {
-		s.acceptedOffers[id] = acc
-	}
-	s.mu.Unlock()
-}
-
-func (s *spawnService) peekAcceptedOffer(sessionID, offerID string) (acceptedOffer, bool) {
-	sid, id := strings.TrimSpace(sessionID), strings.TrimSpace(offerID)
-	if id == "" {
-		return acceptedOffer{}, false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	acc, ok := s.acceptedOffers[id]
-	if !ok {
-		return acceptedOffer{}, false
-	}
-	if sid != "" && acc.SessionID != "" && acc.SessionID != sid {
-		return acceptedOffer{}, false
-	}
-	return acc, true
-}
-
-func (s *spawnService) consumeAcceptedOffer(sessionID, offerID string) (acceptedOffer, bool) {
-	sid, id := strings.TrimSpace(sessionID), strings.TrimSpace(offerID)
-	if id == "" {
-		return acceptedOffer{}, false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	acc, ok := s.acceptedOffers[id]
-	if !ok {
-		return acceptedOffer{}, false
-	}
-	if sid != "" && acc.SessionID != "" && acc.SessionID != sid {
-		return acceptedOffer{}, false
-	}
-	delete(s.acceptedOffers, id)
-	return acc, true
-}
-
-func (s *spawnService) hasOwnedProposalOrOffer(sessionID, pid string) bool {
-	if _, ok := s.peekAcceptedOffer(sessionID, pid); ok {
-		return true
-	}
+func (s *spawnService) hasOwnedProposal(sessionID, pid string) bool {
 	_, ok := s.lookupOwnedProposal(sessionID, pid)
 	return ok
 }
@@ -410,6 +360,11 @@ func (s *spawnService) effectiveProposalStatus(prop Proposal, currentSessionID s
 	// 来自 fork 源会话的继承态优先级严格高于 started，防止在子会话误把原会话已启动或未启动卡当成当前会话提案。
 	if prop.Status == ProposalInherited || (prop.OriginSessionID != "" && curSID != "" && prop.OriginSessionID != curSID) {
 		return ProposalInherited
+	}
+	// 两步式 offer 由独立第二步工具调用启动时，第一步卡片保持「已同意另开会话」记录态，避免对话流出现双行重复的已启动条目。
+	if prop.Initiation == InitiationOffer && prop.Status == ProposalOfferAccepted &&
+		prop.LaunchedByCallID != "" && prop.LaunchedByCallID != prop.ToolCallID {
+		return ProposalOfferAccepted
 	}
 	if prop.StartedSessionID != "" || s.startedSessionForProposal(prop.ID) != "" || s.startedSessionForProposal(prop.ToolCallID) != "" {
 		return ProposalStarted

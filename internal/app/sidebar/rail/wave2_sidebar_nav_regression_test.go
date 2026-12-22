@@ -26,7 +26,7 @@ import (
 func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 	items := []sidebarShortcutItem{
 		{ID: stateprefs.SidebarTopNavHome, Title: "主页", Locked: true},
-		{ID: state.SidebarShortcutSSH, Title: "SSH 主机"},
+		{ID: testSidebarShortcutHosts, Title: "主机监控"},
 		{ID: state.SidebarShortcutGallery, Title: "画廊"},
 		{ID: testSidebarShortcutScheduled, Title: "定时任务"},
 		{ID: state.SidebarShortcutPullRequests, Title: "拉取请求"},
@@ -49,11 +49,11 @@ func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 		}
 	}
 
-	// 真机渲染核验：240px 默认侧栏放 4 项 [主页, SSH 主机, 画廊, 定时任务]，依次点每一项（含最右 4 字「定时任务」），
+	// 真机渲染核验：240px 默认侧栏放 4 项 [主页, 主机监控, 画廊, 定时任务]，依次点每一项（含最右 4 字「定时任务」），
 	// 所有 4 项始终全部可见、绝不挤走左侧或自身且不越出侧栏右缘。
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
-	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, state.SidebarShortcutSSH, state.SidebarShortcutGallery, testSidebarShortcutScheduled})
+	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutHosts, state.SidebarShortcutGallery, testSidebarShortcutScheduled})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
@@ -74,7 +74,7 @@ func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 	tester.Advance(360 * time.Millisecond)
 	tester.Frame()
 
-	labels := []string{"主页", "SSH 主机", "画廊", "定时任务"}
+	labels := []string{"主页", "主机监控", "画廊", "定时任务"}
 	for _, clickTitle := range labels {
 		if err := tester.Click(clickTitle); err != nil {
 			t.Fatalf("点击顶部导航 %q 失败: %v", clickTitle, err)
@@ -99,24 +99,25 @@ func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 }
 
 // TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSidebarSwitch 覆盖 ISS-10 + ISS-06 + ISS-07：
-// 主页 ↔ SSH 主机自定义侧栏来回切换时，TopNav 与 Footer 句柄 100% 零重建、0px 位置抖动；关闭自定义浮层任意帧零 × 闪现。
+// 主页 ↔ 主机监控自定义侧栏来回切换时，TopNav 与 Footer 句柄 100% 零重建、0px 位置抖动；关闭自定义浮层任意帧零 × 闪现。
 func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSidebarSwitch(t *testing.T) {
 	pages := []stateplugins.RailPageSpec{
-		{ID: state.SidebarShortcutSSH, Title: "SSH 主机", Icon: icons.Server, Order: 20},
+		{ID: testSidebarShortcutHosts, Title: "主机监控", Icon: icons.Server, Order: 20},
 		{ID: testSidebarShortcutScheduled, Title: "定时任务", Icon: icons.Clock, Order: 30},
 	}
 	a := &state.App{SidebarOpen: true}
+	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, testSidebarShortcutHosts})
 	h := &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: PluginSlotsHost{
 			RailPages:          func(locales.Messages) []stateplugins.RailPageSpec { return pages },
-			HasRailPageSidebar: func(pageID string) bool { return pageID == state.SidebarShortcutSSH },
+			HasRailPageSidebar: func(pageID string) bool { return pageID == testSidebarShortcutHosts },
 			BuildRailPageSidebar: func(_ locales.Messages, req stateplugins.PageSidebarReq) {
-				if req.PageID != state.SidebarShortcutSSH {
+				if req.PageID != testSidebarShortcutHosts {
 					return
 				}
 				ui.Column().Style(s.Width(s.Fill), s.Padding(12)).Children(func() {
-					ui.Text("SSH 自定义主机侧栏").Style(s.FontSize(13), s.TextColor(theme.Peek().Ink))
+					ui.Text("自定义主机监控侧栏").Style(s.FontSize(13), s.TextColor(theme.Peek().Ink))
 				})
 			},
 		},
@@ -145,13 +146,13 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 		t.Fatalf("初始三段骨架句柄或坐标缺失：top=%v notify=%v home=%v set=%v", topHandle0.Valid(), notifyHandle0.Valid(), okH0, okS0)
 	}
 
-	// 1. 切入 SSH 主机自定义侧栏：TopNav 与 Footer 句柄必须 100% 相同（零重建）且 Y 坐标 0px 抖动！
-	if err := tester.Click("SSH 主机"); err != nil {
-		t.Fatalf("点击 SSH 主机失败: %v", err)
+	// 1. 切入主机监控自定义侧栏：TopNav 与 Footer 句柄必须 100% 相同（零重建）且 Y 坐标 0px 抖动！
+	if err := tester.Click("主机监控"); err != nil {
+		t.Fatalf("点击主机监控失败: %v", err)
 	}
 	tester.Frame()
-	if !tester.HasText("SSH 自定义主机侧栏") {
-		t.Fatalf("切到 SSH 后中部主体应渲染插件自定义侧栏，texts=%q", tester.Texts())
+	if !tester.HasText("自定义主机监控侧栏") {
+		t.Fatalf("切到主机监控后中部主体应渲染插件自定义侧栏，texts=%q", tester.Texts())
 	}
 	if a.SessionList.Shortcuts.TopNavAnchorHandle != topHandle0 {
 		t.Fatal("切入插件自定义侧栏时顶部横向导航栏被重建（违反三段式常驻骨架）")
@@ -161,10 +162,10 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 	}
 	tester.Advance(360 * time.Millisecond)
 	tester.Frame()
-	homeRectSSH, _ := tester.Find("主页")
-	settingsRectSSH, _ := tester.Find("设置")
-	if math.Abs(float64(homeRectSSH.Y-homeRect0.Y)) > 0.5 || math.Abs(float64(settingsRectSSH.Y-settingsRect0.Y)) > 0.5 {
-		t.Fatalf("切入插件侧栏后 TopNav/Footer 发生垂直抖动：homeY %v->%v settingsY %v->%v", homeRect0.Y, homeRectSSH.Y, settingsRect0.Y, settingsRectSSH.Y)
+	homeRectOps, _ := tester.Find("主页")
+	settingsRectOps, _ := tester.Find("设置")
+	if math.Abs(float64(homeRectOps.Y-homeRect0.Y)) > 0.5 || math.Abs(float64(settingsRectOps.Y-settingsRect0.Y)) > 0.5 {
+		t.Fatalf("切入插件侧栏后 TopNav/Footer 发生垂直抖动：homeY %v->%v settingsY %v->%v", homeRect0.Y, homeRectOps.Y, settingsRect0.Y, settingsRectOps.Y)
 	}
 
 	// 2. 切回主页：TopNav 与 Footer 依旧 100% 同一节点零重建，默认「新对话」与会话区无缝恢复。
@@ -181,8 +182,8 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 	}
 
 	// 3. ISS-07：打开统一自定义浮层再关闭，在关闭后 0ms/30ms/80ms/200ms 任意帧顶栏均绝不闪现任何「×」移出钮。
-	if err := tester.RightClick("SSH 主机"); err != nil {
-		t.Fatalf("右键「SSH 主机」失败: %v", err)
+	if err := tester.RightClick("主机监控"); err != nil {
+		t.Fatalf("右键「主机监控」失败: %v", err)
 	}
 	tester.Frame()
 	if err := tester.Click("自定义侧栏导航"); err != nil {
@@ -195,7 +196,7 @@ func TestSidebarThreeZonePersistentSkeletonKeepsTopNavAndFooterAliveOnPluginSide
 			tester.Advance(dt)
 		}
 		tester.Frame()
-		for _, forbidden := range []string{"从顶部导航移出 定时任务", "从顶部导航移出 SSH 主机", "从侧栏移出 插件市场"} {
+		for _, forbidden := range []string{"从顶部导航移出 定时任务", "从顶部导航移出 主机监控", "从侧栏移出 插件市场"} {
 			if _, shown := tester.Find(forbidden); shown {
 				t.Fatalf("关闭自定义后 +%v 帧意外闪现移除角标 %q", dt, forbidden)
 			}

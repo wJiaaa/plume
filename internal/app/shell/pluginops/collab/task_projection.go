@@ -2,13 +2,19 @@
 package collab
 
 import (
+	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	chattranscript "plume/internal/app/chat/transcript"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent/delivery"
+	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 )
 
 // IsSubagentCapsuleRecord 判断任务账本记录是否属于应在对话流任务胶囊展示的子智能体任务。
@@ -57,6 +63,17 @@ func (p *TaskProjection) ListTasks(parentID string) []chattranscript.TaskCapsule
 		if rec.IsProviderNative() {
 			origin = chattranscript.TaskCapsuleOriginProviderNative
 		}
+		agentName := strings.TrimSpace(rec.Agent)
+		if strings.HasPrefix(strings.ToLower(agentName), "eng-") {
+			prov := strings.TrimSpace(rec.Provider)
+			if prov != "" && !strings.HasPrefix(strings.ToLower(prov), "eng-") {
+				agentName = prov
+			} else if idx := strings.LastIndex(agentName, "-"); idx > 0 && idx+1 < len(agentName) {
+				agentName = agentName[idx+1:]
+			} else {
+				agentName = "subagent"
+			}
+		}
 		out = append(out, chattranscript.TaskCapsuleItem{
 			ID:              rec.ID,
 			ParentID:        rec.ParentSessionID,
@@ -64,7 +81,7 @@ func (p *TaskProjection) ListTasks(parentID string) []chattranscript.TaskCapsule
 			ToolCallID:      rec.ToolCallID,
 			Origin:          origin,
 			Provider:        rec.Provider,
-			Agent:           rec.Agent,
+			Agent:           agentName,
 			Description:     rec.Description,
 			State:           chattranscript.TaskCapsuleState(rec.State),
 			Error:           rec.Error,
@@ -139,5 +156,85 @@ func (h *Host) SetSelectedSubagentTaskID(parentID, taskID string) {
 		} else if h.app != nil {
 			h.app.Signals.Notify(kit.DomainChat)
 		}
+	}
+}
+
+// attachNativeSubagentRefresh 订阅 TaskLedger，在存在外部引擎原生子任务（provider_native）更新时
+// 以无锁合并方式通知运行中的 plume.subagents 刷新已挂载的右侧面板与内联任务卡，避免高频 delta 产生 RPC 风暴。
+func (h *Host) attachNativeSubagentRefresh(rt *state.Runtime) func() {
+	if h == nil || rt == nil || rt.Collab == nil || rt.Collab.Tasks() == nil {
+		return func() {}
+	}
+	ledger := rt.Collab.Tasks()
+	var (
+		dirtyParents sync.Map // parentSessionID(string) -> struct{}
+		pumping      atomic.Bool
+		stopped      atomic.Bool
+	)
+	var schedulePump func()
+	schedulePump = func() {
+		if stopped.Load() || !pumping.CompareAndSwap(false, true) {
+			return
+		}
+		h.spawnOp(5*time.Second, func(ctx context.Context, _ *state.Runtime) {
+			for !stopped.Load() {
+				var batch []string
+				dirtyParents.Range(func(k, _ any) bool {
+					if pid, ok := k.(string); ok {
+						dirtyParents.Delete(k)
+						batch = append(batch, pid)
+					}
+					return true
+				})
+				for _, pid := range batch {
+					if stopped.Load() || ctx.Err() != nil {
+						break
+					}
+					h.InvokeRunningPluginUIRPC(ctx, collabsubagents.PluginID, collabsubagents.PanelSlotID, pid, "slot.invoke", map[string]any{
+						"slotId":    collabsubagents.PanelSlotID,
+						"slotKind":  string(pluginapi.UISlotPanel),
+						"actionId":  "refresh_session",
+						"sessionId": pid,
+						"payload":   map[string]any{"parentSessionId": pid},
+					})
+				}
+				pumping.Store(false)
+				// 释放 pumping 标志后再复核一次脏集，防止写入与退出之间的竞态丢通知。
+				hasMore := false
+				dirtyParents.Range(func(_, _ any) bool {
+					hasMore = true
+					return false
+				})
+				if !hasMore || stopped.Load() || ctx.Err() != nil {
+					return
+				}
+				if !pumping.CompareAndSwap(false, true) {
+					return
+				}
+			}
+			pumping.Store(false)
+		})
+	}
+	unsub := ledger.Subscribe(func(parentID string) {
+		pid := strings.TrimSpace(parentID)
+		if pid == "" || stopped.Load() || !h.isPluginEnabled(collabsubagents.PluginID) {
+			return
+		}
+		hasNative := false
+		for _, rec := range ledger.ListForParent(pid) {
+			if rec.IsProviderNative() {
+				hasNative = true
+				break
+			}
+		}
+		if !hasNative {
+			return
+		}
+		dirtyParents.Store(pid, struct{}{})
+		schedulePump()
+	})
+	return func() {
+		stopped.Store(true)
+		unsub()
 	}
 }

@@ -216,7 +216,7 @@ func (st *State) renderKeyedNode(nKey string, ms *mountedSurface, initNode uisch
 	case uischema.NodeStack:
 		st.renderStackNodeReactive(nKey, ms, nodeFn, mode)
 	case uischema.NodeProgress:
-		renderProgressNodeReactive(nKey, nodeFn, mode.popover)
+		st.renderProgressNodeReactive(nKey, nodeFn, mode.popover)
 	case uischema.NodeCallout:
 		st.renderCalloutNodeReactive(nKey, ms, nodeFn, mode)
 	case uischema.NodeDivider:
@@ -258,6 +258,7 @@ func (st *State) renderRichNodeReactive(nKey string, ms *mountedSurface, initNod
 		Disabled: func() bool {
 			return ms != nil && ms.surf().Document.Disabled
 		},
+		Text: st.text,
 	}
 	widgets.Render(nKey, initNode, nodeFn, host)
 }
@@ -360,7 +361,7 @@ func (st *State) renderStackNodeReactive(key string, ms *mountedSurface, nodeFn 
 	})
 }
 
-func renderProgressNodeReactive(key string, nodeFn func() uischema.Node, inlineCaption bool) {
+func (st *State) renderProgressNodeReactive(key string, nodeFn func() uischema.Node, inlineCaption bool) {
 	r := theme.Reader()
 	col := ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space4))
 	if !inlineCaption {
@@ -374,7 +375,7 @@ func renderProgressNodeReactive(key string, nodeFn func() uischema.Node, inlineC
 			ui.Text(func() string {
 				n := nodeFn()
 				if n.Indeterminate {
-					return "进行中"
+					return st.text(TextInProgress, "")
 				}
 				return fmt.Sprintf("%d%%", int(progressRatioClamped(n)*100+0.5))
 			}).Style(

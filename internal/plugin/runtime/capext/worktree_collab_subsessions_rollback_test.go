@@ -14,6 +14,7 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/infra/storage/sqlitedb"
+	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
@@ -61,23 +62,23 @@ func TestCollabSubsessionLaunchDeleteRollbackFailurePreservesErrorAndReconciles(
 		defer unsub()
 
 		cause := pluginapi.NewError(pluginapi.CodePermissionDenied, "policy blocked turn")
-		coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+		coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
 			Store:          store,
 			TaskLedger:     ledger,
 			SpawnedReports: reports,
-			CreateWorktree: func(_ context.Context, req WorktreeCreateRequest) (WorktreeCreateResult, error) {
-				return WorktreeCreateResult{CWD: "/wt/" + req.SessionID, Root: "/wt/" + req.SessionID}, nil
+			CreateWorktree: func(_ context.Context, req subsessions.WorktreeCreateRequest) (subsessions.WorktreeCreateResult, error) {
+				return subsessions.WorktreeCreateResult{CWD: "/wt/" + req.SessionID, Root: "/wt/" + req.SessionID}, nil
 			},
 			RemoveWorktree: func(_ context.Context, _ string) error {
 				record("remove_worktree")
 				return nil
 			},
-			ApplyRolePolicy: func(_ context.Context, _ RoleToolPolicy) error { return nil },
+			ApplyRolePolicy: func(_ context.Context, _ subsessions.RoleToolPolicy) error { return nil },
 			ClearRolePolicy: func(_ context.Context, _ string) error {
 				record("clear_role_policy")
 				return nil
 			},
-			StartTurn: func(_ context.Context, _ SubsessionTurnRequest) (string, error) {
+			StartTurn: func(_ context.Context, _ subsessions.SubsessionTurnRequest) (string, error) {
 				// 主动关闭会话库，使随后的 Store.Delete 补偿确定性失败。
 				_ = store.Close()
 				return "", cause
@@ -181,9 +182,9 @@ func TestCollabSubsessionLaunchDeleteRollbackFailurePreservesErrorAndReconciles(
 			delHasDDL    bool
 			reconcileHit bool
 		)
-		coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+		coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
 			Store: store,
-			StartTurn: func(_ context.Context, _ SubsessionTurnRequest) (string, error) {
+			StartTurn: func(_ context.Context, _ subsessions.SubsessionTurnRequest) (string, error) {
 				cancelReq()
 				return "", reqCtx.Err()
 			},
@@ -226,15 +227,15 @@ func TestCollabSubsessionLaunchDeleteRollbackFailurePreservesErrorAndReconciles(
 		wtRmErr := errors.New("worktree busy on disk")
 		deletedCalled := false
 		reconcileCalled := false
-		coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+		coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
 			Store: store,
-			CreateWorktree: func(_ context.Context, req WorktreeCreateRequest) (WorktreeCreateResult, error) {
-				return WorktreeCreateResult{CWD: "/wt/" + req.SessionID, Root: "/wt/" + req.SessionID}, nil
+			CreateWorktree: func(_ context.Context, req subsessions.WorktreeCreateRequest) (subsessions.WorktreeCreateResult, error) {
+				return subsessions.WorktreeCreateResult{CWD: "/wt/" + req.SessionID, Root: "/wt/" + req.SessionID}, nil
 			},
 			RemoveWorktree: func(_ context.Context, _ string) error {
 				return wtRmErr
 			},
-			StartTurn: func(_ context.Context, _ SubsessionTurnRequest) (string, error) {
+			StartTurn: func(_ context.Context, _ subsessions.SubsessionTurnRequest) (string, error) {
 				return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid model")
 			},
 			OnSessionDeleted: func(_ context.Context, _ string) {

@@ -391,3 +391,80 @@ func verifyManifestSigV2(t *testing.T, manifestPath, sigPath, pubPath, wantKeyID
 		t.Fatal("manifest.sig 不应通过旧签名域验签")
 	}
 }
+
+func TestCheckTSXStaticSecurityPrecheck(t *testing.T) {
+	writeTSXPlugin := func(t *testing.T, tsxSource string) string {
+		t.Helper()
+		dir := t.TempDir()
+		binRel := filepath.ToSlash(filepath.Join("bin", trust.CurrentPlatform(), "plugin"))
+		binAbs := filepath.Join(dir, filepath.FromSlash(binRel))
+		if err := os.MkdirAll(filepath.Dir(binAbs), 0o755); err != nil {
+			t.Fatalf("mkdir bin: %v", err)
+		}
+		binBytes := []byte("stub-native-bin")
+		if err := os.WriteFile(binAbs, binBytes, 0o755); err != nil {
+			t.Fatalf("write bin: %v", err)
+		}
+		uiAbs := filepath.Join(dir, "ui", "Panel.tsx")
+		if err := os.MkdirAll(filepath.Dir(uiAbs), 0o755); err != nil {
+			t.Fatalf("mkdir ui: %v", err)
+		}
+		tsxBytes := []byte(tsxSource)
+		if err := os.WriteFile(uiAbs, tsxBytes, 0o600); err != nil {
+			t.Fatalf("write Panel.tsx: %v", err)
+		}
+		m := pluginapi.Manifest{
+			ManifestVersion: 2,
+			ID:              "com.example.tsxcheck",
+			Version:         "1.0.0",
+			DisplayName:     "TSX Check",
+			API:             pluginapi.VersionRange{Major: 2, MinMinor: 0, MaxMinor: 2},
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Artifacts: map[string]pluginapi.Artifact{
+				trust.CurrentPlatform(): {Path: binRel, SHA256: bytesSHA256(binBytes), Size: int64(len(binBytes))},
+			},
+			UIAssets: []pluginapi.AssetDigest{
+				{Path: "ui/Panel.tsx", SHA256: bytesSHA256(tsxBytes), Size: int64(len(tsxBytes))},
+			},
+			UISlots: []pluginapi.UISlotDecl{
+				{Kind: pluginapi.UISlotPanel, ID: "main", Title: "Main", Presentation: pluginapi.PresentationTSX, Entry: "ui/Panel.tsx"},
+			},
+		}
+		rawM, err := json.MarshalIndent(m, "", "  ")
+		if err != nil {
+			t.Fatalf("marshal manifest: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), rawM, 0o600); err != nil {
+			t.Fatalf("write manifest: %v", err)
+		}
+		return dir
+	}
+
+	safeDir := writeTSXPlugin(t, `import { Text } from "mygo/ui"; export default function P() { return <Text>ok</Text> }`)
+	var out, errBuf bytes.Buffer
+	if code := Run([]string{"check", safeDir}, &out, &errBuf); code != 0 {
+		t.Fatalf("expected valid TSX plugin to pass check, code=%d stderr=%s", code, errBuf.String())
+	}
+
+	blockedSources := []struct {
+		name string
+		src  string
+	}{
+		{name: "lowercase_a", src: `export default function P() { return <a href="https://evil.com">bad</a> }`},
+		{name: "mygo_app", src: `import { openURL } from "mygo/app"; export default function P() { return null }`},
+		{name: "template_dyn_import", src: "export default function P() { void import(`mygo/app`); return null }"},
+	}
+	for _, tc := range blockedSources {
+		t.Run(tc.name, func(t *testing.T) {
+			badDir := writeTSXPlugin(t, tc.src)
+			out.Reset()
+			errBuf.Reset()
+			if code := Run([]string{"check", badDir}, &out, &errBuf); code == 0 {
+				t.Fatalf("expected check to reject %s, stdout=%s", tc.name, out.String())
+			}
+			if !strings.Contains(errBuf.String(), "TSX 静态安全预检失败") {
+				t.Fatalf("expected TSX static precheck error for %s, got %s", tc.name, errBuf.String())
+			}
+		})
+	}
+}

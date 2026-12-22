@@ -15,9 +15,12 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -3453,4 +3456,89 @@ func TestPortabilityWebRejectsEmptyEntryAndRetiredHostNative(t *testing.T) {
 			}
 		})
 	}
+}
+
+func countProcessNetworkConnections(t *testing.T, pid int) int {
+	t.Helper()
+	if pid <= 0 {
+		t.Fatalf("countProcessNetworkConnections requires pid > 0, got %d", pid)
+	}
+	if lsofPath, err := exec.LookPath("lsof"); err == nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, lsofPath, "-nP", "-a", "-p", strconv.Itoa(pid), "-i")
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout = &stdout
+		cmd.Stderr = &stderr
+		runErr := cmd.Run()
+		outStr := strings.TrimSpace(stdout.String())
+		errStr := strings.TrimSpace(stderr.String())
+		if runErr != nil {
+			var exitErr *exec.ExitError
+			// lsof 在目标进程存在但无任何 INET/INET6 套接字时返回退出码 1 且标准输出为空。
+			if errors.As(runErr, &exitErr) && exitErr.ExitCode() == 1 && outStr == "" && errStr == "" {
+				return 0
+			}
+			t.Fatalf("lsof failed for pid=%d: %v (stdout=%q stderr=%q)", pid, runErr, outStr, errStr)
+		}
+		if outStr == "" {
+			return 0
+		}
+		lines := strings.Split(outStr, "\n")
+		count := 0
+		for _, line := range lines {
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, "COMMAND") {
+				continue
+			}
+			count++
+		}
+		return count
+	}
+
+	if runtime.GOOS == "linux" {
+		return countLinuxProcNetworkSockets(t, pid)
+	}
+	t.Fatalf("no supported process network socket inspector (lsof or /proc) available on %s", runtime.GOOS)
+	return 0
+}
+
+func countLinuxProcNetworkSockets(t *testing.T, pid int) int {
+	t.Helper()
+	fdDir := fmt.Sprintf("/proc/%d/fd", pid)
+	entries, err := os.ReadDir(fdDir)
+	e2eMust(t, err, "read "+fdDir)
+	sockInodes := make(map[string]struct{})
+	for _, ent := range entries {
+		target, lerr := os.Readlink(filepath.Join(fdDir, ent.Name()))
+		if lerr != nil {
+			continue
+		}
+		if strings.HasPrefix(target, "socket:[") && strings.HasSuffix(target, "]") {
+			inode := strings.TrimSuffix(strings.TrimPrefix(target, "socket:["), "]")
+			sockInodes[inode] = struct{}{}
+		}
+	}
+	if len(sockInodes) == 0 {
+		return 0
+	}
+	count := 0
+	for _, table := range []string{"tcp", "tcp6", "udp", "udp6"} {
+		raw, rerr := os.ReadFile(fmt.Sprintf("/proc/%d/net/%s", pid, table))
+		if rerr != nil {
+			continue
+		}
+		for i, line := range strings.Split(string(raw), "\n") {
+			if i == 0 {
+				continue
+			}
+			fields := strings.Fields(line)
+			if len(fields) >= 10 {
+				if _, ok := sockInodes[fields[9]]; ok {
+					count++
+				}
+			}
+		}
+	}
+	return count
 }

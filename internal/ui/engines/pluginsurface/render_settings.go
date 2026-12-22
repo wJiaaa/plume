@@ -372,15 +372,26 @@ func (st *State) renderSettingsCalloutReactive(key string, ms *mountedSurface, n
 			})
 			st.buildNodesReactive(key, ms, func() []uischema.Node { return nodeFn().Children }, nodeRenderMode{})
 		})
-		cmdMemo := ui.NewMemo(func() string { return extractInlineCommand(nodeFn().Text) })
-		ui.DynamicOn(cmdMemo.Get, func(cmd string) {
+		cmdMemo := ui.NewMemo(func() [3]string {
+			cmd := extractInlineCommand(nodeFn().Text)
 			if cmd == "" {
+				return [3]string{}
+			}
+			return [3]string{
+				cmd,
+				st.text(TextCopyCommand, ""),
+				st.text(TextCopyCommandTooltip, cmd),
+			}
+		})
+		ui.DynamicOn(cmdMemo.Get, func(info [3]string) {
+			if info[0] == "" {
 				return
 			}
+			cmd := info[0]
 			copyBtn, _ := action.CopyButton(action.CopySpec{
 				Key:     key + "-copy",
-				Label:   "复制命令",
-				Tooltip: "复制 " + cmd,
+				Label:   info[1],
+				Tooltip: info[2],
 				Text:    func() string { return cmd },
 				Size:    theme.HeightSM,
 			})
@@ -461,7 +472,7 @@ func (st *State) renderSettingsGroupBodyReactive(
 				settingsDivider(r)
 			})
 			if initItem.isProgressGp {
-				renderSettingsProgressGridReactive(gKey+"-"+ik, func() []uischema.Node {
+				st.renderSettingsProgressGridReactive(gKey+"-"+ik, func() []uischema.Node {
 					if cur, found := findSettingsBodyItem(itemsMemo.Get(), ik); found {
 						return cur.progressRun
 					}
@@ -490,15 +501,23 @@ func (st *State) renderSettingsModelDirectoryReactive(
 	ui.Row().Key(stableKey+"-msearch-bar").Style(
 		s.Width(s.Fill), s.Padding(theme.Space10, theme.Space16), s.Align(s.Center), s.Gap(theme.Space8),
 	).Children(func() {
-		form.SearchBox(form.SearchBoxSpec{
-			BoxKey:      stableKey + "-msearch-box",
-			InputKey:    stableKey + "-msearch-in",
-			ClearKey:    stableKey + "-msearch-clr",
-			Query:       uiSt.modelQuery,
-			Label:       "筛选模型",
-			Placeholder: "筛选模型名称或 ID…",
-			ClearLabel:  func() string { return "清除筛选" },
-			Height:      theme.HeightMD,
+		searchTextMemo := ui.NewMemo(func() [2]string {
+			return [2]string{
+				st.text(TextFilterModelsLabel, ""),
+				st.text(TextFilterModelsPlaceholder, ""),
+			}
+		})
+		ui.DynamicOn(searchTextMemo.Get, func(lbl [2]string) {
+			form.SearchBox(form.SearchBoxSpec{
+				BoxKey:      stableKey + "-msearch-box",
+				InputKey:    stableKey + "-msearch-in",
+				ClearKey:    stableKey + "-msearch-clr",
+				Query:       uiSt.modelQuery,
+				Label:       lbl[0],
+				Placeholder: lbl[1],
+				ClearLabel:  func() string { return st.text(TextClearFilter, "") },
+				Height:      theme.HeightMD,
+			})
 		})
 		ui.Text(func() string {
 			nodes := nodesFn()
@@ -552,11 +571,11 @@ func (st *State) renderSettingsModelDirectoryReactive(
 		ui.Column().Key(gKey+"-mempty").Style(
 			s.Width(s.Fill), s.Padding(theme.Space20, theme.Space16), s.Align(s.Center), s.Gap(theme.Space8),
 		).Children(func() {
-			ui.Text("未找到匹配的模型").Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorInkFaint)))
+			ui.Text(func() string { return st.text(TextNoMatchingModels, "") }).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorInkFaint)))
 			ui.Show(func() bool { return uiSt.modelQuery.Get() != "" }, func() {
 				action.Button(action.ButtonSpec{
 					Key:     gKey + "-mclear",
-					Label:   func() string { return "清除筛选" },
+					Label:   func() string { return st.text(TextClearFilter, "") },
 					Tone:    action.ToneGhost,
 					Size:    action.SizeSM,
 					OnClick: func() { uiSt.modelQuery.Set("") },
@@ -566,7 +585,7 @@ func (st *State) renderSettingsModelDirectoryReactive(
 	})
 }
 
-func renderSettingsProgressGridReactive(key string, itemsFn func() []uischema.Node) {
+func (st *State) renderSettingsProgressGridReactive(key string, itemsFn func() []uischema.Node) {
 	r := theme.Reader()
 	ui.Row().Key(key).Style(
 		s.Width(s.Fill), s.Wrap(true), s.Padding(theme.Space12, theme.Space16), s.GapX(theme.Space16), s.GapY(theme.Space12),
@@ -582,7 +601,7 @@ func renderSettingsProgressGridReactive(key string, itemsFn func() []uischema.No
 					ui.Text(func() string {
 						n := nodeFn()
 						if n.Indeterminate {
-							return "进行中"
+							return st.text(TextInProgress, "")
 						}
 						return fmt.Sprintf("%d%%", int(progressRatio(n)*100+0.5))
 					}).Style(

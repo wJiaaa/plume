@@ -23,12 +23,12 @@ func TestResolvePluginUIRequestOwnershipAndRestrictedGuard(t *testing.T) {
 		DataDir: dataDir,
 		Sessions: []session.Summary{
 			{ID: "s-bots", Owner: "dev.example.bots", Restricted: true},
-			{ID: "s-ssh", Owner: "plume.ssh"},
+			{ID: "s-ops", Owner: "plume.ops"},
 		},
 	}
 	app.AgentRuntime.Approvals = []*state.PendingApproval{
 		{Kind: statewf.RequestKindApproval, Req: agent.ApprovalRequest{ID: "req-bots", SessionID: "s-bots"}},
-		{Kind: statewf.RequestKindApproval, Req: agent.ApprovalRequest{ID: "req-ssh", SessionID: "s-ssh"}},
+		{Kind: statewf.RequestKindApproval, Req: agent.ApprovalRequest{ID: "req-ops", SessionID: "s-ops"}},
 	}
 	steward := NewSteward(StewardDeps{
 		App:             app,
@@ -41,17 +41,17 @@ func TestResolvePluginUIRequestOwnershipAndRestrictedGuard(t *testing.T) {
 		t.Fatalf("restricted session approval must reject bridge resolution, got %v", err)
 	}
 	// 2. 跨插件 surface 前缀伪造与空槽位后缀拒绝。
-	if _, err := steward.ResolvePluginUIRequest(ctx, "dev.evil", "ext:plume.ssh:card", "req-ssh", "decline", nil); !errors.Is(err, os.ErrPermission) {
+	if _, err := steward.ResolvePluginUIRequest(ctx, "dev.evil", "ext:plume.ops:card", "req-ops", "decline", nil); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("mismatched surface prefix must be rejected, got %v", err)
 	}
-	if _, err := steward.ResolvePluginUIRequest(ctx, "plume.ssh", "ext:plume.ssh:", "req-ssh", "decline", nil); !errors.Is(err, os.ErrPermission) {
+	if _, err := steward.ResolvePluginUIRequest(ctx, "plume.ops", "ext:plume.ops:", "req-ops", "decline", nil); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("empty surface slot suffix must be rejected, got %v", err)
 	}
-	// 3. 跨插件裁决 plume.ssh 会话拒绝；plume.ssh 自身表面允许 decline。
-	if _, err := steward.ResolvePluginUIRequest(ctx, "plume.other", "ext:plume.other:card", "req-ssh", "decline", nil); !errors.Is(err, os.ErrPermission) {
+	// 3. 跨插件裁决 plume.ops 会话拒绝；plume.ops 自身表面允许 decline。
+	if _, err := steward.ResolvePluginUIRequest(ctx, "plume.other", "ext:plume.other:card", "req-ops", "decline", nil); !errors.Is(err, os.ErrPermission) {
 		t.Fatalf("cross-plugin approval resolution must be rejected, got %v", err)
 	}
-	if _, err := steward.ResolvePluginUIRequest(ctx, "plume.ssh", "ext:plume.ssh:card", "req-ssh", "decline", nil); err != nil {
+	if _, err := steward.ResolvePluginUIRequest(ctx, "plume.ops", "ext:plume.ops:card", "req-ops", "decline", nil); err != nil {
 		t.Fatalf("owning builtin plugin decline should succeed, got %v", err)
 	}
 }

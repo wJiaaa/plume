@@ -6,7 +6,7 @@
    以 `PLUME_E2E_HIDDEN=1` + 临时隔离 `PLUME_MYGO_HOME` + `MYGO_AUTOMATION` Unix Socket 进程内驱动，
    严禁抢占鼠标焦点、窗口置顶、系统截屏或读取用户真实 `~/.plume-mygo`；
 2. 仅使用合成数据：全部会话、费用账本、Git 仓库、双隔离来源 HTTP 服务、PR Mock、本地 OpenAI 兼容
-   Mock LLM、隔离 SSH TCP 测试端点与渐变 PNG 图片均在隔离临时目录内动态生成；
+   Mock LLM 与渐变 PNG 图片均在隔离临时目录内动态生成；
 3. 不自造模拟驱动：驱动真实构建的 `-tags=e2e` Plume 二进制，经 `tree` / `act` / `input` /
    `wheel` / `idle` / `capture`（含 PNG 非纯黑非纯白与像素方差核验）及服务端访问审计闭环留证。
 
@@ -75,8 +75,6 @@ BUILTIN_VIEW_CATALOG: list[dict[str, Any]] = [
     {"id": "V16", "plugin_id": "plume.pull-requests", "slot": "native_settings", "slot_id": "settings", "web_slot": False},
     {"id": "V17", "plugin_id": "plume.image", "slot": "page", "slot_id": "gallery", "web_slot": False},
     {"id": "V18", "plugin_id": "plume.image", "slot": "tool_card", "slot_id": "image-card", "web_slot": False},
-    {"id": "V19", "plugin_id": "plume.ssh", "slot": "page", "slot_id": "ssh", "web_slot": False},
-    {"id": "V20", "plugin_id": "plume.ssh", "slot": "page_sidebar", "slot_id": "ssh-hosts", "web_slot": False},
     {"id": "V21", "plugin_id": "plume.preview", "slot": "tool_card", "slot_id": "preview-card", "web_slot": True},
     {"id": "V22", "plugin_id": "plume.preview", "slot": "panel", "slot_id": "preview-panel", "web_slot": True},
     {"id": "V23", "plugin_id": "plume.browser", "slot": "panel", "slot_id": "browser-panel", "web_slot": True},
@@ -214,7 +212,7 @@ def verify_png(path: Path) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# 2. 本地隔离测试服务（双来源 HTTP + PR Mock + OpenAI Mock LLM + SSH TCP）
+# 2. 本地隔离测试服务（双来源 HTTP + PR Mock + OpenAI Mock LLM）
 # ---------------------------------------------------------------------------
 
 
@@ -255,22 +253,18 @@ class _ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 
 class IsolatedTestServices:
-    """管理全部本地环回隔离测试服务（Origin A/B、PR Mock、Mock LLM、SSH TCP 监听）。"""
+    """管理全部本地环回隔离测试服务（Origin A/B、PR Mock、Mock LLM）。"""
 
     def __init__(self, audit: ServerAuditLog) -> None:
         self.audit = audit
         self._servers: list[Any] = []
         self._threads: list[threading.Thread] = []
-        self._ssh_sock: Optional[socket.socket] = None
-        self._ssh_stop = threading.Event()
 
         self.origin_a_port: int = 0
         self.origin_b_port: int = 0
         self.origin_c_port: int = 0
         self.pr_mock_port: int = 0
         self.llm_mock_port: int = 0
-        self.ssh_mock_port: int = 0
-        self.ssh_closed_port: int = 0
 
     @property
     def origin_a(self) -> str:
@@ -300,17 +294,8 @@ class IsolatedTestServices:
         self.origin_a_port = self._start_origin_a()
         self.pr_mock_port = self._start_pr_mock()
         self.llm_mock_port = self._start_llm_mock()
-        self.ssh_mock_port = self._start_ssh_mock()
-        self.ssh_closed_port = self._reserve_closed_port()
 
     def stop(self) -> None:
-        self._ssh_stop.set()
-        if self._ssh_sock is not None:
-            try:
-                self._ssh_sock.close()
-            except OSError:
-                pass
-            self._ssh_sock = None
         for srv in self._servers:
             try:
                 srv.shutdown()
@@ -771,49 +756,6 @@ class IsolatedTestServices:
 
         return self._start_http(MockLLMHandler)
 
-    def _start_ssh_mock(self) -> int:
-        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        srv.bind(("127.0.0.1", 0))
-        srv.listen(8)
-        srv.settimeout(0.25)
-        port = int(srv.getsockname()[1])
-        self._ssh_sock = srv
-
-        def _loop() -> None:
-            while not self._ssh_stop.is_set():
-                try:
-                    conn, addr = srv.accept()
-                except socket.timeout:
-                    continue
-                except OSError:
-                    break
-                self.audit.record("ssh_mock", "TCP_CONNECT", f"127.0.0.1:{port}", peer=str(addr))
-                try:
-                    conn.settimeout(1.0)
-                    conn.sendall(b"SSH-2.0-PlumeE2EMock\r\n")
-                    _ = conn.recv(256)
-                except OSError:
-                    pass
-                finally:
-                    try:
-                        conn.close()
-                    except OSError:
-                        pass
-
-        t = threading.Thread(target=_loop, daemon=True)
-        t.start()
-        self._threads.append(t)
-        return port
-
-    @staticmethod
-    def _reserve_closed_port() -> int:
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.bind(("127.0.0.1", 0))
-        port = int(s.getsockname()[1])
-        s.close()
-        return port
-
 
 # ---------------------------------------------------------------------------
 # 3. 合成数据夹具（临时 Git 仓库 + SQLite v6 + 插件存储 + 媒体/预览）
@@ -952,7 +894,7 @@ def seed_isolated_environment(
     now_ms = int(time.time() * 1000)
 
     # 2. 写基础偏好、项目列表与本地无密钥 Mock LLM Provider。
-    # 刻意不覆写 sidebarTopNav / sidebarShortcuts，直接验收全新出厂默认侧栏呈现 pull-requests / ssh / gallery。
+    # 刻意不覆写 sidebarTopNav / sidebarShortcuts，直接验收全新出厂默认侧栏呈现 pull-requests / gallery。
     prefs = {
         "onboardingCompleted": True,
         "theme": "light",
@@ -2003,7 +1945,7 @@ class UIHelper:
 
         btn = _find_rail()
         if btn is None:
-            # 若当前处于带专属 page_sidebar 的独立页（如 SSH / PR），先回到主页恢复快捷列表再查找入口。
+            # 若当前处于带专属 page_sidebar 的独立页（如 PR / 拍档），先回到主页恢复快捷列表再查找入口。
             home_btn = self.find(keys=("topnav-home-btn",)) or self.find(labels=("主页", "Home"))
             if home_btn is not None:
                 self.click(home_btn)
@@ -2952,143 +2894,6 @@ def run_views_suite(
         }
 
     record_view("V18", "image tool card render", v18_pos, "image tool card structured error display", v18_neg)
-
-    # --- V20 & V19: ops/ssh page_sidebar & page ---
-    def v20_pos() -> dict[str, Any]:
-        ui_h.open_rail_page(("SSH", "终端", "服务器"), slot_key_contains="plume.ssh")
-        hosts_list = ui_h.wait_for(
-            "V20 ssh host sidebar controls",
-            6.0,
-            lambda: ui_h.find(keys=("ssh-hosts-scroll", "ssh-add-host-btn")),
-        )
-        # 确认主机树仅出现单列（防止双侧栏回归）。
-        list_nodes = ui_h.find_all(keys=("ssh-hosts-scroll",))
-        if len(list_nodes) != 1:
-            raise AssertionError(f"V20 expected exactly 1 ssh-hosts-scroll column, got {len(list_nodes)}")
-        add_btn = ui_h.wait_for("V20 ssh-add-host-btn", 5.0, lambda: ui_h.find(keys=("ssh-add-host-btn",)))
-        ui_h.click(add_btn)
-        ui_h.tick_animation(0.25)
-        ui_h.wait_for(
-            "V20 ssh host form dialog",
-            5.0,
-            lambda: ui_h.find(key_contains=("ssh-host-save",)),
-        )
-        # 严格按 role="textField" + 精确 key 填写全部 5 个字段（防止命中外层 -box 容器导致密码未填入）。
-        field_values = (
-            ("ssh-f-name", "E2E Mock SSH"),
-            ("ssh-f-addr", "127.0.0.1"),
-            ("ssh-f-port", str(services.ssh_mock_port)),
-            ("ssh-f-user", "e2e"),
-            ("ssh-f-pwd", "e2e-synthetic-pass"),
-        )
-        for key_sub, val in field_values:
-            field = ui_h.wait_for(
-                f"V20 SSH field {key_sub}",
-                5.0,
-                lambda ks=key_sub: next(
-                    (
-                        n
-                        for n in ui_h.nodes()
-                        if str(n.get("role") or "") == "textField"
-                        and str(n.get("key") or "").endswith(ks)
-                    ),
-                    None,
-                )
-                or ui_h.find(role="textField", key_contains=(ks,)),
-            )
-            ui_h.set_text(field, val)
-        save_btn = ui_h.wait_for("V20 ssh-host-save button", 5.0, lambda: ui_h.find(key_contains=("ssh-host-save",)))
-        ui_h.click(save_btn)
-        ui_h.tick_animation(0.35)
-        ui_h.wait_for(
-            "V20 ssh host form closed after save",
-            6.0,
-            lambda: ui_h.find(key_contains=("ssh-host-save",)) is None,
-        )
-        saved_row = ui_h.wait_for(
-            "V20 saved ssh host row visible",
-            6.0,
-            lambda: ui_h.find(key_contains=("ssh-host-row-",), contains=("E2E Mock SSH",))
-            or ui_h.find(key_contains=("ssh-host-row-",)),
-        )
-        return {
-            "sidebar_mounted": hosts_list is not None,
-            "single_host_column": True,
-            "host_saved": saved_row is not None,
-            "saved_row_key": saved_row.get("key"),
-        }
-
-    def v20_neg() -> dict[str, Any]:
-        add_btn = ui_h.wait_for("V20 ssh-add-host-btn (neg)", 5.0, lambda: ui_h.find(keys=("ssh-add-host-btn",)))
-        ui_h.click(add_btn)
-        ui_h.tick_animation(0.25)
-        save_btn = ui_h.wait_for("V20 ssh empty form save btn", 5.0, lambda: ui_h.find(key_contains=("ssh-host-save",)))
-        ui_h.click(save_btn)
-        ui_h.tick_animation(0.25)
-        # 空表单提交必须被拦截：弹窗保持打开且出现表单校验错误。
-        if ui_h.find(key_contains=("ssh-host-save",)) is None:
-            raise AssertionError("V20 empty SSH host form closed instead of rejecting invalid submit")
-        cancel_btn = ui_h.wait_for(
-            "V20 ssh host form cancel btn",
-            5.0,
-            lambda: ui_h.find(key_contains=("ssh-host-cancel",)) or ui_h.find(labels=("取消", "Cancel")),
-        )
-        ui_h.click(cancel_btn)
-        ui_h.tick_animation(0.30)
-        ui_h.wait_for(
-            "V20 ssh host form closed after cancel",
-            5.0,
-            lambda: ui_h.find(key_contains=("ssh-host-save",)) is None,
-        )
-        return {"empty_host_form_rejected_and_cancelled": True}
-
-    record_view("V20", "SSH single-column host sidebar & add host", v20_pos, "SSH empty host validation & cancel", v20_neg)
-
-    def v19_pos() -> dict[str, Any]:
-        page = ui_h.wait_for(
-            "V19 ssh workspace stage controls",
-            5.0,
-            lambda: ui_h.find(keys=("ssh-sftp-toggle-btn", "ssh-assistant-toggle-btn", "ssh-term-empty")),
-        )
-        host_btn = ui_h.wait_for(
-            "V19 saved SSH host row button",
-            5.0,
-            lambda: next(
-                (
-                    n
-                    for n in ui_h.nodes()
-                    if "ssh-host-row-" in str(n.get("key") or "")
-                    and str(n.get("key") or "").endswith("-btn")
-                ),
-                None,
-            )
-            or ui_h.find(role="button", key_contains=("ssh-host-row-",)),
-        )
-        ui_h.click(host_btn)
-        ui_h.wait_for("V19 SSH mock TCP connect attempt", 6.0, lambda: services.audit.count("ssh_mock") >= 1)
-        ui_h.settle()
-        return {
-            "ssh_page_mounted": page is not None,
-            "ssh_tcp_attempts": services.audit.count("ssh_mock"),
-            "ssh_mock_probed": services.audit.count("ssh_mock") >= 1,
-        }
-
-    def v19_neg() -> dict[str, Any]:
-        home_btn = ui_h.wait_for(
-            "V19 home nav button",
-            5.0,
-            lambda: ui_h.find(keys=("topnav-home-btn",)) or ui_h.find(labels=("主页", "Home")),
-        )
-        ui_h.click(home_btn)
-        ui_h.tick_animation(0.25)
-        unmounted = ui_h.wait_for(
-            "V19 ssh page unmounted",
-            5.0,
-            lambda: ui_h.find(keys=("ssh-sftp-toggle-btn", "ssh-term-empty")) is None,
-        )
-        return {"ssh_page_unmounted": bool(unmounted)}
-
-    record_view("V19", "SSH workspace stage & mock endpoint probe", v19_pos, "SSH page unmount & cleanup", v19_neg)
 
     # --- V21: web/preview tool_card ---
     def v21_pos() -> dict[str, Any]:
@@ -4520,7 +4325,6 @@ def main(argv: Optional[list[str]] = None) -> int:
             "origin_c": services.origin_c,
             "pr_mock": services.pr_base_url,
             "llm_mock": services.llm_base_url,
-            "ssh_mock_port": services.ssh_mock_port,
         }
 
         with BackgroundPlumeSession(

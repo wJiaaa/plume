@@ -1,8 +1,9 @@
-// task_ledger_test.go 验证 TaskLedger 版本隔离、不可变快照缓存、atomicfile 持久化、ResolveTask 优先级、
-// 锁外回调与生命周期级联清理、外部引擎原生子任务直写及三层纯值轮次归属逻辑。
+// task_ledger_test.go 验证 TaskLedger 版本隔离、不可变快照缓存、sqlitedb 持久化与启动收敛、
+// ResolveTask 优先级、锁外回调与生命周期级联清理、外部引擎原生子任务直写及三层纯值轮次归属逻辑。
 package delivery
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"plume/internal/infra/storage/sqlitedb"
 )
 
 func TestTaskLedgerVersionIsolationAndSnapshotCache(t *testing.T) {
@@ -72,11 +75,12 @@ func TestTaskLedgerVersionIsolationAndSnapshotCache(t *testing.T) {
 }
 
 func TestTaskLedgerPersistenceAndUpsertMemory(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "tasks", "ledger.json")
+	path := filepath.Join(t.TempDir(), "tasks", "tasks.db")
 	ledger, err := OpenTaskLedger(path)
 	if err != nil {
 		t.Fatalf("OpenTaskLedger failed: %v", err)
 	}
+	t.Cleanup(func() { _ = ledger.Close() })
 	base := time.Date(2026, 12, 13, 13, 0, 0, 0, time.UTC)
 	ledger.SetClock(func() time.Time { return base })
 
@@ -84,10 +88,10 @@ func TestTaskLedgerPersistenceAndUpsertMemory(t *testing.T) {
 	orig := TaskRecord{
 		ID:              "sa-persist-1",
 		ParentSessionID: "sess-1",
-		ChildSessionID:  "",
+		ChildSessionID:  "child-1",
 		ToolCallID:      "tc-1",
 		Owner:           "plume.subagents",
-		Origin:          TaskOriginSpawn,
+		Origin:          TaskOriginLocal,
 		Agent:           "plan",
 		Description:     "Design storage",
 		Prompt:          "Draft schema",
@@ -95,10 +99,11 @@ func TestTaskLedgerPersistenceAndUpsertMemory(t *testing.T) {
 		Model:           "gpt-5.4",
 		Thinking:        "high",
 		PinModel:        true,
-		State:           TaskRunning,
+		State:           TaskDone,
+		StopReason:      TaskStopDone,
 		Yielded:         json.RawMessage(`{"ok":true}`),
 		YieldWarnings:   []string{"warn-1"},
-		Resumable:       false,
+		Resumable:       true,
 		Reported:        &reported,
 		ResumedCount:    2,
 		Provider:        "codex",
@@ -130,21 +135,25 @@ func TestTaskLedgerPersistenceAndUpsertMemory(t *testing.T) {
 		t.Fatalf("reopen before flush failed: %v", err)
 	}
 	diskRec, ok := reopenedBeforeFlush.Get(orig.ID)
-	if !ok || diskRec.CurrentActivity != "step 1" {
+	_ = reopenedBeforeFlush.Close()
+	if !ok || diskRec.CurrentActivity != "step 1" || len(diskRec.ActivityLog) != 1 {
 		t.Fatalf("UpsertMemory must not flush to disk, got=%+v ok=%v", diskRec, ok)
 	}
 
 	// 正式 Upsert 落盘后重开，所有字段均无损恢复。
-	memUpdate.State = TaskDone
-	memUpdate.StopReason = TaskStopDone
 	memUpdate.ResultText = "all good"
 	if err := ledger.Upsert(memUpdate); err != nil {
 		t.Fatalf("final Upsert failed: %v", err)
 	}
+	if err := ledger.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+
 	reopened, err := OpenTaskLedger(path)
 	if err != nil {
 		t.Fatalf("reopen failed: %v", err)
 	}
+	t.Cleanup(func() { _ = reopened.Close() })
 	loaded, ok := reopened.Get(orig.ID)
 	var yieldedObj map[string]bool
 	if err := json.Unmarshal(loaded.Yielded, &yieldedObj); err != nil {
@@ -155,13 +164,104 @@ func TestTaskLedgerPersistenceAndUpsertMemory(t *testing.T) {
 		t.Fatalf("loaded record mismatch: ok=%v rec=%+v", ok, loaded)
 	}
 
-	// 损坏 JSON 应返回明确错误。
-	badPath := filepath.Join(t.TempDir(), "broken.json")
-	if err := os.WriteFile(badPath, []byte("{bad json"), 0o600); err != nil {
+	// 损坏的 SQLite 文件应返回明确错误。
+	badPath := filepath.Join(t.TempDir(), "broken.db")
+	if err := os.WriteFile(badPath, []byte("not a sqlite database"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := OpenTaskLedger(badPath); err == nil {
-		t.Fatal("OpenTaskLedger should fail on malformed json")
+		t.Fatal("OpenTaskLedger should fail on malformed sqlite file")
+	}
+}
+
+func TestTaskLedgerStartupReconcileDeltaFlushAndPruneOrphans(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tasks.db")
+	ledger, err := OpenTaskLedger(path)
+	if err != nil {
+		t.Fatalf("OpenTaskLedger failed: %v", err)
+	}
+
+	// 1. 写入一条本地运行中任务 + 一条已删父会话孤儿任务 + 一条外部原生仅经历 delta 的活跃任务。
+	if err := ledger.Upsert(TaskRecord{
+		ID: "local-active", ParentSessionID: "parent-alive", ChildSessionID: "child-1",
+		Origin: TaskOriginLocal, Agent: "explore", State: TaskRunning, Resumable: true,
+		CurrentActivity: "reading code",
+	}); err != nil {
+		t.Fatalf("Upsert local-active failed: %v", err)
+	}
+	if err := ledger.Upsert(TaskRecord{
+		ID: "orphan-done", ParentSessionID: "parent-gone", ChildSessionID: "child-gone",
+		Origin: TaskOriginLocal, Agent: "review", State: TaskDone, StopReason: TaskStopDone,
+	}); err != nil {
+		t.Fatalf("Upsert orphan-done failed: %v", err)
+	}
+	nativeRec, ok := ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "parent-alive",
+		TurnID:          "turn-native",
+		Kind:            "tool_start",
+		ToolCallID:      "call-native-delta",
+		Provider:        "codex",
+		ToolInput:       json.RawMessage(`{"agent":"coder","description":"Fix bug","prompt":"Fix the race"}`),
+	})
+	if !ok {
+		t.Fatal("expected native tool_start to register task")
+	}
+	_, ok = ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "parent-alive",
+		TurnID:          "turn-native",
+		Kind:            "tool_output_delta",
+		ToolCallID:      "call-native-delta",
+		Provider:        "codex",
+		ToolOutput:      "Scanning files\nRunning go test\n",
+	})
+	if !ok {
+		t.Fatal("expected native tool_output_delta to append activity")
+	}
+	// Close 必须排空标脏的增量活动日志后再关库。
+	if err := ledger.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+
+	// 2. 模拟进程重启：活跃任务须统一收敛为 stopped/interrupted，且保留本地 Resumable 与外部原生 ActivityLog。
+	reopened, err := OpenTaskLedger(path)
+	if err != nil {
+		t.Fatalf("reopen failed: %v", err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+
+	gotLocal, ok := reopened.Get("local-active")
+	if !ok || gotLocal.State != TaskStopped || gotLocal.StopReason != TaskStopInterrupted ||
+		!gotLocal.Resumable || gotLocal.CurrentActivity != "" || gotLocal.IsReported() {
+		t.Fatalf("local active task reconcile mismatch: ok=%v rec=%+v", ok, gotLocal)
+	}
+	gotNative, ok := reopened.Get(nativeRec.ID)
+	if !ok || gotNative.State != TaskStopped || gotNative.StopReason != TaskStopInterrupted ||
+		gotNative.Resumable || gotNative.CurrentActivity != "" || len(gotNative.ActivityLog) != 2 ||
+		gotNative.ActivityLog[1] != "Running go test" {
+		t.Fatalf("native active task reconcile/activity mismatch: ok=%v rec=%+v", ok, gotNative)
+	}
+
+	// 3. PruneOrphans 清除已删父/子会话孤儿任务并同步落库（存活集合包含父与子会话，provider_native 空子会话保留）。
+	if pruned := reopened.PruneOrphans(map[string]bool{"parent-alive": true, "child-1": true}); pruned != 1 {
+		t.Fatalf("expected 1 orphan pruned, got %d", pruned)
+	}
+	if _, exists := reopened.Get("orphan-done"); exists {
+		t.Fatal("orphan-done should be removed from memory")
+	}
+	if err := reopened.Close(); err != nil {
+		t.Fatalf("second Close failed: %v", err)
+	}
+
+	third, err := OpenTaskLedger(path)
+	if err != nil {
+		t.Fatalf("third open failed: %v", err)
+	}
+	t.Cleanup(func() { _ = third.Close() })
+	if _, exists := third.Get("orphan-done"); exists {
+		t.Fatal("orphan-done should remain deleted on disk after restart")
+	}
+	if got := third.ListForParent("parent-alive"); len(got) != 2 {
+		t.Fatalf("expected 2 live parent tasks to survive prune, got %d", len(got))
 	}
 }
 
@@ -302,11 +402,12 @@ func TestTaskLedgerCallbacksOutsideLockAndLifecycleCascade(t *testing.T) {
 }
 
 func TestTaskLedgerApplyEngineEventAndFinishTurn(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "native.json")
+	path := filepath.Join(t.TempDir(), "native.db")
 	ledger, err := OpenTaskLedger(path)
 	if err != nil {
 		t.Fatalf("OpenTaskLedger failed: %v", err)
 	}
+	t.Cleanup(func() { _ = ledger.Close() })
 	now := time.Date(2026, 12, 13, 15, 0, 0, 0, time.UTC)
 	ledger.SetClock(func() time.Time { return now })
 
@@ -404,10 +505,14 @@ func TestTaskLedgerApplyEngineEventAndFinishTurn(t *testing.T) {
 	}
 
 	// 重新从磁盘打开应完整保留两条记录终态。
+	if err := ledger.Close(); err != nil {
+		t.Fatalf("close native ledger failed: %v", err)
+	}
 	reopened, err := OpenTaskLedger(path)
 	if err != nil {
 		t.Fatalf("reopen native ledger failed: %v", err)
 	}
+	t.Cleanup(func() { _ = reopened.Close() })
 	if got := reopened.ListForParent("sess-p1"); len(got) != 2 {
 		t.Fatalf("expected 2 persisted native tasks, got %d", len(got))
 	}
@@ -495,5 +600,235 @@ func TestTaskLedgerConcurrentAccess(t *testing.T) {
 
 	if subCalls.Load() == 0 {
 		t.Fatal("expected concurrent subscriber callbacks")
+	}
+}
+
+func TestTaskLedgerReviewRegressions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tasks.db")
+	ledger, err := OpenTaskLedger(path)
+	if err != nil {
+		t.Fatalf("OpenTaskLedger failed: %v", err)
+	}
+
+	// 1. P1-7: 同状态 tool_start 补充 prompt/model/nativeID/description 必须标脏并在 Close 后落盘。
+	ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "p-alive",
+		TurnID:          "turn-1",
+		Kind:            "tool_use_start",
+		ToolCallID:      "eng-call-1",
+		Provider:        "codex",
+	})
+	enrichInput, _ := json.Marshal(map[string]any{
+		"childThreadId": "thr-enriched",
+		"description":   "Deep Audit",
+		"prompt":        "Inspect task ledger",
+		"model":         "gpt-5.4",
+	})
+	ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "p-alive",
+		TurnID:          "turn-1",
+		Kind:            "tool_start",
+		ToolCallID:      "eng-call-1",
+		Provider:        "codex",
+		ToolInput:       enrichInput,
+	})
+
+	// 2. P2-7: 另一回合复用回合内合成编号 eng-call-1 不得覆盖上一回合历史。
+	ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "p-alive",
+		TurnID:          "turn-2",
+		Kind:            "tool_use_start",
+		ToolCallID:      "eng-call-1",
+		Provider:        "codex",
+		ToolInput:       json.RawMessage(`{"description":"Second Turn Task"}`),
+	})
+
+	// 3. 写入指向将删子会话的任务与父会话回退待撤回任务。
+	if err := ledger.Upsert(TaskRecord{
+		ID: "t-dead-child", ParentSessionID: "p-alive", ChildSessionID: "c-deleted",
+		ToolCallID: "tc-keep", State: TaskDone,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.Upsert(TaskRecord{
+		ID: "t-trunc-done", ParentSessionID: "p-alive", ChildSessionID: "c-alive",
+		ToolCallID: "tc-retract", State: TaskDone,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := ledger.Close(); err != nil {
+		t.Fatalf("Close failed: %v", err)
+	}
+
+	// 4. P2-5: Close 后拒绝后续写入，防止静默仅内存成功。
+	if err := ledger.Upsert(TaskRecord{ID: "after-close", ParentSessionID: "p-alive", State: TaskRunning}); err != ErrTaskLedgerClosed {
+		t.Fatalf("expected ErrTaskLedgerClosed after Close, got %v", err)
+	}
+	if _, ok := ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "p-alive", TurnID: "turn-3", Kind: "tool_use_start", ToolCallID: "call-late",
+	}); ok {
+		t.Fatal("ApplyEngineEvent after Close must return false")
+	}
+
+	// 5. 重开验证 P1-7 元数据完整落盘与 P2-7 两条 eng-call-1 共存。
+	reopened, err := OpenTaskLedger(path)
+	if err != nil {
+		t.Fatalf("reopen failed: %v", err)
+	}
+	t.Cleanup(func() { _ = reopened.Close() })
+
+	list := reopened.ListForParent("p-alive")
+	if len(list) != 4 {
+		t.Fatalf("expected 4 tasks after reopen (2 distinct eng-call-1 + 2 local), got %d: %+v", len(list), list)
+	}
+	var sawEnriched, sawSecondTurn bool
+	for _, r := range list {
+		if r.NativeTurnID == "turn-1" && r.NativeID == "thr-enriched" && r.Description == "Deep Audit" && r.Prompt == "Inspect task ledger" && r.Model == "gpt-5.4" {
+			sawEnriched = true
+		}
+		if r.NativeTurnID == "turn-2" && r.Description == "Second Turn Task" {
+			sawSecondTurn = true
+		}
+	}
+	if !sawEnriched || !sawSecondTurn {
+		t.Fatalf("missing enriched turn-1 or distinct turn-2 task: %+v", list)
+	}
+
+	// 6. P2-4 + P1-5: 启动后新建会话任务不受 PruneOrphans 误删；已删子会话任务被清理；provider_native（空子会话）保留。
+	if err := reopened.Upsert(TaskRecord{
+		ID: "t-post-start", ParentSessionID: "p-new-after-start", ChildSessionID: "c-new-after-start", State: TaskRunning,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pruned := reopened.PruneOrphans(map[string]bool{"p-alive": true, "c-alive": true})
+	if pruned != 1 {
+		t.Fatalf("expected only t-dead-child pruned, got %d", pruned)
+	}
+	if _, ok := reopened.Get("t-dead-child"); ok {
+		t.Fatal("t-dead-child pointing to deleted child session must be pruned")
+	}
+	if _, ok := reopened.Get("t-post-start"); !ok {
+		t.Fatal("post-startup task must NOT be pruned by startup orphan sweep")
+	}
+
+	// 7. P1-4: PruneTruncatedToolCalls 清除已撤回回合的已完结任务并同步删库。
+	removed := reopened.PruneTruncatedToolCalls("p-alive", []string{"tc-retract"})
+	if len(removed) != 1 || removed[0].ID != "t-trunc-done" {
+		t.Fatalf("expected t-trunc-done removed by PruneTruncatedToolCalls, got %+v", removed)
+	}
+	if _, ok := reopened.Get("t-trunc-done"); ok {
+		t.Fatal("t-trunc-done must be deleted from memory")
+	}
+
+	// 8. P1-8 + P1-5: 模拟删表触发瞬时 SQLite 写入/删除失败 -> 恢复建表后 FlushPending 对账补写与补删成功；
+	// 若直至 Close 仍失败则 Close 必须返回错误而非吞错。
+	if _, err := reopened.eng.Tx(context.Background(), []sqlitedb.Statement{{SQL: `DROP TABLE tasks`}}); err != nil {
+		t.Fatalf("drop tasks table for fault injection: %v", err)
+	}
+	reopened.Cancel("t-post-start", TaskStopAborted)
+	reopened.OnSessionDeleted("p-new-after-start")
+	if err := reopened.FlushPending(); err == nil {
+		t.Fatal("FlushPending must report error while table is missing")
+	}
+	// 重建表后 FlushPending 应把待删与脏记录彻底对账清空且不再报错。
+	var ddlStmts []sqlitedb.Statement
+	for _, ddl := range taskLedgerSchemaSpec.BaselineDDL {
+		ddlStmts = append(ddlStmts, sqlitedb.Statement{SQL: ddl})
+	}
+	if _, err := reopened.eng.Tx(context.Background(), ddlStmts); err != nil {
+		t.Fatalf("recreate tasks table: %v", err)
+	}
+	if err := reopened.FlushPending(); err != nil {
+		t.Fatalf("FlushPending should reconcile cleanly after DB recovers: %v", err)
+	}
+	// 再破坏一次表并触发脏标，验证 Close() 不吞刷盘错。
+	if _, err := reopened.eng.Tx(context.Background(), []sqlitedb.Statement{{SQL: `DROP TABLE tasks`}}); err != nil {
+		t.Fatal(err)
+	}
+	reopened.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "p-alive", TurnID: "turn-4", Kind: "tool_use_start", ToolCallID: "call-fail-close",
+	})
+	if err := reopened.Close(); err == nil {
+		t.Fatal("Close must surface pending flush error rather than swallowing it")
+	}
+}
+
+func TestTaskLedgerApplyEngineEventEmptyStartUpgradeAndStatusCoalesce(t *testing.T) {
+	ledger := NewTaskLedger()
+	now := time.Date(2026, 12, 22, 17, 30, 0, 0, time.UTC)
+	ledger.SetClock(func() time.Time { return now })
+
+	// 1. 首条空入参 tool_use_start 带宿主内部注册键 eng-com-plumeai-antigravity 时，不得将其暴露为 rec.Agent。
+	rec, ok := ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "sess-agy",
+		TurnID:          "turn-1",
+		Kind:            "tool_use_start",
+		ToolCallID:      "subagent-d7daf9d7",
+		Provider:        "eng-com-plumeai-antigravity",
+	})
+	if !ok || rec.Agent != "subagent" || rec.Description != "Subagent" || rec.Provider != "eng-com-plumeai-antigravity" {
+		t.Fatalf("empty tool_use_start should avoid eng-* agent leak: ok=%v rec=%+v", ok, rec)
+	}
+
+	// 2. 紧随其后的 tool_start 带来真实 provider、childId 与 label：必须正确升级 Agent、NativeID 与 Description。
+	rec, ok = ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "sess-agy",
+		TurnID:          "turn-1",
+		Kind:            "tool_start",
+		ToolCallID:      "subagent-d7daf9d7",
+		Provider:        "eng-com-plumeai-antigravity",
+		ToolInput:       json.RawMessage(`{"childId":"d7daf9d7-1234","label":"Subagent d7daf9d7","provider":"antigravity","toolCalls":1}`),
+	})
+	if !ok || rec.Provider != "antigravity" || rec.Agent != "antigravity" || rec.NativeID != "d7daf9d7-1234" || rec.Description != "Subagent d7daf9d7" {
+		t.Fatalf("tool_start must upgrade provider/agent/nativeId/description from placeholder: ok=%v rec=%+v", ok, rec)
+	}
+
+	// 3. 关联到真实派发元数据后应升级为角色名、任务标题与简报；后续占位 label 绝不可回退覆写。
+	rec, ok = ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "sess-agy",
+		TurnID:          "turn-1",
+		Kind:            "tool_start",
+		ToolCallID:      "subagent-d7daf9d7",
+		ToolInput:       json.RawMessage(`{"childId":"d7daf9d7-1234","provider":"antigravity","agent":"业务规则复核","description":"审查业务规则与场景对照","prompt":"核查全部边界"}`),
+	})
+	if !ok || rec.Agent != "业务规则复核" || rec.Description != "审查业务规则与场景对照" || rec.Prompt != "核查全部边界" {
+		t.Fatalf("enriched metadata upgrade failed: ok=%v rec=%+v", ok, rec)
+	}
+	rec, ok = ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "sess-agy",
+		TurnID:          "turn-1",
+		Kind:            "tool_start",
+		ToolCallID:      "subagent-d7daf9d7",
+		ToolInput:       json.RawMessage(`{"childId":"d7daf9d7-1234","provider":"antigravity","label":"Subagent d7daf9d7","toolCalls":3}`),
+	})
+	if !ok || rec.Description != "审查业务规则与场景对照" || rec.Agent != "业务规则复核" || rec.ToolCallCount != 3 {
+		t.Fatalf("placeholder label must not regress real description/agent: ok=%v rec=%+v", ok, rec)
+	}
+
+	// 4. 3 条命令各经历 pending -> in_progress -> completed（共 9 行原始中继），必须原地收敛为 3 条且 CurrentActivity 剥离状态标签。
+	rawLines := strings.Join([]string{
+		"[pending] git rev-parse HEAD",
+		"[in_progress] git rev-parse HEAD",
+		"[completed] git rev-parse HEAD",
+		"[pending] git grep -n progress",
+		"[in_progress] git grep -n progress",
+		"[completed] git grep -n progress",
+		"[pending] git show HEAD:opsx.mjs",
+		"[in_progress] git show HEAD:opsx.mjs",
+		"[completed] git show HEAD:opsx.mjs",
+	}, "\n") + "\n"
+	rec, ok = ledger.ApplyEngineEvent(EngineTaskEvent{
+		ParentSessionID: "sess-agy",
+		TurnID:          "turn-1",
+		Kind:            "tool_output_delta",
+		ToolCallID:      "subagent-d7daf9d7",
+		ToolOutput:      rawLines,
+	})
+	if !ok || len(rec.ActivityLog) != 3 {
+		t.Fatalf("expected 9 status-transition lines coalesced into 3 steps, got len=%d log=%q", len(rec.ActivityLog), rec.ActivityLog)
+	}
+	if rec.ActivityLog[2] != "[completed] git show HEAD:opsx.mjs" || rec.CurrentActivity != "git show HEAD:opsx.mjs" {
+		t.Fatalf("expected clean CurrentActivity without [completed] prefix, got log=%q cur=%q", rec.ActivityLog, rec.CurrentActivity)
 	}
 }

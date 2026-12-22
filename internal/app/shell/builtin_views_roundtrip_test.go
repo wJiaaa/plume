@@ -1,7 +1,7 @@
 // builtin_views_roundtrip_test.go 实现 T04 与 W01–W35 全链路验收测试：
 // 覆盖 SQLite v6 级联删除与账本保留、真实主壳目录缓存与受保护审批拦截、
-// 14 个内置契约插件经真实 Runtime + Store + pluginsdk.Server + pluginui.Manager 的写/读/错/重启重读闭环、
-// 声明式/命令与 session-status-cards 双槽回归、身份防错投，以及全部 28 项原生绑定冷启动 Mount/RPC/Unmount 与竞态边界。
+// 13 个内置契约插件经真实 Runtime + Store + pluginsdk.Server + pluginui.Manager 的写/读/错/重启重读闭环、
+// 声明式/命令与 session-status-cards 双槽回归、身份防错投，以及全部 26 项原生绑定冷启动 Mount/RPC/Unmount 与竞态边界。
 package shell
 
 import (
@@ -28,7 +28,6 @@ import (
 	"github.com/wJiaaa/plume/pkg/uischema"
 
 	chattools "plume/internal/app/chat/tools"
-	sshops "plume/internal/app/shell/pluginops/ssh"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
@@ -45,7 +44,6 @@ import (
 	collabspawnsession "plume/internal/plugin/builtin/collab/spawnsession"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	opsimage "plume/internal/plugin/builtin/ops/image"
-	opsssh "plume/internal/plugin/builtin/ops/ssh"
 	opsusage "plume/internal/plugin/builtin/ops/usage"
 	vcspr "plume/internal/plugin/builtin/vcs/pullrequests"
 	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
@@ -129,9 +127,6 @@ func (e *roundTripEnv) stopRuntime() {
 		e.h.app.screenHost.CloseAll()
 		e.h.app.screenHost = nil
 	}
-	if e.h.app.ssh != nil {
-		e.h.app.ssh.Close()
-	}
 	if e.h.app.web != nil {
 		e.h.app.web.Close()
 	}
@@ -141,13 +136,7 @@ func (e *roundTripEnv) stopRuntime() {
 func (e *roundTripEnv) restartRuntime() {
 	e.t.Helper()
 	e.stopRuntime()
-	// 因为 ssh/web 宿主 Close 后不再允许重建底层服务，所以模拟冷重启前重建干净的宿主实例。
-	e.h.app.ssh = sshops.New(sshops.Deps{
-		App:           &e.h.app.App,
-		RT:            e.h.app.RT,
-		DataDir:       e.h.app.DataDir,
-		PluginRuntime: e.h.app.pluginRT.Load,
-	})
+	// 因为 web 宿主 Close 后不再允许重建底层服务，所以模拟冷重启前重建干净的宿主实例。
 	e.h.app.wireWebHost()
 	e.h.app.turns.AdoptDraftPanel = e.h.app.web.AdoptDraftPanel
 	e.h.app.turns.SnapshotBrowserPanelContext = e.h.app.web.SnapshotBrowserPanelContext
@@ -537,7 +526,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 				ext.BuildRailPage(locales.Messages{}, "ext:plume.image:gallery", 960, 600)
 				ext.BuildRailPageSidebar(locales.Messages{}, stateplugins.PageSidebarReq{
-					PageID: "ext:plume.ssh:ssh", Width: 240,
+					PageID: "ext:plume.pull-requests:pull-requests", Width: 240,
 				})
 				ext.BuildPluginSettingsBody("plume.worktree")
 				ext.BuildPanelBody(locales.Messages{}, stateplugins.PanelBodyReq{
@@ -562,7 +551,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		env.h.drainUpdates()
 
 		// 断言各入口均在真实 Manager 中登记活跃原生表面（覆盖四大主入口 + 对话流四入口）。
-		for _, pid := range []string{"plume.image", "plume.ssh", "plume.worktree", "plume.side-chat", "plume.review", "plume.spawn-session"} {
+		for _, pid := range []string{"plume.image", "plume.pull-requests", "plume.worktree", "plume.side-chat", "plume.review", "plume.spawn-session"} {
 			if len(env.h.app.pluginUIMgr.ActiveNativeSurfaces(pid)) == 0 {
 				t.Fatalf("W05 主壳真实入口未能激活插件 %s 的原生表面", pid)
 			}
@@ -1034,81 +1023,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		}
 	})
 
-	t.Run("W25_W26_SSHRoundTrip", func(t *testing.T) {
-		env := newRoundTripEnv(t, nil)
-		gen, seq := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.ssh", Slot: pluginapi.UISlotPage, SlotID: "ssh",
-			SurfaceID: "ext:plume.ssh:ssh", Shown: true,
-		})
-
-		// W25：空主机地址保存报错拒绝。
-		if _, err := env.invokeMountedRPC("plume.ssh", gen, seq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.ssh:ssh", Method: pluginapi.TerminalSessionRPCSaveHost,
-			Args: json.RawMessage(`{"name":"invalid","address":"","port":22,"user":"ops"}`),
-		}); err == nil {
-			t.Fatal("W25 缺少 address 的 save_host 必须报错")
-		}
-
-		// 保存测试主机（含占位密码，验证脱敏返回零明文泄漏），收藏，重启重读，再删除。
-		saveRaw, err := env.invokeMountedRPC("plume.ssh", gen, seq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.ssh:ssh", Method: pluginapi.TerminalSessionRPCSaveHost,
-			Args: json.RawMessage(`{"name":"staging-box","address":"host.example.com","port":2222,"user":"deploy","password":"placeholder-secret-value"}`),
-		})
-		if err != nil {
-			t.Fatalf("W25 terminal_session.save_host 失败: %v", err)
-		}
-		if strings.Contains(string(saveRaw), "placeholder-secret-value") {
-			t.Fatal("W25 SSH 主机响应视图严禁回显明文密码")
-		}
-		var savedHost pluginapi.SSHHostView
-		if err := json.Unmarshal(saveRaw, &savedHost); err != nil || savedHost.ID == "" {
-			t.Fatalf("W25 解码保存后的 SSHHostView 失败: %s err=%v", saveRaw, err)
-		}
-		pinArgs, _ := json.Marshal(map[string]any{"op": "toggle_pin", "hostId": savedHost.ID})
-		if pinRaw, err := env.invokeMountedRPC("plume.ssh", gen, seq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.ssh:ssh", Method: "ssh.ui_prefs", Args: pinArgs,
-		}); err != nil || !strings.Contains(string(pinRaw), savedHost.ID) {
-			t.Fatalf("W26 ssh.ui_prefs toggle_pin 失败: %s err=%v", pinRaw, err)
-		}
-		if colRaw, err := env.invokeMountedRPC("plume.ssh", gen, seq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.ssh:ssh", Method: "ssh.ui_prefs",
-			Args: json.RawMessage(`{"op":"set_group_collapsed","groupKey":"grp-staging","collapsed":true}`),
-		}); err != nil || !strings.Contains(string(colRaw), "grp-staging") {
-			t.Fatalf("W26 ssh.ui_prefs set_group_collapsed 失败: %s err=%v", colRaw, err)
-		}
-
-		// 重启 Runtime 验证 ssh-hosts.vault 与插件私有 KV 界面偏好持久化一致且零密码泄漏。
-		env.restartRuntime()
-		gen2, seq2 := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.ssh", Slot: pluginapi.UISlotPageSidebar, SlotID: "ssh-hosts",
-			SurfaceID: "ext:plume.ssh:ssh-hosts", Shown: true,
-		})
-		stateRaw, err := env.invokeMountedRPC("plume.ssh", gen2, seq2, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.ssh:ssh-hosts", Method: pluginapi.TerminalSessionRPCState, Args: json.RawMessage(`{}`),
-		})
-		if err != nil || !strings.Contains(string(stateRaw), savedHost.ID) || strings.Contains(string(stateRaw), "placeholder-secret-value") {
-			t.Fatalf("W26 重启后 terminal_session.state 异常或泄密: %s err=%v", stateRaw, err)
-		}
-		prefsRaw, err := env.invokeMountedRPC("plume.ssh", gen2, seq2, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.ssh:ssh-hosts", Method: "ssh.ui_prefs", Args: json.RawMessage(`{"op":"get"}`),
-		})
-		if err != nil || !strings.Contains(string(prefsRaw), savedHost.ID) || !strings.Contains(string(prefsRaw), "grp-staging") {
-			t.Fatalf("W26 重启后 ssh.ui_prefs 未持久恢复收藏与折叠态: %s err=%v", prefsRaw, err)
-		}
-		rmArgs, _ := json.Marshal(pluginapi.SSHHostRemoveRequest{HostID: savedHost.ID})
-		if _, err := env.invokeMountedRPC("plume.ssh", gen2, seq2, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.ssh:ssh-hosts", Method: pluginapi.TerminalSessionRPCRemoveHost, Args: rmArgs,
-		}); err != nil {
-			t.Fatalf("W25 remove_host 失败: %v", err)
-		}
-		prefsAfterRm, err := env.invokeMountedRPC("plume.ssh", gen2, seq2, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.ssh:ssh-hosts", Method: "ssh.ui_prefs", Args: json.RawMessage(`{"op":"get"}`),
-		})
-		if err != nil || strings.Contains(string(prefsAfterRm), savedHost.ID) || !strings.Contains(string(prefsAfterRm), "grp-staging") {
-			t.Fatalf("W26 删除主机后应自动清理置顶且保留分组折叠态: %s err=%v", prefsAfterRm, err)
-		}
-	})
-
 	t.Run("W27_W30_PreviewAndBrowserRoundTrip", func(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
 		s1 := seedTestSession(t, env.h, "W27-W30 网页与预览会话", nil)
@@ -1299,7 +1213,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			{"plume.pull-requests", pluginapi.UISlotEnvironmentSection, "env-pr"},
 			{"plume.pull-requests", pluginapi.UISlotStartPaneItem, "start-pr"},
 			{"plume.image", pluginapi.UISlotStartPaneItem, "start-image"},
-			{"plume.ssh", pluginapi.UISlotNativeSettings, "settings"},
 			{"plume.worktree", pluginapi.UISlotDeleteNote, "delete_note"},
 			{"plume.browser", pluginapi.UISlotLinkOpener, "browser-link-opener"},
 			{"plume.browser", pluginapi.UISlotStartPaneItem, "browser-links"},
@@ -1619,15 +1532,14 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			"plume.subagents":     {method: "subagents.list_roles", args: func(uint64) string { return `{}` }},
 			"plume.pull-requests": {method: "pr.accounts.list", args: func(uint64) string { return `{}` }},
 			"plume.image":         {method: "image.get_panel_width", args: func(uint64) string { return `{}` }},
-			"plume.ssh":           {method: pluginapi.TerminalSessionRPCState, args: func(uint64) string { return `{}` }},
 			"plume.preview":       {method: pluginapi.WebSurfaceRPCState, args: func(seq uint64) string { return fmt.Sprintf(`{"mountSeq":%d}`, seq) }},
 			"plume.browser":       {method: "browser.settings", args: func(uint64) string { return `{"op":"get"}` }},
 			"plume.usage":         {method: "usage.query", args: func(uint64) string { return `{"range":"all"}` }},
 			"plume.bots":          {method: "bots.list", args: func(uint64) string { return `{}` }},
 		}
 
-		// W35 Part 1：对全部 28 项静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> InvokeUIRPC -> OnUIUnmount。
-		w35MountKeys := expected28BuiltinNativeKeys
+		// W35 Part 1：对全部 26 项静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> InvokeUIRPC -> OnUIUnmount。
+		w35MountKeys := expected26BuiltinNativeKeys
 		for idx, item := range w35MountKeys {
 			surfID := fmt.Sprintf("w35:%s:%s:%s:%d", item.code, item.key.PluginID, item.key.SlotID, idx+1)
 			mountSeq := uint64(idx + 1)
@@ -1689,10 +1601,10 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			}
 		}
 
-		// W35 Part 1b：直连全部 13 个真实内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
-		// 以同步 KindRequest(OpUIUnmount) 证明全部 28 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
+		// W35 Part 1b：直连全部 12 个真实内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
+		// 以同步 KindRequest(OpUIUnmount) 证明全部 26 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
 		// 并对有状态事件广播插件实证卸载后不再向已卸载 surfaceId 发布新事件（同步 ContractSpec 通道 + 真实 Runtime 通知通道双层验证）。
-		t.Run("all_13_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
+		t.Run("all_12_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
 			contractRunners := map[string]func(context.Context, io.Reader, io.Writer) error{
 				"plume.worktree":      builtinContractRun(vcsworktree.ContractSpec(pluginapi.Identity{ID: "plume.worktree", Version: "1.0.0"})),
 				"plume.review":        builtinContractRun(collabreview.ContractSpec(pluginapi.Identity{ID: "plume.review", Version: "1.0.0"}, nil)),
@@ -1702,31 +1614,30 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				"plume.subagents":     builtinContractRun(collabsubagents.ContractSpec(pluginapi.Identity{ID: "plume.subagents", Version: "1.0.0"})),
 				"plume.pull-requests": builtinContractRun(vcspr.ContractSpec(pluginapi.Identity{ID: "plume.pull-requests", Version: "1.0.0"})),
 				"plume.image":         builtinContractRun(opsimage.ContractSpec(pluginapi.Identity{ID: "plume.image", Version: "1.0.0"})),
-				"plume.ssh":           builtinContractRun(opsssh.ContractSpec(pluginapi.Identity{ID: "plume.ssh", Version: "1.0.0"})),
 				"plume.preview":       builtinContractRun(webpreview.ContractSpec(pluginapi.Identity{ID: "plume.preview", Version: "1.0.0"})),
 				"plume.browser":       builtinContractRun(webbrowser.ContractSpec(pluginapi.Identity{ID: "plume.browser", Version: "1.0.0"})),
 				"plume.usage":         builtinContractRun(opsusage.ContractSpec(pluginapi.Identity{ID: "plume.usage", Version: "1.0.0"})),
 				"plume.bots":          builtinContractRun(collabbots.ContractSpec(pluginapi.Identity{ID: "plume.bots", Version: "1.0.0"}, collabbots.Options{})),
 			}
-			if len(contractRunners) != 13 {
-				t.Fatalf("W35 期望覆盖 13 个内置原生视图插件，实际=%d", len(contractRunners))
+			if len(contractRunners) != 12 {
+				t.Fatalf("W35 期望覆盖 12 个内置原生视图插件，实际=%d", len(contractRunners))
 			}
 
 			keysByPlugin := make(map[string][]struct {
 				code string
 				key  pluginui.NativeViewKey
-			}, 13)
+			}, 12)
 			for _, item := range w35MountKeys {
 				keysByPlugin[item.key.PluginID] = append(keysByPlugin[item.key.PluginID], item)
 			}
 
 			var pluginSideUnmounts atomic.Int32
-			testedPlugins := make(map[string]bool, 13)
+			testedPlugins := make(map[string]bool, 12)
 
 			for pid, runStream := range contractRunners {
 				items := keysByPlugin[pid]
 				if len(items) == 0 {
-					t.Fatalf("W35 插件 %s 在 28 键清单中无条目", pid)
+					t.Fatalf("W35 插件 %s 在 26 键清单中无条目", pid)
 				}
 				testedPlugins[pid] = true
 
@@ -1799,15 +1710,10 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 					if afterA := peer.publishedCount(setA); afterA != beforeA {
 						t.Fatalf("W35-direct sidechat 卸载后插件侧绝不可再向已卸载 setA 发布事件: before=%d after=%d", beforeA, afterA)
 					}
-
-				case "plume.ssh":
-					if !peer.hasCapCall(pluginapi.CapSSH, "set_metrics_active", `"active":false`) {
-						t.Fatal("W35-direct ssh 卸载最后一个独立页后，OnUIUnmount 必须调用 set_metrics_active(active=false) 释放指标轮询")
-					}
 				}
 				peer.close()
 			}
-			if len(testedPlugins) != 13 || pluginSideUnmounts.Load() != 28 {
+			if len(testedPlugins) != 12 || pluginSideUnmounts.Load() != 26 {
 				t.Fatalf("W35-direct 插件侧真实卸载统计不完整: plugins=%d unmounts=%d", len(testedPlugins), pluginSideUnmounts.Load())
 			}
 
@@ -2088,22 +1994,22 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: rtStub})
 			defer mgr.Close()
 
-			const surfID = "ext:plume.ssh:ssh:remount-race"
+			const surfID = "ext:plume.pull-requests:pull-requests:remount-race"
 			nvCtx := pluginui.NativeViewContext{
-				PluginID: "plume.ssh", Slot: pluginapi.UISlotPage, SlotID: "ssh", SurfaceID: surfID, WindowID: "win-1", Shown: true,
+				PluginID: "plume.pull-requests", Slot: pluginapi.UISlotPage, SlotID: "pull-requests", SurfaceID: surfID, WindowID: "win-1", Shown: true,
 			}
 			seq1, ok := mgr.EnsureNativeViewMounted(nvCtx)
 			if !ok || seq1 == 0 {
 				t.Fatal("初始挂载失败")
 			}
-			if _, _, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.ssh", surfID); err != nil {
+			if _, _, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.pull-requests", surfID); err != nil {
 				t.Fatalf("等待 seq1 提交失败: %v", err)
 			}
 			seq2 := mgr.SyncNativeViewMountSeq(surfID, "win-2", seq1+1)
 			if seq2 <= seq1 {
 				t.Fatalf("重挂序号应递增: seq1=%d seq2=%d", seq1, seq2)
 			}
-			if _, _, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.ssh", surfID); err != nil {
+			if _, _, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.pull-requests", surfID); err != nil {
 				t.Fatalf("等待 seq2 提交失败: %v", err)
 			}
 

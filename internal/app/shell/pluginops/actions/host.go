@@ -69,9 +69,8 @@ type Deps struct {
 	OpenAnnotate     func(absPath, sessionID string, onSaved func(rawPNG []byte))
 	NewChatInProject func(projectID string)
 
-	// 目录授权回调（由组合根绑定 screenhost.Service 与 SSH 宿主）。
-	AllowExportDir       func(pluginID, dir string) error
-	AuthorizeSSHLocalDir func(pluginID, dir string) error
+	// 目录授权回调（由组合根绑定 screenhost.Service）。
+	AllowExportDir func(pluginID, dir string) error
 
 	// 会话导航、草稿回填与消息投递（由组合根绑定 sessionctl 与 turnctl）。
 	SendToSession      func(sessionID, text string, deliver commands.Delivery) (string, error)

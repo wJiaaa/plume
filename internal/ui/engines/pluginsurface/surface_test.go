@@ -229,7 +229,7 @@ func TestNativeSlotsLightDarkDraftValidationAndActions(t *testing.T) {
 					t.Fatalf("empty state must not render slot %q", name)
 				}
 			}
-			if tester.HasText("插件 ·") {
+			if tester.HasText("Plugin ·") || tester.HasText("插件 ·") {
 				t.Fatalf("empty plugin snapshots must produce zero nodes: %q", tester.Texts())
 			}
 
@@ -338,7 +338,7 @@ func TestNativeSlotsLightDarkDraftValidationAndActions(t *testing.T) {
 
 			for _, want := range []string{
 				"已同步", "欢迎提示", "连接就绪", "立即同步",
-				"插件 · 示例插件", "卡片摘要", rawScript, "状态正常",
+				"Plugin · 示例插件", "卡片摘要", rawScript, "状态正常",
 				"过滤表单", "快捷模式 · Beta", "由插件校验通过",
 				"转存工单", "外部引用提醒", "诊断面板", "告警提示", "插件设置",
 			} {
@@ -427,7 +427,7 @@ func TestNativeSlotsLightDarkDraftValidationAndActions(t *testing.T) {
 			if len(submitted) != 4 {
 				t.Fatalf("blank required text must NOT dispatch action, got %d", len(submitted))
 			}
-			if !tester.HasText("请检查必填字段与有效选项") || !tester.HasText("此项为必填") {
+			if !tester.HasText("Please check required fields and valid options") || !tester.HasText("This field is required") {
 				t.Fatalf("expected inline and summary validation errors, texts=%q", tester.Texts())
 			}
 
@@ -458,7 +458,7 @@ func TestNativeSlotsLightDarkDraftValidationAndActions(t *testing.T) {
 			// 清空快照后所有槽位与草稿归零。
 			st.SetSurfaces(nil)
 			tester.Frame()
-			if tester.HasText("插件 · 示例插件") || len(st.drafts) != 0 {
+			if tester.HasText("Plugin · 示例插件") || len(st.drafts) != 0 {
 				t.Fatalf("clearing surfaces must remove all slots and drafts: texts=%q drafts=%d", tester.Texts(), len(st.drafts))
 			}
 			clearedForm := Surface{
@@ -553,7 +553,7 @@ func TestAllTwelveNodeKindsAndAttributes(t *testing.T) {
 				"全量节点展示", "覆盖 12 类节点与属性", "等宽语义文本", "柔和静音说明",
 				"危险徽标", "禁用动作", "手势提交", "轻操作",
 				"访问密钥", "备注内容", "只读开关", "环境",
-				"同步进度", "42%", "扫描任务", "进行中",
+				"同步进度", "42%", "扫描任务", "In progress",
 				"风险提示", "操作将同步远端索引", "提示块子说明",
 				"元数据", "提交哈希", "9f86d08",
 			} {
@@ -728,7 +728,7 @@ func TestComposerAboveHiddenDisabledAndReactiveBanner(t *testing.T) {
 	defer tester.Close()
 	tester.Frame()
 
-	if tester.HasText("定时任务状态") || tester.HasText("插件 · 定时任务") {
+	if tester.HasText("定时任务状态") || tester.HasText("Plugin · 定时任务") || tester.HasText("插件 · 定时任务") {
 		t.Fatalf("disabled empty composer_above must render nothing, got %q", tester.Texts())
 	}
 
@@ -751,7 +751,7 @@ func TestComposerAboveHiddenDisabledAndReactiveBanner(t *testing.T) {
 	if !tester.HasText("定时任务状态") || !tester.HasText("定时任务失败：每日构建 — timeout") {
 		t.Fatalf("expected active composer_above banner to render reactively, got %q", tester.Texts())
 	}
-	if tester.HasText("插件 · 定时任务") {
+	if tester.HasText("Plugin · 定时任务") || tester.HasText("插件 · 定时任务") {
 		t.Fatalf("composer_above banner must not render heavy plugin card meta header, got %q", tester.Texts())
 	}
 

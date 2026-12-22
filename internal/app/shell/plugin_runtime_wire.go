@@ -1,4 +1,4 @@
-// plugin_runtime_wire.go 负责 14 个纯契约内置插件的静态登记、UI 管理器装配、
+// plugin_runtime_wire.go 负责 13 个纯契约内置插件的静态登记、UI 管理器装配、
 // 单次提交的能力宿主绑定（capabilities.Bind）以及幂等 LIFO 反注册。
 package shell
 
@@ -8,8 +8,10 @@ import (
 	"io"
 	"log"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -28,6 +30,7 @@ import (
 	"plume/internal/core/agent"
 	"plume/internal/core/providers"
 	"plume/internal/core/session"
+	"plume/internal/infra/redact"
 	collabbots "plume/internal/plugin/builtin/collab/bots"
 	collabreview "plume/internal/plugin/builtin/collab/review"
 	collabsessions "plume/internal/plugin/builtin/collab/sessions"
@@ -36,7 +39,6 @@ import (
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	opsimage "plume/internal/plugin/builtin/ops/image"
 	opsessioncards "plume/internal/plugin/builtin/ops/sessioncards"
-	opsssh "plume/internal/plugin/builtin/ops/ssh"
 	opsusage "plume/internal/plugin/builtin/ops/usage"
 	vcspr "plume/internal/plugin/builtin/vcs/pullrequests"
 	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
@@ -48,7 +50,7 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// RegisterBuiltinContractPlugins 静态登记 14 个内置契约。桌面启动时先核对完整槽位集合，再一次发布。
+// RegisterBuiltinContractPlugins 静态登记 13 个内置契约。桌面启动时先核对完整槽位集合，再一次发布。
 // dataDir 为空时 Bots 不落智能体主目录，只能列出不能新建。
 func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui.Manager, seeds capabilities.StartupSeeds, dataDir string) error {
 	var specs []pluginruntime.BuiltinContractSpec
@@ -66,7 +68,6 @@ func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui
 	register(collabsubagents.ContractSpec(pluginapi.Identity{ID: collabsubagents.PluginID, Version: collabsubagents.DefaultVersion}))
 	register(vcspr.ContractSpec(pluginapi.Identity{ID: vcspr.PluginID, Version: "1.0.0"}))
 	register(opsimage.ContractSpec(pluginapi.Identity{ID: opsimage.PluginID, Version: "1.0.0"}, opsimage.ParseLegacyGallerySeed(seeds.Gallery)...))
-	register(opsssh.ContractSpec(pluginapi.Identity{ID: opsssh.PluginID, Version: "1.0.0"}))
 	register(webpreview.ContractSpec(pluginapi.Identity{ID: webpreview.PluginID, Version: "1.0.0"}))
 	register(webbrowser.ContractSpec(pluginapi.Identity{ID: webbrowser.PluginID, Version: "1.0.0"}))
 	register(collabbots.ContractSpec(pluginapi.Identity{ID: collabbots.PluginID, Version: collabbots.DefaultVersion}, collabbots.Options{HomeRoot: state.BotsHomeRoot(dataDir)}))
@@ -77,7 +78,7 @@ func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui
 	return rt.RegisterBuiltinContractPlugin(specs...)
 }
 
-// initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 28 项内置原生视图并绑定停用卸载回调。
+// initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 26 项内置原生视图并绑定停用卸载回调。
 func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir string) error {
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir}
 	a.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{
@@ -91,9 +92,9 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 		},
 		OnError:      func(pluginID string, err error) { log.Printf("pluginui %s error: %v", pluginID, err) },
 		OnErrorToast: func(msg string) { a.RT.Dispatch(func() { a.PushToast(ui.Toast{Title: msg, Type: "error"}) }) },
+		OnTSXConsole: newTSXConsoleLogger(),
 	})
 	a.pluginUIMgr.SetOnPanelMetaInvalidate(func() { a.RT.Dispatch(func() { a.Signals.Notify(kit.DomainPanel) }) })
-	a.ssh.BindManager(a.pluginUIMgr)
 	a.web.BindPluginUIManager(a.pluginUIMgr)
 	if err := a.bindBuiltinNativeViews(a.pluginUIMgr); err != nil {
 		a.rollbackPluginUIManager(pluginRT)
@@ -122,7 +123,6 @@ func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir strin
 				a.screenHost.ClosePlugin(ev.PluginID)
 			}
 		}
-		a.ssh.RevokePluginBefore(ev.PluginID, ev.CutoffInstanceGen, stillDisabled)
 		a.web.RevokePluginBefore(ev.PluginID, ev.CutoffInstanceGen)
 		a.web.SyncBrowserSearchRunner()
 		a.RT.Dispatch(func() {
@@ -170,9 +170,6 @@ func (a *app) rollbackPluginUIManager(pluginRT *pluginruntime.Runtime) {
 	}
 	if a.web != nil {
 		a.web.BindPluginUIManager(nil)
-	}
-	if a.ssh != nil {
-		a.ssh.BindManager(nil)
 	}
 	if mgr := a.pluginUIMgr; mgr != nil {
 		a.pluginUIMgr = nil
@@ -254,6 +251,9 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	addCleanup(func() {
 		extUI.BindTSXMedia(pluginui.TSXMediaHooks{})
 	})
+	a.bindTSXInteraction(extUI, addCleanup)
+	a.bindTSXChatPane(extUI, addCleanup)
+	a.bindTSXTerminal(extUI, pluginRT, addCleanup)
 	if a.PluginSurfaces != nil {
 		// 因为媒体导入回调捕获了本次 extUI 实例，所以登记配对复位，避免失败回滚或解绑后残留悬空闭包。
 		addCleanup(func() {
@@ -299,11 +299,12 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 		ProviderReg: a.ProviderRegistry,
 	})
 	desktop := capabilities.NewDesktop(backend, capabilities.DesktopDeps{
-		App:                &a.App,
-		Steward:            a.steward,
-		SendToSession:      a.turns.SendToSession,
-		ApplyComposerDraft: a.sessions.ApplyComposerDraft,
-		StopSession:        a.turns.StopSession,
+		App:                 &a.App,
+		Steward:             a.steward,
+		EnsureSessionLoaded: a.sessions.EnsureSessionLoaded,
+		SendToSession:       a.turns.SendToSession,
+		ApplyComposerDraft:  a.sessions.ApplyComposerDraft,
+		StopSession:         a.turns.StopSession,
 		CompactSession: func(sid, inst string) {
 			a.turns.ExecuteCompactForSession(sid, inst, nil, a.PushToast)
 		},
@@ -338,7 +339,6 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 			}
 			deps.WorktreeOps = a.sessions.WorktreeOps(store)
 			a.collab.BindCapextDeps(deps, store)
-			deps.SSHHost = a.ssh.EnsureService(a.DataDir)
 			deps.WebHost = a.web
 			deps.Appearance = appearancehost.NewCapextDeps(&a.App, &a.appearanceHost)
 			deps.TrashFn = func(_ context.Context, path string) error { return mygo.Shell.TrashItem(path) }
@@ -388,6 +388,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	pluginRT.SetOnCatalogChangedCallback(func() {
 		a.actions.Commands().Invalidate()
 		extUI.InvalidateCatalogCache()
+		a.collab.SyncAssistantPolicies(pluginRT)
 		a.web.SyncBrowserSearchRunner()
 		// 因为目录变更回调可能由 UI 线程按需激活同步触发，所以把 MCP 同步放入受控后台协程避免阻塞主线程；
 		// 通过无锁单槽门控与 WaitGroup 确保卸载期先等在途 MCP 同步退出再还原 rt.Ext 钩子。
@@ -537,4 +538,48 @@ func (a *app) wirePluginProviders(pluginRT *pluginruntime.Runtime) {
 		a.turns.EngineRunner = turnengine.NewRuntimeRunner(pluginRT)
 	}
 	setproviders.SyncPluginProviders(&a.App, &a.settings.providers)
+}
+
+type tsxConsoleBucket struct {
+	windowStart atomic.Int64
+	count       atomic.Int32
+}
+
+// newTSXConsoleLogger 返回供生产态外部 TSX 宿主使用的受控日志回调：
+// 仅记录 warn/error 级别，经 redact.Text 脱敏并按单插件 20 条/10 秒限频写入宿主日志，防刷屏且零互斥锁。
+func newTSXConsoleLogger() func(pluginID, level, message string) {
+	const (
+		windowDur = 10 * time.Second
+		maxPerWin = 20
+	)
+	var buckets sync.Map
+	return func(pluginID, level, message string) {
+		lvl := strings.ToLower(strings.TrimSpace(level))
+		if lvl != "warn" && lvl != "warning" && lvl != "error" {
+			return
+		}
+		pid := strings.TrimSpace(pluginID)
+		if pid == "" {
+			pid = "unknown"
+		}
+		now := time.Now().UnixNano()
+		v, _ := buckets.LoadOrStore(pid, &tsxConsoleBucket{})
+		b := v.(*tsxConsoleBucket)
+		winStart := b.windowStart.Load()
+		if winStart == 0 || now-winStart >= int64(windowDur) {
+			if b.windowStart.CompareAndSwap(winStart, now) {
+				b.count.Store(0)
+			}
+		}
+		n := b.count.Add(1)
+		if n > maxPerWin {
+			return
+		}
+		msg := redact.Text(strings.TrimSpace(message))
+		if n == maxPerWin {
+			log.Printf("pluginui tsx %s [%s]: %s (rate-limited)", pid, lvl, msg)
+			return
+		}
+		log.Printf("pluginui tsx %s [%s]: %s", pid, lvl, msg)
+	}
 }

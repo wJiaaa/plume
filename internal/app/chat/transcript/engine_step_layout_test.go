@@ -56,7 +56,7 @@ func TestSplitEngineStepRendersToolsAboveProseHidesRunningRowAndShowsDelivery(t 
 		t.Fatal("拆分后的多行最终正文步在流式阶段应隐藏底部运行状态行")
 	}
 
-	// 轮末结算并携带回合级 FileChanges：工具组在前，正文挂出页脚，末尾挂出唯一交付卡。
+	// 轮末结算并携带回合级 FileChanges：工具组在前，正文其后，文件交付卡在正文之下、统一操作页脚之前。
 	replyStep.Done = true
 	replyStep.FinishedAt = now.Add(5 * time.Second)
 	replyStep.FileChanges = &llm.FileChangeRef{IDs: []string{"chg-1"}, Paths: []string{"app.go"}}
@@ -66,8 +66,7 @@ func TestSplitEngineStepRendersToolsAboveProseHidesRunningRowAndShowsDelivery(t 
 	}
 	doneItems := BuildTranscriptItemsForView(view, false, true)
 	toolIdx, replyIdx = -1, -1
-	deliveryIdx := -1
-	replyHasActions := false
+	deliveryIdx, footerIdx := -1, -1
 	for i, it := range doneItems {
 		switch it.Kind {
 		case state.ItemToolGroup:
@@ -78,17 +77,14 @@ func TestSplitEngineStepRendersToolsAboveProseHidesRunningRowAndShowsDelivery(t 
 			if replyIdx < 0 {
 				replyIdx = i
 			}
-			if it.ShowActions {
-				replyHasActions = true
-			}
 		case state.ItemDelivery:
 			deliveryIdx = i
+		case state.ItemFooter:
+			footerIdx = i
 		}
 	}
-	if toolIdx < 0 || replyIdx < 0 || deliveryIdx < 0 || !(toolIdx < replyIdx && replyIdx < deliveryIdx) {
-		t.Fatalf("轮末排版顺序应为 ToolGroup < Reply < Delivery: toolIdx=%d replyIdx=%d deliveryIdx=%d", toolIdx, replyIdx, deliveryIdx)
-	}
-	if !replyHasActions {
-		t.Fatal("最终正文步结算后应显示消息操作页脚")
+	if toolIdx < 0 || replyIdx < 0 || deliveryIdx < 0 || footerIdx < 0 ||
+		!(toolIdx < replyIdx && replyIdx < deliveryIdx && deliveryIdx < footerIdx) {
+		t.Fatalf("轮末排版顺序应为 ToolGroup < Reply < Delivery < Footer: toolIdx=%d replyIdx=%d deliveryIdx=%d footerIdx=%d", toolIdx, replyIdx, deliveryIdx, footerIdx)
 	}
 }

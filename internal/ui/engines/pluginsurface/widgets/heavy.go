@@ -64,11 +64,24 @@ type diffDraftAnchor struct {
 }
 
 type diffToolbarState struct {
-	fileCount   int
-	totalAdded  int
-	totalRem    int
-	anyExpanded bool
-	wrap        bool
+	fileCountText  string
+	totalAdded     int
+	totalRem       int
+	anyExpanded    bool
+	wrap           bool
+	expandAllTip   string
+	collapseAllTip string
+	unifiedLabel   string
+	splitLabel     string
+	wrapTip        string
+}
+
+type diffFileItemState struct {
+	open      bool
+	split     bool
+	wrap      bool
+	copyTip   string
+	copiedTip string
 }
 
 // BuildDiffView 渲染宿主内置多文件差异对比器：复用 diffstream 与 MyGo editor.DiffView，
@@ -116,11 +129,16 @@ func BuildDiffView(key string, initNode uischema.Node, nodeFn func() uischema.No
 			}
 		}
 		return diffToolbarState{
-			fileCount:   len(files),
-			totalAdded:  added,
-			totalRem:    rem,
-			anyExpanded: anyOpen,
-			wrap:        wrapSig.Get(),
+			fileCountText:  host.ResolveText(TextDiffFileCount, strconv.Itoa(len(files))),
+			totalAdded:     added,
+			totalRem:       rem,
+			anyExpanded:    anyOpen,
+			wrap:           wrapSig.Get(),
+			expandAllTip:   host.ResolveText(TextDiffExpandAll, ""),
+			collapseAllTip: host.ResolveText(TextDiffCollapseAll, ""),
+			unifiedLabel:   host.ResolveText(TextDiffUnified, ""),
+			splitLabel:     host.ResolveText(TextDiffSplit, ""),
+			wrapTip:        host.ResolveText(TextDiffWrap, ""),
 		}
 	})
 
@@ -131,29 +149,31 @@ func BuildDiffView(key string, initNode uischema.Node, nodeFn func() uischema.No
 		}),
 	).Children(func() {
 		ui.Show(func() bool { return len(filesMemo.Get()) == 0 }, func() {
-			empty := initSpec.EmptyText
-			if empty == "" {
-				empty = "暂无差异"
+			emptyFn := func() string {
+				if initSpec.EmptyText != "" {
+					return initSpec.EmptyText
+				}
+				return host.ResolveText(TextEmptyDiff, "")
 			}
 			ui.Box().Key(key+"-empty").Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space12), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-				ui.Text(empty).Style(s.FontSize(theme.FontSmall), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
+				ui.Text(emptyFn).Style(s.FontSize(theme.FontSmall), s.TextColor(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint })))
 			})
 		}, func() {
 			ui.DynamicOn(toolbarMemo.Get, func(tb diffToolbarState) {
 				diffstream.Toolbar(diffstream.ToolbarSpec{
 					Key:            key + "-tb",
-					FileCountText:  fmt.Sprintf("%d 个文件", tb.fileCount),
+					FileCountText:  tb.fileCountText,
 					TotalAdded:     tb.totalAdded,
 					TotalRemoved:   tb.totalRem,
 					AnyExpanded:    tb.anyExpanded,
 					CanSplit:       true,
 					Split:          splitSig.Get,
 					Wrap:           tb.wrap,
-					ExpandAllTip:   "展开全部",
-					CollapseAllTip: "折叠全部",
-					UnifiedLabel:   "统一",
-					SplitLabel:     "分栏",
-					WrapTip:        "自动换行",
+					ExpandAllTip:   tb.expandAllTip,
+					CollapseAllTip: tb.collapseAllTip,
+					UnifiedLabel:   tb.unifiedLabel,
+					SplitLabel:     tb.splitLabel,
+					WrapTip:        tb.wrapTip,
 					OnToggleAll: func() {
 						files := filesMemo.Peek()
 						collapseAll := tb.anyExpanded
@@ -174,30 +194,24 @@ func BuildDiffView(key string, initNode uischema.Node, nodeFn func() uischema.No
 			})
 
 			ui.For(filePathsMemo, func(p string) string { return p }, func(path string) {
-				fileStateMemo := ui.NewMemo(func() [3]int {
+				fileStateMemo := ui.NewMemo(func() diffFileItemState {
 					_ = collapsedRev.Get()
-					open := 1
-					if collapsed[path] {
-						open = 0
+					return diffFileItemState{
+						open:      !collapsed[path],
+						split:     splitSig.Get(),
+						wrap:      wrapSig.Get(),
+						copyTip:   host.ResolveText(TextDiffCopyPath, ""),
+						copiedTip: host.ResolveText(TextDiffCopied, ""),
 					}
-					split := 0
-					if splitSig.Get() {
-						split = 1
-					}
-					wrap := 0
-					if wrapSig.Get() {
-						wrap = 1
-					}
-					return [3]int{open, split, wrap}
 				})
-				ui.DynamicOn(fileStateMemo.Get, func(flags [3]int) {
+				ui.DynamicOn(fileStateMemo.Get, func(st diffFileItemState) {
 					f, ok := findDiffFile(filesMemo.Peek(), path)
 					if !ok {
 						return
 					}
-					isOpen := flags[0] == 1
-					isSplit := flags[1] == 1
-					isWrap := flags[2] == 1
+					isOpen := st.open
+					isSplit := st.split
+					isWrap := st.wrap
 					added, rem := resolveDiffCounts(f)
 					lineActID := ""
 					if dv := ui.Untrack(func() *uischema.DiffViewSpec { return nodeFn().DiffView }); dv != nil {
@@ -209,7 +223,7 @@ func BuildDiffView(key string, initNode uischema.Node, nodeFn func() uischema.No
 						extraActions = func() {
 							action.Button(action.ButtonSpec{
 								Key:   key + "-addnote-" + path,
-								Label: func() string { return "批注" },
+								Label: func() string { return host.ResolveText(TextDiffAnnotate, "") },
 								Tone:  action.ToneGhost,
 								Size:  action.SizeXS,
 								OnClick: func() {
@@ -234,8 +248,8 @@ func BuildDiffView(key string, initNode uischema.Node, nodeFn func() uischema.No
 						Deleted:      f.Status == "deleted",
 						Open:         isOpen,
 						ShowDir:      true,
-						CopyTip:      "复制路径",
-						CopiedTip:    "已复制",
+						CopyTip:      st.copyTip,
+						CopiedTip:    st.copiedTip,
 						ExtraActions: extraActions,
 						OnToggle: func() {
 							collapsed[path] = !collapsed[path]
@@ -329,32 +343,41 @@ func renderDiffFileBody(
 		}
 		ui.Show(showComposer, func() {
 			anchor := ui.Untrack(draftAnchor.Get)
-			diffstream.CommentComposer(diffstream.CommentComposerSpec{
-				Key:         key + "-composer-" + f.Path,
-				RangeLabel:  fmt.Sprintf("%s L%d", anchor.side, anchor.line),
-				Draft:       draftText,
-				Placeholder: "输入行级批注...",
-				CancelLabel: "取消",
-				SaveLabel:   "提交批注",
-				OnCancel: func() {
-					draftAnchor.Set(diffDraftAnchor{})
-					draftText.Set("")
-				},
-				OnSave: func() {
-					body := strings.TrimSpace(draftText.Peek())
-					curAnchor := draftAnchor.Peek()
-					if body == "" || !curAnchor.active {
-						return
-					}
-					host.DispatchPayloadAction(lineActID, map[string]string{
-						uischema.DiffFieldFile:    curAnchor.file,
-						uischema.DiffFieldSide:    curAnchor.side,
-						uischema.DiffFieldLine:    strconv.Itoa(curAnchor.line),
-						uischema.DiffFieldComment: body,
-					})
-					draftAnchor.Set(diffDraftAnchor{})
-					draftText.Set("")
-				},
+			composerTexts := ui.NewMemo(func() [3]string {
+				return [3]string{
+					host.ResolveText(TextDiffCommentPlaceholder, ""),
+					host.ResolveText(TextCancel, ""),
+					host.ResolveText(TextDiffCommentSave, ""),
+				}
+			})
+			ui.DynamicOn(composerTexts.Get, func(lbl [3]string) {
+				diffstream.CommentComposer(diffstream.CommentComposerSpec{
+					Key:         key + "-composer-" + f.Path,
+					RangeLabel:  fmt.Sprintf("%s L%d", anchor.side, anchor.line),
+					Draft:       draftText,
+					Placeholder: lbl[0],
+					CancelLabel: lbl[1],
+					SaveLabel:   lbl[2],
+					OnCancel: func() {
+						draftAnchor.Set(diffDraftAnchor{})
+						draftText.Set("")
+					},
+					OnSave: func() {
+						body := strings.TrimSpace(draftText.Peek())
+						curAnchor := draftAnchor.Peek()
+						if body == "" || !curAnchor.active {
+							return
+						}
+						host.DispatchPayloadAction(lineActID, map[string]string{
+							uischema.DiffFieldFile:    curAnchor.file,
+							uischema.DiffFieldSide:    curAnchor.side,
+							uischema.DiffFieldLine:    strconv.Itoa(curAnchor.line),
+							uischema.DiffFieldComment: body,
+						})
+						draftAnchor.Set(diffDraftAnchor{})
+						draftText.Set("")
+					},
+				})
 			})
 		})
 	}
@@ -471,13 +494,13 @@ func BuildRichInput(key string, initNode uischema.Node, nodeFn func() uischema.N
 			if lbl := specOf().SendLabel; lbl != "" {
 				return lbl
 			}
-			return "发送"
+			return host.ResolveText(TextSend, "")
 		},
 		StopLabel: func() string {
 			if lbl := specOf().StopLabel; lbl != "" {
 				return lbl
 			}
-			return "停止"
+			return host.ResolveText(TextStop, "")
 		},
 		OnSend: func() {
 			if ui.Untrack(disabledFn) || host.DispatchPayloadAction == nil {

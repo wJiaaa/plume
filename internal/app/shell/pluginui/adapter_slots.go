@@ -347,7 +347,7 @@ func (a *ExternalUIAdapter) MatchToolCard(req stateplugins.ToolCardReq) bool {
 	return a.HasToolCard(req.ToolName)
 }
 
-// BuildToolCard 渲染插件自定义工具调用卡片：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件挂载隔离 HTML。
+// BuildToolCard 渲染插件自定义工具调用卡片：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
 func (a *ExternalUIAdapter) BuildToolCard(_ locales.Messages, req stateplugins.ToolCardReq) {
 	e, ok := a.matchToolCard(req.ToolName)
 	if !ok {
@@ -366,17 +366,11 @@ func (a *ExternalUIAdapter) BuildToolCard(_ locales.Messages, req stateplugins.T
 	if a.mountNativeView(e, nvCtx) {
 		return
 	}
-	if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotToolCard, req.SessionID, initCtx, req.BuildFallback) {
-		return
-	}
-	if strings.TrimSpace(e.Origin) == "builtin" {
-		if req.BuildFallback != nil {
-			req.BuildFallback()
-		}
-		return
-	}
-	a.mountExtraHTML(e, sid, uischema.SlotToolCard, req.SessionID, "", req.Popout, winID, req.NewWebView,
-		initCtx, req.Width, 0, defaultCardHeight, req.BuildFallback)
+	a.mountExternalCardSlot(externalSlotMountReq{
+		entry: e, surfaceID: sid, uiSlot: uischema.SlotToolCard, sessionID: req.SessionID,
+		popout: req.Popout, windowID: winID, newWV: req.NewWebView, initCtx: initCtx,
+		width: req.Width, fallbackH: defaultCardHeight, fallback: req.BuildFallback,
+	})
 }
 
 // HasDeliveryRow 以 O(1) 预编译快照标志报告是否有外部插件声明接管后台投递行。
@@ -390,7 +384,7 @@ func (a *ExternalUIAdapter) MatchDeliveryRow(_ stateplugins.DeliveryRowReq) bool
 	return a.HasDeliveryRow()
 }
 
-// BuildDeliveryRow 渲染插件自定义后台投递卡片：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件挂载隔离 HTML。
+// BuildDeliveryRow 渲染插件自定义后台投递卡片：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
 func (a *ExternalUIAdapter) BuildDeliveryRow(_ locales.Messages, req stateplugins.DeliveryRowReq) {
 	if entries := a.slotsByKind(pluginapi.UISlotAgentDelivery, ""); len(entries) > 0 {
 		e := entries[0]
@@ -403,14 +397,10 @@ func (a *ExternalUIAdapter) BuildDeliveryRow(_ locales.Messages, req stateplugin
 		if a.mountNativeView(e, nvCtx) {
 			return
 		}
-		if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotAgentDelivery, req.SessionID, initCtx, nil) {
-			return
-		}
-		if strings.TrimSpace(e.Origin) == "builtin" {
-			return
-		}
-		a.mountExtraHTML(e, sid, uischema.SlotAgentDelivery, req.SessionID, "", false, winID, nil,
-			initCtx, req.Width, 0, defaultCardHeight, nil)
+		a.mountExternalCardSlot(externalSlotMountReq{
+			entry: e, surfaceID: sid, uiSlot: uischema.SlotAgentDelivery, sessionID: req.SessionID,
+			windowID: winID, initCtx: initCtx, width: req.Width, fallbackH: defaultCardHeight,
+		})
 	}
 }
 

@@ -887,14 +887,14 @@ func goodReadsAndValueMethods(a *state.App, id string, target *state.SessionView
             "POS-R5-independent-same-name-struct-and-external-fields",
             "internal/app/state/app.go",
             {
-                "internal/app/pluginviews/ops/ssh/good_independent.go": """package ssh
+                "internal/app/pluginviews/ops/usage/good_independent.go": """package usage
 import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/app/state"
 	"plume/internal/core/session"
 )
-type sshPublishEvent struct {
-	Sessions *[]pluginapi.SSHConnectionRef
+type usagePublishEvent struct {
+	Sessions *[]pluginapi.BrowserTabView
 }
 type independentBox struct {
 	CurrentID string
@@ -902,12 +902,12 @@ type independentBox struct {
 	Views     map[string]*state.SessionView
 }
 func (b *independentBox) ReplaceSessionList(list []session.Summary) { b.Sessions = list }
-func goodIndependent(ev sshPublishEvent, resp pluginapi.TerminalSessionStateResponse) {
+func goodIndependent(ev usagePublishEvent, resp pluginapi.WebSurfaceStateResponse) {
 	if ev.Sessions != nil {
 		_ = *ev.Sessions
 	}
 	ev.Sessions = nil
-	resp.Sessions = nil
+	resp.Tabs = nil
 	box := &independentBox{
 		CurrentID: "ok",
 		Sessions:  []session.Summary{{ID: "s1"}},

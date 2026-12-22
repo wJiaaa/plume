@@ -23,16 +23,17 @@ const (
 
 // ActionRowSpec 描述消息操作行的尺寸偏移、显隐触发器与按钮插槽。
 type ActionRowSpec struct {
-	Key          string
-	Gap          float32
-	OffsetX      float32
-	AlwaysStatic bool             // 为 true 时固定常显且不挂 LiveOpacity，保留主对话最新一条合成路径
-	AlwaysShown  func() bool      // 响应式常显判断（如群聊最新一条会随新消息到来变为历史消息）
-	Hovered      func() bool      // 外层消息命中区悬停状态
-	FocusTarget  ui.Element       // 可选聚焦目标；内部 FocusWithin 时保持操作行可见
-	Copied       *ui.Signal[bool] // 可选复制反馈信号；为 true 时保持显示（1800ms）
-	Reduced      func() bool      // 有效减少动效读取器；为空时读取 theme.Reduced()
-	Children     func()
+	Key             string
+	Gap             float32
+	OffsetX         float32
+	AlwaysStatic    bool             // 为 true 时固定常显且不挂 LiveOpacity，保留主对话最新一条合成路径
+	AlwaysShown     func() bool      // 响应式常显判断（如群聊最新一条会随新消息到来变为历史消息）
+	Hovered         func() bool      // 外层消息命中区悬停状态（经 FocusTarget 真实指针移动门控）
+	ExternalHovered func() bool      // 可选外部跨行悬停状态（须由调用方自行过滤滚动伪悬停，不经 FocusTarget 指针门控）
+	FocusTarget     ui.Element       // 可选聚焦目标；内部 FocusWithin 时保持操作行可见
+	Copied          *ui.Signal[bool] // 可选复制反馈信号；为 true 时保持显示（1800ms）
+	Reduced         func() bool      // 有效减少动效读取器；为空时读取 theme.Reduced()
+	Children        func()
 }
 
 // ActionRow 渲染主对话与群聊共用的消息操作行：
@@ -57,6 +58,7 @@ func ActionRow(spec ActionRowSpec) ui.Element {
 			vis := (spec.AlwaysShown != nil && spec.AlwaysShown()) ||
 				(spec.Copied != nil && spec.Copied.Get()) ||
 				(hovered != nil && hovered()) ||
+				(spec.ExternalHovered != nil && spec.ExternalHovered()) ||
 				(spec.FocusTarget != (ui.Element{}) && spec.FocusTarget.FocusWithin())
 			if vis {
 				return 1

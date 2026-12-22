@@ -1,9 +1,13 @@
-// native_and_peer.go 定义可挂载视图槽位呈现形态校验与同伴会话互通能力（sessions.peer）强类型契约。
+// native_and_peer.go 定义可挂载视图槽位呈现形态校验、同伴会话互通（sessions.peer）与流式原生终端（terminal.stream）契约。
 package pluginapi
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
+	"github.com/wJiaaa/plume/pkg/internal/strictjson"
 )
 
 // UISlotPresentation 表示可挂载视图槽位显式声明的宿主呈现形态（隔离 HTML、零 HTML 声明式原生渲染或原生 TSX 视图）。
@@ -21,7 +25,7 @@ func ValidUISlotPresentation(p UISlotPresentation) bool {
 	return p == PresentationHTML || p == PresentationDeclarative || p == PresentationTSX
 }
 
-// IsMountableViewSlot 报告 k 是否属于第一层可挂载视图槽位（外置插件须提供隔离 HTML 入口或声明 declarative 形态，内置可信插件由宿主静态绑定或声明式承载）。
+// IsMountableViewSlot 报告 k 是否属于第一层可挂载视图槽位（外置插件须提供隔离 HTML 入口、声明 declarative 形态或受支持的 tsx 形态，内置可信插件由宿主静态绑定或声明式承载）。
 func IsMountableViewSlot(k UISlotKind) bool {
 	switch k {
 	case UISlotPage, UISlotPanel, UISlotSettings, UISlotToolCard, UISlotRequestCard,
@@ -32,13 +36,50 @@ func IsMountableViewSlot(k UISlotKind) bool {
 	}
 }
 
+// SupportsUISlotPresentation 报告槽位类型 kind 是否支持显式声明的呈现形态 pres。
+// 这是清单校验与宿主挂载分发的唯一权威能力矩阵：document_viewer 依赖只读文件流预览，仅支持 html/declarative，不支持 tsx；
+// modal 与 page_sidebar 支持省略 presentation 的默认声明式或显式 tsx 呈现（page_sidebar 仍禁 HTML）。
+func SupportsUISlotPresentation(kind UISlotKind, pres UISlotPresentation) bool {
+	switch pres {
+	case PresentationHTML, PresentationDeclarative:
+		return IsMountableViewSlot(kind)
+	case PresentationTSX:
+		switch kind {
+		case UISlotPage, UISlotPageSidebar, UISlotPanel, UISlotSettings, UISlotModal,
+			UISlotToolCard, UISlotRequestCard, UISlotCodeBlock,
+			UISlotAgentDelivery, UISlotConversationCard:
+			return true
+		default:
+			return false
+		}
+	default:
+		return false
+	}
+}
+
+// TSXSupportedSlots 返回当前契约矩阵支持 presentation="tsx" 的全部槽位类型有序副本（共 10 类，含 page_sidebar，不含 document_viewer）。
+func TSXSupportedSlots() []UISlotKind {
+	return []UISlotKind{
+		UISlotPage,
+		UISlotPageSidebar,
+		UISlotPanel,
+		UISlotSettings,
+		UISlotModal,
+		UISlotToolCard,
+		UISlotRequestCard,
+		UISlotCodeBlock,
+		UISlotAgentDelivery,
+		UISlotConversationCard,
+	}
+}
+
 // validateUISlotPresentation 校验单个 UISlotDecl 的 presentation 与 entry/kind 组合约束。
 func validateUISlotPresentation(s UISlotDecl) error {
 	if s.Presentation != "" && !ValidUISlotPresentation(s.Presentation) {
 		return fmt.Errorf("uiSlot %q has invalid presentation %q", s.ID, s.Presentation)
 	}
 	if s.Presentation == PresentationHTML {
-		if !IsMountableViewSlot(s.Kind) {
+		if !SupportsUISlotPresentation(s.Kind, PresentationHTML) {
 			return fmt.Errorf("uiSlot %q (%s) does not support html presentation", s.ID, s.Kind)
 		}
 		if s.Entry == "" || !strings.HasSuffix(s.Entry, ".html") {
@@ -46,7 +87,7 @@ func validateUISlotPresentation(s UISlotDecl) error {
 		}
 	}
 	if s.Presentation == PresentationTSX {
-		if !IsMountableViewSlot(s.Kind) && s.Kind != UISlotModal {
+		if !SupportsUISlotPresentation(s.Kind, PresentationTSX) {
 			return fmt.Errorf("uiSlot %q (%s) does not support tsx presentation", s.ID, s.Kind)
 		}
 		if s.Entry == "" || (!strings.HasSuffix(s.Entry, ".tsx") && !strings.HasSuffix(s.Entry, ".ts")) {
@@ -57,7 +98,7 @@ func validateUISlotPresentation(s UISlotDecl) error {
 		return fmt.Errorf("uiSlot %q non-html entry %q requires explicit presentation", s.ID, s.Entry)
 	}
 	if s.Presentation == PresentationDeclarative {
-		if !IsMountableViewSlot(s.Kind) {
+		if !SupportsUISlotPresentation(s.Kind, PresentationDeclarative) {
 			return fmt.Errorf("uiSlot %q (%s) does not support declarative presentation", s.ID, s.Kind)
 		}
 		if s.Entry != "" {
@@ -69,7 +110,7 @@ func validateUISlotPresentation(s UISlotDecl) error {
 		if s.Entry != "" {
 			return fmt.Errorf("uiSlot %q (%s) must not declare html entry", s.ID, s.Kind)
 		}
-	case UISlotModal:
+	case UISlotModal, UISlotPageSidebar:
 		if s.Entry != "" && s.Presentation != PresentationTSX {
 			return fmt.Errorf("uiSlot %q (%s) must not declare non-tsx entry", s.ID, s.Kind)
 		}
@@ -217,4 +258,108 @@ type PeerReceipt struct {
 // PeerReceiptsResponse 描述跨会话来信投递回执列表响应（sessions.peer/receipts）。
 type PeerReceiptsResponse struct {
 	Receipts []PeerReceipt `json:"receipts"`
+}
+
+// CapTerminalStream 授权插件向宿主原生终端控件推送双向 PTY 字节流与窗口尺寸控制（terminal.stream）。
+const CapTerminalStream Capability = "terminal.stream"
+
+const (
+	// MaxTerminalChunkBytes 限制单次 terminal.stream/write_output 与 input 事件的原始字节上限（180 KiB，与 process.stdio 同规格）。
+	MaxTerminalChunkBytes = 180 * 1024
+	// MaxTerminalWindowBytes 限制单条逻辑终端在宿主侧待消费输出的缓冲高水位（256 KiB）。
+	MaxTerminalWindowBytes = 256 * 1024
+	// MaxTerminalsPerPlugin 限制单个插件实例同时打开的活跃逻辑终端数量上限。
+	MaxTerminalsPerPlugin = 16
+	// MaxTerminalsGlobal 限制全宿主同时打开的活跃逻辑终端数量上限。
+	MaxTerminalsGlobal = 32
+	// MaxTerminalTailLines 限制 PlumeHost.captureTerminalTail 单次截取的最大行数。
+	MaxTerminalTailLines = 500
+)
+
+// TerminalStreamOpenRequest 描述插件申请打开一条逻辑终端流的请求载荷（terminal.stream/open）。
+type TerminalStreamOpenRequest struct {
+	StreamID string `json:"streamId"`
+	Title    string `json:"title,omitempty"`
+	Cols     int    `json:"cols,omitempty"`
+	Rows     int    `json:"rows,omitempty"`
+}
+
+// TerminalStreamWriteRequest 描述插件向宿主推送原始终端输出字节块的请求载荷（terminal.stream/write_output）。
+type TerminalStreamWriteRequest struct {
+	StreamID   string `json:"streamId"`
+	DataBase64 string `json:"dataBase64"`
+}
+
+// TerminalStreamCloseRequest 描述插件主动结束逻辑终端流的请求载荷（terminal.stream/close）。
+type TerminalStreamCloseRequest struct {
+	StreamID string `json:"streamId"`
+	ExitCode int    `json:"exitCode,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+}
+
+// TerminalStreamEvent 是宿主发往插件的 terminal.stream_event 下行流事件载荷（用户输入、尺寸变更与断开通知）。
+type TerminalStreamEvent struct {
+	StreamID   string `json:"streamId"`
+	Kind       string `json:"kind"`
+	DataBase64 string `json:"dataBase64,omitempty"`
+	Cols       int    `json:"cols,omitempty"`
+	Rows       int    `json:"rows,omitempty"`
+}
+
+// ValidTerminalStreamEventKind 报告 kind 是否为支持的 terminal.stream_event 下行事件类型。
+func ValidTerminalStreamEventKind(kind string) bool {
+	switch kind {
+	case "input", "resize", "detach":
+		return true
+	default:
+		return false
+	}
+}
+
+// DecodeTerminalStreamEvent 严格解码宿主发往插件的 terminal.stream_event 通知载荷。
+func DecodeTerminalStreamEvent(raw json.RawMessage) (TerminalStreamEvent, error) {
+	req := []string{"streamId", "kind"}
+	opt := []string{"dataBase64", "cols", "rows"}
+	root, err := parseWireObject(raw, CodeInvalidArgument, "terminal.stream_event", req, opt)
+	if err != nil {
+		return TerminalStreamEvent{}, err
+	}
+	r := strictjson.FieldReader{Node: root}
+	ev := TerminalStreamEvent{
+		StreamID:   r.ReqStr("streamId"),
+		Kind:       r.ReqStr("kind"),
+		DataBase64: r.OptStr("dataBase64"),
+	}
+	if r.Err != nil {
+		return TerminalStreamEvent{}, NewError(CodeInvalidArgument, "terminal.stream_event: "+r.Err.Error())
+	}
+	if !manifestcheck.IsValidOpaqueRef(ev.StreamID) || !ValidTerminalStreamEventKind(ev.Kind) {
+		return TerminalStreamEvent{}, NewError(CodeInvalidArgument, "invalid terminal.stream_event streamId or kind")
+	}
+	if len(ev.DataBase64) > MaxPayloadBytes {
+		return TerminalStreamEvent{}, NewError(CodeInvalidArgument, "terminal.stream_event payload exceeds 256 KiB limit")
+	}
+	if v, ok, err := root.OptInt64("cols"); err != nil {
+		return TerminalStreamEvent{}, NewError(CodeInvalidArgument, "terminal.stream_event cols: "+err.Error())
+	} else if ok {
+		if v < 0 || v > 1000 {
+			return TerminalStreamEvent{}, NewError(CodeInvalidArgument, "terminal.stream_event cols out of range")
+		}
+		ev.Cols = int(v)
+	}
+	if v, ok, err := root.OptInt64("rows"); err != nil {
+		return TerminalStreamEvent{}, NewError(CodeInvalidArgument, "terminal.stream_event rows: "+err.Error())
+	} else if ok {
+		if v < 0 || v > 1000 {
+			return TerminalStreamEvent{}, NewError(CodeInvalidArgument, "terminal.stream_event rows out of range")
+		}
+		ev.Rows = int(v)
+	}
+	return ev, nil
+}
+
+// IsValidTerminalStreamID 校验逻辑终端流 ID 是否符合非空不透明标识规范。
+func IsValidTerminalStreamID(id string) bool {
+	trimmed := strings.TrimSpace(id)
+	return trimmed != "" && manifestcheck.IsValidOpaqueRef(trimmed)
 }

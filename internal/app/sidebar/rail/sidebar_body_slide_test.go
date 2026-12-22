@@ -47,22 +47,22 @@ type slideTestFixture struct {
 	app    *state.App
 	host   *Host
 	pr     *slideStubSidebarSpec
-	ssh    *slideStubSidebarSpec
+	ops    *slideStubSidebarSpec
 	opened string
 }
 
 func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
 	t.Helper()
 	pr := &slideStubSidebarSpec{pageID: state.SidebarShortcutPullRequests, headerText: "PR 侧栏头部", actionLabel: "PR 侧栏操作"}
-	ssh := &slideStubSidebarSpec{pageID: state.SidebarShortcutSSH, headerText: "SSH 侧栏头部", actionLabel: "SSH 侧栏操作"}
+	ops := &slideStubSidebarSpec{pageID: testSidebarShortcutHosts, headerText: "运维侧栏头部", actionLabel: "运维侧栏操作"}
 	pages := []stateplugins.RailPageSpec{
 		{ID: state.SidebarShortcutPullRequests, Title: "拉取请求", Tooltip: "拉取请求", Icon: icons.GitPullRequestArrow, Order: 10},
-		{ID: state.SidebarShortcutSSH, Title: "SSH 主机", Tooltip: "SSH 主机", Icon: icons.Server, Order: 20},
+		{ID: testSidebarShortcutHosts, Title: "主机监控", Tooltip: "主机监控", Icon: icons.Server, Order: 20},
 		{ID: testSidebarShortcutScheduled, Title: "定时任务", Tooltip: "定时任务", Icon: icons.Clock, Order: 30},
 	}
 	sidebars := map[string]*slideStubSidebarSpec{
 		pr.pageID:  pr,
-		ssh.pageID: ssh,
+		ops.pageID: ops,
 	}
 
 	sessions := make([]session.Summary, 0, max(1, sessionCount))
@@ -73,9 +73,9 @@ func newSlideTestFixture(t *testing.T, sessionCount int) *slideTestFixture {
 			UpdatedAt: int64(1700000000 - i*60),
 		})
 	}
-	fx := &slideTestFixture{pr: pr, ssh: ssh}
+	fx := &slideTestFixture{pr: pr, ops: ops}
 	fx.app = &state.App{SidebarOpen: true, Sessions: sessions}
-	fx.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, state.SidebarShortcutSSH, testSidebarShortcutScheduled})
+	fx.app.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, state.SidebarShortcutPullRequests, testSidebarShortcutHosts, testSidebarShortcutScheduled})
 	fx.app.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions})
 	fx.host = &Host{
 		Sessions: &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
@@ -240,36 +240,36 @@ func TestSidebarBodySlideDirectionAndStaticChrome(t *testing.T) {
 		t.Fatalf("PR 收敛后点击交互应正常，clicked=%d", fx.pr.clicked)
 	}
 
-	// 2. 继续向右切：pr(1) -> ssh(2)
-	mustClick(t, tester, "SSH 主机")
+	// 2. 继续向右切：pr(1) -> ops(2)
+	mustClick(t, tester, "主机监控")
 	stepFrame(tester, 55*time.Millisecond)
-	assertNudgedLeft(t, "PR->SSH 退场 PR 层", mustFind(t, tester, "PR 侧栏操作"), prRest, 2, sidebarSlideExitDist+0.5)
-	assertNudgedRight(t, "PR->SSH 入场 SSH 层", mustFind(t, tester, "SSH 侧栏操作"), prRest, 3, sidebarSlideEnterDist+0.5)
-	assertChromeStatic("PR->SSH 中段")
+	assertNudgedLeft(t, "PR->运维 退场 PR 层", mustFind(t, tester, "PR 侧栏操作"), prRest, 2, sidebarSlideExitDist+0.5)
+	assertNudgedRight(t, "PR->运维 入场运维层", mustFind(t, tester, "运维侧栏操作"), prRest, 3, sidebarSlideEnterDist+0.5)
+	assertChromeStatic("PR->运维 中段")
 
 	stepFrame(tester, 65*time.Millisecond)
 	if _, still := tester.Find("PR 侧栏操作"); still {
-		t.Fatal("PR->SSH 120ms 后 PR 退场层应已卸载")
+		t.Fatal("PR->运维 120ms 后 PR 退场层应已卸载")
 	}
 	stepFrame(tester, 120*time.Millisecond)
-	sshRest := mustFind(t, tester, "SSH 侧栏操作")
-	if math.Abs(float64(sshRest.X-10)) > 0.5 {
-		t.Fatalf("SSH 收敛后应归位到 X=10：got=%+v", sshRest)
+	opsRest := mustFind(t, tester, "运维侧栏操作")
+	if math.Abs(float64(opsRest.X-10)) > 0.5 {
+		t.Fatalf("运维页收敛后应归位到 X=10：got=%+v", opsRest)
 	}
 
-	// 3. 向左切回：ssh(2) -> 主页(0)
+	// 3. 向左切回：ops(2) -> 主页(0)
 	mustClick(t, tester, "主页")
 	stepFrame(tester, 55*time.Millisecond)
-	assertNudgedRight(t, "SSH->主页 退场 SSH 层", mustFind(t, tester, "SSH 侧栏操作"), sshRest, 2, sidebarSlideExitDist+0.5)
-	assertNudgedLeft(t, "SSH->主页 入场默认层", mustFind(t, tester, m.MenuNewChat()), newChatRest, 3, sidebarSlideEnterDist+0.5)
-	assertChromeStatic("SSH->主页 中段")
+	assertNudgedRight(t, "运维->主页 退场运维层", mustFind(t, tester, "运维侧栏操作"), opsRest, 2, sidebarSlideExitDist+0.5)
+	assertNudgedLeft(t, "运维->主页 入场默认层", mustFind(t, tester, m.MenuNewChat()), newChatRest, 3, sidebarSlideEnterDist+0.5)
+	assertChromeStatic("运维->主页 中段")
 
 	stepFrame(tester, 65*time.Millisecond)
-	if _, still := tester.Find("SSH 侧栏操作"); still {
-		t.Fatal("SSH->主页 120ms 后 SSH 退场层应已卸载")
+	if _, still := tester.Find("运维侧栏操作"); still {
+		t.Fatal("运维->主页 120ms 后运维退场层应已卸载")
 	}
 	stepFrame(tester, 120*time.Millisecond)
-	assertRectNear(t, "SSH->主页 收敛归位", mustFind(t, tester, m.MenuNewChat()), newChatRest, 0.5)
+	assertRectNear(t, "运维->主页 收敛归位", mustFind(t, tester, m.MenuNewChat()), newChatRest, 0.5)
 	assertCleanRailSignals(t, tester)
 }
 
@@ -291,11 +291,11 @@ func TestSidebarBodySlideSkipsSameBodyAndTracksNavOrder(t *testing.T) {
 		}
 	}
 
-	// 停在定时任务(order=3)后点左侧 SSH 主机(order=2)：因 navOrder 已同步为 3，应向左切（SSH 从左入，默认向右撤）。
-	mustClick(t, tester, "SSH 主机")
+	// 停在定时任务(order=3)后点左侧主机监控(order=2)：因 navOrder 已同步为 3，应向左切（运维层从左入，默认向右撤）。
+	mustClick(t, tester, "主机监控")
 	stepFrame(tester, 55*time.Millisecond)
-	assertNudgedRight(t, "定时任务->SSH 退场默认层", mustFind(t, tester, m.MenuNewChat()), newChatRest, 2, sidebarSlideExitDist+0.5)
-	assertNudgedLeft(t, "定时任务->SSH 入场 SSH 层", mustFind(t, tester, "SSH 侧栏操作"), newChatRest, 3, sidebarSlideEnterDist+0.5)
+	assertNudgedRight(t, "定时任务->运维 退场默认层", mustFind(t, tester, m.MenuNewChat()), newChatRest, 2, sidebarSlideExitDist+0.5)
+	assertNudgedLeft(t, "定时任务->运维 入场运维层", mustFind(t, tester, "运维侧栏操作"), newChatRest, 3, sidebarSlideEnterDist+0.5)
 	assertCleanRailSignals(t, tester)
 }
 
@@ -308,7 +308,7 @@ func TestSidebarBodySlideRapidInterruptAndTurnaround(t *testing.T) {
 	m := locales.In("zh-Hans")
 	newChatRest := mustFind(t, tester, m.MenuNewChat())
 
-	// 1. 三页连点打断：主页(0) -> pr(1) -> [55ms] -> ssh(2)
+	// 1. 三页连点打断：主页(0) -> pr(1) -> [55ms] -> ops(2)
 	mustClick(t, tester, "拉取请求")
 	stepFrame(tester, 55*time.Millisecond)
 	prMid := mustFind(t, tester, "PR 侧栏操作")
@@ -316,17 +316,17 @@ func TestSidebarBodySlideRapidInterruptAndTurnaround(t *testing.T) {
 		t.Fatalf("中段 PR 应在右侧轻推中：rect=%+v", prMid)
 	}
 
-	mustClick(t, tester, "SSH 主机")
+	mustClick(t, tester, "主机监控")
 	prInterrupt := mustFind(t, tester, "PR 侧栏操作")
 	if math.Abs(float64(prInterrupt.X-prMid.X)) > 1.5 {
 		t.Fatalf("三页连点打断瞬间 PR 应承接当前中段位置而非闪回 0：mid=%+v interrupt=%+v", prMid, prInterrupt)
 	}
 	stepFrame(tester, 55*time.Millisecond)
-	prOut55, sshIn55 := mustFind(t, tester, "PR 侧栏操作"), mustFind(t, tester, "SSH 侧栏操作")
+	prOut55, opsIn55 := mustFind(t, tester, "PR 侧栏操作"), mustFind(t, tester, "运维侧栏操作")
 	if shiftX(prOut55, newChatRest) >= shiftX(prInterrupt, newChatRest)-2 {
 		t.Fatalf("三页连点后 PR 应顺势向左撤出：before=%+v after=%+v", prInterrupt, prOut55)
 	}
-	assertNudgedRight(t, "连点后 SSH 入场层", sshIn55, newChatRest, 3, sidebarSlideEnterDist+0.5)
+	assertNudgedRight(t, "连点后运维入场层", opsIn55, newChatRest, 3, sidebarSlideEnterDist+0.5)
 
 	stepFrame(tester, 65*time.Millisecond)
 	if _, hasPR := tester.Find("PR 侧栏操作"); hasPR {
@@ -337,35 +337,35 @@ func TestSidebarBodySlideRapidInterruptAndTurnaround(t *testing.T) {
 	if _, hasDef := tester.Find(m.MenuNewChat()); hasDef {
 		t.Fatal("三页连点收敛后不应残留默认层")
 	}
-	sshDone := mustFind(t, tester, "SSH 侧栏操作")
-	if math.Abs(float64(sshDone.X-10)) > 0.5 || math.Abs(float64(sshDone.W-newChatRest.W)) > 0.5 {
-		t.Fatalf("三页连点收敛后 SSH 应精准归位：got=%+v", sshDone)
+	opsDone := mustFind(t, tester, "运维侧栏操作")
+	if math.Abs(float64(opsDone.X-10)) > 0.5 || math.Abs(float64(opsDone.W-newChatRest.W)) > 0.5 {
+		t.Fatalf("三页连点收敛后运维层应精准归位：got=%+v", opsDone)
 	}
 
-	// 2. 快速折返打断（A -> B -> A）：20ms 时 SSH 位移 > 18px，折返时应顺势继续向右撤出绝不倒车。
+	// 2. 快速折返打断（A -> B -> A）：20ms 时运维层位移 > 18px，折返时应顺势继续向右撤出绝不倒车。
 	mustClick(t, tester, "主页")
 	stepFrame(tester, 260*time.Millisecond)
 
-	mustClick(t, tester, "SSH 主机")
+	mustClick(t, tester, "主机监控")
 	stepFrame(tester, 20*time.Millisecond)
-	sshMid2 := mustFind(t, tester, "SSH 侧栏操作")
+	opsMid2 := mustFind(t, tester, "运维侧栏操作")
 
 	mustClick(t, tester, "主页")
-	sshRev0 := mustFind(t, tester, "SSH 侧栏操作")
-	if math.Abs(float64(sshRev0.X-sshMid2.X)) > 1.5 {
-		t.Fatalf("折返瞬间 SSH 应承接原位零跳变：%v -> %v", sshMid2.X, sshRev0.X)
+	opsRev0 := mustFind(t, tester, "运维侧栏操作")
+	if math.Abs(float64(opsRev0.X-opsMid2.X)) > 1.5 {
+		t.Fatalf("折返瞬间运维层应承接原位零跳变：%v -> %v", opsMid2.X, opsRev0.X)
 	}
 
 	stepFrame(tester, 55*time.Millisecond)
-	sshRev55, defRev55 := mustFind(t, tester, "SSH 侧栏操作"), mustFind(t, tester, m.MenuNewChat())
-	if sshRev55.X <= sshRev0.X+2 {
-		t.Fatalf("折返 55ms 退场 SSH 应顺势继续向右撤出绝不倒车：sshX %v -> %v", sshRev0.X, sshRev55.X)
+	opsRev55, defRev55 := mustFind(t, tester, "运维侧栏操作"), mustFind(t, tester, m.MenuNewChat())
+	if opsRev55.X <= opsRev0.X+2 {
+		t.Fatalf("折返 55ms 退场运维层应顺势继续向右撤出绝不倒车：opsX %v -> %v", opsRev0.X, opsRev55.X)
 	}
 	assertNudgedLeft(t, "折返 55ms 入场默认层", defRev55, newChatRest, 3, sidebarSlideEnterDist+0.5)
 
 	stepFrame(tester, 65*time.Millisecond)
-	if _, stillSSH := tester.Find("SSH 侧栏操作"); stillSSH {
-		t.Fatal("折返 120ms 后 SSH 退场层应已卸载")
+	if _, stillOps := tester.Find("运维侧栏操作"); stillOps {
+		t.Fatal("折返 120ms 后运维退场层应已卸载")
 	}
 	stepFrame(tester, 120*time.Millisecond)
 	assertRectNear(t, "折返收敛默认面板归位", mustFind(t, tester, m.MenuNewChat()), newChatRest, 0.5)
@@ -464,4 +464,90 @@ func TestSidebarBodySlideDrawerIsolation(t *testing.T) {
 	assertRectNear(t, "抽屉切回收敛默认面板归位", mustFind(t, drawerTester, m.MenuNewChat()), drawerRest, 0.5)
 	assertCleanRailSignals(t, permTester)
 	assertCleanRailSignals(t, drawerTester)
+}
+
+func TestSidebarBodySlideDoesNotRemountLeavingPane(t *testing.T) {
+	const sidebarW = float32(248)
+	fx := newSlideTestFixture(t, 2)
+	mounts := map[string]int{}
+	origBuild := fx.host.BuildRailPageSidebar
+	fx.host.BuildRailPageSidebar = func(m locales.Messages, req stateplugins.PageSidebarReq) {
+		mounts[req.PageID]++
+		origBuild(m, req)
+	}
+
+	tester := newPermanentSidebarTester(t, fx.app, fx.host, false, sidebarW)
+	stepFrame(tester, 300*time.Millisecond)
+
+	// 1. 进入 PR 后再切回主页：PR 作为退场层滑出时应复用原存活节点，绝不重复挂载第二份子树。
+	mustClick(t, tester, "拉取请求")
+	stepFrame(tester, 260*time.Millisecond)
+	if mounts[state.SidebarShortcutPullRequests] != 1 {
+		t.Fatalf("首次进入 PR 侧栏应仅挂载 1 次，实际=%d", mounts[state.SidebarShortcutPullRequests])
+	}
+
+	mustClick(t, tester, "主页")
+	stepFrame(tester, 55*time.Millisecond)
+	if mounts[state.SidebarShortcutPullRequests] != 1 {
+		t.Fatalf("离开 PR 侧栏滑出退场时不得重新挂载 PR，实际挂载次数=%d", mounts[state.SidebarShortcutPullRequests])
+	}
+	stepFrame(tester, 220*time.Millisecond)
+
+	// 2. 快速折返（主页 -> 运维 -> [20ms] -> 主页）：运维侧栏仅挂载 1 次，不得因转退场而重挂。
+	mustClick(t, tester, "主机监控")
+	stepFrame(tester, 20*time.Millisecond)
+	mustClick(t, tester, "主页")
+	stepFrame(tester, 55*time.Millisecond)
+	if mounts[testSidebarShortcutHosts] != 1 {
+		t.Fatalf("快速折返时运维侧栏应仅挂载 1 次，实际=%d", mounts[testSidebarShortcutHosts])
+	}
+	stepFrame(tester, 220*time.Millisecond)
+	assertCleanRailSignals(t, tester)
+}
+
+func TestTopNavCapsuleLabelWidthStableDuringSpring(t *testing.T) {
+	const sidebarW = float32(248)
+	fx := newSlideTestFixture(t, 1)
+	tester := newPermanentSidebarTester(t, fx.app, fx.host, false, sidebarW)
+	stepFrame(tester, 300*time.Millisecond)
+
+	// 稳定在主页后点击「拉取请求」，逐帧推进至胶囊宽处于半展开中段（约 50~62px）：
+	// 此时 label-wrap 净宽仍足以露出首字「拉」，但扣去左右 15px 内边距后若允许文本收缩就会退化成「…」。
+	mustClick(t, tester, "拉取请求")
+	var midRect ui.Rect
+	foundMid := false
+	for range 12 {
+		tester.Advance(12 * time.Millisecond)
+		r := mustFind(t, tester, "拉取请求")
+		if r.W >= 50 && r.W <= 62 {
+			midRect = r
+			foundMid = true
+			break
+		}
+	}
+	if !foundMid {
+		t.Fatalf("未捕获到顶栏胶囊半展开中段（预期宽 50~62px），当前=%+v", mustFind(t, tester, "拉取请求"))
+	}
+
+	// 检查首字区域上半部（y 在胶囊高度 28%~50%，高于「…」底线圆点区）是否有明显文字墨迹：
+	// 背景参考点取胶囊内部顶缘居中（避开圆角外背景与图标），若文本被压缩成「…」或空，则上半字形区几乎与胶囊底色同色。
+	img := tester.Image()
+	bg := img.RGBAAt(int(midRect.X+midRect.W/2), int(midRect.Y)+3)
+	x0, x1 := int(midRect.X)+29, min(int(midRect.X+midRect.W)-2, int(midRect.X)+44)
+	y0, y1 := int(midRect.Y)+8, int(midRect.Y)+15
+	inkPixels := 0
+	for y := y0; y < y1; y++ {
+		for x := x0; x < x1; x++ {
+			px := img.RGBAAt(x, y)
+			diff := absInt(int(px.R)-int(bg.R)) + absInt(int(px.G)-int(bg.G)) + absInt(int(px.B)-int(bg.B))
+			if diff >= 30 {
+				inkPixels++
+			}
+		}
+	}
+	if inkPixels < 8 {
+		t.Fatalf("顶栏胶囊半展开中段(W=%.1f)首字上半区仅检测到 %d 个墨迹像素（疑似被压缩成省略号）", midRect.W, inkPixels)
+	}
+	stepFrame(tester, 350*time.Millisecond)
+	assertCleanRailSignals(t, tester)
 }

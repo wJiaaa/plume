@@ -197,7 +197,7 @@ func (st *State) SubmitActionForRevision(surf Surface, mountID, actionID string)
 		return err
 	}
 
-	if err := prevalidateDraftNodes(scopeNodes, draft, values); err != nil {
+	if err := st.prevalidateDraftNodes(scopeNodes, draft, values); err != nil {
 		return err
 	}
 
@@ -218,7 +218,7 @@ func (st *State) SubmitActionForRevision(surf Surface, mountID, actionID string)
 		GestureToken: gestureToken,
 	}
 	if err := uischema.ValidateAction(target.Document, ev); err != nil {
-		applyDraftValidationErrors(scopeNodes, draft)
+		st.applyDraftValidationErrors(scopeNodes, draft)
 		return err
 	}
 	if draft != nil {
@@ -388,9 +388,9 @@ func collectActionNodes(nodes []uischema.Node, actions map[string]resolvedAction
 }
 
 // prevalidateDraftNodes 在申请一次性宿主手势令牌前校验当前作用域内的必填项与有效选项，避免校验失败浪费限频手势。
-func prevalidateDraftNodes(nodes []uischema.Node, draft *draftState, values map[string]json.RawMessage) error {
+func (st *State) prevalidateDraftNodes(nodes []uischema.Node, draft *draftState, values map[string]json.RawMessage) error {
 	if err := validateNodeFieldValues(nodes, values); err != nil {
-		applyDraftValidationErrors(nodes, draft)
+		st.applyDraftValidationErrors(nodes, draft)
 		return err
 	}
 	return nil
@@ -450,18 +450,16 @@ func validateNodeFieldValues(nodes []uischema.Node, values map[string]json.RawMe
 	return nil
 }
 
-func applyDraftValidationErrors(nodes []uischema.Node, draft *draftState) {
+func (st *State) applyDraftValidationErrors(nodes []uischema.Node, draft *draftState) {
 	if draft == nil {
 		return
 	}
 	draft.clearAllErrors()
-	populateFieldErrors(nodes, draft)
-	if draft.validationError != nil {
-		draft.validationError.Set("请检查必填字段与有效选项")
-	}
+	st.populateFieldErrors(nodes, draft)
+	draft.setValidationErrorKey(TextValidationSummary)
 }
 
-func populateFieldErrors(nodes []uischema.Node, draft *draftState) {
+func (st *State) populateFieldErrors(nodes []uischema.Node, draft *draftState) {
 	if draft == nil {
 		return
 	}
@@ -474,7 +472,7 @@ func populateFieldErrors(nodes []uischema.Node, draft *draftState) {
 				val = f.textSig.Peek()
 			}
 			if n.Required && strings.TrimSpace(val) == "" {
-				draft.setFieldError(k, "此项为必填")
+				draft.setFieldErrorKey(k, TextValidationRequired)
 			}
 		case uischema.NodeNumber:
 			k := draftFieldKey{id: n.ID, kind: n.Kind}
@@ -483,7 +481,7 @@ func populateFieldErrors(nodes []uischema.Node, draft *draftState) {
 				cur = f.numSig.Peek()
 			}
 			if n.Number != nil && (cur < n.Number.Min || cur > n.Number.Max) {
-				draft.setFieldError(k, "数值超出允许范围")
+				draft.setFieldErrorKey(k, TextValidationRange)
 			}
 		case uischema.NodeSelect:
 			k := draftFieldKey{id: n.ID, kind: n.Kind}
@@ -502,16 +500,16 @@ func populateFieldErrors(nodes []uischema.Node, draft *draftState) {
 				}
 			}
 			if !valid {
-				draft.setFieldError(k, "请选择有效选项")
+				draft.setFieldErrorKey(k, TextValidationInvalidOption)
 			}
 		}
 		if n.Kind == uischema.NodeTabs && n.Tabs != nil {
 			for _, tab := range n.Tabs.Items {
-				populateFieldErrors(tab.Children, draft)
+				st.populateFieldErrors(tab.Children, draft)
 			}
 		}
 		if len(n.Children) > 0 {
-			populateFieldErrors(n.Children, draft)
+			st.populateFieldErrors(n.Children, draft)
 		}
 	}
 }

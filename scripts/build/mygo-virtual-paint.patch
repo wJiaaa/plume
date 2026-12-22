@@ -1,0 +1,23 @@
+--- a/ui/paint.go
++++ b/ui/paint.go
+@@ -901,13 +901,13 @@ func (p *Painter) paintKids(id nodeID, st *cstyle, clips bool, ox, oy float32, b
+ 		}
+ 	} else {
+ 		if xe != nil && xe.virt != nil && !p.xf.Set && p.scale > 0 {
+-			// A virtual container's rows paint where its offset, snapped
+-			// to whole device pixels as a scroll view's is, puts them:
+-			// one shift for all, so they keep their places beside each
+-			// other.
+-			off, _, _ := xe.virt.bar()
+-			s := float64(p.scale)
+-			oy += float32(off - math.Floor(off*s+0.5)/s)
++			// 因为 virt.bar() 会把上方未测量行的全局均值估算总高算进来，导致可见行高度动画每帧抖动整屏绘制坐标，
++			// 所以虚拟列表像素对齐改读锚点局部偏移 rowPlace()，与排版偏移保持同源且不受上方未测行均值扰动。
++			if rp, ok := xe.virt.(rowPlacer); ok {
++				_, off := rp.rowPlace()
++				s := float64(p.scale)
++				oy += float32(off - math.Floor(off*s+0.5)/s)
++			}
+ 		}
+ 		for c := n.first; c != 0; c = e.n(c).next {
+ 			p.child(c, ox, oy, clips, childPrev, start, prevOK)

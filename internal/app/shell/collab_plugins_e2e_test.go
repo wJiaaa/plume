@@ -55,7 +55,7 @@ func attachContractPluginsForCollabE2E(t *testing.T, h *harness) *pluginruntime.
 		}
 		return ready["plume.review"] && ready["plume.sessions"] &&
 			ready["plume.subagents"] && ready["plume.side-chat"] && ready["plume.spawn-session"] &&
-			ready["plume.pull-requests"] && ready["plume.image"] && ready["plume.ssh"] &&
+			ready["plume.pull-requests"] && ready["plume.image"] &&
 			ready["plume.browser"] && ready["plume.preview"] && ready["plume.session-status-cards"]
 	})
 	drainHarnessUpdates(h)
@@ -66,7 +66,7 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 	h := newSplitE2EHarness(t)
 	m := locales.In("zh-Hans")
 
-	// 1. 校验全部 14 个纯契约内置插件统一在唯一目录与设置页呈现（零旧式内置插件注册表）。
+	// 1. 校验全部 13 个纯契约内置插件统一在唯一目录与设置页呈现（零旧式内置插件注册表）。
 	wantAllPlugins := []string{
 		"plume.session-status-cards",
 		"plume.usage",
@@ -78,7 +78,6 @@ func TestCollabM3M4BuiltinPluginsCatalogToolsAndHotToggle(t *testing.T) {
 		"plume.subagents",
 		"plume.pull-requests",
 		"plume.image",
-		"plume.ssh",
 		"plume.browser",
 		"plume.preview",
 		"plume.bots",

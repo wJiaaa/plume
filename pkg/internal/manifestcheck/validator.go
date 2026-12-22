@@ -176,10 +176,10 @@ func (v *Validator) UISlot(
 	}
 }
 
-// UISlotPageSidebar 校验单个 page_sidebar 槽位对 pageId 的绑定关系。
-func (v *Validator) UISlotPageSidebar(kind, id, pageID, entry string) {
+// UISlotPageSidebar 校验单个 page_sidebar 槽位对 pageId 的绑定关系与呈现形态约束。
+func (v *Validator) UISlotPageSidebar(kind, id, pageID, entry, presentation string) {
 	if v.err == nil {
-		v.check(CheckUISlotPageSidebar(kind, id, pageID, entry, v.pages, v.boundSidebars))
+		v.check(CheckUISlotPageSidebar(kind, id, pageID, entry, presentation, v.pages, v.boundSidebars))
 	}
 }
 

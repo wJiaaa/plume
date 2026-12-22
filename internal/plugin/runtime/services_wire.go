@@ -100,9 +100,9 @@ func (rt *Runtime) handleHostCatalogChanged() {
 	}
 	rt.suppressMu.Unlock()
 	// 因为宿主侧异步状态跃迁（如启动失败熔断/隔离、冷却恢复、依赖缺失或外部启停）不经过 SetPluginEnabled，
-	// 所以检测到活跃集漂移时立即走统一子系统对账，确保目录、设置页与对话工具完全一致。
+	// 且调用方可能正持有启动权（startDone）或供应商写锁，所以内存活跃集同步对账、跨进程 providerOps 移交后台串行队列。
 	if rt.hasActiveCatalogDrift() {
-		rt.syncSubsystems()
+		rt.syncSubsystemsFromHostCallback()
 		return
 	}
 	rt.notifyCatalogChanged()

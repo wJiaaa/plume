@@ -17,8 +17,6 @@ import (
 	"plume/internal/plugin/host/uibatch"
 )
 
-const defaultEngineTurnIdleTimeout = 10 * time.Minute
-
 // Child 抽象由隔离启动器返回的外部进程及其 stdio 管道与进程树回收接口。
 type Child interface {
 	PID() int
@@ -50,46 +48,40 @@ type activeEngineTurn struct {
 	reqID      string
 	sessionID  string
 	onEvent    func(pluginapi.EngineTurnEvent)
-	renewCh    chan struct{}
 	turnCtx    context.Context
 	turnCancel context.CancelFunc
-	activeCaps int
 }
 
 // Callbacks 配置宿主传输层在收到致命故障、能力请求、动态同步与双层 UI 通知时的回调。
 type Callbacks struct {
-	PluginID              string
-	DisplayName           string
-	Generation            string
-	InstanceGen           uint64
-	AllowUIPublish        bool
-	UIBatch               *uibatch.UIBatch
-	Clock                 uibatch.Clock
-	CancelGrace           time.Duration
-	EngineTurnIdleTimeout time.Duration
-	EngineTurnHardTimeout time.Duration
-	OnFatal               func(err error, protocolFault bool)
-	OnCapabilityDeny      func()
-	OnUIDrop              func()
-	Caller                func() capgate.CallerIdentity
-	CapabilityRouter      capgate.Router
-	OnToolsSync           func(tools []pluginapi.ToolDef)
-	OnUIHTMLPublish       func(body pluginapi.UIPublishBody)
-	OnHostAction          func(ctx context.Context, req pluginapi.UIHostActionRequest) (json.RawMessage, error)
-	OnServiceCall         func(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)
-	OnProviderChanged     func(body pluginapi.ProviderChangedBody)
-	OnStateSync           func(body pluginapi.StateSyncBody)
+	PluginID          string
+	DisplayName       string
+	Generation        string
+	InstanceGen       uint64
+	AllowUIPublish    bool
+	UIBatch           *uibatch.UIBatch
+	Clock             uibatch.Clock
+	CancelGrace       time.Duration
+	OnFatal           func(err error, protocolFault bool)
+	OnCapabilityDeny  func()
+	OnUIDrop          func()
+	Caller            func() capgate.CallerIdentity
+	CapabilityRouter  capgate.Router
+	OnToolsSync       func(tools []pluginapi.ToolDef)
+	OnUIHTMLPublish   func(body pluginapi.UIPublishBody)
+	OnHostAction      func(ctx context.Context, req pluginapi.UIHostActionRequest) (json.RawMessage, error)
+	OnServiceCall     func(ctx context.Context, caller capgate.CallerIdentity, req pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)
+	OnProviderChanged func(body pluginapi.ProviderChangedBody)
+	OnStateSync       func(body pluginapi.StateSyncBody)
 }
 
 // HostTransport 实现宿主侧 v2 四通道并发 stdio 线协议的多路复用、能力网关派发、进度流与精准取消。
 type HostTransport struct {
-	cb                    Callbacks
-	writer                *hostBoundedWriter
-	stdout                io.ReadCloser
-	stderr                io.ReadCloser
-	toolIdleTimeout       time.Duration // 缺省为 DefaultToolTimeoutMs，单测可覆写以确定性验证 tool.progress 续期
-	engineTurnIdleTimeout time.Duration // 缺省为 10 分钟（对齐内置流式空闲超时），单测可覆写以确定性验证回合续期与超时
-	engineTurnHardTimeout time.Duration // 缺省为 pluginapi.MaxTimeoutMs（30 分钟），单测可覆写以确定性验证人工等待期暂停硬超时
+	cb              Callbacks
+	writer          *hostBoundedWriter
+	stdout          io.ReadCloser
+	stderr          io.ReadCloser
+	toolIdleTimeout time.Duration // 缺省为 DefaultToolTimeoutMs，单测可覆写以确定性验证 tool.progress 续期
 
 	// sendReqMu 串行化请求 ID 分配、pending 登记与单 FIFO 入队，确保线上 h:<seq> 严格单调递增。
 	sendReqMu sync.Mutex
@@ -121,26 +113,20 @@ func NewHostTransport(child Child, cb Callbacks) *HostTransport {
 	if cb.CancelGrace <= 0 {
 		cb.CancelGrace = 250 * time.Millisecond
 	}
-	idleTimeout := cb.EngineTurnIdleTimeout
-	if idleTimeout <= 0 {
-		idleTimeout = defaultEngineTurnIdleTimeout
-	}
 	t := &HostTransport{
-		cb:                    cb,
-		stdout:                child.Stdout(),
-		stderr:                child.Stderr(),
-		toolIdleTimeout:       time.Duration(pluginapi.DefaultToolTimeoutMs) * time.Millisecond,
-		engineTurnIdleTimeout: idleTimeout,
-		engineTurnHardTimeout: cb.EngineTurnHardTimeout,
-		closedCh:              make(chan struct{}),
-		pending:               make(map[string]chan hostCallResult),
-		toolCalls:             make(map[string]*activeToolCall),
-		engineTurns:           make(map[string]*activeEngineTurn),
-		tombstones:            newHostTombstones(),
-		cancelGraces:          make(map[string]*cancelGraceEntry),
-		inboundCaps:           make(map[string]context.CancelFunc),
-		readDone:              make(chan struct{}),
-		stderrDone:            make(chan struct{}),
+		cb:              cb,
+		stdout:          child.Stdout(),
+		stderr:          child.Stderr(),
+		toolIdleTimeout: time.Duration(pluginapi.DefaultToolTimeoutMs) * time.Millisecond,
+		closedCh:        make(chan struct{}),
+		pending:         make(map[string]chan hostCallResult),
+		toolCalls:       make(map[string]*activeToolCall),
+		engineTurns:     make(map[string]*activeEngineTurn),
+		tombstones:      newHostTombstones(),
+		cancelGraces:    make(map[string]*cancelGraceEntry),
+		inboundCaps:     make(map[string]context.CancelFunc),
+		readDone:        make(chan struct{}),
+		stderrDone:      make(chan struct{}),
 	}
 	t.writer = newHostBoundedWriter(child.Stdin(), func(err error) {
 		// 子进程写完坏帧后立刻退出时 stdin 写端可能先遇到 EPIPE；
@@ -341,11 +327,4 @@ func (t *HostTransport) toolIdleBudget() time.Duration {
 		return t.toolIdleTimeout
 	}
 	return time.Duration(pluginapi.DefaultToolTimeoutMs) * time.Millisecond
-}
-
-func (t *HostTransport) engineTurnIdleBudget() time.Duration {
-	if t.engineTurnIdleTimeout > 0 {
-		return t.engineTurnIdleTimeout
-	}
-	return defaultEngineTurnIdleTimeout
 }

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/wJiaaa/plume/pkg/internal/manifestcheck"
 )
@@ -376,15 +375,7 @@ func ValidateViewPage(offset, limit int) error {
 }
 
 func validViewChars(s string, maxBytes int, allowCRLF bool) bool {
-	if len(s) > maxBytes || !utf8.ValidString(s) {
-		return false
-	}
-	for _, r := range s {
-		if r == 0x7f || (r >= 0x80 && r <= 0x9f) || (r < 0x20 && (!allowCRLF || (r != '\n' && r != '\r' && r != '\t'))) {
-			return false
-		}
-	}
-	return true
+	return manifestcheck.ValidViewChars(s, maxBytes, allowCRLF)
 }
 
 func isOptID(s string) bool            { return s == "" || manifestcheck.IsValidOpaqueRef(s) }
@@ -402,6 +393,20 @@ func (v *viewCheck) ok(cond bool, msg string) {
 	if v.err == nil && !cond {
 		v.err = NewError(CodeInvalidArgument, msg)
 	}
+}
+func (v *viewCheck) sub(cond bool, item viewValidatable) {
+	if v.err == nil && cond {
+		v.err = item.Validate()
+	}
+}
+func viewOK(ok bool, msg string) error {
+	if !ok {
+		return NewError(CodeInvalidArgument, msg)
+	}
+	return nil
+}
+func viewID(id string) error {
+	return viewOK(manifestcheck.IsValidOpaqueRef(id), "invalid identifier")
 }
 func (v *viewCheck) page(offset, limit int, cursor string) {
 	if v.err == nil {

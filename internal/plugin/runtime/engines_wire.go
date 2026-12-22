@@ -12,6 +12,7 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/core/agent"
+	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/extproviders"
 	"plume/internal/plugin/runtime/procstdio"
 )
@@ -31,8 +32,27 @@ func (rt *Runtime) initEngineAndProcSubsystems() {
 			}
 		},
 	})
+	rt.termStreams = capext.NewTerminalStreamManager(capext.TerminalStreamConfig{
+		OnInstanceEvent: func(pluginID string, instanceGen uint64, ev pluginapi.TerminalStreamEvent) {
+			if rt.host == nil {
+				return
+			}
+			if err := rt.host.SendTerminalStreamEventToGeneration(pluginID, instanceGen, ev); err != nil {
+				var perr *pluginapi.Error
+				if !errors.As(err, &perr) || (perr.Code != pluginapi.CodeNotFound && perr.Code != pluginapi.CodeProcessExited) {
+					rt.reportError("terminal.stream:"+pluginID, err)
+				}
+			}
+		},
+		OnStreamClosed: func(pluginID, streamID string) {
+			if fn := rt.onTermStreamClosed.Load(); fn != nil && *fn != nil {
+				(*fn)(pluginID, streamID)
+			}
+		},
+	})
 	if rt.capRouter != nil {
 		rt.capRouter.RegisterExtra(pluginapi.CapProcessStdio, rt.procMgr.HandleCapability)
+		rt.capRouter.RegisterExtra(pluginapi.CapTerminalStream, rt.termStreams.HandleCapability)
 	}
 	rt.initMCPBridge()
 }
@@ -55,6 +75,9 @@ func (rt *Runtime) closeEngineAndProcSubsystems() {
 	if rt.procMgr != nil {
 		rt.procMgr.CloseAll()
 	}
+	if rt.termStreams != nil {
+		rt.termStreams.CloseAll()
+	}
 }
 
 func (rt *Runtime) syncPluginEngine(
@@ -65,6 +88,9 @@ func (rt *Runtime) syncPluginEngine(
 ) (changed bool, err error) {
 	if !active && rt.procMgr != nil {
 		rt.procMgr.ClosePlugin(pluginID)
+	}
+	if !active && rt.termStreams != nil {
+		rt.termStreams.ClosePlugin(pluginID)
 	}
 	if rt.agentReg == nil {
 		return false, nil
@@ -78,6 +104,9 @@ func (rt *Runtime) syncPluginEngine(
 func (rt *Runtime) prunePluginEngine(pluginID string) (bool, error) {
 	if rt.procMgr != nil {
 		rt.procMgr.ClosePlugin(pluginID)
+	}
+	if rt.termStreams != nil {
+		rt.termStreams.ClosePlugin(pluginID)
 	}
 	return rt.removePluginEngine(pluginID)
 }
@@ -115,6 +144,26 @@ func (rt *Runtime) ProcStdio() *procstdio.Manager {
 		return nil
 	}
 	return rt.procMgr
+}
+
+// TerminalStreams 返回通用流式原生终端网关管理器。
+func (rt *Runtime) TerminalStreams() *capext.TerminalStreamManager {
+	if rt == nil {
+		return nil
+	}
+	return rt.termStreams
+}
+
+// SetOnTerminalStreamClosedCallback 绑定逻辑终端流关闭时的宿主管线清理回调（供 pluginui.Manager 释放常驻中继）。
+func (rt *Runtime) SetOnTerminalStreamClosedCallback(fn func(pluginID, streamID string)) {
+	if rt == nil {
+		return
+	}
+	if fn == nil {
+		rt.onTermStreamClosed.Store(nil)
+		return
+	}
+	rt.onTermStreamClosed.Store(&fn)
 }
 
 // ResolveEngineProvider 根据规范 AgentID 解析对应的外部引擎插件与引擎标识。

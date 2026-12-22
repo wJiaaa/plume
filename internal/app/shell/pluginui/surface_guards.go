@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -59,7 +60,16 @@ func (m *Manager) ClearSurfaceSlotMeta(surfaceID string) bool {
 
 // SetSurfaceOverlayOpen 记录指定原生/外部视图表面当前是否存在活跃子弹层（菜单/日历/编辑器/确认框等）。
 func (m *Manager) SetSurfaceOverlayOpen(surfaceID string, open bool) {
-	m.setSurfaceOverlayState("", "", surfaceID, open)
+	pluginID := ""
+	var slot pluginapi.UISlotKind
+	if open && m != nil {
+		// 锁外无锁查询活跃 TSX 表面归属与槽位类型，保证 HasSettingsChildOverlay / HasRailPageOverlay 精确识别 TSX 二级弹窗。
+		if pid, _, _, sk, ok := m.activeTSXSurfaceIdentity(surfaceID); ok {
+			pluginID = pid
+			slot = sk
+		}
+	}
+	m.setSurfaceOverlayState(pluginID, slot, surfaceID, open)
 }
 
 func (m *Manager) setSurfaceOverlayState(pluginID string, slot pluginapi.UISlotKind, surfaceID string, open bool) {
@@ -509,4 +519,102 @@ func (m *Manager) DispatchHTMLPublishEvent(pluginID, instanceGeneration string, 
 		return false
 	}
 	return true
+}
+
+// IssueTSXGesture 为活跃外部 TSX 表面签发绑定 mountSeq 与单表面限频（20次/10s）的一次性宿主手势令牌。
+func (m *Manager) IssueTSXGesture(pluginID, instanceGeneration, surfaceID string, mountSeq uint64, actionID, targetID string) (string, error) {
+	pluginID = strings.TrimSpace(pluginID)
+	instanceGeneration = strings.TrimSpace(instanceGeneration)
+	surfaceID = strings.TrimSpace(surfaceID)
+	actionID = strings.TrimSpace(actionID)
+	targetID = strings.TrimSpace(targetID)
+	if m == nil || m.st == nil {
+		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin ui manager closed")
+	}
+	if pluginID == "" || surfaceID == "" || actionID == "" {
+		return "", pluginapi.NewError(pluginapi.CodeInvalidArgument, "pluginId, surfaceId and actionId are required for tsx gesture")
+	}
+	token, err := generateHostGestureToken()
+	if err != nil {
+		return "", err
+	}
+	now := m.now()
+	m.mu.Lock()
+	if m.st.closed {
+		m.mu.Unlock()
+		return "", pluginapi.NewError(pluginapi.CodePermissionDenied, "plugin ui manager closed")
+	}
+	pruneExpiredGesturesLocked(m.st, now)
+	recent := filterRecentTimes(m.st.gestureRates[surfaceID], now.Add(-gestureRateWindow))
+	if len(recent) >= maxGesturesPerWindow {
+		m.mu.Unlock()
+		return "", pluginapi.NewRetryableError(pluginapi.CodeQuotaExceeded, "gesture token rate limit exceeded", int(gestureRateWindow/time.Millisecond))
+	}
+	m.st.gestureRates[surfaceID] = append(recent, now)
+	evictExcessGesturesLocked(m.st, pluginID, surfaceID, maxLiveGesturesPerSurface-1)
+	m.st.gestures[token] = gestureRecord{
+		pluginID: pluginID, instanceGeneration: instanceGeneration, surfaceID: surfaceID,
+		mountSeq: mountSeq, actionID: actionID, targetID: targetID,
+		declarative: true, tsxSurface: true, issuedAt: now, expiresAt: now.Add(gestureTokenTTL),
+	}
+	m.mu.Unlock()
+	return token, nil
+}
+
+// ClearSurfaceGestures 在外部 TSX 表面卸载或替换时立即吊销其尚未使用的一次性手势令牌与限频记录。
+func (m *Manager) ClearSurfaceGestures(surfaceID string) {
+	sid := strings.TrimSpace(surfaceID)
+	if m == nil || m.st == nil || sid == "" {
+		return
+	}
+	m.mu.Lock()
+	if !m.st.closed {
+		clearSurfaceGesturesLocked(m.st, sid)
+	}
+	m.mu.Unlock()
+}
+
+// ResolveTSXRequest 强校验活跃 TSX request_card 归属、实例代际与绑定 requestId 后，将审批/提问裁决路由至 ResolveRequestFn。
+func (m *Manager) ResolveTSXRequest(
+	ctx context.Context,
+	pluginID, instanceGen, surfaceID string,
+	mountSeq uint64,
+	boundReqID, reqID, decision string,
+	payload json.RawMessage,
+) (json.RawMessage, error) {
+	pid := strings.TrimSpace(pluginID)
+	sid := strings.TrimSpace(surfaceID)
+	rid := strings.TrimSpace(reqID)
+	dec := strings.TrimSpace(decision)
+	activePID, activeGen, activeSeq, slotKind, ok := m.activeTSXSurfaceIdentity(sid)
+	if !ok || activePID != pid || slotKind != pluginapi.UISlotRequestCard || (mountSeq > 0 && activeSeq != mountSeq) {
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "unauthorized tsx request decision surface")
+	}
+	if rid == "" || (strings.TrimSpace(boundReqID) != "" && strings.TrimSpace(boundReqID) != rid) {
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "requestId does not match bound surface request")
+	}
+	if dec != "answer" && dec != "decline" && dec != "allowAuto" {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unsupported request decision")
+	}
+	gen := firstNonEmptyStr(activeGen, instanceGen)
+	if gen != "" {
+		if curGen := strings.TrimSpace(m.activePluginGeneration(pid)); curGen != "" && curGen != gen {
+			return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "stale plugin instance generation cannot resolve request")
+		}
+	}
+	if val := bytes.TrimSpace(payload); len(val) > 0 && !json.Valid(val) {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "request decision value must be valid JSON")
+	}
+	if m.cfg.ResolveRequestFn == nil {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "human request resolver unavailable")
+	}
+	res, err := m.cfg.ResolveRequestFn(ctx, pid, sid, rid, dec, payload)
+	if err != nil {
+		m.reportError(pid, err)
+		return nil, err
+	}
+	if len(bytes.TrimSpace(res)) == 0 {
+		return json.RawMessage(`{"ok":true}`), nil
+	}
+	return res, nil
 }

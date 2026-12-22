@@ -1,31 +1,42 @@
 # Plume 插件架构、重型模块外拆与原生 UI 路线调研记录
 
-> 记录日期：2026-12-21
+> 记录日期：2026-12-21（`mygo-tsx` 落地与 SSH 剥离进展同步于 2026-12-22）
 > 调研覆盖：
-> 1. 重型内置功能（以 `plume.ssh` 为样本）走纯原生终端 + 声明式工作台外拆的源码深度调研与审计结论；
+> 1. 重型内置功能（以剥离前 `plume.ssh` 为样本）走纯原生终端 + 声明式工作台外拆的源码深度调研与审计结论（**历史基线归档**）；
 > 2. MyGo 上游原生插件讨论与 [`egoist/mygo-tsx`](https://github.com/egoist/mygo-tsx) 纯 Go 原生 UI 路线评估；
-> 3. 现阶段架构决策、高收益局部清债项与未来迁移防耦合守则。
+> 3. 架构演进决策、高收益局部清债项与后续第三方 TSX 开放准入守则。
 
 ---
 
-## 0. 阶段性架构决策（2026-12-21 已拍板）
+## 0. 阶段性架构决策与最新进展（2026-12-21 调研 → 2026-12-22 落地）
 
-- **当前决策**：**暂缓外拆重型内置插件（如 SSH）**，先在本体内把核心功能与产品体验做扎实，同时顺手修掉本次调研挖出的现网安全 Bug 与局部架构债；待 `egoist/mygo-tsx` 成熟稳定并满足准入条件后，再引入真原生插件前端并统一推进外拆。
-- **决策依据（两轮调研交叉印证）**：
-  1. **走声明式 JSON 外拆成本与体验双承压**：为拆出单个重型终端工作台，需在主仓心脏位置永久维护一套高复杂度的跨进程二进制终端流与工作台声明式协议（多处核心文件已逼近 646–649/650 行红线），且声明式 UI 仍存在 5 处固有微交互差距；在尚未确定会承载多个同类市场插件前，按“降低维护成本”算总账不划算。
+- **最新状态（2026-12-22 `ade2653a` / `833a0ab5`）**：**内置 `plume.ssh` 已通过 `mygo-tsx` 路线从本体彻底剥离**，全量迁出至官方市场插件 `com.plumeai.ssh`（物理移除内置后端、`capext/sshhost`、`pluginviews/ops/ssh`、`pluginops/ssh`、`views_device_ssh*.go`、`CapSSH` 及专属词条，零双轨、零旧保险库迁移壳；右侧本地终端 `internal/app/panel/terminal` 按结论继续留在主仓）。原 2026-12-21 调研否定的是“走纯声明式 JSON 协议重写 SSH”，这一判断仍然成立，但实际外置已转由 `mygo-tsx` + 4 项跨插件通用原语完成落地。
+- **2026-12-22 落地进展同步**：
+  - 主仓已引入 `github.com/egoist/mygo-tsx`（`v0.0.0-20261220093749-6f10f026489e`，`MoeForge/moejs v0.1.1`），`internal/app/shell/pluginui/tsxhost/` 已扩展并拆分为 6 个包（根包 + `basic`/`embedded`/`form`/`interaction`/`media`，共 36 个生产文件 / 6,414 行，当前放行 `market`/`local`/`env` 来源）；
+  - `pkg/pluginapi.SupportsUISlotPresentation` / `TSXSupportedSlots()` 已作为唯一契约事实源统一清单校验与宿主挂载分发：`html` 与显式 `declarative` 覆盖 9 个 `IsMountableViewSlot`（含 `document_viewer`，不含 `modal`/`page_sidebar`），`tsx` 覆盖 **10 个槽位**（含 `modal` 与 `page_sidebar`，显式排除 `document_viewer`），`modal` 与 `page_sidebar` 支持省略 `presentation` 的默认声明式或显式 `tsx`（`page_sidebar` 仍禁 HTML）；对话流 4 类 TSX 卡片离屏卸载（`MarkCardVisible(false)`）与 `request_card` 清理均已打通；
+  - 伴随 SSH 外置，主仓已沉淀 4 项跨插件通用原语：`page_sidebar` TSX 与受控文件/剪贴板交互、`PlumeChatPane` 与清单动态会话工具隔离、`human.request` 权威 `ToolName`/`Meta` 精准审批卡、`terminal.stream` 与 `PlumeTerminal`（含字号热更新与密码掩码）；
+  - `go.mod` 仍保留临时 `replace github.com/egoist/mygo => github.com/kittors/mygo` 且 `mygo-tsx` 尚无稳定 tag（死循环中断 `#2` 仍待上游收口），因此全面向**不可信第三方市场插件**放开 `tsx` 仍须满足阶段三准入条件；后续其余内置模块是否继续外拆参见 [`architecture-evolution-roadmap.md`](architecture-evolution-roadmap.md)。
+- **留存与后续外拆分组口径**：
+  - **已完成外置**：`ops/ssh`（迁至 `com.plumeai.ssh`）；
+  - **倾向保留在本体**：`subagents`、`sidechat`、`spawnsession`、`sessions`、`web/browser`、`web/preview`、`collab/bots`（涉及高频核心主链路、宿主 WebView 租约或深度多代理编排）；
+  - **后续优先试点（按需推进）**：`ops/image`、`ops/usage`、`vcs/pullrequests` 等相对独立模块。
+- **2026-12-21 初始路线对比结论（保留作决策背景）**：
+  1. **走声明式 JSON 外拆成本与体验双承压**：为拆出单个重型终端工作台，需在主仓心脏位置永久维护一套高复杂度的工作台声明式协议，且声明式 UI 仍存在固有微交互差距；因此最终未采用声明式工作台重写 SSH，而是转向 `mygo-tsx`。
   2. **走 HTML WebView 会造成未来双倍返工**：隔离 WebView 虽已补齐官方 Satin 基础样式表（`internal/app/shell/pluginui/`），但多开内存成本与 macOS WebKit 显存问题（`#3344`/`#3381`）仍在，且若将来转向原生方案，当前为复杂功能写的 HTML 界面仍需重写。
-  3. **上游原生路线刚出现但尚未到生产可用阶段**：MyGo 作者已拆出纯 Go 原生 UI 方案 `egoist/mygo-tsx`，长期看能彻底解决“不塞本体 + 真 GPU 原生 + 复用 Satin 组件”，但刚于 2026-12-20 建仓、尚无稳定 tag 且存在死循环中断未接通 Bug（`#2`）。
+  3. **上游原生路线已支撑官方首例重型外置，但面向第三方全面放开仍有准入门槛**：`egoist/mygo-tsx` 已验证“不塞本体 + 真 GPU 原生 + 复用 Satin 组件”可行，但在向任意第三方插件全面开放前，仍需补齐稳定 tag、上游死循环中断 Issue（`#2`）及 `go.mod` 切回上游 MyGo 主线。
 
 ---
 
-## 1. 重型内置模块外拆深度调研（以 `plume.ssh` 为样本）
+## 1. 重型内置模块外拆深度调研（历史基线归档：剥离前 `plume.ssh` 声明式路线评估）
 
-本节汇总对内置 `plume.ssh` 迁往插件市场仓库（`plume-plugins`、`com.plumeai.ssh`）的完整源码核查与独立审核结论。
+> **归档说明**：本节为 2026-12-21 `plume.ssh` 剥离前的源码快照与“声明式 JSON 外拆方案”成本核算，用于记录为何放弃纯声明式工作台重写并转由 `mygo-tsx` 路线完成剥离（最终剥离提交见 `ade2653a`）。
 
-### 1.1 现状盘点与核心边界
+本节汇总剥离前对内置 `plume.ssh` 迁往插件市场仓库（`plume-plugins`、`com.plumeai.ssh`）的完整源码核查与独立审核结论。
 
-- **代码体量与跨层分布**：当前 `plume.ssh` 横跨 5 层，约 **55 个生产文件 / 20,826 生产行**（含测试 81 个文件 / 31,231 行）；其中手写 MyGo 原生 UI 约 7,000 行（`internal/app/state/extensions/views/ops/ssh`），并向公共契约 `pkg/pluginapi` / `pkg/pluginsdk` 写入约 1,100 行 SSH 专属定义；是 `pluginops/` 中唯一一个单功能专属叶子。
-- **右侧本地终端的边界结论**：`internal/app/panel/terminal` **应保留为主仓核心，不建议拆为外部市场插件**；仅抽离无状态的纯终端色表与字体工具函数（如 `internal/app/state/kit/terminal_theme.go`）供本体与未来插件共享，不下沉终端实例与页签生命周期。
+### 1.1 剥离前现状盘点与核心边界
+
+- **剥离前代码体量与跨层分布（2026-12-21 快照）**：当时 `plume.ssh` 横跨 5 层，约 **55 个生产文件 / 20,826 生产行**（含测试 81 个文件 / 31,231 行）；其中手写 MyGo 原生 UI 约 7,000 行（原位于 `internal/app/pluginviews/ops/ssh`，18 个生产文件），并向公共契约 `pkg/pluginapi` / `pkg/pluginsdk` 写入约 1,100 行 SSH 专属定义；曾是 `pluginops/` 中唯一一个单功能专属叶子（上述目录与契约已于 `ade2653a` 物理清退）。
+- **右侧本地终端的边界结论（持续有效）**：`internal/app/panel/terminal` **保留为主仓核心，不拆为外部市场插件**；无状态的纯终端色板与 `DarkMix` 插值工具函数保留在 L2 `internal/ui/tokens/theme/terminal.go`，不下沉终端实例与页签生命周期。
 
 ### 1.2 若走“纯原生终端 + 声明式工作台”外拆，本体必须新增的 4 块底座能力
 
@@ -48,7 +59,7 @@
 
 ### 1.3 源码审计暴露的工程现实与认知纠偏
 
-- **主仓热点包已紧贴门禁红线**：`pkg/pluginapi`（20/20 文件）、`pkg/uischema/slots.go`（648/650 行）、`internal/plugin/runtime/ui_bridge.go`（649/650 行）、`internal/ui/engines/pluginsurface`（20/20 文件）、`internal/app/shell/pluginui`（20/20 文件，多个核心文件 621–647/650 行），强行往现有声明式链路上堆大型能力需大量腾挪。
+- **主仓热点包门禁水位**：`pkg/pluginapi`（已于 2026-12-22 压松至 19/20 文件并冻结单插件设备契约上限）、`pkg/uischema/slots.go`（648/650 行）、`internal/plugin/runtime/ui_bridge.go`（649/650 行）、`internal/ui/engines/pluginsurface`（19/20 文件，另含 `widgets/` 5 文件）、`internal/app/shell/pluginui`（20/20 文件，多个核心文件贴近 650 行上限），强行往现有声明式链路上堆大型能力仍需大量腾挪。
 - **加密持久化载荷上限**：插件私有主机库若外迁，不可将整库一次序列化加密（受宿主 `Seal/Unseal` 256 KiB 上限约束），必须按单条记录或敏感凭据字段分条加密。
 - **安全与信任边界纠偏**：
   - 现有内置 `RunCommand` 的核心防护是强制人审与发前复核（租约、活动连接、主机身份、公钥指纹，结果未知绝不自动重试），**并不存在**独立的“危险命令分类拦截器”。
@@ -62,7 +73,7 @@
 
 | # | 差异项 | 根因与取舍性质 |
 | :--- | :--- | :--- |
-| 1 | 密码/口令框缺少“眼睛显隐”切换按钮 | `internal/ui/engines/pluginsurface/render_controls.go` 对 `Secret: true` 仅启用了掩码未挂显隐按钮；**零协议改动，约 15 行可补齐**，所有插件受益 |
+| 1 | 密码/口令框缺少“眼睛显隐”切换按钮 | **【已于 2026-12-22 补齐】** `internal/ui/engines/pluginsurface/render_controls.go` 已为 `Secret: true` 输入框补齐眼睛显隐切换按钮及中英动态多语提示，零协议改动，所有声明式插件受益 |
 | 2 | 主机列表缺少悬停右侧滑出 3 按钮动效与上下方向键 + Enter 导航 | `pkg/uischema` 仅有静态 `Row` + `Button`，缺乏 `ListBox` 焦点管理与 hover-actions 原语 |
 | 3 | SFTP 抽屉缺少 `F2` 行内原位改名与 `Delete` 快捷键 | 通用声明式 `Table` 刻意不做行内变输入框和自定义行热键（避免与全局热键及同页原生终端按键冲突），改为右键菜单/按钮触发 |
 | 4 | AI 命令审批卡无法在卡内直接编辑修改命令文本 | 统一走宿主本体 `ApprovalRequest` / `chat_tools_approval.go` 的主动取舍（仅预览 + 批准本次 / 拒绝，不另造第二套审批卡） |
@@ -111,13 +122,13 @@
   - [`#3344`](https://github.com/egoist/mygo/issues/3344)（OPEN，修复推进中）：macOS 下 `ScrollToContainer: true` 的长 WebView 会让 WebKit 整页铺 tile，图形内存可飙至 ~581 MB（Plume 在 `internal/app/shell/pluginui/theme_sync.go` 对 `settings` 与卡片位启用了该项，需跟进上游修复）。
   - [`#3381`](https://github.com/egoist/mygo/issues/3381)（OPEN，修复推进中）：macOS 隐藏态 `ui.WebView` 因仅设 `setHidden:` 未移出视图树导致 WebKit 不回收内存；上游正推进 `removeFromSuperview` 修复。
 
-### 2.4 `mygo-tsx` 未来在 Plume 中的定位与边界
+### 2.4 `mygo-tsx` 在 Plume 中的定位与已落地契约边界
 
-- **双层混合架构**：保留现有受控 Go 子进程后端（`runtime: "native-bin"` + `ProcessLauncher` + `CapabilityRouter`）守住文件/网络/命令安全隔离，前端新增 `presentation: "tsx"` 真原生视图层，通过绑定 RPC 与 Signal 通信。
-- **未来三档插件 UI 分工**：
-  - `declarative`（声明式 JSON）：简单设置页、开关表单、轻量信息卡片；
-  - `tsx`（`mygo-tsx` 原生视图）：主力业务插件，要求原生质感、精细交互、复用 Satin 引擎、低内存；
-  - `html`（隔离 WebView + Satin CSS）：需要复用现成重型 Web 生态（PDF 预览、白板、成熟图表库等）的插件。
+- **双层混合架构**：保留现有受控 Go 子进程后端（`runtime: "native-bin"` + `ProcessLauncher` + `CapabilityRouter`）守住文件/网络/命令安全隔离，前端已新增 `presentation: "tsx"` 真原生视图层（`internal/app/shell/pluginui/tsxhost/`），通过绑定 RPC 与 Signal 通信。
+- **三档插件 UI 分工与唯一契约矩阵（`pkg/pluginapi.SupportsUISlotPresentation`）**：
+  - `declarative`（声明式 JSON，显式声明覆盖 9 个 `IsMountableViewSlot`，含 `document_viewer`，不含 `modal`/`page_sidebar`；`modal` 与 `page_sidebar` 省略 `presentation` 时默认走声明式）：简单设置页、开关表单、轻量信息卡片；
+  - `tsx`（`mygo-tsx` 原生视图，覆盖 **10 个槽位**：`page`/`page_sidebar`/`panel`/`settings`/`modal`/`tool_card`/`request_card`/`code_block`/`agent_delivery`/`conversation_card`，显式排除 `document_viewer`）：主力业务插件，要求原生质感、精细交互、复用 Satin 引擎、低内存；
+  - `html`（隔离 WebView + Satin CSS，覆盖 9 个 `IsMountableViewSlot`，含 `document_viewer`，不含 `modal`/`page_sidebar`）：需要复用现成重型 Web 生态（PDF/只读本地文件流预览、白板、成熟图表库等）的插件。
 - **能力边界**：插件 UI 层写 TypeScript/TSX 而非 Go；不替代后端进程与能力网关隔离。
 
 ### 2.5 当前可用性与上生产的 4 个硬门槛
@@ -137,19 +148,19 @@
 
 本次调研在主仓与市场仓挖出了 5 项不依赖大拆分、投入小收益高的具体缺陷与收敛项，可在完善功能期间按优先级逐个落地：
 
-1. **【高优安全 Bug】修复本机 Shell 隔离漏拦**：`internal/app/shell/pluginops/collab/role_policy.go` 当前按 `pluginID == ""` 判断本机工具，会漏拦真实内置命令工具（`Plugin: "plume.tools"` 的 `bash`、`powershell` 与 `monitor`）。应改为按真实内置工具身份拦截，并用真实注册工具替换原有空 `pluginID` 测试桩。
-2. **【契约解耦】剥离被 Web/Browser 误复用的公共校验函数**：将 `pkg/pluginapi/views_device_ssh_validate.go` 中仍被 `views_device_web.go` 和 `views_device_browser.go` 依赖的通用校验器抽离到无 SSH 语义的公共文件（如 `views_device_validate.go`）。
-3. **【内部收敛】抽离纯终端主题工具**：将无状态色表与字体计算抽入 `internal/app/state/kit/terminal_theme.go`，供右侧本地终端与内置 SSH 共用。
-4. **【内部收敛】SSH AI 审批收口到本体能力**：评估将内置 SSH 的 AI 命令审批直接收敛到宿主本体 `approval.request` + 会话单向锁 `ask` 档（去除自研第二套审批卡与通知链）。
+1. **【高优安全 Bug · 已完成】修复本机 Shell 隔离漏拦**：`internal/app/shell/pluginops/collab/role_policy.go` 已改为按真实内置工具元数据（`Builtin: true` 或 `Plugin: "plume.tools"`）拦截 `bash`、`powershell`、`monitor`、`bash_output`，并补齐基于真实注册表的回归单测。
+2. **【契约解耦与镜像守门 · 已完成】剥离被 Web/Browser 误复用的公共校验函数**：已将通用校验原语抽入 `pkg/internal/manifestcheck/view_validate.go`，消除 `views_device_{web,browser}.go` 对 SSH 校验文件的跨文件引用，并新增 `pkg/pluginapi/views_boundary_test.go` 与 `internal/app/shell/builtin_dto_parity_test.go` 守门契约解耦与跨层镜像 DTO 对齐；随 `ade2653a` 清退 SSH 专属契约后，`pkg/pluginapi` 已进一步压降至 **17/20** 文件。
+3. **【内部收敛 · 已完成】抽离纯终端主题工具**：已将无状态终端色板与 `DarkMix` Oklab 插值抽入 L2 `internal/ui/tokens/theme/terminal.go`（原 `internal/app/pluginviews/ops/ssh` 与 `internal/app/shell/pluginops/ssh` 随后已于 `ade2653a` 物理清退）。
+4. **【内部收敛 · 已完成（`ade2653a`）】SSH AI 审批收口到本体能力**：已随 `plume.ssh` 外置彻底收敛至宿主通用的 `human.request` 权威 `ToolName`/`Meta` 精准审批卡与 `PlumeChatPane` 专属会话权限锁定，不再在主仓维护 SSH 专属审批视图。
 5. **【零风险顺手补齐】**：
-   - 在 `internal/ui/engines/pluginsurface/render_controls.go` 为 `Secret: true` 的声明式输入框补齐密码显隐切换按钮（~15 行，零协议改动）；
-   - 清理 `plume-plugins/tools/market` 中已失效的 `RuntimeNode` 死代码分支。
+   - **【已完成】** 在 `internal/ui/engines/pluginsurface/render_controls.go` 为 `Secret: true` 的声明式输入框补齐密码显隐切换按钮、卸载复位与动态切语支持（零协议改动）；
+   - **【待外部仓跟进】** 清理外部市场仓 `plume-plugins/tools/market` 中已失效的 `RuntimeNode` 死代码分支（不属当前主仓范围）。
 
 ---
 
-## 4. 暂缓外拆期间的防耦合守则（确保将来拆得动）
+## 4. 其余存量内置模块的防耦合守则（确保按需拆得动）
 
-在本体内继续完善功能期间，守住以下 3 条低成本边界，避免功能与本体长死、导致将来切 `mygo-tsx` 时拆不动：
+在本体内继续维护其余存量内置模块期间，守住以下 3 条低成本边界，避免功能与本体长死、导致将来按需切 `mygo-tsx` 时拆不动：
 
 1. **领域逻辑与 UI 分离，状态走清晰接口**：每个要完善的功能尽量收在独立子包内，通过明确的服务接口、事件或 Signal 与外部协作，**严禁顺手读取或修改 `internal/app/state` 及其他业务域的内部私有字段**——确保将来外拆时 Go 业务逻辑几乎可直接迁成插件后端，只需替换前端展示层。
 2. **通用精细控件沉淀进 `internal/ui/`**：完善功能时打磨出的可复用原生交互组件（工具条、表格、Diff、批注、复杂输入等），按规范零业务依赖沉淀进 `internal/ui/{atoms,molecules,engines}`——将来接入 `mygo-tsx` 时直接通过 `TypedComponent` 零改造暴露给插件复用。
@@ -157,20 +168,19 @@
 
 ---
 
-## 5. 未来重启拆插件的推进路线与准入清单
+## 5. `mygo-tsx` 演进阶段与第三方放开准入清单
 
-### 阶段一：当下（本体完善 + 局部清债）
-- 在本体内按第 4 节防耦合守则完善核心功能，并落地第 3 节现网安全 Bug 修复与高收益收敛。
+### 阶段一：本体局部清债（主仓项已完成）
+- 在本体内按第 4 节防耦合守则维护核心功能，并已完成第 3 节全部主仓安全 Bug 修复与高收益收敛。
 - 现有轻中度外部插件继续按 `declarative` 与隔离 `html`（官方 Satin 基础样式表）推进，同时跟进 MyGo 上游 `#3344` / `#3381` 修复。
 
-### 阶段二：隔离 PoC 验证（待 Plume MyGo 同步至 12-20 之后）
-- 花 1–2 天搭建隔离试验原型，只验证两个核心问题：
-  1. 用 `TypedComponent` 导出 2–3 个 Plume Satin 原生组件（如基础控件 + `markdown` / `codeview`），实测主题同步、交互细节与热重载开发手感；
-  2. 验证 TSX 面板经绑定函数 / Signal 与现有受控 Go 插件子进程（`ProcessLauncher` / `CapabilityRouter`）通信的延迟与复杂度。
+### 阶段二：受控 TSX 宿主落地与首例重型官方插件外置（已完成）
+- 已在主仓接入 `egoist/mygo-tsx` 并将 `internal/app/shell/pluginui/tsxhost/` 拆分为 6 个包（根包 + `basic`/`embedded`/`form`/`interaction`/`media`，共 36 个生产文件 / 6,414 行），完成主题/语言/减动效 Signal 同步、表单/弹窗/基础原生组件封装、10 槽位契约矩阵统一（含 `page_sidebar`）、4 类对话流卡片离屏卸载与零外部目录契约矩阵测试。
+- 已完成 `plume.ssh` 全量外置至官方市场插件 `com.plumeai.ssh`（`ade2653a`），沉淀 `PlumeChatPane`、`PlumeTerminal`（`terminal.stream`）、`page_sidebar` TSX 与 `human.request` 精准审批卡 4 项跨插件通用原语。
 
-### 阶段三：正式引入 `presentation: "tsx"` 并启动重型外拆（Go / No-Go 准入条件）
-全部满足后再作为正式主力插件形态开放：
+### 阶段三：全面向第三方市场插件放开 `presentation: "tsx"`（Go / No-Go 准入条件）
+全部满足后再作为不可信第三方市场插件的默认主力形态全面开放：
 - [ ] `egoist/mygo-tsx#2` 修复，实测异常死循环（后台调用与 UI 事件回调）可在可控时间内安全打断、不卡死 Plume 主窗口。
 - [ ] `egoist/mygo-tsx` 发布首个稳定 tag，Go/TSX 核心绑定 API 冻结。
-- [ ] Plume `go.mod` 已同步回上游 MyGo（移除临时 fork 版本偏差）。
+- [ ] Plume `go.mod` 已同步回上游 MyGo（移除临时 `github.com/kittors/mygo` replace 偏差）。
 - [ ] 明确外部插件分发规范（源码 vs bundle、版本兼容策略及 `.d.ts` SDK 自动生成与发布流程）。

@@ -14,14 +14,15 @@ import (
 )
 
 type offerCardPayload struct {
-	OfferID        string `json:"offerId"`
-	SessionID      string `json:"sessionId"`
-	Title          string `json:"title"`
-	UseWorktree    bool   `json:"useWorktree"`
-	Model          string `json:"model,omitempty"`
-	ThinkingEffort string `json:"thinkingEffort,omitempty"`
-	ExpiresAt      int64  `json:"expiresAt,omitempty"`
-	Pending        bool   `json:"pending"`
+	OfferID           string `json:"offerId"`
+	SessionID         string `json:"sessionId"`
+	Title             string `json:"title"`
+	UseWorktree       bool   `json:"useWorktree"`
+	WorktreeSupported *bool  `json:"worktreeSupported,omitempty"`
+	Model             string `json:"model,omitempty"`
+	ThinkingEffort    string `json:"thinkingEffort,omitempty"`
+	ExpiresAt         int64  `json:"expiresAt,omitempty"`
+	Pending           bool   `json:"pending"`
 }
 
 func (s *spawnService) handleUIMount(ctx context.Context, req pluginapi.UIMountRequest, host *pluginsdk.Host) error {
@@ -134,9 +135,12 @@ func (s *spawnService) buildProposalDetails(prop Proposal) SpawnToolDetails {
 func (s *spawnService) buildProposalDetailsForView(prop Proposal, viewSessionID string) SpawnToolDetails {
 	viewSID := firstNonEmpty(viewSessionID, prop.OriginSessionID)
 	status := s.effectiveProposalStatus(prop, viewSID)
-	startedID := firstNonEmpty(prop.StartedSessionID, s.startedSessionForProposal(prop.ID), s.startedSessionForProposal(prop.ToolCallID))
-	if status != ProposalInherited && startedID != "" {
-		status = ProposalStarted
+	startedID := ""
+	if status != ProposalOfferAccepted {
+		startedID = firstNonEmpty(prop.StartedSessionID, s.startedSessionForProposal(prop.ID), s.startedSessionForProposal(prop.ToolCallID))
+		if status != ProposalInherited && startedID != "" {
+			status = ProposalStarted
+		}
 	}
 	var wtSup *bool
 	var startedStatus string
@@ -177,15 +181,25 @@ func (s *spawnService) buildProposalDetailsForView(prop Proposal, viewSessionID 
 }
 
 func (s *spawnService) buildOfferCardPayload(offer PendingOffer, pending bool) offerCardPayload {
+	var wtSup *bool
+	if offer.SessionID != "" {
+		s.mu.Lock()
+		if sup, ok := s.worktreeSupport[offer.SessionID]; ok && sup != nil {
+			b := *sup
+			wtSup = &b
+		}
+		s.mu.Unlock()
+	}
 	return offerCardPayload{
-		OfferID:        offer.ID,
-		SessionID:      offer.SessionID,
-		Title:          offer.Title,
-		UseWorktree:    offer.UseWorktree,
-		Model:          offer.Model,
-		ThinkingEffort: offer.ThinkingEffort,
-		ExpiresAt:      offer.ExpiresAt,
-		Pending:        pending,
+		OfferID:           offer.ID,
+		SessionID:         offer.SessionID,
+		Title:             offer.Title,
+		UseWorktree:       offer.UseWorktree,
+		WorktreeSupported: wtSup,
+		Model:             offer.Model,
+		ThinkingEffort:    offer.ThinkingEffort,
+		ExpiresAt:         offer.ExpiresAt,
+		Pending:           pending,
 	}
 }
 
@@ -223,6 +237,9 @@ func (s *spawnService) republishMountedCard(ctx context.Context, host *pluginsdk
 		if offer.ID == "" {
 			offer.ID = firstNonEmpty(mc.OfferID, mc.ProposalID, surfaceID)
 			offer.SessionID = mc.SessionID
+		}
+		if isPending && offer.SessionID != "" {
+			s.ensureWorktreeSupportCached(ctx, targetHost, offer.SessionID)
 		}
 		payload = s.buildOfferCardPayload(offer, isPending)
 

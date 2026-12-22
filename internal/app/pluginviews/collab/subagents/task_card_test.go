@@ -307,3 +307,31 @@ func TestTaskCardProviderNativeAndEmptyChildStrictlyReadOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskCardNativeSubagentLabelAndSanitizedAgent(t *testing.T) {
+	raw := marshalJSON(map[string]any{
+		"sessionId": "sess-agy",
+		"callId":    "subagent-d7daf9d7",
+		"toolName":  "subagent",
+		"input": map[string]any{
+			"childId":  "d7daf9d7-1234",
+			"label":    "Subagent d7daf9d7",
+			"provider": "antigravity",
+		},
+	})
+	snap := ParseTaskCardInitialContext(raw, "sess-agy")
+	if snap.Agent != "antigravity" || snap.Description != "Subagent d7daf9d7" {
+		t.Fatalf("native subagent card must read provider/label instead of falling back to subagent/子任务, got %+v", snap)
+	}
+	next, changed := mergeTaskCardUpdate(snap, marshalJSON(map[string]any{
+		"taskId":      "ns-123456",
+		"toolCallId":  "subagent-d7daf9d7",
+		"agent":       "eng-com-plumeai-antigravity",
+		"provider":    "antigravity",
+		"description": "审查业务规则",
+		"state":       pluginapi.CollabTaskStateRunning,
+	}))
+	if !changed || next.Agent != "antigravity" || next.Description != "审查业务规则" {
+		t.Fatalf("card.updated must sanitize eng-* agent and update description: changed=%v next=%+v", changed, next)
+	}
+}

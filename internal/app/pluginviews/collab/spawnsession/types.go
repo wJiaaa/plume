@@ -55,16 +55,17 @@ type requestCardContext struct {
 }
 
 type offerCardPayload struct {
-	OfferID        string `json:"offerId,omitempty"`
-	ProposalID     string `json:"proposalId,omitempty"`
-	SessionID      string `json:"sessionId,omitempty"`
-	Title          string `json:"title,omitempty"`
-	UseWorktree    bool   `json:"useWorktree,omitempty"`
-	Model          string `json:"model,omitempty"`
-	ThinkingEffort string `json:"thinkingEffort,omitempty"`
-	ExpiresAt      int64  `json:"expiresAt,omitempty"`
-	Pending        *bool  `json:"pending,omitempty"`
-	Status         string `json:"status,omitempty"`
+	OfferID           string `json:"offerId,omitempty"`
+	ProposalID        string `json:"proposalId,omitempty"`
+	SessionID         string `json:"sessionId,omitempty"`
+	Title             string `json:"title,omitempty"`
+	UseWorktree       bool   `json:"useWorktree,omitempty"`
+	WorktreeSupported *bool  `json:"worktreeSupported,omitempty"`
+	Model             string `json:"model,omitempty"`
+	ThinkingEffort    string `json:"thinkingEffort,omitempty"`
+	ExpiresAt         int64  `json:"expiresAt,omitempty"`
+	Pending           *bool  `json:"pending,omitempty"`
+	Status            string `json:"status,omitempty"`
 }
 
 func (o offerCardPayload) id() string {
@@ -308,8 +309,14 @@ func mergeOfferPayload(base, patch offerCardPayload) offerCardPayload {
 	if v := strings.TrimSpace(patch.Title); v != "" {
 		out.Title = v
 	}
-	if patch.UseWorktree {
+	if patch.Pending != nil {
+		out.UseWorktree = patch.UseWorktree
+	} else if patch.UseWorktree {
 		out.UseWorktree = true
+	}
+	if patch.WorktreeSupported != nil {
+		b := *patch.WorktreeSupported
+		out.WorktreeSupported = &b
 	}
 	if v := strings.TrimSpace(patch.Model); v != "" {
 		out.Model = v

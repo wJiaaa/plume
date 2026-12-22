@@ -189,13 +189,13 @@ func TestDashboardNativeSettingsLightDarkAndInteractions(t *testing.T) {
 			tester.Frame()
 
 			// 仪表盘模式移除重复卡片头，渲染 KPI 指标条、告警横幅与 3 个标签页。
-			if tester.HasText("插件 · Codex 引擎") || tester.HasText("此重复副标题在仪表盘模式下应隐藏") {
+			if tester.HasText("Plugin · Codex 引擎") || tester.HasText("插件 · Codex 引擎") || tester.HasText("此重复副标题在仪表盘模式下应隐藏") {
 				t.Fatalf("dashboard mode must suppress duplicate plugin/title header: %q", tester.Texts())
 			}
 			for _, want := range []string{
 				"账号状态", "已登录", "Pro 订阅 · team@example.com",
 				"默认模型", "gpt-5-codex", "CLI 版本", "0.42.0",
-				"会话即将过期", "复制命令", "刷新状态",
+				"会话即将过期", "Copy command", "刷新状态",
 				"配置", "配额与模型", "诊断",
 				"自动压缩上下文", "思考深度", "沙箱策略", "代理地址", "保存设置",
 			} {
@@ -204,12 +204,12 @@ func TestDashboardNativeSettingsLightDarkAndInteractions(t *testing.T) {
 				}
 			}
 			// 初始干净态不显示未保存提示条。
-			if tester.HasText("有未保存的更改") || tester.HasText("还原") {
+			if tester.HasText("Unsaved changes") || tester.HasText("Revert") {
 				t.Fatalf("clean state must not show dirty dock: %q", tester.Texts())
 			}
 
 			// 点击告警内联复制按钮与顶部工具栏动作按钮。
-			if err := tester.Click("复制命令"); err != nil {
+			if err := tester.Click("Copy command"); err != nil {
 				t.Fatalf("click copy command failed: %v", err)
 			}
 			if err := tester.Click("刷新状态"); err != nil {
@@ -227,14 +227,14 @@ func TestDashboardNativeSettingsLightDarkAndInteractions(t *testing.T) {
 				t.Fatalf("click segmented option failed: %v", err)
 			}
 			tester.Frame()
-			if !tester.HasText("有未保存的更改") || !tester.HasText("还原") {
+			if !tester.HasText("Unsaved changes") || !tester.HasText("Revert") {
 				t.Fatalf("expected dirty save dock after edits, texts=%q", tester.Texts())
 			}
-			if err := tester.Click("还原"); err != nil {
+			if err := tester.Click("Revert"); err != nil {
 				t.Fatalf("click revert failed: %v", err)
 			}
 			tester.Frame()
-			if tester.HasText("有未保存的更改") {
+			if tester.HasText("Unsaved changes") {
 				t.Fatalf("dirty dock must disappear after revert, texts=%q", tester.Texts())
 			}
 
@@ -299,10 +299,10 @@ func TestDashboardNativeSettingsLightDarkAndInteractions(t *testing.T) {
 			}
 			st.settingsUI[uiKey].modelQuery.Set("not-found-xyz")
 			tester.Frame()
-			if !tester.HasText("未找到匹配的模型") {
+			if !tester.HasText("No matching models found") {
 				t.Fatalf("expected empty model match state, texts=%q", tester.Texts())
 			}
-			if err := tester.Click("清除筛选"); err != nil {
+			if err := tester.Click("Clear filter"); err != nil {
 				t.Fatalf("click clear filter failed: %v", err)
 			}
 			tester.Frame()
@@ -383,7 +383,7 @@ func TestSimpleNativeSettingsCompat(t *testing.T) {
 		t.Fatalf("click simple toggle failed: %v", err)
 	}
 	tester.Frame()
-	if !tester.HasText("有未保存的更改") {
+	if !tester.HasText("Unsaved changes") {
 		t.Fatalf("simple mode should also show dirty dock on change, texts=%q", tester.Texts())
 	}
 	if err := tester.Click("保存"); err != nil {

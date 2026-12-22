@@ -113,24 +113,30 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 		t.Fatalf("expected lightbox image animating up to resting size, got midW=%.1f restW=%.1f", midOpenBox.W, restBox.W)
 	}
 
-	// 关闭灯箱：逻辑状态立即清空，中段仍可见退场动画，结束后彻底清零。
+	// 关闭灯箱：逻辑状态立即清空，中段图片与暗幕均应同步退场（暗幕不得复用稳态黑幕死锁），160ms 后彻底清零。
+	settledFadeCorner := tester.Image().RGBAAt(5, 5)
 	a.CloseImageLightbox()
 	tester.Frame()
 	if a.MainWindow().Lightbox.Active != nil {
 		t.Fatal("expected Lightbox logical state cleared immediately")
 	}
-	tester.Advance(16 * time.Millisecond)
-	tester.Frame()
-	tester.Advance(48 * time.Millisecond)
-	tester.Frame()
-	if _, midCloseCount := lightboxColorBounds(tester.Image(), isGreenTint); midCloseCount == 0 {
+	tester.Advance(32 * time.Millisecond)
+	midFadeImg := tester.Image()
+	if _, midCloseCount := lightboxColorBounds(midFadeImg, isGreenTint); midCloseCount == 0 {
 		t.Fatal("expected lightbox image still animating out mid-close rather than instant vanish")
 	}
+	midFadeCorner := midFadeImg.RGBAAt(5, 5)
+	if int(midFadeCorner.R) <= int(settledFadeCorner.R)+30 {
+		t.Fatalf("无源图关闭中段暗幕应同步淡出变亮，不得停在稳态满黑缓存：before=%+v mid=%+v", settledFadeCorner, midFadeCorner)
+	}
 
-	tester.Advance(360 * time.Millisecond)
+	tester.Advance(180 * time.Millisecond)
 	tester.Frame()
 	if _, left := lightboxColorBounds(tester.Image(), isGreenTint); left != 0 {
 		t.Fatalf("expected lightbox cleared after exit animation, leftover green pixels=%d", left)
+	}
+	if endCorner := tester.Image().RGBAAt(5, 5); endCorner.R != 255 {
+		t.Fatalf("expected backdrop fully cleared after exit animation, got corner=%+v", endCorner)
 	}
 
 	// 2. 带画廊舞台 OriginRect 打开：应从源矩形飞行放大到居中尺寸，并在关闭时飞回源矩形。
@@ -156,19 +162,52 @@ func TestLightboxOpensAndClosesWithAnimation(t *testing.T) {
 
 	tester.Advance(320 * time.Millisecond)
 	tester.Frame()
+	settledOriginCorner := tester.Image().RGBAAt(5, 5)
 	a.CloseImageLightbox()
 	tester.Frame()
-	tester.Advance(48 * time.Millisecond)
-	backMidBox, backMidCount := lightboxColorBounds(tester.Image(), isGreenTint)
+	tester.Advance(64 * time.Millisecond)
+	backMidImg := tester.Image()
+	backMidBox, backMidCount := lightboxColorBounds(backMidImg, isGreenTint)
 	if backMidCount == 0 || backMidBox.W <= origin.W+10 || backMidBox.W >= restBox.W-10 {
 		t.Fatalf("expected return flight intermediate width: originW=%.1f backW=%.1f restW=%.1f",
 			origin.W, backMidBox.W, restBox.W)
 	}
+	if backMidCorner := backMidImg.RGBAAt(5, 5); int(backMidCorner.R) <= int(settledOriginCorner.R)+40 {
+		t.Fatalf("有源图回飞中段暗幕应同步淡出变亮，不得停在稳态满黑缓存：before=%+v mid=%+v", settledOriginCorner, backMidCorner)
+	}
 
-	tester.Advance(320 * time.Millisecond)
+	tester.Advance(240 * time.Millisecond)
 	tester.Frame()
 	if _, left := lightboxColorBounds(tester.Image(), isGreenTint); left != 0 {
 		t.Fatalf("expected lightbox cleared after origin return flight, leftover=%d", left)
+	}
+
+	// 2.5 放大态（2×）直接按 Esc 关闭：单段 260ms 收口（不再串行 220ms 回正），300ms 内彻底清屏。
+	a.OpenImageLightbox([]state.LightboxImage{{
+		Title:        "hero.png",
+		Path:         mediaPath,
+		OriginRect:   origin,
+		OriginRadius: 10,
+	}}, 0)
+	tester.Frame()
+	tester.Advance(360 * time.Millisecond)
+	tester.Frame()
+	tester.ClickAt(ui.Point{X: 500, Y: 350})
+	tester.Frame()
+	tester.Advance(200 * time.Millisecond)
+	tester.Frame()
+	tester.Key(0, ui.KeyEscape)
+	tester.Advance(112 * time.Millisecond)
+	if midZoomCorner := tester.Image().RGBAAt(5, 5); int(midZoomCorner.R) <= int(settledOriginCorner.R)+40 {
+		t.Fatalf("放大态关闭中段暗幕应立即淡出变亮：before=%+v mid=%+v", settledOriginCorner, midZoomCorner)
+	}
+	tester.Advance(200 * time.Millisecond)
+	tester.Frame()
+	if _, left := lightboxColorBounds(tester.Image(), isGreenTint); left != 0 {
+		t.Fatalf("放大态单段关闭应在 ~260ms 内彻底结束，残留像素=%d", left)
+	}
+	if endCorner := tester.Image().RGBAAt(5, 5); endCorner.R != 255 {
+		t.Fatalf("放大态关闭结束后暗幕应清零，got=%+v", endCorner)
 	}
 
 	// 3. ReduceMotion=on 时单帧瞬切到终态并单帧关闭。

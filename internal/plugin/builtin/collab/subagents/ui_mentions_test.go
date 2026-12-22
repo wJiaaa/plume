@@ -318,6 +318,96 @@ func TestPanelProjectionLocalAndProviderNativeAndSelectRPC(t *testing.T) {
 		t.Fatalf("expected valid card.updated publish with MountSeq=7 for mounted tool card")
 	}
 
+	// 挂载仅带 toolCallId 的 provider_native 卡片，并验证 slot.invoke(refresh_session) 可实时同步面板与卡片最新状态。
+	if err := h.MountUI(pluginapi.UIMountRequest{
+		SurfaceID: "card-native-1",
+		SlotID:    ToolCardSlotID,
+		Kind:      pluginapi.UISlotToolCard,
+		SessionID: "parent-1",
+		MountSeq:  8,
+		Context:   json.RawMessage(`{"callId":"tc-native-1","input":{"label":"Subagent native"}}`),
+	}); err != nil {
+		t.Fatalf("mount native tool card failed: %v", err)
+	}
+	fake.seedTask(pluginapi.CollabTaskSnapshot{
+		ID:              "native-task-1",
+		ParentSessionID: "parent-1",
+		ChildSessionID:  "",
+		ToolCallID:      "tc-native-1",
+		Origin:          pluginapi.CollabTaskOriginProviderNative,
+		Provider:        "claude-code",
+		Agent:           "reviewer",
+		Description:     "Claude native review updated",
+		Prompt:          "Trace authentication pipeline",
+		Model:           "claude-opus-4-6",
+		State:           pluginapi.CollabTaskStateRunning,
+		CurrentActivity: "Running git diff",
+		ToolCallCount:   4,
+		ActivityLog:     []string{"grep auth", "read auth.go", "read session.go", "git diff"},
+		CreatedAt:       100,
+		UpdatedAt:       300,
+	})
+	if _, err := h.CallUIRPC(pluginapi.UIRPCRequest{
+		SurfaceID: PanelSlotID,
+		SessionID: "parent-1",
+		Method:    "slot.invoke",
+		Args:      json.RawMessage(`{"slotId":"subagents","slotKind":"panel","actionId":"refresh_session","sessionId":"parent-1","payload":{"parentSessionId":"parent-1"}}`),
+	}); err != nil {
+		t.Fatalf("slot.invoke refresh_session failed: %v", err)
+	}
+	refreshedPanel := latestChildSessionView(t, h.PublishedUIs(), "panel-1")
+	if refreshedPanel.Title != "Claude native review updated" || len(refreshedPanel.ActivityLog) != 4 {
+		t.Fatalf("expected panel refreshed via refresh_session, got %+v", refreshedPanel)
+	}
+	var refreshedNativeCard bool
+	for _, pub := range h.PublishedUIs() {
+		if pub.SurfaceID == "card-native-1" && pub.Event == cardUpdatedEvt {
+			var det TaskToolDetails
+			if json.Unmarshal(pub.Payload, &det) == nil && det.TaskID == "native-task-1" && det.Agent == "reviewer" && det.Description == "Claude native review updated" {
+				refreshedNativeCard = true
+			}
+		}
+	}
+	if !refreshedNativeCard {
+		t.Fatalf("expected card-native-1 refreshed with updated native task metadata")
+	}
+
+	// P1-6: 宿主账本删除任务后，lookupTaskByRef 必须剔除旧缓存返回未命中，
+	// 挂载对应已删历史工具卡不得再伪造 running 占位（必须为 stopped）。
+	savedLocal, _ := fake.getTask(localDet.TaskID)
+	fake.mu.Lock()
+	delete(fake.tasks, localDet.TaskID)
+	fake.mu.Unlock()
+	if err := h.MountUI(pluginapi.UIMountRequest{
+		SurfaceID: "card-deleted-1",
+		SlotID:    ToolCardSlotID,
+		Kind:      pluginapi.UISlotToolCard,
+		SessionID: "parent-1",
+		MountSeq:  8,
+		Context:   json.RawMessage(`{"taskId":"` + localDet.TaskID + `"}`),
+	}); err != nil {
+		t.Fatalf("mount deleted tool card failed: %v", err)
+	}
+	var sawDeletedStopped bool
+	for _, pub := range h.PublishedUIs() {
+		if pub.SurfaceID == "card-deleted-1" && pub.Event == cardUpdatedEvt && pub.MountSeq == 8 {
+			var det TaskToolDetails
+			if err := json.Unmarshal(pub.Payload, &det); err == nil {
+				if det.State == string(pluginapi.CollabTaskStateRunning) {
+					t.Fatalf("deleted task tool card must NOT fabricate running placeholder: %+v", det)
+				}
+				if det.State == string(pluginapi.CollabTaskStateStopped) {
+					sawDeletedStopped = true
+				}
+			}
+		}
+	}
+	if !sawDeletedStopped {
+		t.Fatal("expected deleted task tool card to publish stopped placeholder state")
+	}
+	// 恢复刚删掉的任务以便后续 stop_task 断言继续覆盖。
+	fake.seedTask(savedLocal)
+
 	// 通过 ui.rpc "slot.invoke" 触发 stop_task:<id> 按钮，验证取消任务并落盘为 stopped。
 	if _, err := h.CallUIRPC(pluginapi.UIRPCRequest{
 		SurfaceID: PanelSlotID,

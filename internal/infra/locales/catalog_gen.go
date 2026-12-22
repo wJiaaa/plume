@@ -5273,6 +5273,54 @@ func (msgs Messages) ContextNearLimit() string {
 	return Catalog.Format(msgs.locale, "contextNearLimit", nil)
 }
 
+// ContextHandoffNewSession says "整理交接到新会话"
+// in the language the app shows.
+func ContextHandoffNewSession() string {
+	return Catalog.Say("contextHandoffNewSession", nil)
+}
+
+// ContextHandoffNewSession says "整理交接到新会话"
+// in the language of msgs.
+func (msgs Messages) ContextHandoffNewSession() string {
+	return Catalog.Format(msgs.locale, "contextHandoffNewSession", nil)
+}
+
+// ContextHandoffNewSessionTip says "让助手提炼当前进展与待办，开启干净的新会话继续"
+// in the language the app shows.
+func ContextHandoffNewSessionTip() string {
+	return Catalog.Say("contextHandoffNewSessionTip", nil)
+}
+
+// ContextHandoffNewSessionTip says "让助手提炼当前进展与待办，开启干净的新会话继续"
+// in the language of msgs.
+func (msgs Messages) ContextHandoffNewSessionTip() string {
+	return Catalog.Format(msgs.locale, "contextHandoffNewSessionTip", nil)
+}
+
+// ContextHandoffPrompt says "…"
+// in the language the app shows.
+func ContextHandoffPrompt() string {
+	return Catalog.Say("contextHandoffPrompt", nil)
+}
+
+// ContextHandoffPrompt says "…"
+// in the language of msgs.
+func (msgs Messages) ContextHandoffPrompt() string {
+	return Catalog.Format(msgs.locale, "contextHandoffPrompt", nil)
+}
+
+// ContextHandoffPluginDisabledToast says "已在此项目新建空白会话（开启「开新会话与移交」插件后可自动整理背景交接）。"
+// in the language the app shows.
+func ContextHandoffPluginDisabledToast() string {
+	return Catalog.Say("contextHandoffPluginDisabledToast", nil)
+}
+
+// ContextHandoffPluginDisabledToast says "已在此项目新建空白会话（开启「开新会话与移交」插件后可自动整理背景交接）。"
+// in the language of msgs.
+func (msgs Messages) ContextHandoffPluginDisabledToast() string {
+	return Catalog.Format(msgs.locale, "contextHandoffPluginDisabledToast", nil)
+}
+
 // RevertConfirmTitle says "撤销这轮对话？"
 // in the language the app shows.
 func RevertConfirmTitle() string {
@@ -24173,1014 +24221,6 @@ func SettingsPluginDisabledGeneric() string {
 // in the language of msgs.
 func (msgs Messages) SettingsPluginDisabledGeneric() string {
 	return Catalog.Format(msgs.locale, "settingsPluginDisabledGeneric", nil)
-}
-
-// SshPluginName says "SSH 运维台"
-// in the language the app shows.
-func SshPluginName() string {
-	return Catalog.Say("sshPluginName", nil)
-}
-
-// SshPluginName says "SSH 运维台"
-// in the language of msgs.
-func (msgs Messages) SshPluginName() string {
-	return Catalog.Format(msgs.locale, "sshPluginName", nil)
-}
-
-// SshPluginDesc says "内置 SSH/SFTP 三栏运维台、加密主机库、实时监控、批量二次确认与独立 AI 运维助手。"
-// in the language the app shows.
-func SshPluginDesc() string {
-	return Catalog.Say("sshPluginDesc", nil)
-}
-
-// SshPluginDesc says "内置 SSH/SFTP 三栏运维台、加密主机库、实时监控、批量二次确认与独立 AI 运维助手。"
-// in the language of msgs.
-func (msgs Messages) SshPluginDesc() string {
-	return Catalog.Format(msgs.locale, "sshPluginDesc", nil)
-}
-
-// SshRailTitle says "SSH 主机"
-// in the language the app shows.
-func SshRailTitle() string {
-	return Catalog.Say("sshRailTitle", nil)
-}
-
-// SshRailTitle says "SSH 主机"
-// in the language of msgs.
-func (msgs Messages) SshRailTitle() string {
-	return Catalog.Format(msgs.locale, "sshRailTitle", nil)
-}
-
-// SshRailTooltip says "打开 SSH/SFTP 运维台"
-// in the language the app shows.
-func SshRailTooltip() string {
-	return Catalog.Say("sshRailTooltip", nil)
-}
-
-// SshRailTooltip says "打开 SSH/SFTP 运维台"
-// in the language of msgs.
-func (msgs Messages) SshRailTooltip() string {
-	return Catalog.Format(msgs.locale, "sshRailTooltip", nil)
-}
-
-// SshHostsTitle says "主机库"
-// in the language the app shows.
-func SshHostsTitle() string {
-	return Catalog.Say("sshHostsTitle", nil)
-}
-
-// SshHostsTitle says "主机库"
-// in the language of msgs.
-func (msgs Messages) SshHostsTitle() string {
-	return Catalog.Format(msgs.locale, "sshHostsTitle", nil)
-}
-
-// SshHostsSearchPlaceholder says "搜索名称、地址、分组或标签…"
-// in the language the app shows.
-func SshHostsSearchPlaceholder() string {
-	return Catalog.Say("sshHostsSearchPlaceholder", nil)
-}
-
-// SshHostsSearchPlaceholder says "搜索名称、地址、分组或标签…"
-// in the language of msgs.
-func (msgs Messages) SshHostsSearchPlaceholder() string {
-	return Catalog.Format(msgs.locale, "sshHostsSearchPlaceholder", nil)
-}
-
-// SshHostsAllGroups says "全部分组"
-// in the language the app shows.
-func SshHostsAllGroups() string {
-	return Catalog.Say("sshHostsAllGroups", nil)
-}
-
-// SshHostsAllGroups says "全部分组"
-// in the language of msgs.
-func (msgs Messages) SshHostsAllGroups() string {
-	return Catalog.Format(msgs.locale, "sshHostsAllGroups", nil)
-}
-
-// SshHostsAdd says "新建主机"
-// in the language the app shows.
-func SshHostsAdd() string {
-	return Catalog.Say("sshHostsAdd", nil)
-}
-
-// SshHostsAdd says "新建主机"
-// in the language of msgs.
-func (msgs Messages) SshHostsAdd() string {
-	return Catalog.Format(msgs.locale, "sshHostsAdd", nil)
-}
-
-// SshHostsImport says "导入 Excel"
-// in the language the app shows.
-func SshHostsImport() string {
-	return Catalog.Say("sshHostsImport", nil)
-}
-
-// SshHostsImport says "导入 Excel"
-// in the language of msgs.
-func (msgs Messages) SshHostsImport() string {
-	return Catalog.Format(msgs.locale, "sshHostsImport", nil)
-}
-
-// SshHostsExportTemplate says "导出模板"
-// in the language the app shows.
-func SshHostsExportTemplate() string {
-	return Catalog.Say("sshHostsExportTemplate", nil)
-}
-
-// SshHostsExportTemplate says "导出模板"
-// in the language of msgs.
-func (msgs Messages) SshHostsExportTemplate() string {
-	return Catalog.Format(msgs.locale, "sshHostsExportTemplate", nil)
-}
-
-// SshHostsBatch says "批量命令"
-// in the language the app shows.
-func SshHostsBatch() string {
-	return Catalog.Say("sshHostsBatch", nil)
-}
-
-// SshHostsBatch says "批量命令"
-// in the language of msgs.
-func (msgs Messages) SshHostsBatch() string {
-	return Catalog.Format(msgs.locale, "sshHostsBatch", nil)
-}
-
-// SshHostsEmpty says "暂无主机，点击「新建主机」或导入 Excel 模板开始连接。"
-// in the language the app shows.
-func SshHostsEmpty() string {
-	return Catalog.Say("sshHostsEmpty", nil)
-}
-
-// SshHostsEmpty says "暂无主机，点击「新建主机」或导入 Excel 模板开始连接。"
-// in the language of msgs.
-func (msgs Messages) SshHostsEmpty() string {
-	return Catalog.Format(msgs.locale, "sshHostsEmpty", nil)
-}
-
-// SshHostsVaultRecovered says "检测到旧主机库密钥失效，已挪旁备份并重开空库。"
-// in the language the app shows.
-func SshHostsVaultRecovered() string {
-	return Catalog.Say("sshHostsVaultRecovered", nil)
-}
-
-// SshHostsVaultRecovered says "检测到旧主机库密钥失效，已挪旁备份并重开空库。"
-// in the language of msgs.
-func (msgs Messages) SshHostsVaultRecovered() string {
-	return Catalog.Format(msgs.locale, "sshHostsVaultRecovered", nil)
-}
-
-// SshHostEditTitle says "编辑主机"
-// in the language the app shows.
-func SshHostEditTitle() string {
-	return Catalog.Say("sshHostEditTitle", nil)
-}
-
-// SshHostEditTitle says "编辑主机"
-// in the language of msgs.
-func (msgs Messages) SshHostEditTitle() string {
-	return Catalog.Format(msgs.locale, "sshHostEditTitle", nil)
-}
-
-// SshHostNewTitle says "新建主机"
-// in the language the app shows.
-func SshHostNewTitle() string {
-	return Catalog.Say("sshHostNewTitle", nil)
-}
-
-// SshHostNewTitle says "新建主机"
-// in the language of msgs.
-func (msgs Messages) SshHostNewTitle() string {
-	return Catalog.Format(msgs.locale, "sshHostNewTitle", nil)
-}
-
-// SshHostFieldName says "名称"
-// in the language the app shows.
-func SshHostFieldName() string {
-	return Catalog.Say("sshHostFieldName", nil)
-}
-
-// SshHostFieldName says "名称"
-// in the language of msgs.
-func (msgs Messages) SshHostFieldName() string {
-	return Catalog.Format(msgs.locale, "sshHostFieldName", nil)
-}
-
-// SshHostFieldGroup says "分组"
-// in the language the app shows.
-func SshHostFieldGroup() string {
-	return Catalog.Say("sshHostFieldGroup", nil)
-}
-
-// SshHostFieldGroup says "分组"
-// in the language of msgs.
-func (msgs Messages) SshHostFieldGroup() string {
-	return Catalog.Format(msgs.locale, "sshHostFieldGroup", nil)
-}
-
-// SshHostFieldAddress says "主机地址"
-// in the language the app shows.
-func SshHostFieldAddress() string {
-	return Catalog.Say("sshHostFieldAddress", nil)
-}
-
-// SshHostFieldAddress says "主机地址"
-// in the language of msgs.
-func (msgs Messages) SshHostFieldAddress() string {
-	return Catalog.Format(msgs.locale, "sshHostFieldAddress", nil)
-}
-
-// SshHostFieldPort says "端口"
-// in the language the app shows.
-func SshHostFieldPort() string {
-	return Catalog.Say("sshHostFieldPort", nil)
-}
-
-// SshHostFieldPort says "端口"
-// in the language of msgs.
-func (msgs Messages) SshHostFieldPort() string {
-	return Catalog.Format(msgs.locale, "sshHostFieldPort", nil)
-}
-
-// SshHostFieldUser says "用户名"
-// in the language the app shows.
-func SshHostFieldUser() string {
-	return Catalog.Say("sshHostFieldUser", nil)
-}
-
-// SshHostFieldUser says "用户名"
-// in the language of msgs.
-func (msgs Messages) SshHostFieldUser() string {
-	return Catalog.Format(msgs.locale, "sshHostFieldUser", nil)
-}
-
-// SshHostFieldPassword says "密码（仅密码登录）"
-// in the language the app shows.
-func SshHostFieldPassword() string {
-	return Catalog.Say("sshHostFieldPassword", nil)
-}
-
-// SshHostFieldPassword says "密码（仅密码登录）"
-// in the language of msgs.
-func (msgs Messages) SshHostFieldPassword() string {
-	return Catalog.Format(msgs.locale, "sshHostFieldPassword", nil)
-}
-
-// SshHostPasswordKeepHint says "留空表示保持已加密保存的密码不变"
-// in the language the app shows.
-func SshHostPasswordKeepHint() string {
-	return Catalog.Say("sshHostPasswordKeepHint", nil)
-}
-
-// SshHostPasswordKeepHint says "留空表示保持已加密保存的密码不变"
-// in the language of msgs.
-func (msgs Messages) SshHostPasswordKeepHint() string {
-	return Catalog.Format(msgs.locale, "sshHostPasswordKeepHint", nil)
-}
-
-// SshHostFieldTags says "标签（逗号分隔）"
-// in the language the app shows.
-func SshHostFieldTags() string {
-	return Catalog.Say("sshHostFieldTags", nil)
-}
-
-// SshHostFieldTags says "标签（逗号分隔）"
-// in the language of msgs.
-func (msgs Messages) SshHostFieldTags() string {
-	return Catalog.Format(msgs.locale, "sshHostFieldTags", nil)
-}
-
-// SshHostFieldNotes says "备注"
-// in the language the app shows.
-func SshHostFieldNotes() string {
-	return Catalog.Say("sshHostFieldNotes", nil)
-}
-
-// SshHostFieldNotes says "备注"
-// in the language of msgs.
-func (msgs Messages) SshHostFieldNotes() string {
-	return Catalog.Format(msgs.locale, "sshHostFieldNotes", nil)
-}
-
-// SshHostConnect says "连接"
-// in the language the app shows.
-func SshHostConnect() string {
-	return Catalog.Say("sshHostConnect", nil)
-}
-
-// SshHostConnect says "连接"
-// in the language of msgs.
-func (msgs Messages) SshHostConnect() string {
-	return Catalog.Format(msgs.locale, "sshHostConnect", nil)
-}
-
-// SshHostDisconnect says "断开"
-// in the language the app shows.
-func SshHostDisconnect() string {
-	return Catalog.Say("sshHostDisconnect", nil)
-}
-
-// SshHostDisconnect says "断开"
-// in the language of msgs.
-func (msgs Messages) SshHostDisconnect() string {
-	return Catalog.Format(msgs.locale, "sshHostDisconnect", nil)
-}
-
-// SshHostReconnect says "重连"
-// in the language the app shows.
-func SshHostReconnect() string {
-	return Catalog.Say("sshHostReconnect", nil)
-}
-
-// SshHostReconnect says "重连"
-// in the language of msgs.
-func (msgs Messages) SshHostReconnect() string {
-	return Catalog.Format(msgs.locale, "sshHostReconnect", nil)
-}
-
-// SshHostSave says "保存主机"
-// in the language the app shows.
-func SshHostSave() string {
-	return Catalog.Say("sshHostSave", nil)
-}
-
-// SshHostSave says "保存主机"
-// in the language of msgs.
-func (msgs Messages) SshHostSave() string {
-	return Catalog.Format(msgs.locale, "sshHostSave", nil)
-}
-
-// SshHostDelete says "删除"
-// in the language the app shows.
-func SshHostDelete() string {
-	return Catalog.Say("sshHostDelete", nil)
-}
-
-// SshHostDelete says "删除"
-// in the language of msgs.
-func (msgs Messages) SshHostDelete() string {
-	return Catalog.Format(msgs.locale, "sshHostDelete", nil)
-}
-
-// SshTermEmpty says "从左侧主机库选择一台服务器以打开交互终端。"
-// in the language the app shows.
-func SshTermEmpty() string {
-	return Catalog.Say("sshTermEmpty", nil)
-}
-
-// SshTermEmpty says "从左侧主机库选择一台服务器以打开交互终端。"
-// in the language of msgs.
-func (msgs Messages) SshTermEmpty() string {
-	return Catalog.Format(msgs.locale, "sshTermEmpty", nil)
-}
-
-// SshTermAskAI says "问 AI"
-// in the language the app shows.
-func SshTermAskAI() string {
-	return Catalog.Say("sshTermAskAI", nil)
-}
-
-// SshTermAskAI says "问 AI"
-// in the language of msgs.
-func (msgs Messages) SshTermAskAI() string {
-	return Catalog.Format(msgs.locale, "sshTermAskAI", nil)
-}
-
-// SshTermSFTP says "SFTP"
-// in the language the app shows.
-func SshTermSFTP() string {
-	return Catalog.Say("sshTermSFTP", nil)
-}
-
-// SshTermSFTP says "SFTP"
-// in the language of msgs.
-func (msgs Messages) SshTermSFTP() string {
-	return Catalog.Format(msgs.locale, "sshTermSFTP", nil)
-}
-
-// SshTermAssistant says "AI 助手"
-// in the language the app shows.
-func SshTermAssistant() string {
-	return Catalog.Say("sshTermAssistant", nil)
-}
-
-// SshTermAssistant says "AI 助手"
-// in the language of msgs.
-func (msgs Messages) SshTermAssistant() string {
-	return Catalog.Format(msgs.locale, "sshTermAssistant", nil)
-}
-
-// SshTermToggleHosts says "收起/展开主机库"
-// in the language the app shows.
-func SshTermToggleHosts() string {
-	return Catalog.Say("sshTermToggleHosts", nil)
-}
-
-// SshTermToggleHosts says "收起/展开主机库"
-// in the language of msgs.
-func (msgs Messages) SshTermToggleHosts() string {
-	return Catalog.Format(msgs.locale, "sshTermToggleHosts", nil)
-}
-
-// SshMetricsPaused says "监控已暂停（失焦）"
-// in the language the app shows.
-func SshMetricsPaused() string {
-	return Catalog.Say("sshMetricsPaused", nil)
-}
-
-// SshMetricsPaused says "监控已暂停（失焦）"
-// in the language of msgs.
-func (msgs Messages) SshMetricsPaused() string {
-	return Catalog.Format(msgs.locale, "sshMetricsPaused", nil)
-}
-
-// SshSftpTitle says "SFTP 文件传输"
-// in the language the app shows.
-func SshSftpTitle() string {
-	return Catalog.Say("sshSftpTitle", nil)
-}
-
-// SshSftpTitle says "SFTP 文件传输"
-// in the language of msgs.
-func (msgs Messages) SshSftpTitle() string {
-	return Catalog.Format(msgs.locale, "sshSftpTitle", nil)
-}
-
-// SshSftpHome says "家目录"
-// in the language the app shows.
-func SshSftpHome() string {
-	return Catalog.Say("sshSftpHome", nil)
-}
-
-// SshSftpHome says "家目录"
-// in the language of msgs.
-func (msgs Messages) SshSftpHome() string {
-	return Catalog.Format(msgs.locale, "sshSftpHome", nil)
-}
-
-// SshSftpUp says "上级目录"
-// in the language the app shows.
-func SshSftpUp() string {
-	return Catalog.Say("sshSftpUp", nil)
-}
-
-// SshSftpUp says "上级目录"
-// in the language of msgs.
-func (msgs Messages) SshSftpUp() string {
-	return Catalog.Format(msgs.locale, "sshSftpUp", nil)
-}
-
-// SshSftpRefresh says "刷新"
-// in the language the app shows.
-func SshSftpRefresh() string {
-	return Catalog.Say("sshSftpRefresh", nil)
-}
-
-// SshSftpRefresh says "刷新"
-// in the language of msgs.
-func (msgs Messages) SshSftpRefresh() string {
-	return Catalog.Format(msgs.locale, "sshSftpRefresh", nil)
-}
-
-// SshSftpUpload says "上传文件"
-// in the language the app shows.
-func SshSftpUpload() string {
-	return Catalog.Say("sshSftpUpload", nil)
-}
-
-// SshSftpUpload says "上传文件"
-// in the language of msgs.
-func (msgs Messages) SshSftpUpload() string {
-	return Catalog.Format(msgs.locale, "sshSftpUpload", nil)
-}
-
-// SshSftpDownload says "下载"
-// in the language the app shows.
-func SshSftpDownload() string {
-	return Catalog.Say("sshSftpDownload", nil)
-}
-
-// SshSftpDownload says "下载"
-// in the language of msgs.
-func (msgs Messages) SshSftpDownload() string {
-	return Catalog.Format(msgs.locale, "sshSftpDownload", nil)
-}
-
-// SshSftpRename says "重命名 (F2)"
-// in the language the app shows.
-func SshSftpRename() string {
-	return Catalog.Say("sshSftpRename", nil)
-}
-
-// SshSftpRename says "重命名 (F2)"
-// in the language of msgs.
-func (msgs Messages) SshSftpRename() string {
-	return Catalog.Format(msgs.locale, "sshSftpRename", nil)
-}
-
-// SshSftpDelete says "删除 (Del)"
-// in the language the app shows.
-func SshSftpDelete() string {
-	return Catalog.Say("sshSftpDelete", nil)
-}
-
-// SshSftpDelete says "删除 (Del)"
-// in the language of msgs.
-func (msgs Messages) SshSftpDelete() string {
-	return Catalog.Format(msgs.locale, "sshSftpDelete", nil)
-}
-
-// SshSftpEmpty says "当前目录为空，可拖入本地文件直接上传（不支持文件夹）。"
-// in the language the app shows.
-func SshSftpEmpty() string {
-	return Catalog.Say("sshSftpEmpty", nil)
-}
-
-// SshSftpEmpty says "当前目录为空，可拖入本地文件直接上传（不支持文件夹）。"
-// in the language of msgs.
-func (msgs Messages) SshSftpEmpty() string {
-	return Catalog.Format(msgs.locale, "sshSftpEmpty", nil)
-}
-
-// SshSftpDropHint says "松手上传文件至当前远端目录（覆盖同名文件，不支持文件夹）"
-// in the language the app shows.
-func SshSftpDropHint() string {
-	return Catalog.Say("sshSftpDropHint", nil)
-}
-
-// SshSftpDropHint says "松手上传文件至当前远端目录（覆盖同名文件，不支持文件夹）"
-// in the language of msgs.
-func (msgs Messages) SshSftpDropHint() string {
-	return Catalog.Format(msgs.locale, "sshSftpDropHint", nil)
-}
-
-// SshAssistantTitle says "AI 运维助手"
-// in the language the app shows.
-func SshAssistantTitle() string {
-	return Catalog.Say("sshAssistantTitle", nil)
-}
-
-// SshAssistantTitle says "AI 运维助手"
-// in the language of msgs.
-func (msgs Messages) SshAssistantTitle() string {
-	return Catalog.Format(msgs.locale, "sshAssistantTitle", nil)
-}
-
-// SshAssistantPlaceholder says "向运维助手提问或排查终端报错（ssh_run 每条必弹审批）…"
-// in the language the app shows.
-func SshAssistantPlaceholder() string {
-	return Catalog.Say("sshAssistantPlaceholder", nil)
-}
-
-// SshAssistantPlaceholder says "向运维助手提问或排查终端报错（ssh_run 每条必弹审批）…"
-// in the language of msgs.
-func (msgs Messages) SshAssistantPlaceholder() string {
-	return Catalog.Format(msgs.locale, "sshAssistantPlaceholder", nil)
-}
-
-// SshAssistantEmpty says "点击终端栏「问 AI」可将脱敏终端日志带入此处，由独立运维助手协助定位故障。"
-// in the language the app shows.
-func SshAssistantEmpty() string {
-	return Catalog.Say("sshAssistantEmpty", nil)
-}
-
-// SshAssistantEmpty says "点击终端栏「问 AI」可将脱敏终端日志带入此处，由独立运维助手协助定位故障。"
-// in the language of msgs.
-func (msgs Messages) SshAssistantEmpty() string {
-	return Catalog.Format(msgs.locale, "sshAssistantEmpty", nil)
-}
-
-// SshApprovalTitle says "远程命令强制审批"
-// in the language the app shows.
-func SshApprovalTitle() string {
-	return Catalog.Say("sshApprovalTitle", nil)
-}
-
-// SshApprovalTitle says "远程命令强制审批"
-// in the language of msgs.
-func (msgs Messages) SshApprovalTitle() string {
-	return Catalog.Format(msgs.locale, "sshApprovalTitle", nil)
-}
-
-// SshApprovalNotice says "ssh_run 每条命令均须人工确认，无视自动批准与完全访问权限档。可直接修改命令后批准。"
-// in the language the app shows.
-func SshApprovalNotice() string {
-	return Catalog.Say("sshApprovalNotice", nil)
-}
-
-// SshApprovalNotice says "ssh_run 每条命令均须人工确认，无视自动批准与完全访问权限档。可直接修改命令后批准。"
-// in the language of msgs.
-func (msgs Messages) SshApprovalNotice() string {
-	return Catalog.Format(msgs.locale, "sshApprovalNotice", nil)
-}
-
-// SshApprovalCommandLabel says "将执行的命令（可编辑）"
-// in the language the app shows.
-func SshApprovalCommandLabel() string {
-	return Catalog.Say("sshApprovalCommandLabel", nil)
-}
-
-// SshApprovalCommandLabel says "将执行的命令（可编辑）"
-// in the language of msgs.
-func (msgs Messages) SshApprovalCommandLabel() string {
-	return Catalog.Format(msgs.locale, "sshApprovalCommandLabel", nil)
-}
-
-// SshApprovalApprove says "批准执行"
-// in the language the app shows.
-func SshApprovalApprove() string {
-	return Catalog.Say("sshApprovalApprove", nil)
-}
-
-// SshApprovalApprove says "批准执行"
-// in the language of msgs.
-func (msgs Messages) SshApprovalApprove() string {
-	return Catalog.Format(msgs.locale, "sshApprovalApprove", nil)
-}
-
-// SshApprovalReject says "拒绝"
-// in the language the app shows.
-func SshApprovalReject() string {
-	return Catalog.Say("sshApprovalReject", nil)
-}
-
-// SshApprovalReject says "拒绝"
-// in the language of msgs.
-func (msgs Messages) SshApprovalReject() string {
-	return Catalog.Format(msgs.locale, "sshApprovalReject", nil)
-}
-
-// SshNotifyPendingStatus says "等待 SSH 命令审批"
-// in the language the app shows.
-func SshNotifyPendingStatus() string {
-	return Catalog.Say("sshNotifyPendingStatus", nil)
-}
-
-// SshNotifyPendingStatus says "等待 SSH 命令审批"
-// in the language of msgs.
-func (msgs Messages) SshNotifyPendingStatus() string {
-	return Catalog.Format(msgs.locale, "sshNotifyPendingStatus", nil)
-}
-
-// SshTofuTitle says "核对首次连接主机指纹"
-// in the language the app shows.
-func SshTofuTitle() string {
-	return Catalog.Say("sshTofuTitle", nil)
-}
-
-// SshTofuTitle says "核对首次连接主机指纹"
-// in the language of msgs.
-func (msgs Messages) SshTofuTitle() string {
-	return Catalog.Format(msgs.locale, "sshTofuTitle", nil)
-}
-
-// SshTofuDetail says "首次连接该主机，请核对下方 SHA256 公钥指纹与目标服务器一致后再信任连接。"
-// in the language the app shows.
-func SshTofuDetail() string {
-	return Catalog.Say("sshTofuDetail", nil)
-}
-
-// SshTofuDetail says "首次连接该主机，请核对下方 SHA256 公钥指纹与目标服务器一致后再信任连接。"
-// in the language of msgs.
-func (msgs Messages) SshTofuDetail() string {
-	return Catalog.Format(msgs.locale, "sshTofuDetail", nil)
-}
-
-// SshTofuTrust says "信任并连接"
-// in the language the app shows.
-func SshTofuTrust() string {
-	return Catalog.Say("sshTofuTrust", nil)
-}
-
-// SshTofuTrust says "信任并连接"
-// in the language of msgs.
-func (msgs Messages) SshTofuTrust() string {
-	return Catalog.Format(msgs.locale, "sshTofuTrust", nil)
-}
-
-// SshImportTitle says "Excel 主机批量导入预览"
-// in the language the app shows.
-func SshImportTitle() string {
-	return Catalog.Say("sshImportTitle", nil)
-}
-
-// SshImportTitle says "Excel 主机批量导入预览"
-// in the language of msgs.
-func (msgs Messages) SshImportTitle() string {
-	return Catalog.Format(msgs.locale, "sshImportTitle", nil)
-}
-
-// SshImportPickFile says "选择 .xlsx 文件"
-// in the language the app shows.
-func SshImportPickFile() string {
-	return Catalog.Say("sshImportPickFile", nil)
-}
-
-// SshImportPickFile says "选择 .xlsx 文件"
-// in the language of msgs.
-func (msgs Messages) SshImportPickFile() string {
-	return Catalog.Format(msgs.locale, "sshImportPickFile", nil)
-}
-
-// SshImportConfirm says "确认导入已勾选行"
-// in the language the app shows.
-func SshImportConfirm() string {
-	return Catalog.Say("sshImportConfirm", nil)
-}
-
-// SshImportConfirm says "确认导入已勾选行"
-// in the language of msgs.
-func (msgs Messages) SshImportConfirm() string {
-	return Catalog.Format(msgs.locale, "sshImportConfirm", nil)
-}
-
-// SshImportFormulaWarn says "含公式单元格行已强制禁用勾选，请先在表格中转为纯文本值。"
-// in the language the app shows.
-func SshImportFormulaWarn() string {
-	return Catalog.Say("sshImportFormulaWarn", nil)
-}
-
-// SshImportFormulaWarn says "含公式单元格行已强制禁用勾选，请先在表格中转为纯文本值。"
-// in the language of msgs.
-func (msgs Messages) SshImportFormulaWarn() string {
-	return Catalog.Format(msgs.locale, "sshImportFormulaWarn", nil)
-}
-
-// SshBatchTitle says "批量多机执行（二次身份核验）"
-// in the language the app shows.
-func SshBatchTitle() string {
-	return Catalog.Say("sshBatchTitle", nil)
-}
-
-// SshBatchTitle says "批量多机执行（二次身份核验）"
-// in the language of msgs.
-func (msgs Messages) SshBatchTitle() string {
-	return Catalog.Format(msgs.locale, "sshBatchTitle", nil)
-}
-
-// SshBatchCommandLabel says "待执行命令"
-// in the language the app shows.
-func SshBatchCommandLabel() string {
-	return Catalog.Say("sshBatchCommandLabel", nil)
-}
-
-// SshBatchCommandLabel says "待执行命令"
-// in the language of msgs.
-func (msgs Messages) SshBatchCommandLabel() string {
-	return Catalog.Format(msgs.locale, "sshBatchCommandLabel", nil)
-}
-
-// SshBatchPreview says "生成核验快照"
-// in the language the app shows.
-func SshBatchPreview() string {
-	return Catalog.Say("sshBatchPreview", nil)
-}
-
-// SshBatchPreview says "生成核验快照"
-// in the language of msgs.
-func (msgs Messages) SshBatchPreview() string {
-	return Catalog.Format(msgs.locale, "sshBatchPreview", nil)
-}
-
-// SshBatchConfirm says "确认在已核验主机上执行"
-// in the language the app shows.
-func SshBatchConfirm() string {
-	return Catalog.Say("sshBatchConfirm", nil)
-}
-
-// SshBatchConfirm says "确认在已核验主机上执行"
-// in the language of msgs.
-func (msgs Messages) SshBatchConfirm() string {
-	return Catalog.Format(msgs.locale, "sshBatchConfirm", nil)
-}
-
-// SshBatchHint says "执行前将再次核对每台主机的账号、地址与指纹，变更即中止；批量结果不进入 AI 对话。"
-// in the language the app shows.
-func SshBatchHint() string {
-	return Catalog.Say("sshBatchHint", nil)
-}
-
-// SshBatchHint says "执行前将再次核对每台主机的账号、地址与指纹，变更即中止；批量结果不进入 AI 对话。"
-// in the language of msgs.
-func (msgs Messages) SshBatchHint() string {
-	return Catalog.Format(msgs.locale, "sshBatchHint", nil)
-}
-
-// SshHostAuthType says "认证方式"
-// in the language the app shows.
-func SshHostAuthType() string {
-	return Catalog.Say("sshHostAuthType", nil)
-}
-
-// SshHostAuthType says "认证方式"
-// in the language of msgs.
-func (msgs Messages) SshHostAuthType() string {
-	return Catalog.Format(msgs.locale, "sshHostAuthType", nil)
-}
-
-// SshHostAuthAuto says "自动协商"
-// in the language the app shows.
-func SshHostAuthAuto() string {
-	return Catalog.Say("sshHostAuthAuto", nil)
-}
-
-// SshHostAuthAuto says "自动协商"
-// in the language of msgs.
-func (msgs Messages) SshHostAuthAuto() string {
-	return Catalog.Format(msgs.locale, "sshHostAuthAuto", nil)
-}
-
-// SshHostAuthPassword says "密码"
-// in the language the app shows.
-func SshHostAuthPassword() string {
-	return Catalog.Say("sshHostAuthPassword", nil)
-}
-
-// SshHostAuthPassword says "密码"
-// in the language of msgs.
-func (msgs Messages) SshHostAuthPassword() string {
-	return Catalog.Format(msgs.locale, "sshHostAuthPassword", nil)
-}
-
-// SshHostAuthKey says "私钥"
-// in the language the app shows.
-func SshHostAuthKey() string {
-	return Catalog.Say("sshHostAuthKey", nil)
-}
-
-// SshHostAuthKey says "私钥"
-// in the language of msgs.
-func (msgs Messages) SshHostAuthKey() string {
-	return Catalog.Format(msgs.locale, "sshHostAuthKey", nil)
-}
-
-// SshHostAuthAgent says "SSH Agent"
-// in the language the app shows.
-func SshHostAuthAgent() string {
-	return Catalog.Say("sshHostAuthAgent", nil)
-}
-
-// SshHostAuthAgent says "SSH Agent"
-// in the language of msgs.
-func (msgs Messages) SshHostAuthAgent() string {
-	return Catalog.Format(msgs.locale, "sshHostAuthAgent", nil)
-}
-
-// SshHostFieldKeyPath says "私钥路径（可选，如 ~/.ssh/id_ed25519）"
-// in the language the app shows.
-func SshHostFieldKeyPath() string {
-	return Catalog.Say("sshHostFieldKeyPath", nil)
-}
-
-// SshHostFieldKeyPath says "私钥路径（可选，如 ~/.ssh/id_ed25519）"
-// in the language of msgs.
-func (msgs Messages) SshHostFieldKeyPath() string {
-	return Catalog.Format(msgs.locale, "sshHostFieldKeyPath", nil)
-}
-
-// SshHostFieldPassphrase says "密钥口令（可选，不回显）"
-// in the language the app shows.
-func SshHostFieldPassphrase() string {
-	return Catalog.Say("sshHostFieldPassphrase", nil)
-}
-
-// SshHostFieldPassphrase says "密钥口令（可选，不回显）"
-// in the language of msgs.
-func (msgs Messages) SshHostFieldPassphrase() string {
-	return Catalog.Format(msgs.locale, "sshHostFieldPassphrase", nil)
-}
-
-// SshHostFieldProxyJump says "跳板机（可选，如 user@bastion:22）"
-// in the language the app shows.
-func SshHostFieldProxyJump() string {
-	return Catalog.Say("sshHostFieldProxyJump", nil)
-}
-
-// SshHostFieldProxyJump says "跳板机（可选，如 user@bastion:22）"
-// in the language of msgs.
-func (msgs Messages) SshHostFieldProxyJump() string {
-	return Catalog.Format(msgs.locale, "sshHostFieldProxyJump", nil)
-}
-
-// SshHostTestConnection says "测试连接"
-// in the language the app shows.
-func SshHostTestConnection() string {
-	return Catalog.Say("sshHostTestConnection", nil)
-}
-
-// SshHostTestConnection says "测试连接"
-// in the language of msgs.
-func (msgs Messages) SshHostTestConnection() string {
-	return Catalog.Format(msgs.locale, "sshHostTestConnection", nil)
-}
-
-// SshHostTesting says "正在测试连接…"
-// in the language the app shows.
-func SshHostTesting() string {
-	return Catalog.Say("sshHostTesting", nil)
-}
-
-// SshHostTesting says "正在测试连接…"
-// in the language of msgs.
-func (msgs Messages) SshHostTesting() string {
-	return Catalog.Format(msgs.locale, "sshHostTesting", nil)
-}
-
-// SshHostTestSuccess says "连接测试成功（{ms}ms）"
-// in the language the app shows.
-func SshHostTestSuccess(ms string) string {
-	return Catalog.Say("sshHostTestSuccess", map[string]any{"ms": ms})
-}
-
-// SshHostTestSuccess says "连接测试成功（{ms}ms）"
-// in the language of msgs.
-func (msgs Messages) SshHostTestSuccess(ms string) string {
-	return Catalog.Format(msgs.locale, "sshHostTestSuccess", map[string]any{"ms": ms})
-}
-
-// SshHostImportLocalConfig says "导入本机 ~/.ssh/config"
-// in the language the app shows.
-func SshHostImportLocalConfig() string {
-	return Catalog.Say("sshHostImportLocalConfig", nil)
-}
-
-// SshHostImportLocalConfig says "导入本机 ~/.ssh/config"
-// in the language of msgs.
-func (msgs Messages) SshHostImportLocalConfig() string {
-	return Catalog.Format(msgs.locale, "sshHostImportLocalConfig", nil)
-}
-
-// SshHostReplaceKeyReconnect says "更新信任指纹并重连"
-// in the language the app shows.
-func SshHostReplaceKeyReconnect() string {
-	return Catalog.Say("sshHostReplaceKeyReconnect", nil)
-}
-
-// SshHostReplaceKeyReconnect says "更新信任指纹并重连"
-// in the language of msgs.
-func (msgs Messages) SshHostReplaceKeyReconnect() string {
-	return Catalog.Format(msgs.locale, "sshHostReplaceKeyReconnect", nil)
-}
-
-// SshSftpShowHidden says "隐藏文件"
-// in the language the app shows.
-func SshSftpShowHidden() string {
-	return Catalog.Say("sshSftpShowHidden", nil)
-}
-
-// SshSftpShowHidden says "隐藏文件"
-// in the language of msgs.
-func (msgs Messages) SshSftpShowHidden() string {
-	return Catalog.Format(msgs.locale, "sshSftpShowHidden", nil)
-}
-
-// SshSftpNewFolder says "新建目录"
-// in the language the app shows.
-func SshSftpNewFolder() string {
-	return Catalog.Say("sshSftpNewFolder", nil)
-}
-
-// SshSftpNewFolder says "新建目录"
-// in the language of msgs.
-func (msgs Messages) SshSftpNewFolder() string {
-	return Catalog.Format(msgs.locale, "sshSftpNewFolder", nil)
-}
-
-// SshSftpNewFolderPlaceholder says "输入新目录名称后回车"
-// in the language the app shows.
-func SshSftpNewFolderPlaceholder() string {
-	return Catalog.Say("sshSftpNewFolderPlaceholder", nil)
-}
-
-// SshSftpNewFolderPlaceholder says "输入新目录名称后回车"
-// in the language of msgs.
-func (msgs Messages) SshSftpNewFolderPlaceholder() string {
-	return Catalog.Format(msgs.locale, "sshSftpNewFolderPlaceholder", nil)
-}
-
-// SshHostShowPassword says "显示密码"
-// in the language the app shows.
-func SshHostShowPassword() string {
-	return Catalog.Say("sshHostShowPassword", nil)
-}
-
-// SshHostShowPassword says "显示密码"
-// in the language of msgs.
-func (msgs Messages) SshHostShowPassword() string {
-	return Catalog.Format(msgs.locale, "sshHostShowPassword", nil)
-}
-
-// SshHostHidePassword says "隐藏密码"
-// in the language the app shows.
-func SshHostHidePassword() string {
-	return Catalog.Say("sshHostHidePassword", nil)
-}
-
-// SshHostHidePassword says "隐藏密码"
-// in the language of msgs.
-func (msgs Messages) SshHostHidePassword() string {
-	return Catalog.Format(msgs.locale, "sshHostHidePassword", nil)
 }
 
 // UsagePluginName says "使用统计"
@@ -52045,4 +51085,460 @@ func SubagentsRequiresActiveSession() string {
 // in the language of msgs.
 func (msgs Messages) SubagentsRequiresActiveSession() string {
 	return Catalog.Format(msgs.locale, "subagentsRequiresActiveSession", nil)
+}
+
+// PluginSurfaceValidationSummary says "请检查必填字段与有效选项"
+// in the language the app shows.
+func PluginSurfaceValidationSummary() string {
+	return Catalog.Say("pluginSurfaceValidationSummary", nil)
+}
+
+// PluginSurfaceValidationSummary says "请检查必填字段与有效选项"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceValidationSummary() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceValidationSummary", nil)
+}
+
+// PluginSurfaceValidationRequired says "此项为必填"
+// in the language the app shows.
+func PluginSurfaceValidationRequired() string {
+	return Catalog.Say("pluginSurfaceValidationRequired", nil)
+}
+
+// PluginSurfaceValidationRequired says "此项为必填"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceValidationRequired() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceValidationRequired", nil)
+}
+
+// PluginSurfaceValidationRange says "数值超出允许范围"
+// in the language the app shows.
+func PluginSurfaceValidationRange() string {
+	return Catalog.Say("pluginSurfaceValidationRange", nil)
+}
+
+// PluginSurfaceValidationRange says "数值超出允许范围"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceValidationRange() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceValidationRange", nil)
+}
+
+// PluginSurfaceValidationInvalidOption says "请选择有效选项"
+// in the language the app shows.
+func PluginSurfaceValidationInvalidOption() string {
+	return Catalog.Say("pluginSurfaceValidationInvalidOption", nil)
+}
+
+// PluginSurfaceValidationInvalidOption says "请选择有效选项"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceValidationInvalidOption() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceValidationInvalidOption", nil)
+}
+
+// PluginSurfaceOwnerPrefix says "插件 · {owner}"
+// in the language the app shows.
+func PluginSurfaceOwnerPrefix(owner string) string {
+	return Catalog.Say("pluginSurfaceOwnerPrefix", map[string]any{"owner": owner})
+}
+
+// PluginSurfaceOwnerPrefix says "插件 · {owner}"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceOwnerPrefix(owner string) string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceOwnerPrefix", map[string]any{"owner": owner})
+}
+
+// PluginSurfaceClose says "关闭"
+// in the language the app shows.
+func PluginSurfaceClose() string {
+	return Catalog.Say("pluginSurfaceClose", nil)
+}
+
+// PluginSurfaceClose says "关闭"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceClose() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceClose", nil)
+}
+
+// PluginSurfaceCancel says "取消"
+// in the language the app shows.
+func PluginSurfaceCancel() string {
+	return Catalog.Say("pluginSurfaceCancel", nil)
+}
+
+// PluginSurfaceCancel says "取消"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceCancel() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceCancel", nil)
+}
+
+// PluginSurfaceConfirm says "确定"
+// in the language the app shows.
+func PluginSurfaceConfirm() string {
+	return Catalog.Say("pluginSurfaceConfirm", nil)
+}
+
+// PluginSurfaceConfirm says "确定"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceConfirm() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceConfirm", nil)
+}
+
+// PluginSurfaceInProgress says "进行中"
+// in the language the app shows.
+func PluginSurfaceInProgress() string {
+	return Catalog.Say("pluginSurfaceInProgress", nil)
+}
+
+// PluginSurfaceInProgress says "进行中"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceInProgress() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceInProgress", nil)
+}
+
+// PluginSurfaceCopyCommand says "复制命令"
+// in the language the app shows.
+func PluginSurfaceCopyCommand() string {
+	return Catalog.Say("pluginSurfaceCopyCommand", nil)
+}
+
+// PluginSurfaceCopyCommand says "复制命令"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceCopyCommand() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceCopyCommand", nil)
+}
+
+// PluginSurfaceCopyCommandTooltip says "复制 {cmd}"
+// in the language the app shows.
+func PluginSurfaceCopyCommandTooltip(cmd string) string {
+	return Catalog.Say("pluginSurfaceCopyCommandTooltip", map[string]any{"cmd": cmd})
+}
+
+// PluginSurfaceCopyCommandTooltip says "复制 {cmd}"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceCopyCommandTooltip(cmd string) string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceCopyCommandTooltip", map[string]any{"cmd": cmd})
+}
+
+// PluginSurfaceFilterModelsLabel says "筛选模型"
+// in the language the app shows.
+func PluginSurfaceFilterModelsLabel() string {
+	return Catalog.Say("pluginSurfaceFilterModelsLabel", nil)
+}
+
+// PluginSurfaceFilterModelsLabel says "筛选模型"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceFilterModelsLabel() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceFilterModelsLabel", nil)
+}
+
+// PluginSurfaceFilterModelsPlaceholder says "筛选模型名称或 ID…"
+// in the language the app shows.
+func PluginSurfaceFilterModelsPlaceholder() string {
+	return Catalog.Say("pluginSurfaceFilterModelsPlaceholder", nil)
+}
+
+// PluginSurfaceFilterModelsPlaceholder says "筛选模型名称或 ID…"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceFilterModelsPlaceholder() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceFilterModelsPlaceholder", nil)
+}
+
+// PluginSurfaceClearFilter says "清除筛选"
+// in the language the app shows.
+func PluginSurfaceClearFilter() string {
+	return Catalog.Say("pluginSurfaceClearFilter", nil)
+}
+
+// PluginSurfaceClearFilter says "清除筛选"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceClearFilter() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceClearFilter", nil)
+}
+
+// PluginSurfaceNoMatchingModels says "未找到匹配的模型"
+// in the language the app shows.
+func PluginSurfaceNoMatchingModels() string {
+	return Catalog.Say("pluginSurfaceNoMatchingModels", nil)
+}
+
+// PluginSurfaceNoMatchingModels says "未找到匹配的模型"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceNoMatchingModels() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceNoMatchingModels", nil)
+}
+
+// PluginSurfaceUnsavedChanges says "有未保存的更改"
+// in the language the app shows.
+func PluginSurfaceUnsavedChanges() string {
+	return Catalog.Say("pluginSurfaceUnsavedChanges", nil)
+}
+
+// PluginSurfaceUnsavedChanges says "有未保存的更改"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceUnsavedChanges() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceUnsavedChanges", nil)
+}
+
+// PluginSurfaceRevert says "还原"
+// in the language the app shows.
+func PluginSurfaceRevert() string {
+	return Catalog.Say("pluginSurfaceRevert", nil)
+}
+
+// PluginSurfaceRevert says "还原"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceRevert() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceRevert", nil)
+}
+
+// PluginSurfaceShortcutRecordPrompt says "点击录制快捷键"
+// in the language the app shows.
+func PluginSurfaceShortcutRecordPrompt() string {
+	return Catalog.Say("pluginSurfaceShortcutRecordPrompt", nil)
+}
+
+// PluginSurfaceShortcutRecordPrompt says "点击录制快捷键"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceShortcutRecordPrompt() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceShortcutRecordPrompt", nil)
+}
+
+// PluginSurfaceShortcutPressHint says "按下快捷键…"
+// in the language the app shows.
+func PluginSurfaceShortcutPressHint() string {
+	return Catalog.Say("pluginSurfaceShortcutPressHint", nil)
+}
+
+// PluginSurfaceShortcutPressHint says "按下快捷键…"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceShortcutPressHint() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceShortcutPressHint", nil)
+}
+
+// PluginSurfaceShortcutClear says "清除快捷键"
+// in the language the app shows.
+func PluginSurfaceShortcutClear() string {
+	return Catalog.Say("pluginSurfaceShortcutClear", nil)
+}
+
+// PluginSurfaceShortcutClear says "清除快捷键"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceShortcutClear() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceShortcutClear", nil)
+}
+
+// PluginSurfaceEmptyData says "暂无数据"
+// in the language the app shows.
+func PluginSurfaceEmptyData() string {
+	return Catalog.Say("pluginSurfaceEmptyData", nil)
+}
+
+// PluginSurfaceEmptyData says "暂无数据"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceEmptyData() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceEmptyData", nil)
+}
+
+// PluginSurfaceSort says "排序"
+// in the language the app shows.
+func PluginSurfaceSort() string {
+	return Catalog.Say("pluginSurfaceSort", nil)
+}
+
+// PluginSurfaceSort says "排序"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceSort() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceSort", nil)
+}
+
+// PluginSurfaceEmptyDiff says "暂无差异"
+// in the language the app shows.
+func PluginSurfaceEmptyDiff() string {
+	return Catalog.Say("pluginSurfaceEmptyDiff", nil)
+}
+
+// PluginSurfaceEmptyDiff says "暂无差异"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceEmptyDiff() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceEmptyDiff", nil)
+}
+
+// PluginSurfaceDiffFileCount says "{count} 个文件"
+// in the language the app shows.
+func PluginSurfaceDiffFileCount(count string) string {
+	return Catalog.Say("pluginSurfaceDiffFileCount", map[string]any{"count": count})
+}
+
+// PluginSurfaceDiffFileCount says "{count} 个文件"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffFileCount(count string) string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffFileCount", map[string]any{"count": count})
+}
+
+// PluginSurfaceDiffExpandAll says "展开全部"
+// in the language the app shows.
+func PluginSurfaceDiffExpandAll() string {
+	return Catalog.Say("pluginSurfaceDiffExpandAll", nil)
+}
+
+// PluginSurfaceDiffExpandAll says "展开全部"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffExpandAll() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffExpandAll", nil)
+}
+
+// PluginSurfaceDiffCollapseAll says "折叠全部"
+// in the language the app shows.
+func PluginSurfaceDiffCollapseAll() string {
+	return Catalog.Say("pluginSurfaceDiffCollapseAll", nil)
+}
+
+// PluginSurfaceDiffCollapseAll says "折叠全部"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffCollapseAll() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffCollapseAll", nil)
+}
+
+// PluginSurfaceDiffUnified says "统一"
+// in the language the app shows.
+func PluginSurfaceDiffUnified() string {
+	return Catalog.Say("pluginSurfaceDiffUnified", nil)
+}
+
+// PluginSurfaceDiffUnified says "统一"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffUnified() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffUnified", nil)
+}
+
+// PluginSurfaceDiffSplit says "分栏"
+// in the language the app shows.
+func PluginSurfaceDiffSplit() string {
+	return Catalog.Say("pluginSurfaceDiffSplit", nil)
+}
+
+// PluginSurfaceDiffSplit says "分栏"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffSplit() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffSplit", nil)
+}
+
+// PluginSurfaceDiffWrap says "自动换行"
+// in the language the app shows.
+func PluginSurfaceDiffWrap() string {
+	return Catalog.Say("pluginSurfaceDiffWrap", nil)
+}
+
+// PluginSurfaceDiffWrap says "自动换行"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffWrap() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffWrap", nil)
+}
+
+// PluginSurfaceDiffAnnotate says "批注"
+// in the language the app shows.
+func PluginSurfaceDiffAnnotate() string {
+	return Catalog.Say("pluginSurfaceDiffAnnotate", nil)
+}
+
+// PluginSurfaceDiffAnnotate says "批注"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffAnnotate() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffAnnotate", nil)
+}
+
+// PluginSurfaceDiffCopyPath says "复制路径"
+// in the language the app shows.
+func PluginSurfaceDiffCopyPath() string {
+	return Catalog.Say("pluginSurfaceDiffCopyPath", nil)
+}
+
+// PluginSurfaceDiffCopyPath says "复制路径"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffCopyPath() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffCopyPath", nil)
+}
+
+// PluginSurfaceDiffCopied says "已复制"
+// in the language the app shows.
+func PluginSurfaceDiffCopied() string {
+	return Catalog.Say("pluginSurfaceDiffCopied", nil)
+}
+
+// PluginSurfaceDiffCopied says "已复制"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffCopied() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffCopied", nil)
+}
+
+// PluginSurfaceDiffCommentPlaceholder says "输入行级批注…"
+// in the language the app shows.
+func PluginSurfaceDiffCommentPlaceholder() string {
+	return Catalog.Say("pluginSurfaceDiffCommentPlaceholder", nil)
+}
+
+// PluginSurfaceDiffCommentPlaceholder says "输入行级批注…"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffCommentPlaceholder() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffCommentPlaceholder", nil)
+}
+
+// PluginSurfaceDiffCommentSave says "提交批注"
+// in the language the app shows.
+func PluginSurfaceDiffCommentSave() string {
+	return Catalog.Say("pluginSurfaceDiffCommentSave", nil)
+}
+
+// PluginSurfaceDiffCommentSave says "提交批注"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffCommentSave() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffCommentSave", nil)
+}
+
+// PluginSurfaceSend says "发送"
+// in the language the app shows.
+func PluginSurfaceSend() string {
+	return Catalog.Say("pluginSurfaceSend", nil)
+}
+
+// PluginSurfaceSend says "发送"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceSend() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceSend", nil)
+}
+
+// PluginSurfaceStop says "停止"
+// in the language the app shows.
+func PluginSurfaceStop() string {
+	return Catalog.Say("pluginSurfaceStop", nil)
+}
+
+// PluginSurfaceStop says "停止"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceStop() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceStop", nil)
+}
+
+// PluginSurfaceShowPassword says "显示密码"
+// in the language the app shows.
+func PluginSurfaceShowPassword() string {
+	return Catalog.Say("pluginSurfaceShowPassword", nil)
+}
+
+// PluginSurfaceShowPassword says "显示密码"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceShowPassword() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceShowPassword", nil)
+}
+
+// PluginSurfaceHidePassword says "隐藏密码"
+// in the language the app shows.
+func PluginSurfaceHidePassword() string {
+	return Catalog.Say("pluginSurfaceHidePassword", nil)
+}
+
+// PluginSurfaceHidePassword says "隐藏密码"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceHidePassword() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceHidePassword", nil)
 }

@@ -29,7 +29,7 @@ func TestSummaryOrthogonalSemantics(t *testing.T) {
 		t.Fatalf("真子会话语义异常：%+v", child)
 	}
 
-	standalone := Summary{ID: "stand-1", Owner: "plume.ssh"}
+	standalone := Summary{ID: "stand-1", Owner: "com.example.ops"}
 	if standalone.IsChild() || standalone.IsSubsession() || standalone.SessionKind() != SessionKindStandalone {
 		t.Fatalf("独立插件会话语义异常：%+v", standalone)
 	}

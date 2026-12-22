@@ -2,8 +2,12 @@
 package sessionctl
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"log"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -296,6 +300,10 @@ func (s *Controller) ShowSession(sessionID string) {
 		return
 	}
 	view.Loading = true
+	gate := &sessionLoadGate{view: view, done: make(chan struct{})}
+	if prev, loaded := s.loadGates.Swap(sessionID, gate); loaded {
+		prev.(*sessionLoadGate).finish(errors.New("session load superseded"))
+	}
 	a.AgentRuntime.Workflow.EnsureInit()
 	startPlanRev := a.AgentRuntime.Workflow.PlanModeRev[sessionID]
 	startDeliveryRev := a.AgentRuntime.Workflow.Delivery.Revision
@@ -348,6 +356,7 @@ func (s *Controller) ShowSession(sessionID string) {
 		}
 		rt.Dispatch(func() {
 			if view.Disposed || a.Views[sessionID] != view {
+				s.finishLoadGate(sessionID, gate, errors.New("session view disposed during load"))
 				return
 			}
 			if recErr != nil && reconcileRes.Pending > 0 {
@@ -358,8 +367,102 @@ func (s *Controller) ShowSession(sessionID string) {
 				a.AgentRuntime.Workflow.Delivery.StorePrewarmed(prewarmed.SessionID, prewarmed.ContentKey, prewarmed.Signature, prewarmed.Summary)
 			}
 			s.applyLoadedSession(sessionID, view, startPlanRev, records, queue, ctxRec, err)
+			s.finishLoadGate(sessionID, gate, err)
 		})
 	})
+}
+
+type sessionLoadGate struct {
+	view *state.SessionView
+	done chan struct{}
+	once sync.Once
+	err  error
+}
+
+func (g *sessionLoadGate) finish(err error) {
+	if g == nil {
+		return
+	}
+	g.once.Do(func() {
+		g.err = err
+		close(g.done)
+	})
+}
+
+func (s *Controller) finishLoadGate(sessionID string, gate *sessionLoadGate, err error) {
+	if gate == nil {
+		return
+	}
+	gate.finish(err)
+	if s != nil {
+		s.loadGates.CompareAndDelete(sessionID, gate)
+	}
+}
+
+// EnsureSessionLoaded 供后台协作/插件入口在向存量会话发轮或直投前，无锁触发并等待 SQLite 历史水合完成；
+// 防止跳过 ShowSession 直接 EnsureSessionView 抢占空壳视图或在 Loading 期间塞入消息导致历史隐身或乱序。
+func (s *Controller) EnsureSessionLoaded(ctx context.Context, sessionID string) error {
+	if s == nil || s.App == nil || s.App.RT == nil || s.App.RT.Data == nil || s.App.RT.Data.Store == nil {
+		return nil
+	}
+	sid := strings.TrimSpace(sessionID)
+	if sid == "" {
+		return nil
+	}
+	ctx = cmp.Or(ctx, context.Background())
+	var (
+		waitGate     *sessionLoadGate
+		immediateErr error
+	)
+	if !s.App.RT.CallUI(ctx, func() {
+		a := s.App
+		if a.SessionList.PendingDeletes[sid] {
+			immediateErr = errors.New("session is pending deletion")
+			return
+		}
+		v := a.Views[sid]
+		if v == nil {
+			if sum, ok := a.FindSession(sid); ok && sum.MessageCount == 0 {
+				return
+			}
+			s.ShowSession(sid)
+			v = a.Views[sid]
+		}
+		if v == nil {
+			immediateErr = errors.New("session view unavailable")
+			return
+		}
+		if v.Disposed {
+			immediateErr = errors.New("session view disposed")
+			return
+		}
+		if !v.Loading {
+			return
+		}
+		if raw, ok := s.loadGates.Load(sid); ok {
+			if g := raw.(*sessionLoadGate); g != nil && g.view == v {
+				waitGate = g
+				return
+			}
+		}
+		immediateErr = errors.New("target session is busy and cannot accept message")
+	}) {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return errors.New("ui dispatch unavailable")
+	}
+	if immediateErr != nil || waitGate == nil {
+		return immediateErr
+	}
+	select {
+	case <-waitGate.done:
+		return waitGate.err
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-s.App.RT.LifeCtx.Done():
+		return errors.New("runtime closed")
+	}
 }
 
 func (s *Controller) applyLoadedSession(

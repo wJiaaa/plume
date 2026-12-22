@@ -284,38 +284,38 @@ func TestNotificationManagerPersistenceTransientAndSnapshot(t *testing.T) {
 		t.Fatalf("UpsertNotification 应触发变更回调 1 次，got=%d", changeHits.Load())
 	}
 
-	// 2. 临时运行期通知（如 SSH 待审批，persist=false）进入内存快照且不落盘，重复相同内容不重复刷回调。
-	sshSpecs := []pluginapi.NotificationSpec{{
+	// 2. 临时运行期通知（如待审批任务，persist=false）进入内存快照且不落盘，重复相同内容不重复刷回调。
+	opsSpecs := []pluginapi.NotificationSpec{{
 		ID:             "approval-1",
-		Title:          "SSH 待审批",
+		Title:          "运维待审批",
 		Status:         "prod-web",
 		Tone:           pluginapi.NotificationToneWarning,
 		Unread:         true,
 		Priority:       1,
-		SessionID:      "sess-ssh",
-		PageSlotID:     "ssh",
+		SessionID:      "sess-ops",
+		PageSlotID:     "ops",
 		AutoReadOnPage: true,
 	}}
-	mgr.ReplacePluginNotifications("plume.ssh", sshSpecs, false)
+	mgr.ReplacePluginNotifications("com.example.ops", opsSpecs, false)
 	if changeHits.Load() != 2 {
 		t.Fatalf("首次 ReplacePluginNotifications 应触发变更回调，got=%d", changeHits.Load())
 	}
-	mgr.ReplacePluginNotifications("plume.ssh", sshSpecs, false)
+	mgr.ReplacePluginNotifications("com.example.ops", opsSpecs, false)
 	if changeHits.Load() != 2 {
 		t.Fatalf("相同集合 ReplacePluginNotifications 不应重复触发回调，got=%d", changeHits.Load())
 	}
 
 	// 3. SnapshotEnabled 按 Priority 升序排列并过滤停用插件。
 	snap := mgr.SnapshotEnabled(func(pid string) bool { return true })
-	if len(snap) != 2 || snap[0].PluginID != "plume.ssh" || snap[1].PluginID != "com.plumeai.scheduled" {
+	if len(snap) != 2 || snap[0].PluginID != "com.example.ops" || snap[1].PluginID != "com.plumeai.scheduled" {
 		t.Fatalf("SnapshotEnabled 排序不符: %+v", snap)
 	}
-	filtered := mgr.SnapshotEnabled(func(pid string) bool { return pid != "plume.ssh" })
+	filtered := mgr.SnapshotEnabled(func(pid string) bool { return pid != "com.example.ops" })
 	if len(filtered) != 1 || filtered[0].PluginID != "com.plumeai.scheduled" {
 		t.Fatalf("SnapshotEnabled 未过滤停用插件: %+v", filtered)
 	}
 
-	// 4. 重开磁盘加载：持久通知完整恢复，临时通知（plume.ssh）绝不落盘残留。
+	// 4. 重开磁盘加载：持久通知完整恢复，临时通知（com.example.ops）绝不落盘残留。
 	reloaded := NewNotificationManager(dataDir)
 	reloadedSnap := reloaded.SnapshotEnabled(nil)
 	if len(reloadedSnap) != 1 || reloadedSnap[0].PluginID != "com.plumeai.scheduled" || reloadedSnap[0].Spec.ID != "task-fail-1" {

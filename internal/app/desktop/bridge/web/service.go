@@ -122,6 +122,7 @@ type Service struct {
 	previewStore    *PreviewStore
 	previewHost     *PreviewHost
 	browserSettings *BrowserSettingsStore
+	browserTabs     *BrowserTabsStore
 	browserMgr      *BrowserManager
 	browserSyncer   *chromesync.ChromeSyncer
 	cleanupIndexErr atomic.Pointer[error]
@@ -143,6 +144,7 @@ func NewService(opts ServiceOptions) *Service {
 		lifeCancel:      lifeCancel,
 		previewStore:    NewPreviewStore(opts.DataDir),
 		browserSettings: NewBrowserSettingsStore(opts.DataDir),
+		browserTabs:     NewBrowserTabsStore(opts.DataDir),
 	}
 	svc.st.Store(newServiceState())
 	if opts.PageDriver != nil {
@@ -157,6 +159,7 @@ func NewService(opts ServiceOptions) *Service {
 		svc.previewStore.SetOnChange(opts.OnPreviewChange)
 	}
 	svc.browserMgr = NewBrowserManager(svc, svc.driver, svc.browserSettings)
+	svc.browserMgr.AttachTabsStore(svc.browserTabs)
 	if opts.OnBrowserChange != nil {
 		svc.browserMgr.SetOnChange(opts.OnBrowserChange)
 	}
@@ -531,6 +534,8 @@ func (s *Service) Close() {
 		s.browserSyncer.Stop()
 	}
 	if s.browserMgr != nil {
+		// 必须先冻结并同步刷出当前有效标签快照，再 CloseAll 清空内存会话池，严防退出时写空 tabs.json。
+		s.browserMgr.FlushAndStopTabsPersistence()
 		s.browserMgr.CloseAll()
 	}
 	if s.previewHost != nil {

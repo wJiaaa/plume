@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""为 MyGo beta.14 应用语言统计与安装器补丁，并复用内容哈希缓存避免击穿 GOCACHE。
+"""为 MyGo beta.14 应用语言统计、安装器与虚拟列表像素对齐补丁，并复用内容哈希缓存避免击穿 GOCACHE。
 
 设计原则：
-1. 按 MyGo 版本、module Sum 与两份 patch 的 SHA-256 生成确定性缓存目录
+1. 按 MyGo 版本、module Sum 与各份 patch 的 SHA-256 生成确定性缓存目录
    （~/.cache/plume-mygo-patched/<ver>-<hash>/），用 OS 文件锁 + 原子替换只解压打补丁一次；
 2. 保证 `-replace=github.com/egoist/mygo=<固定路径>` 跨会话、跨 worktree 恒定不变，
    配合项目强制要求的 `-trimpath=false` 彻底恢复 Go 编译与测试缓存命中；
@@ -29,7 +29,7 @@ except ImportError:  # Windows 等无 fcntl 平台降级为无锁原子替换
 MYGO_MODULE = "github.com/egoist/mygo"
 EXPECTED_VERSION = "v1.0.0-beta.14"
 # 因为菜单高亮主题项（Theme.MenuHighlight）要等上游 egoist/mygo 合入发版，go.mod 暂时 replace 到 fork 的这个提交
-# （beta.14 加该补丁）。只放行这一个精确版本：MyGo 再有任何变化，仍须复核下面两份补丁。
+# （beta.14 加该补丁）。只放行这一个精确版本：MyGo 再有任何变化，仍须复核下面全部补丁。
 EXPECTED_REPLACEMENT = ("github.com/kittors/mygo", "v1.0.0-beta.14.0.20261218153539-a1b22b435909")
 
 
@@ -141,12 +141,13 @@ def prepare_module(root: Path) -> Path:
     # 带 replace 时 go mod download 返回的是替换模块本身，Path 为 fork 路径。
     found = (module["Path"], module["Version"])
     if found not in ((MYGO_MODULE, EXPECTED_VERSION), EXPECTED_REPLACEMENT) or "Replace" in module:
-        raise SystemExit("MyGo 依赖已变化，请复核跨线程语言回归并移除或更新 mygo-locale.patch")
+        raise SystemExit("MyGo 依赖已变化，请复核跨线程语言与虚拟列表绘制回归并移除或更新 scripts/build/mygo-*.patch")
 
     script_dir = Path(__file__).resolve().parent
     patches = [
         script_dir / "mygo-locale.patch",
         script_dir / "mygo-windows.patch",
+        script_dir / "mygo-virtual-paint.patch",
     ]
     source = _ensure_patched_source(module, patches)
 

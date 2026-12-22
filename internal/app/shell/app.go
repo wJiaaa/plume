@@ -38,7 +38,6 @@ import (
 	"plume/internal/app/shell/pluginops/actions"
 	"plume/internal/app/shell/pluginops/capabilities"
 	"plume/internal/app/shell/pluginops/collab"
-	sshops "plume/internal/app/shell/pluginops/ssh"
 	webops "plume/internal/app/shell/pluginops/web"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/screenhost"
@@ -106,7 +105,7 @@ type chatHosts struct {
 	transcript chattranscript.Host
 }
 
-// app 值嵌入共享状态内核 state.App，并作为唯一组合根持有各业务控制器与五个插件宿主句柄。
+// app 值嵌入共享状态内核 state.App，并作为唯一组合根持有各业务控制器与四个插件宿主句柄。
 type app struct {
 	state.App
 	sessions           *sessionctl.Controller
@@ -126,7 +125,6 @@ type app struct {
 	extUI              *pluginui.ExternalUIAdapter
 	actions            *actions.Host
 	collab             *collab.Host
-	ssh                *sshops.Host
 	web                *webops.Host
 	steward            *capabilities.Steward
 	pluginPersistReady atomic.Bool
@@ -196,6 +194,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		},
 		PluginSurfaces: pluginsurface.NewState(nil),
 	}}
+	a.PluginSurfaces.SetTextResolver(resolvePluginSurfaceText)
 	a.PushHistory("")
 	rt.Ext.ShutdownPlugins = a.shutdownPluginsAndDevices
 	rt.Data.AlwaysAllow.SetOnChange(func() {
@@ -324,7 +323,7 @@ func (a *app) close() {
 	})
 }
 
-// closeDeviceServices 按稳定逆序幂等回收全局热键/采屏、协作定时调度、SSH、WebView 与动作宿主。
+// closeDeviceServices 按稳定逆序幂等回收全局热键/采屏、协作定时调度、WebView 与动作宿主。
 func (a *app) closeDeviceServices() {
 	if a == nil {
 		return
@@ -335,9 +334,6 @@ func (a *app) closeDeviceServices() {
 	}
 	if a.collab != nil {
 		a.collab.Close()
-	}
-	if a.ssh != nil {
-		a.ssh.Close()
 	}
 	if a.web != nil {
 		a.web.Close()
@@ -366,7 +362,6 @@ func (a *app) bootstrapBuiltinPlugins(pluginRT *pluginruntime.Runtime, dataDir s
 		a.rollbackPluginUIManager(pluginRT)
 		return err
 	}
-	a.ssh.EnsureService(dataDir)
 	a.web.EnsureService()
 	a.initScreenHost(pluginRT, dataDir)
 	return nil
@@ -405,4 +400,57 @@ func (a *app) runAsyncUI(bg func() func()) bool {
 		}
 	})
 	return true
+}
+
+var pluginSurfaceStaticTexts = map[pluginsurface.TextKey]func() string{
+	pluginsurface.TextValidationSummary:       locales.PluginSurfaceValidationSummary,
+	pluginsurface.TextValidationRequired:      locales.PluginSurfaceValidationRequired,
+	pluginsurface.TextValidationRange:         locales.PluginSurfaceValidationRange,
+	pluginsurface.TextValidationInvalidOption: locales.PluginSurfaceValidationInvalidOption,
+	pluginsurface.TextClose:                   locales.PluginSurfaceClose,
+	pluginsurface.TextCancel:                  locales.PluginSurfaceCancel,
+	pluginsurface.TextConfirm:                 locales.PluginSurfaceConfirm,
+	pluginsurface.TextInProgress:              locales.PluginSurfaceInProgress,
+	pluginsurface.TextCopyCommand:             locales.PluginSurfaceCopyCommand,
+	pluginsurface.TextFilterModelsLabel:       locales.PluginSurfaceFilterModelsLabel,
+	pluginsurface.TextFilterModelsPlaceholder: locales.PluginSurfaceFilterModelsPlaceholder,
+	pluginsurface.TextClearFilter:             locales.PluginSurfaceClearFilter,
+	pluginsurface.TextNoMatchingModels:        locales.PluginSurfaceNoMatchingModels,
+	pluginsurface.TextUnsavedChanges:          locales.PluginSurfaceUnsavedChanges,
+	pluginsurface.TextRevert:                  locales.PluginSurfaceRevert,
+	pluginsurface.TextShortcutRecordPrompt:    locales.PluginSurfaceShortcutRecordPrompt,
+	pluginsurface.TextShortcutPressHint:       locales.PluginSurfaceShortcutPressHint,
+	pluginsurface.TextShortcutClear:           locales.PluginSurfaceShortcutClear,
+	pluginsurface.TextEmptyData:               locales.PluginSurfaceEmptyData,
+	pluginsurface.TextSort:                    locales.PluginSurfaceSort,
+	pluginsurface.TextEmptyDiff:               locales.PluginSurfaceEmptyDiff,
+	pluginsurface.TextDiffExpandAll:           locales.PluginSurfaceDiffExpandAll,
+	pluginsurface.TextDiffCollapseAll:         locales.PluginSurfaceDiffCollapseAll,
+	pluginsurface.TextDiffUnified:             locales.PluginSurfaceDiffUnified,
+	pluginsurface.TextDiffSplit:               locales.PluginSurfaceDiffSplit,
+	pluginsurface.TextDiffWrap:                locales.PluginSurfaceDiffWrap,
+	pluginsurface.TextDiffAnnotate:            locales.PluginSurfaceDiffAnnotate,
+	pluginsurface.TextDiffCopyPath:            locales.PluginSurfaceDiffCopyPath,
+	pluginsurface.TextDiffCopied:              locales.PluginSurfaceDiffCopied,
+	pluginsurface.TextDiffCommentPlaceholder:  locales.PluginSurfaceDiffCommentPlaceholder,
+	pluginsurface.TextDiffCommentSave:         locales.PluginSurfaceDiffCommentSave,
+	pluginsurface.TextSend:                    locales.PluginSurfaceSend,
+	pluginsurface.TextStop:                    locales.PluginSurfaceStop,
+	pluginsurface.TextShowPassword:            locales.PluginSurfaceShowPassword,
+	pluginsurface.TextHidePassword:            locales.PluginSurfaceHidePassword,
+}
+
+func resolvePluginSurfaceText(key pluginsurface.TextKey, arg string) string {
+	switch key {
+	case pluginsurface.TextPluginOwnerPrefix:
+		return locales.PluginSurfaceOwnerPrefix(arg)
+	case pluginsurface.TextCopyCommandTooltip:
+		return locales.PluginSurfaceCopyCommandTooltip(arg)
+	case pluginsurface.TextDiffFileCount:
+		return locales.PluginSurfaceDiffFileCount(arg)
+	}
+	if fn := pluginSurfaceStaticTexts[key]; fn != nil {
+		return fn()
+	}
+	return pluginsurface.DefaultText(key, arg)
 }

@@ -29,8 +29,8 @@ func (b BaseColors) ResolvePair(dark bool) (bg, fg s.Color) {
 		}
 		return bg, fg
 	}
-	bg = s.Hex("#ffffff")
-	fg = s.Hex("#262626")
+	bg = s.Hex(DefaultLightBgHex)
+	fg = s.Hex(DefaultLightFgHex)
 	if b.LightBg.A > 0 {
 		bg = b.LightBg
 	}
@@ -120,8 +120,8 @@ func ComputeWithColors(dark bool, accent s.Color, contrast float64, base BaseCol
 	inputBg := bg
 	floatBg := bg
 	if base.LightBg.A == 0 {
-		inputBg = s.Hex("#ffffff")
-		floatBg = s.Hex("#ffffff")
+		inputBg = s.Hex(DefaultLightBgHex)
+		floatBg = s.Hex(DefaultLightBgHex)
 	}
 	cardCol := bg.Mix(fg, 0.06*k*0.45)
 	cardHoverCol := fg.Alpha(0.05)
@@ -168,8 +168,8 @@ func ComputeWithColors(dark bool, accent s.Color, contrast float64, base BaseCol
 		SettingsBorder:     settingsBorder,
 		SettingsCardBorder: settingsCardBorder,
 		Ink:                fg,
-		InkMuted:           bg.Mix(fg, 0.72),
-		InkFaint:           bg.Mix(fg, 0.54),
+		InkMuted:           bg.Mix(fg, 0.76),
+		InkFaint:           bg.Mix(fg, 0.62),
 		Icon:               bg.Mix(fg, 0.80),
 		IconMuted:          bg.Mix(fg, 0.64),
 		Accent:             accent,
@@ -184,7 +184,7 @@ func ComputeWithColors(dark bool, accent s.Color, contrast float64, base BaseCol
 		CodeBg:             bg.Mix(s.RGB(0, 0, 0), 0.04),
 		CodeFg:             fg,
 		InlineCodeBg:       fg.Alpha(0.05),
-		InlineCodeFg:       bg.Mix(fg, 0.84),
+		InlineCodeFg:       bg.Mix(fg, 0.90),
 		BackdropFrom:       bg,
 		BackdropTo:         bg,
 		RXS:                rXS,

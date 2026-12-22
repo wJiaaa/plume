@@ -26,14 +26,7 @@ func (rt *Runtime) initMCPBridge() {
 	if rt == nil {
 		return
 	}
-	rt.mcpBridge = mcpbridge.NewServer(mcpbridge.ServerConfig{
-		OnTurnActivity: func(pluginID, turnID string) func() {
-			if rt == nil || rt.host == nil {
-				return nil
-			}
-			return rt.host.HoldEngineTurnActivity(pluginID, turnID)
-		},
-	})
+	rt.mcpBridge = mcpbridge.NewServer(mcpbridge.ServerConfig{})
 	if rt.capRouter != nil {
 		rt.capRouter.SetMCPTurnRouteChecker(rt.mcpBridge.HasActiveTurnRoute)
 	}

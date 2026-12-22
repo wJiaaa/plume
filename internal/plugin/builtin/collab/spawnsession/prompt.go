@@ -76,8 +76,12 @@ func (s *spawnService) handleModelContextIntercept(
 
 	targetHost := s.resolveHost(host)
 	link, isSpawned, children := s.collectPromptLineage(ctx, targetHost, sid)
+	guideEligible := s.isGuideEligibleSession(ctx, targetHost, sid)
 
 	var add []PromptSection
+	if guideEligible {
+		add = append(add, buildGuidePromptSection())
+	}
 	if isSpawned && link.ReportBack && strings.TrimSpace(link.OriginSessionID) != "" {
 		add = append(add, buildSpawnedPromptSection(link))
 	}
@@ -87,7 +91,7 @@ func (s *spawnService) handleModelContextIntercept(
 
 	hasManaged := false
 	for _, sec := range input.Sections {
-		if sec.ID == SpawnedPromptSectionID || sec.ID == OriginPromptSectionID {
+		if sec.ID == GuidePromptSectionID || sec.ID == SpawnedPromptSectionID || sec.ID == OriginPromptSectionID {
 			hasManaged = true
 			break
 		}
@@ -97,7 +101,7 @@ func (s *spawnService) handleModelContextIntercept(
 	}
 
 	patch := ModelContextPatch{
-		RemoveSections: []string{SpawnedPromptSectionID, OriginPromptSectionID},
+		RemoveSections: []string{GuidePromptSectionID, SpawnedPromptSectionID, OriginPromptSectionID},
 		AddSections:    add,
 	}
 	rawPatch, err := json.Marshal(patch)
@@ -135,6 +139,50 @@ func (s *spawnService) collectPromptLineage(ctx context.Context, host *pluginsdk
 		return strings.Compare(a.ChildSessionID, b.ChildSessionID)
 	})
 	return link, isSpawned, children
+}
+
+func (s *spawnService) isGuideEligibleSession(ctx context.Context, host *pluginsdk.Host, sid string) bool {
+	s.mu.Lock()
+	cached, ok := s.sessionElig[sid]
+	s.mu.Unlock()
+	if ok {
+		return cached.topLevel && !cached.archived
+	}
+	if host == nil {
+		return false
+	}
+	meta, err := s.fetchSessionMeta(ctx, host, sid)
+	if err != nil {
+		return false
+	}
+	return meta.isTopLevelAllowed() && !meta.Archived
+}
+
+// buildGuidePromptSection 构造顶层主会话的静态新会话发起策略引导（零动态运行态，保障首轮前缀缓存稳定）。
+func buildGuidePromptSection() PromptSection {
+	lines := []string{
+		"Separate Sessions & Task Handoff Guidelines:",
+		"- Use `spawn_session` to open a linked top-level session instead of cramming unrelated work into one thread:",
+		"  - `initiation: \"user_asked\"`: the person explicitly asks for a new or separate session. " +
+			"Launch directly with `prompt` and a self-contained `background` (>= 80 chars for `fresh`) or `context: \"fork\"`.",
+		"  - `initiation: \"offer\"`: the person brings up a substantial task unrelated to ongoing work. " +
+			"Step 1: pass only `title` (plus optional `use_worktree`/`model`/`thinking_effort`) and omit `prompt`; " +
+			"only write the full brief in step 2 with `proposal_id` if accepted. " +
+			"Never use `offer` for small follow-ups or when replying to another session's message.",
+		"  - `initiation: \"own_initiative\"`: you spot an independent follow-up or parallel task worth offering " +
+			"without interrupting current work (at most 3 per turn; include `summary`, `prompt`, and `background` or `fork`). " +
+			"Withdraw obsolete unstarted cards with `dismiss_task`.",
+		"- Use `hand_off_to_session` when work here is already in progress and the person pivots to an unrelated topic: " +
+			"hand off the remaining `plan` to a forked session and address their new message here.",
+		"- Prefer `context: \"fresh\"` with a clear `background` (goal, decisions, constraints, key paths) when the new task " +
+			"is self-contained or this thread is long; use `context: \"fork\"` only when full prior history is needed. " +
+			"Set `use_worktree: true` when concurrent file edits could collide.",
+	}
+	return PromptSection{
+		ID:       GuidePromptSectionID,
+		Category: "plugin",
+		Text:     strings.Join(lines, "\n"),
+	}
 }
 
 // buildSpawnedPromptSection 构造派生会话的静态协作与汇报指引（零动态状态，确保 KV Prompt Cache 稳定）。

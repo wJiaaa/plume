@@ -153,12 +153,17 @@ func questionWindowBounds(total, center int) (start, end int) {
 
 type qnavRangeKey struct{ start, end, total int }
 
-// buildQuestionNavFor 位于对话列左侧（<520px 贴 0px，>=520px 距左 12px）、最多 15 道放大镜波浪刻痕 + 悬停单问预览卡。
+// questionNavMinGutter 为左侧提问导航预留的最小单侧留白（Left 12 + PaddingLeft 6 + 悬停峰值 24 + 6dp 净空 = 48dp）；
+// 对称留白下净宽需满足 availW >= maxW + 2*48，不足时隐藏导航轨避免压字。
+const questionNavMinGutter float32 = 48
+
+// buildQuestionNavFor 位于对话列左侧（净宽足够留出 >=48px 左留白时距左 12px 显示，不足时隐藏）、最多 15 道左对齐波浪刻痕 + 悬停单问预览卡。
 func (a *view) buildQuestionNavFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
 	readSnap func() transcriptSnap,
 	readPaneW func() float32,
+	readMaxW func() float32,
 	scrollSt *ui.ScrollState,
 	bumpWindow func(), bottomInset func() float32,
 ) {
@@ -186,7 +191,16 @@ func (a *view) buildQuestionNavFor(
 		return nil
 	}, nil)
 
-	ui.Show(func() bool { return len(questionsMemo.Get()) >= 2 }, func() {
+	showNavMemo := ui.NewMemo(func() bool {
+		return len(questionsMemo.Get()) >= 2 && readPaneW() >= readMaxW()+2*questionNavMinGutter
+	})
+	ui.Show(showNavMemo.Get, func() {
+		ui.OnCleanup(func() {
+			vp.QnavKeyboard = false
+			vp.QnavEngaged = false
+			vp.QnavDismissed = false
+			vp.QnavHovered = -1
+		})
 		railHovered, qnavHovered := ui.NewSignal(false), ui.NewSignal(-1)
 		qnavCenter, qnavEngaged := ui.NewSignal(vp.QnavCenter), ui.NewSignal(vp.QnavEngaged)
 		qnavDismissed, qnavKeyboard := ui.NewSignal(vp.QnavDismissed), ui.NewSignal(vp.QnavKeyboard)
@@ -232,13 +246,8 @@ func (a *view) buildQuestionNavFor(
 		})
 
 		nav := ui.Box().Key(paneScopedKey(cp, "question-nav-rail")).Style(
-			s.Position(s.Absolute), s.Top(12), s.Bottom(func() s.Length { return s.Px(bottomInset()) }), s.Width(28), s.Justify(s.Center), s.ZIndex(20),
-			s.Left(func() s.Length {
-				if readPaneW() >= 520 {
-					return s.Px(12)
-				}
-				return s.Px(0)
-			}),
+			s.Position(s.Absolute), s.Top(12), s.Bottom(func() s.Length { return s.Px(bottomInset()) }),
+			s.Left(12), s.Width(28), s.Justify(s.Center), s.ZIndex(20),
 		).PassThrough(true).Role(ui.RoleGroup).Label(func() string { return readMsgs().ChatQuestionNavLabel() })
 
 		nav.Children(func() {
@@ -286,6 +295,7 @@ func (a *view) buildQuestionNavFor(
 					Width:   28,
 					Height:  14,
 					Padding: s.Padding(0, 0, 0, 6),
+					Justify: s.Start,
 					OnClick: func() {
 						rk := rangeMemo.Peek()
 						next := min(rk.total-1, max(0, qnavCenter.Peek()+delta))
@@ -326,6 +336,7 @@ func (a *view) buildQuestionNavFor(
 							Width:   28,
 							Height:  12,
 							Padding: s.Padding(0, 0, 0, 6),
+							Justify: s.Start,
 							OnHover: func(in bool) {
 								if in {
 									dis := qnavDismissed.Peek()
@@ -346,7 +357,7 @@ func (a *view) buildQuestionNavFor(
 							},
 							Children: func(_ primitive.InteractiveState) {
 								ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("qnav-bar-%d", q.msgID))).Style(
-									s.Height(2), s.Radius(1), s.Width(func() s.Length { return s.Px(barW.Get()) }),
+									s.Height(2), s.Radius(1), s.NoShrink(true), s.Width(func() s.Length { return s.Px(barW.Get()) }),
 									s.Background(func() s.Color {
 										cur := pal.Get()
 										if qnavHovered.Get() == at {

@@ -174,11 +174,13 @@ func (rt *Runtime) WatchPluginDirs(ctx context.Context, dirs []string, onRefresh
 			case <-timerC:
 				timer = nil
 				timerC = nil
-				if _, err := rt.host.Refresh(watchCtx); err != nil {
+				if err := rt.syncAfterHostUpdate(func() error {
+					_, err := rt.host.Refresh(watchCtx)
+					return err
+				}); err != nil {
 					rt.reportError("hot-reload", err)
 					continue
 				}
-				rt.SyncAgentTools()
 				if onRefreshed != nil {
 					onRefreshed()
 				}

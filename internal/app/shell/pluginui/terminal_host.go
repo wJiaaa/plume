@@ -125,7 +125,7 @@ func (r *ptyRelay) isDead() bool {
 }
 
 // BorrowTerminalRelay 在 Manager 级为活跃 (pluginID, connID) 复用唯一 PTY 读泵并交接新管道，
-// 避免视图卸载重挂载或显隐切换重复起读协程抢读丢字节，且关闭视图端绝不误关底层 SSH PTY。
+// 避免视图卸载重挂载或显隐切换重复起读协程抢读丢字节，且关闭视图端绝不误关底层流式终端连接。
 func (m *Manager) BorrowTerminalRelay(pluginID, connID string, pty TerminalConn) TerminalConn {
 	if m == nil || m.st == nil || pty == nil {
 		return pty

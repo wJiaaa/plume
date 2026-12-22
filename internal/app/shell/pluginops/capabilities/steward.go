@@ -509,9 +509,7 @@ func (s *Steward) canPluginResolvePendingRequest(pluginID string, pa *state.Pend
 	if owner == "" {
 		return true
 	}
-	if !strings.HasPrefix(owner, "plume.") {
-		return false
-	}
+	// 非空 Owner 会话（含 plume.* 内置与 com.plumeai.* 官方市场插件）仅允许其自身裁决对应非受限请求。
 	return strings.EqualFold(owner, pluginID)
 }
 

@@ -37,6 +37,7 @@ import (
 	opsessioncards "plume/internal/plugin/builtin/ops/sessioncards"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/extproviders"
 	"plume/internal/ui/engines/pluginsurface"
 )
@@ -53,7 +54,7 @@ const (
 	mygoUIImportPath        = "github.com/egoist/mygo/ui"
 	expectedDeletedFieldCnt = 14
 	expectedDeletedImpCnt   = 4
-	expectedPluginOpsLeaves = 5
+	expectedPluginOpsLeaves = 4
 )
 
 type shellBoundarySpec struct {
@@ -133,7 +134,7 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			"RegisterBuiltinContractPlugins",
 		),
 		// 与 scripts/ci/lib/check_imports.py 中 TIER_B_EXACT_CROSS_DOMAIN_ALLOW 对齐：
-		// 主壳根包仅允许导入静态绑定所需的 12 个原生视图包（不含 web/preview）。
+		// 主壳根包仅允许导入静态绑定所需的 11 个原生视图包（不含 web/preview 及已迁出的 ops/ssh）。
 		AllowedRootPluginViews: stringSet(
 			"plume/internal/app/pluginviews/collab/bots",
 			"plume/internal/app/pluginviews/collab/review",
@@ -142,7 +143,6 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			"plume/internal/app/pluginviews/collab/spawnsession",
 			"plume/internal/app/pluginviews/collab/subagents",
 			"plume/internal/app/pluginviews/ops/image",
-			"plume/internal/app/pluginviews/ops/ssh",
 			"plume/internal/app/pluginviews/ops/usage",
 			"plume/internal/app/pluginviews/vcs/pullrequests",
 			"plume/internal/app/pluginviews/vcs/worktree",
@@ -170,7 +170,6 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			"pluginops/capabilities": stringSet("turnhost", "turnhost/sessionops"),
 			"pluginops/actions":      stringSet("pluginui", "turnhost", "turnhost/sessionops"),
 			"pluginops/collab":       stringSet("sessionctl", "turnctl", "turnhost"),
-			"pluginops/ssh":          stringSet("pluginui"),
 			"pluginops/web":          stringSet("pluginui", "turnhost", "turnhost/sessionops"),
 		},
 		// 与 scripts/ci/lib/check_imports.py 中 PLUGINOPS_ALLOWED_TARGET_DOMAINS 对齐。
@@ -184,10 +183,6 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 			"pluginops/collab": unionStringSets(coreDomains, stringSet(
 				"infra", "ui", "pkg:pluginapi", "pkg:uischema", "plugin/runtime", "app/state", "app/state/*",
 			)),
-			"pluginops/ssh": stringSet(
-				"infra", "ui", "core/workspace", "core/session", "core/commands",
-				"pkg:pluginapi", "plugin/runtime", "app/state",
-			),
 			"pluginops/web": stringSet(
 				"infra", "ui", "core/session", "core/workspace", "core/commands",
 				"pkg:pluginapi", "pkg:uischema", "plugin/runtime", "app/state",
@@ -220,12 +215,6 @@ func defaultShellBoundarySpec() shellBoundarySpec {
 				"plume/internal/plugin/builtin/collab/sidechat",
 				"plume/internal/plugin/builtin/collab/spawnsession",
 				"plume/internal/plugin/builtin/collab/subagents",
-			),
-			"pluginops/ssh": stringSet(
-				"plume/internal/plugin/builtin/ops/ssh",
-				"plume/internal/app/pluginviews/ops/ssh",
-				"plume/internal/app/state/kit",
-				"plume/internal/app/state/kit/pane",
 			),
 			"pluginops/web": stringSet(
 				"plume/internal/app/desktop/bridge/web",
@@ -272,7 +261,6 @@ func validateBoundarySpec(spec shellBoundarySpec) error {
 		"pluginops/capabilities",
 		"pluginops/actions",
 		"pluginops/collab",
-		"pluginops/ssh",
 		"pluginops/web",
 	}
 	if len(spec.PluginOpsSameDomain) != expectedPluginOpsLeaves ||
@@ -906,12 +894,6 @@ import "plume/internal/app/shell/turnhost"
 
 var _ turnhost.BrowserPanelTabSnapshot
 `)
-	writeBoundaryFile(t, dir, "pluginops/ssh/host.go", `package ssh
-
-import "plume/internal/app/shell/pluginui"
-
-var _ = pluginui.ExternalSlotEntry{}
-`)
 	writeBoundaryFile(t, dir, "pluginops/web/host.go", `package web
 
 import "plume/internal/app/shell/turnhost"
@@ -1011,8 +993,8 @@ var _ = sshalias.Service{}
 			},
 			{
 				name:     "sibling_pluginops_import",
-				relPath:  "pluginops/ssh/sibling.go",
-				code:     "package ssh\n\nimport _ \"plume/internal/app/shell/pluginops/web\"\n",
+				relPath:  "pluginops/actions/sibling.go",
+				code:     "package actions\n\nimport _ \"plume/internal/app/shell/pluginops/web\"\n",
 				wantText: "sibling/parent pluginops",
 			},
 			{
@@ -1024,13 +1006,13 @@ var _ = sshalias.Service{}
 			{
 				name:     "capabilities_disallowed_pluginview_import",
 				relPath:  "pluginops/capabilities/bad_view.go",
-				code:     "package capabilities\n\nimport _ \"plume/internal/app/pluginviews/ops/ssh\"\n",
+				code:     "package capabilities\n\nimport _ \"plume/internal/app/pluginviews/ops/image\"\n",
 				wantText: "disallowed cross-domain import",
 			},
 			{
-				name:     "ssh_disallowed_other_pluginview_import",
-				relPath:  "pluginops/ssh/bad_view.go",
-				code:     "package ssh\n\nimport _ \"plume/internal/app/pluginviews/web/browser\"\n",
+				name:     "collab_disallowed_other_pluginview_import",
+				relPath:  "pluginops/collab/bad_view.go",
+				code:     "package collab\n\nimport _ \"plume/internal/app/pluginviews/web/browser\"\n",
 				wantText: "disallowed cross-domain import",
 			},
 			{
@@ -1048,7 +1030,7 @@ var _ = sshalias.Service{}
 			{
 				name:     "turnhost_disallowed_pluginview_import",
 				relPath:  "turnhost/bad_view.go",
-				code:     "package turnhost\n\nimport _ \"plume/internal/app/pluginviews/ops/ssh\"\n",
+				code:     "package turnhost\n\nimport _ \"plume/internal/app/pluginviews/ops/image\"\n",
 				wantText: "disallowed pluginviews package",
 			},
 			{
@@ -1463,7 +1445,7 @@ func TestCompositionRootDoubleWireAndCloseIdempotent(t *testing.T) {
 	// 必须从已经装配完成的内核取过滤器，单测策略表无法发现后续接线将其覆盖。
 	const sid = "role-policy-after-wire"
 	tool := &m2ScopeProbeTool{}
-	policy := capext.RoleToolPolicy{SessionID: sid, Role: "reviewer", ToolDenylist: []string{tool.Definition().Name}}
+	policy := subsessions.RoleToolPolicy{SessionID: sid, Role: "reviewer", ToolDenylist: []string{tool.Definition().Name}}
 	if err := a.collab.RolePolicies().Apply(ctx, policy); err != nil {
 		t.Fatal(err)
 	}
@@ -1731,7 +1713,7 @@ func TestCompositionRootMidInitFailureLIFORollback(t *testing.T) {
 		if len(after) != len(before) || len(after) != 1 || after[0].ID != dupManifest.ID {
 			t.Fatalf("A020：失败后应仅保留原插件，目录数量 %d → %d", len(before), len(after))
 		}
-		if a.screenHost != nil || a.ssh.Service() != nil || a.web.Service() != nil {
+		if a.screenHost != nil || a.web.Service() != nil {
 			t.Fatal("A020：失败后不应残留设备服务")
 		}
 		if err == nil {

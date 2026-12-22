@@ -40,6 +40,7 @@ func UIDispatchErr(ctx context.Context) error {
 type DesktopDeps struct {
 	App                  *state.App
 	Steward              *Steward
+	EnsureSessionLoaded  func(ctx context.Context, sessionID string) error
 	SendToSession        func(sessionID, text string, deliver commands.Delivery) (string, error)
 	ApplyComposerDraft   func(sessionID, text string, appendText bool, attachPaths []string)
 	StopSession          func(sessionID string)
@@ -188,6 +189,11 @@ func (d *Desktop) LiveStatuses(ctx context.Context, sessionIDs []string) map[str
 
 // SteerSession 在主线程以插话（steer）模式向目标会话投递消息。
 func (d *Desktop) SteerSession(ctx context.Context, sid, text string) error {
+	if d != nil && d.deps.EnsureSessionLoaded != nil && strings.TrimSpace(sid) != "" {
+		if err := d.deps.EnsureSessionLoaded(ctx, sid); err != nil {
+			return err
+		}
+	}
 	return d.ui(ctx, func() error {
 		if d.deps.SendToSession == nil {
 			return ErrUIControllerUnavailable
@@ -210,6 +216,11 @@ func (d *Desktop) DraftSession(ctx context.Context, sid, text string) error {
 
 // SendSession 在主线程以跟进（follow-up）模式向目标会话投递消息并返回轮次标识。
 func (d *Desktop) SendSession(ctx context.Context, sid, text string) (turnID string, err error) {
+	if d != nil && d.deps.EnsureSessionLoaded != nil && strings.TrimSpace(sid) != "" {
+		if err := d.deps.EnsureSessionLoaded(ctx, sid); err != nil {
+			return "", err
+		}
+	}
 	err = d.ui(ctx, func() error {
 		if d.deps.SendToSession == nil {
 			return ErrUIControllerUnavailable

@@ -173,7 +173,7 @@ func (a *ExternalUIAdapter) MatchRequestCard(req stateplugins.RequestCardReq) bo
 	return a.HasRequestCard(req)
 }
 
-// BuildRequestCard 渲染插件接管的 request_card 视图：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件挂载隔离 HTML。
+// BuildRequestCard 渲染插件接管的 request_card 视图：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
 func (a *ExternalUIAdapter) BuildRequestCard(req stateplugins.RequestCardReq) bool {
 	e, ok := a.matchRequestCard(req)
 	if !ok {
@@ -202,31 +202,25 @@ func (a *ExternalUIAdapter) BuildRequestCard(req stateplugins.RequestCardReq) bo
 	if a.mountNativeView(e, nvCtx) {
 		return true
 	}
-	if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotRequestCard, req.SessionID, ctxRaw, req.BuildFallback) {
-		return true
-	}
-	if strings.TrimSpace(e.Origin) == "builtin" {
-		if req.BuildFallback != nil {
-			req.BuildFallback()
-		}
-		return false
-	}
-	return a.mountExtraHTML(e, sid, uischema.SlotRequestCard, req.SessionID, "", req.Popout, winID, req.NewWebView,
-		ctxRaw, req.Width, req.Height, defaultCardHeight, req.BuildFallback)
+	return a.mountExternalCardSlot(externalSlotMountReq{
+		entry: e, surfaceID: sid, uiSlot: uischema.SlotRequestCard, sessionID: req.SessionID,
+		popout: req.Popout, windowID: winID, newWV: req.NewWebView, initCtx: ctxRaw,
+		width: req.Width, height: req.Height, fallbackH: defaultCardHeight, fallback: req.BuildFallback,
+	})
 }
 
-// HasCodeBlock 以 O(1) 预编译索引报告是否有外部插件声明接管目标围栏语言的代码块 HTML 渲染（code_block）。
+// HasCodeBlock 以 O(1) 预编译索引报告是否有外部插件声明接管目标围栏语言的代码块渲染（code_block）。
 func (a *ExternalUIAdapter) HasCodeBlock(lang string) bool {
 	_, ok := a.matchCodeBlock(lang)
 	return ok
 }
 
-// MatchCodeBlock 报告是否有外部插件声明接管目标围栏语言的代码块 HTML 渲染（code_block）。
+// MatchCodeBlock 报告是否有外部插件声明接管目标围栏语言的代码块渲染（code_block）。
 func (a *ExternalUIAdapter) MatchCodeBlock(req stateplugins.CodeBlockReq) bool {
 	return a.HasCodeBlock(req.Language)
 }
 
-// BuildCodeBlock 渲染外部插件接管的 code_block 隔离 HTML 视图，挂载失败时回退至 BuildFallback。
+// BuildCodeBlock 渲染外部插件接管的 code_block 视图（declarative/tsx/html），未支持或挂载失败时回退至 BuildFallback。
 func (a *ExternalUIAdapter) BuildCodeBlock(req stateplugins.CodeBlockReq) bool {
 	e, ok := a.matchCodeBlock(req.Language)
 	if !ok {
@@ -240,11 +234,11 @@ func (a *ExternalUIAdapter) BuildCodeBlock(req stateplugins.CodeBlockReq) bool {
 	ctxRaw, _ := json.Marshal(map[string]any{
 		"sessionId": req.SessionID, "blockId": req.BlockID, "language": req.Language, "code": req.Code,
 	})
-	if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotCodeBlock, req.SessionID, ctxRaw, req.BuildFallback) {
-		return true
-	}
-	return a.mountExtraHTML(e, sid, uischema.SlotCodeBlock, req.SessionID, "", req.Popout, req.WindowID, req.NewWebView,
-		ctxRaw, req.Width, req.Height, defaultCardHeight, req.BuildFallback)
+	return a.mountExternalCardSlot(externalSlotMountReq{
+		entry: e, surfaceID: sid, uiSlot: uischema.SlotCodeBlock, sessionID: req.SessionID,
+		popout: req.Popout, windowID: req.WindowID, newWV: req.NewWebView, initCtx: ctxRaw,
+		width: req.Width, height: req.Height, fallbackH: defaultCardHeight, fallback: req.BuildFallback,
+	})
 }
 
 // HasDocumentViewer 以 O(1) 预编译索引报告是否有外部插件声明接管目标文件扩展名的只读文档查看器（document_viewer）。
@@ -258,7 +252,7 @@ func (a *ExternalUIAdapter) MatchDocumentViewer(req stateplugins.DocumentViewerR
 	return a.HasDocumentViewer(req.FilePath)
 }
 
-// BuildDocumentViewer 渲染外部插件只读文档查看器 HTML 视图，严格绑定 DocumentPath 供 ResolveDocumentFile 校验。
+// BuildDocumentViewer 渲染外部插件只读文档查看器（declarative/html，显式不支持 tsx），严格绑定 DocumentPath 供 ResolveDocumentFile 校验。
 func (a *ExternalUIAdapter) BuildDocumentViewer(req stateplugins.DocumentViewerReq) bool {
 	e, ok := a.matchDocumentViewer(req.FilePath)
 	if !ok {
@@ -281,11 +275,11 @@ func (a *ExternalUIAdapter) BuildDocumentViewer(req stateplugins.DocumentViewerR
 		"sessionId": req.SessionID, "viewerId": req.ViewerID,
 		"filePath": cleanPath, "fileName": filepath.Base(cleanPath), "fileUrl": fileURL,
 	})
-	if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotDocumentViewer, req.SessionID, ctxRaw, req.BuildFallback) {
-		return true
-	}
-	return a.mountExtraHTML(e, sid, uischema.SlotDocumentViewer, req.SessionID, cleanPath, req.Popout, req.WindowID, req.NewWebView,
-		ctxRaw, req.Width, req.Height, 0, req.BuildFallback)
+	return a.mountExternalCardSlot(externalSlotMountReq{
+		entry: e, surfaceID: sid, uiSlot: uischema.SlotDocumentViewer, sessionID: req.SessionID,
+		docPath: cleanPath, popout: req.Popout, windowID: req.WindowID, newWV: req.NewWebView,
+		initCtx: ctxRaw, width: req.Width, height: req.Height, fallback: req.BuildFallback,
+	})
 }
 
 // HasConversationCards 以 O(1) 预编译快照标志报告当前是否存在已启用的外部插件 conversation_card 对话流富卡片槽位。
@@ -294,7 +288,7 @@ func (a *ExternalUIAdapter) HasConversationCards(_ string) bool {
 	return snap != nil && snap.hasConversationCards
 }
 
-// BuildConversationCards 依次渲染全部已启用外部插件声明的 conversation_card 隔离 HTML 卡片。
+// BuildConversationCards 依次渲染全部已启用外部插件声明的 conversation_card 视图（declarative/tsx/html）。
 func (a *ExternalUIAdapter) BuildConversationCards(req stateplugins.ConversationCardReq) bool {
 	entries := a.slotsByKind(pluginapi.UISlotConversationCard, strings.TrimSpace(req.PluginID))
 	if len(entries) == 0 {
@@ -328,7 +322,7 @@ func (a *ExternalUIAdapter) MatchConversationCard(req stateplugins.ConversationC
 	return ok
 }
 
-// BuildConversationCard 渲染插件声明的 conversation_card 卡片：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件挂载隔离 HTML。
+// BuildConversationCard 渲染插件声明的 conversation_card 卡片：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
 func (a *ExternalUIAdapter) BuildConversationCard(req stateplugins.ConversationCardReq) bool {
 	e, ok := a.matchConversationCard(req)
 	if !ok {
@@ -351,17 +345,11 @@ func (a *ExternalUIAdapter) BuildConversationCard(req stateplugins.ConversationC
 	if a.mountNativeView(e, nvCtx) {
 		return true
 	}
-	if a.mountDeclarativeLargeSlot(e, sid, uischema.SlotConversationCard, req.SessionID, ctxRaw, req.BuildFallback) {
-		return true
-	}
-	if strings.TrimSpace(e.Origin) == "builtin" {
-		if req.BuildFallback != nil {
-			req.BuildFallback()
-		}
-		return false
-	}
-	return a.mountExtraHTML(e, sid, uischema.SlotConversationCard, req.SessionID, "", req.Popout, winID, req.NewWebView,
-		ctxRaw, req.Width, req.Height, defaultCardHeight, req.BuildFallback)
+	return a.mountExternalCardSlot(externalSlotMountReq{
+		entry: e, surfaceID: sid, uiSlot: uischema.SlotConversationCard, sessionID: req.SessionID,
+		popout: req.Popout, windowID: winID, newWV: req.NewWebView, initCtx: ctxRaw,
+		width: req.Width, height: req.Height, fallbackH: defaultCardHeight, fallback: req.BuildFallback,
+	})
 }
 
 // BuildNativeSlot 按原生轻槽位类型零 WebView 渲染已投影全局快照；无活跃快照时零输出返回 false。

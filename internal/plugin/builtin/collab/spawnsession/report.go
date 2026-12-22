@@ -99,7 +99,53 @@ func (s *spawnService) handleTurnFinished(ctx context.Context, host *pluginsdk.H
 		}
 		s.refreshLinkMountedCards(ctx, host, sid)
 	}
+	s.recoverUnstartedAcceptedOffers(ctx, host, sid)
 	return reportErr
+}
+
+// recoverUnstartedAcceptedOffers 在源会话回合结束时兜底回收未完成第二步拉起的两步式 offer，
+// 将其转为可一键重试的 pending 提案卡并附带明确提示，避免卡死在无入口的 offer_accepted 假完成态。
+func (s *spawnService) recoverUnstartedAcceptedOffers(ctx context.Context, host *pluginsdk.Host, sid string) {
+	txt := textsForLocale(s.currentLocale(host))
+	var updated []Proposal
+
+	s.mu.Lock()
+	seen := make(map[string]struct{})
+	for _, prop := range s.proposals {
+		if prop.OriginSessionID != sid || prop.Status != ProposalOfferAccepted {
+			continue
+		}
+		if prop.LaunchedByCallID != "" || prop.StartedSessionID != "" {
+			continue
+		}
+		if s.startedByProposal[prop.ID] != "" || (prop.ToolCallID != "" && s.startedByProposal[prop.ToolCallID] != "") {
+			continue
+		}
+		if _, dup := seen[prop.ID]; dup {
+			continue
+		}
+		seen[prop.ID] = struct{}{}
+		prop.Status = ProposalPending
+		// 第二步未产出独立简报时回落 fork 上下文，确保用户点「重试」即可携带完整上下文开启。
+		if strings.TrimSpace(prop.Prompt) == "" && strings.TrimSpace(prop.Background) == "" {
+			prop.Context = ContextFork
+		}
+		prop.LastError = txt.offerStep2IncompleteErr
+		s.proposals[prop.ID] = prop
+		if prop.ToolCallID != "" && prop.ToolCallID != prop.ID {
+			s.proposals[prop.ToolCallID] = prop
+		}
+		updated = append(updated, prop)
+	}
+	s.mu.Unlock()
+
+	if len(updated) == 0 {
+		return
+	}
+	_ = s.persistState(ctx, host)
+	for _, prop := range updated {
+		s.refreshProposalMountedCards(ctx, host, prop.ID, prop.ToolCallID)
+	}
 }
 
 func (s *spawnService) dispatchReportBack(

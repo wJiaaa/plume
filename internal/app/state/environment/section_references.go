@@ -61,7 +61,12 @@ func DedupeReferences(files []ReferenceFile, images []ReferenceImage) ([]Referen
 				continue
 			}
 			seenImages[key] = struct{}{}
-			outImages = append(outImages, ReferenceImage{Key: key, Name: strings.TrimSpace(img.Name), Bitmap: img.Bitmap})
+			outImages = append(outImages, ReferenceImage{
+				Key:           key,
+				Name:          strings.TrimSpace(img.Name),
+				Bitmap:        img.Bitmap,
+				ResolveBitmap: img.ResolveBitmap,
+			})
 		}
 	}
 	return outFiles, outImages
@@ -226,14 +231,13 @@ func renderReferenceImagesRow(m locales.Messages, images []ReferenceImage, onOpe
 	}
 	if hasNames {
 		ui.Column().Key("env-refs-images").Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
-			for i, img := range images {
-				imgIdx := i
+			for i, item := range images {
+				img, imgIdx := item, i
 				label := prefix + " " + strconv.Itoa(imgIdx+1)
 				name := strings.TrimSpace(img.Name)
 				if name == "" {
 					name = label
 				}
-				bmp := img.Bitmap
 				action.RowSurface(primitive.ClickableBoxSpec{
 					Key:              "env-ref-img-" + strconv.Itoa(imgIdx),
 					Label:            func() string { return label },
@@ -250,21 +254,23 @@ func renderReferenceImagesRow(m locales.Messages, images []ReferenceImage, onOpe
 					},
 					Children: func(primitive.InteractiveState) {
 						ui.Row().Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space10), s.MinWidth(0)).Children(func() {
-							if bmp != nil {
-								ui.Box().Style(
-									s.Width(16), s.Height(16), s.Radius(3), s.Overflow(s.Clip), s.NoShrink(true),
-									s.BorderWidth(1), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })),
-								).Children(func() {
-									ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-								})
-							} else {
+							renderReferenceThumbSlot(img, func(bmp *ui.Bitmap) {
+								if bmp != nil {
+									ui.Box().Style(
+										s.Width(16), s.Height(16), s.Radius(3), s.Overflow(s.Clip), s.NoShrink(true),
+										s.BorderWidth(1), s.BorderColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.LineFloat })),
+									).Children(func() {
+										ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+									})
+									return
+								}
 								ui.Box().Style(s.Width(16), s.Height(16), s.NoShrink(true), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 									ui.Icon(icons.Image).Style(
 										s.Width(14), s.Height(14),
 										s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
 									)
 								})
-							}
+							})
 							ui.Text(name).Style(
 								s.FontSize(theme.FontCaption),
 								theme.StyleOf(r, func(cur theme.Palette) s.Attr {
@@ -280,10 +286,9 @@ func renderReferenceImagesRow(m locales.Messages, images []ReferenceImage, onOpe
 		return
 	}
 	ui.Row().Key("env-refs-images").Style(s.Width(s.Fill), s.Padding(0, theme.Space10), s.Wrap(true), s.Gap(theme.Space6)).Children(func() {
-		for i, img := range images {
-			imgIdx := i
+		for i, item := range images {
+			img, imgIdx := item, i
 			label := prefix + " " + strconv.Itoa(imgIdx+1)
-			bmp := img.Bitmap
 			primitive.ClickableBox(primitive.ClickableBoxSpec{
 				Key:     "env-ref-img-" + strconv.Itoa(imgIdx),
 				Label:   func() string { return label },
@@ -306,15 +311,26 @@ func renderReferenceImagesRow(m locales.Messages, images []ReferenceImage, onOpe
 					}
 				},
 				Children: func(primitive.InteractiveState) {
-					if bmp != nil {
-						ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
-					} else {
+					renderReferenceThumbSlot(img, func(bmp *ui.Bitmap) {
+						if bmp != nil {
+							ui.Image(bmp).Fit(ui.Cover).Style(s.Width(s.Fill), s.Height(s.Fill))
+							return
+						}
 						ui.Icon(icons.Image).Style(s.Width(refThumbIconSize), s.Height(refThumbIconSize), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
-					}
+					})
 				},
 			})
 		}
 	})
+}
+
+func renderReferenceThumbSlot(img ReferenceImage, render func(*ui.Bitmap)) {
+	if img.ResolveBitmap == nil {
+		render(img.Bitmap)
+		return
+	}
+	bmpMemo := ui.NewMemo(img.ResolveBitmap)
+	ui.DynamicOn(bmpMemo.Get, render)
 }
 
 func renderReferenceMoreButton(label string, st *State) {

@@ -30,7 +30,7 @@ type gestureRecord struct {
 	pluginID, instanceGeneration, surfaceID string
 	mountSeq                                uint64
 	actionID, targetID, eventType           string
-	staticSlot, declarative                 bool
+	staticSlot, declarative, tsxSurface     bool
 	issuedAt, expiresAt                     time.Time
 }
 
@@ -193,6 +193,19 @@ func (m *Manager) consumeGestureInternal(
 	if !isHostGestureTokenHex(token) {
 		return false
 	}
+	// 因为严禁持 m.mu 调用外部 TSX 控制器回调，所以若令牌归属 TSX 表面则在锁外先做一次无锁身份快照查询。
+	var tsxPID string
+	var tsxSeq uint64
+	var tsxSlot pluginapi.UISlotKind
+	var tsxActive bool
+	if forHostAction {
+		m.mu.RLock()
+		peekRec, peekOK := m.st.gestures[token]
+		m.mu.RUnlock()
+		if peekOK && peekRec.tsxSurface && peekRec.mountSeq > 0 {
+			tsxPID, _, tsxSeq, tsxSlot, tsxActive = m.activeTSXSurfaceIdentity(peekRec.surfaceID)
+		}
+	}
 	now := m.now()
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -253,12 +266,21 @@ func (m *Manager) consumeGestureInternal(
 			return false
 		}
 		if rec.mountSeq > 0 {
-			inst := m.st.nativeInstances[rec.surfaceID]
-			if inst == nil || inst.pluginID != pluginID || inst.mountSeq != rec.mountSeq {
-				return false
-			}
-			if uischema.HostActionKind(actionID) == uischema.HostActionSend && !isSendAllowedSlot(uischema.SlotKind(inst.slot)) {
-				return false
+			if rec.tsxSurface {
+				if !tsxActive || tsxPID != pluginID || tsxSeq != rec.mountSeq {
+					return false
+				}
+				if uischema.HostActionKind(actionID) == uischema.HostActionSend && !isSendAllowedSlot(uischema.SlotKind(tsxSlot)) {
+					return false
+				}
+			} else {
+				inst := m.st.nativeInstances[rec.surfaceID]
+				if inst == nil || inst.pluginID != pluginID || inst.mountSeq != rec.mountSeq {
+					return false
+				}
+				if uischema.HostActionKind(actionID) == uischema.HostActionSend && !isSendAllowedSlot(uischema.SlotKind(inst.slot)) {
+					return false
+				}
 			}
 		}
 		if !rec.declarative {

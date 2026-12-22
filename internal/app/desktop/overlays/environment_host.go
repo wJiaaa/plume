@@ -119,11 +119,25 @@ func (a *view) populateEnvironmentRefHost(host *envview.Host, sv *state.SessionV
 			return
 		}
 		seenImages[key] = struct{}{}
-		var bmp *ui.Bitmap
-		if path != "" {
-			bmp, _ = media.MediaThumbBitmapState(a.app, path, state.MediaThumbSmallMax)
-		} else {
+		// 因为冷缓存重启时缩略图需经后台池异步解码，此处按槽位延迟查询并仅在加载中订阅 MediaBitmaps 版本，
+		// 就绪后自动停止订阅，既解决停在占位图标的问题，又避免整块环境卡片随无关图片解码重建。
+		resolveBmp := func() *ui.Bitmap {
+			if path != "" {
+				bmp, loading := media.MediaThumbBitmapState(a.app, path, state.MediaThumbSmallMax)
+				if bmp != nil || !loading {
+					return bmp
+				}
+				_ = a.app.Composer.MediaBitmaps.EnsureVersion().Get()
+				bmp, _ = media.MediaThumbBitmapState(a.app, path, state.MediaThumbSmallMax)
+				return bmp
+			}
+			bmp, loading := a.inlineImageBitmapState(data)
+			if bmp != nil || !loading {
+				return bmp
+			}
+			_ = a.app.Composer.MediaBitmaps.EnsureVersion().Get()
 			bmp, _ = a.inlineImageBitmapState(data)
+			return bmp
 		}
 		imgName := strings.TrimSpace(img.Name)
 		if imgName == "" {
@@ -132,7 +146,7 @@ func (a *view) populateEnvironmentRefHost(host *envview.Host, sv *state.SessionV
 		if imgName == "" && strings.TrimSpace(img.SourcePath) != "" {
 			imgName = filepath.Base(strings.TrimSpace(img.SourcePath))
 		}
-		refImages = append(refImages, envview.ReferenceImage{Key: key, Name: imgName, Bitmap: bmp})
+		refImages = append(refImages, envview.ReferenceImage{Key: key, Name: imgName, ResolveBitmap: resolveBmp})
 		dedupedImages = append(dedupedImages, img)
 	}
 

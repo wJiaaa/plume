@@ -305,12 +305,13 @@ func (a *view) buildUserBubbleBodyFor(
 	bodySize := a.app.Prefs.FontSizeValue()
 	lineH := bodySize * (24.0 / 14.0)
 	foldH := float32(bubbleFoldTo) * lineH
+	// 窄列按 85% 放宽阅读空间，宽列收敛到 75%；在 520..589px 过渡区保持单调不回缩（442px = 520*0.85）。
 	calcMaxW := func() float32 {
 		colW := readColW()
-		if colW < 520 {
-			return colW * 0.85
+		if colW <= 0 {
+			return 0
 		}
-		return colW * 0.75
+		return max(colW*0.75, min(colW*0.85, 520*0.85))
 	}
 	initMaxW := ui.Untrack(calcMaxW)
 	innerTextW := max(float32(140), initMaxW-32)

@@ -290,7 +290,6 @@ type Labels struct {
 
 func RenderMermaid(src string, p theme.Palette) string          { return src }
 func BuildPaletteCSS(p theme.Palette) string                    { return "" }
-func buildSSHTerminalTheme(p theme.Palette) int                 { return 0 }
 func buildMainBarSegments(p theme.Palette) []int                { return nil }
 func buildCacheBarSegments(p theme.Palette) []int               { return nil }
 func dayCellColor(p theme.Palette) int                          { return 1 }

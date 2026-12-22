@@ -31,12 +31,12 @@ func TestClearNativeMountsIsolatesInstanceGenerationAndTerminalRelays(t *testing
 	mgr := NewManager(ManagerConfig{Runtime: rt})
 	t.Cleanup(mgr.Close)
 
-	const pid = "plume.ssh"
-	const surfGen2 = "ext:plume.ssh:page"
-	const surfInFlight = "ext:plume.ssh:sidebar"
+	const pid = "plume.ops"
+	const surfGen2 = "ext:plume.ops:page"
+	const surfInFlight = "ext:plume.ops:sidebar"
 
 	// 1. 挂载并提交一个绑定到 gen2 的原生视图，同时借用一条活跃 PTY 终端中继。
-	genCh <- "inst:plume.ssh:2"
+	genCh <- "inst:plume.ops:2"
 	seq2, ok := mgr.EnsureNativeViewMounted(NativeViewContext{
 		PluginID: pid, Generation: "v1", SurfaceID: surfGen2, SlotID: "page", Slot: pluginapi.UISlotPage,
 	})
@@ -46,7 +46,7 @@ func TestClearNativeMountsIsolatesInstanceGenerationAndTerminalRelays(t *testing
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	gotGen, gotSeq, isNative, err := mgr.WaitSurfaceIdentity(ctx, pid, surfGen2)
-	if err != nil || !isNative || gotGen != "inst:plume.ssh:2" || gotSeq != seq2 {
+	if err != nil || !isNative || gotGen != "inst:plume.ops:2" || gotSeq != seq2 {
 		t.Fatalf("unexpected committed identity: gen=%q seq=%d native=%v err=%v", gotGen, gotSeq, isNative, err)
 	}
 
@@ -63,7 +63,7 @@ func TestClearNativeMountsIsolatesInstanceGenerationAndTerminalRelays(t *testing
 	rt.mountFn = func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
 		close(inFlightStarted)
 		<-inFlightRelease
-		return nil, "inst:plume.ssh:2", nil
+		return nil, "inst:plume.ops:2", nil
 	}
 	seqFlight, ok := mgr.EnsureNativeViewMounted(NativeViewContext{
 		PluginID: pid, Generation: "v1", SurfaceID: surfInFlight, SlotID: "sidebar", Slot: pluginapi.UISlotPageSidebar,
@@ -78,7 +78,7 @@ func TestClearNativeMountsIsolatesInstanceGenerationAndTerminalRelays(t *testing
 	mgr.ClearNativeMounts(pid, 1, 2)
 	mgr.ClearNativeMounts(pid, 1, 0)
 
-	if _, gen, seq, _, alive := mgr.ActiveSurfaceIdentity(surfGen2); !alive || gen != "inst:plume.ssh:2" || seq != seq2 {
+	if _, gen, seq, _, alive := mgr.ActiveSurfaceIdentity(surfGen2); !alive || gen != "inst:plume.ops:2" || seq != seq2 {
 		t.Fatalf("stale gen1 stop harmed gen2 native view: alive=%v gen=%q seq=%d", alive, gen, seq)
 	}
 	if mgr.NativeViewMountSeq(surfInFlight) != seqFlight {
@@ -91,11 +91,11 @@ func TestClearNativeMountsIsolatesInstanceGenerationAndTerminalRelays(t *testing
 
 	// 放行在途挂载并确认其顺利提交到 gen2。
 	close(inFlightRelease)
-	if g, s, _, wErr := mgr.WaitSurfaceIdentity(ctx, pid, surfInFlight); wErr != nil || g != "inst:plume.ssh:2" || s != seqFlight {
+	if g, s, _, wErr := mgr.WaitSurfaceIdentity(ctx, pid, surfInFlight); wErr != nil || g != "inst:plume.ops:2" || s != seqFlight {
 		t.Fatalf("in-flight gen2 mount should commit cleanly, got gen=%q seq=%d err=%v", g, s, wErr)
 	}
 
-	// 4. gen2 自身停止时清理 gen2 原生视图且重复清理幂等；终端中继由 sshhost.RevokeLease 或 UnmountPlugin 负责，此处不误杀。
+	// 4. gen2 自身停止时清理 gen2 原生视图且重复清理幂等；终端中继由 UnmountPlugin 负责，此处不误杀。
 	mgr.ClearNativeMounts(pid, 2, 0)
 	mgr.ClearNativeMounts(pid, 2, 0)
 	if _, _, _, _, alive := mgr.ActiveSurfaceIdentity(surfGen2); alive {

@@ -6,6 +6,7 @@ package shell
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -24,6 +25,7 @@ import (
 	deskonboarding "plume/internal/app/desktop/onboarding"
 	setproviders "plume/internal/app/settings/providers"
 	"plume/internal/app/shell/appearancehost"
+	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -42,6 +44,12 @@ import (
 // Run 启动 Plume 桌面端主进程：完成单实例检测、数据目录与偏好加载、SQLite 会话库打开、
 // 插件初始化、原生主窗口构建并阻塞运行 MyGo 事件循环直到应用退出。
 func Run() {
+	if handled, code := tryRunUtilityCLI(os.Args[1:], os.Stdout, os.Stderr); handled {
+		if code != 0 {
+			os.Exit(code)
+		}
+		return
+	}
 	deepLinks := deskbridge.NewDeepLinkBuffer()
 	defer deepLinks.Close()
 	// 正常启动启用单实例锁，重复启动时唤醒已有窗口；设了 PLUME_MYGO_HOME（隔离验证/测试实例）时不互锁。
@@ -142,7 +150,6 @@ func Run() {
 		}
 		cancel()
 		a.rollbackPluginUIManager(pluginRT)
-		a.ssh.Close()
 		a.web.Close()
 		pluginRT = nil
 	}
@@ -171,6 +178,7 @@ func Run() {
 	} else {
 		a.ReplaceSessionList(sessions)
 		turnhost.PruneStartupPresetsAsync(a.RT, sessions)
+		a.web.PruneBrowserTabsAsync(sessions)
 	}
 	// 先由 Runtime 关闭插件并排空写队列，最后关闭 SQLite。
 	defer a.close()
@@ -367,6 +375,10 @@ func (a *app) shutdownPluginsAndDevices(ctx context.Context) error {
 	if a == nil {
 		return nil
 	}
+	// 先冻结并同步刷出当前有效浏览器标签快照，避免随后 pluginRT.Close() 撤销插件租约清空标签池后把 tabs.json 写空。
+	if a.web != nil {
+		a.web.FreezeBrowserTabsPersistence()
+	}
 	var closeErr error
 	if rt := a.pluginRT.Load(); rt != nil {
 		closeErr = rt.Close(ctx)
@@ -379,4 +391,51 @@ func (a *app) shutdownPluginsAndDevices(ctx context.Context) error {
 	}
 	a.closeDeviceServices()
 	return closeErr
+}
+
+// tryRunUtilityCLI 在启动原生窗口与单实例锁前拦截无头开发者子参数（如 --emit-tsx-types），
+// 使 Makefile 与插件开发者可直接基于宿主真实绑定生成 TypeScript 声明文件。
+func tryRunUtilityCLI(args []string, stdout, stderr io.Writer) (bool, int) {
+	if len(args) == 0 {
+		return false, 0
+	}
+	if stdout == nil {
+		stdout = io.Discard
+	}
+	if stderr == nil {
+		stderr = io.Discard
+	}
+	first := strings.TrimSpace(args[0])
+	outPath := ""
+	switch {
+	case first == "--emit-tsx-types":
+		if len(args) > 1 {
+			outPath = strings.TrimSpace(args[1])
+		}
+	case strings.HasPrefix(first, "--emit-tsx-types="):
+		outPath = strings.TrimSpace(strings.TrimPrefix(first, "--emit-tsx-types="))
+	default:
+		return false, 0
+	}
+	if outPath == "" || outPath == "-" {
+		dts, err := pluginui.GenerateTSXPluginTypeDefs()
+		if err != nil {
+			fmt.Fprintf(stderr, "emit tsx types failed: %v\n", err)
+			return true, 1
+		}
+		_, _ = io.WriteString(stdout, dts)
+		return true, 0
+	}
+	if dir := filepath.Dir(outPath); dir != "" && dir != "." {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			fmt.Fprintf(stderr, "create tsx types dir failed: %v\n", err)
+			return true, 1
+		}
+	}
+	if err := pluginui.WriteTSXPluginTypeDefs(outPath); err != nil {
+		fmt.Fprintf(stderr, "write tsx types failed: %v\n", err)
+		return true, 1
+	}
+	fmt.Fprintf(stdout, "OK  wrote tsx plugin type definitions to %s\n", outPath)
+	return true, 0
 }

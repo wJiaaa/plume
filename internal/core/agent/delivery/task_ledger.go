@@ -1,24 +1,18 @@
 // task_ledger.go 实现宿主级统一任务中心账本 TaskLedger、核心数据模型（TaskOrigin/TaskState/TaskRecord）、
-// 按父会话隔离的版本号与不可变快照缓存、atomicfile 原子写盘、ResolveTask 查询以及锁外订阅注册。
+// 按父会话隔离的版本号与不可变快照缓存、sqlitedb 持久化装配、ResolveTask 查询以及锁外订阅注册。
 package delivery
 
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
-	"log"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"plume/internal/infra/storage/atomicfile"
+	"plume/internal/infra/storage/sqlitedb"
 )
-
-const taskLedgerSchemaVersion = 1
 
 // TaskOrigin 标识统一任务中心中单条任务的创建来源。
 type TaskOrigin string
@@ -138,83 +132,92 @@ func (t TaskRecord) IsReported() bool {
 	}
 }
 
-type taskLedgerSnapshot struct {
-	Version int          `json:"version"`
-	Tasks   []TaskRecord `json:"tasks"`
-}
+// ErrTaskLedgerClosed 表示持久化或内存任务账本已关闭，后续写入一律被拒绝。
+var ErrTaskLedgerClosed = errors.New("task ledger: closed")
 
 // TaskLedger 是线程安全的宿主统一任务中心账本，支持全局与按父会话隔离的版本号、
-// 按父会话不可变快照缓存、可选 atomicfile 原子写盘以及严格锁外触发的订阅与取消回调。
+// 按父会话不可变快照缓存、可选 L0 sqlitedb 单行持久化以及严格锁外触发的订阅与取消回调。
+// 锁序约定：所有写操作串行持有 writeMu 执行 SQLite I/O，仅在更新内存映射时短暂获取 mu；
+// 读路径只获取 mu.RLock，绝不因磁盘 I/O 阻塞主线程读取。
 type TaskLedger struct {
-	mu           sync.RWMutex
-	path         string
-	clock        func() time.Time
-	version      atomic.Uint64
-	parentVers   map[string]uint64
-	tasks        map[string]TaskRecord
-	order        []string
-	parentSnaps  map[string][]TaskRecord
-	allSnap      []TaskRecord
-	allSnapValid bool
-	nextSubID    uint64
-	subs         map[uint64]func(parentID string)
-	onCancel     func(TaskRecord)
+	writeMu               sync.Mutex
+	mu                    sync.RWMutex
+	eng                   *sqlitedb.Engine
+	dbPath                string
+	closed                bool
+	startupIDs            map[string]struct{}
+	dirty                 map[string]struct{}
+	pendingDeleteSessions map[string]struct{}
+	pendingDeleteIDs      map[string]struct{}
+	flushInterval         time.Duration
+	stopCh                chan struct{}
+	workerDone            chan struct{}
+	closeOnce             sync.Once
+	clock                 func() time.Time
+	version               atomic.Uint64
+	parentVers            map[string]uint64
+	tasks                 map[string]TaskRecord
+	order                 []string
+	parentSnaps           map[string][]TaskRecord
+	allSnap               []TaskRecord
+	allSnapValid          bool
+	nextSubID             uint64
+	subs                  map[uint64]func(parentID string)
+	onCancel              func(TaskRecord)
 }
 
 // NewTaskLedger 创建纯内存模式的任务中心账本（不落盘）。
 func NewTaskLedger() *TaskLedger {
 	return &TaskLedger{
-		clock:       time.Now,
-		parentVers:  make(map[string]uint64),
-		tasks:       make(map[string]TaskRecord),
-		parentSnaps: make(map[string][]TaskRecord),
-		subs:        make(map[uint64]func(parentID string)),
+		clock:                 time.Now,
+		startupIDs:            make(map[string]struct{}),
+		dirty:                 make(map[string]struct{}),
+		pendingDeleteSessions: make(map[string]struct{}),
+		pendingDeleteIDs:      make(map[string]struct{}),
+		parentVers:            make(map[string]uint64),
+		tasks:                 make(map[string]TaskRecord),
+		parentSnaps:           make(map[string][]TaskRecord),
+		subs:                  make(map[uint64]func(parentID string)),
 	}
 }
 
-// OpenTaskLedger 打开并加载持久化任务账本文件；path 为空退回纯内存模式，文件不存在则初始化空账本。
-func OpenTaskLedger(path string) (*TaskLedger, error) {
+// OpenTaskLedger 打开并加载基于 L0 sqlitedb 的持久化任务账本库（tasks.db），
+// 启动时自动把上一进程遗留的 queued/running 任务收敛为 stopped/interrupted；dbPath 为空退回纯内存模式。
+func OpenTaskLedger(dbPath string) (*TaskLedger, error) {
 	l := NewTaskLedger()
-	cleanPath := strings.TrimSpace(path)
+	cleanPath := strings.TrimSpace(dbPath)
 	if cleanPath == "" {
 		return l, nil
 	}
-	l.path = cleanPath
-	raw, err := os.ReadFile(cleanPath)
+	eng, loaded, err := openTaskLedgerDB(cleanPath)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return l, nil
-		}
-		return nil, fmt.Errorf("task ledger read %q: %w", cleanPath, err)
+		return nil, err
 	}
-	if len(strings.TrimSpace(string(raw))) == 0 {
-		return l, nil
-	}
-	var snap taskLedgerSnapshot
-	if err := json.Unmarshal(raw, &snap); err != nil {
-		return nil, fmt.Errorf("task ledger parse %q: %w", cleanPath, err)
-	}
-	for _, rec := range snap.Tasks {
-		rec = normalizeTaskRecord(rec)
-		if rec.ID == "" {
-			continue
-		}
+	l.eng = eng
+	l.dbPath = eng.Path()
+	l.flushInterval = taskLedgerDeltaFlushInterval
+	l.stopCh = make(chan struct{})
+	l.workerDone = make(chan struct{})
+	for _, rec := range loaded {
 		if _, exists := l.tasks[rec.ID]; !exists {
 			l.order = append(l.order, rec.ID)
 		}
 		l.tasks[rec.ID] = rec.Clone()
+		l.startupIDs[rec.ID] = struct{}{}
 	}
+	l.startDeltaFlushWorker()
 	return l, nil
 }
 
-// Path 返回底层持久化文件路径；纯内存模式返回空字符串。
+// Path 返回底层持久化数据库路径；纯内存模式返回空字符串。
 func (l *TaskLedger) Path() string {
 	if l == nil {
 		return ""
 	}
 	l.mu.RLock()
-	defer l.mu.RUnlock()
-	return l.path
+	p := l.dbPath
+	l.mu.RUnlock()
+	return p
 }
 
 // SetClock 注入自定义时钟供确定性测试使用；传 nil 时恢复为 time.Now。
@@ -281,7 +284,7 @@ func (l *TaskLedger) SetOnCancel(fn func(TaskRecord)) {
 	l.mu.Unlock()
 }
 
-// Upsert 新增或更新单条任务记录，并在配置持久化路径时通过 atomicfile 原子落盘。
+// Upsert 新增或更新单条任务记录，并在启用持久化库时同步单行 UPSERT 落盘。
 func (l *TaskLedger) Upsert(rec TaskRecord) error {
 	return l.upsert(rec, true)
 }
@@ -300,9 +303,17 @@ func (l *TaskLedger) upsert(rec TaskRecord, flush bool) error {
 		return errors.New("task ledger: empty task id")
 	}
 
-	l.mu.Lock()
+	l.writeMu.Lock()
+	l.mu.RLock()
+	if l.closed {
+		l.mu.RUnlock()
+		l.writeMu.Unlock()
+		return ErrTaskLedgerClosed
+	}
 	now := l.nowMsLocked()
 	old, exists := l.tasks[rec.ID]
+	l.mu.RUnlock()
+
 	if rec.CreatedAt == 0 {
 		if exists && old.CreatedAt > 0 {
 			rec.CreatedAt = old.CreatedAt
@@ -313,23 +324,28 @@ func (l *TaskLedger) upsert(rec TaskRecord, flush bool) error {
 	rec.UpdatedAt = now
 	stored := rec.Clone()
 
-	// 因为需要保证写盘失败时不污染内存与版本号，所以配置持久化路径时先基于待提交视图原子落盘再提交内存。
-	if flush && l.path != "" {
-		pending := l.buildSnapshotWithUpsertLocked(stored, exists)
-		if err := writeTaskLedgerFile(l.path, pending); err != nil {
-			l.mu.Unlock()
+	// 在 writeMu 串行保护下、但在 mu 锁外执行单行 UPSERT，失败时不污染内存与版本号且绝不阻塞主线程读。
+	if flush && l.eng != nil {
+		if err := l.persistUpsertWriteLocked(stored); err != nil {
+			l.writeMu.Unlock()
 			return err
 		}
 	}
 
+	l.mu.Lock()
 	if !exists {
 		l.order = append(l.order, stored.ID)
 	}
 	l.tasks[stored.ID] = stored
+	if flush {
+		delete(l.dirty, stored.ID)
+	}
+	delete(l.pendingDeleteIDs, stored.ID)
 	parents := collectDistinctParents(old.ParentSessionID, stored.ParentSessionID)
 	l.invalidateParentsLocked(parents...)
 	subs := l.snapshotSubsLocked()
 	l.mu.Unlock()
+	l.writeMu.Unlock()
 
 	notifySubscribers(subs, parents)
 	return nil
@@ -552,57 +568,6 @@ func (l *TaskLedger) snapshotSubsLocked() []func(parentID string) {
 		out = append(out, fn)
 	}
 	return out
-}
-
-func (l *TaskLedger) buildSnapshotWithUpsertLocked(rec TaskRecord, exists bool) []TaskRecord {
-	out := make([]TaskRecord, 0, len(l.order)+1)
-	for _, id := range l.order {
-		if id == rec.ID {
-			out = append(out, rec.Clone())
-			continue
-		}
-		if cur, ok := l.tasks[id]; ok {
-			out = append(out, cur.Clone())
-		}
-	}
-	if !exists {
-		out = append(out, rec.Clone())
-	}
-	return out
-}
-
-func (l *TaskLedger) flushBestEffortLocked(op string) {
-	if l.path == "" {
-		return
-	}
-	tasks := make([]TaskRecord, 0, len(l.order))
-	for _, id := range l.order {
-		if rec, ok := l.tasks[id]; ok {
-			tasks = append(tasks, rec.Clone())
-		}
-	}
-	if err := writeTaskLedgerFile(l.path, tasks); err != nil {
-		// 因为取消/事件收敛不返回 error 且不得阻断内存状态推进，所以落盘失败时记录诊断日志而非静默吞错。
-		log.Printf("plume: task ledger flush (%s) failed: %v", op, err)
-	}
-}
-
-func writeTaskLedgerFile(dst string, tasks []TaskRecord) error {
-	dir := filepath.Dir(dst)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return fmt.Errorf("task ledger mkdir %q: %w", dir, err)
-	}
-	body, err := json.MarshalIndent(taskLedgerSnapshot{
-		Version: taskLedgerSchemaVersion,
-		Tasks:   tasks,
-	}, "", "  ")
-	if err != nil {
-		return fmt.Errorf("task ledger marshal: %w", err)
-	}
-	if err := atomicfile.WritePrivate(dst, append(body, '\n')); err != nil {
-		return fmt.Errorf("task ledger write %q: %w", dst, err)
-	}
-	return nil
 }
 
 func normalizeTaskRecord(rec TaskRecord) TaskRecord {

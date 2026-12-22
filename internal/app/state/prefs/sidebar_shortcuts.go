@@ -13,8 +13,6 @@ const (
 	SidebarShortcutExtensions = "extensions"
 	// SidebarShortcutGallery 是内置画廊独立页的规范快捷标识。
 	SidebarShortcutGallery = "ext:plume.image:gallery"
-	// SidebarShortcutSSH 是内置 SSH 主机独立页的规范快捷标识。
-	SidebarShortcutSSH = "ext:plume.ssh:ssh"
 	// SidebarShortcutPullRequests 是内置拉取请求独立页的规范快捷标识。
 	SidebarShortcutPullRequests = "ext:plume.pull-requests:pull-requests"
 
@@ -29,12 +27,11 @@ const (
 	SidebarShortcutMaxVisible = 4
 )
 
-// DefaultSidebarTopNav 返回未自定义时「新对话」上方横向胶囊导航栏默认展示的 3 个高频入口。
+// DefaultSidebarTopNav 返回未自定义时「新对话」上方横向胶囊导航栏默认展示的入口。
 func DefaultSidebarTopNav() []string {
 	return []string{
 		SidebarTopNavHome,
 		SidebarShortcutPullRequests,
-		SidebarShortcutSSH,
 	}
 }
 
@@ -52,8 +49,6 @@ func canonicalizeSidebarNavID(raw string) string {
 	switch id {
 	case "gallery":
 		return SidebarShortcutGallery
-	case "ssh":
-		return SidebarShortcutSSH
 	case "pull-requests":
 		return SidebarShortcutPullRequests
 	default:

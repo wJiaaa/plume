@@ -70,6 +70,11 @@ func decodeManifestBody(root *strictjson.Node, m *Manifest) error {
 	if m.UISlots, err = strictjson.DecodeArrayField(root, "uiSlots", decodeUISlotNode); err != nil {
 		return err
 	}
+	if n := root.Get("assistantPolicy"); n != nil {
+		if m.AssistantPolicy, err = decodeAssistantPolicyNode(n); err != nil {
+			return fmt.Errorf("manifest assistantPolicy: %w", err)
+		}
+	}
 	if n := root.Get("limits"); n != nil {
 		if m.Limits, err = decodeLimitsNode(n); err != nil {
 			return fmt.Errorf("manifest limits: %w", err)
@@ -157,7 +162,7 @@ func decodeServiceDeclNode(n *strictjson.Node) (ServiceDecl, error) {
 
 func decodeToolDefNode(n *strictjson.Node) (ToolDef, error) {
 	req := []string{"name", "description", "inputSchema"}
-	opt := []string{"title", "kind", "category", "aliases", "readOnly", "topLevelOnly", "dangerous", "timeoutMs"}
+	opt := []string{"title", "kind", "category", "aliases", "readOnly", "topLevelOnly", "dangerous", "sessionScope", "timeoutMs"}
 	if err := n.CheckObjectFields(req, opt); err != nil {
 		return ToolDef{}, err
 	}
@@ -172,6 +177,7 @@ func decodeToolDefNode(n *strictjson.Node) (ToolDef, error) {
 		ReadOnly:     r.OptBool("readOnly"),
 		TopLevelOnly: r.OptBool("topLevelOnly"),
 		Dangerous:    r.OptBool("dangerous"),
+		SessionScope: r.OptStr("sessionScope"),
 		InputSchema:  r.RawMax("inputSchema", true, true, MaxPayloadBytes),
 	}
 	if r.Err != nil {
@@ -492,8 +498,11 @@ func (m Manifest) validateInner() error {
 		v.Check(validateUISlotText(s))
 	}
 	for _, s := range m.UISlots {
-		v.UISlotPageSidebar(string(s.Kind), s.ID, s.PageID, s.Entry)
+		v.UISlotPageSidebar(string(s.Kind), s.ID, s.PageID, s.Entry, string(s.Presentation))
 		v.UISlotSidebarFooter(string(s.Kind), s.ID, s.ModalSlotID, s.Entry)
+	}
+	if m.AssistantPolicy != nil {
+		v.Check(validateAssistantPolicy(m.AssistantPolicy))
 	}
 	if m.Limits != nil {
 		v.Limits(m.Limits.MaxToolConcurrency, m.Limits.MaxMemoryMB)
@@ -525,6 +534,36 @@ func validateManifestTools(tools []ToolDef) error {
 		if err := manifestcheck.CheckTool(i, td.Name, td.Title, td.Description, td.Kind, td.Category, td.Aliases, td.InputSchema, td.TimeoutMs, seen); err != nil {
 			return err
 		}
+		if td.SessionScope != "" && td.SessionScope != ToolSessionScopePluginOwned {
+			return fmt.Errorf("tool %q has invalid sessionScope %q", td.Name, td.SessionScope)
+		}
+	}
+	return nil
+}
+
+func decodeAssistantPolicyNode(n *strictjson.Node) (*AssistantPolicy, error) {
+	if err := n.CheckObjectFields(nil, []string{"denyBuiltinTools"}); err != nil {
+		return nil, err
+	}
+	r := strictjson.FieldReader{Node: n}
+	pol := &AssistantPolicy{DenyBuiltinTools: r.OptStrs("denyBuiltinTools")}
+	return pol, r.Err
+}
+
+func validateAssistantPolicy(pol *AssistantPolicy) error {
+	if len(pol.DenyBuiltinTools) > 32 {
+		return fmt.Errorf("assistantPolicy.denyBuiltinTools exceeds 32 items")
+	}
+	seen := make(map[string]struct{}, len(pol.DenyBuiltinTools))
+	for _, raw := range pol.DenyBuiltinTools {
+		name := strings.TrimSpace(raw)
+		if name == "" || !manifestcheck.IsValidLocalName(name) {
+			return fmt.Errorf("assistantPolicy.denyBuiltinTools contains invalid tool name %q", raw)
+		}
+		if _, dup := seen[name]; dup {
+			return fmt.Errorf("assistantPolicy.denyBuiltinTools contains duplicate %q", name)
+		}
+		seen[name] = struct{}{}
 	}
 	return nil
 }
