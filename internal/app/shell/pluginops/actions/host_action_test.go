@@ -1,4 +1,4 @@
-// host_action_test.go 脱离完整 *shell.app 验证 Host.Handle、跨插件拦截、目录/导出授权（A015）、OpenURL 与 Publish。
+// host_action_test.go 脱离完整 *shell.app 验证 Host.Handle、跨插件拦截、目录/导出授权、OpenURL 与 Publish。
 package actions
 
 import (
@@ -327,7 +327,7 @@ func TestHostHandleOpenClosePanelCrossPluginHijackAndFilePreview(t *testing.T) {
 	}
 }
 
-func TestHostPickDirectoryAndUsageExportAuthFailure_A015(t *testing.T) {
+func TestHostPickDirectoryAndUsageExportAuthFailure(t *testing.T) {
 	exportDir := t.TempDir()
 	app, rt, uiLoop := newTestAppWithSerialUI(t, "")
 	app.Host.OpenDirDialog = func(mygo.OpenDialogOptions) ([]string, error) {

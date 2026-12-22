@@ -296,7 +296,7 @@ func TestUsageAllEightCacheMissCausesBilingualMapping(t *testing.T) {
 	}
 }
 
-func TestUsageMustFixSmallCostMaxYSingleReadoutCustomDateDebounceAndExportRetry(t *testing.T) {
+func TestUsageSmallCostMaxYSingleReadoutCustomDateDebounceAndExportRetry(t *testing.T) {
 	smallCostRep := makeRichReport(filterPayload{Range: range7D, Metric: metricCost, GroupBy: groupModel})
 	smallCostRep.Stacked.Series = []string{"claude-4", "gpt-5"}
 	smallCostRep.Stacked.Totals = map[string]float64{"claude-4": 0.03, "gpt-5": 0.02}

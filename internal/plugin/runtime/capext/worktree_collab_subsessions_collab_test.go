@@ -64,7 +64,7 @@ type noopDeliveryTimer struct{}
 
 func (noopDeliveryTimer) Stop() bool { return true }
 
-func TestSessionReadGetMustFixFields(t *testing.T) {
+func TestSessionReadGetPlanCauseAndProjectFields(t *testing.T) {
 	ctx := context.Background()
 	store := openTestSessionStore(t)
 

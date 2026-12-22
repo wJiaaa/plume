@@ -7,6 +7,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -230,4 +231,128 @@ func TestSectionHeaderReactiveTitleAndOptionalAction(t *testing.T) {
 		t.Fatal("点击 SectionHeader 右侧操作应触发回调")
 	}
 	assertCleanReactive(t, tester)
+}
+
+func TestTableRowReorderAndDeleteClickUsesLiveIndex(t *testing.T) {
+	type item struct {
+		id    string
+		label string
+	}
+	rowsSig := ui.NewSignalFunc([]item{
+		{id: "a", label: "RowA"},
+		{id: "b", label: "RowB"},
+		{id: "c", label: "RowC"},
+	}, nil)
+	clicked := -1
+	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
+
+	tt := ui.NewTester(func() {
+		ui.Current().Root().Style(s.Background(p.Shell))
+		Table(TableSpec{
+			Key:      "reorder-table",
+			Label:    "Reorder Table",
+			RowCount: func() int { return len(rowsSig.Get()) },
+			RowKey: func(row int) string {
+				cur := rowsSig.Get()
+				if row >= 0 && row < len(cur) {
+					return cur[row].id
+				}
+				return ""
+			},
+			Columns: []TableColumn{{Title: "Name", Grow: 1}},
+			RenderCell: func(row, _ int) {
+				cur := rowsSig.Peek()
+				if row < len(cur) {
+					ui.Text(cur[row].label).Style(s.FontSize(13), s.TextColor(p.Ink))
+				}
+			},
+			OnRowClick: func(row int) { clicked = row },
+		})
+	}, 400, 260)
+	defer tt.Close()
+	tt.Frame()
+
+	// 删除首行 RowA 并反转剩余顺序（RowC -> idx 0, RowB -> idx 1）。
+	rowsSig.Set([]item{
+		{id: "c", label: "RowC"},
+		{id: "b", label: "RowB"},
+	})
+	tt.Frame()
+
+	if err := tt.Click("RowC"); err != nil {
+		t.Fatalf("click RowC failed: %v", err)
+	}
+	if clicked != 0 {
+		t.Fatalf("after reorder, clicking RowC should report live index 0, got %d", clicked)
+	}
+	if err := tt.Click("RowB"); err != nil {
+		t.Fatalf("click RowB failed: %v", err)
+	}
+	if clicked != 1 {
+		t.Fatalf("after reorder, clicking RowB should report live index 1, got %d", clicked)
+	}
+	assertCleanReactive(t, tt)
+}
+
+func TestTableSpecsBoundaries(t *testing.T) {
+	pal := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	openSig := ui.NewSignal(false)
+	rowCountSig := ui.NewSignal(2)
+
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			ui.Column().Style(s.Width(420), s.Gap(8)).Children(func() {
+				// 1. EnvironmentSplitRowSpec: Open 动态 + nil
+				EnvironmentSplitRow(EnvironmentSplitRowSpec{
+					Key:         "env-spec-dyn",
+					Icon:        icons.Folder,
+					Title:       "编辑器",
+					Open:        openSig.Get,
+					OnClick:     func() {},
+					OnMenuClick: func() {},
+				})
+				EnvironmentSplitRow(EnvironmentSplitRowSpec{
+					Key:         "env-spec-nil",
+					Icon:        icons.Folder,
+					Title:       "默认行",
+					OnMenuClick: func() {},
+				})
+				// 2. TableSpec: RowCount 动态（含 0 行边界）+ nil
+				Table(TableSpec{
+					Key:      "tbl-spec-dyn",
+					RowCount: rowCountSig.Get,
+					Columns:  []TableColumn{{Title: "名称", Grow: 1}},
+					RenderCell: func(rowIdx, _ int) {
+						ui.Text(fmt.Sprintf("行-%d", rowIdx))
+					},
+				})
+				Table(TableSpec{
+					Key:        "tbl-spec-nil",
+					Columns:    []TableColumn{{Title: "空表", Grow: 1}},
+					RenderCell: func(int, int) {},
+				})
+			})
+		})
+	}, 460, 320)
+	defer tt.Close()
+	tt.Frame()
+
+	if !tt.HasText("行-0") || !tt.HasText("行-1") {
+		t.Fatalf("TableSpec 初始 2 行未渲染: %v", tt.Texts())
+	}
+
+	openSig.Set(true)
+	rowCountSig.Set(0)
+	tt.Frame()
+	if tt.HasText("行-0") || tt.HasText("行-1") {
+		t.Fatalf("RowCount 热更新为 0 后不应残留行内容: %v", tt.Texts())
+	}
+
+	openSig.Set(false)
+	rowCountSig.Set(1)
+	tt.Frame()
+	if !tt.HasText("行-0") {
+		t.Fatalf("RowCount 恢复为 1 后应渲染首行 0: %v", tt.Texts())
+	}
+	assertCleanReactive(t, tt)
 }

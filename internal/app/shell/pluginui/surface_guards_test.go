@@ -301,6 +301,40 @@ func TestMatchToolCardLowercaseFallbackForExternalAgentAlias(t *testing.T) {
 	}
 }
 
+func TestRequestCardPreciseMatchDoesNotHijackAskUser(t *testing.T) {
+	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
+		CatalogFn: func() []ExternalSlotEntry {
+			return []ExternalSlotEntry{
+				{
+					PluginID:   "com.example.ops",
+					Origin:     "market",
+					Generation: "gen-1",
+					Slot: pluginapi.UISlotDecl{
+						Kind:         pluginapi.UISlotRequestCard,
+						ID:           "remote-run-card",
+						Presentation: pluginapi.PresentationTSX,
+						Entry:        "ui/ApprovalCard.tsx",
+						Tools:        []string{"remote_run"},
+					},
+				},
+			}
+		},
+	})
+
+	if !adapter.MatchRequestCard(stateplugins.RequestCardReq{Kind: "ask_user", ToolName: "com.example.ops/remote_run"}) {
+		t.Fatal("expected request_card to match com.example.ops/remote_run")
+	}
+	if adapter.MatchRequestCard(stateplugins.RequestCardReq{Kind: "ask_user", ToolName: "question"}) {
+		t.Fatal("request_card for com.example.ops/remote_run must NOT hijack generic ask_user")
+	}
+	if adapter.MatchRequestCard(stateplugins.RequestCardReq{Kind: "ask_user", ToolName: "com.other.plug/ask"}) {
+		t.Fatal("request_card for com.example.ops/remote_run must NOT hijack other plugin human.request")
+	}
+	if adapter.MatchRequestCard(stateplugins.RequestCardReq{Kind: "plan_approval", ToolName: "plan"}) {
+		t.Fatal("request_card for com.example.ops/remote_run must NOT hijack plan_approval")
+	}
+}
+
 func TestNewActivePluginGestureVerifierAllSurfaces(t *testing.T) {
 	now := time.Now()
 	mgr := NewManager(ManagerConfig{})

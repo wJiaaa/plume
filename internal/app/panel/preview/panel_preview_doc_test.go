@@ -1,21 +1,26 @@
-// panel_preview_doc_test.go 验证磁盘与 MCP 内存办公文档预览、会话隔离、WebView 安全导航与 Leaf.Dispose 清理。
+// panel_preview_doc_test.go 验证办公文档与 PDF 预览、WebView 安全导航、代码跳行高亮/滚动保持与 Leaf.Dispose 清理。
 package preview
 
 import (
 	"archive/zip"
 	"bytes"
 	"errors"
+	"fmt"
+	"image"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 
 	"plume/internal/app/state"
+	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
 	"plume/internal/ui/tokens/theme"
@@ -359,4 +364,114 @@ func TestPDFWebViewUntrustedOptionsAndNavigatePolicy(t *testing.T) {
 	if !evUserHTTP.DefaultPrevented() || len(opened) != 1 || opened[0] != "https://plume.dev/spec" {
 		t.Fatalf("用户点击 https 链接应阻止内嵌跳转并交由 OpenURL，prevented=%v opened=%v", evUserHTTP.DefaultPrevented(), opened)
 	}
+}
+
+func TestPreviewEditorRevealScrollAndPDFBitmapKey(t *testing.T) {
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "sample.go")
+	var b strings.Builder
+	for i := 1; i <= 80; i++ {
+		fmt.Fprintf(&b, "line_%02d := %d\n", i, i)
+	}
+	content := b.String()
+	if err := os.WriteFile(filePath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	ed := &editor.State{
+		Buffer:   buildPreviewEditorBuffer(filePath, content),
+		ReadOnly: true,
+	}
+	st := &TabState{
+		Path:       filePath,
+		RelPath:    "sample.go",
+		Mode:       ModeCode,
+		Text:       content,
+		Ed:         ed,
+		RevealLine: 5,
+	}
+	a := &state.App{}
+	h := &Host{
+		PlumeEditorTheme: func(p theme.Palette, bg s.Color) *editor.Theme { return &editor.Theme{} },
+	}
+	h.setTabState(11, st)
+	ref := statewf.PanelTabRef{ID: 11, Kind: string(state.PanelPreview)}
+
+	lightPal := theme.Compute(false, theme.AccentBlue, 0.5)
+	darkPal := theme.Compute(true, theme.AccentBlue, 0.5)
+	var palSig *ui.Signal[theme.Palette]
+
+	tt := ui.NewTesterWith(func() {
+		palSig = ui.NewSignal(lightPal)
+		theme.Bind(palSig)
+		ui.Current().Root().Style(s.Background(theme.ColorOf(palSig, func(cur theme.Palette) s.Color { return cur.Shell })))
+		BuildPreviewPane(a, h, ref)
+	}, 640, 480, ui.TesterOptions{ReduceMotion: false})
+	tt.Frame()
+
+	// 1. 跳行高亮应直接作用于活跃挂载的 st.Ed（零克隆隔离），并在停留期后平滑淡出并最终清零。
+	if len(st.Ed.LineBackgrounds) != 1 || st.Ed.LineBackgrounds[0].First != 4 {
+		t.Fatalf("首帧应在活跃 st.Ed 上设置第 5 行（索引 4）高亮，got=%+v", st.Ed.LineBackgrounds)
+	}
+	initAlpha := st.Ed.LineBackgrounds[0].Color.A
+	if initAlpha <= 0 {
+		t.Fatalf("初始跳行高亮 alpha 应大于 0，got=%v", initAlpha)
+	}
+	// 推进到淡出中途（1400ms 停留 + 180ms 淡出）：高亮透明度应明显衰减。
+	tt.Advance(1580 * time.Millisecond)
+	if len(st.Ed.LineBackgrounds) != 1 || st.Ed.LineBackgrounds[0].Color.A >= initAlpha {
+		t.Fatalf("淡出中途 st.Ed 高亮 alpha 应衰减：init=%v cur=%+v", initAlpha, st.Ed.LineBackgrounds)
+	}
+	// 推进超过总时长（1400+360ms）：高亮应彻底清除。
+	tt.Advance(300 * time.Millisecond)
+	if st.RevealLine != 0 || len(st.Ed.LineBackgrounds) != 0 {
+		t.Fatalf("淡出结束后应清空 RevealLine 与 LineBackgrounds：line=%d bgs=%+v", st.RevealLine, st.Ed.LineBackgrounds)
+	}
+
+	// 2. jumpEditorToLine 跳行选区直接作用于活跃挂载的 st.Ed。
+	jumpEditorToLine(st.Ed, content, 20)
+	if got := st.Ed.SelectedText(); got != "line_20 := 20" {
+		t.Fatalf("jumpEditorToLine(20) 应选中第 20 行内容，got=%q", got)
+	}
+
+	// 3. 刷新前 capturePreviewScroll 能从真实挂载的 st.Ed 捕获非零滚动位。
+	st.Ed.SetScrollY(240)
+	tt.Frame()
+	if st.Ed.ScrollY() <= 0 {
+		t.Fatalf("挂载后的 st.Ed 应保持非零 ScrollY，got=%v", st.Ed.ScrollY())
+	}
+	capturePreviewScroll(st)
+	if st.PendingScrollY <= 0 {
+		t.Fatalf("capturePreviewScroll 应捕获活跃 st.Ed 的非零滚动位，got=%v", st.PendingScrollY)
+	}
+
+	// 4. PDF 降级首页位图就绪后，previewBodyKey 因包含 hasBitmap 立刻从占位切换到位图渲染。
+	st.Mode = ModePDF
+	st.PdfWebViewFailed = true
+	st.Bitmap = nil
+	a.Signals.Notify(kit.DomainPanel)
+	tt.Frame()
+	keyBefore := previewBodyKey{
+		mode: st.Mode, contentGen: st.ContentGen, showSource: st.ShowSource,
+		pdfFailed: st.PdfWebViewFailed, hasBitmap: st.Bitmap != nil,
+	}
+	if keyBefore.hasBitmap {
+		t.Fatal("位图未就绪前 hasBitmap 应为 false")
+	}
+	st.Bitmap = ui.NewBitmap(image.NewRGBA(image.Rect(0, 0, 32, 32)))
+	st.ImgW, st.ImgH = 32, 32
+	a.Signals.Notify(kit.DomainPanel)
+	tt.Frame()
+	keyAfter := previewBodyKey{
+		mode: st.Mode, contentGen: st.ContentGen, showSource: st.ShowSource,
+		pdfFailed: st.PdfWebViewFailed, hasBitmap: st.Bitmap != nil,
+	}
+	if !keyAfter.hasBitmap || keyAfter == keyBefore {
+		t.Fatal("PDF 降级位图就绪后 previewBodyKey.hasBitmap 应变化触发位图重绘")
+	}
+
+	// 5. 切深色主题原地响应且零响应式诊断违规。
+	palSig.Set(darkPal)
+	tt.Frame()
+	assertPreviewSignalHygiene(t, tt)
 }

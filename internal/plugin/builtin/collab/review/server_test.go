@@ -946,7 +946,7 @@ func TestBriefToolPublishesCardUpdatedWithMountSeq(t *testing.T) {
 	}
 }
 
-func TestReviewMustFixPlanBodyAutoSubmitPreviewSIDAndCallIsolation(t *testing.T) {
+func TestReviewPlanBodyAutoSubmitPreviewSIDAndCallIsolation(t *testing.T) {
 	var writtenMarkdown string
 	srv, manifest := NewServer(pluginapi.Identity{ID: PluginID, Version: "1.0.0"}, &Settings{DefaultEffort: EffortHigh})
 	for _, slot := range manifest.UISlots {

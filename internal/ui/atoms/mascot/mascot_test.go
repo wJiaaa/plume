@@ -480,3 +480,40 @@ func TestMascotGallerySnapshot(t *testing.T) {
 		_ = f.Close()
 	}
 }
+
+func TestMascotOptionsLabelBoundaries(t *testing.T) {
+	pal := theme.Compute(false, s.Hex("#339cff"), 0.5)
+	lbl := ui.NewSignal("助手待命中")
+
+	tt := ui.NewTester(func() {
+		theme.With(pal, func() {
+			ui.Row().Style(s.Gap(8)).Children(func() {
+				View(StateIdle, Options{Key: "mascot-label-dyn", Size: 32, Static: true, Label: lbl.Get})
+				View(StateIdle, Options{Key: "mascot-label-static", Size: 32, Static: true, Label: func() string { return "固定形象" }})
+				View(StateIdle, Options{Key: "mascot-label-nil", Size: 32, Static: true})
+			})
+		})
+	}, 240, 80)
+	defer tt.Close()
+	tt.Frame()
+
+	if _, ok := tt.AccessByRole(ui.RoleImage, "助手待命中"); !ok {
+		t.Fatal("初始动态 Label 应命中无障碍节点")
+	}
+	if _, ok := tt.AccessByRole(ui.RoleImage, "固定形象"); !ok {
+		t.Fatal("静态闭包 Label 应命中无障碍节点")
+	}
+
+	lbl.Set("Assistant Idle")
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleImage, "Assistant Idle"); !ok {
+		t.Fatal("热更新后 Label 应原地刷新")
+	}
+
+	lbl.Set("")
+	tt.Frame()
+	if _, ok := tt.AccessByRole(ui.RoleImage, "Assistant Idle"); ok {
+		t.Fatal("置空后旧 Label 不应残留")
+	}
+	assertCleanReactive(t, tt)
+}

@@ -1,4 +1,4 @@
-// engine_lifecycle_ext_test.go 验证 PR-4 ExtraRoots 透传、warning 事件非侵入透出、原生 revert/fork 调度与降级回退。
+// engine_lifecycle_ext_test.go 验证 ExtraRoots 透传、warning 事件非侵入透出、原生 revert/fork 调度与降级回退。
 package turnctl
 
 import (
@@ -17,7 +17,7 @@ import (
 	"plume/internal/core/workspace"
 )
 
-func TestPluginEnginePR4ExtraRootsWarningAndRevertForkLifecycle(t *testing.T) {
+func TestPluginEngineExtraRootsWarningAndRevertForkLifecycle(t *testing.T) {
 	ws := t.TempDir()
 	extraDir := t.TempDir()
 

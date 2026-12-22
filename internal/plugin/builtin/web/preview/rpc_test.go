@@ -510,7 +510,7 @@ func TestWebSurfaceRPCMountSeqGuardTweaksActionsAndPanelClosePreservesSnapshot(t
 	assertPluginErrorCode(t, err, pluginapi.CodeUnsupported)
 }
 
-func TestPreviewStage35InPanelReadOnlyAndPopoutDirty(t *testing.T) {
+func TestPreviewInPanelStateReadOnlyAndTweakDirty(t *testing.T) {
 	fake := newFakePreviewHost()
 	srv, _ := NewServer(pluginapi.Identity{})
 	h := plugintest.New(t, srv,

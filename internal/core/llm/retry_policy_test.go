@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sync/atomic"
 	"testing"
@@ -98,5 +99,37 @@ func TestServerRetryHeadersAndCap(t *testing.T) {
 	rule := RetryRule{Retries: RetryInt(3), Strategy: RetryStrategyLinear, IntervalMs: 2_000, MaxIntervalMs: 10_000}
 	if got := computeRetryDelay(rule, 1, 10*time.Minute); got != MaxServerRetryWait {
 		t.Fatalf("服务端 Retry-After 应封顶 5 分钟：got=%v", got)
+	}
+}
+
+func TestServerRetryDelayHeaderAndBodyParsing(t *testing.T) {
+	now := time.Now()
+	if d := parseServerRetryDelay(http.Header{"X-Should-Retry": []string{"false"}, "Retry-After": []string{"60"}}, "", now); d != 0 {
+		t.Fatalf("x-should-retry=false 时应忽略延迟，got=%v", d)
+	}
+	if d := parseServerRetryDelay(http.Header{"Retry-After-Ms": []string{"1500"}}, "", now); d != 1500*time.Millisecond {
+		t.Fatalf("retry-after-ms 解析失败：got=%v", d)
+	}
+	if d := parseServerRetryDelay(http.Header{
+		"X-Ratelimit-Remaining-Requests": []string{"0"},
+		"X-Ratelimit-Reset-Requests":     []string{"1m30s"},
+	}, "", now); d != 90*time.Second {
+		t.Fatalf("x-ratelimit-reset-requests 解析失败：got=%v", d)
+	}
+	if d := parseServerRetryDelay(nil, `{"error":{"message":"please retry in 45s"}}`, now); d != 45*time.Second {
+		t.Fatalf("正文 retry in 45s 解析失败：got=%v", d)
+	}
+	if d := parseBodyRetryDelay(`{"error":{"message":"please retry after 2 messages"}}`); d != 0 {
+		t.Fatalf("'retry after 2 messages' 不应误判为 2 分钟，got=%v", d)
+	}
+	if d := parseServerRetryDelay(http.Header{"Retry-After-Ms": []string{"1e18"}}, "", now); d != MaxServerRetryWait {
+		t.Fatalf("超大 retry-after-ms 不应溢出变负，应封顶 5min，got=%v", d)
+	}
+	msTarget := fmt.Sprintf("%d", now.Add(25*time.Second).UnixMilli())
+	if d := parseRateLimitResetHeader(http.Header{
+		"X-Ratelimit-Remaining": []string{"0"},
+		"X-Ratelimit-Reset":     []string{msTarget},
+	}, now); d < 20*time.Second || d > 30*time.Second {
+		t.Fatalf("毫秒时间戳限流头解析错误，got=%v", d)
 	}
 }

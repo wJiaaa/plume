@@ -1,5 +1,5 @@
-// send_and_collab_queue_test.go 覆盖 SendToSession（N009/S154）、RunOneshotText（S109）、
-// MakeSyncOpenPanelsWithBarrier（S113）、SendCollabQueueItemNow（S136）与 TransferCollabQueueItem（S137-S138/A003）。
+// send_and_collab_queue_test.go 覆盖 SendToSession、RunOneshotText、
+// MakeSyncOpenPanelsWithBarrier、SendCollabQueueItemNow 与 TransferCollabQueueItem。
 package turnctl
 
 import (
@@ -319,7 +319,7 @@ func TestSendCollabQueueItemNowDispatchesAndGuardsErrors(t *testing.T) {
 	})
 }
 
-func TestA003TransferCollabQueueItemValidationAttachmentsAndCleanupRetry(t *testing.T) {
+func TestTransferCollabQueueItemValidationAttachmentsAndCleanupRetry(t *testing.T) {
 	ctx := context.Background()
 	runner := newMockEngineRunner()
 	var (

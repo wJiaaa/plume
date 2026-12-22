@@ -3355,7 +3355,7 @@ def run_matrix_suite(ui_h: UIHelper, home_dir: Path) -> dict[str, Any]:
             ),
             (
                 "./internal/ui/engines/richinput",
-                "^(TestT3RichInputIMECollapseCloseReopenAndLateDetachSafety|TestGhostSuggestionHiddenAndTabIgnoredDuringIMEComposition|TestNonEmptyDocIMECompositionDetectionKeyYieldAndNoGap|TestDetectParagraphIMEComposeWithSelectionAndStalePostGuard)$",
+                "^(TestRichInputIMECollapseCloseReopenAndLateDetachSafety|TestGhostSuggestionHiddenAndTabIgnoredDuringIMEComposition|TestNonEmptyDocIMECompositionDetectionKeyYieldAndNoGap|TestDetectParagraphIMEComposeWithSelectionAndStalePostGuard)$",
             ),
         ]
         go_preedit_results: list[dict[str, Any]] = []

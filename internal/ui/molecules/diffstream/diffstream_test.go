@@ -120,3 +120,40 @@ func TestDiffStreamToolbarNarrowHidesSplitAndRendersStickyItem(t *testing.T) {
 	}
 	assertNoReactiveIssues(t, tester)
 }
+
+func TestToolbarSplitFuncSyncsSegmentedSelection(t *testing.T) {
+	splitSig := ui.NewSignal(false)
+	var gotSplit []bool
+
+	tt := ui.NewTester(func() {
+		Toolbar(ToolbarSpec{
+			Key:           "tb-split-sync",
+			FileCountText: "2 files",
+			CanSplit:      true,
+			Split:         splitSig.Get,
+			Reduced:       true,
+			UnifiedLabel:  "Unified",
+			SplitLabel:    "Split",
+			WrapTip:       "Wrap",
+			ExpandAllTip:  "Expand",
+			OnSplitChange: func(sp bool) {
+				gotSplit = append(gotSplit, sp)
+				splitSig.Set(sp)
+			},
+		})
+	}, 640, 120)
+	defer tt.Close()
+	tt.Frame()
+
+	// 外部切换 splitSig 后，分段器同步更新且零响应式告警。
+	splitSig.Set(true)
+	tt.Frame()
+	if err := tt.Click("Unified"); err != nil {
+		t.Fatalf("click Unified failed: %v", err)
+	}
+	tt.Frame()
+	if len(gotSplit) != 1 || gotSplit[0] != false {
+		t.Fatalf("clicking Unified after external splitSig=true should trigger OnSplitChange(false), got %v", gotSplit)
+	}
+	assertNoReactiveIssues(t, tt)
+}

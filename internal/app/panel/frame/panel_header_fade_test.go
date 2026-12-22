@@ -55,7 +55,7 @@ func makePreviewBlob(t *testing.T, dir, name string) json.RawMessage {
 	return raw
 }
 
-func TestUI16PanelHeaderTabsUseTrueAlphaFadeWithoutWhitePatch(t *testing.T) {
+func TestPanelHeaderTabsUseTrueAlphaFadeWithoutWhitePatch(t *testing.T) {
 	cases := []struct {
 		name      string
 		dark      bool

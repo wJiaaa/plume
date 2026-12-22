@@ -317,7 +317,7 @@ func TestDispatchHTMLPublishEventRejectsStaleGenerationAndMountSeq(t *testing.T)
 	}
 }
 
-func TestPluginUICodexRegressions(t *testing.T) {
+func TestClearNativeMountsAndStaleSurfaceLifecycleGuards(t *testing.T) {
 	// 1. Codex #7: 在途 gen1 原生挂载在 ClearNativeMounts(pid, 1, 0) 后不得提交 gen1，必须拒绝并递增 NativeSurfaceClearEpoch。
 	rt := newFakeRuntime()
 	mountCalled := make(chan struct{}, 2)

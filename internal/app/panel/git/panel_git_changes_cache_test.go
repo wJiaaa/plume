@@ -137,7 +137,7 @@ func TestGitChangesTreeViewUsesTabCacheAndDisposesCleanly(t *testing.T) {
 	}, 720, 560, ui.TesterOptions{ReduceMotion: true})
 	t.Cleanup(tt.Close)
 	tt.Frame()
-	assertP6ReactiveClean(t, tt)
+	assertReactiveClean(t, tt)
 
 	if st.changesCache.stagedTree == nil || st.changesCache.unstagedTree == nil {
 		t.Fatalf("树形视图渲染后应在 TabState.changesCache 中缓存两棵目录树，got=%+v", st.changesCache)

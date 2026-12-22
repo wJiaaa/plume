@@ -2,14 +2,17 @@ package ops
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"plume/internal/core/llm"
 	"plume/internal/core/llm/catalog"
 	"plume/internal/core/llm/openai"
 	"plume/internal/core/llm/transfer"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -276,5 +279,62 @@ func TestProvidersStoreAndTransferBundle(t *testing.T) {
 	merged := transfer.ApplyProviderImport(loaded, []llm.ProviderConfig{preview.Entries[0].Provider})
 	if len(merged) != 1 || merged[0].ID != "openai" {
 		t.Fatalf("unexpected merged: %+v", merged)
+	}
+}
+
+func TestFetchProviderModelsRejectsCrossOriginRedirect(t *testing.T) {
+	var targetHits atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		targetHits.Add(1)
+		_, _ = w.Write([]byte(`{"data":[{"id":"leaked"}]}`))
+	}))
+	defer target.Close()
+
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Location", target.URL+"/v1/models")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer origin.Close()
+
+	res := FetchProviderModels(context.Background(), llm.ProviderConfig{
+		ID:      "anthropic-proxy",
+		API:     llm.APIAnthropicMessages,
+		BaseURL: origin.URL,
+		APIKey:  "sk-ant-models-secret",
+	}, nil)
+	if res.OK {
+		t.Fatalf("expected FetchProviderModels to fail on cross-origin redirect, got OK=%v models=%v", res.OK, res.Models)
+	}
+	if got := targetHits.Load(); got != 0 {
+		t.Fatalf("cross-origin target received %d request(s); x-api-key leaked", got)
+	}
+}
+
+func TestAnthropicProviderIDPropagated(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10}}}\n\n")
+		fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n")
+		fmt.Fprint(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hi\"}}\n\n")
+		fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":2}}\n\n")
+		fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+	}))
+	defer srv.Close()
+
+	c := NewProviderClient(llm.ProviderConfig{
+		ID:      "my-relay",
+		API:     llm.APIAnthropicMessages,
+		BaseURL: srv.URL,
+		APIKey:  "sk-test",
+	}, "claude-sonnet-4-5", 4096, srv.Client())
+	msg, err := c.Stream(context.Background(), []llm.Message{{
+		Role:    llm.RoleUser,
+		Content: []llm.Content{{Type: "text", Text: "ping"}},
+	}}, func(string) {})
+	if err != nil {
+		t.Fatalf("Anthropic 流请求失败: %v", err)
+	}
+	if msg.Provider != "my-relay" {
+		t.Fatalf("Anthropic 自定义中转商应保留真实 Provider ID，got=%q want=%q", msg.Provider, "my-relay")
 	}
 }

@@ -1,4 +1,4 @@
-// media_pr_cards_test.go 验证可见卡片多窗格切换与回收（D007-D008）、受控媒体复制/另存为/揭示、
+// media_pr_cards_test.go 验证可见卡片多窗格切换与回收、受控媒体复制/另存为/揭示、
 // PR 本地匹配/临时工作区/交接与取消，以及目录/通知/工作树告警聚合。
 package actions
 
@@ -45,7 +45,7 @@ func makeTinyPNG(t *testing.T) []byte {
 	return buf.Bytes()
 }
 
-func TestVisibleCardsMultiPaneTrackingAndEviction_D007_D008(t *testing.T) {
+func TestVisibleCardsMultiPaneTrackingAndEviction(t *testing.T) {
 	dataDir := t.TempDir()
 	app, rt, _ := newTestAppWithSerialUI(t, dataDir)
 	pluginRT := pluginruntime.NewWithOptions(dataDir, rt.Dispatch, func(string) bool { return true })

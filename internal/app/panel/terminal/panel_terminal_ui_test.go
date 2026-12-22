@@ -1,4 +1,4 @@
-// panel_terminal_ui_test.go 回归测试终端面板错误态/退出态、重命名弹窗、关闭确认弹窗、查找条与主题插值（零响应违规）。
+// panel_terminal_ui_test.go 验证终端面板重命名/关闭确认弹窗、查找条、主题插值与已开终端字号/主题原地热更新（零响应违规）。
 package terminal
 
 import (
@@ -12,6 +12,7 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/infra/locales"
+	"plume/internal/ui/tokens/theme"
 )
 
 func assertNoReactiveIssues(t *testing.T, tt *ui.Tester) {
@@ -114,6 +115,67 @@ func TestTerminalPaneDialogsSearchAndThemeMix(t *testing.T) {
 	tt.Frame()
 	if closedID != 1 || a.MainWindow().Confirms.TerminalClose != nil {
 		t.Fatalf("确认关闭应回调 ForceClosePanelTab(1) 并清空确认框：got id=%d state=%v", closedID, a.MainWindow().Confirms.TerminalClose)
+	}
+
+	assertNoReactiveIssues(t, tt)
+}
+
+func TestTerminalSettingsHotUpdateFontAndReactiveTheme(t *testing.T) {
+	dir := t.TempDir()
+	a := &state.App{
+		Prefs: state.Preferences{
+			CodeFontSize: 13,
+		},
+	}
+	h := &Host{
+		NewTerminal: func(opts terminal.Options) (*terminal.Terminal, error) {
+			opts.Command = []string{"/bin/sh"}
+			opts.Dir = dir
+			opts.ShellIntegration = false
+			return terminal.New(opts)
+		},
+	}
+	ref := statewf.PanelTabRef{
+		ID:    1,
+		Kind:  "terminal",
+		Owner: statewf.PanelOwnerKey{WindowID: state.MainWindowID},
+	}
+	StartTab(a, h, ref, dir)
+	st := h.tab(1)
+	if st == nil || st.Term == nil {
+		t.Fatalf("启动测试终端失败：%+v", st)
+	}
+	defer StopTab(a, h, 1)
+
+	lightPal := theme.Compute(false, theme.AccentBlue, 0.5)
+	darkPal := theme.Compute(true, theme.AccentBlue, 0.5)
+	var palSig *ui.Signal[theme.Palette]
+
+	tt := ui.NewTesterWith(func() {
+		palSig = ui.NewSignal(lightPal)
+		theme.Bind(palSig)
+		ui.Current().Root().Style(s.Background(theme.ColorOf(palSig, func(cur theme.Palette) s.Color { return cur.Shell })))
+		BuildTerminalPane(a, h, ref, 0)
+	}, 640, 480, ui.TesterOptions{ReduceMotion: true})
+	tt.Frame()
+
+	if st.TermFontSize != 13 {
+		t.Fatalf("初始终端字号应为 13，got=%v", st.TermFontSize)
+	}
+
+	// 1. 修改代码字号并通知 DomainSettings，已开终端应通过 ui.Watch 原地热更新，无需重建或重启。
+	a.Prefs.CodeFontSize = 16
+	a.Signals.Notify(kit.DomainSettings)
+	tt.Frame()
+	if st.TermFontSize != 16 {
+		t.Fatalf("DomainSettings 更新后已开终端字号应热更新为 16，got=%v", st.TermFontSize)
+	}
+
+	// 2. 切换深色主题，终端底色与 darkMix 同步更新且零响应式违规。
+	palSig.Set(darkPal)
+	tt.Frame()
+	if st.TermThemeBg != darkPal.Shell {
+		t.Fatalf("切深色主题后终端底色应同步更新：want=%v got=%v", darkPal.Shell, st.TermThemeBg)
 	}
 
 	assertNoReactiveIssues(t, tt)

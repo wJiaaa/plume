@@ -345,7 +345,7 @@ func TestChatQuotesQueueAttachmentsLightboxAndResume(t *testing.T) {
 	}
 }
 
-func TestChatPhase1MarkdownHooksTableAndLightboxZoomSave(t *testing.T) {
+func TestChatMarkdownHooksTableAndLightboxZoomSave(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	projDir := t.TempDir()

@@ -1,5 +1,5 @@
-// commands_test.go 验证 Commands 的目录失效丢弃过期命令/提及回填（A013）、
-// 外部来源 autoSubmit 降级写草稿（A014）、跨插件开页隔离与 CmdK/引擎命令投影。
+// commands_test.go 验证 Commands 的目录失效丢弃过期命令/提及回填、
+// 外部来源 autoSubmit 降级写草稿、跨插件开页隔离与 CmdK/引擎命令投影。
 package actions
 
 import (
@@ -33,7 +33,7 @@ func waitUntil(t *testing.T, desc string, cond func() bool) {
 	t.Fatalf("等待超时: %s", desc)
 }
 
-func TestCommandsInvalidateDropsStaleAsyncCommandFetch_A013(t *testing.T) {
+func TestCommandsInvalidateDropsStaleAsyncCommandFetch(t *testing.T) {
 	dataDir := t.TempDir()
 	app, rt, _ := newTestAppWithSerialUI(t, dataDir)
 	pluginRT := pluginruntime.NewWithOptions(dataDir, rt.Dispatch, func(string) bool { return true })
@@ -158,7 +158,7 @@ func TestCommandsInvalidateDropsStaleAsyncCommandFetch_A013(t *testing.T) {
 	}
 }
 
-func TestCommandsInvalidateDropsStaleAsyncMentionFetch_A013(t *testing.T) {
+func TestCommandsInvalidateDropsStaleAsyncMentionFetch(t *testing.T) {
 	dataDir := t.TempDir()
 	app, rt, _ := newTestAppWithSerialUI(t, dataDir)
 	pluginRT := pluginruntime.NewWithOptions(dataDir, rt.Dispatch, func(string) bool { return true })
@@ -274,7 +274,7 @@ func TestCommandsInvalidateDropsStaleAsyncMentionFetch_A013(t *testing.T) {
 	}
 }
 
-func TestCommandsAutoSubmitOriginGuard_A014(t *testing.T) {
+func TestCommandsAutoSubmitOriginGuard(t *testing.T) {
 	dataDir := t.TempDir()
 	// 在 local-plugins 中放置一个真实本地外部插件目录（Origin=="local"），验证 isBuiltinPlugin 准确判 false。
 	localDir := filepath.Join(dataDir, "local-plugins", "ext-demo")

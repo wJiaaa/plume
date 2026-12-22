@@ -122,3 +122,28 @@ func TestSeatbeltRealEnforcementOnDarwin(t *testing.T) {
 		t.Fatalf("read-only 应允许重定向到 /dev/null：%v %s", err, out)
 	}
 }
+
+func TestSeatbeltWorkspaceWriteDeniesShellProfilesAndGitConfigDir(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		t.Skip("no user home dir")
+	}
+	hc := workspace.Canonical(home)
+	prof := SeatbeltProfile(Policy{
+		Mode:          ModeWorkspaceWrite,
+		WorkspaceRoot: home,
+		DataDir:       filepath.Join(home, ".plume-mygo"),
+	})
+	for _, rel := range []string{
+		".zshrc", ".bashrc", ".bash_profile", ".zprofile", ".zshenv", ".profile", ".gitconfig",
+	} {
+		want := "(literal " + sbplString(filepath.Join(hc, rel)) + ")"
+		if !strings.Contains(prof, want) {
+			t.Errorf("Seatbelt workspace-write 后置 deny 缺少 %s：%s", want, prof)
+		}
+	}
+	wantGitDir := "(subpath " + sbplString(filepath.Join(hc, ".config", "git")) + ")"
+	if !strings.Contains(prof, wantGitDir) {
+		t.Errorf("Seatbelt workspace-write 后置 deny 缺少 %s", wantGitDir)
+	}
+}

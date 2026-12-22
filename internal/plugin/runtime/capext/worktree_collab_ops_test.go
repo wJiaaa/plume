@@ -559,7 +559,7 @@ func TestCapAlarmsNotificationsAndSessionWakeupsRouting(t *testing.T) {
 	}
 }
 
-func TestWorktreeMustFixStatusHooksStartupCleanDirtyPayload(t *testing.T) {
+func TestWorktreeStatusHooksStartupCleanDirtyPayload(t *testing.T) {
 	ctx := context.Background()
 	repo := initTestGitRepo(t)
 	dataDir := t.TempDir()

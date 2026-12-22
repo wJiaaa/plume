@@ -19,11 +19,16 @@ import time
 
 
 HEAVY_TEST_RE = re.compile(
-    r"^(TestWebSurfaces|TestWebPublish|TestPerf|TestPlan08|TestPlan09|TestPlan10|TestPlan13|TestPlan14|"
-    r"TestBuiltinView|TestBotsGroup|TestPhase1Motion|TestApprovalCardSwap|TestTasksPanelRows|"
+    r"^(TestWebSurfaces|TestWebPublish|TestPerf|"
+    r"TestPRSettingsSave|TestPRLargeDiff|TestImageGenerateToolCard|TestStartPanePRAndImage|"
+    r"TestWorktreeLifecycle|TestWorktreeResize|TestWorktreesScroll1000|"
+    r"TestCollab|TestSubtasksThousand|TestLegacyPluginSettings|TestPlugins|TestPanel120FPS|"
+    r"TestBuiltinView|TestBotsGroup|TestMotionFrames|TestApprovalCardSwap|TestTasksPanelRows|"
     r"TestMainChatToolRow|TestFirstTurnRespectsWorktree|TestEnvironmentGit|TestQueueAutoDrain|"
     r"TestSettingsOverlay|TestThemeSmooth|TestAskCard|TestNativeScroll|TestSidebarTwoLevel|"
-    r"TestT4Matrix|TestT1|TestT2|TestOverviewCard|TestReplyActions|TestInlineEdit|TestCmdKOverlay|"
+    r"TestLocaleMatrix|TestEnsureBrowserPopout|TestApplyComposerDraft|TestLightboxOpen|"
+    r"TestMultiWindowRootScope|TestShellFontSync|TestShellAppearanceThemedBox|TestShellSidebarReduceMotion|"
+    r"TestOverviewCard|TestReplyActions|TestInlineEdit|TestCmdKOverlay|"
     r"TestWorktreeTopbar|TestVibrancyEdgeFades|TestSidebarVibrancy)"
 )
 

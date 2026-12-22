@@ -13,6 +13,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -510,4 +511,16 @@ func TestSettingsScopeFilteringOverridesAndModelThinking(t *testing.T) {
 	tester.Frame()
 	tester.Frame()
 	settingsAssertCleanReactive(t, tester)
+}
+
+func TestSettingsEngineIconCoversACPSlots(t *testing.T) {
+	if got := settingsEngineIcon("opencode"); got != icons.Code {
+		t.Fatalf("settingsEngineIcon(opencode) = %p, want icons.Code", got)
+	}
+	if got := settingsEngineIcon("kiro"); got != icons.Zap {
+		t.Fatalf("settingsEngineIcon(kiro) = %p, want icons.Zap", got)
+	}
+	if got := settingsEngineIcon("qwen"); got != icons.Sparkles {
+		t.Fatalf("settingsEngineIcon(qwen) = %p, want icons.Sparkles", got)
+	}
 }

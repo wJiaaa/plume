@@ -1,5 +1,5 @@
-// steward_test.go 脱离完整 *shell.app 验证 Steward 运行时认领/停止（D013-D014）、横幅同步、
-// capext.StewardOps 受控写操作以及隔离视图审批/问答/计划决议的人工边界与防提权红线。
+// steward_test.go 脱离完整 *shell.app 验证 Steward 运行时认领/停止、横幅同步、
+// capext.StewardOps 受控写操作以及隔离视图审批/问答/计划决议与 request_card 归属的人工边界与防提权红线。
 package capabilities
 
 import (
@@ -73,7 +73,7 @@ func TestStewardBoundariesClaimStopAndRequestResolution(t *testing.T) {
 		},
 	})
 
-	// 1. 未绑定 pluginRT 时 Claim 返回错误、Stop 清空横幅态（替代 D013/D014）。
+	// 1. 未绑定 pluginRT 时 Claim 返回错误、Stop 清空横幅态。
 	if err := steward.Claim("com.example.st"); err == nil {
 		t.Fatal("Claim before AttachRuntime must fail")
 	}
@@ -266,7 +266,7 @@ func TestStewardBoundariesClaimStopAndRequestResolution(t *testing.T) {
 	}
 }
 
-func TestStewardPostMessageValidationRejectionAndViewLifecycleU10(t *testing.T) {
+func TestStewardPostMessageValidationRejectionAndViewLifecycle(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store, err := session.Open(ctx, filepath.Join(dataDir, "sessions.db"))
@@ -404,5 +404,128 @@ func TestStewardPostMessageValidationRejectionAndViewLifecycleU10(t *testing.T) 
 		t.Fatalf("PostMessage without dispatcher want DeadlineExceeded, got=%v", err)
 	} else {
 		assertPosted(res, false)
+	}
+}
+
+func TestResolvePluginUIRequestOwnershipAndRestrictedGuard(t *testing.T) {
+	ctx := context.Background()
+	dataDir := t.TempDir()
+	rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir})
+	t.Cleanup(func() { rt.Close(time.Second, nil, nil) })
+	app := &state.App{
+		RT:      rt,
+		DataDir: dataDir,
+		Sessions: []session.Summary{
+			{ID: "s-bots", Owner: "dev.example.bots", Restricted: true},
+			{ID: "s-ops", Owner: "plume.ops"},
+		},
+	}
+	app.AgentRuntime.Approvals = []*state.PendingApproval{
+		{Kind: statewf.RequestKindApproval, Req: agent.ApprovalRequest{ID: "req-bots", SessionID: "s-bots"}},
+		{Kind: statewf.RequestKindApproval, Req: agent.ApprovalRequest{ID: "req-ops", SessionID: "s-ops"}},
+	}
+	steward := NewSteward(StewardDeps{
+		App:             app,
+		DataDir:         dataDir,
+		ResolveApproval: func(string, agent.ApprovalDecision) {},
+	})
+
+	// 1. 即使同插件自身，也不得经外部 Bridge 裁决受限/外部归属会话审批。
+	if _, err := steward.ResolvePluginUIRequest(ctx, "dev.example.bots", "ext:dev.example.bots:main", "req-bots", "decline", nil); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("restricted session approval must reject bridge resolution, got %v", err)
+	}
+	// 2. 跨插件 surface 前缀伪造与空槽位后缀拒绝。
+	if _, err := steward.ResolvePluginUIRequest(ctx, "dev.evil", "ext:plume.ops:card", "req-ops", "decline", nil); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("mismatched surface prefix must be rejected, got %v", err)
+	}
+	if _, err := steward.ResolvePluginUIRequest(ctx, "plume.ops", "ext:plume.ops:", "req-ops", "decline", nil); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("empty surface slot suffix must be rejected, got %v", err)
+	}
+	// 3. 跨插件裁决 plume.ops 会话拒绝；plume.ops 自身表面允许 decline。
+	if _, err := steward.ResolvePluginUIRequest(ctx, "plume.other", "ext:plume.other:card", "req-ops", "decline", nil); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("cross-plugin approval resolution must be rejected, got %v", err)
+	}
+	if _, err := steward.ResolvePluginUIRequest(ctx, "plume.ops", "ext:plume.ops:card", "req-ops", "decline", nil); err != nil {
+		t.Fatalf("owning builtin plugin decline should succeed, got %v", err)
+	}
+}
+
+func TestResolvePluginUIRequestExternalOwnerAndProtectedGuard(t *testing.T) {
+	a := &state.App{
+		RT:    state.NewRuntime(state.RuntimeOptions{}),
+		Views: map[string]*state.SessionView{},
+	}
+	defer a.RT.Close(0, nil, nil)
+	a.RT.BindDispatch(func(fn func()) { fn() })
+	a.AgentRuntime.Workflow.EnsureInit()
+	a.ReplaceSessionList([]session.Summary{
+		{ID: "sess-ops", Owner: "com.example.ops"},
+		{ID: "sess-other", Owner: "com.acme.other"},
+	})
+	respCh := make(chan workflow.HumanResponse, 1)
+	a.AgentRuntime.Approvals = []*state.PendingApproval{
+		{
+			Kind:        statewf.RequestKindQuestion,
+			HumanRespCh: respCh,
+			Req: agent.ApprovalRequest{
+				ID:        "req-remote-run",
+				SessionID: "sess-ops",
+				ToolName:  "com.example.ops/remote_run",
+			},
+		},
+		{
+			Kind: statewf.RequestKindApproval,
+			Req: agent.ApprovalRequest{
+				ID:           "req-ops-esc",
+				SessionID:    "sess-ops",
+				MustAskHuman: true,
+			},
+		},
+		{
+			Kind: statewf.RequestKindQuestion,
+			Req: agent.ApprovalRequest{
+				ID:        "req-other",
+				SessionID: "sess-other",
+			},
+		},
+	}
+
+	var resolvedAny bool
+	st := NewSteward(StewardDeps{
+		App: a,
+		ResolveApproval: func(string, agent.ApprovalDecision) {
+			resolvedAny = true
+		},
+	})
+	ctx := context.Background()
+
+	// 1. 跨插件裁决必须被拒绝。
+	if _, err := st.ResolvePluginUIRequest(ctx, "com.evil.plug", "ext:com.evil.plug:card", "req-remote-run", "answer", json.RawMessage(`{"command":"whoami"}`)); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("expected cross-plugin rejection, got %v", err)
+	}
+	if _, err := st.ResolvePluginUIRequest(ctx, "com.example.ops", "ext:com.example.ops:card", "req-other", "decline", nil); !errors.Is(err, os.ErrPermission) {
+		t.Fatalf("expected cross-owner rejection, got %v", err)
+	}
+	// 2. 高敏 MustAskHuman 审批绝不允许经外部 request_card 放行。
+	if _, err := st.ResolvePluginUIRequest(ctx, "com.example.ops", "ext:com.example.ops:card", "req-ops-esc", "answer", nil); !errors.Is(err, os.ErrPermission) || resolvedAny {
+		t.Fatalf("expected MustAskHuman approval blocked, got err=%v resolvedAny=%v", err, resolvedAny)
+	}
+	// 3. 归属自身会话的自定义 human.request 可回传编辑后命令载荷。
+	if _, err := st.ResolvePluginUIRequest(ctx, "com.example.ops", "ext:com.example.ops:card", "req-remote-run", "answer", json.RawMessage(`{"command":"ls -la","timeoutSec":30}`)); err != nil {
+		t.Fatalf("expected owner resolve ok, got %v", err)
+	}
+	select {
+	case resp := <-respCh:
+		var reply struct {
+			Answer map[string]any `json:"answer"`
+		}
+		if err := json.Unmarshal(resp.Payload, &reply); err != nil {
+			t.Fatalf("unmarshal reply: %v", err)
+		}
+		if reply.Answer["command"] != "ls -la" {
+			t.Fatalf("unexpected edited command payload: %s", string(resp.Payload))
+		}
+	default:
+		t.Fatal("expected response delivered on HumanRespCh")
 	}
 }

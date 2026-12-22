@@ -557,7 +557,7 @@ func TestStartupMountSettingsSaveCleanAndErrorPropagation(t *testing.T) {
 	}
 }
 
-func TestWorktreeMustFixLifecycleRunningArchivedAndStructuredMergeSyncToasts(t *testing.T) {
+func TestWorktreeLifecycleRunningArchivedAndStructuredMergeSyncToasts(t *testing.T) {
 	fb := newFakeWorktreeBackend()
 	fb.statuses["s-live"] = pluginapi.WorktreeStatusResponse{
 		SessionID:         "s-live",

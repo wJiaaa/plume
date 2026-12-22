@@ -22,7 +22,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-func TestUI06NarrowRunningRowSingleLine28pxAndPriorityCollapse(t *testing.T) {
+func TestNarrowRunningRowSingleLine28pxAndPriorityCollapse(t *testing.T) {
 	now := time.Now()
 	reply := &state.ChatMessage{
 		Id: 1, Seq: 2, Mine: false, Done: false, ModelID: "claude-sonnet-4-5",

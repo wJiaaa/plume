@@ -102,7 +102,7 @@ func TestTurnChatWorkspacePreparePersistAndEmptyCleanup(t *testing.T) {
 	}
 }
 
-func TestU06ChatWorkspaceConditionalPersistAndWorktreeStaleReject(t *testing.T) {
+func TestChatWorkspaceConditionalPersistAndWorktreeStaleReject(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("chat_workspace_rejects_moved_existing_deleted_write_err_and_inspect_err", func(t *testing.T) {

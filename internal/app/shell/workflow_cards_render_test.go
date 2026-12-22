@@ -1,4 +1,4 @@
-// workflow_cards_render_test.go 真渲染验证 P4-06/P4-07 UI：待办浮卡、ask_user 问答卡、choices 选择卡、/plan 计划芯片、计划审批卡与右侧计划面板评论同步。
+// workflow_cards_render_test.go 真渲染验证工作流卡片 UI：待办浮卡、ask_user 问答卡、choices 选择卡、/plan 计划芯片、计划审批卡与右侧计划面板评论同步。
 package shell
 
 import (
@@ -17,7 +17,7 @@ import (
 	"plume/internal/core/session"
 )
 
-func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
+func TestTodoCardChoicesAndAskUserRender(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	sess, err := h.app.RT.Data.Store.Create(context.Background())
@@ -142,7 +142,7 @@ func TestPhase4TodoCardChoicesAndAskUserRender(t *testing.T) {
 	}
 }
 
-func TestPhase4PlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
+func TestPlanChipApprovalCardAndPanelCommentSync(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	sess, err := h.app.RT.Data.Store.Create(context.Background())

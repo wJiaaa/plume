@@ -396,9 +396,9 @@ func TestPreviewTweakBarDebounceAllControlsResetAndSend(t *testing.T) {
 	assertCleanReactive(t, tt)
 }
 
-func TestPreviewStage35AvailabilityAutoActivateReadOnlyAndPopoutFlush(t *testing.T) {
+func TestPreviewAvailabilityAutoActivateReadOnlyAndPopoutFlush(t *testing.T) {
 	mZH := locales.In("zh-Hans")
-	snapID := "snap-s35"
+	snapID := "snap-avail"
 	schema := &pluginapi.PreviewTweakSchema{
 		Groups: []pluginapi.PreviewTweakGroup{{
 			ID: "g1", Title: "参数",
@@ -408,7 +408,7 @@ func TestPreviewStage35AvailabilityAutoActivateReadOnlyAndPopoutFlush(t *testing
 		}},
 	}
 	art := pluginapi.PreviewArtifactView{
-		SnapshotID: snapID, SessionID: "sess-s35", Title: "Stage 3.5 Panel",
+		SnapshotID: snapID, SessionID: "sess-avail", Title: "Preview Panel",
 		Published: true, InPanel: true, Tweak: schema,
 	}
 
@@ -419,7 +419,7 @@ func TestPreviewStage35AvailabilityAutoActivateReadOnlyAndPopoutFlush(t *testing
 	tt1, _ := newThemedTester(520, 480, false, func() {
 		BuildPanel(pluginsurface.View{
 			PluginID: "plume.preview", SlotID: "preview-panel", SurfaceID: "p-unavail",
-			SessionID: "sess-s35", MountSeq: 1, Call: rpc1.call,
+			SessionID: "sess-avail", MountSeq: 1, Call: rpc1.call,
 		}, Deps{
 			BuildViewport:    func(resID string) { ui.Text("SHOULD_NOT_MOUNT_" + resID) },
 			WebViewAvailable: func() bool { return false },
@@ -442,7 +442,7 @@ func TestPreviewStage35AvailabilityAutoActivateReadOnlyAndPopoutFlush(t *testing
 		ui.Show(mountedSig.Get, func() {
 			BuildPanel(pluginsurface.View{
 				PluginID: "plume.preview", SlotID: "preview-panel", SurfaceID: "p-popout",
-				SessionID: "sess-s35", MountSeq: 2, Call: rpc2.call,
+				SessionID: "sess-avail", MountSeq: 2, Call: rpc2.call,
 			}, Deps{
 				BuildViewport:    func(resID string) { ui.Text("LIVE_" + resID) },
 				WebViewAvailable: func() bool { return true },
@@ -490,7 +490,7 @@ func TestPreviewStage35AvailabilityAutoActivateReadOnlyAndPopoutFlush(t *testing
 	tt3, _ := newThemedTester(520, 620, false, func() {
 		BuildPanel(pluginsurface.View{
 			PluginID: "plume.preview", SlotID: "preview-panel", SurfaceID: "p-popout-2",
-			SessionID: "sess-s35", MountSeq: 3, Popout: true, Call: rpc3.call,
+			SessionID: "sess-avail", MountSeq: 3, Popout: true, Call: rpc3.call,
 		}, Deps{
 			BuildViewport:    func(resID string) { ui.Text("LIVE_" + resID) },
 			WebViewAvailable: func() bool { return true },

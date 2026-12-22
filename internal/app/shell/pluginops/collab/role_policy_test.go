@@ -509,3 +509,106 @@ func TestModelHarnessIDAndAttachedSessionToolFilter(t *testing.T) {
 		t.Fatalf("unexpected hook name: %q", RolePolicyHookName)
 	}
 }
+
+func TestRolePolicyStoreStrictEmptyAndRestrictedFailClosed(t *testing.T) {
+	ctx := context.Background()
+	st := newCollabTestStore(t)
+
+	restricted, err := st.CreateWithOptions(ctx, session.CreateOptions{
+		Owner: "dev.example.bots", Restricted: true, IsolatedContext: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	normal, err := st.CreateWithOptions(ctx, session.CreateOptions{Title: "normal"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	roles := NewRolePolicyStore()
+	filter := roles.WrapToolFilter(nil, st)
+	hook := roles.AgentHook(st)
+	readTool := stubRoleTool{name: "read", readOnly: true}
+	writeTool := stubRoleTool{name: "write", readOnly: false}
+
+	// 1. 策略缺失时受限会话必须 fail-closed（拒全部工具且强制只读），普通会话不受影响。
+	if filter(restricted.ID, readTool) || !hook.SessionReadOnly(restricted.ID) {
+		t.Fatal("restricted session without policy must deny all tools and stay read-only")
+	}
+	if !filter(normal.ID, readTool) || hook.SessionReadOnly(normal.ID) {
+		t.Fatal("normal session without policy must keep default behavior")
+	}
+
+	// 2. StrictAllowlist=true 且空切片拒绝全部工具（包括 read）。
+	if err := roles.Apply(ctx, subsessions.RoleToolPolicy{
+		SessionID: restricted.ID, ReadOnly: true, StrictAllowlist: true, ToolAllowlist: []string{},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if filter(restricted.ID, readTool) || filter(restricted.ID, writeTool) {
+		t.Fatal("strict empty allowlist must reject all tools including read-only")
+	}
+
+	// 3. 显式白名单放行 read 但仍阻断 write；ClearAll 后再次 fail-closed。
+	_ = roles.Apply(ctx, subsessions.RoleToolPolicy{
+		SessionID: restricted.ID, ReadOnly: true, StrictAllowlist: true, ToolAllowlist: []string{"read", "write"},
+	})
+	if !filter(restricted.ID, readTool) || filter(restricted.ID, writeTool) {
+		t.Fatal("read-only allowlist should permit read and deny write")
+	}
+	roles.ClearAll()
+	if filter(restricted.ID, readTool) || !hook.SessionReadOnly(restricted.ID) {
+		t.Fatal("ClearAll must return restricted session to fail-closed")
+	}
+}
+
+func TestDynamicSessionScopeAndAssistantDenyPolicy(t *testing.T) {
+	store := newCollabTestStore(t)
+	ctx := context.Background()
+
+	pluginSess, err := store.CreateWithOptions(ctx, session.CreateOptions{Owner: "com.example.ops", Title: "Remote Ops"})
+	if err != nil {
+		t.Fatalf("create plugin session: %v", err)
+	}
+	otherSess, err := store.CreateWithOptions(ctx, session.CreateOptions{Owner: "com.acme.other", Title: "Other Ops"})
+	if err != nil {
+		t.Fatalf("create other session: %v", err)
+	}
+	mainSess, err := store.CreateWithOptions(ctx, session.CreateOptions{Title: "Main Chat"})
+	if err != nil {
+		t.Fatalf("create main session: %v", err)
+	}
+
+	rps := NewRolePolicyStore()
+	rps.SetAssistantPolicies(map[string][]string{
+		"com.example.ops": {"bash", "powershell", "monitor", "bash_output"},
+	})
+	filter := rps.WrapToolFilter(nil, store)
+
+	remoteRun := stubRoleTool{name: "com.example.ops/remote_run", pluginID: "com.example.ops", sessionScope: "plugin_owned"}
+	bashTool := stubRoleTool{name: "bash", pluginID: "plume.tools", builtin: true}
+	readTool := stubRoleTool{name: "read_file", pluginID: "plume.tools", builtin: true}
+
+	// 1. plugin_owned 工具仅在 Owner 匹配的专属会话内可见，其余会话及查库缺失时 fail-closed 拒绝。
+	if !filter(pluginSess.ID, remoteRun) {
+		t.Fatal("expected plugin_owned tool visible in matching owner session")
+	}
+	if filter(otherSess.ID, remoteRun) || filter(mainSess.ID, remoteRun) || filter("missing-sid", remoteRun) || filter("", remoteRun) {
+		t.Fatal("expected plugin_owned tool hidden in non-matching or missing session")
+	}
+	nilStoreFilter := rps.WrapToolFilter(nil, nil)
+	if nilStoreFilter(pluginSess.ID, remoteRun) {
+		t.Fatal("expected plugin_owned tool denied when session store is nil (fail-closed)")
+	}
+
+	// 2. assistantPolicy.denyBuiltinTools 仅对目标插件专属会话收紧内置工具，不影响主会话与其它插件。
+	if filter(pluginSess.ID, bashTool) {
+		t.Fatal("expected bash denied in com.example.ops session via assistantPolicy")
+	}
+	if !filter(pluginSess.ID, readTool) {
+		t.Fatal("expected non-denied builtin tool read_file allowed in com.example.ops session")
+	}
+	if !filter(mainSess.ID, bashTool) || !filter(otherSess.ID, bashTool) {
+		t.Fatal("expected bash allowed in main and unrelated plugin sessions")
+	}
+}

@@ -260,7 +260,7 @@ func TestRunPluginEngineTurnBindsAndUnbindsMCPBridge(t *testing.T) {
 	}
 }
 
-func TestEngineContextReviewRegressions(t *testing.T) {
+func TestEngineContextHooksReadOnlyApprovalAndBriefing(t *testing.T) {
 	reg := agent.NewRegistry()
 	var beforeApproveCalled bool
 	reg.RegisterHook(agent.Hook{

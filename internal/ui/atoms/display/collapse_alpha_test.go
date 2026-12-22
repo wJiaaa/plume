@@ -97,3 +97,35 @@ func TestCollapseExpandTailBottomFadeTapersWithoutLatePop(t *testing.T) {
 	tt.Advance(120 * time.Millisecond)
 	assertCleanReactive(t, tt)
 }
+
+func TestCollapseInitialAndToggleHeightReaderZeroRace(t *testing.T) {
+	open := ui.NewSignal(false)
+	var hReader ui.Reader[float32]
+
+	tt := ui.NewTester(func() {
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			hReader = CollapseDynamic("toggle-collapse", open, func() bool { return true }, func() {
+				ui.Box().Key("toggle-collapse-inner").Style(s.Width(s.Fill), s.Height(64))
+			})
+		})
+	}, 320, 200)
+	defer tt.Close()
+	tt.Frame()
+
+	if h := ui.Untrack(hReader.Get); h != 0 {
+		t.Fatalf("closed Collapse height should be 0, got %v", h)
+	}
+	open.Set(true)
+	tt.Advance(20 * time.Millisecond)
+	tt.Frame()
+	if h := ui.Untrack(hReader.Get); h < 60 {
+		t.Fatalf("opened Collapse height reader should report >= 60, got %v", h)
+	}
+	open.Set(false)
+	tt.Advance(20 * time.Millisecond)
+	tt.Frame()
+	if h := ui.Untrack(hReader.Get); h != 0 {
+		t.Fatalf("re-closed Collapse height reader should reset to 0 on cleanup, got %v", h)
+	}
+	assertCleanReactive(t, tt)
+}

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# 基于 Go AST 检查 Plume 全仓手写生产 Go 文件的代码可读性与反恶意压行红线（5 条精确规则，零豁免）：
+# 基于 Go AST 检查 Plume 全仓代码可读性、反恶意压行与测试命名红线（6 条精确规则，零豁免）：
 #   R1 超长压缩逻辑代码行：剥离注释并折算 >32 字符字符串字面量为 16 字符后，有效逻辑行宽 >= 180 字符；
 #   R2 无关多变量并排单行赋值：单行 AssignStmt 且 len(Lhs)>=3 && len(Rhs)>=3，满足 (len(Rhs)>=4 && eff>=90) 或 (len(Rhs)==3 && eff>=120)；
 #   R3 单行复杂/超长内联 func 闭包：单行 FuncLit 含 >=2 条语句，或所在行 eff>=180，或所在行 eff>=150 且（同行 >=2 闭包 或 闭包宽 >=90）；
 #   R4 同行显式分号强拼多条语句：BlockStmt/CaseClause/CommClause 相邻语句同行（单行 FuncLit 自身函数体归口 R3 避免双计）；
-#   R5 无语义机械碎拆文件名：剥离合法构建/架构后缀后拦截 *_part[0-9]*.go、*_extra.go、*_more.go（豁免 UI 交互 *_show/load/nav/view/see/read_more.go）、*_[0-9]+.go。
+#   R5 生产文件无语义机械碎拆文件名：剥离合法构建/架构后缀后拦截 *_part[0-9]*.go、*_extra.go、*_more.go（豁免 UI 交互 *_show/load/nav/view/see/read_more.go）、*_[0-9]+.go；
+#   R6 测试文件与测试函数命名规范：全仓 *_test.go 拦截机械碎拆、过程/计划/阶段/工单序号、regression/mustfix/polish/closure/hardening/acceptance、无 //go:build e2e 的 *_e2e_test.go，以及 Test*/Benchmark* 过程编号。
 #
 # 环境变量：
 #   PLUME_CHECK_ROOT  指定待检查仓库根目录（默认 git 顶层，支持临时夹具隔离自测）
@@ -22,8 +23,8 @@ usage() {
 用法: scripts/ci/check-code-readability.sh [选项]
 
 选项:
-  (无参数)              对仓库（或 PLUME_CHECK_ROOT）执行 R1–R5 全仓零豁免 Go AST 可读性校验
-  --self-test           运行全部 R1–R5 正反例自测
+  (无参数)              对仓库（或 PLUME_CHECK_ROOT）执行 R1–R6 全仓零豁免 Go AST 可读性与测试命名校验
+  --self-test           运行全部 R1–R6 正反例自测
   --report              只读输出完整违规明细、垂直域分布与 Top 25 重灾文件（退出 0）
   --summary-only        仅配合 --report 使用，跳过逐行明细只输出分域统计与 Top 文件
   -h, --help            显示本帮助信息

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""独立单责正反例夹具自测矩阵：验证 scripts/ci/check-code-readability.sh 的 R1–R5 AST 规则、
+"""独立单责正反例夹具自测矩阵：验证 scripts/ci/check-code-readability.sh 的 R1–R6 AST 规则、
 零豁免严格检查、CLI 校验与共享构建器安全缓存/并发冷启动精确生效且零误报。"""
 
 from __future__ import annotations
@@ -157,17 +157,41 @@ func GoodExamples(p Palette) string {{
     ]:
         write_file(root, rel, f"package {pkg}\n")
 
-    # 合法跳过的测试文件、testdata、vendor、机器生成文件（故意放压行与坏命名验证不会被误扫）
+    # 合法测试文件（R1–R4 仍跳过 *_test.go，同时验证合法测试命名、带 //go:build e2e 的 *_e2e_test.go、HTTP2/1000 等合法函数名不被 R6 误报）
     write_file(
         root,
-        "internal/clean/bad_part2_test.go",
+        "internal/clean/clean_behavior_test.go",
         """package clean
 
-func helperTest() {
+import "testing"
+
+func TestCleanHTTP2Status200And1000Items(t *testing.T) {
 	a := 1; b := 2; c := 3
 	x1, x2, x3, x4 := veryLongCallNameOne(1), veryLongCallNameTwo(2), veryLongCallNameThree(3), veryLongCallNameFour(4)
 	_ = a + b + c + x1 + x2 + x3 + x4
 }
+""",
+    )
+    write_file(
+        root,
+        "internal/clean/p2p_sync_darwin_test.go",
+        """package clean
+
+import "testing"
+
+func TestP2PSyncRoundTrip(t *testing.T) {}
+""",
+    )
+    write_file(
+        root,
+        "internal/clean/window_e2e_test.go",
+        """//go:build e2e
+
+package clean
+
+import "testing"
+
+func TestWindowRealE2E(t *testing.T) {}
 """,
     )
     write_file(
@@ -570,6 +594,78 @@ func badR4Case(v int) int {
             "package bad\n",
             "[R5]",
             "internal/bad/chat_2.go:1",
+            [],
+        ),
+        (
+            "R6a-test-part2-name",
+            "internal/bad/handler_part2_test.go",
+            "package bad\n",
+            "[R6]",
+            "internal/bad/handler_part2_test.go:1",
+            [],
+        ),
+        (
+            "R6b-test-plan-phase-id",
+            "internal/bad/plan08_ui_acceptance_test.go",
+            "package bad\n",
+            "[R6]",
+            "internal/bad/plan08_ui_acceptance_test.go:1",
+            [],
+        ),
+        (
+            "R6c-test-regression-suffix",
+            "internal/bad/scroll_regression_test.go",
+            "package bad\n",
+            "[R6]",
+            "internal/bad/scroll_regression_test.go:1",
+            [],
+        ),
+        (
+            "R6d-test-must-fix-seq",
+            "internal/bad/sidechat_must_fix_test.go",
+            "package bad\n",
+            "[R6]",
+            "internal/bad/sidechat_must_fix_test.go:1",
+            [],
+        ),
+        (
+            "R6e-test-untagged-e2e",
+            "internal/bad/chat_flow_e2e_test.go",
+            "package bad\n",
+            "[R6]",
+            "internal/bad/chat_flow_e2e_test.go:1",
+            [],
+        ),
+        (
+            "R6f-test-func-plan-id",
+            "internal/bad/clean_topic_test.go",
+            "package bad\n\nimport \"testing\"\n\nfunc TestPlan09WorktreeScroll(t *testing.T) {}\n",
+            "[R6]",
+            "internal/bad/clean_topic_test.go:5",
+            [],
+        ),
+        (
+            "R6g-test-func-lead-code",
+            "internal/bad/clean_topic_code_test.go",
+            "package bad\n\nimport \"testing\"\n\nfunc TestT3SpecBoundary(t *testing.T) {}\n",
+            "[R6]",
+            "internal/bad/clean_topic_code_test.go:5",
+            [],
+        ),
+        (
+            "R6h-test-func-zero-issue",
+            "internal/bad/clean_topic_issue_test.go",
+            "package bad\n\nimport \"testing\"\n\nfunc TestPostStream013Scroll(t *testing.T) {}\n",
+            "[R6]",
+            "internal/bad/clean_topic_issue_test.go:5",
+            [],
+        ),
+        (
+            "R6i-test-func-ui-ticket-code",
+            "internal/bad/clean_topic_ui_test.go",
+            "package bad\n\nimport \"testing\"\n\nfunc TestUI08AvatarCollision(t *testing.T) {}\n",
+            "[R6]",
+            "internal/bad/clean_topic_ui_test.go:5",
             [],
         ),
     ]

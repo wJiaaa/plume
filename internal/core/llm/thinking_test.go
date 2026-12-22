@@ -1,7 +1,10 @@
 // thinking_test.go 验证思考档位双向匹配语义：不支持思考时返回空串、"off" 等价匹配且绝不向右升级。
 package llm
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestEffectiveThinkingUnsupportedReturnsEmpty(t *testing.T) {
 	opts := DefaultThinkingOptions()
@@ -68,5 +71,32 @@ func TestResolveThinkingOptionOffAliasesNeverUpgradeToLow(t *testing.T) {
 				t.Fatalf("EffectiveThinking(%q, true) = %q, want %q", tc.level, eff, tc.want)
 			}
 		})
+	}
+}
+
+func TestThinkingOptionsCompatibilityAndNearestFallback(t *testing.T) {
+	legacy := json.RawMessage(`["off","low","medium","custom"]`)
+	options := DecodeThinkingOptions(legacy)
+	if len(options) != 4 || options[3].ID != ThinkingEffort("custom") {
+		t.Fatalf("legacy thinking options = %+v", options)
+	}
+	if got := EffectiveThinking(ThinkingHigh, true, options); got != ThinkingMedium {
+		t.Fatalf("missing high should fall back to medium, got %q", got)
+	}
+	if got := EffectiveThinking(ThinkingMedium, false, options); got != "" {
+		t.Fatalf("unsupported model should omit thinking effort, got %q", got)
+	}
+	levels := ThinkingOptionsWithLevels(nil, []ThinkingEffort{ThinkingLow, ThinkingHigh})
+	if len(levels) != 2 || !levels[1].IsDefault {
+		t.Fatalf("default should choose the deeper nearest level: %+v", levels)
+	}
+}
+
+func TestThinkingBudgets(t *testing.T) {
+	cases := map[ThinkingEffort]int{ThinkingMinimal: 1024, ThinkingLow: 4096, ThinkingMedium: 12288, ThinkingHigh: 24576, ThinkingXHigh: 32768, ThinkingMax: 65536, ThinkingUltra: 131072}
+	for level, want := range cases {
+		if got := ThinkingBudget(level); got != want {
+			t.Errorf("ThinkingBudget(%q) = %d, want %d", level, got, want)
+		}
 	}
 }

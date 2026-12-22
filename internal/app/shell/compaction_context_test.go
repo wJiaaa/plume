@@ -1,4 +1,4 @@
-// compaction_context_test.go 端到端验证 P3-05：/compact 校验与手动压缩、CompactionRow/ModelSwitchRow 分隔线与多色上下文重估。
+// compaction_context_test.go 验证 /compact 校验与手动压缩、CompactionRow/ModelSwitchRow 分隔线与多色上下文重估。
 package shell
 
 import (
@@ -34,7 +34,7 @@ func (compactStubModel) StreamWithOptions(_ context.Context, _ []llm.Message, _ 
 	}, nil
 }
 
-func TestPhase3DCompactSlashGuardsExecutionDividersAndMultiColorContext(t *testing.T) {
+func TestCompactSlashGuardsExecutionDividersAndMultiColorContext(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return compactStubModel{} }
@@ -125,7 +125,7 @@ func TestPhase3DCompactSlashGuardsExecutionDividersAndMultiColorContext(t *testi
 	}
 }
 
-func TestPhase3DContextUsageMeasuredVsCompactedAndPopoutCompact(t *testing.T) {
+func TestContextUsageMeasuredVsCompactedAndPopoutCompact(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return compactStubModel{} }

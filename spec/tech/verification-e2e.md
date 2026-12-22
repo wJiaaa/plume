@@ -22,7 +22,10 @@ Plume 的全部校验脚本均采用进程隔离临时目录（`mktemp -d`）、
 - **缺陷修复必带先红后绿回归测试**：
   - 补充在旧代码上稳定失败、在新代码上稳定通过的最小回归测试。
   - 并发修复对**受影响子包**跑通 `GOWORK=off go test -trimpath=false -race -count=3 ./<pkg>`，不必动辄全仓 `make race`。
-  - 涉及像素外观、重叠、浮层或暗黑渲染的 UI 缺陷，必须补充真渲染回归测试（如 `internal/app/shell/regression_ui_smoke_test.go`）。
+  - 涉及像素外观、重叠、浮层或暗黑渲染的 UI 缺陷，必须补充真渲染回归测试（如 `internal/app/shell/ui_smoke_test.go`）。
+- **测试文件与测试函数命名零豁免（R6）**：
+  - 按被测对象与长期业务职责命名（优先 `<prod_stem>_test.go` 或 `<subject>_<aspect>_test.go`），修 Bug 优先追加到对应领域测试文件，严禁为单次修复或计划另起带过程编号的碎片文件。
+  - 由 `scripts/ci/check-code-readability.sh`（R6）全仓零豁免拦截：`*_test.go` 文件名禁止含机械碎拆后缀、计划/任务/阶段/波次/PR/纯序号标识及 `regression`/`mustfix`/`must_fix`/`polish`/`closure`/`hardening`/`acceptance` 等过程词；无 `//go:build e2e` 的无头测试禁止命名为 `*_e2e_test.go`；`Test*`/`Benchmark*` 函数名禁止携带过程与工单编号。
 
 ### 3. 零干扰后台 E2E 交互验证（按需触发，默认不跑）
 
@@ -78,5 +81,5 @@ make install-hooks
 
 - `Makefile`、`scripts/ci/check-fast.sh`、`scripts/ci/check.sh`、`scripts/ci/race-changed.sh`、`scripts/ci/lib/run_with_slot.py`
 - `scripts/ci/check-merge-parity.sh`、`scripts/ci/lib/check_merge_parity.py`
-- `scripts/e2e/bg_driver.py`、`internal/app/shell/regression_ui_smoke_test.go`
+- `scripts/e2e/bg_driver.py`、`internal/app/shell/ui_smoke_test.go`
 - 相关 rule：[`../loop.md`](../loop.md)、[`../safety.md`](../safety.md)、[`mygo-runtime.md`](./mygo-runtime.md)

@@ -32,7 +32,7 @@ func TestSignatureTrailingJunkAndPrefixBoundary(t *testing.T) {
 	}
 }
 
-func TestL115_IsPolicyTrustingManifestRejectsKnownInsecureTestKeys(t *testing.T) {
+func TestIsPolicyTrustingManifestRejectsKnownInsecureTestKeys(t *testing.T) {
 	_ = os.Setenv(DevAllowUnsignedEnv, "0")
 	for idx, badPub := range knownForbiddenTestPubKeys {
 		policy := TrustPolicy{

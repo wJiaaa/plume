@@ -1,4 +1,4 @@
-// collab_child_panes_test.go 验证 U09/M043 中 CollabVerifyChildOwnership 在写入前校验父会话与插件 Owner 归属，
+// collab_child_panes_test.go 验证 CollabVerifyChildOwnership 在写入前校验父会话与插件 Owner 归属，
 // 确保错父、错 Owner、已释放视图与仅存账本场景零越界修改，合法首帧回查按单一集合入口补齐摘要与视图。
 package turnhost
 
@@ -14,7 +14,7 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-func TestCollabVerifyChildOwnershipU09(t *testing.T) {
+func TestCollabVerifyChildOwnership(t *testing.T) {
 	ctx := context.Background()
 	store, err := session.Open(ctx, filepath.Join(t.TempDir(), "sessions.db"))
 	if err != nil {

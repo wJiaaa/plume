@@ -346,7 +346,7 @@ func TestResolveTurnModelStrictNoFallbackAndOpenSession(t *testing.T) {
 	host.Close()
 }
 
-func TestCollabSubsessionLifecycleCompensationAndWakeU09(t *testing.T) {
+func TestCollabSubsessionLifecycleCompensationAndWake(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("on_session_created_dedupes_and_deleted_protects_running_view", func(t *testing.T) {

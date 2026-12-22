@@ -1,5 +1,5 @@
-// chat_workspace_integrity_test.go 覆盖 M029（SetChatWorkspaceIfEmpty 条件更新与并发移项目竞态）及
-// U12（单临时库父子/独立会话、共享媒体、草稿块、账本、外键检查、归档/删树与删除失败对账重试）。
+// chat_workspace_integrity_test.go 覆盖 SetChatWorkspaceIfEmpty 条件更新与并发移项目竞态，及
+// 单临时库父子/独立会话、共享媒体、草稿块、账本、外键检查、归档/删树与删除失败对账重试。
 package session
 
 import (
@@ -143,7 +143,7 @@ func TestSetChatWorkspaceIfEmptyAndConcurrentMoveRace(t *testing.T) {
 	}
 }
 
-func TestU12SQLiteIntegrityArchiveDeleteFailureAndRetry(t *testing.T) {
+func TestSQLiteIntegrityArchiveDeleteFailureAndRetry(t *testing.T) {
 	ctx := context.Background()
 	store, err := Open(ctx, filepath.Join(t.TempDir(), "u12-integrity.db"))
 	if err != nil {

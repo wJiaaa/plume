@@ -12,7 +12,7 @@ import (
 	"plume/internal/core/workspace/filechanges"
 )
 
-func TestUI17StartPaneDeduplicatesScratchVirtualAndPhysicalPaths(t *testing.T) {
+func TestStartPaneDeduplicatesScratchVirtualAndPhysicalPaths(t *testing.T) {
 	dataDir := filepath.Join(t.TempDir(), "plume-data")
 	sid := "sess-ui17-dedup"
 	physCh1 := filepath.Join(dataDir, "scratch", sid, "paper", "ch01.md")

@@ -428,7 +428,7 @@ func TestPlanHandoffRefusesSilentFallbackWhenExternalEngineUninstalled(t *testin
 	}
 }
 
-func TestPlanHandoffU08CompensationModelSyncAndViewGeneration(t *testing.T) {
+func TestPlanHandoffCompensationModelSyncAndViewGeneration(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("missing_model_keeps_source_untouched_and_cleans_orphan", func(t *testing.T) {

@@ -49,7 +49,7 @@ func TestPanelMaximizeKeepsShellAndHeader(t *testing.T) {
 		})
 	}, 1280, 760)
 	defer tester.Close()
-	defer assertP6ReactiveClean(t, tester)
+	defer assertNoReactiveIssues(t, tester)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 	tester.Frame()
@@ -119,7 +119,7 @@ func TestPanelMaximizeSmoothlyReflowsMarkdownWithoutRebuild(t *testing.T) {
 		})
 	}, 1280, 760)
 	defer tester.Close()
-	defer assertP6ReactiveClean(t, tester)
+	defer assertNoReactiveIssues(t, tester)
 	tester.SetLocale("zh-Hans")
 
 	var initial ui.Rect
@@ -218,7 +218,7 @@ func TestPanelMaximizeFreezesLargeSoftWrapCodeEditorOnly(t *testing.T) {
 		})
 	}, 1280, 760)
 	defer tester.Close()
-	defer assertP6ReactiveClean(t, tester)
+	defer assertNoReactiveIssues(t, tester)
 	tester.SetLocale("zh-Hans")
 
 	drainPerfUIQueueUntil(t, uiQueue, tester, "等待两万行代码预览加载", func() bool {
@@ -332,7 +332,7 @@ func TestPanelMaximizeAndRestoreKeepsStartPaneCentered(t *testing.T) {
 		})
 	}, winW, 760)
 	defer tester.Close()
-	defer assertP6ReactiveClean(t, tester)
+	defer assertNoReactiveIssues(t, tester)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 	tester.Frame()

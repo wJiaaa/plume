@@ -126,7 +126,7 @@ func TestRefreshWorkspaceAfterDiskChangeForwardsPopoutSyncCallback(t *testing.T)
 	}
 }
 
-func TestPersistSessionChatWorkspaceOnTouchM033(t *testing.T) {
+func TestPersistSessionChatWorkspaceOnTouch(t *testing.T) {
 	ctx := context.Background()
 	dataDir := t.TempDir()
 	store, err := session.Open(ctx, filepath.Join(dataDir, "sessions.db"))

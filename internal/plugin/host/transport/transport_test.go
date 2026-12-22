@@ -114,8 +114,8 @@ func assertCode(t *testing.T, err error, want pluginapi.Code) *pluginapi.Error {
 	return perr
 }
 
-// P0-3：验证宿主侧 writer 单 FIFO 顺序与并发 v2 请求线上序号严格递增。
-func TestP0_3_HostWriterAndTransportStrictlyMonotoneFIFO(t *testing.T) {
+// 验证宿主侧 writer 单 FIFO 顺序与并发 v2 请求线上序号严格递增。
+func TestHostWriterAndTransportStrictlyMonotoneFIFO(t *testing.T) {
 	bw := &blockingHostWriteCloser{
 		unblock: make(chan struct{}),
 		writes:  make(chan []byte, 16),

@@ -1,13 +1,15 @@
 // code_readability_ast.go.tmpl 是 Plume 全仓基于 Go AST 的代码可读性与反恶意压行门禁工具源码。
 // 由 scripts/ci/check-code-readability.sh 经 scripts/ci/lib/run_ast_checker.sh 编译执行。
 //
-// 5 条零误报精确规则（仅扫描手写生产 .go 文件，自动跳过 *_test.go、testdata/、vendor/、.git/、build/ 与标准生成文件）：
+// 6 条零误报精确规则（R1–R5 扫描手写生产 .go 文件；R6 扫描全仓 *_test.go 文件名与 Test*/Benchmark* 声明，
+// 自动跳过 testdata/、vendor/、.git/、build/ 与标准生成文件）：
 //
 //	R1 超长压缩逻辑代码行：剔除注释并把 >32 字符的字符串字面量折算为 16 字符后，有效逻辑宽度 >= 180 字符；
 //	R2 无关多变量并排单行赋值：单行 AssignStmt 且 len(Lhs)>=3 && len(Rhs)>=3，满足 (len(Rhs)>=4 && eff>=90) 或 (len(Rhs)==3 && eff>=120)；
 //	R3 单行复杂/超长内联闭包：单行 FuncLit 含 >=2 条语句，或所在行 eff>=180，或所在行 eff>=150 且（同行 >=2 个单行闭包 或 闭包自身有效长度 >=90）；
 //	R4 同行显式分号强拼多条语句：BlockStmt/CaseClause/CommClause 中相邻语句起止同行（单行 FuncLit 自身函数体已归口 R3 避免双计）；
-//	R5 无语义机械碎拆文件名：剥离合法构建平台/架构后缀后，拦截 *_part[0-9]*.go、*_extra.go、*_more.go（豁免 UI 交互 *_show/load/nav/view/see/read_more.go）、*_[0-9]+.go。
+//	R5 生产文件无语义机械碎拆命名：剥离合法构建平台/架构后缀后，拦截 *_part[0-9]*.go、*_extra.go、*_more.go（豁免 UI 交互 *_show/load/nav/view/see/read_more.go）、*_[0-9]+.go；
+//	R6 测试文件与测试函数命名规范：拦截 *_test.go 中的机械碎拆/过程计划阶段序号/临时回归动作词（plan*/task*/phase*/stage*/wave*/round*/pr*/p*/t*/u*/q*/sd*/0xx/regression/mustfix/polish/closure/hardening/acceptance 等）、无 //go:build e2e 的 *_e2e_test.go，以及 Test*/Benchmark* 函数名中的过程与工单编号。
 package main
 
 import (
@@ -35,6 +37,7 @@ const (
 	ruleR3 = "R3"
 	ruleR4 = "R4"
 	ruleR5 = "R5"
+	ruleR6 = "R6"
 
 	r1EffLimit          = 180
 	r2FourVarEffLimit   = 90
@@ -57,11 +60,19 @@ var skipDirs = map[string]bool{
 }
 
 var (
-	reGenerated         = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
-	rePlatformSuffix    = regexp.MustCompile(`_(darwin|linux|windows|unix|other|stub|e2e|cgo|nocgo|amd64|arm64|386|arm|wasm|ppc64|ppc64le|riscv64|s390x|loong64|mips|mips64|mipsle|mips64le)$`)
-	reBadPartSuffix     = regexp.MustCompile(`_part(_?[0-9]+)?$`)
-	reBadNumericSuffix  = regexp.MustCompile(`_[0-9]+$`)
-	reAllowedMorePhrase = regexp.MustCompile(`_(show|load|nav|view|see|read)_more$`)
+	reGenerated            = regexp.MustCompile(`^// Code generated .* DO NOT EDIT\.$`)
+	rePlatformSuffix       = regexp.MustCompile(`_(darwin|linux|windows|unix|other|stub|e2e|cgo|nocgo|amd64|arm64|386|arm|wasm|ppc64|ppc64le|riscv64|s390x|loong64|mips|mips64|mipsle|mips64le)$`)
+	reTestPlatformSuffix   = regexp.MustCompile(`_(darwin|linux|windows|unix|other|stub|cgo|nocgo|amd64|arm64|386|arm|wasm|ppc64|ppc64le|riscv64|s390x|loong64|mips|mips64|mipsle|mips64le)$`)
+	reBadPartSuffix        = regexp.MustCompile(`_part(_?[0-9]+)?$`)
+	reBadNumericSuffix     = regexp.MustCompile(`_[0-9]+$`)
+	reAllowedMorePhrase    = regexp.MustCompile(`_(show|load|nav|view|see|read)_more$`)
+	reBadTestToken         = regexp.MustCompile(`^(plan[0-9]+[a-z]*|task[0-9]+[a-z]*|phase[0-9]+[a-z]*|stage[0-9]+[a-z]*|step[0-9]+[a-z]*|wave[0-9]+[a-z]*|round[0-9]+[a-z]*|pr[0-9]+|issue[0-9]+|bug[0-9]+|fix[0-9]+|ticket[0-9]+|sprint[0-9]+|iter[0-9]+|batch[0-9]+|p[0-9]+[a-z]?|t0?[0-9]+[a-z]?|u0?[0-9]+[a-z]?|q[0-9]+|sd[0-9]+|0[0-9]{2,3}|regression|mustfix|hotfix|repro|polish|closure|hardening|acceptance)$`)
+	reBadTestSeq           = regexp.MustCompile(`(^|_)(must_fix|wave_[a-z])(_|$)`)
+	reBuildTagE2E          = regexp.MustCompile(`^//go:build\b.*\be2e\b`)
+	reBadTestFuncGeneral   = regexp.MustCompile(`(Plan[0-9]+|Task[0-9]+|Phase[0-9]+[A-Za-z]?|Stage[0-9]+|Wave[0-9]+[A-Za-z]?|Round[0-9]+|Issue0[0-9]+|Requirement0[0-9]+|MustFix|Hotfix)`)
+	reBadTestFuncLeadCode  = regexp.MustCompile(`^(Test|Benchmark)(T0?[1-9]|U0[1-9]|P[0-8]|UI[0-9]{2}|L1[0-9]{2}|A0[0-9]{2}|D0[0-9]{2}|M0[0-9]{2})([A-Z]|_)`)
+	reBadTestFuncMidCode   = regexp.MustCompile(`(^|[^0-9A-Z])(P[2-8]|U0[1-9])([A-Z_]|$)`)
+	reBadTestFuncZeroIssue = regexp.MustCompile(`(^|[^0-9])0[0-9]{2}([A-Z_]|$)`)
 )
 
 type violation struct {
@@ -73,11 +84,11 @@ type violation struct {
 }
 
 type ruleCounts struct {
-	r1, r2, r3, r4, r5 int
+	r1, r2, r3, r4, r5, r6 int
 }
 
 func (c ruleCounts) total() int {
-	return c.r1 + c.r2 + c.r3 + c.r4 + c.r5
+	return c.r1 + c.r2 + c.r3 + c.r4 + c.r5 + c.r6
 }
 
 func (c *ruleCounts) add(rule string) {
@@ -92,6 +103,8 @@ func (c *ruleCounts) add(rule string) {
 		c.r4++
 	case ruleR5:
 		c.r5++
+	case ruleR6:
+		c.r6++
 	}
 }
 
@@ -283,6 +296,156 @@ func checkBadFilename(rel string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+func hasBuildTagE2E(src []byte) bool {
+	for _, line := range bytes.Split(src, []byte("\n")) {
+		trimmed := bytes.TrimSpace(line)
+		if bytes.HasPrefix(trimmed, []byte("package ")) {
+			return false
+		}
+		if reBuildTagE2E.Match(trimmed) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkBadTestFilename 实现 R6a：校验 *_test.go 文件名是否包含过程/计划/阶段/工单序号、临时回归词或无 build tag 的 e2e。
+func checkBadTestFilename(rel string, src []byte) (string, bool) {
+	base := filepath.Base(rel)
+	if !strings.HasSuffix(base, "_test.go") {
+		return "", false
+	}
+	stem := strings.TrimSuffix(base, "_test.go")
+	for {
+		next := reTestPlatformSuffix.ReplaceAllString(stem, "")
+		if next == stem || next == "" {
+			break
+		}
+		stem = next
+	}
+	lowerStem := strings.ToLower(stem)
+	switch {
+	case reBadPartSuffix.MatchString(lowerStem):
+		return "测试文件禁止无语义分片后缀 (*_part*_test.go)，请按被测业务模块语义命名", true
+	case strings.HasSuffix(lowerStem, "_extra"):
+		return "测试文件禁止无语义后缀 (*_extra_test.go)，请按被测业务模块语义命名或归并到对应主题测试", true
+	case strings.HasSuffix(lowerStem, "_more") && !reAllowedMorePhrase.MatchString(lowerStem):
+		return "测试文件禁止无语义后缀 (*_more_test.go)，请按被测业务模块语义命名或归并到对应主题测试", true
+	case reBadNumericSuffix.MatchString(lowerStem):
+		return "测试文件禁止纯数字序号后缀 (*_[0-9]+_test.go)，请按长期业务职责命名", true
+	}
+
+	if m := reBadTestSeq.FindStringSubmatch(lowerStem); len(m) >= 3 {
+		return fmt.Sprintf("测试文件名禁止包含一次性过程词 %q，请按被测模块/契约命名", m[2]), true
+	}
+
+	toks := strings.Split(lowerStem, "_")
+	var badToks []string
+	hasE2E := false
+	for _, tok := range toks {
+		if tok == "" {
+			continue
+		}
+		if tok == "e2e" {
+			hasE2E = true
+			continue
+		}
+		if tok == "p2p" {
+			continue
+		}
+		if reBadTestToken.MatchString(tok) {
+			badToks = append(badToks, tok)
+		}
+	}
+	if len(badToks) > 0 {
+		return fmt.Sprintf("测试文件名禁止包含过程/计划/阶段/工单序号或临时回归词 (%s)，请按被测对象与长期行为命名", strings.Join(badToks, ", ")), true
+	}
+	if hasE2E && !hasBuildTagE2E(src) {
+		return "测试文件名含 e2e 但缺少 //go:build e2e 标签；无头集成测试请改用 _flow_test.go / _integration_test.go 或直接按业务主题命名", true
+	}
+	return "", false
+}
+
+// checkBadTestFuncName 实现 R6b：拦截 Test*/Benchmark* 函数名中的过程/计划/阶段/波次/工单编号。
+func checkBadTestFuncName(name string) (string, bool) {
+	if !strings.HasPrefix(name, "Test") && !strings.HasPrefix(name, "Benchmark") {
+		return "", false
+	}
+	if m := reBadTestFuncGeneral.FindString(name); m != "" {
+		return fmt.Sprintf("测试函数名禁止包含过程/计划/阶段/工单标识 %q，请改用被测行为语义命名", m), true
+	}
+	if idx := reBadTestFuncLeadCode.FindStringSubmatchIndex(name); len(idx) >= 6 {
+		code := name[idx[4]:idx[5]]
+		if !(code == "P2" && strings.HasPrefix(name[idx[4]:], "P2P")) {
+			return fmt.Sprintf("测试函数名禁止使用阶段/工单前缀 %q，请改用被测行为语义命名", code), true
+		}
+	}
+	if idx := reBadTestFuncMidCode.FindStringSubmatchIndex(name); len(idx) >= 6 {
+		code := name[idx[4]:idx[5]]
+		if !(code == "P2" && strings.HasPrefix(name[idx[4]:], "P2P")) {
+			return fmt.Sprintf("测试函数名禁止内嵌阶段/工单代号 %q，请改用被测行为语义命名", code), true
+		}
+	}
+	if m := reBadTestFuncZeroIssue.FindString(name); m != "" {
+		return fmt.Sprintf("测试函数名禁止内嵌需求/缺陷编号 %q，请改用被测行为语义命名", strings.TrimLeftFunc(m, func(r rune) bool { return r < '0' || r > '9' })), true
+	}
+	return "", false
+}
+
+func scanTestFile(root, fullPath string) (rel string, skippedGen bool, violations []violation, parseErr error) {
+	src, err := os.ReadFile(fullPath)
+	if err != nil {
+		return "", false, nil, err
+	}
+	r, err := filepath.Rel(root, fullPath)
+	if err != nil {
+		return "", false, nil, err
+	}
+	rel = filepath.ToSlash(r)
+	if isGeneratedGo(src) {
+		return rel, true, nil, nil
+	}
+
+	if reason, bad := checkBadTestFilename(rel, src); bad {
+		violations = append(violations, violation{
+			file:    rel,
+			line:    1,
+			rule:    ruleR6,
+			message: reason,
+			snippet: filepath.Base(rel),
+		})
+	}
+
+	fset := token.NewFileSet()
+	af, err := parser.ParseFile(fset, rel, src, parser.SkipObjectResolution)
+	if err != nil {
+		return rel, false, violations, fmt.Errorf("解析 Go 测试源码失败 %s: %w", rel, err)
+	}
+	for _, decl := range af.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Recv != nil || fn.Name == nil {
+			continue
+		}
+		if reason, bad := checkBadTestFuncName(fn.Name.Name); bad {
+			violations = append(violations, violation{
+				file:    rel,
+				line:    fset.Position(fn.Name.Pos()).Line,
+				rule:    ruleR6,
+				message: reason,
+				snippet: "func " + fn.Name.Name,
+			})
+		}
+	}
+
+	sort.Slice(violations, func(i, j int) bool {
+		if violations[i].line != violations[j].line {
+			return violations[i].line < violations[j].line
+		}
+		return violations[i].rule < violations[j].rule
+	})
+	return rel, false, violations, nil
 }
 
 func truncateSnippet(s string, maxRunes int) string {
@@ -526,7 +689,7 @@ func domainOf(rel string) string {
 	}
 }
 
-func printDomainReport(out *os.File, scanned int, genSkipped int, allViolations []violation, fileCounts map[string]ruleCounts, topN int) {
+func printDomainReport(out *os.File, scannedProd int, scannedTest int, genSkipped int, allViolations []violation, fileCounts map[string]ruleCounts, topN int) {
 	type domStat struct {
 		name  string
 		files int
@@ -550,11 +713,13 @@ func printDomainReport(out *os.File, scanned int, genSkipped int, allViolations 
 		ds.rc.r3 += rc.r3
 		ds.rc.r4 += rc.r4
 		ds.rc.r5 += rc.r5
+		ds.rc.r6 += rc.r6
 		grand.r1 += rc.r1
 		grand.r2 += rc.r2
 		grand.r3 += rc.r3
 		grand.r4 += rc.r4
 		grand.r5 += rc.r5
+		grand.r6 += rc.r6
 	}
 
 	doms := make([]*domStat, 0, len(byDom))
@@ -569,14 +734,14 @@ func printDomainReport(out *os.File, scanned int, genSkipped int, allViolations 
 		return doms[i].name < doms[j].name
 	})
 
-	fmt.Fprintf(out, "\n=== 全仓可读性与反压行扫描汇总（生产文件 %d，跳过生成文件 %d）===\n", scanned, genSkipped)
-	fmt.Fprintf(out, "违规文件总计: %d | 违规条数总计: %d (R1=%d, R2=%d, R3=%d, R4=%d, R5=%d)\n\n",
-		len(fileCounts), grand.total(), grand.r1, grand.r2, grand.r3, grand.r4, grand.r5)
-	fmt.Fprintf(out, "%-30s %6s %6s %5s %5s %5s %5s %5s\n", "垂直域", "文件", "总计", "R1", "R2", "R3", "R4", "R5")
-	fmt.Fprintf(out, "%s\n", strings.Repeat("-", 74))
+	fmt.Fprintf(out, "\n=== 全仓可读性与反压行扫描汇总（生产文件 %d，测试文件 %d，跳过生成文件 %d）===\n", scannedProd, scannedTest, genSkipped)
+	fmt.Fprintf(out, "违规文件总计: %d | 违规条数总计: %d (R1=%d, R2=%d, R3=%d, R4=%d, R5=%d, R6=%d)\n\n",
+		len(fileCounts), grand.total(), grand.r1, grand.r2, grand.r3, grand.r4, grand.r5, grand.r6)
+	fmt.Fprintf(out, "%-30s %6s %6s %5s %5s %5s %5s %5s %5s\n", "垂直域", "文件", "总计", "R1", "R2", "R3", "R4", "R5", "R6")
+	fmt.Fprintf(out, "%s\n", strings.Repeat("-", 80))
 	for _, ds := range doms {
-		fmt.Fprintf(out, "%-30s %6d %6d %5d %5d %5d %5d %5d\n",
-			ds.name, ds.files, ds.rc.total(), ds.rc.r1, ds.rc.r2, ds.rc.r3, ds.rc.r4, ds.rc.r5)
+		fmt.Fprintf(out, "%-30s %6d %6d %5d %5d %5d %5d %5d %5d\n",
+			ds.name, ds.files, ds.rc.total(), ds.rc.r1, ds.rc.r2, ds.rc.r3, ds.rc.r4, ds.rc.r5, ds.rc.r6)
 	}
 
 	if topN > 0 && len(fileCounts) > 0 {
@@ -599,8 +764,8 @@ func printDomainReport(out *os.File, scanned int, genSkipped int, allViolations 
 		fmt.Fprintf(out, "\n=== Top %d 重灾文件 ===\n", limit)
 		for i := 0; i < limit; i++ {
 			it := items[i]
-			fmt.Fprintf(out, "%2d. %-62s %3d (R1=%d R2=%d R3=%d R4=%d R5=%d)\n",
-				i+1, it.rel, it.rc.total(), it.rc.r1, it.rc.r2, it.rc.r3, it.rc.r4, it.rc.r5)
+			fmt.Fprintf(out, "%2d. %-62s %3d (R1=%d R2=%d R3=%d R4=%d R5=%d R6=%d)\n",
+				i+1, it.rel, it.rc.total(), it.rc.r1, it.rc.r2, it.rc.r3, it.rc.r4, it.rc.r5, it.rc.r6)
 		}
 	}
 	_ = allViolations
@@ -618,7 +783,11 @@ func main() {
 		os.Exit(2)
 	}
 
-	var goFiles []string
+	type scanTarget struct {
+		path   string
+		isTest bool
+	}
+	var targets []scanTarget
 	err = filepath.WalkDir(root, func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
@@ -630,26 +799,30 @@ func main() {
 			return nil
 		}
 		name := d.Name()
-		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+		if !strings.HasSuffix(name, ".go") {
 			return nil
 		}
-		goFiles = append(goFiles, p)
+		targets = append(targets, scanTarget{
+			path:   p,
+			isTest: strings.HasSuffix(name, "_test.go"),
+		})
 		return nil
 	})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "FAIL: 遍历目录失败: %v\n", err)
 		os.Exit(1)
 	}
-	sort.Strings(goFiles)
+	sort.Slice(targets, func(i, j int) bool { return targets[i].path < targets[j].path })
 
 	type fileScanRes struct {
 		rel        string
+		isTest     bool
 		skippedGen bool
 		violations []violation
 		err        error
 	}
 
-	results := make([]fileScanRes, len(goFiles))
+	results := make([]fileScanRes, len(targets))
 	workers := runtime.GOMAXPROCS(0)
 	if workers < 2 {
 		workers = 2
@@ -657,12 +830,12 @@ func main() {
 	if workers > 8 {
 		workers = 8
 	}
-	if len(goFiles) < workers {
-		workers = max(1, len(goFiles))
+	if len(targets) < workers {
+		workers = max(1, len(targets))
 	}
 
-	jobs := make(chan int, len(goFiles))
-	for i := range goFiles {
+	jobs := make(chan int, len(targets))
+	for i := range targets {
 		jobs <- i
 	}
 	close(jobs)
@@ -673,19 +846,32 @@ func main() {
 		go func() {
 			defer wg.Done()
 			for idx := range jobs {
-				rel, skippedGen, vs, err := scanFile(root, goFiles[idx])
+				t := targets[idx]
+				var (
+					rel        string
+					skippedGen bool
+					vs         []violation
+					scanErr    error
+				)
+				if t.isTest {
+					rel, skippedGen, vs, scanErr = scanTestFile(root, t.path)
+				} else {
+					rel, skippedGen, vs, scanErr = scanFile(root, t.path)
+				}
 				results[idx] = fileScanRes{
 					rel:        rel,
+					isTest:     t.isTest,
 					skippedGen: skippedGen,
 					violations: vs,
-					err:        err,
+					err:        scanErr,
 				}
 			}
 		}()
 	}
 	wg.Wait()
 
-	scannedFiles := make(map[string]bool, len(results))
+	scannedProd := 0
+	scannedTest := 0
 	fileCounts := make(map[string]ruleCounts)
 	var allViolations []violation
 	genSkipped := 0
@@ -699,7 +885,11 @@ func main() {
 			genSkipped++
 			continue
 		}
-		scannedFiles[res.rel] = true
+		if res.isTest {
+			scannedTest++
+		} else {
+			scannedProd++
+		}
 		if len(res.violations) > 0 {
 			var rc ruleCounts
 			for _, v := range res.violations {
@@ -711,7 +901,7 @@ func main() {
 	}
 
 	// 空扫描防误绿守卫
-	if len(scannedFiles) == 0 {
+	if scannedProd == 0 {
 		fmt.Fprintf(os.Stderr, "FAIL: 未在 %s 下发现任何手写生产 Go 文件（拒绝空扫描误绿）\n", root)
 		os.Exit(1)
 	}
@@ -722,7 +912,7 @@ func main() {
 				fmt.Printf("%s:%d [%s] %s | %s\n", v.file, v.line, v.rule, v.message, v.snippet)
 			}
 		}
-		printDomainReport(os.Stdout, len(scannedFiles), genSkipped, allViolations, fileCounts, 25)
+		printDomainReport(os.Stdout, scannedProd, scannedTest, genSkipped, allViolations, fileCounts, 25)
 		return
 	}
 
@@ -730,11 +920,11 @@ func main() {
 		fmt.Fprintf(os.Stderr, "FAIL: %s:%d [%s] %s\n      %s\n", v.file, v.line, v.rule, v.message, v.snippet)
 	}
 	if len(allViolations) > 0 {
-		printDomainReport(os.Stderr, len(scannedFiles), genSkipped, allViolations, fileCounts, 20)
-		fmt.Fprintf(os.Stderr, "\ncheck-code-readability: 共发现 %d 个文件、%d 处代码可读性/压行违规。\n",
+		printDomainReport(os.Stderr, scannedProd, scannedTest, genSkipped, allViolations, fileCounts, 20)
+		fmt.Fprintf(os.Stderr, "\ncheck-code-readability: 共发现 %d 个文件、%d 处代码可读性/压行/测试命名违规。\n",
 			len(fileCounts), len(allViolations))
 		os.Exit(1)
 	}
-	fmt.Printf("OK  check-code-readability: 已检查 %d 个手写生产 Go 文件（跳过 %d 个生成文件），全部 0 违规。\n",
-		len(scannedFiles), genSkipped)
+	fmt.Printf("OK  check-code-readability: 已检查 %d 个手写生产 Go 文件、%d 个测试 Go 文件（跳过 %d 个生成文件），全部 0 违规。\n",
+		scannedProd, scannedTest, genSkipped)
 }

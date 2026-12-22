@@ -102,7 +102,7 @@ func TestAnimRetainedComponentsCleanSignals(t *testing.T) {
 	}
 }
 
-func TestUI10ScrollTextClearResetsImmediatelyOnHoverExit(t *testing.T) {
+func TestScrollTextClearResetsImmediatelyOnHoverExit(t *testing.T) {
 	p := theme.Compute(false, s.Hex("#339cff"), 0.5)
 	revealSig := ui.NewSignal(false)
 	longTitle := "虚构主题可研报告撰写完整版验证退悬停当帧恢复宽度"

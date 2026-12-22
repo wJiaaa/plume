@@ -30,7 +30,7 @@ check-size: ## 检查生产 Go 文件 650 行全仓零豁免硬红线
 check-layout: ## 检查薄根入口、目录扇出 ≤ 7 与全仓单包 ≤ 20 生产文件红线（ADR-0005）
 	bash scripts/ci/check-package-layout.sh
 
-check-readability: ## 检查全仓代码可读性与反恶意压行 5 条 AST 红线（R1–R5，全仓零豁免）
+check-readability: ## 检查全仓代码可读性、反恶意压行与测试命名 6 条 AST 红线（R1–R6，全仓零豁免）
 	bash scripts/ci/check-code-readability.sh
 
 check-ui-composition: ## 检查 UI/UX 组合规范 7 条 AST 红线（U1–U7，全仓零豁免）

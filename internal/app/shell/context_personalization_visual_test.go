@@ -1,4 +1,4 @@
-// context_personalization_visual_test.go 对 Phase 3 全套新增 UI（上下文 7 色弹层、个性化设置与子浮层 Esc 隔离、常规页项目配置卡、转录分隔行/recall/插话队列条与独立会话窗）执行真渲染与交互点击回归测试。
+// context_personalization_visual_test.go 对上下文多色弹层、个性化设置与子浮层 Esc 隔离、常规页项目配置卡、转录分隔行/recall/插话队列条与独立会话窗执行真渲染与交互点击验证。
 package shell
 
 import (
@@ -23,7 +23,7 @@ import (
 	"plume/internal/infra/locales"
 )
 
-func TestPhase3VisualContextPopoverNoFileExpansion(t *testing.T) {
+func TestContextPopoverNoFileExpansion(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
@@ -75,7 +75,7 @@ func TestPhase3VisualContextPopoverNoFileExpansion(t *testing.T) {
 	}
 }
 
-func TestPhase3VisualPersonalizationPageAndNestedOverlayEsc(t *testing.T) {
+func TestPersonalizationPageAndNestedOverlayEsc(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.app.Settings.SettingsOpen = true
@@ -150,7 +150,7 @@ func TestPhase3VisualPersonalizationPageAndNestedOverlayEsc(t *testing.T) {
 	}
 }
 
-func TestPhase3VisualGeneralProjectLayerCards(t *testing.T) {
+func TestGeneralProjectLayerCards(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	projDir := t.TempDir()
@@ -180,7 +180,7 @@ func TestPhase3VisualGeneralProjectLayerCards(t *testing.T) {
 	}
 }
 
-func TestPhase3VisualTranscriptDividersRecallAndQueue(t *testing.T) {
+func TestTranscriptDividersRecallAndQueue(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
@@ -266,7 +266,7 @@ func TestPhase3VisualTranscriptDividersRecallAndQueue(t *testing.T) {
 	}
 }
 
-func TestPhase3VisualPopoutWindowPhase3Parity(t *testing.T) {
+func TestPopoutWindowContextAndDividersParity(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	ctx := context.Background()
@@ -349,7 +349,7 @@ func TestPhase3VisualPopoutWindowPhase3Parity(t *testing.T) {
 	}
 }
 
-func TestPhase3VisualInFlightSeqNegativeKeepsCompactionAboveNewMessages(t *testing.T) {
+func TestInFlightSeqNegativeKeepsCompactionAboveNewMessages(t *testing.T) {
 	now := time.Now()
 	view := &state.SessionView{
 		Id:            "s-inflight",
@@ -387,7 +387,7 @@ func TestPhase3VisualInFlightSeqNegativeKeepsCompactionAboveNewMessages(t *testi
 	}
 }
 
-func TestPhase3VisualPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testing.T) {
+func TestPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	h.app.Host.NewPopoutWindow = func(opts mygo.WindowOptions) state.PopoutWindow { return &fakePopoutWindow{opts: opts} }
@@ -446,7 +446,7 @@ func TestPhase3VisualPopoutResumeNoCrossTurnAndAtCompactCaseInsensitive(t *testi
 	h.applyUntil("独立窗 @Compact 全角空格触发压缩校验", func() bool { return !view.Compacting && len(sw.PendingToasts) > 0 })
 }
 
-func TestPhase3VisualContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
+func TestContextPopoverDetailedMetricsAndCacheReuse(t *testing.T) {
 	h := newHarness(t)
 	h.tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")

@@ -265,7 +265,7 @@ func TestChatVisualSnapshots(t *testing.T) {
 	renderScene("dark", "dark")
 }
 
-func TestChatPhase1ReadOnlyShellStreamArgsAndRunningThinkingProgress(t *testing.T) {
+func TestChatReadOnlyShellStreamArgsAndRunningThinkingProgress(t *testing.T) {
 	readOnlyCases := []string{
 		"git log --oneline | head -n 5",
 		"cd src && rg -n 'hello' .",

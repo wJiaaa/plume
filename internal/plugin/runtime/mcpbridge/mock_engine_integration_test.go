@@ -277,7 +277,7 @@ func TestEightGroupNativeToolsDeclarativeMatrix(t *testing.T) {
 	}
 }
 
-func TestHardening1PlanModeAllowsSubmitPlanTopLevelOnly(t *testing.T) {
+func TestPlanModeAllowsSubmitPlanTopLevelOnly(t *testing.T) {
 	var execCalls atomic.Int32
 	reg := agent.NewRegistry()
 	reg.RegisterTool(&stubTool{
@@ -389,7 +389,7 @@ func TestHardening1PlanModeAllowsSubmitPlanTopLevelOnly(t *testing.T) {
 	}
 }
 
-func TestHardening2BearerTokenRotationOnPluginSwitchOrGenerationChange(t *testing.T) {
+func TestBearerTokenRotationOnPluginSwitchOrGenerationChange(t *testing.T) {
 	reg := agent.NewRegistry()
 	reg.RegisterTool(&stubTool{name: "collab_echo", readOnly: true})
 
@@ -514,7 +514,7 @@ func TestHardening2BearerTokenRotationOnPluginSwitchOrGenerationChange(t *testin
 	}
 }
 
-func TestHardening3PureResourceBridgeWhenZeroToolsAllowed(t *testing.T) {
+func TestPureResourceBridgeWhenZeroToolsAllowed(t *testing.T) {
 	reg := agent.NewRegistry()
 	registerAllEightGroupTools(t, reg, nil)
 

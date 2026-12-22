@@ -268,7 +268,7 @@ func TestDeleteRechecksWorkspaceOwnership(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			ctx := context.Background()
 			dataDir, root := t.TempDir(), t.TempDir()
-			store := openU04SessionStore(t)
+			store := openSessionTestStore(t)
 			rt := state.NewRuntime(state.RuntimeOptions{DataDir: dataDir, Store: store})
 			defer rt.Close(time.Second, nil, nil)
 			sum, err := store.Create(ctx)

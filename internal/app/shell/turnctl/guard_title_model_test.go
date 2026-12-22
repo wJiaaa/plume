@@ -1,4 +1,4 @@
-// guard_title_model_test.go 端到端验证 P3-03：独立标题模型（失效不静默回退）与停机状态持久化恢复。
+// guard_title_model_test.go 验证独立标题模型（失效不静默回退）与停机状态持久化恢复。
 package turnctl_test
 
 import (
@@ -72,7 +72,7 @@ func waitUntilTurnCtl(t *testing.T, updates chan func(), desc string, cond func(
 	}
 }
 
-func TestPhase3BIndependentTitleModelNeverFallsBackOnMissing(t *testing.T) {
+func TestIndependentTitleModelNeverFallsBackOnMissing(t *testing.T) {
 	a, _, _, tc, _ := newTurnCtlHarness(t)
 	a.Models = []state.ComposerModel{
 		{Id: "p/main", ProviderID: "p", ModelID: "main", Name: "Main"},
@@ -103,7 +103,7 @@ func TestPhase3BIndependentTitleModelNeverFallsBackOnMissing(t *testing.T) {
 	}
 }
 
-func TestPhase3BShowSessionRestoresPersistedTurnStop(t *testing.T) {
+func TestShowSessionRestoresPersistedTurnStop(t *testing.T) {
 	a, store, sc, _, updates := newTurnCtlHarness(t)
 	ctx := context.Background()
 	s, err := store.Create(ctx)

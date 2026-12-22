@@ -254,7 +254,7 @@ func TestAgentAvatarRendersInLightAndDarkThemes(t *testing.T) {
 	}
 }
 
-func TestUI08DistinctAvatarVariantAvoidsColorCollision(t *testing.T) {
+func TestDistinctAvatarVariantAvoidsColorCollision(t *testing.T) {
 	base := Avatar{Shape: "squircle", Color: "blue"}
 	if got := DistinctAvatarVariant(base, 0); got != base {
 		t.Fatalf("slot=0 应保持角色默认头像，want=%+v got=%+v", base, got)

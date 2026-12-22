@@ -430,7 +430,7 @@ func TestBrowserPanelEdgeCasesSchemeBlockSessionDeleteStaleEventAndFallback(t *t
 	assertPanelCleanSignals(t, tt)
 }
 
-func TestBrowserPanelStage35UnavailableCrashBlankTabAndAgentLockInspect(t *testing.T) {
+func TestBrowserPanelUnavailableCrashBlankTabAndAgentLockInspect(t *testing.T) {
 	mZH := locales.In("zh-Hans")
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true

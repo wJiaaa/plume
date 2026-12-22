@@ -24,7 +24,7 @@
 | rule | 何时读（when） | 触发文件（files） |
 | :--- | :--- | :--- |
 | [architecture-layout](./tech/architecture-layout.md) ⚠️ | 新增包/目录、调整跨包 import、修改根入口或 `resources/`、改动 `pkg/` 契约子模块、排查两级默认拒绝依赖门禁（Tier A/B、三端与桌面禁 `esbuild`）或目录扇出（含精确放宽集合）/单包上限门禁 | `main.go`、`automation_e2e.go`、`go.mod`、`pkg/**`、`resources/**`、`internal/**`（新增包或跨层依赖时）、`scripts/ci/check-imports.sh`、`scripts/ci/lib/check_imports.py`、`scripts/ci/check-package-layout.sh`、`scripts/ci/lib/check_package_layout.py` |
-| [code-readability](./tech/code-readability.md) | 新增/重构 Go 生产文件、接近 650 行上限、拆分文件/包、文件命名、排查 AST 反压行门禁（R1–R5） | `internal/**/*.go`、`pkg/**/*.go`、`scripts/ci/check-file-size.sh`、`scripts/ci/check-code-readability.sh` |
+| [code-readability](./tech/code-readability.md) | 新增/重构 Go 生产文件、接近 650 行上限、拆分文件/包、文件与测试命名、排查 AST 反压行与测试命名门禁（R1–R6） | `internal/**/*.go`、`pkg/**/*.go`、`scripts/ci/check-file-size.sh`、`scripts/ci/check-code-readability.sh` |
 | [backend-storage](./tech/backend-storage.md) ⚠️ | L0/L1 后端领域代码、配置/JSON 原子落盘（B2）、SQLite 读写与 Schema（B3）、结构体契约与去双轨/去旧符号（B1/B4）、错误处理与后台时钟 | `internal/infra/**`、`internal/core/**`、`internal/plugin/builtin/**`、`internal/plugin/host/**`、`scripts/ci/check-backend-contracts.sh` |
 | [app-concurrency](./tech/app-concurrency.md) ⚠️ | L3 桌面应用状态、五大业务域跨界联动、`Host` 契约、`state.App.{CurrentID,Sessions,Views,Draft,History,HistoryIdx}` 单点写入边界与 `ReplaceSessionList` 权威发布、`state.App` 新增字段提醒（`WARN [APP_FIELD]`）、主线程零锁 vs `state.Runtime` 并发隔离、锁/协程/DispatchFn 门禁（8 规则） | `internal/app/**`、`scripts/ci/check-app-concurrency.sh` |
 | [ui-design-system](./tech/ui-design-system.md) ⚠️ | L2 原子 UI 组件、新建交互按钮/表单/浮层/表格/滚动区、Satin 视觉约束、U1–U7 零豁免 UI 组合门禁 | `internal/ui/**`、`internal/app/{chat,desktop,panel,settings,sidebar,shell}/**`、`scripts/ci/check-ui-composition.sh` |

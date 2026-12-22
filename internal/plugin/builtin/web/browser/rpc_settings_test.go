@@ -737,7 +737,7 @@ func TestOmniboxDeniedAndApprovalKindIsolation(t *testing.T) {
 	}
 }
 
-func TestBrowserStage35MustFixRegressions(t *testing.T) {
+func TestBrowserCrashTitleUserNavInspectSendAndPopupLogin(t *testing.T) {
 	backend := newFakeBrowserBackend()
 	backend.tabsBySession["sess-m"] = []pluginapi.BrowserTabView{{
 		ID: "tab-crash", SessionID: "sess-m", URL: "https://docs.example.com/guide",

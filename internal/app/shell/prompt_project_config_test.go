@@ -1,4 +1,4 @@
-// prompt_project_config_test.go 端到端验证 P3-01（个性化设置/预设继承/合成消息隐藏）与 P3-02（7 类项目配置覆写、告警去重与焦点刷新）。
+// prompt_project_config_test.go 端到端验证个性化设置/预设继承、合成消息隐藏与 7 类项目配置覆写、告警去重及焦点刷新。
 package shell
 
 import (
@@ -18,7 +18,7 @@ import (
 	"plume/internal/core/workspace/project"
 )
 
-func TestPhase3AProjectConfigFullOverridesAndNoticeDedup(t *testing.T) {
+func TestProjectConfigFullOverridesAndNoticeDedup(t *testing.T) {
 	h := newHarness(t)
 	projDir := t.TempDir()
 	plumeDir := filepath.Join(projDir, ".plume")
@@ -154,7 +154,7 @@ func TestPhase3AProjectConfigFullOverridesAndNoticeDedup(t *testing.T) {
 	}
 }
 
-func TestPhase3AShowSessionSkipsSyntheticMessages(t *testing.T) {
+func TestShowSessionSkipsSyntheticMessages(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()
 	s, err := h.store.Create(ctx)
@@ -198,7 +198,7 @@ func TestPhase3AShowSessionSkipsSyntheticMessages(t *testing.T) {
 	}
 }
 
-func TestPhase3ARevertToEmptyResetsPresetForkRetainsPersonaAndCacheSig(t *testing.T) {
+func TestRevertToEmptyResetsPresetForkRetainsPersonaAndCacheSig(t *testing.T) {
 	h := newHarness(t)
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	ctx := context.Background()

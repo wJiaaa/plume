@@ -532,7 +532,7 @@ func TestQueueStripPointerDragSortAndZeroPxClickCleanup(t *testing.T) {
 	assertCleanReactive(t, tt)
 }
 
-func TestUI08DisabledChildComposerHidesContextRingAndRendersMutedModelBadge(t *testing.T) {
+func TestDisabledChildComposerHidesContextRingAndRendersMutedModelBadge(t *testing.T) {
 	makeTester := func(disabled bool) (*pane.ChatPane, *ui.Tester) {
 		a := &state.App{
 			CurrentID: "child-done",

@@ -1,4 +1,4 @@
-// state_convergence_test.go 覆盖 U07（草稿转正冲突/幂等/切窗/拒收）与 U11（队列视图换代/落库失败/并发转交/目标拒收）。
+// state_convergence_test.go 覆盖草稿转正冲突/幂等/切窗/拒收以及队列视图换代/落库失败/并发转交/目标拒收。
 package turnctl
 
 import (
@@ -20,7 +20,7 @@ import (
 	"plume/internal/core/session"
 )
 
-func TestU07DraftAdoptConflictIdempotenceAndSendRejection(t *testing.T) {
+func TestDraftAdoptConflictIdempotenceAndSendRejection(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("duplicate_adopt_same_pointer_is_idempotent_without_double_persist_or_panel", func(t *testing.T) {
@@ -221,7 +221,7 @@ func TestU07DraftAdoptConflictIdempotenceAndSendRejection(t *testing.T) {
 	})
 }
 
-func TestU11QueueViewSwapPersistFailTransferAndTargetReject(t *testing.T) {
+func TestQueueViewSwapPersistFailTransferAndTargetReject(t *testing.T) {
 	ctx := context.Background()
 
 	t.Run("disposed_view_blocks_background_batch_and_restores_notices", func(t *testing.T) {

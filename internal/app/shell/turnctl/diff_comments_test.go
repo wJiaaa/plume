@@ -1,6 +1,6 @@
-// diff_comments_test.go 回归验证 SendDiffCommentsToSession 与 SubmitComposer 的统一投递、
-// 已有/切会话恢复草稿只追加一次（A002）、拒绝提交无虚假受理且保留原草稿（A001）、
-// 禁止绕回 ChatComposer.SubmitComposer（G022）以及空目标、加载中附件、会话切换与关闭窗口场景。
+// diff_comments_test.go 验证 SendDiffCommentsToSession 与 SubmitComposer 的统一投递、
+// 已有/切会话恢复草稿只追加一次、拒绝提交无虚假受理且保留原草稿、
+// 禁止绕回 ChatComposer.SubmitComposer 以及空目标、加载中附件、会话切换与关闭窗口场景。
 package turnctl
 
 import (
@@ -150,7 +150,7 @@ func TestSendDiffCommentsValidationBlankPageAndDirectSubmitWithoutHostBounce(t *
 	}
 }
 
-func TestA001RejectedSubmitNeverFalselyAcceptsAndPreservesDraft(t *testing.T) {
+func TestRejectedSubmitNeverFalselyAcceptsAndPreservesDraft(t *testing.T) {
 	ctx := context.Background()
 	runner := newMockEngineRunner()
 	var (
@@ -299,7 +299,7 @@ func TestA001RejectedSubmitNeverFalselyAcceptsAndPreservesDraft(t *testing.T) {
 	mu.Unlock()
 }
 
-func TestA002TargetSwitchRestoredDraftAppendsOnceAndLoadingNeverCrossDelivers(t *testing.T) {
+func TestTargetSwitchRestoredDraftAppendsOnceAndLoadingNeverCrossDelivers(t *testing.T) {
 	ctx := context.Background()
 	runner := newMockEngineRunner()
 	var (

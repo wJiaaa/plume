@@ -759,7 +759,7 @@ func TestControllerResizerDragZeroDiskWritesSingleCommitAndReset(t *testing.T) {
 		t.Fatalf("双击重置后偏好宽度应同步归零：%+v", a.Prefs.PanelSessions["sess-drag"])
 	}
 	_ = stateprefs.BuiltinPanelOwner
-	assertP6ReactiveClean(t, tt)
+	assertNoReactiveIssues(t, tt)
 }
 
 func TestControllerBackgroundOpenHydratesBeforeMutatingAndPreservesSavedTabs(t *testing.T) {
@@ -955,7 +955,7 @@ func TestControllerRenderPathReconcileHasZeroOwnedWrites(t *testing.T) {
 	if popClosed != 1 || ctrl.IsPanelOpen() {
 		t.Fatalf("帧外延后对账应清理停用插件的停靠与弹出标签：popClosed=%d open=%v", popClosed, ctrl.IsPanelOpen())
 	}
-	assertP6ReactiveClean(t, tt)
+	assertNoReactiveIssues(t, tt)
 }
 
 func TestControllerCloseAddMenuClosesAllThreePopovers(t *testing.T) {
@@ -1022,5 +1022,5 @@ func TestControllerCloseAddMenuClosesAllThreePopovers(t *testing.T) {
 		t.Fatalf("CloseAddMenu 应同时关闭面板加号菜单、开始页浮层与预览文件树浮层：addMenu=%v addIdx=%d startMenu=%v treePopover=%v",
 			ctrl.HasAddMenuOpen(), ctrl.addMenuIdx, ctrl.HasStartPaneMenuOpen(), panelpreview.HasOpenTreePopover(previewHost, prevRef.ID))
 	}
-	assertP6ReactiveClean(t, tt)
+	assertNoReactiveIssues(t, tt)
 }

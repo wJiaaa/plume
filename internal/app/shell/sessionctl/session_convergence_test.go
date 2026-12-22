@@ -1,4 +1,4 @@
-// session_convergence_test.go 覆盖 U05（会话视图交错加载、删除、归档与无头清理）与 U06（工作树恢复迟到项目切换保护）。
+// session_convergence_test.go 覆盖会话视图交错加载、删除、归档、无头清理以及工作树恢复迟到项目切换保护。
 package sessionctl
 
 import (
@@ -21,7 +21,7 @@ import (
 	"plume/internal/infra/storage/sqlitedb"
 )
 
-func TestU05SessionViewLoadLifecycleDeleteArchiveAndHeadless(t *testing.T) {
+func TestSessionViewLoadLifecycleDeleteArchiveAndHeadless(t *testing.T) {
 	t.Run("interleaved_old_success_and_error_do_not_corrupt_replacement_view", func(t *testing.T) {
 		ctx := context.Background()
 		dir := t.TempDir()
@@ -205,7 +205,7 @@ func TestU05SessionViewLoadLifecycleDeleteArchiveAndHeadless(t *testing.T) {
 	})
 }
 
-func TestU06WorktreeArchiveLateRestoreGuardsProjectSwitchAndFields(t *testing.T) {
+func TestWorktreeArchiveLateRestoreGuardsProjectSwitchAndFields(t *testing.T) {
 	ctx := context.Background()
 	repo := initSessionCtlGitRepo(t)
 	dataDir := t.TempDir()

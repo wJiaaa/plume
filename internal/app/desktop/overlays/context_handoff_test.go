@@ -1,4 +1,4 @@
-// context_handoff_test.go 验证上下文窗口用量 >= 80% 时的「整理交接到新会话」按钮展示条件、点击闭环与响应式零违规。
+// context_handoff_test.go 验证上下文用量弹层的「整理交接到新会话」按钮展示条件、子会话隐藏及悬停/展开与主题语言切换零违规。
 package overlays
 
 import (
@@ -127,6 +127,71 @@ func TestContextPopoverHidesHandoffForChildSession(t *testing.T) {
 	mZH := locales.In("zh-Hans")
 	if tester.HasText(mZH.ContextHandoffNewSession()) {
 		t.Fatalf("子会话不应展示「整理交接到新会话」按钮，texts=%q", tester.Texts())
+	}
+	assertReactiveClean(t, tester)
+}
+
+func TestContextPopoverHoverDoesNotRebuildBarsOrChevron(t *testing.T) {
+	a := &state.App{Prefs: state.DefaultPreferences()}
+	a.Prefs.ReduceMotion = "on"
+	win := a.MainWindow()
+	ps := win.EnsurePane(a.ActivePane())
+	ps.ContextOpen = true
+
+	usage := state.ContextUsageInfo{
+		UsedTokens:  42000,
+		WindowTotal: 100000,
+		Ratio:       0.42,
+		Measured:    true,
+		CacheRead:   12000,
+		Input:       8000,
+		Segments: []state.ContextSegment{
+			{Key: "systemPrompt", Tokens: 10000},
+			{Key: "memoryFiles", Tokens: 12000},
+			{Key: "messages", Tokens: 20000},
+		},
+		MemoryFiles: []session.MemoryFileToken{
+			{Path: "/tmp/CLAUDE.md", Tokens: 12000},
+		},
+	}
+	h := &Host{
+		SessionActionsHost: SessionActionsHost{
+			CurrentContextUsage: func() (state.ContextUsageInfo, bool) { return usage, true },
+		},
+	}
+	palSig := ui.NewSignal(kit.PlumePalette(false, state.AccentPresets[0].Color, 0.5))
+
+	tester := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.ButtonBase().Key("ctx-anchor").Ref(&ps.Pane.ContextBtnHandle).Style(
+				s.Position(s.Absolute), s.Left(300), s.Top(520), s.Width(80), s.Height(28),
+			).Label("ctx")
+			newView(a, h).buildContextPopoverFor(win, ps)
+		})
+	}, 900, 640)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	// 验证打开后能正常渲染图例与展开记忆文件列表，切换语言/主题后实时更新且零违规。
+	mZH := locales.In("zh-Hans")
+	memRect, ok := tester.Find(mZH.ContextSegMemoryFiles())
+	if !ok {
+		t.Fatalf("应渲染记忆文件图例行，texts=%q", tester.Texts())
+	}
+	tester.MoveTo(memRect.Center())
+	tester.Frame()
+	tester.ClickAt(memRect.Center())
+	tester.Frame()
+	if !tester.HasText("CLAUDE.md") {
+		t.Fatalf("点击记忆文件行后应展开文件明细，texts=%q", tester.Texts())
+	}
+
+	palSig.Set(kit.PlumePalette(true, state.AccentPresets[0].Color, 0.5))
+	tester.SetLocale("en")
+	tester.Frame()
+	if !tester.HasText(locales.In("en").ContextWindowTitle()) {
+		t.Fatalf("切换英文后上下文弹层标题应实时更新，texts=%q", tester.Texts())
 	}
 	assertReactiveClean(t, tester)
 }

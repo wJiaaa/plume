@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	envview "plume/internal/app/state/environment"
+	"plume/internal/app/state/kit/pane"
 	stateprefs "plume/internal/app/state/prefs"
 	"plume/internal/core/session"
 )
@@ -141,5 +142,38 @@ func TestPendingDoneNotifyFlushesOrClearsOnLifecycleTransitions(t *testing.T) {
 	a.ClearPendingDoneNotify("s-bg")
 	if a.TryFlushPendingDoneNotify("s-bg", "后台会话", "回复完成") || len(hits) != 1 {
 		t.Fatalf("ClearPendingDoneNotify 后不应补发，hits=%v", hits)
+	}
+}
+
+func TestResolveDesktopNotifySessionIDAndAnchorCleanup(t *testing.T) {
+	a := &App{
+		Sessions: []session.Summary{
+			{ID: "top-1", Title: "Main"},
+			{ID: "sub-1", ParentSessionID: "top-1", Owner: "plume.side-chat"},
+			{ID: "top-arch", Title: "Old", Archived: true},
+			{ID: "sub-arch", ParentSessionID: "top-arch", Owner: "plume.subagents"},
+			{ID: "owned-top", Owner: "plume.internal"},
+		},
+	}
+
+	if target, ok := a.ResolveDesktopNotifySessionID("sub-1"); !ok || target != "top-1" {
+		t.Fatalf("expected hidden child to fold back to top-1, got target=%q ok=%v", target, ok)
+	}
+	if _, ok := a.ResolveDesktopNotifySessionID("sub-arch"); ok {
+		t.Fatal("expected archived parent child notification suppressed")
+	}
+	if _, ok := a.ResolveDesktopNotifySessionID("owned-top"); ok {
+		t.Fatal("expected plugin-owned standalone session notification suppressed")
+	}
+
+	cp := pane.NewChatPane("child-99", pane.ModeChild)
+	mainWin := a.MainWindow()
+	mainWin.SetAnchorPane(cp)
+	if mainWin.AnchorPaneID != "child-99" || mainWin.AnchorPaneRef != cp {
+		t.Fatalf("SetAnchorPane did not record pane")
+	}
+	mainWin.CloseTransientPopovers()
+	if mainWin.AnchorPaneID != "" || mainWin.AnchorPaneRef != nil {
+		t.Fatalf("CloseTransientPopovers must clear AnchorPane, got id=%q ref=%v", mainWin.AnchorPaneID, mainWin.AnchorPaneRef)
 	}
 }

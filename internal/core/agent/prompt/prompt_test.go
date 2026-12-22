@@ -477,3 +477,62 @@ func TestBuildSectionsDataDirDynamicAndDefault(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildSectionsWorkspaceChatSandboxGuidance(t *testing.T) {
+	findWS := func(in SystemPromptInput) string {
+		for _, sec := range BuildSections(in) {
+			if sec.ID == "workspace" {
+				return sec.Text
+			}
+		}
+		t.Fatal("missing workspace section")
+		return ""
+	}
+
+	chatText := findWS(SystemPromptInput{
+		CWD:           "/Users/demo/Plume/Workspaces/chat-abc123",
+		ChatWorkspace: true,
+		ScratchDir:    "/Users/demo/.plume-mygo/scratch/abc123",
+	})
+	if !strings.Contains(chatText, "Current working directory (session workspace): /Users/demo/Plume/Workspaces/chat-abc123") {
+		t.Fatalf("聊天临时工作区提示词格式不符：%s", chatText)
+	}
+	if !strings.Contains(chatText, "isolated temporary workspace") || !strings.Contains(chatText, "Do not invent external directories") {
+		t.Fatalf("聊天临时工作区提示词应明确禁止向外部乱建目录：%s", chatText)
+	}
+
+	projText := findWS(SystemPromptInput{
+		CWD:           "/Users/demo/code/myproj",
+		ChatWorkspace: false,
+	})
+	if !strings.Contains(projText, "Current working directory: /Users/demo/code/myproj") || strings.Contains(projText, "session workspace") {
+		t.Fatalf("普通项目提示词不应混入 session workspace 描述：%s", projText)
+	}
+}
+
+func TestPlanModePromptTemplate(t *testing.T) {
+	base := PlanModePrompt("")
+	for _, want := range []string{
+		"Plan Mode (Read-Only):",
+		"`goal`",
+		"`steps`",
+		"`detail_markdown`",
+		"`files`",
+		"`submit_plan`",
+		"`Keep planning`",
+		"`suggested: true`",
+		"`todo_write`",
+	} {
+		if !strings.Contains(base, want) {
+			t.Fatalf("PlanModePrompt 缺少关键引导 %q:\n%s", want, base)
+		}
+	}
+	if strings.Contains(base, "Submitted plans are saved under") {
+		t.Fatalf("空 plansDir 时不应附加落盘路径行:\n%s", base)
+	}
+
+	withDir := PlanModePrompt(`C:\tmp\scratch\plans`)
+	if !strings.Contains(withDir, "Submitted plans are saved under `C:/tmp/scratch/plans`.") {
+		t.Fatalf("传入 plansDir 时应规范化为正斜杠并附在末尾:\n%s", withDir)
+	}
+}

@@ -1,4 +1,4 @@
-// stage_integration_test.go 验证顶行关闭按钮、删除/归档回退、外部切焦同步与常规开关热停用清理。
+// stage_integration_test.go 验证双分屏顶行关闭、侧栏删除/归档草稿隔离、外部切焦同步、主题/语言零重建与热停用清理。
 package stage
 
 import (
@@ -8,8 +8,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	deskwin "plume/internal/app/desktop/windows"
+	sidebarsess "plume/internal/app/sidebar/sessions"
+	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/app/state/kit/pane"
+	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -120,4 +123,154 @@ func TestCloseLeftRightDeleteArchiveAndDisable(t *testing.T) {
 		t.Fatal("disabled stage BuildStageBody must return false")
 	}
 	assertCleanSignals(t, tester)
+}
+
+func TestSplitStageThemeSwitchZeroRemountAndCleanSignals(t *testing.T) {
+	h := newStageTestHarness(t)
+	h.app.MainWindow().LastWinW = 1100
+	if !h.stage.OpenSplit("s2") {
+		t.Fatal("expected OpenSplit(s2) to activate split mode")
+	}
+
+	darkSig := ui.NewSignal(false)
+	rootBuilds := 0
+	paneBuilds := 0
+	topTitleBuilds := 0
+
+	tester := ui.NewTester(func() {
+		res := theme.NewResolver(func() theme.Target {
+			return theme.Target{
+				Dark:     darkSig.Get(),
+				Accent:   s.Hex("#339cff"),
+				Contrast: 0.6,
+				Reduced:  true,
+			}
+		})
+		theme.Bind(res)
+		rootBuilds++
+		ui.Column().Key("split-root").Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ui.Row().Key("split-top").Style(s.Width(s.Fill), s.Height(36)).Children(func() {
+				h.stage.BuildStageTopRow(1100, 36, 12, 12, func(req StagePaneTopRowReq) {
+					topTitleBuilds++
+					ui.Text(req.SessionID).Style(
+						s.FontSize(13),
+						s.TextColor(theme.ColorOf(res, func(cur theme.Palette) s.Color { return cur.Ink })),
+					)
+				})
+			})
+			ui.Box().Key("split-stage-wrap").Style(s.Width(s.Fill), s.Grow(1), s.MinHeight(0)).Children(func() {
+				h.stage.BuildStageBody(1100, 604, func(req PaneRenderReq) {
+					paneBuilds++
+					ui.Box().Key("pane-"+req.PaneID).Style(
+						s.Width(s.Fill), s.Height(s.Fill),
+						s.Background(theme.ColorOf(res, func(cur theme.Palette) s.Color { return cur.Shell })),
+					)
+				})
+			})
+		})
+	}, 1100, 640)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.Frame()
+
+	if rootBuilds != 1 || paneBuilds != 2 || topTitleBuilds != 2 {
+		t.Fatalf("unexpected initial build counts: root=%d panes=%d titles=%d", rootBuilds, paneBuilds, topTitleBuilds)
+	}
+	if _, found := tester.Find(locales.In("zh-Hans").SplitDividerLabel()); !found {
+		t.Fatal("expected Chinese split divider accessibility label before locale switch")
+	}
+
+	// 悬停分割线以验证 DrawOver 握把在主题切换期也能响应式重绘。
+	if rect, ok := tester.Find(locales.In("zh-Hans").SplitDividerLabel()); ok {
+		tester.MoveTo(ui.Point{X: rect.X + rect.W/2, Y: rect.Y + rect.H/2})
+		tester.Frame()
+	}
+	lightPx := tester.Image().RGBAAt(20, 120)
+
+	// 切换暗黑主题与英文语言：双屏子树与顶行零重建，底色实时变暗，分割线标签实时切换。
+	darkSig.Set(true)
+	tester.SetDark(true)
+	tester.SetLocale("en")
+	tester.Frame()
+	tester.Frame()
+
+	if rootBuilds != 1 || paneBuilds != 2 || topTitleBuilds != 2 {
+		t.Fatalf("theme/locale switch must not remount split stage subtrees: root=%d panes=%d titles=%d", rootBuilds, paneBuilds, topTitleBuilds)
+	}
+	if tester.Image().RGBAAt(20, 120) == lightPx {
+		t.Fatal("split stage background pixel must update reactively on dark theme switch")
+	}
+	if _, found := tester.Find(locales.In("en").SplitDividerLabel()); !found {
+		t.Fatal("expected English split divider accessibility label after reactive locale switch")
+	}
+
+	assertCleanSignals(t, tester)
+}
+
+func TestSidebarDeleteAndArchiveKeepOnlyExpectedSplitDrafts(t *testing.T) {
+	for _, wired := range []bool{false, true} {
+		mode := "fallback"
+		if wired {
+			mode = "wired"
+		}
+		for _, removedSide := range []string{pane.PrimaryID, pane.SecondaryID} {
+			for _, action := range []string{"delete", "archive"} {
+				t.Run(mode+"/"+removedSide+"/"+action, func(t *testing.T) {
+					h := newStageTestHarness(t)
+					h.app.MainWindow().LastWinW = 1200
+					if !h.stage.OpenSplit("s2") {
+						t.Fatal("未能打开分屏")
+					}
+					if removedSide == pane.SecondaryID {
+						h.stage.FocusPane(pane.PrimaryID)
+					}
+					removed := h.app.Pane(removedSide)
+					removedID := removed.SessionID
+					survivorID := h.app.CurrentID
+					survivor := h.app.ActivePane()
+					removed.Composer.Input = "被移除分屏的未保存输入"
+					removed.Composer.Attachments = []state.PendingAttachment{{Id: "att-removed", MediaPath: "removed.png"}}
+					removed.Composer.Quotes = []state.DraftQuote{{Id: "q-removed", Text: "被移除分屏引用"}}
+					survivor.Composer.Input = "存活分屏的未保存输入"
+					survivor.Composer.Attachments = []state.PendingAttachment{{Id: "att-survivor", MediaPath: "survivor.png"}}
+					survivor.Composer.Quotes = []state.DraftQuote{{Id: "q-survivor", Text: "存活分屏引用"}}
+					h.app.SaveSessionDraft(removedID, state.SessionDraft{Text: "被移除分屏的旧快照"})
+
+					var sessHost *sidebarsess.Host
+					if wired {
+						sessHost = &sidebarsess.Host{
+							OnSessionArchivedOrDeleted: func(id string, deleted, wasArchived bool) {
+								if deleted {
+									h.stage.OnSessionDeleted(id)
+								} else if !wasArchived {
+									h.stage.OnSessionArchived(id, true)
+								}
+							},
+						}
+					}
+
+					if action == "delete" {
+						sidebarsess.DeleteSession(h.app, sessHost, removedID)
+					} else {
+						sidebarsess.SetSessionArchived(h.app, sessHost, removedID, true)
+					}
+					if h.stage.IsStageActive() || h.app.Composer.Panes.IsSplit() || h.app.CurrentID != survivorID {
+						t.Fatalf("移除非焦点分屏应收拢到存活会话，active=%v split=%v current=%q", h.stage.IsStageActive(), h.app.Composer.Panes.IsSplit(), h.app.CurrentID)
+					}
+					draft := h.app.SavedSessionDraft(removedID)
+					if action == "delete" {
+						if draft.HasContent() {
+							t.Errorf("侧栏删除后分屏快照重新保存了已删会话草稿，实际=%+v", draft)
+						}
+					} else if draft.Text != "被移除分屏的未保存输入" || len(draft.Attachments) != 1 || len(draft.Quotes) != 1 {
+						t.Errorf("归档应保存被移除分屏的未发送内容，实际=%+v", draft)
+					}
+					live := h.app.ActivePane().EnsureComposer()
+					if live.Input != "存活分屏的未保存输入" || len(live.Attachments) != 1 || live.Attachments[0].Id != "att-survivor" || len(live.Quotes) != 1 || live.Quotes[0].Id != "q-survivor" {
+						t.Errorf("收拢分屏丢失或混入其它会话内容，正文=%q 附件=%+v 引用=%+v", live.Input, live.Attachments, live.Quotes)
+					}
+				})
+			}
+		}
+	}
 }
