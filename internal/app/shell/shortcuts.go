@@ -31,7 +31,8 @@ func (a *app) resolvePageToolbarFn(_ ui.Reader[theme.Palette]) func() {
 }
 
 func (a *app) buildMainSessionToolbar(palRes ui.Reader[theme.Palette], stageW float32) {
-	if a.extUI != nil && a.CurrentID != "" {
+	// 新对话（CurrentID 为空）同样要挂载 session_toolbar 槽位：外部插件可发布 SessionID="" 的全局文档，使顶栏工具栏在草稿阶段即可用。
+	if a.extUI != nil {
 		a.extUI.BuildSessionToolbar(a.CurrentID)
 	}
 	if a.CurrentID != "" && a.CurrentProject() == nil {
