@@ -678,6 +678,100 @@ func TestDefaultTurnsSequentialAndRelaySkipsQueued(t *testing.T) {
 	}
 }
 
+func TestTurnInputAfterSectionZhAndEn(t *testing.T) {
+	bots := []Bot{{ID: "ba", Name: "A"}, {ID: "bb", Name: "B"}}
+	msgs := []GroupMessage{
+		{Seq: 1, Author: AuthorUser, Text: "@A @B 来个双人相声"},
+		{Seq: 2, Author: "ba", Text: "甲：今天聊个新鲜事"},
+		{Seq: 3, Author: "bb", Text: "B自己的旧话"},
+		{Seq: 4, Author: "ba", Text: "失败的草稿", Status: StatusFailed},
+		{Seq: 5, Author: "ba", Text: "仅用户可见", Notice: NoticeProjectSuggest},
+		{Seq: 6, Author: "ba", Text: "甲：补个包袱"},
+		{Seq: 7, Author: AuthorUser, Text: "下一轮问题"},
+		{Seq: 8, Author: "ba", Text: "下一轮回复"},
+	}
+	in := turnInput{
+		group: Group{Name: "相声", Members: []GroupMember{{BotID: "ba"}, {BotID: "bb"}}},
+		self:  bots[1],
+		bots:  bots,
+	}
+	lastSeq, found := collectTurnInput(&in, msgs, 0, 1)
+	if !found || lastSeq != 6 || len(in.after) != 2 {
+		t.Fatalf("collectTurnInput 异常：found=%v lastSeq=%d after=%+v", found, lastSeq, in.after)
+	}
+	zh := in.render()
+	wantZh := "轮到你之前，其他成员刚接着发了这些回复。请接着往下说，不要重复他们已经说过的内容：\n【A】甲：今天聊个新鲜事\n【A】甲：补个包袱"
+	if !strings.Contains(zh, wantZh) || strings.Index(zh, wantZh) < strings.Index(zh, "【用户】@A @B 来个双人相声") {
+		t.Fatalf("中文提示词缺少或位置不对：\n%s", zh)
+	}
+	for _, bad := range []string{"B自己的旧话", "失败的草稿", "仅用户可见", "下一轮问题", "下一轮回复"} {
+		if strings.Contains(zh, bad) {
+			t.Fatalf("中文提示词不应包含 %q：\n%s", bad, zh)
+		}
+	}
+	in.locale = "en"
+	for i := range maxContextMessages + 2 {
+		in.after = append(in.after, GroupMessage{Seq: int64(10 + i), Author: "ba", Text: fmt.Sprintf("reply-%d", i)})
+	}
+	en := in.render()
+	if !strings.Contains(en, "While you were waiting for your turn, other members already replied to this message. Please continue from what they said and do not repeat it:\n(4 earlier messages omitted)") {
+		t.Fatalf("英文提示词缺少说明或省略提示：\n%s", en)
+	}
+}
+
+func TestSecondMemberSeesFirstReplyAndAdvancesSeen(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	g := env.createGroup("相声", "A", "B")
+	// 第 0 轮先让 B 说一句，验证下一轮 B 的输入里不会重复带回它自己的上一条。
+	env.send(g, "@B 热身")
+	sb := env.fake.awaitStart(t)
+	env.fake.finish(sb, "B 热身旧话")
+	env.messages(g, 2)
+
+	// 第 1 轮同时 @A @B：A 先说，B 开跑时能看到 A 刚说的正文，看不到自己的旧话。
+	env.send(g, "@A @B 来个双人相声")
+	sa := env.fake.awaitStart(t)
+	env.fake.finish(sa, "逗哏第一句")
+	sb = env.fake.awaitStart(t)
+	env.fake.mu.Lock()
+	firstPromptB := env.fake.prompts[sb][len(env.fake.prompts[sb])-1]
+	env.fake.mu.Unlock()
+	if !strings.Contains(firstPromptB, "轮到你之前，其他成员刚接着发了这些回复") || !strings.Contains(firstPromptB, "【A】逗哏第一句") {
+		t.Fatalf("B 的输入应包含 A 刚发出的回复：\n%s", firstPromptB)
+	}
+	if strings.Contains(firstPromptB, "B 热身旧话") {
+		t.Fatalf("B 的输入不应再出现它自己的上一条：\n%s", firstPromptB)
+	}
+
+	// B 失败后重试：重试时仍要看到 A 的回复，且不能混入 B 自己刚才那条失败消息。
+	env.fake.end(sb, "半截失败", "error", "boom")
+	msgs := env.messages(g, 5)
+	if err := callRPC(t, env.h, "s1", RPCGroupRetry, map[string]any{"id": g.ID, "seq": msgs[4].Seq}, nil); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+	sb = env.fake.awaitStart(t)
+	env.fake.mu.Lock()
+	retryPromptB := env.fake.prompts[sb][len(env.fake.prompts[sb])-1]
+	env.fake.mu.Unlock()
+	if !strings.Contains(retryPromptB, "【A】逗哏第一句") || strings.Contains(retryPromptB, "半截失败") {
+		t.Fatalf("重试时应仍看到 A 的回复且排除自己失败的回复：\n%s", retryPromptB)
+	}
+	env.fake.finish(sb, "捧哏接上")
+	env.messages(g, 6)
+
+	// 下一轮：markSeat 已推进到 A 那条回复，B 的输入里不再出现它。
+	env.send(g, "@B 再补充一句")
+	sb = env.fake.awaitStart(t)
+	env.fake.mu.Lock()
+	nextPromptB := env.fake.prompts[sb][len(env.fake.prompts[sb])-1]
+	env.fake.mu.Unlock()
+	if strings.Contains(nextPromptB, "逗哏第一句") || strings.Contains(nextPromptB, "捧哏接上") {
+		t.Fatalf("下一轮输入不应重复出现已读过的回复：\n%s", nextPromptB)
+	}
+	env.fake.finish(sb, "好的")
+	env.messages(g, 8)
+}
+
 func TestDeletingBotLeavesGroupsAndGroupDeleteArchives(t *testing.T) {
 	env := newGroupEnv(t, "A", "B", "C")
 	g := env.createGroup("三人", "A", "B", "C")

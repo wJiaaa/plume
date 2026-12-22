@@ -361,15 +361,7 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 		return failedBy(err)
 	}
 	in := turnInput{locale: host.Locale(), group: g, self: bots[self], bots: bots}
-	found := false
-	for _, m := range msgs {
-		switch {
-		case m.Seq == job.Trigger:
-			in.trigger, found = m, true
-		case m.Seq < job.Trigger && (seat.Seen == 0 || m.Author != job.BotID) && m.Status != StatusFailed && !m.userOnly():
-			in.history = append(in.history, m)
-		}
-	}
+	lastSeq, found := collectTurnInput(&in, msgs, seat.Seen, job.Trigger)
 	if !found {
 		return failed(FailUnavailable, "")
 	}
@@ -407,7 +399,7 @@ func (p *botsPlugin) executeJob(ctx context.Context, host *pluginsdk.Host, group
 		_, _ = p.mutateGroup(ctx, host, groupID, func(g *Group) error {
 			for i := range g.Members {
 				if g.Members[i].BotID == job.BotID {
-					g.Members[i].markSeat(seat.SessionID, job.Trigger, ex.briefSum)
+					g.Members[i].markSeat(seat.SessionID, lastSeq, ex.briefSum)
 					g.Members[i].Project = cmp.Or(job.Project, g.Members[i].Project)
 				}
 			}
