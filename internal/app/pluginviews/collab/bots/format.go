@@ -4,13 +4,18 @@ package bots
 
 import (
 	"cmp"
+	"math"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"plume/internal/infra/locales"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/pluginsurface"
+	"plume/internal/ui/tokens/theme"
 )
 
 // nowFunc 供测试固定当前时间。
@@ -392,4 +397,253 @@ func (c *groupConv) mergeQueuedNames(ws *botsWorkspace) string {
 		}
 	}
 	return strings.Join(names, locales.BotsNameSeparator())
+}
+
+// timelineSingleItem 是单元素 ui.List 的稳定切片，避免每次读取新建切片触发虚拟列表重置。
+var timelineSingleItem = []string{"all"}
+
+// groupTurnAnchor 管理群聊发送与编辑重发后的整列最小高锚定、220ms 滑到位、中断冻结及并发插话从零长出。
+type groupTurnAnchor struct {
+	minHeight        *ui.Signal[float32]
+	seq              int64
+	lastTriggeredSeq int64
+	arrivedSeq       int64
+	bubbleTopY       float32
+	gliding          bool
+	pending          bool
+	frozen           bool
+	fromEdit         bool
+	skipDelay        bool
+	glideEndAt       time.Time
+	glideGoal        float32
+	liveInserts      map[int64]bool
+	editRowSeq       int64
+	editRowEl        ui.Element
+
+	listEl    *ui.ListElement[string, string]
+	contentEl ui.Element
+	scroll    *ui.ScrollState
+	follow    *ui.Signal[bool]
+	ctx       *ui.Context
+}
+
+func (c *groupConv) ensureAnchor() *groupTurnAnchor {
+	if c.anchor == nil {
+		c.anchor = &groupTurnAnchor{minHeight: ui.NewSignal(float32(0)), glideGoal: -1}
+	}
+	return c.anchor
+}
+
+func (a *groupTurnAnchor) bind(ctx *ui.Context, listEl *ui.ListElement[string, string], scroll *ui.ScrollState, follow *ui.Signal[bool]) {
+	a.ctx, a.listEl, a.scroll, a.follow = ctx, listEl, scroll, follow
+}
+
+func (a *groupTurnAnchor) bindContent(el ui.Element) { a.contentEl = el }
+
+func (a *groupTurnAnchor) unbind(listEl *ui.ListElement[string, string]) {
+	if a.listEl != listEl {
+		return
+	}
+	a.ctx = nil
+	a.listEl = nil
+	a.contentEl = ui.Element{}
+	a.scroll = nil
+	a.follow = nil
+	a.editRowEl = ui.Element{}
+	a.pending, a.gliding = false, false
+	a.frozen, a.glideGoal = false, -1
+}
+
+func (a *groupTurnAnchor) bindEditRow(seq int64, el ui.Element) {
+	a.editRowSeq, a.editRowEl = seq, el
+}
+
+func (a *groupTurnAnchor) editRowTopInContent(seq int64) (float32, bool) {
+	if !a.contentEl.Valid() || !a.editRowEl.Valid() || a.editRowSeq != seq {
+		return 0, false
+	}
+	return max(0, a.editRowEl.Bounds().Y-a.contentEl.Bounds().Y), true
+}
+
+func (a *groupTurnAnchor) realContentH() float32 {
+	if !a.contentEl.Valid() {
+		return 0
+	}
+	return a.contentEl.Bounds().H
+}
+
+func (a *groupTurnAnchor) viewH() float32 {
+	if a.listEl == nil || !a.listEl.Valid() {
+		return 0
+	}
+	return a.listEl.Bounds().H
+}
+
+func (a *groupTurnAnchor) isGlidingOrPending() bool { return a.gliding || a.pending }
+
+func (a *groupTurnAnchor) markLiveInsert(seq int64) {
+	if seq <= 0 || seq == a.lastTriggeredSeq {
+		return
+	}
+	a.lastTriggeredSeq = seq
+	if a.liveInserts == nil {
+		a.liveInserts = map[int64]bool{}
+	}
+	a.liveInserts[seq] = true
+}
+
+func (a *groupTurnAnchor) isLiveInsert(seq int64) bool {
+	return a.liveInserts != nil && a.liveInserts[seq]
+}
+
+func (a *groupTurnAnchor) clear() {
+	a.seq, a.bubbleTopY = 0, 0
+	a.pending, a.gliding = false, false
+	a.frozen, a.fromEdit = false, false
+	a.skipDelay, a.glideGoal = false, -1
+	if a.minHeight.Peek() != 0 {
+		a.minHeight.Set(0)
+	}
+}
+
+func (a *groupTurnAnchor) freezeByUser() {
+	if a.listEl != nil && a.listEl.Valid() {
+		a.listEl.HoldPlace()
+	}
+	if a.follow != nil && a.follow.Peek() {
+		a.follow.Set(false)
+	}
+	if a.pending || a.gliding || (a.seq > 0 && !a.frozen) {
+		a.pending, a.gliding, a.frozen = false, false, true
+	}
+}
+
+func (a *groupTurnAnchor) onUserScroll(dy float32) {
+	if a.gliding || a.pending || dy < 0 {
+		a.freezeByUser()
+	}
+}
+
+// startForMessage 在发新消息或编辑重发时计算最小高并启动 220ms EasePlumeOut 滑行；
+// 上方无历史时不撑出假滚动条，离底超 1.5 屏或减少动效时直达终点。
+func (a *groupTurnAnchor) startForMessage(seq int64, bubbleTopY float32, hasPrevVisible, fromEdit, reduced bool) {
+	if seq <= 0 || seq == a.lastTriggeredSeq {
+		return
+	}
+	a.lastTriggeredSeq = seq
+	if !hasPrevVisible || a.listEl == nil || !a.listEl.Valid() || a.scroll == nil {
+		a.clear()
+		if a.follow != nil {
+			a.follow.Set(true)
+		}
+		return
+	}
+	viewH := a.viewH()
+	targetSpace := layout.ComputeTurnAnchorTargetSpace(viewH, composerGap)
+	if targetSpace <= 0.5 {
+		a.clear()
+		if a.follow != nil {
+			a.follow.Set(true)
+		}
+		return
+	}
+	oldMaxY := ui.Untrack(a.scroll.MaxY)
+	oldY := ui.Untrack(a.scroll.Y)
+	oldDist := max(0, oldMaxY-oldY)
+	farAway := viewH > 0 && oldDist > viewH*layout.TurnAnchorFarAwayMultiplier
+	instant := reduced || farAway
+
+	a.seq = seq
+	a.bubbleTopY = bubbleTopY
+	a.fromEdit = fromEdit
+	a.frozen = false
+	a.arrivedSeq = 0
+	a.skipDelay = fromEdit || instant || oldMaxY <= 0.5
+	a.glideGoal = -1
+	newMinH := bubbleTopY + targetSpace
+	a.minHeight.Set(newMinH)
+	if a.follow != nil {
+		a.follow.Set(true)
+	}
+	a.listEl.HoldPlace()
+	if instant {
+		a.pending, a.gliding = false, false
+		a.listEl.ScrollToEnd()
+		return
+	}
+	a.pending = false
+	a.gliding = true
+	now := time.Now()
+	if a.ctx != nil {
+		now = a.ctx.Now()
+	}
+	a.glideEndAt = now.Add(layout.TurnAnchorGlideDuration)
+	a.scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{
+		Duration: layout.TurnAnchorGlideDuration,
+		Ease:     theme.EasePlumeOut,
+	})
+}
+
+// syncGlide 跟随视口高度/maxY 变化重设终点，滑行结束后恢复 FollowEnd，并在冻结上滚与内容填满时回收最小高。
+func (a *groupTurnAnchor) syncGlide(now time.Time) {
+	if a.seq <= 0 || a.listEl == nil || !a.listEl.Valid() || a.scroll == nil {
+		return
+	}
+	curY, curMax := a.scroll.Y(), a.scroll.MaxY()
+	scrolling := a.scroll.Scrolling()
+	realH := a.realContentH()
+	curMin := a.minHeight.Peek()
+
+	if a.gliding {
+		if viewH := a.viewH(); viewH > 0.5 {
+			if targetSpace := layout.ComputeTurnAnchorTargetSpace(viewH, composerGap); targetSpace > 0.5 {
+				wantMin := a.bubbleTopY + targetSpace
+				if math.Abs(float64(wantMin-curMin)) > 0.5 {
+					a.minHeight.Set(wantMin)
+					curMin = wantMin
+				}
+			}
+		}
+		if !scrolling {
+			dist := curMax - curY
+			if !now.Before(a.glideEndAt) || ui.Untrack(a.listEl.AtEnd) || dist <= 1 {
+				a.gliding = false
+				if !a.frozen && dist > 1 {
+					a.listEl.ScrollToEnd()
+				}
+			}
+			return
+		}
+		if a.glideGoal < 0 {
+			a.glideGoal = curMax
+			return
+		}
+		if math.Abs(float64(curMax-a.glideGoal)) > float64(layout.TurnAnchorRetargetDelta) {
+			if rem := a.glideEndAt.Sub(now); rem > 16*time.Millisecond {
+				a.glideGoal = curMax
+				a.scroll.ScrollTo(0, math.MaxFloat32, ui.Animation{Duration: rem, Ease: theme.EasePlumeOut})
+			}
+		}
+		return
+	}
+
+	if a.frozen {
+		if curMax > 0.5 && curMin > 0.5 {
+			visibleH := max(0, curMin-max(0, curMax-curY))
+			nextMin := min(curMin, visibleH)
+			if nextMin <= 0.5 || (realH > 0.5 && nextMin <= realH+0.5) {
+				a.clear()
+			} else if math.Abs(float64(nextMin-curMin)) > 0.5 {
+				a.minHeight.Set(nextMin)
+			}
+		}
+		return
+	}
+
+	if curMin > 0.5 && realH >= curMin-0.5 {
+		a.minHeight.Set(0)
+		if a.follow != nil && !a.follow.Peek() {
+			a.follow.Set(true)
+		}
+	}
 }

@@ -252,6 +252,14 @@ func TestBotsGroupSmoothSameAuthorConsecutive(t *testing.T) {
 		h.app.NewProviderModel = func(state.ComposerModel) agent.Model { return rm }
 		call("bots.group.send", map[string]any{"id": gid, "text": "@小狐 先写第一条"}, nil)
 		waitUI("小狐第一条启动", func() bool { return rm.currentIdx() >= 1 })
+		// 先等第 1 条用户消息自身的 220ms 发送锚定滑行落定，再从吐字起步记录并发插话与续条交接（不豁免第 2 条发送帧）。
+		for range 16 {
+			drainUpdatesBrief(h, 4*time.Millisecond)
+			h.tester.Frame()
+		}
+		if bgRect, ok := h.tester.Find(bgUser); ok {
+			baseBgY = float64(bgRect.Y)
+		}
 
 		sentSecond := false
 		sendFrame := -1
@@ -429,18 +437,15 @@ func TestBotsGroupSmoothSameAuthorConsecutive(t *testing.T) {
 			if d > maxDyDelta {
 				maxDyDelta = d
 			}
-			// 发送用户消息气泡本身的瞬移属于下一批范围；流式与续条交接区间严格核验 a。
-			if samples[i].frame == sendFrame+1 {
-				continue
-			}
 			if samples[i].dy > streamMaxDy {
 				streamMaxDy = samples[i].dy
 			}
-			if samples[i-1].frame == sendFrame+1 {
-				continue
-			}
 			if d > streamMaxDyDelta {
 				streamMaxDyDelta = d
+			}
+			if d > 12.0 {
+				t.Logf("  same-jump #%d dy=%.2f prevDy=%.2f d=%.2f scroll=%.2f l0=%d l1=%d",
+					samples[i].frame, samples[i].dy, samples[i-1].dy, d, samples[i].scrollY, samples[i].segLines[0], samples[i].segLines[1])
 			}
 		}
 		t.Logf("场景[same-%s]: frames=%d sendFrame=%d maxDy=%.2f(stream=%.2f) maxDyDelta=%.2f(stream=%.2f) drops=%d maxDrop=%.2f charDrops=%d maxFoxHeaders=%d seenSubStatus=%v",
@@ -462,7 +467,7 @@ func TestBotsGroupSmoothSameAuthorConsecutive(t *testing.T) {
 			t.Errorf("断言 b 失败：出现 %d 次内容往下掉，最大 %.2fpx", sum.drops, sum.maxDrop)
 		}
 		if streamMaxDy > 36.0 || streamMaxDyDelta > 12.0 {
-			t.Errorf("断言 a 失败（排除发送帧 #%d）：streamMaxDy=%.2f streamMaxDyDelta=%.2f", sendFrame, streamMaxDy, streamMaxDyDelta)
+			t.Errorf("断言 a 失败（含发送帧 #%d）：streamMaxDy=%.2f streamMaxDyDelta=%.2f", sendFrame, streamMaxDy, streamMaxDyDelta)
 		}
 		if sum.dualGrowFrames > 0 {
 			t.Errorf("断言 e 失败：出现 %d 帧两条同时出字", sum.dualGrowFrames)

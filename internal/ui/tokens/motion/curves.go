@@ -26,6 +26,8 @@ const (
 	DurationLarge            = 400 * time.Millisecond // 大型整页切换、全屏面板（350–500ms）
 	DurationStagger          = 40 * time.Millisecond  // 子元素错峰（20–50ms）
 	DurationSpring           = 270 * time.Millisecond // 弹簧、过冲（同档 1.5 倍）
+	// UserBubbleArriveDuration 对齐旧 Plume --plume-t-arrive（450ms，用户气泡弹出微弹时长）。
+	UserBubbleArriveDuration = 450 * time.Millisecond
 )
 
 // linearStops 按关键帧采样表做分段线性插值。
@@ -75,4 +77,20 @@ var (
 	SatinBack = ui.CubicBezier(0.30, 0.60, 0.58, 1.0)
 	// SatinInOut 对齐 Satin cubic-bezier(0.4, 0.0, 0.2, 1.0)：灯箱 220ms 缩放/平移态回正至 1×。
 	SatinInOut = ui.CubicBezier(0.4, 0.0, 0.2, 1.0)
+	// EasePlumeOvershoot 对齐旧 Plume theme.css 的 --plume-e-overshoot（用户气泡发出微弹）。
+	EasePlumeOvershoot = ui.CubicBezier(0.34, 1.3, 0.64, 1)
 )
+
+// UserBubbleArriveTransform 计算用户消息气泡入场在时刻 elapsed 下的位移与缩放，
+// 严格对齐旧 Plume：450ms、cubic-bezier(0.34, 1.3, 0.64, 1)、translateY(6px) scale(0.92) -> 原位、无淡入。
+func UserBubbleArriveTransform(elapsed time.Duration) (y, scale float32, done bool) {
+	if elapsed <= 0 {
+		return 6, 0.92, false
+	}
+	if elapsed >= UserBubbleArriveDuration {
+		return 0, 1, true
+	}
+	frac := float32(elapsed) / float32(UserBubbleArriveDuration)
+	p := EasePlumeOvershoot(frac)
+	return 6 * (1 - p), 0.92 + 0.08*p, false
+}

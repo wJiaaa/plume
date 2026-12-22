@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
+
+	"plume/internal/ui/tokens/theme"
 )
 
 // groupConv 是一个群在本窗口里的会话状态。
@@ -46,6 +48,8 @@ type groupConv struct {
 	mGen, sGen  uint64
 	// rows 统一维护消息与进行中回复的稳定行身份及进度先到时的流式正文缓存。
 	rows *timelineRowTable
+	// anchor 维护发送与编辑重发后的整列最小高锚定与 220ms 滑行状态。
+	anchor *groupTurnAnchor
 }
 
 // requestFocus 记下要先处理哪个会话的请求；Seq 每点一次加一，同一位拍档再点也会重新聚焦。
@@ -268,7 +272,12 @@ func (ws *botsWorkspace) loadMessages(c *groupConv) {
 				c.reconcileEditAfterReplace()
 				c.ensureRows().resetAfterReplace(c.msgs, c.rounds)
 			} else {
+				prevLen := len(c.msgs)
+				hadLoaded := c.loaded
 				c.msgs = mergeMessages(c.msgs, res.Messages)
+				if hadLoaded && len(c.msgs) > prevLen {
+					ws.notifyNewUserMsgs(c, c.msgs[prevLen:])
+				}
 			}
 			c.msgEpoch = max(c.msgEpoch, res.Epoch)
 			c.loaded = true
@@ -389,6 +398,23 @@ func (ws *botsWorkspace) projectName(gid, dir string) string {
 	return projectTitle(groupProject{Dir: dir}, known)
 }
 
+// notifyNewUserMsgs 对新到达的用户消息触发锚定滑行（空闲）或从零高度平滑长出（有人正在回复）。
+func (ws *botsWorkspace) notifyNewUserMsgs(c *groupConv, added []groupMessage) {
+	anc := c.ensureAnchor()
+	reduced := theme.Peek().Reduced
+	for _, m := range added {
+		if m.Author != authorUser || m.Seq <= 0 || m.Seq == anc.lastTriggeredSeq {
+			continue
+		}
+		if c.isBusyBefore(m.Seq, ws.deps) {
+			anc.markLiveInsert(m.Seq)
+			continue
+		}
+		_, hasPrev := c.prevVisibleMsg(m.Seq)
+		anc.startForMessage(m.Seq, anc.realContentH(), hasPrev, false, reduced)
+	}
+}
+
 // send 发出草稿；成功后清空草稿，失败时保留草稿并给出原因。
 func (ws *botsWorkspace) send(c *groupConv) {
 	text, atts := strings.TrimSpace(c.draft.Peek()), c.atts.Peek()
@@ -398,7 +424,7 @@ func (ws *botsWorkspace) send(c *groupConv) {
 	c.sending.Set(true)
 	c.sendErr.Set("")
 	args := map[string]any{"id": c.gid, "text": text, "attachments": atts, "knownProjects": ws.knownProjects()}
-	callRPC(ws.rpcView(), rpcGroupSend, args, func(_ json.RawMessage, err error) {
+	callRPC(ws.rpcView(), rpcGroupSend, args, func(raw json.RawMessage, err error) {
 		if ws.convs[c.gid] != c {
 			return
 		}
@@ -406,6 +432,13 @@ func (ws *botsWorkspace) send(c *groupConv) {
 		if err != nil {
 			c.sendErr.Set(err.Error())
 			return
+		}
+		var res sendResult
+		if decodeResult(raw, &res) == nil && res.Message.Seq > 0 && res.Epoch >= c.msgEpoch {
+			c.msgs = mergeMessages(c.msgs, []groupMessage{res.Message})
+			c.msgEpoch = max(c.msgEpoch, res.Epoch)
+			ws.notifyNewUserMsgs(c, []groupMessage{res.Message})
+			c.bump()
 		}
 		c.draft.Set("")
 		c.atts.Set(nil)

@@ -4,7 +4,6 @@
 package bots
 
 import (
-	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -88,26 +87,55 @@ func (t *timeline) build() {
 		_ = c.rev.Get()
 		return c.loaded && len(c.msgs) == 0 && len(segs.Get()) == 0
 	}
+	anc := c.ensureAnchor()
+	var listEl *ui.ListElement[string, string]
 	// 外面包一层给边缘渐隐和「回到底部」浮钮做绝对定位参照，尺寸与滚动容器一致且不盖住顶栏。
 	ui.Column().Key("bots-tl-frame-"+c.gid).Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0)).Children(func() {
-		layout.NativeScroll("bots-tl-"+c.gid, t.scroll, layout.NativeScrollOptions{ShowBarOnHover: true, FollowEnd: true}, func() {
-			ui.Column().Key("bots-tl-outer-"+c.gid).Style(
-				s.Width(s.Fill), s.Align(s.Center), s.Padding(theme.Space20, theme.Space24, composerGap, theme.Space24),
-			).Children(func() {
-				ui.Column().Key("bots-tl-col-"+c.gid).Style(s.Width(s.Fill), s.MaxWidth(timelineMaxWidth)).Children(func() {
-					ui.Show(empty, t.buildEmpty)
-					ui.For(segs, func(sg timelineSeg) uint64 { return sg.id }, t.buildTimelineSeg)
-					ui.Show(func() bool { return mergeQueued() != "" }, func() { t.buildQueued(mergeQueued) })
+		listWrap := ui.Column().Key("bots-tl-wrap-"+c.gid).Style(s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0), s.Overflow(s.Clip))
+		listWrap.Children(func() {
+			listEl = ui.List(func() []string { return timelineSingleItem }, func(k string) string { return k }, func(_ string, _ ui.ListRow) {
+				ui.Column().Key("bots-tl-outer-"+c.gid).Style(
+					s.Width(s.Fill), s.Align(s.Center), s.Padding(layout.TurnAnchorTopPadding, theme.Space24, composerGap, theme.Space24),
+				).Children(func() {
+					ui.Column().Key("bots-tl-col-"+c.gid).Style(
+						s.Width(s.Fill), s.MaxWidth(timelineMaxWidth),
+						s.MinHeight(func() s.Length { return s.Px(anc.minHeight.Get()) }),
+					).Children(func() {
+						contentEl := ui.Column().Key("bots-tl-content-" + c.gid).Style(s.Width(s.Fill))
+						anc.bindContent(contentEl)
+						contentEl.Children(func() {
+							ui.Show(empty, t.buildEmpty)
+							ui.For(segs, func(sg timelineSeg) uint64 { return sg.id }, t.buildTimelineSeg)
+							ui.Show(func() bool { return mergeQueued() != "" }, func() { t.buildQueued(mergeQueued) })
+						})
+						contentSz := contentEl.Size()
+						ui.Watch(func() float32 { return contentSz.Get().Height }, func(_, _ float32) {
+							if ctx := ui.Current(); ctx != nil {
+								anc.syncGlide(ctx.Now())
+							}
+						})
+					})
 				})
-			})
+			}).Overscan(1).FollowEnd()
+			listEl.Key("bots-tl-"+c.gid).TrackScroll(t.scroll).Scrollbars(false).Style(
+				s.Width(s.Fill), s.Grow(1), s.Shrink(1), s.MinHeight(0),
+			)
+		})
+		anc.bind(ui.Current(), listEl, t.scroll, t.follow)
+		ui.OnCleanup(func() { anc.unbind(listEl) })
+		layout.AttachNativeListPhysics("bots-tl-"+c.gid, listWrap, listEl.Element, t.scroll, layout.NativeScrollOptions{
+			ShowBarOnHover: true,
+			OnScrollEvent:  func(ev ui.ScrollEvent) { anc.onUserScroll(ev.DY) },
+			OnUserDrag:     anc.freezeByUser,
 		})
 		// 跟随底部期间始终视为停在底端，避免新行入场或流式追高帧间 MaxY 领先导致底部渐隐闪现蒙住头像。
 		layout.BuildScrollEdgeFades(layout.ScrollEdgeFadeSpec{
-			Key:          "bots-tl-" + c.gid,
-			ScrollOffset: t.scroll.Y,
-			ContentBelow: func() float32 { return max(0, t.scroll.MaxY()-t.scroll.Y()) },
-			AtEnd:        func() bool { return t.follow.Get() || t.scroll.MaxY()-t.scroll.Y() <= 1 },
-			BottomMode:   func() layout.BottomEdgeFadeMode { return layout.BottomEdgeFadeDeep },
+			Key:            "bots-tl-" + c.gid,
+			ScrollOffset:   t.scroll.Y,
+			ContentBelow:   func() float32 { return max(0, t.scroll.MaxY()-t.scroll.Y()) },
+			AtEnd:          func() bool { return t.follow.Get() || t.scroll.MaxY()-t.scroll.Y() <= 1 },
+			SuppressBottom: anc.isGlidingOrPending,
+			BottomMode:     func() layout.BottomEdgeFadeMode { return layout.BottomEdgeFadeDeep },
 		})
 		if back := t.p.deps.BackToBottom; back != nil {
 			back(pluginsurface.BackToBottomSpec{
@@ -120,42 +148,7 @@ func (t *timeline) build() {
 			})
 		}
 	})
-	t.watchFollow(seqs)
-}
-
-// watchFollow 维护底部跟随状态与未读提示点；同一帧贴底由 ScrollView.FollowEnd 在布局 pass 内直接完成，
-// 避免 Watch(MaxY) 滞后一帧导致面板展开变窄时内容先往下掉再弹回。
-// 往上翻过就不再拉回，新消息只给「回到底部」加提示点；用户自己发消息时重新贴底。
-func (t *timeline) watchFollow(seqs *ui.Memo[[]int64]) {
-	st, c := t.scroll, t.c
-	ui.Watch(st.Y, func(y, _ float32) {
-		atEnd := y >= st.MaxY()-followSlack
-		if t.returning {
-			if !atEnd && st.Scrolling() {
-				return
-			}
-			t.returning = false
-		}
-		if t.follow.Peek() != atEnd {
-			t.follow.Set(atEnd)
-		}
-		if atEnd {
-			t.unread.Set(false)
-		}
-	})
-	ui.Watch(func() int { return len(seqs.Get()) }, func(n, prev int) {
-		if n <= prev || n == 0 {
-			return
-		}
-		if m, ok := c.message(seqs.Peek()[n-1]); ok && m.Author == authorUser {
-			t.follow.Set(true)
-			st.ScrollTo(0, math.MaxFloat32)
-			return
-		}
-		if !t.follow.Peek() {
-			t.unread.Set(true)
-		}
-	})
+	t.watchFollow(seqs, anc)
 }
 
 func (t *timeline) buildEmpty() {
@@ -235,77 +228,87 @@ func (t *timeline) buildNotice(m groupMessage) {
 
 func (t *timeline) buildUserBubble(m groupMessage) {
 	r := theme.Reader()
-	c, key := t.c, t.msgKey(m.Seq)
+	c, key, anc := t.c, t.msgKey(m.Seq), t.c.ensureAnchor()
 	editing := func() bool { return c.editSeq.Get() == m.Seq }
-	ui.Row().Key(key).Style(s.Width(s.Fill), s.Justify(s.End), s.Dynamic(func() s.Attr {
-		padLeft := float32(64)
-		if editing() {
-			padLeft = 0
-		}
-		return s.Padding(c.msgTopGap(m.Seq), 0, 0, padLeft)
-	})).Children(func() {
-		ui.DynamicOn(editing, func(isEditing bool) {
-			if isEditing {
-				t.buildInlineEditor(m)
-				return
+	renderRow := func() {
+		row := ui.Row().Key(key).Style(s.Width(s.Fill), s.Justify(s.End), s.Dynamic(func() s.Attr {
+			padLeft := float32(64)
+			if editing() {
+				padLeft = 0
 			}
-			hovered, copied := ui.NewSignal(false), ui.NewSignal(false)
-			// 悬停命中收敛在紧贴气泡/附件与操作行的内层列上，避免左侧空白区误触发时间与复制按钮。
-			content := ui.Column().Key(key+"-col").Style(s.MinWidth(0), s.Align(s.End), s.GapY(6))
-			content.OnHover(hovered.Set).Children(func() {
-				if len(m.Attachments) > 0 && t.p.deps.Attachments != nil {
-					t.p.deps.Attachments(key+"-att", m.Attachments)
-				}
-				if strings.TrimSpace(m.Text) != "" {
-					ui.Column().Key(key+"-bubble").Style(
-						s.MinWidth(0), s.Padding(9, 14),
-						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-							return s.Of(s.Radius(cur.RBubble), s.Background(cur.BubbleUserBg))
-						}),
-					).Children(func() {
-						t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", Text: m.Text, Bubble: true})
-					})
-				}
-				if strings.TrimSpace(m.Text) == "" && len(m.Attachments) == 0 {
+			return s.Padding(c.msgTopGap(m.Seq), 0, 0, padLeft)
+		}))
+		anc.applyBubbleArrive(row, m.Seq, ui.Untrack(theme.ReducedOf(r)))
+		row.Children(func() {
+			ui.DynamicOn(editing, func(isEditing bool) {
+				if isEditing {
+					anc.bindEditRow(m.Seq, row)
+					t.buildInlineEditor(m)
 					return
 				}
-				isLast := func() bool { return c.readIsLastUser(m.Seq) }
-				running := c.readRunning
-				action.ActionRow(action.ActionRowSpec{
-					Key: key + "-acts", Gap: action.ActionRowUserGap, Hovered: hovered.Get,
-					FocusTarget: content, Copied: copied, Reduced: theme.ReducedOf(r),
-					Children: func() {
-						if clk := formatClock(m.At); clk != "" {
-							ui.Text(clk).Style(
-								s.FontSize(12), s.FontFeatures("tnum"),
-								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
-							)
-						}
-						buildTimelineCopyButton(key+"-copy", func() string { return userCopyPayload(m) }, copied)
-						action.IconButton(action.IconSpec{
-							Key:      key + "-edit",
-							Icon:     icons.Pencil,
-							Label:    locales.BotsEditAgain,
-							Size:     action.ActionRowButtonSize,
-							IconSize: action.ActionRowIconSize,
-							Radius:   theme.Peek().RBtn,
-							Disabled: func() bool { return running() || !isLast() },
-							Tooltip: func() string {
-								if running() {
-									return locales.ChatEditDisabledRunning()
-								}
-								if !isLast() {
-									return locales.ChatEditDisabledNotLast()
-								}
-								return locales.BotsEditAgain()
-							},
-							OnClick: func() { t.p.ws.beginEdit(c, m) },
+				hovered, copied := ui.NewSignal(false), ui.NewSignal(false)
+				// 悬停命中收敛在紧贴气泡/附件与操作行的内层列上，避免左侧空白区误触发时间与复制按钮。
+				content := ui.Column().Key(key+"-col").Style(s.MinWidth(0), s.Align(s.End), s.GapY(6))
+				content.OnHover(hovered.Set).Children(func() {
+					if len(m.Attachments) > 0 && t.p.deps.Attachments != nil {
+						t.p.deps.Attachments(key+"-att", m.Attachments)
+					}
+					if strings.TrimSpace(m.Text) != "" {
+						ui.Column().Key(key+"-bubble").Style(
+							s.MinWidth(0), s.Padding(9, 14),
+							theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+								return s.Of(s.Radius(cur.RBubble), s.Background(cur.BubbleUserBg))
+							}),
+						).Children(func() {
+							t.p.deps.markdown(pluginsurface.MarkdownSpec{Key: key + "-md", Text: m.Text, Bubble: true})
 						})
-					},
+					}
+					if strings.TrimSpace(m.Text) == "" && len(m.Attachments) == 0 {
+						return
+					}
+					isLast := func() bool { return c.readIsLastUser(m.Seq) }
+					running := c.readRunning
+					action.ActionRow(action.ActionRowSpec{
+						Key: key + "-acts", Gap: action.ActionRowUserGap, Hovered: hovered.Get,
+						FocusTarget: content, Copied: copied, Reduced: theme.ReducedOf(r),
+						Children: func() {
+							if clk := formatClock(m.At); clk != "" {
+								ui.Text(clk).Style(
+									s.FontSize(12), s.FontFeatures("tnum"),
+									s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+								)
+							}
+							buildTimelineCopyButton(key+"-copy", func() string { return userCopyPayload(m) }, copied)
+							action.IconButton(action.IconSpec{
+								Key:      key + "-edit",
+								Icon:     icons.Pencil,
+								Label:    locales.BotsEditAgain,
+								Size:     action.ActionRowButtonSize,
+								IconSize: action.ActionRowIconSize,
+								Radius:   theme.Peek().RBtn,
+								Disabled: func() bool { return running() || !isLast() },
+								Tooltip: func() string {
+									if running() {
+										return locales.ChatEditDisabledRunning()
+									}
+									if !isLast() {
+										return locales.ChatEditDisabledNotLast()
+									}
+									return locales.BotsEditAgain()
+								},
+								OnClick: func() { t.p.ws.beginEdit(c, m) },
+							})
+						},
+					})
 				})
 			})
 		})
-	})
+	}
+	if anc.isLiveInsert(m.Seq) && !ui.Untrack(theme.ReducedOf(r)) {
+		display.RevealEntrance(key+"-ins", true, false, renderRow)
+		return
+	}
+	renderRow()
 }
 
 func (t *timeline) msgKey(seq int64) string {

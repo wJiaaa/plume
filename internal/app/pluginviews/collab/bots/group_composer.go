@@ -10,15 +10,18 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
+	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/engines/pluginsurface"
 	"plume/internal/ui/engines/richinput/composer"
 	"plume/internal/ui/tokens/icons"
+	"plume/internal/ui/tokens/motion"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -247,6 +250,31 @@ func (c *groupConv) readRunning() bool {
 	return c.isRunning()
 }
 
+// isBusyBefore 报告在 seq 之前开启的轮次是否仍有在途排队/运行任务，防止本条新消息自己的轮次先返回时误判为并发插话。
+func (c *groupConv) isBusyBefore(seq int64, deps hostKit) bool {
+	for _, r := range c.rounds {
+		if r.Seq >= seq {
+			continue
+		}
+		if r.Route != nil && r.Route.State == routeJudging {
+			return true
+		}
+		for _, j := range r.Jobs {
+			if j.State == jobQueued || j.State == jobRunning {
+				return true
+			}
+		}
+	}
+	if id := c.activeSpeakerID(deps); id != 0 {
+		if e, ok := c.rowEntryByID(id); ok {
+			if (e.hasMsg && e.msg.Seq < seq) || (e.hasJob && e.job.Round < seq) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (c *groupConv) canEdit(seq int64) bool {
 	return seq > 0 && !c.isRunning() && c.lastUserSeq() == seq
 }
@@ -360,12 +388,21 @@ func (ws *botsWorkspace) submitEdit(c *groupConv) {
 			c.editErr.Set(err.Error())
 			return
 		}
+		anc := c.ensureAnchor()
+		bubbleTopY, okTop := anc.editRowTopInContent(editSeq)
 		c.msgs = foldMsgsForEdit(c.msgs, editSeq, res.Message)
 		c.rounds = slices.DeleteFunc(slices.Clone(c.rounds), func(r replyRound) bool { return r.Seq >= editSeq })
 		if c.pending.Seq >= editSeq {
 			c.pending = pendingProject{}
 		}
 		c.clearEdit()
+		if res.Message.Seq > 0 {
+			_, hasPrev := c.prevVisibleMsg(res.Message.Seq)
+			if !okTop {
+				bubbleTopY = anc.realContentH()
+			}
+			anc.startForMessage(res.Message.Seq, bubbleTopY, hasPrev, true, theme.Peek().Reduced)
+		}
 		c.msgEpoch = max(c.msgEpoch, res.Epoch)
 		// 推进世代号并复位在途标志，防止编辑前发出的慢回包复活旧消息或旧轮次。
 		c.mGen++
@@ -435,5 +472,108 @@ func (t *timeline) buildInlineEditor(m groupMessage) {
 			OnCancel:    func() { ws.cancelEdit(c) },
 			Reduced:     theme.ReducedOf(r),
 		})
+	})
+}
+
+func (a *groupTurnAnchor) waitingForGlide(now, mountAt time.Time) bool {
+	if now.Sub(mountAt) >= layout.TurnAnchorBubbleMaxWait {
+		return false
+	}
+	if a.pending {
+		return true
+	}
+	if a.gliding {
+		if a.glideEndAt.IsZero() {
+			return true
+		}
+		return a.glideEndAt.Sub(now) > layout.TurnAnchorBubbleLead
+	}
+	return false
+}
+
+// applyBubbleArrive 在正常平滑发送时先隐藏新气泡，滑入最后 85ms 缓停尾段时原位播放 450ms 微弹。
+// 编辑重发与减少动效时直接显示，保证编辑框与气泡切换全程不空。
+func (a *groupTurnAnchor) applyBubbleArrive(row ui.Element, seq int64, reduced bool) {
+	if a.seq != seq || a.arrivedSeq == seq || a.fromEdit || reduced {
+		return
+	}
+	a.arrivedSeq = seq
+	delay := !a.skipDelay && (a.pending || a.gliding)
+	mountAt := time.Now()
+	if c := ui.Current(); c != nil {
+		mountAt = c.Now()
+	}
+	y0, s0, _ := motion.UserBubbleArriveTransform(0)
+	initAlpha := float32(1)
+	if delay {
+		initAlpha = 0
+	}
+	alphaSig := ui.NewSignal(initAlpha)
+	poseSig := ui.NewSignal(s.Transform{Y: y0, Scale: s0, OriginX: s.Frac(1), OriginY: s.Frac(0.5)})
+	row.Style(ui.LiveOpacity(alphaSig), ui.LivePose(poseSig))
+	popped := !delay
+	popStartAt := mountAt
+	loop := ui.OnFrame(func(f ui.Frame) bool {
+		if theme.Peek().Reduced {
+			alphaSig.Set(1)
+			poseSig.Set(s.Transform{})
+			return false
+		}
+		if !popped {
+			if a.waitingForGlide(f.Now, mountAt) {
+				return true
+			}
+			popped, popStartAt = true, f.Now
+			alphaSig.Set(1)
+		}
+		y, sc, done := motion.UserBubbleArriveTransform(f.Now.Sub(popStartAt))
+		if done {
+			poseSig.Set(s.Transform{})
+			return false
+		}
+		poseSig.Set(s.Transform{Y: y, Scale: sc, OriginX: s.Frac(1), OriginY: s.Frac(0.5)})
+		return true
+	})
+	ui.OnCleanup(loop.Stop)
+}
+
+// watchFollow 维护底部跟随状态、锚定滑行同步与未读提示点；
+// 平时同一帧贴底由单元素 ui.List.FollowEnd 完成，发消息与编辑重发由 groupTurnAnchor 接管 HoldPlace 与 220ms 滑行。
+func (t *timeline) watchFollow(seqs *ui.Memo[[]int64], anc *groupTurnAnchor) {
+	st, c := t.scroll, t.c
+	ui.Watch(func() [3]float32 {
+		b := float32(0)
+		if st.Scrolling() {
+			b = 1
+		}
+		return [3]float32{st.Y(), st.MaxY(), b}
+	}, func(cur, _ [3]float32) {
+		if ctx := ui.Current(); ctx != nil {
+			anc.syncGlide(ctx.Now())
+		}
+		atEnd := cur[0] >= cur[1]-followSlack
+		if t.returning {
+			if !atEnd && cur[2] != 0 {
+				return
+			}
+			t.returning = false
+		}
+		if !anc.frozen && !anc.gliding && t.follow.Peek() != atEnd {
+			t.follow.Set(atEnd)
+		}
+		if atEnd {
+			t.unread.Set(false)
+		}
+	})
+	ui.Watch(func() int { return len(seqs.Get()) }, func(n, prev int) {
+		if n <= prev || n == 0 {
+			return
+		}
+		if m, ok := c.message(seqs.Peek()[n-1]); ok && m.Author == authorUser {
+			return
+		}
+		if !t.follow.Peek() {
+			t.unread.Set(true)
+		}
 	})
 }

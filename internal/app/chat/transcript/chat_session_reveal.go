@@ -282,8 +282,8 @@ func buildTranscriptEdgeFades(
 const (
 	// EasePlumeOut(0.61) 已完成 95.7% 位移；距 GlideEndAt 剩余 85ms 进入最后缓停尾段时即放行气泡弹出，
 	// 让滚动到顶与原生微弹自然衔接，避免画面已停在顶部却干等 ~85ms 才露脸。
-	turnAnchorBubbleLead                 = 85 * time.Millisecond
-	turnAnchorBubbleMaxWait              = turnAnchorGlideDuration - turnAnchorBubbleLead
+	turnAnchorBubbleLead                 = layout.TurnAnchorBubbleLead
+	turnAnchorBubbleMaxWait              = layout.TurnAnchorBubbleMaxWait
 	turnAnchorTailPostGlideDelay         = 60 * time.Millisecond
 	turnAnchorTailDuration               = 170 * time.Millisecond
 	turnAnchorTailLiftY          float32 = 5

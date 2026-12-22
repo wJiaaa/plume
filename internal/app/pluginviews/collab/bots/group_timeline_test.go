@@ -300,12 +300,14 @@ func TestGroupTimelineFollowsUntilUserScrollsUp(t *testing.T) {
 		t.Fatalf("回到底部后应继续跟随新内容并清掉提示点：y=%v max=%v unread=%v", st.Y(), st.MaxY(), back.Unread())
 	}
 
-	// 又往上翻了，但自己发了消息：重新贴底。
+	// 又往上翻了，但自己发了消息：经 220ms 平滑滑行重新贴底。
 	st.ScrollTo(0, 0)
 	e.settle()
 	add(authorUser)
 	bridge.emitActivity(gid)
-	e.settle()
+	for range 18 {
+		e.tt.Frame()
+	}
 	if !atBottom() {
 		t.Fatalf("自己发消息后应重新贴底：y=%v max=%v", st.Y(), st.MaxY())
 	}

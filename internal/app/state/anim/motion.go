@@ -21,7 +21,7 @@ const (
 	PlumeDurationBase   = 200 * time.Millisecond // --plume-t-base
 	PlumeDurationReveal = 260 * time.Millisecond // --plume-t-reveal
 	PlumeDurationSlow   = 300 * time.Millisecond // --plume-t-slow
-	PlumeDurationArrive = 450 * time.Millisecond // --plume-t-arrive
+	PlumeDurationArrive = motion.UserBubbleArriveDuration
 
 	// userBubbleSentWindow 对齐旧 Plume UserBubble.tsx 的 SENT_JUST_NOW（3000ms）。
 	userBubbleSentWindow = 3 * time.Second
@@ -36,8 +36,6 @@ var (
 	EasePlumeOut = ui.CubicBezier(0.165, 0.84, 0.44, 1)
 	// EasePlumeSoft 对齐旧 Plume theme.css 的柔和曲线（推理点阵脉冲等）。
 	EasePlumeSoft = ui.CubicBezier(0.4, 0, 0.2, 1)
-	// easePlumeOvershoot 对齐旧 Plume theme.css 的 --plume-e-overshoot（用户气泡发出微弹）。
-	easePlumeOvershoot = ui.CubicBezier(0.34, 1.3, 0.64, 1)
 )
 
 // AnimateToOrJump 透传 theme.AnimateToOrJump，构造尊重 reduced 的 1.0 响应式动画数值。
@@ -299,18 +297,9 @@ func NewUserBubbleArriveTracker() *UserBubbleArriveTracker {
 	return &UserBubbleArriveTracker{items: map[int]*userBubbleArriveState{}}
 }
 
-// UserBubbleArriveTransform 计算用户消息气泡入场在时刻 elapsed 下的位移与缩放，
-// 严格对齐旧 Plume：450ms、cubic-bezier(0.34, 1.3, 0.64, 1)、translateY(6px) scale(0.92) -> 原位、无淡入。
+// UserBubbleArriveTransform 委托 motion.UserBubbleArriveTransform，计算用户消息气泡弹出微弹。
 func UserBubbleArriveTransform(elapsed time.Duration) (y, scale float32, done bool) {
-	if elapsed <= 0 {
-		return 6, 0.92, false
-	}
-	if elapsed >= PlumeDurationArrive {
-		return 0, 1, true
-	}
-	frac := float32(elapsed) / float32(PlumeDurationArrive)
-	p := easePlumeOvershoot(frac)
-	return 6 * (1 - p), 0.92 + 0.08*p, false
+	return motion.UserBubbleArriveTransform(elapsed)
 }
 
 // ApplyUserBubbleArrive 为新发送的用户消息气泡施加 450ms 原位微弹（变换原点 1, 0.5），
