@@ -381,7 +381,7 @@ func TestChildSuppressedStreamTransitionClearsReplyText(t *testing.T) {
 	revealedVal := false
 	ttDirect := ui.NewTester(func() {
 		theme.Bind(ui.NewSignal(p))
-		newView(aDirect, &Host{}).buildReplySegmentFor(directSV, directPane, nil, directMsg, 0, true, true, nil, false, nil, nil, func(rev bool) {
+		newView(aDirect, &Host{}).buildReplySegmentFor(directSV, directPane, nil, directMsg, nil, func(rev bool) {
 			revealedVal = rev
 		})
 	}, 640, 320)

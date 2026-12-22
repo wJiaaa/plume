@@ -473,7 +473,7 @@ const (
 	ItemToolGroup
 	ItemRetry
 	ItemReply
-	// ItemFooter 为收尾句后仍有本轮工作时单独成行的页脚。
+	// ItemFooter 为单回合统一回复操作页脚（位于正文/工具、状态胶囊与文件交付卡之后）。
 	ItemFooter
 	// ItemDelivery 为最末已完成回合的文件交付卡。
 	ItemDelivery
@@ -517,7 +517,6 @@ type TranscriptItem struct {
 	ShowTimeSep       bool
 	GroupKey          string
 	GroupMembers      []ToolGroupMember
-	ShowActions       bool
 	IsTurnTail        bool
 	IsLastRound       bool
 	UserSeq           int

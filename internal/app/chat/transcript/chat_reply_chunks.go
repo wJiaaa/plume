@@ -168,12 +168,10 @@ func sessionTranscriptItemsCachedWithBg(v *state.SessionView, running, showThink
 }
 
 type replyItemOpts struct {
-	TopGap                                 float32
-	Turn, UserSeq                          int
-	IsLastRound                            bool
-	ShowActions, IsTurnTail, StripFollowup bool
-	ReplyTransform                         func(string) string
-	Stats                                  *state.TurnFooterStats
+	TopGap                    float32
+	Turn                      int
+	IsTurnTail, StripFollowup bool
+	ReplyTransform            func(string) string
 }
 
 // appendReplyTranscriptItems 把单条助手正文消息追加为 1 行（短/流式回复）或多个块级虚拟化行（长已完成回复）。
@@ -187,84 +185,56 @@ func appendReplyTranscriptItems(items []state.TranscriptItem, m *state.ChatMessa
 	}
 	if doc := m.SettledReplyDocFor(src); doc != nil {
 		for idx, n := 0, doc.ChunkCount(); idx < n; idx++ {
-			rowGap, isLast, rowStats := float32(0), idx == n-1, (*state.TurnFooterStats)(nil)
+			rowGap, isLast := float32(0), idx == n-1
 			if idx == 0 {
 				rowGap = opts.TopGap
 			}
-			if isLast {
-				rowStats = opts.Stats
-			}
 			items = append(items, state.TranscriptItem{
 				Kind: state.ItemReply, Key: fmt.Sprintf("reply-%d-c%d", m.Id, idx), TopGap: rowGap,
-				Turn: opts.Turn, UserSeq: opts.UserSeq, IsLastRound: opts.IsLastRound, Msg: m,
-				ReplyDoc: doc, ReplyChunkIdx: idx, ShowActions: isLast && opts.ShowActions, IsTurnTail: isLast && opts.IsTurnTail, TurnStats: rowStats,
+				Turn: opts.Turn, Msg: m, ReplyDoc: doc, ReplyChunkIdx: idx, IsTurnTail: isLast && opts.IsTurnTail,
 			})
 		}
 		return items
 	}
 	return append(items, state.TranscriptItem{
 		Kind: state.ItemReply, Key: fmt.Sprintf("reply-%d", m.Id), TopGap: opts.TopGap,
-		Turn: opts.Turn, UserSeq: opts.UserSeq, IsLastRound: opts.IsLastRound, Msg: m,
-		ReplyChunkIdx: -1, ShowActions: opts.ShowActions, IsTurnTail: opts.IsTurnTail, TurnStats: opts.Stats,
+		Turn: opts.Turn, Msg: m, ReplyChunkIdx: -1, IsTurnTail: opts.IsTurnTail,
 	})
 }
 
-// buildReplyChunkSegmentFor 渲染已拆块长回复中的单个分块，使用目标窗格独占 Markdown 选项槽并响应式挂载操作栏。
+// buildReplyChunkSegmentFor 渲染已拆块长回复中的单个分块，使用目标窗格独占 Markdown 选项槽。
 func (a *view) buildReplyChunkSegmentFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
-	mdOpts *markdown.Options,
 	m *state.ChatMessage,
 	doc *markdown.PreparedDocument,
 	chunkIdx int,
-	rowKey string,
-	readSnap func() transcriptSnap,
-	turnHovered func() bool,
 ) {
-	col := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d-c%d", m.Id, chunkIdx))).Style(s.Width(s.Fill), s.Gap(4))
-	colHovered := ui.NewSignal(false)
-	col.OnHover(colHovered.Set)
+	col := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d-c%d", m.Id, chunkIdx))).Style(s.Width(s.Fill))
 	cwd := a.paneCWD(cp, view)
 	col.Children(func() {
 		suppressed := cp != nil && cp.Child.FilterReplyText != nil && strings.TrimSpace(cp.Child.FilterReplyText(m.Id, isLastAssistantMsg(view, m.Id), m.Text)) == ""
 		if !suppressed {
 			msgOpts := chatmd.OptionsForPane(a.app, a.host.Markdown, cp, theme.Peek(), cwd, m.Id, chatmd.KindReply)
 			markdown.ViewChunk(doc, chunkIdx, msgOpts).Key(paneScopedKey(cp, fmt.Sprintf("md-%d-c%d", m.Id, chunkIdx)))
-			if strings.TrimSpace(m.Text) != "" {
-				ui.DynamicOn(func() replyActionSig { return replyActionSigOf(snapReplyMeta(readSnap(), rowKey)) }, func(sig replyActionSig) {
-					if sig.show {
-						rm := ui.Untrack(func() replyRowMeta { return snapReplyMeta(readSnap(), rowKey) })
-						a.buildReplyActionsFor(view, cp, m, col, colHovered.Get, rm.userSeq, rm.isLastRound, turnHovered, rm.stats, rm.running)
-					}
-				})
-			}
 		}
 	})
 }
 
-// planRoundFooter 判断单回合的操作页脚挂点与是否独立成行（Align Run.closes / Run.trailer）。
-func planRoundFooter(roundAssts []*state.ChatMessage, running, isLastRound bool) (target *state.ChatMessage, trailer bool) {
+// planRoundFooter 判断单回合统一操作页脚（ItemFooter）的归属回复消息（Align Run.closes）。
+func planRoundFooter(roundAssts []*state.ChatMessage, running, isLastRound bool) *state.ChatMessage {
 	if running && isLastRound {
-		return nil, false
+		return nil
 	}
-	footerIdx := -1
 	for k := len(roundAssts) - 1; k >= 0; k-- {
 		if replySettled(roundAssts[k]) {
 			if strings.TrimSpace(roundAssts[k].Text) != "" {
-				target, footerIdx = roundAssts[k], k
+				return roundAssts[k]
 			}
-			break
+			return nil
 		}
 	}
-	if footerIdx < 0 {
-		return nil, false
-	}
-	for _, later := range roundAssts[footerIdx:] {
-		if len(later.ToolCalls) > 0 {
-			return target, true
-		}
-	}
-	return target, false
+	return nil
 }
 
 func replySettled(m *state.ChatMessage) bool {
@@ -527,7 +497,6 @@ func (a *view) computeTranscriptSnapWithCache(
 		row.SessionActive = false
 		row.ThinkingLive = false
 		row.IsLastUser = false
-		row.ShowActions = false
 		row.IsTurnTail = false
 		row.IsLastRound = false
 		row.UserSeq = 0

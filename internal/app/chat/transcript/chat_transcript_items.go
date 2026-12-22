@@ -71,13 +71,8 @@ type transcriptItemBuilder struct {
 }
 
 type assistantSegEmitCtx struct {
-	turn         int
-	userSeq      int
-	isTailSeg    bool
-	isLastRound  bool
-	stats        *state.TurnFooterStats
-	footerTarget *state.ChatMessage
-	trailer      bool
+	turn      int
+	isTailSeg bool
 }
 
 func (b *transcriptItemBuilder) gapBefore(gap float32) float32 {
@@ -199,15 +194,9 @@ func (b *transcriptItemBuilder) emitAssistantSeg(seg []*state.ChatMessage, ec as
 		if strings.TrimSpace(m.Text) != "" {
 			settleThoughts()
 			flushTools()
-			var itemStats *state.TurnFooterStats
-			isFooter := m == ec.footerTarget
-			if isFooter {
-				itemStats = ec.stats
-			}
 			b.items = appendReplyTranscriptItems(b.items, m, replyItemOpts{
-				TopGap: b.gapBefore(12), Turn: ec.turn, UserSeq: ec.userSeq, IsLastRound: ec.isLastRound,
-				ShowActions: isFooter && !ec.trailer, IsTurnTail: isNewest,
-				StripFollowup: b.opts.StripFollowup, ReplyTransform: b.opts.ReplyTransform, Stats: itemStats,
+				TopGap: b.gapBefore(12), Turn: ec.turn, IsTurnTail: isNewest,
+				StripFollowup: b.opts.StripFollowup, ReplyTransform: b.opts.ReplyTransform,
 			})
 		}
 		if len(m.ToolCalls) > 0 {
@@ -249,14 +238,10 @@ func (b *transcriptItemBuilder) emitUserMessage(m *state.ChatMessage, msgIdx, tu
 
 func (b *transcriptItemBuilder) emitAssistantSpan(
 	seg []*state.ChatMessage, isFinalSegOfRound bool,
-	turn, roundUserSeq int, isLastRound bool,
-	roundStats *state.TurnFooterStats, footerTarget *state.ChatMessage, roundTrailer bool,
+	turn int, isLastRound, deferTrailingRuns bool,
 ) int {
 	subStart, maxSegSeq := 0, -1
-	baseCtx := assistantSegEmitCtx{
-		turn: turn, userSeq: roundUserSeq, isLastRound: isLastRound,
-		stats: roundStats, footerTarget: footerTarget, trailer: roundTrailer,
-	}
+	baseCtx := assistantSegEmitCtx{turn: turn}
 	for idx, tm := range seg {
 		if tm.Seq > maxSegSeq {
 			maxSegSeq = tm.Seq
@@ -292,7 +277,7 @@ func (b *transcriptItemBuilder) emitAssistantSpan(
 		b.emitAssistantSeg(seg[subStart:], tailCtx)
 	}
 	if maxSegSeq >= 0 {
-		if isFinalSegOfRound && roundTrailer && footerTarget != nil {
+		if isFinalSegOfRound && deferTrailingRuns {
 			return maxSegSeq
 		}
 		b.emitRunsUpTo(maxSegSeq)
@@ -310,7 +295,14 @@ func (b *transcriptItemBuilder) emitRound(roundStart, roundEnd, roundIdx, turn, 
 	}
 	roundStats := computeTurnStats(roundAssts)
 	isLastRound := roundEnd == len(b.messages)
-	footerTarget, roundTrailer := planRoundFooter(roundAssts, b.opts.Running, isLastRound)
+	footerTarget := planRoundFooter(roundAssts, b.opts.Running, isLastRound)
+	var deliverySettledMsg *state.ChatMessage
+	if isLastRound && !b.opts.Running && !b.opts.BlockingBg && len(roundAssts) > 0 && hasTurnFileChanges(roundAssts) {
+		if settledMsg, ok := roundSettledForDelivery(b.messages[roundStart:roundEnd]); ok {
+			deliverySettledMsg = settledMsg
+		}
+	}
+	deferTrailingRuns := footerTarget != nil || deliverySettledMsg != nil
 	deferredRoundSeq := -1
 
 	for k := roundStart; k < roundEnd; {
@@ -327,24 +319,29 @@ func (b *transcriptItemBuilder) emitRound(roundStart, roundEnd, roundIdx, turn, 
 			}
 			k++
 		}
-		if def := b.emitAssistantSpan(b.messages[segStart:k], k == roundEnd, turn, roundUserSeq, isLastRound, roundStats, footerTarget, roundTrailer); def >= 0 {
+		if def := b.emitAssistantSpan(b.messages[segStart:k], k == roundEnd, turn, isLastRound, deferTrailingRuns); def >= 0 {
 			deferredRoundSeq = def
 		}
 	}
-	if roundTrailer && footerTarget != nil {
+	// 仅在最末已结算回合存在净文件变更时挂出唯一交付卡，位于本轮回复与工具组之后、统一操作页脚之前；
+	// 运行中、停在未结算工具步或存在未返回子 Agent / 运行中一次性后台命令时不挂出。
+	if deliverySettledMsg != nil {
 		b.items = append(b.items, state.TranscriptItem{
-			Kind: state.ItemFooter, Key: fmt.Sprintf("footer-%d", footerTarget.Id),
-			TopGap: 6, Turn: turn, UserSeq: roundUserSeq, IsLastRound: isLastRound, Msg: footerTarget, TurnStats: roundStats,
+			Kind: state.ItemDelivery, Key: fmt.Sprintf("delivery-t%d-%d", turn, deliverySettledMsg.Id),
+			TopGap: b.gapBefore(10), Turn: turn, TurnMessages: roundAssts,
 		})
 	}
-	// 仅在最末已结算回合存在净文件变更时挂出唯一交付卡；运行中、停在未结算工具步或存在未返回子 Agent / 运行中一次性后台命令时不挂出。
-	if isLastRound && !b.opts.Running && !b.opts.BlockingBg && len(roundAssts) > 0 && hasTurnFileChanges(roundAssts) {
-		if settledMsg, ok := roundSettledForDelivery(b.messages[roundStart:roundEnd]); ok {
-			b.items = append(b.items, state.TranscriptItem{
-				Kind: state.ItemDelivery, Key: fmt.Sprintf("delivery-t%d-%d", turn, settledMsg.Id),
-				TopGap: 8, Turn: turn, TurnMessages: roundAssts,
-			})
+	if footerTarget != nil {
+		// 紧跟正文回复时采用 4dp 顶距（4 + 30 = 34dp），与流式运行尾槽（6 + 28 = 34dp）精确等高零跳动；
+		// 紧跟交付卡或工具组等块级卡片时采用 6dp 留白保持视觉透气。
+		footerGap := float32(6)
+		if len(b.items) > 0 && b.items[len(b.items)-1].Kind == state.ItemReply {
+			footerGap = 4
 		}
+		b.items = append(b.items, state.TranscriptItem{
+			Kind: state.ItemFooter, Key: fmt.Sprintf("footer-%d", footerTarget.Id),
+			TopGap: footerGap, Turn: turn, UserSeq: roundUserSeq, IsLastRound: isLastRound, Msg: footerTarget, TurnStats: roundStats,
+		})
 	}
 	if deferredRoundSeq >= 0 {
 		b.emitRunsUpTo(deferredRoundSeq)
@@ -437,29 +434,29 @@ func buildTranscriptItemsInternal(messages []*state.ChatMessage, compactionRuns 
 }
 
 type (
-	replyRowMeta struct {
-		showActions, isLastRound, isTurnTail, running bool
-		userSeq                                       int
-		stats                                         *state.TurnFooterStats
+	footerRowMeta struct {
+		isLastRound, running bool
+		userSeq              int
+		stats                *state.TurnFooterStats
 	}
 	replyActionSig struct {
-		show, last, run, hasStats bool
-		userSeq                   int
-		stats                     state.TurnFooterStats
+		last, run, hasStats bool
+		userSeq             int
+		stats               state.TurnFooterStats
 	}
 )
 
-func replyActionSigOf(rm replyRowMeta) replyActionSig {
-	sig := replyActionSig{show: rm.showActions, last: rm.isLastRound, run: rm.running, userSeq: rm.userSeq}
+func replyActionSigOf(rm footerRowMeta) replyActionSig {
+	sig := replyActionSig{last: rm.isLastRound, run: rm.running, userSeq: rm.userSeq}
 	if rm.stats != nil {
 		sig.hasStats, sig.stats = true, *rm.stats
 	}
 	return sig
 }
 
-func snapReplyMeta(sn transcriptSnap, key string) replyRowMeta {
+func snapFooterMeta(sn transcriptSnap, key string) footerRowMeta {
 	item, _ := snapItemByKey(sn, key)
-	return replyRowMeta{item.ShowActions, item.IsLastRound, item.IsTurnTail, sn.tail.running, item.UserSeq, item.TurnStats}
+	return footerRowMeta{item.IsLastRound, sn.tail.running, item.UserSeq, item.TurnStats}
 }
 
 func snapItemByKey(sn transcriptSnap, key string) (state.TranscriptItem, bool) {
@@ -471,11 +468,16 @@ func snapItemByKey(sn transcriptSnap, key string) (state.TranscriptItem, bool) {
 	return state.TranscriptItem{}, false
 }
 
+func snapItemIsTurnTail(sn transcriptSnap, key string) bool {
+	it, ok := snapItemByKey(sn, key)
+	return ok && it.IsTurnTail
+}
+
 func makeReplyRevealCallback(readSnap func() transcriptSnap, rowKey string, msg *state.ChatMessage, lastReplyRevealed *ui.Signal[bool]) func(bool) {
 	heldRev := false
 	return func(rev bool) {
 		sn := ui.Untrack(readSnap)
-		isTail := snapReplyMeta(sn, rowKey).isTurnTail || (msg != nil && !msg.Done)
+		isTail := snapItemIsTurnTail(sn, rowKey) || (msg != nil && !msg.Done)
 		if !rev {
 			if isTail {
 				heldRev = true

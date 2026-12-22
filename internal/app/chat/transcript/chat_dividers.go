@@ -264,45 +264,31 @@ func thinkingStillWriting(m *state.ChatMessage) bool {
 	return !m.Done && strings.TrimSpace(m.Text) == "" && len(m.ToolCalls) == 0
 }
 
-// ensureFooterAfterAgentStatus 若状态胶囊紧前的回复/工具/思考行内嵌了 ShowActions 或 HasTail，
-// 分别拆为紧跟胶囊下方的独立 ItemFooter 与 ItemTail，保证胶囊位于运行/思考状态行与操作栏正上方。
+// ensureFooterAfterAgentStatus 在状态胶囊插入回合后整理紧邻尾槽与间距：
+// 拆离前置行上内嵌的 HasTail 为胶囊之后的独立 ItemTail，回填同回合 Turn 以保持整回合悬停连贯，
+// 并规范紧随胶囊之后的 ItemFooter 与 ItemTail 顶距。
 func ensureFooterAfterAgentStatus(items []state.TranscriptItem) []state.TranscriptItem {
-	out := make([]state.TranscriptItem, 0, len(items)+2)
+	out := make([]state.TranscriptItem, 0, len(items)+1)
 	for i := 0; i < len(items); {
 		if items[i].Kind == state.ItemAgentStatus && len(out) > 0 {
 			prev := &out[len(out)-1]
-			var footer, tail state.TranscriptItem
-			hasFooter := false
-			hasTail := false
-			if prev.Kind == state.ItemReply && prev.ShowActions && prev.Msg != nil {
-				footer = state.TranscriptItem{
-					Kind:        state.ItemFooter,
-					Key:         fmt.Sprintf("footer-%d", prev.Msg.Id),
-					TopGap:      6,
-					Turn:        prev.Turn,
-					RoundIdx:    prev.RoundIdx,
-					UserSeq:     prev.UserSeq,
-					IsLastRound: prev.IsLastRound,
-					Msg:         prev.Msg,
-					TurnStats:   prev.TurnStats,
-				}
-				prev.ShowActions = false
-				prev.TurnStats = nil
-				hasFooter = true
-			}
-			if detached, ok := detachEmbeddedTail(prev); ok {
-				tail = detached
-				hasTail = true
-			}
+			tail, hasTail := detachEmbeddedTail(prev)
 			for i < len(items) && items[i].Kind == state.ItemAgentStatus {
-				out = append(out, items[i])
+				status := items[i]
+				if status.Turn < 0 && status.RoundIdx >= 0 && prev.RoundIdx == status.RoundIdx && prev.Turn >= 0 {
+					status.Turn = prev.Turn
+				}
+				out = append(out, status)
 				i++
-			}
-			if hasFooter {
-				out = append(out, footer)
 			}
 			if hasTail {
 				out = append(out, tail)
+			}
+			if i < len(items) && items[i].Kind == state.ItemFooter && items[i].TopGap < 6 {
+				normalized := items[i]
+				normalized.TopGap = 6
+				out = append(out, normalized)
+				i++
 			}
 			if i < len(items) && items[i].Kind == state.ItemTail && items[i].TopGap != tailDefaultTopGap {
 				// 状态胶囊插在原独立等待行前时，尾槽不再紧跟用户消息，恢复紧凑 6pt 间距。

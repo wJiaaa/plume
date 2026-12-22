@@ -474,15 +474,65 @@ func (a *view) buildArcReplyCoreControlsFor(
 	}
 }
 
-func bindTranscriptRowFocusHover(rowEl ui.Element, it state.TranscriptItem, hoveredTurn *ui.Signal[int], focusedFrom *ui.Signal[string], focusedRowRect *ui.Signal[ui.Rect]) {
-	if it.Kind != state.ItemUser && it.Kind != state.ItemShowEarlier && it.Kind != state.ItemShowLater && it.Turn >= 0 {
-		turn := it.Turn
+type turnHoverTracker struct {
+	rows map[string]int
+	sig  *ui.Signal[int]
+}
+
+func newTurnHoverTracker() *turnHoverTracker {
+	return &turnHoverTracker{
+		rows: make(map[string]int, 4),
+		sig:  ui.NewSignal(-1),
+	}
+}
+
+func (t *turnHoverTracker) Get() int { return t.sig.Get() }
+
+func (t *turnHoverTracker) setRow(key string, turn int, in bool) {
+	if in {
+		t.rows[key] = turn
+		kit.SetSignalIfChanged(t.sig, turn)
+		return
+	}
+	if _, ok := t.rows[key]; !ok {
+		return
+	}
+	delete(t.rows, key)
+	t.sync()
+}
+
+func (t *turnHoverTracker) clearRow(c *ui.Context, key string) {
+	if _, ok := t.rows[key]; !ok {
+		return
+	}
+	delete(t.rows, key)
+	if c != nil {
+		// 因为 ui.OnCleanup 可能在渲染或列表重排期间同步执行，所以延后至 c.Post 回写悬停信号避免触发 OwnedWrites。
+		c.Post(t.sync)
+		return
+	}
+	t.sync()
+}
+
+func (t *turnHoverTracker) sync() {
+	next := -1
+	for _, turn := range t.rows {
+		if turn > next {
+			next = turn
+		}
+	}
+	kit.SetSignalIfChanged(t.sig, next)
+}
+
+func bindTranscriptRowFocusHover(rowEl ui.Element, it state.TranscriptItem, hover *turnHoverTracker, focusedFrom *ui.Signal[string], focusedRowRect *ui.Signal[ui.Rect]) {
+	if hover != nil && it.Kind != state.ItemUser && it.Kind != state.ItemShowEarlier && it.Kind != state.ItemShowLater && it.Turn >= 0 {
+		c := ui.Current()
+		rowKey, turn := it.Key, it.Turn
 		rowEl.OnHover(func(in bool) {
-			if in {
-				hoveredTurn.Set(turn)
-			} else if hoveredTurn.Peek() == turn {
-				hoveredTurn.Set(-1)
-			}
+			hover.setRow(rowKey, turn, in)
+		})
+		ui.OnCleanup(func() {
+			hover.clearRow(c, rowKey)
 		})
 	}
 	ui.Watch(rowEl.FocusWithin, func(in, _ bool) {

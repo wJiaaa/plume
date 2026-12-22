@@ -286,10 +286,13 @@ func TestTranscriptLeftAlignmentCleanCardsAndToolRowHover(t *testing.T) {
 	if !okDT {
 		t.Fatalf("未找到文件交付卡标题：texts=%q", tt.Texts())
 	}
+	if !(bodyRect.Y < delivTitleBefore.Y && delivTitleBefore.Y < copyRect.Y) {
+		t.Fatalf("纵向顺序必须严格为 正文 < 文件交付卡 < 操作栏：bodyY=%.2f delivY=%.2f copyY=%.2f", bodyRect.Y, delivTitleBefore.Y, copyRect.Y)
+	}
 	tt.MoveTo(bodyRect.Center())
 	tt.Frame()
 	if delivTitleAfter, okAfter := tt.Find(m.DeliveryCardTitle(1)); !okAfter || delivTitleAfter.Y != delivTitleBefore.Y {
-		t.Fatalf("悬停显示操作栏前后下方交付卡纵坐标应保持不变：before=%+v after=%+v ok=%v", delivTitleBefore, delivTitleAfter, okAfter)
+		t.Fatalf("悬停显示操作栏前后交付卡纵坐标应保持不变：before=%+v after=%+v ok=%v", delivTitleBefore, delivTitleAfter, okAfter)
 	}
 	hoveredImg := tt.Image()
 	copyIconLeft := firstNonBgX(hoveredImg, pLight.Shell, int(copyRect.X), int(copyRect.X+copyRect.W), int(copyRect.Y)+4, int(copyRect.Y+copyRect.H)-4, 14)

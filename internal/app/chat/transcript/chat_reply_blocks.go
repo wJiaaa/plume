@@ -41,21 +41,16 @@ func (a *view) transformReplyText(view *state.SessionView, cp *pane.ChatPane, m 
 	return out
 }
 
-// buildReplySegmentFor 渲染一段回复正文与操作栏：历史已完成回复直走静态 markdown.View；流式回复消费 msg.EnsureStream() 走 markdown.Stream + 释放层追高。
+// buildReplySegmentFor 渲染一段回复正文：历史已完成回复直走静态 markdown.View；流式回复消费 msg.EnsureStream() 走 markdown.Stream + 释放层追高。
 func (a *view) buildReplySegmentFor(
 	view *state.SessionView,
 	cp *pane.ChatPane,
 	mdOpts *markdown.Options,
 	m *state.ChatMessage,
-	userSeq int,
-	isLastRound, showActions bool,
-	stats *state.TurnFooterStats,
-	sessionRunning bool,
-	readSnap func() transcriptSnap,
 	readFollow func() bool,
 	onReveal func(bool),
 ) {
-	a.buildReplySegmentWithHandoffFor(view, cp, mdOpts, m, userSeq, isLastRound, showActions, stats, sessionRunning, readSnap, readFollow, onReveal, nil)
+	a.buildReplySegmentWithHandoffFor(view, cp, mdOpts, m, readFollow, onReveal, nil)
 }
 
 func (a *view) buildReplySegmentWithHandoffFor(
@@ -63,27 +58,12 @@ func (a *view) buildReplySegmentWithHandoffFor(
 	cp *pane.ChatPane,
 	mdOpts *markdown.Options,
 	m *state.ChatMessage,
-	userSeq int,
-	isLastRound, showActions bool,
-	stats *state.TurnFooterStats,
-	sessionRunning bool,
-	readSnap func() transcriptSnap,
 	readFollow func() bool,
 	onReveal func(bool),
 	handoff *chatrun.HandoffSnapshot,
 ) {
-	col := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d", m.Id))).Style(s.Width(s.Fill), s.Gap(4))
-	colHovered := ui.NewSignal(false)
-	col.OnHover(colHovered.Set)
+	col := ui.Column().Key(paneScopedKey(cp, fmt.Sprintf("msg-%d", m.Id))).Style(s.Width(s.Fill))
 	cwd, hideFollowup := a.paneCWD(cp, view), a.shouldHideFollowupFor(view, cp, m)
-	rowKey := fmt.Sprintf("reply-%d", m.Id)
-	readMeta := func() replyRowMeta {
-		if readSnap == nil {
-			return replyRowMeta{showActions, isLastRound, false, sessionRunning, userSeq, stats}
-		}
-		return snapReplyMeta(readSnap(), rowKey)
-	}
-	// 若无有效文本或被过滤则无需挂操作栏。
 	if m.Done && m.Pace == nil {
 		m.RevealedPrefix = max(m.RevealedPrefix, len(m.Text))
 		c := ui.Current()
@@ -103,12 +83,6 @@ func (a *view) buildReplySegmentWithHandoffFor(
 				msgOpts := chatmd.OptionsForPane(a.app, a.host.Markdown, cp, theme.Peek(), cwd, m.Id, chatmd.KindReply)
 				markdown.View(a.transformReplyText(view, cp, m, m.Text, false, hideFollowup), msgOpts).Key(paneScopedKey(cp, fmt.Sprintf("md-%d", m.Id)))
 			}
-			ui.DynamicOn(func() replyActionSig { return replyActionSigOf(readMeta()) }, func(ak replyActionSig) {
-				if ak.show && !suppressed && strings.TrimSpace(m.Text) != "" {
-					rm := ui.Untrack(readMeta)
-					a.buildReplyActionsFor(view, cp, m, col, colHovered.Get, rm.userSeq, rm.isLastRound, nil, rm.stats, rm.running)
-				}
-			})
 		})
 		return
 	}
@@ -260,24 +234,16 @@ func (a *view) buildReplySegmentWithHandoffFor(
 			} else {
 				renderReply()
 			}
-			type revealState struct {
-				rev bool
-				act replyActionSig
-			}
-			revealedMemo := ui.NewMemo(func() revealState {
-				act := replyActionSigOf(readMeta())
-				return revealState{
-					streamDoneSig.Get() && (mdEl == nil || mdEl.Revealed() == nil || mdEl.Revealed().Get()) && (caughtUp == nil || caughtUp.Get()),
-					act,
-				}
+			revealedMemo := ui.NewMemo(func() bool {
+				return streamDoneSig.Get() && (mdEl == nil || mdEl.Revealed() == nil || mdEl.Revealed().Get()) && (caughtUp == nil || caughtUp.Get())
 			})
 			type promoteKey struct {
-				rs    revealState
+				rev   bool
 				atEnd bool
 			}
 			readPromote := func() promoteKey { return promoteKey{revealedMemo.Get(), transcriptAtEnd(vp)} }
 			maybePromote := func(pk promoteKey) {
-				if pk.rs.rev && pk.atEnd && m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes {
+				if pk.rev && pk.atEnd && m.Streamed && !m.ReplyRevealedOnce && len(m.Text) >= state.ReplyChunkMinBytes {
 					c.Post(func() {
 						if !m.ReplyRevealedOnce && ui.Untrack(readPromote).atEnd && (readFollow == nil || ui.Untrack(readFollow)) {
 							m.ReplyRevealedOnce = true
@@ -288,26 +254,15 @@ func (a *view) buildReplySegmentWithHandoffFor(
 			}
 			initPK := ui.Untrack(readPromote)
 			if onReveal != nil {
-				c.Post(func() { onReveal(initPK.rs.rev) })
+				c.Post(func() { onReveal(initPK.rev) })
 			}
 			maybePromote(initPK)
 			ui.Watch(readPromote, func(pk, _ promoteKey) {
-				m.SetLiveRevealSettled(pk.rs.rev, c.Post)
+				m.SetLiveRevealSettled(pk.rev, c.Post)
 				if onReveal != nil {
-					onReveal(pk.rs.rev)
+					onReveal(pk.rev)
 				}
 				maybePromote(pk)
-			})
-			ui.DynamicOn(revealedMemo.Get, func(rs revealState) {
-				if !rs.act.show || strings.TrimSpace(m.Text) == "" {
-					return
-				}
-				if rs.rev {
-					rm := ui.Untrack(readMeta)
-					a.buildReplyActionsFor(view, cp, m, col, colHovered.Get, rm.userSeq, rm.isLastRound, nil, rm.stats, rm.running)
-				} else {
-					ui.Box().Key(paneScopedKey(cp, fmt.Sprintf("actions-slot-%d", m.Id))).Style(s.Height(30))
-				}
 			})
 		})
 	})

@@ -144,11 +144,11 @@ func TestPhase3CSteerSingleFooterQueueInvariantAndLastNilResumeRow(t *testing.T)
 		if it.Kind == state.ItemUser && it.IsLastUser && it.Msg != nil {
 			lastUserID = it.Msg.Id
 		}
-		if it.Kind == state.ItemReply && it.ShowActions {
+		if it.Kind == state.ItemFooter && it.Msg != nil {
 			footerCount++
 			footerStats = it.TurnStats
 			if it.Msg.Id != 4 {
-				t.Fatalf("唯一页脚应落在最终助手回复上，got msgID=%d", it.Msg.Id)
+				t.Fatalf("唯一页脚应归属最终助手回复，got msgID=%d", it.Msg.Id)
 			}
 		}
 	}
