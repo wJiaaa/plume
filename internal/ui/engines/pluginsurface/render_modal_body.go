@@ -377,8 +377,8 @@ func (st *State) buildModalHeader(kp string, pal ui.Reader[theme.Palette], ms *m
 		action.IconButton(action.IconSpec{
 			Key:      kp + "-modal-close",
 			Icon:     icons.Close,
-			Label:    func() string { return "关闭" },
-			Tooltip:  func() string { return "关闭" },
+			Label:    func() string { return st.text(TextClose, "") },
+			Tooltip:  func() string { return st.text(TextClose, "") },
 			Size:     30,
 			IconSize: 15,
 			Tone:     action.IconToneMuted,
@@ -438,8 +438,8 @@ func (st *State) buildSubDialogBodyReactive(ms *mountedSurface, onDismiss func()
 			action.IconButton(action.IconSpec{
 				Key:      kp + "-subdlg-close",
 				Icon:     icons.Close,
-				Label:    func() string { return "关闭" },
-				Tooltip:  func() string { return "关闭" },
+				Label:    func() string { return st.text(TextClose, "") },
+				Tooltip:  func() string { return st.text(TextClose, "") },
 				Size:     26,
 				IconSize: 13,
 				Tone:     action.IconToneMuted,
@@ -472,13 +472,13 @@ func (st *State) buildSubDialogFooter(
 		if sd := subFn(); sd != nil && strings.TrimSpace(sd.CancelLabel) != "" {
 			return sd.CancelLabel
 		}
-		return "取消"
+		return st.text(TextCancel, "")
 	}
 	confirmLabelFn := func() string {
 		if sd := subFn(); sd != nil && strings.TrimSpace(sd.ConfirmLabel) != "" {
 			return sd.ConfirmLabel
 		}
-		return "确定"
+		return st.text(TextConfirm, "")
 	}
 	hasSubmit := ui.NewMemo(func() bool {
 		sd := subFn()

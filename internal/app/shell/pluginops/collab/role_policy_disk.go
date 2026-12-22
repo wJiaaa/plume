@@ -15,7 +15,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/infra/storage/actor"
 	"plume/internal/infra/storage/jsonstore"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/subsessions"
 )
 
 const (
@@ -29,7 +29,7 @@ type rolePolicyFile struct {
 	Policies map[string]rolePolicyRecord `json:"policies"`
 }
 
-// rolePolicyRecord 与 capext.RoleToolPolicy 逐字段对应，会话 ID 由外层键给出。
+// rolePolicyRecord 与 subsessions.RoleToolPolicy 逐字段对应，会话 ID 由外层键给出。
 // StrictAllowlist 为真而白名单为空表示一个工具都不放行，读回后语义不变。
 type rolePolicyRecord struct {
 	Role               string   `json:"role,omitempty"`
@@ -40,7 +40,7 @@ type rolePolicyRecord struct {
 	SystemPromptAppend string   `json:"systemPromptAppend,omitempty"`
 }
 
-func rolePolicyRecordOf(p capext.RoleToolPolicy) rolePolicyRecord {
+func rolePolicyRecordOf(p subsessions.RoleToolPolicy) rolePolicyRecord {
 	return rolePolicyRecord{
 		Role: p.Role, ReadOnly: p.ReadOnly, StrictAllowlist: p.StrictAllowlist,
 		ToolAllowlist: slices.Clone(p.ToolAllowlist), ToolDenylist: slices.Clone(p.ToolDenylist),
@@ -48,8 +48,8 @@ func rolePolicyRecordOf(p capext.RoleToolPolicy) rolePolicyRecord {
 	}
 }
 
-func (r rolePolicyRecord) policy(sessionID string) capext.RoleToolPolicy {
-	return capext.RoleToolPolicy{
+func (r rolePolicyRecord) policy(sessionID string) subsessions.RoleToolPolicy {
+	return subsessions.RoleToolPolicy{
 		SessionID: sessionID, Role: r.Role, ReadOnly: r.ReadOnly, StrictAllowlist: r.StrictAllowlist,
 		ToolAllowlist: slices.Clone(r.ToolAllowlist), ToolDenylist: slices.Clone(r.ToolDenylist),
 		SystemPromptAppend: r.SystemPromptAppend,

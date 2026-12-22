@@ -85,9 +85,3 @@ func (rt *Runtime) runDeferredProviderOpsWorker() {
 		rt.flushProviderOps(batch.hub, batch.ops)
 	}
 }
-
-func (rt *Runtime) clearDeferredProviderOpsQueue() {
-	rt.mu.Lock()
-	rt.providerOpsQueue = nil
-	rt.mu.Unlock()
-}

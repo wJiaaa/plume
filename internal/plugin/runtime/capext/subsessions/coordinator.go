@@ -1,24 +1,39 @@
-// worktree_collab_subsessions.go 实现轨道一父子协作子会话网关的核心接口、配置与生命周期协调器
-// （sessions.subsession 的原子 launch/LIFO 回滚、start、wait、report）。
-package capext
+// coordinator.go 实现协作子会话网关核心接口、配置与 Launch/Start 生命周期事务（含 LIFO 逆序回滚）。
+package subsessions
 
 import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"plume/internal/core/agent/delivery"
-	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	wt "plume/internal/core/workspace/gitutil/worktree"
 	"plume/internal/plugin/runtime/capimpl"
 )
+
+const (
+	// DefaultWaitTimeout 是 sessions.subsession wait 未指定 timeoutMs 时的默认等待上限。
+	DefaultWaitTimeout = 30 * time.Second
+	// MaxWaitTimeout 是 sessions.subsession wait 允许的最大等待时长。
+	MaxWaitTimeout = 10 * time.Minute
+	// MaxWaitTimeoutMs 是 MaxWaitTimeout 对应的毫秒上限。
+	MaxWaitTimeoutMs = int64(MaxWaitTimeout / time.Millisecond)
+
+	maxReportChangedFiles = 100
+)
+
+// SessionRunner 抽象子会话协调器在未注入专用回调时回退使用的最小宿主会话控制接口（capext.SessionOps 自动满足）。
+type SessionRunner interface {
+	StartSession(ctx context.Context, sessionID, prompt string) (any, error)
+	WaitSession(ctx context.Context, sessionID string, timeout time.Duration) (any, error)
+	ReportSession(ctx context.Context, sessionID string) (any, error)
+	StopSession(ctx context.Context, sessionID string) error
+}
 
 // CollabSubsessionOps 抽象宿主侧 sessions.subsession 能力网关的全部 10 个强类型协作子会话与任务账本动作。
 type CollabSubsessionOps interface {
@@ -72,7 +87,7 @@ type SubsessionTurnRequest struct {
 	ThinkingEffort  string
 	IsContinue      bool
 	TaskID          string
-	// PermissionMode 是这一轮启动方新给的会话权限档位（已规整、已落库），非空时宿主开轮前同步到界面侧的会话摘要。
+	// PermissionMode 是这一轮启动方新给的会话权限档位（已规整、已落库），非空时宿主开轮前同步到界面侧会话摘要。
 	PermissionMode string
 }
 
@@ -85,7 +100,7 @@ type CollabSubsessionConfig struct {
 	CauseTracker       *delivery.CauseTracker
 	LetterLedger       *delivery.LetterLedger
 	WorktreeCoord      *wt.Coordinator
-	SessionOps         SessionOps
+	SessionOps         SessionRunner
 	ListTools          func(ctx context.Context, sessionID string) ([]pluginapi.SubsessionToolInfo, error)
 	CreateWorktree     func(ctx context.Context, req WorktreeCreateRequest) (WorktreeCreateResult, error)
 	RemoveWorktree     func(ctx context.Context, sessionID string) error
@@ -251,8 +266,13 @@ func (c *DefaultCollabSubsessionCoordinator) Launch(
 	var turnID string
 	if req.StartTurn {
 		turnID, err = c.runStartTurn(ctx, SubsessionTurnRequest{
-			SessionID: created.ID, ParentSessionID: req.ParentSessionID, Prompt: req.Prompt,
-			Model: created.Model, ThinkingEffort: created.ThinkingEffort, TaskID: req.TaskID,
+			SessionID:       created.ID,
+			ParentSessionID: req.ParentSessionID,
+			Prompt:          req.Prompt,
+			Model:           created.Model,
+			ThinkingEffort:  created.ThinkingEffort,
+			TaskID:          req.TaskID,
+			PermissionMode:  created.PermissionMode,
 		})
 		if err != nil {
 			return fail(err)
@@ -282,16 +302,22 @@ func (c *DefaultCollabSubsessionCoordinator) Start(
 	if err := c.ensureRestrictedPolicyReady(ctx, sid); err != nil {
 		return pluginapi.SubsessionStartResponse{}, err
 	}
-	// 因为这一轮必须按启动方最新给的档位和批准共享域走（收紧了不能还按旧的松档位跑），所以先落库再开轮，落库失败就不开。
-	perm, scope := sessionPermissionMode(req.PermissionMode), strings.TrimSpace(req.ApprovalScope)
-	if (perm != "" || scope != "") && c.cfg.Store != nil {
-		if _, _, err := c.cfg.Store.SetLaunchSettings(ctx, sid, perm, scope); err != nil {
-			return pluginapi.SubsessionStartResponse{}, capimpl.MapErr(ctx, err)
-		}
+	// 与 Launch 共享唯一权威启动策略规整与持久化语义：先落库再开轮，落库失败则阻断开轮。
+	pol := LaunchPolicy{
+		PermissionMode: NormalizePermissionMode(req.PermissionMode),
+		ApprovalScope:  strings.TrimSpace(req.ApprovalScope),
+	}
+	if err := ApplyLaunchPolicy(ctx, c.cfg.Store, sid, pol); err != nil {
+		return pluginapi.SubsessionStartResponse{}, err
 	}
 	turnID, rawRes, err := c.startTurnWithRaw(ctx, SubsessionTurnRequest{
-		SessionID: sid, Prompt: prompt, Model: strings.TrimSpace(req.Model), PermissionMode: perm,
-		ThinkingEffort: strings.TrimSpace(req.ThinkingEffort), IsContinue: req.IsContinue, TaskID: strings.TrimSpace(req.TaskID),
+		SessionID:      sid,
+		Prompt:         prompt,
+		Model:          strings.TrimSpace(req.Model),
+		PermissionMode: pol.PermissionMode,
+		ThinkingEffort: strings.TrimSpace(req.ThinkingEffort),
+		IsContinue:     req.IsContinue,
+		TaskID:         strings.TrimSpace(req.TaskID),
 	})
 	if err != nil {
 		return pluginapi.SubsessionStartResponse{}, capimpl.MapErr(ctx, err)
@@ -308,180 +334,6 @@ func (c *DefaultCollabSubsessionCoordinator) Start(
 	return pluginapi.SubsessionStartResponse{OK: true, SessionID: sid, TurnID: turnID, Result: rawRes}, nil
 }
 
-// Wait 阻塞等待目标协作任务或子会话收敛至终态或超时；有 TaskLedger 时基于事件订阅零轮询等待。
-func (c *DefaultCollabSubsessionCoordinator) Wait(
-	ctx context.Context,
-	req pluginapi.SubsessionWaitRequest,
-) (pluginapi.SubsessionWaitResponse, error) {
-	sid, tid := strings.TrimSpace(req.SessionID), strings.TrimSpace(req.TaskID)
-	if sid == "" && tid == "" {
-		return pluginapi.SubsessionWaitResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sessions.subsession wait requires sessionId or taskId")
-	}
-	if (sid != "" && !capimpl.IsSafeID(sid)) || (tid != "" && !capimpl.IsSafeID(tid)) {
-		return pluginapi.SubsessionWaitResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid sessionId or taskId")
-	}
-	if req.TimeoutMs < 0 || req.TimeoutMs > sessMaxWaitTimeoutMs {
-		return pluginapi.SubsessionWaitResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("timeoutMs must be in [0, %d]", sessMaxWaitTimeoutMs))
-	}
-	timeout := sessDefaultWaitTimeout
-	if req.TimeoutMs > 0 {
-		timeout = time.Duration(req.TimeoutMs) * time.Millisecond
-	}
-	waitCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-
-	if c.cfg.TaskLedger != nil {
-		if rec, found := c.lookupTask(tid, sid); found {
-			return c.waitOnLedger(ctx, waitCtx, rec.ID)
-		}
-		if tid != "" {
-			return pluginapi.SubsessionWaitResponse{}, pluginapi.NewError(pluginapi.CodeNotFound, "task not found")
-		}
-	}
-	if sid != "" && c.cfg.SessionOps != nil {
-		res, err := c.cfg.SessionOps.WaitSession(waitCtx, sid, timeout)
-		if err != nil {
-			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
-				return pluginapi.SubsessionWaitResponse{SessionID: sid, TimedOut: true}, nil
-			}
-			return pluginapi.SubsessionWaitResponse{}, capimpl.MapErr(waitCtx, err)
-		}
-		raw, mErr := capimpl.MarshalJSON(res)
-		if mErr != nil {
-			return pluginapi.SubsessionWaitResponse{}, mErr
-		}
-		return pluginapi.SubsessionWaitResponse{SessionID: sid, Result: raw}, nil
-	}
-	return pluginapi.SubsessionWaitResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "subsession wait handler is not configured")
-}
-
-func (c *DefaultCollabSubsessionCoordinator) waitOnLedger(
-	outerCtx, waitCtx context.Context,
-	taskID string,
-) (pluginapi.SubsessionWaitResponse, error) {
-	notifyCh := make(chan struct{}, 1)
-	unsub := c.cfg.TaskLedger.Subscribe(func(_ string) {
-		select {
-		case notifyCh <- struct{}{}:
-		default:
-		}
-	})
-	defer unsub()
-
-	for {
-		rec, ok := c.cfg.TaskLedger.Get(taskID)
-		if !ok {
-			return pluginapi.SubsessionWaitResponse{}, pluginapi.NewError(pluginapi.CodeNotFound, "task not found")
-		}
-		if rec.State.IsTerminal() {
-			snap := taskRecordToSnapshot(rec)
-			return pluginapi.SubsessionWaitResponse{
-				SessionID: rec.ChildSessionID, TaskID: rec.ID, State: snap.State, Task: &snap,
-			}, nil
-		}
-		select {
-		case <-notifyCh:
-		case <-waitCtx.Done():
-			if outerCtx.Err() != nil {
-				return pluginapi.SubsessionWaitResponse{}, capimpl.MapErr(outerCtx, outerCtx.Err())
-			}
-			latest, _ := c.cfg.TaskLedger.Get(taskID)
-			snap := taskRecordToSnapshot(latest)
-			return pluginapi.SubsessionWaitResponse{
-				SessionID: latest.ChildSessionID, TaskID: latest.ID, State: snap.State, TimedOut: true, Task: &snap,
-			}, nil
-		}
-	}
-}
-
-// Report 读取目标子会话或协作任务的最新汇报摘要、结果文本与完整任务快照（同时支持无子会话的 provider_native 任务）。
-func (c *DefaultCollabSubsessionCoordinator) Report(
-	ctx context.Context,
-	req pluginapi.SubsessionReportRequest,
-) (pluginapi.SubsessionReportResponse, error) {
-	sid, tid := strings.TrimSpace(req.SessionID), strings.TrimSpace(req.TaskID)
-	if sid == "" && tid == "" {
-		return pluginapi.SubsessionReportResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "sessions.subsession report requires sessionId or taskId")
-	}
-	if (sid != "" && !capimpl.IsSafeID(sid)) || (tid != "" && !capimpl.IsSafeID(tid)) {
-		return pluginapi.SubsessionReportResponse{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid sessionId or taskId")
-	}
-	resp := pluginapi.SubsessionReportResponse{SessionID: sid, TaskID: tid}
-	if rec, ok := c.lookupTask(tid, sid); ok {
-		snap := taskRecordToSnapshot(rec)
-		resp.Task = &snap
-		resp.TaskID = rec.ID
-		resp.State = snap.State
-		resp.ResultText = rec.ResultText
-		if sid == "" {
-			sid = rec.ChildSessionID
-			resp.SessionID = sid
-		}
-	}
-	if sid != "" && c.cfg.SessionOps != nil {
-		if rep, err := c.cfg.SessionOps.ReportSession(ctx, sid); err == nil && rep != nil {
-			if raw, mErr := capimpl.MarshalJSON(rep); mErr == nil {
-				resp.Report = raw
-			}
-		} else if err != nil && resp.Task == nil {
-			return pluginapi.SubsessionReportResponse{}, capimpl.MapErr(ctx, err)
-		}
-	}
-	// 读不到消息时结果照常返回，只是少了兜底的回复正文和改动的文件。
-	if sid != "" && c.cfg.Store != nil {
-		if msgs, err := c.cfg.Store.Messages(ctx, sid); err == nil {
-			if resp.ResultText == "" {
-				resp.ResultText = latestAssistantText(msgs)
-			}
-			resp.ChangedFiles = lastTurnChangedFiles(msgs)
-		}
-	}
-	if resp.Summary == "" && resp.ResultText != "" {
-		title := ""
-		if resp.Task != nil {
-			title = cmp.Or(resp.Task.Description, resp.Task.Agent)
-		}
-		resp.Summary = delivery.FormatReport(title, resp.ResultText)
-	}
-	if resp.Task == nil && len(resp.Report) == 0 && resp.ResultText == "" && c.cfg.SessionOps == nil && c.cfg.Store == nil {
-		return pluginapi.SubsessionReportResponse{}, pluginapi.NewError(pluginapi.CodeUnsupported, "subsession report handler is not configured")
-	}
-	return resp, nil
-}
-
-// maxReportChangedFiles 是结果里最多列出的改动文件数，一次大改也不至于把结果撑得太大。
-const maxReportChangedFiles = 100
-
-// lastTurnChangedFiles 取会话最近一轮宿主记下的改动文件（工具结果和回合上的改动记录，不看模型自己说的），按先后去重。
-// 最近一轮从最后一条用户发起的消息算起；工具结果、系统续写和中途插话不算新的一轮。
-func lastTurnChangedFiles(msgs []llm.Message) []string {
-	start := 0
-	for i := len(msgs) - 1; i >= 0; i-- {
-		if m := msgs[i]; m.Role == llm.RoleUser && !m.IsToolResultOnly() && !m.Synthetic && !m.MidTurn && !m.Steered {
-			start = i
-			break
-		}
-	}
-	var out []string
-	add := func(ref *llm.FileChangeRef) {
-		if ref == nil {
-			return
-		}
-		for _, path := range ref.Paths {
-			if path = strings.TrimSpace(path); path != "" && len(out) < maxReportChangedFiles && !slices.Contains(out, path) {
-				out = append(out, path)
-			}
-		}
-	}
-	for _, m := range msgs[start:] {
-		for _, res := range m.ToolResults() {
-			add(res.Changes)
-		}
-		add(m.FileChanges)
-	}
-	return out
-}
-
 func (c *DefaultCollabSubsessionCoordinator) now() time.Time {
 	if c != nil && c.cfg.Clock != nil {
 		return c.cfg.Clock()
@@ -490,7 +342,8 @@ func (c *DefaultCollabSubsessionCoordinator) now() time.Time {
 }
 
 func (c *DefaultCollabSubsessionCoordinator) buildCreateOptions(ctx context.Context, req pluginapi.SubsessionLaunchRequest) session.CreateOptions {
-	projID, cwd := req.ProjectID, req.CWD
+	projID := req.ProjectID
+	cwd := req.CWD
 	if (projID == "" || cwd == "") && c.cfg.Store != nil {
 		if srcID := cmp.Or(req.ParentSessionID, req.ForkFromSessionID); srcID != "" {
 			if sum, err := c.cfg.Store.Get(ctx, srcID); err == nil {
@@ -500,11 +353,20 @@ func (c *DefaultCollabSubsessionCoordinator) buildCreateOptions(ctx context.Cont
 		}
 	}
 	opts := session.CreateOptions{
-		ProjectID: projID, CWD: cwd, ForkedFrom: req.ForkFromSessionID,
-		Title: req.Title, TitleEdited: req.Title != "", Model: req.Model, ApprovalScope: req.ApprovalScope,
-		ThinkingEffort: req.ThinkingEffort, PinModel: req.PinModel, Steward: req.Steward, PermissionMode: req.PermissionMode,
-		Restricted: isRestrictedLaunch(ctx, req), IsolatedContext: isIsolatedLaunch(ctx, req),
-		RequireWorktree: req.UseWorktree && (subsessionScopeFlags(ctx).RequireWorktree || isRestrictedLaunch(ctx, req)),
+		ProjectID:       projID,
+		CWD:             cwd,
+		ForkedFrom:      req.ForkFromSessionID,
+		Title:           req.Title,
+		TitleEdited:     req.Title != "",
+		Model:           req.Model,
+		ApprovalScope:   req.ApprovalScope,
+		ThinkingEffort:  req.ThinkingEffort,
+		PinModel:        req.PinModel,
+		Steward:         req.Steward,
+		PermissionMode:  req.PermissionMode,
+		Restricted:      isRestrictedLaunch(ctx, req),
+		IsolatedContext: isIsolatedLaunch(ctx, req),
+		RequireWorktree: req.UseWorktree && (ScopeFlagsFromContext(ctx).RequireWorktree || isRestrictedLaunch(ctx, req)),
 	}
 	if req.ParentSessionID == "" {
 		opts.Owner = req.Owner
@@ -593,31 +455,8 @@ func (c *DefaultCollabSubsessionCoordinator) startTurnWithRaw(ctx context.Contex
 	return "", nil, pluginapi.NewError(pluginapi.CodeUnsupported, "subsession start handler is not configured")
 }
 
-type subsessionScopeFlagsKey struct{}
-
-// SubsessionScopeFlags 描述由宿主能力网关注入的受限派生上下文标记（不可由插件请求载荷伪造）。
-type SubsessionScopeFlags struct {
-	Restricted      bool
-	ReadOnly        bool
-	IsolatedContext bool
-	RequireWorktree bool
-}
-
-// WithSubsessionScopeFlags 将宿主能力网关核定的受限派生标记写入上下文。
-func WithSubsessionScopeFlags(ctx context.Context, flags SubsessionScopeFlags) context.Context {
-	return context.WithValue(ctx, subsessionScopeFlagsKey{}, flags)
-}
-
-func subsessionScopeFlags(ctx context.Context) SubsessionScopeFlags {
-	if ctx == nil {
-		return SubsessionScopeFlags{}
-	}
-	f, _ := ctx.Value(subsessionScopeFlagsKey{}).(SubsessionScopeFlags)
-	return f
-}
-
 func isRestrictedLaunch(ctx context.Context, req pluginapi.SubsessionLaunchRequest) bool {
-	if subsessionScopeFlags(ctx).Restricted {
+	if ScopeFlagsFromContext(ctx).Restricted {
 		return true
 	}
 	owner := strings.TrimSpace(req.Owner)
@@ -625,7 +464,7 @@ func isRestrictedLaunch(ctx context.Context, req pluginapi.SubsessionLaunchReque
 }
 
 func isIsolatedLaunch(ctx context.Context, req pluginapi.SubsessionLaunchRequest) bool {
-	if subsessionScopeFlags(ctx).IsolatedContext {
+	if ScopeFlagsFromContext(ctx).IsolatedContext {
 		return true
 	}
 	owner := strings.TrimSpace(req.Owner)

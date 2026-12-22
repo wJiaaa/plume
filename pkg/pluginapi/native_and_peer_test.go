@@ -185,6 +185,10 @@ func TestUISlotPresentationAndExternalEntryValidation(t *testing.T) {
 			slot: UISlotDecl{Kind: UISlotStartPaneItem, ID: "s1", Presentation: PresentationTSX, Entry: "ui/Panel.tsx"},
 		},
 		{
+			name: "tsx presentation on document_viewer rejected",
+			slot: UISlotDecl{Kind: UISlotDocumentViewer, ID: "dv-tsx", Presentation: PresentationTSX, Entry: "ui/Viewer.tsx", Extensions: []string{".pdf"}},
+		},
+		{
 			name: "tsx modal without entry",
 			slot: UISlotDecl{Kind: UISlotModal, ID: "m1", Presentation: PresentationTSX},
 		},
@@ -470,5 +474,79 @@ func TestCapSessionPeerTypesAndManifestSchema(t *testing.T) {
 		if strings.Contains(schemaText, retired) {
 			t.Fatalf("manifest-v2.schema.json must not contain retired token %s", retired)
 		}
+	}
+}
+
+func TestSupportsUISlotPresentationAndTSXMatrix(t *testing.T) {
+	tsxSlots := TSXSupportedSlots()
+	if len(tsxSlots) != 9 {
+		t.Fatalf("expected 9 tsx supported slots, got %d (%v)", len(tsxSlots), tsxSlots)
+	}
+	// 返回切片必须是独立副本，修改不会污染全局契约。
+	tsxSlots[0] = UISlotStartPaneItem
+	if TSXSupportedSlots()[0] != UISlotPage {
+		t.Fatal("TSXSupportedSlots must return an isolated copy")
+	}
+
+	seen := map[UISlotKind]bool{}
+	for _, kind := range TSXSupportedSlots() {
+		if seen[kind] {
+			t.Fatalf("duplicate slot %q in TSXSupportedSlots", kind)
+		}
+		seen[kind] = true
+		if !SupportsUISlotPresentation(kind, PresentationTSX) {
+			t.Fatalf("expected SupportsUISlotPresentation(%s, tsx) == true", kind)
+		}
+		if kind == UISlotModal {
+			if SupportsUISlotPresentation(kind, PresentationHTML) || SupportsUISlotPresentation(kind, PresentationDeclarative) {
+				t.Fatalf("modal must not support explicit html or declarative presentation")
+			}
+		} else {
+			if !SupportsUISlotPresentation(kind, PresentationHTML) || !SupportsUISlotPresentation(kind, PresentationDeclarative) {
+				t.Fatalf("mountable slot %s must support html and declarative presentation", kind)
+			}
+		}
+
+		// 校验每个受支持 TSX 槽位均可通过严格外置清单解析。
+		slot := UISlotDecl{
+			Kind:         kind,
+			ID:           "tsx-" + string(kind),
+			Title:        "TSX " + string(kind),
+			Presentation: PresentationTSX,
+			Entry:        "ui/Slot.tsx",
+		}
+		switch kind {
+		case UISlotToolCard:
+			slot.Tools = []string{"demo_tool"}
+		case UISlotCodeBlock:
+			slot.Languages = []string{"mermaid"}
+		}
+		m := baseManifestForSlotTest([]UISlotDecl{slot})
+		m.UIAssets = []AssetDigest{{Path: "ui/Slot.tsx", SHA256: strings.Repeat("c", 64)}}
+		raw, err := json.Marshal(m)
+		if err != nil {
+			t.Fatalf("marshal tsx manifest for %s: %v", kind, err)
+		}
+		if _, err := ParseManifest(raw); err != nil {
+			t.Fatalf("ParseManifest failed for supported tsx slot %s: %v", kind, err)
+		}
+	}
+
+	// document_viewer 仅支持 html/declarative，不支持 tsx；轻槽位一律不支持三种呈现形态。
+	if SupportsUISlotPresentation(UISlotDocumentViewer, PresentationTSX) {
+		t.Fatal("document_viewer must not support tsx presentation")
+	}
+	if !SupportsUISlotPresentation(UISlotDocumentViewer, PresentationHTML) || !SupportsUISlotPresentation(UISlotDocumentViewer, PresentationDeclarative) {
+		t.Fatal("document_viewer must continue to support html and declarative presentation")
+	}
+	for _, light := range []UISlotKind{UISlotStartPaneItem, UISlotSidebarFooter, UISlotComposerItem, UISlotNativeSettings} {
+		for _, pres := range []UISlotPresentation{PresentationHTML, PresentationDeclarative, PresentationTSX} {
+			if SupportsUISlotPresentation(light, pres) {
+				t.Fatalf("light slot %s must not support %s presentation", light, pres)
+			}
+		}
+	}
+	if SupportsUISlotPresentation(UISlotPanel, UISlotPresentation("")) || SupportsUISlotPresentation(UISlotPanel, UISlotPresentation("unknown")) {
+		t.Fatal("invalid presentation must return false")
 	}
 }

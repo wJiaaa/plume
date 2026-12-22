@@ -52034,3 +52034,435 @@ func SubagentsRequiresActiveSession() string {
 func (msgs Messages) SubagentsRequiresActiveSession() string {
 	return Catalog.Format(msgs.locale, "subagentsRequiresActiveSession", nil)
 }
+
+// PluginSurfaceValidationSummary says "请检查必填字段与有效选项"
+// in the language the app shows.
+func PluginSurfaceValidationSummary() string {
+	return Catalog.Say("pluginSurfaceValidationSummary", nil)
+}
+
+// PluginSurfaceValidationSummary says "请检查必填字段与有效选项"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceValidationSummary() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceValidationSummary", nil)
+}
+
+// PluginSurfaceValidationRequired says "此项为必填"
+// in the language the app shows.
+func PluginSurfaceValidationRequired() string {
+	return Catalog.Say("pluginSurfaceValidationRequired", nil)
+}
+
+// PluginSurfaceValidationRequired says "此项为必填"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceValidationRequired() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceValidationRequired", nil)
+}
+
+// PluginSurfaceValidationRange says "数值超出允许范围"
+// in the language the app shows.
+func PluginSurfaceValidationRange() string {
+	return Catalog.Say("pluginSurfaceValidationRange", nil)
+}
+
+// PluginSurfaceValidationRange says "数值超出允许范围"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceValidationRange() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceValidationRange", nil)
+}
+
+// PluginSurfaceValidationInvalidOption says "请选择有效选项"
+// in the language the app shows.
+func PluginSurfaceValidationInvalidOption() string {
+	return Catalog.Say("pluginSurfaceValidationInvalidOption", nil)
+}
+
+// PluginSurfaceValidationInvalidOption says "请选择有效选项"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceValidationInvalidOption() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceValidationInvalidOption", nil)
+}
+
+// PluginSurfaceOwnerPrefix says "插件 · {owner}"
+// in the language the app shows.
+func PluginSurfaceOwnerPrefix(owner string) string {
+	return Catalog.Say("pluginSurfaceOwnerPrefix", map[string]any{"owner": owner})
+}
+
+// PluginSurfaceOwnerPrefix says "插件 · {owner}"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceOwnerPrefix(owner string) string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceOwnerPrefix", map[string]any{"owner": owner})
+}
+
+// PluginSurfaceClose says "关闭"
+// in the language the app shows.
+func PluginSurfaceClose() string {
+	return Catalog.Say("pluginSurfaceClose", nil)
+}
+
+// PluginSurfaceClose says "关闭"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceClose() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceClose", nil)
+}
+
+// PluginSurfaceCancel says "取消"
+// in the language the app shows.
+func PluginSurfaceCancel() string {
+	return Catalog.Say("pluginSurfaceCancel", nil)
+}
+
+// PluginSurfaceCancel says "取消"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceCancel() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceCancel", nil)
+}
+
+// PluginSurfaceConfirm says "确定"
+// in the language the app shows.
+func PluginSurfaceConfirm() string {
+	return Catalog.Say("pluginSurfaceConfirm", nil)
+}
+
+// PluginSurfaceConfirm says "确定"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceConfirm() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceConfirm", nil)
+}
+
+// PluginSurfaceInProgress says "进行中"
+// in the language the app shows.
+func PluginSurfaceInProgress() string {
+	return Catalog.Say("pluginSurfaceInProgress", nil)
+}
+
+// PluginSurfaceInProgress says "进行中"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceInProgress() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceInProgress", nil)
+}
+
+// PluginSurfaceCopyCommand says "复制命令"
+// in the language the app shows.
+func PluginSurfaceCopyCommand() string {
+	return Catalog.Say("pluginSurfaceCopyCommand", nil)
+}
+
+// PluginSurfaceCopyCommand says "复制命令"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceCopyCommand() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceCopyCommand", nil)
+}
+
+// PluginSurfaceCopyCommandTooltip says "复制 {cmd}"
+// in the language the app shows.
+func PluginSurfaceCopyCommandTooltip(cmd string) string {
+	return Catalog.Say("pluginSurfaceCopyCommandTooltip", map[string]any{"cmd": cmd})
+}
+
+// PluginSurfaceCopyCommandTooltip says "复制 {cmd}"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceCopyCommandTooltip(cmd string) string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceCopyCommandTooltip", map[string]any{"cmd": cmd})
+}
+
+// PluginSurfaceFilterModelsLabel says "筛选模型"
+// in the language the app shows.
+func PluginSurfaceFilterModelsLabel() string {
+	return Catalog.Say("pluginSurfaceFilterModelsLabel", nil)
+}
+
+// PluginSurfaceFilterModelsLabel says "筛选模型"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceFilterModelsLabel() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceFilterModelsLabel", nil)
+}
+
+// PluginSurfaceFilterModelsPlaceholder says "筛选模型名称或 ID…"
+// in the language the app shows.
+func PluginSurfaceFilterModelsPlaceholder() string {
+	return Catalog.Say("pluginSurfaceFilterModelsPlaceholder", nil)
+}
+
+// PluginSurfaceFilterModelsPlaceholder says "筛选模型名称或 ID…"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceFilterModelsPlaceholder() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceFilterModelsPlaceholder", nil)
+}
+
+// PluginSurfaceClearFilter says "清除筛选"
+// in the language the app shows.
+func PluginSurfaceClearFilter() string {
+	return Catalog.Say("pluginSurfaceClearFilter", nil)
+}
+
+// PluginSurfaceClearFilter says "清除筛选"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceClearFilter() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceClearFilter", nil)
+}
+
+// PluginSurfaceNoMatchingModels says "未找到匹配的模型"
+// in the language the app shows.
+func PluginSurfaceNoMatchingModels() string {
+	return Catalog.Say("pluginSurfaceNoMatchingModels", nil)
+}
+
+// PluginSurfaceNoMatchingModels says "未找到匹配的模型"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceNoMatchingModels() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceNoMatchingModels", nil)
+}
+
+// PluginSurfaceUnsavedChanges says "有未保存的更改"
+// in the language the app shows.
+func PluginSurfaceUnsavedChanges() string {
+	return Catalog.Say("pluginSurfaceUnsavedChanges", nil)
+}
+
+// PluginSurfaceUnsavedChanges says "有未保存的更改"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceUnsavedChanges() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceUnsavedChanges", nil)
+}
+
+// PluginSurfaceRevert says "还原"
+// in the language the app shows.
+func PluginSurfaceRevert() string {
+	return Catalog.Say("pluginSurfaceRevert", nil)
+}
+
+// PluginSurfaceRevert says "还原"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceRevert() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceRevert", nil)
+}
+
+// PluginSurfaceShortcutRecordPrompt says "点击录制快捷键"
+// in the language the app shows.
+func PluginSurfaceShortcutRecordPrompt() string {
+	return Catalog.Say("pluginSurfaceShortcutRecordPrompt", nil)
+}
+
+// PluginSurfaceShortcutRecordPrompt says "点击录制快捷键"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceShortcutRecordPrompt() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceShortcutRecordPrompt", nil)
+}
+
+// PluginSurfaceShortcutPressHint says "按下快捷键…"
+// in the language the app shows.
+func PluginSurfaceShortcutPressHint() string {
+	return Catalog.Say("pluginSurfaceShortcutPressHint", nil)
+}
+
+// PluginSurfaceShortcutPressHint says "按下快捷键…"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceShortcutPressHint() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceShortcutPressHint", nil)
+}
+
+// PluginSurfaceShortcutClear says "清除快捷键"
+// in the language the app shows.
+func PluginSurfaceShortcutClear() string {
+	return Catalog.Say("pluginSurfaceShortcutClear", nil)
+}
+
+// PluginSurfaceShortcutClear says "清除快捷键"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceShortcutClear() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceShortcutClear", nil)
+}
+
+// PluginSurfaceEmptyData says "暂无数据"
+// in the language the app shows.
+func PluginSurfaceEmptyData() string {
+	return Catalog.Say("pluginSurfaceEmptyData", nil)
+}
+
+// PluginSurfaceEmptyData says "暂无数据"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceEmptyData() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceEmptyData", nil)
+}
+
+// PluginSurfaceSort says "排序"
+// in the language the app shows.
+func PluginSurfaceSort() string {
+	return Catalog.Say("pluginSurfaceSort", nil)
+}
+
+// PluginSurfaceSort says "排序"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceSort() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceSort", nil)
+}
+
+// PluginSurfaceEmptyDiff says "暂无差异"
+// in the language the app shows.
+func PluginSurfaceEmptyDiff() string {
+	return Catalog.Say("pluginSurfaceEmptyDiff", nil)
+}
+
+// PluginSurfaceEmptyDiff says "暂无差异"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceEmptyDiff() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceEmptyDiff", nil)
+}
+
+// PluginSurfaceDiffFileCount says "{count} 个文件"
+// in the language the app shows.
+func PluginSurfaceDiffFileCount(count string) string {
+	return Catalog.Say("pluginSurfaceDiffFileCount", map[string]any{"count": count})
+}
+
+// PluginSurfaceDiffFileCount says "{count} 个文件"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffFileCount(count string) string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffFileCount", map[string]any{"count": count})
+}
+
+// PluginSurfaceDiffExpandAll says "展开全部"
+// in the language the app shows.
+func PluginSurfaceDiffExpandAll() string {
+	return Catalog.Say("pluginSurfaceDiffExpandAll", nil)
+}
+
+// PluginSurfaceDiffExpandAll says "展开全部"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffExpandAll() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffExpandAll", nil)
+}
+
+// PluginSurfaceDiffCollapseAll says "折叠全部"
+// in the language the app shows.
+func PluginSurfaceDiffCollapseAll() string {
+	return Catalog.Say("pluginSurfaceDiffCollapseAll", nil)
+}
+
+// PluginSurfaceDiffCollapseAll says "折叠全部"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffCollapseAll() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffCollapseAll", nil)
+}
+
+// PluginSurfaceDiffUnified says "统一"
+// in the language the app shows.
+func PluginSurfaceDiffUnified() string {
+	return Catalog.Say("pluginSurfaceDiffUnified", nil)
+}
+
+// PluginSurfaceDiffUnified says "统一"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffUnified() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffUnified", nil)
+}
+
+// PluginSurfaceDiffSplit says "分栏"
+// in the language the app shows.
+func PluginSurfaceDiffSplit() string {
+	return Catalog.Say("pluginSurfaceDiffSplit", nil)
+}
+
+// PluginSurfaceDiffSplit says "分栏"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffSplit() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffSplit", nil)
+}
+
+// PluginSurfaceDiffWrap says "自动换行"
+// in the language the app shows.
+func PluginSurfaceDiffWrap() string {
+	return Catalog.Say("pluginSurfaceDiffWrap", nil)
+}
+
+// PluginSurfaceDiffWrap says "自动换行"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffWrap() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffWrap", nil)
+}
+
+// PluginSurfaceDiffAnnotate says "批注"
+// in the language the app shows.
+func PluginSurfaceDiffAnnotate() string {
+	return Catalog.Say("pluginSurfaceDiffAnnotate", nil)
+}
+
+// PluginSurfaceDiffAnnotate says "批注"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffAnnotate() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffAnnotate", nil)
+}
+
+// PluginSurfaceDiffCopyPath says "复制路径"
+// in the language the app shows.
+func PluginSurfaceDiffCopyPath() string {
+	return Catalog.Say("pluginSurfaceDiffCopyPath", nil)
+}
+
+// PluginSurfaceDiffCopyPath says "复制路径"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffCopyPath() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffCopyPath", nil)
+}
+
+// PluginSurfaceDiffCopied says "已复制"
+// in the language the app shows.
+func PluginSurfaceDiffCopied() string {
+	return Catalog.Say("pluginSurfaceDiffCopied", nil)
+}
+
+// PluginSurfaceDiffCopied says "已复制"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffCopied() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffCopied", nil)
+}
+
+// PluginSurfaceDiffCommentPlaceholder says "输入行级批注…"
+// in the language the app shows.
+func PluginSurfaceDiffCommentPlaceholder() string {
+	return Catalog.Say("pluginSurfaceDiffCommentPlaceholder", nil)
+}
+
+// PluginSurfaceDiffCommentPlaceholder says "输入行级批注…"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffCommentPlaceholder() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffCommentPlaceholder", nil)
+}
+
+// PluginSurfaceDiffCommentSave says "提交批注"
+// in the language the app shows.
+func PluginSurfaceDiffCommentSave() string {
+	return Catalog.Say("pluginSurfaceDiffCommentSave", nil)
+}
+
+// PluginSurfaceDiffCommentSave says "提交批注"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceDiffCommentSave() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceDiffCommentSave", nil)
+}
+
+// PluginSurfaceSend says "发送"
+// in the language the app shows.
+func PluginSurfaceSend() string {
+	return Catalog.Say("pluginSurfaceSend", nil)
+}
+
+// PluginSurfaceSend says "发送"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceSend() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceSend", nil)
+}
+
+// PluginSurfaceStop says "停止"
+// in the language the app shows.
+func PluginSurfaceStop() string {
+	return Catalog.Say("pluginSurfaceStop", nil)
+}
+
+// PluginSurfaceStop says "停止"
+// in the language of msgs.
+func (msgs Messages) PluginSurfaceStop() string {
+	return Catalog.Format(msgs.locale, "pluginSurfaceStop", nil)
+}

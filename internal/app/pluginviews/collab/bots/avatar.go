@@ -42,7 +42,7 @@ type avatarPickerSpec struct {
 // buildAvatarPicker 在 open 为真时弹出 4×4 小动物选择；被其他拍档用了的也能选，只是显示得淡一些。
 func buildAvatarPicker(spec avatarPickerSpec) {
 	r := theme.Reader()
-	keys := spec.deps.AvatarKeys
+	keys := spec.deps.Avatar.Keys
 	overlay.PopoverHost(spec.open.Get, overlay.PopoverHostOptions{}, func() {
 		used := spec.used()
 		overlay.Popover(overlay.PopoverSpec{

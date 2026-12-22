@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"plume/internal/core/session"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/subsessions"
 )
 
 func TestRolePolicyStoreStrictEmptyAndRestrictedFailClosed(t *testing.T) {
@@ -43,7 +43,7 @@ func TestRolePolicyStoreStrictEmptyAndRestrictedFailClosed(t *testing.T) {
 	}
 
 	// 2. StrictAllowlist=true 且空切片拒绝全部工具（包括 read）。
-	if err := roles.Apply(ctx, capext.RoleToolPolicy{
+	if err := roles.Apply(ctx, subsessions.RoleToolPolicy{
 		SessionID: restricted.ID, ReadOnly: true, StrictAllowlist: true, ToolAllowlist: []string{},
 	}); err != nil {
 		t.Fatal(err)
@@ -53,7 +53,7 @@ func TestRolePolicyStoreStrictEmptyAndRestrictedFailClosed(t *testing.T) {
 	}
 
 	// 3. 显式白名单放行 read 但仍阻断 write；ClearAll 后再次 fail-closed。
-	_ = roles.Apply(ctx, capext.RoleToolPolicy{
+	_ = roles.Apply(ctx, subsessions.RoleToolPolicy{
 		SessionID: restricted.ID, ReadOnly: true, StrictAllowlist: true, ToolAllowlist: []string{"read", "write"},
 	})
 	if !filter(restricted.ID, readTool) || filter(restricted.ID, writeTool) {

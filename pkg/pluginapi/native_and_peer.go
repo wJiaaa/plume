@@ -21,7 +21,7 @@ func ValidUISlotPresentation(p UISlotPresentation) bool {
 	return p == PresentationHTML || p == PresentationDeclarative || p == PresentationTSX
 }
 
-// IsMountableViewSlot 报告 k 是否属于第一层可挂载视图槽位（外置插件须提供隔离 HTML 入口或声明 declarative 形态，内置可信插件由宿主静态绑定或声明式承载）。
+// IsMountableViewSlot 报告 k 是否属于第一层可挂载视图槽位（外置插件须提供隔离 HTML 入口、声明 declarative 形态或受支持的 tsx 形态，内置可信插件由宿主静态绑定或声明式承载）。
 func IsMountableViewSlot(k UISlotKind) bool {
 	switch k {
 	case UISlotPage, UISlotPanel, UISlotSettings, UISlotToolCard, UISlotRequestCard,
@@ -32,13 +32,49 @@ func IsMountableViewSlot(k UISlotKind) bool {
 	}
 }
 
+// SupportsUISlotPresentation 报告槽位类型 kind 是否支持显式声明的呈现形态 pres。
+// 这是清单校验与宿主挂载分发的唯一权威能力矩阵：document_viewer 依赖只读文件流预览，仅支持 html/declarative，不支持 tsx；
+// modal 仅支持默认声明式（空 presentation）或显式 tsx 呈现。
+func SupportsUISlotPresentation(kind UISlotKind, pres UISlotPresentation) bool {
+	switch pres {
+	case PresentationHTML, PresentationDeclarative:
+		return IsMountableViewSlot(kind)
+	case PresentationTSX:
+		switch kind {
+		case UISlotPage, UISlotPanel, UISlotSettings, UISlotModal,
+			UISlotToolCard, UISlotRequestCard, UISlotCodeBlock,
+			UISlotAgentDelivery, UISlotConversationCard:
+			return true
+		default:
+			return false
+		}
+	default:
+		return false
+	}
+}
+
+// TSXSupportedSlots 返回当前契约矩阵支持 presentation="tsx" 的全部槽位类型有序副本（共 9 类，不含 document_viewer）。
+func TSXSupportedSlots() []UISlotKind {
+	return []UISlotKind{
+		UISlotPage,
+		UISlotPanel,
+		UISlotSettings,
+		UISlotModal,
+		UISlotToolCard,
+		UISlotRequestCard,
+		UISlotCodeBlock,
+		UISlotAgentDelivery,
+		UISlotConversationCard,
+	}
+}
+
 // validateUISlotPresentation 校验单个 UISlotDecl 的 presentation 与 entry/kind 组合约束。
 func validateUISlotPresentation(s UISlotDecl) error {
 	if s.Presentation != "" && !ValidUISlotPresentation(s.Presentation) {
 		return fmt.Errorf("uiSlot %q has invalid presentation %q", s.ID, s.Presentation)
 	}
 	if s.Presentation == PresentationHTML {
-		if !IsMountableViewSlot(s.Kind) {
+		if !SupportsUISlotPresentation(s.Kind, PresentationHTML) {
 			return fmt.Errorf("uiSlot %q (%s) does not support html presentation", s.ID, s.Kind)
 		}
 		if s.Entry == "" || !strings.HasSuffix(s.Entry, ".html") {
@@ -46,7 +82,7 @@ func validateUISlotPresentation(s UISlotDecl) error {
 		}
 	}
 	if s.Presentation == PresentationTSX {
-		if !IsMountableViewSlot(s.Kind) && s.Kind != UISlotModal {
+		if !SupportsUISlotPresentation(s.Kind, PresentationTSX) {
 			return fmt.Errorf("uiSlot %q (%s) does not support tsx presentation", s.ID, s.Kind)
 		}
 		if s.Entry == "" || (!strings.HasSuffix(s.Entry, ".tsx") && !strings.HasSuffix(s.Entry, ".ts")) {
@@ -57,7 +93,7 @@ func validateUISlotPresentation(s UISlotDecl) error {
 		return fmt.Errorf("uiSlot %q non-html entry %q requires explicit presentation", s.ID, s.Entry)
 	}
 	if s.Presentation == PresentationDeclarative {
-		if !IsMountableViewSlot(s.Kind) {
+		if !SupportsUISlotPresentation(s.Kind, PresentationDeclarative) {
 			return fmt.Errorf("uiSlot %q (%s) does not support declarative presentation", s.ID, s.Kind)
 		}
 		if s.Entry != "" {

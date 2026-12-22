@@ -711,6 +711,7 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         "capext": frozenset({
             "capext/sshhost",
             "capext/appearancehost",
+            "capext/subsessions",
             "capext/webhost",
             "capext/media",
             "capext/worktree",
@@ -719,6 +720,7 @@ TIER_B_SAME_DOMAIN_DAG: dict[str, dict[str, frozenset[str]]] = {
         }),
         "capext/sshhost": frozenset(),
         "capext/appearancehost": frozenset({"capimpl"}),
+        "capext/subsessions": frozenset({"capimpl"}),
         "capext/webhost": frozenset({"capimpl"}),
         "capext/media": frozenset({"capimpl"}),
         "capext/worktree": frozenset(),

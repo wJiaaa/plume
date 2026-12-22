@@ -64,9 +64,22 @@ const (
 	minMembers           = 2
 )
 
-// hostKit 包一层宿主给原生视图的通用能力（会话状态、对话窗格、模型、权限与头像），补上判空与默认值。
+// AvatarHost 封装「拍档」视图专属的内置动物头像资源与本地化名称查询（由壳层单独注入，不进入通用 pluginsurface.NativeHost）。
+type AvatarHost struct {
+	Keys   []string
+	Bitmap func(key string) *ui.Bitmap
+	Name   func(key string) string
+}
+
+// Deps 封装「拍档」原生视图所需的通用宿主能力与拍档专属动物头像依赖。
+type Deps struct {
+	pluginsurface.NativeHost
+	Avatar AvatarHost
+}
+
+// hostKit 包一层宿主给「拍档」原生视图的通用能力与专属头像能力，补上判空与默认值。
 // 视图包不直接接触会话存储、文件系统或资源包。
-type hostKit struct{ pluginsurface.NativeHost }
+type hostKit struct{ Deps }
 
 type (
 	sessionMeta   = pluginsurface.SessionInfo
@@ -369,10 +382,10 @@ func (d hostKit) meta(sessionID string) sessionMeta {
 }
 
 func (d hostKit) avatar(key string) ui.ImageSource {
-	if d.Avatar == nil {
+	if d.Avatar.Bitmap == nil {
 		return nil
 	}
-	if bmp := d.Avatar(key); bmp != nil {
+	if bmp := d.Avatar.Bitmap(key); bmp != nil {
 		return bmp
 	}
 	return nil
@@ -477,8 +490,8 @@ func (d hostKit) modelLabel(modelID string) string {
 
 // avatarName 返回头像动物的名字，宿主没提供时为空串。
 func (d hostKit) avatarName(key string) string {
-	if d.AvatarName == nil {
+	if d.Avatar.Name == nil {
 		return ""
 	}
-	return d.AvatarName(key)
+	return d.Avatar.Name(key)
 }

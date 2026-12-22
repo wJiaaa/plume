@@ -14,7 +14,7 @@ import (
 	"plume/internal/core/session"
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/subsessions"
 )
 
 // RolePolicyHookName 是角色策略提示词与只读态 Hook 在 agent.Registry 中的唯一命名与命名空间标识。
@@ -23,7 +23,7 @@ const RolePolicyHookName = "plume.collab.role-policy"
 // RolePolicyStore 以纯 string 键 sync.Map 维护子会话角色工具边界与附加系统提示词（零互斥锁、无 UI 指针键），
 // 配置了数据目录时同步落盘，重启后由 Restore 按会话恢复。
 type RolePolicyStore struct {
-	policies sync.Map        // sessionID(string) -> capext.RoleToolPolicy
+	policies sync.Map        // sessionID(string) -> subsessions.RoleToolPolicy
 	disk     *rolePolicyDisk // 为 nil 时策略只存内存
 }
 
@@ -37,8 +37,8 @@ func newPersistentRolePolicyStore(path string) *RolePolicyStore {
 	return &RolePolicyStore{disk: openRolePolicyDisk(path)}
 }
 
-// Apply 登记或覆盖指定子会话的角色工具策略并排队落盘，同时满足 capext.CollabSubsessionConfig.ApplyRolePolicy 签名。
-func (s *RolePolicyStore) Apply(_ context.Context, policy capext.RoleToolPolicy) error {
+// Apply 登记或覆盖指定子会话的角色工具策略并排队落盘，同时满足 subsessions.CollabSubsessionConfig.ApplyRolePolicy 签名。
+func (s *RolePolicyStore) Apply(_ context.Context, policy subsessions.RoleToolPolicy) error {
 	if sid := strings.TrimSpace(policy.SessionID); s != nil && sid != "" {
 		policy.SessionID = sid
 		s.policies.Store(sid, policy)
@@ -51,7 +51,7 @@ func (s *RolePolicyStore) Apply(_ context.Context, policy capext.RoleToolPolicy)
 	return nil
 }
 
-// Clear 移除指定子会话的角色工具策略及其落盘记录，同时满足 capext.CollabSubsessionConfig.ClearRolePolicy 签名。
+// Clear 移除指定子会话的角色工具策略及其落盘记录，同时满足 subsessions.CollabSubsessionConfig.ClearRolePolicy 签名。
 func (s *RolePolicyStore) Clear(_ context.Context, sessionID string) error {
 	if sid := strings.TrimSpace(sessionID); s != nil && sid != "" {
 		s.policies.Delete(sid)
@@ -79,14 +79,14 @@ func (s *RolePolicyStore) Has(sessionID string) bool {
 }
 
 // Lookup 查询指定子会话当前生效的角色工具策略。
-func (s *RolePolicyStore) Lookup(sessionID string) (capext.RoleToolPolicy, bool) {
+func (s *RolePolicyStore) Lookup(sessionID string) (subsessions.RoleToolPolicy, bool) {
 	if sid := strings.TrimSpace(sessionID); s != nil && sid != "" {
 		if raw, ok := s.policies.Load(sid); ok {
-			pol, valid := raw.(capext.RoleToolPolicy)
+			pol, valid := raw.(subsessions.RoleToolPolicy)
 			return pol, valid
 		}
 	}
-	return capext.RoleToolPolicy{}, false
+	return subsessions.RoleToolPolicy{}, false
 }
 
 // WrapToolFilter 在基础过滤器之上叠加专属 Owner 隔离、角色黑白名单（拒绝优先、完整名/短名匹配）与只读策略例外。

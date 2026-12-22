@@ -130,12 +130,20 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 		}),
 		reg(opsssh.PluginID, pluginapi.UISlotPageSidebar, opsssh.SidebarSlotID, viewsssh.BuildSidebar),
 
-		// V26–V27：「拍档」主页与左栏；宿主只给通用的原生能力，不含拍档专属逻辑
+		// V26–V27：「拍档」主页与左栏；通用能力走 NativeHost，动物头像作为拍档专属依赖单独注入
 		reg(collabbots.PluginID, pluginapi.UISlotPage, collabbots.RailPageID, func(v pluginsurface.View) {
-			viewsbots.BuildPage(v, a.collab.NativeHost(v))
+			av := a.collab.AnimalAvatars()
+			viewsbots.BuildPage(v, viewsbots.Deps{
+				NativeHost: a.collab.NativeHost(v),
+				Avatar:     viewsbots.AvatarHost{Keys: av.Keys, Bitmap: av.Bitmap, Name: av.Name},
+			})
 		}),
 		reg(collabbots.PluginID, pluginapi.UISlotPageSidebar, collabbots.SidebarSlotID, func(v pluginsurface.View) {
-			viewsbots.BuildSidebar(v, a.collab.NativeHost(v))
+			av := a.collab.AnimalAvatars()
+			viewsbots.BuildSidebar(v, viewsbots.Deps{
+				NativeHost: a.collab.NativeHost(v),
+				Avatar:     viewsbots.AvatarHost{Keys: av.Keys, Bitmap: av.Bitmap, Name: av.Name},
+			})
 		}),
 
 		// V21–V25：网页预览、内置浏览器与使用统计设置页

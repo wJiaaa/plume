@@ -4,6 +4,7 @@ package tsxhost
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	tsx "github.com/egoist/mygo-tsx"
@@ -91,6 +92,9 @@ func registerPlumeFormWidgets(app *tsx.App, rec *surfaceRecord) {
 type sliderRenderState struct {
 	label    string
 	disabled bool
+	minVal   float64
+	maxVal   float64
+	step     float64
 }
 
 func mountPlumeSlider(p tsx.Props, rec *surfaceRecord) {
@@ -98,12 +102,12 @@ func mountPlumeSlider(p tsx.Props, rec *surfaceRecord) {
 	if key == "" {
 		key = fmt.Sprintf("plume-slider-%d", widgetKeySeq.Add(1))
 	}
-	minVal := p.Float("min", 0)
-	maxVal := p.Float("max", 100)
-	step := p.Float("step", 0)
+	minFn := p.FloatFunc("min", 0)
+	maxFn := p.FloatFunc("max", 100)
+	stepFn := p.FloatFunc("step", 0)
 	width := float32(p.Float("width", 0))
 	height := float32(p.Float("height", 0))
-	val := p.FloatSignal("value", minVal)
+	val := p.FloatSignal("value", ui.Untrack(minFn))
 	labelFn := p.StringFunc("label")
 	disabledFn := p.BoolFunc("disabled", false)
 
@@ -139,15 +143,21 @@ func mountPlumeSlider(p tsx.Props, rec *surfaceRecord) {
 	}
 
 	ui.DynamicOn(func() sliderRenderState {
-		return sliderRenderState{label: labelFn(), disabled: disabledFn()}
+		return sliderRenderState{
+			label:    labelFn(),
+			disabled: disabledFn(),
+			minVal:   minFn(),
+			maxVal:   maxFn(),
+			step:     stepFn(),
+		}
 	}, func(st sliderRenderState) {
 		el := form.Slider(form.SliderSpec{
 			Key:         key,
 			Label:       st.label,
 			Value:       val,
-			Min:         minVal,
-			Max:         maxVal,
-			Step:        step,
+			Min:         st.minVal,
+			Max:         st.maxVal,
+			Step:        st.step,
 			Width:       width,
 			Height:      height,
 			Disabled:    st.disabled,
@@ -441,9 +451,13 @@ func mountPlumeSelect(p tsx.Props, rec *surfaceRecord) {
 	mono := p.Bool("monospace", false)
 	onChange := p.Callback("onChange")
 
+	parsedOpts := ui.NewMemoFunc(func() []plumeSelectOption {
+		return parsePlumeSelectOptions(optionsFn())
+	}, slices.Equal)
+
 	displayFn := func() string {
 		cur := valSig.Get()
-		for _, opt := range parsePlumeSelectOptions(optionsFn()) {
+		for _, opt := range parsedOpts.Get() {
 			if !opt.Separator && opt.ID == cur {
 				return opt.Label
 			}
@@ -475,7 +489,7 @@ func mountPlumeSelect(p tsx.Props, rec *surfaceRecord) {
 			MaxHeight: maxHeight,
 			Options: func() []form.SelectOption {
 				cur := valSig.Peek()
-				rawOpts := parsePlumeSelectOptions(ui.Untrack(optionsFn))
+				rawOpts := ui.Untrack(parsedOpts.Get)
 				out := make([]form.SelectOption, len(rawOpts))
 				for i, opt := range rawOpts {
 					optID := opt.ID
@@ -508,6 +522,9 @@ type numberFieldRenderState struct {
 	label    string
 	unit     string
 	disabled bool
+	minVal   float64
+	maxVal   float64
+	step     float64
 }
 
 func mountPlumeNumberField(p tsx.Props, rec *surfaceRecord) {
@@ -515,13 +532,13 @@ func mountPlumeNumberField(p tsx.Props, rec *surfaceRecord) {
 	if key == "" {
 		key = fmt.Sprintf("plume-num-%d", widgetKeySeq.Add(1))
 	}
-	minVal := p.Float("min", 0)
-	maxVal := p.Float("max", 100)
-	step := p.Float("step", 1)
+	minFn := p.FloatFunc("min", 0)
+	maxFn := p.FloatFunc("max", 100)
+	stepFn := p.FloatFunc("step", 1)
 	width := float32(p.Float("width", 0))
 	height := float32(p.Float("height", 0))
 	hideSteppers := p.Bool("hideSteppers", false)
-	valSig := p.FloatSignal("value", minVal)
+	valSig := p.FloatSignal("value", ui.Untrack(minFn))
 	labelFn := p.StringFunc("label")
 	unitFn := p.StringFunc("unit")
 	disabledFn := p.BoolFunc("disabled", false)
@@ -532,15 +549,18 @@ func mountPlumeNumberField(p tsx.Props, rec *surfaceRecord) {
 			label:    labelFn(),
 			unit:     unitFn(),
 			disabled: disabledFn(),
+			minVal:   minFn(),
+			maxVal:   maxFn(),
+			step:     stepFn(),
 		}
 	}, func(st numberFieldRenderState) {
 		el := form.NumberField(form.NumberFieldSpec{
 			Key:          key,
 			Label:        st.label,
 			Value:        valSig,
-			Min:          minVal,
-			Max:          maxVal,
-			Step:         step,
+			Min:          st.minVal,
+			Max:          st.maxVal,
+			Step:         st.step,
 			Width:        width,
 			Height:       height,
 			Unit:         st.unit,

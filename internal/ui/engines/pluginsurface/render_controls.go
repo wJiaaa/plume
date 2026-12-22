@@ -238,15 +238,13 @@ func renderInputNodeReactive(key string, ms *mountedSurface, initNode uischema.N
 	fieldKey := draftFieldKey{id: initNode.ID, kind: uischema.NodeInput}
 	field := ms.draft.fieldFor(initNode)
 	valSig := field.textSig
-	errSig := field.errSig
 	disabledFn := func() bool { return ms.surf().Document.Disabled || nodeFn().Disabled }
 	labelFn := func() string { return nodeFn().Label }
 	placeholderFn := func() string { return nodeFn().Placeholder }
-	var errFn func() string
+	errFn := ms.st.fieldErrorFunc(ms.draft, fieldKey)
 	var hasErr func() bool
-	if errSig != nil {
-		errFn = errSig.Get
-		hasErr = func() bool { return errSig.Get() != "" }
+	if errFn != nil {
+		hasErr = func() bool { return errFn() != "" }
 	}
 	var boundLocal *ui.Signal[string]
 	if initNode.BindState != "" && ms != nil && ms.st != nil {

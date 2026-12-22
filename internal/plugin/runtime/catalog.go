@@ -140,14 +140,14 @@ func (rt *Runtime) SetOnCatalogChangedCallback(fn func()) {
 }
 
 func (rt *Runtime) notifyCatalogChanged() {
-	if rt == nil {
+	if rt == nil || rt.IsClosed() {
 		return
 	}
 	rt.catalogVersion.Add(1)
 	rt.mu.RLock()
 	onChanged := rt.onCatalogChanged
 	rt.mu.RUnlock()
-	if onChanged != nil {
+	if onChanged != nil && !rt.IsClosed() {
 		onChanged()
 	}
 }

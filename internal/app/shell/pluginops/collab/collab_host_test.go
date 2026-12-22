@@ -24,6 +24,7 @@ import (
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/subsessions"
 )
 
 func TestSideChatDefaultModelReadsOnlyCurrentKVNeverLegacyPrefs(t *testing.T) {
@@ -463,7 +464,7 @@ func TestCollabSubsessionLifecycleCompensationAndWakeU09(t *testing.T) {
 		t.Cleanup(host.Close)
 
 		// 1. 已有活视图拒启：保留原视图不置 Disposed。
-		if _, err := host.StartSubsessionTurn(ctx, capext.SubsessionTurnRequest{SessionID: childExisting.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
+		if _, err := host.StartSubsessionTurn(ctx, subsessions.SubsessionTurnRequest{SessionID: childExisting.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
 			t.Fatal("StartTurn 拒绝时必须返回错误")
 		}
 		if existingView.Disposed || a.Views[childExisting.ID] != existingView {
@@ -471,7 +472,7 @@ func TestCollabSubsessionLifecycleCompensationAndWakeU09(t *testing.T) {
 		}
 
 		// 2. 临时新建视图拒启：置 Disposed 并摘除。
-		if _, err := host.StartSubsessionTurn(ctx, capext.SubsessionTurnRequest{SessionID: childTransient.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
+		if _, err := host.StartSubsessionTurn(ctx, subsessions.SubsessionTurnRequest{SessionID: childTransient.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
 			t.Fatal("StartTurn 拒绝时必须返回错误")
 		}
 		if a.Views[childTransient.ID] != nil {
@@ -481,7 +482,7 @@ func TestCollabSubsessionLifecycleCompensationAndWakeU09(t *testing.T) {
 		// 3. 已释放视图：直接拒绝且绝不调用 StartTurn。
 		callsBefore := startCalls.Load()
 		existingView.Disposed = true
-		if _, err := host.StartSubsessionTurn(ctx, capext.SubsessionTurnRequest{SessionID: childExisting.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
+		if _, err := host.StartSubsessionTurn(ctx, subsessions.SubsessionTurnRequest{SessionID: childExisting.ID, ParentSessionID: parent.ID, Prompt: "hi"}); err == nil {
 			t.Fatal("已释放视图必须拒绝启动轮次")
 		}
 		if startCalls.Load() != callsBefore {

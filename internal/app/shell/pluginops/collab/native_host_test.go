@@ -48,7 +48,8 @@ func TestNativeHostOnlyServesTheViewsOwnSessions(t *testing.T) {
 	if len(models) != 2 || models[1].ID != "anthropic/opus" || models[1].Name != "Opus" || kit.DefaultModel() != "openai/gpt-5" {
 		t.Fatalf("模型列表或默认模型不对：%+v default=%q", models, kit.DefaultModel())
 	}
-	if kit.AvatarName("fox") == "" || kit.AvatarName("nope") != "" {
+	av := h.AnimalAvatars()
+	if len(av.Keys) == 0 || av.Name("fox") == "" || av.Name("nope") != "" {
 		t.Fatal("内置头像应有动物名，未知头像为空")
 	}
 }

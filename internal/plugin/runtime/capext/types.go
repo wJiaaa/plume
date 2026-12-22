@@ -22,6 +22,7 @@ import (
 	"plume/internal/plugin/runtime/capext/appearancehost"
 	"plume/internal/plugin/runtime/capext/media"
 	"plume/internal/plugin/runtime/capext/sshhost"
+	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/capext/webhost"
 	"plume/internal/plugin/runtime/capext/worktree"
 	"plume/internal/plugin/runtime/capimpl"
@@ -417,7 +418,7 @@ type Deps struct {
 	NotificationOps         NotificationOps
 	TaskLedger              *delivery.TaskLedger
 	SpawnedReports          *delivery.SpawnedReportTracker
-	CollabSubsessionOps     CollabSubsessionOps
+	CollabSubsessionOps     subsessions.CollabSubsessionOps
 	ParentQueueOps          ParentQueueOps
 	Appearance              *appearancehost.Deps
 }

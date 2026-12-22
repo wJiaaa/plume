@@ -93,7 +93,7 @@ type Manager struct {
 	nativeMountVer        atomic.Uint64
 	mountSeqAtomic        atomic.Uint64
 	onPanelMetaInvalidate atomic.Pointer[func()]
-	tsxPublishFn          atomic.Pointer[func(string, string, pluginapi.UIPublishBody) bool]
+	tsxHooks              atomic.Pointer[tsxManagerHooks]
 }
 
 // NewManager 构造隔离 HTML 插件 WebView 宿主管理器。

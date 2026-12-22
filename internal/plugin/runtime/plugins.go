@@ -90,6 +90,7 @@ type Runtime struct {
 	restartQueue              []string
 	restartRunning            bool
 	needAutoStart             bool
+	serviceLifecycleWG        sync.WaitGroup
 	providerOpsQueue          []deferredProviderOpsBatch
 	providerOpsRunning        bool
 	providerOpsWG             sync.WaitGroup
@@ -414,11 +415,11 @@ func (rt *Runtime) SetPluginEnabled(ctx context.Context, pluginID string, enable
 	rt.toggleMu.Unlock()
 
 	rt.dispatchSyncPlan(plan)
-	if onStateChanged != nil && pid != "" {
+	if onStateChanged != nil && pid != "" && !rt.IsClosed() {
 		rt.mu.RLock()
-		latest := rt.toggleSeq[pid] == myToggleSeq
+		latest := !rt.IsClosed() && rt.toggleSeq[pid] == myToggleSeq
 		rt.mu.RUnlock()
-		if latest {
+		if latest && !rt.IsClosed() {
 			onStateChanged(pid, enabled)
 		}
 	}
@@ -454,7 +455,7 @@ func (rt *Runtime) SetErrorCallback(fn func(error)) {
 }
 
 func (rt *Runtime) reportError(op string, err error) {
-	if err == nil || errors.Is(err, context.Canceled) {
+	if err == nil || errors.Is(err, context.Canceled) || rt.IsClosed() {
 		return
 	}
 	log.Printf("plugin runtime %s error: %v", op, err)
@@ -484,24 +485,42 @@ func (rt *Runtime) RefreshAndSync(ctx context.Context) error {
 	return nil
 }
 
-// StartAsync 在主窗口就绪后于后台异步扫描外部插件目录并同步 Agent 工具注册表。
+// StartAsync 在主窗口就绪后于后台异步扫描外部插件目录并同步 Agent 工具注册表；
+// 协程纳入 serviceLifecycleWG 管理并绑定 baseCtx，确保 Close 可确定性收敛且零晚到回调。
 func (rt *Runtime) StartAsync(ctx context.Context) {
 	if rt == nil || rt.host == nil {
 		return
 	}
+	rt.mu.Lock()
+	if rt.IsClosed() {
+		rt.mu.Unlock()
+		return
+	}
+	rt.serviceLifecycleWG.Add(1)
+	rt.mu.Unlock()
 	go func() {
+		defer rt.serviceLifecycleWG.Done()
+		runCtx, runCancel := context.WithCancel(rt.workerBaseCtx())
+		defer runCancel()
+		if ctx != nil {
+			stopLink := context.AfterFunc(ctx, runCancel)
+			defer stopLink()
+		}
 		if err := rt.syncAfterHostUpdate(func() error {
-			_, err := rt.host.Refresh(ctx)
+			_, err := rt.host.Refresh(runCtx)
 			return err
 		}); err != nil {
 			rt.reportError("refresh", err)
 			return
 		}
+		if rt.IsClosed() {
+			return
+		}
 		// 仅在首轮扫描与子系统注册完成后置位，避免 Refresh 失败或早退时过早解除默认模型保护。
 		rt.initialRefreshDone.Store(true)
 		rt.notifyProvidersChanged("")
-		if rt.alarms != nil {
-			rt.alarms.Start(ctx)
+		if rt.alarms != nil && !rt.IsClosed() {
+			rt.alarms.Start(runCtx)
 		}
 	}()
 }
@@ -549,21 +568,26 @@ func (rt *Runtime) IsClosed() bool {
 	return rt == nil || (rt.baseCtx != nil && rt.baseCtx.Err() != nil)
 }
 
-// Close 在应用退出前有界关闭宿主与合批器，按「阻断新调度 → 停闹钟 → 停宿主并触发实例租约撤销 → 兜底清残余租约 → 关内部子系统」顺序幂等回收。
+// Close 在应用退出前有界关闭宿主与合批器，按「锁内原子取消并阻断新调度 → 停闹钟 → 停宿主并触发实例租约撤销 → 等后台协程收净 → 兜底清残余租约 → 关内部子系统」顺序幂等回收。
 func (rt *Runtime) Close(ctx context.Context) error {
 	if rt == nil || rt.host == nil {
 		return nil
 	}
+	rt.mu.Lock()
 	if rt.baseCancel != nil {
 		rt.baseCancel()
 	}
+	rt.restartQueue = nil
+	clear(rt.restartPending)
+	rt.needAutoStart = false
+	rt.providerOpsQueue = nil
+	rt.mu.Unlock()
 	if rt.alarms != nil {
 		rt.alarms.Close()
 	}
-	rt.clearServiceLifecycleQueue()
-	rt.clearDeferredProviderOpsQueue()
 	err := rt.host.Close(ctx)
 	rt.providerOpsWG.Wait()
+	rt.serviceLifecycleWG.Wait()
 	rt.closeAllLeases()
 	rt.closeSubsystems()
 	return err

@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	"plume/internal/infra/locales"
 	"plume/internal/ui/atoms/action"
 	"plume/internal/ui/atoms/layout"
 	"plume/internal/ui/atoms/primitive"
@@ -17,6 +18,13 @@ import (
 	"plume/internal/ui/tokens/icons"
 	"plume/internal/ui/tokens/theme"
 )
+
+func surfaceMessages(rec *surfaceRecord) locales.Messages {
+	if rec != nil && rec.locale != nil {
+		return locales.In(normalizeLocale(rec.locale.Get()))
+	}
+	return locales.In(locales.ActiveLocale())
+}
 
 type plumeDialogProps struct {
 	Key             string  `json:"key,omitempty"`
@@ -107,13 +115,13 @@ func mountPlumeDialog(p tsx.Props, rec *surfaceRecord) {
 		if v := strings.TrimSpace(closeLabelFn()); v != "" {
 			return v
 		}
-		return "Close"
+		return surfaceMessages(rec).PluginSurfaceClose()
 	}
 	resolvedCancelLabel := func() string {
 		if v := strings.TrimSpace(cancelLabelFn()); v != "" {
 			return v
 		}
-		return "Cancel"
+		return surfaceMessages(rec).CommonCancel()
 	}
 
 	ui.Show(openFn, func() {
@@ -222,10 +230,7 @@ func mountPlumeConfirmDialog(p tsx.Props, rec *surfaceRecord) {
 	if width <= 0 {
 		width = 420
 	}
-	var icon *ui.SVG
-	if iconName := strings.TrimSpace(p.String("icon")); iconName != "" {
-		icon = icons.ByName(iconName)
-	}
+	iconFn := p.StringFunc("icon")
 	onCancel := p.Callback("onCancel")
 	onConfirm := p.Callback("onConfirm")
 
@@ -260,27 +265,25 @@ func mountPlumeConfirmDialog(p tsx.Props, rec *surfaceRecord) {
 				r := theme.Reader()
 				inkCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.Ink })
 				mutedCol := theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkMuted })
-				gap := theme.Space8
-				if icon != nil {
-					gap = theme.Space12
-				}
-				ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space20, 0, theme.Space20), s.Gap(gap)).Children(func() {
-					if icon != nil {
-						ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
-							ui.Icon(icon).Style(
-								s.Width(18), s.Height(18), s.NoShrink(true),
-								s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
-									if parseConfirmActionTone(confirmToneFn()) == action.ToneDanger {
-										return cur.Danger
-									}
-									return cur.Accent
-								})),
-							)
-							ui.Text(titleFn).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol))
-						})
-					} else {
+				ui.Column().Style(s.Width(s.Fill), s.Padding(theme.Space20, theme.Space20, 0, theme.Space20), s.Gap(theme.Space10)).Children(func() {
+					ui.DynamicOn(iconFn, func(iconName string) {
+						if trimmed := strings.TrimSpace(iconName); trimmed != "" {
+							ui.Row().Style(s.Width(s.Fill), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
+								ui.Icon(icons.ByName(trimmed)).Style(
+									s.Width(18), s.Height(18), s.NoShrink(true),
+									s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color {
+										if parseConfirmActionTone(confirmToneFn()) == action.ToneDanger {
+											return cur.Danger
+										}
+										return cur.Accent
+									})),
+								)
+								ui.Text(titleFn).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol))
+							})
+							return
+						}
 						ui.Text(titleFn).Style(s.FontSize(theme.FontTitle), s.FontWeight(theme.WeightMedium), s.TextColor(inkCol))
-					}
+					})
 					ui.Show(func() bool { return strings.TrimSpace(detailFn()) != "" }, func() {
 						ui.Text(detailFn).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(mutedCol))
 					})
@@ -292,7 +295,7 @@ func mountPlumeConfirmDialog(p tsx.Props, rec *surfaceRecord) {
 							if v := strings.TrimSpace(cancelLabelFn()); v != "" {
 								return v
 							}
-							return "Cancel"
+							return surfaceMessages(rec).CommonCancel()
 						},
 						Tone:     action.ToneSecondary,
 						Size:     action.SizeXL,

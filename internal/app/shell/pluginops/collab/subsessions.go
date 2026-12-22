@@ -28,6 +28,7 @@ import (
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/subsessions"
 )
 
 // BindCapextDeps 将唯一 RolePolicyStore、子会话原子网关与父队列事务接入 capext.Deps。
@@ -35,7 +36,7 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 	if h == nil || deps == nil {
 		return
 	}
-	cfg := capext.CollabSubsessionConfig{
+	cfg := subsessions.CollabSubsessionConfig{
 		Store:           store,
 		WorktreeCoord:   h.deps.WorktreeCoord,
 		SessionOps:      deps.SessionOps,
@@ -108,7 +109,7 @@ func (h *Host) BindCapextDeps(deps *capext.Deps, store *session.Store) {
 	cfg.OnSessionReconcile = func(_ context.Context, sessionID string, deleteErr error) {
 		h.reconcileSubsessionDeleteFailure(sessionID, deleteErr)
 	}
-	deps.CollabSubsessionOps = capext.NewDefaultCollabSubsessionCoordinator(cfg)
+	deps.CollabSubsessionOps = subsessions.NewDefaultCollabSubsessionCoordinator(cfg)
 	deps.ParentQueueOps = h.NewParentQueueOps(store, deps.SessionOps)
 }
 
@@ -235,7 +236,7 @@ func (h *Host) SendParentSync(ctx context.Context, parentID, text string, delive
 }
 
 // StartSubsessionTurn 解析子会话归属与模型并在 UI 主线程启动首轮或续跑对话。
-func (h *Host) StartSubsessionTurn(ctx context.Context, req capext.SubsessionTurnRequest) (string, error) {
+func (h *Host) StartSubsessionTurn(ctx context.Context, req subsessions.SubsessionTurnRequest) (string, error) {
 	sid := strings.TrimSpace(req.SessionID)
 	if h == nil || h.rt == nil || sid == "" {
 		return "", errors.New("collab subsession start requires active host and sessionId")
@@ -394,7 +395,7 @@ func (h *Host) ResolveTurnModelOnUI(
 }
 
 // OnSpawnOfferPending 将 spawnsession 发起的另开会话 Offer 推入统一审批队列并触发桌面提醒。
-func (h *Host) OnSpawnOfferPending(ctx context.Context, req capext.SubsessionOfferPendingRequest) error {
+func (h *Host) OnSpawnOfferPending(ctx context.Context, req subsessions.SubsessionOfferPendingRequest) error {
 	return h.callUISync(ctx, func() {
 		if h.app == nil {
 			return
@@ -436,7 +437,7 @@ func (h *Host) OnSpawnOfferPending(ctx context.Context, req capext.SubsessionOff
 }
 
 // OnSpawnOfferResolved 在 Offer 结案、超时或撤回时将其从审批队列移除并清理折叠态。
-func (h *Host) OnSpawnOfferResolved(ctx context.Context, req capext.SubsessionOfferResolvedRequest) error {
+func (h *Host) OnSpawnOfferResolved(ctx context.Context, req subsessions.SubsessionOfferResolvedRequest) error {
 	oid := strings.TrimSpace(req.OfferID)
 	if oid == "" {
 		return nil

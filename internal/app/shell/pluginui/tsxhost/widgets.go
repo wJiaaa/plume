@@ -2,9 +2,11 @@
 package tsxhost
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	tsx "github.com/egoist/mygo-tsx"
 	s "github.com/egoist/mygo/style"
@@ -114,18 +116,21 @@ func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
 	tsx.TypedComponent[plumeButtonGroupProps](app, "PlumeButtonGroup", func(p tsx.Props) { mountPlumeButtonGroup(p, rec) })
 	tsx.TypedComponent[plumeSegmentedProps](app, "PlumeSegmented", func(p tsx.Props) { mountPlumeSegmented(p, rec) })
 	tsx.TypedComponent[plumeSegmentedBarProps](app, "PlumeSegmentedBar", mountPlumeSegmentedBar)
-	tsx.TypedComponent[plumeMarkdownProps](app, "PlumeMarkdown", mountPlumeMarkdown)
+	tsx.TypedComponent[plumeMarkdownProps](app, "PlumeMarkdown", func(p tsx.Props) { mountPlumeMarkdown(p, host, rec) })
+	registerPlumePrimitiveWidgets(app, rec)
 	registerPlumeFormWidgets(app, rec)
 	registerPlumeDialogWidgets(app, rec)
 	registerPlumeMediaWidgets(app, host, rec)
 }
 
+type buttonRenderKey struct {
+	tone action.ButtonTone
+	icon string
+}
+
 func mountPlumeButton(p tsx.Props, rec *surfaceRecord) {
 	onClick := p.Callback("onClick")
-	var icon *ui.SVG
-	if iconName := strings.TrimSpace(p.String("icon")); iconName != "" {
-		icon = icons.ByName(iconName)
-	}
+	iconFn := p.StringFunc("icon")
 	var tipFn func() string
 	if p.Has("tooltip") {
 		tipFn = p.StringFunc("tooltip")
@@ -137,15 +142,22 @@ func mountPlumeButton(p tsx.Props, rec *surfaceRecord) {
 	pill := p.Bool("pill", false)
 	disabledFn := p.BoolFunc("disabled", false)
 
-	ui.DynamicOn(func() action.ButtonTone {
-		return parseButtonTone(toneFn())
-	}, func(tone action.ButtonTone) {
+	ui.DynamicOn(func() buttonRenderKey {
+		return buttonRenderKey{
+			tone: parseButtonTone(toneFn()),
+			icon: strings.TrimSpace(iconFn()),
+		}
+	}, func(st buttonRenderKey) {
+		var icon *ui.SVG
+		if st.icon != "" {
+			icon = icons.ByName(st.icon)
+		}
 		el := action.Button(action.ButtonSpec{
 			Key:      key,
 			Label:    labelFn,
 			Tooltip:  tipFn,
 			Icon:     icon,
-			Tone:     tone,
+			Tone:     st.tone,
 			Size:     size,
 			Pill:     pill,
 			Disabled: disabledFn,
@@ -160,42 +172,60 @@ func mountPlumeButton(p tsx.Props, rec *surfaceRecord) {
 	})
 }
 
+type iconButtonRenderKey struct {
+	icon string
+	tone string
+}
+
 func mountPlumeIconButton(p tsx.Props, rec *surfaceRecord) {
 	onClick := p.Callback("onClick")
-	icon := icons.ByName(strings.TrimSpace(p.String("icon")))
+	iconFn := p.StringFunc("icon")
+	toneFn := p.StringFunc("tone")
 	labelFn := p.StringFunc("label")
 	var tipFn func() string
 	if p.Has("tooltip") {
 		tipFn = p.StringFunc("tooltip")
 	}
 	disabledFn := p.BoolFunc("disabled", false)
-	if strings.EqualFold(strings.TrimSpace(p.String("tone")), "outline") {
-		mountOutlineIconButton(p, rec, icon, labelFn, tipFn, disabledFn, onClick)
-		return
-	}
 	var activeFn func() bool
 	if p.Has("active") {
 		activeFn = p.BoolFunc("active", false)
 	}
-	el := action.IconButton(action.IconSpec{
-		Key:        strings.TrimSpace(p.String("key")),
-		Icon:       icon,
-		Label:      labelFn,
-		Tooltip:    tipFn,
-		Tone:       parseIconTone(p.String("tone")),
-		Size:       float32(p.Float("size", 28)),
-		IconSize:   float32(p.Float("iconSize", 0)),
-		Active:     activeFn,
-		Disabled:   disabledFn,
-		ShrinkZero: true,
-		OnClick: func() {
-			rec.markTrustedInput()
-			if onClick != nil {
-				onClick()
-			}
-		},
+	key := strings.TrimSpace(p.String("key"))
+	size := float32(p.Float("size", 28))
+	iconSize := float32(p.Float("iconSize", 0))
+
+	ui.DynamicOn(func() iconButtonRenderKey {
+		return iconButtonRenderKey{
+			icon: strings.TrimSpace(iconFn()),
+			tone: strings.ToLower(strings.TrimSpace(toneFn())),
+		}
+	}, func(st iconButtonRenderKey) {
+		icon := icons.ByName(st.icon)
+		if st.tone == "outline" {
+			mountOutlineIconButton(p, rec, icon, labelFn, tipFn, disabledFn, onClick)
+			return
+		}
+		el := action.IconButton(action.IconSpec{
+			Key:        key,
+			Icon:       icon,
+			Label:      labelFn,
+			Tooltip:    tipFn,
+			Tone:       parseIconTone(st.tone),
+			Size:       size,
+			IconSize:   iconSize,
+			Active:     activeFn,
+			Disabled:   disabledFn,
+			ShrinkZero: true,
+			OnClick: func() {
+				rec.markTrustedInput()
+				if onClick != nil {
+					onClick()
+				}
+			},
+		})
+		p.ApplyStyle(el)
 	})
-	p.ApplyStyle(el)
 }
 
 func mountPlumeBadge(p tsx.Props) {
@@ -305,38 +335,41 @@ func mountPlumeSwitch(p tsx.Props, rec *surfaceRecord) {
 }
 
 func mountPlumeButtonGroup(p tsx.Props, rec *surfaceRecord) {
-	raw := p.String("labels")
+	labelsFn := p.StringFunc("labels")
 	onSelect := p.Callback("onSelect")
-	parts := strings.Split(raw, ",")
-	segs := make([]action.ButtonGroupSegment, 0, len(parts))
-	for i, part := range parts {
-		idx := i
-		lbl := strings.TrimSpace(part)
-		if lbl == "" {
-			continue
+	pill := p.Bool("pill", true)
+
+	ui.DynamicOn(labelsFn, func(raw string) {
+		labels := parseLabelList(raw)
+		segs := make([]action.ButtonGroupSegment, 0, len(labels))
+		for i, lbl := range labels {
+			idx := i
+			// 用信号承载静态标签，避免 action.ButtonGroup 的 ui.Watch 在单测中触发静态 Effect 告警。
+			lblSig := ui.NewSignal(lbl)
+			segs = append(segs, action.ButtonGroupSegment{
+				ID:    fmt.Sprintf("seg-%d", idx),
+				Label: lblSig.Get,
+				OnClick: func() {
+					rec.markTrustedInput()
+					if onSelect != nil {
+						onSelect(idx)
+					}
+				},
+			})
 		}
-		// 用信号承载静态标签，避免 action.ButtonGroup 的 ui.Watch 在单测中触发静态 Effect 告警。
-		lblSig := ui.NewSignal(lbl)
-		segs = append(segs, action.ButtonGroupSegment{
-			ID:    fmt.Sprintf("seg-%d", idx),
-			Label: lblSig.Get,
-			OnClick: func() {
-				rec.markTrustedInput()
-				if onSelect != nil {
-					onSelect(idx)
-				}
-			},
+		if len(segs) == 0 {
+			return
+		}
+		el := action.ButtonGroup(action.ButtonGroupSpec{
+			Variant:  action.ButtonGroupOutline,
+			Pill:     pill,
+			Height:   28,
+			PadX:     12,
+			FontSize: 12,
+			Segments: segs,
 		})
-	}
-	el := action.ButtonGroup(action.ButtonGroupSpec{
-		Variant:  action.ButtonGroupOutline,
-		Pill:     p.Bool("pill", true),
-		Height:   28,
-		PadX:     12,
-		FontSize: 12,
-		Segments: segs,
+		p.ApplyStyle(el)
 	})
-	p.ApplyStyle(el)
 }
 
 func mountPlumeSegmented(p tsx.Props, rec *surfaceRecord) {
@@ -351,13 +384,9 @@ func mountPlumeSegmented(p tsx.Props, rec *surfaceRecord) {
 	sel := p.IntSignal("selected", 0)
 
 	ui.DynamicOn(labelsFn, func(raw string) {
-		parts := strings.Split(raw, ",")
-		opts := make([]form.SegmentedOption, 0, len(parts))
-		for i, part := range parts {
-			lbl := strings.TrimSpace(part)
-			if lbl == "" {
-				continue
-			}
+		labels := parseLabelList(raw)
+		opts := make([]form.SegmentedOption, 0, len(labels))
+		for i, lbl := range labels {
 			text := lbl
 			opts = append(opts, form.SegmentedOption{
 				Key:   fmt.Sprintf("opt-%d", i),
@@ -384,61 +413,71 @@ func mountPlumeSegmented(p tsx.Props, rec *surfaceRecord) {
 	})
 }
 
-type segBarRenderState struct {
-	value      float32
-	total      float32
-	barColor   s.Color
-	trackColor s.Color
+type segBarValueKey struct {
+	value float32
+	total float32
+	tone  string
 }
 
 func mountPlumeSegmentedBar(p tsx.Props) {
+	pal := theme.Reader()
 	valFn := p.FloatFunc("value", 0)
 	totalFn := p.FloatFunc("total", 100)
 	toneFn := p.StringFunc("tone")
-	box := ui.Column().Style(s.Width(s.Fill))
-	p.ApplyStyle(box)
-	box.Children(func() {
-		ui.DynamicOn(func() segBarRenderState {
-			pl := theme.Reader().Get()
-			tot := float32(totalFn())
-			if tot <= 0 {
-				tot = 100
-			}
-			v := float32(valFn())
-			if v < 0 {
-				v = 0
-			}
-			if v > tot {
-				v = tot
-			}
-			col := pl.Accent
-			switch strings.ToLower(toneFn()) {
-			case "warning":
-				col = pl.Warning
-			case "success":
-				col = pl.Ok
-			case "danger":
-				col = pl.Danger
-			}
-			return segBarRenderState{
-				value:      v,
-				total:      tot,
-				barColor:   col,
-				trackColor: pl.LineSoft,
-			}
-		}, func(st segBarRenderState) {
-			display.SegmentedBar(display.SegmentedBarSpec{
-				Height:     7,
-				Gap:        2,
-				TrackColor: st.trackColor,
-				Total:      st.total,
-				Segments:   []display.BarSegment{{Key: "used", Value: st.value, Color: st.barColor}},
-			})
-		})
+
+	// 因为明暗主题过渡期间 pal.Get() 每帧变化，严禁以主题色板驱动 ui.DynamicOn 重建子树；
+	// 改用 Draw + Peek() + theme.RepaintOn + ui.Watch 触发局部重绘，实现零重建丝滑换肤与数值更新。
+	const barH float32 = 7
+	bar := ui.Box().Style(
+		s.Width(s.Fill), s.Height(barH), s.Radius(barH/2), s.Overflow(s.Clip),
+		s.Background(theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.LineSoft })),
+	)
+	p.ApplyStyle(bar)
+	bar.Draw(func(painter *ui.Painter, rect ui.Rect) {
+		if rect.W <= 0 || rect.H <= 0 {
+			return
+		}
+		tot := float32(ui.Untrack(totalFn))
+		if tot <= 0 {
+			tot = 100
+		}
+		v := float32(ui.Untrack(valFn))
+		if v <= 0 {
+			return
+		}
+		if v > tot {
+			v = tot
+		}
+		w := rect.W * (v / tot)
+		if w < 4 {
+			w = min(float32(4), rect.W)
+		}
+		pl := pal.Peek()
+		col := pl.Accent
+		switch strings.ToLower(strings.TrimSpace(ui.Untrack(toneFn))) {
+		case "warning":
+			col = pl.Warning
+		case "success":
+			col = pl.Ok
+		case "danger":
+			col = pl.Danger
+		}
+		segR := min(rect.H/2, w/2)
+		painter.Fill(ui.Rect{X: rect.X, Y: rect.Y, W: w, H: rect.H}, col, segR)
+	})
+	theme.RepaintOn(bar, pal)
+	ui.Watch(func() segBarValueKey {
+		return segBarValueKey{
+			value: float32(valFn()),
+			total: float32(totalFn()),
+			tone:  strings.ToLower(strings.TrimSpace(toneFn())),
+		}
+	}, func(_, _ segBarValueKey) {
+		bar.Repaint()
 	})
 }
 
-func mountPlumeMarkdown(p tsx.Props) {
+func mountPlumeMarkdown(p tsx.Props, host *Host, rec *surfaceRecord) {
 	ctx := ui.Current()
 	opts := &plumeMD.Options{
 		Theme: func() *plumeMD.Theme {
@@ -453,6 +492,38 @@ func mountPlumeMarkdown(p tsx.Props) {
 			th.TableHeader = pl.Card
 			th.CodeColors = codetheme.SyntaxColors(pl, pl.CodeBg, codetheme.DefaultLightID, codetheme.DefaultDarkID)
 			return &th
+		},
+		// 强制经 Plume 外链协议白名单与宿主受控通道打开链接，拦截 file://、mailto:、smb:// 等非 http/https 协议。
+		OnLink: func(dest string) {
+			cleanURL, err := validateSafeExternalURL(dest)
+			if err != nil {
+				return
+			}
+			rec.markTrustedInput()
+			if host == nil || host.OpenURL == nil {
+				return
+			}
+			var pluginID, instGen, surfaceID, sessionID string
+			var mountSeq uint64
+			if rec != nil {
+				pluginID = rec.spec.PluginID
+				surfaceID = rec.spec.SurfaceID
+				sessionID = rec.currentSessionID()
+				instGen = rec.spec.Generation
+				mountSeq = rec.currentMountSeq()
+				if id := rec.identity.Load(); id != nil {
+					instGen = id.instanceGen
+					if id.mountSeq > 0 {
+						mountSeq = id.mountSeq
+					}
+				}
+			}
+			openFn := host.OpenURL
+			go func() {
+				openCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+				defer cancel()
+				_ = openFn(openCtx, pluginID, instGen, surfaceID, mountSeq, cleanURL, sessionID) // 外链打开失败不阻断界面交互
+			}()
 		},
 	}
 	box := ui.Column().Style(s.Width(s.Fill))

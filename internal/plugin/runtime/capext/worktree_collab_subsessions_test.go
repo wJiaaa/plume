@@ -20,6 +20,7 @@ import (
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/agentbridge"
+	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/capimpl"
 )
 
@@ -59,16 +60,16 @@ func TestCollabSubsessionLaunchFullFlowAndAll10Actions(t *testing.T) {
 	var (
 		mu             sync.Mutex
 		initCalledWith string
-		appliedPolicy  RoleToolPolicy
-		startedReqs    []SubsessionTurnRequest
+		appliedPolicy  subsessions.RoleToolPolicy
+		startedReqs    []subsessions.SubsessionTurnRequest
 		stoppedIDs     []string
 	)
-	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+	coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
 		Store:          store,
 		TaskLedger:     ledger,
 		SpawnedReports: reports,
-		CreateWorktree: func(_ context.Context, req WorktreeCreateRequest) (WorktreeCreateResult, error) {
-			return WorktreeCreateResult{
+		CreateWorktree: func(_ context.Context, req subsessions.WorktreeCreateRequest) (subsessions.WorktreeCreateResult, error) {
+			return subsessions.WorktreeCreateResult{
 				CWD: "/wt/" + req.SessionID, Root: "/wt/" + req.SessionID,
 				Branch: "plume/session-wt", Base: "main", ProjectRoot: req.SourceCWD,
 			}, nil
@@ -79,13 +80,13 @@ func TestCollabSubsessionLaunchFullFlowAndAll10Actions(t *testing.T) {
 			mu.Unlock()
 			return nil
 		},
-		ApplyRolePolicy: func(_ context.Context, policy RoleToolPolicy) error {
+		ApplyRolePolicy: func(_ context.Context, policy subsessions.RoleToolPolicy) error {
 			mu.Lock()
 			appliedPolicy = policy
 			mu.Unlock()
 			return nil
 		},
-		StartTurn: func(_ context.Context, req SubsessionTurnRequest) (string, error) {
+		StartTurn: func(_ context.Context, req subsessions.SubsessionTurnRequest) (string, error) {
 			mu.Lock()
 			startedReqs = append(startedReqs, req)
 			mu.Unlock()
@@ -387,18 +388,18 @@ func TestCollabSubsessionLaunchLIFORollbackEveryStep(t *testing.T) {
 			})
 			defer unsubLedger()
 
-			coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+			coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
 				Store:          store,
 				TaskLedger:     ledger,
 				SpawnedReports: reports,
-				CreateWorktree: func(_ context.Context, req WorktreeCreateRequest) (WorktreeCreateResult, error) {
+				CreateWorktree: func(_ context.Context, req subsessions.WorktreeCreateRequest) (subsessions.WorktreeCreateResult, error) {
 					if tc.failStep == "worktree_create" {
-						return WorktreeCreateResult{}, boom
+						return subsessions.WorktreeCreateResult{}, boom
 					}
 					mu.Lock()
 					liveWorktree[req.SessionID] = true
 					mu.Unlock()
-					return WorktreeCreateResult{CWD: "/wt/" + req.SessionID, Root: "/wt/" + req.SessionID, Branch: "plume/session-rb"}, nil
+					return subsessions.WorktreeCreateResult{CWD: "/wt/" + req.SessionID, Root: "/wt/" + req.SessionID, Branch: "plume/session-rb"}, nil
 				},
 				RemoveWorktree: func(_ context.Context, sid string) error {
 					mu.Lock()
@@ -413,7 +414,7 @@ func TestCollabSubsessionLaunchLIFORollbackEveryStep(t *testing.T) {
 					}
 					return nil
 				},
-				ApplyRolePolicy: func(_ context.Context, _ RoleToolPolicy) error {
+				ApplyRolePolicy: func(_ context.Context, _ subsessions.RoleToolPolicy) error {
 					if tc.failStep == "role_policy" {
 						return boom
 					}
@@ -423,7 +424,7 @@ func TestCollabSubsessionLaunchLIFORollbackEveryStep(t *testing.T) {
 					record("clear_role_policy")
 					return nil
 				},
-				StartTurn: func(_ context.Context, _ SubsessionTurnRequest) (string, error) {
+				StartTurn: func(_ context.Context, _ subsessions.SubsessionTurnRequest) (string, error) {
 					if tc.failStep == "start_turn" {
 						return "", boom
 					}
@@ -501,7 +502,7 @@ func TestCollabSubsessionListToolsStrictReadOnlyFilter(t *testing.T) {
 		{Name: "mcp__fs__delete_file", Source: "mcp", Mutating: true},
 	}
 
-	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+	coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
 		ListTools: func(_ context.Context, _ string) ([]pluginapi.SubsessionToolInfo, error) {
 			return catalog, nil
 		},
@@ -803,7 +804,7 @@ func TestCollabSubsessionLaunchSubagentKindAndOwnerChildOrigin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("create parent: %v", err)
 	}
-	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+	coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
 		Store:      store,
 		TaskLedger: ledger,
 	})
@@ -888,7 +889,7 @@ func TestCollabSubsessionCancelTaskCrossPluginIsolation(t *testing.T) {
 		mu      sync.Mutex
 		stopped []string
 	)
-	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+	coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
 		TaskLedger: ledger,
 		StopSession: func(_ context.Context, sid string) error {
 			mu.Lock()
@@ -970,7 +971,7 @@ func TestCollabSubsessionCancelTaskCrossPluginIsolation(t *testing.T) {
 func TestCollabSubsessionLaunchKeepsPermissionMode(t *testing.T) {
 	ctx := context.Background()
 	store := openTestSessionStore(t)
-	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{Store: store})
+	coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{Store: store})
 	for _, tc := range []struct{ in, want string }{{" ASK ", "ask"}, {"auto", "auto"}, {"full", "full"}, {"root", ""}, {"", ""}} {
 		resp, err := coord.Launch(ctx, pluginapi.SubsessionLaunchRequest{
 			CWD: "/repo/app", Owner: "plume.bots", Title: "成员", PermissionMode: tc.in,
@@ -994,9 +995,9 @@ func TestCollabSubsessionStartUpdatesPermissionMode(t *testing.T) {
 	ctx := context.Background()
 	store := openTestSessionStore(t)
 	var passed []string
-	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+	coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
 		Store: store,
-		StartTurn: func(_ context.Context, req SubsessionTurnRequest) (string, error) {
+		StartTurn: func(_ context.Context, req subsessions.SubsessionTurnRequest) (string, error) {
 			passed = append(passed, req.PermissionMode)
 			return "turn-1", nil
 		},
@@ -1049,7 +1050,7 @@ func TestCollabSubsessionReportListsLastTurnChangedFiles(t *testing.T) {
 			t.Fatalf("append %d: %v", i, err)
 		}
 	}
-	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{Store: store})
+	coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{Store: store})
 	resp, err := coord.Report(ctx, pluginapi.SubsessionReportRequest{SessionID: sum.ID})
 	if err != nil {
 		t.Fatalf("report: %v", err)
@@ -1065,7 +1066,7 @@ func TestCollabSubsessionLaunchRecordsApprovalScope(t *testing.T) {
 	ctx := context.Background()
 	store := openTestSessionStore(t)
 	router := capimpl.New(capimpl.Config{})
-	RegisterAll(router, Deps{Store: store, CollabSubsessionOps: NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{Store: store})})
+	RegisterAll(router, Deps{Store: store, CollabSubsessionOps: subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{Store: store})})
 	launch := func(plugin, scope string) (string, error) {
 		raw, err := invokeSess(t, router, testSessCaller(plugin), pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionLaunch, "",
 			pluginapi.SubsessionLaunchRequest{CWD: "/repo/app", Owner: plugin, Title: "成员", ApprovalScope: scope})
@@ -1091,7 +1092,7 @@ func TestCollabSubsessionLaunchRecordsApprovalScope(t *testing.T) {
 			t.Fatalf("%s 给 %q：got=%q err=%v，want %q", tc.plugin, tc.scope, got, err, tc.want)
 		}
 	}
-	if _, err := launch("plume.bots", strings.Repeat("x", maxApprovalScopeBytes+1)); err == nil {
+	if _, err := launch("plume.bots", strings.Repeat("x", subsessions.MaxApprovalScopeBytes+1)); err == nil {
 		t.Fatal("太长的批准共享域应拒绝")
 	}
 }
@@ -1102,9 +1103,9 @@ func TestCollabSubsessionStartBackfillsApprovalScope(t *testing.T) {
 	ctx := context.Background()
 	store := openTestSessionStore(t)
 	router := capimpl.New(capimpl.Config{})
-	RegisterAll(router, Deps{Store: store, CollabSubsessionOps: NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+	RegisterAll(router, Deps{Store: store, CollabSubsessionOps: subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
 		Store:     store,
-		StartTurn: func(context.Context, SubsessionTurnRequest) (string, error) { return "turn-1", nil },
+		StartTurn: func(context.Context, subsessions.SubsessionTurnRequest) (string, error) { return "turn-1", nil },
 	})})
 	caller := testSessCaller("plume.bots")
 	raw, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionLaunch, "",
@@ -1148,7 +1149,7 @@ func TestCollabSubsessionStartBackfillsApprovalScope(t *testing.T) {
 			t.Fatalf("开轮带 %q 后，下一次工具调用应带 %q，got=%q", step.give, step.want, scope)
 		}
 	}
-	if err := start(strings.Repeat("x", maxApprovalScopeBytes+1)); err == nil {
+	if err := start(strings.Repeat("x", subsessions.MaxApprovalScopeBytes+1)); err == nil {
 		t.Fatal("太长的批准共享域应拒绝")
 	}
 	if scope := nextToolCall(); scope != "plume.bots/bots:g1" {
@@ -1162,4 +1163,120 @@ type toolInvokerFunc func(pluginapi.ToolCall)
 func (f toolInvokerFunc) CallToolWithContext(_ context.Context, _ string, call pluginapi.ToolCall, _ func(pluginapi.ToolProgress)) (pluginapi.ToolResult, error) {
 	f(call)
 	return pluginapi.ToolResult{Content: "ok"}, nil
+}
+
+type recordingFallbackSessionOps struct {
+	fakeSessionOps
+	launchRaw       json.RawMessage
+	startSessionCnt int
+}
+
+func (r *recordingFallbackSessionOps) LaunchSession(_ context.Context, params json.RawMessage) (any, error) {
+	r.launchRaw = append(json.RawMessage(nil), params...)
+	return map[string]any{"sessionId": "fallback-sess"}, nil
+}
+
+func (r *recordingFallbackSessionOps) StartSession(ctx context.Context, sessionID, prompt string) (any, error) {
+	r.startSessionCnt++
+	return r.fakeSessionOps.StartSession(ctx, sessionID, prompt)
+}
+
+// TestFallbackSubLaunchAndSubStartEnforceUnifiedPolicy 验证未配置 CollabSubsessionOps 时，
+// 回退路径 subLaunch/subStart 仍走 subsessions.NormalizeLaunchPolicy + ApplyLaunchPolicy 单一权威策略。
+func TestFallbackSubLaunchAndSubStartEnforceUnifiedPolicy(t *testing.T) {
+	ctx := context.Background()
+	store := openTestSessionStore(t)
+	sess, err := store.CreateWithOptions(ctx, session.CreateOptions{CWD: "/repo/app", Owner: "plume.bots", Title: "fallback"})
+	if err != nil {
+		t.Fatalf("create session: %v", err)
+	}
+	ops := &recordingFallbackSessionOps{}
+	router := capimpl.New(capimpl.Config{})
+	RegisterAll(router, Deps{Store: store, SessionOps: ops})
+	caller := testSessCaller("plume.bots")
+
+	// 1. 回退 launch：合法 permissionMode 规整小写，approvalScope 加插件前缀；未知权限被抹除，超长作用域拒绝。
+	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionLaunch, "", map[string]any{
+		"cwd": "/repo/app", "permissionMode": " AUTO ", "approvalScope": " team-1 ",
+	}); err != nil {
+		t.Fatalf("fallback launch valid: %v", err)
+	}
+	var gotLaunch map[string]string
+	if err := json.Unmarshal(ops.launchRaw, &gotLaunch); err != nil {
+		t.Fatalf("unmarshal launchRaw: %v", err)
+	}
+	if gotLaunch["permissionMode"] != "auto" || gotLaunch["approvalScope"] != "plume.bots/team-1" {
+		t.Fatalf("fallback launch policy mismatch: %+v", gotLaunch)
+	}
+	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionLaunch, "", map[string]any{
+		"cwd": "/repo/app", "permissionMode": "root",
+	}); err != nil {
+		t.Fatalf("fallback launch unknown perm: %v", err)
+	}
+	var gotStripped map[string]any
+	if err := json.Unmarshal(ops.launchRaw, &gotStripped); err != nil {
+		t.Fatalf("unmarshal stripped launchRaw: %v", err)
+	}
+	if _, exists := gotStripped["permissionMode"]; exists {
+		t.Fatalf("unknown permissionMode must be stripped in fallback launch: %+v", gotStripped)
+	}
+	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionLaunch, "", map[string]any{
+		"approvalScope": strings.Repeat("x", subsessions.MaxApprovalScopeBytes+1),
+	}); err == nil {
+		t.Fatal("fallback launch must reject oversized approvalScope")
+	}
+
+	// 2. 回退 start：与协调器一样持久化规整后的权限档位与带插件前缀的批准共享域，并拒绝超长作用域。
+	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionStart, "", map[string]any{
+		"sessionId": sess.ID, "prompt": "go", "permissionMode": " ASK ", "approvalScope": " grp-2 ",
+	}); err != nil {
+		t.Fatalf("fallback start valid: %v", err)
+	}
+	updated, err := store.Get(ctx, sess.ID)
+	if err != nil {
+		t.Fatalf("store.Get: %v", err)
+	}
+	if updated.PermissionMode != "ask" || updated.ApprovalScope != "plume.bots/grp-2" {
+		t.Fatalf("fallback start stored policy mismatch: perm=%q scope=%q", updated.PermissionMode, updated.ApprovalScope)
+	}
+	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionStart, "", map[string]any{
+		"sessionId": sess.ID, "prompt": "go", "approvalScope": strings.Repeat("y", subsessions.MaxApprovalScopeBytes+1),
+	}); err == nil {
+		t.Fatal("fallback start must reject oversized approvalScope")
+	}
+
+	// 3. 回退 launch 大小写混合键（PascalCase/MixedCase）不得绕过未知权限清洗与跨插件 ApprovalScope 隔离。
+	if _, err := invokeSess(t, router, caller, pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionLaunch, "", map[string]any{
+		"cwd": "/repo/app", "PermissionMode": "root", "ApprovalScope": "other.plugin/team-case",
+	}); err != nil {
+		t.Fatalf("fallback launch mixed-case keys: %v", err)
+	}
+	var gotMixed map[string]any
+	if err := json.Unmarshal(ops.launchRaw, &gotMixed); err != nil {
+		t.Fatalf("unmarshal mixed-case launchRaw: %v", err)
+	}
+	for k := range gotMixed {
+		if strings.EqualFold(k, "permissionMode") {
+			t.Fatalf("mixed-case unknown permissionMode key %q must be stripped: %+v", k, gotMixed)
+		}
+		if strings.EqualFold(k, "approvalScope") && k != "approvalScope" {
+			t.Fatalf("non-canonical approvalScope key %q must not survive rewrite: %+v", k, gotMixed)
+		}
+	}
+	if gotMixed["approvalScope"] != "plume.bots/other.plugin/team-case" {
+		t.Fatalf("mixed-case ApprovalScope must be namespaced to caller plugin, got %+v", gotMixed)
+	}
+
+	// 4. 回退 start 缺少 Store 且携带非空策略时必须失败阻断，不得继续调用 StartSession。
+	noStoreOps := &recordingFallbackSessionOps{}
+	noStoreRouter := capimpl.New(capimpl.Config{})
+	RegisterAll(noStoreRouter, Deps{SessionOps: noStoreOps})
+	if _, err := invokeSess(t, noStoreRouter, caller, pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionStart, "", map[string]any{
+		"sessionId": sess.ID, "prompt": "blocked", "permissionMode": "ask",
+	}); err == nil {
+		t.Fatal("fallback start with non-empty policy and nil store must fail closed")
+	}
+	if noStoreOps.startSessionCnt != 0 {
+		t.Fatalf("StartSession must not run when ApplyLaunchPolicy fails, got %d calls", noStoreOps.startSessionCnt)
+	}
 }

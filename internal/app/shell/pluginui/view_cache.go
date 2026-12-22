@@ -1,14 +1,13 @@
-// view_cache.go 为内置原生插件视图提供按 (PluginID, Generation, WindowID) 隔离的宿主托管快照缓存，
-// 在切页卸载视图子树时保留轻量只读数据（SWR），并在插件停用、清理或宿主关闭时随 Manager 统一清空。
+// view_cache.go 管理内置原生视图快照缓存（SWR）、声明式底槽/模态编排桥接、
+// 外部 TSX 宿主委派与卡片类视图槽位的统一呈现分发（declarative -> tsx -> html）。
 package pluginui
 
 import (
 	"context"
 	"encoding/json"
 	"strings"
-	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
@@ -94,22 +93,52 @@ func clearPluginViewCacheLocked(st *managerState, pluginID string) {
 }
 
 // TSXMediaHooks 封装 shell 层向外部 TSX 视图注入的受控图片缩略图与异步选图/拖放导入回调（零反向依赖）。
-type TSXMediaHooks struct {
-	ResolveImageRef func(pluginID, imageRef string) (*ui.Bitmap, bool)
-	ImageReadyRev   func() uint64
-	ImportImage     func(owner, generation, surfaceID string, droppedPaths []string, deliver func(status, imageRef, fileName, errMsg string))
+type TSXMediaHooks = tsxhost.MediaBridge
+
+func (m *Manager) updateTSXHooks(mutate func(cur *tsxManagerHooks)) {
+	if m == nil {
+		return
+	}
+	var next tsxManagerHooks
+	if cur := m.tsxHooks.Load(); cur != nil {
+		next = *cur
+	}
+	mutate(&next)
+	if next.publish == nil && next.unmountCard == nil && next.identity == nil && next.waitIdentity == nil {
+		m.tsxHooks.Store(nil)
+		return
+	}
+	m.tsxHooks.Store(&next)
 }
 
 // SetTSXPublishDispatcher 绑定或解绑外部 TSX 表面事件推送分发器（供 ui.publish 后台协程零锁转发）。
 func (m *Manager) SetTSXPublishDispatcher(fn func(pluginID, instanceGen string, body pluginapi.UIPublishBody) bool) {
+	m.updateTSXHooks(func(cur *tsxManagerHooks) {
+		cur.publish = fn
+	})
+}
+
+// SetTSXCardUnmount 绑定或解绑对话流 TSX 卡片离屏卸载回调（供 MarkCardVisible(false) 在 UI 主线程同步回收）。
+func (m *Manager) SetTSXCardUnmount(fn func(surfaceID, reason string)) {
+	m.updateTSXHooks(func(cur *tsxManagerHooks) {
+		cur.unmountCard = fn
+	})
+}
+
+func (m *Manager) setTSXControllerHooks(ctrl *tsxhost.Controller) {
 	if m == nil {
 		return
 	}
-	if fn == nil {
-		m.tsxPublishFn.Store(nil)
+	if ctrl == nil {
+		m.tsxHooks.Store(nil)
 		return
 	}
-	m.tsxPublishFn.Store(&fn)
+	m.tsxHooks.Store(&tsxManagerHooks{
+		publish:      ctrl.DispatchPublishEvent,
+		unmountCard:  ctrl.UnmountSurface,
+		identity:     ctrl.SurfaceIdentity,
+		waitIdentity: ctrl.WaitSurfaceIdentity,
+	})
 }
 
 // DispatchTSXPublishEvent 将校验后的插件 ui.publish 事件零锁分发至匹配的活跃外部 TSX 表面。
@@ -117,11 +146,42 @@ func (m *Manager) DispatchTSXPublishEvent(pluginID, instanceGen string, body plu
 	if m == nil {
 		return false
 	}
-	fnPtr := m.tsxPublishFn.Load()
-	if fnPtr == nil || *fnPtr == nil {
+	h := m.tsxHooks.Load()
+	if h == nil || h.publish == nil {
 		return false
 	}
-	return (*fnPtr)(pluginID, instanceGen, body)
+	return h.publish(pluginID, instanceGen, body)
+}
+
+func (m *Manager) dispatchTSXCardUnmount(surfaceID, reason string) {
+	if m == nil {
+		return
+	}
+	if h := m.tsxHooks.Load(); h != nil && h.unmountCard != nil {
+		h.unmountCard(surfaceID, reason)
+	}
+}
+
+func (m *Manager) activeTSXSurfaceIdentity(surfaceID string) (pluginID, instanceGen string, mountSeq uint64, slotKind pluginapi.UISlotKind, ok bool) {
+	if m == nil {
+		return "", "", 0, "", false
+	}
+	h := m.tsxHooks.Load()
+	if h == nil || h.identity == nil {
+		return "", "", 0, "", false
+	}
+	return h.identity(surfaceID)
+}
+
+func (m *Manager) waitTSXSurfaceIdentity(ctx context.Context, pluginID, surfaceID string) (instanceGen string, mountSeq uint64, ok bool, err error) {
+	if m == nil {
+		return "", 0, false, nil
+	}
+	h := m.tsxHooks.Load()
+	if h == nil || h.waitIdentity == nil {
+		return "", 0, false, nil
+	}
+	return h.waitIdentity(ctx, pluginID, surfaceID)
 }
 
 // BindTSXMedia 注入或清理外部 TSX 视图使用的受控缩略图查询与异步图片导入桥接回调。
@@ -145,7 +205,7 @@ func (a *ExternalUIAdapter) CloseTSXHost() {
 		return
 	}
 	if a.cfg.Manager != nil {
-		a.cfg.Manager.SetTSXPublishDispatcher(nil)
+		a.cfg.Manager.setTSXControllerHooks(nil)
 	}
 	if a.tsxHost != nil {
 		a.tsxHost.Close()
@@ -416,114 +476,93 @@ func (a *ExternalUIAdapter) ensureTSXHost() *tsxhost.Controller {
 		return a.tsxHost
 	}
 	mgr := a.cfg.Manager
-	a.tsxHost = tsxhost.New(tsxhost.Host{
-		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
-			if mgr == nil || mgr.cfg.Runtime == nil {
-				return "", "", nil, false
-			}
-			return mgr.cfg.Runtime.StagedUIAssets(pluginID)
-		},
-		AllocateMountSeq: func() uint64 {
-			if mgr == nil {
-				return 1
-			}
-			return mgr.mountSeqAtomic.Add(1)
-		},
-		MountUI: func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error) {
-			if mgr == nil || mgr.cfg.Runtime == nil {
-				return nil, "", ErrManagerClosed
-			}
-			return mgr.cfg.Runtime.MountUI(ctx, pluginID, req)
-		},
-		UnmountUI: func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error {
-			if mgr == nil || mgr.cfg.Runtime == nil {
-				return nil
-			}
-			return mgr.cfg.Runtime.UnmountUI(ctx, pluginID, instanceGeneration, body)
-		},
-		InvokeUIRPC: func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
-			if mgr == nil || mgr.cfg.Runtime == nil {
-				return pluginapi.UIRPCResponse{}, ErrManagerClosed
-			}
-			return mgr.cfg.Runtime.InvokeUIRPC(ctx, pluginID, instanceGeneration, mountSeq, req)
-		},
-		IssueGesture: func(pluginID, instanceGeneration, surfaceID, actionID, targetID string) string {
-			if mgr == nil {
-				return ""
-			}
-			tok, err := mgr.IssueDeclarativeGesture(pluginID, instanceGeneration, surfaceID, actionID, targetID)
-			if err != nil {
-				return ""
-			}
-			return tok
-		},
-		CloseModal: func(pluginID, slotID string) {
-			a.CloseNativeModal(pluginID, slotID)
-		},
-		ImportImage: func(pluginID, generation, surfaceID string, droppedPaths []string, deliver func(tsxhost.FileImportResult)) {
-			if deliver == nil {
-				return
-			}
-			if a.tsxMedia.ImportImage == nil {
-				deliver(tsxhost.FileImportResult{Status: "error", Error: "image import unavailable"})
-				return
-			}
-			a.tsxMedia.ImportImage(pluginID, generation, surfaceID, droppedPaths, func(status, imageRef, fileName, errMsg string) {
-				deliver(tsxhost.FileImportResult{
-					Status:   status,
-					ImageRef: imageRef,
-					FileName: fileName,
-					Error:    errMsg,
-				})
-			})
-		},
-		ResolveImageRef: func(pluginID, imageRef string) (*ui.Bitmap, bool) {
-			if a.tsxMedia.ResolveImageRef == nil {
-				return nil, false
-			}
-			return a.tsxMedia.ResolveImageRef(pluginID, imageRef)
-		},
-		ImageReadyRev: func() uint64 {
-			if a.tsxMedia.ImageReadyRev == nil {
-				return 0
-			}
-			return a.tsxMedia.ImageReadyRev()
-		},
+	deps := tsxhost.AdapterDeps{
+		CloseModal:     a.CloseNativeModal,
+		Locale:         locales.ActiveLocale,
+		UnavailableErr: ErrManagerClosed,
+		Media:          func() tsxhost.MediaBridge { return a.tsxMedia },
 		OnModalStyleChanged: func(_ string) {
 			if a.nativeSlots != nil {
 				a.nativeSlots.RefreshModalStyle()
 			}
 		},
-		Notify: func(pluginID, message, tone string) {
-			if mgr == nil {
-				return
-			}
-			if mgr.cfg.HostActionFn != nil {
-				go func() {
-					ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-					defer cancel()
-					_, _ = mgr.cfg.HostActionFn(ctx, pluginID, uischema.HostAction{ // 通知展示失败不阻断界面交互
-						Kind:    uischema.HostActionNotify,
-						Payload: map[string]any{"message": message, "type": tone},
-					})
-				}()
-				return
-			}
-			if mgr.cfg.OnErrorToast != nil {
-				mgr.cfg.OnErrorToast(message)
-			}
-		},
-		Locale: locales.ActiveLocale,
-		OnError: func(pluginID string, err error) {
-			if mgr != nil {
-				mgr.reportError(pluginID, err)
-			}
-		},
-	})
+	}
 	if mgr != nil {
-		mgr.SetTSXPublishDispatcher(a.tsxHost.DispatchPublishEvent)
+		deps.StagedUIAssets = func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			if mgr.cfg.Runtime == nil {
+				return "", "", nil, false
+			}
+			return mgr.cfg.Runtime.StagedUIAssets(pluginID)
+		}
+		deps.AllocateMountSeq = func() uint64 { return mgr.mountSeqAtomic.Add(1) }
+		deps.MountUI = func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+			if mgr.cfg.Runtime == nil {
+				return nil, "", ErrManagerClosed
+			}
+			return mgr.cfg.Runtime.MountUI(ctx, pluginID, req)
+		}
+		deps.UnmountUI = func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error {
+			if mgr.cfg.Runtime == nil {
+				return nil
+			}
+			return mgr.cfg.Runtime.UnmountUI(ctx, pluginID, instanceGeneration, body)
+		}
+		deps.InvokeUIRPC = func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+			if mgr.cfg.Runtime == nil {
+				return pluginapi.UIRPCResponse{}, ErrManagerClosed
+			}
+			return mgr.cfg.Runtime.InvokeUIRPC(ctx, pluginID, instanceGeneration, mountSeq, req)
+		}
+		deps.IssueGesture = mgr.IssueDeclarativeGesture
+		deps.IssueTSXGesture = mgr.IssueTSXGesture
+		deps.ClearSurfaceGestures = mgr.ClearSurfaceGestures
+		deps.ResolveRequest = mgr.ResolveTSXRequest
+		deps.HostAction = mgr.cfg.HostActionFn
+		deps.OnErrorToast = mgr.cfg.OnErrorToast
+		deps.OnError = mgr.reportError
+	}
+	a.tsxHost = tsxhost.NewControllerFromAdapter(deps)
+	if mgr != nil {
+		mgr.setTSXControllerHooks(a.tsxHost)
 	}
 	return a.tsxHost
+}
+
+type externalSlotMountReq struct {
+	entry     ExternalSlotEntry
+	surfaceID string
+	uiSlot    uischema.SlotKind
+	sessionID string
+	docPath   string
+	popout    bool
+	windowID  string
+	newWV     func(mygo.WebViewOptions) *mygo.WebView
+	initCtx   json.RawMessage
+	width     float32
+	height    float32
+	fallbackH float32
+	fallback  func()
+}
+
+// mountExternalCardSlot 按统一呈现契约分发卡片/查看器槽位（declarative -> tsx -> html），
+// 对不支持 TSX 的槽位（如 document_viewer）与未注册原生视图的 builtin 槽位直接走安全回退，绝不误落至 WebView HTML。
+func (a *ExternalUIAdapter) mountExternalCardSlot(req externalSlotMountReq) bool {
+	if a.mountDeclarativeLargeSlot(req.entry, req.surfaceID, req.uiSlot, req.sessionID, req.initCtx, req.fallback) {
+		return true
+	}
+	if a.mountTSXSlot(req.entry, req.surfaceID, req.uiSlot, req.sessionID, req.initCtx, false) {
+		return true
+	}
+	if req.entry.Slot.Presentation == pluginapi.PresentationTSX || strings.TrimSpace(req.entry.Origin) == "builtin" {
+		if req.fallback != nil {
+			req.fallback()
+		}
+		return false
+	}
+	return a.mountExtraHTML(
+		req.entry, req.surfaceID, req.uiSlot, req.sessionID, req.docPath,
+		req.popout, req.windowID, req.newWV, req.initCtx, req.width, req.height, req.fallbackH, req.fallback,
+	)
 }
 
 func (a *ExternalUIAdapter) mountTSXSlot(
@@ -534,7 +573,7 @@ func (a *ExternalUIAdapter) mountTSXSlot(
 	initCtx json.RawMessage,
 	fillHeight bool,
 ) bool {
-	if e.Slot.Presentation != pluginapi.PresentationTSX {
+	if e.Slot.Presentation != pluginapi.PresentationTSX || !pluginapi.SupportsUISlotPresentation(e.Slot.Kind, pluginapi.PresentationTSX) {
 		return false
 	}
 	ctrl := a.ensureTSXHost()
@@ -565,8 +604,24 @@ func (a *ExternalUIAdapter) cleanupTSXPlugin(pluginID, reason string) {
 	}
 }
 
+func (a *ExternalUIAdapter) cleanupTSXPluginBefore(pluginID string, maxMountSeq uint64, reason string) bool {
+	if a == nil || a.tsxHost == nil {
+		return true
+	}
+	return a.tsxHost.UnmountPluginBefore(pluginID, maxMountSeq, reason)
+}
+
 func (a *ExternalUIAdapter) cleanupTSXSurface(surfaceID, reason string) {
 	if a != nil && a.tsxHost != nil {
 		a.tsxHost.UnmountSurface(surfaceID, reason)
 	}
+}
+
+func (a *ExternalUIAdapter) cleanupTSXRequestCard(suffix string) {
+	if a == nil || a.tsxHost == nil || suffix == "" {
+		return
+	}
+	a.tsxHost.UnmountMatching(func(spec tsxhost.MountSpec) bool {
+		return spec.SlotKind == pluginapi.UISlotRequestCard && strings.HasSuffix(spec.SurfaceID, suffix)
+	}, "request_settled")
 }

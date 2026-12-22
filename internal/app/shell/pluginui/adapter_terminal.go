@@ -114,7 +114,7 @@ func (a *ExternalUIAdapter) invokeTerminalRPC(entries []ExternalSlotEntry, metho
 	return false, timeoutErr
 }
 
-// CleanupRequestCard 在审批、提问或计划请求结算/取消后立即卸载关联的 request_card 视图（同时覆盖 HTML 与宿主原生实例）。
+// CleanupRequestCard 在审批、提问或计划请求结算/取消后立即卸载关联的 request_card 视图（同时覆盖 HTML、TSX 与宿主原生实例）。
 func (a *ExternalUIAdapter) CleanupRequestCard(requestID string) {
 	if a == nil || a.cfg.Manager == nil || strings.TrimSpace(requestID) == "" {
 		return
@@ -126,6 +126,7 @@ func (a *ExternalUIAdapter) CleanupRequestCard(requestID string) {
 	a.cfg.Manager.UnmountNativeMatching(func(slot pluginapi.UISlotKind, surfaceID string) bool {
 		return slot == pluginapi.UISlotRequestCard && strings.HasSuffix(surfaceID, suffix)
 	}, "request_settled")
+	a.cleanupTSXRequestCard(suffix)
 }
 
 // CleanupDocumentViewer 在关闭预览页签、切换源码或切走文件时立即卸载关联的 document_viewer 视图。

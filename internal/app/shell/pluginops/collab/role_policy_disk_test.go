@@ -13,7 +13,7 @@ import (
 
 	"plume/internal/core/agent"
 	"plume/internal/core/session"
-	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/subsessions"
 )
 
 func TestRolePolicyStoreSurvivesHostRestart(t *testing.T) {
@@ -32,10 +32,10 @@ func TestRolePolicyStoreSurvivesHostRestart(t *testing.T) {
 
 	first := New(Deps{App: a, Runtime: rt, DataDir: dataDir})
 	first.AttachRuntime(nil, store)
-	_ = first.RolePolicies().Apply(ctx, capext.RoleToolPolicy{
+	_ = first.RolePolicies().Apply(ctx, subsessions.RoleToolPolicy{
 		SessionID: restricted.ID, ReadOnly: true, StrictAllowlist: true, ToolAllowlist: []string{"read"},
 	})
-	_ = first.RolePolicies().Apply(ctx, capext.RoleToolPolicy{
+	_ = first.RolePolicies().Apply(ctx, subsessions.RoleToolPolicy{
 		SessionID: normal.ID, Role: "reviewer", ToolDenylist: []string{"bash"}, SystemPromptAppend: "只做代码审查",
 	})
 	first.Close()
@@ -78,7 +78,7 @@ func TestRolePolicyStoreClearSyncsDiskAndClearAllKeepsIt(t *testing.T) {
 
 	s1 := newPersistentRolePolicyStore(path)
 	for _, sid := range []string{kept.ID, cleared.ID, "sess-deleted-elsewhere"} {
-		_ = s1.Apply(ctx, capext.RoleToolPolicy{SessionID: sid, Role: "worker", SystemPromptAppend: "role of " + sid})
+		_ = s1.Apply(ctx, subsessions.RoleToolPolicy{SessionID: sid, Role: "worker", SystemPromptAppend: "role of " + sid})
 	}
 	_ = s1.Clear(ctx, cleared.ID)
 	s1.ClearAll()
@@ -129,7 +129,7 @@ func TestRolePolicyStoreCorruptFileFailsClosedAndRecovers(t *testing.T) {
 	if backups, _ := filepath.Glob(path + ".corrupt-*.bak"); len(backups) != 1 {
 		t.Fatalf("损坏的原文件应另存一份备份，实际 %v", backups)
 	}
-	_ = s1.Apply(ctx, capext.RoleToolPolicy{SessionID: restricted.ID, ReadOnly: true})
+	_ = s1.Apply(ctx, subsessions.RoleToolPolicy{SessionID: restricted.ID, ReadOnly: true})
 	s1.Close()
 
 	s2 := newPersistentRolePolicyStore(path)
@@ -151,7 +151,7 @@ func TestRolePolicyStoreUnreadableFileIsNeverOverwritten(t *testing.T) {
 	if s.disk != nil {
 		t.Fatal("读盘失败时应放弃落盘")
 	}
-	_ = s.Apply(context.Background(), capext.RoleToolPolicy{SessionID: "sess-a", Role: "worker"})
+	_ = s.Apply(context.Background(), subsessions.RoleToolPolicy{SessionID: "sess-a", Role: "worker"})
 	if !s.Has("sess-a") {
 		t.Fatal("放弃落盘后仍应在内存中生效")
 	}
@@ -168,7 +168,7 @@ func TestRolePolicyStoreConcurrentWritesMatchMemory(t *testing.T) {
 	for i := range 32 {
 		wg.Go(func() {
 			sid := fmt.Sprintf("sess-%02d", i)
-			_ = s1.Apply(ctx, capext.RoleToolPolicy{SessionID: sid, ToolDenylist: []string{"bash"}})
+			_ = s1.Apply(ctx, subsessions.RoleToolPolicy{SessionID: sid, ToolDenylist: []string{"bash"}})
 			if i%2 == 0 {
 				_ = s1.Clear(ctx, sid)
 			}

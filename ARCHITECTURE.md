@@ -14,7 +14,7 @@ Plume 现已全面切换为基于 Go 与 [MyGo](https://github.com/egoist/mygo) 
 | 模型配置 | 单独表单或 Magpie 插件 | 统一多服务商管理（Anthropic / OpenAI / Gemini / ChatGPT OAuth / 自定义端点）+ Magpie 双向网关编辑 + 共享 `modelpicker` 选择器 |
 | 动效与滚动 | `motion.css` 与浏览器滚动 | 主题/动效统一经 `internal/ui/tokens/motion` 与 `internal/ui/tokens/theme` 门面封装（CI 强制防裸调）；全站滚动统一走 `internal/ui/atoms/layout.NativeScroll` 与 `AttachNativeListPhysics`（原生滚动物理 + 独立统一 Overlay 滚动块） |
 
-## 目录全景（双模块共 239 个生产包：根 `plume` + 231 个 `internal/` 原子包 + 7 个 `pkg/` 契约包）
+## 目录全景（双模块共 240 个生产包：根 `plume` + 232 个 `internal/` 原子包 + 7 个 `pkg/` 契约包）
 
 > 硬性工程红线：根目录仅 2 个 `.go` 文件；`internal/` 仅 5 个顶层大域，`internal/app/` 精确受控于 8 个已登记应用域白名单 `ALLOWED_APP_DOMAINS`（`chat`/`desktop`/`panel`/`pluginviews`/`settings`/`shell`/`sidebar`/`state`，不纳入 `EXACT_RELAXED_FANOUT_DIRS`）；代码目录默认直接子目录扇出 **≤ 7**（仅精确非递归集合 `EXACT_RELAXED_FANOUT_DIRS` 放宽宽度：`internal/plugin/builtin` 及其 4 个显式分组目录、`internal/app/desktop`、`internal/app/panel`、`internal/app/settings/dialog`）；历史 `internal/app/shell/builtin` 与 `internal/app/state/extensions/views` 已永久退役并由 CI 拦截回潮；全仓任意 Go 包手写生产 `.go` 文件数 **≤ 20**（零豁免）；所有手写生产 `.go` 文件 **≤ 650 行**（零压行 AST 违规）。
 
@@ -24,8 +24,8 @@ Plume 现已全面切换为基于 Go 与 [MyGo](https://github.com/egoist/mygo) 
 | `pkg/{pluginapi,uischema,pluginsdk,internal/*}` | L0 契约 | 7 | 独立纯标准库 Go 契约子模块（`module github.com/wJiaaa/plume/pkg`，`go 1.22.0`，含 `pluginapi`、`uischema`、`pluginsdk/{.,plugintest,uibuild}`、`internal/{manifestcheck,strictjson}`，零第三方依赖与 cgo） |
 | `internal/infra/` | L0 底座 | 17 | 零业务、零 GUI 基础设施原子层：`assets/`、`doctext/`、`locales/`、`netguard/`、`platform/{.,noderuntime,ota/{.,otagen},screencap}`（`platform` 11/20 生产文件，含下沉的 `cli_link.go` 使桌面主程序零 `esbuild`；`noderuntime` 专供随包 TypeScript LSP 托管单一锁定版本 Node；`screencap` 为无状态 L0 原生抓屏与窗口枚举原语）、`redact/`、`storage/{actor,applog,atomicfile,jsonstore,prefs,sqlitedb,vault}` |
 | `internal/core/` | L1 领域 | 47 | 零 GUI 核心业务领域层：`llm/{.,catalog,transfer,anthropic,openai,ops,images}`（7）、`providers/{.,magpie}`（2）、`workspace/{.,approval,filechanges,gitutil/{.,worktree},project/{.,scripts},resources,sandbox,scratch}`（10，含工作区脏路径追踪器 `WorkspaceDirtyTracker`）、`session/`（1，Schema v6 关系投影 + RO 无锁并发读）、`agent/{.,compaction,delivery,guard,prompt,workflow,tools/{.,ext,runtime},runtime/{bgjobs,diagnostics,hooks,lsp/{.,transport},mcp/{.,content,oauth,store,transport},wakeups,websearch}}`（21，根包内聚原生界面 `ui_help` 工具与 `NativeUIDiagnostics` 诊断钩子）、`commands/{.,market,memory,skills,symbols}`（5）、`skinstudio/{.,background}`（2） |
-| `internal/plugin/` | L1/L3 插件 | 40 | 内置与外部原生插件微内核：`builtin/*`（15：14 个零内部依赖纯契约内置插件 + `documents` 纯后端工具库，全部零 GUI）、`engine/`（1，零 GUI 无头外部执行引擎编排与 4 动作同步屏障）、`host/*`（7，纯标准库 + 契约包）、`launcher/`（1，不可变 staging 启动、环境净化与进程树回收）、`runtime/*`（13，全仓唯一插件目录/启停/设置 KV/通用闹钟与通知中心/类型化生命周期事实源，含 Tier A 零 GUI 规则包 `rules`、`capimpl` 公共能力底座与 `capext/{.,appearancehost,media,sshhost,webhost,worktree}` 无环能力叶子）、`harness/`（1）、`cli/{.,plume-plugin}`（2） |
-| `internal/ui/` | L2 UI | 36 | 四级原子设计原生 UI 体系（零 `*app`、零业务依赖）：`tokens/{theme,motion,icons,codetheme}`（4）→ `atoms/{action,display,edgefade,feedback,layout/{.,viewport},mascot,primitive}`（8）→ `molecules/{agentplan/{.,status},codeview,diffstream,docgrid,form,overlay/{.,lightbox},table}`（9）→ `engines/{annotate,backdrop/{.,liquidglass},thinking,pluginsurface,richinput,nativeui,markdown/{.,diagram,tail,syntax,spans}}`（其中 `pluginsurface` 提供零 `pluginapi` 依赖的最终态 `pluginsurface.View`、`SurfaceID` 精确文档身份、6 元组草稿隔离与 5 参 `ActionCallback`，物理移除整页 `rich_diff_view`/`rich_gallery_view`；零 IPC 规则已抽离至 `internal/plugin/runtime/rules`） |
+| `internal/plugin/` | L1/L3 插件 | 41 | 内置与外部原生插件微内核：`builtin/*`（15：14 个零内部依赖纯契约内置插件 + `documents` 纯后端工具库，全部零 GUI）、`engine/`（1，零 GUI 无头外部执行引擎编排与 4 动作同步屏障）、`host/*`（7，纯标准库 + 契约包）、`launcher/`（1，不可变 staging 启动、环境净化与进程树回收）、`runtime/*`（14，全仓唯一插件目录/启停/设置 KV/通用闹钟与通知中心/类型化生命周期事实源，含 `serviceLifecycleWG` 确定性关停排空、Tier A 零 GUI 规则包 `rules`、`capimpl` 公共能力底座、`capext/{.,appearancehost,media,sshhost,subsessions,webhost,worktree}` 无环能力叶子——其中 `capext/subsessions` 统一子会话协作与 `LaunchPolicy` 策略事实源且零反向依赖 `capext`）、`harness/`（1）、`cli/{.,plume-plugin}`（2） |
+| `internal/ui/` | L2 UI | 36 | 四级原子设计原生 UI 体系（零 `*app`、零业务依赖）：`tokens/{theme,motion,icons,codetheme}`（4）→ `atoms/{action,display,edgefade,feedback,layout/{.,viewport},mascot,primitive}`（8）→ `molecules/{agentplan/{.,status},codeview,diffstream,docgrid,form,overlay/{.,lightbox},table}`（9）→ `engines/{annotate,backdrop/{.,liquidglass},thinking,pluginsurface/{.,widgets},richinput,nativeui,markdown/{.,diagram,tail,syntax,spans}}`（其中 `pluginsurface` 提供零 `pluginapi` 依赖的 `pluginsurface.View` 与严格守住跨 `≥ 2` 插件公共准入边界的 `NativeHost`、经 `SetTextResolver` 注入动态多语解析器实现零重建切语与零硬编码中文、精确 `SurfaceID` 文档身份、6 元组草稿隔离与 5 参 `ActionCallback`，物理移除整页 `rich_diff_view`/`rich_gallery_view`；零 IPC 规则已抽离至 `internal/plugin/runtime/rules`） |
 | `internal/app/state/` | L3 状态内核 | 12 | 共享状态内核与动作契约：`state`（主线程 `App` 零锁 + `Runtime` 并发隔离，建立 `App` → `WindowScope` → 持久 `PaneScope`/`ChatPane` 三级非重叠生命周期与每窗口/每窗格独立细粒度信号，持有强类型 `SplitStage` 与 `NativeUIDiags`；`App.Panels` 与 `state/panel_views.go` 已物理退场，零面板活资源句柄）、`anim`、`diagnostics`、`environment`、`extensions/{.,browserdata,plugins}`（`plugins` 收敛为纯值 DTO 包）、`kit/{.,modelpicker,pane}`、`prefs`（`SavedPanelTab.RestoreBlob`/`SavedPanelState.ActiveKey` 单轨持久化与 `LoadPreferences` 边界一次性历史归一化）、`workflow`（轻量身份契约 `PanelOwnerKey`/`PanelTabRef`、叶子生命周期接口 `LeafPanel` 与主线程会话动作契约 `SessionActions`） |
 | `internal/app/pluginviews/` | L3 原生视图 | 13 | 独立内置插件原生视图域（目录根不建 Go 包，零互引、零互斥锁、仅允许直接导入 MyGo、`internal/ui/**`、`pkg/pluginapi`、单包 `internal/infra/locales` 与纯计算标准库，零核心域/存储/网络/IO/状态底座直连，由 `check_imports.py` 与 `check_builtin_views.py` 双重强制隔离）：`collab/{bots,review,sessions,sidechat,spawnsession,subagents}`、`vcs/{worktree,pullrequests}`、`ops/{image,ssh,usage}`、`web/{browser,preview}`，承接全部 **28** 个静态原生绑定 |
 | `internal/app/panel/` | L3 右侧面板 | 8 | `frame.Controller`（主线程零锁，纳入并发 AST 守护）唯一掌管面板布局、页签生命周期、拖拽松手单点落盘与契约面板 `MountSeq` 重挂；6 个零互引原生叶子面板包（`terminal`、`files`、`preview`、`git`、`plan`、`skinstudio`）各自按 `TabRef.ID` 自治持有活资源并统一实现 `LeafPanel`（`Restore`/`Snapshot`/`SetVisible`/`Dispose`）；`frame/{.,diagnostics,startpane}` 单向组合 5 个页签叶子，`skinstudio` 由 `shell` 经 `LeafPanel` 注入 |
@@ -33,7 +33,7 @@ Plume 现已全面切换为基于 Go 与 [MyGo](https://github.com/egoist/mygo) 
 | `internal/app/desktop/` | L3 桌面宿主 | 11 | `annotate`、`bridge/{.,web/{.,chromesync}}`（`web.Service` 唯一掌管租约/`MountSeq`/晋升/预览与搜索权威，`chromesync` 为零反向依赖的 Chrome Profile 发现与 Cookie 同步叶子）、`media`、`onboarding`、`overlays/{.,environment}`、`stage`（内建双会话分屏舞台与顶行渲染）、`updater`、`windows`（独立会话副窗与纯身份化 `PanelPopoutWindow`，仅持 `WindowID`、`PanelTabRef` 与 OS 窗口句柄，经窄回调与 `frame.Controller` 协同 `Detach`/`Dock`/`MountSeq` 跨窗移交） |
 | `internal/app/sidebar/` | L3 侧栏与市场 | 6 | `sessions` → `projects` → `rail/{.,meters}` + `extensions/{.,market}` |
 | `internal/app/chat/` | L3 对话引擎 | 8 | 无环 DAG：`filelink`、`modelmenu` → `markdown` → `tools` → `running` → `composer` → `transcript/{.,cards}` |
-| `internal/app/shell/` | L3 应用主壳 | 16 | 唯一全仓组合根与宿主分层：`shell` 根包收敛为 14 个生产文件（仅保留启动/退出、构造/分域装配、主窗组合、`wire_builtin_views.go` 唯一 28 项内置原生视图静态注册与全局 LIFO 生命周期）；`pluginops/` 容器目录（无 Go 文件）下设 5 个零互引、零互斥锁的插件宿主叶子包（`capabilities` 纯后端/桌面/Steward 与单次提交 `Bind`、`actions` 动作路由/命令提及缓存/通用通知中心/PR/图库/用量导出、`collab` 角色策略/父子协作/任务投影、`ssh` 租约与复用 `pluginui.Manager` 的终端挂载、`web` `deskweb.Service`/单顶栏浏览器控制器/预览/元素检视轮询）；`appearancehost`（外观与壁纸缓存）；`pluginui/{.,nativeslots}`（静态 `(PluginID, Slot, SlotID)` 绑定与 `ValidateBuiltinViewBindings` 双向核验、统一 `MountSeq`/`InstanceGeneration` 挂载表、宿主单次手势登记表、不可变槽位快照、受管终端 PTY 读泵与外置隔离 HTML WebView 宿主，私有 `RWMutex` 锁外调 WebView/RPC）；`screenhost`（跨线程有状态原生采屏与热键服务）；`sessionctl`（会话导航/草稿/归档恢复/删除收尾/工作树异步）；`turnctl`（消息受理/队列/轮次/编辑器直调与 Diff 评论统一投递）；`turnhost/{.,marketops,sessionops}`（Agent 运行环境/工作目录准备与写库/媒体解析/只读面板快照） |
+| `internal/app/shell/` | L3 应用主壳 | 16 | 唯一全仓组合根与宿主分层：`shell` 根包收敛为 14 个生产文件（仅保留启动/退出、构造/分域装配、主窗组合、`wire_builtin_views.go` 唯一 28 项内置原生视图静态注册与全局 LIFO 生命周期）；`pluginops/` 容器目录（无 Go 文件）下设 5 个零互引、零互斥锁的插件宿主叶子包（`capabilities` 纯后端/桌面/Steward 与单次提交 `Bind`、`actions` 动作路由/命令提及缓存/通用通知中心/PR/图库/用量导出、`collab` 角色策略/父子协作/任务投影、`ssh` 租约与复用 `pluginui.Manager` 的终端挂载、`web` `deskweb.Service`/单顶栏浏览器控制器/预览/元素检视轮询）；`appearancehost`（外观与壁纸缓存）；`pluginui/{.,nativeslots,tsxhost}`（静态 `(PluginID, Slot, SlotID)` 绑定与 `ValidateBuiltinViewBindings` 双向核验、统一 `MountSeq`/`InstanceGeneration` 挂载表、宿主单次手势登记表、不可变槽位快照、受管终端 PTY 读泵、外置隔离 HTML WebView 宿主，以及按 `pluginapi.SupportsUISlotPresentation` 覆盖 9 槽位的受控 TSX 宿主与 `tsxhost/adapter_bridge.go` 媒体/动作桥接，私有 `RWMutex` 锁外调 WebView/RPC）；`screenhost`（跨线程有状态原生采屏与热键服务）；`sessionctl`（会话导航/草稿/归档恢复/删除收尾/工作树异步）；`turnctl`（消息受理/队列/轮次/编辑器直调与 Diff 评论统一投递）；`turnhost/{.,marketops,sessionops}`（Agent 运行环境/工作目录准备与写库/媒体解析/只读面板快照） |
 | `scripts/ci/`、`.github/workflows/` | 工程治理 | — | 并发静态红线（含 Darwin/Linux/Windows 三端并发采集与 Tier A/B 两级默认拒绝依赖门禁 `check-imports.sh`、内置原生视图清旧与直接导入隔离门禁 `check_builtin_views.py`、以及共用 `lib/run_ast_checker.sh` 构建的 `check-code-readability.sh` R1–R5、`check-ui-composition.sh` U1–U7 与 `check-backend-contracts.sh` B1–B7 零豁免 AST 门禁）、`shell` 多进程分片、`race-changed.sh` 定向竞态与仓库外 SDK 反例 |
 
 ## 严格单向无环依赖边界（由 `scripts/ci/check-imports.sh` 机械强制）
@@ -44,7 +44,7 @@ plume (main.go + automation_e2e.go)
   └──→ internal/app/shell (唯一组合根，14 生产文件，严禁直引 plugin/host 或 pkg/pluginsdk)
         ├──→ internal/app/shell/pluginops/{capabilities,actions,collab,ssh,web}
         │         (5 个零互引、零互斥锁宿主叶子，容器目录无 Go 文件；17 条同域 DAG 边单向指向 pluginui/sessionctl/turnctl/turnhost{,/sessionops}，严禁反向引用根包)
-        ├──→ internal/app/shell/{appearancehost,pluginui/{.,nativeslots},screenhost,sessionctl,turnctl,turnhost/{.,marketops,sessionops}}
+        ├──→ internal/app/shell/{appearancehost,pluginui/{.,nativeslots,tsxhost},screenhost,sessionctl,turnctl,turnhost/{.,marketops,sessionops}}
         ├──→ internal/app/{panel,settings,desktop,sidebar,chat}/*
         │         (五大垂直业务域彼此零横向 import；跨域回调由 shell/wire*.go 装配到各域 Host)
         ├──→ internal/app/pluginviews/{collab/*,ops/*,vcs/*,web/*}
@@ -52,17 +52,17 @@ plume (main.go + automation_e2e.go)
         ├──→ internal/app/state/{.,anim,diagnostics,environment,extensions/{.,browserdata,plugins},kit/*,prefs,workflow}
         ├──→ internal/plugin/{engine,runtime} ──→ internal/plugin/{host/*,launcher} ──→ P/{pluginapi,uischema}
         │         └──→ internal/ui/engines/pluginsurface ──→ L2 atoms/molecules/tokens, P/uischema
-        ├──→ L2 UI 四级原子体系 (33 包，零 *app、零业务依赖，严格 tokens < atoms < molecules < engines)：
+        ├──→ L2 UI 四级原子体系 (36 包，零 *app、零业务依赖，严格 tokens < atoms < molecules < engines)：
         │         tokens/{theme,motion,icons,codetheme}
         │         atoms/{action,display,edgefade,feedback,layout/{.,viewport},mascot,primitive}
         │         molecules/{agentplan/{.,status},codeview,diffstream,docgrid,form,overlay/{.,lightbox},table}
-        │         engines/{annotate,backdrop/{.,liquidglass},thinking,pluginsurface,richinput,nativeui,markdown/{.,diagram,tail,syntax,spans}}
+        │         engines/{annotate,backdrop/{.,liquidglass},thinking,pluginsurface/{.,widgets},richinput,nativeui,markdown/{.,diagram,tail,syntax,spans}}
         ├──→ L1 核心领域与内置插件内核 (全部零 GUI 依赖)：
         │         core/{llm/*,providers/*,workspace/*,session,agent/*,commands/*,skinstudio/*}
         │         plugin/builtin/{collab/*,documents,ops/*,vcs/*,web/*}
         └──→ L0 基础设施与契约底座 (零业务、零 GUI)：
                   infra/{assets,doctext,locales,netguard,platform/*,redact,storage/{actor,applog,atomicfile,jsonstore,prefs,sqlitedb,vault}}
-                  P (github.com/wJiaaa/plume/pkg: pluginapi, uischema, pluginsdk/*, internal/* — 6 包纯标准库零 cgo)
+                  P (github.com/wJiaaa/plume/pkg: pluginapi, uischema, pluginsdk/*, internal/* — 7 包纯标准库零 cgo)
 ```
 
 - **两级默认拒绝依赖门禁与三端校验**（`scripts/ci/check-imports.sh` 在 Darwin/Linux/Windows 三端并发采集根模块、`pkg/`、`internal/plugin/host/...` 与普通/`-tags=e2e` 桌面构建）：
@@ -78,6 +78,20 @@ plume (main.go + automation_e2e.go)
 - **主线程会话动作契约（`internal/app/state/workflow.SessionActions`）**：封装 5 项主线程会话动作（`OpenSession`、`ShowSession`、`SessionTitleByID`、`ReloadSessions`、`DiscardDraft`），由 `*sessionctl.Controller` 唯一生产实现，严禁新增生产 `Nop*` 空实现，并由并发 AST Rule 4 禁止在后台协程调用。仅同时消费 `≥ 2` 项会话动作的 **6 个**多动作 Host 持有 `SessionActions` 字段（`sidebar/projects.Host`、`desktop/windows.SessionPopoutHost`、`chat/composer.SessionSyncHost`、`desktop/stage.Host`、`panel/frame.Host`、`chat/tools.Host`）；单动作消费者继续保留最小显式回调，不做宽接口强塞。
 - **主壳单点编排方法（`internal/app/shell/app_actions.go`）**：直接在私有 `*app` 上定义共享编排方法（`notifyPopoutWindows`、`hasModalBackdropOpen`、`openFilePreview`、`openFilePreviewAtLine`、`openChatFilePreviewAtLine`、`openPlanPanel`），以方法值取代 `wire*.go` 中的重复匿名闭包，不新增多余包装结构体与缓存字段；保持普通行号预览（`openFilePreviewAtLine`）与聊天来源跟随项目预览（`openChatFilePreviewAtLine`，先调 `followRailPanelToFile`）的显式行为分离；`panel/frame` 彻底移除 `OpenFilePreview` / `OpenPlanPanel` 双轨回退，统一走显式装配回调。
 - **控制器四分边界与 `Deps` 单点静态装配（`sessionctl.Deps` / `turnctl.Deps`）**：`sessionctl.Controller` 与 `turnctl.Controller` 严格区分四类字段——① 构造期依赖保留在顶层（`App`、`Worktree`、`Sessions`、`ApprovalTimeout`），严禁纳入 `Deps` 防止误覆写；② 静态跨域回调与 Host 指针收敛到匿名嵌入的 `Deps` 结构体，在 `wireHosts()` 末尾等全部域 Host 与控制器就绪后单点一次性赋值（不重建 `Controller` 实例，不增空壳 `Bind` 包装）；③ 运行期内部状态保留原位；④ 动态生命周期钩子（`OnSessionLoaded`、`WakeCollabSession`、`EngineRunner`）保留在顶层并按生命周期对称挂卸。静态依赖装配完整性由 `internal/app/shell/wire_test.go` 的反射校验（`assertAllFuncFieldsWired` 与指针非空断言）守护。
+
+## 新增功能快速入口（Add New Feature Quick Entry）
+
+先按需求性质选唯一落点，默认优先纯契约插件，不绕过分层边界把功能塞进 `shell` 或无关业务域：
+
+| 你要加什么 | 首选落点 | 接线方式与硬约束 |
+| :--- | :--- | :--- |
+| 独立工具、自动化工作流或外部服务集成 | **纯契约插件**（外部插件消费 `pkg/pluginsdk`，或经审批归口 `internal/plugin/builtin/*`） | 仅依赖标准库与 `pkg/`；零 `plume/internal/...` 依赖；默认先走外置插件轨道，不进本体核心 |
+| 14 个内置插件的专属高密度原生界面 | `internal/app/pluginviews/<group>/<plugin>/` | 在 `internal/app/shell/wire_builtin_views.go` 单点静态登记 `(PluginID, Slot, SlotID)`；单插件专属宿主能力留在各视图 `Deps` 注入，不扩 `pluginsurface.NativeHost` |
+| 外部插件自定义 UI（页面/面板/设置/卡片/微控件） | 第一层槽位选 `presentation: "tsx"` / `"html"` / `"declarative"`；高频微控件走第二层原生轻槽位 | `tsx` 按 `pkg/pluginapi.SupportsUISlotPresentation` 覆盖 9 个槽位（显式排除 `document_viewer`）；微控件经 `pkg/uischema` + `pluginsurface` 零 WebView 渲染 |
+| 跨 `≥ 2` 插件复用的公共宿主能力原语 | `pkg/pluginapi` + `internal/plugin/host/capgate` + `internal/plugin/runtime/{capimpl,capext/*}` | 新增公共能力或协议字段前须证明 `≥ 2` 插件复用价值；单插件私有交互统一走该插件自己的 `ui.rpc` |
+| 核心对话 / 面板 / 设置 / 侧栏 / 桌面窗口能力 | `internal/app/{chat,panel,settings,sidebar,desktop}/` 对应垂直域 | 先确认缺少它无法完成核心主链路；五大域零横向互引，跨域回调由 `shell/wire*.go` 单点装配，文案统一走 `internal/infra/locales` |
+| 跨页面复用的通用 UI 组件或排版/渲染引擎 | `internal/ui/{tokens,atoms,molecules,engines}/` | 严格单向递增 `tokens → atoms → molecules → engines`；零 `*app`、零业务、零 `internal/infra/locales` 直连，文案经参数或 `TextResolver` 注入 |
+| 零 GUI 核心业务领域或通用基础设施底座 | `internal/core/*`（L1）或 `internal/infra/*`（L0） | 严禁导入 `mygo/ui`、`mygo/markdown`、`mygo/shader`；外部输入与持久化落盘经 `internal/infra/storage/*` 与 `netguard` 守卫 |
 
 ## 主窗口状态归属
 

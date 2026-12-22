@@ -10297,5 +10297,62 @@
     "description": "项目目录下拉下面的说明"
   },
   "sideChatRequiresActiveSession": "请先发送消息建立对话后再使用侧边聊天",
-  "subagentsRequiresActiveSession": "请先发送消息建立对话后再使用子 Agent"
+  "subagentsRequiresActiveSession": "请先发送消息建立对话后再使用子 Agent",
+  "pluginSurfaceValidationSummary": "请检查必填字段与有效选项",
+  "pluginSurfaceValidationRequired": "此项为必填",
+  "pluginSurfaceValidationRange": "数值超出允许范围",
+  "pluginSurfaceValidationInvalidOption": "请选择有效选项",
+  "pluginSurfaceOwnerPrefix": "插件 · {owner}",
+  "@pluginSurfaceOwnerPrefix": {
+    "placeholders": {
+      "owner": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginSurfaceClose": "关闭",
+  "pluginSurfaceCancel": "取消",
+  "pluginSurfaceConfirm": "确定",
+  "pluginSurfaceInProgress": "进行中",
+  "pluginSurfaceCopyCommand": "复制命令",
+  "pluginSurfaceCopyCommandTooltip": "复制 {cmd}",
+  "@pluginSurfaceCopyCommandTooltip": {
+    "placeholders": {
+      "cmd": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginSurfaceFilterModelsLabel": "筛选模型",
+  "pluginSurfaceFilterModelsPlaceholder": "筛选模型名称或 ID…",
+  "pluginSurfaceClearFilter": "清除筛选",
+  "pluginSurfaceNoMatchingModels": "未找到匹配的模型",
+  "pluginSurfaceUnsavedChanges": "有未保存的更改",
+  "pluginSurfaceRevert": "还原",
+  "pluginSurfaceShortcutRecordPrompt": "点击录制快捷键",
+  "pluginSurfaceShortcutPressHint": "按下快捷键…",
+  "pluginSurfaceShortcutClear": "清除快捷键",
+  "pluginSurfaceEmptyData": "暂无数据",
+  "pluginSurfaceSort": "排序",
+  "pluginSurfaceEmptyDiff": "暂无差异",
+  "pluginSurfaceDiffFileCount": "{count} 个文件",
+  "@pluginSurfaceDiffFileCount": {
+    "placeholders": {
+      "count": {
+        "type": "String"
+      }
+    }
+  },
+  "pluginSurfaceDiffExpandAll": "展开全部",
+  "pluginSurfaceDiffCollapseAll": "折叠全部",
+  "pluginSurfaceDiffUnified": "统一",
+  "pluginSurfaceDiffSplit": "分栏",
+  "pluginSurfaceDiffWrap": "自动换行",
+  "pluginSurfaceDiffAnnotate": "批注",
+  "pluginSurfaceDiffCopyPath": "复制路径",
+  "pluginSurfaceDiffCopied": "已复制",
+  "pluginSurfaceDiffCommentPlaceholder": "输入行级批注…",
+  "pluginSurfaceDiffCommentSave": "提交批注",
+  "pluginSurfaceSend": "发送",
+  "pluginSurfaceStop": "停止"
 }

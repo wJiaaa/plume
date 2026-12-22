@@ -11,6 +11,7 @@ import (
 	"plume/internal/core/agent/delivery"
 	"plume/internal/core/session"
 	"plume/internal/plugin/host/capgate"
+	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/capext/worktree"
 )
 
@@ -36,7 +37,7 @@ func TestCancelTaskReportsStopErrors(t *testing.T) {
 	ledger := delivery.NewTaskLedger()
 	_ = ledger.UpsertMemory(delivery.TaskRecord{ID: "t-1", ParentSessionID: "p-1", ChildSessionID: "c-1", Owner: "dev.example.bots", State: delivery.TaskRunning})
 	_ = ledger.UpsertMemory(delivery.TaskRecord{ID: "t-2", ParentSessionID: "p-1", ChildSessionID: "c-2", Owner: "dev.example.bots", State: delivery.TaskRunning})
-	coord := NewDefaultCollabSubsessionCoordinator(CollabSubsessionConfig{
+	coord := subsessions.NewDefaultCollabSubsessionCoordinator(subsessions.CollabSubsessionConfig{
 		TaskLedger: ledger,
 		StopSession: func(_ context.Context, sid string) error {
 			if sid == "c-1" {
@@ -106,11 +107,11 @@ func TestWorktreeOwnedScopeIsolation(t *testing.T) {
 		t.Fatalf("expected capgate status allowed, got %v", err)
 	}
 	// owned-worktree 写会话必须 useWorktree=true。
-	if _, _, err := prepareScopedLaunch(ctx, caller, pluginapi.SubsessionLaunchRequest{ReadOnly: false, UseWorktree: false}); err == nil {
+	if _, _, err := subsessions.PrepareScopedLaunch(ctx, caller, pluginapi.SubsessionLaunchRequest{ReadOnly: false, UseWorktree: false}); err == nil {
 		t.Fatal("expected writable launch without useWorktree denied")
 	}
-	lctx, _, err := prepareScopedLaunch(ctx, caller, pluginapi.SubsessionLaunchRequest{ReadOnly: false, UseWorktree: true})
-	if err != nil || !subsessionScopeFlags(lctx).RequireWorktree {
-		t.Fatalf("expected RequireWorktree flag set, err=%v flags=%+v", err, subsessionScopeFlags(lctx))
+	lctx, _, err := subsessions.PrepareScopedLaunch(ctx, caller, pluginapi.SubsessionLaunchRequest{ReadOnly: false, UseWorktree: true})
+	if err != nil || !subsessions.ScopeFlagsFromContext(lctx).RequireWorktree {
+		t.Fatalf("expected RequireWorktree flag set, err=%v flags=%+v", err, subsessions.ScopeFlagsFromContext(lctx))
 	}
 }

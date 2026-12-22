@@ -262,6 +262,7 @@ class TestTwoTierImportRules(unittest.TestCase):
         webhost = "plume/internal/plugin/runtime/capext/webhost"
         media = "plume/internal/plugin/runtime/capext/media"
         worktree = "plume/internal/plugin/runtime/capext/worktree"
+        subsessions = "plume/internal/plugin/runtime/capext/subsessions"
         capext = "plume/internal/plugin/runtime/capext"
         capimpl = "plume/internal/plugin/runtime/capimpl"
 
@@ -269,6 +270,7 @@ class TestTwoTierImportRules(unittest.TestCase):
             (webhost, "capext/webhost"),
             (media, "capext/media"),
             (worktree, "capext/worktree"),
+            (subsessions, "capext/subsessions"),
         ):
             self.assertTrue(ci.is_zero_gui_package(pkg))
             self.assertEqual(ci.classify_package(pkg), ("B", "plugin/runtime", rel))
@@ -277,6 +279,7 @@ class TestTwoTierImportRules(unittest.TestCase):
             (capext, webhost),
             (capext, media),
             (capext, worktree),
+            (capext, subsessions),
             ("plume/internal/app/shell/pluginops/web", webhost),
             ("plume/internal/app/shell/pluginops/actions", media),
             ("plume/internal/app/shell/pluginops/capabilities", media),
@@ -284,6 +287,7 @@ class TestTwoTierImportRules(unittest.TestCase):
             ("plume/internal/app/shell/turnhost/sessionops", media),
             ("plume/internal/app/shell/sessionctl", worktree),
             ("plume/internal/app/shell/turnhost/sessionops", worktree),
+            ("plume/internal/app/shell/pluginops/collab", subsessions),
             (webhost, capimpl),
             (webhost, f"{ci.P}/pluginapi"),
             (webhost, "plume/internal/plugin/host/capgate"),
@@ -293,6 +297,10 @@ class TestTwoTierImportRules(unittest.TestCase):
             (worktree, f"{ci.P}/pluginapi"),
             (worktree, "plume/internal/core/session"),
             (worktree, "plume/internal/core/workspace/gitutil/worktree"),
+            (subsessions, capimpl),
+            (subsessions, f"{ci.P}/pluginapi"),
+            (subsessions, "plume/internal/plugin/host/capgate"),
+            (subsessions, "plume/internal/core/session"),
         ]
         for src, dst in positive:
             with self.subTest(positive=f"{src} -> {dst}"):
@@ -304,6 +312,7 @@ class TestTwoTierImportRules(unittest.TestCase):
             (webhost, "plume/internal/plugin/runtime"),
             (webhost, media),
             (webhost, worktree),
+            (webhost, subsessions),
             (webhost, "plume/internal/plugin/runtime/capext/sshhost"),
             (webhost, "plume/internal/app/state"),
             (webhost, "plume/internal/app/shell"),
@@ -314,6 +323,7 @@ class TestTwoTierImportRules(unittest.TestCase):
             (media, "plume/internal/plugin/runtime"),
             (media, webhost),
             (media, worktree),
+            (media, subsessions),
             (media, "plume/internal/app/state"),
             (media, "github.com/egoist/mygo/ui"),
             ("plume/internal/plugin/runtime", media),
@@ -323,10 +333,20 @@ class TestTwoTierImportRules(unittest.TestCase):
             (worktree, "plume/internal/plugin/runtime"),
             (worktree, webhost),
             (worktree, media),
+            (worktree, subsessions),
             (worktree, "plume/internal/app/state"),
             (worktree, "github.com/egoist/mygo/ui"),
             ("plume/internal/plugin/runtime", worktree),
             ("plume/internal/plugin/builtin/vcs/worktree", worktree),
+            (subsessions, capext),
+            (subsessions, "plume/internal/plugin/runtime"),
+            (subsessions, webhost),
+            (subsessions, media),
+            (subsessions, worktree),
+            (subsessions, "plume/internal/app/state"),
+            (subsessions, "github.com/egoist/mygo/ui"),
+            ("plume/internal/plugin/runtime", subsessions),
+            ("plume/internal/plugin/builtin/collab/subagents", subsessions),
         ]
         for src, dst in negative:
             with self.subTest(negative=f"{src} -> {dst}"):

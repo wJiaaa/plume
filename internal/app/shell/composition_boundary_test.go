@@ -37,6 +37,7 @@ import (
 	opsessioncards "plume/internal/plugin/builtin/ops/sessioncards"
 	pluginruntime "plume/internal/plugin/runtime"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/subsessions"
 	"plume/internal/plugin/runtime/extproviders"
 	"plume/internal/ui/engines/pluginsurface"
 )
@@ -1463,7 +1464,7 @@ func TestCompositionRootDoubleWireAndCloseIdempotent(t *testing.T) {
 	// 必须从已经装配完成的内核取过滤器，单测策略表无法发现后续接线将其覆盖。
 	const sid = "role-policy-after-wire"
 	tool := &m2ScopeProbeTool{}
-	policy := capext.RoleToolPolicy{SessionID: sid, Role: "reviewer", ToolDenylist: []string{tool.Definition().Name}}
+	policy := subsessions.RoleToolPolicy{SessionID: sid, Role: "reviewer", ToolDenylist: []string{tool.Definition().Name}}
 	if err := a.collab.RolePolicies().Apply(ctx, policy); err != nil {
 		t.Fatal(err)
 	}

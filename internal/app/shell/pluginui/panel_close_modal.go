@@ -240,9 +240,11 @@ func (a *ExternalUIAdapter) confirmPanelCloseRPC(prompt *panelClosePrompt, dontA
 		if raw, err := marshalRaw(map[string]any{
 			"tabId": prompt.tabID, "surfaceId": prompt.surfaceID, "dontAskAgain": dontAsk,
 		}); err == nil && mountSeq > 0 {
-			a.cfg.Manager.DispatchHTMLPublishEvent(prompt.pluginID, instGen, pluginapi.UIPublishBody{
+			evBody := pluginapi.UIPublishBody{
 				SurfaceID: prompt.surfaceID, MountSeq: mountSeq, Event: "closeConfirmed", Payload: raw,
-			})
+			}
+			a.cfg.Manager.DispatchHTMLPublishEvent(prompt.pluginID, instGen, evBody)
+			a.cfg.Manager.DispatchTSXPublishEvent(prompt.pluginID, instGen, evBody)
 		}
 	}
 	if !a.cfg.Manager.HasRuntime() {

@@ -28,10 +28,10 @@ func (st *State) renderIconOnlyComposerButtonReactive(keyPrefix string, ms *moun
 	guard := newActionPressGuard()
 	actionIDFn := func() string { return ms.surfPeek().Document.ID }
 	disabledFn := func() bool { return ms.surf().Document.Disabled }
-	tipFn := func() string { return inlineTooltip(ms.surf()) }
+	tipFn := func() string { return st.inlineTooltip(ms.surf()) }
 	lblFn := func() string {
 		surf := ms.surf()
-		if lbl := strings.TrimSpace(inlineTooltip(surf)); lbl != "" {
+		if lbl := strings.TrimSpace(st.inlineTooltip(surf)); lbl != "" {
 			return lbl
 		}
 		return surf.Document.ID
@@ -73,11 +73,7 @@ func (st *State) renderIconOnlyComposerButtonReactive(keyPrefix string, ms *moun
 
 func (st *State) renderShortcutNodeReactive(key string, ms *mountedSurface, initNode uischema.Node, nodeFn func() uischema.Node) {
 	fieldKey := draftFieldKey{id: initNode.ID, kind: uischema.NodeShortcut}
-	errSig := ms.draft.errorSignal(fieldKey)
-	var errFn func() string
-	if errSig != nil {
-		errFn = errSig.Get
-	}
+	errFn := st.fieldErrorFunc(ms.draft, fieldKey)
 	initSurf := ms.surfPeek()
 	stableKey := fmt.Sprintf("ps-hk-%s-%s-%s", surfaceKeyPrefix(initSurf), initSurf.Document.ID, initNode.ID)
 	renderReactiveField(
@@ -100,7 +96,7 @@ func (st *State) renderSettingsShortcutRowReactive(
 ) {
 	r := theme.Reader()
 	fieldKey := draftFieldKey{id: initNode.ID, kind: uischema.NodeShortcut}
-	errSig := ms.draft.errorSignal(fieldKey)
+	errFn := st.fieldErrorFunc(ms.draft, fieldKey)
 	disabledFn := func() bool { return ms.surf().Document.Disabled || nodeFn().Disabled }
 
 	ui.Row().Key(key+"-hk-row-"+initNode.ID).Style(
@@ -127,7 +123,7 @@ func (st *State) renderSettingsShortcutRowReactive(
 					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return nodeTextColor(cur, nodeFn().Tone, true) })),
 				)
 			})
-			renderInlineFieldError(errSig)
+			renderInlineFieldError(errFn)
 		})
 		st.renderShortcutControlReactive(key, stableKey+"-hk-"+initNode.ID, ms, initNode, nodeFn)
 	})
@@ -149,20 +145,10 @@ func (st *State) renderShortcutControlReactive(
 		if p := strings.TrimSpace(nodeFn().Placeholder); p != "" {
 			return p
 		}
-		return "点击录制快捷键"
+		return st.text(TextShortcutRecordPrompt, "")
 	}
-	recordingHintFn := func() string {
-		if isASCIIOnly(placeholderFn()) {
-			return "Press shortcut..."
-		}
-		return "按下快捷键…"
-	}
-	clearTipFn := func() string {
-		if isASCIIOnly(placeholderFn()) {
-			return "Clear shortcut"
-		}
-		return "清除快捷键"
-	}
+	recordingHintFn := func() string { return st.text(TextShortcutPressHint, "") }
+	clearTipFn := func() string { return st.text(TextShortcutClear, "") }
 
 	commitField := st.fieldChangeCommitter(ms, fieldKey, nodeFn)
 	applyNext := func(next string) {
@@ -362,15 +348,6 @@ func (st *State) renderSettingsRowTrailingReactive(key string, ms *mountedSurfac
 	default:
 		st.renderKeyedNode(key, ms, initNode, nodeFn, nodeRenderMode{compact: true})
 	}
-}
-
-func isASCIIOnly(str string) bool {
-	for i := 0; i < len(str); i++ {
-		if str[i] >= 0x80 {
-			return false
-		}
-	}
-	return str != ""
 }
 
 func formatShortcutDisplay(acc, goos string) string {

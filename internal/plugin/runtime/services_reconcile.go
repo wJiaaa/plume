@@ -160,12 +160,18 @@ func (rt *Runtime) commitSubsystemsState(explicitDisabledID, togglePID string) (
 
 func (rt *Runtime) dispatchSyncPlan(plan syncDispatchPlan) {
 	rt.flushSyncDeferredWork(plan.deferred)
+	if rt.IsClosed() {
+		return
+	}
 	for _, ev := range plan.newlyDisabled {
+		if rt.IsClosed() {
+			return
+		}
 		if plan.onDisabled != nil && rt.PluginStateEpoch(ev.PluginID) == ev.StateEpoch && !rt.IsPluginEnabled(ev.PluginID) {
 			plan.onDisabled(ev)
 		}
 	}
-	if plan.onChanged != nil {
+	if plan.onChanged != nil && !rt.IsClosed() {
 		plan.onChanged()
 	}
 }
@@ -176,14 +182,14 @@ func (rt *Runtime) flushSyncDeferredWork(deferred syncDeferredWork) {
 			stopFn()
 		}
 	}
-	if deferred.mcpChanged != nil {
+	if deferred.mcpChanged != nil && !rt.IsClosed() {
 		deferred.mcpChanged()
 	}
 	for _, item := range deferred.errors {
 		rt.reportError(item.op, item.err)
 	}
 	for _, cb := range deferred.ruleCallbacks {
-		if cb != nil {
+		if cb != nil && !rt.IsClosed() {
 			cb()
 		}
 	}
@@ -538,10 +544,11 @@ func (rt *Runtime) scheduleServiceLifecycle(restartOrder []string, triggerAutoSt
 	if rt == nil || rt.host == nil || (len(restartOrder) == 0 && !triggerAutoStart) {
 		return
 	}
-	if rt.baseCtx != nil && rt.baseCtx.Err() != nil {
+	rt.mu.Lock()
+	if rt.IsClosed() {
+		rt.mu.Unlock()
 		return
 	}
-	rt.mu.Lock()
 	if len(restartOrder) > 0 {
 		if rt.restartPending == nil {
 			rt.restartPending = make(map[string]struct{}, len(restartOrder))
@@ -564,6 +571,7 @@ func (rt *Runtime) scheduleServiceLifecycle(restartOrder []string, triggerAutoSt
 	shouldStartWorker := !rt.restartRunning && (len(rt.restartQueue) > 0 || rt.needAutoStart)
 	if shouldStartWorker {
 		rt.restartRunning = true
+		rt.serviceLifecycleWG.Add(1)
 	}
 	rt.mu.Unlock()
 
@@ -573,8 +581,17 @@ func (rt *Runtime) scheduleServiceLifecycle(restartOrder []string, triggerAutoSt
 }
 
 func (rt *Runtime) runServiceLifecycleWorker() {
+	defer rt.serviceLifecycleWG.Done()
 	for {
 		rt.mu.Lock()
+		if rt.IsClosed() {
+			rt.restartQueue = nil
+			clear(rt.restartPending)
+			rt.needAutoStart = false
+			rt.restartRunning = false
+			rt.mu.Unlock()
+			return
+		}
 		if len(rt.restartQueue) > 0 {
 			pid := rt.restartQueue[0]
 			rt.restartQueue = rt.restartQueue[1:]
@@ -582,14 +599,10 @@ func (rt *Runtime) runServiceLifecycleWorker() {
 			rt.mu.Unlock()
 
 			parent := rt.workerBaseCtx()
-			if parent.Err() != nil {
-				rt.clearServiceLifecycleQueue()
-				return
-			}
 			rctx, cancel := context.WithTimeout(parent, serviceRestartTimeout)
 			err := rt.host.RestartPlugin(rctx, pid)
 			cancel()
-			if err != nil {
+			if err != nil && !rt.IsClosed() {
 				var perr *pluginapi.Error
 				if !errors.As(err, &perr) || (perr.Code != pluginapi.CodeNotFound && perr.Code != pluginapi.CodeProcessExited) {
 					rt.reportError("service-restart:"+pid, err)
@@ -600,12 +613,7 @@ func (rt *Runtime) runServiceLifecycleWorker() {
 		if rt.needAutoStart {
 			rt.needAutoStart = false
 			rt.mu.Unlock()
-			parent := rt.workerBaseCtx()
-			if parent.Err() != nil {
-				rt.clearServiceLifecycleQueue()
-				return
-			}
-			rt.host.StartAutoPlugins(parent)
+			rt.host.StartAutoPlugins(rt.workerBaseCtx())
 			continue
 		}
 		rt.restartRunning = false
@@ -626,7 +634,6 @@ func (rt *Runtime) clearServiceLifecycleQueue() {
 	rt.restartQueue = nil
 	clear(rt.restartPending)
 	rt.needAutoStart = false
-	rt.restartRunning = false
 	rt.mu.Unlock()
 }
 

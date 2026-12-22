@@ -196,6 +196,7 @@ func newApp(dataDir string, store *session.Store, pref state.Preferences, update
 		},
 		PluginSurfaces: pluginsurface.NewState(nil),
 	}}
+	a.PluginSurfaces.SetTextResolver(resolvePluginSurfaceText)
 	a.PushHistory("")
 	rt.Ext.ShutdownPlugins = a.shutdownPluginsAndDevices
 	rt.Data.AlwaysAllow.SetOnChange(func() {
@@ -405,4 +406,55 @@ func (a *app) runAsyncUI(bg func() func()) bool {
 		}
 	})
 	return true
+}
+
+var pluginSurfaceStaticTexts = map[pluginsurface.TextKey]func() string{
+	pluginsurface.TextValidationSummary:       locales.PluginSurfaceValidationSummary,
+	pluginsurface.TextValidationRequired:      locales.PluginSurfaceValidationRequired,
+	pluginsurface.TextValidationRange:         locales.PluginSurfaceValidationRange,
+	pluginsurface.TextValidationInvalidOption: locales.PluginSurfaceValidationInvalidOption,
+	pluginsurface.TextClose:                   locales.PluginSurfaceClose,
+	pluginsurface.TextCancel:                  locales.PluginSurfaceCancel,
+	pluginsurface.TextConfirm:                 locales.PluginSurfaceConfirm,
+	pluginsurface.TextInProgress:              locales.PluginSurfaceInProgress,
+	pluginsurface.TextCopyCommand:             locales.PluginSurfaceCopyCommand,
+	pluginsurface.TextFilterModelsLabel:       locales.PluginSurfaceFilterModelsLabel,
+	pluginsurface.TextFilterModelsPlaceholder: locales.PluginSurfaceFilterModelsPlaceholder,
+	pluginsurface.TextClearFilter:             locales.PluginSurfaceClearFilter,
+	pluginsurface.TextNoMatchingModels:        locales.PluginSurfaceNoMatchingModels,
+	pluginsurface.TextUnsavedChanges:          locales.PluginSurfaceUnsavedChanges,
+	pluginsurface.TextRevert:                  locales.PluginSurfaceRevert,
+	pluginsurface.TextShortcutRecordPrompt:    locales.PluginSurfaceShortcutRecordPrompt,
+	pluginsurface.TextShortcutPressHint:       locales.PluginSurfaceShortcutPressHint,
+	pluginsurface.TextShortcutClear:           locales.PluginSurfaceShortcutClear,
+	pluginsurface.TextEmptyData:               locales.PluginSurfaceEmptyData,
+	pluginsurface.TextSort:                    locales.PluginSurfaceSort,
+	pluginsurface.TextEmptyDiff:               locales.PluginSurfaceEmptyDiff,
+	pluginsurface.TextDiffExpandAll:           locales.PluginSurfaceDiffExpandAll,
+	pluginsurface.TextDiffCollapseAll:         locales.PluginSurfaceDiffCollapseAll,
+	pluginsurface.TextDiffUnified:             locales.PluginSurfaceDiffUnified,
+	pluginsurface.TextDiffSplit:               locales.PluginSurfaceDiffSplit,
+	pluginsurface.TextDiffWrap:                locales.PluginSurfaceDiffWrap,
+	pluginsurface.TextDiffAnnotate:            locales.PluginSurfaceDiffAnnotate,
+	pluginsurface.TextDiffCopyPath:            locales.PluginSurfaceDiffCopyPath,
+	pluginsurface.TextDiffCopied:              locales.PluginSurfaceDiffCopied,
+	pluginsurface.TextDiffCommentPlaceholder:  locales.PluginSurfaceDiffCommentPlaceholder,
+	pluginsurface.TextDiffCommentSave:         locales.PluginSurfaceDiffCommentSave,
+	pluginsurface.TextSend:                    locales.PluginSurfaceSend,
+	pluginsurface.TextStop:                    locales.PluginSurfaceStop,
+}
+
+func resolvePluginSurfaceText(key pluginsurface.TextKey, arg string) string {
+	switch key {
+	case pluginsurface.TextPluginOwnerPrefix:
+		return locales.PluginSurfaceOwnerPrefix(arg)
+	case pluginsurface.TextCopyCommandTooltip:
+		return locales.PluginSurfaceCopyCommandTooltip(arg)
+	case pluginsurface.TextDiffFileCount:
+		return locales.PluginSurfaceDiffFileCount(arg)
+	}
+	if fn := pluginSurfaceStaticTexts[key]; fn != nil {
+		return fn()
+	}
+	return pluginsurface.DefaultText(key, arg)
 }

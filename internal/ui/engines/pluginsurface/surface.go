@@ -55,6 +55,7 @@ type State struct {
 	imageResolver     ImageResolver
 	imageRev          *ui.Signal[uint64]
 	fileImportTrigger FileImportTrigger
+	textResolver      TextResolver
 }
 
 // NewState 创建原生轻槽位插件渲染状态。

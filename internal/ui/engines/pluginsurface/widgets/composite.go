@@ -371,15 +371,22 @@ func BuildTable(key string, initNode uischema.Node, nodeFn func() uischema.Node,
 		}
 	}
 
-	emptyText := initSpec.EmptyText
-	if emptyText == "" {
-		emptyText = "暂无数据"
-	}
+	emptyTextMemo := ui.NewMemo(func() string {
+		if initSpec.EmptyText != "" {
+			return initSpec.EmptyText
+		}
+		return host.ResolveText(TextEmptyData, "")
+	})
 
 	ui.Column().Key(key).Style(s.Width(s.Fill), s.Gap(theme.Space6)).Children(func() {
 		if hasSortable {
 			ui.Row().Key(key+"-sortbar").Style(s.Width(s.Fill), s.Align(s.Center), s.Wrap(true), s.Gap(theme.Space6)).Children(func() {
-				ui.Text("排序").Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })))
+				ui.Text(func() string {
+					return host.ResolveText(TextSort, "")
+				}).Style(
+					s.FontSize(theme.FontCaption),
+					s.TextColor(theme.ColorOf(r, func(cur theme.Palette) s.Color { return cur.InkFaint })),
+				)
 				for idx, col := range initSpec.Columns {
 					if !col.Sortable {
 						continue
@@ -412,46 +419,48 @@ func BuildTable(key string, initNode uischema.Node, nodeFn func() uischema.Node,
 			})
 		}
 
-		table.Table(table.TableSpec{
-			Key:       key + "-tbl",
-			Label:     key,
-			Columns:   cols,
-			Compact:   initSpec.Compact,
-			EmptyText: emptyText,
-			RowCount:  func() int { return len(filteredRows.Get()) },
-			RowKey: func(rowIdx int) string {
-				rows := filteredRows.Peek()
-				if rowIdx >= 0 && rowIdx < len(rows) {
-					return rows[rowIdx].ID
-				}
-				return fmt.Sprintf("r-%d", rowIdx)
-			},
-			OnRowClick: onRowClick,
-			RenderCell: func(rowIdx, colIdx int) {
-				cellText := func() string {
-					rows := filteredRows.Get()
-					if rowIdx >= 0 && rowIdx < len(rows) && colIdx < len(rows[rowIdx].Cells) {
-						return rows[rowIdx].Cells[colIdx]
+		ui.DynamicOn(emptyTextMemo.Get, func(emptyText string) {
+			table.Table(table.TableSpec{
+				Key:       key + "-tbl",
+				Label:     key,
+				Columns:   cols,
+				Compact:   initSpec.Compact,
+				EmptyText: emptyText,
+				RowCount:  func() int { return len(filteredRows.Get()) },
+				RowKey: func(rowIdx int) string {
+					rows := filteredRows.Peek()
+					if rowIdx >= 0 && rowIdx < len(rows) {
+						return rows[rowIdx].ID
 					}
-					return ""
-				}
-				mono := colIdx < len(initSpec.Columns) && initSpec.Columns[colIdx].Mono
-				ui.Text(cellText).Style(
-					s.FontSize(theme.FontSmall), s.SingleLine(true),
-					theme.StyleOf(r, func(cur theme.Palette) s.Attr {
-						tone := uischema.ToneNeutral
+					return fmt.Sprintf("r-%d", rowIdx)
+				},
+				OnRowClick: onRowClick,
+				RenderCell: func(rowIdx, colIdx int) {
+					cellText := func() string {
 						rows := filteredRows.Get()
-						if rowIdx >= 0 && rowIdx < len(rows) {
-							tone = rows[rowIdx].Tone
+						if rowIdx >= 0 && rowIdx < len(rows) && colIdx < len(rows[rowIdx].Cells) {
+							return rows[rowIdx].Cells[colIdx]
 						}
-						attrs := []s.Attr{s.TextColor(toneTextColor(cur, tone))}
-						if mono {
-							attrs = append(attrs, s.Font("monospace"), s.FontFeatures("tnum"))
-						}
-						return s.Of(attrs...)
-					}),
-				)
-			},
+						return ""
+					}
+					mono := colIdx < len(initSpec.Columns) && initSpec.Columns[colIdx].Mono
+					ui.Text(cellText).Style(
+						s.FontSize(theme.FontSmall), s.SingleLine(true),
+						theme.StyleOf(r, func(cur theme.Palette) s.Attr {
+							tone := uischema.ToneNeutral
+							rows := filteredRows.Get()
+							if rowIdx >= 0 && rowIdx < len(rows) {
+								tone = rows[rowIdx].Tone
+							}
+							attrs := []s.Attr{s.TextColor(toneTextColor(cur, tone))}
+							if mono {
+								attrs = append(attrs, s.Font("monospace"), s.FontFeatures("tnum"))
+							}
+							return s.Of(attrs...)
+						}),
+					)
+				},
+			})
 		})
 	})
 }

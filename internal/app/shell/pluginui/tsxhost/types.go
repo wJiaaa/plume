@@ -56,22 +56,36 @@ type FileImportResult struct {
 	Error    string `json:"error,omitempty"`
 }
 
+// ResolveRequestFunc 封装 request_card 槽位提交用户裁决时回调宿主的签名。
+type ResolveRequestFunc func(
+	ctx context.Context,
+	pluginID, instanceGeneration, surfaceID string,
+	mountSeq uint64,
+	boundReqID, reqID, decision string,
+	payload json.RawMessage,
+) (json.RawMessage, error)
+
 // Host 封装 tsxhost 依赖的最小宿主窄回调集合（主 UI 线程装配，零互斥锁、零反向依赖）。
 type Host struct {
-	StagedUIAssets      func(pluginID string) (dir, generation string, assets []pluginapi.AssetDigest, ok bool)
-	AllocateMountSeq    func() uint64
-	MountUI             func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error)
-	UnmountUI           func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error
-	InvokeUIRPC         func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error)
-	IssueGesture        func(pluginID, instanceGeneration, surfaceID, actionID, targetID string) string
-	CloseModal          func(pluginID, slotID string)
-	ImportImage         func(pluginID, generation, surfaceID string, droppedPaths []string, deliver func(FileImportResult))
-	ResolveImageRef     func(pluginID, imageRef string) (*ui.Bitmap, bool)
-	ImageReadyRev       func() uint64
-	OnModalStyleChanged func(surfaceID string)
-	Notify              func(pluginID, message, tone string)
-	Locale              func() string
-	OnError             func(pluginID string, err error)
+	StagedUIAssets       func(pluginID string) (dir, generation string, assets []pluginapi.AssetDigest, ok bool)
+	AllocateMountSeq     func() uint64
+	MountUI              func(ctx context.Context, pluginID string, req pluginapi.UIMountRequest) (json.RawMessage, string, error)
+	UnmountUI            func(ctx context.Context, pluginID, instanceGeneration string, body pluginapi.UIUnmountBody) error
+	InvokeUIRPC          func(ctx context.Context, pluginID, instanceGeneration string, mountSeq uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error)
+	IssueGesture         func(pluginID, instanceGeneration, surfaceID, actionID, targetID string) string
+	IssueTSXGesture      func(pluginID, instanceGeneration, surfaceID string, mountSeq uint64, actionID, targetID string) (string, error)
+	ClearSurfaceGestures func(surfaceID string)
+	ResolveRequest       ResolveRequestFunc
+	OpenURL              func(ctx context.Context, pluginID, instanceGeneration, surfaceID string, mountSeq uint64, rawURL, sessionID string) error
+	CloseModal           func(pluginID, slotID string)
+	ImportImage          func(pluginID, generation, surfaceID string, droppedPaths []string, deliver func(FileImportResult))
+	ResolveImageRef      func(pluginID, imageRef string) (*ui.Bitmap, bool)
+	ImageReadyRev        func() uint64
+	OnModalStyleChanged  func(surfaceID string)
+	Notify               func(pluginID, message, tone string)
+	Locale               func() string
+	OnConsole            func(pluginID, level, message string)
+	OnError              func(pluginID string, err error)
 }
 
 // MountSpec 描述一次外部插件 TSX 视图槽位的完整挂载参数。
@@ -99,6 +113,8 @@ type SurfaceInfo struct {
 	Slot       string `json:"slot"`
 	Locale     string `json:"locale"`
 	Generation string `json:"generation"`
+	SessionID  string `json:"sessionId,omitempty"`
+	Context    any    `json:"context,omitempty"`
 }
 
 // stagedMemFS 实现只读内存 fs.FS，仅包含清单 uiAssets 白名单内经 SHA-256 校验暂存的文件。
@@ -165,7 +181,7 @@ func buildStagedTSXFS(stagedUIDir string, assets []pluginapi.AssetDigest, entry 
 			continue
 		}
 		rel := strings.TrimPrefix(p, "ui/")
-		if rel == "" || !fs.ValidPath(rel) {
+		if rel == "" || !fs.ValidPath(rel) || !isTSXModuleAsset(rel) {
 			continue
 		}
 		full := filepath.Clean(filepath.Join(cleanRoot, filepath.FromSlash(rel)))
@@ -204,6 +220,9 @@ func buildStagedTSXFS(stagedUIDir string, assets []pluginapi.AssetDigest, entry 
 		total += int64(len(raw))
 		if total > MaxStagedTSXTotalBytes {
 			return nil, "", fmt.Errorf("staged tsx assets exceed %d bytes limit", MaxStagedTSXTotalBytes)
+		}
+		if verr := validateTSXModuleSource(rel, raw); verr != nil {
+			return nil, "", verr
 		}
 		files[rel] = raw
 	}

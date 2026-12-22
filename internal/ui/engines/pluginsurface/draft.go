@@ -69,6 +69,7 @@ type draftField struct {
 	boolSig       *ui.Signal[bool]
 	numSig        *ui.Signal[float64]
 	errSig        *ui.Signal[string]
+	errKey        *ui.Signal[TextKey]
 	publishedText string
 	publishedBool bool
 	publishedNum  float64
@@ -92,12 +93,13 @@ type submittedFieldSnapshot struct {
 }
 
 type draftState struct {
-	id              draftIdentity
-	revision        uint64
-	subDialogID     string
-	fields          map[draftFieldKey]*draftField
-	dirtyRev        *ui.Signal[uint64]
-	validationError *ui.Signal[string]
+	id                 draftIdentity
+	revision           uint64
+	subDialogID        string
+	fields             map[draftFieldKey]*draftField
+	dirtyRev           *ui.Signal[uint64]
+	validationError    *ui.Signal[string]
+	validationErrorKey *ui.Signal[TextKey]
 }
 
 func newDraftState(id draftIdentity, surf Surface) *draftState {
@@ -106,12 +108,13 @@ func newDraftState(id draftIdentity, surf Surface) *draftState {
 		subID = surf.Document.SubDialog.ID
 	}
 	d := &draftState{
-		id:              id,
-		revision:        surf.Revision,
-		subDialogID:     subID,
-		fields:          make(map[draftFieldKey]*draftField),
-		dirtyRev:        ui.NewSignal(uint64(0)),
-		validationError: ui.NewSignal(""),
+		id:                 id,
+		revision:           surf.Revision,
+		subDialogID:        subID,
+		fields:             make(map[draftFieldKey]*draftField),
+		dirtyRev:           ui.NewSignal(uint64(0)),
+		validationError:    ui.NewSignal(""),
+		validationErrorKey: ui.NewSignal(TextKey(0)),
 	}
 	initDraftNodes(d, surf.Document.Nodes)
 	if surf.Document.SubDialog != nil {
@@ -125,6 +128,7 @@ func newDraftField(n uischema.Node) *draftField {
 		key:    draftFieldKey{id: n.ID, kind: n.Kind},
 		secret: n.Secret,
 		errSig: ui.NewSignal(""),
+		errKey: ui.NewSignal(TextKey(0)),
 	}
 	if n.Kind == uischema.NodeToggle {
 		v, _ := n.BoolValue()
@@ -190,8 +194,14 @@ func (f *draftField) unbindComposing() {
 }
 
 func (f *draftField) clearError() {
-	if f != nil && f.errSig != nil && f.errSig.Peek() != "" {
+	if f == nil {
+		return
+	}
+	if f.errSig != nil && f.errSig.Peek() != "" {
 		f.errSig.Set("")
+	}
+	if f.errKey != nil && f.errKey.Peek() != 0 {
+		f.errKey.Set(0)
 	}
 }
 
@@ -293,14 +303,42 @@ func (d *draftState) selectSignal(n uischema.Node) *ui.Signal[string] {
 	return d.fieldFor(n).textSig
 }
 
-func (d *draftState) errorSignal(k draftFieldKey) *ui.Signal[string] {
+func (st *State) fieldErrorFunc(d *draftState, k draftFieldKey) func() string {
 	if d == nil {
 		return nil
 	}
-	if f := d.fields[k]; f != nil {
-		return f.errSig
+	f := d.fields[k]
+	if f == nil {
+		return nil
 	}
-	return nil
+	return func() string {
+		if f.errKey != nil {
+			if key := f.errKey.Get(); key != 0 {
+				return st.text(key, "")
+			}
+		}
+		if f.errSig != nil {
+			return f.errSig.Get()
+		}
+		return ""
+	}
+}
+
+func (st *State) validationErrorFunc(d *draftState) func() string {
+	if d == nil {
+		return nil
+	}
+	return func() string {
+		if d.validationErrorKey != nil {
+			if key := d.validationErrorKey.Get(); key != 0 {
+				return st.text(key, "")
+			}
+		}
+		if d.validationError != nil {
+			return d.validationError.Get()
+		}
+		return ""
+	}
 }
 
 func (d *draftState) markFieldEdited(k draftFieldKey) {
@@ -315,6 +353,9 @@ func (d *draftState) markFieldEdited(k draftFieldKey) {
 	if d.validationError != nil && d.validationError.Peek() != "" {
 		d.validationError.Set("")
 	}
+	if d.validationErrorKey != nil && d.validationErrorKey.Peek() != 0 {
+		d.validationErrorKey.Set(0)
+	}
 	d.bumpDirty()
 }
 
@@ -328,14 +369,48 @@ func (d *draftState) clearAllErrors() {
 	if d.validationError != nil && d.validationError.Peek() != "" {
 		d.validationError.Set("")
 	}
+	if d.validationErrorKey != nil && d.validationErrorKey.Peek() != 0 {
+		d.validationErrorKey.Set(0)
+	}
 }
 
 func (d *draftState) setFieldError(k draftFieldKey, msg string) {
 	if d == nil {
 		return
 	}
-	if f := d.fields[k]; f != nil && f.errSig != nil {
-		f.errSig.Set(msg)
+	if f := d.fields[k]; f != nil {
+		if f.errKey != nil && f.errKey.Peek() != 0 {
+			f.errKey.Set(0)
+		}
+		if f.errSig != nil {
+			f.errSig.Set(msg)
+		}
+	}
+}
+
+func (d *draftState) setFieldErrorKey(k draftFieldKey, key TextKey) {
+	if d == nil {
+		return
+	}
+	if f := d.fields[k]; f != nil {
+		if f.errSig != nil && f.errSig.Peek() != "" {
+			f.errSig.Set("")
+		}
+		if f.errKey != nil {
+			f.errKey.Set(key)
+		}
+	}
+}
+
+func (d *draftState) setValidationErrorKey(key TextKey) {
+	if d == nil {
+		return
+	}
+	if d.validationError != nil && d.validationError.Peek() != "" {
+		d.validationError.Set("")
+	}
+	if d.validationErrorKey != nil {
+		d.validationErrorKey.Set(key)
 	}
 }
 

@@ -221,7 +221,7 @@ func (a *ExternalUIAdapter) IsNativeRailPage(pageID string) bool {
 	return hasNative
 }
 
-// BuildRailPage 渲染目标插件独立主舞台页面：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件挂载隔离 HTML。
+// BuildRailPage 渲染目标插件独立主舞台页面：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
 func (a *ExternalUIAdapter) BuildRailPage(_ locales.Messages, pageID string, width, height float32) {
 	if e, ok := a.findSlot(pluginapi.UISlotPage, pageID); ok {
 		winID := a.resolveWindowID("", false)
@@ -317,15 +317,17 @@ func (a *ExternalUIAdapter) CleanupPlugin(pluginID string, maxMountSeq uint64) b
 			}
 		}
 	}
+	if !a.cleanupTSXPluginBefore(pluginID, maxMountSeq, "plugin_disabled") {
+		clearedAll = false
+	}
 	if clearedAll {
 		a.onNativePluginDisabled(pluginID)
-		a.cleanupTSXPlugin(pluginID, "plugin_disabled")
 	}
 	a.InvalidateCatalogCache()
 	return clearedAll
 }
 
-// BuildPanelBody 渲染右侧面板或独立副窗中的插件标签页内容：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件挂载隔离 HTML。
+// BuildPanelBody 渲染右侧面板或独立副窗中的插件标签页内容：内置可信槽位命中注册键时渲染原生 Go 视图，外置插件按契约挂载 declarative/tsx/html 视图。
 func (a *ExternalUIAdapter) BuildPanelBody(_ locales.Messages, req stateplugins.PanelBodyReq) {
 	if e, ok := a.findSlot(pluginapi.UISlotPanel, req.Kind); ok && req.Shown {
 		sid := panelSurfaceID(req.Kind, req.TabID, e.Slot.MultiInstance)

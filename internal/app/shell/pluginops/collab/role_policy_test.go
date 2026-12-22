@@ -22,6 +22,7 @@ import (
 	collabsidechat "plume/internal/plugin/builtin/collab/sidechat"
 	collabsubagents "plume/internal/plugin/builtin/collab/subagents"
 	"plume/internal/plugin/runtime/capext"
+	"plume/internal/plugin/runtime/capext/subsessions"
 )
 
 type stubRoleTool struct {
@@ -84,7 +85,7 @@ func TestRolePolicyStoreMatchDenyPriorityAndReadOnlyExceptions(t *testing.T) {
 	sid := "sess-a008"
 
 	// A008：验证完整名、短名匹配，拒绝列表优先于允许列表，以及只读模式下的 yield / todo_write 例外。
-	if err := roles.Apply(context.Background(), capext.RoleToolPolicy{
+	if err := roles.Apply(context.Background(), subsessions.RoleToolPolicy{
 		SessionID:          " " + sid + " ",
 		Role:               "reviewer",
 		ReadOnly:           true,
@@ -127,7 +128,7 @@ func TestRolePolicyStoreMatchDenyPriorityAndReadOnlyExceptions(t *testing.T) {
 	}
 
 	// 验证允许列表短名放行且 Prompt Hook 返回只读状态与角色静态段。
-	_ = roles.Apply(context.Background(), capext.RoleToolPolicy{
+	_ = roles.Apply(context.Background(), subsessions.RoleToolPolicy{
 		SessionID:          sid,
 		Role:               "auditor",
 		ReadOnly:           true,
@@ -359,7 +360,7 @@ func TestSubsessionLaunchFailureRollbackAndAttachRuntimeDetach(t *testing.T) {
 		}
 
 		sid := "sess-detach"
-		_ = host.RolePolicies().Apply(ctx, capext.RoleToolPolicy{
+		_ = host.RolePolicies().Apply(ctx, subsessions.RoleToolPolicy{
 			SessionID:    sid,
 			Role:         "reviewer",
 			ToolDenylist: []string{"bash"},

@@ -10,13 +10,24 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// RenderHost 将声明式控件渲染与上层 pluginsurface 状态解耦，仅通过最小回调访问本地状态、子树渲染与动作派发。
+// RenderHost 将声明式控件渲染与上层 pluginsurface 状态解耦，仅通过最小回调访问本地状态、子树渲染、动作派发与动态多语解析。
 type RenderHost struct {
 	LocalState            func(key, initial string) *ui.Signal[string]
 	RenderChildren        func(keyPrefix string, nodesFn func() []uischema.Node)
 	DispatchAction        func(actionID string)
 	DispatchPayloadAction func(actionID string, payload map[string]string)
 	Disabled              func() bool
+	Text                  TextResolver
+}
+
+// ResolveText 通过宿主注入的多语解析器获取当前语言文本，未注入或返回空串时回落至中性英文默认值。
+func (h RenderHost) ResolveText(key TextKey, arg string) string {
+	if h.Text != nil {
+		if resolved := h.Text(key, arg); resolved != "" {
+			return resolved
+		}
+	}
+	return DefaultText(key, arg)
 }
 
 // Render 根据 initNode.Kind 分发渲染 7 类通用原生复合/重型节点。

@@ -201,7 +201,7 @@ func (st *State) buildSurfaceCardReactive(ms *mountedSurface) {
 		Gap:     theme.Space8,
 	}, func() {
 		ui.Row().Key(keyPrefix+"-meta").Style(s.Width(s.Fill), s.Align(s.Center), s.Gap(theme.Space6)).Children(func() {
-			ui.Text(func() string { return "插件 · " + surfaceOwnerLabel(ms.surf()) }).Style(
+			ui.Text(func() string { return st.text(TextPluginOwnerPrefix, surfaceOwnerLabel(ms.surf())) }).Style(
 				s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium),
 				s.TextColor(theme.ColorOf(r, colorInkMuted)), s.SingleLine(true), s.Grow(1), s.MinWidth(0),
 			)
@@ -283,7 +283,7 @@ func (st *State) renderInlineChipReactive(keyPrefix string, ms *mountedSurface) 
 	actionIDFn := func() string { return ms.surfPeek().Document.ID }
 	disabledFn := func() bool { return ms.surf().Document.Disabled }
 	labelFn := func() string { return inlineLabel(ms.surf().Document) }
-	tipFn := func() string { return inlineTooltip(ms.surf()) }
+	tipFn := func() string { return st.inlineTooltip(ms.surf()) }
 
 	el := primitive.ClickableBox(primitive.ClickableBoxSpec{
 		Key:      keyPrefix + "-chip",
@@ -332,7 +332,7 @@ func (st *State) renderInlineNodesRowReactive(keyPrefix string, ms *mountedSurfa
 			}
 			return s.Of()
 		}),
-	).Tooltip(func() string { return inlineTooltip(ms.surf()) })
+	).Tooltip(func() string { return st.inlineTooltip(ms.surf()) })
 
 	row.Children(func() {
 		ui.Show(func() bool { return strings.TrimSpace(ms.surf().Document.Title) != "" }, func() {
@@ -359,7 +359,7 @@ func (st *State) buildMarkSurfaceReactive(ms *mountedSurface) {
 	initSurf := ms.surfPeek()
 	keyPrefix := surfaceKeyPrefix(initSurf)
 	row := ui.Row().Key(keyPrefix).Style(s.Align(s.Center), s.Wrap(true), s.Gap(theme.Space4)).Tooltip(func() string {
-		return inlineTooltip(ms.surf())
+		return st.inlineTooltip(ms.surf())
 	})
 	row.Children(func() {
 		ui.Show(func() bool { return inlineLabel(ms.surf().Document) != "" }, func() {
@@ -580,13 +580,16 @@ func (st *State) buildBannerSurfaceReactive(ms *mountedSurface) {
 }
 
 func (st *State) buildValidationSummary(ms *mountedSurface) {
-	if ms == nil || ms.draft == nil || ms.draft.validationError == nil {
+	if ms == nil || ms.draft == nil {
+		return
+	}
+	errFn := st.validationErrorFunc(ms.draft)
+	if errFn == nil {
 		return
 	}
 	r := theme.Reader()
-	errSig := ms.draft.validationError
-	ui.Show(func() bool { return errSig.Get() != "" }, func() {
-		ui.Text(errSig).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorDanger)))
+	ui.Show(func() bool { return errFn() != "" }, func() {
+		ui.Text(errFn).Style(s.FontSize(theme.FontCaption), s.TextColor(theme.ColorOf(r, colorDanger)))
 	})
 }
 
@@ -630,12 +633,12 @@ func inlineLabel(doc uischema.Document) string {
 	}
 }
 
-func inlineTooltip(surf Surface) string {
+func (st *State) inlineTooltip(surf Surface) string {
 	if tip := strings.TrimSpace(surf.Document.Tooltip); tip != "" {
 		return tip
 	}
 	if owner := surfaceOwnerLabel(surf); owner != "" {
-		return "插件 · " + owner
+		return st.text(TextPluginOwnerPrefix, owner)
 	}
 	return ""
 }

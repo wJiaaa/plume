@@ -375,7 +375,7 @@ func TestNativeSettingsSecretSaveBarClearsOnAckActionResult(t *testing.T) {
 	}
 	tt.Type("sk-live-secret")
 	tt.Frame()
-	if !tt.HasText("有未保存的更改") {
+	if !tt.HasText("Unsaved changes") {
 		t.Fatalf("expected dirty save bar after typing secret, texts=%q", tt.Texts())
 	}
 
@@ -386,14 +386,14 @@ func TestNativeSettingsSecretSaveBarClearsOnAckActionResult(t *testing.T) {
 	// 仅排队成功且插件 rev 2 仅回发空值 "" 时，在真实回执到达前仍保留待确认状态。
 	st.SetSurfaces([]Surface{makeSettings(2)})
 	tt.Frame()
-	if !tt.HasText("有未保存的更改") {
+	if !tt.HasText("Unsaved changes") {
 		t.Fatalf("save bar must remain dirty until AckActionResult arrives, texts=%q", tt.Texts())
 	}
 
 	// 真实回执到达后：安全输入清零且保存栏退出脏态。
 	st.AckActionResult("com.plume.vault", "g1", "vault-settings", "", "vault_cfg", 1, true)
 	tt.Frame()
-	if tt.HasText("有未保存的更改") {
+	if tt.HasText("Unsaved changes") {
 		t.Fatalf("save bar must clear after AckActionResult(true), texts=%q", tt.Texts())
 	}
 	draft := findSingleDraftForDoc(t, st, "com.plume.vault", "vault_cfg")
