@@ -299,12 +299,41 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 	if initLive || enterZero {
 		ensureLoop()
 	}
-	ui.AfterFrame(func() {
-		if !host.Valid() {
-			return
-		}
-		if h := host.LayoutBounds().H; isFollowing() && st.seenLive && !loop.Running() && h > 0 && math.Abs(float64(h)-st.natural) >= 0.5 {
-			ensureLoop()
+	// 仅在仍在输出或高度尚未追平时挂载 AfterFrame 与 Follow 监听，确保已落定历史行零每帧回调。
+	watchActive := ui.NewSignal(initLive || enterZero)
+	syncWatchActive := func(live bool) {
+		setBoolIfChanged(watchActive, live || !settledSig.Peek())
+	}
+	ui.Show(watchActive.Get, func() {
+		ui.AfterFrame(func() {
+			if !host.Valid() {
+				return
+			}
+			if h := host.LayoutBounds().H; isFollowing() && st.seenLive && !loop.Running() && h > 0 && math.Abs(float64(h)-st.natural) >= 0.5 {
+				ensureLoop()
+			}
+		})
+		if spec.Follow != nil {
+			ui.Watch(spec.Follow, func(follow, _ bool) {
+				if !follow {
+					loop.Stop()
+					resetGrowth(false)
+					setPinnedH(-1)
+					if spec.Live == nil || !ui.Untrack(spec.Live) {
+						setBoolIfChanged(settledSig, true)
+						syncWatchActive(false)
+					}
+					return
+				}
+				if host.Valid() && host.LayoutBounds().H > 0 {
+					st.natural, st.measured = float64(host.LayoutBounds().H), true
+				}
+				resetGrowth(false)
+				st.at = time.Time{}
+				if st.seenLive || (spec.Live != nil && ui.Untrack(spec.Live)) {
+					ensureLoop()
+				}
+			})
 		}
 	})
 	if spec.Live != nil {
@@ -322,32 +351,19 @@ func GrowingReply(spec GrowingReplySpec) ui.Reader[bool] {
 					setPinnedH(float32(math.Round(h)))
 				}
 			}
+			if live {
+				syncWatchActive(true)
+			}
 			if live || st.seenLive {
 				ensureLoop()
 			}
 		})
 	}
-	if spec.Follow != nil {
-		ui.Watch(spec.Follow, func(follow, _ bool) {
-			if !follow {
-				loop.Stop()
-				resetGrowth(false)
-				setPinnedH(-1)
-				if spec.Live == nil || !ui.Untrack(spec.Live) {
-					setBoolIfChanged(settledSig, true)
-				}
-				return
-			}
-			if host.Valid() && host.LayoutBounds().H > 0 {
-				st.natural, st.measured = float64(host.LayoutBounds().H), true
-			}
-			resetGrowth(false)
-			st.at = time.Time{}
-			if st.seenLive || (spec.Live != nil && ui.Untrack(spec.Live)) {
-				ensureLoop()
-			}
-		})
-	}
+	ui.Watch(settledSig.Get, func(settled, _ bool) {
+		if settled && (spec.Live == nil || !ui.Untrack(spec.Live)) {
+			syncWatchActive(false)
+		}
+	})
 	ui.OnCleanup(loop.Stop)
 	return settledSig
 }

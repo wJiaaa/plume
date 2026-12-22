@@ -203,6 +203,8 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 	key := entry.key
 	liveAtMount := entry.liveAtMount
 	reduced := theme.ReducedOf(theme.Reader())
+	// 已落定且放完追平的条目对 streamText/streamDone/isWaiting 短路；readEntry/sid 仍感知晚到会话 ID 供工具卡补挂。
+	entryFinalized := func() bool { return entry.hasMsg && entry.doneInDisplay() }
 	readEntry := func() *rowEntry {
 		_ = c.rev.Get()
 		if cur, exists := c.rowEntryByID(itemID); exists {
@@ -218,6 +220,9 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 		return readEntry().startedAt
 	})
 	isWaiting := ui.NewMemo(func() bool {
+		if entryFinalized() {
+			return false
+		}
 		return c.isDisplayWaiting(itemID, deps)
 	})
 	live := func() memberLive { return deps.live(sid.Get()) }
@@ -289,6 +294,9 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 			}
 		} else {
 			streamText := func() string {
+				if entryFinalized() {
+					return entry.msg.Text
+				}
 				cur := readEntry()
 				if isWaiting.Get() {
 					return ""
@@ -304,6 +312,9 @@ func (t *timeline) buildUnifiedItem(itemID uint64, isHead bool) {
 				return cur.lastText
 			}
 			streamDone := func() bool {
+				if entryFinalized() {
+					return true
+				}
 				cur := readEntry()
 				if isWaiting.Get() {
 					return false

@@ -371,6 +371,7 @@ func (t *timeline) buildReplySeg(segID uint64) {
 	headKey := head.key
 	segKey := headKey + "-seg"
 	hovered := ui.NewSignal(false)
+	headFinalized := func() bool { return head.hasMsg && head.doneInDisplay() }
 	readHead := func() *rowEntry {
 		_ = c.rev.Get()
 		if cur, exists := c.rowEntryByID(segID); exists {
@@ -379,6 +380,9 @@ func (t *timeline) buildReplySeg(segID uint64) {
 		return head
 	}
 	isWaiting := ui.NewMemo(func() bool {
+		if headFinalized() {
+			return false
+		}
 		return c.isDisplayWaiting(segID, deps)
 	})
 	sid := ui.NewMemo(func() string {
@@ -400,7 +404,27 @@ func (t *timeline) buildReplySeg(segID uint64) {
 		}
 		return nil
 	}, slices.Equal)
+	segTailFinalized := func() bool {
+		items := itemIDs.Get()
+		if len(items) == 0 {
+			return false
+		}
+		e, exists := c.rowEntryByID(items[len(items)-1])
+		return exists && e.hasMsg && e.doneInDisplay()
+	}
+	segCopyStatic := func() string {
+		var parts []string
+		for _, id := range itemIDs.Peek() {
+			if e, exists := c.rowEntryByID(id); exists && e.hasMsg && strings.TrimSpace(e.msg.Text) != "" {
+				parts = append(parts, e.msg.Text)
+			}
+		}
+		return strings.Join(parts, "\n\n")
+	}
 	hasTailLiveText := func() bool {
+		if segTailFinalized() {
+			return false
+		}
 		items := itemIDs.Get()
 		if len(items) == 0 {
 			return false
@@ -450,6 +474,9 @@ func (t *timeline) buildReplySeg(segID uint64) {
 						)
 					})
 					ui.DynamicOn(func() string {
+						if headFinalized() {
+							return "msg"
+						}
 						cur := readHead()
 						if isWaiting.Get() {
 							return "wait"
@@ -491,6 +518,12 @@ func (t *timeline) buildReplySeg(segID uint64) {
 					})
 				})
 				ui.DynamicOn(func() uint8 {
+					if segTailFinalized() {
+						if segCopyStatic() != "" {
+							return 1
+						}
+						return 0
+					}
 					if c.segCopyText(segID, deps) != "" && !c.segHasPendingItem(segID, deps) {
 						return 1
 					}
@@ -527,8 +560,13 @@ func (t *timeline) buildReplySeg(segID uint64) {
 	reduced := theme.ReducedOf(r)
 	// 新行入场与流式长高统一由单层 GrowingReply(StartFromZero) 接管，避免外层 RevealEntrance 将后续流式增量重复扣入待展开高度。
 	hs := display.GrowingReply(display.GrowingReplySpec{
-		Key:           segKey + "-grow",
-		Live:          func() bool { return c.segGrowingLive(segID, deps) },
+		Key: segKey + "-grow",
+		Live: func() bool {
+			if segTailFinalized() {
+				return false
+			}
+			return c.segGrowingLive(segID, deps)
+		},
 		Follow:        t.follow.Get,
 		Reduced:       reduced,
 		ClipOverflow:  true,
@@ -544,7 +582,12 @@ func (t *timeline) buildReplySeg(segID uint64) {
 			}
 		}
 	}
-	readHeightSettled := func() bool { return hs.Get() || !t.follow.Get() || reduced() }
+	readHeightSettled := func() bool {
+		if segTailFinalized() {
+			return true
+		}
+		return hs.Get() || !t.follow.Get() || reduced()
+	}
 	if ctx := ui.Current(); ctx != nil {
 		ctx.Post(func() { syncHeightSettled(ui.Untrack(readHeightSettled)) })
 	}
