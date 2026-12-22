@@ -564,7 +564,7 @@ func (p *botsPlugin) finishJob(ctx context.Context, host *pluginsdk.Host, groupI
 				if round.relays >= maxRelaysPerRound {
 					break
 				}
-				if round.wakes[id] >= maxWakesPerMember || id == merger {
+				if round.wakes[id] >= maxWakesPerMember || id == merger || rt.hasQueuedLocked(round.seq, id) {
 					continue
 				}
 				round.relays++

@@ -303,6 +303,13 @@ func (p *botsPlugin) canStartLocked(rt *groupRuntime, j *ReplyJob) bool {
 	return rt.running[j.BotID] == nil && !(j.merge && p.sharedBusyLocked(j.Project, nil))
 }
 
+// hasQueuedLocked 报告同一轮里 botID 是否已经有一条还没开始的排队回复；调用方须持有 p.mu。
+func (rt *groupRuntime) hasQueuedLocked(round int64, botID string) bool {
+	return slices.ContainsFunc(rt.queue, func(j *ReplyJob) bool {
+		return j.Round == round && j.BotID == botID && j.State == JobQueued
+	})
+}
+
 // mergeBackLocked 在 job 于自己的工作树里干完后，给群主排一条接 reply 这条回复的合回任务，在项目目录本身里把那棵工作树的
 // 分支合回去（要它做什么见 turnInput.mergeAsk）。返回群主，回复里也 @ 了群主时不再另排接力。调用方须持有 p.mu。
 func (rt *groupRuntime) mergeBackLocked(round *roundState, g Group, job *ReplyJob, reply int64) string {

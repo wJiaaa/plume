@@ -645,6 +645,39 @@ func TestConcurrencyQueueAndStopAll(t *testing.T) {
 	}
 }
 
+func TestDefaultTurnsSequentialAndRelaySkipsQueued(t *testing.T) {
+	env := newGroupEnv(t, "A", "B")
+	g := env.createGroup("轮流", "A", "B")
+	if g.concurrency() != 1 {
+		t.Fatalf("默认并发应为 1，got=%d", g.concurrency())
+	}
+	// 同一条消息点到 A 和 B：B 在 A 写进群之前不能开工；A 回复里 @ 了还在排队的 B 时，B 只说一次。
+	env.send(g, "@A @B 聊聊")
+	sa := env.fake.awaitStart(t)
+	if sa != env.member(g, "A") {
+		t.Fatalf("应先唤起 A，got=%s", sa)
+	}
+	env.fake.noMoreStarts(t)
+	env.fake.finish(sa, "A 先说一段，@B 你接着")
+	sb := env.fake.awaitStart(t)
+	if sb != env.member(g, "B") {
+		t.Fatalf("A 写完后应轮到 B，got=%s", sb)
+	}
+	msgs := env.messages(g, 2)
+	if msgs[1].Author != env.bots["A"].ID || msgs[1].Text != "A 先说一段，@B 你接着" {
+		t.Fatalf("B 开跑前 A 的回复应已写进群：%+v", msgs)
+	}
+	env.fake.finish(sb, "B 接上这段")
+	env.fake.noMoreStarts(t)
+	msgs = env.messages(g, 3)
+	if len(msgs) != 3 || msgs[2].Author != env.bots["B"].ID {
+		t.Fatalf("A @ 了还在排队的 B 后，B 应只说一次：%+v", msgs)
+	}
+	if jobs := env.state(g).Rounds[0].Jobs; len(jobs) != 2 {
+		t.Fatalf("不应为排队的 B 再多排一条接力任务：%+v", jobs)
+	}
+}
+
 func TestDeletingBotLeavesGroupsAndGroupDeleteArchives(t *testing.T) {
 	env := newGroupEnv(t, "A", "B", "C")
 	g := env.createGroup("三人", "A", "B", "C")
