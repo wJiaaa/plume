@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	"plume/internal/app/shell/appearancehost"
 	"plume/internal/app/state"
@@ -263,8 +264,40 @@ func TestBotsGroupSmoothSameAuthorConsecutive(t *testing.T) {
 		var cropY = 300
 		gotFirst2, gotDone2, capturedAfter := false, false, false
 		turn2Idx := -1
+		quietFrames := 0
 		maxFoxHeaders := 0
 		seenSecondRunningNoText := false
+		sampleSame := func(f int, sc, curDy float64) (smoothFrameSample, int, int, int, int, bool, bool, string) {
+			txt := strings.Join(h.tester.Texts(), "\n")
+			curC0 := countPrefixChars(txt, "狐甲")
+			curC1 := countPrefixChars(txt, "狐乙")
+			curL0 := strings.Count(txt, "[狐甲-")
+			curL1 := strings.Count(txt, "[狐乙-")
+			foxHdr := 0
+			var curFoxY float64
+			for _, acc := range h.tester.AccessAll() {
+				if acc.Bounds.X > 260 && acc.Name == "小狐" {
+					foxHdr++
+					if foxHdr == 1 {
+						curFoxY = float64(acc.Bounds.Y) + sc
+					}
+				}
+			}
+			curRun := h.tester.HasText(m.BotsJobRunning())
+			curWait := h.tester.HasText(m.BotsWaitingToReply())
+			curSt := ""
+			if curRun {
+				curSt = m.BotsJobRunning()
+			} else if curWait {
+				curSt = m.BotsWaitingToReply()
+			}
+			return smoothFrameSample{
+				frame: f, tMs: f * 16, scrollY: sc, dy: curDy,
+				segChars: [4]int{curC0, curC1}, segLines: [4]int{curL0, curL1},
+				segContentY: [4]float64{curFoxY, 0}, segPresent: [4]bool{foxHdr > 0, false},
+				segStatus: [4]string{curSt, ""},
+			}, curC0, curC1, curL0, curL1, curRun, curWait, txt
+		}
 
 		for frame := 0; frame < 600; frame++ {
 			select {
@@ -281,47 +314,36 @@ func TestBotsGroupSmoothSameAuthorConsecutive(t *testing.T) {
 			dy := scrollY - prevScroll
 			prevScroll = scrollY
 
-			allText := strings.Join(h.tester.Texts(), "\n")
-			c0 := countPrefixChars(allText, "狐甲")
-			c1 := countPrefixChars(allText, "狐乙")
-			l0 := strings.Count(allText, "[狐甲-")
-			l1 := strings.Count(allText, "[狐乙-")
-			if !sentSecond && l0 >= 3 && rm.currentIdx() == 1 {
-				sentSecond = true
-				sendFrame = frame
-				call("bots.group.send", map[string]any{"id": gid, "text": "@小狐 再补第二条"}, nil)
-			}
-			// 统计时间线内（anchors 之后）小狐头部数量，确认同人续条不出现两个小狐头像/名字。
+			sm, c0, c1, l0, l1, hasRunning, hasWaiting, allText := sampleSame(frame, scrollY, dy)
 			foxHeaders := 0
-			var foxY float64
-			for _, acc := range h.tester.AccessAll() {
-				if acc.Bounds.X > 260 && acc.Name == "小狐" {
-					foxHeaders++
-					if foxHeaders == 1 {
-						foxY = float64(acc.Bounds.Y) + scrollY
+			if sm.segPresent[0] {
+				for _, acc := range h.tester.AccessAll() {
+					if acc.Bounds.X > 260 && acc.Name == "小狐" {
+						foxHeaders++
 					}
 				}
 			}
 			if foxHeaders > maxFoxHeaders {
 				maxFoxHeaders = foxHeaders
 			}
-			hasRunning := h.tester.HasText(m.BotsJobRunning())
-			hasWaiting := h.tester.HasText(m.BotsWaitingToReply())
+			if !sentSecond && l0 >= 3 && rm.currentIdx() == 1 {
+				sentSecond = true
+				sendFrame = frame
+				call("bots.group.send", map[string]any{"id": gid, "text": "@小狐 再补第二条"}, nil)
+			}
 			if sentSecond && l0 >= 20 && l1 == 0 && c1 == 0 && hasRunning && !seenSecondRunningNoText {
 				seenSecondRunningNoText = true
 			}
-			st0 := ""
-			if hasRunning {
-				st0 = m.BotsJobRunning()
-			} else if hasWaiting {
-				st0 = m.BotsWaitingToReply()
+			samples = append(samples, sm)
+
+			if math.Abs(dy) <= 0.5 {
+				quietFrames++
+			} else {
+				quietFrames = 0
 			}
-			samples = append(samples, smoothFrameSample{
-				frame: frame, tMs: frame * 16, scrollY: scrollY, dy: dy,
-				segChars: [4]int{c0, c1}, segLines: [4]int{l0, l1},
-				segContentY: [4]float64{foxY, 0}, segPresent: [4]bool{foxHeaders > 0, false},
-				segStatus: [4]string{st0, ""},
-			})
+			doneTextReady := sentSecond && rm.currentIdx() >= 2 && rm.finishedCount() >= 2 &&
+				l1 >= 20 && strings.Contains(allText, "两条均已完成。") && !hasRunning && !hasWaiting
+			doneSettled := doneTextReady && quietFrames >= 3
 
 			if shotDir != "" {
 				img := cloneSmoothRGBA(h.tester.Image())
@@ -337,6 +359,7 @@ func TestBotsGroupSmoothSameAuthorConsecutive(t *testing.T) {
 						}
 					}
 				}
+				// 严格取 6 帧：出现前 1 帧、出现当帧、出现后 1 帧、出第一个字、说完追平落定那帧、再后 1 帧。
 				if turn2Idx < 0 && subRunning {
 					turn2Idx = frame
 					cropY = max(0, min(760-220, int(math.Round(subY))-110))
@@ -346,20 +369,21 @@ func TestBotsGroupSmoothSameAuthorConsecutive(t *testing.T) {
 					}
 					shotFrames = append(shotFrames, img)
 					shotNums = append(shotNums, frame)
-				} else if turn2Idx >= 0 && frame <= turn2Idx+2 && len(shotFrames) < 4 {
-					if len(shotNums) == 0 || shotNums[len(shotNums)-1] != frame {
-						shotFrames = append(shotFrames, img)
-						shotNums = append(shotNums, frame)
+				} else if turn2Idx >= 0 && frame == turn2Idx+1 {
+					shotFrames = append(shotFrames, img)
+					shotNums = append(shotNums, frame)
+					if c1 > 0 && !gotFirst2 {
+						gotFirst2 = true
 					}
-				}
-				if turn2Idx >= 0 && !gotFirst2 && c1 > 0 {
+				} else if turn2Idx >= 0 && !gotFirst2 && c1 > 0 {
 					gotFirst2 = true
-					if len(shotNums) == 0 || shotNums[len(shotNums)-1] != frame {
-						shotFrames = append(shotFrames, img)
-						shotNums = append(shotNums, frame)
-					}
+					shotFrames = append(shotFrames, img)
+					shotNums = append(shotNums, frame)
+				} else if turn2Idx >= 0 && gotFirst2 && len(shotFrames) < 4 {
+					shotFrames = append(shotFrames, img)
+					shotNums = append(shotNums, frame)
 				}
-				if gotFirst2 && !gotDone2 && l1 >= 20 && !hasRunning {
+				if gotFirst2 && !gotDone2 && doneSettled {
 					gotDone2 = true
 					shotFrames = append(shotFrames, img)
 					shotNums = append(shotNums, frame)
@@ -376,19 +400,15 @@ func TestBotsGroupSmoothSameAuthorConsecutive(t *testing.T) {
 				}
 			}
 
-			if sentSecond && rm.currentIdx() >= 2 && l1 >= 20 && !hasRunning && !hasWaiting && (shotDir == "" || capturedAfter) {
+			if doneSettled && (shotDir == "" || capturedAfter) {
 				for k := 1; k <= 8; k++ {
 					h.tester.Frame()
 					sc := 0.0
 					if bgRect, ok := h.tester.Find(bgUser); ok {
 						sc = baseBgY - float64(bgRect.Y)
 					}
-					txt := strings.Join(h.tester.Texts(), "\n")
-					samples = append(samples, smoothFrameSample{
-						frame: frame + k, tMs: (frame + k) * 16, scrollY: sc, dy: sc - prevScroll,
-						segChars: [4]int{countPrefixChars(txt, "狐甲"), countPrefixChars(txt, "狐乙")},
-						segLines: [4]int{strings.Count(txt, "[狐甲-"), strings.Count(txt, "[狐乙-")},
-					})
+					tailSm, _, _, _, _, _, _, _ := sampleSame(frame+k, sc, sc-prevScroll)
+					samples = append(samples, tailSm)
 					prevScroll = sc
 				}
 				break
@@ -762,23 +782,11 @@ func TestBotsGroupSmoothRelayWaitRowExpand(t *testing.T) {
 	sawSoloCat, sawPile := false, false
 	turnUserY, hasTurnUserY := 0.0, false
 
-	for frame := 0; frame < 800; frame++ {
-		select {
-		case rm.gate <- 6:
-		default:
-		}
-		drainUpdatesBrief(h, 8*time.Millisecond)
-		h.tester.Frame()
-		scrollY := 0.0
-		if bgRect, ok := h.tester.Find(bgUser); ok {
-			scrollY = baseBgY - float64(bgRect.Y)
-		}
-		dy := scrollY - prevScroll
-		prevScroll = scrollY
-
+	targetLines := [3]int{24, 22, 22}
+	sampleRelay3 := func(f int, sc, curDy float64) (smoothFrameSample, bool, float64, bool) {
 		if !hasTurnUserY {
 			if r, ok := h.tester.Find("@小狐 @小猫 请先写前两段"); ok {
-				turnUserY = float64(r.Y) + scrollY
+				turnUserY = float64(r.Y) + sc
 				hasTurnUserY = true
 			}
 		}
@@ -794,21 +802,19 @@ func TestBotsGroupSmoothRelayWaitRowExpand(t *testing.T) {
 			y    float64
 		}
 		var hds []hd
-		catFound := false
+		catFound, isPile := false, false
 		catY := 0.0
-		isPile := false
 		for _, a := range allAcc {
 			if a.Bounds.X <= 260 {
 				continue
 			}
-			cy := float64(a.Bounds.Y) + scrollY
+			cy := float64(a.Bounds.Y) + sc
 			if hasTurnUserY && cy <= turnUserY {
 				continue
 			}
 			if strings.Contains(a.Name, "小猫") && strings.Contains(a.Name, "阿明") {
-				catFound = true
+				catFound, isPile = true, true
 				catY = float64(a.Bounds.Y)
-				isPile = true
 				hds = append(hds, hd{name: a.Name, y: float64(a.Bounds.Y)})
 				continue
 			}
@@ -826,26 +832,54 @@ func TestBotsGroupSmoothRelayWaitRowExpand(t *testing.T) {
 		var status [4]string
 		for i := 0; i < len(hds) && i < 3; i++ {
 			present[i] = true
-			contentY[i] = hds[i].y + scrollY
+			contentY[i] = hds[i].y + sc
+			nextY := math.MaxFloat64
+			if i+1 < len(hds) {
+				nextY = hds[i+1].y
+			}
 			var parts []string
 			for _, a := range allAcc {
-				if a.Bounds.X > 260 && a.Name != hds[i].name && math.Abs(float64(a.Bounds.Y)-hds[i].y) <= 12 {
-					if a.Name == m.BotsWaitingToReply() || a.Name == m.BotsJobRunning() || clockTextRe.MatchString(a.Name) {
-						parts = append(parts, a.Name)
-					}
-					if a.Name == m.CommonCopy() {
-						hasCopy[i] = true
-					}
+				if a.Bounds.X <= 260 {
+					continue
+				}
+				ay := float64(a.Bounds.Y)
+				if a.Role == ui.RoleButton && a.Name == m.CommonCopy() && ay >= hds[i].y-4 && ay < nextY-4 {
+					hasCopy[i] = true
+				}
+				if a.Name == hds[i].name || math.Abs(ay-hds[i].y) > 12 {
+					continue
+				}
+				if a.Name == m.BotsWaitingToReply() || a.Name == m.BotsJobRunning() || strings.Contains(a.Name, "接力自") || clockTextRe.MatchString(a.Name) {
+					parts = append(parts, a.Name)
 				}
 			}
 			status[i] = strings.Join(parts, " ")
 		}
-		samples = append(samples, smoothFrameSample{
-			frame: frame, tMs: frame * 16, scrollY: scrollY, dy: dy,
+		return smoothFrameSample{
+			frame: f, tMs: f * 16, scrollY: sc, dy: curDy,
 			segChars: chars, segLines: lines, segContentY: contentY, segPresent: present, segHasCopy: hasCopy, segStatus: status,
-		})
+		}, catFound, catY, isPile
+	}
+
+	for frame := 0; frame < 800; frame++ {
+		select {
+		case rm.gate <- 6:
+		default:
+		}
+		drainUpdatesBrief(h, 8*time.Millisecond)
+		h.tester.Frame()
+		scrollY := 0.0
+		if bgRect, ok := h.tester.Find(bgUser); ok {
+			scrollY = baseBgY - float64(bgRect.Y)
+		}
+		dy := scrollY - prevScroll
+		prevScroll = scrollY
+
+		sm, catFound, catY, isPile := sampleRelay3(frame, scrollY, dy)
+		lines := sm.segLines
+		samples = append(samples, sm)
 		waitSnaps = append(waitSnaps, waitRowSnap{frame: frame, catFound: catFound, screenY: catY, pile: isPile})
-		if catFound && !isPile && lines[0] < 24 {
+		if catFound && !isPile && lines[0] < targetLines[0] {
 			sawSoloCat = true
 		}
 		if sawSoloCat && isPile && !sawPile {
@@ -876,23 +910,15 @@ func TestBotsGroupSmoothRelayWaitRowExpand(t *testing.T) {
 			}
 		}
 
-		if rm.currentIdx() >= 3 && lines[2] >= 22 && !h.tester.HasText(m.BotsJobRunning()) && !h.tester.HasText(m.BotsWaitingToReply()) {
+		if rm.currentIdx() >= 3 && lines[2] >= targetLines[2] && !h.tester.HasText(m.BotsJobRunning()) && !h.tester.HasText(m.BotsWaitingToReply()) {
 			for k := 1; k <= 8; k++ {
 				h.tester.Frame()
 				sc := 0.0
 				if bgRect, ok := h.tester.Find(bgUser); ok {
 					sc = baseBgY - float64(bgRect.Y)
 				}
-				t2 := strings.Join(h.tester.Texts(), "\n")
-				var ch, ln [4]int
-				for i, pf := range []string{"狐一", "猫二", "明三"} {
-					ch[i] = countPrefixChars(t2, pf)
-					ln[i] = strings.Count(t2, "["+pf+"-")
-				}
-				samples = append(samples, smoothFrameSample{
-					frame: frame + k, tMs: (frame + k) * 16, scrollY: sc, dy: sc - prevScroll,
-					segChars: ch, segLines: ln,
-				})
+				tailSm, _, _, _ := sampleRelay3(frame+k, sc, sc-prevScroll)
+				samples = append(samples, tailSm)
 				prevScroll = sc
 			}
 			break
@@ -947,26 +973,125 @@ func TestBotsGroupSmoothRelayWaitRowExpand(t *testing.T) {
 	if sum.drops > 0 {
 		t.Errorf("断言 b 失败：出现 %d 次内容往下掉，最大 %.2fpx", sum.drops, sum.maxDrop)
 	}
+	// 断言 c：每段从首次出现到结束每一帧头部都在；前一段 GrowingReply 停钟后（以进入时间态前 20 帧到结尾核验），内容位置漂移 <= 1px。
+	if sum.missingFrames > 0 {
+		t.Errorf("断言 c 失败：出现 %d 帧段落头部/头像缺失", sum.missingFrames)
+	}
+	stripRelay := func(st string) string {
+		return strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(st, "接力自 小狐 "), "接力自 小猫 "), "接力自 阿明 "))
+	}
+	for seg := range 3 {
+		handoffIdx := -1
+		for i := 1; i < len(samples); i++ {
+			if clockTextRe.MatchString(stripRelay(samples[i].segStatus[seg])) {
+				handoffIdx = i
+				break
+			}
+		}
+		if handoffIdx < 0 {
+			continue
+		}
+		start := max(0, handoffIdx-20)
+		var baseY float64
+		locked := false
+		for i := start; i < len(samples); i++ {
+			s := samples[i]
+			if !s.segPresent[seg] {
+				continue
+			}
+			screenY := s.segContentY[seg] - s.scrollY
+			if screenY <= 102 {
+				continue
+			}
+			if !locked {
+				locked, baseY = true, s.segContentY[seg]
+				continue
+			}
+			if d := math.Abs(s.segContentY[seg] - baseY); d > 1.0 {
+				t.Errorf("断言 c 失败：段 %d 在帧 %d 内容位置漂移 %.2f -> %.2f (screenY=%.1f)", seg, s.frame, baseY, s.segContentY[seg], screenY)
+				break
+			}
+		}
+	}
 	if sum.maxDy > 36.0 || maxDyDelta > 12.0 {
 		t.Errorf("断言 a 失败：maxDy=%.2f maxDyDelta=%.2f", sum.maxDy, maxDyDelta)
 	}
+	// 断言 e：任一帧最多一段正文在变长；前一段没放完时后一段须显示「等着接话」且无正文。
 	if sum.dualGrowFrames > 0 {
 		t.Errorf("断言 e 失败：出现 %d 帧两段同时出字", sum.dualGrowFrames)
+	}
+	eReported := false
+	for _, s := range samples {
+		if eReported {
+			break
+		}
+		for k := 1; k < 3; k++ {
+			for p := 0; p < k; p++ {
+				prevUnfinished := s.segLines[p] < targetLines[p] || strings.Contains(s.segStatus[p], m.BotsJobRunning())
+				if !prevUnfinished {
+					continue
+				}
+				if s.segLines[k] > 0 || s.segChars[k] > 0 {
+					eReported = true
+					t.Errorf("断言 e 失败：帧 %d 前一段 %d 尚未放完（lines=%d/%d status=%q），后一段 %d 已出字（lines=%d chars=%d）",
+						s.frame, p, s.segLines[p], targetLines[p], s.segStatus[p], k, s.segLines[k], s.segChars[k])
+					break
+				}
+				if s.segPresent[k] && !strings.Contains(s.segStatus[k], m.BotsWaitingToReply()) {
+					eReported = true
+					t.Errorf("断言 e 失败：帧 %d 前一段 %d 尚未放完，已出现的后一段 %d 未显示「等着接话」（status=%q）",
+						s.frame, p, k, s.segStatus[k])
+					break
+				}
+			}
+		}
 	}
 	if charDrops > 0 {
 		t.Errorf("断言 i1 失败：出现 %d 次字数倒退", charDrops)
 	}
-	// 断言 h 与 i2：任一帧「等着接话」只有头部且无复制按钮；轮到某段后任一帧不能既无状态也无正文。
+	// 断言 h：任一帧显示「等着接话」的段，无复制按钮且除去间距后只有头部那么高（<=48.0px）。
+	hCopyReported, hSpanReported := false, false
 	for _, s := range samples {
 		for k := range 3 {
-			if strings.Contains(s.segStatus[k], m.BotsWaitingToReply()) && s.segHasCopy[k] {
-				t.Errorf("断言 h 失败：帧 %d 段 %d 仍在等着接话却有复制按钮", s.frame, k)
+			if !strings.Contains(s.segStatus[k], m.BotsWaitingToReply()) {
+				continue
+			}
+			if s.segHasCopy[k] && !hCopyReported {
+				hCopyReported = true
+				t.Errorf("断言 h 失败：帧 %d 段 %d 仍在「等着接话」却已出现复制按钮", s.frame, k)
+			}
+			if k+1 < 3 && s.segPresent[k] && s.segPresent[k+1] && !hSpanReported {
+				if math.Abs((s.segContentY[k]-s.scrollY)-92.5) <= 1.0 || math.Abs((s.segContentY[k+1]-s.scrollY)-92.5) <= 1.0 {
+					continue
+				}
+				if span := s.segContentY[k+1] - s.segContentY[k]; span > 48.0 {
+					hSpanReported = true
+					t.Errorf("断言 h 失败：帧 %d 段 %d 仍在「等着接话」但高度异常 span=%.2fpx (y%d=%.1f y%d=%.1f)",
+						s.frame, k, span, k, s.segContentY[k], k+1, s.segContentY[k+1])
+				}
+			}
+		}
+	}
+	// 断言 i2：从轮到某人起（含段 0，非「等着接话」且未进入正式时间态），任一帧都看得到「回复中/当前动作」或正文。
+	i2Reported := false
+	for k := range 3 {
+		for _, s := range samples {
+			if !s.segPresent[k] {
+				continue
+			}
+			st := s.segStatus[k]
+			clean := stripRelay(st)
+			if strings.Contains(st, m.BotsWaitingToReply()) {
+				continue
+			}
+			if clockTextRe.MatchString(clean) {
 				break
 			}
-			if k > 0 && s.segLines[k-1] >= 22 && !strings.Contains(s.segStatus[k-1], m.BotsJobRunning()) &&
-				s.segPresent[k] && s.segChars[k] == 0 && s.segStatus[k] == "" {
-				t.Errorf("断言 i2 失败：帧 %d 段 %d 已轮到但既无状态也无正文", s.frame, k)
-				break
+			hasStatus := strings.Contains(st, m.BotsJobRunning()) || (clean != "" && !strings.Contains(st, m.BotsWaitingToReply()))
+			hasBody := s.segChars[k] > 0 || s.segLines[k] > 0
+			if !hasStatus && !hasBody && !i2Reported {
+				i2Reported = true
+				t.Errorf("断言 i2 失败：帧 %d 段 %d 既无「回复中/当前动作」也无正文 (status=%q chars=%d lines=%d)", s.frame, k, st, s.segChars[k], s.segLines[k])
 			}
 		}
 	}
@@ -986,7 +1111,10 @@ func TestBotsGroupSmoothRelayWaitRowExpand(t *testing.T) {
 		locked, baseH := false, 0.0
 		for i := firstIdx; i < len(samples); i++ {
 			s := samples[i]
-			if !s.segPresent[p] || !s.segPresent[k] || s.segContentY[p]-s.scrollY <= 102 {
+			if !s.segPresent[p] || !s.segPresent[k] {
+				continue
+			}
+			if math.Abs((s.segContentY[k]-s.scrollY)-92.5) <= 1.0 || math.Abs((s.segContentY[p]-s.scrollY)-92.5) <= 1.0 {
 				continue
 			}
 			hVal := s.segContentY[k] - s.segContentY[p]
