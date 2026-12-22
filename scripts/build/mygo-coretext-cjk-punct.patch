@@ -1,0 +1,330 @@
+--- a/internal/text/coretext_darwin.go
++++ b/internal/text/coretext_darwin.go
+@@ -15,6 +15,8 @@ import (
+ 	"strings"
+ 	"sync"
+ 	"unicode"
++	"unicode/utf16"
++	"unicode/utf8"
+ 	"unsafe"
+ 
+ 	"github.com/ebitengine/purego"
+@@ -840,18 +842,119 @@ func (e *coreText) runFont(font uintptr, italic bool) *Font {
+ 	return f
+ }
+ 
++// cjkPunctBarrierLayout 保存插入 0 宽 CTRunDelegate 隔离符后的临时 UTF-16 缓冲与索引映射。
++// 因为 macOS 系统 UI 字体回退的 .PingFangUITextSC 会把停顿标点（：、，、、。；！？）排为半宽并在跨 run 阶段动态补白，
++// 紧接非系统字体（如 Menlo / Maple Mono）时 CoreText 会漏补标点空白并把 +0.25em/+0.5em 错加到后续代码段末字形上，
++// 所以在临时 UTF-16 缓冲的该边界插入 0 宽 CTRunDelegate 阻断跨 run 串联，并通过 index 映射使其对 Go 层完全透明。
++type cjkPunctBarrierLayout struct {
++	u16       []uint16
++	index     []int
++	runeStart []int
++	barriers  []int
++}
++
++func isCJKPausePunct(r rune) bool {
++	switch r {
++	case '、', '。', '！', '，', '：', '；', '？':
++		return true
++	}
++	return false
++}
++
++func isSystemFontFamily(family string) bool {
++	if family == "" {
++		return true
++	}
++	for _, f := range familyList(family) {
++		switch generic(f) {
++		case "system-ui", "sans-serif", "monospace":
++			return true
++		default:
++			return false
++		}
++	}
++	return true
++}
++
++func runeUTF16Len(r rune) int {
++	if r >= 0x10000 && r <= utf8.MaxRune {
++		return 2
++	}
++	return 1
++}
++
++func buildCJKPunctBarriers(text []rune, style Style, spans []Span) (cjkPunctBarrierLayout, bool) {
++	if len(spans) < 2 || runDelegate.create == 0 || runDelegate.attribute == 0 {
++		return cjkPunctBarrierLayout{}, false
++	}
++	var cuts []int
++	from := 0
++	hasPrev, prevObj := false, false
++	var prevStyle Style
++	for _, sp := range spans {
++		to := max(from, min(sp.End, len(text)))
++		if to == from {
++			continue
++		}
++		curStyle := sp.style(style)
++		if hasPrev && !prevObj && sp.ObjectWidth == 0 && from > 0 &&
++			isCJKPausePunct(text[from-1]) &&
++			prevStyle.Family != curStyle.Family && !isSystemFontFamily(curStyle.Family) {
++			cuts = append(cuts, from)
++		}
++		hasPrev, prevObj, prevStyle = true, sp.ObjectWidth > 0, curStyle
++		from = to
++	}
++	if len(cuts) == 0 {
++		return cjkPunctBarrierLayout{}, false
++	}
++	u16 := make([]uint16, 0, len(text)+len(cuts))
++	index := make([]int, 0, len(text)+len(cuts)+1)
++	runeStart := make([]int, len(text)+1)
++	barriers := make([]int, 0, len(cuts))
++	ci := 0
++	for i, r := range text {
++		if ci < len(cuts) && cuts[ci] == i {
++			barriers = append(barriers, len(u16))
++			u16 = append(u16, 0xFFFC)
++			index = append(index, i)
++			ci++
++		}
++		runeStart[i] = len(u16)
++		if r >= 0x10000 && r <= utf8.MaxRune {
++			a, b := utf16.EncodeRune(r)
++			u16 = append(u16, uint16(a), uint16(b))
++			index = append(index, i, i)
++			continue
++		}
++		if r > 0xFFFF || (r >= 0xD800 && r < 0xE000) {
++			r = utf8.RuneError
++		}
++		u16 = append(u16, uint16(r))
++		index = append(index, i)
++	}
++	runeStart[len(text)] = len(u16)
++	index = append(index, len(text))
++	return cjkPunctBarrierLayout{u16: u16, index: index, runeStart: runeStart, barriers: barriers}, true
++}
++
+ // styleSpans returns a copy of the attributed string of text, of style,
+ // with the font and tracking of each span over its runes, owned.
+-func (e *coreText) styleSpans(attributed uintptr, style Style, spans []Span, text []rune) uintptr {
++func (e *coreText) styleSpans(attributed uintptr, style Style, spans []Span, text []rune, barriers *cjkPunctBarrierLayout) uintptr {
+ 	styled := ct.attributedMutable(0, 0, attributed)
+-	// The UTF-16 code unit of each rune.
+-	e.at = slices.Grow(e.at[:0], len(text)+1)[:len(text)+1]
+-	at := e.at
+-	at[0] = 0
+-	for i, r := range text {
+-		at[i+1] = at[i] + 1
+-		if r >= 0x10000 {
+-			at[i+1]++
++	var at []int
++	if barriers != nil {
++		at = barriers.runeStart
++	} else {
++		// The UTF-16 code unit of each rune.
++		e.at = slices.Grow(e.at[:0], len(text)+1)[:len(text)+1]
++		at = e.at
++		at[0] = 0
++		for i, r := range text {
++			at[i+1] = at[i] + 1
++			if r >= 0x10000 {
++				at[i+1]++
++			}
+ 		}
+ 	}
+ 	objects := 0
+@@ -864,14 +967,33 @@ func (e *coreText) styleSpans(attributed uintptr, style Style, spans []Span, tex
+ 			objects += max(min(sp.End, len(text))-start, 0)
+ 		}
+ 	}
++	if barriers != nil {
++		objects += len(barriers.barriers)
++	}
+ 	e.delegates.reset(objects)
+ 	objects = 0
++	if barriers != nil {
++		for _, pos := range barriers.barriers {
++			if d := e.delegates.delegate(objects, 0, 0, 0); d != 0 {
++				ct.attributedSet(styled, cfRange{pos, 1}, runDelegate.attribute, d)
++				ct.release(d)
++			}
++			objects++
++		}
++	}
+ 	from := 0
+ 	for _, sp := range spans {
+ 		to := max(from, min(sp.End, len(text)))
+-		r := cfRange{at[from], at[to] - at[from]}
+ 		start := from
+ 		from = to
++		if to <= start {
++			continue
++		}
++		endU16 := at[to]
++		if barriers != nil {
++			endU16 = at[to-1] + runeUTF16Len(text[to-1])
++		}
++		r := cfRange{at[start], endU16 - at[start]}
+ 		if r.length == 0 {
+ 			continue
+ 		}
+@@ -879,8 +1001,12 @@ func (e *coreText) styleSpans(attributed uintptr, style Style, spans []Span, tex
+ 			// Each rune is an object of its own: a run Core Text sizes by
+ 			// its delegate.
+ 			for k := start; k < to; k++ {
++				uLen := at[k+1] - at[k]
++				if barriers != nil {
++					uLen = runeUTF16Len(text[k])
++				}
+ 				if d := e.delegates.delegate(objects, sp.ObjectWidth, sp.ObjectHeight, sp.ObjectDescent); d != 0 {
+-					ct.attributedSet(styled, cfRange{at[k], at[k+1] - at[k]}, runDelegate.attribute, d)
++					ct.attributedSet(styled, cfRange{at[k], uLen}, runDelegate.attribute, d)
+ 					ct.release(d)
+ 				}
+ 				objects++
+@@ -1111,8 +1237,14 @@ func (e *coreText) shapeText(text []rune, style Style, spans []Span, width float
+ 			}
+ 		}
+ 	}
++	var barrierLayout *cjkPunctBarrierLayout
+ 	if kept == nil {
+-		typesetter = e.newTypesetter(font, e.u16, text, style, spans, rtl, lang)
++		shapeU16 := e.u16
++		if bl, ok := buildCJKPunctBarriers(text, style, spans); ok {
++			barrierLayout = &bl
++			shapeU16, index, n = bl.u16, bl.index, len(bl.u16)
++		}
++		typesetter = e.newTypesetterWithBarriers(font, shapeU16, text, style, spans, rtl, lang, barrierLayout)
+ 		if typesetter == 0 {
+ 			return nil
+ 		}
+@@ -1134,7 +1266,7 @@ func (e *coreText) shapeText(text []rune, style Style, spans []Span, width float
+ 	if width > 0 {
+ 		breaks, keepWords = e.wordBreaks(text, style, spans, wholeWords)
+ 	}
+-	return e.typesetLines(typesetter, 0, n, width, breaks, wholeWords, keepWords, index, style.Italic)
++	return e.typesetLinesWithBarriers(typesetter, 0, n, width, breaks, wholeWords, keepWords, index, style.Italic, barrierLayout)
+ }
+ 
+ // keeps reports whether the typesetter of a text of n UTF-16 units is kept.
+@@ -1317,7 +1449,19 @@ func (e *coreText) typesetWindowed(font uintptr, u16 []uint16, index []int, text
+ 			winIndex[i] -= from
+ 		}
+ 		winSpans := spansIn(spans, from, to)
+-		typesetter := e.newTypesetter(font, u16[before:end], text[from:to], style, winSpans, false, lang)
++		winText := text[from:to]
++		winU16 := u16[before:end]
++		winIdx := winIndex[:boundary-before+1]
++		winStart, winBound := start-before, boundary-before
++		var barrierLayout *cjkPunctBarrierLayout
++		if bl, ok := buildCJKPunctBarriers(winText, style, winSpans); ok {
++			barrierLayout = &bl
++			rStart := winIndex[start-before]
++			rBound := winIndex[boundary-before]
++			winU16, winIdx = bl.u16, bl.index
++			winStart, winBound = bl.runeStart[rStart], bl.runeStart[rBound]
++		}
++		typesetter := e.newTypesetterWithBarriers(font, winU16, winText, style, winSpans, false, lang, barrierLayout)
+ 		if typesetter == 0 {
+ 			return nil, false
+ 		}
+@@ -1325,7 +1469,7 @@ func (e *coreText) typesetWindowed(font uintptr, u16 []uint16, index []int, text
+ 		if breaks != nil {
+ 			winBreaks = breaks[from:]
+ 		}
+-		winLines := e.typesetLines(typesetter, start-before, boundary-before, width, winBreaks, wholeWords, keepWords, winIndex[:boundary-before+1], style.Italic)
++		winLines := e.typesetLinesWithBarriers(typesetter, winStart, winBound, width, winBreaks, wholeWords, keepWords, winIdx, style.Italic, barrierLayout)
+ 		ct.release(typesetter)
+ 		if len(winSpans) > 0 {
+ 			e.delegates.done()
+@@ -1395,28 +1539,52 @@ func (e *coreText) windowEnd(text []rune, index, at []int, start, end int) int {
+ // last of them in it when keepWords (keepWordsWhole), or carries on to the
+ // next of them when wholeWords and there is none to go back to.
+ func (e *coreText) typesetLines(typesetter uintptr, start, n int, width float32, breaks []bool, wholeWords, keepWords bool, index []int, italic bool) []shapedLine {
++	return e.typesetLinesWithBarriers(typesetter, start, n, width, breaks, wholeWords, keepWords, index, italic, nil)
++}
++
++func (e *coreText) typesetLinesWithBarriers(typesetter uintptr, start, n int, width float32, breaks []bool, wholeWords, keepWords bool, index []int, italic bool, barriers *cjkPunctBarrierLayout) []shapedLine {
++	isBarrier := func(u int) bool {
++		return barriers != nil && u >= 0 && u < len(barriers.u16) && barriers.u16[u] == 0xFFFC && index[u] == index[u+1]
++	}
++	canBreak := func(u int) bool {
++		if isBarrier(u) {
++			return false
++		}
++		if isBarrier(u - 1) {
++			return breaks[index[u]]
++		}
++		return breakAt(breaks, index, u)
++	}
+ 	var lines []shapedLine
+ 	mark := len(e.shapeScratch.lines)
+ 	for start < n {
++		if isBarrier(start) {
++			start++
++			continue
++		}
+ 		count := n - start
+ 		if width > 0 {
+ 			// A width measured by Layout sums advances in float32, which
+ 			// may round below Core Text's own line width and wrap the
+ 			// last word; allow a 1/1024 point, as Pango's units do.
+ 			count = max(ct.suggestLineBreak(typesetter, start, float64(width)+1.0/1024), 1)
++			// 0 宽隔离符附着在紧邻的中文标点末尾，不单独落到下一行首。
++			if end := min(start+count, n); end < n && isBarrier(end) {
++				count = end + 1 - start
++			}
+ 			// Core Text breaks a Korean word, and a word that does not
+ 			// fit a line: the line ends at the last break before it, or
+ 			// a whole word carries on to the next break instead.
+-			if end := min(start+count, n); breaks != nil && end < n && !breakAt(breaks, index, end) {
++			if end := min(start+count, n); breaks != nil && end < n && !canBreak(end) {
+ 				back := end
+-				for keepWords && back > start && !breakAt(breaks, index, back) {
++				for keepWords && back > start && !canBreak(back) {
+ 					back--
+ 				}
+ 				switch {
+ 				case keepWords && back > start:
+ 					end = back
+ 				case wholeWords:
+-					for end < n && !breakAt(breaks, index, end) {
++					for end < n && !canBreak(end) {
+ 						end++
+ 					}
+ 				}
+@@ -1437,6 +1605,10 @@ func (e *coreText) typesetLines(typesetter uintptr, start, n int, width float32,
+ // newTypesetter shapes a text, without its line breaks, into a typesetter the
+ // caller owns, or 0.
+ func (e *coreText) newTypesetter(font uintptr, u16 []uint16, text []rune, style Style, spans []Span, rtl bool, lang string) uintptr {
++	return e.newTypesetterWithBarriers(font, u16, text, style, spans, rtl, lang, nil)
++}
++
++func (e *coreText) newTypesetterWithBarriers(font uintptr, u16 []uint16, text []rune, style Style, spans []Span, rtl bool, lang string, barriers *cjkPunctBarrierLayout) uintptr {
+ 	str := ct.stringWithCharacters(0, &u16[0], len(u16))
+ 	defer ct.release(str)
+ 	paragraph := e.styles[0]
+@@ -1489,7 +1661,7 @@ func (e *coreText) newTypesetter(font uintptr, u16 []uint16, text []rune, style
+ 	attributed := ct.attributedString(0, str, attrs)
+ 	defer ct.release(attributed)
+ 	if len(spans) > 0 {
+-		styled := e.styleSpans(attributed, style, spans, text)
++		styled := e.styleSpans(attributed, style, spans, text, barriers)
+ 		defer ct.release(styled)
+ 		attributed = styled
+ 	}
+@@ -1604,6 +1776,9 @@ func (e *coreText) line(line uintptr, index []int, n int, italic bool) shapedLin
+ 	for i := range ct.arrayGetCount(runs) {
+ 		run := ct.arrayGetValueAtIndex(runs, i)
+ 		rr := ct.runGetStringRange(run)
++		if at(rr.location) == at(rr.location+rr.length) {
++			continue
++		}
+ 		attrs := ct.runGetAttributes(run)
+ 		f := e.runFont(ct.dictionaryGetValue(attrs, ct.fontAttributeName), italic != (ct.dictionaryGetValue(attrs, e.italic) != 0))
+ 		sr := shapedRun{font: f, start: at(rr.location), end: at(rr.location + rr.length)}

@@ -303,3 +303,140 @@ func TestFileLinkUnderlineHoverAndTaskCheckboxRadius(t *testing.T) {
 	}
 	assertCleanTester(t, tt)
 }
+
+func TestInlineCodeSymmetricPaddingAfterCJKPunctuation(t *testing.T) {
+	// 回归验证 mygo-coretext-cjk-punct.patch：macOS 默认系统 UI 字体（.PingFangUITextSC）下，
+	// 中文停顿标点（：、，、、等）紧接非系统代码字体（如 Menlo / Maple Mono）时，行内代码胶囊左右内边距应保持对称。
+	th := &Theme{
+		FontSize:           14,
+		LineHeight:         1.68,
+		CodeFont:           `Menlo, "PingFang SC", monospace`,
+		CodeSize:           0.86,
+		CodePaddingX:       4,
+		CodeRadius:         4,
+		CodeRadiusExplicit: true,
+		InlineCodeMargin:   0.18,
+		Text:               style.RGB(235, 235, 235),
+		Code:               style.RGB(235, 235, 235),
+		CodeBackground:     style.RGB(52, 52, 52),
+	}
+	src := "- 外部第三方插件是否真的复用 `CapSSH`、`CapBrowser`、`CapWebPreview`，没有统计证据。\n" +
+		"- `agy` 的回复开头有记录。\n\n" +
+		"本轮耗时：`codex` 40.5 秒，`agy` 88.8 秒。原始账本在 `ledger.md`。\n"
+
+	var v *ViewElement
+	tt := ui.NewTester(func() {
+		ui.Current().Root().Style(style.Background(style.RGB(25, 25, 25)))
+		v = View(src, &Options{Theme: func() *Theme { return th }})
+	}, 860, 220)
+	tt.SetLocale("zh-CN")
+	tt.Frame()
+
+	img := tt.Image()
+	b := img.Bounds()
+	isBg := func(x, y int) bool {
+		r, g, bl, _ := img.At(x, y).RGBA()
+		return int(r>>8) <= 30 && int(g>>8) <= 30 && int(bl>>8) <= 30
+	}
+	isGlyph := func(x, y int) bool {
+		r, g, bl, _ := img.At(x, y).RGBA()
+		return int(r>>8) > 85 || int(g>>8) > 85 || int(bl>>8) > 85
+	}
+
+	type pillMetric struct {
+		x0, x1, w, padL, padR int
+	}
+	var bands [][2]int
+	inBand, startY := false, 0
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		cnt := 0
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if !isBg(x, y) && !isGlyph(x, y) {
+				cnt++
+			}
+		}
+		if cnt > 20 && !inBand {
+			inBand, startY = true, y
+		} else if cnt <= 20 && inBand {
+			inBand = false
+			if y-startY >= 10 {
+				bands = append(bands, [2]int{startY, y - 1})
+			}
+		}
+	}
+
+	var pills []pillMetric
+	for _, band := range bands {
+		inPill, px0 := false, 0
+		for x := b.Min.X; x < b.Max.X; x++ {
+			colIn := true
+			for y := band[0] + 4; y <= band[1]-4; y++ {
+				if isBg(x, y) {
+					colIn = false
+					break
+				}
+			}
+			if colIn && !inPill {
+				inPill, px0 = true, x
+			} else if !colIn && inPill {
+				inPill = false
+				px1 := x - 1
+				if px1-px0 >= 12 {
+					gx0, gx1 := -1, -1
+					for gx := px0; gx <= px1; gx++ {
+						for y := band[0]; y <= band[1]; y++ {
+							if isGlyph(gx, y) {
+								if gx0 == -1 {
+									gx0 = gx
+								}
+								gx1 = gx
+							}
+						}
+					}
+					if gx0 >= 0 {
+						pills = append(pills, pillMetric{
+							x0: px0, x1: px1, w: px1 - px0 + 1,
+							padL: gx0 - px0, padR: px1 - gx1,
+						})
+					}
+				}
+			}
+		}
+	}
+	if len(pills) != 7 {
+		t.Fatalf("应识别出 7 个行内代码胶囊，实际=%d pills=%+v", len(pills), pills)
+	}
+	for i, pm := range pills {
+		diff := pm.padR - pm.padL
+		if diff < -2 || diff > 2 {
+			t.Fatalf("第 %d 个行内代码胶囊左右内边距不对称（padL=%d padR=%d diff=%+d w=%d）；若直接跑裸 go test 请改经 scripts/build/mygo_locale.py 运行",
+				i, pm.padL, pm.padR, diff, pm.w)
+		}
+	}
+	// 第 4 个（列表首 `agy`）与第 6 个（逗号后 `agy`）同字同字号，胶囊宽度应一致。
+	if dw := pills[5].w - pills[3].w; dw < -1 || dw > 1 {
+		t.Fatalf("相同行内代码 agy 在行首与中文逗号后的胶囊宽度不一致：lineStart=%d afterComma=%d；若直接跑裸 go test 请改经 scripts/build/mygo_locale.py 运行",
+			pills[3].w, pills[5].w)
+	}
+	// 复制纯文本不得泄露内部占位符 U+FFFC。
+	for _, r := range v.st.root.kids.Peek() {
+		if r.textEl.Valid() {
+			copied := v.st.copyText([]ui.SelectedText{{Element: r.textEl, Text: paraPlainText(&r.para), Start: 0, End: r.para.Runes}})
+			if strings.ContainsRune(copied, '\uFFFC') {
+				t.Fatalf("复制文本不应泄露内部占位字符：%q", copied)
+			}
+		}
+	}
+	assertCleanTester(t, tt)
+
+	// 极窄宽度换行冒烟：确保中文标点后的 0 宽隔离符不会产生空行或崩溃。
+	narrowTT := ui.NewTester(func() {
+		View("时：`codex` 4，完：`agy` 8。", &Options{Theme: func() *Theme { return th }})
+	}, 28, 220)
+	narrowTT.SetLocale("zh-CN")
+	narrowTT.Frame()
+	if !narrowTT.HasText("codex") || !narrowTT.HasText("agy") {
+		t.Fatalf("极窄宽度折行后文本缺失：%q", narrowTT.Texts())
+	}
+	assertCleanTester(t, narrowTT)
+}
