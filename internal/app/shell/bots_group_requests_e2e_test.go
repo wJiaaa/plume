@@ -385,6 +385,7 @@ func TestBotsGroupApprovalAllowRunsCommandInPlace(t *testing.T) {
 func TestBotsGroupApprovalQueuesTwoPartners(t *testing.T) {
 	g := openApprovalGroup(t)
 	h, m := g.h, g.m
+	g.call("bots.groups.update", map[string]any{"id": g.gid, "concurrency": 3}, nil)
 	g.send("@小猫 @小狐 都跑一下")
 	g.waitCard("群输入框上方出现请求卡")
 	h.applyUntil("两位拍档都在等批准", func() bool {
@@ -588,6 +589,7 @@ func TestBotsGroupApprovalDenySkipsCommand(t *testing.T) {
 func TestBotsGroupSwitchToFullAccessRejudgesPerPartner(t *testing.T) {
 	g := openApprovalGroup(t)
 	h, m := g.h, g.m
+	g.call("bots.groups.update", map[string]any{"id": g.gid, "concurrency": 3}, nil)
 	g.call("bots.update", map[string]any{"id": g.foxID, "permission": "ask"}, nil)
 	marker := filepath.Join(t.TempDir(), "ran.txt")
 	h.app.NewProviderModel = func(state.ComposerModel) agent.Model {
