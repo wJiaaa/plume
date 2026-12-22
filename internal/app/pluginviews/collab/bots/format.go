@@ -521,6 +521,14 @@ func (a *groupTurnAnchor) startForMessage(seq int64, bubbleTopY float32, hasPrev
 		return
 	}
 	oldMaxY := ui.Untrack(a.scroll.MaxY)
+	// 发送前整段对话尚未填满视口时不再追加最小高，避免短群第 2 句撑出假溢出把首句顶跑。
+	if oldMaxY <= 0.5 {
+		a.clear()
+		if a.follow != nil {
+			a.follow.Set(true)
+		}
+		return
+	}
 	oldY := ui.Untrack(a.scroll.Y)
 	oldDist := max(0, oldMaxY-oldY)
 	farAway := viewH > 0 && oldDist > viewH*layout.TurnAnchorFarAwayMultiplier
@@ -531,7 +539,7 @@ func (a *groupTurnAnchor) startForMessage(seq int64, bubbleTopY float32, hasPrev
 	a.fromEdit = fromEdit
 	a.frozen = false
 	a.arrivedSeq = 0
-	a.skipDelay = fromEdit || instant || oldMaxY <= 0.5
+	a.skipDelay = fromEdit || instant
 	a.glideGoal = -1
 	newMinH := bubbleTopY + targetSpace
 	a.minHeight.Set(newMinH)
