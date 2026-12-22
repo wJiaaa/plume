@@ -11,7 +11,8 @@
 
 - **Phase 2（`141600dd`）**：原生内置视图整体迁出 `internal/app/state/` 独立为 `internal/app/pluginviews/`；零 UI 规则求值器（`reply_transform` / `toolline`）从 L2 `pluginsurface` 迁回 L1 `internal/plugin/runtime/rules/`；`capext` 拆松出 `media` / `webhost` / `worktree` 等子包；`desktop/bridge/web` 拆出单向子包 `chromesync/`；已退役路径全部写入 `scripts/ci/lib/check_package_layout.py` 永久防回潮。
 - **Phase 3（`1c63cbd4`）**：`sessionctl` / `turnctl` 消除多阶段散写，收口至 `internal/app/shell/wire.go` 的 `wireControllerDeps()` 单点装配；抽出 `internal/app/state/workflow.SessionActions` 与 `internal/app/shell/app_actions.go`；清零 `panel/frame/entry.go` 死参数与冗余双轨回调，补齐 CI AST Rule 4 追踪盲区。
-- **P0 / P1 / P2 专项治理（`9a622f8a`）**：建立 `pkg/pluginapi.SupportsUISlotPresentation` 唯一呈现契约并打通 TSX 9 类槽位挂载与对话流卡片离屏卸载；拆出 `internal/plugin/runtime/capext/subsessions/` 并统一 `Launch` / `Start` 单一 `LaunchPolicy`；收紧 `pluginsurface.NativeHost` 边界；加固 `internal/plugin/runtime` 确定性并发关停与 5 项 `-race` 合同测试；清零 `pluginsurface` 硬编码中文并补齐 `ARCHITECTURE.md` 新增功能速查表。
+- **P0 / P1 / P2 专项治理（`9a622f8a`）**：建立 `pkg/pluginapi.SupportsUISlotPresentation` 唯一呈现契约并打通初始 TSX 9 类槽位挂载与对话流卡片离屏卸载；拆出 `internal/plugin/runtime/capext/subsessions/` 并统一 `Launch` / `Start` 单一 `LaunchPolicy`；收紧 `pluginsurface.NativeHost` 边界；加固 `internal/plugin/runtime` 确定性并发关停与 5 项 `-race` 合同测试；清零 `pluginsurface` 硬编码中文并补齐 `ARCHITECTURE.md` 新增功能速查表。
+- **内置 SSH 彻底剥离与 TSX 跨插件原语沉淀（`ade2653a` / `833a0ab5`）**：将原内置 `plume.ssh` 全量迁出至官方市场插件 `com.plumeai.ssh`，物理清退 `internal/plugin/builtin/ops/ssh`、`internal/plugin/runtime/capext/sshhost`、`internal/app/pluginviews/ops/ssh`、`internal/app/shell/pluginops/ssh`、`pkg/pluginapi/views_device_ssh*.go`、`CapSSH` 及专属词条（零双轨、零旧保险库迁移壳）；同步沉淀 4 项跨插件通用原语（`page_sidebar` TSX 与受控文件/剪贴板交互、`PlumeChatPane` 与清单动态会话工具隔离、`human.request` 权威 `ToolName`/`Meta` 精准审批卡、`terminal.stream` 与 `PlumeTerminal`），拆分 `tsxhost/{basic,embedded,form,interaction,media}`，并将 CI 门禁基线收紧至 13 内置插件 / 26 视图绑定 / 12 视图包 / 4 `pluginops` 叶子 / 15 条 Shell 同域边。
 
 ---
 
@@ -19,21 +20,21 @@
 
 ### 现状基线
 
-- 主仓 `internal/app/pluginviews/` 当前承载 13 个内置原生视图子包（约 6.19 万行生产 Go 代码）。
-- 独立契约模块 `pkg/pluginapi/` 当前为 20/20 生产文件（8,494 行），其中服务于单个内置功能的垂直设备/视图契约文件合计约 2,542 行：
-  - `pkg/pluginapi/views_device_ssh.go`（429 行）+ `views_device_ssh_validate.go`（342 行）→ 仅 `ops/ssh`
-  - `pkg/pluginapi/views_device_web.go`（592 行）→ 主要服务 `web/preview` 与合并状态
-  - `pkg/pluginapi/views_device_browser.go`（541 行）→ 仅 `web/browser`
-  - `pkg/pluginapi/views_device.go`（638 行）→ `diff_workspace.*` 仅 `vcs/pullrequests`、`media_gallery.*` 仅 `ops/image`
+- 主仓 `internal/app/pluginviews/` 当前承载 **12 个**内置原生视图子包（138 个生产文件 / 约 5.52 万行生产 Go 代码；原 `ops/ssh` 已作为首个重型 `mygo-tsx` 样本完成剥离并迁至 `com.plumeai.ssh`）。
+- 独立契约模块 `pkg/pluginapi/` 当前已压降至 **17/20** 生产文件（7,947 行；SSH 专属契约已清退），剩余服务于单个内置功能的垂直设备/视图契约文件共 3 个、合计 1,843 行：
+  - `pkg/pluginapi/views_device_web.go`（614 行）→ 主要服务 `web/preview` 与合并状态
+  - `pkg/pluginapi/views_device_browser.go`（586 行）→ 仅 `web/browser`
+  - `pkg/pluginapi/views_device.go`（643 行）→ `diff_workspace.*` 仅 `vcs/pullrequests`、`media_gallery.*` 仅 `ops/image`
 
-此前这类重功能无法真正外置，核心瓶颈在于外部插件不能编写原生 MyGo UI。随着 `mygo-tsx` 宿主（`internal/app/shell/pluginui/tsxhost/`）与 9 类槽位契约打通，外置路径已经具备落地前提。
+此前这类重功能无法真正外置，核心瓶颈在于外部插件不能编写原生 MyGo UI。随着 `mygo-tsx` 宿主（`internal/app/shell/pluginui/tsxhost/` 及 5 个子包，共 36 个生产文件 / 6,414 行）、10 类槽位契约（含 `page_sidebar`）以及 SSH 外置沉淀出的流式终端、内嵌聊天窗格与审批原语打通，重型功能外置路径已经过实战验证。
 
 ### 推进策略：逐个迁移倒逼底座成熟，严禁一次性大拆
 
 建议按“宿主耦合从轻到重、视觉组件复用价值从高到低”的顺序逐个推进，而非停下业务统一掀翻：
 
-1. **优先试点**：`ops/image`（画廊）→ `ops/usage`（用量统计）→ `vcs/pullrequests`（PR 工作台）。
-2. **审慎评估（不强求外置）**：强绑定宿主 WebView 租约、本地 PTY/SFTP 底座或深度耦合主对话编排的模块（如 `web/browser`、`web/preview`、`ops/ssh`、`collab/bots`、`collab/subagents`）。如果外置后反而要在 `pkg/pluginapi` 长期维持大量单插件专属 RPC 与宿主镜像，**允许评估后长期留在主仓，不以“外置率 100%”作为目标**。
+1. **已完成重型先例**：`ops/ssh` → 官方市场插件 `com.plumeai.ssh`（`ade2653a`），验证了重型终端/工作台外置闭环。
+2. **后续优先试点**：`ops/image`（画廊）→ `ops/usage`（用量统计）→ `vcs/pullrequests`（PR 工作台）。
+3. **审慎评估（不强求外置）**：强绑定宿主 WebView 租约或深度耦合主对话/多代理编排的模块（如 `web/browser`、`web/preview`、`collab/bots`、`collab/subagents`）。如果外置后反而要在 `pkg/pluginapi` 长期维持大量单插件专属 RPC 与宿主镜像，**允许评估后长期留在主仓，不以“外置率 100%”作为目标**。
 
 ### 单功能迁出标准闭环（每迁完 1 个走完 5 步）
 
@@ -51,7 +52,7 @@
 
 ### 2.1 `bots`（拍档）与主对话共用交互收口
 
-- **现状**：`internal/app/pluginviews/collab/bots`（20/20 文件，7,563 行）与 `internal/plugin/builtin/collab/bots`（20/20 文件，6,987 行）均已达到单包文件上限，且是全仓变更最密集的业务区。
+- **现状**：`internal/app/pluginviews/collab/bots`（20/20 文件，7,766 行）与 `internal/plugin/builtin/collab/bots`（20/20 文件，7,026 行）均已达到单包文件上限，且是全仓变更最密集的业务区。
 - **做法**：
   - 当主对话与拍档群聊的同一交互（消息正文/附件渲染、工具卡/审批展示、流式编辑/吸底滚动、消息操作栏）出现“同一改动需同步修两处”或发生行为分歧时，参照 `eb7f6f91`（抽出共用滚动区上下渐隐组件）沉淀到 L2 通用组件或共享原语。
   - 保留群聊独有语义（成员归属、消息合并、项目关联与原地撤回），不为统一而强行合并。
@@ -63,9 +64,8 @@
 
 | 包路径 | 当前生产文件数 | 触发拆分时的优先切口 |
 | :--- | :---: | :--- |
-| `internal/app/desktop/bridge/web` | 19/20（含工作区新增 `browser_tabs_store.go`） | 优先拆出独立性最高的 `search/`（搜索策略、结果解析与后台抓取），其次再评估 `preview/`；保留 `Service` 统一的 WebView 生命周期与租约撤销，不为拆包制造循环依赖壳。 |
-| `internal/plugin/runtime/capext` | 16/20（根包仍有 5 个 `≥ 600` 行文件） | 仅当后续大幅修改同伴会话协议或来信账本时，再独立拆出 `capext/peer/` 并清理 `helpers.go` 中剩余同伴回执逻辑。 |
-| `internal/plugin/runtime/capext/sshhost` | 19/20 | 仅当新增 SSH 子能力撞顶时，按独立纯逻辑（如配置导入/表格解析、SFTP 文件操作）切出单向子包。 |
+| `internal/app/desktop/bridge/web` | 18/20（已含 `browser_tabs_store.go`） | 优先拆出独立性最高的 `search/`（搜索策略、结果解析与后台抓取），其次再评估 `preview/`；保留 `Service` 统一的 WebView 生命周期与租约撤销，不为拆包制造循环依赖壳。 |
+| `internal/plugin/runtime/capext` | 16/20（根包仍有 4 个 `≥ 600` 行文件） | 仅当后续大幅修改同伴会话协议或来信账本时，再独立拆出 `capext/peer/` 并清理 `helpers.go` 中剩余同伴回执逻辑。 |
 | `internal/ui/engines/pluginsurface` | 19/20（另含 `widgets/` 5 文件） | 仅当新增渲染节点撞顶时，优先把独立重控件继续下沉至 `widgets/`，不横向硬拆渲染核心。 |
 
 ### 2.3 新增通用宿主能力的准入闸门
