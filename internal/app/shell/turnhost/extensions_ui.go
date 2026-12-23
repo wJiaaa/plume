@@ -1,4 +1,4 @@
-// extensions_ui.go 桥接「扩展 / 插件市场」中心页、对话区 Elicitation/待审核钩子/500 条运行记录与记忆文件只读弹窗。
+// extensions_ui.go 桥接「扩展 / 插件市场」中心页、对话区 Elicitation 与记忆文件只读弹窗。
 package turnhost
 
 import (
@@ -15,7 +15,6 @@ import (
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
-	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/store"
 	toolsext "plume/internal/core/agent/tools/ext"
@@ -332,7 +331,7 @@ func BuildExtensionsHubPage(s *state.App, h *Host) {
 	sidebarext.BuildHubPage(&s.AgentRuntime.ExtensionsHub, buildExtensionsHubHost(s, h, true))
 }
 
-// BuildExtensionsOverlays 挂载扩展中心弹窗、待审核钩子逐条审查弹窗、500 条钩子运行记录与记忆文件只读弹窗。
+// BuildExtensionsOverlays 挂载扩展中心弹窗与记忆文件只读弹窗。
 // Retained Mode 下所有弹窗由内部 ui.Show 信号门控，因此无条件挂载且不提前触发冷启动扫盘。
 func BuildExtensionsOverlays(s *state.App, h *Host) {
 	if s == nil {
@@ -342,23 +341,6 @@ func BuildExtensionsOverlays(s *state.App, h *Host) {
 	hubHost := buildExtensionsHubHost(s, h, false)
 	hubHost.Revision = overlayRev
 	sidebarext.BuildHubOverlays(&s.AgentRuntime.ExtensionsHub, hubHost)
-	phHost := pendingHooksHost(s)
-	phHost.Revision = overlayRev
-	sidebarext.BuildPendingHooksDialog(&s.AgentRuntime.PendingHooks, phHost)
-	sidebarext.BuildHookRunsModal(&s.AgentRuntime.HookRunsModal, sidebarext.HookRunsHost{
-		Revision: overlayRev,
-		Records: func() []hooks.RunRecord {
-			b := s.RT.Ext.ExtBundle
-			if b == nil || b.Hooks == nil || b.Hooks.Records() == nil {
-				return nil
-			}
-			if sid := strings.TrimSpace(s.AgentRuntime.HookRunsModal.SessionID); sid != "" {
-				return b.Hooks.Records().RecentBySession(sid)
-			}
-			return b.Hooks.Records().RecentAll()
-		},
-		OnCopyText: func(text string) { copyTextToClipboard(s, text) },
-	})
 	sidebarext.BuildMemoryFileModal(&s.AgentRuntime.MemoryPreview, sidebarext.MemoryModalHost{
 		Revision:   overlayRev,
 		OnOpenPath: s.Host.OpenLocalPathChecked,
@@ -377,15 +359,12 @@ func copyTextToClipboard(s *state.App, text string) {
 	mygo.Clipboard.WriteText(text)
 }
 
-// BuildComposerExtWidgets 在对话输入框上方渲染待审核项目钩子横幅与 MCP Elicitation 三出口表单卡。
+// BuildComposerExtWidgets 在对话输入框上方渲染 MCP Elicitation 三出口表单卡。
 func BuildComposerExtWidgets(s *state.App, h *Host) {
 	if s == nil {
 		return
 	}
 	composerRev := s.Signals.Signal(kit.DomainComposer)
-	phHost := pendingHooksHost(s)
-	phHost.Revision = composerRev
-	sidebarext.BuildPendingHooksBanner(&s.AgentRuntime.PendingHooks, phHost)
 	sidebarext.BuildElicitationCard(&s.AgentRuntime.Elicitation, sidebarext.ElicitationHost{
 		Revision:         composerRev,
 		Reduced:          !theme.IsBound() && s.ReduceMotion(),
@@ -397,39 +376,6 @@ func BuildComposerExtWidgets(s *state.App, h *Host) {
 			}
 		},
 	})
-}
-
-func pendingHooksHost(s *state.App) sidebarext.PendingHooksHost {
-	return sidebarext.PendingHooksHost{
-		OnApprove: func(workspaceDir, fingerprint string) error {
-			if b := s.RT.Ext.ExtBundle; b != nil && b.HooksStore != nil {
-				if err := b.HooksStore.Approve(workspaceDir, fingerprint); err != nil {
-					return err
-				}
-				RefreshPendingHooksForWorkspace(s, workspaceDir)
-			}
-			return nil
-		},
-		OnReject: func(workspaceDir, fingerprint string) error {
-			if b := s.RT.Ext.ExtBundle; b != nil && b.HooksStore != nil {
-				if err := b.HooksStore.Reject(workspaceDir, fingerprint); err != nil {
-					return err
-				}
-				RefreshPendingHooksForWorkspace(s, workspaceDir)
-			}
-			return nil
-		},
-	}
-}
-
-// OpenHookRunsModal 打开最近 500 条钩子运行记录查看弹窗。
-func OpenHookRunsModal(s *state.App, sessionID string) {
-	if s == nil {
-		return
-	}
-	s.AgentRuntime.HookRunsModal.Show(sessionID)
-	sidebarext.SyncHookRunsState(&s.AgentRuntime.HookRunsModal)
-	notifyDomains(s, kit.DomainOverlays)
 }
 
 const maxMemoryPreviewBytes = marketops.MaxMemoryPreviewBytes
@@ -466,7 +412,5 @@ func HasExtensionsModalOpen(s *state.App) bool {
 		return false
 	}
 	return hubHasModalOpen(&s.AgentRuntime.ExtensionsHub) ||
-		s.AgentRuntime.PendingHooks.DialogOpen ||
-		s.AgentRuntime.HookRunsModal.Open ||
 		s.AgentRuntime.MemoryPreview.Open
 }

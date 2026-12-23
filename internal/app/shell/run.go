@@ -36,7 +36,6 @@ import (
 	"plume/internal/core/workspace/sandbox"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/platform"
-	"plume/internal/infra/platform/noderuntime"
 	"plume/internal/infra/storage/applog"
 	pluginruntime "plume/internal/plugin/runtime"
 )
@@ -118,13 +117,6 @@ func Run() {
 		a.Host.SetFontSmoothing = platform.ApplyMacFontSmoothing
 	}
 	appCtx, cancelApp := context.WithCancel(context.Background())
-	if a.RT.Ext.ExtBundle != nil && a.RT.Ext.ExtBundle.LSP != nil {
-		nodeRT := noderuntime.New(noderuntime.Config{
-			DataDir:     dataDir,
-			BaseContext: appCtx,
-		})
-		a.RT.Ext.ExtBundle.LSP.SetTypeScriptNodeResolver(nodeRT.Resolver())
-	}
 	pluginRT := pluginruntime.NewWithOptions(dataDir, a.RT.Dispatch, func(id string) bool {
 		return a.RT.Config().IsPluginEnabled(id, true)
 	})

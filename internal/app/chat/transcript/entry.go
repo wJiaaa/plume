@@ -58,7 +58,7 @@ type Host struct {
 	OpenMemoryPreview                                    func(path, title string)
 	SyncSessionWindowDraft, OpenSession, ContinueSession func(string)
 	EnsureSessionLoaded                                  func(string)
-	RetryLastTurnFor, OpenHookRunsModal                  func(string)
+	RetryLastTurnFor                                     func(string)
 	HasModalBackdropOpen, HasAnyOverlayOpen              func() bool
 	StopSessionSteward                                   func(string)
 	ContinueCurrent, StopSteward                         func()

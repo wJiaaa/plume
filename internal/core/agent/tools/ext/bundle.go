@@ -14,8 +14,6 @@ import (
 	"time"
 
 	"plume/internal/core/agent"
-	"plume/internal/core/agent/runtime/hooks"
-	"plume/internal/core/agent/runtime/lsp"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/telemetry"
 	"plume/internal/core/agent/runtime/websearch"
@@ -26,10 +24,6 @@ import (
 )
 
 const (
-	// HookNameHooks 是将 Claude 兼容 9 事件钩子引擎桥接到 Agent 的钩子标识。
-	HookNameHooks = "plume.hooks"
-	// HookNameLSP 是在 write/edit 成功后追加 ≤2s LSP 错误诊断的钩子标识。
-	HookNameLSP = "plume.lsp"
 	// HookNameContext 是每轮聚合技能目录、冻结记忆与 MCP 目录的钩子标识。
 	HookNameContext = "plume.context"
 
@@ -41,8 +35,6 @@ const (
 	PluginMCP = "plume.mcp"
 	// PluginMemory 是长期记忆工具所属的内置命名空间。
 	PluginMemory = "plume.memory"
-	// PluginLSP 是语言服务工具所属的内置命名空间。
-	PluginLSP = "plume.lsp"
 )
 
 // BundleConfig 定义构造 Phase 6 统一扩展运行包所需的宿主依赖与可选测试覆盖项。
@@ -82,15 +74,7 @@ type BundleConfig struct {
 	MCPOnToolsChanged   func([]mcp.ToolEntry)
 	MCPWarn             func(string)
 
-	// 钩子引擎可选配置。
-	HooksExecutor             hooks.CommandExecutor
-	HooksQuitTimeout          time.Duration
-	HooksMaxStopContinuations int
-	HooksClock                func() time.Time
-	HooksOnTrace              hooks.TraceCallback
-
-	// LSP 与记忆可选配置。
-	LSPOptions                lsp.Options
+	// 记忆可选配置。
 	MemoryClock               memory.Clock
 	IdleSummarizeInterval     time.Duration
 	DisableIdleSummarizerLoop bool
@@ -119,13 +103,8 @@ type Bundle struct {
 	SearchEngine   *websearch.SearchEngine
 	Fetcher        *websearch.Fetcher
 	MCP            *mcp.Manager
-	HooksStore     *hooks.Store
-	Hooks          *hooks.Engine
-	LSP            *lsp.Manager
 
-	hooksBridge *HooksBridge
-	quitTimeout time.Duration
-	onError     func(error)
+	onError func(error)
 
 	idleCancel context.CancelFunc
 	idleDone   chan struct{}
@@ -137,7 +116,6 @@ type Bundle struct {
 	closed       bool
 	closeOnce    sync.Once
 	closeErr     error
-	renameMu     sync.Mutex
 	registeredMu sync.Mutex
 }
 
@@ -215,27 +193,6 @@ func NewBundle(cfg BundleConfig) (*Bundle, error) {
 		Clock:            cfg.MCPClock,
 	})
 
-	hooksStore := hooks.NewStore(dataDir)
-	quitTimeout := cfg.HooksQuitTimeout
-	if quitTimeout <= 0 || quitTimeout > hooks.SessionEndQuitTimeout {
-		quitTimeout = hooks.SessionEndQuitTimeout
-	}
-	hooksEngine := hooks.NewEngine(hooks.EngineConfig{
-		Store:                hooksStore,
-		Executor:             cfg.HooksExecutor,
-		Observer:             cfg.Observer,
-		OnTrace:              cfg.HooksOnTrace,
-		MaxStopContinuations: cfg.HooksMaxStopContinuations,
-		QuitTimeout:          quitTimeout,
-		Clock:                cfg.HooksClock,
-	})
-
-	lspOpts := cfg.LSPOptions
-	if lspOpts.OnError == nil && cfg.OnError != nil {
-		lspOpts.OnError = cfg.OnError
-	}
-	lspMgr := lsp.NewManager(lspOpts)
-
 	b := &Bundle{
 		DataDir:        dataDir,
 		Vault:          v,
@@ -251,15 +208,10 @@ func NewBundle(cfg BundleConfig) (*Bundle, error) {
 		SearchEngine:   searchEngine,
 		Fetcher:        fetcher,
 		MCP:            mcpMgr,
-		HooksStore:     hooksStore,
-		Hooks:          hooksEngine,
-		LSP:            lspMgr,
-		quitTimeout:    quitTimeout,
 		onError:        cfg.OnError,
 		sessionCWD:     make(map[string]string),
 		cwdSession:     make(map[string]string),
 	}
-	b.hooksBridge = NewHooksBridge(b)
 
 	// 仅在配置了会话源与总结器且未禁用循环时启动受控空闲总结后台协程，Close 时保证完全回收。
 	if cfg.Summarizer != nil && cfg.SessionSource != nil && !cfg.DisableIdleSummarizerLoop {

@@ -110,16 +110,6 @@ func CommitTmp(a, b string) error { return os.Rename(a, b) }
 """,
         ),
         (
-            "internal/core/agent/runtime/lsp/workspace_edit.go",
-            """// Package lsp 应用工作区编辑。
-package lsp
-
-import "os"
-
-func ApplyEdit(a, b string) error { return os.Rename(a, b) }
-""",
-        ),
-        (
             "internal/app/panel/files/panel_files_ops.go",
             """// Package files 提供工作区文件树操作。
 package files

@@ -14,7 +14,6 @@ import (
 
 	extmarket "plume/internal/app/sidebar/extensions/market"
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/oauth"
 	"plume/internal/core/agent/runtime/mcp/store"
@@ -549,23 +548,13 @@ func loginReasonText(r oauth.LoginReason) string {
 	}
 }
 
-func hookStatusLabel(st hooks.RunStatus) string {
-	switch st {
-	case hooks.RunStatusOK:
-		return locales.ExtHookStatusOK()
-	case hooks.RunStatusBlocked:
-		return locales.ExtHookStatusBlocked()
-	case hooks.RunStatusUntrusted:
-		return locales.ExtHookStatusUntrusted()
-	case hooks.RunStatusFailed:
-		return locales.ExtHookStatusFailed()
-	case hooks.RunStatusTimeout:
-		return locales.ExtHookStatusTimeout()
-	case hooks.RunStatusAsync:
-		return locales.ExtHookStatusAsync()
-	default:
-		return string(st)
+func applyHubErr(st *stateext.HubState, err error) bool {
+	if err != nil {
+		st.ActionError = err.Error()
+		return false
 	}
+	st.ActionError = ""
+	return true
 }
 
 func shortPath(p string) string {

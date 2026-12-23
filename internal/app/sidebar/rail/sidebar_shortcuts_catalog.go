@@ -34,7 +34,6 @@ type sidebarShortcutItem struct {
 
 // buildShortcutCatalog 汇总当前全部导航入口：常驻「主页」+ 内置「插件市场」+ 已启用插件注册的动态 RailPages。
 func (a *view) buildShortcutCatalog(m locales.Messages) []sidebarShortcutItem {
-	extBadge := a.app.AgentRuntime.PendingHooks.PendingCount()
 	marketTitle := m.SidebarNavMarketplace()
 	items := []sidebarShortcutItem{
 		{
@@ -54,8 +53,6 @@ func (a *view) buildShortcutCatalog(m locales.Messages) []sidebarShortcutItem {
 			Description:  m.SidebarNavMarketplaceDesc(),
 			Tooltip:      marketTitle,
 			Icon:         icons.Puzzle,
-			BadgeCount:   extBadge,
-			BadgeDanger:  true,
 			IsBuiltin:    true,
 			NavPlacement: state.RailNavPlacementAny,
 		},

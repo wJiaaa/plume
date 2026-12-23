@@ -1,4 +1,4 @@
-// runtime_extensions.go 统一初始化、生命周期接线与回收扩展总成（技能、命令、网页搜索、MCP、钩子、记忆、LSP）。
+// runtime_extensions.go 统一初始化、生命周期接线与回收扩展总成（技能、命令、网页搜索、MCP、记忆）。
 package turnhost
 
 import (
@@ -20,7 +20,6 @@ import (
 	stateext "plume/internal/app/state/extensions"
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
-	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
 	toolsext "plume/internal/core/agent/tools/ext"
 	coremarket "plume/internal/core/commands/market"
@@ -159,49 +158,16 @@ func InitExtensionsRuntime(s *state.App, h *Host, reg *agent.Registry) {
 	if cwd != "" && s.CurrentID != "" {
 		bundle.OnSessionWorkspaceChanged(s.CurrentID, cwd)
 	}
-	RefreshPendingHooksForWorkspace(s, cwd)
 	SyncMCPServersForApp(s, false)
 }
 
-// WrapExtensionsApprover 将 PermissionRequest 钩子与不可绕过安全护栏无侵入挂载到单轮宿主审批器外层，
-// 仅依赖并发安全 *state.Runtime 与主线程预拍的值快照（Scope/effPerm/effectiveReadOnly），零 *state.App 越界访问。
-func WrapExtensionsApprover(
-	rt *state.Runtime,
-	sessionID string,
-	scope state.WorkspaceScope,
-	effPerm agent.PermissionMode,
-	effectiveReadOnly bool,
-	base agent.Approver,
-) agent.Approver {
-	if rt == nil || rt.Ext == nil || rt.Ext.ExtBundle == nil {
-		return base
-	}
-	hb := rt.Ext.ExtBundle.HooksBridge()
-	if hb == nil {
-		return base
-	}
-	if strings.TrimSpace(scope.DataDir) == "" {
-		scope.DataDir = rt.Data.DataDir
-	}
-	tc := &agent.ToolContext{
-		SessionID:         sessionID,
-		Scope:             scope,
-		Permission:        agent.NormalizePermissionMode(effPerm),
-		EffectiveReadOnly: effectiveReadOnly,
-	}
-	return hb.WrapApprover(tc, nil, base)
-}
-
-// onSessionArchivedExtensions 在会话归档时受 s.RT.LifeCtx 管理异步触发 SessionEnd(archived) 钩子并释放会话级 MCP 与 LSP 附着状态，
-// 避免慢外部钩子或慢子进程关闭阻塞 UI 主线程。
-func onSessionArchivedExtensions(s *state.App, sessionID, cwd string) {
+// onSessionArchivedExtensions 在会话归档时受 s.RT.LifeCtx 管理异步释放会话级 MCP 附着状态，
+// 避免慢子进程关闭阻塞 UI 主线程。
+func onSessionArchivedExtensions(s *state.App, sessionID, _ string) {
 	if s == nil || s.RT.Ext.ExtBundle == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
 	b := s.RT.Ext.ExtBundle
-	if cwd == "" {
-		cwd = b.SessionCWD(sessionID)
-	}
 	parent := s.RT.LifeCtx
 	if parent == nil {
 		parent = context.Background()
@@ -209,30 +175,19 @@ func onSessionArchivedExtensions(s *state.App, sessionID, cwd string) {
 	if parent.Err() != nil {
 		return
 	}
-	hb := b.HooksBridge()
 	doneTurn := s.RT.TrackTurn()
 	go func() {
 		defer doneTurn()
-		if hb != nil && parent.Err() == nil {
-			ctx, cancel := context.WithTimeout(parent, 2*time.Second)
-			if _, err := hb.DispatchSessionEnd(ctx, sessionID, cwd, hooks.SessionEndArchived); err != nil {
-				log.Printf("plume: dispatch SessionEnd(archived) hook for %q failed: %v", sessionID, err)
-			}
-			cancel()
-		}
 		if parent.Err() != nil {
 			return
 		}
 		if b.MCP != nil {
 			b.MCP.CloseSession(sessionID)
 		}
-		if b.LSP != nil {
-			b.LSP.DetachSession(sessionID)
-		}
 	}()
 }
 
-// OnWorkspaceOrSessionChanged 在会话切换或工作区变更时同步 LSP/Memory/SkillTools、刷新待审核项目钩子并异步增量同步项目 MCP。
+// OnWorkspaceOrSessionChanged 在会话切换或工作区变更时同步 Memory/SkillTools 并异步增量同步项目 MCP。
 func OnWorkspaceOrSessionChanged(s *state.App, sessionID, cwd string) {
 	if s == nil || s.RT.Ext.ExtBundle == nil {
 		return
@@ -241,11 +196,10 @@ func OnWorkspaceOrSessionChanged(s *state.App, sessionID, cwd string) {
 		s.RT.Ext.ExtBundle.OnSessionWorkspaceChanged(sessionID, cwd)
 	}
 	InvalidateExtensionsHubCache(s)
-	RefreshPendingHooksForWorkspace(s, cwd)
 	SyncMCPServersAsync(s, cwd, false)
 }
 
-// CloseExtensionsRuntime 在应用退出时触发 ≤2s SessionEnd(quit) 钩子并释放全部扩展子系统协程与子进程。
+// CloseExtensionsRuntime 在应用退出时释放全部扩展子系统协程与子进程。
 func CloseExtensionsRuntime(s *state.App) {
 	if s == nil || s.RT.Ext.ExtBundle == nil {
 		return
@@ -255,22 +209,6 @@ func CloseExtensionsRuntime(s *state.App) {
 	if err := s.RT.Ext.ExtBundle.Close(ctx); err != nil {
 		log.Printf("plume: close phase 6 ext bundle: %v", err)
 	}
-}
-
-// RefreshPendingHooksForWorkspace 按当前工作目录/工作树扫描待审核项目钩子并同步到输入框横幅状态。
-func RefreshPendingHooksForWorkspace(s *state.App, cwd string) {
-	if s == nil || s.RT.Ext.ExtBundle == nil || s.RT.Ext.ExtBundle.HooksStore == nil {
-		return
-	}
-	dir := strings.TrimSpace(cwd)
-	if dir == "" {
-		s.AgentRuntime.PendingHooks.SyncWorkspace("", "", nil)
-	} else {
-		insp := s.RT.Ext.ExtBundle.HooksStore.InspectWorkspace(dir)
-		s.AgentRuntime.PendingHooks.SyncInspection(insp)
-	}
-	sidebarext.SyncPendingHooksState(&s.AgentRuntime.PendingHooks)
-	notifyDomains(s, kit.DomainComposer, kit.DomainOverlays)
 }
 
 func handleMCPElicitation(s *state.App, ctx context.Context, req mcp.ElicitContext) (mcp.ElicitAnswer, error) {

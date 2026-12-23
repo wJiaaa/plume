@@ -327,7 +327,7 @@ func (e *ExtensionHub) Close(ctx context.Context) {
 		e.Wakeups.Close()
 	}
 	if e.ExtBundle != nil {
-		// 即使 ShutdownPlugins 耗尽外层预算，也为 LSP/MCP/IdleSummarizer 收尾分配独立保底超时。
+		// 即使 ShutdownPlugins 耗尽外层预算，也为 MCP/IdleSummarizer 收尾分配独立保底超时。
 		bundleCtx := ctx
 		var bundleCancel context.CancelFunc
 		if bundleCtx == nil || bundleCtx.Err() != nil {

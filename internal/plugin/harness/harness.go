@@ -21,10 +21,7 @@ import (
 // DefaultHarnessID 是 Plume 一号内置默认代理插件的稳定标识符。
 const DefaultHarnessID = "plume.default-harness"
 
-const (
-	defaultMaxSteps          = guard.DefaultMaxSteps
-	stopFailureNotifyTimeout = 10 * time.Second
-)
+const defaultMaxSteps = guard.DefaultMaxSteps
 
 // DefaultHarness 封装内置默认 LLM 推理循环、8 段提示词冻结与上下文压缩/超长恢复能力。
 // 它是轻量级无状态调度壳，跨轮状态均收敛在注入的 *agent.Kernel 中。
@@ -68,8 +65,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 	req.TurnID = agent.EnsureTurnID(req.TurnID)
 	origCWD := strings.TrimSpace(req.Scope.CWD)
 	perm := agent.NormalizePermissionMode(req.Permission)
-	lc := k.TurnLifecycle()
-	// 所有停轮分支在返回时统一派发，确保首字前取消、护栏停轮与早期错误也只通知一次。
+	// 所有停轮分支在返回时统一补全持久化停机原因，确保首字前取消、护栏停轮与早期错误均落盘一致。
 	defer func() {
 		if ctx.Err() != nil && (result.Stop.Reason == session.StopReasonAborted || runErr != nil) {
 			reason := session.StopReasonAborted
@@ -80,20 +76,7 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		} else if result.Stop.Reason == "" && runErr != nil {
 			result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonError, runErr.Error())
 		}
-		switch result.Stop.Reason {
-		case session.StopReasonError, session.StopReasonAborted, session.StopReasonMaxTurns,
-			session.StopReasonStalled, session.StopReasonInterrupted:
-			if lc.OnStopFailure != nil {
-				// 通知类钩子有独立预算，避免继承已取消的对话上下文后被直接跳过。
-				notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopFailureNotifyTimeout)
-				defer cancel()
-				lc.OnStopFailure(notifyCtx, req.SessionID, req.TurnID, req.Scope.CWD, string(perm), string(result.Stop.Reason))
-			}
-		}
 	}()
-	if lc.OnSessionStart != nil {
-		lc.OnSessionStart(ctx, req.SessionID, req.Scope.CWD, string(perm), req.Continue)
-	}
 	promptAppendCtx, blockedReason, blocked := k.RunBeforePromptSubmit(ctx, &req, perm)
 	if blocked {
 		result.Stop = k.FinishTurnStop(ctx, req.SessionID, session.StopReasonError, blockedReason)
@@ -242,9 +225,6 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 		stepSpend := buildStepSpendContext(prepared, ctxRec, discardedOut)
 		h.observeModelStep(&turn, step, startedAt, req, prepared, reply, modelErr, ctx.Err())
 		if h.tryRecoverContextOverflow(ctx, model, req, cb, turn, step, history, &ctxRec, modelErr, &overflow) {
-			if lc.OnStepRetry != nil {
-				lc.OnStepRetry(req.SessionID)
-			}
 			retryingStep = true
 			step--
 			continue
@@ -331,12 +311,6 @@ func (h *DefaultHarness) RunTurn(ctx context.Context, model agent.Model, req age
 				latestRaw, _ := store.Messages(ctx, req.SessionID)
 				if nudge, need := wfTrack.OnNaturalFinish(tc.EffectiveReadOnly, !req.Prompt.IsSubsession, latestRaw); need {
 					nextSyntheticNote = nudge
-					continue
-				}
-			}
-			if step+1 < maxSteps && lc.OnStop != nil {
-				if cont, note := lc.OnStop(ctx, req.SessionID, req.TurnID, req.Scope.CWD, string(perm)); cont {
-					nextSyntheticNote = note
 					continue
 				}
 			}

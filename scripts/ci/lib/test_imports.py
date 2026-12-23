@@ -38,7 +38,7 @@ class TestTwoTierImportRules(unittest.TestCase):
             ("plume/internal/app/settings/providers", "plume/internal/app/settings/storage"),
             ("plume/internal/app/settings/providers", "plume/internal/app/settings/catalog"),
             ("plume/internal/app/settings/providers", "plume/internal/app/settings/dialog"),
-            ("plume/internal/app/settings/dialog/memory", "plume/internal/app/settings/dialog/hooks"),
+            ("plume/internal/app/settings/dialog/memory", "plume/internal/app/settings/dialog/plugins"),
             ("plume/internal/app/panel/git", "plume/internal/app/panel/frame/startpane"),
             ("plume/internal/app/panel/git", "plume/internal/app/panel/terminal"),
             ("plume/internal/app/chat/filelink", "plume/internal/app/chat/markdown"),

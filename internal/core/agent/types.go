@@ -136,17 +136,12 @@ type TurnResult struct {
 	Reply    llm.Message
 }
 
-// TurnLifecycle 由扩展层注入，承载每轮动态工具过滤、上下文绑定、记忆令牌列表与 9 事件生命周期钩子。
+// TurnLifecycle 由扩展层注入，承载每轮动态工具过滤、上下文绑定、记忆令牌列表与压缩联动。
 type TurnLifecycle struct {
-	FilterTools      func(defs []llm.ToolDefinition, metas []prompt.ToolMeta, sessionID, cwd string) ([]llm.ToolDefinition, []prompt.ToolMeta)
-	PrepareModelCtx  func(ctx context.Context, sessionID string) context.Context
-	MemoryFiles      func(sessionID, cwd string) []session.MemoryFileToken
-	OnSessionStart   func(ctx context.Context, sessionID, cwd, permMode string, resumed bool)
-	BeforeUserPrompt func(ctx context.Context, sessionID, turnID, cwd, permMode, text string) (blocked bool, reason string)
-	OnStop           func(ctx context.Context, sessionID, turnID, cwd, permMode string) (shouldContinue bool, note string)
-	OnStopFailure    func(ctx context.Context, sessionID, turnID, cwd, permMode, reason string)
-	OnCompacted      func(sessionID string)
-	OnStepRetry      func(sessionID string)
+	FilterTools     func(defs []llm.ToolDefinition, metas []prompt.ToolMeta, sessionID, cwd string) ([]llm.ToolDefinition, []prompt.ToolMeta)
+	PrepareModelCtx func(ctx context.Context, sessionID string) context.Context
+	MemoryFiles     func(sessionID, cwd string) []session.MemoryFileToken
+	OnCompacted     func(sessionID string)
 }
 
 // PermissionMode 控制工具执行与命令沙箱的审批档位。

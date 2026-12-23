@@ -120,38 +120,37 @@ func (c *wave4bDiagCapture) Record(o telemetry.Event) {
 
 func (c *wave4bDiagCapture) RecordHookTrace(string, string, string, telemetry.HookTrace) {}
 
-func TestSendTurnGeneratesTurnIDAndOrdersSessionStartBeforeUserPromptSubmit(t *testing.T) {
+func TestSendTurnGeneratesTurnIDAndOrdersPromptSubmitToolAndStepEnd(t *testing.T) {
 	ctx := context.Background()
 	store, summary := openStore(t)
 	reg := agent.NewRegistry()
-	var toolTurnID string
+	var order []string
+	var promptTurnID, toolTurnID, stopTurnID string
 	reg.RegisterTool(&wave4bStubTool{
 		name:     "ping",
 		readOnly: true,
 		execFn: func(_ context.Context, tc *agent.ToolContext, _ json.RawMessage) agent.ToolOutput {
+			order = append(order, "tool")
 			toolTurnID = tc.TurnID
 			return agent.ToolOutput{Content: "pong"}
 		},
 	})
-	ag := agent.NewKernel(store, reg)
-
-	var order []string
-	var promptTurnID, stopTurnID string
-	ag.SetTurnLifecycle(agent.TurnLifecycle{
-		OnSessionStart: func(_ context.Context, _, _, _ string, _ bool) {
-			order = append(order, "session_start")
+	reg.RegisterHook(agent.Hook{
+		Name: "order-probe",
+		BeforePromptSubmit: func(_ context.Context, in agent.PromptSubmitInput) (agent.PromptSubmitResult, error) {
+			order = append(order, "prompt_submit")
+			promptTurnID = in.TurnID
+			return agent.PromptSubmitResult{}, nil
 		},
-		BeforeUserPrompt: func(_ context.Context, _, turnID, _, _, _ string) (bool, string) {
-			order = append(order, "user_prompt")
-			promptTurnID = turnID
-			return false, ""
-		},
-		OnStop: func(_ context.Context, _, turnID, _, _ string) (bool, string) {
-			order = append(order, "stop")
-			stopTurnID = turnID
-			return false, ""
+		AfterStepEnd: func(_ context.Context, in agent.StepEndInput) (agent.StepEndResult, error) {
+			if in.NaturalFinish {
+				order = append(order, "step_end")
+				stopTurnID = in.TurnID
+			}
+			return agent.StepEndResult{}, nil
 		},
 	})
+	ag := agent.NewKernel(store, reg)
 
 	mdl := &wave4bScriptedModel{
 		replies: []llm.Message{
@@ -174,53 +173,29 @@ func TestSendTurnGeneratesTurnIDAndOrdersSessionStartBeforeUserPromptSubmit(t *t
 	}, agent.TurnCallbacks{}); err != nil {
 		t.Fatalf("SendTurn: %v", err)
 	}
-	if len(order) != 3 || order[0] != "session_start" || order[1] != "user_prompt" || order[2] != "stop" {
+	if len(order) != 3 || order[0] != "prompt_submit" || order[1] != "tool" || order[2] != "step_end" {
 		t.Fatalf("unexpected lifecycle order: %v", order)
 	}
 	if strings.TrimSpace(promptTurnID) == "" {
-		t.Fatalf("BeforeUserPrompt must receive generated non-empty TurnID")
+		t.Fatalf("BeforePromptSubmit must receive generated non-empty TurnID")
 	}
 	if promptTurnID != toolTurnID || promptTurnID != stopTurnID {
 		t.Fatalf("TurnID mismatch across lifecycle: prompt=%q tool=%q stop=%q", promptTurnID, toolTurnID, stopTurnID)
 	}
 }
 
-func TestSendTurnContextOverflowRetryInvokesOnStepRetry(t *testing.T) {
+func TestSendTurnContextOverflowRetryPreservesPromptAppendContext(t *testing.T) {
 	ctx := context.Background()
 	store, summary := openStore(t)
 	reg := agent.NewRegistry()
 
-	var pending []string
-	var lastDrained []string
 	reg.RegisterHook(agent.Hook{
-		Name: "one-shot-inject",
-		BeforeModel: func(_ context.Context, history []llm.Message) []llm.Message {
-			if len(pending) == 0 {
-				lastDrained = nil
-				return history
-			}
-			lastDrained = append([]string(nil), pending...)
-			pending = nil
-			out := append([]llm.Message(nil), history...)
-			for _, note := range lastDrained {
-				out = append(out, syntheticMidTurnMessage(note))
-			}
-			return out
+		Name: "prompt-append",
+		BeforePromptSubmit: func(_ context.Context, _ agent.PromptSubmitInput) (agent.PromptSubmitResult, error) {
+			return agent.PromptSubmitResult{AppendContext: "KEEP_ME_ON_RETRY"}, nil
 		},
 	})
 	ag := agent.NewKernel(store, reg)
-	var retryCalled atomic.Int32
-	ag.SetTurnLifecycle(agent.TurnLifecycle{
-		BeforeUserPrompt: func(_ context.Context, _, _, _, _, _ string) (bool, string) {
-			pending = append(pending, "KEEP_ME_ON_RETRY")
-			return false, ""
-		},
-		OnStepRetry: func(_ string) {
-			retryCalled.Add(1)
-			pending = append(lastDrained, pending...)
-			lastDrained = nil
-		},
-	})
 
 	_ = store.Append(ctx, summary.ID, llm.Message{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "old"}}})
 	_ = store.Append(ctx, summary.ID, llm.Message{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "tool_use", ID: "t-big", Name: "read", Input: json.RawMessage(`{}`)}}})
@@ -244,9 +219,6 @@ func TestSendTurnContextOverflowRetryInvokesOnStepRetry(t *testing.T) {
 	}, agent.TurnCallbacks{}); err != nil {
 		t.Fatalf("SendTurn: %v", err)
 	}
-	if retryCalled.Load() != 1 {
-		t.Fatalf("expected OnStepRetry called once, got %d", retryCalled.Load())
-	}
 	if len(mdl.histories) != 2 {
 		t.Fatalf("expected 2 model calls (initial + overflow retry), got %d", len(mdl.histories))
 	}
@@ -258,7 +230,7 @@ func TestSendTurnContextOverflowRetryInvokesOnStepRetry(t *testing.T) {
 		}
 	}
 	if !found {
-		t.Fatalf("expected retry model call to preserve pending hook injection")
+		t.Fatalf("expected retry model call to preserve prompt appendContext")
 	}
 }
 

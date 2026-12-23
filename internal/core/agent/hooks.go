@@ -255,18 +255,11 @@ func (k *Kernel) IsTopLevelSession(ctx context.Context, req TurnRequest) bool {
 	return true
 }
 
-// RunBeforePromptSubmit 按洋葱正序执行 UserPromptSubmit 生命周期与所有 prompt.submit 插件钩子，返回附加指令或阻断原因。
-// 在 req.Continue 续跑场景下跳过旧版 BeforeUserPrompt 及未显式开启续跑支持的插件，避免改变既有插件契约。
+// RunBeforePromptSubmit 按洋葱正序执行所有 prompt.submit 插件钩子，返回附加指令或阻断原因。
+// 在 req.Continue 续跑场景下跳过未显式开启续跑支持的插件，避免改变既有插件契约。
 func (k *Kernel) RunBeforePromptSubmit(ctx context.Context, req *TurnRequest, perm PermissionMode) (appendCtx, blockReason string, blocked bool) {
 	if k == nil || req == nil {
 		return "", "", false
-	}
-	if !req.Continue {
-		if lc := k.TurnLifecycle(); lc.BeforeUserPrompt != nil {
-			if blk, reason := lc.BeforeUserPrompt(ctx, req.SessionID, req.TurnID, req.Scope.CWD, string(perm), req.Text); blk {
-				return "", cmp.Or(strings.TrimSpace(reason), "已由 UserPromptSubmit 钩子拦截本次发送"), true
-			}
-		}
 	}
 	var appends []string
 	for _, h := range k.EnabledHooks() {

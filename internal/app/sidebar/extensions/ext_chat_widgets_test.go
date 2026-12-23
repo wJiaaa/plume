@@ -1,12 +1,8 @@
-// ext_chat_widgets_test.go 无头测试对话区 4 个扩展原生交互组件：
-// MCP Elicitation 三出口表单校验与 FocusBind 真失焦、待审核项目钩子横幅与按工作树独立批准、
-// 500 条钩子运行记录弹窗筛选与展开明细、以及上下文记忆文件只读预览弹窗。
+// ext_chat_widgets_test.go 无头测试对话区扩展原生交互组件：
+// MCP Elicitation 三出口表单校验与 FocusBind 真失焦、以及上下文记忆文件只读预览弹窗。
 package extensions
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -14,7 +10,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/content"
 	"plume/internal/core/commands/memory"
@@ -121,172 +116,8 @@ func TestElicitationCardValidationFocusBindAndThreeExits(t *testing.T) {
 	assertCleanExtSignals(t, tester)
 }
 
-func TestPendingHooksBannerAndWorktreeIsolatedApproval(t *testing.T) {
+func TestMemoryReadOnlyModal(t *testing.T) {
 	p := testPalette()
-	tmp := t.TempDir()
-	dataDir := filepath.Join(tmp, "data")
-	wtA := filepath.Join(tmp, "wt-a")
-	wtB := filepath.Join(tmp, "wt-b")
-
-	// 在两个独立工作树分别写入相同的项目钩子配置。
-	hookJSON := `{
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "bash",
-        "hooks": [
-          {"type": "command", "command": "echo check-a", "timeoutSeconds": 30},
-          {"type": "command", "command": "echo check-b", "timeoutSeconds": 30}
-        ]
-      }
-    ]
-  }
-}`
-	for _, dir := range []string{wtA, wtB} {
-		cfgDir := filepath.Join(dir, ".plume")
-		if err := os.MkdirAll(cfgDir, 0o755); err != nil {
-			t.Fatalf("创建 .plume 目录失败：%v", err)
-		}
-		if err := os.WriteFile(filepath.Join(cfgDir, "config.json"), []byte(hookJSON), 0o600); err != nil {
-			t.Fatalf("写入项目钩子配置失败：%v", err)
-		}
-	}
-
-	store := hooks.NewStore(dataDir)
-	inspA := store.InspectWorkspace(wtA)
-	if len(inspA.Pending) != 2 {
-		t.Fatalf("工作树 A 应有 2 条待审核钩子，got=%d err=%q", len(inspA.Pending), inspA.LoadError)
-	}
-
-	st := &stateext.PendingHooksState{}
-	st.SyncInspection(inspA)
-
-	host := PendingHooksHost{
-		OnApprove: func(workspaceDir, fp string) error {
-			return store.Approve(workspaceDir, fp)
-		},
-		OnReject: func(workspaceDir, fp string) error {
-			return store.Reject(workspaceDir, fp)
-		},
-	}
-
-	tester := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.Shell))
-		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16), s.Gap(12)).Children(func() {
-			BuildPendingHooksBanner(st, host)
-		})
-		BuildPendingHooksDialog(st, host)
-	}, 840, 760)
-
-	// 1. 输入框上方横幅准确显示「该项目有 2 条待审核钩子」，点击「逐条审查」弹出审查框。
-	tester.Frame()
-	if _, ok := tester.Find("该项目有 2 条待审核钩子"); !ok {
-		t.Fatalf("待审核钩子横幅标题缺失，texts=%v", tester.Texts())
-	}
-	if err := tester.Click("逐条审查"); err != nil {
-		t.Fatalf("点击逐条审查按钮失败：%v", err)
-	}
-	tester.Frame()
-	if !st.DialogOpen {
-		t.Fatal("点击逐条审查应打开弹窗")
-	}
-
-	// 2. 批准第一条钩子，拒绝第二条钩子（仅作用于工作树 A）。
-	fp0 := inspA.Pending[0].Fingerprint
-	fp1 := inspA.Pending[1].Fingerprint
-	if err := tester.Click("批准信任"); err != nil {
-		t.Fatalf("点击批准信任失败：%v", err)
-	}
-	tester.Frame()
-	if st.PendingCount() != 1 {
-		t.Fatalf("批准第一条后剩余待审核数应为 1，got=%d", st.PendingCount())
-	}
-	if err := tester.Click("拒绝"); err != nil {
-		t.Fatalf("点击拒绝失败：%v", err)
-	}
-	tester.Frame()
-	if st.PendingCount() != 0 || st.DialogOpen {
-		t.Fatalf("全部审核完毕后待审核数应清零且弹窗关闭：cnt=%d open=%v", st.PendingCount(), st.DialogOpen)
-	}
-
-	// 3. 验证持久化信任状态：工作树 A 中 fp0=Approved, fp1=Rejected；工作树 B 仍全部保持 Pending（独立隔离）。
-	stA0, _ := store.TrustStatusOf(wtA, fp0)
-	stA1, _ := store.TrustStatusOf(wtA, fp1)
-	stB0, _ := store.TrustStatusOf(wtB, fp0)
-	stB1, _ := store.TrustStatusOf(wtB, fp1)
-	if stA0 != hooks.TrustApproved || stA1 != hooks.TrustRejected {
-		t.Fatalf("工作树 A 审核结果未正确持久化：fp0=%q fp1=%q", stA0, stA1)
-	}
-	if stB0 != hooks.TrustPending || stB1 != hooks.TrustPending {
-		t.Fatalf("工作树 B 必须独立保持待审核态，绝不共享工作树 A 信任：fp0=%q fp1=%q", stB0, stB1)
-	}
-	assertCleanExtSignals(t, tester)
-}
-
-func TestHookRuns500ModalAndMemoryReadOnlyModal(t *testing.T) {
-	p := testPalette()
-
-	// 构造 520 条运行记录，验证仅展示最新 500 条并支持按状态筛选与展开详情。
-	records := make([]hooks.RunRecord, 520)
-	baseTS := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC).UnixMilli()
-	for i := range records {
-		status := hooks.RunStatusOK
-		summary := "通过检查"
-		if i == 519 {
-			status = hooks.RunStatusBlocked
-			summary = "禁止向生产库写入"
-		}
-		records[i] = hooks.RunRecord{
-			ID:         fmt.Sprintf("hk-%03d", i),
-			Timestamp:  baseTS + int64(i*1000),
-			SessionID:  "s1",
-			Event:      hooks.EventPreToolUse,
-			Scope:      hooks.ScopeProject,
-			Command:    fmt.Sprintf("guard-cmd --token=[REDACTED] #%03d", i),
-			Status:     status,
-			ExitCode:   2,
-			DurationMs: 145,
-			Summary:    summary,
-		}
-	}
-
-	runsState := &stateext.HookRunsModalState{}
-	runsState.Show("s1")
-	var copied string
-
-	tester := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHookRunsModal(runsState, HookRunsHost{
-			Records:    func() []hooks.RunRecord { return records },
-			OnCopyText: func(text string) { copied = text },
-		})
-	}, 900, 760)
-
-	tester.Frame()
-	if _, ok := tester.Find("500 / 500"); !ok {
-		t.Fatalf("超过 500 条记录应裁剪为 500 / 500，texts=%v", tester.Texts())
-	}
-	if err := tester.Click("已阻断"); err != nil {
-		t.Fatalf("点击已阻断状态筛选失败：%v", err)
-	}
-	tester.Frame()
-	if _, ok := tester.Find("1 / 500"); !ok {
-		t.Fatalf("筛选已阻断后应显示 1 / 500，texts=%v", tester.Texts())
-	}
-	if err := tester.Click("hk-519"); err != nil {
-		t.Fatalf("展开运行记录明细失败：%v", err)
-	}
-	tester.Frame()
-	if _, ok := tester.Find("结果摘要：禁止向生产库写入"); !ok {
-		t.Fatalf("展开运行记录后应展示脱敏结果摘要，texts=%v", tester.Texts())
-	}
-	if err := tester.Click("复制"); err != nil {
-		t.Fatalf("点击复制脱敏命令失败：%v", err)
-	}
-	if copied != "guard-cmd --token=[REDACTED] #519" {
-		t.Fatalf("复制内容应为脱敏命令，got=%q", copied)
-	}
-	assertCleanExtSignals(t, tester)
 
 	// 验证上下文记忆文件只读预览弹窗：展示路径、最后进入提示词时间、正文及外部打开回调。
 	memState := &stateext.MemoryPreviewState{}

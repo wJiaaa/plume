@@ -1,12 +1,10 @@
 // extensions_state_test.go 单元测试扩展共享状态包：活动栏切换、三类独立搜索互不串扰、
-// 内置技能常驻隐藏、MCP 机密变量保护、Elicitation 校验、工作树独立待审核钩子与 500 条运行记录裁剪。
+// 内置技能常驻隐藏、MCP 机密变量保护、Elicitation 校验与记忆预览状态初始化。
 package extensions
 
 import (
-	"fmt"
 	"testing"
 
-	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/content"
 	"plume/internal/core/agent/runtime/mcp/store"
@@ -210,62 +208,8 @@ func TestElicitationValidationAndThreeExits(t *testing.T) {
 	}
 }
 
-func TestPendingHooksWorktreeIsolationAnd500RunsCap(t *testing.T) {
-	var ph PendingHooksState
-	hookA := hooks.ResolvedHook{Event: hooks.EventPreToolUse, Fingerprint: "fp-a", Trust: hooks.TrustPending}
-	hookB := hooks.ResolvedHook{Event: hooks.EventStop, Fingerprint: "fp-b", Trust: hooks.TrustPending}
-
-	ph.SyncWorkspace("/repo/main", "/repo/main/.plume/config.json", []hooks.ResolvedHook{hookA, hookB})
-	ph.OpenDialog()
-	if !ph.DialogOpen || len(ph.SelectedFingerprints()) != 2 {
-		t.Fatalf("打开弹窗默认应全选 2 条待审核钩子，got=%v", ph.SelectedFingerprints())
-	}
-
-	// 切换到独立 worktree：必须重置弹窗与勾选态，绝不串联主仓勾选
-	ph.SyncWorkspace("/repo/wt-feature", "/repo/wt-feature/.plume/config.json", []hooks.ResolvedHook{hookA})
-	if ph.DialogOpen || len(ph.SelectedFingerprints()) != 0 {
-		t.Fatalf("切换工作树必须独立重置弹窗与勾选态：open=%v sel=%v", ph.DialogOpen, ph.SelectedFingerprints())
-	}
-
-	// 500 条运行记录按会话精确过滤、裁剪与倒序筛选
-	var runs HookRunsModalState
-	runs.Show("s1")
-	all := make([]hooks.RunRecord, 0, 560)
-	for i := range 550 {
-		st := hooks.RunStatusOK
-		if i == 549 {
-			st = hooks.RunStatusBlocked
-		}
-		all = append(all, hooks.RunRecord{
-			ID:        fmt.Sprintf("hk-%03d", i),
-			SessionID: "s1",
-			Event:     hooks.EventPreToolUse,
-			Command:   fmt.Sprintf("cmd-%03d", i),
-			Status:    st,
-		})
-	}
-	// 混入其他会话与空会话记录，绝不可串显到 s1 列表或计数。
-	all = append(all,
-		hooks.RunRecord{ID: "hk-other", SessionID: "s2", Event: hooks.EventPreToolUse, Command: "other-cmd", Status: hooks.RunStatusBlocked},
-		hooks.RunRecord{ID: "hk-empty", SessionID: "", Event: hooks.EventPreToolUse, Command: "empty-cmd", Status: hooks.RunStatusBlocked},
-	)
-	if gotScoped := runs.ScopedCount(all); gotScoped != MaxHookRunRecords {
-		t.Fatalf("按会话过滤并裁剪后的总数应为 500，got=%d", gotScoped)
-	}
-	filtered := runs.FilteredRecords(all)
-	if len(filtered) != MaxHookRunRecords {
-		t.Fatalf("运行记录最多保留 500 条，got=%d", len(filtered))
-	}
-	if filtered[0].ID != "hk-549" || filtered[len(filtered)-1].ID != "hk-050" {
-		t.Fatalf("应保留 s1 最新 500 条并倒序展示，first=%q last=%q", filtered[0].ID, filtered[len(filtered)-1].ID)
-	}
-	runs.FilterStatus = hooks.RunStatusBlocked
-	blocked := runs.FilteredRecords(all)
-	if len(blocked) != 1 || blocked[0].ID != "hk-549" {
-		t.Fatalf("按状态筛选应仅命中 s1 记录，got=%+v", blocked)
-	}
-
-	// 记忆文件时间戳兼容秒与毫秒
+func TestMemoryPreviewMillisecondTimestamp(t *testing.T) {
+	// 记忆文件时间戳兼容秒与毫秒。
 	var mem MemoryPreviewState
 	mem.Show(memory.MemoryFileRef{Kind: "learned", Path: "/tmp/learned.md", LastPromptedAt: 1700000000000}, "", "hello")
 	if mem.LastPromptedTime().Unix() != 1700000000 {
@@ -360,18 +304,6 @@ func TestScrollStateAndElementHandlesSafeInit(t *testing.T) {
 	elicit.Close()
 	if elicit.Scroll == nil || elicit.Scroll.Y() != 0 {
 		t.Fatal("ElicitationState.Close 应安全复位 Scroll")
-	}
-
-	var ph PendingHooksState
-	ph.SyncWorkspace("/repo/a", "/repo/a/.plume/config.json", nil)
-	if ph.Scroll == nil || ph.ScrollState() != ph.Scroll || ph.Scroll.Y() != 0 {
-		t.Fatal("PendingHooksState.SyncWorkspace 与 ScrollState 应安全初始化")
-	}
-
-	var runs HookRunsModalState
-	runs.Show("s1")
-	if runs.Scroll == nil || runs.ScrollState() != runs.Scroll || runs.Scroll.Y() != 0 {
-		t.Fatal("HookRunsModalState.Show 与 ScrollState 应安全初始化")
 	}
 
 	var hub HubState

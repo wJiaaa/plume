@@ -552,3 +552,47 @@ func buildConnectorOAuthControls(st *stateext.HubState, sig *extmarket.HubSignal
 		})
 	})
 }
+
+func buildConnectorDiagnostics(lc extmarket.LiveColors, sig *extmarket.HubSignals, serverID string, readItem func() (stateext.ConnectorItem, bool), ic Icons) {
+	type diagKey struct{ missing, errMsg, stderr string }
+	ui.DynamicOn(func() diagKey {
+		_ = sig.Rev.Get()
+		it, ok := readItem()
+		if !ok {
+			return diagKey{}
+		}
+		tail := ""
+		if it.Status.State == mcp.StateFailed {
+			tail = stateext.FormatRedactedStderrTail(it.Status.Stderr, stateext.DefaultStderrTailLines)
+		}
+		return diagKey{missing: strings.Join(it.Status.Missing, "、"), errMsg: strings.TrimSpace(it.Status.Error), stderr: tail}
+	}, func(dk diagKey) {
+		if dk.missing != "" {
+			feedback.Banner(feedback.BannerSpec{
+				Key:    "ext-conn-missing-" + serverID,
+				Tone:   feedback.BannerWarning,
+				Icon:   ic.Warning,
+				Detail: func() string { return "缺少必需变量：" + dk.missing },
+			})
+		}
+		if dk.errMsg != "" {
+			feedback.Banner(feedback.BannerSpec{
+				Key:    "ext-conn-err-" + serverID,
+				Tone:   feedback.BannerDanger,
+				Icon:   ic.Alert,
+				Detail: func() string { return dk.errMsg },
+			})
+		}
+		if dk.stderr != "" {
+			ui.Column().Key("ext-conn-stderr-"+serverID).Style(
+				s.Width(s.Fill), s.Padding(theme.Space8, theme.Space10), s.Gap(theme.Space4), s.BorderWidth(1),
+				theme.StyleOf(lc.R, func(cur theme.Palette) s.Attr {
+					return s.Of(s.Radius(cur.RSM), s.Background(cur.Input), s.BorderColor(cur.LineSoft))
+				}),
+			).Children(func() {
+				ui.Text("最近 stderr 输出（已脱敏）").Style(s.FontSize(theme.FontMicro), s.FontWeight(s.Weight(theme.WeightMedium)), s.TextColor(lc.InkFaint))
+				ui.Text(dk.stderr).Style(s.Font("monospace"), s.FontSize(theme.FontLabel), s.LineHeight(1.4), s.TextColor(lc.InkMuted))
+			})
+		}
+	})
+}

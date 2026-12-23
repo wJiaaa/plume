@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# build_desktop.sh 统一组装本地桌面包的 CLI、rg 与 JS/TS 服务，再执行 macOS 最终瘦身签名。
+# build_desktop.sh 统一组装本地桌面包的 CLI 与 rg，再执行 macOS 最终瘦身签名。
 set -euo pipefail
 export GOWORK=off
 if [ -z "${CI:-}" ]; then

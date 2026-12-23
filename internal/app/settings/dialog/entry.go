@@ -10,7 +10,6 @@ import (
 	"plume/internal/app/settings/appearance"
 	commandsview "plume/internal/app/settings/commands"
 	"plume/internal/app/settings/dialog/defaultmodels"
-	hooksset "plume/internal/app/settings/dialog/hooks"
 	memset "plume/internal/app/settings/dialog/memory"
 	motionview "plume/internal/app/settings/dialog/motion"
 	persview "plume/internal/app/settings/dialog/personalization"
@@ -64,7 +63,6 @@ type Host struct {
 	OpenOnboarding                func()
 	OpenSession                   func(sessionID string)
 	OpenSessionDeleteConfirm      func(s session.Summary)
-	RefreshPendingHooks           func(cwd string)
 	RequestPermissionModeChange   func(mode agent.PermissionMode)
 	SetSessionArchived            func(id string, archived bool)
 	SetSideChatDefaultModel       func(modelID string) error
@@ -78,9 +76,7 @@ type Host struct {
 	defaultModels   *defaultmodels.State
 	personalization *persview.State
 	commands        *commandsview.State
-	hooks           *hooksset.State
 	webSearch       *searchset.WebSearchState
-	lsp             *searchset.LSPState
 	memory          *memset.State
 	pluginsView     *pluginsview.State
 	streaming       *streamview.State
@@ -126,16 +122,6 @@ func (h *Host) commandsState() *commandsview.State {
 	return h.commands
 }
 
-func (h *Host) hooksState() *hooksset.State {
-	if h == nil {
-		return hooksset.NewState()
-	}
-	if h.hooks == nil {
-		h.hooks = hooksset.NewState()
-	}
-	return h.hooks
-}
-
 func (h *Host) webSearchState() *searchset.WebSearchState {
 	if h == nil {
 		return searchset.NewWebSearchState()
@@ -144,16 +130,6 @@ func (h *Host) webSearchState() *searchset.WebSearchState {
 		h.webSearch = searchset.NewWebSearchState()
 	}
 	return h.webSearch
-}
-
-func (h *Host) lspState() *searchset.LSPState {
-	if h == nil {
-		return searchset.NewLSPState()
-	}
-	if h.lsp == nil {
-		h.lsp = searchset.NewLSPState()
-	}
-	return h.lsp
 }
 
 func (h *Host) memoryState() *memset.State {

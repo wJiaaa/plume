@@ -15,29 +15,7 @@ import (
 func TestExtensionDialogsTwoStageEscape(t *testing.T) {
 	p := testPalette()
 
-	// 1. 钩子运行记录弹窗：搜索框聚焦 → 第 1 次 Esc 退焦到 dialog（不关窗）→ 第 2 次 Esc 正常关闭。
-	runs := &stateext.HookRunsModalState{}
-	runs.Show("s1")
-	runs.FocusField = "search"
-	runsTester := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHookRunsModal(runs, HookRunsHost{})
-	}, 960, 760)
-	runsTester.Frame()
-
-	runsTester.Key(0, ui.KeyEscape)
-	runsTester.Frame()
-	if !runs.Open || runs.FocusField != "dialog" {
-		t.Fatalf("HookRuns 第 1 次 Esc 应先退焦不关窗：open=%v focus=%q", runs.Open, runs.FocusField)
-	}
-	runsTester.Key(0, ui.KeyEscape)
-	runsTester.Frame()
-	if runs.Open {
-		t.Fatal("HookRuns 第 2 次 Esc 应正常关闭弹窗（不能被 OnShortcut 吞掉）")
-	}
-	assertCleanExtSignals(t, runsTester)
-
-	// 2. 技能编辑弹窗：文本域聚焦 → 第 1 次 Esc 退焦到 dialog → 第 2 次 Esc 关闭。
+	// 1. 技能编辑弹窗：文本域聚焦 → 第 1 次 Esc 退焦到 dialog → 第 2 次 Esc 关闭。
 	hub := &stateext.HubState{ActiveTab: stateext.TabSkills}
 	hub.EnsureInit()
 	hub.SkillEditor = stateext.SkillEditorState{

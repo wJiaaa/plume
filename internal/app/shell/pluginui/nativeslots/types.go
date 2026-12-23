@@ -220,6 +220,14 @@ func (c *Controller) HasPopoverOpen() bool {
 	return c != nil && c.popoverOpenKey != ""
 }
 
+// ActiveModalTarget 返回当前打开原生模态窗的插件、槽位与归属会话 ID（无打开模态窗时 ok 为 false）。
+func (c *Controller) ActiveModalTarget() (pluginID, slotID, sessionID string, ok bool) {
+	if c == nil || c.activeModal == nil {
+		return "", "", "", false
+	}
+	return c.activeModal.PluginID, c.activeModal.SlotID, c.activeModal.SessionID, true
+}
+
 // IsSurfaceAlive 核验指定表面是否仍处于本编排器活跃打开态且插件代际存活（供异步选图回流防错代校验）。
 func (c *Controller) IsSurfaceAlive(owner, generation, surfaceID string) bool {
 	if c == nil || owner == "" || surfaceID == "" {

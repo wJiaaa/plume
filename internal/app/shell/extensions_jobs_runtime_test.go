@@ -33,8 +33,8 @@ import (
 // TestExtensionsRuntimeEndToEndWiring 真渲染验证扩展子系统全部核心界面与运行时接线：
 // 1. ExtBundle 随 newApp 正确初始化，全部扩展工具与 skill://、mcp:// 资源路由就绪；
 // 2. 活动栏切至「扩展」中心页，三类分类页签（技能/连接器/预留插件）与三类独立搜索词互不串扰，预留 plugins 段无损呈现；
-// 3. 设置页 4 个扩展子页（钩子、网页搜索、语言服务、记忆）全部真渲染无异常；
-// 4. 工作区待审核项目钩子横幅与逐条审查弹窗、Elicitation 三出口表单卡、钩子运行记录与记忆只读弹窗真渲染闭环；
+// 3. 设置页扩展子页（网页搜索、记忆）全部真渲染无异常；
+// 4. Elicitation 三出口表单卡与记忆只读弹窗真渲染闭环；
 // 5. CloseExtensionsRuntime 优雅关闭零报错。
 func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 	h := newHarness(t)
@@ -44,13 +44,13 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 	h.settle()
 
 	bundle := h.app.RT.Ext.ExtBundle
-	if bundle == nil || bundle.Skills == nil || bundle.MCP == nil || bundle.Hooks == nil || bundle.Memory == nil || bundle.LSP == nil {
+	if bundle == nil || bundle.Skills == nil || bundle.MCP == nil || bundle.Memory == nil {
 		t.Fatalf("扩展总成 ExtBundle 未随 newApp 完整初始化")
 	}
 
-	// 1. 验证 7 类核心扩展工具均已注册，且 skill:// 与 mcp:// 已挂载至 Agent.ResourceRouter。
+	// 1. 验证 6 类核心扩展工具均已注册，且 skill:// 与 mcp:// 已挂载至 Agent.ResourceRouter。
 	reg := h.app.RT.Agent.Registry()
-	for _, name := range []string{"skill", "web_search", "web_fetch", "mcp_search", "mcp_call", "learn", "lsp"} {
+	for _, name := range []string{"skill", "web_search", "web_fetch", "mcp_search", "mcp_call", "learn"} {
 		if _, ok := reg.Lookup(name); !ok {
 			t.Fatalf("扩展工具 %q 未注册到 agent.Registry", name)
 		}
@@ -97,10 +97,6 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 	turnhost.OnWorkspaceOrSessionChanged(&h.app.App, sid, cwd)
 	h.settle()
 
-	if h.app.AgentRuntime.PendingHooks.PendingCount() == 0 {
-		t.Fatalf("写入项目 .plume/config.json 后应出现待审核钩子横幅")
-	}
-
 	// 3. 切换活动栏至「扩展」中心页，验证三类独立搜索互不串扰与真渲染。
 	h.app.AgentRuntime.SidebarNav.OpenExtensions(&h.app.AgentRuntime.ExtensionsHub, stateext.TabSkills)
 	h.app.AgentRuntime.ExtensionsHub.SetQuery(stateext.TabSkills, "demo")
@@ -120,14 +116,8 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 		t.Fatalf("扩展中心三类搜索词必须独立保存互不串扰")
 	}
 
-	// 4. 切回「对话」页，验证待审核项目钩子审查弹窗、Elicitation 三出口表单卡、钩子运行记录与记忆文件预览弹窗真渲染。
+	// 4. 切回「对话」页，验证 Elicitation 三出口表单卡与记忆文件预览弹窗真渲染。
 	h.app.AgentRuntime.SidebarNav.SwitchTo(stateext.PageChats)
-	h.app.AgentRuntime.PendingHooks.OpenDialog()
-	h.settle()
-	if !turnhost.HasExtensionsModalOpen(&h.app.App) {
-		t.Fatalf("打开待审核钩子弹窗后 HasExtensionsModalOpen 应返回 true")
-	}
-	h.app.AgentRuntime.PendingHooks.CloseDialog()
 
 	var resolved mcp.ElicitAnswer
 	h.app.AgentRuntime.Elicitation.Open(mcp.ElicitContext{
@@ -155,33 +145,29 @@ func TestExtensionsRuntimeEndToEndWiring(t *testing.T) {
 	}
 	h.app.AgentRuntime.Elicitation.Close()
 
-	// 钩子运行记录与记忆只读预览弹窗真渲染。
-	turnhost.OpenHookRunsModal(&h.app.App, sid)
-	h.settle()
-	h.app.AgentRuntime.HookRunsModal.Close()
-
+	// 记忆只读预览弹窗真渲染与 HasExtensionsModalOpen 校验。
 	memPath := filepath.Join(h.app.DataDir, "memory-preview-probe.md")
 	if err := os.WriteFile(memPath, []byte("# 偏好\n使用中文交流\n"), 0o600); err != nil {
 		t.Fatalf("写入记忆预览测试文件失败: %v", err)
 	}
 	turnhost.OpenMemoryFilePreview(&h.app.App, memPath, "用户记忆")
 	h.settle()
-	if !h.app.AgentRuntime.MemoryPreview.Open {
-		t.Fatalf("OpenMemoryFilePreview 应打开只读预览弹窗")
+	if !h.app.AgentRuntime.MemoryPreview.Open || !turnhost.HasExtensionsModalOpen(&h.app.App) {
+		t.Fatalf("OpenMemoryFilePreview 应打开只读预览弹窗并令 HasExtensionsModalOpen 返回 true")
 	}
 	h.app.AgentRuntime.MemoryPreview.Close()
 	h.settle()
 
-	// 5. 依次打开设置页全部 4 个扩展子页并真渲染。
+	// 5. 依次打开设置页全部 2 个内置扩展子页并真渲染。
 	h.app.Settings.SettingsOpen = true
-	for _, sec := range []state.SettingsSectionID{state.SecHooks, state.SecWebSearch, state.SecLSP, state.SecMemory} {
+	for _, sec := range []state.SettingsSectionID{state.SecWebSearch, state.SecMemory} {
 		h.app.Settings.SettingsSection = sec
 		h.settle()
 	}
 	h.app.Settings.SettingsOpen = false
 	h.settle()
 
-	// 6. 优雅释放扩展全部子系统（触发 SessionEnd(quit) 与协程回收）。
+	// 6. 优雅释放扩展全部子系统。
 	turnhost.CloseExtensionsRuntime(&h.app.App)
 }
 

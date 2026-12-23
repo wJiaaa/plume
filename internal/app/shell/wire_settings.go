@@ -103,7 +103,6 @@ func (a *app) wireSettingsHosts() {
 		},
 		OpenSession:                 a.sessions.OpenSession,
 		OpenSessionDeleteConfirm:    func(sum session.Summary) { sidebarsess.OpenSessionDeleteConfirm(s, &a.sidebar.sessions, sum) },
-		RefreshPendingHooks:         bind1(s, turnhost.RefreshPendingHooksForWorkspace),
 		RequestPermissionModeChange: func(mode agent.PermissionMode) { chattools.RequestPermissionModeChange(s, &a.chat.tools, mode) },
 		SetSessionArchived:          func(id string, archived bool) { sidebarsess.SetSessionArchived(s, &a.sidebar.sessions, id, archived) },
 		SetSideChatDefaultModel:     a.collab.SetSideChatDefaultModel,

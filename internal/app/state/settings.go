@@ -75,9 +75,7 @@ const (
 	SecAgents          SettingsSectionID = "agents"          // 智能体与子智能体配置
 	SecCommands        SettingsSectionID = "commands"        // 自定义斜杠命令
 	SecPlugins         SettingsSectionID = "plugins"         // 内置与外部插件管理
-	SecHooks           SettingsSectionID = "hooks"           // Claude 兼容钩子
 	SecWebSearch       SettingsSectionID = "web-search"      // 网页搜索源与密钥
-	SecLSP             SettingsSectionID = "lsp"             // 语言服务（LSP）概览
 	SecMemory          SettingsSectionID = "memory"          // 长期记忆（用户与项目）
 	SecScripts         SettingsSectionID = "scripts"         // 项目脚本
 	SecWorktree        SettingsSectionID = "worktree"        // Git 工作树
@@ -382,9 +380,7 @@ var SettingsNavGroups = []SettingsNavGroup{
 	{ID: "agent", Title: func(m locales.Messages) string { return m.SettingsNavGroupAgent() }, Items: []SettingsNavItem{
 		{ID: SecAgents, Label: func(m locales.Messages) string { return m.SettingsNavAgents() }, Icon: icons.Bot},
 		{ID: SecCommands, Label: func(m locales.Messages) string { return m.SettingsNavCommands() }, Icon: icons.SquareTerminal},
-		{ID: SecHooks, Label: func(m locales.Messages) string { return m.SettingsNavHooks() }, Icon: icons.Webhook},
 		{ID: SecWebSearch, Label: func(m locales.Messages) string { return m.SettingsNavWebSearch() }, Icon: icons.Globe},
-		{ID: SecLSP, Label: func(m locales.Messages) string { return m.SettingsNavLSP() }, Icon: icons.Code2},
 		{ID: SecBrowser, Label: func(m locales.Messages) string { return m.SettingsNavBrowser() }, Icon: icons.Compass},
 		{ID: SecPlugins, Label: func(m locales.Messages) string { return m.SettingsNavPlugins() }, Icon: icons.Box},
 	}},

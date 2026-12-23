@@ -156,7 +156,7 @@ func (a *app) wireChatHosts() {
 		ForkAtMessage: func(cp *state.ChatPane, msg *state.ChatMessage) {
 			sessionops.ForkAtMessageFor(s, paneSID(cp), msg, a.sessions.OpenSession, a.sessions.ReloadSessions)
 		},
-		OpenHookRunsModal: bind1(s, turnhost.OpenHookRunsModal), OpenMemoryPreview: bind2(s, turnhost.OpenMemoryFilePreview),
+		OpenMemoryPreview:     bind2(s, turnhost.OpenMemoryFilePreview),
 		MediaThumbBitmapState: mediaThumb,
 		SubmitInlineEdit: func(cp *state.ChatPane, msg *state.ChatMessage) {
 			sessionops.SubmitInlineEditFor(s, paneSID(cp), msg, func(app *state.App, sid string, m *state.ChatMessage, edited string, fb sessionops.TruncateAndRunFn) {

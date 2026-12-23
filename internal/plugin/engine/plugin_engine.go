@@ -126,15 +126,6 @@ func (e *PluginTurnEngine) RunTurn(ctx context.Context, k *agent.Kernel, req age
 			_, reason, detail, _ := ResolveStopOutcome(ctx, pluginapi.EngineTurnResult{}, runErr)
 			result.Stop = PersistTurnStop(ctx, store, req.SessionID, reason, detail)
 		}
-		if k == nil || result.Stop.Reason == "" || result.Stop.Reason == session.StopReasonDone {
-			return
-		}
-		if notify := k.TurnLifecycle().OnStopFailure; notify != nil {
-			const stopFailureNotifyTimeout = 10 * time.Second
-			notifyCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), stopFailureNotifyTimeout)
-			defer cancel()
-			notify(notifyCtx, req.SessionID, req.TurnID, req.Scope.CWD, string(agent.NormalizePermissionMode(req.Permission)), string(result.Stop.Reason))
-		}
 	}()
 	fail := func(err error) (agent.TurnResult, error) {
 		result.Stop = PersistTurnStop(ctx, store, req.SessionID, session.StopReasonError, err.Error())

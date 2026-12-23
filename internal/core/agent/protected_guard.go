@@ -140,13 +140,10 @@ func CheckProtectedToolInput(
 	return out
 }
 
-func isProtectedWriteTool(name string, input map[string]any, req *ApprovalRequest) bool {
+func isProtectedWriteTool(name string, _ map[string]any, req *ApprovalRequest) bool {
 	switch name {
 	case "write", "edit":
 		return true
-	case "lsp":
-		op := strings.ToLower(approvalStrArg(input, "operation", "op", "action"))
-		return op == "rename"
 	default:
 		return req != nil && strings.TrimSpace(req.DiffPath) != ""
 	}
@@ -154,7 +151,7 @@ func isProtectedWriteTool(name string, input map[string]any, req *ApprovalReques
 
 func isProtectedReadTool(name string) bool {
 	switch name {
-	case "read", "ls", "glob", "grep", "lsp":
+	case "read", "ls", "glob", "grep":
 		return true
 	default:
 		return false

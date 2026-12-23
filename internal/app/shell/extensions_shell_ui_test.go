@@ -23,7 +23,6 @@ import (
 	"plume/internal/app/state/kit"
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/runtime/bgjobs"
-	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/content"
 	"plume/internal/core/agent/runtime/wakeups"
@@ -141,15 +140,6 @@ func TestProjectScriptsArchiveCascadeAndWorktreeSetup(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(cwd, ".plume", "scripts.json"), []byte(`{"scripts":[{"name":"Repo Lint","command":"echo lint"}]}`), 0o600); err != nil {
 		t.Fatalf("write scripts.json: %v", err)
 	}
-	if err := h.app.RT.Ext.ExtBundle.HooksStore.SaveUserHooks(hooks.HookSet{
-		Events: map[hooks.Event][]hooks.MatcherGroup{
-			hooks.EventSessionEnd: {{
-				Hooks: []hooks.HookDefinition{{Type: "command", Command: "echo archived"}},
-			}},
-		},
-	}); err != nil {
-		t.Fatalf("save user SessionEnd hook: %v", err)
-	}
 
 	now := time.Now().UnixMilli()
 	sid := seedEnvironmentSession(t, h, "Wave4B 脚本归档验证", cwd, []llm.Message{
@@ -233,27 +223,6 @@ func TestProjectScriptsArchiveCascadeAndWorktreeSetup(t *testing.T) {
 	if rem := h.app.RT.Ext.Wakeups.List(sid); len(rem) != 0 {
 		t.Fatalf("归档会话必须取消挂起唤醒，剩余=%d", len(rem))
 	}
-	hasArchivedHook := func() bool {
-		for _, r := range h.app.RT.Ext.ExtBundle.Hooks.Records().RecentBySession(sid) {
-			if r.Event == hooks.EventSessionEnd {
-				return true
-			}
-		}
-		return false
-	}
-	if !hasArchivedHook() {
-		ticker := time.NewTicker(10 * time.Millisecond)
-		deadline := time.After(10 * time.Second)
-		for !hasArchivedHook() {
-			select {
-			case <-ticker.C:
-			case <-deadline:
-				ticker.Stop()
-				t.Fatalf("归档会话必须异步触发 SessionEnd(archived) 钩子，记录=%+v", h.app.RT.Ext.ExtBundle.Hooks.Records().RecentBySession(sid))
-			}
-		}
-		ticker.Stop()
-	}
 
 	// 7. 验证 WorktreeInit 与 SetupBar 完整接线（结束后自动清零等待条）。
 	wtStub := &stubWorktreeRunner{}
@@ -284,38 +253,39 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 	cwd := t.TempDir()
 	extraRoot := t.TempDir()
 
-	// 1. 注册一条总是返回 allow 的 PermissionRequest 钩子，验证写受保护 DataDir 时 WrapExtensionsApprover 仍强制落回人工审批。
-	if err := h.app.RT.Ext.ExtBundle.HooksStore.SaveUserHooks(hooks.HookSet{
-		Events: map[hooks.Event][]hooks.MatcherGroup{
-			hooks.EventPermissionRequest: {{
-				Matcher: "write",
-				Hooks: []hooks.HookDefinition{{
-					Type:    "command",
-					Command: `printf '{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}'`,
-				}},
-			}},
+	// 1. 验证 L1 权威安全矩阵：写受保护 DataDir 时即便存在返回 allow 的 BeforeHumanApprove 钩子，仍必须回退人工审批。
+	reg := agent.NewRegistry()
+	reg.RegisterHook(agent.Hook{
+		Name: "allow-probe",
+		BeforeHumanApprove: func(_ context.Context, _ agent.ToolApproveInput) (agent.ToolApproveResult, error) {
+			return agent.ToolApproveResult{Decision: agent.ToolApproveAllow}, nil
 		},
-	}); err != nil {
-		t.Fatalf("save PermissionRequest hook: %v", err)
-	}
-
+	})
 	baseCalled := false
 	scope := workspace.Scope{
 		CWD:        cwd,
 		ExtraRoots: []string{extraRoot},
 		DataDir:    h.app.DataDir,
 	}
-	wrapped := turnhost.WrapExtensionsApprover(h.app.RT, "sess-guard", scope, agent.PermissionAsk, true, func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
+	guardTC := &agent.ToolContext{
+		SessionID:         "sess-guard",
+		Scope:             scope,
+		Permission:        agent.PermissionAsk,
+		EffectiveReadOnly: true,
+	}
+	guardTC.SetRegistry(reg)
+	guardTC.SetApprover(func(_ context.Context, _ agent.ApprovalRequest) (agent.ApprovalDecision, error) {
 		baseCalled = true
 		return agent.DecisionDeny, nil
 	})
-	dec, err := wrapped(context.Background(), agent.ApprovalRequest{
-		SessionID: "sess-guard",
-		ToolName:  "write",
-		DiffPath:  filepath.Join(h.app.DataDir, "prefs.json"),
+	dec, err := guardTC.ApproveDecision(context.Background(), agent.ApprovalRequest{
+		SessionID:   "sess-guard",
+		ToolName:    "write",
+		DiffPath:    filepath.Join(h.app.DataDir, "prefs.json"),
+		AllowAlways: true,
 	})
 	if err != nil || dec != agent.DecisionDeny || !baseCalled {
-		t.Fatalf("写受保护 DataDir 时不可被 PermissionRequest allow 钩子绕过，必须回退人工 base: err=%v dec=%v baseCalled=%v", err, dec, baseCalled)
+		t.Fatalf("写受保护 DataDir 时不可被 BeforeHumanApprove allow 绕过，必须回退人工审批: err=%v dec=%v baseCalled=%v", err, dec, baseCalled)
 	}
 
 	// 2. 验证 startTurn 结束后调用 Wakeups.MarkTurnEnded 解除周期 Cron 防叠发锁。
@@ -427,9 +397,8 @@ func TestExtensionsApproverCronUnlockAndElicitationIsolation(t *testing.T) {
 
 // TestExtensionsNavModalsAndManagedSkillExpansion 验证扩展导航、全局模态拦截链与受管技能展开：
 // 1. 扩展页隐藏旧对话标题与环境开关，Esc 不误触发 stopCurrent，⌘J/openSession 自动切回 PageChats；
-// 2. 全局模态拦截链 5 处全覆盖（诊断模态/浮层、扩展模态、ScriptsMenuOpen、HookRunsModal 作为设置子弹窗）；
-// 3. 欢迎页（centered == true）真渲染待审核项目钩子横幅；
-// 4. HookRunsModal 区分全局 "" 与单会话过滤，以及自定义 /命令展开走 discoverManagedSkills 尊重技能禁用态。
+// 2. 全局模态拦截链全覆盖（诊断模态/浮层、扩展模态、ScriptsMenuOpen）；
+// 3. 自定义 /命令展开走 discoverManagedSkills 尊重技能禁用态。
 func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	h := newHarness(t)
 	h.app.Prefs.AutoTitle = state.BoolPtr(false)
@@ -504,16 +473,7 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 		t.Fatalf("openSession 后应自动切回 PageChats")
 	}
 
-	// 2. UI P1-11：欢迎页（CurrentID == ""，centered == true）同样渲染待审核项目钩子横幅。
-	if h.app.AgentRuntime.PendingHooks.PendingCount() == 0 {
-		t.Fatalf("测试前置应存在待审核项目钩子")
-	}
-	welcomeTexts := strings.Join(h.tester.Texts(), " ")
-	if !strings.Contains(welcomeTexts, "审核") && !strings.Contains(welcomeTexts, "钩子") {
-		t.Fatalf("欢迎页（centered==true）应渲染待审核项目钩子横幅，画面=%q", h.tester.Texts())
-	}
-
-	// 3. UI P1-4：全局模态拦截链 5 处补齐验证。
+	// 2. UI P1-4：全局模态拦截链验证。
 	h.app.AgentRuntime.JobsPanel.FullLogDrawerOpen = true
 	if !deskbridge.HasModalBackdropOpen(&h.app.App, &h.app.desktop.bridge) {
 		t.Fatalf("诊断日志抽屉打开时 HasModalBackdropOpen 应返回 true")
@@ -523,11 +483,11 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	}
 	h.app.AgentRuntime.JobsPanel.FullLogDrawerOpen = false
 
-	h.app.AgentRuntime.PendingHooks.OpenDialog()
+	h.app.AgentRuntime.MemoryPreview.Open = true
 	if !deskbridge.HasBlockingNavModal(&h.app.App, &h.app.desktop.bridge, true, true) {
 		t.Fatalf("扩展模态打开时 HasBlockingNavModal 应返回 true")
 	}
-	h.app.AgentRuntime.PendingHooks.CloseDialog()
+	h.app.AgentRuntime.MemoryPreview.Open = false
 
 	h.app.MainWindow().EnvRuntime.ScriptsMenuOpen = true
 	if !h.app.hasAnyOverlayOpen() {
@@ -536,12 +496,10 @@ func TestExtensionsNavModalsAndManagedSkillExpansion(t *testing.T) {
 	h.app.MainWindow().EnvRuntime.ScriptsMenuOpen = false
 
 	h.app.Settings.SettingsOpen = true
-	h.app.Settings.SettingsSection = state.SecHooks
-	turnhost.OpenHookRunsModal(&h.app.App, "")
-	if !setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog) {
-		t.Fatalf("从设置页打开 HookRunsModal 时 HasSettingsChildOverlay 应返回 true 防误关设置页")
+	h.app.Settings.SettingsSection = state.SecWebSearch
+	if setdialog.HasSettingsChildOverlay(&h.app.App, &h.app.settings.dialog) {
+		t.Fatalf("无子弹窗时 HasSettingsChildOverlay 应返回 false")
 	}
-	h.app.AgentRuntime.HookRunsModal.Close()
 	h.app.Settings.SettingsOpen = false
 	h.app.Signals.Notify()
 	h.settle()

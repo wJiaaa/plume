@@ -432,7 +432,7 @@ func (c *Controller) renderModalLoadingFallback(pal ui.Reader[theme.Palette], m 
 		ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.Padding(24)).Children(func() {
 			msg := loc.CommonLoading()
 			if timedOut {
-				msg = loc.ExtMarketStatusLoadFailed() + " · " + loc.ExtHookStatusTimeout()
+				msg = loc.ExtMarketStatusLoadFailed() + " · " + loc.CommonTimeout()
 			}
 			ui.Text(msg).Style(
 				s.FontSize(theme.FontControl),

@@ -490,6 +490,13 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	})
 	pluginRT.SetHostActionBridge(a.actions.Handle)
 	addCleanup(func() { pluginRT.SetHostActionBridge(nil) })
+	if store != nil {
+		// 等待首轮外部插件扫描与常驻插件就绪后再可靠投递崩溃恢复记录，全部确认接收后再清库。
+		pluginRT.SetOnStartupReady(func(readyCtx context.Context) {
+			deliverStartupRecoveredTurns(readyCtx, pluginRT, store)
+		})
+		addCleanup(func() { pluginRT.SetOnStartupReady(nil) })
+	}
 	if notifs := pluginRT.Notifications(); notifs != nil {
 		notifs.SetChangedCallback(func() {
 			if rt != nil {
@@ -598,5 +605,38 @@ func newTSXConsoleLogger() func(pluginID, level, message string) {
 			return
 		}
 		log.Printf("pluginui tsx %s [%s]: %s", pid, lvl, msg)
+	}
+}
+
+// deliverStartupRecoveredTurns 在首轮外部插件与常驻插件就绪后，以只读方式查询 SQLite 崩溃恢复记录，
+// 仅在 DeliverRecoveredTurn 确认所有已启用 turn.recovered 订阅者收妥（或无订阅者）后按 turnID 精准清库。
+func deliverStartupRecoveredTurns(ctx context.Context, pluginRT *pluginruntime.Runtime, store *session.Store) {
+	if pluginRT == nil || store == nil || ctx.Err() != nil {
+		return
+	}
+	peekCtx, cancelPeek := context.WithTimeout(ctx, 5*time.Second)
+	failures, err := store.PeekRecoveredStopFailures(peekCtx)
+	cancelPeek()
+	if err != nil {
+		log.Printf("plume: peek recovered turns failed: %v", err)
+		return
+	}
+	for _, f := range failures {
+		if ctx.Err() != nil {
+			return
+		}
+		delivered := pluginRT.DeliverRecoveredTurn(ctx, f.SessionID, f.TurnID, pluginapi.TurnRecoveredPayload{
+			StopReason:     string(session.StopReasonInterrupted),
+			CWD:            f.CWD,
+			PermissionMode: f.Permission,
+		})
+		if !delivered {
+			continue
+		}
+		clearCtx, cancelClear := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		if cerr := store.ClearRecoveredStopFailure(clearCtx, f.SessionID, f.TurnID); cerr != nil {
+			log.Printf("plume: clear recovered turn (%s/%s) failed: %v", f.SessionID, f.TurnID, cerr)
+		}
+		cancelClear()
 	}
 }

@@ -520,28 +520,12 @@ func (a *view) buildReplyActionsFor(
 		Reduced:         readRed,
 		Children: func() {
 			a.buildArcReplyCoreControlsFor(view, cp, m, sid, userSeq, isLastRound, sessionRunning, metaTipFn, copiedSig)
-			hookSID := sid
-			if hookSID == "" {
-				hookSID = a.app.CurrentID
-			}
-			if a.host.OpenHookRunsModal != nil && a.app.RT != nil && a.app.RT.Ext != nil && a.app.RT.Ext.ExtBundle != nil && a.app.RT.Ext.ExtBundle.Hooks != nil &&
-				a.app.RT.Ext.ExtBundle.Hooks.Records() != nil && len(a.app.RT.Ext.ExtBundle.Hooks.Records().RecentBySession(hookSID)) > 0 {
-				action.IconButton(action.IconSpec{
-					Key:      paneScopedKey(cp, fmt.Sprintf("hooks-%d", m.Id)),
-					Icon:     icons.Webhook,
-					Label:    locales.SettingsNavHooks,
-					Tooltip:  locales.SettingsNavHooks,
-					Size:     26,
-					IconSize: 12.5,
-					Radius:   theme.Peek().RBtn,
-					OnClick: func() {
-						a.host.OpenHookRunsModal(hookSID)
-						a.focusMainIfPopout(cp)
-					},
-				})
+			replySID := sid
+			if replySID == "" {
+				replySID = a.app.CurrentID
 			}
 			if a.host.BuildReplyActions != nil {
-				a.host.BuildReplyActions(hookSID)
+				a.host.BuildReplyActions(replySID)
 			}
 		},
 	})

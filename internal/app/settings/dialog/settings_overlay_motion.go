@@ -203,7 +203,7 @@ func (a *view) syncSectionLifecycle(open bool, sec state.SettingsSectionID) {
 	if !open || sec != state.SecScripts {
 		a.deactivateScriptsSettings()
 	}
-	if !open || (sec != state.SecHooks && sec != state.SecWebSearch && sec != state.SecLSP && sec != state.SecMemory) {
+	if !open || (sec != state.SecWebSearch && sec != state.SecMemory) {
 		a.deactivateExtSettings()
 	}
 	if !open || !isPluginSettingsSection(sec) {
@@ -409,7 +409,7 @@ func (a *view) hasSettingsChildOverlay() bool {
 		(a.app.Settings.SettingsSection == state.SecPersonalization && a.personalizationState().HasChildOverlay()) ||
 		(a.app.Settings.SettingsSection == state.SecMotion && a.motionState().HasInternalOverlay()) ||
 		(a.app.Settings.SettingsSection == state.SecScripts && a.app.AgentRuntime.ScriptsSettings.HasChildOverlay()) ||
-		a.hasExtSettingsChildOverlay() || a.app.AgentRuntime.HookRunsModal.Open ||
+		a.hasExtSettingsChildOverlay() ||
 		win.HasSessionDialog() || a.app.HasProjectDialog() ||
 		(a.host.HasPluginModalOpen != nil && a.host.HasPluginModalOpen()) ||
 		a.app.Settings.ArchivedClearConfirm || cf.StoragePurge != nil || len(cf.ArchivedBatchDeleteIDs) > 0 ||

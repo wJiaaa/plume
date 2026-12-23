@@ -264,7 +264,7 @@ func buildMCPRunContext(bundle *Bundle, tc *agent.ToolContext) mcp.ToolRunContex
 					return mcp.ApprovalAllowedOnce, nil
 				}
 			}
-			// 统一经 tc.Approve（外层 WrapApprover）单次派发 PermissionRequest 钩子并强制安全护栏。
+			// 统一经 tc.Approve 执行权威安全矩阵与插件人审前拦截器（tool.approve prompt）。
 			ok, err := tc.Approve(ctx, agent.ApprovalRequest{
 				ToolName:     req.Meta.QualifiedName,
 				Title:        req.Title,
@@ -380,4 +380,18 @@ func decodeJSONObject(raw json.RawMessage) (map[string]any, error) {
 		return map[string]any{}, nil
 	}
 	return m, nil
+}
+
+func extractStringArg(input map[string]any, keys ...string) string {
+	if len(input) == 0 {
+		return ""
+	}
+	for _, k := range keys {
+		if raw, ok := input[k]; ok {
+			if s, ok := raw.(string); ok && strings.TrimSpace(s) != "" {
+				return strings.TrimSpace(s)
+			}
+		}
+	}
+	return ""
 }

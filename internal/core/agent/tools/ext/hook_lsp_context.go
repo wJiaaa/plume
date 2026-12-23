@@ -1,9 +1,8 @@
-// hook_lsp_context.go 实现 plume.lsp 写后 ≤2s 诊断钩子、plume.context 动态上下文聚合钩子与 BuildAgentHooks 总装入口。
+// hook_lsp_context.go 实现 plume.context 动态上下文聚合钩子与 BuildAgentHooks 总装入口。
 package ext
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 
 	"plume/internal/core/agent"
@@ -24,17 +23,13 @@ type TurnContextResult struct {
 	MemoryFiles     []memory.MemoryFileRef
 }
 
-// BuildAgentHooks 按确定性顺序构造并组装 Phase 6 全部 3 个 Agent 生命周期钩子：
-// 1. plume.hooks（9 事件 Claude 兼容钩子与安全护栏）
-// 2. plume.lsp（write/edit 成功后追加 ≤2s、≤10 条 Error 级 LSP 诊断）
-// 3. plume.context（技能目录 + 会话级冻结 <memory> + MCP 按需目录）
+// BuildAgentHooks 按确定性顺序构造并组装 Phase 6 内置 Agent 生命周期钩子：
+// 1. plume.context（技能目录 + 会话级冻结 <memory> + MCP 按需目录）
 func BuildAgentHooks(bundle *Bundle) []agent.Hook {
 	if bundle == nil {
 		return nil
 	}
 	return []agent.Hook{
-		bundle.HooksBridge().AgentHook(),
-		buildLSPHook(bundle),
 		buildContextHook(bundle),
 	}
 }
@@ -128,40 +123,6 @@ func BuildTurnContext(bundle *Bundle, sessionID, cwd string) TurnContextResult {
 	return res
 }
 
-func buildLSPHook(bundle *Bundle) agent.Hook {
-	return agent.Hook{
-		Name: HookNameLSP,
-		AfterTool: func(ctx context.Context, tc *agent.ToolContext, call llm.Content, out agent.ToolOutput) agent.ToolOutput {
-			if bundle == nil || bundle.LSP == nil || tc == nil || out.IsError {
-				return out
-			}
-			if call.Name != "write" && call.Name != "edit" {
-				return out
-			}
-			targetPath := resolveWrittenTargetPath(tc, call.Input, out.DiffPath)
-			if targetPath == "" || strings.TrimSpace(tc.Scope.CWD) == "" {
-				return out
-			}
-			diagRes, err := bundle.LSP.CollectPostWriteDiagnostics(ctx, tc.Scope.CWD, targetPath)
-			if err != nil {
-				if ctx.Err() == nil {
-					bundle.reportError(err)
-				}
-				return out
-			}
-			if strings.TrimSpace(diagRes.Formatted) == "" {
-				return out
-			}
-			if strings.TrimSpace(out.Content) == "" {
-				out.Content = diagRes.Formatted
-			} else {
-				out.Content = out.Content + "\n\n" + diagRes.Formatted
-			}
-			return out
-		},
-	}
-}
-
 func buildContextHook(bundle *Bundle) agent.Hook {
 	return agent.Hook{
 		Name: HookNameContext,
@@ -173,7 +134,7 @@ func buildContextHook(bundle *Bundle) agent.Hook {
 			if bundle == nil || bundle.Skills == nil {
 				return history
 			}
-			sid := SessionIDFromContext(ctx)
+			sid := agent.SessionIDFromContext(ctx)
 			if sid != "" && bundle.IsSessionIsolated != nil && bundle.IsSessionIsolated(sid) {
 				return history
 			}
@@ -222,26 +183,6 @@ func buildContextHook(bundle *Bundle) agent.Hook {
 	}
 }
 
-func resolveWrittenTargetPath(tc *agent.ToolContext, input json.RawMessage, diffPath string) string {
-	raw := ""
-	if m, err := decodeJSONObject(input); err == nil {
-		raw = extractStringArg(m, "path", "file", "filePath", "file_path")
-	}
-	if raw == "" {
-		raw = strings.TrimSpace(diffPath)
-	}
-	if raw == "" {
-		return ""
-	}
-	if tc != nil {
-		resolved, escaped := resolveGuardPath(tc.Scope, raw)
-		if !escaped {
-			return resolved
-		}
-	}
-	return raw
-}
-
 func historyContainsText(msgs []llm.Message, needle string) bool {
 	for _, m := range msgs {
 		if strings.Contains(m.Text(), needle) {
@@ -249,4 +190,23 @@ func historyContainsText(msgs []llm.Message, needle string) bool {
 		}
 	}
 	return false
+}
+
+func syntheticHookMessage(text string) llm.Message {
+	return llm.Message{
+		Role:      llm.RoleUser,
+		Content:   []llm.Content{{Type: "text", Text: text}},
+		Synthetic: true,
+		MidTurn:   true,
+	}
+}
+
+func findLastUserAnchor(msgs []llm.Message) int {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Role == llm.RoleUser && !m.IsToolResultOnly() && !m.Synthetic {
+			return i
+		}
+	}
+	return -1
 }

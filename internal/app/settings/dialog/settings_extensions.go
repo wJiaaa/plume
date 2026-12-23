@@ -1,4 +1,4 @@
-// settings_extensions.go 承载 Phase 6 设置子页（钩子、网页搜索、语言服务、长期记忆与插件详情/外部插件页）的宿主接线。
+// settings_extensions.go 承载 Phase 6 设置子页（网页搜索、长期记忆与插件详情/外部插件页）的宿主接线。
 package dialog
 
 import (
@@ -9,7 +9,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	hooksset "plume/internal/app/settings/dialog/hooks"
 	memset "plume/internal/app/settings/dialog/memory"
 	pluginsview "plume/internal/app/settings/dialog/plugins"
 	searchset "plume/internal/app/settings/dialog/searchindex"
@@ -55,16 +54,8 @@ func (a *view) buildPluginSettingsBody(pluginID string, m locales.Messages) bool
 	return true
 }
 
-func (a *view) hooksState() *hooksset.State {
-	return a.host.hooksState()
-}
-
 func (a *view) webSearchState() *searchset.WebSearchState {
 	return a.host.webSearchState()
-}
-
-func (a *view) lspState() *searchset.LSPState {
-	return a.host.lspState()
 }
 
 func (a *view) memorySettingsState() *memset.State {
@@ -75,14 +66,8 @@ func (a *view) deactivateExtSettings() {
 	if a.host == nil {
 		return
 	}
-	if a.host.hooks != nil {
-		a.host.hooks.ResetOverlays()
-	}
 	if a.host.webSearch != nil {
 		a.host.webSearch.ResetOverlays()
-	}
-	if a.host.lsp != nil {
-		a.host.lsp.ResetOverlays()
 	}
 	if a.host.memory != nil {
 		a.host.memory.ResetOverlays()
@@ -93,12 +78,8 @@ func (a *view) hasExtSettingsChildOverlay() bool {
 	switch a.app.Settings.SettingsSection {
 	case state.SecDefaultModels:
 		return a.host != nil && a.host.defaultModels != nil && a.host.defaultModels.HasChildOverlay()
-	case state.SecHooks:
-		return a.host != nil && a.host.hooks != nil && a.host.hooks.HasChildOverlay()
 	case state.SecWebSearch:
 		return a.host != nil && a.host.webSearch != nil && a.host.webSearch.HasChildOverlay()
-	case state.SecLSP:
-		return a.host != nil && a.host.lsp != nil && a.host.lsp.HasChildOverlay()
 	case state.SecMemory:
 		return a.host != nil && a.host.memory != nil && a.host.memory.HasChildOverlay()
 	default:
@@ -133,26 +114,6 @@ func pluginIDForSettingsSection(sec state.SettingsSectionID) (string, bool) {
 	}
 }
 
-func (a *view) hooksSettingsHost() hooksset.Host {
-	projects := make([]hooksset.ProjectChoice, 0, len(a.app.Projects))
-	for _, pr := range a.app.Projects {
-		projects = append(projects, hooksset.ProjectChoice{ID: pr.ID, Name: pr.Name, RootPath: pr.Path})
-	}
-	h := hooksset.Host{
-		Projects: projects, Reduced: a.app.ReduceMotion(),
-		OnChanged: func() {
-			if a.host.RefreshPendingHooks != nil {
-				a.host.RefreshPendingHooks(a.app.CurrentSessionCWD())
-			}
-			a.app.Signals.Notify(kit.DomainSettings)
-		},
-	}
-	if a.app.RT != nil && a.app.RT.Ext != nil && a.app.RT.Ext.ExtBundle != nil {
-		h.Store = a.app.RT.Ext.ExtBundle.HooksStore
-	}
-	return h
-}
-
 func (a *view) webSearchSettingsHost() searchset.WebSearchHost {
 	h := searchset.WebSearchHost{
 		Reduced: a.app.ReduceMotion(),
@@ -164,29 +125,6 @@ func (a *view) webSearchSettingsHost() searchset.WebSearchHost {
 	}
 	if a.app.RT != nil && a.app.RT.Ext != nil && a.app.RT.Ext.ExtBundle != nil {
 		h.Store = a.app.RT.Ext.ExtBundle.WebSearchStore
-	}
-	return h
-}
-
-func (a *view) lspSettingsHost() searchset.LSPHost {
-	projects := make([]searchset.ProjectChoice, 0, len(a.app.Projects))
-	for _, pr := range a.app.Projects {
-		projects = append(projects, searchset.ProjectChoice{ID: pr.ID, Name: pr.Name, RootPath: pr.Path})
-	}
-	h := searchset.LSPHost{
-		WorkspaceRoot: a.app.CurrentSessionCWD(), Projects: projects, Reduced: a.app.ReduceMotion(),
-		OnCopyTextWithToast: func(text, toastMsg string) {
-			ui.Current().WriteClipboard(text)
-			if toastMsg != "" {
-				a.app.PushToast(ui.Toast{Title: toastMsg, Type: "success"})
-			}
-		},
-	}
-	if a.app.RT != nil {
-		h.LifeCtx, h.Update = a.app.RT.LifeCtx, a.app.RT.DispatchFn()
-		if b := a.app.RT.Ext.ExtBundle; b != nil && b.LSP != nil {
-			h.ActiveLSPServers = b.LSP.ActiveServers
-		}
 	}
 	return h
 }
@@ -242,12 +180,8 @@ func (a *view) memorySettingsHost() memset.Host {
 
 func (a *view) buildExtOrPluginSettingsSection(sec state.SettingsSectionID, m locales.Messages) {
 	switch sec {
-	case state.SecHooks:
-		hooksset.BuildPage(a.hooksState(), a.hooksSettingsHost())
 	case state.SecWebSearch:
 		searchset.BuildWebSearchPage(a.webSearchState(), a.webSearchSettingsHost())
-	case state.SecLSP:
-		searchset.BuildLSPPage(a.lspState(), a.lspSettingsHost())
 	case state.SecMemory:
 		memset.BuildMemoryPage(a.memorySettingsState(), a.memorySettingsHost())
 	case state.SecPlugins:
@@ -296,8 +230,6 @@ func (a *view) buildExtSettingsOverlays() {
 			a.buildAlwaysAllowOverlays(locales.In(k.loc))
 		case state.SecDefaultModels:
 			a.buildDefaultModelsSettingsOverlays()
-		case state.SecHooks:
-			hooksset.BuildOverlays(a.hooksState(), a.hooksSettingsHost())
 		case state.SecWebSearch:
 			searchset.BuildWebSearchOverlays(a.webSearchState(), a.webSearchSettingsHost())
 		case state.SecMemory:

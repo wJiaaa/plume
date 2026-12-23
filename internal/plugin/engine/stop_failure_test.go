@@ -1,4 +1,4 @@
-// stop_failure_test.go 验证外部引擎所有异常终态按规范原因派发一次 StopFailure。
+// stop_failure_test.go 验证外部引擎所有终态按规范原因落盘并回传一致的 Stop.Reason。
 package engine
 
 import (
@@ -22,13 +22,6 @@ func TestPluginEngineStopFailureCanonicalReasons(t *testing.T) {
 				t.Fatal(err)
 			}
 			k := agent.NewKernel(st, agent.NewRegistry())
-			calls := 0
-			k.SetTurnLifecycle(agent.TurnLifecycle{OnStopFailure: func(ctx context.Context, sid, tid, cwd, perm, reason string) {
-				if ctx.Err() != nil || tid == "" || sid != sum.ID || reason != kind && !(kind == "missing-runner" && reason == "error") {
-					t.Errorf("错误通知元数据：sid=%q tid=%q reason=%q ctx=%v", sid, tid, reason, ctx.Err())
-				}
-				calls++
-			}})
 			ctx, cancel := context.WithCancelCause(context.Background())
 			defer cancel(nil)
 			runner := newTestRunner()
@@ -54,16 +47,31 @@ func TestPluginEngineStopFailureCanonicalReasons(t *testing.T) {
 			if kind == "missing-runner" {
 				cfg.Runner = nil
 			}
-			res, _ := NewPluginTurnEngine(cfg).RunTurn(ctx, k, agent.TurnRequest{SessionID: sum.ID, Text: "test", Permission: agent.PermissionAuto, Scope: workspace.Scope{CWD: t.TempDir()}}, agent.TurnCallbacks{})
-			want := 1
+			res, _ := NewPluginTurnEngine(cfg).RunTurn(ctx, k, agent.TurnRequest{
+				SessionID:  sum.ID,
+				Text:       "test",
+				Permission: agent.PermissionAuto,
+				Scope:      workspace.Scope{CWD: t.TempDir()},
+			}, agent.TurnCallbacks{})
+			want := session.TurnStopReason(kind)
+			if kind == "missing-runner" {
+				want = session.StopReasonError
+			}
+			if res.Stop.Reason != want {
+				t.Fatalf("Stop.Reason=%q want=%q stop=%+v", res.Stop.Reason, want, res.Stop)
+			}
+			rec, err := st.Context(context.Background(), sum.ID)
+			if err != nil {
+				t.Fatalf("store.Context: %v", err)
+			}
 			if kind == "done" {
-				want = 0
+				if rec.Stop != nil {
+					t.Fatalf("正常完成不应残留异常 Stop：%+v", rec.Stop)
+				}
+				return
 			}
-			if calls != want {
-				t.Fatalf("StopFailure 次数=%d want=%d stop=%+v", calls, want, res.Stop)
-			}
-			if kind == "interrupted" && res.Stop.Reason != session.StopReasonInterrupted {
-				t.Fatalf("中断原因未保存：%+v", res.Stop)
+			if rec.Stop == nil || rec.Stop.Reason != want {
+				t.Fatalf("持久化 Stop.Reason=%+v want=%q", rec.Stop, want)
 			}
 		})
 	}

@@ -6,27 +6,36 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"plume/internal/core/agent"
 	"plume/internal/core/agent/prompt"
-	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/core/workspace"
 )
 
-// HooksBridge 返回与本 Bundle 共享状态的 9 事件钩子桥接控制器。
-func (b *Bundle) HooksBridge() *HooksBridge {
-	if b == nil {
-		return nil
+// OnTurnStarted 在真实回合开始时同步会话工作目录上下文并通知空闲记忆总结器进入活跃态。
+func (b *Bundle) OnTurnStarted(sessionID, cwd string) {
+	if b == nil || strings.TrimSpace(sessionID) == "" {
+		return
 	}
-	return b.hooksBridge
+	b.TrackSessionContext(sessionID, cwd)
+	if b.IdleSummarizer != nil {
+		b.IdleSummarizer.MarkSessionActive(sessionID, cwd)
+	}
 }
 
-// Close 幂等优雅释放全部扩展子系统：
-// 1. 先派发 SessionEnd(reason="quit")（硬上限 ≤ 2s）；
-// 2. 随后关闭空闲总结循环、MCPManager、LSPManager 与 HooksEngine，确保零协程与子进程泄漏。
+// OnTurnEnded 在真实回合结束时（含完成、取消、阻断或失败）成对通知空闲记忆总结器回到闲置态。
+func (b *Bundle) OnTurnEnded(sessionID, cwd string) {
+	if b == nil || strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	if b.IdleSummarizer != nil {
+		b.IdleSummarizer.MarkSessionIdle(sessionID, cwd)
+	}
+}
+
+// Close 幂等优雅释放空闲总结循环、MCPManager 与 LSPManager，确保零协程与子进程泄漏。
 func (b *Bundle) Close(ctx context.Context) error {
 	if b == nil {
 		return nil
@@ -37,21 +46,11 @@ func (b *Bundle) Close(ctx context.Context) error {
 	b.closeOnce.Do(func() {
 		b.mu.Lock()
 		b.closed = true
-		sessions := make(map[string]string, len(b.sessionCWD))
-		for sid, cwd := range b.sessionCWD {
-			sessions[sid] = cwd
-		}
-		fallbackCWD := b.defaultCWD
 		b.mu.Unlock()
 
 		var errs []error
 
-		// 1. 先触发 SessionEnd(reason="quit")，整体硬上限 ≤ 2s。
-		if b.Hooks != nil {
-			errs = append(errs, b.dispatchQuitHooks(ctx, sessions, fallbackCWD)...)
-		}
-
-		// 2. 停止空闲自动总结器后台协程。
+		// 1. 停止空闲自动总结器后台协程。
 		if b.idleCancel != nil {
 			b.idleCancel()
 			if b.idleDone != nil {
@@ -59,32 +58,10 @@ func (b *Bundle) Close(ctx context.Context) error {
 			}
 		}
 
-		// 3. 释放 MCP 连接与重连协程。
+		// 2. 释放 MCP 连接与重连协程。
 		if b.MCP != nil {
 			if err := b.MCP.CloseAll(); err != nil {
 				errs = append(errs, fmt.Errorf("close mcp: %w", err))
-			}
-		}
-
-		// 4. 释放 LSP 进程池与空闲巡检协程。
-		if b.LSP != nil {
-			if err := b.LSP.CloseAll(ctx); err != nil {
-				errs = append(errs, fmt.Errorf("close lsp: %w", err))
-			}
-		}
-
-		// 5. 关闭 HooksEngine 后台异步钩子。
-		if b.Hooks != nil {
-			closeCtx := ctx
-			var cancel context.CancelFunc
-			if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-				closeCtx, cancel = context.WithTimeout(ctx, b.quitTimeout)
-			}
-			if err := b.Hooks.Close(closeCtx); err != nil {
-				errs = append(errs, fmt.Errorf("close hooks: %w", err))
-			}
-			if cancel != nil {
-				cancel()
 			}
 		}
 
@@ -93,69 +70,16 @@ func (b *Bundle) Close(ctx context.Context) error {
 	return b.closeErr
 }
 
-func (b *Bundle) dispatchQuitHooks(ctx context.Context, sessions map[string]string, fallbackCWD string) []error {
-	quitCtx, quitCancel := context.WithTimeout(ctx, b.quitTimeout)
-	defer quitCancel()
-
-	var errs []error
-	if len(sessions) == 0 {
-		if _, err := b.Hooks.Dispatch(quitCtx, hooks.DispatchInput{
-			Event:        hooks.EventSessionEnd,
-			WorkspaceDir: fallbackCWD,
-			Reason:       hooks.SessionEndQuit,
-		}); err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
-			errs = append(errs, fmt.Errorf("session end hook: %w", err))
-		}
-		return errs
-	}
-	for sid, cwd := range sessions {
-		if quitCtx.Err() != nil {
-			break
-		}
-		if _, err := b.Hooks.Dispatch(quitCtx, hooks.DispatchInput{
-			Event:        hooks.EventSessionEnd,
-			SessionID:    sid,
-			WorkspaceDir: cwd,
-			Reason:       hooks.SessionEndQuit,
-		}); err != nil && !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) {
-			errs = append(errs, fmt.Errorf("session end hook (%s): %w", sid, err))
-		}
-	}
-	return errs
-}
-
-// OnSessionDeleted 在会话被删除时统一清理 MCP、LSP、Memory、SkillTools 与 HooksEngine 状态。
+// OnSessionDeleted 在会话被删除时统一清理 MCP、Memory、SkillTools 与空闲总结状态。
 func (b *Bundle) OnSessionDeleted(sessionID string) {
 	if b == nil || strings.TrimSpace(sessionID) == "" {
 		return
 	}
 	sid := strings.TrimSpace(sessionID)
-	oldCWD := b.forgetSessionCWD(sid)
+	_ = b.forgetSessionCWD(sid)
 
-	if b.Hooks != nil {
-		if !b.isClosed() {
-			ctx, cancel := context.WithTimeout(context.Background(), b.quitTimeout)
-			_, err := b.Hooks.Dispatch(ctx, hooks.DispatchInput{
-				Event:        hooks.EventSessionEnd,
-				SessionID:    sid,
-				WorkspaceDir: oldCWD,
-				Reason:       hooks.SessionEndDeleted,
-			})
-			cancel()
-			if err != nil {
-				b.reportError(fmt.Errorf("ext: session deleted hook (%s): %w", sid, err))
-			}
-		}
-		b.Hooks.ClearSession(sid)
-	}
-	if b.hooksBridge != nil {
-		b.hooksBridge.ClearSession(sid)
-	}
 	if b.MCP != nil {
 		b.MCP.CloseSession(sid)
-	}
-	if b.LSP != nil {
-		b.LSP.DetachSession(sid)
 	}
 	if b.Memory != nil {
 		b.Memory.DeleteSession(sid)
@@ -182,7 +106,7 @@ func (b *Bundle) OnSessionCompacted(sessionID string) {
 	}
 }
 
-// OnSessionWorkspaceChanged 在会话绑定工作目录建立或切换时同步通知 LSP、Memory、SkillTools、IdleSummarizer 与 Hooks。
+// OnSessionWorkspaceChanged 在会话绑定工作目录建立或切换时同步通知 Memory、SkillTools 与 IdleSummarizer。
 func (b *Bundle) OnSessionWorkspaceChanged(sessionID, cwd string) {
 	if b == nil || strings.TrimSpace(sessionID) == "" {
 		return
@@ -204,31 +128,9 @@ func (b *Bundle) OnSessionWorkspaceChanged(sessionID, cwd string) {
 	} else {
 		delete(b.sessionCWD, sid)
 	}
-	closed := b.closed
 	b.mu.Unlock()
 
 	changed := oldCWD != "" && cleanCWD != "" && !workspace.SameFilePath(oldCWD, cleanCWD)
-	if changed && !closed && b.Hooks != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), b.quitTimeout)
-		_, err := b.Hooks.Dispatch(ctx, hooks.DispatchInput{
-			Event:        hooks.EventSessionEnd,
-			SessionID:    sid,
-			WorkspaceDir: oldCWD,
-			Reason:       hooks.SessionEndMoved,
-		})
-		cancel()
-		if err != nil {
-			b.reportError(fmt.Errorf("ext: workspace moved hook (%s): %w", sid, err))
-		}
-	}
-
-	if b.LSP != nil {
-		if cleanCWD != "" {
-			b.LSP.AttachSession(sid, cleanCWD)
-		} else {
-			b.LSP.DetachSession(sid)
-		}
-	}
 	if b.Memory != nil && (changed || (oldCWD != "" && cleanCWD == "")) {
 		b.Memory.InvalidateSession(sid)
 	}
@@ -315,19 +217,18 @@ func (b *Bundle) reportError(err error) {
 	}
 }
 
-// BindAgentLifecycle 将 Phase 6 动态工具过滤、会话上下文绑定、长期记忆文件令牌与 9 事件生命周期挂载到 Agent。
+// BindAgentLifecycle 将 Phase 6 动态工具过滤、会话上下文绑定、长期记忆文件令牌与压缩联动挂载到 Agent。
 func BindAgentLifecycle(ag *agent.Kernel, b *Bundle) {
 	if ag == nil || b == nil {
 		return
 	}
-	hb := b.HooksBridge()
 	ag.SetTurnLifecycle(agent.TurnLifecycle{
 		FilterTools: func(defs []llm.ToolDefinition, metas []prompt.ToolMeta, sessionID, cwd string) ([]llm.ToolDefinition, []prompt.ToolMeta) {
 			filteredDefs, filteredMetas, _ := FilterTurnTools(defs, metas, b, sessionID, cwd)
 			return filteredDefs, filteredMetas
 		},
 		PrepareModelCtx: func(ctx context.Context, sessionID string) context.Context {
-			return WithSessionID(ctx, sessionID)
+			return agent.WithSessionID(ctx, sessionID)
 		},
 		MemoryFiles: func(sessionID, cwd string) []session.MemoryFileToken {
 			if b.Memory == nil || (sessionID != "" && b.IsSessionIsolated != nil && b.IsSessionIsolated(sessionID)) {
@@ -350,69 +251,6 @@ func BindAgentLifecycle(ag *agent.Kernel, b *Bundle) {
 			}
 			return out
 		},
-		OnSessionStart: func(ctx context.Context, sessionID, cwd, permMode string, resumed bool) {
-			if hb == nil {
-				return
-			}
-			src := hooks.SessionStartStartup
-			if resumed {
-				src = hooks.SessionStartResume
-			}
-			if _, err := hb.DispatchSessionStart(ctx, sessionID, cwd, permMode, src); err != nil {
-				b.reportError(fmt.Errorf("SessionStart hook (%s): %w", sessionID, err))
-			}
-		},
-		BeforeUserPrompt: func(ctx context.Context, sessionID, turnID, cwd, permMode, text string) (bool, string) {
-			if hb == nil {
-				return false, ""
-			}
-			res, err := hb.DispatchUserPromptSubmit(ctx, sessionID, turnID, cwd, permMode, text)
-			if err != nil {
-				b.reportError(fmt.Errorf("UserPromptSubmit hook (%s): %w", sessionID, err))
-				return false, ""
-			}
-			return res.Blocked, res.BlockReason
-		},
-		OnStop: func(ctx context.Context, sessionID, turnID, cwd, permMode string) (bool, string) {
-			if hb == nil {
-				return false, ""
-			}
-			res, err := hb.DispatchStop(ctx, sessionID, turnID, cwd, permMode)
-			if err != nil {
-				b.reportError(fmt.Errorf("Stop hook (%s): %w", sessionID, err))
-				return false, ""
-			}
-			return res.ShouldContinue, strings.TrimSpace(res.BlockReason)
-		},
-		OnStopFailure: func(ctx context.Context, sessionID, turnID, cwd, permMode, reason string) {
-			if hb != nil {
-				if _, err := hb.DispatchStopFailure(ctx, sessionID, turnID, cwd, permMode, reason); err != nil {
-					b.reportError(fmt.Errorf("StopFailure hook (%s): %w", sessionID, err))
-				}
-			}
-		},
 		OnCompacted: b.OnSessionCompacted,
-		OnStepRetry: hb.RestoreLastDrained,
 	})
-	if ag.Store() != nil && hb != nil {
-		const (
-			recoveredClaimTimeout  = 5 * time.Second
-			recoveredNotifyTimeout = 10 * time.Second
-		)
-		// 在扩展装配完成后认领通知，恢复事件无需等待用户打开对应会话。
-		claimCtx, cancelClaim := context.WithTimeout(context.Background(), recoveredClaimTimeout)
-		failures, err := ag.Store().TakeRecoveredStopFailures(claimCtx)
-		cancelClaim()
-		if err != nil {
-			b.reportError(fmt.Errorf("claim recovered StopFailure: %w", err))
-			return
-		}
-		for _, failure := range failures {
-			ctx, cancel := context.WithTimeout(context.Background(), recoveredNotifyTimeout)
-			if _, err := hb.DispatchStopFailure(ctx, failure.SessionID, failure.TurnID, failure.CWD, failure.Permission, hooks.StopFailureInterrupted); err != nil {
-				b.reportError(fmt.Errorf("recovered StopFailure (%s): %w", failure.SessionID, err))
-			}
-			cancel()
-		}
-	}
 }

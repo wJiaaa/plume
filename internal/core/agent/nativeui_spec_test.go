@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"plume/internal/core/agent"
-	toolsext "plume/internal/core/agent/tools/ext"
 	"plume/internal/core/llm"
 )
 
@@ -110,7 +109,7 @@ func TestNativeUIDiagnosticsCap8AndBeforeModelCopyIsolation(t *testing.T) {
 		{Role: llm.RoleAssistant, Content: []llm.Content{{Type: "text", Text: "好的"}}},
 		{Role: llm.RoleUser, Content: []llm.Content{{Type: "text", Text: "再补一列"}}},
 	}
-	ctx := toolsext.WithSessionID(context.Background(), "sess-1")
+	ctx := agent.WithSessionID(context.Background(), "sess-1")
 	out := hook.BeforeModel(ctx, orig)
 
 	// 1. 请求副本在最后一条用户消息末尾附加最近 8 条诊断（blk-4..blk-11），不含已淘汰的 blk-0。
@@ -220,18 +219,13 @@ func TestNativeUIDisabledGatingAndChildSessionFilter(t *testing.T) {
 	}
 }
 
-func TestSessionIDContextInteropBetweenAgentAndToolsExt(t *testing.T) {
+func TestSessionIDContextRoundTripAndTrim(t *testing.T) {
 	if got := agent.SessionIDFromContext(nil); got != "" {
 		t.Fatalf("nil context should return empty session ID, got %q", got)
 	}
-	ctxFromExt := toolsext.WithSessionID(nil, "  sess-ext  ")
-	if got := agent.SessionIDFromContext(ctxFromExt); got != "sess-ext" {
-		t.Fatalf("agent.SessionIDFromContext(toolsext.WithSessionID) = %q, want sess-ext", got)
-	}
-
 	ctxFromAgent := agent.WithSessionID(nil, "  sess-agent  ")
-	if got := toolsext.SessionIDFromContext(ctxFromAgent); got != "sess-agent" {
-		t.Fatalf("toolsext.SessionIDFromContext(agent.WithSessionID) = %q, want sess-agent", got)
+	if got := agent.SessionIDFromContext(ctxFromAgent); got != "sess-agent" {
+		t.Fatalf("agent.SessionIDFromContext(agent.WithSessionID) = %q, want sess-agent", got)
 	}
 }
 

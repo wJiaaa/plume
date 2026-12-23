@@ -184,8 +184,10 @@ func (h *Host) handleActionOnUI(
 		return nil
 	case uischema.HostActionOpenModal:
 		modalSlot := cmp.Or(target, pstr("slotId", "modal"))
+		// target 为模态槽位 ID，不可回落为会话 ID；真实归属会话仅取载荷中的 sessionId。
+		modalSID := pstr("sessionId")
 		res["modal"] = modalSlot
-		if extUI := h.extUI(); extUI == nil || !extUI.OpenNativeModalForSession(pluginID, modalSlot, sid) {
+		if extUI := h.extUI(); extUI == nil || !extUI.OpenNativeModalForSession(pluginID, modalSlot, modalSID) {
 			return fmt.Errorf("modal slot %q not registered for plugin %q", modalSlot, pluginID)
 		}
 		if h.deps.App != nil && h.deps.App.Host.FocusMainWindow != nil {

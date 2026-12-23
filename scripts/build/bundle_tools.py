@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
-"""准备并校验六平台随包搜索工具及固定版本 JS/TS 语言服务，供本地打包与 Release 共用。"""
+"""准备并校验六平台随包搜索工具（ripgrep）与 plume-plugin CLI，供本地打包与 Release 共用。"""
 
 import argparse
 import hashlib
 import io
-import json
 import os
 from pathlib import Path, PurePosixPath
 import shutil
@@ -24,36 +23,6 @@ RG_TARGETS = {
     "linux/arm64": ("aarch64-unknown-linux-musl", "374f1886be881e8e8683d7107278f7af1b6017fda75eb97de71f5783f42b0110"),
     "linux/amd64": ("x86_64-unknown-linux-musl", "54268ab4643c00a290a29b0086066d64b3f56236dd805ec64629a86f9bd29fd0"),
 }
-JS_PACKAGES = {
-    "typescript-language-server": ("5.1.3", "d2c9caee7fe712144adcc9439d85f2a2751a5c10efc21e63f6ac2ccc337d310c", "8eaddc85daeb2fc61e52583e806af0c5b5a629f338e32fc066062bf8a911daea"),
-    "typescript": ("5.9.3", "10e108c9cf7d5f2879053dff18515fb405abf2ccef63eaaf017d9c571687a1d3", "9ec25028586fd4b54795662b11223062d7712cc75a1dba7605640572689044f6"),
-}
-# 仅保留运行时所需中/英诊断资源与全部标准库/许可证，裁剪 _tsc.js、sourcemap、API .d.ts 及多余语种，三端合计减少 ~11.85 MiB。
-JS_KEEP_DIAG_LOCALES = frozenset({"zh-cn"})
-JS_PRUNE_FILES = {
-    "typescript-language-server": frozenset({"CHANGELOG.md", "README.md"}),
-    "typescript": frozenset({
-        "lib/_tsc.js",
-        "lib/tsc.js",
-        "bin/tsc",
-        "lib/typescript.d.ts",
-        "lib/tsserverlibrary.d.ts",
-        "README.md",
-        "SECURITY.md",
-    }),
-}
-
-
-def should_include_js_file(package_name, rel_posix):
-    if rel_posix in JS_PRUNE_FILES.get(package_name, ()):
-        return False
-    if package_name == "typescript-language-server" and rel_posix.endswith(".map"):
-        return False
-    if package_name == "typescript":
-        parts = rel_posix.split("/")
-        if len(parts) == 3 and parts[0] == "lib" and parts[2] == "diagnosticMessages.generated.json":
-            return parts[1] in JS_KEEP_DIAG_LOCALES
-    return True
 
 
 def download(url, digest, cache):
@@ -123,22 +92,6 @@ def verify_arch(path, platform):
         raise ValueError(f"architecture mismatch in {path}: {machine:#x}, expected {expected:#x}")
 
 
-def tree_digest(root):
-    # 按逐段 POSIX 字节序排序，与 Go filepath.WalkDir 在三端的遍历顺序严格一致，
-    # 避免 WindowsPath 大小写不敏感排序把 LICENSE 与 lib/ 顺序颠倒。
-    entries = []
-    for path in root.rglob("*"):
-        if path.is_symlink():
-            raise ValueError(f"bundled tool symlink {path}")
-        if path.is_file():
-            entries.append((path.relative_to(root).as_posix(), path))
-    digest = hashlib.sha256()
-    for relative, path in sorted(entries, key=lambda item: item[0].split("/")):
-        sha = hashlib.sha256(path.read_bytes()).hexdigest()
-        digest.update(f"{relative}\0{sha}\n".encode())
-    return digest.hexdigest()
-
-
 def tools_root(output):
     if output.name == "MacOS" and output.parent.name == "Contents":
         return output.parent / "Resources" / "tools"
@@ -152,14 +105,10 @@ def verify(output, platform):
         if path.is_symlink() or not path.is_file():
             raise ValueError(f"missing bundled executable {path}")
         verify_arch(path, platform)
-    root = tools_root(output) / "typescript" / "node_modules"
-    for name, (version, _, digest) in JS_PACKAGES.items():
-        package = root / name
-        if tree_digest(package) != digest:
-            raise ValueError(f"incomplete or modified {name}@{version}")
-        if json.loads((package / "package.json").read_text())["version"] != version:
-            raise ValueError(f"incorrect bundled {name} version")
-    print(f"OK bundled tools {platform}, ripgrep {RG_VERSION}, TypeScript 5.9.3, language server 5.1.3")
+    licenses = tools_root(output) / "licenses" / "ripgrep"
+    if not (licenses / "LICENSE-MIT").is_file():
+        raise ValueError(f"missing ripgrep license in {licenses}")
+    print(f"OK bundled tools {platform}, ripgrep {RG_VERSION}")
 
 
 def stage(output, platform, cli, cache):
@@ -177,23 +126,7 @@ def stage(output, platform, cli, cache):
     cli_name = "plume-plugin.exe" if extension == ".zip" else "plume-plugin"
     shutil.copy2(cli, output / cli_name)
     (output / cli_name).chmod(0o755)
-    root = tools_root(output) / "typescript" / "node_modules"
-    for name, (version, digest, _) in JS_PACKAGES.items():
-        package = root / name
-        if package.exists():
-            shutil.rmtree(package)
-        url = f"https://registry.npmjs.org/{name}/-/{name}-{version}.tgz"
-        for relative, data in archive_files(download(url, digest, cache)).items():
-            parts = PurePosixPath(relative).parts
-            if not parts or parts[0] != "package":
-                raise ValueError(f"unexpected npm archive entry {relative}")
-            rel_posix = PurePosixPath(*parts[1:]).as_posix()
-            if not should_include_js_file(name, rel_posix):
-                continue
-            destination = package.joinpath(*parts[1:])
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            destination.write_bytes(data)
-    # 许可证随包保留，满足 rg 的 MIT/Unlicense 及两份 npm 包的许可证要求。
+    # 许可证随包保留，满足 rg 的 MIT/Unlicense 许可证要求。
     licenses = tools_root(output) / "licenses" / "ripgrep"
     licenses.mkdir(parents=True, exist_ok=True)
     for name, data in files.items():

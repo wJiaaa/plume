@@ -569,6 +569,14 @@ func (a *ExternalUIAdapter) OpenNativeModalForSession(pluginID, slotID, sessionI
 	return a != nil && a.nativeSlots != nil && a.nativeSlots.OpenModalForSession(pluginID, slotID, sessionID)
 }
 
+// ActiveNativeModalTarget 返回当前打开原生模态窗的插件、槽位与归属会话 ID。
+func (a *ExternalUIAdapter) ActiveNativeModalTarget() (pluginID, slotID, sessionID string, ok bool) {
+	if a == nil || a.nativeSlots == nil {
+		return "", "", "", false
+	}
+	return a.nativeSlots.ActiveModalTarget()
+}
+
 // SettingsNavEntries 返回预编译只读的已启用外部插件设置左侧导航条目（按请求语言返回复用底层数组，已排序去重）；调用方不得修改返回切片。
 func (a *ExternalUIAdapter) SettingsNavEntries(m locales.Messages) []stateplugins.SettingsNavEntry {
 	surfSnap := a.surfaceSnapshot()

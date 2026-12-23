@@ -24,35 +24,35 @@ func TestPermissionFullMCPAndGuardConsistency(t *testing.T) {
 	dataDir := t.TempDir()
 	wsDir := t.TempDir()
 
-	// 1. BuildApprovalGuard 与审批矩阵一致：完全访问不出审批卡，普通 escalate 与写 ~/.zshrc 都不锁提权护栏，
-	// 写 DataDir 仍标出受保护目标；请求批准下写 ~/.zshrc 与 DataDir 强制锁定。
+	// 1. CheckProtectedToolInput 与审批矩阵一致：完全访问不出审批卡，普通 escalate 与写 ~/.zshrc 都不锁保护，
+	// 写 DataDir 仍标出受保护目标；请求批准下写 ~/.zshrc 与 DataDir 强制保护。
 	fullTC := &agent.ToolContext{
 		SessionID:  "s-guard-full",
 		Permission: agent.PermissionFull,
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
 	}
-	gBenign := ext.BuildApprovalGuard(fullTC, "bash", map[string]any{"command": "echo hi", "escalate": true}, nil, false)
-	if gBenign.ElevationRequired || gBenign.ProtectedDataDirWrite {
-		t.Fatalf("PermissionFull benign bash escalate should not lock ElevationRequired, got %+v", gBenign)
+	gBenign := agent.CheckProtectedToolInput(fullTC.Scope, fullTC.Permission, fullTC.EffectiveReadOnly, "bash", mustMarshalRaw(t, map[string]any{"command": "echo hi", "escalate": true}), nil)
+	if gBenign.Protected() {
+		t.Fatalf("PermissionFull benign bash escalate should not be protected, got %+v", gBenign)
 	}
-	zshrcCmd := map[string]any{"command": "echo x >> " + filepath.Join(home, ".zshrc")}
-	dataDirCmd := map[string]any{"command": "echo '{}' > " + filepath.Join(dataDir, "projects.json")}
-	if g := ext.BuildApprovalGuard(fullTC, "bash", zshrcCmd, nil, false); g.ElevationRequired {
-		t.Fatalf("PermissionFull bash write ~/.zshrc 不出审批卡，不应锁 ElevationRequired, got %+v", g)
+	zshrcCmd := mustMarshalRaw(t, map[string]any{"command": "echo x >> " + filepath.Join(home, ".zshrc")})
+	dataDirCmd := mustMarshalRaw(t, map[string]any{"command": "echo '{}' > " + filepath.Join(dataDir, "projects.json")})
+	if g := agent.CheckProtectedToolInput(fullTC.Scope, fullTC.Permission, fullTC.EffectiveReadOnly, "bash", zshrcCmd, nil); g.Protected() {
+		t.Fatalf("PermissionFull bash write ~/.zshrc 不出审批卡，不应锁定保护, got %+v", g)
 	}
-	if g := ext.BuildApprovalGuard(fullTC, "bash", dataDirCmd, nil, false); g.ElevationRequired || !g.ProtectedDataDirWrite {
-		t.Fatalf("PermissionFull bash write DataDir 不出审批卡但仍标出受保护目标, got %+v", g)
+	if g := agent.CheckProtectedToolInput(fullTC.Scope, fullTC.Permission, fullTC.EffectiveReadOnly, "bash", dataDirCmd, nil); !g.Protected() {
+		t.Fatalf("PermissionFull bash write DataDir 仍须标出受保护数据目录目标, got %+v", g)
 	}
 	askTC := &agent.ToolContext{
 		SessionID:  "s-guard-ask",
 		Permission: agent.PermissionAsk,
 		Scope:      workspace.Scope{CWD: wsDir, DataDir: dataDir},
 	}
-	if g := ext.BuildApprovalGuard(askTC, "bash", zshrcCmd, nil, false); !g.ElevationRequired {
-		t.Fatalf("PermissionAsk bash write ~/.zshrc must lock ElevationRequired, got %+v", g)
+	if g := agent.CheckProtectedToolInput(askTC.Scope, askTC.Permission, askTC.EffectiveReadOnly, "bash", zshrcCmd, nil); !g.Protected() {
+		t.Fatalf("PermissionAsk bash write ~/.zshrc must be protected, got %+v", g)
 	}
-	if g := ext.BuildApprovalGuard(askTC, "bash", dataDirCmd, nil, false); !g.ElevationRequired || !g.ProtectedDataDirWrite {
-		t.Fatalf("PermissionAsk bash write DataDir must lock guard, got %+v", g)
+	if g := agent.CheckProtectedToolInput(askTC.Scope, askTC.Permission, askTC.EffectiveReadOnly, "bash", dataDirCmd, nil); !g.Protected() {
+		t.Fatalf("PermissionAsk bash write DataDir must be protected, got %+v", g)
 	}
 	planFullTC := &agent.ToolContext{
 		SessionID:         "s-guard-plan",
@@ -60,9 +60,9 @@ func TestPermissionFullMCPAndGuardConsistency(t *testing.T) {
 		EffectiveReadOnly: true,
 		Scope:             workspace.Scope{CWD: wsDir, DataDir: dataDir},
 	}
-	gPlan := ext.BuildApprovalGuard(planFullTC, "bash", map[string]any{"command": "ls", "escalate": true}, nil, false)
-	if !gPlan.ElevationRequired {
-		t.Fatalf("Plan read-only bash escalate must lock ElevationRequired even in PermissionFull, got %+v", gPlan)
+	gPlan := agent.CheckProtectedToolInput(planFullTC.Scope, planFullTC.Permission, planFullTC.EffectiveReadOnly, "bash", mustMarshalRaw(t, map[string]any{"command": "ls", "escalate": true}), nil)
+	if !gPlan.Protected() {
+		t.Fatalf("Plan read-only bash escalate must be protected even in PermissionFull, got %+v", gPlan)
 	}
 
 	// 2. MCP 工具：完全访问下全部零弹窗；帮我批准下常规工具零弹窗、DestructiveHint=true 自动拦下（也不弹窗）；Plan 只读模式硬拒绝。

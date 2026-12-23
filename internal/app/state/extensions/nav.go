@@ -7,14 +7,8 @@ const (
 	ServerEditorWidth float32 = 520
 	// SkillEditorWidth 是编辑 SKILL.md 模态弹窗宽度。
 	SkillEditorWidth float32 = 560
-	// PendingHooksDialogWidth 是项目待审核钩子逐条审查弹窗宽度。
-	PendingHooksDialogWidth float32 = 580
-	// HookRunsModalWidth 是最近 500 条钩子运行记录查看弹窗宽度。
-	HookRunsModalWidth float32 = 680
 	// MemoryModalWidth 是上下文记忆文件只读预览弹窗宽度。
 	MemoryModalWidth float32 = 620
-	// MaxHookRunRecords 是钩子运行记录查看弹窗保留的最大条目上限。
-	MaxHookRunRecords = 500
 )
 
 // SidebarPage 标识左侧活动栏当前激活的顶层主页面。

@@ -133,21 +133,6 @@ func TestCheckProtectedToolInputMatrix(t *testing.T) {
 			wantData: true,
 		},
 		{
-			name:      "lsp rename targeting .env protected",
-			perm:      PermissionAsk,
-			tool:      "lsp",
-			rawInput:  `{"operation":"rename","path":".env"}`,
-			wantProt:  true,
-			wantHuman: true,
-		},
-		{
-			name:     "lsp definition normal workspace file not protected",
-			perm:     PermissionAsk,
-			tool:     "lsp",
-			rawInput: `{"operation":"definition","path":"main.go"}`,
-			wantProt: false,
-		},
-		{
 			name:     "bash escalate under ask protected",
 			perm:     PermissionAsk,
 			tool:     "bash",

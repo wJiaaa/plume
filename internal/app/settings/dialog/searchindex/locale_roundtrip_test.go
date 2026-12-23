@@ -1,4 +1,4 @@
-// locale_roundtrip_test.go 验证网页搜索与语言服务（LSP）设置页在中文→英文→中文热切换时零重建原位更新。
+// locale_roundtrip_test.go 验证网页搜索设置页在中文→英文→中文热切换时零重建原位更新。
 package searchindex
 
 import (
@@ -10,7 +10,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// TestSearchIndexLocaleRoundTrip 验证 WebSearch 与 LSP 设置页中英双语热切时零根重建且无残留旧语种。
+// TestSearchIndexLocaleRoundTrip 验证 WebSearch 设置页中英双语热切时零根重建且无残留旧语种。
 func TestSearchIndexLocaleRoundTrip(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
@@ -18,7 +18,6 @@ func TestSearchIndexLocaleRoundTrip(t *testing.T) {
 	en := locales.In("en")
 
 	wsState := &WebSearchState{}
-	lspState := &LSPState{}
 
 	rootBuilds := 0
 	tt := ui.NewTester(func() {
@@ -26,7 +25,6 @@ func TestSearchIndexLocaleRoundTrip(t *testing.T) {
 		theme.With(pal, func() {
 			ui.Column().Children(func() {
 				BuildWebSearchPage(wsState, WebSearchHost{})
-				BuildLSPPage(lspState, LSPHost{})
 			})
 		})
 	}, 960, 900)
@@ -35,10 +33,8 @@ func TestSearchIndexLocaleRoundTrip(t *testing.T) {
 
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
-	for _, want := range []string{zh.SidxWebTitle(), zh.SidxLSPTitle(), "语言服务（LSP）"} {
-		if !tt.HasText(want) {
-			t.Fatalf("初始中文页缺少词条 %q，texts=%v", want, tt.Texts())
-		}
+	if !tt.HasText(zh.SidxWebTitle()) {
+		t.Fatalf("初始中文页缺少词条 %q，texts=%v", zh.SidxWebTitle(), tt.Texts())
 	}
 
 	tt.SetLocale("en")
@@ -46,15 +42,11 @@ func TestSearchIndexLocaleRoundTrip(t *testing.T) {
 	if rootBuilds != 1 {
 		t.Fatalf("切换英文触发根视图重建：rootBuilds=%d", rootBuilds)
 	}
-	for _, want := range []string{en.SidxWebTitle(), en.SidxLSPTitle(), "Language Servers (LSP)"} {
-		if !tt.HasText(want) {
-			t.Fatalf("切换英文后未原位更新 %q，texts=%v", want, tt.Texts())
-		}
+	if !tt.HasText(en.SidxWebTitle()) {
+		t.Fatalf("切换英文后未原位更新 %q，texts=%v", en.SidxWebTitle(), tt.Texts())
 	}
-	for _, stale := range []string{zh.SidxWebTitle(), zh.SidxLSPTitle()} {
-		if tt.HasText(stale) {
-			t.Fatalf("切换英文后残留中文词条 %q，texts=%v", stale, tt.Texts())
-		}
+	if tt.HasText(zh.SidxWebTitle()) {
+		t.Fatalf("切换英文后残留中文词条 %q，texts=%v", zh.SidxWebTitle(), tt.Texts())
 	}
 
 	tt.SetLocale("zh-Hans")
@@ -62,10 +54,8 @@ func TestSearchIndexLocaleRoundTrip(t *testing.T) {
 	if rootBuilds != 1 {
 		t.Fatalf("切回中文触发根视图重建：rootBuilds=%d", rootBuilds)
 	}
-	for _, want := range []string{zh.SidxWebTitle(), zh.SidxLSPTitle()} {
-		if !tt.HasText(want) {
-			t.Fatalf("切回中文后未恢复 %q，texts=%v", want, tt.Texts())
-		}
+	if !tt.HasText(zh.SidxWebTitle()) {
+		t.Fatalf("切回中文后未恢复 %q，texts=%v", zh.SidxWebTitle(), tt.Texts())
 	}
 
 	if u := tt.Untracked(); len(u) > 0 {

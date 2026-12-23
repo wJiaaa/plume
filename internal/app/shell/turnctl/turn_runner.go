@@ -31,7 +31,6 @@ import (
 	"plume/internal/core/workspace/project"
 	corescripts "plume/internal/core/workspace/project/scripts"
 	"plume/internal/infra/locales"
-	turnengine "plume/internal/plugin/engine"
 )
 
 // turnLaunchMeta 描述出队或打断启动本轮时附加的来源与打断语义，与 Delivery 正交避免误标 Synthetic。
@@ -480,10 +479,18 @@ func (t *Controller) runTurnInBackground(ctx context.Context, snap turnLaunchSna
 			snap.onTurnStarted(sessionID, snap.parentIDSnap, snap.scopeSnap.CWD)
 		}
 	})
+	extBundle := snap.rt.Ext.ExtBundle
+	turnCWD := snap.scopeSnap.CWD
+	if extBundle != nil && sessionID != "" {
+		extBundle.OnTurnStarted(sessionID, turnCWD)
+	}
 	endTurn := turnAgent.DeliveryBus().BeginTurn(sessionID)
 	var endOnce sync.Once
 	finishBusTurn := func() {
 		endOnce.Do(func() {
+			if extBundle != nil && sessionID != "" {
+				extBundle.OnTurnEnded(sessionID, turnCWD)
+			}
 			endTurn()
 			sessionops.MarkTurnFinishedCause(snap.rt, sessionID)
 			if snap.rt.Ext.Wakeups != nil && sessionID != "" {
@@ -553,7 +560,6 @@ func (t *Controller) buildTurnExecutionRequest(
 			sessionops.RemoveQueueItemMemory(snap.view, itemID)
 		},
 	}
-	effReadOnly := turnengine.ResolveEffectiveTurnReadOnly(ctx, snap.rt.Data.Store, snap.rt.Agent, sessionID, snap.planModeSnap)
 	req := agent.TurnRequest{
 		SessionID:           sessionID,
 		TurnID:              snap.turnID,
@@ -575,7 +581,7 @@ func (t *Controller) buildTurnExecutionRequest(
 		Prompt:              promptCfg,
 		WindowTokens:        snap.modelSnap.ContextTokens,
 		Waiters:             snap.rt.Collab.Waiters,
-		Approver:            turnhost.WrapExtensionsApprover(snap.rt, sessionID, snap.scopeSnap, effPerm, effReadOnly, turnhost.BuildApprover(deps)),
+		Approver:            turnhost.BuildApprover(deps),
 		HumanRequester:      turnhost.BuildHumanRequester(a, t.TurnHost, sessionID),
 		LaunchPlanSession:   turnhost.BuildPlanSessionLauncher(a, t.TurnHost, t.StartTurn),
 		OnPlanApproved: func(enableAuto bool) {

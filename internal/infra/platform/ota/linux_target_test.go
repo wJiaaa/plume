@@ -73,8 +73,8 @@ func TestWindowsNSISBaselineIgnoresUninstallExeAndCleansResourceOldBackups(t *te
 		{installedV1, "v1"},
 		{releaseV2, "v2"},
 	} {
-		tsDir := filepath.Join(dir.path, "tools", "typescript", "node_modules", "typescript")
-		if err := os.MkdirAll(tsDir, 0o755); err != nil {
+		licDir := filepath.Join(dir.path, "tools", "licenses", "ripgrep")
+		if err := os.MkdirAll(licDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		for _, rel := range []string{
@@ -83,7 +83,7 @@ func TestWindowsNSISBaselineIgnoresUninstallExeAndCleansResourceOldBackups(t *te
 			"plume-plugin.exe",
 			"icon.png",
 			".mygo-files",
-			"tools/typescript/node_modules/typescript/package.json",
+			"tools/licenses/ripgrep/LICENSE-MIT",
 		} {
 			if err := os.WriteFile(filepath.Join(dir.path, filepath.FromSlash(rel)), []byte(dir.marker+"-"+rel), 0o755); err != nil {
 				t.Fatal(err)
@@ -119,11 +119,11 @@ func TestWindowsNSISBaselineIgnoresUninstallExeAndCleansResourceOldBackups(t *te
 	if !pathExists(filepath.Join(installedV1, "Plume.exe.old")) || !pathExists(filepath.Join(installedV1, "rg.exe.old")) {
 		t.Fatal("Windows 可执行文件应保留 .old 备份供退出后清理")
 	}
-	if pathExists(filepath.Join(installedV1, "tools", "typescript", "node_modules", "typescript", "package.json.old")) {
+	if pathExists(filepath.Join(installedV1, "tools", "licenses", "ripgrep", "LICENSE-MIT.old")) {
 		t.Fatal("Windows 静态随包工具资源替换后必须立即移除 .old 备份，避免干扰完整性校验")
 	}
-	if got, err := os.ReadFile(filepath.Join(installedV1, "tools", "typescript", "node_modules", "typescript", "package.json")); err != nil || string(got) != "v2-tools/typescript/node_modules/typescript/package.json" {
-		t.Fatalf("随包 TypeScript 资源未更新: got=%q err=%v", got, err)
+	if got, err := os.ReadFile(filepath.Join(installedV1, "tools", "licenses", "ripgrep", "LICENSE-MIT")); err != nil || string(got) != "v2-tools/licenses/ripgrep/LICENSE-MIT" {
+		t.Fatalf("随包工具资源未更新: got=%q err=%v", got, err)
 	}
 }
 

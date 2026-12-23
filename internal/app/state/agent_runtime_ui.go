@@ -67,8 +67,6 @@ type AgentRuntimeState struct {
 	SidebarNav            stateext.SidebarNavState
 	ExtensionsHub         stateext.HubState
 	Elicitation           stateext.ElicitationState
-	PendingHooks          stateext.PendingHooksState
-	HookRunsModal         stateext.HookRunsModalState
 	MemoryPreview         stateext.MemoryPreviewState
 	SettingsPluginsActive bool
 }

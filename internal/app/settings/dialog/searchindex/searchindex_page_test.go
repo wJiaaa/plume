@@ -1,18 +1,15 @@
-// searchindex_page_test.go 无头测试网页搜索页与语言服务（LSP）概览页：
-// 6 大搜索源卡片、再次点击取消选源回到自动模式、多 Key 自动模式歧义 Banner、Vault 加密保存与显式清除、FocusBind 真失焦；
-// 工作区切换、5 语言 LSP 探测状态、复制路径、安装抽屉展开与异步探测刷新。
+// searchindex_page_test.go 无头测试网页搜索页：
+// 6 大搜索源卡片、再次点击取消选源回到自动模式、多 Key 自动模式歧义 Banner、Vault 加密保存与显式清除、FocusBind 真失焦。
 package searchindex
 
 import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
-	corelsp "plume/internal/core/agent/runtime/lsp"
 	"plume/internal/core/agent/runtime/websearch"
 	"plume/internal/infra/locales"
 	"plume/internal/infra/storage/vault"
@@ -209,140 +206,6 @@ func TestWebSearchSixProvidersToggleAutoAmbiguousBannerVaultKeyAndFocusBind(t *t
 	assertNoReactiveIssues(t, tester)
 }
 
-func TestLSPPageProbeCopyAndInstallGuide(t *testing.T) {
-	ws := t.TempDir()
-	var copiedText string
-	var copiedToast string
-
-	st := NewLSPState()
-	host := LSPHost{
-		WorkspaceRoot: ws,
-		Reduced:       true,
-		OnCopyTextWithToast: func(text, toastMsg string) {
-			copiedText = text
-			copiedToast = toastMsg
-		},
-		LSPLookPath: func(_ string, lang corelsp.Language, cand corelsp.ServerCandidate, _ []string) (string, bool) {
-			if lang == corelsp.LangGo && cand.Name == "gopls" {
-				return "/usr/local/bin/gopls", true
-			}
-			return "", false
-		},
-		LSPEnvFunc: func() []string { return nil },
-	}
-
-	p := theme.Compute(false, theme.AccentBlue, 0.5)
-	p.Reduced = true
-	tester := ui.NewTester(func() {
-		c := ui.Current()
-		c.Root().Style(s.Background(p.Shell))
-		BuildLSPPage(st, host)
-	}, 920, 960)
-	defer tester.Close()
-
-	tester.Frame()
-
-	// 验证 LSP 列表：汇总 1 / 5 已就绪、Go 复制路径、未安装项按需展开安装抽屉与一键复制命令。
-	if _, ok := tester.Find("1 / 5 已就绪"); !ok {
-		t.Fatalf("LSP 区块头应展示 1 / 5 已就绪，texts=%v", tester.Texts())
-	}
-	if _, ok := tester.Find("/usr/local/bin/gopls"); !ok {
-		t.Fatalf("LSP 卡片应展示 gopls 可执行路径，texts=%v", tester.Texts())
-	}
-	if _, ok := tester.Find("TypeScript / JavaScript"); !ok {
-		t.Fatalf("LSP 卡片应展示 TypeScript / JavaScript 探测项，texts=%v", tester.Texts())
-	}
-	if _, ok := tester.Find("npm install -g typescript-language-server typescript"); ok {
-		t.Fatal("未展开安装指引抽屉前不应直接倾倒长安装命令")
-	}
-
-	if err := tester.Click("复制路径 · Go"); err != nil {
-		t.Fatalf("点击 Go 复制路径失败：%v", err)
-	}
-	tester.Frame()
-	if copiedText != "/usr/local/bin/gopls" || copiedToast != locales.SidxCopyPathToast() {
-		t.Fatalf("复制 Go 路径回调异常：text=%q toast=%q", copiedText, copiedToast)
-	}
-
-	if err := tester.Click("安装指引 · TypeScript / JavaScript"); err != nil {
-		t.Fatalf("点击展开 TS 安装指引失败：%v", err)
-	}
-	tester.Frame()
-	const tsCmd = "npm install -g typescript-language-server typescript"
-	if _, ok := tester.Find(tsCmd); !ok {
-		t.Fatalf("展开 TS 安装指引后应展示结构化安装命令，texts=%v", tester.Texts())
-	}
-	if err := tester.Click("复制 · " + tsCmd); err != nil {
-		t.Fatalf("点击复制 TS 安装命令失败：%v", err)
-	}
-	tester.Frame()
-	if copiedText != tsCmd || copiedToast != locales.SidxCopyCmdToast() {
-		t.Fatalf("复制 TS 命令回调异常：text=%q toast=%q", copiedText, copiedToast)
-	}
-	if _, ok := tester.Find("已复制"); !ok {
-		t.Fatalf("复制后按钮应切为「已复制」状态，texts=%v", tester.Texts())
-	}
-	if err := tester.Click("安装指引 · TypeScript / JavaScript"); err != nil {
-		t.Fatalf("点击收起 TS 安装指引失败：%v", err)
-	}
-	tester.Frame()
-	if st.ExpandedLSP[corelsp.LangTypeScript] {
-		t.Fatal("再次点击后 TS 安装抽屉应收起")
-	}
-	assertNoReactiveIssues(t, tester)
-}
-
-func TestLSPPageAsyncProbe(t *testing.T) {
-	ws := t.TempDir()
-	uiQueue := make(chan func(), 32)
-	drainOne := func() {
-		select {
-		case fn := <-uiQueue:
-			fn()
-		case <-time.After(3 * time.Second):
-			t.Fatal("等待异步 UI 回调超时")
-		}
-	}
-
-	lspRelease := make(chan struct{})
-	st := NewLSPState()
-	host := LSPHost{
-		WorkspaceRoot: ws,
-		Reduced:       true,
-		Update: func(fn func()) {
-			uiQueue <- fn
-		},
-		ProbeLSP: func(workspaceRoot string) []LSPProbeStatus {
-			<-lspRelease
-			return []LSPProbeStatus{
-				{Language: corelsp.LangGo, DisplayName: "Go", Found: true, ServerName: "gopls", BinaryPath: "/opt/bin/gopls"},
-			}
-		},
-	}
-
-	p := theme.Compute(false, theme.AccentBlue, 0.5)
-	p.Reduced = true
-	tester := ui.NewTester(func() {
-		c := ui.Current()
-		c.Root().Style(s.Background(p.Shell))
-		BuildLSPPage(st, host)
-	}, 920, 960)
-	defer tester.Close()
-
-	// 首帧异步触发 LSP 探测，绝不阻塞 UI 主线程。
-	tester.Frame()
-	if !st.LSPProbing {
-		t.Fatal("配置 Host.Update 后 LSP 探测应以异步后台任务执行")
-	}
-	close(lspRelease)
-	drainOne()
-	tester.Frame()
-	if st.LSPProbing || len(st.LSPStatuses) != 1 || st.LSPStatuses[0].BinaryPath != "/opt/bin/gopls" {
-		t.Fatalf("异步 LSP 探测完成后应更新状态：probing=%v statuses=%+v", st.LSPProbing, st.LSPStatuses)
-	}
-	assertNoReactiveIssues(t, tester)
-}
-
 func assertNoReactiveIssues(t *testing.T, tester *ui.Tester) {
 	t.Helper()
 	if got := tester.Untracked(); len(got) != 0 {
@@ -354,72 +217,4 @@ func assertNoReactiveIssues(t *testing.T, tester *ui.Tester) {
 	if got := tester.StaticEffects(); len(got) != 0 {
 		t.Fatalf("期望 StaticEffects() 为空，实际=%v", got)
 	}
-}
-
-func TestLSPWorkspaceSelectMenuSwitchEscapeAndResetOverlays(t *testing.T) {
-	wsA := t.TempDir()
-	wsB := t.TempDir()
-	st := NewLSPState()
-	host := LSPHost{
-		WorkspaceRoot: wsA,
-		Projects: []ProjectChoice{
-			{ID: "pa", Name: "Alpha", RootPath: wsA},
-			{ID: "pb", Name: "Beta", RootPath: wsB},
-		},
-		Reduced:  true,
-		ProbeLSP: func(string) []LSPProbeStatus { return nil },
-	}
-	p := theme.Compute(false, theme.AccentBlue, 0.5)
-	p.Reduced = true
-
-	tester := ui.NewTester(func() {
-		c := ui.Current()
-		c.Root().Style(s.Background(p.Shell))
-		theme.With(p, func() {
-			BuildLSPPage(st, host)
-		})
-	}, 920, 960)
-	defer tester.Close()
-	tester.Frame()
-
-	wsLabel := locales.SidxWorkspaceLabel()
-	if err := tester.Click(wsLabel); err != nil {
-		t.Fatalf("点击工作区下拉失败：%v", err)
-	}
-	tester.Frame()
-	if !st.ProjectMenuOpen || !st.HasChildOverlay() {
-		t.Fatalf("展开工作区菜单后状态异常：open=%v overlay=%v", st.ProjectMenuOpen, st.HasChildOverlay())
-	}
-
-	// Esc 关闭并同步 ProjectMenuOpen。
-	tester.Key(0, ui.KeyEscape)
-	tester.Frame()
-	if st.ProjectMenuOpen || st.HasChildOverlay() {
-		t.Fatalf("按 Esc 后工作区菜单应关闭：open=%v overlay=%v", st.ProjectMenuOpen, st.HasChildOverlay())
-	}
-
-	// 重开后 ResetOverlays 应关闭弹层。
-	if err := tester.Click(wsLabel); err != nil {
-		t.Fatalf("重开工作区下拉失败：%v", err)
-	}
-	tester.Frame()
-	st.ResetOverlays()
-	tester.Frame()
-	if st.ProjectMenuOpen || st.HasChildOverlay() {
-		t.Fatalf("ResetOverlays 后工作区菜单应关闭：open=%v overlay=%v", st.ProjectMenuOpen, st.HasChildOverlay())
-	}
-
-	// 重开并切换至 Beta。
-	if err := tester.Click(wsLabel); err != nil {
-		t.Fatalf("第三次打开工作区下拉失败：%v", err)
-	}
-	tester.Frame()
-	if err := tester.Click(wsLabel + " · Beta"); err != nil {
-		t.Fatalf("点击工作区 Beta 失败：%v", err)
-	}
-	tester.Frame()
-	if st.SelectedWorkspace != wsB || st.ProjectMenuOpen || st.HasChildOverlay() {
-		t.Fatalf("切换工作区后状态异常：ws=%q want=%q open=%v", st.SelectedWorkspace, wsB, st.ProjectMenuOpen)
-	}
-	assertNoReactiveIssues(t, tester)
 }

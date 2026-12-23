@@ -1064,6 +1064,7 @@
   },
   "projectCreateRemoveFolderTooltip": "移除文件夹",
   "commonRetry": "重试",
+  "commonTimeout": "超时",
   "commonCreate": "创建",
   "commonLoading": "加载中…",
   "commonDismissToast": "关闭提示",
@@ -5228,9 +5229,7 @@
   "panelTasksDesc": "查看并管理运行中与已结束的后台命令、监视任务与端口",
   "settingsNavGroupVCS": "代码与版本控制",
   "settingsNavScripts": "项目脚本",
-  "settingsNavHooks": "钩子",
   "settingsNavWebSearch": "网页搜索",
-  "settingsNavLSP": "语言服务",
   "settingsNavMemory": "记忆",
   "sidebarPageChats": "对话",
   "sidebarPageExtensions": "扩展",
@@ -5257,7 +5256,6 @@
   "toolVerbMCPSearch": "搜索连接器工具",
   "toolVerbMCPCall": "调用连接器工具",
   "toolVerbLearn": "记录项目记忆",
-  "toolVerbLSP": "查询语言服务",
   "toolGroupBashOutput": "查看后台输出 {count} 次",
   "@toolGroupBashOutput": {
     "placeholders": {
@@ -7460,173 +7458,6 @@
   "sidxProvDDGWebName": "DuckDuckGo 网页",
   "sidxProvDDGWebCost": "免配置 · 易限流",
   "sidxProvDDGWebDesc": "直接抓取无脚本网页结果，无需注册，但高频检索容易被临时拦截。",
-  "sidxWorkspaceLabel": "当前工作区",
-  "sidxNoWorkspaceHint": "请先选择或打开一个项目工作区以查看语言服务探测状态。",
-  "sidxLSPTitle": "语言服务（LSP）",
-  "sidxLSPSubtitle": "按需懒启动并探测本机 5 大语言官方服务器，支持路径复制与安装指引。",
-  "sidxLSPRefresh": "重新探测",
-  "sidxLSPProbingText": "探测中…",
-  "sidxLSPReadySummary": "{ready} / {total} 已就绪",
-  "@sidxLSPReadySummary": {
-    "placeholders": {
-      "ready": {
-        "type": "int"
-      },
-      "total": {
-        "type": "int"
-      }
-    }
-  },
-  "sidxLSPFoundBadge": "已就绪",
-  "sidxLSPMissingBadge": "未安装",
-  "sidxLSPRunningBadge": "PID {pid}",
-  "@sidxLSPRunningBadge": {
-    "placeholders": {
-      "pid": {
-        "type": "int"
-      }
-    }
-  },
-  "sidxLSPNeedsPrefix": "需要 ",
-  "sidxLSPInstallGuideAction": "安装指引",
-  "sidxLSPCollapseGuideAction": "收起",
-  "sidxLSPInstallGuideHint": "在终端安装以下任一服务器后，点击「重新探测」即可生效：",
-  "sidxCopyAction": "复制",
-  "sidxCopyPathAction": "复制路径",
-  "sidxCopiedStatus": "已复制",
-  "sidxCopyCmdToast": "已复制安装命令",
-  "sidxCopyPathToast": "已复制服务器路径",
-  "hooksTitle": "钩子",
-  "hooksSubtitle": "在会话与工具调用的 9 个生命周期节点执行自定义命令；项目级钩子按内容指纹逐条审核后才会生效。",
-  "hooksScopeLabel": "作用域",
-  "hooksScopeGlobal": "全局",
-  "hooksScopeProject": "项目",
-  "hooksProjectsGroup": "项目工作区",
-  "hooksNoProjectsHint": "当前没有可用项目工作区，请先添加或打开项目后再配置项目级钩子。",
-  "hooksAddHook": "新建钩子",
-  "hooksEditHook": "编辑钩子",
-  "hooksDeleteHook": "删除钩子",
-  "hooksRefresh": "刷新",
-  "hooksPendingBannerTitle": "当前项目有 {count} 条待审核钩子指纹",
-  "@hooksPendingBannerTitle": {
-    "placeholders": {
-      "count": {
-        "type": "int"
-      }
-    }
-  },
-  "hooksPendingBannerDetail": "来自项目 .plume/config.json 的新增或改动钩子在点击「信任」前不会执行；不同 Git 工作树需分别审核。",
-  "hooksLoadErrorTitle": "项目钩子配置读取失败",
-  "hooksEmptyGlobalTitle": "还没有配置全局钩子",
-  "hooksEmptyGlobalDetail": "全局钩子保存在用户配置目录，对所有会话立即生效，适合通知提醒、审计日志或通用校验。",
-  "hooksEmptyProjectTitle": "该项目还没有配置钩子",
-  "hooksEmptyProjectDetail": "通过此处新建的项目钩子会写入 .plume/config.json 并自动加入当前工作区的信任列表。",
-  "hooksMatcherAll": "匹配全部 (*)",
-  "hooksModeShell": "Shell",
-  "hooksModeProcess": "进程",
-  "hooksAsyncBadge": "后台异步",
-  "hooksDisabledBadge": "已停用",
-  "hooksTrustApproved": "已信任",
-  "hooksTrustPending": "待审核",
-  "hooksTrustRejected": "已拒绝",
-  "hooksApproveAction": "信任",
-  "hooksRejectAction": "拒绝",
-  "hooksEditAction": "编辑",
-  "hooksDeleteAction": "删除",
-  "hooksApproveNamed": "信任 {name}",
-  "@hooksApproveNamed": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "hooksRejectNamed": "拒绝 {name}",
-  "@hooksRejectNamed": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "hooksEditNamed": "编辑 {name}",
-  "@hooksEditNamed": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "hooksDeleteNamed": "删除 {name}",
-  "@hooksDeleteNamed": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "hooksAddForEvent": "在 {event} 下新建钩子",
-  "@hooksAddForEvent": {
-    "placeholders": {
-      "event": {
-        "type": "String"
-      }
-    }
-  },
-  "hooksTimeoutSeconds": "{sec}s",
-  "@hooksTimeoutSeconds": {
-    "placeholders": {
-      "sec": {
-        "type": "int"
-      }
-    }
-  },
-  "hooksEventFieldLabel": "生命周期事件",
-  "hooksNameFieldLabel": "名称（可选）",
-  "hooksNamePlaceholder": "例如：提交前格式化、危险命令拦截",
-  "hooksMatcherFieldLabel": "匹配词（留空或 * 表示匹配全部）",
-  "hooksMatcherHintTool": "例如：bash|write_file 或 *（按工具名匹配）",
-  "hooksMatcherHintReason": "例如：startup|resume 或 error|aborted（按原因匹配）",
-  "hooksMatcherHintGeneral": "留空或填 * 匹配该事件全部触发",
-  "hooksModeFieldLabel": "执行模式",
-  "hooksCommandFieldLabel": "命令",
-  "hooksCommandPlaceholderSh": "例如：echo \"$PLUME_EVENT\" && ./scripts/check.sh",
-  "hooksCommandPlaceholderBin": "例如：/usr/local/bin/my-hook 或 go",
-  "hooksArgsFieldLabel": "参数列表（空格分隔，支持双引号）",
-  "hooksArgsPlaceholder": "例如：run ./cmd/hook --strict",
-  "hooksArgsHint": "进程模式直接启动可执行文件，不经过 Shell 解释，可降低命令注入风险。",
-  "hooksTimeoutFieldLabel": "超时时间（秒）",
-  "hooksTimeoutPlaceholder": "60",
-  "hooksAsyncFieldLabel": "后台异步执行",
-  "hooksAsyncFieldDetail": "开启后不阻塞对话主流程，无法阻断或注入上下文。",
-  "hooksEnabledFieldLabel": "启用此钩子",
-  "hooksEnabledFieldDetail": "仅启停开关变动不会重置项目钩子的内容信任指纹。",
-  "hooksAutoTrustNotice": "保存项目钩子将写入 .plume/config.json 并自动信任当前工作区指纹。",
-  "hooksCommandRequired": "请填写要执行的命令或可执行文件路径。",
-  "hooksTimeoutInvalid": "超时时间必须为正整数（单位：秒，默认 60）。",
-  "hooksArgsInvalid": "参数列表引号未闭合，请检查后重试。",
-  "hooksStoreUnavailable": "钩子存储尚未初始化，无法执行保存操作。",
-  "hooksSave": "保存",
-  "hooksCancel": "取消",
-  "hooksDeleteConfirmTitle": "删除钩子「{name}」？",
-  "@hooksDeleteConfirmTitle": {
-    "placeholders": {
-      "name": {
-        "type": "String"
-      }
-    }
-  },
-  "hooksDeleteConfirmDetail": "将从当前作用域配置中移除该钩子，操作无法撤销。",
-  "hooksDeleteConfirmAction": "删除",
-  "hooksEventSessionStart": "会话启动或恢复时触发（可注入前置上下文）",
-  "hooksEventUserPromptSubmit": "用户发送消息前触发（可校验阻断或附加提示）",
-  "hooksEventPreToolUse": "工具执行前触发（可审批决策或改写输入）",
-  "hooksEventPermissionRequest": "工具请求用户审批时触发（无法绕过提权与写数据目录护栏）",
-  "hooksEventPostToolUse": "工具执行成功后触发（可追加结果说明）",
-  "hooksEventPostToolUseFailure": "工具执行失败后触发（可诊断或补救提示）",
-  "hooksEventStop": "模型准备结束本轮回复时触发（可要求继续执行）",
-  "hooksEventStopFailure": "回合异常中止时通知（error / aborted / stalled 等）",
-  "hooksEventSessionEnd": "会话删除、归档、移动或应用退出时通知",
   "memTitle": "记忆",
   "memSubtitle": "管理随用户携带的个人记忆与按主仓归属的项目记忆；会话开启首轮冻结生效记忆，改动将在下一次请求生效。",
   "memRefresh": "刷新",
@@ -7984,14 +7815,6 @@
   "extElicitSubmit": "提交",
   "extElicitDecline": "拒绝提供",
   "extElicitCancel": "取消",
-  "extPendingHooksBtn": "逐条审查",
-  "extPendingHooksTitle": "审查当前工作树待审核项目钩子",
-  "extPendingApprove": "批准信任",
-  "extPendingReject": "拒绝",
-  "extPendingApproveSel": "批准所选",
-  "extPendingRejectSel": "拒绝所选",
-  "extHookRunsTitle": "钩子运行记录（最近 500 条）",
-  "extHookRunsEmpty": "当前筛选条件下没有钩子运行记录。",
   "extMemoryReadOnly": "只读",
   "extMemoryNeverPrompt": "尚未进入提示词",
   "extAddSkillLabel": "添加技能",
@@ -8099,12 +7922,6 @@
   "extLoginScope": "需补充权限",
   "extLoginIssuer": "需重新验证",
   "extLoginNeeded": "需要 OAuth 登录",
-  "extHookStatusOK": "正常",
-  "extHookStatusBlocked": "已阻断",
-  "extHookStatusUntrusted": "未信任",
-  "extHookStatusFailed": "失败",
-  "extHookStatusTimeout": "超时",
-  "extHookStatusAsync": "后台",
   "extScopeSkillWorkspace": "项目 · {origin}",
   "@extScopeSkillWorkspace": {
     "placeholders": {

@@ -15,7 +15,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	stateext "plume/internal/app/state/extensions"
-	"plume/internal/core/agent/runtime/hooks"
 	"plume/internal/core/agent/runtime/mcp"
 	"plume/internal/core/agent/runtime/mcp/content"
 	"plume/internal/core/commands/memory"
@@ -85,32 +84,6 @@ func TestModalDialogsAllowBackdropCloseWhileInputFocused(t *testing.T) {
 		t.Fatal("连接器编辑弹窗输入框聚焦时点击暗幕应立即关闭")
 	}
 	assertCleanExtSignals(t, srvTester)
-
-	// 3. 钩子运行记录弹窗：搜索框获焦时按 Esc 先退焦不关窗，聚焦态点击暗幕直接关闭。
-	runs := &stateext.HookRunsModalState{}
-	runs.Show("s1")
-	runs.FocusField = "search"
-	runsTester := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHookRunsModal(runs, HookRunsHost{})
-	}, 960, 760)
-	runsTester.Frame()
-	runsTester.Key(0, ui.KeyEscape)
-	runsTester.Frame()
-	if !runs.Open || runs.FocusField != "dialog" {
-		t.Fatalf("搜索框聚焦按 Esc 应先退焦不关窗：open=%v focus=%q", runs.Open, runs.FocusField)
-	}
-	runs.FocusField = "search"
-	SyncHookRunsState(runs)
-	runsTester.Frame()
-	runsTester.Press(ui.Point{X: 8, Y: 8}, 0)
-	runsTester.Frame()
-	runsTester.Release(ui.Point{X: 8, Y: 8})
-	runsTester.Frame()
-	if runs.Open {
-		t.Fatal("运行记录弹窗搜索框聚焦时点击暗幕应立即关闭")
-	}
-	assertCleanExtSignals(t, runsTester)
 }
 
 func TestElicitationCardSessionIsolationAndFIFOAdvance(t *testing.T) {
@@ -383,27 +356,4 @@ func TestMemoryPreviewModalCapsLargeFilesAndHookRunsFiltersSession(t *testing.T)
 		t.Fatal("点击复制应仍复制完整记忆正文")
 	}
 	assertCleanExtSignals(t, memTester)
-
-	// 2. HookRunsModal 按会话精确隔离，混入其他会话记录不串显也不计入总数。
-	runsState := &stateext.HookRunsModalState{}
-	runsState.Show("s1")
-	runsTester := ui.NewTester(func() {
-		ui.Current().Root().Style(s.Background(p.Shell))
-		BuildHookRunsModal(runsState, HookRunsHost{
-			Records: func() []hooks.RunRecord {
-				return []hooks.RunRecord{
-					{ID: "hk-s1", SessionID: "s1", Event: hooks.EventPreToolUse, Command: "cmd-s1", Status: hooks.RunStatusOK},
-					{ID: "hk-s2", SessionID: "s2", Event: hooks.EventPreToolUse, Command: "cmd-s2", Status: hooks.RunStatusBlocked},
-				}
-			},
-		})
-	}, 880, 720)
-	runsTester.Frame()
-	if _, ok := runsTester.Find("1 / 1"); !ok {
-		t.Fatalf("按会话 s1 过滤后计数应为 1 / 1，texts=%v", runsTester.Texts())
-	}
-	if _, ok := runsTester.Find("cmd-s2"); ok {
-		t.Fatal("其他会话 s2 的钩子运行记录绝不应串显")
-	}
-	assertCleanExtSignals(t, runsTester)
 }

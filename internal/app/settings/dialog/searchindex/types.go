@@ -1,37 +1,17 @@
-// types.go 定义网页搜索与语言服务设置页的数据模型、可注入图标槽位、宿主契约与本地化聚合辅助。
+// types.go 定义网页搜索设置页的数据模型、可注入图标槽位、宿主契约与本地化聚合辅助。
 package searchindex
 
 import (
-	"context"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 
-	corelsp "plume/internal/core/agent/runtime/lsp"
 	"plume/internal/core/agent/runtime/websearch"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/tokens/icons"
 )
 
-// ProjectChoice 描述可供语言服务页切换的工作区项目。
-type ProjectChoice struct {
-	ID       string
-	Name     string
-	RootPath string
-}
-
-// LSPProbeStatus 描述单个语言大类的 LSP 服务器本地探测结果与安装指引。
-type LSPProbeStatus struct {
-	Language    corelsp.Language
-	DisplayName string
-	Found       bool
-	ServerName  string
-	BinaryPath  string
-	RunningPID  int
-	InstallHint string
-}
-
-// Icons 允许总装层覆写网页搜索与语言服务页面使用的图标；未指定时自动回退至 internal/ui/tokens/icons。
+// Icons 允许总装层覆写网页搜索页面使用的图标；未指定时自动回退至 internal/ui/tokens/icons。
 type Icons struct {
 	Globe        *ui.SVG
 	Search       *ui.SVG
@@ -90,23 +70,6 @@ type WebSearchHost struct {
 	Icons     Icons
 	OnOpenURL func(url string)
 	OnChanged func(view websearch.SettingsView)
-}
-
-// LSPHost 注入语言服务页所需的工作区列表、LSP 探测配置、剪贴板回调与可选异步主线程调度器。
-type LSPHost struct {
-	WorkspaceRoot       string
-	Projects            []ProjectChoice
-	Reduced             bool
-	Icons               Icons
-	LifeCtx             context.Context
-	Update              func(fn func())
-	RunAsync            func(fn func())
-	OnCopyTextWithToast func(text, toastMsg string)
-	ProbeLSP            func(workspaceRoot string) []LSPProbeStatus
-	LSPOverrides        map[corelsp.Language]corelsp.ServerSpec
-	LSPEnvFunc          func() []string
-	LSPLookPath         corelsp.LookPathFunc
-	ActiveLSPServers    func() []corelsp.ServerStatus
 }
 
 func ambiguousDetailText(names []string) string {

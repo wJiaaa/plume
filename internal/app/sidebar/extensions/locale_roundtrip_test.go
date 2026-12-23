@@ -1,4 +1,4 @@
-// locale_roundtrip_test.go 验证扩展中心主页面、活动栏导航面包屑、钩子运行记录弹窗与连接器编辑弹窗在中英文热切换时零重建原位更新。
+// locale_roundtrip_test.go 验证扩展中心主页面、活动栏导航面包屑与连接器编辑弹窗在中英文热切换时零重建原位更新。
 package extensions
 
 import (
@@ -14,7 +14,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// TestExtensionsHubLocaleRoundTrip 验证扩展中心与钩子运行记录弹窗在中英双语热切时零重建原位更新。
+// TestExtensionsHubLocaleRoundTrip 验证扩展中心在中英双语热切时零重建原位更新。
 func TestExtensionsHubLocaleRoundTrip(t *testing.T) {
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = true
@@ -22,7 +22,6 @@ func TestExtensionsHubLocaleRoundTrip(t *testing.T) {
 	en := locales.In("en")
 
 	hubSt := &stateext.HubState{}
-	runsSt := &stateext.HookRunsModalState{Open: true}
 
 	rootBuilds := 0
 	tt := ui.NewTester(func() {
@@ -30,7 +29,6 @@ func TestExtensionsHubLocaleRoundTrip(t *testing.T) {
 		theme.With(pal, func() {
 			ui.Column().Children(func() {
 				BuildHubPage(hubSt, HubHost{})
-				BuildHookRunsModal(runsSt, HookRunsHost{})
 			})
 		})
 	}, 960, 840)
@@ -39,7 +37,7 @@ func TestExtensionsHubLocaleRoundTrip(t *testing.T) {
 
 	tt.SetLocale("zh-Hans")
 	tt.Frame()
-	for _, want := range []string{zh.ExtTabSkills(), zh.ExtTabConnectors(), zh.ExtTabPlugins(), zh.ExtHookRunsTitle(), zh.ExtHookRunsEmpty()} {
+	for _, want := range []string{zh.ExtTabSkills(), zh.ExtTabConnectors(), zh.ExtTabPlugins()} {
 		if !tt.HasText(want) {
 			t.Fatalf("初始中文页缺少词条 %q，texts=%v", want, tt.Texts())
 		}
@@ -50,12 +48,12 @@ func TestExtensionsHubLocaleRoundTrip(t *testing.T) {
 	if rootBuilds != 1 {
 		t.Fatalf("切换英文触发根视图重建：rootBuilds=%d", rootBuilds)
 	}
-	for _, want := range []string{en.ExtTabSkills(), en.ExtTabConnectors(), en.ExtTabPlugins(), en.ExtHookRunsTitle(), en.ExtHookRunsEmpty()} {
+	for _, want := range []string{en.ExtTabSkills(), en.ExtTabConnectors(), en.ExtTabPlugins()} {
 		if !tt.HasText(want) {
 			t.Fatalf("切换英文后未原位更新 %q，texts=%v", want, tt.Texts())
 		}
 	}
-	for _, stale := range []string{zh.ExtTabSkills(), zh.ExtTabConnectors(), zh.ExtHookRunsTitle()} {
+	for _, stale := range []string{zh.ExtTabSkills(), zh.ExtTabConnectors()} {
 		if tt.HasText(stale) {
 			t.Fatalf("切换英文后残留中文词条 %q，texts=%v", stale, tt.Texts())
 		}
@@ -66,7 +64,7 @@ func TestExtensionsHubLocaleRoundTrip(t *testing.T) {
 	if rootBuilds != 1 {
 		t.Fatalf("切回中文触发根视图重建：rootBuilds=%d", rootBuilds)
 	}
-	for _, want := range []string{zh.ExtTabSkills(), zh.ExtTabConnectors(), zh.ExtHookRunsTitle()} {
+	for _, want := range []string{zh.ExtTabSkills(), zh.ExtTabConnectors()} {
 		if !tt.HasText(want) {
 			t.Fatalf("切回中文后未恢复 %q，texts=%v", want, tt.Texts())
 		}
