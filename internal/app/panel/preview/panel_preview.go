@@ -390,10 +390,14 @@ func (a *view) loadFilePreviewForTab(tabID int, st *TabState, opts previewLoadOp
 			}
 			st.MdPrepared = preparedMD
 			st.Ed = &editor.State{
-				Buffer:          buf,
-				ReadOnly:        true,
-				SoftWrap:        st.Wrap,
-				NoScrollPastEnd: true,
+				Buffer:            buf,
+				ReadOnly:          true,
+				SoftWrap:          st.Wrap,
+				GutterPadding:     10,
+				Whitespace:        editor.WhitespaceNone,
+				NoStickyScroll:    true,
+				NoScrollPastEnd:   true,
+				NoScrollbarCarets: true,
 			}
 			if st.TargetLine > 0 {
 				jumpEditorToLine(st.Ed, res.Text, st.TargetLine)

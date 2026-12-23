@@ -7,9 +7,11 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/png"
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +25,7 @@ import (
 	"plume/internal/app/state/kit"
 	statewf "plume/internal/app/state/workflow"
 	"plume/internal/core/session"
+	"plume/internal/ui/tokens/codetheme"
 	"plume/internal/ui/tokens/theme"
 )
 
@@ -481,4 +484,143 @@ func TestPreviewEditorRevealScrollAndPDFBitmapKey(t *testing.T) {
 	palSig.Set(darkPal)
 	tt.Frame()
 	assertPreviewSignalHygiene(t, tt)
+}
+
+func TestPreviewCodeContextMenuAndStyle(t *testing.T) {
+	shotDir := strings.TrimSpace(os.Getenv("PLUME_DUMP_PREVIEW_MENU_SHOTS"))
+	dir := t.TempDir()
+	filePath := filepath.Join(dir, "tracker.go")
+	content := strings.Join([]string{
+		"package tracker",
+		"",
+		"type turnTracker struct {",
+		"\tsignals int",
+		"}",
+		"",
+		"func (t *turnTracker) Count() int { return t.signals }",
+		"",
+		"func (t *turnTracker) MarkRow(key string, turn int) bool {",
+		"\tif key == \"\" || turn <= 0 {",
+		"\t\treturn false",
+		"\t}",
+		"\tt.signals += turn",
+		"\treturn true",
+		"}",
+		"",
+	}, "\n")
+	if err := os.WriteFile(filePath, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	buildTheme := func(p theme.Palette, bg s.Color) *editor.Theme {
+		ct := codetheme.SyntaxColors(p, bg, codetheme.DefaultLightID, codetheme.DefaultDarkID)
+		fg := ct.Text
+		ct.LineNumber = fg.Alpha(0.42)
+		ct.ActiveLineNumber = fg
+		ct.ActiveLine = fg.Alpha(0.04)
+		ct.ActiveLineGutter = fg.Alpha(0.05)
+		ct.GutterBorder = fg.Alpha(0.08)
+		ct.Selection = p.Accent.Alpha(0.22)
+		ct.InactiveSelection = p.Accent.Alpha(0.14)
+		ct.MatchingBracket = p.Accent.Alpha(0.28)
+		ct.Match = p.Accent.Alpha(0.24)
+		ct.CurrentMatch = p.Accent.Alpha(0.42)
+		ct.Occurrence = p.Accent.Alpha(0.12)
+		return ct
+	}
+
+	for _, dark := range []bool{false, true} {
+		mode := "light"
+		if dark {
+			mode = "dark"
+		}
+		t.Run(mode, func(t *testing.T) {
+			ed := &editor.State{
+				Buffer:            buildPreviewEditorBuffer(filePath, content),
+				ReadOnly:          true,
+				SoftWrap:          true,
+				GutterPadding:     10,
+				Whitespace:        editor.WhitespaceNone,
+				NoStickyScroll:    true,
+				NoScrollPastEnd:   true,
+				NoScrollbarCarets: true,
+			}
+			st := &TabState{
+				Path:    filePath,
+				RelPath: "internal/tracker/tracker.go",
+				Mode:    ModeCode,
+				Text:    content,
+				Ed:      ed,
+				Wrap:    true,
+			}
+			a := &state.App{}
+			h := &Host{PlumeEditorTheme: buildTheme}
+			h.setTabState(19, st)
+			ref := statewf.PanelTabRef{ID: 19, Kind: string(state.PanelPreview)}
+
+			pal := theme.Compute(dark, theme.AccentBlue, 0.5)
+			tt := ui.NewTester(func() {
+				palSig := ui.NewSignal(pal)
+				theme.Bind(palSig)
+				ui.Current().Root().Style(s.Background(theme.ColorOf(palSig, func(cur theme.Palette) s.Color { return cur.Shell })))
+				BuildPreviewPane(a, h, ref)
+			}, 560, 380)
+			defer tt.Close()
+			defer tt.SetLocale("")
+			tt.SetDark(dark)
+			tt.SetLocale("zh-Hans")
+			tt.Frame()
+			ed.Select(18, 42)
+			tt.Frame()
+
+			tt.RightClickAt(ui.Point{X: 220, Y: 140})
+			tt.Frame()
+			tt.Frame()
+			tt.Advance(220 * time.Millisecond)
+
+			if tt.SystemMenu() != nil {
+				t.Fatalf("%s 文件预览右键不应弹出系统原生菜单", mode)
+			}
+			var items []string
+			for _, acc := range tt.AccessAll() {
+				if acc.Role == ui.RoleMenuItem {
+					items = append(items, acc.Name)
+				}
+			}
+			for _, want := range []string{"复制", "全选", "查找", "复制相对路径", "在访达中显示", "用默认应用打开"} {
+				if !slices.Contains(items, want) {
+					t.Fatalf("%s 右键菜单缺少 %q，got=%v", mode, want, items)
+				}
+			}
+			for _, forbid := range []string{"剪切", "粘贴", "选择", "折叠"} {
+				if slices.Contains(items, forbid) {
+					t.Fatalf("%s 右键菜单不应残留旧编辑器项 %q，got=%v", mode, forbid, items)
+				}
+			}
+
+			if shotDir != "" {
+				if err := os.MkdirAll(shotDir, 0o755); err != nil {
+					t.Fatalf("mkdir %s: %v", shotDir, err)
+				}
+				f, err := os.Create(filepath.Join(shotDir, "preview_ctx_"+mode+".png"))
+				if err != nil {
+					t.Fatalf("create shot: %v", err)
+				}
+				if err := png.Encode(f, tt.Image()); err != nil {
+					_ = f.Close()
+					t.Fatalf("encode shot: %v", err)
+				}
+				_ = f.Close()
+			}
+
+			if err := tt.Click("复制相对路径"); err != nil {
+				t.Fatalf("%s 点击「复制相对路径」失败：%v", mode, err)
+			}
+			tt.Frame()
+			if got := tt.Clipboard(); got != st.RelPath {
+				t.Fatalf("%s 复制相对路径后剪贴板应为 %q，got=%q", mode, st.RelPath, got)
+			}
+			assertPreviewSignalHygiene(t, tt)
+		})
+	}
 }

@@ -105,12 +105,16 @@ func (a *view) buildMarkdownPlanPane(
 				}
 				curP := pal.Peek()
 				ed := &editor.State{
-					Buffer:          buf,
-					ReadOnly:        true,
-					SoftWrap:        true,
-					NoScrollPastEnd: true,
-					Font:            editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()},
-					LineHeight:      a.app.Prefs.CodeLineHeightValue(),
+					Buffer:            buf,
+					ReadOnly:          true,
+					SoftWrap:          true,
+					GutterPadding:     10,
+					Whitespace:        editor.WhitespaceNone,
+					NoStickyScroll:    true,
+					NoScrollPastEnd:   true,
+					NoScrollbarCarets: true,
+					Font:              editor.Font{Family: a.app.ResolvedCodeFont(), Size: a.app.Prefs.CodeFontSizeValue()},
+					LineHeight:        a.app.Prefs.CodeLineHeightValue(),
 				}
 				if a.host.PlumeEditorTheme != nil {
 					ed.Theme = a.host.PlumeEditorTheme(curP, curP.Shell)
