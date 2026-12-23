@@ -468,3 +468,112 @@ func TestCheckTSXStaticSecurityPrecheck(t *testing.T) {
 		})
 	}
 }
+
+func TestCheckSignedMarketSinglePlatformInstallDir(t *testing.T) {
+	current := trust.CurrentPlatform()
+	otherTarget := "linux-amd64"
+	if current == otherTarget {
+		otherTarget = "darwin-amd64"
+	}
+	currentRel := filepath.ToSlash(filepath.Join("bin", current, "plugin"))
+	if runtime.GOOS == "windows" {
+		currentRel += ".exe"
+	}
+	otherRel := filepath.ToSlash(filepath.Join("bin", otherTarget, "plugin"))
+
+	setupDir := func(t *testing.T, includeCurrentInManifest, writeCurrentBin, writeSig bool) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		curBytes := []byte("stub-current-platform-bin")
+		otherBytes := []byte("stub-other-platform-bin")
+		curAbs := filepath.Join(dir, filepath.FromSlash(currentRel))
+		if writeCurrentBin {
+			if err := os.MkdirAll(filepath.Dir(curAbs), 0o755); err != nil {
+				t.Fatalf("mkdir current bin: %v", err)
+			}
+			if err := os.WriteFile(curAbs, curBytes, 0o755); err != nil {
+				t.Fatalf("write current bin: %v", err)
+			}
+		}
+
+		arts := map[string]pluginapi.Artifact{
+			otherTarget: {Path: otherRel, SHA256: bytesSHA256(otherBytes), Size: int64(len(otherBytes))},
+		}
+		if includeCurrentInManifest {
+			arts[current] = pluginapi.Artifact{Path: currentRel, SHA256: bytesSHA256(curBytes), Size: int64(len(curBytes))}
+		}
+		m := pluginapi.Manifest{
+			ManifestVersion: 2,
+			ID:              "com.example.marketpkg",
+			Version:         "1.0.0",
+			DisplayName:     "Market Pkg",
+			API:             pluginapi.V2_0Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Artifacts:       arts,
+		}
+		rawM, err := json.MarshalIndent(m, "", "  ")
+		if err != nil {
+			t.Fatalf("marshal manifest: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "manifest.json"), rawM, 0o600); err != nil {
+			t.Fatalf("write manifest: %v", err)
+		}
+		if writeSig {
+			keyPrefix := filepath.Join(t.TempDir(), "market-key")
+			if out, errOut, code := runCLI("sign", "--gen-key", keyPrefix); code != 0 {
+				t.Fatalf("gen-key failed: code=%d out=%s err=%s", code, out, errOut)
+			}
+			if out, errOut, code := runCLI("sign", "--key", keyPrefix+".priv", "--key-id", "market-v2", dir); code != 0 {
+				t.Fatalf("sign failed: code=%d out=%s err=%s", code, out, errOut)
+			}
+		}
+		return dir, curAbs
+	}
+
+	// 1. 带 manifest.sig 的单平台解包市场目录：仅当前平台二进制在磁盘，其余平台未解包时必须通过。
+	dir, curAbs := setupDir(t, true, true, true)
+	if out, errOut, code := runCLI("check", "--require-sig", dir); code != 0 || !strings.Contains(out, "已核验 1 个产物") {
+		t.Fatalf("signed single-platform install dir must pass check: code=%d out=%s err=%s", code, out, errOut)
+	}
+
+	// 2. 非当前平台二进制若磁盘上存在且被篡改，仍必须严格校验并失败。
+	otherAbs := filepath.Join(dir, filepath.FromSlash(otherRel))
+	if err := os.MkdirAll(filepath.Dir(otherAbs), 0o755); err != nil {
+		t.Fatalf("mkdir other bin: %v", err)
+	}
+	if err := os.WriteFile(otherAbs, []byte("tampered-other-platform"), 0o755); err != nil {
+		t.Fatalf("write tampered other bin: %v", err)
+	}
+	if _, errOut, code := runCLI("check", dir); code == 0 || !strings.Contains(errOut, "SHA-256") {
+		t.Fatalf("tampered present non-current artifact must fail check: code=%d err=%s", code, errOut)
+	}
+	if err := os.Remove(otherAbs); err != nil {
+		t.Fatalf("remove tampered other bin: %v", err)
+	}
+
+	// 3. 当前平台二进制哈希不匹配时必须失败。
+	if err := os.WriteFile(curAbs, []byte("tampered-current-platform"), 0o755); err != nil {
+		t.Fatalf("tamper current bin: %v", err)
+	}
+	if _, errOut, code := runCLI("check", dir); code == 0 || !strings.Contains(errOut, "SHA-256") {
+		t.Fatalf("tampered current platform binary must fail check: code=%d err=%s", code, errOut)
+	}
+
+	// 4. 当前平台二进制缺失时必须失败。
+	missingCurDir, _ := setupDir(t, true, false, true)
+	if _, _, code := runCLI("check", missingCurDir); code == 0 {
+		t.Fatal("missing current platform binary must fail check even when manifest.sig exists")
+	}
+
+	// 5. 存在 manifest.sig 但 manifest.json 未声明当前平台时必须失败。
+	undeclaredCurDir, _ := setupDir(t, false, false, true)
+	if _, errOut, code := runCLI("check", undeclaredCurDir); code == 0 || !strings.Contains(errOut, current) {
+		t.Fatalf("signed manifest omitting current platform must fail check: code=%d err=%s", code, errOut)
+	}
+
+	// 6. 无 manifest.sig 的本地构建产物目录：缺失任意声明平台二进制仍必须严格失败。
+	unsignedDir, _ := setupDir(t, true, true, false)
+	if _, errOut, code := runCLI("check", unsignedDir); code == 0 || !strings.Contains(errOut, otherTarget) {
+		t.Fatalf("unsigned local build dir missing declared target must still fail: code=%d err=%s", code, errOut)
+	}
+}

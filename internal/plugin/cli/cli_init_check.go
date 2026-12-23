@@ -108,6 +108,11 @@ func checkPluginDir(absDir string, requireSig bool) (checkSummary, error) {
 		return checkSummary{}, err
 	}
 
+	hasManifestSig, err := hasManifestSigFile(absDir)
+	if err != nil {
+		return checkSummary{}, err
+	}
+
 	var primaryArtSHA string
 	if _, hasCurrent := m.Artifacts[trust.CurrentPlatform()]; hasCurrent {
 		_, sha, err := trust.VerifyArtifactFile(absDir, m)
@@ -117,7 +122,7 @@ func checkPluginDir(absDir string, requireSig bool) (checkSummary, error) {
 		primaryArtSHA = sha
 	}
 
-	verifiedArtifacts, fallbackSHA, err := verifyAllDeclaredArtifacts(absDir, m)
+	verifiedArtifacts, fallbackSHA, err := verifyAllDeclaredArtifacts(absDir, m, hasManifestSig)
 	if err != nil {
 		return checkSummary{}, err
 	}
@@ -161,9 +166,28 @@ func manifestHasTSXSlot(m pluginapi.Manifest) bool {
 	return false
 }
 
-func verifyAllDeclaredArtifacts(absDir string, m pluginapi.Manifest) (int, string, error) {
+func hasManifestSigFile(absDir string) (bool, error) {
+	_, err := os.Lstat(filepath.Join(absDir, "manifest.sig"))
+	if err == nil {
+		return true, nil
+	}
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return false, fmt.Errorf("检查 manifest.sig 失败：%w", err)
+}
+
+func verifyAllDeclaredArtifacts(absDir string, m pluginapi.Manifest, hasManifestSig bool) (int, string, error) {
 	if len(m.Artifacts) == 0 {
 		return 0, "", errors.New("manifest.json 未声明任何有效运行产物")
+	}
+	currentPlatform := trust.CurrentPlatform()
+	if hasManifestSig {
+		// 因为带 manifest.sig 的市场安装目录可能只解包了当前平台二进制，
+		// 所以必须强制要求当前平台在清单中有声明且完整通过校验。
+		if _, ok := m.Artifacts[currentPlatform]; !ok {
+			return 0, "", fmt.Errorf("存在 manifest.sig 时，manifest.json 必须声明当前平台 %s 的运行产物", currentPlatform)
+		}
 	}
 	maxBytes := trust.MaxBinaryBytes
 	targets := make([]string, 0, len(m.Artifacts))
@@ -172,13 +196,28 @@ func verifyAllDeclaredArtifacts(absDir string, m pluginapi.Manifest) (int, strin
 	}
 	sort.Strings(targets)
 
-	var firstSHA string
+	var (
+		verifiedCount int
+		firstSHA      string
+	)
 	for _, target := range targets {
 		art := m.Artifacts[target]
+		if !pluginapi.IsSafeRelativePath(art.Path) {
+			return 0, "", fmt.Errorf("目标 %s 产物路径非法：%q", target, art.Path)
+		}
+		fullPath := filepath.Join(absDir, filepath.FromSlash(art.Path))
+		if hasManifestSig && target != currentPlatform {
+			// 因为已签名市场包清单为保全签名会列出全部目标平台，安装目录仅解包当前平台二进制，
+			// 所以非当前平台条目仅在磁盘存在时严格校验，未解包时安全跳过。
+			if _, statErr := os.Lstat(fullPath); os.IsNotExist(statErr) {
+				continue
+			} else if statErr != nil {
+				return 0, "", fmt.Errorf("检查目标 %s 构建产物 %s 失败：%w", target, art.Path, statErr)
+			}
+		}
 		if err := trust.CheckArtifactPathNoSymlink(absDir, art.Path); err != nil {
 			return 0, "", fmt.Errorf("目标 %s 产物路径非法：%w", target, err)
 		}
-		fullPath := filepath.Join(absDir, filepath.FromSlash(art.Path))
 		gotSHA, gotSize, err := fileSHA256AndSize(fullPath)
 		if err != nil {
 			return 0, "", fmt.Errorf("目标 %s 缺少构建产物 %s（请先执行 plume-plugin build）：%w", target, art.Path, err)
@@ -192,11 +231,12 @@ func verifyAllDeclaredArtifacts(absDir string, m pluginapi.Manifest) (int, strin
 		if gotSHA != art.SHA256 {
 			return 0, "", fmt.Errorf("目标 %s 产物 SHA-256 不匹配：manifest=%s actual=%s", target, art.SHA256, gotSHA)
 		}
+		verifiedCount++
 		if firstSHA == "" {
 			firstSHA = gotSHA
 		}
 	}
-	return len(targets), firstSHA, nil
+	return verifiedCount, firstSHA, nil
 }
 
 func verifyBuildMetaIfPresent(absDir string) error {
