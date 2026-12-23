@@ -2,6 +2,7 @@
 package actions
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -55,6 +56,38 @@ func (h *Host) HasEnabledPluginCapability(pluginID string, cap pluginapi.Capabil
 	}
 	entry, ok := pluginCatalogEntry(h.pluginRT(), pid)
 	return ok && entry.Status == "enabled" && slices.Contains(entry.Capabilities, want)
+}
+
+func (h *Host) requireAttachMediaCapability(pluginID string, rawRefs []any) error {
+	if !hasNonEmptyRefItems(rawRefs) || h == nil || h.pluginRT() == nil {
+		return nil
+	}
+	if h.HasEnabledPluginCapability(pluginID, pluginapi.CapMediaRW) {
+		return nil
+	}
+	if h.HasEnabledPluginCapability(pluginID, pluginapi.CapScreenCapture) && allScreenCaptureMediaRefs(rawRefs) {
+		return nil
+	}
+	return pluginapi.NewError(pluginapi.CodePermissionDenied, "attachMediaRefs requires media.rw capability")
+}
+
+func allScreenCaptureMediaRefs(rawRefs []any) bool {
+	found := false
+	for _, item := range rawRefs {
+		ref, ok := item.(string)
+		if !ok {
+			continue
+		}
+		trimmed := strings.TrimSpace(ref)
+		if trimmed == "" {
+			continue
+		}
+		if !strings.HasPrefix(trimmed, "media://_screencap/") {
+			return false
+		}
+		found = true
+	}
+	return found
 }
 
 // ValidateSafeExternalURL 严格校验外链协议，仅放行具备有效 Host 的 http:// 与 https://，
@@ -137,6 +170,33 @@ func (h *Host) OpenURL(rawURL, sessionID string, forceExternal bool) error {
 		return &deskweb.SchemeBlockedError{Scheme: "file", RawURL: rawURL}
 	}
 	return h.DefaultOpenExternalURL(rawURL, sessionID, forceExternal)
+}
+
+// OpenExternalURL 供已完成进程内受信任交互核验的原生 TSX 宿主在后台协程安全打开外链；
+// 经 Runtime.CallUI 切回主线程执行统一协议白名单校验与系统打开，并在宿主关闭时立即中断。
+func (h *Host) OpenExternalURL(ctx context.Context, rawURL, sessionID string) error {
+	if h == nil || h.rt == nil {
+		return errors.New("host runtime unavailable")
+	}
+	if h.closed.Load() {
+		return context.Canceled
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	callCtx, cancelCall := context.WithCancel(ctx)
+	stopWatch := context.AfterFunc(h.workCtx(), cancelCall)
+	defer func() {
+		stopWatch()
+		cancelCall()
+	}()
+	var openErr error
+	if !h.rt.CallUI(callCtx, func() {
+		openErr = h.OpenURL(rawURL, sessionID, true)
+	}) {
+		return uiDispatchErr(callCtx)
+	}
+	return openErr
 }
 
 // ResolveActiveRailPageID 解析主窗当前激活的插件独立页标识；若处于扩展中心或目标页已注销则清空并返回空串。

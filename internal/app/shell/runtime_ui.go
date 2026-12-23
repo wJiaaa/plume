@@ -1,9 +1,11 @@
-// runtime_ui.go 负责插件面渲染桥接、浮层态判断、主窗焦点刷新、采屏宿主初始化与生命周期事件转发。
+// runtime_ui.go 负责插件面渲染遮挡同步、浮层态判断、主窗焦点刷新、采屏宿主初始化与生命周期事件转发。
 package shell
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"log"
 	"strings"
 	"time"
 
@@ -134,6 +136,22 @@ func boolToFloat32(b bool) float32 {
 	return 0
 }
 
+func saveScreenCaptureMedia(ctx context.Context, mediaStore sessionops.PluginMediaStore, mime string, data []byte) (string, error) {
+	ref, err := mediaStore.Save(ctx, sessionops.ScreenCaptureMediaSessionID, mime, data)
+	if err != nil {
+		return "", err
+	}
+	// 截屏落盘至 _screencap 后同步登记中立媒体资产（自动探测宽高），使截屏产物零改造进入通用画廊。
+	if uerr := mediaStore.UpsertAsset(ctx, "", pluginapi.MediaAssetUpsertRequest{
+		MediaRef: ref,
+		Kind:     "screenshot",
+		Source:   "com.plumeai.screenshot",
+	}); uerr != nil {
+		log.Printf("plume: upsert screenshot asset %s failed: %v", ref, uerr)
+	}
+	return ref, nil
+}
+
 func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: a.RT.Data.Store}
 	a.screenHost = screenhost.New(screenhost.Config{
@@ -143,7 +161,7 @@ func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
 		},
 		DataDir: dataDir, LifeCtx: func() context.Context { return a.RT.LifeCtx }, PostUI: a.RT.PostUI, ReduceMotion: a.WatchReduceMotion,
 		SaveMedia: func(ctx context.Context, mime string, data []byte) (string, error) {
-			return mediaStore.Save(ctx, sessionops.ScreenCaptureMediaSessionID, mime, data)
+			return saveScreenCaptureMedia(ctx, mediaStore, mime, data)
 		},
 		ReadMedia: func(ctx context.Context, mediaRef string) (string, []byte, error) {
 			absPath, mimeType, err := mediaStore.ResolveAuthorizedMediaFile(ctx, a.RT.CurrentSessionID(), mediaRef)
@@ -152,6 +170,14 @@ func (a *app) initScreenHost(pluginRT *pluginruntime.Runtime, dataDir string) {
 			}
 			raw, err := sessionops.ReadBoundedDeviceMediaBytes(absPath)
 			return mimeType, raw, err
+		},
+		ResolveMediaPath: func(ctx context.Context, callerSessionID, mediaRef string) (string, error) {
+			absPath, _, err := mediaStore.ResolveAuthorizedMediaFile(
+				ctx,
+				cmp.Or(strings.TrimSpace(callerSessionID), a.RT.CurrentSessionID()),
+				mediaRef,
+			)
+			return absPath, err
 		},
 		WriteClipboardText: a.Host.WriteClipboardText, WriteClipboardImage: a.Host.WriteClipboardImage, OnShortcutTriggered: pluginRT.SendShortcutTriggered,
 		IsPluginEnabled:         pluginRT.IsPluginEnabled,

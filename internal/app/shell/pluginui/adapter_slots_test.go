@@ -792,8 +792,9 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 	mgr, _, _ := newTestHarness(t)
 	var catalogVer atomic.Uint64
 	catalogVer.Store(1)
+	const testGalleryRailPageID = "ext:com.plumeai.gallery:gallery"
 	slots := []ExternalSlotEntry{
-		{PluginID: "plume.image", Origin: "builtin", DisplayName: "AI 生图与画廊", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery", Title: "画廊", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Gallery"}}, Order: 20}},
+		{PluginID: "com.plumeai.gallery", Origin: "market", DisplayName: "画廊", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery", Presentation: pluginapi.PresentationTSX, Entry: "ui/GalleryPage.tsx", Title: "画廊", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Gallery"}}, Order: 20}},
 		{PluginID: "plume.bots", Origin: "builtin", DisplayName: "拍档", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots", Title: "拍档", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Partners"}}, Order: 45}},
 		{PluginID: "plume.side-chat", Origin: "builtin", DisplayName: "侧边聊天", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "side-chat", Title: "侧边聊天", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Side Chat", Description: "Side Chat"}}, MultiInstance: true, Order: 10}},
 		{PluginID: "plume.subagents", Origin: "builtin", DisplayName: "子智能体", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "subagents", Title: "子智能体", Locales: map[string]pluginapi.UISlotText{pluginapi.LocaleEn: {Title: "Subagents", Description: "Subagents"}}, Order: 20}},
@@ -824,8 +825,8 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 		t.Fatalf("English RailPages must reuse clipped backing array: len=%d cap=%d", len(enPages1), cap(enPages1))
 	}
 	wantZHPage := map[string]string{
-		stateprefs.SidebarShortcutGallery: "画廊",
-		"ext:plume.bots:bots":             "拍档",
+		testGalleryRailPageID: "画廊",
+		"ext:plume.bots:bots": "拍档",
 	}
 	for _, p := range zhPages {
 		if want := wantZHPage[p.ID]; p.Title != want {
@@ -833,8 +834,8 @@ func TestBuiltinRailPagesAndPanelSpecsEnglishLocaleNoChineseResidual(t *testing.
 		}
 	}
 	wantENPage := map[string]string{
-		stateprefs.SidebarShortcutGallery: "Gallery",
-		"ext:plume.bots:bots":             "Partners",
+		testGalleryRailPageID: "Gallery",
+		"ext:plume.bots:bots": "Partners",
 	}
 	for _, p := range enPages1 {
 		if want := wantENPage[p.ID]; p.Title != want {

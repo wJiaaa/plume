@@ -1,9 +1,8 @@
-// card_actions.go 实现对话流生图卡片的控制器、卸载清理守卫、media_gallery.action 动作派发、
-// 批注血缘回写、受控另存为/访达定位以及窗口隔离的 L2 多图全屏灯箱状态与飞行集成。
+// card_actions.go 实现对话流生图卡片的控制器、卸载清理守卫、受控媒体窄回调动作
+// （复制、附加草稿、另存为、访达定位、标签页打开与批注回填）以及窗口隔离的多图全屏灯箱状态与飞行集成。
 package image
 
 import (
-	"encoding/json"
 	"math"
 	"strings"
 	"time"
@@ -29,12 +28,6 @@ type cardController struct {
 
 	stateSig     *ui.Signal[*cardState]
 	actionErrSig *ui.Signal[string]
-	flashRevSig  *ui.Signal[uint64]
-
-	flashActive  bool
-	flashStartAt time.Time
-	flashUntil   time.Time
-	needScroll   bool
 
 	// 多图灯箱状态（归属当前卡片所在窗口 ui.Context，独立副窗绝不串弹主窗）。
 	lbOpenSig        *ui.Signal[bool]
@@ -76,7 +69,6 @@ func newCardController(
 		reducedOf:        theme.ReducedOf(r),
 		stateSig:         ui.NewSignal(&st),
 		actionErrSig:     ui.NewSignal(""),
-		flashRevSig:      ui.NewSignal[uint64](0),
 		lbOpenSig:        ui.NewSignal(false),
 		lbIdxSig:         ui.NewSignal(0),
 		lbScaleSig:       ui.NewSignal[float32](1),
@@ -105,199 +97,78 @@ func (ctrl *cardController) cancelCopyTimer() {
 	}
 }
 
-func (ctrl *cardController) requireActiveShot(shot cardShot, checkSafe bool) bool {
+func (ctrl *cardController) requireActiveShot(shot cardShot) bool {
 	if ctrl.disposed {
 		return false
 	}
 	st := ctrl.stateSig.Peek()
-	if st.sessionDeleted || !shot.ValidMedia || (checkSafe && !pluginapi.IsSafeMediaRef(shot.MediaRef)) {
+	if st.sessionDeleted || !shot.ValidMedia || !pluginapi.IsSafeMediaRef(shot.MediaRef) {
 		ctrl.setActionError(cardPeekMessages(ctrl.c).ImgGenLoadFailed())
 		return false
 	}
 	return true
 }
 
-func (ctrl *cardController) applyResult(resp pluginapi.MediaGalleryActionResponse) bool {
-	if ctrl.disposed {
-		return false
+func (ctrl *cardController) copyShot(shot cardShot, onApplied func()) {
+	if !ctrl.requireActiveShot(shot) {
+		return
 	}
-	if !resp.OK {
-		msg := strings.TrimSpace(resp.Message)
-		if msg == "" {
-			msg = cardPeekMessages(ctrl.c).ImgGenFailedTitle()
-		}
-		ctrl.setActionError(msg)
-		return false
+	if ctrl.deps.CopyMedia == nil {
+		ctrl.setActionError(cardPeekMessages(ctrl.c).ImgGenLoadFailed())
+		return
 	}
-	if ctrl.deps.ApplyResult == nil {
-		ctrl.clearActionError()
-		return true
-	}
-	if _, err := ctrl.deps.ApplyResult(resp); err != nil {
+	if err := ctrl.deps.CopyMedia(shot.MediaRef); err != nil {
 		ctrl.setActionError(err.Error())
-		return false
+		return
 	}
 	ctrl.clearActionError()
-	return true
+	if onApplied != nil {
+		onApplied()
+	}
 }
 
-func (ctrl *cardController) callGalleryAction(
-	itemID, actionID string,
-	params map[string]string,
-	onOK func(*pluginapi.MediaGalleryActionResponse) bool,
-	onErr func(error),
-) {
-	rawArgs, err := json.Marshal(pluginapi.MediaGalleryActionRequest{
-		ItemID:   itemID,
-		ActionID: actionID,
-		Params:   params,
-	})
-	if err != nil {
+func (ctrl *cardController) attachShot(shot cardShot) {
+	if !ctrl.requireActiveShot(shot) {
+		return
+	}
+	sid := cardFirstNonEmpty(shot.SessionID, ctrl.stateSig.Peek().sessionID)
+	ctrl.attachMediaRef(sid, shot.MediaRef)
+}
+
+func (ctrl *cardController) attachMediaRef(sessionID, mediaRef string) {
+	if ctrl.disposed {
+		return
+	}
+	if ctrl.deps.AttachMedia == nil {
+		ctrl.setActionError(cardPeekMessages(ctrl.c).ImgGenLoadFailed())
+		return
+	}
+	if err := ctrl.deps.AttachMedia(sessionID, mediaRef); err != nil {
 		ctrl.setActionError(err.Error())
 		return
 	}
-	ctrl.v.Call(pluginapi.MediaGalleryRPCAction, rawArgs, func(raw json.RawMessage, callErr error) {
-		if ctrl.disposed {
-			return
-		}
-		if callErr != nil {
-			if onErr != nil {
-				onErr(callErr)
-				return
-			}
-			ctrl.setActionError(callErr.Error())
-			return
-		}
-		var resp pluginapi.MediaGalleryActionResponse
-		if len(raw) > 0 {
-			if decErr := json.Unmarshal(raw, &resp); decErr != nil {
-				if onErr != nil {
-					onErr(decErr)
-					return
-				}
-				ctrl.setActionError(decErr.Error())
-				return
-			}
-		} else {
-			resp.OK = true
-		}
-		if resp.OK && onOK != nil {
-			if !onOK(&resp) {
-				return
-			}
-		}
-		if !resp.OK && onErr != nil {
-			onErr(nil)
-			return
-		}
-		ctrl.applyResult(resp)
-	})
+	ctrl.clearActionError()
 }
 
-func (ctrl *cardController) buildActionParams(shot cardShot, extraParams map[string]string) map[string]string {
-	st := ctrl.stateSig.Peek()
-	params := make(map[string]string, len(extraParams)+2)
-	for k, val := range extraParams {
-		if strings.TrimSpace(val) != "" {
-			params[k] = val
-		}
-	}
-	if shot.MediaRef != "" {
-		params["mediaRef"] = shot.MediaRef
-	}
-	if sid := cardFirstNonEmpty(shot.SessionID, st.sessionID); sid != "" {
-		params["sessionId"] = sid
-	}
-	return params
-}
-
-// dispatchAction 经 media_gallery.action 与 deps.ApplyResult 执行卡片图片动作（复制/附加等）。
-func (ctrl *cardController) dispatchAction(shot cardShot, actionID string, extraParams map[string]string) {
-	ctrl.dispatchActionWithApplied(shot, actionID, extraParams, nil)
-}
-
-func (ctrl *cardController) dispatchActionWithApplied(
-	shot cardShot,
-	actionID string,
-	extraParams map[string]string,
-	onApplied func(),
-) {
-	if !ctrl.requireActiveShot(shot, false) {
-		return
-	}
-	if ctrl.v.Call == nil {
-		if ctrl.applyOfflineFallbackAction(shot, actionID) && onApplied != nil {
-			onApplied()
-		}
-		return
-	}
-	params := ctrl.buildActionParams(shot, extraParams)
-	ctrl.callGalleryAction(shot.ID, actionID, params, func(resp *pluginapi.MediaGalleryActionResponse) bool {
-		if ctrl.applyResult(*resp) && onApplied != nil {
-			onApplied()
-		}
-		return false
-	}, nil)
-}
-
-func (ctrl *cardController) applyOfflineFallbackAction(shot cardShot, actionID string) bool {
-	switch actionID {
-	case cardActionCopy:
-		return ctrl.applyResult(pluginapi.MediaGalleryActionResponse{
-			OK:           true,
-			CopyMediaRef: shot.MediaRef,
-		})
-	case cardActionAttach:
-		return ctrl.applyResult(pluginapi.MediaGalleryActionResponse{
-			OK:              true,
-			AttachMediaRefs: []string{shot.MediaRef},
-			OpenSessionID:   shot.SessionID,
-		})
-	case cardActionDownload:
-		return ctrl.applyResult(pluginapi.MediaGalleryActionResponse{
-			OK:           true,
-			SelectItemID: shot.ID,
-		})
-	default:
-		ctrl.setActionError(cardPeekMessages(ctrl.c).ImgGenFailedTitle())
-		return false
-	}
-}
-
-// downloadShot 先经后端 media_gallery.action(download) 校验合法性与授权，通过后再调用 deps.SaveMedia 真实另存为。
+// downloadShot 经 deps.SaveMedia 唤起宿主受控另存为（原子写盘）。
 func (ctrl *cardController) downloadShot(shot cardShot) {
-	if !ctrl.requireActiveShot(shot, true) {
+	if !ctrl.requireActiveShot(shot) {
 		return
 	}
-	saveNow := func() bool {
-		if ctrl.deps.SaveMedia == nil {
-			return true
-		}
-		if err := ctrl.deps.SaveMedia(shot.MediaRef); err != nil {
-			ctrl.setActionError(err.Error())
-			return false
-		}
-		return true
-	}
-	if ctrl.v.Call == nil {
-		if ctrl.deps.SaveMedia != nil {
-			if saveNow() {
-				ctrl.clearActionError()
-			}
-			return
-		}
-		ctrl.applyOfflineFallbackAction(shot, cardActionDownload)
+	if ctrl.deps.SaveMedia == nil {
+		ctrl.setActionError(cardPeekMessages(ctrl.c).ImgGenLoadFailed())
 		return
 	}
-	params := ctrl.buildActionParams(shot, nil)
-	ctrl.callGalleryAction(shot.ID, cardActionDownload, params, func(_ *pluginapi.MediaGalleryActionResponse) bool {
-		return saveNow()
-	}, nil)
+	if err := ctrl.deps.SaveMedia(shot.MediaRef); err != nil {
+		ctrl.setActionError(err.Error())
+		return
+	}
+	ctrl.clearActionError()
 }
 
 // revealShot 经 deps.RevealMedia 在系统文件管理器中定位当前受授权图片。
 func (ctrl *cardController) revealShot(shot cardShot) {
-	if !ctrl.requireActiveShot(shot, true) {
+	if !ctrl.requireActiveShot(shot) {
 		return
 	}
 	if ctrl.deps.RevealMedia == nil {
@@ -311,33 +182,26 @@ func (ctrl *cardController) revealShot(shot cardShot) {
 	ctrl.clearActionError()
 }
 
-// openShotInTab 对齐 c9e681b7「在新标签页中打开」：有手势令牌时先请求文件预览标签，不可用时回退灯箱预览。
+// openShotInTab 优先在宿主文件预览标签页打开图片，不可用时无缝回退至多图全屏灯箱。
 func (ctrl *cardController) openShotInTab(idx int, shot cardShot, originRect ui.Rect, originRadius float32) {
-	if !ctrl.requireActiveShot(shot, false) {
+	if !ctrl.requireActiveShot(shot) {
 		return
 	}
-	if ctrl.v.Call != nil && ctrl.v.Gesture != nil {
-		if tok, err := ctrl.v.Gesture("openPanel", "file_preview"); err == nil && strings.TrimSpace(tok) != "" {
-			params := ctrl.buildActionParams(shot, map[string]string{"gestureToken": strings.TrimSpace(tok)})
-			ctrl.callGalleryAction(shot.ID, cardActionOpenInTab, params, nil, func(_ error) {
-				if !ctrl.disposed {
-					ctrl.openLightboxAt(idx, originRect, originRadius)
-				}
-			})
-			return
-		}
+	if ctrl.deps.OpenInTab != nil && ctrl.deps.OpenInTab(shot.MediaRef) {
+		ctrl.clearActionError()
+		return
 	}
 	ctrl.openLightboxAt(idx, originRect, originRadius)
 }
 
-// triggerAnnotate 经 deps.Annotate 打开宿主批注浮层；保存回调返回安全派生 media:// 后先登记谱系再附加回来源会话。
-// 若宿主未接线 Annotate 回调，则对齐 c9e681b7 安全降级为将原图附加到来源会话输入框。
+// triggerAnnotate 经 deps.Annotate 打开宿主批注浮层；保存回调返回安全派生 media:// 后直接附回来源会话草稿
+// （资产与血缘已由宿主 Annotate 回调内原子落库）；宿主未接线 Annotate 时安全降级为附加原图。
 func (ctrl *cardController) triggerAnnotate(shot cardShot) {
-	if !ctrl.requireActiveShot(shot, false) {
+	if !ctrl.requireActiveShot(shot) {
 		return
 	}
 	if ctrl.deps.Annotate == nil {
-		ctrl.dispatchAction(shot, cardActionAttach, nil)
+		ctrl.attachShot(shot)
 		return
 	}
 	targetShot := shot
@@ -351,29 +215,7 @@ func (ctrl *cardController) triggerAnnotate(shot cardShot) {
 			return
 		}
 		sid := cardFirstNonEmpty(targetShot.SessionID, ctrl.stateSig.Peek().sessionID)
-		if ctrl.v.Call == nil {
-			ctrl.applyResult(pluginapi.MediaGalleryActionResponse{
-				OK:              true,
-				AttachMediaRefs: []string{cleanRef},
-				OpenSessionID:   sid,
-			})
-			return
-		}
-		ctrl.callGalleryAction(targetShot.ID, cardActionRecordAnnotation, map[string]string{
-			"mediaRef":        cleanRef,
-			"parentMediaRef":  targetShot.MediaRef,
-			"sessionId":       sid,
-			"attachToSession": "true",
-		}, func(resp *pluginapi.MediaGalleryActionResponse) bool {
-			// 确保标注派生图与来源会话 ID 随 ApplyResult 一并附回输入框（保护已有草稿）。
-			if len(resp.AttachMediaRefs) == 0 {
-				resp.AttachMediaRefs = []string{cleanRef}
-			}
-			if resp.OpenSessionID == "" && sid != "" {
-				resp.OpenSessionID = sid
-			}
-			return true
-		}, nil)
+		ctrl.attachMediaRef(sid, cleanRef)
 	})
 }
 

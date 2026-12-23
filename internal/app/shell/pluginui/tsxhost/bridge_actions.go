@@ -222,7 +222,11 @@ func (b *pluginHostBridge) OpenExternal(ctx context.Context, rawURL string) erro
 			mountSeq = id.mountSeq
 		}
 	}
-	return b.host.OpenURL(ctx, b.rec.spec.PluginID, instGen, b.rec.spec.SurfaceID, mountSeq, cleanURL, b.rec.currentSessionID(), true)
+	if err := b.host.OpenURL(ctx, b.rec.spec.PluginID, instGen, b.rec.spec.SurfaceID, mountSeq, cleanURL, b.rec.currentSessionID(), true); err != nil {
+		b.reportError(err)
+		return err
+	}
+	return nil
 }
 
 // ResolveRequest 供 request_card 槽位在受信任用户交互后提交审批/人工提问裁决（answer / decline / allowAuto）。
@@ -387,6 +391,26 @@ func (b *pluginHostBridge) pickPathsWithGesture(ctx context.Context, opts PathPi
 
 // SendToChatPane 在受信任用户交互后向归属当前插件的专属会话窗格投递文本（Loading 期间回落写草稿）。
 func (b *pluginHostBridge) SendToChatPane(scopeKey, text string) (bool, error) {
+	var deliver func(pluginID, surfaceID, scopeKey, text string) bool
+	if b != nil && b.host != nil {
+		deliver = b.host.SendChatPanePrompt
+	}
+	return b.deliverToChatPane(scopeKey, text, "sendToChatPane", deliver)
+}
+
+// DraftToChatPane 在受信任用户交互后将文本预填至归属当前插件的专属会话输入框草稿并聚焦，绝不自动发送。
+func (b *pluginHostBridge) DraftToChatPane(scopeKey, text string) (bool, error) {
+	var deliver func(pluginID, surfaceID, scopeKey, text string) bool
+	if b != nil && b.host != nil {
+		deliver = b.host.DraftChatPanePrompt
+	}
+	return b.deliverToChatPane(scopeKey, text, "draftToChatPane", deliver)
+}
+
+func (b *pluginHostBridge) deliverToChatPane(
+	scopeKey, text, methodName string,
+	deliver func(pluginID, surfaceID, scopeKey, text string) bool,
+) (bool, error) {
 	if b == nil || b.rec == nil || b.rec.closed.Load() {
 		return false, errors.New("tsx surface closed")
 	}
@@ -400,15 +424,15 @@ func (b *pluginHostBridge) SendToChatPane(scopeKey, text string) (bool, error) {
 	if len(text) > maxChatPanePromptBytes {
 		return false, fmt.Errorf("prompt text exceeds %d bytes limit", maxChatPanePromptBytes)
 	}
-	if b.host == nil || b.host.SendChatPanePrompt == nil {
+	if b.host == nil || deliver == nil {
 		return false, errors.New("host chat pane unavailable")
 	}
 	if !b.rec.consumeTrustedInput() {
-		return false, errors.New("user gesture required: call sendToChatPane inside a direct user interaction")
+		return false, fmt.Errorf("user gesture required: call %s inside a direct user interaction", methodName)
 	}
-	ok := b.host.SendChatPanePrompt(b.rec.spec.PluginID, b.rec.spec.SurfaceID, normScope, text)
+	ok := deliver(b.rec.spec.PluginID, b.rec.spec.SurfaceID, normScope, text)
 	if !ok {
-		// 投递未生效时归还本次瞬态点击手势，确保单次点击内可继续执行复制剪贴板等降级兜底。
+		// 投递未生效时归还本次瞬态点击手势，确保单次点击内可继续执行复制剪贴板或重试兜底。
 		b.rec.markTrustedInput()
 	}
 	return ok, nil
@@ -471,10 +495,13 @@ func openMarkdownLink(host *Host, rec *surfaceRecord, dest string) {
 		}
 	}
 	openFn := host.OpenURL
+	onErr := host.OnError
 	go func() {
 		openCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
-		_ = openFn(openCtx, pluginID, instGen, surfaceID, mountSeq, cleanURL, sessionID, false) // 外链打开失败不阻断界面交互
+		if err := openFn(openCtx, pluginID, instGen, surfaceID, mountSeq, cleanURL, sessionID, false); err != nil && onErr != nil {
+			onErr(pluginID, err)
+		}
 	}()
 }
 

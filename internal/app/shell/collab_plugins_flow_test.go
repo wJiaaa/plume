@@ -53,8 +53,8 @@ func attachContractPluginsForCollabE2E(t *testing.T, h *harness) *pluginruntime.
 		}
 		return ready["plume.sessions"] &&
 			ready["plume.subagents"] && ready["plume.side-chat"] && ready["plume.spawn-session"] &&
-			ready["plume.image"] &&
-			ready["plume.browser"] && ready["plume.preview"] && ready["plume.session-status-cards"]
+			ready["plume.browser"] && ready["plume.preview"] && ready["plume.session-status-cards"] &&
+			ready["plume.bots"]
 	})
 	drainHarnessUpdates(h)
 	return pluginRT

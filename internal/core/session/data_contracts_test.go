@@ -33,6 +33,8 @@ var (
 	expectedSchemaTables = []string{
 		"draft_chunks",
 		"drafts",
+		"media_assets",
+		"media_lineage",
 		"media_refs",
 		"native_ui_states",
 		"queue",
@@ -41,6 +43,10 @@ var (
 		"spend",
 	}
 	expectedSchemaIndexes = []string{
+		"idx_media_assets_created",
+		"idx_media_assets_scope_created",
+		"idx_media_assets_session",
+		"idx_media_lineage_child",
 		"idx_media_refs_object",
 		"idx_media_refs_scope_time",
 		"idx_native_ui_states_session",

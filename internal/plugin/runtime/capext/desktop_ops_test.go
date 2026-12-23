@@ -14,19 +14,23 @@ import (
 )
 
 type fakeDesktopOps struct {
-	lastPlugin   string
-	lastGen      uint64
-	lastPinID    string
-	lastExport   string
-	lastSaveAs   SaveAsFileRequest
-	saveAsCalls  int
-	saveAsResult SaveAsFileResult
-	saveAsErr    error
-	regCalls     int
-	unregCalls   int
-	releaseCalls int
-	releasedID   string
-	releasedGen  uint64
+	lastPlugin    string
+	lastGen       uint64
+	lastPinID     string
+	lastExport    string
+	lastSaveAs    SaveAsFileRequest
+	saveAsCalls   int
+	saveAsResult  SaveAsFileResult
+	saveAsErr     error
+	lastReveal    RevealMediaRequest
+	lastRevealSID string
+	revealCalls   int
+	revealErr     error
+	regCalls      int
+	unregCalls    int
+	releaseCalls  int
+	releasedID    string
+	releasedGen   uint64
 }
 
 func (f *fakeDesktopOps) RegisterShortcut(_ context.Context, pid, _ string, acc string, gen uint64) (ShortcutStatus, error) {
@@ -96,6 +100,13 @@ func (f *fakeDesktopOps) SaveAsFile(_ context.Context, pid string, req SaveAsFil
 		return f.saveAsResult, nil
 	}
 	return SaveAsFileResult{Path: filepath.Join("/tmp/saved", req.Filename), Size: 64}, nil
+}
+func (f *fakeDesktopOps) RevealMediaFile(_ context.Context, pid, callerSID string, req RevealMediaRequest) error {
+	f.lastPlugin = pid
+	f.lastRevealSID = callerSID
+	f.lastReveal = req
+	f.revealCalls++
+	return f.revealErr
 }
 
 func TestDesktopCapabilityHandlers(t *testing.T) {
@@ -351,5 +362,54 @@ func TestFilesExportSaveAsHandler(t *testing.T) {
 	var cancelRes SaveAsFileResult
 	if err := json.Unmarshal(rawCancel, &cancelRes); err != nil || !cancelRes.Cancelled {
 		t.Fatalf("expected cancelled result, got raw=%s err=%v", rawCancel, err)
+	}
+}
+
+func TestFilesExportRevealHandler(t *testing.T) {
+	ctx := context.Background()
+	caller := capgate.CallerIdentity{PluginID: "com.plumeai.gallery"}
+	r := capimpl.New(capimpl.Config{})
+	ops := &fakeDesktopOps{}
+	RegisterAll(r, Deps{DesktopOps: ops})
+
+	// 1. 缺 gestureToken 拒绝且不触及 ops.RevealMediaFile。
+	_, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapFilesExport, Action: pluginapi.FilesExportActionReveal,
+		Payload: json.RawMessage(`{"mediaRef":"media://_imagegen/a.png"}`),
+	})
+	var perr *pluginapi.Error
+	if !errors.As(err, &perr) || perr.Code != pluginapi.CodePermissionDenied {
+		t.Fatalf("missing gestureToken must return CodePermissionDenied, got %v", err)
+	}
+
+	// 2. 非法 mediaRef 拒绝。
+	for _, bad := range []string{
+		`{"gestureToken":"tok","mediaRef":"file:///etc/passwd"}`,
+		`{"gestureToken":"tok","mediaRef":"media://../etc/passwd"}`,
+		`{"gestureToken":"tok","mediaRef":""}`,
+	} {
+		if _, invErr := r.Invoke(ctx, capgate.Request{
+			Caller: caller, Capability: pluginapi.CapFilesExport, Action: pluginapi.FilesExportActionReveal,
+			Payload: json.RawMessage(bad),
+		}); invErr == nil {
+			t.Fatalf("expected invalid reveal payload %s to be rejected", bad)
+		}
+	}
+	if ops.revealCalls != 0 {
+		t.Fatalf("rejected reveal payloads must not call ops.RevealMediaFile, got %d", ops.revealCalls)
+	}
+
+	// 3. 合法请求转发 pluginID、sessionID 与 RevealMediaRequest。
+	raw, err := r.Invoke(ctx, capgate.Request{
+		Caller: caller, Capability: pluginapi.CapFilesExport, Action: pluginapi.FilesExportActionReveal,
+		SessionID: "sess-1",
+		Payload:   json.RawMessage(`{"gestureToken":"tok-r1","mediaRef":"media://_imagegen/a.png"}`),
+	})
+	if err != nil || string(raw) != `{"ok":true}` {
+		t.Fatalf("files.export reveal failed: raw=%s err=%v", raw, err)
+	}
+	if ops.revealCalls != 1 || ops.lastPlugin != caller.PluginID || ops.lastRevealSID != "sess-1" ||
+		ops.lastReveal.MediaRef != "media://_imagegen/a.png" || ops.lastReveal.GestureToken != "tok-r1" {
+		t.Fatalf("unexpected forwarded reveal call: plugin=%q sid=%q req=%+v", ops.lastPlugin, ops.lastRevealSID, ops.lastReveal)
 	}
 }

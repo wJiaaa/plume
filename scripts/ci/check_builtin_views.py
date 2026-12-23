@@ -2,7 +2,7 @@
 """Plume 内置插件原生视图机械门禁（T05）：
 1. 物理清旧校验（D01–D39 及后续外置剥离已删文件/目录与退役符号零残留）；
 2. internal/app/pluginviews/... 10 叶子包直接依赖隔离、零锁与包级 GoDoc；
-3. 11 份内置契约清单槽位排他性、shell/*.go 全量 22 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
+3. 11 份内置契约清单槽位排他性、shell/*.go 全量 21 项静态原生绑定完备性与关键测试非空/零跳过/有效断言校验；
 4. 支持 --self-test（临时隔离目录全覆盖正反例自测，零 git 历史依赖）与 --root <dir>。
 """
 
@@ -52,10 +52,30 @@ RETIRED_PATHS: tuple[str, ...] = (
     "internal/infra/platform/noderuntime",
     "internal/core/agent/runtime/hooks",
     "internal/app/settings/dialog/hooks",
-    # pull-requests 外置剥离后的防回潮路径。
+    # review / pull-requests 外置剥离后的防回潮路径。
+    "internal/plugin/builtin/collab/review",
+    "internal/app/pluginviews/collab/review",
     "internal/plugin/builtin/vcs/pullrequests",
     "internal/app/pluginviews/vcs/pullrequests",
     "internal/app/shell/pluginops/actions/pr_actions.go",
+    # image gallery 外置剥离后的防回潮路径。
+    "pkg/pluginapi/views_device.go",
+    "pkg/pluginsdk/clients_views_device.go",
+    "internal/plugin/builtin/ops/image/store.go",
+    "internal/plugin/builtin/ops/image/store_kv.go",
+    "internal/plugin/builtin/ops/image/gallery_actions.go",
+    "internal/plugin/builtin/ops/image/gallery_lineage.go",
+    "internal/plugin/builtin/ops/image/gallery_model.go",
+    "internal/plugin/builtin/ops/image/gallery_rpc.go",
+    "internal/plugin/builtin/ops/image/ui_lifecycle.go",
+    "internal/app/pluginviews/ops/image/gallery.go",
+    "internal/app/pluginviews/ops/image/gallery_detail.go",
+    "internal/app/pluginviews/ops/image/gallery_grid.go",
+    "internal/app/pluginviews/ops/image/gallery_lineage.go",
+    "internal/app/pluginviews/ops/image/gallery_motion.go",
+    "internal/app/pluginviews/ops/image/gallery_panel.go",
+    "internal/app/pluginviews/ops/image/gallery_state.go",
+    "internal/app/pluginviews/ops/image/card_locate.go",
 )
 
 # 生产代码中严禁残留的全局退役标识符。
@@ -88,6 +108,12 @@ RETIRED_GLOBAL_SYMBOLS: tuple[str, ...] = (
     "AuthorizeNetFetchDomain",
     "SecHosting",
     "SidebarShortcutPullRequests",
+    "SidebarShortcutGallery",
+    "MediaGalleryRPCList",
+    "DispatchMediaGalleryRPC",
+    "ParseLegacyGallerySeed",
+    "DispatchImageCardLocate",
+    "WatchImageGalleryRunningSessions",
 )
 
 # 10 个内置原生视图叶子包（相对 internal/app/pluginviews；scheduled、ssh、review、pullrequests 已迁出）。
@@ -119,7 +145,7 @@ BUILTIN_MANIFEST_PLUGINS: dict[str, str] = {
     "web/preview": "plume.preview",
 }
 
-# 全部 22 项内置原生视图静态绑定键（V01–V25 + Stage 3.5 subagent-delivery + Bots 页面与左栏，不含已迁出的 V03 scheduled、V04 review、V15–V16/V15b pull-requests 与 V19–V20 ssh）。
+# 全部 21 项内置原生视图静态绑定键（V01–V27 不含已迁出的 V03 scheduled、V04 review、V15–V16/V15b pull-requests、V17 gallery 与 V19–V20 ssh，另含 V13b subagent-delivery）。
 EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.worktree", "composer_chip", "worktree_chip"),
     ("plume.worktree", "native_settings", "settings"),
@@ -134,7 +160,6 @@ EXPECTED_NATIVE_BINDINGS: tuple[tuple[str, str, str], ...] = (
     ("plume.subagents", "tool_card", "subagent-task-card"),
     ("plume.subagents", "agent_delivery", "subagent-delivery"),
     ("plume.subagents", "native_settings", "settings"),
-    ("plume.image", "page", "gallery"),
     ("plume.image", "tool_card", "image-card"),
     ("plume.preview", "tool_card", "preview-card"),
     ("plume.preview", "panel", "preview-panel"),
@@ -1725,6 +1750,26 @@ def run_self_test() -> int:
         ),
         expect_ok=False,
         want_substr="internal/app/state/extensions/views",
+    )
+
+    # 反例 27：已迁出退役的内置画廊旧路径与退役全局符号回流残留。
+    run_case(
+        "retired_image_gallery_view_residual",
+        lambda r: _write_text(
+            r / "internal/app/pluginviews/ops/image/gallery.go",
+            "// Package image residual\npackage image\n",
+        ),
+        expect_ok=False,
+        want_substr="gallery.go",
+    )
+    run_case(
+        "retired_image_gallery_symbol_residual",
+        lambda r: _write_text(
+            r / "internal/app/shell/retired_gallery_sym.go",
+            "package shell\nconst bad = SidebarShortcutGallery\n",
+        ),
+        expect_ok=False,
+        want_substr="SidebarShortcutGallery",
     )
 
     if failures:

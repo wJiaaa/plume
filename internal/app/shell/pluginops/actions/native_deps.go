@@ -1,4 +1,4 @@
-// native_deps.go 构造并导出图像（V17/V18）与用量设置（V25）原生视图所需的受控 Deps 工厂。
+// native_deps.go 构造并导出对话流生图工具卡（V18）与用量设置（V25）原生视图所需的受控 Deps 工厂。
 package actions
 
 import (
@@ -6,31 +6,22 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskmedia "plume/internal/app/desktop/media"
 	viewsimage "plume/internal/app/pluginviews/ops/image"
 	viewsusage "plume/internal/app/pluginviews/ops/usage"
-	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// ImageDeps 构造 plume.image 画廊页（V17，isGallery=true）与生图工具卡（V18，isGallery=false）所需的受控回调集合。
+// ImageCardDeps 构造 plume.image 对话流生图工具卡（V18）所需的受控窄回调集合。
 // 须在 UI 渲染期调用。
-func (h *Host) ImageDeps(v pluginsurface.View, isGallery bool) viewsimage.Deps {
-	c := currentUIContext()
+func (h *Host) ImageCardDeps(v pluginsurface.View) viewsimage.Deps {
 	store := h.mediaStoreOnUI()
 	workCtx := h.workCtx()
 	callerSID := cmp.Or(strings.TrimSpace(v.SessionID), h.activeSessionIDOnUI())
 	resolveObject := func(ref string) string {
 		if objectID, err := store.ResolveAuthorizedObject(workCtx, callerSID, ref); err == nil {
 			return objectID
-		}
-		return ""
-	}
-	resolveAbs := func(ref string) string {
-		if absPath, _, err := store.ResolveAuthorizedMediaFile(workCtx, callerSID, ref); err == nil {
-			return absPath
 		}
 		return ""
 	}
@@ -48,43 +39,23 @@ func (h *Host) ImageDeps(v pluginsurface.View, isGallery bool) viewsimage.Deps {
 			}
 			return deskmedia.MediaBitmapState(h.deps.App, objectID)
 		},
-		Annotate: func(mediaRef string, saved func(string)) {
-			if h == nil || h.deps.OpenAnnotate == nil {
-				return
-			}
-			absPath := resolveAbs(mediaRef)
-			if absPath == "" {
-				return
-			}
-			sid := cmp.Or(strings.TrimSpace(v.SessionID), h.activeSessionIDOnUI())
-			h.deps.OpenAnnotate(absPath, sid, func(rawPNG []byte) {
-				if len(rawPNG) == 0 || saved == nil || h.closed.Load() || workCtx.Err() != nil {
-					return
-				}
-				derivedRef, err := store.Save(workCtx, sessionops.ImageGenMediaSessionID, "image/png", rawPNG)
-				if err != nil {
-					return
-				}
-				if sid != "" && store.Store != nil {
-					if objectID, rerr := store.ResolveAuthorizedObject(workCtx, sid, derivedRef); rerr == nil {
-						// 同步登记来源会话归属，确保当前会话媒体列表可见；失败不阻断已写入 _imagegen 的批注返回。
-						_ = store.Store.RecordMediaRef(workCtx, sid, objectID, "image/png")
-					}
-				}
-				saved(derivedRef)
-			})
+		CopyMedia: func(mediaRef string) error {
+			return h.CopyAuthorizedCardMediaImage(v, mediaRef)
 		},
-		ApplyResult: func(resp pluginapi.MediaGalleryActionResponse) (viewsimage.ActionOutcome, error) {
-			return h.ApplyImageNativeActionOutcome(v, isGallery, resp)
-		},
-		LocateInSession: func(sessionID, callID, mediaRef string) {
-			h.DispatchImageCardLocate(c, sessionID, callID, mediaRef)
+		AttachMedia: func(sessionID, mediaRef string) error {
+			return h.AttachAuthorizedCardMediaImage(v, sessionID, mediaRef)
 		},
 		SaveMedia: func(mediaRef string) error {
 			return h.SaveAuthorizedDeviceMediaImage(v, mediaRef)
 		},
 		RevealMedia: func(mediaRef string) error {
 			return h.RevealAuthorizedDeviceMediaImage(v, mediaRef)
+		},
+		OpenInTab: func(mediaRef string) bool {
+			return h.OpenAuthorizedCardMediaInTab(v, mediaRef)
+		},
+		Annotate: func(mediaRef string, saved func(string)) {
+			h.AnnotateAuthorizedCardMediaImage(v, mediaRef, saved)
 		},
 	}
 }

@@ -170,7 +170,7 @@ type Options[T any] struct {
   15. `internal/plugin/host/{process_staging.go, trust/local_trust.go}`；
   16. `internal/plugin/runtime/{extproviders/engines_catalog_cache.go, procstdio/spawn_paths.go}`；
   17. `internal/plugin/cli/{cli.go, cli_dev_link.go, cli_pack_install.go}`；
-  18. 内置插件持久化层：`plugin/builtin/{collab/subagents/store_io.go, collab/sidechat/bindings.go, collab/review/brief_store.go, vcs/pullrequests/store.go, ops/image/media.go, web/browser/settings.go, web/preview/store_io.go}`；
+  18. 内置插件持久化层：`plugin/builtin/{collab/subagents/store_io.go, collab/sidechat/bindings.go, ops/image/media.go, web/browser/settings.go, web/preview/store_io.go}`（原 `collab/review` 与 `vcs/pullrequests` 已外置至市场插件）；
   19. 应用壳配置导出：`app/shell/{turnhost/runtime_extensions.go, screenhost/export_clipboard.go:195}`。
 - **精确白名单（仅允许针对「用户工作区业务文件编辑/显式另存导出」保留受控文件 I/O）**：`core/workspace/fileops.go`、`core/agent/tools/tool_write_atomic.go`（但它们的跨平台重命名同样复用 `atomicfile.RenameWithRetry`），以及用户显式「导出文件到桌面/下载目录」与只读临时沙箱预览拷贝 `documents/sqlite.go`。
 

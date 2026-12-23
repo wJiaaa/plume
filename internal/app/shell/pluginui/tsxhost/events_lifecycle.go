@@ -7,11 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+
+	pluginruntime "plume/internal/plugin/runtime"
 )
 
 const (
@@ -270,6 +271,14 @@ func (b *pluginHostBridge) invokeRPCWithIdentity(ctx context.Context, id *mounte
 		Args:      rawArgs,
 	})
 	if err != nil {
+		// 因为子进程退出/热换代与 OnInstanceStopped 回调间存在并发窗口，
+		// 收到 process_exited 时立即原子清零当前失效身份，避免表面继续滞留在已失效代际上。
+		var apiErr *pluginapi.Error
+		if errors.As(err, &apiErr) && apiErr.Code == pluginapi.CodeProcessExited {
+			if b.rec.identity.CompareAndSwap(id, nil) {
+				b.rec.initialStateRaw.Store(nil)
+			}
+		}
 		b.reportError(err)
 		return nil, err
 	}
@@ -317,6 +326,10 @@ func (b *pluginHostBridge) reportError(err error) {
 }
 
 func (b *pluginHostBridge) ensureMounted(ctx context.Context) (*mountedIdentity, error) {
+	return b.ensureMountedMode(ctx, true)
+}
+
+func (b *pluginHostBridge) ensureMountedMode(ctx context.Context, syncSiblings bool) (*mountedIdentity, error) {
 	for {
 		if b.rec.closed.Load() {
 			return nil, errors.New("tsx surface closed")
@@ -377,7 +390,41 @@ func (b *pluginHostBridge) ensureMounted(ctx context.Context) (*mountedIdentity,
 				"mountSeq":           id.mountSeq,
 			})
 		}
+		// 因为同插件常由多个联动表面组成（如 page + page_sidebar），子进程重启后任一表面被交互唤醒时，
+		// 须在首次 RPC 前把同插件仍在屏且待重挂的兄弟表面一并补挂到新代际，确保跨表面 ui.publish 首点即达。
+		if err == nil && id != nil && syncSiblings {
+			b.remountResetSiblings(ctx)
+		}
 		return flight.id, flight.err
+	}
+}
+
+func (b *pluginHostBridge) remountResetSiblings(ctx context.Context) {
+	if b == nil || b.ctrl == nil || b.rec == nil || b.rec.closed.Load() {
+		return
+	}
+	if b.rec.lastStoppedGen.Load() == 0 && b.rec.unboundedResetEpoch.Load() == 0 {
+		return
+	}
+	snap := b.ctrl.liveSurfaces.Load()
+	if snap == nil {
+		return
+	}
+	pid := b.rec.spec.PluginID
+	selfSID := b.rec.spec.SurfaceID
+	for _, sib := range *snap {
+		if sib == nil || sib.closed.Load() || sib.bridge == nil || sib.spec.PluginID != pid || sib.spec.SurfaceID == selfSID {
+			continue
+		}
+		if sib.identity.Load() != nil {
+			continue
+		}
+		sibCtx, cancel := context.WithTimeout(ctx, singleFlightMountTimeout)
+		_, sErr := sib.bridge.ensureMountedMode(sibCtx, false)
+		cancel()
+		if sErr != nil && !sib.closed.Load() && !errors.Is(sErr, context.Canceled) {
+			sib.bridge.reportError(sErr)
+		}
 	}
 }
 
@@ -407,7 +454,9 @@ func (rec *surfaceRecord) isMountStale(instGen string, startEpoch uint64) bool {
 	if rec.unboundedResetEpoch.Load() != startEpoch {
 		return true
 	}
-	if parsed, err := strconv.ParseUint(strings.TrimSpace(instGen), 10, 64); err == nil && parsed > 0 {
+	// 因为宿主真实实例代际标签格式为 "inst:<pluginID>:<gen>"，须经统一解析器提取单调代际号，
+	// 防止在途 MountUI 在子进程停止后仍把已失效代际提交回表面。
+	if parsed, ok := pluginruntime.ParseInstanceGenTag(rec.spec.PluginID, instGen); ok {
 		return parsed <= rec.lastStoppedGen.Load()
 	}
 	return false
@@ -530,10 +579,6 @@ func (c *Controller) ResetInstance(pluginID string, stoppedGen uint64) {
 	if snap == nil {
 		return
 	}
-	stoppedStr := ""
-	if stoppedGen > 0 {
-		stoppedStr = strconv.FormatUint(stoppedGen, 10)
-	}
 	for _, rec := range *snap {
 		if rec == nil || rec.spec.PluginID != pid {
 			continue
@@ -543,8 +588,12 @@ func (c *Controller) ResetInstance(pluginID string, stoppedGen uint64) {
 		if cur == nil {
 			continue
 		}
-		if stoppedStr != "" && cur.instanceGen != "" && cur.instanceGen != stoppedStr {
-			continue
+		// 因为宿主实例代际标签为单调递增的 "inst:<pluginID>:<gen>"，
+		// 仅当当前挂载代际严格新于 stoppedGen 时保留，防止乱序旧停止事件误清已重挂的新实例。
+		if stoppedGen > 0 {
+			if curGen, ok := pluginruntime.ParseInstanceGenTag(pid, cur.instanceGen); ok && curGen > stoppedGen {
+				continue
+			}
 		}
 		if rec.identity.CompareAndSwap(cur, nil) {
 			rec.initialStateRaw.Store(nil)

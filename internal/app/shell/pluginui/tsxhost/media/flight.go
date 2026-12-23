@@ -13,21 +13,26 @@ import (
 	"plume/internal/ui/molecules/overlay/lightbox"
 )
 
+// defaultFlightMediaFallbackMaxSide 对齐 state.MediaThumbLargeMax（800px），
+// 在 media:// 原图尚未解码完成时优先回退大缩略图起飞，保证共享元素过渡零白闪。
+const defaultFlightMediaFallbackMaxSide = 800
+
 type plumeImageFlightProps struct {
-	Key          string       `json:"key,omitempty"`
-	Phase        string       `json:"phase,omitempty"`
-	FlightKey    string       `json:"flightKey,omitempty"`
-	ImageRef     string       `json:"imageRef,omitempty"`
-	MediaRef     string       `json:"mediaRef,omitempty"`
-	FallbackRef  string       `json:"fallbackRef,omitempty"`
-	From         string       `json:"from,omitempty"`
-	To           string       `json:"to,omitempty"`
-	ClipViewport string       `json:"clipViewport,omitempty"`
-	FromRadius   float64      `json:"fromRadius,omitempty"`
-	ToRadius     float64      `json:"toRadius,omitempty"`
-	Overlay      bool         `json:"overlay,omitempty"`
-	ZIndex       int          `json:"zIndex,omitempty"`
-	OnSettled    func(string) `json:"onSettled,omitempty"`
+	Key             string       `json:"key,omitempty"`
+	Phase           string       `json:"phase,omitempty"`
+	FlightKey       string       `json:"flightKey,omitempty"`
+	ImageRef        string       `json:"imageRef,omitempty"`
+	MediaRef        string       `json:"mediaRef,omitempty"`
+	FallbackRef     string       `json:"fallbackRef,omitempty"`
+	FallbackMaxSide int          `json:"fallbackMaxSide,omitempty"`
+	From            string       `json:"from,omitempty"`
+	To              string       `json:"to,omitempty"`
+	ClipViewport    string       `json:"clipViewport,omitempty"`
+	FromRadius      float64      `json:"fromRadius,omitempty"`
+	ToRadius        float64      `json:"toRadius,omitempty"`
+	Overlay         bool         `json:"overlay,omitempty"`
+	ZIndex          int          `json:"zIndex,omitempty"`
+	OnSettled       func(string) `json:"onSettled,omitempty"`
 }
 
 func mountPlumeImageFlight(p tsx.Props, h Hooks) {
@@ -40,6 +45,7 @@ func mountPlumeImageFlight(p tsx.Props, h Hooks) {
 	imageRefFn := p.StringFunc("imageRef")
 	mediaRefFn := p.StringFunc("mediaRef")
 	fallbackRefFn := p.StringFunc("fallbackRef")
+	fallbackMaxSideFn := p.FloatFunc("fallbackMaxSide", 0)
 	fromFn := p.StringFunc("from")
 	toFn := p.StringFunc("to")
 	clipFn := p.StringFunc("clipViewport")
@@ -88,14 +94,30 @@ func mountPlumeImageFlight(p tsx.Props, h Hooks) {
 			if h.ResolveImageRef == nil {
 				return nil
 			}
+			// 1. 原图优先（maxSide = 0）。
 			if primary != "" {
-				if bmp, ready := h.ResolveImageRef(pluginID, primary); ready && bmp != nil {
+				if bmp, ready := h.ResolveImageRef(pluginID, primary, 0); ready && bmp != nil {
 					return bmp
 				}
 			}
-			if fallback != "" && fallback != primary {
-				if bmp, ready := h.ResolveImageRef(pluginID, fallback); ready && bmp != nil {
+			// 2. 显式 fallbackRef 回退（可选携带 fallbackMaxSide）。
+			fbSide := normalizeMaxSideValue(fallbackMaxSideFn())
+			if fallback != "" && (fallback != primary || fbSide > 0) {
+				if bmp, ready := h.ResolveImageRef(pluginID, fallback, fbSide); ready && bmp != nil {
 					return bmp
+				}
+			}
+			// 3. 同 ref 缩略图回退：显式 fallbackMaxSide > 0 或 media:// 默认 800px 大缩略图，避免起飞帧白闪。
+			if primary != "" {
+				sameRefSide := fbSide
+				if sameRefSide <= 0 && strings.HasPrefix(primary, "media://") {
+					sameRefSide = defaultFlightMediaFallbackMaxSide
+				}
+				alreadyTried := fallback == primary && sameRefSide == fbSide
+				if sameRefSide > 0 && !alreadyTried {
+					if bmp, ready := h.ResolveImageRef(pluginID, primary, sameRefSide); ready && bmp != nil {
+						return bmp
+					}
 				}
 			}
 			return nil

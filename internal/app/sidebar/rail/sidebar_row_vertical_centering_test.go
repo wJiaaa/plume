@@ -291,7 +291,7 @@ func TestSidebarFullChromeRowsVerticalCentering(t *testing.T) {
 		SessionList: sidebarsess.NewSessionListState(),
 	}
 	topNav := []string{state.SidebarTopNavHome}
-	shortcuts := []string{state.SidebarShortcutExtensions, testSidebarShortcutScheduled, state.SidebarShortcutGallery}
+	shortcuts := []string{state.SidebarShortcutExtensions, testSidebarShortcutScheduled, testSidebarShortcutGallery}
 	a.Prefs.SidebarTopNav = &topNav
 	a.Prefs.SidebarShortcuts = &shortcuts
 	sessHost := &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }}

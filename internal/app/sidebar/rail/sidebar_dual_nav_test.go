@@ -249,7 +249,7 @@ func TestSidebarDualNavOverflowMoreMenus(t *testing.T) {
 	// 给顶部导航放 6 项触发横向宽度/数量溢出，同时给快捷列表放 5 项触发纵向数量溢出（>4）。
 	fx.add(testRailPageEntry{id: "plume.docs", specs: []stateplugins.RailPageSpec{{ID: "docs", Title: "知识库", Icon: icons.BookOpen, BadgeCount: 4}}})
 	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutScheduled, testSidebarShortcutHosts, "notes", "metrics", "deploy"})
-	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, state.SidebarShortcutGallery, testSidebarShortcutPullRequests, "audit", "docs"})
+	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery, testSidebarShortcutPullRequests, "audit", "docs"})
 
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
@@ -457,7 +457,7 @@ func TestSidebarShortcutAddRemoveAndOverflowSmoothNoBounce(t *testing.T) {
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
 	a.AgentRuntime.SidebarNav.SwitchTo("extensions")
-	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutScheduled, testSidebarShortcutPullRequests, state.SidebarShortcutGallery})
+	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutScheduled, testSidebarShortcutPullRequests, testSidebarShortcutGallery})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),

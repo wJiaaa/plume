@@ -86,6 +86,27 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("注册第二测试扩展独立页失败: %v", err)
 	}
+	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              "com.plumeai.test-gallery",
+			Version:         "1.0.0",
+			DisplayName:     "画廊",
+			Description:     "侧栏导航溢出测试用画廊扩展独立页",
+			API:             pluginapi.V2_11Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnDemand},
+			UISlots: []pluginapi.UISlotDecl{{
+				Kind: pluginapi.UISlotPage, ID: "gallery", Title: "画廊", Icon: "images", Order: 15,
+			}},
+		},
+		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: "com.plumeai.test-gallery", Version: "1.0.0", API: pluginapi.V2_11Range})
+			return srv.RunStream(ctx, r, w)
+		},
+	}); err != nil {
+		t.Fatalf("注册画廊测试扩展独立页失败: %v", err)
+	}
 	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
 		t.Fatalf("刷新测试扩展目录失败: %v", err)
 	}
@@ -95,7 +116,7 @@ func TestSidebarShortcutsFullShellInteractionsAndVisualStates(t *testing.T) {
 	// 扩展独立页、画廊与拍档均走纯契约运行时，按外部独立页槽位 ID 装配默认导航以验证双导航交互全链路。
 	const (
 		extNotesPageID   = "ext:com.plumeai.test-notes:notes"
-		extGalleryPageID = "ext:plume.image:gallery"
+		extGalleryPageID = "ext:com.plumeai.test-gallery:gallery"
 		extBotsPageID    = "ext:plume.bots:bots"
 		extBoardPageID   = "ext:com.plumeai.test-board:board"
 	)

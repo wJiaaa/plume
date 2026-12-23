@@ -18,14 +18,15 @@ import (
 )
 
 type plumeButtonProps struct {
-	Key      string `json:"key,omitempty"`
-	Text     string `json:"text"`
-	Icon     string `json:"icon,omitempty"`
-	Tooltip  string `json:"tooltip,omitempty"`
-	Tone     string `json:"tone,omitempty"`
-	Size     string `json:"size,omitempty"`
-	Pill     bool   `json:"pill,omitempty"`
-	Disabled bool   `json:"disabled,omitempty"`
+	Key      string  `json:"key,omitempty"`
+	Text     string  `json:"text"`
+	Icon     string  `json:"icon,omitempty"`
+	IconSize float64 `json:"iconSize,omitempty"`
+	Tooltip  string  `json:"tooltip,omitempty"`
+	Tone     string  `json:"tone,omitempty"`
+	Size     string  `json:"size,omitempty"`
+	Pill     bool    `json:"pill,omitempty"`
+	Disabled bool    `json:"disabled,omitempty"`
 }
 
 type plumeIconButtonProps struct {
@@ -55,6 +56,8 @@ type plumeButtonGroupProps struct {
 type plumeSegmentedProps struct {
 	Key       string `json:"key,omitempty"`
 	Labels    string `json:"labels"`
+	Icons     string `json:"icons,omitempty"`
+	IconOnly  bool   `json:"iconOnly,omitempty"`
 	Selected  int    `json:"selected,omitempty"`
 	Compact   bool   `json:"compact,omitempty"`
 	FillWidth bool   `json:"fillWidth,omitempty"`
@@ -76,6 +79,7 @@ func mountPlumeButton(p tsx.Props, h Hooks) {
 	labelFn := p.StringFunc("text")
 	toneFn := p.StringFunc("tone")
 	size := parseButtonSize(p.String("size"))
+	iconSize := float32(p.Float("iconSize", 0))
 	pill := p.Bool("pill", false)
 	disabledFn := p.BoolFunc("disabled", false)
 
@@ -94,6 +98,7 @@ func mountPlumeButton(p tsx.Props, h Hooks) {
 			Label:    labelFn,
 			Tooltip:  tipFn,
 			Icon:     icon,
+			IconSize: iconSize,
 			Tone:     st.tone,
 			Size:     size,
 			Pill:     pill,
@@ -278,9 +283,12 @@ func mountPlumeSegmented(p tsx.Props, h Hooks) {
 		baseKey = nextKey("plume-seg")
 	}
 	labelsFn := p.StringFunc("labels")
+	iconsRaw := strings.TrimSpace(p.String("icons"))
+	iconNames := parseLabelList(iconsRaw)
+	iconOnly := p.Bool("iconOnly", false)
 	onChange := p.Callback("onChange")
 	compact := p.Bool("compact", false)
-	fillWidth := p.Bool("fillWidth", true)
+	fillWidth := p.Bool("fillWidth", !iconOnly)
 	sel := p.IntSignal("selected", 0)
 
 	ui.DynamicOn(labelsFn, func(raw string) {
@@ -288,10 +296,19 @@ func mountPlumeSegmented(p tsx.Props, h Hooks) {
 		opts := make([]form.SegmentedOption, 0, len(labels))
 		for i, lbl := range labels {
 			text := lbl
-			opts = append(opts, form.SegmentedOption{
-				Key:   fmt.Sprintf("opt-%d", i),
-				Label: func() string { return text },
-			})
+			opt := form.SegmentedOption{
+				Key:      fmt.Sprintf("opt-%d", i),
+				Label:    func() string { return text },
+				IconOnly: iconOnly,
+			}
+			if i < len(iconNames) && iconNames[i] != "" {
+				opt.Icon = icons.ByName(iconNames[i])
+				opt.IconSize = 12
+				if iconOnly {
+					opt.Tooltip = opt.Label
+				}
+			}
+			opts = append(opts, opt)
 		}
 		if len(opts) == 0 {
 			return

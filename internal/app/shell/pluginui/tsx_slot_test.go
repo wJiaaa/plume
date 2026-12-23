@@ -527,7 +527,7 @@ func TestSkinStudioInstalledTSXEndToEnd(t *testing.T) {
 		ReduceMotion:      func() bool { return true },
 	})
 	adapter.BindTSXMedia(TSXMediaHooks{
-		ResolveImageRef: func(_ string, ref string) (*ui.Bitmap, bool) {
+		ResolveImageRef: func(_ string, ref string, _ int) (*ui.Bitmap, bool) {
 			if cur, _ := savedImageRef.Load().(string); cur != "" && ref == cur {
 				return thumbBmp, true
 			}

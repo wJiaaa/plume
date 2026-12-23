@@ -37,6 +37,7 @@ var (
 	_ media.MediaOps       = PluginMediaStore{}
 	_ media.RangeReader    = PluginMediaStore{}
 	_ media.MediaMetaOps   = PluginMediaStore{}
+	_ media.MediaAssetOps  = PluginMediaStore{}
 	_ media.ObjectResolver = PluginMediaStore{}
 )
 

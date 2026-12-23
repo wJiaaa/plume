@@ -186,8 +186,8 @@ export default function SharedFlightDemo() {
 		MountUI: func(_ context.Context, _ string, _ pluginapi.UIMountRequest) (json.RawMessage, string, error) {
 			return nil, "inst-1", nil
 		},
-		ResolveImageRef: func(pluginID, ref string) (*ui.Bitmap, bool) {
-			if pluginID != "com.acme.flight-demo" {
+		ResolveImageRef: func(pluginID, ref string, maxSide int) (*ui.Bitmap, bool) {
+			if pluginID != "com.acme.flight-demo" || maxSide != 0 {
 				return nil, false
 			}
 			switch ref {
@@ -321,6 +321,147 @@ export default function SharedFlightDemo() {
 	}
 }
 
+func TestPlumeImageFlightMediaFallbackThumbAndProgressiveSwap(t *testing.T) {
+	src := `
+import { Box, Column, Row, Text, createSignal } from "mygo/ui"
+import { PlumeButton, PlumeImageFlight } from "mygo/go"
+
+export default function MediaFlightDemo() {
+  const [phase, setPhase] = createSignal("")
+  const [flightKey, setFlightKey] = createSignal("media-1")
+  const [fromRect, setFromRect] = createSignal("")
+  const [toRect, setToRect] = createSignal("")
+  const [status, setStatus] = createSignal("idle")
+
+  let sourceEl: any = null
+  let targetEl: any = null
+
+  const startOpen = () => {
+    const sb = sourceEl ? sourceEl.bounds() : null
+    const tb = targetEl ? targetEl.bounds() : null
+    if (!sb || !tb) return
+    setFromRect(JSON.stringify(sb))
+    setToRect(JSON.stringify(tb))
+    setFlightKey("media-open-1")
+    setPhase("open")
+  }
+
+  return (
+    <Column style={{ width: "fill", height: "fill", padding: 16, gap: 12 }}>
+      <Row style={{ width: "fill", gap: 8, align: "center" }}>
+        <PlumeButton text="Launch Media" tone="card" size="sm" onClick={startOpen} />
+        <Text>{() => status()}</Text>
+      </Row>
+      <Row style={{ width: "fill", height: 420, gap: 40, align: "start" }}>
+        <Box ref={(el: any) => { sourceEl = el }} style={{ width: 100, height: 80 }} />
+        <Box ref={(el: any) => { targetEl = el }} style={{ width: 380, height: 280 }} />
+      </Row>
+      <PlumeImageFlight
+        key="media-flight-layer"
+        phase={phase()}
+        flightKey={flightKey()}
+        mediaRef="media://_imagegen/shot-01.png"
+        from={fromRect()}
+        to={toRect()}
+        onSettled={(p: string) => setStatus("settled:" + p)}
+      />
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"MediaFlightDemo.tsx": src})
+	thumbBlue := makeTSXFlightTestBitmap(t, 120, 90, color.RGBA{R: 45, G: 85, B: 225, A: 255})
+	origRed := makeTSXFlightTestBitmap(t, 240, 180, color.RGBA{R: 225, G: 55, B: 55, A: 255})
+
+	var seq atomic.Uint64
+	var fullReady atomic.Bool
+	var sawFullReq, sawThumbFallback atomic.Bool
+	imageRevSig := ui.NewSignal[uint64](0)
+
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.plumeai.gallery"
+		},
+		AllocateMountSeq: func() uint64 { return seq.Add(1) },
+		ResolveImageRef: func(pluginID, ref string, maxSide int) (*ui.Bitmap, bool) {
+			if pluginID != "com.plumeai.gallery" || ref != "media://_imagegen/shot-01.png" {
+				return nil, false
+			}
+			if maxSide == 0 {
+				sawFullReq.Store(true)
+				if fullReady.Load() {
+					return origRed, true
+				}
+				return nil, false
+			}
+			if maxSide == 800 {
+				sawThumbFallback.Store(true)
+				return thumbBlue, true
+			}
+			return nil, false
+		},
+		ImageReadyRev: imageRevSig.Get,
+		Locale:        func() string { return "en" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.plumeai.gallery",
+		Origin:     "local",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.plumeai.gallery:gallery",
+		SlotID:     "gallery",
+		SlotKind:   pluginapi.UISlotPage,
+		UISlot:     uischema.SlotPage,
+		Entry:      "ui/MediaFlightDemo.tsx",
+		Title:      "Gallery",
+	}
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.BindPointerCursor(ui.NewSignal(true))
+		theme.ApplyContext(pal.Peek())
+		motion.Bind(ui.NewMemo(func() motion.Profile { return motion.DefaultProfile() }))
+		ctrl.Render(spec, true)
+	}, 840, 560)
+	defer tt.Close()
+
+	tt.Frame()
+	if err := tt.Click("Launch Media"); err != nil {
+		t.Fatalf("click Launch Media: %v", err)
+	}
+	tt.Frame()
+	if !sawFullReq.Load() || !sawThumbFallback.Load() {
+		t.Fatalf("media:// 飞图应优先请求 maxSide=0 并在未就绪时自动回退 800px 缩略图：full=%v thumb=%v",
+			sawFullReq.Load(), sawThumbFallback.Load())
+	}
+	if _, blueCnt := countFlightColorPixels(tt.Image(), isFlightBlue); blueCnt == 0 {
+		t.Fatal("原图未就绪时应以 800px 缩略图立即起飞零白闪")
+	}
+
+	fullReady.Store(true)
+	imageRevSig.Set(1)
+	tt.Advance(40 * time.Millisecond)
+	tt.Frame()
+	if _, redCnt := countFlightColorPixels(tt.Image(), isFlightRed); redCnt == 0 {
+		t.Fatal("ImageReadyRev 递增后应无缝切换为 media:// 原图")
+	}
+
+	tt.Advance(320 * time.Millisecond)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("settled:open") {
+		t.Fatalf("飞图结束后应回调 onSettled(\"open\")，texts=%q", tt.Texts())
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("unexpected untracked signal reads: %v", u)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("unexpected static effects: %v", se)
+	}
+}
+
 func TestPlumeImageFlightTypeDefsExported(t *testing.T) {
 	dts, err := GeneratePluginTypeDefs()
 	if err != nil {
@@ -329,6 +470,7 @@ func TestPlumeImageFlightTypeDefsExported(t *testing.T) {
 	for _, needle := range []string{
 		"export function PlumeImageFlight",
 		"fallbackRef?:",
+		"fallbackMaxSide?:",
 		"clipViewport?:",
 		"onSettled?:",
 		"from?:",

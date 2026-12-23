@@ -254,3 +254,134 @@ func TestSendToChatPaneRefundsGestureWhenDeliveryReturnsFalse(t *testing.T) {
 		t.Fatal("expected second CopyText after consumed refunded gesture to fail")
 	}
 }
+
+func TestDraftToChatPaneWidgetGestureRefundAndTypeDefs(t *testing.T) {
+	src := `
+import { Column, Text, createSignal } from "mygo/ui"
+import { PlumeButton, PlumeChatPane, PlumeHost } from "mygo/go"
+
+export default function ReviewAssistantView() {
+  const [status, setStatus] = createSignal("idle")
+  const draftReview = () => {
+    try {
+      const ok = PlumeHost.draftToChatPane("pr-review", "review PR #42")
+      setStatus(ok ? "draft:ok" : "draft:false")
+    } catch (e: any) {
+      setStatus("draft:err:" + String(e?.message ?? e))
+    }
+  }
+  return (
+    <Column style={{ width: "fill", height: "fill", gap: 6 }}>
+      <Text>{() => status()}</Text>
+      <PlumeButton text="DraftReview" onClick={draftReview} />
+      <PlumeChatPane scopeKey="pr-review" title="PR AI" placeholder="Ask PR..." />
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"ReviewAssistantView.tsx": src})
+	var sendCalls atomic.Int32
+	var gotDraft atomic.Value
+
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.example.pr"
+		},
+		BuildChatPane: func(_, _ string, _ ChatPaneOptions) {
+			ui.Text("PR Chat Pane Ready")
+		},
+		SendChatPanePrompt: func(_, _, _, _ string) bool {
+			sendCalls.Add(1)
+			return true
+		},
+		DraftChatPanePrompt: func(_, _, scopeKey, text string) bool {
+			gotDraft.Store(scopeKey + ":" + text)
+			return true
+		},
+		Locale: func() string { return "en" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:       "com.example.pr",
+		Origin:         "market",
+		Generation:     "gen-1",
+		SurfaceID:      "ext:com.example.pr:page",
+		SlotID:         "page",
+		SlotKind:       pluginapi.UISlotPage,
+		UISlot:         uischema.SlotPage,
+		Entry:          "ui/ReviewAssistantView.tsx",
+		Title:          "PR",
+		InitialContext: json.RawMessage(`{}`),
+	}
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.BindPointerCursor(ui.NewSignal(true))
+		theme.ApplyContext(pal.Peek())
+		ctrl.Render(spec, true)
+	}, 640, 360)
+	defer tt.Close()
+
+	tt.Frame()
+	rec := ctrl.surfaces[spec.SurfaceID]
+	if _, err := rec.bridge.DraftToChatPane("pr-review", "unauthorized"); err == nil || !strings.Contains(err.Error(), "user gesture required") {
+		t.Fatalf("expected gesture rejection for DraftToChatPane, got %v", err)
+	}
+	if _, err := rec.bridge.DraftToChatPane("bad/scope", "x"); err == nil {
+		t.Fatal("expected invalid scopeKey rejection for DraftToChatPane")
+	}
+
+	if err := tt.Click("DraftReview"); err != nil {
+		t.Fatalf("click DraftReview: %v", err)
+	}
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		tt.Frame()
+		if tt.HasText("draft:ok") {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !tt.HasText("draft:ok") {
+		t.Fatalf("expected draft:ok after clicking DraftReview, texts=%q", tt.Texts())
+	}
+	if sendCalls.Load() != 0 {
+		t.Fatalf("DraftToChatPane must not invoke SendChatPanePrompt, got %d calls", sendCalls.Load())
+	}
+	if got, _ := gotDraft.Load().(string); got != "pr-review:review PR #42" {
+		t.Fatalf("unexpected drafted prompt: %q", got)
+	}
+
+	// 单次点击手势下 DraftToChatPane 返回 false 时应归还手势，允许同次点击继续重试或降级。
+	refundRec := &surfaceRecord{spec: MountSpec{PluginID: "com.example.pr", SurfaceID: "surf-draft-refund"}}
+	var retryCalled bool
+	refundBridge := &pluginHostBridge{
+		rec: refundRec,
+		host: &Host{
+			DraftChatPanePrompt: func(_, _, _, _ string) bool {
+				if !retryCalled {
+					retryCalled = true
+					return false
+				}
+				return true
+			},
+		},
+	}
+	refundRec.markTrustedInput()
+	if ok, err := refundBridge.DraftToChatPane("pr-review", "prompt"); err != nil || ok {
+		t.Fatalf("expected first DraftToChatPane ok=false err=nil, got ok=%v err=%v", ok, err)
+	}
+	if ok, err := refundBridge.DraftToChatPane("pr-review", "prompt"); err != nil || !ok {
+		t.Fatalf("expected retried DraftToChatPane with refunded gesture to succeed, got ok=%v err=%v", ok, err)
+	}
+
+	dts, err := GeneratePluginTypeDefs()
+	if err != nil {
+		t.Fatalf("GeneratePluginTypeDefs: %v", err)
+	}
+	if !strings.Contains(dts, "draftToChatPane") {
+		t.Fatalf("expected GeneratePluginTypeDefs to export draftToChatPane, got:\n%s", dts)
+	}
+}

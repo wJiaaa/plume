@@ -18,12 +18,10 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
-	viewsimage "plume/internal/app/pluginviews/ops/image"
 	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/core/agent/delivery"
-	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
 	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
@@ -31,15 +29,20 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-func makeTinyPNG(t *testing.T) []byte {
+func makeTinyPNGWithColor(t *testing.T, c color.RGBA) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
-	img.Set(0, 0, color.RGBA{R: 255, G: 100, B: 50, A: 255})
+	img.Set(0, 0, c)
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
 		t.Fatalf("encode png: %v", err)
 	}
 	return buf.Bytes()
+}
+
+func makeTinyPNG(t *testing.T) []byte {
+	t.Helper()
+	return makeTinyPNGWithColor(t, color.RGBA{R: 255, G: 100, B: 50, A: 255})
 }
 
 func TestVisibleCardsMultiPaneTrackingAndEviction(t *testing.T) {
@@ -122,7 +125,7 @@ func TestVisibleCardsMultiPaneTrackingAndEviction(t *testing.T) {
 	}
 }
 
-func TestMediaCopySaveRevealAndGalleryActions(t *testing.T) {
+func TestMediaCopySaveRevealAndImageCardDeps(t *testing.T) {
 	dataDir := t.TempDir()
 	app, rt, uiLoop := newTestAppWithSerialUI(t, dataDir)
 	app.Sessions = []session.Summary{{ID: "sess-a"}, {ID: "sess-b"}}
@@ -174,22 +177,26 @@ func TestMediaCopySaveRevealAndGalleryActions(t *testing.T) {
 		return savedTarget, nil
 	}
 	var revealedPath string
-	var sendViewAccepted atomic.Bool
+	var openedPreviewPath string
 	var draftApplied atomic.Int32
-	var openedSID string
+	var draftAttachCount atomic.Int32
+	var annotateSavedFn func([]byte)
+	var annotateSrcPath string
 
 	h := New(Deps{
 		App:     app,
 		RT:      rt,
 		DataDir: dataDir,
-		OpenSession: func(sid string) {
-			openedSID = sid
+		OpenFilePreview: func(absPath string, _ int) {
+			openedPreviewPath = absPath
 		},
-		SendToView: func(_ *state.SessionView, _ bool, _ string, _ []state.PendingAttachment, _ []state.DraftQuote, _ commands.Delivery, _ bool) bool {
-			return sendViewAccepted.Load()
+		OpenAnnotate: func(absPath, _ string, onSaved func([]byte)) {
+			annotateSrcPath = absPath
+			annotateSavedFn = onSaved
 		},
-		ApplyComposerDraft: func(_ state.DraftTarget, _ string, _ bool, _ []string) {
+		ApplyComposerDraft: func(_ state.DraftTarget, _ string, _ bool, attachPaths []string) {
 			draftApplied.Add(1)
+			draftAttachCount.Store(int32(len(attachPaths)))
 		},
 	})
 	h.showItemInFolder = func(absPath string) {
@@ -231,47 +238,65 @@ func TestMediaCopySaveRevealAndGalleryActions(t *testing.T) {
 	// 等待保存完成后的成功 Toast 在串行 UI 队列中落账。
 	uiLoop.Run(func() {})
 
-	// 3. ApplyImageNativeActionOutcome：画廊改图在 SendToView 受理时返回 DirectSent，拒绝时降级写草稿；未授权附件返回错。
+	// 3. 验证 ImageCardDeps 窄回调：CopyMedia / AttachMedia / OpenInTab 权限隔离与 Annotate 血缘闭环。
+	var derivedRef string
 	uiLoop.Run(func() {
-		if _, err := h.ApplyImageNativeActionOutcome(viewA, true, pluginapi.MediaGalleryActionResponse{
-			OpenSessionID:   "sess-a",
-			DraftText:       "make brighter",
-			AttachMediaRefs: []string{refB},
-		}); err == nil {
-			t.Errorf("未授权跨会话 AttachMediaRefs 必须拒绝")
+		deps := h.ImageCardDeps(viewA)
+		clipboardBytes = nil
+		if err := deps.CopyMedia(refB); err == nil {
+			t.Errorf("ImageCardDeps.CopyMedia 必须拒绝跨会话 mediaRef")
+		}
+		if err := deps.CopyMedia(refA); err != nil || len(clipboardBytes) == 0 {
+			t.Errorf("ImageCardDeps.CopyMedia 复制已授权图片失败: err=%v len=%d", err, len(clipboardBytes))
+		}
+		if err := deps.AttachMedia("sess-a", refB); err == nil {
+			t.Errorf("ImageCardDeps.AttachMedia 必须拒绝跨会话 mediaRef")
+		}
+		if err := deps.AttachMedia("sess-a", refGen); err != nil || draftApplied.Load() != 1 || draftAttachCount.Load() != 1 {
+			t.Errorf("ImageCardDeps.AttachMedia 附加已授权图片失败: err=%v drafts=%d attach=%d", err, draftApplied.Load(), draftAttachCount.Load())
+		}
+		if deps.OpenInTab(refB) {
+			t.Errorf("ImageCardDeps.OpenInTab 必须拒绝跨会话 mediaRef")
+		}
+		if !deps.OpenInTab(refA) || openedPreviewPath == "" {
+			t.Errorf("ImageCardDeps.OpenInTab 应打开已授权图片预览: path=%q", openedPreviewPath)
 		}
 
-		sendViewAccepted.Store(true)
-		outcome, err := h.ApplyImageNativeActionOutcome(viewA, true, pluginapi.MediaGalleryActionResponse{
-			OK:              true,
-			OpenSessionID:   "sess-a",
-			DraftText:       "make brighter",
-			AttachMediaRefs: []string{refGen},
-		})
-		if err != nil || outcome != viewsimage.ActionOutcomeDirectSent || openedSID != "sess-a" {
-			t.Errorf("期望画廊改图直发成功: outcome=%v err=%v openSID=%q", outcome, err, openedSID)
+		// 跨会话 refB 不得拉起批注编辑器。
+		annotateSrcPath = ""
+		annotateSavedFn = nil
+		deps.Annotate(refB, func(string) { t.Errorf("跨会话 refB 不得触发批注保存") })
+		if annotateSrcPath != "" || annotateSavedFn != nil {
+			t.Errorf("跨会话 refB 不得拉起批注编辑器: src=%q", annotateSrcPath)
 		}
 
-		sendViewAccepted.Store(false)
-		outcome, err = h.ApplyImageNativeActionOutcome(viewA, true, pluginapi.MediaGalleryActionResponse{
-			OK:              true,
-			OpenSessionID:   "sess-a",
-			DraftText:       "make darker",
-			AttachMediaRefs: []string{refGen},
-		})
-		if err != nil || outcome != viewsimage.ActionOutcomeDrafted || draftApplied.Load() != 1 {
-			t.Errorf("SendToView 拒绝时应降级写草稿: outcome=%v err=%v drafts=%d", outcome, err, draftApplied.Load())
-		}
-
-		if _, err := h.ApplyImageNativeActionOutcome(viewA, true, pluginapi.MediaGalleryActionResponse{
-			OpenSessionID: "sess-deleted",
-		}); err == nil {
-			t.Errorf("已删除会话跳转必须报错")
+		// 合法私有父图 refA 拉起批注并保存不同像素派生图后，应写入 _imagegen CAS、登记 annotated 资产并自动提升父节点建边。
+		annotatedPNG := makeTinyPNGWithColor(t, color.RGBA{R: 30, G: 210, B: 120, A: 255})
+		deps.Annotate(refA, func(ref string) { derivedRef = ref })
+		if annotateSrcPath == "" || annotateSavedFn == nil {
+			t.Errorf("已授权 refA 应拉起批注编辑器")
+		} else {
+			annotateSavedFn(annotatedPNG)
 		}
 	})
 
-	// 验证原生视图工厂均可非空构造。
-	_ = h.ImageDeps(viewA, true)
+	if !strings.HasPrefix(derivedRef, "media://"+sessionops.ImageGenMediaSessionID+"/") {
+		t.Fatalf("批注保存应生成 _imagegen 派生引用，实际=%q", derivedRef)
+	}
+	lin, err := store.Lineage(context.Background(), "", derivedRef)
+	if err != nil {
+		t.Fatalf("查询批注派生图全局血缘失败: %v", err)
+	}
+	if lin.Root.Kind != "annotated" || lin.Root.Source != "host.annotate" || lin.Root.SessionID != "sess-a" {
+		t.Fatalf("批注派生资产元数据异常: %+v", lin.Root)
+	}
+	if len(lin.Edges) != 1 || lin.Edges[0].Relation != "annotate" || lin.Edges[0].ChildID != lin.Root.ObjectID {
+		t.Fatalf("批注血缘边应精确记录 parent -> derived (annotate)，实际=%+v", lin.Edges)
+	}
+	if len(lin.Items) != 2 {
+		t.Fatalf("私有父图经 #22 自动提升后全局血缘应含父子 2 个节点，实际=%+v", lin.Items)
+	}
+
 	_ = h.UsageDeps()
 }
 

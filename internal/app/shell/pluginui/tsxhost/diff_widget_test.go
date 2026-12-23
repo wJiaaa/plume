@@ -118,9 +118,96 @@ func TestDiffWidgetTypeDefsExport(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GeneratePluginTypeDefs failed: %v", err)
 	}
-	for _, want := range []string{"PlumeDiff", "closeSidebarDrawer"} {
+	for _, want := range []string{"PlumeDiff", "closeSidebarDrawer", "PlumeCollapse", "PlumeSkeleton"} {
 		if !strings.Contains(dts, want) {
 			t.Fatalf("generated .d.ts missing %q", want)
 		}
+	}
+}
+
+func TestNewGenericSatinPrimitivesRenderCleanly(t *testing.T) {
+	src := `
+import { Column, Row, Text, createSignal } from "mygo/ui"
+import {
+  PlumeButton,
+  PlumeCollapse,
+  PlumeConfirmDialog,
+  PlumeIcon,
+  PlumeScrollView,
+  PlumeSegmented,
+  PlumeSkeleton,
+  PlumeTextField,
+} from "mygo/go"
+
+export default function PrimitivesSample() {
+  const [open, setOpen] = createSignal(true)
+  const [spin, setSpin] = createSignal(true)
+  const [seg, setSeg] = createSignal(0)
+  const [dlg, setDlg] = createSignal(true)
+  const [body, setBody] = createSignal("hello")
+  return (
+    <Column style={{ width: "fill", height: "fill", gap: 6 }}>
+      <Row style={{ gap: 6, align: "center" }}>
+        <PlumeIcon name="brand:github" size={18} />
+        <PlumeIcon name="file:main.go" size={14} />
+        <PlumeIcon name="git-merge" size={14} tone="violet" />
+        <PlumeIcon name="refresh-cw" size={14} spin={spin} />
+        <PlumeIcon name="chevron-right" size={12} rotate={() => (open() ? 90 : 0)} />
+        <PlumeSegmented key="seg-ic" labels="Unified,Split" icons="rows-3,columns" iconOnly compact selected={seg} onChange={(i: number) => setSeg(i)} />
+        <PlumeButton key="tog-col" text="ToggleCol" onClick={() => { setOpen(!open()); setSpin(!spin()) }} />
+      </Row>
+      <PlumeSkeleton key="sk-1" shape="text" widthPercent={60} height={12} />
+      <PlumeScrollView key="sv-fade" edgeFade style={{ width: "fill", grow: 1, minHeight: 0 }}>
+        <PlumeCollapse key="col-1" open={open}>
+          <Text>CollapseBodyReady</Text>
+        </PlumeCollapse>
+      </PlumeScrollView>
+      <PlumeTextField key="ta-1" value={body} multiline height={60} onChange={(v: string) => setBody(v)} onSubmit={() => setDlg(false)} />
+      <PlumeConfirmDialog key="cf-1" open={dlg} title="ConfirmTitle" detail="ConfirmDetail" confirmLabel="Submit" onCancel={() => setDlg(false)} onConfirm={() => setDlg(false)}>
+        <Text>CustomPreviewBody</Text>
+      </PlumeConfirmDialog>
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{"PrimitivesSample.tsx": src})
+	ctrl := New(Host{
+		StagedUIAssets: func(pluginID string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pluginID == "com.example.prim"
+		},
+		Locale: func() string { return "en" },
+	})
+	defer ctrl.Close()
+
+	spec := MountSpec{
+		PluginID:   "com.example.prim",
+		Origin:     "market",
+		Generation: "gen-1",
+		SurfaceID:  "ext:com.example.prim:page",
+		SlotID:     "page",
+		SlotKind:   pluginapi.UISlotPage,
+		UISlot:     uischema.SlotPage,
+		Entry:      "ui/PrimitivesSample.tsx",
+		Title:      "Prim",
+	}
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.BindPointerCursor(ui.NewSignal(true))
+		theme.ApplyContext(pal.Peek())
+		ctrl.Render(spec, true)
+	}, 900, 520)
+	defer tt.Close()
+
+	tt.Frame()
+	if !tt.HasText("CollapseBodyReady") || !tt.HasText("CustomPreviewBody") {
+		t.Fatalf("expected CollapseBodyReady & CustomPreviewBody, got texts=%q", tt.Texts())
+	}
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("unexpected untracked signal reads: %v", u)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("unexpected static effects: %v", se)
 	}
 }

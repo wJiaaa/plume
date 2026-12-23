@@ -164,9 +164,9 @@ const pluginChatPanesFileName = "plugin-chat-panes.json"
 
 var pluginChatPaneSeq atomic.Uint64
 
-func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func(func())) {
+func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func(func())) pluginui.TSXChatPaneHooks {
 	if a == nil || extUI == nil {
-		return
+		return pluginui.TSXChatPaneHooks{}
 	}
 	var panes sync.Map // "pluginID\x00surfaceID" -> *chattranscript.ChildPane
 	var scopeMap sync.Map
@@ -280,7 +280,64 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 		return created.ID
 	}
 
-	extUI.BindTSXChatPane(pluginui.TSXChatPaneHooks{
+	deliverChatPane := func(pluginID, surfaceID, scopeKey, text string, autoSend bool) bool {
+		if strings.TrimSpace(text) == "" {
+			return false
+		}
+		runOnUI := func() bool {
+			sid := ensureSession(pluginID, scopeKey, "")
+			if sid == "" {
+				return false
+			}
+			sent := false
+			// 仅 autoSend 且会话非后台 Loading 期间直发，其余统一落入草稿框避免历史乱序或未确认误发。
+			if autoSend {
+				view := a.Views[sid]
+				if view == nil && !a.hasPersistentSessionStore() {
+					view, _ = a.EnsureSessionView(sid)
+				}
+				if view != nil && !view.Loading && !view.Disposed && a.turns != nil {
+					sent = a.turns.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.DeliveryDefault, false)
+				}
+			}
+			cp := getOrCreateChild(pluginID, surfaceID)
+			paneID := paneIDFor(pluginID, scopeKey)
+			drafted := false
+			if !sent {
+				if p := cp.Pane(paneID); p != nil && p.Composer != nil {
+					next := text
+					if existing := strings.TrimSpace(p.Composer.Input); existing != "" {
+						if existing == strings.TrimSpace(text) {
+							next = p.Composer.Input
+						} else {
+							next = strings.TrimRight(p.Composer.Input, "\n") + "\n\n" + text
+						}
+					}
+					p.Composer.Input = next
+					p.Composer.PendingDraft = next
+					p.Composer.PendingDraftSet = true
+					a.Signals.Notify(kit.DomainComposer)
+					drafted = true
+				}
+			}
+			if sent || drafted {
+				cp.FocusComposer(paneID)
+			}
+			return sent || drafted
+		}
+		if currentUIContext() == nil && a.RT != nil && a.RT.HasDispatch() {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			ok := false
+			if !a.RT.CallUI(ctx, func() { ok = runOnUI() }) {
+				return false
+			}
+			return ok
+		}
+		return runOnUI()
+	}
+
+	hooks := pluginui.TSXChatPaneHooks{
 		Build: func(pluginID, surfaceID string, opts pluginui.TSXChatPaneOptions) {
 			sid := ensureSession(pluginID, opts.ScopeKey, opts.Title)
 			if sid == "" {
@@ -297,58 +354,10 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 			})
 		},
 		SendPrompt: func(pluginID, surfaceID, scopeKey, text string) bool {
-			if strings.TrimSpace(text) == "" {
-				return false
-			}
-			runOnUI := func() bool {
-				sid := ensureSession(pluginID, scopeKey, "")
-				if sid == "" {
-					return false
-				}
-				view := a.Views[sid]
-				if view == nil && !a.hasPersistentSessionStore() {
-					view, _ = a.EnsureSessionView(sid)
-				}
-				sent := false
-				// 存量会话仍在后台读盘 Loading 期间严禁直接塞消息防历史乱序，统一回落到草稿框。
-				if view != nil && !view.Loading && !view.Disposed && a.turns != nil {
-					sent = a.turns.SendMessageToViewWithDelivery(view, false, text, nil, nil, commands.DeliveryDefault, false)
-				}
-				cp := getOrCreateChild(pluginID, surfaceID)
-				paneID := paneIDFor(pluginID, scopeKey)
-				drafted := false
-				if !sent {
-					if p := cp.Pane(paneID); p != nil && p.Composer != nil {
-						next := text
-						if existing := strings.TrimSpace(p.Composer.Input); existing != "" {
-							if existing == strings.TrimSpace(text) {
-								next = p.Composer.Input
-							} else {
-								next = strings.TrimRight(p.Composer.Input, "\n") + "\n\n" + text
-							}
-						}
-						p.Composer.Input = next
-						p.Composer.PendingDraft = next
-						p.Composer.PendingDraftSet = true
-						a.Signals.Notify(kit.DomainComposer)
-						drafted = true
-					}
-				}
-				if sent || drafted {
-					cp.FocusComposer(paneID)
-				}
-				return sent || drafted
-			}
-			if ui.Current() == nil && a.RT != nil && a.RT.HasDispatch() {
-				ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-				defer cancel()
-				ok := false
-				if !a.RT.CallUI(ctx, func() { ok = runOnUI() }) {
-					return false
-				}
-				return ok
-			}
-			return runOnUI()
+			return deliverChatPane(pluginID, surfaceID, scopeKey, text, true)
+		},
+		DraftPrompt: func(pluginID, surfaceID, scopeKey, text string) bool {
+			return deliverChatPane(pluginID, surfaceID, scopeKey, text, false)
 		},
 		ReleaseSurface: func(pluginID, surfaceID string) {
 			key := paneKey(pluginID, surfaceID)
@@ -356,7 +365,8 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 				val.(*chattranscript.ChildPane).ReleaseAll()
 			}
 		},
-	})
+	}
+	extUI.BindTSXChatPane(hooks)
 	if addCleanup != nil {
 		addCleanup(func() {
 			extUI.BindTSXChatPane(pluginui.TSXChatPaneHooks{})
@@ -367,6 +377,7 @@ func (a *app) bindTSXChatPane(extUI *pluginui.ExternalUIAdapter, addCleanup func
 			})
 		})
 	}
+	return hooks
 }
 
 func (a *app) hasPersistentSessionStore() bool {

@@ -1,11 +1,13 @@
 // server_test.go 通过 plugintest 端到端验证 plume.image 纯契约插件的：
-// 清单声明与外部独立发行校验、ContractSpec 热重启收敛、KV 一次性旧种子迁移、
-// 以及 StartPaneItem 发布、点击导航、多语言切换与会话归档/删除清理。
+// v2.11 按需激活清单声明与外部独立发行校验、ContractSpec 热重启收敛、
+// 语言切换对生图摘要与卡片标题的影响、以及 media.rw/upsert_asset 元数据与衍生血缘落库保真性。
 package image
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 	"testing"
@@ -14,81 +16,48 @@ import (
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
 	"github.com/wJiaaa/plume/pkg/pluginsdk/plugintest"
-	"github.com/wJiaaa/plume/pkg/uischema"
 )
 
 func allImageCapabilities() []pluginapi.Capability {
 	return []pluginapi.Capability{
 		pluginapi.CapModelImage,
 		pluginapi.CapMediaRW,
-		pluginapi.CapStoreRead,
-		pluginapi.CapStoreWrite,
 		pluginapi.CapWorkspaceRead,
 		pluginapi.CapApprovalRequest,
 		pluginapi.CapSessionsRead,
-		pluginapi.CapSessionsWrite,
-		pluginapi.CapUIPublish,
-		pluginapi.CapUIHostAction,
-	}
-}
-
-func waitForPublishedUI(
-	t *testing.T,
-	h *plugintest.Harness,
-	desc string,
-	match func(pub pluginapi.UIPublishBody, doc uischema.Document) bool,
-) (pluginapi.UIPublishBody, uischema.Document) {
-	t.Helper()
-	ticker := time.NewTicker(time.Millisecond)
-	defer ticker.Stop()
-	deadline := time.NewTimer(3 * time.Second)
-	defer deadline.Stop()
-
-	for {
-		pubs := h.PublishedUIs()
-		for i := len(pubs) - 1; i >= 0; i-- {
-			if len(pubs[i].Document) == 0 {
-				continue
-			}
-			doc, err := uischema.DecodeDocument(pubs[i].Document)
-			if err != nil {
-				t.Fatalf("invalid published UI document (%s): %v raw=%s", desc, err, string(pubs[i].Document))
-			}
-			if match(pubs[i], doc) {
-				return pubs[i], doc
-			}
-		}
-		select {
-		case <-ticker.C:
-		case <-deadline.C:
-			t.Fatalf("timed out waiting for published UI: %s (total=%d)", desc, len(h.PublishedUIs()))
-			return pluginapi.UIPublishBody{}, uischema.Document{}
-		}
 	}
 }
 
 func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
 	srv, m := NewServer(pluginapi.Identity{})
-	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" {
+	if srv.Identity().ID != PluginID || srv.Identity().Version != "1.0.0" || srv.Identity().API != pluginapi.V2_11Range {
 		t.Fatalf("unexpected default identity: %+v", srv.Identity())
 	}
-	if m.ManifestVersion != pluginapi.ManifestVersion || m.ID != PluginID || m.Runtime != pluginapi.RuntimeNativeBin {
+	if m.ManifestVersion != pluginapi.ManifestVersion ||
+		m.ID != PluginID ||
+		m.DisplayName != "AI 生图" ||
+		m.Runtime != pluginapi.RuntimeNativeBin ||
+		m.API != pluginapi.V2_11Range ||
+		m.Activation.Mode != pluginapi.ActivationOnDemand {
 		t.Fatalf("unexpected manifest header: %+v", m)
 	}
 
-	wantCaps := make(map[pluginapi.Capability]bool)
-	for _, c := range allImageCapabilities() {
-		wantCaps[c] = false
+	wantCaps := allImageCapabilities()
+	if len(m.Capabilities) != len(wantCaps) {
+		t.Fatalf("manifest capabilities count = %d, want %d (%+v)", len(m.Capabilities), len(wantCaps), m.Capabilities)
 	}
+	seenCaps := make(map[pluginapi.Capability]bool, len(m.Capabilities))
 	for _, cg := range m.Capabilities {
-		if _, ok := wantCaps[cg.Name]; ok {
-			wantCaps[cg.Name] = true
-		}
+		seenCaps[cg.Name] = true
 	}
-	for c, ok := range wantCaps {
-		if !ok {
+	for _, c := range wantCaps {
+		if !seenCaps[c] {
 			t.Fatalf("manifest missing required capability %q", c)
 		}
+	}
+
+	if len(m.Events) != 0 {
+		t.Fatalf("manifest must not subscribe to lifecycle events, got %+v", m.Events)
 	}
 
 	if len(m.Tools) != 1 || m.Tools[0].Name != ToolName || m.Tools[0].ReadOnly {
@@ -98,33 +67,22 @@ func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
 		t.Fatalf("image_generate inputSchema invalid: %v", err)
 	}
 
-	slotsByID := make(map[string]pluginapi.UISlotDecl, len(m.UISlots))
-	for _, sl := range m.UISlots {
-		slotsByID[sl.ID] = sl
+	if len(m.UISlots) != 1 {
+		t.Fatalf("expected exactly 1 UISlot (image-card), got %+v", m.UISlots)
 	}
-	pageSlot, ok := slotsByID[gallerySlotID]
-	if !ok ||
-		pageSlot.Kind != pluginapi.UISlotPage ||
-		pageSlot.Entry != "" ||
-		pageSlot.Icon != "images" ||
-		pageSlot.Order != 40 {
-		t.Fatalf("unexpected gallery page slot: %+v", pageSlot)
-	}
-	cardSlot, ok := slotsByID[toolCardSlotID]
-	if !ok ||
-		cardSlot.Kind != pluginapi.UISlotToolCard ||
+	cardSlot := m.UISlots[0]
+	if cardSlot.Kind != pluginapi.UISlotToolCard ||
+		cardSlot.ID != toolCardSlotID ||
 		cardSlot.Entry != "" ||
+		cardSlot.Order != pluginSlotOrder ||
 		len(cardSlot.Tools) != 1 ||
-		cardSlot.Tools[0] != ToolName {
+		cardSlot.Tools[0] != ToolName ||
+		cardSlot.Locales[pluginapi.LocaleEn].Title != "Image Generation" {
 		t.Fatalf("unexpected image-card slot: %+v", cardSlot)
-	}
-	startSlot, ok := slotsByID[startPaneSlotID]
-	if !ok || startSlot.Kind != pluginapi.UISlotStartPaneItem {
-		t.Fatalf("unexpected start-image slot: %+v", startSlot)
 	}
 
 	// 注入外部非保留身份与二进制产物后必须完整通过外部清单严格校验（可零源码改动仓库外独立发行）。
-	extID := pluginapi.Identity{ID: "com.example.image-studio", Version: "2.1.0", API: pluginapi.V2_2Range}
+	extID := pluginapi.Identity{ID: "com.example.image-studio", Version: "2.1.0", API: pluginapi.V2_11Range}
 	extManifest, runStream := ContractSpec(extID)
 	if runStream == nil {
 		t.Fatal("ContractSpec returned nil runner")
@@ -140,7 +98,7 @@ func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
 		t.Fatalf("external manifest validation failed: %v", err)
 	}
 
-	// 验证 ContractSpec 返回的流运行器可以正常处理完整 hello + shutdown。
+	// 验证 ContractSpec 返回的流运行器可以正常处理干净 EOF 并退出。
 	inR, inW := io.Pipe()
 	outR, outW := io.Pipe()
 	ctx, cancel := context.WithCancel(context.Background())
@@ -162,86 +120,16 @@ func TestManifestDefaultsAndExternalPortabilityValidation(t *testing.T) {
 	}
 }
 
-func TestLegacySeedOneTimeMigrationAndKVPrecedence(t *testing.T) {
-	seed := []Record{{
-		ID:        "seed-1",
-		Kind:      RecordKindDrawn,
-		SessionID: "s-seed",
-		Prompt:    "migrated fox",
-		Model:     "gpt-image-1",
-		MediaPath: "media://s-seed/fox.png",
-		MediaType: "image/png",
-		Width:     512,
-		Height:    512,
-		CreatedAt: time.Unix(1700000000, 0).UTC(),
-	}}
-
-	// 1. 空 KV 首次启动：自动迁移 legacySeed 并写入 KV。
-	srv1, _ := NewServer(pluginapi.Identity{}, seed...)
-	h1 := plugintest.New(t, srv1,
-		plugintest.WithCapabilities(allImageCapabilities()...),
-	)
-	listResp, err := h1.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: gallerySlotID,
-		Method:    pluginapi.MediaGalleryRPCList,
-	})
-	if err != nil {
-		t.Fatalf("list after migration failed: %v", err)
-	}
-	var got1 pluginapi.MediaGalleryListResponse
-	if err := json.Unmarshal(listResp.Result, &got1); err != nil || got1.Total != 1 || got1.Items[0].ID != "seed-1" {
-		t.Fatalf("unexpected migrated list: %+v err=%v", got1, err)
-	}
-	if _, ok := h1.StoreValue(StoreKVKey); !ok {
-		t.Fatalf("expected legacy seed migrated to KV %q", StoreKVKey)
-	}
-
-	// 2. KV 已有记录时：绝不被 legacySeed 覆盖。
-	existing := persistedIndex{
-		Version: 1,
-		Records: []Record{{
-			ID:        "kv-existing",
-			Kind:      RecordKindDrawn,
-			SessionID: "s-kv",
-			Prompt:    "kv wins",
-			Model:     "gpt-image-1",
-			MediaPath: "media://s-kv/win.png",
-			MediaType: "image/png",
-			CreatedAt: time.Unix(1700000500, 0).UTC(),
-		}},
-	}
-	srv2, _ := NewServer(pluginapi.Identity{}, seed...)
-	h2 := plugintest.New(t, srv2,
-		plugintest.WithCapabilities(allImageCapabilities()...),
-		plugintest.WithStore(map[string]any{StoreKVKey: existing}),
-	)
-	listResp2, err := h2.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: gallerySlotID,
-		Method:    pluginapi.MediaGalleryRPCList,
-	})
-	if err != nil {
-		t.Fatalf("list with existing KV failed: %v", err)
-	}
-	var got2 pluginapi.MediaGalleryListResponse
-	if err := json.Unmarshal(listResp2.Result, &got2); err != nil || got2.Total != 1 || got2.Items[0].ID != "kv-existing" {
-		t.Fatalf("existing KV must win over legacy seed, got %+v err=%v", got2, err)
-	}
-}
-
-func TestStartPaneItemPublishLocaleSwitchUIActionAndSessionCleanup(t *testing.T) {
+func TestLocaleChangedUpdatesSummaryAndCardTitle(t *testing.T) {
 	srv, _ := NewServer(pluginapi.Identity{})
 	h := plugintest.New(t, srv,
-		plugintest.WithSessionID("sess-main"),
+		plugintest.WithSessionID("sess-locale"),
 		plugintest.WithCapabilities(allImageCapabilities()...),
-		plugintest.WithSessions(pluginsdk.SessionSummary{
-			ID:         "sess-main",
-			Title:      "封面设计",
-			IsTopLevel: true,
-		}),
 		plugintest.WithCapabilityHandler(pluginapi.CapModelImage, func(_ context.Context, _ pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
 			raw, _ := json.Marshal(pluginsdk.ImageGenResult{
+				Model: "gpt-image-1",
 				Images: []pluginsdk.GeneratedImage{{
-					Ref:    "media://sess-main/cover.png",
+					Ref:    "media://sess-locale/cover.png",
 					Mime:   "image/png",
 					Width:  1024,
 					Height: 1024,
@@ -251,112 +139,366 @@ func TestStartPaneItemPublishLocaleSwitchUIActionAndSessionCleanup(t *testing.T)
 		}),
 	)
 
-	// 1. 生成图片自动发布 StartPaneItem。
-	out, err := h.CallTool(ToolName, json.RawMessage(`{"prompt":"minimalist book cover"}`))
-	if err != nil || out.Result.IsError {
-		t.Fatalf("generate failed: err=%v res=%+v", err, out.Result)
-	}
-	_, doc := waitForPublishedUI(t, h, "start-pane published", func(_ pluginapi.UIPublishBody, d uischema.Document) bool {
-		return d.Slot == uischema.SlotStartPaneItem && !d.Disabled && d.StartPaneItem != nil && d.StartPaneItem.SessionID == "sess-main"
-	})
-	if doc.StartPaneItem.TargetSlotID != gallerySlotID || doc.StartPaneItem.TargetPath != "" {
-		t.Fatalf("unexpected StartPaneItem target: %+v", doc.StartPaneItem)
-	}
-
-	// 2. 点击开始页条目：无 gestureToken 必须拒绝；带真实 gestureToken 触发 openPanel(gallery)。
-	if err := h.TriggerUIAction(pluginapi.UIActionRequest{
-		SurfaceID: doc.ID,
-		SlotID:    string(uischema.SlotStartPaneItem),
-		ActionID:  openGalleryActionID,
-		SessionID: "sess-main",
-	}); err == nil {
-		t.Fatal("expected missing gestureToken rejected")
-	}
-	actPayload, _ := json.Marshal(uischema.ActionEvent{
-		Slot:         uischema.SlotStartPaneItem,
-		DocumentID:   doc.ID,
-		ActionID:     openGalleryActionID,
-		GestureToken: "gesture-tok-gallery-1",
-	})
-	if err := h.TriggerUIAction(pluginapi.UIActionRequest{
-		SurfaceID: doc.ID,
-		SlotID:    string(uischema.SlotStartPaneItem),
-		ActionID:  openGalleryActionID,
-		SessionID: "sess-main",
-		Payload:   actPayload,
-	}); err != nil {
-		t.Fatalf("TriggerUIAction with valid gestureToken failed: %v", err)
-	}
-	actions := h.HostActions()
-	if len(actions) != 1 || actions[0].Kind != uischema.HostActionOpenPanel || actions[0].Target != gallerySlotID {
-		t.Fatalf("unexpected host actions: %+v", actions)
-	}
-
-	// 3. 切换语言至英文，StartPaneItem 自动以英文重发。
 	if err := h.EmitStateSync(pluginapi.StateSyncBody{
 		Scope: pluginapi.StateScopeLocale,
 		Data:  json.RawMessage(`{"locale":"en"}`),
 	}); err != nil {
-		t.Fatalf("EmitStateSync locale failed: %v", err)
+		t.Fatalf("EmitStateSync locale=en failed: %v", err)
 	}
-	_, enDoc := waitForPublishedUI(t, h, "start-pane english refresh", func(_ pluginapi.UIPublishBody, d uischema.Document) bool {
-		return d.Slot == uischema.SlotStartPaneItem && !d.Disabled && d.StartPaneItem != nil && d.StartPaneItem.Title == "Generated Images"
-	})
-	if enDoc.StartPaneItem.Badge != "1 image" {
-		t.Fatalf("expected english badge '1 image', got %q", enDoc.StartPaneItem.Badge)
+	waitForImageServerLocale(t, srv, "en")
+
+	outEn, err := h.CallTool(ToolName, json.RawMessage(`{"prompt":"minimalist book cover"}`))
+	if err != nil || outEn.Result.IsError {
+		t.Fatalf("generate(en) failed: err=%v res=%+v", err, outEn.Result)
+	}
+	if !strings.HasPrefix(outEn.Result.Summary, "Generated 1 image") {
+		t.Fatalf("expected English summary, got %q", outEn.Result.Summary)
+	}
+	var detEn ToolOutputDetails
+	if err := json.Unmarshal(outEn.Result.Details, &detEn); err != nil || detEn.Title != "Image Generation" {
+		t.Fatalf("expected English card title, got %+v err=%v", detEn, err)
 	}
 
-	// 4. 会话归档清理 StartPaneItem，但保留画廊历史作品。
-	if err := h.EmitSessionEvent(pluginapi.SessionEventBody{
-		Event:     string(pluginapi.EventSessionArchived),
-		SessionID: "sess-main",
-		Payload:   json.RawMessage(`{"archived":true}`),
+	if err := h.EmitStateSync(pluginapi.StateSyncBody{
+		Scope: pluginapi.StateScopeLocale,
+		Data:  json.RawMessage(`{"locale":"zh-Hans"}`),
 	}); err != nil {
-		t.Fatalf("EmitSessionEvent session.archived failed: %v", err)
+		t.Fatalf("EmitStateSync locale=zh-Hans failed: %v", err)
 	}
-	waitForPublishedUI(t, h, "start-pane cleared on archive", func(_ pluginapi.UIPublishBody, d uischema.Document) bool {
-		return d.Slot == uischema.SlotStartPaneItem && d.Disabled && d.StartPaneItem != nil && d.StartPaneItem.SessionID == "sess-main"
-	})
-	listAfterArchive, err := h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: gallerySlotID,
-		Method:    pluginapi.MediaGalleryRPCList,
-	})
-	if err != nil {
-		t.Fatalf("list after session archive failed: %v", err)
+	waitForImageServerLocale(t, srv, "zh-Hans")
+
+	outZh, err := h.CallTool(ToolName, json.RawMessage(`{"prompt":"极简封面"}`))
+	if err != nil || outZh.Result.IsError {
+		t.Fatalf("generate(zh) failed: err=%v res=%+v", err, outZh.Result)
 	}
-	var keptAfterArchive pluginapi.MediaGalleryListResponse
-	if err := json.Unmarshal(listAfterArchive.Result, &keptAfterArchive); err != nil || keptAfterArchive.Total != 1 {
-		t.Fatalf("archived session should keep gallery works, got %+v err=%v", keptAfterArchive, err)
+	if !strings.HasPrefix(outZh.Result.Summary, "已使用") {
+		t.Fatalf("expected Chinese summary, got %q", outZh.Result.Summary)
+	}
+	var detZh ToolOutputDetails
+	if err := json.Unmarshal(outZh.Result.Details, &detZh); err != nil || detZh.Title != "AI 生图" {
+		t.Fatalf("expected Chinese card title, got %+v err=%v", detZh, err)
+	}
+}
+
+func TestImageGenerateUpsertAssetLineageAndExtraFidelity(t *testing.T) {
+	srv, _ := NewServer(pluginapi.Identity{})
+	refPNG := makeTestPNGBytes(t, 48, 36, 120, 140, 160)
+	var genSeq int
+
+	h := plugintest.New(t, srv,
+		plugintest.WithSessionID("sess-asset"),
+		plugintest.WithCWD("/workspace"),
+		plugintest.WithCapabilities(allImageCapabilities()...),
+		plugintest.WithWorkspaceFiles(map[string]string{
+			"sketch.png": base64.StdEncoding.EncodeToString(refPNG),
+		}),
+		plugintest.WithSessions(pluginsdk.SessionSummary{
+			ID:             "sess-asset",
+			Title:          "图标工作流",
+			ProjectName:    "Plume Studio",
+			UserUtterances: []string{"画一个深海灯塔图标"},
+			IsTopLevel:     true,
+		}),
+		plugintest.WithCapabilityHandler(pluginapi.CapModelImage, func(_ context.Context, _ pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			genSeq++
+			switch genSeq {
+			case 1:
+				raw, _ := json.Marshal(pluginsdk.ImageGenResult{
+					Model: "gpt-image-1.5",
+					Images: []pluginsdk.GeneratedImage{
+						{
+							Ref:           "media://sess-asset/shot-1.png",
+							Mime:          "image/png",
+							Width:         1536,
+							Height:        1024,
+							RevisedPrompt: "deep ocean lighthouse icon, clean vector lighting",
+						},
+						{
+							Ref:           "media://sess-asset/shot-2.png",
+							Mime:          "image/png",
+							Width:         1536,
+							Height:        1024,
+							RevisedPrompt: "stormy lighthouse icon, warm lantern glow",
+						},
+					},
+				})
+				return pluginapi.CapabilityResult{Data: raw}, nil
+			default:
+				raw, _ := json.Marshal(pluginsdk.ImageGenResult{
+					Model: "gpt-image-1.5",
+					Images: []pluginsdk.GeneratedImage{{
+						Ref:           "media://sess-asset/shot-3.png",
+						Mime:          "image/png",
+						Width:         1024,
+						Height:        1024,
+						RevisedPrompt: strings.Repeat("润", 6000),
+					}},
+				})
+				return pluginapi.CapabilityResult{Data: raw}, nil
+			}
+		}),
+	)
+
+	// 1. 基于工作区参考图生成 2 张图：参考图落库为 reference，2 张成图落库为 generated 并携带完整 extra 与 edit 血缘。
+	out1, err := h.CallTool(ToolName, json.RawMessage(`{
+		"prompt": "lighthouse icon",
+		"images": ["sketch.png"],
+		"count": 2,
+		"aspect_ratio": "16:9",
+		"quality": "high"
+	}`))
+	if err != nil || out1.Result.IsError {
+		t.Fatalf("first generate failed: err=%v res=%+v", err, out1.Result)
 	}
 
-	// 5. 会话删除事件同时清理画廊索引中的该会话记录。
-	if err := h.EmitHook(pluginapi.HookEvent{
-		Name:      pluginapi.EventSessionDeleted,
-		EventID:   "ev-del-1",
-		SessionID: "sess-main",
+	assetsByObj := make(map[string]pluginapi.MediaAssetItem)
+	for _, a := range h.MediaAssets() {
+		assetsByObj[a.ObjectID] = a
+	}
+
+	shot1, ok := assetsByObj["shot-1.png"]
+	if !ok {
+		t.Fatalf("missing generated asset shot-1.png in %+v", h.MediaAssets())
+	}
+	if shot1.Kind != "generated" ||
+		shot1.Source != PluginID ||
+		shot1.Title != "画一个深海灯塔图标" ||
+		shot1.Prompt != "lighthouse icon" ||
+		shot1.Model != "gpt-image-1.5" ||
+		shot1.AspectRatio != "16:9" ||
+		shot1.SessionID != "sess-asset" ||
+		shot1.BatchIndex != 0 ||
+		shot1.Width != 1536 ||
+		shot1.Height != 1024 {
+		t.Fatalf("unexpected shot-1.png asset metadata: %+v", shot1)
+	}
+
+	var extra1 map[string]any
+	if err := json.Unmarshal(shot1.Extra, &extra1); err != nil {
+		t.Fatalf("unmarshal shot-1.png extra failed: %v raw=%s", err, string(shot1.Extra))
+	}
+	if extra1["revisedPrompt"] != "deep ocean lighthouse icon, clean vector lighting" ||
+		extra1["quality"] != "high" ||
+		extra1["modelName"] != "gpt-image-1.5" ||
+		extra1["projectName"] != "Plume Studio" ||
+		extra1["batchCount"] != float64(2) {
+		t.Fatalf("shot-1.png extra mismatch: %+v", extra1)
+	}
+	if dur, ok := extra1["durationMs"].(float64); !ok || dur < 1 {
+		t.Fatalf("shot-1.png extra missing positive durationMs: %+v", extra1)
+	}
+
+	shot2, ok := assetsByObj["shot-2.png"]
+	if !ok || shot2.BatchIndex != 1 {
+		t.Fatalf("unexpected shot-2.png asset: %+v", shot2)
+	}
+
+	var refAsset pluginapi.MediaAssetItem
+	foundRef := false
+	for _, a := range h.MediaAssets() {
+		if a.Kind == "reference" {
+			refAsset = a
+			foundRef = true
+			break
+		}
+	}
+	if !foundRef || refAsset.Width != 48 || refAsset.Height != 36 || refAsset.SessionID != "sess-asset" {
+		t.Fatalf("expected workspace sketch registered as reference asset, got found=%v asset=%+v", foundRef, refAsset)
+	}
+	var refExtra map[string]any
+	if err := json.Unmarshal(refAsset.Extra, &refExtra); err != nil || refExtra["projectName"] != "Plume Studio" {
+		t.Fatalf("reference asset missing projectName extra: %s err=%v", string(refAsset.Extra), err)
+	}
+
+	// 2. 基于已生成的 shot-1.png 再次改图，且 revisedPrompt 超 16 KiB：
+	//    不得把 shot-1.png 覆写为 reference，且 shot-3.png 的 extra 自动截断至 <= 16 KiB 并保留其余字段。
+	out2, err := h.CallTool(ToolName, json.RawMessage(`{
+		"prompt": "make lantern brighter",
+		"images": ["media://sess-asset/shot-1.png"],
+		"quality": "max"
+	}`))
+	if err != nil || out2.Result.IsError {
+		t.Fatalf("second generate failed: err=%v res=%+v", err, out2.Result)
+	}
+
+	assetsByObj = make(map[string]pluginapi.MediaAssetItem)
+	for _, a := range h.MediaAssets() {
+		assetsByObj[a.ObjectID] = a
+	}
+	if assetsByObj["shot-1.png"].Kind != "generated" {
+		t.Fatalf("existing generated parent must not be downgraded to reference, got %+v", assetsByObj["shot-1.png"])
+	}
+	shot3, ok := assetsByObj["shot-3.png"]
+	if !ok || len(shot3.Extra) == 0 || len(shot3.Extra) > pluginapi.MaxMediaAssetExtraBytes {
+		t.Fatalf("shot-3.png extra must be compacted <= 16 KiB, len=%d asset=%+v", len(shot3.Extra), shot3)
+	}
+	var extra3 map[string]any
+	if err := json.Unmarshal(shot3.Extra, &extra3); err != nil {
+		t.Fatalf("unmarshal shot-3.png extra failed: %v", err)
+	}
+	if extra3["quality"] != "max" || extra3["projectName"] != "Plume Studio" || extra3["modelName"] != "gpt-image-1.5" {
+		t.Fatalf("shot-3.png compacted extra lost core fields: %+v", extra3)
+	}
+
+	foundEditEdge := false
+	for _, e := range h.MediaLineageEdges() {
+		if e.ParentID == "shot-1.png" && e.ChildID == "shot-3.png" && e.Relation == "edit" {
+			foundEditEdge = true
+			break
+		}
+	}
+	if !foundEditEdge {
+		t.Fatalf("expected lineage edge shot-1.png -> shot-3.png (edit), got %+v", h.MediaLineageEdges())
+	}
+}
+
+func TestUpsertAssetFailureDoesNotBlockGenerationResult(t *testing.T) {
+	srv, _ := NewServer(pluginapi.Identity{})
+	h := plugintest.New(t, srv,
+		plugintest.WithSessionID("sess-nonblock"),
+		plugintest.WithCapabilities(allImageCapabilities()...),
+		plugintest.WithCapabilityHandler(pluginapi.CapMediaRW, func(_ context.Context, req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			if req.Action == pluginapi.MediaAssetActionUpsert {
+				return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeHandlerError, "simulated db failure")
+			}
+			return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeNotFound, "not found")
+		}),
+		plugintest.WithCapabilityHandler(pluginapi.CapModelImage, func(_ context.Context, _ pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
+			raw, _ := json.Marshal(pluginsdk.ImageGenResult{
+				Model: "gpt-image-1",
+				Images: []pluginsdk.GeneratedImage{{
+					Ref:    "media://sess-nonblock/ok.png",
+					Mime:   "image/png",
+					Width:  512,
+					Height: 512,
+				}},
+			})
+			return pluginapi.CapabilityResult{Data: raw}, nil
+		}),
+	)
+
+	out, err := h.CallTool(ToolName, json.RawMessage(`{"prompt":"sunny meadow"}`))
+	if err != nil || out.Result.IsError {
+		t.Fatalf("UpsertAsset failure must not block generation result: err=%v res=%+v", err, out.Result)
+	}
+	var det ToolOutputDetails
+	if err := json.Unmarshal(out.Result.Details, &det); err != nil || len(det.Items) != 1 || det.Items[0].MediaRef != "media://sess-nonblock/ok.png" {
+		t.Fatalf("unexpected details when UpsertAsset fails: %+v err=%v", det, err)
+	}
+}
+
+func TestImageCardUIMountAndUnmountLifecycle(t *testing.T) {
+	srv, _ := NewServer(pluginapi.Identity{})
+	h := plugintest.New(t, srv,
+		plugintest.WithSessionID("sess-mount"),
+		plugintest.WithCapabilities(allImageCapabilities()...),
+	)
+
+	// 合法 image-card 工具卡槽位挂载与卸载均成功。
+	if err := h.MountUI(pluginapi.UIMountRequest{
+		SurfaceID: "tool-card:call-1",
+		SlotID:    toolCardSlotID,
+		Kind:      pluginapi.UISlotToolCard,
+		MountSeq:  1,
 	}); err != nil {
-		t.Fatalf("EmitHook session.deleted failed: %v", err)
+		t.Fatalf("MountUI(image-card) failed: %v", err)
+	}
+	if err := h.MountUI(pluginapi.UIMountRequest{
+		SurfaceID: "tool-card:call-2",
+		SlotID:    toolCardSlotID,
+		Kind:      pluginapi.UISlotToolCard,
+		MountSeq:  2,
+	}); err != nil {
+		t.Fatalf("MountUI(second image-card) failed: %v", err)
+	}
+	if err := h.UnmountUI(pluginapi.UIUnmountBody{
+		SurfaceID: "tool-card:call-1",
+		Reason:    "closed",
+		MountSeq:  1,
+	}); err != nil {
+		t.Fatalf("UnmountUI(image-card) failed: %v", err)
+	}
+
+	// 已清除的旧画廊/开始页槽位与缺失 surfaceId 必须返回明确协议错误。
+	invalidCases := []struct {
+		name     string
+		req      pluginapi.UIMountRequest
+		wantCode pluginapi.Code
+	}{
+		{
+			name: "missing_surface_id",
+			req: pluginapi.UIMountRequest{
+				SlotID: toolCardSlotID,
+				Kind:   pluginapi.UISlotToolCard,
+			},
+			wantCode: pluginapi.CodeInvalidArgument,
+		},
+		{
+			name: "removed_gallery_page",
+			req: pluginapi.UIMountRequest{
+				SurfaceID: "page:gallery",
+				SlotID:    "gallery",
+				Kind:      pluginapi.UISlotPage,
+			},
+			wantCode: pluginapi.CodeNotFound,
+		},
+		{
+			name: "unknown_tool_card_slot",
+			req: pluginapi.UIMountRequest{
+				SurfaceID: "tool-card:bad",
+				SlotID:    "gallery",
+				Kind:      pluginapi.UISlotToolCard,
+			},
+			wantCode: pluginapi.CodeNotFound,
+		},
+		{
+			name: "removed_start_pane_slot",
+			req: pluginapi.UIMountRequest{
+				SurfaceID: "start-image",
+				SlotID:    "start-image",
+				Kind:      pluginapi.UISlotStartPaneItem,
+			},
+			wantCode: pluginapi.CodeNotFound,
+		},
+	}
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := h.MountUI(tc.req)
+			var perr *pluginapi.Error
+			if !errors.As(err, &perr) || perr.Code != tc.wantCode {
+				t.Fatalf("MountUI(%s) err = %v, want code %s", tc.name, err, tc.wantCode)
+			}
+		})
+	}
+
+	// 确认保持零业务 UI RPC 处理器（调用任何 ui.rpc 返回 CodeUnsupported）。
+	_, rpcErr := h.CallUIRPC(pluginapi.UIRPCRequest{
+		SurfaceID: "tool-card:call-2",
+		Method:    "gallery.list",
+	})
+	var perr *pluginapi.Error
+	if !errors.As(rpcErr, &perr) || perr.Code != pluginapi.CodeUnsupported {
+		t.Fatalf("expected CodeUnsupported for ui.rpc, got %v", rpcErr)
+	}
+}
+
+func waitForImageServerLocale(t *testing.T, srv *pluginsdk.Server, want string) {
+	t.Helper()
+	if srv.Locale() == want {
+		return
 	}
 	ticker := time.NewTicker(time.Millisecond)
 	defer ticker.Stop()
-	deadline := time.NewTimer(3 * time.Second)
-	defer deadline.Stop()
+	timeout := time.NewTimer(2 * time.Second)
+	defer timeout.Stop()
 	for {
-		listAfterDel, err := h.CallUIRPC(pluginapi.UIRPCRequest{
-			SurfaceID: gallerySlotID,
-			Method:    pluginapi.MediaGalleryRPCList,
-		})
-		if err != nil {
-			t.Fatalf("list after session delete failed: %v", err)
-		}
-		var emptyAfterDel pluginapi.MediaGalleryListResponse
-		if err := json.Unmarshal(listAfterDel.Result, &emptyAfterDel); err == nil && emptyAfterDel.EmptyLibrary && emptyAfterDel.Total == 0 {
-			break
-		}
 		select {
 		case <-ticker.C:
-		case <-deadline.C:
-			t.Fatal("timed out waiting for deleted session records removed from gallery")
+			if srv.Locale() == want {
+				return
+			}
+		case <-timeout.C:
+			t.Fatalf("timed out waiting for server locale=%q, got %q", want, srv.Locale())
 		}
 	}
 }

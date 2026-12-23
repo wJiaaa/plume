@@ -6,15 +6,18 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/uischema"
@@ -275,9 +278,9 @@ export default function Settings() {
 			time.Sleep(25 * time.Millisecond)
 			mountCalls.Add(1)
 			if curGen.Load() == 1 {
-				return nil, "1", nil
+				return nil, "inst:com.plumeai.test:1", nil
 			}
-			return nil, "2", nil
+			return nil, "inst:com.plumeai.test:2", nil
 		},
 		UnmountUI: func(_ context.Context, _ string, _ string, _ pluginapi.UIUnmountBody) error {
 			unmountCalls.Add(1)
@@ -332,20 +335,20 @@ export default function Settings() {
 		}
 		t.Fatalf("timed out waiting for %q; texts=%q", want, tt.Texts())
 	}
-	waitText("gen:1+1")
+	waitText("gen:inst:com.plumeai.test:1+inst:com.plumeai.test:1")
 	if mountCalls.Load() != 1 {
 		t.Fatalf("expected single-flight mountCalls=1, got %d", mountCalls.Load())
 	}
 
 	// 错误代际/挂载序号的 ui.publish 应被拒绝，合法代际应精准送达 TSX onEvent。
-	if ctrl.DispatchPublishEvent("com.plumeai.test", "999", pluginapi.UIPublishBody{
+	if ctrl.DispatchPublishEvent("com.plumeai.test", "inst:com.plumeai.test:999", pluginapi.UIPublishBody{
 		SurfaceID: spec.SurfaceID,
 		Event:     "studio.updated",
 		Payload:   json.RawMessage(`{"skin":"wrong"}`),
 	}) {
 		t.Fatal("expected mismatched instanceGen publish rejected")
 	}
-	if !ctrl.DispatchPublishEvent("com.plumeai.test", "1", pluginapi.UIPublishBody{
+	if !ctrl.DispatchPublishEvent("com.plumeai.test", "inst:com.plumeai.test:1", pluginapi.UIPublishBody{
 		SurfaceID: spec.SurfaceID,
 		Event:     "studio.updated",
 		Payload:   json.RawMessage(`{"skin":"paper-ink"}`),
@@ -367,9 +370,15 @@ export default function Settings() {
 	if err := tt.Click("Burst RPC"); err != nil {
 		t.Fatalf("click Burst RPC after reset: %v", err)
 	}
-	waitText("gen:2+2")
+	waitText("gen:inst:com.plumeai.test:2+inst:com.plumeai.test:2")
 	if mountCalls.Load() != 2 {
 		t.Fatalf("expected second MountUI after ResetInstance, got %d", mountCalls.Load())
+	}
+
+	// 乱序迟到的旧代际停止回调不得误清已重挂的更新代际。
+	ctrl.ResetInstance("com.plumeai.test", 1)
+	if _, gotGen, _, _, ok := ctrl.SurfaceIdentity(spec.SurfaceID); !ok || gotGen != "inst:com.plumeai.test:2" {
+		t.Fatalf("late stop of gen 1 must preserve active gen 2, got ok=%v gen=%q", ok, gotGen)
 	}
 
 	// 离开设置页分支应经 OnCleanup 自动卸载表面并通知 UnmountUI。
@@ -497,8 +506,8 @@ export default function ModalView() {
 			imgRev.Set(imgRev.Peek() + 1)
 			deliver(FileImportResult{Status: "ok", ImageRef: "bg-opaque-01.png", FileName: "wall.png"})
 		},
-		ResolveImageRef: func(_ string, ref string) (*ui.Bitmap, bool) {
-			if ref == "bg-opaque-01.png" {
+		ResolveImageRef: func(_ string, ref string, maxSide int) (*ui.Bitmap, bool) {
+			if ref == "bg-opaque-01.png" && maxSide == 96 {
 				return bmp, true
 			}
 			return nil, false
@@ -578,4 +587,172 @@ export default function ModalView() {
 	if !strings.Contains(strings.Join(tt.Texts(), " "), "Studio") {
 		t.Fatalf("expected callout title Studio in texts=%q", tt.Texts())
 	}
+}
+
+func TestResetInstanceTagParsingSelfHealAndSiblingRemount(t *testing.T) {
+	sidebarSrc := `
+import { Column, Text, createSignal } from "mygo/ui"
+import { PlumeHost, PlumeButton } from "mygo/go"
+export default function SidebarView() {
+  const [out, setOut] = createSignal("sb:idle")
+  const selectItem = async () => {
+    try {
+      const r: any = await PlumeHost.rpc("pr.select", { itemId: "pr-42" })
+      setOut("sb:ok:" + String(r?.gen || ""))
+    } catch (e: any) {
+      setOut("sb:err:" + String(e?.message ?? e))
+    }
+  }
+  return (
+    <Column style={{ width: "fill", gap: 4 }}>
+      <Text>{() => out()}</Text>
+      <PlumeButton text="SelectPR" onClick={() => { void selectItem() }} />
+    </Column>
+  )
+}
+`
+	pageSrc := `
+import { Column, Text, createSignal } from "mygo/ui"
+import { PlumeHost, PlumeButton, onEvent } from "mygo/go"
+export default function PageView() {
+  const [selected, setSelected] = createSignal("page:none")
+  const [rpcState, setRpcState] = createSignal("rpc:idle")
+  onEvent("pr.selected", (payload: any) => {
+    setSelected("page:" + String(payload?.itemId || ""))
+  })
+  const ping = async () => {
+    try {
+      const r: any = await PlumeHost.rpc("pr.ping", {})
+      setRpcState("rpc:ok:" + String(r?.gen || ""))
+    } catch (e: any) {
+      setRpcState("rpc:err")
+    }
+  }
+  return (
+    <Column style={{ width: "fill", gap: 4 }}>
+      <Text>{() => selected()}</Text>
+      <Text>{() => rpcState()}</Text>
+      <PlumeButton text="PingPage" onClick={() => { void ping() }} />
+    </Column>
+  )
+}
+`
+	uiDir, assets := writeStagedTSXFixture(t, map[string]string{
+		"SidebarView.tsx": sidebarSrc,
+		"PageView.tsx":    pageSrc,
+	})
+	const pluginID = "com.plumeai.pull-requests"
+	const sidebarSID = "ext:" + pluginID + ":sidebar"
+	const pageSID = "ext:" + pluginID + ":page"
+
+	var curGen atomic.Int64
+	curGen.Store(1)
+	var seq atomic.Uint64
+	var mountedSeqByKey sync.Map
+	var ctrl *Controller
+
+	ctrl = New(Host{
+		StagedUIAssets: func(pid string) (string, string, []pluginapi.AssetDigest, bool) {
+			return uiDir, "gen-1", assets, pid == pluginID
+		},
+		AllocateMountSeq: func() uint64 { return seq.Add(1) },
+		MountUI: func(_ context.Context, pid string, req pluginapi.UIMountRequest) (json.RawMessage, string, error) {
+			tag := fmt.Sprintf("inst:%s:%d", pid, curGen.Load())
+			mountedSeqByKey.Store(tag+"\x00"+req.SurfaceID, req.MountSeq)
+			return nil, tag, nil
+		},
+		InvokeUIRPC: func(_ context.Context, pid, instGen string, _ uint64, req pluginapi.UIRPCRequest) (pluginapi.UIRPCResponse, error) {
+			activeTag := fmt.Sprintf("inst:%s:%d", pid, curGen.Load())
+			if instGen != activeTag {
+				return pluginapi.UIRPCResponse{}, pluginapi.NewError(pluginapi.CodeProcessExited, "plugin instance generation is no longer active")
+			}
+			if req.Method == "pr.select" {
+				if rawSeq, ok := mountedSeqByKey.Load(activeTag + "\x00" + pageSID); ok {
+					if pageSeq, _ := rawSeq.(uint64); pageSeq > 0 {
+						ctrl.DispatchPublishEvent(pid, activeTag, pluginapi.UIPublishBody{
+							SurfaceID: pageSID,
+							Event:     "pr.selected",
+							MountSeq:  pageSeq,
+							Payload:   json.RawMessage(`{"itemId":"pr-42"}`),
+						})
+					}
+				}
+			}
+			return pluginapi.UIRPCResponse{Result: json.RawMessage(`{"gen":"` + instGen + `"}`)}, nil
+		},
+	})
+	defer ctrl.Close()
+
+	sidebarSpec := MountSpec{
+		PluginID: pluginID, Origin: "local", Generation: "gen-1",
+		SurfaceID: sidebarSID, SlotID: "sidebar", SlotKind: pluginapi.UISlotPageSidebar,
+		UISlot: uischema.SlotPage, Entry: "ui/SidebarView.tsx", Title: "Sidebar",
+	}
+	pageSpec := MountSpec{
+		PluginID: pluginID, Origin: "local", Generation: "gen-1",
+		SurfaceID: pageSID, SlotID: "page", SlotKind: pluginapi.UISlotPage,
+		UISlot: uischema.SlotPage, Entry: "ui/PageView.tsx", Title: "Page",
+	}
+
+	tt := ui.NewTester(func() {
+		pal := ui.NewMemo(func() theme.Palette { return theme.Compute(false, theme.AccentBlue, 0.5) })
+		theme.Bind(pal)
+		theme.ApplyContext(pal.Peek())
+		ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+			ctrl.Render(sidebarSpec, true)
+			ctrl.Render(pageSpec, true)
+		})
+	}, 640, 320)
+	defer tt.Close()
+
+	waitUntil := func(desc string, pred func() bool) {
+		t.Helper()
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		deadline := time.After(2 * time.Second)
+		for {
+			tt.Frame()
+			if pred() {
+				return
+			}
+			select {
+			case <-tick.C:
+			case <-deadline:
+				t.Fatalf("timed out waiting for %s; texts=%q", desc, tt.Texts())
+			}
+		}
+	}
+
+	// 1. 等待初始 gen 1 完成双表面 eagerMount。
+	waitUntil("gen 1 mounts", func() bool {
+		_, g1, _, _, ok1 := ctrl.SurfaceIdentity(sidebarSID)
+		_, g2, _, _, ok2 := ctrl.SurfaceIdentity(pageSID)
+		return ok1 && ok2 && g1 == "inst:"+pluginID+":1" && g2 == "inst:"+pluginID+":1"
+	})
+
+	// 2. 子进程换代至 gen 2 并触发 ResetInstance(pid, 1)；侧栏首点即须自动重挂双表面并将 pr.selected 送达右栏。
+	curGen.Store(2)
+	ctrl.ResetInstance(pluginID, 1)
+	if err := tt.Click("SelectPR"); err != nil {
+		t.Fatalf("click SelectPR: %v", err)
+	}
+	waitUntil("sibling page receives pr.selected on gen 2", func() bool {
+		return tt.HasText("sb:ok:inst:"+pluginID+":2") && tt.HasText("page:pr-42")
+	})
+
+	// 3. 模拟竞态窗口：进程已换代至 gen 3 但尚未触发 ResetInstance，首次 RPC 收到 process_exited 后须自动清零旧身份，下次点击立即自愈。
+	curGen.Store(3)
+	if err := tt.Click("PingPage"); err != nil {
+		t.Fatalf("click PingPage (stale gen 2): %v", err)
+	}
+	waitUntil("stale rpc error clears identity", func() bool {
+		_, gotGen, _, _, _ := ctrl.SurfaceIdentity(pageSID)
+		return tt.HasText("rpc:err") && gotGen == ""
+	})
+	if err := tt.Click("PingPage"); err != nil {
+		t.Fatalf("click PingPage (self-heal to gen 3): %v", err)
+	}
+	waitUntil("self-heal remounts to gen 3", func() bool {
+		return tt.HasText("rpc:ok:inst:" + pluginID + ":3")
+	})
 }

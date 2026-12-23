@@ -113,8 +113,11 @@ var V2_9Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 9}
 // V2_10Range 是 Plume v2.10 协议版本区间 [2.0, 2.10]（向后兼容 v2.0 至 v2.9 插件，新增同步拦截器可配超时、tool.approve 人审前确定性阶段 prompt，以及 session.workspace_changed、turn.recovered 与 app.quitting 生命周期事件）。
 var V2_10Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 10}
 
+// V2_11Range 是 Plume v2.11 协议版本区间 [2.0, 2.11]（向后兼容 v2.0 至 v2.10 插件，扩展通用媒体资产与血缘原语 media.rw/{upsert_asset,query_assets,lineage,delete_asset}、files.export/reveal 及 HostActionSend 媒体附件投递，彻底移除单插件私有 media_gallery.* 视图契约）。
+var V2_11Range = VersionRange{Major: 2, MinMinor: 0, MaxMinor: 11}
+
 // HostAPIRange 是当前宿主支持的 v2 API 版本区间。
-var HostAPIRange = V2_10Range
+var HostAPIRange = V2_11Range
 
 // Version 表示协商后的主次协议版本。
 type Version struct {

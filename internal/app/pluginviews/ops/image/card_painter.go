@@ -1,5 +1,5 @@
 // card_painter.go 实现对话流生图卡片的双层 9×9px 流动点阵绘制、指数进度估算、
-// 5 阶段/错误分类文案映射、框外 4px 单次闪烁轮廓绘制、滚动字幕及画布尺寸计算纯函数。
+// 5 阶段/错误分类文案映射、滚动字幕、灯箱工具条及画布尺寸计算纯函数。
 package image
 
 import (
@@ -371,30 +371,6 @@ func drawCardDotMatrixCanvas(painter *ui.Painter, r ui.Rect, radius float32, pal
 	}
 }
 
-// drawCardFlashOutline 在画布外缘绘制 4px 单次淡入淡出轮廓光圈，不改变任何布局尺寸避免抖动。
-func drawCardFlashOutline(painter *ui.Painter, r ui.Rect, radius float32, pal theme.Palette, elapsedMs float64, reduced bool) {
-	if reduced || elapsedMs < 0 || elapsedMs > cardFlashDelayMs+cardFlashDurMs {
-		return
-	}
-	if elapsedMs < cardFlashDelayMs {
-		painter.AnimationFrame()
-		return
-	}
-	t := (elapsedMs - cardFlashDelayMs) / cardFlashDurMs
-	var alpha float64
-	if t <= 0.25 {
-		alpha = 0.55 * (t / 0.25)
-	} else {
-		rem := 1.0 - (t-0.25)/0.75
-		alpha = 0.55 * rem * rem
-	}
-	if alpha > 0.01 {
-		outRect := ui.Rect{X: r.X - 2, Y: r.Y - 2, W: r.W + 4, H: r.H + 4}
-		painter.Border(outRect, pal.Accent.Alpha(float32(alpha)), 4, radius+2)
-	}
-	painter.AnimationFrame()
-}
-
 // buildCardCaption 渲染顶部单行阶段/说明滚动字幕：文案切换时经 theme.MotionAttr 轻落过渡，减弱动效态瞬切。
 func buildCardCaption(
 	r ui.Reader[theme.Palette],
@@ -521,7 +497,7 @@ func (ctrl *cardController) buildLightboxChrome(zoomIn, zoomOut func()) {
 				ExtraStyle: []s.Attr{cardLBIconBtnAttr, hoverAttr},
 				OnClick: func() {
 					if sh, ok := curShot(); ok {
-						ctrl.dispatchActionWithApplied(sh, cardActionCopy, nil, ctrl.markLightboxCopied)
+						ctrl.copyShot(sh, ctrl.markLightboxCopied)
 					}
 				},
 				Children: func(_ primitive.InteractiveState) {

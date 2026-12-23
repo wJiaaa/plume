@@ -39,7 +39,7 @@ type PathPickResult struct {
 type Hooks struct {
 	PluginID              string
 	MarkTrustedInput      func()
-	ResolveImageRef       func(pluginID, imageRef string) (*ui.Bitmap, bool)
+	ResolveImageRef       func(pluginID, imageRef string, maxSide int) (*ui.Bitmap, bool)
 	ImageReadyRev         func() uint64
 	ImportImage           func(paths []string, deliver func(FileImportResult))
 	PickPaths             func(opts PathPickOptions, deliver func(PathPickResult))

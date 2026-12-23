@@ -1,4 +1,4 @@
-// wire_builtin_views.go 是全部 22 项内置原生视图（V01–V27 不含已迁出市场的原 V03–V04、V15–V16/V15b、V19–V20，另含 V13b）在生产代码中的唯一静态注册位置。
+// wire_builtin_views.go 是全部 21 项内置原生视图（V01–V27 不含已迁出市场的原 V03–V04、V15–V16/V15b、V17、V19–V20，另含 V13b）在生产代码中的唯一静态注册位置。
 // 每个槽位只声明 (PluginID, Slot, SlotID) 键并绑定对应宿主包导出的受控依赖工厂与真实渲染函数，不承载任何业务逻辑。
 package shell
 
@@ -31,7 +31,7 @@ import (
 	"plume/internal/ui/engines/pluginsurface"
 )
 
-// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 22 项内置插件原生视图入口（V01–V27 不含已迁出市场的原 V03–V04、V15–V16/V15b、V19–V20，另含 V13b）。
+// bindBuiltinNativeViews 在 pluginui.Manager 上一次性静态登记全部 21 项内置插件原生视图入口（V01–V27 不含已迁出市场的原 V03–V04、V15–V16/V15b、V17、V19–V20，另含 V13b）。
 func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 	if a == nil || mgr == nil {
 		return pluginui.ErrManagerClosed
@@ -97,13 +97,9 @@ func (a *app) bindBuiltinNativeViews(mgr *pluginui.Manager) error {
 			viewssubagents.BuildSettings(v, a.collab.NewSubagentsViewDeps(v, subOverlay(v)))
 		}),
 
-		// V17–V18：图像画廊与工具卡
-		reg(opsimage.PluginID, pluginapi.UISlotPage, "gallery", func(v pluginsurface.View) {
-			viewsimage.BuildGallery(v, a.actions.ImageDeps(v, true))
-			a.actions.WatchImageGalleryRunningSessions(mgr, v)
-		}),
+		// V18：对话流生图工具卡
 		reg(opsimage.PluginID, pluginapi.UISlotToolCard, "image-card", func(v pluginsurface.View) {
-			viewsimage.BuildCard(v, a.actions.ImageDeps(v, false))
+			viewsimage.BuildCard(v, a.actions.ImageCardDeps(v))
 		}),
 
 		// V26–V27：「拍档」主页与左栏；通用能力走 NativeHost，动物头像作为拍档专属依赖单独注入

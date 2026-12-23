@@ -500,6 +500,14 @@ func (g *extGateway) handleMediaRW(ctx context.Context, req capgate.Request) (js
 		return media.HandleValidateAttach(sessionID, req.Payload)
 	case "validate_clipboard":
 		return media.HandleValidateClipboard(sessionID, req.Payload)
+	case pluginapi.MediaAssetActionUpsert:
+		return media.HandleUpsertAsset(ctx, g.deps.MediaOps, sessionID, req.Caller.PluginID, req.Payload)
+	case pluginapi.MediaAssetActionQuery:
+		return media.HandleQueryAssets(ctx, g.deps.MediaOps, sessionID, req.Payload)
+	case pluginapi.MediaAssetActionLineage:
+		return media.HandleLineage(ctx, g.deps.MediaOps, sessionID, req.Payload)
+	case pluginapi.MediaAssetActionDelete:
+		return media.HandleDeleteAsset(ctx, g.deps.MediaOps, sessionID, req.Payload)
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, fmt.Sprintf("unknown media.rw action %q", action))
 	}

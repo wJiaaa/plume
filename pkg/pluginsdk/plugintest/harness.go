@@ -91,6 +91,7 @@ func New(t testing.TB, srv *pluginsdk.Server, opts ...Option) *Harness {
 		}
 	}
 	cfg.backend.defaultCWD = cfg.cwd
+	cfg.backend.pluginID = srv.Identity().ID
 
 	h2pR, h2pW := io.Pipe()
 	p2hR, p2hW := io.Pipe()

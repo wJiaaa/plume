@@ -70,6 +70,9 @@ func mountPlumeTextField(p tsx.Props, h Hooks) {
 	onClear := p.Callback("onClear")
 	textKeyFn := buildPlumeTextFieldKeyHandler(
 		h,
+		p.Bool("multiline", false),
+		onSubmit,
+		val,
 		p.Callback("onEscape"),
 		p.Callback("onArrowDown"),
 		p.Callback("onArrowUp"),
@@ -187,12 +190,21 @@ func mountPlumeTextField(p tsx.Props, h Hooks) {
 
 func buildPlumeTextFieldKeyHandler(
 	h Hooks,
+	multiline bool,
+	onSubmit func(...any),
+	val *ui.Signal[string],
 	onEscape, onArrowDown, onArrowUp func(...any),
 ) func(ui.TextKey) bool {
-	if onEscape == nil && onArrowDown == nil && onArrowUp == nil {
+	hasModSubmit := multiline && onSubmit != nil
+	if !hasModSubmit && onEscape == nil && onArrowDown == nil && onArrowUp == nil {
 		return nil
 	}
 	return func(k ui.TextKey) bool {
+		if hasModSubmit && k.Key == ui.KeyEnter && (k.Mods == ui.Cmd || k.Mods == ui.Ctrl) {
+			h.markTrustedInput()
+			onSubmit(val.Peek())
+			return true
+		}
 		if k.Mods != 0 {
 			return false
 		}

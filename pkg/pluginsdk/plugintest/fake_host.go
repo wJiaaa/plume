@@ -27,53 +27,61 @@ type virtualFile struct {
 
 type fakeBackend struct {
 	mu           sync.Mutex
+	pluginID     string
 	allowAllCaps bool
 	grantedCaps  map[pluginapi.Capability]bool
 
-	settings      map[string]json.RawMessage
-	store         map[string]json.RawMessage
-	sessionStore  map[string]map[string]json.RawMessage
-	workspace     map[string]virtualFile
-	clockNano     int64
-	scratch       map[string]string
-	artifacts     map[string]string
-	artifactCount map[string]int
-	media         map[string]pluginsdk.MediaObject
-	mediaSeq      int
-	sessions      map[string]pluginsdk.SessionSummary
-	subsessionSeq int
-	procSeq       int
-	defaultCWD    string
-	defaultModel  string
-	appearance    pluginapi.AppearanceStateResponse
+	settings        map[string]json.RawMessage
+	store           map[string]json.RawMessage
+	sessionStore    map[string]map[string]json.RawMessage
+	workspace       map[string]virtualFile
+	clockNano       int64
+	scratch         map[string]string
+	artifacts       map[string]string
+	artifactCount   map[string]int
+	media           map[string]pluginsdk.MediaObject
+	mediaSeq        int
+	mediaAssets     map[string]pluginapi.MediaAssetItem
+	mediaLineage    []pluginapi.MediaLineageEdge
+	mediaAssetClock int64
+	revealedMedia   []RevealedMediaCall
+	sessions        map[string]pluginsdk.SessionSummary
+	subsessionSeq   int
+	procSeq         int
+	defaultCWD      string
+	defaultModel    string
+	appearance      pluginapi.AppearanceStateResponse
 
-	approveFn       func(context.Context, pluginsdk.ApproveRequest) (pluginsdk.ApproveResult, error)
-	askHumanFn      func(context.Context, pluginsdk.AskHumanRequest) (pluginsdk.AskHumanResult, error)
-	fetchFn         func(context.Context, pluginsdk.FetchRequest) (pluginsdk.FetchResult, error)
-	execFn          func(context.Context, pluginsdk.ExecRequest) (pluginsdk.ExecResult, error)
-	gitFn           func(context.Context, pluginsdk.GitRequest) (pluginsdk.GitResult, error)
-	modelCompleteFn func(context.Context, pluginsdk.ModelCompleteRequest) (pluginsdk.ModelCompleteResult, error)
-	usageScanFn     func(context.Context, pluginsdk.UsageScanRequest) (pluginsdk.UsageScanResult, error)
-	processStdioFn  func(context.Context, string, json.RawMessage) (json.RawMessage, error)
-	hostActionFn    func(context.Context, uischema.HostAction) (json.RawMessage, error)
-	serviceFns      map[string]func(context.Context, pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)
-	capFns          map[pluginapi.Capability]func(context.Context, pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error)
+	approveFn           func(context.Context, pluginsdk.ApproveRequest) (pluginsdk.ApproveResult, error)
+	askHumanFn          func(context.Context, pluginsdk.AskHumanRequest) (pluginsdk.AskHumanResult, error)
+	fetchFn             func(context.Context, pluginsdk.FetchRequest) (pluginsdk.FetchResult, error)
+	execFn              func(context.Context, pluginsdk.ExecRequest) (pluginsdk.ExecResult, error)
+	gitFn               func(context.Context, pluginsdk.GitRequest) (pluginsdk.GitResult, error)
+	modelCompleteFn     func(context.Context, pluginsdk.ModelCompleteRequest) (pluginsdk.ModelCompleteResult, error)
+	usageScanFn         func(context.Context, pluginsdk.UsageScanRequest) (pluginsdk.UsageScanResult, error)
+	filesExportRevealFn func(context.Context, string, string) error
+	processStdioFn      func(context.Context, string, json.RawMessage) (json.RawMessage, error)
+	hostActionFn        func(context.Context, uischema.HostAction) (json.RawMessage, error)
+	serviceFns          map[string]func(context.Context, pluginapi.ServiceCallRequest) (pluginapi.ServiceCallResponse, error)
+	capFns              map[pluginapi.Capability]func(context.Context, pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error)
 }
 
 func newFakeBackend() *fakeBackend {
 	return &fakeBackend{
-		grantedCaps:   make(map[pluginapi.Capability]bool),
-		settings:      make(map[string]json.RawMessage),
-		store:         make(map[string]json.RawMessage),
-		sessionStore:  make(map[string]map[string]json.RawMessage),
-		workspace:     make(map[string]virtualFile),
-		clockNano:     initialVirtualMtimeNS,
-		scratch:       make(map[string]string),
-		artifacts:     make(map[string]string),
-		artifactCount: make(map[string]int),
-		media:         make(map[string]pluginsdk.MediaObject),
-		sessions:      make(map[string]pluginsdk.SessionSummary),
-		defaultCWD:    "",
+		grantedCaps:     make(map[pluginapi.Capability]bool),
+		settings:        make(map[string]json.RawMessage),
+		store:           make(map[string]json.RawMessage),
+		sessionStore:    make(map[string]map[string]json.RawMessage),
+		workspace:       make(map[string]virtualFile),
+		clockNano:       initialVirtualMtimeNS,
+		scratch:         make(map[string]string),
+		artifacts:       make(map[string]string),
+		artifactCount:   make(map[string]int),
+		media:           make(map[string]pluginsdk.MediaObject),
+		mediaAssets:     make(map[string]pluginapi.MediaAssetItem),
+		mediaAssetClock: 1700000000,
+		sessions:        make(map[string]pluginsdk.SessionSummary),
+		defaultCWD:      "",
 		appearance: pluginapi.AppearanceStateResponse{
 			ThemeSource: "system",
 			Source:      "none",
@@ -128,6 +136,8 @@ func (b *fakeBackend) handleCapability(ctx context.Context, req pluginapi.Capabi
 		return b.handleModel(ctx, req)
 	case pluginapi.CapMediaRW:
 		return b.handleMedia(req)
+	case pluginapi.CapFilesExport:
+		return b.handleFilesExport(ctx, req)
 	case pluginapi.CapAppearanceRead, pluginapi.CapAppearanceWrite:
 		return b.handleAppearance(req)
 	case pluginapi.CapProviderDefaultModel:

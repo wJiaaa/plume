@@ -1,7 +1,8 @@
 // card_test.go 无头回归验证 V18 生图工具卡 BuildCard：
-// 覆盖进度估算/重试/五阶段文案、多图完成说明与分类错误卡、c9e681b7 1:1 两钮悬停条与五项右键菜单、
-// 批注血缘/另存为 SaveMedia/访达定位 RevealMedia、窗口隔离多图灯箱 1:1 控制条与 OnRestRectUpdated 飞入、
-// 卸载 disposed 拦截迟到异步回调、零抖动定位闪烁、异步位图加载/超时、非法引用拒绝、删会话失效与明暗双语热切。
+// 覆盖进度估算/重试/五阶段文案、多图完成说明与分类错误卡、两钮毛玻璃悬停条与五项右键菜单、
+// 窄回调（CopyMedia/AttachMedia/SaveMedia/RevealMedia/OpenInTab/Annotate）与无批注降级、
+// 窗口隔离多图灯箱 1:1 控制条与 OnRestRectUpdated 飞入、卸载 disposed 拦截迟到回调、
+// 异步位图加载/立即失败/超时、非法引用拒绝、删会话失效与明暗双语热切。
 package image
 
 import (
@@ -15,7 +16,6 @@ import (
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
-	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	"plume/internal/infra/locales"
 	"plume/internal/ui/engines/pluginsurface"
@@ -131,6 +131,7 @@ func TestCardGeneratingMultiCanvasProgressRetryAndLiveCompletion(t *testing.T) {
 			})
 		})
 	}, 960, 360)
+	t.Cleanup(tester.Close)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
@@ -176,18 +177,18 @@ func TestCardGeneratingMultiCanvasProgressRetryAndLiveCompletion(t *testing.T) {
 		t.Fatalf("retrying state should switch caption to %q, texts=%q", m.ImgGenRetrying(), tester.Texts())
 	}
 
-	// 收到完成事件后无缝从生成占位过渡到完成图片与模型/尺寸说明。
+	// 收到精简 Shots 完成事件后无缝从生成占位过渡到完成图片与模型/尺寸说明。
 	doneDet, _ := json.Marshal(cardDetailsWire{
 		Model:          "gpt-image-1",
 		ModelName:      "GPT Image 1",
 		RequestedCount: 1,
 		Count:          1,
-		Records: []cardRecordWire{{
-			ID:        "rec-done-1",
+		Shots: []cardShotWire{{
+			ID:        "shot-done-1",
 			SessionID: "s1",
 			Prompt:    "sunrise bay",
 			ModelName: "GPT Image 1",
-			MediaPath: "media://s1/out-1.png",
+			MediaRef:  "media://s1/out-1.png",
 			Width:     1536,
 			Height:    1024,
 		}},
@@ -208,11 +209,11 @@ func TestCardGeneratingMultiCanvasProgressRetryAndLiveCompletion(t *testing.T) {
 	assertCleanCardSignals(t, tester)
 }
 
-func TestCardCompletedCaptionHoverTwoBtnAnnotateSaveRevealAndErrors(t *testing.T) {
+func TestCardCompletedHoverActionsNarrowDepsAndClassifiedErrors(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bmp1 := makeTestCardBitmap(160, 90, color.NRGBA{R: 60, G: 130, B: 220, A: 255})
 
-	rec1 := cardRecordWire{
+	rec1 := cardShotWire{
 		ID:        "r1",
 		SessionID: "s1",
 		Prompt:    "harbor",
@@ -227,7 +228,7 @@ func TestCardCompletedCaptionHoverTwoBtnAnnotateSaveRevealAndErrors(t *testing.T
 		ModelName:      "GPT Image 1",
 		RequestedCount: 2,
 		Count:          1,
-		Records:        []cardRecordWire{rec1},
+		Records:        []cardShotWire{rec1},
 	})
 	detQuotaBytes, _ := json.Marshal(cardDetailsWire{
 		Model:     "gpt-image-1",
@@ -251,68 +252,19 @@ func TestCardCompletedCaptionHoverTwoBtnAnnotateSaveRevealAndErrors(t *testing.T
 	ctxBlocked, _ := json.Marshal(map[string]any{"sessionId": "s1", "callId": "c-blocked", "done": true, "isError": true, "details": json.RawMessage(detBlockedBytes)})
 	ctxGeneric, _ := json.Marshal(map[string]any{"sessionId": "s1", "callId": "c-gen-err", "done": true, "isError": true, "result": "upstream timeout"})
 
-	var rpcCalls []pluginapi.MediaGalleryActionRequest
-	var applied []pluginapi.MediaGalleryActionResponse
+	type attachCall struct {
+		sid string
+		ref string
+	}
+	var copiedRefs []string
+	var attached []attachCall
 	var savedRefs []string
 	var revealedRefs []string
+	var openedInTab []string
 	var annotateSrc string
 	nextDerivedRef := "media://s1/harbor-marked.png"
-	denyNextDownload := false
-
-	callFn := func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-		if method != pluginapi.MediaGalleryRPCAction {
-			t.Errorf("unexpected RPC method %q", method)
-			return
-		}
-		var req pluginapi.MediaGalleryActionRequest
-		if err := json.Unmarshal(args, &req); err != nil {
-			done(nil, err)
-			return
-		}
-		rpcCalls = append(rpcCalls, req)
-		var resp pluginapi.MediaGalleryActionResponse
-		switch req.ActionID {
-		case cardActionRecordAnnotation:
-			resp = pluginapi.MediaGalleryActionResponse{
-				OK:              true,
-				Refresh:         true,
-				SelectItemID:    "given-1",
-				AttachMediaRefs: []string{req.Params["mediaRef"]},
-				OpenSessionID:   req.Params["sessionId"],
-			}
-		case cardActionAttach:
-			resp = pluginapi.MediaGalleryActionResponse{
-				OK:              true,
-				AttachMediaRefs: []string{req.Params["mediaRef"]},
-				OpenSessionID:   req.Params["sessionId"],
-			}
-		case cardActionCopy:
-			resp = pluginapi.MediaGalleryActionResponse{
-				OK:           true,
-				CopyMediaRef: req.Params["mediaRef"],
-			}
-		case cardActionDownload:
-			if denyNextDownload {
-				denyNextDownload = false
-				done(nil, errors.New("download forbidden"))
-				return
-			}
-			resp = pluginapi.MediaGalleryActionResponse{
-				OK:           true,
-				SelectItemID: req.ItemID,
-			}
-		case cardActionOpenInTab:
-			resp = pluginapi.MediaGalleryActionResponse{
-				OK:           true,
-				SelectItemID: req.ItemID,
-			}
-		default:
-			done(nil, errors.New("unexpected action"))
-			return
-		}
-		raw, _ := json.Marshal(resp)
-		done(raw, nil)
-	}
+	denyNextSave := false
+	openTabReturns := true
 
 	deps := Deps{
 		Bitmap: func(ref string, _ int) (*ui.Bitmap, bool) {
@@ -321,21 +273,33 @@ func TestCardCompletedCaptionHoverTwoBtnAnnotateSaveRevealAndErrors(t *testing.T
 			}
 			return nil, false
 		},
-		Annotate: func(mediaRef string, saved func(string)) {
-			annotateSrc = mediaRef
-			saved(nextDerivedRef)
+		CopyMedia: func(mediaRef string) error {
+			copiedRefs = append(copiedRefs, mediaRef)
+			return nil
 		},
-		ApplyResult: func(resp pluginapi.MediaGalleryActionResponse) (ActionOutcome, error) {
-			applied = append(applied, resp)
-			return ActionOutcomeApplied, nil
+		AttachMedia: func(sessionID, mediaRef string) error {
+			attached = append(attached, attachCall{sid: sessionID, ref: mediaRef})
+			return nil
 		},
 		SaveMedia: func(mediaRef string) error {
+			if denyNextSave {
+				denyNextSave = false
+				return errors.New("save forbidden")
+			}
 			savedRefs = append(savedRefs, mediaRef)
 			return nil
 		},
 		RevealMedia: func(mediaRef string) error {
 			revealedRefs = append(revealedRefs, mediaRef)
 			return nil
+		},
+		OpenInTab: func(mediaRef string) bool {
+			openedInTab = append(openedInTab, mediaRef)
+			return openTabReturns
+		},
+		Annotate: func(mediaRef string, saved func(string)) {
+			annotateSrc = mediaRef
+			saved(nextDerivedRef)
 		},
 	}
 
@@ -346,10 +310,6 @@ func TestCardCompletedCaptionHoverTwoBtnAnnotateSaveRevealAndErrors(t *testing.T
 				SessionID:      "s1",
 				Width:          widthSig,
 				InitialContext: ctxSingle,
-				Call:           callFn,
-				Gesture: func(actionID, targetID string) (string, error) {
-					return "gest-" + actionID + "-" + targetID, nil
-				},
 			}, deps)
 			BuildCard(pluginsurface.View{SessionID: "s1", Width: widthSig, InitialContext: ctxQuota}, deps)
 			BuildCard(pluginsurface.View{SessionID: "s1", Width: widthSig, InitialContext: ctxKey}, deps)
@@ -357,6 +317,7 @@ func TestCardCompletedCaptionHoverTwoBtnAnnotateSaveRevealAndErrors(t *testing.T
 			BuildCard(pluginsurface.View{SessionID: "s1", Width: widthSig, InitialContext: ctxGeneric}, deps)
 		})
 	}, 960, 820)
+	t.Cleanup(tester.Close)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
@@ -371,7 +332,7 @@ func TestCardCompletedCaptionHoverTwoBtnAnnotateSaveRevealAndErrors(t *testing.T
 		t.Fatalf("expected key/blocked/generic error cards, texts=%q", tester.Texts())
 	}
 
-	// MF-09: 悬停卡片底部浮现且仅包含 2 钮（左编辑、右下载），严禁出现多余「附加」「复制」按钮。
+	// 悬停卡片底部浮现且仅包含 2 钮（左编辑、右下载），严禁出现多余「附加」「复制」按钮。
 	imgRect, ok := tester.Find(m.ImgGenMenuView())
 	if !ok {
 		t.Fatalf("expected clickable generated image, texts=%q", tester.Texts())
@@ -386,16 +347,16 @@ func TestCardCompletedCaptionHoverTwoBtnAnnotateSaveRevealAndErrors(t *testing.T
 		t.Fatalf("expected hover download button %q", m.ImgGenDownloadBtn())
 	}
 	if _, hasExtraAttach := tester.Find(m.ImgGenMenuAddToChat()); hasExtraAttach {
-		t.Fatalf("hover bar must match c9e681b7 2-button layout without attach button")
+		t.Fatalf("hover bar must match 2-button layout without attach button")
 	}
 	if _, hasExtraCopy := tester.Find(m.ImgGenMenuCopy()); hasExtraCopy {
-		t.Fatalf("hover bar must match c9e681b7 2-button layout without copy button")
+		t.Fatalf("hover bar must match 2-button layout without copy button")
 	}
 	if editRect.Y < imgRect.Y+imgRect.H/2 {
 		t.Fatalf("hover edit button should sit at bottom half of image: img=%+v edit=%+v", imgRect, editRect)
 	}
 
-	// 点击编辑：经 deps.Annotate + record_annotation RPC + ApplyResult 闭环。
+	// 点击编辑：经 deps.Annotate 保存回调直接走 deps.AttachMedia 附回来源会话（零 RPC）。
 	if err := tester.Click(m.ImgGenEditBtn()); err != nil {
 		t.Fatalf("click edit: %v", err)
 	}
@@ -403,62 +364,66 @@ func TestCardCompletedCaptionHoverTwoBtnAnnotateSaveRevealAndErrors(t *testing.T
 	if annotateSrc != "media://s1/harbor.png" {
 		t.Fatalf("annotateSrc = %q, want media://s1/harbor.png", annotateSrc)
 	}
-	if len(rpcCalls) != 1 || rpcCalls[0].ActionID != cardActionRecordAnnotation || rpcCalls[0].Params["mediaRef"] != "media://s1/harbor-marked.png" {
-		t.Fatalf("expected record_annotation RPC, got %+v", rpcCalls)
-	}
-	if len(applied) != 1 || len(applied[0].AttachMediaRefs) != 1 || applied[0].AttachMediaRefs[0] != "media://s1/harbor-marked.png" || applied[0].OpenSessionID != "s1" {
-		t.Fatalf("expected ApplyResult with annotated mediaRef, got %+v", applied)
+	if len(attached) != 1 || attached[0] != (attachCall{sid: "s1", ref: "media://s1/harbor-marked.png"}) {
+		t.Fatalf("expected AttachMedia with annotated mediaRef, got %+v", attached)
 	}
 
-	// 批注回调返回越权路径时直接拦截并局部报错，绝不发起 RPC。
+	// 批注回调返回越权路径时直接拦截并局部报错，绝不调用 AttachMedia。
 	nextDerivedRef = "../escape.png"
 	if err := tester.Click(m.ImgGenEditBtn()); err != nil {
 		t.Fatalf("click edit with unsafe derived ref: %v", err)
 	}
 	tester.Frame()
-	if len(rpcCalls) != 1 || !tester.HasText(m.ImgGenLoadFailed()) {
-		t.Fatalf("unsafe derived mediaRef must fail locally without RPC: calls=%+v texts=%q", rpcCalls, tester.Texts())
+	if len(attached) != 1 || !tester.HasText(m.ImgGenLoadFailed()) {
+		t.Fatalf("unsafe derived mediaRef must fail locally without AttachMedia: attached=%+v texts=%q", attached, tester.Texts())
 	}
 
-	// MF-11: 下载先经 download RPC 校验——拒绝时不调 deps.SaveMedia；通过后调 deps.SaveMedia 并清错误。
-	denyNextDownload = true
+	// 下载失败展示错误条，随后成功自动清空错误条。
+	denyNextSave = true
 	if err := tester.Click(m.ImgGenDownloadBtn()); err != nil {
 		t.Fatalf("click denied download: %v", err)
 	}
 	tester.Frame()
-	if len(savedRefs) != 0 || !tester.HasText("download forbidden") {
-		t.Fatalf("denied download must not call SaveMedia and must show error: saved=%+v texts=%q", savedRefs, tester.Texts())
+	if len(savedRefs) != 0 || !tester.HasText("save forbidden") {
+		t.Fatalf("failed SaveMedia must show error: saved=%+v texts=%q", savedRefs, tester.Texts())
 	}
 	if err := tester.Click(m.ImgGenDownloadBtn()); err != nil {
 		t.Fatalf("click allowed download: %v", err)
 	}
 	tester.Frame()
 	if len(savedRefs) != 1 || savedRefs[0] != "media://s1/harbor.png" {
-		t.Fatalf("expected deps.SaveMedia called after download RPC OK, got %+v", savedRefs)
+		t.Fatalf("expected deps.SaveMedia called, got %+v", savedRefs)
 	}
-	if tester.HasText("download forbidden") {
+	if tester.HasText("save forbidden") {
 		t.Fatalf("subsequent successful download should clear previous error, texts=%q", tester.Texts())
 	}
 
-	// MF-09: 验证右键 5 项辅助动作（新标签打开、加聊天、复制、访达显示 RevealMedia、下载）完整语义。
-	ctrlProbe := newCardController(nil, nil, pluginsurface.View{
-		SessionID: "s1",
-		Call:      callFn,
-		Gesture:   func(a, tgt string) (string, error) { return "tok-" + a + "-" + tgt, nil },
-	}, deps, cardState{sessionID: "s1"})
+	// 验证右键 5 项动作与无 Annotate 降级附加原图。
+	ctrlProbe := newCardController(nil, nil, pluginsurface.View{SessionID: "s1"}, deps, cardState{sessionID: "s1"})
 	shot := cardShot{ID: "r1", SessionID: "s1", MediaRef: "media://s1/harbor.png", ValidMedia: true}
 	ctrlProbe.openShotInTab(0, shot, ui.Rect{}, 0)
-	ctrlProbe.dispatchAction(shot, cardActionAttach, nil)
-	ctrlProbe.dispatchAction(shot, cardActionCopy, nil)
+	ctrlProbe.attachShot(shot)
+	ctrlProbe.copyShot(shot, nil)
 	ctrlProbe.revealShot(shot)
-	if len(revealedRefs) != 1 || revealedRefs[0] != "media://s1/harbor.png" {
-		t.Fatalf("expected deps.RevealMedia called with media://s1/harbor.png, got %+v", revealedRefs)
+	if len(openedInTab) != 1 || openedInTab[0] != "media://s1/harbor.png" {
+		t.Fatalf("expected deps.OpenInTab called, got %+v", openedInTab)
 	}
-	if len(rpcCalls) != 6 ||
-		rpcCalls[3].ActionID != cardActionOpenInTab ||
-		rpcCalls[4].ActionID != cardActionAttach ||
-		rpcCalls[5].ActionID != cardActionCopy {
-		t.Fatalf("unexpected RPC action sequence: %+v", rpcCalls)
+	if len(copiedRefs) != 1 || copiedRefs[0] != "media://s1/harbor.png" {
+		t.Fatalf("expected deps.CopyMedia called, got %+v", copiedRefs)
+	}
+	if len(revealedRefs) != 1 || revealedRefs[0] != "media://s1/harbor.png" {
+		t.Fatalf("expected deps.RevealMedia called, got %+v", revealedRefs)
+	}
+	if len(attached) != 2 || attached[1] != (attachCall{sid: "s1", ref: "media://s1/harbor.png"}) {
+		t.Fatalf("expected attachShot to invoke deps.AttachMedia, got %+v", attached)
+	}
+
+	fallbackDeps := deps
+	fallbackDeps.Annotate = nil
+	ctrlFallback := newCardController(nil, nil, pluginsurface.View{SessionID: "s1"}, fallbackDeps, cardState{sessionID: "s1"})
+	ctrlFallback.triggerAnnotate(shot)
+	if len(attached) != 3 || attached[2] != (attachCall{sid: "s1", ref: "media://s1/harbor.png"}) {
+		t.Fatalf("missing Annotate callback must fall back to AttachMedia with original shot: %+v", attached)
 	}
 	if cardRevealMenuLabel(m) == "" {
 		t.Fatal("cardRevealMenuLabel must return non-empty localized label")
@@ -466,7 +431,7 @@ func TestCardCompletedCaptionHoverTwoBtnAnnotateSaveRevealAndErrors(t *testing.T
 	assertCleanCardSignals(t, tester)
 }
 
-func TestCardMultiLightboxChromeFlightPopoutIsolationAndFlashZeroShift(t *testing.T) {
+func TestCardMultiLightboxChromeFlightPopoutIsolationAndOpenInTabFallback(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bmp1 := makeTestCardBitmap(160, 90, color.NRGBA{R: 60, G: 130, B: 220, A: 255})
 	bmp2 := makeTestCardBitmap(90, 160, color.NRGBA{R: 220, G: 120, B: 60, A: 255})
@@ -476,9 +441,9 @@ func TestCardMultiLightboxChromeFlightPopoutIsolationAndFlashZeroShift(t *testin
 		ModelName:      "GPT Image 1",
 		RequestedCount: 2,
 		Count:          2,
-		Records: []cardRecordWire{
-			{ID: "r1", SessionID: "s1", ToolCallID: "c-multi", Prompt: "harbor", Width: 1536, Height: 1024, MediaPath: "media://s1/a.png"},
-			{ID: "r2", SessionID: "s1", ToolCallID: "c-multi", Prompt: "harbor 2", Width: 1024, Height: 1536, MediaPath: "media://s1/b.png"},
+		Shots: []cardShotWire{
+			{ID: "r1", SessionID: "s1", ToolCallID: "c-multi", Prompt: "harbor", Width: 1536, Height: 1024, MediaRef: "media://s1/a.png"},
+			{ID: "r2", SessionID: "s1", ToolCallID: "c-multi", Prompt: "harbor 2", Width: 1024, Height: 1536, MediaRef: "media://s1/b.png"},
 		},
 	})
 	initCtx, _ := json.Marshal(map[string]any{
@@ -495,21 +460,9 @@ func TestCardMultiLightboxChromeFlightPopoutIsolationAndFlashZeroShift(t *testin
 		opening  bool
 	}
 	var flights []flightEv
-	var emit func(topic string, payload json.RawMessage)
 	var savedRefs []string
 	var copiedRefs []string
 	var annotateOpened []string
-
-	callFn := func(_ string, args json.RawMessage, done func(json.RawMessage, error)) {
-		var req pluginapi.MediaGalleryActionRequest
-		_ = json.Unmarshal(args, &req)
-		resp := pluginapi.MediaGalleryActionResponse{OK: true, SelectItemID: req.ItemID}
-		if req.ActionID == cardActionCopy {
-			resp.CopyMediaRef = req.Params["mediaRef"]
-		}
-		raw, _ := json.Marshal(resp)
-		done(raw, nil)
-	}
 
 	deps := Deps{
 		Bitmap: func(ref string, _ int) (*ui.Bitmap, bool) {
@@ -522,18 +475,17 @@ func TestCardMultiLightboxChromeFlightPopoutIsolationAndFlashZeroShift(t *testin
 				return nil, false
 			}
 		},
-		Annotate: func(mediaRef string, _ func(string)) {
-			annotateOpened = append(annotateOpened, mediaRef)
-		},
-		ApplyResult: func(resp pluginapi.MediaGalleryActionResponse) (ActionOutcome, error) {
-			if resp.CopyMediaRef != "" {
-				copiedRefs = append(copiedRefs, resp.CopyMediaRef)
-			}
-			return ActionOutcomeApplied, nil
+		CopyMedia: func(mediaRef string) error {
+			copiedRefs = append(copiedRefs, mediaRef)
+			return nil
 		},
 		SaveMedia: func(mediaRef string) error {
 			savedRefs = append(savedRefs, mediaRef)
 			return nil
+		},
+		OpenInTab: func(string) bool { return false },
+		Annotate: func(mediaRef string, _ func(string)) {
+			annotateOpened = append(annotateOpened, mediaRef)
 		},
 		Flight: func(_, mediaRef string, from, to ui.Rect, opening bool) {
 			flights = append(flights, flightEv{mediaRef: mediaRef, from: from, to: to, opening: opening})
@@ -547,10 +499,10 @@ func TestCardMultiLightboxChromeFlightPopoutIsolationAndFlashZeroShift(t *testin
 				PaneID:         "main",
 				SessionID:      "s1",
 				InitialContext: initCtx,
-				Call:           callFn,
 			}, deps)
 		})
 	}, 960, 480)
+	t.Cleanup(mainTester.Close)
 	mainTester.SetLocale("zh-Hans")
 	mainTester.Frame()
 
@@ -561,30 +513,14 @@ func TestCardMultiLightboxChromeFlightPopoutIsolationAndFlashZeroShift(t *testin
 				Popout:         true,
 				SessionID:      "s1",
 				InitialContext: initCtx,
-				Call:           callFn,
-				Subscribe: func(receive func(topic string, payload json.RawMessage)) func() {
-					emit = receive
-					return func() { emit = nil }
-				},
 			}, deps)
 		})
 	}, 960, 480)
+	t.Cleanup(popTester.Close)
 	popTester.SetLocale("zh-Hans")
 	popTester.Frame()
 
-	// 定位闪烁不得引起图片矩形偏移（零抖动）。
-	beforeRect, ok := popTester.Find(m.ImgGenMenuView())
-	if !ok {
-		t.Fatal("expected image tile in popout tester")
-	}
-	emit("image.locate", json.RawMessage(`{"callId":"c-multi","flashMedia":"media://s1/a.png"}`))
-	popTester.Frame()
-	afterRect, ok := popTester.Find(m.ImgGenMenuView())
-	if !ok || beforeRect.X != afterRect.X || beforeRect.Y != afterRect.Y {
-		t.Fatalf("flash outline must not shift card layout: before=%+v after=%+v", beforeRect, afterRect)
-	}
-
-	// 在副窗点击图片打开多图灯箱：首帧测量 rest 后再经 OnRestRectUpdated 触发非零目标矩形的 opening 飞入。
+	// 在副窗点击图片打开多图灯箱：首帧测量 rest 后经 OnRestRectUpdated 触发非零目标矩形的 opening 飞入。
 	if err := popTester.Click(m.ImgGenMenuView()); err != nil {
 		t.Fatalf("click image tile in popout: %v", err)
 	}
@@ -601,10 +537,10 @@ func TestCardMultiLightboxChromeFlightPopoutIsolationAndFlashZeroShift(t *testin
 		t.Fatalf("expected 1 opening flight event, got %+v", flights)
 	}
 	if flights[0].to.W <= 0 || flights[0].to.H <= 0 {
-		t.Fatalf("MF-10: opening flight must carry measured non-zero target rest rect, got %+v", flights[0].to)
+		t.Fatalf("opening flight must carry measured non-zero target rest rect, got %+v", flights[0].to)
 	}
 
-	// MF-09: 验证灯箱 1:1 控件布局——右上 4 钮（批注/复制/下载/关闭）+ 左下缩放条（-/real%/+/适应）+ 底中页码，无多余 Attach 钮。
+	// 验证灯箱 1:1 控件布局：右上 4 钮（批注/复制/下载/关闭）+ 左下缩放条（-/real%/+/适应）+ 底中页码。
 	for _, wantLabel := range []string{
 		m.AnnotateButton(),
 		m.LightboxCopyLabel(),
@@ -649,13 +585,13 @@ func TestCardMultiLightboxChromeFlightPopoutIsolationAndFlashZeroShift(t *testin
 		t.Fatal("fit button must hide again after reset")
 	}
 
-	// 点击复制与下载：验证复制成功（含 1500ms 绿勾定时器）与 SaveMedia 调用。
+	// 点击复制与下载：验证 CopyMedia（含 1500ms 绿勾定时器）与 SaveMedia 调用。
 	if err := popTester.Click(m.LightboxCopyLabel()); err != nil {
 		t.Fatalf("click lightbox copy: %v", err)
 	}
 	popTester.Frame()
 	if len(copiedRefs) != 1 || copiedRefs[0] != "media://s1/a.png" {
-		t.Fatalf("expected lightbox copy ApplyResult, got %+v", copiedRefs)
+		t.Fatalf("expected lightbox copy CopyMedia, got %+v", copiedRefs)
 	}
 	popTester.Advance(1600 * time.Millisecond)
 	popTester.Frame()
@@ -689,22 +625,19 @@ func TestCardMultiLightboxChromeFlightPopoutIsolationAndFlashZeroShift(t *testin
 	assertCleanCardSignals(t, mainTester)
 }
 
-func TestCardDisposedGuardsLateRPCCallbacksAndAnnotate(t *testing.T) {
+func TestCardDisposedGuardsLateAnnotateAndSubscribe(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bmp := makeTestCardBitmap(128, 128, color.NRGBA{R: 90, G: 160, B: 210, A: 255})
 	det, _ := json.Marshal(cardDetailsWire{
 		ModelName: "GPT Image 1",
 		Count:     1,
-		Records:   []cardRecordWire{{ID: "r1", SessionID: "s1", MediaPath: "media://s1/late.png", Width: 512, Height: 512}},
+		Shots:     []cardShotWire{{ID: "r1", SessionID: "s1", MediaRef: "media://s1/late.png", Width: 512, Height: 512}},
 	})
 	initCtx, _ := json.Marshal(map[string]any{"sessionId": "s1", "callId": "c-dispose", "done": true, "details": json.RawMessage(det)})
 
-	var pendingRPCs []func(json.RawMessage, error)
 	var pendingAnnotate func(string)
 	var emit func(string, json.RawMessage)
-	applyCalls := 0
-	saveCalls := 0
-	rpcCount := 0
+	attachCalls := 0
 
 	mountedSig := ui.NewSignal(true)
 	tester := ui.NewTester(func() {
@@ -713,10 +646,6 @@ func TestCardDisposedGuardsLateRPCCallbacksAndAnnotate(t *testing.T) {
 				BuildCard(pluginsurface.View{
 					SessionID:      "s1",
 					InitialContext: initCtx,
-					Call: func(_ string, _ json.RawMessage, done func(json.RawMessage, error)) {
-						rpcCount++
-						pendingRPCs = append(pendingRPCs, done)
-					},
 					Subscribe: func(receive func(string, json.RawMessage)) func() {
 						emit = receive
 						return func() {}
@@ -731,51 +660,42 @@ func TestCardDisposedGuardsLateRPCCallbacksAndAnnotate(t *testing.T) {
 					Annotate: func(_ string, saved func(string)) {
 						pendingAnnotate = saved
 					},
-					ApplyResult: func(_ pluginapi.MediaGalleryActionResponse) (ActionOutcome, error) {
-						applyCalls++
-						return ActionOutcomeApplied, nil
-					},
-					SaveMedia: func(_ string) error {
-						saveCalls++
+					AttachMedia: func(_, _ string) error {
+						attachCalls++
 						return nil
 					},
 				})
 			})
 		})
 	}, 960, 400)
+	t.Cleanup(tester.Close)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
-	// 悬停并分别发起在途下载 RPC 与在途批注回调，随后在回调返回前卸载卡片。
 	imgRect, ok := tester.Find(m.ImgGenMenuView())
 	if !ok {
 		t.Fatal("expected image tile before unmount")
 	}
 	tester.MoveTo(ui.Point{X: imgRect.X + 20, Y: imgRect.Y + 20})
 	tester.Frame()
-	if err := tester.Click(m.ImgGenDownloadBtn()); err != nil {
-		t.Fatalf("click download before unmount: %v", err)
-	}
 	if err := tester.Click(m.ImgGenEditBtn()); err != nil {
 		t.Fatalf("click edit before unmount: %v", err)
 	}
 	tester.Frame()
-	if len(pendingRPCs) != 1 || pendingAnnotate == nil || emit == nil {
-		t.Fatalf("expected pending RPC + annotate + subscribe before unmount: rpcs=%d ann=%v emit=%v", len(pendingRPCs), pendingAnnotate != nil, emit != nil)
+	if pendingAnnotate == nil || emit == nil {
+		t.Fatalf("expected pending annotate + subscribe before unmount: ann=%v emit=%v", pendingAnnotate != nil, emit != nil)
 	}
 
 	mountedSig.Set(false)
 	tester.Frame()
 
-	// 卸载后迟到回调全部到达：disposed 守卫必须静默拦截，不得写信号、调 ApplyResult/SaveMedia 或续发 RPC。
-	okRaw, _ := json.Marshal(pluginapi.MediaGalleryActionResponse{OK: true, SelectItemID: "r1"})
-	pendingRPCs[0](okRaw, nil)
+	// 卸载后迟到回调全部到达：disposed 守卫必须静默拦截，不得写信号或调 AttachMedia。
 	pendingAnnotate("media://s1/late-derived.png")
 	emit("card.updated", json.RawMessage(`{"callId":"c-dispose","status":"error"}`))
 	tester.Frame()
 
-	if applyCalls != 0 || saveCalls != 0 || rpcCount != 1 {
-		t.Fatalf("disposed card must drop late callbacks: apply=%d save=%d rpcCount=%d", applyCalls, saveCalls, rpcCount)
+	if attachCalls != 0 {
+		t.Fatalf("disposed card must drop late annotate callback: attachCalls=%d", attachCalls)
 	}
 	assertCleanCardSignals(t, tester)
 }
@@ -785,7 +705,6 @@ func TestCardAsyncBitmapInvalidRefDeletedSessionAndReactiveThemeLocale(t *testin
 	mEN := locales.In("en")
 	bmpReady := makeTestCardBitmap(128, 128, color.NRGBA{R: 80, G: 190, B: 120, A: 255})
 
-	// 1. 异步位图加载（初始 nil -> 稍后信号就绪）与超时失效 + 非法越权媒体引用立即拒绝。
 	loadedSig := ui.NewSignal(false)
 	var bitmapLookups []string
 	var emit func(topic string, payload json.RawMessage)
@@ -794,7 +713,7 @@ func TestCardAsyncBitmapInvalidRefDeletedSessionAndReactiveThemeLocale(t *testin
 		ModelName:      "GPT Image 1",
 		RequestedCount: 3,
 		Count:          3,
-		Records: []cardRecordWire{
+		Records: []cardShotWire{
 			{ID: "ok-async", SessionID: "s1", MediaPath: "media://s1/async.png", Width: 512, Height: 512},
 			{ID: "missing-timeout", SessionID: "s1", MediaPath: "media://s1/missing.png", Width: 512, Height: 512},
 			{ID: "bad-unsafe", SessionID: "s1", MediaPath: "../etc/passwd", Width: 512, Height: 512},
@@ -832,6 +751,7 @@ func TestCardAsyncBitmapInvalidRefDeletedSessionAndReactiveThemeLocale(t *testin
 			})
 		})
 	}, 960, 480)
+	t.Cleanup(tester.Close)
 	tester.SetLocale("zh-Hans")
 	tester.Frame()
 
@@ -840,7 +760,6 @@ func TestCardAsyncBitmapInvalidRefDeletedSessionAndReactiveThemeLocale(t *testin
 			t.Fatalf("unsafe media ref must never be passed to deps.Bitmap: %+v", bitmapLookups)
 		}
 	}
-	// bad-unsafe 立即展示加载失败，而 async/missing 尚在加载态（只有 1 个失败提示）。
 	failCount := 0
 	for _, txt := range tester.Texts() {
 		if txt == mZH.ImgGenLoadFailed() {
@@ -851,7 +770,6 @@ func TestCardAsyncBitmapInvalidRefDeletedSessionAndReactiveThemeLocale(t *testin
 		t.Fatalf("expected exactly 1 immediate load failure (unsafe ref), got %d texts=%q", failCount, tester.Texts())
 	}
 
-	// 异步位图就绪后 ok-async 正常加载，missing-timeout 在超时后收敛为失败态。
 	loadedSig.Set(true)
 	tester.Frame()
 	tester.Advance(cardBitmapLoadTimeout + time.Second)
@@ -867,7 +785,6 @@ func TestCardAsyncBitmapInvalidRefDeletedSessionAndReactiveThemeLocale(t *testin
 		t.Fatalf("expected 2 load failures (unsafe + timed out) and 1 loaded image, got %d texts=%q", failCount, tester.Texts())
 	}
 
-	// 热切深色主题与英文语言，零重建且文案原地刷新为英文。
 	darkSig.Set(true)
 	tester.SetLocale("en")
 	tester.Frame()
@@ -875,7 +792,6 @@ func TestCardAsyncBitmapInvalidRefDeletedSessionAndReactiveThemeLocale(t *testin
 		t.Fatalf("expected locale switch to update load-failed text to %q, texts=%q", mEN.ImgGenLoadFailed(), tester.Texts())
 	}
 
-	// 收到会话删除事件后，清空已失效图片记录并切换至失效错误态（W24）。
 	emit("session.deleted", json.RawMessage(`{"sessionId":"s1"}`))
 	tester.Frame()
 	if _, ok := tester.Find(mEN.ImgGenMenuView()); ok {
@@ -887,7 +803,7 @@ func TestCardAsyncBitmapInvalidRefDeletedSessionAndReactiveThemeLocale(t *testin
 	assertCleanCardSignals(t, tester)
 }
 
-func TestCardImmediateBitmapFailurePendingLocateTTLAndLightboxBackdrop(t *testing.T) {
+func TestCardImmediateBitmapFailureAndLightboxBackdropPersistence(t *testing.T) {
 	m := locales.In("zh-Hans")
 	bmp1 := makeTestCardBitmap(160, 120, color.NRGBA{R: 90, G: 150, B: 230, A: 255})
 	bmp2 := makeTestCardBitmap(160, 120, color.NRGBA{R: 230, G: 110, B: 80, A: 255})
@@ -896,7 +812,7 @@ func TestCardImmediateBitmapFailurePendingLocateTTLAndLightboxBackdrop(t *testin
 	detBroken, _ := json.Marshal(cardDetailsWire{
 		ModelName: "GPT Image 1",
 		Count:     1,
-		Records:   []cardRecordWire{{ID: "r-broken", SessionID: "s-imm", MediaPath: "media://s-imm/broken.png", Width: 512, Height: 512}},
+		Shots:     []cardShotWire{{ID: "r-broken", SessionID: "s-imm", MediaRef: "media://s-imm/broken.png", Width: 512, Height: 512}},
 	})
 	ctxBroken, _ := json.Marshal(map[string]any{"sessionId": "s-imm", "callId": "c-broken", "done": true, "details": json.RawMessage(detBroken)})
 	brokenTester := ui.NewTester(func() {
@@ -914,35 +830,25 @@ func TestCardImmediateBitmapFailurePendingLocateTTLAndLightboxBackdrop(t *testin
 	}
 	assertCleanCardSignals(t, brokenTester)
 
-	// 2. 延迟挂载消费 5s TTL 待定位目标（未过期命中、已过期忽略），且打开灯箱/切图期间底层卡片缩略图保留在暗幕后不消失。
-	pendingCardLocates = map[string]pendingCardLocate{}
-	now := time.Now()
-	SetPendingCardLocate("s-loc", "c-delayed", "media://s-loc/a.png", now)
-
+	// 2. 打开灯箱/切图期间底层卡片缩略图保留在暗幕后，Esc 关闭后零空白闪烁。
 	detTwo, _ := json.Marshal(cardDetailsWire{
 		ModelName: "GPT Image 1",
 		Count:     2,
-		Records: []cardRecordWire{
-			{ID: "r1", SessionID: "s-loc", MediaPath: "media://s-loc/a.png", Width: 512, Height: 512},
-			{ID: "r2", SessionID: "s-loc", MediaPath: "media://s-loc/b.png", Width: 512, Height: 512},
+		Shots: []cardShotWire{
+			{ID: "r1", SessionID: "s-lb", MediaRef: "media://s-lb/a.png", Width: 512, Height: 512},
+			{ID: "r2", SessionID: "s-lb", MediaRef: "media://s-lb/b.png", Width: 512, Height: 512},
 		},
 	})
-	ctxDelayed, _ := json.Marshal(map[string]any{"sessionId": "s-loc", "callId": "c-delayed", "done": true, "details": json.RawMessage(detTwo)})
+	ctxTwo, _ := json.Marshal(map[string]any{"sessionId": "s-lb", "callId": "c-two", "done": true, "details": json.RawMessage(detTwo)})
 
-	// 先验证超过 5s TTL 的待定位条目不会被消费。
-	SetPendingCardLocate("s-expired", "c-expired", "", now.Add(-pendingCardLocateTTL-time.Second))
-	if consumePendingCardLocate(cardState{sessionID: "s-expired", callID: "c-expired"}, now) {
-		t.Fatal("expired pending locate must not be consumed")
-	}
-
-	locTester := ui.NewTester(func() {
-		ui.Column().Key("loc-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(s.RGB(255, 255, 255))).Children(func() {
-			BuildCard(pluginsurface.View{SessionID: "s-loc", WindowID: "win-loc", InitialContext: ctxDelayed}, Deps{
+	lbTester := ui.NewTester(func() {
+		ui.Column().Key("lb-root").Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12), s.Background(s.RGB(255, 255, 255))).Children(func() {
+			BuildCard(pluginsurface.View{SessionID: "s-lb", WindowID: "win-lb", InitialContext: ctxTwo}, Deps{
 				Bitmap: func(ref string, _ int) (*ui.Bitmap, bool) {
 					switch ref {
-					case "media://s-loc/a.png":
+					case "media://s-lb/a.png":
 						return bmp1, false
-					case "media://s-loc/b.png":
+					case "media://s-lb/b.png":
 						return bmp2, false
 					default:
 						return nil, false
@@ -951,23 +857,19 @@ func TestCardImmediateBitmapFailurePendingLocateTTLAndLightboxBackdrop(t *testin
 			})
 		})
 	}, 1100, 680)
-	t.Cleanup(locTester.Close)
-	locTester.SetLocale("zh-Hans")
-	locTester.Frame()
-	if _, stillPending := pendingCardLocates["s-loc"]; stillPending {
-		t.Fatal("expected delayed mounted card to consume pending card locate entry")
-	}
-	locTester.Advance(300 * time.Millisecond)
-	locTester.Frame()
+	t.Cleanup(lbTester.Close)
+	lbTester.SetLocale("zh-Hans")
+	lbTester.Frame()
+	lbTester.Advance(300 * time.Millisecond)
+	lbTester.Frame()
 
-	firstTile, ok := locTester.Find(m.ImgGenMenuView())
+	firstTile, ok := lbTester.Find(m.ImgGenMenuView())
 	if !ok || firstTile.W <= 0 {
-		t.Fatalf("expected card image tile visible before lightbox open, texts=%q", locTester.Texts())
+		t.Fatalf("expected card image tile visible before lightbox open, texts=%q", lbTester.Texts())
 	}
 	countBlueInFirstTile := func() int {
-		img := locTester.Image()
+		img := lbTester.Image()
 		n := 0
-		// 仅采样首张卡片图左上角区域（避开居中 160×120 灯箱舞台 X:470..630, Y:280..400）。
 		x1 := min(img.Bounds().Max.X, int(firstTile.X)+min(80, int(firstTile.W)-4))
 		y1 := min(img.Bounds().Max.Y, int(firstTile.Y)+min(80, int(firstTile.H)-4))
 		for y := int(firstTile.Y) + 4; y < y1; y++ {
@@ -984,25 +886,24 @@ func TestCardImmediateBitmapFailurePendingLocateTTLAndLightboxBackdrop(t *testin
 		t.Fatalf("expected blue card thumbnail rendered before opening lightbox, bluePixels=%d rect=%+v", before, firstTile)
 	}
 
-	// 点击首图打开灯箱 -> 落定后底层首张卡片缩略图仍保留在半透明暗幕后 -> 切下一张 -> Esc 关闭后卡片无闪烁空白。
-	if err := locTester.Click(m.ImgGenMenuView()); err != nil {
+	if err := lbTester.Click(m.ImgGenMenuView()); err != nil {
 		t.Fatalf("open card lightbox: %v", err)
 	}
-	locTester.Frame()
-	locTester.Advance(360 * time.Millisecond)
-	locTester.Frame()
+	lbTester.Frame()
+	lbTester.Advance(360 * time.Millisecond)
+	lbTester.Frame()
 	if settled := countBlueInFirstTile(); settled < 1000 {
 		t.Fatalf("expected underlying card thumbnail to remain visible behind lightbox scrim, bluePixels=%d", settled)
 	}
-	if err := locTester.Click(m.LightboxNext()); err != nil {
+	if err := lbTester.Click(m.LightboxNext()); err != nil {
 		t.Fatalf("step card lightbox next: %v", err)
 	}
-	locTester.Frame()
-	locTester.Key(0, ui.KeyEscape)
-	locTester.Advance(400 * time.Millisecond)
-	locTester.Frame()
+	lbTester.Frame()
+	lbTester.Key(0, ui.KeyEscape)
+	lbTester.Advance(400 * time.Millisecond)
+	lbTester.Frame()
 	if afterClose := countBlueInFirstTile(); afterClose < 1000 {
 		t.Fatalf("expected card thumbnail intact immediately after lightbox close without remount blank flash, bluePixels=%d", afterClose)
 	}
-	assertCleanCardSignals(t, locTester)
+	assertCleanCardSignals(t, lbTester)
 }

@@ -2,8 +2,10 @@
 package plugintest
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -194,6 +196,29 @@ func WithHostActionHandler(fn func(context.Context, uischema.HostAction) (json.R
 	return func(c *harnessConfig) { c.backend.hostActionFn = fn }
 }
 
+// WithMediaAssets 预置内存媒体资产元数据（供 media.rw/{query_assets,lineage,list_meta,delete_asset} 测试）。
+func WithMediaAssets(items ...pluginapi.MediaAssetItem) Option {
+	return func(c *harnessConfig) {
+		for _, item := range items {
+			c.backend.seedMediaAsset(item)
+		}
+	}
+}
+
+// WithMediaLineage 预置内存媒体资产衍生血缘边（供 media.rw/{query_assets,lineage} 测试）。
+func WithMediaLineage(edges ...pluginapi.MediaLineageEdge) Option {
+	return func(c *harnessConfig) {
+		for _, edge := range edges {
+			c.backend.seedMediaLineage(edge)
+		}
+	}
+}
+
+// WithFilesExportRevealHandler 注册自定义 files.export/reveal 回调（便于模拟系统文件管理器定位失败或自定义校验）。
+func WithFilesExportRevealHandler(fn func(context.Context, string, string) error) Option {
+	return func(c *harnessConfig) { c.backend.filesExportRevealFn = fn }
+}
+
 // WorkspaceFile 读取虚拟工作区中当前文件内容及其 CAS FileStamp。
 func (h *Harness) WorkspaceFile(path string) (string, pluginsdk.FileStamp, bool) {
 	h.backend.mu.Lock()
@@ -264,4 +289,39 @@ func (h *Harness) SessionStoreValue(sessionID, key string) (json.RawMessage, boo
 	cp := make(json.RawMessage, len(v))
 	copy(cp, v)
 	return cp, true
+}
+
+// MediaAssets 返回当前内存假宿主中的全部媒体资产快照拷贝（按 CreatedAtUnix 降序、ObjectID 升序，含 ParentIDs/ChildIDs/FamilySize）。
+func (h *Harness) MediaAssets() []pluginapi.MediaAssetItem {
+	h.backend.mu.Lock()
+	out := make([]pluginapi.MediaAssetItem, 0, len(h.backend.mediaAssets))
+	for _, raw := range h.backend.mediaAssets {
+		out = append(out, h.backend.enrichMediaAssetLocked(raw, nil))
+	}
+	h.backend.mu.Unlock()
+	slices.SortFunc(out, func(a, c pluginapi.MediaAssetItem) int {
+		if a.CreatedAtUnix != c.CreatedAtUnix {
+			return cmp.Compare(c.CreatedAtUnix, a.CreatedAtUnix)
+		}
+		return cmp.Compare(a.ObjectID, c.ObjectID)
+	})
+	return out
+}
+
+// MediaLineageEdges 返回当前内存假宿主中的全部媒体血缘边快照拷贝。
+func (h *Harness) MediaLineageEdges() []pluginapi.MediaLineageEdge {
+	h.backend.mu.Lock()
+	defer h.backend.mu.Unlock()
+	out := make([]pluginapi.MediaLineageEdge, len(h.backend.mediaLineage))
+	copy(out, h.backend.mediaLineage)
+	return out
+}
+
+// RevealedMedia 返回插件期间经 files.export/reveal 成功触发的全部文件定位记录拷贝。
+func (h *Harness) RevealedMedia() []RevealedMediaCall {
+	h.backend.mu.Lock()
+	defer h.backend.mu.Unlock()
+	out := make([]RevealedMediaCall, len(h.backend.revealedMedia))
+	copy(out, h.backend.revealedMedia)
+	return out
 }

@@ -65,6 +65,7 @@ type WebViewFactory func(win *mygo.Window, opts mygo.WebViewOptions) (WebViewHan
 type ManagerConfig struct {
 	Runtime            RuntimeFacade
 	HostActionFn       func(ctx context.Context, pluginID string, act uischema.HostAction) (json.RawMessage, error)
+	OpenExternalFn     func(ctx context.Context, rawURL, sessionID string) error
 	ResolveRequestFn   func(ctx context.Context, pluginID, surfaceID, requestID, decision string, payload json.RawMessage) (json.RawMessage, error)
 	ResolveMediaFileFn func(pluginID, surfaceID, mediaRef string) (string, string, error)
 	SessionIDFn        func() string

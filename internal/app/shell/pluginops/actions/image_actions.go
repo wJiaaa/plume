@@ -1,145 +1,26 @@
-// image_actions.go 承载 plume.image 画廊与生图工具卡动作回写、定位投递、运行态订阅与受控媒体复制/另存为/揭示。
+// image_actions.go 承载 plume.image 对话流生图工具卡受控媒体复制、草稿附加、另存为、文件定位、标签页预览与批注血缘落库。
 package actions
 
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
+	"log"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
-	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 
 	deskmedia "plume/internal/app/desktop/media"
-	viewsimage "plume/internal/app/pluginviews/ops/image"
-	"plume/internal/app/shell/pluginui"
 	"plume/internal/app/shell/turnhost/sessionops"
-	"plume/internal/app/state"
-	"plume/internal/app/state/kit"
-	"plume/internal/core/commands"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
-	opsimage "plume/internal/plugin/builtin/ops/image"
 	"plume/internal/plugin/runtime/capext/media"
 	"plume/internal/ui/engines/pluginsurface"
 )
-
-const clipboardLookupTimeout = 3 * time.Second
-
-// DispatchImageCardLocate 向目标会话已挂载的生图工具卡定向投递 image.locate 滚动与闪烁事件；
-// 卡片尚未挂载时登记待消费定位信息，待挂载后自动触发（须在 UI 主线程调用）。
-func (h *Host) DispatchImageCardLocate(c *ui.Context, sessionID, callID, mediaRef string) {
-	sid := strings.TrimSpace(sessionID)
-	cid := strings.TrimSpace(callID)
-	ref := strings.TrimSpace(mediaRef)
-	if h == nil || sid == "" || (cid == "" && ref == "") {
-		return
-	}
-	if mgr := h.pluginUIMgr(); mgr != nil {
-		payload, err := json.Marshal(map[string]any{
-			"locate":      true,
-			"flash":       true,
-			"sessionId":   sid,
-			"callId":      cid,
-			"flashCallId": cid,
-			"flashMedia":  ref,
-		})
-		if err == nil {
-			delivered := false
-			for _, snap := range mgr.ActiveNativeSurfaces(opsimage.PluginID) {
-				if snap.Slot == pluginapi.UISlotToolCard &&
-					(snap.SessionID == sid || snap.OwnerSessionID == sid) &&
-					mgr.DispatchHostNativeViewEvent(snap.SurfaceID, snap.SlotID, "image.locate", payload) {
-					delivered = true
-				}
-			}
-			if delivered {
-				return
-			}
-		}
-	}
-	now := time.Now()
-	if c != nil {
-		now = c.Now()
-	}
-	viewsimage.SetPendingCardLocate(sid, cid, ref, now)
-}
-
-// WatchImageGalleryRunningSessions 在画廊页挂载期响应式同步宿主会话运行态：
-// 首帧经 c.Post 补发 session.state，随后在回合起止时增量派发 turn.started / turn.finished（须在 UI 渲染期调用）。
-func (h *Host) WatchImageGalleryRunningSessions(mgr *pluginui.Manager, v pluginsurface.View) {
-	if h == nil || h.deps.App == nil || mgr == nil || strings.TrimSpace(v.SurfaceID) == "" {
-		return
-	}
-	app := h.deps.App
-	c := currentUIContext()
-	disposed := false
-	first := true
-	if c != nil {
-		ui.OnCleanup(func() { disposed = true })
-	}
-	emit := func(topic string, payload any) {
-		if disposed {
-			return
-		}
-		if raw, err := json.Marshal(payload); err == nil {
-			mgr.DispatchHostNativeViewEvent(v.SurfaceID, v.SlotID, topic, raw)
-		}
-	}
-	ui.Watch(func() string {
-		_ = app.Signals.Watch(kit.DomainChat)
-		_ = app.Signals.Watch(kit.DomainSidebar)
-		_ = app.Signals.Watch(kit.DomainPlugins)
-		var ids []string
-		for sid, view := range app.Views {
-			if sid != "" && view != nil && view.Cancel != nil {
-				ids = append(ids, sid)
-			}
-		}
-		slices.Sort(ids)
-		return strings.Join(ids, "\x00")
-	}, func(curKey, prevKey string) {
-		split := func(k string) []string {
-			return strings.FieldsFunc(k, func(r rune) bool { return r == 0 })
-		}
-		cur := split(curKey)
-		if first {
-			first = false
-			if c != nil {
-				c.Post(func() { emit("session.state", map[string]any{"runningSessionIds": cur}) })
-			}
-			return
-		}
-		prev := split(prevKey)
-		for _, sid := range cur {
-			if !slices.Contains(prev, sid) {
-				emit("turn.started", map[string]any{"sessionId": sid})
-			}
-		}
-		for _, sid := range prev {
-			if !slices.Contains(cur, sid) {
-				emit("turn.finished", map[string]any{"sessionId": sid})
-			}
-		}
-	})
-}
-
-// PushActionResultToast 按动作执行结果在主线程推送信息或错误 Toast（须在 UI 主线程调用）。
-func (h *Host) PushActionResultToast(ok bool, msg string) {
-	if trimmed := strings.TrimSpace(msg); trimmed != "" {
-		toastType := "error"
-		if ok {
-			toastType = "info"
-		}
-		h.pushToastOnUI(ui.Toast{Title: trimmed, Type: toastType})
-	}
-}
 
 func (h *Host) sessionStoreSafe() *session.Store {
 	if h != nil && h.rt != nil && h.rt.Data != nil {
@@ -162,118 +43,97 @@ func (h *Host) mediaStoreOnUI() sessionops.PluginMediaStore {
 	return sessionops.PluginMediaStore{DataDir: h.resolveDataDirOnUI(), Store: h.sessionStoreOnUI()}
 }
 
-// ApplyImageNativeActionOutcome 在 UI 主线程执行画廊与生图工具卡动作副作用（复制、附件草稿、改图直发、跳转会话与提示），
-// 并回报最终投递结果类别。
-func (h *Host) ApplyImageNativeActionOutcome(
-	v pluginsurface.View,
-	isGallery bool,
-	resp pluginapi.MediaGalleryActionResponse,
-) (viewsimage.ActionOutcome, error) {
+// CopyAuthorizedCardMediaImage 在主线程校验跨会话媒体授权后，将目标图片编码为 PNG 写入系统剪贴板（须在 UI 主线程调用）。
+func (h *Host) CopyAuthorizedCardMediaImage(v pluginsurface.View, mediaRef string) error {
 	if h == nil || h.deps.App == nil {
-		return viewsimage.ActionOutcomeApplied, errors.New("host app unavailable")
+		return errors.New("host app unavailable")
+	}
+	callerSID := cmp.Or(strings.TrimSpace(v.SessionID), h.activeSessionIDOnUI())
+	return CopyAuthorizedDeviceMediaImageWithWriter(h.workCtx(), callerSID, h.mediaStoreOnUI(), mediaRef, h.deps.App.Host.WriteClipboardImage)
+}
+
+// AttachAuthorizedCardMediaImage 在主线程校验跨会话媒体授权后，将图片附加至目标会话输入框草稿（须在 UI 主线程调用）。
+func (h *Host) AttachAuthorizedCardMediaImage(v pluginsurface.View, sessionID, mediaRef string) error {
+	if h == nil || h.deps.App == nil {
+		return errors.New("host app unavailable")
+	}
+	if h.deps.ApplyComposerDraft == nil {
+		return errors.New("composer draft target unavailable")
+	}
+	callerSID := cmp.Or(strings.TrimSpace(v.SessionID), h.activeSessionIDOnUI())
+	targetSID := cmp.Or(strings.TrimSpace(sessionID), callerSID)
+	store := h.mediaStoreOnUI()
+	workCtx := h.workCtx()
+	attachPaths := media.ResolveAuthorizedAttachMediaPaths(callerSID, []string{mediaRef}, func(ref string) (string, string, error) {
+		return store.ResolveMediaFile(workCtx, ref)
+	})
+	if len(attachPaths) == 0 {
+		return errors.New("media reference unauthorized or unavailable")
+	}
+	h.deps.ApplyComposerDraft(h.deps.App.DraftTarget(targetSID), "", true, attachPaths)
+	return nil
+}
+
+// OpenAuthorizedCardMediaInTab 在主线程校验跨会话授权后，尝试于右侧文件预览标签页打开目标图片；不可用时返回 false 供卡片回退灯箱。
+func (h *Host) OpenAuthorizedCardMediaInTab(v pluginsurface.View, mediaRef string) bool {
+	if h == nil || h.deps.App == nil || h.deps.OpenFilePreview == nil {
+		return false
+	}
+	callerSID := cmp.Or(strings.TrimSpace(v.SessionID), h.activeSessionIDOnUI())
+	absPath, err := h.mediaStoreOnUI().ResolveAuthorizedDeviceMediaFile(h.workCtx(), callerSID, mediaRef)
+	if err != nil || absPath == "" {
+		return false
+	}
+	h.deps.OpenFilePreview(absPath, 0)
+	return true
+}
+
+// AnnotateAuthorizedCardMediaImage 校验跨会话授权后拉起宿主批注编辑器；
+// 用户确认保存后将派生 PNG 写入 _imagegen CAS、同步登记 media_assets 与 media_lineage 血缘边，再回调 saved(derivedRef)。
+func (h *Host) AnnotateAuthorizedCardMediaImage(v pluginsurface.View, mediaRef string, saved func(derivedRef string)) {
+	if h == nil || h.deps.App == nil || h.deps.OpenAnnotate == nil {
+		return
 	}
 	callerSID := cmp.Or(strings.TrimSpace(v.SessionID), h.activeSessionIDOnUI())
 	store := h.mediaStoreOnUI()
 	workCtx := h.workCtx()
-	if copyRef := strings.TrimSpace(resp.CopyMediaRef); copyRef != "" {
-		if err := CopyAuthorizedDeviceMediaImageWithWriter(workCtx, callerSID, store, copyRef, h.deps.App.Host.WriteClipboardImage); err != nil {
-			h.pushToastOnUI(ui.Toast{Title: locales.LightboxCopyFailedToast(err.Error()), Type: "error"})
-			return viewsimage.ActionOutcomeApplied, err
-		}
+	parentRef := strings.TrimSpace(mediaRef)
+	absPath, err := store.ResolveAuthorizedDeviceMediaFile(workCtx, callerSID, parentRef)
+	if err != nil || absPath == "" {
+		return
 	}
-	outcome := viewsimage.ActionOutcomeApplied
-	draftText := strings.TrimSpace(resp.DraftText)
-	openSID := strings.TrimSpace(resp.OpenSessionID)
-	switch {
-	case len(resp.AttachMediaRefs) > 0 || draftText != "":
-		targetSID := cmp.Or(openSID, callerSID)
-		attachPaths := media.ResolveAuthorizedAttachMediaPaths(targetSID, resp.AttachMediaRefs, func(ref string) (string, string, error) {
-			return store.ResolveMediaFile(workCtx, ref)
-		})
-		if len(resp.AttachMediaRefs) > 0 && len(attachPaths) == 0 {
-			return viewsimage.ActionOutcomeApplied, errors.New("media reference unauthorized or unavailable")
+	sid := callerSID
+	h.deps.OpenAnnotate(absPath, sid, func(rawPNG []byte) {
+		if len(rawPNG) == 0 || saved == nil || h.closed.Load() || workCtx.Err() != nil {
+			return
 		}
-		if isGallery && draftText != "" && len(attachPaths) > 0 {
-			var err error
-			outcome, err = h.applyGalleryEditAction(targetSID, draftText, attachPaths)
-			if err != nil {
-				return viewsimage.ActionOutcomeApplied, err
-			}
-		} else if h.deps.OpenSession != nil || h.deps.ApplyComposerDraft != nil {
-			if isGallery && openSID != "" {
-				if !h.HasKnownSession(targetSID) {
-					return viewsimage.ActionOutcomeApplied, errors.New(locales.GalleryConversationGone())
-				}
-				h.leavePluginRailPageOnUI()
-				if h.deps.OpenSession != nil {
-					h.deps.OpenSession(targetSID)
+		derivedRef, saveErr := store.Save(workCtx, sessionops.ImageGenMediaSessionID, "image/png", rawPNG)
+		if saveErr != nil {
+			log.Printf("plume: save annotated image to CAS failed: %v", saveErr)
+			return
+		}
+		if sid != "" && store.Store != nil {
+			if objectID, rerr := store.ResolveAuthorizedObject(workCtx, sid, derivedRef); rerr == nil {
+				// 同步登记来源会话归属，确保当前会话参考图序号可见；失败不阻断已写入 _imagegen 的批注返回。
+				if recErr := store.Store.RecordMediaRef(workCtx, sid, objectID, "image/png"); recErr != nil {
+					log.Printf("plume: record annotated media_ref for session %s failed: %v", sid, recErr)
 				}
 			}
-			if h.deps.ApplyComposerDraft != nil {
-				h.deps.ApplyComposerDraft(h.deps.App.DraftTarget(targetSID), draftText, true, attachPaths)
-			}
-			outcome = viewsimage.ActionOutcomeDrafted
 		}
-	case openSID != "" && h.deps.OpenSession != nil:
-		if isGallery && !h.HasKnownSession(openSID) {
-			return viewsimage.ActionOutcomeApplied, errors.New(locales.GalleryConversationGone())
-		}
-		h.leavePluginRailPageOnUI()
-		h.deps.OpenSession(openSID)
-	}
-	h.PushActionResultToast(resp.OK, resp.Message)
-	return outcome, nil
-}
-
-func (h *Host) applyGalleryEditAction(targetSID, draftText string, attachPaths []string) (viewsimage.ActionOutcome, error) {
-	if h == nil || h.deps.App == nil || (h.deps.OpenSession == nil && h.deps.ApplyComposerDraft == nil) ||
-		targetSID == "" || !h.HasKnownSession(targetSID) {
-		return viewsimage.ActionOutcomeApplied, errors.New(locales.GalleryConversationGone())
-	}
-	app := h.deps.App
-	hasDraft := app.SnapshotSessionDraft(targetSID).HasContent() || app.HasSessionDraft(targetSID)
-	h.leavePluginRailPageOnUI()
-	if h.deps.OpenSession != nil {
-		h.deps.OpenSession(targetSID)
-	}
-	targetView := app.Views[targetSID]
-	if !hasDraft && targetView != nil && !targetView.Loading && h.deps.SendToView != nil {
-		atts := make([]state.PendingAttachment, 0, len(attachPaths))
-		for _, p := range attachPaths {
-			att, err := deskmedia.LoadFileAttachment(app, p)
-			if err != nil {
-				atts = nil
-				break
-			}
-			atts = append(atts, att)
-		}
-		if len(atts) == len(attachPaths) && len(atts) > 0 {
-			if h.deps.SendToView(targetView, false, draftText, atts, nil, commands.DeliveryDefault, false) {
-				return viewsimage.ActionOutcomeDirectSent, nil
+		if store.Store != nil {
+			// 通过 PluginMediaStore.UpsertAsset 原子写入资产与血缘，并自动将非共享父参考图提升至 _imagegen。
+			if uerr := store.UpsertAsset(workCtx, callerSID, pluginapi.MediaAssetUpsertRequest{
+				MediaRef:  derivedRef,
+				Kind:      "annotated",
+				Source:    "host.annotate",
+				SessionID: sid,
+				Parents:   []pluginapi.MediaAssetParent{{MediaRef: parentRef, Relation: "annotate"}},
+			}); uerr != nil {
+				log.Printf("plume: upsert annotated image asset %s failed: %v", derivedRef, uerr)
 			}
 		}
-	}
-	if h.deps.ApplyComposerDraft != nil {
-		h.deps.ApplyComposerDraft(h.deps.App.DraftTarget(targetSID), draftText, true, attachPaths)
-	}
-	return viewsimage.ActionOutcomeDrafted, nil
-}
-
-// HasKnownSession 核查目标会话在内存列表、活跃视图或持久化会话库中是否仍然存在（须在 UI 主线程调用）。
-func (h *Host) HasKnownSession(sessionID string) bool {
-	sid := strings.TrimSpace(sessionID)
-	if h == nil || h.deps.App == nil || sid == "" {
-		return false
-	}
-	app := h.deps.App
-	if _, ok := app.FindSession(sid); ok || app.Views[sid] != nil {
-		return true
-	}
-	if rt := h.rt; rt != nil && rt.Data != nil && rt.Data.Store != nil {
-		_, err := rt.Data.Store.Get(context.Background(), sid)
-		return err == nil
-	}
-	return false
+		saved(derivedRef)
+	})
 }
 
 // SaveAuthorizedDeviceMediaImage 在主线程校验跨会话媒体授权并捕获保存对话框句柄，
@@ -363,50 +223,6 @@ func (h *Host) RevealAuthorizedDeviceMediaImage(v pluginsurface.View, mediaRef s
 		h.showItemInFolder(absPath)
 	}
 	return nil
-}
-
-// CopyAuthorizedDeviceMediaImage 在前置跨会话授权与图片扩展名校验通过后，将目标媒体编码为 PNG 写入剪贴板。
-// 可安全在后台能力回调中调用；存在受控 UI 调度器时经 CallUI 读取剪贴板写手。
-func (h *Host) CopyAuthorizedDeviceMediaImage(mediaRef string) error {
-	if h == nil || h.deps.App == nil {
-		return errors.New("host app unavailable")
-	}
-	if h.closed.Load() {
-		return context.Canceled
-	}
-	rt := h.rt
-	callerSID := ""
-	if rt != nil {
-		callerSID = strings.TrimSpace(rt.CurrentSessionID())
-	}
-	var (
-		writeImg  func([]byte) error
-		dataDir   string
-		sessStore *session.Store
-	)
-	if rt != nil && rt.HasDispatch() {
-		ctx, cancel := context.WithTimeout(h.workCtx(), clipboardLookupTimeout)
-		defer cancel()
-		if !rt.CallUI(ctx, func() {
-			writeImg = h.deps.App.Host.WriteClipboardImage
-			dataDir = h.resolveDataDirOnUI()
-			sessStore = h.sessionStoreOnUI()
-		}) {
-			return uiDispatchErr(ctx)
-		}
-	} else {
-		writeImg = h.deps.App.Host.WriteClipboardImage
-		dataDir = h.resolveDataDirSafe()
-		if dataDir == "" {
-			dataDir = h.resolveDataDirOnUI()
-		}
-		sessStore = h.sessionStoreOnUI()
-		if callerSID == "" {
-			callerSID = h.activeSessionIDOnUI()
-		}
-	}
-	store := sessionops.PluginMediaStore{DataDir: dataDir, Store: sessStore}
-	return CopyAuthorizedDeviceMediaImageWithWriter(h.workCtx(), callerSID, store, mediaRef, writeImg)
 }
 
 // CopyAuthorizedDeviceMediaImageWithWriter 复用 sessionops 授权媒体解析与 16 MiB 有界读盘，

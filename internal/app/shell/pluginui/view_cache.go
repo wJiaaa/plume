@@ -95,6 +95,9 @@ func clearPluginViewCacheLocked(st *managerState, pluginID string) {
 // TSXMediaHooks 封装 shell 层向外部 TSX 视图注入的受控图片缩略图与异步选图/拖放导入回调（零反向依赖）。
 type TSXMediaHooks = tsxhost.MediaBridge
 
+// TSXMediaAnnotateResult 透传外部 TSX 视图受控媒体批注结果，避免上层组合根跨层直引 tsxhost 子包。
+type TSXMediaAnnotateResult = tsxhost.MediaAnnotateResult
+
 func (m *Manager) updateTSXHooks(mutate func(cur *tsxManagerHooks)) {
 	if m == nil {
 		return

@@ -30,7 +30,7 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 	)
 	a := &state.App{SidebarOpen: true}
 	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts, "top-only"})
-	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, state.SidebarShortcutGallery, "list-only"})
+	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery, "list-only"})
 	a.SessionList.Shortcuts.TopNavPickerOpen = true
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
@@ -75,7 +75,7 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 	if a.Prefs.IsSidebarTopNavPinned(testSidebarShortcutHosts) {
 		t.Fatal("跨区拖入快捷列表后主机监控应从顶部导航移除")
 	}
-	wantList := []string{state.SidebarShortcutExtensions, testSidebarShortcutHosts, state.SidebarShortcutGallery, "list-only"}
+	wantList := []string{state.SidebarShortcutExtensions, testSidebarShortcutHosts, testSidebarShortcutGallery, "list-only"}
 	if got := a.Prefs.ResolvedSidebarShortcuts(); !slices.Equal(got, wantList) {
 		t.Fatalf("跨区拖入快捷列表精确插位不符：want=%v got=%v", wantList, got)
 	}
@@ -136,7 +136,7 @@ func TestSidebarCustomizerDragCrossZoneEmptyListPlacementAndKeyboard(t *testing.
 	tester.Key(0, ui.KeyUp)
 	tester.Advance(50 * time.Millisecond)
 	tester.Frame()
-	if got := a.Prefs.ResolvedSidebarShortcuts(); len(got) < 2 || got[0] != state.SidebarShortcutGallery {
+	if got := a.Prefs.ResolvedSidebarShortcuts(); len(got) < 2 || got[0] != testSidebarShortcutGallery {
 		t.Fatalf("键盘 KeyUp 应将「画廊」上移至快捷列表首位：got=%v", got)
 	}
 
@@ -173,6 +173,7 @@ func TestSidebarCustomizerCrossZoneDropExpandsRealSidebarRowNonReduced(t *testin
 
 	a := &state.App{SidebarOpen: true}
 	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
+	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),

@@ -340,6 +340,20 @@ func (a *app) closeCompactSidebarDrawer() {
 	if a == nil || !a.SidebarOpen {
 		return
 	}
+	var winW float32
+	if c := ui.Current(); c != nil {
+		winW = c.Size().Peek().Width
+	}
+	if winW <= 0 {
+		if w := a.mainWin.Load(); w != nil {
+			cw, _ := w.ContentSize()
+			winW = float32(cw)
+		}
+	}
+	// 仅在窄窗浮层抽屉态（< CompactWindowWidth）才收起左侧栏，宽屏常驻侧栏点选条目绝不收起。
+	if winW <= 0 || winW >= kit.CompactWindowWidth {
+		return
+	}
 	a.SidebarOpen = false
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainLayout)
 }

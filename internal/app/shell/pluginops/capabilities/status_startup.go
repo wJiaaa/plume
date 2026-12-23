@@ -153,10 +153,9 @@ func ImportStartupPluginSettings(a *state.App, pluginRT *pluginruntime.Runtime) 
 type StartupSeeds struct {
 	Bindings []byte
 	Marks    []byte
-	Gallery  []byte
 }
 
-// LoadStartupSeeds 在启动时读取三个可选源文件，保留读取错误供启动入口报告。
+// LoadStartupSeeds 在启动时读取两个可选源文件，保留读取错误供启动入口报告。
 func LoadStartupSeeds(dataDir, sideChatID string) (StartupSeeds, error) {
 	if dataDir == "" {
 		return StartupSeeds{}, nil
@@ -174,8 +173,7 @@ func LoadStartupSeeds(dataDir, sideChatID string) (StartupSeeds, error) {
 	dir := filepath.Join(dataDir, "plugins", sideChatID)
 	bindings, bErr := read(filepath.Join(dir, "bindings.json"))
 	marks, mErr := read(filepath.Join(dir, "marks.json"))
-	gallery, gErr := read(filepath.Join(dataDir, "image-gallery", "index.json"))
-	return StartupSeeds{Bindings: bindings, Marks: marks, Gallery: gallery}, errors.Join(bErr, mErr, gErr)
+	return StartupSeeds{Bindings: bindings, Marks: marks}, errors.Join(bErr, mErr)
 }
 
 func isSafeSinglePathSegment(seg string) bool {

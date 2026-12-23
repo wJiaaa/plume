@@ -1,11 +1,13 @@
 // tool.go 实现 image_generate 纯契约工具处理器：
 // 串联参考图解析、流式 ToolProgress、model.image 调用、按需 media.rw 宽高校验、
-// KV 谱系落盘、结构化错误分类与开始页 StartPaneItem 同步发布。
+// 通用媒体资产元数据与血缘 upsert（media.rw/upsert_asset）以及结构化卡片载荷与错误分类返回。
 package image
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,6 +16,12 @@ import (
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 	"github.com/wJiaaa/plume/pkg/pluginsdk"
+)
+
+const (
+	assetKindGenerated  = "generated"
+	assetKindReference  = "reference"
+	lineageRelationEdit = "edit"
 )
 
 type imageGenerateArgs struct {
@@ -27,11 +35,16 @@ type imageGenerateArgs struct {
 	Model       string   `json:"model"`
 }
 
-func (s *imageService) handleGenerateTool(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
-	if err := s.waitReady(ctx); err != nil {
-		return pluginapi.ToolResult{}, err
-	}
+type generatedAssetExtra struct {
+	RevisedPrompt string `json:"revisedPrompt,omitempty"`
+	Quality       string `json:"quality,omitempty"`
+	DurationMs    int64  `json:"durationMs,omitempty"`
+	BatchCount    int    `json:"batchCount,omitempty"`
+	ModelName     string `json:"modelName,omitempty"`
+	ProjectName   string `json:"projectName,omitempty"`
+}
 
+func (s *imageService) handleGenerateTool(ctx context.Context, run pluginsdk.ToolRun) (pluginapi.ToolResult, error) {
 	locale := s.currentLocale(run.Host)
 	txt := textsForLocale(locale)
 
@@ -65,7 +78,7 @@ func (s *imageService) handleGenerateTool(ctx context.Context, run pluginsdk.Too
 	refs = append(refs, args.Images...)
 	refs = append(refs, args.References...)
 
-	resolvedRefs, denied, refErr := resolveInputImages(ctx, run, s.store, refs)
+	resolvedRefs, denied, refErr := resolveInputImages(ctx, run, refs)
 	if denied {
 		return deniedToolResult(prompt, modelID, aspectRatio, count, txt), nil
 	}
@@ -133,29 +146,28 @@ func (s *imageService) handleGenerateTool(ctx context.Context, run pluginsdk.Too
 		Prompt:      prompt,
 	}, txt.savingStage, 85)
 
-	sessTitle, parentSessionID, projectName, askText := fetchSessionContext(ctx, run, sid)
+	projectName, askText := fetchSessionContext(ctx, run, sid)
 	durationMs := time.Since(startedAt).Milliseconds()
 	if durationMs < 1 {
 		durationMs = 1
 	}
 
-	// 将非生图产出的参考输入图登记为 given 谱系节点，确保画廊完整追溯来源图与批注图。
-	for _, g := range resolvedRefs.GivenNodes {
-		g.SessionID = sid
-		g.ParentSessionID = parentSessionID
-		g.SessionTitle = sessTitle
-		g.ProjectName = projectName
-		if g.CreatedAt.IsZero() {
-			g.CreatedAt = startedAt
-		}
-		// 参考输入登记失败不阻断已生成图片的保存与返回。
-		_, _, _ = s.store.EnsureGivenAndSave(ctx, run.Host, g)
-	}
+	// 对非生图来源参考图按需补录 reference 资产元数据，确保衍生血缘完整且不覆盖已有生图/批注/截屏记录。
+	s.upsertReferenceAssets(ctx, run, sid, projectName, resolvedRefs.ReferenceNodes)
 
 	now := time.Now()
-	records := make([]Record, 0, len(genRes.Images))
-	outMediaRefs := make([]pluginapi.MediaRef, 0, len(genRes.Images))
-	refStrings := make([]string, 0, len(genRes.Images))
+	batchCount := len(genRes.Images)
+	callID := strings.TrimSpace(run.Call.CallID)
+	cleanSID := sanitizeOpaqueRef(sid)
+	cleanCallID := sanitizeOpaqueRef(callID)
+	cleanPrompt := sanitizeMultiLine(prompt, pluginapi.MaxViewTextBytes)
+	cleanModel := sanitizeSingleLine(effectiveModel, pluginapi.MaxViewShortTextRunes)
+	cleanRatio := sanitizeSingleLine(aspectRatio, pluginapi.MaxViewShortTextRunes)
+	cleanAsk := sanitizeSingleLine(askText, pluginapi.MaxViewTitleRunes)
+
+	cardShots := make([]CardShot, 0, batchCount)
+	outMediaRefs := make([]pluginapi.MediaRef, 0, batchCount)
+	refStrings := make([]string, 0, batchCount)
 	revisedPrompt := ""
 
 	for i, img := range genRes.Images {
@@ -171,36 +183,48 @@ func (s *imageService) handleGenerateTool(ctx context.Context, run pluginsdk.Too
 		if revisedPrompt == "" && rev != "" {
 			revisedPrompt = rev
 		}
-		rec := Record{
-			ID:              newImageRecordID(),
-			Kind:            RecordKindDrawn,
-			SessionID:       sid,
-			ParentSessionID: parentSessionID,
-			SessionTitle:    sessTitle,
-			ProjectName:     projectName,
-			ToolCallID:      strings.TrimSpace(run.Call.CallID),
-			AskText:         askText,
-			Prompt:          prompt,
-			RevisedPrompt:   rev,
-			Model:           effectiveModel,
-			ModelName:       effectiveModel,
-			Protocol:        protocol,
-			AspectRatio:     aspectRatio,
-			Quality:         quality,
-			Background:      background,
-			DurationMs:      durationMs,
-			BatchIndex:      i,
-			BatchCount:      len(genRes.Images),
-			MediaPath:       mediaRef,
-			MediaType:       mimeType,
-			Width:           w,
-			Height:          h,
-			ParentImageID:   resolvedRefs.ParentImageID,
-			SourceMedia:     excludeSelfMedia(resolvedRefs.SourceMedias, mediaRef),
-			SourceRefs:      append([]string(nil), refs...),
-			CreatedAt:       now.Add(time.Duration(i) * time.Millisecond),
+
+		parents := buildAssetParents(resolvedRefs.SourceMedias, mediaRef)
+		extra := encodeGeneratedAssetExtra(rev, quality, durationMs, batchCount, effectiveModel, projectName)
+		if run.Host != nil {
+			// 通用媒体资产元数据落库为尽力写入，宿主未启用或偶发失败时不阻断已生成图片的返回。
+			_ = run.Media().UpsertAsset(ctx, pluginapi.MediaAssetUpsertRequest{
+				MediaRef:    mediaRef,
+				Kind:        assetKindGenerated,
+				Source:      s.pluginID,
+				Title:       cleanAsk,
+				Prompt:      cleanPrompt,
+				Model:       cleanModel,
+				AspectRatio: cleanRatio,
+				SessionID:   cleanSID,
+				CallID:      cleanCallID,
+				BatchIndex:  i,
+				Width:       max(0, w),
+				Height:      max(0, h),
+				Extra:       extra,
+				Parents:     parents,
+			})
 		}
-		records = append(records, rec)
+
+		createdAt := now.Add(time.Duration(i) * time.Millisecond)
+		cardShots = append(cardShots, CardShot{
+			ID:            newShotID(),
+			MediaRef:      mediaRef,
+			ThumbRef:      mediaRef,
+			MIME:          mimeType,
+			Width:         max(0, w),
+			Height:        max(0, h),
+			Title:         sanitizeSingleLine(firstNonEmpty(askText, prompt, MediaFilename(mediaRef)), pluginapi.MaxViewTitleRunes),
+			Prompt:        cleanPrompt,
+			RevisedPrompt: sanitizeMultiLine(rev, pluginapi.MaxViewTextBytes),
+			Model:         cleanModel,
+			ModelName:     cleanModel,
+			AspectRatio:   cleanRatio,
+			SessionID:     cleanSID,
+			ToolCallID:    cleanCallID,
+			BatchIndex:    i,
+			CreatedAtUnix: max(int64(0), createdAt.Unix()),
+		})
 		refStrings = append(refStrings, mediaRef)
 		outMediaRefs = append(outMediaRefs, pluginapi.MediaRef{
 			URI:      mediaRef,
@@ -210,57 +234,21 @@ func (s *imageService) handleGenerateTool(ctx context.Context, run pluginsdk.Too
 		})
 	}
 
-	// 画廊谱系索引持久化至插件 KV；即使宿主张量偶发失败，也确保已生成的 media:// 引用返回给用户。
-	savedRecords, _ := s.store.AddAndSave(ctx, run.Host, records...)
-	if len(savedRecords) > 0 {
-		records = savedRecords
-	}
-
-	if sid != "" && parentSessionID == "" {
-		s.publishSessionStartPane(ctx, run.Host, sid)
-	}
-	s.publishSurfaceEvent(ctx, run.Host, eventMediaGalleryUpdated, map[string]any{
-		"sessionId": sid,
-		"count":     len(records),
-	}, pluginapi.UISlotPage)
-
 	emitToolProgress(ctx, run, ProgressPayload{
 		Stage:       "completed",
 		Model:       effectiveModel,
 		ModelName:   effectiveModel,
 		AspectRatio: aspectRatio,
 		Quality:     quality,
-		Count:       len(records),
+		Count:       len(cardShots),
 		Edit:        isEdit,
 		StartedAt:   startedAt.UnixMilli(),
 		ShapeHint:   shapeHint,
 		Prompt:      prompt,
 	}, txt.completedStage, 100)
 
-	cardItems := make([]pluginapi.MediaGalleryItem, 0, len(records))
-	for _, rec := range records {
-		ref := RecordMediaRef(rec)
-		cardItems = append(cardItems, pluginapi.MediaGalleryItem{
-			ID:            galleryItemID(rec, normalizeMediaName(rec.MediaPath)),
-			MediaRef:      ref,
-			ThumbRef:      ref,
-			MIME:          rec.MediaType,
-			Width:         max(0, rec.Width),
-			Height:        max(0, rec.Height),
-			Title:         sanitizeSingleLine(firstNonEmpty(rec.AskText, rec.Prompt, MediaFilename(ref)), pluginapi.MaxViewTitleRunes),
-			Prompt:        sanitizeMultiLine(rec.Prompt, pluginapi.MaxViewTextBytes),
-			Model:         sanitizeSingleLine(firstNonEmpty(rec.ModelName, rec.Model), pluginapi.MaxViewShortTextRunes),
-			AspectRatio:   sanitizeSingleLine(rec.AspectRatio, pluginapi.MaxViewShortTextRunes),
-			SessionID:     sanitizeOpaqueRef(rec.SessionID),
-			SessionTitle:  sanitizeSingleLine(rec.SessionTitle, pluginapi.MaxViewShortTextRunes),
-			CreatedAtUnix: max(int64(0), rec.CreatedAt.Unix()),
-			BatchIndex:    max(0, rec.BatchIndex),
-			Kind:          RecordKindDrawn,
-		})
-	}
-
 	detailsBytes, err := json.Marshal(ToolOutputDetails{
-		Title:          txt.startPaneTitle,
+		Title:          txt.cardTitle,
 		Prompt:         prompt,
 		Model:          effectiveModel,
 		ModelName:      effectiveModel,
@@ -268,7 +256,7 @@ func (s *imageService) handleGenerateTool(ctx context.Context, run pluginsdk.Too
 		AspectRatio:    aspectRatio,
 		Quality:        quality,
 		Background:     background,
-		Count:          len(records),
+		Count:          len(cardShots),
 		RequestedCount: count,
 		Edit:           isEdit,
 		DurationMs:     durationMs,
@@ -277,8 +265,7 @@ func (s *imageService) handleGenerateTool(ctx context.Context, run pluginsdk.Too
 		MediaRefs:      refStrings,
 		Paths:          refStrings,
 		RevisedPrompt:  revisedPrompt,
-		Records:        records,
-		Items:          cardItems,
+		Items:          cardShots,
 		Status:         "completed",
 		StatusTone:     "success",
 	})
@@ -286,7 +273,7 @@ func (s *imageService) handleGenerateTool(ctx context.Context, run pluginsdk.Too
 		return pluginapi.ToolResult{}, pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode image_generate details")
 	}
 
-	summary := generatedSummaryText(txt, len(records), effectiveModel)
+	summary := generatedSummaryText(txt, len(cardShots), effectiveModel)
 	content := summary + "\n" + strings.Join(refStrings, "\n")
 	return pluginapi.ToolResult{
 		Content:     content,
@@ -295,6 +282,134 @@ func (s *imageService) handleGenerateTool(ctx context.Context, run pluginsdk.Too
 		Summary:     summary,
 		Details:     detailsBytes,
 	}, nil
+}
+
+func (s *imageService) upsertReferenceAssets(
+	ctx context.Context,
+	run pluginsdk.ToolRun,
+	sessionID, projectName string,
+	nodes []referenceInputNode,
+) {
+	if run.Host == nil || len(nodes) == 0 {
+		return
+	}
+	cleanSID := sanitizeOpaqueRef(sessionID)
+	refExtra := encodeReferenceAssetExtra(projectName)
+	for _, node := range nodes {
+		if !node.FromWorkspace && isRegisteredMediaAsset(ctx, run, node.MediaRef) {
+			continue
+		}
+		// 非生图参考图按需登记为 reference 资产，落库失败不阻断已生成图片的返回。
+		_ = run.Media().UpsertAsset(ctx, pluginapi.MediaAssetUpsertRequest{
+			MediaRef:  node.MediaRef,
+			Kind:      assetKindReference,
+			Source:    s.pluginID,
+			SessionID: cleanSID,
+			Width:     max(0, node.Width),
+			Height:    max(0, node.Height),
+			Extra:     refExtra,
+		})
+	}
+}
+
+func isRegisteredMediaAsset(ctx context.Context, run pluginsdk.ToolRun, mediaRef string) bool {
+	if run.Host == nil || !pluginapi.IsSafeMediaRef(mediaRef) {
+		return false
+	}
+	resp, err := run.Media().Lineage(ctx, pluginapi.MediaAssetLineageRequest{MediaRef: mediaRef})
+	if err != nil {
+		return false
+	}
+	return strings.TrimSpace(resp.Root.Kind) != ""
+}
+
+func buildAssetParents(sources []string, selfRef string) []pluginapi.MediaAssetParent {
+	if len(sources) == 0 {
+		return nil
+	}
+	parents := make([]pluginapi.MediaAssetParent, 0, min(len(sources), pluginapi.MaxMediaAssetParents))
+	seen := make(map[string]bool, len(sources))
+	for _, src := range sources {
+		ref := strings.TrimSpace(src)
+		if ref == "" || !pluginapi.IsSafeMediaRef(ref) || mediaRefsSameObject(ref, selfRef) || seen[ref] {
+			continue
+		}
+		seen[ref] = true
+		parents = append(parents, pluginapi.MediaAssetParent{
+			MediaRef: ref,
+			Relation: lineageRelationEdit,
+		})
+		if len(parents) >= pluginapi.MaxMediaAssetParents {
+			break
+		}
+	}
+	if len(parents) == 0 {
+		return nil
+	}
+	return parents
+}
+
+func encodeGeneratedAssetExtra(
+	revisedPrompt, quality string,
+	durationMs int64,
+	batchCount int,
+	modelName, projectName string,
+) json.RawMessage {
+	extra := generatedAssetExtra{
+		RevisedPrompt: sanitizeMultiLine(revisedPrompt, pluginapi.MaxMediaAssetExtraBytes),
+		Quality:       sanitizeSingleLine(quality, pluginapi.MaxViewShortTextRunes),
+		DurationMs:    max(int64(0), durationMs),
+		BatchCount:    max(0, batchCount),
+		ModelName:     sanitizeSingleLine(modelName, pluginapi.MaxViewShortTextRunes),
+		ProjectName:   sanitizeSingleLine(projectName, pluginapi.MaxViewShortTextRunes),
+	}
+	raw, err := json.Marshal(extra)
+	if err != nil || string(raw) == "{}" {
+		return nil
+	}
+	if len(raw) <= pluginapi.MaxMediaAssetExtraBytes {
+		return raw
+	}
+	// 当润色提示词过长导致 extra 超过 16 KiB 硬上限时，按字符边界二分裁剪 revisedPrompt 保底落库其余字段。
+	runes := []rune(extra.RevisedPrompt)
+	lo, hi := 0, len(runes)
+	var best json.RawMessage
+	for lo <= hi {
+		mid := (lo + hi) / 2
+		extra.RevisedPrompt = string(runes[:mid])
+		cand, mErr := json.Marshal(extra)
+		if mErr == nil && len(cand) <= pluginapi.MaxMediaAssetExtraBytes {
+			best = cand
+			lo = mid + 1
+		} else {
+			hi = mid - 1
+		}
+	}
+	if len(best) > 0 && string(best) != "{}" {
+		return best
+	}
+	return nil
+}
+
+func encodeReferenceAssetExtra(projectName string) json.RawMessage {
+	clean := sanitizeSingleLine(projectName, pluginapi.MaxViewShortTextRunes)
+	if clean == "" {
+		return nil
+	}
+	raw, err := json.Marshal(struct {
+		ProjectName string `json:"projectName"`
+	}{ProjectName: clean})
+	if err != nil || len(raw) > pluginapi.MaxMediaAssetExtraBytes {
+		return nil
+	}
+	return raw
+}
+
+func newShotID() string {
+	var b [8]byte
+	// crypto/rand 读取在 Go 1.22 标准库中保证安全，仅用于生成卡片单图不透明展示 ID。
+	_, _ = rand.Read(b[:])
+	return "img-" + hex.EncodeToString(b[:])
 }
 
 func emitToolProgress(ctx context.Context, run pluginsdk.ToolRun, payload ProgressPayload, message string, percent float64) {
@@ -357,33 +472,28 @@ func verifyGeneratedImage(
 	return width, height, mimeType, nil
 }
 
-func fetchSessionContext(ctx context.Context, run pluginsdk.ToolRun, sessionID string) (title, parentSessionID, projectName, askText string) {
+func fetchSessionContext(ctx context.Context, run pluginsdk.ToolRun, sessionID string) (projectName, askText string) {
 	if run.Host == nil || sessionID == "" {
-		return "", "", "", ""
+		return "", ""
 	}
 	sess, err := run.Sessions().Get(ctx, sessionID)
 	if err != nil {
-		return "", "", "", ""
+		return "", ""
 	}
-	title = strings.TrimSpace(sess.Title)
 	projectName = strings.TrimSpace(sess.ProjectName)
-	// 若宿主明确标注会话为非顶层子会话，写入标记以供画廊主页按既有规则过滤。
-	if strings.TrimSpace(sess.ID) != "" && !sess.IsTopLevel {
-		parentSessionID = "subsession"
-	}
 	for i := len(sess.UserUtterances) - 1; i >= 0; i-- {
-		if u := CleanAskText(sess.UserUtterances[i], nil); u != "" {
+		if u := StripAttachmentMarkers(sess.UserUtterances[i], nil); u != "" {
 			askText = truncateRunes(u, maxAskRunes)
 			break
 		}
 	}
-	return title, parentSessionID, projectName, askText
+	return projectName, askText
 }
 
 func deniedToolResult(prompt, model, ratio string, count int, txt imageTexts) pluginapi.ToolResult {
 	const msg = "User denied access to image path outside the project workspace."
 	detailsBytes, _ := json.Marshal(ToolOutputDetails{
-		Title:          txt.startPaneTitle,
+		Title:          txt.cardTitle,
 		Prompt:         prompt,
 		Model:          model,
 		ModelName:      model,
@@ -405,7 +515,7 @@ func deniedToolResult(prompt, model, ratio string, count int, txt imageTexts) pl
 
 func errorToolResult(prompt, model, ratio string, count int, err error, txt imageTexts) pluginapi.ToolResult {
 	detailsBytes, _ := json.Marshal(ToolOutputDetails{
-		Title:          txt.startPaneTitle,
+		Title:          txt.cardTitle,
 		Prompt:         prompt,
 		Model:          model,
 		ModelName:      model,
@@ -424,22 +534,4 @@ func errorToolResult(prompt, model, ratio string, count int, err error, txt imag
 		Summary: txt.failedSummary,
 		Details: detailsBytes,
 	}
-}
-
-func excludeSelfMedia(sources []string, self string) []string {
-	if len(sources) == 0 {
-		return nil
-	}
-	normSelf := normalizeMediaName(self)
-	out := make([]string, 0, len(sources))
-	for _, s := range sources {
-		if s == "" || mediaKeysEquivalent(normalizeMediaName(s), normSelf) {
-			continue
-		}
-		out = append(out, s)
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
 }

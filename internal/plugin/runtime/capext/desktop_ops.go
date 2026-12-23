@@ -118,6 +118,17 @@ type SaveAsFileResult struct {
 	Cancelled bool   `json:"cancelled,omitempty"`
 }
 
+// RevealMediaRequest 描述 files.export/reveal 在系统文件管理器中定位已授权媒体对象的宿主请求。
+type RevealMediaRequest struct {
+	MediaRef     string `json:"mediaRef"`
+	GestureToken string `json:"gestureToken"`
+}
+
+// MediaRevealOps 是 DesktopOps 的可选扩展接口，供宿主实现 files.export/reveal 定位已授权媒体文件。
+type MediaRevealOps interface {
+	RevealMediaFile(ctx context.Context, pluginID, callerSessionID string, req RevealMediaRequest) error
+}
+
 // DesktopOps 抽象 v2 桌面快捷键、原生屏幕采集/贴图、剪贴板写入、受控目录导出与原生「另存为」导出能力。
 type DesktopOps interface {
 	RegisterShortcut(ctx context.Context, pluginID, id, accelerator string, instanceGen uint64) (ShortcutStatus, error)
@@ -158,7 +169,7 @@ func registerDesktopHandlers(r *capimpl.Router, deps Deps) {
 		return handleClipboardWrite(ctx, ops, req)
 	})
 	registerAudited(r, deps, pluginapi.CapFilesExport, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
-		return handleFilesExport(ctx, ops, req)
+		return handleFilesExport(ctx, r, ops, req)
 	})
 	registerAudited(r, deps, pluginapi.CapAlarmsManage, func(ctx context.Context, req capgate.Request) (json.RawMessage, error) {
 		return handleAlarmsManageAction(ctx, deps.AlarmOps, req)
@@ -382,7 +393,7 @@ func handleClipboardWrite(ctx context.Context, ops DesktopOps, req capgate.Reque
 	}
 }
 
-func handleFilesExport(ctx context.Context, ops DesktopOps, req capgate.Request) (json.RawMessage, error) {
+func handleFilesExport(ctx context.Context, r *capimpl.Router, ops DesktopOps, req capgate.Request) (json.RawMessage, error) {
 	if ops == nil {
 		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "files.export host service unavailable")
 	}
@@ -391,9 +402,44 @@ func handleFilesExport(ctx context.Context, ops DesktopOps, req capgate.Request)
 		return handleFilesExportSave(ctx, ops, req)
 	case "save_as":
 		return handleFilesExportSaveAs(ctx, ops, req)
+	case pluginapi.FilesExportActionReveal:
+		return handleFilesExportReveal(ctx, r, ops, req)
 	default:
 		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "unsupported files.export action")
 	}
+}
+
+func handleFilesExportReveal(ctx context.Context, r *capimpl.Router, ops DesktopOps, req capgate.Request) (json.RawMessage, error) {
+	revealOps, ok := ops.(MediaRevealOps)
+	if !ok {
+		return nil, pluginapi.NewError(pluginapi.CodeUnsupported, "files.export reveal host service unavailable")
+	}
+	var in RevealMediaRequest
+	if err := capimpl.DecodePayload(req.Payload, &in); err != nil {
+		return nil, err
+	}
+	gestureToken := strings.TrimSpace(in.GestureToken)
+	if gestureToken == "" {
+		return nil, pluginapi.NewError(pluginapi.CodePermissionDenied, "files.export reveal requires gestureToken")
+	}
+	mediaRef := strings.TrimSpace(in.MediaRef)
+	if !pluginapi.IsSafeMediaRef(mediaRef) {
+		return nil, pluginapi.NewError(pluginapi.CodeInvalidArgument, "files.export reveal requires safe media:// mediaRef")
+	}
+	callerSID := strings.TrimSpace(req.SessionID)
+	if r != nil {
+		if tc, found := r.LookupCall(req.CallID); found && tc != nil && strings.TrimSpace(tc.SessionID) != "" {
+			callerSID = strings.TrimSpace(tc.SessionID)
+		}
+	}
+	err := revealOps.RevealMediaFile(ctx, strings.TrimSpace(req.Caller.PluginID), callerSID, RevealMediaRequest{
+		MediaRef:     mediaRef,
+		GestureToken: gestureToken,
+	})
+	if err != nil {
+		return nil, capimpl.MapErr(ctx, err)
+	}
+	return json.RawMessage(`{"ok":true}`), nil
 }
 
 func handleFilesExportSave(ctx context.Context, ops DesktopOps, req capgate.Request) (json.RawMessage, error) {

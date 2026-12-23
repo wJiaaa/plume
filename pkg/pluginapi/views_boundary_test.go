@@ -27,13 +27,12 @@ func TestViewsDeviceSinglePluginContractFrozen(t *testing.T) {
 			deviceFiles = append(deviceFiles, f)
 		}
 	}
-	// 迁出 SSH 设备契约后，pkg/pluginapi 生产文件数收紧冻结至最多 17（只降不升）。
+	// 迁出 SSH 与画廊单插件视图契约后，pkg/pluginapi 生产文件数保持冻结至最多 17，单插件 views_device*.go 缩减至 2 个（只降不升）。
 	if len(prodFiles) > 17 {
 		t.Fatalf("pkg/pluginapi prod file count grew to %d (frozen <= 17): %v", len(prodFiles), prodFiles)
 	}
 
 	allowedDeviceFiles := []string{
-		"views_device.go",
 		"views_device_browser.go",
 		"views_device_web.go",
 	}

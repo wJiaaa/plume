@@ -6448,7 +6448,6 @@
   "imgGenMenuRevealExplorer": "在资源管理器中显示",
   "imgGenMenuRevealOther": "在文件管理器中显示",
   "imgGenMenuEdit": "基于此图继续编辑",
-  "imgGenMenuGallery": "在画廊中查看",
   "imgGenCopiedToast": "已复制图片到剪贴板",
   "imgGenSavedToast": "已保存图片：{name}",
   "@imgGenSavedToast": {
@@ -6460,78 +6459,7 @@
     }
   },
   "imgGenEditDraftSent": "已将改图草稿带入对话",
-  "galleryPageTitle": "画廊",
-  "galleryPageTooltip": "生图画廊",
-  "galleryEmptyTitle": "还没有生成过图片",
-  "galleryEmptyBody": "在任何对话里说一句「画一张……」，画出来的图都会收在这里。",
-  "gallerySearchPlaceholder": "搜索说过的话、提示词或对话",
-  "galleryCountLabel": "{count} 张图",
-  "@galleryCountLabel": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "12"
-      }
-    }
-  },
-  "galleryDetailTitle": "作品详情",
-  "galleryDetailPrompt": "提示词",
-  "galleryDetailModel": "模型",
-  "galleryDetailParams": "参数",
-  "galleryDetailLineage": "生成链路",
-  "galleryDetailParent": "基于来源图",
-  "galleryDetailChildren": "衍生作品",
-  "galleryEditPlaceholder": "想怎么改？回车发到这张图所在的对话",
-  "galleryEditSend": "发到对话",
-  "galleryStopTurn": "停止所属会话当前轮",
-  "galleryLocateChat": "在对话中查看",
-  "galleryCloseDetail": "返回画廊",
-  "galleryNoMatch": "没有找到相关的图片",
-  "galleryToday": "今天",
-  "galleryYesterday": "昨天",
-  "galleryChainTip": "这张图的生成链路共 {count} 步",
-  "@galleryChainTip": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "3"
-      }
-    }
-  },
-  "galleryStepsCount": "{count} 步",
-  "@galleryStepsCount": {
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "3"
-      }
-    }
-  },
-  "galleryMarkedStep": "在图上做了标注",
-  "galleryGivenStep": "你附上的图片",
-  "galleryStepEdited": "修改",
-  "galleryStepDrawn": "生成",
-  "galleryNoWords": "（没有文字说明）",
-  "galleryAnnotate": "在图上标注",
-  "galleryMarkedAlt": "标注过的图",
-  "galleryUnmark": "去掉标注",
-  "galleryEditMarkedPlaceholder": "照标注怎么改？回车发到对话里",
-  "galleryPrevious": "上一张",
-  "galleryNext": "下一张",
-  "galleryResizePanel": "调整信息栏宽度",
-  "galleryZoom": "放大查看",
-  "galleryUntitled": "未命名对话",
-  "gallerySaveAs": "另存为",
-  "galleryCopyPrompt": "复制提示词",
   "galleryCopied": "已复制",
-  "galleryRevisedPrefix": "服务商改写为：",
-  "galleryFactSize": "尺寸",
-  "galleryFactRatio": "比例",
-  "galleryFactQuality": "清晰度",
-  "galleryFactAuto": "自动",
-  "galleryFactDuration": "耗时",
-  "galleryUnreadable": "读不到这张图，可能已经被删掉了",
-  "galleryConversationGone": "没能打开这张图所在的对话",
   "shotActionDone": "完成",
   "shotActionCancel": "取消",
   "richUiPluginName": "原生界面块与下一步建议",

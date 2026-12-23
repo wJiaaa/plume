@@ -1,4 +1,4 @@
-// card_menu.go 提供对话流生图卡片与画廊缩略图的自研 overlay.Popover 右键菜单。
+// card_menu.go 提供对话流生图卡片的 overlay.Popover 五项右键菜单。
 package image
 
 import (
@@ -44,10 +44,10 @@ func (ctrl *cardController) buildCardContextMenu() {
 				ctrl.openShotInTab(p.idx, p.shot, p.tile.Bounds(), ctrl.r.Peek().RCard)
 			})
 			add("add-chat", lm.ImgGenMenuAddToChat(), func() {
-				ctrl.dispatchAction(p.shot, cardActionAttach, nil)
+				ctrl.attachShot(p.shot)
 			})
 			add("copy", lm.ImgGenMenuCopy(), func() {
-				ctrl.dispatchAction(p.shot, cardActionCopy, nil)
+				ctrl.copyShot(p.shot, nil)
 			})
 			overlay.MenuSeparator()
 			add("reveal", cardRevealMenuLabel(lm), func() {

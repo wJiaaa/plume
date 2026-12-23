@@ -1,8 +1,10 @@
 package shell
 
 import (
+	"context"
 	"fmt"
 	"image/png"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,8 +12,11 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/pluginapi"
+	"github.com/wJiaaa/plume/pkg/pluginsdk"
+	"github.com/wJiaaa/plume/pkg/uischema"
 
 	"plume/internal/infra/locales"
+	pluginruntime "plume/internal/plugin/runtime"
 )
 
 func hasShellStatusRole(tt *ui.Tester) bool {
@@ -45,14 +50,57 @@ func dumpRailSwitchShot(t *testing.T, h *harness, name string) {
 func TestRailPageSwitchBotsAndGalleryNoSkeletonFlicker(t *testing.T) {
 	t.Setenv(pluginapi.EnvPluginLocale, "zh-Hans")
 	h := newSplitE2EHarness(t)
-	_ = attachContractPluginsForCollabE2E(t, h)
+	pluginRT := attachContractPluginsForCollabE2E(t, h)
+	const testGalleryPluginID = "com.plumeai.test-gallery"
+	if err := pluginRT.RegisterBuiltinContractPlugin(pluginruntime.BuiltinContractSpec{
+		Manifest: pluginapi.Manifest{
+			ManifestVersion: pluginapi.ManifestVersion,
+			ID:              testGalleryPluginID,
+			Version:         "1.0.0",
+			DisplayName:     "画廊",
+			Description:     "切页零骨架回归测试用外置形态画廊独立页",
+			API:             pluginapi.V2_11Range,
+			Runtime:         pluginapi.RuntimeNativeBin,
+			Activation:      pluginapi.ActivationSpec{Mode: pluginapi.ActivationOnStartup},
+			Capabilities: []pluginapi.CapabilityGrant{
+				{Name: pluginapi.CapUIPublish},
+			},
+			UISlots: []pluginapi.UISlotDecl{{
+				Kind:         pluginapi.UISlotPage,
+				ID:           "gallery",
+				Title:        "画廊",
+				Icon:         "images",
+				Presentation: pluginapi.PresentationDeclarative,
+				Order:        20,
+			}},
+		},
+		RunStream: func(ctx context.Context, r io.Reader, w io.Writer) error {
+			srv := pluginsdk.New(pluginapi.Identity{ID: testGalleryPluginID, Version: "1.0.0", API: pluginapi.V2_11Range})
+			_ = srv.OnStarted(func(sCtx context.Context, host *pluginsdk.Host) {
+				_ = host.PublishDocument(sCtx, 1, uischema.Document{
+					SchemaVersion: uischema.SchemaVersion,
+					Slot:          uischema.SlotPage,
+					ID:            "gallery",
+					Title:         "画廊",
+					Nodes:         []uischema.Node{{Kind: uischema.NodeText, Text: "外置画廊测试页"}},
+				})
+			})
+			return srv.RunStream(ctx, r, w)
+		},
+	}); err != nil {
+		t.Fatalf("注册测试画廊独立页失败: %v", err)
+	}
+	if err := pluginRT.RefreshAndSync(context.Background()); err != nil {
+		t.Fatalf("刷新插件目录失败: %v", err)
+	}
+	h.app.extUI.InvalidateCatalogCache()
 	applyTestProvider(&h.app.App, &h.app.settings.providers, testProvider, "company/b")
 	h.app.SidebarOpen = true
 	h.app.Prefs.Theme = "dark"
 	h.app.Prefs.ReduceMotion = "off"
 
 	botsPageID := "ext:plume.bots:bots"
-	galleryPageID := "ext:plume.image:gallery"
+	galleryPageID := "ext:" + testGalleryPluginID + ":gallery"
 	h.app.Prefs.SetSidebarTopNav([]string{"home", botsPageID, galleryPageID})
 	h.notifyAll()
 	h.tester.SetDark(true)

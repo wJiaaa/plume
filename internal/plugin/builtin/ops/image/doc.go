@@ -1,5 +1,5 @@
-// Package image 提供 plume.image AI 生图与画廊纯契约插件实现：
-// 仅依赖 Go 1.22 标准库与 pkg/{pluginapi,pluginsdk,uischema}，零 internal 包与第三方依赖；
-// 包含纯标准库图片魔数与尺寸解析（含 WebP VP8/VP8L/VP8X）、插件 KV 画廊谱系存储、
-// 衍生家族图与排版算法、image_generate 工具及 media_gallery 原生视图 RPC 服务端（NewServer / ContractSpec）。
+// Package image 提供 plume.image AI 生图纯契约插件实现：
+// 仅依赖 Go 1.22 标准库与 pkg/{pluginapi,pluginsdk}，零 internal 包与第三方依赖；
+// 包含纯标准库图片魔数与尺寸解析（含 WebP VP8/VP8L/VP8X）、会话历史与工作区参考图解析及越界审批护栏、
+// image_generate 工具、media.rw/upsert_asset 通用媒体资产元数据落库及生图工具卡载荷（NewServer / ContractSpec）。
 package image

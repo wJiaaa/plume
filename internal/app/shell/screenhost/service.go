@@ -64,6 +64,10 @@ type Config struct {
 	SaveFileDialog func(mygo.SaveDialogOptions) (string, error)
 	// VerifyGesture 一次性核验并消费用户点击手势令牌；未注入或核验失败直接拒绝，绝不伪造放行。
 	VerifyGesture func(pluginID, gestureToken string) bool
+	// ResolveMediaPath 将已授权 media:// 引用解析为受管媒体库中的本地常规文件路径，供 files.export/reveal 使用。
+	ResolveMediaPath func(ctx context.Context, callerSessionID, mediaRef string) (string, error)
+	// ShowItemInFolder 在系统文件管理器中定位显示指定本地文件；未注入时默认走 mygo.Shell.ShowItemInFolder。
+	ShowItemInFolder func(absPath string)
 	// ResolvePluginOwnedRoots 返回插件合法自有目录列表（如 plugin-data 与插件临时区）；
 	// 未注入时默认仅允许 <DataDir>/plugin-data/<pluginID>。
 	ResolvePluginOwnedRoots func(pluginID string) []string

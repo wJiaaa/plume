@@ -3,10 +3,17 @@
 package pluginsdk
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"fmt"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
 )
+
+type viewValidatable interface {
+	Validate() error
+}
 
 // WebPreview 返回绑定到当前 Host 的交互网页预览能力客户端（web.preview）。
 func (h *Host) WebPreview() *WebPreviewClient { return &WebPreviewClient{host: h} }
@@ -362,16 +369,62 @@ func DispatchWebSurfaceRPC(
 ) (pluginapi.UIRPCResponse, bool, error) {
 	switch req.Method {
 	case pluginapi.WebSurfaceRPCState:
-		return dispatchTypedViewRPC(ctx, req, host, h.State, normalizeWebSurfaceState)
+		return dispatchWebSurfaceRPC(ctx, req, host, h.State, normalizeWebSurfaceState)
 	case pluginapi.WebSurfaceRPCAction:
-		return dispatchTypedViewRPC(ctx, req, host, h.Action, nil)
+		return dispatchWebSurfaceRPC(ctx, req, host, h.Action, nil)
 	case pluginapi.WebSurfaceRPCSyncMount:
-		return dispatchTypedViewRPC(ctx, req, host, h.SyncMount, nil)
+		return dispatchWebSurfaceRPC(ctx, req, host, h.SyncMount, nil)
 	case pluginapi.WebSurfaceRPCTweaks:
-		return dispatchTypedViewRPC(ctx, req, host, h.Tweaks, nil)
+		return dispatchWebSurfaceRPC(ctx, req, host, h.Tweaks, nil)
 	case pluginapi.WebSurfaceRPCNavigate:
-		return dispatchTypedViewRPC(ctx, req, host, h.Navigate, nil)
+		return dispatchWebSurfaceRPC(ctx, req, host, h.Navigate, nil)
 	default:
 		return pluginapi.UIRPCResponse{}, false, nil
 	}
+}
+
+func dispatchWebSurfaceRPC[Req viewValidatable, Resp viewValidatable](
+	ctx context.Context,
+	req pluginapi.UIRPCRequest,
+	host *Host,
+	fn func(context.Context, Req, *Host) (Resp, error),
+	normalize func(*Resp),
+) (pluginapi.UIRPCResponse, bool, error) {
+	if fn == nil {
+		return pluginapi.UIRPCResponse{}, true, pluginapi.NewError(
+			pluginapi.CodeUnsupported,
+			fmt.Sprintf("ui.rpc method %q handler is not registered", req.Method),
+		)
+	}
+	var in Req
+	trimmed := bytes.TrimSpace(req.Args)
+	if len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) {
+		if err := decodeStrictStruct(trimmed, &in); err != nil {
+			return pluginapi.UIRPCResponse{}, true, pluginapi.NewError(
+				pluginapi.CodeInvalidArgument,
+				fmt.Sprintf("invalid %s args: %s", req.Method, err.Error()),
+			)
+		}
+	}
+	if err := in.Validate(); err != nil {
+		return pluginapi.UIRPCResponse{}, true, err
+	}
+	out, err := fn(ctx, in, host)
+	if err != nil {
+		return pluginapi.UIRPCResponse{}, true, err
+	}
+	if normalize != nil {
+		normalize(&out)
+	}
+	if err := out.Validate(); err != nil {
+		return pluginapi.UIRPCResponse{}, true, pluginapi.NewError(pluginapi.CodeInvalidResult, err.Error())
+	}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return pluginapi.UIRPCResponse{}, true, pluginapi.NewError(pluginapi.CodeInvalidResult, "failed to encode ui.rpc response")
+	}
+	if len(raw) > pluginapi.MaxPayloadBytes {
+		return pluginapi.UIRPCResponse{}, true, pluginapi.NewError(pluginapi.CodeInvalidResult, "ui.rpc response exceeds 256 KiB payload limit")
+	}
+	return pluginapi.UIRPCResponse{Result: raw}, true, nil
 }

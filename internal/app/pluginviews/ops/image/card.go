@@ -25,7 +25,7 @@ import (
 
 // BuildCard 渲染 plume.image 的 image_generate 原生工具调用卡片（V18）。
 // 从 v.InitialContext 与 v.Subscribe 解析实时进度、重试、完成图集与错误/失效状态，
-// 通过 deps.Bitmap、deps.Annotate、deps.ApplyResult、deps.Flight、deps.SaveMedia、deps.RevealMedia 与 media_gallery.action 完成全部交互。
+// 全部交互经窄回调 deps（Bitmap/CopyMedia/AttachMedia/SaveMedia/RevealMedia/OpenInTab/Annotate/Flight）直接完成。
 func BuildCard(v pluginsurface.View, deps Deps) {
 	c := ui.Current()
 	r := theme.Reader()
@@ -42,30 +42,17 @@ func BuildCard(v pluginsurface.View, deps Deps) {
 				return
 			}
 			cur := *ctrl.stateSig.Peek()
-			next, changed, flash := cardApplySubscribeEvent(cur, v.SurfaceID, topic, payload, c.Now())
+			next, changed := cardApplySubscribeEvent(cur, v.SurfaceID, topic, payload, c.Now())
 			if changed {
 				ctrl.stateSig.Set(&next)
 				if next.sessionDeleted && ctrl.lbOpenSig.Peek() {
 					ctrl.closeLightbox()
 				}
-				if !flash && next.phase() == cardPhaseCompleted && consumePendingCardLocate(next, c.Now()) {
-					flash = true
-				}
-			}
-			if flash {
-				ctrl.triggerFlash(c.Now())
 			}
 		})
 		if unsub != nil {
 			ui.OnCleanup(unsub)
 		}
-	}
-	if c != nil && initState.phase() == cardPhaseCompleted {
-		c.Post(func() {
-			if !ctrl.disposed && consumePendingCardLocate(*ctrl.stateSig.Peek(), c.Now()) {
-				ctrl.triggerFlash(c.Now())
-			}
-		})
 	}
 
 	ui.Column().Key(ctrl.cardKey).Style(
@@ -118,25 +105,6 @@ func cardRevealMenuLabel(m locales.Messages) string {
 	default:
 		return m.ImgGenMenuRevealOther()
 	}
-}
-
-func (ctrl *cardController) triggerFlash(now time.Time) {
-	if ctrl.disposed {
-		return
-	}
-	ctrl.flashActive = true
-	ctrl.flashStartAt = now
-	ctrl.flashUntil = now.Add(2200 * time.Millisecond)
-	ctrl.needScroll = true
-	ctrl.flashRevSig.Set(ctrl.flashRevSig.Peek() + 1)
-}
-
-func (ctrl *cardController) isFlashing(now time.Time) bool {
-	if !ctrl.flashActive || ctrl.flashUntil.IsZero() || now.After(ctrl.flashUntil) {
-		ctrl.flashActive = false
-		return false
-	}
-	return true
 }
 
 func (ctrl *cardController) setActionError(msg string) {
@@ -300,31 +268,11 @@ func (ctrl *cardController) buildCompletedCard() {
 		fallbackRatio := cardParseRunningProgress(st).Ratio
 		ctrl.tileEls = make(map[int]ui.Element, len(st.shots))
 
-		var row ui.Element
-		row = ui.Row().Key(ctrl.cardKey+"-row").Ref(&row).Style(
+		ui.Row().Key(ctrl.cardKey+"-row").Style(
 			s.Width(s.Fill), s.Wrap(true), s.Gap(8), s.Align(s.Start),
-		)
-		tiles := make([]ui.Element, 0, len(st.shots))
-		row.Children(func() {
+		).Children(func() {
 			for i, sh := range st.shots {
-				tEl := ctrl.buildCompletedShot(i, sh, fallbackRatio, maxW)
-				ctrl.tileEls[i] = tEl
-				tiles = append(tiles, tEl)
-			}
-		})
-
-		ui.Watch(ctrl.flashRevSig.Get, func(rev, prev uint64) {
-			if rev == prev || rev == 0 {
-				return
-			}
-			if ctrl.needScroll && row.Valid() {
-				ctrl.needScroll = false
-				row.ScrollIntoView(ui.ScrollIntoViewOptions{})
-			}
-			for _, tEl := range tiles {
-				if tEl.Valid() {
-					tEl.Repaint()
-				}
+				ctrl.tileEls[i] = ctrl.buildCompletedShot(i, sh, fallbackRatio, maxW)
 			}
 		})
 	})
@@ -416,14 +364,6 @@ func (ctrl *cardController) buildCompletedShot(idx int, shot cardShot, fallbackR
 			return
 		}
 		painter.Fill(rect, cur.Ink.Alpha(0.05), cur.RCard)
-	})
-	tile.DrawOver(func(painter *ui.Painter, rect ui.Rect) {
-		if !ctrl.isFlashing(painter.Now()) {
-			return
-		}
-		cur := r.Peek()
-		elapsed := float64(painter.Now().Sub(ctrl.flashStartAt).Milliseconds())
-		drawCardFlashOutline(painter, rect, cur.RCard, cur, elapsed, curReduced)
 	})
 
 	ctrl.bindShotContextMenu(tile, idx, shot)

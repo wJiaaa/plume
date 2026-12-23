@@ -1,6 +1,7 @@
 //go:build !mygo_noinspector
 
-// typedefs.go 在开发/测试构建中基于宿主真实绑定生成外部 TSX 插件消费的 TypeScript 声明文件（.d.ts）。
+// typedefs.go 在开发/测试构建中基于宿主真实绑定生成外部 TSX 插件消费的 TypeScript 声明文件（.d.ts），
+// 覆盖 PlumeHost（含 annotateMedia 等受控桥接）、共享信号及 PlumeImageRef（media:// / maxSide / fallback*）等组件。
 package tsxhost
 
 import (

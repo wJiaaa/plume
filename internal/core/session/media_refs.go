@@ -182,6 +182,11 @@ func (s *Store) ListMediaRefs(ctx context.Context, scope string) ([]MediaRefEntr
 
 // ReferencedMediaPaths 经无锁只读 WAL 句柄返回当前仍被任意作用域（media_refs 与 queue）引用的托管对象 ID 集合。
 func (s *Store) ReferencedMediaPaths(ctx context.Context) (map[string]bool, error) {
+	refs, _, err := s.referencedMediaSets(ctx)
+	return refs, err
+}
+
+func (s *Store) referencedMediaSets(ctx context.Context) (map[string]bool, map[string]bool, error) {
 	var (
 		mediaRows sqlitedb.Rows
 		queueRows sqlitedb.Rows
@@ -197,10 +202,11 @@ func (s *Store) ReferencedMediaPaths(ctx context.Context) (map[string]bool, erro
 		return nil
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	refs := map[string]bool{}
+	queued := map[string]bool{}
 	for _, r := range mediaRows.Values {
 		if id, ok := llm.ExtractManagedMediaObjectID("", sqlitedb.RowOf(r).String(0)); ok {
 			refs[id] = true
@@ -216,16 +222,18 @@ func (s *Store) ReferencedMediaPaths(ctx context.Context) (map[string]bool, erro
 			if att.Type == "image" {
 				if id, ok := llm.ExtractManagedMediaObjectID("", att.Path); ok {
 					refs[id] = true
+					queued[id] = true
 				}
 			}
 		}
 		for _, ref := range item.FileRefs {
 			if id, ok := llm.ExtractManagedMediaObjectID("", ref.Path); ok {
 				refs[id] = true
+				queued[id] = true
 			}
 		}
 	}
-	return refs, nil
+	return refs, queued, nil
 }
 
 // thumbOwnerStem 从缩略图文件名 "<stem>.800.jpg" / "<stem>.256.jpg" / "<stem>.128.jpg" 还原对应的原图 stem。
@@ -244,18 +252,20 @@ func (s *Store) GarbageCollectMedia(ctx context.Context, mediaRoot string, keepS
 	return s.GarbageCollectMediaWithGrace(ctx, mediaRoot, keepSet, defaultMediaGCGrace)
 }
 
-// GarbageCollectMediaWithGrace 按指定宽限期 minAge 清理 <mediaRoot>/{blobs,thumbs,wire} 中的孤儿媒体（minAge<=0 时不按修改时间豁免）。
+// GarbageCollectMediaWithGrace 按指定宽限期 minAge 清理 <mediaRoot>/{blobs,thumbs,wire} 中的孤儿媒体（minAge<=0 时不按修改时间豁免），
+// 并同步清理无任何 media_refs（及待发队列/keepSet）引用的孤儿 media_assets 与 media_lineage 死元数据。
 func (s *Store) GarbageCollectMediaWithGrace(ctx context.Context, mediaRoot string, keepSet map[string]bool, minAge time.Duration) (int, error) {
 	if strings.TrimSpace(mediaRoot) == "" {
 		return 0, nil
 	}
-	refs, err := s.ReferencedMediaPaths(ctx)
+	refs, protected, err := s.referencedMediaSets(ctx)
 	if err != nil {
 		return 0, err
 	}
 	for p := range keepSet {
 		if id, ok := llm.ExtractManagedMediaObjectID(mediaRoot, p); ok {
 			refs[id] = true
+			protected[id] = true
 		}
 	}
 	liveStems := map[string]bool{}
@@ -322,6 +332,9 @@ func (s *Store) GarbageCollectMediaWithGrace(ctx context.Context, mediaRoot stri
 		stem, _, _ := strings.Cut(name, "-")
 		return stem != "" && liveStems[stem]
 	})
+	if err := s.pruneOrphanMediaMetadata(ctx, protected); err != nil {
+		return removed, err
+	}
 	return removed, nil
 }
 

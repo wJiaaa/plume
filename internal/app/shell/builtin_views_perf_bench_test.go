@@ -43,6 +43,7 @@ import (
 	"plume/internal/core/llm"
 	"plume/internal/core/session"
 	"plume/internal/infra/locales"
+	collabbots "plume/internal/plugin/builtin/collab/bots"
 	opsimage "plume/internal/plugin/builtin/ops/image"
 	vcsworktree "plume/internal/plugin/builtin/vcs/worktree"
 	webbrowser "plume/internal/plugin/builtin/web/browser"
@@ -758,7 +759,7 @@ func (p *perfPTYConn) Close() error {
 	return nil
 }
 
-// perfFullShellEnv 装配完整 15 个内置契约插件与 29 个原生视图的真实测试壳环境。
+// setupPerfFullShellEnv 装配完整 11 个内置契约插件与 21 个原生视图的真实测试壳环境。
 func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	t.Helper()
 	h := newHarness(t)
@@ -788,7 +789,7 @@ func setupPerfFullShellEnv(t *testing.T) (*harness, *pluginruntime.Runtime) {
 	h.tester.SetLocale("zh-Hans")
 	h.tester.Resize(1440, 900)
 	h.applyUntil("内置契约插件目录初始化就绪", func() bool {
-		return len(pluginRT.CatalogSnapshot()) >= 13
+		return len(pluginRT.CatalogSnapshot()) >= 11
 	})
 	h.settle()
 	return h, pluginRT
@@ -838,7 +839,7 @@ func TestBuiltinViewsPerfT10(t *testing.T) {
 	}{
 		{"scroll_1000_items", benchScroll1000Items},
 		{"terminal_high_freq_resize", benchTerminalHighFreqResize},
-		{"gallery_1000_thumbs_zoom", benchGallery1000ThumbsZoom},
+		{"image_card_multi_lightbox_zoom", benchImageCardMultiLightboxZoom},
 		{"toolcards_1000_single_update", benchToolcards1000SingleUpdate},
 		{"subsession_streaming_update", benchSubsessionStreamingUpdate},
 		{"browser_url_edit_bg_nav", benchBrowserURLEditBgNav},
@@ -1058,84 +1059,78 @@ func benchTerminalHighFreqResize(t *testing.T, cfg perfBenchConfig) perfScenario
 	})
 }
 
-// 场景 3：1,000 张缩略图含真实解码 + 画廊缩放与飞行动画（高负载 30s×3 轮）。
-func benchGallery1000ThumbsZoom(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
-	// 生成 16 组差异化真实 PNG 源图文件并映射到 1,000 张画廊记录，模拟 1,000 缩略图真实解码与有界 LRU 缓存命中。
-	rawPNGs := make([][]byte, 16)
+// 场景 3：V18 多图生图卡片真实解码 + 灯箱缩放与飞行动画（高负载 30s×3 轮）。
+func benchImageCardMultiLightboxZoom(t *testing.T, cfg perfBenchConfig) perfScenarioReport {
+	rawPNGs := make([][]byte, 4)
 	for i := range rawPNGs {
-		rawPNGs[i] = makePerfSolidPNGBytes(64, 48, color.RGBA{
-			R: uint8(30 + i*13),
-			G: uint8(70 + i*9),
-			B: uint8(190 - i*7),
+		rawPNGs[i] = makePerfSolidPNGBytes(96, 72, color.RGBA{
+			R: uint8(40 + i*45),
+			G: uint8(90 + i*30),
+			B: uint8(210 - i*35),
 			A: 255,
 		})
 	}
-	thumbCache := make(map[string]*ui.Bitmap, 128)
-	var cacheOrder []string
+	thumbCache := make(map[string]*ui.Bitmap, 16)
 	var decodeCount int64
 	var flightCount int64
 
-	now := time.Now()
-	items := make([]pluginapi.MediaGalleryItem, 1000)
-	for i := range items {
-		items[i] = pluginapi.MediaGalleryItem{
-			ID:            fmt.Sprintf("img-%04d", i),
-			Kind:          "drawn",
-			SessionID:     fmt.Sprintf("s-%02d", i%10),
-			SessionTitle:  fmt.Sprintf("视觉设计会话 %02d", i%10),
-			Title:         fmt.Sprintf("画廊样图 #%04d", i),
-			Prompt:        fmt.Sprintf("synthetic gallery thumb prompt %04d", i),
-			Model:         "seedream-4",
+	now := time.Now().Unix()
+	shots := make([]opsimage.CardShot, 4)
+	refs := make([]string, 4)
+	for i := range shots {
+		ref := fmt.Sprintf("media://_imagegen/card-%02d.png", i)
+		refs[i] = ref
+		shots[i] = opsimage.CardShot{
+			ID:            fmt.Sprintf("shot-%02d", i),
+			MediaRef:      ref,
+			MIME:          "image/png",
 			Width:         1024,
 			Height:        768,
-			MediaRef:      fmt.Sprintf("media://s-%02d/img-%04d.png", i%10, i),
-			CreatedAtUnix: now.Add(-time.Duration(i) * time.Hour).Unix(),
+			Title:         fmt.Sprintf("生图卡片样图 #%02d", i),
+			Prompt:        fmt.Sprintf("synthetic card prompt %02d", i),
+			Model:         "seedream-4",
+			ModelName:     "Seedream 4",
+			AspectRatio:   "4:3",
+			SessionID:     "s-perf",
+			ToolCallID:    "call-perf-img",
+			BatchIndex:    i,
+			CreatedAtUnix: now,
 		}
 	}
-	listResp, _ := json.Marshal(pluginapi.MediaGalleryListResponse{
-		Items: items,
-		Total: len(items),
+	detailsRaw, _ := json.Marshal(opsimage.ToolOutputDetails{
+		Prompt:         "synthetic multi image card",
+		Model:          "seedream-4",
+		ModelName:      "Seedream 4",
+		Count:          len(shots),
+		RequestedCount: len(shots),
+		MediaRefs:      refs,
+		Items:          shots,
 	})
-	detailResp, _ := json.Marshal(pluginapi.MediaGalleryDetailResponse{
-		Item:   items[0],
-		Family: []pluginapi.MediaGalleryItem{items[0]},
+	initCtx, _ := json.Marshal(map[string]any{
+		"sessionId": "s-perf",
+		"callId":    "call-perf-img",
+		"done":      true,
+		"details":   json.RawMessage(detailsRaw),
 	})
-	detailMetaResp := json.RawMessage(`{"projectName":"Plume","quality":"high","durationMs":1200}`)
-	panelWidthResp := json.RawMessage(`{"width":320}`)
-	okResp := json.RawMessage(`{"ok":true}`)
 
 	rpc := &perfRPCCounter{}
-	var detailRPCs atomic.Int64
 	var unexpectedRPCs atomic.Int64
 	pal := theme.Compute(false, theme.AccentBlue, 0.5)
 	pal.Reduced = false
 	palSig := ui.NewSignal(pal)
 
 	v := pluginsurface.View{
-		PluginID:  opsimage.PluginID,
-		SlotID:    "gallery",
-		SurfaceID: "ext:plume.image:gallery",
-		WindowID:  "main",
+		PluginID:       opsimage.PluginID,
+		SlotID:         "image-card",
+		SurfaceID:      "ext:plume.image:image-card:call-perf-img",
+		SessionID:      "s-perf",
+		WindowID:       "main",
+		InitialContext: initCtx,
 		Call: func(method string, args json.RawMessage, done func(json.RawMessage, error)) {
-			var resp json.RawMessage
-			switch method {
-			case pluginapi.MediaGalleryRPCList:
-				resp = listResp
-			case pluginapi.MediaGalleryRPCDetail:
-				detailRPCs.Add(1)
-				resp = detailResp
-			case "image.detail_meta":
-				detailRPCs.Add(1)
-				resp = detailMetaResp
-			case "image.get_panel_width":
-				resp = panelWidthResp
-			default:
-				unexpectedRPCs.Add(1)
-				resp = okResp
-			}
-			rpc.recordCall(len(args), len(resp), true)
+			unexpectedRPCs.Add(1)
+			rpc.recordCall(len(args), 2, true)
 			if done != nil {
-				done(resp, nil)
+				done(json.RawMessage(`{}`), nil)
 			}
 		},
 		Subscribe: func(func(string, json.RawMessage)) func() { return func() {} },
@@ -1147,22 +1142,17 @@ func benchGallery1000ThumbsZoom(t *testing.T, cfg perfBenchConfig) perfScenarioR
 			}
 			idx := 0
 			for _, ch := range mediaRef {
-				idx = (idx*31 + int(ch)) & 15
+				idx = (idx*31 + int(ch)) & 3
 			}
 			bmp, err := decodePerfPNGToBitmap(rawPNGs[idx])
 			if err != nil {
 				return nil, false
 			}
 			decodeCount++
-			if len(cacheOrder) >= 128 {
-				evict := cacheOrder[0]
-				cacheOrder = cacheOrder[1:]
-				delete(thumbCache, evict)
-			}
 			thumbCache[mediaRef] = bmp
-			cacheOrder = append(cacheOrder, mediaRef)
 			return bmp, false
 		},
+		OpenInTab: func(string) bool { return false },
 		Flight: func(_, _ string, _, _ ui.Rect, _ bool) {
 			flightCount++
 		},
@@ -1171,8 +1161,10 @@ func benchGallery1000ThumbsZoom(t *testing.T, cfg perfBenchConfig) perfScenarioR
 	tt := ui.NewTester(func() {
 		layout.BindWindowScrollClaim(ui.Current())
 		theme.Bind(palSig)
-		viewsimage.BuildGallery(v, deps)
-	}, 1280, 820)
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(12)).Children(func() {
+			viewsimage.BuildCard(v, deps)
+		})
+	}, 960, 640)
 	t.Cleanup(func() {
 		assertTesterDiagnosticsClean(t, tt)
 		tt.Close()
@@ -1182,9 +1174,7 @@ func benchGallery1000ThumbsZoom(t *testing.T, cfg perfBenchConfig) perfScenarioR
 	tt.Frame()
 
 	m := locales.In("zh-Hans")
-	scrollPt := ui.Point{X: 640, Y: 420}
 	var (
-		detailOpens   int
 		lightboxOpens int
 		zoomOps       int
 		clickMisses   int
@@ -1196,16 +1186,14 @@ func benchGallery1000ThumbsZoom(t *testing.T, cfg perfBenchConfig) perfScenarioR
 			firstMissErr = fmt.Sprintf("%s: %v", step, err)
 		}
 	}
-	// 单周期 76 帧严格单帧步进：前 10 帧向下滚动触发缩略图解码 -> 后 10 帧上滚回顶确保 items[0] 必在视口 ->
-	// 点击打开详情并走完 300ms 飞入动画 -> 点击放大进入灯箱并缩放 3 次 -> Esc 关闭灯箱与详情走完回飞动画。
-	const galleryCycleLen = 76
-	rep := runPerfScenario(t, cfg, perfScenarioSpec{
-		name:            "gallery_1000_thumbs_zoom",
+	const cardCycleLen = 40
+	return runPerfScenario(t, cfg, perfScenarioSpec{
+		name:            "image_card_multi_lightbox_zoom",
 		category:        "heavy_30s",
 		heavy:           true,
-		sanityMinFrames: galleryCycleLen,
-		cycleLen:        galleryCycleLen,
-		baselineNote:    "V17 画廊 1,000 张缩略图真实 PNG 解码、对称滚动、详情覆盖层、灯箱缩放与完整 300ms 飞行动画",
+		sanityMinFrames: cardCycleLen,
+		cycleLen:        cardCycleLen,
+		baselineNote:    "V18 多图生图工具卡真实 PNG 解码、多图灯箱展开/缩放与完整共享元素飞行动画（零 UI RPC）",
 		rpc:             rpc,
 		frameCount:      func() int { return tt.Stats().Frames },
 		warmup: func(n int) {
@@ -1218,37 +1206,19 @@ func benchGallery1000ThumbsZoom(t *testing.T, cfg perfBenchConfig) perfScenarioR
 		},
 		stepFrame: func(frameIdx int) (string, bool, bool) {
 			rpc.setLocalPhase(true)
-			slot := frameIdx % galleryCycleLen
-			switch {
-			case slot < 10:
-				tt.Wheel(scrollPt, 0, 96, true, 0)
-				return "gallery_scroll_decode_down", true, true
-			case slot < 20:
-				// 回程负值略大于去程，确保滚回顶部 Y=0 使首图始终命中点击。
-				tt.Wheel(scrollPt, 0, -128, true, 0)
-				return "gallery_scroll_decode_up", true, true
-			case slot == 20:
-				// 点击缩略图打开详情会显式触发 media_gallery.detail 与 image.detail_meta 业务 RPC；
-				// Click 内部已推进单次 Frame()，不再追加额外 Frame()。
-				rpc.setLocalPhase(false)
-				if err := tt.Click(items[0].Title); err != nil {
-					recordMiss("open_detail", err)
-					tt.Frame()
-				} else {
-					detailOpens++
-				}
-				return "gallery_open_detail", false, true
-			case slot == 41:
-				if err := tt.Click(m.GalleryZoom()); err != nil {
+			slot := frameIdx % cardCycleLen
+			switch slot {
+			case 0:
+				if err := tt.Click(m.ImgGenMenuView()); err != nil {
 					recordMiss("open_lightbox", err)
 					tt.Frame()
 				} else {
 					lightboxOpens++
 				}
-				return "gallery_open_lightbox_flight", true, true
-			case slot == 43 || slot == 45 || slot == 47:
+				return "image_card_open_lightbox", true, true
+			case 18, 20, 22:
 				var clickErr error
-				if slot == 47 {
+				if slot == 22 {
 					clickErr = tt.Click(m.LightboxZoomFitLabel())
 				} else {
 					clickErr = tt.Click(m.LightboxZoomInLabel())
@@ -1259,45 +1229,39 @@ func benchGallery1000ThumbsZoom(t *testing.T, cfg perfBenchConfig) perfScenarioR
 				} else {
 					zoomOps++
 				}
-				return "gallery_lightbox_zoom", true, true
-			case slot == 49:
+				return "image_card_lightbox_zoom", true, true
+			case 24:
 				tt.Key(0, ui.KeyEscape)
-				return "gallery_close_lightbox", true, true
-			case slot == 55:
-				tt.Key(0, ui.KeyEscape)
-				return "gallery_close_detail", true, true
+				return "image_card_close_lightbox", true, true
 			default:
 				tt.Frame()
-				return "gallery_flight_motion", true, false
+				return "image_card_flight_motion", true, false
 			}
 		},
 		verifyWork: func() map[string]any {
 			return map[string]any{
-				"total_thumbs":    len(items),
+				"shot_count":      len(shots),
 				"real_decodes":    decodeCount,
-				"detail_opens":    detailOpens,
 				"lightbox_opens":  lightboxOpens,
 				"flight_events":   flightCount,
 				"zoom_actions":    zoomOps,
 				"click_misses":    clickMisses,
-				"detail_rpcs":     detailRPCs.Load(),
 				"unexpected_rpcs": unexpectedRPCs.Load(),
 			}
 		},
 		assertEffectiveW: func(t *testing.T) {
 			if unexpected := unexpectedRPCs.Load(); unexpected != 0 {
-				t.Errorf("gallery_1000_thumbs_zoom 检测到意外 RPC 调用 (%d 次)", unexpected)
+				t.Errorf("image_card_multi_lightbox_zoom 检测到意外 RPC 调用 (%d 次)", unexpected)
 			}
 			if clickMisses != 0 {
-				t.Errorf("gallery_1000_thumbs_zoom 存在未命中点击 (%d 次，首错=%s)", clickMisses, firstMissErr)
+				t.Errorf("image_card_multi_lightbox_zoom 存在未命中点击 (%d 次，首错=%s)", clickMisses, firstMissErr)
 			}
-			if decodeCount <= 0 || detailOpens <= 0 || lightboxOpens <= 0 || zoomOps <= 0 || flightCount <= 0 {
-				t.Errorf("gallery_1000_thumbs_zoom 实效负载不足：decodes=%d detailOpens=%d lightboxOpens=%d zoomOps=%d flights=%d",
-					decodeCount, detailOpens, lightboxOpens, zoomOps, flightCount)
+			if decodeCount <= 0 || lightboxOpens <= 0 || zoomOps <= 0 || flightCount <= 0 {
+				t.Errorf("image_card_multi_lightbox_zoom 实效负载不足：decodes=%d lightboxOpens=%d zoomOps=%d flights=%d",
+					decodeCount, lightboxOpens, zoomOps, flightCount)
 			}
 		},
 	})
-	return rep
 }
 
 // 场景 4：1,000 张工具卡中单卡变更（常规 5–10s ≥ 600 帧 × 3 轮）。
@@ -2246,8 +2210,6 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 					return
 				}
 				switch method {
-				case pluginapi.MediaGalleryRPCList:
-					done(json.RawMessage(`{"items":[],"total":0}`), nil)
 				case "scheduled.list":
 					done(json.RawMessage(`{"tasks":[]}`), nil)
 				default:
@@ -2291,7 +2253,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 				}
 				ui.Column().Key(fmt.Sprintf("t11-stage-%d", r)).Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 					viewworktree.BuildChip(makeTrackedView(vcsworktree.PluginID, vcsworktree.ComposerChipSlotID, fmt.Sprintf("t11-wt-%d", r), r), viewworktree.Deps{})
-					viewsimage.BuildGallery(makeTrackedView(opsimage.PluginID, "gallery", fmt.Sprintf("t11-img-%d", r), r), viewsimage.Deps{})
+					viewsimage.BuildCard(makeTrackedView(opsimage.PluginID, "image-card", fmt.Sprintf("t11-img-%d", r), r), viewsimage.Deps{})
 					viewspreview.BuildPanel(makeTrackedView(webpreview.PluginID, webpreview.PanelSlotID, fmt.Sprintf("t11-pv-%d", r), r), viewspreview.Deps{
 						BuildViewport:    func(string) {},
 						WebViewAvailable: func() bool { return true },
@@ -2372,8 +2334,8 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		mgr := h.app.pluginUIMgr
 		surfID := fmt.Sprintf("t11-native-surf-%d", round)
 		seq, ok := mgr.EnsureNativeViewMounted(pluginui.NativeViewContext{
-			PluginID:   opsimage.PluginID,
-			SlotID:     "gallery",
+			PluginID:   collabbots.PluginID,
+			SlotID:     collabbots.RailPageID,
 			SurfaceID:  surfID,
 			Slot:       pluginapi.UISlotPage,
 			SessionID:  sess.ID,
@@ -2390,7 +2352,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 		mountWaitCtx, mountWaitCancel := context.WithTimeout(context.Background(), 3*time.Second)
 		mountErrCh := make(chan error, 1)
 		go func(ctx context.Context, m *pluginui.Manager, id string) {
-			_, _, err := m.WaitSurfaceMounted(ctx, opsimage.PluginID, id)
+			_, _, err := m.WaitSurfaceMounted(ctx, collabbots.PluginID, id)
 			mountErrCh <- err
 		}(mountWaitCtx, mgr, surfID)
 		mountTick := time.NewTicker(2 * time.Millisecond)
@@ -2417,15 +2379,15 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 			t.Fatalf("round %d WaitSurfaceMounted(%s) 失败: %v", round, surfID, mountErr)
 		}
 
-		instGen := pluginRT.InstanceGen(opsimage.PluginID)
+		instGen := pluginRT.InstanceGen(collabbots.PluginID)
 		if instGen == 0 {
-			t.Fatalf("round %d 插件 %s 挂载后实例代际仍为 0", round, opsimage.PluginID)
+			t.Fatalf("round %d 插件 %s 挂载后实例代际仍为 0", round, collabbots.PluginID)
 		}
 		revokedFlag := &atomic.Bool{}
-		if !pluginRT.RegisterInstanceCleanup(opsimage.PluginID, instGen, fmt.Sprintf("t11-lease-%d", round), func() {
+		if !pluginRT.RegisterInstanceCleanup(collabbots.PluginID, instGen, fmt.Sprintf("t11-lease-%d", round), func() {
 			revokedFlag.Store(true)
 		}) {
-			t.Fatalf("round %d RegisterInstanceCleanup(%s, gen=%d) 失败", round, opsimage.PluginID, instGen)
+			t.Fatalf("round %d RegisterInstanceCleanup(%s, gen=%d) 失败", round, collabbots.PluginID, instGen)
 		}
 		registeredLeaseDone = append(registeredLeaseDone, revokedFlag)
 		leasesRegistered++
@@ -2487,7 +2449,7 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 			t.Fatalf("round %d UnmountNativeView(%s, seq=%d) 返回 false", round, surfID, seq)
 		}
 		// 校验已卸载原生表面绝不再接收宿主事件投递。
-		if mgr.DispatchHostNativeViewEvent(surfID, "gallery", "t11.post_unmount_probe", json.RawMessage(`{}`)) {
+		if mgr.DispatchHostNativeViewEvent(surfID, collabbots.RailPageID, "t11.post_unmount_probe", json.RawMessage(`{}`)) {
 			staleEventAccepts++
 		}
 		mgr.ReleaseTerminalRelay("com.plumeai.bench-pty", connID)
@@ -2504,13 +2466,13 @@ func TestBuiltinViewsMemoryAndResourceReclaim(t *testing.T) {
 
 		// 3. 插件热停用与重新启用（严禁忽略 error；停用必须自动撤销真实 Runtime 实例租约）。
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		if err := pluginRT.SetPluginEnabled(ctx, opsimage.PluginID, false); err != nil {
+		if err := pluginRT.SetPluginEnabled(ctx, collabbots.PluginID, false); err != nil {
 			cancel()
-			t.Fatalf("round %d SetPluginEnabled(%s, false) 失败: %v", round, opsimage.PluginID, err)
+			t.Fatalf("round %d SetPluginEnabled(%s, false) 失败: %v", round, collabbots.PluginID, err)
 		}
-		if err := pluginRT.SetPluginEnabled(ctx, opsimage.PluginID, true); err != nil {
+		if err := pluginRT.SetPluginEnabled(ctx, collabbots.PluginID, true); err != nil {
 			cancel()
-			t.Fatalf("round %d SetPluginEnabled(%s, true) 失败: %v", round, opsimage.PluginID, err)
+			t.Fatalf("round %d SetPluginEnabled(%s, true) 失败: %v", round, collabbots.PluginID, err)
 		}
 		cancel()
 		drainHarnessUpdates(h)

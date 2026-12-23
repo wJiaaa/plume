@@ -336,30 +336,3 @@ func (b *fakeBackend) handleModel(ctx context.Context, req pluginapi.CapabilityR
 		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeUnsupported, "unsupported model capability")
 	}
 }
-
-func (b *fakeBackend) handleMedia(req pluginapi.CapabilityRequest) (pluginapi.CapabilityResult, error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if req.Action == "save" {
-		var in pluginsdk.MediaSaveRequest
-		if err := json.Unmarshal(req.Payload, &in); err != nil {
-			return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "invalid media.save payload")
-		}
-		b.mediaSeq++
-		uri := fmt.Sprintf("media://m%d", b.mediaSeq)
-		obj := pluginsdk.MediaObject{URI: uri, MimeType: in.MimeType, DataBase64: in.DataBase64, Size: int64(len(in.DataBase64))}
-		b.media[uri] = obj
-		return marshalCapData(obj)
-	}
-	var in struct {
-		URI string `json:"uri"`
-	}
-	if err := json.Unmarshal(req.Payload, &in); err != nil || in.URI == "" {
-		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeInvalidArgument, "media.read requires uri")
-	}
-	obj, ok := b.media[in.URI]
-	if !ok {
-		return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeNotFound, "media object not found")
-	}
-	return marshalCapData(obj)
-}

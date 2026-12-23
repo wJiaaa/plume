@@ -26,7 +26,7 @@ func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 	items := []sidebarShortcutItem{
 		{ID: stateprefs.SidebarTopNavHome, Title: "主页", Locked: true},
 		{ID: testSidebarShortcutHosts, Title: "主机监控"},
-		{ID: state.SidebarShortcutGallery, Title: "画廊"},
+		{ID: testSidebarShortcutGallery, Title: "画廊"},
 		{ID: testSidebarShortcutScheduled, Title: "定时任务"},
 		{ID: testSidebarShortcutPullRequests, Title: "拉取请求"},
 	}
@@ -52,7 +52,7 @@ func TestTopNavFixedSlotInvariantNeverDisplacesVisibleItems(t *testing.T) {
 	// 所有 4 项始终全部可见、绝不挤走左侧或自身且不越出侧栏右缘。
 	fx := newShortcutTestFixture()
 	a := &state.App{SidebarOpen: true}
-	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutHosts, state.SidebarShortcutGallery, testSidebarShortcutScheduled})
+	a.Prefs.SetSidebarTopNav([]string{stateprefs.SidebarTopNavHome, testSidebarShortcutHosts, testSidebarShortcutGallery, testSidebarShortcutScheduled})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),

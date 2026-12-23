@@ -54,11 +54,10 @@ from bg_driver import (  # noqa: E402
 )
 
 
-# 内置原生视图入口清单（原定时任务与拉取请求已迁至官方市场插件）。
+# 内置原生视图入口清单（原定时任务、代码审阅、拉取请求与独立画廊已迁至官方市场插件）。
 BUILTIN_VIEW_CATALOG: list[dict[str, Any]] = [
     {"id": "V01", "plugin_id": "plume.worktree", "slot": "composer_chip", "slot_id": "worktree_chip", "web_slot": False},
     {"id": "V02", "plugin_id": "plume.worktree", "slot": "native_settings", "slot_id": "settings", "web_slot": False},
-    {"id": "V04", "plugin_id": "plume.review", "slot": "tool_card", "slot_id": "review-brief-card", "web_slot": False},
     {"id": "V05", "plugin_id": "plume.sessions", "slot": "tool_card", "slot_id": "send-message-card", "web_slot": False},
     {"id": "V06", "plugin_id": "plume.spawn-session", "slot": "request_card", "slot_id": "offer-request", "web_slot": False},
     {"id": "V07", "plugin_id": "plume.spawn-session", "slot": "tool_card", "slot_id": "spawn-tool-card", "web_slot": False},
@@ -70,7 +69,6 @@ BUILTIN_VIEW_CATALOG: list[dict[str, Any]] = [
     {"id": "V13", "plugin_id": "plume.subagents", "slot": "tool_card", "slot_id": "subagent-task-card", "web_slot": False},
     {"id": "V13b", "plugin_id": "plume.subagents", "slot": "agent_delivery", "slot_id": "subagent-delivery", "web_slot": False},
     {"id": "V14", "plugin_id": "plume.subagents", "slot": "native_settings", "slot_id": "settings", "web_slot": False},
-    {"id": "V17", "plugin_id": "plume.image", "slot": "page", "slot_id": "gallery", "web_slot": False},
     {"id": "V18", "plugin_id": "plume.image", "slot": "tool_card", "slot_id": "image-card", "web_slot": False},
     {"id": "V21", "plugin_id": "plume.preview", "slot": "tool_card", "slot_id": "preview-card", "web_slot": True},
     {"id": "V22", "plugin_id": "plume.preview", "slot": "panel", "slot_id": "preview-panel", "web_slot": True},
@@ -837,7 +835,7 @@ def seed_isolated_environment(
     now_ms = int(time.time() * 1000)
 
     # 2. 写基础偏好、项目列表与本地无密钥 Mock LLM Provider。
-    # 刻意不覆写 sidebarTopNav / sidebarShortcuts，直接验收全新出厂默认侧栏呈现 gallery。
+    # 刻意不覆写 sidebarTopNav / sidebarShortcuts，直接验收全新出厂默认侧栏。
     prefs = {
         "onboardingCompleted": True,
         "theme": "light",
@@ -932,7 +930,7 @@ def seed_isolated_environment(
     if not db_path.is_file():
         raise FileNotFoundError(f"expected Plume to initialize SQLite v6 at {db_path}")
 
-    # 5. 生成渐变 PNG 媒体文件（供 V17 画廊谱系与 V18 生图工具卡使用）。
+    # 5. 生成渐变 PNG 媒体文件（供 V18 生图工具卡使用）。
     media_dir = home_dir / "session-media" / main_sid
     img1_name = "e2e-gen-root.png"
     img2_name = "e2e-gen-child.png"
@@ -941,52 +939,21 @@ def seed_isolated_environment(
     media_ref_1 = f"media://{main_sid}/{img1_name}"
     media_ref_2 = f"media://{main_sid}/{img2_name}"
 
-    # 画廊索引（同时写入旧路径种子与插件 KV，保障冷启动立即可见）。
-    iso_now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    gallery_records = [
-        {
-            "id": "img-e2e-root",
-            "kind": "drawn",
-            "sessionId": main_sid,
-            "sessionTitle": "E2E 27视图总控主会话",
-            "projectName": "E2E Synthetic Repo",
-            "toolCallId": "tc-image-ok",
-            "prompt": "E2E synthetic sunrise geometric study",
-            "model": "e2e-local/e2e-image",
-            "modelName": "E2E Image Model",
-            "aspectRatio": "4:3",
-            "mediaPath": media_ref_1,
-            "mediaType": "image/png",
-            "width": 320,
-            "height": 240,
-            "createdAt": iso_now,
-        },
-        {
-            "id": "img-e2e-child",
-            "kind": "drawn",
-            "sessionId": main_sid,
-            "sessionTitle": "E2E 27视图总控主会话",
-            "projectName": "E2E Synthetic Repo",
-            "toolCallId": "tc-image-ok",
-            "prompt": "E2E synthetic emerald variation edit",
-            "model": "e2e-local/e2e-image",
-            "modelName": "E2E Image Model",
-            "aspectRatio": "4:3",
-            "mediaPath": media_ref_2,
-            "mediaType": "image/png",
-            "width": 320,
-            "height": 240,
-            "parentImageId": "img-e2e-root",
-            "sourceMedia": [media_ref_1],
-            "createdAt": iso_now,
-        },
-    ]
-    legacy_gallery_dir = home_dir / "image-gallery"
-    legacy_gallery_dir.mkdir(parents=True, exist_ok=True)
-    (legacy_gallery_dir / "index.json").write_text(
-        json.dumps({"records": gallery_records}, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    image_card_shot = {
+        "id": "img-e2e-root",
+        "mediaRef": media_ref_1,
+        "mime": "image/png",
+        "width": 320,
+        "height": 240,
+        "title": "E2E 生图样卡",
+        "prompt": "E2E synthetic sunrise geometric study",
+        "model": "e2e-local/e2e-image",
+        "modelName": "E2E Image Model",
+        "aspectRatio": "4:3",
+        "sessionId": main_sid,
+        "toolCallId": "tc-image-ok",
+        "createdAtUnix": int(time.time()),
+    }
 
     # 7. 写入插件 KV 种子（plugin-data/<pluginID>/store.json）：spawnsession 关联 + PR 账号 + sidechat 设置。
     def write_plugin_store(plugin_id: str, obj: dict[str, Any]) -> None:
@@ -1192,7 +1159,7 @@ def seed_isolated_environment(
         insert_session(subagent_sid, "E2E 子智能体执行会话", str(repo_dir), parent_id=main_sid, proj_id=project_id, updated_offset=6000, msg_count=2)
         insert_session(empty_sid, "E2E 干净隔离空白会话", str(repo_dir), updated_offset=8000, msg_count=2)
 
-        # 为主会话构造完整工具调用流（覆盖 V04/V05/V07/V10/V13/V13b/V18/V21 正反状态）。
+        # 为主会话构造完整工具调用流（覆盖 V05/V07/V10/V13/V13b/V18/V21 正反状态）。
         main_records: list[dict[str, Any]] = [
             {
                 "role": "user",
@@ -1202,8 +1169,6 @@ def seed_isolated_environment(
             {
                 "role": "assistant",
                 "content": [
-                    {"type": "tool_use", "id": "tc-review-ok", "name": "review_brief", "input": {"background": "合成审阅背景", "files": ["app.go"], "focus": "边界校验"}},
-                    {"type": "tool_use", "id": "tc-review-err", "name": "review_brief", "input": {"background": "坏路径测试"}},
                     {"type": "tool_use", "id": "tc-send-ok", "name": "send_message", "input": {"to": peer_sid, "message": "同步接口契约更新"}},
                     {"type": "tool_use", "id": "tc-send-fail", "name": "send_message", "input": {"to": "missing-session-404", "message": "发送给不存在的会话"}},
                     {"type": "tool_use", "id": "tc-spawn-prop", "name": "spawn_session", "input": {"title": "E2E 待确认提案", "prompt": "独立分支实现验证"}},
@@ -1223,31 +1188,6 @@ def seed_isolated_environment(
             {
                 "role": "user",
                 "content": [
-                    {
-                        "type": "tool_result",
-                        "toolUseId": "tc-review-ok",
-                        "name": "review_brief",
-                        "content": "Review brief saved.",
-                        "summary": "已生成审阅简报",
-                        "details": {
-                            "relPath": ".plume/review/intent.md",
-                            "background": "合成审阅背景：验证内置插件原生视图恢复",
-                            "files": ["app.go", "README.md"],
-                            "fileCount": 2,
-                            "focus": "生命周期与权限边界校验",
-                            "hasApprovedPlan": True,
-                            "approvedPlanTitle": "Stage 4 E2E Plan",
-                        },
-                    },
-                    {
-                        "type": "tool_result",
-                        "toolUseId": "tc-review-err",
-                        "name": "review_brief",
-                        "isError": True,
-                        "content": "intent path outside workspace",
-                        "summary": "审阅简报写入失败",
-                        "details": {"isError": True, "errorText": "intent path outside workspace"},
-                    },
                     {
                         "type": "tool_result",
                         "toolUseId": "tc-send-ok",
@@ -1400,7 +1340,7 @@ def seed_isolated_environment(
                             "aspectRatio": "4:3",
                             "count": 1,
                             "mediaRefs": [media_ref_1],
-                            "records": [gallery_records[0]],
+                            "items": [image_card_shot],
                         },
                     },
                     {
@@ -2193,28 +2133,9 @@ def run_views_suite(
 
     record_view("V02", "worktree settings list & config", v02_pos, "cancel destructive confirm & unmount", v02_neg)
 
-    # --- V04: collab/review tool_card ---
-    def v04_pos() -> dict[str, Any]:
-        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
-        card = ui_h.find_in_chat(
-            "V04 review brief card",
-            contains=("合成审阅背景", "Stage 4 E2E Plan", "审阅简报", "Review brief"),
-        )
-        ui_h.click(card)
-        return {"card_label": card.get("label"), "card_key": card.get("key"), "card_visible": True}
-
-    def v04_neg() -> dict[str, Any]:
-        err_card = ui_h.find_in_chat(
-            "V04 review brief error card",
-            key_contains=("tc-review-err",),
-            contains=("intent path outside workspace", "审阅简报写入失败"),
-        )
-        return {"error_card_rendered": err_card is not None, "error_card_key": err_card.get("key")}
-
-    record_view("V04", "review brief card expand & details", v04_pos, "review brief error card resilience", v04_neg)
-
     # --- V05: collab/sessions tool_card ---
     def v05_pos() -> dict[str, Any]:
+        ui_h.go_home_and_select_session("E2E 27视图总控主会话")
         card = ui_h.find_in_chat(
             "V05 send message receipt card",
             contains=("E2E 对端会话目标", "同步接口契约更新"),
@@ -2569,57 +2490,6 @@ def run_views_suite(
         }
 
     record_view("V14", "subagents settings role catalog", v14_pos, "empty role save validation & Escape close", v14_neg)
-
-    # --- V17: ops/image page (gallery) ---
-    def v17_pos() -> dict[str, Any]:
-        ui_h.open_rail_page(("画廊", "Gallery", "图片"), slot_key_contains="plume.image")
-        page = ui_h.wait_for(
-            "V17 gallery page controls",
-            6.0,
-            lambda: ui_h.find(keys=("gallery-heading", "gallery-search-input")),
-        )
-        tiles = ui_h.wait_for(
-            "V17 gallery seeded tiles",
-            6.0,
-            lambda: ui_h.find_all(key_prefixes=("gtile-",))
-            if len(ui_h.find_all(key_prefixes=("gtile-",))) >= 2
-            else None,
-        )
-        return {"gallery_mounted": page is not None, "tile_count": len(tiles), "seeded_tiles_loaded": len(tiles) >= 2}
-
-    def v17_neg() -> dict[str, Any]:
-        search = ui_h.wait_for(
-            "V17 gallery search input",
-            5.0,
-            lambda: ui_h.find(keys=("gallery-search-input",)) or ui_h.find(role="textField", key_contains=("gallery-search",)),
-        )
-        ui_h.set_text(search, "__unmatched_gallery_xyz__")
-        ui_h.wait_for(
-            "V17 gallery filtered to 0 tiles",
-            5.0,
-            lambda: len(ui_h.find_all(key_prefixes=("gtile-",))) == 0,
-        )
-        ui_h.set_text(search, "")
-        ui_h.wait_for(
-            "V17 gallery tiles restored after clear",
-            5.0,
-            lambda: len(ui_h.find_all(key_prefixes=("gtile-",))) >= 2,
-        )
-        home_btn = ui_h.wait_for(
-            "V17 home nav button",
-            5.0,
-            lambda: ui_h.find(keys=("topnav-home-btn",)) or ui_h.find(labels=("主页", "Home")),
-        )
-        ui_h.click(home_btn)
-        ui_h.tick_animation(0.25)
-        unmounted = ui_h.wait_for(
-            "V17 gallery page unmounted",
-            5.0,
-            lambda: ui_h.find(keys=("gallery-heading", "gallery-search-input")) is None,
-        )
-        return {"unmatched_filter_zeroed": True, "unmatched_filter_and_unmount": bool(unmounted)}
-
-    record_view("V17", "image gallery mount & lineage index", v17_pos, "gallery unmatched search & leave unmount", v17_neg)
 
     # --- V18: ops/image tool_card ---
     def v18_pos() -> dict[str, Any]:
@@ -3017,16 +2887,16 @@ def run_matrix_suite(ui_h: UIHelper, home_dir: Path) -> dict[str, Any]:
             raise AssertionError(f"Usage refresh button did not switch to English: {en_refresh}")
         f_en = ui_h.snap("matrix_locale_en")
 
-        # 必须先关闭设置弹窗暴露主窗侧栏，再强制断言英文态下 gallery 侧栏入口存在、非空且零中文残留！
+        # 必须先关闭设置弹窗暴露主窗侧栏，再强制断言英文态下默认侧栏入口（拍档独立页与插件市场）存在、非空且零中文残留！
         ui_h.close_settings()
-        en_gallery = ui_h.wait_for(
-            "T07 English gallery rail button",
+        en_bots = ui_h.wait_for(
+            "T07 English bots rail button",
             5.0,
-            lambda: ui_h.find(keys=("shortcut-ext:plume.image:gallery-btn",)),
+            lambda: ui_h.find(keys=("shortcut-ext:plume.bots:bots-btn",)),
         )
-        en_gallery_label = str(en_gallery.get("label") or "").strip()
-        if not en_gallery_label or any("\u4e00" <= ch <= "\u9fff" for ch in en_gallery_label):
-            raise AssertionError(f"gallery rail button empty or kept Chinese in English locale: {en_gallery!r}")
+        en_bots_label = str(en_bots.get("label") or "").strip()
+        if not en_bots_label or any("\u4e00" <= ch <= "\u9fff" for ch in en_bots_label):
+            raise AssertionError(f"bots rail button empty or kept Chinese in English locale: {en_bots!r}")
 
         # 切回中文
         ui_h.open_settings_section(("General",), nav_key="snav-general")
@@ -3037,7 +2907,7 @@ def run_matrix_suite(ui_h: UIHelper, home_dir: Path) -> dict[str, Any]:
             raise AssertionError("locale switch frame hash unchanged")
         return {
             "en_usage_refreshed": en_usage_ok,
-            "en_gallery_label": en_gallery_label,
+            "en_bots_label": en_bots_label,
             "en_rail_labels_zero_cjk": True,
             "zh_sha": f_zh["sha256"],
             "en_sha": f_en["sha256"],
@@ -3923,11 +3793,11 @@ def run_preview_suite(
             ui_h.click(toggle)
             ui_h.tick_animation(0.35)
 
-        ui_h.open_rail_page(("画廊", "Gallery", "图片"), slot_key_contains="plume.image")
+        ui_h.open_rail_page(("拍档", "Partners"), slot_key_contains="plume.bots")
         ui_h.wait_for(
-            "gallery-page zero webview check",
+            "bots-page zero webview check",
             5.0,
-            lambda: ui_h.find(keys=("gallery-heading", "gallery-search-input")),
+            lambda: ui_h.find(labels=("新建拍档", "New Partner")) or ui_h.find(key_contains=("bots-",)),
         )
         ui_h.wait_for("T09 native business page webview count == 0", 5.0, lambda: ui_h.webview_count() == 0)
         wv_on_native = ui_h.webview_count()

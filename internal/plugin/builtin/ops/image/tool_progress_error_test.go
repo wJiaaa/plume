@@ -1,5 +1,6 @@
 // tool_progress_error_test.go 验证 image_generate 流式 ToolProgress 通知、
-// LastProgressPayload 解析、三类错误分类（billing / key / blocked）以及 StripAttachmentMarkers。
+// LastProgressPayload 解析、三类错误分类（billing / key / blocked）、StripAttachmentMarkers
+// 以及全参数透传与 media.rw/upsert_asset 扩展元数据（含 projectName / revisedPrompt）落库。
 package image
 
 import (
@@ -7,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/wJiaaa/plume/pkg/pluginapi"
@@ -69,11 +71,11 @@ func TestToolProgressStreamAndClassifiedErrors(t *testing.T) {
 	if err := json.Unmarshal(outcome.Result.Details, &det); err != nil {
 		t.Fatalf("decode details: %v", err)
 	}
-	if det.Model != "gpt-image-1" || det.RequestedCount != 2 || len(det.Records) != 1 || det.DurationMs <= 0 {
+	if det.Model != "gpt-image-1" || det.RequestedCount != 2 || len(det.Items) != 1 || det.DurationMs <= 0 {
 		t.Fatalf("unexpected details metadata: %+v", det)
 	}
-	if det.RevisedPrompt != "detailed misty harbor" {
-		t.Fatalf("expected revisedPrompt propagated, got %q", det.RevisedPrompt)
+	if det.RevisedPrompt != "detailed misty harbor" || det.Items[0].Width != 1536 || det.Items[0].Height != 1024 {
+		t.Fatalf("expected revisedPrompt and shot dimensions propagated, got %+v", det)
 	}
 
 	// 验证三类结构化错误分类端到端通过 image_generate 返回 ErrorInfo。
@@ -159,6 +161,12 @@ func TestImageGenerateForwardsFullParamsAndPopulatesProjectName(t *testing.T) {
 	srv, _ := NewServer(pluginapi.Identity{})
 	var gotReq pluginsdk.ImageGenRequest
 	refPNG := makeTestPNGBytes(t, 64, 48, 80, 120, 200)
+
+	var (
+		upsertMu sync.Mutex
+		upserts  []pluginapi.MediaAssetUpsertRequest
+	)
+
 	h := plugintest.New(t, srv,
 		plugintest.WithSessionID("s-full"),
 		plugintest.WithCapabilities(allImageCapabilities()...),
@@ -186,6 +194,18 @@ func TestImageGenerateForwardsFullParamsAndPopulatesProjectName(t *testing.T) {
 					})
 					return pluginapi.CapabilityResult{Data: raw}, nil
 				}
+			case pluginapi.MediaAssetActionUpsert:
+				var in pluginapi.MediaAssetUpsertRequest
+				if err := json.Unmarshal(req.Payload, &in); err != nil {
+					return pluginapi.CapabilityResult{}, err
+				}
+				if err := in.Validate(); err != nil {
+					return pluginapi.CapabilityResult{}, err
+				}
+				upsertMu.Lock()
+				upserts = append(upserts, in)
+				upsertMu.Unlock()
+				return pluginapi.CapabilityResult{Data: json.RawMessage(`{"ok":true}`)}, nil
 			}
 			return pluginapi.CapabilityResult{}, pluginapi.NewError(pluginapi.CodeNotFound, "not found")
 		}),
@@ -230,42 +250,52 @@ func TestImageGenerateForwardsFullParamsAndPopulatesProjectName(t *testing.T) {
 	if err := json.Unmarshal(outcome.Result.Details, &det); err != nil {
 		t.Fatalf("decode details: %v", err)
 	}
-	if det.Model != "gpt-image-1.5" || det.Protocol != "openai-images" || det.Count != 2 || len(det.Records) != 2 {
+	if det.Model != "gpt-image-1.5" || det.Protocol != "openai-images" || det.Count != 2 || len(det.Items) != 2 {
 		t.Fatalf("unexpected multi-image details: %+v", det)
 	}
-	for i, rec := range det.Records {
-		if rec.ProjectName != "Plume Brand" || rec.Width != 1536 || rec.Height != 1024 {
-			t.Fatalf("record[%d] missing ProjectName or dimensions: %+v", i, rec)
+	for i, shot := range det.Items {
+		if shot.Width != 1536 || shot.Height != 1024 || shot.BatchIndex != i || shot.ModelName != "gpt-image-1.5" {
+			t.Fatalf("shot[%d] missing dimensions or metadata: %+v", i, shot)
 		}
 	}
-	if det.Records[0].RevisedPrompt != "revised shot 1" || det.Records[1].RevisedPrompt != "revised shot 2" {
-		t.Fatalf("per-image revisedPrompt lost: %+v", det.Records)
+	if det.Items[0].RevisedPrompt != "revised shot 1" || det.Items[1].RevisedPrompt != "revised shot 2" {
+		t.Fatalf("per-image revisedPrompt lost: %+v", det.Items)
 	}
-	// 同时验证参考图衍生登记的 given 记录也继承了 ProjectName（通过 media_gallery.list + image.detail_meta 端到端核验）。
-	givenListRaw, err := h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: gallerySlotID,
-		Method:    pluginapi.MediaGalleryRPCList,
-		Args:      json.RawMessage(`{"kind":"given"}`),
-	})
-	if err != nil {
-		t.Fatalf("media_gallery.list(given) failed: %v", err)
+
+	// 验证参考图（reference）与 2 张成图（generated）均完整写入 upsert_asset 及其 extra 元数据。
+	upsertMu.Lock()
+	gotUpserts := append([]pluginapi.MediaAssetUpsertRequest(nil), upserts...)
+	upsertMu.Unlock()
+	if len(gotUpserts) != 3 {
+		t.Fatalf("expected 3 upsert_asset calls (1 reference + 2 generated), got %d (%+v)", len(gotUpserts), gotUpserts)
 	}
-	var givenList pluginapi.MediaGalleryListResponse
-	if err := json.Unmarshal(givenListRaw.Result, &givenList); err != nil || len(givenList.Items) == 0 {
-		t.Fatalf("expected given record persisted for reference image, got %s err=%v", givenListRaw.Result, err)
+
+	refUpsert := gotUpserts[0]
+	if refUpsert.MediaRef != "media://s-full/ref-1.png" || refUpsert.Kind != "reference" || refUpsert.Width != 64 || refUpsert.Height != 48 {
+		t.Fatalf("unexpected reference upsert: %+v", refUpsert)
 	}
-	metaRaw, err := h.CallUIRPC(pluginapi.UIRPCRequest{
-		SurfaceID: gallerySlotID,
-		Method:    "image.detail_meta",
-		Args:      json.RawMessage(`{"id":"` + givenList.Items[0].ID + `"}`),
-	})
-	if err != nil {
-		t.Fatalf("image.detail_meta(given) failed: %v", err)
+	var refExtra map[string]any
+	if err := json.Unmarshal(refUpsert.Extra, &refExtra); err != nil || refExtra["projectName"] != "Plume Brand" {
+		t.Fatalf("reference upsert missing projectName: %s err=%v", string(refUpsert.Extra), err)
 	}
-	var givenMeta struct {
-		ProjectName string `json:"projectName"`
-	}
-	if err := json.Unmarshal(metaRaw.Result, &givenMeta); err != nil || givenMeta.ProjectName != "Plume Brand" {
-		t.Fatalf("given record missing ProjectName: %s err=%v", metaRaw.Result, err)
+
+	wantRevised := []string{"revised shot 1", "revised shot 2"}
+	for i := 0; i < 2; i++ {
+		genUpsert := gotUpserts[i+1]
+		if genUpsert.Kind != "generated" || genUpsert.BatchIndex != i || len(genUpsert.Parents) != 1 ||
+			genUpsert.Parents[0].MediaRef != "media://s-full/ref-1.png" || genUpsert.Parents[0].Relation != "edit" {
+			t.Fatalf("generated upsert[%d] mismatch: %+v", i, genUpsert)
+		}
+		var ex map[string]any
+		if err := json.Unmarshal(genUpsert.Extra, &ex); err != nil {
+			t.Fatalf("unmarshal generated upsert[%d] extra: %v", i, err)
+		}
+		if ex["revisedPrompt"] != wantRevised[i] ||
+			ex["quality"] != "high" ||
+			ex["batchCount"] != float64(2) ||
+			ex["modelName"] != "gpt-image-1.5" ||
+			ex["projectName"] != "Plume Brand" {
+			t.Fatalf("generated upsert[%d] extra mismatch: %+v", i, ex)
+		}
 	}
 }

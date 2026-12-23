@@ -33,6 +33,7 @@ type testRailPagesFixture struct {
 const (
 	testSidebarShortcutScheduled    = "ext:com.plumeai.scheduled:scheduled"
 	testSidebarShortcutPullRequests = "ext:com.plumeai.pull-requests:pull-requests"
+	testSidebarShortcutGallery      = "ext:com.plumeai.gallery:gallery"
 	testSidebarShortcutHosts        = "ext:com.example.ops:hosts"
 )
 
@@ -48,8 +49,8 @@ func newShortcutTestFixture(extra ...testRailPageEntry) *testRailPagesFixture {
 			{
 				id:      "plume.image",
 				enabled: true,
-				specs:   []stateplugins.RailPageSpec{{ID: state.SidebarShortcutGallery, Title: "画廊", Description: "AI 生图作品相册与改图", Icon: icons.Images, Order: 40}},
-				enSpecs: []stateplugins.RailPageSpec{{ID: state.SidebarShortcutGallery, Title: "Gallery", Description: "Generated images and editing", Icon: icons.Images, Order: 40}},
+				specs:   []stateplugins.RailPageSpec{{ID: testSidebarShortcutGallery, Title: "画廊", Description: "AI 生图作品相册与改图", Icon: icons.Images, Order: 40}},
+				enSpecs: []stateplugins.RailPageSpec{{ID: testSidebarShortcutGallery, Title: "Gallery", Description: "Generated images and editing", Icon: icons.Images, Order: 40}},
 			},
 			{
 				id:      "plume.pr",
@@ -121,6 +122,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 		SidebarOpen: true,
 	}
 	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests, testSidebarShortcutHosts})
+	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
@@ -225,6 +227,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 
 	// 5. 右键「画廊」弹出上下文菜单，点击「从侧栏移出」；右键「新对话」弹出上下文菜单进入统一浮层。
 	a.Prefs.ResetAllSidebarNav()
+	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery})
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 	if err := tester.RightClick("画廊"); err != nil {
@@ -238,7 +241,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 		t.Fatalf("点击右键菜单「从侧栏移出」失败: %v", err)
 	}
 	tester.Frame()
-	if a.Prefs.IsSidebarShortcutPinned(state.SidebarShortcutGallery) {
+	if a.Prefs.IsSidebarShortcutPinned(testSidebarShortcutGallery) {
 		t.Fatal("点击右键菜单「从侧栏移出」后应移除画廊")
 	}
 
@@ -271,7 +274,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	a.SessionList.Shortcuts.PickerOpen = false
 	a.Prefs.ResetAllSidebarNav()
 	a.Prefs.SetSidebarTopNav([]string{state.SidebarTopNavHome, testSidebarShortcutPullRequests})
-	a.Prefs.ToggleSidebarShortcut(testSidebarShortcutScheduled)
+	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery, testSidebarShortcutScheduled})
 	a.Signals.Notify(kit.DomainSidebar, kit.DomainOverlays)
 	tester.Frame()
 
@@ -302,7 +305,7 @@ func TestSidebarShortcutsIdleCleanLongPressRightClickStablePickerAndDrag(t *test
 	tester.Frame()
 	tester.Release(ui.Point{X: rExt.X + 24, Y: rSched.Y + rSched.H - 2})
 	tester.Frame()
-	wantReordered := []string{state.SidebarShortcutGallery, testSidebarShortcutScheduled, state.SidebarShortcutExtensions}
+	wantReordered := []string{testSidebarShortcutGallery, testSidebarShortcutScheduled, state.SidebarShortcutExtensions}
 	if got := a.Prefs.ResolvedSidebarShortcuts(); !slices.Equal(got, wantReordered) {
 		t.Fatalf("拖拽重排顺序不匹配：want=%v got=%v", wantReordered, got)
 	}
@@ -331,6 +334,7 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 	a := &state.App{
 		SidebarOpen: true,
 	}
+	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
@@ -365,7 +369,7 @@ func TestSidebarShortcutsEnterExitCollapseAnimation(t *testing.T) {
 	}
 
 	// 移出「画廊」：90ms 时应处于收拢中段（仍在原地保活 LeavingCollapses），400ms 后彻底收拢消失。
-	a.Prefs.ToggleSidebarShortcut(state.SidebarShortcutGallery)
+	a.Prefs.ToggleSidebarShortcut(testSidebarShortcutGallery)
 	a.Signals.Notify(kit.DomainSidebar)
 	tester.Frame()
 	tester.Advance(90 * time.Millisecond)
@@ -391,6 +395,7 @@ func TestSidebarShortcutsNarrowWindowAutoClosesDrawer(t *testing.T) {
 	a := &state.App{
 		SidebarOpen: true,
 	}
+	a.Prefs.SetSidebarShortcuts([]string{state.SidebarShortcutExtensions, testSidebarShortcutGallery})
 	h := &Host{
 		Sessions:        &sidebarsess.Host{HasAnyOverlayOpen: func() bool { return false }},
 		PluginSlotsHost: fx.pluginSlotsHost(),
@@ -410,7 +415,7 @@ func TestSidebarShortcutsNarrowWindowAutoClosesDrawer(t *testing.T) {
 		t.Fatalf("窄窗抽屉点击「画廊」失败: %v", err)
 	}
 	tester.Frame()
-	if a.MainWindow().ActivePluginRailPage != state.SidebarShortcutGallery || a.SidebarOpen {
+	if a.MainWindow().ActivePluginRailPage != testSidebarShortcutGallery || a.SidebarOpen {
 		t.Fatalf("窄窗抽屉点击快捷功能后应打开页面并自动收起抽屉：page=%q open=%v", a.MainWindow().ActivePluginRailPage, a.SidebarOpen)
 	}
 	assertCleanRailSignals(t, tester)
@@ -566,7 +571,7 @@ func TestSidebarFreshDefaultPrefsCanonicalExtCatalogAndEnglishLocale(t *testing.
 	for i, it := range shortcuts {
 		gotList[i] = it.ID
 	}
-	wantList := []string{state.SidebarShortcutExtensions, state.SidebarShortcutGallery}
+	wantList := []string{state.SidebarShortcutExtensions}
 	if !slices.Equal(gotList, wantList) {
 		t.Fatalf("全新默认 Preferences 快捷列表解析不符：want=%v got=%v", wantList, gotList)
 	}
@@ -582,7 +587,7 @@ func TestSidebarFreshDefaultPrefsCanonicalExtCatalogAndEnglishLocale(t *testing.
 		desc  string
 	}{
 		testSidebarShortcutScheduled:    {title: "Scheduled", desc: "Scheduled automation and run history"},
-		state.SidebarShortcutGallery:    {title: "Gallery", desc: "Generated images and editing"},
+		testSidebarShortcutGallery:      {title: "Gallery", desc: "Generated images and editing"},
 		testSidebarShortcutHosts:        {title: "Ops Hosts", desc: "Remote monitoring and terminals"},
 		testSidebarShortcutPullRequests: {title: "Pull Requests", desc: "Pull requests and reviews"},
 	}

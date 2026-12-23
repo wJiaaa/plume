@@ -19,8 +19,6 @@ import (
 const (
 	cardCanvasHeight      float32 = 240
 	cardEstimateCeiling   float64 = 0.96
-	cardFlashDelayMs      float64 = 180
-	cardFlashDurMs        float64 = 1600
 	cardRevealDurMs       float64 = 650
 	cardFadeDurMs         float64 = 300
 	cardBitmapLoadTimeout         = 8 * time.Second
@@ -28,12 +26,6 @@ const (
 	cardErrorHintBilling = "check-billing"
 	cardErrorHintKey     = "check-key"
 	cardErrorHintBlocked = "blocked"
-
-	cardActionAttach           = "attach"
-	cardActionCopy             = "copy"
-	cardActionRecordAnnotation = "record_annotation"
-	cardActionDownload         = "download"
-	cardActionOpenInTab        = "open_in_tab"
 
 	cardLBMinScale float32 = 0.25
 	cardLBMaxScale float32 = 5.0
@@ -74,42 +66,45 @@ type cardProgressPayload struct {
 	Prompt      string         `json:"prompt,omitempty"`
 }
 
-type cardRecordWire struct {
-	ID          string `json:"id"`
+type cardShotWire struct {
+	ID          string `json:"id,omitempty"`
 	Kind        string `json:"kind,omitempty"`
-	SessionID   string `json:"sessionId"`
+	SessionID   string `json:"sessionId,omitempty"`
 	ToolCallID  string `json:"toolCallId,omitempty"`
-	Prompt      string `json:"prompt"`
-	Model       string `json:"model"`
+	Prompt      string `json:"prompt,omitempty"`
+	Title       string `json:"title,omitempty"`
+	Model       string `json:"model,omitempty"`
 	ModelName   string `json:"modelName,omitempty"`
 	AspectRatio string `json:"aspectRatio,omitempty"`
-	MediaPath   string `json:"mediaPath"`
-	MediaType   string `json:"mediaType"`
+	MediaRef    string `json:"mediaRef,omitempty"`
+	ThumbRef    string `json:"thumbRef,omitempty"`
+	MediaPath   string `json:"mediaPath,omitempty"`
+	MIME        string `json:"mime,omitempty"`
+	MediaType   string `json:"mediaType,omitempty"`
 	Width       int    `json:"width,omitempty"`
 	Height      int    `json:"height,omitempty"`
 }
 
 type cardDetailsWire struct {
-	Title          string                       `json:"title,omitempty"`
-	Prompt         string                       `json:"prompt,omitempty"`
-	Model          string                       `json:"model,omitempty"`
-	ModelName      string                       `json:"modelName,omitempty"`
-	AspectRatio    string                       `json:"aspectRatio,omitempty"`
-	Quality        string                       `json:"quality,omitempty"`
-	Count          int                          `json:"count,omitempty"`
-	RequestedCount int                          `json:"requestedCount,omitempty"`
-	Edit           bool                         `json:"edit,omitempty"`
-	ShapeHint      float64                      `json:"shapeHint,omitempty"`
-	MediaRefs      []string                     `json:"mediaRefs,omitempty"`
-	Paths          []string                     `json:"paths,omitempty"`
-	Records        []cardRecordWire             `json:"records,omitempty"`
-	Items          []pluginapi.MediaGalleryItem `json:"items,omitempty"`
-	Status         string                       `json:"status,omitempty"`
-	Error          string                       `json:"error,omitempty"`
-	ErrorText      string                       `json:"errorText,omitempty"`
-	ErrorInfo      *cardErrorInfo               `json:"errorInfo,omitempty"`
-	MediaGallery   *cardDetailsWire             `json:"mediaGallery,omitempty"`
-	Gallery        *cardDetailsWire             `json:"gallery,omitempty"`
+	Title          string         `json:"title,omitempty"`
+	Prompt         string         `json:"prompt,omitempty"`
+	Model          string         `json:"model,omitempty"`
+	ModelName      string         `json:"modelName,omitempty"`
+	AspectRatio    string         `json:"aspectRatio,omitempty"`
+	Quality        string         `json:"quality,omitempty"`
+	Count          int            `json:"count,omitempty"`
+	RequestedCount int            `json:"requestedCount,omitempty"`
+	Edit           bool           `json:"edit,omitempty"`
+	ShapeHint      float64        `json:"shapeHint,omitempty"`
+	MediaRefs      []string       `json:"mediaRefs,omitempty"`
+	Paths          []string       `json:"paths,omitempty"`
+	Shots          []cardShotWire `json:"shots,omitempty"`
+	Records        []cardShotWire `json:"records,omitempty"`
+	Items          []cardShotWire `json:"items,omitempty"`
+	Status         string         `json:"status,omitempty"`
+	Error          string         `json:"error,omitempty"`
+	ErrorText      string         `json:"errorText,omitempty"`
+	ErrorInfo      *cardErrorInfo `json:"errorInfo,omitempty"`
 }
 
 type cardContextWire struct {
@@ -143,10 +138,6 @@ type cardSubscribeWire struct {
 	Count            int                  `json:"count,omitempty"`
 	Edit             bool                 `json:"edit,omitempty"`
 	ShapeHint        float64              `json:"shapeHint,omitempty"`
-	Flash            bool                 `json:"flash,omitempty"`
-	Locate           bool                 `json:"locate,omitempty"`
-	FlashCallID      string               `json:"flashCallId,omitempty"`
-	FlashMedia       string               `json:"flashMedia,omitempty"`
 	SessionDeleted   bool                 `json:"sessionDeleted,omitempty"`
 	DeletedSessionID string               `json:"deletedSessionId,omitempty"`
 	Invalidated      bool                 `json:"invalidated,omitempty"`
@@ -222,20 +213,6 @@ func (st cardState) displayModel() string {
 	return cardFirstNonEmpty(st.modelName, st.model)
 }
 
-func (st cardState) matchesFlash(callID, mediaRef string) bool {
-	if callID != "" && st.callID != "" && callID == st.callID {
-		return true
-	}
-	if mediaRef != "" {
-		for _, sh := range st.shots {
-			if sh.MediaRef == mediaRef {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 func cardParseInitialState(raw json.RawMessage, fallbackSID, fallbackPane, fallbackCallID string, mountedAt time.Time) cardState {
 	st := cardState{
 		sessionID: strings.TrimSpace(fallbackSID),
@@ -288,21 +265,21 @@ func cardParseInitialState(raw json.RawMessage, fallbackSID, fallbackPane, fallb
 	return st
 }
 
-// cardApplySubscribeEvent 按表面、调用与会话实体身份校验订阅事件，返回更新后的不可变快照与是否触发定位闪烁。
+// cardApplySubscribeEvent 按表面、调用与会话实体身份校验订阅事件，返回更新后的不可变快照与是否变更。
 func cardApplySubscribeEvent(
 	cur cardState,
 	surfaceID, topic string,
 	payload json.RawMessage,
 	now time.Time,
-) (next cardState, changed bool, flashTriggered bool) {
+) (next cardState, changed bool) {
 	trimmed := bytes.TrimSpace(payload)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		return cur, false, false
+		return cur, false
 	}
 
 	var ev cardSubscribeWire
 	if json.Unmarshal(trimmed, &ev) != nil {
-		return cur, false, false
+		return cur, false
 	}
 
 	normTopic := strings.ToLower(strings.TrimSpace(topic))
@@ -315,34 +292,25 @@ func cardApplySubscribeEvent(
 			next.done = true
 			next.isError = true
 			next.shots = nil
-			return next, true, false
+			return next, true
 		}
-		return cur, false, false
-	}
-
-	if normTopic == "image.locate" || normTopic == "card.flash" || ev.Flash || ev.Locate {
-		targetCall := cardFirstNonEmpty(ev.FlashCallID, ev.CallID)
-		targetMedia := cardFirstNonEmpty(ev.FlashMedia)
-		if (targetCall == "" && targetMedia == "") || cur.matchesFlash(targetCall, targetMedia) {
-			return cur, false, true
-		}
-		return cur, false, false
+		return cur, false
 	}
 
 	switch normTopic {
-	case "", "card.updated", "tool.progress", "tool_card.updated", "media_gallery.updated", "image.updated":
+	case "", "card.updated", "tool.progress", "tool_card.updated", "image.updated":
 	default:
-		return cur, false, false
+		return cur, false
 	}
 
 	if incSurf := strings.TrimSpace(ev.SurfaceID); incSurf != "" && surfaceID != "" && incSurf != strings.TrimSpace(surfaceID) {
-		return cur, false, false
+		return cur, false
 	}
 	if incCall := strings.TrimSpace(ev.CallID); incCall != "" && cur.callID != "" && incCall != cur.callID {
-		return cur, false, false
+		return cur, false
 	}
 	if incSID := strings.TrimSpace(ev.SessionID); incSID != "" && cur.sessionID != "" && incSID != cur.sessionID {
-		return cur, false, false
+		return cur, false
 	}
 
 	next = cur
@@ -418,7 +386,7 @@ func cardApplySubscribeEvent(
 	if next.mountedAt.IsZero() {
 		next.mountedAt = now
 	}
-	return next, true, false
+	return next, true
 }
 
 func cardMatchesSession(st cardState, targetSID string) bool {
@@ -445,16 +413,12 @@ func cardDecodeDetails(raw json.RawMessage) (cardDetailsWire, bool) {
 	if json.Unmarshal(trimmed, &det) != nil {
 		return cardDetailsWire{}, false
 	}
-	if det.MediaGallery != nil {
-		det = *det.MediaGallery
-	} else if det.Gallery != nil {
-		det = *det.Gallery
-	}
 	return det, true
 }
 
 func cardDetailsHasContent(det cardDetailsWire) bool {
-	return len(det.Records) > 0 ||
+	return len(det.Shots) > 0 ||
+		len(det.Records) > 0 ||
 		len(det.Items) > 0 ||
 		len(det.MediaRefs) > 0 ||
 		len(det.Paths) > 0 ||
@@ -487,23 +451,27 @@ func cardApplyDetails(st *cardState, det cardDetailsWire) {
 }
 
 func cardExtractShots(st *cardState, det cardDetailsWire) []cardShot {
-	if len(det.Records) > 0 {
-		out := make([]cardShot, 0, len(det.Records))
-		for i, rec := range det.Records {
-			var item pluginapi.MediaGalleryItem
+	primary := det.Shots
+	if len(primary) == 0 {
+		primary = det.Records
+	}
+	if len(primary) > 0 {
+		out := make([]cardShot, 0, len(primary))
+		for i, rec := range primary {
+			var item cardShotWire
 			if i < len(det.Items) {
 				item = det.Items[i]
 			}
-			mediaRef := strings.TrimSpace(cardFirstNonEmpty(rec.MediaPath, item.MediaRef, item.ThumbRef))
+			mediaRef := strings.TrimSpace(cardFirstNonEmpty(rec.MediaRef, rec.MediaPath, rec.ThumbRef, item.MediaRef, item.MediaPath, item.ThumbRef))
 			out = append(out, cardShot{
 				ID:          cardFirstNonEmpty(rec.ID, item.ID, fmt.Sprintf("%s-%d", cardFirstNonEmpty(st.callID, "img"), i)),
 				SessionID:   cardFirstNonEmpty(rec.SessionID, item.SessionID, st.sessionID),
-				ToolCallID:  cardFirstNonEmpty(rec.ToolCallID, st.callID),
-				Prompt:      cardFirstNonEmpty(rec.Prompt, item.Prompt, st.prompt),
-				Model:       cardFirstNonEmpty(rec.ModelName, rec.Model, item.Model, st.displayModel()),
+				ToolCallID:  cardFirstNonEmpty(rec.ToolCallID, item.ToolCallID, st.callID),
+				Prompt:      cardFirstNonEmpty(rec.Prompt, rec.Title, item.Prompt, item.Title, st.prompt),
+				Model:       cardFirstNonEmpty(rec.ModelName, rec.Model, item.ModelName, item.Model, st.displayModel()),
 				AspectRatio: cardFirstNonEmpty(rec.AspectRatio, item.AspectRatio, st.aspectRatio),
 				MediaRef:    mediaRef,
-				MIME:        cardFirstNonEmpty(rec.MediaType, item.MIME),
+				MIME:        cardFirstNonEmpty(rec.MIME, rec.MediaType, item.MIME, item.MediaType),
 				Width:       max(0, max(rec.Width, item.Width)),
 				Height:      max(0, max(rec.Height, item.Height)),
 				ValidMedia:  pluginapi.IsSafeMediaRef(mediaRef),
@@ -514,16 +482,16 @@ func cardExtractShots(st *cardState, det cardDetailsWire) []cardShot {
 	if len(det.Items) > 0 {
 		out := make([]cardShot, 0, len(det.Items))
 		for i, item := range det.Items {
-			mediaRef := strings.TrimSpace(cardFirstNonEmpty(item.MediaRef, item.ThumbRef))
+			mediaRef := strings.TrimSpace(cardFirstNonEmpty(item.MediaRef, item.MediaPath, item.ThumbRef))
 			out = append(out, cardShot{
 				ID:          cardFirstNonEmpty(item.ID, fmt.Sprintf("%s-%d", cardFirstNonEmpty(st.callID, "img"), i)),
 				SessionID:   cardFirstNonEmpty(item.SessionID, st.sessionID),
-				ToolCallID:  st.callID,
+				ToolCallID:  cardFirstNonEmpty(item.ToolCallID, st.callID),
 				Prompt:      cardFirstNonEmpty(item.Prompt, item.Title, st.prompt),
-				Model:       cardFirstNonEmpty(item.Model, st.displayModel()),
+				Model:       cardFirstNonEmpty(item.ModelName, item.Model, st.displayModel()),
 				AspectRatio: cardFirstNonEmpty(item.AspectRatio, st.aspectRatio),
 				MediaRef:    mediaRef,
-				MIME:        strings.TrimSpace(item.MIME),
+				MIME:        cardFirstNonEmpty(item.MIME, item.MediaType),
 				Width:       max(0, item.Width),
 				Height:      max(0, item.Height),
 				ValidMedia:  pluginapi.IsSafeMediaRef(mediaRef),

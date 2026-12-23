@@ -252,6 +252,7 @@ func mountPlumeConfirmDialog(p tsx.Props, h Hooks) {
 					ui.Show(func() bool { return strings.TrimSpace(detailFn()) != "" }, func() {
 						ui.Text(detailFn).Style(s.FontSize(theme.FontControl), s.LineHeight(1.5), s.TextColor(mutedCol))
 					})
+					p.MountChildren()
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Wrap(true), s.Justify(s.End), s.Padding(theme.Space20), s.Gap(theme.Space8), s.Align(s.Center)).Children(func() {
 					action.Button(action.ButtonSpec{

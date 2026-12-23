@@ -161,7 +161,7 @@ func TestSidebarEnglishOverflowMenusAndCompactDrawer(t *testing.T) {
 			state.SidebarTopNavHome,
 			testSidebarShortcutScheduled,
 			testSidebarShortcutHosts,
-			state.SidebarShortcutGallery,
+			testSidebarShortcutGallery,
 			testSidebarShortcutPullRequests,
 			state.SidebarShortcutExtensions,
 		})

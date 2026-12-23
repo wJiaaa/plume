@@ -1,6 +1,6 @@
 // tool_refs.go 负责 image_generate 纯契约参考图输入解析：
-// 支持 #1/#2 会话历史图由新到旧确定性聚合（画廊索引 + media.rw/list_meta）、media:// 引用、
-// 工作区路径读取与严格魔数校验、以及工作区外/敏感路径经 approval.request 的显式用户审批拦截。
+// 直接基于 media.rw/list_meta 由新到旧确定性解析 #1/#2 会话历史图（涵盖生图/上传/截屏/批注），
+// 支持 media:// 引用、工作区路径读取与严格魔数校验，以及工作区外/敏感路径经 approval.request 的显式用户审批拦截。
 package image
 
 import (
@@ -28,32 +28,35 @@ const (
 
 var hashRefRe = regexp.MustCompile(`^#(\d+)$`)
 
+type referenceInputNode struct {
+	MediaRef      string
+	MediaType     string
+	Width         int
+	Height        int
+	FromWorkspace bool
+}
+
 type resolvedInputImages struct {
-	ParentImageID string
-	SourceMedias  []string
-	ShapeHint     float64
-	GivenNodes    []Record
-	EditCount     int
+	SourceMedias   []string
+	ShapeHint      float64
+	ReferenceNodes []referenceInputNode
+	EditCount      int
 }
 
 type sessionImageCandidate struct {
-	MediaRef   string
-	MediaType  string
-	RecordID   string
-	AskText    string
-	Width      int
-	Height     int
-	At         time.Time
-	KnownDrawn bool
-	BatchIndex int
-	ListOrder  int
+	MediaRef  string
+	MediaType string
+	Width     int
+	Height    int
+	At        time.Time
+	ListOrder int
 }
 
-// collectSessionHistoryImages 聚合画廊索引中的本会话生成图与 media.rw/list_meta 返回的会话媒体，
-// 按时间由新到旧确定性排序，确保 #1 恒为当前会话最新一张图片。
-func collectSessionHistoryImages(ctx context.Context, run pluginsdk.ToolRun, store *Store) []sessionImageCandidate {
+// collectSessionHistoryImages 通过宿主 media.rw/list_meta 聚合当前会话图片（涵盖生图、用户上传、截屏与批注），
+// 按更新时间由新到旧确定性排序，确保 #1 恒为当前会话最新一张图片。
+func collectSessionHistoryImages(ctx context.Context, run pluginsdk.ToolRun) []sessionImageCandidate {
 	sid := strings.TrimSpace(run.Call.SessionID)
-	if sid == "" {
+	if sid == "" || run.Host == nil {
 		return nil
 	}
 
@@ -88,59 +91,23 @@ func collectSessionHistoryImages(ctx context.Context, run pluginsdk.ToolRun, sto
 		}
 	}
 
-	// 1. 画廊索引中本会话生成图（携带精确时间戳、RecordID、BatchIndex 与 AskText）。
-	if store != nil {
-		for _, rec := range store.SessionRecords(sid) {
-			ref := RecordMediaRef(rec)
-			if ref == "" {
-				continue
-			}
-			upsert(sessionImageCandidate{
-				MediaRef:   ref,
-				MediaType:  rec.MediaType,
-				RecordID:   rec.ID,
-				AskText:    rec.AskText,
-				Width:      rec.Width,
-				Height:     rec.Height,
-				At:         rec.CreatedAt,
-				KnownDrawn: true,
-				BatchIndex: rec.BatchIndex,
-				ListOrder:  -1,
-			})
+	metaItems := fetchSessionMediaMeta(ctx, run.Media(), sid)
+	for idx, item := range metaItems {
+		if item.MIME != "" && !isSupportedImageMIME(item.MIME) {
+			continue
 		}
-	}
-
-	// 2. 宿主 media.rw/list_meta 返回的本会话媒体元数据（含用户上传附件、截图与标注副本）。
-	if run.Host != nil {
-		metaItems := fetchSessionMediaMeta(ctx, run.Media(), sid)
-		for idx, item := range metaItems {
-			if item.MIME != "" && !isSupportedImageMIME(item.MIME) {
-				continue
-			}
-			var at time.Time
-			if item.UpdatedAtUnix > 0 {
-				at = time.Unix(item.UpdatedAtUnix, 0)
-			}
-			recID := ""
-			knownDrawn := false
-			if store != nil {
-				if rec, ok := store.FindByMediaPath(sid, item.MediaRef); ok {
-					recID = rec.ID
-					knownDrawn = true
-				}
-			}
-			upsert(sessionImageCandidate{
-				MediaRef:   item.MediaRef,
-				MediaType:  item.MIME,
-				RecordID:   recID,
-				Width:      item.Width,
-				Height:     item.Height,
-				At:         at,
-				KnownDrawn: knownDrawn,
-				BatchIndex: -1,
-				ListOrder:  idx,
-			})
+		var at time.Time
+		if item.UpdatedAtUnix > 0 {
+			at = time.Unix(item.UpdatedAtUnix, 0)
 		}
+		upsert(sessionImageCandidate{
+			MediaRef:  item.MediaRef,
+			MediaType: item.MIME,
+			Width:     item.Width,
+			Height:    item.Height,
+			At:        at,
+			ListOrder: idx,
+		})
 	}
 
 	out := make([]sessionImageCandidate, 0, len(orderKeys))
@@ -154,17 +121,8 @@ func collectSessionHistoryImages(ctx context.Context, run pluginsdk.ToolRun, sto
 }
 
 func mergeCandidate(dst *sessionImageCandidate, src sessionImageCandidate) {
-	if dst.RecordID == "" && src.RecordID != "" {
-		dst.RecordID = src.RecordID
-	}
-	if src.KnownDrawn {
-		dst.KnownDrawn = true
-	}
 	if dst.MediaType == "" && src.MediaType != "" {
 		dst.MediaType = src.MediaType
-	}
-	if dst.AskText == "" && src.AskText != "" {
-		dst.AskText = src.AskText
 	}
 	if dst.Width <= 0 && src.Width > 0 {
 		dst.Width = src.Width
@@ -172,19 +130,13 @@ func mergeCandidate(dst *sessionImageCandidate, src sessionImageCandidate) {
 	if dst.Height <= 0 && src.Height > 0 {
 		dst.Height = src.Height
 	}
-	if dst.BatchIndex < 0 && src.BatchIndex >= 0 {
-		dst.BatchIndex = src.BatchIndex
-	}
 	if dst.ListOrder < 0 && src.ListOrder >= 0 {
 		dst.ListOrder = src.ListOrder
 	}
 	if dst.At.IsZero() && !src.At.IsZero() {
 		dst.At = src.At
-	} else if !dst.At.IsZero() && !src.At.IsZero() {
-		// 若画廊已有精确毫秒时间戳且与 list_meta 秒级时间相同，保留更精确的画廊时间；否则取较新时间。
-		if src.At.Unix() > dst.At.Unix() || (src.At.Unix() == dst.At.Unix() && dst.At.Nanosecond() == 0 && src.At.Nanosecond() > 0) {
-			dst.At = src.At
-		}
+	} else if !dst.At.IsZero() && !src.At.IsZero() && src.At.After(dst.At) {
+		dst.At = src.At
 	}
 }
 
@@ -195,15 +147,9 @@ func compareSessionCandidateNewestFirst(a, b sessionImageCandidate) int {
 		}
 		return 1
 	}
-	// 同时间戳时，保留 list_meta 原始同消息先后顺序（如 upload-A 在 upload-B 之前），其次按 BatchIndex 升序与引用字典序。
+	// 同时间戳时保留 list_meta 原始同消息先后顺序（如 upload-A 在 upload-B 之前），其次按引用字典序。
 	if a.ListOrder >= 0 && b.ListOrder >= 0 && a.ListOrder != b.ListOrder {
 		if a.ListOrder < b.ListOrder {
-			return -1
-		}
-		return 1
-	}
-	if a.BatchIndex >= 0 && b.BatchIndex >= 0 && a.BatchIndex != b.BatchIndex {
-		if a.BatchIndex < b.BatchIndex {
 			return -1
 		}
 		return 1
@@ -224,7 +170,7 @@ func fetchSessionMediaMeta(ctx context.Context, media *pluginsdk.MediaClient, se
 			Limit:     pluginapi.MaxViewListLimit,
 		})
 		if err != nil {
-			// 宿主未提供 list_meta 或测试未开启该动作时平滑降级到画廊索引，不阻断主链路。
+			// 宿主未提供 list_meta 或测试未开启该动作时返回已收集部分，由调用方按空历史报错。
 			return all
 		}
 		all = append(all, resp.Items...)
@@ -249,7 +195,7 @@ func isSupportedImageMIME(mt string) bool {
 	}
 }
 
-func resolveInputImages(ctx context.Context, run pluginsdk.ToolRun, store *Store, refs []string) (resolvedInputImages, bool, error) {
+func resolveInputImages(ctx context.Context, run pluginsdk.ToolRun, refs []string) (resolvedInputImages, bool, error) {
 	var res resolvedInputImages
 	if len(refs) == 0 {
 		return res, false, nil
@@ -259,17 +205,8 @@ func resolveInputImages(ctx context.Context, run pluginsdk.ToolRun, store *Store
 	var history []sessionImageCandidate
 	historyLoaded := false
 	seenSource := make(map[string]bool)
-	seenGiven := make(map[string]bool)
 
-	isDrawn := func(mediaRef string) bool {
-		if store == nil {
-			return false
-		}
-		_, ok := store.FindByMediaPath("", mediaRef)
-		return ok
-	}
-
-	recordSource := func(mediaRef, mediaType string, w, h int, knownDrawn bool, askText string, at time.Time) {
+	recordSource := func(mediaRef, mediaType string, w, h int, fromWorkspace bool) {
 		if w > 0 && h > 0 && res.ShapeHint <= 0 {
 			res.ShapeHint = float64(w) / float64(h)
 		}
@@ -280,17 +217,12 @@ func resolveInputImages(ctx context.Context, run pluginsdk.ToolRun, store *Store
 		if !seenSource[normRef] {
 			seenSource[normRef] = true
 			res.SourceMedias = append(res.SourceMedias, normRef)
-		}
-		if !knownDrawn && !seenGiven[normRef] && !isDrawn(normRef) {
-			seenGiven[normRef] = true
-			res.GivenNodes = append(res.GivenNodes, Record{
-				Kind:      RecordKindGiven,
-				MediaPath: normRef,
-				MediaType: mediaType,
-				Width:     w,
-				Height:    h,
-				AskText:   askText,
-				CreatedAt: at,
+			res.ReferenceNodes = append(res.ReferenceNodes, referenceInputNode{
+				MediaRef:      normRef,
+				MediaType:     mediaType,
+				Width:         w,
+				Height:        h,
+				FromWorkspace: fromWorkspace,
 			})
 		}
 	}
@@ -304,7 +236,7 @@ func resolveInputImages(ctx context.Context, run pluginsdk.ToolRun, store *Store
 		// 1. #N 会话历史图索引（由新到旧，#1 为最新一张）。
 		if m := hashRefRe.FindStringSubmatch(ref); len(m) == 2 {
 			if !historyLoaded {
-				history = collectSessionHistoryImages(ctx, run, store)
+				history = collectSessionHistoryImages(ctx, run)
 				historyLoaded = true
 			}
 			idx, _ := strconv.Atoi(m[1])
@@ -312,14 +244,11 @@ func resolveInputImages(ctx context.Context, run pluginsdk.ToolRun, store *Store
 				return resolvedInputImages{}, false, fmt.Errorf("reference %s out of range (session has %d image(s))", ref, len(history))
 			}
 			cand := history[idx-1]
-			if res.ParentImageID == "" && cand.RecordID != "" {
-				res.ParentImageID = cand.RecordID
-			}
-			mt, w, h, err := probeMediaRef(ctx, run, cand.MediaRef, cand.MediaType, cand.Width, cand.Height, cand.KnownDrawn)
+			mt, w, h, err := probeMediaRef(ctx, run, cand.MediaRef, cand.MediaType, cand.Width, cand.Height)
 			if err != nil {
 				return resolvedInputImages{}, false, fmt.Errorf("read %s: %w", ref, err)
 			}
-			recordSource(cand.MediaRef, mt, w, h, cand.KnownDrawn, cand.AskText, cand.At)
+			recordSource(cand.MediaRef, mt, w, h, false)
 			res.EditCount++
 			continue
 		}
@@ -329,25 +258,11 @@ func resolveInputImages(ctx context.Context, run pluginsdk.ToolRun, store *Store
 			if !pluginapi.IsSafeMediaRef(ref) {
 				return resolvedInputImages{}, false, fmt.Errorf("unsafe media reference %q", ref)
 			}
-			knownDrawn := false
-			if store != nil {
-				if rec, ok := store.FindByMediaPath(sid, ref); ok {
-					knownDrawn = true
-					if res.ParentImageID == "" {
-						res.ParentImageID = rec.ID
-					}
-				} else if rec, ok := store.FindByMediaPath("", ref); ok {
-					knownDrawn = true
-					if res.ParentImageID == "" {
-						res.ParentImageID = rec.ID
-					}
-				}
-			}
-			mt, w, h, err := probeMediaRef(ctx, run, ref, mimeFromMediaRef(ref), 0, 0, knownDrawn)
+			mt, w, h, err := probeMediaRef(ctx, run, ref, mimeFromMediaRef(ref), 0, 0)
 			if err != nil {
 				return resolvedInputImages{}, false, fmt.Errorf("reference %q: %w", ref, err)
 			}
-			recordSource(ref, mt, w, h, knownDrawn, "", time.Time{})
+			recordSource(ref, mt, w, h, false)
 			res.EditCount++
 			continue
 		}
@@ -375,7 +290,7 @@ func resolveInputImages(ctx context.Context, run pluginsdk.ToolRun, store *Store
 
 		savedRef := saveReferenceToMedia(ctx, run, MediaFilename(pathInfo.ReadPath), mt, raw)
 		if savedRef != "" {
-			recordSource(savedRef, mt, w, h, false, "", time.Time{})
+			recordSource(savedRef, mt, w, h, true)
 		} else if w > 0 && h > 0 && res.ShapeHint <= 0 {
 			res.ShapeHint = float64(w) / float64(h)
 		}
@@ -427,7 +342,6 @@ func probeMediaRef(
 	run pluginsdk.ToolRun,
 	mediaRef, hintMIME string,
 	hintW, hintH int,
-	allowMetaFallback bool,
 ) (mediaType string, width, height int, err error) {
 	if run.Host != nil {
 		obj, readErr := run.Media().Read(ctx, mediaRef)
@@ -445,7 +359,7 @@ func probeMediaRef(
 		if readErr != nil {
 			var perr *pluginapi.Error
 			isNotFound := errors.As(readErr, &perr) && (perr.Code == pluginapi.CodeNotFound || perr.Code == pluginapi.CodeUnsupported)
-			if !isNotFound || (!allowMetaFallback && (hintW <= 0 || hintH <= 0)) {
+			if !isNotFound || hintW <= 0 || hintH <= 0 {
 				return "", 0, 0, readErr
 			}
 		}
@@ -499,7 +413,9 @@ func classifyPathReference(rawRef, cwd string) (pathRefClassification, error) {
 
 	slashRef := strings.ReplaceAll(ref, `\`, "/")
 	isHome := slashRef == "~" || strings.HasPrefix(slashRef, "~/")
-	isWinDrive := len(slashRef) >= 2 && ((slashRef[0] >= 'a' && slashRef[0] <= 'z') || (slashRef[0] >= 'A' && slashRef[0] <= 'Z')) && slashRef[1] == ':'
+	isWinDrive := len(slashRef) >= 2 &&
+		((slashRef[0] >= 'a' && slashRef[0] <= 'z') || (slashRef[0] >= 'A' && slashRef[0] <= 'Z')) &&
+		slashRef[1] == ':'
 	isUNC := strings.HasPrefix(slashRef, "//")
 	isAbs := strings.HasPrefix(slashRef, "/") || isWinDrive || isUNC
 

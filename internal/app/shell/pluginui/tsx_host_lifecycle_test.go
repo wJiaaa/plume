@@ -463,11 +463,22 @@ export default function PanelOv() {
 
 func TestTSXExternalLinksNoGestureLeakAndLinkOpenerRouting(t *testing.T) {
 	var hostActions []uischema.HostAction
+	type extCall struct {
+		url, sid string
+	}
+	var extCalls []extCall
 	mgr, rt, _ := newTestHarness(t, func(cfg *ManagerConfig) {
 		cfg.SessionIDFn = func() string { return "sess-link-1" }
 		cfg.HostActionFn = func(_ context.Context, _ string, act uischema.HostAction) (json.RawMessage, error) {
+			if err := act.Validate(); err != nil {
+				return nil, err
+			}
 			hostActions = append(hostActions, act)
 			return json.RawMessage(`{"ok":true}`), nil
+		}
+		cfg.OpenExternalFn = func(_ context.Context, rawURL, sessionID string) error {
+			extCalls = append(extCalls, extCall{url: rawURL, sid: sessionID})
+			return nil
 		}
 	})
 	var openerURL atomic.Value
@@ -531,16 +542,16 @@ export default function LinkPanel() {
 	}, 520, 320)
 	defer tt.Close()
 
-	// 1. PlumeHost.openExternal 走 HostActionOpenExternal，且绝不向手势表泄漏未消费令牌。
+	// 1. PlumeHost.openExternal 直走受控 OpenExternalFn，既不绕道需要跨进程手势令牌的 HostAction，也不向手势表泄漏未消费令牌。
 	if err := tt.Click("OpenExtBtn"); err != nil {
 		t.Fatalf("click OpenExtBtn: %v", err)
 	}
 	waitForTestText(t, tt, "ext-ok")
-	if len(hostActions) != 1 || hostActions[0].Kind != uischema.HostActionOpenExternal || hostActions[0].Target != "https://example.com/ext" {
-		t.Fatalf("unexpected hostActions: %+v", hostActions)
+	if len(extCalls) != 1 || extCalls[0].url != "https://example.com/ext" || extCalls[0].sid != "sess-link-1" {
+		t.Fatalf("unexpected extCalls: %+v", extCalls)
 	}
-	if hostActions[0].GestureToken != "" {
-		t.Fatalf("direct UI HostActionOpenExternal must not mint redundant gesture token, got %q", hostActions[0].GestureToken)
+	if len(hostActions) != 0 {
+		t.Fatalf("direct UI openExternal must not route through HostAction, got %+v", hostActions)
 	}
 	mgr.mu.RLock()
 	leakedGestures := len(mgr.st.gestures)
@@ -565,8 +576,8 @@ export default function LinkPanel() {
 	if got, _ := openerURL.Load().(string); got != "https://example.com/inapp" {
 		t.Fatalf("expected PlumeMarkdown link routed to link_opener, got %q", got)
 	}
-	if len(hostActions) != 1 {
-		t.Fatalf("link_opener-handled markdown click must not also trigger HostActionOpenExternal, got %+v", hostActions)
+	if len(extCalls) != 1 || len(hostActions) != 0 {
+		t.Fatalf("link_opener-handled markdown click must not also trigger external open: extCalls=%+v hostActions=%+v", extCalls, hostActions)
 	}
 	mgr.mu.RLock()
 	leakedGestures = len(mgr.st.gestures)

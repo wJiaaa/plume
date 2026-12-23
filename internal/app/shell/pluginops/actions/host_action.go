@@ -17,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/wJiaaa/plume/pkg/uischema"
 
+	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
@@ -170,6 +171,7 @@ func (h *Host) handleActionOnUI(
 			}
 			sid = resolved
 		}
+		h.leavePluginRailPageOnUI()
 		h.deps.OpenSession(sid)
 		res["sessionId"] = sid
 		return nil
@@ -200,21 +202,14 @@ func (h *Host) handleActionOnUI(
 		}
 		return nil
 	case uischema.HostActionDraftInSession:
-		h.handleDraftInSession(sid, pstr("text"), act)
-		res["sessionId"] = sid
+		resolvedSID, err := h.handleDraftInSessionOnUI(pluginID, sid, pstr("text"), act)
+		if err != nil {
+			return err
+		}
+		res["sessionId"] = resolvedSID
 		return nil
 	case uischema.HostActionSend:
-		text := pstr("text")
-		if text == "" {
-			return errors.New("send requires non-empty text")
-		}
-		if h.deps.SendToSession == nil {
-			return errors.New("turn controller unavailable")
-		}
-		turnID, err := h.deps.SendToSession(sid, text, commands.DeliveryDefault)
-		res["sessionId"] = sid
-		res["turnId"] = turnID
-		return err
+		return h.handleSendOnUI(pluginID, sid, pstr("text"), act, res)
 	default:
 		return fmt.Errorf("unsupported host action %q", act.Kind)
 	}
@@ -397,9 +392,31 @@ func (h *Host) ClosePanel(pluginID, target string, payload map[string]any) {
 	}
 }
 
-func (h *Host) handleDraftInSession(sid, text string, act uischema.HostAction) {
+func (h *Host) handleDraftInSessionOnUI(pluginID, sid, text string, act uischema.HostAction) (string, error) {
 	rawRefs, _ := act.Payload["attachMediaRefs"].([]any)
-	targetSID := cmp.Or(strings.TrimSpace(sid), h.activeSessionIDOnUI())
+	if err := h.requireAttachMediaCapability(pluginID, rawRefs); err != nil {
+		return "", err
+	}
+	explicitSID := strings.TrimSpace(sid)
+	targetSID := cmp.Or(explicitSID, h.activeSessionIDOnUI())
+	if ParseHostBool(act.Payload, "openSession") {
+		if explicitSID != "" {
+			if h.deps.App != nil {
+				resolved, ok := sessionops.ResolveMainStageSessionID(h.deps.App, explicitSID)
+				if !ok {
+					return "", fmt.Errorf("session %q is hidden and cannot be opened on main stage: %w", explicitSID, os.ErrNotExist)
+				}
+				targetSID = resolved
+			}
+			if !h.hasKnownSessionOnUI(targetSID) {
+				return "", fmt.Errorf("session %q not found: %w", targetSID, os.ErrNotExist)
+			}
+		}
+		h.leavePluginRailPageOnUI()
+		if explicitSID != "" && h.deps.OpenSession != nil {
+			h.deps.OpenSession(targetSID)
+		}
+	}
 	attachPaths := ResolveAuthorizedAttachMediaPaths(h.workCtx(), h.mediaStoreOnUI(), targetSID, rawRefs)
 	if h.deps.ApplyComposerDraft != nil {
 		h.deps.ApplyComposerDraft(h.deps.App.DraftTarget(targetSID), text, act.Payload["append"] == true, attachPaths)
@@ -408,6 +425,138 @@ func (h *Host) handleDraftInSession(sid, text string, act uischema.HostAction) {
 		win.Show()
 		win.Focus()
 	}
+	return targetSID, nil
+}
+
+func (h *Host) handleSendOnUI(pluginID, sid, text string, act uischema.HostAction, res map[string]any) error {
+	rawRefs, _ := act.Payload["attachMediaRefs"].([]any)
+	if err := h.requireAttachMediaCapability(pluginID, rawRefs); err != nil {
+		return err
+	}
+	hasRawRefs := hasNonEmptyRefItems(rawRefs)
+	openSession := ParseHostBool(act.Payload, "openSession")
+	focusWindow := ParseHostBool(act.Payload, "focusWindow")
+	// 允许用户仅附带批注标绘图而不输入文字直接发送；仅当文本与附件均为空时拒绝。
+	if text == "" && !hasRawRefs {
+		return errors.New("send requires non-empty text or attachMediaRefs")
+	}
+
+	if !hasRawRefs && !openSession {
+		if h.deps.SendToSession == nil {
+			return errors.New("turn controller unavailable")
+		}
+		turnID, err := h.deps.SendToSession(sid, text, commands.DeliveryDefault)
+		res["sessionId"] = sid
+		res["turnId"] = turnID
+		if err == nil {
+			res["sent"] = true
+			res["mode"] = "sent"
+		}
+		return err
+	}
+
+	if h.deps.App == nil {
+		return errors.New("host app unavailable")
+	}
+	targetSID := cmp.Or(strings.TrimSpace(sid), h.activeSessionIDOnUI())
+	if targetSID == "" {
+		return errors.New("send target session is required")
+	}
+	if resolved, ok := sessionops.ResolveMainStageSessionID(h.deps.App, targetSID); !ok {
+		return fmt.Errorf("session %q is hidden and cannot be opened on main stage: %w", targetSID, os.ErrNotExist)
+	} else {
+		targetSID = resolved
+	}
+	if !h.hasKnownSessionOnUI(targetSID) {
+		return fmt.Errorf("session %q not found: %w", targetSID, os.ErrNotExist)
+	}
+
+	var attachPaths []string
+	if hasRawRefs {
+		attachPaths = ResolveAuthorizedAttachMediaPaths(h.workCtx(), h.mediaStoreOnUI(), targetSID, rawRefs)
+		if len(attachPaths) == 0 {
+			return errors.New("media reference unauthorized or unavailable")
+		}
+	}
+
+	app := h.deps.App
+	hasDraft := app.SnapshotSessionDraft(targetSID).HasContent() || app.HasSessionDraft(targetSID)
+	if openSession {
+		h.leavePluginRailPageOnUI()
+		if h.deps.OpenSession != nil {
+			h.deps.OpenSession(targetSID)
+		}
+	}
+
+	targetView := app.Views[targetSID]
+	if !hasDraft && targetView != nil && !targetView.Loading && !targetView.Truncating &&
+		!targetView.Disposed && targetView.Cancel == nil && h.deps.SendToView != nil {
+		atts := make([]state.PendingAttachment, 0, len(attachPaths))
+		loadedAll := true
+		for _, p := range attachPaths {
+			att, err := deskmedia.LoadFileAttachment(app, p)
+			if err != nil {
+				loadedAll = false
+				break
+			}
+			atts = append(atts, att)
+		}
+		if loadedAll && h.deps.SendToView(targetView, false, text, atts, nil, commands.DeliveryDefault, false) {
+			if win := h.mainWindow(); focusWindow && win != nil {
+				win.Show()
+				win.Focus()
+			}
+			res["sent"] = true
+			res["mode"] = "sent"
+			res["sessionId"] = targetSID
+			return nil
+		}
+	}
+
+	// 会话正在生成、加载中、已有未发草稿或直发未受理时，安全降级为追加写草稿并打开会话，避免打断或漏发。
+	if !openSession {
+		h.leavePluginRailPageOnUI()
+		if h.deps.OpenSession != nil {
+			h.deps.OpenSession(targetSID)
+		}
+	}
+	if h.deps.ApplyComposerDraft == nil {
+		return errors.New("composer draft target unavailable")
+	}
+	h.deps.ApplyComposerDraft(app.DraftTarget(targetSID), text, true, attachPaths)
+	if win := h.mainWindow(); focusWindow && win != nil {
+		win.Show()
+		win.Focus()
+	}
+	res["sent"] = false
+	res["mode"] = "drafted"
+	res["sessionId"] = targetSID
+	return nil
+}
+
+func (h *Host) hasKnownSessionOnUI(sessionID string) bool {
+	sid := strings.TrimSpace(sessionID)
+	if h == nil || h.deps.App == nil || sid == "" {
+		return false
+	}
+	app := h.deps.App
+	if _, ok := app.FindSession(sid); ok || app.Views[sid] != nil {
+		return true
+	}
+	if h.rt != nil && h.rt.Data != nil && h.rt.Data.Store != nil {
+		_, err := h.rt.Data.Store.Get(context.Background(), sid)
+		return err == nil
+	}
+	return false
+}
+
+func hasNonEmptyRefItems(rawRefs []any) bool {
+	for _, item := range rawRefs {
+		if ref, ok := item.(string); ok && strings.TrimSpace(ref) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveAuthorizedAttachMediaPaths 过滤并解析经跨会话权限与归属校验的 attachMediaRefs，返回受控本地文件绝对路径列表。

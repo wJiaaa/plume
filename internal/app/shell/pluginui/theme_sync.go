@@ -625,6 +625,7 @@ func (a *ExternalUIAdapter) ensureTSXHost() *tsxhost.Controller {
 			}
 			return a.OpenLink(rawURL, sessionID, false)
 		}
+		deps.OpenExternal = mgr.cfg.OpenExternalFn
 		deps.HostAction = mgr.cfg.HostActionFn
 		deps.OnErrorToast = mgr.cfg.OnErrorToast
 		deps.OnConsole = mgr.cfg.OnTSXConsole

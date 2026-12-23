@@ -70,12 +70,16 @@ export default function View() {
 			var genCounter atomic.Int64
 			genCounter.Store(1)
 
+			pluginID := "com.acme.matrix-" + strings.ReplaceAll(string(kind), "_", "-")
+			slotID := "slot-" + strings.ReplaceAll(string(kind), "_", "-")
+			slotDecl := buildMatrixSlotDecl(kind, slotID)
+
 			rt.mountFn = func(_ context.Context, _ string, req pluginapi.UIMountRequest) (json.RawMessage, string, error) {
 				mountCalls.Add(1)
 				lastMountKind.Store(req.Kind)
 				lastMountSID.Store(req.SurfaceID)
 				lastMountSeq.Store(req.MountSeq)
-				return json.RawMessage(`{"ok":true}`), strconv.FormatInt(genCounter.Load(), 10), nil
+				return json.RawMessage(`{"ok":true}`), "inst:" + pluginID + ":" + strconv.FormatInt(genCounter.Load(), 10), nil
 			}
 			rt.unmountFn = func(_, _ string, body pluginapi.UIUnmountBody) error {
 				lastUnmountReason.Store(body.Reason)
@@ -87,10 +91,6 @@ export default function View() {
 					Result: json.RawMessage(`{"tag":"rpc-ok:` + req.Method + `"}`),
 				}, nil
 			}
-
-			pluginID := "com.acme.matrix-" + strings.ReplaceAll(string(kind), "_", "-")
-			slotID := "slot-" + strings.ReplaceAll(string(kind), "_", "-")
-			slotDecl := buildMatrixSlotDecl(kind, slotID)
 
 			slots := []pluginapi.UISlotDecl{slotDecl}
 			if kind == pluginapi.UISlotPageSidebar {
@@ -235,17 +235,17 @@ export default function View() {
 				t.Fatalf("expected mounted surfaceID and mountSeq for %s, got sid=%q seq=%d", kind, mountedSID, mountedSeq)
 			}
 			// 3b. 旧代际与旧序号 ui.publish 必须被拒收，当前有效代际允许投递。
-			if mgr.DispatchTSXPublishEvent(pluginID, "1", pluginapi.UIPublishBody{
+			if mgr.DispatchTSXPublishEvent(pluginID, "inst:"+pluginID+":1", pluginapi.UIPublishBody{
 				SurfaceID: mountedSID, Event: "stale.event", MountSeq: mountedSeq,
 			}) {
 				t.Fatalf("stale instance generation publish must be rejected for %s", kind)
 			}
-			if mgr.DispatchTSXPublishEvent(pluginID, "2", pluginapi.UIPublishBody{
+			if mgr.DispatchTSXPublishEvent(pluginID, "inst:"+pluginID+":2", pluginapi.UIPublishBody{
 				SurfaceID: mountedSID, Event: "stale.seq", MountSeq: mountedSeq + 99,
 			}) {
 				t.Fatalf("mismatched mountSeq publish must be rejected for %s", kind)
 			}
-			if !mgr.DispatchTSXPublishEvent(pluginID, "2", pluginapi.UIPublishBody{
+			if !mgr.DispatchTSXPublishEvent(pluginID, "inst:"+pluginID+":2", pluginapi.UIPublishBody{
 				SurfaceID: mountedSID, Event: "live.event", MountSeq: mountedSeq,
 			}) {
 				t.Fatalf("current generation publish must be delivered for %s", kind)

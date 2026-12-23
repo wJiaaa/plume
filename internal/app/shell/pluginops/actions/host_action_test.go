@@ -505,6 +505,24 @@ func TestHostOpenURLSecurityGuards(t *testing.T) {
 	if len(replaced) != 1 || replaced[0] != "https://example.com/next" {
 		t.Fatalf("期望替换为新回调打开 https://example.com/next，实际=%v", replaced)
 	}
+
+	// OpenExternalURL 供进程内已完成受信任点击核验的 TSX 宿主后台安全调用：合法 https 经 CallUI 放行，危险协议与本地文件被拒，宿主关闭后返回 context.Canceled。
+	if err := h.OpenExternalURL(context.Background(), "https://example.com/tsx-ext", "sess-1"); err != nil {
+		t.Fatalf("OpenExternalURL 合法 https 打开失败: %v", err)
+	}
+	if len(replaced) != 2 || replaced[1] != "https://example.com/tsx-ext" {
+		t.Fatalf("期望 OpenExternalURL 打开 https://example.com/tsx-ext，实际=%v", replaced)
+	}
+	if err := h.OpenExternalURL(context.Background(), localHTML, "sess-1"); !errors.As(err, &blocked) {
+		t.Fatalf("OpenExternalURL 本地 html 应返回 SchemeBlockedError，实际=%v", err)
+	}
+	if err := h.OpenExternalURL(context.Background(), "javascript:alert(1)", "sess-1"); err == nil {
+		t.Fatal("OpenExternalURL 危险协议必须拒绝")
+	}
+	h.Close()
+	if err := h.OpenExternalURL(context.Background(), "https://example.com/after-close", "sess-1"); !errors.Is(err, context.Canceled) {
+		t.Fatalf("宿主关闭后 OpenExternalURL 应返回 context.Canceled，实际=%v", err)
+	}
 }
 
 func TestHostPublishGenerationFenceAndWebForward(t *testing.T) {

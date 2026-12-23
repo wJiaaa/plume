@@ -82,11 +82,11 @@ func registerPlumeWidgets(app *tsx.App, host *Host, rec *surfaceRecord) {
 		},
 	}
 	if host != nil {
-		mediaHooks.ResolveImageRef = func(pid, ref string) (*ui.Bitmap, bool) {
+		mediaHooks.ResolveImageRef = func(pid, ref string, maxSide int) (*ui.Bitmap, bool) {
 			if host.ResolveImageRef == nil {
 				return nil, false
 			}
-			return host.ResolveImageRef(pid, ref)
+			return host.ResolveImageRef(pid, ref, maxSide)
 		}
 		mediaHooks.ImageReadyRev = host.ImageReadyRev
 	}

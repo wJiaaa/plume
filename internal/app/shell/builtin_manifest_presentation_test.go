@@ -71,12 +71,10 @@ func TestBuiltinManifestPresentationMatchesCatalogAndEntries(t *testing.T) {
 		}
 	}
 	checkPages("zh-Hans", map[string]entryCopy{
-		"ext:plume.image:gallery": {"画廊", "AI 生图作品相册与改图"},
-		"ext:plume.bots:bots":     {"拍档", ""},
+		"ext:plume.bots:bots": {"拍档", ""},
 	})
 	checkPages("en", map[string]entryCopy{
-		"ext:plume.image:gallery": {"Gallery", "Generated images and editing"},
-		"ext:plume.bots:bots":     {"Partners", ""},
+		"ext:plume.bots:bots": {"Partners", ""},
 	})
 
 	checkPanels := func(lang string, want map[string]entryCopy) {

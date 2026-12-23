@@ -207,10 +207,10 @@ func TestNativeOverlayGuardsAndBuiltinPanelSpecMetadata(t *testing.T) {
 	})
 	var pageCall func(string, json.RawMessage, func(json.RawMessage, error))
 	mgr.RegisterNativeView(NativeViewKey{
-		PluginID: "plume.image", Slot: pluginapi.UISlotPage, SlotID: "gallery",
+		PluginID: "plume.bots", Slot: pluginapi.UISlotPage, SlotID: "bots",
 	}, func(v pluginsurface.View) {
 		pageCall = v.Call
-		ui.Text("image-gallery")
+		ui.Text("bots-page")
 	})
 
 	adapter := NewExternalUIAdapter(ExternalUIAdapterConfig{
@@ -218,7 +218,7 @@ func TestNativeOverlayGuardsAndBuiltinPanelSpecMetadata(t *testing.T) {
 		CatalogFn: func() []ExternalSlotEntry {
 			return []ExternalSlotEntry{
 				{PluginID: "plume.worktree", Origin: "builtin", DisplayName: "Worktree", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotNativeSettings, ID: "worktree-settings"}},
-				{PluginID: "plume.image", Origin: "builtin", DisplayName: "Image", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery"}},
+				{PluginID: "plume.bots", Origin: "builtin", DisplayName: "Bots", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots"}},
 				{PluginID: "plume.side-chat", Origin: "builtin", DisplayName: "Side Chat", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "side-chat", Title: "侧边聊天", MultiInstance: true}},
 				{PluginID: "plume.subagents", Origin: "builtin", DisplayName: "Subagents", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "subagents", Title: "子智能体"}},
 				{PluginID: "plume.browser", Origin: "builtin", DisplayName: "Browser", Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPanel, ID: "browser-panel", Title: "浏览器"}},
@@ -234,7 +234,7 @@ func TestNativeOverlayGuardsAndBuiltinPanelSpecMetadata(t *testing.T) {
 		theme.Bind(res)
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 			adapter.BuildPluginSettingsBody("plume.worktree")
-			adapter.BuildRailPage(locales.In("zh-Hans"), "ext:plume.image:gallery", 640, 480)
+			adapter.BuildRailPage(locales.In("zh-Hans"), "ext:plume.bots:bots", 640, 480)
 		})
 	}, 640, 480)
 	tt.Frame()
@@ -252,11 +252,11 @@ func TestNativeOverlayGuardsAndBuiltinPanelSpecMetadata(t *testing.T) {
 	}
 
 	pageCall("host.overlay_state", json.RawMessage(`{"consumesEscape":true}`), nil)
-	if !adapter.HasRailPageOverlay("ext:plume.image:gallery") {
+	if !adapter.HasRailPageOverlay("ext:plume.bots:bots") {
 		t.Fatal("expected HasRailPageOverlay true after consumesEscape=true")
 	}
 	pageCall("host.overlay_state", json.RawMessage(`{"consumesEscape":false}`), nil)
-	if adapter.HasRailPageOverlay("ext:plume.image:gallery") {
+	if adapter.HasRailPageOverlay("ext:plume.bots:bots") {
 		t.Fatal("expected HasRailPageOverlay false after close")
 	}
 

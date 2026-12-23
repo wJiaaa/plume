@@ -1,4 +1,5 @@
-// types.go 定义 plume.image 领域常量、生图进度载荷、结构化错误分类、结果详情与纯标准库参数归一化辅助。
+// types.go 定义 plume.image 领域常量、生图卡片单图载荷 CardShot、生图进度载荷、
+// 结构化错误分类、工具结果详情 ToolOutputDetails 与纯标准库参数归一化辅助。
 package image
 
 import (
@@ -12,16 +13,10 @@ import (
 )
 
 const (
-	// PluginID 是 AI 生图与画廊内置插件的保留插件 ID。
+	// PluginID 是 AI 生图内置插件的保留插件 ID。
 	PluginID = "plume.image"
 	// ToolName 是注册给 Agent 的生图/改图工具名。
 	ToolName = "image_generate"
-	// StoreKVKey 是画廊谱系索引在插件持久化 KV 中的主键名。
-	StoreKVKey = "image-gallery/index.json"
-	// RecordKindDrawn 表示由 image_generate 生成的图片记录。
-	RecordKindDrawn = "drawn"
-	// RecordKindGiven 表示作为参考输入（附件、截图、标注副本等）记录的非生成图。
-	RecordKindGiven = "given"
 
 	// ErrorHintBilling 表示模型额度用完或触发限流。
 	ErrorHintBilling = "check-billing"
@@ -51,32 +46,51 @@ type ErrorInfo struct {
 	RetryAfterMs int64  `json:"retryAfterMs,omitempty"`
 }
 
-// ToolOutputDetails 是通过 ToolResult.Details 传给宿主 media_gallery 工具卡渲染的结构化载荷。
+// CardShot 描述 image_generate 工具返回给对话流 image-card 卡片的单张成图展示载荷。
+type CardShot struct {
+	ID            string `json:"id"`
+	MediaRef      string `json:"mediaRef"`
+	ThumbRef      string `json:"thumbRef,omitempty"`
+	MIME          string `json:"mime,omitempty"`
+	Width         int    `json:"width,omitempty"`
+	Height        int    `json:"height,omitempty"`
+	Title         string `json:"title,omitempty"`
+	Prompt        string `json:"prompt,omitempty"`
+	RevisedPrompt string `json:"revisedPrompt,omitempty"`
+	Model         string `json:"model,omitempty"`
+	ModelName     string `json:"modelName,omitempty"`
+	AspectRatio   string `json:"aspectRatio,omitempty"`
+	SessionID     string `json:"sessionId,omitempty"`
+	ToolCallID    string `json:"toolCallId,omitempty"`
+	BatchIndex    int    `json:"batchIndex,omitempty"`
+	CreatedAtUnix int64  `json:"createdAtUnix,omitempty"`
+}
+
+// ToolOutputDetails 是通过 ToolResult.Details 传给宿主 image-card 工具卡渲染的结构化载荷。
 type ToolOutputDetails struct {
-	Title          string                       `json:"title,omitempty"`
-	Prompt         string                       `json:"prompt"`
-	Model          string                       `json:"model"`
-	ModelName      string                       `json:"modelName,omitempty"`
-	Protocol       string                       `json:"protocol,omitempty"`
-	AspectRatio    string                       `json:"aspectRatio,omitempty"`
-	Quality        string                       `json:"quality,omitempty"`
-	Background     string                       `json:"background,omitempty"`
-	Count          int                          `json:"count"`
-	RequestedCount int                          `json:"requestedCount,omitempty"`
-	Edit           bool                         `json:"edit,omitempty"`
-	DurationMs     int64                        `json:"durationMs,omitempty"`
-	ShapeHint      float64                      `json:"shapeHint,omitempty"`
-	SourceMedias   []string                     `json:"sourceMedias,omitempty"`
-	MediaRefs      []string                     `json:"mediaRefs,omitempty"`
-	Paths          []string                     `json:"paths,omitempty"`
-	RevisedPrompt  string                       `json:"revisedPrompt,omitempty"`
-	Records        []Record                     `json:"records,omitempty"`
-	Items          []pluginapi.MediaGalleryItem `json:"items,omitempty"`
-	Status         string                       `json:"status,omitempty"`
-	StatusTone     string                       `json:"statusTone,omitempty"`
-	Error          string                       `json:"error,omitempty"`
-	ErrorText      string                       `json:"errorText,omitempty"`
-	ErrorInfo      *ErrorInfo                   `json:"errorInfo,omitempty"`
+	Title          string     `json:"title,omitempty"`
+	Prompt         string     `json:"prompt"`
+	Model          string     `json:"model"`
+	ModelName      string     `json:"modelName,omitempty"`
+	Protocol       string     `json:"protocol,omitempty"`
+	AspectRatio    string     `json:"aspectRatio,omitempty"`
+	Quality        string     `json:"quality,omitempty"`
+	Background     string     `json:"background,omitempty"`
+	Count          int        `json:"count"`
+	RequestedCount int        `json:"requestedCount,omitempty"`
+	Edit           bool       `json:"edit,omitempty"`
+	DurationMs     int64      `json:"durationMs,omitempty"`
+	ShapeHint      float64    `json:"shapeHint,omitempty"`
+	SourceMedias   []string   `json:"sourceMedias,omitempty"`
+	MediaRefs      []string   `json:"mediaRefs,omitempty"`
+	Paths          []string   `json:"paths,omitempty"`
+	RevisedPrompt  string     `json:"revisedPrompt,omitempty"`
+	Items          []CardShot `json:"items,omitempty"`
+	Status         string     `json:"status,omitempty"`
+	StatusTone     string     `json:"statusTone,omitempty"`
+	Error          string     `json:"error,omitempty"`
+	ErrorText      string     `json:"errorText,omitempty"`
+	ErrorInfo      *ErrorInfo `json:"errorInfo,omitempty"`
 }
 
 // ProgressPayload 是执行期间经 ToolProgress 推送给对话卡片的实时进度元数据。

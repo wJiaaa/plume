@@ -41,4 +41,6 @@ func Register(app *tsx.App, h Hooks) {
 	tsx.TypedComponent[plumeIconProps](app, "PlumeIcon", mountPlumeIcon)
 	tsx.TypedComponent[plumeEmptyStateProps](app, "PlumeEmptyState", func(p tsx.Props) { mountPlumeEmptyState(p, h) })
 	tsx.TypedComponent[plumeScrollViewProps](app, "PlumeScrollView", mountPlumeScrollView)
+	tsx.TypedComponent[plumeCollapseProps](app, "PlumeCollapse", mountPlumeCollapse)
+	tsx.TypedComponent[plumeSkeletonProps](app, "PlumeSkeleton", mountPlumeSkeleton)
 }

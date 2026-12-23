@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/color"
 	"io"
 	"os"
 	"path/filepath"
@@ -29,6 +30,7 @@ import (
 
 	chattools "plume/internal/app/chat/tools"
 	"plume/internal/app/shell/pluginui"
+	"plume/internal/app/shell/turnhost/sessionops"
 	"plume/internal/app/state"
 	stateplugins "plume/internal/app/state/extensions/plugins"
 	statewf "plume/internal/app/state/workflow"
@@ -455,7 +457,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 
 	t.Run("W03_W04_CatalogCacheAndOriginIsolation", func(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
-		// W03：真实目录含 14 份内置清单与 28 项静态原生键。
+		// W03：真实目录含 11 份内置清单与 21 项静态原生键。
 		cat := collectBuiltinSlotCatalog(env.pluginRT)
 		if err := env.h.app.pluginUIMgr.ValidateBuiltinViewBindings(cat); err != nil {
 			t.Fatalf("W03 ValidateBuiltinViewBindings 失败: %v", err)
@@ -463,28 +465,28 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 
 		// W04：停用内置插件 -> 目录版本递增且 RailPage 消失 -> 重启用后恢复。
 		v1 := env.h.app.extUI.SlotSnapshotVersion()
-		if !env.h.app.extUI.HasRailPage("ext:plume.image:gallery") {
-			t.Fatal("启用态 plume.image 独立页应可达")
+		if !env.h.app.extUI.HasRailPage("ext:plume.bots:bots") {
+			t.Fatal("启用态 plume.bots 独立页应可达")
 		}
-		if err := env.runPumped("停用 plume.image", func(ctx context.Context) error {
-			return env.pluginRT.SetPluginEnabled(ctx, "plume.image", false)
+		if err := env.runPumped("停用 plume.bots", func(ctx context.Context) error {
+			return env.pluginRT.SetPluginEnabled(ctx, "plume.bots", false)
 		}); err != nil {
-			t.Fatalf("停用 plume.image 失败: %v", err)
+			t.Fatalf("停用 plume.bots 失败: %v", err)
 		}
-		if env.h.app.extUI.HasRailPage("ext:plume.image:gallery") {
-			t.Fatal("停用 plume.image 后 RailPage 必须立即可见失效")
+		if env.h.app.extUI.HasRailPage("ext:plume.bots:bots") {
+			t.Fatal("停用 plume.bots 后 RailPage 必须立即可见失效")
 		}
 		v2 := env.h.app.extUI.SlotSnapshotVersion()
 		if v2 == v1 {
 			t.Fatalf("停用后目录快照指纹应变化：v1=%d v2=%d", v1, v2)
 		}
-		if err := env.runPumped("重新启用 plume.image", func(ctx context.Context) error {
-			return env.pluginRT.SetPluginEnabled(ctx, "plume.image", true)
+		if err := env.runPumped("重新启用 plume.bots", func(ctx context.Context) error {
+			return env.pluginRT.SetPluginEnabled(ctx, "plume.bots", true)
 		}); err != nil {
-			t.Fatalf("重新启用 plume.image 失败: %v", err)
+			t.Fatalf("重新启用 plume.bots 失败: %v", err)
 		}
-		if !env.h.app.extUI.HasRailPage("ext:plume.image:gallery") {
-			t.Fatal("重新启用后 plume.image 独立页必须恢复可达")
+		if !env.h.app.extUI.HasRailPage("ext:plume.bots:bots") {
+			t.Fatal("重新启用后 plume.bots 独立页必须恢复可达")
 		}
 
 		// W04：同 ID 异来源与 EnabledOrder 变化均触发缓存指纹失效且非 builtin 永不命中原生绑定。
@@ -494,8 +496,8 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			Manager: env.h.app.pluginUIMgr,
 			CatalogFn: func() []pluginui.ExternalSlotEntry {
 				return []pluginui.ExternalSlotEntry{{
-					PluginID: "plume.image", Origin: origin, DisplayName: "Image", Generation: "g1", EnabledOrder: order,
-					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery", Title: "Image"},
+					PluginID: "plume.bots", Origin: origin, DisplayName: "Bots", Generation: "g1", EnabledOrder: order,
+					Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots", Title: "Bots"},
 				}}
 			},
 		})
@@ -513,8 +515,8 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			t.Fatalf("顺序与来源变化必须刷新缓存指纹: fp1=%d fp2=%d fp3=%d", fp1, fp2, fp3)
 		}
 		if fn, ok := env.h.app.pluginUIMgr.LookupNativeView(pluginui.ExternalSlotEntry{
-			PluginID: "plume.image", Origin: string(pluginhost.OriginMarket),
-			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery"},
+			PluginID: "plume.bots", Origin: string(pluginhost.OriginMarket),
+			Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots"},
 		}); ok || fn != nil {
 			t.Fatal("同 ID 市场来源绝不可命中内置原生视图")
 		}
@@ -533,7 +535,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		tt := ui.NewTester(func() {
 			theme.Bind(ui.NewSignal(pal))
 			ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-				ext.BuildRailPage(locales.Messages{}, "ext:plume.image:gallery", 960, 600)
+				ext.BuildRailPage(locales.Messages{}, "ext:plume.bots:bots", 960, 600)
 				ext.BuildRailPageSidebar(locales.Messages{}, stateplugins.PageSidebarReq{
 					PageID: "ext:plume.bots:bots", Width: 240,
 				})
@@ -548,6 +550,9 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				})
 				ext.BuildToolCard(locales.Messages{}, stateplugins.ToolCardReq{
 					SessionID: s1.ID, PaneID: "pane-main", CallID: "call-w05-sessions", ToolName: "send_message", Width: 520,
+				})
+				ext.BuildToolCard(locales.Messages{}, stateplugins.ToolCardReq{
+					SessionID: s1.ID, PaneID: "pane-main", CallID: "call-w05-image", ToolName: "image_generate", Width: 520,
 				})
 				ext.BuildRequestCard(stateplugins.RequestCardReq{
 					SessionID: s1.ID, PaneID: "pane-main", WindowID: state.MainWindowID,
@@ -901,52 +906,45 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 
 	t.Run("W23_W24_ImageRoundTrip", func(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
-		gen, seq := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.image", Slot: pluginapi.UISlotPage, SlotID: "gallery",
-			SurfaceID: "ext:plume.image:gallery", Shown: true,
-		})
+		// plume.image 已切为 onDemand 且零独立画廊页与 UI RPC，冷启动不应自启。
+		if gen := env.pluginRT.InstanceGen("plume.image"); gen != 0 {
+			t.Fatalf("W23 plume.image 切 onDemand 后冷启动不应自启，actual gen=%d", gen)
+		}
+		if env.h.app.extUI.HasRailPage("ext:plume.image:gallery") {
+			t.Fatal("W23 已退役的 ext:plume.image:gallery 不得再出现在内置目录")
+		}
 
-		// W23：panel_width 非法值拒绝 + 合法值写入持久化 + 重启重读一致；media_gallery.list/detail 错误流。
-		if _, err := env.invokeMountedRPC("plume.image", gen, seq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.image:gallery", Method: "image.set_panel_width",
-			Args: json.RawMessage(`{"width":-40}`),
-		}); err == nil {
-			t.Fatal("W23 非正数 width 必须被 image.set_panel_width 拒绝")
+		// 验证 sessions.db v8 通用媒体资产与血缘在重启 Runtime 后仍可跨重启读取。
+		ctx := context.Background()
+		mediaStore := sessionops.PluginMediaStore{DataDir: env.h.app.DataDir, Store: env.h.store}
+		rootRef, err := mediaStore.Save(ctx, sessionops.ImageGenMediaSessionID, "image/png", makePlan08SolidPNG(10, 10, color.RGBA{R: 50, G: 110, B: 220, A: 255}))
+		if err != nil {
+			t.Fatalf("W23 保存根图失败: %v", err)
 		}
-		if _, err := env.invokeMountedRPC("plume.image", gen, seq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.image:gallery", Method: "image.set_panel_width",
-			Args: json.RawMessage(`{"width":360}`),
+		childRef, err := mediaStore.Save(ctx, sessionops.ImageGenMediaSessionID, "image/png", makePlan08SolidPNG(10, 10, color.RGBA{R: 220, G: 90, B: 50, A: 255}))
+		if err != nil {
+			t.Fatalf("W23 保存派生图失败: %v", err)
+		}
+		if err := mediaStore.UpsertAsset(ctx, "", pluginapi.MediaAssetUpsertRequest{
+			MediaRef: rootRef, Kind: "generated", Source: opsimage.PluginID, Prompt: "w23 root prompt",
 		}); err != nil {
-			t.Fatalf("W23 image.set_panel_width(360) 失败: %v", err)
+			t.Fatalf("W23 UpsertAsset root 失败: %v", err)
 		}
-		if _, err := env.invokeMountedRPC("plume.image", gen, seq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.image:gallery", Method: pluginapi.MediaGalleryRPCList, Args: json.RawMessage(`{}`),
+		if err := mediaStore.UpsertAsset(ctx, "", pluginapi.MediaAssetUpsertRequest{
+			MediaRef: childRef, Kind: "annotated", Source: "host.annotate",
+			Parents: []pluginapi.MediaAssetParent{{MediaRef: rootRef, Relation: "annotate"}},
 		}); err != nil {
-			t.Fatalf("W23 media_gallery.list 失败: %v", err)
-		}
-		if _, err := env.invokeMountedRPC("plume.image", gen, seq, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.image:gallery", Method: pluginapi.MediaGalleryRPCDetail,
-			Args: json.RawMessage(`{"recordId":"missing-img"}`),
-		}); err == nil {
-			t.Fatal("W24 不存在图片记录的 media_gallery.detail 必须返回错误")
+			t.Fatalf("W23 UpsertAsset child 失败: %v", err)
 		}
 
 		env.restartRuntime()
-		gen2, seq2 := env.mountNativeViaManager(pluginui.NativeViewContext{
-			PluginID: "plume.image", Slot: pluginapi.UISlotPage, SlotID: "gallery",
-			SurfaceID: "ext:plume.image:gallery", Shown: true,
-		})
-		rawW, err := env.invokeMountedRPC("plume.image", gen2, seq2, pluginapi.UIRPCRequest{
-			SurfaceID: "ext:plume.image:gallery", Method: "image.get_panel_width", Args: json.RawMessage(`{}`),
-		})
-		if err != nil {
-			t.Fatalf("W23 重启后 image.get_panel_width 失败: %v", err)
+		qResp, err := mediaStore.QueryAssets(ctx, "", pluginapi.MediaAssetQueryRequest{Query: "w23 root"})
+		if err != nil || len(qResp.Items) != 1 || qResp.Items[0].MediaRef != rootRef {
+			t.Fatalf("W24 重启后 QueryAssets 未保留 v8 媒体元数据: resp=%+v err=%v", qResp, err)
 		}
-		var widthResp struct {
-			Width float64 `json:"width"`
-		}
-		if err := json.Unmarshal(rawW, &widthResp); err != nil || widthResp.Width != 360 {
-			t.Fatalf("W23 重启重读面板宽度期望 360，实际=%s err=%v", rawW, err)
+		linResp, err := mediaStore.Lineage(ctx, "", childRef)
+		if err != nil || len(linResp.Items) != 2 || len(linResp.Edges) != 1 || linResp.Edges[0].Relation != "annotate" {
+			t.Fatalf("W24 重启后 Lineage 未保留血缘边: resp=%+v err=%v", linResp, err)
 		}
 	})
 
@@ -1135,7 +1133,6 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			{"plume.side-chat", pluginapi.UISlotStartPaneItem, "side-chat-tabs"},
 			{"plume.subagents", pluginapi.UISlotMentions, "subagents-mentions"},
 			{"plume.subagents", pluginapi.UISlotStartPaneItem, "subagents-tasks"},
-			{"plume.image", pluginapi.UISlotStartPaneItem, "start-image"},
 			{"plume.worktree", pluginapi.UISlotDeleteNote, "delete_note"},
 			{"plume.browser", pluginapi.UISlotLinkOpener, "browser-link-opener"},
 			{"plume.browser", pluginapi.UISlotStartPaneItem, "browser-links"},
@@ -1249,18 +1246,18 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			return settingsUpdated && markUpdated
 		})
 
-		// 3. 真实经 CommandHub 执行代表性斜杠命令（/review、/side）。
-		env.h.applyUntil("等待 /review 与 /side 插件斜杠命令加载完成", func() bool {
-			return env.h.app.actions.Commands().HasSlashCommand("review") && env.h.app.actions.Commands().HasSlashCommand("side")
+		// 3. 真实经 CommandHub 执行代表性内置斜杠命令（/btw、/side）。
+		env.h.applyUntil("等待 /btw 与 /side 插件斜杠命令加载完成", func() bool {
+			return env.h.app.actions.Commands().HasSlashCommand("btw") && env.h.app.actions.Commands().HasSlashCommand("side")
 		})
-		var revResp pluginapi.CommandExecResponse
-		var revFound bool
-		if err := env.runPumped("W32 执行 /review 命令", func(ctx context.Context) error {
+		var btwResp pluginapi.CommandExecResponse
+		var btwFound bool
+		if err := env.runPumped("W32 执行 /btw 命令", func(ctx context.Context) error {
 			var cErr error
-			revResp, revFound, cErr = env.pluginRT.CommandHub().Execute(ctx, "/review", "", sCard.ID, env.h.app.SessionCWD(sCard.ID))
+			btwResp, btwFound, cErr = env.pluginRT.CommandHub().Execute(ctx, "/btw", "核验侧聊快捷提问", sCard.ID, env.h.app.SessionCWD(sCard.ID))
 			return cErr
-		}); err != nil || !revFound || !revResp.Handled || (strings.TrimSpace(revResp.Prompt) == "" && strings.TrimSpace(revResp.Output) == "") {
-			t.Fatalf("W32 CommandHub.Execute(/review) 未返回有效执行结果: found=%v resp=%+v err=%v", revFound, revResp, err)
+		}); err != nil || !btwFound || !btwResp.Handled {
+			t.Fatalf("W32 CommandHub.Execute(/btw) 未返回有效执行结果: found=%v resp=%+v err=%v", btwFound, btwResp, err)
 		}
 		var sideResp pluginapi.CommandExecResponse
 		var sideFound bool
@@ -1442,7 +1439,8 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 		env := newRoundTripEnv(t, nil)
 		s1 := seedTestSession(t, env.h, "W35 全量29键冷启动会话", nil)
 
-		// 为全部 22 项静态原生键指定真实插件后端实现的 RPC 探测方法（严禁返回 CodeUnsupported）。
+		// 为全部 9 个含业务 UI RPC 的内置原生视图插件指定真实探测方法；
+		// plume.image V18 image-card 为零 UI RPC 纯工具插件，在 W35 中校验冷启动 MountUI -> UnmountUI 闭环与 CodeUnsupported 隔离。
 		rpcProbeFor := map[string]struct {
 			method string
 			args   func(mountSeq uint64) string
@@ -1452,15 +1450,14 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			"plume.spawn-session": {method: "offer.dismiss", args: func(uint64) string { return `{"offerId":"probe"}` }},
 			"plume.side-chat":     {method: "sidechat.get_settings", args: func(uint64) string { return `{}` }},
 			"plume.subagents":     {method: "subagents.list_roles", args: func(uint64) string { return `{}` }},
-			"plume.image":         {method: "image.get_panel_width", args: func(uint64) string { return `{}` }},
 			"plume.preview":       {method: pluginapi.WebSurfaceRPCState, args: func(seq uint64) string { return fmt.Sprintf(`{"mountSeq":%d}`, seq) }},
 			"plume.browser":       {method: "browser.settings", args: func(uint64) string { return `{"op":"get"}` }},
 			"plume.usage":         {method: "usage.query", args: func(uint64) string { return `{"range":"all"}` }},
 			"plume.bots":          {method: "bots.list", args: func(uint64) string { return `{}` }},
 		}
 
-		// W35 Part 1：对全部 22 项静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> InvokeUIRPC -> OnUIUnmount。
-		w35MountKeys := expected22BuiltinNativeKeys
+		// W35 Part 1：对全部 21 项静态原生键逐一走冷启动真实 pluginsdk.Server：OnUIMount -> (InvokeUIRPC) -> OnUIUnmount。
+		w35MountKeys := expected21BuiltinNativeKeys
 		for idx, item := range w35MountKeys {
 			surfID := fmt.Sprintf("w35:%s:%s:%s:%d", item.code, item.key.PluginID, item.key.SlotID, idx+1)
 			mountSeq := uint64(idx + 1)
@@ -1484,24 +1481,23 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				t.Fatalf("W35 [%s] MountUI 必须返回非空真实 instanceGeneration", item.code)
 			}
 
-			probe, ok := rpcProbeFor[item.key.PluginID]
-			if !ok {
-				t.Fatalf("W35 缺少插件 %s 的 RPC 探针定义", item.key.PluginID)
-			}
-			_, rpcErr := env.invokeMountedRPC(item.key.PluginID, instGen, mountSeq, pluginapi.UIRPCRequest{
-				SurfaceID: surfID,
-				Method:    probe.method,
-				SessionID: s1.ID,
-				Args:      json.RawMessage(probe.args(mountSeq)),
-			})
-			if rpcErr != nil {
-				var apiErr *pluginapi.Error
-				if errors.As(rpcErr, &apiErr) && apiErr.Code == pluginapi.CodeUnsupported {
-					t.Fatalf("W35 [%s] %s InvokeUIRPC(%s) 返回 CodeUnsupported: %v", item.code, item.key.PluginID, probe.method, rpcErr)
-				}
-				// sessions/spawnsession 的探测带空参数预期业务参数校验错，其余必须成功。
-				if item.key.PluginID != "plume.sessions" && item.key.PluginID != "plume.spawn-session" {
-					t.Fatalf("W35 [%s] %s InvokeUIRPC(%s) 失败: %v", item.code, item.key.PluginID, probe.method, rpcErr)
+			probe, hasRPCProbe := rpcProbeFor[item.key.PluginID]
+			if hasRPCProbe {
+				_, rpcErr := env.invokeMountedRPC(item.key.PluginID, instGen, mountSeq, pluginapi.UIRPCRequest{
+					SurfaceID: surfID,
+					Method:    probe.method,
+					SessionID: s1.ID,
+					Args:      json.RawMessage(probe.args(mountSeq)),
+				})
+				if rpcErr != nil {
+					var apiErr *pluginapi.Error
+					if errors.As(rpcErr, &apiErr) && apiErr.Code == pluginapi.CodeUnsupported {
+						t.Fatalf("W35 [%s] %s InvokeUIRPC(%s) 返回 CodeUnsupported: %v", item.code, item.key.PluginID, probe.method, rpcErr)
+					}
+					// sessions/spawnsession 的探测带空参数预期业务参数校验错，其余必须成功。
+					if item.key.PluginID != "plume.sessions" && item.key.PluginID != "plume.spawn-session" {
+						t.Fatalf("W35 [%s] %s InvokeUIRPC(%s) 失败: %v", item.code, item.key.PluginID, probe.method, rpcErr)
+					}
 				}
 			}
 
@@ -1514,16 +1510,18 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			}); err != nil {
 				t.Fatalf("W35 [%s] %s UnmountUI 失败: %v", item.code, item.key.PluginID, err)
 			}
-			// 卸载后携带已失效 mountSeq 发起挂载态 RPC 必须被宿主拦截。
-			if _, staleErr := env.invokeMountedRPC(item.key.PluginID, instGen, mountSeq, pluginapi.UIRPCRequest{
-				SurfaceID: surfID, Method: probe.method, SessionID: s1.ID, Args: json.RawMessage(probe.args(mountSeq)),
-			}); staleErr == nil {
-				t.Fatalf("W35 [%s] 卸载后继续使用旧 mountSeq=%d 发起 InvokeUIRPC 必须被拒绝", item.code, mountSeq)
+			if hasRPCProbe {
+				// 卸载后携带已失效 mountSeq 发起挂载态 RPC 必须被宿主拦截。
+				if _, staleErr := env.invokeMountedRPC(item.key.PluginID, instGen, mountSeq, pluginapi.UIRPCRequest{
+					SurfaceID: surfID, Method: probe.method, SessionID: s1.ID, Args: json.RawMessage(probe.args(mountSeq)),
+				}); staleErr == nil {
+					t.Fatalf("W35 [%s] 卸载后继续使用旧 mountSeq=%d 发起 InvokeUIRPC 必须被拒绝", item.code, mountSeq)
+				}
 			}
 		}
 
 		// W35 Part 1b：直连全部 10 个真实内置原生视图插件的 ContractSpec（真实 pluginsdk.Server），
-		// 以同步 KindRequest(OpUIUnmount) 证明全部 22 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
+		// 以同步 KindRequest(OpUIUnmount) 证明全部 21 项原生键在插件侧注册并执行了 OnUIUnmount（零吞 CodeUnsupported、精确卸载计数），
 		// 并对有状态事件广播插件实证卸载后不再向已卸载 surfaceId 发布新事件（同步 ContractSpec 通道 + 真实 Runtime 通知通道双层验证）。
 		t.Run("all_10_contract_specs_real_plugin_unmount_proof", func(t *testing.T) {
 			contractRunners := map[string]func(context.Context, io.Reader, io.Writer) error{
@@ -1632,7 +1630,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				}
 				peer.close()
 			}
-			if len(testedPlugins) != 10 || pluginSideUnmounts.Load() != 22 {
+			if len(testedPlugins) != 10 || pluginSideUnmounts.Load() != 21 {
 				t.Fatalf("W35-direct 插件侧真实卸载统计不完整: plugins=%d unmounts=%d", len(testedPlugins), pluginSideUnmounts.Load())
 			}
 
@@ -1754,11 +1752,11 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			mgr := pluginui.NewManager(pluginui.ManagerConfig{Runtime: rtStub})
 			defer mgr.Close()
 
-			const surfID = "ext:plume.image:gallery"
+			const surfID = "ext:plume.bots:bots"
 			var evMu sync.Mutex
 			var got []string
 			if err := mgr.RegisterNativeView(pluginui.NativeViewKey{
-				PluginID: "plume.image", Slot: pluginapi.UISlotPage, SlotID: "gallery",
+				PluginID: "plume.bots", Slot: pluginapi.UISlotPage, SlotID: "bots",
 			}, func(v pluginsurface.View) {
 				unsub := v.Subscribe(func(topic string, payload json.RawMessage) {
 					evMu.Lock()
@@ -1774,8 +1772,8 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 				Manager: mgr,
 				CatalogFn: func() []pluginui.ExternalSlotEntry {
 					return []pluginui.ExternalSlotEntry{{
-						PluginID: "plume.image", Origin: "builtin", Generation: "g1",
-						Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "gallery"},
+						PluginID: "plume.bots", Origin: "builtin", Generation: "g1",
+						Slot: pluginapi.UISlotDecl{Kind: pluginapi.UISlotPage, ID: "bots"},
 					}}
 				},
 			})
@@ -1796,16 +1794,16 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			}
 
 			// 挂载回执返回前抢发 3 条事件：仅第 1 条匹配 (gen-real-1, seq)，错代际与错序号必须被过滤。
-			if !mgr.DispatchNativeViewEvent("plume.image", "gen-real-1", pluginapi.UIPublishBody{
-				SurfaceID: surfID, MountSeq: seq, Revision: 1, Event: "gallery.changed", Payload: json.RawMessage(`{"from":"early-valid"}`),
+			if !mgr.DispatchNativeViewEvent("plume.bots", "gen-real-1", pluginapi.UIPublishBody{
+				SurfaceID: surfID, MountSeq: seq, Revision: 1, Event: "bots.changed", Payload: json.RawMessage(`{"from":"early-valid"}`),
 			}) {
 				t.Fatal("挂载提交前的合法抢发事件应被暂存接收")
 			}
-			_ = mgr.DispatchNativeViewEvent("plume.image", "gen-wrong-9", pluginapi.UIPublishBody{
-				SurfaceID: surfID, MountSeq: seq, Revision: 2, Event: "gallery.changed", Payload: json.RawMessage(`{"from":"wrong-gen"}`),
+			_ = mgr.DispatchNativeViewEvent("plume.bots", "gen-wrong-9", pluginapi.UIPublishBody{
+				SurfaceID: surfID, MountSeq: seq, Revision: 2, Event: "bots.changed", Payload: json.RawMessage(`{"from":"wrong-gen"}`),
 			})
-			_ = mgr.DispatchNativeViewEvent("plume.image", "gen-real-1", pluginapi.UIPublishBody{
-				SurfaceID: surfID, MountSeq: seq + 99, Revision: 3, Event: "gallery.changed", Payload: json.RawMessage(`{"from":"wrong-seq"}`),
+			_ = mgr.DispatchNativeViewEvent("plume.bots", "gen-real-1", pluginapi.UIPublishBody{
+				SurfaceID: surfID, MountSeq: seq + 99, Revision: 3, Event: "bots.changed", Payload: json.RawMessage(`{"from":"wrong-seq"}`),
 			})
 			tt.Frame()
 			evMu.Lock()
@@ -1817,7 +1815,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 
 			// 放行挂载提交，验证暂存的合法事件精确交付，错代际与错序号零泄漏。
 			close(release)
-			if gen, gotSeq, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.image", surfID); err != nil || gen != "gen-real-1" || gotSeq != seq {
+			if gen, gotSeq, _, err := mgr.WaitSurfaceIdentity(context.Background(), "plume.bots", surfID); err != nil || gen != "gen-real-1" || gotSeq != seq {
 				t.Fatalf("等待挂载提交失败: gen=%q seq=%d err=%v", gen, gotSeq, err)
 			}
 			// 因为 WaitSurfaceIdentity 可能在 commitPendingNativeMount 释放锁后、wakeNativeSubscribers Post 前返回，
@@ -1850,7 +1848,7 @@ func TestBuiltinViewRoundTrip(t *testing.T) {
 			evMu.Lock()
 			gotCopy = slices.Clone(got)
 			evMu.Unlock()
-			if !slices.Equal(gotCopy, []string{`gallery.changed:{"from":"early-valid"}`}) {
+			if !slices.Equal(gotCopy, []string{`bots.changed:{"from":"early-valid"}`}) {
 				t.Fatalf("挂载提交后应仅交付匹配代际与序号的抢发事件，got=%v", gotCopy)
 			}
 		})

@@ -1,6 +1,6 @@
 # Plume 插件架构、重型模块外拆与原生 UI 路线调研记录
 
-> 记录日期：2026-12-21（`mygo-tsx` 落地与 SSH 剥离同步于 2026-12-22；`v2.8`–`v2.10` 多批次外置与 MyGo `v1.0.0-beta.15` 主线对齐同步于 2026-12-23）
+> 记录日期：2026-12-21（`mygo-tsx` 落地与 SSH 剥离同步于 2026-12-22；`v2.8`–`v2.11` 多批次外置与 MyGo `v1.0.0-beta.15` 主线对齐同步于 2026-12-23）
 > 调研覆盖：
 > 1. 重型内置功能（以剥离前 `plume.ssh` 为样本）走纯原生终端 + 声明式工作台外拆的源码深度调研与审计结论（**历史基线归档**）；
 > 2. MyGo 上游原生插件讨论与 [`egoist/mygo-tsx`](https://github.com/egoist/mygo-tsx) 纯 Go 原生 UI 路线评估；
@@ -14,12 +14,11 @@
 - **2026-12-22 至 2026-12-23 落地进展同步**：
   - 主仓已引入 `github.com/egoist/mygo-tsx`（`v0.0.0-20261220093749-6f10f026489e`，`MoeForge/moejs v0.1.1`），`internal/app/shell/pluginui/tsxhost/` 已扩展并拆分为 6 个包（根包 + `basic`/`embedded`/`form`/`interaction`/`media`，共 37 个生产文件 / 6,721 行，当前放行 `market`/`local`/`env` 来源）；
   - `pkg/pluginapi.SupportsUISlotPresentation` / `TSXSupportedSlots()` 已作为唯一契约事实源统一清单校验与宿主挂载分发：`html` 与显式 `declarative` 覆盖 9 个 `IsMountableViewSlot`（含 `document_viewer`，不含 `modal`/`page_sidebar`），`tsx` 覆盖 **10 个槽位**（含 `modal` 与 `page_sidebar`，显式排除 `document_viewer`），`modal` 与 `page_sidebar` 支持省略 `presentation` 的默认声明式或显式 `tsx`（`page_sidebar` 仍禁 HTML）；对话流 4 类 TSX 卡片离屏卸载（`MarkCardVisible(false)`）与 `request_card` 清理均已打通；
-  - 伴随多批次外置，主仓已沉淀 4 项跨插件通用原语：`page_sidebar` TSX 与受控文件/剪贴板交互、`PlumeChatPane` 与清单动态会话工具隔离、`human.request` 权威 `ToolName`/`Meta` 精准审批卡、`terminal.stream` 与 `PlumeTerminal`（含字号热更新与密码掩码）；同时已完成 `scheduled`（`v2.8`）、`ssh`（`v2.8`）、`trace` 与 `diagnostics.db`（`v2.9`）、`code-index`（原符号索引 + LSP + 托管 `noderuntime`，`v2.10`）、`hooks`（9 生命周期事件脚本钩子，`v2.10`）的物理剥离，并在 `plume-plugins` 完成 `daily-quote`、`skin-studio`、`scheduled`、`ssh`、`trace`、`code-index`、`hooks` 及 `screenshot` 的 `mygo-tsx` 化演进；
+  - 伴随多批次外置，主仓已沉淀跨插件通用原语：`page_sidebar` TSX 与受控文件/剪贴板交互、`PlumeChatPane` 与清单动态会话工具隔离、`human.request` 权威 `ToolName`/`Meta` 精准审批卡、`terminal.stream` 与 `PlumeTerminal`（含字号热更新与密码掩码）、`<PlumeDiff>`、以及 `v2.11` 中立媒体资产与血缘底座（`sessions.db` v8 `media_assets`/`media_lineage`、`media.rw/{upsert_asset,query_assets,lineage,delete_asset}`、`files.export/reveal`、`PlumeImageRef`/`PlumeImageFlight` `media://` 解析与 `PlumeHost.annotateMedia`）；同时已完成 `scheduled`（`v2.8`）、`ssh`（`v2.8`）、`trace` 与 `diagnostics.db`（`v2.9`）、`code-index`（原符号索引 + LSP + 托管 `noderuntime`，`v2.10`）、`hooks`（9 生命周期事件脚本钩子，`v2.10`）、`review`、`pull-requests` 与媒体画廊 `gallery`（`v2.11`）的物理剥离，并在 `plume-plugins` 完成 `daily-quote`、`skin-studio`、`scheduled`、`ssh`、`trace`、`code-index`、`hooks`、`review`、`pull-requests`、`gallery` 及 `screenshot` 共 11 款插件的 `mygo-tsx` 化演进；
   - `go.mod` 已切回上游正式发布的 `github.com/egoist/mygo v1.0.0-beta.15`（已移除临时 `kittors/mygo` 本地/fork `replace`）；但 `mygo-tsx` 尚无稳定 tag（死循环中断 `#2` 仍待上游收口），因此全面向**不可信第三方市场插件**放开 `tsx` 仍须满足阶段三剩余准入条件；后续其余内置模块是否继续外拆参见 [`architecture-evolution-roadmap.md`](architecture-evolution-roadmap.md)。
 - **留存与后续外拆分组口径**：
-  - **已完成外置**：主仓物理剥离 `scheduled`（`v2.8`）、`ssh`（`v2.8`，`com.plumeai.ssh`）、`trace` 与 `diagnostics.db`（`v2.9`）、`code-index`（`v2.10`）、`hooks`（`v2.10`）、`review`（`com.plumeai.review`）与 `pull-requests`（`com.plumeai.pull-requests`，同步沉淀 `<PlumeDiff>` 与 `closeSidebarDrawer()`）；`plume-plugins` 已完成 `daily-quote`、`skin-studio`、`scheduled`、`ssh`、`trace`、`code-index`、`hooks`、`review`、`pull-requests` 及 `screenshot` 的 `mygo-tsx` 化演进；
-  - **保留在本体**：`subagents`、`sidechat`、`spawnsession`、`sessions`、`web/browser`、`web/preview`、`collab/bots`（涉及高频核心主链路、宿主 WebView 租约或深度多代理编排），以及 `ops/usage`（使用统计；高频开箱需求且无 `pkg/pluginapi` 私有契约包袱，经评估确定不外迁）；
-  - **后续优先试点（按需推进）**：`ops/image` 等相对独立模块。
+  - **已完成外置**：主仓物理剥离 `scheduled`（`v2.8`）、`ssh`（`v2.8`，`com.plumeai.ssh`）、`trace` 与 `diagnostics.db`（`v2.9`）、`code-index`（`v2.10`）、`hooks`（`v2.10`）、`review`（`com.plumeai.review`）、`pull-requests`（`com.plumeai.pull-requests`，同步沉淀 `<PlumeDiff>` 与 `closeSidebarDrawer()`）与独立画廊页 `gallery`（`v2.11`，`com.plumeai.gallery`，基于中立 `media.rw` 资产与血缘原语）；`plume-plugins` 已完成 `daily-quote`、`skin-studio`、`scheduled`、`ssh`、`trace`、`code-index`、`hooks`、`review`、`pull-requests`、`gallery` 及 `screenshot` 的 `mygo-tsx` 化演进；
+  - **保留在本体**：`subagents`、`sidechat`、`spawnsession`、`sessions`、`web/browser`、`web/preview`、`collab/bots`（涉及高频核心主链路、宿主 WebView 租约或深度多代理编排），`ops/usage`（使用统计；高频开箱需求且无 `pkg/pluginapi` 私有契约包袱），以及收口后的 `ops/image`（`onDemand` 对话内简约生图与 `image-card` 工具卡，原独立画廊页已外置为 `com.plumeai.gallery`）。
 - **2026-12-21 初始路线对比结论（保留作决策背景）**：
   1. **走声明式 JSON 外拆成本与体验双承压**：为拆出单个重型终端工作台，需在主仓心脏位置永久维护一套高复杂度的工作台声明式协议，且声明式 UI 仍存在固有微交互差距；因此最终未采用声明式工作台重写 SSH，而是转向 `mygo-tsx`。
   2. **走 HTML WebView 会造成未来双倍返工**：隔离 WebView 虽已补齐官方 Satin 基础样式表（`internal/app/shell/pluginui/`），但多开内存成本与 macOS WebKit 显存问题（`#3344`/`#3381`）仍在，且若将来转向原生方案，当前为复杂功能写的 HTML 界面仍需重写。
@@ -154,7 +153,7 @@
 4. **【内部收敛 · 已完成（`ade2653a`）】SSH AI 审批收口到本体能力**：已随 `plume.ssh` 外置彻底收敛至宿主通用的 `human.request` 权威 `ToolName`/`Meta` 精准审批卡与 `PlumeChatPane` 专属会话权限锁定，不再在主仓维护 SSH 专属审批视图。
 5. **【零风险顺手补齐】**：
    - **【已完成】** 在 `internal/ui/engines/pluginsurface/render_controls.go` 为 `Secret: true` 的声明式输入框补齐密码显隐切换按钮、卸载复位与动态切语支持（零协议改动）；
-   - **【待外部仓跟进】** 清理外部市场仓 `plume-plugins/tools/market` 中已失效的 `RuntimeNode` 死代码分支（不属当前主仓范围）。
+   - **【已完成（`fb9b0dc`）】** 已清理外部市场仓 `plume-plugins/tools/market` 中失效的 `RuntimeNode` 死代码分支并补齐 TSX 静态安全与死资产门禁。
 
 ---
 
@@ -176,7 +175,7 @@
 
 ### 阶段二：受控 TSX 宿主落地与官方插件多批次外置（已完成）
 - 已在主仓接入 `egoist/mygo-tsx` 并将 `internal/app/shell/pluginui/tsxhost/` 拆分为 6 个包（根包 + `basic`/`embedded`/`form`/`interaction`/`media`，共 37 个生产文件 / 6,721 行），完成主题/语言/减动效 Signal 同步、表单/弹窗/基础原生组件封装、10 槽位契约矩阵统一（含 `page_sidebar`）、4 类对话流卡片离屏卸载与零外部目录契约矩阵测试。
-- 主仓已完成 `scheduled`（`v2.8`）、`ssh`（`v2.8`，`ade2653a`）、`trace` 与 `diagnostics.db`（`v2.9`）、`code-index`（原符号索引 + LSP + 托管 `noderuntime`，`v2.10`）及 `hooks`（9 生命周期事件脚本钩子，`v2.10`）的物理剥离，沉淀 `PlumeChatPane`、`PlumeTerminal`（`terminal.stream`）、`page_sidebar` TSX 与 `human.request` 精准审批卡 4 项跨插件通用原语；`plume-plugins` 同步完成 `daily-quote`、`skin-studio`、`scheduled`、`ssh`、`trace`、`code-index`、`hooks` 与 `screenshot` 的 `mygo-tsx` 化演进。
+- 主仓已完成 `scheduled`（`v2.8`）、`ssh`（`v2.8`，`ade2653a`）、`trace` 与 `diagnostics.db`（`v2.9`）、`code-index`（原符号索引 + LSP + 托管 `noderuntime`，`v2.10`）、`hooks`（9 生命周期事件脚本钩子，`v2.10`）、`review`、`pull-requests` 及独立媒体画廊 `gallery`（`v2.11`）的物理剥离，沉淀 `PlumeChatPane`、`PlumeTerminal`（`terminal.stream`）、`page_sidebar` TSX、`human.request` 精准审批卡、`<PlumeDiff>` 与通用媒体资产/批注桥接等跨插件原语；`plume-plugins` 同步完成 `daily-quote`、`skin-studio`、`scheduled`、`ssh`、`trace`、`code-index`、`hooks`、`review`、`pull-requests`、`gallery` 与 `screenshot` 共 11 款插件的 `mygo-tsx` 化演进。
 
 ### 阶段三：全面向第三方市场插件放开 `presentation: "tsx"`（Go / No-Go 准入条件）
 全部满足后再作为不可信第三方市场插件的默认主力形态全面开放：

@@ -65,6 +65,14 @@ type MediaMetaOps interface {
 	ListMeta(ctx context.Context, sessionID string) ([]MediaMetaItem, error)
 }
 
+// MediaAssetOps 是 MediaOps 的可选扩展接口，供宿主承载 media.rw 通用媒体资产元数据与衍生血缘原语。
+type MediaAssetOps interface {
+	UpsertAsset(ctx context.Context, callerSessionID string, req pluginapi.MediaAssetUpsertRequest) error
+	QueryAssets(ctx context.Context, callerSessionID string, req pluginapi.MediaAssetQueryRequest) (pluginapi.MediaAssetQueryResponse, error)
+	Lineage(ctx context.Context, callerSessionID, mediaRef string) (pluginapi.MediaAssetLineageResponse, error)
+	DeleteSharedAsset(ctx context.Context, callerSessionID, mediaRef string) error
+}
+
 // IsSharedMediaNamespace 报告 sessionID 是否属于宿主允许跨会话只读访问的受控共享命名空间。
 func IsSharedMediaNamespace(sessionID string) bool {
 	switch strings.TrimSpace(sessionID) {

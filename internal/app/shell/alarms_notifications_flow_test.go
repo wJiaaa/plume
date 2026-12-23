@@ -177,19 +177,19 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	t.Cleanup(unregV2)
 
 	h.applyUntil("内置与测试插件目录同步完成", func() bool {
-		var sawImage, sawDemo bool
+		var sawBots, sawDemo bool
 		for _, e := range pluginRT.CatalogSnapshot() {
 			if e.Phase == "starting" {
 				return false
 			}
-			if e.ID == "plume.image" && e.Phase == "ready" {
-				sawImage = true
+			if e.ID == "plume.bots" && e.Phase == "ready" {
+				sawBots = true
 			}
 			if e.ID == demoPluginID {
 				sawDemo = true
 			}
 		}
-		return sawImage && sawDemo
+		return sawBots && sawDemo
 	})
 	drainHarnessUpdates(h)
 
@@ -278,23 +278,23 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	}
 
 	// 3. 同步推送一条临时高优先级通知（Priority=1, AutoReadOnPage=true），验证顶栏通知中心聚合与优先级排序。
-	pluginRT.Notifications().ReplacePluginNotifications("plume.image", []pluginapi.NotificationSpec{{
-		ID:             "img-ready-1",
-		Title:          "画廊生成完成",
+	pluginRT.Notifications().ReplacePluginNotifications("plume.bots", []pluginapi.NotificationSpec{{
+		ID:             "bots-ready-1",
+		Title:          "拍档回复完成",
 		Status:         "batch-1",
 		Tone:           pluginapi.NotificationToneWarning,
 		Unread:         true,
 		Priority:       1,
 		SessionID:      createdSID,
-		PageSlotID:     "gallery",
+		PageSlotID:     "bots",
 		AutoReadOnPage: true,
 	}}, false)
 
 	items := h.app.actions.NotificationItems(locales.In("zh-Hans"))
 	if len(items) != 2 {
-		t.Fatalf("顶栏通知中心应聚合 2 条通知（gallery + demo cron），实际=%d (%+v)", len(items), items)
+		t.Fatalf("顶栏通知中心应聚合 2 条通知（bots + demo cron），实际=%d (%+v)", len(items), items)
 	}
-	if items[0].ID != "plume.image:img-ready-1" || !items[0].Unread {
+	if items[0].ID != "plume.bots:bots-ready-1" || !items[0].Unread {
 		t.Fatalf("高优先级通知应排首位且未读: %+v", items[0])
 	}
 	if items[1].ID != demoPluginID+":fail-"+createdSID || !items[1].Unread || items[1].Status != "provider 503 unavailable" {
@@ -305,7 +305,7 @@ func TestShellGenericAlarmsNotificationsAndOwnedSessionE2E(t *testing.T) {
 	h.app.MainWindow().NotifyOpen = true
 	items[0].OnClick()
 	drainHarnessUpdates(h)
-	if h.app.MainWindow().ActivePluginRailPage != "ext:plume.image:gallery" {
+	if h.app.MainWindow().ActivePluginRailPage != "ext:plume.bots:bots" {
 		t.Fatalf("AutoReadOnPage 通知应优先跳转到对应独立页，got=%q", h.app.MainWindow().ActivePluginRailPage)
 	}
 	if h.app.MainWindow().NotifyOpen {

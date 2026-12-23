@@ -198,13 +198,18 @@ func NormalizeMediaRef(rawRef, defaultSessionID string) (string, bool) {
 	return candidate, true
 }
 
-// RecordMediaRef 返回画廊记录对应的标准安全 media:// 引用；不安全时返回空串。
-func RecordMediaRef(rec Record) string {
-	ref, ok := NormalizeMediaRef(rec.MediaPath, rec.SessionID)
-	if !ok {
-		return ""
+func mediaRefsSameObject(a, b string) bool {
+	na := strings.TrimSpace(a)
+	nb := strings.TrimSpace(b)
+	if na == "" || nb == "" {
+		return false
 	}
-	return ref
+	if na == nb {
+		return true
+	}
+	fa := MediaFilename(na)
+	fb := MediaFilename(nb)
+	return fa != "" && fa == fb
 }
 
 // MediaFilename 从 media:// 引用或路径中提取用于展示与回退命名的安全文件名。

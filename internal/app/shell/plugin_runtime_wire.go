@@ -63,7 +63,7 @@ func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui
 	register(collabspawnsession.ContractSpec(pluginapi.Identity{ID: collabspawnsession.PluginID, Version: collabspawnsession.DefaultVersion}))
 	register(collabsidechat.ContractSpec(pluginapi.Identity{ID: collabsidechat.PluginID, Version: collabsidechat.DefaultVersion}, sideSeed))
 	register(collabsubagents.ContractSpec(pluginapi.Identity{ID: collabsubagents.PluginID, Version: collabsubagents.DefaultVersion}))
-	register(opsimage.ContractSpec(pluginapi.Identity{ID: opsimage.PluginID, Version: "1.0.0"}, opsimage.ParseLegacyGallerySeed(seeds.Gallery)...))
+	register(opsimage.ContractSpec(pluginapi.Identity{ID: opsimage.PluginID, Version: "1.0.0"}))
 	register(webpreview.ContractSpec(pluginapi.Identity{ID: webpreview.PluginID, Version: "1.0.0"}))
 	register(webbrowser.ContractSpec(pluginapi.Identity{ID: webbrowser.PluginID, Version: "1.0.0"}))
 	register(collabbots.ContractSpec(pluginapi.Identity{ID: collabbots.PluginID, Version: collabbots.DefaultVersion}, collabbots.Options{HomeRoot: state.BotsHomeRoot(dataDir)}))
@@ -74,12 +74,13 @@ func RegisterBuiltinContractPlugins(rt *pluginruntime.Runtime, manager *pluginui
 	return rt.RegisterBuiltinContractPlugin(specs...)
 }
 
-// initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 22 项内置原生视图并绑定停用卸载回调。
+// initPluginUIManager 构造隔离 HTML/原生视图管理器、登记全部 21 项内置原生视图并绑定停用卸载回调。
 func (a *app) initPluginUIManager(pluginRT *pluginruntime.Runtime, dataDir string) error {
 	mediaStore := sessionops.PluginMediaStore{DataDir: dataDir, Store: a.RT.Data.Store}
 	a.pluginUIMgr = pluginui.NewManager(pluginui.ManagerConfig{
 		Runtime:          pluginRT,
 		HostActionFn:     a.actions.Handle,
+		OpenExternalFn:   a.actions.OpenExternalURL,
 		ResolveRequestFn: a.steward.ResolvePluginUIRequest,
 		ResolveMediaFileFn: func(_, surfaceID, mediaRef string) (string, string, error) {
 			sid := a.RT.CurrentSessionID()
@@ -239,23 +240,7 @@ func (a *app) wirePluginRuntimeV2(pluginRT *pluginruntime.Runtime, store *sessio
 	})
 	extUI.BindNativeSlotsForApp(&a.App, pluginRT, a.hasModalBackdropOpen)
 	appearancehost.BindPluginSurfaceMedia(&a.App, &a.appearanceHost, extUI.IsNativeSlotSurfaceAlive)
-	extUI.BindTSXMedia(pluginui.TSXMediaHooks{
-		ResolveImageRef: func(_ string, ref string) (*ui.Bitmap, bool) {
-			return appearancehost.ResolvePluginImageRef(&a.App, &a.appearanceHost, ref)
-		},
-		ImageReadyRev: func() uint64 {
-			if a.PluginSurfaces == nil {
-				return 0
-			}
-			return a.PluginSurfaces.ImageReadyRev()
-		},
-		ImportImage: func(owner, generation, surfaceID string, droppedPaths []string, deliver func(status, imageRef, fileName, errMsg string)) {
-			appearancehost.StartAsyncPluginImageImport(&a.App, owner, generation, surfaceID, droppedPaths, extUI.IsAnyPluginSurfaceAlive, deliver)
-		},
-	})
-	addCleanup(func() {
-		extUI.BindTSXMedia(pluginui.TSXMediaHooks{})
-	})
+	a.bindTSXMedia(extUI, store, addCleanup)
 	a.bindTSXInteraction(extUI, addCleanup)
 	a.bindTSXChatPane(extUI, addCleanup)
 	a.bindTSXTerminal(extUI, pluginRT, addCleanup)

@@ -10,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"plume/internal/ui/atoms/display"
+	"plume/internal/ui/atoms/edgefade"
 	"plume/internal/ui/atoms/layout"
 	plumeMD "plume/internal/ui/engines/markdown"
 	"plume/internal/ui/tokens/codetheme"
@@ -57,6 +58,7 @@ type plumeScrollViewProps struct {
 	Label        string    `json:"label,omitempty"`
 	TopInset     float64   `json:"topInset,omitempty"`
 	BottomInset  float64   `json:"bottomInset,omitempty"`
+	EdgeFade     bool      `json:"edgeFade,omitempty"`
 	FollowBottom bool      `json:"followBottom,omitempty"`
 	ScrollToY    float64   `json:"scrollToY,omitempty"`
 	ScrollSeq    int       `json:"scrollSeq,omitempty"`
@@ -377,6 +379,11 @@ func mountPlumeScrollView(p tsx.Props) {
 		Label:       strings.TrimSpace(p.String("label")),
 		TopInset:    topInset,
 		BottomInset: func() float32 { return bottomInset },
+	}
+	if p.Bool("edgeFade", false) {
+		opts.OnScrollElement = func(sc ui.Element) {
+			edgefade.AttachVerticalScroll(sc, scrollSt, 14, 22)
+		}
 	}
 	if onScroll != nil {
 		opts.OnScrollEvent = func(ev ui.ScrollEvent) {

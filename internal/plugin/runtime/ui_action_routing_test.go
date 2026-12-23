@@ -69,8 +69,7 @@ func isStaticUnmountedTestRPC(method string) bool {
 	case "slot.invoke", "link.open", "session.deleteNote", "panel.beforeClose", "terminal.open", "terminal.run",
 		"sidechat.set_default_model", "sidechat.open_session",
 		"subagents.select_task", "subagents.stop_task",
-		"usage.query", "usage.exportCsv",
-		pluginapi.MediaGalleryRPCList, pluginapi.MediaGalleryRPCDetail, pluginapi.MediaGalleryRPCAction:
+		"usage.query", "usage.exportCsv":
 		return true
 	default:
 		return false

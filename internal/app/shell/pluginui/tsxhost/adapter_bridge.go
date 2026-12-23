@@ -21,11 +21,12 @@ const tsxNotifyTimeout = 2 * time.Second
 // ErrHostUnavailable 表示底层插件运行时宿主已关闭或未装配。
 var ErrHostUnavailable = errors.New("plugin host unavailable")
 
-// MediaBridge 封装壳层向外部 TSX 视图注入的受控图片缩略图查询与异步选图/拖放导入回调（零反向依赖）。
+// MediaBridge 封装壳层向外部 TSX 视图注入的受控图片缩略图查询、异步选图/拖放导入与受控批注回调（零反向依赖）。
 type MediaBridge struct {
-	ResolveImageRef func(pluginID, imageRef string) (*ui.Bitmap, bool)
+	ResolveImageRef func(pluginID, imageRef string, maxSide int) (*ui.Bitmap, bool)
 	ImageReadyRev   func() uint64
 	ImportImage     func(owner, generation, surfaceID string, droppedPaths []string, deliver func(status, imageRef, fileName, errMsg string))
+	AnnotateMedia   func(owner, generation, surfaceID, sessionID, mediaRef string, deliver func(MediaAnnotateResult))
 }
 
 // InteractionBridge 封装壳层向外部 TSX 视图注入的受控剪贴板写入、文件/目录选择器与拖放文件核验回调（零反向依赖）。
@@ -40,6 +41,7 @@ type InteractionBridge struct {
 type ChatPaneBridge struct {
 	Build          func(pluginID, surfaceID string, opts ChatPaneOptions)
 	SendPrompt     func(pluginID, surfaceID, scopeKey, text string) bool
+	DraftPrompt    func(pluginID, surfaceID, scopeKey, text string) bool
 	ReleaseSurface func(pluginID, surfaceID string)
 }
 
@@ -64,6 +66,7 @@ type AdapterDeps struct {
 	SetSurfaceOverlayOpen func(surfaceID string, open bool)
 	ResolveRequest        ResolveRequestFunc
 	OpenLink              func(rawURL, sessionID string, forceExternal bool) (bool, error)
+	OpenExternal          func(ctx context.Context, rawURL, sessionID string) error
 	CloseModal            func(pluginID, slotID string)
 	OnModalStyleChanged   func(surfaceID string)
 	HostAction            func(ctx context.Context, pluginID string, act uischema.HostAction) (json.RawMessage, error)
@@ -154,23 +157,18 @@ func NewControllerFromAdapter(deps AdapterDeps) *Controller {
 		ClearSurfaceGestures:  deps.ClearSurfaceGestures,
 		SetSurfaceOverlayOpen: deps.SetSurfaceOverlayOpen,
 		ResolveRequest:        deps.ResolveRequest,
-		OpenURL: func(ctx context.Context, pluginID, _, _ string, _ uint64, rawURL, sessionID string, forceExternal bool) error {
+		OpenURL: func(ctx context.Context, _ string, _, _ string, _ uint64, rawURL, sessionID string, forceExternal bool) error {
 			// 非强制外链（如 PlumeMarkdown 链接点击）优先走宿主 link_opener（内置浏览器），
-			// 未接管或显式 openExternal 时再落入 HostActionOpenExternal，且不向手势表签发无消费者令牌。
+			// 未接管或显式 openExternal 时直走已完成进程内手势校验的受控外链通道，避免经跨进程 HostAction 壳触发无消费手势校验冲突。
 			if !forceExternal && deps.OpenLink != nil {
 				if handled, err := deps.OpenLink(rawURL, sessionID, false); handled {
 					return err
 				}
 			}
-			if deps.HostAction == nil {
+			if deps.OpenExternal == nil {
 				return unavailableErr
 			}
-			_, err := deps.HostAction(ctx, pluginID, uischema.HostAction{
-				Kind:    uischema.HostActionOpenExternal,
-				Target:  rawURL,
-				Payload: map[string]any{"url": rawURL, "sessionId": sessionID},
-			})
-			return err
+			return deps.OpenExternal(ctx, rawURL, sessionID)
 		},
 		CloseModal: deps.CloseModal,
 		ImportImage: func(pluginID, generation, surfaceID string, droppedPaths []string, deliver func(FileImportResult)) {
@@ -191,12 +189,12 @@ func NewControllerFromAdapter(deps AdapterDeps) *Controller {
 				})
 			})
 		},
-		ResolveImageRef: func(pluginID, imageRef string) (*ui.Bitmap, bool) {
+		ResolveImageRef: func(pluginID, imageRef string, maxSide int) (*ui.Bitmap, bool) {
 			media := readMedia()
 			if media.ResolveImageRef == nil {
 				return nil, false
 			}
-			return media.ResolveImageRef(pluginID, imageRef)
+			return media.ResolveImageRef(pluginID, imageRef, maxSide)
 		},
 		ImageReadyRev: func() uint64 {
 			media := readMedia()
@@ -204,6 +202,17 @@ func NewControllerFromAdapter(deps AdapterDeps) *Controller {
 				return 0
 			}
 			return media.ImageReadyRev()
+		},
+		AnnotateMedia: func(pluginID, generation, surfaceID, sessionID, mediaRef string, deliver func(MediaAnnotateResult)) {
+			if deliver == nil {
+				return
+			}
+			media := readMedia()
+			if media.AnnotateMedia == nil {
+				deliver(MediaAnnotateResult{Status: "error", Error: "media annotation unavailable"})
+				return
+			}
+			media.AnnotateMedia(pluginID, generation, surfaceID, sessionID, mediaRef, deliver)
 		},
 		CopyText: func(ctx context.Context, pluginID, text string) error {
 			inter := readInteraction()
@@ -242,6 +251,12 @@ func NewControllerFromAdapter(deps AdapterDeps) *Controller {
 		SendChatPanePrompt: func(pluginID, surfaceID, scopeKey, text string) bool {
 			if cp := readChatPane(); cp.SendPrompt != nil {
 				return cp.SendPrompt(pluginID, surfaceID, scopeKey, text)
+			}
+			return false
+		},
+		DraftChatPanePrompt: func(pluginID, surfaceID, scopeKey, text string) bool {
+			if cp := readChatPane(); cp.DraftPrompt != nil {
+				return cp.DraftPrompt(pluginID, surfaceID, scopeKey, text)
 			}
 			return false
 		},

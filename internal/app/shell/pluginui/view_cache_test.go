@@ -57,30 +57,30 @@ func TestManagerViewCacheReusesAcrossRemountAndClearsOnLifecycle(t *testing.T) {
 	}
 
 	// 其他插件的快照不受 ClearNativeMounts / UnmountPlugin 误伤。
-	otherPlugin := mgr.bindViewCache("plume.pull-requests", "g1", "win-main")
-	otherPlugin.Save("pr-ws", "pr-snap")
+	otherPlugin := mgr.bindViewCache("plume.bots", "g1", "win-main")
+	otherPlugin.Save("bots-ws", "bots-snap")
 
 	mgr.ClearNativeMounts("plume.ops", 0, 0)
 	if _, hit := view2.Cache.Load("ops-ws"); hit {
 		t.Fatal("ClearNativeMounts 后必须清空该插件的视图快照缓存")
 	}
-	if val, hit := otherPlugin.Load("pr-ws"); !hit || val != "pr-snap" {
+	if val, hit := otherPlugin.Load("bots-ws"); !hit || val != "bots-snap" {
 		t.Fatalf("清理 plume.ops 不得误伤其他插件快照，got=%v hit=%v", val, hit)
 	}
 
-	mgr.UnmountPlugin("plume.pull-requests", UnmountAllMountSeq)
-	if _, hit := otherPlugin.Load("pr-ws"); hit {
+	mgr.UnmountPlugin("plume.bots", UnmountAllMountSeq)
+	if _, hit := otherPlugin.Load("bots-ws"); hit {
 		t.Fatal("UnmountPlugin 后必须清空该插件的视图快照缓存")
 	}
 
 	// Close 后缓存清空且拒绝写入。
-	otherPlugin.Save("pr-ws", "before-close")
+	otherPlugin.Save("bots-ws", "before-close")
 	mgr.Close()
-	if _, hit := otherPlugin.Load("pr-ws"); hit {
+	if _, hit := otherPlugin.Load("bots-ws"); hit {
 		t.Fatal("Manager.Close 后必须清空全部快照缓存")
 	}
-	otherPlugin.Save("pr-ws", "after-close")
-	if _, hit := otherPlugin.Load("pr-ws"); hit {
+	otherPlugin.Save("bots-ws", "after-close")
+	if _, hit := otherPlugin.Load("bots-ws"); hit {
 		t.Fatal("Manager.Close 后不得再写入快照缓存")
 	}
 

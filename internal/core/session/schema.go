@@ -1,4 +1,4 @@
-// schema.go 定义 sessions.db Schema v7 声明式 BaselineDDL、历史全阶梯 Migrations（v1→v7）、
+// schema.go 定义 sessions.db Schema v8 声明式 BaselineDDL、历史全阶梯 Migrations（v1→v8）、
 // 基于 L0 sqlitedb.Engine 的安全打开入口及版本校验。
 package session
 
@@ -14,13 +14,13 @@ import (
 	"plume/internal/infra/storage/sqlitedb"
 )
 
-// CurrentSchemaVersion 是当前 Plume 支持的 sessions.db 最高 schema 版本（v7：统一作用域媒体归属表 media_refs）。
-const CurrentSchemaVersion = 7
+// CurrentSchemaVersion 是当前 Plume 支持的 sessions.db 最高 schema 版本（v8：通用媒体元数据 media_assets 与衍生血缘 media_lineage）。
+const CurrentSchemaVersion = 8
 
 // ErrSchemaTooNew 在磁盘上的 sessions.db 版本高于 CurrentSchemaVersion 时返回，提示用户升级而不修改数据库文件。
 var ErrSchemaTooNew = sqlitedb.ErrSchemaTooNew
 
-// sessionBaselineDDL 包含 Schema v6 的全部最新表与全部索引，保证新空库一步建齐、零历史迁移依赖（结清 SD-5）。
+// sessionBaselineDDL 包含 Schema v8 的全部最新表与全部索引，保证新空库一步建齐、零历史迁移依赖（结清 SD-5）。
 var sessionBaselineDDL = []string{
 	`CREATE TABLE IF NOT EXISTS sessions (
 		id TEXT PRIMARY KEY,
@@ -121,9 +121,42 @@ var sessionBaselineDDL = []string{
 	// idx_sessions_updated 升序建于 updated_at（隐含 rowid ASC），逆扫即可零临时排序满足 ORDER BY updated_at DESC, rowid DESC。
 	`CREATE INDEX IF NOT EXISTS idx_queue_session_seq ON queue(session_id, seq)`,
 	`CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at)`,
+	// 以下 v8 通用媒体元数据与血缘表及索引固定追加在末尾，保持 0..17 历史位置索引不变。
+	`CREATE TABLE IF NOT EXISTS media_assets (
+		object_id    TEXT PRIMARY KEY,
+		scope        TEXT NOT NULL DEFAULT '',
+		kind         TEXT NOT NULL DEFAULT '',
+		source       TEXT NOT NULL DEFAULT '',
+		mime         TEXT NOT NULL DEFAULT '',
+		width        INTEGER NOT NULL DEFAULT 0,
+		height       INTEGER NOT NULL DEFAULT 0,
+		size         INTEGER NOT NULL DEFAULT 0,
+		session_id   TEXT NOT NULL DEFAULT '',
+		call_id      TEXT NOT NULL DEFAULT '',
+		title        TEXT NOT NULL DEFAULT '',
+		prompt       TEXT NOT NULL DEFAULT '',
+		model        TEXT NOT NULL DEFAULT '',
+		aspect_ratio TEXT NOT NULL DEFAULT '',
+		batch_index  INTEGER NOT NULL DEFAULT 0,
+		extra_json   TEXT NOT NULL DEFAULT '',
+		created_at   INTEGER NOT NULL DEFAULT 0,
+		updated_at   INTEGER NOT NULL DEFAULT 0
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_media_assets_created ON media_assets(created_at DESC, object_id ASC)`,
+	`CREATE INDEX IF NOT EXISTS idx_media_assets_scope_created ON media_assets(scope, created_at DESC, object_id ASC)`,
+	`CREATE INDEX IF NOT EXISTS idx_media_assets_session ON media_assets(session_id, created_at DESC)`,
+	`CREATE TABLE IF NOT EXISTS media_lineage (
+		parent_id  TEXT NOT NULL,
+		child_id   TEXT NOT NULL,
+		relation   TEXT NOT NULL DEFAULT 'edit',
+		created_at INTEGER NOT NULL DEFAULT 0,
+		PRIMARY KEY (parent_id, child_id, relation),
+		CHECK (parent_id != child_id)
+	)`,
+	`CREATE INDEX IF NOT EXISTS idx_media_lineage_child ON media_lineage(child_id)`,
 }
 
-var sessionSecondaryIndexDDL = sessionBaselineDDL[16:]
+var sessionSecondaryIndexDDL = sessionBaselineDDL[16:18]
 
 func sessionSchemaSpec() sqlitedb.SchemaSpec {
 	return sqlitedb.SchemaSpec{
@@ -136,6 +169,7 @@ func sessionSchemaSpec() sqlitedb.SchemaSpec {
 			{ToVersion: 5, Apply: migrateToV5},
 			{ToVersion: 6, Apply: migrateV5ToV6},
 			{ToVersion: 7, Apply: migrateV6ToV7},
+			{ToVersion: 8, Apply: migrateV7ToV8},
 		},
 	}
 }
@@ -161,7 +195,7 @@ func openStore(ctx context.Context, path string, runRecovery bool) (*Store, erro
 		}
 		return nil, locales.Wrap(locales.SessionErrOpenDB(path, err.Error()), err)
 	}
-	// 对存量 v7 或由历史版本升上来的库幂等补齐辅助索引，不改动历史迁移链与 CurrentSchemaVersion。
+	// 对存量 v8 或由历史版本升上来的库幂等补齐辅助索引，不改动历史迁移链与 CurrentSchemaVersion。
 	if err := eng.ExecWrite(ctx, func(rw *sqlitedb.DB) error {
 		return execMigrationDDL(ctx, rw, sessionSecondaryIndexDDL)
 	}); err != nil {
@@ -309,6 +343,10 @@ func migrateV6ToV7(ctx context.Context, rw *sqlitedb.DB) error {
 		sessionBaselineDDL[15], // idx_media_refs_scope_time
 	}
 	return execMigrationDDL(ctx, rw, ddl)
+}
+
+func migrateV7ToV8(ctx context.Context, rw *sqlitedb.DB) error {
+	return execMigrationDDL(ctx, rw, sessionBaselineDDL[18:])
 }
 
 func backfillParentIDs(ctx context.Context, rw *sqlitedb.DB) error {

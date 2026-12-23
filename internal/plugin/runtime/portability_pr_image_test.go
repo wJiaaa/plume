@@ -1,6 +1,6 @@
 // portability_pr_image_test.go 验证 ops/image 在仓库外独立 Go 1.22.0 模块零源码改写编译后，
-// 跑通进程内内置 v1.0.0、官方 Ed25519 签名 v1.1.0 真实 OS SandboxLauncher 沙箱接替（含 KV/MediaOps 无损衔接）、
-// 第三方未授权密钥伪造 v2.0.0 拒载以及卸载市场包无损回落内置 v1.0.0 的完整双路径闭环。
+// 跑通进程内内置 v1.0.0（ActivationOnDemand 按需激活）、官方 Ed25519 签名 v1.1.0 真实 OS SandboxLauncher 沙箱接替
+// （含 MediaOps list_meta 与跨会话隔离无损衔接）、第三方未授权密钥伪造 v2.0.0 拒载以及卸载市场包无损回落内置 v1.0.0 的完整双路径闭环。
 package pluginruntime
 
 import (
@@ -32,7 +32,6 @@ import (
 	"plume/internal/plugin/host/capgate"
 	"plume/internal/plugin/runtime/capext"
 	"plume/internal/plugin/runtime/capext/media"
-	"plume/internal/ui/engines/pluginsurface"
 )
 
 const (
@@ -237,32 +236,6 @@ func encodeSolidPNG(w, h int, c color.NRGBA) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
-func invokeMountedUIRPCJSON[Req any, Resp interface{ Validate() error }](
-	t *testing.T,
-	ctx context.Context,
-	rt *Runtime,
-	pluginID, gen string,
-	seq uint64,
-	surfaceID, sessionID, method string,
-	req Req,
-) Resp {
-	t.Helper()
-	rawArgs, err := json.Marshal(req)
-	e2eMust(t, err, "marshal ui.rpc args "+method)
-	rpcResp, err := rt.InvokeUIRPC(ctx, pluginID, gen, seq, pluginapi.UIRPCRequest{
-		SurfaceID: surfaceID,
-		SessionID: sessionID,
-		Method:    method,
-		Args:      rawArgs,
-	})
-	e2eMust(t, err, "InvokeUIRPC "+pluginID+" "+method)
-
-	var out Resp
-	e2eMust(t, json.Unmarshal(rpcResp.Result, &out), "unmarshal ui.rpc response "+method)
-	e2eMust(t, out.Validate(), "validate ui.rpc response "+method)
-	return out
-}
-
 func invokeUIRPCJSON[Req any, Resp interface{ Validate() error }](
 	t *testing.T,
 	ctx context.Context,
@@ -318,9 +291,8 @@ func stripExternalEmptyMountableSlots(m pluginapi.Manifest) pluginapi.Manifest {
 	return m
 }
 
-// assertExternalEmptyEntryPageRejected 验证外置包保留空入口第一层大页槽位会被 ParseManifest 与 RefreshAndSync 严格拒载，
-// 且若只删 page 不成对删 page_sidebar 会触发 unknown pageId 校验失败。
-func assertExternalEmptyEntryPageRejected(
+// assertExternalEmptyEntryMountableSlotRejected 验证外置包保留空入口第一层可挂载槽位会被 ParseManifest 与 RefreshAndSync 严格拒载。
+func assertExternalEmptyEntryMountableSlotRejected(
 	t *testing.T,
 	ctx context.Context,
 	rt *Runtime,
@@ -332,34 +304,6 @@ func assertExternalEmptyEntryPageRejected(
 	priv ed25519.PrivateKey,
 ) {
 	t.Helper()
-	// 若清单同时声明空入口 page 与绑定其 pageId 的 page_sidebar，仅删 page 不删 page_sidebar 必须触发 unknown pageId。
-	hasPairedSidebar := false
-	onlyPageStripped := rawManifest
-	onlyPageStripped.UISlots = nil
-	for _, sl := range rawManifest.UISlots {
-		if sl.Kind == pluginapi.UISlotPage && strings.TrimSpace(sl.Entry) == "" {
-			continue
-		}
-		if sl.Kind == pluginapi.UISlotPageSidebar {
-			hasPairedSidebar = true
-		}
-		onlyPageStripped.UISlots = append(onlyPageStripped.UISlots, sl)
-	}
-	if hasPairedSidebar {
-		onlyPageStripped.Artifacts = map[string]pluginapi.Artifact{
-			pluginhost.CurrentPlatform(): {
-				Path:   "bin/" + pluginhost.CurrentPlatform() + "/plugin" + e2eExeExt(),
-				SHA256: binSHA,
-				Size:   int64(len(binBytes)),
-			},
-		}
-		if err := onlyPageStripped.Validate(); err == nil || !strings.Contains(err.Error(), "unknown pageId") {
-			t.Fatalf("expected unknown pageId when stripping page without paired page_sidebar for %s, got err=%v", rawManifest.ID, err)
-		}
-	}
-
-	// 外置清单直接保留空入口 UISlotPage 时，ParseManifest 必须拒绝（requires html entry），
-	// 且落盘签名后经 RefreshAndSync 严禁以启用/就绪态加载或拉起任何外部子进程。
 	pluginDir := installOfficialSignedPlumePlugin(t, pluginsDir, rawManifest, binBytes, binSHA, nil, keyID, priv)
 	t.Cleanup(func() { _ = os.RemoveAll(pluginDir) })
 
@@ -369,14 +313,14 @@ func assertExternalEmptyEntryPageRejected(
 		t.Fatalf("ParseManifest must reject external empty-entry mountable slot for %s, got err=%v", rawManifest.ID, parseErr)
 	}
 
-	e2eMust(t, rt.RefreshAndSync(ctx), "RefreshAndSync with external empty-entry page "+rawManifest.ID)
+	e2eMust(t, rt.RefreshAndSync(ctx), "RefreshAndSync with external empty-entry slot "+rawManifest.ID)
 	if entry, found := e2eFindEntry(rt, rawManifest.ID); found {
 		if entry.Status == pluginhost.StatusEnabled && entry.Phase == pluginhost.PhaseReady {
-			t.Fatalf("external empty-entry page plugin %s must never become enabled+ready: %+v", rawManifest.ID, entry)
+			t.Fatalf("external empty-entry slot plugin %s must never become enabled+ready: %+v", rawManifest.ID, entry)
 		}
 	}
 	if pid, running := rt.Host().RunningPID(rawManifest.ID); running || pid != 0 {
-		t.Fatalf("external empty-entry page plugin %s must never launch subprocess, got running=%v pid=%d", rawManifest.ID, running, pid)
+		t.Fatalf("external empty-entry slot plugin %s must never launch subprocess, got running=%v pid=%d", rawManifest.ID, running, pid)
 	}
 	e2eMust(t, os.RemoveAll(pluginDir), "cleanup rejected empty-entry plugin "+rawManifest.ID)
 	e2eMust(t, rt.RefreshAndSync(ctx), "RefreshAndSync after cleaning rejected plugin "+rawManifest.ID)
@@ -420,12 +364,12 @@ func runImageGenerateTool(
 
 	var det opsimage.ToolOutputDetails
 	e2eMust(t, json.Unmarshal(out.Details, &det), "unmarshal image_generate ToolOutputDetails")
-	if len(det.Records) != 1 || len(det.MediaRefs) != 1 {
-		t.Fatalf("expected 1 generated image record/ref for %s, got %+v", callID, det)
+	if len(det.Items) != 1 || len(det.MediaRefs) != 1 {
+		t.Fatalf("expected 1 generated image shot/ref for %s, got %+v", callID, det)
 	}
-	rec := det.Records[0]
-	if rec.Width != wantW || rec.Height != wantH {
-		t.Fatalf("expected probed PNG dimensions %dx%d for %s, got %dx%d", wantW, wantH, callID, rec.Width, rec.Height)
+	shot := det.Items[0]
+	if shot.Width != wantW || shot.Height != wantH {
+		t.Fatalf("expected probed PNG dimensions %dx%d for %s, got %dx%d", wantW, wantH, callID, shot.Width, shot.Height)
 	}
 	if _, statErr := os.Stat(mediaOps.diskPathForRef(det.MediaRefs[0])); statErr != nil {
 		t.Fatalf("generated PNG missing on disk for %s (%s): %v", callID, det.MediaRefs[0], statErr)
@@ -513,45 +457,6 @@ func assertMediaOpsCrossSessionIsolation(
 	}
 }
 
-func assertLineageEdgePresent(t *testing.T, edges []pluginapi.MediaGalleryLineageEdge, parentID, childID, wantRel string) {
-	t.Helper()
-	for _, e := range edges {
-		if e.ParentID == parentID && e.ChildID == childID && e.Relation == wantRel {
-			return
-		}
-	}
-	t.Fatalf("missing expected lineage edge %s -> %s (%s) in %+v", parentID, childID, wantRel, edges)
-}
-
-func assertImageStartPanePublished(
-	t *testing.T,
-	surfMu *sync.Mutex,
-	surfState *pluginsurface.State,
-	sessID, wantGenerationNot, label string,
-) string {
-	t.Helper()
-	var matchedGen string
-	e2eWaitUntil(t, 5*time.Second, label+" plume.image StartPaneItem published", func() bool {
-		surfMu.Lock()
-		defer surfMu.Unlock()
-		for _, item := range surfState.StartPaneItems(sessID) {
-			if item.Owner != opsimage.PluginID ||
-				item.Kind != "image" ||
-				item.TargetSlotID != "gallery" ||
-				item.TargetSessionID != sessID {
-				continue
-			}
-			if wantGenerationNot != "" && item.Generation == wantGenerationNot {
-				continue
-			}
-			matchedGen = item.Generation
-			return true
-		}
-		return false
-	})
-	return matchedGen
-}
-
 func TestPortabilityImage(t *testing.T) {
 	t.Setenv(pluginapi.EnvPluginLocale, "")
 	ctx := context.Background()
@@ -572,7 +477,7 @@ func main() {
 	srv, _ := image.NewServer(pluginapi.Identity{
 		ID:      "plume.image",
 		Version: "1.1.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_11Range,
 	})
 	if err := srv.Run(context.Background()); err != nil {
 		os.Exit(1)
@@ -627,14 +532,12 @@ func main() {
 	_, spoofManifest := opsimage.NewServer(pluginapi.Identity{
 		ID:      portableSpoofImageID,
 		Version: "2.0.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_11Range,
 	})
 	spoofManifest = stripExternalEmptyMountableSlots(spoofManifest)
 	installOfficialSignedPlumePlugin(t, pluginsDir, spoofManifest, imageBin, imageSHA, nil, portableImageThirdPartyKeyID, thirdPartyPriv)
 
 	sandboxLauncher := newRealSandboxLauncher(t)
-	var surfMu sync.Mutex
-	surfState := pluginsurface.NewState(nil)
 	rt := NewWithConfig(pluginhost.Config{
 		DataDir:    dataDir,
 		StagingDir: stagingDir,
@@ -644,16 +547,11 @@ func main() {
 		Launcher:        sandboxLauncher,
 		TrustPolicy:     policy,
 		CapabilityQuota: capgate.QuotaConfig{MaxRequests: 500, Window: time.Minute},
-	}, func(fn func()) {
-		surfMu.Lock()
-		defer surfMu.Unlock()
-		fn()
-	})
+	}, func(fn func()) { fn() })
 	t.Cleanup(func() {
 		_ = rt.Close(context.Background())
 		sandboxLauncher.assertZeroResidual(t)
 	})
-	rt.Attach(surfState.SetSurfaces)
 
 	agentReg := agent.NewRegistry()
 	rt.BindAgent(agentReg)
@@ -667,7 +565,7 @@ func main() {
 	builtinImgManifest, builtinImgRun := opsimage.ContractSpec(pluginapi.Identity{
 		ID:      opsimage.PluginID,
 		Version: "1.0.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_11Range,
 	})
 	e2eMust(t, rt.RegisterBuiltinContractPlugin(BuiltinContractSpec{
 		Manifest:  builtinImgManifest,
@@ -677,261 +575,119 @@ func main() {
 	e2eMust(t, rt.RefreshAndSync(ctx), "initial RefreshAndSync")
 
 	var (
-		builtinImgGen string
-		parentID      string
-		parentRef     string
-		childID       string
-		childRef      string
-		annot1ID      string
-		grandchildID  string
-		annot2ID      string
+		parentRef string
+		childRef  string
+		grandRef  string
 	)
 
-	// 路径 A：进程内 OriginBuiltin v1.0.0 全量业务闭环。
+	// 路径 A：进程内 OriginBuiltin v1.0.0 按需激活全量业务闭环。
 	if !t.Run("PathA_BuiltinInProcess_v1_0_0", func(t *testing.T) {
 		assertForgedBuiltinNamespaceRejected(t, rt, portableSpoofImageID)
 		if _, leaked := agentReg.LookupFor(mainSess.ID, portableSpoofImageID+"/"+opsimage.ToolName, rt.ToolFilter()); leaked {
 			t.Fatalf("forged %s must never register tools in agent.Registry", portableSpoofImageID)
 		}
 
-		assertCatalogPhaseReady(t, rt, opsimage.PluginID, pluginhost.OriginBuiltin)
+		// plume.image 为 ActivationOnDemand，启动期零常驻实例与零外部进程。
 		if stats := rt.Host().Stats(); stats.RunningProcs != 0 {
 			t.Fatalf("builtin v1.0.0 must run in-process with 0 external procs, got %+v", stats)
 		}
-		if procPID, running := rt.Host().RunningPID(opsimage.PluginID); !running || procPID != 0 {
-			t.Fatalf("builtin %s expected running=true pid=0, got running=%v pid=%d", opsimage.PluginID, running, procPID)
+		if _, running := rt.Host().RunningPID(opsimage.PluginID); running {
+			t.Fatalf("onDemand builtin %s must stay idle before first tool invocation", opsimage.PluginID)
 		}
 
-		// plume.image：父图生成 -> 引用 #1 生成子图 -> 流式进度 -> StartPaneItem -> MediaOps 跨会话隔离 -> 画廊谱系与标注。
+		// 首次调用 image_generate 触发进程内按需激活：父图生成 -> 引用 #1 生成子图 -> 流式进度 -> MediaOps 跨会话隔离。
 		parentDet, _ := runImageGenerateTool(t, ctx, rt, agentReg, mediaOps, mainSess.ID, workDir, "call-img-parent-builtin", map[string]any{
 			"prompt":       "Golden sunset over a coastal lighthouse",
 			"aspect_ratio": "4:3",
 			"model":        "mock-img-v1",
 		}, 24, 16)
-		parentID = parentDet.Records[0].ID
 		parentRef = parentDet.MediaRefs[0]
+
+		assertCatalogPhaseReady(t, rt, opsimage.PluginID, pluginhost.OriginBuiltin)
+		if procPID, running := rt.Host().RunningPID(opsimage.PluginID); !running || procPID != 0 {
+			t.Fatalf("builtin %s expected running=true pid=0 after tool call, got running=%v pid=%d", opsimage.PluginID, running, procPID)
+		}
 
 		childDet, childProgress := runImageGenerateTool(t, ctx, rt, agentReg, mediaOps, mainSess.ID, workDir, "call-img-child-builtin", map[string]any{
 			"prompt": "Add storm clouds and dramatic lightning to the lighthouse",
 			"images": []string{"#1"},
 			"model":  "mock-img-v1",
 		}, 32, 24)
-		if !childDet.Edit || childDet.Records[0].ParentImageID != parentID || !slices.Contains(childDet.SourceMedias, parentRef) {
-			t.Fatalf("expected child image lineage pointing to parent (%s / %s), got %+v", parentID, parentRef, childDet)
+		if !childDet.Edit || !slices.Contains(childDet.SourceMedias, parentRef) {
+			t.Fatalf("expected child image to resolve #1 -> %s, got %+v", parentRef, childDet)
 		}
 		if !strings.Contains(childProgress, `"edit":true`) {
 			t.Fatalf("expected child image streaming progress to report edit=true:\n%s", childProgress)
 		}
-		childID = childDet.Records[0].ID
 		childRef = childDet.MediaRefs[0]
 
-		builtinImgGen = assertImageStartPanePublished(t, &surfMu, surfState, mainSess.ID, "", "PathA_Builtin")
 		assertMediaOpsCrossSessionIsolation(t, ctx, rt, mainSess.ID, otherSess.ID, parentRef)
-
-		_, imgMountGen, err := rt.MountUI(ctx, opsimage.PluginID, pluginapi.UIMountRequest{
-			Kind:      pluginapi.UISlotPage,
-			SurfaceID: "gallery",
-			SlotID:    "gallery",
-			SessionID: mainSess.ID,
-			MountSeq:  1,
-		})
-		e2eMust(t, err, "mount builtin image gallery page")
-
-		galList := invokeMountedUIRPCJSON[pluginapi.MediaGalleryListRequest, pluginapi.MediaGalleryListResponse](
-			t, ctx, rt, opsimage.PluginID, imgMountGen, 1, "gallery", mainSess.ID, pluginapi.MediaGalleryRPCList,
-			pluginapi.MediaGalleryListRequest{SessionID: mainSess.ID, Limit: 10},
-		)
-		if galList.Total != 2 || len(galList.Items) != 2 || galList.EmptyLibrary {
-			t.Fatalf("unexpected builtin media_gallery.list: %+v", galList)
-		}
-		if galList.Items[0].ID != childID || galList.Items[1].ID != parentID {
-			t.Fatalf("expected newest-first [child, parent], got [%s, %s]", galList.Items[0].ID, galList.Items[1].ID)
-		}
-
-		galDet := invokeMountedUIRPCJSON[pluginapi.MediaGalleryDetailRequest, pluginapi.MediaGalleryDetailResponse](
-			t, ctx, rt, opsimage.PluginID, imgMountGen, 1, "gallery", mainSess.ID, pluginapi.MediaGalleryRPCDetail,
-			pluginapi.MediaGalleryDetailRequest{ItemID: childID},
-		)
-		if len(galDet.Family) != 2 {
-			t.Fatalf("expected 2-node parent-child lineage family, got %d: %+v", len(galDet.Family), galDet.Family)
-		}
-		assertLineageEdgePresent(t, galDet.Edges, parentID, childID, "edit")
-
-		attachRes := invokeMountedUIRPCJSON[pluginapi.MediaGalleryActionRequest, pluginapi.MediaGalleryActionResponse](
-			t, ctx, rt, opsimage.PluginID, imgMountGen, 1, "gallery", mainSess.ID, pluginapi.MediaGalleryRPCAction,
-			pluginapi.MediaGalleryActionRequest{ItemID: childID, ActionID: "attach"},
-		)
-		if !attachRes.OK || len(attachRes.AttachMediaRefs) != 1 || attachRes.AttachMediaRefs[0] != childRef {
-			t.Fatalf("unexpected attach action response: %+v", attachRes)
-		}
-		validatedRefs, valErr := media.ValidateAttachMediaRefs(mainSess.ID, attachRes.AttachMediaRefs, 0)
-		e2eMust(t, valErr, "ValidateAttachMediaRefs for builtin attach")
+		validatedRefs, valErr := media.ValidateAttachMediaRefs(mainSess.ID, []string{childRef}, 0)
+		e2eMust(t, valErr, "ValidateAttachMediaRefs for builtin generated image")
 		if len(validatedRefs) != 1 || validatedRefs[0] != childRef {
 			t.Fatalf("unexpected validated attach refs: %v", validatedRefs)
 		}
-
-		annotPNG, err := encodeSolidPNG(20, 14, color.NRGBA{R: 250, G: 80, B: 60, A: 255})
-		e2eMust(t, err, "encode annotation 1 png")
-		annotRef, err := mediaOps.Save(ctx, media.MediaNamespaceImageGen, "image/png", annotPNG)
-		e2eMust(t, err, "save annotation 1 png")
-
-		annotRes := invokeMountedUIRPCJSON[pluginapi.MediaGalleryActionRequest, pluginapi.MediaGalleryActionResponse](
-			t, ctx, rt, opsimage.PluginID, imgMountGen, 1, "gallery", mainSess.ID, pluginapi.MediaGalleryRPCAction,
-			pluginapi.MediaGalleryActionRequest{
-				ItemID:   childID,
-				ActionID: "record_annotation",
-				Params: map[string]string{
-					"mediaRef":  annotRef,
-					"sessionId": mainSess.ID,
-					"askText":   "Highlight lighthouse beacon",
-				},
-			},
-		)
-		if !annotRes.OK || !annotRes.Refresh || annotRes.SelectItemID == "" {
-			t.Fatalf("unexpected record_annotation response: %+v", annotRes)
-		}
-		annot1ID = annotRes.SelectItemID
-
-		galDetAfterAnnot := invokeMountedUIRPCJSON[pluginapi.MediaGalleryDetailRequest, pluginapi.MediaGalleryDetailResponse](
-			t, ctx, rt, opsimage.PluginID, imgMountGen, 1, "gallery", mainSess.ID, pluginapi.MediaGalleryRPCDetail,
-			pluginapi.MediaGalleryDetailRequest{ItemID: childID},
-		)
-		if len(galDetAfterAnnot.Family) != 3 {
-			t.Fatalf("expected 3-node lineage family after annotation, got %d", len(galDetAfterAnnot.Family))
-		}
-		assertLineageEdgePresent(t, galDetAfterAnnot.Edges, parentID, childID, "edit")
-		assertLineageEdgePresent(t, galDetAfterAnnot.Edges, childID, annot1ID, "annotation")
 	}) {
 		return
 	}
 
-	// 构造官方签名 v1.1.0 清单：仓外打包夹具剔除空入口大页，同时在下方反例验证未剔除时必拒载。
+	// 构造官方签名 v1.1.0 清单：仓外打包夹具剔除空入口工具卡，同时在下方反例验证未剔除时必拒载。
 	_, rawOfficialImgV11 := opsimage.NewServer(pluginapi.Identity{
 		ID:      opsimage.PluginID,
 		Version: "1.1.0",
-		API:     pluginapi.V2_2Range,
+		API:     pluginapi.V2_11Range,
 	})
 	officialImgV11 := stripExternalEmptyMountableSlots(rawOfficialImgV11)
 
-	// 外置无入口大页拒载反例：保留空入口 page 必须被严格拦截。
-	if !t.Run("Security_ExternalEmptyEntryPageRejected", func(t *testing.T) {
+	// 外置无入口可挂载槽位拒载反例：保留空入口 image-card 必须被严格拦截。
+	if !t.Run("Security_ExternalEmptyEntryMountableSlotRejected", func(t *testing.T) {
 		_, rejectImg := opsimage.NewServer(pluginapi.Identity{
 			ID:      "com.plumeai.reject-empty-image",
 			Version: "1.1.0",
-			API:     pluginapi.V2_2Range,
+			API:     pluginapi.V2_11Range,
 		})
-		assertExternalEmptyEntryPageRejected(t, ctx, rt, pluginsDir, rejectImg, imageBin, imageSHA, portableImageOfficialKeyID, officialPriv)
+		assertExternalEmptyEntryMountableSlotRejected(t, ctx, rt, pluginsDir, rejectImg, imageBin, imageSHA, portableImageOfficialKeyID, officialPriv)
 	}) {
 		return
 	}
 
-	// 路径 B：官方 Ed25519 签名 v1.1.0 真实 OS SandboxLauncher 子进程接替，验证 KV / MediaOps 无损衔接。
+	// 路径 B：官方 Ed25519 签名 v1.1.0 真实 OS SandboxLauncher 子进程按需接替，验证 MediaOps 无损衔接。
 	if !t.Run("PathB_OfficialSignedSandbox_v1_1_0", func(t *testing.T) {
 		installOfficialSignedPlumePlugin(t, pluginsDir, officialImgV11, imageBin, imageSHA, nil, portableImageOfficialKeyID, officialPriv)
 
 		e2eMust(t, rt.RefreshAndSync(ctx), "RefreshAndSync for official v1.1.0 supersede")
-		imgPID := assertOfficialMarketSupersedesBuiltin(t, rt, opsimage.PluginID, "1.1.0")
-		if imgPID <= 0 {
-			t.Fatalf("expected positive OS sandbox subprocess PID for image, got=%d", imgPID)
-		}
 
-		// 核验外置市场包目录已剔除无入口大页与工具卡，仅保留轻槽位声明。
+		// 核验外置市场包目录已剔除无入口工具卡，且无旧画廊/开始页槽位残留。
 		if imgSnap, ok := findCatalogSnapshotEntry(rt, opsimage.PluginID); ok {
 			for _, sl := range imgSnap.UISlots {
-				if sl.ID == "gallery" || sl.ID == "image-card" {
-					t.Fatalf("external market image must strip empty-entry page & tool_card, got %+v", imgSnap.UISlots)
+				if sl.ID == "gallery" || sl.ID == "image-card" || sl.ID == "start-image" {
+					t.Fatalf("external market image must strip empty-entry slots, got %+v", imgSnap.UISlots)
 				}
 			}
 		}
 
-		// 核验沙箱 v1.1.0 plume.image 挂载保留的 start-image 轻槽位后无损承接既有 3 节点谱系，并继续引用 #1 生成孙图与第二条标注。
-		_, marketImgGen, err := rt.MountUI(ctx, opsimage.PluginID, pluginapi.UIMountRequest{
-			Kind:      pluginapi.UISlotStartPaneItem,
-			SurfaceID: "start-image",
-			SlotID:    "start-image",
-			SessionID: mainSess.ID,
-			MountSeq:  1,
-		})
-		e2eMust(t, err, "mount market v1.1.0 image start-image slot")
-
-		preDetail := invokeMountedUIRPCJSON[pluginapi.MediaGalleryDetailRequest, pluginapi.MediaGalleryDetailResponse](
-			t, ctx, rt, opsimage.PluginID, marketImgGen, 1, "start-image", mainSess.ID, pluginapi.MediaGalleryRPCDetail,
-			pluginapi.MediaGalleryDetailRequest{ItemID: childID},
-		)
-		if len(preDetail.Family) != 3 {
-			t.Fatalf("sandbox v1.1.0 must preserve prior 3-node lineage from KV, got %d", len(preDetail.Family))
-		}
-		assertLineageEdgePresent(t, preDetail.Edges, parentID, childID, "edit")
-		assertLineageEdgePresent(t, preDetail.Edges, childID, annot1ID, "annotation")
-
+		// plume.image 为 ActivationOnDemand，首次调用 image_generate 经真实 SandboxLauncher 按需拉起 v1.1.0 外部进程，
+		// 并通过宿主 media.rw/list_meta 自动解析 #1 -> childRef。
 		grandDet, grandProgress := runImageGenerateTool(t, ctx, rt, agentReg, mediaOps, mainSess.ID, workDir, "call-img-grandchild-sandbox", map[string]any{
 			"prompt": "Refine reflections on the waves under the stormy lighthouse",
 			"images": []string{"#1"},
 			"model":  "mock-img-v1",
 		}, 40, 20)
-		if !grandDet.Edit || grandDet.Records[0].ParentImageID != childID || !slices.Contains(grandDet.SourceMedias, childRef) {
-			t.Fatalf("expected sandbox grandchild image to reference child (%s / %s), got %+v", childID, childRef, grandDet)
+		imgPID := assertOfficialMarketSupersedesBuiltin(t, rt, opsimage.PluginID, "1.1.0")
+		if imgPID <= 0 {
+			t.Fatalf("expected positive OS sandbox subprocess PID for image, got=%d", imgPID)
+		}
+		if !grandDet.Edit || !slices.Contains(grandDet.SourceMedias, childRef) {
+			t.Fatalf("expected sandbox grandchild image to resolve #1 -> %s, got %+v", childRef, grandDet)
 		}
 		if !strings.Contains(grandProgress, `"edit":true`) {
 			t.Fatalf("expected sandbox grandchild streaming progress edit=true:\n%s", grandProgress)
 		}
-		grandchildID = grandDet.Records[0].ID
-		grandRef := grandDet.MediaRefs[0]
+		grandRef = grandDet.MediaRefs[0]
 
-		assertImageStartPanePublished(t, &surfMu, surfState, mainSess.ID, builtinImgGen, "PathB_Sandbox_v1_1_0")
-
-		sandboxGalList := invokeMountedUIRPCJSON[pluginapi.MediaGalleryListRequest, pluginapi.MediaGalleryListResponse](
-			t, ctx, rt, opsimage.PluginID, marketImgGen, 1, "start-image", mainSess.ID, pluginapi.MediaGalleryRPCList,
-			pluginapi.MediaGalleryListRequest{SessionID: mainSess.ID, Limit: 10},
-		)
-		if sandboxGalList.Total != 3 || len(sandboxGalList.Items) != 3 || sandboxGalList.Items[0].ID != grandchildID {
-			t.Fatalf("unexpected sandbox media_gallery.list after grandchild gen: %+v", sandboxGalList)
-		}
-
-		attachRes := invokeMountedUIRPCJSON[pluginapi.MediaGalleryActionRequest, pluginapi.MediaGalleryActionResponse](
-			t, ctx, rt, opsimage.PluginID, marketImgGen, 1, "start-image", mainSess.ID, pluginapi.MediaGalleryRPCAction,
-			pluginapi.MediaGalleryActionRequest{ItemID: grandchildID, ActionID: "attach"},
-		)
-		if !attachRes.OK || len(attachRes.AttachMediaRefs) != 1 || attachRes.AttachMediaRefs[0] != grandRef {
-			t.Fatalf("unexpected sandbox attach response: %+v", attachRes)
-		}
-		if _, err := media.ValidateAttachMediaRefs(mainSess.ID, attachRes.AttachMediaRefs, 0); err != nil {
+		if _, err := media.ValidateAttachMediaRefs(mainSess.ID, []string{grandRef}, 0); err != nil {
 			t.Fatalf("ValidateAttachMediaRefs failed in sandbox path: %v", err)
 		}
-
-		annot2PNG, err := encodeSolidPNG(18, 18, color.NRGBA{R: 50, G: 220, B: 140, A: 255})
-		e2eMust(t, err, "encode annotation 2 png")
-		annot2Ref, err := mediaOps.Save(ctx, media.MediaNamespaceImageGen, "image/png", annot2PNG)
-		e2eMust(t, err, "save annotation 2 png")
-
-		annot2Res := invokeMountedUIRPCJSON[pluginapi.MediaGalleryActionRequest, pluginapi.MediaGalleryActionResponse](
-			t, ctx, rt, opsimage.PluginID, marketImgGen, 1, "start-image", mainSess.ID, pluginapi.MediaGalleryRPCAction,
-			pluginapi.MediaGalleryActionRequest{
-				ItemID:   grandchildID,
-				ActionID: "record_annotation",
-				Params: map[string]string{
-					"mediaRef":  annot2Ref,
-					"sessionId": mainSess.ID,
-					"askText":   "Mark wave highlights in sandbox",
-				},
-			},
-		)
-		if !annot2Res.OK || !annot2Res.Refresh || annot2Res.SelectItemID == "" {
-			t.Fatalf("unexpected sandbox record_annotation response: %+v", annot2Res)
-		}
-		annot2ID = annot2Res.SelectItemID
-
-		finalDet := invokeMountedUIRPCJSON[pluginapi.MediaGalleryDetailRequest, pluginapi.MediaGalleryDetailResponse](
-			t, ctx, rt, opsimage.PluginID, marketImgGen, 1, "start-image", mainSess.ID, pluginapi.MediaGalleryRPCDetail,
-			pluginapi.MediaGalleryDetailRequest{ItemID: grandchildID},
-		)
-		if len(finalDet.Family) != 5 {
-			t.Fatalf("expected 5-node lineage family in sandbox v1.1.0, got %d", len(finalDet.Family))
-		}
-		assertLineageEdgePresent(t, finalDet.Edges, parentID, childID, "edit")
-		assertLineageEdgePresent(t, finalDet.Edges, childID, annot1ID, "annotation")
-		assertLineageEdgePresent(t, finalDet.Edges, childID, grandchildID, "edit")
-		assertLineageEdgePresent(t, finalDet.Edges, grandchildID, annot2ID, "annotation")
 	}) {
 		return
 	}
@@ -941,7 +697,7 @@ func main() {
 		_, spoofImgV2 := opsimage.NewServer(pluginapi.Identity{
 			ID:      opsimage.PluginID,
 			Version: "2.0.0",
-			API:     pluginapi.V2_2Range,
+			API:     pluginapi.V2_11Range,
 		})
 		spoofImgV2 = stripExternalEmptyMountableSlots(spoofImgV2)
 		installOfficialSignedPlumePlugin(t, pluginsDir, spoofImgV2, imageBin, imageSHA, nil, portableImageThirdPartyKeyID, thirdPartyPriv)
@@ -960,14 +716,22 @@ func main() {
 	t.Run("LosslessFallback_UninstallOfficialMarket", func(t *testing.T) {
 		installOfficialSignedPlumePlugin(t, pluginsDir, officialImgV11, imageBin, imageSHA, nil, portableImageOfficialKeyID, officialPriv)
 		e2eMust(t, rt.RefreshAndSync(ctx), "re-install official v1.1.0 before uninstall test")
+		reGenDet, _ := runImageGenerateTool(t, ctx, rt, agentReg, mediaOps, mainSess.ID, workDir, "call-img-market-rearm", map[string]any{
+			"prompt": "Warm sunrise glow over the calm harbor",
+			"images": []string{"#1"},
+			"model":  "mock-img-v1",
+		}, 28, 28)
+		if !slices.Contains(reGenDet.SourceMedias, grandRef) {
+			t.Fatalf("expected re-armed market v1.1.0 to resolve #1 -> %s, got %+v", grandRef, reGenDet)
+		}
 		assertOfficialMarketSupersedesBuiltin(t, rt, opsimage.PluginID, "1.1.0")
+		latestRef := reGenDet.MediaRefs[0]
 
 		e2eMust(t, os.RemoveAll(filepath.Join(pluginsDir, opsimage.PluginID)), "uninstall official market plume.image")
 		e2eMust(t, os.RemoveAll(filepath.Join(pluginsDir, portableSpoofImageID)), "remove spoof plugin dir")
 		e2eMust(t, rt.RefreshAndSync(ctx), "RefreshAndSync after uninstalling official market packages")
 
 		assertFallbackToBuiltinInProcess(t, rt, opsimage.PluginID, "1.0.0")
-		assertCatalogPhaseReady(t, rt, opsimage.PluginID, pluginhost.OriginBuiltin)
 		if stats := rt.Host().Stats(); stats.RunningProcs != 0 {
 			t.Fatalf("expected 0 external RunningProcs after uninstall fallback, got %+v", stats)
 		}
@@ -976,26 +740,18 @@ func main() {
 			t.Fatalf("expected %s Shadows cleared after uninstall, found=%v shadows=%v", opsimage.PluginID, found, entry.Shadows)
 		}
 
-		// 验证无损回落内置 v1.0.0 后，5 节点画廊谱系全部正常工作。
-		_, fallbackImgGen, err := rt.MountUI(ctx, opsimage.PluginID, pluginapi.UIMountRequest{
-			Kind:      pluginapi.UISlotPage,
-			SurfaceID: "gallery",
-			SlotID:    "gallery",
-			SessionID: mainSess.ID,
-			MountSeq:  1,
-		})
-		e2eMust(t, err, "mount fallback builtin image gallery page")
-
-		fallbackGalDet := invokeMountedUIRPCJSON[pluginapi.MediaGalleryDetailRequest, pluginapi.MediaGalleryDetailResponse](
-			t, ctx, rt, opsimage.PluginID, fallbackImgGen, 1, "gallery", mainSess.ID, pluginapi.MediaGalleryRPCDetail,
-			pluginapi.MediaGalleryDetailRequest{ItemID: grandchildID},
-		)
-		if len(fallbackGalDet.Family) != 5 {
-			t.Fatalf("builtin fallback must preserve full 5-node lineage family, got %d", len(fallbackGalDet.Family))
+		// 验证无损回落内置 v1.0.0 后按需激活并继续基于 #1 正常改图。
+		fallbackDet, _ := runImageGenerateTool(t, ctx, rt, agentReg, mediaOps, mainSess.ID, workDir, "call-img-fallback-builtin", map[string]any{
+			"prompt": "Add gentle mist above the harbor lighthouse",
+			"images": []string{"#1"},
+			"model":  "mock-img-v1",
+		}, 24, 16)
+		if !fallbackDet.Edit || !slices.Contains(fallbackDet.SourceMedias, latestRef) {
+			t.Fatalf("builtin fallback must resolve #1 -> %s, got %+v", latestRef, fallbackDet)
 		}
-		assertLineageEdgePresent(t, fallbackGalDet.Edges, parentID, childID, "edit")
-		assertLineageEdgePresent(t, fallbackGalDet.Edges, childID, annot1ID, "annotation")
-		assertLineageEdgePresent(t, fallbackGalDet.Edges, childID, grandchildID, "edit")
-		assertLineageEdgePresent(t, fallbackGalDet.Edges, grandchildID, annot2ID, "annotation")
+		assertCatalogPhaseReady(t, rt, opsimage.PluginID, pluginhost.OriginBuiltin)
+		if stats := rt.Host().Stats(); stats.RunningProcs != 0 {
+			t.Fatalf("builtin fallback must run in-process with 0 external procs, got %+v", stats)
+		}
 	})
 }

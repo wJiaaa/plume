@@ -11,8 +11,6 @@ const (
 	SidebarTopNavHome = "home"
 	// SidebarShortcutExtensions 是侧栏「插件市场 / 扩展」快捷入口的固定标识。
 	SidebarShortcutExtensions = "extensions"
-	// SidebarShortcutGallery 是内置画廊独立页的规范快捷标识。
-	SidebarShortcutGallery = "ext:plume.image:gallery"
 
 	// SidebarNavSlotTopBar 表示第一自定义导航入口（新对话上方横向胶囊导航栏）。
 	SidebarNavSlotTopBar = "top_bar"
@@ -36,19 +34,12 @@ func DefaultSidebarTopNav() []string {
 func DefaultSidebarShortcuts() []string {
 	return []string{
 		SidebarShortcutExtensions,
-		SidebarShortcutGallery,
 	}
 }
 
-// canonicalizeSidebarNavID 在加载归一化边界将历史持久化到 preferences.json 的内置裸 ID 一次性映射为规范 ext:<pluginID>:<slotID>。
+// canonicalizeSidebarNavID 清理持久化到 preferences.json 的侧栏入口 ID 首尾空白。
 func canonicalizeSidebarNavID(raw string) string {
-	id := strings.TrimSpace(raw)
-	switch id {
-	case "gallery":
-		return SidebarShortcutGallery
-	default:
-		return id
-	}
+	return strings.TrimSpace(raw)
 }
 
 func normalizeShortcutIDs(ids []string) []string {

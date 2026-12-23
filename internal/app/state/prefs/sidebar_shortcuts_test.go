@@ -6,18 +6,16 @@ import (
 	"testing"
 )
 
+const (
+	testGalleryShortcut = "ext:com.plumeai.gallery:gallery"
+	testBoardShortcut   = "ext:com.example.board:board"
+	testOpsShortcut     = "ext:com.example.ops:ops"
+)
+
 func TestSidebarShortcutsDefaultToggleEmptyAndPersist(t *testing.T) {
-	const (
-		testBoardShortcut = "ext:com.example.board:board"
-		testOpsShortcut   = "ext:com.example.ops:ops"
-	)
-	if SidebarShortcutGallery != "ext:plume.image:gallery" {
-		t.Fatalf("内置侧栏独立页常量必须使用规范 ext:<pluginID>:<slotID> 格式：gallery=%q",
-			SidebarShortcutGallery)
-	}
 	var p Preferences
 	wantTopDefault := []string{SidebarTopNavHome}
-	wantListDefault := []string{SidebarShortcutExtensions, SidebarShortcutGallery}
+	wantListDefault := []string{SidebarShortcutExtensions}
 	if got := p.ResolvedSidebarTopNav(); !slices.Equal(got, wantTopDefault) {
 		t.Fatalf("未自定义时应返回默认顶部导航集 %v，实际=%v", wantTopDefault, got)
 	}
@@ -58,17 +56,17 @@ func TestSidebarShortcutsDefaultToggleEmptyAndPersist(t *testing.T) {
 	if !loaded.ToggleSidebarTopNav(testBoardShortcut) {
 		t.Fatal("添加 board 到顶部导航应返回 true")
 	}
-	if !loaded.ToggleSidebarShortcut(SidebarShortcutGallery) || !loaded.ToggleSidebarShortcut(testBoardShortcut) {
+	if !loaded.ToggleSidebarShortcut(testGalleryShortcut) || !loaded.ToggleSidebarShortcut(testBoardShortcut) {
 		t.Fatal("添加 gallery 与 board 应返回 true")
 	}
 	if loaded.IsSidebarTopNavPinned(testBoardShortcut) {
 		t.Fatal("board 加入快捷列表后必须自动从顶部导航迁出以保持全局互斥")
 	}
 	loaded.ToggleSidebarShortcut("hidden-plugin")
-	if !loaded.MoveSidebarShortcut([]string{SidebarShortcutGallery, testBoardShortcut}, 1, 0) {
+	if !loaded.MoveSidebarShortcut([]string{testGalleryShortcut, testBoardShortcut}, 1, 0) {
 		t.Fatal("MoveSidebarShortcut 应成功交换顺序")
 	}
-	wantMoved := []string{testBoardShortcut, SidebarShortcutGallery, "hidden-plugin"}
+	wantMoved := []string{testBoardShortcut, testGalleryShortcut, "hidden-plugin"}
 	if got := loaded.ResolvedSidebarShortcuts(); !slices.Equal(got, wantMoved) {
 		t.Fatalf("拖拽排序应保留暂不可见的已固定项：want=%v got=%v", wantMoved, got)
 	}
@@ -108,25 +106,25 @@ func TestSidebarShortcutsDefaultToggleEmptyAndPersist(t *testing.T) {
 
 func TestSidebarTopNavLegacyMigrationAvoidsDuplicates(t *testing.T) {
 	// 仅配置过 sidebarShortcuts 且 sidebarTopNav 为 nil 时，双区应保持互斥无重复。
-	legacy := []string{SidebarShortcutExtensions, SidebarShortcutGallery}
+	legacy := []string{SidebarShortcutExtensions, testGalleryShortcut}
 	p := Preferences{SidebarShortcuts: &legacy}
 	if got := p.ResolvedSidebarTopNav(); !slices.Equal(got, []string{SidebarTopNavHome}) {
 		t.Fatalf("默认顶部导航应仅保留 home：got=%v", got)
 	}
 	if got := p.ResolvedSidebarShortcuts(); !slices.Equal(got, legacy) {
-		t.Fatalf("旧配置快捷列表应保持原样：got=%v", got)
+		t.Fatalf("已有快捷列表配置应保持原样：got=%v", got)
 	}
 }
 
-func TestSidebarNavLegacyBareIDsDeserializeAndNormalize(t *testing.T) {
-	// 1. 反序列化包含旧版裸 ID 与规范 ID 混排的 preferences.json，验证一次性映射、原序保留、去重与双栏互斥。
+func TestSidebarNavDeserializeTrimDedupAndNoLegacyGalleryRewrite(t *testing.T) {
+	// 1. 反序列化时清理空白、保持原序、去重与双栏互斥，且不再将裸 ID "gallery" 改写为旧内置 ID。
 	rawJSON := `{
-		"sidebarTopNav": ["home", "ext:com.acme.demo:board", "  "],
-		"sidebarShortcuts": ["extensions", "gallery", "ext:plume.image:gallery", "ext:com.acme.demo:board", "ext:com.acme.demo:other"]
+		"sidebarTopNav": ["home", " ext:com.acme.demo:board ", "  "],
+		"sidebarShortcuts": ["extensions", "gallery", "ext:com.acme.demo:board", "ext:com.acme.demo:other", "ext:com.acme.demo:other"]
 	}`
 	var p Preferences
 	if err := json.Unmarshal([]byte(rawJSON), &p); err != nil {
-		t.Fatalf("反序列化旧版侧栏偏好失败: %v", err)
+		t.Fatalf("反序列化侧栏偏好失败: %v", err)
 	}
 	wantTop := []string{
 		SidebarTopNavHome,
@@ -137,31 +135,27 @@ func TestSidebarNavLegacyBareIDsDeserializeAndNormalize(t *testing.T) {
 	}
 	wantList := []string{
 		SidebarShortcutExtensions,
-		SidebarShortcutGallery,
+		"gallery",
 		"ext:com.acme.demo:other",
 	}
 	if got := p.ResolvedSidebarShortcuts(); !slices.Equal(got, wantList) {
-		t.Fatalf("快捷列表旧裸 ID 归一化与互斥去重结果不符：want=%v got=%v", wantList, got)
+		t.Fatalf("快捷列表归一化与互斥去重结果不符：want=%v got=%v", wantList, got)
 	}
-	if !p.IsSidebarTopNavPinned("ext:com.acme.demo:board") || !p.IsSidebarShortcutPinned(SidebarShortcutGallery) {
+	if !p.IsSidebarTopNavPinned("ext:com.acme.demo:board") || !p.IsSidebarShortcutPinned("ext:com.acme.demo:other") {
 		t.Fatal("归一化后应能以规范 ID 命中对应固定状态")
 	}
 
-	// 2. 旧版出厂默认裸 ID 集合反序列化后不应误判为自定义偏离。
-	var legacyDefault Preferences
-	if err := json.Unmarshal([]byte(`{"sidebarTopNav":["home"],"sidebarShortcuts":["extensions","gallery"]}`), &legacyDefault); err != nil {
-		t.Fatalf("反序列化旧版默认偏好失败: %v", err)
+	// 2. 出厂默认集合反序列化后不应误判为自定义偏离。
+	var defaultPrefs Preferences
+	if err := json.Unmarshal([]byte(`{"sidebarTopNav":["home"],"sidebarShortcuts":["extensions"]}`), &defaultPrefs); err != nil {
+		t.Fatalf("反序列化默认偏好失败: %v", err)
 	}
-	if legacyDefault.HasCustomSidebarTopNav() || legacyDefault.HasCustomSidebarShortcuts() || legacyDefault.HasCustomSidebarNav() {
-		t.Fatal("旧版默认裸 ID 集合归一化后应与默认集合等价，HasCustomSidebar* 均应为 false")
+	if defaultPrefs.HasCustomSidebarTopNav() || defaultPrefs.HasCustomSidebarShortcuts() || defaultPrefs.HasCustomSidebarNav() {
+		t.Fatal("默认集合归一化后应与默认集合等价，HasCustomSidebar* 均应为 false")
 	}
 }
 
 func TestPlaceSidebarNavAtReorderCrossZoneAndHiddenPreservation(t *testing.T) {
-	const (
-		testBoardShortcut = "ext:com.example.board:board"
-		testOpsShortcut   = "ext:com.example.ops:ops"
-	)
 	var p Preferences
 	// 1. 顶部导航内同区重排 + 保护 home 置首（即使传入 insertIdx=0）。
 	if !p.PlaceSidebarTopNavAt([]string{SidebarTopNavHome, testBoardShortcut, testOpsShortcut}, testOpsShortcut, 0) {
@@ -177,23 +171,23 @@ func TestPlaceSidebarNavAtReorderCrossZoneAndHiddenPreservation(t *testing.T) {
 	}
 
 	// 2. 跨区精确落位：将顶部导航的条目拖入快捷列表第 1 位（extensions 与 gallery 之间），自动从顶部导航迁出。
-	if !p.PlaceSidebarShortcutAt([]string{SidebarShortcutExtensions, SidebarShortcutGallery}, testOpsShortcut, 1) {
+	if !p.PlaceSidebarShortcutAt([]string{SidebarShortcutExtensions, testGalleryShortcut}, testOpsShortcut, 1) {
 		t.Fatal("PlaceSidebarShortcutAt 应支持跨区精确插位")
 	}
 	if p.IsSidebarTopNavPinned(testOpsShortcut) {
 		t.Fatal("跨区移入快捷列表后应自动从顶部导航迁出")
 	}
-	wantList := []string{SidebarShortcutExtensions, testOpsShortcut, SidebarShortcutGallery}
+	wantList := []string{SidebarShortcutExtensions, testOpsShortcut, testGalleryShortcut}
 	if got := p.ResolvedSidebarShortcuts(); !slices.Equal(got, wantList) {
 		t.Fatalf("快捷列表插位顺序不符：want=%v got=%v", wantList, got)
 	}
 
 	// 3. 保留暂不可见（停用插件）的已固定顺序。
-	p.SetSidebarShortcuts([]string{SidebarShortcutExtensions, "ext:hidden:tool", SidebarShortcutGallery})
-	if !p.PlaceSidebarShortcutAt([]string{SidebarShortcutExtensions, SidebarShortcutGallery}, testBoardShortcut, 1) {
+	p.SetSidebarShortcuts([]string{SidebarShortcutExtensions, "ext:hidden:tool", testGalleryShortcut})
+	if !p.PlaceSidebarShortcutAt([]string{SidebarShortcutExtensions, testGalleryShortcut}, testBoardShortcut, 1) {
 		t.Fatal("应支持从顶部导航跨区拖入快捷列表并保留隐藏插件")
 	}
-	wantWithHidden := []string{SidebarShortcutExtensions, testBoardShortcut, SidebarShortcutGallery, "ext:hidden:tool"}
+	wantWithHidden := []string{SidebarShortcutExtensions, testBoardShortcut, testGalleryShortcut, "ext:hidden:tool"}
 	if got := p.ResolvedSidebarShortcuts(); !slices.Equal(got, wantWithHidden) {
 		t.Fatalf("应保留暂不可见插件顺序：want=%v got=%v", wantWithHidden, got)
 	}

@@ -426,15 +426,8 @@ func TestImportStartupPluginSettingsAtomicAndPartialRetry(t *testing.T) {
 	if err := os.WriteFile(bindFile, []byte(`{"b":1}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	galleryFile := filepath.Join(dataDir, "image-gallery", "index.json")
-	if err := os.MkdirAll(filepath.Dir(galleryFile), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(galleryFile, []byte(`[]`), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	seeds, err := LoadStartupSeeds(dataDir, "plume.side-chat")
-	if err != nil || string(seeds.Bindings) != `{"b":1}` || len(seeds.Marks) != 0 || string(seeds.Gallery) != "[]" {
+	if err != nil || string(seeds.Bindings) != `{"b":1}` || len(seeds.Marks) != 0 {
 		t.Fatalf("启动种子不完整：%+v err=%v", seeds, err)
 	}
 	if _, err := LoadStartupSeeds(dataDir, "../escape"); err == nil {
@@ -442,9 +435,6 @@ func TestImportStartupPluginSettingsAtomicAndPartialRetry(t *testing.T) {
 	}
 	if _, err := os.Stat(bindFile); err != nil {
 		t.Fatalf("K017: bindings.json must not be deleted: %v", err)
-	}
-	if _, err := os.Stat(galleryFile); err != nil {
-		t.Fatalf("K017: image-gallery/index.json must not be deleted: %v", err)
 	}
 	if got := ResolveAppDataDir(&state.App{RT: &state.Runtime{Data: &state.DataHub{DataDir: "/data/rt"}}}); got != "/data/rt" {
 		t.Fatalf("ResolveAppDataDir fallback mismatch: %q", got)

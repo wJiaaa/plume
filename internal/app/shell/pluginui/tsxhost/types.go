@@ -46,6 +46,13 @@ type ModalStyle struct {
 // FileImportResult 表示宿主受控图片导入完成后的不透明结果（重导出 media.FileImportResult 以维持对外单一事实源）。
 type FileImportResult = media.FileImportResult
 
+// MediaAnnotateResult 表示宿主受控图片批注编辑器结束后的不透明结果（仅返回派生 media:// 引用，绝不暴露本地绝对路径）。
+type MediaAnnotateResult struct {
+	Status   string `json:"status"`
+	MediaRef string `json:"mediaRef,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
 // PathPickOptions 描述外部 TSX 视图经宿主系统对话框请求选择本地常规文件或目录的参数。
 type PathPickOptions = media.PathPickOptions
 
@@ -92,13 +99,15 @@ type Host struct {
 	OpenURL               OpenURLFunc
 	CloseModal            func(pluginID, slotID string)
 	ImportImage           func(pluginID, generation, surfaceID string, droppedPaths []string, deliver func(FileImportResult))
-	ResolveImageRef       func(pluginID, imageRef string) (*ui.Bitmap, bool)
+	ResolveImageRef       func(pluginID, imageRef string, maxSide int) (*ui.Bitmap, bool)
 	ImageReadyRev         func() uint64
+	AnnotateMedia         func(pluginID, generation, surfaceID, sessionID, mediaRef string, deliver func(MediaAnnotateResult))
 	CopyText              func(ctx context.Context, pluginID, text string) error
 	PickPaths             func(pluginID, generation, surfaceID string, opts PathPickOptions, deliver func(PathPickResult))
 	AuthorizeDroppedFiles func(pluginID, generation, surfaceID string, paths []string, deliver func(PathPickResult))
 	BuildChatPane         func(pluginID, surfaceID string, opts ChatPaneOptions)
 	SendChatPanePrompt    func(pluginID, surfaceID, scopeKey, text string) bool
+	DraftChatPanePrompt   func(pluginID, surfaceID, scopeKey, text string) bool
 	ReleaseChatPane       func(pluginID, surfaceID string)
 	BuildTerminal         func(pluginID, surfaceID, streamID string, fontSize float32)
 	SetTerminalFont       func(pluginID, streamID string, fontSize float32)
