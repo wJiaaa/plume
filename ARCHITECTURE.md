@@ -109,7 +109,7 @@ plume (main.go + automation_e2e.go)
 
 - **多窗格与多窗口工作台**：侧栏导航与合体圆角卡片（侧栏、对话主区、双会话分屏、右侧多标签面板、双层插件 UI 槽位），窄窗口自动切换侧栏抽屉与上下堆叠面板；按 `App` → `WindowScope` → 持久 `PaneScope`/`ChatPane` 三级非重叠生命周期隔离主窗、独立会话副窗与独立面板副窗的浮层与响应式信号，独立会话窗复用主窗 `BuildChatPaneFor` / `BuildComposerFor` 与独立 `TranscriptViewport`，双分屏隔离焦点、模型菜单、补全与思考/权限/上下文弹层。
 - **Agent 主循环与内置插件生态**：支持 200 步自愈、首轮 Prompt 冻结、步骤边界 Steer 插话、分档 90% 自动/手动上下文压缩、轨迹与请求体去重落库、7 类 `scheme://` 统一只读资源路由、Git/Worktree 全套防 RCE 隔离、文档预览远程图抗 SSRF、内建双会话分屏舞台与原生界面指令底座（`desktop/stage` + `core/agent`），以及 13 个可热启停内置插件（协作 `subagents`/`side-chat`/`spawn-session`/`sessions`/`review`/`bots` + 工程运维与体验 `worktree`/`pull-requests`/`browser`/`preview`/`usage`/`session-status-cards`/`image`；全局截屏、定时任务、SSH 运维台等扩展已迁出至独立插件市场 `plume-plugins`，由宿主通用 `alarms.manage` / `ui.notifications` / `terminal.stream` / TSX 与声明式 UI 原语支撑）。
-- **扩展生态与发布更新**：插件市场、Skills、MCP（含 OAuth 取消与世代防竞态、`.mcp.json` 变量槽）、Hooks 审批、长期记忆自动整理与本机 LSP 语言服务（正则符号索引已迁出至独立插件市场 `plume-plugins`）；目录热重载、v2 协议、Go 原生单轨、单轨受控启动器、Ed25519 验签与 Steward 代管及 `plume-plugin` CLI；独立更新弹窗支持断点暂停/继续、多语更新日志与签名发布。
+- **扩展生态与发布更新**：插件市场、Skills、MCP（含 OAuth 取消与世代防竞态、`.mcp.json` 变量槽）与长期记忆自动整理（符号索引与本机 LSP 语言服务 `com.plumeai.code-index`、生命周期脚本钩子与待审指纹审批 `com.plumeai.hooks` 均已迁出至独立插件市场 `plume-plugins`）；目录热重载、v2 协议、Go 原生单轨、单轨受控启动器、Ed25519 验签与 Steward 代管及 `plume-plugin` CLI；独立更新弹窗支持断点暂停/继续、多语更新日志与签名发布。
 - **数据目录**：`~/.plume-mygo`（可用 `PLUME_MYGO_HOME` 覆盖），不读写旧 Electron 版的 `~/.plume`。
 
 ## 验证体系

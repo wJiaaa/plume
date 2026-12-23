@@ -521,7 +521,7 @@ func TestExtensionsHubCachePluginDataSkillsAndMemoryLimit(t *testing.T) {
 
 // TestArchiveSessionAsyncCleanupDoesNotBlockUI 验证归档会话异步清理不阻塞 UI：
 // 1. 归档会话时主线程同步完成 Wakeups/Elicitation 清理并在 < 50ms 内返回；
-// 2. LSP/MCP 会话清理在受 LifeCtx 管理的后台协程中异步完成并安全收敛 TurnWG。
+// 2. MCP 会话清理在受 LifeCtx 管理的后台协程中异步完成并安全收敛 TurnWG。
 func TestArchiveSessionAsyncCleanupDoesNotBlockUI(t *testing.T) {
 	dataDir := t.TempDir()
 	projDir := t.TempDir()

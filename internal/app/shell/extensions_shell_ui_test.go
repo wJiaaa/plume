@@ -123,7 +123,7 @@ func (r *stubWorktreeRunner) RunWorktreeInit(_ context.Context, req corescripts.
 // 2. StopProjectScript 调用 TermExec.StopTabImmediate 而非 BgJobs.Kill；
 // 3. 点击无 URL 运行脚本经 RevealTab 切至终端，不误开 Tasks 面板；
 // 4. .plume/scripts.json 经缓存只读加载进 ImportableScripts，绝不自动执行；
-// 5. 首次归档会话触发 OnSessionArchivedRuntime：CloseByTagImmediate、停止 BgJobs、取消 Wakeups、派发 SessionEnd(archived)、关 MCP/LSP；
+// 5. 首次归档会话触发 OnSessionArchivedRuntime：CloseByTagImmediate、停止 BgJobs、取消 Wakeups、派发 SessionEnd(archived)、关 MCP；
 // 6. RunWorktreeInitForSession 同步驱动 SetupBar 并在结束后清空。
 func TestProjectScriptsArchiveCascadeAndWorktreeSetup(t *testing.T) {
 	h := newHarness(t)

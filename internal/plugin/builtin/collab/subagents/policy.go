@@ -46,6 +46,7 @@ var readOnlyAllowedTools = map[string]bool{
 	"read_session":      true,
 	"read_main_chat":    true,
 	"diagnostics":       true,
+	"symbol":            true,
 	"symbols":           true,
 	"git_status":        true,
 	"git_diff":          true,
@@ -70,6 +71,7 @@ var mutatingOrExecTools = map[string]bool{
 	"rm":              true,
 	"move_file":       true,
 	"rename_file":     true,
+	"lsp_rename":      true,
 	"create_file":     true,
 	"mkdir":           true,
 	"bash":            true,
@@ -120,10 +122,11 @@ func isReadOnlyRole(role RoleSpec) bool {
 	}
 	for _, raw := range role.Tools {
 		name := normalizeToolName(raw)
-		if name == "" || name == ToolYield || name == "todo_write" {
+		loc := localToolName(name)
+		if name == "" || loc == ToolYield || loc == "todo_write" {
 			continue
 		}
-		if mutatingOrExecTools[name] || !readOnlyAllowedTools[name] {
+		if isMutatingOrExecTool(name) || !isReadOnlySafeTool(name) {
 			return false
 		}
 	}
@@ -134,25 +137,59 @@ func normalizeToolName(raw string) string {
 	return strings.ToLower(strings.TrimSpace(raw))
 }
 
-func isNestedDelegationTool(name string) bool {
-	switch normalizeToolName(name) {
-	case ToolTask, "subagent", ToolStopSubagent, "mcp__plume__task", "mcp__plume_direct__task", "mcp__plume-direct__task":
-		return true
-	default:
+func localToolName(raw string) string {
+	n := normalizeToolName(raw)
+	if _, after, ok := strings.Cut(n, "/"); ok && after != "" {
+		return after
+	}
+	return n
+}
+
+func toolNameMatches(candidate, rule string) bool {
+	c := normalizeToolName(candidate)
+	r := normalizeToolName(rule)
+	if c == "" || r == "" {
 		return false
 	}
+	if c == r {
+		return true
+	}
+	// 角色规则未携带 `<pluginID>/` 前缀时，允许按短工具名匹配外部插件规范名。
+	return !strings.Contains(r, "/") && localToolName(c) == r
+}
+
+func toolMatchesSet(name string, set map[string]bool) bool {
+	if len(set) == 0 {
+		return false
+	}
+	n := normalizeToolName(name)
+	if n == "" {
+		return false
+	}
+	return set[n] || set[localToolName(n)]
+}
+
+func isNestedDelegationTool(name string) bool {
+	n := normalizeToolName(name)
+	switch n {
+	case ToolTask, "subagent", ToolStopSubagent, "mcp__plume__task", "mcp__plume_direct__task", "mcp__plume-direct__task":
+		return true
+	}
+	loc := localToolName(n)
+	return loc == ToolTask || loc == "subagent" || loc == ToolStopSubagent
 }
 
 func isMutatingOrExecTool(name string) bool {
-	return mutatingOrExecTools[normalizeToolName(name)]
+	n := normalizeToolName(name)
+	return mutatingOrExecTools[n] || mutatingOrExecTools[localToolName(n)]
 }
 
 func isReadOnlySafeTool(name string) bool {
 	n := normalizeToolName(name)
-	if n == "" || isNestedDelegationTool(n) || mutatingOrExecTools[n] {
+	if n == "" || isNestedDelegationTool(n) || isMutatingOrExecTool(n) {
 		return false
 	}
-	return readOnlyAllowedTools[n]
+	return readOnlyAllowedTools[n] || readOnlyAllowedTools[localToolName(n)]
 }
 
 // sanitizeReadOnlyToolList 对只读角色声明的工具列表做 fail-closed 过滤，剔除所有写/执行/嵌套派发工具。
@@ -164,7 +201,7 @@ func sanitizeReadOnlyToolList(tools []string) []string {
 		if name == "" || seen[name] {
 			continue
 		}
-		if !isReadOnlySafeTool(name) && name != ToolYield {
+		if !isReadOnlySafeTool(name) && localToolName(name) != ToolYield {
 			continue
 		}
 		seen[name] = true
@@ -263,10 +300,11 @@ func buildCandidateAllowlist(base []string, denySet map[string]bool, opts toolFi
 	seen := make(map[string]bool, len(base)+2)
 	add := func(raw string) {
 		n := normalizeToolName(raw)
-		if n == "" || seen[n] || denySet[n] {
+		if n == "" || seen[n] || toolMatchesSet(n, denySet) {
 			return
 		}
-		if opts.readOnly && n != ToolYield && n != "todo_write" && !isReadOnlySafeTool(n) {
+		loc := localToolName(n)
+		if opts.readOnly && loc != ToolYield && loc != "todo_write" && !isReadOnlySafeTool(n) {
 			return
 		}
 		seen[n] = true
@@ -297,10 +335,11 @@ func filterHostListedTools(
 	seen := make(map[string]bool, len(listed)+2)
 	for _, info := range listed {
 		name := normalizeToolName(info.Name)
-		if name == "" || seen[name] || denySet[name] || isNestedDelegationTool(name) {
+		if name == "" || seen[name] || toolMatchesSet(name, denySet) || isNestedDelegationTool(name) {
 			continue
 		}
-		if name == ToolYield && !opts.allowYield {
+		loc := localToolName(name)
+		if loc == ToolYield && !opts.allowYield {
 			continue
 		}
 		if opts.readOnly {
@@ -308,11 +347,11 @@ func filterHostListedTools(
 			if info.Mutating || isMutatingOrExecTool(name) {
 				continue
 			}
-			if name != ToolYield && name != "todo_write" && !isReadOnlySafeTool(name) {
+			if loc != ToolYield && loc != "todo_write" && !isReadOnlySafeTool(name) {
 				continue
 			}
 		}
-		if len(reqSet) > 0 && !reqSet[name] {
+		if len(reqSet) > 0 && !toolMatchesSet(name, reqSet) {
 			continue
 		}
 		seen[name] = true
@@ -342,13 +381,14 @@ func evaluateToolExecuteIntercept(role RoleSpec, salvage bool, rawToolName strin
 			Reason: fmt.Sprintf("nested subagent dispatch tool %q is forbidden inside subagent role @%s", name, role.Name),
 		}
 	}
-	if name == "todo_write" {
+	loc := localToolName(name)
+	if loc == "todo_write" {
 		if isReadOnlyRole(role) {
 			return pluginapi.HookInterceptResponse{Patch: json.RawMessage(`{"readOnly":true}`)}
 		}
 		return pluginapi.HookInterceptResponse{}
 	}
-	if name == ToolYield {
+	if loc == ToolYield {
 		if !role.HasOutputSchema() && !salvage {
 			return pluginapi.HookInterceptResponse{
 				Block:  true,
@@ -361,7 +401,7 @@ func evaluateToolExecuteIntercept(role RoleSpec, salvage bool, rawToolName strin
 		return pluginapi.HookInterceptResponse{}
 	}
 	for _, blocked := range role.DisallowedTools {
-		if normalizeToolName(blocked) == name {
+		if toolNameMatches(name, blocked) {
 			return pluginapi.HookInterceptResponse{
 				Block:  true,
 				Reason: fmt.Sprintf("tool %q is disallowed for subagent role @%s", name, role.Name),
@@ -380,7 +420,7 @@ func evaluateToolExecuteIntercept(role RoleSpec, salvage bool, rawToolName strin
 	if !role.AllTools && len(role.Tools) > 0 {
 		allowed := false
 		for _, t := range role.Tools {
-			if normalizeToolName(t) == name {
+			if toolNameMatches(name, t) {
 				allowed = true
 				break
 			}

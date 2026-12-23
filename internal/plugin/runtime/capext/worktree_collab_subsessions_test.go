@@ -551,11 +551,37 @@ func TestCollabSubsessionListToolsStrictReadOnlyFilter(t *testing.T) {
 		t.Fatalf("unexpected MCP readOnly filtering: %v", got)
 	}
 
-	// 4. 自动兼容 Deps.ListTools（ToolMetaSummary 转换）。
+	// 4. 自动兼容 Deps.ListTools（ToolMetaSummary 转换），含外部插件限定名与 kind="edit" 识别。
+	converted := ToolMetasToSubsessionTools([]ToolMetaSummary{
+		{Name: "com.plumeai.code-index/lsp", Kind: "view", Plugin: "com.plumeai.code-index"},
+		{Name: "com.plumeai.code-index/symbol", Kind: "view", Plugin: "com.plumeai.code-index"},
+		{Name: "com.plumeai.code-index/lsp_rename", Kind: "edit", Plugin: "com.plumeai.code-index"},
+		{Name: "com.example.custom/apply_custom", Kind: "edit", Plugin: "com.example.custom"},
+	})
+	if len(converted) != 4 {
+		t.Fatalf("expected 4 converted tools, got %d", len(converted))
+	}
+	if !converted[0].ReadOnly || converted[0].Mutating || !converted[1].ReadOnly || converted[1].Mutating {
+		t.Fatalf("qualified lsp/symbol must be ReadOnly=true Mutating=false, got %+v", converted[:2])
+	}
+	if !converted[2].Mutating || converted[2].ReadOnly {
+		t.Fatalf("qualified lsp_rename must be Mutating=true ReadOnly=false, got %+v", converted[2])
+	}
+	if !converted[3].Mutating || converted[3].ReadOnly {
+		t.Fatalf("unknown edit-kind tool must be Mutating=true ReadOnly=false, got %+v", converted[3])
+	}
+
 	metaRouter := capimpl.New(capimpl.Config{})
 	RegisterAll(metaRouter, Deps{
 		ListTools: func(_ context.Context, _ string) ([]ToolMetaSummary, error) {
-			return []ToolMetaSummary{{Name: "read"}, {Name: "bash"}, {Name: "edit_file"}}, nil
+			return []ToolMetaSummary{
+				{Name: "read"},
+				{Name: "com.plumeai.code-index/lsp", Kind: "view", Plugin: "com.plumeai.code-index"},
+				{Name: "com.plumeai.code-index/symbol", Kind: "view", Plugin: "com.plumeai.code-index"},
+				{Name: "com.plumeai.code-index/lsp_rename", Kind: "edit", Plugin: "com.plumeai.code-index"},
+				{Name: "bash"},
+				{Name: "edit_file"},
+			}, nil
 		},
 	})
 	raw, err := invokeSess(t, metaRouter, caller, pluginapi.CapSessionsSubsession, pluginapi.SubsessionActionListTools, "s1", pluginapi.SubsessionListToolsRequest{ReadOnly: true})
@@ -563,8 +589,16 @@ func TestCollabSubsessionListToolsStrictReadOnlyFilter(t *testing.T) {
 		t.Fatalf("list_tools via Deps.ListTools failed: %v", err)
 	}
 	var metaOut pluginapi.SubsessionListToolsResponse
-	if err := json.Unmarshal(raw, &metaOut); err != nil || len(metaOut.Tools) != 1 || metaOut.Tools[0].Name != "read" {
-		t.Fatalf("unexpected Deps.ListTools conversion: %s err=%v", raw, err)
+	if err := json.Unmarshal(raw, &metaOut); err != nil {
+		t.Fatalf("unmarshal Deps.ListTools conversion: %v", err)
+	}
+	metaNames := make([]string, 0, len(metaOut.Tools))
+	for _, item := range metaOut.Tools {
+		metaNames = append(metaNames, item.Name)
+	}
+	wantMeta := []string{"read", "com.plumeai.code-index/lsp", "com.plumeai.code-index/symbol"}
+	if !slices.Equal(metaNames, wantMeta) {
+		t.Fatalf("unexpected Deps.ListTools conversion: got %v want %v", metaNames, wantMeta)
 	}
 }
 

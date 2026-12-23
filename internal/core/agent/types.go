@@ -480,7 +480,7 @@ type TopLevelOnlyTool interface {
 	TopLevelOnly() bool
 }
 
-// InputAwareReadOnlyTool 由只读性取决于具体调用入参的工具按需实现（例如 lsp 区分查询与 rename、mcp_call 区分只读与写工具）。
+// InputAwareReadOnlyTool 由只读性取决于具体调用入参的工具按需实现（例如 mcp_call 区分只读与写工具）。
 type InputAwareReadOnlyTool interface {
 	ReadOnlyForInput(input json.RawMessage) bool
 }

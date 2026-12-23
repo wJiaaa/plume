@@ -336,7 +336,7 @@ jobs:
           APP_ARCH="$(lipo -archs "${APP_DIR}/Contents/MacOS/Plume")"
           test "$APP_ARCH" = "${{ matrix.lipo_arch }}"
 
-          # 3. 注入裁剪后的随包工具链（rg + plume-plugin + 精简 TS LSP），并强制校验架构与 SHA-256 树摘要。
+          # 3. 注入随包工具链（rg + plume-plugin）与 ripgrep 许可证，并强制校验目标架构。
           python3 scripts/build/bundle_tools.py stage \
             --platform "darwin/${TARGET_ARCH}" \
             --out "${APP_DIR}/Contents/MacOS" \

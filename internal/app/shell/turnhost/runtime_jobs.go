@@ -267,7 +267,7 @@ func StopSessionRuntime(s *state.App, sessionID string) int {
 }
 
 // OnSessionArchivedRuntime 在会话归档时于 UI 主线程同步完成 cwd 快照、关闭带 StopOnArchive 标记的脚本终端、
-// 停止后台任务、取消唤醒调度与待答 Elicitation，并将可能阻塞的 SessionEnd(archived) 钩子、MCP/LSP 会话释放派发至后台异步执行。
+// 停止后台任务、取消唤醒调度与待答 Elicitation，并将可能阻塞的 SessionEnd(archived) 钩子与 MCP 会话释放派发至后台异步执行。
 func OnSessionArchivedRuntime(s *state.App, sessionID string) {
 	if s == nil || strings.TrimSpace(sessionID) == "" {
 		return

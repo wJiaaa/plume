@@ -584,3 +584,112 @@ func TestExtractChildTodoProgressReadsTailBeyond64Messages(t *testing.T) {
 		}
 	}
 }
+
+func TestQualifiedPluginToolPolicyNegotiationAndIntercept(t *testing.T) {
+	const (
+		toolLSP       = "com.plumeai.code-index/lsp"
+		toolSymbol    = "com.plumeai.code-index/symbol"
+		toolLSPRename = "com.plumeai.code-index/lsp_rename"
+	)
+
+	fake := newFakeSubsessionHost()
+	fake.tools = append(fake.tools,
+		pluginapi.SubsessionToolInfo{Name: toolLSP, ReadOnly: true, Mutating: false, Category: "search"},
+		pluginapi.SubsessionToolInfo{Name: toolSymbol, ReadOnly: true, Mutating: false, Category: "search"},
+		// 刻意将 lsp_rename 标为 ReadOnly=true 模拟宿主脏标记，验证只读防线按短名 fail-closed 剔除。
+		pluginapi.SubsessionToolInfo{Name: toolLSPRename, ReadOnly: true, Mutating: false, Category: ""},
+	)
+	fake.workspace[".plume/agents/code-index-ro.md"] = `---
+name: code-index-ro
+description: Read-only role using code-index tools
+tools: [read, lsp, symbol]
+---
+Inspect symbols safely.`
+
+	h, _ := newTestHarness(t, fake)
+
+	// 1. 只读角色（tools: [read, lsp, symbol]）经 ListTools 协商保留 lsp/symbol 并剔除 lsp_rename。
+	out, err := h.CallTool(ToolTask, map[string]any{
+		"agent":       "code-index-ro",
+		"description": "Navigate symbols",
+		"prompt":      "Find definitions",
+	})
+	if err != nil || out.Result.IsError {
+		t.Fatalf("dispatch code-index-ro failed: out=%+v err=%v", out, err)
+	}
+	var det TaskToolDetails
+	if err := json.Unmarshal(out.Result.Details, &det); err != nil {
+		t.Fatalf("decode details: %v", err)
+	}
+
+	fake.mu.Lock()
+	launchReq := fake.launchReqs[len(fake.launchReqs)-1]
+	fake.mu.Unlock()
+
+	if !launchReq.ReadOnly {
+		t.Fatal("code-index-ro must resolve to ReadOnly=true")
+	}
+	if !slices.Contains(launchReq.ToolAllowlist, toolLSP) || !slices.Contains(launchReq.ToolAllowlist, toolSymbol) {
+		t.Fatalf("expected qualified lsp and symbol preserved in allowlist, got %v", launchReq.ToolAllowlist)
+	}
+	if slices.Contains(launchReq.ToolAllowlist, toolLSPRename) {
+		t.Fatalf("qualified lsp_rename must be stripped from read-only allowlist, got %v", launchReq.ToolAllowlist)
+	}
+	if !slices.Contains(launchReq.ToolDenylist, "lsp_rename") {
+		t.Fatalf("read-only denylist must include lsp_rename, got %v", launchReq.ToolDenylist)
+	}
+
+	// 2. explore 与只读角色在 tool.execute(before) 拦截下放行 lsp/symbol（带 readOnly patch），阻断 lsp_rename 与嵌套派发。
+	for _, role := range []RoleSpec{
+		{Name: "explore", ReadOnly: true, Tools: defaultReadOnlyTools},
+		{Name: "code-index-ro", Tools: []string{"read", "lsp", "symbol"}},
+	} {
+		for _, allowed := range []string{toolLSP, toolSymbol} {
+			ic := evaluateToolExecuteIntercept(role, false, allowed)
+			if ic.Block || !strings.Contains(string(ic.Patch), `"readOnly":true`) {
+				t.Fatalf("role %s must allow %q with readOnly patch, got block=%v patch=%s", role.Name, allowed, ic.Block, string(ic.Patch))
+			}
+		}
+		if ic := evaluateToolExecuteIntercept(role, false, toolLSPRename); !ic.Block {
+			t.Fatalf("role %s must block %q", role.Name, toolLSPRename)
+		}
+		if ic := evaluateToolExecuteIntercept(role, false, "mcp__plume__task"); !ic.Block {
+			t.Fatalf("role %s must still block nested delegation mcp__plume__task", role.Name)
+		}
+	}
+
+	// 3. 可写自定义角色：disallowedTools=["lsp_rename"] 阻断限定名；受限白名单按短名放行并阻断未列写工具。
+	denyRole := RoleSpec{
+		Name:            "writer-no-rename",
+		AllTools:        true,
+		DisallowedTools: []string{"lsp_rename"},
+	}
+	if ic := evaluateToolExecuteIntercept(denyRole, false, toolLSPRename); !ic.Block {
+		t.Fatal("disallowedTools=[lsp_rename] must block com.plumeai.code-index/lsp_rename")
+	}
+	if ic := evaluateToolExecuteIntercept(denyRole, false, toolLSP); ic.Block {
+		t.Fatalf("disallowedTools=[lsp_rename] must allow %q, got reason=%q", toolLSP, ic.Reason)
+	}
+
+	narrowRole := RoleSpec{
+		Name:  "narrow-lsp",
+		Tools: []string{"read", "lsp"},
+	}
+	if ic := evaluateToolExecuteIntercept(narrowRole, false, toolLSP); ic.Block {
+		t.Fatalf("tools=[read, lsp] must allow %q, got reason=%q", toolLSP, ic.Reason)
+	}
+	if ic := evaluateToolExecuteIntercept(narrowRole, false, toolLSPRename); !ic.Block {
+		t.Fatalf("tools=[read, lsp] must block %q", toolLSPRename)
+	}
+
+	writableAllowRole := RoleSpec{
+		Name:  "writable-lsp-only",
+		Tools: []string{"read", "write", "lsp"},
+	}
+	if ic := evaluateToolExecuteIntercept(writableAllowRole, false, toolLSP); ic.Block || len(ic.Patch) != 0 {
+		t.Fatalf("writable allowlist [read, write, lsp] must allow %q without readOnly patch, got %+v", toolLSP, ic)
+	}
+	if ic := evaluateToolExecuteIntercept(writableAllowRole, false, toolLSPRename); !ic.Block {
+		t.Fatalf("writable allowlist [read, write, lsp] must block %q", toolLSPRename)
+	}
+}

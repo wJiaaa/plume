@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -194,5 +195,37 @@ func TestApplyLaunchPolicyFailsClosedAndBlocksStartTurn(t *testing.T) {
 	}
 	if startTurnCalls != 0 {
 		t.Fatalf("StartTurn must be blocked when SetLaunchSettings fails, got %d calls", startTurnCalls)
+	}
+}
+
+func TestReadOnlyRolePolicyStripsQualifiedLSPRename(t *testing.T) {
+	if !IsWriteOrExecToolName("com.plumeai.code-index/lsp_rename", "") {
+		t.Fatal("com.plumeai.code-index/lsp_rename must be classified as write/exec tool")
+	}
+	if !IsWriteOrExecToolName("lsp_rename", "") {
+		t.Fatal("lsp_rename must be classified as write/exec tool")
+	}
+	if !IsKnownReadOnlyToolName("com.plumeai.code-index/lsp") || !IsKnownReadOnlyToolName("com.plumeai.code-index/symbol") {
+		t.Fatal("qualified lsp and symbol must be classified as known read-only tools")
+	}
+
+	policy := buildRoleToolPolicy(context.Background(), "sess-ro-1", pluginapi.SubsessionLaunchRequest{
+		Role:     "explore",
+		ReadOnly: true,
+		ToolAllowlist: []string{
+			"read",
+			"com.plumeai.code-index/lsp",
+			"com.plumeai.code-index/symbol",
+			"lsp_rename",
+			"com.plumeai.code-index/lsp_rename",
+		},
+	})
+	want := []string{
+		"read",
+		"com.plumeai.code-index/lsp",
+		"com.plumeai.code-index/symbol",
+	}
+	if !slices.Equal(policy.ToolAllowlist, want) {
+		t.Fatalf("read-only buildRoleToolPolicy allowlist = %v, want %v", policy.ToolAllowlist, want)
 	}
 }

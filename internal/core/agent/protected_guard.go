@@ -27,7 +27,7 @@ func (c ProtectedCheck) Protected() bool {
 }
 
 // CheckProtectedToolInput 按当前权限档与计划只读态，对工具入参（或审批请求）执行权威安全核验。
-// 覆盖严格 JSON 键冲突拒绝、提权、显式 MustAskHuman、写 DataDir、scratch 路径逃逸、密钥与敏感文件读写红线及 LSP rename。
+// 覆盖严格 JSON 键冲突拒绝、提权、显式 MustAskHuman、写 DataDir、scratch 路径逃逸、密钥与敏感文件读写红线（含携带 DiffPath 的受控工作区写提交）。
 func CheckProtectedToolInput(
 	scope workspace.Scope,
 	perm PermissionMode,

@@ -588,7 +588,7 @@ func SessionStewardFromContext(ctx context.Context) string {
 func ToolMetasToSubsessionTools(metas []ToolMetaSummary) []pluginapi.SubsessionToolInfo {
 	out := make([]pluginapi.SubsessionToolInfo, 0, len(metas))
 	for _, m := range metas {
-		mut := subsessions.IsWriteOrExecToolName(m.Name, m.Category)
+		mut := subsessions.IsWriteOrExecToolName(m.Name, m.Category) || strings.EqualFold(strings.TrimSpace(m.Kind), "edit")
 		ro := !mut && subsessions.IsKnownReadOnlyToolName(m.Name)
 		out = append(out, pluginapi.SubsessionToolInfo{
 			Name:     m.Name,

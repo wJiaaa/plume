@@ -211,7 +211,7 @@ var writeOrExecToolNames = map[string]bool{
 	"patch": true, "apply_patch": true, "bash": true, "bash_output": true, "shell": true,
 	"exec": true, "run_command": true, "terminal": true, "delete": true, "delete_file": true,
 	"rm": true, "remove": true, "remove_file": true, "mkdir": true, "mv": true, "move": true,
-	"rename": true, "cp": true, "copy": true, "todo_write": true, "ask_user": true,
+	"rename": true, "lsp_rename": true, "cp": true, "copy": true, "todo_write": true, "ask_user": true,
 	"submit_plan": true, "learn": true, "schedule_wakeup": true, "cron_create": true,
 	"cron_delete": true, "monitor": true, "mcp_call": true, "spawn_session": true,
 	"hand_off_to_session": true, "archive_session": true, "task": true, "stop_subagent": true,

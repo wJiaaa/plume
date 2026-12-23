@@ -1,4 +1,4 @@
-// hook_lsp_context.go 实现 plume.context 动态上下文聚合钩子与 BuildAgentHooks 总装入口。
+// hook_context.go 实现 plume.context 动态上下文聚合钩子与 BuildAgentHooks 总装入口。
 package ext
 
 import (
@@ -79,7 +79,7 @@ func BuildTurnContext(bundle *Bundle, sessionID, cwd string) TurnContextResult {
 		}
 	}
 
-	// 3. 会话级冻结长期记忆 <memory> 并记录 LastPromptedAt。
+	// 2. 会话级冻结长期记忆 <memory> 并记录 LastPromptedAt。
 	if bundle.Memory != nil {
 		res.ExposeLearnTool = ShouldExposeLearnTool(bundle, cwd)
 		snap, err := bundle.Memory.SnapshotForSession(sid, cwd)
@@ -100,7 +100,7 @@ func BuildTurnContext(bundle *Bundle, sessionID, cwd string) TurnContextResult {
 		}
 	}
 
-	// 4. MCP 按需目录提示词。
+	// 3. MCP 按需目录提示词。
 	if bundle.MCP != nil {
 		exposed := bundle.MCP.ResolveExposedTools(sid)
 		res.ExposedMCP = exposed

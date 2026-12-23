@@ -47,7 +47,7 @@ flowchart TB
 
     subgraph L1Core["L1 零 GUI 核心领域与插件微内核层（internal/core 48 包 + internal/plugin 37 包）"]
         CoreLLM["core/llm (7包) & core/providers (2包)<br/>统一流式协议 · 工具参数规范化 · 零 Electron legacy_import 残留"]
-        CoreAgent["core/agent (20包) & core/commands (5包)<br/>Kernel 200步循环 · 单一 UnifiedPlan · delivery.Coordinator<br/>bgjobs / diagnostics / hooks / lsp / mcp / wakeups / websearch"]
+        CoreAgent["core/agent (20包) & core/commands (5包)<br/>Kernel 200步循环 · 单一 UnifiedPlan · delivery.Coordinator<br/>bgjobs / mcp / telemetry / wakeups / websearch"]
         CoreSess["core/session (Schema v6) & core/workspace (11包)<br/>单轨 Summary/Draft · 关系投影列 + RO() 零锁并发读<br/>路径安全 Containment · Git/Worktree 防 RCE · 7类 scheme:// 路由"]
         PluginSys["plugin/host (7包纯stdlib) · sandbox · runtime (8包) · builtin (18包)<br/>DenySandboxLauncher 生产硬隔离 · 60Hz uibatch 快照投递"]
     end
@@ -78,7 +78,7 @@ flowchart TB
 | **UI 构建函数值传 `Palette`** | **10 处**构建辅助仍值传 `theme.Palette`（纯绘制/计算 140 处合法） | `chat_composer_strips.go`、`composer_attachments.go`、`sessioncards/decorate.go`、`codeview/{cards,surface}.go` | **UI 构建函数 `0` 值传** |
 | **SQLite 引擎分裂与锁争用** | **4 包 15 文件**直引 `mygo/plugins/sqlite`；`sessions.db` 单连接全局互斥锁 | `core/session/{store,schema}.go`（读写共抢 `s.mu`、`idx_sessions_parent` 绑在 `migrateToV4`）vs `diagnostics/store.go`（双句柄） | **统一收口 `infra/storage/sqlitedb`** |
 | **绕过 `atomicfile` 裸写盘** | 仅 **12 包**用 `atomicfile`；**23 处**配置/状态写盘仍裸调 `WriteFile/Rename` | `infra/storage/prefs/store.go:16-43`（漏 `fsync` 与 Win 重试）、`project.go`、`scripts/store.go`、`always_allow.go`、10 个内置插件 `store*.go` | **配置/状态存储 `100%` 走 `jsonstore`/`atomicfile`** |
-| **L3 巨型 `Labels` 与越界 `doc.go`** | **6 个 L3 包**自建 60–88 字段中文 `Labels`；**31 个 `doc.go`** 含代码声明；**1 包 + 11 文件**缺头注释 | `settings/dialog/{searchindex,hooks,memory,scripts}/doc.go`、`panel/frame/diagnostics/doc.go`、`sidebar/extensions/doc.go` | **`0` 越界 `doc.go`、`100%` `infra/locales` 与注释全覆盖** |
+| **L3 巨型 `Labels` 与越界 `doc.go`** | **6 个 L3 包**自建 60–88 字段中文 `Labels`；**31 个 `doc.go`** 含代码声明；**1 包 + 11 文件**缺头注释 | `settings/dialog/{searchindex,hooks,memory,scripts}/doc.go`（原 `hooks` 后续已随插件化迁出移除）、`panel/frame/diagnostics/doc.go`、`sidebar/extensions/doc.go` | **`0` 越界 `doc.go`、`100%` `infra/locales` 与注释全覆盖** |
 
 ---
 
@@ -154,7 +154,7 @@ type Options[T any] struct {
 
 - **必须全量收口至 `jsonstore` / `atomicfile` 的 23 处生产代码点**：
   1. `internal/infra/storage/prefs/store.go`（`preferences.json`：修复漏 `fsync` 与漏 Windows 重试）；
-  2. `internal/infra/storage/applog/applog.go`（日志轮转改用 `atomicfile.RenameWithRetry`）与 `internal/infra/platform/noderuntime/download.go`；
+  2. `internal/infra/storage/applog/applog.go`（日志轮转改用 `atomicfile.RenameWithRetry`）；
   3. `internal/core/workspace/project/project.go`（`projects.json`）；
   4. `internal/core/workspace/project/scripts/store.go`（项目脚本配置）；
   5. `internal/core/workspace/gitutil/worktree/store.go`（Worktree 元数据）；
@@ -172,7 +172,7 @@ type Options[T any] struct {
   17. `internal/plugin/cli/{cli.go, cli_dev_link.go, cli_pack_install.go}`；
   18. 内置插件持久化层：`plugin/builtin/{collab/subagents/store_io.go, collab/sidechat/bindings.go, collab/review/brief_store.go, vcs/pullrequests/store.go, ops/image/media.go, web/browser/settings.go, web/preview/store_io.go}`；
   19. 应用壳配置导出：`app/shell/{turnhost/runtime_extensions.go, screenhost/export_clipboard.go:195}`。
-- **精确白名单（仅允许针对「用户工作区业务文件编辑/显式另存导出」保留受控文件 I/O）**：`core/workspace/fileops.go`、`core/agent/tools/tool_write_atomic.go`、`core/agent/runtime/lsp/workspace_edit.go`（但它们的跨平台重命名同样复用 `atomicfile.RenameWithRetry`），以及用户显式「导出文件到桌面/下载目录」与只读临时沙箱预览拷贝 `documents/sqlite.go`。
+- **精确白名单（仅允许针对「用户工作区业务文件编辑/显式另存导出」保留受控文件 I/O）**：`core/workspace/fileops.go`、`core/agent/tools/tool_write_atomic.go`（但它们的跨平台重命名同样复用 `atomicfile.RenameWithRetry`），以及用户显式「导出文件到桌面/下载目录」与只读临时沙箱预览拷贝 `documents/sqlite.go`。
 
 ---
 
@@ -236,7 +236,7 @@ type Options[T any] struct {
 | 5 | `app/settings/dialog/defaultmodels/doc.go:27` | `Host` | `8` | `ChatModels/Func`, `ImageModels/Func`, `EffectiveImageHint/Func`, `AutoTitleEnabled/Func`, `MemoryAvailable/Func`, `MemoryAutoEnabled/Func`, `SideChatEnabled/Func`, `Reduced/Func` |
 | 6 | `app/settings/dialog/memory/doc.go:322` | `CommandDiagnosticsHost` | `1` | `WorkspaceDir/WorkspaceDirFunc` |
 | 7 | `app/sidebar/extensions/ext_chat_elicitation.go:26` | `ElicitationHost` | `1` | `CurrentSessionID/CurrentSessionIDFunc` |
-| 8 | `app/sidebar/extensions/ext_chat_hook_runs.go:27` | `HookRunsHost` | `1` | `Records/RecordsFunc` |
+| 8 | `app/sidebar/extensions/ext_chat_hook_runs.go:27`（后续已随插件化迁出移除） | `HookRunsHost` | `1` | `Records/RecordsFunc` |
 | 9 | `app/sidebar/extensions/ext_hub_host.go:28` | `RailNavHost` | `2` | `SettingsOpen/Func`, `ExtensionsBadge/Func` |
 | 10 | `app/sidebar/extensions/ext_hub_host.go:144` | `HubHost` | `6` | `Projects/Func`, `SkillResult/Func`, `Connectors/Func`, `PluginSources/Func`, `PluginMeta/Func`, `StewardDisplayName/Func` |
 | 11 | `app/sidebar/extensions/market/market_catalog.go:22` | `CatalogCallbacks` | `2` | `PluginSources/Func`, `PluginMeta/Func` |
@@ -313,9 +313,9 @@ type Options[T any] struct {
 L2 `internal/ui/*` 组件通过窄 `Labels` 接收文案是为了严守「L2 零业务、零 `infra/locales` 依赖」红线；但 **L3 `internal/app/*` 本身就是消费 `internal/infra/locales` 的应用业务层**。审计发现 6 个 L3 业务包误搬了重型静态 `Labels` 模式，在各自 `doc.go` 中定义了 **60–88 个 `string` 字段的 `Labels` 结构体 + 纯中文硬编码 `DefaultLabels()`**，另有扩展中心硬编码中文与 `pickExtText` 内联双语分支（`#014 G5`）：
 
 - **必须彻底清零并收归 `internal/infra/locales` 的 7 处 L3 落点**：
-  1. `internal/app/settings/dialog/searchindex/doc.go`（`88` 字段静态 `Labels`）；
+  1. `internal/app/settings/dialog/searchindex/doc.go`（`88` 字段静态 `Labels`，现仅保留网页搜索设置页）；
   2. `internal/app/panel/frame/diagnostics/doc.go`（`83` 字段静态 `Labels`）；
-  3. `internal/app/settings/dialog/hooks/doc.go`（`73` 字段静态 `Labels`）；
+  3. `internal/app/settings/dialog/hooks/doc.go`（`73` 字段静态 `Labels`，后续已随插件化迁出移除）；
   4. `internal/app/sidebar/extensions/doc.go`（`67` 字段静态 `Labels`）+ `ext_hub_host.go` / `ext_hub_plugins.go` 硬编码中文 + `ext_hub_server_dialog.go` 的 `pickExtText` 内联双语分支；
   5. `internal/app/settings/dialog/memory/doc.go`（`64` 字段静态 `Labels`）；
   6. `internal/app/settings/dialog/scripts/doc.go`（`60` 字段静态 `Labels`）；
@@ -332,7 +332,7 @@ L2 `internal/ui/*` 组件通过窄 `Labels` 接收文案是为了严守「L2 零
 
 1. **第一级 —— 包级 `doc.go` 纯净契约（`≤ 40` 行，零代码声明）**：
    - `doc.go` **只允许包含包级中文 GoDoc 注释与 `package <name>` 声明**，用 5–15 行清晰回答三个问题：**本包拥有什么核心决定？本包不负责什么（留给哪一层）？跨线程/持久化/零值有什么关键不变量？**
-   - **严禁在 `doc.go` 中声明任何 `type`、`func`、`var`、`const`**。全仓当前检出的 **31 个含声明越界 `doc.go`** 必须全部迁入 `<领域>_<子职责>.go`（注意：对已处于 `12/12` 满额的 7 个包——`panel/frame/diagnostics`、`sidebar/extensions`、`core/agent/runtime/{hooks,websearch}`、`core/providers`、`core/workspace/approval`、`plugin/builtin/{documents,web/browser}`，必须将 `doc.go` 精简或与同职责 `types.go`/`entry.go` 合并，严禁突破 `≤ 12` 文件上限！）。
+   - **严禁在 `doc.go` 中声明任何 `type`、`func`、`var`、`const`**。全仓当前检出的 **31 个含声明越界 `doc.go`** 必须全部迁入 `<领域>_<子职责>.go`（注意：对当时处于 `12/12` 满额的 7 个包——`panel/frame/diagnostics`、`sidebar/extensions`、`core/agent/runtime/{hooks,websearch}`（原 `hooks` 后续已随插件化迁出移除）、`core/providers`、`core/workspace/approval`、`plugin/builtin/{documents,web/browser}`，必须将 `doc.go` 精简或与同职责 `types.go`/`entry.go` 合并，严禁突破 `≤ 12` 文件上限！）。
    - 补齐当前全仓唯一缺失紧邻包级 GoDoc 的 `internal/infra/storage/prefs`。
 2. **第二级 —— 生产文件顶部职责头契约（1–3 行中文）**：
    - 每个手写生产 `.go` 文件第 1 行必须以 `// <filename>.go 负责/定义/实现...` 写明本文件的单一职责与核心入口；一次性补齐当前检出的 **11 个零顶部注释生产文件**（`updater.go`、`stream_pace.go`、`magpie/icon.go`、`locales/wrap.go`、`prefs/store.go`、`uibatch/ui_batch.go`、`markdown/syntax/{alert_icons,code_language,l10n,reveal}.go`、`tokens/theme/palette.go`）。
@@ -350,7 +350,7 @@ L2 `internal/ui/*` 组件通过窄 `Labels` 接收文案是为了严守「L2 零
 ### 8.3 满载目录（`7/7`）与满载包（`12/12`）容量释放策略
 
 针对当前 18 个 `7/7` 满扇出目录与 20+ 个 `12/12` 满文件包：
-- **纵向内聚归组释放横向扇出**：例如 `internal/core/agent/runtime`（当前 `7/7`：`bgjobs`、`diagnostics`、`hooks`、`lsp`、`mcp`、`wakeups`、`websearch`）未来新增运行时子系统时，可将后台调度类（`bgjobs` + `wakeups`）归入子域或复用现有子包，绝不硬破 `≤ 7`；
+- **纵向内聚归组释放横向扇出**：例如 `internal/core/agent/runtime`（现役 `5/7`：`bgjobs`、`mcp`、`telemetry`、`wakeups`、`websearch`；原 `hooks`/`lsp` 已随外部插件迁出移除）未来新增运行时子系统时，仍须控制横向扇出，可将后台调度类（`bgjobs` + `wakeups`）归入子域或复用现有子包，绝不硬破 `≤ 7`；
 - **消除薄包装与 `Labels` 巨石释放单包文件槽位**：清退 L3 巨型 `Labels` `doc.go`、退役 `legacy_import*.go` / `panel_plan_legacy.go` 并下沉通用原语后，`core/providers`、`panel/plan`、`panel/frame/diagnostics`、`sidebar/extensions` 等满载包自然腾出 1–2 个健康文件余量。
 
 ---
@@ -387,7 +387,7 @@ scripts/ci/
 | 编号 | Go AST 检测规则 | 扫描范围 | 精确白名单（唯一合法例外） | 现行强制状态 |
 | :---: | :--- | :--- | :--- | :--- |
 | **B1** | **零双轨结构体**：禁止任何 `struct` 同时含同名字段对 `X` + `XFunc`/`XFn`/`XReader`，或 `X` + `XFor` | `pkg/**`、`internal/**` 生产 `.go` | 无（全仓零豁免） | 全仓零豁免硬拦截 |
-| **B2** | **零裸持久化写盘**：禁止直接调用 `os.WriteFile(` 或 `os.Rename(` 绕过 `infra/storage/{atomicfile,jsonstore}` | `internal/{infra,core,plugin,app}/**` 生产 `.go` | `infra/storage/atomicfile/**`、用户工作区文件操作（`core/workspace/fileops.go`、`tool_write_atomic.go`、`lsp/workspace_edit.go`）、显式用户导出与测试沙箱临时拷贝 `documents/sqlite.go` | 全仓零豁免硬拦截 |
+| **B2** | **零裸持久化写盘**：禁止直接调用 `os.WriteFile(` 或 `os.Rename(` 绕过 `infra/storage/{atomicfile,jsonstore}` | `internal/{infra,core,plugin,app}/**` 生产 `.go` | `infra/storage/atomicfile/**`、用户工作区文件操作（`core/workspace/fileops.go`、`tool_write_atomic.go`）、显式用户导出与测试沙箱临时拷贝 `documents/sqlite.go` | 全仓零豁免硬拦截 |
 | **B3** | **SQLite 唯一引擎底座**：禁止业务包直调 `sqlite.Open(` 或散写 `PRAGMA ` 字符串 | `internal/**` 生产 `.go` | `internal/infra/storage/sqlitedb/**`、`plugin/builtin/documents/sqlite.go`（只读外部办公库沙箱预览）、`plugin/builtin/web/browser/chrome_sync_darwin.go`（只读系统浏览器导入） | 全仓零豁免硬拦截 |
 | **B4** | **零旧世代兼容符号**：禁止出现 `IsLegacyPrimaryPane`、`MapLegacy`、`PlanReport`、`SynthesizePlanReport`、`kit.DomainAll` 及 `legacy_import` | `internal/**` 生产 `.go` | 无（永久封禁回潮） | 全仓零豁免硬拦截 |
 | **B5** | **`doc.go` 纯净度与包注释全覆盖**：每个生产包必须含紧邻 `package` 的中文 GoDoc；任何 `doc.go` 严禁包含 `type`/`func`/`var`/`const` 声明 | `pkg/**`、`internal/**` 生产 `.go` | 自动生成包（`// Code generated`） | 全仓零豁免硬拦截 |

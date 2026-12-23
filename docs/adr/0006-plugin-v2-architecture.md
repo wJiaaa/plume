@@ -1,6 +1,6 @@
 # ADR-0006：Plume 插件体系 v2、Go 原生单轨、双层 UI 与受控进程启动器
 
-- 状态：已采纳并修订（全面取代 v1/v1.1 协议与旧版 Electron 市场；后续修订移除了外部插件 OS 硬沙箱层、`execution` 双轨字段、`trusted-local.json` 授权表以及 `runtime: "node"` 插件轨道与 `@plumeai/plugin-sdk`，统一收敛为 Go 原生二进制 `runtime: "native-bin"` + 单轨 `internal/plugin/launcher` 受控启动器 + 本地/开发目录无签名默认信任；托管 `internal/infra/platform/noderuntime` 仅专供桌面随包 TypeScript LSP 使用，与插件运行时彻底解耦）
+- 状态：已采纳并修订（全面取代 v1/v1.1 协议与旧版 Electron 市场；后续修订移除了外部插件 OS 硬沙箱层、`execution` 双轨字段、`trusted-local.json` 授权表以及 `runtime: "node"` 插件轨道与 `@plumeai/plugin-sdk`，统一收敛为 Go 原生二进制 `runtime: "native-bin"` + 单轨 `internal/plugin/launcher` 受控启动器 + 本地/开发目录无签名默认信任；后续随着本机 LSP 语言服务迁入外部市场插件 `com.plumeai.code-index`，桌面随包 TypeScript LSP 与托管 `internal/infra/platform/noderuntime` 亦已一并物理清退）
 - 关联决策：修订 [ADR-0002（原生插件化微内核与双模块边界）](0002-native-plugin-boundary.md)，承接 [ADR-0005（全仓原子化分层架构与低耦合高内聚目录规范）](0005-atomic-modular-architecture.md)
 - 适用范围：Plume 原生桌面端（`module plume`）、独立纯标准库契约子模块（`module github.com/wJiaaa/plume/pkg`）、`plume-plugin` CLI 与 v2 插件市场生态
 
@@ -37,7 +37,7 @@ ADR-0002 建立的双模块隔离与三道安全防线为 Plume 原生桌面端�
 
 #### 修订一：后端运行轨道收敛为纯 Go 原生二进制单轨（`runtime: "native-bin"`）
 
-早期草案曾尝试并行维护 `runtime: "node"`（`@plumeai/plugin-sdk` + `esbuild` 单文件 ESM）与 `runtime: "native-bin"` 双轨，但双语协议与测试维护税过高；现已正式移除 `runtime: "node"` 与 TypeScript 插件 SDK，回归并定型单一 Go 原生二进制轨道（保留纯标准库 `pkg/pluginsdk` v2 与内存测试套件 `pkg/pluginsdk/plugintest`，按平台键 `artifacts["<os>-<arch>"]` 分发不可变原生二进制，≤ 256 MiB）。宿主的托管 `internal/infra/platform/noderuntime` 仅专供桌面内置随包 TypeScript LSP 复用，已从插件运行时彻底剥离。
+早期草案曾尝试并行维护 `runtime: "node"`（`@plumeai/plugin-sdk` + `esbuild` 单文件 ESM）与 `runtime: "native-bin"` 双轨，但双语协议与测试维护税过高；现已正式移除 `runtime: "node"` 与 TypeScript 插件 SDK，回归并定型单一 Go 原生二进制轨道（保留纯标准库 `pkg/pluginsdk` v2 与内存测试套件 `pkg/pluginsdk/plugintest`，按平台键 `artifacts["<os>-<arch>"]` 分发不可变原生二进制，≤ 256 MiB）。随着本机 LSP 语言服务迁入外部市场插件 `com.plumeai.code-index`，桌面随包 TypeScript LSP 与托管 `internal/infra/platform/noderuntime` 亦已一并物理清退。
 
 #### 修订二：页面渲染轨道扩展（隔离 HTML WebView + 原生轻槽位双层 UI）
 

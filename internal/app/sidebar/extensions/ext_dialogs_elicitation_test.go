@@ -308,7 +308,7 @@ func TestReadOnlyManagedConnectorHidesConfigTogglesAndKeepsToolAllow(t *testing.
 	assertCleanExtSignals(t, tester)
 }
 
-func TestMemoryPreviewModalCapsLargeFilesAndHookRunsFiltersSession(t *testing.T) {
+func TestMemoryPreviewModalCapsLargeFiles(t *testing.T) {
 	p := testPalette()
 
 	// 1. 构造 1200 行大记忆文件，验证仅渲染前 800 行且出现截断提示 Banner。
