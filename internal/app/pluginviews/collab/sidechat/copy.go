@@ -141,6 +141,14 @@ func effortLabelFor(effort string) string {
 			return opt.label()
 		}
 	}
+	switch norm {
+	case "max":
+		return locales.SettingsThinkingMax()
+	case "ultra":
+		return locales.SettingsThinkingUltra()
+	case "persistent":
+		return locales.SettingsThinkingPersistent()
+	}
 	return effort
 }
 

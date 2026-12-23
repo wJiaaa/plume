@@ -17671,6 +17671,18 @@ func (msgs Messages) SettingsThinkingUltra() string {
 	return Catalog.Format(msgs.locale, "settingsThinkingUltra", nil)
 }
 
+// SettingsThinkingPersistent says "持久"
+// in the language the app shows.
+func SettingsThinkingPersistent() string {
+	return Catalog.Say("settingsThinkingPersistent", nil)
+}
+
+// SettingsThinkingPersistent says "持久"
+// in the language of msgs.
+func (msgs Messages) SettingsThinkingPersistent() string {
+	return Catalog.Format(msgs.locale, "settingsThinkingPersistent", nil)
+}
+
 // EffortMinimalDetail says "只做最低限度的思考。"
 // in the language the app shows.
 func EffortMinimalDetail() string {
@@ -17717,6 +17729,18 @@ func EffortUltraDetail() string {
 // in the language of msgs.
 func (msgs Messages) EffortUltraDetail() string {
 	return Catalog.Format(msgs.locale, "effortUltraDetail", nil)
+}
+
+// EffortPersistentDetail says "持续深度推理模式，复杂难题不提前收敛。"
+// in the language the app shows.
+func EffortPersistentDetail() string {
+	return Catalog.Say("effortPersistentDetail", nil)
+}
+
+// EffortPersistentDetail says "持续深度推理模式，复杂难题不提前收敛。"
+// in the language of msgs.
+func (msgs Messages) EffortPersistentDetail() string {
+	return Catalog.Format(msgs.locale, "effortPersistentDetail", nil)
 }
 
 // ModelEditorThinkingLevels says "思考档位"

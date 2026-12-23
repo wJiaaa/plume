@@ -65,6 +65,20 @@ func TestBrandRecognitionAndThinkingOptions(t *testing.T) {
 	if idx := ThinkingEffortIndex(llm.ThinkingHigh); idx != 3 {
 		t.Fatalf("ThinkingEffortIndex(high) = %d, want 3", idx)
 	}
+	codexOpts := ThinkingOptionsForModel(true, []llm.ThinkingOption{
+		{ID: llm.ThinkingLow},
+		{ID: llm.ThinkingUltra},
+		{ID: llm.ThinkingPersistent},
+	})
+	if len(codexOpts) != 3 || codexOpts[2].Value != llm.ThinkingPersistent {
+		t.Fatalf("ThinkingOptionsForModel 未正确识别 persistent 档位：%+v", codexOpts)
+	}
+	if got := codexOpts[2].Label(locales.In("zh-Hans")); got != "持久" {
+		t.Fatalf("persistent 中文文案应为「持久」，got=%q", got)
+	}
+	if got := codexOpts[2].Label(locales.In("en")); got != "Persistent" {
+		t.Fatalf("persistent 英文文案应为 Persistent，got=%q", got)
+	}
 }
 
 func TestSettingsModelsLayoutWidths(t *testing.T) {

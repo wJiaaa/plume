@@ -27,16 +27,17 @@ const (
 // ThinkingEffort 控制模型的思考档位。
 type ThinkingEffort string
 
-// ThinkingOff 至 ThinkingMax 定义统一的模型深度思考档位枚举。
+// ThinkingOff 至 ThinkingPersistent 定义统一的模型深度思考档位枚举。
 const (
-	ThinkingOff     ThinkingEffort = "off"
-	ThinkingMinimal ThinkingEffort = "minimal"
-	ThinkingLow     ThinkingEffort = "low"
-	ThinkingMedium  ThinkingEffort = "medium"
-	ThinkingHigh    ThinkingEffort = "high"
-	ThinkingXHigh   ThinkingEffort = "xhigh"
-	ThinkingMax     ThinkingEffort = "max"
-	ThinkingUltra   ThinkingEffort = "ultra"
+	ThinkingOff        ThinkingEffort = "off"
+	ThinkingMinimal    ThinkingEffort = "minimal"
+	ThinkingLow        ThinkingEffort = "low"
+	ThinkingMedium     ThinkingEffort = "medium"
+	ThinkingHigh       ThinkingEffort = "high"
+	ThinkingXHigh      ThinkingEffort = "xhigh"
+	ThinkingMax        ThinkingEffort = "max"
+	ThinkingUltra      ThinkingEffort = "ultra"
+	ThinkingPersistent ThinkingEffort = "persistent"
 )
 
 // NormalizeThinkingEffort 保留标准及非空自定义档位；空值仍兼容为关闭。

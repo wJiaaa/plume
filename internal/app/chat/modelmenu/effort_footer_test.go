@@ -229,3 +229,70 @@ func TestEmptyModelsModelMenuNoPanic(t *testing.T) {
 	}
 	assertModelMenuReactiveClean(t, tt)
 }
+
+func TestModelMenuEffortFooterPersistentSevenStops(t *testing.T) {
+	sevenOpts := []llm.ThinkingOption{
+		{ID: llm.ThinkingLow},
+		{ID: llm.ThinkingMedium},
+		{ID: llm.ThinkingHigh},
+		{ID: llm.ThinkingXHigh},
+		{ID: llm.ThinkingMax, IsDefault: true},
+		{ID: llm.ThinkingUltra},
+		{ID: llm.ThinkingPersistent},
+	}
+	a := &state.App{
+		Models: []state.ComposerModel{
+			{Id: "codex/gpt-6.3-astra", ProviderID: "codex", Provider: "Codex CLI", ModelID: "gpt-6.3-astra", Name: "GPT-6.3-Astra", SupportsThinking: true, ThinkingOptions: sevenOpts},
+			{Id: "anthropic/claude-sonnet-5.5", ProviderID: "anthropic", Provider: "Anthropic", ModelID: "claude-sonnet-5.5", Name: "Claude Sonnet 5.5", SupportsThinking: true, ThinkingOptions: sevenOpts},
+			{Id: "anthropic/claude-opus-5", ProviderID: "anthropic", Provider: "Anthropic", ModelID: "claude-opus-5", Name: "Claude Opus 5", SupportsThinking: true, ThinkingOptions: sevenOpts},
+			{Id: "openai/gpt-6.2", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-6.2", Name: "GPT-6.2", SupportsThinking: true, ThinkingOptions: sevenOpts},
+			{Id: "openai/gpt-6.1", ProviderID: "openai", Provider: "OpenAI", ModelID: "gpt-6.1", Name: "GPT-6.1", SupportsThinking: true, ThinkingOptions: sevenOpts},
+			{Id: "google/gemini-3", ProviderID: "google", Provider: "Google", ModelID: "gemini-3", Name: "Gemini 3", SupportsThinking: true, ThinkingOptions: sevenOpts},
+			{Id: "deepseek/v4", ProviderID: "deepseek", Provider: "DeepSeek", ModelID: "deepseek-v4", Name: "DeepSeek V4"},
+			{Id: "zai/glm-5", ProviderID: "zai", Provider: "ZAI", ModelID: "glm-5", Name: "GLM-5"},
+		},
+		ModelIdx: 0,
+	}
+	a.Prefs.ReduceMotion = "on"
+	cp := a.EnsurePanes().Primary
+	ps := a.ActivePaneScope()
+	p := theme.Compute(true, s.Hex("#339cff"), 0.5)
+	p.Reduced = true
+
+	tt := ui.NewTester(func() {
+		theme.ApplyContextWithFont(p, "")
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(20), s.Justify(s.End)).Children(func() {
+			BuildModelTriggerFor(a, nil, false, cp)
+		})
+		BuildModelMenuFor(a, nil, a.MainWindow(), ps)
+	}, 800, 600)
+	defer tt.Close()
+
+	tt.Frame()
+	if err := tt.Click("GPT-6.3-Astra"); err != nil {
+		t.Fatalf("打开模型菜单失败：%v", err)
+	}
+	tt.Frame()
+
+	for _, want := range []string{"低", "中", "高", "超高", "最高", "极致", "持久"} {
+		if !slices.Contains(tt.Texts(), want) {
+			t.Fatalf("7 档模型底栏缺少本地化刻度 %q，texts=%q", want, tt.Texts())
+		}
+	}
+	ultraRect, okU := tt.Find("极致")
+	persistRect, okP := tt.Find("持久")
+	if !okU || !okP {
+		t.Fatalf("未定位到「极致」或「持久」刻度：okU=%v okP=%v", okU, okP)
+	}
+	if ultraRect.X+ultraRect.W > persistRect.X-3 {
+		t.Fatalf("「极致」与「持久」存在重叠风险：ultra=%+v persistent=%+v", ultraRect, persistRect)
+	}
+	if err := tt.Click("持久"); err != nil {
+		t.Fatalf("点击「持久」刻度失败：%v", err)
+	}
+	tt.Frame()
+	if got := ThinkingEffortForPane(a, nil, cp); got != llm.ThinkingPersistent {
+		t.Fatalf("点击「持久」后档位应为 persistent，got=%q", got)
+	}
+	assertModelMenuReactiveClean(t, tt)
+}

@@ -116,6 +116,8 @@ func effortLabel(raw string) string {
 		return locales.SettingsThinkingMax()
 	case "ultra":
 		return locales.SettingsThinkingUltra()
+	case "persistent":
+		return locales.SettingsThinkingPersistent()
 	default:
 		return strings.TrimSpace(raw)
 	}

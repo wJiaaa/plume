@@ -380,6 +380,8 @@ func settingsThinkingOptionLabel(opt settingsThinkingOpt, m locales.Messages, sm
 		return m.SettingsThinkingMax()
 	case "ultra":
 		return m.SettingsThinkingUltra()
+	case "persistent":
+		return m.SettingsThinkingPersistent()
 	default:
 		return opt.ID
 	}

@@ -389,82 +389,118 @@ func buildEffortStopLabels(
 	onPick func(int),
 ) {
 	maxIdx := len(stops) - 1
-	labelsBox := ui.Box().Key(keyPrefix+"-stop-labels").Style(s.Width(s.Fill), s.Height(18))
+	labelFns := make([]func() string, len(stops))
+	for i, opt := range stops {
+		if opt.Label != nil {
+			labelFns[i] = opt.Label
+		} else {
+			idText := opt.ID
+			labelFns[i] = func() string { return idText }
+		}
+	}
+
+	labelsBox := ui.Box().Key(keyPrefix+"-stop-labels").Style(s.Width(s.Fill), s.Height(18), s.Overflow(s.Clip))
 	labelsSz := labelsBox.Size()
+	// 统一按激活态 WeightMedium 测宽，避免切档加粗时额外多出 1–2px 触发邻档挤撞或抖动。
+	measureStyle := s.Of(s.FontSize(theme.FontLabel), s.FontWeight(theme.WeightMedium))
+	layoutMemo := ui.NewMemoFunc(func() effortLabelLayout {
+		w := labelsSz.Get().Width
+		if w <= effortSliderInsetX*2 {
+			w = 180
+		}
+		focusIdx := hoverIdxSig.Get()
+		if focusIdx < 0 {
+			focusIdx = curIdxMemo.Get()
+		}
+		widths := make([]float32, len(labelFns))
+		for i, fn := range labelFns {
+			widths[i] = c.ShapeText(fn(), measureStyle, 0).Width
+		}
+		return computeEffortStopLabelLayout(widths, w, focusIdx)
+	}, sameEffortLabelLayout)
 
 	labelsBox.Children(func() {
 		for idx, entry := range stops {
 			optIdx, opt := idx, entry
-			labelFn := opt.Label
-			if labelFn == nil {
-				idText := opt.ID
-				labelFn = func() string { return idText }
-			}
+			labelFn := labelFns[optIdx]
 			isActive := func() bool { return curIdxMemo.Get() == optIdx }
 			isMax := optIdx == maxIdx
 			isOff := opt.IsOff
 
-			initText := ui.Untrack(labelFn)
-			textW := c.ShapeText(initText, s.FontSize(theme.FontLabel), 0).Width
-			btnW := max(textW+4, float32(20))
-			extra := []s.Attr{s.Position(s.Absolute), s.Top(0)}
-			justify := s.Center
-			switch {
-			case optIdx == 0:
-				extra = append(extra, s.Left(0))
-				justify = s.Start
-			case optIdx == maxIdx:
-				extra = append(extra, s.Right(0))
-				justify = s.End
-			default:
-				extra = append(extra, s.Left(func() s.Length {
-					w := labelsSz.Get().Width
-					if w <= effortSliderInsetX*2 {
-						w = 180
-					}
-					centerX := effortSliderInsetX + (w-effortSliderInsetX*2)*float32(optIdx)/float32(maxIdx)
-					return s.Px(max(float32(0), min(w-btnW, centerX-btnW/2)))
-				}))
-			}
+			slotMemo := ui.NewMemo(func() effortLabelSlot {
+				slots := layoutMemo.Get().slots
+				if optIdx >= len(slots) {
+					return effortLabelSlot{}
+				}
+				return slots[optIdx]
+			})
+			visibleMemo := ui.NewMemo(func() bool { return slotMemo.Get().visible })
 
-			primitive.ClickableBox(primitive.ClickableBoxSpec{
-				Key:        keyPrefix + "-stop-label-" + opt.ID,
-				Label:      labelFn,
-				Tone:       primitive.ToneBare,
-				Radius:     primitive.RadiusXS,
-				Width:      btnW,
-				Height:     18,
-				Justify:    justify,
-				ExtraStyle: extra,
-				OnClick:    func() { onPick(optIdx) },
-				Children: func(st primitive.InteractiveState) {
-					ui.Text(labelFn).Style(
-						s.FontSize(theme.FontLabel),
-						s.SingleLine(true),
-						s.FontWeight(func() s.Weight {
-							if isActive() {
-								return theme.WeightMedium
+			ui.Show(visibleMemo.Get, func() {
+				extra := []s.Attr{
+					s.Position(s.Absolute),
+					s.Top(0),
+					s.Overflow(s.Clip),
+					s.Left(func() s.Length { return s.Px(slotMemo.Get().left) }),
+					s.Width(func() s.Length { return s.Px(slotMemo.Get().width) }),
+					s.Dynamic(func() s.Attr { return s.Justify(slotMemo.Get().justify) }),
+				}
+				primitive.ClickableBox(primitive.ClickableBoxSpec{
+					Key:     keyPrefix + "-stop-label-" + opt.ID,
+					Label:   labelFn,
+					Tone:    primitive.ToneBare,
+					Radius:  primitive.RadiusXS,
+					Height:  18,
+					Padding: s.Padding(0, 2),
+					Tooltip: func() string {
+						if slotMemo.Get().truncated {
+							return labelFn()
+						}
+						return ""
+					},
+					ExtraStyle: extra,
+					OnHover: func(in bool) {
+						if in {
+							if hoverIdxSig.Peek() != optIdx {
+								hoverIdxSig.Set(optIdx)
 							}
-							return theme.WeightRegular
-						}),
-						s.TextColor(func() s.Color {
-							cur := pal.Get()
-							if isActive() {
-								if isMax {
-									return cur.Violet
+						} else if hoverIdxSig.Peek() == optIdx {
+							hoverIdxSig.Set(-1)
+						}
+					},
+					OnClick: func() { onPick(optIdx) },
+					Children: func(st primitive.InteractiveState) {
+						ui.Text(labelFn).Style(
+							s.FontSize(theme.FontLabel),
+							s.SingleLine(true),
+							s.Ellipsis("…"),
+							s.Shrink(1),
+							s.MinWidth(0),
+							s.FontWeight(func() s.Weight {
+								if isActive() {
+									return theme.WeightMedium
 								}
-								if isOff {
+								return theme.WeightRegular
+							}),
+							s.TextColor(func() s.Color {
+								cur := pal.Get()
+								if isActive() {
+									if isMax {
+										return cur.Violet
+									}
+									if isOff {
+										return cur.Ink
+									}
+									return cur.Accent
+								}
+								if st.Hovered() || hoverIdxSig.Get() == optIdx {
 									return cur.Ink
 								}
-								return cur.Accent
-							}
-							if st.Hovered() || hoverIdxSig.Get() == optIdx {
-								return cur.Ink
-							}
-							return cur.InkFaint
-						}),
-					)
-				},
+								return cur.InkFaint
+							}),
+						)
+					},
+				})
 			})
 		}
 	})
