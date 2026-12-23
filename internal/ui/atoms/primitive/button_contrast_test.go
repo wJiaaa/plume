@@ -117,3 +117,53 @@ func TestFilledButtonRenderedTextAndInteractionContrast(t *testing.T) {
 		}
 	}
 }
+
+func TestAccentButtonShadesChromaticAccentsForWhiteInk(t *testing.T) {
+	white := s.RGB(255, 255, 255)
+	black := s.RGB(0, 0, 0)
+	whiteInkAccents := []struct {
+		name  string
+		color s.Color
+	}{
+		{name: "AccentBlue", color: theme.AccentBlue},
+		{name: "AccentViolet", color: theme.AccentViolet},
+		{name: "AccentEmerald", color: theme.AccentEmerald},
+		{name: "AccentRose", color: theme.AccentRose},
+	}
+	for _, pr := range theme.LightAppearancePresets {
+		whiteInkAccents = append(whiteInkAccents, struct {
+			name  string
+			color s.Color
+		}{name: "Light-" + pr.ID, color: theme.ParseHexOr(pr.Accent, theme.AccentBlue)})
+	}
+	for _, pr := range theme.DarkAppearancePresets {
+		col := theme.ParseHexOr(pr.Accent, theme.AccentBlue)
+		if theme.ContrastRatio(col, white) >= 2.4 {
+			whiteInkAccents = append(whiteInkAccents, struct {
+				name  string
+				color s.Color
+			}{name: "Dark-" + pr.ID, color: col})
+		}
+	}
+	for _, dark := range []bool{false, true} {
+		for _, tc := range whiteInkAccents {
+			p := theme.Compute(dark, tc.color, 0.5)
+			col := ResolveBoxColors(p, ToneAccent, false, false, false)
+			if col.Fg != white {
+				t.Errorf("dark=%v accent=%s 实底强调按钮应使用纯白前景 got=%v bg=%v", dark, tc.name, col.Fg, col.Bg)
+			}
+			for _, pair := range [][2]s.Color{{col.Fg, col.Bg}, {col.HoverFg, col.HoverBg}, {col.PressFg, col.PressBg}} {
+				if ratio := buttonContrast(pair[0], pair[1]); ratio < 4.5 {
+					t.Errorf("dark=%v accent=%s 对比度不足 fg=%v bg=%v ratio=%.3f", dark, tc.name, pair[0], pair[1], ratio)
+				}
+			}
+		}
+		for _, bright := range []s.Color{s.RGB(255, 255, 255), theme.AccentAmber} {
+			p := theme.Compute(dark, bright, 0.5)
+			col := ResolveBoxColors(p, ToneAccent, false, false, false)
+			if col.Bg != bright || col.Fg != black {
+				t.Errorf("dark=%v bright=%v 高亮强调色应保持原色与纯黑前景 gotBg=%v gotFg=%v", dark, bright, col.Bg, col.Fg)
+			}
+		}
+	}
+}

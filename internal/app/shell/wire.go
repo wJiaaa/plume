@@ -327,8 +327,14 @@ func (a *app) wireDesktopHosts() {
 			s.UpdateSessionDraft(sid, draft)
 			return nil
 		},
-		PushToast:      s.PushToast,
-		CloseLightbox:  s.CloseImageLightbox,
+		PushToast: s.PushToast,
+		CloseLightbox: func() bool {
+			if s.MainWindow().Lightbox.Active == nil {
+				return false
+			}
+			s.CloseImageLightbox()
+			return true
+		},
 		MediaDir:       func() string { return deskmedia.MediaDir(s) },
 		SaveFileDialog: saveDlg,
 		PostUI: func(fn func()) {

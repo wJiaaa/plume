@@ -9,6 +9,8 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	deskannotate "plume/internal/app/desktop/annotate"
+	deskmedia "plume/internal/app/desktop/media"
 	"plume/internal/app/state"
 	"plume/internal/infra/locales"
 	"plume/internal/ui/molecules/overlay"
@@ -213,6 +215,95 @@ func TestToastCardAboveModalDialogDoesNotPenetrateBackdrop(t *testing.T) {
 	tester.Frame()
 	if modalOpen.Peek() || modalClosed != 1 {
 		t.Fatalf("点击暗幕空白处应关闭下层模态弹窗：open=%v closed=%d", modalOpen.Peek(), modalClosed)
+	}
+	assertReactiveClean(t, tester)
+}
+
+func TestLightboxToAnnotateHandoffKeepsDarkroomScrimWithoutBrightFlash(t *testing.T) {
+	dir := t.TempDir()
+	a := &state.App{DataDir: dir}
+	a.Prefs.ReduceMotion = "off"
+	mediaPath := saveGreenTestMedia(t, a, 640, 400)
+
+	annHost := &deskannotate.Host{
+		Signals: &a.Signals,
+		CloseLightbox: func() bool {
+			if a.MainWindow().Lightbox.Active == nil {
+				return false
+			}
+			a.CloseImageLightbox()
+			return true
+		},
+		MediaDir: func() string { return deskmedia.MediaDir(a) },
+	}
+	ovHost := &Host{
+		Annotate: annHost,
+		OpenLightboxAnnotate: func(srcPath string, fromBubble bool, sid string) {
+			deskannotate.Open(annHost, srcPath, fromBubble, sid)
+		},
+	}
+
+	palSig := ui.NewSignal(theme.Compute(false, state.AccentPresets[0].Color, 0.5))
+	tester := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Box().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.RGB(255, 255, 255))).Children(func() {
+			BuildGlobalOverlays(a, ovHost, 0)
+		})
+	}, 1000, 700)
+	defer tester.Close()
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+
+	a.OpenImageLightbox([]state.LightboxImage{{Title: "hero.png", Path: mediaPath, FromBubble: true}}, 0)
+	tester.Frame()
+	tester.Advance(400 * time.Millisecond)
+	tester.Frame()
+
+	sampleTopStrip := func() float64 {
+		img := tester.Image()
+		var sum float64
+		var cnt int
+		for y := 16; y < 40; y += 2 {
+			for x := 300; x < 700; x += 4 {
+				px := img.RGBAAt(x, y)
+				sum += (float64(px.R) + float64(px.G) + float64(px.B)) / 3.0
+				cnt++
+			}
+		}
+		return sum / float64(cnt)
+	}
+	lbTopLuma := sampleTopStrip()
+
+	m := locales.In("zh-Hans")
+	if err := tester.Click(m.AnnotateButton()); err != nil {
+		t.Fatalf("点击灯箱编辑按钮失败：%v", err)
+	}
+	tester.Frame()
+
+	if !deskannotate.HasOpen(annHost) {
+		t.Fatal("点击灯箱编辑按钮后应立即打开标注浮层")
+	}
+	if ovHost.lightboxMotion.flight.Animating() {
+		t.Fatal("灯箱交接给标注浮层时应立即收口，不应在底层继续播放 260ms 退场暗幕")
+	}
+
+	// 同暗房舞台切入标注期间，顶栏外圈遮罩亮度不得高于灯箱稳态暗幕（严防淡出/淡入重叠露出浅色聊天顶栏亮闪）。
+	for _, step := range []time.Duration{
+		0,
+		16 * time.Millisecond,
+		32 * time.Millisecond,
+		48 * time.Millisecond,
+		64 * time.Millisecond,
+		100 * time.Millisecond,
+	} {
+		if step > 0 {
+			tester.Advance(step)
+			tester.Frame()
+		}
+		topLuma := sampleTopStrip()
+		if topLuma > lbTopLuma+6.0 {
+			t.Fatalf("灯箱切入标注外圈遮罩出现亮闪：lbTopLuma=%.1f curTopLuma=%.1f step=%v", lbTopLuma, topLuma, step)
+		}
 	}
 	assertReactiveClean(t, tester)
 }

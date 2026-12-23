@@ -84,7 +84,7 @@ func ResolveBoxColors(p theme.Palette, tone BoxTone, active, selected, disabled 
 			Fg: p.Shell, HoverFg: p.Shell, PressFg: p.Shell,
 		}
 	case ToneAccent:
-		return filledBoxColors(p, p.Accent, p.OnAccent)
+		return resolveAccentBoxColors(p)
 	case ToneDanger:
 		// 深色默认主题的 p.Danger 为高亮度文字红（#f2555a），直接铺作实底会导致 WCAG 算法退选纯黑字。
 		// 非自定义皮肤的深色态下向 p.Shell 语义混色收沉并偏好纯白前景，确保红底白字/白图标清晰克制、对比度 ≥ 4.5:1 且零硬编码色值。
@@ -208,6 +208,48 @@ func ResolveBoxColors(p theme.Palette, tone BoxTone, active, selected, disabled 
 			Fg: p.Ink, HoverFg: p.Ink, PressFg: p.Ink,
 		}
 	}
+}
+
+// resolveAccentBoxColors 解析实底强调按钮五态配色：
+// 非自定义皮肤下，中高饱和度强调色（如默认主题蓝 #339cff / #007aff）直接铺作实底会导致白字对比度不足 4.5:1 而退选纯黑字，
+// 因此在 Oklab 空间做最小幅度收沉以保持纯白前景与清晰色相；极浅或高亮色（白、琥珀等，对白对比度 < 2.4）保留原色交由 ReadableInk 选黑字。
+func resolveAccentBoxColors(p theme.Palette) BoxColors {
+	if p.HasSkin {
+		return filledBoxColors(p, p.Accent, p.OnAccent)
+	}
+	bg := p.Shell.Mix(p.Accent, float32(p.Accent.A)/255)
+	bg.A = 255
+	shaded, pref := shadeAccentForWhiteInk(bg)
+	return filledBoxColors(p, shaded, pref)
+}
+
+func shadeAccentForWhiteInk(bg s.Color) (s.Color, s.Color) {
+	white := s.RGB(255, 255, 255)
+	if theme.ContrastRatio(bg, white) >= 4.5 {
+		return bg, white
+	}
+	if theme.ContrastRatio(bg, white) < 2.4 {
+		return bg, s.Color{}
+	}
+	black := s.RGB(0, 0, 0)
+	lo, hi := float32(0), float32(1)
+	best := bg
+	// 预留 0.1 对比度余量（4.6:1），避免 8-bit sRGB 量化舍入在边界处跌破 WCAG 4.5:1。
+	const targetContrast = 4.6
+	for range 12 {
+		mid := (lo + hi) * 0.5
+		cand := bg.MixOklab(black, mid)
+		if theme.ContrastRatio(cand, white) >= targetContrast {
+			best = cand
+			hi = mid
+		} else {
+			lo = mid
+		}
+	}
+	if theme.ContrastRatio(best, white) >= 4.5 {
+		return best, white
+	}
+	return bg, s.Color{}
 }
 
 // filledBoxColors 将各态实底固定合成到 Shell，避免半透明底因宿主表面变化失去小字对比度。

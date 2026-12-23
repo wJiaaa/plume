@@ -15,10 +15,11 @@ type Host struct {
 	ApplyComposerDraft func(sessionID, text string, appendMode bool, attachPaths []string)
 	AttachFallbackPNG  func(sessionID, outName string, raw []byte) error
 	PushToast          func(ui.Toast)
-	CloseLightbox      func()
-	MediaDir           func() string
-	SaveFileDialog     func(mygo.SaveDialogOptions) (string, error)
-	PostUI             func(func())
+	// CloseLightbox 关闭当前打开的看图器灯箱；若关闭前灯箱确实处于打开态则返回 true，供标注浮层启用无缝暗房交接。
+	CloseLightbox  func() bool
+	MediaDir       func() string
+	SaveFileDialog func(mygo.SaveDialogOptions) (string, error)
+	PostUI         func(func())
 
 	session    *Session
 	sessionSig *ui.Signal[*Session]

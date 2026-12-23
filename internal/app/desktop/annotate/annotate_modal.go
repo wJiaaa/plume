@@ -35,12 +35,13 @@ type Session struct {
 	FromBubble bool
 	SessionID  string
 	// OnAttach 当设置回调时，完成标注将直接把合成 PNG 交给调用方而非写回对话输入框。
-	OnAttach func(rawPNG []byte)
-	SrcImg   image.Image
-	SrcNRGBA *image.NRGBA
-	SrcBmp   *ui.Bitmap
-	Doc      *eng.Document
-	Canvas   eng.CanvasState
+	OnAttach      func(rawPNG []byte)
+	SrcImg        image.Image
+	SrcNRGBA      *image.NRGBA
+	SrcBmp        *ui.Bitmap
+	Doc           *eng.Document
+	Canvas        eng.CanvasState
+	SeamlessEnter bool // 从已开启的暗房灯箱直接交接进入时为 true，跳过从透明起步的入场淡入以消除亮闪
 }
 
 func openAnnotate(h *Host, srcPath string, fromBubble bool, sessionID string) {
@@ -68,7 +69,7 @@ func openAnnotateSession(h *Host, srcPath string, fromBubble bool, sessionID str
 	nrgba := toNRGBAImage(img)
 	bmp := ui.NewBitmap(nrgba)
 	b := nrgba.Bounds()
-	h.setSession(&Session{
+	sess := &Session{
 		SrcPath:    resolvedPath,
 		FromBubble: fromBubble,
 		SessionID:  strings.TrimSpace(sessionID),
@@ -77,10 +78,13 @@ func openAnnotateSession(h *Host, srcPath string, fromBubble bool, sessionID str
 		SrcNRGBA:   nrgba,
 		SrcBmp:     bmp,
 		Doc:        eng.NewDocument(b.Dx(), b.Dy()),
-	})
-	if h.CloseLightbox != nil {
-		h.CloseLightbox()
 	}
+	if h.CloseLightbox != nil {
+		// 先写入 session 指针再关闭灯箱，确保灯箱关闭监听读取 HasOpen(h) 时能立即识别同舞台交接并跳过 260ms 退场。
+		h.session = sess
+		sess.SeamlessEnter = h.CloseLightbox()
+	}
+	h.setSession(sess)
 	h.postUI(func() {})
 }
 
@@ -191,6 +195,56 @@ func commitSaveAs(h *Host, m locales.Messages) error {
 	return nil
 }
 
+var (
+	annotateGlassBtnBg          = s.RGBA(255, 255, 255, 0.08)
+	annotateGlassBtnHoverBg     = s.RGBA(255, 255, 255, 0.16)
+	annotateGlassBtnPressBg     = s.RGBA(255, 255, 255, 0.22)
+	annotateGlassBtnBorder      = s.RGBA(255, 255, 255, 0.20)
+	annotateGlassBtnHoverBorder = s.RGBA(255, 255, 255, 0.32)
+	annotateGlassBtnPressBorder = s.RGBA(255, 255, 255, 0.38)
+	annotateGlassBtnFg          = s.RGBA(255, 255, 255, 0.92)
+	annotateGlassBtnActiveFg    = s.RGB(255, 255, 255)
+)
+
+// buildAnnotateGlassButton 渲染固定深色遮罩上的深色玻璃次操作按钮，
+// 避免浅色主题下沿用窗口色板在暗幕上绘制黑字与刺眼浅灰描边。
+func buildAnnotateGlassButton(key string, label func() string, onClick func()) {
+	primitive.ClickableBox(primitive.ClickableBoxSpec{
+		Key:        key,
+		Label:      label,
+		Tone:       primitive.ToneBare,
+		Radius:     primitive.RadiusSM,
+		Height:     theme.HeightSM,
+		Padding:    s.Padding(0, theme.Space8),
+		Justify:    s.Center,
+		PressScale: theme.PressScaleDown,
+		ExtraStyle: []s.Attr{
+			s.Background(annotateGlassBtnBg),
+			s.BorderWidth(1),
+			s.BorderColor(annotateGlassBtnBorder),
+			s.TextColor(annotateGlassBtnFg),
+			s.Hover(
+				s.Background(annotateGlassBtnHoverBg),
+				s.BorderColor(annotateGlassBtnHoverBorder),
+				s.TextColor(annotateGlassBtnActiveFg),
+			),
+			s.Pressed(
+				s.Background(annotateGlassBtnPressBg),
+				s.BorderColor(annotateGlassBtnPressBorder),
+				s.TextColor(annotateGlassBtnActiveFg),
+			),
+		},
+		OnClick: onClick,
+		Children: func(_ primitive.InteractiveState) {
+			ui.Text(label).Style(
+				s.FontSize(theme.FontLabel),
+				s.FontWeight(theme.WeightRegular),
+				s.SingleLine(true),
+			)
+		},
+	})
+}
+
 func buildOverlay(h *Host) {
 	if h == nil {
 		return
@@ -206,26 +260,24 @@ func buildOverlay(h *Host) {
 		labels := buildToolbarLabels(initM)
 		curMessages := func() locales.Messages { return locales.In(ui.Untrack(c.Locale)) }
 
-		ui.Overlay(func() {
-			ui.Box().Key("annotate-backdrop").Style(
-				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
-				s.Background(s.RGBA(12, 12, 14, 0.86)),
-				theme.LiveDialogBackdrop(),
-			).Modal().Role(ui.RoleDialog).Label(locales.AnnotateTitle)
+		backdropMotion := theme.LiveDialogBackdrop()
+		if sess.SeamlessEnter {
+			backdropMotion = theme.LiveDialogBackdropExitOnly()
+		}
 
+		// 将暗幕与整套标注界面收敛为单一根容器：关闭时画布、顶底栏与暗幕同步淡出，避免内容层先销毁造成空黑闪屏。
+		ui.Overlay(func() {
 			var canvasEl ui.Element
 			ui.Column().Key("annotate-shell").Style(
 				s.Position(s.Absolute), s.Top(0), s.Right(0), s.Bottom(0), s.Left(0),
+				s.Background(s.RGBA(12, 12, 14, 0.86)),
 				s.Padding(16, 20), s.Gap(12),
-			).Children(func() {
-				// 顶栏：标题 + 关闭按钮
+				backdropMotion,
+			).Modal().Role(ui.RoleDialog).Label(locales.AnnotateTitle).Children(func() {
+				// 顶栏：仅保留右上角关闭按钮（不渲染左上角标题文字，避免与 macOS 交通灯重叠）。
 				ui.Row().Key("annotate-header").Style(
 					s.Width(s.Fill), s.Align(s.Center), s.Gap(12),
 				).Children(func() {
-					ui.Text(locales.AnnotateTitle).Style(
-						s.FontSize(theme.FontH3), s.FontWeight(theme.WeightSemibold),
-						s.TextColor(s.RGB(255, 255, 255)), s.MaxLines(1), s.NoShrink(true),
-					)
 					ui.Spacer()
 					cancelTip := locales.AnnotateCancel
 					primitive.ClickableBox(primitive.ClickableBoxSpec{
@@ -275,13 +327,7 @@ func buildOverlay(h *Host) {
 						},
 					})
 					ui.Spacer()
-					action.Button(action.ButtonSpec{
-						Key:     "annotate-btn-cancel",
-						Label:   locales.AnnotateCancel,
-						Tone:    action.ToneOutline,
-						Size:    action.SizeSM,
-						OnClick: func() { Close(h) },
-					})
+					buildAnnotateGlassButton("annotate-btn-cancel", locales.AnnotateCancel, func() { Close(h) })
 					if sess.FromBubble || sess.OnAttach != nil {
 						action.Button(action.ButtonSpec{
 							Key:   "annotate-btn-insert",
@@ -295,15 +341,9 @@ func buildOverlay(h *Host) {
 						})
 					} else {
 						if filepath.IsAbs(sess.SrcPath) {
-							action.Button(action.ButtonSpec{
-								Key:   "annotate-btn-save-orig",
-								Label: locales.AnnotateSaveOriginal,
-								Tone:  action.ToneOutline,
-								Size:  action.SizeSM,
-								OnClick: func() {
-									sess.Canvas.FlushText(sess.Doc)
-									_ = commitSaveOriginal(h, curMessages())
-								},
+							buildAnnotateGlassButton("annotate-btn-save-orig", locales.AnnotateSaveOriginal, func() {
+								sess.Canvas.FlushText(sess.Doc)
+								_ = commitSaveOriginal(h, curMessages())
 							})
 						}
 						action.Button(action.ButtonSpec{

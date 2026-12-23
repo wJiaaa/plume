@@ -10,6 +10,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
+	deskannotate "plume/internal/app/desktop/annotate"
 	"plume/internal/app/state"
 	"plume/internal/app/state/kit"
 	"plume/internal/infra/locales"
@@ -107,7 +108,9 @@ func (a *view) buildImageLightboxFor(win *state.WindowScope, match func(*state.I
 	}
 
 	ui.Watch(readLB, func(lb, _ *state.ImageLightboxState) {
-		open, animating, sliding := st.syncFromApp(c, lb, r.Peek().RCard, isReduced(), a.resolveLightboxSource)
+		// 灯箱直接交接给标注浮层时同属暗房舞台，跳过 260ms 退场暗幕与缩略图回飞，避免与标注浮层交错亮闪。
+		handoffToAnnotate := lb == nil && a.host != nil && deskannotate.HasOpen(a.host.Annotate)
+		open, animating, sliding := st.syncFromApp(c, lb, r.Peek().RCard, isReduced() || handoffToAnnotate, a.resolveLightboxSource)
 		animSig.Set(animating)
 		slidingSig.Set(sliding)
 		openSig.Set(open)

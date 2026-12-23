@@ -45,8 +45,9 @@ var (
 	// 避免动画期间投影边缘被裁切，且与稳态 Cache 的 ink 边距一致不触发纹理重分配。
 	DialogEffectMargin = ui.Point{X: 44, Y: 44}
 
-	dialogBackdropFadeAttr  = motion.OverlayBackdrop().Attr()
-	dialogSurfaceMotionAttr = motion.OverlayDialog().Attr()
+	dialogBackdropFadeAttr     = motion.OverlayBackdrop().Attr()
+	dialogBackdropExitOnlyAttr = motion.OverlayBackdropExitOnly().Attr()
+	dialogSurfaceMotionAttr    = motion.OverlayDialog().Attr()
 )
 
 // scaleFadeEffect 将元素的离屏缓存位图围绕元素几何中心做缩放与透明混合。

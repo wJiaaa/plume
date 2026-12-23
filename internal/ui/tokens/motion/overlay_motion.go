@@ -123,6 +123,21 @@ func OverlayBackdrop() Spec {
 	}
 }
 
+// OverlayBackdropExitOnly 返回仅包含退场淡出（160ms EaseIn）的暗幕规格，
+// 供同暗房舞台内无缝交接（如看图器灯箱直接切入图片标注）跳过从透明起步的入场淡入，消除双暗幕交替亮闪。
+func OverlayBackdropExitOnly() Spec {
+	return Spec{
+		Transition: ui.Transition{
+			Animation:    ui.Animation{Duration: 200 * time.Millisecond, Ease: EaseOut},
+			Opacity:      true,
+			ExitDuration: 160 * time.Millisecond,
+			ExitEase:     EaseIn,
+		},
+		Exit:    s.Opacity(0),
+		HasExit: true,
+	}
+}
+
 // OverlayAnim 返回供状态机或自定义显隐循环驱动的菜单开合 ui.Animation；
 // reduced 为真时显式返回 Duration: -1 瞬切，严防零值 ui.Animation{} 退化为 500ms 默认弹簧。
 func OverlayAnim(enter, reduced bool) ui.Animation {

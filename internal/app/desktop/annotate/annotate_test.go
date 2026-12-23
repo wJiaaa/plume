@@ -359,14 +359,244 @@ func TestAnnotateShortcutsUnmountedWhileTextFocused(t *testing.T) {
 		t.Fatalf("退焦后方向键应恢复微调选中图形：origX=%.1f gotX=%.1f", origX, gotX)
 	}
 
-	// 3. 切换语言与主题时标题与按钮实时更新且零响应式违规。
+	// 3. 顶栏不渲染可见标题文字（仅保留 RoleDialog 无障碍名称），切换语言与主题时无障碍标题与按钮文案实时更新且零响应式违规。
+	assertNoVisibleTitleText := func(wantTitle string) {
+		t.Helper()
+		for _, info := range tester.AccessAll() {
+			if info.Name == wantTitle && info.Role != ui.RoleDialog {
+				t.Fatalf("顶栏不应渲染可见标题文本节点 %q，got role=%v bounds=%+v", wantTitle, info.Role, info.Bounds)
+			}
+		}
+	}
+	assertNoVisibleTitleText(locales.In("zh-Hans").AnnotateTitle())
 	palSig.Set(theme.Compute(true, s.RGB(59, 130, 246), 0.6))
 	tester.SetLocale("en")
 	tester.Frame()
-	if !tester.HasText(locales.In("en").AnnotateTitle()) {
-		t.Fatalf("切换英文后批注标题应更新为 %q，texts=%q", locales.In("en").AnnotateTitle(), tester.Texts())
+	assertNoVisibleTitleText(locales.In("en").AnnotateTitle())
+	if _, ok := tester.AccessByRole(ui.RoleDialog, locales.In("en").AnnotateTitle()); !ok {
+		t.Fatalf("切换英文后对话框无障碍名称应更新为 %q，access=%+v", locales.In("en").AnnotateTitle(), tester.AccessAll())
+	}
+	if !tester.HasText(locales.In("en").AnnotateDoneInsert()) {
+		t.Fatalf("切换英文后按钮文案应更新为 %q，texts=%q", locales.In("en").AnnotateDoneInsert(), tester.Texts())
 	}
 
+	if u := tester.Untracked(); len(u) > 0 {
+		t.Fatalf("Untracked=%v", u)
+	}
+	if st := tester.StaticEffects(); len(st) > 0 {
+		t.Fatalf("StaticEffects=%v", st)
+	}
+	if ow := tester.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("OwnedWrites=%v", ow)
+	}
+}
+
+func findFooterButtonBounds(t *testing.T, tester *ui.Tester, name string) ui.Rect {
+	t.Helper()
+	var best ui.Rect
+	found := false
+	for _, info := range tester.AccessAll() {
+		if info.Role == ui.RoleButton && info.Name == name && info.Bounds.W > 0 && info.Bounds.H > 0 {
+			if !found || info.Bounds.Y > best.Y {
+				best = info.Bounds
+				found = true
+			}
+		}
+	}
+	if !found || best.Y < 400 {
+		t.Fatalf("未在标注底栏找到按钮 %q（best=%+v）", name, best)
+	}
+	return best
+}
+
+func assertBrightTextOnButton(t *testing.T, img *image.RGBA, rect ui.Rect, label string, requireBlueBg bool) {
+	t.Helper()
+	bgPx := img.RGBAAt(int(rect.X+4), int(rect.Y+rect.H/2))
+	bg := s.RGB(bgPx.R, bgPx.G, bgPx.B)
+	if requireBlueBg && int(bg.B) <= int(bg.R)+40 {
+		t.Fatalf("按钮 %q 应为强调蓝实底，got bg=%v", label, bg)
+	}
+	bestRatio := 0.0
+	bestLum := 0.0
+	bestCol := bg
+	for y := int(rect.Y + 4); y < int(rect.Y+rect.H-4); y++ {
+		for x := int(rect.X + 6); x < int(rect.X+rect.W-6); x++ {
+			px := img.RGBAAt(x, y)
+			col := s.RGB(px.R, px.G, px.B)
+			if lum := theme.RelativeLuminance(col); lum > bestLum {
+				bestLum = lum
+				bestCol = col
+				bestRatio = theme.ContrastRatio(col, bg)
+			}
+		}
+	}
+	if bestLum < 0.65 || bestRatio < 4.5 {
+		t.Fatalf("按钮 %q 应渲染高对比亮白字：bg=%v brightest=%v lum=%.3f contrast=%.2f", label, bg, bestCol, bestLum, bestRatio)
+	}
+}
+
+func TestAnnotateFooterButtonContrastAcrossThemes(t *testing.T) {
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "sample.png")
+	writeSamplePNGFileSized(t, imgPath, 240, 160)
+	m := locales.In("zh-Hans")
+
+	for _, fromBubble := range []bool{true, false} {
+		h := &Host{MediaDir: func() string { return dir }}
+		Open(h, imgPath, fromBubble, "sess-1")
+
+		initPal := theme.Compute(false, theme.AccentBlue, 0.6)
+		initPal.Reduced = true
+		palSig := ui.NewSignal(initPal)
+		tester := ui.NewTester(func() {
+			theme.Bind(palSig)
+			ui.Box().Style(
+				s.Width(s.Fill), s.Height(s.Fill),
+				s.Background(theme.Color(func(p theme.Palette) s.Color { return p.Shell })),
+			).Children(func() {
+				BuildOverlay(h)
+			})
+		}, 900, 640)
+		t.Cleanup(tester.Close)
+		tester.SetLocale("zh-Hans")
+
+		for _, dark := range []bool{false, true} {
+			p := theme.Compute(dark, theme.AccentBlue, 0.6)
+			p.Reduced = true
+			palSig.Set(p)
+			tester.Frame()
+			img := tester.Image()
+
+			cancelRect := findFooterButtonBounds(t, tester, m.AnnotateCancel())
+			assertBrightTextOnButton(t, img, cancelRect, m.AnnotateCancel(), false)
+			if fromBubble {
+				insertRect := findFooterButtonBounds(t, tester, m.AnnotateDoneInsert())
+				assertBrightTextOnButton(t, img, insertRect, m.AnnotateDoneInsert(), true)
+				if !dark {
+					for _, btn := range []struct {
+						label     string
+						rect      ui.Rect
+						isPrimary bool
+					}{
+						{label: m.AnnotateCancel(), rect: cancelRect, isPrimary: false},
+						{label: m.AnnotateDoneInsert(), rect: insertRect, isPrimary: true},
+					} {
+						pt := ui.Point{X: btn.rect.X + btn.rect.W/2, Y: btn.rect.Y + btn.rect.H/2}
+						tester.MoveTo(pt)
+						tester.Advance(300 * time.Millisecond)
+						tester.Frame()
+						assertBrightTextOnButton(t, tester.Image(), btn.rect, btn.label+"(hover)", btn.isPrimary)
+						tester.PressButton(pt, 0, 1)
+						tester.Advance(300 * time.Millisecond)
+						tester.Frame()
+						assertBrightTextOnButton(t, tester.Image(), btn.rect, btn.label+"(press)", btn.isPrimary)
+						tester.CancelPress()
+						tester.MoveTo(ui.Point{})
+						tester.Frame()
+					}
+					if !HasOpen(h) {
+						t.Fatal("探测按钮交互态前弹窗不应关闭")
+					}
+				}
+			} else {
+				saveOrigRect := findFooterButtonBounds(t, tester, m.AnnotateSaveOriginal())
+				assertBrightTextOnButton(t, img, saveOrigRect, m.AnnotateSaveOriginal(), false)
+				saveAsRect := findFooterButtonBounds(t, tester, m.AnnotateSaveAs())
+				assertBrightTextOnButton(t, img, saveAsRect, m.AnnotateSaveAs(), true)
+			}
+		}
+
+		cancelRect := findFooterButtonBounds(t, tester, m.AnnotateCancel())
+		tester.ClickAt(ui.Point{X: cancelRect.X + cancelRect.W/2, Y: cancelRect.Y + cancelRect.H/2})
+		tester.Frame()
+		if HasOpen(h) {
+			t.Fatalf("fromBubble=%v 点击底栏取消按钮应关闭标注浮层", fromBubble)
+		}
+
+		if u := tester.Untracked(); len(u) > 0 {
+			t.Fatalf("fromBubble=%v Untracked=%v", fromBubble, u)
+		}
+		if st := tester.StaticEffects(); len(st) > 0 {
+			t.Fatalf("fromBubble=%v StaticEffects=%v", fromBubble, st)
+		}
+		if ow := tester.OwnedWrites(); len(ow) > 0 {
+			t.Fatalf("fromBubble=%v OwnedWrites=%v", fromBubble, ow)
+		}
+	}
+}
+
+func meanImageLuma(img *image.RGBA, x0, y0, x1, y1 int) float64 {
+	var sum float64
+	var cnt int
+	for y := y0; y < y1; y += 2 {
+		for x := x0; x < x1; x += 2 {
+			px := img.RGBAAt(x, y)
+			sum += (float64(px.R) + float64(px.G) + float64(px.B)) / 3.0
+			cnt++
+		}
+	}
+	if cnt == 0 {
+		return 0
+	}
+	return sum / float64(cnt)
+}
+
+func TestAnnotateCloseFadesContentWithBackdropWithoutBlackFlash(t *testing.T) {
+	dir := t.TempDir()
+	imgPath := filepath.Join(dir, "bright.png")
+	writeSamplePNGFileSized(t, imgPath, 400, 320)
+
+	h := &Host{MediaDir: func() string { return dir }}
+	Open(h, imgPath, true, "sess-1")
+
+	palSig := ui.NewSignal(theme.Compute(false, theme.AccentBlue, 0.6))
+	tester := ui.NewTester(func() {
+		theme.Bind(palSig)
+		ui.Box().Style(
+			s.Width(s.Fill), s.Height(s.Fill),
+			s.Background(theme.Color(func(p theme.Palette) s.Color { return p.Shell })),
+		).Children(func() {
+			BuildOverlay(h)
+		})
+	}, 900, 640)
+	t.Cleanup(tester.Close)
+	tester.SetLocale("zh-Hans")
+	tester.Frame()
+	tester.Advance(300 * time.Millisecond)
+	tester.Frame()
+
+	openLuma := meanImageLuma(tester.Image(), 0, 0, 900, 640)
+	Close(h)
+	tester.Frame()
+
+	// 退场期间内容层必须随暗幕整层淡出，整窗亮度只应向浅色底单调回升，绝不能因图片先消失出现骤黑闪屏。
+	prev := openLuma
+	for _, step := range []time.Duration{
+		0,
+		16 * time.Millisecond,
+		24 * time.Millisecond,
+		32 * time.Millisecond,
+		48 * time.Millisecond,
+		60 * time.Millisecond,
+		80 * time.Millisecond,
+	} {
+		if step > 0 {
+			tester.Advance(step)
+			tester.Frame()
+		}
+		cur := meanImageLuma(tester.Image(), 0, 0, 900, 640)
+		if cur < openLuma-3.0 {
+			t.Fatalf("关闭标注退场出现整窗骤黑闪屏：openLuma=%.1f cur=%.1f step=%v", openLuma, cur, step)
+		}
+		if cur < prev-3.0 {
+			t.Fatalf("关闭标注退场亮度反向跌落：prev=%.1f cur=%.1f step=%v", prev, cur, step)
+		}
+		prev = cur
+	}
+
+	if finalLuma := meanImageLuma(tester.Image(), 0, 0, 900, 640); finalLuma < 245 {
+		t.Fatalf("退场完成后应恢复浅色窗口底色，got finalLuma=%.1f", finalLuma)
+	}
 	if u := tester.Untracked(); len(u) > 0 {
 		t.Fatalf("Untracked=%v", u)
 	}

@@ -305,6 +305,12 @@ func LiveDialogBackdrop() s.Attr {
 	return liveReducedOverlayAttr(dialogBackdropFadeAttr)
 }
 
+// LiveDialogBackdropExitOnly 返回仅在退场时淡出的弹窗暗幕样式属性（唯一源自 motion.OverlayBackdropExitOnly），
+// 用于同暗房舞台交接（如灯箱直接进入图片标注）跳过从 0 淡入，避免双暗幕交替亮闪。
+func LiveDialogBackdropExitOnly() s.Attr {
+	return liveReducedOverlayAttr(dialogBackdropExitOnlyAttr)
+}
+
 // LiveDialogSurface 返回实时响应当前窗口 ReduceMotion 的模态弹窗外层非裁切开合样式属性（唯一源自 motion.OverlayDialog）。
 // 调用方须挂在无 Radius/Clip 的居中变换宿主上，内层再挂载圆角卡片，确保零 CPU ClipMask 与完整内容退场。
 func LiveDialogSurface() s.Attr {
