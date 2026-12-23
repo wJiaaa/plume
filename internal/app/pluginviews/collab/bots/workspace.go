@@ -339,14 +339,26 @@ func (ws *botsWorkspace) ensureSelection() {
 	if _, ok := ws.groupByID(sel); ok {
 		return
 	}
-	next := ""
-	if ids := ui.Untrack(func() []string { return sortedBotIDs(ws.bots, ws.deps.meta, "") }); len(ids) > 0 {
-		next = ids[0]
-	} else if gids := sortedGroupIDs(ws.groups, ""); len(gids) > 0 {
-		next = gids[0]
+	ws.setSelected(ws.fallbackSelection(), tabChat)
+}
+
+// setSelected 统一更新选中项与页签，并立即向宿主同步右侧面板作用域，避免切换首帧错位。
+func (ws *botsWorkspace) setSelected(id string, tab int) {
+	ws.selected.Set(id)
+	ws.tab.Set(tab)
+	if ws.panelScopeSync != nil {
+		ws.panelScopeSync()
 	}
-	ws.selected.Set(next)
-	ws.tab.Set(tabChat)
+}
+
+func (ws *botsWorkspace) fallbackSelection() string {
+	if ids := ui.Untrack(func() []string { return sortedBotIDs(ws.bots, ws.deps.meta, "") }); len(ids) > 0 {
+		return ids[0]
+	}
+	if gids := sortedGroupIDs(ws.groups, ""); len(gids) > 0 {
+		return gids[0]
+	}
+	return ""
 }
 
 func (ws *botsWorkspace) botByID(id string) (botRecord, bool) {
@@ -412,8 +424,7 @@ func (ws *botsWorkspace) removeRecord(id string) {
 	ws.bots = slices.DeleteFunc(ws.bots, func(x botRecord) bool { return x.ID == id })
 	delete(ws.seen, id)
 	if ws.selected.Peek() == id {
-		ws.selected.Set("")
-		ws.ensureSelection()
+		ws.setSelected(ws.fallbackSelection(), tabChat)
 	}
 	ws.listRev.Set(ws.listRev.Peek() + 1)
 }
@@ -423,11 +434,7 @@ func (ws *botsWorkspace) selectBot(id string) {
 	if _, ok := ws.botByID(id); !ok {
 		return
 	}
-	ws.selected.Set(id)
-	ws.tab.Set(tabChat)
-	if ws.panelScopeSync != nil {
-		ws.panelScopeSync()
-	}
+	ws.setSelected(id, tabChat)
 }
 
 // openNewBot 打开「新建拍档」弹窗。
@@ -438,8 +445,7 @@ func (ws *botsWorkspace) completeCreate(b botRecord, focus bool) {
 	ws.applyRecord(b)
 	ws.markSeen(b.ID, b.CreatedAt)
 	if focus {
-		ws.selected.Set(b.ID)
-		ws.tab.Set(tabChat)
+		ws.setSelected(b.ID, tabChat)
 	}
 }
 

@@ -172,3 +172,56 @@ func TestGroupPageDeclaresPanelScope(t *testing.T) {
 	}
 	e.assertClean()
 }
+
+func TestSelectionTransitionsSyncPanelScopeImmediately(t *testing.T) {
+	bridge, host := newFakeBridge(twoBots()...), newFakeHost()
+	g := seedGroup("g000000000001", "攻关小组", "b000000000001", "b000000000002")
+	bridge.groups = newGroupFake(g)
+	e := newBotsEnv(t, bridge, host)
+	ws := e.workspace()
+	last := func() pluginsurface.PanelScope {
+		if n := len(host.panelScopes); n > 0 {
+			return host.panelScopes[n-1]
+		}
+		return pluginsurface.PanelScope{}
+	}
+
+	// 先留在拍档私聊页，再模拟右键群点「配置」：当拍即须同步声明群的面板作用域。
+	ws.selectBot("b000000000001")
+	e.settle()
+	n := len(host.panelScopes)
+	ws.openConfig("g000000000001")
+	if got := host.panelScopes[n:]; len(got) != 1 || got[0].Key != "g000000000001" || ws.tab.Peek() != tabConfig {
+		t.Fatalf("openConfig(group) 应同步声明群面板作用域: scopes=%+v tab=%d", got, ws.tab.Peek())
+	}
+	e.settle()
+
+	// 在群聊页右键拍档点「配置」：当拍即须取消借用面板。
+	n = len(host.panelScopes)
+	ws.openConfig("b000000000002")
+	if got := host.panelScopes[n:]; len(got) != 1 || got[0].Key != "" || ws.tab.Peek() != tabConfig {
+		t.Fatalf("openConfig(bot) 应同步取消面板作用域: scopes=%+v tab=%d", got, ws.tab.Peek())
+	}
+	e.settle()
+
+	// 回到群聊页新建拍档并聚焦：当拍即须取消借用面板。
+	ws.selectGroup("g000000000001")
+	e.settle()
+	n = len(host.panelScopes)
+	ws.completeCreate(botRecord{ID: "b000000000003", Name: "小狗", CreatedAt: testNow.UnixMilli()}, true)
+	if got := host.panelScopes[n:]; len(got) != 1 || got[0].Key != "" || ws.tab.Peek() != tabChat {
+		t.Fatalf("completeCreate(focus=true) 应同步取消面板作用域: scopes=%+v tab=%d", got, ws.tab.Peek())
+	}
+	e.settle()
+
+	// 删除当前选中的群：只同步切换一次到回退对象，不先置空再切新。
+	ws.selectGroup("g000000000001")
+	e.settle()
+	n = len(host.panelScopes)
+	ws.removeGroup("g000000000001")
+	if got := host.panelScopes[n:]; len(got) != 1 || got[0].Key != "" || ws.selected.Peek() == "" || last().Key != "" {
+		t.Fatalf("removeGroup 当前群应单次同步切至回退项: scopes=%+v selected=%q", got, ws.selected.Peek())
+	}
+	e.settle()
+	e.assertClean()
+}
