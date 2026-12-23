@@ -177,7 +177,7 @@ func measureComposerFitMetricsFromInputs(c *ui.Context, in composerFitInputs) Co
 	if in.hasModel {
 		metrics.ModelNameW = measureW(in.modelLabel)
 		if in.hasThinking {
-			metrics.ThinkingW = 24 + measureW(in.thinkingLabel)
+			metrics.ThinkingW = 16 + measureW(in.thinkingLabel)
 			metrics.ThinkingIconW = 14
 		} else {
 			metrics.ThinkingIconW = 0

@@ -161,6 +161,9 @@ func TestModelMenuRailedMinimalEffortFooter(t *testing.T) {
 	defer tt.Close()
 
 	tt.Frame()
+	if slices.Contains(tt.Texts(), "·") {
+		t.Fatalf("模型名与推理强度之间不应渲染中点分隔符，texts=%q", tt.Texts())
+	}
 	if err := tt.Click("gpt-6.2-sol"); err != nil {
 		t.Fatalf("点击模型触发器失败：%v", err)
 	}

@@ -313,7 +313,6 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 		chevKey = cp.ID + ":" + chevKey
 	}
 	inkCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.Ink })
-	inkFaintDotCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.InkFaint.Alpha(0.65) })
 	iconMutedCol := theme.ColorOf(pal, func(cur theme.Palette) s.Color { return cur.IconMuted })
 
 	lastScope := ui.Untrack(scopeMemo.Get)
@@ -405,7 +404,6 @@ func (a *view) buildModelTriggerFor(compact bool, cp *state.ChatPane) {
 					)
 					return
 				}
-				ui.Text("·").Style(s.FontSize(11), s.TextColor(inkFaintDotCol), s.SingleLine(true), s.NoShrink(true))
 				ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
 					buildInlineEffortBars(
 						pal,
@@ -544,10 +542,11 @@ func (a *view) buildReadOnlyModelBadgeFor(cp *state.ChatPane, tip string) {
 			}
 			ui.Text(snap.label).Style(s.FontSize(13), s.FontWeight(400), s.TextColor(labelCol), s.SingleLine(true), s.Shrink(1), s.MinWidth(0))
 			if snap.thinkLabel != "" {
-				ui.Text("·").Style(s.FontSize(11), s.TextColor(inkFaintCol), s.SingleLine(true), s.NoShrink(true))
 				lit, mx := snap.litCount, snap.isMax
-				buildInlineEffortBars(pal, func() int { return lit }, func() bool { return mx })
-				ui.Text(snap.thinkLabel).Style(s.FontSize(12), s.TextColor(inkFaintCol), s.SingleLine(true), s.NoShrink(true))
+				ui.Row().Style(s.Gap(4), s.Margin(0, 0, 0, 2), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					buildInlineEffortBars(pal, func() int { return lit }, func() bool { return mx })
+					ui.Text(snap.thinkLabel).Style(s.FontSize(12), s.TextColor(inkFaintCol), s.SingleLine(true), s.NoShrink(true))
+				})
 			}
 			if snap.fastOn {
 				overlay.InlineFastBolt(pal, 11)
