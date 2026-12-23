@@ -3,7 +3,6 @@ package windows
 
 import (
 	"fmt"
-	"runtime"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -108,22 +107,14 @@ func (a *view) popoutPanelTab(tabID int) {
 		tabLabel = a.host.PanelTabLabel(ref, locales.In(locales.ActiveLocale()))
 	}
 	opts := mygo.WindowOptions{
-		Title:          tabLabel + " — Plume",
-		Width:          720,
-		Height:         560,
-		MinWidth:       360,
-		MinHeight:      300,
-		TitleBarStyle:  mygo.TitleBarHidden,
-		TitleBarHeight: 32,
-		Content:        ui.View(func() { a.buildPanelWindowView(pw) }),
+		Title:     tabLabel + " — Plume",
+		Width:     720,
+		Height:    560,
+		MinWidth:  360,
+		MinHeight: 300,
+		Content:   ui.View(func() { a.buildPanelWindowView(pw) }),
 	}
-	if runtime.GOOS == "darwin" {
-		// 由 MyGo 原生按 TitleBarHeight 自动垂直居中 macOS 红绿灯，不再写死纵向偏移。
-		opts.TitleBarStyle = mygo.TitleBarHiddenInset
-		opts.TitleBarHeight = 40
-	} else if runtime.GOOS == "windows" {
-		opts.HideWindowButtons = true
-	}
+	a.applyPopoutPlatformWindowOptions(&opts)
 	if a.app.Host.MainWindowBounds != nil {
 		if mb := a.app.Host.MainWindowBounds(); mb.Width > 0 && mb.Height > 0 {
 			step := (len(a.host.panelWindows) % 6) * 32
@@ -153,7 +144,7 @@ func (a *view) popoutPanelTab(tabID int) {
 		a.app.Signals.Notify(kit.DomainPanel, kit.DomainLayout)
 		return
 	}
-	if runtime.GOOS == "windows" {
+	if a.effectivePopoutOS() == "windows" {
 		if mw, ok := win.(interface{ SetAutoHideMenuBar(bool) }); ok {
 			mw.SetAutoHideMenuBar(true)
 		}
@@ -348,27 +339,27 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 	a.dispatchPanelWindowShortcuts(pw)
 	a.app.MountPendingToastConsumer(c, pw, &pw.PendingToasts, func() bool { return !pw.Closing })
 
-	headerH, leftPad, rightPad := float32(32), float32(12), float32(10)
 	barReader := c.TitleBar()
-	if runtime.GOOS == "darwin" {
-		headerH = 40
-	} else if runtime.GOOS == "windows" {
-		rightPad = 0
+	headerHFn := func() float32 {
+		h, _ := a.popoutHeaderChrome(barReader.Get())
+		return h
 	}
-	leftPadAttr := s.PaddingLeft(leftPad)
-	if runtime.GOOS == "darwin" {
-		leftPadAttr = s.PaddingLeft(func() float32 {
-			return max(barReader.Get().Left+10, float32(76))
-		})
+	headerPadFn := func() s.Edges {
+		_, ch := a.popoutHeaderChrome(barReader.Get())
+		rightPad := ch.RightInset + 10
+		if ch.CustomButtons {
+			rightPad = ch.RightInset + 8
+		}
+		return s.Pad(0, rightPad, 0, ch.NavStartX)
 	}
-
+	maxSig := a.bindPopoutMaximizeWatcher(pw.Win, winScope)
 	pinnedSig := ui.NewSignal(pw.AlwaysOnTop)
 	ui.Column().Key(fmt.Sprintf("pw-root-%d", pw.ID)).Style(
 		s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background),
 	).Children(func() {
 		ui.Row().Key(fmt.Sprintf("pw-hdr-%d", pw.ID)).Style(
-			s.Height(headerH), s.NoShrink(true), s.Width(s.Fill),
-			s.Padding(0, rightPad, 0, leftPad), leftPadAttr, s.Gap(8), s.Align(s.Center),
+			s.Height(headerHFn), s.NoShrink(true), s.Width(s.Fill),
+			s.Padding(headerPadFn), s.Gap(8), s.Align(s.Center),
 			s.BorderWidth(0, 0, 0.5, 0),
 			s.BorderColor(theme.ColorOf(palReader, func(cur theme.Palette) s.Color { return cur.LineFloat.Alpha(0.65) })),
 		).DragWindow().Children(func() {
@@ -385,14 +376,6 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 			a.popoutHeaderButton(fmt.Sprintf("pw-dock-%d", pw.ID), locales.WindowDockToMain, icons.CornerDownLeft, palReader, func() {
 				a.dockPanelWindow(pw)
 			})
-			if runtime.GOOS == "windows" {
-				onMin, onMax, onClose := bridge.BindPopoutWindowCaptionActions(pw.Win)
-				bridge.BuildWindowsCaptionButtonsForLive(a.app, headerH, fmt.Sprintf("pw-%d", pw.ID), func() bool {
-					a.app.Signals.Watch(kit.DomainPanel)
-					a.app.Signals.Watch(kit.DomainOverlays)
-					return a.host.PanelTabHasGitDialog != nil && a.host.PanelTabHasGitDialog(pw.TabRef.ID)
-				}, onMin, onMax, onClose)
-			}
 		})
 
 		ui.Column().Key(fmt.Sprintf("pw-body-%d", pw.ID)).Style(
@@ -402,10 +385,17 @@ func (a *view) buildPanelWindowView(pw *PanelPopoutWindow) {
 				a.host.BuildSinglePanelTabContent(winScope, pw.TabRef, 0)
 			}
 		})
+		a.mountPopoutCaptionButtons(fmt.Sprintf("pw-%d", pw.ID), pw.Win, headerHFn, func() bool {
+			a.app.Signals.Watch(kit.DomainPanel)
+			a.app.Signals.Watch(kit.DomainOverlays)
+			return a.host.PanelTabHasGitDialog != nil && a.host.PanelTabHasGitDialog(pw.TabRef.ID)
+		}, maxSig)
 	})
 	a.buildPanelWindowExtras(pw, locales.In(ui.Untrack(c.Locale)))
 	overlays.BuildPanelWindowLightbox(a.app, a.host.Overlays, winScope, paneID)
-	overlays.BuildToastViewportAt(a.app, headerH+8)
+	ui.DynamicOn(headerHFn, func(h float32) {
+		overlays.BuildToastViewportAt(a.app, h+8)
+	})
 }
 
 func (a *view) notifyPopoutWindows() {

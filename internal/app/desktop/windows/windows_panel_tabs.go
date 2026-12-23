@@ -160,7 +160,7 @@ func (a *view) buildPopoutInlineTabStrip(pw *PanelPopoutWindow, pal ui.Reader[th
 	activeSel := ui.NewSelector[string](activeIDMemo)
 
 	ui.Row().Key(fmt.Sprintf("pw-inline-heading-%d", pw.ID)).Style(s.Grow(1), s.MinWidth(0), s.Align(s.Center), s.Gap(2)).Children(func() {
-		wrap := ui.Box().Key(fmt.Sprintf("pw-inline-wrap-%d", pw.ID)).Style(s.MinWidth(0), s.Align(s.Center))
+		wrap := ui.Box().Key(fmt.Sprintf("pw-inline-wrap-%d", pw.ID)).Style(s.Shrink(1), s.MinWidth(0), s.Align(s.Center))
 		wrapSize := wrap.Size()
 		wrap.Children(func() {
 			scroll := ui.ScrollView().Key(fmt.Sprintf("pw-inline-scroll-%d", pw.ID)).Scrollbars(false).TrackScroll(scrollSt).

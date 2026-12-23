@@ -2,8 +2,6 @@
 package windows
 
 import (
-	"runtime"
-
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -136,22 +134,14 @@ func (a *view) openSessionWindow(sessionID string) {
 		winTitle = a.host.SessionActions.SessionTitleByID(sessionID)
 	}
 	opts := mygo.WindowOptions{
-		Title:          winTitle + " — Plume",
-		Width:          780,
-		Height:         640,
-		MinWidth:       460,
-		MinHeight:      420,
-		TitleBarStyle:  mygo.TitleBarHidden,
-		TitleBarHeight: 32,
-		Content:        ui.View(func() { a.buildSessionWindowView(sw) }),
+		Title:     winTitle + " — Plume",
+		Width:     780,
+		Height:    640,
+		MinWidth:  460,
+		MinHeight: 420,
+		Content:   ui.View(func() { a.buildSessionWindowView(sw) }),
 	}
-	if runtime.GOOS == "darwin" {
-		// 由 MyGo 原生按 TitleBarHeight 自动垂直居中 macOS 红绿灯，不再写死纵向偏移。
-		opts.TitleBarStyle = mygo.TitleBarHiddenInset
-		opts.TitleBarHeight = 44
-	} else if runtime.GOOS == "windows" {
-		opts.HideWindowButtons = true
-	}
+	a.applyPopoutPlatformWindowOptions(&opts)
 	if a.app.Host.MainWindowBounds != nil {
 		if mb := a.app.Host.MainWindowBounds(); mb.Width > 0 && mb.Height > 0 {
 			opts.X = mb.X + 52
@@ -164,7 +154,7 @@ func (a *view) openSessionWindow(sessionID string) {
 		factory = DefaultPopoutWindowFactory
 	}
 	win := factory(opts)
-	if runtime.GOOS == "windows" {
+	if a.effectivePopoutOS() == "windows" {
 		if mw, ok := win.(interface{ SetAutoHideMenuBar(bool) }); ok {
 			mw.SetAutoHideMenuBar(true)
 		}
@@ -227,20 +217,20 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 	})
 	a.app.MountPendingToastConsumer(c, sw, &sw.PendingToasts, func() bool { return !sw.Closing })
 
-	headerH, leftPad, rightPad := float32(32), float32(12), float32(12)
 	barReader := c.TitleBar()
-	if runtime.GOOS == "darwin" {
-		headerH = 44
-	} else if runtime.GOOS == "windows" {
-		rightPad = 0
+	headerHFn := func() float32 {
+		h, _ := a.popoutHeaderChrome(barReader.Get())
+		return h
 	}
-	leftPadAttr := s.PaddingLeft(leftPad)
-	if runtime.GOOS == "darwin" {
-		leftPadAttr = s.PaddingLeft(func() float32 {
-			return max(barReader.Get().Left+10, float32(78))
-		})
+	headerPadFn := func() s.Edges {
+		_, ch := a.popoutHeaderChrome(barReader.Get())
+		rightPad := ch.RightInset + 12
+		if ch.CustomButtons {
+			rightPad = ch.RightInset + 8
+		}
+		return s.Pad(0, rightPad, 0, ch.NavStartX)
 	}
-
+	maxSig := a.bindPopoutMaximizeWatcher(sw.Win, swScope)
 	pinnedSig := ui.NewSignal(sw.AlwaysOnTop)
 	ui.Column().Key("sw-root-"+sw.SessionID).Style(
 		s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Palette.Background),
@@ -253,8 +243,8 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 			})
 		}
 		ui.Row().Key("sw-header-"+sw.SessionID).Style(
-			s.Height(headerH), s.NoShrink(true), s.Width(s.Fill),
-			s.Padding(0, rightPad, 0, leftPad), leftPadAttr, s.Gap(6), s.Align(s.Center),
+			s.Height(headerHFn), s.NoShrink(true), s.Width(s.Fill),
+			s.Padding(headerPadFn), s.Gap(6), s.Align(s.Center),
 			s.BorderWidth(0, 0, 1, 0),
 			s.BorderColor(theme.ColorOf(palReader, func(cur theme.Palette) s.Color { return cur.LineSoft })),
 		).DragWindow().Children(func() {
@@ -319,10 +309,6 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 					a.app.Host.FocusMainWindow()
 				}
 			})
-			if runtime.GOOS == "windows" {
-				onMin, onMax, onClose := bridge.BindPopoutWindowCaptionActions(sw.Win)
-				bridge.BuildWindowsCaptionButtonsFor(a.app, headerH, "sw-"+sw.SessionID, false, onMin, onMax, onClose)
-			}
 		})
 
 		ui.Row().Key("sw-body-"+sw.SessionID).Style(
@@ -352,7 +338,10 @@ func (a *view) buildSessionWindowView(sw *state.SessionPopoutWindow) {
 				})
 			}
 		})
+		a.mountPopoutCaptionButtons("sw-"+sw.SessionID, sw.Win, headerHFn, nil, maxSig)
 	})
 	overlays.BuildSessionWindowOverlays(a.app, a.host.Overlays, swScope, ps)
-	overlays.BuildToastViewportAt(a.app, headerH+8)
+	ui.DynamicOn(headerHFn, func(h float32) {
+		overlays.BuildToastViewportAt(a.app, h+8)
+	})
 }

@@ -17,7 +17,7 @@ import (
 	"plume/internal/ui/tokens/theme"
 )
 
-// WindowChromeHost 封装独立窗口共用外观主题、桥接、浮层与工作区同步回调（9 字段）。
+// WindowChromeHost 封装独立窗口共用外观主题、桥接、浮层、平台注入与工作区同步回调（10 字段）。
 type WindowChromeHost struct {
 	Bridge               *bridge.Host
 	Overlays             *overlays.Host
@@ -28,6 +28,8 @@ type WindowChromeHost struct {
 	ResolvedThemePalette func() theme.Palette
 	OnWorkspaceChanged   func()
 	SyncStageGeometry    func()
+	// PlatformOS 为测试指定目标平台（为空时回退 runtime.GOOS），避免包级可变状态。
+	PlatformOS string
 }
 
 // SessionPopoutHost 封装独立会话弹出窗的视图构建与会话生命周期回调（5 字段）。

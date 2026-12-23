@@ -111,8 +111,8 @@ func TestWindowsCaptionButtonsMyGo1InteractionAndReactivity(t *testing.T) {
 	m := locales.In("zh-Hans")
 
 	tester := ui.NewTester(func() {
-		newView(a, nil).buildWindowsCaptionButtonsContent(
-			38, "testwin", false,
+		newView(a, nil).buildWindowsCaptionButtonsForLive(
+			38, "testwin", nil, nil,
 			func() { minClicks++ },
 			func() { maxClicks++ },
 			func() { closeClicks++ },

@@ -94,27 +94,13 @@ func (a *view) buildWindowsCaptionButtons(h float32) {
 	}, a.app.Host.MinimizeMainWindow, a.app.Host.ToggleMaximizeMainWindow, a.app.Host.CloseMainWindow)
 }
 
-func (a *view) buildWindowsCaptionButtonsFor(
-	h float32, keyPrefix string, dimmed bool,
-	onMin, onMax, onClose func(),
-) {
-	a.buildWindowsCaptionButtonsForLive(h, keyPrefix, func() bool { return dimmed }, onMin, onMax, onClose)
-}
-
 func (a *view) buildWindowsCaptionButtonsForLive(
-	h float32, keyPrefix string, dimmedFn func() bool,
+	h float32, keyPrefix string, dimmedFn, maximizedFn func() bool,
 	onMin, onMax, onClose func(),
 ) {
 	// 因为各调用方已按平台或 WindowChrome.CustomButtons 门控，此处不再重复判断 runtime.GOOS，
-	// 以便测试能在任意平台验证主窗口自绘按钮的几何与命中行为。
-	a.buildWindowsCaptionButtonsContentLive(h, 44, keyPrefix, dimmedFn, nil, onMin, onMax, onClose)
-}
-
-func (a *view) buildWindowsCaptionButtonsContent(
-	h float32, keyPrefix string, dimmed bool,
-	onMin, onMax, onClose func(),
-) {
-	a.buildWindowsCaptionButtonsContentLive(h, 44, keyPrefix, func() bool { return dimmed }, nil, onMin, onMax, onClose)
+	// 以便测试能在任意平台验证主窗口与弹出窗自绘按钮的几何与命中行为。
+	a.buildWindowsCaptionButtonsContentLive(h, kit.WindowCaptionButtonWidth, keyPrefix, dimmedFn, maximizedFn, onMin, onMax, onClose)
 }
 
 func (a *view) buildWindowsCaptionButtonsContentLive(
